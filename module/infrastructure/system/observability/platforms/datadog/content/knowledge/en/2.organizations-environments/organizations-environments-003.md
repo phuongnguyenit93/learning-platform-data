@@ -1,66 +1,66 @@
-# Tổ chức tài khoản cho phát triển, kiểm thử và production
+# Organizing accounts for development, testing, and production
 
-Một nhóm bắt đầu dùng Datadog thường đưa dữ liệu từ vài máy phát triển vào cùng nơi rồi mở rộng sang kiểm thử và production. Khi số service tăng, các vấn đề bắt đầu xuất hiện: dashboard trộn traffic thử với traffic thật, cảnh báo kiểm thử gửi đến người trực production, người dùng có quyền rộng hơn nhu cầu hoặc một cấu hình triển khai gửi dữ liệu sang nhầm tổ chức.
+A team starting with Datadog often sends data from a few development machines into the same place and then expands to testing and production. As the number of services grows, problems begin to appear: dashboards mix test traffic with real traffic, test alerts page production on-call engineers, users have broader permissions than needed, or a deployment configuration sends data to the wrong organization.
 
-Thiết kế tài khoản cần giải quyết đồng thời hai việc: tạo ranh giới quản trị phù hợp và giữ đủ khả năng quan sát xuyên suốt vòng đời ứng dụng. Trong Datadog, lựa chọn quan trọng là dùng một organization với nhiều môi trường, tách production khỏi các môi trường khác hoặc tổ chức nhiều organization theo các ranh giới có chủ đích.
+Account design needs to solve two things simultaneously: establish appropriate governance boundaries and maintain sufficient observability across the application lifecycle. In Datadog, the key choice is using one organization with multiple environments, separating production from other environments, or organizing multiple organizations along intentional boundaries.
 
-Không có một cấu trúc tối ưu cho mọi nhóm. Quyết định nên dựa trên quyền truy cập, mức độ nhạy cảm của dữ liệu, trách nhiệm vận hành, phạm vi tích hợp và khả năng quản lý cấu hình. Chi phí và khả năng sử dụng các tính năng tổ chức cũng cần được kiểm tra theo tài khoản thực tế.
+There is no single optimal structure for every team. Decisions should be based on access permissions, data sensitivity, operational responsibility, integration scope, and configuration manageability. Costs and availability of organizational features must also be verified against the actual account.
 
-## 1. Phân biệt các ranh giới trước khi thiết kế
+## 1. Distinguish boundaries before designing
 
-### 1.1. Organization, người dùng, môi trường và cloud account
+### 1.1. Organization, users, environments, and cloud accounts
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 | --- | --- | --- |
-| Datadog organization | Ranh giới tài khoản để quản lý dữ liệu, người dùng, cấu hình và tích hợp trong Datadog | Một organization cho production và một organization cho môi trường còn lại |
-| Danh tính người dùng hoặc tự động hóa | Chủ thể được cấp quyền thực hiện hành động | Kỹ sư, nhóm vận hành, danh tính cho pipeline |
-| Môi trường ứng dụng | Giai đoạn và mục đích chạy workload | `dev`, `test`, `staging`, `prod` |
-| Cloud account/project/subscription | Ranh giới tài nguyên và quản trị của nhà cung cấp cloud | Một account chạy production, một account cho kiểm thử |
-| Cluster, namespace hoặc host | Phạm vi triển khai kỹ thuật | Cluster production, namespace staging |
-| Datadog site | Khu vực hoặc hệ thống Datadog mà tổ chức sử dụng | Site được chọn trong cấu hình gửi dữ liệu |
+| Datadog organization | Account boundary for managing data, users, configurations, and integrations in Datadog | One organization for production and one organization for remaining environments |
+| User or automation identity | Principal granted permission to perform actions | Engineer, operations team, pipeline identity |
+| Application environment | Stage and purpose of running a workload | `dev`, `test`, `staging`, `prod` |
+| Cloud account/project/subscription | Cloud provider's resource and governance boundary | One account running production, one account for testing |
+| Cluster, namespace, or host | Technical deployment scope | Production cluster, staging namespace |
+| Datadog site | Datadog region or system used by the organization | Site selected in data-sending configuration |
 
-Các khái niệm này không có quan hệ một đối một bắt buộc. Một organization có thể quan sát nhiều cloud account. Một môi trường có thể trải trên nhiều cluster và region. Một người dùng có thể được cấp quyền ở nhiều organization nếu cấu hình tài khoản cho phép.
+These concepts do not have a mandatory one-to-one relationship. One organization can observe multiple cloud accounts. One environment can span multiple clusters and regions. One user can be granted permissions in multiple organizations if account configuration permits.
 
-Tên organization không thay cho tag môi trường. Namespace cũng không tự trở thành `env` trong mọi tín hiệu nếu chưa có cơ chế ánh xạ phù hợp.
+An organization name does not substitute for an environment tag. Nor does a namespace automatically become `env` across all signals without an appropriate mapping mechanism.
 
-### 1.2. Tag môi trường và ranh giới truy cập có vai trò khác nhau
+### 1.2. Environment tags and access boundaries serve different roles
 
-Tag `env:prod` giúp lọc, phân nhóm và tương quan dữ liệu. Nó có ích cho dashboard, truy vấn APM, logs và monitor khi được thu thập nhất quán.
+The tag `env:prod` helps filter, group, and correlate data. It is useful for dashboards, APM queries, logs, and monitors when collected consistently.
 
-Một bộ lọc hiển thị chỉ production không tự tạo ra ranh giới bảo mật cho người dùng. Khả năng hạn chế xem hoặc sửa dữ liệu, đối tượng và hành động phụ thuộc vào cơ chế quyền được hỗ trợ, phạm vi áp dụng cùng cấu hình cụ thể.
+A display filter showing only production does not automatically create a security boundary for users. The ability to restrict viewing or modifying data, objects, and actions depends on supported permission mechanisms, scope of application, and specific configuration.
 
-Vì vậy, khi yêu cầu là “nhóm này chỉ được truy cập dữ liệu kiểm thử”, phải kiểm tra và thực thi bằng cơ chế phân quyền phù hợp. Không dùng một dashboard đã lọc `env:test` làm bằng chứng rằng người dùng không thể truy vấn production ở nơi khác.
+Therefore, when the requirement is "this group may only access test data," it must be checked and enforced using appropriate authorization mechanisms. Do not use a dashboard filtered to `env:test` as proof that the user cannot query production elsewhere.
 
-### 1.3. Site và organization phải được cấu hình đồng bộ
+### 1.3. Site and organization must be configured in sync
 
-Nguồn gửi dữ liệu cần đúng điểm đến theo site và organization. Thông tin xác thực đúng loại nhưng dùng với site hoặc cấu hình đích sai có thể dẫn đến lỗi gửi hoặc khiến dữ liệu không xuất hiện ở nơi nhóm đang quan sát.
+Data senders need the right destination by site and organization. Credentials of the right type used with the wrong site or destination configuration can cause sending failures or prevent data from appearing where the team is observing.
 
-Lựa chọn site liên quan đến yêu cầu triển khai và nơi sử dụng dịch vụ. Một tag region hay một tên organization không tự thay đổi nơi dữ liệu được tiếp nhận và xử lý. Các yêu cầu cụ thể về vị trí dữ liệu cần được xác nhận trên cấu hình cùng phạm vi dịch vụ đang dùng.
+Site selection relates to deployment requirements and where the service is used. A region tag or organization name does not automatically change where data is ingested and processed. Specific data location requirements must be confirmed against the configuration and service scope in use.
 
-## 2. Xác định rõ vai trò của từng môi trường
+## 2. Clearly define the role of each environment
 
-Trước khi tạo tổ chức hoặc cấp khóa, thống nhất mục đích của các môi trường.
+Before creating organizations or issuing keys, align on the purpose of the environments.
 
-| Môi trường | Mục đích chính | Đặc điểm dữ liệu và vận hành |
+| Environment | Primary purpose | Data and operational characteristics |
 | --- | --- | --- |
-| Development (`dev`) | Phát triển và chẩn đoán trong quá trình viết mã | Thay đổi nhanh, tài nguyên ngắn hạn, có thể cần log chi tiết trong phạm vi kiểm soát |
-| Test (`test`) | Kiểm thử tự động hoặc tích hợp | Có dữ liệu thử, traffic theo đợt, lỗi có chủ đích và tài nguyên thường xuyên tạo/xóa |
-| Staging (`staging`) | Diễn tập triển khai và kiểm tra gần điều kiện production | Cần đủ tương đồng về cấu hình và instrumentation để phát hiện khác biệt trước phát hành |
-| Production (`prod`) | Phục vụ công việc hoặc người dùng thực tế | Cần ổn định, truy cập đúng trách nhiệm, cảnh báo có thể dẫn đến phản ứng trực vận hành |
+| Development (`dev`) | Development and diagnostics during coding | Rapid changes, short-lived resources, may need detailed logs within controlled scope |
+| Test (`test`) | Automated or integration testing | Contains synthetic/test data, bursty traffic, intentional errors, and frequently created/deleted resources |
+| Staging (`staging`) | Deployment rehearsal and testing near production conditions | Needs sufficient similarity in configuration and instrumentation to catch differences before release |
+| Production (`prod`) | Serving real work or real users | Needs stability, role-appropriate access, alerts can lead to operational on-call response |
 
-Đây là quy ước ví dụ. Một tổ chức có thể dùng ít hoặc nhiều môi trường hơn, nhưng cần tập giá trị thống nhất. Tránh đồng thời dùng `prod`, `production`, `prd` và `live` cho cùng một ý nghĩa nếu không có lý do và ánh xạ rõ ràng.
+These are example conventions. An organization may use fewer or more environments, but needs a consistent set of values. Avoid simultaneously using `prod`, `production`, `prd`, and `live` for the same meaning without clear reason and mapping.
 
-Một môi trường có traffic thật không nên được gắn `test` chỉ để tránh cảnh báo hoặc giảm mức độ quản lý. Nhãn phải phản ánh mục đích thực tế của workload.
+An environment with real traffic should not be tagged `test` just to avoid alerts or reduce governance. Labels must reflect the actual purpose of the workload.
 
-### Chính sách cho môi trường ngắn hạn
+### Policy for short-lived environments
 
-Các nhánh tính năng hoặc preview có thể được tạo liên tục. Có thể giữ `env` trong một tập giá trị ổn định như `dev` hoặc `test`, rồi dùng một thuộc tính riêng có chủ đích để nhận diện nhóm thử khi cần.
+Feature or preview branches may be created continuously. You can keep `env` within a stable set of values such as `dev` or `test`, and then use a separate intentional attribute to identify test groups when needed.
 
-Không tự động đưa toàn bộ tên nhánh, mã commit hoặc ID mỗi lần chạy vào mọi tag metric. Cardinality có thể tăng nhanh. Cần xác định loại tín hiệu nào cần mức chi tiết đó, khả năng tìm kiếm cần thiết và thời gian giữ dữ liệu.
+Do not automatically put every branch name, commit hash, or per-run ID into every metric tag. Cardinality can grow rapidly. Determine which signal types need that level of detail, what searchability is needed, and the retention period.
 
-## 3. Ba mô hình tổ chức thường gặp
+## 3. Three common organizational models
 
-### 3.1. Một organization cho tất cả môi trường
+### 3.1. One organization for all environments
 
 ```text
 Datadog organization: platform-observability
@@ -70,19 +70,19 @@ Datadog organization: platform-observability
 └─ env:prod
 ```
 
-Mô hình này thuận tiện khi nhóm cần quản lý tập trung và so sánh dữ liệu giữa môi trường. Cấu hình dùng chung, quy ước tag và việc khám phá service có thể đơn giản hơn so với duy trì nhiều tổ chức độc lập.
+This model is convenient when a team needs centralized management and cross-environment data comparison. Shared configuration, tag conventions, and service discovery can be simpler than maintaining multiple independent organizations.
 
-Điều kiện để vận hành tốt gồm:
+Conditions to operate well include:
 
-- Tag môi trường được gắn ổn định ở mọi nguồn quan trọng.
-- Truy vấn, dashboard và monitor thể hiện phạm vi rõ ràng.
-- Phân quyền đáp ứng nhu cầu thực tế; không dựa vào bộ lọc hiển thị để hạn chế truy cập.
-- Thông báo thử nghiệm và production được định tuyến đúng.
-- Ngân sách và khối lượng dữ liệu được theo dõi theo môi trường hoặc chủ sở hữu bằng cách phù hợp.
+- Environment tags are attached reliably across all important sources.
+- Queries, dashboards, and monitors express scope clearly.
+- Permissions meet real needs; do not rely on display filters to restrict access.
+- Test and production notifications are routed properly.
+- Budgets and data volumes are tracked by environment or owner appropriately.
 
-Rủi ro vận hành điển hình là người dùng quên bộ lọc `env`, chia sẻ đối tượng quá rộng hoặc cấu hình một monitor toàn bộ môi trường. Nếu yêu cầu ranh giới dữ liệu không thể đáp ứng bằng quyền và cấu hình có sẵn, cần xem xét cách tách khác.
+Typical operational risks are users forgetting the `env` filter, sharing objects too broadly, or configuring an all-environment monitor. If data boundary requirements cannot be met with available permissions and configuration, consider another separation approach.
 
-### 3.2. Tách production và các môi trường còn lại
+### 3.2. Separating production and remaining environments
 
 ```text
 Datadog organization: company-nonprod
@@ -94,13 +94,13 @@ Datadog organization: company-prod
 └─ env:prod
 ```
 
-Mô hình này tạo ra ranh giới quản trị rõ hơn giữa thử nghiệm và vận hành thực tế. Nó phù hợp khi nhóm muốn kiểm soát người dùng, khóa tích hợp và thay đổi cấu hình production theo một phạm vi riêng.
+This model creates a clearer governance boundary between testing and live operations. It fits when a team wants to control users, integration keys, and production configuration changes within a separate scope.
 
-Đổi lại, cần quản lý cấu hình ở nhiều nơi: dashboard, monitor, tích hợp, quyền, danh tính tự động hóa và quy tắc dữ liệu. Việc so sánh giữa môi trường cũng cần cách làm có chủ đích; không giả định mọi truy vấn hoặc liên kết sẽ tự động chạy xuyên tổ chức.
+In return, configuration must be managed in multiple places: dashboards, monitors, integrations, permissions, automation identities, and data rules. Cross-environment comparison also requires an intentional approach; do not assume all queries or links automatically run across organizations.
 
-Một quyết định quan trọng là đặt staging ở đâu. Nếu staging là nơi thử các cấu hình quan sát có rủi ro, tổ chức ngoài production thường phù hợp. Nếu staging có yêu cầu truy cập hoặc dữ liệu gần production, phải xem xét yêu cầu đó riêng. Tên “staging” tự nó không giải quyết vấn đề nhạy cảm dữ liệu.
+An important decision is where to place staging. If staging is where risky observability configurations are tested, the non-production organization usually fits. If staging has access or data requirements close to production, those requirements must be evaluated separately. The name "staging" itself does not solve data sensitivity issues.
 
-### 3.3. Tách riêng theo từng môi trường hoặc đơn vị
+### 3.3. Separating per environment or unit
 
 ```text
 Datadog organization: company-dev
@@ -109,40 +109,40 @@ Datadog organization: company-staging
 Datadog organization: company-prod
 ```
 
-Hoặc tổ chức có thể tách theo đơn vị kinh doanh, sản phẩm hay một ranh giới quản trị khác. Mô hình nhiều tổ chức hữu ích khi cần quyền và trách nhiệm quản lý độc lập rõ ràng.
+Or an organization can be split by business unit, product, or another governance boundary. The multi-organization model is useful when clear independent management permissions and responsibilities are needed.
 
-Độ phức tạp tăng theo số tổ chức: nhiều cấu hình cần đồng bộ, nhiều nơi phải kiểm tra quyền và nhiều đường gửi dữ liệu phải được xác nhận. Cần có quy trình tạo, cập nhật và loại bỏ cấu hình thay vì sao chép thủ công không kiểm soát.
+Complexity increases with the number of organizations: more configurations to synchronize, more places to audit permissions, and more data paths to verify. A process is needed to create, update, and retire configurations rather than uncontrolled manual copying.
 
-Khả năng nhiều tổ chức và các tính năng quản lý liên quan phụ thuộc tài khoản cùng dịch vụ được sử dụng. Cần xác nhận khả năng thực tế trước khi lấy mô hình này làm điều kiện bắt buộc cho một thiết kế.
+Multi-organization capabilities and related management features depend on the account and services used. Verify actual capability before making this model a mandatory premise for a design.
 
-## 4. Chọn mô hình bằng các tiêu chí cụ thể
+## 4. Choose a model using concrete criteria
 
-| Tiêu chí | Một organization, phân biệt bằng môi trường | Production riêng | Nhiều organization theo môi trường hoặc đơn vị |
+| Criterion | One organization, distinguished by environment | Separate production | Multiple organizations by environment or unit |
 | --- | --- | --- | --- |
-| Quản lý cấu hình | Ít nơi cần duy trì | Có hai phạm vi chính | Nhiều phạm vi cần tự động hóa và kiểm soát lệch cấu hình |
-| Phân tách quản trị | Phụ thuộc cơ chế quyền trong cùng tổ chức | Rõ hơn ở ranh giới production | Rõ theo ranh giới đã thiết kế |
-| So sánh dữ liệu | Thường thuận tiện trong cùng phạm vi tổ chức | Cần thao tác hoặc công cụ phù hợp giữa hai phạm vi | Cần kế hoạch rõ cho nhiều phạm vi |
-| Thử thay đổi cấu hình | Cần kiểm soát ảnh hưởng lên đối tượng dùng chung | Có nơi ngoài production để thử | Có thể thử độc lập nhưng phải quản lý việc đưa thay đổi sang nơi khác |
-| Quản lý khóa và tích hợp | Cần phân loại kỹ trong cùng tổ chức | Dễ chia theo production và phần còn lại | Số lượng cấu hình và khóa tăng |
-| Theo dõi sử dụng | Cần phân nhóm dữ liệu đáng tin cậy | Tách được hai phạm vi vận hành chính | Có thể tách theo thiết kế nhưng vẫn cần hiểu cách ghi nhận sử dụng |
+| Configuration management | Fewer places to maintain | Two main scopes | Many scopes requiring automation and drift control |
+| Governance separation | Depends on permission mechanisms within the same org | Clearer at the production boundary | Clear along designed boundaries |
+| Data comparison | Usually convenient within the same org scope | Requires appropriate operations or tools between two scopes | Requires a clear plan across multiple scopes |
+| Testing config changes | Must control impact on shared objects | Has a non-production place to test | Can test independently, but must manage promoting changes elsewhere |
+| Key and integration management | Requires careful classification within the same org | Easy to split into production and the rest | Number of configs and keys increases |
+| Usage tracking | Requires reliable data grouping | Separates two main operational scopes | Can separate by design, but still need to understand how usage is recorded |
 
-Quy trình ra quyết định nên đi từ yêu cầu:
+The decision process should start from requirements:
 
-1. Ai cần xem và ai cần sửa dữ liệu, dashboard, monitor, tích hợp?
-2. Có ranh giới nào bắt buộc phải quản lý độc lập không?
-3. Dữ liệu production có khác biệt đáng kể về mức nhạy cảm hoặc trách nhiệm vận hành không?
-4. Có cần so sánh trực tiếp các môi trường thường xuyên không?
-5. Nhóm có đủ khả năng duy trì nhiều tổ chức mà không lệch cấu hình không?
-6. Mô hình dự kiến có được hỗ trợ trong tài khoản thực tế không?
-7. Khi thay đổi tổ chức, đường gửi dữ liệu và quy trình người dùng sẽ được chuyển đổi như thế nào?
+1. Who needs to view and who needs to modify data, dashboards, monitors, and integrations?
+2. Are there any boundaries that must be managed independently?
+3. Does production data differ significantly in sensitivity or operational responsibility?
+4. Is frequent direct comparison across environments needed?
+5. Does the team have the capacity to maintain multiple organizations without configuration drift?
+6. Is the planned model supported in the actual account?
+7. When changing organizations, how will data paths and user workflows be transitioned?
 
-Số lượng organization lớn hơn không tự làm hệ thống quan sát tốt hơn. Nó chỉ có ích khi ranh giới bổ sung giải quyết một nhu cầu cụ thể và có người vận hành ranh giới đó.
+A larger number of organizations does not automatically make observability better. It is only useful when the additional boundary solves a specific need and someone operates that boundary.
 
-## 5. Xây dựng hợp đồng nhận diện môi trường
+## 5. Build an environment identity contract
 
-Dù chọn mô hình nào, dữ liệu vẫn cần có ngữ cảnh nhất quán. Một hợp đồng nhận diện mô tả nguồn được phép gửi đến đâu và phải mang những thuộc tính nào.
+Whichever model is chosen, data still needs consistent context. An identity contract describes where a source is allowed to send and which attributes it must carry.
 
-Ví dụ dưới đây là tài liệu thiết kế, không phải cấu hình Datadog dùng trực tiếp:
+The example below is a design document, not a Datadog configuration used directly:
 
 ```yaml
 workload:
@@ -162,257 +162,257 @@ required_context:
   version: 2026.11.29.1
 ```
 
-Các điểm cần thống nhất:
+Points to align on:
 
-- `service` định danh ứng dụng theo quy ước ổn định, không tùy tiện thay đổi theo môi trường.
-- `env` là một giá trị được cho phép cho lần triển khai đó.
-- `version` nhận diện phiên bản triển khai để đối chiếu thay đổi.
-- Điểm đến và tham chiếu khóa được lấy từ cấu hình triển khai phù hợp.
-- Chủ sở hữu có thể được xác định từ tag hoặc cơ chế quản lý được chọn.
+- `service` identifies the application by a stable convention, not changing arbitrarily by environment.
+- `env` is an allowed value for that deployment.
+- `version` identifies the deployed version to correlate changes.
+- Destination and key reference are taken from the appropriate deployment configuration.
+- Owner can be identified from tags or the chosen management mechanism.
 
-Datadog sử dụng các tag `service`, `env` và `version` trong cách gắn tag thống nhất để hỗ trợ tương quan dữ liệu. Cách cung cấp các tag này phụ thuộc Agent, thư viện, loại workload và tích hợp. Cần kiểm chứng trên dữ liệu nhận được thay vì chỉ nhìn cấu hình nguồn.
+Datadog uses `service`, `env`, and `version` tags in unified tagging to support data correlation. How these tags are supplied depends on the Agent, library, workload type, and integration. Verify on received data rather than only looking at source configuration.
 
-### 5.1. Giữ tên service ổn định giữa các môi trường
+### 5.1. Keep service names stable across environments
 
-Ví dụ `checkout-api` có thể tồn tại ở cả `test` và `prod`, được phân biệt bằng `env`. Nếu đặt tên thành `checkout-test`, `test-checkout-api` và `checkout-production` không có quy ước nhất quán, việc tái sử dụng truy vấn và so sánh phiên bản sẽ khó hơn.
+For example, `checkout-api` can exist in both `test` and `prod`, distinguished by `env`. Naming them `checkout-test`, `test-checkout-api`, and `checkout-production` without a consistent convention makes query reuse and version comparison harder.
 
-Có thể tồn tại lý do hợp lệ để dùng tên khác, nhưng cần hiểu hệ quả lên tương quan, nhóm service và các cấu hình phụ thuộc tên đó.
+Valid reasons may exist to use different names, but understand the consequences for correlation, service grouping, and configurations that depend on that name.
 
-### 5.2. Tránh giá trị môi trường mâu thuẫn
+### 5.2. Avoid conflicting environment values
 
-Một workload không nên bị gắn đồng thời hai giá trị môi trường mâu thuẫn do nhiều lớp cấu hình. Ví dụ biến môi trường ứng dụng nói `staging` nhưng tag ở cấu hình thu thập lại nói `prod`.
+A workload should not be tagged with two conflicting environment values simultaneously across configuration layers. For example, an application environment variable says `staging` while the collector configuration tag says `prod`.
 
-Khi có nhiều nơi có thể cấp tag, xác định nguồn cấu hình chuẩn, quy tắc ưu tiên theo tích hợp và cách phát hiện xung đột. Một truy vấn thấy cả hai giá trị không chứng minh rằng workload thật sự chạy ở hai môi trường.
+When multiple places can supply tags, determine the canonical configuration source, integration precedence rules, and how to detect conflicts. A query showing both values does not prove the workload actually runs in both environments.
 
-### 5.3. Nhận diện đúng hạ tầng dùng chung
+### 5.3. Identify shared infrastructure accurately
 
-Một cluster hoặc host có thể phục vụ nhiều workload ở nhiều phạm vi. Không gắn toàn bộ tài nguyên là `prod` chỉ vì có một ứng dụng production chạy trên đó nếu điều đó làm sai nghĩa các dữ liệu khác.
+A cluster or host may serve multiple workloads across multiple scopes. Do not tag the entire resource as `prod` just because one production application runs on it if doing so distorts the meaning of other data.
 
-Tách góc nhìn hạ tầng dùng chung với góc nhìn workload. Chỉ gán service và môi trường khi có quan hệ rõ ràng, rồi dùng các thuộc tính cluster, namespace hoặc tài nguyên để nối ngữ cảnh phù hợp.
+Separate the shared infrastructure view from the workload view. Only assign service and environment when there is a clear relationship, and use cluster, namespace, or resource attributes to link appropriate context.
 
-## 6. Quản lý người dùng và quyền theo nhiệm vụ
+## 6. Manage users and permissions by task
 
-### 6.1. Bắt đầu bằng ma trận hành động
+### 6.1. Start with an action matrix
 
-Đừng chỉ hỏi ai có tài khoản. Hãy xác định họ cần thực hiện hành động nào.
+Do not only ask who has an account. Identify what actions they need to perform.
 
-| Nhóm công việc | Nhu cầu điển hình | Phạm vi cần cân nhắc |
+| Job group | Typical needs | Scope to consider |
 | --- | --- | --- |
-| Lập trình viên | Xem telemetry, chẩn đoán ứng dụng, chỉnh đối tượng thử nghiệm | Môi trường và service phụ trách; quyền sửa production theo quy trình |
-| Người trực vận hành | Điều tra production, xử lý monitor và thông báo | Service hoặc phạm vi trực; khả năng đọc đủ dữ liệu để xử lý |
-| Nhóm nền tảng | Quản lý chuẩn thu thập, tích hợp, cấu hình dùng chung | Phạm vi quản trị cần thiết và khả năng kiểm tra thay đổi |
-| Người xem nghiệp vụ hoặc báo cáo | Xem thông tin đã được lựa chọn | Dữ liệu và đối tượng phù hợp với trách nhiệm |
-| Pipeline tự động hóa | Tạo/cập nhật một tập cấu hình cụ thể | Các quyền hành động tối thiểu và organization đích |
+| Developer | View telemetry, diagnose applications, edit test objects | Responsible environments and services; production modification permissions per process |
+| On-call operator | Investigate production, handle monitors and notifications | On-call services or scope; sufficient read access to resolve issues |
+| Platform team | Manage collection standards, integrations, shared configurations | Needed administrative scope and change auditability |
+| Business or report viewer | View selected information | Data and objects matching responsibilities |
+| Automation pipeline | Create/update a specific set of configurations | Least-privilege action permissions and target organization |
 
-Cơ chế thực thi phải dựa trên quyền, vai trò và các khả năng hạn chế được tài khoản hỗ trợ. Có quyền xem một dashboard không đồng nghĩa đã có đủ hoặc chỉ có đúng quyền cần thiết với mọi nguồn dữ liệu liên quan.
+Enforcement must rely on permissions, roles, and restriction capabilities supported by the account. Having permission to view a dashboard does not mean having sufficient—or only the exact necessary—permissions across all related data sources.
 
-### 6.2. Tách nhu cầu đọc và thay đổi
+### 6.2. Separate read and change needs
 
-Người cần điều tra sự cố có thể cần đọc nhiều loại tín hiệu nhưng không cần sửa tích hợp hoặc quản lý khóa. Một pipeline cập nhật dashboard cũng không nhất thiết cần quyền thay đổi mọi cấu hình tổ chức.
+Someone investigating incidents may need to read many signal types without needing to edit integrations or manage keys. A pipeline updating dashboards does not necessarily need permission to change every organizational configuration.
 
-Cấp quyền theo nhiệm vụ giúp giảm thay đổi ngoài ý muốn và làm rõ trách nhiệm. Với production, cần xác định ai có thể sửa monitor, tắt thông báo, thay đổi pipeline xử lý hoặc chính sách dữ liệu, vì các hành động này có thể ảnh hưởng khả năng phát hiện sự cố.
+Granting permissions by task helps reduce unintended changes and clarifies accountability. For production, define who can edit monitors, mute notifications, modify processing pipelines, or change data policies, because these actions can affect incident detection capability.
 
-### 6.3. Vòng đời danh tính phải được quản lý
+### 6.3. Identity lifecycle must be managed
 
-Khi một người chuyển nhóm hoặc rời tổ chức, quyền truy cập cần được cập nhật. Nếu có nhiều organization, rà soát từng phạm vi liên quan thay vì giả định một thay đổi ở nơi này đã có hiệu lực ở mọi nơi khác.
+When a person changes teams or leaves the organization, access permissions must be updated. If there are multiple organizations, review each relevant scope rather than assuming a change in one place took effect everywhere else.
 
-Với SSO, nhóm và danh tính tự động hóa, kiểm tra khả năng ánh xạ cùng hành vi cấp hoặc thu hồi quyền theo cấu hình thực tế. Các hành động tự động nên dùng danh tính và cơ chế được thiết kế cho mục đích đó khi được hỗ trợ, để giảm phụ thuộc vào tài khoản cá nhân.
+With SSO, groups, and automation identities, check mapping capabilities as well as provisioning or revocation behavior in actual configuration. Automated actions should use identities and mechanisms designed for that purpose when supported, to reduce reliance on personal accounts.
 
-## 7. Quản lý khóa và cấu hình tích hợp theo môi trường
+## 7. Manage keys and integration configs by environment
 
-### 7.1. Phân biệt chức năng xác thực
+### 7.1. Distinguish authentication functions
 
-Datadog có các cơ chế khóa và xác thực phục vụ những nhu cầu khác nhau. API key thường tham gia xác thực dữ liệu gửi vào organization. Các hành động API quản trị hoặc truy vấn có thể cần thêm application key, phạm vi quyền hoặc cơ chế xác thực tương ứng với endpoint.
+Datadog has key and authentication mechanisms serving different needs. An API key typically participates in authenticating data sent into an organization. Administrative or query API actions may require an additional application key, permission scopes, or authentication mechanisms corresponding to the endpoint.
 
-Không sử dụng một loại khóa cho mọi mục đích theo suy đoán. Cần xác định endpoint, thao tác và quyền thực sự cần dùng.
+Do not use one key type for every purpose by guesswork. Identify the endpoint, operation, and permissions actually needed.
 
-Trong cùng một organization, đặt tên API key theo môi trường có thể giúp quản lý, luân chuyển và truy tìm nguồn sử dụng. Tên đó không tự tạo ra giới hạn rằng khóa chỉ có thể gửi dữ liệu với một giá trị `env` nhất định. Nếu cần ràng buộc chặt việc gửi vào một phạm vi, thiết kế phải xem xét ranh giới tổ chức và các cơ chế kiểm soát được hỗ trợ.
+Within the same organization, naming API keys by environment can help with management, rotation, and tracing usage sources. That name does not automatically create a restriction that the key can only send data with a certain `env` value. If strict enforcement of sending into a scope is needed, design must consider organizational boundaries and supported controls.
 
-### 7.2. Tách tham chiếu bí mật cho production
+### 7.2. Separate secret references for production
 
-Một cấu trúc tham chiếu hợp lý có thể như sau:
+A reasonable reference structure might look like:
 
 ```text
-Cấu hình triển khai test
-  → tham chiếu bí mật test
-  → điểm đến đã duyệt cho test
+Test deployment configuration
+  → test secret reference
+  → approved destination for test
 
-Cấu hình triển khai production
-  → tham chiếu bí mật production
-  → điểm đến đã duyệt cho production
+Production deployment configuration
+  → production secret reference
+  → approved destination for production
 ```
 
-Không cần đưa giá trị khóa thật vào tài liệu hoặc repository để mô tả thiết kế. Pipeline lấy khóa qua hệ thống quản lý bí mật và chỉ cấp cho thành phần cần sử dụng.
+There is no need to put real key values into documentation or repositories to describe the design. Pipelines fetch keys through a secret management system and supply them only to components that need them.
 
-Việc tách khóa giúp luân chuyển một phạm vi mà ít ảnh hưởng đến phạm vi khác, nhưng hiệu quả phụ thuộc cách phân phối và kiểm soát cấu hình. Nếu mọi pipeline đều đọc được mọi bí mật, tên khóa khác nhau chưa đủ tạo ra ranh giới mong muốn.
+Separating keys helps rotate one scope with minimal impact on another, but effectiveness depends on how configurations are distributed and controlled. If every pipeline can read every secret, different key names alone are not enough to create the desired boundary.
 
-### 7.3. Tích hợp cloud phải có phạm vi rõ
+### 7.3. Cloud integrations must have clear scope
 
-Khi thêm cloud account, cluster hoặc dịch vụ bên ngoài, ghi lại:
+When adding a cloud account, cluster, or external service, record:
 
-- Nguồn tài nguyên và môi trường thực tế.
-- Organization nhận dữ liệu.
-- Site và đường vận chuyển nếu có.
-- Quyền mà tích hợp sử dụng.
-- Loại dữ liệu được thu thập.
-- Chủ sở hữu cùng cách xử lý khi tích hợp lỗi.
+- Actual resource source and environment.
+- Organization receiving data.
+- Site and transport path if applicable.
+- Permissions used by the integration.
+- Data types collected.
+- Owner and handling procedure when the integration fails.
 
-Cần tránh cùng một nguồn bị thu thập nhiều lần ngoài ý muốn qua các tích hợp khác nhau. Dữ liệu lặp có thể làm sai cách đọc và tăng khối lượng sử dụng.
+Avoid unintentionally collecting the same source multiple times across different integrations. Duplicate data can skew readings and increase usage volume.
 
-### 7.4. Kiểm chứng sau mỗi lần thay đổi khóa hoặc điểm đến
+### 7.4. Verify after every key or destination change
 
-Sau khi luân chuyển khóa hoặc đổi cấu hình, kiểm tra dữ liệu mới từ nguồn đã chọn. Chỉ xác nhận thành phần đã khởi động lại hoặc không báo lỗi chưa đủ chứng minh dữ liệu đến đúng nơi.
+After rotating keys or changing configurations, check new data from the selected source. Confirming only that the component restarted or reported no errors is not enough to prove data reached the right place.
 
-Có thể dùng một dấu vết thử được phép trong log hoặc trace, rồi xác nhận organization, service, môi trường và timestamp. Với metrics, dùng một phép thử có tên và tag ổn định để tránh tạo chuỗi mới liên tục.
+You can use an authorized test marker in a log or trace, then confirm the organization, service, environment, and timestamp. For metrics, use a test with a stable name and tags to avoid creating new series continuously.
 
-## 8. Tổ chức dashboard, monitor và thông báo
+## 8. Organize dashboards, monitors, and notifications
 
-### 8.1. Đặt phạm vi trong tên và truy vấn
+### 8.1. Put scope in names and queries
 
-Một tên monitor như `[prod][checkout-api] Tỷ lệ lỗi tăng` giúp người nhận nhận diện nhanh phạm vi. Tuy nhiên, truy vấn bên trong vẫn phải lọc đúng môi trường và service; tên hiển thị không ràng buộc nội dung truy vấn.
+A monitor name like `[prod][checkout-api] Error rate increased` helps recipients quickly identify scope. However, the inner query must still filter the right environment and service; the display name does not constrain the query content.
 
-Dashboard có biến môi trường hỗ trợ chuyển góc nhìn, nhưng cần giá trị mặc định và cách trình bày rõ ràng. Với góc nhìn dùng khi trực vận hành production, hạn chế khả năng vô tình đọc dữ liệu tổng hợp từ môi trường thử nghiệm bằng thiết kế đối tượng phù hợp.
+Dashboards with environment variables support switching views, but need clear defaults and presentation. For views used during production on-call, minimize the chance of accidentally reading aggregated data from test environments through appropriate object design.
 
-### 8.2. Tách đường thông báo thử nghiệm
+### 8.2. Separate test notification paths
 
-| Loại thông báo | Đích phù hợp theo thiết kế |
+| Notification type | Appropriate destination by design |
 | --- | --- |
-| Lỗi có chủ đích trong bài thử | Nơi nhận dành cho thử nghiệm |
-| Monitor test chưa sẵn sàng | Người hoặc nhóm đang xây dựng, theo quy trình thử |
-| Sự cố production cần hành động | Nhóm chịu trách nhiệm và đường trực vận hành |
-| Thông tin phát triển ít khẩn cấp | Nơi nhận phục vụ công việc phát triển |
+| Intentional errors in tests | Destination dedicated to testing |
+| Unready test monitors | Person or team building them, per test workflow |
+| Actionable production incidents | Responsible team and production on-call path |
+| Low-urgency development info | Destination serving development work |
 
-Đích thực tế phụ thuộc tổ chức. Điều cần bảo đảm là một bài thử thông báo không vô tình tạo báo động production và một sự cố production không bị gửi vào nơi không có người theo dõi.
+Actual destinations depend on the organization. What must be ensured is that a notification test does not accidentally trigger a production alarm and a production incident is not sent somewhere nobody monitors.
 
-Các cấu hình im lặng, bảo trì hoặc suppression cũng cần đúng phạm vi. Một điều kiện quá rộng có thể làm mất thông báo của những service hoặc môi trường không liên quan.
+Silence, maintenance, or suppression configurations also need the right scope. An overly broad condition can suppress notifications for unrelated services or environments.
 
-### 8.3. Tái sử dụng cấu hình có tham số
+### 8.3. Reuse parameterized configurations
 
-Khi nhiều organization cùng cần dashboard hoặc monitor tương tự, có thể quản lý cấu hình bằng mã hoặc một quy trình tự động hóa được hỗ trợ. Cần tách phần dùng chung và phần phụ thuộc môi trường:
+When multiple organizations need similar dashboards or monitors, configuration can be managed as code or through a supported automation workflow. Separate shared parts from environment-dependent parts:
 
 ```text
-Phần dùng chung
-  - ý nghĩa metric
-  - cấu trúc dashboard
-  - mẫu thông báo
-  - truy vấn nền theo service
+Shared parts
+  - metric meaning
+  - dashboard layout
+  - notification template
+  - base query by service
 
-Tham số môi trường
-  - organization và site đích
-  - env, region hoặc cluster
-  - ngưỡng phù hợp tải thực tế
-  - nơi nhận và người chịu trách nhiệm
-  - tham chiếu bí mật cho tự động hóa
+Environment parameters
+  - target organization and site
+  - env, region, or cluster
+  - thresholds appropriate to real load
+  - recipients and responsible owners
+  - secret references for automation
 ```
 
-Không sao chép nguyên một monitor test sang production rồi giả định mọi tham số đã phù hợp. Lưu lượng, dữ liệu đến muộn, yêu cầu phản ứng và hành vi dữ liệu thiếu có thể khác nhau.
+Do not copy a test monitor verbatim to production and assume all parameters are already appropriate. Traffic, late-arriving data, response requirements, and missing-data behavior can differ.
 
-## 9. Theo dõi chi phí theo môi trường và chủ sở hữu
+## 9. Track costs by environment and owner
 
-Tách organization không tự làm giảm lượng dữ liệu được tạo hoặc tổng chi phí. Giá trị của việc tách là tạo ranh giới quản lý rõ hơn khi mô hình sử dụng hỗ trợ điều đó.
+Separating organizations does not automatically reduce generated data volume or total cost. The value of separation is creating clearer management boundaries when the usage model supports it.
 
-Các nguồn cần theo dõi gồm:
+Sources to monitor include:
 
-- Số chuỗi metric và những chiều tag tạo nhiều tổ hợp.
-- Khối lượng log từ môi trường phát triển và kiểm thử tải.
-- Phạm vi instrumentation cùng lựa chọn lấy mẫu traces.
-- Các lựa chọn lập chỉ mục, tìm kiếm và lưu giữ theo loại dữ liệu.
-- Tài nguyên ngắn hạn tiếp tục gửi dữ liệu ngoài nhu cầu.
-- Dữ liệu lặp do cấu hình thu thập chồng nhau.
+- Number of metric series and tag dimensions creating many combinations.
+- Log volume from development and load testing environments.
+- Instrumentation scope and trace sampling choices.
+- Indexing, search, and retention choices per data type.
+- Short-lived resources continuing to send data beyond need.
+- Duplicate data due to overlapping collection configurations.
 
-Development có thể cần log chi tiết hơn để chẩn đoán, nhưng điều đó nên có phạm vi và thời gian rõ. Production có thể cần dữ liệu đủ đại diện và đủ bằng chứng cho sự cố hiếm. Không áp dụng cùng một chính sách khối lượng cho mọi môi trường chỉ vì dùng chung một organization.
+Development may need more detailed logs for diagnostics, but that should have clear scope and duration. Production may need representative data and sufficient evidence for rare incidents. Do not apply the same volume policy to every environment just because they share one organization.
 
-Nên có người chịu trách nhiệm cho từng nguồn lớn hoặc service. Khi chi phí tăng, nhóm cần biết điều đó đến từ lưu lượng hợp lệ, thay đổi logging, tag mới hay cấu hình thu thập lặp.
+There should be an owner for each major source or service. When costs rise, the team needs to know whether it comes from legitimate traffic, logging changes, new tags, or duplicate collection configurations.
 
-## 10. Ví dụ thiết kế cho một nhóm có ba giai đoạn triển khai
+## 10. Design example for a team with three deployment stages
 
-Giả sử một nhóm có `checkout-api` chạy ở development, staging và production. Production phục vụ người dùng thật; development thường xuyên tạo/xóa workload; staging dùng để diễn tập phát hành.
+Suppose a team has `checkout-api` running in development, staging, and production. Production serves real users; development frequently creates/deletes workloads; staging is used for release rehearsals.
 
-Nhóm chọn hai organization sau khi xác nhận khả năng tài khoản và yêu cầu quyền:
+The team chooses two organizations after confirming account capabilities and permission requirements:
 
 ```mermaid
 flowchart LR
-    D[Development workloads] --> N[Organization ngoài production]
+    D[Development workloads] --> N[Non-production organization]
     S[Staging workloads] --> N
-    P[Production workloads] --> O[Organization production]
-    N --> NT[Dashboard và nơi nhận ngoài production]
-    O --> PT[Dashboard và đường trực production]
+    P[Production workloads] --> O[Production organization]
+    N --> NT[Non-production dashboards and destinations]
+    O --> PT[Production dashboards and on-call path]
 ```
 
-### 10.1. Quy ước dữ liệu
+### 10.1. Data conventions
 
-| Mục | Development | Staging | Production |
+| Item | Development | Staging | Production |
 | --- | --- | --- | --- |
 | `service` | `checkout-api` | `checkout-api` | `checkout-api` |
 | `env` | `dev` | `staging` | `prod` |
-| `version` | Phiên bản build thử | Phiên bản chuẩn bị phát hành | Phiên bản đã phát hành |
-| Organization đích | Ngoài production | Ngoài production | Production |
-| Nơi nhận thông báo | Nhóm phát triển/thử nghiệm | Nhóm diễn tập | Nhóm chịu trách nhiệm production |
-| Bí mật triển khai | Tham chiếu dev | Tham chiếu staging | Tham chiếu production |
+| `version` | Test build version | Release-candidate version | Released version |
+| Target organization | Non-production | Non-production | Production |
+| Notification destination | Development/testing team | Rehearsal team | Production responsible team |
+| Deployment secret | Dev reference | Staging reference | Production reference |
 
-### 10.2. Kiểm chứng đường đi
+### 10.2. Verify the path
 
-Nhóm thực hiện một request thử trong mỗi môi trường rồi xác nhận:
+The team executes one test request in each environment and confirms:
 
-1. Dữ liệu đến đúng organization.
-2. `service`, `env` và `version` có giá trị dự kiến.
-3. Các nguồn metric, log và trace chính không mâu thuẫn về môi trường.
-4. Người dùng thử có đúng khả năng đọc và sửa theo vai trò đã thiết kế.
-5. Một monitor thử có truy vấn đúng môi trường và gửi đúng nơi nhận.
-6. Thay đổi cấu hình dùng chung có thể được đưa sang production theo quy trình kiểm soát.
+1. Data arrives at the right organization.
+2. `service`, `env`, and `version` have the expected values.
+3. Core metric, log, and trace sources do not conflict on environment.
+4. Test users have the right read and edit capabilities per the designed roles.
+5. A test monitor queries the right environment and sends to the right destination.
+6. Shared configuration changes can be promoted to production through a controlled process.
 
-### 10.3. Tình huống gửi nhầm môi trường
+### 10.3. Misrouted environment scenario
 
-Sau một thay đổi pipeline triển khai, staging bị cấu hình dùng điểm đến production. Dashboard production xuất hiện thêm traffic có `env:staging`.
+After a deployment pipeline change, staging is configured to use the production destination. Production dashboards show additional traffic with `env:staging`.
 
-Bộ lọc production chặt chẽ có thể giảm ảnh hưởng đến một số biểu đồ hoặc monitor, nhưng dữ liệu vẫn đã được gửi sai ranh giới. Cần xử lý nguồn cấu hình và bí mật, xác định phạm vi dữ liệu đã gửi, kiểm tra các đối tượng truy vấn rộng và đánh giá tác động theo quy trình quản lý dữ liệu của tổ chức.
+Strict production filters can reduce impact on some charts or monitors, yet data was still sent across the wrong boundary. Fix the configuration source and secret, determine the scope of sent data, check broad query objects, and assess impact per the organization's data management process.
 
-Sau khi sửa, kiểm tra bằng dữ liệu mới và xác nhận cả organization lẫn tag. Không chỉ sửa `env` thành `prod` để dữ liệu vừa gửi khớp với nơi nhận, vì điều đó làm sai danh tính workload.
+After fixing, verify with new data and confirm both organization and tags. Do not merely change `env` to `prod` so newly sent data matches the destination, because that falsifies workload identity.
 
-## 11. Chuyển từ mô hình dùng chung sang tách production
+## 11. Migrating from a shared model to separating production
 
-Nếu tổ chức phát triển và cần thay đổi cấu trúc, nên chuyển theo kế hoạch có thể kiểm chứng.
+If an organization grows and needs a structural change, migrate according to a verifiable plan.
 
-1. **Lập danh mục nguồn và đối tượng:** service, integration, khóa, dashboard, monitor, pipeline, người dùng và danh tính tự động hóa liên quan.
-2. **Xác định nơi đích:** organization, site, quyền và người chịu trách nhiệm cho production.
-3. **Chuẩn bị cấu hình đích:** giữ ngữ nghĩa service/env/version, điều chỉnh truy vấn, nơi nhận và tham chiếu bí mật.
-4. **Kiểm tra một phạm vi nhỏ:** dùng workload hoặc nguồn được phép để xác nhận dữ liệu và thông báo.
-5. **Chuyển nguồn theo nhóm:** ghi lại thời điểm để phân biệt dữ liệu trước và sau chuyển đổi.
-6. **Kiểm tra khả năng điều tra:** dữ liệu mới có thể truy vấn, liên kết chính hoạt động và monitor có trạng thái hợp lý.
-7. **Ngừng đường cũ theo kế hoạch:** tránh dữ liệu lặp và khóa không còn cần nhưng vẫn được dùng.
-8. **Cập nhật tài liệu vận hành:** người dùng biết tìm dữ liệu mới ở đâu và lịch sử cũ còn ở phạm vi nào.
+1. **Inventory sources and objects:** services, integrations, keys, dashboards, monitors, pipelines, users, and related automation identities.
+2. **Define the target:** organization, site, permissions, and owners for production.
+3. **Prepare target configuration:** preserve service/env/version semantics, adjust queries, destinations, and secret references.
+4. **Test a small scope:** use an authorized workload or source to confirm data and notifications.
+5. **Migrate sources in batches:** record timestamps to distinguish pre- and post-migration data.
+6. **Verify investigation capability:** new data is queryable, key correlations work, and monitors have reasonable states.
+7. **Decommission the old path as planned:** avoid duplicate data and unused keys still remaining active.
+8. **Update operational documentation:** users know where to find new data and which scope holds old history.
 
-Không mặc định rằng lịch sử telemetry và mọi đối tượng sẽ tự chuyển sang tổ chức mới. Khả năng chuyển, xuất hoặc truy cập phụ thuộc từng loại dữ liệu và công cụ hỗ trợ. Kế hoạch cần ghi rõ khoảng thời gian nào được tra cứu ở đâu.
+Do not assume telemetry history and all objects will automatically transfer to the new organization. Transfer, export, or access capabilities depend on each data type and supported tools. The plan needs to specify which time range is queried where.
 
-Nếu cần chạy hai đường gửi tạm thời để kiểm chứng, phải hiểu hỗ trợ kỹ thuật và tác động khối lượng trước khi thực hiện. Phạm vi chồng lấn cần có thời hạn cùng tiêu chí kết thúc.
+If two sending paths must run temporarily for verification, understand technical support and volume impact before doing so. Overlap scope needs a deadline and exit criteria.
 
-## 12. Các lỗi tổ chức thường gặp
+## 12. Common organizational mistakes
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | How to improve |
 | --- | --- | --- |
-| Dùng dashboard lọc môi trường như ranh giới quyền | Người dùng có thể vẫn truy cập dữ liệu ngoài phạm vi mong muốn | Xác nhận cơ chế phân quyền thực tế, chọn ranh giới tổ chức khi phù hợp |
-| Một giá trị `env` có nhiều cách viết | Truy vấn và monitor bỏ sót hoặc chia nhỏ dữ liệu | Áp dụng tập giá trị chuẩn và kiểm tra tại nguồn |
-| Dùng chung bí mật ở mọi pipeline | Khó luân chuyển, khó kiểm soát điểm đến | Tách tham chiếu theo phạm vi và giới hạn bên được đọc |
-| Chỉ dựa vào tên khóa để giới hạn môi trường | Hiểu sai khả năng của khóa | Kiểm tra quyền và ràng buộc được hỗ trợ thực sự |
-| Sao chép monitor mà không thay người nhận | Thử nghiệm làm nhiễu production hoặc sự cố không đến đúng người | Tham số hóa môi trường, nơi nhận và kiểm chứng đầu cuối |
-| Tách nhiều organization nhưng không quản lý cấu hình | Dashboard, quyền và monitor lệch nhau | Có chủ sở hữu, quy trình đồng bộ và xác minh thay đổi |
-| Gắn mọi dữ liệu hạ tầng dùng chung là production | Phạm vi dữ liệu bị hiểu sai | Phân biệt tài nguyên dùng chung với ngữ cảnh workload |
-| Quên nguồn cloud hoặc collector trung gian | Dữ liệu tiếp tục đến sai nơi sau chuyển đổi | Lập bản đồ mọi tuyến thu thập và xác minh từng tuyến |
-| Tách organization để kỳ vọng tự giảm chi phí | Khối lượng dữ liệu không giảm như dự kiến | Theo dõi nguồn sử dụng và điều chỉnh chính sách thu thập thực tế |
+| Using environment-filtered dashboards as permission boundaries | Users may still access data outside intended scope | Verify actual permission mechanisms, choose organizational boundaries when appropriate |
+| Multiple spellings for one `env` value | Queries and monitors miss or fragment data | Enforce a standard value set and validate at source |
+| Sharing secrets across all pipelines | Hard to rotate, hard to control destinations | Separate references by scope and restrict who can read them |
+| Relying only on key names to limit environments | Misunderstanding key capabilities | Check actual supported permissions and constraints |
+| Copying monitors without changing recipients | Tests create production noise or incidents miss the right person | Parameterize environment, recipients, and verify end-to-end |
+| Splitting into many organizations without managing config | Dashboards, permissions, and monitors drift apart | Have owners, sync processes, and change verification |
+| Tagging all shared infrastructure data as production | Data scope is misinterpreted | Distinguish shared resources from workload context |
+| Forgetting cloud sources or intermediate collectors | Data continues arriving at the wrong place after migration | Map every collection pipeline and verify each one |
+| Splitting organizations expecting automatic cost reduction | Data volume does not decrease as expected | Track usage sources and adjust actual collection policies |
 
-## 13. Bài thực hành thiết kế
+## 13. Design practice exercise
 
-Chọn một hệ thống có ít nhất hai môi trường. Không cần thay đổi tài khoản thật để hoàn thành phần thiết kế.
+Choose a system with at least two environments. You do not need to modify a real account to complete the design portion.
 
-1. Vẽ quan hệ giữa môi trường, cloud account/cluster, Datadog organization và site.
-2. Chọn một trong các mô hình tổ chức và nêu những yêu cầu mà mô hình giải quyết.
-3. Tạo bảng quy ước `service`, `env`, `version`, chủ sở hữu và nơi nhận thông báo.
-4. Viết ma trận ai cần đọc, ai cần sửa dashboard/monitor và ai quản lý tích hợp.
-5. Mô tả tham chiếu bí mật cho từng đường triển khai, không ghi giá trị khóa.
-6. Chọn một nguồn metric, log và trace rồi xác định cách chứng minh dữ liệu đến đúng nơi.
-7. Thiết kế một phép thử phát hiện cấu hình gửi nhầm môi trường hoặc thiếu tag.
-8. Nêu một nguồn chi phí dễ tăng ở môi trường thử và cách giới hạn mà vẫn giữ khả năng chẩn đoán.
-9. Mô tả cách chuyển một monitor từ môi trường thử sang production, gồm truy vấn, ngưỡng, dữ liệu thiếu, nơi nhận và phục hồi.
-10. Nếu có nhiều organization, ghi rõ cách người vận hành tìm lịch sử và so sánh các môi trường.
+1. Draw the relationship between environments, cloud accounts/clusters, Datadog organizations, and sites.
+2. Choose one of the organizational models and state the requirements the model addresses.
+3. Create a convention table for `service`, `env`, `version`, owner, and notification destination.
+4. Write a matrix of who needs to read, who needs to edit dashboards/monitors, and who manages integrations.
+5. Describe secret references for each deployment path, without writing key values.
+6. Choose one metric, log, and trace source and define how to prove data arrives at the right place.
+7. Design a test to detect misconfigured environment routing or missing tags.
+8. Name one cost source prone to growing in test environments and how to bound it while preserving diagnostic capability.
+9. Describe how to promote a monitor from a test environment to production, covering query, thresholds, missing data, recipients, and recovery.
+10. If there are multiple organizations, specify how operators find history and compare environments.
 
-Thiết kế đạt yêu cầu khi có thể trả lời rõ ba câu: dữ liệu này thuộc workload và môi trường nào, nó được gửi vào đâu, ai có thể dùng hoặc thay đổi những cấu hình liên quan. Khi ba câu trả lời được thể hiện bằng cấu hình có thể kiểm chứng, Datadog mới có nền tảng tổ chức đủ rõ để mở rộng quan sát từ phát triển đến production.
+A satisfactory design clearly answers three questions: which workload and environment this data belongs to, where it is sent, and who can use or change the related configurations. When those three answers are expressed in verifiable configurations, Datadog has a clear enough organizational foundation to scale observability from development to production.

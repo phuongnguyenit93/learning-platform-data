@@ -1,58 +1,58 @@
-# Đo tác vụ định kỳ, xử lý lô hoặc làm mới dữ liệu kéo dài
+# Measuring Scheduled Tasks, Batch Processing, or Long Data Refreshes
 
-`LongTaskTimer` trong Micrometer dùng để quan sát những thao tác có thể chạy trong thời gian dài và vẫn đang thực thi tại thời điểm hệ thống thu thập metrics. Ví dụ gồm tác vụ đồng bộ dữ liệu, làm mới cache, xử lý batch, tạo báo cáo hoặc chạy một quy trình bảo trì.
+`LongTaskTimer` in Micrometer is used to observe operations that can run for a long time and are still executing when the monitoring system collects metrics. Examples include data synchronization tasks, cache refreshes, batch processing, report generation, or running a maintenance routine.
 
-Khác với `Timer`, vốn ghi nhận thời lượng sau khi thao tác kết thúc, `LongTaskTimer` cung cấp thông tin về các tác vụ đang hoạt động. Trong khi tác vụ chưa hoàn tất, hệ thống có thể biết có bao nhiêu tác vụ đang chạy, tổng thời gian đã trôi qua của chúng và thời gian của tác vụ đang chạy lâu nhất. Điều này giúp phát hiện một batch bị treo hoặc một lần làm mới dữ liệu kéo dài bất thường mà không cần chờ tác vụ kết thúc.
+Unlike `Timer`, which records duration after an operation ends, `LongTaskTimer` provides information about active tasks. While a task has not yet finished, the system can know how many tasks are running, their total elapsed time, and the duration of the longest-running task. This helps detect a stuck batch or an unusually prolonged data refresh without waiting for the task to finish.
 
-## 1. Khi nào cần LongTaskTimer?
+## 1. When Is LongTaskTimer Needed?
 
-Một Timer thông thường rất phù hợp để đo thời gian của một request hoặc một lời gọi dịch vụ. Nhưng với một tác vụ chạy vài phút hoặc vài giờ, nếu chỉ quan sát Timer, dashboard thường chưa có mẫu thời lượng cho đến khi tác vụ hoàn tất. Khi tác vụ bị kẹt, người vận hành có thể không thấy được thời gian đang trôi qua.
+A regular Timer is well suited for measuring the duration of a request or service call. However, for a task running for several minutes or hours, observing only a Timer means dashboards usually have no duration sample until the task completes. When a task gets stuck, operators may not see time elapsing.
 
-`LongTaskTimer` bổ sung góc nhìn trong khi công việc còn chạy. Nó hữu ích khi cần trả lời:
+`LongTaskTimer` adds visibility while the work is still running. It is useful when needing to answer:
 
-- Hiện có bao nhiêu lần chạy của tác vụ đang hoạt động?
-- Các tác vụ đang hoạt động đã chạy tổng cộng bao lâu?
-- Tác vụ nào đang chạy lâu nhất, xét theo thời lượng hiện tại?
-- Một lần đồng bộ hoặc xử lý batch có vượt quá thời gian kỳ vọng không?
-- Một lịch chạy định kỳ có bị chồng lấn vì lần trước chưa kết thúc không?
+- How many runs of the task are currently active?
+- How long in total have active tasks been running?
+- Which task has been running the longest, based on current duration?
+- Is a synchronization or batch run exceeding its expected duration?
+- Is a scheduled job overlapping because the previous run has not finished yet?
 
-Các ví dụ phù hợp:
+Suitable examples:
 
-| Tác vụ | Thông tin cần theo dõi |
+| Task | Information to Track |
 |---|---|
-| Làm mới cache toàn hệ thống | Số lần refresh đang chạy và thời gian đã chạy |
-| Đồng bộ dữ liệu từ hệ thống ngoài | Tác vụ đồng bộ nào đang kéo dài |
-| Xử lý batch lớn | Có bao nhiêu batch đang thực thi, batch lâu nhất |
-| Tạo báo cáo cuối ngày | Một lần tạo báo cáo đã chạy bao lâu |
-| Tác vụ bảo trì định kỳ | Tác vụ có bị chồng lấn hoặc không kết thúc đúng hạn không |
+| System-wide cache refresh | Number of running refreshes and elapsed duration |
+| Data sync from external systems | Which sync tasks are dragging on |
+| Large batch processing | How many batches are executing, longest batch |
+| End-of-day report generation | How long a report run has been executing |
+| Periodic maintenance task | Whether the task is overlapping or failing to finish on time |
 
-Không cần dùng LongTaskTimer cho mọi hàm. Với thao tác ngắn và hoàn tất nhanh, Timer thường phù hợp hơn. Hãy chọn LongTaskTimer khi thời gian thực thi đang diễn ra là tín hiệu vận hành cần quan sát.
+There is no need to use LongTaskTimer for every function. For short operations that finish quickly, Timer is usually more suitable. Choose LongTaskTimer when ongoing execution time is an operational signal worth observing.
 
-## 2. LongTaskTimer đo những gì?
+## 2. What Does LongTaskTimer Measure?
 
-LongTaskTimer theo dõi các sample đang hoạt động. Mỗi lần gọi `start()` tạo một sample đại diện cho một lần chạy. Khi sample được dừng, lần chạy đó không còn được tính là active.
+LongTaskTimer tracks active samples. Each call to `start()` creates a sample representing one run. When the sample is stopped, that run is no longer counted as active.
 
-Các thông tin chính gồm:
+Key measurements include:
 
-- `activeTasks()`: số sample hiện đang hoạt động.
-- `duration(TimeUnit)`: tổng thời lượng đã trôi qua của các sample đang hoạt động, theo đơn vị được yêu cầu.
-- `max(TimeUnit)`: thời lượng lớn nhất trong các sample đang hoạt động.
+- `activeTasks()`: number of currently active samples.
+- `duration(TimeUnit)`: total elapsed duration of active samples, in the requested unit.
+- `max(TimeUnit)`: largest duration among active samples.
 
-Ví dụ, nếu hai batch đang chạy được 30 giây và 50 giây:
+For example, if two batches have been running for 30 seconds and 50 seconds:
 
-| Chỉ số | Giá trị |
+| Metric | Value |
 |---|---:|
 | Active tasks | 2 |
-| Tổng duration đang hoạt động | 80 giây |
-| Max duration đang hoạt động | 50 giây |
+| Total active duration | 80 seconds |
+| Max active duration | 50 seconds |
 
-Đây là các số đo tại thời điểm lấy mẫu. Khi batch 50 giây kết thúc, sample của nó được dừng; active task count giảm và max duration có thể trở thành thời lượng của batch còn lại. LongTaskTimer không giữ lịch sử thời lượng của các tác vụ đã kết thúc như một Timer thông thường.
+These are point-in-time measurements at sampling. When the 50-second batch finishes, its sample is stopped; the active task count decreases and max duration can become the duration of the remaining batch. LongTaskTimer does not retain a duration history of finished tasks like a regular Timer does.
 
-Tổng duration đang hoạt động có thể lớn hơn thời gian thực của một khoảng đồng hồ khi có nhiều tác vụ chạy song song. Ví dụ, ba tác vụ cùng chạy 20 giây tạo ra tổng active duration khoảng 60 giây, trong khi thời gian thực đã trôi qua chỉ là 20 giây.
+Total active duration can exceed the wall-clock time of an interval when multiple tasks run in parallel. For example, three tasks running concurrently for 20 seconds produce a total active duration of about 60 seconds, while real elapsed time is only 20 seconds.
 
-## 3. Đăng ký LongTaskTimer
+## 3. Registering a LongTaskTimer
 
-Đăng ký meter bằng builder và giữ lại đối tượng để tái sử dụng:
+Register the meter using the builder and retain the instance for reuse:
 
 ~~~java
 @Component
@@ -71,13 +71,13 @@ final class DataRefreshMetrics {
 }
 ~~~
 
-Tên `data.refresh` mô tả một loại thao tác ổn định. Không đưa thời điểm chạy, request ID hoặc ID batch vào tên meter. Nếu cần phân biệt một vài loại refresh, dùng tag có tập giá trị nhỏ, chẳng hạn `source=inventory` hoặc `source=pricing`.
+The name `data.refresh` describes a stable operation type. Do not put run timestamps, request IDs, or batch IDs into the meter name. If you need to distinguish a few refresh types, use tags with a small value set, such as `source=inventory` or `source=pricing`.
 
-Registry quản lý meter theo định danh. Vì vậy, nên đăng ký LongTaskTimer một lần khi khởi tạo component rồi dùng lại trong các lần chạy. Không tạo một registry mới hoặc meter mới cho mỗi batch.
+The registry manages meters by identity. Therefore, register the LongTaskTimer once during component initialization and reuse it across runs. Do not create a new registry or a new meter for each batch.
 
-## 4. Bắt đầu và kết thúc sample đúng cách
+## 4. Starting and Stopping Samples Properly
 
-Khi tác vụ bắt đầu, gọi `start()`; khi tác vụ kết thúc, gọi `stop()`. Phải bảo đảm sample được dừng cả khi tác vụ ném exception:
+When the task begins, call `start()`; when the task ends, call `stop()`. Ensure the sample is stopped even if the task throws an exception:
 
 ~~~java
 LongTaskTimer.Sample sample = refreshTimer.start();
@@ -88,9 +88,9 @@ try {
 }
 ~~~
 
-Khối `finally` là điểm quan trọng. Nếu chỉ dừng sample ở nhánh thành công, một exception có thể để lại tác vụ được báo cáo là đang chạy mãi dù công việc đã kết thúc. Khi đó active task count và duration sẽ sai.
+The `finally` block is the key point. If you only stop the sample on the success path, an exception can leave the task reported as running forever even though work has ended. Then active task count and duration will be inaccurate.
 
-Có thể đóng gói vòng đời sample trong component metrics để các caller dùng nhất quán:
+You can encapsulate the sample lifecycle in a metrics component so callers use it consistently:
 
 ~~~java
 @Component
@@ -114,7 +114,7 @@ final class DataRefreshMetrics {
 }
 ~~~
 
-Service gọi `recordRefresh(...)` cho đúng phần công việc cần đo:
+The service invokes `recordRefresh(...)` for the exact piece of work to measure:
 
 ~~~java
 @Service
@@ -135,13 +135,13 @@ final class CatalogRefreshService {
 }
 ~~~
 
-Đoạn code minh họa dùng Runnable để làm rõ vòng đời. Nếu thao tác cần trả về kết quả, có thể tạo sample trong phương thức service và trả kết quả từ khối try, đồng thời vẫn gọi `stop()` trong finally.
+The snippet uses `Runnable` to clarify the lifecycle. If the operation needs to return a result, you can create the sample in the service method and return the result from the `try` block, while still calling `stop()` in `finally`.
 
-## 5. Đo tác vụ định kỳ và phát hiện chồng lấn
+## 5. Measuring Scheduled Tasks and Detecting Overlap
 
-Một tác vụ định kỳ có thể bắt đầu lần mới trước khi lần trước hoàn tất, tùy scheduler và cách cấu hình. LongTaskTimer giúp nhận biết tình huống này qua số lượng sample đang hoạt động.
+A scheduled task can start a new run before the previous run completes, depending on the scheduler and configuration. LongTaskTimer helps detect this situation through the number of active samples.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Component
@@ -170,15 +170,15 @@ final class InventoryRefreshJob {
 }
 ~~~
 
-Nếu scheduler cho phép các lần chạy chồng lấn, `activeTasks()` có thể lớn hơn một. Điều này có thể là dấu hiệu lần chạy trước kéo dài hơn chu kỳ dự kiến, hoặc scheduler đang dùng nhiều thread. Nếu ứng dụng chỉ cho phép một lần chạy tại một thời điểm, active task count thường là 0 hoặc 1.
+If the scheduler allows overlapping runs, `activeTasks()` may be greater than one. This can indicate that the previous run lasted longer than the expected schedule period, or that the scheduler is using multiple threads. If the application only allows one run at a time, the active task count is typically 0 or 1.
 
-LongTaskTimer chỉ cho biết số lần chạy đang hoạt động; nó không tự ngăn chồng lấn. Nếu nghiệp vụ yêu cầu không chạy song song, cần cấu hình scheduler, khóa phân tán hoặc cơ chế điều phối phù hợp. Metrics giúp phát hiện và chẩn đoán, không thay thế cơ chế đồng bộ.
+LongTaskTimer only reports the number of active runs; it does not prevent overlap by itself. If business rules forbid concurrent runs, configure the scheduler, a distributed lock, or an appropriate coordination mechanism. Metrics help detect and diagnose, not replace synchronization mechanisms.
 
-## 6. Đặt ranh giới đo phù hợp cho batch
+## 6. Setting Appropriate Measurement Boundaries for Batches
 
-Với một batch lớn, cần quyết định đo toàn bộ batch hay từng giai đoạn. Đo toàn bộ giúp thấy một lần xử lý có đang kéo dài hay không. Đo từng giai đoạn giúp tìm bước gây chậm.
+For a large batch, decide whether to measure the entire batch or individual stages. Measuring the whole batch shows whether a run is dragging on. Measuring individual stages helps pinpoint which step is causing slowness.
 
-Ví dụ batch gồm tải dữ liệu, kiểm tra, ghi dữ liệu:
+Example batch consisting of loading data, validating, and persisting output:
 
 ~~~java
 void executeBatch() {
@@ -193,13 +193,13 @@ void executeBatch() {
 }
 ~~~
 
-Nếu cần biết riêng giai đoạn tải dữ liệu có bị treo hay không, có thể thêm một LongTaskTimer khác với tên ổn định như `batch.load`. Không nên tạo một timer cho từng record trong batch; việc đó làm số meter tăng và tạo thêm chi phí không cần thiết.
+If you need to know specifically whether the data-loading stage is hung, you can add another LongTaskTimer with a stable name like `batch.load`. Do not create a timer per record in the batch; doing so increases the meter count and adds unnecessary overhead.
 
-Khi một batch gồm nhiều worker chạy song song, hãy quyết định sample đại diện cho toàn bộ batch hay từng worker. Nếu đo cả batch lẫn worker, đặt tên khác nhau để người đọc không nhầm tổng duration của worker với thời lượng thực của batch.
+When a batch consists of multiple workers running in parallel, decide whether a sample represents the whole batch or each individual worker. If measuring both the batch and the workers, give them different names so readers do not confuse total worker duration with actual batch duration.
 
-## 7. Xử lý tác vụ bất đồng bộ và executor
+## 7. Handling Asynchronous Tasks and Executors
 
-Với tác vụ được đưa vào executor, thời điểm bắt đầu đo nên là lúc worker thực sự bắt đầu chạy, không phải lúc submit công việc vào hàng đợi.
+For tasks submitted to an executor, the time to start measuring should be when the worker actually begins running, not when submitting the work to the queue.
 
 ~~~java
 executor.submit(() -> {
@@ -212,9 +212,9 @@ executor.submit(() -> {
 });
 ~~~
 
-Nếu start sample trước `submit()`, thời gian chờ trong executor queue cũng bị tính là thời gian tác vụ đang hoạt động, mặc dù worker chưa bắt đầu xử lý. Nếu muốn quan sát thời gian chờ, hãy đo riêng bằng một meter cho queue wait hoặc theo dõi độ sâu hàng đợi bằng Gauge.
+If you start the sample before `submit()`, time spent waiting in the executor queue is also counted as active task time even though the worker has not begun processing. If you want to observe wait time, measure it separately with a meter for queue wait or monitor queue depth using a Gauge.
 
-Với tác vụ bất đồng bộ trả về `CompletableFuture`, sample phải sống đến khi công việc thực sự hoàn tất:
+For asynchronous tasks returning a `CompletableFuture`, the sample must live until the work actually completes:
 
 ~~~java
 CompletableFuture<Void> refreshAsync() {
@@ -230,28 +230,28 @@ CompletableFuture<Void> refreshAsync() {
 }
 ~~~
 
-`whenComplete` chạy khi future hoàn tất thành công hoặc thất bại nên sample được dừng trong cả hai trường hợp. Khối catch xử lý trường hợp phương thức tạo future ném lỗi đồng bộ trước khi trả về.
+`whenComplete` executes when the future completes successfully or fails, so the sample is stopped in both cases. The `catch` block handles the case where the method creating the future throws a synchronous error before returning.
 
-Nếu future có thể bị cancel, cần xác minh cancellation thực sự dẫn đến completion callback. Với executor hoặc API bất đồng bộ tùy chỉnh, hãy bảo đảm mọi đường kết thúc — thành công, exception, timeout và cancellation — đều dừng sample đúng một lần.
+If the future can be cancelled, verify that cancellation actually leads to the completion callback. With custom executors or asynchronous APIs, ensure all termination paths—success, exception, timeout, and cancellation—stop the sample exactly once.
 
-Không gọi `stop()` ngay sau khi tạo future nếu tác vụ vẫn đang chạy. Làm vậy sẽ khiến LongTaskTimer ngừng quan sát quá sớm.
+Do not call `stop()` immediately after creating the future if the task is still running. Doing so causes LongTaskTimer to stop observing prematurely.
 
-## 8. Phân biệt LongTaskTimer và Timer
+## 8. Distinguishing LongTaskTimer and Timer
 
-Hai meter có mục tiêu bổ sung cho nhau:
+The two meters have complementary goals:
 
-| Đặc điểm | Timer | LongTaskTimer |
+| Characteristic | Timer | LongTaskTimer |
 |---|---|---|
-| Thời điểm ghi nhận | Khi thao tác hoàn tất | Trong khi thao tác đang chạy |
-| Số lần thực thi | Count của các lần đã ghi | Số sample đang hoạt động |
-| Thời lượng | Thời lượng các lần đã hoàn tất | Thời lượng hiện tại của các lần đang chạy |
-| Phân bố thời lượng lịch sử | Có thể cấu hình histogram/percentile | Không phải mục đích chính |
-| Phát hiện tác vụ bị treo | Thường phải chờ tác vụ kết thúc mới có mẫu | Có thể quan sát duration đang tăng |
-| Ví dụ | Thời gian một request HTTP | Batch đồng bộ đang chạy 20 phút |
+| Recording time | When the operation completes | While the operation is running |
+| Execution count | Count of recorded runs | Number of active samples |
+| Duration | Duration of completed runs | Current duration of running runs |
+| Historical duration distribution | Histograms/percentiles configurable | Not its primary purpose |
+| Detecting hung tasks | Usually must wait for task to end for a sample | Can observe increasing duration |
+| Example | Duration of an HTTP request | Sync batch currently running for 20 minutes |
 
-Nếu cần cả hai góc nhìn, có thể ghi nhận cùng một thao tác bằng hai meter có tên khác nhau: LongTaskTimer để theo dõi trạng thái active và Timer để lưu thời lượng sau khi hoàn tất. Chỉ làm vậy khi cả hai câu hỏi đều cần thiết; tránh tạo các meter trùng ý nghĩa.
+If both perspectives are needed, record the same operation with two meters having different names: LongTaskTimer to track active state and Timer to save duration after completion. Only do this when both questions are necessary; avoid creating meters with duplicate meanings.
 
-Ví dụ:
+Example:
 
 ~~~java
 LongTaskTimer.Sample active = longTaskTimer.start();
@@ -265,27 +265,27 @@ try {
 }
 ~~~
 
-Trong ví dụ này, LongTaskTimer cung cấp thông tin trong khi refresh đang chạy. Timer ghi nhận thời lượng hoàn chỉnh khi khối finally chạy. Nếu tác vụ thất bại, Timer vẫn ghi thời lượng của lần thực thi; có thể phân loại kết quả bằng tag hữu hạn hoặc meter riêng nếu cần phân biệt success/failure.
+In this example, LongTaskTimer provides information while the refresh is running. Timer records the complete duration when the `finally` block executes. If the task fails, Timer still records the execution duration; you can classify results using a bounded tag or separate meters if distinguishing success/failure is required.
 
-## 9. Quan sát duration và active tasks trong dashboard
+## 9. Observing Duration and Active Tasks on Dashboards
 
-LongTaskTimer cung cấp các phép đo đang hoạt động cho registry xuất dữ liệu. Tên và cấu trúc chuỗi thời gian cụ thể phụ thuộc backend và naming convention. Khi dùng Prometheus hoặc hệ thống khác, hãy kiểm tra endpoint scrape hoặc dữ liệu nhận thực tế để biết tên metric được xuất.
+LongTaskTimer provides active measurements to the registry for export. Exact time-series names and structures depend on the backend and naming convention. When using Prometheus or another system, check the scrape endpoint or actual ingested data to see the exported metric names.
 
-Dashboard cho một tác vụ làm mới dữ liệu có thể hiển thị:
+A dashboard for a data refresh task can display:
 
-- Số lần refresh đang chạy.
-- Tổng active duration của các lần refresh.
-- Active duration lớn nhất.
-- Timer hoàn tất để xem thời lượng của những lần refresh đã kết thúc.
-- Counter riêng để đếm số lần refresh thành công hoặc thất bại.
+- Number of running refreshes.
+- Total active duration of refreshes.
+- Largest active duration.
+- Completed Timer to view durations of finished refreshes.
+- Separate Counter to count successful or failed refreshes.
 
-Không diễn giải tổng active duration như thời gian thực của cả quy trình khi có nhiều lần chạy song song. Ví dụ, hai tác vụ cùng chạy 5 phút tạo tổng active duration khoảng 10 phút.
+Do not interpret total active duration as the real wall-clock time of the entire process when multiple runs execute in parallel. For example, two tasks running together for 5 minutes yield a total active duration of about 10 minutes.
 
-Một cảnh báo có thể dựa trên việc thời lượng đang hoạt động vượt ngưỡng kỳ vọng. Chẳng hạn, nếu refresh thường kết thúc trong 2 phút nhưng một sample đang hoạt động đã kéo dài 15 phút, đây là dấu hiệu cần điều tra. Ngưỡng cần dựa trên SLA, kích thước batch và biến động hợp lệ của dữ liệu.
+An alert can be based on active duration exceeding an expected threshold. For instance, if a refresh usually finishes in 2 minutes but an active sample has lasted 15 minutes, that is a sign to investigate. Thresholds must be based on SLAs, batch sizes, and valid data variance.
 
-## 10. Cardinality và tag
+## 10. Cardinality and Tags
 
-LongTaskTimer có thể được đăng ký với các tag có tập giá trị nhỏ:
+LongTaskTimer can be registered with tags having a small set of values:
 
 ~~~java
 LongTaskTimer refresh = LongTaskTimer.builder("data.refresh")
@@ -294,13 +294,13 @@ LongTaskTimer refresh = LongTaskTimer.builder("data.refresh")
         .register(registry);
 ~~~
 
-Tag như `source=inventory|pricing` hoặc `mode=full|incremental` hữu ích khi danh mục được giới hạn.
+Tags such as `source=inventory|pricing` or `mode=full|incremental` are useful when the catalog of values is bounded.
 
-Không đưa task ID, batch ID, request ID, user ID hoặc timestamp vào tag. Một LongTaskTimer với một bộ tag mới cho mỗi lần chạy có thể tạo ra rất nhiều chuỗi thời gian. Nếu cần theo dõi một task cụ thể, hãy dùng log hoặc tracing với correlation ID phù hợp; metrics nên tổng hợp theo nhóm ổn định.
+Do not put task IDs, batch IDs, request IDs, user IDs, or timestamps into tags. A LongTaskTimer with a new tag set per run can create a very large number of time series. If you need to trace a specific task, use logs or tracing with an appropriate correlation ID; metrics should aggregate by stable groups.
 
-## 11. Kiểm thử LongTaskTimer
+## 11. Testing LongTaskTimer
 
-Có thể dùng `SimpleMeterRegistry` để kiểm tra số tác vụ đang hoạt động và việc dừng sample:
+You can use `SimpleMeterRegistry` to test active task counts and sample stopping:
 
 ~~~java
 SimpleMeterRegistry registry = new SimpleMeterRegistry();
@@ -316,9 +316,9 @@ sample.stop();
 assertThat(timer.activeTasks()).isZero();
 ~~~
 
-Kiểm thử đảm bảo sample được tạo khi bắt đầu và không còn active sau khi stop.
+The test ensures a sample is created on start and is no longer active after `stop`.
 
-Nên kiểm tra thêm đường lỗi:
+You should also test the error path:
 
 ~~~java
 LongTaskTimer.Sample sample = timer.start();
@@ -329,54 +329,52 @@ try {
 }
 ~~~
 
-Trong test thực tế, bắt exception bên ngoài khối này rồi xác minh `activeTasks()` trở về 0. Điều đó xác nhận finally luôn dừng sample khi thao tác lỗi.
+In an actual test, catch the exception outside this block and verify that `activeTasks()` returns to 0. That confirms `finally` always stops the sample when the operation fails.
 
-Các trường hợp nên bao phủ:
+Cases to cover:
 
-1. Một tác vụ bắt đầu làm active task count tăng lên một.
-2. Nhiều tác vụ đồng thời làm count phản ánh số sample đang chạy.
-3. Khi một tác vụ kết thúc, count giảm tương ứng.
-4. Exception không để sample ở trạng thái active.
-5. Future hoàn tất hoặc bị cancel đều dừng sample theo đúng lifecycle của API bất đồng bộ.
-6. Tag không chứa ID động.
+1. Starting a task increments the active task count by one.
+2. Multiple concurrent tasks make the count reflect the number of running samples.
+3. When a task completes, the count decreases accordingly.
+4. Exceptions do not leave a sample in the active state.
+5. Completed or cancelled futures stop the sample according to the asynchronous API's lifecycle.
+6. Tags do not contain dynamic IDs.
 
-Không cần kiểm tra chính xác duration bằng cách so sánh với một số mili giây cố định trong unit test, vì lịch thực thi của test có thể thay đổi. Nếu cần kiểm tra duration, dùng khoảng thời gian rộng và xác minh đơn vị/giá trị theo cách ổn định.
+Do not test exact duration by comparing against a fixed number of milliseconds in unit tests, as test execution scheduling can vary. If duration must be checked, use wide time ranges and verify units/values in a stable manner.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-**Dùng Timer cho tác vụ rất dài rồi chờ tác vụ hoàn tất mới xem được thời lượng.** Nếu cần thấy tác vụ đang chạy, dùng LongTaskTimer.
+**Using Timer for very long tasks and waiting for completion to view duration.** If you need to see running tasks, use LongTaskTimer.
 
-**Không dừng sample trong finally.** Exception có thể khiến tác vụ đã kết thúc vẫn bị báo cáo active. Luôn bảo đảm sample được stop ở mọi đường kết thúc.
+**Not stopping the sample in `finally`.** An exception can leave a finished task still reported as active. Always ensure the sample is stopped on every termination path.
 
-**Bắt đầu sample lúc submit thay vì lúc worker chạy.** Thời gian chờ trong executor queue bị tính nhầm là thời gian thực thi. Start sample bên trong phần thân tác vụ.
+**Starting the sample on submit instead of when the worker runs.** Time waiting in the executor queue is mistakenly counted as execution time. Start the sample inside the task body.
 
-**Dừng sample ngay sau khi tạo future.** Tác vụ vẫn chạy nhưng metrics không còn theo dõi. Dừng trong callback completion hoặc cơ chế tương đương.
+**Stopping the sample immediately after creating the future.** The task is still running while metrics stop tracking it. Stop in the completion callback or equivalent mechanism.
 
-**Cho rằng LongTaskTimer ngăn tác vụ chạy chồng lấn.** Nó chỉ quan sát số lần chạy active. Cần scheduler, lock hoặc cơ chế điều phối để kiểm soát concurrency.
+**Assuming LongTaskTimer prevents overlapping task runs.** It only observes active run counts. You need a scheduler, lock, or coordination mechanism to control concurrency.
 
-**Diễn giải tổng duration như thời gian đồng hồ.** Nhiều sample chạy song song làm tổng duration lớn hơn thời gian thực. Dùng max duration nếu muốn xem lần chạy active lâu nhất.
+**Interpreting total duration as wall-clock time.** Multiple samples running in parallel make total duration greater than real elapsed time. Use max duration if you want to see the longest active run.
 
-**Dùng LongTaskTimer để lưu lịch sử thời lượng hoàn tất.** Khi sample dừng, nó không còn là active task. Dùng Timer nếu cần thống kê thời lượng các lần đã hoàn tất.
+**Using LongTaskTimer to store completion duration history.** Once a sample stops, it is no longer an active task. Use Timer if you need duration statistics of completed runs.
 
-**Đưa ID từng tác vụ vào tag.** Điều này tạo cardinality cao. Dùng tag có tập giá trị nhỏ và log/trace cho định danh cụ thể.
+**Putting per-task IDs into tags.** This causes high cardinality. Use tags with a small set of values and logs/traces for specific identifiers.
 
-## 13. Checklist triển khai
+## 13. Implementation Checklist
 
-Trước khi dùng LongTaskTimer, hãy kiểm tra:
+- [ ] Tasks are long enough to warrant observation while still running.
+- [ ] The meter is registered once and reused.
+- [ ] Each run creates exactly one sample.
+- [ ] The sample is stopped in `finally` or an equivalent completion callback.
+- [ ] For async tasks, the sample lives until work actually terminates.
+- [ ] Time waiting in executor queues is measured separately if needed.
+- [ ] Active task count is understood as the number of running samples, not historical run count.
+- [ ] Timer is used alongside if post-completion duration history is required.
+- [ ] Tags have low cardinality and contain no task IDs.
+- [ ] Dashboards distinguish total active duration from maximum duration.
 
-- [ ] Tác vụ đủ dài để cần quan sát khi còn đang chạy.
-- [ ] Meter được đăng ký một lần và tái sử dụng.
-- [ ] Mỗi lần chạy tạo đúng một sample.
-- [ ] Sample được dừng trong finally hoặc callback hoàn tất tương đương.
-- [ ] Với async, sample sống đến khi công việc thực sự kết thúc.
-- [ ] Thời gian chờ trong executor queue được đo riêng nếu cần.
-- [ ] Active task count được hiểu là số sample đang chạy, không phải số lần chạy lịch sử.
-- [ ] Timer được dùng bổ sung nếu cần lịch sử thời lượng sau khi hoàn tất.
-- [ ] Tag có cardinality thấp và không chứa task ID.
-- [ ] Dashboard phân biệt tổng active duration và thời lượng lớn nhất.
+## 14. Conclusion
 
-## 14. Kết luận
+LongTaskTimer helps observe long-running tasks while they are still executing. Each execution starts a sample and must stop the sample when the work finishes, including on exceptions, timeouts, or cancellation. Active task count, total active duration, and max duration measurements help identify prolonged, overlapping, or apparently stuck tasks.
 
-LongTaskTimer giúp quan sát các tác vụ dài ngay khi chúng còn đang chạy. Mỗi lần thực thi bắt đầu một sample và phải dừng sample khi công việc kết thúc, kể cả khi có exception, timeout hoặc cancellation. Các số đo active task count, tổng active duration và max duration giúp nhận biết tác vụ kéo dài, chồng lấn hoặc có dấu hiệu bị kẹt.
-
-Với tác vụ định kỳ, xử lý batch và làm mới dữ liệu, hãy đặt ranh giới sample đúng phần công việc thực sự được thực thi. Bắt đầu sample bên trong worker đối với tác vụ bất đồng bộ, giữ tag ở cardinality thấp và kết hợp Timer nếu cần phân bố thời lượng của các lần đã hoàn tất. Cách triển khai này cung cấp tín hiệu vận hành trong lúc chờ tác vụ hoàn thành.
+For scheduled tasks, batch processing, and data refreshes, place sample boundaries around the work actually being executed. Start the sample inside the worker for asynchronous tasks, keep tags low-cardinality, and combine with Timer if completion duration distributions are needed. This implementation provides operational signals while waiting for tasks to finish.

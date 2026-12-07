@@ -1,460 +1,461 @@
-# Dùng Notebook để ghi giả thuyết, bằng chứng và kết quả
+# Using Notebooks to Record Hypotheses, Evidence, and Results
 
-Khi một dịch vụ chậm, nhóm vận hành thường mở nhiều biểu đồ, tìm log, xem trace và trao đổi liên tục. Sau vài giờ, mọi người có thể nhớ cách khôi phục hệ thống nhưng quên vì sao đã loại một giả thuyết, truy vấn nào tạo ra biểu đồ hay kết luận nào vẫn còn thiếu dữ liệu. Notebook giúp giữ lại mạch điều tra đó.
+When a service slows down, operations teams open many charts, search logs, inspect traces, and discuss continuously. Hours later, people remember how they restored the system yet forget why a hypothesis was ruled out, which query produced a chart, or which conclusion still lacked data. Notebooks preserve that investigation thread.
 
-Datadog Notebook cho phép kết hợp văn bản với biểu đồ để ghi lại cuộc điều tra, tài liệu vận hành hoặc phân tích sau sự cố. Bài này hướng dẫn dùng Notebook như một hồ sơ có thể kiểm chứng: người đọc hiểu câu hỏi ban đầu, lần theo bằng chứng và biết kết quả được rút ra trong điều kiện nào. Các ví dụ về số liệu và dịch vụ dưới đây đều là tình huống giả định, không phải dữ liệu đo từ một hệ thống thật. [Tài liệu Notebook của Datadog](https://docs.datadoghq.com/notebooks/)
+Datadog Notebooks combine narrative text with graphs to document investigations, operational guides, or post-incident reviews. This lesson shows how to use a Notebook as a verifiable record: readers understand the initial question, follow the evidence, and know under which conditions results were drawn. Metric and service examples below are hypothetical scenarios, not measurements from a real system. [Datadog Notebooks Documentation](https://docs.datadoghq.com/notebooks/)
 
-## 1. Mục tiêu của một Notebook điều tra
+## 1. Purpose of an Investigation Notebook
 
-Một Notebook hữu ích cần trả lời được năm câu hỏi:
+A useful Notebook must answer five questions:
 
-1. Chúng ta đang tìm lời giải cho vấn đề nào?
-2. Những khả năng giải thích hiện tượng là gì?
-3. Mỗi nhận định dựa trên dữ liệu nào và dữ liệu đó bao phủ đến đâu?
-4. Phép kiểm tra nào đã được thực hiện, kết quả ra sao?
-5. Điều gì đã đủ cơ sở kết luận, điều gì còn mở và ai tiếp tục xử lý?
+1. Which problem are we trying to explain?
+2. What possibilities could explain the phenomenon?
+3. Which data backs each claim, and how far does that data cover?
+4. Which checks were run, and what were the results?
+5. What is well-founded to conclude, what remains open, and who follows up?
 
-Một biểu đồ đẹp không tự trả lời đủ các câu hỏi này. Chẳng hạn, đường p95 tăng sau một lần triển khai chỉ cho thấy sự trùng hợp về thời gian. Để liên hệ thay đổi với nguyên nhân, còn cần kiểm tra nhóm phiên bản chịu ảnh hưởng, sự khác biệt về tải, thay đổi ở hệ thống phụ thuộc và kết quả của phép kiểm tra phù hợp.
+A nice chart alone cannot answer all five. For instance, p95 rising after a deployment only shows temporal coincidence. Linking the change to a cause still requires checking affected version cohorts, load differences, dependency changes, and results of targeted checks.
 
-Trong bài này, các mã `H01`, `E01`, `T01` và `A01` là quy ước do nhóm tự đặt để tham chiếu giả thuyết, bằng chứng, phép kiểm tra và hành động. Đây không phải các kiểu đối tượng hay trường bắt buộc do Datadog cung cấp.
+In this lesson, codes `H01`, `E01`, `T01`, and `A01` are team-chosen conventions referencing hypotheses, evidence, tests, and actions. They are not built-in Datadog object types or required fields.
 
-| Thành phần | Nội dung cần ghi | Ví dụ |
+| Component | What to record | Example |
 |---|---|---|
-| Câu hỏi | Hiện tượng và phạm vi cần giải thích | Vì sao p95 của checkout tăng trong production? |
-| Giả thuyết | Một lời giải thích có thể kiểm tra | Request phải chờ lấy kết nối cơ sở dữ liệu |
-| Bằng chứng | Quan sát có nguồn, thời gian và phạm vi | Một nhóm trace có span chờ kết nối kéo dài |
-| Phép kiểm tra | Cách phân biệt các giả thuyết | So sánh thời gian chờ và thời gian truy vấn |
-| Kết quả | Điều quan sát được sau phép kiểm tra | Chờ kết nối tăng; thời gian chạy truy vấn không tăng tương ứng |
-| Kết luận | Diễn giải có giới hạn | Dữ liệu hiện có ủng hộ nghẽn ở bước lấy kết nối |
-| Hành động | Việc cần làm, người phụ trách, điều kiện hoàn thành | Kiểm tra việc trả kết nối về pool trong phiên bản mới |
+| Question | Phenomenon and scope to explain | Why did checkout p95 increase in production? |
+| Hypothesis | Testable explanation | Requests are waiting to acquire a database connection |
+| Evidence | Observation with source, time, and scope | A group of traces shows prolonged connection-acquire spans |
+| Test | How to distinguish hypotheses | Compare wait duration vs. query execution duration |
+| Result | What was observed after testing | Acquire wait rose; query execution did not rise proportionally |
+| Conclusion | Bounded interpretation | Available data supports contention at connection acquisition |
+| Action | Work required, owner, completion criteria | Audit connection return to pool in the new version |
 
-Không viết “database lỗi” vào phần bằng chứng nếu điều thực sự nhìn thấy chỉ là request checkout chậm. Đó là một diễn giải còn cần được kiểm tra.
+Do not write "database broken" under evidence if what you actually saw was slow checkout requests. That is an interpretation still needing verification.
 
-## 2. Đặt câu hỏi và đóng phạm vi trước khi thêm biểu đồ
+## 2. State the Question and Lock Scope Before Adding Charts
 
-Tiêu đề nên mô tả vấn đề thay vì ghi một kết luận chưa được chứng minh. Ví dụ: `Điều tra checkout chậm trong production ngày 17-11` rõ hơn `Database làm sập checkout`.
+Titles should describe the problem rather than state an unproven conclusion. For example, `Investigating slow checkout in production on Nov 17` is clearer than `Database crashed checkout`.
 
-Đầu Notebook cần có một khối ngữ cảnh ngắn:
-
-```text
-Câu hỏi: Vì sao độ trễ checkout tăng trong khoảng 14:10–14:35?
-Trạng thái: Đang điều tra
-Múi giờ trình bày: Asia/Ho_Chi_Minh, UTC+07:00
-Dịch vụ: checkout-api
-Môi trường: prod
-Phạm vi ban đầu: region ap-southeast-1, route POST /checkout
-Người phụ trách điều tra: Nhóm Checkout
-Lần cập nhật kết luận gần nhất: 17-11-2026 16:20 UTC+07:00
-Nguồn dữ liệu dự kiến: request metrics, APM traces, application logs
-```
-
-Tên region, route và dịch vụ trong ví dụ là quy ước của hệ thống giả định. Hệ thống thật có thể dùng tên tag hoặc thuộc tính khác; hãy ghi đúng những gì nguồn dữ liệu đang có.
-
-Phân biệt ba loại thời gian:
-
-- **Thời gian sự kiện:** request, log hoặc hoạt động triển khai xảy ra lúc nào.
-- **Khoảng dữ liệu được truy vấn:** từ đâu đến đâu, theo múi giờ nào.
-- **Thời gian ghi nhận:** người điều tra mở truy vấn hoặc thêm nhận xét lúc nào.
-
-Một nhận xét được viết lúc 16:20 có thể phân tích dữ liệu lúc 14:10. Trộn hai mốc này sẽ làm sai diễn tiến điều tra. Nếu đồng hồ ứng dụng, thời gian ingest và thời gian hiển thị khác nhau, ghi rõ cơ sở đang dùng trước khi ghép các nguồn.
-
-Phạm vi có thể thay đổi trong quá trình điều tra. Khi phát hiện ảnh hưởng chỉ nằm ở một phiên bản, ghi thêm mốc thu hẹp phạm vi và lý do. Không sửa âm thầm câu hỏi ban đầu để làm cho kết luận cuối trông hiển nhiên.
-
-## 3. Dựng cấu trúc trước, bổ sung dữ liệu sau
-
-Có thể tạo Notebook từ khu vực Notebook của Datadog, dùng mẫu có sẵn hoặc bắt đầu từ tài liệu trống. Trong Notebook, đặt các phần văn bản cạnh các biểu đồ liên quan để người đọc thấy ngay câu hỏi mà biểu đồ đang trả lời. Không cần thêm tất cả biểu đồ đang mở vào cùng một tài liệu.
-
-Một cấu trúc gọn cho cuộc điều tra gồm:
+Place a short context block at the top of the Notebook:
 
 ```text
-1. Tóm tắt hiện tại và trạng thái
-2. Câu hỏi, phạm vi và mốc thời gian
-3. Sổ giả thuyết
-4. Bằng chứng theo từng câu hỏi
-5. Phép kiểm tra và kết quả
-6. Diễn tiến quan sát và hành động
-7. Kết luận, giới hạn và việc còn mở
+Question: Why did checkout latency rise during 14:10–14:35?
+Status: Investigating
+Display timezone: Asia/Ho_Chi_Minh, UTC+07:00
+Service: checkout-api
+Environment: prod
+Initial scope: region ap-southeast-1, route POST /checkout
+Investigation owner: Checkout Team
+Latest conclusion update: 17-11-2026 16:20 UTC+07:00
+Expected data sources: request metrics, APM traces, application logs
 ```
 
-Tóm tắt đầu tài liệu là phần người đọc có thể xem trước; chi tiết bên dưới là nơi họ kiểm chứng. Trong lúc điều tra, ghi rõ tóm tắt chỉ phản ánh hiểu biết hiện tại. Khi kết thúc, cập nhật tóm tắt với kết quả cuối và giữ lại lịch sử lập luận ở các phần còn lại.
+Region, route, and service names here follow a hypothetical system's conventions. Real systems may use different tag or attribute names; record exactly what the data source carries.
 
-Có thể sao chép bộ khung sau vào một ô văn bản rồi điền dần. Đây là mẫu biên tập, không phải cấu hình API hoặc định dạng import Notebook:
+Distinguish three kinds of time:
+
+- **Event time:** when the request, log, or deployment occurred.
+- **Queried data window:** from when to when, in which timezone.
+- **Recording time:** when the investigator ran the query or wrote the note.
+
+A comment written at 16:20 may analyze data from 14:10. Mixing these timestamps distorts the investigation timeline. If application clocks, ingest time, and display time differ, state which basis is used before combining sources.
+
+Scope may evolve during an investigation. When discovering impact is confined to one version, record the timestamp and reason for narrowing scope. Never silently rewrite the initial question to make the final conclusion look obvious.
+
+## 3. Build Structure First, Add Data Afterward
+
+You can create a Notebook from Datadog's Notebooks area, use an existing template, or start blank. In the Notebook, place prose beside relevant graphs so readers immediately see which question each graph answers. Do not dump every open chart into one document.
+
+A clean structure for an investigation includes:
+
+```text
+1. Current summary and status
+2. Question, scope, and time bounds
+3. Hypothesis log
+4. Evidence per question
+5. Tests and results
+6. Observation and action timeline
+7. Conclusions, limitations, and open items
+```
+
+The top summary is what readers skim first; details below are where they verify. While investigating, mark clearly that the summary reflects current understanding. When finished, update the summary with final outcomes while preserving the reasoning history below.
+
+You can copy this outline into a text cell and fill it in incrementally. This is an editorial template, not an API schema or Notebook import format:
 
 ```markdown
-## Tóm tắt hiện tại
-- Trạng thái:
-- Ảnh hưởng quan sát được:
-- Nhận định hiện tại:
-- Điều chưa biết:
+## Current Summary
+- Status:
+- Observed impact:
+- Current assessment:
+- Unknowns:
 
-## Câu hỏi và phạm vi
-- Dịch vụ / môi trường / khu vực:
-- Khoảng sự cố và múi giờ:
-- Khoảng so sánh:
-- Nguồn dữ liệu và giới hạn đã biết:
+## Question and Scope
+- Service / environment / region:
+- Incident window and timezone:
+- Comparison baseline window:
+- Data sources and known limitations:
 
-## Giả thuyết H01
-- Phát biểu:
-- Nếu đúng, dự kiến thấy:
-- Dữ liệu có thể làm yếu giả thuyết:
-- Phép kiểm tra:
-- Trạng thái và lần cập nhật:
+## Hypothesis H01
+- Statement:
+- Expected to observe if true:
+- Data that could weaken hypothesis:
+- Test:
+- Status and last updated:
 
-## Bằng chứng E01
-- Quan sát:
-- Nguồn và liên kết:
-- Truy vấn / bộ lọc:
-- Khoảng thời gian / múi giờ:
-- Đơn vị / phép tổng hợp / cách nhóm:
-- Độ bao phủ và giới hạn:
-- Liên quan đến giả thuyết nào:
+## Evidence E01
+- Observation:
+- Source and link:
+- Query / filters:
+- Timeframe / timezone:
+- Unit / aggregation / grouping:
+- Coverage and limitations:
+- Related hypothesis:
 
-## Phép kiểm tra T01
-- Câu hỏi:
-- Cách làm và điều kiện:
-- Kết quả:
-- Ảnh hưởng đến giả thuyết:
+## Test T01
+- Question:
+- Method and conditions:
+- Result:
+- Impact on hypotheses:
 
-## Kết luận và việc tiếp theo
-- Kết luận được hỗ trợ:
-- Phạm vi áp dụng:
-- Giả thuyết bị làm yếu hoặc còn mở:
-- Hành động / người phụ trách / tiêu chí hoàn thành:
+## Conclusions and Next Steps
+- Supported conclusion:
+- Applicable scope:
+- Weakened or open hypotheses:
+- Action / owner / completion criteria:
 ```
 
-Một Notebook còn đang điều tra có thể có nhiều mục chưa đủ dữ liệu. Ghi `chưa có dữ liệu` hoặc `chưa kiểm tra` giúp người đọc nhận biết khoảng trống; để trống một cách mơ hồ dễ bị hiểu là bước đó đã được hoàn thành.
+An active investigation Notebook may have several sections lacking sufficient data yet. Writing `no data yet` or `untested` helps readers spot gaps; leaving ambiguous blanks can be misread as completed steps.
 
-## 4. Viết giả thuyết sao cho có thể bác bỏ
+## 4. Write Falsifiable Hypotheses
 
-Giả thuyết tốt không chỉ mô tả nơi cần mở màn hình. “Xem APM” là một hoạt động, chưa phải giả thuyết. “Checkout chậm vì chờ lấy kết nối tới cơ sở dữ liệu” là một lời giải thích có thể đưa ra dự đoán.
+A good hypothesis does more than name which screen to open. "Check APM" is an activity, not a hypothesis. "Checkout is slow because requests wait to acquire database connections" is an explanation that makes predictions.
 
-Ví dụ sổ giả thuyết ban đầu:
+Example initial hypothesis log:
 
-| Mã | Giả thuyết | Dự kiến thấy nếu đúng | Quan sát làm yếu giả thuyết |
+| Code | Hypothesis | Expected if true | Observation that weakens it |
 |---|---|---|---|
-| H01 | Truy vấn cơ sở dữ liệu chạy chậm hơn | Thời gian chạy truy vấn tăng trong nhóm request bị ảnh hưởng | Truy vấn ổn định nhưng phần chờ trước truy vấn tăng |
-| H02 | Request chờ lấy kết nối từ pool | Thời gian acquire tăng, dấu hiệu chờ hoặc cạn kết nối xuất hiện | Không có chờ acquire trong nhóm chịu ảnh hưởng, nếu instrumentation đủ |
-| H03 | Biểu đồ đang trộn phạm vi hoặc đổi cách tính | Chênh lệch biến mất khi đối chiếu cùng dịch vụ, route, phiên bản và phép tổng hợp | Nhiều nguồn độc lập vẫn cho thấy cùng hiện tượng trong cùng phạm vi |
+| H01 | Database queries are running slower | Query execution time rises in affected requests | Query time stays flat while pre-query wait grows |
+| H02 | Requests wait for a connection from the pool | Acquire time rises; wait or pool exhaustion signals appear | No acquire wait in affected cohort, given adequate instrumentation |
+| H03 | Charts mix scopes or changed calculations | Discrepancy vanishes when aligning service, route, version, and aggregation | Multiple independent sources show the same shift in identical scope |
 
-Không yêu cầu mọi giả thuyết có xác suất bằng nhau. Có thể ưu tiên theo mức ảnh hưởng, khả năng kiểm tra và bằng chứng sẵn có. Tuy vậy, ghi một khả năng thay thế quan trọng giúp tránh chỉ tìm dữ liệu xác nhận suy nghĩ đầu tiên.
+Hypotheses need not be equally probable. Prioritize by impact, testability, and available evidence. Still, recording an important alternative keeps you from seeking only data confirming your first hunch.
 
-Với mỗi giả thuyết, chọn một trạng thái dễ hiểu như `chưa kiểm tra`, `đang kiểm tra`, `được dữ liệu ủng hộ`, `bị dữ liệu làm yếu` hoặc `chưa phân biệt được`. Đừng biến trạng thái thành điểm số chắc chắn giả tạo. “Được ủng hộ” vẫn cần đi kèm phạm vi và giới hạn quan sát.
+For each hypothesis, pick a clear status such as `untested`, `testing`, `supported by data`, `weakened by data`, or `inconclusive`. Do not turn status into a fake certainty score. "Supported" still needs scope and observation limits attached.
 
-Bản ghi cập nhật nên nêu lý do:
-
-```text
-H02 — Được dữ liệu hiện có ủng hộ.
-Cập nhật lúc 15:05 UTC+07:00, dựa trên E02 và T02.
-Giới hạn: chỉ có trace được lưu của một phần request; chưa xác minh
-được toàn bộ instance và chưa biết vì sao kết nối không sẵn sàng.
-```
-
-Ghi rõ bằng chứng chưa đủ để phân biệt H01 và H02 cũng là một kết quả có ích. Nó chỉ ra dữ liệu cần bổ sung, chẳng hạn cần đo thời gian lấy kết nối thay vì tiếp tục nhìn một span bao trùm cả chờ và chạy truy vấn.
-## 5. Biến một hình ảnh thành bằng chứng có thể lần theo
-
-Mỗi bằng chứng cần một câu mô tả điều thực sự quan sát được, cùng đủ ngữ cảnh để người khác mở lại nguồn. Chỉ dán ảnh và ghi “rất chậm” khiến người đọc không biết dịch vụ nào chậm, thang đo nào được dùng hoặc đường biểu diễn là trung bình hay phân vị.
-
-Ví dụ một thẻ bằng chứng:
+Status updates should give reasons:
 
 ```text
-E01 — Độ trễ request checkout tăng trong phạm vi đang xét
-
-Quan sát: p95 tăng từ khoảng 220 ms lên khoảng 2,4 s; lượng request
-trong cùng nguồn đo không tăng tương ứng trong cửa sổ sự cố.
-
-Nguồn: widget request metrics đã thêm vào Notebook.
-Phạm vi: env=prod; service=checkout-api; region=ap-southeast-1;
-route POST /checkout theo tên trường thực tế trong nguồn.
-Cửa sổ sự cố: 17-11-2026 14:10–14:35 UTC+07:00.
-Cửa sổ nền: 17-11-2026 13:40–14:05 UTC+07:00.
-Đơn vị: độ trễ hiển thị bằng ms; bảng kết quả quy đổi rõ sang s.
-Phép tính: ghi lại cấu hình p95 và nguồn metric đang sử dụng.
-Cách nhóm: không tách phiên bản trong biểu đồ tổng ban đầu.
-Liên kết: liên kết thực tế tới widget hoặc màn hình truy vấn.
-Giới hạn: chưa đủ dữ liệu để xác định nguyên nhân hoặc instance cụ thể.
-Liên quan: xác nhận hiện tượng; chưa phân biệt H01 với H02.
+H02 — Supported by currently available data.
+Updated at 15:05 UTC+07:00, based on E02 and T02.
+Limitations: retained traces cover only a subset of requests; not all
+instances verified yet, and why connections are unavailable is still unknown.
 ```
 
-Đây là dữ liệu minh họa. Trong tài liệu thật, thay câu “ghi lại cấu hình” bằng cấu hình cụ thể; thay chỗ liên kết bằng đường dẫn có thể mở. Không tạo một URL giả có vẻ trỏ tới sự cố thật.
+Recording that evidence cannot yet distinguish H01 from H02 is also a useful result. It highlights what data to add next, such as instrumenting connection acquisition time separately instead of staring at a single span covering both wait and query execution.
 
-Thông tin cần giữ tùy theo loại dữ liệu:
+## 5. Turn a Chart into Traceable Evidence
 
-| Nguồn | Ngữ cảnh quan trọng | Điều không tự suy ra được |
+Every piece of evidence needs a sentence stating what was actually observed plus enough context for someone else to reopen the source. Pasting a screenshot labeled "very slow" leaves readers guessing which service slowed, what scale was used, or whether the line shows average or a percentile.
+
+Example evidence card:
+
+```text
+E01 — Checkout request latency increased in the evaluated scope
+
+Observation: p95 rose from ~220 ms to ~2.4 s; request volume in the same
+metric source did not rise proportionally during the incident window.
+
+Source: request metrics widget added to Notebook.
+Scope: env=prod; service=checkout-api; region=ap-southeast-1;
+route POST /checkout per actual source field name.
+Incident window: 17-11-2026 14:10–14:35 UTC+07:00.
+Baseline window: 17-11-2026 13:40–14:05 UTC+07:00.
+Unit: latency displayed in ms; result table converts explicitly to s.
+Calculation: record exact p95 configuration and metric source used.
+Grouping: versions not split in the initial overview chart.
+Link: actual working link to widget or query screen.
+Limitations: insufficient data to identify root cause or specific instance.
+Relevance: confirms symptom; does not separate H01 from H02.
+```
+
+This is illustrative data. In a real document, replace "record exact configuration" with the concrete config and replace link placeholders with clickable URLs. Never fabricate a fake URL that looks like a real incident link.
+
+Context to preserve varies by data type:
+
+| Source | Essential context | What cannot be inferred automatically |
 |---|---|---|
-| Metrics | Tên metric, loại nguồn, tag, đơn vị, phép tổng hợp, rollup và nhóm | Một điểm p95 không chỉ ra request nào gây chậm |
-| Logs | Truy vấn, nguồn/index hoặc phạm vi lưu trữ, trường dùng để nhóm, cách đếm | Số dòng log không mặc nhiên bằng số request |
-| Traces | Trace ID, service, operation/resource, version, khoảng thời gian và span liên quan | Một trace không đại diện cho mọi request |
-| Thay đổi cấu hình | Giá trị trước/sau, phạm vi áp dụng, thời điểm có hiệu lực | Thay đổi diễn ra gần sự cố chưa chứng minh quan hệ nhân quả |
-| Ảnh chụp | Thời điểm chụp, chú thích nguồn, trục và bộ lọc | Ảnh thường không chứa đủ cấu hình truy vấn để tái lập |
+| Metrics | Metric name, source type, tags, unit, aggregation, rollup, and grouping | One p95 point does not show which request was slow |
+| Logs | Query, source/index or storage tier, grouping field, counting method | Log line count does not automatically equal request count |
+| Traces | Trace ID, service, operation/resource, version, timeframe, and target span | One trace does not represent all requests |
+| Config changes | Before/after values, applied scope, effective timestamp | A change near the incident does not prove causality |
+| Screenshots | Capture time, source caption, axes, and filters | Images usually lack full query config needed to reproduce |
 
-Hãy ghi rõ nguồn đo của tỷ lệ lỗi. Chẳng hạn, tỷ lệ số log có mức error trên tổng số log có thể phản ánh cách ứng dụng ghi log nhiều hơn là tỷ lệ request thất bại. Nếu muốn tính lỗi theo request, cần một nguồn và định nghĩa mà tử số, mẫu số cùng nói về tập request tương ứng.
+State the error-rate measurement source explicitly. For example, error-level logs divided by total logs may reflect logging verbosity rather than failed request rate. To compute request error rate, you need a source and definition where numerator and denominator describe the corresponding request set.
 
-Tương tự, đừng lấy trung bình các p95 từ nhiều nhóm rồi gọi đó là p95 của toàn dịch vụ. Nếu cần phân vị toàn cục, xác định nguồn dữ liệu và cách tổng hợp có hỗ trợ phép tính đó. Notebook phải giữ lại phép tính thật đang dùng, kể cả khi kết quả ban đầu khiến giả thuyết kém thuyết phục hơn.
+Similarly, never average per-group p95s and call that the service-wide p95. If a global percentile is needed, verify whether the data source and aggregation support that calculation. Notebooks must preserve the exact calculation used, even if initial numbers make a pet hypothesis less convincing.
 
-## 6. Cố định thời gian và kiểm tra lại phạm vi sau khi thêm dữ liệu
+## 6. Fix Timeframes and Re-Verify Scope After Adding Data
 
-Trong cuộc điều tra một sự cố đã xảy ra, dùng khoảng thời gian tuyệt đối cho các bằng chứng chính. `Past 1 hour` phù hợp để theo dõi hiện tại, nhưng sẽ nhìn sang một tập dữ liệu khác khi người đọc mở lại ngày hôm sau.
+When investigating a past incident, use absolute time ranges for primary evidence. `Past 1 hour` suits live monitoring, yet opening the Notebook the next day shows a completely different dataset.
 
-Datadog có thời gian chung của Notebook và thời gian riêng cho biểu đồ. Việc zoom biểu đồ có thể đổi thời gian xem nhưng chưa lưu thành thời gian mặc định; dùng thao tác đặt thời gian mặc định khi cần giữ cửa sổ mở lại. [Thời gian trong Notebook](https://docs.datadoghq.com/notebooks/#time-controls)
+Datadog provides Notebook global time and per-graph local time. Zooming a graph may alter the view without saving as the default time; use the set-default-time action when preserving the window for reopening. [Time Controls in Notebooks](https://docs.datadoghq.com/notebooks/#time-controls)
 
-Sau khi thêm hoặc sao chép một widget, thực hiện ba bước:
+After adding or copying a widget, follow three steps:
 
-1. Mở cấu hình truy vấn và đối chiếu dịch vụ, môi trường, khu vực, phiên bản cùng các điều kiện loại trừ.
-2. Kiểm tra biểu đồ đang theo thời gian chung hay dùng thời gian riêng; ghi rõ nếu chủ đích so sánh cửa sổ khác nhau.
-3. Đọc lại nhãn đơn vị, phép tính và nhóm dữ liệu trước khi viết nhận xét.
+1. Open query configuration and verify service, environment, region, version, and exclusions.
+2. Check whether the graph follows global time or local time; note explicitly if comparing different windows deliberately.
+3. Re-read unit labels, calculations, and grouping before writing commentary.
 
-Có thể lưu một widget từ menu chia sẻ vào Notebook bằng thao tác `Save to notebook` khi loại widget và màn hình nguồn hỗ trợ. Sau khi lưu, vẫn phải kiểm tra cấu hình được mang sang và bổ sung câu giải thích bên cạnh. [Cấu hình và chia sẻ widget](https://docs.datadoghq.com/dashboards/widgets/configuration/)
+You can save a widget to a Notebook from the share menu using `Save to notebook` when the widget type and source screen support it. Afterward, still inspect the carried-over settings and add prose alongside it. [Widget Configuration and Sharing](https://docs.datadoghq.com/dashboards/widgets/configuration/)
 
-Đừng mặc định tất cả ô phân tích đã cùng thời gian. Theo tài liệu hiện tại, Data Source cell được tạo từ Notebook mặc định theo thời gian chung; ô được đưa từ Log Explorer mặc định dùng thời gian riêng cố định tại lúc xuất. Có thể đổi cách chọn thời gian ở từng ô. [Cấu hình Data Source cell](https://docs.datadoghq.com/notebooks/advanced_analysis/#change-the-time-frame-for-the-data)
+Do not assume all analysis cells share the same timeframe. Per current docs, Data Source cells created from a Notebook default to global time, whereas cells exported from Log Explorer default to a fixed local time from export. You can adjust time selection per cell. [Configuring Data Source Cells](https://docs.datadoghq.com/notebooks/advanced_analysis/#change-the-time-frame-for-the-data)
 
-Đặt một bảng cửa sổ phân tích ngay trước nhóm biểu đồ giúp tránh nhầm:
+Placing a table of analysis windows right before graph groups helps prevent confusion:
 
-| Nhãn | Khoảng thời gian UTC+07:00 | Mục đích |
+| Label | Window UTC+07:00 | Purpose |
 |---|---|---|
-| B0 | 13:40–14:05 ngày 17-11-2026 | Nền trước hiện tượng |
-| I0 | 14:10–14:35 ngày 17-11-2026 | Cửa sổ sự cố |
-| R0 | 14:45–15:10 ngày 17-11-2026 | Quan sát sau biện pháp giảm ảnh hưởng |
+| B0 | 13:40–14:05 on 17-11-2026 | Pre-symptom baseline |
+| I0 | 14:10–14:35 on 17-11-2026 | Incident window |
+| R0 | 14:45–15:10 on 17-11-2026 | Observation after mitigation |
 
-Cùng độ dài cửa sổ chưa bảo đảm hai nhóm có thể so sánh trực tiếp. Cần xem lưu lượng, loại request, phiên bản đang nhận tải và các điều kiện vận hành. Nếu R0 có tải thấp hơn nhiều, việc p95 giảm là quan sát có thật nhưng chưa đủ để quy toàn bộ cải thiện cho hành động đã làm.
+Equal window length does not guarantee direct comparability. Check traffic volume, request mix, active versions serving load, and operational state. If R0 has much lower load, lower p95 is a real observation, yet not enough to credit the full improvement to the action taken.
 
-Nếu một biểu đồ cố tình dùng B0 còn biểu đồ khác dùng I0, ghi nhãn ngay trong phần mô tả. Không chỉ dựa vào vị trí trái/phải hoặc màu đường vì bố cục và màu có thể thay đổi khi người khác chỉnh sửa.
+If one graph intentionally uses B0 and another uses I0, label it directly in the description. Never rely only on left/right placement or line colors, since layout and colors can shift when others edit.
 
-## 7. Điều tra minh họa: checkout chậm ở đâu?
+## 7. Illustrative Investigation: Where Is Checkout Slow?
 
-Giả sử nhóm đã xác nhận E01 và muốn phân biệt H01 với H02. Notebook không cần chứa mọi trace tìm thấy. Nó cần giải thích cách chọn trace, các mẫu đã xem và điểm nào còn thiếu.
+Suppose the team confirmed E01 and wants to distinguish H01 from H02. A Notebook does not need every found trace. It needs to explain how traces were sampled, which patterns were inspected, and what remains missing.
 
-### 7.1. Thu hẹp tập quan sát
+### 7.1. Narrow the Observation Set
 
-Bắt đầu trong cửa sổ I0, chọn đúng môi trường, dịch vụ và route. Sau đó tách phiên bản để xem hiện tượng có tập trung vào nhóm vừa triển khai hay không. Kiểm tra cả lượng request của từng nhóm; một nhóm chỉ có vài request không cung cấp nền so sánh giống nhóm có hàng nghìn request.
+Start within window I0, selecting the right environment, service, and route. Then split by version to see if the symptom concentrates in a newly deployed cohort. Check each cohort's request volume too; a cohort with a handful of requests does not provide the same baseline as one with thousands.
 
-Bản ghi có thể là:
-
-```text
-T01 — So sánh theo phiên bản trong cùng cửa sổ I0
-
-Câu hỏi: Hiện tượng có tập trung ở phiên bản mới không?
-Cách làm: Dùng cùng nguồn request metrics và cùng bộ lọc như E01,
-chỉ bổ sung cách nhóm theo version có trong nguồn.
-Kết quả giả định: Nhóm 2026.11.17-b có độ trễ cao hơn nhóm còn lại.
-Diễn giải: Giúp khoanh phạm vi kiểm tra; chưa chứng minh nguyên nhân.
-Cần kiểm tra thêm: Khác biệt lượng tải, cấu hình, instance và request mix.
-```
-
-Nếu `version` không có trong nguồn đang xem, ghi thiếu tag và tìm cách phân biệt khác có căn cứ. Không gắn một nhãn phiên bản theo trí nhớ rồi coi như dữ liệu đã xác nhận.
-
-### 7.2. Đọc cấu trúc thời gian trong trace
-
-Giả sử ứng dụng đã được instrument để tách bước lấy kết nối `pool.acquire` và bước chạy truy vấn. Đây là tên span minh họa do ứng dụng giả định tạo ra; không bảo đảm mọi thư viện hoặc integration đều có hai span như vậy.
+The record might look like:
 
 ```text
-E02 — Quan sát trong tập trace được lưu của I0
+T01 — Comparison by version within window I0
 
-Một số request chậm có pool.acquire khoảng 1,8 s;
-span chạy truy vấn tương ứng khoảng 25 ms.
-Nguồn: các trace cụ thể đã liên kết trong Notebook.
-Cách chọn: lọc cùng service, env, route và version với nhóm bị ảnh hưởng;
-xem cả trace chậm lẫn một số trace thông thường trong cùng cửa sổ.
-Giới hạn: tập trace được giữ lại không được coi là mẫu ngẫu nhiên của
-mọi request; không dùng tỷ lệ trong tập này làm tỷ lệ toàn hệ thống.
+Question: Is the symptom concentrated in the new version?
+Method: Use the same request metric source and filters as E01,
+adding grouping by the version tag present in the source.
+Hypothetical result: Cohort 2026.11.17-b shows higher latency than the rest.
+Interpretation: Narrows investigation scope; does not prove cause.
+Still verify: load differences, config, instances, and request mix.
 ```
 
-E02 làm H02 đáng kiểm tra hơn vì nó chỉ ra thời gian nằm ở bước trước khi chạy truy vấn. Tuy nhiên, nó chưa chỉ ra nguyên nhân làm cạn hoặc giữ kết nối: cấu hình pool, rò rỉ kết nối, transaction kéo dài, giới hạn ở phía cơ sở dữ liệu hoặc thay đổi tải vẫn có thể cần điều tra riêng.
+If `version` is missing from the inspected source, record the missing tag and find another grounded way to separate cohorts. Never attach a version label from memory and treat it as confirmed data.
 
-Nếu chỉ có một span bao trùm cả acquire và query, hãy ghi rằng dữ liệu hiện tại chưa tách được hai phần. Không gán toàn bộ thời gian span đó cho việc chạy SQL.
+### 7.2. Read Timing Structure Inside Traces
 
-### 7.3. Đối chiếu nguồn độc lập
-
-Tìm tín hiệu liên quan trong đúng thời gian và nhóm chịu ảnh hưởng: số kết nối đang sử dụng, hàng đợi chờ, lỗi timeout hoặc log ứng dụng có trace ID. Mỗi nguồn chỉ đóng góp điều mà nó thực sự đo.
-
-Ví dụ, một log có nội dung timeout khi lấy kết nối có thể củng cố việc xảy ra chờ kết nối. Nó không tự cho biết tổng số người dùng bị ảnh hưởng. Một biểu đồ cho thấy CPU database ổn định cũng chưa loại bỏ mọi dạng chậm database, vì nghẽn có thể nằm ở khóa, I/O hoặc tài nguyên khác chưa được quan sát.
-
-Khi không có log phù hợp, ghi `không tìm thấy trong truy vấn và cửa sổ đã nêu`, rồi nêu giới hạn: log có được thu không, có bị lọc trước ingest không, đã nằm ngoài retention chưa, người xem có đủ quyền không. Chưa kiểm tra độ bao phủ thì không kết luận “không có lỗi”.
-
-### 7.4. Ghi phép kiểm tra và kết quả riêng biệt
+Suppose the application is instrumented to separate connection acquisition `pool.acquire` from query execution. These are illustrative span names emitted by a hypothetical app; not every library or integration provides two such spans.
 
 ```text
-T02 — Đối chiếu thời gian chờ và chạy truy vấn
+E02 — Observations in retained traces during I0
 
-Mục đích: Phân biệt H01 với H02 trong nhóm version 2026.11.17-b.
-Cách làm: Đọc nhiều trace của nhóm trong I0, giữ liên kết cụ thể;
-đối chiếu với metric pool đã có và log timeout trong cùng phạm vi.
-
-Kết quả giả định:
-- Có trace cho thấy chờ acquire dài, query ngắn.
-- Metric liên quan cho thấy pool thường ở mức sử dụng cao trong I0.
-- Có log timeout lấy kết nối với cùng service và version.
-
-Diễn giải:
-H02 được dữ liệu hiện có ủng hộ; H01 bị làm yếu trong tập đã xem.
-Chưa xác định nguyên nhân khiến kết nối không sẵn sàng và chưa thể
-khẳng định mọi request chậm đều đi qua cùng cơ chế.
+Several slow requests show pool.acquire around 1.8 s;
+the corresponding query execution span is around 25 ms.
+Source: specific traces linked inside the Notebook.
+Selection criteria: filtered to same service, env, route, and version as
+the affected cohort; inspected both slow traces and some normal traces in the same window.
+Limitations: retained traces must not be treated as a random sample of
+all requests; do not use ratios in this set as system-wide rates.
 ```
 
-Trong bản thật, viết rõ số trace đã kiểm tra nếu đếm được và mô tả cách chọn. “Nhiều trace” không thay thế được mô tả tập quan sát. Nếu chỉ xem trace chậm nhất, nói thẳng đó là các trường hợp cực đoan dùng để tìm cơ chế có thể xảy ra.
-## 8. Khi cần phân tích dữ liệu ngay trong Notebook
+E02 makes H02 worth pursuing because time sits before query execution. However, it does not yet reveal why connections were exhausted or held: pool settings, connection leaks, long transactions, database-side limits, or load shifts may still require separate checks.
 
-Nếu một câu hỏi cần gom nhóm, tạo trường tính toán hoặc kết hợp nhiều tập dữ liệu, Notebook có Data Source cell và các khả năng phân tích bằng phép biến đổi hoặc SQL. Chọn nguồn có sẵn trong tài khoản và cấu hình ô theo dữ liệu thực tế; không giả định mọi loại dữ liệu đều được hỗ trợ trên mọi site. [Khả năng phân tích trong Notebook](https://docs.datadoghq.com/notebooks/advanced_analysis/)
+If only one span wraps both acquire and query, state explicitly that current data cannot separate the two phases. Never attribute that span's entire duration to SQL execution.
 
-Ví dụ câu hỏi có ích là: “Trong tập log timeout đã thu được, lỗi tập trung ở phiên bản nào?” Trước khi dựng phép tính, ghi rõ:
+### 7.3. Cross-Check Independent Sources
 
-- Một hàng đầu vào đại diện cho dòng log, request hay một nhóm đã tổng hợp?
-- Trường phiên bản có đủ ở mọi hàng không; hàng thiếu được xử lý thế nào?
-- Một request có thể tạo nhiều dòng timeout không?
-- Đang đếm log, đếm request phân biệt hay tính tỷ lệ trên một tập request khác?
-- Nếu kết hợp dữ liệu, khóa nối có duy nhất không và có làm nhân số hàng không?
+Look for related signals in the exact timeframe and affected cohort: active connections, wait queues, timeout errors, or app logs with trace IDs. Each source contributes only what it actually measures.
 
-Chẳng hạn, nối bảng một request với ba log của request đó sẽ tạo ba hàng nếu cách nối cho phép. Đếm hàng sau phép nối rồi gọi là số request làm kết quả tăng sai. Bản ghi nên cho người đọc biết đơn vị đếm trước và sau mỗi bước.
+For instance, a log mentioning a timeout acquiring a connection reinforces that waiting occurred. It does not by itself tell you how many total users were affected. A chart showing flat database CPU also does not rule out all database slowdowns, since bottlenecks can sit in locks, I/O, or unmonitored resources.
 
-Đặt phần diễn giải dưới ô phân tích:
+When no matching logs appear, write `none found under stated query and window`, then list limitations: are logs collected, filtered before ingest, past retention, or hidden by viewer permissions? Without checking coverage, never conclude "no errors occurred."
+
+### 7.4. Record Tests and Results Separately
 
 ```text
-T03 — Phân bố log timeout theo phiên bản
-Đầu vào: các log thỏa truy vấn đã lưu trong Data Source cell, cửa sổ I0.
-Đơn vị đếm: dòng log, không phải request phân biệt.
-Nhóm: version; giữ một nhóm riêng cho bản ghi thiếu version.
-Mục đích: tìm nhóm cần điều tra sâu hơn.
-Không dùng kết quả để: tính tỷ lệ request lỗi của toàn dịch vụ.
+T02 — Compare wait time vs. query execution time
+
+Purpose: Distinguish H01 from H02 within version cohort 2026.11.17-b.
+Method: Inspect multiple cohort traces in I0, keeping concrete links;
+cross-check available pool metrics and timeout logs in the same scope.
+
+Hypothetical result:
+- Traces show long acquire wait and short query time.
+- Related metric shows pool utilization consistently high during I0.
+- Connection-acquire timeout logs appear with matching service and version.
+
+Interpretation:
+H02 is supported by available data; H01 is weakened in the inspected set.
+Cause of connection unavailability is not yet established, and we cannot
+yet confirm all slow requests go through the same mechanism.
 ```
 
-Theo tài liệu hiện tại, phần xem trước dataset trong ô phân tích hiển thị tối đa 100 hàng. Vì vậy, không lấy số hàng nhìn thấy trong preview làm tổng số bản ghi phù hợp. Dùng phép đếm trên tập dữ liệu tương ứng và kiểm tra giới hạn truy vấn trước khi đưa con số vào kết luận. [Xem và xuất dữ liệu phân tích](https://docs.datadoghq.com/notebooks/advanced_analysis/#viewing-and-exporting-data)
+In a real record, state the exact count of inspected traces if countable and describe selection criteria. "Multiple traces" is no substitute for describing the sample. If you only looked at the slowest traces, state plainly they are extreme cases used to uncover plausible mechanisms.
 
-Không cần thêm SQL chỉ để làm Notebook trông phức tạp. Nếu hai biểu đồ với cùng bộ lọc và một bảng giải thích đã trả lời được câu hỏi, giữ cách trình bày đó. Phép biến đổi bổ sung chỉ hữu ích khi làm rõ một quan hệ mà cách xem trực tiếp chưa thể hiện được.
+## 8. When Analyzing Data Directly Inside a Notebook
 
-## 9. Ghi diễn tiến quan sát và hành động thành hai loại sự kiện
+When a question requires grouping, computed fields, or combining datasets, Notebooks offer Data Source cells and analysis via transformations or SQL. Pick sources available in your account and configure cells based on real data; do not assume every data type is supported on every site. [Analysis Capabilities in Notebooks](https://docs.datadoghq.com/notebooks/advanced_analysis/)
 
-Một timeline điều tra nên phân biệt lúc phát hiện hiện tượng, lúc thực hiện thay đổi và lúc quan sát được tác dụng. Không ghi “14:40 khôi phục” nếu 14:40 mới là thời điểm bắt đầu triển khai biện pháp.
+A useful example question: "Among collected timeout logs, which version concentrates the errors?" Before building calculations, clarify:
 
-| Thời gian UTC+07:00 | Loại bản ghi | Nội dung giả định | Tham chiếu |
+- Does one input row represent a log line, a request, or a pre-aggregated group?
+- Is the version field present on every row; how are missing rows handled?
+- Can a single request emit multiple timeout lines?
+- Are we counting logs, distinct requests, or computing a ratio over another request set?
+- If joining datasets, is the join key unique or will it multiply row counts?
+
+For example, joining one request row with three logs from that request yields three rows if the join permits it. Counting rows post-join and calling it request count inflates numbers falsely. Records should tell readers the counting unit before and after each step.
+
+Place the interpretation beneath the analysis cell:
+
+```text
+T03 — Distribution of timeout logs by version
+Input: logs matching saved query in Data Source cell, window I0.
+Counting unit: log lines, not distinct requests.
+Grouping: version; retain a separate bucket for records lacking version.
+Purpose: locate cohorts needing deeper inspection.
+Do not use result to: calculate service-wide failed request rate.
+```
+
+Per current documentation, dataset previews in analysis cells display up to 100 rows. Therefore, never treat visible rows in the preview as the total count of matching records. Use aggregations over the target dataset and inspect query limits before putting numbers into conclusions. [Viewing and Exporting Analysis Data](https://docs.datadoghq.com/notebooks/advanced_analysis/#viewing-and-exporting-data)
+
+Do not add SQL merely to make a Notebook look sophisticated. If two charts with aligned filters and an explanatory table already answer the question, keep that simpler presentation. Extra transformations help only when clarifying a relationship direct views cannot show.
+
+## 9. Separate Observations and Actions in the Timeline
+
+An investigation timeline should separate when a symptom was detected, when a change was executed, and when effects were observed. Do not write "14:40 recovered" if 14:40 was only when mitigation began rolling out.
+
+| Time UTC+07:00 | Entry type | Hypothetical content | Reference |
 |---|---|---|---|
-| 14:10 | Quan sát | Độ trễ request bắt đầu tăng trong nguồn đang xét | E01 |
-| 14:22 | Quan sát | Nhóm phiên bản mới có dấu hiệu chịu ảnh hưởng rõ hơn | T01 |
-| 14:32 | Kết quả kiểm tra | Tập trace đã xem cho thấy chờ acquire dài | E02, T02 |
-| 14:40 | Hành động | Nhóm vận hành bắt đầu biện pháp giảm ảnh hưởng đã thống nhất | A01 |
-| 14:45 | Quan sát | Bắt đầu cửa sổ R0 để theo dõi sau hành động | E03 |
-| 15:10 | Kết quả kiểm tra | Kết thúc so sánh R0 với I0 và kiểm tra điều kiện tải | T04 |
+| 14:10 | Observation | Request latency starts rising in evaluated source | E01 |
+| 14:22 | Observation | New version cohort shows pronounced impact | T01 |
+| 14:32 | Test result | Inspected traces show prolonged acquire waits | E02, T02 |
+| 14:40 | Action | Ops team initiates agreed mitigation measure | A01 |
+| 14:45 | Observation | Start of post-action monitoring window R0 | E03 |
+| 15:10 | Test result | Completed R0 vs. I0 comparison and load check | T04 |
 
-Bảng trên là một kịch bản học tập, không khuyến nghị áp dụng một thay đổi pool cụ thể. Trên hệ thống thật, hành động phải theo quy trình vận hành và có thông tin đủ để đánh giá tác dụng, phạm vi cũng như cách quay lại cấu hình trước đó.
+This table is a learning scenario, not a recommendation for any specific pool change. In production systems, actions must follow operational procedures with enough detail to evaluate effect, scope, and rollback paths.
 
-Trong Notebook, ghi chính xác hành động đã thực hiện: phiên bản, đối tượng áp dụng, người thực hiện hoặc nguồn xác nhận, thời điểm bắt đầu/kết thúc và liên kết thay đổi. Nếu chỉ nhận được thông tin “đang rollback”, ghi đó là thông tin được báo lại và còn chờ xác nhận hoàn tất.
+In the Notebook, record the exact action taken: version, target scope, executor or confirmation source, start/end timestamps, and change links. If you only heard "rolling back now," mark it as reported status awaiting completion confirmation.
 
-Khi đã có dữ liệu R0, tách kết quả khỏi diễn giải:
-
-```text
-T04 — Quan sát sau A01
-
-Kết quả giả định:
-Trong R0, p95 quay về khoảng 260 ms; tín hiệu chờ kết nối giảm.
-Request rate gần với I0 theo cùng nguồn metrics; chưa so sánh đầy đủ
-phân bố loại request và các thay đổi đồng thời ở hệ thống phụ thuộc.
-
-Diễn giải:
-Ảnh hưởng giảm trong cửa sổ đã theo dõi. Kết quả tương thích với
-việc giảm nghẽn ở bước lấy kết nối, nhưng chưa chứng minh nguyên nhân
-gốc và chưa bảo đảm hiện tượng không tái diễn khi tải khác.
-```
-
-Một cuộc điều tra có thể đạt mục tiêu giảm ảnh hưởng trước khi xác định nguyên nhân gốc. Ghi hai trạng thái riêng, ví dụ `ảnh hưởng đã giảm trong R0` và `nguyên nhân gốc còn mở`, giúp nhóm không đóng nhầm phần việc còn thiếu.
-
-## 10. Kết luận phải dẫn ngược được về bằng chứng
-
-Tránh câu kết luận quá rộng như “đã xác nhận database là nguyên nhân”. Trong ví dụ này, thời gian chờ lấy kết nối nằm ở phía ứng dụng và còn nhiều cơ chế có thể làm nó tăng. Việc ghi một nguyên nhân cụ thể hơn mức dữ liệu cho phép sẽ hướng hành động tiếp theo sai chỗ.
-
-Một bản kết luận có thể là:
+Once R0 data arrives, separate results from interpretation:
 
 ```text
-Kết luận cập nhật lúc 16:20 UTC+07:00
+T04 — Observations after A01
 
-Trong phạm vi checkout-api/prod, route POST /checkout và cửa sổ I0,
-dữ liệu hiện có ủng hộ nhận định rằng một phần request chậm bị kéo dài
-ở bước lấy kết nối. Căn cứ: E02, T02 và nguồn metric pool đã đối chiếu.
-H01 bị làm yếu trong tập trace đã xem vì thời gian chạy truy vấn không
-tăng tương ứng; chưa loại trừ vấn đề truy vấn ở những request khác.
+Hypothetical result:
+In R0, p95 returned to ~260 ms; connection wait signals dropped.
+Request rate stayed close to I0 per the same metric source; request-type
+distribution and concurrent dependency changes not fully compared yet.
 
-Sau A01, ảnh hưởng giảm trong R0 theo T04. Chưa đủ bằng chứng xác định
-vì sao kết nối không sẵn sàng. Cần kiểm tra đường trả kết nối, transaction
-và cấu hình của nhóm phiên bản bị ảnh hưởng trước khi kết luận nguyên
-nhân gốc.
-
-Giới hạn: trace được lưu chỉ bao phủ một phần request; chưa kiểm tra
-đầy đủ mọi instance; so sánh sau hành động chưa kiểm soát mọi khác biệt
-tải và mọi thay đổi đồng thời.
+Interpretation:
+Impact decreased during the observed window. Results align with easing
+connection-acquisition contention, yet do not prove root cause or guarantee
+the issue will not recur under different load.
 ```
 
-Với mỗi giả thuyết, cập nhật kết quả cuối thay vì xóa những ý đã sai:
+An investigation can succeed in mitigating impact before pinning down root cause. Recording two distinct states—such as `impact reduced in R0` and `root cause still open`—keeps the team from prematurely closing remaining work.
 
-| Giả thuyết | Trạng thái cuối của cuộc điều tra hiện tại | Việc còn thiếu |
+## 10. Conclusions Must Trace Back to Evidence
+
+Avoid sweeping conclusions like "confirmed database was the root cause." In this example, connection-acquire waits sit on the application side and multiple mechanisms can drive them up. Stating a cause narrower than the data supports sends follow-up work in the wrong direction.
+
+A sound conclusion might read:
+
+```text
+Conclusion updated at 16:20 UTC+07:00
+
+Within checkout-api/prod, route POST /checkout, and window I0, available
+data supports that slow requests were delayed during connection acquisition.
+Basis: E02, T02, and cross-checked pool metric sources.
+H01 is weakened in inspected traces because query execution time did not
+increase proportionally; query issues in uninspected requests are not ruled out.
+
+After A01, impact fell in R0 per T04. Evidence is not yet sufficient to
+explain why connections became unavailable. Connection release paths,
+transactions, and affected-version configs must be audited before declaring root cause.
+
+Limitations: retained traces cover only a fraction of requests; not every
+instance was checked; post-action comparison did not control for all load
+differences or concurrent changes.
+```
+
+For every hypothesis, update its final state rather than deleting ideas that turned out wrong:
+
+| Hypothesis | Final state in current investigation | Remaining work |
 |---|---|---|
-| H01 — truy vấn chậm | Bị làm yếu trong tập đã xem | Chưa khảo sát toàn bộ loại truy vấn |
-| H02 — chờ kết nối | Được bằng chứng hiện có ủng hộ | Chưa xác định cơ chế gây thiếu kết nối |
-| H03 — sai phạm vi biểu đồ | Bị làm yếu sau đối chiếu | Tiếp tục chuẩn hóa tag cho dữ liệu còn thiếu |
+| H01 — slow queries | Weakened in inspected set | Have not surveyed all query types |
+| H02 — connection wait | Supported by current evidence | Mechanism causing connection shortage unknown |
+| H03 — mismatched chart scope | Weakened after alignment | Continue standardizing tags on missing records |
 
-Phần việc tiếp theo nên có điều kiện hoàn thành đo được:
+Follow-up work should have measurable completion criteria:
 
-| Mã | Hành động | Phụ trách trong ví dụ | Điều kiện hoàn thành |
+| Code | Action | Owner in example | Completion criteria |
 |---|---|---|---|
-| A02 | Kiểm tra đường lấy và trả kết nối của phiên bản liên quan | Nhóm Checkout | Có kết quả tái hiện hoặc bằng chứng loại trừ từng đường nghi vấn |
-| A03 | Bổ sung đo thời gian chờ nếu hiện chỉ có span gộp | Nhóm ứng dụng | Nhìn tách được acquire và query trong môi trường kiểm thử |
-| A04 | Kiểm tra tag phiên bản bị thiếu | Nhóm nền tảng | Xác định nguồn thiếu và cách kiểm tra sau sửa |
-| A05 | Theo dõi dưới tải đại diện sau khi sửa | Nhóm Checkout | Có cửa sổ quan sát, tải và tiêu chí độ trễ được ghi trước |
+| A02 | Audit acquire/release paths in affected version | Checkout Team | Repro result or evidence ruling out each suspect path |
+| A03 | Instrument wait time separately if only combined span exists | App Team | Acquire and query visibly separated in test environment |
+| A04 | Investigate missing version tags | Platform Team | Source of omission identified and post-fix check defined |
+| A05 | Monitor under representative load post-fix | Checkout Team | Observation window, load, and latency criteria pre-defined |
 
-Trong Notebook thật, thay tên nhóm minh họa bằng người hoặc nhóm đã nhận việc và bổ sung hạn xử lý phù hợp. Việc ghi một tên vào bảng không thay thế việc thống nhất phân công trong quy trình của tổ chức.
+In a real Notebook, replace illustrative team names with confirmed owners and add realistic due dates. Writing a name into a table does not replace formal assignment under your organization's workflow.
 
-## 11. Giữ bằng chứng hữu ích khi dữ liệu thay đổi hoặc hết retention
+## 11. Preserve Useful Evidence When Data Shifts or Expires
 
-Cần phân biệt truy vấn có thể chạy lại, ảnh của một biểu đồ và dữ liệu cụ thể được lưu trong tài liệu. Chúng phục vụ các mục đích khác nhau:
+Distinguish re-runnable queries, chart snapshots, and concrete data saved inline. They serve different roles:
 
-| Hình thức | Giá trị chính | Giới hạn cần ghi |
+| Format | Primary value | Limitations to note |
 |---|---|---|
-| Biểu đồ với truy vấn gốc | Mở lại cấu hình và phân tích tiếp khi dữ liệu còn sẵn | Kết quả phụ thuộc retention, quyền và truy vấn hiện tại |
-| Ảnh chụp biểu đồ | Giữ hình ảnh quan sát tại một thời điểm | Không thay thế dữ liệu thô hoặc mọi chi tiết truy vấn |
-| Liên kết tới log/trace | Đi sâu vào bản ghi cụ thể | Có thể không truy cập được về sau |
-| Trích đoạn cần thiết | Giữ nội dung trực tiếp hỗ trợ lập luận | Phải giữ ngữ cảnh và loại bỏ thông tin không cần chia sẻ |
-| Kết quả tổng hợp đã ghi | Người đọc hiểu nhận định ngay trong tài liệu | Cần nguồn, phép tính và phạm vi để kiểm chứng |
+| Graph with live query | Reopen config and analyze further while data lasts | Output depends on retention, permissions, and current query |
+| Graph snapshot | Preserves visual observation at a point in time | Does not replace raw data or full query specifics |
+| Links to logs/traces | Drill into concrete records | May become inaccessible later |
+| Essential excerpts | Keeps text directly supporting reasoning | Must retain context and redact sensitive fields |
+| Recorded summary metrics | Readers grasp findings directly in the doc | Requires source, calculation, and scope for verification |
 
-Datadog tự tạo snapshot cho biểu đồ dùng khoảng thời gian cố định. Snapshot là ảnh tĩnh; hãy giữ cả cấu hình và chú thích cần thiết để người đọc hiểu ảnh đang chứng minh điều gì. [Graph snapshots](https://docs.datadoghq.com/notebooks/#graph-snapshots)
+Datadog automatically creates snapshots for graphs using fixed time ranges. Snapshots are static views; still preserve query settings and captions so readers know what the image proves. [Graph snapshots](https://docs.datadoghq.com/notebooks/#graph-snapshots)
 
-Notebook cũng có dạng nội dung lưu log. Tài liệu Notebooks Flavored Markdown mô tả saved log như một snapshot vẫn xem được khi log nguồn đã ra ngoài retention. Điều này khác với việc chỉ dán liên kết đến log. [Nội dung saved logs trong Notebook](https://docs.datadoghq.com/notebooks/notebooks_flavored_markdown/)
+Notebooks also support saved log entries. Notebooks Flavored Markdown documentation describes saved logs as snapshots that remain viewable after source logs pass retention. This differs from merely pasting a link to logs. [Saved logs in Notebooks](https://docs.datadoghq.com/notebooks/notebooks_flavored_markdown/)
 
-Không suy ra rằng mọi log, trace hoặc tập dữ liệu được liên kết trong Notebook đều được lưu vô thời hạn. Ghi rõ loại bằng chứng đã giữ, thời điểm lưu và phần nào vẫn phải truy vấn từ nguồn. Nếu cần giữ một trích đoạn, chọn đúng phần hỗ trợ lập luận, chẳng hạn thời gian, loại lỗi và ID cần thiết để đối chiếu.
+Never assume every linked log, trace, or dataset in a Notebook persists indefinitely. State what kind of evidence was saved, when it was saved, and which parts still require live source queries. When saving excerpts, keep only fields supporting the argument—such as timestamps, error types, and correlation IDs.
 
-Chú ý nội dung sao chép có thể gồm token, chuỗi kết nối, thông tin cá nhân hoặc payload khách hàng. Một báo cáo kỹ thuật thường chỉ cần trường liên quan tới lỗi, không cần toàn bộ bản ghi. Nếu đã lược bỏ hay ẩn giá trị, ghi rõ điều đó để người đọc hiểu vì sao không thể tái lập mọi chi tiết từ trích đoạn.
+Watch out for copied content containing tokens, connection strings, personal data, or customer payloads. A technical report usually needs only error-relevant fields, not the whole record. If values were redacted or omitted, note so clearly so readers know why full details cannot be reconstructed from the excerpt.
 
-## 12. Cộng tác mà vẫn giữ được mạch lập luận
+## 12. Collaborate Without Losing the Reasoning Thread
 
-Để nhiều người bổ sung bằng chứng, thống nhất một quy ước nhẹ: mỗi người thêm quan sát có thời gian và nguồn, dùng mã tham chiếu chung, còn kết luận tổng hợp có người chịu trách nhiệm cập nhật. Không cần biến từng dòng ghi chú thành một quy trình phê duyệt.
+To let multiple people contribute evidence, agree on a lightweight rule: anyone adds timestamped, sourced observations using shared reference codes, while a designated owner updates the summary conclusion. Do not turn every line of notes into an approval gate.
 
-Ví dụ hai nhận xét cùng có thể được giữ:
+Example of two preserved comments side by side:
 
 ```text
-15:00 — Người điều tra A: H01 có vẻ phù hợp từ biểu đồ tổng E01;
-chưa xem cấu trúc trace.
+15:00 — Investigator A: H01 looks plausible from overview chart E01;
+have not checked trace span breakdown yet.
 
-15:15 — Người điều tra B: Sau T02, dữ liệu hiện tại nghiêng về H02.
-Nhận định trước dựa trên E01 chưa đủ để tách chờ kết nối và chạy query.
+15:15 — Investigator B: After T02, current data leans toward H02.
+Earlier assessment from E01 could not separate connection wait from query execution.
 ```
 
-Cách ghi này giúp thấy tri thức đã thay đổi thế nào. Người đọc không cần đoán vì sao một giả thuyết từng được ưu tiên hoặc thử lại cùng một hướng đã có kết quả.
+Recording updates this way shows how understanding evolved. Readers do not have to guess why an earlier hypothesis lost priority or repeat already-tested paths.
 
-Version History của Notebook cho phép xem, khôi phục hoặc tạo bản sao từ phiên bản trước. Xem trước một phiên bản không thay đổi tài liệu chung; khôi phục sẽ cập nhật Notebook cho mọi người và thêm một mục lịch sử. Vì vậy, khi chỉ muốn thử một cách trình bày khác từ bản cũ, cân nhắc tạo bản sao thay vì khôi phục tài liệu đang được nhóm sử dụng. [Version History cho Notebook](https://docs.datadoghq.com/notebooks/guide/version_history/)
+Notebook Version History lets you view, restore, or clone prior versions. Previewing a version leaves the shared document untouched; restoring updates the Notebook for everyone and appends a history entry. When you just want to try a different layout from an old version, consider cloning rather than overwriting the team's active doc. [Version History for Notebooks](https://docs.datadoghq.com/notebooks/guide/version_history/)
 
-Trước khi bàn giao, kiểm tra người nhận có thể đọc Notebook và mở được nguồn cần thiết. Quyền đọc tài liệu và khả năng truy cập dữ liệu nền cần được kiểm tra riêng. Đừng dùng một tài khoản quản trị để kết luận rằng người đọc thông thường cũng mở được mọi liên kết.
+Before handoff, verify recipients can read the Notebook and open needed sources. Document permissions and underlying data access must be checked separately. Never use an admin account to assume regular readers can open every link.
 
-Đối với người chỉ đọc kết quả, phần tóm tắt cần tự đủ nghĩa: ảnh hưởng, phạm vi, kết luận hiện tại, giới hạn và việc còn mở. Họ không nên phải chạy lại một chuỗi truy vấn mới biết nhóm đã xác nhận điều gì.
+For readers checking outcomes only, the summary must stand on its own: impact, scope, current conclusion, limitations, and open items. They should not have to rerun a chain of queries just to learn what the team verified.
 
-## 13. Bài thực hành: tạo một hồ sơ điều tra nhỏ
+## 13. Hands-On Exercise: Create a Mini Investigation Record
 
-Dùng dữ liệu sẵn có mà bạn được phép xem hoặc một tập dữ liệu mô phỏng đã chuẩn bị. Bài tập không yêu cầu gây lỗi, đổi cấu hình production hay tạo thêm tải lên dịch vụ.
+Use existing data you are permitted to view or a prepared simulated dataset. This exercise does not require inducing errors, modifying production config, or adding load to services.
 
-1. Chọn một hiện tượng hẹp, chẳng hạn độ trễ tăng ở một route trong một cửa sổ đã biết. Ghi câu hỏi, dịch vụ, môi trường, khoảng thời gian và múi giờ.
-2. Tạo Notebook và thêm cấu trúc ở phần 3. Ghi trạng thái ban đầu là `đang điều tra` hoặc `thực hành với dữ liệu mô phỏng`.
-3. Viết ít nhất hai giả thuyết có dự đoán khác nhau. Với mỗi giả thuyết, nêu một quan sát có thể làm nó yếu đi.
-4. Thêm một biểu đồ làm bằng chứng cho hiện tượng. Ghi tên nguồn, đơn vị, bộ lọc, phép tổng hợp, cửa sổ và giới hạn.
-5. Thêm một nguồn bổ sung phù hợp, chẳng hạn một nhóm trace hoặc log. Nếu không có, ghi chính xác dữ liệu còn thiếu và phép kiểm tra chưa thực hiện được.
-6. Thực hiện một phép đối chiếu chỉ đọc: theo phiên bản, theo cửa sổ thời gian hoặc theo thành phần của request. Lưu cả cách chọn và kết quả.
-7. Viết kết luận có dẫn mã bằng chứng. Tách kết quả quan sát khỏi diễn giải, nêu một giới hạn còn tồn tại.
-8. Bổ sung một việc tiếp theo có người phụ trách giả định hoặc thật, cùng điều kiện hoàn thành. Đánh dấu rõ nếu chưa có ai nhận việc.
-9. Mở lại Notebook để kiểm tra cửa sổ mặc định, thời gian riêng của các ô và liên kết nguồn. Nhờ một người có quyền phù hợp đọc thử nếu hoạt động cộng tác đã được thống nhất.
+1. Pick a narrow phenomenon, such as elevated latency on one route during a known window. Record the question, service, environment, timeframe, and timezone.
+2. Create a Notebook and add the structure from Section 3. Set initial status to `investigating` or `practicing with simulated data`.
+3. Write at least two hypotheses making distinct predictions. For each hypothesis, name one observation that would weaken it.
+4. Add one chart as symptom evidence. Record source name, unit, filters, aggregation, window, and limitations.
+5. Add one complementary source, such as a set of traces or logs. If unavailable, document the exact missing data and which check could not run.
+6. Perform one read-only comparison: by version, by time window, or by request breakdown. Save both selection criteria and result.
+7. Write a conclusion citing evidence codes. Separate observed results from interpretation and state one remaining limitation.
+8. Add one follow-up item with a real or hypothetical owner and completion criteria. Mark clearly if unassigned.
+9. Reopen the Notebook to verify default window, local cell times, and source links. Ask a colleague with appropriate permissions to review if collaboration is enabled.
 
-Sản phẩm đạt mục tiêu học tập khi một người đọc khác có thể giải thích lại: vấn đề gì đã xảy ra, vì sao từng giả thuyết được giữ hoặc bị làm yếu, dữ liệu nào hỗ trợ kết luận và điều gì vẫn chưa biết. Không đánh giá bài tập bằng số biểu đồ hoặc độ dài tài liệu.
+The deliverable meets the learning goal when another reader can explain: what happened, why each hypothesis was kept or weakened, which data backs the conclusion, and what remains unknown. Do not grade the exercise by chart count or document length.
 
-Notebook hoàn chỉnh của cuộc điều tra là một mạch lập luận có nguồn: từ câu hỏi đến giả thuyết, từ phép kiểm tra đến bằng chứng, rồi đến kết quả và việc cần tiếp tục. Giữ rõ các mắt xích đó giúp nhóm sử dụng lại dữ liệu khi sự cố lặp lại hoặc khi cần xem xét một kết luận cũ.
+A complete investigation Notebook is a sourced chain of reasoning: from question to hypothesis, from test to evidence, and onward to results and follow-ups. Keeping those links clear helps teams reuse findings when incidents recur or when revisiting past conclusions.

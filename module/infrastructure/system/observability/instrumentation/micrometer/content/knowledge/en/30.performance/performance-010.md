@@ -1,101 +1,101 @@
-# Đặt ngân sách CPU, bộ nhớ và số chuỗi cho từng nhóm phép đo
+# Setting CPU, Memory, and Series Budgets per Metric Group
 
-Instrumentation có chi phí. Mỗi lần ghi Counter hoặc Timer đều thực hiện công việc trong ứng dụng; mỗi meter cần đối tượng và trạng thái trong bộ nhớ; mỗi tổ hợp tag có thể tạo một hoặc nhiều time series ở backend. Histogram làm tăng số chuỗi theo số bucket, còn scrape interval quyết định tần suất dữ liệu được thu thập.
+Instrumentation has a cost. Every `Counter` or `Timer` recording executes work inside the application; every meter requires objects and state in memory; every tag combination can create one or more time series in the backend. Histograms multiply series by bucket count, and scrape intervals determine how frequently data is collected.
 
-Vì vậy, không nên bật mọi meter, mọi tag và mọi histogram rồi mới xử lý chi phí khi hệ thống tăng tải. Hãy đặt ngân sách cho từng nhóm phép đo, xác định giới hạn ở ứng dụng và backend, sau đó đo lại bằng workload đại diện.
+Therefore, do not enable every meter, tag, and histogram upfront and wait until load increases to address costs. Set budgets per metric group, define limits for both the application and the backend, and re-measure under a representative workload.
 
-Một ngân sách tốt tách ít nhất bốn loại tài nguyên:
+A sound budget separates at least four resource dimensions:
 
-- **CPU instrumentation:** thời gian CPU tiêu thụ để tạo, tìm và cập nhật meter.
-- **Bộ nhớ ứng dụng:** meter objects, tag identity, histogram và distribution buffers.
-- **Active time series:** số chuỗi đang tồn tại trong metrics backend.
-- **Ingestion và churn:** số mẫu được scrape, dung lượng lưu trữ và tốc độ xuất hiện/biến mất của series.
+- **Instrumentation CPU:** CPU time spent creating, looking up, and updating meters.
+- **Application memory:** meter objects, tag identities, histograms, and distribution buffers.
+- **Active time series:** number of series currently retained in the metrics backend.
+- **Ingestion and churn:** scraped samples, storage volume, and the rate at which series appear and disappear.
 
-Các loại chi phí liên quan với nhau nhưng không thể thay thế cho nhau. Giảm scrape frequency có thể giảm số mẫu mỗi giây, nhưng không làm giảm số meter hoặc active series. Giảm trace sampling không làm giảm chi phí Counter/Timer. Giới hạn số meter trong registry cũng chưa chắc giới hạn chính xác số series nếu một meter xuất nhiều bucket.
+These cost dimensions are related yet non-interchangeable. Lowering scrape frequency reduces samples per second, yet does not reduce meter count or active series. Reducing trace sampling does not cut `Counter`/`Timer` costs. Capping meter count in the registry does not strictly bound series count if one meter emits many buckets.
 
-## 1. Ngân sách phải gắn với nhóm phép đo
+## 1. Budgets Must Map to Metric Groups
 
-Bắt đầu bằng việc chia instrumentation thành các nhóm có mục đích và mức độ quan trọng khác nhau.
+Start by dividing instrumentation into groups with distinct purposes and criticality levels.
 
-| Nhóm | Ví dụ | Mức độ ưu tiên | Chính sách thường phù hợp |
+| Group | Examples | Priority | Typical Appropriate Policy |
 |---|---|---|---|
-| Nền tảng thiết yếu | JVM memory, GC, process, request count | Luôn cần để vận hành | Tag ít, không bật histogram tràn lan |
-| Request và dependency quan trọng | HTTP server, HTTP client, database call | Cao | Timer; histogram cho các luồng cần percentile/SLO |
-| Nghiệp vụ cốt lõi | Payment, order, checkout | Cao | Counter/Timer với dimensions hữu hạn |
-| Tài nguyên và backlog | Queue depth, executor, connection pool | Cao khi có thành phần tương ứng | Gauge và binder có kiểm soát |
-| Chẩn đoán chuyên sâu | Chi tiết từng operation hiếm, histogram bổ sung | Theo nhu cầu | Bật có chọn lọc, có thời hạn và chủ sở hữu |
-| Tạm thời khi điều tra | Meter thử nghiệm hoặc tag mới | Tạm thời | Theo dõi chi phí, có kế hoạch gỡ bỏ |
+| Core platform | JVM memory, GC, process, request count | Always required for operations | Few tags, avoid broad histograms |
+| Critical requests & dependencies | HTTP server, HTTP client, database calls | High | `Timer`s; histograms on flows needing percentiles/SLOs |
+| Core business | Payments, orders, checkout | High | `Counter`/`Timer` with finite dimensions |
+| Resources & backlogs | Queue depth, executors, connection pools | High when corresponding components exist | Controlled `Gauge`s and binders |
+| Deep diagnostics | Rare operation details, extra histograms | On demand | Selectively enabled with expiration and owner |
+| Temporary troubleshooting | Experimental meters or new tags | Temporary | Track cost, plan removal |
 
-Không phải service nào cũng cần đủ các nhóm. Một service không dùng cache không cần ngân sách cho cache binder; một API không có workflow dài có thể không cần LongTaskTimer.
+Not every service needs every group. A service without a cache needs no budget for cache binders; an API without long-running workflows may not need `LongTaskTimer`.
 
-Với mỗi nhóm, ghi rõ:
+For each group, document:
 
-- Câu hỏi vận hành mà nhóm metric trả lời.
-- Meter name và loại meter.
-- Tag keys và số giá trị tối đa dự kiến.
-- Có histogram hoặc percentile hay không.
-- Chủ sở hữu dashboard/alert.
-- Ngân sách CPU, heap, active series và ingestion.
-- Điều kiện tắt hoặc xem xét lại instrumentation.
+- The operational question the metric group answers.
+- Meter names and meter types.
+- Tag keys and expected maximum value counts.
+- Whether histograms or percentiles are enabled.
+- Dashboard/alert owner.
+- CPU, heap, active series, and ingestion budgets.
+- Criteria for disabling or reviewing the instrumentation.
 
-## 2. Phân biệt chi phí trong JVM và chi phí ở metrics backend
+## 2. Distinguish JVM Costs from Metrics Backend Costs
 
-Micrometer chạy trong ứng dụng, còn Prometheus hoặc hệ thống metrics khác có thể chạy ở hạ tầng riêng. Cần đo cả hai phía.
+Micrometer runs inside the application, while Prometheus or another metrics system may run on separate infrastructure. Measure both sides.
 
-| Loại chi phí | Phát sinh ở đâu | Yếu tố ảnh hưởng |
+| Cost Type | Where It Occurs | Influencing Factors |
 |---|---|---|
-| CPU ghi meter | JVM ứng dụng | Số lần record, lookup meter, tag, histogram update, contention |
-| Heap của meter | JVM ứng dụng | Số meter, số tổ hợp tag, distribution statistics, buffer |
-| CPU scrape/export | Ứng dụng và collector | Số series, kích thước exposition, scrape interval, serialization |
-| Active series | Metrics backend | Metric families, label combinations, histogram buckets, số instance |
-| Ingestion | Metrics backend | Active series chia cho scrape interval |
-| Storage | Metrics backend | Số mẫu, retention, compression và churn |
-| Network | Ứng dụng/collector/backend | Payload scrape hoặc push, tần suất và số series |
+| Meter recording CPU | Application JVM | Recording rate, meter lookups, tags, histogram updates, contention |
+| Meter heap | Application JVM | Meter count, tag combinations, distribution statistics, buffers |
+| Scrape/export CPU | Application and collector | Series count, exposition size, scrape interval, serialization |
+| Active series | Metrics backend | Metric families, label combinations, histogram buckets, instance count |
+| Ingestion | Metrics backend | Active series divided by scrape interval |
+| Storage | Metrics backend | Sample count, retention, compression, and churn |
+| Network | App/collector/backend | Scrape or push payloads, frequency, and series count |
 
-Một MeterRegistry có thể chỉ chứa vài nghìn meter nhưng mỗi Timer histogram xuất nhiều series. Ngược lại, một metric family có ít bucket nhưng nhiều tổ hợp tag vẫn tạo số series rất lớn.
+A `MeterRegistry` might hold only a few thousand meters while each `Timer` histogram exports many series. Conversely, a metric family with few buckets yet many tag combinations still generates huge series counts.
 
-Cũng cần phân biệt meter count với time-series count. Meter count là số meter identity trong registry; time-series count là số chuỗi backend nhìn thấy sau khi áp dụng tag, naming convention và quy tắc export.
+Also distinguish meter count from time-series count. Meter count is the number of meter identities inside the registry; time-series count is the number of series seen by the backend after tags, naming conventions, and export rules are applied.
 
-## 3. Đặt ngân sách CPU cho instrumentation
+## 3. Setting an Instrumentation CPU Budget
 
-CPU overhead xuất hiện khi ứng dụng đăng ký meter, tìm meter theo identity và cập nhật giá trị. Counter increment đơn giản thường nhẹ, nhưng tổng chi phí tăng khi có nhiều lần ghi, nhiều tag combinations, nhiều histogram và nhiều luồng cùng cập nhật.
+CPU overhead arises when the application registers meters, looks up meters by identity, and updates values. A simple `Counter` increment is lightweight, yet total cost grows with recording frequency, tag combinations, histograms, and concurrent writers.
 
-Các nguồn chi phí thường gặp:
+Common cost drivers:
 
-- Tạo meter mới liên tục thay vì đăng ký một lần và tái sử dụng.
-- Dùng tag động khiến registry phải tạo thêm meter identity.
-- Ghi nhiều Timer hoặc DistributionSummary trong một request nóng.
-- Bật histogram cho mọi route hoặc mọi tổ hợp tag.
-- Dùng custom handler hoặc filter thực hiện công việc nặng trên mỗi Observation.
-- Scrape endpoint chứa quá nhiều series, làm tăng serialization và CPU.
+- Continuously creating new meters instead of registering once and reusing references.
+- Using dynamic tags that force the registry to allocate new meter identities.
+- Recording many `Timer` or `DistributionSummary` instances within a hot request.
+- Enabling histograms across every route or every tag combination.
+- Using custom handlers or filters performing heavy work on every `Observation`.
+- Scrape endpoints exposing too many series, driving up serialization and CPU.
 
-Không thể đưa ra một con số CPU cố định cho mọi Counter hoặc Timer. Kết quả phụ thuộc JDK, CPU, registry, phiên bản Micrometer, workload, concurrency và cách dùng tag. Hãy đặt ngân sách bằng benchmark trên ứng dụng thật.
+No single fixed CPU figure applies to all `Counter`s or `Timer`s. Results depend on JDK, CPU, registry, Micrometer version, workload, concurrency, and tag usage. Establish budgets via benchmarks on the real application.
 
-### Đo chi phí tăng thêm
+### Measuring Incremental Cost
 
-Một quy trình so sánh:
+A comparison workflow:
 
-1. Chạy workload đại diện với instrumentation tối thiểu làm baseline.
-2. Bật nhóm meter nền tảng và đo lại.
-3. Bật nhóm request Timer và đo lại.
-4. Bật histogram cho nhóm quan trọng và đo lại.
-5. Bật thêm từng nhóm business hoặc binder và đo lại.
-6. So sánh throughput, CPU, allocation rate, latency p50/p95 và heap sau warm-up.
+1. Run a representative workload with minimal instrumentation as a baseline.
+2. Enable the core platform group and re-measure.
+3. Enable request `Timer`s and re-measure.
+4. Enable histograms on critical paths and re-measure.
+5. Enable each business or binder group incrementally and re-measure.
+6. Compare throughput, CPU, allocation rate, p50/p95 latency, and heap after warm-up.
 
-Giữ request rate, payload, concurrency, dữ liệu và thời gian chạy tương đương. Chạy đủ lâu để JVM warm-up và lặp lại nhiều lần. Không kết luận từ một lần chạy ngắn.
+Hold request rate, payloads, concurrency, data, and run duration consistent. Run long enough for JVM warm-up and repeat multiple trials. Never conclude from a single short run.
 
-JMH phù hợp để đo overhead của một thao tác nhỏ như `Counter.increment()` hoặc `Timer.record()`. Load test hoặc benchmark end-to-end mới cho biết tác động thực tế đến request latency và throughput khi registry, exporter, scrape và concurrency cùng hoạt động.
+JMH suits measuring micro-operation overhead like `Counter.increment()` or `Timer.record()`. Load tests or end-to-end benchmarks reveal actual impact on request latency and throughput when the registry, exporters, scrapes, and concurrency interact together.
 
-### Tính CPU cost trên mỗi operation
+### Computing CPU Cost per Operation
 
-Có thể ước lượng chi phí tăng thêm:
+You can estimate incremental cost:
 
 ```text
 CPU seconds per operation
     = delta CPU cores / operations per second
 ```
 
-Ví dụ minh họa: workload ổn định ở 20.000 operations/second. Sau khi bật một nhóm instrumentation, CPU tăng từ 0,80 core lên 0,82 core. Phần tăng là 0,02 core:
+Illustrative example: workload holds steady at 20,000 operations/second. After enabling an instrumentation group, CPU rises from 0.80 cores to 0.82 cores. The delta is 0.02 cores:
 
 ```text
 0.02 CPU-seconds/second / 20,000 operations/second
@@ -103,238 +103,238 @@ Ví dụ minh họa: workload ổn định ở 20.000 operations/second. Sau khi
 = 1 microsecond CPU/operation
 ```
 
-Đây chỉ là phép quy đổi để so sánh hai lần chạy tương đương. Cần kiểm tra nhiễu đo, background work và độ ổn định workload trước khi gán toàn bộ phần tăng cho instrumentation.
+This is solely a conversion for comparing two equivalent runs. Check measurement noise, background work, and workload stability before attributing the entire increase to instrumentation.
 
-## 4. Đặt ngân sách bộ nhớ trong ứng dụng
+## 4. Setting an Application Memory Budget
 
-Mỗi meter cần lưu identity, tên, loại, tag và trạng thái đo. Một meter có histogram hoặc percentile có thể cần thêm cấu trúc lưu trữ cho phân phối. Khi tag cardinality tăng, số meter identity cũng tăng theo.
+Each meter stores identity, name, type, tags, and measurement state. Meters with histograms or percentiles require additional distribution storage structures. As tag cardinality grows, meter identities grow alongside it.
 
-Những yếu tố làm heap tăng:
+Factors driving heap growth:
 
-- Nhiều tên meter khác nhau được tạo động.
-- Nhiều tổ hợp tag trên cùng meter name.
-- Histogram hoặc percentile được bật cho quá nhiều meter.
-- Distribution buffer có cấu hình lớn.
-- Meter cũ không còn được dùng nhưng vẫn còn được giữ trong registry.
-- Registry hoặc custom instrumentation được tạo lặp lại theo request hoặc theo context.
+- Many distinct meter names created dynamically.
+- Many tag combinations under the same meter name.
+- Histograms or percentiles enabled across too many meters.
+- Overly large distribution buffers.
+- Obsolete meters no longer updated yet retained in the registry.
+- Registries or custom instrumentation recreated repeatedly per request or context.
 
-Không nên lấy một mức byte/meter cố định từ ví dụ trên mạng để tính heap. Cấu trúc cụ thể thay đổi theo loại meter, registry, JDK và cấu hình. Hãy đo heap sau warm-up và khi số meter/tag combinations tăng theo workload.
+Do not take a fixed bytes-per-meter number from online examples to budget heap. Concrete layouts vary by meter type, registry, JDK, and configuration. Measure heap after warm-up as meter and tag combination counts scale under workload.
 
-### Đo heap delta
+### Measuring Heap Delta
 
-Có thể so sánh:
+Compare:
 
-- Heap sau khi ứng dụng khởi động, trước traffic.
-- Heap sau warm-up với instrumentation cơ bản.
-- Heap sau khi tạo đủ meter và tag combinations dự kiến.
-- Heap khi bật histogram cho nhóm cần percentile.
-- Heap khi traffic tăng nhưng số meter identity giữ nguyên.
+- Heap after application startup, prior to traffic.
+- Heap after warm-up with basic instrumentation.
+- Heap after populating expected meters and tag combinations.
+- Heap when enabling histograms on percentile-critical groups.
+- Heap as traffic rises while meter identity counts stay constant.
 
-Dùng heap histogram, Java Flight Recorder hoặc profiler để xác định đối tượng Micrometer và cấu trúc liên quan chiếm bao nhiêu bộ nhớ. Theo dõi cả heap used, allocation rate và garbage collection; chỉ nhìn heap committed không cho biết lượng đối tượng metrics đang sống.
+Use heap histograms, Java Flight Recorder, or a profiler to inspect how much memory Micrometer objects and related structures occupy. Monitor heap used, allocation rate, and garbage collection; committed heap alone does not reveal live metrics object volume.
 
-Nếu heap tăng liên tục theo số request, kiểm tra xem tag value hoặc meter name có thay đổi theo từng request hay không. Một registry được thiết kế đúng thường có số meter ổn định sau khi tập tag values hữu hạn đã xuất hiện.
+If heap grows steadily with request count, check whether tag values or meter names vary per request. A properly designed registry reaches a stable meter count once the finite set of tag values has appeared.
 
-## 5. Tính số tổ hợp tag trước khi tạo meter
+## 5. Calculating Tag Combinations Before Creating Meters
 
-Mỗi tổ hợp giá trị tag tạo một meter identity riêng. Nếu meter có nhiều tag, số tổ hợp tiềm năng tăng theo tích số giá trị của từng tag.
+Every combination of tag values forms a distinct meter identity. When a meter has multiple tags, potential combinations multiply across the value counts of each tag.
 
-Công thức ước lượng:
+Estimation formula:
 
 ```text
 C = V1 * V2 * ... * Vn
 ```
 
-Trong đó:
+Where:
 
-- `C` là số tổ hợp tag tối đa.
-- `Vi` là số giá trị dự kiến của tag thứ `i`.
-- `n` là số tag keys.
+- `C` is the maximum number of tag combinations.
+- `Vi` is the expected number of values for tag `i`.
+- `n` is the number of tag keys.
 
-Ví dụ một HTTP Timer có:
+For example, an HTTP `Timer` with:
 
 - 20 route templates.
 - 4 HTTP methods.
 - 5 status groups.
 - 3 outcomes.
 
-Số tổ hợp tối đa trên một instance:
+Maximum combinations per instance:
 
 ```text
 20 * 4 * 5 * 3 = 1,200
 ```
 
-Với 6 instance, backend có thể quan sát khoảng:
+Across 6 instances, the backend may observe roughly:
 
 ```text
 1,200 * 6 = 7,200
 ```
 
-label sets. Đây là giới hạn lý thuyết theo các giá trị giả định; số tổ hợp thực tế có thể thấp hơn nếu không phải mọi kết hợp đều xuất hiện.
+label sets. This is a theoretical bound given assumed values; actual combinations may be lower if not every pairing occurs.
 
-Không phải tag nào cũng cần tồn tại. Ví dụ `outcome` có thể suy ra từ status group; giữ cả hai chỉ khi dashboard cần phân tích riêng và chi phí tăng thêm đã được chấp nhận.
+Not every tag needs to exist. For example, `outcome` can often be inferred from status group; retain both only if dashboards require separate slicing and the added cost is accepted.
 
-## 6. Histogram nhân số series lên như thế nào?
+## 6. How Do Histograms Multiply Series Counts?
 
-Một Counter hoặc Gauge thường tạo một series cho mỗi label set. Classic histogram của Prometheus xuất các bucket cùng `_sum` và `_count`.
+A `Counter` or `Gauge` typically emits one series per label set. Classic Prometheus histograms emit buckets alongside `_sum` and `_count`.
 
-Nếu có (B) bucket boundaries và (B) đã bao gồm bucket `+Inf`, số series cơ bản cho một label set xấp xỉ:
+With \(B\) bucket boundaries where \(B\) already includes the `+Inf` bucket, the baseline series count per label set is approximately:
 
 ```text
 S_histogram = B + 2
 ```
 
-Hai series bổ sung là `_sum` và `_count`. Registry hoặc cấu hình cụ thể có thể export thêm series khác; hãy xác minh exposition thực tế.
+The two extra series are `_sum` and `_count`. Specific registries or settings may export additional series; verify the actual exposition.
 
-Tiếp tục ví dụ trên, nếu histogram có 10 boundaries bao gồm `+Inf`:
+Continuing the example above, if the histogram has 10 boundaries including `+Inf`:
 
 ```text
 7,200 * (10 + 2) = 86,400
 ```
 
-Một HTTP Timer có thể tạo khoảng 86.400 active series trong ví dụ này, thay vì 7.200 series nếu chỉ xuất một giá trị đơn cho mỗi label set. Con số chưa tính các meter khác và các series phụ do registry tạo.
+A single HTTP `Timer` can generate roughly 86,400 active series in this example, rather than 7,200 series if emitting a single value per label set. That figure excludes other meters and auxiliary registry series.
 
-Đây là lý do phải tính bucket cùng tag combinations trước khi bật histogram. Histogram 10 bucket trên một meter có cardinality thấp có thể hợp lý; cùng cấu hình trên meter có tag tenant hoặc URL động có thể trở thành chi phí rất lớn.
+This is why buckets must be calculated alongside tag combinations before enabling histograms. A 10-bucket histogram on a low-cardinality meter can be reasonable; the same setup on a meter carrying a `tenant` tag or dynamic URLs can turn into massive overhead.
 
-## 7. Tag động có thể phá vỡ ngân sách
+## 7. Dynamic Tags Can Blow Up Budgets
 
-Giả sử thêm tag `tenant` có 1.000 giá trị vào ví dụ trước:
+Suppose you add a `tenant` tag with 1,000 values to the previous example:
 
 ```text
 7,200 * 1,000 = 7,200,000
 ```
 
-label sets. Với 12 series cho mỗi histogram label set:
+label sets. At 12 series per histogram label set:
 
 ```text
 7,200,000 * 12 = 86,400,000
 ```
 
-Đây là ước lượng 86,4 triệu series cho một nhóm histogram trong tình huống mọi kết hợp đều xuất hiện. Một tag có cardinality cao có thể làm ngân sách tăng theo cấp số nhân khi kết hợp với các chiều khác.
+That estimates 86.4 million series for one histogram group if all combinations materialize. A single high-cardinality tag multiplies budgets exponentially when combined with other dimensions.
 
-Không dùng các giá trị sau làm metric tags nếu chúng không có tập hữu hạn được kiểm soát:
+Never use the following as metric tags unless backed by a controlled finite set:
 
-- Request ID, trace ID, order ID, customer ID.
-- URL đầy đủ chứa path variable.
-- Email, số điện thoại hoặc định danh người dùng.
-- Exception message hoặc SQL động.
-- Tên file, tên object hoặc chuỗi tự do từ request.
+- Request IDs, trace IDs, order IDs, customer IDs.
+- Full URLs containing path variables.
+- Emails, phone numbers, or personal identifiers.
+- Exception messages or dynamic SQL.
+- File names, object names, or arbitrary request strings.
 
-Dùng route template thay URL động, nhóm exception thành error category và dùng log/trace để điều tra từng ID. Nếu cần phân tích tenant, cân nhắc một tập nhóm tenant hữu hạn hoặc hệ thống analytics phù hợp thay vì tạo một series cho từng tenant.
+Use route templates instead of dynamic URLs, group exceptions into error categories, and use logs/traces to investigate individual IDs. If tenant analysis is needed, consider a finite set of tenant tiers or a dedicated analytics system instead of creating series per tenant.
 
-## 8. Đặt ngân sách active series theo service
+## 8. Setting Active Series Budgets per Service
 
-Active series budget là giới hạn số chuỗi metrics mà service được phép tạo trong backend. Ngân sách cần bao gồm:
+An active series budget caps the number of metric series a service is permitted to produce in the backend. The budget must account for:
 
-- JVM và process metrics.
+- JVM and process metrics.
 - HTTP server/client metrics.
-- Database, cache, executor và messaging metrics.
+- Database, cache, executor, and messaging metrics.
 - Business metrics.
-- Histogram buckets và các series phụ.
-- Common tags, instance labels và số replica.
+- Histogram buckets and auxiliary series.
+- Common tags, instance labels, and replica counts.
 
-Có thể đặt ngân sách theo ba cấp:
+Budgets can be structured at three levels:
 
-1. **Toàn service:** tổng active series tối đa.
-2. **Nhóm phép đo:** request, JVM, database, business, diagnostics.
-3. **Meter family:** giới hạn tổ hợp tag và histogram riêng cho từng meter quan trọng.
+1. **Service-wide:** maximum total active series.
+2. **Metric group:** requests, JVM, database, business, diagnostics.
+3. **Meter family:** specific tag combination and histogram limits for key meters.
 
-Không chia ngân sách chỉ theo số meter. Một meter histogram có thể tạo nhiều series hơn hàng chục Counter đơn giản.
+Do not allocate budgets solely by meter count. A single histogram meter can emit more series than dozens of simple `Counter`s.
 
-Ví dụ ngân sách minh họa cho một service:
+Illustrative budget example for a service:
 
-| Nhóm | Budget active series giả định | Ghi chú |
+| Group | Hypothetical Active Series Budget | Notes |
 |---|---:|---|
-| JVM/process | 1.000 | Built-in metrics và pool tags |
-| HTTP request | 8.000 | Histogram chỉ cho route quan trọng |
-| Database/cache/executor | 2.000 | Theo số pool và resource thực tế |
-| Business metrics | 2.000 | Tag theo channel, provider, outcome |
-| Diagnostics | 1.000 | Chỉ bật khi có nhu cầu |
-| Dự phòng | 2.000 | Dành cho thay đổi có kiểm soát |
-| **Tổng** | **16.000** | Ngân sách ví dụ, không phải mặc định chung |
+| JVM/process | 1,000 | Built-in metrics and pool tags |
+| HTTP requests | 8,000 | Histograms only on critical routes |
+| Database/cache/executor | 2,000 | Scaled to actual pools and resources |
+| Business metrics | 2,000 | Tagged by channel, provider, outcome |
+| Diagnostics | 1,000 | Enabled only when needed |
+| Reserve | 2,000 | Headroom for controlled changes |
+| **Total** | **16,000** | Example budget, not a universal default |
 
-Các số trên chỉ minh họa cách phân bổ. Ngân sách thực tế phải dựa trên khả năng của Prometheus/metrics backend, số service, số replica, retention, scrape interval và chi phí hạ tầng.
+These numbers merely illustrate budget allocation. Real budgets must reflect the capacity of your Prometheus/metrics backend, service count, replica count, retention, scrape interval, and infrastructure cost.
 
-Nếu một nhóm vượt ngân sách, trước hết tìm tag hoặc histogram gây tăng. Không vội tăng giới hạn toàn service vì điều đó có thể che giấu cardinality không kiểm soát.
+If a group exceeds its budget, first identify the tag or histogram driving growth. Do not rush to raise the service-wide limit, as that can mask uncontrolled cardinality.
 
-## 9. Phân biệt active series, samples và series churn
+## 9. Distinguishing Active Series, Samples, and Series Churn
 
-Ba đại lượng này trả lời ba câu hỏi khác nhau:
+These three quantities answer different questions:
 
-- **Active series:** có bao nhiêu label sets đang tồn tại tại một thời điểm?
-- **Samples ingested:** backend nhận bao nhiêu điểm dữ liệu trong một đơn vị thời gian?
-- **Series churn:** có bao nhiêu series mới xuất hiện hoặc cũ biến mất trong một khoảng thời gian?
+- **Active series:** how many label sets exist concurrently at a point in time?
+- **Samples ingested:** how many data points does the backend receive per unit of time?
+- **Series churn:** how many new series appear or old ones vanish within a time interval?
 
-Với scrape interval (T) giây và (S) active series, tốc độ ingest xấp xỉ:
+Given scrape interval \(T\) seconds and \(S\) active series, the approximate ingestion rate is:
 
 ```text
 R_samples = S / T
 ```
 
-Ví dụ 86.400 active series, scrape mỗi 15 giây:
+For example, 86,400 active series scraped every 15 seconds:
 
 ```text
 86,400 / 15 = 5,760
 ```
 
-Backend nhận khoảng 5.760 samples/second từ nhóm metrics đó, giả sử mọi series đều có mặt trong mỗi lần scrape.
+The backend ingests roughly 5,760 samples/second from that metrics group, assuming every series is present in every scrape.
 
-Tăng scrape interval từ 15 giây lên 30 giây sẽ giảm gần một nửa sample rate trong điều kiện tương đương, nhưng active series vẫn là 86.400. Dashboard có độ phân giải thấp hơn và alert có thể phát hiện thay đổi chậm hơn.
+Increasing the scrape interval from 15 seconds to 30 seconds roughly halves the sample rate under equivalent conditions, yet active series remain 86,400. Dashboards lose resolution and alerts may detect changes more slowly.
 
-Series churn tăng khi tag values liên tục thay đổi, ví dụ URL chứa ID, request ID hoặc tên file. Dù active series tại một thời điểm không quá cao, số series mới trong ngày có thể lớn, làm tăng chi phí index, compaction và storage. Vì vậy, ngân sách phải theo dõi cả active series và churn.
+Series churn rises when tag values change continuously—such as URLs with IDs, request IDs, or file names. Even if active series at a single instant are moderate, daily distinct series can be huge, driving up index, compaction, and storage costs. Budgets must therefore track both active series and churn.
 
-## 10. Tính ingestion và retention
+## 10. Calculating Ingestion and Retention
 
-Số mẫu lý thuyết trong một ngày:
+Theoretical samples per day:
 
 ```text
 N_samples_per_day = S * (86,400 / T)
 ```
 
-Với 10.000 active series và scrape interval 15 giây:
+With 10,000 active series and a 15-second scrape interval:
 
 ```text
 10,000 * 5,760 = 57,600,000
 ```
 
-Tức khoảng 57,6 triệu samples mỗi ngày, trước khi tính series không liên tục hoặc các yếu tố vận hành khác.
+That is roughly 57.6 million samples per day before accounting for intermittent series or other operational factors.
 
-Dung lượng lưu trữ không thể suy ra chính xác chỉ từ số mẫu. Nó phụ thuộc encoding, compression, label index, churn, retention và implementation của backend. Hãy lấy bytes/sample thực tế từ metrics backend hoặc capacity report của hệ thống đang dùng.
+Storage size cannot be derived accurately from sample count alone. It depends on encoding, compression, label indexes, churn, retention, and backend implementation. Obtain actual bytes/sample figures from your metrics backend or platform capacity reports.
 
-Không giảm scrape interval để xử lý cardinality. Nếu có quá nhiều active series, hãy giảm số meter identity, tag combinations hoặc histogram buckets. Scrape interval chủ yếu điều khiển sample frequency và độ phân giải quan sát.
+Do not widen scrape intervals to treat cardinality issues. If there are too many active series, reduce meter identities, tag combinations, or histogram buckets. Scrape intervals primarily govern sampling frequency and observability resolution.
 
-## 11. Phân bổ histogram theo giá trị vận hành
+## 11. Allocating Histograms by Operational Value
 
-Histogram hữu ích khi cần percentile có thể tổng hợp giữa nhiều instance hoặc tỷ lệ đáp ứng SLO tại ngưỡng bucket. Nhưng mỗi bucket làm tăng series và chi phí cập nhật.
+Histograms are valuable when you need percentiles aggregable across instances or SLO compliance ratios at bucket boundaries. However, every bucket increases series counts and update costs.
 
-Nên ưu tiên histogram cho:
+Prioritize histograms for:
 
-- HTTP endpoint quan trọng có latency SLO.
-- Payment/provider calls ảnh hưởng trực tiếp đến giao dịch.
-- Workflow nghiệp vụ mà p95/p99 hỗ trợ quyết định.
-- Các thao tác có volume đủ lớn để percentile ổn định.
+- Critical HTTP endpoints with latency SLOs.
+- Payment/provider calls directly impacting transactions.
+- Business workflows where p95/p99 guides decisions.
+- Operations with enough volume for stable percentiles.
 
-Cân nhắc không bật histogram cho:
+Consider keeping histograms disabled for:
 
-- Meter chỉ phục vụ đếm tổng.
-- Operation hiếm không có yêu cầu percentile.
-- Metric có tag cardinality lớn.
-- Mọi route động hoặc mọi tổ hợp tag mà không có câu hỏi vận hành cụ thể.
+- Meters used solely for total counts.
+- Rare operations with no percentile requirements.
+- Metrics with large tag cardinalities.
+- Every dynamic route or tag combination lacking a specific operational question.
 
-Chọn bucket quanh ngưỡng SLO và vùng phân bố cần quan sát. Bucket quá rộng làm percentile kém chính xác; quá nhiều bucket làm tăng series. SLO boundaries có thể bổ sung các ranh giới quan trọng, nhưng cũng làm tăng số bucket được export.
+Pick buckets around SLO thresholds and key distribution regions. Overly coarse buckets degrade percentile accuracy; too many buckets inflate series. SLO boundaries can add critical thresholds, yet also increase exported bucket counts.
 
-### Percentile phía ứng dụng và histogram
+### Client-Side Percentiles vs. Histograms
 
-| Cách đo | Ưu điểm | Chi phí/giới hạn |
+| Measurement Approach | Pros | Cost / Limitations |
 |---|---|---|
-| `publishPercentiles(...)` | Xuất quantile được tính tại từng instance | Không thể tổng hợp quantile cục bộ thành quantile toàn service; có buffer tính toán |
-| `publishPercentileHistogram()` | Backend có thể tổng hợp bucket giữa instance | Tăng số series theo bucket và tag combinations |
-| SLO buckets | Có bucket đúng ngưỡng nghiệp vụ | Mỗi ranh giới bổ sung làm tăng series |
+| `publishPercentiles(...)` | Publishes quantiles computed per instance | Cannot aggregate local quantiles into service-wide quantiles; requires calculation buffers |
+| `publishPercentileHistogram()` | Backend can aggregate buckets across instances | Multiplies series across buckets and tag combinations |
+| SLO buckets | Exact buckets for business thresholds | Each extra boundary adds series |
 
-Không bật cả hai cách nếu không có nhu cầu. Chọn dựa trên câu hỏi dashboard và khả năng backend.
+Do not enable both approaches without a clear need. Choose based on dashboard questions and backend capabilities.
 
-## 12. Giới hạn cardinality bằng MeterFilter
+## 12. Enforcing Cardinality Caps with MeterFilter
 
-Có thể dùng `MeterFilter` để đặt giới hạn ở registry. Ví dụ cấu hình Spring:
+You can use `MeterFilter` to enforce limits at the registry level. Spring configuration example:
 
 ```java
 import io.micrometer.core.instrument.config.MeterFilter;
@@ -361,15 +361,15 @@ class MetricsBudgetConfiguration {
 }
 ```
 
-Ví dụ giới hạn tổng số meter và giới hạn số giá trị tag `uri` cho HTTP request meter. Khi vượt giới hạn, meter mới có thể bị từ chối theo filter được cấu hình. Điều này bảo vệ registry nhưng có thể làm mất dữ liệu của meter mới; cần theo dõi log và kiểm tra backend để biết filter có kích hoạt hay không.
+This example caps total meters and caps `uri` tag values on the HTTP request meter. Once exceeded, new meters may be rejected per the configured filter. This protects the registry yet can drop data for new meters; monitor logs and inspect the backend to see whether caps have triggered.
 
-Các giới hạn này không thay thế việc thiết kế tag. Nếu mọi URL chứa ID, filter chỉ chặn sau khi đã chạm ngưỡng; dữ liệu vẫn bị mất và nguyên nhân cardinality chưa được sửa. Hãy chuẩn hóa route trước khi gắn tag.
+These caps do not replace tag design. If every URL contains an ID, the filter only blocks after hitting the cap; data is still lost and the cardinality root cause remains unfixed. Normalize routes before attaching tags.
 
-Filter được áp dụng ở registry. Nếu ứng dụng có nhiều registry, hãy xác nhận cấu hình filter áp dụng cho từng registry mà ứng dụng sử dụng. Đồng thời kiểm tra tên meter canonical trước khi viết filter; tên sau khi export có thể khác tên Micrometer.
+Filters apply at the registry. If an application uses multiple registries, confirm filter configuration applies to every target registry. Also verify canonical meter names before writing filters; exported names may differ from Micrometer names.
 
-## 13. Chuẩn hóa tag ngay tại instrumentation
+## 13. Normalizing Tags Directly at Instrumentation
 
-Cách tốt nhất là biến giá trị đầu vào thành nhóm hữu hạn trước khi gọi `tag()`.
+The best practice is mapping inputs into a finite set before calling `tag()`.
 
 ```java
 enum Channel {
@@ -397,7 +397,7 @@ static Channel normalizeChannel(String raw) {
 }
 ```
 
-Sau đó chỉ dùng giá trị enum đã chuẩn hóa:
+Then pass only the normalized enum value:
 
 ```java
 registry.counter(
@@ -407,66 +407,66 @@ registry.counter(
 ).increment();
 ```
 
-Cách này bảo đảm mọi giá trị bất ngờ được gom vào `other`, thay vì tạo meter mới cho từng chuỗi. Chỉ dùng nhóm `other` khi việc gom nhóm vẫn có ý nghĩa; nếu cần điều tra giá trị gốc, ghi nó trong log có kiểm soát.
+This ensures unexpected values collapse into `other`, rather than creating a new meter per raw string. Use an `other` bucket only when grouping remains meaningful; when raw values must be investigated, record them in controlled logs.
 
-## 14. Đặt ngân sách theo cấp độ đo
+## 14. Budgeting by Instrumentation Tier
 
-Một cách thực tế là định nghĩa các tier instrumentation:
+A practical approach is defining instrumentation tiers:
 
-| Tier | Mục tiêu | Ví dụ cấu hình | Điều kiện bật |
+| Tier | Goal | Example Configuration | Enablement Condition |
 |---|---|---|---|
-| Tier 0 — Core | Luôn theo dõi sức khỏe và throughput | Counter, Gauge, Timer cơ bản, tag ít | Mặc định |
-| Tier 1 — SLO | Theo dõi latency và tỷ lệ theo ngưỡng | Histogram/SLO buckets cho meter quan trọng | Khi có SLO/dashboard cần percentile |
-| Tier 2 — Diagnostic | Điều tra một nhóm operation cụ thể | Thêm meter hoặc dimension hữu hạn | Có owner, thời hạn và budget |
-| Tier 3 — Temporary | Phân tích sự cố ngắn hạn | Instrumentation thử nghiệm | Bật có kiểm soát, gỡ sau điều tra |
+| Tier 0 — Core | Always track health and throughput | Basic `Counter`, `Gauge`, `Timer`, minimal tags | Default |
+| Tier 1 — SLO | Track latency and threshold compliance | Histogram/SLO buckets for critical meters | When SLOs/dashboards need percentiles |
+| Tier 2 — Diagnostic | Investigate a specific operation group | Extra meters or bounded dimensions | Requires owner, expiration, and budget |
+| Tier 3 — Temporary | Short-term incident analysis | Experimental instrumentation | Controlled enablement, removed post-investigation |
 
-Không dùng sampling tùy tiện trên Counter nghiệp vụ nếu yêu cầu là đếm đầy đủ. Nếu muốn giảm chi phí metrics, hãy giảm số meter/tag/bucket hoặc tần suất scrape có cân nhắc. Trace sampling là cơ chế riêng và không thay thế ngân sách metrics.
+Do not apply arbitrary sampling to business `Counter`s when exact counts are required. To reduce metrics cost, thoughtfully reduce meter/tag/bucket counts or scrape frequency. Trace sampling is a separate mechanism and does not substitute for metrics budgets.
 
-Mỗi tier cần có tiêu chí promotion/demotion. Ví dụ, một Timer chỉ ở Tier 2 có thể được đưa lên Tier 1 khi nó trở thành một dependency quan trọng có SLO.
+Each tier needs promotion/demotion criteria. For example, a `Timer` in Tier 2 can be promoted to Tier 1 if it becomes a critical dependency with an SLO.
 
-## 15. Ngưỡng ngân sách là ví dụ, phải được đo và hiệu chỉnh
+## 15. Budget Thresholds Are Examples and Must Be Measured and Tuned
 
-Không có con số phù hợp cho mọi hệ thống. Có thể bắt đầu bằng một bảng mục tiêu nội bộ như sau rồi thay bằng dữ liệu thực tế:
+No single number fits every system. You can start with an internal target table like the one below and replace numbers with measured data:
 
-| Tài nguyên | Ngưỡng ví dụ để bắt đầu | Cách xác minh |
+| Resource | Example Starting Threshold | How to Verify |
 |---|---|---|
-| CPU overhead của instrumentation | Dưới 1% CPU tại workload mục tiêu | So sánh baseline và instrumented load test |
-| Heap tăng thêm | Dưới 50 MiB sau warm-up | Heap histogram/JFR |
-| Active series cho một service | Dưới 20.000 | Prometheus active series theo service |
-| Series churn | Theo dõi series mới/phút; đặt giới hạn theo nền tảng | TSDB/cardinality report |
-| Samples per second | Theo quota ingestion của backend | Scrape/ingestion metrics |
-| Scrape payload | Dưới giới hạn timeout và response size của scraper | Kích thước exposition và scrape duration |
+| Instrumentation CPU overhead | Under 1% CPU at target workload | Compare baseline vs. instrumented load tests |
+| Incremental heap | Under 50 MiB after warm-up | Heap histogram / JFR |
+| Active series per service | Under 20,000 | Prometheus active series by service |
+| Series churn | Track new series/minute; set platform limits | TSDB / cardinality reports |
+| Samples per second | Within backend ingestion quota | Scrape / ingestion metrics |
+| Scrape payload | Below scraper timeout and response size limits | Exposition size and scrape duration |
 
-Các con số trên là ví dụ minh họa cho cách viết ngân sách, không phải khuyến nghị chung hoặc giới hạn của Micrometer. Một service nhiều replica hoặc nhiều endpoint có thể cần mức khác. Ngân sách phải được chấp thuận cùng nhóm vận hành nền tảng và kiểm chứng bằng benchmark.
+The numbers above illustrate how to express a budget, not universal recommendations or Micrometer limits. Services with many replicas or endpoints may require different limits. Budgets should be agreed upon with platform operations teams and validated via benchmarks.
 
-Nên đặt cả ngưỡng cảnh báo và ngưỡng chặn:
+Define both warning thresholds and hard limits:
 
-- **Warning:** gần chạm ngân sách, yêu cầu owner đánh giá.
-- **Limit:** giới hạn được cấu hình để bảo vệ registry/backend.
-- **Review:** định kỳ xem lại meter không còn được dùng hoặc tag không còn giá trị.
+- **Warning:** approaching budget, requiring owner review.
+- **Limit:** configured cap protecting the registry/backend.
+- **Review:** periodic audits of unused meters or low-value tags.
 
-Không đặt giới hạn quá thấp khiến meter quan trọng bị từ chối âm thầm. Cần có cảnh báo khi filter cap được kích hoạt và tài liệu hóa metric nào có thể bị mất.
+Do not set hard caps so low that critical meters are silently dropped. Alert whenever filter caps trigger and document which metrics could be affected.
 
-## 16. Quy trình benchmark ngân sách
+## 16. Budget Benchmarking Workflow
 
-Một quy trình đánh giá có thể lặp lại sau mỗi thay đổi instrumentation:
+A repeatable evaluation workflow after every instrumentation change:
 
-1. **Chọn workload:** request mix, concurrency, payload và throughput gần production.
-2. **Đo baseline:** CPU, heap, allocation rate, latency, throughput khi nhóm metric đang đánh giá chưa được bật.
-3. **Bật Tier 0:** đo lại và ghi nhận delta.
-4. **Bật từng nhóm:** HTTP Timer, business metrics, datasource, histogram; không bật tất cả cùng lúc.
-5. **Tăng cardinality có kiểm soát:** thử số route/tag combinations dự kiến ở production.
-6. **Đo scrape:** thời gian scrape, payload bytes, samples/s và lỗi scrape.
-7. **Đo backend:** active series, churn, ingestion và storage.
-8. **So sánh với budget:** xác định nhóm nào tiêu thụ phần lớn tài nguyên.
-9. **Tối ưu:** bỏ tag thừa, chuẩn hóa giá trị, giảm bucket hoặc tắt histogram ít giá trị.
-10. **Lặp lại:** kiểm tra lại latency và độ chính xác dashboard sau tối ưu.
+1. **Select workload:** production-like request mix, concurrency, payloads, and throughput.
+2. **Measure baseline:** CPU, heap, allocation rate, latency, and throughput before enabling the group under evaluation.
+3. **Enable Tier 0:** re-measure and record deltas.
+4. **Enable one group at a time:** HTTP `Timer`, business metrics, datasource, histograms; never all at once.
+5. **Scale cardinality intentionally:** test production-expected route/tag combinations.
+6. **Measure scrapes:** scrape duration, payload bytes, samples/s, and scrape errors.
+7. **Measure backend:** active series, churn, ingestion, and storage.
+8. **Compare against budget:** pinpoint which group consumes the bulk of resources.
+9. **Optimize:** drop redundant tags, normalize values, trim buckets, or disable low-value histograms.
+10. **Repeat:** re-verify latency and dashboard accuracy after optimizations.
 
-Dùng cùng phiên bản JDK, Micrometer, registry và cấu hình khi so sánh. Nếu nâng cấp dependency, benchmark lại vì implementation và chi phí có thể thay đổi.
+Use identical JDK, Micrometer, registry, and configuration versions when comparing. When upgrading dependencies, re-benchmark because implementations and costs may change.
 
-## 17. Kiểm tra chi phí và cardinality trong runtime
+## 17. Inspecting Cost and Cardinality at Runtime
 
-Ở phía ứng dụng, có thể duyệt số meter để kiểm tra registry inventory:
+On the application side, inspect meter counts to audit registry inventory:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -484,9 +484,9 @@ void inspect(MeterRegistry registry) {
 }
 ```
 
-Đoạn code cho biết số meter identity trong registry và số identity theo tên. Nó không cho biết trực tiếp số series Prometheus vì một meter histogram có thể export nhiều series.
+This snippet reports total meter identities in the registry and identity counts by name. It does not directly report Prometheus series count because a single histogram meter can export many series.
 
-Ở phía Prometheus, có thể xem số series theo service nếu nhãn `service` được export:
+On the Prometheus side, count series per service if a `service` label is exported:
 
 ```promql
 count({
@@ -494,49 +494,48 @@ count({
 })
 ```
 
-Truy vấn này đếm series đang tồn tại trong phạm vi selector tại thời điểm truy vấn; nhãn và selector thực tế phụ thuộc relabeling/configuration. Có thể dùng cardinality/status APIs hoặc TSDB status của Prometheus để điều tra series và churn chi tiết hơn.
+This query counts existing series matching the selector at query time; exact labels and selectors depend on relabeling and configuration. You can use Prometheus cardinality/status APIs or TSDB status to investigate series and churn in finer detail.
 
-Kiểm tra endpoint `/actuator/prometheus` để xem tên và nhãn thực tế. Đừng dựa vào meter count của registry để kết luận backend chỉ có cùng số series.
+Inspect the `/actuator/prometheus` endpoint to see actual exported names and labels. Never rely solely on registry meter counts to assume the backend holds the same number of series.
 
-## 18. Các lỗi thường gặp khi lập ngân sách
+## 18. Common Budgeting Pitfalls
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Pitfall | Consequence | Fix |
 |---|---|---|
-| Chỉ giới hạn số meter | Histogram vẫn tạo nhiều series trên mỗi meter | Tính bucket và tag combinations |
-| Dùng URL động làm tag | Series tăng theo request hoặc entity ID | Dùng route template |
-| Giảm scrape interval để xử lý cardinality | Active series vẫn giữ nguyên, độ phân giải giảm | Giảm tag combinations hoặc bucket |
-| Bật histogram trên mọi Timer | Tăng series, heap và scrape payload | Chỉ bật cho meter có yêu cầu percentile/SLO |
-| Dùng một budget cho toàn bộ module | Nhóm thiết yếu có thể bị nhóm diagnostics lấn chỗ | Phân bổ theo nhóm và mức ưu tiên |
-| Ước lượng byte/meter cố định | Sai khác theo registry và cấu hình | Đo heap thực tế sau warm-up |
-| Chỉ đo CPU ở local | Bỏ qua contention và scrape/export ở production | Benchmark với concurrency và registry thật |
-| Không theo dõi series churn | Active series có vẻ ổn nhưng storage/index vẫn tăng | Theo dõi series mới và label churn |
-| Filter deny meter mà không cảnh báo | Dashboard mất dữ liệu nhưng khó phát hiện | Theo dõi filter cap và ghi rõ meter bị từ chối |
-| Không xem lại meter cũ | Ngân sách bị tiêu thụ bởi instrumentation không còn dùng | Inventory và review định kỳ |
+| Capping only meter count | Histograms still emit many series per meter | Count buckets and tag combinations |
+| Using dynamic URLs as tags | Series grow per request or entity ID | Use route templates |
+| Lowering scrape interval to fix cardinality | Active series stay unchanged while resolution drops | Reduce tag combinations or buckets |
+| Enabling histograms on every `Timer` | Inflates series, heap, and scrape payloads | Enable only for meters needing percentiles/SLOs |
+| Sharing one budget across the whole module | Essential groups get crowded out by diagnostics | Allocate per group and priority |
+| Assuming fixed bytes/meter | Differs by registry and configuration | Measure actual heap after warm-up |
+| Measuring CPU only locally | Misses production contention and scrape/export overhead | Benchmark with realistic concurrency and real registries |
+| Ignoring series churn | Active series look steady while storage/indexes grow | Track new series and label churn |
+| Filters denying meters silently | Dashboards lose data without clear alerts | Monitor filter caps and log rejected meters |
+| Never reviewing old meters | Budget gets consumed by obsolete instrumentation | Run periodic inventory and reviews |
 
-## 19. Checklist trước khi phát hành instrumentation
+## 19. Pre-Release Instrumentation Checklist
 
-- [ ] Mỗi nhóm meter có mục đích, owner và dashboard/alert rõ ràng.
-- [ ] Đã tách budget CPU, heap, active series, ingestion và churn.
-- [ ] Đã tính số tổ hợp tag bằng tích cardinality của từng key.
-- [ ] Đã tính số bucket và series phụ của histogram.
-- [ ] Đã nhân với số instance/replica và common labels phù hợp.
-- [ ] Không dùng ID, URL động hoặc dữ liệu cá nhân làm metric tags.
-- [ ] Histogram chỉ bật cho meter cần percentile hoặc SLO.
-- [ ] Scrape interval được chọn theo độ phân giải và ingestion budget.
-- [ ] MeterFilter có giới hạn bảo vệ nhưng không thay thế tag normalization.
-- [ ] Đã benchmark CPU, heap, allocation và request latency.
-- [ ] Đã kiểm tra scrape duration, payload, active series và churn.
-- [ ] Đã xác nhận filter cap không từ chối meter thiết yếu.
-- [ ] Có quy trình review và gỡ instrumentation tạm thời.
-- [ ] Đã ghi lại budget và số liệu đo thực tế để so sánh sau nâng cấp.
+- [ ] Every metric group has a clear purpose, owner, and dashboard/alert.
+- [ ] CPU, heap, active series, ingestion, and churn budgets are separated.
+- [ ] Tag combinations are calculated as the product of each key's cardinality.
+- [ ] Histogram bucket counts and auxiliary series are factored in.
+- [ ] Multiplied appropriately by instance/replica counts and common labels.
+- [ ] No IDs, dynamic URLs, or personal data are placed into metric tags.
+- [ ] Histograms are enabled only for meters needing percentiles or SLOs.
+- [ ] Scrape interval is chosen to balance resolution and ingestion budget.
+- [ ] `MeterFilter`s enforce protective limits without replacing tag normalization.
+- [ ] Benchmarked CPU, heap, allocations, and request latency.
+- [ ] Verified scrape duration, payloads, active series, and churn.
+- [ ] Confirmed filter caps do not reject essential meters.
+- [ ] A review and teardown process exists for temporary instrumentation.
+- [ ] Documented budgets and measured baselines for post-upgrade comparisons.
 
-Ngân sách instrumentation phải phản ánh chi phí trên cả JVM và metrics backend. Hãy tính số meter identity từ tag combinations, nhân thêm bucket của histogram, số instance và tần suất scrape để ước lượng series cùng ingestion. Sau đó benchmark CPU và heap trên workload đại diện, theo dõi active series và churn ở backend, rồi phân bổ giới hạn theo nhóm phép đo. Cách làm này giữ các metrics thiết yếu luôn sẵn có trong khi những phép đo đắt hơn chỉ được bật khi chúng trả lời một câu hỏi vận hành cụ thể.
+Instrumentation budgets must reflect costs across both the JVM and the metrics backend. Compute meter identities from tag combinations, multiply by histogram buckets, instance counts, and scrape frequencies to estimate series and ingestion. Then benchmark CPU and heap under representative workloads, monitor active series and churn at the backend, and allocate caps per metric group. This keeps vital metrics reliably available while more expensive measurements are enabled only when answering specific operational questions.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer Meter Filters](https://docs.micrometer.io/micrometer/reference/concepts/meter-filters.html) — giới hạn meter, tag values và cấu hình registry.
-- [Micrometer Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html) — chi phí và cấu hình histogram/percentile.
-- [Micrometer Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html) — semantics và distribution statistics của Timer.
-- [Prometheus Instrumentation Practices](https://prometheus.io/docs/practices/instrumentation/) — cardinality và thiết kế metric.
-- [Prometheus Storage](https://prometheus.io/docs/prometheus/latest/storage/) — ingestion, retention và storage engine.
-
+- [Micrometer Meter Filters](https://docs.micrometer.io/micrometer/reference/concepts/meter-filters.html) — meter limits, tag value limits, and registry configuration.
+- [Micrometer Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html) — histogram/percentile costs and configuration.
+- [Micrometer Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html) — `Timer` semantics and distribution statistics.
+- [Prometheus Instrumentation Practices](https://prometheus.io/docs/practices/instrumentation/) — cardinality and metric design.
+- [Prometheus Storage](https://prometheus.io/docs/prometheus/latest/storage/) — ingestion, retention, and storage engine.

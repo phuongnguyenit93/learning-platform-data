@@ -1,80 +1,80 @@
-# Giảm flapping bằng ngưỡng phục hồi và cửa sổ đánh giá
+# Reducing Flapping with Recovery Thresholds and Evaluation Windows
 
-Một monitor liên tục chuyển `OK → Alert → OK → Alert` quanh một ranh giới có thể khiến người trực khó nhận biết lúc nào cần hành động. Hiện tượng này thường được gọi là flapping. Nó có thể đến từ dao động nhỏ của dữ liệu, cửa sổ quá nhạy, cách tổng hợp không khớp mục tiêu hoặc một hệ thống thật sự đang bất ổn.
+A monitor repeatedly flipping `OK → Alert → OK → Alert` around a boundary makes it hard for on-call responders to tell when action is required. This phenomenon is commonly called flapping. It can come from small data fluctuations, overly sensitive windows, an aggregation misaligned with the goal, or a system that is genuinely unstable.
 
-Hai công cụ quan trọng là **ngưỡng phục hồi** và **cửa sổ đánh giá**. Ngưỡng phục hồi làm điều kiện thoát cảnh báo khác điều kiện vào cảnh báo. Cửa sổ cùng phép tổng hợp quyết định dữ liệu nào được nén thành giá trị để so sánh. Dùng đúng giúp giảm những lần đổi trạng thái không có ích mà vẫn giữ khả năng phát hiện ảnh hưởng thật.
+Two key tools are **recovery thresholds** and **evaluation windows**. A recovery threshold makes the alert-exit condition different from the alert-entry condition. The window and aggregation govern how data gets compressed into the value compared against thresholds. Used properly, they cut unhelpful state transitions while keeping sensitivity to real impact.
 
-Bài tập trung vào metric threshold monitor trong Datadog. Các con số, metric và tình huống đều là giả định phục vụ học tập, không phải khuyến nghị ngưỡng chung và không thực hiện việc đổi monitor hoặc gửi thông báo thật.
+This lesson focuses on metric threshold monitors in Datadog. Numbers, metrics, and scenarios are hypothetical for learning, not universal threshold recommendations, and perform no monitor edits or real notifications.
 
-## 1. Chẩn đoán đúng loại tiếng ồn
+## 1. Diagnose the Exact Type of Noise
 
-Nhiều thông báo không phải lúc nào cũng là flapping:
+High notification volume is not always flapping:
 
-| Hiện tượng | Điều cần kiểm tra |
+| Symptom | What to inspect |
 |---|---|
-| Một nhóm liên tục đổi OK và Alert | Ngưỡng vào/ra, dữ liệu quanh biên, cửa sổ và phép tổng hợp |
-| Nhóm giữ Alert nhưng nhận tin định kỳ | Renotify và chính sách nhắc lại |
-| Nhiều host cùng Alert một lần | Cách phân nhóm, mức gộp thông báo và sự cố dùng chung |
-| Alert xen kẽ No Data | Thu thập dữ liệu, delay, độ phủ và xử lý thiếu dữ liệu |
-| Nhiều monitor báo cùng một ảnh hưởng | Phạm vi, mục đích và cách phối hợp các tín hiệu |
+| One group repeatedly swaps OK and Alert | Entry/exit thresholds, boundary data, window, and aggregation |
+| Group stays Alert while sending periodic messages | Renotify and reminder policies |
+| Many hosts Alert at once | Grouping, notification aggregation, and shared incident |
+| Alert alternates with No Data | Collection, delay, coverage, and missing-data handling |
+| Multiple monitors report the same impact | Scope, purpose, and signal coordination |
 
-Trước khi tăng ngưỡng, mở lịch sử trạng thái của đúng nhóm và xem dữ liệu đã đánh giá. Nếu hệ thống thật sự vượt ranh giới an toàn nhiều lần, giảm độ nhạy monitor chỉ có thể che bớt tín hiệu; cần điều tra nguyên nhân vận hành.
+Before raising thresholds, open the status history of that exact group and inspect evaluated data. If the system genuinely crosses a safe boundary repeatedly, lowering monitor sensitivity only hides the signal; investigate the operational cause.
 
-Datadog liệt kê nhiều hướng giảm flapping, gồm xem lại ngưỡng, phép tổng hợp và dạng tín hiệu. Chọn cách theo nguyên nhân, không áp cùng một mẹo cho mọi monitor. [Reduce alert flapping](https://docs.datadoghq.com/monitors/guide/reduce-alert-flapping/)
+Datadog lists several approaches to reduce flapping, including reviewing thresholds, aggregations, and signal types. Pick remedies by cause rather than applying one trick to every monitor. [Reduce alert flapping](https://docs.datadoghq.com/monitors/guide/reduce-alert-flapping/)
 
-## 2. Phân biệt điểm dữ liệu gốc và giá trị được đánh giá
+## 2. Distinguish Raw Data Points from the Evaluated Value
 
-Gọi `y` là giá trị mà monitor dùng trong một lần đánh giá sau khi áp bộ lọc, nhóm, cửa sổ, phép tổng hợp và công thức liên quan. Ngưỡng cảnh báo và ngưỡng phục hồi được so với **y**, không nhất thiết với điểm raw mới nhất.
+Let `y` be the value the monitor evaluates in one cycle after applying filters, grouping, window, aggregation, and formulas. Alert and recovery thresholds compare against **y**, not necessarily the newest raw point.
 
-Ví dụ:
-
-```text
-Nguồn: gauge mức bận worker, đơn vị từ 0 đến 100.
-Cửa sổ: 5 phút.
-Phép tổng hợp thời gian: average.
-y: kết quả average của cửa sổ cho đúng host đang xét.
-```
-
-Nếu điểm mới nhất là 60 nhưng cửa sổ còn nhiều giá trị 95, y có thể vẫn cao. Khi monitor chưa phục hồi, cần kiểm tra y trước khi kết luận ngưỡng recovery không hoạt động.
-
-Cũng phân biệt hai loại gộp: gộp nhiều series nguồn, chẳng hạn theo host/region, và gộp theo thời gian. Thay một trong hai có thể đổi ý nghĩa y. Giữ phạm vi và đơn vị nhất quán khi so sánh trước/sau một thay đổi cấu hình.
-
-## 3. Ngưỡng phục hồi tạo khoảng cách giữa vào và ra cảnh báo
-
-Recovery threshold là điều kiện bổ sung để monitor thoát trạng thái Alert hoặc Warn. Khi không đặt, monitor có thể phục hồi khi điều kiện cảnh báo không còn thỏa. [Recovery thresholds](https://docs.datadoghq.com/monitors/guide/recovery-thresholds/)
-
-Xét một monitor đơn giản chỉ có OK/Alert, không có warning, dữ liệu luôn hợp lệ và không có các cơ chế chuyển trạng thái khác:
+Example:
 
 ```text
-Vào Alert: y > 80.
-Phục hồi:  y <= 70.
+Source: gauge of worker busy level, unit 0 to 100.
+Window: 5 minutes.
+Time aggregation: average.
+y: window average result for the specific host under review.
 ```
 
-Từ 80 xuống 79 chưa đủ để kết luận đã trở lại vùng phục hồi theo thiết kế. Monitor đợi tới khi y đạt 70 hoặc thấp hơn.
+If the latest point is 60 yet the window still holds several 95 values, `y` can stay high. When a monitor has not recovered, inspect `y` before concluding the recovery threshold failed.
 
-Cách tách hai ranh giới này thường được gọi là hysteresis. Trong vùng `70 < y <= 80`, trạng thái còn phụ thuộc nó đã đi vào vùng từ phía nào:
+Also distinguish two kinds of aggregation: combining source series (e.g., by host/region) and aggregating over time. Changing either can change what `y` means. Keep scope and units consistent when comparing pre- and post-change configurations.
 
-- Nếu đang OK, y chưa vượt 80 nên tiếp tục OK.
-- Nếu đã Alert, y chưa xuống tới 70 nên chưa phục hồi.
+## 3. Recovery Thresholds Create Separation Between Entering and Exiting Alerts
 
-Sơ đồ cho ví dụ giới hạn ở hai trạng thái:
+A recovery threshold is an extra condition required to leave Alert or Warn status. When omitted, a monitor can recover as soon as the alert condition stops holding. [Recovery thresholds](https://docs.datadoghq.com/monitors/guide/recovery-thresholds/)
+
+Consider a simple monitor with only OK/Alert, no warning, always-valid data, and no other state-transition mechanisms:
+
+```text
+Enter Alert: y > 80.
+Recover:     y <= 70.
+```
+
+Dropping from 80 to 79 is not enough to conclude recovery under this design. The monitor waits until `y` reaches 70 or lower.
+
+Separating these two boundaries is commonly called hysteresis. Inside the zone `70 < y <= 80`, the resulting status depends on which direction it entered from:
+
+- If currently OK, `y` has not exceeded 80, so it stays OK.
+- If already Alert, `y` has not dropped to 70, so it does not recover yet.
+
+State diagram for the two-state example:
 
 ```mermaid
 stateDiagram-v2
     [*] --> OK
-    OK --> Alert: y lớn hơn 80
-    Alert --> OK: y nhỏ hơn hoặc bằng 70
-    OK --> OK: y chưa vượt ngưỡng cảnh báo
-    Alert --> Alert: y chưa đạt ngưỡng phục hồi
+    OK --> Alert: y greater than 80
+    Alert --> OK: y less than or equal to 70
+    OK --> OK: y below alert threshold
+    Alert --> Alert: y has not reached recovery threshold
 ```
 
-Đây là mô hình giải thích khi các lần đánh giá hợp lệ. No Data, warning, auto-resolve hoặc đánh giá bị bỏ qua cần được xem xét riêng.
+This model applies when evaluations are valid. No Data, warning, auto-resolve, or skipped evaluations require separate handling.
 
-### 3.1. So sánh trên cùng một chuỗi kết quả đánh giá
+### 3.1. Compare Across the Same Sequence of Evaluated Results
 
-Giả sử các y sau đã được tính cho cùng một nhóm. Chúng là kết quả sau tổng hợp, không phải tám mẫu raw dùng chung một cửa sổ:
+Suppose the following `y` values were computed for the same group. They are post-aggregation results, not eight raw samples sharing one window:
 
-| Lần đánh giá | y | Không có ngưỡng recovery riêng, Alert khi > 80 | Recovery riêng ở <= 70 |
+| Evaluation | `y` | No separate recovery threshold, Alert if `> 80` | Separate recovery at `<= 70` |
 |---|---:|---|---|
 | T1 | 79 | OK | OK |
 | T2 | 81 | Alert | Alert |
@@ -85,156 +85,157 @@ Giả sử các y sau đã được tính cho cùng một nhóm. Chúng là kế
 | T7 | 71 | OK | OK |
 | T8 | 81 | Alert | Alert |
 
-Cột cuối tránh những cặp phục hồi rồi cảnh báo lại khi y chỉ nhích qua lại quanh 80. Nó vẫn ghi nhận lần tăng mới sau khi đã xuống vùng phục hồi.
+The last column avoids recover-then-re-alert pairs when `y` oscillates right around 80. It still captures the fresh spike after dropping into the recovery zone.
 
-Đánh đổi là monitor giữ Alert lâu hơn trong giai đoạn 71–80 sau một lần vi phạm. Khoảng giữ này cần có ý nghĩa vận hành, không chỉ để bảng thông báo ít dòng hơn.
+The trade-off is that the monitor holds Alert longer across the 71–80 stretch following a breach. That hold band needs operational meaning, not just fewer rows in a notification log.
 
-### 3.2. Phục hồi không khẳng định nguyên nhân gốc đã được sửa
+### 3.2. Recovery Does Not Guarantee Root Cause Is Fixed
 
-Với ví dụ trên, recovery nói rằng y đã đạt điều kiện phục hồi của monitor. Nó không tự xác minh mọi host, mọi request hoặc nguyên nhân gây quá tải.
+In the example above, recovery means `y` met the monitor's recovery condition. It does not verify every host, request, or overload root cause.
 
-Thông báo nên mô tả đúng: “mức bận đánh giá đã xuống vùng phục hồi”, thay vì “toàn bộ hệ thống đã được sửa”. Nếu metric chỉ là một tín hiệu tài nguyên, cần đối chiếu ảnh hưởng dịch vụ trước khi đóng điều tra.
+Notifications should state accurately: "evaluated busy level has returned to the recovery zone," rather than "the entire system is fixed." If the metric is only a resource signal, cross-check service impact before closing investigation.
 
-## 4. Chọn ngưỡng recovery đúng hướng và đúng toán tử
+## 4. Pick Recovery Thresholds with the Right Direction and Operator
 
-Khi cảnh báo vì giá trị quá cao, ngưỡng phục hồi thường thấp hơn ngưỡng vào. Khi cảnh báo vì giá trị quá thấp, ngưỡng phục hồi thường cao hơn. Điều kiện bằng tại ranh giới phụ thuộc toán tử.
+When alerting on values too high, the recovery threshold is typically lower than the entry threshold. When alerting on values too low, the recovery threshold is typically higher. Equality right at the boundary depends on the operator.
 
-Bảng quy tắc của Datadog:
+Datadog's rule table:
 
-| Điều kiện vào cảnh báo | Điều kiện phục hồi |
+| Alert entry condition | Recovery condition |
 |---|---|
-| y > H | y <= R |
-| y >= H | y < R |
-| y < H | y >= R |
-| y <= H | y > R |
+| `y > H` | `y <= R` |
+| `y >= H` | `y < R` |
+| `y < H` | `y >= R` |
+| `y <= H` | `y > R` |
 
-Trong đó H là ngưỡng cảnh báo, R là ngưỡng phục hồi được đặt. [Quy tắc biên của recovery threshold](https://docs.datadoghq.com/monitors/guide/recovery-thresholds/#behavior)
+Where `H` is the alert threshold and `R` is the configured recovery threshold. [Recovery Threshold Boundary Behavior](https://docs.datadoghq.com/monitors/guide/recovery-thresholds/#behavior)
 
-### 4.1. Giá trị quá cao
+### 4.1. Value Too High
 
 ```text
 Alert:    y > 80.
 Recovery: y <= 70.
 ```
 
-y đúng bằng 80 chưa làm một nhóm OK vào Alert. Một nhóm đã Alert với y bằng 80 vẫn chưa đạt recovery 70. y đúng bằng 70 thỏa recovery trong cấu hình này.
+`y` equal to 80 does not move an OK group into Alert. A group already in Alert at `y = 80` has not reached recovery 70. `y` equal to 70 satisfies recovery in this configuration.
 
-### 4.2. Giá trị quá thấp
+### 4.2. Value Too Low
 
-Giả sử y là lưu lượng xử lý trong một phép đo phù hợp:
+Suppose `y` is processing throughput in a suitable measurement:
 
 ```text
 Alert:    y < 100.
 Recovery: y >= 150.
 ```
 
-Khi đã Alert, tăng lên 110 chưa đạt vùng phục hồi. y đạt 150 thì thỏa điều kiện recovery của ví dụ.
+Once Alert, climbing to 110 has not entered recovery. Reaching `y = 150` meets the example's recovery condition.
 
-Các giá trị 100/150 chỉ minh họa. Với dịch vụ ít tải theo lịch, cần xác định liệu giảm lưu lượng có thật sự là sự cố trong khoảng đó hay không trước khi đặt khoảng hysteresis.
+Values 100/150 are illustrative only. For services with scheduled low-load periods, determine whether a traffic drop is truly an incident in that slot before setting hysteresis margins.
 
-### 4.3. Đừng chọn một vùng phục hồi không thể đạt
+### 4.3. Do Not Pick an Unreachable Recovery Zone
 
-Nếu mức bình thường của metric thường ở 75 nhưng recovery đặt xuống 10, monitor có thể ở Alert rất lâu sau khi ảnh hưởng đã giảm. Việc ít đổi trạng thái trong trường hợp này chưa chứng minh cấu hình tốt.
+If a metric normally hovers at 75 yet recovery is set down at 10, the monitor can remain Alert long after impact subsided. Fewer state changes in that case do not prove a good configuration.
 
-Ngược lại, nếu R chỉ cách H một lượng nhỏ hơn dao động bình thường của y, monitor vẫn có thể phục hồi rồi vào cảnh báo lại. Chọn khoảng cách dựa trên mức an toàn sau phục hồi và biên độ dao động quan sát được của **giá trị đã đánh giá**.
+Conversely, if `R` sits closer to `H` than normal `y` noise, the monitor can still recover and immediately re-alert. Base separation on post-recovery safe levels and observed oscillation amplitude of the **evaluated value**.
 
-Với metric có giới hạn hoặc đơn vị khác nhau, kiểm tra thang số. Ngưỡng 0,05 của tỷ lệ E/N và ngưỡng 5 của phần trăm 100×E/N không thể dùng thay nhau. Một recovery sai thang có thể làm trạng thái không như dự đoán.
-## 5. Cửa sổ và phép tổng hợp quyết định độ nhạy theo thời gian
+For metrics with different bounds or units, check scales. `0.05` on an `E/N` ratio and `5` on a `100×E/N` percentage cannot be mixed. A scale-mismatched recovery threshold causes unpredictable states.
 
-Cửa sổ trả lời “lấy dữ liệu của khoảng nào?”. Phép tổng hợp trả lời “biến tập dữ liệu đó thành một giá trị y bằng cách nào?”. Chỉ nhìn con số `5 phút` chưa biết monitor phản ứng với một đỉnh ngắn hay với mức cao kéo dài.
+## 5. Window and Aggregation Govern Time Sensitivity
 
-Đối với phép đánh giá thông thường, Datadog có average, maximum, minimum và sum. Với cảnh báo dạng giá trị quá cao, max giữ lại một điểm cao trong cửa sổ, còn min chỉ vượt ngưỡng khi tất cả điểm được xét đều vượt ngưỡng. [Monitor aggregators](https://docs.datadoghq.com/monitors/guide/monitor_aggregators/)
+Window answers "which time span of data is pulled?" Aggregation answers "how is that dataset turned into one value `y`?" Reading `5 minutes` alone tells nothing about whether the monitor reacts to a brief spike or sustained high levels.
 
-### 5.1. Cùng dữ liệu, kết quả khác nhau
+For standard evaluations, Datadog provides `average`, `maximum`, `minimum`, and `sum`. For high-value alerts, `max` preserves a single peak in the window, whereas `min` exceeds threshold only if all evaluated points exceed threshold. [Monitor aggregators](https://docs.datadoghq.com/monitors/guide/monitor_aggregators/)
 
-Giả sử năm điểm hợp lệ, cách đều nhau trong một ví dụ tính tay:
+### 5.1. Same Data, Different Outcomes
+
+Suppose five valid, evenly spaced points in a hand-worked example:
 
 ```text
 30, 30, 100, 30, 30
 ```
 
-Với H = 80, R = 70:
+With `H = 80`, `R = 70`:
 
-| Phép tổng hợp | y | Đủ điều kiện vào Alert với y > 80? | Đủ điều kiện phục hồi với y <= 70, nếu trước đó Alert? |
+| Aggregation | `y` | Meets Alert `y > 80`? | Meets recovery `y <= 70`, if previously Alert? |
 |---|---:|---|---|
-| Average | 44 | Không | Có |
-| Maximum | 100 | Có | Không |
-| Minimum | 30 | Không | Có |
+| Average | 44 | No | Yes |
+| Maximum | 100 | Yes | No |
+| Minimum | 30 | No | Yes |
 
-Bảng tách hai câu hỏi theo trạng thái trước đó; nó không có nghĩa một nhóm vừa OK sẽ phát ra recovery. Các số chỉ minh họa phép toán, không cam kết số điểm thực tế trong Datadog luôn bằng năm.
+The table separates the two questions by prior state; it does not mean a healthy OK group emits a recovery notice. Numbers illustrate arithmetic, not a promise that Datadog always holds exactly five points.
 
-Chọn average có thể làm một đỉnh ngắn ít ảnh hưởng hơn. Nhưng nếu chính đỉnh đó gây lỗi hoặc làm request hết hạn, việc làm nó biến mất khỏi cảnh báo không phải một cải thiện. Phải biết loại ảnh hưởng cần phát hiện.
+Choosing `average` dampens a brief spike. Yet if that exact spike caused errors or request timeouts, hiding it from alerts is not an improvement. Know the kind of impact you must catch.
 
-### 5.2. Maximum làm cảnh báo nhạy với đỉnh và phục hồi chậm hơn
+### 5.2. Maximum Makes Alerts Spike-Sensitive and Slows Recovery
 
-Với điều kiện `max(window) > H`, chỉ một giá trị cao cũng có thể làm monitor vi phạm. Với recovery `max(window) <= R`, các giá trị được xét trong cửa sổ phải không còn cao hơn R.
+With `max(window) > H`, a single high value can violate the monitor. With recovery `max(window) <= R`, evaluated values in the window must all sit no higher than `R`.
 
-Do đó, điểm mới nhất đã thấp nhưng một đỉnh cũ vẫn nằm trong cửa sổ có thể làm monitor chưa phục hồi. Đây là hành vi đúng theo phép max, không nhất thiết là một lỗi recovery.
+Thus, the latest point may be low while an older peak still sits inside the window, keeping the monitor from recovering. That is expected `max` behavior, not necessarily a recovery bug.
 
-Một cửa sổ max dài có thể phù hợp khi cần giữ sự cố cho tới khi hết đỉnh trong toàn khoảng theo dõi. Nó cũng có thể làm trạng thái Alert kéo dài hơn thời gian ảnh hưởng hiện tại, nên thông điệp cần mô tả rõ điều đang được đo.
+A long `max` window can suit keeping an incident active until spikes clear across the whole watch span. It can also keep Alert status active longer than current impact, so messages must clearly describe what is measured.
 
-### 5.3. Minimum chống đỉnh lẻ nhưng không tự tạo phục hồi kéo dài
+### 5.3. Minimum Suppresses Single Spikes Yet Does Not Guarantee Sustained Recovery
 
-Với điều kiện `min(window) > H`, mọi điểm hợp lệ được xét phải cao hơn H. Điều này có thể tránh việc một đỉnh đơn lẻ tạo Alert.
+With `min(window) > H`, every valid evaluated point must exceed `H`. That prevents a single isolated spike from triggering Alert.
 
-Tuy nhiên, recovery `min(window) <= R` có thể thỏa chỉ với một điểm thấp hơn hoặc bằng R. Vì thế, dùng min để yêu cầu mức cao kéo dài trước cảnh báo không tự làm điều kiện phục hồi cũng cần mức thấp kéo dài.
+However, recovery `min(window) <= R` can be satisfied by just one point at or below `R`. Therefore, using `min` to demand sustained high values before alerting does not automatically make recovery demand sustained low values.
 
-Đây là một hệ quả toán học quan trọng khi thiết kế. Không chọn min như một nút “chống nhiễu cho cả hai chiều” mà bỏ qua cách nó làm y giảm.
+This is a critical mathematical consequence in design. Do not pick `min` as a "two-way noise dampener" while overlooking how easily it lets `y` drop.
 
-### 5.4. Với cảnh báo giá trị quá thấp, suy luận đổi hướng
+### 5.4. For Low-Value Alerts, Reasoning Reverses
 
-Nếu Alert là `y < H` và recovery là `y >= R`, với R cao hơn H:
+If Alert is `y < H` and recovery is `y >= R`, with `R` higher than `H`:
 
-- `min(window)` có thể phát hiện một điểm thấp, nhưng muốn min đạt R thì các điểm được xét phải đạt R.
-- `max(window)` chỉ dưới H nếu các điểm được xét đều dưới H, nhưng một điểm cao có thể làm max đạt R để phục hồi.
+- `min(window)` catches a single low dip, yet for `min` to reach `R`, all evaluated points must reach `R`.
+- `max(window)` sits below `H` only if evaluated points stay below `H`, yet one high point can push `max` to `R` for recovery.
 
-Hãy suy từ công thức y rồi áp ngưỡng, thay vì học thuộc “min luôn ít nhạy hơn max”. Hướng cảnh báo làm ý nghĩa khác đi.
+Reason from the formula for `y` and then apply thresholds rather than memorizing "min is always less sensitive than max." Alert direction changes the behavior.
 
-Các phát biểu về “mọi điểm” ở đây chỉ nói về dữ liệu hợp lệ thật sự được đưa vào phép tính. Dữ liệu thiếu, bị lọc hoặc không được thu thập không tự được kiểm chứng bởi phép min/max.
+Statements about "all points" here refer strictly to valid data actually included in the calculation. Missing, filtered, or uncollected data is not verified by `min`/`max`.
 
-## 6. Cửa sổ dài hơn có đánh đổi
+## 6. Longer Windows Have Trade-Offs
 
-Một cửa sổ average dài hơn có thể giảm tác động của dao động ngắn. Đồng thời, nó có thể làm phát hiện chậm hơn khi ảnh hưởng mới xuất hiện và làm phục hồi muộn hơn khi cửa sổ vẫn chứa nhiều giá trị xấu.
+A longer `average` window dampens brief fluctuations. At the same time, it can delay detection when new impact starts and delay recovery while old bad values remain in the window.
 
-Với max, kéo dài cửa sổ giữ một đỉnh cũ lâu hơn. Với min, kéo dài cửa sổ có thể khiến một điểm bình thường cũ ngăn việc vào Alert khi các điểm mới đang cao. Vì vậy, cùng một thay đổi từ 1 phút sang 10 phút có tác động khác nhau tùy aggregator.
+With `max`, lengthening the window keeps old peaks around longer. With `min`, lengthening the window can let an old normal point block Alert entry while fresh points sit high. Hence, changing from 1 minute to 10 minutes acts differently depending on the aggregator.
 
-Không diễn giải:
+Do not interpret:
 
 ```text
 avg(last_5m) > 80
 ```
 
-thành “mọi thời điểm đều lớn hơn 80 liên tục trong 5 phút”. Nó nói về trung bình của dữ liệu trong cửa sổ được đánh giá.
+as "every timestamp stayed above 80 continuously for 5 minutes." It expresses the mean of data inside the evaluated window.
 
-Một recovery threshold cũng không tự tạo một đồng hồ “đợi dưới 70 liên tục 10 phút”. Nó so y với R. Muốn yêu cầu thời gian ổn định riêng khi phục hồi, phải dùng tính năng hoặc thiết kế monitor thực sự hỗ trợ yêu cầu đó và kiểm thử nó.
+Nor does a recovery threshold create a timer saying "wait below 70 continuously for 10 minutes." It compares `y` against `R`. If you need a separate stability duration on recovery, use a feature or monitor design that explicitly supports it and test it.
 
-### 6.1. Cửa sổ trượt có dữ liệu chồng lấp
+### 6.1. Sliding Windows Have Overlapping Data
 
-Hai lần đánh giá liên tiếp có thể dùng phần lớn cùng dữ liệu, chỉ khác phần đầu và cuối. Một điểm cao đi vào hoặc ra khỏi cửa sổ có thể làm y vượt ranh giới, nhất là với max/min hoặc dữ liệu ít điểm.
+Consecutive evaluations share most of the same data, differing only at the leading and trailing edges. A high point entering or exiting the window can push `y` over the line, especially with `max`/`min` or few points.
 
-Không coi mỗi lần đánh giá là một mẫu độc lập hoàn toàn khi tính chất lượng cảnh báo. Kiểm tra thời điểm điểm dữ liệu đi vào/ra, rollup và số điểm thực tế. Một mức trung bình dao động quanh biên có thể vẫn cần hysteresis sau khi đã chọn cửa sổ hợp lý.
+Do not treat each evaluation as an independent sample when assessing alert quality. Inspect point entry/exit times, rollups, and actual point counts. An average hovering near a boundary may still need hysteresis even after picking a sound window.
 
-### 6.2. Không đổi phép tổng hợp làm sai đại lượng
+### 6.2. Do Not Swap Aggregations in Ways That Break the Quantity
 
-Với metric đếm lỗi, `sum` trong cửa sổ có thể là số lỗi thật cần xét. Đổi sang average chỉ để ít cảnh báo hơn có thể chuyển câu hỏi sang trung bình các điểm đếm, không còn tổng lỗi.
+For error-count metrics, `sum` over the window may be the exact error count needed. Switching to `average` just to get fewer alerts turns the question into average count per point rather than total errors.
 
-Với tỷ lệ lỗi dùng `as_count()`, tổng hợp số lỗi và tổng request trước khi chia có thứ tự riêng. Không đổi sang một average tùy ý để chống flapping rồi gọi kết quả là tỷ lệ toàn cửa sổ. [Thứ tự tổng hợp với as_count()](https://docs.datadoghq.com/monitors/guide/as-count-in-monitor-evaluations/)
+For error rates using `as_count()`, summing errors and requests before dividing follows its own evaluation order. Do not swap to an arbitrary average to fight flapping and still call it the window-wide error rate. [Aggregation Order with as_count()](https://docs.datadoghq.com/monitors/guide/as-count-in-monitor-evaluations/)
 
-Chọn một cách làm mượt chỉ khi nó vẫn trả lời đúng câu hỏi vận hành. Nếu đại lượng đúng nhưng quá ít request, giải quyết điều kiện lưu lượng hoặc chính sách ảnh hưởng phù hợp thay vì đổi định nghĩa tỷ lệ một cách ngầm định.
+Pick smoothing only when it still answers the right operational question. If the quantity is right yet traffic is tiny, address traffic gates or impact policy instead of silently redefining the rate.
 
-## 7. Ví dụ cấu hình ngưỡng vào và ra
+## 7. Example Configuration of Entry and Exit Thresholds
 
-Giả sử môi trường học đã có gauge `learning.worker.busy_pct`, thang 0–100, một nguồn có thẩm quyền cho mỗi host. Truy vấn nền của monitor:
+Suppose a learning environment has gauge `learning.worker.busy_pct`, scale 0–100, one authoritative source per host. Base monitor query:
 
 ```text
 avg(last_5m):avg:learning.worker.busy_pct{env:lab} by {host} > 80
 ```
 
-Tên metric do bài học tự đặt; nó không tự xuất hiện trong tài khoản. Truy vấn dùng giá trị trung bình 5 phút cho từng host, không phải tỷ lệ lỗi request hoặc một metric CPU chuẩn được mặc định có cùng đơn vị.
+This metric name is invented for the lesson; it does not appear automatically in accounts. The query takes a 5-minute average per host, not a request error rate or standard CPU metric assumed to share identical units.
 
-Trong giao diện, đặt recovery threshold ở phần điều kiện cảnh báo nâng cao nếu loại monitor hỗ trợ. Qua API, các trường liên quan nằm trong `options.thresholds`, gồm `critical_recovery` và `warning_recovery`. [Các trường thresholds của metric monitor](https://docs.datadoghq.com/monitors/guide/monitor_api_options/#metric-alert-options)
+In the UI, set recovery thresholds under advanced alert conditions if supported by the monitor type. Via API, relevant fields live in `options.thresholds`, including `critical_recovery` and `warning_recovery`. [Metric Monitor Threshold Fields](https://docs.datadoghq.com/monitors/guide/monitor_api_options/#metric-alert-options)
 
-Đoạn JSON sau minh họa một phần cấu hình, không phải payload tạo monitor đầy đủ:
+The JSON snippet below illustrates a partial config, not a full monitor creation payload:
 
 ```json
 {
@@ -248,260 +249,260 @@ Trong giao diện, đặt recovery threshold ở phần điều kiện cảnh b�
 }
 ```
 
-Giá trị critical trong options phải khớp điều kiện query. Đọc lại cấu hình đã lưu và kết quả preview, không chỉ dựa vào một nhãn mô tả “CPU > 80” trong tên monitor.
+`critical` in `options` must match the query condition. Re-read the saved configuration and preview results rather than relying on a label like "CPU > 80" in the monitor title.
 
-### 7.1. Warning cần được thiết kế cùng recovery
+### 7.1. Warnings Must Be Designed Alongside Recovery
 
-Một monitor có warning có nhiều hơn hai trạng thái. Ra khỏi Alert không nhất thiết đồng nghĩa về OK; nó có thể chuyển sang Warn. Datadog có biến thông báo riêng cho chuyển `Alert → Warning`, phân biệt với các trường hợp recovery. [Conditional variables cho chuyển trạng thái](https://docs.datadoghq.com/monitors/notify/variables/#conditional-variables)
+A monitor with warnings has more than two states. Exiting Alert does not necessarily mean returning to OK; it can transition to Warn. Datadog provides separate notification variables for `Alert → Warning`, distinct from full recovery cases. [Conditional Variables for State Transitions](https://docs.datadoghq.com/monitors/notify/variables/#conditional-variables)
 
-Ví dụ một thiết kế cần xem xét:
-
-```text
-Critical: > 90, critical recovery ở 85.
-Warning:  > 80, warning recovery ở 75.
-```
-
-Một giá trị đã xuống 84 vẫn còn cao hơn warning 80. Vì vậy, không viết thông điệp “hoàn toàn bình thường” chỉ vì đã rời mức critical. Kiểm thử đường đi qua cả Alert, Warn và OK theo điều kiện thật được lưu.
-
-Với cấu hình có nhiều mức, cần kiểm tra các thứ tự ngưỡng hợp lệ mà editor/API yêu cầu. Không tự giả định bảng hai trạng thái ở phần 3 mô tả đủ mọi chuyển tiếp.
-
-### 7.2. Chọn một thay đổi nhỏ có thể đánh giá
-
-Nếu vấn đề chính là qua lại quanh ngưỡng, trước tiên giữ nguyên cửa sổ và thêm recovery có lý do. Nếu vấn đề chính là một đỉnh ngắn không liên quan ảnh hưởng, trước tiên xem lại window/aggregator trong một bản thử nghiệm.
-
-Sau khi hiểu tác dụng riêng, mới kết hợp. Thay đồng thời ngưỡng cảnh báo, recovery, window, nhóm và message sẽ làm khó xác định việc giảm tiếng ồn đến từ đâu, cũng như những sự cố nào bị mất khả năng phát hiện.
-
-## 8. Đừng nhầm các tùy chọn khác với hysteresis
-
-| Tùy chọn hoặc hành động | Tác dụng cần hiểu |
-|---|---|
-| Recovery threshold | Đổi điều kiện thoát cảnh báo |
-| Evaluation window và aggregator | Đổi dữ liệu cùng phép tính tạo y |
-| Evaluation delay | Dịch cửa sổ về quá khứ để xử lý dữ liệu đến trễ |
-| New group delay | Chờ trước khi đánh giá/cảnh báo nhóm mới theo hỗ trợ của monitor |
-| Require full window | Điều kiện độ phủ để một lần đánh giá được thực hiện |
-| Renotify | Nhắc lại một trạng thái chưa được giải quyết |
-| Downtime/mute | Tạm ngưng thông báo trong phạm vi đã chọn |
-
-Delay hữu ích khi dữ liệu tới trễ hoặc startup tạo tín hiệu đặc thù, nhưng không tự tạo khoảng cách ngưỡng vào/ra. Renotify và mute không sửa sự dao động trạng thái của metric. [Monitor API Options](https://docs.datadoghq.com/monitors/guide/monitor_api_options/)
-
-Một monitor đang Alert có thể nhận nhiều tin do renotify mà không flap. Ngược lại, monitor có thể flap nhưng không gửi tin vì bị muted. Đánh giá chất lượng cần xem cả trạng thái và tác động của thông báo.
-
-Nếu dữ liệu không đủ và một lần đánh giá bị bỏ qua, trạng thái trước có thể được giữ. Điều đó không chứng minh recovery đã đạt hoặc nguồn đang khỏe. [Sparse metrics và trạng thái giữ lại](https://docs.datadoghq.com/monitors/guide/troubleshooting-monitor-alerts/)
-
-Đừng điền 0 vào mọi khoảng trống để làm monitor phục hồi. Với metric lỗi hoặc sử dụng tài nguyên, một đường 0 có thể chỉ là nguồn ngừng gửi; với điều kiện cảnh báo giá trị thấp, điền 0 còn có thể tạo thêm Alert. Chính sách thiếu dữ liệu phải gắn với hợp đồng nguồn.
-## 9. Quy trình điều chỉnh trên dữ liệu có bối cảnh
-
-Mục tiêu là ít lần đổi trạng thái không cần hành động, đồng thời phát hiện đúng những sự cố cần xử lý. Không dùng số thông báo ít đi làm tiêu chí duy nhất.
-
-### Bước 1: Chọn đúng nhóm đang flap
-
-Với multi alert, giữ đúng host, queue, region hoặc tổ hợp tag. Màu trạng thái tổng có thể thay đổi do các nhóm khác nhau, không phải cùng một đối tượng liên tục hồi phục rồi lỗi lại.
-
-Ghi ít nhất một đoạn lịch sử gồm nhiều lần chuyển trạng thái:
+Example design to examine:
 
 ```text
-Nhóm:
-Thời điểm và múi giờ:
-Cấu hình query tại giai đoạn đó:
-Ngưỡng vào, warning nếu có:
-Ngưỡng recovery:
-Window, aggregator và delay:
-Các lần chuyển OK/Alert/Warn/No Data:
-Ảnh hưởng thực tế quan sát được:
+Critical: > 90, critical recovery at 85.
+Warning:  > 80, warning recovery at 75.
 ```
 
-Nếu một nhóm đổi định danh trong autoscaling, cần phân biệt nhóm cũ với nhóm mới. Việc thêm delay cho nhóm mới không giải thích được flapping của một nhóm cũ đang chạy ổn định.
+A value dropping to 84 still exceeds warning 80. Therefore, do not write "completely normal" just because it left critical. Test transitions across Alert, Warn, and OK under the real saved conditions.
 
-### Bước 2: Xem y và dữ liệu nguồn riêng
+With multi-level setups, check valid threshold orderings enforced by the editor/API. Do not assume the two-state table in Section 3 covers every transition.
 
-Datadog có chế độ xem dữ liệu nguồn và dữ liệu đã đánh giá. Nguồn giúp biết điểm nào tới; kết quả đánh giá giúp biết giá trị nào được so với ngưỡng trong từng cửa sổ. [Preview dữ liệu nguồn và dữ liệu đánh giá](https://docs.datadoghq.com/monitors/configuration/#preview-graphs)
+### 7.2. Make One Evaluable Change at a Time
 
-Nếu điểm raw cuối cùng đã dưới recovery mà y chưa dưới, kiểm tra cửa sổ đang giữ những điểm nào. Với max, hãy tìm đỉnh cũ; với average, xem tỷ trọng điểm cao còn nằm trong cửa sổ; với công thức, xem từng thành phần.
+If the main problem is oscillating right around the threshold, first hold the window steady and add a reasoned recovery threshold. If the main problem is brief spikes unrelated to impact, first test window/aggregator changes in a trial.
 
-Nếu lịch sử được bổ sung dữ liệu muộn, biểu đồ hiện tại có thể khác dữ liệu đã khả dụng ở thời điểm monitor chạy. Kiểm tra đường thu thập và delay khi kết quả trông không khớp.
+Only combine them after understanding each effect individually. Changing alert threshold, recovery, window, grouping, and messages simultaneously hides where noise reduction came from and which incidents lost detection coverage.
 
-### Bước 3: Biết trạng thái ban đầu trước khi tái hiện
+## 8. Do Not Confuse Other Options with Hysteresis
 
-Hysteresis làm trạng thái có tính nhớ. Với y = 75, H = 80 và R = 70, nhóm đang OK và nhóm đã Alert có thể có kết quả khác nhau dù cùng y.
-
-Vì vậy, bắt đầu phép đối chiếu từ một mốc có trạng thái đã biết. Nếu chỉ xem một đoạn ngắn nằm giữa vùng 70–80 mà không biết trạng thái trước đó, chưa đủ để kết luận monitor xử lý sai.
-
-Khi cấu hình đã đổi giữa đoạn lịch sử, ghi lại điểm đổi. Không dùng ngưỡng recovery mới để giải thích chắc chắn mọi trạng thái được tạo bằng cấu hình cũ.
-
-### Bước 4: Phân loại nguyên nhân
-
-| Quan sát | Hướng xử lý cần cân nhắc |
+| Option or action | Effect to understand |
 |---|---|
-| y chỉ nhích quanh một ngưỡng hợp lý | Tạo khoảng recovery phù hợp |
-| Đỉnh raw rất ngắn, không tạo ảnh hưởng cần xử lý | Xem lại window/aggregator, kiểm chứng khả năng phát hiện |
-| Dao động đi kèm lỗi thật hoặc hàng đợi tăng | Điều tra nguyên nhân; không chỉ làm mượt cảnh báo |
-| Các lần đổi trạng thái trùng khoảng trống dữ liệu | Sửa thu thập, scope hoặc missing data |
-| Cảnh báo từ nhóm mới trong startup | Kiểm tra nhận diện nhóm và new group delay |
-| Một trạng thái Alert kéo dài nhưng nhiều tin | Xem renotify và định tuyến |
-| Sau thêm recovery thì gần như không bao giờ OK | Recovery có khả thi với mức bình thường và window hiện tại không? |
+| Recovery threshold | Changes the alert-exit condition |
+| Evaluation window and aggregator | Changes the data and formula producing `y` |
+| Evaluation delay | Shifts the window backward to handle late-arriving data |
+| New group delay | Waits before evaluating/alerting new groups per monitor support |
+| Require full window | Coverage condition required for an evaluation to execute |
+| Renotify | Re-sends reminders for an unresolved state |
+| Downtime/mute | Pauses notifications within a chosen scope |
 
-Monitor Quality có thể giúp tìm monitor có nhiều cảnh báo hoặc mắc kẹt ở Alert, nhưng danh sách đó không tự xác định ranh giới vận hành đúng cho ứng dụng. [Monitor Quality](https://docs.datadoghq.com/monitors/quality/)
+Delay helps when late arrivals or startup spikes emit distinct signals, yet creates no entry/exit threshold gap. Renotify and mute do not fix metric state oscillations. [Monitor API Options](https://docs.datadoghq.com/monitors/guide/monitor_api_options/)
 
-### Bước 5: Chọn thay đổi và ghi giả thuyết
+An Alert monitor can send many messages via renotify without flapping. Conversely, a monitor can flap silently if muted. Quality assessment must inspect both state transitions and notification effects.
 
-Ví dụ:
+If data is insufficient and an evaluation is skipped, prior status may be held. That does not prove recovery was reached or the source is healthy. [Sparse Metrics and Retained State](https://docs.datadoghq.com/monitors/guide/troubleshooting-monitor-alerts/)
+
+Do not fill every gap with 0 just to force recovery. For error or resource-utilization metrics, a flat 0 may merely reflect a silent source; for low-value alerts, filling 0 can trigger extra Alerts. Missing-data policies must align with the source contract.
+## 9. Tuning Workflow on Contextual Data
+
+The goal is fewer non-actionable state flips while still catching actionable incidents. Do not use fewer notifications as the sole criterion.
+
+### Step 1: Isolate the Exact Flapping Group
+
+For multi-alert monitors, stick to the exact host, queue, region, or tag tuple. Overall monitor status color can shift due to different groups rather than one entity bouncing back and forth.
+
+Record at least one historical stretch containing multiple transitions:
 
 ```text
-Quan sát: y dao động 78–83 trong vận hành bình thường; ảnh hưởng dịch vụ
-không thay đổi rõ ở các lần vượt 80 ngắn.
-
-Giả thuyết: recovery dùng chung ranh giới khiến Alert/OK đổi quá nhanh.
-Thay đổi thử: giữ Alert > 80 và window hiện tại; recovery <= 70.
-Điều cần kiểm tra: y có thể về 70 sau một lần phục hồi thật không;
-monitor có giữ Alert quá lâu khi mức bình thường nằm quanh 75 không?
+Group:
+Timestamps and time zone:
+Query config active during that period:
+Entry threshold, warning if any:
+Recovery threshold:
+Window, aggregator, and delay:
+Transitions OK/Alert/Warn/No Data:
+Actual observed impact:
 ```
 
-Ví dụ này cố tình đặt câu hỏi về mức recovery, không khẳng định 70 là đúng. Nếu mức bình thường sau phục hồi vẫn 75, cần xem lại lý do chọn R hoặc chính ngưỡng cảnh báo H.
+If a group rotates identifiers during autoscaling, separate old groups from new ones. Adding `new group delay` will not explain flapping on a long-running group.
 
-## 10. Đo kết quả trước và sau theo cùng điều kiện
+### Step 2: Inspect `y` and Source Data Separately
 
-Một thay đổi có ích cần được kiểm tra trên các giai đoạn đại diện:
+Datadog separates views for source data and evaluated data. Source shows which points arrived; evaluated shows the values compared against thresholds per window. [Preview Source Data and Evaluated Data](https://docs.datadoghq.com/monitors/configuration/#preview-graphs)
 
-- Vận hành bình thường có dao động quanh biên.
-- Một đỉnh ngắn không cần hành động, nếu hệ thống thực sự có dạng đó.
-- Sự cố tăng dần hoặc vượt ngưỡng kéo dài.
-- Phục hồi một phần rồi tái phát.
-- Phục hồi hoàn toàn theo tiêu chí dịch vụ.
-- Thiếu dữ liệu hoặc nhóm mới xuất hiện.
+If the latest raw point is below recovery while `y` has not dropped below, check what points sit inside the window. For `max`, look for an older peak; for `average`, check how heavily high points still weigh in the window; for formulas, inspect each component.
 
-Không so một giờ cao tải trước thay đổi với một giờ không có traffic sau thay đổi rồi kết luận window mới đã giảm flapping. Giữ bối cảnh tương đương hoặc dùng cùng một đoạn dữ liệu lịch sử để đối chiếu ý nghĩa.
+If history received late backfill, today's chart can differ from data available when the monitor originally ran. Check ingestion paths and delays when numbers seem mismatched.
 
-Những đại lượng đáng ghi:
+### Step 3: Know the Initial State Before Reconstructing
 
-| Đại lượng | Ý nghĩa |
+Hysteresis makes state stateful. With `y = 75`, `H = 80`, and `R = 70`, an OK group and an Alert group yield different outcomes for the same `y`.
+
+Start comparisons from a point with a known state. Viewing a short snippet sitting inside 70–80 without knowing the preceding state is insufficient to claim the monitor misfired.
+
+When configurations changed mid-history, mark the change point. Do not apply a new recovery threshold to definitively explain states created under older settings.
+
+### Step 4: Classify the Cause
+
+| Observation | Approach to consider |
 |---|---|
-| Số lần chuyển trạng thái của cùng nhóm | Có giảm những vòng Alert/OK ngắn không? |
-| Thời gian từ ảnh hưởng đến phát hiện | Có trì hoãn quá mức phản ứng không? |
-| Thời gian từ phục hồi thực tế đến recovery | Khoảng giữ Alert có còn hợp lý không? |
-| Sự cố quan trọng được phát hiện hoặc bị bỏ sót | Đã đổi khả năng bảo vệ điều gì? |
-| Thời gian ở Alert trong vận hành bình thường | Recovery có quá khó đạt không? |
-| Số thông báo và hành động phát sinh | Người nhận có bớt việc không cần thiết không? |
+| `y` hovers around a reasonable threshold | Add an appropriate recovery margin |
+| Brief raw spikes with no actionable impact | Review window/aggregator, verify detection coverage |
+| Oscillations match real errors or queue growth | Investigate root cause; do not just smooth alerts |
+| Transitions align with data gaps | Fix collection, scope, or missing-data handling |
+| Alerts fire from new groups during startup | Check group identification and `new group delay` |
+| One sustained Alert produces many messages | Check renotify and routing |
+| After adding recovery, monitor almost never goes OK | Is recovery reachable given normal levels and window? |
 
-Số chuyển trạng thái và số thông báo khác nhau vì renotify, warning, downtime và chính sách gửi có thể tác động. Ghi cả hai nếu mục tiêu của thay đổi liên quan tới tải công việc của người trực.
+Monitor Quality helps surface noisy monitors or ones stuck in Alert, yet that list does not determine the right operational boundaries for your application. [Monitor Quality](https://docs.datadoghq.com/monitors/quality/)
 
-Giảm flapping cũng không phải bằng chứng hệ thống ổn định hơn. Nếu cùng dữ liệu nguồn nhưng monitor giữ một trạng thái dài hơn nhờ hysteresis, đó là thay đổi hành vi cảnh báo. Hãy phân biệt nó với việc nguyên nhân dao động đã được sửa.
+### Step 5: Pick a Change and Write the Hypothesis
 
-## 11. Thông báo nên mô tả đúng trạng thái và phạm vi
+Example:
 
-Một message Alert hữu ích cần nêu đối tượng, đại lượng đánh giá, đơn vị, cửa sổ và bước kiểm tra. Message recovery cần thể hiện điều kiện nào đã đạt, tránh khẳng định quá rộng.
+```text
+Observation: y fluctuates 78–83 in normal operation; service impact
+shows no clear change on brief crossings above 80.
 
-Với ví dụ metric mức bận:
+Hypothesis: sharing one boundary for recovery makes Alert/OK flip too fast.
+Trial change: keep Alert > 80 and current window; set recovery <= 70.
+What to verify: can y return to 70 after a real recovery;
+does the monitor hold Alert too long if normal levels sit around 75?
+```
+
+This example intentionally questions the recovery level rather than asserting 70 is right. If post-recovery normal levels hover at 75, reconsider `R` or even the alert threshold `H`.
+
+## 10. Measure Before and After Under Equal Conditions
+
+A worthwhile change must be checked across representative periods:
+
+- Normal operations with boundary fluctuations.
+- Brief non-actionable spikes, if the system genuinely exhibits them.
+- Gradual climbs or sustained breaches.
+- Partial recovery followed by relapse.
+- Full recovery per service criteria.
+- Missing data or new group appearances.
+
+Do not compare one peak-load hour before the change with a zero-traffic hour after and claim the new window cured flapping. Hold context constant or compare over the same historical data slice.
+
+Metrics worth logging:
+
+| Measure | Meaning |
+|---|---|
+| State transitions for the same group | Did short Alert/OK loops drop? |
+| Time from impact to detection | Was response delayed excessively? |
+| Time from real recovery to monitor recovery | Is the Alert hold time reasonable? |
+| Critical incidents caught or missed | How did protection coverage change? |
+| Time spent in Alert during normal operation | Is recovery too hard to reach? |
+| Notifications and triggered actions | Did responders shed unnecessary toil? |
+
+Transition counts and notification counts differ because renotify, warnings, downtimes, and routing policies intervene. Track both if the change targets responder workload.
+
+Reduced flapping also does not prove a healthier system. If identical source data keeps a monitor in one state longer due to hysteresis, that is alert-behavior change—distinguish it from fixing the underlying oscillation.
+
+## 11. Notifications Should State Exact Status and Scope
+
+A useful Alert message names target, evaluated quantity, unit, window, and next check. A recovery message states which condition was met without overclaiming.
+
+Using the busy-level metric example:
 
 ```text
 Alert:
-Mức bận trung bình 5 phút của host đang vượt 80 trong monitor này.
-Kiểm tra tải thực tế, số worker, hàng đợi và ảnh hưởng request.
-Monitor chỉ phục hồi theo điều kiện đã cấu hình ở mức 70 hoặc thấp hơn.
+The 5-minute average busy level for this host exceeds 80 in this monitor.
+Check actual load, worker count, queues, and request impact.
+This monitor recovers per configuration only at 70 or lower.
 
 Recovery:
-Giá trị đánh giá của host đã đạt vùng phục hồi của monitor.
-Đối chiếu ảnh hưởng dịch vụ và việc còn tồn đọng trước khi đóng điều tra.
+The evaluated value for this host has reached the monitor's recovery zone.
+Cross-check service impact and remaining backlog before closing investigation.
 ```
 
-Đây là mẫu nội dung, không phải cú pháp gửi thông báo. Trong monitor thật, dùng biến nhóm và liên kết nguồn được hỗ trợ, đồng thời kiểm tra message khi Alert, Warn, recovery hoặc No Data.
+This is a content template, not notification syntax. In live monitors, use supported group variables and source links, and test messages across Alert, Warn, recovery, and No Data.
 
-Nếu tách người nhận theo mức độ, kiểm tra đường gửi cho cả chuyển `Alert → Warning` và `Warning → OK`. Không để thông báo rời critical bị hiểu là mọi cảnh báo đã kết thúc khi nhóm vẫn ở Warn.
+If routing differs by severity, verify delivery for both `Alert → Warning` and `Warning → OK`. Do not let a message leaving critical be misread as all alerts clearing while the group remains in Warn.
 
-Thông báo cũng nên cho biết đây là điều kiện trên kết quả tổng hợp. Tránh câu “điểm mới nhất vẫn trên 80” nếu y thực sự là max hoặc average của cửa sổ và điểm mới nhất đã khác.
+Messages should also reflect that conditions evaluate aggregated results. Avoid writing "latest point is still above 80" when `y` is actually a window `max` or `average` and the newest point already dropped.
 
-## 12. Bài thực hành: thêm hysteresis và kiểm thử cửa sổ
+## 12. Lab Exercise: Adding Hysteresis and Testing Windows
 
-Dùng môi trường học, dữ liệu lịch sử có quyền xem hoặc bảng mô phỏng. Không cần thay monitor đang bảo vệ production hoặc gửi tin vào kênh trực thật.
+Use a learning environment, readable historical data, or simulation tables. You do not need to edit production-guarding monitors or page live channels.
 
-### 12.1. Chuẩn bị hợp đồng metric
+### 12.1. Prepare the Metric Contract
 
-Ghi tên metric thật nếu có, đơn vị, miền giá trị, tần suất và nhóm. Chọn một mục tiêu có thể giải thích, chẳng hạn phát hiện mức bận cao kéo dài của worker.
+Record real metric name if available, unit, value domain, cadence, and grouping. Choose an explainable goal, such as catching sustained high worker busyness.
 
-Nếu dùng `learning.worker.busy_pct` như ví dụ, cần có nguồn thực hành tự tạo dữ liệu đó; chỉ gõ tên metric không làm nó tồn tại. Nếu dùng mô phỏng, đánh dấu mọi giá trị là giả định.
+If using `learning.worker.busy_pct` as an example, a practice source must emit it; typing the name does not create data. If simulating, mark all numbers hypothetical.
 
-### 12.2. Kiểm tra ranh giới trước khi thêm cửa sổ phức tạp
+### 12.2. Test Boundaries Before Adding Complex Windows
 
-Với mô hình chỉ có OK/Alert, H = 80, R = 70, dữ liệu hợp lệ và không có cơ chế chuyển trạng thái khác, hoàn thành bảng:
+Under an OK/Alert-only model, `H = 80`, `R = 70`, valid data, and no other transition rules, complete the table:
 
-| Trạng thái trước | y | Kết quả dự kiến |
+| Prior status | `y` | Expected outcome |
 |---|---:|---|
-| OK | 80 | OK, chưa thỏa y > 80 |
+| OK | 80 | OK, does not satisfy `y > 80` |
 | OK | 81 | Alert |
-| Alert | 80 | Chưa đạt recovery 70 |
-| Alert | 71 | Chưa đạt recovery 70 |
-| Alert | 70 | OK theo điều kiện recovery <= 70 |
+| Alert | 80 | Has not reached recovery 70 |
+| Alert | 71 | Has not reached recovery 70 |
+| Alert | 70 | OK per recovery condition `<= 70` |
 | OK | 70 | OK |
 
-Sau đó đổi toán tử Alert thành `>= 80` và kiểm tra lại điều kiện recovery tương ứng theo bảng Datadog. Bài tập này buộc bạn xử lý đúng dấu bằng, không chỉ hiểu khái quát “xuống thấp hơn”.
+Next, switch the Alert operator to `>= 80` and verify the matching recovery condition per Datadog's table. This exercise forces precision with equality rather than vague "drops lower" intuition.
 
-### 12.3. So sánh ba cách tạo y
+### 12.3. Compare Three Ways to Compute `y`
 
-Dùng cùng tập raw `30, 30, 100, 30, 30` hoặc một tập đã có trong môi trường học. Tính average, max và min; viết điều kiện vào/ra với H/R như trên.
+Use the same raw set `30, 30, 100, 30, 30` or an available learning dataset. Compute `average`, `max`, and `min`; write entry/exit conditions with `H`/`R` as above.
 
-Trả lời:
+Answer:
 
-1. Cách nào phát hiện đỉnh đơn lẻ?
-2. Cách nào cần tất cả điểm được xét đều cao trước khi vào Alert?
-3. Cách nào có thể phục hồi sau một điểm thấp?
-4. Cách nào phải đợi đỉnh cũ ra khỏi cửa sổ trước khi y đạt vùng thấp?
-5. Câu hỏi nào khớp với ảnh hưởng mà bạn muốn bảo vệ?
+1. Which catches a single isolated spike?
+2. Which requires all evaluated points to sit high before entering Alert?
+3. Which can recover after a single low point?
+4. Which must wait for the old peak to leave the window before `y` enters the low zone?
+5. Which question matches the impact you want to guard against?
 
-Không kết luận một aggregator tốt hơn chỉ từ việc nó không Alert trong tập ví dụ. Cần biết đỉnh 100 là tín hiệu vô hại hay ảnh hưởng cần phát hiện.
+Do not crown an aggregator "better" just because it stayed silent on the sample set. Know whether the 100 spike is harmless noise or an actionable outage.
 
-### 12.4. Thay riêng recovery rồi thay riêng window
+### 12.4. Change Recovery Alone, Then Window Alone
 
-Tạo bản cấu hình học tập hoặc hai mô tả đối chiếu:
-
-```text
-Cấu hình A: threshold và window ban đầu, không recovery riêng.
-Cấu hình B: cùng query/window, thêm recovery có lý do.
-Cấu hình C: giữ ngưỡng B, điều chỉnh window hoặc aggregator có lý do.
-```
-
-Đối chiếu trên cùng dữ liệu và trạng thái ban đầu đã biết. Ghi số vòng Alert/OK, các sự cố được phát hiện, thời gian phát hiện và recovery. Nếu chưa có công cụ hoặc dữ liệu để kiểm chứng một trường hợp, ghi đó là dự đoán chưa được xác nhận.
-
-Nếu editor có preview, kiểm tra cả dữ liệu nguồn và dữ liệu đánh giá theo cấu hình hiện tại. Xác nhận giá trị recovery đã lưu và đúng đơn vị; không chỉ đọc tên monitor.
-
-### 12.5. Kiểm tra một tình huống không phải flapping ngưỡng
-
-Chọn ít nhất một trường hợp:
-
-- Giữ Alert lâu nhưng renotify tạo nhiều tin.
-- Thiếu dữ liệu làm đánh giá bị bỏ qua.
-- Nhiều nhóm Alert gần nhau do cùng một phụ thuộc.
-- Nhóm mới có giai đoạn startup.
-
-Giải thích vì sao chỉ đổi recovery threshold chưa xử lý đủ vấn đề đó. Điều này giúp tránh dùng hysteresis như một giải pháp chung cho mọi loại tiếng ồn.
-
-### 12.6. Ghi quyết định cuối
+Create learning configs or two comparison specs:
 
 ```text
-Mục tiêu bảo vệ:
-Nhóm và phạm vi:
-Dấu hiệu flapping đã quan sát:
-Giá trị được đánh giá y được tính thế nào:
-Ngưỡng vào, toán tử và đơn vị:
-Ngưỡng recovery cùng lý do:
-Window/aggregator cùng lý do:
-Hành vi Warning và No Data:
-Kết quả kiểm tra biên:
-Kết quả phát hiện/phục hồi trên các tình huống:
-Giới hạn và việc chưa kiểm chứng:
+Config A: initial threshold and window, no separate recovery.
+Config B: same query/window, add reasoned recovery.
+Config C: keep B's thresholds, adjust window or aggregator with rationale.
 ```
 
-## 13. Những nhầm lẫn cần tránh
+Compare against the exact same data and known initial states. Record Alert/OK cycles, detected incidents, detection latency, and recovery. If lacking tools or data to verify a case, mark it an unconfirmed prediction.
 
-| Nhầm lẫn | Cách hiểu đúng |
+If the editor provides previews, inspect both source data and evaluated data under current settings. Confirm saved recovery values and units; do not rely solely on monitor titles.
+
+### 12.5. Inspect a Non-Threshold-Flapping Scenario
+
+Pick at least one case:
+
+- Sustained Alert with renotify causing message floods.
+- Missing data causing skipped evaluations.
+- Many groups Alerting together from one shared dependency.
+- New groups during startup.
+
+Explain why tuning recovery thresholds alone does not solve that issue. This prevents treating hysteresis as a cure-all for every kind of noise.
+
+### 12.6. Record Final Decisions
+
+```text
+Protection goal:
+Grouping and scope:
+Observed flapping symptoms:
+How evaluated value y is computed:
+Entry threshold, operator, and unit:
+Recovery threshold with rationale:
+Window/aggregator with rationale:
+Warning and No Data behavior:
+Boundary test results:
+Detection/recovery results across scenarios:
+Limitations and unverified items:
+```
+
+## 13. Misconceptions to Avoid
+
+| Misconception | Accurate understanding |
 |---|---|
-| Điểm raw dưới recovery thì monitor phải OK ngay | Recovery so với y đã tổng hợp, còn phụ thuộc trạng thái và cấu hình |
-| Recovery cùng ranh giới Alert luôn đủ chống flapping | Dao động quanh một biên có thể tiếp tục tạo vòng OK/Alert |
-| Recovery càng xa Alert càng tốt | Vùng khó đạt có thể làm monitor giữ Alert không hợp lý |
-| Window 5 phút nghĩa là vi phạm liên tục đủ 5 phút | Cần xem aggregator và dữ liệu thật sự được xét |
-| Min chống đỉnh lẻ nên recovery cũng luôn chậm | Với cảnh báo quá cao, một điểm thấp có thể làm min đạt recovery |
-| Max phục hồi chậm nghĩa là monitor hỏng | Đỉnh cũ có thể vẫn còn trong cửa sổ |
-| Ra Alert là hoàn toàn OK | Có thể còn Warn hoặc ảnh hưởng ngoài phạm vi metric |
-| Mute hoặc giảm renotify là sửa flapping | Chúng tác động thông báo, không nhất thiết sửa chuyển trạng thái |
-| Ít tin hơn là đã cải thiện | Cần kiểm tra phát hiện, phục hồi và sự cố bị bỏ sót |
+| Raw point below recovery means monitor turns OK at once | Recovery checks aggregated `y` and depends on prior state and settings |
+| Recovery at the Alert boundary always stops flapping | Fluctuating across one boundary keeps cycling OK/Alert |
+| Farther recovery from Alert is always better | Unreachable zones trap monitors in Alert unreasonably |
+| 5-minute window means continuous 5-minute breach | Inspect aggregator and data actually evaluated |
+| `min` dampens spikes so recovery is always slow too | On high-value alerts, one low point can trigger `min` recovery |
+| Slow `max` recovery means monitor is broken | An old peak may still sit inside the window |
+| Leaving Alert means completely OK | May still be Warn or impacted outside metric scope |
+| Muting or lowering renotify fixes flapping | Those change notifications, not underlying state transitions |
+| Fewer messages means improved quality | Must verify detections, recoveries, and missed incidents |
 
-Một cấu hình giảm flapping tốt giữ ranh giới cảnh báo gắn với hành động, đặt vùng phục hồi có thể đạt và chọn cửa sổ đúng với dạng ảnh hưởng. Khi dữ liệu dao động thật, tiếp tục điều tra hệ thống; khi monitor quá nhạy với dao động không có ích, điều chỉnh từng yếu tố và chứng minh kết quả trên cùng bối cảnh.
+A solid anti-flapping setup ties alert boundaries to action, picks reachable recovery zones, and matches windows to impact shape. When data genuinely fluctuates, investigate the system; when monitors overreact to unhelpful noise, tune one factor at a time and prove results on identical context.

@@ -1,14 +1,14 @@
-# Tìm cùng dịch vụ qua metrics, logs và traces
+# Finding the Same Service Across Metrics, Logs, and Traces
 
-Một service có thể xuất hiện trong Datadog dưới nhiều hình thức: metric đếm request, log lỗi và span trong APM. Nếu các tín hiệu mang tên service hoặc môi trường khác nhau, người điều tra phải tự ghép dữ liệu và dễ bỏ sót bằng chứng. Nếu ngữ cảnh được thống nhất, có thể đi từ một biểu hiện ở metrics sang nhóm trace liên quan, rồi tìm log của một thao tác cụ thể.
+A service can appear in Datadog in multiple forms: request-count metrics, error logs, and spans in APM. If signals carry different service or environment names, an investigator must stitch data together manually and easily misses evidence. When context is unified, you can move from a symptom in metrics to the related group of traces, then find the logs for a specific operation.
 
-Bài học hướng dẫn tìm cùng một service qua ba tín hiệu, bắt đầu từ danh tính chung rồi đi sâu đến một request hoặc công việc. Mục tiêu là chứng minh các dữ liệu đang nói về đúng workload, đúng môi trường và đúng khoảng thời gian, đồng thời hiểu mức độ liên kết mà mỗi tín hiệu cho phép.
+This lesson walks through finding the same service across all three signals, starting from a shared identity and drilling down to a single request or job. The goal is to prove the data speaks about the right workload, right environment, and right timeframe, while understanding the degree of linkage each signal supports.
 
-## 1. Hai mức liên hệ cần phân biệt
+## 1. Two Levels of Correlation to Distinguish
 
-### 1.1. Liên hệ ở cấp service và khoảng thời gian
+### 1.1. Correlation at the Service and Timeframe Level
 
-Metrics, logs và traces cùng có:
+Metrics, logs, and traces share:
 
 ```text
 service:learning-checkout-api
@@ -16,166 +16,166 @@ env:lab
 version:lab-v1
 ```
 
-Khi lọc cùng khoảng thời gian, người học có thể xem hành vi của cùng một nhóm workload. Đây là liên hệ ở cấp dịch vụ hoặc phiên bản.
+When filtering the same timeframe, learners can inspect the behavior of the same workload group. This is correlation at the service or version level.
 
-Ví dụ, metric cho thấy tỷ lệ lỗi tăng từ 10:05 đến 10:10; logs của service trong khoảng đó chứa lỗi timeout; traces trong khoảng đó có các lời gọi phụ thuộc kéo dài. Các dữ liệu này hỗ trợ một hướng điều tra nhưng chưa tự chứng minh từng dòng log thuộc request nào trong biểu đồ.
+For example, metrics show the error rate rising from 10:05 to 10:10; logs of the service in that window contain timeout errors; traces in that window have prolonged dependency calls. These pieces of data support an investigation direction, though they do not yet prove which log line belongs to which request in the chart.
 
-### 1.2. Liên kết theo một công việc cụ thể
+### 1.2. Linking by a Specific Unit of Work
 
-Để nối một log với đúng trace hoặc span, thường cần ngữ cảnh tracing được đưa vào log theo cơ chế tương thích. Trace ID nhận diện trace; span ID giúp nhận diện thao tác bên trong trace.
+To connect a log to the exact trace or span, tracing context usually needs to be injected into logs through a compatible mechanism. The trace ID identifies the trace; the span ID identifies the operation inside the trace.
 
-Một `request_id` do ứng dụng tạo cũng có ích cho việc tìm bản ghi liên quan, nhưng không tự trở thành trace ID. Đặt hai trường cùng giá trị một cách tùy ý không tạo ra một trace hợp lệ hoặc liên kết đúng.
+An application-generated `request_id` is also useful for finding related records, but it does not automatically become a trace ID. Setting two fields to the same value arbitrarily does not create a valid trace or proper linkage.
 
-| Mức liên hệ | Ngữ cảnh thường dùng | Điều có thể kết luận |
+| Correlation Level | Commonly Used Context | What Can Be Concluded |
 | --- | --- | --- |
-| Service | `service`, `env`, thời gian | Dữ liệu thuộc cùng phạm vi dịch vụ cần điều tra |
-| Phiên bản | Thêm `version` | Dữ liệu thuộc nhóm triển khai hoặc bản phát hành đã chọn |
-| Trace | Trace ID hợp lệ | Bản ghi có ngữ cảnh liên quan đến trace đó theo cách được instrument |
-| Span | Trace ID và span ID phù hợp | Bản ghi liên quan đến một thao tác cụ thể trong trace |
+| Service | `service`, `env`, time | Data belongs to the same service scope under investigation |
+| Version | Add `version` | Data belongs to the selected deployment group or release |
+| Trace | Valid trace ID | Record has context associated with that trace as instrumented |
+| Span | Matching trace ID and span ID | Record relates to a specific operation within the trace |
 
-Metric tổng hợp thường không giữ một ID cho từng request. Không kỳ vọng mỗi điểm metric đều có một đường dẫn duy nhất đến đúng request đã tạo nên nó.
+Aggregated metrics generally do not retain a per-request ID. Do not expect every metric data point to have a unique link to the exact request that produced it.
 
-## 2. Điều kiện đầu vào
+## 2. Input Prerequisites
 
-Cần có một service thử nghiệm với những phần đã được cấu hình:
+You need a test service with the following configured:
 
-- Ít nhất một metric có ngữ cảnh service và môi trường phù hợp.
-- Logs được thu thập, có timestamp và dữ liệu đủ để nhận diện service.
-- APM instrumentation tạo được trace cho các thao tác cần quan sát.
-- Nếu muốn chuyển trực tiếp log sang trace, cơ chế tương quan đã được thiết lập.
-- Quyền truy cập các loại dữ liệu trong đúng organization/site.
+- At least one metric with appropriate service and environment context.
+- Logs collected with timestamps and data sufficient to identify the service.
+- APM instrumentation producing traces for the operations to observe.
+- If jumping directly from logs to traces is desired, correlation mechanisms configured.
+- Access permissions for all data types in the right organization/site.
 
-Nếu một tín hiệu chưa được bật, vẫn có thể kiểm tra các tín hiệu đang có, nhưng phải ghi rõ khoảng trống đó. Không nên tạo giả một trường trace trong log để làm giao diện trông như đã có APM.
+If a signal is not enabled yet, you can still inspect the available signals, but you must clearly note that gap. Do not fabricate a trace field in logs to make the UI look as if APM is present.
 
-Ví dụ xuyên suốt bài:
+Running example throughout the lesson:
 
-| Thành phần | Giá trị minh họa |
+| Component | Illustrative Value |
 | --- | --- |
 | Service | `learning-checkout-api` |
 | Environment | `lab` |
 | Version | `lab-v1` |
-| Route chuẩn hóa | `/demo/checkout` |
-| Hành vi thử | Bình thường, chậm hoặc lỗi tổng hợp |
-| Phạm vi dữ liệu | Dữ liệu tạo riêng cho học tập |
+| Normalized route | `/demo/checkout` |
+| Test behavior | Normal, slow, or synthetic error |
+| Data scope | Data generated specifically for learning |
 
-Các tên metric và log bên dưới là ví dụ để hiểu cách lọc. Nếu môi trường dùng tên khác, thay bằng dữ liệu thực sự được phát và đã được kiểm chứng.
+The metric and log names below are examples to illustrate filtering. If your environment uses different names, substitute the actual emitted and verified data.
 
-## 3. Thống nhất danh tính bằng service, env và version
+## 3. Unifying Identity with service, env, and version
 
-Datadog sử dụng các tag `service`, `env` và `version` trong cách gắn tag thống nhất để hỗ trợ liên hệ dữ liệu. Chúng cần được cấp đúng qua từng tuyến thu thập.
+Datadog uses the `service`, `env`, and `version` tags in unified tagging to support data correlation. They must be supplied accurately across each collection pipeline.
 
 ```mermaid
 flowchart TD
-    C[Danh tính workload: service, env, version] --> M[Metrics có ngữ cảnh phù hợp]
-    C --> L[Logs được nhận diện đúng]
-    C --> T[Traces và spans được instrument]
-    T -->|Ngữ cảnh trace được chèn đúng| L
+    C["Workload identity: service, env, version"] --> M[Metrics with proper context]
+    C --> L[Logs properly recognized]
+    C --> T[Instrumented traces and spans]
+    T -->|Trace context injected properly| L
 ```
 
-### 3.1. Service phải nhận diện đúng ứng dụng
+### 3.1. Service Must Identify the Right Application
 
-Giữ tên ổn định giúp tìm cùng một ứng dụng giữa các môi trường. Ví dụ, có thể dùng `learning-checkout-api` cho cả lab và production, rồi phân biệt bằng `env`.
+Keeping names stable helps locate the same application across environments. For example, you can use `learning-checkout-api` for both lab and production, then distinguish them with `env`.
 
-Một service không nên đổi thành nhiều tên như `checkout`, `checkout-api` và `checkout-prod` do từng đội cấu hình theo cách riêng mà không có quy ước. Ngược lại, nhiều ứng dụng khác nhau cũng không nên bị gán một tên service chỉ để chúng xuất hiện cùng chỗ.
+One service should not turn into multiple names like `checkout`, `checkout-api`, and `checkout-prod` because different teams configured them independently without a convention. Conversely, distinct applications should not be assigned a single service name just so they appear in the same place.
 
-Trace phân tán có thể chứa span của nhiều service. Không cần đổi tên mọi service thành tên của service gốc để giữ liên kết; quan hệ trace được tạo bởi ngữ cảnh tracing.
+A distributed trace can contain spans from multiple services. You do not need to rename every service to the root service's name to preserve linkage; trace relationships are established by tracing context.
 
-### 3.2. Môi trường cần có một nghĩa thống nhất
+### 3.2. Environment Must Have a Consistent Meaning
 
-`env:lab`, `env:test` và `env:prod` giúp phân tách traffic có mục đích khác nhau. Trước khi so sánh dữ liệu, xác nhận chúng không bị trộn giữa các nguồn.
+`env:lab`, `env:test`, and `env:prod` help separate traffic with different purposes. Before comparing data, confirm they are not mixed across sources.
 
-Nếu metrics dùng `env:lab` nhưng logs dùng `env:development`, cùng một bộ lọc sẽ cho kết quả khác nhau. Nếu một nguồn bị gắn hai giá trị môi trường mâu thuẫn từ các lớp cấu hình, cần xử lý xung đột thay vì thêm mọi giá trị vào truy vấn để che vấn đề.
+If metrics use `env:lab` while logs use `env:development`, the same filter will yield different results. If a source gets two conflicting environment values from configuration layers, resolve the conflict instead of adding all values to a query to mask the issue.
 
-### 3.3. Version giúp so sánh thay đổi
+### 3.3. Version Helps Compare Changes
 
-`version` nên nhận diện phiên bản triển khai có ý nghĩa. Khi độ trễ tăng sau deploy, lọc theo version có thể giúp đối chiếu nhóm mới và nhóm cũ.
+`version` should identify a meaningful deployment version. When latency increases after a deploy, filtering by version helps compare new and old groups.
 
-Không phải mọi metric hạ tầng đều gắn được version ứng dụng một cách chính xác. Một host phục vụ nhiều service không nên bị gán một version duy nhất để ép mọi dữ liệu vào cùng nhóm. Chỉ liên hệ theo version khi nguồn có quan hệ đó rõ ràng.
+Not every infrastructure metric can be accurately tagged with an application version. A host serving multiple services should not be assigned a single version to force all data into one group. Only correlate by version when the source has that clear relationship.
 
-### 3.4. Kiểm tra dữ liệu nhận được
+### 3.4. Inspecting Received Data
 
-Một file cấu hình đã khai báo `service` chưa đủ. Cần mở dữ liệu thực tế ở mỗi tín hiệu và xác nhận:
+Having `service` declared in a configuration file is not enough. Open the actual data in each signal and verify:
 
-| Tín hiệu | Cần quan sát |
+| Signal | What to Observe |
 | --- | --- |
-| Metrics | Tag có trên metric đang dùng hay không |
-| Logs | Service/env/version có được phân tích và nhận diện theo cấu hình không |
-| Traces | Service/env/version của span hoặc nhóm trace đang xem có đúng không |
+| Metrics | Whether the tags exist on the metrics in use |
+| Logs | Whether service/env/version are parsed and recognized per config |
+| Traces | Whether service/env/version of the viewed span or trace group are correct |
 
-Các tuyến có thể dùng Agent, thư viện và pipeline khác nhau. Giá trị đúng ở logs không tự sửa một tracer đang gửi tên service khác.
+Pipelines may use different Agents, libraries, and processing paths. A correct value in logs does not automatically fix a tracer sending a different service name.
 
-## 4. Chuẩn bị một cửa sổ thử chung
+## 4. Preparing a Shared Test Window
 
-Tạo một nhóm thao tác nhỏ, hữu hạn trong môi trường được phép. Ví dụ:
+Generate a small, bounded group of operations in an authorized environment. For example:
 
-1. Ghi lại thời điểm bắt đầu.
-2. Gửi vài request bình thường.
-3. Tạo một số request chậm hoặc lỗi tổng hợp theo thiết kế lab.
-4. Ghi lại thời điểm kết thúc và phiên bản đang chạy.
-5. Nếu có `request_id` từ response, giữ một giá trị để tìm chi tiết.
+1. Record the start time.
+2. Send several normal requests.
+3. Generate a few slow or synthetic error requests per lab design.
+4. Record the end time and running version.
+5. If a `request_id` is returned in the response, keep one value to look up details.
 
-Chọn cùng khoảng thời gian trong các giao diện Datadog. Nếu một tín hiệu đến muộn, mở rộng cửa sổ có kiểm soát và kiểm tra timestamp nguồn.
+Select the same timeframe across Datadog views. If a signal arrives late, expand the window in a controlled way and check the source timestamp.
 
-### 4.1. Đồng hồ và thời gian tiếp nhận
+### 4.1. Clocks and Ingestion Time
 
-Thời điểm sự kiện xảy ra, thời điểm Agent đọc và thời điểm dữ liệu có thể truy vấn không nhất thiết trùng nhau. Độ trễ vận chuyển hoặc parse timestamp sai có thể khiến các tín hiệu trông không cùng thời gian.
+When an event happens, when the Agent reads it, and when data becomes queryable do not necessarily coincide. Transport latency or incorrect timestamp parsing can make signals appear misaligned in time.
 
-Một log hiển thị ngoài khoảng thử chưa chắc thuộc request khác. Kiểm tra timezone và cách timestamp được nhận diện trước khi dùng thời gian làm cơ sở ghép dữ liệu.
+A log appearing outside the test window does not necessarily belong to a different request. Check timezones and how timestamps are recognized before using time as the basis for stitching data.
 
-### 4.2. Không kéo cửa sổ quá rộng ngay từ đầu
+### 4.2. Do Not Widen the Window Too Broadly at First
 
-Một khoảng dài có thể trộn nhiều deploy, nhiều đợt traffic và tài nguyên đã thay đổi. Bắt đầu từ khoảng đủ chứa phép thử, sau đó mở rộng khi cần bối cảnh.
+A long range can mix multiple deploys, traffic bursts, and changed resources. Start with a range just wide enough to contain the test, then expand when context is needed.
 
-Giữ bộ lọc service và môi trường rõ ràng. Nếu đang tìm một lỗi production, dữ liệu lab có cùng thông báo lỗi không phải bằng chứng về sự cố đó.
+Keep service and environment filters clear. If investigating a production error, lab data with the same error message is not evidence of that incident.
 
-## 5. Bước 1: tìm service qua metrics
+## 5. Step 1: Finding the Service via Metrics
 
-Trong chức năng khám phá hoặc truy vấn metrics, chọn một metric thực sự do service phát hoặc có quan hệ rõ với service. Kiểm tra tag trước khi dùng nó làm điểm xuất phát.
+In metrics exploration or querying, choose a metric actually emitted by the service or clearly related to the service. Verify tags before using it as a starting point.
 
-Giả sử ứng dụng có metric đếm request `learning.checkout.requests`, với mỗi thao tác hoàn tất tăng một lần và có tag service/env/outcome phù hợp. Một truy vấn minh họa để xem số lượng theo khoảng là:
+Suppose the application has a request count metric `learning.checkout.requests`, incremented once per completed operation and carrying appropriate service/env/outcome tags. An illustrative query to view count over an interval is:
 
 ```text
 sum:learning.checkout.requests{service:learning-checkout-api,env:lab}.as_count()
 ```
 
-Tên metric và hợp đồng đếm phải tồn tại trong môi trường. Với counter qua DogStatsD, dữ liệu có thể được biểu diễn ở dạng rate; phép `.as_count()` được dùng theo ngữ nghĩa của dữ liệu đếm để xem số lượng theo khoảng. Không áp dụng máy móc phép này cho một gauge không cùng ý nghĩa.
+The metric name and counting contract must exist in your environment. For counters via DogStatsD, data may be displayed as a rate; `.as_count()` is used according to counting data semantics to view counts per interval. Do not apply it mechanically to a gauge that does not share that meaning.
 
-Nếu metric hiện có là gauge, chọn truy vấn và phép tổng hợp phù hợp với đại lượng đó. Mục tiêu của bước này là tìm đúng service, không phải ép mọi metric vào một kiểu biểu đồ.
+If the available metric is a gauge, choose a query and aggregation suited to that quantity. The goal of this step is finding the right service, not forcing every metric into one chart style.
 
-### 5.1. Những điều cần ghi nhận
+### 5.1. What to Record
 
-- Tên và ý nghĩa metric.
-- Đơn vị, kiểu dữ liệu và nguồn phát.
-- `service` và `env` có trong phạm vi truy vấn.
-- Có tách được version hoặc nguồn tài nguyên không.
-- Khoảng nào xuất hiện biểu hiện cần điều tra.
-- Lưu lượng có đủ để so sánh không.
+- Metric name and meaning.
+- Unit, data type, and emitting source.
+- Whether `service` and `env` are in query scope.
+- Whether version or resource instances can be separated.
+- In which interval the symptom under investigation appears.
+- Whether traffic volume is sufficient for comparison.
 
-Metrics cho biết mức độ và phạm vi: bao nhiêu request, tỷ lệ lỗi, phân bố độ trễ hoặc tình trạng tài nguyên. Từ đó chọn nhóm thao tác và khoảng thời gian cần xem sâu.
+Metrics show magnitude and scope: how many requests, error rates, latency distributions, or resource conditions. From there, choose the operation group and timeframe to inspect deeper.
 
-### 5.2. Tránh dùng host metric như metric duy nhất của service
+### 5.2. Avoid Using Host Metrics as the Sole Metric for a Service
 
-CPU của một host có thể bao gồm nhiều tiến trình. Một tag host liên quan đến service không biến toàn bộ CPU thành CPU chỉ của service đó.
+A host's CPU may include many processes. A host tag associated with a service does not turn all host CPU into CPU belonging solely to that service.
 
-Khi điều tra, dùng metrics ở phạm vi phù hợp: tiến trình, container, service hoặc metric ứng dụng. Nếu chỉ có dữ liệu host, ghi rõ giới hạn và đối chiếu các nguồn khác.
+During investigation, use metrics at the appropriate scope: process, container, service, or application metrics. If only host data is available, note the limitation clearly and cross-check other sources.
 
-### 5.3. Không diễn giải quá mức một điểm tổng hợp
+### 5.3. Do Not Over-Interpret a Single Aggregated Point
 
-Một điểm p95 mô tả phân vị của tập quan sát theo cơ chế nguồn và tổng hợp được dùng; nó không phải một request cụ thể tên “request p95”. Một điểm count có thể gom nhiều request từ nhiều instance.
+A p95 point describes a percentile of the observed set according to the source mechanism and aggregation used; it is not a single specific request named "the p95 request". A count point may combine requests across multiple instances.
 
-Nếu giao diện hỗ trợ mở traces từ một biểu đồ, kết quả cần được hiểu theo phạm vi truy vấn và khả năng liên kết được cung cấp. Đừng mặc định trace đầu tiên chính là nguồn duy nhất của điểm metric đã chọn.
+If the UI supports opening traces from a chart, interpret results according to the query scope and provided linking capabilities. Do not assume the first trace is the sole source of the selected metric point.
 
-## 6. Bước 2: tìm logs của cùng service
+## 6. Step 2: Finding Logs for the Same Service
 
-Trong Logs Explorer hoặc chức năng tìm logs tương ứng, bắt đầu với cùng thời gian và phạm vi:
+In Logs Explorer or the corresponding log search feature, start with the same timeframe and scope:
 
 ```text
 service:learning-checkout-api env:lab
 ```
 
-Đây là ví dụ dùng các trường/tag service và env đã được nhận diện đúng. Cú pháp cho một thuộc tính tùy chỉnh có thể khác với tag hoặc trường chuẩn; kiểm tra dữ liệu và cách nó được phân tích.
+This example uses properly recognized service and env fields/tags. Syntax for a custom attribute may differ from tags or standard fields; inspect the data and how it is parsed.
 
-Một log ứng dụng có thể có nội dung như sau:
+An application log might contain:
 
 ```json
 {
@@ -192,93 +192,93 @@ Một log ứng dụng có thể có nội dung như sau:
 }
 ```
 
-Các giá trị là minh họa, không phải dữ liệu thực trong tài khoản. Pipeline cần phân tích timestamp, mức độ và các trường theo cấu hình để chúng hoạt động như kỳ vọng trong truy vấn.
+These values are illustrative, not real data in your account. The pipeline must parse timestamps, severity levels, and fields as configured for them to behave as expected in queries.
 
-### 6.1. Thu hẹp bằng thuộc tính có ý nghĩa
+### 6.1. Narrowing Down with Meaningful Attributes
 
-Nếu có `request_id` tổng hợp từ response và thuộc tính đó đã được phân tích, có thể tìm bằng cú pháp thuộc tính tương ứng, ví dụ:
+If you have a synthetic `request_id` from the response and that attribute is parsed, you can search with the corresponding attribute syntax, for example:
 
 ```text
 service:learning-checkout-api env:lab @request_id:"lab-demo-001"
 ```
 
-Nếu đang điều tra một nhóm lỗi, có thể lọc theo mức độ hoặc loại lỗi đã được nhận diện. Tránh chỉ tìm một chuỗi `timeout` trên mọi service rồi coi mọi kết quả đều liên quan.
+If investigating a group of errors, filter by recognized severity or error type. Avoid searching only for a string like `timeout` across all services and treating every match as related.
 
-### 6.2. Đọc logs để thêm ngữ cảnh
+### 6.2. Reading Logs for Additional Context
 
-Logs có thể giúp xác định:
+Logs can help determine:
 
-- Lỗi hoặc trạng thái nghiệp vụ cụ thể.
-- Phụ thuộc nào được gọi.
-- Retry có xảy ra không.
-- Kết quả cuối cùng có khác lỗi trung gian không.
-- Phiên bản hoặc thuộc tính nào gắn với tình huống.
+- Specific error or business state.
+- Which dependency was called.
+- Whether retries occurred.
+- Whether the final outcome differed from intermediate errors.
+- Which version or attributes were attached to the scenario.
 
-Một request có thể tạo nhiều log hoặc không có log ở một nhánh. Số dòng log lỗi không tự bằng số request thất bại. Nếu một request timeout rồi retry thành công, log lỗi trung gian và kết quả cuối cùng cần được đọc cùng nhau.
+A single request can generate multiple logs or no logs along one branch. The number of error log lines does not automatically equal the number of failed requests. If a request times out and then succeeds on retry, intermediate error logs and the final outcome must be read together.
 
-### 6.3. Không có log cần được kiểm tra như một khoảng trống bằng chứng
+### 6.3. Missing Logs Must Be Checked as an Evidence Gap
 
-Không tìm thấy log có thể do nguồn không ghi, bộ lọc sai, timestamp ngoài cửa sổ, lấy mẫu/lọc, độ trễ hoặc chính sách dữ liệu. Cần lần theo tuyến thu thập khi chưa biết nguyên nhân.
+Not finding logs can be due to the source not writing, wrong filters, timestamps outside the window, sampling/filtering, latency, or data policies. Trace through the collection path when the cause is unknown.
 
-Tăng độ rộng thời gian chỉ giúp một số tình huống. Nó không sửa được service bị gắn sai hay nguồn log chưa được bật.
+Widening the time range only helps certain cases. It does not fix a mislabeled service or an unenabled log source.
 
-## 7. Bước 3: tìm traces của cùng service
+## 7. Step 3: Finding Traces for the Same Service
 
-Trong APM hoặc Trace Explorer, lọc theo service, môi trường và cùng khoảng thời gian. Nếu version có sẵn, tiếp tục lọc phiên bản của lượt thử.
+In APM or Trace Explorer, filter by service, environment, and the same timeframe. If version is available, filter further by the test run's version.
 
-Một phạm vi tìm minh họa:
+An illustrative search scope:
 
 ```text
 service:learning-checkout-api env:lab
 ```
 
-Tên trường, bộ lọc và cách hiển thị có thể phụ thuộc góc nhìn đang dùng. Xác nhận trong chi tiết span rằng service/env/version đúng, thay vì chỉ dựa vào tên trang đang mở.
+Field names, filters, and display can depend on the view in use. Confirm in span details that service/env/version are right, rather than relying only on the page title.
 
-### 7.1. Chọn trace phù hợp với câu hỏi
+### 7.1. Choosing Traces Relevant to the Question
 
-Từ biểu hiện ở metrics, lựa chọn nhóm cần xem:
+From the symptom in metrics, select the group to inspect:
 
-- Request chậm để tìm thao tác chiếm thời gian.
-- Request lỗi để tìm nơi lỗi phát sinh hoặc được ghi nhận.
-- Route cụ thể để tránh trộn nhiều loại công việc.
-- Phiên bản mới để đối chiếu thay đổi triển khai.
+- Slow requests to find time-consuming operations.
+- Error requests to find where errors originated or were recorded.
+- A specific route to avoid mixing different kinds of work.
+- A new version to compare deployment changes.
 
-Dùng nhiều trường hợp đại diện khi cần hiểu mẫu lặp. Một trace chậm nhất có thể là tình huống hiếm và không mô tả toàn bộ traffic.
+Use multiple representative cases when you need to understand recurring patterns. The single slowest trace might be a rare edge case and not describe all traffic.
 
-### 7.2. Đọc span và quan hệ thời gian
+### 7.2. Reading Spans and Timing Relationships
 
-Ví dụ:
+Example:
 
 ```text
-learning-checkout-api: xử lý checkout
-├─ kiểm tra dữ liệu đầu vào
-├─ gọi payment dependency
-│  ├─ lần gọi đầu bị timeout
-│  └─ lần retry
-└─ ghi kết quả tổng hợp
+learning-checkout-api: handle checkout
+├─ validate input data
+├─ call payment dependency
+│  ├─ first call timed out
+│  └─ retry call
+└─ record aggregate result
 ```
 
-Trace giúp định vị đường đi và phần thời gian. Không cộng tất cả span để suy ra độ trễ vì span có thể lồng nhau hoặc chạy song song.
+Traces help locate execution paths and time breakdown. Do not sum all spans to infer latency because spans can be nested or execute in parallel.
 
-Nếu service có một span bao ngoài dài nhưng không có chi tiết bên trong, ghi nhận instrumentation còn thiếu. Không suy ra chắc chắn CPU, database hay khóa là nguyên nhân chỉ từ một khoảng trống span.
+If a service has a long outer span with no inner detail, note that instrumentation is missing. Do not conclude with certainty that CPU, database, or locks are the cause from a blank span gap alone.
 
-### 7.3. Hiểu ảnh hưởng của lấy mẫu và lưu giữ
+### 7.3. Understanding the Impact of Sampling and Retention
 
-Một request đã xảy ra có thể không có trace được giữ để tìm. Các cơ chế thu thập, lấy mẫu, lựa chọn và lưu giữ phụ thuộc cấu hình.
+A request that occurred may not have a retained trace available to search. Collection, sampling, selection, and retention mechanisms depend on configuration.
 
-Vì vậy:
+Therefore:
 
-- Không thấy trace không chứng minh request không tồn tại.
-- Số trace lỗi trong tập tìm kiếm không mặc nhiên là tổng số request lỗi.
-- Tập ưu tiên giữ trace chậm hoặc lỗi có thể không đại diện cho toàn bộ traffic.
+- Not seeing a trace does not prove the request did not exist.
+- The number of error traces in search results is not automatically the total number of error requests.
+- A set prioritizing slow or error traces may not represent all traffic.
 
-Dùng metrics phù hợp để đo mức phổ biến, còn traces để hiểu cơ chế và đường thực thi của những trường hợp quan sát được.
+Use appropriate metrics to measure prevalence, and traces to understand mechanisms and execution paths of observed cases.
 
-## 8. Bước 4: chuyển từ log sang đúng trace
+## 8. Step 4: Moving from a Log to the Exact Trace
 
-### 8.1. Ngữ cảnh tracing phải được đưa vào log
+### 8.1. Tracing Context Must Be Injected into Logs
 
-Instrumentation và thư viện logging có thể phối hợp để chèn các định danh tương quan. Khi tích hợp hỗ trợ, log có thể chứa các trường dạng như:
+Instrumentation and logging libraries can work together to insert correlation identifiers. When supported integration is active, logs can contain fields such as:
 
 ```json
 {
@@ -287,118 +287,118 @@ Instrumentation và thư viện logging có thể phối hợp để chèn các 
   "version": "lab-v1",
   "message": "Synthetic dependency timeout",
   "request_id": "lab-demo-001",
-  "dd.trace_id": "<TRACE_ID_DO_TRACER_CUNG_CAP>",
-  "dd.span_id": "<SPAN_ID_DO_TRACER_CUNG_CAP>"
+  "dd.trace_id": "<TRACE_ID_PROVIDED_BY_TRACER>",
+  "dd.span_id": "<SPAN_ID_PROVIDED_BY_TRACER>"
 }
 ```
 
-Đây là minh họa ngữ cảnh tương quan, không phải các ID dùng được. Tên trường và định dạng thực tế cần theo thư viện cùng cách xử lý logs đang dùng. Không sao chép placeholder vào log hoạt động để tạo liên kết.
+This illustrates correlation context, not usable IDs. Actual field names and formats must follow the library and log processing rules in use. Do not copy placeholders into live logs to fake links.
 
-Định danh cần được giữ nguyên theo định dạng được hỗ trợ. Các thao tác như chuyển qua kiểu số không giữ đủ độ chính xác, cắt chuỗi hoặc tự đổi biểu diễn có thể làm liên kết sai.
+Identifiers must remain intact in supported formats. Operations such as converting to numeric types without enough precision, truncating strings, or altering representations can break links.
 
-### 8.2. Kiểm tra đúng ngữ cảnh thực thi
+### 8.2. Checking Proper Execution Context
 
-Log phải được ghi trong ngữ cảnh request hoặc tác vụ mà nó mô tả. Với xử lý bất đồng bộ, thread pool hoặc tác vụ nền, ngữ cảnh có thể cần được truyền bằng cơ chế instrumentation phù hợp.
+Logs must be written within the context of the request or task they describe. With asynchronous processing, thread pools, or background tasks, context may need to be propagated using compatible instrumentation mechanisms.
 
-Nếu log được ghi sau khi ngữ cảnh span đã kết thúc hoặc trong công việc khác, nó có thể không có ID hoặc có ID không như dự kiến. Đây là vấn đề truyền ngữ cảnh, không nhất thiết là lỗi giao diện Datadog.
+If a log is written after the span context has ended or on another task, it may lack IDs or carry unexpected IDs. This is a context propagation issue, not necessarily a Datadog UI bug.
 
-### 8.3. Xác nhận liên kết hai chiều khi được hỗ trợ
+### 8.3. Confirming Bidirectional Links When Supported
 
-Trong chi tiết log, dùng đường dẫn tương quan đến trace nếu nó được cung cấp. Sau đó kiểm tra service, thời gian, thao tác và các span để xác nhận đây là cùng tình huống.
+In log details, use the correlation link to the trace if provided. Then check the service, timestamp, operation, and spans to confirm it is the same scenario.
 
-Từ trace, tìm logs liên quan trong cùng ngữ cảnh nếu khả năng đó được hỗ trợ. Nếu không có đường chuyển trực tiếp, có thể dùng ID cùng truy vấn phù hợp, nhưng vẫn cần kiểm tra trường đã được nhận diện đúng.
+From a trace, search for related logs in the same context if that capability is supported. If there is no direct transition link, you can use the IDs with an appropriate query, while still checking that fields were recognized properly.
 
-Một liên kết có ID đúng vẫn có thể không mở được dữ liệu nếu trace hoặc log không được giữ, đã hết thời gian lưu giữ hoặc người dùng thiếu quyền. Cần phân biệt lỗi tương quan với việc đích liên kết không còn sẵn có.
+A link with a valid ID may still fail to open data if the trace or log was not retained, retention expired, or the user lacks permissions. Distinguish correlation errors from the link target no longer being available.
 
-## 9. Một quy trình điều tra hoàn chỉnh
+## 9. A Complete Investigation Workflow
 
-Giả sử lượt thử tổng hợp cho thấy checkout chậm và có lỗi ở một số request.
+Suppose a synthetic test run shows checkout is slow and has errors on some requests.
 
-### Giai đoạn A: đo biểu hiện
+### Phase A: Measure the Symptom
 
-Metrics cho biết trong khoảng thử có lưu lượng, lỗi và độ trễ thay đổi. Lọc `service:learning-checkout-api`, `env:lab`, rồi version nếu có.
+Metrics show traffic, errors, and latency changing during the test window. Filter `service:learning-checkout-api`, `env:lab`, then version if available.
 
-Ghi lại quy mô và khoảng thời gian. Nếu có nhiều instance, kiểm tra một nhóm cụ thể có khác các nhóm còn lại không.
+Record the scale and timeframe. If there are multiple instances, check whether one specific group differs from the rest.
 
-### Giai đoạn B: tìm đường thực thi
+### Phase B: Find the Execution Path
 
-Mở traces của cùng service, môi trường và khoảng thử. Các trace chậm cho thấy thời gian tập trung ở lời gọi phụ thuộc. Kiểm tra việc retry và thời gian chờ.
+Open traces for the same service, environment, and test window. Slow traces show time concentrated in the dependency call. Inspect retries and wait durations.
 
-Kết luận ở giai đoạn này là đường thực thi có một phần chậm đáng chú ý, chưa phải toàn bộ request của service đều có vấn đề đó.
+The conclusion at this phase is that the execution path has a noticeably slow segment, not yet that every request to the service shares that issue.
 
-### Giai đoạn C: đọc ngữ cảnh chi tiết
+### Phase C: Read Detailed Context
 
-Tìm logs theo trace hoặc dùng bộ lọc chung nếu liên kết chưa có. Log cho biết timeout ở lần gọi đầu và lần retry sau đó thành công hoặc thất bại.
+Search logs from the trace or use shared filters if links are not yet present. Logs show a timeout on the first call and whether the subsequent retry succeeded or failed.
 
-Đối chiếu response cuối cùng. Không nhầm một log lỗi trung gian với kết quả cuối cùng của người dùng.
+Cross-check the final response. Do not confuse an intermediate error log with the end user's final outcome.
 
-### Giai đoạn D: kiểm tra phiên bản và thay đổi
+### Phase D: Check Versions and Changes
 
-Nếu có deploy trong khoảng đó, so sánh version và cấu hình liên quan. Thời điểm gần nhau tạo giả thuyết, cần thêm bằng chứng về phạm vi và cơ chế.
+If a deploy happened during that window, compare relevant versions and configurations. Proximity in time creates a hypothesis, requiring more evidence of scope and mechanism.
 
-Sau thay đổi thử hoặc khôi phục theo quy trình lab, tạo dữ liệu mới và kiểm tra cả metrics, traces cùng logs. Việc một thông báo lỗi biến mất chưa đủ nếu traffic cũng đã dừng.
+After a test change or rollback per lab procedure, generate new data and check metrics, traces, and logs together. An error message disappearing is insufficient if traffic also stopped.
 
-### Giai đoạn E: ghi kết luận cùng giới hạn
+### Phase E: Record Conclusions Along with Limitations
 
-Ví dụ cách trình bày có căn cứ:
+Example of an evidence-based statement:
 
-> Trong khoảng thử, metrics ghi nhận số request lỗi tăng. Các trace được quan sát của cùng service và phiên bản cho thấy retry đến phụ thuộc kéo dài thao tác. Logs liên quan xác nhận timeout ở lần gọi đầu. Chưa xác nhận mọi request chậm đều có cùng nguyên nhân do tập trace tìm được chịu chính sách lựa chọn dữ liệu.
+> During the test window, metrics recorded an increase in error requests. Observed traces of the same service and version show retries to a dependency prolonging the operation. Related logs confirm a timeout on the first call. It is not yet confirmed that all slow requests share the same cause because the retrieved trace set is subject to data selection policies.
 
-Cách ghi này tách rõ quy mô đo bằng metrics, cơ chế thấy trong trace và chi tiết từ logs.
+This phrasing clearly separates magnitude measured by metrics, mechanism seen in traces, and details from logs.
 
-## 10. Bảng xử lý các liên kết bị thiếu
+## 10. Troubleshooting Missing Links Table
 
-| Hiện tượng | Khả năng cần kiểm tra | Bằng chứng cần có |
+| Symptom | Possibilities to Check | Required Evidence |
 | --- | --- | --- |
-| Có metrics nhưng tìm logs cùng service không thấy | Service/env khác, nguồn logs chưa bật, sai thời gian | Log tại nguồn, trạng thái thu, ngữ cảnh log nhận được |
-| Có logs nhưng APM không có service tương ứng | Tracer chưa hoạt động hoặc đặt tên khác | Cấu hình instrumentation, span thực tế và đầu nhận tracing |
-| Có ba tín hiệu nhưng version khác nhau | Nhiều phiên bản cùng chạy hoặc cấu hình lệch | Phiên bản deployment và ngữ cảnh từng tín hiệu |
-| Log có request ID nhưng không có liên kết trace | Request ID chưa phải ngữ cảnh tracing | Trace/span ID do tracer cung cấp, cách chèn và parse |
-| Log có ID nhưng không mở được trace | Định dạng sai, trace không được giữ hoặc quyền | Giá trị ID, cấu hình tương quan, thời gian lưu và quyền |
-| Metric không có tag service | Metric chỉ ở phạm vi host hoặc chưa được gắn ngữ cảnh | Ý nghĩa nguồn metric và thiết kế tag |
-| Trace gồm nhiều service | Có thể là trace phân tán bình thường | Quan hệ span và danh tính đúng của từng service |
-| Dữ liệu cùng service nhưng lệch thời gian | Clock, timestamp parse hoặc độ trễ | Timestamp nguồn và thời điểm tiếp nhận |
-| Số log, trace và request không bằng nhau | Nhiều log mỗi request, lấy mẫu, lưu giữ hoặc định nghĩa đếm | Hợp đồng từng nguồn và chính sách xử lý |
-| Bấm biểu đồ mở tập trace không giống một điểm duy nhất | Metric đã tổng hợp nhiều quan sát | Phạm vi truy vấn, nhóm nguồn và khả năng liên kết đang dùng |
+| Metrics exist but searching logs for same service finds none | Different service/env, log source unenabled, wrong time | Log at source, collection status, received log context |
+| Logs exist but APM lacks corresponding service | Tracer inactive or different name set | Instrumentation config, actual spans, and tracing intake |
+| All three signals exist but versions differ | Multiple versions running concurrently or config mismatch | Deployment version and each signal's context |
+| Log has request ID but no trace link | Request ID is not tracing context | Tracer-provided trace/span IDs, injection and parsing |
+| Log has IDs but cannot open trace | Wrong format, trace not retained, or permissions | ID values, correlation config, retention period, and permissions |
+| Metric lacks service tag | Host-scoped metric or lacks context tagging | Metric source meaning and tag design |
+| Trace spans multiple services | Can be a normal distributed trace | Span relationships and accurate identity of each service |
+| Same service data has misaligned timestamps | Clocks, timestamp parsing, or latency | Source timestamp and ingestion time |
+| Counts of logs, traces, and requests do not match | Multiple logs per request, sampling, retention, or count definitions | Per-source contracts and processing policies |
+| Clicking a chart opens traces unlike a single point | Metric aggregated multiple observations | Query scope, source grouping, and linking feature in use |
 
-## 11. Giữ dữ liệu hữu ích và chi phí có kiểm soát
+## 11. Keeping Data Useful and Costs Controlled
 
-Để liên hệ ba tín hiệu, cần ngữ cảnh đúng hơn là thêm mọi trường vào mọi nơi.
+To correlate the three signals, having the right context matters more than adding every field everywhere.
 
-- Dùng `service`, `env`, `version` khi chúng có nghĩa với nguồn.
-- Giữ tag metric ở tập giá trị phù hợp; tránh trace ID hoặc request ID trong metric tags.
-- Đưa chi tiết điều tra vào logs hoặc traces theo mục đích và chính sách dữ liệu.
-- Thu thập đủ để phát hiện và giải thích các tình huống quan trọng.
-- Kiểm tra tác động của sampling, lập chỉ mục và lưu giữ lên khả năng chuyển giữa tín hiệu.
+- Use `service`, `env`, `version` where they are meaningful for the source.
+- Keep metric tags within an appropriate value set; avoid trace IDs or request IDs in metric tags.
+- Put investigative details into logs or traces according to purpose and data policy.
+- Collect enough to detect and explain important scenarios.
+- Check the impact of sampling, indexing, and retention on transitioning between signals.
 
-Không cần log toàn bộ body hoặc headers để nối một request. Ngữ cảnh tracing hợp lệ cùng các thuộc tính đã chọn thường phục vụ tương quan tốt hơn và giảm dữ liệu không cần thiết.
+You do not need to log entire bodies or headers to connect a request. Valid tracing context along with selected attributes typically serves correlation better and reduces unnecessary data.
 
-Khi thay service name, pipeline hoặc thư viện tracing, kiểm tra lại đường liên kết. Một thay đổi nhỏ ở ngữ cảnh có thể làm dashboard và truy vấn cũ bỏ sót dữ liệu mới.
+When changing a service name, pipeline, or tracing library, re-verify the linkage paths. A small change in context can cause existing dashboards and queries to miss new data.
 
-## 12. Bài thực hành tìm cùng service
+## 12. Hands-On Exercise: Finding the Same Service
 
-Chọn một service thử nghiệm đã có các tuyến dữ liệu được phép sử dụng. Hoàn thành bảng sau bằng dữ liệu quan sát được:
+Choose a test service with authorized data paths already in place. Complete the following table using observed data:
 
-| Nội dung | Kết quả cần ghi |
+| Item | Result to Record |
 | --- | --- |
-| Organization/site | Phạm vi đang xem |
-| Service/env/version | Giá trị ở mỗi loại tín hiệu |
-| Khoảng thời gian | Thời điểm bắt đầu và kết thúc lượt thử |
-| Metric | Tên, ý nghĩa, đơn vị, tag và truy vấn |
-| Log đại diện | Thời điểm, kết quả, request ID nếu có |
-| Trace đại diện | Service, thao tác, span đáng chú ý |
-| Tương quan | Liên kết bằng ngữ cảnh nào, đã kiểm chứng hay chưa |
-| Giới hạn | Sampling, lưu giữ, dữ liệu thiếu hoặc quyền còn ảnh hưởng |
+| Organization/site | Scope being viewed |
+| Service/env/version | Values in each signal type |
+| Timeframe | Start and end time of the test run |
+| Metric | Name, meaning, unit, tags, and query |
+| Representative log | Timestamp, outcome, request ID if present |
+| Representative trace | Service, operation, notable spans |
+| Correlation | Which context links them, whether verified |
+| Limitations | Sampling, retention, missing data, or permissions still affecting view |
 
-Sau đó thực hiện:
+Then perform:
 
-1. Tạo một lượt thử nhỏ có hành vi đã biết.
-2. Tìm service trong metrics và xác định biểu hiện ở cùng khoảng thời gian.
-3. Tìm logs với cùng service/env, rồi thu hẹp bằng version hoặc thuộc tính phù hợp.
-4. Tìm traces và giải thích một thao tác dài hoặc lỗi trong trace đại diện.
-5. Nếu tương quan đã bật, chuyển giữa log và trace rồi xác nhận chúng cùng ngữ cảnh.
-6. Nếu chưa liên kết được, chỉ ra mắt xích thiếu thay vì tự gán ID.
-7. Giải thích vì sao số log, trace và request không mặc nhiên bằng nhau.
-8. Chọn một thay đổi nhỏ về tag hoặc instrumentation giúp cuộc điều tra rõ hơn.
+1. Generate a small test run with known behavior.
+2. Find the service in metrics and identify the symptom in the same timeframe.
+3. Search logs with the same service/env, then narrow by version or appropriate attributes.
+4. Search traces and explain a long or error operation in a representative trace.
+5. If correlation is enabled, navigate between the log and trace and confirm they share the same context.
+6. If not yet linked, point out the missing link rather than manually fabricating IDs.
+7. Explain why log, trace, and request counts are not inherently equal.
+8. Choose one small change in tags or instrumentation that would make the investigation clearer.
 
-Bài học hoàn tất khi người học tìm được cùng service trong các tín hiệu hiện có và mô tả chính xác mức liên hệ giữa chúng. Metrics giúp đo biểu hiện và phạm vi; traces làm rõ đường thực thi; logs bổ sung chi tiết. Ngữ cảnh chung cùng các định danh được truyền đúng biến ba nguồn dữ liệu thành một quá trình điều tra có thể kiểm chứng.
+The lesson is complete when the learner locates the same service across available signals and accurately describes the level of correlation between them. Metrics measure symptoms and scope; traces clarify execution paths; logs supply details. Shared context and properly propagated identifiers turn three data sources into a verifiable investigation workflow.

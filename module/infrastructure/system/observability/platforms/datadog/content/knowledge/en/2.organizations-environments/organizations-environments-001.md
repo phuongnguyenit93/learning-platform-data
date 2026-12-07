@@ -1,207 +1,207 @@
-# Datadog site, organization và cách chọn endpoint tương ứng
+# Datadog site, organization, and how to select the corresponding endpoint
 
-Một Agent có API key hợp lệ nhưng dữ liệu vẫn không xuất hiện ở màn hình bạn đang xem. Một script gọi API được cấp quyền nhưng lại gửi request tới sai miền. Hai nhóm cùng dùng Datadog nhưng không nhìn thấy dữ liệu của nhau dù tên dịch vụ giống nhau. Những tình huống này thường cần kiểm tra ba khái niệm: **site**, **organization** và **endpoint**.
+An Agent has a valid API key, yet data still does not appear on the screen you are viewing. A script calling the API is authorized, yet sends requests to the wrong domain. Two teams both use Datadog, yet cannot see each other's data even though their service names are identical. These situations usually require checking three concepts: **site**, **organization**, and **endpoint**.
 
-Trong module Datadog, việc kết nối metrics, logs và APM traces chỉ có ý nghĩa khi dữ liệu đi vào đúng nơi và đúng phạm vi tổ chức. Chọn endpoint là một quyết định cấu hình nền tảng: nó ảnh hưởng đến đường thu thập, xác thực, khả năng tìm dữ liệu và cách quản trị hệ thống quan sát.
+In the Datadog module, connecting metrics, logs, and APM traces only makes sense when data goes to the right destination and the right organizational scope. Choosing an endpoint is a foundational configuration decision: it affects the ingestion path, authentication, data discoverability, and how the observability system is governed.
 
-Bài học giải thích cách xác định đích kết nối trước khi triển khai. Các ví dụ chỉ dùng một số site quen thuộc để minh họa; không phải danh sách đầy đủ các site hoặc endpoint của mọi sản phẩm Datadog.
+This lesson explains how to determine the connection destination before deployment. The examples only use a few familiar sites for illustration; they are not an exhaustive list of sites or endpoints for every Datadog product.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt Datadog site với organization và môi trường ứng dụng.
-- Phân biệt URL giao diện, API endpoint và endpoint tiếp nhận telemetry.
-- Chọn giá trị site dựa trên organization thực tế thay vì suy đoán từ vùng chạy ứng dụng.
-- Giải thích vai trò của API key và các thông tin xác thực API khác.
-- Nhận diện cấu hình sai site, sai organization và sai loại endpoint.
-- Kiểm tra kết nối theo từng lớp mà không làm lộ thông tin xác thực.
+- Distinguish a Datadog site from an organization and an application environment.
+- Distinguish a UI URL, an API endpoint, and a telemetry ingestion endpoint.
+- Choose a site value based on the actual organization rather than guessing from the region where the application runs.
+- Explain the role of an API key and other API authentication credentials.
+- Identify misconfigurations of site, organization, and endpoint type.
+- Test connectivity layer by layer without exposing authentication credentials.
 
-Bạn nên biết URL gồm giao thức, hostname và đường dẫn. Chưa cần cài đặt Agent để hoàn thành các bài tập trong bài.
+You should know that a URL consists of a protocol, a hostname, and a path. You do not need to install the Agent yet to complete the exercises in this lesson.
 
-## 2. Site: triển khai Datadog mà organization thuộc về
+## 2. Site: the Datadog deployment to which an organization belongs
 
-Datadog có nhiều site. Có thể hiểu site là một triển khai Datadog có các miền truy cập và đích kết nối tương ứng. Site liên quan đến nơi organization được tạo và nơi dữ liệu của organization được tiếp nhận theo cấu hình sản phẩm.
+Datadog has multiple sites. A site can be understood as a Datadog deployment with corresponding access domains and connection destinations. The site is tied to where an organization is created and where that organization's data is ingested according to product configuration.
 
-Một site không phải là tên môi trường `production` hoặc `staging` của ứng dụng. Nó cũng không phải chính là vùng cloud mà ứng dụng đang chạy.
+A site is not an application environment name such as `production` or `staging`. Nor is it the cloud region where the application is running.
 
-Ví dụ, một ứng dụng đặt tại một vùng cloud ở châu Á không tự động suy ra rằng organization của đội vận hành thuộc một site châu Á. Organization có thể đã được tạo ở một site khác theo quyết định của tổ chức. Khi kết nối vào organization đó, cần sử dụng site của organization.
+For example, an application placed in a cloud region in Asia does not automatically imply that the operations team's organization belongs to an Asian site. The organization may have been created on a different site based on organizational decisions. When connecting to that organization, you must use the organization's site.
 
-### Site và yêu cầu về dữ liệu
+### Site and data requirements
 
-Lựa chọn site có thể liên quan đến độ trễ đường truyền, yêu cầu hợp đồng, quản trị dữ liệu và chính sách của tổ chức. Tuy nhiên, không được suy luận rằng chỉ chọn một site là đã đáp ứng mọi yêu cầu pháp lý hoặc mọi quy định về vị trí dữ liệu.
+Choosing a site may relate to network latency, contractual requirements, data governance, and organizational policies. However, you must not infer that simply choosing a site satisfies all legal requirements or all data residency regulations.
 
-Cần xác định yêu cầu cụ thể với đội phụ trách và kiểm tra phạm vi dịch vụ, loại dữ liệu cùng điều khoản liên quan. Bài học này tập trung vào lựa chọn đích kỹ thuật đúng, không đánh giá tuân thủ cho một tổ chức cụ thể.
+Specific requirements must be determined with the responsible team, checking the service scope, data types, and relevant terms. This lesson focuses on choosing the right technical destination, not evaluating compliance for a specific organization.
 
-## 3. Organization: phạm vi tài khoản, dữ liệu và quản trị
+## 3. Organization: account, data, and governance scope
 
-Organization là phạm vi tổ chức trong Datadog, gắn với dữ liệu, người dùng, thông tin xác thực và các cấu hình của phạm vi đó. Khi mở dashboard hoặc tìm logs, bạn đang thao tác trong một organization cụ thể.
+An organization is an organizational scope in Datadog, tied to the data, users, authentication credentials, and configurations of that scope. When you open a dashboard or search logs, you are operating within a specific organization.
 
-Một site có thể chứa nhiều organization. Vì vậy:
+One site can contain multiple organizations. Therefore:
 
 ```text
-Cùng site không đồng nghĩa cùng organization.
-Cùng tên service không đồng nghĩa cùng tập dữ liệu.
-Đăng nhập đúng miền chưa đủ để xác nhận đang xem đúng organization.
+Same site does not mean same organization.
+Same service name does not mean same dataset.
+Logging into the right domain is not enough to confirm you are viewing the right organization.
 ```
 
-Ví dụ, organization `commerce-prod` và `commerce-lab` có thể nằm trên cùng site. Chúng có thể đều có dữ liệu mang tag `service:order-api`. Khi tìm dữ liệu, cần xác nhận organization trước khi kiểm tra tag.
+For example, organizations `commerce-prod` and `commerce-lab` can reside on the same site. They can both have data carrying the tag `service:order-api`. When searching for data, you need to confirm the organization before checking tags.
 
-Tên organization trong bài là tên minh họa. Không nên suy ra tên hoặc cấu trúc organization thực tế chỉ từ tên thư mục, tên dự án hay tên ứng dụng.
+The organization names in this lesson are illustrative names. You should not infer actual organization names or structure solely from directory names, project names, or application names.
 
-### Organization không đồng nghĩa môi trường ứng dụng
+### Organization does not mean application environment
 
-Một organization có thể chứa dữ liệu của nhiều môi trường, được phân biệt bằng tag như `env:production` và `env:staging`. Một tổ chức cũng có thể lựa chọn tách một số môi trường sang các organization khác nhau theo yêu cầu quản trị.
+One organization can hold data for multiple environments, distinguished by tags such as `env:production` and `env:staging`. An organization may also choose to separate certain environments into different organizations according to governance requirements.
 
-Hai cách tổ chức này có đánh đổi về quyền truy cập, quản lý, liên kết dữ liệu và vận hành. Không có quy tắc rằng mỗi môi trường bắt buộc phải có một organization riêng.
+These two organizational approaches involve trade-offs in access permissions, management, data correlation, and operations. There is no rule that every environment must have its own separate organization.
 
-Đặc biệt, tag `env:production` chỉ mô tả dữ liệu. Nó không thay đổi site và không tự chuyển dữ liệu sang một organization production.
+In particular, the tag `env:production` only describes data. It does not change the site and does not automatically route data to a production organization.
 
-## 4. Endpoint: địa chỉ cho một chức năng kết nối
+## 4. Endpoint: address for a connection function
 
-Endpoint là địa chỉ mà trình duyệt hoặc chương trình kết nối đến để thực hiện một chức năng. Trong thực hành Datadog, cần phân biệt ít nhất ba nhóm.
+An endpoint is an address that a browser or program connects to in order to perform a function. In Datadog practice, at least three groups need to be distinguished.
 
-| Nhóm địa chỉ | Mục đích | Thành phần sử dụng |
+| Address group | Purpose | Component using it |
 | --- | --- | --- |
-| URL giao diện | Đăng nhập và thao tác trên ứng dụng web | Trình duyệt |
-| API endpoint | Thực hiện các thao tác API theo đường dẫn và quyền tương ứng | Script, công cụ tự động hóa, ứng dụng tích hợp |
-| Endpoint tiếp nhận dữ liệu | Nhận metrics, logs, traces hoặc dữ liệu sản phẩm liên quan | Agent, thư viện hoặc bộ chuyển tiếp phù hợp |
+| UI URL | Log in and operate in the web application | Browser |
+| API endpoint | Perform API operations according to the corresponding path and permissions | Scripts, automation tools, integrated applications |
+| Data ingestion endpoint | Receive metrics, logs, traces, or related product data | Agent, library, or appropriate forwarder |
 
-Không lấy URL đang mở trên trình duyệt rồi dùng nguyên URL đó làm đích gửi logs hoặc gọi mọi API. Cùng thuộc một site nhưng các chức năng có thể dùng hostname, đường dẫn và cơ chế xác thực khác nhau.
+Do not take the URL currently open in the browser and use that exact URL as the destination for sending logs or calling all APIs. Even within the same site, functions can use different hostnames, paths, and authentication mechanisms.
 
-### Ví dụ phân biệt US1 và EU
+### Example distinguishing US1 and EU
 
-| Site minh họa | Giá trị site thường dùng trong cấu hình | URL giao diện | API base URL |
+| Illustrative site | Site value commonly used in configuration | UI URL | API base URL |
 | --- | --- | --- | --- |
 | US1 | `datadoghq.com` | `https://app.datadoghq.com` | `https://api.datadoghq.com` |
 | EU | `datadoghq.eu` | `https://app.datadoghq.eu` | `https://api.datadoghq.eu` |
 
-Bảng này minh họa rằng giá trị site, hostname giao diện và API base URL là ba giá trị khác nhau. Nó không liệt kê toàn bộ site và không mô tả các endpoint tiếp nhận của từng sản phẩm.
+This table illustrates that the site value, UI hostname, and API base URL are three different values. It does not list all sites and does not describe the ingestion endpoints of each product.
 
-Khi triển khai thực tế, đối chiếu site của organization với hướng dẫn cấu hình cho đúng Agent, thư viện hoặc API đang dùng. Không tạo hostname của một site khác bằng cách thay hậu tố theo phỏng đoán.
+In actual deployment, match the organization's site against the configuration guide for the exact Agent, library, or API being used. Do not construct the hostname of another site by guessing and replacing the suffix.
 
-### Base URL chưa phải endpoint đầy đủ
+### A base URL is not yet a full endpoint
 
-Một API request thường gồm base URL, đường dẫn tài nguyên, phương thức HTTP, tham số và thông tin xác thực.
+An API request usually consists of a base URL, a resource path, an HTTP method, parameters, and authentication credentials.
 
 ```text
-Base URL minh họa:
+Illustrative base URL:
 https://api.datadoghq.eu
 
-Đường dẫn kiểm tra API key:
+API key validation path:
 /api/v1/validate
 
-URL đầy đủ:
+Full URL:
 https://api.datadoghq.eu/api/v1/validate
 ```
 
-Một API khác có thể có đường dẫn, phiên bản và quyền khác. Việc một request kiểm tra key thành công không xác nhận mọi API khác sẽ được phép thực hiện.
+Another API may have a different path, version, and permissions. A successful key validation request does not confirm that every other API will be permitted.
 
-## 5. Mối quan hệ giữa site, organization và thông tin xác thực
+## 5. Relationship between site, organization, and authentication credentials
 
-Có thể hình dung mô hình như sau:
+You can visualize the model as follows:
 
 ```mermaid
 flowchart TD
     S[Datadog site] --> A[Organization A]
     S --> B[Organization B]
-    A --> K[Thông tin xác thực của A]
-    A --> D[Dữ liệu và cấu hình của A]
-    B --> J[Thông tin xác thực của B]
-    B --> E[Dữ liệu và cấu hình của B]
-    C[Agent hoặc chương trình] --> T[Endpoint phù hợp với site và chức năng]
+    A --> K[Credentials of A]
+    A --> D[Data and configuration of A]
+    B --> J[Credentials of B]
+    B --> E[Data and configuration of B]
+    C[Agent or program] --> T[Endpoint matching site and function]
     K --> C
     T --> A
 ```
 
-Sơ đồ là mô hình tư duy, không biểu diễn toàn bộ kiến trúc nội bộ Datadog. Nó nhấn mạnh rằng cần khớp cả nơi kết nối lẫn phạm vi thông tin xác thực.
+The diagram is a mental model, not a representation of Datadog's entire internal architecture. It emphasizes that both the connection destination and the scope of authentication credentials must match.
 
 ### API key
 
-API key của organization thường được sử dụng để xác thực việc gửi dữ liệu và trong những API yêu cầu loại key này. Key không phải một giá trị dùng chung cho mọi organization hoặc mọi site.
+An organization's API key is typically used to authenticate data submission and in APIs that require this key type. A key is not a shared value across all organizations or all sites.
 
-Khi kiểm tra cấu hình, cần biết key được cấp cho organization nào và được dùng cho luồng nào. Không chép key vào tài liệu, log, ticket hoặc ảnh chụp để người khác nhận diện. Có thể dùng tên hoặc mã tham chiếu của secret trong hệ thống quản lý bí mật.
+When checking configuration, you need to know which organization the key was issued for and which stream it is used for. Do not copy keys into documentation, logs, tickets, or screenshots for others to identify. You can use the secret's name or reference identifier in a secret management system.
 
-### Các loại xác thực khác
+### Other authentication types
 
-Một số thao tác API còn cần application key hoặc cơ chế xác thực khác theo API và cách tích hợp. Quyền thực hiện có thể phụ thuộc người dùng, service account, scope hoặc vai trò liên quan.
+Some API operations also require an application key or another authentication mechanism depending on the API and integration method. Execution permissions may depend on the user, service account, scope, or related roles.
 
-Do đó, cần kiểm tra hướng dẫn của đúng endpoint:
+Therefore, you need to check the documentation for the exact endpoint:
 
-- Loại xác thực nào được yêu cầu?
-- Thuộc organization nào?
-- Có quyền cần thiết cho thao tác không?
-- Đang gọi endpoint của đúng site không?
+- Which authentication type is required?
+- Which organization does it belong to?
+- Does it have the required permissions for the operation?
+- Is it calling the endpoint of the right site?
 
-Không coi lỗi quyền là bằng chứng duy nhất của sai site. Một request có thể tới đúng site nhưng thiếu quyền cho chức năng đang gọi.
+Do not treat a permission error as sole proof of the wrong site. A request may reach the right site yet lack permission for the function being called.
 
-## 6. Quy trình chọn endpoint trước khi triển khai
+## 6. Process for selecting an endpoint before deployment
 
-### Bước 1: xác định organization đích
+### Step 1: identify the target organization
 
-Ghi lại organization dự kiến nhận dữ liệu hoặc được quản lý bằng API. Xác nhận với người phụ trách rằng đây là đích của dự án và môi trường đang triển khai.
+Record the organization expected to receive data or be managed via API. Confirm with the responsible person that this is the target for the project and environment being deployed.
 
-Nếu tài khoản có thể truy cập nhiều organization, kiểm tra organization đang được chọn. Cùng một trình duyệt đăng nhập thành công không đảm bảo mọi tab đang thể hiện cùng ngữ cảnh.
+If the account can access multiple organizations, check which organization is currently selected. A successful login in the same browser does not guarantee every tab is displaying the same context.
 
-### Bước 2: xác định site của organization
+### Step 2: identify the organization's site
 
-Dùng thông tin organization và miền giao diện tương ứng để xác nhận site. Trong trường hợp đi qua SSO hoặc đường dẫn đăng nhập trung gian, không dùng hostname của nhà cung cấp danh tính làm site Datadog.
+Use the organization information and the corresponding UI domain to confirm the site. In cases going through SSO or an intermediate login path, do not use the identity provider's hostname as the Datadog site.
 
-Nếu đã có hệ thống thu thập hoạt động, cấu hình của hệ thống đó có thể là một đầu mối để đối chiếu. Tuy nhiên, không sao chép mù quáng vì nó có thể thuộc organization hoặc môi trường khác.
+If an existing collection system is already operating, its configuration can be a clue for cross-checking. However, do not copy blindly because it may belong to another organization or environment.
 
-### Bước 3: xác định chức năng của kết nối
+### Step 3: identify the connection function
 
-Bạn đang cần:
+Do you need to:
 
-- Đăng nhập giao diện?
-- Gọi API quản lý hoặc truy vấn?
-- Gửi metrics qua Agent?
-- Chuyển logs?
-- Gửi traces qua một Agent hoặc gửi trực tiếp bằng một cơ chế được hỗ trợ?
+- Log into the UI?
+- Call management or query APIs?
+- Send metrics via the Agent?
+- Forward logs?
+- Send traces via an Agent or send directly using a supported mechanism?
 
-Câu trả lời quyết định loại endpoint và thành phần cần cấu hình. Đường gửi dữ liệu có thể gồm nhiều chặng, không chỉ một URL.
+The answer determines the endpoint type and the component to configure. The data transmission path can involve multiple hops, not just a single URL.
 
-### Bước 4: chọn giá trị cấu hình cho đúng thành phần
+### Step 4: choose the configuration value for the right component
 
-Ví dụ với Datadog Agent, site có thể được chỉ định bằng cấu hình `site` hoặc biến môi trường `DD_SITE` theo cách triển khai.
+For example, with the Datadog Agent, the site can be specified via the `site` configuration or the `DD_SITE` environment variable depending on the deployment method.
 
 ```yaml
-# Đoạn cấu hình minh họa cho Agent kết nối tới site EU.
-# Đây không phải một file cấu hình Agent hoàn chỉnh.
+# Illustrative configuration snippet for an Agent connecting to the EU site.
+# This is not a complete Agent configuration file.
 site: datadoghq.eu
 ```
 
-Hoặc minh họa cách đặt biến trong một phiên PowerShell:
+Or an illustration of how to set the variable in a PowerShell session:
 
 ```powershell
 $env:DD_SITE = 'datadoghq.eu'
 ```
 
-Đặt biến trong phiên shell chỉ ảnh hưởng tới các tiến trình nhận môi trường từ phiên đó. Nó không tự sửa cấu hình của một Windows service đang chạy, một container đã khởi động hoặc một workload ở hệ thống khác.
+Setting a variable in a shell session only affects processes that inherit the environment from that session. It does not automatically update the configuration of a running Windows service, an already started container, or a workload on another system.
 
-Không thêm `https://` vào giá trị `DD_SITE` khi thành phần yêu cầu tên site. Ngược lại, tham số yêu cầu URL đầy đủ cần có giao thức theo hướng dẫn của thành phần đó.
+Do not add `https://` to the `DD_SITE` value when the component expects a site name. Conversely, a parameter that expects a full URL needs the protocol according to that component's documentation.
 
-### Bước 5: kiểm tra cấu hình ghi đè
+### Step 5: check configuration overrides
 
-Một thành phần có thể có cấu hình endpoint riêng hoặc nhận giá trị từ nhiều nơi, chẳng hạn biến môi trường, file cấu hình và công cụ triển khai. Thứ tự ưu tiên tùy thành phần.
+A component may have its own endpoint configuration or receive values from multiple places, such as environment variables, configuration files, and deployment tools. Precedence order depends on the component.
 
-Nếu đã có endpoint được ghi đè trực tiếp, thay `DD_SITE` chưa chắc thay đổi đích thực tế của mọi luồng dữ liệu. Cần kiểm tra cấu hình có hiệu lực, thay vì chỉ nhìn một dòng trong file.
+If an endpoint has already been directly overridden, changing `DD_SITE` will not necessarily change the actual destination of every data stream. You need to inspect the effective configuration rather than just looking at a single line in a file.
 
-Đặc biệt, không áp dụng tên tham số endpoint của Agent cho mọi thư viện và integration. Tên cấu hình và cách chọn đích có thể khác nhau.
+In particular, do not apply Agent endpoint parameter names to every library and integration. Configuration names and destination selection methods can differ.
 
-### Bước 6: kiểm tra với phạm vi nhỏ
+### Step 6: test with a small scope
 
-Thực hiện một kiểm tra kết nối phù hợp, xác nhận dữ liệu hoặc phản hồi ở đúng organization, rồi mới mở rộng triển khai. Kiểm tra theo thứ tự: đích kết nối, mạng, xác thực, quyền hoặc khả năng tiếp nhận, cuối cùng là khả năng tìm dữ liệu.
+Perform an appropriate connectivity test, confirm the data or response in the right organization, and only then expand deployment. Test in order: connection destination, network, authentication, permissions or ingestion capability, and finally data discoverability.
 
-Không thử lần lượt gửi secret tới nhiều site để “xem site nào nhận”. Xác định đích trước, sau đó kiểm tra đích đã được chọn.
+Do not try sending a secret sequentially to multiple sites to "see which site accepts it." Determine the destination first, then test the chosen destination.
 
-## 7. Ví dụ kiểm tra API key cho site EU
+## 7. Example of validating an API key for the EU site
 
-Ví dụ sau minh họa một request đọc để kiểm tra API key. Giả định biến môi trường `DD_API_KEY` đã được cung cấp qua cơ chế quản lý secret phù hợp. Không nhập key thật vào tài liệu hoặc đoạn lệnh được chia sẻ.
+The following example illustrates a read request to validate an API key. It assumes the `DD_API_KEY` environment variable has been provided through an appropriate secret management mechanism. Do not enter real keys into documentation or shared command snippets.
 
 ```powershell
 if ([string]::IsNullOrWhiteSpace($env:DD_API_KEY)) {
-    throw 'Chưa có API key trong môi trường của tiến trình hiện tại.'
+    throw 'API key is not present in the current process environment.'
 }
 
 $apiBaseUrl = 'https://api.datadoghq.eu'
@@ -216,135 +216,135 @@ $result = Invoke-RestMethod `
 $result.valid
 ```
 
-Chỉ dùng ví dụ EU khi organization đích thực sự thuộc site EU. Với site khác, cần chọn base URL tương ứng đã được xác nhận.
+Only use the EU example when the target organization actually belongs to the EU site. For another site, choose the corresponding confirmed base URL.
 
-### Kết quả kiểm tra chứng minh được gì?
+### What does the validation result prove?
 
-Nếu phản hồi cho biết key hợp lệ, bạn đã kiểm tra được khả năng sử dụng key tại endpoint đó trong điều kiện request hiện tại. Bạn chưa chứng minh rằng:
+If the response indicates the key is valid, you have verified that the key can be used at that endpoint under the current request conditions. You have not proven that:
 
-- Key thuộc đúng organization mà dự án muốn dùng, nếu đã chọn nhầm secret của một organization khác trên cùng site.
-- Agent đang chạy với cùng cấu hình hoặc cùng key.
-- Logs, metrics và traces đều được tiếp nhận.
-- Tài khoản người dùng có quyền xem mọi dữ liệu liên quan.
-- Các API quản lý khác đều được cấp quyền.
+- The key belongs to the exact organization the project intends to use, if the secret of another organization on the same site was mistakenly selected.
+- The Agent is running with the same configuration or the same key.
+- Logs, metrics, and traces are all being ingested.
+- User accounts have permission to view all related data.
+- Other management APIs are authorized.
 
-Không in toàn bộ header hoặc secret khi xử lý lỗi. Khi chia sẻ bằng chứng, ưu tiên loại lỗi, thời gian, hostname và tên tham chiếu secret đã được che thông tin nhạy cảm.
+Do not print full headers or secrets when handling errors. When sharing evidence, prioritize error type, timestamp, hostname, and secret reference name with sensitive information redacted.
 
-## 8. Đường gửi traces có thể khác với đường từ ứng dụng ra Datadog
+## 8. The trace transmission path may differ from the application's outbound path to Datadog
 
-Một nhầm lẫn thường gặp là đặt site cho ứng dụng rồi giả định mọi trace sẽ đi đúng nơi. Cần hiểu thành phần nào thực sự gửi dữ liệu ra ngoài.
+A common mistake is setting the site for the application and assuming all traces will go to the right place. You need to understand which component actually sends data outbound.
 
-Ví dụ một mô hình phổ biến:
+Example of a common model:
 
 ```text
-Ứng dụng có instrumentation
+Instrumented application
         ↓
-Agent hoặc bộ thu nhận trong môi trường
+Agent or collector in the environment
         ↓
-Endpoint tiếp nhận của site Datadog
+Ingestion endpoint of the Datadog site
 ```
 
-Trong mô hình này, ứng dụng cần tìm đúng Agent hoặc bộ thu nhận; thành phần chuyển tiếp cần biết site và thông tin xác thực để gửi dữ liệu tới Datadog.
+In this model, the application needs to find the right Agent or collector; the forwarding component needs to know the site and authentication credentials to send data to Datadog.
 
-Nếu ứng dụng không kết nối được tới Agent, đổi site ở phía Agent không sửa được chặng đầu. Nếu Agent chuyển dữ liệu tới sai site, việc ứng dụng gửi thành công tới Agent cũng chưa đảm bảo dữ liệu xuất hiện ở organization mong muốn.
+If the application cannot connect to the Agent, changing the site on the Agent side will not fix the first hop. If the Agent forwards data to the wrong site, the application successfully sending to the Agent still does not guarantee data appears in the intended organization.
 
-Một integration hoặc thư viện gửi trực tiếp có thể có cách cấu hình khác. Hãy vẽ đường đi thực tế cho từng luồng trước khi sửa endpoint.
+An integration or direct-sending library may have a different configuration method. Draw the actual path for each stream before modifying endpoints.
 
-## 9. Bảng kiểm tra các tình huống dễ nhầm
+## 9. Checklist of easily confused situations
 
-| Tình huống | Nguyên nhân cần xem xét | Bước kiểm tra tiếp theo |
+| Situation | Causes to examine | Next verification step |
 | --- | --- | --- |
-| Đăng nhập được nhưng không thấy dữ liệu dự kiến | Sai organization, quyền xem, bộ lọc hoặc dữ liệu chưa đến | Xác nhận organization, site, thời gian và bộ lọc |
-| API key bị từ chối | Sai key, sai site, key đã bị thu hồi hoặc request không đúng | Đối chiếu secret tham chiếu, site và yêu cầu endpoint |
-| API kiểm tra key thành công nhưng Agent không gửi được | Agent dùng cấu hình khác, proxy hoặc kết nối khác | Kiểm tra cấu hình có hiệu lực và đường mạng của Agent |
-| Metrics có nhưng logs không có | Hai luồng có cấu hình hoặc endpoint khác nhau | Kiểm tra riêng pipeline logs và cấu hình ghi đè |
-| Traces tới Agent nhưng không xuất hiện trong APM | Chặng gửi tiếp, cấu hình sản phẩm, sampling hoặc phạm vi tìm kiếm | Kiểm tra từng chặng và dữ liệu được thu thập |
-| Có dữ liệu cùng tên service nhưng không phải dữ liệu mong muốn | Nhầm organization, môi trường hoặc cách đặt tag | Kiểm tra `env`, `service`, `version` và nguồn phát |
-| Request timeout hoặc lỗi TLS | DNS, proxy, firewall, chứng chỉ hoặc endpoint sai | Kiểm tra hostname và kết nối; giữ xác thực TLS |
+| Can log in but do not see expected data | Wrong organization, view permissions, filters, or data has not arrived yet | Confirm organization, site, time range, and filters |
+| API key is rejected | Wrong key, wrong site, key revoked, or incorrect request | Cross-check secret reference, site, and endpoint requirements |
+| Key validation API succeeds but Agent cannot send | Agent uses different configuration, proxy, or different connection | Check effective configuration and Agent network path |
+| Metrics exist but logs do not | The two streams have different configurations or endpoints | Separately check the logs pipeline and override configurations |
+| Traces reach Agent but do not appear in APM | Downstream hop, product configuration, sampling, or search scope | Check each hop and the collected data |
+| Data exists with the same service name but is not the expected data | Wrong organization, environment, or tagging method | Check `env`, `service`, `version`, and emission source |
+| Request timeout or TLS error | DNS, proxy, firewall, certificate, or wrong endpoint | Check hostname and connectivity; keep TLS verification enabled |
 
-Không vô hiệu hóa xác thực chứng chỉ chỉ để vượt qua lỗi kết nối. Lỗi mạng cần được điều tra theo đường kết nối thực tế; nó không nên được che bằng cấu hình làm mất khả năng xác minh máy chủ đích.
+Do not disable certificate verification just to bypass connection errors. Network errors should be investigated along the actual connection path; they should not be masked by a configuration that removes the ability to verify the destination server.
 
-Cũng không khẳng định một mã HTTP cụ thể luôn tương đương một nguyên nhân. Cần đọc loại endpoint, nội dung lỗi và ngữ cảnh request, đồng thời tránh đưa secret vào báo cáo.
+Also do not assert that a specific HTTP status code always equals a single cause. Read the endpoint type, error body, and request context, while avoiding putting secrets into reports.
 
-## 10. Ví dụ cấu hình theo môi trường
+## 10. Example configuration by environment
 
-Giả sử organization `commerce-main` thuộc site EU và nhận dữ liệu của cả staging lẫn production.
+Suppose the organization `commerce-main` belongs to the EU site and receives data from both staging and production.
 
-| Thuộc tính | Staging | Production |
+| Attribute | Staging | Production |
 | --- | --- | --- |
-| Organization đích | `commerce-main` | `commerce-main` |
+| Target organization | `commerce-main` | `commerce-main` |
 | Site | `datadoghq.eu` | `datadoghq.eu` |
-| Tag môi trường | `env:staging` | `env:production` |
-| Tên dịch vụ | `service:order-api` | `service:order-api` |
-| Nguồn secret | Tham chiếu được quản lý cho staging | Tham chiếu được quản lý cho production |
+| Environment tag | `env:staging` | `env:production` |
+| Service name | `service:order-api` | `service:order-api` |
+| Secret source | Managed reference for staging | Managed reference for production |
 
-Hai môi trường cùng site không làm chúng mất khả năng phân biệt, miễn là tag và cấu hình truy vấn đúng. Việc dùng key riêng hay chia organization cần theo thiết kế quản trị; không suy ra chỉ từ tên môi trường.
+Having two environments on the same site does not prevent distinguishing them, provided tags and query configurations are correct. Whether to use separate keys or split organizations should follow governance design; do not infer it solely from environment names.
 
-Bây giờ giả sử một phòng lab thuộc organization khác trên US1. Cấu hình lab cần được xác định như một đích riêng. Không đổi riêng `env:lab` trên cấu hình production rồi coi đó là đã chuyển organization.
+Now suppose a lab belongs to a different organization on US1. The lab configuration needs to be defined as a separate destination. Do not simply change `env:lab` on the production configuration and treat that as switching organizations.
 
-### Cấu hình nên được quản lý cùng nhau
+### Configuration should be managed together
 
-Một bộ cấu hình triển khai có thể cần ghi nhận:
+A deployment configuration set may need to record:
 
 ```text
-Organization đích đã xác nhận:
+Confirmed target organization:
 Site:
-Loại luồng: metrics / logs / traces / API quản lý
-Thành phần thực sự gửi ra ngoài:
-Nguồn cấu hình có hiệu lực:
-Tham chiếu secret:
-Các endpoint ghi đè nếu có:
-Tag môi trường và dịch vụ:
-Người phụ trách:
-Bằng chứng kiểm tra sau triển khai:
+Stream type: metrics / logs / traces / management API
+Component actually sending outbound:
+Effective configuration source:
+Secret reference:
+Endpoint overrides if any:
+Environment and service tags:
+Responsible person:
+Post-deployment verification evidence:
 ```
 
-Đây là mẫu thông tin vận hành, không phải định dạng cấu hình Datadog. Không đưa giá trị secret vào biểu mẫu.
+This is an operational information template, not a Datadog configuration format. Do not put secret values into the form.
 
-## 11. Đổi site không phải chỉ đổi hostname
+## 11. Changing site is not just changing a hostname
 
-Nếu một tổ chức có nhu cầu chuyển sang site khác, không nên coi đó là thao tác sửa một biến môi trường duy nhất. Cần lập kế hoạch cho organization đích, thông tin xác thực, nguồn thu thập, cấu hình, quyền truy cập và cách xác nhận dữ liệu.
+If an organization needs to move to another site, it should not be treated as changing a single environment variable. Planning is required for the target organization, authentication credentials, collection sources, configuration, access permissions, and data verification methods.
 
-Dữ liệu lịch sử, dashboard, monitor, integration và quy trình tự động hóa có thể cần các phương án xử lý riêng. Không giả định rằng dữ liệu cũ hoặc cấu hình sẽ tự xuất hiện ở site mới sau khi thay endpoint.
+Historical data, dashboards, monitors, integrations, and automation workflows may require separate handling plans. Do not assume that old data or configurations will automatically appear on the new site after changing endpoints.
 
-Trong một chuyển đổi, có thể phát sinh giai đoạn một phần nguồn gửi tới đích cũ và một phần gửi tới đích mới. Điều này làm các dashboard tổng hợp và cảnh báo thiếu dữ liệu nếu không được chuẩn bị.
+During a migration, a transitional phase may occur where some sources send to the old destination and some send to the new destination. This causes aggregate dashboards and alerts to miss data if not prepared for.
 
-Một kế hoạch cần xác định rõ tiêu chí hoàn tất, cách xử lý khi kiểm tra không đạt và ảnh hưởng của việc gửi trùng dữ liệu nếu có. Gửi trùng còn có thể tác động tới chi phí; cần hiểu hành vi của từng luồng trước khi sử dụng.
+A plan needs to clearly define completion criteria, how to handle failed checks, and the impact of dual-shipping if applicable. Dual-shipping can also affect cost; understand the behavior of each stream before using it.
 
-## 12. Những lỗi cần tránh
+## 12. Mistakes to avoid
 
-- **Chọn site theo vị trí máy chủ ứng dụng:** phải căn cứ organization đích và quyết định quản trị đã được xác nhận.
-- **Dùng `app.*` làm API base URL:** giao diện web và API có mục đích khác nhau.
-- **Gắn `env:production` để chuyển organization:** tag không phải cơ chế định tuyến tài khoản.
-- **Đổi `DD_SITE` rồi bỏ qua endpoint ghi đè:** cấu hình có hiệu lực có thể vẫn trỏ tới nơi khác.
-- **Thấy key hợp lệ là coi mọi thứ đã đúng:** cần kiểm tra organization, luồng gửi và dữ liệu thực nhận.
-- **Dùng một kiểm tra thành công cho mọi pipeline:** metrics, logs và traces có thể đi qua các cấu hình khác nhau.
-- **Đưa key vào log để debug:** sử dụng tham chiếu secret và bằng chứng đã che thông tin nhạy cảm.
-- **Thử mọi site bằng cùng secret:** xác định đích được phép trước khi thực hiện request.
+- **Choosing a site based on application server location:** must be based on the target organization and confirmed governance decisions.
+- **Using `app.*` as the API base URL:** the web UI and the API serve different purposes.
+- **Attaching `env:production` to switch organizations:** tags are not an account routing mechanism.
+- **Changing `DD_SITE` and ignoring endpoint overrides:** the effective configuration may still point elsewhere.
+- **Seeing a valid key and assuming everything is right:** must check organization, transmission stream, and actually received data.
+- **Using one successful check for every pipeline:** metrics, logs, and traces can travel through different configurations.
+- **Putting keys into logs to debug:** use secret references and redacted evidence.
+- **Testing every site with the same secret:** determine the authorized destination before making requests.
 
-## 13. Bài tập thực hành tư duy
+## 13. Thinking practice exercise
 
-Bạn được giao kết nối `inventory-api` ở staging. Người phụ trách cho biết organization đích là `warehouse-observability`, thuộc site EU. Ứng dụng gửi traces tới một Agent trong môi trường, còn Agent gửi dữ liệu ra Datadog.
+You are tasked with connecting `inventory-api` in staging. The person in charge states that the target organization is `warehouse-observability`, belonging to the EU site. The application sends traces to an Agent in the environment, and the Agent sends data to Datadog.
 
-Hãy trả lời:
+Answer the following:
 
-1. Giá trị site cần cấu hình cho thành phần chuyển tiếp là gì?
-2. Vì sao `env:staging` vẫn cần thiết dù đã chọn đúng organization?
-3. Có những chặng kết nối nào cần kiểm tra riêng?
-4. Nếu kiểm tra API key thành công nhưng không thấy traces, bạn sẽ kiểm tra gì tiếp theo?
-5. Nếu secret thực ra thuộc một organization khác cùng site, vì sao kiểm tra key đơn lẻ có thể không phát hiện được nhầm lẫn nghiệp vụ này?
-6. Bạn sẽ ghi những bằng chứng nào để người khác xác nhận triển khai mà không cần xem key thật?
+1. What site value needs to be configured for the forwarding component?
+2. Why is `env:staging` still necessary even when the right organization has been selected?
+3. Which connection hops need to be checked separately?
+4. If the API key check succeeds but no traces appear, what will you check next?
+5. If the secret actually belongs to another organization on the same site, why might a standalone key check fail to detect this business-level mix-up?
+6. What evidence will you record so others can verify the deployment without viewing the real key?
 
-Bài làm đạt yêu cầu khi chỉ ra đúng site, phân biệt chặng ứng dụng tới Agent với chặng Agent tới Datadog, xác nhận organization của secret và giữ được tag môi trường trong dữ liệu.
+A satisfactory answer identifies the right site, distinguishes the application-to-Agent hop from the Agent-to-Datadog hop, confirms the organization of the secret, and preserves the environment tag in the data.
 
-## 14. Tự kiểm tra
+## 14. Self-check
 
-1. Site, organization và môi trường ứng dụng khác nhau như thế nào?
-2. Một site có thể chứa nhiều organization có cùng tên service không?
-3. Vì sao không dùng URL giao diện cho mọi request API hoặc luồng tiếp nhận telemetry?
-4. `DD_SITE` thường nhận tên site hay URL đầy đủ?
-5. Thay một biến môi trường trong shell có tự sửa một service đang chạy không?
-6. Kiểm tra API key thành công chứng minh được điều gì và còn bỏ ngỏ điều gì?
-7. Vì sao thay site cần được xem như một thay đổi vận hành có kế hoạch?
+1. How do site, organization, and application environment differ?
+2. Can one site contain multiple organizations with the same service name?
+3. Why not use the UI URL for every API request or telemetry ingestion stream?
+4. Does `DD_SITE` typically take a site name or a full URL?
+5. Does changing an environment variable in a shell automatically fix a running service?
+6. What does a successful API key check prove, and what does it leave open?
+7. Why should changing a site be treated as a planned operational change?
 
-Khi trả lời, hãy mô tả đích, thông tin xác thực và từng chặng dữ liệu. Cách lập luận đó giúp xác định đúng nơi cần sửa thay vì thay endpoint theo phỏng đoán.
+When answering, describe the destination, authentication credentials, and each data hop. That line of reasoning helps identify the right place to fix instead of changing endpoints by guesswork.

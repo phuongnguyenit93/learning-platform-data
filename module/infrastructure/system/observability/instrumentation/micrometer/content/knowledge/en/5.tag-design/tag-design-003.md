@@ -1,14 +1,14 @@
-# Phân biệt số meter trong JVM với số chuỗi tại hệ thống nhận
+# Distinguishing JVM Meter Count from Time Series Count at the Ingestion Backend
 
-Khi thêm instrumentation Micrometer vào ứng dụng, số meter mà ứng dụng đăng ký trong JVM không nhất thiết bằng số chuỗi thời gian mà hệ thống giám sát lưu trữ. Một `Counter` thường tạo ra một chuỗi cho mỗi tổ hợp tên và tag ở mỗi instance; một `Timer` có thể được xuất thành nhiều chuỗi như số lần, tổng thời gian, giá trị cực đại và các bucket histogram. Hệ thống nhận còn có thể gắn nhãn của target như `instance`, `job` hoặc `pod`, khiến cùng một meter trong mã nguồn xuất hiện thành nhiều chuỗi trên toàn cụm.
+When adding Micrometer instrumentation to an application, the number of meters registered by the application inside the JVM does not necessarily equal the number of time series stored by the monitoring system. A `Counter` typically produces one series per name-and-tag combination on each instance; a `Timer` can be exported as multiple series such as count, total time, maximum value, and histogram buckets. The ingestion backend may also attach target labels such as `instance`, `job`, or `pod`, causing the same meter in source code to appear as multiple series across the cluster.
 
-Phân biệt hai con số này giúp đánh giá đúng cardinality, tìm nguyên nhân tăng chi phí lưu trữ và chọn biện pháp giới hạn phù hợp. Đếm meter trong JVM hữu ích để kiểm tra instrumentation tại một tiến trình; đếm chuỗi ở backend mới cho biết quy mô dữ liệu mà hệ thống giám sát thực sự xử lý.
+Distinguishing these two counts helps evaluate cardinality accurately, identify root causes of storage cost increases, and choose appropriate limiting measures. Counting meters in the JVM is useful for checking instrumentation inside a single process; counting series at the backend reveals the actual data volume the monitoring system processes.
 
-## Meter trong JVM là gì?
+## What is a meter in the JVM?
 
-Một meter là đối tượng Micrometer dùng để ghi nhận một đại lượng, chẳng hạn số lần hoàn tất đơn hàng, thời gian xử lý request hoặc số phần tử hiện có trong hàng đợi. Meter được đăng ký trong một `MeterRegistry` và có một định danh (`Meter.Id`). Định danh này chủ yếu được xác định bởi tên meter cùng tập tag của nó.
+A meter is a Micrometer object used to record a quantity, such as completed orders, request processing duration, or current queue depth. A meter is registered in a `MeterRegistry` and has an identity (`Meter.Id`). This identity is primarily determined by the meter name and its set of tags.
 
-Ví dụ, hai lần truy cập registry với cùng tên và cùng tag sẽ dùng chung một meter:
+For example, two registry accesses with the same name and tags share the same meter:
 
 ```java
 Counter webOrders = registry.counter(
@@ -24,9 +24,9 @@ Counter mobileOrders = registry.counter(
         "channel", "mobile");
 ```
 
-`webOrders` và `webOrdersAgain` tham chiếu cùng một meter trong registry đó. `mobileOrders` có giá trị tag khác nên là một meter có định danh riêng. Nếu mã ứng dụng tạo một `Counter` mới cho mỗi `orderId`, mỗi mã đơn hàng có thể tạo ra một meter riêng và làm số lượng meter trong tiến trình tăng liên tục.
+`webOrders` and `webOrdersAgain` reference the same meter in that registry. `mobileOrders` has a different tag value, so it is a meter with a separate identity. If application code creates a new `Counter` per `orderId`, each order ID can create a separate meter and cause the meter count in the process to grow continuously.
 
-Có thể xem số meter mà một registry đang quản lý bằng `getMeters()`:
+You can inspect the meters managed by a registry using `getMeters()`:
 
 ```java
 import io.micrometer.core.instrument.Meter;
@@ -43,45 +43,45 @@ public void inspectRegistry(MeterRegistry registry) {
 }
 ```
 
-Con số này là số meter mà registry đang quản lý trong tiến trình hiện tại. Nó hữu ích để phát hiện code tạo meter theo dữ liệu động, nhưng không cho biết trực tiếp backend sẽ lưu bao nhiêu chuỗi. Với `CompositeMeterRegistry`, cần hiểu registry đang được quan sát là registry tổng hợp hay một registry con; các registry con có thể xuất dữ liệu theo quy tắc riêng.
+This number is the meter count managed by the registry in the current process. It is useful for detecting code that creates meters from dynamic data, but it does not directly tell you how many series the backend will store. With `CompositeMeterRegistry`, be clear about whether you are inspecting the composite registry or a child registry; child registries may export data according to their own rules.
 
-## Chuỗi thời gian ở hệ thống nhận là gì?
+## What is a time series at the ingestion backend?
 
-Ở backend kiểu Prometheus, một chuỗi thời gian được nhận diện bởi tên metric và toàn bộ tập nhãn của mẫu. Hai mẫu có cùng tên metric nhưng khác một nhãn, chẳng hạn `instance`, là hai chuỗi khác nhau. Hai mẫu có cùng nhãn nhưng tên metric khác nhau cũng là hai chuỗi khác nhau.
+In a Prometheus-style backend, a time series is identified by the metric name and the complete label set of the sample. Two samples with the same metric name but differing by one label, such as `instance`, are two distinct series. Two samples with identical labels but different metric names are also two distinct series.
 
-Ví dụ một counter Micrometer có tên `orders.created` và tag `channel=web` có thể được Prometheus registry xuất thành metric như `orders_created_total` với nhãn `channel="web"`. Nếu Prometheus scrape hai instance của cùng dịch vụ, nó thường bổ sung nhãn target như `job` và `instance`:
+For example, a Micrometer counter named `orders.created` with tag `channel=web` may be exported by the Prometheus registry as a metric like `orders_created_total` with label `channel="web"`. If Prometheus scrapes two instances of the same service, it typically adds target labels such as `job` and `instance`:
 
 ```text
 orders_created_total{channel="web", job="checkout", instance="10.0.0.11:8080"}
 orders_created_total{channel="web", job="checkout", instance="10.0.0.12:8080"}
 ```
 
-Hai tiến trình có cùng một định nghĩa meter trong mã nguồn nhưng backend lưu hai chuỗi, vì nhãn `instance` khác nhau. Nếu có sáu instance, cùng một tổ hợp meter và tag ứng dụng thường tạo ra sáu chuỗi counter tương ứng ở Prometheus.
+Two processes share the exact same meter definition in source code, yet the backend stores two series because the `instance` label differs. With six instances, the same application meter and tag combination typically produces six corresponding counter series in Prometheus.
 
-Định dạng metric thực tế phụ thuộc registry và backend. Tên meter có thể được chuẩn hóa, thêm hậu tố đơn vị hoặc hậu tố loại số đo; một số loại meter còn được mở rộng thành nhiều metric khi xuất.
+The actual metric format depends on the registry and backend. Meter names may be normalized, suffixed with units or measurement types, and certain meter types expand into multiple metrics on export.
 
-## Vì sao một meter có thể tạo nhiều chuỗi?
+## Why can one meter generate multiple series?
 
-Mức mở rộng phụ thuộc loại meter, cấu hình phân phối và định dạng của registry. Với Prometheus, một số trường hợp thường gặp như sau:
+The expansion factor depends on the meter type, distribution configuration, and registry format. With Prometheus, common cases include:
 
-| Meter trong Micrometer | Dữ liệu thường được xuất | Số chuỗi có thể phát sinh cho mỗi tổ hợp tag và mỗi target |
+| Micrometer meter | Data typically exported | Series potentially generated per tag combination and per target |
 |---|---|---|
-| `Counter` | Tổng số lần sự kiện | Thường một chuỗi counter |
-| `Gauge` | Giá trị hiện tại | Thường một chuỗi gauge |
-| `Timer` | Số lần, tổng thời gian, có thể có giá trị cực đại | Thường nhiều chuỗi metric như `_count`, `_sum`, `_max` |
-| `DistributionSummary` | Số lượng, tổng giá trị, có thể có cực đại | Thường nhiều chuỗi metric như `_count`, `_sum`, `_max` |
-| `Timer` hoặc `DistributionSummary` bật histogram | Các bucket, số lượng và tổng giá trị; có thể có cực đại | Một chuỗi cho mỗi bucket cùng các chuỗi tổng hợp khác |
-| Meter xuất percentile phía client | Các percentile được tính trong tiến trình | Có thể có một chuỗi cho mỗi percentile được xuất |
+| `Counter` | Total event count | Usually one counter series |
+| `Gauge` | Current value | Usually one gauge series |
+| `Timer` | Count, total duration, optionally max | Usually multiple metric series such as `_count`, `_sum`, `_max` |
+| `DistributionSummary` | Count, total amount, optionally max | Usually multiple metric series such as `_count`, `_sum`, `_max` |
+| `Timer` or `DistributionSummary` with histogram enabled | Buckets, count, and sum; optionally max | One series per bucket plus accompanying summary series |
+| Meter exporting client-side percentiles | Percentiles computed in-process | Potentially one series per exported percentile |
 
-Các số lượng trong bảng là cách hình dung, không phải cam kết cố định cho mọi backend. Registry có thể đổi tên hoặc bỏ một số measurement; backend có thể biểu diễn histogram theo cấu trúc khác. Hãy kiểm tra exposition hoặc dữ liệu nhận thực tế của registry đang sử dụng.
+The counts in this table are illustrative, not fixed guarantees across every backend. A registry may rename or omit certain measurements; a backend may represent histograms with different structures. Inspect the actual exposition or ingested data of the registry you are using.
 
-### Timer và histogram làm số chuỗi tăng
+### Timers and histograms increase series count
 
-Một `Timer` cơ bản đã chứa ít nhất hai thống kê quan trọng: số lần thực hiện và tổng thời gian. Với Prometheus, chúng thường xuất thành các metric có hậu tố `_count` và `_sum`; một số cấu hình còn có `_max`.
+A basic `Timer` already holds at least two key statistics: execution count and total duration. With Prometheus, these typically export as metrics with `_count` and `_sum` suffixes; some configurations also include `_max`.
 
-Khi bật `publishPercentileHistogram()`, Micrometer xuất thêm các bucket để backend có thể tổng hợp phân phối giữa nhiều instance. Mỗi ranh giới bucket tạo một chuỗi có nhãn `le` khác nhau; bucket vô cực `+Inf` cũng được biểu diễn. Vì vậy, một timer có thể tạo ra hàng chục chuỗi cho một tổ hợp tag trên một target, dù trong JVM vẫn chỉ là một meter `Timer`.
+When `publishPercentileHistogram()` is enabled, Micrometer exports additional buckets so the backend can aggregate distributions across multiple instances. Each bucket boundary produces a series with a distinct `le` label; the infinity bucket `+Inf` is also represented. Consequently, a single timer can generate dozens of series for one tag combination on a single target, even though inside the JVM it remains a single `Timer` meter.
 
-Ví dụ một histogram có 12 bucket hữu hạn và bucket `+Inf` có thể tạo 13 chuỗi bucket, cộng các chuỗi `_count`, `_sum` và có thể `_max`. Cấu hình bucket thực tế, các ngưỡng SLO bổ sung và registry quyết định con số cuối cùng.
+For example, a histogram with 12 finite buckets and the `+Inf` bucket can produce 13 bucket series, plus `_count`, `_sum`, and potentially `_max`. The actual bucket configuration, additional SLO thresholds, and registry determine the final count.
 
 ```java
 Timer requestTimer = Timer.builder("http.server.request")
@@ -93,84 +93,84 @@ Timer requestTimer = Timer.builder("http.server.request")
         .register(registry);
 ```
 
-Các ngưỡng SLO thêm bucket ranh giới phù hợp cho mục tiêu vận hành. Mỗi bucket mới có thể tăng số chuỗi được xuất. Vì thế chỉ bật histogram cho những metric thực sự cần phân tích phân phối hoặc percentile ở backend.
+SLO thresholds add boundary buckets aligned with operational targets. Every new bucket can increase the exported series count. Therefore, only enable histograms on metrics that genuinely require backend distribution or percentile analysis.
 
-### Percentile phía client cũng có chi phí riêng
+### Client-side percentiles also carry their own cost
 
-Micrometer có thể tính percentile ngay trong tiến trình và xuất các giá trị như p50, p95 hoặc p99. Với định dạng Prometheus, các giá trị này thường được biểu diễn bằng nhãn `quantile`. Mỗi percentile được cấu hình có thể tạo thêm một chuỗi cho mỗi tổ hợp tag và target.
+Micrometer can compute percentiles in-process and export values such as p50, p95, or p99. In Prometheus format, these are typically represented with a `quantile` label. Each configured percentile can create an additional series per tag combination and target.
 
-Percentile phía client được tính độc lập ở từng JVM. Backend không thể cộng p95 của các instance để tạo p95 toàn dịch vụ. Nếu mục tiêu là percentile có thể tổng hợp giữa các instance, histogram bucket thường là lựa chọn phù hợp hơn. Tránh bật đồng thời nhiều kiểu phân phối nếu dashboard và cảnh báo không sử dụng chúng.
+Client-side percentiles are computed independently in each JVM. The backend cannot sum or average per-instance p95 values to produce a service-wide p95. If the goal is cross-instance aggregatable percentiles, histogram buckets are usually the better choice. Avoid enabling multiple distribution modes simultaneously if dashboards and alerts do not use them.
 
-## Cardinality phụ thuộc vào tổ hợp tag
+## Cardinality depends on tag combinations
 
-Cardinality là số lượng tổ hợp định danh khác nhau mà hệ thống quan sát phải quản lý. Với một meter name, mỗi tổ hợp giá trị tag được ghi nhận là một định danh meter riêng trong registry. Khi xuất ra backend, mỗi định danh có thể tạo ra một hoặc nhiều chuỗi tùy loại meter.
+Cardinality is the number of distinct identity combinations the observability system must manage. For a meter name, each recorded tag-value combination is a distinct meter identity in the registry. When exported to the backend, each identity can generate one or more series depending on the meter type.
 
-Giả sử meter `http.server.requests` có ba tag:
+Suppose `http.server.requests` has three tags:
 
-- `method`: 4 giá trị (`GET`, `POST`, `PUT`, `DELETE`).
-- `status`: 5 nhóm (`2xx`, `3xx`, `4xx`, `5xx`, `other`).
-- `uri`: 20 route template.
+- `method`: 4 values (`GET`, `POST`, `PUT`, `DELETE`).
+- `status`: 5 groups (`2xx`, `3xx`, `4xx`, `5xx`, `other`).
+- `uri`: 20 route templates.
 
-Số tổ hợp tối đa theo tích Descartes là:
+The maximum combinations by Cartesian product is:
 
 \[
 4 \times 5 \times 20 = 400
 \]
 
-Đây là giới hạn trên nếu mọi tổ hợp đều xuất hiện. Số tổ hợp thực tế có thể thấp hơn nếu một số method không dùng cho một số route hoặc status. Nếu dịch vụ chạy 8 instance, backend scrape từng instance và mỗi tổ hợp được xuất từ mọi instance, số nhóm chuỗi tương ứng có thể lên tới:
+This is the upper bound if all combinations occur. Actual combinations may be lower if certain methods are unused for certain routes or statuses. If the service runs 8 instances, the backend scrapes each instance, and each combination is emitted by every instance, the corresponding number of series groups can reach:
 
 \[
 400 \times 8 = 3.200
 \]
 
-Nếu mỗi tổ hợp đó là một `Timer` bật histogram tạo khoảng 16 chuỗi xuất ra, tổng quy mô có thể xấp xỉ:
+If each of those combinations is a histogram-enabled `Timer` emitting roughly 16 series, the total scale can be approximately:
 
 \[
-3.200 \times 16 = 51.200\text{ chuỗi}
+3.200 \times 16 = 51.200\text{ series}
 \]
 
-Phép tính trên nhằm ước lượng quy mô. Số thực tế còn phụ thuộc bucket, tag target, filter, registry, mức độ xuất dữ liệu và cách backend biểu diễn histogram. Các nhãn target như `instance` không nhất thiết tạo thêm meter trong JVM, nhưng chúng phân biệt chuỗi ở backend.
+This calculation is for estimating scale. The actual count depends on buckets, target tags, filters, registry, export behavior, and how the backend represents histograms. Target labels like `instance` do not necessarily create extra meters inside the JVM, but they distinguish series at the backend.
 
-### Một tag động có thể làm cardinality mất kiểm soát
+### A single dynamic tag can cause cardinality to spiral out of control
 
-Các giá trị như `userId`, `orderId`, `sessionId`, email, địa chỉ IP hoặc URL chứa ID thường có số lượng rất lớn. Nếu gắn `userId` vào counter request, mỗi người dùng có thể tạo một tổ hợp tag mới. Khi một JVM tiếp nhận request từ lượng người dùng rất lớn, một meter đơn giản có thể biến thành hàng triệu meter trong tiến trình đó và nhiều triệu chuỗi trên backend.
+Values like `userId`, `orderId`, `sessionId`, email, IP address, or URLs containing IDs typically have huge cardinality. Attaching `userId` to a request counter allows each user to create a new tag combination. When a JVM serves requests from a very large user base, a simple meter can turn into millions of meters in that process and many millions of series in the backend.
 
-Đối với HTTP, không gắn URL đầy đủ có chứa ID tài nguyên làm tag `uri`. Hãy dùng route template:
+For HTTP, do not attach full URLs containing resource IDs as the `uri` tag. Use route templates:
 
-| Giá trị không nên dùng | Giá trị đã chuẩn hóa |
+| Value to avoid | Normalized value |
 |---|---|
 | `/orders/10001` | `/orders/{orderId}` |
 | `/orders/10002` | `/orders/{orderId}` |
 | `/customers/abc-123/profile` | `/customers/{customerId}/profile` |
 
-Tương tự, thay exception message tự do bằng nhóm lỗi hữu hạn như `validation`, `timeout`, `dependency` hoặc `unknown`. Nếu cần phân tích từng request hay từng người dùng, hãy dùng log hoặc trace với cơ chế lấy mẫu và kiểm soát dữ liệu phù hợp; metric nên giữ các chiều có tập giá trị nhỏ và ổn định.
+Similarly, replace free-form exception messages with finite error categories such as `validation`, `timeout`, `dependency`, or `unknown`. If you need to analyze individual requests or individual users, use logs or traces with appropriate sampling and data controls; metrics should retain dimensions with small, stable value sets.
 
-## Các yếu tố làm số meter và số chuỗi khác nhau
+## Factors that make meter count and series count differ
 
-Không chỉ tag do mã nghiệp vụ tạo ra mới ảnh hưởng đến cardinality. Cần xem xét cả các lớp chuyển đổi trên đường xuất dữ liệu:
+Tags created by business code are not the only thing affecting cardinality. Also consider transformation layers along the export path:
 
-1. **Common tags:** tag chung như `application`, `region` hoặc `environment` được áp dụng cho nhiều meter. Chúng hữu ích để lọc và nhóm dữ liệu, nhưng nếu giá trị thay đổi giữa các tiến trình hoặc môi trường thì backend sẽ có thêm các tổ hợp nhãn.
-2. **MeterFilter:** filter có thể từ chối meter, đổi tên, đổi tag hoặc giới hạn số tag. Filter làm thay đổi tập meter được đăng ký hoặc định danh được xuất; cần cấu hình trước khi meter được tạo.
-3. **Loại meter và cấu hình phân phối:** histogram, SLO bucket và percentile có thể làm một meter mở rộng thành nhiều chuỗi.
-4. **Số instance:** cùng một meter được xuất từ nhiều JVM sẽ tạo chuỗi riêng khi backend phân biệt target bằng `instance`, `pod` hoặc nhãn tương tự.
-5. **Exporter và backend:** registry có quy tắc chuyển đổi tên và đơn vị riêng; backend có thể bổ sung nhãn target, relabel hoặc loại bỏ một số chuỗi trước khi lưu.
-6. **Vòng đời dữ liệu:** registry trong JVM phản ánh meter đang đăng ký; backend có thể vẫn giữ chuỗi cũ trong thời gian retention sau khi một meter hoặc instance đã ngừng xuất dữ liệu.
+1. **Common tags:** shared tags like `application`, `region`, or `environment` are applied across many meters. They help filter and group data, but if values vary across processes or environments, the backend gets additional label combinations.
+2. **MeterFilter:** filters can deny meters, rename them, modify tags, or limit tag counts. Filters alter the registered meter set or exported identities; configure them before meters are created.
+3. **Meter type and distribution config:** histograms, SLO buckets, and percentiles can expand a single meter into many series.
+4. **Instance count:** the same meter exported from multiple JVMs creates separate series when the backend distinguishes targets by `instance`, `pod`, or similar labels.
+5. **Exporter and backend:** registries have their own naming and unit conversion rules; backends may add target labels, relabel, or drop certain series before storage.
+6. **Data lifecycle:** the JVM registry reflects currently registered meters; the backend may still retain old series for its retention period after a meter or instance stops emitting data.
 
-Vì vậy, không thể suy ra chính xác số chuỗi lưu trữ chỉ từ `registry.getMeters().size()`. Con số đó là một tín hiệu ở lớp ứng dụng, cần kết hợp với thống kê exporter và backend.
+Thus, you cannot deduce the exact stored series count solely from `registry.getMeters().size()`. That number is an application-layer signal that must be paired with exporter and backend statistics.
 
-## Kiểm soát cardinality tại ứng dụng
+## Controlling cardinality at the application
 
-### Chọn tag có tập giá trị hữu hạn
+### Choose tags with finite value sets
 
-Trước khi thêm tag, xác định các giá trị có thể xuất hiện và lý do cần chiều phân tích đó. `method`, nhóm status, tên vùng hoặc route template thường có tập giá trị hữu hạn. Các ID của người dùng, đơn hàng, request hoặc giá trị tự do thường không phù hợp làm tag metric.
+Before adding a tag, identify the values that can appear and why that analytical dimension is needed. `method`, status class, region name, or route template generally have finite value sets. User IDs, order IDs, request IDs, or free-form values are generally unsuitable as metric tags.
 
-### Chuẩn hóa route và kết quả
+### Normalize routes and outcomes
 
-Chuẩn hóa đường dẫn về route template thay vì đường dẫn thực tế. Chuẩn hóa trạng thái lỗi về nhóm có ý nghĩa vận hành. Việc chuẩn hóa phải diễn ra trước khi đăng ký meter, để các request tương đương dùng chung định danh.
+Normalize paths to route templates instead of actual request paths. Normalize error states into operationally meaningful groups. Normalization must happen before registering the meter so equivalent requests share the same identity.
 
-### Dùng MeterFilter để đặt giới hạn
+### Use MeterFilter to set limits
 
-Micrometer cho phép cấu hình filter để từ chối meter khi số giá trị của một tag vượt giới hạn. Ví dụ sau giới hạn tối đa 100 giá trị `uri` cho meter `http.server.requests`:
+Micrometer lets you configure filters to deny meters when a tag's value count exceeds a limit. The following example caps `uri` values at 100 for `http.server.requests`:
 
 ```java
 registry.config().meterFilter(
@@ -181,75 +181,75 @@ registry.config().meterFilter(
                 MeterFilter.deny()));
 ```
 
-Đăng ký filter trong lúc cấu hình registry, trước khi các meter nghiệp vụ được tạo. Filter là lớp bảo vệ bổ sung; thiết kế tag đúng từ đầu vẫn là biện pháp chính. Khi filter từ chối meter, metric tương ứng có thể không xuất hiện, vì vậy cần theo dõi log và kiểm thử hành vi khi chạm ngưỡng.
+Register filters during registry configuration, before business meters are created. Filters are a secondary safeguard; proper tag design from the start remains the primary measure. When a filter denies a meter, the corresponding metric may not appear, so monitor logs and test threshold-hitting behavior.
 
-Có thể dùng `MeterFilter.maximumAllowableMetrics(...)` để đặt giới hạn tổng số meter được chấp nhận trong registry. Giới hạn này giúp bảo vệ tiến trình trước việc tạo meter quá mức, nhưng không thay thế việc tính cardinality của từng metric family ở backend.
+You can use `MeterFilter.maximumAllowableMetrics(...)` to set a cap on total accepted meters in the registry. This cap protects the process against excessive meter creation, but it does not replace calculating per-metric-family cardinality at the backend.
 
-### Chọn histogram theo nhu cầu
+### Enable histograms selectively by need
 
-Histogram hữu ích khi cần percentile có thể gộp hoặc kiểm tra số quan sát vượt các ngưỡng SLO. Hãy xác định trước dashboard và cảnh báo cần bucket nào, sau đó bật histogram trên đúng meter cần thiết. Một histogram với nhiều bucket nhân lên theo số tổ hợp tag và số instance, vì vậy cấu hình rộng cho mọi meter có thể làm tăng đáng kể dung lượng chuỗi thời gian.
+Histograms are useful when you need aggregatable percentiles or want to count observations crossing SLO thresholds. Identify in advance which buckets dashboards and alerts require, then enable histograms on only the necessary meters. A histogram with many buckets multiplies by tag combinations and instance count, so applying wide bucket configs to every meter can significantly inflate time series volume.
 
-## Đo hai lớp ở đâu?
+## Where to measure both layers?
 
-Để điều tra cardinality, hãy thu thập số liệu từ cả registry và backend:
+To investigate cardinality, collect numbers from both the registry and the backend:
 
-| Câu hỏi | Nơi kiểm tra | Ý nghĩa |
+| Question | Where to check | Meaning |
 |---|---|---|
-| Một JVM đang quản lý bao nhiêu meter? | `registry.getMeters().size()` | Số meter đã đăng ký trong registry đang kiểm tra |
-| Meter nào đang tạo nhiều định danh? | Duyệt `Meter.Id` và thống kê theo tên/tag | Tìm meter có tag động hoặc số tổ hợp lớn |
-| Một meter được xuất thành những metric nào? | Endpoint scrape hoặc exposition của exporter | Xác định suffix, bucket, quantile và đơn vị |
-| Backend đang lưu bao nhiêu chuỗi cho metric? | Thống kê cardinality hoặc truy vấn của backend | Quy mô chuỗi sau khi thêm nhãn target và áp dụng quy tắc ingest |
-| Số chuỗi tăng theo instance hay tag? | Nhóm theo `instance`, `pod`, `uri`, `status` hoặc nhãn liên quan | Khoanh vùng chiều làm số tổ hợp tăng |
+| How many meters is a JVM managing? | `registry.getMeters().size()` | Number of meters registered in the inspected registry |
+| Which meter is creating many identities? | Iterate `Meter.Id` and aggregate by name/tag | Find meters with dynamic tags or large combination counts |
+| Which metrics is a meter exported as? | Scrape endpoint or exporter exposition | Identify suffixes, buckets, quantiles, and units |
+| How many series is the backend storing for a metric? | Backend cardinality stats or queries | Series scale after target labels and ingest rules are applied |
+| Are series growing by instance or by tag? | Group by `instance`, `pod`, `uri`, `status`, or relevant labels | Isolate the dimension driving combination growth |
 
-Với Prometheus, có thể đếm số chuỗi đang có mẫu trong vector cho một nhóm metric bằng PromQL:
+With Prometheus, you can count active series in the vector for a metric group using PromQL:
 
 ```promql
 count({__name__=~"http_server_requests_seconds_.*"})
 ```
 
-Để xem số chuỗi theo tên metric:
+To inspect series count by metric name:
 
 ```promql
 count by (__name__) ({__name__=~"http_server_requests_seconds_.*"})
 ```
 
-Các truy vấn trên đếm chuỗi được chọn trong phạm vi dữ liệu hiện có tại thời điểm truy vấn. Chúng không nhất thiết bằng tổng số chuỗi đã từng được lưu trong toàn bộ thời gian retention. Tên metric phải khớp với định dạng thực tế mà Prometheus registry xuất ra.
+These queries count selected series within the data currently present at query time. They do not necessarily equal total series ever stored across the entire retention window. Metric names must match the actual format exported by the Prometheus registry.
 
-## Ví dụ điều tra chênh lệch
+## Example of investigating a discrepancy
 
-Giả sử một ứng dụng checkout báo cáo `registry.getMeters().size()` bằng 120 trên mỗi JVM. Backend cho thấy khoảng 7.000 chuỗi có tên bắt đầu bằng `http_server_requests`. Không nên kết luận có 7.000 meter trong từng tiến trình.
+Suppose a checkout application reports `registry.getMeters().size()` as 120 per JVM. The backend shows roughly 7,000 series starting with `http_server_requests`. You should not conclude there are 7,000 meters in each process.
 
-Hãy kiểm tra theo trình tự:
+Check in sequence:
 
-1. Duyệt các `Meter.Id` trong registry để tìm meter request và số tổ hợp `method`, `status`, `uri` đang có.
-2. Kiểm tra exposition của Prometheus registry để xác định timer có `_count`, `_sum`, `_max` và bao nhiêu `_bucket`.
-3. Nhóm chuỗi ở Prometheus theo `instance` để xem số target đang scrape.
-4. Nhóm tiếp theo `uri` và `status` để tìm các giá trị tag có cardinality cao.
-5. Đối chiếu với cấu hình histogram, common tags và filter trong ứng dụng.
+1. Iterate `Meter.Id` entries in the registry to find request meters and current `method`, `status`, and `uri` combinations.
+2. Inspect the Prometheus registry exposition to see whether the timer has `_count`, `_sum`, `_max`, and how many `_bucket` series.
+3. Group series in Prometheus by `instance` to see how many targets are being scraped.
+4. Group further by `uri` and `status` to find high-cardinality tag values.
+5. Cross-check against histogram configuration, common tags, and filters in the application.
 
-Ví dụ, nếu mỗi JVM có 120 meter nhưng 8 instance cùng xuất dữ liệu, một meter timer có 15 bucket và các chuỗi tổng hợp khác có thể tạo ra hàng trăm chuỗi ở backend. Chênh lệch này là hệ quả của cách xuất và cách backend nhận dữ liệu; nó không nhất thiết chỉ ra registry bị rò rỉ meter.
+For example, if each JVM has 120 meters across 8 instances emitting data, a timer with 15 buckets and summary series can generate hundreds of series in the backend. This discrepancy is a natural consequence of export expansion and backend ingestion; it does not necessarily indicate a meter leak in the registry.
 
-Ngược lại, nếu `registry.getMeters().size()` tăng đều theo thời gian trong một JVM, hãy tìm code đăng ký meter với tag nhận giá trị động. Nếu số meter trong JVM ổn định nhưng chuỗi backend tăng, hãy xem xét số instance, bucket, percentile, nhãn scrape và retention.
+Conversely, if `registry.getMeters().size()` grows steadily over time within a single JVM, look for code registering meters with dynamic tag values. If the JVM meter count is stable while backend series grow, examine instance count, buckets, percentiles, scrape labels, and retention.
 
-## Những nhầm lẫn cần tránh
+## Confusions to avoid
 
-- **Một meter không đồng nghĩa một chuỗi:** timer và histogram có thể tạo nhiều metric series cho một định danh meter.
-- **Một meter name không đồng nghĩa một meter:** mỗi tổ hợp tag khác nhau tạo ra một định danh khác.
-- **Số meter trong một JVM không phải số meter toàn cụm:** mỗi instance có registry và vòng đời riêng.
-- **Nhãn target không nhất thiết là tag Micrometer:** Prometheus có thể thêm `instance`, `job` hoặc `pod` khi scrape.
-- **Số chuỗi hiện tại không phải toàn bộ chuỗi lịch sử:** backend giữ dữ liệu theo retention và có thể vẫn lưu chuỗi đã ngừng cập nhật.
-- **Giới hạn số meter không bảo đảm giới hạn số chuỗi:** một timer có histogram có thể tạo nhiều chuỗi dù chỉ chiếm một meter ID.
+- **One meter does not mean one series:** timers and histograms can produce multiple metric series for a single meter identity.
+- **One meter name does not mean one meter:** each distinct tag combination creates a separate identity.
+- **Meter count in one JVM is not cluster-wide meter count:** each instance has its own registry and lifecycle.
+- **Target labels are not necessarily Micrometer tags:** Prometheus can add `instance`, `job`, or `pod` during scraping.
+- **Current series count is not all historical series:** the backend keeps data per retention policy and may still hold series that stopped updating.
+- **Capping meter count does not guarantee capped series count:** a single histogram timer can emit many series while occupying only one meter ID.
 
-## Checklist thiết kế và vận hành
+## Design and operations checklist
 
-- [ ] Đã phân biệt số meter đang đăng ký trong từng JVM với số chuỗi backend lưu trữ.
-- [ ] Tag của từng meter có tập giá trị hữu hạn và có mục đích phân tích rõ ràng.
-- [ ] Route, status và loại lỗi được chuẩn hóa trước khi ghi nhận.
-- [ ] Không dùng ID, email, token, địa chỉ IP hoặc URL chứa dữ liệu định danh làm tag.
-- [ ] Histogram và percentile chỉ bật cho metric có nhu cầu vận hành cụ thể.
-- [ ] Common tags và nhãn target được tính vào ước lượng cardinality toàn cụm.
-- [ ] MeterFilter được cấu hình trước khi meter được tạo và có kiểm tra khi chạm giới hạn.
-- [ ] Đã kiểm tra exposition của exporter và thống kê chuỗi tại backend.
-- [ ] Đã theo dõi xu hướng số meter trong JVM và số chuỗi ở backend theo thời gian.
+- [ ] Distinguished registered meter count per JVM from backend-stored series count.
+- [ ] Each meter's tags have finite value sets and clear analytical purposes.
+- [ ] Routes, statuses, and error types are normalized before recording.
+- [ ] IDs, emails, tokens, IP addresses, or URLs with identifying data are not used as tags.
+- [ ] Histograms and percentiles are enabled only for metrics with specific operational needs.
+- [ ] Common tags and target labels are included in cluster-wide cardinality estimates.
+- [ ] `MeterFilter` is configured before meters are created and tested at threshold limits.
+- [ ] Exporter exposition and backend series statistics have been verified.
+- [ ] Trends of JVM meter count and backend series count are monitored over time.
 
-Thiết kế tag quyết định số định danh meter mà ứng dụng tạo ra; loại meter và exporter quyết định số chuỗi được biểu diễn; số instance cùng nhãn target quyết định quy mô dữ liệu toàn cụm. Theo dõi cả ba lớp sẽ giúp xác định đúng nguồn cardinality và giữ chi phí quan sát trong giới hạn vận hành.
+Tag design determines how many meter identities the application creates; meter type and exporter determine how many series are represented; instance count and target labels determine cluster-wide data scale. Tracking all three layers pinpoints the true source of cardinality and keeps observability costs within operational limits.

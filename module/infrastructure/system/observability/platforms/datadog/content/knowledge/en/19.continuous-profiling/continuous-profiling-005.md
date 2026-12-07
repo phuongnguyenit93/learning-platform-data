@@ -1,57 +1,57 @@
-# Điều tra cấp phát bộ nhớ, contention và phương thức tốn tài nguyên
+# Investigating Memory Allocations, Contention, and Resource-Heavy Methods
 
-Một phương thức xuất hiện nổi bật trong profile chưa tự là đoạn code phải sửa. Nó có thể được gọi rất nhiều vì traffic lớn, cấp phát đối tượng tạm thời hợp lệ, chờ một dependency hoặc đứng ở tầng cha của những phương thức mới thực sự dùng CPU. Điều tra bằng Continuous Profiling cần bắt đầu từ triệu chứng và loại tài nguyên, sau đó đi theo stack tới nguyên nhân có thể kiểm chứng.
+A method appearing prominently in a profile is not automatically code that must be changed. It may be called heavily due to high traffic, allocate valid temporary objects, wait on a dependency, or sit at a parent layer above methods that actually consume CPU. Investigating with Continuous Profiling should start from the symptom and resource type, then follow the stack toward a testable cause.
 
-Bài học này trình bày cách dùng Datadog để điều tra allocation, contention và phương thức tốn tài nguyên. Các ví dụ chủ yếu dùng Java, đồng thời giữ nguyên tắc rằng tên profile, cách thu mẫu và phạm vi hỗ trợ khác nhau giữa các runtime. Con số và stack trong bài là minh họa phân tích, không phải dữ liệu đã đo trên hệ thống thật.
+This lesson explains how to use Datadog to investigate allocations, contention, and resource-heavy methods. Examples primarily use Java while keeping the principle that profile names, sampling approaches, and support scope differ across runtimes. Numbers and stacks in this lesson are analytical illustrations, not measurements from a live system.
 
-## 1. Chuyển triệu chứng thành hướng điều tra
+## 1. Turn Symptoms into Investigation Directions
 
-Không bắt đầu bằng việc chọn frame rộng nhất của một profile bất kỳ. Trước hết xác định vấn đề người vận hành đang thấy:
+Do not start by picking the widest frame in an arbitrary profile. First identify what operators are observing:
 
-| Triệu chứng | Hướng dữ liệu nên xem trước |
+| Symptom | Data direction to check first |
 | --- | --- |
-| CPU tăng, throughput không tăng tương ứng | CPU profile và CPU/request |
-| GC tăng, heap có nhiều chu kỳ thu gom | Allocation count, allocated memory và runtime metrics |
-| Mức bộ nhớ còn sống tăng dài hạn | Live heap khi có hỗ trợ, xu hướng heap và retained objects |
-| Latency tăng trong khi CPU không cao | Wall time/timeline, trạng thái thread, waits và dependency |
-| Nhiều request chờ ở một tài nguyên dùng chung | Contention, lock owner, pool và queue |
-| Một phiên bản mới dùng tài nguyên hơn | So sánh profile trong workload tương đương |
+| CPU increases, throughput does not rise proportionally | CPU profile and CPU/request |
+| GC increases, heap shows frequent collection cycles | Allocation count, allocated memory, and runtime metrics |
+| Live memory rises over the long term | Live heap where supported, heap trends, and retained objects |
+| Latency rises while CPU is not high | Wall time/timeline, thread states, waits, and dependencies |
+| Many requests wait on a shared resource | Contention, lock owner, pools, and queues |
+| A new version uses more resources | Compare profiles under equivalent workloads |
 
-Một sự cố có thể có nhiều hướng cùng lúc. Ví dụ tạo quá nhiều đối tượng tạm thời gây GC, làm thread giữ lock lâu hơn và tăng thời gian chờ. Cần phân biệt tác nhân đầu với những hiệu ứng khuếch đại.
+An incident can involve multiple directions at once. For instance, creating too many temporary objects triggers GC, causing threads to hold locks longer and increasing wait time. You must separate the initial trigger from amplifying effects.
 
-Viết giả thuyết ban đầu có thể bị bác bỏ, chẳng hạn: “Phiên bản mới cấp phát thêm bộ đệm khi tạo response, làm tăng allocation/request và GC.” Giả thuyết này rõ hơn “Java bị chậm”.
+Write an initial falsifiable hypothesis, such as: “The new version allocates extra buffers when building responses, raising allocation/request and GC.” That hypothesis is clearer than “Java is slow.”
 
-## 2. Chốt phạm vi và chất lượng profile
+## 2. Lock In Scope and Profile Quality
 
-Trước khi đọc stack, ghi:
+Before reading stacks, record:
 
 ```text
-Service và môi trường
+Service and environment
 Application version
-Khoảng thời gian
-Host/container/process hoặc runtime identity
-Profile type và đơn vị
-JDK/runtime, SDK và profiler engine
-Workload trong khoảng đo
-Các thay đổi triển khai gần đó
+Time window
+Host/container/process or runtime identity
+Profile type and unit
+JDK/runtime, SDK, and profiler engine
+Workload during measurement window
+Recent deployment changes
 ```
 
-Kiểm tra profile có thực sự từ process bị ảnh hưởng và có giao với cửa sổ sự cố không. Một profile tổng hợp cả service có thể che một instance khác biệt hoặc gộp nhiều endpoint có workload rất khác.
+Verify that the profile actually comes from affected processes and overlaps the incident window. A service-wide aggregated profile can hide an outlier instance or mix multiple endpoints with very different workloads.
 
-Profile types và tính năng phụ thuộc runtime, phiên bản và engine. Đặc biệt, không áp ý nghĩa của Go Mutex/Block profile hoặc Python Lock Wait Time cho Java chỉ vì đều nói tới chờ tài nguyên. Kiểm tra loại dữ liệu đang có trong môi trường. [Tài liệu Profile Types](https://docs.datadoghq.com/profiler/profile_types/).
+Profile types and features depend on runtime, version, and engine. Specifically, do not apply the semantics of Go Mutex/Block profiles or Python Lock Wait Time to Java merely because both mention resource waiting. Check which data types exist in your environment. [Profile Types documentation](https://docs.datadoghq.com/profiler/profile_types/).
 
-Nếu thiếu loại profile cần điều tra, phân biệt rõ “không có bằng chứng về contention” với “nguồn thu hiện tại chưa quan sát loại contention đó”. Không có dữ liệu không đồng nghĩa thời gian chờ bằng 0.
+If a needed profile type is missing, distinguish “no evidence of contention” from “current collection does not observe that type of contention.” Missing data does not mean wait time is zero.
 
-## 3. Đọc đúng self, inclusive và kiểu hiển thị
+## 3. Read Self, Inclusive, and Display Modes Properly
 
-Hai số thường cần phân biệt:
+Two figures frequently need separating:
 
-| Góc nhìn | Ý nghĩa |
+| View | Meaning |
 | --- | --- |
-| Inclusive/total của frame | Tài nguyên của đường gọi gồm công việc bên dưới theo phép tổng hợp đang xem |
-| Self của phương thức | Phần quy về chính phương thức, không tính phần quy cho callee theo cách hiển thị đó |
+| Frame inclusive/total | Resource cost of the call path including underlying work under the current aggregation |
+| Method self | Portion attributed to the method itself, excluding work attributed to callees in that view |
 
-Ví dụ CPU profile minh họa:
+Illustrative CPU profile:
 
 ```text
 OrderController.list                 40% inclusive
@@ -60,163 +60,163 @@ OrderController.list                 40% inclusive
    └─ JsonWriter.write               11% inclusive
 ```
 
-Không cộng 40 + 36 + 25 + 11 rồi xem đó là tổng CPU. Các frame cha con có phần bao nhau. Nếu controller self rất thấp, sửa controller chỉ vì inclusive cao có thể không tác động vào công việc tốn CPU.
+Do not add 40 + 36 + 25 + 11 and treat that as total CPU. Parent and child frames overlap. If the controller's self cost is very low, modifying the controller solely because its inclusive weight is high may not touch the CPU-consuming work.
 
-Flame graph gộp các stack tương tự; nó không phải một timeline từ trái sang phải. Độ rộng còn phụ thuộc profile type đang chọn, chẳng hạn CPU hoặc allocated memory. Datadog cũng có top list theo self và các cách xem timeline/call graph để hỗ trợ những câu hỏi khác nhau. [Tài liệu Profile Visualizations](https://docs.datadoghq.com/profiler/profile_visualizations/).
+Flame graphs aggregate similar stacks; they are not left-to-right timelines. Width also depends on the chosen profile type, such as CPU or allocated memory. Datadog also provides top lists by self cost and timeline/call graph views to support different questions. [Profile Visualizations documentation](https://docs.datadoghq.com/profiler/profile_visualizations/).
 
-Với sampling, số liệu là bằng chứng thống kê theo cơ chế thu, không phải bản ghi đầy đủ mọi lần gọi hàm. Một hàm ngắn không thấy trong profile có thể do ít mẫu; một stack rộng cần được đọc cùng tổng lượng và workload.
+With sampling, figures are statistical evidence shaped by the collection mechanism, not a complete record of every function call. A short function absent from the profile may simply have few samples; a wide stack should be read alongside total volume and workload.
 
-## 4. Phân biệt allocation count với allocated bytes
+## 4. Distinguish Allocation Count from Allocated Bytes
 
-Hai câu hỏi không tương đương:
+Two questions are not equivalent:
 
-- Code tạo bao nhiêu đối tượng?
-- Code tạo tổng cộng bao nhiêu bytes trên heap?
+- How many objects does the code create?
+- How many total bytes does the code allocate on the heap?
 
-Ví dụ một đường gọi tạo rất nhiều đối tượng nhỏ, đường khác tạo ít mảng lớn. Chọn profile theo câu hỏi:
+For example, one call path creates huge numbers of small objects, while another creates a few large arrays. Pick the profile matching your question:
 
-| Quan sát | Khả năng cần kiểm tra |
+| Observation | What to examine |
 | --- | --- |
-| Allocation count cao, bytes không quá lớn | Boxing, wrapper, iterator hoặc cấu trúc nhỏ được tạo lặp |
-| Bytes cao, count vừa phải | Mảng/buffer/chuỗi lớn hoặc sao chép payload |
-| Cả count và bytes cao | Workload tăng, vòng lặp hoặc pipeline tạo nhiều đối tượng |
-| Allocation thấp nhưng memory process cao | Đối tượng giữ lâu hoặc nguồn bộ nhớ khác phạm vi profile |
+| High allocation count, modest bytes | Boxing, wrappers, iterators, or small structures created repeatedly |
+| High bytes, moderate count | Large arrays/buffers/strings or payload copying |
+| Both count and bytes high | Higher workload, loops, or pipelines creating many objects |
+| Low allocations yet high process memory | Long-lived objects or memory sources outside profile scope |
 
-Allocation profiles bao gồm cả những đối tượng có thể đã được thu hồi sau đó. Tổng bytes allocated trong một phút có thể lớn hơn heap max nhiều lần vì heap được sử dụng lại qua các lần GC.
+Allocation profiles include objects that may already have been reclaimed afterward. Total bytes allocated in one minute can be many times larger than max heap because heap space is reused across GC cycles.
 
-Ví dụ:
+Example:
 
 ```text
-Heap max của JVM:       2 GiB
-Allocated trong phút: 12 GiB theo nguồn profile
+JVM max heap:            2 GiB
+Allocated in the minute: 12 GiB per profile source
 ```
 
-Hai con số không mâu thuẫn. Không kết luận JVM đã đồng thời giữ 12 GiB đối tượng chỉ từ allocation trong một cửa sổ.
+The two numbers do not contradict each other. Do not conclude the JVM simultaneously retained 12 GiB of objects just from allocations in one window.
 
-## 5. Đi từ lớp đối tượng tới đường gọi nghiệp vụ
+## 5. Trace from Object Classes to Business Call Paths
 
-Khi thấy byte arrays, strings hoặc một lớp collection nổi bật, hỏi ai đã yêu cầu tạo chúng. Một lớp thư viện xuất hiện nhiều có thể là nơi thực hiện allocation, còn quyết định tạo dữ liệu nằm ở caller của ứng dụng.
+When byte arrays, strings, or a collection class stand out, ask who requested their creation. A heavily appearing library class may be where allocation happens, while the decision to construct the data lies in an application caller.
 
-Quy trình:
+Workflow:
 
-1. Chọn đúng allocated memory hoặc allocation count.
-2. Lọc service/version/process và cửa sổ liên quan.
-3. Tìm stack đóng góp lớn theo giá trị tuyệt đối.
-4. Đi ngược stack tới lớp ứng dụng.
-5. Kiểm tra vì sao đường gọi chạy nhiều và tạo dữ liệu lớn.
-6. Đối chiếu với endpoint hoặc tác vụ trong APM khi có liên kết phù hợp.
+1. Select allocated memory or allocation count appropriately.
+2. Filter by the relevant service/version/process and time window.
+3. Find stacks contributing heavily by absolute value.
+4. Walk up the stack to application classes.
+5. Check why that call path runs often or builds large data.
+6. Correlate with endpoints or operations in APM when appropriate linking exists.
 
-Stack minh họa:
+Illustrative stack:
 
 ```text
 OrderEndpoint.handle
 └─ OrderRenderer.render
    └─ PayloadFormatter.formatLine
-      ├─ Tạo chuỗi trung gian
-      └─ Sao chép bộ đệm
+      ├─ Intermediate string creation
+      └─ Buffer copying
 ```
 
-Câu hỏi cần mở code để xác nhận là: formatter có bị gọi lặp không, có tạo lại cấu hình không, có chuyển qua nhiều biểu diễn trung gian không và kích thước đầu vào ra sao. Profile không tự chứng minh một lệnh cấp phát cụ thể là dư thừa.
+Questions to verify in code: is the formatter called repeatedly, is configuration recreated, does data pass through multiple intermediate representations, and what are the input sizes? The profile alone does not prove a specific allocation is redundant.
 
-Không sửa trực tiếp thư viện chỉ vì frame ở đó rộng. Một thay đổi ở caller như tránh dựng dữ liệu không dùng hoặc giảm số lần chuyển đổi có thể giải quyết đúng nguyên nhân hơn.
+Do not immediately alter a library simply because its frame is wide. A change in the caller—such as avoiding building unused data or reducing conversion passes—often addresses the true cause better.
 
-## 6. Chuẩn hóa allocation theo workload
+## 6. Normalize Allocations by Workload
 
-Tổng allocation tăng có thể chỉ vì request tăng. Khi có nguồn request count cùng phạm vi:
+Total allocations can rise simply because requests increased. When a matching-scope request count is available:
 
 ```text
-Allocated bytes/request = allocated bytes trong cửa sổ
-                          / request count tương ứng
+Allocated bytes/request = allocated bytes in window
+                          / corresponding request count
 
-Objects/request = số đối tượng được ước lượng theo nguồn thu
-                  / request count tương ứng
+Objects/request = estimated objects per collection source
+                  / corresponding request count
 ```
 
-Kiểm tra nguồn profile có cung cấp giá trị đã được scale/weight hay chỉ sample count trước khi suy ra số đối tượng. Không tự nhân mỗi sample bằng một hằng số chưa được xác nhận.
+Check whether the profile source provides already scaled/weighted values or raw sample counts before deriving object counts. Do not multiply each sample by an unverified constant.
 
-Ví dụ các tổng trong hai cửa sổ 60 giây có cùng loại workload:
+Example totals across two 60-second windows with the same workload type:
 
-| Chỉ số | Trước | Sau |
+| Metric | Before | After |
 | --- | --- | --- |
-| Request | 6.000 | 6.000 |
-| Allocated memory theo profile | 12 GiB | 6 GiB |
-| Allocation/request | 2,048 MiB | 1,024 MiB |
+| Requests | 6,000 | 6,000 |
+| Profile allocated memory | 12 GiB | 6 GiB |
+| Allocation/request | 2.048 MiB | 1.024 MiB |
 
-Mức giảm allocation/request là 50%. Nếu cửa sổ sau chỉ có 3.000 request thì 6 GiB vẫn tương đương 2,048 MiB/request, chưa cho thấy cải thiện trên một request.
+The allocation/request reduction is 50%. If the later window only had 3,000 requests, 6 GiB would still equal 2.048 MiB/request, showing no per-request improvement.
 
-Cũng cần giữ cơ cấu endpoint và kích thước dữ liệu tương đương. Với service vừa có request ngắn vừa có batch lớn, chỉ chia tổng theo mọi request có thể tạo ra tỷ lệ khó diễn giải. Tách nhóm workload hoặc dùng đơn vị công việc phù hợp hơn.
+Also keep endpoint mix and payload sizes comparable. For a service handling both short requests and large batches, dividing total allocations across all requests can produce a hard-to-interpret ratio. Separate workload groups or use a more suitable unit of work.
 
-## 7. Allocation cao không tự là memory leak
+## 7. High Allocation Is Not Automatically a Memory Leak
 
-Tách hai hướng:
+Separate two directions:
 
-| Hiện tượng | Câu hỏi điều tra |
+| Symptom | Investigation question |
 | --- | --- |
-| Nhiều đối tượng tạm thời | Có thể giảm công việc tạo/sao chép để giảm CPU hoặc GC không? |
-| Đối tượng sống lâu tăng ngoài ý định | Cái gì đang giữ tham chiếu và vì sao không được giải phóng? |
+| Many temporary objects | Can creation/copying work be reduced to lower CPU or GC? |
+| Unintended growth of long-lived objects | What holds references and why are they not released? |
 
-Live heap profiling, khi được hỗ trợ, theo dõi đối tượng được chọn mẫu còn sống qua GC và giúp tìm dấu hiệu giữ bộ nhớ. Nó không tương đương một heap dump đầy đủ của mọi đối tượng. [Tài liệu Java profiler về allocation và live heap](https://docs.datadoghq.com/profiler/profiler_troubleshooting/java/).
+Live heap profiling, where supported, tracks sampled objects that survive GC and helps find retention clues. It is not equivalent to a full heap dump of every object. [Java profiler documentation on allocations and live heap](https://docs.datadoghq.com/profiler/profiler_troubleshooting/java/).
 
-Để đặt giả thuyết leak, đối chiếu:
+To form a leak hypothesis, cross-check:
 
-- Mức heap sau những đợt thu gom phù hợp có tiếp tục tăng không.
-- Traffic, cache warmup, queue backlog và dữ liệu nghiệp vụ có tăng hợp lệ không.
-- Một nhóm lớp/stack có số lượng hoặc lượng bộ nhớ sống tăng lặp qua nhiều cửa sổ không.
-- Restart có chỉ làm mất triệu chứng tạm thời không.
+- Whether heap after appropriate collection cycles continues climbing.
+- Whether traffic, cache warm-up, queue backlogs, and legitimate business data grew.
+- Whether a class/stack group shows rising live count or live bytes across multiple windows.
+- Whether restarts only temporarily clear the symptom.
 
-Allocation stack cho biết đường tạo đối tượng, chưa chắc là nơi đang giữ tham chiếu. Một cache, listener registry hoặc task queue có thể giữ đối tượng được tạo ở chỗ khác. Khi cần xác nhận, dùng khả năng phân tích retained objects/đường tham chiếu hoặc heap diagnostics theo công cụ và quyền của môi trường.
+An allocation stack shows where objects are created, not necessarily where references are retained. A cache, listener registry, or task queue may retain objects allocated elsewhere. When confirmation is needed, use retained-object/reference-path analysis or heap diagnostics permitted by your tools and environment.
 
-Không tạo heap dump theo lịch trên mọi instance chỉ vì allocation tăng. Chọn thời điểm và phạm vi theo giả thuyết, vì dump có thể tốn tài nguyên và chứa dữ liệu ứng dụng.
+Do not schedule heap dumps across all instances simply because allocations rose. Pick timing and scope based on a hypothesis, because dumps can consume resources and contain application data.
 
-## 8. Phân biệt CPU-bound với chờ tài nguyên
+## 8. Distinguish CPU-Bound Work from Resource Waiting
 
-CPU profile trả lời nơi dùng CPU được quan sát, còn wall time/timeline và các sự kiện chờ hỗ trợ câu hỏi về latency. Một phương thức dùng ít CPU nhưng có thời gian chờ dài vẫn có thể là nút nghẽn request.
+CPU profiles answer where observed CPU is spent, whereas wall time/timeline and wait events support latency questions. A method using very little CPU yet experiencing long waits can still be the request bottleneck.
 
-Ví dụ:
+Example:
 
 ```text
 Request duration: 800 ms
-CPU quy về công việc request: nhỏ
-Nhiều stack tại bước xin connection hoặc chờ tài nguyên
+CPU attributed to request work: small
+Many stacks at acquiring connections or waiting on resources
 ```
 
-Đây là hướng điều tra chờ, không phải bằng chứng cần tối ưu phép tính. Đối chiếu pool/queue, thread state và dependency.
+This points to a wait investigation, not evidence to optimize arithmetic. Cross-check pools/queues, thread states, and dependencies.
 
-Ngược lại, nếu CPU cao, các stack tính toán chiếm phần lớn profile và throughput bão hòa, hãy kiểm tra thuật toán, công việc lặp và giới hạn CPU trước khi tăng thread pool.
+Conversely, if CPU is high, compute stacks dominate the profile, and throughput is saturated, inspect algorithms, repeated work, and CPU limits before increasing thread pools.
 
-Tổng CPU time của nhiều thread có thể lớn hơn elapsed time của cửa sổ. Ví dụ hai thread đều chạy CPU trong 30 giây có tổng 60 CPU-seconds trong 30 giây elapsed. Không dùng tổng đó làm latency của một request.
+Total CPU time across multiple threads can exceed the window's elapsed time. For example, two threads each running on CPU for 30 seconds total 60 CPU-seconds in 30 elapsed seconds. Do not treat that sum as a single request's latency.
 
-## 9. Contention là tranh chấp, không đồng nghĩa mọi dạng chờ
+## 9. Contention Is Competing Access, Not Every Kind of Wait
 
-Một số dạng chờ thường gặp:
+Common forms of waiting:
 
-| Dạng | Ví dụ | Bằng chứng nên lấy |
+| Form | Example | Evidence to collect |
 | --- | --- | --- |
-| Monitor/lock contention | Nhiều worker tranh một khóa dùng chung | Stack chờ, lock owner, vùng giữ khóa |
-| Pool saturation | Hết connection hoặc worker | Active/limit, pending, acquire time, timeout |
-| Dependency I/O | Chờ database hoặc HTTP ngoài | Trace dependency, network và server-side evidence |
-| Queue/backpressure | Tác vụ chờ đến lượt | Queue length, queue time, throughput |
-| Chờ bình thường | Worker đợi công việc mới | Pool idle, workload và trạng thái thread |
+| Monitor/lock contention | Multiple workers compete for a shared lock | Wait stacks, lock owner, locked region |
+| Pool saturation | Exhausted connections or workers | Active/limit, pending, acquire time, timeouts |
+| Dependency I/O | Waiting on database or external HTTP | Dependency traces, network, and server-side evidence |
+| Queue/backpressure | Tasks waiting their turn | Queue length, queue time, throughput |
+| Normal idle waiting | Workers waiting for new work | Idle pool, workload, and thread state |
 
-Trong Java, một thread `WAITING` không tự là lỗi. `BLOCKED` có nghĩa cụ thể về chờ monitor; không nên dùng nó làm nhãn cho mọi I/O wait. Đọc stack và vai trò của thread.
+In Java, a `WAITING` thread is not automatically an error. `BLOCKED` specifically relates to waiting for a monitor; do not label all I/O waits as `BLOCKED`. Read both the stack and the thread's role.
 
-Ở profiler Java, dùng wall time/timeline và các sự kiện hoặc insights được môi trường hỗ trợ để khoanh vùng contention. Không yêu cầu phải có một menu mang tên “Mutex” chỉ vì ví dụ của runtime khác dùng tên đó.
+In the Java profiler, use wall time/timeline and supported events or insights to narrow down contention. Do not insist on finding a menu literally named “Mutex” just because an example from another runtime uses that name.
 
-Một dấu hiệu đáng chú ý là nhiều request cùng dừng ở một điểm trong khi chủ sở hữu tài nguyên tiếp tục làm việc lâu. Muốn sửa đúng, cần tìm cả nơi chờ lẫn nơi giữ tài nguyên.
+A noteworthy sign is many requests stopping at the same point while the resource owner keeps working for a long time. To fix it properly, find both where threads wait and what holds the resource.
 
-## 10. Điều tra người chờ và người giữ lock
+## 10. Investigate Both the Waiter and the Lock Holder
 
-Stack của thread chờ có thể chỉ tới dòng vào `synchronized` hoặc một thao tác khóa. Nhưng nguyên nhân làm chờ lâu thường nằm bên trong critical section hoặc ở thread đang giữ khóa.
+A waiting thread's stack may point to entering a `synchronized` block or lock operation. Yet the cause of long waits usually sits inside the critical section or in the thread currently holding the lock.
 
-Lần theo:
+Trace through:
 
-1. Những thread nào đang chờ cùng tài nguyên?
-2. Ai đang giữ lock hoặc tài nguyên đó tại thời điểm quan sát?
-3. Bên trong vùng giữ khóa đang tính toán, gọi I/O, log hay chờ tài nguyên khác?
-4. Vùng khóa có bảo vệ nhiều công việc hơn mức cần thiết không?
-5. Có chu trình chờ hoặc thứ tự lấy khóa không nhất quán không?
+1. Which threads are waiting on the same resource?
+2. Who holds that lock or resource at the time of observation?
+3. Inside the locked region, is code computing, doing I/O, logging, or waiting on another resource?
+4. Does the locked region protect more work than necessary?
+5. Is there a wait cycle or inconsistent lock-acquisition order?
 
-Ví dụ code minh họa cần điều tra:
+Illustrative code needing investigation:
 
 ```java
 synchronized (sharedLock) {
@@ -225,174 +225,174 @@ synchronized (sharedLock) {
 }
 ```
 
-Nếu remote call chậm, lock có thể bị giữ lâu và các request khác phải chờ. Tuy nhiên, không được đơn giản kéo `refreshFromRemoteService()` ra ngoài rồi coi là đã sửa: thứ tự cập nhật, dữ liệu stale, gọi lặp và tính nguyên tử có thể thay đổi. Cần thiết kế lại theo hợp đồng đồng bộ của ứng dụng và kiểm thử concurrency phù hợp.
+If the remote call is slow, the lock can be held for a long time and other requests must wait. However, you cannot simply pull `refreshFromRemoteService()` outside the lock and consider it fixed: update ordering, stale data, duplicate calls, and atomicity could break. Redesign according to the application's synchronization contract and run appropriate concurrency tests.
 
-Thread dump hoặc công cụ quản lý thread có thể bổ sung lock owner và quan hệ chờ. Trong Java, deadlock là chu trình chờ tài nguyên, không chỉ là nhiều thread bị chặn. Chẳng hạn `ThreadMXBean` có khả năng phát hiện các chu trình nhất định của platform threads, với giới hạn rõ theo API. [Tài liệu ThreadMXBean](https://docs.oracle.com/en/java/javase/21/docs/api/java.management/java/lang/management/ThreadMXBean.html).
+Thread dumps or thread management tools can supplement lock owner and wait relationships. In Java, a deadlock is a cycle of resource waits, not merely many blocked threads. For instance, `ThreadMXBean` can detect certain cycles among platform threads within documented API limits. [ThreadMXBean documentation](https://docs.oracle.com/en/java/javase/21/docs/api/java.management/java/lang/management/ThreadMXBean.html).
 
-## 11. Đọc thời gian chờ theo đúng đơn vị
+## 11. Read Wait Time in the Right Unit
 
-Một tổng thời gian chờ qua nhiều thread không bằng độ trễ của một request.
+Total wait time summed across multiple threads does not equal the latency of a single request.
 
-Ví dụ 8 thread đều chờ một lock trong 5 giây:
-
-```text
-Elapsed của khoảng quan sát:       5 giây
-Tổng thread-wait time lý tưởng:   40 thread-seconds
-```
-
-Nếu nguồn dữ liệu cộng thời gian theo thread, tổng có thể vượt độ dài cửa sổ. Điều này không có nghĩa một request đã chờ 40 giây.
-
-Khi xem profile chờ, xác nhận:
-
-| Điều cần biết | Vì sao |
-| --- | --- |
-| Đơn vị là event count, duration hay sample weight | Không thể dùng thay cho nhau |
-| Tổng hợp theo thread hay request | Tránh nhầm concurrency với latency |
-| Có ngưỡng thu sự kiện không | Những lần chờ ngắn có thể không được ghi |
-| Sự kiện được ghi ở lúc bắt đầu hay kết thúc | Một đoạn chờ còn kéo dài có thể chưa được biểu diễn như mong đợi |
-| Profile scope là process, endpoint hay span | Công việc nền không tự thuộc request đang điều tra |
-
-Không lấy một quy tắc về lúc ghi event của Go rồi áp cho Java. Đọc định nghĩa nguồn thu, đặc biệt khi ứng dụng đang treo và cần chứng minh deadlock bằng công cụ chuyên biệt.
-
-## 12. Dùng Automated Analysis như đầu mối
-
-Datadog Automated Analysis có thể chỉ ra các mẫu như high lock contention, GC overhead, allocation stall hoặc vấn đề thread theo runtime và nguồn dữ liệu được hỗ trợ. Đây là tập heuristic có ngữ cảnh, không thay bằng chứng xác nhận nguyên nhân. [Tài liệu Automated Analysis](https://docs.datadoghq.com/profiler/automated_analysis/).
-
-Với mỗi insight, ghi:
+Suppose 8 threads each wait on a lock for 5 seconds:
 
 ```text
-Insight quan sát được
-Phạm vi service/process/time
-Stack hoặc timeline liên quan
-Tác động ứng dụng cùng thời gian
-Giả thuyết có thể giải thích
-Dữ liệu cần thêm để xác nhận
+Observation window elapsed time:  5 seconds
+Ideal total thread-wait time:     40 thread-seconds
 ```
 
-Không có insight không chứng minh hệ thống khỏe. Quy tắc có thể không áp dụng, thiếu dữ liệu, chưa vượt ngưỡng hoặc vấn đề nằm ngoài mẫu mà công cụ nhận diện.
+If the data source sums time per thread, the total can exceed the window length. That does not mean one request waited 40 seconds.
 
-Với ứng dụng dùng virtual threads, kiểm tra công cụ và phiên bản runtime. Các bộ đếm/platform-thread diagnostics không tự mô tả mọi virtual thread. Không suy “ít platform threads nên không contention” khi ứng dụng vẫn có thể chờ lock, connection hoặc downstream.
+When inspecting wait profiles, confirm:
 
-## 13. Tìm phương thức đáng sửa bằng tác động và khả năng thay đổi
-
-Không phải hotspot lớn nhất luôn đem lại lợi ích lớn nhất sau sửa. Xếp ưu tiên bằng nhiều câu hỏi:
-
-| Tiêu chí | Câu hỏi |
+| What to verify | Why |
 | --- | --- |
-| Đóng góp tuyệt đối | Tốn bao nhiêu CPU/bytes/wait trong phạm vi đo? |
-| Tác động người dùng | Nó nằm trên endpoint quan trọng hay công việc nền ít khẩn cấp? |
-| Công việc có cần thiết không | Có tạo hoặc xử lý dữ liệu không được dùng không? |
-| Khả năng sửa | Nhóm sở hữu caller, cấu hình hay thư viện liên quan không? |
-| Rủi ro correctness | Sửa có đổi tiền tệ, thứ tự, cache hay đồng bộ không? |
-| Hiệu quả kỳ vọng | Giảm công việc thật hay chỉ chuyển chi phí sang nơi khác? |
+| Whether unit is event count, duration, or sample weight | Cannot be used interchangeably |
+| Whether aggregated by thread or request | Avoid confusing concurrency with latency |
+| Whether there is an event capture threshold | Short waits may go unrecorded |
+| Whether events are recorded at start or end | An ongoing hang might not yet appear as expected |
+| Whether profile scope is process, endpoint, or span | Background work does not automatically belong to the investigated request |
 
-Một phương thức cha có 60% inclusive nhưng self thấp có thể cần đi sâu hơn. Một phương thức self 8% với công việc lặp rõ ràng, ảnh hưởng mọi request và dễ giữ correctness có thể là ứng viên tốt hơn.
+Do not take a Go event-recording rule and apply it to Java. Read the collector's definition, especially when an application is hung and deadlock needs specialized tools to prove.
 
-Các hướng cần xem xét theo bằng chứng:
+## 12. Use Automated Analysis as a Lead
 
-- Tránh tạo kết quả trung gian không cần dùng.
-- Tránh dựng lại cấu hình/bộ phân tích không thay đổi ở đường nóng khi có cách dùng chung an toàn.
-- Chọn thuật toán hoặc cấu trúc dữ liệu phù hợp với kích thước đầu vào.
-- Giảm phạm vi dữ liệu cần map/serialize.
-- Thiết kế lại vùng đồng bộ để giảm giữ tài nguyên nhưng vẫn giữ tính đúng.
+Datadog Automated Analysis can surface patterns such as high lock contention, GC overhead, allocation stalls, or thread issues depending on supported runtimes and data sources. These are context-aware heuristics, not substitutes for causal verification. [Automated Analysis documentation](https://docs.datadoghq.com/profiler/automated_analysis/).
 
-Không tự dùng object pooling hoặc `ThreadLocal` cho mọi allocation. Những cách đó có thể tăng thời gian sống đối tượng, giữ bộ nhớ lâu hơn và tạo vấn đề đồng bộ/lifecycle mới. Mục tiêu là giảm công việc ngoài ý định, không chỉ làm một chỉ số allocation trông thấp.
+For each insight, record:
 
-## 14. Một ca minh họa kết hợp allocation và contention
+```text
+Observed insight
+Service/process/time scope
+Related stack or timeline
+Concurrent application impact
+Plausible hypothesis
+Additional data required to confirm
+```
 
-Giả sử sau release, `GET /orders` tăng latency, CPU và GC. Nhóm có các bằng chứng:
+No insights does not prove the system is healthy. Rules may not apply, data may be missing, thresholds may not be met, or the problem may fall outside recognized patterns.
 
-| Bằng chứng | Suy luận ban đầu |
+For applications using virtual threads, verify tool and runtime versions. Platform-thread counters/diagnostics do not automatically describe all virtual threads. Do not infer “few platform threads means no contention” when the app can still wait on locks, connections, or downstream calls.
+
+## 13. Prioritize Methods Worth Fixing by Impact and Changeability
+
+The largest hotspot does not always yield the biggest gain after a fix. Prioritize using multiple questions:
+
+| Criterion | Question |
 | --- | --- |
-| Allocated memory tăng trên mỗi request | Có công việc tạo dữ liệu thêm hoặc dữ liệu lớn hơn |
-| Stack tập trung ở `OrderRenderer` và `PayloadFormatter` | Cần xem đường tạo response |
-| Nhiều worker chờ vùng dùng formatter chung | Có khả năng contention của tài nguyên dùng chung |
-| Thread giữ lock làm format và sao chép payload | Vùng giữ khóa chứa công việc đáng kể |
-| Heap sau các lần thu gom phù hợp tương đối ổn định | Chưa có bằng chứng rõ về leak dài hạn trong cửa sổ này |
+| Absolute contribution | How much CPU/bytes/wait does it consume in the measured scope? |
+| User impact | Is it on a critical endpoint or less urgent background work? |
+| Necessity of work | Is data being created or processed without being used? |
+| Feasibility of fix | Does the team own the caller, config, or relevant library? |
+| Correctness risk | Could changing it affect currency, ordering, caching, or synchronization? |
+| Expected payoff | Does it genuinely eliminate work or merely shift cost elsewhere? |
 
-Mở code, giả sử nhóm xác nhận formatter vừa tạo nhiều biểu diễn trung gian vừa đồng bộ cả thao tác tạo payload. Đây là kết quả xác nhận từ code và dữ liệu; chỉ profile rộng ở formatter chưa đủ cho kết luận đó.
+A parent method with 60% inclusive yet low self weight likely warrants drilling deeper. A method with 8% self weight doing clearly redundant work, affecting every request, and safe to change may be a better candidate.
 
-Nhóm thiết kế lại để bỏ một bước sao chép không cần thiết và giảm vùng chia sẻ theo hợp đồng concurrency đã kiểm thử. Sau đó so sánh cùng 6.000 request trong mỗi cửa sổ 60 giây:
+Evidence-based directions to consider:
 
-| Chỉ số minh họa | Trước | Sau |
+- Avoid constructing unused intermediate results.
+- Avoid rebuilding static configs/parsers on hot paths when safe sharing is possible.
+- Choose algorithms or data structures suited to input sizes.
+- Narrow the scope of data mapped or serialized.
+- Redesign synchronized regions to reduce resource hold times while keeping correctness.
+
+Do not blindly apply object pooling or `ThreadLocal` to every allocation. Those approaches can extend object lifetimes, hold memory longer, and introduce new synchronization/lifecycle bugs. The goal is eliminating unintended work, not just making an allocation metric look lower.
+
+## 14. An Illustrative Case Combining Allocation and Contention
+
+Suppose after a release, `GET /orders` shows higher latency, CPU, and GC. The team gathers evidence:
+
+| Evidence | Initial deduction |
+| --- | --- |
+| Allocated memory per request increased | Extra data creation or larger payloads |
+| Stacks concentrate in `OrderRenderer` and `PayloadFormatter` | Inspect response-building path |
+| Many workers wait on a region using a shared formatter | Likely contention on a shared resource |
+| The lock-holding thread formats and copies payloads | Critical section contains substantial work |
+| Heap after appropriate collections stays relatively steady | No clear evidence of a long-term leak in this window |
+
+Inspecting code, suppose the team confirms the formatter creates multiple intermediate representations while synchronizing the entire payload build. That confirmation comes from code and data; a wide formatter frame alone would not suffice for that conclusion.
+
+The team redesigns it to eliminate an unnecessary copy and shrink the shared section under a tested concurrency contract. They then compare the same 6,000 requests across 60-second windows:
+
+| Illustrative metric | Before | After |
 | --- | --- | --- |
-| CPU time của phạm vi đo | 120 CPU-seconds | 90 CPU-seconds |
+| CPU time in measured scope | 120 CPU-seconds | 90 CPU-seconds |
 | CPU/request | 20 ms | 15 ms |
 | Allocated memory | 12 GiB | 6 GiB |
-| Tổng thời gian chờ theo nguồn quan sát | 18 thread-seconds | 6 thread-seconds |
-| HTTP p95 từ nguồn traffic phù hợp | 450 ms | 320 ms |
+| Total wait time per observed source | 18 thread-seconds | 6 thread-seconds |
+| HTTP p95 from matching traffic source | 450 ms | 320 ms |
 
-Có thể báo CPU/request giảm 25%, allocation/request giảm 50% trong ca thử. p95 giảm được xác nhận bằng phân bố request, không tính bằng cách trừ tổng CPU hoặc tổng thread-wait time.
+You can report CPU/request fell 25% and allocation/request fell 50% in the test case. The p95 improvement is confirmed from request distributions, not by subtracting total CPU or thread-wait time.
 
-Vẫn phải kiểm tra kết quả response, thứ tự dữ liệu, các lỗi cạnh tranh và memory sống lâu. Một cách tái sử dụng buffer sai có thể làm nhanh hơn nhưng trả nhầm dữ liệu giữa request; performance không thay cho correctness.
+You must still verify response accuracy, data ordering, race bugs, and long-lived memory. Improper buffer reuse could make things faster while returning corrupted data between requests; performance never replaces correctness.
 
-## 15. So sánh profile trước và sau đúng cách
+## 15. Compare Profiles Before and After Properly
 
-Datadog hỗ trợ so sánh profile hoặc tập profile theo thời gian và tag, chẳng hạn version hoặc nhóm canary. Chọn cùng loại phép đo và workload tương đương để diễn giải thay đổi. [Tài liệu Compare Profiles](https://docs.datadoghq.com/profiler/compare_profiles/).
+Datadog supports comparing profiles or profile sets across time and tags, such as version or canary groups. Pick the same measurement type and equivalent workloads to interpret changes. [Compare Profiles documentation](https://docs.datadoghq.com/profiler/compare_profiles/).
 
-Trước khi kết luận, đối chiếu:
+Before concluding, check:
 
-- Thời lượng và mức đầy đủ của cửa sổ thu.
-- Request rate, endpoint mix và kích thước dữ liệu.
-- Số process, CPU/memory limit và hiện tượng throttling.
-- JDK, GC, SDK/profiler engine và cấu hình sampling/events.
-- Warmup, JIT, cache state và hoạt động batch.
+- Duration and completeness of collection windows.
+- Request rate, endpoint mix, and payload sizes.
+- Process count, CPU/memory limits, and throttling.
+- JDK, GC, SDK/profiler engine, and sampling/event configurations.
+- Warm-up, JIT, cache state, and batch activity.
 
-Giữ cả tỷ trọng lẫn lượng tuyệt đối. Ví dụ phương thức A giảm từ 40% xuống 30% không chắc dùng ít CPU hơn nếu tổng CPU tăng gấp đôi. Ngược lại, tỷ trọng A tăng có thể vì phần khác đã được tối ưu mạnh hơn trong khi CPU của A vẫn giảm.
+Keep both relative shares and absolute quantities. For instance, method A dropping from 40% to 30% does not necessarily use less CPU if total CPU doubled. Conversely, A's share rising could occur because another area was heavily optimized while A's absolute CPU still fell.
 
-Nếu framework/library đổi tên stack giữa hai version, một frame biến mất chưa chắc công việc biến mất. Kiểm tra call path tương đương và tổng tài nguyên của thao tác nghiệp vụ.
+If a framework/library renames stack frames between two versions, a disappearing frame does not guarantee the work vanished. Check equivalent call paths and total resources for the business operation.
 
-Màu so sánh chỉ thể hiện chênh lệch theo phép đo và tập profile đang chọn. Nó không tự nói thay đổi là tốt hay xấu đối với người dùng.
+Comparison colors only show differences under the chosen measurement and profile set. They do not automatically tell you whether a change is good or bad for users.
 
-## 16. Kiểm chứng bằng traces, metrics và ca chức năng
+## 16. Verify with Traces, Metrics, and Functional Tests
 
-Sau tối ưu, kiểm tra đồng thời:
+After optimizing, verify simultaneously:
 
-| Nhóm | Điều cần đạt |
+| Area | Criterion to meet |
 | --- | --- |
-| Correctness | Dữ liệu, thứ tự, tính nguyên tử và xử lý lỗi vẫn đúng |
-| Request | Latency, timeout, error và throughput cải thiện hoặc không thoái lui ngoài ý định |
-| Tài nguyên | CPU/request, allocation/request hoặc mức chờ thay đổi đúng giả thuyết |
-| Memory dài hạn | Không đổi allocation thấp thành giữ đối tượng lâu không kiểm soát |
-| Downstream | Không tăng đột biến query/connection hoặc tải dịch vụ khác |
-| Observability | Profile/traces còn nhận diện đúng version và phạm vi |
+| Correctness | Data, ordering, atomicity, and error handling remain valid |
+| Requests | Latency, timeouts, errors, and throughput improve or do not regress unexpectedly |
+| Resources | CPU/request, allocation/request, or waiting changes in line with the hypothesis |
+| Long-term memory | Low allocations did not trade off into unbounded object retention |
+| Downstream | No spikes in queries/connections or load on other services |
+| Observability | Profiles/traces still identify the right version and scope |
 
-Với thay đổi concurrency, có ca nhiều request chạy đồng thời và ca thất bại/hủy/timeout, không chỉ kiểm thử một thread. Với thay đổi định dạng, kiểm tra dữ liệu biên, charset, timezone hoặc độ chính xác theo hợp đồng thực tế.
+For concurrency changes, include multi-request concurrent tests as well as failure/cancellation/timeout cases, not only single-threaded tests. For formatting changes, test edge-case inputs, charsets, timezones, and precision per the actual contract.
 
-Chỉ mở rộng sau khi dữ liệu đủ đại diện cho mục tiêu. Giữ cách khôi phục và tiếp tục quan sát các chu kỳ tải quan trọng. Một benchmark ngắn không đại diện cho cache tăng qua nhiều giờ hoặc một batch cuối ngày.
+Expand rollout only after data sufficiently represents the target. Keep a rollback path and continue observing critical load cycles. A short benchmark does not represent caches growing over hours or an end-of-day batch.
 
-## 17. Những kết luận dễ sai
+## 17. Conclusions Easy to Get Wrong
 
-| Kết luận vội | Cách kiểm tra lại |
+| Hasty conclusion | Re-check |
 | --- | --- |
-| Allocated bytes lớn hơn heap max nên đo sai | Allocation trong cửa sổ gồm cả đối tượng đã thu hồi |
-| Allocation cao là memory leak | Xem live/retained memory và đường giữ tham chiếu |
-| `byte[]` là lớp cần sửa | Đi ngược stack tới caller tạo payload/buffer |
-| Frame inclusive lớn là phương thức tự dùng nhiều CPU | Đọc self và callee |
-| CPU thấp nên ứng dụng không có vấn đề | Xem waits, queue và dependency |
-| Nhiều WAITING là deadlock | Xem vai trò thread, owner và chu trình chờ |
-| Tổng wait 40 giây nghĩa mỗi request chậm 40 giây | Phân biệt tổng theo thread và elapsed/request latency |
-| Không có contention event nên không chờ | Kiểm tra support, threshold và cơ chế thu |
-| Đổi màu từ đỏ sang xanh là tối ưu thành công | Đối chiếu workload, đơn vị và tác động người dùng |
-| Tăng pool hoặc bỏ synchronized sẽ giải quyết mọi contention | Giữ hợp đồng correctness và khả năng tài nguyên |
-| Giảm allocation chắc chắn giảm RSS ngay | Lifetime, GC và memory ngoài heap còn ảnh hưởng |
-| Không còn hotspot là không còn chi phí | Công việc có thể chuyển sang stack hoặc tài nguyên khác |
+| Allocated bytes exceeds max heap so measurement is broken | Allocations in a window include reclaimed objects |
+| High allocation equals a memory leak | Check live/retained memory and reference-holding paths |
+| `byte[]` is the class to fix | Walk up the stack to the caller creating payloads/buffers |
+| Large inclusive frame means the method uses lots of CPU itself | Read self weight and callees |
+| Low CPU means the app has no problem | Check waits, queues, and dependencies |
+| Many WAITING threads mean deadlock | Check thread roles, owners, and wait cycles |
+| 40s total wait means each request waited 40s | Distinguish per-thread sums from elapsed/request latency |
+| No contention events means no waiting | Check support, thresholds, and collection mechanism |
+| Color shifting from red to green means successful optimization | Cross-check workload, units, and user impact |
+| Raising pool sizes or removing synchronized solves all contention | Maintain correctness contracts and resource capacity |
+| Lowering allocations immediately reduces RSS | Object lifetimes, GC, and off-heap memory also affect RSS |
+| Hotspot gone means cost is gone | Work may have shifted to another stack or resource |
 
-## 18. Bài thực hành
+## 18. Lab Exercise
 
-Dùng một service thử nghiệm đã có profiling phù hợp, APM và runtime metrics. Chọn một luồng có thể tạo tải có kiểm soát, không chứa dữ liệu nhạy cảm.
+Use a test service with appropriate profiling, APM, and runtime metrics enabled. Choose a flow where you can generate controlled load without sensitive data.
 
-Thực hiện:
+Execute:
 
-1. Ghi triệu chứng, phạm vi service/version/process và profile types hỗ trợ.
-2. Chọn baseline và cửa sổ có vấn đề với workload có thể so sánh.
-3. Đọc CPU, allocation count và allocated memory theo nguồn hiện có.
-4. Đi từ frame thư viện tới một caller nghiệp vụ có thể giải thích.
-5. Phân biệt đối tượng tạm thời với dấu hiệu giữ bộ nhớ dài hạn.
-6. Với nhánh contention, xác định người chờ, tài nguyên và owner hoặc dữ liệu còn thiếu.
-7. Đặt một giả thuyết có thể kiểm chứng, chọn một thay đổi có phạm vi nhỏ.
-8. Kiểm tra correctness và concurrency tương ứng với thay đổi.
-9. So sánh trước/sau bằng lượng tuyệt đối, chỉ số trên mỗi đơn vị công việc và tác động request.
-10. Viết kết luận phân biệt quan sát, giả thuyết, phần đã xác nhận và giới hạn còn lại.
+1. Record the symptom, service/version/process scope, and supported profile types.
+2. Select a baseline and an issue window with comparable workloads.
+3. Inspect CPU, allocation count, and allocated memory from available sources.
+4. Walk from a library frame up to an explainable business caller.
+5. Distinguish temporary objects from signs of long-term memory retention.
+6. For a contention branch, identify the waiter, resource, and owner or missing data.
+7. Formulate a testable hypothesis and pick a small-scoped change.
+8. Verify correctness and concurrency relevant to the change.
+9. Compare before/after using absolute amounts, per-work-unit metrics, and request impact.
+10. Write a conclusion separating observations, hypothesis, confirmed findings, and remaining limits.
 
-Bài thực hành đạt mục tiêu khi có thể dùng profile để giải thích một đường tiêu thụ tài nguyên cụ thể, xác định vì sao nó ảnh hưởng hệ thống và chứng minh thay đổi đã giảm công việc hoặc thời gian chờ mà vẫn giữ đúng hành vi ứng dụng.
+The lab succeeds when you can use profiles to explain a concrete resource-consumption path, show why it affects the system, and prove the change reduced work or wait time while preserving application behavior.

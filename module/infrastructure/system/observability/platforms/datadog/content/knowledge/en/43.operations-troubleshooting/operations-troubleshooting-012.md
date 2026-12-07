@@ -1,224 +1,224 @@
-# Lập sổ tay vận hành và kiểm tra phục hồi đường telemetry
+# Creating operational runbooks and telemetry recovery verification
 
-Đường telemetry là hệ thống đưa metrics, logs, traces và profiles từ nguồn phát sinh tới nơi có thể truy vấn, hiển thị và phát cảnh báo. Khi đường này lỗi, ứng dụng nghiệp vụ vẫn có thể chạy nhưng người vận hành mất một phần khả năng nhìn thấy trạng thái của nó.
+The telemetry pipeline is the system carrying metrics, logs, traces, and profiles from their origin to where they can be queried, visualized, and alerted on. When this pipeline fails, business applications may still run smoothly while operators lose visibility into their state.
 
-Một sổ tay vận hành hữu ích phải giúp người trực xác định phạm vi, tìm điểm đứt, phục hồi đúng thành phần và chứng minh dữ liệu đã trở lại đúng nghĩa. Việc Agent hoặc Worker chạy lại chỉ là một mốc. Dữ liệu mới có thể đã tới trong khi backlog chưa xả hết, một số event đã mất hoặc retry đã tạo bản ghi trùng.
+A useful operational runbook must help on-call engineers scope impact, locate the break, recover the exact failing component, and prove telemetry returned with accurate meaning. Seeing an Agent or Worker restart is just one milestone. New data may arrive while backlogs have not yet drained, events were lost, or retries produced duplicate records.
 
-Bài học xây dựng sổ tay theo đường đi tín hiệu trong Datadog và các Agent, SDK, Collector hoặc pipeline liên quan. Phần kiểm tra phục hồi dùng các thử nghiệm có phạm vi và bằng chứng trước–trong–sau lỗi, không giả định mọi đường gửi đều có cùng khả năng lưu đệm và phát lại.
+This lesson builds runbooks mapped to signal paths across Datadog and related Agents, SDKs, Collectors, or pipelines. Recovery verification uses scoped tests and pre/during/post-failure evidence, without assuming every delivery path shares identical buffering and replay capabilities.
 
-## 1. Xác định phạm vi của sổ tay
+## 1. Define runbook scope
 
-Mỗi runbook cần một câu mở đầu cụ thể:
+Every runbook needs an explicit opening statement:
 
 ```text
-Sổ tay này xử lý việc telemetry từ nhóm workload X
-không tới đúng Datadog organization/site hoặc tới quá trễ.
-Phạm vi gồm nguồn, Agent/Collector, pipeline và query/cảnh báo liên quan.
+This runbook covers telemetry from workload group X
+failing to reach the right Datadog organization/site or arriving too late.
+Scope includes sources, Agent/Collector, pipelines, and linked queries/alerts.
 ```
 
-Không gộp mọi sự cố thành “Datadog bị lỗi”. Phân biệt:
+Do not lump every failure into "Datadog is down." Distinguish:
 
-- Nguồn không tạo dữ liệu.
-- Bộ thu không nhận hoặc xử lý được.
-- Gửi tới đích lỗi.
-- Queue tăng, backlog hoặc drop.
-- Dữ liệu tới nhưng không query theo scope hiện tại.
-- Monitor đánh giá hoặc notification không hoạt động như kỳ vọng.
-- Giao diện hoặc nền tảng đích có vấn đề ngoài phạm vi đội có thể sửa.
+- Source failing to emit data.
+- Receiver failing to ingest or process data.
+- Delivery to destination failing.
+- Queue growth, backlog, or drops.
+- Data arriving yet unqueryable under current scope.
+- Monitor evaluation or notifications misbehaving.
+- Destination UI/platform issues outside the team's control.
 
-Sổ tay không cần chứa mọi chi tiết cấu hình. Nó cần chỉ rõ nơi lấy bằng chứng, hành động nào phù hợp với điều kiện nào và kết quả mong đợi sau mỗi bước.
+A runbook does not need every config line. It must specify where to find evidence, which action fits which condition, and expected post-step outcomes.
 
-## 2. Vẽ đường đi cho từng tín hiệu
+## 2. Map the path for every signal
 
-Ví dụ kiến trúc:
+Illustrative architecture:
 
 ```text
 Metrics:
-  ứng dụng/check → DogStatsD/Agent/Collector → intake → query → monitor
+  app/check → DogStatsD/Agent/Collector → intake → query → monitor
 
 Logs:
-  file/stdout/SDK → bộ thu → processor/buffer → destination → index/search
+  file/stdout/SDK → collector → processor/buffer → destination → index/search
 
 Traces:
-  SDK → Agent hoặc Collector → intake → ingestion/retention → trace search
+  SDK → Agent or Collector → intake → ingestion/retention → trace search
 
 Profiles:
-  profiler → đường upload đã cấu hình → profile search
+  profiler → configured upload path → profile search
 ```
 
-Sơ đồ cần khớp hệ thống thực tế. Một tín hiệu có thể bỏ qua Agent, đi qua Worker riêng hoặc có nhiều destination.
+Your diagram must match the live system. Signals can bypass the Agent, flow through a dedicated Worker, or fan out to multiple destinations.
 
-Với mỗi mũi tên, ghi transport, endpoint hoặc nguồn cấu hình, identity, owner và cách xác minh. Không đặt API key hoặc mật khẩu vào sơ đồ; chỉ ghi tham chiếu tới nơi quản lý quyền và bí mật.
+For each arrow, document transport, endpoint or config source, identity, owner, and verification method. Never embed API keys or passwords in diagrams; reference only where secrets and permissions are managed.
 
-Datadog Agent gửi traffic ra các destination phụ thuộc dịch vụ và site. Runbook cần dùng danh sách destination của đúng site và tính năng đang bật, thay vì kiểm tra một hostname rồi coi mọi tín hiệu đều thông. [Agent Network Traffic](https://docs.datadoghq.com/agent/configuration/network/)
+The Datadog Agent routes outbound traffic to destinations varying by product and site. Runbooks must reference exact destinations for your site and enabled features rather than testing one hostname and assuming all signals pass. [Agent Network Traffic](https://docs.datadoghq.com/agent/configuration/network/)
 
-Giữ luồng nghiệp vụ bên cạnh luồng telemetry. Một request thành công không chứng minh log hoặc trace đã được gửi, và telemetry phục hồi không tự chứng minh nghiệp vụ đã khỏe.
+Keep business traffic alongside telemetry paths. A successful request does not prove logs or traces shipped, and telemetry recovery does not prove the business service is healthy.
 
-## 3. Tạo bảng kiểm kê tối thiểu
+## 3. Build a minimal inventory table
 
-| Thông tin | Nội dung cần ghi |
+| Field | What to record |
 | --- | --- |
-| Owner | Nhóm chịu trách nhiệm từng chặng và tuyến dự phòng |
-| Tín hiệu | Metrics/logs/traces/profiles nào cần giữ |
-| Phiên bản | Agent, SDK, Collector, Worker, runtime |
-| Topology | Host/container/node/cluster và các bản triển khai |
-| Cấu hình | Nguồn quản lý, bản đang chạy, bản tốt gần nhất |
+| Owner | Responsible team per hop and escalation path |
+| Signals | Which metrics/logs/traces/profiles must be protected |
+| Versions | Agent, SDK, Collector, Worker, runtime |
+| Topology | Hosts/containers/nodes/clusters and deployment setups |
+| Configuration | Authoritative management source, live version, last-known-good |
 | Identity | Site/org, env, service, host/resource |
-| Buffer | Vị trí, loại, dung lượng, giới hạn và vòng đời |
-| Retry | Thành phần sở hữu retry và điều kiện dừng |
-| Quan sát | Health, queue, errors, drop, lag, query đối chứng |
-| Thao tác | Quyền cần có, công cụ và cách khôi phục |
-| Kiểm chứng | Probe, cửa sổ và tiêu chí đạt |
+| Buffers | Location, type, capacity, limits, and lifecycle |
+| Retries | Which component owns retries and stop conditions |
+| Observability | Health, queues, errors, drops, lag, reference queries |
+| Operations | Required privileges, tools, and recovery actions |
+| Verification | Probes, windows, and pass criteria |
 
-Bảng cần phân biệt “đã cấu hình” với “đã kiểm thử”. Một destination có tùy chọn disk buffer chưa chứng minh volume được mount bền vững hoặc dữ liệu còn sau khi pod được thay.
+Distinguish "configured" from "tested." A destination configured with a disk buffer does not prove the volume is persistently mounted or survives pod replacement.
 
-Ghi thời điểm kiểm tra gần nhất. Thay SDK, Agent, topology, pipeline hoặc secret delivery có thể làm giả định cũ không còn đúng.
+Record the last verified timestamp. Changes to SDKs, Agents, topology, pipelines, or secret delivery can invalidate older assumptions.
 
-## 4. Định nghĩa phục hồi theo ba mốc
+## 4. Define recovery across three milestones
 
-Tách ít nhất:
+Separate at least:
 
-1. **Nhận lại dữ liệu mới:** probe mới đi qua được toàn tuyến.
-2. **Trở lại đủ mới:** độ trễ và backlog về mức chấp nhận.
-3. **Hoàn tất kiểm chứng:** xác định phần mất/trùng và consumer hoạt động đúng.
+1. **New data arriving:** a fresh probe traverses the full pipeline.
+2. **Freshness restored:** latency and backlog return to acceptable bounds.
+3. **Verification complete:** loss/duplication quantified and consumers verified healthy.
 
-Một timeline mẫu:
+Sample timeline:
 
 ```text
-t0: lỗi bắt đầu
-t_detect: phát hiện và nhận việc
-t_restore: nguyên nhân trực tiếp được khắc phục
-t_first: dữ liệu mới đầu tiên xác minh được ở đích
-t_fresh: freshness đạt mục tiêu
-t_drained: backlog về mức nền đã định
-t_verified: hoàn tất kiểm tra dữ liệu và consumer
+t0: failure begins
+t_detect: detected and acknowledged
+t_restore: direct root cause resolved
+t_first: first new data verified at destination
+t_fresh: freshness meets target
+t_drained: backlog returns to defined baseline
+t_verified: data quality and consumer checks complete
 ```
 
-Các mốc có thể khác thứ tự trong một kiến trúc cụ thể. Ghi chúng như quan sát, không ép kết quả vào một sơ đồ duy nhất.
+Milestones can occur in different orders in specific architectures. Record them as observations rather than forcing outcomes into a single rigid template.
 
-“RTO telemetry” phải nói rõ đo tới mốc nào. Khôi phục process trong một phút nhưng phải chờ thêm một giờ cho dữ liệu đủ mới là hai kết quả khác nhau.
+"Telemetry RTO" must state which milestone it measures. Recovering a process in one minute while waiting another hour for fresh data are two very different outcomes.
 
-Ngân sách mất dữ liệu cũng cần theo tín hiệu: số event, khoảng trống thời gian, tập traces quan trọng hoặc profile periods. Không dùng một con số thời gian chung để mô tả mọi loại mất dữ liệu.
+Data-loss budgets must also be per signal: event counts, gap durations, critical trace sets, or profile periods. Never use one generic duration to measure every kind of telemetry loss.
 
-## 5. Xác định kỳ vọng dữ liệu ở từng đường
+## 5. Define data expectations per path
 
-| Tín hiệu | Kỳ vọng kiểm tra | Giới hạn cần ghi |
+| Signal | Expected verification | Limitation to record |
 | --- | --- | --- |
-| Gauge định kỳ | Điểm mới đúng nhịp, unit và tags | Không tự tạo lại trạng thái chưa từng đo |
-| Count/rate | Lượng theo cửa sổ đúng nghĩa | Phải hiểu interval và aggregation |
-| Logs thử | Event mong đợi có thể đối chiếu theo ID | Filter, quota, rotation và retry có thể ảnh hưởng |
-| Trace thử | Cấu trúc/parent và spans cần thiết | Sampling, export và indexing khác nhau |
-| Profiles | Các kỳ thu mới xuất hiện | Upload và engine có vòng đời riêng |
+| Periodic gauge | Fresh points on cadence, right unit and tags | Cannot reconstruct unmeasured past state |
+| Count/rate | Accurate interval totals | Must understand intervals and aggregation |
+| Test logs | Expected event matchable by ID | Filters, quotas, rotation, and retries can affect |
+| Test traces | Expected trace structure/parents and spans | Sampling, export, and indexing differ |
+| Profiles | Fresh profiling intervals appear | Upload and engine follow distinct lifecycles |
 
-Không đánh đồng “gửi thành công” với “query được”. Có thể dữ liệu đã nhận nhưng bị lọc, không index hoặc đang xem sai cửa sổ.
+Do not equate "sent successfully" with "queryable." Data may arrive yet be filtered out, excluded from indexing, or viewed under the wrong window.
 
-Với trace, Live Search xét dữ liệu ingested trong cửa sổ 15 phút cuốn chiếu, khác dữ liệu đã index. Runbook phải ghi chế độ tìm kiếm khi kiểm tra một trace mới hoặc dữ liệu cũ. [Trace Explorer](https://docs.datadoghq.com/tracing/trace_explorer/)
+For traces, Live Search inspects all ingested spans over a rolling 15-minute window, distinct from indexed spans. Runbooks must name which search mode to use when checking a new trace versus older records. [Trace Explorer](https://docs.datadoghq.com/tracing/trace_explorer/)
 
-Với logs, index filters và exclusion filters ảnh hưởng dữ liệu query trong index; không tìm thấy ở một index chưa đủ kết luận log chưa đi vào pipeline. [Log Indexes](https://docs.datadoghq.com/logs/log_configuration/indexes/)
+For logs, index filters and exclusion filters determine what enters searchable indexes; absence from one index does not prove the log missed the pipeline. [Log Indexes](https://docs.datadoghq.com/logs/log_configuration/indexes/)
 
-## 6. Thiết kế tín hiệu phát hiện lỗi đường telemetry
+## 6. Design signals to detect pipeline failures
 
-Kết hợp các góc nhìn:
+Combine multiple perspectives:
 
-- Nhịp dữ liệu của nguồn đáng lẽ luôn báo.
-- Thời điểm mới nhất của dữ liệu tại đích.
-- Receive/send, errors, retry, queue và drop tại bộ thu.
-- Tài nguyên CPU, memory, disk và trạng thái restart.
-- Probe đi qua toàn tuyến.
-- Trạng thái monitor và đường thông báo.
+- Reporting cadence of always-on sources.
+- Freshness of newest data at destination.
+- Receive/send counts, errors, retries, queues, and drops at collectors.
+- CPU, memory, disk usage, and restart status.
+- End-to-end synthetic probes traversing the entire route.
+- Monitor evaluation and notification path health.
 
-Datadog có hành vi xử lý missing data theo cấu hình monitor. Một monitor mới chưa từng đánh giá dữ liệu cho scope mong đợi không phải bằng chứng đã kiểm tra được no-data. Vì vậy cần chạy thử từ trạng thái có dữ liệu hợp lệ rồi xác minh hành vi khi mất. [Monitor Configuration](https://docs.datadoghq.com/monitors/configuration/)
+Datadog handles missing data according to monitor settings. A brand-new monitor that has never evaluated valid data in the target scope is not proof that no-data alerting was tested. Test from valid active data and confirm transition behavior on loss. [Monitor Configuration](https://docs.datadoghq.com/monitors/configuration/)
 
-Không dùng default zero hoặc giữ trạng thái cũ để che khoảng trống của đường báo cáo nếu ngữ nghĩa nguồn không cho phép. Một monitor xanh có thể chỉ phản ánh cách xử lý dữ liệu thiếu.
+Never use `default_zero()` or stale-value carry-forward to hide reporting gaps unless source semantics allow it. A green monitor may just reflect how missing data is handled.
 
-Có thể dùng tư duy black-box cho probe từ nguồn tới đích và white-box cho trạng thái bên trong từng chặng; hai góc nhìn bổ sung cho nhau. [Monitoring Distributed Systems](https://sre.google/sre-book/monitoring-distributed-systems/)
+Combine black-box probes from source to destination with white-box telemetry inside each hop; the two views complement each other. [Monitoring Distributed Systems](https://sre.google/sre-book/monitoring-distributed-systems/)
 
-## 7. Chuẩn bị nguồn đối chứng khi hệ thống quan sát đang lỗi
+## 7. Prepare reference channels when observability itself breaks
 
-Nếu tất cả health metrics của pipeline chỉ đi qua chính pipeline đó, khi đường gửi hỏng người trực có thể không còn bằng chứng mới.
+If all pipeline health metrics travel exclusively over that same pipeline, a delivery outage blinds operators to fresh diagnostics.
 
-Runbook cần xác định nguồn có thể xem trong tình huống ấy:
+Your runbook must list backup visibility sources for outages:
 
-- Trạng thái process/container hoặc orchestrator.
-- Log cục bộ đã giới hạn phạm vi.
-- Endpoint internal telemetry được bảo vệ.
-- Bộ đếm/probe manifest tại nguồn thử.
-- Quan sát network/DNS/TLS tại nơi gửi.
-- Một đường cảnh báo dự phòng đã được thiết kế nếu tổ chức cần.
+- Process/container or orchestrator health states.
+- Scoped local logs.
+- Protected internal telemetry endpoints.
+- Counters/probe manifests at the test source.
+- Local network/DNS/TLS checks from the sender.
+- An independently designed backup alerting path if required by the org.
 
-Không mặc định mọi nguồn đều độc lập. Hai dashboard dùng chung intake vẫn có thể cùng mất dữ liệu. Một kênh thông báo khác nhưng phụ thuộc cùng hạ tầng xác thực cũng cần được hiểu rõ.
+Do not assume every channel is independent. Two dashboards sharing one intake still go dark together. Another alert channel sharing one auth identity also carries shared dependencies.
 
-Bản sổ tay và thông tin liên hệ cần truy cập được trong điều kiện lỗi dự kiến. Ghi quy trình lấy quyền hoặc quyền khẩn cấp đang áp dụng; không nhúng token vào tài liệu để giải quyết vấn đề truy cập.
+Runbooks and contact lists must remain accessible during predicted outage scenarios. Document how emergency access works; never hardcode tokens inside runbooks to solve access problems.
 
-## 8. Mẫu runbook có thể dùng khi đang trực
+## 8. On-call runbook template
 
 ```text
-Tên và phạm vi:
-Owner / tuyến dự phòng:
-Phiên bản tài liệu / ngày thử gần nhất:
+Title and scope:
+Owner / backup escalation:
+Doc version / last tested date:
 
-Kích hoạt khi:
-Ảnh hưởng có thể xảy ra:
-Điều kiện tiên quyết và quyền:
-Sơ đồ đường telemetry:
-Nguồn cấu hình và bản tốt gần nhất:
+Trigger conditions:
+Potential impact:
+Prerequisites and permissions:
+Telemetry path diagram:
+Config source and last-known-good revision:
 
-1. Xác nhận site/org, scope, thời gian, freshness.
-   Bằng chứng:
-   Kết quả mong đợi:
+1. Confirm site/org, scope, time range, freshness.
+   Evidence:
+   Expected outcome:
 
-2. Xác định chặng đầu chưa có bằng chứng đúng.
-   Bằng chứng:
-   Nhánh tiếp theo:
+2. Identify first hop lacking valid recent evidence.
+   Evidence:
+   Next branch:
 
-3. Thực hiện biện pháp có phạm vi.
-   Điều kiện được làm:
-   Tác động:
-   Điều kiện dừng và khôi phục:
+3. Apply scoped remediation.
+   Authorized conditions:
+   Expected side effects:
+   Stop and rollback conditions:
 
-4. Xác minh dữ liệu mới.
-5. Theo dõi backlog, resource, retry/drop.
-6. Đối chiếu mất/trùng và consumer.
-7. Ghi timeline, giới hạn và bàn giao.
+4. Verify fresh data arrives.
+5. Watch backlog, resources, retries/drops.
+6. Reconcile loss/duplication and verify consumers.
+7. Record timeline, limitations, and handoff.
 
 Escalation:
-Tiêu chí hoàn tất:
-Việc sau sự cố và ngày review:
+Completion criteria:
+Post-incident follow-ups and review date:
 ```
 
-Mỗi bước nên có một kết quả để quyết định tiếp. “Kiểm tra Agent” quá rộng; “xem Running Checks của integration X và sample ở lần chạy gần nhất” có thể thực hiện và báo lại được.
+Every step needs an actionable outcome guiding the next decision. "Check Agent" is vague; "inspect Running Checks for integration X and verify samples in latest run" is executable and reportable.
 
-Tránh ghi một chuỗi restart chung cho mọi triệu chứng. Restart có thể làm mất bằng chứng hoặc dữ liệu nằm trong memory buffer, nên phải biết vì sao cần làm.
+Avoid defaulting to "restart" for every symptom. Restarts can destroy diagnostic state and drop memory-buffered telemetry, so justify every restart explicitly.
 
-## 9. Phân loại ban đầu trong một sự cố
+## 9. Initial triage during an incident
 
-Bắt đầu bằng các câu hỏi:
+Start with these questions:
 
-1. Một tín hiệu hay mọi tín hiệu bị ảnh hưởng?
-2. Một source/host/service hay cả organization?
-3. Dữ liệu không tới, tới trễ hay query không thấy?
-4. Lỗi bắt đầu gần deploy, network change, rotation secret hoặc scale không?
-5. Source vẫn tạo dữ liệu không?
-6. Chặng nào còn bằng chứng mới?
-7. Ứng dụng có bị backpressure hoặc tài nguyên telemetry ảnh hưởng không?
+1. One signal affected or all signals?
+2. One source/host/service or entire organization?
+3. Missing completely, arriving late, or unqueryable?
+4. Did onset align with deploys, network changes, secret rotation, or scaling?
+5. Is the source still emitting data?
+6. Which hop still shows fresh evidence?
+7. Is backpressure or telemetry resource usage impacting the application?
 
-Dùng bảng nhánh:
+Branching triage table:
 
-| Quan sát | Nhánh ưu tiên |
+| Observation | Priority branch |
 | --- | --- |
-| Nguồn không phát probe | Nguồn/instrumentation |
-| Nguồn phát, receiver không nhận | Transport, quyền, listener |
-| Receiver nhận, processor không ra | Mapping/filter/lỗi xử lý |
-| Queue tăng, send lỗi | Network, auth, destination |
-| Send tốt, probe không query được | Site/org, thời gian, filter/index |
-| Probe tới, monitor không phản ứng | Query, scope, evaluation, notification |
-| Dữ liệu mới tới nhưng lag lớn | Backlog hoặc năng lực xả |
+| Source fails to emit probe | Source/instrumentation |
+| Source emits, receiver misses | Transport, permissions, listener |
+| Receiver gets it, processor drops/fails | Mapping/filters/processing errors |
+| Queue grows, send fails | Network, auth, destination |
+| Send succeeds, probe unqueryable | Site/org, time range, filters/indexes |
+| Probe arrives, monitor silent | Query, scope, evaluation, notification |
+| Fresh data arrives with high lag | Backlog or drain capacity |
 
-Đây là cách ưu tiên bằng chứng, không phải kết luận cố định. Có thể có hai lỗi đồng thời, chẳng hạn credential sai cùng disk gần đầy.
+This prioritizes evidence gathering rather than forcing rigid conclusions. Dual failures—like bad credentials plus a nearly full disk—can coexist.
 
-## 10. Thu trạng thái Agent mà không thay đổi ngay
+## 10. Capture Agent status without immediate mutations
 
-Ví dụ lệnh thông tin trên Linux có Datadog Agent phù hợp:
+Example read-only commands on Linux with Datadog Agent:
 
 ```shell
 sudo datadog-agent status
@@ -226,59 +226,59 @@ sudo datadog-agent configcheck
 sudo datadog-agent hostname
 ```
 
-Các lệnh status, configcheck và hostname giúp xem runtime và cấu hình đã resolve; chọn lệnh tương ứng hệ điều hành hoặc container đang chạy. [Agent Commands](https://docs.datadoghq.com/agent/configuration/agent-commands/)
+`status`, `configcheck`, and `hostname` inspect runtime state and resolved configuration; adapt commands for your OS or container setup. [Agent Commands](https://docs.datadoghq.com/agent/configuration/agent-commands/)
 
-Agent status có Running Checks, config/loading errors, hostname/clocks, forwarder và các phần tín hiệu. Dùng chúng để tìm sample, transaction thành công, retry queue và drop trong cùng cửa sổ. [Agent Status Page](https://docs.datadoghq.com/agent/configuration/agent-status-page/)
+Agent status presents Running Checks, config/load errors, hostname/clocks, forwarder, and signal subsections. Inspect samples, successful transactions, retry queues, and drops in the matching window. [Agent Status Page](https://docs.datadoghq.com/agent/configuration/agent-status-page/)
 
-Không chỉ nhìn service status “running”. Một integration có thể lỗi trong process vẫn sống. Một số transaction thành công cũng không chứng minh mọi tín hiệu đều thành công.
+Do not stop at seeing service status `running`. An integration can fail inside a living process. Some successful forwarder transactions do not prove every telemetry type succeeds.
 
-Sổ tay cần ghi đúng process/container liên quan, kể cả thành phần phụ theo kiến trúc. Sau khi nâng phiên bản, cập nhật tên phần và công cụ quan sát nếu chúng thay đổi.
+Runbooks must name exact processes/containers, including sidecars or companion components. After version upgrades, update section names and inspection commands if output formats changed.
 
-Chỉ lưu phần output cần thiết. Cấu hình có thể chứa thông tin nhạy cảm; trích đoạn trước khi chia sẻ và không tự gửi gói chẩn đoán ra ngoài.
+Keep only needed excerpts. Config outputs may contain secrets; extract selectively and never auto-ship raw diagnostic bundles externally.
 
-## 11. Phục hồi lỗi cấu hình, đích gửi và xác thực
+## 11. Recover from configuration, endpoint, and auth failures
 
-Khi lỗi xuất hiện sau thay đổi, đối chiếu cấu hình runtime với bản tốt đã biết. Đừng chỉ đọc file trong repository nếu deployment chưa áp dụng hoặc runtime còn nhận cấu hình từ nguồn khác.
+When failure follows a change, compare live runtime config against the last-known-good state. Never read only repository files if rollout missed targets or runtime pulls overrides elsewhere.
 
-Kiểm tra:
+Check:
 
-- Site và organization đích.
-- Endpoint và transport cho đúng tín hiệu.
-- Secret reference có được mount/inject đúng không.
-- Quyền, thời hạn và trạng thái xác thực theo nguồn quản lý.
-- Proxy/DNS/TLS theo nơi gửi thực tế.
-- Thời điểm cấu hình được nạp và cách reload/restart được hỗ trợ.
+- Target site and organization.
+- Signal-matched endpoints and transports.
+- Secret mount/injection accuracy.
+- Credential validity, expiration, and provisioning status.
+- Proxy/DNS/TLS from the exact sending runtime.
+- Config reload timestamps and supported reload mechanisms.
 
-Datadog troubleshooting hướng dẫn kiểm tra kết nối/proxy, API key, site và status khi Agent không báo dữ liệu. [Agent Troubleshooting](https://docs.datadoghq.com/agent/troubleshooting/)
+Datadog troubleshooting guides checking proxy/connectivity, API key, site, and status when an Agent stops reporting. [Agent Troubleshooting](https://docs.datadoghq.com/agent/troubleshooting/)
 
-Nếu cần rollback, phục hồi cấu hình đã xác minh, không lặp đi lặp lại nhiều thay đổi chưa hiểu. Xác nhận đúng phiên bản đã có hiệu lực rồi gửi probe mới.
+If rolling back, restore a verified known-good configuration instead of layering unverified tweaks. Confirm the reverted config loaded, then emit a fresh probe.
 
-Không vô hiệu hóa xác minh TLS để gọi là phục hồi. Sửa trust, proxy hoặc đích đúng. Không chuyển sang site khác như một failover tùy ý: cần kế hoạch về đích dữ liệu, quyền, cấu hình và consumer được thiết kế trước.
+Never disable TLS verification as a "fix." Fix trust stores, proxies, or endpoints properly. Never fail over blindly to another Datadog site without pre-planned destination routing, permissions, config, and consumer updates.
 
-## 12. Hiểu buffer và durability trước khi restart
+## 12. Understand buffers and durability before restarting
 
-Buffer không đồng nghĩa dữ liệu bền vững. Ghi cho từng điểm:
+Buffering does not automatically guarantee durability. Document for every buffer:
 
 ```text
-Dữ liệu vào buffer khi nào?
-Ack được trả ở chặng nào?
-Buffer ở RAM hay disk?
-Volume có tồn tại khi process/pod/node đổi không?
-Đầy thì block hay drop?
-Retry có giới hạn nào?
-Checkpoint/state nằm đâu?
-Điều kiện nào làm dữ liệu không thể gửi lại?
+When does data enter the buffer?
+Which hop returns acknowledgment?
+Is the buffer in RAM or on disk?
+Does storage survive process/pod/node replacement?
+Does full buffer block or drop?
+What retry limits apply?
+Where do checkpoints/state live?
+Under what conditions is queued data unrecoverable?
 ```
 
-Observability Pipelines phân biệt memory/disk buffer và hành vi block hoặc drop khi đầy. Memory buffer không tồn tại qua Worker restart; disk buffer giảm rủi ro mất nhưng vẫn phải xem cấu hình và hạ tầng lưu trữ. Backpressure có thể lan về ứng dụng. [Buffering and Backpressure](https://docs.datadoghq.com/observability_pipelines/scaling_and_performance/buffering_and_backpressure/)
+Observability Pipelines separates memory vs. disk buffers and blocking vs. dropping when full. Memory buffers vanish across Worker restarts; disk buffers cut loss risk yet still depend on config and underlying storage lifecycle. Backpressure can propagate upstream to applications. [Buffering and Backpressure](https://docs.datadoghq.com/observability_pipelines/scaling_and_performance/buffering_and_backpressure/)
 
-Với OTel Collector, sending queue, retry và file_storage là các cơ chế khác nhau. Persistent queue có thể giúp qua restart nhưng vẫn chịu giới hạn disk, retry và thành phần exporter. [Collector Resiliency](https://opentelemetry.io/docs/collector/resiliency/)
+In the OTel Collector, sending queues, retries, and `file_storage` are separate mechanisms. Persistent queues survive restarts yet remain bounded by disk, retry caps, and exporter behavior. [Collector Resiliency](https://opentelemetry.io/docs/collector/resiliency/)
 
-Không khẳng định “restart sẽ không mất dữ liệu” chỉ vì có buffer. Kiểm thử đúng loại restart và vòng đời volume. Process restart, pod replacement và mất node là ba tình huống khác nhau.
+Never claim "restarting loses zero data" solely because a buffer exists. Test exact restart modes and storage lifecycles. Process restarts, pod replacements, and node losses behave differently.
 
-## 13. Ước lượng dung lượng và thời gian xả
+## 13. Estimate buffer capacity and drain duration
 
-Với giả định đơn giản:
+Under simplified assumptions:
 
 ```text
 Backlog_bytes ≈ Input_bytes_per_second × Outage_seconds
@@ -287,306 +287,306 @@ Drain_seconds ≈ Backlog_bytes
                 / (Output_bytes_per_second - New_input_bytes_per_second)
 ```
 
-Công thức xả chỉ dùng khi output lớn hơn input mới và các tốc độ giữ đủ ổn định. Cần thêm headroom cho burst, metadata, serialization, retry và cách buffer lưu thực tế.
+The drain formula applies only when outbound rate exceeds ongoing inbound rate and rates stay stable. Reserve headroom for bursts, metadata, serialization, retries, and buffer storage overhead.
 
-Ví dụ giả định:
+Hypothetical example:
 
 ```text
-Input: 8 MiB/giây
-Destination gián đoạn: 300 giây
-Backlog phát sinh: khoảng 2.400 MiB
+Input: 8 MiB/second
+Destination outage: 300 seconds
+Accumulated backlog: ~2,400 MiB
 
-Sau phục hồi:
-Output bền vững: 24 MiB/giây
-Input mới: 8 MiB/giây
-Năng lực xả ròng: 16 MiB/giây
-Thời gian xả lý tưởng: 2.400 / 16 = 150 giây
+After recovery:
+Sustained output: 24 MiB/second
+Ongoing input: 8 MiB/second
+Net drain capacity: 16 MiB/second
+Ideal drain time: 2,400 / 16 = 150 seconds
 ```
 
-Đây là ước lượng lab, không bảo đảm thực tế. Nếu output chỉ bằng input, backlog không giảm. Nếu destination giới hạn, tăng Worker không chắc làm xả nhanh hơn.
+This is a lab estimate, not an operational SLA. If output merely equals input, backlogs never drain. If the destination throttles, adding Workers may not drain faster.
 
-So với bộ nhớ/disk khả dụng và tác động tới ứng dụng. Buffer lớn hơn kéo dài khả năng chịu gián đoạn nhưng cũng tăng dữ liệu cần xả và tài nguyên quản lý.
+Compare against free memory/disk and upstream app impact. Larger buffers endure longer outages yet accumulate bigger backlogs and management overhead.
 
-Ghi cả tốc độ vào/ra, queue và lag; chỉ nhìn phần trăm buffer dùng sẽ không cho biết dữ liệu cũ nhất đang chậm bao lâu.
+Track arrival/outbound rates, queue depth, and lag together; percentage of buffer full does not tell how old the oldest queued event has become.
 
-## 14. Phục hồi đường gửi mà không gây đợt quá tải tiếp theo
+## 14. Recover delivery without triggering secondary overload
 
-Sau khi destination hoạt động lại:
+Once the destination recovers:
 
-1. Xác nhận một probe mới qua được.
-2. Xem retry có đang tiếp tục và queue có giảm không.
-3. Theo dõi CPU, memory, disk, network và giới hạn destination.
-4. Xác minh traffic nghiệp vụ không bị ảnh hưởng.
-5. Giữ nhịp phục hồi phù hợp với năng lực toàn tuyến.
-6. Kiểm tra dữ liệu cũ và mới theo timestamp đúng.
+1. Confirm one fresh probe passes through.
+2. Verify retries succeed and queues begin shrinking.
+3. Monitor CPU, memory, disk, network, and destination rate limits.
+4. Confirm business traffic suffers no degradation.
+5. Keep recovery pace aligned with end-to-end capacity.
+6. Verify both old queued data and fresh data show accurate timestamps.
 
-Không restart toàn bộ collector đồng thời chỉ để ép retry nếu chưa biết tác động. Không xóa queue để làm health xanh; đó là một quyết định loại dữ liệu cần được ghi rõ theo quy trình tổ chức.
+Never restart all collectors simultaneously just to force immediate retries without checking impact. Never purge queues just to clear health alerts; discarding queued telemetry is a formal decision requiring team documentation.
 
-Nếu backlog tăng tiếp sau phục hồi, tìm bottleneck hiện tại. Có thể đích đã mở nhưng quota/throttle, network, serialization hoặc disk vẫn giới hạn throughput.
+If backlogs continue growing post-recovery, locate the new bottleneck. Destination reachability may be restored while throttling, network bandwidth, serialization, or disk I/O still caps throughput.
 
-Khi cần tăng tài nguyên hoặc scale, xác minh topology stateful và phân công scrape. Scale sai có thể tạo dữ liệu trùng hoặc chia trạng thái của cùng series/trace ngoài dự kiến.
+When scaling up to drain, check stateful topologies and scrape ownership. Misconfigured scaling can duplicate data or split series/trace state unexpectedly.
 
-## 15. Phân biệt phục hồi cấu hình với phục hồi dữ liệu
+## 15. Separate config recovery from data recovery
 
-Rollback cấu hình giúp đường phát sinh tiếp theo hoạt động đúng. Nó không tạo lại gauge chưa từng đo hoặc span chưa từng được tạo.
+Config rollback repairs the pipeline going forward. It cannot recreate unmeasured gauges or uncreated spans.
 
-Dữ liệu có thể phát lại chỉ khi có nguồn giữ lại, cơ chế đọc lại và đích chấp nhận đúng cách. Trước replay, xác định:
+Data can only be replayed if retained somewhere, readable, and acceptable at the destination. Before replaying, confirm:
 
-- Nguồn lưu nào thực sự có dữ liệu cần thiết.
-- Khoảng thời gian và tập dữ liệu còn thiếu.
-- Timestamp, schema và giới hạn đích.
-- Filter/processor hiện tại có làm đổi nghĩa dữ liệu cũ không.
-- Consumer/monitor có thể phản ứng với dữ liệu tới trễ như thế nào.
-- Cách nhận diện retry/replay để đối chiếu trùng.
-- Tài nguyên và usage tăng thêm dự kiến.
+- Which store actually retains the missing data.
+- Exact missing interval and dataset scope.
+- Timestamp limits, schemas, and intake constraints.
+- Whether current filters/processors alter the meaning of old data.
+- How consumers/monitors might react to late-arriving data.
+- How replays/retries will be identified to reconcile duplicates.
+- Expected resource and usage spikes.
 
-Không replay cả lịch sử chỉ vì chưa tìm được một phần ở query. Xác minh trước rằng dữ liệu thiếu ở đích, thay vì bị loại khỏi index hoặc query sai scope.
+Never replay wide history simply because a query missed records. First verify data truly missed the destination rather than sitting outside an index or query scope.
 
-Nếu không thể phục hồi một khoảng dữ liệu, ghi rõ phạm vi, lý do và tác động. “Đường mới đã khỏe” và “dữ liệu giai đoạn lỗi đã đầy đủ” là hai kết luận riêng.
+If an interval is unrecoverable, document scope, reason, and impact. "New stream is healthy" and "outage-window data is complete" are separate conclusions.
 
-## 16. Tạo bộ probe có dữ liệu đối chứng
+## 16. Build a probe suite with ground-truth controls
 
-Một bộ thử nhỏ có thể gồm:
+A minimal test suite might include:
 
-| Probe | Đối chứng tại nguồn | Bằng chứng tại đích |
+| Probe | Source ground truth | Destination evidence |
 | --- | --- | --- |
-| Gauge hữu hạn | Giá trị và thời điểm phát | Điểm mới đúng scope/unit |
-| Count thử | Lượng theo cửa sổ đã biết | Kết quả theo aggregation đúng |
-| Logs thử | Danh sách event ID/sequence | Unique IDs, bản lặp, thời gian tới |
-| Trace thử | Đường A→B và quan hệ mong đợi | Trace ID/parent và spans mục tiêu |
-| Profile | Các kỳ workload đã ghi | Profile mới và đúng service/version |
+| Bounded gauge | Emitted value and time | Fresh point with expected scope/unit |
+| Test count | Known interval count | Accurate aggregated result |
+| Test logs | List of event IDs/sequences | Unique IDs, duplicates, arrival time |
+| Test traces | Flow `A→B` and expected tree | Trace ID/parents and target spans |
+| Profiles | Recorded workload intervals | Fresh profile under right service/version |
 
-Dùng namespace và environment riêng, giá trị tag hữu hạn. Không đưa event ID tăng liên tục vào metric tags. Với logs thử, ID trong attribute có thể giúp đối chiếu một tập thử giới hạn.
+Use dedicated test namespaces/environments and bounded tags. Never inject unbounded event IDs into metric tags. For test logs, an ID attribute tracks a bounded test batch cleanly.
 
-Với traces có sampling, phải biết tập nào được kỳ vọng giữ. Không so mọi request với số trace tìm thấy rồi gọi phần chênh là mất dữ liệu. Trong lab có thể chọn chính sách phù hợp để kiểm chứng, nhưng phải ghi rõ nó khác production.
+For sampled traces, know which traces are expected to survive. Never compare raw request counts against searchable traces and call the difference lost telemetry. Labs may use test sampling policies, provided differences from production are documented.
 
-Lưu manifest đối chứng ở nơi không phụ thuộc đường đang thử theo quy trình lab. Đây là artifact phục vụ thử nghiệm, không phải dữ liệu nghiệp vụ.
+Store ground-truth manifests outside the pipeline under test per lab procedure. These are test artifacts, not production business data.
 
-## 17. Thiết kế bài thử phục hồi có phạm vi
+## 17. Design scoped recovery tests
 
-Mỗi bài thử cần:
+Each test requires:
 
 ```text
-Mục đích và giả thuyết:
-Môi trường / nguồn thử / destination:
-Owner thực hiện và người theo dõi:
-Phiên bản và cấu hình:
-Tải vào, tập probe và đối chứng:
-Gián đoạn mô phỏng:
-Thời gian tối đa:
-Điều kiện dừng:
-Cách bỏ gián đoạn và khôi phục:
-Nguồn quan sát độc lập:
-Mục tiêu dữ liệu mới / freshness / backlog / mất-trùng:
-Kết quả và việc theo sau:
+Goal and hypothesis:
+Environment / test source / destination:
+Operator and observer:
+Versions and configuration:
+Input load, probe set, and ground truth:
+Simulated fault:
+Maximum duration:
+Stop conditions:
+Fault-clearance and recovery procedure:
+Independent observation channel:
+Targets for new data / freshness / backlog / loss-duplication:
+Outcomes and follow-up actions:
 ```
 
-Ưu tiên lab hoặc canary có đường thử riêng. Không tạo outage rộng để kiểm tra một giả thuyết nhỏ.
+Favor labs or isolated canary routes. Never induce broad outages to test one narrow hypothesis.
 
-Thông báo kế hoạch thử theo quy trình đội và dùng tuyến notification thử nếu cần kiểm chứng. Việc kiểm tra gửi thông báo phải có scope rõ để tránh làm người trực xử lý nhầm một sự cố thật.
+Announce planned tests per team protocol and route test alerts to dedicated channels when verifying notifications. Alert tests must stay clearly scoped so on-call engineers do not chase phantom incidents.
 
-Đừng dùng cùng một bài thử để kết luận mọi failure mode. Chặn destination trong một phút không chứng minh chịu được disk failure hoặc mất node.
+Never extrapolate one fault test across all failure modes. Blocking a destination for 60 seconds does not prove resilience to disk failure or node loss.
 
-## 18. Ma trận bài thử gợi ý
+## 18. Suggested test matrix
 
-| Kịch bản | Điều cần chứng minh | Giới hạn cần nhớ |
+| Scenario | What to prove | Limitation to remember |
 | --- | --- | --- |
-| Destination thử tạm unavailable | Retry, queue và phục hồi gửi | Không chứng minh volume sống qua node loss |
-| Process collector restart | Cấu hình và state trở lại đúng | Khác pod replacement |
-| Pod/instance được thay | Identity, secret, volume theo thiết kế | Không mặc định storage bền |
-| Cấu hình sai được rollback | Bản tốt có hiệu lực, probe đi qua | Không tự bù dữ liệu đã mất |
-| Credential thử không hợp lệ rồi khôi phục | Phát hiện auth, secret delivery, gửi lại | Không dùng credential production tùy tiện |
-| Burst vượt mức thường | Queue, backpressure, thời gian xả | Không vượt điều kiện dừng |
-| Destination chậm | Freshness và sức khỏe nguồn | “Vẫn nhận” chưa đủ nghĩa bền vững |
-| Giới hạn buffer trong lab | Hành vi block/drop và cảnh báo | Không lấp đầy disk hệ thống thật |
-| Receiver thay identity | Không gắn sai hoặc nhân đôi nguồn | Cần đối chứng theo source |
-| Query/index đổi | Phân biệt dữ liệu nhận với dữ liệu tìm được | Không sửa delivery cho lỗi query |
+| Temporary test destination outage | Retries, queuing, and delivery recovery | Does not prove storage survives node loss |
+| Collector process restart | Config and state resume cleanly | Differs from pod replacement |
+| Pod/instance replacement | Identity, secrets, and storage per design | Do not assume durable disks |
+| Faulty config rolled back | Good config active, probes pass | Does not backfill lost data |
+| Bad test credential then restored | Auth detection, secret refresh, resume | Never tamper with live prod keys arbitrarily |
+| Burst above normal load | Queuing, backpressure, drain duration | Respect stop conditions |
+| Slow destination | Freshness and upstream app health | "Still accepting" does not mean sustainable |
+| Lab buffer exhaustion | Block/drop behavior and alerting | Never fill shared production disks |
+| Receiver identity change | No misattributed or doubled sources | Cross-check per source |
+| Query/index edit | Separate ingestion from searchability | Never fix query bugs via delivery tweaks |
 
-Với disk, dùng phạm vi thử hoặc quota được thiết kế riêng. Không làm đầy filesystem dùng chung như một bước mặc định.
+For disk tests, use isolated test mounts or quotas. Never fill shared filesystems as a routine test step.
 
-Chọn các kịch bản theo rủi ro và kiến trúc thực. Đánh dấu những gì chưa thử; một ma trận có ô “chưa xác minh” rõ ràng tốt hơn bảo đảm không có bằng chứng.
+Select scenarios matching real risk and architecture. Mark untested items explicitly; a matrix honest about "unverified" rows beats baseless assurances.
 
-## 19. Trình tự trước–trong–sau một bài thử
+## 19. Pre/during/post-test sequence
 
-### Trước gián đoạn
+### Pre-fault
 
-Xác nhận mọi chặng khỏe, probe baseline xuất hiện, đồng hồ phù hợp và owner có thể xem nguồn đối chứng. Ghi config/version, queue, lag, tài nguyên và bộ dữ liệu kỳ vọng.
+Verify all hops healthy, baseline probes arriving, clocks synced, and owners watching independent controls. Record versions, configs, queues, lag, resources, and expected data counts.
 
-Nếu baseline chưa đúng, chưa bắt đầu gây lỗi. Nếu không biết cách bỏ gián đoạn hoặc khôi phục, bài thử chưa đủ điều kiện thực hiện.
+If the baseline fails, do not inject faults. If you lack a tested way to clear the fault or roll back, the test is not ready to run.
 
-### Trong gián đoạn
+### During fault
 
-Ghi thời điểm, quan sát đầu vào, retry, queue, disk và ảnh hưởng ứng dụng. Xác minh cơ chế phát hiện theo đúng thời gian mục tiêu.
+Log timestamps, input rates, retries, queues, disk usage, and app impact. Verify detection fires within target windows.
 
-Dừng nếu scope lan rộng, tài nguyên vượt giới hạn hoặc ảnh hưởng nghiệp vụ ngoài dự kiến. Giữ log sự kiện thay đổi để phân biệt hành động thử với phản ứng tự động của hệ thống.
+Abort immediately if blast radius spreads, resource caps trip, or unexpected business impact appears. Log manual interventions separately from automated system behaviors.
 
-### Sau khi bỏ gián đoạn
+### Post-clearance
 
-Xác minh dữ liệu mới, năng lực xả và freshness. Đối chiếu tập dữ liệu cũ sau khi đủ cửa sổ xử lý; kiểm tra trùng và consumer.
+Verify fresh data, drain throughput, and freshness recovery. Reconcile outage-window datasets after processing completes; check duplicates and consumer health.
 
-Kết thúc bằng phục hồi cấu hình thử, tắt debug tạm nếu có và xác nhận tuyến thử không còn gửi ngoài kế hoạch.
+Finish by restoring test configs, disabling temporary debug logging, and confirming test probes stop emitting outside schedule.
 
-## 20. Đo mất dữ liệu và gửi trùng
+## 20. Measure data loss and duplicate delivery
 
-Với một tập logs lab có đúng một event cho mỗi ID:
+For a lab log set with exactly one event per unique ID:
 
 ```text
-N_expected = số ID nguồn xác nhận đã phát và thuộc phạm vi cần giữ
-N_unique = số ID kỳ vọng tìm được duy nhất ở đích
-N_raw = tổng bản ghi của tập ID ấy ở đích
+N_expected = source-confirmed IDs emitted within keep scope
+N_unique = distinct expected IDs found at destination
+N_raw = total raw records for those IDs at destination
 
 Missing = N_expected - N_unique
 Excess_copies = N_raw - N_unique
 Completeness = N_unique / N_expected
 ```
 
-Công thức chỉ hợp lệ khi scope, thời gian, filter và tập ID đã rõ; không áp trực tiếp cho mọi nguồn production hoặc dữ liệu sampling.
+Formulas hold only when scope, window, filters, and ID sets are exact; never apply them blindly to unsynchronized production streams or sampled traffic.
 
-Ví dụ:
-
-```text
-Expected: 1.800 ID
-Unique nhận được: 1.780 ID
-Raw records: 1.820
-Thiếu: 20 ID
-Bản lặp dư: 40
-Completeness: khoảng 98,89%
-```
-
-Tổng 1.820 lớn hơn 1.800 không chứng minh không mất dữ liệu. Vừa mất vừa trùng là khả năng cần kiểm tra.
-
-Retry có thể tạo bản lặp tùy giao thức và chặng ack; không tự tuyên bố exactly-once. Ngược lại, hai processing spans của hai lần retry nghiệp vụ thật không nhất thiết là duplicate telemetry.
-
-Với metrics và profiles, dùng tiêu chí phù hợp hợp đồng: nhịp và cửa sổ, tổng lượng đúng nghĩa, reset counter, kỳ thu, unit và identity. Không ép mọi tín hiệu thành bài toán đếm event ID.
-
-## 21. Kiểm tra freshness đúng nghĩa
-
-Định nghĩa rõ:
+Example:
 
 ```text
-Source age = thời điểm quan sát - thời điểm sự kiện tại nguồn
-Receive lag = thời điểm nhận - thời điểm nguồn, nếu có đủ timestamp
-Queue age = tuổi dữ liệu còn chờ theo nguồn đo hỗ trợ
+Expected: 1,800 IDs
+Unique received: 1,780 IDs
+Raw records: 1,820
+Missing: 20 IDs
+Excess copies: 40
+Completeness: ~98.89%
 ```
 
-Đồng hồ nguồn lệch làm các phép tính sai. Kiểm tra UTC/NTP và semantics timestamp trước khi kết luận dữ liệu tới trễ.
+Seeing 1,820 raw records against 1,800 expected does not prove zero loss. Simultaneous loss and duplication must both be checked.
 
-Sau replay, có thể thấy nhiều dữ liệu cũ cùng lúc. Throughput tăng không chứng minh dữ liệu mới đã đủ mới. Xem probe mới và dữ liệu cũ riêng theo thiết kế để biết cả hai tiến triển.
+Retries can create duplicates depending on protocol and ack boundaries; never claim exactly-once casually. Conversely, two processing spans from two real business retries are not duplicate telemetry.
 
-Một điểm mới xuất hiện trong dashboard dùng cửa sổ dài cũng không đủ chứng minh nhịp đã ổn. Theo dõi liên tiếp đủ các chu kỳ gửi, flush và đánh giá phù hợp nguồn.
+For metrics and profiles, use contract-matched checks: cadence and windows, accurate totals, counter resets, capture periods, units, and identities. Never force every telemetry type into event-ID counting.
 
-Chọn ngưỡng freshness theo mục đích: dữ liệu dùng để phát hiện sự cố nhanh khác dữ liệu đối soát định kỳ. Ghi ngoại lệ thay vì chọn một con số chung.
+## 21. Measure freshness accurately
 
-## 22. Xác minh consumer và đường cảnh báo
-
-Sau khi dữ liệu trở lại:
-
-1. Query tối giản đúng site/org có dữ liệu mới.
-2. Filter theo env/service/source trả đúng tập.
-3. Dashboard và notebook dùng trường/metric liên quan hoạt động.
-4. Monitor đánh giá query với dữ liệu mới và đúng missing-data policy.
-5. Tuyến notification thử được xác minh theo phạm vi đã thống nhất.
-6. SLO/báo cáo liên quan được xem xét nếu khoảng trống ảnh hưởng.
-7. Log–trace hoặc các liên kết cần thiết còn đúng.
-
-Một monitor tự resolve hoặc không còn báo lỗi chưa chứng minh đường notification đã phục hồi. Việc nhận đúng một thông báo cũng chưa chứng minh query dữ liệu đã đúng scope.
-
-Kiểm tra consumer bằng dữ liệu kiểm thử thích hợp, không kích hoạt sự cố nghiệp vụ thật. Khi cần giải thích khoảng trống lịch sử, thêm ghi chú hoặc bàn giao theo quy trình của đội thay vì sửa số liệu để che mất khoảng đó.
-
-## 23. Quan sát pipeline khi phục hồi
-
-Observability Pipelines có Health/Workers và metric theo component để xem input/output, lỗi, tài nguyên và dữ liệu discard có/chưa có chủ đích. Dùng chúng để xác định backlog đang đi qua chặng nào. [Monitoring Pipelines](https://docs.datadoghq.com/observability_pipelines/monitoring_and_troubleshooting/monitoring_pipelines/)
-
-OTel Collector có internal telemetry cho CPU/memory, accepted/refused, processor input/output, exporter sent/failed và queue. Tên metric và cách xuất cần đối chiếu phiên bản đang chạy. [Collector Internal Telemetry](https://opentelemetry.io/docs/collector/internal-telemetry/)
-
-Đặt cạnh nhau:
-
-- Lưu lượng nguồn đang phát.
-- Lượng receiver nhận.
-- Lượng processor cho ra hoặc loại theo policy.
-- Queue và thời gian dữ liệu chờ.
-- Gửi thành công, retry và drop.
-- Tài nguyên tại bộ thu và destination.
-- Freshness của probe tại đích.
-
-Không yêu cầu mọi số bằng nhau nếu pipeline có transform, split, aggregate hoặc filter. Ghi phép chuyển đổi mong đợi để phân biệt chênh lệch hợp lệ với mất dữ liệu.
-
-## 24. Tình huống minh họa: destination gián đoạn năm phút
-
-Một pipeline lab nhận 8 MiB/giây, có buffer đã được kiểm thử theo vòng đời đang dùng. Destination thử bị gián đoạn 300 giây; input tiếp tục trong giới hạn bài thử.
-
-Quan sát:
-
-1. Lỗi gửi và queue tăng; nguồn đối chứng vẫn phát.
-2. Cơ chế phát hiện cảnh báo đúng scope.
-3. Destination được khôi phục; probe mới đầu tiên tới đích.
-4. Output đạt khoảng 24 MiB/giây trong khi input vẫn 8 MiB/giây.
-5. Backlog giảm theo xu hướng phù hợp, freshness về mức nền.
-6. Đối chiếu ID cho thấy một tập nhỏ thiếu và một số bản lặp.
-7. Consumer và tuyến cảnh báo thử được kiểm tra lại.
-
-Kết luận phải tách:
+Define terms clearly:
 
 ```text
-Đường gửi mới: đã phục hồi
-Backlog: đã xả theo điều kiện quan sát
-Dữ liệu giai đoạn lỗi: chưa đầy đủ hoàn toàn
-Nguyên nhân thiếu/trùng: cần xác minh hoặc đã xác nhận tại chặng cụ thể
-Tiêu chí consumer: đạt hoặc chưa đạt từng mục
+Source age = observation time - event timestamp at source
+Receive lag = intake timestamp - source timestamp, if both exist
+Queue age = age of oldest queued data per supporting metrics
 ```
 
-Nếu bài thử đặt ngân sách không mất event mà vẫn thiếu, kết quả không đạt ngân sách dù process khỏe và backlog rỗng. Đội sửa cơ chế hoặc thay mục tiêu có căn cứ rồi thử lại phạm vi liên quan.
+Skewed source clocks corrupt these numbers. Verify UTC/NTP sync and timestamp semantics before declaring delivery lag.
 
-Không dùng ước lượng 150 giây xả ở công thức trước làm tiêu chí cứng nếu tốc độ thực tế không giữ ổn định; báo cả giả định và timeline đo được.
+During replay, large bursts of older records arrive together. Rising throughput alone does not prove fresh data is current. Track fresh probes and historical backfills separately to verify both advance.
 
-## 25. Đóng sự cố, bàn giao và duy trì sổ tay
+One fresh point inside a wide-window dashboard does not prove steady cadence returned. Monitor across multiple consecutive emission, flush, and evaluation cycles.
 
-Mẫu bàn giao:
+Set freshness thresholds by use case: fast incident detection differs from periodic reconciliation. Document exceptions instead of enforcing one rigid number everywhere.
+
+## 22. Verify consumers and alerting pipelines
+
+Once telemetry resumes:
+
+1. Minimal query in right site/org shows fresh data.
+2. Filters by env/service/source return expected sets.
+3. Linked dashboards and notebooks render properly.
+4. Monitors evaluate queries on new data with proper missing-data rules.
+5. Test notification routes verify per agreed scope.
+6. Linked SLOs/reports are audited if the gap affected compliance.
+7. Log–trace and cross-signal links remain intact.
+
+A monitor auto-resolving does not prove notification delivery works. Receiving one test alert also does not prove the underlying data query is scoped accurately.
+
+Verify consumers with safe test data rather than triggering live business incidents. When explaining historical gaps, attach incident annotations or handoff notes rather than altering numbers to erase the outage.
+
+## 23. Observe pipelines during recovery
+
+Observability Pipelines exposes Health/Workers and component metrics tracking input/output, errors, resources, and intentional/unintentional discards. Use them to see which stage holds the backlog. [Monitoring Pipelines](https://docs.datadoghq.com/observability_pipelines/monitoring_and_troubleshooting/monitoring_pipelines/)
+
+OTel Collectors expose internal telemetry for CPU/memory, accepted/refused items, processor input/output, exporter sent/failed items, and queues. Match metric names and exporters against your running version. [Collector Internal Telemetry](https://opentelemetry.io/docs/collector/internal-telemetry/)
+
+Track side by side:
+
+- Source emission volume.
+- Receiver accepted volume.
+- Processor output and policy-filtered volume.
+- Queue depth and wait age.
+- Successful sends, retries, and drops.
+- Collector and destination resources.
+- Destination probe freshness.
+
+Do not expect every stage count to match 1:1 when pipelines transform, split, aggregate, or filter data. Document expected transforms to separate intentional deltas from silent loss.
+
+## 24. Illustrative scenario: five-minute destination outage
+
+A lab pipeline ingests 8 MiB/second with a buffer validated for its lifecycle. The test destination goes unavailable for 300 seconds; input continues within test bounds.
+
+Observations:
+
+1. Send errors and queues climb; source ground truth keeps emitting.
+2. Detection alerts on the expected scope.
+3. Destination recovers; first fresh probe arrives.
+4. Outbound rate hits ~24 MiB/second while input stays at 8 MiB/second.
+5. Backlog drains along expected slope; freshness returns to baseline.
+6. ID reconciliation shows a small missing set and some duplicate records.
+7. Consumers and test alert paths pass verification.
+
+Conclusions must separate:
 
 ```text
-Phạm vi và ảnh hưởng:
-Thời điểm bắt đầu / phát hiện / nhận việc:
-Nguyên nhân và bằng chứng:
-Biện pháp đã thực hiện:
-Mốc dữ liệu mới / freshness / backlog:
-Phần mất, trùng hoặc chưa xác định:
-Consumer và notification đã kiểm tra:
-Cấu hình tạm còn lại, owner và hạn:
-Điều kiện cần tiếp tục theo dõi:
-Việc khắc phục dài hạn:
-Runbook cần sửa và ngày thử lại:
+New delivery stream: recovered
+Backlog: drained under observed conditions
+Outage-window data: partially incomplete
+Cause of loss/duplication: verified or open at specific hop
+Consumer criteria: pass/fail per item
 ```
 
-Tiêu chí hoàn tất nên gồm:
+If the test required zero event loss yet lost events, it fails the data-loss budget even with healthy processes and an empty queue. Fix buffering or revise justified budgets, then retest that scope.
 
-- Dữ liệu mới đúng scope và nhịp.
-- Backlog, resource, retry/drop về mức đã thống nhất.
-- Chất lượng, identity, unit và liên kết quan trọng đạt.
-- Khoảng dữ liệu mất/trùng được ghi nhận.
-- Consumer liên quan đã kiểm tra.
-- Cấu hình tạm có quyết định giữ hoặc khôi phục.
-- Owner tiếp nhận các việc chưa xong.
+Never treat the earlier 150-second drain estimate as a pass/fail gate if live rates fluctuated; report both assumptions and actual measured timeline.
 
-Review sổ tay sau sự cố hoặc khi kiến trúc thay đổi. Một lệnh, link hoặc owner không còn đúng cần sửa ngay trong quy trình quản trị tài liệu của đội.
+## 25. Close incidents, hand off, and maintain runbooks
 
-Có thể tổ chức buổi walkthrough để một người chưa viết runbook đi theo tài liệu bằng một tình huống lab. Nếu họ phải hỏi những thông tin nền quan trọng, bổ sung thông tin đó thay vì chỉ dựa vào kiến thức của người soạn.
+Handoff template:
 
-## 26. Bài thực hành
+```text
+Scope and impact:
+Start / detection / acknowledgment timestamps:
+Root cause and evidence:
+Remediation applied:
+New-data / freshness / backlog milestones:
+Missing, duplicate, or unverified data:
+Verified consumers and notifications:
+Remaining temporary overrides, owner, expiration:
+Conditions requiring ongoing monitoring:
+Long-term corrective actions:
+Runbook updates and next test date:
+```
 
-Chọn một đường telemetry trong sơ đồ lab. Không cần tác động hệ thống production.
+Completion criteria should include:
 
-Thực hiện:
+- Fresh data arriving at expected scope and cadence.
+- Backlogs, resources, retries/drops back within agreed bounds.
+- Quality, identities, units, and key correlations verified.
+- Missing/duplicate windows documented.
+- Linked consumers verified.
+- Temporary settings either ratified or reverted.
+- Unfinished follow-ups assigned to owners.
 
-1. Vẽ nguồn, bộ thu, processor, buffer, destination, query và monitor.
-2. Ghi owner, config/version, identity và khả năng durability đã xác minh.
-3. Viết runbook có điều kiện vào, nhánh chẩn đoán, hành động, khôi phục và tiêu chí đạt.
-4. Thiết kế probe có tập dữ liệu đối chứng.
-5. Chọn một bài thử gián đoạn nhỏ với thời hạn và điều kiện dừng.
-6. Ghi timeline tới dữ liệu mới, freshness, xả backlog và hoàn tất kiểm chứng.
-7. Đối chiếu mất/trùng theo hợp đồng tín hiệu.
-8. Kiểm tra consumer và viết bàn giao.
-9. Nêu rõ những failure mode chưa được thử.
+Review runbooks post-incident or when architectures evolve. Stale commands, broken links, or wrong owners must be updated immediately through team doc governance.
 
-Tình huống suy luận: Agent chạy lại, dashboard có điểm mới nhưng queue vẫn tăng; một monitor vẫn xanh vì xử lý missing data thành zero. Hãy giải thích vì sao chưa thể tuyên bố phục hồi và chọn bằng chứng tiếp theo.
+Run walkthrough drills where someone unfamiliar with authoring the runbook executes it on a lab scenario. Whenever they must ask for unwritten context, add that context directly into the runbook rather than relying on tribal knowledge.
 
-Sổ tay tốt biến việc phục hồi thành chuỗi bước có điều kiện và kết quả quan sát được. Bài thử phục hồi giúp xác nhận những giả định về buffer, retry, nguồn dữ liệu và cảnh báo trước khi đội phải dựa vào chúng trong một sự cố thật.
+## 26. Lab exercise
+
+Pick one telemetry path in a lab diagram. Do not alter production systems.
+
+Execute:
+
+1. Map source, collector, processor, buffer, destination, query, and monitor.
+2. Record owners, configs/versions, identities, and verified durability properties.
+3. Write a runbook with entry criteria, diagnostic branches, actions, recovery steps, and pass gates.
+4. Design a probe suite with ground-truth controls.
+5. Pick one small fault test with time caps and stop conditions.
+6. Record milestones to fresh data, freshness recovery, backlog drain, and full verification.
+7. Reconcile loss/duplication against the signal contract.
+8. Verify consumers and draft the handoff note.
+9. List failure modes that remain untested.
+
+Reasoning prompt: the Agent restarted, dashboards show a fresh point, yet queues keep climbing; meanwhile, a monitor stays green because it turns missing data into zero. Explain why recovery cannot be declared yet and pick the next evidence to inspect.
+
+Good runbooks turn recovery into a conditional sequence of observable checks. Recovery drills validate assumptions about buffering, retries, source behavior, and alerting long before teams rely on them in live incidents.

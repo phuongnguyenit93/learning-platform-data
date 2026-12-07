@@ -1,37 +1,37 @@
-# JVM runtime metrics, heap, GC và luồng thực thi
+# JVM Runtime Metrics, Heap, GC, and Execution Threads
 
-Một trace chậm cho biết request mất thời gian ở đâu trong đường gọi đã được instrument. JVM runtime metrics bổ sung góc nhìn về trạng thái của tiến trình trong cùng thời điểm: heap có chịu áp lực không, garbage collection có tăng không, thread có tăng bất thường không và tài nguyên có đang bị giới hạn không.
+A slow trace shows where a request spent time along instrumented call paths. JVM runtime metrics add visibility into the process's state during the same window: whether the heap is under pressure, whether garbage collection is increasing, whether thread counts are growing abnormally, and whether resources are constrained.
 
-Để điều tra đúng, cần đọc các tín hiệu này cùng nhau. Heap cao chưa chứng minh memory leak; nhiều thread chờ chưa chứng minh deadlock; GC count tăng chưa nói được request đã bị dừng bao lâu. Bài học này trình bày cách thu và sử dụng runtime metrics của ứng dụng Java/Spring Boot trong Datadog để xây giả thuyết có bằng chứng.
+To investigate properly, these signals must be read together. High heap does not prove a memory leak; many waiting threads do not prove a deadlock; a rising GC count does not tell you how long requests were paused. This lesson covers how to collect and use runtime metrics for a Java/Spring Boot application in Datadog to build evidence-based hypotheses.
 
-## 1. Runtime metrics trả lời câu hỏi nào?
+## 1. What Questions Do Runtime Metrics Answer?
 
-Phân biệt ba lớp quan sát:
+Distinguish three observability layers:
 
-| Lớp dữ liệu | Câu hỏi chính | Ví dụ |
+| Data layer | Primary question | Examples |
 | --- | --- | --- |
-| Metrics ứng dụng/APM | Người dùng đang nhận kết quả như thế nào? | Request rate, error rate, latency |
-| JVM runtime metrics | Tiến trình Java đang sử dụng và chờ tài nguyên ra sao? | Heap, GC, thread count, direct buffers |
-| Metrics host/container | Môi trường cấp tài nguyên cho tiến trình như thế nào? | CPU, memory limit, throttling, restart |
+| Application/APM metrics | What outcomes are users experiencing? | Request rate, error rate, latency |
+| JVM runtime metrics | How is the Java process using and waiting on resources? | Heap, GC, thread count, direct buffers |
+| Host/container metrics | How is the environment allocating resources to the process? | CPU, memory limit, throttling, restarts |
 
-Ví dụ cùng một triệu chứng latency tăng có thể đi theo nhiều hướng:
+For example, the same rising-latency symptom can point in several directions:
 
 ```text
-Latency tăng
-├─ Dependency span tăng mạnh → kiểm tra dịch vụ bên ngoài
-├─ GC pause tăng cùng thời điểm → kiểm tra áp lực bộ nhớ và cấp phát
-├─ Worker bận, queue tăng → kiểm tra bão hòa pool hoặc dependency chậm
-├─ CPU bị giới hạn → kiểm tra CPU thực tế, throttling và tải
-└─ Chỉ một instance khác biệt → kiểm tra JVM và cấu hình của instance đó
+Latency increases
+├─ Dependency span spikes → check external service
+├─ GC pauses rise in the same window → check memory pressure and allocation
+├─ Workers busy, queues grow → check pool saturation or slow dependency
+├─ CPU constrained → check actual CPU, throttling, and load
+└─ Only one instance differs → inspect that instance's JVM and config
 ```
 
-Đây là sơ đồ đặt giả thuyết. Việc hai đồ thị tăng cùng lúc chưa đủ chứng minh quan hệ nhân quả; cần dữ liệu chi tiết hơn để xác nhận.
+This is a hypothesis map. Two graphs rising together do not prove causality; more detailed data is needed for confirmation.
 
-## 2. Xác nhận đường thu runtime metrics
+## 2. Verify the Runtime Metrics Collection Path
 
-Trong cấu hình Java tracer hỗ trợ runtime metrics, dữ liệu runtime được thu từ JVM và gửi tới Datadog Agent. Java có các tùy chọn như `DD_RUNTIME_METRICS_ENABLED` và `DD_RUNTIME_METRICS_RUNTIME_ID_ENABLED`; kiểm tra giá trị và phạm vi hỗ trợ của phiên bản tracer đang dùng thay vì suy từ việc trace HTTP đã xuất hiện. [Tài liệu cấu hình Java SDK](https://docs.datadoghq.com/tracing/trace_collection/library_config/java/).
+In Java tracer configurations that support runtime metrics, runtime data is collected from the JVM and sent to the Datadog Agent. Java exposes options such as `DD_RUNTIME_METRICS_ENABLED` and `DD_RUNTIME_METRICS_RUNTIME_ID_ENABLED`; check the values and support scope for your tracer version instead of assuming they work just because HTTP traces appear. [Java SDK configuration documentation](https://docs.datadoghq.com/tracing/trace_collection/library_config/java/).
 
-Một cấu hình lab minh họa khi JVM và Agent cùng host, dùng DogStatsD qua UDP:
+An illustrative lab configuration when the JVM and Agent share a host, using DogStatsD over UDP:
 
 ```bash
 DD_SERVICE=orders-api \
@@ -45,64 +45,64 @@ java -javaagent:/opt/datadog/dd-java-agent.jar \
   -jar /opt/orders/orders-api.jar
 ```
 
-Ví dụ giả định tracer, artifact và Agent đã được chuẩn bị. Không coi nó là cấu hình chung cho mọi container, socket hay phiên bản JMXFetch. Nếu đã có cấu hình riêng cho đích gửi metrics, đối chiếu giá trị thực tế của đường thu đó.
+The example assumes the tracer, artifact, and Agent are already prepared. Do not treat it as a universal config for every container, socket, or JMXFetch version. If custom metrics destination settings exist, check the effective values of that collection path.
 
-Hai cổng trong ví dụ có mục đích khác nhau:
+The two ports in the example serve different purposes:
 
-| Luồng | Đích minh họa | Điều cần kiểm tra |
+| Stream | Illustrative destination | What to verify |
 | --- | --- | --- |
-| Trace APM | HTTP tới trace receiver ở 8126 | Tracer gửi và Agent nhận trace |
-| Runtime metrics qua DogStatsD | UDP tới 8125 | Client gửi metrics và Agent nhận được datagram |
+| APM traces | HTTP to trace receiver on 8126 | Tracer sends and Agent receives traces |
+| Runtime metrics via DogStatsD | UDP to 8125 | Client emits metrics and Agent receives datagrams |
 
-DogStatsD mặc định dùng UDP 8125 trong cấu hình Agent thông thường và cũng hỗ trợ các cách kết nối khác tùy môi trường. Trace đi được qua một endpoint không chứng minh đường metrics hoạt động. [Tài liệu DogStatsD](https://docs.datadoghq.com/extend/dogstatsd/).
+DogStatsD defaults to UDP 8125 in typical Agent setups and supports other connection methods depending on environment. Traces succeeding over one endpoint do not prove the metrics path works. [DogStatsD documentation](https://docs.datadoghq.com/extend/dogstatsd/).
 
-Trong container, `127.0.0.1` là loopback của môi trường mạng container. Đổi sang endpoint mà JVM thực sự truy cập được và cấu hình receiver tương ứng; đừng chỉ đổi endpoint trace rồi quên đường metrics.
+In a container, `127.0.0.1` is the container's own network loopback. Switch to an endpoint the JVM can actually reach and configure the corresponding receiver; do not change only the trace endpoint and forget the metrics path.
 
-## 3. Tránh thu cùng JVM qua nhiều đường mà không biết
+## 3. Avoid Collecting the Same JVM via Multiple Paths Unknowingly
 
-Một JVM có thể đã được thu qua Java tracer, một cấu hình JMX của Agent, Micrometer hoặc một pipeline OpenTelemetry. Các nguồn này có thể khác tên metric, tag, đơn vị, khoảng lấy mẫu và ý nghĩa.
+A JVM might simultaneously be collected via the Java tracer, an Agent JMX configuration, Micrometer, or an OpenTelemetry pipeline. These sources can differ in metric names, tags, units, sampling intervals, and semantics.
 
-Trước khi dựng dashboard, xác định:
+Before building a dashboard, determine:
 
-- Metric đến từ nguồn nào.
-- Nó mô tả một JVM, một pool hay tổng của nhiều tiến trình.
-- Tag nào phân biệt đúng instance.
-- Có đường thu thứ hai đang gửi cùng metric với cùng tập tag không.
+- Which source emits each metric.
+- Whether it describes one JVM, a pool, or a sum across processes.
+- Which tag distinguishes each instance properly.
+- Whether a second path is emitting the same metric with the same tag set.
 
-Không cộng hai đường thu cùng một giá trị rồi gọi đó là tổng heap. Nếu cần giữ hai nguồn để chuyển đổi, đặt phạm vi hoặc nhận diện rõ ràng và kiểm tra kết quả trong giai đoạn song song.
+Do not sum two collection paths of the same value and call it total heap. If you must keep two sources during a migration, scope or tag them clearly and verify results during the parallel period.
 
-Với Agent JMX integration, có quy trình cấu hình và xác nhận riêng. Không cần mở remote JMX chỉ vì muốn xem heap nếu đường runtime metrics đang dùng đã đáp ứng nhu cầu. [Tài liệu Java integration](https://docs.datadoghq.com/integrations/java/).
+The Agent JMX integration has its own setup and verification steps. You do not need to open remote JMX just to view heap if the runtime metrics path already meets your needs. [Java integration documentation](https://docs.datadoghq.com/integrations/java/).
 
-## 4. Dùng đúng danh tính tiến trình khi xem metrics
+## 4. Use Exact Process Identity When Reading Metrics
 
-`service`, `env` và `version` giúp chọn ứng dụng và phiên bản. Với điều tra một JVM, cần thêm chiều nhận diện instance phù hợp, chẳng hạn host/container cùng `runtime_id` khi đường thu hỗ trợ.
+`service`, `env`, and `version` select the application and release. When investigating a specific JVM, you need an instance-identifying dimension such as host/container plus `runtime_id` when supported by the collection path.
 
-`runtime_id` giúp liên hệ dữ liệu với một lần chạy ứng dụng. Không xem nó là tên service, không mặc định nó bằng PID của hệ điều hành và không nối các lần restart thành một tiến trình liên tục chỉ vì chúng cùng `service`.
+`runtime_id` correlates data with a single application run. Do not treat it as a service name, do not assume it equals the OS PID, and do not merge restarts into one continuous process merely because they share `service`.
 
-Khi service có nhiều instance, xem ít nhất hai góc nhìn:
+When a service has multiple instances, inspect at least two views:
 
-| Góc nhìn | Mục đích |
+| View | Purpose |
 | --- | --- |
-| Tổng quan service | Phát hiện xu hướng chung và thời điểm bắt đầu bất thường |
-| Từng instance/JVM | Phát hiện một tiến trình lệch khỏi phần còn lại |
+| Service overview | Detect broad trends and when anomalies started |
+| Per-instance/JVM | Spot a single process diverging from the rest |
 
-Ví dụ chín instance dùng heap 30%, một instance dùng 95%. Trung bình có thể vẫn trông bình thường trong khi instance 95% đang xử lý nhiều request lỗi hoặc sắp restart. Cần bảng hoặc biểu đồ theo instance để nhìn thấy ngoại lệ.
+For example, nine instances use 30% heap while one uses 95%. The average can still look normal while the 95% instance serves errors or is about to restart. You need per-instance tables or charts to spot outliers.
 
-Giữ mức cardinality có mục đích. Không gắn request ID, user ID hoặc nội dung URL động vào mọi runtime metric. Những chiều đó không cần thiết để mô tả một JVM và có thể làm lượng time series tăng mạnh.
+Keep cardinality intentional. Do not attach request IDs, user IDs, or dynamic URLs to every runtime metric. Those dimensions are unnecessary to describe a JVM and can inflate time series volume sharply.
 
-## 5. Hiểu used, committed và max của heap
+## 5. Understand Heap Used, Committed, and Max
 
-Heap là vùng bộ nhớ JVM dùng cho các đối tượng và mảng. Khi xem memory usage, ba khái niệm thường gặp là:
+The heap is the JVM memory region for objects and arrays. When inspecting memory usage, three common concepts appear:
 
-| Giá trị | Cách đọc |
+| Value | How to read |
 | --- | --- |
-| Used | Phần đang được ghi nhận là sử dụng trong vùng đo |
-| Committed | Phần JVM đã được cấp để có thể sử dụng cho vùng đó |
-| Max | Giới hạn tối đa được báo cáo cho vùng đo, nếu xác định được |
+| Used | Portion currently recorded as in use within the measured region |
+| Committed | Portion guaranteed/allocated by the JVM for that region |
+| Max | Maximum limit reported for the measured region, if defined |
 
-Các giá trị mô tả bộ nhớ do JVM quản lý; chúng không phải ba phần để cộng lại. Ví dụ used 1,2 GiB, committed 2 GiB và max 3 GiB không có nghĩa tiến trình dùng 6,2 GiB. [Tài liệu MemoryMXBean](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/MemoryMXBean.html).
+These values describe JVM-managed memory; they are not three separate parts to sum. For example, 1.2 GiB used, 2 GiB committed, and 3 GiB max does not mean the process uses 6.2 GiB. [MemoryMXBean documentation](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/MemoryMXBean.html).
 
-Một số tên metric phổ biến của đường thu Java Datadog:
+Common metric names from the Datadog Java collection path:
 
 ```text
 jvm.heap_memory
@@ -112,286 +112,286 @@ jvm.non_heap_memory
 jvm.thread_count
 ```
 
-Danh sách metric và đơn vị cần được kiểm tra theo đường thu thực tế trong Metrics Explorer. Không thay một tên metric Micrometer hoặc OpenTelemetry vào công thức dùng metric JMX rồi mặc định chúng có cùng cấu trúc. [Danh sách Java runtime metrics](https://docs.datadoghq.com/tracing/metrics/runtime_metrics/?tab=java).
+Metric lists and units must be checked against your actual collection path in Metrics Explorer. Do not swap a Micrometer or OpenTelemetry metric name into a formula built for JMX metrics and assume identical structure. [Java runtime metrics list](https://docs.datadoghq.com/tracing/metrics/runtime_metrics/?tab=java).
 
-Nếu `max` không được xác định hoặc không có giá trị dương hợp lệ, không tính phần trăm bằng cách chia cho nó. Hiển thị thiếu dữ liệu hoặc chọn một chỉ số phù hợp hơn; biến mẫu số không hợp lệ thành 0% sẽ che vấn đề.
+If `max` is undefined or not a valid positive value, do not compute a percentage by dividing by it. Display missing data or pick a better indicator; turning an invalid denominator into 0% hides the problem.
 
-## 6. Tính tỷ lệ heap theo đúng JVM
+## 6. Compute Heap Ratio per Exact JVM
 
-Khi cả used và max cùng mô tả một JVM trong cùng thời điểm:
+When both used and max describe the same JVM at the same point in time:
 
 ```text
 Heap usage ratio = heap used / heap max
 ```
 
-Ví dụ:
+Example:
 
 ```text
-Used = 1,5 GiB
-Max  = 2,0 GiB
+Used = 1.5 GiB
+Max  = 2.0 GiB
 Ratio = 75%
 ```
 
-Đây là tỷ lệ sử dụng heap được báo cáo, không phải tỷ lệ bộ nhớ container đã dùng. Cần giữ cùng phạm vi tag và cùng cách tổng hợp thời gian cho tử số và mẫu số.
+This is the reported heap usage ratio, not the container's total memory usage ratio. Keep matching tag scopes and time aggregation for numerator and denominator.
 
-Không lấy maximum used của instance A chia maximum max của instance B. Với nhiều JVM có heap khác nhau, hai cách tổng hợp có ý nghĩa khác nhau:
-
-```text
-Tỷ lệ theo dung lượng toàn nhóm = tổng used / tổng max
-JVM chịu áp lực nhất            = max(tỷ lệ used/max của từng JVM)
-```
-
-Ví dụ JVM A dùng 1/2 GiB, JVM B dùng 7/8 GiB:
+Do not divide instance A's maximum `used` by instance B's maximum `max`. Across multiple JVMs with different heap sizes, two aggregation approaches have different meanings:
 
 ```text
-Toàn nhóm: (1 + 7) / (2 + 8) = 80%
-JVM cao nhất: max(50%, 87,5%) = 87,5%
+Fleet-wide capacity ratio = sum(used) / sum(max)
+Most pressured JVM        = max(used/max ratio of each JVM)
 ```
 
-Cả hai đều có thể hữu ích, nhưng phục vụ hai quyết định khác nhau. Điều tra một instance sắp cạn heap cần góc nhìn thứ hai.
+For example, JVM A uses 1/2 GiB and JVM B uses 7/8 GiB:
 
-Với biểu đồ gauge, quan sát mức hiện tại, xu hướng và phân bố theo instance; không cộng các điểm used theo thời gian rồi gọi đó là lượng bộ nhớ đã tiêu thụ.
+```text
+Fleet-wide: (1 + 7) / (2 + 8) = 80%
+Highest JVM: max(50%, 87.5%) = 87.5%
+```
 
-## 7. Heap cao, răng cưa và dấu hiệu giữ đối tượng
+Both can be useful, yet serve different decisions. Investigating a single instance nearing heap exhaustion requires the second view.
 
-Đồ thị heap thường có các đoạn tăng do cấp phát rồi giảm khi GC thu hồi được bộ nhớ. Hình răng cưa có thể hoàn toàn phù hợp với hoạt động bình thường.
+With gauge charts, observe current levels, trends, and per-instance distribution; do not sum `used` points over time and call it total memory consumed.
 
-Để phân biệt các tình huống, hỏi:
+## 7. High Heap, Sawtooth Patterns, and Object Retention Signs
 
-| Quan sát | Giả thuyết ban đầu | Bằng chứng tiếp theo |
+Heap charts typically show rises from allocation followed by drops when GC reclaims memory. A sawtooth shape can be completely normal behavior.
+
+To tell situations apart, ask:
+
+| Observation | Initial hypothesis | Further evidence |
 | --- | --- | --- |
-| Used tăng rồi giảm về mức nền tương tự | Cấp phát tạm thời và GC vẫn thu hồi được | Traffic, allocation và GC behavior |
-| Mức nền sau những lần thu gom phù hợp tăng dần | Tập đối tượng được giữ đang lớn lên | Cache, queue, session, workload và phân tích đối tượng |
-| Used luôn cao nhưng latency ổn định | Working set lớn hoặc chính sách GC phù hợp | Xu hướng dài hơn, headroom và mục tiêu độ trễ |
-| Used tăng khi dependency chậm | Request/queue giữ nhiều dữ liệu trong lúc chờ | Số request đồng thời, queue, retry và timeout |
-| Heap ổn định nhưng memory process/container tăng | Nguồn ngoài heap hoặc thay đổi cách đo | Direct buffers, thread, native memory và metrics hệ điều hành |
+| Used rises then drops back to a similar baseline | Temporary allocations and GC still reclaims them | Traffic, allocation rate, and GC behavior |
+| Post-appropriate-collection baseline climbs steadily | Retained object set is growing | Caches, queues, sessions, workload, and object analysis |
+| Used stays high yet latency is steady | Large working set or fitting GC policy | Longer trend, headroom, and latency targets |
+| Used climbs when a dependency slows down | Requests/queues hold data while waiting | Concurrent requests, queues, retries, and timeouts |
+| Heap is steady while process/container memory rises | Off-heap sources or measurement differences | Direct buffers, threads, native memory, and OS metrics |
 
-“Mức nền sau GC tăng” chỉ là tín hiệu cần điều tra. Nó còn có thể do cache warmup, tăng dữ liệu hợp lệ, batch dài hoặc workload thay đổi. Chứng minh leak cần xác định đối tượng được giữ và đường tham chiếu ngoài ý định, không chỉ nhìn một đường metric đi lên.
+A "rising post-GC baseline" is only a signal to investigate. It can also stem from cache warmup, valid data growth, long batches, or workload shifts. Proving a leak requires identifying retained objects and unintended reference paths, not merely pointing at an upward metric line.
 
-Không ép chạy full GC trên production chỉ để làm đẹp biểu đồ hoặc để có một điểm đo. Một phép thử can thiệp GC có thể ảnh hưởng độ trễ và làm thay đổi chính hành vi đang điều tra.
+Do not force a full GC in production just to tidy up a graph or capture a data point. Interfering with GC can impact latency and alter the very behavior under investigation.
 
-## 8. Heap không bằng bộ nhớ toàn tiến trình
+## 8. Heap Does Not Equal Total Process Memory
 
-Ngoài heap, tiến trình Java còn có các vùng và chi phí khác: metadata lớp, code do JIT tạo, direct buffers, thread stacks và các phần native của JVM/thư viện. Giá trị RSS hoặc bộ nhớ container còn chịu định nghĩa của hệ điều hành, chia sẻ trang nhớ và cách tính của nền tảng.
+Beyond the heap, a Java process has other regions and overhead: class metadata, JIT-compiled code, direct buffers, thread stacks, and native JVM/library allocations. Process RSS or container memory also depends on OS definitions, shared pages, and platform accounting.
 
-Vì vậy, không dùng một đẳng thức giản đơn như:
+Therefore, do not rely on a simplistic equation such as:
 
 ```text
 RSS = heap used
 ```
 
-Cũng không mặc định cộng mọi metric pool với nhau sẽ tái tạo chính xác memory usage của container.
+Nor should you assume summing every pool metric reproduces container memory usage exactly.
 
-Một ngân sách bộ nhớ cần chừa chỗ cho các thành phần ngoài heap. Đặt `-Xmx` bằng toàn bộ memory limit của container có thể làm tiến trình thiếu chỗ cho các phần còn lại dù heap chưa đạt giới hạn.
+A memory budget must leave room for non-heap components. Setting `-Xmx` equal to the entire container memory limit can starve the process of space for the rest even before heap hits its limit.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 Container limit:      4 GiB
-Heap max:            3 GiB
-Heap used:           2 GiB
-Container memory:    gần giới hạn
+Heap max:             3 GiB
+Heap used:            2 GiB
+Container memory:     near limit
 ```
 
-Tình huống này chưa cho phép kết luận “còn 1 GiB heap nên an toàn”. Cần kiểm tra memory toàn container, native/direct memory, thread và những thành phần khác trong phạm vi container. Nếu container có sidecar, phải phân biệt memory từng container với tổng pod.
+This situation does not allow concluding "1 GiB of heap remains so we are safe." Check total container memory, native/direct memory, threads, and other components inside the container. If a pod has sidecars, separate per-container memory from total pod memory.
 
-Một restart do OOM ở tầng container cũng khác với Java ném `OutOfMemoryError`. Đối chiếu trạng thái kết thúc tiến trình, event nền tảng và log JVM để biết cơ chế nào đã xảy ra.
+An OOM kill at the container level also differs from Java throwing `OutOfMemoryError`. Check process exit status, platform events, and JVM logs to tell which mechanism occurred.
 
-## 9. Đọc GC bằng tần suất, thời gian và mức thu hồi
+## 9. Read GC via Frequency, Duration, and Reclamation
 
-Ba câu hỏi cần tách:
+Three questions to separate:
 
-1. GC xảy ra thường xuyên đến mức nào?
-2. Nó dùng bao nhiêu thời gian hoặc gây những pause nào?
-3. Sau các đợt thu gom thích hợp, bộ nhớ được thu hồi có đủ không?
+1. How often does GC occur?
+2. How much time does it spend or what pauses does it cause?
+3. After appropriate collections, is enough memory reclaimed?
 
-GC count cao không tự chứng minh hệ thống chậm. Nhiều lần thu gom ngắn có thể ít ảnh hưởng hơn một số lần pause dài. Ngược lại, tổng thời gian GC thấp không loại trừ một pause đơn lẻ gây timeout.
+High GC count alone does not prove the system is slow. Many short collections can have less impact than a few long pauses. Conversely, low total GC time does not rule out a single long pause causing timeouts.
 
-Tên và ý nghĩa GC metrics phụ thuộc collector, JVM và cấu hình thu. Với Datadog Java integration, một số metric có chữ `count` nhưng được mô tả là rate; một số metric `collection_time` được mô tả theo phần thời gian và đơn vị permille khi dùng cấu hình GC metrics tương ứng. Đọc metadata thay vì suy từ hậu tố tên. [Mô tả metric GC của Java integration](https://docs.datadoghq.com/integrations/java/).
+GC metric names and meanings depend on the collector, JVM, and collection configuration. In the Datadog Java integration, some metrics containing `count` are described as rates; some `collection_time` metrics are described as a fraction of time in permille units when using the corresponding GC metrics configuration. Read the metadata rather than guessing from name suffixes. [Java integration GC metric descriptions](https://docs.datadoghq.com/integrations/java/).
 
-Các nguyên tắc tính toán:
+Calculation principles:
 
-| Dạng dữ liệu thực tế | Cách sử dụng |
+| Actual data shape | How to use |
 | --- | --- |
-| Counter tích lũy từ lúc JVM chạy | Tính chênh lệch/rate, xử lý reset khi restart |
-| Rate đã được tính sẵn | Không tự đạo hàm thêm lần nữa |
-| Fraction hoặc phần nghìn thời gian | Đổi đơn vị đúng trước khi biểu diễn phần trăm |
-| Thời lượng pause từng sự kiện | Phân tích phân bố, cực trị và cửa sổ request bị ảnh hưởng |
-| Tổng thời gian collection | Không mặc định bằng phân bố pause của request |
+| Cumulative counter since JVM start | Compute delta/rate, handling resets on restart |
+| Pre-computed rate | Do not take another derivative on top |
+| Fraction or permille of time | Convert units properly before displaying as percent |
+| Per-event pause duration | Analyze distribution, extremes, and affected request windows |
+| Total collection time | Do not assume it equals request pause distribution |
 
-Không mặc định young/minor, old/major và full GC là các nhóm có ý nghĩa hoàn toàn giống nhau với mọi collector. Đọc tên collector và loại sự kiện thực tế trước khi tạo ngưỡng hoặc kết luận.
+Do not assume young/minor, old/major, and full GC mean identical things across all collectors. Inspect the actual collector name and event types before setting thresholds or drawing conclusions.
 
-## 10. Ví dụ đọc thời gian GC đúng đơn vị
+## 10. Example of Reading GC Time in the Right Units
 
-Giả sử một nguồn chẩn đoán đã xác nhận có các pause không chồng lấn, tổng 800 ms trong cửa sổ 60 giây:
+Suppose a verified diagnostic source reports non-overlapping pauses totaling 800 ms over a 60-second window:
 
 ```text
-Pause fraction = 800 ms / 60.000 ms ≈ 1,33%
+Pause fraction = 800 ms / 60,000 ms ≈ 1.33%
 ```
 
-Nếu 800 ms gồm một pause 700 ms và các pause nhỏ còn lại, request trùng pause 700 ms có thể bị ảnh hưởng rõ rệt dù tỷ lệ 1,33% nhìn có vẻ nhỏ. Không thể suy p95 hoặc p99 pause chỉ từ tổng 800 ms.
+If that 800 ms includes one 700 ms pause plus minor pauses, requests overlapping the 700 ms pause can suffer noticeably even though 1.33% looks small. You cannot infer p95 or p99 pause duration from the 800 ms sum alone.
 
-Đây là ví dụ toán học cho nguồn pause đã biết, không phải công thức áp thẳng lên mọi `jvm.gc.*` metric. Nếu metric đã là phần nghìn thời gian, ví dụ 10‰, nó tương đương 1%; không chia tiếp cho độ dài cửa sổ như một counter milliseconds.
+This is a mathematical example for a known pause source, not a formula to apply blindly to every `jvm.gc.*` metric. If a metric is already reported in permille, say 10‰, that equals 1%; do not divide it again by the window length like a millisecond counter.
 
-Các collector có thể làm một phần công việc đồng thời với ứng dụng. Thời gian collection và thời gian stop-the-world không phải lúc nào cũng cùng một đại lượng. Để xác nhận pause ảnh hưởng request, có thể cần GC logs hoặc sự kiện JFR đúng thời gian, không chỉ metric tổng hợp.
+Collectors can perform part of their work concurrently with the application. Collection time and stop-the-world pause time are not always the same quantity. Confirming pauses that hit requests may require GC logs or JFR events from the exact timeframe, not only aggregated metrics.
 
-## 11. Đọc thread count cùng pool, queue và trạng thái
+## 11. Read Thread Count Alongside Pools, Queues, and States
 
-Thread count cho biết quy mô luồng theo phạm vi collector đo, không cho biết trực tiếp bao nhiêu worker đang xử lý request hay mức sử dụng CPU.
+Thread count reflects thread volume within the collector's scope; it does not directly tell you how many workers are actively handling requests or CPU utilization.
 
-Trong Spring Boot, cần phân biệt:
+In Spring Boot, distinguish:
 
-| Đối tượng | Điều nên quan sát |
+| Subject | What to observe |
 | --- | --- |
-| Tổng thread JVM | Xu hướng tăng/giảm, thay đổi sau release hoặc restart |
-| HTTP worker pool | Active, giới hạn, queue và thời gian chờ nếu có metrics |
-| Executor nghiệp vụ | Active, queue, completed, rejected theo cấu hình có thật |
-| Connection pool | Active, idle, pending, timeout |
-| Event loop/reactive scheduler | Tác vụ chặn, backlog và khả năng phục vụ |
+| Total JVM threads | Up/down trends, shifts after releases or restarts |
+| HTTP worker pool | Active, limit, queue, and wait time if metrics exist |
+| Business executors | Active, queue, completed, rejected per actual configuration |
+| Connection pools | Active, idle, pending, timeouts |
+| Event loop/reactive schedulers | Blocking tasks, backlog, and serviceability |
 
-Không mặc định runtime metrics tự có mọi metric executor hoặc pool. Có thể cần instrumentation ứng dụng, Micrometer hay integration bổ sung; giữ rõ nguồn dữ liệu.
+Do not assume runtime metrics automatically include every executor or pool metric. You may need application instrumentation, Micrometer, or extra integrations; keep data sources clear.
 
-Ví dụ dependency chậm làm worker chờ I/O lâu. Tổng thread JVM có thể không tăng nếu pool bị giới hạn, nhưng queue và latency tăng mạnh. Chỉ đặt cảnh báo “thread count tăng” sẽ bỏ sót dạng bão hòa này.
+For example, a slow dependency makes workers block on I/O longer. Total JVM threads may stay flat if the pool is bounded, while queues and latency climb steeply. Alerting only on "thread count rising" misses this form of saturation.
 
-Ngược lại, một pool khởi tạo sẵn nhiều thread đang chờ công việc có thể có thread count cao trong khi ứng dụng khỏe. Tăng thread pool tiếp chưa chắc cải thiện throughput; nó có thể tăng cạnh tranh CPU, bộ nhớ stack và tải downstream.
+Conversely, a pool pre-allocating many idle threads waiting for work can have a high thread count while healthy. Enlarging a thread pool further may not improve throughput; it can raise CPU contention, stack memory, and downstream load.
 
-## 12. Hiểu trạng thái thread trước khi kết luận
+## 12. Understand Thread States Before Concluding
 
-Các trạng thái Java thường gặp:
+Common Java thread states:
 
-| Trạng thái | Ý nghĩa khái quát khi đọc thread dump |
+| State | High-level meaning in a thread dump |
 | --- | --- |
-| `RUNNABLE` | Đang thực thi hoặc có thể thực thi theo góc nhìn JVM |
-| `BLOCKED` | Chờ monitor lock để đi vào vùng đồng bộ tương ứng |
-| `WAITING` | Chờ một hành động khác mà không có timeout xác định |
-| `TIMED_WAITING` | Chờ với giới hạn thời gian |
+| `RUNNABLE` | Executing or runnable from the JVM's perspective |
+| `BLOCKED` | Waiting for a monitor lock to enter a synchronized region |
+| `WAITING` | Waiting indefinitely for another action |
+| `TIMED_WAITING` | Waiting with a timeout limit |
 
-Trạng thái JVM không tương đương trạng thái lập lịch của hệ điều hành. `RUNNABLE` không chứng minh thread đang dùng CPU liên tục; `BLOCKED` có nghĩa cụ thể về monitor, không phải nhãn chung cho mọi kiểu chờ I/O. [Tài liệu Thread.State](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.State.html).
+JVM thread state does not equal OS scheduling state. `RUNNABLE` does not prove a thread is burning CPU continuously; `BLOCKED` refers specifically to monitor locks, not a generic label for all I/O waits. [Thread.State documentation](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.State.html).
 
-Một worker chờ queue rỗng có thể ở `WAITING` hoặc `TIMED_WAITING` và đó là trạng thái bình thường. Một luồng chờ connection pool cũng cần được giải thích bằng stack và trạng thái pool, thay vì chỉ dựa vào tên trạng thái.
+A worker waiting on an empty queue can sit in `WAITING` or `TIMED_WAITING` normally. A thread waiting on a connection pool must also be explained using its stack trace and pool metrics rather than only the state name.
 
-Để nhận diện contention hoặc deadlock, xem stack, lock owner và quan hệ chờ giữa các thread. Lấy nhiều snapshot trong một khoảng ngắn có thể giúp phân biệt trạng thái thoáng qua với đường chờ kéo dài. Chỉ nhiều thread `BLOCKED` chưa đủ chứng minh có chu trình deadlock.
+To identify contention or deadlocks, inspect stack traces, lock owners, and waiting relationships across threads. Taking multiple snapshots over a short interval helps separate transient states from persistent stalls. Many `BLOCKED` threads alone do not prove a deadlock cycle.
 
-## 13. Giới hạn khi ứng dụng dùng virtual threads
+## 13. Limitations When Applications Use Virtual Threads
 
-Nếu ứng dụng dùng virtual threads, phải biết metric thread đang đếm loại nào. `ThreadMXBean` trong Java 21 quản lý platform threads và không bao gồm virtual threads trong những bộ đếm tương ứng. Do đó, một chỉ số lấy từ nguồn này không thể được mặc định xem là tổng số virtual thread của ứng dụng. [Tài liệu ThreadMXBean](https://docs.oracle.com/en/java/javase/21/docs/api/java.management/java/lang/management/ThreadMXBean.html).
+If an application uses virtual threads, know which kind of threads a metric counts. `ThreadMXBean` in Java 21 manages platform threads and does not include virtual threads in its corresponding counters. Thus, a metric from that source cannot be assumed to represent the application's total virtual thread count. [ThreadMXBean documentation](https://docs.oracle.com/en/java/javase/21/docs/api/java.management/java/lang/management/ThreadMXBean.html).
 
-Không so sánh trực tiếp “thread count trước và sau chuyển virtual threads” nếu định nghĩa dữ liệu không còn tương đương. Kiểm tra thêm số tác vụ đang xử lý, giới hạn downstream, độ dài hàng chờ và công cụ profiling/chẩn đoán phù hợp với JDK đang chạy.
+Do not directly compare "thread count before and after migrating to virtual threads" when the data definition is no longer equivalent. Also inspect in-flight tasks, downstream limits, queue lengths, and profiling/diagnostic tools suited to the running JDK.
 
-Cũng không chuyển từ triệu chứng “ít platform threads” sang kết luận “còn nhiều khả năng xử lý”. Hệ thống vẫn có thể bão hòa CPU, connection pool hoặc dịch vụ ngoài dù số thread nền không lớn.
+Nor should "few platform threads" be turned into "plenty of capacity left." The system can still saturate CPU, connection pools, or external services even when platform thread count is modest.
 
-Các chi tiết về scheduler, carrier và hành vi pinning có thể thay đổi theo JDK. Dùng tài liệu đúng phiên bản và bằng chứng của tiến trình thực tế trước khi tối ưu.
+Scheduler, carrier, and pinning details can change across JDK releases. Use documentation for the exact version and evidence from the actual process before optimizing.
 
-## 14. Tổ chức dashboard để nhìn được quan hệ
+## 14. Organize a Dashboard to See Relationships
 
-Một dashboard JVM hữu ích có thể chia thành bốn vùng:
+A useful JVM dashboard can be divided into four sections:
 
-### Tác động lên ứng dụng
+### Application Impact
 
-Request rate, error rate, latency cùng thông tin deployment. Đây là nơi xác định bất thường có ảnh hưởng thực tế hay chỉ là biến động tài nguyên.
+Request rate, error rate, latency, and deployment markers. This shows whether an anomaly actually affects users or is just resource movement.
 
-### Bộ nhớ
+### Memory
 
-Heap used/committed/max, tỷ lệ per JVM, non-heap, direct buffers nếu có và memory container/process. Hiển thị instance khác biệt thay vì chỉ trung bình service.
+Heap used/committed/max, per-JVM ratio, non-heap, direct buffers if available, and container/process memory. Surface outlier instances instead of only service averages.
 
 ### GC
 
-Tần suất, thời gian theo đúng đơn vị, collector và dữ liệu pause bổ sung khi có. Cùng một trục thời gian với heap và latency giúp đặt giả thuyết dễ hơn.
+Frequency, duration in proper units, collector, and extra pause data when available. Sharing a time axis with heap and latency makes hypothesis building easier.
 
-### Thực thi và giới hạn
+### Execution and Limits
 
-Thread count, CPU, throttling, pool/queue/connection metrics và restart. Đặt annotation khi có scale, đổi giới hạn tài nguyên hoặc nâng cấp JVM/tracer.
+Thread count, CPU, throttling, pool/queue/connection metrics, and restarts. Annotate scaling events, resource limit changes, or JVM/tracer upgrades.
 
-Ví dụ phân tích một sự kiện:
+Example event timeline analysis:
 
 ```text
-10:10  Dependency payment bắt đầu tăng latency
-10:11  Request đồng thời và hàng chờ trong orders tăng
-10:12  Heap used tăng do nhiều request đang giữ dữ liệu
-10:13  GC tăng, latency orders tiếp tục xấu đi
+10:10  payment dependency latency begins rising
+10:11  concurrent requests and queues in orders grow
+10:12  heap used climbs as in-flight requests retain data
+10:13  GC increases, orders latency worsens further
 ```
 
-Chuỗi thời gian gợi ý dependency chậm có thể là tác nhân đầu, còn heap/GC là hậu quả khuếch đại. Đây vẫn là giả thuyết cần kiểm tra trace và dữ liệu pool. Nếu chỉ thấy heap cao rồi tăng `-Xmx`, có thể bỏ qua nguyên nhân tạo backlog.
+The timeline suggests a slow dependency may be the initial trigger while heap/GC are amplifying effects. This remains a hypothesis requiring trace and pool checks. Raising `-Xmx` solely upon seeing high heap may miss the root cause creating the backlog.
 
-## 15. Quy trình điều tra một JVM có latency tăng
+## 15. Workflow to Investigate a JVM with Rising Latency
 
-### Bước 1: Khoanh vùng tác động
+### Step 1: Scope the Impact
 
-Chọn service, môi trường, phiên bản và thời gian. Xác định tất cả instance bị ảnh hưởng hay chỉ một nhóm. Đối chiếu traffic và release.
+Select service, environment, version, and time window. Determine whether all instances or only a subset are affected. Cross-check traffic and releases.
 
-### Bước 2: Kiểm tra chất lượng dữ liệu
+### Step 2: Check Data Quality
 
-Xác nhận runtime metrics còn về đều, tiến trình có restart không và tag có thay đổi không. Một đường heap đột ngột về thấp có thể do JVM mới khởi động, không phải GC vừa giải phóng hết.
+Verify runtime metrics are still arriving steadily, whether the process restarted, and whether tags changed. A sudden heap drop can reflect a fresh JVM restart rather than GC freeing everything.
 
-### Bước 3: Đặt metrics cạnh traces
+### Step 3: Place Metrics Beside Traces
 
-Mở các trace lỗi/chậm cùng instance nếu liên kết có sẵn. Xem dependency, thời gian chờ và các đoạn không được instrument. Một khoảng trống trong trace không tự chứng minh có GC pause; cần nguồn sự kiện phù hợp để xác nhận.
+Open slow/error traces for the same instance if linked. Inspect dependencies, wait times, and uninstrumented gaps. A blank gap in a trace does not automatically prove a GC pause; you need matching event sources to confirm.
 
-### Bước 4: Chọn giả thuyết rồi thu bằng chứng chi tiết
+### Step 4: Pick a Hypothesis and Gather Detailed Evidence
 
-| Giả thuyết | Bằng chứng có thể bổ sung |
+| Hypothesis | Supplemental evidence |
 | --- | --- |
-| Cấp phát quá nhiều đối tượng tạm thời | Allocation profiling hoặc JFR |
-| Giữ đối tượng ngoài ý định | Phân tích heap/đường tham chiếu theo quy trình chẩn đoán |
-| Contention hoặc deadlock | Thread dump, lock owner và snapshot lặp |
-| Thread chờ downstream | Trace dependency, stack và pool metrics |
-| Container thiếu CPU/bộ nhớ | Metrics giới hạn, throttling, event và trạng thái kết thúc |
+| Excessive temporary object allocation | Allocation profiling or JFR |
+| Unintended object retention | Heap/reference-path analysis via diagnostic workflow |
+| Contention or deadlock | Thread dumps, lock owners, and repeated snapshots |
+| Threads waiting on downstream | Dependency traces, stacks, and pool metrics |
+| Container starved of CPU/memory | Limit metrics, throttling, events, and exit status |
 
-Dùng công cụ tương thích với JDK và quyền tiến trình. Thread dump, JFR và heap dump có chi phí cùng mức chi tiết khác nhau; chọn theo giả thuyết. Heap dump còn có thể chứa dữ liệu ứng dụng, nên phải quản lý nơi lưu và quyền truy cập theo quy trình vận hành.
+Use tools compatible with the JDK and process permissions. Thread dumps, JFR, and heap dumps carry different costs and detail levels; choose per hypothesis. Heap dumps can also contain application data, so storage location and access permissions must follow operational procedures.
 
-### Bước 5: Thay đổi nhỏ và đo lại
+### Step 5: Small Change and Remeasure
 
-Nếu sửa timeout, giới hạn pool, cache hoặc heap, ghi thời điểm và phạm vi áp dụng. So sánh cùng loại traffic sau warmup. Đo cả latency/error lẫn tài nguyên để tránh đẩy nút nghẽn sang dependency khác.
+If adjusting timeouts, pool limits, caches, or heap, record the timestamp and rollout scope. Compare matching traffic after warmup. Measure both latency/errors and resources to avoid shifting the bottleneck to another dependency.
 
-## 16. Xây cảnh báo từ áp lực thực tế
+## 16. Build Alerts from Real Pressure
 
-Không có một ngưỡng heap hoặc thread count dùng tốt cho mọi JVM. Chọn ngưỡng từ baseline, collector, giới hạn và mục tiêu vận hành.
+No single heap or thread-count threshold works well for every JVM. Choose thresholds from baselines, collectors, limits, and operational goals.
 
-Một số ý tưởng cần điều chỉnh theo hệ thống:
+Ideas to tailor to your system:
 
-| Điều kiện quan sát | Cách làm cảnh báo hữu ích hơn |
+| Observed condition | Way to build a more useful alert |
 | --- | --- |
-| Heap gần giới hạn kéo dài | Xem per JVM, GC behavior, traffic và mức nền sau thu gom phù hợp |
-| GC overhead tăng | Dùng đúng đơn vị, cửa sổ đủ dài và đối chiếu latency |
-| Thread tăng không giảm | Kiểm tra xu hướng, pool cấu hình và memory liên quan |
-| Queue hoặc connection pending tăng | Kết hợp active/limit, timeout và downstream latency |
-| Không có runtime metrics | Xử lý như thiếu quan sát, không diễn giải thành JVM dùng 0 tài nguyên |
-| Một instance lệch mạnh | So với các instance cùng phiên bản và loại tải |
+| Heap near limit persistently | Inspect per-JVM, GC behavior, traffic, and post-appropriate-collection baseline |
+| Rising GC overhead | Use proper units, wide enough window, and correlate with latency |
+| Thread count rising without falling | Check trend, configured pools, and related memory |
+| Queue or pending connections growing | Combine active/limit, timeouts, and downstream latency |
+| Missing runtime metrics | Treat as lost visibility, not as the JVM using 0 resources |
+| One instance diverges sharply | Compare against peers with same version and traffic mix |
 
-Một cảnh báo phải giúp người nhận biết service, instance, khoảng thời gian và bước kiểm tra tiếp theo. Chỉ gửi thông báo “heap cao” mà không có max hợp lệ, lịch sử hoặc liên kết dashboard thường tạo nhiều công việc phân loại lại.
+An alert should tell responders the service, instance, timeframe, and next check. Paging simply "high heap" without a valid max, history, or dashboard link usually creates extra triage work.
 
-Đừng dùng restart định kỳ như lời giải mặc định cho heap tăng. Restart có thể giảm tác động tạm thời, nhưng cần tiếp tục xác định dữ liệu nào bị giữ và tại sao.
+Do not use periodic restarts as a default cure for rising heap. Restarts may temporarily ease symptoms, yet you still need to find what data is retained and why.
 
-## 17. Các sai lầm thường gặp
+## 17. Common Mistakes
 
-| Cách đọc sai | Cách kiểm tra lại |
+| Misreading | How to re-check |
 | --- | --- |
-| Heap used bằng RAM của JVM | Đối chiếu non-heap, native/direct và memory process/container |
-| Heap lên cao là memory leak | Xem xu hướng sau thu gom phù hợp, workload và retained objects |
-| GC count cao nghĩa là pause dài | Xem thời gian, phân bố pause và collector |
-| Metric có hậu tố time luôn là milliseconds tích lũy | Đọc metadata, đơn vị và loại metric |
-| Tổng thread là số request đang chạy | Xem worker pool, active/queue và loại thread |
-| WAITING là lỗi | Xem stack và vai trò thread |
-| Nhiều BLOCKED chắc chắn deadlock | Kiểm tra lock owner và chu trình chờ |
-| RUNNABLE chắc chắn đang đốt CPU | Đối chiếu CPU profiling và trạng thái hệ điều hành |
-| Trace về được thì runtime metrics phải về | Kiểm tra riêng đường metrics tới Agent |
-| Trung bình service đủ để phát hiện JVM gần cạn heap | Xem phân bố và instance cao nhất |
-| Thread metric luôn đếm cả virtual threads | Xác nhận nguồn và phạm vi đếm |
-| Tăng heap hoặc pool luôn tăng throughput | Đo lại cả ứng dụng, GC, CPU và downstream |
+| Heap used equals JVM RAM | Check non-heap, native/direct, and process/container memory |
+| High heap means memory leak | Check trend after appropriate collection, workload, and retained objects |
+| High GC count means long pauses | Check duration, pause distribution, and collector |
+| Metric ending in `time` is always cumulative milliseconds | Read metadata, unit, and metric type |
+| Total threads equals running requests | Check worker pools, active/queue, and thread types |
+| `WAITING` is an error | Check stack trace and thread role |
+| Many `BLOCKED` threads definitely mean deadlock | Check lock owners and wait cycles |
+| `RUNNABLE` definitely burns CPU | Cross-check CPU profiling and OS state |
+| If traces arrive, runtime metrics must arrive | Check the metrics path to the Agent separately |
+| Service average suffices to catch near-OOM JVMs | Inspect distribution and max instance |
+| Thread metrics always count virtual threads | Verify source and counting scope |
+| Increasing heap or pool always boosts throughput | Remeasure app, GC, CPU, and downstream |
 
-## 18. Bài thực hành
+## 18. Lab Exercise
 
-Dùng một Spring Boot service thử nghiệm đã có tracing và runtime metrics. Giới hạn traffic thử, không tạo tải bộ nhớ không kiểm soát trên production.
+Use a test Spring Boot service with tracing and runtime metrics enabled. Bound test traffic; do not generate uncontrolled memory load in production.
 
-Thực hiện:
+Perform the following:
 
-1. Xác nhận nguồn runtime metrics, danh tính service và chiều nhận diện JVM.
-2. Tạo dashboard gồm latency/error, heap, GC, thread và memory/CPU của môi trường.
-3. Ghi baseline khi traffic ổn định, gồm Java version, collector, giới hạn tài nguyên và cấu hình heap.
-4. Chạy một kịch bản tạo đối tượng tạm thời trong phạm vi thử, quan sát heap và GC rồi đối chiếu latency.
-5. Chạy một kịch bản dependency chậm có kiểm soát, quan sát request đồng thời, queue/pool và heap.
-6. Phân biệt các trạng thái thread bình thường với đường chờ kéo dài bằng công cụ chẩn đoán phù hợp.
-7. Chọn một instance và giải thích vì sao số đo của nó khác trung bình service.
-8. Viết một giả thuyết có bằng chứng, một giả thuyết đã loại và dữ liệu còn thiếu để kết luận.
+1. Verify the runtime metrics source, service identity, and JVM-identifying dimensions.
+2. Build a dashboard with latency/errors, heap, GC, threads, and environment memory/CPU.
+3. Record a steady-traffic baseline including Java version, collector, resource limits, and heap settings.
+4. Run a bounded scenario allocating temporary objects, observe heap and GC, and cross-check latency.
+5. Run a controlled slow-dependency scenario, observe concurrent requests, queues/pools, and heap.
+6. Distinguish normal thread states from prolonged waits using appropriate diagnostic tools.
+7. Pick one instance and explain why its measurements differ from the service average.
+8. Write one supported hypothesis, one ruled-out hypothesis, and what data is still missing to conclude.
 
-Bài thực hành đạt mục tiêu khi có thể đọc các tín hiệu JVM trong bối cảnh request thực tế: bộ nhớ nào đang tăng, GC đang làm gì, thread đang chờ hay chạy ở đâu và giới hạn nào của môi trường có thể ảnh hưởng ứng dụng.
+The exercise achieves its goal when you can read JVM signals in the context of real requests: which memory is growing, what GC is doing, where threads are waiting or running, and which environment limits can affect the application.

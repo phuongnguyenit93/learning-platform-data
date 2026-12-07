@@ -1,37 +1,37 @@
-# Tổng hợp spans theo thuộc tính và tạo phân tích
+# Aggregating Spans by Attributes and Building Analytics
 
-Một trace giúp hiểu đường thực thi của một công việc. Khi cần biết các trường hợp đó tập trung ở phiên bản, region hoặc loại thao tác nào, cần tổng hợp nhiều spans thành các nhóm và thống kê.
+A trace helps understand the execution path of a single piece of work. When you need to know which versions, regions, or operation types concentrate those cases, you need to aggregate many spans into groups and statistics.
 
-Trong Datadog Trace Explorer và các khả năng phân tích APM tương ứng, người dùng có thể chọn tập spans, chia theo thuộc tính rồi tính các đại lượng được hỗ trợ. Kết quả có ý nghĩa khi đơn vị quan sát, tập đầu vào và phép tổng hợp được định nghĩa rõ.
+In Datadog Trace Explorer and corresponding APM analytics capabilities, users can select a span set, group by attributes, and compute supported quantities. Results are meaningful when the unit of observation, input set, and aggregation method are clearly defined.
 
-Bài học dùng một tập spans checkout tổng hợp để thiết kế phân tích có thể kiểm chứng bằng tay. Tên field, dạng hiển thị, giới hạn nhóm và những phép tính sẵn có cần được xác nhận trong tài khoản thực tế.
+This lesson uses a synthetic checkout span set to design analytics that can be verified by hand. Exact field names, visualization types, group limits, and available calculations must be confirmed in an actual account.
 
-## 1. Từ span đơn lẻ đến phân tích nhóm
+## 1. From individual spans to group analytics
 
-Một mô hình:
+A model:
 
 ```text
-Query chọn spans
-  → group by thuộc tính
-  → tính count hoặc thống kê giá trị
-  → trình bày theo thời gian/bảng/phân bố
-  → mở spans/traces đại diện để kiểm chứng
+Query selects spans
+  → group by attribute
+  → compute counts or value statistics
+  → present as timeseries/table/distribution
+  → open representative spans/traces to verify
 ```
 
-| Thành phần | Câu hỏi |
+| Component | Question |
 | --- | --- |
-| Tập đầu vào | Những spans nào đủ điều kiện vào phân tích? |
-| Đơn vị quan sát | Mỗi span đại diện request, attempt, query hay bước nghiệp vụ? |
-| Thuộc tính nhóm | Muốn so version, region, resource hay outcome? |
-| Đại lượng | Count, duration, giá trị numeric hoặc công thức nào? |
-| Thời gian | Cửa sổ và bucket đang dùng có nghĩa gì? |
-| Tính đại diện | Tập đó có thể mô tả toàn traffic hay chỉ dữ liệu được giữ? |
+| Input set | Which spans qualify to enter the analysis? |
+| Unit of observation | Does each span represent a request, attempt, query, or business step? |
+| Grouping attribute | Do you want to compare version, region, resource, or outcome? |
+| Measure | Count, duration, numeric value, or which formula? |
+| Time | What do the window and buckets represent? |
+| Representativeness | Can this set describe all traffic or only retained data? |
 
-Group by thay cách chia dữ liệu, không tự đổi một child span thành request hoặc bổ sung những spans chưa có trong tập.
+Group by changes how data is sliced; it does not turn a child span into a request or add spans missing from the set.
 
-## 2. Chọn đơn vị span trước khi đếm
+## 2. Choose the span unit before counting
 
-Một request có thể tạo:
+One request can generate:
 
 ```text
 HTTP request span
@@ -41,103 +41,103 @@ HTTP request span
    └─ Database query
 ```
 
-Đếm mọi spans của service trả lời số thao tác được ghi nhận trong tập chọn, không tự là số request.
+Counting all spans of a service answers how many operations were recorded in the selected set, not automatically the number of requests.
 
-Nếu muốn so kết quả checkout, có thể chọn đúng operation/span name của đơn vị nghiệp vụ. Nếu muốn so attempt, chọn các span attempt tương ứng và giữ tên kết quả theo đơn vị đó.
+If you want to compare checkout outcomes, select the operation/span name of the business unit. If you want to compare attempts, select the corresponding attempt spans and keep result labels aligned with that unit.
 
-### 2.1. Root toàn trace không phải mọi inbound request
+### 2.1. Global trace root is not every inbound request
 
-Một trace có thể bắt đầu ở frontend rồi đi qua checkout. Span vào checkout không phải global root nhưng vẫn là một request của checkout theo instrumentation.
+A trace can start in the frontend and flow through checkout. The span entering checkout is not the global root, yet it is still a checkout request per instrumentation.
 
-Không chọn root theo trực giác rồi gọi count đó là traffic của mọi service trong trace.
+Do not pick root intuitively and call that count the traffic of every service in the trace.
 
-### 2.2. Filter phải mô tả cùng đơn vị
+### 2.2. Filters must describe the same unit
 
-Một query minh họa cho custom operation lab:
+An illustrative query for a custom lab operation:
 
 ```text
 service:learning-checkout-api env:lab operation_name:"checkout.submit"
 ```
 
-Nó chỉ phù hợp nếu operation thực sự được phát và mỗi span tương ứng một đơn vị checkout theo hợp đồng. Nếu nguồn dùng tên khác, đọc dữ liệu thực tế trước khi phân tích.
+It only fits if that operation is actually emitted and each span corresponds to one checkout unit per contract. If the source uses another name, inspect actual data before analyzing.
 
-Không lấy error child spans làm tử số rồi lấy checkout spans làm mẫu số và gọi là tỷ lệ checkout lỗi.
+Do not use failing child spans as the numerator with checkout spans as the denominator and call that the checkout failure rate.
 
-## 3. Xác định tập dữ liệu khả dụng
+## 3. Identify the available dataset
 
-Spans có thể qua nhiều lớp:
+Spans can pass through multiple layers:
 
 ```mermaid
 flowchart LR
-    A[Instrumentation tạo spans] --> B[Lựa chọn/thu thập trước intake nếu có]
-    B --> C[Spans tiếp nhận]
-    C --> D[Chính sách khả dụng để query]
-    D --> Q[Query chọn tập phân tích]
-    Q --> G[Nhóm và thống kê]
+    A[Instrumentation creates spans] --> B[Pre-intake selection/collection if any]
+    B --> C[Ingested spans]
+    C --> D[Policies governing query availability]
+    D --> Q[Query selects analysis set]
+    Q --> G[Grouping and statistics]
 ```
 
-Tập query có thể chịu thời gian lưu giữ, quyền, chế độ/dataset và các giới hạn của sản phẩm. Một số khả năng phân tích có thể dùng dữ liệu mới theo cơ chế khác với tìm lịch sử.
+The queried set can be subject to retention periods, permissions, modes/datasets, and product limits. Some analytics capabilities may use recent data under mechanisms different from historical search.
 
-Cần biết:
+You need to know:
 
-- Organization/site và danh tính truy cập.
-- Khoảng thời gian và timezone.
-- Tập spans đang được truy vấn.
-- Sampling hoặc lựa chọn dữ liệu ở trước/sau intake.
-- Phần thống kê có thông tin xấp xỉ/giới hạn cần đọc không.
+- Organization/site and access identity.
+- Time range and timezone.
+- Which span set is being queried.
+- Pre- or post-intake sampling or data selection.
+- Whether statistics carry approximation/limit notices to read.
 
-Metric/thống kê APM có thể được tạo theo đường riêng. Count từ phân tích spans không tự tương đương tổng traffic được metric đó mô tả.
+APM metrics/statistics can be generated along a separate path. Counts from span analytics are not automatically equivalent to total traffic described by those metrics.
 
-## 4. Bộ dữ liệu minh họa có thể tính bằng tay
+## 4. Illustrative dataset calculable by hand
 
-Giả sử sáu spans cùng operation `checkout.submit`, cùng môi trường lab, mỗi span là một lần checkout có kết quả theo hợp đồng:
+Suppose six spans share the operation `checkout.submit`, in the lab environment, each span representing one checkout with an outcome per contract:
 
 | Span | Version | Region | Outcome | Duration |
 | --- | --- | --- | --- | --- |
 | S1 | `v1` | `region-1` | `success` | 100 ms |
 | S2 | `v1` | `region-1` | `success` | 150 ms |
-| S3 | `v1` | `region-1` | `technical_error` | 1.200 ms |
+| S3 | `v1` | `region-1` | `technical_error` | 1,200 ms |
 | S4 | `v2` | `region-1` | `success` | 200 ms |
-| S5 | `v2` | `region-1` | `technical_error` | 1.500 ms |
+| S5 | `v2` | `region-1` | `technical_error` | 1,500 ms |
 | S6 | `v2` | `region-2` | `success` | 250 ms |
 
-Trong ví dụ này, các technical_error cũng được instrumentation nhận diện lỗi theo cùng hợp đồng. Trên nguồn thật, phải kiểm tra outcome và error status thay vì mặc định chúng luôn trùng nghĩa.
+In this example, `technical_error` spans are also recognized as errors by instrumentation under the same contract. On real sources, check both outcome and error status instead of assuming they always mean the same thing.
 
-Toàn tập:
+Whole set:
 
 ```text
-Count spans = 6
-Tổng duration = 3400 ms
-Average duration = 3400 / 6 ≈ 566,67 ms
+Span count = 6
+Total duration = 3,400 ms
+Average duration = 3,400 / 6 ≈ 566.67 ms
 Count technical_error = 2
-Tỷ lệ trong tập minh họa = 2 / 6 ≈ 33,33%
+Rate in illustrative set = 2 / 6 ≈ 33.33%
 ```
 
-Sáu trường hợp đủ để luyện phép tính, chưa đủ để đưa ra kết luận thống kê bền vững về một hệ thống production.
+Six cases are enough to practice the math, not enough to draw durable statistical conclusions about a production system.
 
-## 5. Nhóm theo thuộc tính phân loại
+## 5. Group by categorical attributes
 
-### 5.1. Theo version
+### 5.1. By version
 
-| Version | Count spans | Error spans | Average duration |
+| Version | Span count | Error spans | Average duration |
 | --- | --- | --- | --- |
-| `v1` | 3 | 1 | Khoảng 483,33 ms |
+| `v1` | 3 | 1 | Approx. 483.33 ms |
 | `v2` | 3 | 1 | 650 ms |
 
-v2 có average cao hơn trong tập, nhưng chưa đủ để kết luận code v2 chậm hơn. Cần xem loại request, quy mô dữ liệu, vị trí, warm-up và số mẫu.
+`v2` has a higher average in the set, yet that is insufficient to conclude `v2` code is slower. Check request mix, data volume, placement, warm-up, and sample count.
 
-### 5.2. Theo region
+### 5.2. By region
 
-| Region | Count spans | Error spans | Average duration |
+| Region | Span count | Error spans | Average duration |
 | --- | --- | --- | --- |
 | `region-1` | 5 | 2 | 630 ms |
 | `region-2` | 1 | 0 | 250 ms |
 
-Region-2 chỉ có một quan sát. Đặt số mẫu cạnh latency giúp tránh so hai nhóm như có cùng độ chắc chắn.
+`region-2` has only one observation. Placing sample counts next to latency avoids comparing two groups as if they carry equal certainty.
 
-### 5.3. Theo tổ hợp version và region
+### 5.3. By combination of version and region
 
-Có ba tổ hợp thực sự xuất hiện:
+Three combinations actually appear:
 
 ```text
 v1, region-1
@@ -145,266 +145,266 @@ v2, region-1
 v2, region-2
 ```
 
-Không có `v1, region-2` trong dữ liệu. Nhóm không xuất hiện không tự là một nguồn đã đo giá trị 0 hoặc bằng chứng không có traffic thực tế ngoài tập query.
+There is no `v1, region-2` in the data. An absent group is not automatically a source that measured 0 or proof of zero real traffic outside the queried set.
 
-### 5.4. Thuộc tính có thể thiếu
+### 5.4. Attributes can be missing
 
-Một phần spans thiếu region có thể làm góc nhìn nhóm không bao phủ theo cách người dùng nghĩ. Hành vi hiển thị nhóm thiếu phụ thuộc khả năng truy vấn.
+Part of spans missing `region` can prevent grouped views from covering what users assume. How missing groups appear depends on query capabilities.
 
-Kiểm tra field trên spans mẫu, so số lượng có/thiếu theo phép phân tích hỗ trợ và ghi giới hạn. Không tự điền region mặc định nếu không có cơ sở.
+Check the field on sample spans, compare present/missing counts via supported analytics, and note limits. Do not fill in a default region without basis.
 
-## 6. Chọn đại lượng tổng hợp
+## 6. Choose aggregation measures
 
-| Đại lượng | Trả lời câu hỏi | Giới hạn |
+| Measure | Question answered | Limitation |
 | --- | --- | --- |
-| Count spans | Có bao nhiêu span khớp trong tập phân tích? | Không tự là số request hoặc traces duy nhất |
-| Average duration | Thời lượng trung bình của những quan sát được chọn? | Có thể che phần đuôi và bị ảnh hưởng bởi composition |
-| Min/Max duration | Biên trong tập quan sát? | Một outlier không mô tả toàn nhóm |
-| Percentile duration | Ngưỡng phân vị theo cơ chế hỗ trợ? | Cần số mẫu và tập đủ đại diện |
-| Sum numeric attribute | Tổng một đại lượng cộng được trên những spans hợp lệ? | Phải cùng đơn vị và tránh đếm lặp |
-| Distinct/unique nếu được hỗ trợ | Có bao nhiêu giá trị định danh khác nhau theo định nghĩa? | Có thể có semantics/xấp xỉ riêng, không suy từ count thường |
+| Count spans | How many matching spans are in the analysis set? | Not automatically unique requests or traces |
+| Average duration | What is the mean duration of selected observations? | Can hide the tail and be skewed by composition |
+| Min/Max duration | Bounds within the observed set? | One outlier does not describe the whole group |
+| Percentile duration | Quantile threshold per supported mechanism? | Needs sufficient samples and representative set |
+| Sum numeric attribute | Total of an additive quantity across valid spans? | Must share units and avoid double-counting |
+| Distinct/unique if supported | How many distinct identifier values per definition? | May have specific semantics/approximations; not derived from plain count |
 
-### 6.1. Sum duration không phải thời gian thực của hệ thống
+### 6.1. Sum of durations is not real system time
 
-Nhiều spans có thể chạy song song hoặc lồng nhau. Tổng duration có thể biểu diễn tổng thời lượng thao tác được ghi trong tập, nhưng không tự là wall-clock thời gian trôi qua hoặc CPU time.
+Many spans can run in parallel or nested. Total duration can represent the sum of recorded operation durations in the set, not elapsed wall-clock time or CPU time.
 
-Đặt tên rõ nếu dùng thống kê này. Muốn hiểu latency một request, mở timeline; muốn hiểu CPU, dùng nguồn tài nguyên/profile phù hợp.
+Label clearly if using this statistic. To understand single-request latency, open a timeline; to understand CPU, use appropriate resource/profile sources.
 
-### 6.2. Numeric attribute cần schema và đơn vị
+### 6.2. Numeric attributes need schema and units
 
-Một attribute `cart.item_count` có thể là số item của thao tác. `customer_id` dù có dạng số vẫn là định danh, không phải đại lượng nên average.
+An attribute `cart.item_count` can be the operation's item count. `customer_id`, even if numeric in form, is an identifier, not a quantity to average.
 
-Nếu duration custom lúc là string, lúc numeric hoặc trộn milliseconds/seconds, một phép measure chung có thể thiếu mẫu hoặc sai nghĩa.
+If custom duration is sometimes a string, sometimes numeric, or mixes milliseconds/seconds, a shared measure can drop samples or become meaningless.
 
-Tạo metadata phân tích không thay bước sửa/parse kiểu dữ liệu nguồn.
+Creating analytics metadata does not replace fixing/parsing the source data type.
 
-## 7. Không trung bình các average nhóm tùy ý
+## 7. Do not arbitrarily average group averages
 
-Trong ví dụ, hai region có average 630 và 250 ms. Trung bình hai kết quả là:
+In the example, the two regions have averages of 630 and 250 ms. The average of those two results is:
 
 ```text
 (630 + 250) / 2 = 440 ms
 ```
 
-Average trên sáu spans là 566,67 ms vì region-1 có năm quan sát còn region-2 có một.
+The average across all six spans is 566.67 ms because `region-1` has five observations while `region-2` has one.
 
-Nếu có count đúng cùng tập và cùng khoảng, có thể gộp average bằng trọng số:
+With matching counts from the same set and window, you can combine averages using weights:
 
 ```text
-(630 × 5 + 250 × 1) / (5 + 1) ≈ 566,67 ms
+(630 × 5 + 250 × 1) / (5 + 1) ≈ 566.67 ms
 ```
 
-Hai cách đầu trả lời câu hỏi khác nhau: trung bình hai nhóm có trọng số bằng nhau và trung bình các quan sát.
+The first two calculations answer different questions: the unweighted mean of two groups vs. the mean across observations.
 
-### Percentile không gộp bằng trung bình
+### Percentiles do not combine by averaging
 
-Biết p95 từng region không đủ để lấy average ra p95 toàn tập. Cần dữ liệu phân bố hoặc khả năng tính trên tập gộp phù hợp.
+Knowing each region's p95 is not enough to average them into an overall p95. You need distribution data or computation across the combined set.
 
-Ngay cả average có trọng số của các p95 cũng không khôi phục phân bố gốc. Đừng dùng một formula hợp lệ về số học để đổi nghĩa percentile.
+Even a weighted average of p95s does not reconstruct the original distribution. Do not use an arithmetically valid formula to change the meaning of a percentile.
 
-## 8. Tính tỷ lệ trên cùng đơn vị và phạm vi
+## 8. Compute rates on the same unit and scope
 
-Trong tập minh họa:
+In the illustrative set:
 
 ```text
 technical_error_ratio =
     count checkout spans technical_error / count all selected checkout spans
 ```
 
-Theo region-1 là 2/5 = 40%; region-2 là 0/1 = 0%. Trung bình hai tỷ lệ là 20%, khác 2/6 ≈ 33,33% của tập gộp.
+For `region-1` it is 2/5 = 40%; for `region-2` it is 0/1 = 0%. The mean of those two rates is 20%, different from 2/6 ≈ 33.33% for the combined set.
 
-Nếu cần tỷ lệ toàn tập, gộp tử số và mẫu số phù hợp trước khi chia. Không trung bình các tỷ lệ không trọng số của nhóm có số mẫu khác nhau.
+If an overall rate is needed, sum appropriate numerators and denominators before dividing. Do not take an unweighted average of rates from groups with different sample sizes.
 
-### 8.1. Tử số phải là tập con có cùng nghĩa
+### 8.1. Numerator must be a subset with the same meaning
 
-Nếu error status chỉ có trên child spans, không ghép chúng với mẫu số parent spans rồi gọi là tỷ lệ parent lỗi. Kiểm tra outcome cuối, retry và ranh giới thao tác.
+If error status only lives on child spans, do not pair them with a parent-span denominator and call that the parent failure rate. Check final outcome, retries, and operation boundaries.
 
-### 8.2. Filter lỗi trước có thể mất mẫu số
+### 8.2. Filtering errors upfront can lose the denominator
 
-Một query chỉ chọn `status:error` có thể dùng để đọc nhóm lỗi. Nếu lấy count query đó làm cả quần thể, không thể suy tỷ lệ lỗi mọi checkout.
+A query selecting only `status:error` can inspect the error group. Taking that query's count as the whole population cannot give the error rate of all checkouts.
 
-Dùng hai tập cùng scope, cùng đơn vị, cùng group/time và chỉ khác điều kiện lỗi khi khả năng công thức hỗ trợ. Kiểm tra từng query riêng trước khi chia.
+Use two sets with matching scope, unit, grouping/time, differing only in the error condition when formula capabilities support it. Verify each query separately before dividing.
 
-### 8.3. Mẫu số bằng 0 hoặc thiếu
+### 8.3. Zero or missing denominator
 
-Không có spans trong tập khả dụng khác với nguồn đã ghi 100 request và 0 lỗi. Cần thiết kế trạng thái không đủ dữ liệu, quyền/retention và sức khỏe nguồn.
+Having no spans in the available set differs from a source recording 100 requests and 0 errors. Design states for insufficient data, permissions/retention, and source health.
 
-Một phép điền 0 không tự xác nhận source còn hoạt động hoặc sampling đã giữ đủ.
+Filling in 0 does not verify the source is still active or that sampling kept enough data.
 
-## 9. Lọc trước tổng hợp thay đổi câu hỏi
+## 9. Filtering before aggregation changes the question
 
-Nếu chọn spans có duration lớn hơn 500 ms trong bộ dữ liệu, chỉ còn S3 và S5. Cả hai là technical_error trong ví dụ.
+If you select spans with duration over 500 ms in the dataset, only S3 and S5 remain. Both are `technical_error` in the example.
 
-Kết quả error share của tập chậm là 100%, không phải tỷ lệ lỗi của mọi checkout. Average duration cũng chỉ mô tả các quan sát vượt ngưỡng.
+The resulting error share of the slow set is 100%, not the error rate of all checkouts. Average duration also describes only observations above the threshold.
 
 ```mermaid
 flowchart LR
-    A[Tập spans khả dụng] --> F[Filter service/operation/thời gian và điều kiện]
-    F --> G[Group by thuộc tính]
-    G --> M[Tính thống kê]
-    M --> R[Kết quả chỉ cho tập đã chọn]
+    A[Available span set] --> F[Filter service/operation/time and conditions]
+    F --> G[Group by attribute]
+    G --> M[Compute statistics]
+    M --> R[Results only for the selected set]
 ```
 
-Khi chuyển từ tìm chi tiết về xem tổng quan, kiểm tra những filter còn giữ trong giao diện. Một ngưỡng duration dùng để debug có thể vô tình làm dashboard phân tích chỉ còn outliers.
+When switching from detailed search to overview analytics, check what filters remain active in the UI. A duration threshold used for debugging can accidentally leave an analytics dashboard showing only outliers.
 
-## 10. Tổng hợp theo thời gian
+## 10. Aggregating over time
 
-Một bảng cho cả cửa sổ và một timeseries chia bucket có thể trả lời các câu khác nhau.
+A whole-window table and a bucketed timeseries can answer different questions.
 
-| Dạng | Câu hỏi |
+| Form | Question |
 | --- | --- |
-| Một count cho cửa sổ | Có bao nhiêu spans khớp trong khoảng? |
-| Count theo bucket | Số quan sát thay đổi ra sao theo nhịp thời gian? |
-| Average duration theo bucket | Mức duration của tập từng khoảng thay đổi thế nào? |
-| Percentile theo bucket | Phần đuôi của từng tập thời gian biến động ra sao? |
+| Single count for window | How many matching spans occurred in the range? |
+| Count per bucket | How do observations change over time intervals? |
+| Average duration per bucket | How does the selected set's duration change per interval? |
+| Percentile per bucket | How does the tail of each time slice fluctuate? |
 
-Cần hiểu mốc timestamp mà hệ thống dùng cho span/query và cách xử lý dữ liệu đến muộn. Đừng mặc định mọi bucket đều là sự kiện hoàn tất theo cùng định nghĩa với một metric nghiệp vụ khác.
+Understand which timestamp the system uses for spans/queries and how late-arriving data is handled. Do not assume every bucket represents completed events under the exact same definition as another business metric.
 
-### 10.1. Count không tự là rate
+### 10.1. Count is not automatically rate
 
-Nếu có 60 spans trong một phút, con số 60 của bucket không tự là 60 spans/giây. Chọn phép biểu diễn và đơn vị theo khả năng query, giữ rõ độ dài bucket.
+If there are 60 spans in one minute, the bucket number 60 is not automatically 60 spans/second. Pick representation and units per query capabilities, keeping bucket length explicit.
 
-### 10.2. Trung bình các bucket có thể lệch
+### 10.2. Averaging buckets can skew results
 
-Một phút có 1 span và phút khác có 1000 spans. Trung bình hai average không trọng số không phải average của 1001 quan sát.
+One minute has 1 span and another minute has 1,000 spans. An unweighted average of those two averages is not the average of 1,001 observations.
 
-Tương tự, average các điểm p95 theo thời gian không tạo p95 của toàn cửa sổ.
+Similarly, averaging p95 points over time does not produce the p95 of the whole window.
 
-### 10.3. Đổi cửa sổ làm đổi kết quả
+### 10.3. Changing the window changes results
 
-Cửa sổ dài có thể trộn deployments hoặc loại traffic khác; bucket rộng có thể làm mờ đỉnh ngắn. Ghi cấu hình thời gian khi lưu/chia sẻ phân tích.
+Long windows can mix deployments or different traffic types; wide buckets can blur short spikes. Record timing configuration when saving/sharing analytics.
 
-## 11. Chọn hình thức phân tích theo câu hỏi
+## 11. Choose the visualization format for the question
 
-### Bảng hoặc Top list
+### Table or Top list
 
-Hữu ích khi so version/region/resource. Đặt count cạnh latency và chọn tiêu chí sắp xếp rõ.
+Useful when comparing version/region/resource. Place counts beside latency and pick clear sort criteria.
 
-Top theo error count khác Top theo error ratio hay p95. Không cộng những nhóm đang hiển thị có giới hạn rồi gọi là toàn tập.
+Top by error count differs from Top by error ratio or p95. Do not sum only the limited visible groups and call that the entire set.
 
 ### Timeseries
 
-Hữu ích để tìm thời điểm bắt đầu thay đổi và liên hệ deploy/tải. Giữ cùng phạm vi khi chuyển sang traces đại diện.
+Useful for finding when a change started and correlating deployments/load. Keep the same scope when pivoting to representative traces.
 
-### Phân bố
+### Distribution
 
-Nếu khả năng phân tích hỗ trợ, giúp nhìn nhóm nhanh/chậm thay vì chỉ một average. Phải hiểu số mẫu và tập dữ liệu.
+When analytics capabilities support it, helps view fast/slow clusters rather than a single average. Must understand sample count and dataset.
 
 ### Drill-down
 
-Sau khi nhóm nổi bật, mở spans/traces trong nhóm để xem cơ chế. Một thống kê nhóm không tự chứng minh nguyên nhân.
+After a group stands out, open spans/traces in that group to inspect mechanisms. A group statistic does not prove cause on its own.
 
-Không cần dùng mọi dạng hiển thị. Chọn hình thức làm quyết định dễ kiểm tra nhất.
+You do not need every display format. Pick the format that makes the decision easiest to verify.
 
-## 12. Quy trình tạo một phân tích trong Datadog
+## 12. Process for creating an analysis in Datadog
 
-1. Viết câu hỏi và đơn vị quan sát.
-2. Chọn thời gian/dataset/phạm vi quyền.
-3. Tạo query cơ bản theo service/env rồi chọn operation/resource.
-4. Mở vài spans để xác nhận fields cùng kiểu.
-5. Chọn count hoặc measure/thống kê được hỗ trợ.
-6. Thêm một chiều nhóm có ý nghĩa trước khi mở rộng nhiều chiều.
-7. Kiểm tra số mẫu, nhóm thiếu và giới hạn hiển thị.
-8. Đối chiếu một phần nhỏ bằng tính tay hoặc fixture.
-9. Mở traces đại diện để kiểm tra giả thuyết.
-10. Lưu/chia sẻ query, thời gian và định nghĩa kết quả nếu cần theo khả năng sản phẩm.
+1. Write the question and unit of observation.
+2. Select time/dataset/permission scope.
+3. Build a basic query by service/env, then choose operation/resource.
+4. Open a few spans to verify fields and types.
+5. Choose count or a supported measure/statistic.
+6. Add one meaningful grouping dimension before expanding to multiple dimensions.
+7. Check sample counts, missing groups, and display limits.
+8. Cross-check a small slice by hand or fixture.
+9. Open representative traces to test hypotheses.
+10. Save/share the query, timeframe, and result definitions if needed per product capabilities.
 
-### Ví dụ câu hỏi
+### Example question
 
-“Trong tập checkout spans khả dụng của lab, duration và tỷ lệ technical_error khác nhau giữa các version như thế nào?”
+"In the available lab checkout spans set, how do duration and `technical_error` ratio differ across versions?"
 
-Câu này cố ý ghi giới hạn tập đầu vào. Nếu mục tiêu là toàn traffic production, cần nguồn và phương pháp đo quy mô tương ứng.
+This question intentionally notes the input-set limit. If the goal is all production traffic, you need a source and sizing method appropriate to that goal.
 
-## 13. Điều kiện so sánh nhóm
+## 13. Conditions for comparing groups
 
 ### Version
 
-Kiểm tra loại request, warm-up, cache, traffic và tài nguyên. Một nhóm mới ít dữ liệu không có cùng độ chắc chắn với nhóm đã chạy lâu.
+Check request mix, warm-up, cache, traffic, and resources. A new group with little data does not carry the same certainty as a long-running group.
 
-### Region hoặc cluster
+### Region or cluster
 
-Có thể khác công suất, phụ thuộc hoặc khoảng cách giao tiếp. Giữ scope và metadata đúng, không gán region của collector làm region service.
+Can differ in capacity, dependencies, or network distance. Keep scope and metadata accurate; do not assign the collector's region as the service's region.
 
 ### Resource
 
-Tác vụ báo cáo và endpoint trả lời nhanh có mục tiêu khác. Raw duration cao nhất không tự quyết định ưu tiên.
+Reporting tasks and fast-response endpoints have different targets. Highest raw duration does not automatically dictate priority.
 
 ### Outcome
 
-Nhóm lỗi có thể kéo dài do timeout hoặc ngắn do fail-fast. So duration cần đọc cùng kết quả; latency giảm nhưng lỗi tăng không tự là cải thiện.
+Error groups can stretch due to timeouts or shorten due to fail-fast. Comparing duration must be read alongside outcome; lower latency with higher errors is not automatically an improvement.
 
-### Phạm vi lựa chọn dữ liệu
+### Data selection scope
 
-Nếu lỗi/chậm được ưu tiên giữ, tỷ lệ và phân bố tập được query có thể khác traffic thực. Không bù bằng một hệ số chung chưa có cơ sở.
+If errors/slow spans are preferentially retained, queried set ratios and distributions can differ from actual traffic. Do not compensate with an ungrounded general multiplier.
 
-## 14. Cardinality và giới hạn nhóm
+## 14. Cardinality and group limits
 
-Thêm nhiều chiều group by làm nhiều tổ hợp, ngay cả khi chỉ hiển thị một số nhóm. Request ID, URL đầy đủ có mã riêng hoặc message tự do thường không phù hợp cho bảng tổng quan.
+Adding many group-by dimensions creates many combinations, even if only a few groups are displayed. Request IDs, full URLs with unique IDs, or free-form messages are usually unsuitable for overview tables.
 
-Chọn danh mục ổn định như outcome, normalized route hoặc một lớp workflow hữu hạn. Giữ định danh chi tiết để tìm một tình huống khi có mục đích và được phép.
+Pick stable categories like outcome, normalized route, or a bounded workflow class. Keep detailed identifiers for targeted single-case lookup when purposeful and authorized.
 
-Giới hạn query/Top N có thể ảnh hưởng những nhóm nhìn thấy. Đọc thông tin khả dụng và dùng truy vấn tổng phù hợp khi cần toàn phạm vi.
+Query/Top N limits can affect visible groups. Read availability notices and use appropriate aggregate queries when full scope is needed.
 
-Bỏ group by không tự giảm số spans đã thu hoặc cardinality metadata nguồn. Tối ưu phân tích và tối ưu thu thập là hai việc ở các chặng khác nhau.
+Removing a group by does not automatically reduce collected spans or source metadata cardinality. Optimizing analytics and optimizing collection happen at different stages.
 
-## 15. Phân tích ad hoc khác tạo metric từ spans
+## 15. Ad hoc analytics differs from generating metrics from spans
 
-Một bảng phân tích trong Explorer trả lời query trên tập đang khả dụng. Tạo custom metric từ spans là một cấu hình sinh dữ liệu mới theo khả năng sản phẩm, với tập đầu vào, tags và vòng đời riêng.
+An analytics table in Explorer answers a query over the currently available set. Creating custom metrics from spans is a configuration generating new data per product capabilities, with its own input set, tags, and lifecycle.
 
-Không mặc định lưu một view sẽ tự phát metric dài hạn. Ngược lại, metric đã tạo có thể không dùng đúng tập chi tiết Explorer còn tìm ở một thời điểm sau đó.
+Do not assume saving a view automatically emits long-term metrics. Conversely, an already created metric may not use the exact detailed set Explorer still searches at a later time.
 
-Nếu chuyển một phân tích thành metric hoặc monitor, ghi rõ:
+If turning an analysis into a metric or monitor, state clearly:
 
-- Đơn vị span và điều kiện chọn.
-- Điểm sampling/lựa chọn dữ liệu ảnh hưởng.
-- Kiểu metric/phép tổng hợp và đơn vị.
-- Những fields trở thành tags.
-- Dữ liệu thiếu cùng các giới hạn query.
-- Chủ sở hữu và mức sử dụng cần theo dõi.
+- Span unit and selection conditions.
+- Where sampling/data selection applies.
+- Metric type/aggregation and units.
+- Which fields become tags.
+- Missing data and query limits.
+- Owner and usage to monitor.
 
-Một attribute có nhiều giá trị không nên được đưa vào mọi metric chỉ vì đã dùng được để drill-down.
+An attribute with many values should not be placed into every metric just because it was useful for drill-down.
 
-## 16. Ghi kết quả theo mức chắc chắn
+## 16. State conclusions with appropriate certainty
 
-Một kết luận có thể là:
+A conclusion might read:
 
 ```text
-Trong tập checkout spans khả dụng của khoảng thử, v2 có average
-cao hơn v1. v2 cũng có một nhóm region khác chỉ có một quan sát,
-nên chưa đủ bằng chứng quy khác biệt cho code. Các spans lỗi có
-duration cao trong fixture. Cần so loại request, tăng số quan sát
-đại diện và mở traces để kiểm tra phần chờ trước khi kết luận.
+In the available checkout spans set for the test window, v2 has a higher
+average than v1. v2 also has a different region group with only one observation,
+so there is insufficient evidence to blame code for the difference. Error spans have
+high duration in the fixture. We need to compare request types, increase representative
+observations, and open traces to check wait segments before concluding.
 ```
 
-Không cần làm mọi kết luận dài, nhưng phải tách số liệu, phạm vi và giả thuyết. Một bảng có nhiều chữ số thập phân không tăng tính đại diện của sáu quan sát.
+Conclusions do not all need to be long, but must separate numbers, scope, and hypotheses. A table with many decimal places does not increase the representativeness of six observations.
 
-## 17. Những lỗi thường gặp
+## 17. Common mistakes
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Count mọi span được gọi là request | Sai đơn vị quan sát | Chọn operation/ràng buộc nguồn phù hợp |
-| Chỉ query lỗi rồi tính tỷ lệ trên chính tập đó | Mất mẫu số | Tập tổng và lỗi cùng scope/unit |
-| Trung bình average/ratio các nhóm tùy ý | Sai trọng số | Giữ count hoặc tử số/mẫu số đúng |
-| Trung bình p95 để gộp | Không còn percentile đúng | Tính từ tập/phân bố phù hợp |
-| Numeric ID được coi là measure | Phép toán không có nghĩa | Chọn theo nghĩa dữ liệu |
-| Sum duration được gọi là CPU/wall time | Đếm chồng/lồng nhau | Dùng nguồn đo và tên thống kê đúng |
-| Nhóm thiếu được coi là 0 | Bỏ sót metadata hoặc source | Kiểm tra dữ liệu thiếu |
-| Top N được coi là toàn bộ | Kết luận tổng thiếu nhóm | Xác nhận giới hạn và tập đầy đủ |
-| Lưu view được coi là tạo metric | Không có dữ liệu dài hạn như mong muốn | Phân biệt phân tích và cấu hình metric |
+| Calling count of all spans requests | Wrong unit of observation | Choose matching operation/source constraints |
+| Querying only errors then computing rate on that same set | Missing denominator | Total and error sets share scope/unit |
+| Averaging group averages/ratios arbitrarily | Wrong weighting | Keep counts or proper numerators/denominators |
+| Averaging p95s to aggregate | No longer a valid percentile | Compute from appropriate set/distribution |
+| Treating numeric ID as a measure | Meaningless arithmetic | Select by data meaning |
+| Calling sum of durations CPU/wall time | Counting overlap/nesting | Use proper measurement source and statistic name |
+| Treating missing group as 0 | Overlooking metadata or sources | Check missing data |
+| Treating Top N as the whole set | Totals omit groups | Verify limits and full set |
+| Treating a saved view as creating a metric | Lacking expected long-term data | Distinguish analytics from metric config |
 
-## 18. Bài thực hành tổng hợp theo thuộc tính
+## 18. Lab exercise: aggregating by attributes
 
-Trong tập lab hoặc dữ liệu được phép:
+In a lab set or with authorized data:
 
-1. Định nghĩa một đơn vị span và chọn query phù hợp.
-2. Ghi phạm vi thời gian/dataset cùng giới hạn sampling/lưu giữ.
-3. Chọn một thuộc tính phân loại và một đại lượng numeric có nghĩa.
-4. Tạo count cùng average/max hoặc percentile theo khả năng hỗ trợ.
-5. Group theo version/region, giữ số mẫu cạnh kết quả.
-6. Đối chiếu một nhóm nhỏ bằng tay.
-7. Chứng minh average hai nhóm khác average toàn tập khi trọng số khác.
-8. Tính tỷ lệ từ tử số/mẫu số cùng đơn vị.
-9. Thử thêm filter duration, giải thích câu hỏi đã đổi ra sao.
-10. Mở spans đại diện và viết kết luận có phạm vi cùng bước kiểm chứng tiếp.
+1. Define one span unit and select an appropriate query.
+2. Record time/dataset scope and sampling/retention limits.
+3. Choose one categorical attribute and one meaningful numeric measure.
+4. Produce count alongside average/max or percentile as supported.
+5. Group by version/region, keeping sample counts beside results.
+6. Verify a small group by hand.
+7. Show how the mean of two group averages differs from the overall average when weights differ.
+8. Compute a rate from same-unit numerator/denominator.
+9. Try adding a duration filter and explain how the question changed.
+10. Open representative spans and write a scoped conclusion with next verification steps.
 
-Bài học hoàn tất khi người học giải thích được mỗi con số đến từ những spans nào và cách chia nhóm/tính toán đã tác động kết quả ra sao. Tổng hợp spans trong Datadog APM giúp phát hiện phạm vi đáng điều tra khi được dùng cùng hợp đồng đơn vị, tính đại diện và việc đọc lại các traces cụ thể.
+This lesson is complete when you can explain which spans every number comes from and how grouping/calculation affected the result. Span aggregation in Datadog APM helps surface areas worth investigating when paired with unit contracts, representativeness checks, and reading concrete traces.

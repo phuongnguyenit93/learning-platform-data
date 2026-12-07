@@ -1,47 +1,47 @@
-# Tổ chức datadog.yaml, conf.d và cấu hình integration
+# Organizing datadog.yaml, conf.d, and Integration Configurations
 
-Datadog Agent có thể thu thập dữ liệu từ hệ điều hành, ứng dụng, logs và các dịch vụ được tích hợp. Để cấu hình dễ hiểu, cần phân biệt hai phạm vi: cấu hình hoạt động chung của Agent và cấu hình cho từng nguồn hoặc integration.
+The Datadog Agent can collect data from the operating system, applications, logs, and integrated services. To keep configuration understandable, distinguish two scopes: Agent-wide operational settings and configuration for individual sources or integrations.
 
-`datadog.yaml` thường chứa các thiết lập chung. Thư mục `conf.d` chứa cấu hình theo integration hoặc nguồn dữ liệu. Cách tổ chức này giúp biết một thay đổi ảnh hưởng toàn Agent hay chỉ một nguồn, kiểm tra đúng nơi khi dữ liệu thiếu và quản lý cấu hình khi số integration tăng.
+`datadog.yaml` typically holds global settings. The `conf.d` directory holds configuration by integration or data source. This organization helps clarify whether a change affects the entire Agent or just one source, inspect the right place when data is missing, and manage configurations as the number of integrations grows.
 
-Trong bài, ví dụ sử dụng một môi trường học với `env:lab`, một HTTP endpoint thử và một file JSON log. Các đường dẫn là ví dụ cho Agent được cài trực tiếp trên máy; cần đối chiếu cách đóng gói, hệ điều hành và cấu hình triển khai thực tế.
+In this lesson, examples use a learning environment with `env:lab`, a test HTTP endpoint, and a JSON log file. Paths are examples for a host-installed Agent; cross-check against your actual packaging, OS, and deployment configuration.
 
-## 1. Mô hình hai lớp cấu hình
+## 1. Two-Layer Configuration Model
 
 ```text
-Cấu hình chung của Agent
+Agent global configuration
 └─ datadog.yaml
-   ├─ Điểm đến Datadog và các thiết lập chung
-   ├─ Ngữ cảnh môi trường và tag dùng chung
-   └─ Bật hoặc cấu hình các khả năng thu thập liên quan
+   ├─ Datadog destination and general settings
+   ├─ Environment context and shared tags
+   └─ Enable or configure relevant collection capabilities
 
-Cấu hình theo nguồn hoặc integration
+Source- or integration-specific configuration
 └─ conf.d/
    ├─ http_check.d/conf.yaml
    ├─ postgres.d/conf.yaml
    └─ learning_app.d/conf.yaml
 ```
 
-Tên `learning_app.d` ở đây là nhóm cấu hình nguồn log tùy chọn. Nó không tự tạo ra một integration check tên `learning_app` chỉ vì thư mục đã tồn tại. Muốn chạy một check, Agent phải có check hoặc integration tương ứng được hỗ trợ và cài đặt phù hợp.
+The name `learning_app.d` here is a custom log source configuration group. It does not automatically create an integration check named `learning_app` just because the directory exists. To run a check, the Agent must have the corresponding supported check or integration properly installed.
 
-Một cách phân chia trách nhiệm dễ nhớ:
+An easy way to divide responsibilities:
 
-| Câu hỏi cấu hình | Phạm vi thường liên quan |
+| Configuration Question | Typically Relevant Scope |
 | --- | --- |
-| Agent gửi đến site nào? | Cấu hình chung hoặc biến môi trường tương ứng |
-| API key được cung cấp bằng cách nào? | Cơ chế bí mật cùng cấu hình khởi chạy Agent |
-| Agent thuộc môi trường nào? | Ngữ cảnh chung hoặc cấu hình workload phù hợp |
-| Có bật thu thập logs không? | Thiết lập chung của logs |
-| Đọc file log nào, gắn service gì? | Cấu hình nguồn logs |
-| HTTP endpoint nào cần kiểm tra? | Instance của HTTP Check |
-| Database nào cần quan sát và dùng quyền gì? | Instance của integration database |
-| Có những tag riêng nào cho một nguồn? | Cấu hình nguồn hoặc instance hỗ trợ tag |
+| Which site does the Agent send to? | Global configuration or corresponding environment variable |
+| How is the API key provided? | Secret mechanism alongside Agent startup configuration |
+| Which environment does the Agent belong to? | Global context or appropriate workload configuration |
+| Is log collection enabled? | Global logs setting |
+| Which log file to read, what service to tag? | Log source configuration |
+| Which HTTP endpoint to check? | HTTP Check instance |
+| Which database to observe and with what permissions? | Database integration instance |
+| What source-specific tags apply? | Source or instance configuration supporting tags |
 
-Phạm vi chính xác của mỗi tùy chọn do integration và Agent quy định. Không chuyển một khóa sang file khác chỉ vì tên khóa có vẻ phù hợp.
+The exact scope of each option is defined by the integration and Agent. Do not move a key to another file just because the key name looks fitting.
 
-## 2. Xác định đúng thư mục cấu hình đang được dùng
+## 2. Identifying the Active Configuration Directory
 
-Với cách cài đặt Agent thông dụng trên Linux, cấu trúc thường gặp là:
+In common Linux Agent installations, the typical structure is:
 
 ```text
 /etc/datadog-agent/
@@ -53,41 +53,41 @@ Với cách cài đặt Agent thông dụng trên Linux, cấu trúc thường g
       └─ conf.yaml
 ```
 
-Trên Windows, thư mục cấu hình thường nằm dưới `%ProgramData%\Datadog`. Với container, Kubernetes hoặc một cách đóng gói khác, cấu hình có thể được tạo từ biến môi trường, volume, ConfigMap, chart values hoặc công cụ quản lý triển khai.
+On Windows, the configuration directory typically resides under `%ProgramData%\Datadog`. In containers, Kubernetes, or other packaging models, configuration may be generated from environment variables, volumes, ConfigMaps, chart values, or deployment management tools.
 
-Điều cần xác định là **Agent đang chạy đọc cấu hình từ đâu**. Một file đúng nội dung nhưng đặt ngoài đường dẫn mà tiến trình sử dụng sẽ không có tác dụng.
+What you must verify is **where the running Agent reads configuration from**. A file with valid contents placed outside the path used by the process will have no effect.
 
-### 2.1. Phân biệt file nguồn và file được sinh ra
+### 2.1. Distinguishing Source Files from Generated Files
 
-Trong hệ thống có quản lý cấu hình, có thể tồn tại nhiều bản:
+In systems with configuration management, multiple copies may exist:
 
 ```text
-Repository hoặc mẫu cấu hình
-  → công cụ triển khai
-  → file trên máy hoặc volume
-  → cấu hình Agent thực sự nạp
+Repository or configuration template
+  → deployment tool
+  → file on machine or volume
+  → configuration actually loaded by the Agent
 ```
 
-Sửa trực tiếp file được sinh ra có thể có tác dụng tạm thời nhưng bị ghi đè ở lần triển khai tiếp theo. Sửa mẫu trong repository nhưng chưa triển khai cũng chưa thay đổi Agent đang chạy.
+Editing a generated file directly may take effect temporarily but get overwritten on the next deployment. Editing a template in a repository without deploying does not change the running Agent either.
 
-Khi xử lý sự cố, ghi rõ lớp đã kiểm tra: nguồn cấu hình, file hiện diện trên máy hay cấu hình đang có hiệu lực.
+When troubleshooting, state clearly which layer was inspected: the configuration source, the file present on the machine, or the effective loaded configuration.
 
-### 2.2. File mẫu không đồng nghĩa nguồn đã được bật
+### 2.2. Sample Files Do Not Mean a Source Is Enabled
 
-Các integration thường có file mẫu để tham khảo. Sự hiện diện của một file như `conf.yaml.example` chưa chứng minh có instance đang hoạt động.
+Integrations often ship sample files for reference. The presence of a file like `conf.yaml.example` does not prove an active instance exists.
 
-Một số integration còn có cấu hình mặc định hoặc cơ chế tự phát hiện riêng. Vì vậy, không suy ra trạng thái chỉ từ tên một file. Cần dùng kết quả kiểm tra cấu hình và trạng thái Agent để biết nguồn nào thực sự được nạp.
+Some integrations also have default configurations or separate autodiscovery mechanisms. Therefore, do not infer status solely from a filename. Use config check output and Agent status to confirm which sources are actually loaded.
 
-Không tạo nhiều bản sao có đuôi YAML trong thư mục cấu hình để làm “backup” khi chưa biết cách Agent khám phá file. Bản sao có thể được hiểu là một cấu hình bổ sung. Bản lưu nên được quản lý ngoài phạm vi nạp cấu hình, theo quy trình của môi trường.
+Do not create multiple copies with YAML extensions in the configuration directory as “backups” without knowing how the Agent discovers files. A backup copy might be parsed as an additional configuration. Backups should be managed outside the configuration discovery scope, following environment procedures.
 
-## 3. Tổ chức datadog.yaml
+## 3. Organizing datadog.yaml
 
-### 3.1. Giữ các thiết lập chung rõ ràng
+### 3.1. Keep Global Settings Clear
 
-Ví dụ minh họa một phần cấu hình chung:
+Example illustrating part of a global configuration:
 
 ```yaml
-# Thay bằng site phù hợp với organization đang sử dụng.
+# Replace with the site matching the organization in use.
 site: "<DATADOG_SITE>"
 
 env: lab
@@ -99,41 +99,41 @@ tags:
 logs_enabled: true
 ```
 
-`<DATADOG_SITE>` là chỗ giữ chỗ, phải được thay bằng giá trị hợp lệ của môi trường. Không sử dụng nguyên placeholder làm cấu hình hoạt động.
+`<DATADOG_SITE>` is a placeholder and must be replaced with a valid value for your environment. Do not use a placeholder as-is in an active configuration.
 
-Ví dụ không ghi API key vào file. Một cách triển khai có thể cấp API key qua biến `DD_API_KEY` bằng hệ thống quản lý bí mật. Các cơ chế khác được Agent hỗ trợ cũng có thể được dùng theo thiết kế của tổ chức.
+The example omits the API key from the file. A deployment can provide the API key via the `DD_API_KEY` variable using a secrets management system. Other Agent-supported mechanisms can also be used according to your organization's design.
 
-`logs_enabled: true` bật khả năng thu thập logs ở phạm vi tương ứng. Để thu một file cụ thể, vẫn cần cấu hình nguồn và quyền đọc. Bật tính năng chung không tự làm Agent đọc mọi file ứng dụng.
+`logs_enabled: true` enables log collection capability in the corresponding scope. To collect a specific file, source configuration and read permissions are still required. Enabling the global capability does not automatically make the Agent read every application file.
 
-### 3.2. Chỉ đưa ngữ cảnh thật sự dùng chung vào cấu hình chung
+### 3.2. Put Only Truly Shared Context in Global Configuration
 
-Một host có thể chạy nhiều service. Tag nhóm vận hành hoặc mục đích máy có thể là chung; service của từng nguồn có thể khác nhau.
+A host can run multiple services. Operational team or machine purpose tags may be shared; the `service` for each source may differ.
 
-Ví dụ, host có `team:platform` nhưng chứa cả `checkout-api` và `inventory-api`. Nếu gán mọi dữ liệu là cùng một service chỉ để cấu hình ngắn hơn, truy vấn và tương quan có thể sai.
+For instance, a host has `team:platform` yet runs both `checkout-api` and `inventory-api`. Assigning all data to the same service just to shorten configuration can make queries and correlations incorrect.
 
-`env` chung phù hợp khi phạm vi Agent đại diện cho một môi trường nhất quán. Nếu Agent quan sát workload ở nhiều phạm vi, cần thiết kế cách cấp ngữ cảnh theo khả năng của từng nguồn và nền tảng, tránh giá trị môi trường mâu thuẫn.
+A global `env` fits when the Agent's scope represents one consistent environment. If the Agent observes workloads across multiple scopes, design context injection using per-source and platform capabilities to avoid conflicting environment values.
 
-### 3.3. Tổ chức nội dung theo mục đích
+### 3.3. Organize Content by Purpose
 
-Khi file dài hơn, có thể nhóm các thiết lập bằng comment:
+As the file grows, you can group settings with comments:
 
 ```yaml
-# Điểm đến
+# Destination
 site: "<DATADOG_SITE>"
 
-# Ngữ cảnh
- env_placeholder: "KHONG_SU_DUNG_DONG_NAY"
+# Context
+ env_placeholder: "DO_NOT_USE_THIS_LINE"
 ```
 
-Đoạn trên cố ý cho thấy một lỗi dễ xảy ra: thụt lề ở khóa cấp cao và một khóa không thuộc schema. Không dùng nó làm cấu hình. Trong file hoạt động, các khóa cấp cao phải đặt đúng mức thụt lề và mọi khóa phải là tùy chọn thực sự được hỗ trợ.
+The snippet above intentionally demonstrates a common mistake: indentation on a top-level key and a key not belonging to the schema. Do not use it as a configuration. In active files, top-level keys must have proper indentation and every key must be a genuinely supported option.
 
-Một phiên bản có thể dùng làm mẫu tổ chức là:
+A version usable as an organizational template is:
 
 ```yaml
-# Điểm đến
+# Destination
 site: "<DATADOG_SITE>"
 
-# Ngữ cảnh
+# Context
 env: lab
 tags:
   - team:learning
@@ -142,11 +142,11 @@ tags:
 logs_enabled: true
 ```
 
-Comment nên giải thích lý do hoặc trách nhiệm, chẳng hạn ai quản lý điểm đến và nguồn nào cấp API key. Tránh comment chứa giá trị bí mật hoặc mô tả đã lỗi thời so với cấu hình.
+Comments should explain rationale or ownership, such as who manages the destination and which source provides the API key. Avoid comments containing secret values or descriptions that are out of sync with the configuration.
 
-## 4. Tổ chức conf.d theo integration
+## 4. Organizing conf.d by Integration
 
-Cấu trúc phổ biến cho một integration là:
+The common structure for an integration is:
 
 ```text
 conf.d/
@@ -154,47 +154,47 @@ conf.d/
    └─ conf.yaml
 ```
 
-Một file integration check thường có các phần như:
+An integration check file typically contains sections such as:
 
 ```yaml
 init_config: {}
 
 instances:
-  - # Cấu hình instance thứ nhất
-  - # Cấu hình instance thứ hai nếu cần
+  - # First instance configuration
+  - # Second instance configuration if needed
 ```
 
-Đây chỉ là hình dạng khái quát; các mục trong `instances` phải là cấu hình hợp lệ theo check cụ thể. Không dùng một phần tử danh sách chỉ có comment như một instance hoàn chỉnh.
+This is only a general shape; items inside `instances` must be valid configurations for the specific check. Do not use a list item containing only a comment as a complete instance.
 
-| Thành phần | Vai trò thường gặp |
+| Section | Common Role |
 | --- | --- |
-| `init_config` | Thiết lập khởi tạo ở phạm vi check, theo schema của integration |
-| `instances` | Danh sách các mục tiêu hoặc cấu hình riêng của check |
-| `logs` | Danh sách nguồn logs, nếu cấu hình đó có phần thu logs |
+| `init_config` | Check-level initialization settings, per the integration's schema |
+| `instances` | List of targets or per-instance check configurations |
+| `logs` | List of log sources, if that configuration includes log collection |
 
-Không phải integration nào cũng dùng cùng khóa hoặc có cùng ý nghĩa cho `init_config`. Những trường như `host`, `port`, `username`, `url` hoặc `timeout` phải được lấy theo schema của integration tương ứng.
+Not all integrations use the same keys or attach the same meaning to `init_config`. Fields like `host`, `port`, `username`, `url`, or `timeout` must follow the specific integration's schema.
 
-### 4.1. Một integration, nhiều instance
+### 4.1. One Integration, Multiple Instances
 
-Ví dụ, HTTP Check có thể kiểm tra hai endpoint khác nhau. Mỗi endpoint là một instance với thông số riêng. Điều này khác với cài hai Agent độc lập chỉ để quan sát hai địa chỉ.
+For example, HTTP Check can monitor two different endpoints. Each endpoint is an instance with its own parameters. This differs from installing two separate Agents just to observe two addresses.
 
-Tuy nhiên, nhiều instance trỏ về cùng một nguồn ngoài ý muốn có thể tạo thu thập lặp hoặc tăng tải lên nguồn. Khi thêm cấu hình, cần kiểm tra danh sách instance hiệu lực, nhất là khi có cả cấu hình tĩnh và tự động phát hiện.
+However, multiple instances accidentally pointing to the same source can cause duplicate collection or increased load on the source. When adding configuration, check the effective list of instances, especially when static configurations coexist with autodiscovery.
 
-### 4.2. Cấu hình không thay thế mã integration
+### 4.2. Configuration Does Not Replace Integration Code
 
-Tạo thư mục `postgres.d` hoặc `http_check.d` chỉ là một phần của việc cấu hình. Agent phải có check tương ứng và các phụ thuộc cần thiết. Một integration không có trong bản cài hoặc có yêu cầu bổ sung sẽ không hoạt động chỉ nhờ tên thư mục đúng.
+Creating a `postgres.d` or `http_check.d` directory is only part of configuring. The Agent must include the corresponding check and its required dependencies. An integration missing from the installation or having unmet extra requirements will not work solely because the folder name is right.
 
-Tương tự, một file log tùy chỉnh có thể được thu bằng khả năng logs mà không có custom check. Hai chức năng này cần được phân biệt khi đọc trạng thái Agent.
+Similarly, a custom log file can be collected using logs capability without having a custom check. These two functions must be distinguished when reading Agent status.
 
-## 5. Ví dụ: cấu hình HTTP Check cho endpoint học tập
+## 5. Example: Configuring HTTP Check for a Learning Endpoint
 
-Giả sử có ứng dụng thử nghiệm lắng nghe trên cùng host với Agent:
+Suppose a test application listens on the same host as the Agent:
 
 ```text
 http://127.0.0.1:8080/health
 ```
 
-Cấu hình minh họa trong `conf.d/http_check.d/conf.yaml`:
+Illustrative configuration in `conf.d/http_check.d/conf.yaml`:
 
 ```yaml
 init_config: {}
@@ -208,36 +208,36 @@ instances:
       - component:health-probe
 ```
 
-Ví dụ dùng các tùy chọn của HTTP Check để định danh mục tiêu, URL, timeout và tag của instance. Cần đối chiếu khả năng của check trong phiên bản đang triển khai nếu mở rộng thêm tùy chọn.
+The example uses HTTP Check options to identify the target, URL, timeout, and instance tags. Cross-check the check's supported capabilities in your deployed version if extending options further.
 
-### 5.1. Điều kiện để check hoạt động
+### 5.1. Conditions for the Check to Work
 
-- Ứng dụng đang chạy và endpoint thực sự tồn tại.
-- Agent có thể kết nối đến địa chỉ đó từ môi trường mạng của chính Agent.
-- HTTP Check có trong môi trường Agent.
-- File được nạp đúng và YAML hợp lệ.
-- Timeout phù hợp với mục đích kiểm tra.
-- Không có cấu hình khác cùng mục tiêu gây nhầm lẫn.
+- The application is running and the endpoint actually exists.
+- The Agent can reach that address from the Agent's own network environment.
+- HTTP Check is present in the Agent environment.
+- The file is loaded properly and YAML is valid.
+- Timeout is appropriate for the check's purpose.
+- There is no conflicting configuration for the same target causing confusion.
 
-`127.0.0.1` là loopback của môi trường nơi check chạy. Nếu Agent ở một container còn ứng dụng ở container khác, địa chỉ này có thể trỏ về chính container Agent. Khi đó cần dùng địa chỉ hoặc cơ chế discovery phù hợp với thiết kế mạng.
+`127.0.0.1` is the loopback of the environment where the check runs. If the Agent is in one container and the application in another, this address may point to the Agent container itself. In that case, use an address or discovery mechanism matching the network design.
 
-### 5.2. Check này chứng minh điều gì?
+### 5.2. What Does This Check Prove?
 
-Kết quả có thể giúp biết Agent tiếp cận được endpoint và endpoint đáp ứng theo điều kiện kiểm tra. Nó chưa mô tả đầy đủ trải nghiệm người dùng từ Internet, toàn bộ hành trình nghiệp vụ hoặc mọi phụ thuộc của ứng dụng.
+The result helps show that the Agent can reach the endpoint and the endpoint responds under the check's conditions. It does not fully describe end-user experience from the Internet, the complete business flow, or every application dependency.
 
-Một endpoint `/health` đơn giản trả 200 dù database đang lỗi sẽ cho kết quả khác với một endpoint có kiểm tra phụ thuộc. Cần hiểu hợp đồng của endpoint trước khi dùng kết quả làm cơ sở cảnh báo.
+A simple `/health` endpoint returning 200 even when the database is failing behaves differently from an endpoint that checks dependencies. Understand the endpoint's contract before using its results for alerting.
 
-Các service check và metrics mà HTTP Check phát ra cần được đọc theo định nghĩa của integration. Không dùng tên instance làm bằng chứng rằng nó đang đo thành công giao dịch checkout thực tế.
+Service checks and metrics emitted by HTTP Check must be read according to the integration's definition. Do not use the instance name as proof that it is measuring real checkout transaction success.
 
-## 6. Ví dụ: cấu hình một nguồn file log
+## 6. Example: Configuring a File Log Source
 
-Giả sử ứng dụng ghi JSON log tại:
+Suppose the application writes JSON logs at:
 
 ```text
 /var/log/learning-checkout-api/app.log
 ```
 
-Có thể tổ chức cấu hình nguồn trong `conf.d/learning_app.d/conf.yaml`:
+Source configuration can be organized in `conf.d/learning_app.d/conf.yaml`:
 
 ```yaml
 logs:
@@ -249,84 +249,84 @@ logs:
       - component:application
 ```
 
-Trong ví dụ:
+In this example:
 
-- `type: file` chọn nguồn file.
-- `path` chỉ file mà Agent phải đọc được.
-- `service` gắn ngữ cảnh service cho nguồn.
-- `source` cung cấp loại nguồn theo thiết kế thu thập và xử lý.
-- `tags` bổ sung ngữ cảnh riêng của nguồn khi cần.
+- `type: file` selects a file source.
+- `path` specifies the file the Agent must be able to read.
+- `service` attaches service context to the source.
+- `source` provides the source type according to collection and processing design.
+- `tags` add source-specific context when needed.
 
-Việc gán `source` cần phù hợp dữ liệu và pipeline mong muốn. Không giả định một giá trị `source` bất kỳ sẽ tự phân tích đúng mọi định dạng log.
+Assigning `source` must fit the data and desired pipeline. Do not assume an arbitrary `source` value will automatically parse every log format properly.
 
-### 6.1. Ba lớp cần kiểm tra cho file log
+### 6.1. Three Layers to Check for a Log File
 
-1. **Ứng dụng có ghi không?** File tồn tại và có dữ liệu mới theo bài thử.
-2. **Agent có đọc được không?** Tài khoản chạy Agent có quyền trên file và các thư mục cha; cơ chế xoay vòng file không làm mất khả năng đọc ngoài dự kiến.
-3. **Datadog có diễn giải đúng không?** Timestamp, mức độ, service và thuộc tính được nhận diện theo cấu hình xử lý.
+1. **Is the application writing?** The file exists and contains new data per your test.
+2. **Can the Agent read it?** The account running the Agent has permissions on the file and parent directories; log rotation does not unexpectedly break readability.
+3. **Does Datadog interpret it properly?** Timestamp, severity, service, and attributes are recognized according to processing configuration.
 
-Không giải quyết lỗi đọc file bằng cách mở quyền rộng cho mọi người khi chưa biết quyền cần thiết. Xác định tài khoản chạy Agent và cấp quyền theo quy trình hệ thống.
+Do not solve file read errors by opening permissions broadly to everyone without knowing the required permissions. Identify the account running the Agent and grant permissions per system procedures.
 
-### 6.2. Thu logs và chạy check là hai việc khác nhau
+### 6.2. Collecting Logs and Running Checks Are Two Different Things
 
-File chỉ có phần `logs` không nhất thiết xuất hiện như một integration check có instance trong phần Collector. Cần xem trạng thái của bộ thu thập logs và nguồn tương ứng.
+A file containing only a `logs` section will not necessarily appear as an integration check with an instance under the Collector section. You must inspect the status of the logs collector and corresponding source.
 
-Ngược lại, HTTP Check đang chạy không chứng minh file log của ứng dụng đã được thu. Hai tuyến cần được xác nhận riêng trước khi kết nối thành góc nhìn quan sát chung.
+Conversely, a running HTTP Check does not prove the application's log file is being collected. Both pipelines must be verified separately before combining them into a unified observability view.
 
-## 7. Khi integration có cả check và logs
+## 7. When an Integration Has Both Check and Logs
 
-Một số integration có thể được cấu hình cả thu metrics/check và thu logs. Hình dạng có thể là:
+Some integrations can be configured for both metrics/check collection and log collection. The shape may look like:
 
 ```yaml
 init_config: {}
 
 instances:
-  - # Các khóa hợp lệ cho check cụ thể
+  - # Valid keys for the specific check
 
 logs:
-  - # Các khóa hợp lệ cho nguồn log cụ thể
+  - # Valid keys for the specific log source
 ```
 
-Đây là sơ đồ cấu trúc, không phải cấu hình để chạy nguyên vẹn. Hai danh sách cần được điền theo schema thực tế.
+This is a structural outline, not a runnable configuration as-is. Both lists must be populated according to the actual schema.
 
-Khi một phần hoạt động còn phần kia lỗi, ưu tiên kiểm tra tuyến tương ứng:
+When one part works and the other fails, prioritize inspecting the corresponding pipeline:
 
-| Hiện tượng | Khu vực cần kiểm tra |
+| Symptom | Area to Inspect |
 | --- | --- |
-| Có metrics nhưng không có logs | Bật logs, cấu hình nguồn, quyền đọc, đường vận chuyển logs |
-| Có logs nhưng không có metrics từ check | Check có sẵn không, instance có hợp lệ không, quyền và kết nối đến mục tiêu |
-| Cả hai có dữ liệu nhưng khác service/env | Nguồn cấp tag, cấu hình từng tuyến và pipeline xử lý |
-| Dữ liệu lặp | Nhiều instance, nhiều nguồn log hoặc discovery chồng lên cấu hình tĩnh |
+| Metrics present but no logs | Logs enablement, source config, read permissions, logs transport path |
+| Logs present but no check metrics | Check availability, instance validity, permissions, and connectivity to target |
+| Both have data but mismatched service/env | Tagging sources, per-pipeline config, and processing pipelines |
+| Duplicate data | Multiple instances, multiple log sources, or discovery overlapping static config |
 
-## 8. Biến môi trường và cấu hình đang có hiệu lực
+## 8. Environment Variables and Effective Configuration
 
-Nhiều thiết lập Agent có biến môi trường tương ứng, như `DD_API_KEY`, `DD_SITE`, `DD_ENV` hoặc `DD_LOGS_ENABLED`. Phương thức triển khai có thể cung cấp chúng trực tiếp hoặc sinh chúng từ một công cụ khác.
+Many Agent settings have corresponding environment variables, such as `DD_API_KEY`, `DD_SITE`, `DD_ENV`, or `DD_LOGS_ENABLED`. Deployment methods can supply them directly or generate them via another tool.
 
-Cần hiểu giá trị đang có hiệu lực từ toàn bộ nguồn cấu hình. File đã ghi `env:lab` nhưng lớp triển khai cấp một giá trị khác có thể khiến kết quả nhận được khác kỳ vọng, tùy tùy chọn và cơ chế nạp.
+You must understand the effective value across all configuration sources. A file specifying `env:lab` while the deployment layer provides another value may yield unexpected results, depending on the option and loading mechanism.
 
-Không xây một quy tắc ưu tiên chung cho mọi khóa và mọi nền tảng từ một lần thử. Xác định cách tùy chọn đó được hỗ trợ rồi kiểm chứng cấu hình đã nạp.
+Do not construct a universal precedence rule across all keys and platforms from a single test. Verify how that specific option is supported, then inspect the loaded configuration.
 
-### 8.1. Môi trường của shell không phải môi trường của service
+### 8.1. Shell Environment Is Not Service Environment
 
-Đặt biến trong một terminal chỉ thay đổi môi trường của terminal và các tiến trình con được khởi động từ đó. Agent chạy dưới một service manager có thể không nhận biến đó.
+Setting a variable in a terminal only changes the environment of that terminal and child processes started from it. An Agent running under a service manager may not receive that variable.
 
-Với container, biến môi trường thuộc định nghĩa container; với Kubernetes, chúng có thể đến từ manifest, Secret hoặc công cụ triển khai. Khi sửa nguồn cấu hình, cần bảo đảm workload Agent thực sự được cập nhật theo cơ chế vận hành tương ứng.
+For containers, environment variables belong to the container definition; for Kubernetes, they may come from manifests, Secrets, or deployment tools. When editing a configuration source, ensure the Agent workload is actually updated according to its operational mechanism.
 
-### 8.2. Tránh phụ thuộc vào nội suy không được hỗ trợ
+### 8.2. Avoid Relying on Unsupported Interpolation
 
-Một chuỗi như `${DATABASE_PASSWORD}` trong YAML không tự bảo đảm Agent sẽ thay bằng biến môi trường. Từng cơ chế templating hoặc secret resolution có cú pháp và điều kiện riêng.
+A string like `${DATABASE_PASSWORD}` in YAML does not automatically guarantee the Agent will substitute it with an environment variable. Each templating or secret resolution mechanism has its own syntax and conditions.
 
-Sử dụng cơ chế được hỗ trợ bởi integration, Agent hoặc công cụ triển khai. Nếu có bước render mẫu, kiểm tra cả mẫu và kết quả được đưa đến Agent mà không làm lộ giá trị bí mật.
+Use mechanisms supported by the integration, Agent, or deployment tool. If there is a template rendering step, verify both the template and the rendered output delivered to the Agent without exposing secret values.
 
-### 8.3. Giữ bí mật ở nơi được thiết kế cho bí mật
+### 8.3. Keep Secrets in Places Designed for Secrets
 
-Cấu hình một integration có thể cần thông tin xác thực để đọc database hoặc dịch vụ. Không đưa giá trị thật vào ví dụ, log debug hoặc lịch sử mã nguồn.
+Configuring an integration may require credentials to read a database or service. Do not put real values in examples, debug logs, or source control history.
 
-Nếu dùng cơ chế quản lý bí mật của Agent hoặc nền tảng triển khai, cần hiểu lúc nào bí mật được giải quyết, tài khoản nào có quyền đọc và hành vi khi đọc thất bại. Một YAML đúng cú pháp vẫn có thể không hoạt động vì không lấy được bí mật.
+If using the Agent's or deployment platform's secrets management mechanism, understand when secrets are resolved, which account has read access, and failure behavior. Syntactically valid YAML can still fail to work if secret retrieval fails.
 
-## 9. Kiểm tra cấu hình theo nhiều lớp
+## 9. Multi-Layer Configuration Verification
 
-Với Agent cài trên Linux theo cách thông dụng, các lệnh sau thường dùng trong quá trình kiểm tra:
+For Agents installed on Linux in standard ways, these commands are commonly used during verification:
 
 ```bash
 sudo datadog-agent version
@@ -334,136 +334,136 @@ sudo datadog-agent configcheck
 sudo datadog-agent status
 ```
 
-Tên lệnh, quyền và cách gọi có thể khác với Windows hoặc Agent trong container. Dùng cách gọi phù hợp với bản cài đang vận hành.
+Command names, permissions, and invocation methods may differ on Windows or in containers. Use the invocation suitable for your running installation.
 
-### 9.1. Kiểm tra cấu hình đã nạp
+### 9.1. Checking Loaded Configuration
 
-`configcheck` giúp xem các cấu hình integration được Agent nhận diện. Nó hữu ích để tìm instance bị thiếu, cấu hình lặp hoặc nguồn cấu hình khác với kỳ vọng.
+`configcheck` helps inspect integration configurations recognized by the Agent. It is useful for spotting missing instances, duplicate configs, or configuration sources differing from expectations.
 
-Không coi việc xuất hiện trong kết quả là bằng chứng mục tiêu đang truy cập được. Cấu hình có thể được nhận diện nhưng check thất bại vì mạng, quyền hoặc thông tin xác thực.
+Do not treat appearance in the output as proof that the target is reachable. Configuration may be recognized while the check fails due to network, permissions, or credentials.
 
-Đầu ra chẩn đoán có thể chứa ngữ cảnh cấu hình và hệ thống. Chỉ chia sẻ trong phạm vi phù hợp, kiểm tra nội dung trước khi đưa vào trao đổi hoặc tài liệu công khai.
+Diagnostic output can contain configuration and system context. Share only within appropriate scope, reviewing content before posting in discussions or public documentation.
 
-### 9.2. Chạy check được chỉ định để chẩn đoán
+### 9.2. Running a Specific Check for Diagnosis
 
-Ví dụ với HTTP Check:
+Example with HTTP Check:
 
 ```bash
 sudo datadog-agent check http_check
 ```
 
-Kết quả giúp quan sát việc chạy check và thông tin nó phát ra hoặc lỗi gặp phải. Lệnh này thực sự có thể truy cập mục tiêu, nên cần dùng với endpoint được phép và hiểu tác động của integration đang chạy.
+The output lets you observe check execution and the data it emits or errors encountered. This command can actually access the target, so use it only against authorized endpoints and understand the impact of running the integration.
 
-Một lần chạy thủ công thành công chưa chứng minh lịch chạy tự động, cấu hình service và đường gửi cuối cùng đều đúng. Tiếp tục xác nhận bằng trạng thái Agent và dữ liệu mới trong Datadog.
+A successful manual run does not prove scheduled execution, service configuration, and final sending path are all correct. Continue verifying with Agent status and new data in Datadog.
 
-### 9.3. Xem trạng thái sau khi áp dụng
+### 9.3. Checking Status After Applying Changes
 
-`status` giúp kiểm tra các thành phần liên quan, lần chạy check, lỗi thu thập hoặc gửi dữ liệu và trạng thái nguồn logs theo phần được hỗ trợ.
+`status` helps inspect relevant components, check runs, collection or sending errors, and log source status in supported sections.
 
-Tập trung vào integration đang thay đổi và thời điểm sau thay đổi. Một trạng thái Agent tổng thể đang chạy không đủ để kết luận mọi nguồn đã khỏe.
+Focus on the integration being changed and the timestamp after the change. Overall Agent status showing as running is not enough to conclude all sources are healthy.
 
-### 9.4. Xác nhận tại nơi nhận
+### 9.4. Confirming at the Destination
 
-Cuối cùng, truy vấn dữ liệu mới trong đúng organization, khoảng thời gian và bộ lọc. Với HTTP Check, xác định dữ liệu do check phát. Với logs, tạo một dòng thử không nhạy cảm rồi tìm đúng bản ghi.
+Finally, query new data in the right organization, time window, and filters. For HTTP Check, verify data emitted by the check. For logs, generate a non-sensitive test line and locate the exact record.
 
-Cách xác nhận đầu cuối:
+End-to-end verification path:
 
 ```text
-File hoặc nguồn cấu hình đúng
-  → Agent nạp đúng
-  → nguồn được đọc hoặc check chạy được
-  → dữ liệu được gửi
-  → Datadog nhận đúng ngữ cảnh
-  → truy vấn thấy kết quả dự kiến
+Configuration file or source is valid
+  → Agent loads it properly
+  → source is read or check executes
+  → data is sent
+  → Datadog receives it with right context
+  → query returns expected results
 ```
 
-Mỗi mũi tên là một ranh giới cần bằng chứng. Khi có lỗi, tìm ranh giới cuối cùng đã được chứng minh rồi kiểm tra bước kế tiếp.
+Each arrow is a boundary requiring evidence. When something fails, find the last proven boundary and inspect the next step.
 
-## 10. Áp dụng thay đổi và khôi phục
+## 10. Applying Changes and Rollback
 
-Không phải mọi thay đổi đều được áp dụng tức thời theo cùng một cách. Agent hoặc nền tảng có thể hỗ trợ nạp lại một số phần, trong khi phần khác cần khởi động lại hay tạo lại workload. Dùng quy trình phù hợp với cách triển khai.
+Not every change takes effect immediately in the same way. The Agent or platform may support reloading some parts, while others require restarting or recreating the workload. Follow the procedure matching your deployment method.
 
-Ví dụ với service Linux dùng systemd:
+Example with a Linux service using systemd:
 
 ```bash
 sudo systemctl restart datadog-agent
 sudo systemctl status datadog-agent
 ```
 
-Chỉ dùng khi đây là cách Agent được quản lý trên máy. Restart có thể tạo khoảng gián đoạn thu thập ngắn và không thay thế việc kiểm tra cấu hình nguồn.
+Use only when this is how the Agent is managed on the machine. Restarting can cause a brief collection gap and does not replace checking the source configuration.
 
-Một quy trình thay đổi có thể gồm:
+A change workflow may include:
 
-1. Xác định file hoặc nguồn cấu hình chuẩn và phạm vi ảnh hưởng.
-2. Ghi lại cấu hình trước thay đổi bằng cơ chế quản lý cấu hình.
-3. Thực hiện một thay đổi có mục đích rõ.
-4. Kiểm tra YAML cùng schema liên quan trước khi đưa vào chạy khi có công cụ phù hợp.
-5. Áp dụng theo phương thức triển khai.
-6. Kiểm tra cấu hình đã nạp và trạng thái nguồn.
-7. Tạo dữ liệu thử có kiểm soát, xác nhận ở Datadog.
-8. Nếu có lỗi, khôi phục nguồn cấu hình chuẩn và xác minh lại.
+1. Identify the canonical configuration file or source and scope of impact.
+2. Record pre-change configuration via configuration management.
+3. Make one purposeful change.
+4. Validate YAML and relevant schema before deploying when appropriate tools are available.
+5. Apply according to the deployment method.
+6. Check loaded configuration and source status.
+7. Generate controlled test data and confirm in Datadog.
+8. If errors occur, revert to the canonical configuration source and re-verify.
 
-Trong môi trường có nhiều Agent, nên thử ở một phạm vi nhỏ trước khi mở rộng. Thay đổi một tag chung hoặc bật một loại thu thập có thể ảnh hưởng nhiều dữ liệu hơn một instance đơn lẻ.
+In environments with multiple Agents, test in a small scope before expanding. Changing a global tag or enabling a collection type can affect far more data than a single instance.
 
-## 11. Quản lý cấu hình khi số lượng integration tăng
+## 11. Managing Configurations as Integrations Grow
 
-### 11.1. Mỗi nguồn cần có chủ sở hữu
+### 11.1. Every Source Needs an Owner
 
-Có thể quản lý một danh mục ngắn:
+You can maintain a short inventory:
 
-| Cấu hình | Mục tiêu | Chủ sở hữu | Loại dữ liệu | Cách xác nhận |
+| Configuration | Target | Owner | Data Type | Verification Method |
 | --- | --- | --- | --- | --- |
-| HTTP Check | Health endpoint của service học | Nhóm ứng dụng | Service check và metrics liên quan | Check chạy, dữ liệu mới có đúng tag |
-| Nguồn file log | JSON logs ứng dụng | Nhóm ứng dụng/nền tảng | Logs | Dòng thử xuất hiện và parse đúng |
-| Integration database | Database thử nghiệm | Nhóm phụ trách database | Metrics/check theo tích hợp | Instance khỏe và quyền đúng |
+| HTTP Check | Health endpoint of learning service | Application team | Service checks and related metrics | Check runs, new data has right tags |
+| File log source | Application JSON logs | Application/platform team | Logs | Test line appears and parses properly |
+| Database integration | Test database | Database team | Integration metrics/checks | Instance healthy and permissions valid |
 
-Danh mục giúp giải thích tại sao một nguồn tồn tại và ai quyết định khi cần sửa, tắt hoặc đổi chính sách.
+An inventory helps explain why a source exists and who decides when to modify, disable, or change policy.
 
-### 11.2. Tránh thu thập lặp giữa cấu hình tĩnh và discovery
+### 11.2. Avoid Duplicate Collection Between Static Config and Discovery
 
-Container hoặc Kubernetes có thể dùng Autodiscovery và các nguồn cấu hình được sinh từ nền tảng. Cùng lúc có file tĩnh trỏ vào cùng mục tiêu có thể khiến người vận hành khó biết instance nào đang tạo dữ liệu.
+Containers or Kubernetes may use Autodiscovery and platform-generated configurations. Having a static file pointing to the same target at the same time can make it difficult for operators to tell which instance is generating data.
 
-Khi chuyển phương thức cấu hình, xác nhận nguồn cấu hình hiệu lực và kế hoạch loại bỏ bản cũ. Không chỉ xóa một file rồi giả định mọi cấu hình liên quan đã biến mất.
+When switching configuration methods, confirm the effective configuration source and plan removal of the old copy. Do not simply delete one file and assume all related configurations are gone.
 
-### 11.3. Giữ tag có tập giá trị phù hợp
+### 11.3. Keep Tags Within an Appropriate Value Set
 
-Tag trong integration góp phần tạo các nhóm dữ liệu để truy vấn. Chọn các chiều ổn định như môi trường, service, region hoặc thành phần.
+Integration tags help create data groupings for querying. Choose stable dimensions like environment, service, region, or component.
 
-Định danh request, đường dẫn chứa mã riêng hoặc một giá trị ngẫu nhiên mỗi lần chạy có thể tạo cardinality cao nếu đưa vào metric tags. Một trường phù hợp với log chi tiết không nhất thiết phù hợp với mọi số liệu integration.
+Request IDs, paths containing unique IDs, or a random value per run can create high cardinality if placed in metric tags. A field suitable for detailed logs is not necessarily suitable for all integration metrics.
 
-### 11.4. Có tiêu chí cho việc tắt nguồn
+### 11.4. Have Criteria for Disabling Sources
 
-Một cấu hình không còn chủ sở hữu hoặc mục tiêu đã ngừng có thể tạo lỗi lặp, nhiễu trạng thái và dữ liệu không cần thiết. Khi bỏ workload, cập nhật cấu hình thu thập, monitor và tài liệu liên quan theo vòng đời đó.
+An unowned configuration or one pointing to a decommissioned target can create repeated errors, noisy status, and unnecessary data. When retiring a workload, update collection configs, monitors, and related documentation along that lifecycle.
 
-## 12. Những lỗi thường gặp
+## 12. Common Errors
 
-| Lỗi | Biểu hiện có thể thấy | Cách kiểm tra |
+| Error | Observable Symptom | How to Check |
 | --- | --- | --- |
-| Sửa nhầm thư mục cấu hình | Không có thay đổi sau triển khai | Đường dẫn Agent dùng và cấu hình được nạp |
-| Chỉ sửa file mẫu | Không có instance hoạt động như kỳ vọng | File hoạt động và kết quả `configcheck` |
-| Thụt lề sai hoặc dùng tab | Agent không đọc được YAML hoặc hiểu cấu trúc khác | YAML nguồn và thông báo lỗi |
-| Khóa YAML trùng | Giá trị có thể bị ghi đè hoặc bị từ chối tùy bộ đọc | Loại bỏ khóa lặp, xác nhận giá trị hiệu lực |
-| Dùng khóa không thuộc integration | Check lỗi hoặc tùy chọn không có tác dụng | Schema và ví dụ đúng integration |
-| Bật logs nhưng không có nguồn | Không thấy log ứng dụng | Phần `logs`, đường dẫn và trạng thái nguồn |
-| Có nguồn log nhưng không có quyền | Lỗi đọc hoặc không có dữ liệu mới | Tài khoản chạy Agent và quyền thư mục/file |
-| Dùng loopback sai môi trường mạng | Check không kết nối được | Vị trí Agent, container và địa chỉ mục tiêu |
-| Shell có biến nhưng service không nhận | Giá trị chạy khác kỳ vọng | Môi trường khởi chạy thực của Agent |
-| Một nguồn có nhiều cấu hình | Dữ liệu lặp hoặc tag khó giải thích | Cấu hình tĩnh, discovery và danh sách instance |
-| Check khỏe nhưng tìm sai nơi | Datadog không thấy kết quả theo truy vấn hiện tại | Site, organization, timestamp và bộ lọc |
+| Edited wrong config directory | No change after deployment | Path used by Agent and loaded configuration |
+| Edited only sample file | No active instance as expected | Active file and `configcheck` output |
+| Bad indentation or tabs | Agent fails to parse YAML or misinterprets structure | Source YAML and error messages |
+| Duplicate YAML keys | Value overwritten or rejected depending on parser | Remove duplicate keys, verify effective value |
+| Key not belonging to integration | Check fails or option has no effect | Integration schema and correct examples |
+| Logs enabled but no sources | Application logs not visible | `logs` section, path, and source status |
+| Log source exists without permissions | Read error or no new data | Agent service account and directory/file permissions |
+| Wrong loopback for network environment | Check cannot connect | Agent location, container, and target address |
+| Variable in shell not reaching service | Runtime value differs from expectation | Actual startup environment of the Agent |
+| Multiple configs for one source | Duplicate data or hard-to-explain tags | Static config, discovery, and instance list |
+| Check healthy but looking in wrong place | Datadog shows no results for current query | Site, organization, timestamp, and filters |
 
-## 13. Bài thực hành tổ chức và xác minh cấu hình
+## 13. Practice Exercise: Organizing and Verifying Configuration
 
-Trong môi trường học được phép, chuẩn bị một HTTP endpoint và một nguồn log không nhạy cảm. Sau đó:
+In an authorized learning environment, prepare an HTTP endpoint and a non-sensitive log source. Then:
 
-1. Xác định đường dẫn cấu hình Agent thực tế và nguồn quản lý nó.
-2. Phân loại những thiết lập chung cần đặt trong `datadog.yaml` hoặc nguồn tương ứng.
-3. Tạo một instance HTTP Check có tên, mục tiêu, timeout và tag rõ ràng.
-4. Tạo một nguồn file log với service/source phù hợp, xác nhận quyền đọc.
-5. Kiểm tra cấu hình được nạp; ghi lại có bao nhiêu instance và chúng đến từ đâu.
-6. Áp dụng thay đổi theo cách triển khai Agent đang dùng.
-7. Kiểm tra check và nguồn logs riêng, không dùng kết quả của tuyến này để kết luận tuyến kia.
-8. Tạo dữ liệu mới và xác nhận trong Datadog với đúng môi trường, service và thời gian.
-9. Giải thích một lỗi giả định như sai loopback, biến môi trường chưa vào service hoặc file log không đọc được.
-10. Ghi lại chủ sở hữu và cách khôi phục cấu hình trước thay đổi.
+1. Identify the actual Agent configuration path and its management source.
+2. Classify global settings to place in `datadog.yaml` or the corresponding source.
+3. Create an HTTP Check instance with a clear name, target, timeout, and tags.
+4. Create a file log source with appropriate `service`/`source` and verify read permissions.
+5. Inspect loaded configuration; record how many instances exist and where they come from.
+6. Apply changes according to your Agent deployment method.
+7. Verify the check and log source separately; do not use results from one pipeline to conclude about the other.
+8. Generate new data and confirm in Datadog with the right environment, service, and time.
+9. Explain one hypothetical error such as wrong loopback, environment variable not reaching the service, or unreadable log file.
+10. Record the owner and how to roll back to pre-change configuration.
 
-Bài thực hành đạt yêu cầu khi người học có thể chỉ ra nơi quản lý mỗi thiết lập, chứng minh Agent đã nạp đúng và nối kết quả đó với dữ liệu ở Datadog. Cấu hình được tổ chức rõ giúp việc quan sát hạ tầng, logs và ứng dụng có thể mở rộng mà vẫn truy ra được nguồn của từng hành vi thu thập.
+The exercise is complete when you can point to where each setting is managed, prove the Agent loaded it properly, and link that result to data in Datadog. Clear configuration organization allows infrastructure, log, and application observability to scale while keeping the source of each collection behavior traceable.

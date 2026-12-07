@@ -1,24 +1,24 @@
-# Không có meter do đăng ký sai registry hoặc bộ lọc từ chối
+# Missing meters due to wrong registry registration or filter denial
 
-Khi một metric không xuất hiện trên dashboard hoặc endpoint scrape, nguyên nhân có thể nằm ở hai điểm rất khác nhau: meter được đăng ký vào một `MeterRegistry` khác với registry đang được export, hoặc meter bị `MeterFilter` từ chối hay biến đổi trong quá trình đăng ký. Cả hai trường hợp đều có thể khiến code gọi `increment()` hoặc `record()` bình thường nhưng hệ thống giám sát không nhìn thấy metric mong đợi.
+When a metric does not appear on a dashboard or scrape endpoint, the cause may lie at two very different points: the meter was registered in a different `MeterRegistry` from the one being exported, or the meter was denied or transformed by a `MeterFilter` during registration. Both cases can cause code to call `increment()` or `record()` normally while the monitoring system does not see the expected metric.
 
-Với module `OBSERVABILITY_INSTRUMENTATION_MICROMETER`, hãy lần theo cùng một đường đi từ nơi tạo meter, registry nhận meter, filter áp dụng lên registry đó, đến endpoint hoặc exporter. Đừng kết luận meter bị mất chỉ vì một truy vấn Actuator hoặc dashboard không tìm thấy tên; trước hết cần xác định đang kiểm tra đúng registry, đúng meter name và đúng tag set.
+With the `OBSERVABILITY_INSTRUMENTATION_MICROMETER` module, trace the same path from where the meter is created, the registry receiving the meter, the filters applied to that registry, to the endpoint or exporter. Do not conclude a meter is missing just because a single Actuator query or dashboard cannot find the name; first verify that you are checking the right registry, the right meter name, and the right tag set.
 
-## 1. Phân biệt ba tình huống thường bị gọi chung là “mất meter”
+## 1. Distinguishing three situations commonly lumped together as "missing meter"
 
-| Tình huống | Điều thực sự xảy ra | Dấu hiệu |
+| Situation | What actually happens | Symptom |
 | --- | --- | --- |
-| Sai registry | Meter được đăng ký ở registry A, nhưng endpoint/export đọc registry B | Có thể đọc được meter ở A nhưng không thấy ở B. |
-| Filter từ chối | Registry nhận yêu cầu đăng ký nhưng filter trả về quyết định deny | Meter không được đưa vào tập meter hoạt động; builder có thể trả về no-op meter. |
-| Sai identity khi tìm | Meter vẫn tồn tại nhưng tên hoặc tag không khớp truy vấn | Tìm theo tên/tag khác trả về không có kết quả. |
+| Wrong registry | The meter is registered in registry A, but the endpoint/export reads registry B | The meter can be read in A but is not seen in B. |
+| Filter denial | The registry receives the registration request, but a filter returns a deny decision | The meter is not added to the active meter set; the builder may return a no-op meter. |
+| Wrong lookup identity | The meter exists, but the name or tags do not match the query | Searching with a different name/tag returns no results. |
 
-Ba tình huống này cần cách điều tra khác nhau. Kiểm tra `count()` trên một meter cục bộ không chứng minh meter nằm trong registry được Spring Boot export. Ngược lại, không tìm thấy meter bằng một bộ tag không chính xác cũng không chứng minh filter đã từ chối nó.
+These three situations require different investigation approaches. Checking `count()` on a local meter does not prove the meter is in the registry exported by Spring Boot. Conversely, failing to find a meter using an inaccurate tag set does not prove a filter denied it.
 
-## 2. MeterRegistry là nơi sở hữu meter
+## 2. MeterRegistry owns its meters
 
-Mỗi `MeterRegistry` quản lý các meter được đăng ký trên chính registry đó. Hai registry độc lập có thể cùng chứa một meter name và tag set nhưng có dữ liệu riêng, lifecycle riêng và exporter riêng.
+Each `MeterRegistry` manages the meters registered on that registry itself. Two independent registries can contain the same meter name and tag set while having separate data, separate lifecycles, and separate exporters.
 
-Ví dụ:
+Example:
 
 ```java
 SimpleMeterRegistry localRegistry = new SimpleMeterRegistry();
@@ -31,19 +31,19 @@ Counter counter = Counter.builder("shop.orders.created")
 counter.increment();
 ```
 
-Counter trên thuộc `localRegistry`. Nếu ứng dụng scrape `prometheusRegistry`, metric không xuất hiện ở đó vì meter chưa được đăng ký vào registry này.
+The counter above belongs to `localRegistry`. If the application scrapes `prometheusRegistry`, the metric does not appear there because the meter was never registered into this registry.
 
-Điểm cần nhớ:
+Key points to remember:
 
-- Meter không tự động được chia sẻ giữa mọi registry trong JVM.
-- Gọi `registryA.counter(...)` không đăng ký meter vào `registryB`.
-- Hai registry có cùng meter name không có nghĩa chúng đang đọc cùng một object meter.
-- Exporter chỉ xuất dữ liệu từ registry mà nó được gắn vào.
-- `MeterRegistry` được inject ở một component có thể khác registry mà test hoặc endpoint đang kiểm tra nếu ứng dụng tự tạo thêm registry.
+- Meters are not automatically shared across all registries in the JVM.
+- Calling `registryA.counter(...)` does not register the meter into `registryB`.
+- Two registries having the same meter name does not mean they are reading the same meter object.
+- An exporter only outputs data from the registry to which it is attached.
+- A `MeterRegistry` injected into one component may differ from the registry a test or endpoint inspects if the application creates extra registries itself.
 
-## 3. Các cách đăng ký nhầm registry
+## 3. Common ways to register into the wrong registry
 
-Một lỗi thường gặp là tự tạo registry trong service thay vì dùng registry do Spring quản lý:
+A common mistake is creating a registry inside a service instead of using the Spring-managed registry:
 
 ```java
 @Service
@@ -62,9 +62,9 @@ public class OrderMetrics {
 }
 ```
 
-Service ghi nhận counter trong `SimpleMeterRegistry` riêng. Spring Boot có thể đang export một Prometheus hoặc OTLP registry khác; do đó endpoint production không nhận được meter này.
+The service records the counter in its own `SimpleMeterRegistry`. Spring Boot may be exporting a different Prometheus or OTLP registry; therefore, the production endpoint does not receive this meter.
 
-Cách phù hợp là inject registry do application context quản lý:
+The proper approach is to inject the registry managed by the application context:
 
 ```java
 @Service
@@ -82,18 +82,18 @@ public class OrderMetrics {
 }
 ```
 
-Cần tránh cả các trường hợp sau:
+Also avoid the following cases:
 
-- Tạo `SimpleMeterRegistry` chỉ để sử dụng trong một bean production.
-- Tạo registry mới trong mỗi request hoặc mỗi lần gọi service.
-- Đăng ký meter qua registry test nhưng kiểm tra một registry khác.
-- Inject một registry bằng `@Qualifier` không đúng bean.
-- Tự tạo registry Prometheus trong khi Spring Boot đang quản lý registry khác.
-- Tạo meter trong một thư viện hoặc module con bằng registry riêng mà không kết nối registry đó với exporter chính.
+- Creating a `SimpleMeterRegistry` just for use inside a production bean.
+- Creating a new registry on every request or every service call.
+- Registering a meter through a test registry while inspecting a different registry.
+- Injecting a registry with `@Qualifier` pointing to the wrong bean.
+- Manually creating a Prometheus registry while Spring Boot is managing another registry.
+- Creating meters in a library or submodule using its own registry without connecting that registry to the main exporter.
 
-## 4. Xác minh registry được Spring Boot quản lý
+## 4. Verifying the Spring Boot-managed registry
 
-Trong ứng dụng Spring Boot, inject `MeterRegistry` qua constructor thường là lựa chọn phù hợp:
+In a Spring Boot application, injecting `MeterRegistry` via constructor is usually the appropriate choice:
 
 ```java
 @Component
@@ -109,19 +109,19 @@ public class CheckoutMetrics {
 }
 ```
 
-Khi điều tra, hãy kiểm tra:
+When investigating, check:
 
-1. Component đang tạo meter inject bean `MeterRegistry` nào.
-2. Registry đó có phải registry hoặc composite registry mà exporter sử dụng không.
-3. Prometheus/OTLP registry dependency có mặt trong runtime classpath không.
-4. Có bean registry tự tạo nào làm thay đổi wiring không.
-5. Test có đang thay registry production bằng `SimpleMeterRegistry` hay mock không.
+1. Which `MeterRegistry` bean is injected by the component creating the meter.
+2. Whether that registry is the registry or composite registry used by the exporter.
+3. Whether the Prometheus/OTLP registry dependency is present on the runtime classpath.
+4. Whether any custom registry bean is altering the wiring.
+5. Whether tests are replacing the production registry with a `SimpleMeterRegistry` or a mock.
 
-Không dựa vào tên bean để đoán exporter. Hãy xem kiểu registry thực tế trong application context và cấu hình của phiên bản Spring Boot đang dùng. Khi có nhiều bean cùng kiểu, `@Primary`, `@Qualifier` hoặc `CompositeMeterRegistry` có thể ảnh hưởng bean được inject.
+Do not rely on bean names to guess the exporter. Inspect the actual registry type in the application context and the configuration of the Spring Boot version in use. When multiple beans of the same type exist, `@Primary`, `@Qualifier`, or `CompositeMeterRegistry` can affect which bean is injected.
 
-## 5. Hiểu CompositeMeterRegistry
+## 5. Understanding CompositeMeterRegistry
 
-Spring Boot hoặc ứng dụng có thể dùng `CompositeMeterRegistry` để gửi cùng meter đến nhiều registry con. Khi meter được đăng ký vào composite, composite chuyển thao tác đăng ký và ghi nhận đến các child registry đã được thêm vào.
+Spring Boot or an application can use `CompositeMeterRegistry` to send the same meters to multiple child registries. When a meter is registered in a composite, the composite forwards registration and recording operations to the child registries that have been added to it.
 
 ```java
 CompositeMeterRegistry composite = new CompositeMeterRegistry();
@@ -134,23 +134,23 @@ Counter counter = composite.counter("shop.orders.created");
 counter.increment();
 ```
 
-Trong ví dụ, counter được tạo qua composite và có thể được chuyển đến child Prometheus registry. Nếu child registry chưa được thêm hoặc ứng dụng ghi trực tiếp vào một registry độc lập khác, endpoint Prometheus không nhất thiết nhìn thấy dữ liệu.
+In the example, the counter is created through the composite and can be forwarded to the child Prometheus registry. If the child registry has not been added yet, or if the application writes directly to another standalone registry, the Prometheus endpoint will not necessarily see the data.
 
-Khi dùng composite, kiểm tra:
+When using a composite, check:
 
-- Registry con mong muốn đã được thêm vào composite chưa.
-- Meter được tạo qua composite hay qua child registry riêng.
-- Child registry có bị đóng hoặc gỡ khỏi composite không.
-- Filter được cấu hình trên composite hay trên child registry cụ thể.
-- Endpoint scrape đang phục vụ child registry nào.
+- Whether the intended child registry has been added to the composite.
+- Whether the meter is created via the composite or via a separate child registry.
+- Whether the child registry has been closed or removed from the composite.
+- Whether filters are configured on the composite or on a specific child registry.
+- Which child registry the scrape endpoint is serving.
 
-Đừng nhầm việc một meter xuất hiện trong `CompositeMeterRegistry` với việc mọi child registry đều đã export meter đó thành công. Cần kiểm tra output của registry đích.
+Do not confuse a meter appearing in `CompositeMeterRegistry` with every child registry having successfully exported that meter. You must inspect the output of the target registry.
 
-## 6. Xác minh meter identity trước khi nghi ngờ filter
+## 6. Verifying meter identity before suspecting a filter
 
-Meter identity được xác định bởi tên và tập tag. Tên đúng nhưng tag khác vẫn tạo một meter identity khác.
+Meter identity is determined by the name and tag set. The right name with different tags still creates a different meter identity.
 
-Ví dụ:
+Example:
 
 ```java
 Counter.builder("shop.orders.created")
@@ -159,7 +159,7 @@ Counter.builder("shop.orders.created")
         .increment();
 ```
 
-Truy vấn không có tag hoặc dùng tag khác có thể dẫn đến kết quả khác với mong đợi. Dùng API tìm kiếm để kiểm tra:
+Querying without tags or using different tags can yield results different from what you expect. Use the search API to check:
 
 ```java
 Meter meter = registry.find("shop.orders.created")
@@ -169,27 +169,27 @@ Meter meter = registry.find("shop.orders.created")
 assertThat(meter).isNotNull();
 ```
 
-Các điểm cần đối chiếu:
+Points to cross-check:
 
-- Tên meter trong code có đúng chính tả và namespace không.
-- Tag key có đúng tên không, ví dụ `result` khác `status`.
-- Tag value có đúng chính tả, chữ hoa/thường và cách chuẩn hóa không.
-- Có `MeterFilter` đổi tên hoặc đổi tag không.
-- Có convention backend đổi tên metric khi export không.
+- Whether the meter name in code has the exact spelling and namespace.
+- Whether the tag key has the exact name, for example `result` versus `status`.
+- Whether the tag value has the exact spelling, casing, and normalization.
+- Whether a `MeterFilter` renames the meter or changes tags.
+- Whether a backend naming convention renames the metric on export.
 
-Tên trong `/actuator/metrics` thường là tên Micrometer. Tên trong Prometheus exposition có thể được chuẩn hóa thành dấu gạch dưới và thêm hậu tố theo loại meter. Không dùng tên Prometheus đã chuẩn hóa để truy vấn Actuator nếu hai tên khác nhau.
+Names in `/actuator/metrics` are usually Micrometer names. Names in Prometheus exposition may be normalized to underscores with suffixes added based on meter type. Do not use a Prometheus-normalized name to query Actuator if the two names differ.
 
-## 7. MeterFilter quyết định meter được đăng ký như thế nào
+## 7. How MeterFilter decides how a meter is registered
 
-`MeterFilter` là extension point áp dụng cho một `MeterRegistry`. Filter có thể:
+`MeterFilter` is an extension point applied to a `MeterRegistry`. A filter can:
 
-- Cho phép meter.
-- Từ chối meter.
-- Biến đổi `Meter.Id`, chẳng hạn tên hoặc tag.
-- Điều chỉnh cấu hình phân phối của meter.
-- Giới hạn số meter hoặc số giá trị tag được phép.
+- Accept a meter.
+- Deny a meter.
+- Transform `Meter.Id`, such as its name or tags.
+- Adjust the distribution configuration of a meter.
+- Limit the number of meters or allowed tag values.
 
-Ví dụ từ chối tất cả meter có tên bắt đầu bằng `internal.`:
+Example denying all meters whose name starts with `internal.`:
 
 ```java
 registry.config().meterFilter(
@@ -197,27 +197,27 @@ registry.config().meterFilter(
 );
 ```
 
-Khi một meter bị deny, registry không đưa meter hoạt động đó vào tập meter được quản lý như bình thường. Tùy API và implementation, builder có thể trả về một no-op meter; lời gọi `increment()` trên no-op vẫn không ném lỗi nhưng không tạo sample được export.
+When a meter is denied, the registry does not place that active meter into its managed meter set as usual. Depending on the API and implementation, the builder may return a no-op meter; calling `increment()` on a no-op still does not throw an error, but it produces no exported samples.
 
-Đây là lý do ứng dụng có thể chạy bình thường trong khi metric không xuất hiện.
+This is why an application can run normally while the metric fails to appear.
 
-## 8. Phân biệt ACCEPT, DENY và NEUTRAL
+## 8. Distinguishing ACCEPT, DENY, and NEUTRAL
 
-Các filter sử dụng quyết định `MeterFilterReply`:
+Filters use `MeterFilterReply` decisions:
 
-| Reply | Ý nghĩa |
+| Reply | Meaning |
 | --- | --- |
-| `ACCEPT` | Chấp nhận meter theo quyết định của filter. |
-| `DENY` | Từ chối meter. |
-| `NEUTRAL` | Filter hiện tại không đưa ra quyết định cuối cùng; chuỗi filter có thể tiếp tục đánh giá. |
+| `ACCEPT` | Accepts the meter according to the filter's decision. |
+| `DENY` | Denies the meter. |
+| `NEUTRAL` | The current filter makes no final decision; the filter chain may continue evaluating. |
 
-Các helper như `MeterFilter.denyNameStartsWith(...)` và `MeterFilter.acceptNameStartsWith(...)` tạo chính sách theo tên. Khi có nhiều filter, thứ tự cấu hình và quyết định của từng filter có thể ảnh hưởng kết quả cuối cùng. Hãy đọc toàn bộ cấu hình filter trên registry đích, không chỉ tìm một filter deny riêng lẻ.
+Helpers such as `MeterFilter.denyNameStartsWith(...)` and `MeterFilter.acceptNameStartsWith(...)` create name-based policies. When multiple filters exist, configuration order and individual filter decisions can affect the final outcome. Read the entire filter configuration on the target registry, not just a single deny filter in isolation.
 
-Không nên thêm filter `ACCEPT` một cách tùy tiện để “ghi đè” mọi filter trước đó. Một quyết định đã kết thúc chuỗi filter có thể không được filter sau thay đổi. Thiết kế thứ tự filter có chủ đích và test kết quả trên registry thật.
+Do not arbitrarily add an `ACCEPT` filter to "override" all preceding filters. A decision that has already terminated the filter chain might not be altered by a later filter. Design filter order intentionally and test the result on a real registry.
 
-## 9. Tìm filter từ chối meter
+## 9. Finding the filter that denies a meter
 
-Các helper thường gặp:
+Common helpers:
 
 ```java
 registry.config()
@@ -230,20 +230,20 @@ registry.config()
         .meterFilter(MeterFilter.maximumAllowableMetrics(500));
 ```
 
-Khi metric biến mất, tìm các quy tắc như:
+When a metric disappears, look for rules such as:
 
-- `MeterFilter.deny()` hoặc filter tùy chỉnh luôn trả về `DENY`.
-- `denyNameStartsWith(...)` loại một namespace.
-- `maximumAllowableMetrics(...)` giới hạn tổng số meter.
-- `maximumAllowableTags(...)` giới hạn số giá trị của một tag.
-- Filter tùy chỉnh trả về `DENY` theo tên, tag, type hoặc trạng thái runtime.
-- Filter đổi ID khiến metric xuất hiện dưới tên/tag khác.
+- `MeterFilter.deny()` or a custom filter that always returns `DENY`.
+- `denyNameStartsWith(...)` excluding a namespace.
+- `maximumAllowableMetrics(...)` capping the total number of meters.
+- `maximumAllowableTags(...)` capping the number of values for a tag.
+- A custom filter returning `DENY` based on name, tag, type, or runtime state.
+- A filter remapping IDs, causing the metric to appear under a different name/tags.
 
-`maximumAllowableMetrics` và `maximumAllowableTags` thường được dùng như hàng rào cardinality. Khi chạm giới hạn, meter mới có thể bị từ chối hoặc xử lý theo policy được cấu hình. Vì vậy, cần xem giới hạn có bị chạm hay không trước khi kết luận instrumentation không chạy.
+`maximumAllowableMetrics` and `maximumAllowableTags` are commonly used as cardinality guardrails. When the limit is hit, new meters may be denied or handled according to the configured policy. Therefore, check whether the limit has been reached before concluding that instrumentation did not run.
 
-## 10. Filter có thể đổi tên hoặc tag thay vì từ chối
+## 10. Filters can rename or retag instead of denying
 
-Không phải mọi trường hợp metric không tìm thấy đều là deny. Filter cũng có thể map ID:
+Not every missing-metric case is a denial. A filter can also map IDs:
 
 ```java
 registry.config().meterFilter(new MeterFilter() {
@@ -257,17 +257,17 @@ registry.config().meterFilter(new MeterFilter() {
 });
 ```
 
-Sau khi map, metric có thể xuất hiện dưới `shop.orders.total`. Nếu dashboard hoặc test vẫn tìm `shop.orders.created`, kết quả sẽ là không có meter dù meter đã được đăng ký và đổi tên.
+After mapping, the metric may appear under `shop.orders.total`. If the dashboard or test still looks for `shop.orders.created`, the result will be a missing meter even though the meter was registered and renamed.
 
-Filter cũng có thể chuẩn hóa tag value, bỏ tag hoặc thay tag key theo policy. Khi điều tra, hãy so sánh cả meter ID trước và sau filter, đồng thời xem exposition cuối cùng.
+Filters can also normalize tag values, drop tags, or replace tag keys according to policy. When investigating, compare both the pre-filter and post-filter meter ID, as well as the final exposition.
 
-Không dùng filter để âm thầm thay đổi ý nghĩa nghiệp vụ. Nếu map tag value, hãy bảo đảm giá trị mới vẫn phân biệt đúng nhóm dữ liệu mà dashboard cần.
+Do not use filters to silently alter business meaning. If mapping tag values, ensure the new values still distinguish the data groups the dashboard needs.
 
-## 11. Filter phải được cấu hình trên đúng registry và đúng thời điểm
+## 11. Filters must be configured on the right registry at the right time
 
-Một filter chỉ tác động đến registry được gắn nó. Thêm filter vào `SimpleMeterRegistry` trong test không có nghĩa Prometheus registry production cũng nhận filter đó; ngược lại, filter trên child registry có thể chỉ ảnh hưởng child đó.
+A filter only affects the registry to which it is attached. Adding a filter to `SimpleMeterRegistry` in a test does not mean the production Prometheus registry receives that filter; conversely, a filter on a child registry may affect only that child.
 
-Nên cấu hình filter trong giai đoạn khởi tạo registry, trước khi các meter nghiệp vụ được đăng ký. Với Spring Boot, có thể dùng `MeterRegistryCustomizer`:
+Configure filters during registry initialization, before business meters are registered. With Spring Boot, you can use `MeterRegistryCustomizer`:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -286,32 +286,32 @@ public class MetricsFilterConfiguration {
 }
 ```
 
-Customizer giúp áp dụng policy khi registry được cấu hình trong application context. Package và cơ chế auto-configuration cần tương thích với phiên bản Spring Boot của dự án.
+A customizer helps apply policies when the registry is configured in the application context. The package and auto-configuration mechanism must be compatible with the project's Spring Boot version.
 
-Không nên thêm hoặc thay đổi filter sau khi meter đã được đăng ký rồi kỳ vọng mọi meter cũ tự động được tạo lại theo policy mới. Filter chủ yếu tham gia quá trình đăng ký meter; với thay đổi cấu hình runtime, hãy xác minh hành vi của registry cụ thể và cân nhắc tạo lại application context trong test.
+Do not add or modify filters after meters have already been registered and expect all existing meters to be automatically recreated under the new policy. Filters primarily participate during meter registration; for runtime configuration changes, verify the behavior of the specific registry and consider recreating the application context in tests.
 
-## 12. Kiểm tra meter bằng Actuator
+## 12. Inspecting meters with Actuator
 
-Nếu endpoint metrics được expose, `/actuator/metrics` liệt kê tên meter mà registry của Actuator cung cấp. Sau đó có thể đọc meter cụ thể:
+If the metrics endpoint is exposed, `/actuator/metrics` lists the meter names provided by Actuator's registry. You can then read a specific meter:
 
 ```bash
 curl.exe http://localhost:8080/actuator/metrics
 curl.exe http://localhost:8080/actuator/metrics/shop.orders.created
 ```
 
-Nếu không thấy meter trong danh sách:
+If the meter is not in the list:
 
-1. Xác nhận component đã khởi tạo và đường code đăng ký meter đã chạy.
-2. Kiểm tra registry được inject.
-3. Kiểm tra filter trên registry đó.
-4. Kiểm tra tên và tag identity.
-5. Xác minh endpoint đang đọc registry dự kiến.
+1. Confirm the component was initialized and the meter-registration code path ran.
+2. Check the injected registry.
+3. Check filters on that registry.
+4. Check the name and tag identity.
+5. Verify that the endpoint is reading the expected registry.
 
-Nếu endpoint trả về meter nhưng Prometheus không có metric, tiếp tục kiểm tra `/actuator/prometheus`, registry Prometheus và cấu hình scrape. Actuator metrics JSON và Prometheus exposition là hai bề mặt khác nhau.
+If the endpoint returns the meter but Prometheus does not have the metric, continue checking `/actuator/prometheus`, the Prometheus registry, and the scrape configuration. Actuator metrics JSON and Prometheus exposition are two distinct surfaces.
 
-## 13. Kiểm tra trực tiếp Prometheus exposition
+## 13. Inspecting Prometheus exposition directly
 
-Nếu ứng dụng dùng Prometheus registry, có thể gọi `scrape()` để xem nội dung mà registry xuất:
+If the application uses a Prometheus registry, you can call `scrape()` to see the content the registry outputs:
 
 ```java
 PrometheusMeterRegistry prometheusRegistry = ...;
@@ -320,13 +320,13 @@ String exposition = prometheusRegistry.scrape();
 assertThat(exposition).contains("shop_orders_created_total");
 ```
 
-Nếu meter xuất hiện trong Actuator nhưng không có trong Prometheus exposition, có thể Actuator đang đọc registry khác, Prometheus child registry chưa được nối vào composite, filter ở Prometheus registry từ chối meter hoặc tên đã được map.
+If a meter appears in Actuator but is missing from Prometheus exposition, Actuator may be reading a different registry, the Prometheus child registry may not be wired into the composite, a filter on the Prometheus registry may be denying the meter, or the name may have been mapped.
 
-Khi so sánh, chú ý naming convention: Micrometer name `shop.orders.created` có thể trở thành `shop_orders_created_total` trong Prometheus. Kiểm tra output thật thay vì suy ra tên bằng cách thay dấu chấm thủ công.
+When comparing, pay attention to naming conventions: the Micrometer name `shop.orders.created` may become `shop_orders_created_total` in Prometheus. Inspect actual output rather than deducing names by manually replacing dots.
 
-## 14. Kiểm thử filter deny và meter hợp lệ
+## 14. Testing denied filters and valid meters
 
-Một unit test có thể chứng minh filter từ chối đúng meter và vẫn cho phép meter khác:
+A unit test can prove that a filter denies the right meter while still allowing others:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -364,11 +364,11 @@ class MeterFilterTest {
 }
 ```
 
-Test này minh họa hành vi filter ở registry đơn giản. Nó không chứng minh Prometheus hoặc OTLP registry production được cấu hình giống vậy. Với lỗi production, hãy lặp lại test bằng đúng registry/export path cần kiểm tra.
+This test illustrates filter behavior on a simple registry. It does not prove that the production Prometheus or OTLP registry is configured the same way. For production issues, repeat the test using the exact registry/export path under investigation.
 
-## 15. Kiểm thử trường hợp đăng ký nhầm registry
+## 15. Testing registration into the wrong registry
 
-Có thể mô phỏng hai registry độc lập để chứng minh meter chỉ xuất hiện tại registry nhận đăng ký:
+You can simulate two independent registries to demonstrate that a meter appears only in the registry that received the registration:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -395,11 +395,11 @@ class RegistryOwnershipTest {
 }
 ```
 
-Trong integration test Spring Boot, nên inject registry từ application context và kiểm tra đúng registry mà endpoint/exporter sử dụng. Tránh tạo một registry mới trong test rồi coi kết quả của nó là bằng chứng cho registry production.
+In a Spring Boot integration test, inject the registry from the application context and inspect the exact registry used by the endpoint/exporter. Avoid creating a new registry in a test and treating its result as proof for the production registry.
 
-## 16. Kiểm tra các giới hạn cardinality
+## 16. Checking cardinality limits
 
-Nếu dùng `maximumAllowableMetrics` hoặc `maximumAllowableTags`, hãy xác minh giới hạn có đang làm meter mới bị từ chối hay không. Ví dụ:
+If `maximumAllowableMetrics` or `maximumAllowableTags` is used, verify whether the limit is causing new meters to be denied. Example:
 
 ```java
 registry.config().meterFilter(
@@ -412,74 +412,74 @@ registry.config().meterFilter(
 );
 ```
 
-Khi vượt quá 100 giá trị `route`, filter xử lý meter vượt giới hạn theo policy được cung cấp. Trong ví dụ, policy là deny. Đây là hàng rào bảo vệ registry trước cardinality cao, nhưng cũng có thể khiến metric mới không xuất hiện.
+When 100 `route` values are exceeded, the filter handles meters over the limit according to the supplied policy. In this example, the policy is deny. This is a guardrail protecting the registry from high cardinality, but it can also prevent new metrics from appearing.
 
-Nếu metric biến mất sau một đợt deploy có nhiều route/tag mới, kiểm tra:
+If metrics disappear after a deployment introducing many new routes/tags, check:
 
-- Số lượng meter hiện tại.
-- Số lượng giá trị tag đã được đăng ký.
-- Filter giới hạn nào đang hoạt động.
-- Log hoặc telemetry cảnh báo về việc đạt ngưỡng nếu ứng dụng có ghi nhận.
-- Có tag động như ID, URL hoặc exception message hay không.
+- The current meter count.
+- The number of registered tag values.
+- Which limiting filters are active.
+- Logs or telemetry warning about reaching the threshold if the application records them.
+- Whether there are dynamic tags such as IDs, URLs, or exception messages.
 
-Không tăng giới hạn ngay lập tức để xử lý triệu chứng. Trước tiên xác định tag nào làm cardinality tăng và liệu tag đó có nên được chuẩn hóa thành route template hoặc nhóm hữu hạn hay không.
+Do not immediately raise the limit just to treat the symptom. First identify which tag is driving cardinality growth and whether that tag should be normalized into a route template or a finite set.
 
-## 17. Quy trình chẩn đoán theo thứ tự
+## 17. Ordered diagnostic workflow
 
-Khi meter không xuất hiện, thực hiện lần lượt:
+When a meter does not appear, proceed in order:
 
-1. **Xác nhận code đã chạy:** đặt breakpoint hoặc test xác minh constructor/method đăng ký meter đã được thực thi.
-2. **Ghi nhận registry đích:** xác định object registry được truyền vào `register(registry)`.
-3. **Tìm meter tại registry đó:** dùng `registry.find(name).meter()` và kiểm tra tag identity.
-4. **Kiểm tra filter:** đọc các filter trên đúng registry, tìm deny, map và giới hạn cardinality.
-5. **Kiểm tra composite:** xác nhận registry con của exporter đã được kết nối.
-6. **Kiểm tra Actuator:** tìm tên Micrometer tại `/actuator/metrics`.
-7. **Kiểm tra exposition/export:** gọi `scrape()` hoặc endpoint exporter.
-8. **Kiểm tra naming convention:** đối chiếu tên và tag sau chuẩn hóa.
-9. **Kiểm tra backend:** xác nhận scrape target, ingest pipeline và truy vấn dashboard.
+1. **Confirm the code ran:** set a breakpoint or write a test verifying that the constructor/method registering the meter executed.
+2. **Note the target registry:** identify the registry object passed to `register(registry)`.
+3. **Look up the meter in that registry:** use `registry.find(name).meter()` and check tag identity.
+4. **Inspect filters:** read the filters on the right registry, looking for deny, map, and cardinality limits.
+5. **Check the composite:** confirm the exporter's child registry is connected.
+6. **Check Actuator:** look for the Micrometer name at `/actuator/metrics`.
+7. **Check exposition/export:** call `scrape()` or the exporter endpoint.
+8. **Check naming conventions:** compare names and tags after normalization.
+9. **Check the backend:** confirm the scrape target, ingest pipeline, and dashboard query.
 
-Không thay đổi nhiều filter hoặc registry cùng lúc. Hãy thu hẹp nguyên nhân ở từng tầng để tránh tạo thêm cấu hình khiến lỗi khó tái hiện.
+Do not change multiple filters or registries at once. Narrow down the cause layer by layer to avoid creating additional configuration that makes the issue harder to reproduce.
 
-## 18. Bảng triệu chứng và nguyên nhân
+## 18. Symptom and cause table
 
-| Triệu chứng | Nguyên nhân có thể | Cách xác minh |
+| Symptom | Possible cause | How to verify |
 | --- | --- | --- |
-| Counter tăng trong code nhưng Actuator không thấy | Đăng ký vào registry riêng | So sánh registry ở call site với registry trong application context. |
-| Meter có trong `SimpleMeterRegistry` nhưng không có trên Prometheus | Test và production dùng registry khác | Kiểm tra Prometheus registry hoặc child registry của composite. |
-| Meter không xuất hiện ở bất kỳ endpoint nào | Filter deny hoặc code đăng ký chưa chạy | Kiểm tra filter và `registry.find(...)`. |
-| Metric xuất hiện dưới tên khác | `MeterFilter.map(...)` hoặc naming convention | Kiểm tra Meter ID và exposition. |
-| Chỉ một số tag value bị mất | Filter giới hạn tag/cardinality | Kiểm tra `maximumAllowableTags` và policy khi vượt ngưỡng. |
-| Meter xuất hiện trong Actuator nhưng thiếu ở scrape | Endpoint đọc registry khác hoặc Prometheus filter | Kiểm tra registry thực tế của hai endpoint. |
-| Sau khi thêm filter, metric cũ vẫn còn | Filter được thêm sau đăng ký hoặc registry không được tạo lại | Kiểm tra thứ tự khởi tạo và lifecycle registry. |
-| Dashboard không tìm thấy nhưng exposition có metric | Query dùng sai tên/tag hoặc thời gian scrape | Kiểm tra raw series và truy vấn dashboard. |
+| Counter increments in code, but Actuator does not see it | Registered into a private registry | Compare the registry at the call site with the registry in the application context. |
+| Meter exists in `SimpleMeterRegistry` but not in Prometheus | Test and production use different registries | Inspect the Prometheus registry or composite child registry. |
+| Meter does not appear on any endpoint | Filter denial or registration code did not run | Check filters and `registry.find(...)`. |
+| Metric appears under a different name | `MeterFilter.map(...)` or naming convention | Check Meter ID and exposition. |
+| Only some tag values are missing | Tag/cardinality-limiting filter | Check `maximumAllowableTags` and the limit-exceeded policy. |
+| Meter appears in Actuator but is missing from scrape | Endpoints read different registries or Prometheus filter | Inspect the actual registries of both endpoints. |
+| After adding a filter, old metrics remain | Filter was added after registration or registry was not recreated | Check initialization order and registry lifecycle. |
+| Dashboard cannot find it, but exposition has the metric | Query uses wrong name/tags or scrape timing | Inspect raw series and the dashboard query. |
 
-## 19. Những lỗi thường gặp
+## 19. Common mistakes
 
-- **Tạo `SimpleMeterRegistry` trong bean production:** meter không đi vào registry exporter.
-- **Đăng ký meter vào registry A rồi scrape registry B:** dữ liệu không được chia sẻ tự động.
-- **Chỉ kiểm tra `counter.count()`:** chưa chứng minh meter được export.
-- **Không kiểm tra tag identity:** truy vấn thiếu hoặc sai tag có thể trả về rỗng.
-- **Bỏ qua filter tùy chỉnh:** một filter có thể từ chối theo tên hoặc tag.
-- **Không để ý filter map ID:** meter có thể tồn tại dưới tên/tag khác.
-- **Cấu hình filter trên registry không đúng:** policy không tác động đến exporter đang gặp sự cố.
-- **Thêm filter sau khi meter đã đăng ký:** kỳ vọng thay đổi retroactive có thể sai.
-- **Chạm ngưỡng cardinality:** meter mới có thể bị deny.
-- **Nhầm tên Micrometer với tên backend:** Prometheus có naming convention riêng.
-- **Dùng registry test thay cho registry production:** test xanh nhưng export thực tế vẫn lỗi.
+- **Creating a `SimpleMeterRegistry` inside a production bean:** meters do not flow into the exporter registry.
+- **Registering meters in registry A and scraping registry B:** data is not shared automatically.
+- **Checking only `counter.count()`:** does not prove the meter is exported.
+- **Not checking tag identity:** queries missing or using wrong tags can return empty.
+- **Overlooking custom filters:** a filter can deny by name or tag.
+- **Missing ID-mapping filters:** the meter may exist under a different name/tags.
+- **Configuring filters on the wrong registry:** the policy does not affect the failing exporter.
+- **Adding filters after meters are registered:** expecting retroactive changes can be wrong.
+- **Hitting cardinality thresholds:** new meters may be denied.
+- **Confusing Micrometer names with backend names:** Prometheus has its own naming convention.
+- **Using a test registry instead of the production registry:** tests pass while real export remains broken.
 
-## 20. Checklist xử lý sự cố không có meter
+## 20. Checklist for troubleshooting missing meters
 
-- [ ] Xác minh đoạn code đăng ký meter đã được thực thi.
-- [ ] Xác định chính xác `MeterRegistry` nhận meter.
-- [ ] Xác minh registry đó là registry exporter đang dùng hoặc đã nối vào composite.
-- [ ] Tìm meter bằng đúng tên và toàn bộ tag key/value.
-- [ ] Kiểm tra `MeterFilter` deny, accept, map và filter tùy chỉnh.
-- [ ] Kiểm tra `maximumAllowableMetrics` và `maximumAllowableTags`.
-- [ ] Xác minh filter được cấu hình trước khi meter đăng ký.
-- [ ] Kiểm tra Actuator metrics endpoint.
-- [ ] Kiểm tra Prometheus/OTLP exposition hoặc export path.
-- [ ] Phân biệt tên Micrometer với tên đã chuẩn hóa của backend.
-- [ ] Kiểm thử cả meter bị từ chối và meter hợp lệ.
-- [ ] Không thêm registry hoặc tăng cardinality chỉ để che triệu chứng.
+- [ ] Verify that the meter registration code executed.
+- [ ] Identify the exact `MeterRegistry` receiving the meter.
+- [ ] Verify that registry is the one used by the exporter or connected to the composite.
+- [ ] Look up the meter by exact name and full tag keys/values.
+- [ ] Check `MeterFilter` deny, accept, map, and custom filters.
+- [ ] Check `maximumAllowableMetrics` and `maximumAllowableTags`.
+- [ ] Verify filters are configured before meters are registered.
+- [ ] Check the Actuator metrics endpoint.
+- [ ] Check Prometheus/OTLP exposition or the export path.
+- [ ] Distinguish Micrometer names from backend-normalized names.
+- [ ] Test both denied meters and valid meters.
+- [ ] Do not add registries or raise cardinality limits just to mask symptoms.
 
-Khi một meter không xuất hiện, hãy xác định nó được đăng ký ở registry nào trước, rồi kiểm tra filter và meter identity trên đúng registry đó. Registry sai khiến dữ liệu đi vào một nơi exporter không đọc; filter deny khiến meter không được đăng ký như một meter hoạt động; filter map hoặc naming convention có thể khiến metric xuất hiện dưới tên khác. Sau khi xác minh ba khả năng này, kiểm tra endpoint và backend để tìm lỗi ở lớp export. Cách lần theo từng ranh giới giúp sửa đúng cấu hình mà không tạo thêm registry hoặc làm cardinality tăng ngoài kiểm soát.
+When a meter fails to appear, first identify which registry it was registered in, then check filters and meter identity on that exact registry. The wrong registry sends data somewhere the exporter does not read; a deny filter prevents the meter from being registered as an active meter; a map filter or naming convention can make the metric appear under a different name. After verifying these three possibilities, inspect endpoints and the backend to locate errors at the export layer. Tracing each boundary this way helps fix the right configuration without creating extra registries or letting cardinality grow out of control.

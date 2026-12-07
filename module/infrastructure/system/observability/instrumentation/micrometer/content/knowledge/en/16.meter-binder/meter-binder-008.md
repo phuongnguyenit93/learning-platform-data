@@ -1,35 +1,35 @@
-# Quy ước tên và tag có thể tùy biến cho thư viện dùng chung
+# Customizable Naming and Tagging Conventions for Shared Libraries
 
-Một thư viện Java dùng chung có thể được tích hợp vào nhiều ứng dụng, mỗi ứng dụng có tên dịch vụ, vùng triển khai và quy ước metrics riêng. Nếu thư viện tự cố định toàn bộ tên meter và tag, các ứng dụng khó điều chỉnh cách phân nhóm dữ liệu; nếu thư viện tự thêm những tag như request ID hoặc URL đầy đủ, cardinality có thể tăng rất nhanh.
+A shared Java library may be integrated into many applications, each with its own service name, deployment region, and metrics conventions. If the library hardcodes all meter names and tags, applications struggle to adjust how data is grouped; if the library automatically adds tags like request ID or full URL, cardinality can grow very quickly.
 
-`MeterBinder` là điểm tích hợp phù hợp để thư viện đăng ký các meter của mình vào `MeterRegistry` do ứng dụng cung cấp. Thư viện có thể nhận một đối tượng cấu hình quy ước metrics, dùng nó để tạo tên meter và tag, rồi đăng ký gauge, counter, timer hoặc meter khác. Nhờ vậy, thư viện vẫn sở hữu ý nghĩa của phép đo, còn ứng dụng có thể tùy biến cách định danh trong giới hạn đã thiết kế.
+`MeterBinder` is the right integration point for a library to register its meters into an application-provided `MeterRegistry`. The library can accept a metrics convention configuration object, use it to construct meter names and tags, and then register gauges, counters, timers, or other meters. As a result, the library still owns the measurement semantics, while applications can customize identification within designed bounds.
 
-Trong module `OBSERVABILITY_INSTRUMENTATION_MICROMETER`, nội dung này kết nối `MeterBinder` với quy tắc đặt tên, tag, tích hợp Spring Boot, kiểm soát cardinality và kiểm thử instrumentation. Cần phân biệt quy ước do thư viện định nghĩa với `NamingConvention` của registry: một bên quyết định tên canonical và tag của meter, bên kia chuyển chúng sang định dạng mà backend yêu cầu.
+Within the `OBSERVABILITY_INSTRUMENTATION_MICROMETER` module, this topic connects `MeterBinder` with naming rules, tags, Spring Boot integration, cardinality control, and instrumentation testing. Distinguish library-defined conventions from the registry's `NamingConvention`: one decides the canonical name and tags of a meter, while the other converts them into the format required by the backend.
 
-## 1. Vì sao thư viện dùng chung cần quy ước có thể tùy biến?
+## 1. Why Do Shared Libraries Need Customizable Conventions?
 
-Giả sử một thư viện HTTP client được dùng bởi ba ứng dụng: `catalog-service`, `billing-service` và `notification-service`. Thư viện cần đo số kết nối đang hoạt động và thời gian gọi client. Nếu tên và tag được cố định cứng, tất cả ứng dụng có thể tạo cùng tên meter với cách phân nhóm không phù hợp, hoặc không thể phân biệt các client khác nhau.
+Suppose an HTTP client library is used by three applications: `catalog-service`, `billing-service`, and `notification-service`. The library needs to measure active connections and client call latency. If names and tags are hardcoded, all applications might emit the same meter name with an unsuitable grouping scheme, or be unable to distinguish different clients.
 
-Một quy ước cho phép ứng dụng cung cấp:
+A convention lets the application supply:
 
-- Prefix tên meter, ví dụ `acme.http.client` hoặc `billing.outbound`.
-- Tag định danh thư viện/client, ví dụ `client=catalog-api`.
-- Tag môi trường hoặc vùng triển khai nếu chiều đó thực sự cần trong dashboard, ví dụ `region=ap-southeast`.
-- Các key tag đã được chuẩn hóa theo quy ước nội bộ, nếu ứng dụng có yêu cầu tương thích.
+- Meter name prefix, such as `acme.http.client` or `billing.outbound`.
+- Library/client identification tag, such as `client=catalog-api`.
+- Environment or deployment region tag if that dimension is genuinely needed in dashboards, such as `region=ap-southeast`.
+- Tag keys normalized to internal standards, if the application has compatibility requirements.
 
-| Thành phần | Chủ thể quyết định | Ví dụ |
+| Aspect | Decided by | Example |
 | --- | --- | --- |
-| Ý nghĩa phép đo | Thư viện | Số kết nối đang hoạt động, thời gian request |
-| Prefix và hậu tố logic của tên | Quy ước cấu hình | `acme.http.client.connections.active` |
-| Tag nhận diện thư viện | Ứng dụng hoặc cấu hình thư viện | `client=catalog-api` |
-| Tag môi trường/vùng | Ứng dụng triển khai | `region=ap-southeast` |
-| Tên export và quy tắc ký tự | Registry/backend | Prometheus có thể đổi dấu chấm thành dấu gạch dưới |
+| Measurement meaning | Library | Active connection count, request duration |
+| Logical prefix and suffix of name | Convention config | `acme.http.client.connections.active` |
+| Library identification tag | Application or library config | `client=catalog-api` |
+| Environment/region tag | Deploying application | `region=ap-southeast` |
+| Export name and character rules | Registry/backend | Prometheus may convert dots to underscores |
 
-Thư viện nên cung cấp giá trị mặc định có ý nghĩa và cho phép ứng dụng ghi đè. Không nên yêu cầu người dùng thư viện tự xây dựng lại toàn bộ instrumentation chỉ để đổi prefix hoặc tag.
+The library should provide sensible defaults and let applications override them. It should not force library consumers to rebuild all instrumentation just to change a prefix or tag.
 
-## 2. MeterBinder là ranh giới đăng ký meter
+## 2. MeterBinder as the Meter Registration Boundary
 
-`MeterBinder` là một interface có phương thức `bindTo(MeterRegistry registry)`. Spring Boot Actuator tự động phát hiện các bean triển khai `MeterBinder` và gọi chúng để đăng ký meter vào registry được cấu hình. Với ứng dụng Java không dùng Spring Boot, có thể gọi `bindTo` trực tiếp.
+`MeterBinder` is an interface with the `bindTo(MeterRegistry registry)` method. Spring Boot Actuator automatically discovers beans implementing `MeterBinder` and invokes them to register meters into the configured registry. In Java applications not using Spring Boot, `bindTo` can be called directly.
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -48,18 +48,18 @@ public final class ClientPoolMetricsBinder implements MeterBinder {
 
     @Override
     public void bindTo(MeterRegistry registry) {
-        // Đăng ký meter tại đây.
+        // Register meters here.
     }
 }
 ```
 
-Binder nhận `MeterRegistry` từ bên ngoài. Thư viện không nên tự tạo `PrometheusMeterRegistry` hoặc một registry cụ thể, vì như vậy sẽ gắn chặt vào backend và khó kiểm thử. Ứng dụng quyết định registry nào được inject; binder chỉ đăng ký meter qua API chung.
+The binder receives `MeterRegistry` from the outside. The library should never instantiate `PrometheusMeterRegistry` or a specific registry itself, as that couples it tightly to a backend and makes testing difficult. The application decides which registry is injected; the binder only registers meters through the common API.
 
-Một binder có thể được bind vào nhiều registry, ví dụ khi ứng dụng dùng composite registry. Vì vậy, tránh giữ một trường `Counter` hoặc `Timer` duy nhất được gán lại mỗi lần `bindTo` chạy rồi dùng trường đó cho mọi registry. Với binder chỉ đăng ký gauge dựa trên object trạng thái, mỗi registry sẽ tạo meter riêng trỏ đến cùng nguồn dữ liệu. Với counter/timer cần được cập nhật từ code nghiệp vụ, hãy tổ chức component ghi nhận sao cho handle được lấy từ registry phù hợp, hoặc quản lý handle theo từng registry.
+A binder can be bound to multiple registries, for example when an application uses a composite registry. Therefore, avoid keeping a single `Counter` or `Timer` field that gets reassigned each time `bindTo` runs and reusing that field across all registries. For binders that only register gauges backed by a state object, each registry creates its own meter pointing to the same data source. For counters/timers that need to be updated from business code, organize the recording component so handles are obtained from the right registry, or manage handles per registry.
 
-## 3. Tạo đối tượng quy ước tên và tag của thư viện
+## 3. Creating a Library Name and Tag Convention Object
 
-Thư viện có thể định nghĩa một đối tượng nhỏ để quản lý prefix và tag dùng chung. Ví dụ sau dùng `Tags` của Micrometer để lưu tập tag bất biến:
+A library can define a small object to manage shared prefixes and tags. The example below uses Micrometer's `Tags` to hold an immutable tag set:
 
 ```java
 import io.micrometer.core.instrument.Tags;
@@ -105,7 +105,7 @@ public final class ClientMetricsConvention {
 }
 ```
 
-Ứng dụng tạo convention theo cấu hình riêng:
+The application creates a convention according to its own configuration:
 
 ```java
 ClientMetricsConvention convention = new ClientMetricsConvention(
@@ -115,13 +115,13 @@ ClientMetricsConvention convention = new ClientMetricsConvention(
                 "region", "ap-southeast"));
 ```
 
-Binder dùng `convention.name("connections.active")` để tạo tên canonical `acme.http.client.connections.active`, và dùng `convention.tags()` để gắn tag chung. Nếu một ứng dụng cần prefix khác, nó tạo convention khác mà không phải sửa mã thư viện.
+The binder calls `convention.name("connections.active")` to produce the canonical name `acme.http.client.connections.active`, and calls `convention.tags()` to attach common tags. If an application needs a different prefix, it creates a different convention without modifying library code.
 
-Trong thư viện production, nên kiểm tra thêm tag key không rỗng, tag value không null và không có key trùng nhau. Prefix nên được cấu hình ở startup, không được lấy từ dữ liệu request. Các tên logical do thư viện kiểm soát nên ổn định qua các phiên bản.
+In a production library, you should also validate that tag keys are non-empty, tag values are non-null, and there are no duplicate keys. Prefixes should be configured at startup, never derived from request data. Logical names controlled by the library should remain stable across releases.
 
-## 4. Đăng ký meter bằng convention trong MeterBinder
+## 4. Registering Meters Using the Convention in MeterBinder
 
-Ví dụ hoàn chỉnh dưới đây đăng ký hai gauge cho connection pool. `PoolStats` là abstraction do thư viện hoặc adapter của ứng dụng cung cấp:
+The complete example below registers two gauges for a connection pool. `PoolStats` is an abstraction supplied by the library or an application adapter:
 
 ```java
 import io.micrometer.core.instrument.Gauge;
@@ -160,7 +160,7 @@ public final class ClientPoolMetricsBinder implements MeterBinder {
 }
 ```
 
-Ví dụ abstraction trạng thái:
+Example state abstraction:
 
 ```java
 public interface PoolStats {
@@ -169,13 +169,13 @@ public interface PoolStats {
 }
 ```
 
-Gauge giữ tham chiếu đến `poolStats` và đọc giá trị khi registry thu thập metrics. Đối tượng trạng thái phải có vòng đời ít nhất bằng meter và phải được giữ tham chiếu mạnh. Không truyền một object tạm thời rồi để nó bị garbage collector thu hồi.
+The gauge retains a reference to `poolStats` and reads values when the registry collects metrics. The state object must live at least as long as the meter and must retain a strong reference. Never pass a temporary object and allow it to be reclaimed by the garbage collector.
 
-Các meter đăng ký từ cùng binder dùng chung prefix và tag, nhưng có hậu tố riêng. Nếu muốn bổ sung tag theo từng meter, hãy thêm chúng tại builder và bảo đảm các key không xung đột với tag chung.
+Meters registered by the same binder share the prefix and tags, while keeping distinct suffixes. If you want to add per-meter tags, add them on the builder and ensure keys do not collide with the common tags.
 
-## 5. Tùy biến key và value của tag
+## 5. Customizing Tag Keys and Values
 
-Một số tổ chức muốn đổi cả tag key. Ví dụ, thư viện mặc định dùng `client`, nhưng nền tảng nội bộ yêu cầu `remote_service`. Có thể để ứng dụng tạo `Tags` với key phù hợp:
+Some organizations want to change tag keys as well. For instance, the library defaults to `client`, while an internal platform requires `remote_service`. You can let the application build `Tags` with the appropriate keys:
 
 ```java
 Tags applicationTags = Tags.of(
@@ -187,13 +187,13 @@ ClientMetricsConvention convention = new ClientMetricsConvention(
         applicationTags);
 ```
 
-Meter được đăng ký theo convention này sẽ dùng prefix `platform.outbound.http` và hai key tag đã cấu hình. Đây là tùy biến ở phía thư viện trước khi đăng ký meter.
+Meters registered under this convention will use the prefix `platform.outbound.http` and the two configured tag keys. This is library-side customization prior to meter registration.
 
-Không nên để người dùng thư viện tùy ý cung cấp mọi tag từ mỗi request. Hãy chỉ cho phép thay đổi key/value ở cấp cấu hình ứng dụng và dùng các giá trị ổn định trong suốt vòng đời tiến trình. Nếu cần tag theo operation, hãy định nghĩa tập operation hữu hạn như `get`, `post`, `health-check` thay vì lưu URL đầy đủ hoặc tên method động.
+Do not let library users supply arbitrary tags from every request. Only allow key/value customization at the application configuration level, using values that remain stable over the process lifetime. If per-operation tagging is needed, define a finite operation set such as `get`, `post`, `health-check` rather than storing full URLs or dynamic method names.
 
-## 6. Tích hợp convention vào Spring Boot
+## 6. Integrating the Convention into Spring Boot
 
-Ứng dụng Spring Boot có thể khai báo convention và binder dưới dạng bean. Spring Boot Actuator sẽ gọi `bindTo` trên binder và truyền registry được auto-configure:
+A Spring Boot application can declare the convention and binder as beans. Spring Boot Actuator will call `bindTo` on the binder and pass the auto-configured registry:
 
 ```java
 import io.micrometer.core.instrument.Tags;
@@ -221,9 +221,9 @@ public class ClientMetricsConfiguration {
 }
 ```
 
-Trong ứng dụng thật, giá trị `prefix`, client name và region nên đến từ cấu hình như `@ConfigurationProperties` hoặc environment variables. Không hardcode môi trường triển khai trong thư viện dùng chung. Bean `PoolStats` cần được cung cấp bởi connection pool hoặc adapter tương ứng.
+In a real application, `prefix`, client name, and region values should come from configuration such as `@ConfigurationProperties` or environment variables. Do not hardcode deployment environments inside a shared library. The `PoolStats` bean must be provided by the connection pool or corresponding adapter.
 
-Ví dụ YAML cấu hình ở ứng dụng:
+Example application configuration YAML:
 
 ```yaml
 observability:
@@ -236,29 +236,29 @@ observability:
       region: ap-southeast
 ```
 
-Lớp properties của ứng dụng có thể chuyển các giá trị này thành `ClientMetricsConvention`. Thư viện nên cung cấp constructor nhận convention hoặc options object, không tự đọc trực tiếp file cấu hình của từng framework nếu thư viện được thiết kế độc lập với Spring.
+The application's properties class can convert these values into a `ClientMetricsConvention`. The library should provide constructors taking a convention or options object, rather than directly reading framework-specific configuration files if the library is designed to be Spring-independent.
 
-## 7. Phân biệt quy ước của thư viện, NamingConvention và MeterFilter
+## 7. Distinguishing Library Convention, NamingConvention, and MeterFilter
 
-Ba cơ chế này có thể cùng tác động đến tên và tag nhưng nằm ở các lớp khác nhau:
+These three mechanisms can all affect names and tags, but operate at different layers:
 
-| Cơ chế | Thời điểm/vai trò | Phạm vi tác động |
+| Mechanism | Timing / Role | Scope of impact |
 | --- | --- | --- |
-| `ClientMetricsConvention` của thư viện | Trước khi đăng ký meter; tạo tên canonical và tag mà binder sử dụng | Meter do thư viện đó đăng ký |
-| `NamingConvention` | Khi registry chuyển tên và tag sang định dạng backend | Quy tắc export của registry, ví dụ đổi dấu chấm thành dấu gạch dưới |
-| `MeterFilter` | Trong quá trình đăng ký; có thể từ chối hoặc biến đổi `Meter.Id` | Các meter đi qua registry có gắn filter |
+| Library's `ClientMetricsConvention` | Before meter registration; produces canonical names and tags used by the binder | Meters registered by that library |
+| `NamingConvention` | When the registry converts names and tags to backend format | Registry export rules, such as converting dots to underscores |
+| `MeterFilter` | During registration; can deny or transform `Meter.Id` | Meters passing through the registry where the filter is attached |
 
-Ví dụ, binder đăng ký tên canonical `acme.http.client.connections.active`. Prometheus registry có thể công bố tên dạng `acme_http_client_connections_active`. Thư viện không cần tự đổi dấu chấm thành dấu gạch dưới; đó là trách nhiệm của registry.
+For example, the binder registers the canonical name `acme.http.client.connections.active`. A Prometheus registry may publish it as `acme_http_client_connections_active`. The library does not need to convert dots to underscores itself; that is the registry's responsibility.
 
-Nếu ứng dụng muốn đổi tag key toàn cục hoặc loại bỏ một nhóm meter, có thể dùng `MeterFilter`. Tuy nhiên, filter được cấu hình ở cấp registry có thể ảnh hưởng đến meter của các thư viện khác. Đối với quy ước riêng của một thư viện, truyền convention vào binder thường dễ kiểm soát và ít gây tác động ngoài ý muốn hơn.
+If an application wants to rename a tag key globally or drop a group of meters, it can use `MeterFilter`. However, filters configured at the registry level can affect meters from other libraries. For conventions specific to one library, passing a convention into the binder is easier to control and less prone to unintended side effects.
 
-Không nên dùng `NamingConvention` của registry để thay đổi ngữ nghĩa meter. Naming convention chủ yếu chuẩn hóa cú pháp export; nó không phải API cấu hình prefix và tag riêng cho từng thư viện.
+Do not use the registry's `NamingConvention` to alter meter semantics. Naming convention primarily normalizes export syntax; it is not an API for configuring per-library prefixes and tags.
 
-## 8. Tránh xung đột tên và tag
+## 8. Avoiding Name and Tag Collisions
 
-Khi nhiều bản sao của một thư viện hoặc nhiều client cùng đăng ký meter, tên và tag phải phân biệt đúng đối tượng được đo. Nếu cùng tên và cùng tập tag, Micrometer sẽ xem đó là cùng meter ID và có thể trả về meter đã tồn tại. Nếu hai nguồn trạng thái khác nhau vô tình dùng chung ID, dashboard sẽ gộp chúng thành một chuỗi dữ liệu.
+When multiple instances of a library or multiple clients register meters, names and tags must uniquely distinguish the measured target. With the same name and same tag set, Micrometer treats them as the same meter ID and may return the existing meter. If two distinct state sources accidentally share an ID, dashboards will merge them into a single data series.
 
-Ví dụ, hai client khác nhau cần tag phân biệt:
+For example, two distinct clients need distinguishing tags:
 
 ```java
 ClientMetricsConvention catalogConvention = new ClientMetricsConvention(
@@ -270,15 +270,15 @@ ClientMetricsConvention billingConvention = new ClientMetricsConvention(
         Tags.of("client", "billing-api"));
 ```
 
-Hai meter có cùng tên nhưng khác `client` tag nên là hai meter ID khác nhau. Ngược lại, không nên tạo tên meter chứa client ID động trong từng request; dùng tag ổn định sẽ giúp backend tổng hợp theo chiều client.
+Two meters with the same name but different `client` tags are two distinct meter IDs. Conversely, avoid generating meter names containing dynamic client IDs on every request; using stable tags enables backends to aggregate along the client dimension.
 
-Hãy xác định rõ tag chung nào được thêm bởi ứng dụng và tag nào được thêm bởi binder. Tránh lặp cùng key với các giá trị khác nhau. Đối với `commonTags` ở cấp registry, cần phối hợp với tag của binder để không tạo tag trùng hoặc làm meter ID khó dự đoán.
+Clarify which common tags are added by the application and which tags are added by the binder. Avoid repeating the same key with different values. With registry-level `commonTags`, coordinate with binder tags to avoid duplicate tags or unpredictable meter IDs.
 
-## 9. Kiểm soát cardinality trong thư viện dùng chung
+## 9. Controlling Cardinality in Shared Libraries
 
-Thư viện được tích hợp vào nhiều ứng dụng nên có thể nhân rộng cardinality của một tag qua nhiều instance. Tag nên đại diện cho chiều phân tích có tập giá trị hữu hạn:
+Because a library is integrated into many applications, it can amplify a tag's cardinality across many instances. Tags should represent analytical dimensions with a finite value set:
 
-| Tag phù hợp | Tag nên tránh |
+| Appropriate tag | Tag to avoid |
 | --- | --- |
 | `client=catalog-api` | `request_id=...` |
 | `region=ap-southeast` | `user_id=...` |
@@ -286,13 +286,13 @@ Thư viện được tích hợp vào nhiều ứng dụng nên có thể nhân 
 | `outcome=success` | `exception_message=...` |
 | `pool=primary` | `connection_id=...` |
 
-Thư viện nên tài liệu hóa tag key và vocabulary được phép. Nếu ứng dụng muốn thêm tag tùy chỉnh, hãy giới hạn ở cấu hình startup và xác định rõ số lượng giá trị tối đa. Không cung cấp callback lấy tag từ request mà không có cơ chế chuẩn hóa.
+The library should document allowed tag keys and vocabularies. If the application wants to add custom tags, restrict them to startup configuration and specify a clear maximum value count. Never expose callbacks that pull tags from requests without normalization.
 
-Có thể dùng `MeterFilter.maximumAllowableTags(...)` ở cấp registry như lớp phòng vệ bổ sung. Nhưng giới hạn registry không thay thế hợp đồng tag trong thư viện: người dùng vẫn cần biết tag nào ổn định, tag nào có thể làm số time series tăng nhanh.
+You can use `MeterFilter.maximumAllowableTags(...)` at the registry level as an additional safeguard. Still, registry limits do not replace a tagging contract in the library: users still need to know which tags are stable and which can cause time series counts to spike.
 
-## 10. Kiểm thử convention và binder
+## 10. Testing the Convention and Binder
 
-`SimpleMeterRegistry` phù hợp để xác minh binder đăng ký đúng tên, tag và giá trị gauge. Test có thể tạo hai convention khác nhau để chứng minh cùng một thư viện có thể được cấu hình theo hai ứng dụng:
+`SimpleMeterRegistry` is suitable for verifying that a binder registers the right names, tags, and gauge values. Tests can create two different conventions to prove the same library can be configured for two applications:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -348,35 +348,35 @@ class ClientPoolMetricsBinderTest {
 }
 ```
 
-Test này xác minh tên canonical, tag và việc gauge đọc trạng thái mới. Có thể bổ sung test với prefix khác hoặc tag key khác để kiểm tra khả năng tùy biến. Cũng nên xác minh hai client cùng prefix nhưng khác tag tạo ra hai meter ID riêng.
+This test verifies the canonical name, tags, and that the gauge reads updated state. You can add tests with different prefixes or tag keys to verify customizability. Also verify that two clients with the same prefix but different tags produce two separate meter IDs.
 
-Unit test với `SimpleMeterRegistry` không xác minh tên sau khi registry chuẩn hóa hoặc output backend. Nếu cần kiểm tra Prometheus, thêm integration test với `PrometheusMeterRegistry` hoặc endpoint `/actuator/prometheus`, rồi xác nhận tên export, label và giá trị.
+Unit tests with `SimpleMeterRegistry` do not verify registry-normalized names or backend output. If you need to check Prometheus, add integration tests with `PrometheusMeterRegistry` or the `/actuator/prometheus` endpoint and assert the exported name, labels, and values.
 
-## 11. Những lỗi thường gặp
+## 11. Common Pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Pitfall | Consequence | Resolution |
 | --- | --- | --- |
-| Hardcode prefix và tag trong binder | Ứng dụng không thể tích hợp theo quy ước riêng | Nhận convention/options qua constructor |
-| Thư viện tự tạo registry cụ thể | Gắn chặt vào backend và khó kiểm thử | Nhận `MeterRegistry` từ bên ngoài qua `bindTo` |
-| Nhầm convention của thư viện với `NamingConvention` | Tên canonical bị trộn với quy tắc export | Tách lớp tạo tên/tag và lớp chuẩn hóa backend |
-| Dùng cùng tên và tag cho hai nguồn trạng thái khác nhau | Meter bị gộp ngoài ý muốn | Thêm tag định danh ổn định như client hoặc pool |
-| Đưa request ID hoặc URL thô vào tag | Cardinality tăng mạnh | Dùng vocabulary hữu hạn hoặc route template |
-| Giữ một Counter/Timer field duy nhất trong binder đa registry | Lần bind sau có thể ghi đè handle của registry trước | Quản lý handle theo registry hoặc tách binder và recorder |
-| Gauge tham chiếu object không còn sống | Giá trị gauge không còn đáng tin cậy | Giữ object nguồn trong vòng đời của binder |
-| Đổi tag key nhưng không cập nhật dashboard | Truy vấn cũ không còn khớp label | Quản lý thay đổi như một thay đổi hợp đồng metrics |
+| Hardcoding prefixes and tags in the binder | Applications cannot integrate using their own conventions | Accept convention/options via constructor |
+| Library creates a concrete registry itself | Tightly coupled to a backend and hard to test | Accept `MeterRegistry` externally via `bindTo` |
+| Confusing library conventions with `NamingConvention` | Canonical names get mixed with export rules | Separate name/tag construction from backend normalization |
+| Using the same name and tags for two distinct state sources | Meters get merged unintentionally | Add a stable identifying tag such as `client` or `pool` |
+| Putting request IDs or raw URLs in tags | Cardinality spikes sharply | Use a finite vocabulary or route template |
+| Keeping a single Counter/Timer field in a multi-registry binder | Later binds overwrite handles from earlier registries | Manage handles per registry or separate binder and recorder |
+| Gauge references an object no longer alive | Gauge values become unreliable | Keep the source object alive for the binder's lifetime |
+| Changing tag keys without updating dashboards | Existing queries stop matching labels | Manage changes as a metrics contract change |
 
-## 12. Quy trình thiết kế convention cho thư viện
+## 12. Process for Designing Library Conventions
 
-Khi xây dựng một thư viện có instrumentation dùng chung, hãy thực hiện theo trình tự:
+When building a shared library with instrumentation, follow this sequence:
 
-1. Xác định những phép đo thư viện cần cung cấp và đặt tên logic ổn định.
-2. Chọn meter type phù hợp: gauge cho trạng thái, counter cho sự kiện tích lũy, timer cho thời lượng, summary cho phân phối số.
-3. Định nghĩa prefix mặc định và tập tag mặc định có cardinality thấp.
-4. Tạo options hoặc convention object để ứng dụng tùy biến prefix, tag key và tag value ở thời điểm khởi động.
-5. Triển khai `MeterBinder` nhận convention cùng đối tượng trạng thái; đăng ký meter vào registry được truyền vào.
-6. Không phụ thuộc vào registry cụ thể và không tự đọc cấu hình môi trường của ứng dụng trong thư viện lõi.
-7. Viết unit test với `SimpleMeterRegistry` cho tên, tag, type và giá trị.
-8. Kiểm thử export bằng registry adapter thực tế nếu tên và label backend là một phần của hợp đồng vận hành.
-9. Tài liệu hóa tag, vocabulary, cardinality dự kiến và ảnh hưởng khi đổi prefix hoặc key.
+1. Identify the measurements the library needs to expose and assign stable logical names.
+2. Choose appropriate meter types: gauge for state, counter for cumulative events, timer for durations, summary for numeric distributions.
+3. Define a default prefix and a low-cardinality default tag set.
+4. Create an options or convention object so applications can customize prefixes, tag keys, and tag values at startup.
+5. Implement `MeterBinder` accepting the convention along with the state object; register meters into the passed-in registry.
+6. Avoid depending on a concrete registry and avoid reading application environment configs directly in the core library.
+7. Write unit tests with `SimpleMeterRegistry` for names, tags, types, and values.
+8. Test export using an actual registry adapter if backend names and labels are part of the operational contract.
+9. Document tags, vocabularies, expected cardinality, and the impact of changing prefixes or keys.
 
-`MeterBinder` giúp thư viện đăng ký instrumentation vào registry của ứng dụng mà không sở hữu backend. Một convention object được truyền vào binder cho phép ứng dụng tùy biến tên canonical và tag theo chuẩn nội bộ, trong khi thư viện vẫn giữ nguyên ý nghĩa của các phép đo. Khi tách rõ convention của thư viện, naming convention của registry và chính sách `MeterFilter`, instrumentation dùng chung sẽ dễ tích hợp, kiểm thử và duy trì hơn.
+`MeterBinder` lets a library register instrumentation into the application's registry without owning the backend. A convention object passed into the binder enables applications to customize canonical names and tags to match internal standards, while the library preserves the meaning of the measurements. By separating library conventions, registry naming conventions, and `MeterFilter` policies, shared instrumentation becomes easier to integrate, test, and maintain.

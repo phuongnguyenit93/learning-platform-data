@@ -1,28 +1,28 @@
-# Timer.Sample để tách mốc bắt đầu và kết thúc
+# Timer.Sample for Separating Start and Stop Points
 
-## Khi thời điểm bắt đầu và kết thúc nằm ở hai vị trí khác nhau
+## When Start and End Times Are in Two Different Locations
 
-Micrometer cung cấp **Timer** để đo thời lượng của một thao tác và số lần thao tác được ghi nhận. Với một đoạn mã ngắn, có thể dùng **Timer.record(...)** để đo thời gian thực thi ngay trong một khối lệnh. Tuy nhiên, trong ứng dụng thực tế, mốc bắt đầu và kết thúc của một thao tác đôi khi nằm ở hai vị trí khác nhau: một request bắt đầu trong filter rồi kết thúc ở tầng xử lý, một message được nhận rồi hoàn tất sau khi xử lý, hoặc một tác vụ bất đồng bộ chỉ kết thúc trong callback.
+Micrometer provides **Timer** to measure the duration of an operation and the number of times it is recorded. For a short block of code, you can use **Timer.record(...)** to measure execution time directly inside a single block. However, in real applications, the start and end points of an operation sometimes lie in two different locations: a request starts in a filter and finishes in a handler layer, a message is received and completes after processing, or an asynchronous task only finishes inside a callback.
 
-**Timer.Sample** giải quyết trường hợp này bằng cách tách việc bắt đầu đo khỏi việc chọn Timer và ghi nhận kết quả. Ứng dụng tạo sample tại thời điểm bắt đầu, giữ sample trong phạm vi của thao tác, rồi gọi **stop(timer)** khi thao tác kết thúc. Timer được chọn ở thời điểm stop, nên có thể quyết định tên meter hoặc tag dựa trên kết quả vừa biết được.
+**Timer.Sample** solves this by separating the start of measurement from selecting the Timer and recording the result. The application creates a sample at the start point, keeps the sample within the scope of the operation, and calls **stop(timer)** when the operation completes. The Timer is chosen at stop time, so you can decide the meter name or tags based on the newly known outcome.
 
-Đây là điểm hữu ích nhất của Timer.Sample: **mốc bắt đầu được ghi lại trước, còn Timer đích có thể được chọn sau**. Nhờ vậy, ứng dụng có thể đo cùng một luồng xử lý nhưng phân loại kết quả thành success, failure hoặc timeout mà không phải đoán kết quả từ đầu.
+This is the most useful aspect of `Timer.Sample`: **the start point is recorded upfront, while the target Timer can be chosen later**. As a result, an application can measure a single processing flow while classifying outcomes into `success`, `failure`, or `timeout` without guessing the outcome beforehand.
 
-## Timer.Sample hoạt động như thế nào?
+## How Does Timer.Sample Work?
 
-### Bắt đầu đo
+### Starting Measurement
 
-Tạo sample bằng registry sẽ nhận phép đo:
+Create a sample using the registry that will receive the measurement:
 
 ~~~java
 Timer.Sample sample = Timer.start(registry);
 ~~~
 
-Lời gọi này lấy mốc thời gian bắt đầu từ clock của registry. Timer.Sample lưu thông tin cần thiết để tính khoảng thời gian đã trôi qua. Nó chưa ghi một phép đo vào Timer nào tại thời điểm này.
+This call captures the start timestamp from the registry's clock. `Timer.Sample` stores the information needed to calculate the elapsed interval. It has not yet recorded any measurement into any Timer at this point.
 
-### Kết thúc và ghi vào Timer
+### Stopping and Recording into a Timer
 
-Khi thao tác hoàn tất, truyền Timer đích vào **sample.stop(timer)**:
+When the operation finishes, pass the target Timer into **sample.stop(timer)**:
 
 ~~~java
 Timer.Sample sample = Timer.start(registry);
@@ -33,44 +33,44 @@ Timer timer = registry.timer("orders.processing");
 sample.stop(timer);
 ~~~
 
-Tại thời điểm stop, Micrometer tính thời lượng đã trôi qua và ghi nhận một lần đo vào Timer được truyền vào. Timer nhận được count và tổng thời gian; nếu được cấu hình histogram hoặc percentile phù hợp, nó cũng có thể cập nhật dữ liệu phân phối tương ứng.
+At stop time, Micrometer computes the elapsed duration and records one measurement into the passed-in Timer. The Timer receives count and total time; if configured with appropriate histograms or percentiles, it can also update the corresponding distribution data.
 
-Cần phân biệt hai bước:
+Distinguish the two steps:
 
-1. **start:** lưu mốc bắt đầu theo clock của registry.
-2. **stop:** tính thời lượng và ghi nhận vào Timer đã chọn.
+1. **start:** stores the start point using the registry's clock.
+2. **stop:** calculates the duration and records it into the selected Timer.
 
-Nếu sample được tạo nhưng không bao giờ stop, phép đo đó không được ghi vào Timer. Vì vậy, mọi đường kết thúc của thao tác cần có cơ chế gọi stop, kể cả khi thao tác thất bại hoặc bị hủy.
+If a sample is created but never stopped, that measurement is never recorded into a Timer. Therefore, every completion path of the operation must have a mechanism to call `stop`, including when the operation fails or is cancelled.
 
-### Dùng cùng một registry cho sample và Timer
+### Using the Same Registry for Sample and Timer
 
-Nên tạo sample từ registry quản lý Timer đích. Ví dụ, nếu sample bắt đầu từ một **MeterRegistry** được inject trong Spring Boot, Timer nhận ở stop cũng nên được đăng ký trên registry đó. Điều này giúp clock, cấu hình và đích xuất dữ liệu nhất quán.
+Create the sample from the registry managing the target Timer. For example, if the sample starts from a **MeterRegistry** injected in Spring Boot, the Timer passed to `stop` should also be registered on that registry. This keeps the clock, configuration, and export target consistent.
 
-Không tạo sample trên một registry no-op rồi kỳ vọng ghi vào một registry khác khi stop. Sample dùng clock của registry lúc bắt đầu; Timer đích quyết định nơi dữ liệu được ghi. Thiết kế đơn giản và dễ kiểm thử nhất là sử dụng cùng registry cho cả hai bước.
+Do not create a sample on a no-op registry and expect to record into a different registry at stop time. The sample uses the registry's clock at start time; the target Timer determines where data is recorded. The simplest and easiest-to-test design is to use the same registry for both steps.
 
-## Ví dụ cơ bản: đo một thao tác có start và stop tách rời
+## Basic Example: Measuring an Operation with Separated Start and Stop
 
-Giả sử một service nhận message, xử lý message rồi mới xác định được kết quả:
+Suppose a service receives a message, processes it, and only then determines the result:
 
 ~~~java
 Timer.Sample sample = Timer.start(registry);
 
-// Bắt đầu phần công việc cần đo.
+// Start the unit of work to measure.
 messageHandler.handle(message);
 
-// Khi xử lý hoàn tất:
+// When processing completes:
 sample.stop(registry.timer("messaging.message.processing"));
 ~~~
 
-Trong ví dụ này, sample có thể được lưu trong đối tượng đại diện cho lần xử lý message hoặc truyền qua các phương thức liên quan. Điều quan trọng là sample phải gắn với đúng một lần xử lý. Không dùng một biến sample dùng chung cho tất cả message vì các lần xử lý có thể chồng lấn hoặc chạy đồng thời.
+In this example, the sample can be stored in an object representing that message-processing execution or passed across relevant methods. What matters is that the sample is tied to exactly one processing run. Do not use a shared sample variable across all messages because executions may overlap or run concurrently.
 
-Nếu start và stop nằm trong cùng một phương thức, Timer.record thường gọn hơn. Timer.Sample có giá trị khi hai mốc nằm ở những vị trí khác nhau, hoặc khi ứng dụng cần quyết định Timer đích sau khi đã biết kết quả.
+If `start` and `stop` reside in the same method, `Timer.record` is usually more concise. `Timer.Sample` adds value when the two points are in different locations, or when the application needs to decide the target Timer after the outcome is known.
 
-## Chọn Timer sau khi biết kết quả xử lý
+## Selecting the Timer After Knowing the Processing Outcome
 
-### Gắn tag outcome tại thời điểm stop
+### Attaching an Outcome Tag at Stop Time
 
-Một thao tác có thể kết thúc thành công hoặc thất bại. Nếu tag outcome chỉ biết được sau khi xử lý xong, Timer.Sample cho phép chọn meter ở cuối thao tác:
+An operation can end in success or failure. If the `outcome` tag is only known after processing finishes, `Timer.Sample` allows choosing the meter at the end of the operation:
 
 ~~~java
 Timer.Sample sample = Timer.start(registry);
@@ -83,7 +83,7 @@ try {
     throw ex;
 } finally {
     Timer timer = Timer.builder("payment.processing")
-        .description("Thoi gian xu ly thanh toan")
+        .description("Payment processing time")
         .tag("outcome", outcome)
         .register(registry);
 
@@ -91,28 +91,28 @@ try {
 }
 ~~~
 
-Nếu xử lý thành công, sample được ghi vào Timer có tag **outcome=success**. Nếu phát sinh RuntimeException, catch cập nhật outcome thành failure, exception tiếp tục được ném ra, còn finally vẫn thực hiện stop và ghi nhận thời lượng vào Timer có tag **outcome=failure**.
+If processing succeeds, the sample is recorded into the Timer tagged **outcome=success**. If a `RuntimeException` occurs, `catch` updates `outcome` to `failure`, the exception continues to be thrown, and `finally` still executes `stop` and records the duration into the Timer tagged **outcome=failure**.
 
-Nhờ chọn Timer tại thời điểm kết thúc, ứng dụng không cần tạo một sample riêng cho mỗi kết quả. Cùng một khoảng thời gian được ghi vào đúng meter theo kết quả cuối cùng.
+By choosing the Timer at completion time, the application avoids creating a separate sample per outcome. The same elapsed interval is recorded into the right meter according to the final result.
 
-### Chỉ dùng tag có tập giá trị hữu hạn
+### Only Use Tags with a Bounded Set of Values
 
-Tag outcome nên có tập giá trị nhỏ và được kiểm soát, ví dụ:
+The `outcome` tag should have a small, controlled set of values, such as:
 
-- success
-- failure
-- timeout
-- cancelled
+- `success`
+- `failure`
+- `timeout`
+- `cancelled`
 
-Không đưa exception message, stack trace, request ID, user ID, order ID hoặc URL đầy đủ vào tag. Những giá trị này có thể khác nhau ở mỗi lần xử lý và làm cardinality tăng rất nhanh. Nếu cần lưu thông tin chi tiết về lỗi hoặc request, hãy dùng log hoặc trace; metrics chỉ nên giữ những chiều phân loại có giá trị tổng hợp.
+Do not put exception messages, stack traces, request IDs, user IDs, order IDs, or full URLs into tags. These values can differ per execution and cause cardinality to grow rapidly. If you need to store detailed error or request information, use logs or traces; metrics should only keep classification dimensions suited for aggregation.
 
-Cũng nên thống nhất quy tắc phân loại. Nếu một timeout vừa được coi là failure vừa được gắn tag timeout ở một nơi khác, dashboard có thể đếm trùng hoặc khó đối chiếu. Hãy chọn một mô hình outcome rõ ràng, dùng cùng tập giá trị trên mọi instance.
+Classification rules should also be consistent. If a timeout is treated as `failure` in one place and tagged `timeout` in another, dashboards may double-count or become difficult to reconcile. Choose a clear outcome model and use the same value set across all instances.
 
-### Tạo Timer một lần hay đăng ký khi stop?
+### Creating the Timer Once vs. Registering at Stop Time
 
-Khi tag đã biết từ đầu, nên lấy Timer một lần rồi dùng Timer.record hoặc sample.stop với Timer đó. Khi tag chỉ biết ở cuối, có thể tạo hoặc lấy Timer tương ứng tại thời điểm stop. Micrometer định danh meter theo tên, loại và tag; các lần đăng ký cùng danh tính sẽ tham chiếu đến cùng meter trong registry.
+When tags are known upfront, it is best to obtain the Timer once and use `Timer.record` or `sample.stop` with that Timer. When tags are only known at the end, you can create or look up the corresponding Timer at stop time. Micrometer identifies meters by name, type, and tags; registrations with the same identity refer to the same meter in the registry.
 
-Với một tập outcome hữu hạn, ứng dụng cũng có thể đăng ký trước các Timer tương ứng rồi chọn một Timer ở cuối:
+With a bounded outcome set, the application can also pre-register the corresponding Timers and select one at the end:
 
 ~~~java
 Timer successTimer = Timer.builder("payment.processing")
@@ -134,15 +134,15 @@ try {
 }
 ~~~
 
-Cách này phù hợp khi tập kết quả nhỏ, ổn định và có thể chuẩn bị trước. Nếu cần xử lý thêm các đường kết thúc như timeout hoặc cancel, hãy bảo đảm mỗi đường chỉ gọi stop đúng một lần.
+This approach fits when the result set is small, stable, and can be prepared ahead of time. If you need to handle additional completion paths such as timeout or cancellation, ensure each path calls `stop` exactly once.
 
-## Đảm bảo stop trên mọi đường kết thúc
+## Ensuring Stop on Every Exit Path
 
-### Dùng finally để không bỏ sót phép đo
+### Using `finally` to Avoid Missing Measurements
 
-Nếu chỉ gọi stop sau câu lệnh xử lý thành công, các exception sẽ khiến sample không được ghi. Đặt stop trong finally giúp thời lượng được ghi nhận cả khi thao tác kết thúc bất thường.
+If you only call `stop` after the successful processing statement, exceptions will prevent the sample from being recorded. Placing `stop` inside `finally` ensures duration is recorded even when the operation ends abnormally.
 
-Ví dụ dùng cờ thành công:
+Example using a success flag:
 
 ~~~java
 Timer.Sample sample = Timer.start(registry);
@@ -160,23 +160,23 @@ try {
 }
 ~~~
 
-Nếu thao tác ném exception, finally vẫn chạy và ghi nhận failure trước khi exception tiếp tục lan truyền. Cách này phù hợp khi mọi kết thúc không thành công đều được xếp vào một nhóm failure. Nếu nghiệp vụ cần phân biệt timeout, cancel và lỗi nghiệp vụ, hãy cập nhật outcome tương ứng trước khi rời khối try.
+If the operation throws an exception, `finally` still runs and records `failure` before the exception continues propagating. This works well when every non-successful exit falls into a single `failure` bucket. If business rules require distinguishing timeout, cancellation, and business errors, update the `outcome` variable accordingly before leaving the `try` block.
 
-### Tránh ghi nhận hai lần
+### Avoiding Double Recording
 
-Một sample nên được quản lý như một phép đo có một điểm kết thúc. Không gọi stop trong cả catch lẫn finally cho cùng một luồng thực thi. Nếu đã stop ở catch, finally không được stop lại.
+A sample should be managed as a measurement with a single completion point. Do not call `stop` in both `catch` and `finally` for the same execution flow. If you already stopped in `catch`, `finally` must not stop it again.
 
-Cũng không nên chia sẻ cùng một sample cho hai thao tác độc lập. Mỗi sample đại diện cho một khoảng thời gian từ lúc start đến lúc stop. Nếu tái sử dụng hoặc gọi stop nhiều lần, ứng dụng có thể ghi nhiều quan sát không đúng với ý định đo lường.
+Do not share the same sample across two independent operations either. Each sample represents one time interval from `start` to `stop`. Reusing it or calling `stop` multiple times can record multiple observations contrary to measurement intent.
 
-Khi nhiều nhánh xử lý có thể cùng kết thúc một thao tác, chẳng hạn callback thành công và callback timeout chạy gần nhau, cần cơ chế bảo đảm chỉ một nhánh được quyền hoàn tất phép đo. Có thể dùng trạng thái hoàn tất nguyên tử hoặc cơ chế điều phối completion sẵn có của framework.
+When multiple branches can race to finish an operation—such as a success callback and a timeout callback running close together—you need a mechanism to guarantee that only one branch is allowed to complete the measurement. You can use atomic completion state or the framework's built-in completion coordination mechanisms.
 
-## Timer.Sample trong xử lý bất đồng bộ
+## Timer.Sample in Asynchronous Processing
 
-### Kết thúc khi công việc thực sự hoàn tất
+### Stopping When the Work Actually Completes
 
-Trong xử lý bất đồng bộ, phương thức khởi chạy công việc có thể trả về ngay trong khi tác vụ vẫn đang chạy. Nếu stop sample ngay sau khi gọi phương thức submit, Timer chỉ đo thời gian đưa tác vụ vào hàng đợi hoặc khởi chạy tác vụ, không đo thời gian xử lý thực tế.
+In asynchronous processing, the method that initiates work may return immediately while the task is still running. If you stop the sample right after calling the submit method, the Timer only measures the time to enqueue or launch the task, not the actual processing time.
 
-Cần giữ sample cùng với vòng đời của tác vụ và gọi stop trong callback hoàn tất:
+Keep the sample alongside the task's lifecycle and call `stop` in the completion callback:
 
 ~~~java
 Timer.Sample sample = Timer.start(registry);
@@ -194,50 +194,50 @@ future.whenComplete((result, error) -> {
 });
 ~~~
 
-Trong ví dụ này, thời lượng bao gồm khoảng từ lúc bắt đầu gọi processAsync đến khi CompletableFuture hoàn tất. Nếu muốn chỉ đo phần xử lý sau khi tác vụ bắt đầu thực sự chạy, hãy tạo sample tại điểm worker bắt đầu thực thi thay vì lúc submit.
+In this example, the duration covers the interval from starting the call to `processAsync` until the `CompletableFuture` completes. If you want to measure only the processing phase after the task actually begins running, create the sample at the point where the worker starts executing rather than at submission time.
 
-Cần xác định rõ ranh giới đo lường:
+Clearly define measurement boundaries:
 
-- **Thời gian chờ hàng đợi:** bắt đầu khi submit và kết thúc khi worker nhận việc.
-- **Thời gian xử lý:** bắt đầu khi worker bắt đầu và kết thúc khi xử lý xong.
-- **Thời gian end-to-end:** bắt đầu tại điểm tiếp nhận request/message và kết thúc khi toàn bộ luồng hoàn tất.
+- **Queue wait time:** starts when submitted and ends when a worker picks up the work.
+- **Processing time:** starts when the worker begins and ends when processing finishes.
+- **End-to-end time:** starts at request/message ingestion and ends when the entire flow finishes.
 
-Có thể dùng các Timer riêng cho từng giai đoạn. Không nên gộp các khoảng thời gian khác ý nghĩa vào cùng một meter chỉ vì chúng cùng đo bằng millisecond hoặc second.
+Separate Timers can be used for each phase. Do not combine intervals with different meanings into the same meter just because they are both measured in milliseconds or seconds.
 
-### Xử lý timeout và cancellation
+### Handling Timeouts and Cancellations
 
-Một tác vụ bất đồng bộ có thể hoàn tất thành công, thất bại, timeout hoặc bị hủy. Mỗi loại kết thúc cần được phân loại theo quy tắc nghiệp vụ. Với CompletableFuture, callback completion thường được gọi khi future hoàn tất bình thường hoặc bất thường; nếu timeout được biểu diễn bằng một exception hoặc thao tác cancel, cần ánh xạ trạng thái đó về outcome tương ứng.
+An asynchronous task can complete with success, failure, timeout, or cancellation. Each completion type should be classified according to business rules. With `CompletableFuture`, the completion callback runs when the future completes normally or exceptionally; if a timeout is represented by an exception or a cancel operation, map that state to the corresponding outcome.
 
-Không để sample bị treo vô thời hạn nếu tác vụ có thể không phát callback hoàn tất. Hãy thiết kế timeout hoặc cancellation path để hoàn tất phép đo. Nếu có nhiều cơ chế completion cạnh tranh, bảo đảm stop chỉ được thực hiện một lần.
+Do not leave a sample dangling indefinitely if a task might never emit a completion callback. Design timeout or cancellation paths to finalize the measurement. If multiple competing completion mechanisms exist, ensure `stop` is executed only once.
 
-Nếu callback chạy trên thread khác, sample vẫn có thể được giữ và truyền đến callback để tính thời lượng. Không cần dùng ThreadLocal để lưu sample. ThreadLocal có thể gây lỗi khi tác vụ chuyển thread hoặc khi thread pool tái sử dụng thread cho nhiều tác vụ.
+If the callback runs on a different thread, the sample can still be retained and passed to the callback to compute the duration. You do not need `ThreadLocal` to store the sample. `ThreadLocal` can cause bugs when tasks switch threads or when a thread pool reuses threads across multiple tasks.
 
-## Timer.Sample dùng clock đơn điệu
+## Timer.Sample Uses a Monotonic Clock
 
-Timer.Sample đo khoảng thời gian đã trôi qua bằng clock của registry, thường dựa trên nguồn thời gian đơn điệu phù hợp để đo duration. Nó không nhằm lưu timestamp lịch, giờ bắt đầu theo múi giờ hay thời điểm kết thúc theo wall clock.
+`Timer.Sample` measures elapsed time using the registry's clock, which is normally based on a monotonic time source suited for measuring durations. It is not intended to store calendar timestamps, timezone-aware start times, or wall-clock end times.
 
-Clock đơn điệu tránh sai lệch do đồng hồ hệ thống bị chỉnh giờ trong lúc thao tác đang chạy. Khi đo elapsed time, điều cần biết là khoảng thời gian trôi qua, không phải hai mốc thời gian lịch.
+A monotonic clock avoids distortion caused by system clock adjustments while an operation is running. When measuring elapsed time, what matters is the elapsed interval, not two calendar timestamps.
 
-Nếu cần ghi nhận thời điểm một sự kiện xảy ra, hãy dùng log, trace hoặc một trường timestamp phù hợp. Timer.Sample tập trung vào thời lượng và ghi kết quả đó vào Timer.
+If you need to record when an event happened, use logs, traces, or an appropriate timestamp field. `Timer.Sample` focuses on duration and records that result into a Timer.
 
-Không tự tính duration bằng cách lấy hai giá trị System.currentTimeMillis rồi ghi vào Timer nếu không có lý do đặc biệt. Ưu tiên Timer.Sample hoặc Duration/TimeUnit để Micrometer sử dụng clock và quy ước đo thời gian phù hợp.
+Do not compute duration manually by taking two `System.currentTimeMillis` values and recording them into a Timer unless there is a specific reason. Prefer `Timer.Sample` or Micrometer's `Duration`/`TimeUnit` APIs so Micrometer uses the proper clock and timing conventions.
 
-## Timer.Sample và Timer.record: chọn cách nào?
+## Timer.Sample vs. Timer.record: Which to Choose?
 
-| Tình huống | Cách nên dùng | Lý do |
+| Scenario | Recommended Approach | Reason |
 |---|---|---|
-| Đo một khối lệnh đồng bộ, start và stop cùng phạm vi | Timer.record(...) | Ngắn gọn, tự ghi nhận cả khi khối lệnh kết thúc bằng exception |
-| Đo callable và lấy kết quả trả về | Timer.recordCallable(...) | Đo quanh lời gọi và giữ nguyên kết quả hoặc exception |
-| Start và stop ở hai phương thức hoặc callback khác nhau | Timer.Sample | Có thể truyền sample theo vòng đời thao tác |
-| Chỉ biết outcome hoặc tag sau khi xử lý xong | Timer.Sample | Chọn Timer đích khi gọi stop |
-| Đo tác vụ bất đồng bộ | Timer.Sample | Giữ mốc bắt đầu đến callback hoàn tất |
-| Đo nhiều giai đoạn riêng biệt | Nhiều Timer.Sample hoặc Timer tương ứng | Mỗi khoảng có ranh giới và ý nghĩa riêng |
+| Measuring a synchronous code block, start and stop in same scope | `Timer.record(...)` | Concise, automatically records even when the block ends with an exception |
+| Measuring a callable and returning its result | `Timer.recordCallable(...)` | Wraps the call and preserves the result or exception |
+| Start and stop in two different methods or callbacks | `Timer.Sample` | Sample can be passed along the operation lifecycle |
+| Outcome or tags only known after processing finishes | `Timer.Sample` | Target Timer is chosen when calling `stop` |
+| Measuring an asynchronous task | `Timer.Sample` | Preserves the start point until the completion callback |
+| Measuring multiple distinct phases | Multiple `Timer.Sample`s or corresponding Timers | Each interval has its own boundary and meaning |
 
-Không cần dùng Timer.Sample cho mọi Timer. Nếu đoạn mã nằm gọn trong một khối lệnh, Timer.record thường dễ đọc và ít trạng thái cần quản lý hơn. Dùng Sample khi việc tách start/stop hoặc lựa chọn Timer sau khi biết kết quả đem lại lợi ích rõ ràng.
+You do not need to use `Timer.Sample` for every Timer. If the code fits neatly inside a single block, `Timer.record` is usually easier to read and manages less state. Use `Sample` when separating start/stop or picking the Timer after knowing the outcome provides a clear benefit.
 
-## Tích hợp Timer.Sample trong Spring Boot
+## Integrating Timer.Sample in Spring Boot
 
-Nên inject MeterRegistry qua constructor và tạo sample tại điểm bắt đầu thao tác. Ví dụ một service đo thời gian xử lý thanh toán:
+Inject `MeterRegistry` via the constructor and create a sample at the start of the operation. Example service measuring payment processing time:
 
 ~~~java
 @Service
@@ -260,7 +260,7 @@ public class PaymentServiceMetrics {
             throw ex;
         } finally {
             Timer timer = Timer.builder("payment.processing")
-                .description("Thoi gian xu ly thanh toan")
+                .description("Payment processing time")
                 .tag("outcome", outcome)
                 .register(registry);
 
@@ -269,23 +269,23 @@ public class PaymentServiceMetrics {
     }
 
     private Receipt performCharge(PaymentCommand command) {
-        // Goi cong thanh toan va tra ve ket qua.
+        // Call payment gateway and return result.
         return gateway.charge(command);
     }
 }
 ~~~
 
-Registry được Spring quản lý theo application context. Service không cần truy cập Metrics.globalRegistry, nhờ đó có thể thay registry trong kiểm thử và giữ cấu hình metrics tập trung.
+The registry is managed by Spring per application context. The service does not need to access `Metrics.globalRegistry`, allowing the registry to be swapped in tests and keeping metrics configuration centralized.
 
-Trong hệ thống nhiều instance, mọi instance nên dùng cùng tên meter, tập outcome, đơn vị và cấu hình histogram/SLO. Nếu tag khác nhau tùy instance hoặc một instance dùng outcome=error còn instance khác dùng outcome=failure, dashboard sẽ phải xử lý nhiều series không nhất quán.
+In multi-instance systems, every instance should use the same meter name, outcome set, unit, and histogram/SLO configuration. If tags vary by instance—or if one instance uses `outcome=error` while another uses `outcome=failure`—dashboards will have to deal with inconsistent series.
 
-## Histogram, percentile và SLO của Timer đích
+## Histograms, Percentiles, and SLOs on the Target Timer
 
-Timer được chọn ở thời điểm stop vẫn có thể được cấu hình histogram, percentile hoặc SLO như Timer thông thường. Ví dụ:
+A Timer chosen at stop time can still be configured with histograms, percentiles, or SLOs like any normal Timer. For example:
 
 ~~~java
 Timer timer = Timer.builder("payment.processing")
-    .description("Thoi gian xu ly thanh toan")
+    .description("Payment processing time")
     .tag("outcome", outcome)
     .publishPercentileHistogram()
     .serviceLevelObjectives(
@@ -298,15 +298,15 @@ Timer timer = Timer.builder("payment.processing")
 sample.stop(timer);
 ~~~
 
-Cấu hình phân phối phải nhất quán giữa các instance nếu cần tổng hợp histogram. Cũng cần cân nhắc số lượng outcome và các tag khác để không làm tăng cardinality quá mức. Một meter có nhiều tag kết hợp với histogram có thể tạo ra rất nhiều chuỗi dữ liệu ở backend.
+Distribution configurations must be consistent across instances if histogram aggregation is required. Also consider the number of outcomes and other tags to avoid excessive cardinality. A meter with many tags combined with a histogram can generate a large number of time series in the backend.
 
-Không cần bật percentile histogram chỉ vì đang dùng Timer.Sample. Sample chỉ quyết định cách đo khoảng thời gian và thời điểm ghi; khả năng thống kê phân phối đến từ cấu hình Timer và registry.
+Do not enable percentile histograms simply because you are using `Timer.Sample`. Sample only controls how the interval is measured and when it is recorded; distribution statistics capabilities come from the Timer and registry configuration.
 
-## Kiểm thử Timer.Sample
+## Testing Timer.Sample
 
-### Xác minh một sample tạo đúng một lần ghi
+### Verifying a Sample Produces Exactly One Recording
 
-Có thể dùng SimpleMeterRegistry để kiểm tra sample ghi nhận vào Timer đích:
+You can use `SimpleMeterRegistry` to verify that a sample records into the target Timer:
 
 ~~~java
 SimpleMeterRegistry registry = new SimpleMeterRegistry();
@@ -323,11 +323,11 @@ assertThat(timer.totalTime(TimeUnit.NANOSECONDS))
     .isGreaterThanOrEqualTo(0.0);
 ~~~
 
-Kiểm thử này xác nhận stop ghi một observation vào Timer. Không nên phụ thuộc vào một thời lượng tối thiểu cụ thể trong kiểm thử đơn vị vì thao tác có thể hoàn tất rất nhanh.
+This test confirms that `stop` records one observation into the Timer. Do not rely on a specific minimum duration in unit tests because the operation can complete very quickly.
 
-### Xác minh tag được chọn sau khi xử lý
+### Verifying Tags Selected After Processing
 
-Có thể kiểm tra hai kết quả được ghi vào hai Timer khác nhau:
+You can verify that two outcomes are recorded into two different Timers:
 
 ~~~java
 SimpleMeterRegistry registry = new SimpleMeterRegistry();
@@ -359,45 +359,45 @@ assertThat(registry.get("payment.processing")
     .count()).isEqualTo(1);
 ~~~
 
-Trong kiểm thử thành phần, nên bao phủ cả đường thành công, exception, timeout và cancellation. Với xử lý bất đồng bộ, cần chờ callback hoàn tất trước khi xác minh count. Có thể dùng clock giả lập của Micrometer trong kiểm thử cần xác minh chính xác duration, miễn là phiên bản thư viện và fixture kiểm thử hỗ trợ clock đó.
+In component tests, cover success, exception, timeout, and cancellation paths. For asynchronous processing, wait for the callback to finish before asserting `count`. You can use Micrometer's mock clock in tests that need to verify exact durations, provided your library version and test fixtures support that clock.
 
-SimpleMeterRegistry kiểm tra hành vi ở lớp Micrometer. Nó không chứng minh exporter xuất đúng tên, histogram hoặc đơn vị ở backend. Với backend quan trọng, cần thêm kiểm thử tích hợp ở ranh giới exporter.
+`SimpleMeterRegistry` tests behavior at the Micrometer layer. It does not prove that the exporter emits the exact name, histogram, or unit at the backend. For critical backends, add integration tests at the exporter boundary.
 
-## Những sai lầm thường gặp
+## Common Mistakes
 
-**Bắt đầu sample nhưng quên stop.** Không có lời gọi stop thì phép đo không được ghi vào Timer. Bảo đảm mọi đường kết thúc đều hoàn tất sample.
+**Starting a sample and forgetting to stop it.** Without calling `stop`, the measurement is never recorded into a Timer. Ensure every completion path finalizes the sample.
 
-**Stop ngay sau khi submit tác vụ bất đồng bộ.** Khi đó chỉ đo thời gian gửi tác vụ, không đo thời gian xử lý thực tế. Hãy stop trong callback hoặc tại điểm công việc thực sự kết thúc.
+**Stopping right after submitting an asynchronous task.** That only measures task submission time, not actual processing time. Stop in the callback or where the work truly finishes.
 
-**Dùng chung một sample cho nhiều request.** Các thao tác có thể chồng lấn và ghi sai thời lượng. Mỗi lần xử lý cần sample riêng.
+**Sharing one sample across multiple requests.** Operations can overlap and record incorrect durations. Each processing run needs its own sample.
 
-**Gọi stop nhiều lần.** Một sample nên được hoàn tất đúng một lần. Điều phối các callback, timeout và cancellation để tránh ghi trùng.
+**Calling `stop` multiple times.** A sample should be finalized exactly once. Coordinate callbacks, timeouts, and cancellations to prevent duplicate recordings.
 
-**Chọn tag từ dữ liệu không giới hạn.** Exception message, request ID và user ID làm cardinality tăng mạnh. Chỉ dùng tag có tập giá trị hữu hạn.
+**Choosing tags from unbounded data.** Exception messages, request IDs, and user IDs cause cardinality to spike. Only use tags with a bounded set of values.
 
-**Dùng Timer.Sample khi Timer.record đã đủ.** Sample tạo thêm trạng thái cần quản lý. Với một khối lệnh đồng bộ, Timer.record thường rõ ràng hơn.
+**Using `Timer.Sample` when `Timer.record` is sufficient.** Sample introduces extra state to manage. For a synchronous block of code, `Timer.record` is usually clearer.
 
-**Đo sai ranh giới nghiệp vụ.** Bắt đầu trước khi submit nhưng kết thúc khi worker bắt đầu sẽ đo thời gian chờ; bắt đầu khi worker chạy và kết thúc sau xử lý sẽ đo thời gian xử lý. Hãy đặt start/stop theo đúng câu hỏi cần trả lời.
+**Measuring the wrong business boundary.** Starting before submission and stopping when the worker starts measures queue wait time; starting when the worker runs and stopping after processing measures processing time. Place `start`/`stop` according to the exact question you want to answer.
 
-**Dùng wall clock để tự tính duration.** Thay đổi giờ hệ thống có thể làm sai khoảng thời gian. Ưu tiên Timer.Sample hoặc API duration của Micrometer.
+**Using a wall clock to compute duration manually.** System clock changes can distort the interval. Prefer `Timer.Sample` or Micrometer's duration APIs.
 
-## Checklist thiết kế Timer.Sample
+## Timer.Sample Design Checklist
 
-Trước khi đưa phép đo vào vận hành, hãy xác minh:
+Before putting measurements into production, verify:
 
-1. Mốc bắt đầu có đúng thời điểm cần đo không?
-2. Mốc kết thúc có phản ánh lúc thao tác thực sự hoàn tất không?
-3. Mọi đường thành công, exception, timeout và cancellation đều gọi stop không?
-4. Mỗi thao tác có sample riêng và chỉ hoàn tất một lần không?
-5. Timer đích có được chọn theo outcome đã chuẩn hóa không?
-6. Tag có tập giá trị hữu hạn và cardinality được kiểm soát không?
-7. Sample và Timer có dùng registry phù hợp và cùng cấu hình không?
-8. Với tác vụ bất đồng bộ, sample có được giữ đến callback hoàn tất không?
-9. Histogram và SLO có cần thiết, đồng thời nhất quán giữa các instance không?
-10. Kiểm thử có xác nhận count, tag và các đường kết thúc không?
+1. Is the start point at the exact moment you intend to measure?
+2. Does the end point reflect when the operation actually finishes?
+3. Do all success, exception, timeout, and cancellation paths call `stop`?
+4. Does each operation have its own sample and complete it only once?
+5. Is the target Timer selected based on a standardized outcome?
+6. Do tags have a bounded value set and controlled cardinality?
+7. Do the sample and Timer use the right registry and consistent configuration?
+8. For asynchronous tasks, is the sample retained until the completion callback?
+9. Are histograms and SLOs necessary, and consistent across instances?
+10. Do tests verify `count`, tags, and all exit paths?
 
-## Kết luận
+## Conclusion
 
-Timer.Sample cho phép tách mốc bắt đầu đo khỏi mốc kết thúc và khỏi thời điểm chọn Timer đích. Cơ chế này phù hợp khi một thao tác đi qua nhiều tầng, hoàn tất trong callback bất đồng bộ hoặc chỉ xác định được outcome sau khi xử lý.
+`Timer.Sample` lets you decouple the measurement start point from the end point and from choosing the target Timer. This mechanism fits when an operation spans multiple layers, completes in an asynchronous callback, or determines its outcome only after processing finishes.
 
-Hãy tạo sample từ registry phù hợp, giữ nó theo vòng đời của đúng một thao tác và gọi stop đúng một lần trên Timer đã chọn. Dùng finally hoặc cơ chế completion tương đương để không bỏ sót lỗi, giữ tag có cardinality thấp và đặt ranh giới đo lường đúng với nghiệp vụ. Khi start, stop và outcome được xác định rõ, Timer cung cấp số liệu thời lượng có ý nghĩa cho dashboard, SLO và cảnh báo.
+Create the sample from the appropriate registry, keep it tied to the lifecycle of a single operation, and call `stop` exactly once on the selected Timer. Use `finally` or an equivalent completion mechanism so errors are not missed, keep tag cardinality low, and place measurement boundaries in alignment with business semantics. When `start`, `stop`, and `outcome` are clearly defined, `Timer` provides meaningful duration metrics for dashboards, SLOs, and alerts.

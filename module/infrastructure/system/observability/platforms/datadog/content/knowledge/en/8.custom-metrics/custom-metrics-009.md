@@ -1,80 +1,80 @@
-# Tạo metrics từ log hoặc span và hiểu tập dữ liệu đầu vào
+# Generating Metrics from Logs or Spans and Understanding the Input Dataset
 
-Logs và spans chứa thông tin chi tiết về hành vi ứng dụng. Datadog có thể dùng các khả năng tạo metric tương ứng để biến một tập bản ghi phù hợp thành số liệu theo thời gian, chẳng hạn số request hoàn tất hoặc phân bố thời lượng một thao tác.
+Logs and spans hold rich details about application behavior. Datadog can use corresponding metric-generation features to turn a matching set of records into time-series metrics, such as completed request counts or an operation's duration distribution.
 
-Cách này hữu ích khi thông tin đã có trong nguồn và cần dashboard hoặc monitor dạng metric. Tuy nhiên, metric suy ra chỉ phản ánh dữ liệu mà quy tắc thực sự nhìn thấy. Nó không tự khôi phục log chưa được ghi, span đã bị bỏ trước tiếp nhận hoặc những request chưa bao giờ tạo bản ghi hoàn tất.
+This helps when the information already exists in those signals and you need metric-style dashboards or monitors. However, a derived metric reflects only the data the rule actually sees. It cannot recover unlogged events, spans dropped before ingestion, or requests that never emitted a completion record.
 
-Để thiết kế đúng, cần trả lời: quy tắc dùng logs hay spans nào, ở giai đoạn nào của pipeline, mỗi bản ghi đại diện điều gì và kết quả có đủ đại diện cho câu hỏi cần hỏi không?
+To design properly, answer: which logs or spans does the rule inspect, at what stage of the pipeline, what does each record represent, and is the result representative enough for the question being asked?
 
-## 1. Metric suy ra là một phép biến đổi có hợp đồng
+## 1. A Derived Metric Is a Contracted Transformation
 
-Một quy tắc tạo metric thường có các thành phần:
+A metric-generation rule typically consists of:
 
 ```text
-Tập dữ liệu đầu vào
-  + điều kiện chọn
-  + phép đếm hoặc lấy giá trị số
-  + các chiều phân nhóm
-  → metric theo thời gian
+Input dataset
+  + selection filter
+  + count or numeric value extraction
+  + grouping dimensions
+  → time-series metric
 ```
 
-Ví dụ:
+Examples:
 
-| Nhu cầu | Dữ liệu nguồn | Phép biến đổi có thể phù hợp |
+| Need | Source data | Suitable transformation |
 | --- | --- | --- |
-| Số request checkout hoàn tất | Một log kết quả cuối cho mỗi request theo hợp đồng | Đếm các log khớp |
-| Phân bố thời lượng | Trường thời lượng số trên những bản ghi phù hợp | Tạo dữ liệu phân bố theo khả năng hỗ trợ |
-| Số lần gọi một phụ thuộc | Span của đúng loại lời gọi | Đếm spans khớp |
-| Lỗi ở một thao tác cụ thể | Spans hoặc logs có định nghĩa lỗi rõ | Đếm tập lỗi và tập tổng tương ứng |
+| Completed checkout requests | One terminal-outcome log per request per contract | Count matching logs |
+| Duration distribution | Numeric duration field on matching records | Build distribution per supported capabilities |
+| Dependency call count | Spans of the exact call type | Count matching spans |
+| Errors on a specific operation | Spans or logs with clear error definition | Count error set and matching total set |
 
-Không nên mặc định một dòng log bằng một request hoặc một span bằng một giao dịch. Đó là điều cần chứng minh từ instrumentation và schema nguồn.
+Do not assume one log line equals one request or one span equals one transaction. That must be proven from instrumentation and source schema.
 
-## 2. Xác định vị trí tạo metric trong đường dữ liệu
+## 2. Locate Where Metric Generation Sits in the Data Path
 
-### 2.1. Với logs
+### 2.1. For Logs
 
-Một luồng khái quát:
-
-```mermaid
-flowchart LR
-    A[Ứng dụng tạo logs] --> F[Lọc/lấy mẫu/chuyển tiếp trước intake nếu có]
-    F --> I[Logs được Datadog tiếp nhận]
-    I --> P[Xử lý và nhận diện trường theo tuyến]
-    P --> M[Quy tắc tạo metrics từ logs]
-    P --> R[Chính sách lập chỉ mục/lưu giữ và truy vấn logs]
-```
-
-Sơ đồ mô tả các ranh giới cần hiểu; thứ tự chi tiết của phép xử lý phụ thuộc đường thu và tính năng thực tế.
-
-Log-based metrics của Datadog được tạo từ luồng logs tiếp nhận phù hợp với quy tắc, không nên đồng nhất với tập logs được lập chỉ mục còn tìm thấy sau các chính sách indexing/exclusion liên quan. Một log không còn trong tập tìm kiếm thông thường vẫn có thể đã đóng góp vào metric nếu nó đi qua giai đoạn tạo metric.
-
-Ngược lại, log bị ứng dụng, collector hoặc thành phần phía trước loại bỏ trước khi Datadog tiếp nhận không thể được quy tắc phía sau sử dụng.
-
-### 2.2. Với spans
-
-Một luồng khái quát:
+Conceptual flow:
 
 ```mermaid
 flowchart LR
-    A[Instrumentation tạo spans] --> S[Sampling/lựa chọn trước intake nếu có]
-    S --> I[Spans được Datadog tiếp nhận]
-    I --> M[Quy tắc tạo metrics từ spans]
-    I --> R[Chính sách lựa chọn/lưu giữ để tìm traces]
+    A[App emits logs] --> F[Pre-intake filtering/sampling/forwarding if any]
+    F --> I[Logs ingested by Datadog]
+    I --> P[Pipeline processing and field parsing]
+    P --> M[Log-to-metric rules]
+    P --> R[Indexing/retention policies and log search]
 ```
 
-Span-based metrics sử dụng tập spans tiếp nhận phù hợp với điều kiện, không chỉ tập spans được giữ để tìm kiếm theo retention filters. Nhưng nó cũng không tự đại diện mọi request nếu một phần spans đã bị loại ở trước intake.
+The diagram outlines the boundaries to understand; exact processing order depends on the collection path and actual features.
 
-Việc đếm spans có thể diễn ra ở tập khác với danh sách trace trong Explorer. Cần xác định ranh giới cụ thể thay vì dùng từ “sampled” như một giải thích chung cho mọi giai đoạn.
+Datadog log-based metrics are generated from the ingested log stream matching the rule, and should not be conflated with indexed logs still searchable after indexing/exclusion filters. A log excluded from regular search may still have contributed to a metric if it passed through the metric-generation stage.
 
-### 2.3. Metric APM có sẵn và metric tự tạo từ spans cần được phân biệt
+Conversely, a log dropped by the application, collector, or an upstream component before Datadog ingestion cannot be seen by downstream rules.
 
-Các metrics APM có sẵn có đường tính thống kê theo cơ chế instrumentation/Agent/nền tảng tương ứng. Chúng không nên được mặc định có cùng tập đầu vào với một quy tắc tự đếm spans tiếp nhận.
+### 2.2. For Spans
 
-Nếu cần tổng lưu lượng hoặc tỷ lệ lỗi service, kiểm tra định nghĩa và đường tạo của metric APM sẵn có trước khi thay bằng số spans trong tập tìm kiếm. Nếu instrumentation hoặc một collector phía trước đã lấy mẫu, ảnh hưởng cần được hiểu theo đường thực tế.
+Conceptual flow:
 
-## 3. Từ log đến metric: thiết kế bản ghi có thể đếm
+```mermaid
+flowchart LR
+    A[Instrumentation creates spans] --> S[Pre-intake sampling/selection if any]
+    S --> I[Spans ingested by Datadog]
+    I --> M[Span-to-metric rules]
+    I --> R[Selection/retention policies for trace search]
+```
 
-Giả sử ứng dụng phát đúng một log kết quả cuối cho mỗi request hợp lệ theo hợp đồng:
+Span-based metrics use ingested spans matching the filter, not just spans retained for trace search under retention filters. Yet they do not automatically represent all traffic if a portion of spans was dropped before intake.
+
+Span counting can run over a different set than the trace list in Explorer. Identify the exact boundary rather than using "sampled" as a catch-all explanation for every stage.
+
+### 2.3. Out-of-the-Box APM Metrics vs. Custom Span-Based Metrics
+
+Built-in APM metrics have statistical paths governed by instrumentation, the Agent, and the platform. Do not assume they share the exact same input set as a custom rule counting ingested spans.
+
+If you need total service throughput or error rates, check the definition and generation path of built-in APM metrics before replacing them with span counts from search. If instrumentation or an upstream collector sampled spans, that impact must be understood along the actual path.
+
+## 3. From Log to Metric: Designing a Countable Record
+
+Suppose the app emits exactly one terminal-outcome log per valid request by contract:
 
 ```json
 {
@@ -92,66 +92,66 @@ Giả sử ứng dụng phát đúng một log kết quả cuối cho mỗi requ
 }
 ```
 
-Các giá trị là dữ liệu tổng hợp. Pipeline phải phân tích được các trường cần dùng và nhận diện timestamp/service/env đúng theo cấu hình.
+Values are synthetic data. The pipeline must parse required fields and recognize `timestamp`/`service`/`env` as configured.
 
-### 3.1. Chọn đúng loại bản ghi
+### 3.1. Select the Right Record Type
 
-Một điều kiện tìm logs minh họa:
+Illustrative log query:
 
 ```text
 service:checkout-api env:lab @event_name:http_request_completed
 ```
 
-Điều kiện này giả định `event_name` là thuộc tính tùy chỉnh đã được parse. Service/env phải là ngữ cảnh được nhận diện theo cách truy vấn tương ứng.
+This filter assumes `event_name` is a parsed custom attribute. `service`/`env` must be recognized context per the query syntax.
 
-Chọn sự kiện kết thúc giúp tránh đếm cả log “request started”, “retrying” và “request finished” như ba request. Nếu ứng dụng thực sự có thể phát nhiều log kết quả cuối, cần xử lý hợp đồng nguồn trước khi tin vào phép đếm.
+Choosing the terminal event avoids counting "request started," "retrying," and "request finished" logs as three requests. If the application can genuinely emit multiple terminal-outcome logs, fix the source contract before trusting the count.
 
-### 3.2. Chọn phép biến đổi
+### 3.2. Choose the Transformation
 
-Với khả năng sản phẩm hỗ trợ, có thể thiết kế:
+Given product support, you can design:
 
-| Metric khái niệm | Phép biến đổi | Ý nghĩa |
+| Conceptual metric | Transformation | Meaning |
 | --- | --- | --- |
-| `derived.logs.checkout.requests` | Đếm log kết quả cuối khớp | Số bản ghi kết quả đã đi qua tập đầu vào |
-| `derived.logs.checkout.duration` | Lấy trường số `duration_ms` để tạo phân bố phù hợp | Phân bố thời lượng của các bản ghi có giá trị hợp lệ |
+| `derived.logs.checkout.requests` | Count matching terminal-outcome logs | Number of outcome records passing through the input set |
+| `derived.logs.checkout.duration` | Extract numeric `duration_ms` field for distribution | Duration distribution of records with valid values |
 
-Tên là ví dụ thiết kế. Cần xác nhận loại metric, tên cuối và những phép tổng hợp mà cấu hình thực tế cung cấp.
+Names are design examples. Verify metric type, final name, and available aggregations in the actual configuration.
 
-### 3.3. Chọn các chiều đích
+### 3.3. Choose Target Dimensions
 
-Các chiều hữu ích có thể là service, môi trường, route chuẩn hóa và outcome. Khi tạo metric, việc chọn trường nào thành tag là một quyết định riêng, không phải mọi thuộc tính log đều cần được sao chép.
+Useful dimensions can include `service`, `env`, normalized `route`, and `outcome`. When creating a metric, choosing which fields become tags is a deliberate decision—not every log attribute should be copied.
 
-Không đưa `request_id` vào metric tags chỉ vì nó có trong log. Giữ nó ở log để tìm chi tiết khi cần.
+Do not add `request_id` to metric tags just because it exists in the log. Leave it on logs for detailed lookup when needed.
 
-### 3.4. Count logs không tự là count request duy nhất
+### 3.4. Counting Logs Does Not Equal Counting Unique Requests
 
-Giả sử một request lỗi phát ba dòng `ERROR`. Một quy tắc đếm mọi log error sẽ cho ba, không phải một.
+Suppose a failing request emits three `ERROR` lines. A rule counting all error logs returns three, not one.
 
-Tương tự, cơ chế retry chuyển tiếp có thể tạo bản ghi lặp tùy đường thu. Phép count không tự hiểu đây là cùng một kết quả nghiệp vụ. Nếu cần tính duy nhất theo một định danh, phải chọn phương pháp có khả năng đáp ứng và hiểu phạm vi của nó; không chỉ gắn ID vào tag rồi gọi kết quả là đã khử trùng.
+Similarly, forwarding retries can create duplicate records depending on the collection path. A count rule does not inherently know two records share a business outcome. If uniqueness by an identifier is required, choose a method capable of it and understand its scope; do not simply put the ID in a tag and assume deduplication occurred.
 
-## 4. Từ span đến metric: chọn đúng thao tác
+## 4. From Span to Metric: Picking the Right Operation
 
-Một request có thể tạo:
+A single request might produce:
 
 ```text
-Span xử lý request của checkout-api
-├─ Span kiểm tra giỏ hàng
-├─ Span gọi database
-├─ Span gọi dịch vụ thanh toán
-└─ Span ghi kết quả
+checkout-api request-handling span
+├─ cart check span
+├─ database call span
+├─ payment service call span
+└─ write result span
 ```
 
-Đếm mọi span của service có thể cho nhiều lần đếm cho một request. Nếu mục tiêu là request vào service, cần chọn đúng loại span đại diện cho thao tác vào đó theo instrumentation.
+Counting every span on the service can count one request multiple times. If the goal is inbound requests to the service, select the span type representing that inbound operation per instrumentation.
 
-### 4.1. Trace root không luôn là request vào service đang quan tâm
+### 4.1. Trace Root Is Not Always the Target Service's Inbound Request
 
-Một trace phân tán có thể bắt đầu ở frontend rồi đi qua checkout. Root span của toàn trace có thể thuộc frontend, trong khi request vào checkout có span riêng.
+A distributed trace may start at a frontend and flow through checkout. The trace's global root span belongs to the frontend, while checkout's inbound call has its own span.
 
-Nếu muốn đo checkout, chọn theo ngữ nghĩa span của checkout, không mặc định mọi phép đếm phải chỉ lấy global root span.
+To measure checkout, select by checkout's span semantics rather than assuming every count should filter only for global root spans.
 
-### 4.2. Mô tả điều kiện bằng nghĩa trước cú pháp
+### 4.2. Express Rule Intent by Meaning Before Syntax
 
-Một ý định quy tắc có thể là:
+A rule intent might read:
 
 ```yaml
 span_metric_intent:
@@ -167,231 +167,231 @@ span_metric_intent:
     - outcome_when_defined
 ```
 
-Đây không phải schema API Datadog. Để thực thi, cần chọn các trường, operation và thuộc tính thực sự có trên spans nguồn, rồi dùng cú pháp cùng khả năng tạo metric được hỗ trợ.
+This is not a Datadog API schema. To implement it, identify the actual fields, operation names, and attributes present on source spans, then use supported syntax and metric-generation features.
 
-### 4.3. Lỗi trong span cần nghĩa thống nhất
+### 4.3. Errors in Spans Require Consistent Meaning
 
-Một child span lỗi có thể được ứng dụng retry và phục hồi. Đếm các child span lỗi trả lời số lần thao tác con thất bại, không tự là số request người dùng thất bại cuối cùng.
+A failing child span may be retried and recovered by the application. Counting failing child spans answers how many sub-operations failed, not necessarily how many user requests ultimately failed.
 
-Nếu cần tỷ lệ lỗi request, tử số và mẫu số phải dùng cùng đơn vị span theo hợp đồng. Không lấy lỗi ở mọi child span chia số request vào rồi gọi đó là tỷ lệ request thất bại.
+For a request error rate, numerator and denominator must use the same span unit per contract. Do not divide errors across all child spans by inbound requests and call it the failed request rate.
 
-## 5. Tập tiếp nhận khác tập toàn bộ traffic
+## 5. Ingested Set Differs from Total Traffic
 
-### 5.1. Ví dụ sampling làm lệch tỷ lệ
+### 5.1. Example of Sampling Skewing Ratios
 
-Giả sử nguồn có:
+Suppose the source has:
 
-| Kết quả request | Tổng thực tế | Spans được tiếp nhận trong ví dụ |
+| Request outcome | Actual total | Ingested spans in example |
 | --- | --- | --- |
-| Thành công | 9.900 | 990 |
-| Lỗi | 100 | 100 |
-| Tổng | 10.000 | 1.090 |
+| Success | 9,900 | 990 |
+| Error | 100 | 100 |
+| Total | 10,000 | 1,090 |
 
-Tỷ lệ lỗi toàn bộ traffic là:
+Error rate across all traffic:
 
 ```text
 100 / 10000 = 1%
 ```
 
-Tỷ lệ lỗi trong tập tiếp nhận là:
+Error rate within the ingested set:
 
 ```text
-100 / 1090 ≈ 9,17%
+100 / 1090 ≈ 9.17%
 ```
 
-Nếu quy tắc chỉ đếm tập spans tiếp nhận và xử lý chúng như mẫu đầy đủ, kết quả khoảng 9,17% không phải tỷ lệ lỗi toàn traffic.
+If a rule simply counts ingested spans and treats them as a complete sample, ~9.17% is not the full-traffic error rate.
 
-Đây là ví dụ của chính sách chọn ưu tiên lỗi. Một cơ chế chọn request chậm cũng có thể làm phân bố latency của tập được giữ khác phân bố toàn bộ.
+This illustrates an error-prioritized selection policy. Similarly, a policy keeping slow requests can skew the retained latency distribution relative to total traffic.
 
-### 5.2. Không tự nhân mọi metric với một hệ số
+### 5.2. Do Not Blindly Multiply Metrics by a Constant Factor
 
-Nếu mọi phần tử được chọn với cùng xác suất theo một cơ chế được hiểu rõ, có thể có những phương pháp ước lượng tương ứng. Nhưng sampling thực tế có thể phụ thuộc service, lỗi, độ trễ hoặc các điều kiện khác.
+If items were selected uniformly with a known probability under a well-understood mechanism, estimation methods may exist. Real-world sampling, however, often varies by service, error status, latency, or other rules.
 
-Không lấy một tỷ lệ cấu hình chung rồi nhân ngược mọi số log/span. Cần hiểu dữ liệu đầu vào và những khả năng trọng số mà đường tạo metric thực sự hỗ trợ.
+Do not take a general config percentage and multiply every log/span count back up. Understand input data and any weighting capabilities actually supported by the metric-generation path.
 
-### 5.3. Log filtering cũng tạo giới hạn tương tự
+### 5.3. Log Filtering Creates Similar Limits
 
-Nếu ứng dụng chỉ ghi lỗi, metric từ logs đó không có mẫu số của mọi request. Nếu log thành công được giảm bớt nhưng lỗi được giữ đầy đủ, tỷ lệ tính từ hai nhóm thô có thể bị lệch.
+If an app logs only errors, metrics from those logs lack a denominator of all requests. If success logs are throttled while error logs are kept in full, ratios computed from raw counts of the two sets will be skewed.
 
-Một metric “số log lỗi được tiếp nhận” vẫn có thể hữu ích khi được đặt tên đúng. Vấn đề là gán cho nó một ý nghĩa toàn traffic mà nguồn không bảo đảm.
+A metric for "ingested error logs" can still be useful when named accurately. The pitfall is assigning it a full-traffic meaning the source does not guarantee.
 
-## 6. Tập tìm kiếm và tập tạo metric có thể khác nhau
+## 6. Search Set and Metric-Generation Set Can Differ
 
-Giả sử Datadog tiếp nhận các bản ghi phù hợp, tạo metric, rồi chỉ lập chỉ mục hoặc giữ một phần để tìm chi tiết. Khi so metric với Explorer, số kết quả có thể khác mà không phải một bên chắc chắn sai.
+Suppose Datadog ingests matching records, creates metrics, and then indexes or retains only a subset for detailed search. Comparing the metric against Explorer may show different counts without either side necessarily being broken.
 
-Cần hỏi:
+Ask:
 
-| Câu hỏi | Lý do |
+| Question | Reason |
 | --- | --- |
-| Quy tắc tạo metric nhìn tập nào? | Xác định mẫu số thực sự |
-| Explorer đang tìm tập nào? | Có thể chỉ là dữ liệu được giữ theo chính sách |
-| Cửa sổ và timestamp có giống nhau không? | Dữ liệu đến muộn hoặc parse thời gian khác có thể làm lệch |
-| Query và group by có tương đương không? | Một điều kiện nhỏ có thể thay tập quan sát |
-| Các bản ghi hợp lệ cho phép số có đầy đủ không? | Count và distribution có thể dùng các tập con khác nhau |
+| Which set does the metric rule inspect? | Determines the actual denominator |
+| Which set is Explorer searching? | May reflect only policy-retained data |
+| Do windows and timestamps match? | Late arrival or differing time parsing can skew results |
+| Are query and group-by equivalent? | A subtle filter difference changes the observation set |
+| Are valid numeric fields populated? | Counts and distributions can cover different subsets |
 
-Một giao diện xem nhanh hoặc live stream cũng có thể có cách hiển thị/chọn dữ liệu riêng. Không coi số bản ghi nhìn bằng mắt là bằng chứng đã bao phủ toàn bộ intake.
+Quick previews or live streams can also have their own display or sampling rules. Do not treat visually inspected records as proof of total intake coverage.
 
-### Ví dụ với trường duration
+### Example with a Duration Field
 
-Có 100 log kết quả khớp query, nhưng 5 log thiếu `duration_ms` hoặc có giá trị không đúng kiểu. Count log có thể phản ánh 100 bản ghi, còn metric phân bố thời lượng chỉ dùng tập có giá trị hợp lệ theo cơ chế tạo metric.
+100 outcome logs match the query, but 5 lack `duration_ms` or have a non-numeric value. A log count reflects 100 records, while a duration distribution uses only the subset with valid values per the metric-generation mechanism.
 
-Sự chênh lệch cần được giải thích và theo dõi như chất lượng schema. Không điền 0 ms cho trường thiếu nếu nguồn chưa đo được.
+Discrepancies should be explained and tracked as schema quality. Never fill missing fields with 0 ms when the source did not measure duration.
 
-## 7. Quy trình tạo một metric suy ra
+## 7. Process for Creating a Derived Metric
 
-### Bước 1: viết câu hỏi và đơn vị quan sát
+### Step 1: Write the Question and Observation Unit
 
-Ví dụ: “Cần theo dõi số request checkout đã có kết quả trong tập logs được tiếp nhận ở production.”
+Example: "Track the number of completed checkout requests seen in ingested production logs."
 
-Câu này nói rõ hơn “cần đếm request”, vì nó ghi giới hạn của nguồn.
+This is clearer than "count requests" because it states the source's boundary.
 
-### Bước 2: kiểm tra schema và tính lặp
+### Step 2: Inspect Schema and Multiplicity
 
-Mở các bản ghi đại diện: thành công, lỗi, retry, dữ liệu thiếu và trường hợp bất đồng bộ. Xác nhận mốc phát, kiểu trường và số bản ghi mỗi thao tác.
+Inspect representative records: successes, errors, retries, missing fields, and async cases. Confirm emission timing, field types, and records per operation.
 
-### Bước 3: lập bản đồ tập đầu vào
+### Step 3: Map the Input Dataset
 
-Ghi mọi lớp có thể loại/lấy mẫu dữ liệu trước điểm tạo metric. Tách chúng khỏi chính sách indexing/retention ở sau điểm đó.
+Record every layer that can filter or sample data before the metric-generation point. Separate those from downstream indexing/retention policies.
 
-Không chỉ ghi “có sampling”; cần ghi sampling ở đâu, theo tiêu chí gì và ảnh hưởng nguồn nào.
+Do not just note "sampling exists"; note where sampling happens, by which criteria, and which sources it affects.
 
-### Bước 4: chọn query và phép biến đổi
+### Step 4: Choose Query and Transformation
 
-Dùng điều kiện nhận diện sự kiện hoặc span có nghĩa. Với dữ liệu số, xác nhận trường numeric, đơn vị và cách xử lý thiếu/sai kiểu.
+Use filters targeting meaningful events or spans. For numeric fields, verify numeric type, unit, and missing/invalid handling.
 
-Các loại metric có thể tạo phụ thuộc tính năng. Không giả định một phép count logs có thể tự trở thành gauge trạng thái hoặc một mean có thể thay cho distribution.
+Creatable metric types depend on feature support. Do not assume a log count becomes a state gauge or that a mean substitutes for a distribution.
 
-### Bước 5: chọn tags đích
+### Step 5: Pick Target Tags
 
-Chỉ giữ các chiều phục vụ phân nhóm. Chuẩn hóa route và nhóm lỗi, tránh nội dung tự do hoặc định danh mỗi request.
+Keep only grouping dimensions. Normalize routes and error classes; avoid free-form text or per-request identifiers.
 
-### Bước 6: kiểm tra dữ liệu mới
+### Step 6: Verify New Data
 
-Tạo lượt thử hữu hạn, có thời gian và kỳ vọng logic. Xác nhận bản ghi nguồn đã qua điểm tạo metric, sau đó tìm metric mới trong Datadog.
+Run a finite test with known timestamps and logical expectations. Confirm source records passed the metric-generation point, then locate the new metric in Datadog.
 
-Không mặc định một quy tắc mới sẽ tự backfill toàn bộ logs hoặc traces lịch sử đã lưu. Khả năng xử lý lịch sử nếu có cần được xác nhận riêng.
+Do not assume a new rule automatically backfills historical logs or traces already stored. Confirm separately whether any historical processing exists.
 
-### Bước 7: đưa vào vận hành
+### Step 7: Operationalize
 
-Ghi chủ sở hữu, định nghĩa, giới hạn đầu vào, đối tượng sử dụng và cách kiểm tra khi nguồn đổi schema hoặc sampling.
+Document owner, definition, input limitations, consumers, and how to validate when the source changes schema or sampling.
 
-## 8. Thiết kế một phép thử có thể đối chiếu
+## 8. Design a Reconcilable Test
 
-Giả sử ứng dụng lab tạo 10 request đã hoàn tất, trong đó 2 lỗi tổng hợp. Theo hợp đồng, mỗi request tạo một log kết quả và một span thao tác vào service.
+Suppose the lab app generates 10 completed requests, including 2 synthetic errors. By contract, each request emits one outcome log and one service-inbound span.
 
-Trước khi đối chiếu, xác nhận trong lab:
+Before reconciling, confirm in the lab:
 
-- Instrumentation thực sự tạo những bản ghi đó.
-- Không có lớp lọc/lấy mẫu ngoài dự kiến ở trước intake.
-- Query chỉ chọn đúng một đơn vị mỗi request.
-- Thời gian và service/env thống nhất.
+- Instrumentation actually emitted those records.
+- No unexpected filtering/sampling occurred before intake.
+- Queries select exactly one unit per request.
+- Time range and `service`/`env` match.
 
-Sau đó kiểm tra:
+Then verify:
 
-| Lớp | Kỳ vọng cần xác nhận |
+| Layer | Expectation to confirm |
 | --- | --- |
-| Nguồn ứng dụng | 10 thao tác và 2 kết quả lỗi theo kịch bản |
-| Logs nguồn | 10 log kết quả cuối, không nhập log retry trung gian vào phép đếm |
-| Spans nguồn/được tiếp nhận | Đúng loại inbound span, theo tập đầu vào đã biết |
-| Count metric | Phản ánh số bản ghi khớp theo cơ chế tạo metric |
-| Distribution | Chỉ dùng những bản ghi có duration hợp lệ |
-| Explorer | Diễn giải theo phạm vi lưu giữ/tìm kiếm, không mặc định phải bằng metric |
+| Application source | 10 operations and 2 error outcomes per scenario |
+| Source logs | 10 terminal-outcome logs, excluding intermediate retry logs from count |
+| Source/ingested spans | Matching inbound span type per known input set |
+| Count metric | Reflects matching records per metric-generation mechanism |
+| Distribution | Uses only records with valid duration |
+| Explorer | Interpreted per retention/search scope, not assumed equal to metric |
 
-Các metric đếm có cách biểu diễn theo khoảng và tổng hợp. Khi so với số 10, dùng cửa sổ cùng phép count/rate phù hợp, tránh lấy một điểm tốc độ rồi so trực tiếp với tổng cả lượt.
+Count metrics have interval and aggregation representations. When checking against 10, use matching windows and count/rate views rather than comparing a single rate point directly to the run total.
 
-Sau phép thử cơ bản, thay một điều có kiểm soát như bỏ một trường duration hoặc thêm log retry. Kiểm tra quy tắc vẫn có ý nghĩa và chênh lệch được giải thích.
+After the baseline test, make one controlled change such as omitting one duration field or adding a retry log. Verify the rule still makes sense and the difference is explainable.
 
-## 9. Những câu hỏi metric suy ra chưa chắc trả lời được
+## 9. Questions Derived Metrics May Not Answer
 
-### 9.1. Các request chưa hoàn tất
+### 9.1. Unfinished Requests
 
-Một quy tắc chọn bản ghi completed không nhìn thấy request đang kẹt chưa phát log hoặc span kết thúc. Latency của các thao tác hoàn tất có thể chưa phản ánh những công việc đó.
+A rule selecting completed records does not see hung requests that never emitted an ending log or span. Latency of completed operations may omit those stuck jobs.
 
-Có thể cần tín hiệu trạng thái như số đang xử lý, queue depth hoặc tuổi công việc lâu nhất theo hợp đồng phù hợp.
+You may need state signals like in-flight counts, queue depth, or oldest job age under an appropriate contract.
 
-### 9.2. Conversion của cùng một cohort
+### 9.2. Conversion of a Specific Cohort
 
-Số sự kiện bắt đầu và kết thúc trong cùng phút không tự mô tả tỷ lệ hoàn tất của cùng tập request. Một thao tác có thể bắt đầu ở phút trước và kết thúc ở phút sau.
+Events started and finished in the same minute do not describe the completion rate of the exact same request set. An operation can start in one minute and finish in the next.
 
-Nếu cần quan hệ theo từng đối tượng hoặc cohort, dùng phương pháp và nguồn dữ liệu giữ được quan hệ đó. Metrics tổng hợp không tự khôi phục mọi liên kết từ dữ liệu đã rút gọn.
+If per-item or cohort relationships are required, use data sources and methods that preserve those links. Aggregated metrics cannot reconstruct lost relationships from summarized data.
 
-### 9.3. Tính duy nhất hoặc độ chính xác giao dịch
+### 9.3. Uniqueness or Transaction Accuracy
 
-Một phép count bản ghi không tự là sổ cái giao dịch. Retry, bản sao, thiếu log và sampling đều cần được xem xét.
+Counting records is not a transaction ledger. Retries, duplicates, dropped logs, and sampling all matter.
 
-Nếu báo cáo cần đối chiếu từng giao dịch, phải có nguồn và thiết kế đáp ứng yêu cầu. Metric suy ra có thể hỗ trợ vận hành nhưng không tự thay thế dữ liệu giao dịch bền vững.
+If reporting requires reconciling every transaction, use a source and architecture built for that requirement. Derived metrics support operations but do not replace durable transactional records.
 
-## 10. Quản lý cardinality và dữ liệu nhạy cảm
+## 10. Manage Cardinality and Sensitive Data
 
-Các trường phong phú trong log/span dễ làm người thiết kế muốn đưa tất cả vào tags. Điều đó có thể tạo nhiều chuỗi và đưa thông tin chi tiết sang một dạng dữ liệu khác.
+Rich fields in logs/spans tempt designers to copy everything into tags. That can multiply series and shift granular details into another data model.
 
-| Trường nguồn | Cách cân nhắc |
+| Source field | Considerations |
 | --- | --- |
-| Service, env, outcome | Thường hữu ích nếu tập giá trị và nghĩa ổn định |
-| Route chuẩn hóa | Giúp nhóm endpoint thay vì mỗi URL riêng |
-| Region | Chỉ dùng khi mô tả đúng nguồn |
-| Request/trace/span ID | Giữ cho điều tra chi tiết, không cần thành tag mọi metric |
-| Exception message hoặc payload tự do | Nên phân loại thành nhóm hữu hạn nếu cần metric |
-| Email, token, thông tin cá nhân | Không chuyển sang tags chỉ để dễ lọc |
+| `service`, `env`, `outcome` | Usually useful if value sets and meanings are stable |
+| Normalized route | Groups endpoints instead of every individual URL |
+| Region | Use only when accurately describing source |
+| Request/trace/span ID | Keep for detailed investigation; unnecessary on every metric |
+| Exception message or free-form payload | Classify into finite groups if needed in metrics |
+| Email, token, PII | Never copy into tags just to make filtering easier |
 
-Tạo metric từ log không tự làm dữ liệu vô danh hoặc không nhạy cảm. Thông tin có thể còn trong tên/tag nếu chọn không phù hợp.
+Generating metrics from logs does not automatically anonymize or desensitize data. Sensitive info can persist in metric names or tags if chosen poorly.
 
-Đếm số trường không đủ để ước lượng sử dụng; cần xem số giá trị và tổ hợp thực tế. Theo dõi thay đổi sau khi thêm một chiều phân nhóm.
+Counting field names is not enough to estimate usage; check distinct values and actual combinations. Watch changes after adding any grouping dimension.
 
-## 11. Chi phí và khả năng điều tra là hai mặt cần giữ cùng nhau
+## 11. Keep Cost and Investigation Capability Together
 
-Tạo metric có thể giúp theo dõi xu hướng dài và cảnh báo mà không tìm từng bản ghi mỗi lần. Tuy nhiên:
+Generating metrics lets you track long trends and alert without scanning individual records every time. However:
 
-- Metric không giữ đầy đủ nội dung log hoặc cấu trúc trace.
-- Giảm khả năng tìm logs/traces có thể làm thiếu bằng chứng khi điều tra.
-- Lọc dữ liệu trước intake có thể thay đổi metric suy ra.
-- Thay chính sách indexing/retention có thể ảnh hưởng chi tiết tìm kiếm theo cách khác.
-- Metric tạo thêm có cách ghi nhận sử dụng cần kiểm tra trong tài khoản.
+- Metrics do not retain full log bodies or trace structures.
+- Cutting log/trace searchability can leave you without evidence during investigations.
+- Pre-intake filtering changes derived metrics.
+- Indexing/retention changes affect detailed search differently.
+- Added metrics have usage accounting to check in your account.
 
-Không xem đây là một phép thay thế toàn bộ logs/traces bằng metric. Chọn mức dữ liệu chi tiết đủ cho những cuộc điều tra cần thiết, đồng thời giữ metric có hợp đồng rõ.
+Do not treat this as replacing all logs/traces with metrics. Retain enough granular data for necessary investigations while keeping metrics under clear contracts.
 
-## 12. Thay đổi quy tắc và schema
+## 12. Rule and Schema Changes
 
-Một metric có thể bị đứt nghĩa khi:
+A metric's meaning can break silently when:
 
-- Ứng dụng đổi tên `event_name`.
-- Duration chuyển từ mili giây sang giây.
-- Tracer đổi operation hoặc ranh giới span.
-- Sampling phía trước đổi tỷ lệ hoặc tiêu chí.
-- Log kết quả cuối bắt đầu xuất hiện hai lần.
-- Pipeline đổi cách parse service/env hoặc trường số.
+- The app renames `event_name`.
+- Duration switches from milliseconds to seconds.
+- A tracer changes operation names or span boundaries.
+- Upstream sampling alters rates or criteria.
+- Terminal-outcome logs begin emitting twice.
+- Pipelines change how `service`/`env` or numeric fields are parsed.
 
-Cần quản lý quy tắc cùng các nguồn phụ thuộc. Ghi thời điểm thay đổi và kiểm tra dữ liệu mới.
+Manage rules alongside their upstream sources. Record change timestamps and verify fresh data.
 
-Nếu ý nghĩa metric đổi đáng kể, cân nhắc tên mới hoặc kế hoạch chuyển đổi để người đọc lịch sử nhận biết được. Đừng để cùng một đường biểu đồ trước/sau thay đổi trông như cùng định nghĩa khi tập đầu vào đã khác.
+If a metric's meaning shifts significantly, consider a new name or migration plan so readers of historical charts recognize the change. Do not let a continuous line before and after a change look like one consistent definition when the input dataset changed.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | How to improve |
 | --- | --- | --- |
-| Đếm mọi log error như request lỗi | Nhiều dòng và retry làm phóng đại | Chọn sự kiện/đơn vị có hợp đồng |
-| Đếm mọi span của service như request | Một request có nhiều span | Chọn đúng thao tác vào service hoặc đơn vị cần đo |
-| Coi tập ingested là mọi traffic | Sai số do lọc/sampling trước intake | Lập bản đồ đầu vào và dùng nguồn thích hợp |
-| Dùng số Explorer để phủ nhận metric ngay | Hai tập dữ liệu có thể khác | Đối chiếu điểm tạo, retention, query và thời gian |
-| Chia lỗi child span cho số request vào | Tử số/mẫu số khác đơn vị | Giữ cùng đơn vị quan sát |
-| Trường duration thiếu bị điền 0 | Phân bố thấp giả | Phân biệt thiếu/sai kiểu và giá trị đo hợp lệ |
-| Mới tạo quy tắc rồi kỳ vọng có toàn bộ lịch sử | Hiểu sai khả năng backfill | Xác nhận thời điểm hiệu lực và dữ liệu mới |
-| Gắn trace ID vào tags của metric | Cardinality cao | Giữ chi tiết ở trace/log |
-| Thay sampling mà không xem metric phụ thuộc | Biểu đồ đổi nghĩa ngoài ý định | Quản lý thay đổi cùng quy tắc tạo metric |
+| Counting every error log as a failed request | Multiple lines and retries inflate counts | Select a contracted event/unit |
+| Counting every service span as a request | One request produces multiple spans | Select the inbound service operation or target unit |
+| Treating ingested set as all traffic | Skew from pre-intake filtering/sampling | Map inputs and use appropriate sources |
+| Using Explorer count to immediately refute a metric | The two datasets can differ | Reconcile generation stage, retention, query, and time |
+| Dividing child span errors by inbound requests | Numerator and denominator differ in unit | Keep the same observation unit |
+| Filling missing duration fields with 0 | Artificially low distribution | Separate missing/invalid types from valid measurements |
+| Expecting a brand-new rule to contain full history | Misunderstanding backfill behavior | Verify effective start time and fresh data |
+| Putting trace ID in metric tags | High cardinality | Keep detail in traces/logs |
+| Changing sampling without checking dependent metrics | Charts silently change meaning | Manage changes alongside metric-generation rules |
 
-## 14. Bài thực hành và tiêu chí hoàn thành
+## 14. Exercise and Completion Criteria
 
-Chọn một nguồn logs hoặc spans có dữ liệu không nhạy cảm trong môi trường được phép:
+Choose a non-sensitive log or span source in an authorized environment:
 
-1. Viết câu hỏi cùng đơn vị quan sát của metric muốn tạo.
-2. Mô tả một request/công việc tạo bao nhiêu bản ghi và bản ghi nào được chọn.
-3. Vẽ các điểm lọc/lấy mẫu, intake, tạo metric và lưu giữ để tìm chi tiết.
-4. Xác nhận schema, trường số, đơn vị và timestamp.
-5. Chọn query, phép biến đổi và tags đích theo khả năng hỗ trợ.
-6. Tạo một lượt thử hữu hạn có số kết quả đã biết.
-7. Đối chiếu dữ liệu nguồn, tập đầu vào quy tắc và metric mới.
-8. Giải thích một khác biệt có thể có với số bản ghi trong Explorer.
-9. Đánh giá ảnh hưởng của một thay đổi sampling hoặc thiếu trường.
-10. Ghi chủ sở hữu, giới hạn, chi phí cần theo dõi và cách kiểm chứng khi schema đổi.
+1. Write the question and observation unit for the metric to create.
+2. Describe how many records one request/job produces and which record is selected.
+3. Diagram filtering/sampling, intake, metric generation, and retention for detailed search.
+4. Confirm schema, numeric fields, units, and timestamps.
+5. Choose query, transformation, and target tags per supported features.
+6. Run a finite test with a known outcome count.
+7. Reconcile source data, rule input set, and new metric.
+8. Explain one potential difference compared to record counts in Explorer.
+9. Assess the impact of a sampling change or missing field.
+10. Document owner, limitations, cost metrics to watch, and how to validate on schema changes.
 
-Kết quả đạt yêu cầu khi người học nói rõ metric phản ánh tập nào và tập đó khác toàn traffic hoặc tập tìm kiếm ở điểm nào. Tạo metrics từ logs/spans có giá trị khi tận dụng đúng ngữ cảnh đã có, nhưng độ tin cậy của kết luận luôn bắt đầu từ hợp đồng cùng tính đại diện của dữ liệu đầu vào.
+You complete the task successfully when you can explain exactly which dataset the metric reflects and how it differs from total traffic or search results. Generating metrics from logs/spans is valuable when leveraging existing context, but conclusion reliability always starts with the contract and representativeness of the input data.

@@ -1,50 +1,50 @@
-# JMX registry để quan sát phép đo trong môi trường JVM
+# JMX Registry for Observing Measurements in a JVM Environment
 
-Micrometer có thể xuất metrics trực tiếp vào Java Management Extensions (JMX) thông qua `JmxMeterRegistry`. Registry này biểu diễn các meter của ứng dụng thành các MBean trong MBean Server của JVM. Công cụ quản trị như JConsole, VisualVM hoặc một JMX client có thể kết nối đến MBean Server để xem các giá trị mà ứng dụng đang công bố.
+Micrometer can export metrics directly to Java Management Extensions (JMX) through `JmxMeterRegistry`. This registry represents application meters as MBeans in the JVM's MBean Server. Administration tools such as JConsole, VisualVM, or a JMX client can connect to the MBean Server to inspect the values published by the application.
 
-JMX registry hữu ích khi cần kiểm tra metrics của một tiến trình Java ngay trong môi trường JVM, đặc biệt trong lúc phát triển, vận hành máy chủ ứng dụng hoặc điều tra sự cố. Nó cho phép quan sát Counter, Gauge, Timer và DistributionSummary mà không cần xây dựng endpoint HTTP riêng cho từng meter.
+The JMX registry is useful when you need to inspect a Java process's metrics directly inside the JVM environment, especially during development, application server operations, or incident investigation. It lets you observe Counter, Gauge, Timer, and DistributionSummary meters without building a separate HTTP endpoint for each meter.
 
-JMX có phạm vi quan sát theo từng JVM. Nó không tự tạo kho lưu trữ lịch sử hoặc dashboard tập trung cho nhiều máy. Nếu cần tổng hợp metrics trên toàn cluster, lưu dữ liệu dài hạn và tạo alert tập trung, hãy kết hợp với một backend như Prometheus hoặc hệ thống metrics khác.
+JMX has a per-JVM observation scope. It does not automatically create a historical store or centralized dashboard across multiple machines. If you need cluster-wide metric aggregation, long-term storage, and centralized alerting, combine it with a backend such as Prometheus or another metrics system.
 
-## 1. JMX, MBean và MBean Server
+## 1. JMX, MBeans, and MBean Server
 
-JMX là cơ chế quản trị và giám sát các tài nguyên trong JVM. Một đối tượng được công bố để công cụ quản trị đọc hoặc thao tác thường được gọi là **MBean** (Managed Bean).
+JMX is a mechanism for managing and monitoring resources within the JVM. An object published for administration tools to read or invoke is commonly called an **MBean** (Managed Bean).
 
-Ba thành phần chính:
+Three main components:
 
-- **MBean:** đối tượng quản lý công bố các thuộc tính và thao tác.
-- **MBean Server:** registry trong JVM quản lý các MBean và cho phép client tra cứu chúng.
-- **JMX client:** công cụ hoặc chương trình kết nối đến MBean Server để đọc thuộc tính hoặc gọi thao tác được công bố.
+- **MBean:** a managed object that exposes attributes and operations.
+- **MBean Server:** a registry inside the JVM that manages MBeans and allows clients to look them up.
+- **JMX client:** a tool or program that connects to the MBean Server to read attributes or invoke exposed operations.
 
-JVM cung cấp platform MBean Server có thể lấy bằng:
+The JVM provides a platform MBean Server obtainable via:
 
 ```java
 MBeanServer server = ManagementFactory.getPlatformMBeanServer();
 ```
 
-JVM và các thư viện thường đăng ký MBean cho thông tin runtime như memory pool, garbage collector, thread và class loading. Micrometer JMX registry sử dụng cơ chế tương tự để công bố các meter của ứng dụng.
+The JVM and libraries typically register MBeans for runtime information such as memory pools, garbage collectors, threads, and class loading. The Micrometer JMX registry uses the same mechanism to publish application meters.
 
-Có thể hình dung luồng dữ liệu:
+The data flow can be visualized as:
 
 ```mermaid
 flowchart LR
-    A["Mã ứng dụng<br/>Counter, Gauge, Timer..."]
+    A["Application code<br/>Counter, Gauge, Timer..."]
     B["Micrometer API"]
     C["JmxMeterRegistry"]
     D["JVM MBean Server"]
     E["JMX client<br/>JConsole / VisualVM"]
-    F["Người vận hành"]
+    F["Operator"]
 
     A --> B --> C --> D --> E --> F
 ```
 
-JMX client đọc MBean qua MBean Server. MBean Server không phải kho dữ liệu chuỗi thời gian; lịch sử chỉ tồn tại nếu một công cụ bên ngoài định kỳ đọc và lưu các giá trị đó.
+JMX clients read MBeans via the MBean Server. The MBean Server is not a time-series database; history only exists if an external tool periodically reads and stores those values.
 
-## 2. JmxMeterRegistry chuyển meter thành MBean
+## 2. JmxMeterRegistry Converts Meters into MBeans
 
-Micrometer cung cấp module `micrometer-registry-jmx`. Khi sử dụng `JmxMeterRegistry`, mỗi meter được công bố theo cấu trúc JMX của registry. Tên metric và tag được dùng để định danh MBean hoặc các thuộc tính của nó trong một domain.
+Micrometer provides the `micrometer-registry-jmx` module. When using `JmxMeterRegistry`, each meter is published according to the registry's JMX structure. The metric name and tags are used to identify the MBean or its attributes within a domain.
 
-Ví dụ ứng dụng đăng ký:
+For example, the application registers:
 
 ```java
 Counter.builder("orders.created")
@@ -53,22 +53,22 @@ Counter.builder("orders.created")
     .increment();
 ```
 
-Trong JMX client, có thể tìm MBean thuộc domain của metrics và xem các thuộc tính tương ứng. Tên ObjectName và tên attribute cụ thể phụ thuộc phiên bản Micrometer, cấu hình domain và cách registry ánh xạ meter. Vì vậy, hãy xem MBean thực tế thay vì giả định một tên attribute cố định.
+In a JMX client, you can locate the MBean under the metrics domain and view its corresponding attributes. The exact ObjectName and attribute names depend on the Micrometer version, domain configuration, and how the registry maps meters. Therefore, inspect the actual MBean instead of assuming fixed attribute names.
 
-Các meter có ý nghĩa khác nhau sẽ được biểu diễn bằng các thuộc tính tương ứng:
+Meters with different meanings are represented by corresponding attributes:
 
-| Meter | Thông tin thường cần quan sát |
+| Meter | Information typically observed |
 |---|---|
-| Counter | Giá trị đếm theo semantics của registry |
-| Gauge | Giá trị hiện tại được đọc từ đối tượng |
-| Timer | Count, tổng thời lượng và thống kê phân phối nếu được cấu hình, hỗ trợ |
-| DistributionSummary | Count, tổng các mẫu và thống kê phân phối nếu được cấu hình, hỗ trợ |
+| Counter | Count value according to registry semantics |
+| Gauge | Current value read from the object |
+| Timer | Count, total duration, and distribution statistics if configured and supported |
+| DistributionSummary | Count, total of samples, and distribution statistics if configured and supported |
 
-JMX registry công bố giá trị do meter cung cấp. Nó không biến một Gauge thành lịch sử mọi lần thay đổi và cũng không tự tạo trace cho từng request.
+The JMX registry publishes values provided by meters. It does not turn a Gauge into a history of every change, nor does it automatically generate traces for individual requests.
 
-## 3. Thêm JMX registry vào dự án
+## 3. Adding the JMX Registry to a Project
 
-Với ứng dụng Spring Boot, thêm Actuator và JMX registry vào build.
+For a Spring Boot application, add Actuator and the JMX registry to the build.
 
 ### Maven
 
@@ -87,7 +87,7 @@ Với ứng dụng Spring Boot, thêm Actuator và JMX registry vào build.
 </dependencies>
 ```
 
-Nếu dự án dùng Spring Boot dependency management, phiên bản Micrometer thường được Boot quản lý. Không cần tự chọn phiên bản riêng cho JMX registry trừ khi dự án có quyết định quản lý dependency đặc biệt.
+If the project uses Spring Boot dependency management, the Micrometer version is usually managed by Boot. There is no need to pick a separate version for the JMX registry unless the project has a special dependency management decision.
 
 ### Gradle
 
@@ -98,11 +98,11 @@ dependencies {
 }
 ```
 
-Khi JMX registry có trên runtime classpath, Spring Boot có thể tự cấu hình registry tương ứng. Hãy kiểm tra log khởi động và MBean Server để xác nhận registry đã được tạo.
+When the JMX registry is on the runtime classpath, Spring Boot can auto-configure the corresponding registry. Check startup logs and the MBean Server to confirm the registry was created.
 
-## 4. Cấu hình domain và chu kỳ step trong Spring Boot
+## 4. Configuring Domain and Step Interval in Spring Boot
 
-Có thể cấu hình JMX export trong `application.yml`:
+You can configure JMX export in `application.yml`:
 
 ```yaml
 management:
@@ -114,19 +114,19 @@ management:
         step: 1m
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `enabled`: bật hoặc tắt JMX metrics export.
-- `domain`: domain dùng để nhóm các MBean của registry.
-- `step`: chu kỳ cập nhật của registry dạng step; giá trị mặc định phụ thuộc cấu hình Micrometer/Spring Boot đang sử dụng.
+- `enabled`: enables or disables JMX metrics export.
+- `domain`: domain used to group the registry's MBeans.
+- `step`: update interval for a step-based registry; the default value depends on the Micrometer/Spring Boot configuration in use.
 
-Chọn domain đủ riêng biệt để tránh va chạm với các MBean khác trong cùng JVM. Nếu nhiều ứng dụng hoặc nhiều ApplicationContext cùng chia sẻ một MBean Server, domain nên thể hiện rõ ứng dụng hoặc thành phần sở hữu metrics.
+Choose a distinct enough domain to avoid collisions with other MBeans in the same JVM. If multiple applications or multiple ApplicationContexts share one MBean Server, the domain should clearly identify the owning application or component.
 
-`step` cần được chọn dựa trên độ trễ cập nhật chấp nhận được và chi phí thu thập. Đừng diễn giải mọi giá trị Counter hoặc Timer trong JMX là tổng tích lũy từ lúc JVM khởi động nếu registry đang cung cấp số đo theo từng step. Hãy kiểm tra semantics của meter và phiên bản đang chạy.
+`step` should be chosen based on acceptable update latency and collection overhead. Do not interpret every Counter or Timer value in JMX as a cumulative total since JVM startup if the registry provides per-step measurements. Check the meter semantics and the running version.
 
-## 5. Tạo meter tùy chỉnh và common tags
+## 5. Creating Custom Meters and Common Tags
 
-Sau khi registry được cấu hình, có thể đăng ký meter tùy chỉnh như với bất kỳ `MeterRegistry` nào:
+Once the registry is configured, you can register custom meters just like with any `MeterRegistry`:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -163,9 +163,9 @@ public class OrderMetrics {
 }
 ```
 
-Các meter được đăng ký qua `MeterRegistry` mà Spring Boot cung cấp. Nếu ứng dụng có nhiều registry, chẳng hạn JMX và Prometheus, việc dùng registry chung được cấu hình theo mô hình composite cho phép meter được chuyển đến các registry phù hợp.
+Meters are registered through the `MeterRegistry` provided by Spring Boot. If the application has multiple registries, such as JMX and Prometheus, using the shared registry configured under the composite model allows meters to be forwarded to the appropriate registries.
 
-Có thể gắn tag chung để phân biệt service và môi trường:
+You can attach common tags to distinguish services and environments:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -186,29 +186,29 @@ class MetricsConfiguration {
 }
 ```
 
-Tag chung giúp lọc và phân biệt MBean của các ứng dụng hoặc môi trường. Chỉ dùng các tag có tập giá trị hữu hạn. Tag chứa request ID, user ID hoặc mã giao dịch duy nhất có thể làm số lượng MBean tăng rất nhanh.
+Common tags help filter and distinguish MBeans across applications or environments. Only use tags with a bounded set of values. Tags containing request IDs, user IDs, or unique transaction codes can cause the number of MBeans to grow very rapidly.
 
-## 6. Dùng JConsole để quan sát metrics
+## 6. Using JConsole to Observe Metrics
 
-JConsole là công cụ đi kèm JDK để kết nối đến MBean Server và duyệt các MBean.
+JConsole is a tool bundled with the JDK to connect to an MBean Server and browse MBeans.
 
-Để kiểm tra ứng dụng đang chạy trên cùng máy:
+To inspect an application running on the same machine:
 
-1. Khởi động ứng dụng có JMX registry.
-2. Chạy lệnh `jconsole` từ JDK tương thích.
-3. Chọn tiến trình Java của ứng dụng trong danh sách Local Process.
-4. Chọn tab **MBeans**.
-5. Tìm domain đã cấu hình, ví dụ `com.example.orders.metrics`.
-6. Mở MBean tương ứng với metric cần quan sát.
-7. Đọc các attribute và kiểm tra giá trị thay đổi khi ứng dụng thực hiện thao tác.
+1. Start the application with the JMX registry enabled.
+2. Run the `jconsole` command from a compatible JDK.
+3. Select the application's Java process in the Local Process list.
+4. Select the **MBeans** tab.
+5. Find the configured domain, for example `com.example.orders.metrics`.
+6. Open the MBean corresponding to the metric you want to observe.
+7. Read the attributes and verify that values change as the application performs operations.
 
-Ví dụ, sau khi gọi API tạo đơn hàng, Counter `orders.created` cần phản ánh lần ghi nhận mới theo semantics của registry. Khi chạy thao tác xử lý đơn hàng, các thuộc tính Timer sẽ thay đổi theo chu kỳ cập nhật của registry.
+For example, after calling an order creation API, the `orders.created` Counter should reflect the new recording according to the registry's semantics. When running order processing operations, the Timer attributes will change according to the registry's update interval.
 
-JConsole cũng cho phép quan sát các domain JVM như `java.lang`, trong đó có memory, thread và garbage collector. Không nhầm các MBean runtime có sẵn của JVM với MBean metrics do Micrometer đăng ký.
+JConsole also lets you observe JVM domains such as `java.lang`, which include memory, threads, and garbage collectors. Do not confuse built-in JVM runtime MBeans with metrics MBeans registered by Micrometer.
 
-## 7. Truy vấn MBean bằng Java
+## 7. Querying MBeans with Java
 
-Có thể duyệt MBean trực tiếp từ platform MBean Server trong cùng JVM:
+You can browse MBeans directly from the platform MBean Server within the same JVM:
 
 ```java
 import java.lang.management.ManagementFactory;
@@ -256,13 +256,13 @@ public class JmxInspector {
 }
 ```
 
-Ví dụ dùng `MBeanInfo` để khám phá attribute thay vì hardcode tên thuộc tính. Điều này hữu ích vì cách ánh xạ meter sang ObjectName và attribute có thể khác theo phiên bản hoặc cấu hình registry.
+This example uses `MBeanInfo` to discover attributes instead of hardcoding attribute names. This is useful because how meters map to ObjectNames and attributes can vary by registry version or configuration.
 
-Đoạn code dùng platform MBean Server của chính JVM đang chạy. Nếu muốn truy vấn một JVM từ tiến trình khác, cần tạo JMX connection từ xa bằng `JMXConnectorFactory` và một `JMXServiceURL` phù hợp.
+The snippet uses the platform MBean Server of the currently running JVM. If you want to query a JVM from another process, you need to create a remote JMX connection using `JMXConnectorFactory` and an appropriate `JMXServiceURL`.
 
-## 8. Kết nối JMX từ xa
+## 8. Remote JMX Connections
 
-JMX remote thường dùng RMI để client kết nối đến MBean Server của tiến trình Java. JVM cần được khởi chạy với cấu hình remote management phù hợp. Ví dụ các tùy chọn cơ bản:
+Remote JMX typically uses RMI for clients to connect to a Java process's MBean Server. The JVM must be launched with appropriate remote management options. Example basic options:
 
 ```text
 -Dcom.sun.management.jmxremote
@@ -273,28 +273,28 @@ JMX remote thường dùng RMI để client kết nối đến MBean Server củ
 -Djava.rmi.server.hostname=<private-reachable-hostname>
 ```
 
-Các tùy chọn trên chỉ là phần khung cấu hình. Môi trường triển khai cần cấu hình tài khoản, password/access file hoặc cơ chế xác thực phù hợp, chứng chỉ TLS, truststore/keystore, firewall và hostname mà client có thể truy cập. RMI có thể cần cả registry port và RMI server port được mở đúng cách.
+The options above are only a configuration skeleton. Deployment environments must configure accounts, password/access files or an appropriate authentication mechanism, TLS certificates, truststore/keystore, firewalls, and a hostname reachable by clients. RMI may require both the registry port and the RMI server port to be opened properly.
 
-URL kết nối thường có dạng:
+The connection URL typically has the form:
 
 ```text
 service:jmx:rmi:///jndi/rmi://<host>:9010/jmxrmi
 ```
 
-Có thể nhập URL này vào JConsole ở chế độ Remote Process. Với môi trường container hoặc Kubernetes, cần đặc biệt chú ý địa chỉ RMI mà JVM công bố và ánh xạ port từ bên ngoài vào container.
+You can enter this URL into JConsole in Remote Process mode. In container or Kubernetes environments, pay special attention to the RMI address advertised by the JVM and external-to-container port mapping.
 
-Không nên mở JMX remote trực tiếp ra Internet hoặc mạng người dùng. JMX cho phép truy cập thông tin nội bộ và có thể cho phép gọi thao tác quản trị tùy MBean được công bố. Chỉ cho phép truy cập từ mạng quản trị đáng tin cậy, bật xác thực và TLS, giới hạn nguồn kết nối bằng firewall hoặc network policy, và dùng tài khoản có quyền tối thiểu.
+Do not expose remote JMX directly to the Internet or user networks. JMX grants access to internal information and may allow invoking administrative operations depending on the published MBeans. Only allow access from trusted management networks, enable authentication and TLS, restrict connection sources via firewalls or network policies, and use least-privilege accounts.
 
-## 9. Phân biệt Micrometer JMX registry và Actuator JMX endpoints
+## 9. Distinguishing Micrometer JMX Registry and Actuator JMX Endpoints
 
-Spring Boot có hai cơ chế liên quan đến JMX nhưng mục đích khác nhau:
+Spring Boot has two JMX-related mechanisms with different purposes:
 
-| Cơ chế | Thành phần | Vai trò |
+| Mechanism | Component | Role |
 |---|---|---|
-| Metrics qua JMX | `micrometer-registry-jmx` và `JmxMeterRegistry` | Công bố Counter, Gauge, Timer và các meter khác thành MBean |
-| Actuator endpoint qua JMX | Spring Boot Actuator JMX exposure | Công bố endpoint quản trị như health hoặc info qua JMX |
+| Metrics via JMX | `micrometer-registry-jmx` and `JmxMeterRegistry` | Publishes Counter, Gauge, Timer, and other meters as MBeans |
+| Actuator endpoints via JMX | Spring Boot Actuator JMX exposure | Publishes management endpoints such as health or info over JMX |
 
-Ví dụ cấu hình Actuator endpoint exposure:
+Example Actuator endpoint exposure configuration:
 
 ```yaml
 management:
@@ -304,46 +304,46 @@ management:
         include: health,info
 ```
 
-Cấu hình này điều khiển endpoint Actuator nào được expose qua JMX. Nó không thay thế dependency `micrometer-registry-jmx` và cũng không tự bật metrics registry.
+This configuration controls which Actuator endpoints are exposed over JMX. It does not replace the `micrometer-registry-jmx` dependency and does not enable the metrics registry by itself.
 
-Ngược lại, thêm JMX registry không có nghĩa mọi endpoint Actuator đều được công bố. Hãy cấu hình hai cơ chế theo nhu cầu và chỉ expose những endpoint thực sự cần thiết.
+Conversely, adding the JMX registry does not mean all Actuator endpoints are published. Configure both mechanisms according to your needs and only expose the endpoints actually required.
 
-## 10. Domain, ObjectName và nguy cơ va chạm
+## 10. Domain, ObjectName, and Collision Risks
 
-JMX định danh MBean bằng `ObjectName`, gồm domain và các key properties. Micrometer dùng tên meter và tag để tạo định danh tương ứng.
+JMX identifies MBeans by `ObjectName`, consisting of a domain and key properties. Micrometer uses the meter name and tags to construct the corresponding identifier.
 
-Nếu hai meter trong cùng MBean Server tạo ra ObjectName trùng nhau, chúng có thể va chạm khi đăng ký. Điều này dễ xảy ra khi:
+If two meters in the same MBean Server produce identical ObjectNames, they can collide upon registration. This easily happens when:
 
-- Nhiều registry hoặc ApplicationContext cùng dùng một domain mặc định.
-- Hai ứng dụng cùng JVM có meter name và tag giống nhau.
-- Tag bị bỏ hoặc chuẩn hóa làm các meter nhập thành cùng danh tính.
-- Cấu hình domain không phân biệt các thành phần cùng chia sẻ MBean Server.
+- Multiple registries or ApplicationContexts share a default domain.
+- Two applications in the same JVM have identical meter names and tags.
+- Tags are dropped or normalized, causing meters to merge into the same identity.
+- Domain configuration does not distinguish components sharing the MBean Server.
 
-Để giảm rủi ro:
+To reduce risk:
 
-- Chọn domain riêng cho từng ứng dụng hoặc nhóm meter.
-- Dùng tên metric có ngữ nghĩa rõ ràng.
-- Giữ tag có tập giá trị giới hạn và có ích cho vận hành.
-- Kiểm tra ObjectName thực tế trong JConsole hoặc bằng MBean Server.
-- Tránh đăng ký nhiều meter khác loại dưới cùng danh tính.
+- Choose a dedicated domain for each application or meter group.
+- Use metric names with clear semantics.
+- Keep tags to a bounded set of operationally useful values.
+- Inspect actual ObjectNames in JConsole or via the MBean Server.
+- Avoid registering multiple meters of different types under the same identity.
 
-Tag trong JMX cũng có thể làm tăng số lượng MBean. Kiểm soát cardinality vì vậy quan trọng ngay cả khi chỉ dùng JMX trong một JVM.
+Tags in JMX can also increase the number of MBeans. Controlling cardinality is therefore important even when using JMX solely within a single JVM.
 
-## 11. JMX registry có lưu lịch sử metrics không?
+## 11. Does the JMX Registry Store Metric History?
 
-JMX registry công bố giá trị qua MBean Server để client đọc. Bản thân MBean Server không lưu chuỗi thời gian dài hạn và không cung cấp truy vấn lịch sử như Prometheus.
+The JMX registry publishes values via the MBean Server for clients to read. The MBean Server itself does not store long-term time series and does not provide historical queries like Prometheus.
 
-Nếu JConsole mở tại thời điểm hiện tại, công cụ hiển thị giá trị đang được công bố. Khi đóng công cụ, lịch sử không tự được lưu trong JVM. Muốn lưu lịch sử, cần một JMX collector hoặc agent định kỳ đọc MBean và gửi dữ liệu đến hệ thống lưu trữ.
+If JConsole is open at the current moment, the tool displays the values currently being published. When you close the tool, history is not automatically retained inside the JVM. To retain history, you need a JMX collector or agent that periodically reads MBeans and sends the data to a storage system.
 
-Cũng cần phân biệt giá trị hiện tại của Gauge với thống kê step của Counter hoặc Timer. Gauge phản ánh giá trị tại thời điểm đọc. Các meter step-based có thể cung cấp số liệu theo cửa sổ cấu hình. Hãy xem tên attribute, đơn vị và chu kỳ step để diễn giải đúng.
+You also need to distinguish the current value of a Gauge from step statistics of a Counter or Timer. A Gauge reflects the value at the time of reading. Step-based meters may provide measurements over the configured window. Check attribute names, units, and step intervals to interpret them correctly.
 
-Nếu mục tiêu là quan sát tập trung, lưu lịch sử, tính percentile trên nhiều replica và thiết lập alert, Prometheus hoặc OTLP registry thường phù hợp hơn. JMX vẫn có giá trị trong chẩn đoán trực tiếp một JVM và tích hợp với các công cụ quản trị Java truyền thống.
+If the goal is centralized observability, historical storage, computing percentiles across multiple replicas, and setting up alerts, Prometheus or an OTLP registry is usually more suitable. JMX remains valuable for live diagnostics of a single JVM and integration with traditional Java management tools.
 
-## 12. Vòng đời registry và MBean
+## 12. Registry and MBean Lifecycle
 
-Với Spring Boot, registry được quản lý theo vòng đời ApplicationContext. Khi ứng dụng dừng đúng cách, registry được đóng và các tài nguyên do nó quản lý được giải phóng.
+With Spring Boot, the registry is managed according to the ApplicationContext lifecycle. When the application shuts down cleanly, the registry is closed and resources it manages are released.
 
-Với ứng dụng Java độc lập, cần đóng registry khi kết thúc:
+With standalone Java applications, you must close the registry on exit:
 
 ```java
 import io.micrometer.core.instrument.Clock;
@@ -375,42 +375,41 @@ public class StandaloneMetrics implements AutoCloseable {
 }
 ```
 
-Nếu ứng dụng tạo nhiều registry thủ công, cần quản lý vòng đời của từng registry. Không tạo registry mới mỗi request hoặc mỗi lần xử lý nghiệp vụ. Đăng ký meter một lần và tái sử dụng registry trong suốt vòng đời thành phần.
+If an application creates multiple registries manually, it must manage the lifecycle of each one. Do not create a new registry per request or per business operation. Register meters once and reuse the registry throughout the component's lifecycle.
 
-## 13. Những lỗi thường gặp
+## 13. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra hoặc xử lý |
+| Symptom | Possible cause | How to check or resolve |
 |---|---|---|
-| Không thấy domain metrics trong JConsole | Chưa có JMX registry hoặc registry chưa đăng ký meter | Kiểm tra dependency runtime, cấu hình và MBean Server |
-| Thấy JVM MBeans nhưng không thấy Micrometer MBeans | JVM JMX đang bật nhưng Micrometer JMX registry chưa được cấu hình | Thêm `micrometer-registry-jmx` và xác minh registry |
-| MBean domain bị trùng | Nhiều thành phần dùng cùng domain và ObjectName | Đặt domain riêng và kiểm tra ObjectName |
-| Giá trị Counter thay đổi theo từng khoảng | Registry đang dùng semantics step-based | Kiểm tra `step` và loại meter |
-| Không kết nối được JMX remote | Sai hostname, port RMI, firewall hoặc cấu hình TLS/auth | Kiểm tra cả registry port và RMI server port |
-| Kết nối được nhưng không đọc được MBean | Quyền truy cập hoặc MBean không có attribute cần đọc | Kiểm tra MBeanInfo và quyền tài khoản |
-| Số MBean tăng bất thường | Tag cardinality cao hoặc meter được tạo liên tục | Chuẩn hóa tag và đăng ký meter ổn định |
-| Không thấy lịch sử metrics | MBean Server không phải time-series database | Dùng collector hoặc backend lưu trữ |
+| Metrics domain not visible in JConsole | Missing JMX registry or no meters registered yet | Check runtime dependency, configuration, and MBean Server |
+| JVM MBeans visible but Micrometer MBeans missing | JVM JMX is enabled but Micrometer JMX registry is not configured | Add `micrometer-registry-jmx` and verify the registry |
+| MBean domain collision | Multiple components using the same domain and ObjectName | Set distinct domains and check ObjectNames |
+| Counter value changes in intervals | Registry is using step-based semantics | Check `step` and meter type |
+| Cannot connect via remote JMX | Wrong hostname, RMI port, firewall, or TLS/auth config | Check both registry port and RMI server port |
+| Connected but cannot read MBean | Access permissions or MBean lacks readable attributes | Check MBeanInfo and account permissions |
+| MBean count grows abnormally | High tag cardinality or meters created continuously | Normalize tags and register stable meters |
+| No metric history visible | MBean Server is not a time-series database | Use a collector or storage backend |
 
-## 14. Checklist triển khai JMX registry
+## 14. JMX Registry Implementation Checklist
 
-- [ ] Thêm `micrometer-registry-jmx` vào runtime classpath.
-- [ ] Xác nhận Spring Boot hoặc ứng dụng độc lập tạo `JmxMeterRegistry`.
-- [ ] Chọn domain riêng, có ý nghĩa.
-- [ ] Chọn `step` phù hợp với nhu cầu cập nhật.
-- [ ] Đăng ký meter một lần và tái sử dụng registry.
-- [ ] Dùng tag có tập giá trị hữu hạn để kiểm soát số lượng MBean.
-- [ ] Kiểm tra MBean bằng JConsole hoặc một JMX client.
-- [ ] Kiểm tra ObjectName, attribute, đơn vị và semantics của meter.
-- [ ] Phân biệt metrics registry với Actuator JMX endpoint exposure.
-- [ ] Nếu dùng JMX remote, bật xác thực, TLS và giới hạn mạng truy cập.
-- [ ] Đóng registry đúng vòng đời ứng dụng.
-- [ ] Dùng backend tập trung nếu cần lịch sử, dashboard và alert trên nhiều JVM.
+- [ ] Add `micrometer-registry-jmx` to the runtime classpath.
+- [ ] Verify Spring Boot or the standalone application creates `JmxMeterRegistry`.
+- [ ] Choose a distinct, meaningful domain.
+- [ ] Choose a `step` appropriate for update requirements.
+- [ ] Register meters once and reuse the registry.
+- [ ] Use tags with a bounded set of values to control MBean count.
+- [ ] Inspect MBeans using JConsole or a JMX client.
+- [ ] Verify ObjectName, attributes, units, and meter semantics.
+- [ ] Distinguish the metrics registry from Actuator JMX endpoint exposure.
+- [ ] If using remote JMX, enable authentication, TLS, and restrict network access.
+- [ ] Close the registry properly in alignment with the application lifecycle.
+- [ ] Use a centralized backend if history, dashboards, and alerts across multiple JVMs are needed.
 
-Micrometer JMX registry đưa metrics của ứng dụng vào MBean Server để các công cụ quản trị JVM quan sát trực tiếp. Cấu hình đúng domain, step và tag giúp MBean dễ tìm, dễ diễn giải và tránh va chạm. JMX đặc biệt hữu ích khi điều tra một tiến trình Java; với nhu cầu tổng hợp nhiều instance và lưu lịch sử, hãy chuyển metrics đến một backend tập trung phù hợp.
+The Micrometer JMX registry brings application metrics into the MBean Server for direct observation by JVM management tools. Proper configuration of domain, step, and tags makes MBeans easy to locate, interpret, and free of collisions. JMX is especially useful when investigating a single Java process; for aggregating across multiple instances and retaining history, forward metrics to an appropriate centralized backend.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer JMX Registry](https://docs.micrometer.io/micrometer/reference/implementations/jmx.html) — cấu hình và sử dụng JMX registry.
-- [Micrometer JmxMeterRegistry API](https://javadoc.io/doc/io.micrometer/micrometer-registry-jmx/latest/io/micrometer/jmx/JmxMeterRegistry.html) — API registry JMX.
-- [Java Management Extensions (JMX) Technology](https://docs.oracle.com/javase/8/docs/technotes/guides/jmx/) — kiến trúc MBean, MBean Server và JMX client.
-- [Java Monitoring and Management Using JMX](https://docs.oracle.com/en/java/javase/21/management/monitoring-and-management-using-jmx-technology.html) — quản trị và giám sát JVM bằng JMX.
-
+- [Micrometer JMX Registry](https://docs.micrometer.io/micrometer/reference/implementations/jmx.html) — configuring and using the JMX registry.
+- [Micrometer JmxMeterRegistry API](https://javadoc.io/doc/io.micrometer/micrometer-registry-jmx/latest/io/micrometer/jmx/JmxMeterRegistry.html) — JMX registry API.
+- [Java Management Extensions (JMX) Technology](https://docs.oracle.com/javase/8/docs/technotes/guides/jmx/) — MBean, MBean Server, and JMX client architecture.
+- [Java Monitoring and Management Using JMX](https://docs.oracle.com/en/java/javase/21/management/monitoring-and-management-using-jmx-technology.html) — administering and monitoring the JVM with JMX.

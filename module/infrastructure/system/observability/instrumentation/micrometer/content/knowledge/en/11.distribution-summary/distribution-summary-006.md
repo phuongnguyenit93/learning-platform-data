@@ -1,24 +1,24 @@
-# Đặt ngưỡng serviceLevelObjectives cho đại lượng đã được chuẩn hóa
+# Setting serviceLevelObjectives Thresholds for Normalized Quantities
 
-`DistributionSummary` dùng để ghi nhận phân phối của những đại lượng dạng số không phải thời gian, chẳng hạn kích thước payload, số bản ghi trong một batch, số byte đọc hoặc dung lượng tệp. Khi cần biết bao nhiêu quan sát nằm dưới một ngưỡng vận hành, có thể cấu hình các ranh giới bằng `serviceLevelObjectives(...)`.
+`DistributionSummary` is used to record the distribution of non-time numeric quantities, such as payload size, number of records in a batch, bytes read, or file size. When you need to know how many observations fall below an operational threshold, you can configure boundaries using `serviceLevelObjectives(...)`.
 
-Điều kiện quan trọng là mọi giá trị được ghi nhận và mọi ngưỡng phải dùng cùng một đơn vị chuẩn. Ví dụ, nếu kích thước payload được chuẩn hóa về byte, hãy ghi mọi payload bằng byte và đặt ngưỡng SLO cũng bằng byte. Việc cấu hình ranh giới chỉ giúp registry xuất các bucket cần thiết; tỷ lệ mục tiêu như 99% quan sát dưới 10 KiB vẫn phải được tính và đánh giá ở hệ thống giám sát.
+The critical condition is that all recorded values and all thresholds must use the same standard unit. For example, if payload size is normalized to bytes, record every payload in bytes and set SLO thresholds in bytes as well. Configuring boundaries only causes the registry to export the needed buckets; target ratios such as 99% of observations under 10 KiB still must be computed and evaluated in the monitoring system.
 
-## Chọn đại lượng và đơn vị chuẩn
+## Choosing the Quantity and Standard Unit
 
-Trước khi đặt ngưỡng, xác định chính xác đại lượng mà summary đại diện. Một metric chỉ nên chứa một loại đại lượng có cùng ý nghĩa và cùng đơn vị.
+Before setting thresholds, identify the exact quantity the summary represents. A single metric should contain only one kind of quantity with the same meaning and the same unit.
 
-| Đại lượng | Đơn vị chuẩn gợi ý | Ví dụ ngưỡng |
+| Quantity | Suggested Standard Unit | Threshold Examples |
 |---|---|---|
-| Kích thước HTTP payload | byte | 1 KiB, 10 KiB, 100 KiB |
-| Kích thước tệp | byte | 1 MiB, 10 MiB, 100 MiB |
-| Số bản ghi trong batch | record | 100, 500, 1.000 record |
-| Số phần tử trong một trang kết quả | item | 10, 25, 50 item |
-| Số byte đọc hoặc ghi | byte | 4 KiB, 64 KiB, 1 MiB |
+| HTTP payload size | byte | 1 KiB, 10 KiB, 100 KiB |
+| File size | byte | 1 MiB, 10 MiB, 100 MiB |
+| Records in batch | record | 100, 500, 1,000 records |
+| Items on a result page | item | 10, 25, 50 items |
+| Bytes read or written | byte | 4 KiB, 64 KiB, 1 MiB |
 
-Không ghi một số đo bằng KiB rồi ghi số đo tiếp theo bằng byte vào cùng một summary. Backend sẽ coi chúng là cùng một thang đo và kết quả phân phối không còn ý nghĩa. Cũng không dùng `DistributionSummary` để đo thời gian; thời lượng thuộc về `Timer`.
+Do not record one measurement in KiB and the next in bytes into the same summary. The backend will treat them as the same scale and the distribution result becomes meaningless. Also do not use `DistributionSummary` to measure time; durations belong to `Timer`.
 
-Ví dụ, Java `byte[].length` và `Files.size(path)` trả về kích thước theo byte. Nếu đầu vào đến từ một API báo kích thước theo KiB, hãy chuyển đổi trước khi gọi `record(...)`:
+For example, Java's `byte[].length` and `Files.size(path)` return sizes in bytes. If an input comes from an API reporting sizes in KiB, convert before calling `record(...)`:
 
 ```java
 private static final double BYTES_PER_KIB = 1024.0;
@@ -28,11 +28,11 @@ double sizeInBytes = sizeInKiB * BYTES_PER_KIB;
 payloadSummary.record(sizeInBytes);
 ```
 
-Phân biệt KiB với kB và MiB với MB khi thiết kế ngưỡng. Theo quy ước nhị phân, 1 KiB = 1.024 byte và 1 MiB = 1.024 KiB. Nếu hệ thống nghiệp vụ dùng đơn vị thập phân, hãy dùng đúng hệ số đó và thể hiện rõ trong tên hoặc mô tả metric.
+Distinguish KiB from kB and MiB from MB when designing thresholds. Under binary conventions, 1 KiB = 1,024 bytes and 1 MiB = 1,024 KiB. If the business system uses decimal units, use the exact matching factor and state it clearly in the metric name or description.
 
-## Đăng ký DistributionSummary với SLO boundaries
+## Registering DistributionSummary with SLO Boundaries
 
-Micrometer cho phép cấu hình các ranh giới SLO bằng `serviceLevelObjectives(...)`. Với payload, có thể chuẩn hóa về byte và đặt các ranh giới 1 KiB, 10 KiB và 100 KiB:
+Micrometer lets you configure SLO boundaries via `serviceLevelObjectives(...)`. For payloads, you can normalize to bytes and set boundaries at 1 KiB, 10 KiB, and 100 KiB:
 
 ```java
 import io.micrometer.core.instrument.DistributionSummary;
@@ -47,7 +47,7 @@ public class PayloadMetrics {
 
     public PayloadMetrics(MeterRegistry registry) {
         this.payloadSize = DistributionSummary.builder("http.request.payload.size")
-                .description("Kích thước HTTP request payload")
+                .description("HTTP request payload size")
                 .baseUnit("bytes")
                 .serviceLevelObjectives(
                         1 * BYTES_PER_KIB,
@@ -62,42 +62,42 @@ public class PayloadMetrics {
 }
 ```
 
-`baseUnit("bytes")` mô tả đơn vị của metric cho registry và hệ thống nhận. Nó không tự chuyển đổi giá trị truyền vào `record(...)`; code vẫn phải ghi số byte. Các ngưỡng trong `serviceLevelObjectives(...)` cũng được hiểu theo chính thang giá trị đó.
+`baseUnit("bytes")` describes the metric unit to the registry and receiving system. It does not automatically convert values passed to `record(...)`; code must still record byte counts. Thresholds in `serviceLevelObjectives(...)` are interpreted on that same value scale as well.
 
-Sau khi đăng ký, mỗi lần gọi `record(...)` thêm một quan sát vào phân phối. `count()` cho biết số quan sát đã ghi nhận, `totalAmount()` cho biết tổng các giá trị và `max()` cho biết giá trị lớn nhất được giữ theo cơ chế thống kê của registry. Các phép đo này không tự phân loại dữ liệu thành các nhóm nghiệp vụ; bucket SLO cung cấp ranh giới để backend đếm số quan sát nằm trong từng khoảng.
+After registration, each call to `record(...)` adds an observation to the distribution. `count()` gives the number of recorded observations, `totalAmount()` gives the sum of values, and `max()` gives the largest value retained under the registry's statistical mechanism. These measurements do not automatically classify data into business groups; SLO buckets provide boundaries for the backend to count observations falling into each interval.
 
-## SLO boundary không phải tỷ lệ mục tiêu
+## SLO Boundaries Are Not Target Percentages
 
-Tên `serviceLevelObjectives(...)` dễ khiến người đọc nghĩ rằng chỉ cần truyền ngưỡng là đã định nghĩa xong SLO. Thực tế, danh sách truyền vào là các ranh giới phân phối cần xuất, không phải phần trăm mục tiêu và cũng không tự tạo cảnh báo.
+The name `serviceLevelObjectives(...)` can lead readers to think that passing thresholds completes the SLO definition. In reality, the passed list specifies distribution boundaries to export, not target percentages, and it does not automatically create alerts.
 
-Ví dụ:
+Example:
 
 ```java
 .serviceLevelObjectives(1_024, 10_240, 102_400)
 ```
 
-Đoạn cấu hình tạo các ranh giới tương ứng 1 KiB, 10 KiB và 100 KiB khi giá trị được ghi bằng byte. Nó không có nghĩa 99% payload phải nhỏ hơn 10 KiB. Mục tiêu 99% là chính sách vận hành cần được đánh giá bằng tỷ lệ quan sát đạt ngưỡng trong một cửa sổ thời gian.
+This configuration creates boundaries corresponding to 1 KiB, 10 KiB, and 100 KiB when values are recorded in bytes. It does not mean 99% of payloads must be smaller than 10 KiB. The 99% target is an operational policy that must be evaluated by the ratio of observations meeting the threshold over a time window.
 
-Một định nghĩa có thể kiểm chứng cần nêu cả hai phần:
+A testable definition needs to state both parts:
 
-- **Ranh giới đo:** ví dụ payload không vượt quá 10 KiB, tương đương 10.240 byte.
-- **Mục tiêu dịch vụ:** ví dụ ít nhất 99% request trong cửa sổ 5 phút có payload không vượt quá ranh giới đó.
+- **Measurement boundary:** e.g., payload does not exceed 10 KiB, equal to 10,240 bytes.
+- **Service objective:** e.g., at least 99% of requests in a 5-minute window have payloads not exceeding that boundary.
 
-Ranh giới được cấu hình ở instrumentation; tỷ lệ và cửa sổ đánh giá được cấu hình trong truy vấn, dashboard hoặc hệ thống cảnh báo.
+Boundaries are configured in instrumentation; percentages and evaluation windows are configured in queries, dashboards, or alerting systems.
 
-## Cách đọc bucket SLO
+## How to Read SLO Buckets
 
-Với histogram kiểu Prometheus, bucket có nhãn `le` biểu diễn giới hạn trên. Bucket là bucket tích lũy: bucket `le="10240"` bao gồm tất cả quan sát có giá trị nhỏ hơn hoặc bằng 10.240 byte, kể cả những quan sát đã nằm trong các bucket nhỏ hơn.
+With Prometheus-style histograms, buckets carry an `le` label representing the upper limit. Buckets are cumulative: the `le="10240"` bucket includes all observations less than or equal to 10,240 bytes, including observations already counted in smaller buckets.
 
-Giả sử trong một khoảng thời gian có 10.000 payload được ghi nhận và 9.850 payload không vượt quá 10 KiB. Tỷ lệ đạt ngưỡng là:
+Suppose during an interval 10,000 payloads are recorded and 9,850 payloads do not exceed 10 KiB. The threshold compliance ratio is:
 
 \[
 \frac{9.850}{10.000} = 0{,}985 = 98{,}5\%
 \]
 
-Nếu mục tiêu là 99%, tỷ lệ 98,5% trong cửa sổ đó chưa đạt mục tiêu. Chỉ nhìn số lượng bucket mà không chia cho tổng số quan sát sẽ không cho biết tỷ lệ đạt ngưỡng khi lưu lượng thay đổi.
+If the target is 99%, a 98.5% ratio in that window has not met the objective. Looking only at the bucket count without dividing by total observations will not show the compliance ratio when traffic changes.
 
-Với tên metric minh họa được Prometheus chuẩn hóa thành `http_request_payload_size_bytes`, có thể tính tỷ lệ payload không vượt quá 10 KiB như sau:
+With the illustrative metric name normalized by Prometheus to `http_request_payload_size_bytes`, you can calculate the ratio of payloads not exceeding 10 KiB as follows:
 
 ```promql
 sum by (service) (
@@ -109,33 +109,33 @@ sum by (service) (
 )
 ```
 
-Truy vấn lấy tốc độ tăng của bucket 10 KiB chia cho tốc độ tăng tổng số quan sát trong cùng cửa sổ 5 phút. Kết quả là tỷ lệ từ 0 đến 1; nhân 100 nếu dashboard muốn hiển thị phần trăm. Tên metric và cách biểu diễn chuỗi `le` phụ thuộc Prometheus registry cùng quy tắc chuẩn hóa tên. Hãy kiểm tra endpoint exposition thực tế và thay tên hoặc giá trị `le` nếu registry xuất khác.
+The query divides the rate of increase of the 10 KiB bucket by the rate of increase of total observations in the same 5-minute window. The result is a ratio from 0 to 1; multiply by 100 if the dashboard should display a percentage. Metric names and `le` string representations depend on the Prometheus registry and naming conversion rules. Inspect the actual exposition endpoint and adjust the name or `le` value if the registry exports differently.
 
-Nếu muốn kiểm tra mục tiêu 99%, có thể tạo điều kiện cảnh báo khi tỷ lệ nhỏ hơn `0.99` trong thời gian đủ dài để tránh phản ứng với một vài mẫu biến động. Cần kết hợp chính sách lưu lượng tối thiểu: khi không có request, mẫu số bằng không hoặc không có chuỗi, nên không diễn giải trường hợp đó thành tỷ lệ đạt 0%.
+To check a 99% target, you can trigger an alert condition when the ratio falls below `0.99` for long enough to avoid reacting to a few fluctuating samples. Combine this with a minimum traffic policy: when there are no requests, the denominator is zero or the series is absent, so do not interpret that case as a 0% compliance rate.
 
-## Chọn các ngưỡng có ý nghĩa vận hành
+## Choosing Operationally Meaningful Thresholds
 
-Các ranh giới nên xuất phát từ quyết định mà đội vận hành cần đưa ra. Không nên chọn một dãy số tùy ý chỉ để biểu đồ có nhiều cột. Với payload HTTP, có thể đặt ngưỡng để phân biệt request nhỏ, thông thường và lớn:
+Boundaries should stem from decisions the operations team needs to make. Avoid picking an arbitrary series of numbers just to give charts more bars. For HTTP payloads, you can set thresholds to distinguish small, typical, and large requests:
 
-| Ranh giới | Giá trị theo byte | Câu hỏi vận hành |
+| Boundary | Value in Bytes | Operational Question |
 |---|---:|---|
-| 1 KiB | 1.024 | Bao nhiêu payload rất nhỏ? |
-| 10 KiB | 10.240 | Bao nhiêu payload nằm trong kích thước thông thường? |
-| 100 KiB | 102.400 | Bao nhiêu payload vượt mức thông thường? |
-| 1 MiB | 1.048.576 | Bao nhiêu payload lớn có thể tạo áp lực bộ nhớ hoặc mạng? |
+| 1 KiB | 1,024 | How many payloads are very small? |
+| 10 KiB | 10,240 | How many payloads are within typical size? |
+| 100 KiB | 102,400 | How many payloads exceed typical size? |
+| 1 MiB | 1,048,576 | How many large payloads may create memory or network pressure? |
 
-Nếu ứng dụng có giới hạn request body 256 KiB, có thể thêm ranh giới tại 256 KiB để đo trực tiếp số quan sát chạm hoặc vượt giới hạn đó. Tuy nhiên, bucket `le` đếm giá trị nhỏ hơn hoặc bằng ngưỡng; để đếm giá trị lớn hơn ngưỡng, cần lấy tổng quan sát trừ bucket tương ứng hoặc dùng bucket cao hơn cùng logic truy vấn phù hợp.
+If the application has a 256 KiB request body limit, you can add a boundary at 256 KiB to directly measure observations reaching or exceeding that limit. However, `le` buckets count values less than or equal to the threshold; to count values greater than the threshold, subtract the corresponding bucket from total observations or use a higher bucket with matching query logic.
 
-Các ranh giới cần bao phủ vùng dữ liệu mà dashboard và cảnh báo sử dụng. Nếu tất cả payload đều nhỏ hơn 1 KiB, những bucket từ 100 KiB trở lên không giúp nhiều cho việc phân tích chi tiết. Nếu payload có thể lên đến hàng chục MiB, chỉ đặt ngưỡng tối đa 100 KiB sẽ không giúp phân biệt vùng kích thước lớn.
+Boundaries should cover the data region used by dashboards and alerts. If all payloads are under 1 KiB, buckets from 100 KiB upward do not help much for detailed analysis. If payloads can reach tens of MiB, setting a maximum threshold of 100 KiB will not distinguish the large-size region.
 
-## Chuẩn hóa trước khi ghi nhận
+## Normalizing Before Recording
 
-Việc chuẩn hóa nên diễn ra tại ranh giới nhận dữ liệu, trước khi gọi `record(...)`. Không nên phụ thuộc vào định dạng đầu vào của từng client.
+Normalization should occur at the data-ingestion boundary, before calling `record(...)`. Do not rely on each client's input format.
 
 ```java
 public void recordUpload(long size, SizeUnit unit) {
     if (size < 0) {
-        throw new IllegalArgumentException("Kích thước không được âm");
+        throw new IllegalArgumentException("Size must not be negative");
     }
 
     long sizeInBytes = switch (unit) {
@@ -154,13 +154,13 @@ enum SizeUnit {
 }
 ```
 
-`Math.multiplyExact(...)` phát hiện tràn số khi chuyển đổi số nguyên. Nếu đầu vào có thể là số thập phân, dùng phép tính `double` có kiểm soát và xác thực miền giá trị trước khi ghi nhận. Không âm thầm đổi đơn vị theo phỏng đoán từ tên trường hoặc định dạng chuỗi.
+`Math.multiplyExact(...)` detects integer overflow during conversion. If input can be fractional, use controlled `double` arithmetic and validate the value range before recording. Do not silently change units by guessing from field names or string formats.
 
-Với batch size, đơn vị chuẩn có thể là `records` thay vì byte. Hãy dùng một metric khác cho số bản ghi và không tái sử dụng `upload.size` để ghi cả byte lẫn record. Tên, mô tả và base unit nên giúp người đọc hiểu đại lượng mà không phải suy đoán.
+For batch size, the standard unit may be `records` instead of bytes. Use a separate metric for record count and do not reuse `upload.size` to record both bytes and records. The name, description, and base unit should let readers understand the quantity without guessing.
 
-## Kết hợp SLO buckets với thống kê phân phối
+## Combining SLO Buckets with Distribution Statistics
 
-SLO boundaries hữu ích khi có một số ngưỡng cụ thể cần đếm. Nếu cần phân tích phân phối rộng hơn hoặc ước lượng percentile, có thể cân nhắc bật percentile histogram:
+SLO boundaries are useful when there are specific thresholds to count. If you need broader distribution analysis or quantile estimation, consider enabling percentile histograms:
 
 ```java
 DistributionSummary summary = DistributionSummary.builder("batch.size")
@@ -170,27 +170,27 @@ DistributionSummary summary = DistributionSummary.builder("batch.size")
         .register(registry);
 ```
 
-`serviceLevelObjectives(...)` bổ sung các ranh giới quan trọng cho mục tiêu vận hành. `publishPercentileHistogram()` yêu cầu xuất histogram có các bucket phù hợp để backend ước lượng percentile. Hai cấu hình phục vụ mục đích liên quan nhưng khác nhau: SLO boundaries bảo đảm các ngưỡng được quan sát; histogram percentile hỗ trợ phân tích phân phối rộng hơn. Chúng có thể làm tăng số chuỗi thời gian, nên chỉ bật khi dashboard hoặc cảnh báo thực sự cần.
+`serviceLevelObjectives(...)` adds important boundaries for operational objectives. `publishPercentileHistogram()` requests exporting a histogram with buckets suitable for backend quantile estimation. The two settings serve related but distinct purposes: SLO boundaries ensure specific thresholds are observed; percentile histograms support broader distribution analysis. They can increase time series count, so enable them only when dashboards or alerts actually need them.
 
-Percentile tính tại client và percentile tính từ histogram ở backend cũng có đặc tính khác nhau. Giá trị percentile được tính riêng ở từng JVM không thể cộng hoặc lấy trung bình để thành percentile toàn dịch vụ. Histogram bucket có thể được gộp giữa các instance nếu cùng cấu hình và backend hỗ trợ phép tổng hợp.
+Client-side computed percentiles and backend histogram-computed percentiles also have different properties. Percentile values calculated individually in each JVM cannot be summed or averaged into a service-wide percentile. Histogram buckets can be merged across instances if configurations match and the backend supports aggregation.
 
-## Cardinality và chi phí của bucket
+## Bucket Cardinality and Cost
 
-Mỗi tổ hợp tên metric và tag tạo một meter trong registry. Khi summary xuất histogram, mỗi bucket có thể tạo thêm một chuỗi ở backend cho mỗi tổ hợp tag và mỗi instance. Vì vậy số chuỗi tăng theo số ranh giới, số tổ hợp tag và số instance.
+Each combination of metric name and tags creates a meter in the registry. When a summary exports histograms, each bucket can create an additional series in the backend for each tag combination and each instance. Thus series count grows with the number of boundaries, tag combinations, and instances.
 
-Ví dụ, một summary có 5 ranh giới SLO và 4 tổ hợp tag được xuất từ 6 instance có thể tạo tối thiểu khoảng:
+For example, a summary with 5 SLO boundaries and 4 tag combinations exported from 6 instances can create at least around:
 
 \[
-5 \times 4 \times 6 = 120\text{ chuỗi bucket}
+5 \times 4 \times 6 = 120\text{ bucket series}
 \]
 
-Con số thực tế có thể cao hơn vì registry còn xuất bucket `+Inf`, `_count`, `_sum`, các bucket histogram bổ sung và các measurement khác. Tên metric, cách xuất và filter của backend cũng ảnh hưởng kết quả.
+The actual number may be higher because the registry also exports the `+Inf` bucket, `_count`, `_sum`, additional histogram buckets, and other measurements. Metric names, export behavior, and backend filters also affect the total.
 
-Tag như `endpoint`, `region` hoặc `content_type` chỉ nên dùng khi tập giá trị được kiểm soát. Không dùng `fileName`, `userId`, `requestId` hoặc ID tài nguyên làm tag. Các giá trị đó có thể tạo số tổ hợp rất lớn và làm chi phí ingest tăng nhanh.
+Tags such as `endpoint`, `region`, or `content_type` should only be used when value sets are controlled. Do not use `fileName`, `userId`, `requestId`, or resource IDs as tags. Those values can create huge combination counts and cause ingestion costs to rise rapidly.
 
-## Kiểm thử ngưỡng SLO
+## Testing SLO Thresholds
 
-Có thể kiểm tra phần ghi nhận bằng `SimpleMeterRegistry`:
+Recording behavior can be verified with `SimpleMeterRegistry`:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -221,32 +221,32 @@ class PayloadMetricsTest {
 }
 ```
 
-Test này xác nhận ba giá trị đều được ghi theo byte và tổng số cùng tổng lượng đúng. `SimpleMeterRegistry` hữu ích để kiểm tra API instrumentation, nhưng không chứng minh Prometheus đã xuất đúng bucket. Để kiểm tra SLO bucket thực tế, cần dùng registry/backend tương ứng và xác nhận exposition có các ranh giới đã cấu hình.
+This test confirms that all three values are recorded in bytes and both count and total amount are correct. `SimpleMeterRegistry` is useful for testing the instrumentation API, but does not prove Prometheus exported the right buckets. To verify actual SLO buckets, use the corresponding registry/backend and confirm that the exposition contains the configured boundaries.
 
-Khi kiểm thử chuyển đổi đơn vị, thêm các trường hợp ở đúng ranh giới và hai phía của ranh giới, ví dụ 10.239 byte, 10.240 byte và 10.241 byte. Điều này giúp phát hiện lỗi chuyển đổi hoặc sai đơn vị. Với query SLO, kiểm tra cả mẫu số bằng không và trường hợp không có dữ liệu.
+When testing unit conversions, include cases right at and on both sides of the boundary—for example, 10,239 bytes, 10,240 bytes, and 10,241 bytes. This helps catch conversion bugs or wrong units. For SLO queries, also test zero denominators and missing data cases.
 
-## Lỗi thường gặp
+## Common Pitfalls
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Fix |
 |---|---|---|
-| Tỷ lệ dưới ngưỡng gần 0% dù payload nhỏ | Ghi giá trị bằng byte nhưng đặt SLO bằng KiB | Chuẩn hóa cả giá trị và ranh giới về cùng đơn vị |
-| Bucket không xuất hiện | Registry/exporter không xuất histogram hoặc cấu hình chưa được áp dụng | Kiểm tra exposition và khả năng hỗ trợ histogram của registry |
-| SLO đạt 100% nhưng vẫn có payload quá lớn | Ngưỡng được chọn quá cao hoặc query lọc sai metric/tag | Đối chiếu phân phối thực tế và kiểm tra label `le` |
-| Tỷ lệ SLO nhảy mạnh khi lưu lượng thấp | Mẫu số nhỏ trong cửa sổ ngắn | Dùng cửa sổ phù hợp và điều kiện lưu lượng tối thiểu |
-| Cardinality tăng sau khi bật histogram | Quá nhiều bucket, tag hoặc instance | Chỉ giữ ngưỡng có ý nghĩa và giới hạn tag |
-| Dashboard hiển thị đơn vị sai | Nhầm base unit với chuyển đổi tự động | Xác nhận giá trị ghi nhận, base unit và quy tắc chuẩn hóa của backend |
+| Ratio below threshold near 0% despite small payloads | Recording values in bytes but setting SLOs in KiB | Normalize both values and boundaries to the same unit |
+| Buckets do not appear | Registry/exporter does not export histograms or config is not applied | Check exposition and registry histogram support |
+| SLO reaches 100% yet oversized payloads occur | Threshold chosen too high or query filters wrong metric/tag | Check actual distribution and verify `le` label |
+| SLO ratio fluctuates wildly at low traffic | Small denominator in a short window | Use a suitable window and a minimum traffic condition |
+| Cardinality increases after enabling histogram | Too many buckets, tags, or instances | Keep only meaningful thresholds and bound tags |
+| Dashboard shows wrong unit | Confusing base unit with automatic conversion | Verify recorded values, base unit, and backend normalization rules |
 
-## Checklist triển khai
+## Implementation Checklist
 
-- [ ] Metric chỉ đại diện cho một đại lượng có ý nghĩa rõ ràng.
-- [ ] Giá trị ghi nhận được chuẩn hóa về một đơn vị duy nhất.
-- [ ] `baseUnit` mô tả đúng đơn vị và code không dựa vào nó để tự chuyển đổi dữ liệu.
-- [ ] Các ngưỡng `serviceLevelObjectives(...)` dùng cùng đơn vị với giá trị ghi nhận.
-- [ ] Đã phân biệt SLO boundary với tỷ lệ mục tiêu và quy tắc cảnh báo.
-- [ ] Query tính số quan sát đạt ngưỡng chia cho tổng số quan sát trong cùng cửa sổ.
-- [ ] Đã xử lý trường hợp không có mẫu hoặc lưu lượng quá thấp.
-- [ ] Đã xác minh bucket tại endpoint exposition của registry thực tế.
-- [ ] Số bucket và tag được giữ ở mức cần thiết để kiểm soát cardinality.
-- [ ] Unit test xác nhận giá trị, count, total và các trường hợp sát ranh giới.
+- [ ] Metric represents a single clearly meaningful quantity.
+- [ ] Recorded values are normalized to a single unit.
+- [ ] `baseUnit` accurately describes the unit and code does not rely on it for automatic data conversion.
+- [ ] `serviceLevelObjectives(...)` thresholds use the same unit as recorded values.
+- [ ] SLO boundaries are distinguished from target percentages and alerting rules.
+- [ ] Queries divide compliant observations by total observations within the same window.
+- [ ] Cases with no samples or very low traffic are handled.
+- [ ] Buckets are verified at the actual registry's exposition endpoint.
+- [ ] Bucket and tag counts are kept to what is necessary to control cardinality.
+- [ ] Unit tests verify values, count, total, and boundary-adjacent cases.
 
-`serviceLevelObjectives(...)` giúp `DistributionSummary` xuất các bucket theo những ranh giới vận hành đã chọn. Để kết quả đáng tin cậy, hãy chuẩn hóa đại lượng trước khi ghi nhận, đặt ngưỡng cùng đơn vị, rồi tính tỷ lệ đạt mục tiêu từ bucket và tổng số quan sát ở backend. Ranh giới tốt phải gắn với quyết định vận hành và đủ ít để cardinality luôn được kiểm soát.
+`serviceLevelObjectives(...)` makes `DistributionSummary` export buckets at chosen operational boundaries. For reliable results, normalize the quantity before recording, set thresholds in the same unit, and compute compliance ratios from buckets and total observations in the backend. Good boundaries align with operational decisions and stay few enough that cardinality remains under control.

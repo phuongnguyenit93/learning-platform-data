@@ -1,70 +1,70 @@
-# Đo thời gian một thao tác ở ranh giới người dùng hoặc dịch vụ quan tâm
+# Timing an Operation at the Boundary Users or Services Care About
 
-Một request HTTP có thể gọi nhiều use case, còn một use case có thể chạy qua nhiều thành phần nội bộ. Vì vậy, thời gian của request không phải lúc nào cũng thể hiện đúng thời gian mà người dùng hoặc một dịch vụ phụ thuộc đang chờ để hoàn thành một thao tác nghiệp vụ.
+An HTTP request can invoke multiple use cases, and a single use case can span multiple internal components. Therefore, the duration of an HTTP request does not always reflect the actual time a user or dependent service waits to complete a business operation.
 
-Micrometer Timer giúp đo thời gian tại ranh giới có ý nghĩa đó. Điều quan trọng nhất là xác định rõ lúc thao tác bắt đầu, điều kiện nào được xem là hoàn tất và phần công việc nào thuộc phạm vi đo. Khi ranh giới được định nghĩa đúng, số liệu có thể dùng để đánh giá trải nghiệm, phát hiện suy giảm và đặt SLO.
+Micrometer Timer helps measure duration at that meaningful boundary. The most important part is clearly defining when the operation starts, what condition counts as completion, and which work falls within the measurement scope. When boundaries are well defined, the numbers can be used to evaluate experience, detect regressions, and set SLOs.
 
-## 1. Business operation boundary là gì?
+## 1. What is a business operation boundary?
 
-Business operation boundary là hai mốc bao quanh một hành động có ý nghĩa với người dùng hoặc dịch vụ gọi đến. Ví dụ:
+A business operation boundary consists of two milestones enclosing an action that is meaningful to the user or calling service. For example:
 
-- Người mua đặt hàng và nhận được kết quả xác nhận.
-- Người dùng tìm kiếm và nhận được danh sách kết quả.
-- Một dịch vụ yêu cầu giữ chỗ tồn kho và nhận được kết quả giữ chỗ.
-- Người vận hành yêu cầu tạo báo cáo và nhận được báo cáo hoàn chỉnh.
+- A buyer places an order and receives a confirmation result.
+- A user searches and receives a list of results.
+- A service requests an inventory reservation and receives the reservation result.
+- An operator requests report generation and receives the finished report.
 
-Mỗi thao tác cần có một định nghĩa start và end nhất quán. Nếu các lần đo dùng ranh giới khác nhau, việc so sánh latency theo thời gian hoặc giữa các phiên bản sẽ không còn đáng tin cậy.
+Each operation needs a consistent start and end definition. If measurements use different boundaries, comparing latency over time or across versions becomes unreliable.
 
-### Ví dụ chọn ranh giới
+### Examples of choosing boundaries
 
-| Thao tác | Bắt đầu đo | Kết thúc đo |
+| Operation | Start measurement | End measurement |
 | --- | --- | --- |
-| Đặt hàng đồng bộ | Use case nhận lệnh đặt hàng | Đơn hàng được lưu và kết quả thanh toán cần thiết đã rõ |
-| Tìm kiếm | Use case nhận tiêu chí tìm kiếm hợp lệ | Kết quả đã sẵn sàng trả về |
-| Giữ tồn kho | Dịch vụ nhận yêu cầu giữ chỗ | Có kết quả giữ chỗ hoặc từ chối |
-| Tạo báo cáo nền | Worker bắt đầu xử lý báo cáo | File/báo cáo đã được tạo hoặc tác vụ thất bại |
+| Synchronous order placement | Use case receives the place-order command | Order is persisted and required payment result is known |
+| Search | Use case receives valid search criteria | Results are ready to be returned |
+| Inventory reservation | Service receives reservation request | Reservation result or rejection is obtained |
+| Background report generation | Worker begins processing the report | File/report is generated or task fails |
 
-Ranh giới phụ thuộc cam kết của hệ thống. Nếu API chỉ cam kết tiếp nhận một yêu cầu tạo báo cáo, thao tác API kết thúc khi job đã được xếp hàng thành công. Thời gian tạo file là một operation khác, kết thúc khi worker hoàn thành.
+The boundary depends on the system's contract. If the API only commits to accepting a report generation request, the API operation ends when the job is successfully enqueued. File generation time is a separate operation, ending when the worker finishes.
 
-## 2. Phân biệt business latency với HTTP request latency
+## 2. Distinguish business latency from HTTP request latency
 
-HTTP server metrics như http.server.requests đo thời gian xử lý request tại lớp web. Business timer đo thời gian của use case cụ thể. Hai phép đo có thể bao phủ những phần công việc khác nhau.
+HTTP server metrics such as http.server.requests measure request handling time at the web layer. A business timer measures the duration of a specific use case. The two measurements can cover different parts of the work.
 
 ~~~mermaid
 flowchart TD
-    A["HTTP request bắt đầu"] --> B["Authentication / routing"]
-    B --> C["Business operation bắt đầu"]
-    C --> D["Validate và xử lý nghiệp vụ"]
-    D --> E["Database / dịch vụ phụ thuộc"]
-    E --> F["Business operation hoàn tất"]
+    A["HTTP request starts"] --> B["Authentication / routing"]
+    B --> C["Business operation starts"]
+    C --> D["Validation and business processing"]
+    D --> E["Database / dependent services"]
+    E --> F["Business operation completes"]
     F --> G["Serialize response"]
-    G --> H["HTTP request kết thúc"]
+    G --> H["HTTP request ends"]
 ~~~
 
-Trong ví dụ này, HTTP latency bao gồm cả authentication, routing và serialize response. Business latency chỉ bao quanh use case. Nếu một request gọi nhiều use case, mỗi use case có thể có timer riêng trong khi HTTP server vẫn ghi một timer tổng.
+In this example, HTTP latency includes authentication, routing, and response serialization. Business latency wraps only the use case. If a single request invokes multiple use cases, each use case can have its own timer while the HTTP server still records an overall timer.
 
-Không cộng hoặc trừ các timer một cách máy móc để suy ra thời gian từng thành phần. Các khoảng đo có thể lồng nhau hoặc chạy đồng thời. Nếu cần biết thời gian của dependency, hãy đo dependency bằng meter riêng hoặc dùng tracing để thấy quan hệ cha/con.
+Do not mechanically add or subtract timers to deduce component durations. Measured intervals can overlap or run concurrently. If you need dependency latency, measure the dependency with its own meter or use tracing to see parent/child relationships.
 
-## 3. Xác định rõ phạm vi công việc được tính
+## 3. Clearly define the scope of included work
 
-Trước khi viết code, hãy trả lời:
+Before writing code, answer:
 
-1. Người gọi đang chờ kết quả nào?
-2. Thao tác bắt đầu khi lệnh được nhận, sau validation hay khi worker bắt đầu?
-3. Có bao gồm thời gian chờ queue không?
-4. Có bao gồm gọi database hoặc dịch vụ bên ngoài không?
-5. Thành công, từ chối nghiệp vụ, timeout và lỗi kỹ thuật được kết thúc như thế nào?
-6. Nếu thao tác bị hủy hoặc retry, một lần đo đại diện cho một lần thử hay toàn bộ hành trình?
+1. What outcome is the caller waiting for?
+2. Does the operation start when the command arrives, after validation, or when a worker picks it up?
+3. Does it include queue wait time?
+4. Does it include database or external service calls?
+5. How are success, business rejection, timeout, and technical errors terminated?
+6. If the operation is cancelled or retried, does one measurement represent a single attempt or the entire journey?
 
-Ví dụ với đặt hàng đồng bộ, nếu người dùng chờ kết quả xác nhận thanh toán thì business timer nên bao gồm cả thời gian gọi payment provider. Có thể đo thêm riêng thời gian provider để tìm nguyên nhân chậm, nhưng timer tổng vẫn phản ánh trải nghiệm của use case.
+For example, with synchronous order placement, if the user waits for payment confirmation, the business timer should include the payment provider call time. You can measure provider time separately to diagnose slowness, while the overall timer still reflects the use case experience.
 
-Nếu payment provider chạy bất đồng bộ và API chỉ trả về trạng thái accepted, timer của API nên dừng khi yêu cầu đã được tiếp nhận. Quá trình hoàn tất thanh toán sau đó cần metric riêng hoặc trace liên kết với workflow.
+If the payment provider runs asynchronously and the API only returns an accepted status, the API timer should stop when the request is accepted. Subsequent payment completion needs a separate metric or a trace linked to the workflow.
 
-## 4. Dùng Timer cho một thao tác đồng bộ
+## 4. Use Timer for a synchronous operation
 
-Timer phù hợp với thao tác có điểm hoàn tất rõ ràng. Có thể dùng Timer.record(...) để bọc một đoạn code hoặc Timer.Sample khi cần chọn meter sau khi đã biết kết quả.
+A Timer fits operations with a clear completion point. You can use Timer.record(...) to wrap a block of code or Timer.Sample when you need to select the meter after knowing the outcome.
 
-Ví dụ với Timer.record:
+Example with Timer.record:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -82,7 +82,7 @@ public class SearchService {
         SearchRepository repository
     ) {
         this.searchDuration = Timer.builder("business.search.duration")
-            .description("Thời gian hoàn thành use case tìm kiếm")
+            .description("Duration to complete the search use case")
             .register(registry);
         this.repository = repository;
     }
@@ -93,11 +93,11 @@ public class SearchService {
 }
 ~~~
 
-Timer đo toàn bộ phần code nằm trong lambda. Nếu cần đo validation, mapping, gọi nhiều repository và tổng hợp kết quả, hãy đặt tất cả phần đó trong operation được bọc. Nếu chỉ bọc repository, metric đang đo database access chứ chưa phải business search latency.
+Timer measures all code inside the lambda. If you need to include validation, mapping, calling multiple repositories, and aggregating results, place all of that inside the wrapped operation. Wrapping only the repository measures database access rather than business search latency.
 
-## 5. Dùng Timer.Sample để phân loại kết quả
+## 5. Use Timer.Sample to classify outcomes
 
-Trong nhiều use case, kết quả cuối cùng quyết định tag outcome. Timer.Sample cho phép bắt đầu đo trước, sau đó chọn Timer phù hợp tại thời điểm kết thúc.
+In many use cases, the final result determines the outcome tag. Timer.Sample allows starting the clock upfront, then selecting the appropriate Timer at completion time.
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -136,7 +136,7 @@ public class OrderService {
         } finally {
             sample.stop(
                 Timer.builder("business.order.place.duration")
-                    .description("Thời gian hoàn thành use case đặt hàng")
+                    .description("Duration to complete the place order use case")
                     .tag("outcome", outcome)
                     .register(registry)
             );
@@ -145,50 +145,50 @@ public class OrderService {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Timer bắt đầu ngay khi use case được gọi.
-- Thời gian giữ chỗ tồn kho và lưu đơn hàng nằm trong cùng business operation.
-- Thành công được gắn outcome=success.
-- Từ chối do hết tồn kho được gắn outcome=rejected.
-- Các lỗi runtime khác giữ giá trị mặc định outcome=error.
-- finally bảo đảm sample được dừng cả khi có exception.
+- The Timer starts as soon as the use case is invoked.
+- Inventory reservation and saving the order are within the same business operation.
+- Success is tagged with outcome=success.
+- Rejection due to out-of-stock is tagged with outcome=rejected.
+- Other runtime errors keep the default outcome=error.
+- finally ensures the sample is stopped even when an exception occurs.
 
-Hãy chỉ tạo các outcome có ý nghĩa và tập giá trị hữu hạn. Nếu cần phân biệt timeout, validation failure hoặc dependency failure, hãy chuẩn hóa thành các nhóm ổn định thay vì dùng exception message làm tag.
+Only create meaningful outcomes with a bounded value set. If you need to distinguish timeout, validation failure, or dependency failure, normalize them into stable groups instead of using exception messages as tags.
 
-## 6. Chọn điểm bắt đầu và kết thúc cho đúng
+## 6. Choose start and end points accurately
 
-Một phép đo chỉ hữu ích khi các mốc có cùng ý nghĩa qua các lần gọi.
+A measurement is only useful when the milestones mean the same thing across invocations.
 
-**Điểm bắt đầu** thường là lúc service nhận một yêu cầu đã đủ điều kiện đi vào use case. Nếu validation là một phần của trải nghiệm mà người dùng quan tâm, có thể bắt đầu trước validation. Nếu validation ở gateway đã nằm ngoài phạm vi service, hãy ghi rõ điều đó.
+**The start point** is typically when the service receives a request eligible to enter the use case. If validation is part of the experience the user cares about, you can start before validation. If validation at a gateway lies outside the service boundary, document that clearly.
 
-**Điểm kết thúc** là lúc hệ thống đã có kết quả mà hợp đồng của operation cam kết. Không dừng timer ngay khi submit công việc nếu người gọi vẫn phải chờ công việc hoàn thành.
+**The end point** is when the system has the outcome promised by the operation's contract. Do not stop the timer right after submitting work if the caller still has to wait for the work to finish.
 
-Ví dụ:
+For example:
 
-- placeOrder: kết thúc khi đơn hàng có trạng thái kết quả mà API trả về.
-- reserveInventory: kết thúc khi có kết quả giữ chỗ.
-- generateReport: nếu đồng bộ, kết thúc khi báo cáo sẵn sàng; nếu bất đồng bộ, API submit và worker execution là hai phép đo khác nhau.
+- placeOrder: ends when the order has the result state returned by the API.
+- reserveInventory: ends when a reservation result is available.
+- generateReport: if synchronous, ends when the report is ready; if asynchronous, API submission and worker execution are two separate measurements.
 
-Không thay đổi ranh giới giữa các phiên bản chỉ để làm số latency trông tốt hơn. Nếu định nghĩa thay đổi vì hợp đồng sản phẩm thay đổi, hãy ghi nhận thay đổi đó trong tài liệu metric và dashboard.
+Do not shift boundaries between versions just to make latency numbers look better. If the definition changes because the product contract changed, record that change in metric documentation and dashboards.
 
-## 7. Đo thời gian chờ queue và thời gian xử lý riêng biệt
+## 7. Measure queue wait time and processing time separately
 
-Với tác vụ nền, thời gian tổng từ lúc người dùng gửi yêu cầu đến lúc hoàn thành có thể gồm:
+For background tasks, total time from when a user submits a request to completion can consist of:
 
 \[
 T_{\text{end-to-end}} =
 T_{\text{queue wait}} + T_{\text{execution}}
 \]
 
-Nếu worker bắt đầu đo khi lấy job khỏi queue, Timer execution không bao gồm thời gian chờ. Có thể đo riêng hai khoảng:
+If the worker starts timing when taking a job off the queue, the execution Timer excludes wait time. You can measure the two intervals separately:
 
 ~~~java
-// Khi đưa job vào queue
+// When putting job into queue
 Timer.Sample queueWait = Timer.start(registry);
 queue.enqueue(job);
 
-// Khi worker lấy job ra
+// When worker takes job out
 queueWait.stop(
     registry.timer("business.report.queue.wait")
 );
@@ -203,15 +203,15 @@ try {
 }
 ~~~
 
-Đoạn code chỉ minh họa khi enqueue và dequeue cùng tiến trình, cùng vòng đời bộ nhớ. Trong hệ thống phân tán hoặc queue bền vững, không chuyển Timer.Sample qua message hoặc tiến trình khác. Hãy dùng tracing context để liên kết các span hoặc thiết kế event timestamp có semantics và đồng bộ clock rõ ràng.
+This snippet only illustrates when enqueue and dequeue occur in the same process and same memory lifecycle. In distributed systems or durable queues, do not pass Timer.Sample across messages or processes. Use tracing context to link spans or design event timestamps with clear semantics and clock synchronization.
 
-Nếu người dùng quan tâm thời gian hoàn tất toàn bộ workflow, cần có một phép đo end-to-end phù hợp với ranh giới workflow. Không dùng riêng execution timer để đại diện cho thời gian người dùng đã chờ.
+If users care about total workflow completion time, you need an end-to-end measurement matching the workflow boundary. Do not use the execution timer alone to represent how long the user waited.
 
-## 8. Đo thao tác bất đồng bộ đến khi hoàn tất
+## 8. Measure asynchronous operations until completion
 
-Khi một thao tác trả về CompletableFuture, lời gọi phương thức có thể chỉ submit công việc rồi trả về ngay. Nếu dừng Timer tại thời điểm future được tạo, số đo chỉ phản ánh thời gian submit.
+When an operation returns a CompletableFuture, the method call might only submit work and return immediately. If you stop the Timer when the future is created, the measurement only reflects submission time.
 
-Có thể dừng Timer.Sample khi future hoàn tất:
+You can stop Timer.Sample when the future completes:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -257,68 +257,68 @@ public class AsyncReportService {
 }
 ~~~
 
-Sample được dừng khi future hoàn tất, dù hoàn tất bình thường hay exceptional. Nếu API chỉ cam kết nhận yêu cầu rồi trả về job ID, hãy dùng một timer khác cho thao tác submit và đo worker execution riêng; ví dụ trên phù hợp khi caller xem future completion là kết quả cuối cùng của operation.
+The sample is stopped when the future completes, whether normally or exceptionally. If the API only commits to accepting the request and returning a job ID, use a different timer for the submit operation and measure worker execution separately; the example above fits when the caller treats future completion as the final result of the operation.
 
-Trong thiết kế thực tế, bảo đảm callback hoàn tất chỉ chịu trách nhiệm dừng sample một lần. Nếu timeout, cancellation và callback retry có thể cạnh tranh, cần một cơ chế điều phối trạng thái hoàn tất để tránh ghi nhận lặp.
+In real-world designs, ensure the completion callback is responsible for stopping the sample only once. If timeout, cancellation, and retry callbacks can race, use a completion-state coordination mechanism to prevent duplicate recording.
 
-## 9. Một thao tác có retry: đo từng lần thử hay toàn bộ operation?
+## 9. An operation with retries: measure each attempt or the whole operation?
 
-Retry làm thay đổi cách diễn giải latency. Ví dụ, một use case gọi payment provider ba lần mới thành công:
+Retries change how latency is interpreted. For instance, a use case calls the payment provider three times before succeeding:
 
-- Timer cho từng lần thử phản ánh độ trễ và lỗi của dependency.
-- Timer bao quanh toàn bộ use case phản ánh thời gian người dùng chờ, gồm cả backoff và retry.
+- A Timer per attempt reflects the latency and errors of the dependency.
+- A Timer wrapping the entire use case reflects how long the user waited, including backoff and retries.
 
-Hai số đo trả lời hai câu hỏi khác nhau. Có thể đặt tên riêng như business.payment.attempt.duration và business.checkout.duration. Không ghi cả hai vào cùng một metric name với cùng tags nếu semantics khác nhau.
+These two measurements answer two different questions. You can give them distinct names such as business.payment.attempt.duration and business.checkout.duration. Do not record both into the same metric name with the same tags if their semantics differ.
 
-Khi đo toàn bộ operation, bắt đầu trước vòng retry và dừng sau kết quả cuối cùng. Khi đo attempt, bắt đầu và dừng trong mỗi lần gọi dependency. Nếu có backoff, tổng operation timer bao gồm thời gian chờ giữa các lần thử; attempt timer không bao gồm phần chờ đó.
+When measuring the whole operation, start before the retry loop and stop after the final outcome. When measuring an attempt, start and stop within each dependency call. If there is backoff, the overall operation timer includes wait time between attempts; the attempt timer excludes that wait.
 
-## 10. Chọn tên meter và tags có cardinality thấp
+## 10. Choose low-cardinality meter names and tags
 
-Tên meter nên mô tả hành động nghiệp vụ, không mô tả một request cụ thể:
+Meter names should describe the business action, not a specific request:
 
-| Nên dùng | Ý nghĩa |
+| Recommended | Meaning |
 | --- | --- |
-| business.order.place.duration | Thời gian use case đặt hàng |
-| business.search.duration | Thời gian use case tìm kiếm |
-| business.inventory.reserve.duration | Thời gian giữ chỗ tồn kho |
-| business.report.generate.duration | Thời gian tạo báo cáo |
+| business.order.place.duration | Duration of the place order use case |
+| business.search.duration | Duration of the search use case |
+| business.inventory.reserve.duration | Duration of reserving inventory |
+| business.report.generate.duration | Duration of generating a report |
 
-Tags thường hữu ích:
+Commonly useful tags:
 
 - outcome=success|rejected|error|cancelled
 - channel=web|mobile|partner
 - operation=create|update|cancel
-- region=north|central|south nếu số vùng được giới hạn
+- region=north|central|south if the number of regions is bounded
 
-Không dùng:
+Do not use:
 
 - order_id
 - customer_id
 - request_id
 - email
-- exception message hoặc URL có ID động
+- exception messages or URLs containing dynamic IDs
 
-Mỗi tổ hợp tên và tag values có thể tạo một time series. Tags có cardinality cao làm tăng bộ nhớ registry, chi phí export, lưu trữ và truy vấn. Nếu cần điều tra một order cụ thể, dùng log hoặc trace với correlation ID thay vì metric tag.
+Every combination of name and tag values can create a time series. High-cardinality tags increase registry memory, export cost, storage, and query cost. If you need to investigate a specific order, use logs or traces with a correlation ID instead of metric tags.
 
-## 11. Đọc Timer và đánh giá latency nghiệp vụ
+## 11. Read Timer and evaluate business latency
 
-Timer cung cấp số lần ghi nhận và thời gian tích lũy; registry có thể cung cấp max, histogram hoặc percentile theo cấu hình.
+Timer provides recorded count and total time; the registry may provide max, histograms, or percentiles depending on configuration.
 
-Các thống kê thường dùng:
+Common statistics:
 
-- count: số lần operation hoàn tất đã được ghi nhận.
-- totalTime: tổng thời gian của các operation.
-- max: thời gian lớn nhất theo cửa sổ/implementation.
-- Histogram: số quan sát nằm trong các bucket thời gian.
-- Percentile: ước lượng vị trí trong phân phối nếu được cấu hình và registry hỗ trợ.
+- count: number of recorded operation completions.
+- totalTime: sum of durations across operations.
+- max: maximum duration according to the window/implementation.
+- Histogram: count of observations falling within time buckets.
+- Percentile: estimated position in the distribution if configured and supported by the registry.
 
-Không chỉ nhìn mean. Một thao tác có p50 tốt nhưng p99 rất cao vẫn có thể làm một nhóm người dùng chờ lâu. Với business operation quan trọng, hãy chọn histogram/SLO bucket theo ngưỡng mà sản phẩm quan tâm.
+Do not look only at the mean. An operation with a good p50 can still have a very high p99 that keeps a subset of users waiting a long time. For critical business operations, choose histogram/SLO buckets around thresholds the product cares about.
 
-Ví dụ cấu hình ngưỡng:
+Example configuring thresholds:
 
 ~~~java
 Timer checkout = Timer.builder("business.checkout.duration")
-    .description("Thời gian hoàn thành checkout")
+    .description("Duration to complete checkout")
     .serviceLevelObjectives(
         java.time.Duration.ofMillis(300),
         java.time.Duration.ofMillis(800),
@@ -327,25 +327,25 @@ Timer checkout = Timer.builder("business.checkout.duration")
     .register(registry);
 ~~~
 
-Ngưỡng 300 ms, 800 ms và 2 giây chỉ là ví dụ. Hãy chọn dựa trên hành trình người dùng, yêu cầu sản phẩm và baseline thực tế. SLO cần định nghĩa rõ tập operation đủ điều kiện và outcome nào được tính là good event.
+Thresholds of 300 ms, 800 ms, and 2 seconds are only examples. Choose them based on user journeys, product requirements, and actual baselines. An SLO must clearly define the eligible set of operations and which outcomes count as good events.
 
-## 12. Không đo cùng một ranh giới hai lần
+## 12. Do not measure the same boundary twice
 
-Nếu cùng một operation vừa được đo bằng annotation/aspect vừa được đo thủ công bằng Timer.Sample, dashboard có thể có hai metric trùng ý nghĩa hoặc latency bị đếm hai lần trong báo cáo tổng hợp.
+If the same operation is measured both by an annotation/aspect and manually via Timer.Sample, dashboards may end up with two metrics carrying duplicate meaning, or latency may be double-counted in aggregate reports.
 
-Trước khi thêm timer:
+Before adding a timer:
 
-1. Kiểm tra HTTP server metrics đã đo phần nào.
-2. Kiểm tra service method có Timed hoặc Observation instrumentation chưa.
-3. Kiểm tra binder hoặc AOP có tạo timer cùng mục đích không.
-4. Chọn một nơi sở hữu business boundary.
-5. Đặt tên khác nhau nếu cố ý đo các lớp khác nhau.
+1. Check what HTTP server metrics already measure.
+2. Check whether the service method already has Timed or Observation instrumentation.
+3. Check whether a binder or AOP already creates a timer for the same purpose.
+4. Pick a single owner for the business boundary.
+5. Use different names if intentionally measuring different layers.
 
-Timed có thể tiện cho method-level timing khi TimedAspect/AOP đã được cấu hình. Nhưng method boundary chỉ tương đương business boundary nếu method đó thực sự đại diện cho operation cần đo. Đừng áp annotation rộng khắp rồi giả định mọi method đều là business action.
+Timed can be convenient for method-level timing when TimedAspect/AOP is configured. However, a method boundary only equals a business boundary if that method truly represents the operation to be measured. Do not sprinkle annotations everywhere and assume every method is a business action.
 
-## 13. Kiểm thử ranh giới và kết quả đo
+## 13. Test boundaries and measurement results
 
-Có thể dùng SimpleMeterRegistry để kiểm tra count, tag outcome và thời gian được ghi nhận. Ví dụ:
+You can use SimpleMeterRegistry to verify count, outcome tags, and recorded durations. Example:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -362,7 +362,7 @@ class OrderMetricsTest {
         MeterRegistry registry = new SimpleMeterRegistry();
         Timer.Sample sample = Timer.start(registry);
 
-        // Đại diện cho phần công việc của use case trong test.
+        // Represents the use case work in the test.
         sample.stop(
             Timer.builder("business.order.place.duration")
                 .tag("outcome", "success")
@@ -381,46 +381,46 @@ class OrderMetricsTest {
 }
 ~~~
 
-Test trên kiểm tra việc ghi nhận Timer. Test ở cấp service nên xác minh thêm:
+This test checks Timer recording. Service-level tests should also verify:
 
-- Operation thành công ghi đúng outcome.
-- Từ chối nghiệp vụ và lỗi kỹ thuật ghi đúng nhóm outcome.
-- Exception không làm mất lần ghi nhận.
-- Thời gian bao gồm các bước thuộc business boundary.
-- Thời gian không bao gồm công việc nằm ngoài hợp đồng operation.
-- Async timer chỉ dừng khi future hoàn tất.
-- Cancellation/timeout không làm sample bị dừng nhiều lần.
-- Retry được đo riêng theo attempt và toàn bộ operation nếu cả hai số đo cần thiết.
+- Successful operations record the right outcome.
+- Business rejections and technical errors record the right outcome groups.
+- Exceptions do not drop the recording.
+- Duration includes all steps within the business boundary.
+- Duration excludes work outside the operation's contract.
+- Async timers stop only when the future completes.
+- Cancellation/timeout does not stop the sample multiple times.
+- Retries are measured separately per attempt and for the whole operation if both measurements are needed.
 
-Không dùng sleep dài để kiểm thử thời gian. Hãy kiểm tra count, tag và sự kiện dừng sample; nếu cần kiểm thử chính xác elapsed time, dùng clock có thể điều khiển hoặc abstraction thời gian phù hợp với phiên bản Micrometer đang dùng.
+Do not use long sleeps to test timing. Check count, tags, and sample stop events; if exact elapsed time needs testing, use a controllable clock or a time abstraction appropriate for the Micrometer version in use.
 
-## 14. Những lỗi thường gặp
+## 14. Common mistakes
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Đo toàn bộ HTTP request rồi gọi đó là business latency | Bao gồm routing/serialization và các phần ngoài use case | Đặt timer tại ranh giới use case |
-| Chỉ đo repository call | Bỏ sót validation, orchestration và dependency khác | Bao quanh toàn bộ operation cần quan sát |
-| Dừng timer ngay sau khi submit future | Chỉ đo thời gian submit | Dừng sample trong callback hoàn tất |
-| Không tính queue wait trong workflow người dùng phải chờ | Latency báo cáo thấp hơn trải nghiệm thật | Đo queue wait hoặc end-to-end riêng |
-| Dùng order ID làm tag | Cardinality tăng theo số giao dịch | Dùng log/trace cho định danh |
-| Không phân loại outcome | Khó phân biệt chậm do thành công hay lỗi | Dùng outcome hữu hạn |
-| Đo cả attempt và toàn operation vào cùng meter | Số liệu không còn cùng semantics | Dùng metric name riêng |
-| Chỉ xem average | Che khuất đuôi latency | Dùng histogram/percentile và SLO |
-| Dừng sample ở nhiều nhánh cạnh tranh | Một operation có thể bị ghi nhiều lần | Có một điểm kết thúc được điều phối |
+| Measuring the entire HTTP request and calling it business latency | Includes routing/serialization and work outside the use case | Place timer at the use case boundary |
+| Measuring only the repository call | Omits validation, orchestration, and other dependencies | Wrap the entire operation to be observed |
+| Stopping timer right after submitting future | Measures only submission time | Stop sample inside completion callback |
+| Excluding queue wait in a workflow users wait on | Reported latency is lower than actual user experience | Measure queue wait or end-to-end separately |
+| Using order ID as a tag | Cardinality grows with transaction count | Use logs/traces for identifiers |
+| Not classifying outcomes | Hard to distinguish slowness on success vs failure | Use a bounded set of outcomes |
+| Recording both attempt and whole operation into the same meter | Metrics no longer share the same semantics | Use separate metric names |
+| Looking only at average | Hides latency tail | Use histograms/percentiles and SLOs |
+| Stopping sample in competing branches | An operation can be recorded multiple times | Have a single coordinated completion point |
 
-## 15. Quy trình thiết kế business timer
+## 15. Business timer design process
 
-Khi thêm phép đo cho một hành động nghiệp vụ:
+When adding timing for a business action:
 
-1. Chọn hành động mà người dùng hoặc dịch vụ phụ thuộc thực sự quan tâm.
-2. Viết rõ điều kiện bắt đầu và kết thúc.
-3. Quyết định thời gian queue, dependency, retry và backoff có thuộc phạm vi không.
-4. Phân biệt thời gian submit với thời gian xử lý nếu operation chạy nền.
-5. Dùng Timer hoặc Timer.Sample để đo elapsed time bằng clock của Micrometer.
-6. Chọn outcome và các tags có tập giá trị hữu hạn.
-7. Đặt tên meter thể hiện rõ business operation và semantics.
-8. Bật histogram/SLO buckets nếu cần đánh giá ngưỡng trải nghiệm.
-9. Kiểm thử success, rejection, exception, timeout, cancellation và async completion.
-10. Đối chiếu với HTTP metrics, dependency metrics và tracing để tránh diễn giải nhầm.
+1. Choose the action users or dependent services genuinely care about.
+2. Write clear start and end conditions.
+3. Decide whether queue time, dependencies, retries, and backoff belong in scope.
+4. Distinguish submission time from execution time if the operation runs in the background.
+5. Use Timer or Timer.Sample to measure elapsed time via Micrometer's clock.
+6. Choose outcomes and tags with bounded value sets.
+7. Name the meter to express the business operation and semantics clearly.
+8. Enable histogram/SLO buckets if experience thresholds need evaluation.
+9. Test success, rejection, exception, timeout, cancellation, and async completion.
+10. Cross-check with HTTP metrics, dependency metrics, and tracing to avoid misinterpretation.
 
-Business timer có giá trị khi nó phản ánh đúng thời gian mà người dùng hoặc dịch vụ gọi đến phải chờ. Ranh giới rõ ràng giúp phân biệt latency của use case với latency của HTTP server, queue hoặc dependency. Khi kết hợp Timer.Sample, outcome có kiểm soát và histogram phù hợp, đội ngũ có thể theo dõi chất lượng thao tác nghiệp vụ bằng những số liệu có thể so sánh và hành động được.
+A business timer is valuable when it accurately reflects the time a user or caller has to wait. Clear boundaries separate use case latency from HTTP server, queue, or dependency latency. By combining Timer.Sample, controlled outcomes, and suitable histograms, teams can track business operation quality with comparable, actionable metrics.

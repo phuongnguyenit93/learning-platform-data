@@ -1,202 +1,202 @@
-# Scorecards và theo dõi tiêu chuẩn vận hành
+# Scorecards and tracking operational standards
 
-Một Catalog có đủ tên service chưa cho biết những service đó có đáp ứng tiêu chuẩn vận hành của tổ chức hay không. Đội platform cần biết service nào thiếu đầu mối, khả năng quan sát hoặc hướng dẫn điều tra, ai chịu trách nhiệm xử lý và tiến độ có thực sự cải thiện qua thời gian.
+A Catalog containing complete service names does not yet show whether those services meet the organization's operational standards. Platform teams need to know which services lack contacts, observability, or troubleshooting guides, who is responsible for fixing them, and whether progress actually improves over time.
 
-Bài học thuộc chương **Catalog và thay đổi**, hướng dẫn dùng Datadog Scorecards để diễn đạt tiêu chuẩn, theo dõi kết quả và đưa khoảng hở vào công việc cải thiện. Các entity, rule, số liệu và hồ sơ dưới đây là tự dựng cho lab. Bài viết không tự tạo rule, chạy workflow/DDSQL/API, gửi outcome, sửa Catalog hoặc gửi báo cáo cho người khác.
+This lesson belongs to the **Catalog and changes** chapter, guiding how to use Datadog Scorecards to express standards, track outcomes, and turn gaps into remediation work. The entities, rules, numbers, and records below are self-constructed for a lab. This article does not create rules, run workflows/DDSQL/APIs, send outcomes, modify Catalog, or send reports to others.
 
-## 1. Scorecard biến tiêu chuẩn thành các phép kiểm tra
+## 1. Scorecards turn standards into checks
 
-Datadog Scorecards đánh giá entity trong Catalog theo rule. Có các bộ mặc định về Production Readiness, Observability Best Practices và Ownership & Documentation; default evaluation chạy mỗi 24 giờ. Xem [Scorecards](https://docs.datadoghq.com/internal_developer_portal/scorecards/).
+Datadog Scorecards evaluates entities in Catalog against rules. Default sets exist for Production Readiness, Observability Best Practices, and Ownership & Documentation; default evaluation runs every 24 hours. See [Scorecards](https://docs.datadoghq.com/internal_developer_portal/scorecards/).
 
-Một cách hình dung luồng làm việc:
+One way to visualize the workflow:
 
 ```mermaid
 flowchart LR
-    E[Entity trong Catalog] --> S[Chọn phạm vi áp dụng]
-    S --> R[Rule và bằng chứng]
-    R --> O[Outcome theo entity]
-    O --> A[Owner nhận việc cải thiện]
-    A --> V[Đánh giá lại và theo dõi]
+    E[Entity in Catalog] --> S[Select applicable scope]
+    S --> R[Rule and evidence]
+    R --> O[Outcome per entity]
+    O --> A[Owner picks up remediation]
+    A --> V[Re-evaluate and track]
 ```
 
-Ví dụ mục tiêu của nhóm lab: mọi service đang vận hành phải có đội chịu trách nhiệm, tài liệu điều tra phù hợp và khả năng tìm được tín hiệu cần thiết. Các mục tiêu đó cần được tách thành rule có thể giải thích, không chỉ một nhãn “production ready”.
+Example goal for the lab group: every running service must have a responsible team, an appropriate troubleshooting guide, and the ability to find needed signals. Those goals must be broken down into explainable rules, not just a single “production ready” label.
 
-| Thành phần | Vai trò trong bài đánh giá |
+| Component | Role in evaluation |
 |---|---|
-| Entity | Đối tượng cụ thể cần đáp ứng tiêu chuẩn |
-| Rule | Một tiêu chí cùng phạm vi và cách kiểm tra |
-| Scorecard | Nhóm rule phục vụ một mục đích quản trị |
-| Outcome | Kết quả của một rule cho một entity |
-| Owner rule | Đội duy trì định nghĩa và cách đánh giá tiêu chuẩn |
-| Owner entity | Đội xử lý khoảng hở của đối tượng thuộc trách nhiệm |
+| Entity | Specific object that must meet the standard |
+| Rule | A criterion with scope and check logic |
+| Scorecard | Group of rules serving a governance objective |
+| Outcome | Result of one rule for one entity |
+| Rule owner | Team maintaining the definition and evaluation logic of the standard |
+| Entity owner | Team addressing gaps on objects under its responsibility |
 
-Hai owner cuối có thể khác nhau: platform duy trì chuẩn instrumentation, còn checkout sửa cấu hình service của mình. Khi một rule fail do logic đánh giá sai, không nên giao mọi đội ứng dụng sửa tài nguyên để khớp một bộ kiểm tra đang lỗi.
+The last two owners may differ: platform maintains instrumentation standards, while checkout fixes its own service configuration. When a rule fails due to faulty evaluation logic, do not assign every application team to alter resources just to satisfy a broken check.
 
-## 2. Phân biệt tiêu chuẩn được áp dụng với kết quả reliability
+## 2. Distinguishing adopted standards from reliability outcomes
 
-Scorecard có thể giúp theo dõi một thực hành đã được áp dụng, nhưng mức đạt thực hành và kết quả người dùng là hai loại bằng chứng.
+Scorecards can help track whether a practice has been adopted, yet practice compliance and user-facing outcomes are two different kinds of evidence.
 
-| Rule giả định của lab | Bằng chứng rule có thể hỗ trợ | Điều chưa tự chứng minh |
+| Hypothetical lab rule | Evidence the rule can support | What it does not prove on its own |
 |---|---|---|
-| Có owner Team | Đã khai báo đội chịu trách nhiệm theo tiêu chí | Đội sẽ tiếp nhận đúng mọi incident |
-| Có liên kết runbook | Có điểm vào tài liệu | Nội dung luôn đúng, đủ quyền mở và xử lý được mọi lỗi |
-| Có SLO liên quan | Đã có mục tiêu đo lường | SLI đại diện đầy đủ hoặc SLO đang đạt |
-| Có monitor liên quan | Có cấu hình phát hiện được ghi nhận | Không có false negative hoặc notification luôn tới đích |
-| Có dữ liệu version | Có khả năng phân vùng theo version ở nguồn đã kiểm tra | Version mới chắc chắn không có regression |
+| Has owner Team | A responsible team is declared per criteria | The team will handle every incident properly |
+| Has runbook link | A documentation entry point exists | Content is always accurate, accessible, and covers all failures |
+| Has related SLO | A measurement target exists | The SLI is fully representative or the SLO is currently met |
+| Has related monitor | Detection configuration is recorded | No false negatives or notifications always reach target |
+| Has version data | Can slice by version in inspected sources | New version definitely has no regressions |
 
-Scorecard không thay SLO, monitor hoặc điều tra incident. Một service pass các rule vẫn có thể gặp lỗi thật; một service fail metadata không tự đồng nghĩa đang làm hỏng request.
+Scorecards do not replace SLOs, monitors, or incident investigation. A service passing all rules can still suffer real errors; a service failing metadata checks does not automatically mean it is breaking requests.
 
-Dùng hai lớp cùng nhau: tiêu chuẩn giúp giảm các khoảng hở đã biết; metrics, logs, traces, incident và SLO giúp kiểm tra tác dụng vận hành. Nếu điểm cao nhưng người trực vẫn không tìm được đường điều tra, cần xem chất lượng rule và quá trình sử dụng, thay vì chỉ bổ sung thêm rule để tăng số lượng kiểm tra.
+Use both layers together: standards reduce known gaps; metrics, logs, traces, incidents, and SLOs verify operational effectiveness. If scores are high yet on-call engineers still cannot find investigative paths, examine rule quality and actual usage rather than adding more rules just to raise check counts.
 
-Không gọi một scorecard nội bộ là chứng nhận tuân thủ bên ngoài nếu chưa có yêu cầu, phạm vi và quá trình đánh giá tương ứng. Trong bài này, “đạt tiêu chuẩn” chỉ có nghĩa đáp ứng định nghĩa rule và bằng chứng đã nêu.
+Do not call an internal scorecard an external compliance certification without the corresponding requirements, scope, and audit process. In this lesson, “meeting the standard” only means satisfying the stated rule definition and evidence.
 
-## 3. Bắt đầu từ rule mặc định rồi chọn phần phù hợp
+## 3. Starting from default rules and selecting what fits
 
-Có thể xem các rule sẵn có trong từng bộ, đọc điều kiện và chọn bật phần phù hợp với môi trường. Các rule mặc định ban đầu áp cho `kind:service`; dữ liệu cần thiết khác nhau theo rule. Xem [Scorecard Configuration](https://docs.datadoghq.com/internal_developer_portal/scorecards/scorecard_configuration/).
+You can inspect built-in rules in each set, read their conditions, and enable what fits the environment. Default rules initially target `kind:service`; required data varies by rule. See [Scorecard Configuration](https://docs.datadoghq.com/internal_developer_portal/scorecards/scorecard_configuration/).
 
-Đừng bật mọi rule rồi coi mọi entity fail là vấn đề cùng mức quan trọng. Ví dụ một thư viện không có traffic độc lập không nhất thiết cần cùng tiêu chí telemetry với HTTP service; một job ít chạy có thể cần cách đo thời gian khác một API liên tục nhận request.
+Do not enable every rule and treat every failing entity as equal priority. For instance, a library with no standalone traffic does not necessarily need the same telemetry criteria as an HTTP service; a rarely run job may need a different time window than an API continuously serving requests.
 
-Quy trình chọn của lab:
+Lab selection workflow:
 
-1. Đọc tiêu chí thực, không chỉ tên rule.
-2. Xác định loại entity và giai đoạn vòng đời mà tiêu chí có ý nghĩa.
-3. Kiểm tra nguồn bằng chứng và giới hạn quan sát.
-4. Chọn mức quan trọng cùng người chịu trách nhiệm duy trì.
-5. Thử trên tập nhỏ có các trường hợp đã biết trước.
-6. Xem kết quả sai nghĩa trước khi mở rộng phạm vi.
+1. Read the actual criterion, not just the rule title.
+2. Identify which entity kinds and lifecycle stages make the criterion meaningful.
+3. Check evidence sources and observation limits.
+4. Pick importance level together with the responsible maintainer.
+5. Test on a small set with known expected cases.
+6. Review misleading outcomes before expanding scope.
 
-Một rule phát hiện có tài liệu là điểm khởi đầu tốt để tìm service chưa có hướng dẫn. Nếu mục tiêu tiếp theo là runbook được thực hành, cần một tiêu chí bổ sung với bằng chứng về việc thực hành; không tự diễn giải rule hiện có đã kiểm tra việc đó.
+A rule detecting documentation presence is a good starting point to find services lacking guides. If the next goal is practiced runbooks, add a criterion with evidence of practice; do not interpret an existing link check as testing drills.
 
-Rule mặc định giúp bắt đầu nhanh, còn tiêu chuẩn tổ chức cần phản ánh cách hệ thống thật vận hành. Việc tùy chỉnh cần giữ lý do và khả năng giải thích, thay vì chỉ bỏ các rule khó đạt để bảng trở nên xanh.
+Default rules help start quickly, while organizational standards must reflect how real systems operate. Customization should preserve rationale and explainability rather than dropping hard rules merely to turn the board green.
 
-## 4. Viết contract cho từng tiêu chuẩn
+## 4. Writing a contract for each standard
 
-Trước khi tạo custom rule, viết một contract ngắn. Nó giúp người tạo bộ kiểm tra và đội bị đánh giá hiểu cùng một điều.
-
-```text
-Tên: Runbook điều tra checkout có người duy trì.
-Mục đích: người được phân công tìm được hướng dẫn điều tra phù hợp.
-Entity áp dụng: service lab thuộc giai đoạn vận hành đã thống nhất.
-Bằng chứng: nguồn metadata và hồ sơ tài liệu được chỉ định.
-Pass: đáp ứng toàn bộ tiêu chí rõ ràng của rule.
-Fail: thuộc phạm vi nhưng có bằng chứng không đáp ứng tiêu chí.
-Không áp dụng: điều kiện loại trừ có lý do được ghi rõ.
-Không đủ bằng chứng/lỗi thu thập: cách ghi nhận riêng và người xử lý.
-Owner rule: đội duy trì tiêu chuẩn.
-Owner entity: đội xử lý thiếu sót của service.
-Chu kỳ đánh giá và yêu cầu freshness: theo nhu cầu của lab.
-Hướng dẫn khắc phục: nơi bắt đầu và cách kiểm tra lại.
-```
-
-Đây là hồ sơ thiết kế, không phải payload API hay danh sách field native của Datadog. Không tự thêm các field đó vào entity schema hoặc rule API khi chưa có hỗ trợ tương ứng.
-
-Một rule nên trả lời câu hỏi đủ nhỏ để fail có hành động rõ. Rule “service phải tốt” không chỉ ra dữ liệu nào hay sửa gì. Rule “owner phải là Team tồn tại theo nguồn đã chọn” có thể kiểm tra được, nhưng cần nêu cách xử lý Team rename, entry kế thừa hoặc nguồn đang đồng bộ.
-
-Cũng tránh gộp quá nhiều điều kiện khác nhau vào một rule. Nếu rule vừa kiểm tra owner, log correlation, SLO và backup, một fail đơn lẻ khó giúp người nhận biết phần cần làm. Có thể nhóm các rule trong một scorecard để giữ bức tranh chung.
-
-## 5. Chọn phạm vi trước khi diễn giải outcome
-
-Phạm vi áp dụng phải được xác định bằng metadata và mục tiêu thực. Với custom rule dùng Workflow/API, giao diện hiện yêu cầu ít nhất một entity kind trong scope; với DDSQL, scope nằm trong `WHERE`. Xem [Custom rules — Create custom rules](https://docs.datadoghq.com/internal_developer_portal/scorecards/custom_rules/#create-custom-rules).
-
-Ví dụ câu mô tả phạm vi lab:
+Before creating a custom rule, write a short contract. It ensures the check author and evaluated teams understand the same thing.
 
 ```text
-Áp dụng cho service đã được xác nhận đang vận hành trong lab.
-Không áp dụng cho thư viện thuần hoặc entry đã kết thúc vòng đời
-nếu chúng nằm ngoài định nghĩa tiêu chuẩn này.
+Name: Checkout investigation runbook has an active maintainer.
+Purpose: assigned responders can find an appropriate investigation guide.
+Applicable entities: lab services in agreed operational stages.
+Evidence: designated metadata source and documentation record.
+Pass: meets all explicit criteria of the rule.
+Fail: in scope yet evidence shows criteria are not met.
+Not applicable: exclusion conditions with documented rationale.
+Insufficient evidence/collection error: recorded separately with handler.
+Rule owner: team maintaining the standard.
+Entity owner: team fixing service gaps.
+Evaluation cadence and freshness requirement: per lab needs.
+Remediation guide: where to start and how to re-verify.
 ```
 
-Khi triển khai, chuyển câu đó thành điều kiện được giao diện/query hỗ trợ và đối chiếu entity thực. Không coi mọi tag `env` hay `lifecycle` đều đã đầy đủ chỉ vì có field để filter.
+This is a design record, not an API payload or list of Datadog native fields. Do not add these fields arbitrarily to entity schemas or the rule API without corresponding support.
 
-Một nguy cơ quan trọng là entity thiếu metadata bị rơi khỏi scope. Nếu rule chỉ chọn entity đã có owner để kiểm tra ownership, các entry chưa có owner có thể không được thấy. Khi đó score không chứng minh toàn danh mục đã có chủ sở hữu.
+A rule should answer a small enough question that a failure gives clear action. A rule “service must be good” neither indicates which data to check nor what to fix. A rule “owner must be an existing Team in the chosen source” is testable, yet must state how to handle Team renames, inherited entries, or syncing sources.
 
-Cần theo dõi tập kỳ vọng, tập được scope chọn và phần chênh lệch. Với service mới hoặc dữ liệu kế thừa, ghi rõ tiêu chí onboarding thay vì tự miễn đánh giá vô thời hạn.
+Also avoid stuffing too many unrelated conditions into one rule. If a single rule checks owner, log correlation, SLO, and backups, one failure barely tells recipients what to fix. Group individual rules inside a scorecard to maintain the big picture.
 
-Scope cũng là cấu hình có thể thay kết quả mà không sửa một service nào. Khi sửa scope, giữ số entity trước/sau và lý do. Không dùng việc loại nhiều entity đang fail ra khỏi phạm vi như bằng chứng adoption đã tăng.
+## 5. Choosing scope before interpreting outcomes
 
-## 6. Phân biệt pass, fail, skip và thiếu dữ liệu
+Applicable scope must be defined by metadata and real intent. For custom rules using Workflow/API, the UI currently requires at least one entity kind in scope; for DDSQL, scope sits in `WHERE`. See [Custom rules — Create custom rules](https://docs.datadoghq.com/internal_developer_portal/scorecards/custom_rules/#create-custom-rules).
 
-API outcome hiện dùng ba giá trị `pass`, `fail`, `skip`. Một số màn hình cũng hiển thị `no data` khi chưa có kết quả tương ứng; không tự gửi chuỗi `unknown` hoặc `no data` như một state API ngoài schema. Đối chiếu [Update Scorecard outcomes](https://docs.datadoghq.com/api/latest/scorecards/update-scorecard-outcomes/) và [Using Scorecards](https://docs.datadoghq.com/internal_developer_portal/scorecards/using_scorecards/).
+Example lab scope statement:
 
-Quy ước vận hành của lab có thể là:
+```text
+Applies to services confirmed as operating in the lab.
+Does not apply to pure libraries or retired entries
+when outside this standard's definition.
+```
 
-| Trường hợp | Cách xử lý có ý nghĩa |
+When implementing, translate that statement into UI/query-supported conditions and verify against real entities. Do not assume every `env` or `lifecycle` tag is complete simply because fields exist to filter on.
+
+A major risk is entities missing metadata dropping out of scope. If a rule filters for entities that already have an owner in order to check ownership, unowned entries may become invisible. Then the score does not prove the entire catalog has owners.
+
+Track the expected set, the scoped set, and the delta. For new services or legacy data, specify onboarding criteria rather than granting indefinite automatic exemptions.
+
+Scope is also a setting that can alter results without changing a single service. When editing scope, record before/after entity counts and the rationale. Do not use excluding failing entities from scope as proof that adoption increased.
+
+## 6. Distinguishing pass, fail, skip, and missing data
+
+The outcomes API currently uses three values: `pass`, `fail`, `skip`. Some screens also display `no data` when no result exists yet; do not send strings like `unknown` or `no data` as an out-of-schema API state. See [Update Scorecard outcomes](https://docs.datadoghq.com/api/latest/scorecards/update-scorecard-outcomes/) and [Using Scorecards](https://docs.datadoghq.com/internal_developer_portal/scorecards/using_scorecards/).
+
+A meaningful lab operational convention might be:
+
+| Case | Meaningful handling |
 |---|---|
-| Trong scope, bằng chứng đầy đủ, đáp ứng tiêu chí | Pass theo tiêu chí đã chốt |
-| Trong scope, nguồn đọc được cho thấy thiếu yêu cầu bắt buộc | Fail cùng lý do cụ thể |
-| Có lý do không áp dụng đã được quy định | Skip và ghi lý do/phạm vi |
-| Nguồn bị lỗi hoặc quyền đọc không đủ | Ghi lỗi đánh giá, không giả thành bằng chứng đáp ứng |
-| Chưa có outcome phù hợp | Theo dõi chưa được đánh giá và tìm nguyên nhân |
+| In scope, full evidence, meets criteria | Pass per agreed criteria |
+| In scope, readable source shows missing required item | Fail with specific reason |
+| Defined non-applicability rationale applies | Skip and record reason/scope |
+| Source fails or read permission insufficient | Record evaluation error; do not fake compliance evidence |
+| No appropriate outcome yet | Track as unevaluated and investigate cause |
 
-Phân biệt “đã đọc metadata và chắc chắn không có runbook” với “không đọc được metadata do integration lỗi”. Nếu rule bắt buộc runbook, trường hợp đầu có thể fail; trường hợp sau là thiếu bằng chứng về đối tượng, cần xử lý bộ kiểm tra/nguồn dữ liệu.
+Distinguish “read metadata and confirmed no runbook exists” from “could not read metadata due to integration failure”. If a runbook is required, the first case can fail; the second is missing evidence about the object and requires fixing the check or data source.
 
-`Skip` không phải cách gọi khác của pass. Nó cũng không nên được dùng tự động cho mọi lỗi thu thập, vì có thể làm phần khó kiểm tra biến mất khỏi mẫu số và tăng điểm giả.
+`Skip` is not another word for pass. Nor should it be applied automatically to all collection errors, as that hides hard-to-check items from the denominator and inflates scores artificially.
 
-Nếu tổ chức có ngoại lệ đã chấp thuận cho một yêu cầu vẫn áp dụng, ghi rõ đó là ngoại lệ, người chịu trách nhiệm và mốc xem lại. Đừng dùng một trạng thái đẹp hơn để giấu thực tế chưa đáp ứng tiêu chuẩn.
+If the organization grants an approved exception for a still-applicable requirement, record it explicitly as an exception with an approver and review date. Do not use a nicer status to hide unmet standards.
 
-## 7. Đọc điểm tổng với đúng mẫu số
+## 7. Reading overall scores with the right denominator
 
-Datadog nêu điểm tổng scorecard phản ánh kết quả qua các rule, không phải phần trăm entity pass toàn bộ rule. Các phần skip/disabled không tham gia tính điểm theo cơ chế đó. Xem [How scores are calculated](https://docs.datadoghq.com/internal_developer_portal/scorecards/scorecard_configuration/#how-scores-are-calculated).
+Datadog states the overall scorecard score reflects results across rules, not the percentage of entities passing every rule. Skipped/disabled items are excluded from scoring under that mechanism. See [How scores are calculated](https://docs.datadoghq.com/internal_developer_portal/scorecards/scorecard_configuration/#how-scores-are-calculated).
 
-Ví dụ tính tay với ba entity, ba rule cùng áp dụng, đều có kết quả hợp lệ và không có skip:
+Manual calculation example with three entities and three applicable rules, all having valid results and no skips:
 
-| Entity | Owner hợp lệ | Có tài liệu theo rule | Có bằng chứng quan sát theo rule | Số pass |
+| Entity | Valid owner | Has documentation per rule | Has observational evidence per rule | Passes |
 |---|---|---|---|---:|
 | checkout-lab | Pass | Pass | Pass | 3/3 |
 | inventory-lab | Pass | Fail | Pass | 2/3 |
 | billing-lab | Fail | Pass | Fail | 1/3 |
 
-Có 6 kết quả pass trong 9 cặp được đánh giá, tức 66,67% theo phép tính của bảng. Nhưng chỉ 1/3 entity pass cả ba rule, tức 33,33%. Hai tỷ lệ trả lời hai câu hỏi khác nhau.
+There are 6 pass outcomes out of 9 evaluated pairs, or 66.67% by the table's calculation. Yet only 1/3 of entities pass all three rules, or 33.33%. The two percentages answer two different questions.
 
-Vì bảng có cùng số rule áp dụng cho mỗi entity, trung bình ba tỷ lệ riêng cũng bằng 66,67%. Không suy từ ví dụ này rằng mọi báo cáo và mọi cách group có mẫu số khác nhau đều tổng hợp như nhau. Khi scope/skip thay đổi giữa entity, cần đọc định nghĩa view và số đếm thực.
+Because the table applies the same number of rules to each entity, the average of the three entity percentages also equals 66.67%. Do not infer from this example that every report or grouping with differing denominators aggregates identically. When scope/skips vary across entities, inspect the view definition and raw counts.
 
-Giả sử đổi fail tài liệu của inventory thành skip vì một lý do được ghi nhận. Tập tính minh họa còn 8 cặp, vẫn 6 pass, tỷ lệ thành 75%. Chưa có service nào được bổ sung tài liệu trong phép đổi đó.
+Suppose inventory's documentation fail is changed to skip for a documented reason. The illustrative set shrinks to 8 pairs, still 6 passes, raising the rate to 75%. No service added documentation in that change.
 
-Điểm tăng có thể do sửa thiếu sót, đổi scope, skip, disable rule hoặc thêm/bớt entity. Báo cáo cần giải thích yếu tố nào thay đổi. Theo dõi cả số entity kỳ vọng, số outcome, skip, chưa có dữ liệu và rule được bật, thay vì chỉ một đường phần trăm.
+A rising score can come from fixing gaps, changing scope, skipping, disabling rules, or adding/removing entities. Reports should explain which factor changed. Track expected entity counts, outcome counts, skips, missing data, and enabled rules rather than just a single percentage line.
 
-## 8. Dùng levels để thể hiện thứ tự cải thiện
+## 8. Using levels to show improvement order
 
-Scorecards hỗ trợ ba levels nhằm phân nhóm từ kỳ vọng cơ bản đến thực hành nâng cao. Xem [Getting Started with Internal Developer Portal — Scorecards](https://docs.datadoghq.com/getting_started/internal_developer_portal/#step-2-evaluate-entity-quality-with-scorecards).
+Scorecards supports three levels to group expectations from foundational to advanced practices. See [Getting Started with Internal Developer Portal — Scorecards](https://docs.datadoghq.com/getting_started/internal_developer_portal/#step-2-evaluate-entity-quality-with-scorecards).
 
-Một thiết kế lab có thể là:
+A lab design might look like:
 
-| Level | Các mục tiêu giả định | Câu hỏi quản trị |
+| Level | Hypothetical goals | Governance question |
 |---|---|---|
-| 1 | Có owner, có đường tiếp nhận và bằng chứng quan sát tối thiểu | Khi có sự cố, đội biết ai xử lý và xem gì? |
-| 2 | Có runbook được duy trì, SLO phù hợp và context version | Có thể điều tra và đánh giá thay đổi nhất quán hơn không? |
-| 3 | Các kiểm tra nâng cao theo nhu cầu hệ thống | Những thực hành trưởng thành nào đáng đầu tư tiếp? |
+| 1 | Has owner, intake path, and minimal observational evidence | During an incident, does the team know who acts and what to inspect? |
+| 2 | Has maintained runbook, suitable SLO, and version context | Can changes and incidents be investigated consistently? |
+| 3 | Advanced checks per system needs | Which maturity practices merit further investment? |
 
-Đây là phân loại tự dựng, không phải danh sách rule mặc định hay mapping bắt buộc của sản phẩm. Chọn levels dựa vào mục tiêu và khả năng thực hiện, không đặt tất cả rule ở mức cơ bản chỉ để ép adoption.
+This is a self-constructed classification, not a default rule list or mandatory product mapping. Choose levels based on goals and feasibility rather than putting every rule at the basic level just to force adoption.
 
-Theo cơ chế levels, entity cần đáp ứng các rule tương ứng để tiến mức; không dùng điểm trung bình cao để suy một yêu cầu cơ bản còn fail đã được bù bởi nhiều mục dễ khác. Tham khảo [Group rules into levels](https://docs.datadoghq.com/internal_developer_portal/scorecards/scorecard_configuration/#group-rules-into-levels).
+Under the levels mechanism, an entity must satisfy the corresponding rules to advance; do not use a high average score to imply a failing foundational requirement was offset by many easy items. Reference [Group rules into levels](https://docs.datadoghq.com/internal_developer_portal/scorecards/scorecard_configuration/#group-rules-into-levels).
 
-Phân biệt level của tiến độ tiêu chuẩn với tier của service, severity incident và SLO target. Một entity Level 3 không tự có nghĩa nó đang phục vụ request tốt hơn mọi entity Level 1, và không cho phép bỏ qua tác động đang xảy ra.
+Distinguish standard progress level from service tier, incident severity, and SLO targets. A Level 3 entity does not automatically serve requests better than every Level 1 entity, nor does it justify ignoring ongoing impact.
 
-Khi đổi level/rule, ghi mốc hiệu lực. Một entity tụt mức vì tiêu chuẩn mới được thêm khác với regression của cấu hình service; cả hai cần được giải thích đúng trong báo cáo.
+When changing levels or rules, record the effective date. An entity dropping a level because a new standard was added differs from a service configuration regression; both need clear explanation in reports.
 
-## 9. Custom rule cần một phương thức tạo kết quả
+## 9. Custom rules need a method to produce outcomes
 
-Tạo rule và đánh giá rule là hai việc. Một bản định nghĩa có tên, mô tả, owner và scope chưa tự là chương trình biết kiểm tra mọi nguồn dữ liệu.
+Creating a rule and evaluating a rule are two separate tasks. A definition with name, description, owner, and scope is not itself a program that knows how to inspect every data source.
 
-Có thể bắt đầu bằng đánh giá thủ công có bằng chứng, dùng query cho dữ liệu trong Datadog hoặc dùng bộ thu thập/Workflow/API phù hợp. Đừng tự động hóa một tiêu chí chưa rõ để chỉ tạo thêm outcome nhanh hơn.
+You can start with evidence-backed manual evaluations, use queries over Datadog data, or use appropriate collectors/Workflows/APIs. Do not automate an unclear criterion merely to generate outcomes faster.
 
-Với phương thức DDSQL hiện hành, query cần trả về `entity_kind`, `entity_key`, `state`; scope ở `WHERE`. Sau test thành công, Datadog đánh giá mỗi 4 giờ. Evaluation cho biết lần chạy thành công, còn Last Updated là lúc outcome đổi. Xem [Custom rules — DDSQL](https://docs.datadoghq.com/internal_developer_portal/scorecards/custom_rules/#evaluate-custom-rules-using-ddsql).
+With the current DDSQL method, the query must return `entity_kind`, `entity_key`, and `state`; scope sits in `WHERE`. After successful testing, Datadog evaluates every 4 hours. Evaluation shows the last successful run, while Last Updated marks when the outcome changed. See [Custom rules — DDSQL](https://docs.datadoghq.com/internal_developer_portal/scorecards/custom_rules/#evaluate-custom-rules-using-ddsql).
 
-Bài học không đưa một query đoán tên bảng/cột. Khi thực hành, dùng nguồn và template được editor hỗ trợ, xác minh entity key cùng các ca đã biết trước. Một query trả về ít hàng có thể bỏ mất entity cần fail nếu dùng join/filter không đúng.
+This lesson does not provide guessed table/column names. When practicing, use editor-supported sources and templates, verifying entity keys against known test cases. A query returning fewer rows can omit entities that should fail if joins/filters are written poorly.
 
-Ví dụ lỗi logic: muốn kiểm tra mọi service có runbook, nhưng query bắt đầu từ bảng chỉ chứa tài liệu. Service không có tài liệu sẽ không có hàng kết quả. Cần thiết kế theo tập entity kỳ vọng rồi kiểm tra bằng chứng tương ứng, thay vì để trường hợp thiếu biến mất.
+Example logic bug: wanting to verify every service has a runbook, yet starting the query from a table containing only documentation records. Services without documentation will have no result row. Design from the expected entity set and check corresponding evidence, rather than letting missing cases vanish.
 
-Với đánh giá thủ công, lưu lý do và nguồn kiểm chứng. Nó phù hợp cho một tiêu chí cần đánh giá nội dung, nhưng không tự làm kết quả tiếp tục mới sau khi tài liệu hoặc service thay đổi.
+For manual evaluation, store the rationale and verification source. It suits criteria requiring content judgment, yet does not keep outcomes fresh automatically after documentation or services change.
 
-## 10. Ví dụ gửi outcome qua API hiện hành
+## 10. Example sending outcomes via current API
 
-Scorecards API hiện có endpoint cập nhật nhiều outcome theo request được tiếp nhận bất đồng bộ:
+The Scorecards API currently has an endpoint to update multiple outcomes asynchronously:
 
 ```text
 POST /api/v2/scorecard/outcomes
 ```
 
-Payload minh họa dưới đây dùng ID giả và entity lab; nó chưa được gửi:
+The illustrative payload below uses a fake ID and lab entity; it has not been sent:
 
 ```json
 {
@@ -208,7 +208,7 @@ Payload minh họa dưới đây dùng ID giả và entity lab; nó chưa đư�
           "rule_id": "RULE_ID_LAB",
           "entity_reference": "service:checkout-lab",
           "state": "fail",
-          "remarks": "Lab: nguồn metadata đọc được nhưng chưa có bằng chứng runbook theo tiêu chí."
+          "remarks": "Lab: metadata source readable yet missing runbook evidence per criteria."
         }
       ]
     }
@@ -216,237 +216,238 @@ Payload minh họa dưới đây dùng ID giả và entity lab; nó chưa đư�
 }
 ```
 
-Đối chiếu schema, site và phạm vi quyền tại [Update Scorecard outcomes](https://docs.datadoghq.com/api/latest/scorecards/update-scorecard-outcomes/). Phản hồi `202 Accepted` cho biết request được tiếp nhận; cần đọc lại kết quả để chứng minh outcome mong muốn đã được áp dụng.
+Check schema, site, and permission scopes at [Update Scorecard outcomes](https://docs.datadoghq.com/api/latest/scorecards/update-scorecard-outcomes/). A `202 Accepted` response indicates the request was accepted; read back results to confirm the intended outcome applied.
 
-Không chép endpoint `/outcomes/batch` từ ví dụ cũ vào triển khai mới mà chưa kiểm tra reference hiện hành; route cũ được liệt kê deprecated trong [Scorecards API](https://docs.datadoghq.com/api/latest/scorecards/).
+Do not copy `/outcomes/batch` from old examples into new implementations without checking current references; the old route is listed as deprecated in [Scorecards API](https://docs.datadoghq.com/api/latest/scorecards/).
 
-Rule ID phải trỏ đúng tiêu chí, entity reference phải trỏ đúng entity/namespace theo môi trường. Chuỗi nhìn hợp cú pháp chưa chứng minh nó liên quan tới service đang cần đánh giá.
+Rule ID must point to the right criterion, and entity reference must point to the right entity/namespace in the environment. A syntactically valid string does not prove it matches the service under evaluation.
 
-Readback có thể qua giao diện hoặc API phù hợp; [List all rule outcomes](https://docs.datadoghq.com/api/latest/scorecards/list-all-rule-outcomes/) mô tả lọc và phân trang. Khi đọc nhiều entity, không dùng một trang trả về làm bằng chứng toàn danh mục đã được đánh giá.
+Readback can be done via UI or appropriate API; [List all rule outcomes](https://docs.datadoghq.com/api/latest/scorecards/list-all-rule-outcomes/) describes filtering and pagination. When reading many entities, do not treat a single returned page as proof the entire catalog was evaluated.
 
-Không đặt token trong remarks hoặc hồ sơ chung. Kết quả cần có lý do đủ giúp xử lý, không phải toàn bộ dữ liệu nguồn hay credential của bộ thu thập.
+Never put tokens in remarks or shared records. Results need rationale clear enough to act on, not raw source dumps or collector credentials.
 
-## 11. Thiết kế evaluator có thể phát hiện lỗi của chính nó
+## 11. Designing an evaluator that can detect its own failures
 
-Một bộ đánh giá theo lịch cần tách việc đọc bằng chứng, ra quyết định và xuất outcome. Luồng minh họa cho rule runbook:
+A scheduled evaluator should separate reading evidence, making decisions, and publishing outcomes. Illustrative flow for a runbook rule:
 
 ```text
-Lấy tập entity kỳ vọng trong phạm vi đã định.
-Với từng entity:
-  Nếu xác định chắc không áp dụng: ghi skip cùng lý do theo policy.
-  Nếu không đọc được nguồn cần thiết: ghi lỗi đánh giá để xử lý riêng.
-  Nếu đã đọc được và thiếu yêu cầu bắt buộc: ghi fail với bằng chứng.
-  Nếu đáp ứng đầy đủ tiêu chí: ghi pass với bằng chứng.
-Đối chiếu số entity đã xử lý và tập chưa có kết quả.
-Gửi outcome hợp lệ rồi đọc lại kết quả.
-Ghi lần chạy và những phần thiếu/chậm.
+Fetch expected entity set within defined scope.
+For each entity:
+  If definitely not applicable: record skip with policy rationale.
+  If required source cannot be read: record evaluation error for separate handling.
+  If read succeeds and required item is missing: record fail with evidence.
+  If all criteria are met: record pass with evidence.
+Reconcile processed entity count against entities lacking outcomes.
+Submit valid outcomes, then read back results.
+Log run timestamp and missing/delayed parts.
 ```
 
-Đây là thuật toán mô tả, không phải action/script đã chạy hoặc một API state bổ sung cho trường hợp lỗi. Khi bộ thu thập lỗi, cách cảnh báo và lưu dấu phải được thiết kế riêng; không tự biến mọi lỗi thành `skip` hay giữ pass cũ rồi coi là đã xác minh mới.
+This is descriptive pseudocode, not an executed action/script or an extra API state for errors. When the collector fails, alerting and audit trails must be designed separately; do not convert every error into `skip` or leave stale `pass` outcomes masquerading as newly verified.
 
-Nếu triển khai bằng Workflow Automation, xác minh các action thực sự cần, quyền đọc, lịch chạy và bước xuất outcome. Một workflow test thành công trên một entity chưa chứng minh nó xử lý đủ phân trang, entity mới hoặc dữ liệu nguồn bị lỗi.
+If implementing with Workflow Automation, verify required actions, read permissions, schedule, and outcome publishing steps. A workflow test passing on one entity does not prove it handles pagination, new entities, or broken source data.
 
-Giao diện workflow có trạng thái publish và lịch sử thực thi; thao tác Save không đồng nghĩa mọi trigger tự hoạt động theo kỳ vọng. Đối chiếu vòng đời triển khai tại [Build workflows](https://docs.datadoghq.com/actions/workflows/build/). Chỉ chạy/publish trong phạm vi thực hành được giao, vì workflow thực có thể ghi outcome hoặc thực hiện action khác.
+The workflow UI has publish status and execution history; clicking Save does not mean triggers run as expected. Check deployment lifecycle at [Build workflows](https://docs.datadoghq.com/actions/workflows/build/). Only run/publish within assigned practice scope, as live workflows can write outcomes or execute other actions.
 
-Nếu đổi evaluator, xác định một nguồn chịu trách nhiệm cho mỗi cặp rule/entity. Hai job cùng ghi bằng logic khác nhau có thể tạo kết quả thay đổi qua lại mà không có service nào vừa được sửa.
+If switching evaluators, assign one authoritative writer per rule/entity pair. Two jobs writing with different logic can flip results back and forth without any service changing.
 
-## 12. Quản lý freshness và bằng chứng
+## 12. Managing freshness and evidence
 
-Ngày outcome đổi và ngày bằng chứng được kiểm tra gần nhất có thể khác. Một rule pass nhiều lần liên tiếp không nhất thiết thay outcome mỗi lần; ngược lại, chỉnh remark hôm nay chưa chứng minh nguồn dữ liệu đã được đọc thành công hôm nay.
+The date an outcome changed and the date evidence was last checked may differ. A rule passing repeatedly does not necessarily change the outcome each time; conversely, editing a remark today does not prove the source data was read successfully today.
 
-Hồ sơ đánh giá lab nên giữ các mốc theo nhu cầu:
+Lab evaluation records should retain milestones as needed:
 
-| Thông tin | Giúp giải thích |
+| Information | Helps explain |
 |---|---|
-| Phiên bản rule/evaluator | Kết quả thuộc tiêu chí và logic nào? |
-| Khoảng dữ liệu nguồn | Bằng chứng nói về thời gian nào? |
-| Lần đọc/đánh giá thành công | Đã kiểm tra được nguồn tới khi nào? |
-| Lần xuất outcome/readback | Kết quả đã được chuyển tới Scorecards tới mức nào? |
-| Phần chưa xử lý | Entity nào thiếu kết quả hoặc còn lỗi thu thập? |
+| Rule/evaluator version | Which criterion and logic produced the result? |
+| Source data window | Which time period does the evidence cover? |
+| Last successful read/evaluation | How recently was the source checked? |
+| Last outcome submission/readback | How far have results propagated to Scorecards? |
+| Unprocessed parts | Which entities lack outcomes or still have collection errors? |
 
-Những mốc này là thiết kế vận hành, không tự là field native trong mọi response Scorecards. Nếu cần lưu ngoài remarks, dùng hệ thống ghi nhận được nhóm quản lý; không tự thêm field API không có trong schema.
+These milestones are an operational design, not automatically native fields in every Scorecards response. If stored outside remarks, use a team-managed tracking system; do not add undocumented fields to API payloads.
 
-Chọn độ mới cần thiết theo tiêu chí. Owner metadata ổn định có nhu cầu khác dữ liệu vận hành biến động theo giờ. Đánh giá nhanh hơn không giúp nếu integration đọc cache cũ hoặc nguồn không bao phủ trường hợp cần kiểm tra.
+Choose required freshness per criterion. Stable owner metadata has different needs from hourly operational signals. Evaluating more frequently does not help if an integration reads stale cache or the source misses checked cases.
 
-Không giả định outcome cũ tự hết hạn hoặc tự chuyển fail theo một TTL nếu chưa có cơ chế đó trong cấu hình thực. Cần phát hiện evaluator dừng, nguồn mất quyền hoặc thiếu entity mới để người đọc biết phần nào chưa được xác minh.
+Do not assume old outcomes expire or flip to fail after a TTL unless that mechanism actually exists in configuration. Detect stalled evaluators, lost source permissions, or missing new entities so readers know what remains unverified.
 
-Với rule dựa trên dữ liệu gần đây, “không quan sát được” có thể do service ít hoạt động, nguồn mất dữ liệu hoặc filter sai. Chọn cách đánh giá theo contract, tránh ép mọi service vào cùng một nhịp telemetry rồi coi kết quả là mức trưởng thành tuyệt đối.
-## 13. Chuyển khoảng hở thành việc có người phụ trách
+For rules based on recent data, “not observed” can mean low service activity, lost data sources, or wrong filters. Design evaluations per contract rather than forcing every service onto the same telemetry cadence and treating the result as absolute maturity.
 
-Một outcome `fail` chỉ hữu ích khi người đọc hiểu cần sửa điều gì và ai có thể xử lý. Trong mô hình lab, owner của rule phụ trách ý nghĩa tiêu chuẩn và evaluator; owner của entity phụ trách phối hợp cải thiện service. Hai vai trò có thể thuộc hai đội khác nhau.
+## 13. Turning gaps into owned work
 
-Ví dụ, platform sở hữu rule “service có runbook điều tra”. Đội thanh toán sở hữu `checkout-lab`. Nếu nguồn Catalog đã đọc thành công nhưng runbook thiếu, đội thanh toán bổ sung tài liệu và liên kết đúng; nếu evaluator đọc nhầm field hoặc bỏ sót schema, platform sửa evaluator. Không chuyển lỗi thu thập thành lỗi của đội ứng dụng chỉ để mọi hàng đều có người nhận.
+A `fail` outcome is only useful when readers understand what needs fixing and who can handle it. In the lab model, the rule owner maintains standard semantics and the evaluator; the entity owner coordinates service improvements. Those two roles may belong to two different teams.
 
-Một hồ sơ cải thiện nhỏ có thể gồm:
+For example, platform owns the rule “service has an investigation runbook”. Payments owns `checkout-lab`. If Catalog metadata was read successfully yet the runbook is missing, payments adds documentation and proper links; if the evaluator misread a field or missed part of the schema, platform fixes the evaluator. Do not assign collection bugs to application teams just so every row has an assignee.
 
-| Nội dung | Ví dụ tự dựng |
+A small remediation record might include:
+
+| Content | Self-constructed example |
 |---|---|
-| Đối tượng | `service:checkout-lab`, môi trường lab |
-| Rule và phiên bản | `runbook-present`, tiêu chí phiên bản 2 |
-| Khoảng hở | Chưa có liên kết runbook đáp ứng contract |
-| Bằng chứng | Metadata đã đọc, thời điểm đọc và nguồn được phép xem |
-| Đầu mối | Đội sở hữu service; platform hỗ trợ evaluator |
-| Việc cần làm | Viết runbook, kiểm tra người trực mở được, cập nhật metadata |
-| Điều kiện đóng | Nguồn đã sửa, đánh giá lại thành công và outcome mới đã xác minh |
+| Target | `service:checkout-lab`, lab environment |
+| Rule and version | `runbook-present`, criterion version 2 |
+| Gap | Missing runbook link satisfying contract |
+| Evidence | Read metadata, timestamp, and permitted source |
+| Contacts | Service owning team; platform supports evaluator |
+| Work needed | Write runbook, verify on-call access, update metadata |
+| Close condition | Source fixed, re-evaluation succeeded, and new outcome verified |
 
-Các trường trên là thiết kế theo dõi công việc, không phải schema bắt buộc của Scorecards. Có thể liên kết tới ticket hoặc tài liệu phù hợp, đồng thời tránh đưa thông tin bí mật vào remarks, ảnh chụp hay liên kết có token.
+These fields are a work-tracking design, not a mandatory Scorecards schema. You can link to appropriate tickets or docs while avoiding secrets in remarks, screenshots, or tokenized URLs.
 
-Sửa nguyên nhân tại nguồn trước khi coi công việc đã hoàn tất. Đánh dấu `pass` thủ công chỉ vì đã mở ticket sẽ khiến Scorecards nói khác thực tế. Nếu cần ghi nhận tiến độ, theo dõi trạng thái công việc riêng và giữ outcome đúng với điều kiện của rule.
+Fix the root cause at the source before marking work complete. Manually marking `pass` just because a ticket was opened makes Scorecards contradict reality. To track work progress, track ticket status separately and keep the outcome faithful to rule conditions.
 
-Điểm thấp không tự quyết định dừng triển khai. Một tổ chức muốn dùng tiêu chuẩn làm điều kiện phát hành phải thiết kế rõ chính sách, ngoại lệ, quyền quyết định và cách xử lý khi nguồn đánh giá hỏng. Trong bài này, Scorecards là bằng chứng hỗ trợ ưu tiên vận hành; bài không dựng một cổng chặn phát hành hay tự chạy hành động khắc phục.
+A low score does not automatically halt deployments. An organization wanting to use standards as a release gate must explicitly design policy, exceptions, decision authority, and fallback when evaluation sources break. In this lesson, Scorecards is evidence supporting operational prioritization; this lesson does not build a release gate or execute automated remediation.
 
-## 14. Đọc xu hướng cùng thay đổi của phạm vi
+## 14. Reading trends alongside scope changes
 
-Một biểu đồ điểm tăng có thể do service được cải thiện, nhưng cũng có thể do bỏ rule khó hoặc loại entity chưa đạt. Để giải thích xu hướng, cần giữ cả lịch sử tiêu chí và tập đối tượng được đánh giá.
+An upward trend chart may mean services improved, or it may come from dropping hard rules or excluding failing entities. To explain trends, preserve both criterion history and the evaluated object set.
 
-Ví dụ tự dựng: ban đầu có 10 service, một rule áp dụng cho cả 10; 6 service `pass`, 4 service `fail`. Tỷ lệ của tập đó là 60%. Nếu thay filter để bốn service chưa đạt không còn thuộc phạm vi, tập còn lại đạt 100% dù chưa sửa service nào.
+Self-constructed example: initially 10 services exist, and one rule applies to all 10; 6 services `pass`, 4 services `fail`. That set's rate is 60%. If a filter changes so the four failing services leave scope, the remaining set hits 100% without fixing a single service.
 
-Hai phép nhìn có ích cho hai câu hỏi khác nhau:
+Two views help answer two different questions:
 
-- **Phạm vi hiện tại:** các entity hiện được áp dụng tiêu chuẩn đang đạt tới đâu?
-- **Tập cố định để so sánh:** các entity và rule đã chọn từ đầu thay đổi thế nào trong khoảng thời gian xem xét?
+- **Current scope:** how well are entities currently subject to the standard doing?
+- **Fixed comparison cohort:** how did the initially selected entities and rules change over the review window?
 
-Đây là cách tổ chức phân tích của bài học, không phải lời khẳng định mọi biểu đồ có sẵn đều khóa được tập cố định bằng một nút. Nếu giao diện không biểu đạt đúng câu hỏi, cần một báo cáo có dữ liệu và định nghĩa phù hợp; không tự gán cách tính đó cho biểu đồ đang xem.
+This is an analytical framing from this lesson, not a claim that every built-in chart locks a fixed cohort with one button. If the UI does not express the exact question, use a report with matching data and definitions rather than attributing that math to the chart on screen.
 
-Datadog có báo cáo Scorecards Performance để xem lịch sử và lọc theo các chiều hỗ trợ. Khi sử dụng, đối chiếu phạm vi, khoảng thời gian và cách tổng hợp thực tế của báo cáo với câu hỏi của nhóm. [Tài liệu Scorecards Performance](https://docs.datadoghq.com/internal_developer_portal/eng_reports/scorecards_performance/)
+Datadog provides Scorecards Performance reports to inspect history and filter by supported dimensions. When using them, verify that the report's actual scope, timeframe, and aggregation match the team's question. [Scorecards Performance documentation](https://docs.datadoghq.com/internal_developer_portal/eng_reports/scorecards_performance/)
 
-Hồ sơ so sánh lab nên ghi ít nhất: thời điểm, rule đang bật, phiên bản tiêu chí, tập entity, số `pass/fail/skip`, phần thiếu kết quả và các thay đổi phạm vi. Nếu thêm một rule mới, điểm tổng trước và sau không còn phản ánh cùng bộ tiêu chuẩn; cần chú thích thay đổi đó.
+Lab comparison records should capture at least: timestamp, enabled rules, criterion versions, entity set, `pass/fail/skip` counts, missing results, and scope changes. If a new rule is added, before and after overall scores no longer reflect the same standard set; annotate that change.
 
-Đọc kết quả theo đội cũng cần bối cảnh. Đội có nhiều hệ thống cũ, service ít hoạt động hoặc phạm vi tiêu chuẩn rộng hơn có thể mang nhiều công việc cải thiện hơn. Không dùng một điểm trung bình để kết luận đội nào làm việc tốt hơn nếu chưa biết mẫu số và sự khác biệt về trách nhiệm.
+Reading results by team also requires context. A team with more legacy systems, low-activity services, or broader standard scope may carry heavier remediation work. Do not use a single average score to judge which team performs better without knowing denominators and responsibility differences.
 
-Ưu tiên các khoảng hở theo ảnh hưởng vận hành: service quan trọng thiếu người chịu trách nhiệm có thể đáng xử lý trước việc thêm một liên kết tài liệu ít dùng. Bổ sung nhiều rule dễ đạt để kéo điểm lên không giải quyết được khoảng hở có hậu quả lớn.
+Prioritize gaps by operational impact: a critical service lacking an accountable owner may deserve attention before adding a rarely used documentation link. Adding many easy rules to inflate scores does not resolve high-impact gaps.
 
-## 15. Triển khai tiêu chuẩn theo từng bước
+## 15. Rolling out standards step by step
 
-Một tiêu chuẩn tốt cần có người hiểu, bằng chứng đọc được và cách sửa khả thi. Trước khi áp dụng rộng, dùng một nhóm entity lab đại diện cho các trường hợp khác nhau: có đủ metadata, thiếu dữ liệu bắt buộc, có ngoại lệ hợp lệ và lỗi nguồn.
+A good standard needs shared understanding, readable evidence, and feasible fixes. Before broad rollout, use a small lab group of entities representing varied cases: complete metadata, missing required data, valid exceptions, and source errors.
 
-Trình tự đề xuất:
+Recommended sequence:
 
-1. Viết contract cho rule và xác nhận nguồn có thể đo điều kiện đó.
-2. Chọn phạm vi nhỏ, công bố cách hiểu outcome và đầu mối giải đáp.
-3. Kiểm tra các mẫu có kết quả biết trước, bao gồm trường hợp evaluator lỗi.
-4. Ghi nhận các khoảng hở, phân biệt lỗi dữ liệu với lỗi tiêu chí hoặc logic đánh giá.
-5. Thống nhất mức ưu tiên cải thiện, thời gian xem lại và độ mới bằng chứng.
-6. Mở rộng phạm vi sau khi nhóm có thể giải thích kết quả và xử lý các vấn đề thường gặp.
+1. Write the rule contract and confirm the source can measure that condition.
+2. Pick a small scope, publish how outcomes are interpreted, and name a contact for questions.
+3. Test samples with known expected outcomes, including evaluator failure cases.
+4. Record gaps, separating data errors from criterion or evaluation-logic bugs.
+5. Agree on remediation priority, review cadence, and evidence freshness.
+6. Expand scope once teams can explain outcomes and handle common issues.
 
-Đây là quy trình triển khai nội bộ được đề xuất. Không giả định tạo một custom rule sẽ tự hoàn thành việc truyền thông, đào tạo hoặc phân công.
+This is a recommended internal rollout workflow. Do not assume creating a custom rule automatically accomplishes communication, training, or assignment.
 
-Với ngoại lệ, hồ sơ nên nêu yêu cầu nào chưa đáp ứng, lý do, phạm vi, người chấp thuận, biện pháp bù đắp và ngày xem lại. Ngày xem lại trong tài liệu không tự làm outcome hết hiệu lực; nếu muốn tự động hóa cần một cơ chế được thiết kế và kiểm chứng riêng.
+For exceptions, records should state which requirement is unmet, rationale, scope, approver, compensating controls, and review date. A review date in documentation does not automatically expire an outcome; automating that requires a separately designed and verified mechanism.
 
-Không biến ngoại lệ thành `skip` chỉ vì cách đó giúp điểm tổng đẹp hơn. `skip` cần theo đúng contract về trường hợp không áp dụng. Khi yêu cầu vẫn áp dụng nhưng được tạm chấp thuận chưa đáp ứng, giữ cách biểu đạt trung thực với chính sách của tổ chức.
+Do not turn exceptions into `skip` merely because it makes overall scores prettier. `skip` should follow the contract for non-applicable cases. When a requirement still applies yet is temporarily waived, express it honestly according to organizational policy.
 
-Khi sửa rule, đánh giá ảnh hưởng trước: đổi phạm vi có thể thêm hoặc bỏ entity; đổi tiêu chí có thể làm hàng loạt outcome thay đổi; đổi level làm thay đổi lộ trình hoàn thành. Ghi phiên bản và lý do để người đọc phân biệt cải thiện thực tế với thay đổi chính sách.
+When modifying a rule, assess impact upfront: changing scope can add or drop entities; changing criteria can flip many outcomes; changing levels alters the completion path. Record versions and rationale so readers distinguish real improvements from policy edits.
 
-Nếu ngừng một evaluator hoặc chuyển cách đánh giá, xác định nguồn nào tiếp tục được phép ghi kết quả. Không để tác vụ cũ và mới cùng ghi outcome của một cặp entity–rule rồi dựa vào kết quả tình cờ được ghi sau.
+When retiring an evaluator or changing evaluation methods, specify which writer remains authorized to publish results. Do not let old and new jobs both write outcomes for the same entity–rule pair and rely on whichever happened to write last.
 
-## 16. Xem kết quả và tổ chức công việc trong Datadog
+## 16. Viewing results and organizing work in Datadog
 
-Khi có quyền truy cập môi trường lab, bắt đầu từ một entity đã biết và một rule đã có bằng chứng. Mở khu vực Internal Developer Portal/Scorecards tương ứng trên site đang dùng; tên và bố trí màn hình có thể khác theo phiên bản hoặc quyền.
+When you have access to a lab environment, start from a known entity and a rule with existing evidence. Open the corresponding Internal Developer Portal/Scorecards area on your active site; screen names and layouts may vary by version or permissions.
 
-Một lần đọc có mục đích nên trả lời được các câu hỏi sau:
+A purposeful inspection should answer:
 
-1. Entity này có đúng định danh cần theo dõi không?
-2. Rule nào đang được áp dụng, ai chịu trách nhiệm tiêu chí?
-3. Outcome hiện tại nói điều gì, nguồn và mốc thời gian nào giải thích được nó?
-4. Rule thuộc level nào, còn thiếu điều kiện nào cho bước tiếp theo?
-5. Nếu không thấy kết quả, đó là ngoài phạm vi, chưa có outcome hay lỗi đánh giá?
+1. Does this entity have the right identifier to track?
+2. Which rules apply, and who owns each criterion?
+3. What does the current outcome say, and which source and timestamp explain it?
+4. Which level does the rule belong to, and what condition remains for the next step?
+5. If no result appears, is it out of scope, missing an outcome, or an evaluation error?
 
-Không dùng thao tác đổi outcome để “sửa giao diện”. Chỉ điều chỉnh thủ công khi phương thức đó phù hợp với contract, có bằng chứng và có người chịu trách nhiệm; cần hiểu một evaluator tự động có thể ghi kết quả lại sau đó.
+Do not use outcome overrides to “fix the UI”. Only adjust manually when that method matches the contract, has evidence, and has an accountable owner; keep in mind an automated evaluator may overwrite it later.
 
-Tài liệu Using Scorecards mô tả việc xem kết quả, xu hướng và tạo báo cáo định kỳ. Tính năng gửi báo cáo liên quan đến workflow và nơi nhận; cần cấu hình, quyền và phê duyệt tổ chức phù hợp trước khi thực hiện. Bài học chỉ mô tả cách dùng, không tạo workflow hoặc gửi báo cáo. [Tài liệu Using Scorecards](https://docs.datadoghq.com/internal_developer_portal/scorecards/using_scorecards/)
+Using Scorecards documentation describes viewing results, trends, and creating scheduled reports. Sending reports involves workflows and destinations; appropriate configuration, permissions, and organizational approval are required before running. This lesson only describes usage and does not create workflows or send reports. [Using Scorecards documentation](https://docs.datadoghq.com/internal_developer_portal/scorecards/using_scorecards/)
 
-Khi nhiều entity cần cải thiện theo cùng một mục tiêu, Campaigns của Internal Developer Portal có thể dùng để tổ chức một đợt công việc gắn với các rule và thời hạn. Campaign giúp theo dõi nỗ lực cải thiện; việc có campaign không tự chứng minh các rule đã đạt. [Tài liệu Campaigns](https://docs.datadoghq.com/internal_developer_portal/campaigns/)
+When multiple entities need improvement toward the same goal, Internal Developer Portal Campaigns can organize a work drive tied to rules and deadlines. Campaigns help track remediation efforts; having a campaign does not prove rules have passed. [Campaigns documentation](https://docs.datadoghq.com/internal_developer_portal/campaigns/)
 
-Chẳng hạn, nhóm lab có thể dự kiến một đợt “bổ sung runbook cho service thanh toán”. Trước khi tạo thực tế, cần xác định entity, rule, đầu mối và điều kiện hoàn thành. Không gửi thông báo rộng hoặc chạy remediation chỉ để thử một bài đọc.
+For instance, the lab group might plan a drive “add runbooks for payment services”. Before creating it for real, identify entities, rules, contacts, and completion criteria. Do not blast notifications or trigger remediation just to test reading an article.
 
-## 17. Bài thực hành: ba service và ba tiêu chuẩn
+## 17. Practice exercise: three services and three standards
 
-Bài thực hành dùng dữ liệu tự dựng, có thể làm trên giấy hoặc bản ghi lab được phép sử dụng. Không cần gửi API, tạo rule hay kết nối tài khoản thật để hiểu cách diễn giải.
+This exercise uses self-constructed data and can be done on paper or permitted lab records. You do not need to call APIs, create rules, or connect real accounts to understand interpretation.
 
-### 17.1. Định nghĩa phạm vi và tiêu chí
+### 17.1. Define scope and criteria
 
-Chọn ba entity `checkout-lab`, `inventory-lab` và `billing-lab`, cùng kind `service`. Ba rule đều áp dụng cho cả ba trong vòng đầu:
+Choose three entities `checkout-lab`, `inventory-lab`, and `billing-lab`, all `kind:service`. Three rules apply to all three in round one:
 
-- **R1 — Có owner:** metadata chỉ tới đội chịu trách nhiệm hợp lệ theo contract lab.
-- **R2 — Có runbook:** có liên kết runbook mà đầu mối vận hành được phép mở.
-- **R3 — Có bằng chứng theo dõi phiên bản:** nguồn lab xác nhận đáp ứng tiêu chí về phiên bản đã công bố.
+- **R1 — Has owner:** metadata points to a valid responsible team per the lab contract.
+- **R2 — Has runbook:** has a runbook link that operational contacts are permitted to open.
+- **R3 — Has version-tracking evidence:** lab source confirms compliance with published version criteria.
 
-Các rule này là mô hình giảng dạy, không khẳng định trùng tên hoặc logic của default rule Datadog. Giữ yêu cầu nhỏ và rõ; ví dụ R2 không được tự suy rộng thành “runbook đã được diễn tập thành công” nếu bằng chứng chỉ kiểm tra liên kết.
+These rules are teaching models, not claims of matching exact names or logic of Datadog default rules. Keep requirements small and clear; for instance, R2 must not be extrapolated into “runbook has been drilled successfully” when evidence only checks the link.
 
-### 17.2. Đọc dữ liệu và ghi kết quả
+### 17.2. Read data and record outcomes
 
-Giả sử nguồn đã đọc thành công cho cả ba service:
+Suppose sources were read successfully for all three services:
 
-| Entity | R1 | R2 | R3 | Cần làm |
+| Entity | R1 | R2 | R3 | Action needed |
 |---|---|---|---|---|
-| `checkout-lab` | pass | pass | pass | Theo dõi độ mới, giữ nguồn đúng |
-| `inventory-lab` | pass | fail | pass | Bổ sung runbook đáp ứng contract |
-| `billing-lab` | fail | pass | fail | Xác định owner và bổ sung bằng chứng phiên bản |
+| `checkout-lab` | pass | pass | pass | Monitor freshness, keep source accurate |
+| `inventory-lab` | pass | fail | pass | Add runbook meeting contract |
+| `billing-lab` | fail | pass | fail | Identify owner and add version evidence |
 
-Có 6 outcome `pass` trên 9 outcome được tính: 66,67%. Chỉ `checkout-lab` đạt cả ba rule. Viết cả hai nhận xét để tránh hiểu 66,67% là hai phần ba số service hoàn tất toàn bộ tiêu chuẩn.
+There are 6 `pass` outcomes out of 9 scored outcomes: 66.67%. Only `checkout-lab` passes all three rules. Record both observations to avoid misreading 66.67% as two-thirds of services meeting all standards.
 
-Tạo hồ sơ cải thiện cho `inventory-lab`: nguồn đã đọc được, thiếu gì, ai sửa và cần bằng chứng nào để đóng. Sau khi tài liệu được bổ sung, đánh giá lại R2. Nếu điều kiện đã đạt và readback xác nhận outcome mới, tập này có 7/9 `pass`, khoảng 77,78%; hai trong ba service đạt toàn bộ ba rule.
+Create a remediation record for `inventory-lab`: what source was read, what is missing, who fixes it, and what evidence closes it. After documentation is added, re-evaluate R2. If criteria are met and readback confirms the new outcome, this set has 7/9 `pass`, roughly 77.78%; two of three services pass all three rules.
 
-### 17.3. Đưa lỗi thu thập vào tình huống
+### 17.3. Introduce a collection error into the scenario
 
-Trong vòng tiếp theo, giả sử nguồn kiểm tra phiên bản của `billing-lab` bị từ chối quyền truy cập. Đây là lỗi của quá trình thu thập, chưa chứng minh điều kiện R3 đang đạt hay chưa đạt ở thời điểm mới.
+In the next round, suppose the source checking versions for `billing-lab` denies access permissions. This is a collection process failure; it does not prove R3 is currently passing or failing at the new timestamp.
 
-Hồ sơ cần ghi rõ chưa xác minh được R3 của `billing-lab`, thời điểm và nguyên nhân. Nếu outcome `fail` cũ còn hiển thị, không gọi nó là kết quả mới vừa đánh giá thành công. Nếu đang `pass` từ trước, cũng không lấy điểm đó làm bằng chứng nguồn vẫn hoạt động.
+The record must explicitly note R3 for `billing-lab` is unverified, with timestamp and cause. If an old `fail` outcome still displays, do not call it a newly evaluated result. If it was previously `pass`, do not treat that score as proof the source still works.
 
-Không gửi một state tự bịa như `unknown` vào endpoint chỉ chấp nhận ba giá trị đã nêu. Cách lưu lỗi thu thập, hiển thị độ mới hoặc phát hiện evaluator hỏng là phần thiết kế vận hành riêng. Khôi phục quyền, đọc lại nguồn và tạo outcome khi có đủ căn cứ.
+Do not send an invented state like `unknown` to an endpoint accepting only the three specified values. Storing collection errors, displaying freshness, or detecting broken evaluators is a separate operational design. Restore permissions, re-read the source, and publish an outcome once evidence exists.
 
-Đếm thêm số cặp entity–rule được kỳ vọng và số cặp có đánh giá mới thành công. Chỉ số bao phủ này giúp người đọc biết mức độ tin cậy của lần chạy; nó không tự là một trường mặc định trong Scorecards.
+Also count expected entity–rule pairs and pairs with newly verified evaluations. This coverage indicator tells readers how trustworthy the run was; it is not automatically a default field in Scorecards.
 
-### 17.4. Đưa trường hợp không áp dụng vào tình huống
+### 17.4. Introduce a non-applicable case into the scenario
 
-Giả sử sau đó tổ chức thêm một loại entity là thư viện dùng chung. Tiêu chuẩn “có bằng chứng phiên bản triển khai runtime” có thể không phù hợp với thư viện đó; cần xác nhận lại định nghĩa, không tự bỏ qua chỉ vì khó thu thập.
+Suppose the organization later adds a shared library entity kind. The standard “has runtime deployment version tracking evidence” may not fit that library; re-confirm the definition rather than skipping it merely because collection is hard.
 
-Có hai hướng thiết kế tùy contract: giới hạn phạm vi rule vào đúng loại đối tượng cần triển khai, hoặc dùng `skip` cho trường hợp không áp dụng mà rule vẫn cần biểu đạt. Ghi rõ lựa chọn vì nó ảnh hưởng cách đếm phạm vi và mẫu số. Không loại `billing-lab` chỉ để che một kết quả chưa đạt.
+There are two design options depending on the contract: restrict rule scope to deployable kinds, or use `skip` for non-applicable cases when the rule should still express them. Document the choice because it affects scope counts and denominators. Never exclude `billing-lab` just to hide a failing result.
 
-Kết thúc bài thực hành, người học cần giải thích được đâu là thiếu tiêu chuẩn, đâu là lỗi bằng chứng, đâu là không áp dụng và mỗi trường hợp cần hành động gì.
+At the end of the exercise, learners should be able to explain which case is a missing standard, which is an evidence error, which is non-applicable, and what action each requires.
 
-## 18. Những lỗi diễn giải thường gặp
+## 18. Common interpretation mistakes
 
-| Nhầm lẫn | Cách xử lý phù hợp |
+| Confusion | Appropriate handling |
 |---|---|
-| Có owner nên chắc chắn liên hệ được người trực | Kiểm tra contract; metadata ownership và khả năng nhận điều phối là các bằng chứng khác nhau |
-| Có SLO nên service đang đạt SLO | Xem riêng kết quả reliability và khoảng thời gian liên quan |
-| Điểm tổng bằng tỷ lệ entity đạt mọi rule | Xem cách tổng hợp, đếm outcome và kiểm tra từng entity |
-| `skip` tương đương `pass` | Giải thích điều kiện không áp dụng và ảnh hưởng mẫu số |
-| Không thấy outcome nghĩa là đạt | Kiểm tra phạm vi, evaluator, quyền và dữ liệu thiếu |
-| Lần outcome đổi gần đây là lần đọc nguồn thành công | Đối chiếu hồ sơ đánh giá và bằng chứng thu thập |
-| Tạo rule là có đánh giá tự động | Xác định phương thức tạo outcome, cách kích hoạt và readback |
-| API nhận request là mọi outcome đã hiển thị đúng | Kiểm tra xử lý bất đồng bộ và đọc lại kết quả cần thiết |
-| Đổi filter rồi điểm tăng là đã cải thiện hệ thống | Ghi thay đổi phạm vi, so sánh trên tập phù hợp |
-| Đổi owner metadata là đã cấp quyền sửa rule | Kiểm tra quyền thực tế riêng |
-| Mọi service phải có dữ liệu gần đây giống nhau | Thiết kế tiêu chí phù hợp loại workload và điều kiện hoạt động |
-| Điểm cao đủ để bỏ qua một khoảng hở nghiêm trọng | Xem từng rule quan trọng, entity liên quan và ảnh hưởng vận hành |
+| Has owner so on-call responders can definitely be reached | Check contract; ownership metadata and dispatch readiness are separate evidence |
+| Has SLO so the service is meeting its SLO | Inspect reliability results and relevant time window separately |
+| Overall score equals percentage of entities passing all rules | Check aggregation method, outcome counts, and individual entities |
+| `skip` equals `pass` | Explain non-applicability criteria and denominator impact |
+| Missing outcome means compliant | Check scope, evaluator, permissions, and missing data |
+| Last outcome change equals last successful source read | Check evaluation logs and collection evidence |
+| Creating a rule creates automatic evaluation | Determine outcome generation method, triggers, and readback |
+| API accepting request means all outcomes display accurately | Check async processing and read back necessary results |
+| Changing filter raises score so system improved | Record scope changes and compare on an appropriate cohort |
+| Changing owner metadata grants rule-editing permissions | Verify actual permissions separately |
+| Every service must have identical recent data | Tailor criteria to workload types and operating conditions |
+| High score justifies ignoring a critical gap | Inspect critical rules, affected entities, and operational impact |
 
-Khi xuất hiện kết quả khó giải thích, quay lại contract, entity, nguồn và mốc thời gian. Chỉnh cách biểu đạt trước khi mở rộng một báo cáo có thể khiến nhiều người hiểu sai cùng một số.
+When hard-to-explain results appear, return to the contract, entity, source, and timestamps. Fix how things are expressed before scaling a report that causes multiple people to misread the same number.
 
-## 19. Hồ sơ bàn giao và tiêu chí hoàn thành bài học
+## 19. Handoff record and lesson completion criteria
 
-Một ghi nhận lab có thể dùng mẫu dưới đây. Đây là mẫu mô tả để đọc và điền, không phải payload để gửi vào Datadog:
+A lab record can use the template below. This is a descriptive template to read and fill out, not a payload to send to Datadog:
 
 ```text
-Mục tiêu tiêu chuẩn:
-Scorecard và rule:
-Phiên bản tiêu chí:
-Kind và phạm vi entity:
-Nguồn bằng chứng, điều kiện truy cập:
-Phương thức đánh giá:
-Nhịp đánh giá dự kiến, độ mới cần thiết:
-Lần đánh giá thành công gần nhất:
-Số cặp entity-rule kỳ vọng / đã xác minh:
-Số pass / fail / skip / phần thiếu kết quả mới:
-Cách tính điểm và mẫu số:
-Thay đổi phạm vi hoặc rule trong kỳ:
-Khoảng hở ưu tiên và đầu mối xử lý:
-Điều kiện đánh giá lại và đóng công việc:
-Ngoại lệ, người chấp thuận và mốc xem lại:
-Bằng chứng readback:
+Standard objective:
+Scorecard and rule:
+Criterion version:
+Entity kind and scope:
+Evidence source and access conditions:
+Evaluation method:
+Expected evaluation cadence and required freshness:
+Most recent successful evaluation:
+Expected / verified entity-rule pairs:
+Counts of pass / fail / skip / missing fresh results:
+Scoring formula and denominator:
+Scope or rule changes during period:
+Priority gaps and remediation contacts:
+Re-evaluation and work closure conditions:
+Exceptions, approver, and review date:
+Readback evidence:
 ```
 
-Người học hoàn thành bài khi có thể viết một tiêu chuẩn kiểm tra được, chọn phạm vi hợp lý, giải thích ba outcome hợp lệ và phân biệt chúng với việc chưa có bằng chứng mới. Với ví dụ ba service, cần tính đúng điểm tổng, nhận ra số entity đạt tất cả rule là câu hỏi khác và chỉ ra vì sao thay phạm vi có thể làm điểm tăng.
+Learners complete the lesson when they can write a verifiable standard, choose a reasonable scope, explain the three valid outcomes, and distinguish them from missing fresh evidence. For the three-service example, calculate the overall score accurately, recognize that the count of entities passing all rules is a different question, and explain why changing scope can raise the score.
 
-Một Scorecard có giá trị khi giúp đội vận hành nhận ra khoảng hở, tìm đúng người xử lý và kiểm tra lại cải thiện bằng dữ liệu. Giữ tiêu chí rõ, bằng chứng có độ mới phù hợp và mẫu số giải thích được để điểm số hỗ trợ quyết định về hệ thống.
+A Scorecard has value when it helps operations teams spot gaps, locate the right owners, and verify improvements with data. Keep criteria clear, evidence appropriately fresh, and denominators explainable so scores inform decisions about the system.

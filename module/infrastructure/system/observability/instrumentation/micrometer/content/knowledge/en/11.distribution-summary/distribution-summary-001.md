@@ -1,54 +1,54 @@
-# DistributionSummary đo phân phối đại lượng không phải thời gian
+# DistributionSummary for Measuring Non-Time Quantity Distributions
 
-DistributionSummary là meter của Micrometer dùng để ghi nhận phân phối của những giá trị đo không phải thời lượng. Ví dụ thường gặp là kích thước request hoặc response, số byte truyền đi, số bản ghi trong một lô, số item được xử lý mỗi lần hoặc dung lượng dữ liệu của một sự kiện. Mỗi lần ghi nhận, ứng dụng cung cấp một giá trị; DistributionSummary tích lũy số lần ghi và tổng các giá trị, đồng thời có thể cung cấp thống kê phân phối như histogram và percentile tùy cấu hình.
+DistributionSummary is a Micrometer meter used to record the distribution of measured values that are not durations. Common examples include request or response sizes, bytes transferred, number of records in a batch, number of items processed per run, or data volume of an event. On each recording, the application provides a value; DistributionSummary accumulates the recording count and the total of the values, and can also provide distribution statistics such as histograms and percentiles depending on configuration.
 
-Trong module **OBSERVABILITY_INSTRUMENTATION_MICROMETER**, DistributionSummary bổ sung cho Counter, Gauge và Timer. Counter đếm sự kiện, Gauge quan sát trạng thái hiện tại, Timer đo thời lượng, còn DistributionSummary giúp trả lời câu hỏi: mỗi lần xử lý thường có kích thước bao nhiêu, các giá trị phân bố ra sao và những trường hợp lớn bất thường xuất hiện với tần suất nào?
+In the **OBSERVABILITY_INSTRUMENTATION_MICROMETER** module, DistributionSummary complements Counter, Gauge, and Timer. Counter counts events, Gauge observes current state, Timer measures durations, while DistributionSummary helps answer the questions: how large is each processing run typically, how are the values distributed, and how frequently do unusually large cases occur?
 
-## 1. DistributionSummary dùng để đo điều gì?
+## 1. What Is DistributionSummary Used to Measure?
 
-DistributionSummary phù hợp khi mỗi lần thao tác tạo ra một đại lượng số có ý nghĩa và cần phân tích phân phối của đại lượng đó.
+DistributionSummary is appropriate when each operation produces a meaningful numeric quantity and you need to analyze the distribution of that quantity.
 
-Ví dụ:
+Examples:
 
-- Kích thước request hoặc response tính bằng byte.
-- Số bản ghi được xử lý trong một batch.
-- Số item được trả về trong một truy vấn.
-- Kích thước message gửi qua message broker.
-- Dung lượng file được xử lý.
-- Số phần tử được nạp vào cache trong mỗi lần refresh.
+- Request or response size in bytes.
+- Number of records processed in a batch.
+- Number of items returned in a query.
+- Size of messages sent through a message broker.
+- Size of files processed.
+- Number of elements loaded into a cache on each refresh.
 
-DistributionSummary không có ngữ nghĩa thời gian. Nếu cần đo một thao tác mất bao lâu, dùng Timer. Nếu chỉ cần đếm có bao nhiêu lần thao tác xảy ra, dùng Counter. Nếu muốn theo dõi số item hiện đang nằm trong queue, dùng Gauge.
+DistributionSummary has no time semantics. If you need to measure how long an operation takes, use Timer. If you only need to count how many times an operation occurs, use Counter. If you want to track the number of items currently sitting in a queue, use Gauge.
 
-| Loại meter | Câu hỏi chính | Ví dụ |
+| Meter Type | Primary Question | Example |
 |---|---|---|
-| Counter | Có bao nhiêu sự kiện đã xảy ra? | Tổng số batch đã xử lý |
-| Gauge | Trạng thái hiện tại là bao nhiêu? | Số item đang chờ trong queue |
-| Timer | Một thao tác mất bao lâu? | Thời gian xử lý batch |
-| DistributionSummary | Mỗi lần thao tác tạo ra giá trị có độ lớn/phân phối ra sao? | Số bản ghi trong từng batch |
+| Counter | How many events have occurred? | Total number of batches processed |
+| Gauge | What is the current state? | Number of items waiting in the queue |
+| Timer | How long does an operation take? | Batch processing duration |
+| DistributionSummary | What is the magnitude/distribution of the value produced by each operation? | Number of records in each batch |
 
-Một luồng xử lý batch có thể dùng cả bốn meter: Counter đếm số batch, Gauge đo số batch đang chờ, Timer đo thời gian xử lý và DistributionSummary đo số bản ghi trong mỗi batch. Mỗi meter trả lời một câu hỏi khác nhau.
+A batch processing pipeline can use all four meters: Counter to count batches, Gauge to measure waiting batches, Timer to measure processing time, and DistributionSummary to measure the number of records in each batch. Each meter answers a different question.
 
-## 2. Những thống kê cơ bản của DistributionSummary
+## 2. Basic Statistics of DistributionSummary
 
-Khi ứng dụng ghi nhận nhiều giá trị, DistributionSummary cung cấp các thống kê nền tảng:
+When an application records multiple values, DistributionSummary provides foundational statistics:
 
-- **count**: số lần ghi nhận giá trị.
-- **totalAmount**: tổng tất cả giá trị đã ghi nhận.
-- **mean**: giá trị trung bình có thể tính bằng totalAmount chia cho count khi count lớn hơn 0.
-- **max**: giá trị lớn nhất trong cửa sổ thống kê mà registry đang duy trì; đây không nhất thiết là giá trị lớn nhất kể từ khi ứng dụng khởi động.
+- **count**: number of recorded values.
+- **totalAmount**: sum of all recorded values.
+- **mean**: average value, which can be calculated as totalAmount divided by count when count is greater than 0.
+- **max**: largest value within the statistics window maintained by the registry; this is not necessarily the largest value since the application started.
 
-Ví dụ, ứng dụng ghi nhận kích thước năm response: 100, 200, 300, 400 và 1.000 byte.
+For example, an application records five response sizes: 100, 200, 300, 400, and 1,000 bytes.
 
 - count = 5.
-- totalAmount = 2.000 byte.
-- mean = 400 byte mỗi response.
-- max quan sát được trong cửa sổ thống kê hiện tại là 1.000 byte.
+- totalAmount = 2,000 bytes.
+- mean = 400 bytes per response.
+- max observed in the current statistics window is 1,000 bytes.
 
-Count và totalAmount hữu ích để tính trung bình và tổng lưu lượng dữ liệu. Tuy nhiên, hai con số này không mô tả đầy đủ phân phối. Hai hệ thống có thể cùng trung bình 400 byte nhưng một hệ thống có các response gần bằng nhau, còn hệ thống kia có nhiều response nhỏ và một số response rất lớn. Histogram hoặc percentile giúp nhìn thấy khác biệt đó.
+Count and totalAmount are useful for calculating averages and total data volume. However, these two numbers do not fully describe the distribution. Two systems can share the same mean of 400 bytes, yet one system has responses of nearly equal size while the other has many small responses and a few very large ones. Histograms or percentiles help reveal that difference.
 
-## 3. Khởi tạo DistributionSummary trong Micrometer
+## 3. Initializing DistributionSummary in Micrometer
 
-Có thể tạo DistributionSummary từ MeterRegistry bằng builder:
+You can create a DistributionSummary from a MeterRegistry using the builder:
 
 ~~~java
 import io.micrometer.core.instrument.DistributionSummary;
@@ -73,28 +73,28 @@ public class ResponseSizeMetrics {
 }
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- Tên meter mô tả đại lượng được ghi nhận.
-- Description giải thích giá trị đại diện cho điều gì.
-- Base unit là bytes để người đọc hiểu đơn vị.
-- Mỗi response được ghi nhận bằng kích thước mảng byte.
-- Meter được đăng ký một lần và tái sử dụng cho những lần ghi tiếp theo.
+- The meter name describes the quantity being recorded.
+- The description explains what the value represents.
+- The base unit is bytes so readers understand the unit.
+- Each response is recorded using the byte array length.
+- The meter is registered once and reused for subsequent recordings.
 
-Nếu cần đo số byte của chuỗi, phải xác định encoding trước khi tính kích thước. Số ký tự của String không nhất thiết bằng số byte khi mã hóa UTF-8:
+If you need to measure the byte size of a string, you must specify the encoding before calculating the size. The character length of a String does not necessarily equal the number of bytes when UTF-8 encoded:
 
 ~~~java
 int sizeInBytes = responseText.getBytes(StandardCharsets.UTF_8).length;
 responseSize.record(sizeInBytes);
 ~~~
 
-Không trộn byte, kilobyte và số ký tự vào cùng một DistributionSummary. Mọi lần record của một meter phải có cùng ý nghĩa và đơn vị. Nếu muốn hiển thị kilobyte, có thể chuyển đổi nhất quán trước khi ghi và đặt base unit phù hợp, hoặc ghi byte rồi đổi đơn vị ở tầng truy vấn/hiển thị.
+Do not mix bytes, kilobytes, and character counts into the same DistributionSummary. Every recording on a meter must have the same meaning and unit. If you want to display kilobytes, either convert consistently before recording and set the appropriate base unit, or record bytes and convert units at the query/display layer.
 
-## 4. Ghi nhận số lượng cho mỗi lần xử lý
+## 4. Recording Quantity per Processing Run
 
-DistributionSummary hữu ích khi muốn biết quy mô của từng lần xử lý, thay vì chỉ biết tổng số sự kiện.
+DistributionSummary is useful when you want to know the scale of each processing run rather than just the total event count.
 
-Ví dụ, một batch import có thể chứa số bản ghi khác nhau:
+For example, an import batch may contain varying numbers of records:
 
 ~~~java
 import java.util.List;
@@ -123,19 +123,19 @@ public class ImportMetrics {
 }
 ~~~
 
-Nếu batch có 10, 20 và 50 bản ghi, DistributionSummary có count bằng 3 và totalAmount bằng 80. Giá trị trung bình là khoảng 26,67 bản ghi mỗi batch. Phân phối còn cho biết batch lớn thường xuất hiện ở mức nào.
+If batches have 10, 20, and 50 records, DistributionSummary has a count of 3 and a totalAmount of 80. The average is approximately 26.67 records per batch. The distribution also shows at what levels large batches typically appear.
 
-Cần quyết định thời điểm ghi nhận phù hợp với câu hỏi vận hành. Nếu muốn biết quy mô batch được gửi đến, ghi khi batch được nhận. Nếu muốn biết quy mô batch xử lý thành công, ghi sau khi xử lý thành công. Nếu muốn đo cả batch thất bại, có thể ghi ngay khi bắt đầu và phân loại kết quả bằng một meter khác hoặc tag outcome có tập giá trị hữu hạn.
+You need to decide on a recording point that matches the operational question. If you want to know the size of incoming batches, record when the batch is received. If you want to know the size of successfully processed batches, record after processing succeeds. If you want to measure failed batches as well, you can record at the start and classify the result using another meter or an outcome tag with a bounded value set.
 
-Đừng nhầm số lần xử lý batch với số bản ghi. Counter có thể đếm tổng batch; DistributionSummary ghi số bản ghi trong từng batch. Nếu một batch có 50 bản ghi, Counter batch tăng một còn DistributionSummary ghi nhận một mẫu có giá trị 50.
+Do not confuse the number of batch runs with the number of records. A Counter can count total batches; DistributionSummary records the number of records in each batch. If a batch has 50 records, the batch Counter increments by one while DistributionSummary records one sample with value 50.
 
-## 5. Cấu hình percentile và histogram
+## 5. Configuring Percentiles and Histograms
 
-DistributionSummary có thể xuất thống kê phân vị và histogram. Hai cơ chế này phục vụ các nhu cầu khác nhau.
+DistributionSummary can export percentile and histogram statistics. These two mechanisms serve different needs.
 
-### Percentile tính tại phía ứng dụng
+### Client-Side Computed Percentiles
 
-Có thể yêu cầu Micrometer tính các percentile cụ thể:
+You can ask Micrometer to compute specific percentiles:
 
 ~~~java
 DistributionSummary payloadSize = DistributionSummary.builder("message.payload.size")
@@ -145,13 +145,13 @@ DistributionSummary payloadSize = DistributionSummary.builder("message.payload.s
         .register(registry);
 ~~~
 
-Các percentile này giúp quan sát p50, p90, p95 hoặc p99 của phân phối tại từng instance/registry. Chúng hữu ích khi muốn theo dõi phân phối cục bộ, nhưng percentile đã tính riêng ở từng instance không thể cộng hoặc lấy trung bình để tạo ra percentile chính xác của toàn bộ cụm.
+These percentiles let you observe p50, p90, p95, or p99 of the distribution at each instance/registry. They are useful for monitoring local distributions, but percentiles computed separately on each instance cannot be summed or averaged to produce an accurate percentile across the entire cluster.
 
-Ví dụ, p95 của instance A và p95 của instance B không thể cộng lại rồi chia đôi để có p95 của cả hai instance. Percentile không có tính chất tổng hợp như sum hoặc count.
+For example, p95 of instance A and p95 of instance B cannot be added together and divided by two to obtain the p95 of both instances. Percentiles are not aggregatable like sum or count.
 
-### Histogram bucket để tổng hợp ở backend
+### Histogram Buckets for Backend Aggregation
 
-Nếu cần tổng hợp phân phối trên nhiều instance, bật percentile histogram:
+If you need to aggregate distributions across multiple instances, enable percentile histograms:
 
 ~~~java
 DistributionSummary payloadSize = DistributionSummary.builder("message.payload.size")
@@ -161,13 +161,13 @@ DistributionSummary payloadSize = DistributionSummary.builder("message.payload.s
         .register(registry);
 ~~~
 
-Histogram ghi nhận số mẫu nằm trong các bucket theo ngưỡng. Backend có thể cộng số mẫu ở cùng bucket giữa các instance rồi tính percentile trên phân phối đã tổng hợp.
+A histogram records sample counts falling into thresholded buckets. The backend can sum sample counts in matching buckets across instances and then compute percentiles over the aggregated distribution.
 
-Với Prometheus, histogram thường được xuất dưới dạng các series bucket có label le, cùng count và sum. Tên metric cuối cùng phụ thuộc quy tắc chuẩn hóa và base unit của Prometheus registry; hãy kiểm tra endpoint export trước khi viết truy vấn.
+With Prometheus, histograms are typically exported as bucket series with an `le` label, along with count and sum. The final metric name depends on the normalization rules and base unit of the Prometheus registry; inspect the export endpoint before writing queries.
 
-### Service level objectives (SLO) boundaries
+### Service Level Objectives (SLO) Boundaries
 
-Nếu hệ thống có các ngưỡng vận hành cụ thể, có thể cấu hình các ranh giới bucket phù hợp:
+If the system has specific operational thresholds, you can configure matching bucket boundaries:
 
 ~~~java
 DistributionSummary batchSize = DistributionSummary.builder("import.batch.size")
@@ -177,39 +177,39 @@ DistributionSummary batchSize = DistributionSummary.builder("import.batch.size")
         .register(registry);
 ~~~
 
-Các ngưỡng phải cùng đơn vị với giá trị được ghi nhận. Ví dụ trên có các mốc 100, 500, 1.000 và 5.000 bản ghi. Chúng có thể giúp trả lời câu hỏi như bao nhiêu phần trăm batch có không quá 500 bản ghi.
+The thresholds must use the same unit as the recorded values. The example above sets boundaries at 100, 500, 1,000, and 5,000 records. They can help answer questions such as what percentage of batches have at most 500 records.
 
-Histogram có chi phí: mỗi bucket bổ sung series cho mỗi tổ hợp tag. Vì vậy, chỉ bật histogram và thêm ngưỡng thật sự cần thiết. Hãy cân nhắc số meter, số tag, số instance và số bucket trước khi triển khai trên quy mô lớn.
+Histograms carry a cost: each bucket adds a series per tag combination. Therefore, only enable histograms and add thresholds that are genuinely needed. Consider the number of meters, tags, instances, and buckets before deploying at large scale.
 
-## 6. Chọn ngưỡng phân phối theo miền giá trị
+## 6. Choosing Distribution Thresholds by Value Range
 
-Để histogram hữu ích, cần hiểu miền giá trị thường gặp và giới hạn có ý nghĩa. Ví dụ, nếu payload thường từ vài byte đến 2 MB, ngưỡng histogram nên phản ánh miền đó. Nếu đặt ngưỡng quá rộng hoặc quá nhiều, dữ liệu có thể tốn tài nguyên mà không giúp trả lời câu hỏi vận hành.
+For a histogram to be useful, you need to understand the typical value range and meaningful boundaries. For example, if payloads typically range from a few bytes to 2 MB, histogram thresholds should reflect that range. If thresholds are set too wide or too numerous, data can consume resources without helping answer operational questions.
 
-Một số nguyên tắc:
+Some principles:
 
-- Chọn đơn vị và miền giá trị trước khi cấu hình histogram.
-- Dùng SLO boundary theo ngưỡng nghiệp vụ hoặc hạ tầng cần theo dõi.
-- Không tạo hàng trăm ngưỡng gần nhau nếu không có quyết định vận hành tương ứng.
-- Dùng minimum/maximum expected value khi cần giới hạn miền bucket được tạo bởi registry; chọn giá trị phù hợp với dữ liệu thực tế và phiên bản Micrometer đang dùng.
-- Theo dõi số lượng time series sau khi bật histogram.
+- Choose the unit and value range before configuring the histogram.
+- Use SLO boundaries aligned with business or infrastructure thresholds that need monitoring.
+- Do not create hundreds of closely spaced thresholds without corresponding operational decisions.
+- Use minimum/maximum expected value when you need to bound the bucket range generated by the registry; choose values appropriate for real data and the Micrometer version in use.
+- Monitor time series count after enabling histograms.
 
-Giá trị nằm ngoài các ngưỡng SLO tùy cấu hình vẫn có thể được ghi nhận trong tổng count/sum; SLO boundary là ranh giới thống kê, không phải bộ lọc loại bỏ dữ liệu. Hãy kiểm tra hành vi bucket và exporter cụ thể của registry đang sử dụng.
+Depending on configuration, values outside SLO thresholds may still be recorded in total count/sum; SLO boundaries are statistical boundaries, not filters that drop data. Verify the specific bucket and exporter behavior of the registry in use.
 
-## 7. Truy vấn DistributionSummary trên Prometheus
+## 7. Querying DistributionSummary in Prometheus
 
-Khi Prometheus registry xuất DistributionSummary, các series thường bao gồm count và sum; histogram có thêm bucket. Tên metric phụ thuộc quy tắc chuyển đổi tên và base unit, vì vậy ví dụ dưới đây giả định endpoint thực tế xuất các series:
+When a Prometheus registry exports a DistributionSummary, the series typically include count and sum; histograms add buckets. Metric names depend on naming conversion rules and base unit, so the examples below assume the actual endpoint exports these series:
 
 - http_response_size_bytes_count
 - http_response_size_bytes_sum
 - http_response_size_bytes_bucket
 
-Để tính số response trung bình mỗi giây trong năm phút:
+To calculate the average number of responses per second over five minutes:
 
 ~~~promql
 sum(rate(http_response_size_bytes_count[5m]))
 ~~~
 
-Để tính kích thước response trung bình trong năm phút:
+To calculate the average response size over five minutes:
 
 ~~~promql
 sum(rate(http_response_size_bytes_sum[5m]))
@@ -217,9 +217,9 @@ sum(rate(http_response_size_bytes_sum[5m]))
 sum(rate(http_response_size_bytes_count[5m]))
 ~~~
 
-Tử số là tốc độ tăng tổng byte mỗi giây; mẫu số là tốc độ tăng số response mỗi giây. Tỷ lệ hai giá trị là số byte trung bình mỗi response trong cửa sổ.
+The numerator is the rate of increase in total bytes per second; the denominator is the rate of increase in response count per second. The ratio of the two values is the average bytes per response within the window.
 
-Nếu histogram bucket đã được bật, có thể ước lượng p95 kích thước response:
+If histogram buckets are enabled, you can estimate the p95 response size:
 
 ~~~promql
 histogram_quantile(
@@ -230,7 +230,7 @@ histogram_quantile(
 )
 ~~~
 
-Cần giữ label le khi cộng bucket để hàm histogram_quantile có thể tính phân vị. Các tag khác có thể được thêm vào nhóm nếu muốn xem p95 theo service, environment hoặc region:
+You must preserve the `le` label when summing buckets so the `histogram_quantile` function can compute the quantile. Other tags can be added to the grouping if you want to view p95 by service, environment, or region:
 
 ~~~promql
 histogram_quantile(
@@ -241,47 +241,47 @@ histogram_quantile(
 )
 ~~~
 
-Để tính tổng byte đã ghi nhận trong một giờ, có thể dùng:
+To calculate the total bytes recorded over one hour, you can use:
 
 ~~~promql
 sum(increase(http_response_size_bytes_sum[1h]))
 ~~~
 
-Các truy vấn phải dùng đúng tên series và label xuất hiện trong Prometheus. Không suy đoán tên metric chỉ từ tên builder; hãy xem endpoint hoặc dùng autocomplete trong Prometheus UI.
+Queries must use the exact series and label names that appear in Prometheus. Do not guess metric names solely from the builder name; inspect the endpoint or use autocomplete in the Prometheus UI.
 
-## 8. Phân biệt percentile, mean và max
+## 8. Distinguishing Percentile, Mean, and Max
 
-Ba thống kê này trả lời những câu hỏi khác nhau:
+These three statistics answer different questions:
 
-| Thống kê | Ý nghĩa | Dùng để |
+| Statistic | Meaning | Used For |
 |---|---|---|
-| Mean | Tổng giá trị chia cho số lần ghi | Theo dõi mức trung bình |
-| Percentile p95 | 95% mẫu nằm ở hoặc dưới ngưỡng phân vị 95 | Quan sát phần lớn hoạt động và đuôi phân phối |
-| Max | Giá trị lớn nhất trong cửa sổ thống kê hiện tại | Phát hiện mẫu lớn bất thường gần đây |
+| Mean | Sum of values divided by recording count | Tracking the average level |
+| Percentile p95 | 95% of samples fall at or below the 95th percentile threshold | Observing typical behavior and the distribution tail |
+| Max | Largest value in the current statistics window | Detecting recent unusually large samples |
 
-Mean có thể bị kéo lên bởi một số mẫu rất lớn. P95 giúp quan sát phần đuôi mà không bị một mẫu đơn lẻ chi phối như max. Max có thể thay đổi hoặc giảm sau khi cửa sổ thống kê trôi qua; không xem nó như giá trị cực đại tích lũy vĩnh viễn.
+Mean can be pulled up by a few very large samples. P95 helps observe the tail without being dominated by a single sample like max. Max can change or drop after the statistics window expires; do not treat it as a permanent cumulative maximum.
 
-Nếu mục tiêu là kiểm soát payload không vượt quá giới hạn, cần kết hợp metric với validation hoặc cơ chế giới hạn ở ứng dụng. DistributionSummary chỉ quan sát và báo cáo; nó không tự chặn request quá lớn.
+If the goal is to enforce that payloads do not exceed a limit, combine metrics with validation or limiting mechanisms in the application. DistributionSummary only observes and reports; it does not block oversized requests on its own.
 
-## 9. Kiểm soát tag và cardinality
+## 9. Controlling Tags and Cardinality
 
-Mỗi tổ hợp tên metric và tag tạo ra một time series. Khi histogram được bật, số bucket làm số series tăng thêm cho mỗi tổ hợp đó. Vì vậy, tag cần có tập giá trị nhỏ và ổn định.
+Each combination of metric name and tags creates a time series. When histograms are enabled, the number of buckets multiplies the series count for each combination. Therefore, tags must have a small and stable set of values.
 
-Các tag phù hợp có thể gồm:
+Appropriate tags may include:
 
 - service: checkout-service, catalog-service.
 - environment: development, staging, production.
-- region: các vùng triển khai đã định nghĩa.
-- payload_type: json, protobuf, image nếu tập giá trị được kiểm soát.
+- region: defined deployment regions.
+- payload_type: json, protobuf, image if the value set is controlled.
 - outcome: success, failure.
 
-Không dùng requestId, userId, orderId, email hoặc URL chứa ID làm tag. Những giá trị này có thể tạo ra một series cho gần như mỗi request hoặc người dùng. Nếu cần truy tìm payload cụ thể, dùng log hoặc trace với cơ chế kiểm soát dữ liệu phù hợp.
+Do not use requestId, userId, orderId, email, or URLs containing IDs as tags. These values can create a series for nearly every request or user. If you need to trace a specific payload, use logs or traces with appropriate data controls.
 
-Không đăng ký một DistributionSummary mới cho mỗi request với tag mang ID duy nhất. Hãy đăng ký meter theo tên và các chiều phân loại có cardinality thấp, rồi ghi nhiều mẫu vào meter đó.
+Do not register a new DistributionSummary per request with a tag carrying a unique ID. Register the meter by name and low-cardinality classification dimensions, then record multiple samples into that meter.
 
-## 10. Kiểm thử DistributionSummary
+## 10. Testing DistributionSummary
 
-Có thể dùng SimpleMeterRegistry để kiểm tra count và totalAmount trong unit test:
+You can use `SimpleMeterRegistry` to verify count and totalAmount in unit tests:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -314,19 +314,19 @@ class DistributionSummaryTest {
 }
 ~~~
 
-Kiểm thử này xác nhận ba mẫu được ghi nhận và tổng giá trị bằng 600. Có thể bổ sung các test cho batch rỗng, giá trị biên, đơn vị và tag để bảo đảm metric không ghi sai ý nghĩa.
+This test verifies that three samples are recorded and the total amount equals 600. You can add tests for empty batches, boundary values, units, and tags to ensure the metric does not record the wrong semantics.
 
-Nếu cấu hình percentile hoặc histogram, cần kiểm tra endpoint export của registry hoặc dữ liệu ở backend để xác nhận bucket/percentile được tạo như mong đợi. SimpleMeterRegistry phù hợp cho logic ghi nhận cơ bản nhưng không chứng minh cấu hình exporter Prometheus hay OTLP đang hoạt động.
+If percentiles or histograms are configured, inspect the registry export endpoint or backend data to confirm that buckets/percentiles are generated as expected. `SimpleMeterRegistry` is suitable for basic recording logic, but does not prove that a Prometheus or OTLP exporter configuration is working.
 
-## 11. Chọn meter phù hợp cho một đại lượng
+## 11. Choosing the Right Meter for a Quantity
 
-Trước khi dùng DistributionSummary, hãy xác định:
+Before using DistributionSummary, determine:
 
-1. **Đại lượng nào được ghi?** Kích thước payload, số item, số byte hay giá trị khác?
-2. **Đơn vị có nhất quán không?** Không trộn byte với ký tự hoặc bản ghi với batch.
-3. **Mỗi lần record đại diện cho điều gì?** Một response, một batch hay một file?
-4. **Cần thống kê nào?** Count/sum/mean, percentile cục bộ hay histogram tổng hợp trên toàn cụm?
-5. **Ngưỡng histogram có ý nghĩa không?** Chọn bucket/SLO theo miền giá trị và nhu cầu vận hành.
-6. **Tag có cardinality kiểm soát không?** Chỉ dùng những chiều phân loại có tập giá trị hữu hạn.
+1. **What quantity is being recorded?** Payload size, item count, byte count, or another value?
+2. **Is the unit consistent?** Do not mix bytes with characters or records with batches.
+3. **What does each `record` call represent?** One response, one batch, or one file?
+4. **Which statistics are needed?** Count/sum/mean, local percentiles, or cluster-wide aggregated histograms?
+5. **Are histogram thresholds meaningful?** Choose buckets/SLOs based on value range and operational needs.
+6. **Is tag cardinality controlled?** Use only classification dimensions with bounded value sets.
 
-DistributionSummary giúp hiểu quy mô và hình dạng phân phối của các đại lượng không phải thời gian. Khi ghi đúng đơn vị, chọn thời điểm record phù hợp, cấu hình histogram theo nhu cầu và giới hạn tag, metrics có thể cho biết kích thước payload điển hình, độ lệch của các batch và tần suất xuất hiện những giá trị lớn mà số đếm hoặc trung bình đơn thuần không thể hiện được.
+DistributionSummary helps understand the scale and distribution shape of non-time quantities. When you record in consistent units, choose the right recording point, configure histograms according to actual needs, and bound tags, metrics can reveal typical payload sizes, batch skew, and the frequency of large values that plain counts or averages cannot show.

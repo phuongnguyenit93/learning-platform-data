@@ -1,43 +1,43 @@
-# Chi phí histogram, số bucket và phân vị tính tại ứng dụng
+# Cost of Histograms, Bucket Counts, and Client-Side Percentiles
 
-Histogram và percentile giúp hiểu phân phối độ trễ hoặc kích thước dữ liệu, đặc biệt ở phần đuôi như p95 và p99. Nhưng mỗi cách thu thập có chi phí riêng: histogram tạo nhiều bucket và time series; percentile tính tại ứng dụng cần cấu trúc dữ liệu để xấp xỉ phân phối và xuất thêm series cho từng percentile. Khi bật chúng cho hàng trăm meter ID, chi phí bộ nhớ, CPU, scrape, ingest và lưu trữ có thể tăng đáng kể.
+Histograms and percentiles provide visibility into latency or size distributions, especially in the tail such as p95 and p99. However, each collection method carries its own cost: histograms produce many buckets and time series; client-side percentiles require data structures to approximate distributions and emit additional series for each percentile. When enabled across hundreds of meter IDs, memory, CPU, scraping, ingestion, and storage costs can increase substantially.
 
-Micrometer cung cấp hai hướng chính để quan sát phân vị của Timer và DistributionSummary: percentile histogram để backend tính phân vị từ bucket, và client-side percentiles để ứng dụng tính trước rồi xuất giá trị. Chọn đúng hướng, giới hạn miền giá trị và chỉ bật cho meter thực sự cần sẽ giúp cân bằng độ chính xác, khả năng tổng hợp và chi phí.
+Micrometer provides two main approaches to observe percentiles for `Timer` and `DistributionSummary`: percentile histograms so the backend computes percentiles from buckets, and client-side percentiles where the application computes and publishes values directly. Choosing the right approach, bounding value ranges, and enabling them only for meters that truly need them helps balance accuracy, aggregability, and cost.
 
-## 1. Histogram và percentile giải quyết câu hỏi gì?
+## 1. What Questions Do Histograms and Percentiles Answer?
 
-Một Timer hoặc DistributionSummary cơ bản thường cung cấp count, tổng giá trị và max. Các số đo này hữu ích nhưng chưa mô tả được phân phối:
+A basic `Timer` or `DistributionSummary` typically provides `count`, total value (`sum`), and `max`. These measures are useful, yet they do not describe the full distribution:
 
-- Count cho biết có bao nhiêu lần ghi nhận.
-- Sum cho biết tổng thời gian hoặc tổng giá trị.
-- Max cho biết giá trị lớn nhất trong cửa sổ thống kê tương ứng.
-- Percentile cho biết một tỷ lệ quan sát nằm dưới một ngưỡng xấp xỉ.
-- Histogram cho biết số quan sát rơi vào các khoảng giá trị.
+- `Count` shows how many observations were recorded.
+- `Sum` shows the total time or total value.
+- `Max` shows the largest value within the corresponding statistical window.
+- A percentile indicates that a proportion of observations falls below an approximate threshold.
+- A histogram shows how many observations fall into defined value intervals.
 
-Ví dụ, p95 = 250 ms có nghĩa khoảng 95% lần gọi có thời gian không vượt quá xấp xỉ 250 ms trong tập dữ liệu và cửa sổ được xét. Nó không có nghĩa mọi request mất 250 ms, cũng không có nghĩa 5% request còn lại đều chậm như nhau.
+For example, p95 = 250 ms means approximately 95% of calls took no longer than roughly 250 ms within the evaluated dataset and window. It does not mean every request took 250 ms, nor that the remaining 5% of requests were all equally slow.
 
-Histogram chia miền giá trị thành các bucket có ranh giới xác định. Khi ghi một quan sát, bucket tương ứng được cập nhật. Backend có thể dùng các bucket đó để xấp xỉ percentile hoặc đếm số quan sát nằm trong giới hạn SLO.
+A histogram partitions the value domain into buckets with fixed boundaries. When an observation is recorded, the corresponding bucket is updated. The backend can use those buckets to approximate percentiles or count observations meeting SLO limits.
 
-## 2. Hai cách công bố percentile trong Micrometer
+## 2. Two Ways to Publish Percentiles in Micrometer
 
-Micrometer hỗ trợ hai cách:
+Micrometer supports two approaches:
 
-| Cách | Nơi tính percentile | Dữ liệu xuất | Có thể tổng hợp giữa instance/tag? |
+| Approach | Where Percentiles Are Computed | Published Data | Aggregable Across Instances/Tags? |
 | --- | --- | --- | --- |
-| Percentile histogram | Backend tính từ bucket. | Nhiều bucket, cùng count/sum và dữ liệu liên quan. | Có thể tổng hợp histogram rồi tính percentile xấp xỉ. |
-| Client-side percentiles | Ứng dụng tính từ dữ liệu cục bộ của từng Meter ID. | Một series cho mỗi percentile được yêu cầu. | Không thể cộng các percentile riêng lẻ để tạo percentile toàn hệ thống. |
+| Percentile histogram | Backend computes from buckets. | Multiple buckets, plus count/sum and related data. | Can aggregate histograms and then compute approximate percentiles. |
+| Client-side percentiles | Application computes from local data per Meter ID. | One series per requested percentile. | Cannot combine individual percentiles to compute system-wide percentiles. |
 
-Meter ID là tổ hợp tên meter và toàn bộ tag. Vì vậy, client-side p95 của route A trên instance 1 và p95 của route A trên instance 2 là hai kết quả riêng. Không thể lấy trung bình hai p95 đó để suy ra p95 toàn service.
+A Meter ID is the combination of meter name and all tags. Therefore, client-side p95 for route A on instance 1 and p95 for route A on instance 2 are two separate results. You cannot average those two p95 values to derive the service-wide p95.
 
-Với Prometheus hoặc Atlas, histogram thường là lựa chọn phù hợp hơn khi cần tổng hợp qua nhiều instance hoặc dimensions. Backend dùng PromQL histogram_quantile hoặc phép tính percentile tương ứng để tính phân vị từ bucket.
+With Prometheus or Atlas, histograms are usually the better choice when aggregating across multiple instances or dimensions. The backend uses PromQL `histogram_quantile` or an equivalent percentile calculation to derive quantiles from buckets.
 
-Client-side percentiles vẫn hữu ích khi backend không hỗ trợ tính percentile từ histogram. Khi đó, ứng dụng xuất sẵn một số phân vị, nhưng dashboard phải giữ chúng ở đúng Meter ID và không gộp theo các chiều khác.
+Client-side percentiles remain useful when the backend does not support computing percentiles from histograms. In that case, the application exports pre-computed quantiles, but dashboards must keep them scoped to the exact Meter ID and never aggregate across other dimensions.
 
-publishPercentileHistogram chỉ có tác dụng với registry/backend hỗ trợ percentile aggregation từ histogram. Nếu backend không hỗ trợ, Micrometer không xuất percentile histogram theo cấu hình này. Hãy kiểm tra khả năng của registry đang dùng trước khi bật.
+`publishPercentileHistogram` only takes effect with registries/backends that support percentile aggregation from histograms. If the backend does not support it, Micrometer does not export percentile histograms under this setting. Check your registry's capabilities before enabling it.
 
-## 3. Cấu hình hai cách trong Timer
+## 3. Configuring Both Approaches in Timer
 
-Ví dụ bật cả hai cách để minh họa API:
+Example enabling both approaches to illustrate the API:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -59,47 +59,47 @@ Timer requestTimer = Timer.builder("checkout.request")
 requestTimer.record(() -> checkoutService.process());
 ~~~
 
-Trong triển khai thực tế, không nên bật cả client-side percentiles và percentile histogram một cách mặc định. Với backend hỗ trợ histogram aggregation, histogram thường đã cung cấp dữ liệu để tính percentile và có thể tổng hợp qua instance. Client-side percentile khi đó thường dư thừa, làm tăng series và tiêu thụ thêm bộ nhớ.
+In production deployments, avoid enabling both client-side percentiles and percentile histograms by default. With a backend supporting histogram aggregation, histograms already provide the data needed to compute percentiles and aggregate across instances. Client-side percentiles are then typically redundant, adding extra series and consuming more memory.
 
-Nếu chỉ cần percentile ở từng instance và backend không hỗ trợ histogram query, có thể bỏ publishPercentileHistogram và chỉ dùng publishPercentiles. Nếu cần SLO bucket nhưng không cần percentile histogram đầy đủ, có thể chỉ cấu hình serviceLevelObjectives.
+If you only need per-instance percentiles and the backend does not support histogram queries, drop `publishPercentileHistogram` and use only `publishPercentiles`. If you need SLO buckets without a full percentile histogram, configure only `serviceLevelObjectives`.
 
-## 4. Số bucket được tạo như thế nào?
+## 4. How Are Buckets Generated?
 
-Với percentile histogram, Micrometer dùng một tập ranh giới bucket được chọn sẵn. Tài liệu Micrometer hiện hành mô tả bộ sinh có 276 ranh giới tiềm năng. Chỉ những bucket nằm trong khoảng minimumExpectedValue đến maximumExpectedValue được đưa vào histogram công bố.
+For percentile histograms, Micrometer uses a predefined set of bucket boundaries. Current Micrometer documentation describes a generator with 276 potential boundaries. Only buckets falling between `minimumExpectedValue` and `maximumExpectedValue` are included in the published histogram.
 
-Hai giới hạn này có hai tác động:
+These two bounds have two effects:
 
-- Giới hạn số bucket được gửi đến backend.
-- Giới hạn miền giá trị mà cấu trúc histogram nội bộ cần hỗ trợ, ảnh hưởng đến bộ nhớ và độ chính xác.
+- They limit the number of buckets sent to the backend.
+- They bound the value range the internal histogram structure must support, affecting memory and precision.
 
-Không nên đặt miền quá rộng nếu nghiệp vụ chỉ ghi nhận giá trị trong một khoảng hẹp. Ngược lại, đặt maximumExpectedValue quá thấp so với dữ liệu thực tế có thể khiến phân phối ở vùng đuôi không còn được mô tả đủ tốt.
+Avoid setting an overly wide range if business operations only record values within a narrow span. Conversely, setting `maximumExpectedValue` too low relative to actual data can leave tail behavior poorly represented.
 
-Timer và DistributionSummary có miền giá trị khác nhau:
+`Timer` and `DistributionSummary` have different value domains:
 
-- Timer ghi thời lượng và dùng Duration cho các cấu hình expected value.
-- DistributionSummary ghi số liệu không phải thời gian, chẳng hạn payload size, số item hoặc tỷ lệ đã scale; expected value dùng cùng đơn vị với giá trị được record.
+- `Timer` records durations and uses `Duration` for expected value configuration.
+- `DistributionSummary` records non-time numbers such as payload size, item count, or scaled ratios; expected values use the same unit as recorded values.
 
-Đặc biệt, DistributionSummary mặc định không có min/max expected value như Timer. Nếu bật percentile histogram cho DistributionSummary mà không đặt giới hạn, Micrometer có thể công bố toàn bộ 276 bucket được chọn sẵn. Hãy luôn giới hạn miền giá trị cho summary khi có chủ đích bật percentile histogram.
+In particular, `DistributionSummary` does not have default min/max expected values like `Timer`. If you enable `publishPercentileHistogram` on a `DistributionSummary` without setting bounds, Micrometer may publish all 276 predefined buckets. Always bound the expected range for a summary when intentionally enabling percentile histograms.
 
-## 5. SLO bucket và percentile histogram khác nhau
+## 5. SLO Buckets vs. Percentile Histograms
 
-SLO bucket là những ranh giới do đội phát triển lựa chọn theo mục tiêu vận hành. Ví dụ, API cần hoàn thành trong 100 ms, 300 ms hoặc 1 giây. Percentile histogram dùng một tập bucket rộng hơn để backend xấp xỉ phân phối và percentile.
+SLO buckets are boundaries chosen by the development team based on operational goals. For example, an API may need to complete within 100 ms, 300 ms, or 1 second. Percentile histograms use a broader set of buckets so the backend can approximate distributions and percentiles.
 
-| Cấu hình | Kết quả |
+| Configuration | Result |
 | --- | --- |
-| Chỉ serviceLevelObjectives | Histogram chỉ cần các ranh giới SLO được khai báo. |
-| Chỉ publishPercentileHistogram | Micrometer chọn các bucket trong miền expected value. |
-| Cả hai | Bucket percentile được công bố cùng các ranh giới SLO bổ sung. |
+| Only `serviceLevelObjectives` | Histogram only includes the declared SLO boundaries. |
+| Only `publishPercentileHistogram` | Micrometer selects buckets within the expected value range. |
+| Both | Percentile buckets are published together with additional SLO boundaries. |
 
-Nếu câu hỏi chính là tỷ lệ request đạt ngưỡng 300 ms, SLO bucket tại 300 ms có thể đủ. Nếu cần xem p50, p95, p99 hoặc thay đổi percentile theo nhiều dimensions, histogram rộng hơn thường phù hợp hơn.
+If the primary question is the percentage of requests meeting a 300 ms threshold, an SLO bucket at 300 ms may be sufficient. If you need p50, p95, p99, or want to slice percentiles across many dimensions, a broader histogram is usually more suitable.
 
-Không thêm hàng chục SLO boundary chỉ để tăng độ mịn của histogram. Mỗi ranh giới bổ sung có thể làm tăng số series và chi phí ingest. Chọn boundary theo mục tiêu dịch vụ và câu hỏi cần trả lời.
+Do not add dozens of SLO boundaries merely to make a histogram finer-grained. Every extra boundary can increase series counts and ingestion cost. Choose boundaries aligned with service objectives and the questions you need answered.
 
-## 6. Histogram làm tăng số time series như thế nào?
+## 6. How Histograms Increase Time Series Count
 
-Với Prometheus, mỗi tổ hợp tên meter và tag tạo một Meter ID. Histogram thêm series theo bucket boundary. Ngoài bucket, Timer còn công bố count, sum và max theo cấu hình registry.
+With Prometheus, each combination of meter name and tags creates a Meter ID. Histograms add series per bucket boundary. Besides buckets, `Timer` also publishes `count`, `sum`, and `max` depending on registry settings.
 
-Ước lượng sơ bộ:
+Rough estimate:
 
 \[
 \text{Series} \approx
@@ -107,109 +107,109 @@ Với Prometheus, mỗi tổ hợp tên meter và tag tạo một Meter ID. Hist
 (\text{bucket count} + \text{count/sum/max})
 \]
 
-Đây là ước lượng để lập ngân sách. Exposition cụ thể có thể có thêm bucket +Inf hoặc khác biệt giữa registry/client, nên cần kiểm tra endpoint scrape thực tế.
+This is a budgeting estimate. Actual exposition may also include a `+Inf` bucket or differ across registries/clients, so check the actual scrape endpoint.
 
-Ví dụ một Timer có:
+Suppose a `Timer` has:
 
-- 10 route đã chuẩn hóa.
-- 3 method.
-- 5 outcome.
-- 66 bucket được công bố.
+- 10 normalized routes.
+- 3 methods.
+- 5 outcomes.
+- 66 published buckets.
 
-Số Meter ID là:
+Number of Meter IDs:
 
 \[
 10 \times 3 \times 5 = 150
 \]
 
-Ước lượng series nếu tính 66 bucket và 3 series count/sum/max:
+Estimated series counting 66 buckets and 3 `count/sum/max` series:
 
 \[
-150 \times (66 + 3) = 10.350
+150 \times (66 + 3) = 10,350
 \]
 
-Chưa tính bucket +Inf nếu exporter biểu diễn nó thành một series riêng. Một Timer duy nhất trong code có thể tạo ra hàng nghìn series khi kết hợp histogram với nhiều tag value.
+This does not yet count the `+Inf` bucket if the exporter represents it as a separate series. A single `Timer` in code can produce thousands of series when combining histograms with many tag values.
 
-Nếu thêm client-side p50, p95 và p99, ứng dụng còn xuất thêm ba series cho mỗi Meter ID. Số series tăng theo số percentile được yêu cầu và số tag combination.
+If you also add client-side p50, p95, and p99, the application emits three extra series per Meter ID. Series count scales with requested percentiles and tag combinations.
 
-## 7. Cardinality khuếch đại chi phí histogram
+## 7. Cardinality Amplifies Histogram Cost
 
-Histogram không chỉ tốn chi phí theo số bucket. Nó nhân chi phí theo số Meter ID. Mỗi tag value mới có thể tạo thêm một Meter ID và do đó thêm cả nhóm bucket.
+Histograms do not just cost per bucket. They multiply cost by the number of Meter IDs. Every new tag value can create another Meter ID and therefore an entire additional set of buckets.
 
-Ví dụ:
+Example:
 
-| Thiết kế tag | Số tổ hợp tag | Ảnh hưởng |
+| Tag Design | Tag Combinations | Impact |
 | --- | ---: | --- |
-| method + route template + outcome | Thường giới hạn được | Dễ dự toán số Meter ID. |
-| Thêm customerId | Có thể tăng theo số khách hàng | Nhân toàn bộ bucket theo khách hàng. |
-| Thêm requestId hoặc orderId | Gần như không giới hạn | Cardinality và chi phí có thể bùng nổ. |
-| Dùng URL đầy đủ thay route template | Có thể chứa ID/path động | Tạo nhiều series không cần thiết. |
+| `method` + route template + `outcome` | Usually bounded | Easy to budget Meter ID count. |
+| Add `customerId` | Can grow with customer count | Multiplies all buckets per customer. |
+| Add `requestId` or `orderId` | Virtually unbounded | Cardinality and cost can explode. |
+| Use full URL instead of route template | May contain dynamic IDs/paths | Creates many unnecessary series. |
 
-Không đưa user ID, order ID, request ID, email hoặc chuỗi exception vào tag của Timer/DistributionSummary. Nếu cần liên kết metric với một request cụ thể, cân nhắc trace/span hoặc exemplar thay vì tạo dimension mới cho metric.
+Do not place user IDs, order IDs, request IDs, emails, or exception strings into `Timer`/`DistributionSummary` tags. When you need to link a metric to a specific request, consider traces/spans or exemplars rather than adding a new metric dimension.
 
-Nên chuẩn hóa route thành template như /orders/{id}, outcome thành một tập hữu hạn như success/error, và method thành GET/POST/PUT/DELETE. Tag cần phản ánh chiều phân tích có giá trị vận hành.
+Normalize routes into templates like `/orders/{id}`, outcomes into a finite set such as `success`/`error`, and methods into `GET`/`POST`/`PUT`/`DELETE`. Tags should reflect operationally meaningful dimensions.
 
-## 8. Chi phí bộ nhớ của histogram nội bộ
+## 8. Memory Cost of Internal Histograms
 
-Micrometer duy trì cấu trúc dữ liệu trong ứng dụng để cập nhật histogram khi record. Chi phí phụ thuộc:
+Micrometer maintains in-application data structures to update histograms during `record`. Cost depends on:
 
-- Số Meter ID.
-- Số bucket.
+- Number of Meter IDs.
+- Bucket count.
 - Ring buffer length.
-- Loại histogram.
-- Có bật client-side percentiles hay không.
+- Histogram type.
+- Whether client-side percentiles are enabled.
 - Percentile precision.
-- Cấu hình pause detection đối với Timer.
-- Registry và implementation cụ thể.
+- Pause detection settings for `Timer`.
+- Registry and specific implementation.
 
-Với fixed-boundary histogram, tài liệu Micrometer mô tả chi phí gần đúng theo công thức:
+For fixed-boundary histograms, Micrometer documentation describes approximate storage with the formula:
 
 \[
 \text{Fixed boundary storage} \approx 8 \times B \times R\ \text{bytes}
 \]
 
-Trong đó B là số bucket, R là ring buffer length. Đây là phần cấu trúc bucket, chưa phải toàn bộ footprint của meter.
+Where \(B\) is the number of buckets and \(R\) is the ring buffer length. This covers the bucket structure itself, not the full meter footprint.
 
-Client-side percentiles dùng HdrHistogram để tính xấp xỉ phân vị. Precision càng cao thì bộ nhớ càng tăng. Micrometer mặc định dùng percentile precision 1; phạm vi thường được dùng là 0 đến 3.
+Client-side percentiles use `HdrHistogram` to approximate quantiles. Higher precision consumes more memory. Micrometer defaults to a percentile precision of 1; typical values range from 0 to 3.
 
-Các thống kê theo cửa sổ như max và client-side percentile có thể hết hạn theo expiry nhân với bufferLength. expiry mặc định theo step của registry nếu không cấu hình riêng; bufferLength mặc định là 3. Histogram bucket vẫn là cumulative đối với backend như Prometheus vốn yêu cầu bucket không reset theo cửa sổ.
+Windowed statistics like `max` and client-side percentiles expire according to `expiry` multiplied by `bufferLength`. `expiry` defaults to the registry's step interval unless configured otherwise; `bufferLength` defaults to 3. Histogram buckets remain cumulative for backends like Prometheus that expect buckets not to reset across windows.
 
-### Ví dụ footprint tham khảo
+### Reference Footprint Examples
 
-Các số dưới đây là ước lượng trong tài liệu Micrometer cho một meter không có tag, ring buffer length 3; implementation và registry có thể làm con số thay đổi:
+The figures below are estimates from Micrometer documentation for a single meter with no tags and ring buffer length 3; actual implementations and registries may vary:
 
-| Cấu hình DistributionSummary | Bộ nhớ xấp xỉ |
+| DistributionSummary Configuration | Approximate Memory |
 | --- | ---: |
-| Không histogram, không client-side percentile | 0,1 KB |
-| Histogram được giới hạn khoảng 66 bucket | 6 KB |
-| Histogram và thêm một client-side p95 | 12,6 KB |
+| No histogram, no client-side percentile | 0.1 KB |
+| Histogram bounded to ~66 buckets | 6 KB |
+| Histogram plus one client-side p95 | 12.6 KB |
 
-Với Timer, phần pause detection nếu được bật có thêm interval estimator khoảng 1,7 KB trong ví dụ tài liệu. Một cấu hình Timer có pause detection, histogram và client-side percentile có thể lên khoảng 14,3 KB trong bảng ước lượng tương ứng.
+For `Timer`, pause detection—if enabled—adds an interval estimator of roughly 1.7 KB in the documentation example. A `Timer` configuration with pause detection, histogram, and client-side percentile can reach around 14.3 KB in that corresponding estimate table.
 
-Đây không phải cam kết dung lượng cho mọi ứng dụng. Thẻ tag, ring buffer, precision, registry implementation và số Meter ID đều làm tổng bộ nhớ thay đổi. Khi có 1.000 Meter ID, chi phí của một meter phải được nhân theo số ID trước khi cộng thêm overhead chung.
+This is not a universal capacity guarantee for every application. Tags, ring buffer, precision, registry implementation, and Meter ID count all alter total memory. With 1,000 Meter IDs, the per-meter cost must be multiplied by the ID count before adding shared overhead.
 
-Với Prometheus, Micrometer dùng ring buffer length bằng 1 cho histogram cumulative vì Prometheus mong bucket tích lũy không bị reset theo vòng đời cửa sổ. Vì vậy không lấy R=3 trong bảng ví dụ rồi áp dụng máy móc cho mọi cấu hình Prometheus.
+For Prometheus, Micrometer uses a ring buffer length of 1 for cumulative histograms because Prometheus expects cumulative buckets not to reset over window lifecycles. Therefore, do not blindly take \(R=3\) from the example table and apply it mechanically to every Prometheus setup.
 
-## 9. Client-side percentile và HdrHistogram
+## 9. Client-Side Percentiles and HdrHistogram
 
-Khi gọi publishPercentiles(0.50, 0.95, 0.99), Micrometer tính các percentile xấp xỉ trong ứng dụng cho từng Meter ID. Cấu trúc HdrHistogram lưu thông tin phân phối với độ chính xác có thể cấu hình.
+When calling `publishPercentiles(0.50, 0.95, 0.99)`, Micrometer computes approximate percentiles inside the application for each Meter ID. `HdrHistogram` stores distribution data at configurable precision.
 
-Các yếu tố ảnh hưởng:
+Contributing factors:
 
-- Percentile precision: số chữ số có ý nghĩa mà histogram cố giữ; precision cao tốn thêm bộ nhớ.
-- Miền giá trị: khoảng min/max cần hỗ trợ ảnh hưởng cấu trúc histogram.
-- Ring buffer: số cửa sổ được giữ để các thống kê time-window hết hạn dần.
-- Số Meter ID: mỗi tổ hợp tên và tag có cấu trúc phân phối riêng.
+- Percentile precision: number of significant value digits retained; higher precision consumes more memory.
+- Value range: the supported min/max span affects histogram structures.
+- Ring buffer: number of windows retained as time-windowed statistics decay.
+- Number of Meter IDs: each name and tag combination maintains its own distribution structure.
 
-Client-side percentiles yêu cầu HdrHistogram trên runtime classpath. Nếu chỉ dùng percentile histogram để backend tính percentile và không dùng client-side percentile, có thể không cần HdrHistogram chỉ vì tính năng này.
+Client-side percentiles require `HdrHistogram` on the runtime classpath. If you only use percentile histograms for backend calculation and do not use client-side percentiles, `HdrHistogram` may not be needed solely for this feature.
 
-Percentile là giá trị gauge-like theo cửa sổ thống kê, không phải Counter. Không dùng rate() trên series p95/p99 như cách dùng với counter. Hãy đọc giá trị percentile theo thời gian hoặc giữ từng Meter ID riêng biệt.
+Percentiles are gauge-like values over a statistical window, not counters. Do not apply `rate()` to p95/p99 series the way you do with counters. Read percentile values over time or keep each Meter ID separate.
 
-## 10. Cấu hình có chọn lọc cho Timer
+## 10. Selective Configuration for Timers
 
-Không nên cấu hình histogram cho mọi Timer chỉ vì thư viện instrumentation hỗ trợ nó. Chọn các operation quan trọng như API có SLO, truy vấn database trọng yếu hoặc message processing có yêu cầu latency rõ ràng.
+Do not configure histograms on every `Timer` simply because the instrumentation library supports it. Select critical operations such as APIs with SLOs, key database queries, or message processing with clear latency requirements.
 
-Ví dụ:
+Example:
 
 ~~~java
 Timer httpTimer = Timer.builder("http.server.requests.custom")
@@ -225,11 +225,11 @@ Timer httpTimer = Timer.builder("http.server.requests.custom")
         .register(registry);
 ~~~
 
-Miền 1 ms đến 3 giây là ví dụ cho API có mục tiêu phản hồi ngắn. Hãy thay bằng phân phối thực tế và giới hạn SLO của dịch vụ. Nếu hệ thống có tác vụ kéo dài nhiều phút, cần chọn miền khác và xác định liệu Timer có phải meter phù hợp cho operation đó.
+A range of 1 ms to 3 seconds is an example for an API with short response targets. Replace it with the actual distribution and SLO bounds of your service. If the system runs multi-minute jobs, choose a different range and verify whether `Timer` is the right meter for that operation.
 
-## 11. Cấu hình DistributionSummary có giới hạn
+## 11. Configuring Bounded DistributionSummary
 
-DistributionSummary dùng cho giá trị không phải thời gian, ví dụ payload size theo byte:
+`DistributionSummary` is used for non-time values, such as payload size in bytes:
 
 ~~~java
 import io.micrometer.core.instrument.DistributionSummary;
@@ -249,9 +249,9 @@ DistributionSummary payloadSize = DistributionSummary
 payloadSize.record(requestBody.length);
 ~~~
 
-Ví dụ giới hạn miền payload từ 1 byte đến 1 MB. Nếu ứng dụng thực tế cho phép payload lớn hơn, cần điều chỉnh max expected value. Không đặt min/max theo cảm tính; hãy dùng giới hạn được xác định từ hợp đồng API, validation và dữ liệu tải thực tế.
+This example bounds the payload range from 1 byte to 1 MB. If your real application allows larger payloads, adjust `maximumExpectedValue`. Do not guess min/max arbitrarily; derive bounds from API contracts, validation rules, and production load data.
 
-Với tỷ lệ nằm trong khoảng 0 đến 1, có thể scale giá trị lên 0 đến 100 trước khi chọn expected value và SLO boundaries. Ví dụ:
+For ratios between 0 and 1, you can scale values to 0–100 before selecting expected values and SLO boundaries. Example:
 
 ~~~java
 DistributionSummary.builder("cache.hit.ratio")
@@ -263,11 +263,11 @@ DistributionSummary.builder("cache.hit.ratio")
         .register(registry);
 ~~~
 
-Scale chỉ thay đổi giá trị được record vào DistributionSummary. Hãy đặt tên/baseUnit và dashboard theo đơn vị đã scale để tránh nhầm lẫn.
+`scale` only alters values recorded into `DistributionSummary`. Name the meter, set `baseUnit`, and configure dashboards according to the scaled units to avoid confusion.
 
-## 12. Bật thống kê bằng MeterFilter cho một nhóm meter
+## 12. Enabling Statistics via MeterFilter for a Group of Meters
 
-Khi instrumentation nằm trong thư viện dùng chung, thư viện có thể đăng ký Timer cơ bản. Ứng dụng chủ quản chọn meter nào cần histogram bằng MeterFilter:
+When instrumentation lives in a shared library, the library may register basic `Timer`s. The host application selects which meters need histograms using a `MeterFilter`:
 
 ~~~java
 import io.micrometer.core.instrument.Meter;
@@ -299,15 +299,15 @@ registry.config().meterFilter(new MeterFilter() {
 });
 ~~~
 
-Với Timer, các giá trị số trong DistributionStatisticConfig được biểu diễn bằng nanosecond. Ví dụ trên tương ứng min 1 ms, max 5 giây và các SLO 100 ms, 300 ms, 1 giây. Với Timer.Builder trực tiếp, nên ưu tiên Duration API để tránh nhầm đơn vị. Với DistributionSummary, giá trị cấu hình dùng cùng đơn vị với sample được record.
+For `Timer`, numeric values in `DistributionStatisticConfig` are expressed in nanoseconds. The example above corresponds to a 1 ms min, 5-second max, and SLOs of 100 ms, 300 ms, and 1 second. With `Timer.Builder` directly, prefer the `Duration` API to avoid unit mistakes. For `DistributionSummary`, configuration values use the same unit as recorded samples.
 
-MeterFilter chỉ áp dụng cho tên có prefix checkout.critical. Các meter khác tiếp tục dùng cấu hình hiện có. Cách này giúp đội ứng dụng bật phân phối chi tiết cho nhóm operation cần thiết mà không buộc mọi consumer của thư viện phải trả cùng một chi phí.
+The `MeterFilter` applies only to names prefixed with `checkout.critical.`. Other meters retain their existing configuration. This lets application teams enable detailed distributions for critical operations without forcing every library consumer to pay the same cost.
 
-Spring Boot cũng hỗ trợ property-based distribution configuration theo meter name/prefix. Hãy dùng một cơ chế cấu hình rõ ràng, tránh cùng lúc cấu hình ở builder, MeterFilter và application properties mà không biết giá trị nào thắng.
+Spring Boot also supports property-based distribution configuration by meter name/prefix. Stick to one clear configuration mechanism and avoid simultaneously configuring the builder, `MeterFilter`, and application properties without knowing which takes precedence.
 
-## 13. PromQL để tính percentile từ histogram
+## 13. PromQL for Computing Percentiles from Histograms
 
-Với Prometheus, percentile histogram được xuất thành bucket series. Để tính p95 của request duration và gộp qua các instance, dùng:
+With Prometheus, percentile histograms are exported as bucket series. To compute p95 of request duration aggregated across instances, use:
 
 ~~~promql
 histogram_quantile(
@@ -318,9 +318,9 @@ histogram_quantile(
 )
 ~~~
 
-Phép sum gộp bucket theo le và route trước khi histogram_quantile tính percentile. Nếu giữ thêm method hoặc outcome, đưa các chiều đó vào cả phép sum by và dashboard theo câu hỏi cần trả lời.
+The `sum` aggregates buckets by `le` and `route` before `histogram_quantile` computes the percentile. If you retain `method` or `outcome`, include those dimensions in both `sum by` and dashboards according to the question being answered.
 
-Nếu chỉ tính percentile từng instance, giữ instance trong phép nhóm:
+If computing per-instance percentiles, keep `instance` in the grouping:
 
 ~~~promql
 histogram_quantile(
@@ -331,13 +331,13 @@ histogram_quantile(
 )
 ~~~
 
-Không lấy trung bình p95 của từng instance để tạo p95 toàn service. Hãy cộng bucket trước rồi tính percentile.
+Never average per-instance p95 values to produce a service-wide p95. Always sum buckets first, then compute the percentile.
 
-Tên metric thực tế phụ thuộc instrumentation và Prometheus naming convention. Kiểm tra endpoint scrape trước khi sao chép query.
+Exact metric names depend on instrumentation and Prometheus naming conventions. Inspect the scrape endpoint before copying queries.
 
-## 14. Đếm tỷ lệ request đạt SLO bằng bucket
+## 14. Counting SLO Compliance Ratio Using Buckets
 
-Nếu histogram có SLO boundary 300 ms, bucket le="0.3" có thể dùng để đếm số request hoàn tất không quá 300 ms:
+If a histogram has a 300 ms SLO boundary, the `le="0.3"` bucket can count requests completing in at most 300 ms:
 
 ~~~promql
 sum by (route) (
@@ -349,115 +349,115 @@ sum by (route) (
 )
 ~~~
 
-Kết quả là tỷ lệ request đạt ngưỡng 300 ms theo route trong cửa sổ 5 phút. Nếu cần tỷ lệ phần trăm, nhân với 100.
+The result is the fraction of requests meeting the 300 ms threshold per route over a 5-minute window. Multiply by 100 if a percentage is desired.
 
-Bucket histogram là cumulative: bucket tại 300 ms chứa số quan sát nhỏ hơn hoặc bằng 300 ms, bao gồm các bucket thấp hơn. Không cộng tất cả bucket để tính số request vì sẽ đếm lặp quan sát.
+Histogram buckets are cumulative: the bucket at 300 ms contains all observations less than or equal to 300 ms, including lower buckets. Do not sum across all buckets to get the request count, as that double-counts observations.
 
-## 15. Client-side percentile trong Prometheus
+## 15. Client-Side Percentiles in Prometheus
 
-Khi dùng publishPercentiles(0.50, 0.95), Micrometer xuất percentile đã tính ở phía ứng dụng. Exposition thường gắn label quantile cho từng giá trị, nhưng tên metric và format phụ thuộc registry.
+When using `publishPercentiles(0.50, 0.95)`, Micrometer exports percentiles computed on the application side. Exposition typically attaches a `quantile` label for each value, though metric names and formatting depend on the registry.
 
-Có thể truy vấn p95 của từng Meter ID:
+You can query p95 for an individual Meter ID:
 
 ~~~promql
 checkout_request_seconds{quantile="0.95"}
 ~~~
 
-Không sum hoặc avg các series quantile qua instance để suy ra p95 toàn service. Nếu cần phân vị toàn cụm, chuyển sang percentile histogram và dùng histogram_quantile.
+Do not `sum` or `avg` `quantile` series across instances to derive service-wide p95. If cluster-wide percentiles are required, switch to percentile histograms and use `histogram_quantile`.
 
-Client-side percentile phù hợp để xem phân phối cục bộ hoặc dùng backend không hỗ trợ percentile từ histogram. Hãy ghi rõ trên dashboard rằng đây là percentile của từng Meter ID.
+Client-side percentiles suit inspecting local distributions or backends that cannot calculate percentiles from histograms. Clearly label dashboards to indicate that these represent percentiles per individual Meter ID.
 
-## 16. Chọn histogram hay client-side percentile
+## 16. Choosing Histograms vs. Client-Side Percentiles
 
-| Yêu cầu | Lựa chọn thường phù hợp |
+| Requirement | Typically Appropriate Choice |
 | --- | --- |
-| Tổng hợp p95/p99 qua nhiều pod hoặc region. | Percentile histogram. |
-| Tính percentile tại Prometheus/Atlas. | Percentile histogram. |
-| Backend không hỗ trợ histogram quantile. | Client-side percentile. |
-| Chỉ cần tỷ lệ đạt ngưỡng SLO cụ thể. | SLO buckets có thể đã đủ. |
-| Chỉ cần count, sum, max và average. | Không bật percentile/histogram. |
-| Cần percentile cục bộ của từng Meter ID. | Client-side percentile. |
-| Cần nhiều chiều tag để phân tích. | Histogram có tag cardinality được kiểm soát. |
+| Aggregate p95/p99 across multiple pods or regions. | Percentile histogram. |
+| Compute percentiles in Prometheus/Atlas. | Percentile histogram. |
+| Backend does not support histogram quantiles. | Client-side percentile. |
+| Only need compliance ratio for specific SLO thresholds. | SLO buckets may suffice. |
+| Only need count, sum, max, and average. | Do not enable percentiles/histograms. |
+| Need local percentiles for each Meter ID. | Client-side percentile. |
+| Need multiple tag dimensions for slicing. | Histogram with controlled tag cardinality. |
 
-Với Prometheus/Atlas, không bật client-side percentile song song với histogram trừ khi có câu hỏi riêng cần percentile cục bộ. Prometheus Java Client 1.x không hỗ trợ công bố đồng thời hai dạng này dưới cùng một metric name.
+With Prometheus/Atlas, do not enable client-side percentiles alongside histograms unless a specific question requires local percentiles. Prometheus Java Client 1.x does not support publishing both forms simultaneously under the same metric name.
 
-## 17. Đo chi phí thực tế thay vì chỉ dựa vào bảng ước lượng
+## 17. Measure Actual Cost Rather Than Relying Only on Estimate Tables
 
-Footprint tài liệu giúp ước lượng ban đầu, nhưng cần đo trong môi trường ứng dụng vì chi phí thực tế còn phụ thuộc JDK, số Meter ID, tag, registry và tải ghi nhận.
+Documentation footprints help with initial budgeting, yet you must measure in your application environment because actual costs depend on the JDK, Meter ID count, tags, registry, and recording load.
 
-Một thử nghiệm có kiểm soát nên so sánh các cấu hình:
+A controlled experiment should compare these setups:
 
-1. Timer cơ bản không histogram, không client-side percentile.
-2. Histogram với miền min/max hẹp.
-3. Histogram với miền min/max rộng.
-4. Client-side p95 và p99.
-5. Histogram cùng nhiều tag combinations.
+1. Basic `Timer` with no histogram and no client-side percentiles.
+2. Histogram with a narrow min/max range.
+3. Histogram with a wide min/max range.
+4. Client-side p95 and p99.
+5. Histogram combined with many tag combinations.
 
-Đo các chỉ số:
+Measure these metrics:
 
-- Heap sau khi warm-up và sau khi tạo đủ Meter ID.
-- Allocation rate và GC pressure.
-- CPU khi record ở cùng throughput.
-- Kích thước exposition hoặc số sample mỗi lần scrape.
-- Thời gian scrape và thời gian xử lý ở Prometheus.
-- Ingestion rate và số active series tại backend.
-- Số meter bị từ chối do cardinality limit hoặc cấu hình filter.
+- Heap after warm-up and after creating all Meter IDs.
+- Allocation rate and GC pressure.
+- CPU when recording at identical throughput.
+- Exposition size or sample count per scrape.
+- Scrape duration and processing time in Prometheus.
+- Ingestion rate and active series count at the backend.
+- Number of meters rejected due to cardinality limits or filter rules.
 
-Không benchmark chỉ với một Meter ID rồi ngoại suy cho production có hàng trăm route, method, outcome và instance. Cardinality là hệ số nhân chính của chi phí.
+Do not benchmark with a single Meter ID and extrapolate to production with hundreds of routes, methods, outcomes, and instances. Cardinality is the primary cost multiplier.
 
-## 18. Chi phí khi scrape và lưu trữ ở backend
+## 18. Scrape and Backend Storage Costs
 
-Histogram làm tăng số sample trong mỗi lần scrape. Với Prometheus pull, endpoint cần tạo và serialize nhiều bucket series hơn. Prometheus sau đó phải nhận, index, nén và lưu từng time series theo scrape interval.
+Histograms increase the sample count in every scrape. With Prometheus pull, the endpoint must generate and serialize more bucket series. Prometheus must then receive, index, compress, and store each time series at every scrape interval.
 
-Nếu số series tăng gấp 10, chi phí không chỉ tăng ở ứng dụng. Backend cũng phải xử lý thêm:
+If the series count increases 10x, costs do not rise only in the application. The backend also has to handle:
 
-- Samples được ingest ở mỗi lần scrape.
-- Active time series và label index.
-- Dung lượng block và compaction.
-- Chi phí query khi sum nhiều bucket.
-- Kích thước response và thời gian dựng dashboard.
+- Samples ingested per scrape.
+- Active time series and label indexes.
+- Block size and compaction.
+- Query cost when summing many buckets.
+- Response payload sizes and dashboard rendering times.
 
-Một histogram có 66 bucket trên 150 Meter ID đã có khoảng hơn 10 nghìn series theo phép ước lượng trước khi tính các bucket đặc biệt. Nếu có 20 instance và 15 giây scrape interval, lượng sample tích lũy sẽ tăng nhanh theo cả số instance lẫn số series.
+A single histogram with 66 buckets across 150 Meter IDs already totals over 10,000 series by rough estimate before accounting for special buckets. Across 20 instances at a 15-second scrape interval, accumulated samples grow rapidly with both instance count and series count.
 
-Khi scale horizontal, mỗi instance thường xuất cùng nhóm series cho meter đó. Do đó, chi phí tổng ở backend tăng theo số instance, dù cấu hình meter không đổi.
+When scaling horizontally, each instance typically emits the same set of series for that meter. Consequently, total backend cost scales with instance count even when meter configuration remains unchanged.
 
-## 19. Những lỗi thường gặp
+## 19. Common Pitfalls
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Bật histogram cho mọi Timer | Số bucket và series tăng trên toàn ứng dụng. | Chọn meter có nhu cầu phân tích percentile/SLO. |
-| Bật cả histogram và client-side percentiles mặc định | Tăng memory và series, thường có dữ liệu dư thừa. | Chọn một cách theo khả năng backend. |
-| Không giới hạn DistributionSummary min/max | Có thể xuất toàn bộ tập bucket mặc định. | Luôn đặt expected range khi bật percentile histogram. |
-| Đặt max expected value quá thấp | Phân phối ở vùng đuôi không còn được mô tả phù hợp. | Chọn range từ hợp đồng và dữ liệu thực tế. |
-| Dùng ID động làm tag | Mỗi ID tạo thêm Meter ID và toàn bộ bucket. | Chuẩn hóa tag về tập giá trị hữu hạn. |
-| Cộng p95 giữa các pod | Kết quả không phải percentile toàn cụm. | Tổng hợp histogram bucket rồi tính percentile. |
-| Cộng các bucket với nhau | Một quan sát bị đếm ở nhiều bucket cumulative. | Dùng đúng bucket le cần xét hoặc histogram_quantile. |
-| Dùng rate() trên client-side percentile | Đọc percentile gauge-like như counter. | Quan sát giá trị percentile trực tiếp theo Meter ID. |
-| Tăng percentile precision quá cao | Tăng bộ nhớ cho HdrHistogram. | Chỉ tăng precision khi đo đạc chứng minh cần thiết. |
-| Thêm SLO boundary quá dày | Tăng bucket và sample không cần thiết. | Chọn ranh giới theo SLO thực tế. |
-| Không kiểm tra backend capability | Bật histogram nhưng backend không xuất hoặc không query được. | Xác minh registry hỗ trợ aggregable percentile. |
+| Enabling histograms on every `Timer` | Bucket and series counts inflate across the app. | Select meters needing percentile/SLO analysis. |
+| Enabling both histograms and client-side percentiles by default | Increases memory and series, often producing redundant data. | Pick one based on backend capabilities. |
+| Leaving `DistributionSummary` min/max unbounded | May emit the entire default bucket set. | Always set expected ranges when enabling percentile histograms. |
+| Setting `maximumExpectedValue` too low | Tail distribution is no longer accurately represented. | Base ranges on contracts and real traffic data. |
+| Using dynamic IDs as tags | Every ID creates a Meter ID and full bucket set. | Normalize tags to finite value sets. |
+| Averaging p95 across pods | Result is not the cluster-wide percentile. | Aggregate histogram buckets, then calculate percentiles. |
+| Summing buckets together | Observations get counted across multiple cumulative buckets. | Query the specific `le` bucket or use `histogram_quantile`. |
+| Applying `rate()` to client-side percentiles | Treats gauge-like percentiles like counters. | Read percentile values directly per Meter ID. |
+| Setting percentile precision too high | Increases `HdrHistogram` memory footprint. | Increase precision only when measurements prove it necessary. |
+| Adding overly dense SLO boundaries | Creates unnecessary buckets and samples. | Choose boundaries matching actual SLOs. |
+| Ignoring backend capabilities | Enables histograms that the backend cannot export or query. | Verify the registry supports aggregable percentiles. |
 
-## 20. Checklist trước khi bật histogram hoặc percentile
+## 20. Checklist Before Enabling Histograms or Percentiles
 
-- [ ] Đã xác định câu hỏi vận hành cần trả lời: percentile, SLO hay chỉ count/sum.
-- [ ] Đã xác nhận backend hỗ trợ tính percentile từ histogram.
-- [ ] Đã chọn histogram hoặc client-side percentile theo nhu cầu.
-- [ ] Đã tránh bật cả hai nếu không có lý do cụ thể.
-- [ ] Đã đặt minimumExpectedValue và maximumExpectedValue phù hợp.
-- [ ] DistributionSummary có expected range rõ ràng trước khi bật histogram.
-- [ ] SLO boundaries được chọn theo mục tiêu dịch vụ.
-- [ ] Tag dùng tập giá trị hữu hạn và route đã chuẩn hóa.
-- [ ] Đã ước lượng số Meter ID và số bucket.
-- [ ] Đã tính ảnh hưởng của số instance và scrape interval.
-- [ ] Đã đánh giá memory, CPU, allocation và GC.
-- [ ] Đã kiểm tra kích thước exposition và active series ở backend.
-- [ ] Đã dùng histogram bucket để tổng hợp p95/p99 giữa instance.
-- [ ] Đã không dùng rate() trên client-side percentile.
-- [ ] Đã kiểm thử dashboard và alert với dữ liệu tải thực tế.
+- [ ] Identified the operational question to answer: percentiles, SLOs, or only count/sum.
+- [ ] Confirmed the backend supports computing percentiles from histograms.
+- [ ] Selected either histograms or client-side percentiles based on requirements.
+- [ ] Avoided enabling both without a specific reason.
+- [ ] Configured appropriate `minimumExpectedValue` and `maximumExpectedValue`.
+- [ ] Set explicit expected ranges on `DistributionSummary` before enabling histograms.
+- [ ] Chosen SLO boundaries aligned with service targets.
+- [ ] Used finite tag value sets and normalized routes.
+- [ ] Estimated Meter ID count and bucket count.
+- [ ] Accounted for instance count and scrape interval impact.
+- [ ] Evaluated memory, CPU, allocations, and GC.
+- [ ] Checked exposition size and active series in the backend.
+- [ ] Used histogram buckets to aggregate p95/p99 across instances.
+- [ ] Avoided using `rate()` on client-side percentiles.
+- [ ] Tested dashboards and alerts with realistic load data.
 
-Histogram và client-side percentile cung cấp góc nhìn sâu hơn về phân phối, nhưng chi phí tăng theo số bucket, số Meter ID, precision và số instance. Hãy bắt đầu từ câu hỏi vận hành, chọn đúng cách tính percentile, giới hạn miền giá trị và tag, rồi đo footprint thực tế. Với Prometheus/Atlas, histogram thường là lựa chọn phù hợp khi cần tổng hợp percentile; client-side percentile chỉ nên bật khi cần giá trị cục bộ hoặc backend không có khả năng tính từ bucket.
+Histograms and client-side percentiles offer deeper insight into distributions, but costs scale with bucket count, Meter ID count, precision, and instance count. Start from the operational question, choose the right percentile approach, bound value ranges and tags, and measure actual footprint. With Prometheus/Atlas, histograms are generally preferred when aggregating percentiles; client-side percentiles should only be enabled for local values or when the backend cannot compute percentiles from buckets.
 
-## Tài liệu tham khảo
+## References
 
 - [Micrometer - Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html)
 - [Micrometer - Timers and Memory Footprint](https://docs.micrometer.io/micrometer/reference/concepts/timers.html)

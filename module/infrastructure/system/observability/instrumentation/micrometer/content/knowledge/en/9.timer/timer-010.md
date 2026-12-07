@@ -1,41 +1,41 @@
-# Giá trị âm, tác vụ quá dài và giới hạn tích lũy thời gian
+# Negative Values, Long-Running Tasks, and Time Accumulation Limits
 
-Timer đo thời gian thực hiện và số lần một thao tác được ghi nhận. Khi thiết kế instrumentation, cần xử lý đúng các trường hợp duration âm, duration bằng 0, tác vụ kéo dài và tổng thời gian tích lũy rất lớn. Những trường hợp này ảnh hưởng đến count, total time, max, histogram và cách backend diễn giải latency.
+Timer measures the execution time and the number of times an operation is recorded. When designing instrumentation, you must properly handle negative durations, zero durations, long-running tasks, and very large accumulated total times. These cases affect `count`, `total time`, `max`, histograms, and how the backend interprets latency.
 
-Micrometer Timer phù hợp với các thao tác có điểm bắt đầu và kết thúc rõ ràng. Giá trị thời gian được ghi nhận phải không âm. Với tác vụ kéo dài và vẫn đang chạy, Timer chỉ có thể ghi nhận khi tác vụ kết thúc; LongTaskTimer phù hợp hơn để quan sát số tác vụ đang hoạt động và thời gian chúng đã chạy.
+Micrometer `Timer` is suited for operations with clear start and end points. Recorded time values must be non-negative. For tasks that run for a long time and are still in progress, `Timer` can only record once the task finishes; `LongTaskTimer` is better suited for observing the number of active tasks and how long they have been running.
 
-## 1. Timer ghi nhận những gì?
+## 1. What Does a Timer Record?
 
-Một Timer thường cung cấp ít nhất:
+A Timer typically provides at least:
 
-- **count:** số lần ghi nhận.
-- **total time:** tổng thời gian của các lần ghi nhận.
-- **max:** thời gian lớn nhất trong cửa sổ thống kê mà implementation đang duy trì.
-- **Histogram hoặc percentile:** phân phối thời gian, nếu được cấu hình và registry hỗ trợ.
+- **count:** the number of recordings.
+- **total time:** the sum of durations across recordings.
+- **max:** the largest duration within the statistics window maintained by the implementation.
+- **Histogram or percentiles:** duration distribution, if configured and supported by the registry.
 
-Ví dụ, nếu ba request có thời gian lần lượt là 20 ms, 40 ms và 100 ms:
+For example, if three requests have durations of 20 ms, 40 ms, and 100 ms respectively:
 
 \[
 \text{count}=3,\qquad
 \text{total time}=160\text{ ms}
 \]
 
-Giá trị trung bình có thể tính từ total time chia cho count, nhưng khi đánh giá latency vận hành, cần xem thêm percentile hoặc histogram để nhận ra đuôi phân phối. Một request rất chậm có thể bị che khuất nếu chỉ xem trung bình.
+The average can be calculated by dividing total time by count, but when evaluating operational latency, also look at percentiles or histograms to spot the tail of the distribution. A very slow request can be hidden if you only look at the average.
 
-Timer là meter cho sự kiện đã được đo. Khi một thao tác bắt đầu nhưng chưa kết thúc, lần ghi nhận đó chưa làm count và total time của Timer tăng. Vì vậy, Timer không tự cho biết có bao nhiêu tác vụ đang nằm giữa hai mốc thời gian.
+Timer is a meter for measured events that have completed. When an operation has started but has not finished, that execution has not yet incremented the Timer's count or total time. Thus, a Timer does not on its own tell you how many tasks are currently between start and end points.
 
-## 2. Giá trị âm không phải duration hợp lệ
+## 2. Negative Values Are Not Valid Durations
 
-Duration âm thường xuất hiện do:
+Negative durations typically arise from:
 
-- Trừ hai mốc thời gian lấy từ đồng hồ lịch (wall clock) trong khi đồng hồ hệ thống bị chỉnh lùi.
-- Dữ liệu đầu vào sai, ví dụ client truyền thời gian xử lý âm.
-- Tính sai thứ tự hai mốc bắt đầu và kết thúc.
-- Dùng giá trị mặc định hoặc sentinel âm để biểu diễn trạng thái chưa có dữ liệu.
+- Subtracting two timestamps taken from a wall clock while the system clock was adjusted backward.
+- Invalid input data, such as a client passing a negative processing duration.
+- Mixing up the order of start and end timestamps.
+- Using negative default or sentinel values to represent missing data.
 
-Micrometer Timer chỉ nhận duration không âm. Các lần ghi nhận có amount âm bị bỏ qua; chúng không được tính như một mẫu duration bình thường. Không nên dựa vào hành vi bỏ qua này để che lỗi ở tầng nghiệp vụ. Hãy xác thực dữ liệu trước khi gọi Timer và ghi nhận riêng trường hợp duration không hợp lệ nếu cần theo dõi.
+Micrometer `Timer` only accepts non-negative durations. Recordings with a negative amount are ignored; they are not counted as normal duration samples. Do not rely on this ignore behavior to mask bugs in the business layer. Validate input data before calling Timer and record invalid durations separately if tracking is needed.
 
-Ví dụ kiểm tra một Duration đến từ dữ liệu bên ngoài:
+Example validating a `Duration` coming from external data:
 
 ~~~java
 import io.micrometer.core.instrument.Counter;
@@ -64,19 +64,19 @@ public class LatencyRecorder {
 }
 ~~~
 
-Ở đây, duration âm được phân loại là dữ liệu không hợp lệ và không đi vào phân phối latency. Counter invalidDuration nên có tags giới hạn và không chứa giá trị đầu vào gây lỗi.
+Here, negative durations are classified as invalid data and kept out of the latency distribution. The `invalidDuration` counter should have bounded tags and must not include the offending input value.
 
-### Duration bằng 0
+### Zero Duration
 
-Duration bằng 0 là một giá trị không âm và có thể được ghi nhận. Lần ghi nhận này vẫn làm count tăng, còn total time tăng thêm 0. Điều này có thể xảy ra khi thao tác quá ngắn so với độ phân giải của nguồn đo hoặc khi ứng dụng nhận một duration bằng 0 từ dữ liệu đầu vào.
+A zero duration is a non-negative value and can be recorded. Such a recording still increments `count`, while `total time` increases by 0. This can occur when an operation is shorter than the measurement source's resolution or when the application receives a zero duration from input data.
 
-Không nên tự động đổi duration âm thành 0 để tránh mất dữ liệu. Làm vậy sẽ biến dữ liệu lỗi thành một mẫu latency cực nhanh, khiến count và phân phối bị sai lệch. Chỉ ghi duration bằng 0 khi đó thực sự là giá trị đo hợp lệ.
+Do not automatically clamp negative durations to 0 to avoid losing data. Doing so turns invalid data into an ultra-fast latency sample, skewing count and distributions. Only record a zero duration when it is genuinely a valid measurement.
 
-## 3. Dùng đồng hồ monotonic để đo thời gian trôi qua
+## 3. Using a Monotonic Clock to Measure Elapsed Time
 
-Đo thời gian thực hiện cần đồng hồ monotonic, tức nguồn thời gian tăng theo thời gian trôi qua và không bị thay đổi bởi việc chỉnh ngày giờ hệ thống. Không nên tự lấy hiệu hai giá trị System.currentTimeMillis() để đo latency vì wall clock có thể bị đồng bộ NTP, người quản trị chỉnh giờ hoặc thay đổi theo môi trường ảo hóa.
+Measuring execution time requires a monotonic clock—a time source that advances with elapsed time and is unaffected by system date/time adjustments. Do not subtract two `System.currentTimeMillis()` values to measure latency because the wall clock can be altered by NTP synchronization, administrator adjustments, or virtualization environments.
 
-Micrometer Timer.Sample dùng clock của registry để lấy mốc monotonic khi bắt đầu và khi dừng. Cách này giúp tránh việc phép đo bị âm chỉ vì đồng hồ lịch bị điều chỉnh.
+Micrometer `Timer.Sample` uses the registry's clock to capture monotonic marks at start and stop. This prevents measurements from becoming negative simply because the wall clock was adjusted.
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -113,13 +113,13 @@ public class ReportService {
 }
 ~~~
 
-Ví dụ trên đo thời gian đến lúc hàm repository trả về hoặc ném lỗi. Nếu cần phân biệt success và failure, hãy chọn result trong từng nhánh hoàn tất rồi dừng sample với Timer tương ứng. Không gắn một outcome cố định nếu thao tác có thể kết thúc theo nhiều cách.
+The example above measures time until the repository method returns or throws an error. If you need to distinguish `success` and `failure`, select `result` in each completion branch and stop the sample with the corresponding Timer. Do not hardcode a fixed outcome if the operation can end in multiple ways.
 
-Với một duration được tính từ hai mốc thời gian bên ngoài, hãy xác định nguồn clock và thứ tự mốc rõ ràng. Nếu có thể, giữ lại Timer.Sample thay vì tự tính duration từ wall clock.
+For a duration computed from two external timestamps, clarify the clock source and timestamp ordering. Whenever possible, retain a `Timer.Sample` instead of calculating durations manually from wall-clock times.
 
-## 4. Ghi nhận duration bằng các API của Timer
+## 4. Recording Durations Using Timer APIs
 
-Micrometer cung cấp nhiều cách ghi nhận:
+Micrometer provides several recording methods:
 
 ~~~java
 import io.micrometer.core.instrument.Timer;
@@ -128,25 +128,25 @@ import java.util.concurrent.TimeUnit;
 
 Timer timer = registry.timer("orders.process.duration");
 
-// Ghi một giá trị với đơn vị tường minh.
+// Record a value with an explicit unit.
 timer.record(25, TimeUnit.MILLISECONDS);
 
-// Ghi một khoảng thời gian.
+// Record a duration interval.
 timer.record(java.time.Duration.ofMillis(40));
 
-// Đo thời gian thực thi đồng bộ, kể cả khi operation ném exception.
+// Measure synchronous execution time, even if the operation throws an exception.
 timer.record(() -> orderService.process(order));
 ~~~
 
-Khi dùng record(long, TimeUnit), luôn truyền đúng đơn vị của amount. Nhầm MILLISECONDS thành SECONDS có thể làm latency sai lệch hàng nghìn lần mà code vẫn chạy bình thường.
+When using `record(long, TimeUnit)`, always pass the exact unit of `amount`. Confusing `MILLISECONDS` with `SECONDS` can skew latency by a factor of a thousand while the code continues running normally.
 
-Với record(Runnable) hoặc overload tương ứng, Timer đo thời gian thực thi của phần code được bọc. Nếu cần đo toàn bộ thao tác gồm cả việc chờ kết quả bất đồng bộ, không chỉ bọc lời gọi trả về CompletableFuture vì lời gọi đó có thể kết thúc ngay sau khi submit. Hãy dừng Timer.Sample trong callback hoàn tất hoặc dùng cơ chế đo long-running phù hợp.
+With `record(Runnable)` or its overloads, Timer measures the execution time of the wrapped code. If you need to measure the entire operation including waiting for an asynchronous result, do not merely wrap a call returning a `CompletableFuture`, because that call can return immediately after submission. Stop a `Timer.Sample` inside the completion callback or use an appropriate long-running measurement mechanism.
 
-## 5. Tác vụ quá dài: khi nào nên dùng LongTaskTimer?
+## 5. Long-Running Tasks: When Should You Use LongTaskTimer?
 
-Timer phù hợp với latency của thao tác đã hoàn tất. Với tác vụ có thể chạy nhiều phút hoặc nhiều giờ, chỉ dùng Timer sẽ không hiển thị duration trong lúc tác vụ còn chạy. Backend chỉ nhận được lần đo khi thao tác kết thúc.
+Timer is suited for the latency of completed operations. For tasks that may run for many minutes or hours, using Timer alone will not show duration while the task is still running. The backend only receives the measurement once the task finishes.
 
-LongTaskTimer được thiết kế để quan sát tác vụ đang hoạt động. Nó cung cấp số tác vụ hiện đang chạy và tổng thời gian mà các tác vụ đang chạy đã tiêu thụ tại thời điểm thu thập.
+`LongTaskTimer` is designed to observe active tasks. It provides the number of currently running tasks and the total time those active tasks have consumed at the moment of collection.
 
 ~~~java
 import io.micrometer.core.instrument.LongTaskTimer;
@@ -160,7 +160,7 @@ public class ExportService {
 
     public ExportService(MeterRegistry registry) {
         this.exportInProgress = LongTaskTimer.builder("exports.in.progress")
-            .description("Các tác vụ export hiện đang chạy")
+            .description("Export tasks currently in progress")
             .tag("format", "csv")
             .register(registry);
     }
@@ -176,22 +176,22 @@ public class ExportService {
 }
 ~~~
 
-Khi gọi start(), LongTaskTimer bắt đầu theo dõi một tác vụ đang hoạt động. Trong lúc tác vụ chưa dừng, registry có thể thu thập trạng thái số tác vụ và thời gian hoạt động. Khi sample.stop() được gọi, tác vụ đó không còn nằm trong tập đang chạy.
+When `start()` is called, `LongTaskTimer` begins tracking an active task. While the task has not stopped, the registry can collect the active task count and active elapsed time. Once `sample.stop()` is called, that task is no longer part of the active set.
 
-LongTaskTimer không thay thế hoàn toàn Timer:
+`LongTaskTimer` does not completely replace `Timer`:
 
-| Câu hỏi | Meter phù hợp |
+| Question | Appropriate Meter |
 | --- | --- |
-| Có bao nhiêu tác vụ đang chạy ngay lúc này? | LongTaskTimer hoặc Gauge trạng thái |
-| Những tác vụ đang chạy đã hoạt động bao lâu? | LongTaskTimer |
-| Một tác vụ hoàn tất mất tổng cộng bao lâu? | Timer |
-| Có bao nhiêu tác vụ đã hoàn tất? | Counter hoặc count của Timer |
+| How many tasks are running right now? | `LongTaskTimer` or a state `Gauge` |
+| How long have currently running tasks been active? | `LongTaskTimer` |
+| How long did a completed task take in total? | `Timer` |
+| How many tasks have completed? | `Counter` or Timer's `count` |
 
-Nếu cần cả trạng thái đang chạy lẫn latency cuối cùng, có thể dùng LongTaskTimer cho thời gian đang hoạt động và Timer cho thời gian hoàn tất. Bảo đảm mỗi sample được dừng đúng một lần và các tags dùng chung một quy ước.
+If you need both in-progress state and final completion latency, you can use `LongTaskTimer` for active duration and `Timer` for completion duration. Ensure each sample is stopped exactly once and tags follow a shared convention.
 
-## 6. Đo tác vụ bất đồng bộ và bảo đảm dừng sample
+## 6. Measuring Asynchronous Tasks and Ensuring Sample Completion
 
-Với tác vụ bất đồng bộ, sample phải sống đến khi công việc thực sự hoàn tất. Không dừng sample ngay sau khi submit:
+For asynchronous tasks, the sample must stay alive until the work actually finishes. Do not stop the sample immediately after submission:
 
 ~~~java
 Timer.Sample sample = Timer.start(registry);
@@ -209,13 +209,13 @@ return reportClient.generateAsync(request)
     });
 ~~~
 
-Nếu tác vụ có timeout hoặc cancellation, hãy xác định callback nào chịu trách nhiệm kết thúc phép đo. Một tác vụ chỉ được ghi nhận một lần; tránh gọi stop ở cả nhánh timeout lẫn callback hoàn tất nếu cả hai có thể chạy. Với tác vụ rất dài, có thể theo dõi trạng thái in-flight bằng LongTaskTimer.Sample và ghi Timer khi kết quả cuối cùng có mặt.
+If the task has timeouts or cancellations, decide which callback is responsible for finalizing the measurement. A task must be recorded only once; avoid calling `stop` in both a timeout branch and a completion callback if both can execute. For very long tasks, you can track in-flight state with `LongTaskTimer.Sample` and record a `Timer` when the final result arrives.
 
-## 7. Giới hạn khi chuyển Duration sang nanosecond
+## 7. Limits When Converting Duration to Nanoseconds
 
-Micrometer Timer chuẩn hóa các duration theo đơn vị thời gian phù hợp với registry, và API cho phép truy vấn tổng thời gian theo TimeUnit. Khi dùng Timer.record(Duration), Java cần chuyển Duration sang nanosecond. Duration.toNanos() có thể ném ArithmeticException nếu giá trị vượt phạm vi của kiểu long nanosecond.
+Micrometer `Timer` normalizes durations to a time unit appropriate for the registry, and the API allows querying total time by `TimeUnit`. When using `Timer.record(Duration)`, Java needs to convert `Duration` to nanoseconds. `Duration.toNanos()` can throw `ArithmeticException` if the value exceeds the range of a `long` in nanoseconds.
 
-Giới hạn biểu diễn của signed 64-bit nanosecond vào khoảng 292 năm cho một duration đơn lẻ. Các thao tác thực tế thường ngắn hơn rất nhiều, nhưng hệ thống có thể gặp vấn đề nếu chuyển đổi duration cực lớn hoặc dữ liệu đầu vào không hợp lệ.
+The representation limit of signed 64-bit nanoseconds is roughly 292 years for a single duration. Real operations are usually much shorter, but systems can encounter issues when converting huge durations or invalid input data.
 
 ~~~java
 import java.time.Duration;
@@ -227,54 +227,54 @@ try {
     timer.record(nanos, java.util.concurrent.TimeUnit.NANOSECONDS);
 } catch (ArithmeticException ex) {
     invalidDurationCounter.increment();
-    // Ghi log hoặc xử lý dữ liệu vượt phạm vi theo quy tắc ứng dụng.
+    // Log or handle out-of-range data according to application rules.
 }
 ~~~
 
-Không cần tự chuyển mọi duration sang nanosecond nếu không có lý do. Có thể dùng trực tiếp timer.record(duration) cho duration nằm trong phạm vi biểu diễn. Nếu dữ liệu có thể rất lớn, kiểm tra trước khi chuyển đổi và chọn đơn vị phù hợp khi dùng API amount/unit.
+You do not need to convert every `Duration` to nanoseconds manually without a reason. You can call `timer.record(duration)` directly for durations within the representable range. If input data could be very large, validate before converting and choose an appropriate unit when using the amount/unit API.
 
-## 8. Giới hạn tích lũy total time và count
+## 8. Accumulation Limits for Total Time and Count
 
-Total time là tổng thời gian của nhiều lần ghi nhận, không phải thời gian đồng hồ kể từ khi ứng dụng khởi động. Nếu một Timer ghi 10.000 lần, mỗi lần 2 giây, total time tăng thêm 20.000 giây.
+Total time is the sum of durations across multiple recordings, not wall-clock uptime since the application started. If a Timer records 10,000 calls taking 2 seconds each, total time increases by 20,000 seconds.
 
-Một số implementation lưu thời gian tích lũy nội bộ bằng số nguyên nanosecond có dấu. Với biểu diễn signed long, phạm vi nanosecond tối đa xấp xỉ 292 năm thời gian cộng dồn. Đây là tổng duration của mọi lần ghi nhận, không phải thời gian sống của tiến trình; nhiều thao tác đồng thời có thể làm tổng tăng nhanh hơn thời gian thực.
+Some implementations store accumulated time internally using signed integer nanoseconds. With a signed `long` representation, the maximum nanosecond range is roughly 292 years of cumulative duration. This is the sum of durations across all recordings, not process uptime; many concurrent operations can make the total grow faster than real wall time.
 
-Chi tiết accumulator phụ thuộc implementation và phiên bản registry. Không nên giả định mọi backend, exporter hoặc storage đều có độ chính xác và phạm vi số giống nhau. API totalTime(TimeUnit) trả về số thực theo đơn vị được yêu cầu; việc chuyển đổi và lưu trữ ở backend có thể có giới hạn riêng.
+Accumulator details depend on the implementation and registry version. Do not assume all backends, exporters, or storage engines have identical numeric precision and range. The `totalTime(TimeUnit)` API returns a floating-point number in the requested unit; backend conversion and storage may have their own limits.
 
-Count cũng có giới hạn biểu diễn nếu implementation dùng số nguyên hữu hạn. Với số lượng sự kiện cực lớn, cần hiểu kiểu dữ liệu và quy tắc reset của registry/backend. Trong vận hành thông thường, quan trọng hơn là hiểu metric đang là cumulative hay step-based:
+Count also has representation limits if an implementation uses finite integers. With extremely high event volumes, understand the data types and reset rules of your registry/backend. In day-to-day operations, it is more important to know whether a metric is cumulative or step-based:
 
-- **Cumulative registry:** count và total time thường biểu diễn tổng kể từ khi tiến trình hoặc meter bắt đầu.
-- **Step registry:** count và total time có thể biểu diễn lượng phát sinh trong một publishing step và được xoay vòng theo chu kỳ export.
+- **Cumulative registry:** count and total time generally represent totals since the process or meter started.
+- **Step registry:** count and total time may represent amounts accumulated within a publishing step and roll over on each export interval.
 
-Đừng cộng các giá trị step như thể chúng là counter tích lũy, và đừng giả định mọi registry đều trả về cùng semantics cho cùng một thời điểm truy vấn. Hãy kiểm tra kiểu registry đang dùng và cách backend nhận metric.
+Do not add step values as if they were cumulative counters, and do not assume every registry returns the same semantics for a given query timestamp. Check the type of registry in use and how the backend ingests metrics.
 
-## 9. Max không nhất thiết là giá trị lớn nhất từ trước đến nay
+## 9. Max Is Not Necessarily the All-Time Maximum
 
-Timer có thể cung cấp max, nhưng max của nhiều implementation Micrometer là thống kê theo cửa sổ thời gian. Nếu không có mẫu mới trong khoảng thời gian cấu hình, giá trị max có thể trở về 0 sau khi cửa sổ hết hạn.
+A Timer can provide `max`, but in many Micrometer implementations `max` is a time-windowed statistic. If no new samples arrive within the configured interval, the max value can return to 0 after the window expires.
 
-Vì vậy:
+Therefore:
 
-- Không diễn giải max như thời gian chậm nhất trong toàn bộ vòng đời ứng dụng.
-- Dùng histogram hoặc percentile khi cần phân tích phân phối latency.
-- Chọn expiry, buffer length và cấu hình thống kê theo khả năng của registry.
-- Nếu cần lưu sự kiện latency cực lớn lâu dài, hãy thiết kế một metric hoặc log/trace riêng có semantics rõ ràng.
+- Do not interpret `max` as the slowest duration over the entire application lifetime.
+- Use histograms or percentiles when you need to analyze latency distributions.
+- Choose `expiry`, buffer length, and statistic configurations based on registry capabilities.
+- If you need to retain extreme latency events long-term, design a separate metric or log/trace with clear semantics.
 
-Histogram cũng có giới hạn. Nếu các bucket được cấu hình cho latency thông thường nhưng một tác vụ kéo dài nhiều giờ, giá trị có thể rơi vào bucket cao nhất hoặc overflow bucket. Hãy chọn phạm vi bucket và SLA phù hợp với thời gian hợp lệ của thao tác; không tăng giới hạn vô hạn nếu điều đó tạo thêm chi phí không cần thiết.
+Histograms have limits too. If buckets are configured for typical latencies while a task runs for hours, the value may fall into the highest bucket or overflow bucket. Select bucket ranges and SLAs aligned with valid operation times; do not expand limits indefinitely if doing so adds unnecessary overhead.
 
-## 10. Không dùng Timer để đo thời gian chờ vô hạn
+## 10. Do Not Use Timer to Measure Unbounded Wait Times
 
-Nếu một tác vụ có thể chờ vô hạn hoặc kéo dài qua nhiều chu kỳ scrape, Timer chỉ cung cấp số đo sau khi kết thúc. Trong lúc chờ, dashboard có thể không thấy latency của tác vụ đó. Hãy cân nhắc:
+If a task can wait indefinitely or span multiple scrape intervals, a Timer only yields a measurement after finishing. While waiting, dashboards will not see the latency of that task. Consider:
 
-- LongTaskTimer để theo dõi tác vụ đang chạy và thời gian đã chạy.
-- Gauge để theo dõi số tác vụ đang chờ hoặc đang hoạt động nếu nguồn trạng thái đáng tin cậy.
-- Counter để đếm số tác vụ hoàn tất, thất bại hoặc bị timeout.
-- Timer để đo thời gian hoàn tất của từng tác vụ.
+- `LongTaskTimer` to track active tasks and their elapsed time so far.
+- `Gauge` to track the number of queued or active tasks if backed by a reliable state source.
+- `Counter` to count completed, failed, or timed-out tasks.
+- `Timer` to measure the completion duration of each task.
 
-Kết hợp các meter giúp trả lời cả câu hỏi về trạng thái hiện tại lẫn kết quả sau cùng. Ví dụ, queue depth tăng, số tác vụ đang chạy chạm giới hạn, LongTaskTimer cho thấy thời gian hoạt động kéo dài và Timer khi hoàn tất cho biết latency cuối cùng.
+Combining meters answers questions about both current state and final outcomes. For example, queue depth climbs, active task count hits a limit, `LongTaskTimer` reveals prolonged active runtime, and `Timer` upon completion shows final latency.
 
-## 11. Kiểm thử duration âm, zero và giới hạn chuyển đổi
+## 11. Testing Negative Durations, Zero, and Conversion Limits
 
-SimpleMeterRegistry có thể xác minh hành vi cơ bản của Timer mà không cần backend:
+`SimpleMeterRegistry` can verify basic Timer behavior without a backend:
 
 ~~~java
 import io.micrometer.core.instrument.Timer;
@@ -308,7 +308,7 @@ class TimerDurationTest {
 }
 ~~~
 
-Kiểm thử chuyển đổi Duration lớn:
+Testing large `Duration` conversion:
 
 ~~~java
 import java.time.Duration;
@@ -320,29 +320,29 @@ assertThatThrownBy(
 ).isInstanceOf(ArithmeticException.class);
 ~~~
 
-Các kiểm thử bổ sung nên bao gồm:
+Additional tests should cover:
 
-- Duration âm từ dữ liệu đầu vào được phát hiện và không làm tăng Timer count.
-- Duration bằng 0 chỉ được ghi khi có ý nghĩa hợp lệ.
-- Timer.Sample dừng đúng một lần trong cả nhánh thành công và exception.
-- Tác vụ bất đồng bộ chỉ được đo đến khi future hoàn tất.
-- LongTaskTimer giảm active task sau khi sample dừng.
-- Tác vụ kéo dài vẫn xuất hiện trong số tác vụ đang chạy khi scrape.
-- Cấu hình histogram có bucket phù hợp với latency hợp lệ của hệ thống.
+- Negative durations from input data are detected and do not increment Timer count.
+- Zero durations are only recorded when semantically valid.
+- `Timer.Sample` stops exactly once on both success and exception paths.
+- Asynchronous tasks are measured until the future completes.
+- `LongTaskTimer` decrements active tasks after the sample stops.
+- Long-running tasks still appear in the active task count during scrapes.
+- Histogram configurations have buckets matching valid system latencies.
 
-SimpleMeterRegistry xác minh hành vi trong bộ nhớ. Muốn xác nhận step semantics, histogram, max window hoặc export thực tế, cần integration test với registry và backend tương ứng.
+`SimpleMeterRegistry` verifies behavior in memory. To confirm step semantics, histograms, max windows, or actual export behavior, integration tests against the corresponding registry and backend are needed.
 
-## 12. Quy trình chọn meter và bảo vệ phép đo
+## 12. Workflow for Selecting Meters and Protecting Measurements
 
-Khi thiết kế phép đo thời gian:
+When designing time measurements:
 
-1. Xác định thao tác có điểm kết thúc rõ ràng hay có thể chạy lâu trong nền.
-2. Dùng Timer cho latency của thao tác hoàn tất; dùng LongTaskTimer cho tác vụ cần quan sát khi vẫn đang chạy.
-3. Dùng Timer.Sample hoặc API record thay vì tự trừ wall-clock timestamps.
-4. Xác thực duration âm, null và dữ liệu vượt phạm vi trước khi ghi nhận.
-5. Dùng đúng TimeUnit khi ghi amount và tránh chuyển đổi nanosecond không cần thiết.
-6. Hiểu count, total time, max và histogram theo semantics của registry.
-7. Kiểm tra accumulator, step interval, retention và giới hạn số của backend.
-8. Kiểm thử duration âm, zero, exception, timeout và tác vụ kéo dài.
+1. Determine whether the operation has a clear endpoint or can run long in the background.
+2. Use `Timer` for latency of completed operations; use `LongTaskTimer` for tasks needing observation while still running.
+3. Use `Timer.Sample` or `record` APIs instead of manually subtracting wall-clock timestamps.
+4. Validate negative, `null`, and out-of-range durations before recording.
+5. Use the exact `TimeUnit` when recording amounts and avoid unnecessary nanosecond conversions.
+6. Understand `count`, `total time`, `max`, and histograms according to registry semantics.
+7. Check accumulators, step intervals, retention, and numeric limits of your backend.
+8. Test negative durations, zero, exceptions, timeouts, and long-running tasks.
 
-Timer cung cấp số đo latency có ích khi duration hợp lệ và semantics được hiểu đúng. LongTaskTimer bổ sung góc nhìn cho công việc đang hoạt động. Kiểm soát duration âm, phạm vi chuyển đổi và tổng thời gian tích lũy giúp metrics không bị sai lệch khi ứng dụng chạy lâu hoặc xử lý tải lớn.
+`Timer` delivers useful latency metrics when durations are valid and semantics are well understood. `LongTaskTimer` adds visibility into work currently in progress. Controlling negative durations, conversion ranges, and cumulative total time helps keep metrics accurate as applications run long-term or handle heavy load.

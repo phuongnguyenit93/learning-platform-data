@@ -1,38 +1,38 @@
-# Tránh ghi nhận nhiều lần khi có đăng ký lại hoặc retry
+# Avoiding Double Counting on Re-Registration or Retries
 
-Trong xử lý bất đồng bộ, cùng một thao tác có thể tạo ra nhiều callback, listener hoặc lần thực thi lại. Nếu mỗi callback đều tăng Counter hoặc dừng Timer mà không kiểm soát, một sự kiện nghiệp vụ có thể bị ghi nhận nhiều lần. Số liệu khi đó phản ánh số lần callback chạy thay vì số thao tác thực sự.
+In asynchronous processing, the same operation can produce multiple callbacks, listeners, or retry executions. If every callback increments a Counter or stops a Timer without coordination, a single business event can be recorded multiple times. The metrics then reflect how many times callbacks ran rather than how many operations actually occurred.
 
-Để tránh lỗi này, cần phân biệt ba việc: đăng ký meter vào registry, đăng ký callback nhận sự kiện và ghi nhận một lần hoàn tất. Micrometer có thể tái sử dụng meter có cùng định danh, nhưng điều đó không tự ngăn một listener bị đăng ký hai lần hoặc một callback bị xử lý lặp.
+To avoid this bug, distinguish three actions: registering a meter with the registry, registering a callback to receive events, and recording a single completion. Micrometer can reuse a meter with the same identity, but that does not automatically prevent a listener from being registered twice or a callback from being processed repeatedly.
 
-## 1. Ba loại đăng ký và ghi nhận khác nhau
+## 1. Three distinct kinds of registration and recording
 
-Các thao tác sau có mục đích khác nhau:
+The following operations serve different purposes:
 
-| Thao tác | Ví dụ | Điều cần kiểm soát |
+| Action | Example | What to control |
 | --- | --- | --- |
-| Đăng ký meter | registry.counter("jobs.completed") | Identity của meter: tên và tags |
-| Đăng ký callback/listener | eventBus.addListener(handler) | Số subscription đang hoạt động |
-| Ghi nhận sự kiện | counter.increment() hoặc sample.stop(timer) | Mỗi logical event chỉ được ghi đúng theo semantics đã chọn |
+| Registering a meter | registry.counter("jobs.completed") | Meter identity: name and tags |
+| Registering a callback/listener | eventBus.addListener(handler) | Number of active subscriptions |
+| Recording an event | counter.increment() or sample.stop(timer) | Each logical event is recorded strictly per chosen semantics |
 
-Một meter có thể được đăng ký một lần rồi nhận hàng nghìn lần increment. Ngược lại, đăng ký cùng listener hai lần có thể khiến một event gọi handler hai lần, dù cả hai lần đều ghi vào cùng một Counter.
+A meter can be registered once and then incremented thousands of times. Conversely, registering the same listener twice can make one event invoke the handler twice, even though both invocations write to the same Counter.
 
 ~~~mermaid
 flowchart TD
-    A["Khởi tạo metrics"] --> B["Đăng ký Meter vào Registry"]
-    B --> C["Đăng ký listener / callback"]
-    C --> D["Event được phát"]
-    D --> E{"Đã xử lý event này?"}
-    E -- "Chưa" --> F["Ghi Counter / Timer một lần"]
-    E -- "Rồi" --> G["Bỏ qua bản giao lặp"]
-    F --> H["Kết thúc"]
+    A["Initialize metrics"] --> B["Register Meter in Registry"]
+    B --> C["Register listener / callback"]
+    C --> D["Event is emitted"]
+    D --> E{"Has this event been processed?"}
+    E -- "No" --> F["Record Counter / Timer once"]
+    E -- "Yes" --> G["Skip duplicate delivery"]
+    F --> H["End"]
     G --> H
 ~~~
 
-Điểm quan trọng là idempotency phải được áp dụng ở đúng lớp. Meter identity xử lý đăng ký meter; subscription lifecycle xử lý callback; event identity hoặc completion guard xử lý việc ghi nhận.
+The key point is that idempotency must be applied at the right layer. Meter identity handles meter registration; subscription lifecycle handles callbacks; event identity or a completion guard handles recording.
 
-## 2. Đăng ký lại cùng meter không đồng nghĩa với tăng Counter
+## 2. Re-registering the same meter does not mean incrementing the Counter
 
-Micrometer định danh meter bằng Meter.Id, trong đó có tên và tags. Khi gọi lại registry.counter() với cùng tên và cùng tags trên cùng registry, registry thường trả về meter đã đăng ký. Việc lấy lại tham chiếu không tự tăng giá trị Counter.
+Micrometer identifies a meter by Meter.Id, which includes its name and tags. When calling registry.counter() again with the same name and tags on the same registry, the registry normally returns the already-registered meter. Retrieving the reference again does not increment the Counter value.
 
 ~~~java
 Counter first = registry.counter(
@@ -48,22 +48,22 @@ Counter second = registry.counter(
 first.increment();
 ~~~
 
-Hai biến thường tham chiếu đến cùng một meter identity trong registry đó. Sau một lần increment, giá trị chỉ tăng một lần.
+Both variables normally reference the same meter identity in that registry. After one increment, the value increases only once.
 
-Tuy nhiên, các trường hợp sau tạo identity khác:
+However, the following cases create different identities:
 
-- Khác tên meter.
-- Khác key tags.
-- Khác tag value.
-- Khác registry.
+- Different meter name.
+- Different tag keys.
+- Different tag values.
+- Different registry.
 
-Ví dụ queue=email và queue=report là hai series riêng. Nếu tag chứa request ID hoặc job ID, mỗi giá trị mới có thể tạo thêm một series và làm cardinality tăng nhanh.
+For example, queue=email and queue=report are two separate series. If a tag contains a request ID or job ID, each new value creates another series and causes cardinality to grow rapidly.
 
-Không dựa vào hành vi tái sử dụng meter để chống duplicate event. Nếu cùng một event gọi increment() hai lần, Counter vẫn tăng hai lần dù cả hai lần dùng đúng một meter.
+Do not rely on meter reuse to deduplicate events. If the same event calls increment() twice, the Counter still increases twice even though both calls use the exact same meter.
 
-## 3. Đăng ký listener nhiều lần có thể nhân đôi sự kiện
+## 3. Registering a listener multiple times can duplicate events
 
-Một lỗi thường gặp là mỗi lần component khởi động lại, refresh cấu hình hoặc reconnect đều gọi addListener() nhưng subscription cũ chưa được đóng.
+A common bug is calling addListener() on every component restart, configuration refresh, or reconnect without closing the previous subscription.
 
 ~~~java
 public void start() {
@@ -75,11 +75,11 @@ private void onJobCompleted(JobCompleted event) {
 }
 ~~~
 
-Nếu start() được gọi ba lần, một event có thể gọi handler ba lần. Meter vẫn chỉ có một identity, nhưng Counter tăng ba lần.
+If start() is called three times, a single event can invoke the handler three times. The meter still has only one identity, yet the Counter increments three times.
 
-Hãy quản lý subscription như một tài nguyên có vòng đời. Cần biết lúc nào listener được tạo, lúc nào được hủy và liệu một lần start mới có được phép tạo subscription mới hay không.
+Manage subscriptions like a lifecycle-bound resource. You need to know when a listener is created, when it is destroyed, and whether a new start is allowed to create a new subscription.
 
-Ví dụ dưới đây dùng một handle để tránh đăng ký lặp khi component đã hoạt động:
+The example below uses a handle to prevent duplicate registration while the component is already active:
 
 ~~~java
 import java.util.function.Consumer;
@@ -123,20 +123,20 @@ public final class JobMetricsListener implements AutoCloseable {
 }
 ~~~
 
-start() chỉ tạo subscription khi chưa có handle. close() hủy subscription hiện tại và cho phép đăng ký lại sau đó. Trong ứng dụng thực tế, có thể dùng lifecycle hook của Spring như PostConstruct, PreDestroy, SmartLifecycle hoặc cơ chế quản lý subscription của thư viện.
+start() creates a subscription only when no handle exists. close() cancels the current subscription and allows re-registering later. In a real application, you can use Spring lifecycle hooks such as PostConstruct, PreDestroy, SmartLifecycle, or the library's own subscription management mechanism.
 
-Đóng listener không nhất thiết hủy callback đã được đưa vào hàng đợi trước thời điểm close. Nếu event source có thể giao lại event hoặc callback cũ còn đang chạy, vẫn cần cơ chế chống xử lý trùng ở cấp event.
+Closing a listener does not necessarily cancel callbacks already queued before close. If the event source can redeliver events or old callbacks are still running, you still need event-level deduplication.
 
-## 4. Phân biệt đăng ký lại với event được giao lại
+## 4. Distinguishing re-registration from event redelivery
 
-Hai tình huống dễ bị nhầm:
+Two situations are easy to confuse:
 
-- **Duplicate subscription:** cùng một component đăng ký nhiều listener đang hoạt động; một lần publish kích hoạt nhiều callback.
-- **Duplicate delivery:** event source giao lại cùng một event, ví dụ message broker redelivery sau timeout hoặc consumer restart.
+- **Duplicate subscription:** the same component registers multiple active listeners; one publish triggers multiple callbacks.
+- **Duplicate delivery:** the event source delivers the same event again, such as message broker redelivery after a timeout or consumer restart.
 
-Hủy subscription dư giải quyết trường hợp thứ nhất. Nó không giải quyết trường hợp thứ hai vì broker có thể giao cùng message nhiều lần ngay cả khi chỉ có một consumer listener.
+Cancelling extra subscriptions solves the first case. It does not solve the second case because the broker can deliver the same message multiple times even when only one consumer listener exists.
 
-Nếu event có ID ổn định, có thể dùng ID đó để nhận biết một logical event đã được xử lý:
+If an event has a stable ID, you can use that ID to detect whether a logical event has already been processed:
 
 ~~~java
 private void onJobCompleted(JobCompleted event) {
@@ -148,15 +148,15 @@ private void onJobCompleted(JobCompleted event) {
 }
 ~~~
 
-eventDeduplicator là abstraction do ứng dụng triển khai. Với nghiệp vụ quan trọng, việc đánh dấu event đã xử lý cần được lưu bền vững và phối hợp với transaction của phần xử lý nghiệp vụ. Một HashSet trong bộ nhớ chỉ chống lặp trong vòng đời process và có thể tăng không giới hạn nếu không có eviction.
+eventDeduplicator is an application-implemented abstraction. For critical business flows, marking processed events must be stored durably and coordinated with the business transaction. An in-memory HashSet only deduplicates within a process lifetime and can grow unbounded without eviction.
 
-Metrics không phải nguồn dữ liệu giao dịch. Nếu cần số lượng chính xác cho thanh toán, đơn hàng hoặc audit, hãy dùng database/event log làm nguồn sự thật; metrics chỉ phục vụ quan sát vận hành.
+Metrics are not a transactional data store. If you need exact counts for payments, orders, or audits, use a database or event log as the source of truth; metrics are solely for operational observability.
 
-## 5. Ghi nhận một lần hoàn tất bằng completion guard
+## 5. Recording one completion using a completion guard
 
-Callback có thể được gọi từ nhiều nhánh cạnh tranh: kết quả thành công, timeout, cancellation hoặc lỗi. Nếu nhiều nhánh cùng kết thúc một operation, cần một điểm thắng duy nhất để dừng Timer.
+Callbacks can be invoked from competing paths: successful completion, timeout, cancellation, or error. If multiple paths can end an operation, you need a single winner to stop the Timer.
 
-Dùng AtomicBoolean.compareAndSet(false, true) làm completion guard:
+Use AtomicBoolean.compareAndSet(false, true) as a completion guard:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -187,15 +187,15 @@ public final class TimedOperation {
 }
 ~~~
 
-Chỉ callback đầu tiên chuyển trạng thái từ false sang true và dừng sample. Các callback đến sau không ghi nhận thêm lần nữa. Tag outcome phải thuộc tập giá trị hữu hạn như success, error, timeout hoặc cancelled.
+Only the first callback flips the state from false to true and stops the sample. Subsequent callbacks do not record again. The outcome tag must belong to a finite set of values such as success, error, timeout, or cancelled.
 
-Guard phải thuộc về một logical operation cụ thể. Không dùng một AtomicBoolean dùng chung cho mọi request của singleton service, nếu không operation đầu tiên hoàn tất sẽ chặn mọi lần ghi nhận tiếp theo.
+The guard must belong to a specific logical operation. Do not use a single AtomicBoolean shared across all requests on a singleton service, or the first operation to finish will block all future recordings.
 
-## 6. CompletableFuture: đăng ký nhiều callback và ghi nhận một lần
+## 6. CompletableFuture: attaching multiple callbacks and recording once
 
-CompletableFuture hoàn tất một lần, nhưng ứng dụng có thể gắn nhiều dependent callback vào cùng future. Nếu mỗi callback đều dừng cùng một Timer.Sample hoặc tăng cùng Counter, một logical operation có thể bị ghi nhận lặp.
+CompletableFuture completes once, but an application can attach multiple dependent callbacks to the same future. If every callback stops the same Timer.Sample or increments the same Counter, one logical operation can be double-counted.
 
-Ví dụ completion guard được chia sẻ giữa các nhánh:
+Example of a completion guard shared across branches:
 
 ~~~java
 public CompletableFuture<Report> generate(ReportRequest request) {
@@ -207,7 +207,7 @@ public CompletableFuture<Report> generate(ReportRequest request) {
         measurement.finish(error == null ? "success" : "error");
     });
 
-    // Một nhánh timeout độc lập cũng có thể cố kết thúc phép đo.
+    // An independent timeout branch may also try to end the measurement.
     scheduler.schedule(
         () -> measurement.finish("timeout"),
         10,
@@ -218,24 +218,24 @@ public CompletableFuture<Report> generate(ReportRequest request) {
 }
 ~~~
 
-Nếu future hoàn tất trước, callback ghi nhận kết quả và timeout sau đó bị bỏ qua. Nếu timeout đến trước, timeout thắng và callback hoàn tất đến sau không ghi nhận lần thứ hai. Cần quyết định rõ timeout chỉ kết thúc phép đo hay còn phải hủy công việc thực tế; hai hành động này không tự động tương đương.
+If the future completes first, the callback records the result and the later timeout is ignored. If the timeout arrives first, timeout wins and the later completion callback does not record a second time. Decide clearly whether timeout only ends the measurement or must also cancel the actual work; those two actions are not automatically equivalent.
 
-Mỗi operation phải có một TimedOperation riêng. Nếu callback timeout và callback future cùng dùng chung measurement object, guard mới có thể bảo vệ đúng logical operation đó.
+Each operation must have its own TimedOperation. When both the timeout callback and the future callback share the same measurement object, the guard protects that exact logical operation.
 
-## 7. Retry: phân biệt attempt với logical operation
+## 7. Retries: distinguishing attempts from logical operations
 
-Retry có nghĩa cùng một logical operation có thể thực hiện nhiều attempt. Số lần attempt và số logical operation là hai đại lượng khác nhau.
+Retry means the same logical operation may execute multiple attempts. Attempt count and logical operation count are two distinct quantities.
 
-Ví dụ một yêu cầu thanh toán thử ba lần mới thành công:
+For example, suppose a payment request succeeds on its third attempt:
 
-- payment.attempts: ghi nhận ba lần gọi provider.
-- business.payment.duration: ghi nhận một lần cho toàn bộ operation, bao gồm cả retry và backoff.
+- payment.attempts: records three calls to the provider.
+- business.payment.duration: records once for the entire operation, including retries and backoff.
 
-Nếu chỉ có một Counter tên payment.completed nhưng lại increment bên trong mỗi lần retry, số liệu sẽ đếm attempt thành công/thất bại tùy vị trí đặt lệnh, không còn phản ánh số logical payment.
+If you only have a single Counter named payment.completed and increment it inside every retry, the metric counts successful/failed attempts depending on placement, no longer reflecting the number of logical payments.
 
-### Đo từng attempt
+### Measuring each attempt
 
-Tạo Timer.Sample mới cho mỗi lần gọi dependency:
+Create a new Timer.Sample for each dependency call:
 
 ~~~java
 private PaymentResult authorizeAttempt(PaymentCommand command) {
@@ -260,11 +260,11 @@ private PaymentResult authorizeAttempt(PaymentCommand command) {
 }
 ~~~
 
-Mỗi lần authorizeAttempt() được gọi sẽ tạo một observation riêng. Không thêm số attempt, request ID hoặc payment ID làm tag; những giá trị đó không cần thiết để phân tích tổng hợp và có thể tạo cardinality lớn.
+Each invocation of authorizeAttempt() creates a separate observation. Do not add attempt number, request ID, or payment ID as tags; those values are unnecessary for aggregate analysis and can create high cardinality.
 
-### Đo toàn bộ logical operation
+### Measuring the entire logical operation
 
-Bắt đầu Timer.Sample bên ngoài vòng retry và dừng một lần khi có kết quả cuối:
+Start a Timer.Sample outside the retry loop and stop it once when a final result is reached:
 
 ~~~java
 public PaymentResult authorize(PaymentCommand command) {
@@ -296,15 +296,15 @@ public PaymentResult authorize(PaymentCommand command) {
 }
 ~~~
 
-Timer tổng bao gồm thời gian các attempt và backoff. Mỗi attempt có timer riêng. Cách đặt hai ranh giới này giúp phân biệt dependency chậm với thời gian người dùng phải chờ toàn bộ workflow.
+The overall Timer includes attempt durations and backoff. Each attempt has its own timer. Separating these two boundaries distinguishes a slow dependency from the total time users wait for the entire workflow.
 
-Counter cho số logical operation nên được increment tại một điểm duy nhất theo định nghĩa nghiệp vụ: lúc được tiếp nhận, lúc hoàn tất thành công hoặc lúc kết thúc với bất kỳ outcome nào. Counter attempt được increment bên trong mỗi lần thử. Hãy đặt tên khác nhau cho hai khái niệm.
+The Counter for logical operations should be incremented at a single point per business definition: when accepted, when completed successfully, or when finished with any outcome. The attempt Counter is incremented inside each attempt. Use distinct names for the two concepts.
 
-## 8. Retry của reactive stream: chú ý resubscription
+## 8. Reactive stream retries: watch out for resubscription
 
-Trong Reactor, retryWhen có thể subscribe lại upstream. Những operator nằm trước retry có thể chạy lại theo mỗi subscription. Nếu tạo sample hoặc increment Counter ở vị trí không phù hợp, số liệu có thể bị nhân lên theo số lần retry.
+In Reactor, retryWhen can resubscribe to upstream. Operators placed before retry can re-run on each subscription. If you create a sample or increment a Counter at the wrong position, counts can be multiplied by the number of retries.
 
-Ví dụ đo từng attempt:
+Example measuring each attempt:
 
 ~~~java
 Mono<PaymentResult> attempt = Mono.defer(() -> {
@@ -330,9 +330,9 @@ Mono<PaymentResult> attempt = Mono.defer(() -> {
 return attempt.retryWhen(retrySpec);
 ~~~
 
-Mono.defer tạo sample mới khi upstream được subscribe cho mỗi attempt. doFinally của attempt ghi nhận thời gian attempt tương ứng.
+Mono.defer creates a new sample whenever upstream is subscribed for each attempt. The attempt's doFinally records the duration of that attempt.
 
-Để đo logical operation, tạo sample bên ngoài phần được retry và đặt điểm kết thúc sau retryWhen:
+To measure the logical operation, create the sample outside the retried portion and place the stop point after retryWhen:
 
 ~~~java
 return Mono.defer(() -> {
@@ -349,72 +349,72 @@ return Mono.defer(() -> {
 });
 ~~~
 
-Ở đây doFinally nằm sau retry nên quan sát kết thúc của logical operation sau khi retry hoàn tất hoặc bị hủy. Nếu publisher được subscribe nhiều lần độc lập, mỗi subscription phải có sample riêng; hãy đặt toàn bộ phần tạo sample trong Mono.defer ở ranh giới logical operation để không chia sẻ một sample giữa nhiều subscription.
+Here doFinally sits after retry, so it observes completion of the logical operation once retries finish or are cancelled. If the publisher can be subscribed multiple times independently, each subscription must have its own sample; place the entire sample creation inside Mono.defer at the logical operation boundary so a single sample is not shared across multiple subscriptions.
 
-outcomeOf là hàm ứng dụng ánh xạ signal/kết quả thành tập tag ổn định; nếu cần phân biệt lỗi nghiệp vụ với lỗi kỹ thuật, hãy ánh xạ từ error type hoặc kết quả cuối thay vì exception message.
+outcomeOf is an application function mapping the signal/result to a stable set of tags; if you need to distinguish business errors from technical errors, map from error type or final outcome rather than exception message.
 
-## 9. Callback có thể đến muộn sau timeout hoặc cancellation
+## 9. Callbacks can arrive late after timeout or cancellation
 
-Timeout không nhất thiết dừng công việc nền. Một callback thành công có thể đến sau khi caller đã nhận timeout. Nếu cả hai nhánh cùng ghi Timer, một operation bị tính hai lần hoặc có hai outcome mâu thuẫn.
+A timeout does not necessarily stop background work. A success callback can arrive after the caller has already received a timeout. If both branches record to the Timer, one operation is counted twice or receives two conflicting outcomes.
 
-Hãy quyết định semantics:
+Define the semantics explicitly:
 
-- Nếu timeout là kết quả cuối của operation đối với caller, timeout thắng và callback đến muộn không được ghi nhận lại.
-- Nếu timeout chỉ là thời gian chờ của caller nhưng công việc vẫn tiếp tục, cần tách metric request.wait.duration và background.execution.duration.
-- Nếu công việc được retry ở tầng queue, mỗi lần thực thi có thể là một attempt; logical job chỉ được đếm một lần theo job identity.
+- If timeout is the final outcome of the operation for the caller, timeout wins and late callbacks must not record again.
+- If timeout is only the caller's wait budget while background work continues, separate request.wait.duration and background.execution.duration.
+- If work is retried at the queue level, each execution can be an attempt; the logical job is counted once by job identity.
 
-Completion guard giúp chọn một terminal outcome. Nó không tự hủy công việc, rollback side effect hoặc bảo đảm event không được xử lý lại sau khi process restart.
+A completion guard picks one terminal outcome. It does not automatically cancel work, roll back side effects, or prevent an event from being reprocessed after a process restart.
 
-## 10. Re-registration của MeterBinder và nhiều registry
+## 10. MeterBinder re-registration and multiple registries
 
-MeterBinder.bindTo(registry) có thể được gọi cho các registry khác nhau, ví dụ khi ứng dụng dùng nhiều backend. Đăng ký cùng meter identity vào từng registry là hợp lệ vì mỗi registry quản lý tập meter riêng.
+MeterBinder.bindTo(registry) may be called for different registries, such as when an application uses multiple backends. Registering the same meter identity in each registry is valid because each registry manages its own set of meters.
 
-Trong cùng một registry, đăng ký lặp cùng identity thường tái sử dụng meter hiện có. Tuy nhiên:
+Within the same registry, repeated registration of the same identity usually reuses the existing meter. However:
 
-- Không increment Counter trong bindTo().
-- Không phát event nghiệp vụ trong quá trình bind.
-- Không tạo listener mới mỗi lần bind nếu binder không sở hữu lifecycle của listener.
-- Không giữ một registry toàn cục bên trong binder rồi bỏ qua registry được truyền vào.
-- Không giả định một binder chỉ được gọi một lần trong toàn bộ vòng đời ứng dụng.
+- Do not increment Counters inside bindTo().
+- Do not emit business events during binding.
+- Do not create a new listener on every bind if the binder does not own the listener's lifecycle.
+- Do not hold a global registry inside the binder and ignore the passed-in registry.
+- Do not assume a binder is called only once during the entire application lifecycle.
 
-Binder nên chỉ kết nối nguồn trạng thái với registry. Việc cập nhật trạng thái và ghi nhận event thuộc về luồng nghiệp vụ hoặc callback tương ứng.
+A binder should only connect a state source to a registry. Updating state and recording events belong to the corresponding business flow or callback.
 
-## 11. Exactly-once và giới hạn của metrics
+## 11. Exactly-once and the limits of metrics
 
-Trong hệ thống bất đồng bộ phân tán, delivery thường có semantics at-least-once. Consumer có thể xử lý message, commit nghiệp vụ thành công rồi process dừng trước khi xác nhận message. Broker có thể giao lại message sau khi consumer khởi động lại.
+In distributed asynchronous systems, delivery usually has at-least-once semantics. A consumer may process a message, commit business changes successfully, and then crash before acknowledging the message. The broker can redeliver the message after the consumer restarts.
 
-Một AtomicBoolean chỉ bảo vệ các callback trong cùng một object/process. Nó không sống qua restart và không phối hợp transaction với database hoặc broker.
+An AtomicBoolean protects only callbacks within the same object/process. It does not survive restarts and does not participate in transactions with a database or broker.
 
-Nếu cần idempotency bền vững:
+If durable idempotency is needed:
 
-1. Dùng event ID hoặc idempotency key ổn định.
-2. Lưu trạng thái đã xử lý bằng unique constraint hoặc inbox table.
-3. Thực hiện dedup và cập nhật nghiệp vụ trong cùng transaction khi có thể.
-4. Chỉ phát event tiếp theo sau khi transaction được commit theo thiết kế.
-5. Ghi metrics sau khi biết kết quả xử lý/dedup.
+1. Use a stable event ID or idempotency key.
+2. Persist processed state using a unique constraint or inbox table.
+3. Perform deduplication and business updates within the same transaction when possible.
+4. Emit downstream events only after the transaction commits by design.
+5. Record metrics after knowing the processing/deduplication result.
 
-Ngay cả khi dedup nghiệp vụ được bảo đảm, việc cập nhật metrics vẫn không phải transaction nguyên tử với database. Process có thể dừng giữa commit nghiệp vụ và increment Counter. Vì vậy, metrics là số đo vận hành có thể sai lệch nhỏ; báo cáo tài chính hoặc số lượng chính thức phải lấy từ nguồn dữ liệu bền vững.
+Even when business deduplication is guaranteed, metric updates are not atomic with database transactions. A process can stop between committing business changes and incrementing a Counter. Therefore, metrics are operational measurements subject to minor drift; financial reports or official counts must come from durable data stores.
 
-## 12. Tags và cardinality khi ghi nhận retry
+## 12. Tags and cardinality when recording retries
 
-Các tag hữu ích:
+Useful tags:
 
 - outcome=success|error|timeout|cancelled|exhausted
 - operation=authorize|capture|refund
-- dependency=payment-provider-a nếu tập dependency được giới hạn
-- retryable=true|false nếu chiều này có ý nghĩa truy vấn
+- dependency=payment-provider-a if the set of dependencies is bounded
+- retryable=true|false if this dimension is meaningful to query
 
-Tránh:
+Avoid:
 
-- attempt=1,2,3,... nếu số lần thử không có giới hạn rõ ràng hoặc tạo quá nhiều series.
+- attempt=1,2,3,... if attempt counts have no strict bound or create too many series.
 - event_id, job_id, payment_id, request_id.
-- Exception message, stack trace hoặc URL động.
+- Exception messages, stack traces, or dynamic URLs.
 
-Nếu cần biết một operation đã thử bao nhiêu lần, có thể ghi một histogram/counter riêng cho số attempt theo nhóm hoặc dùng trace/log để điều tra từng operation. Không biến định danh riêng của từng operation thành tag.
+If you need to know how many attempts an operation took, you can record a separate histogram/counter for attempt counts by bucket or use traces/logs to investigate individual operations. Do not turn per-operation identifiers into tags.
 
-## 13. Kiểm thử chống ghi nhận trùng
+## 13. Testing against duplicate recording
 
-Kiểm thử nên mô phỏng callback lặp, timeout cạnh tranh với completion và retry nhiều lần. Ví dụ kiểm tra completion guard:
+Tests should simulate duplicate callbacks, a timeout racing with completion, and multiple retries. Example testing a completion guard:
 
 ~~~java
 @Test
@@ -441,50 +441,50 @@ void recordsOnlyFirstTerminalCallback() {
 }
 ~~~
 
-Với listener, cần xác minh:
+For listeners, verify:
 
-- Gọi start() nhiều lần chỉ tạo một subscription đang hoạt động.
-- Gọi close() rồi start() tạo đúng một subscription mới.
-- Một event duy nhất chỉ làm Counter tăng một lần.
-- Event được giao lại có cùng event ID được deduplicate theo chính sách.
-- Event ID khác nhau vẫn được ghi nhận độc lập.
+- Calling start() multiple times creates only one active subscription.
+- Calling close() followed by start() creates exactly one new subscription.
+- A single event increments the Counter only once.
+- Redelivered events with the same event ID are deduplicated per policy.
+- Different event IDs are still recorded independently.
 
-Với retry, kiểm tra:
+For retries, verify:
 
-- Mỗi attempt được ghi đúng một lần.
-- Logical operation chỉ được ghi một lần sau terminal result.
-- Backoff nằm trong timer tổng nhưng không nằm trong attempt timer.
-- Exhausted, timeout và cancellation có outcome rõ ràng.
-- Reactive resubscription tạo sample mới cho mỗi attempt.
-- Một publisher được subscribe hai lần tạo hai logical operation samples độc lập.
+- Each attempt is recorded exactly once.
+- The logical operation is recorded once after its terminal result.
+- Backoff is included in the overall timer but not in the attempt timer.
+- Exhausted, timeout, and cancellation have clear outcomes.
+- Reactive resubscription creates a new sample for each attempt.
+- A publisher subscribed twice creates two independent logical operation samples.
 
-## 14. Những lỗi thường gặp
+## 14. Common pitfalls
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Gọi increment() trong bindTo() | Rebind có thể làm Counter tăng thêm | Chỉ đăng ký meter trong binder |
-| Gọi addListener() mỗi lần start mà không giữ handle | Một event gọi nhiều callback | Quản lý subscription lifecycle |
-| Nghĩ cùng Meter.Id tự deduplicate event | Callback lặp vẫn tăng Counter nhiều lần | Deduplicate event hoặc completion |
-| Increment logical counter bên trong retry | Một operation bị đếm thành nhiều lần | Tách attempt metric và operation metric |
-| Dùng chung Timer.Sample cho nhiều attempt | Thời gian bị gộp hoặc dừng nhiều lần | Tạo sample riêng theo attempt |
-| Đặt sample reactive ngoài mọi subscription | Nhiều subscription dùng chung sample | Tạo sample trong defer |
-| Không xử lý callback đến muộn | Timeout và success cùng được ghi nhận | Dùng terminal guard hoặc tách semantics |
-| Chỉ dùng AtomicBoolean cho message redelivery sau restart | Duplicate vẫn xảy ra sau khi process khởi động lại | Dùng durable idempotency key |
-| Dùng event ID làm tag | Cardinality tăng không giới hạn | Dùng event ID cho dedup, không dùng làm metric tag |
+| Calling increment() inside bindTo() | Rebinding can increment the Counter extra times | Only register meters in the binder |
+| Calling addListener() on every start without keeping a handle | One event triggers multiple callbacks | Manage subscription lifecycle |
+| Thinking the same Meter.Id deduplicates events | Duplicate callbacks still increment the Counter multiple times | Deduplicate events or completions |
+| Incrementing the logical counter inside a retry | One operation is counted multiple times | Separate attempt metrics and operation metrics |
+| Sharing one Timer.Sample across attempts | Durations merge or stop multiple times | Create a separate sample per attempt |
+| Placing reactive sample outside subscriptions | Multiple subscriptions share one sample | Create the sample inside defer |
+| Ignoring late callbacks | Timeout and success are both recorded | Use a terminal guard or separate semantics |
+| Using only AtomicBoolean for message redelivery across restarts | Duplicates still occur after process restart | Use a durable idempotency key |
+| Using event ID as a tag | Cardinality grows without bound | Use event ID for deduplication, not as a metric tag |
 
-## 15. Quy trình thiết kế instrumentation idempotent
+## 15. Steps to design idempotent instrumentation
 
-Khi instrument một luồng bất đồng bộ:
+When instrumenting an asynchronous flow:
 
-1. Xác định một logical operation và các attempt thuộc về nó.
-2. Chọn meter riêng cho số operation, số attempt và duration tương ứng.
-3. Đăng ký meter ổn định theo tên và tags có cardinality thấp.
-4. Quản lý listener/subscription bằng handle và lifecycle rõ ràng.
-5. Dùng event ID để deduplicate delivery nếu nguồn có thể giao lặp.
-6. Dùng completion guard để chỉ ghi một terminal result cho một operation trong process.
-7. Tạo Timer.Sample mới cho mỗi attempt; giữ một sample riêng cho toàn operation.
-8. Với Reactor, đặt sample attempt trong defer và đo logical operation sau retry.
-9. Kiểm thử callback lặp, timeout race, cancellation, retry exhaustion và restart/redelivery.
-10. Dùng database hoặc event log làm nguồn chính xác cho số liệu nghiệp vụ cần bảo đảm.
+1. Identify a logical operation and the attempts belonging to it.
+2. Choose separate meters for logical operations, attempts, and corresponding durations.
+3. Register meters stably with low-cardinality names and tags.
+4. Manage listeners/subscriptions with explicit handles and lifecycles.
+5. Use an event ID to deduplicate deliveries if the source can redeliver.
+6. Use a completion guard to record only one terminal result per operation in-process.
+7. Create a new Timer.Sample for each attempt; keep a separate sample for the whole operation.
+8. With Reactor, place attempt samples inside defer and measure the logical operation after retry.
+9. Test duplicate callbacks, timeout races, cancellation, retry exhaustion, and restarts/redelivery.
+10. Use a database or event log as the accurate source for business counts that require guarantees.
 
-Micrometer quản lý meter identity, còn ứng dụng chịu trách nhiệm xác định một sự kiện hoặc operation được ghi nhận bao nhiêu lần. Khi đăng ký lại, hãy quản lý subscription và không tạo side effect trong bước bind. Khi retry, hãy đo attempt và logical operation riêng. Với callback cạnh tranh, dùng completion guard; với message redelivery qua restart, cần idempotency bền vững ở lớp nghiệp vụ. Như vậy metrics mới phản ánh đúng semantics mà dashboard và cảnh báo mong đợi.
+Micrometer manages meter identity, while the application is responsible for deciding how many times an event or operation is recorded. When re-registering, manage subscriptions and avoid side effects during binding. When retrying, measure attempts and logical operations separately. With competing callbacks, use a completion guard; for message redelivery across restarts, use durable idempotency at the business layer. This ensures metrics reflect the exact semantics dashboards and alerts expect.

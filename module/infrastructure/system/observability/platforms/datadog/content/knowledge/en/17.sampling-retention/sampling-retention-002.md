@@ -1,477 +1,477 @@
-# Kiểm soát ingestion tại SDK, Agent và theo dịch vụ
+# Controlling Ingestion at the SDK, Agent, and Per Service
 
-Một hệ thống có 100 request mỗi giây nhưng tạo ra nhiều nghìn span vì mỗi request đi qua nhiều dịch vụ và thao tác phụ thuộc. Giảm tỷ lệ giữ để tìm kiếm lịch sử có thể làm phần index nhỏ hơn, trong khi lượng traces đi vào Datadog vẫn cao. Muốn kiểm soát ingestion, cần xác định những quyết định xảy ra trước điểm tiếp nhận, thay vì chỉ thay chính sách retention phía sau.
+A system may handle 100 requests per second yet generate thousands of spans because each request passes through multiple services and dependent operations. Reducing the retention rate for historical search can shrink the indexed portion while the volume of traces entering Datadog remains high. To control ingestion, you need to identify the decisions that occur before the intake point rather than only changing downstream retention policies.
 
-Trong luồng Datadog APM, SDK hoặc tracer trong ứng dụng, Trace Agent và những cấu hình theo dịch vụ có vai trò khác nhau. Một quyết định sampling có thể bắt đầu từ nơi tạo trace rồi được truyền tới dịch vụ khác. Một giới hạn ở collector lại có thể bảo vệ năng lực xử lý khi tải tăng. Chúng không phải những nút điều chỉnh độc lập có thể giảm tùy ý mà vẫn giữ nguyên khả năng điều tra.
+In the Datadog APM flow, the SDK or tracer in the application, the Trace Agent, and per-service configurations play different roles. A sampling decision may start where the trace is created and then propagate to other services. A collector limit may protect processing capacity when load spikes. They are not independent knobs you can turn down arbitrarily while keeping investigative capability intact.
 
-Bài học tập trung vào traces. Những cơ chế metrics, logs hoặc sản phẩm telemetry khác có hợp đồng riêng; không áp cấu hình sampling traces sang các loại dữ liệu đó.
+This lesson focuses on traces. Mechanisms for metrics, logs, or other telemetry products have their own contracts; do not apply trace sampling configurations to those data types.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt instrumentation, sampling, ingestion và retention.
-- Xác định quyết định nào nằm tại SDK/tracer, quyết định nào liên quan Agent.
-- Giải thích vì sao chính sách của service đầu vào có thể ảnh hưởng dữ liệu của downstream.
-- Phân biệt tỷ lệ lấy mẫu với rate limit hoặc cơ chế bảo vệ quá tải.
-- Ước lượng lượng span thay vì chỉ nhìn số request.
-- Thiết kế chính sách theo giá trị điều tra và mức sử dụng của từng dịch vụ.
-- Kiểm chứng thay đổi bằng dữ liệu mới, context cùng bằng chứng độ bao phủ.
+- Distinguish instrumentation, sampling, ingestion, and retention.
+- Identify which decisions reside in the SDK/tracer and which involve the Agent.
+- Explain why an entry service's policy can affect downstream data.
+- Distinguish a sampling rate from a rate limit or overload protection mechanism.
+- Estimate span volume rather than looking only at request count.
+- Design policies around investigative value and per-service usage.
+- Verify changes using new data, context, and coverage evidence.
 
-Bạn nên hiểu trace gồm nhiều span, service là danh tính logic và context propagation nối các thao tác qua nhiều tiến trình.
+You should understand that a trace consists of multiple spans, a service is a logical identity, and context propagation connects operations across multiple processes.
 
-## 2. Xác định chính xác phần muốn kiểm soát
+## 2. Identify the exact part you want to control
 
-Có ít nhất bốn câu hỏi khác nhau:
+There are at least four different questions:
 
 ```text
-Ứng dụng tạo bao nhiêu span?
-Bao nhiêu dữ liệu được gửi tới Agent?
-Bao nhiêu dữ liệu được ingest vào Datadog?
-Bao nhiêu span được index và giữ để tìm lịch sử?
+How many spans does the application generate?
+How much data is sent to the Agent?
+How much data is ingested into Datadog?
+How many spans are indexed and retained for historical search?
 ```
 
-Một cấu hình không nhất thiết tác động như nhau tới cả bốn câu.
+One configuration does not necessarily affect all four questions equally.
 
 ```mermaid
 flowchart LR
-    A[Request hoặc công việc] --> B[Instrumentation trong SDK / tracer]
-    B --> C[Quyết định sampling và xuất dữ liệu]
-    C --> D[Trace Agent: nhận, xử lý và chuyển tiếp]
+    A[Request or job] --> B[Instrumentation in SDK / tracer]
+    B --> C[Sampling and export decision]
+    C --> D[Trace Agent: receive, process, and forward]
     D --> E[Datadog ingestion]
-    E --> F[Chính sách chọn dữ liệu để index]
-    F --> G[Tìm kiếm lịch sử trong thời gian lưu]
+    E --> F[Policy selecting data to index]
+    F --> G[Historical search within retention period]
 ```
 
-Đây là mô hình trách nhiệm, không mô tả mọi đường xử lý hoặc cơ chế sampling đặc thù.
+This is a responsibility model; it does not describe every processing path or specialized sampling mechanism.
 
-### Retention không thay ingestion
+### Retention does not change ingestion
 
-Một span đã đi tới ingestion có thể không được chọn để index. Điều đó không làm dữ liệu chưa từng được tiếp nhận.
+A span that reached ingestion might not be selected for indexing. That does not make the data never ingested.
 
-Nếu mục tiêu là giảm lượng trước ingestion, phải xem những cơ chế thu thập và xuất ở phía trước. Đổi filter index có mục đích khác và cần được đánh giá riêng.
+If the goal is to reduce volume before ingestion, you must look at upstream collection and export mechanisms. Changing an index filter has a different purpose and must be evaluated separately.
 
-### Giảm ingestion không tự giảm mọi overhead nguồn
+### Reducing ingestion does not automatically reduce all source overhead
 
-Tracer có thể vẫn thực hiện những công việc như tạo ngữ cảnh, theo dõi span hoặc tính dữ liệu thống kê theo cơ chế của nó. Việc giảm dữ liệu xuất không đồng nghĩa mọi chi phí instrumentation giảm cùng tỷ lệ.
+The tracer may still perform work such as creating context, tracking spans, or computing statistical data according to its mechanism. Reducing exported data does not mean all instrumentation cost decreases at the same ratio.
 
-Nếu mục tiêu là CPU hoặc bộ nhớ ứng dụng, phải đo trực tiếp và xem phạm vi instrumentation. Đừng dùng phần trăm ingestion giảm để suy phần trăm overhead giảm.
+If the goal is application CPU or memory, you must measure directly and inspect instrumentation scope. Do not use a percentage drop in ingestion to infer a percentage drop in overhead.
 
-## 3. Các điểm điều khiển có trách nhiệm khác nhau
+## 3. Control points have different responsibilities
 
-| Điểm điều khiển | Phạm vi thường cần xem xét | Không nên mặc định |
+| Control point | Scope typically examined | Do not assume |
 | --- | --- | --- |
-| SDK hoặc tracer | Quy tắc sampling được hỗ trợ, giới hạn xuất, phạm vi instrumentation và những lựa chọn runtime | Mọi ngôn ngữ có cùng tên biến, thứ tự ưu tiên hoặc mặc định |
-| Trace Agent | Quyết định hoặc phản hồi sampling theo cơ chế tương ứng, khả năng tiếp nhận, queue và giới hạn bảo vệ | Có thể phục hồi mọi span mà nguồn không gửi |
-| Cấu hình theo service | Mục tiêu và quy tắc áp vào những service, entry point hoặc nguồn được hỗ trợ | Chỉ ảnh hưởng đúng các span mang tên service đó |
-| Retention phía Datadog | Chọn phần đã ingest để index và tìm lâu hơn | Giảm lượng đã đi qua ingestion |
+| SDK or tracer | Supported sampling rules, export limits, instrumentation scope, and runtime options | All languages share the same variable names, precedence, or defaults |
+| Trace Agent | Sampling decisions or feedback per the corresponding mechanism, intake capacity, queues, and protective limits | It can recover spans the source never sent |
+| Per-service configuration | Targets and rules applied to supported services, entry points, or sources | It only affects spans bearing that service name |
+| Datadog-side retention | Selecting a portion of ingested data to index and search longer | It reduces volume that already passed ingestion |
 
-“Cấu hình theo dịch vụ” là phạm vi chính sách, không nhất thiết một thành phần phần mềm thứ ba đứng sau Agent. Giá trị có thể được cung cấp qua biến môi trường, file triển khai hoặc khả năng cấu hình tập trung được hỗ trợ.
+"Per-service configuration" is a policy scope, not necessarily a third software component sitting behind the Agent. Values can be supplied via environment variables, deployment files, or supported centralized configuration capabilities.
 
-Cần tìm nguồn cấu hình có hiệu lực trên đúng tiến trình, không chỉ màn hình quản lý hoặc template mà đội dự định áp dụng.
+You must locate the effective configuration source on the actual process, not just a management screen or a template the team intended to apply.
 
-## 4. SDK và tracer trong phạm vi bài này
+## 4. SDK and tracer within the scope of this lesson
 
-Trong nhiều hệ Datadog, thư viện tracing trong ứng dụng được gọi là tracer. Các hệ SDK khác có mô hình sampler và exporter riêng. Bài dùng “SDK/tracer” để nói về thành phần ứng dụng tạo và xuất dữ liệu, nhưng không coi API của chúng tương đương.
+In many Datadog setups, the tracing library inside an application is called a tracer. Other SDK ecosystems have their own sampler and exporter models. This lesson uses "SDK/tracer" to refer to the application component that generates and exports data, without treating their APIs as equivalent.
 
-Trước khi sửa, ghi:
+Before making changes, record:
 
 ```text
-Ngôn ngữ và runtime.
-Thư viện tracing cùng phiên bản.
-Framework hoặc những integration được bật.
-Cách nạp thư viện.
-Mô hình xuất: qua Agent hay đường khác được hỗ trợ.
-Nguồn cấu hình và cơ chế cập nhật.
+Language and runtime.
+Tracing library and version.
+Enabled frameworks or integrations.
+How the library is loaded.
+Export model: via Agent or another supported path.
+Configuration source and update mechanism.
 ```
 
-Một ứng dụng dùng OpenTelemetry SDK gửi tới một bộ thu nhận không nên được điều chỉnh bằng biến của Datadog tracer nếu SDK đó không đọc biến này. Hai luồng có thể cùng xuất hiện trong Datadog nhưng khác điểm quyết định sampling.
+An application using the OpenTelemetry SDK sending to a receiver should not be tuned with Datadog tracer variables if that SDK does not read them. Both streams can appear together in Datadog yet have different sampling decision points.
 
-Cũng không đặt đồng thời nhiều sampler hoặc SDK theo suy đoán rằng chúng sẽ tự thống nhất. Khả năng tương tác cần được thiết kế theo đường được hỗ trợ.
+Nor should you attach multiple samplers or SDKs simultaneously assuming they will reconcile automatically. Interoperability must be designed along supported paths.
 
-## 5. Quyết định tại nguồn có thể ảnh hưởng toàn trace
+## 5. A decision at the source can affect the entire trace
 
-Trong một mô hình sampling theo trace, quyết định được thực hiện cho trace tại điểm phù hợp, thường liên quan root hoặc entry point của luồng xử lý. Context truyền trạng thái sampling tới các chặng sau theo cơ chế tracer hỗ trợ.
+In a trace-based sampling model, the decision is made for the trace at an appropriate point, typically related to the root or entry point of the processing flow. Context propagates sampling state to subsequent hops according to mechanisms supported by the tracer.
 
-Ví dụ:
+Example:
 
 ```text
 storefront → checkout-api → payment-api
 ```
 
-Nếu trace bắt đầu ở storefront và quyết định được truyền nhất quán, dữ liệu checkout cùng payment có thể chịu ảnh hưởng của quyết định tại đầu vào. Chính sách tại payment không mặc định là một tỷ lệ độc lập chỉ áp cho payment rồi vẫn giữ nguyên toàn bộ cây trace.
+If the trace starts at `storefront` and the decision is propagated consistently, checkout and payment data can be governed by the entry decision. A policy on `payment` is not automatically an independent rate applied only to `payment` while keeping the entire trace tree intact.
 
-### Service root khác mọi service trong trace
+### Root service differs from every service in the trace
 
-Một quy tắc chọn trace theo service ở điểm quyết định có thể chỉ khớp khi service đó là nguồn hoặc root theo ngữ nghĩa của tracer. Nếu checkout chủ yếu nhận context từ một caller, quy tắc viết cho checkout có thể không có tác động như người viết tưởng.
+A rule selecting traces by service at the decision point might only match when that service is the origin or root per the tracer's semantics. If `checkout` mainly receives context from a caller, a rule written for `checkout` might not have the impact the author expects.
 
-Phải xác nhận:
+You must verify:
 
-- Service nào bắt đầu trace hoặc đơn vị được sampler xem xét?
-- Khi có remote context, bên nhận tôn trọng hay xử lý quyết định thế nào?
-- Quy tắc service/resource/name được đánh giá trên span nào?
-- Có những nguồn vào khác, như job hoặc message consumer, bắt đầu trace riêng không?
+- Which service starts the trace or unit evaluated by the sampler?
+- When remote context is present, how does the receiver honor or handle the decision?
+- On which span are service/resource/name rules evaluated?
+- Are there other entry sources, such as jobs or message consumers, starting separate traces?
 
-Không xem tên service trên trang ingestion như bằng chứng rằng mọi quyết định lượng dữ liệu của service đều được đặt tại chính tiến trình đó.
+Do not treat a service name on the ingestion page as proof that all data volume decisions for that service are made in that process itself.
 
-## 6. Context giúp thống nhất nhưng không bảo đảm đầy đủ tuyệt đối
+## 6. Context unifies but does not guarantee absolute completeness
 
-Propagation có thể truyền trace ID, parent cùng trạng thái sampling. Nó giúp những thành phần tương thích phối hợp, thay vì chọn độc lập mỗi span rồi làm cây khó đọc.
+Propagation can carry trace ID, parent, and sampling state. It helps compatible components coordinate instead of independently picking each span and making the tree hard to read.
 
-Tuy nhiên, trace vẫn có thể thiếu do:
+However, a trace can still be incomplete due to:
 
-- Một thư viện chưa instrument thao tác.
-- Context bị mất qua async, proxy hoặc queue.
-- Một thành phần không hỗ trợ hoặc không tôn trọng cùng format.
-- Lỗi exporter, queue, mạng hoặc Agent.
-- Giới hạn bảo vệ ở một chặng.
-- Chính sách chọn span hoặc retention khác sau đó.
+- A library not instrumenting an operation.
+- Context lost across async boundaries, proxies, or queues.
+- A component not supporting or honoring the same format.
+- Exporter, queue, network, or Agent errors.
+- Protective limits at one hop.
+- Subsequent span selection or retention policies.
 
-Một trace được chọn không phải lời bảo đảm mọi span ở mọi dịch vụ sẽ xuất hiện và được giữ cùng thời gian.
+A selected trace is not a guarantee that every span across every service will appear and be retained for the same duration.
 
-### Không sửa ID hoặc header sampling bằng tay để ép kết quả
+### Do not manually edit IDs or sampling headers to force results
 
-Dùng những cơ chế sampler và propagation được hỗ trợ. Chỉnh header tĩnh hoặc copy context của request trước có thể tạo quan hệ sai, không phải tăng độ bao phủ đúng nghĩa.
+Use supported sampler and propagation mechanisms. Setting static headers or copying context from a previous request can create invalid relationships rather than genuinely increasing coverage.
 
-Khi cần thử, dùng luồng lab và kiểm tra cấu trúc cùng trạng thái thực tế ở những chặng liên quan.
+When testing is needed, use a lab flow and check the actual structure and state at the relevant hops.
 
-## 7. Quy tắc tại SDK: tỷ lệ có mục đích và phạm vi rõ
+## 7. SDK rules: purposeful rates with clear scope
 
-Một quy tắc sampling được hỗ trợ có thể chọn tỷ lệ cho những trace khớp điều kiện. Các điều kiện khả dụng và thứ tự ưu tiên tùy tracer.
+A supported sampling rule can select a rate for traces matching conditions. Available conditions and precedence order depend on the tracer.
 
-Ví dụ minh họa cho một Datadog tracer có hỗ trợ cú pháp tương ứng:
+Illustrative example for a Datadog tracer supporting the corresponding syntax:
 
 ```text
 DD_TRACE_SAMPLING_RULES=[{"service":"checkout-api","sample_rate":0.2}]
 ```
 
-Ý định cấu hình là lấy mẫu với tỷ lệ 0,2 cho phạm vi service theo ngữ nghĩa rule của tracer. Đây không phải cấu hình dùng chung cho mọi SDK hoặc mọi ngôn ngữ.
+The configuration intent is to sample at a rate of 0.2 for the service scope per the tracer's rule semantics. This is not a universal configuration for all SDKs or languages.
 
-Trước khi dùng trên hệ thống thật, xác nhận tài liệu phiên bản, vị trí quyết định, thứ tự rule, cách xử lý remote decision cùng những giới hạn khác. Cần truyền chuỗi JSON đúng qua shell hoặc công cụ triển khai; không thêm các ký tự escape từ một lớp khác mà chưa kiểm tra.
+Before using on a real system, verify version documentation, decision placement, rule order, handling of remote decisions, and other limits. The JSON string must be passed properly through the shell or deployment tool; do not add escape characters from another layer without checking.
 
-### Tỷ lệ 0,2 không có nghĩa cứ năm request giữ đúng một
+### A 0.2 rate does not mean keeping strictly one out of every five requests
 
-Trong một mô hình lấy mẫu ngẫu nhiên hoặc quyết định có tính chất tương ứng, con số là kỳ vọng trên tập phù hợp. Một khoảng nhỏ có thể có số lượng khác kỳ vọng.
+In a random sampling model or a decision mechanism with corresponding properties, the number is an expectation over the matching set. A small interval can have counts differing from the expectation.
 
-Ví dụ 100 trace với xác suất chọn 0,2 có kỳ vọng 20 trace, nhưng không bảo đảm quan sát đúng 20 trong một lần thử. Tập dữ liệu có tính xác định theo ID vẫn cần được hiểu theo thuật toán đang dùng.
+For example, 100 traces with a 0.2 selection probability have an expected value of 20 traces, without guaranteeing exactly 20 are observed in a single trial. Datasets using deterministic selection by ID still must be understood according to the algorithm in use.
 
-### Quy tắc cần có lý do
+### Rules need a reason
 
-Ghi vì sao một nhóm cần tỷ lệ đó: ít lưu lượng nhưng quan trọng, độ đa dạng lỗi cao, hoặc đang có một cuộc điều tra có thời hạn. Không sao chép cùng tỷ lệ cho mọi service chỉ để có cấu hình đồng đều.
+Document why a group needs that rate: low traffic but critical, high error diversity, or a time-boxed investigation. Do not copy the same rate to every service just to make configs look uniform.
 
-## 8. Sampling rate khác rate limit
+## 8. Sampling rate differs from rate limit
 
-Tỷ lệ lấy mẫu kiểm soát phần được chọn theo một quy tắc. Rate limit giới hạn tốc độ theo một đơn vị cùng phạm vi cụ thể.
+A sampling rate controls the fraction selected by a rule. A rate limit caps throughput by a specific unit and scope.
 
-Một mô hình minh họa:
-
-```text
-1.000 trace đủ điều kiện mỗi giây.
-Tỷ lệ mục tiêu: 20%.
-Kỳ vọng trước giới hạn: khoảng 200 trace/giây.
-Giới hạn giả định cho cùng luồng: 50 trace/giây.
-```
-
-Nếu implementation áp giới hạn đó sau lựa chọn và mọi giả định đều đúng, đầu ra không thể chỉ được suy bằng 20% mà bỏ qua mức 50. Tỷ lệ hiệu dụng có thể thấp hơn.
-
-Đây là mô hình giải thích, không phải công thức hoặc thứ tự mặc định của mọi Datadog tracer.
-
-### Phải biết đơn vị giới hạn
-
-Giới hạn có thể liên quan trace, span, byte, request gửi hoặc đơn vị khác. Phạm vi có thể là một tiến trình, một Agent hoặc một nhóm được cấu hình.
-
-Năm instance mỗi instance có một cap không tự là một cap toàn dịch vụ bằng cùng con số. Khi scale, tổng năng lực cùng lượng có thể thay đổi.
-
-Không lấy tên biến hoặc một số mặc định của ngôn ngữ khác làm ngân sách cho toàn hệ thống.
-
-## 9. Trace Agent và phản hồi sampling
-
-Trong những luồng Datadog tracer hỗ trợ, Agent có thể tham gia việc quyết định hoặc cung cấp thông tin tỷ lệ để tracer sử dụng theo cơ chế priority sampling và cấu hình liên quan.
-
-Đây là sự phối hợp có điều kiện, không phải quy tắc rằng Agent luôn ghi đè mọi quyết định người dùng tại nguồn.
-
-Cần phân biệt:
+An illustrative model:
 
 ```text
-Quyết định lấy mẫu được phối hợp theo thiết kế.
-
-Giới hạn bảo vệ khi Agent chịu áp lực.
-
-Dữ liệu mất do lỗi hoặc vượt khả năng queue.
+1,000 eligible traces per second.
+Target rate: 20%.
+Expectation before limit: about 200 traces/second.
+Assumed cap for the same stream: 50 traces/second.
 ```
 
-Ba điều có thể cùng làm lượng ingest thấp hơn lượng thao tác thật nhưng có ý nghĩa chất lượng khác nhau.
+If the implementation applies that cap after selection and all assumptions hold, output cannot be inferred solely from 20% while ignoring the 50 level. The effective rate can be lower.
 
-### Mất dữ liệu do quá tải không phải tối ưu sampling thành công
+This is an explanatory model, not a default formula or ordering for every Datadog tracer.
 
-Một chính sách lấy mẫu có chủ đích cần có phạm vi và mức độ bao phủ được hiểu. Drop ngoài dự kiến do queue hoặc tài nguyên có thể thiên lệch theo burst, kích thước payload hay nguồn.
+### Know the limit's unit
 
-Không dùng lượng ingest giảm do lỗi Agent như bằng chứng đã tiết kiệm đúng thiết kế.
+A limit may apply to traces, spans, bytes, export requests, or another unit. The scope may be a single process, an Agent, or a configured group.
 
-### Agent không phải tail sampler biết mọi kết quả
+Five instances each having a cap do not automatically equal a service-wide cap of that same number. When scaling, total capacity and volume can change.
 
-Không mặc định Trace Agent luôn giữ mọi span của toàn trace trong một buffer, đợi tất cả dịch vụ kết thúc rồi mới chọn theo lỗi cuối cùng.
+Do not take a variable name or a default number from another language as the budget for the whole system.
 
-Một quy tắc được áp sớm không thể dựa chắc vào một lỗi chưa xảy ra ở downstream. Nếu cần khả năng chọn theo kết quả về sau, phải xác nhận một mô hình hỗ trợ nhu cầu đó cùng giới hạn và chi phí riêng.
+## 9. Trace Agent and sampling feedback
 
-## 10. Những giới hạn bảo vệ cần được đọc riêng
+In supported Datadog tracer flows, the Agent can participate in decisions or provide rate information for tracers to use under priority sampling mechanisms and related configurations.
 
-Ở chặng Agent, kiểm tra những khả năng của phiên bản về:
+This is conditional coordination, not a rule that the Agent always overrides every user decision at the source.
 
-- Tốc độ nhận và xử lý.
-- Queue hoặc buffer cùng chính sách khi đầy.
-- Dữ liệu bị từ chối hoặc bỏ theo nguyên nhân.
-- Lỗi parse, payload hoặc kích thước.
-- Tài nguyên CPU, RAM và đường chuyển tiếp.
-- Lỗi endpoint, xác thực, proxy hoặc TLS.
+Distinguish between:
 
-Tên metric nội bộ cùng tham số phải theo phiên bản đang triển khai. Bài không đưa một cặp cấu hình giới hạn chung cho mọi Agent.
+```text
+Sampling decisions coordinated by design.
 
-Nếu một destination lỗi, dữ liệu có thể chờ hoặc retry theo giới hạn của pipeline. Không coi Agent là kho giữ vô hạn mà mọi trace sớm muộn đều được gửi bù.
+Protective limits when the Agent is under pressure.
 
-### Mỗi thay đổi cần chỉ rõ mục tiêu
+Data lost due to errors or exceeding queue capacity.
+```
 
-Tăng năng lực Agent có thể giúp khi collector là điểm nghẽn. Giảm sampling tại SDK có thể giảm dữ liệu xuất theo cơ chế hỗ trợ. Sửa endpoint giải quyết lỗi định tuyến.
+All three can make ingested volume lower than actual operations, yet they have different quality implications.
 
-Ba hành động không thay thế nhau. Đừng đổi tỷ lệ để che một API key sai hoặc mở rộng mọi buffer trước khi biết chặng nào đang đầy.
+### Overload loss is not successful sampling optimization
 
-## 11. Theo dịch vụ: đo lượng span thay vì chỉ request
+An intentional sampling policy has an understood scope and coverage level. Unexpected drops due to queues or resources can be biased by bursts, payload size, or source.
 
-Giả sử cùng một cửa sổ có hai nhóm request, mỗi request tạo số span đã biết và cố định theo giả định:
+Do not use reduced ingestion due to Agent errors as evidence of achieving designed savings.
 
-| Nhóm | Request/giây | Span mỗi request | Span tạo/giây |
+### The Agent is not a tail sampler that knows every outcome
+
+Do not assume the Trace Agent always buffers every span of an entire trace, waits for all services to finish, and then selects based on the final error.
+
+A rule applied early cannot reliably depend on an error that has not yet occurred downstream. If you need the ability to select based on later outcomes, you must verify a model supporting that need along with its own limits and costs.
+
+## 10. Protective limits must be read separately
+
+At the Agent hop, check the version's capabilities regarding:
+
+- Intake and processing throughput.
+- Queues or buffers and policies when full.
+- Rejected or dropped data by reason.
+- Parse, payload, or size errors.
+- CPU, RAM, and forwarding path resources.
+- Endpoint, authentication, proxy, or TLS errors.
+
+Internal metric names and parameters must match the deployed version. This lesson does not give a single universal pair of limit settings for all Agents.
+
+If a destination fails, data may wait or retry according to pipeline limits. Do not treat the Agent as an infinite store where every trace is eventually backfilled.
+
+### Every change must state its target clearly
+
+Increasing Agent capacity can help when the collector is the bottleneck. Reducing sampling at the SDK can reduce exported data per supported mechanisms. Fixing the endpoint resolves routing errors.
+
+These three actions do not substitute for one another. Do not change rates to mask a wrong API key or expand every buffer before knowing which hop is filling up.
+
+## 11. Per service: measure span volume instead of only requests
+
+Suppose within the same window there are two request groups, each generating a known and fixed number of spans by assumption:
+
+| Group | Requests/second | Spans per request | Spans generated/second |
 | --- | --- | --- | --- |
-| Route đọc đơn | 500 | 4 | 2.000 |
-| Route tạo đơn | 100 | 30 | 3.000 |
+| Read-order route | 500 | 4 | 2,000 |
+| Create-order route | 100 | 30 | 3,000 |
 
-Route tạo đơn có ít request hơn nhưng tạo nhiều span hơn. Chỉ nhìn request rate không đủ để chọn nơi có tiềm năng giảm lượng dữ liệu.
+The create-order route has fewer requests yet generates more spans. Looking only at request rate is insufficient to pick where volume-reduction potential lies.
 
-Nếu dùng một quyết định trace sampling với tỷ lệ giả định 20%, không có giới hạn hay mất dữ liệu khác, kỳ vọng tương ứng:
-
-```text
-Đọc đơn: 2.000 × 0,2 = 400 span/giây.
-Tạo đơn: 3.000 × 0,2 = 600 span/giây.
-Tổng: khoảng 1.000 span/giây.
-```
-
-Phép tính cần nêu rõ mọi span của trace được giữ theo mô hình giả định. Thực tế có nhiều service, trace chunks, số span biến thiên và những chính sách riêng có thể làm kết quả khác.
-
-### Byte có thể khác tỷ lệ số span
-
-Span có nhiều thuộc tính hoặc stack trace lớn có thể có kích thước khác. Số span giảm 50% không tự bảo đảm byte ingest giảm đúng 50%.
-
-Đo theo đơn vị mà sản phẩm và công cụ sử dụng cung cấp. Không suy hóa đơn chỉ từ bảng tính request nhân span.
-
-## 12. Tránh nhân tỷ lệ qua mọi dịch vụ theo suy đoán
-
-Một lỗi tư duy là đặt 20% ở gateway, checkout và payment rồi tính:
+If a trace sampling decision with an assumed 20% rate is used, with no other limits or data loss, the corresponding expectations are:
 
 ```text
-0,2 × 0,2 × 0,2 = 0,008.
+Read-order: 2,000 × 0.2 = 400 spans/second.
+Create-order: 3,000 × 0.2 = 600 spans/second.
+Total: about 1,000 spans/second.
 ```
 
-Công thức đó chỉ phù hợp với một mô hình ba phép chọn độc lập tuần tự thực sự diễn ra trên cùng đơn vị. Một luồng trace sampling có quyết định được propagate không tự là mô hình như vậy.
+The calculation must explicitly state that all spans of a trace are kept under the assumed model. In reality, multiple services, trace chunks, variable span counts, and separate policies can yield different results.
 
-Ngược lại, cũng không bảo đảm chỉ có một quyết định duy nhất ở mọi ranh giới của hệ hỗn hợp. Một service có context bị mất có thể tạo trace mới, một SDK khác có thể áp sampler riêng hoặc một giới hạn có thể làm mất dữ liệu ngoài quyết định ban đầu.
+### Bytes can differ from span-count ratios
 
-Hãy vẽ điểm quyết định thật và xác nhận trên request lab. Không suy chỉ từ số service hoặc số file có cùng biến cấu hình.
+Spans with many attributes or large stack traces can vary in size. Reducing span count by 50% does not automatically guarantee ingested bytes drop by exactly 50%.
 
-### Caller có thể là nơi phải sửa chính sách
+Measure in the units provided by the product and usage tools. Do not infer billing solely from a spreadsheet multiplying requests by spans.
 
-Nếu payment nhận phần lớn dữ liệu từ những trace bắt đầu ở checkout, việc thay rule chỉ ở payment có thể không đạt mục tiêu mong muốn.
+## 12. Avoid multiplying rates across all services by guesswork
 
-Cần xác định root/entry point, nguồn phát độc lập của payment và những chính sách tương tác. Đo lượng theo service để đánh giá tác động nhưng sửa ở đúng điểm điều khiển có hiệu lực.
+A common reasoning error is setting 20% on gateway, checkout, and payment and then computing:
 
-## 13. Ưu tiên theo giá trị điều tra
+```text
+0.2 × 0.2 × 0.2 = 0.008.
+```
 
-Một bảng chính sách có thể phân biệt:
+That formula only fits a model of three truly independent sequential selections occurring on the same unit. A trace sampling flow with propagated decisions is not automatically such a model.
 
-| Nhóm công việc | Câu hỏi vận hành | Hướng lựa chọn cần đánh giá |
+Conversely, there is also no guarantee of only a single decision across every boundary in a mixed system. A service with lost context may start a new trace, another SDK may apply its own sampler, or a limit may drop data outside the initial decision.
+
+Draw the real decision points and verify on lab requests. Do not deduce solely from the number of services or files containing the same configuration variable.
+
+### The caller may be the place where the policy must change
+
+If payment receives most of its data from traces starting at checkout, changing a rule only at payment might not achieve the desired goal.
+
+You must identify roots/entry points, payment's independent origins, and interacting policies. Measure volume per service to evaluate impact, but make edits at the effective control point.
+
+## 13. Prioritize by investigative value
+
+A policy table may distinguish:
+
+| Workload group | Operational question | Direction to evaluate |
 | --- | --- | --- |
-| Lưu lượng cao, hành vi khá lặp | Cần mẫu để hiểu phụ thuộc và biến động | Tỷ lệ đại diện phù hợp cùng metrics tổng hợp |
-| Ít lưu lượng, tác vụ quan trọng | Mất một mẫu có thể khó điều tra lại | Mức bao phủ cao hơn theo khả năng và ngân sách |
-| Đang điều tra regression | Cần dữ liệu mới trong một khoảng rõ | Tăng có thời hạn, giới hạn phạm vi và điều kiện kết thúc |
-| Health-check đơn giản | Có cần từng trace hay một tín hiệu khác đủ không? | Giảm chi tiết theo cơ chế hỗ trợ, không làm mất kiểm tra sức khỏe cần thiết |
-| Payload hoặc dữ liệu không được phép | Phải xử lý trước đúng ranh giới | Giảm sampling không phải cơ chế bảo vệ dữ liệu đủ |
+| High volume, fairly repetitive behavior | Need samples to understand dependencies and variance | Representative rate paired with aggregate metrics |
+| Low volume, critical tasks | Losing a sample may make re-investigation hard | Higher coverage within capacity and budget |
+| Investigating a regression | Need fresh data within a clear window | Time-boxed increase with explicit scope and stop conditions |
+| Simple health checks | Is every trace needed or is another signal enough? | Reduce detail via supported mechanisms without losing necessary health checks |
+| Payloads or unauthorized data | Must be handled before the proper boundary | Reducing sampling is not a sufficient data protection mechanism |
 
-Đây là định hướng, không phải mức tỷ lệ khuyến nghị.
+This is guidance, not recommended rate numbers.
 
-### Không chỉ giữ phần bất thường rồi dùng nó như phân bố đầy đủ
+### Do not keep only anomalies and treat them as the full distribution
 
-Một tập được ưu tiên lỗi hoặc chậm có ích cho điều tra nhưng có thể thiên lệch khi tính tỷ lệ lỗi và phân vị của toàn request.
+A set prioritizing errors or slow requests is useful for investigation but skewed when calculating error rates and percentiles across all requests.
 
-Dùng metrics hoặc thống kê có hợp đồng phù hợp cho câu hỏi tổng thể. Không chia số trace lỗi đang tìm được cho mọi trace được giữ rồi mặc định đó là error rate của service.
+Use metrics or statistics with an appropriate contract for global questions. Do not divide found error traces by all retained traces and assume that is the service's error rate.
 
-## 14. Quy tắc lỗi và span sampling cần được tách
+## 14. Error rules and span sampling must be separated
 
-Một lỗi chỉ được biết sau khi thao tác thực thi. Nếu trace bị quyết định không xuất từ sớm, quy tắc retention sau ingestion không thể tự nhìn được một span chưa tới.
+An error is only known after the operation executes. If a trace is decided not to be exported early on, post-ingestion retention rules cannot see a span that never arrived.
 
-Một số tracer hoặc pipeline có khả năng chọn giữ riêng spans theo những điều kiện được hỗ trợ. Điều đó có thể giúp giữ bằng chứng của một thao tác nhưng không được mặc định tương đương giữ toàn bộ trace phân tán.
+Some tracers or pipelines can selectively keep individual spans based on supported conditions. That can help retain evidence of an operation, but must not be assumed equivalent to keeping the entire distributed trace.
 
-Trước khi dựa vào khả năng đó, xác nhận:
+Before relying on that capability, verify:
 
-- Điều kiện được đánh giá lúc nào?
-- Chọn trace hay chọn span?
-- Những spans khác cùng context có còn được gửi không?
-- Có giới hạn và sampling riêng không?
-- Cách tìm và mức sử dụng khác thế nào?
+- When is the condition evaluated?
+- Does it select traces or spans?
+- Are other spans with the same context still sent?
+- Are there separate limits and sampling?
+- How do searchability and usage differ?
 
-Bài này tập trung ingestion ở cấp SDK, Agent và service. Những cơ chế bổ sung cần được thiết kế riêng nếu mục tiêu yêu cầu, không xem chúng như bảo đảm mọi lỗi sẽ luôn còn đầy đủ context.
+This lesson focuses on ingestion at the SDK, Agent, and per-service levels. Supplementary mechanisms must be designed separately if goals require them, without treating them as a guarantee that every error will always have full context.
 
-## 15. Kiểm tra cấu hình có hiệu lực
+## 15. Verify effective configuration
 
-Thu thập những thông tin không chứa secret:
-
-```text
-Nguồn cấu hình: file, biến môi trường hoặc quản lý tập trung.
-Đúng tiến trình nhận cấu hình.
-Phiên bản hỗ trợ các tùy chọn.
-Những rule khớp và thứ tự của chúng.
-Remote context cùng propagation.
-Rate limit hoặc giới hạn khác có thể áp dụng.
-Địa chỉ Agent, site và organization của đường dữ liệu.
-```
-
-Nếu sửa biến trong shell, JVM hoặc service đang chạy không tự đọc lại mọi lựa chọn. Một số thay đổi cần restart hoặc rollout theo cơ chế thực tế; khả năng cập nhật động nếu có cũng cần điều kiện riêng.
-
-Không đặt secret trong lệnh hoặc in toàn bộ môi trường để debug. Dùng tham chiếu và phần cấu hình không bí mật cần thiết.
-
-### Cấu hình tập trung và cấu hình cục bộ có thể tương tác
-
-Nếu sản phẩm hỗ trợ quản lý từ xa, kiểm tra quyền, kết nối, phiên bản cùng quy tắc ưu tiên. Một giá trị đã lưu trên giao diện không tự chứng minh mọi instance đã nhận.
-
-Trong rollout, có thể cùng lúc tồn tại nhiều phiên bản hoặc chính sách. Ghi phạm vi áp dụng thay vì nói cả service đã đổi sau khi một pod được cập nhật.
-
-## 16. Thử một thay đổi nhỏ trước khi mở rộng
-
-Một thiết kế thử gồm:
-
-1. Chọn service hoặc entry point lab phù hợp.
-2. Ghi baseline theo cùng tải, số nguồn và khoảng thời gian.
-3. Xác nhận những thao tác đã instrument cùng số span điển hình.
-4. Thay một cơ chế kiểm soát trong phạm vi rõ.
-5. Tạo tải nhỏ hoặc workload đại diện theo quyền được giao.
-6. Kiểm tra rule có khớp thật, remote decision cùng các giới hạn khác.
-7. Đối chiếu lượng ingest theo service và đơn vị được cung cấp.
-8. Mở một số trace để xác nhận context còn đủ cho câu hỏi điều tra.
-9. Đo tài nguyên ứng dụng, Agent, lỗi export cùng độ trễ.
-10. Ghi tác động và quyết định tiếp theo.
-
-Không chỉ kiểm một request rồi yêu cầu số lượng phải khớp phần trăm. Một tập nhỏ xác nhận đường đi và rule; đánh giá tỷ lệ còn cần tập đủ đại diện cùng hiểu biến thiên.
-
-### Không tạo ID làm tag metric để đối soát
-
-Nếu cần dấu mốc, dùng thuộc tính lab được phép trên logs hoặc spans. Không gắn ID riêng mỗi request lên mọi metric kiểm tra, vì chính phép thử có thể tạo cardinality cao.
-
-## 17. Chỉ số cần xem trước và sau
-
-| Nhóm | Câu hỏi |
-| --- | --- |
-| Workload | Request, job hoặc message thực tế có tương đương không? |
-| Instrumentation | Span mỗi công việc hoặc loại span có đổi không? |
-| Ingestion | Lượng dữ liệu theo service, nguồn và thời gian thay đổi ra sao? |
-| Nguyên nhân sampling | Cơ chế nào đang quyết định, theo khả năng telemetry được cung cấp? |
-| Lỗi pipeline | Có drop, queue, export hoặc forwarder lỗi không? |
-| Điều tra | Còn tìm được những mẫu và context cần thiết không? |
-| Tài nguyên | CPU, RAM, mạng cùng latency ứng dụng/Agent thay đổi thế nào? |
-| Mức sử dụng | Dữ liệu và chi phí được đo theo đúng sản phẩm nào? |
-
-Tên metric, màn hình và phân loại nguyên nhân cần theo khả năng hiện có. Không dựng dashboard bằng một tên nội bộ đoán từ bảng khái niệm.
-
-Lượng ingest giảm trong lúc mất một nhóm Agent không phải bằng chứng chính sách sampling thành công. Giữ độ bao phủ và freshness trong phép kiểm tra.
-
-## 18. Cách xử lý các kết quả ngoài dự kiến
-
-| Hiện tượng | Hướng kiểm tra |
-| --- | --- |
-| Thay rule nhưng ingestion gần như không đổi | Rule không khớp entry point, cấu hình chưa nhận, workload đổi hoặc giới hạn khác đang quyết định |
-| Chỉ service downstream thiếu dữ liệu | Propagation, cấu hình SDK riêng, lỗi export hoặc giới hạn tại Agent liên quan |
-| Trace bị tách sau thay đổi | Context format, scope, ranh giới tin cậy và tương tác sampler |
-| Lượng giảm mạnh hơn dự kiến | Rate limit, queue, drop, nguồn mất hoặc nhiều quyết định độc lập thực sự tồn tại |
-| Overhead ứng dụng không giảm nhiều | Instrumentation vẫn làm việc trước xuất; cần đo đúng thành phần |
-| Tập index giảm nhưng ingest không giảm | Đang đổi retention phía sau điểm tiếp nhận |
-| Nhiều span hơn dù request ổn định | Thêm instrumentation, retry, loops hoặc số lời gọi phụ thuộc đổi |
-| Scale thêm instance làm lượng đổi | Giới hạn theo tiến trình, topology Agent và traffic mix |
-
-Không tăng mọi tỷ lệ lên 100% để che một lỗi propagation. Không giảm tỷ lệ để che queue đầy mà chưa hiểu tác động nếu mục tiêu độ bao phủ vẫn cần giữ.
-
-Chọn hành động dựa trên chặng có bằng chứng.
-
-## 19. Chính sách tạm thời cần có điểm kết thúc
-
-Một cuộc điều tra có thể cần tăng lượng dữ liệu ở một phạm vi nhỏ. Ghi:
+Gather non-secret information:
 
 ```text
-Lý do tăng.
-Service, entry point, resource hoặc môi trường áp dụng theo khả năng hỗ trợ.
-Ngân sách cùng giới hạn được hiểu.
-Người phụ trách.
-Thời gian hoặc điều kiện kết thúc.
-Bằng chứng cần thu.
-Cấu hình sau khi kết thúc.
+Configuration source: file, environment variable, or central management.
+The right process receives the configuration.
+The version supports the options.
+Matching rules and their order.
+Remote context and propagation.
+Rate limits or other limits that may apply.
+Agent address, site, and organization of the data path.
 ```
 
-Nếu hẹn thời điểm thay đổi thực tế, dùng hệ thống quản trị của tổ chức để thực hiện; một ghi chú không tự trả cấu hình.
+If you change a variable in a shell, a running JVM or service does not automatically reload all options. Some changes require a restart or rollout per actual mechanics; dynamic updates, if supported, also have their own conditions.
 
-Khi trở về baseline, xác nhận những instance liên quan đã cập nhật và downstream còn dữ liệu theo mục tiêu. Dữ liệu đã ingest vẫn chịu chính sách lưu riêng, không tự bị xóa khi giảm tỷ lệ.
+Do not put secrets in commands or print the entire environment for debugging. Use references and only the non-secret configuration parts needed.
 
-## 20. Mẫu hợp đồng kiểm soát ingestion
+### Centralized and local configurations can interact
+
+If the product supports remote management, check permissions, connectivity, versions, and precedence rules. A value saved in the UI does not itself prove every instance received it.
+
+During a rollout, multiple versions or policies may coexist. Record the scope applied rather than claiming the whole service changed after a single pod updated.
+
+## 16. Test a small change before expanding
+
+A test design includes:
+
+1. Select an appropriate lab service or entry point.
+2. Record baseline under the same load, source count, and time window.
+3. Confirm instrumented operations and typical span counts.
+4. Change one control mechanism within a clear scope.
+5. Generate small load or representative workload within authorized scope.
+6. Verify actual rule matching, remote decisions, and other limits.
+7. Compare ingestion volume by service and provided units.
+8. Open several traces to verify context remains sufficient for investigation questions.
+9. Measure application resources, Agent resources, export errors, and latency.
+10. Record impact and next decision.
+
+Do not inspect a single request and demand counts match the percentage. A small set confirms paths and rules; evaluating rates also requires a representative sample and understanding variance.
+
+### Do not create IDs as metric tags for reconciliation
+
+If markers are needed, use permitted lab attributes on logs or spans. Do not attach per-request IDs to every test metric, because the test itself can create high cardinality.
+
+## 17. Indicators to inspect before and after
+
+| Group | Question |
+| --- | --- |
+| Workload | Are actual requests, jobs, or messages comparable? |
+| Instrumentation | Did spans per unit of work or span types change? |
+| Ingestion | How did volume change by service, source, and time? |
+| Sampling reasons | Which mechanisms are making decisions, per available telemetry? |
+| Pipeline errors | Are there drops, queue issues, export errors, or forwarder errors? |
+| Investigation | Can necessary samples and context still be found? |
+| Resources | How did CPU, RAM, network, and application/Agent latency change? |
+| Usage | By which exact product units are data and costs measured? |
+
+Metric names, screens, and reason classifications must follow available capabilities. Do not build dashboards with a guessed internal name from a conceptual table.
+
+Reduced ingestion during the loss of an Agent group is not proof of a successful sampling policy. Keep coverage and freshness in the check.
+
+## 18. Handling unexpected results
+
+| Symptom | Direction to check |
+| --- | --- |
+| Rule changed but ingestion barely changed | Rule does not match entry point, config not picked up, workload changed, or another limit is deciding |
+| Only downstream service lacks data | Propagation, separate SDK config, export error, or limits at the relevant Agent |
+| Traces split after change | Context format, scope, trust boundaries, and sampler interaction |
+| Volume dropped more sharply than expected | Rate limit, queue, drops, lost source, or multiple independent decisions actually exist |
+| Application overhead barely decreased | Instrumentation still works before export; measure the right component |
+| Indexed set decreased but ingest did not | Retention downstream of intake was changed |
+| More spans despite steady requests | Added instrumentation, retries, loops, or changed dependency call counts |
+| Scaling instances changes volume | Per-process limits, Agent topology, and traffic mix |
+
+Do not raise all rates to 100% to mask a propagation error. Do not lower rates to mask a full queue without understanding impact if coverage goals still need to be met.
+
+Choose actions based on the hop with evidence.
+
+## 19. Temporary policies need an end condition
+
+An investigation may require increasing data volume in a small scope. Record:
+
+```text
+Reason for increase.
+Applicable service, entry point, resource, or environment per supported capabilities.
+Understood budget and limits.
+Owner.
+End time or stop condition.
+Evidence to collect.
+Post-completion configuration.
+```
+
+If scheduling an actual change time, use the organization's change management system to execute it; a note does not revert configuration automatically.
+
+When returning to baseline, confirm affected instances updated and downstream still has data meeting goals. Previously ingested data remains subject to its own retention policy and is not automatically deleted when the rate is lowered.
+
+## 20. Ingestion control contract template
 
 ```text
 Service / env / owner:
-Runtime, tracer và phiên bản:
-Entry point hoặc root nguồn:
-Những downstream liên quan:
+Runtime, tracer, and version:
+Entry point or root source:
+Relevant downstream services:
 
-Câu hỏi điều tra cần giữ:
-Workload và số span/byte đại diện:
-Tỷ lệ hoặc rule tại SDK:
-Cách khớp rule, ưu tiên và remote decision:
-Giới hạn theo tiến trình nếu có:
+Investigation questions to preserve:
+Representative workload and span/byte count:
+SDK rate or rules:
+Rule matching, precedence, and remote decisions:
+Per-process limits if any:
 
-Vai trò và cấu hình Trace Agent:
-Queue, lỗi cùng giới hạn bảo vệ:
-Nguồn quản lý và cách rollout:
-Chính sách retention sau ingest, ghi riêng:
+Trace Agent role and configuration:
+Queues, errors, and protective limits:
+Management source and rollout method:
+Post-ingestion retention policy, recorded separately:
 
-Baseline và phạm vi thử:
-Kết quả ingestion theo service:
-Bằng chứng trace context và mẫu điều tra:
-Tác động tài nguyên:
-Mức sử dụng đã đánh giá:
-Giới hạn độ bao phủ:
-Điều kiện kết thúc hoặc đánh giá lại:
+Baseline and test scope:
+Ingestion results by service:
+Trace context and investigation sample evidence:
+Resource impact:
+Evaluated usage:
+Coverage limits:
+End or review condition:
 ```
 
-Mẫu là tài liệu thiết kế, không phải YAML hoặc JSON cấu hình tracer. Không điền API key hoặc credential vào hồ sơ.
+This template is a design document, not tracer YAML or JSON configuration. Do not put API keys or credentials into the record.
 
-## 21. Bài tập thực hành tư duy
+## 21. Thought exercise
 
-Checkout nhận context từ gateway và gọi payment. Nhóm đặt rule 20% tại cả ba dịch vụ, cho rằng chỉ còn 0,8% trace theo phép nhân. Sau đó họ giảm retention filter, thấy số indexed spans giảm và kết luận lượng ingest đã giảm. Cùng lúc một Agent báo drop do quá tải.
+`Checkout` receives context from `gateway` and calls `payment`. The team sets a 20% rule on all three services, thinking only 0.8% of traces remain by multiplication. Then they lower a retention filter, see indexed spans drop, and conclude ingestion volume decreased. At the same time, an Agent reports drops due to overload.
 
-Hãy trả lời:
+Answer the following:
 
-1. Cần xác định điểm quyết định và propagation nào trước khi nhân tỷ lệ?
-2. Rule service của checkout cần được kiểm tra trên span hoặc entry point nào theo tracer thực tế?
-3. Giảm retention có chứng minh giảm ingest không?
-4. Drop ngoài dự kiến khác một chính sách lấy mẫu có chủ đích ra sao?
-5. Vì sao số request đầu vào chưa đủ để ước lượng byte traces?
-6. Cần kiểm tra gì nếu một cap được áp riêng cho từng tiến trình và số instance tăng?
-7. Những dữ liệu nào xác nhận khả năng điều tra còn đáp ứng sau thay đổi?
-8. Một thử nghiệm nhỏ nên giữ những yếu tố nào tương đương trước và sau?
+1. Which decision points and propagation must be verified before multiplying rates?
+2. On which span or entry point must `checkout`'s service rule be checked according to the actual tracer?
+3. Does lowering retention prove lower ingestion?
+4. How do unexpected drops differ from an intentional sampling policy?
+5. Why is incoming request count insufficient to estimate trace bytes?
+6. What must be checked if a cap is applied per process and the instance count increases?
+7. What data confirms investigative capability still meets requirements after the change?
+8. Which factors should a small experiment keep equivalent before and after?
 
-Bài làm đạt yêu cầu khi tách instrumentation, quyết định lấy mẫu, giới hạn bảo vệ, ingestion và retention; không dùng một con số giảm để kết luận mọi mục tiêu đã đạt.
+A satisfactory response separates instrumentation, sampling decisions, protective limits, ingestion, and retention; and does not use a single reduction number to conclude all goals were achieved.
 
-## 22. Tự kiểm tra
+## 22. Self-check
 
-1. Giảm dữ liệu tạo, gửi tới Agent, ingest và index là bốn mục tiêu khác nhau nào?
-2. SDK/tracer khác Trace Agent ở những trách nhiệm kiểm soát nào?
-3. Vì sao chính sách ở entry point có thể ảnh hưởng downstream?
-4. Tỷ lệ sampling khác rate limit về ngữ nghĩa và đơn vị thế nào?
-5. Khi nào không được nhân các tỷ lệ ở từng service như các phép chọn độc lập?
-6. Vì sao Agent không thể phục hồi span chưa từng nhận hoặc mặc định biết mọi kết quả tương lai?
-7. Chọn một span riêng theo cơ chế hỗ trợ khác giữ toàn trace ra sao?
-8. Cần những bằng chứng gì để phân biệt giảm có chủ đích với mất dữ liệu ngoài dự kiến?
-9. Khi tăng sampling tạm thời, cần quản lý phạm vi, chi phí và điều kiện kết thúc như thế nào?
+1. What four different goals are reducing generated data, data sent to the Agent, ingested data, and indexed data?
+2. In which control responsibilities do the SDK/tracer and Trace Agent differ?
+3. Why can a policy at the entry point affect downstream?
+4. How does a sampling rate differ from a rate limit in semantics and units?
+5. When must rates on individual services not be multiplied as independent selections?
+6. Why can the Agent neither recover spans it never received nor automatically know all future outcomes?
+7. How does selecting a single span via supported mechanisms differ from keeping the whole trace?
+8. What evidence is needed to distinguish intentional reduction from unexpected data loss?
+9. When temporarily increasing sampling, how must scope, cost, and end conditions be managed?
 
-Hãy trả lời bằng một luồng request, điểm quyết định cùng dữ liệu ingest thực tế. Kiểm soát ingestion có giá trị khi lượng thu thập phù hợp ngân sách và đội vận hành vẫn biết rõ phần bằng chứng nào còn có thể dùng để hiểu hệ thống.
+Answer using a concrete request flow, decision points, and actual ingestion data. Ingestion control is valuable when collected volume fits the budget and operations teams still know clearly which evidence remains usable to understand the system.

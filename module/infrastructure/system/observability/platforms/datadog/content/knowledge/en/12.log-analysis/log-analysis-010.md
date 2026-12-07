@@ -1,129 +1,129 @@
-# Điều tra log không tìm thấy dù Agent đã gửi
+# Investigating Missing Logs Even When the Agent Reports Sent
 
-Agent hiển thị có logs đã gửi nhưng một record bạn cần không xuất hiện trong tìm kiếm. Nếu lập tức restart Agent, đổi API key hoặc gửi lại cả file, bạn có thể tạo thêm dữ liệu mà vẫn chưa biết vấn đề nằm ở đâu.
+The Agent reports logs sent, yet a record you need does not appear in search. If you immediately restart the Agent, rotate the API key, or resend the entire file, you may generate more data while still not knowing where the issue lies.
 
-Cần làm rõ câu “Agent đã gửi” đang được chứng minh ở mức nào, sau đó lần theo site, organization, timestamp, field sau pipeline, routing index và quyền tìm kiếm. Có trường hợp dữ liệu đã tới nhưng query không khớp; cũng có trường hợp bộ đếm gửi chỉ phản ánh những nguồn khác.
+Clarify at what level "Agent sent" is actually evidenced, then trace site, organization, timestamp, post-pipeline fields, index routing, and search permissions. Sometimes the data arrived but the query does not match; other times the send counter only reflects other sources.
 
-Bài học xây dựng quy trình điều tra có bằng chứng và một phép thử nhỏ. Mục tiêu là tìm record hoặc xác định chặng cuối đã được xác nhận, không ép mọi kết quả trống thành lỗi thu thập.
+This lesson builds an evidence-based investigation workflow with a small test probe. The goal is to find the record or identify the last confirmed stage, rather than forcing every empty search to look like a collection failure.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt bộ đếm gửi toàn Agent với bằng chứng của một record cụ thể.
-- Kiểm tra đúng organization, site và pipeline logs.
-- Nhận diện timestamp, service hoặc status sau xử lý làm query không khớp.
-- Tách ingestion, indexing, retention, quyền và tập kết quả.
-- Dùng một probe lab có dấu mốc để kiểm tra từng chặng.
-- Chọn hành động sửa theo nguyên nhân đã xác nhận.
-- Ghi kết quả cùng giới hạn, không khẳng định phục hồi lịch sử ngoài bằng chứng.
+- Distinguish global Agent send counters from evidence of a specific record.
+- Verify the right organization, site, and logs pipeline.
+- Spot post-processed timestamps, `service`, or `status` causing query mismatches.
+- Separate ingestion, indexing, retention, permissions, and result sets.
+- Use a marked lab probe to verify each stage.
+- Pick remediation matching the confirmed cause.
+- Document findings and limits without claiming historical recovery beyond evidence.
 
-Bạn nên biết đường dữ liệu từ nguồn tới Agent, pipeline và index. Không cần chỉnh production hoặc cấp quyền mới để thực hiện các kiểm tra đọc trong phạm vi được giao.
+You should understand the data path from source to Agent, pipeline, and index. No production edits or new permissions are required to perform read checks within your assigned scope.
 
-## 2. “Agent đã gửi” có thể chưa nói về record cần tìm
+## 2. "Agent sent" may not refer to the record you are looking for
 
-| Bằng chứng hiện có | Nó hỗ trợ điều gì? | Chưa chứng minh được |
+| Available evidence | What does it support? | What is still unproven? |
 | --- | --- | --- |
-| Service Agent đang chạy | Tiến trình còn hoạt động | Nguồn file/container cụ thể được đọc |
-| Bộ đếm logs đã xử lý tăng | Có dữ liệu qua một phạm vi xử lý của Agent | Record mục tiêu nằm trong phần đó |
-| Bộ đếm gửi hoặc kết nối tốt | Có hoạt động gửi theo phạm vi được đo | Record đã được index ở nơi đang xem |
-| Một nguồn khác xuất hiện tại Datadog | Có một đường dữ liệu hoạt động | Pipeline của nguồn mục tiêu cũng đúng |
-| Record có dấu mốc xuất hiện | Có bằng chứng record đó tới chặng quan sát | Mọi record hoặc mọi replica đều đầy đủ |
+| Agent service is running | Process is alive | Target file/container is being read |
+| Processed-logs counter increased | Data passed through an Agent processing scope | Target record was part of that traffic |
+| Send counter or connectivity looks good | Sending activity within measured scope | Record is indexed where you are searching |
+| Another source appears in Datadog | At least one data path works | Target source's pipeline is also working |
+| Marked record appears | Evidence that specific record reached observation stage | All records or all replicas are complete |
 
-Trước tiên, ghi đúng mức bằng chứng. Đừng dùng tổng tích lũy từ lúc Agent khởi động để xác nhận riêng một bản ghi vừa tạo.
+First, record the exact level of evidence. Never use a cumulative counter since Agent startup to confirm a single newly created record.
 
-### Bộ đếm còn có phạm vi thời gian
+### Counters also have a time scope
 
-Nếu Agent vừa restart, bộ đếm có thể reset. Nếu lỗi đã hết, tổng lỗi cũ có thể vẫn còn. Cần xem thay đổi trong khoảng điều tra và những lỗi mới, không chỉ một con số tuyệt đối.
+If the Agent recently restarted, counters may have reset. If an error ended earlier, old error totals may linger. Inspect changes within the investigation window and new errors, not just an absolute number.
 
-## 3. Chọn một record có thể nhận diện
+## 3. Choose an identifiable record
 
-Dùng một bản ghi đã biết từ nguồn hoặc một probe lab được phép. Cần biết:
+Use a known source record or an authorized lab probe. Know:
 
 ```text
-Nội dung hoặc dấu mốc nhận diện.
-Nguồn file/container/pod.
-Thời điểm nguồn ghi và múi giờ.
-Service, env và source dự kiến.
-Chính sách dự kiến giữ hoặc loại record.
+Identifiable content or marker.
+Source file/container/pod.
+Source write timestamp and timezone.
+Expected service, env, and source.
+Expected policy to retain or drop the record.
 ```
 
-Một dấu mốc nằm trong message cùng một thuộc tính lab có thể giúp tìm ở những cách biểu diễn khác nhau. Không dùng token hoặc dữ liệu cá nhân làm dấu mốc.
+Putting a marker in `message` alongside a lab attribute helps search across different representations. Do not use tokens or personal data as markers.
 
-Nếu record mục tiêu có nội dung nhạy cảm, dùng mã tham chiếu và fixture đã che thông tin để kiểm tra. Không sao chép payload thật vào mọi công cụ chẩn đoán.
+If the target record contains sensitive data, use a reference ID and redacted fixtures for testing. Never copy real payloads into every diagnostic tool.
 
-### Record phải có kỳ vọng phù hợp chính sách
+### Expectations for the record must match policy
 
-Nếu index chỉ giữ một loại dữ liệu, một probe ngoài loại đó có thể không được index đúng theo thiết kế. Xác định kỳ vọng trước khi đánh giá.
+If an index retains only one category of data, a probe outside that category may intentionally not be indexed. Establish expectations before judging.
 
-Không đổi severity thành lỗi trên production chỉ để làm probe đi qua một filter. Chọn nguồn lab và phạm vi được cấu hình phù hợp.
+Do not change severity to `error` in production just to force a probe past a filter. Pick a lab source and appropriately configured scope.
 
-## 4. Xác nhận nguồn và collector trước khi đi sâu vào query
+## 4. Confirm source and collector before diving into queries
 
-Kiểm tra record có thực sự trong file hoặc stdout/stderr mà Agent được giao đọc không.
+Check whether the record actually exists in the file or stdout/stderr assigned to the Agent.
 
-Những khả năng thường gặp:
+Common possibilities:
 
-- Ứng dụng ghi ở path khác cấu hình.
-- File host chưa được mount vào Agent container.
-- Pod đã chuyển node nhưng người điều tra xem Agent khác.
-- Nguồn bị exclude hoặc rule phía collector loại record.
-- File được rotation hoặc trạng thái đọc không như giả định.
-- Dòng cuối chưa kết thúc hoặc multiline còn đang đợi flush.
+- Application writes to a different path than configured.
+- Host file is not mounted into the Agent container.
+- Pod moved nodes while the investigator checks a different Agent.
+- Source is excluded or a collector rule drops the record.
+- File rotated or read-state offset differs from assumptions.
+- Final line lacks a newline or multi-line buffering is waiting to flush.
 
-Nếu bộ đếm gửi vẫn tăng từ nguồn khác, những vấn đề trên có thể cùng tồn tại.
+Even if send counters keep rising from other sources, any of the above can still be happening.
 
-### Xem đúng phần logs
+### Check the logs section specifically
 
-Trên triển khai phù hợp:
+On a suitable deployment:
 
 ```bash
 sudo datadog-agent status
 ```
 
-Trong container hoặc Kubernetes, gọi lệnh tương ứng ở đúng Agent. Tìm nguồn logs, quyền đọc, hoạt động nhận và lỗi chuyển tiếp theo output phiên bản.
+In containers or Kubernetes, run the corresponding command on the right Agent. Look for log sources, read permissions, collection activity, and forwarding errors per the version's output.
 
-Không dùng một check CPU thành công làm bằng chứng pipeline logs đã thu record. Các luồng có trách nhiệm khác nhau.
+Do not treat a passing CPU check as proof the logs pipeline collected the record. Different streams have separate responsibilities.
 
-## 5. Kiểm tra site, organization và đích gửi
+## 5. Check site, organization, and destination
 
-Agent có thể gửi tới một site hoặc organization khác màn hình đang xem. Key hợp lệ không tự có nghĩa là key thuộc đúng organization dự án.
+An Agent may send to a different site or organization than the UI screen you are viewing. A valid key does not automatically belong to your project's organization.
 
-Đối chiếu:
+Verify:
 
-- Organization được giao nhận dữ liệu.
-- Site của organization.
-- Tham chiếu API key mà Agent thực sự dùng.
-- Cấu hình có hiệu lực của pipeline logs.
-- Endpoint ghi đè, proxy hoặc đường chuyển tiếp nếu có.
+- Target organization assigned to receive data.
+- That organization's site.
+- Reference of the API key actually used by the Agent.
+- Effective configuration of the logs pipeline.
+- Any endpoint overrides, proxies, or forwarding hops.
 
-Một kiểm tra key hợp lệ đơn lẻ có thể không phát hiện việc chọn nhầm secret của organization khác trên cùng site. Cần quản lý nguồn cấp và xác nhận nơi dữ liệu thực sự đi vào.
+A single key-validity check may miss picking a secret belonging to a different organization on the same site. Manage key provisioning and verify where data actually lands.
 
-### Đừng suy từ metrics sang logs
+### Do not infer logs from metrics
 
-Metrics có thể tới nơi trong khi logs có cấu hình hoặc endpoint riêng. Kiểm tra đúng pipeline bị thiếu, không chỉ một giá trị site trong một file.
+Metrics may arrive while logs have separate configuration or endpoints. Check the missing pipeline specifically, not just a `site` setting in one file.
 
-Không in key để so sánh hoặc gửi key tới nhiều hostname để thử. Dùng tham chiếu secret, metadata không bí mật và đích đã được xác nhận.
+Do not print keys to compare them or test sending a key to multiple hostnames. Use secret references, non-secret metadata, and verified destinations.
 
-## 6. Gỡ các điều kiện query theo thứ tự có mục đích
+## 6. Strip query conditions in purposeful order
 
-Giữ đúng phạm vi dữ liệu mà bạn được phép đọc, rồi bắt đầu tìm dấu mốc với ít điều kiện không chắc chắn.
+Stay within the data scope you are authorized to read, then start searching for the marker with minimal uncertain filters.
 
-Ví dụ tìm message:
+Example searching message:
 
 ```text
 "missing-log-probe-001"
 ```
 
-Nếu field đã được parse:
+If the field is already parsed:
 
 ```text
 @lab_event_id:"missing-log-probe-001"
 ```
 
-Không thêm ngay service, env và status nếu chính các field đó đang được nghi ngờ remap sai.
+Do not immediately include `service`, `env`, and `status` if those exact fields are suspected of mis-remapping.
 
-Sau khi tìm được record, mở đầy đủ để đọc giá trị thực tế rồi thêm lại từng điều kiện:
+Once the record is found, open it fully to read actual values, then add conditions back one by one:
 
 ```text
 service:checkout-api
@@ -133,120 +133,120 @@ env:production
 status:error
 ```
 
-Những dòng trên minh họa từng chiều cần đối chiếu, không phải một query bắt buộc cho mọi nguồn probe.
+The lines above illustrate individual dimensions to verify, not a mandatory query for every probe source.
 
-### Thay một chiều mỗi lần
+### Change one dimension at a time
 
-Nếu cùng lúc bỏ nhiều filter và mở thời gian rộng hơn, bạn có thể tìm được record nhưng không biết yếu tố nào trước đó làm nó bị loại khỏi kết quả.
+If you drop multiple filters and widen time at once, you may find the record yet not know which condition previously excluded it.
 
-Ghi query trước, query sau và giá trị trên record đã tìm thấy. Điều đó giúp xác nhận nguyên nhân bằng bằng chứng thay vì một lần “thử thấy được”.
+Record the query before, query after, and actual values on the found record. That confirms root cause with evidence instead of a lucky guess.
 
-## 7. Timestamp là một nguyên nhân phổ biến
+## 7. Timestamp is a common culprit
 
-Một record vừa được gửi có thể dùng timestamp cũ từ payload. Một date remapper có thể chọn field khác bạn đang nghĩ. Đồng hồ nguồn hoặc timezone cũng có thể sai.
+A newly sent record might carry an old timestamp from its payload. A date remapper might select a different field than you expect. Source clocks or timezones might also be wrong.
 
-Kiểm tra:
+Check:
 
 ```text
-Timestamp tại nguồn.
-Field thời gian sau parsing.
-Timestamp chuẩn của record.
-Khoảng tuyệt đối đang tìm.
-Timezone giao diện.
-Thời điểm nhận hoặc gửi nếu có bằng chứng.
+Source timestamp.
+Parsed time field.
+Record's canonical timestamp.
+Absolute range being searched.
+UI timezone.
+Receive or send time if evidence exists.
 ```
 
-Ví dụ 16:00 theo giờ Việt Nam tương ứng 09:00 UTC. Nếu người dùng nhập 16:00 vào một phạm vi hiểu là UTC, đang tìm thời điểm khác.
+For instance, 16:00 Vietnam time corresponds to 09:00 UTC. Entering 16:00 into a selector interpreted as UTC searches a completely different time.
 
-### Dữ liệu muộn khác timestamp sai
+### Delayed data differs from wrong timestamps
 
-Dữ liệu muộn có thể xuất hiện sau nhưng vẫn mang thời điểm sự kiện gốc. Timestamp sai có thể làm record được đặt vào một khoảng không đúng thực tế.
+Delayed data arrives later yet still carries the true event time. A wrong timestamp places the record in an inaccurate window.
 
-Mở rộng thời gian theo giả thuyết có căn cứ. Không tìm cả tháng trước khi kiểm tra một offset bảy giờ hoặc một field epoch dùng nhầm đơn vị.
+Widen time based on a grounded hypothesis. Do not search an entire month before checking a seven-hour offset or an epoch field using the wrong unit.
 
-Không giả định mọi log muộn đều được tiếp nhận hoặc mọi record cũ có thể được xử lý lại sau khi sửa parser. Kiểm tra giới hạn của luồng thực tế.
+Do not assume all late logs are accepted or that old records can be reprocessed after fixing a parser. Check the actual stream's limits.
 
-## 8. Service, env và status có thể đã đổi trong pipeline
+## 8. Service, env, and status may have changed in the pipeline
 
-Một record đầu vào có `app=checkout`, sau remapping có service `checkout-api`. Một source dùng `env:prod`, còn query dùng `env:production`. Một field `level=ERROR` chưa được ánh xạ thành status error.
+An input record with `app=checkout` may end up with `service:checkout-api` after remapping. A source using `env:prod` clashes with a query using `env:production`. A `level=ERROR` field might not be mapped to `status:error`.
 
-Các trường hợp đó có thể khiến query hẹp không trả kết quả dù record đã có.
+Such mismatches cause narrow queries to return empty even when the record is present.
 
-| Chiều | Điều cần đối chiếu |
+| Dimension | What to compare |
 | --- | --- |
-| Service | Giá trị chuẩn sau pipeline, tên cũ và mốc thay đổi |
-| Env | Tag hay custom attribute, giá trị thực tế |
-| Status | Severity chuẩn hay field level còn ở payload |
-| Request/trace ID | Định dạng, kiểu và việc bảo toàn qua processor |
-| Message | Có bị remap, mask hoặc đổi nội dung không? |
+| `service` | Canonical post-pipeline value, legacy names, and change timestamps |
+| `env` | Tag vs. custom attribute, actual value |
+| `status` | Canonical severity vs. `level` field left in payload |
+| Request/trace ID | Format, type, and preservation across processors |
+| `message` | Was it remapped, masked, or altered? |
 
-Nếu dấu mốc nằm trong message đã bị thay, thử thuộc tính lab được thiết kế để giữ. Nếu cả hai không còn, xem preview cùng fixture và phạm vi xử lý.
+If a marker inside `message` was altered, try a lab attribute designed to stay intact. If neither remains, inspect pipeline previews with fixtures and processing scope.
 
-### Kiểm tra hợp đồng trước khi sửa
+### Check the contract before editing
 
-Query có thể đang dùng tên cũ, hoặc pipeline có thể đang đổi sai. Tìm thấy sự khác biệt chưa tự cho biết bên nào cần sửa. Đối chiếu hợp đồng dịch vụ và mốc triển khai.
+The query might be using an old name, or the pipeline might be transforming it wrong. Finding a mismatch alone does not tell which side needs fixing. Cross-check the service contract and deployment history.
 
-## 9. Index routing và exclusion quyết định tập tìm kiếm
+## 9. Index routing and exclusions determine the searchable set
 
-Logs đã ingest có thể không được giữ trong index đang tìm. Trong mô hình routing logs thông thường, thứ tự index và filter đầu tiên khớp có ý nghĩa.
+Ingested logs may not be kept in the index you are searching. In standard log routing models, index order and the first matching filter matter.
 
-Kiểm tra:
+Check:
 
-- Record sau pipeline có khớp index dự kiến không?
-- Có index rộng phía trước nhận record trước không?
-- Index đích có exclusion áp dụng không?
-- Có hạn mức hoặc điều kiện dừng indexing liên quan không?
-- Cửa sổ retention còn bao phủ record không?
+- Does the post-pipeline record match the expected index?
+- Does a broader preceding index capture the record first?
+- Does the target index have an applicable exclusion filter?
+- Are there relevant quotas or indexing stop conditions?
+- Does the retention window still cover the record?
 
-Không mặc định record bị exclusion ở một index sẽ tiếp tục rơi xuống index khác phía sau.
+Do not assume a record dropped by an exclusion filter in one index falls through to a subsequent index.
 
-### Không index khác chưa ingest
+### Not indexed differs from not ingested
 
-Record có thể đã qua xử lý và vẫn phục vụ những đường khác nếu chúng được cấu hình, như một góc thời gian thực, archive hoặc metrics từ logs.
+A record may have passed processing and still feed other configured paths, such as a real-time view, archive, or log-based metrics.
 
-Tuy nhiên, không được khẳng định có archive hoặc có metric chỉ vì record đã ingest. Cần bằng chứng cấu hình và dữ liệu ở từng đường.
+However, do not assert an archive or metric exists just because a record was ingested. You need configuration and data evidence for each path.
 
-Đổi exclusion để giữ thêm logs có thể tác động chi phí và dữ liệu. Trước hết xác định chính sách hiện tại có đúng mục tiêu không; không bật giữ mọi thứ để thử một vấn đề chưa rõ.
+Changing exclusions to retain more logs affects cost and volume. First verify whether current policy matches intent; never toggle "keep everything" just to hunt down an unclear issue.
 
-## 10. Quyền và phạm vi của người xem
+## 10. Viewer permissions and scope
 
-Hai người có thể mở cùng query nhưng thấy tập dữ liệu khác nhau do organization, index, quyền hoặc state giao diện.
+Two people can run the exact same query and see different datasets due to organization, index, permissions, or UI state.
 
-Kiểm tra:
+Check:
 
-- Người xem có ở đúng organization không?
-- Đang chọn những phạm vi dữ liệu nào?
-- Có quyền đọc index hoặc nguồn cần thiết không?
-- Có các filter cục bộ hoặc lựa chọn nhóm chưa được ghi trong query không?
-- Cột không hiển thị hay record thực sự thiếu field?
+- Is the viewer in the right organization?
+- Which data scopes are selected?
+- Do they have read access to the required indexes or sources?
+- Are local filters or group selections active outside the query string?
+- Is a column hidden or does the record truly lack the field?
 
-Mở đầy đủ record khi kiểm tra nội dung. Một field không có trong cột mặc định chưa phải field bị mất.
+Open full records when inspecting content. A field absent from default columns is not a missing field.
 
-Nếu cần hỗ trợ quyền, cung cấp nhu cầu cùng phạm vi cụ thể cho người phụ trách. Không coi link chia sẻ là cơ chế tự cấp quyền và không mở quyền rộng chỉ để mọi kết quả giống nhau.
+If permission help is needed, provide exact scope and needs to the administrator. Never treat shared links as auto-granting permissions, and do not widen permissions broadly just to make everyone's screen match.
 
-## 11. Dùng góc thời gian thực để thu hẹp khi được hỗ trợ
+## 11. Use a real-time view to narrow down when supported
 
-Một góc quan sát thời gian thực phù hợp có thể giúp kiểm tra record mới đang đi vào luồng, kể cả khi câu hỏi về index chưa được giải quyết.
+An appropriate real-time observation view can verify new records entering the stream, even while index questions remain unresolved.
 
-Trước khi dùng làm bằng chứng, hiểu:
+Before using it as evidence, know:
 
-- Nó hiển thị tập dữ liệu nào?
-- Có giới hạn hoặc chọn lọc nào không?
-- Filter và quyền nào đang áp dụng?
-- Có thể nhận diện đúng probe không?
+- Which dataset does it show?
+- Are limits or sampling active?
+- Which filters and permissions apply?
+- Can you reliably recognize the probe?
 
-Thấy probe ở một góc thời gian thực hỗ trợ việc record tới chặng đó. Nó không chứng minh record đã được lưu để tìm lâu dài.
+Seeing the probe in real time supports that the record reached that stage. It does not prove the record was retained for long-term search.
 
-Không thấy probe ở một màn hình có giới hạn cũng chưa đủ kết luận chưa ingest. Kết hợp với trạng thái collector và những chặng có bằng chứng khác.
+Missing the probe on a capped screen is also not enough to conclude non-ingestion. Combine with collector status and evidence from other stages.
 
-## 12. Tạo một probe nhỏ trong nguồn lab đã cấu hình
+## 12. Create a small probe in a configured lab source
 
-Nếu có nguồn file lab được phép và kỳ vọng được giữ, ví dụ PowerShell sau tạo một record mới. Đổi đường dẫn cho đúng nguồn lab thực tế; không dùng file production.
+If an authorized lab file source exists and is expected to be retained, the following PowerShell example appends one new record. Update the path to match the actual lab source; never use production files.
 
 ```powershell
 $labLogPath = 'C:\lab\logs\app.log'
 if (-not (Test-Path -LiteralPath $labLogPath)) {
-    throw 'Can chon tep lab da duoc cau hinh cho Agent.'
+    throw 'Must select a lab file configured for the Agent.'
 }
 
 $probe = [ordered]@{
@@ -264,141 +264,141 @@ $line = $probe | ConvertTo-Json -Compress
 )
 ```
 
-Probe không chứa secret. Dấu mốc xuất hiện trong message và một thuộc tính để dễ kiểm tra các lớp xử lý.
+The probe contains no secrets. The marker appears in both `message` and an attribute to easily inspect processing layers.
 
-### Những điều phải biết trước khi đánh giá
+### What to know before evaluating
 
-- Path host có được Agent nhìn thấy theo cấu hình không?
-- Source đã sẵn sàng đọc record mới chưa?
-- Pipeline có giữ hoặc biến đổi dấu mốc thế nào?
-- Record info lab này có thuộc chính sách index mong muốn không?
-- Khoảng chờ dự kiến gồm thu thập, flush, chuyển tiếp và truy vấn là gì?
+- Can the Agent see that host path per configuration?
+- Is the source ready to read new records?
+- How does the pipeline preserve or transform the marker?
+- Does this lab `info` record match the intended index policy?
+- What expected latency covers collection, flush, forwarding, and querying?
 
-Nếu chính sách loại record này, việc không tìm thấy có thể đúng thiết kế. Chọn phép thử tương ứng hoặc ghi kết luận đó; không giả định mọi probe phải qua mọi index.
+If policy drops this record, not finding it may be by design. Pick a matching test or record that conclusion; do not assume every probe passes every index.
 
-## 13. Ghi bằng chứng ở từng chặng của probe
+## 13. Record evidence at each stage of the probe
 
-| Chặng | Bằng chứng muốn có | Nếu chưa có |
+| Stage | Evidence wanted | If missing |
 | --- | --- | --- |
-| Nguồn | Dòng có dấu mốc, timestamp và newline | Kiểm tra cách ghi cùng path |
-| Agent đọc | Nguồn hoạt động, không lỗi liên quan, thông tin nhận theo phạm vi | Kiểm tra quyền, filter, rotation hoặc multiline |
-| Chuyển tiếp | Không có lỗi mới trong cửa sổ, bằng chứng gửi phù hợp | Kiểm tra mạng, key, site và queue |
-| Xử lý | Fixture hoặc record cho thấy field sau pipeline | Kiểm tra parser, remapper và dấu mốc bị đổi |
-| Index | Routing cùng chính sách giữ đúng | Kiểm tra thứ tự, exclusion, hạn mức và retention |
-| Tìm kiếm | Probe tìm được bằng query và thời gian rõ | Kiểm tra quyền, phạm vi và state |
+| Source | Line with marker, timestamp, and newline | Check write method and path |
+| Agent read | Active source, no related errors, scoped read activity | Check permissions, filters, rotation, or multi-line |
+| Forwarding | No new errors in window, matching send evidence | Check network, key, site, and queue |
+| Processing | Fixture or record showing post-pipeline fields | Check parser, remapper, and shifted timestamps |
+| Index | Matching routing and retention policy | Check order, exclusions, quotas, and retention |
+| Search | Probe found with explicit query and time | Check permissions, scope, and UI state |
 
-Một số bước chỉ có bằng chứng gián tiếp trong môi trường của bạn. Ghi rõ thay vì trình bày như đã quan sát trực tiếp từng record ở mọi chặng.
+Some steps only offer indirect evidence in your environment. Note that clearly rather than presenting them as direct observation of every record at every stage.
 
-Đừng lặp gửi hàng nghìn probe để bù cho thiếu bằng chứng. Một record có dấu mốc và thời điểm rõ thường đủ để chọn bước kiểm tra kế tiếp.
+Do not spam thousands of probes to compensate for missing evidence. One record with a clear marker and timestamp usually suffices to pick the next check.
 
-## 14. Ba kết quả khác nhau cần hành động khác nhau
+## 14. Three different outcomes requiring different actions
 
-### Tìm thấy sau khi bỏ filter service
+### Found after removing the service filter
 
-Record đã được remap sang service mới. Đối chiếu xem đổi tên có chủ đích không, rồi cập nhật query hoặc sửa pipeline theo hợp đồng.
+The record was remapped to a new `service`. Check whether the rename was intentional, then update the query or fix the pipeline per contract.
 
-Không cần gửi lại file chỉ để thay một query cũ.
+No need to resend files just to fix an outdated query.
 
-### Có bằng chứng ingest nhưng index loại đúng chính sách
+### Ingestion evidence exists, but index drops it per policy
 
-Đây có thể là hành vi được thiết kế. Nếu nhu cầu điều tra cần giữ loại record đó, đánh giá lại phạm vi lưu với người phụ trách và tác động dữ liệu cùng chi phí.
+This may be intended behavior. If investigations require keeping that record type, review retention scope with owners along with data and cost impact.
 
-Không gọi việc không được index là lỗi Agent khi bằng chứng cho thấy đường gửi hoạt động.
+Do not call non-indexing an Agent bug when evidence shows the send path works.
 
-### Agent chưa đọc record mục tiêu
+### Agent has not read the target record
 
-Bộ đếm gửi toàn Agent phản ánh nguồn khác. Tập trung vào path, quyền, filter, node hoặc trạng thái file của nguồn mục tiêu.
+Global Agent send counters reflect other sources. Focus on the target source's path, permissions, filters, node, or file state.
 
-Không sửa index để giải quyết record chưa tới ingestion.
+Do not edit indexes to solve a record that never reached ingestion.
 
-## 15. Tránh những hành động làm mất dấu vết
+## 15. Avoid actions that erase tracks
 
-Trước khi đã có giả thuyết rõ, hạn chế những thay đổi làm khó đối chiếu:
+Before having a clear hypothesis, avoid changes that hinder reconciliation:
 
-- Restart liên tục mà không giữ mốc cùng lỗi hiện tại.
-- Xóa trạng thái đọc hoặc offset để thử lại.
-- Gửi lại cả file lớn.
-- Đổi nhiều lớp collector, pipeline và index cùng lúc.
-- Bật giữ mọi logs hoặc tắt các chính sách rộng chỉ để tìm một record.
+- Repeatedly restarting without preserving current timestamps and errors.
+- Clearing read state or offsets to retry.
+- Resending an entire large file.
+- Changing collector, pipeline, and index layers simultaneously.
+- Enabling "retain all logs" or disabling broad policies just to find one record.
 
-Những hành động đó có thể tạo trùng, tăng chi phí, thay bộ đếm hoặc làm lịch sử khó giải thích.
+Such actions can create duplicates, inflate costs, reset counters, or make history hard to explain.
 
-Khi cần thay đổi để sửa, ghi phạm vi, lý do và tiêu chí xác nhận. Sau đó dùng dữ liệu mới để kiểm tra, đồng thời giữ rõ phần lịch sử có thể thiếu.
+When making a fix, record scope, reason, and verification criteria. Then use new data to validate while documenting which historical gap may remain.
 
-## 16. Xác nhận phục hồi và giới hạn dữ liệu cũ
+## 16. Verify recovery and old-data boundaries
 
-Sau sửa, kiểm tra:
+After fixing, check:
 
-- Record mới của đúng nguồn được đọc.
-- Service, env, status và timestamp đúng.
-- Query dự kiến tìm được với quyền phù hợp.
-- Index cùng chính sách lưu đáp ứng thiết kế.
-- Lỗi hoặc backlog mới không tiếp diễn trong phạm vi cần theo dõi.
+- New records from the exact source are read.
+- `service`, `env`, `status`, and timestamp are accurate.
+- Expected query finds them under proper permissions.
+- Index and retention policy match design.
+- New errors or backlogs do not persist in the monitored window.
 
-Một probe mới tới nơi không chứng minh mọi record cũ đã được gửi bù. Dữ liệu bị loại tại nguồn, vượt giới hạn đệm hoặc chưa từng được archive có thể không còn để khôi phục qua cơ chế phía sau.
+A new probe arriving does not prove old records were backfilled. Data dropped at source, exceeding buffer limits, or never archived may no longer exist to recover downstream.
 
-Thay parser hoặc filter không tự viết lại mọi lịch sử. Nếu có yêu cầu đọc lại, xác định nguồn còn giữ, chức năng hỗ trợ và tác động trước khi thực hiện theo quy trình.
+Editing parsers or filters does not rewrite all history automatically. If re-reading is requested, check source retention, supported features, and impact before acting per procedure.
 
-## 17. Chuẩn bị gói bằng chứng cho người hỗ trợ
+## 17. Prepare an evidence package for support
 
-Một báo cáo có thể gồm:
+A report can include:
 
 ```text
-Câu hỏi và record mục tiêu:
-Service / env / source dự kiến:
-Nguồn file, container hoặc pod:
-Agent và phiên bản:
+Question and target record:
+Expected service / env / source:
+File, container, or pod origin:
+Agent and version:
 Site / organization:
 
-Thời điểm nguồn và múi giờ:
-Khoảng query tuyệt đối:
-Query cùng phạm vi dữ liệu:
+Source timestamp and timezone:
+Absolute query range:
+Query and data scope:
 
-Bằng chứng nguồn có record:
-Bằng chứng Agent đọc và gửi, kèm phạm vi bộ đếm:
-Lỗi mới trong cửa sổ:
-Field sau pipeline hoặc fixture đại diện:
-Index routing / exclusion / retention đã kiểm tra:
-Quyền và state của người xem:
+Evidence record exists at source:
+Evidence Agent read and sent, with counter scope:
+New errors in window:
+Post-pipeline fields or representative fixture:
+Index routing / exclusion / retention checked:
+Viewer permissions and UI state:
 
-Chặng cuối đã xác nhận:
-Điều còn chưa biết:
-Thay đổi đã thử và kết quả:
-Probe mới có tới hay không:
-Khoảng dữ liệu cũ có thể thiếu:
+Last confirmed stage:
+Unknowns remaining:
+Changes tried and outcomes:
+Whether a new probe arrived:
+Old data range that may be missing:
 ```
 
-Không gửi API key, token hoặc payload nhạy cảm. Nếu che fixture, giữ đủ cấu trúc và loại ký tự để tái hiện vấn đề parsing, đồng thời nói rõ những phần đã được thay bằng dữ liệu giả.
+Do not send API keys, tokens, or sensitive payloads. If redacting a fixture, preserve enough structure and character types to reproduce parsing issues, and state clearly what was replaced with dummy values.
 
-Nêu câu hỏi cần xác nhận tiếp. “Chưa xác nhận index có giữ record này” giúp xử lý hơn một kết luận chung rằng “Datadog mất logs”.
+State the next question to confirm. "Have not confirmed whether index retains this record" is far more actionable than a blanket claim that "Datadog lost logs."
 
-## 18. Bài tập thực hành tư duy
+## 18. Thought exercise
 
-Một Agent có tổng logs gửi tăng. Record mục tiêu thuộc pod vừa chuyển node. Query dùng service cũ, status error và 15 phút gần nhất. Payload có timestamp trước đó hai giờ. Organization còn có index exclusion cho một số loại record.
+An Agent's total logs-sent counter is rising. The target record belongs to a Pod that just moved nodes. The query uses the old `service`, `status:error`, and last 15 minutes. The payload carries a timestamp from two hours earlier. The organization also has index exclusions for certain record types.
 
-Hãy lập thứ tự kiểm tra:
+Order the checks:
 
-1. Bằng chứng tổng logs gửi còn thiếu điều gì về record mục tiêu?
-2. Làm sao chọn đúng Agent cùng nguồn sau khi pod chuyển node?
-3. Nên bắt đầu tìm dấu mốc với những điều kiện nào?
-4. Cần đối chiếu timestamp và timezone ra sao?
-5. Nếu record được tìm với service mới, cần xác định gì trước khi sửa query hoặc pipeline?
-6. Khi nào kiểm tra index exclusion và quyền?
-7. Vì sao không nên gửi lại cả file ngay?
-8. Một probe mới thành công cho phép kết luận gì về hiện tại và chưa kết luận gì về lịch sử?
+1. What does the total logs-sent evidence still fail to prove about the target record?
+2. How do you pick the right Agent and source after the Pod moved nodes?
+3. With which conditions should you start searching for the marker?
+4. How should you check timestamp and timezone?
+5. If the record is found under a new `service`, what must you verify before editing the query or pipeline?
+6. When do you check index exclusions and permissions?
+7. Why should you not immediately resend the entire file?
+8. What does a successful new probe let you conclude about the present, and what does it not conclude about history?
 
-Bài làm đạt yêu cầu khi xác nhận từng chặng, không dùng bộ đếm tổng làm bằng chứng một-một và phân biệt query không khớp với dữ liệu chưa được thu.
+Your answer meets expectations when it verifies stage by stage, avoids using global counters as 1-to-1 proof, and separates query mismatches from uncollected data.
 
-## 19. Tự kiểm tra
+## 19. Self-check
 
-1. “Agent đã gửi” cần được gắn với phạm vi và thời gian như thế nào?
-2. Vì sao key hợp lệ chưa chứng minh dữ liệu vào đúng organization?
-3. Field sau pipeline có thể làm query cũ không khớp ra sao?
-4. Dữ liệu tới muộn khác timestamp được hiểu sai như thế nào?
-5. Index exclusion khác loại tại collector ở khả năng tìm và phục hồi nào?
-6. Quyền cùng state giao diện có thể làm hai người thấy kết quả khác ra sao?
-7. Probe cần có những điều kiện gì để kết quả có ý nghĩa?
-8. Những thay đổi nào có thể làm mất dấu vết khi đang điều tra?
-9. Bằng chứng nào xác nhận đường hiện tại đã phục hồi mà không khẳng định quá mức về dữ liệu cũ?
+1. How must "Agent sent" be tied to scope and time?
+2. Why does a valid key not prove data went to the right organization?
+3. How can post-pipeline fields cause an old query to miss?
+4. How does delayed data differ from a misinterpreted timestamp?
+5. How do index exclusions differ from collector drops in searchability and recovery?
+6. How can permissions and UI state make two people see different results?
+7. What conditions does a probe need for meaningful results?
+8. Which changes can erase investigative tracks mid-troubleshooting?
+9. What evidence confirms the current path recovered without overclaiming about old data?
 
-Hãy trả lời bằng record mục tiêu, query tuyệt đối và chặng cuối đã có bằng chứng. Điều tra có hiệu quả khi bạn biết chính xác nơi record mất dấu hoặc điều kiện nào làm nó nằm ngoài tập đang xem.
+Answer with a target record, an absolute query, and the last stage with evidence. Investigation works best when you know exactly where a record lost its trail or which condition kept it outside the active view.

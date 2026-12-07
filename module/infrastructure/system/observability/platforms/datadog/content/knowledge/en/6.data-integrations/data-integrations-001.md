@@ -1,398 +1,398 @@
-# Phân biệt Agent-based, API-based và cloud integration
+# Distinguishing Agent-based, API-based, and Cloud Integrations
 
-Một hệ thống dùng Datadog có thể nhận metrics từ Agent trên máy, dữ liệu từ API của một dịch vụ bên ngoài và metadata từ nhà cung cấp cloud. Những đường tích hợp này khác nhau về vị trí bộ thu thập, quyền truy cập, nhịp cập nhật và loại bằng chứng có thể cung cấp.
+A system using Datadog can receive metrics from an Agent on a machine, data from an external service's API, and metadata from a cloud provider. These integration paths differ in collector location, access permissions, update cadence, and the types of evidence they can provide.
 
-Ba tên gọi Agent-based, API-based và cloud integration không tạo thành ba nhóm hoàn toàn tách biệt. Agent-based nhấn mạnh nơi thành phần thu thập chạy; API-based nhấn mạnh cơ chế giao tiếp; cloud integration nhấn mạnh miền nguồn dữ liệu. Một Agent check có thể gọi API, và một tích hợp cloud thường dùng API hoặc cơ chế chuyển tiếp của cloud.
+The three labels—Agent-based, API-based, and cloud integration—do not form three completely separate groups. Agent-based emphasizes where the collection component runs; API-based emphasizes the communication mechanism; cloud integration emphasizes the data source domain. An Agent check can call an API, and a cloud integration often uses a cloud API or forwarding mechanism.
 
-Hiểu các góc phân loại giúp chọn đường thu thập phù hợp, không kỳ vọng một tích hợp tự cung cấp mọi tín hiệu và không bỏ sót một chặng khi chẩn đoán dữ liệu thiếu.
+Understanding these classification angles helps you choose the right collection path, avoid expecting a single integration to provide every signal on its own, and avoid missing a hop when diagnosing missing data.
 
-## 1. Bắt đầu từ ba câu hỏi
+## 1. Start with three questions
 
-Trước khi chọn tên loại tích hợp, hãy hỏi:
+Before choosing an integration category name, ask:
 
-1. **Dữ liệu cần lấy nằm ở đâu?** Bên trong host, trong ứng dụng, ở một API quản lý hay trong luồng sự kiện/log của nền tảng?
-2. **Thành phần nào đọc hoặc nhận dữ liệu?** Agent, collector riêng, thành phần tích hợp của Datadog hay dịch vụ chuyển tiếp?
-3. **Đường dữ liệu đi theo hướng nào?** Được kéo theo lịch, được đẩy khi phát sinh hay qua nhiều bước kết hợp?
+1. **Where does the needed data reside?** Inside the host, inside the application, in a managed API, or in a platform event/log stream?
+2. **Which component reads or receives the data?** The Agent, a separate collector, a Datadog integration component, or a forwarding service?
+3. **Which direction does the data path follow?** Pulled on a schedule, pushed on occurrence, or through a multi-step combination?
 
-Ví dụ:
+Examples:
 
 ```text
-CPU của tiến trình Java
-  → nguồn nằm trong môi trường chạy tiến trình
-  → cần thành phần có khả năng đo ở phạm vi đó
+CPU of a Java process
+  → source resides in the process runtime environment
+  → needs a component capable of measuring at that scope
 
-Trạng thái một tài nguyên cloud
-  → nguồn có thể là API/metrics của nhà cung cấp
-  → cần tích hợp và quyền cloud phù hợp
+Status of a cloud resource
+  → source may be the provider's API/metrics
+  → needs an appropriate cloud integration and permissions
 
-Một span của request checkout
-  → nguồn là quá trình thực thi ứng dụng
-  → cần instrumentation hoặc cơ chế tracing tương ứng
+A span of a checkout request
+  → source is application execution
+  → needs instrumentation or a corresponding tracing mechanism
 ```
 
-Có tên một integration trong giao diện không tự chứng minh nguồn đã phát dữ liệu, quyền đã được cấp hoặc mọi loại tín hiệu đã được bật.
+Having an integration name in the UI does not by itself prove the source has emitted data, permissions have been granted, or all signal types have been enabled.
 
 ## 2. Agent-based integration
 
-### 2.1. Cơ chế chính
+### 2.1. Core mechanism
 
-Trong tích hợp dựa trên Agent, Datadog Agent hoặc thành phần thuộc triển khai Agent thực hiện việc thu thập/tiếp nhận và gửi dữ liệu đến Datadog.
+In an Agent-based integration, the Datadog Agent or a component belonging to the Agent deployment performs collection/ingestion and sends data to Datadog.
 
 ```mermaid
 flowchart LR
-    S[Nguồn: OS, ứng dụng, database, file log] --> A[Datadog Agent và integration/check]
+    S[Source: OS, application, database, log files] --> A[Datadog Agent and integration/check]
     A --> D[Datadog]
 ```
 
-Nguồn có thể ở cùng máy hoặc được Agent truy cập qua mạng. Agent-based không có nghĩa mọi mục tiêu phải nằm trên chính host cài Agent.
+The source can be on the same machine or accessed by the Agent over the network. Agent-based does not mean every target must reside on the exact host where the Agent is installed.
 
-Các ví dụ chức năng gồm:
+Functional examples include:
 
-- Đo dữ liệu host hoặc container.
-- Chạy check đến database, cache, hàng đợi hoặc HTTP endpoint được hỗ trợ.
-- Đọc file hoặc nguồn logs được cấu hình.
-- Nhận custom metrics qua DogStatsD.
-- Nhận dữ liệu tracing từ instrumentation theo cách triển khai được hỗ trợ.
+- Measuring host or container data.
+- Running checks against a supported database, cache, queue, or HTTP endpoint.
+- Reading configured log files or log sources.
+- Receiving custom metrics via DogStatsD.
+- Receiving tracing data from instrumentation according to a supported deployment model.
 
-### 2.2. Điều phải chuẩn bị
+### 2.2. What must be prepared
 
-| Thành phần | Cần xác nhận |
+| Component | Must verify |
 | --- | --- |
-| Agent | Được cài, chạy và quản lý phiên bản/cấu hình đúng |
-| Integration/check | Có trong môi trường hoặc được cài theo yêu cầu |
-| Nguồn | Đã bật endpoint/chức năng cần thu thập |
-| Quyền cục bộ hoặc từ xa | Agent đọc được file, socket, endpoint hoặc dữ liệu cần thiết |
-| Mạng đến nguồn | Địa chỉ và cổng đúng từ vị trí Agent |
-| Mạng đi Datadog | Site, xác thực, proxy/TLS và endpoint tương ứng hoạt động |
-| Ngữ cảnh | Host/container/service/env hoặc tag phù hợp |
+| Agent | Installed, running, and managed with the right version/configuration |
+| Integration/check | Present in the environment or installed as required |
+| Source | Required endpoint/feature to collect from is enabled |
+| Local or remote permissions | Agent can read the required files, sockets, endpoints, or data |
+| Network to source | Correct address and port from the Agent's location |
+| Network to Datadog | Site, authentication, proxy/TLS, and corresponding endpoints work |
+| Context | Appropriate host/container/service/env or tags |
 
-Một Agent đang chạy không chứng minh check database đã kết nối được. Một check chạy được cũng chưa chứng minh dữ liệu đã đến đúng organization.
+A running Agent does not prove a database check has connected successfully. A working check also does not yet prove data has arrived in the right organization.
 
-### 2.3. Điểm mạnh và giới hạn
+### 2.3. Strengths and limitations
 
-Agent có thể quan sát gần workload, cung cấp dữ liệu mà API quản lý bên ngoài không có và dùng metadata của môi trường để làm giàu ngữ cảnh. Nó phù hợp với những nguồn cần đọc cục bộ hoặc giao tiếp từ mạng nội bộ.
+The Agent can observe close to the workload, provide data that external managed APIs do not expose, and use environment metadata to enrich context. It fits sources that require local reads or communication from an internal network.
 
-Đổi lại, Agent là một thành phần phải vận hành: cài đặt, quyền, tài nguyên, mạng, cấu hình và nâng cấp. Trong môi trường tài nguyên ngắn hạn, cần thiết kế để nguồn kịp phát dữ liệu trước khi kết thúc.
+In return, the Agent is a component that must be operated: installation, permissions, resources, networking, configuration, and upgrades. In ephemeral resource environments, you need to design so the source can emit data before terminating.
 
-Agent cũng không tự tạo mọi dữ liệu nghiệp vụ. Muốn có metric “đơn hàng đã thanh toán” hoặc span cho một đoạn nghiệp vụ tùy chỉnh, nguồn ứng dụng cần phát thông tin hoặc được instrument phù hợp.
+The Agent also does not automatically generate all business data. To get an "order paid" metric or a span for a custom business step, the application source must emit the information or be appropriately instrumented.
 
 ## 3. API-based integration
 
-### 3.1. API là phương thức giao tiếp
+### 3.1. API as a communication method
 
-API-based có thể xuất hiện theo nhiều hướng. Hai mô hình quan trọng là kéo dữ liệu từ API nguồn và đẩy dữ liệu vào API tiếp nhận.
+API-based can appear in multiple directions. Two important models are pulling data from a source API and pushing data to an intake API.
 
-**Kéo từ API nguồn:**
-
-```text
-Thành phần tích hợp/collector
-  → gọi API của dịch vụ nguồn
-  → đọc, chuyển đổi dữ liệu
-  → gửi hoặc đưa dữ liệu vào Datadog
-```
-
-**Đẩy vào API tiếp nhận:**
+**Pulling from a source API:**
 
 ```text
-Ứng dụng hoặc hệ thống ngoài
-  → tạo payload
-  → gọi API tiếp nhận được hỗ trợ
-  → Datadog xử lý dữ liệu
+Integration/collector component
+  → calls the source service API
+  → reads and transforms data
+  → sends or ingests data into Datadog
 ```
 
-Thành phần collector có thể chạy trong nền tảng Datadog, trong Agent hoặc trong hạ tầng của tổ chức tùy tích hợp. Vì vậy, cần đọc đường đi thực tế thay vì dùng từ API-based để kết luận “không có thành phần nào phải vận hành”.
+**Pushing to an intake API:**
 
-### 3.2. Quyền tại hai phía khác nhau
+```text
+External application or system
+  → builds payload
+  → calls a supported intake API
+  → Datadog processes data
+```
 
-Một đường API có thể liên quan đến:
+The collector component may run inside the Datadog platform, inside the Agent, or in the organization's infrastructure depending on the integration. Therefore, you must trace the actual data path rather than using the term API-based to conclude "there is no component to operate".
 
-- Quyền đọc dữ liệu của hệ thống nguồn.
-- Quyền gửi hoặc thực hiện hành động ở Datadog.
+### 3.2. Permissions on two different sides
 
-API key Datadog không tự cấp quyền đọc dữ liệu cloud hay một dịch vụ SaaS. Token nguồn cũng không tự là thông tin xác thực hợp lệ để gửi dữ liệu vào mọi endpoint Datadog.
+An API path may involve:
 
-Cần xác định đúng loại thông tin xác thực theo API và thao tác. Quản lý chúng bằng cơ chế bí mật phù hợp, không đặt giá trị thật trong ví dụ, logs hoặc repository.
+- Permission to read data from the source system.
+- Permission to send or perform actions in Datadog.
 
-### 3.3. Những đặc điểm cần hiểu
+A Datadog API key does not automatically grant permission to read cloud data or a SaaS service. A source token is also not automatically a valid credential for sending data to every Datadog endpoint.
 
-| Đặc điểm | Câu hỏi cần trả lời |
+You must identify the exact credential type for each API and operation. Manage them using an appropriate secrets mechanism, and do not place real values in examples, logs, or repositories.
+
+### 3.3. Characteristics to understand
+
+| Characteristic | Question to answer |
 | --- | --- |
-| Lịch kéo dữ liệu | Bao lâu gọi API, dữ liệu nguồn được cập nhật khi nào? |
-| Phân trang | Có đọc hết những trang cần thiết không? |
-| Rate limit | Khi bị giới hạn thì chờ, retry hay bỏ dữ liệu thế nào? |
-| Timestamp | Dùng thời điểm sự kiện nguồn hay thời điểm API được gọi? |
-| Khoảng truy vấn | Có chồng lấn hoặc bỏ sót giữa các lần lấy không? |
-| Retry | Có thể tạo bản sao không, cơ chế xử lý là gì? |
-| Schema và đơn vị | Giá trị được chuyển đổi đúng kiểu và ý nghĩa không? |
-| Phạm vi quyền | Tài nguyên hoặc dữ liệu nào thực sự được phép đọc? |
+| Pull schedule | How often is the API called, and when is source data updated? |
+| Pagination | Are all necessary pages being read? |
+| Rate limits | When throttled, how are waiting, retrying, or dropping data handled? |
+| Timestamp | Is the source event timestamp used or the API call timestamp? |
+| Query window | Is there overlap or gap between fetches? |
+| Retries | Can duplicates be created, and what is the handling mechanism? |
+| Schema and units | Are values converted to the right type and meaning? |
+| Permission scope | Which resources or data are actually permitted to be read? |
 
-Một API trả thành công có thể chỉ chứa một phần tài nguyên do quyền hoặc bộ lọc. Không dùng HTTP thành công làm bằng chứng đã thu đủ toàn bộ phạm vi mong muốn.
+An API returning success may contain only part of the resources due to permissions or filters. Do not use HTTP success as proof that the entire desired scope was collected.
 
-### 3.4. Khi nào API-based hữu ích?
+### 3.4. When is API-based useful?
 
-Các tình huống điển hình gồm dịch vụ được quản lý bên ngoài, hệ thống có API thống kê chính thức hoặc ứng dụng cần gửi dữ liệu theo API được hỗ trợ. Nó cũng phù hợp khi không thể hoặc không cần cài Agent tại nguồn.
+Typical scenarios include externally managed services, systems with an official statistics API, or applications that need to send data via a supported API. It is also suitable when you cannot or do not need to install an Agent at the source.
 
-Giới hạn nằm ở dữ liệu API cung cấp. Nếu API chỉ có số liệu tổng hợp theo khoảng, tích hợp không thể tái tạo chi tiết bên trong từng request chưa từng được nguồn cung cấp.
+The limitation lies in what the API provides. If the API only offers interval-aggregated numbers, the integration cannot reconstruct per-request details that the source never provided.
 
 ## 4. Cloud integration
 
-### 4.1. Tích hợp theo miền nhà cung cấp cloud
+### 4.1. Integration by cloud provider domain
 
-Cloud integration kết nối Datadog với tài nguyên và dữ liệu của nền tảng cloud. Nó có thể giúp nhận metrics, sự kiện, metadata hoặc các loại dữ liệu khác theo khả năng và cấu hình của tích hợp.
+A cloud integration connects Datadog with resources and data from a cloud platform. It can help receive metrics, events, metadata, or other data types according to the integration's capabilities and configuration.
 
 ```mermaid
 flowchart LR
-    C[Nền tảng cloud] --> M[API metrics và metadata]
-    C --> L[Luồng logs hoặc sự kiện]
-    M --> I[Tích hợp cloud/collector được cấu hình]
-    L --> F[Cơ chế chuyển tiếp phù hợp]
+    C[Cloud platform] --> M[Metrics and metadata APIs]
+    C --> L[Log or event streams]
+    M --> I[Configured cloud integration/collector]
+    L --> F[Appropriate forwarding mechanism]
     I --> D[Datadog]
     F --> D
 ```
 
-Không phải mọi dữ liệu cloud đi qua một API duy nhất hoặc tự được thu ngay khi kết nối account. Logs có thể cần cấu hình chuyển tiếp riêng; các loại dữ liệu bổ sung có thể cần quyền, nguồn hoặc tính năng riêng.
+Not all cloud data goes through a single API or is automatically collected as soon as an account is connected. Logs may require separate forwarding configuration; additional data types may require separate permissions, sources, or features.
 
-### 4.2. Cloud integration thường dùng API, nhưng không chỉ có API
+### 4.2. Cloud integrations often use APIs, but not only APIs
 
-Quyền cloud, API metrics, cơ chế subscription, streaming hoặc forwarder có thể cùng tham gia. Từng nhà cung cấp và từng loại nguồn có cách triển khai khác nhau.
+Cloud permissions, metrics APIs, subscription mechanisms, streaming, or forwarders may participate together. Each provider and source type has a different implementation.
 
-Vì vậy, phân loại cloud integration giúp biết nguồn thuộc cloud, còn bản đồ dữ liệu vẫn cần cho biết ai kéo/đẩy, chạy ở đâu và đi qua những chặng nào.
+Therefore, the cloud integration label tells you the source belongs to the cloud, while the data map still needs to show who pulls/pushes, where it runs, and which hops it passes through.
 
-### 4.3. Ranh giới tài khoản và tài nguyên
+### 4.3. Account and resource boundaries
 
-Cần xác định:
+You need to determine:
 
-- Cloud account, project hoặc subscription nào được kết nối.
-- Region và loại tài nguyên nào thuộc phạm vi.
-- Vai trò hoặc thông tin xác thực được sử dụng.
-- Quyền đọc metrics, metadata, logs hoặc sự kiện cần thiết.
-- Những bộ lọc chọn hoặc loại tài nguyên.
-- Organization/site Datadog nhận dữ liệu.
+- Which cloud account, project, or subscription is connected.
+- Which regions and resource types are in scope.
+- Which role or credentials are used.
+- Permissions to read the required metrics, metadata, logs, or events.
+- Filters that include or exclude resources.
+- The Datadog organization/site receiving the data.
 
-Một tích hợp có quyền đọc một loại tài nguyên chưa chắc có quyền đọc loại khác. Có metadata của VM cũng chưa chứng minh đã nhận mọi metric của hệ điều hành trong VM đó.
+An integration with permission to read one resource type does not necessarily have permission to read another. Having VM metadata also does not prove you have received every OS metric inside that VM.
 
-### 4.4. Độ trễ dữ liệu cloud
+### 4.4. Cloud data latency
 
-Dữ liệu cloud có thể có nhịp công bố và độ phân giải riêng. Một metric được nhà cung cấp tổng hợp theo khoảng không nên được kỳ vọng có cùng độ chi tiết với một phép đo cục bộ có nhịp khác.
+Cloud data can have its own publication cadence and resolution. A metric aggregated by the provider over an interval should not be expected to have the same granularity as a local measurement at a different cadence.
 
-Khi tạo dashboard hoặc monitor, kiểm tra đơn vị, kiểu thống kê, cửa sổ và độ trễ quan sát thực tế. Một cửa sổ đánh giá quá sát hiện tại có thể chưa có dữ liệu đầy đủ dù tích hợp không bị lỗi.
+When creating dashboards or monitors, verify units, statistic types, windows, and actual observed latency. An evaluation window set too close to the present may not yet have complete data even when the integration has no errors.
 
-### 4.5. Agent trên cloud và cloud integration bổ sung cho nhau
+### 4.5. Agent on cloud and cloud integration complement each other
 
-Một VM cloud có thể được quan sát bằng cả Agent và tích hợp cloud:
+A cloud VM can be observed by both the Agent and a cloud integration:
 
 ```text
-VM cloud
-├─ Dữ liệu hệ điều hành/tiến trình → Agent
-└─ Dữ liệu/metadata từ nhà cung cấp → cloud integration
+Cloud VM
+├─ OS/process data → Agent
+└─ Provider data/metadata → cloud integration
 ```
 
-Hai nguồn có thể cùng mô tả CPU nhưng khác phạm vi, đơn vị hoặc cách tổng hợp. Bộ nhớ bên trong guest OS không nên được mặc định có sẵn trong mọi bộ metrics cloud mặc định.
+Both sources may describe CPU yet differ in scope, units, or aggregation method. Memory inside the guest OS should not be assumed available in all default cloud metric sets.
 
-Cần hiểu điểm giao nhau và khoảng trống để tránh coi một nguồn là thay thế hoàn toàn nguồn còn lại.
+Understand the overlap and gaps to avoid treating one source as a complete replacement for the other.
 
-## 5. So sánh ba góc nhìn
+## 5. Comparing the three perspectives
 
-| Tiêu chí | Agent-based | API-based | Cloud integration |
+| Criterion | Agent-based | API-based | Cloud integration |
 | --- | --- | --- | --- |
-| Nhấn mạnh điều gì? | Thành phần Agent thu thập/tiếp nhận | Cách giao tiếp qua API | Nguồn và hệ sinh thái cloud |
-| Bộ thu thập ở đâu? | Trong phạm vi triển khai Agent | Tùy tích hợp: Datadog, Agent hoặc collector riêng | Tùy loại dữ liệu và nhà cung cấp |
-| Quyền thường cần | Đọc nguồn cục bộ/từ xa và gửi dữ liệu | Quyền API nguồn hoặc API tiếp nhận | Quyền cloud theo tài khoản/tài nguyên và loại dữ liệu |
-| Nhịp dữ liệu | Theo check, nguồn phát hoặc cấu hình | Theo poll/push và giới hạn API | Theo nhịp nguồn cloud cùng đường thu thập |
-| Dữ liệu gần runtime | Có thể có khi nguồn và tích hợp hỗ trợ | Chỉ khi API cung cấp hoặc nguồn chủ động gửi | Không tự có mọi chi tiết trong tiến trình |
-| Thành phần phải vận hành | Agent và cấu hình liên quan | Tùy nơi collector chạy | Tích hợp, quyền và có thể cả thành phần chuyển tiếp |
-| Có thể giao nhau không? | Có, check có thể gọi API | Có, API có thể là của cloud | Có, thường dùng API và có thể kết hợp Agent |
+| What does it emphasize? | Agent component collecting/ingesting | Communication method via API | Cloud source and ecosystem |
+| Where is the collector? | Within the Agent deployment scope | Depends on integration: Datadog, Agent, or separate collector | Depends on data type and provider |
+| Typical permissions needed | Read local/remote sources and send data | Source API or intake API permissions | Cloud permissions per account/resource and data type |
+| Data cadence | By check, source emission, or config | By poll/push and API limits | By cloud source cadence and collection path |
+| Near-runtime data | Possible when supported by source and integration | Only if API provides it or source actively sends it | Does not automatically include all in-process details |
+| Components to operate | Agent and related configuration | Depends on where the collector runs | Integration, permissions, and possibly forwarding components |
+| Can they overlap? | Yes, a check can call an API | Yes, the API can belong to a cloud | Yes, often uses APIs and can combine with Agent |
 
-Mục đích của bảng là giúp hỏi đúng câu hỏi, không dùng để gắn mỗi nguồn vào duy nhất một ô.
+The purpose of this table is to help ask the right questions, not to force every source into a single box.
 
-## 6. Chọn đường tích hợp theo tín hiệu cần trả lời
+## 6. Choosing an integration path by the signal needed
 
-### 6.1. Muốn biết sức khỏe của host hoặc tiến trình
+### 6.1. Wanting to know host or process health
 
-Nếu câu hỏi là CPU, bộ nhớ tiến trình, filesystem hoặc dữ liệu từ môi trường chạy, Agent thường là một thành phần phù hợp khi nền tảng cho phép và tích hợp hỗ trợ.
+If the question is CPU, process memory, filesystem, or runtime environment data, the Agent is usually an appropriate component when the platform allows and the integration supports it.
 
-Nếu chỉ cần thông tin tài nguyên do nhà cung cấp công bố, cloud integration có thể cung cấp một phần đáp án. Hãy kiểm tra nguồn có đại lượng cần thiết và độ phân giải phù hợp không.
+If you only need resource information published by the provider, a cloud integration may provide part of the answer. Check whether the source has the required metric and appropriate resolution.
 
-### 6.2. Muốn biết hành vi của ứng dụng
+### 6.2. Wanting to know application behavior
 
-Request đi qua đâu, đoạn nào chậm và lỗi nào xảy ra thường cần instrumentation, application logs hoặc custom metrics. Tích hợp cloud nhận diện VM không tự tạo spans cho một đoạn xử lý nghiệp vụ bên trong ứng dụng.
+Where requests travel, which steps are slow, and which errors occur usually require instrumentation, application logs, or custom metrics. A cloud integration recognizing a VM does not automatically create spans for business processing inside the application.
 
-Đường tracing có thể dùng Agent hoặc một đường xuất được hỗ trợ khác. Cần xem cả nguồn tạo span và nơi tiếp nhận.
+The tracing path may use the Agent or another supported export path. Examine both the span-generating source and the receiver.
 
-### 6.3. Muốn quan sát dịch vụ managed
+### 6.3. Wanting to observe managed services
 
-Với database, load balancer, queue hoặc storage managed, cloud integration có thể cung cấp dữ liệu do nhà cung cấp phát. Nếu cần độ sâu khác, có thể cần integration chuyên biệt, quyền bổ sung hoặc một sản phẩm quan sát tương ứng.
+For managed databases, load balancers, queues, or storage, cloud integration can provide provider-emitted data. If different depth is needed, you may need a specialized integration, additional permissions, or a corresponding observability product.
 
-Không cài Agent “vào bên trong” một dịch vụ managed khi nhà cung cấp không cung cấp phạm vi đó. Một check từ xa có thể kết nối tới dịch vụ được hỗ trợ, nhưng khả năng và quyền phải được xác định riêng.
+You do not install an Agent "inside" a managed service when the provider does not grant that scope. A remote check can connect to a supported service, but capabilities and permissions must be determined separately.
 
-### 6.4. Muốn quan sát một dịch vụ ngoài hạ tầng của mình
+### 6.4. Wanting to observe a service outside your infrastructure
 
-Nếu dịch vụ cung cấp API hoặc cơ chế sự kiện phù hợp, integration API/webhook hoặc collector tương ứng có thể là đường cần dùng. Dữ liệu chỉ sâu đến mức nguồn công bố và quyền cho phép.
+If the service provides an appropriate API or event mechanism, an API/webhook integration or corresponding collector may be the path to use. Data goes only as deep as what the source publishes and permissions allow.
 
-Nếu cần kiểm tra trải nghiệm gọi dịch vụ từ một vị trí cụ thể, đó là một câu hỏi khác với đọc trạng thái do dịch vụ báo qua API. Có thể cần thêm một phương pháp kiểm tra phù hợp.
+If you need to check the experience of calling the service from a specific location, that is a different question from reading status reported by the service via API. You may need to add an appropriate testing method.
 
-## 7. Các tình huống triển khai điển hình
+## 7. Typical deployment scenarios
 
-### 7.1. Ứng dụng Java trên VM cloud
+### 7.1. Java application on a cloud VM
 
-Một thiết kế có thể gồm:
+A design might include:
 
-| Câu hỏi | Nguồn phù hợp có thể dùng |
+| Question | Suitable source to use |
 | --- | --- |
-| VM có tồn tại và thuộc region nào? | Metadata/integration cloud |
-| OS đang dùng bao nhiêu CPU và RAM? | Agent trên VM cùng dữ liệu được hỗ trợ |
-| JVM có áp lực heap hoặc GC không? | Integration/runtime metrics phù hợp |
-| Request chậm ở lời gọi nào? | APM instrumentation và đường tracing |
-| Lỗi nghiệp vụ cụ thể là gì? | Application logs |
+| Does the VM exist and which region is it in? | Cloud metadata/integration |
+| How much CPU and RAM is the OS using? | Agent on the VM with supported data |
+| Does the JVM have heap or GC pressure? | Appropriate integration/runtime metrics |
+| Which call is making the request slow? | APM instrumentation and tracing path |
+| What is the specific business error? | Application logs |
 
-Các đường này cần chung danh tính đủ để liên hệ VM và service. Tên host tự đặt khác với định danh cloud có thể làm việc ghép ngữ cảnh khó hơn nếu không có metadata phù hợp.
+These paths need enough shared identity to correlate the VM and the service. A custom hostname differing from the cloud identifier can make context stitching harder without appropriate metadata.
 
-### 7.2. Database managed
+### 7.2. Managed database
 
-Cloud integration có thể cung cấp metrics tài nguyên và trạng thái mà nhà cung cấp hỗ trợ. Integration database từ xa có thể cung cấp thêm dữ liệu theo quyền và khả năng cụ thể.
+Cloud integration can provide resource and status metrics supported by the provider. A remote database integration can provide additional data depending on specific permissions and capabilities.
 
-Cần lập danh sách đại lượng cần quan sát trước khi cấp quyền. Một quyền đọc metrics cloud không đồng nghĩa có quyền chạy truy vấn quan sát trong database.
+List the quantities you need to observe before granting permissions. Permission to read cloud metrics does not mean permission to run observability queries inside the database.
 
-Các metrics có tên gần nhau cũng có thể đo khác phạm vi. Không cộng hoặc lấy trung bình dữ liệu từ hai tuyến chỉ vì đều ghi “connections” hoặc “CPU”.
+Metrics with similar names may also measure different scopes. Do not sum or average data from two paths just because both say "connections" or "CPU".
 
-### 7.3. Kubernetes trên cloud
+### 7.3. Kubernetes on cloud
 
-Có thể tồn tại đồng thời:
+The following may coexist simultaneously:
 
-- Agent ở phạm vi node/workload theo cách triển khai.
-- Thành phần cấp cluster khi được dùng.
-- Tích hợp cloud cho tài nguyên hạ tầng.
-- Instrumentation trong ứng dụng cho traces và runtime data.
-- Đường chuyển tiếp logs hoặc sự kiện của nền tảng.
+- Agent at the node/workload scope depending on deployment.
+- Cluster-level components when used.
+- Cloud integration for infrastructure resources.
+- In-application instrumentation for traces and runtime data.
+- Platform log or event forwarding paths.
 
-Một sự cố có thể cần dữ liệu từ nhiều tuyến. Cloud integration khỏe chưa chứng minh log container được thu; Agent node khỏe chưa chứng minh quyền cloud đang đọc đúng account.
+An incident may require data from multiple paths. A healthy cloud integration does not prove container logs are collected; a healthy node Agent does not prove cloud permissions are reading the right account.
 
-### 7.4. Custom metric nghiệp vụ
+### 7.4. Custom business metrics
 
-Có thể gửi qua DogStatsD đến Agent hoặc qua một API tiếp nhận được hỗ trợ. Khi chọn đường, xem vòng đời ứng dụng, khả năng tiếp cận Agent, quản lý bí mật, cách buffer/retry và yêu cầu độ chính xác.
+These can be sent via DogStatsD to the Agent or via a supported intake API. When choosing a path, consider application lifecycle, Agent reachability, secrets management, buffering/retry behavior, and accuracy requirements.
 
-Hai đường có thể biểu diễn dữ liệu khác nhau nếu không giữ cùng hợp đồng: tên, kiểu, đơn vị, timestamp và tag. Không gửi trùng cùng một phép đo theo hai tuyến mà chưa có mục đích kiểm chứng cùng kế hoạch kết thúc.
+Two paths can represent data differently if they do not share the same contract: name, type, unit, timestamp, and tags. Do not send duplicates of the same measurement via two paths without a verification purpose and an end-of-test plan.
 
-## 8. Quy trình cấu hình một tích hợp mới
+## 8. Process for configuring a new integration
 
-### Bước 1: viết câu hỏi quan sát
+### Step 1: write the observability question
 
-Ví dụ: “Cần biết queue có đang tích tụ công việc và liệu request của checkout có bị chậm vì phải chờ queue không.”
+For example: "Need to know whether the queue is building up backlog and whether checkout requests are slow due to waiting on the queue."
 
-Câu hỏi này có thể cần metric queue cùng traces hoặc logs ứng dụng. Một tile tích hợp queue chưa chắc đủ để chứng minh quan hệ với request.
+This question may require queue metrics alongside application traces or logs. A queue integration tile alone is not necessarily enough to prove correlation with requests.
 
-### Bước 2: xác định tín hiệu và nguồn
+### Step 2: identify the signals and sources
 
-Liệt kê đại lượng, đơn vị, tần suất cần, mức chi tiết và nguồn thực sự cung cấp nó. Ghi dữ liệu nào chưa có hoặc không thể lấy bằng nguồn hiện tại.
+List the metric/signal, unit, required frequency, detail level, and the source that actually provides it. Note which data is missing or cannot be obtained from the current source.
 
-### Bước 3: chọn tuyến và thành phần
+### Step 3: choose the path and components
 
-Vẽ từng chặng: nguồn → Agent/collector/API/forwarder → Datadog. Ghi ai vận hành mỗi thành phần.
+Draw each hop: source → Agent/collector/API/forwarder → Datadog. Record who operates each component.
 
-### Bước 4: cấp quyền và kết nối
+### Step 4: grant permissions and connect
 
-Dùng quyền phù hợp với loại dữ liệu cần đọc hoặc gửi. Xác nhận mạng từ vị trí thành phần thu thập, không chỉ từ laptop của người cấu hình.
+Use permissions matching the type of data to read or send. Verify networking from the collector's location, not just from the configurator's laptop.
 
-### Bước 5: cấu hình danh tính
+### Step 5: configure identity
 
-Đặt hoặc giữ các chiều service/env/version khi có nghĩa; bổ sung định danh tài nguyên, region, cluster hoặc chủ sở hữu theo nguồn.
+Set or preserve `service`/`env`/`version` dimensions when meaningful; add resource, region, cluster, or owner identifiers according to the source.
 
-Một metric tài nguyên cloud dùng chung không nên bị gắn một service ứng dụng không có cơ sở chỉ để xuất hiện cùng dashboard.
+A shared cloud resource metric should not be tagged with an unrelated application service just to make it appear on the same dashboard.
 
-### Bước 6: tạo dữ liệu mới và kiểm chứng
+### Step 6: generate fresh data and verify
 
-Kiểm tra cấu hình được nạp, nguồn có dữ liệu và dữ liệu mới xuất hiện đúng organization/site. Xác nhận đơn vị, timestamp và tag.
+Check that configuration is loaded, the source has data, and fresh data appears in the right organization/site. Confirm units, timestamps, and tags.
 
-### Bước 7: chuyển sang vận hành
+### Step 7: transition to operations
 
-Ghi chủ sở hữu, cách kiểm tra sức khỏe tích hợp, phạm vi quyền, chính sách dữ liệu và quy trình khi nguồn ngừng. Chỉ tạo cảnh báo khi đã hiểu nhịp dữ liệu cùng hành vi thiếu dữ liệu.
+Document the owner, how to check integration health, permission scope, data policy, and procedures when the source stops. Only create alerts once you understand the data cadence and missing-data behavior.
 
-## 9. Kiểm chứng theo từng kiểu tích hợp
+## 9. Verification by integration type
 
-| Kiểu đường đi | Bằng chứng gần nguồn | Bằng chứng gần nơi nhận |
+| Path type | Near-source evidence | Near-destination evidence |
 | --- | --- | --- |
-| Agent check | Check chạy, đọc được nguồn, không có lỗi liên quan | Metric/check mới với tag và thời gian đúng |
-| Agent logs | Nguồn có log, collector đọc được | Bản ghi mới có service/timestamp/parse phù hợp |
-| API pull | Lần gọi, phạm vi quyền, phân trang và xử lý giới hạn | Dữ liệu cập nhật theo nhịp kỳ vọng, không bỏ nhóm tài nguyên |
-| API push | Payload hợp lệ, phản hồi và hành vi retry | Điểm dữ liệu tương ứng có thể truy vấn theo chính sách |
-| Cloud metrics/metadata | Kết nối tài khoản và quyền theo loại tài nguyên | Tài nguyên/metric đúng account, region và phạm vi |
-| Cloud logs/sự kiện qua chuyển tiếp | Nguồn/subscription/forwarder hoạt động | Bản ghi mới đi hết tuyến với timestamp đúng |
+| Agent check | Check runs, reads source, no related errors | Fresh metric/check with correct tags and timestamp |
+| Agent logs | Source has logs, collector can read them | Fresh records with appropriate service/timestamp/parsing |
+| API pull | Call attempts, permission scope, pagination, and rate-limit handling | Data updates at expected cadence without dropping resource groups |
+| API push | Valid payload, responses, and retry behavior | Corresponding data points queryable according to policy |
+| Cloud metrics/metadata | Account connection and permissions per resource type | Resources/metrics match account, region, and scope |
+| Cloud logs/events via forwarding | Source/subscription/forwarder active | Fresh records traverse full path with accurate timestamps |
 
-Không dùng bằng chứng của một dòng để kết luận mọi tuyến khác đều khỏe. Một tích hợp cloud có metrics không bảo đảm forwarder logs cũng đang hoạt động.
+Do not use evidence from one row to conclude all other paths are healthy. A cloud integration receiving metrics does not guarantee the log forwarder is also working.
 
-## 10. Những khác biệt dễ làm số liệu không khớp
+## 10. Differences that easily cause mismatched numbers
 
-### 10.1. Nguồn đo và mẫu số
+### 10.1. Measurement source and denominator
 
-CPU do cloud và CPU do OS có thể dùng phạm vi hoặc cách chuẩn hóa khác nhau. Metric load balancer và metric ứng dụng có thể đếm những tập request khác nhau.
+Cloud-reported CPU and OS-reported CPU may use different scopes or normalization. Load balancer metrics and application metrics may count different sets of requests.
 
-Trước khi đối chiếu, xác định mỗi số liệu bao gồm và loại trừ trường hợp nào. Tên gần giống chưa đủ chứng minh cùng ngữ nghĩa.
+Before reconciling, determine what each number includes and excludes. Similar names are not enough to prove identical semantics.
 
-### 10.2. Cửa sổ và độ trễ
+### 10.2. Windows and latency
 
-Một nguồn cập nhật thưa hơn có thể làm biểu đồ trông chậm hoặc ít biến động hơn. So sánh cùng khoảng thời gian và phép tổng hợp phù hợp; đừng dùng sự khác nhau về nhịp để kết luận một bên sai.
+A less frequently updated source can make a chart look delayed or less volatile. Compare over the same time range and appropriate aggregation; do not use cadence differences to conclude one side is wrong.
 
-### 10.3. Counter tích lũy và số lượng theo khoảng
+### 10.3. Cumulative counters and interval counts
 
-API có thể trả tổng tăng dần từ lúc khởi động hoặc số lượng trong một khoảng. Agent hoặc collector có thể cần xử lý delta, rate và reset theo loại metric được hỗ trợ.
+An API may return an increasing total since startup or a count within an interval. The Agent or collector may need to handle deltas, rates, and resets according to the supported metric type.
 
-Nếu dùng sai loại, một tổng tích lũy có thể bị diễn giải thành lượng mới ở mỗi lần lấy. Hợp đồng dữ liệu phải nói rõ ý nghĩa giá trị trước khi chuyển thành metric.
+If the wrong type is used, a cumulative total can be interpreted as new volume on every fetch. The data contract must clarify value semantics before converting into a metric.
 
-### 10.4. Thu thập lặp
+### 10.4. Duplicate collection
 
-Hai tuyến có thể cùng lấy một nguồn. Điều đó đôi khi có chủ đích để so sánh, nhưng cần biết tên metric, tag và phép tổng hợp có làm đếm trùng không.
+Two paths may read the same source. Sometimes this is intentional for comparison, but you must know whether metric names, tags, and aggregations cause double counting.
 
-Không cộng mọi dữ liệu tìm được để “đủ tổng”. Hãy chọn nguồn phù hợp cho từng mục tiêu và giữ các tuyến đối chiếu rõ ràng nếu cần.
+Do not sum all found data to "get the full total". Choose the appropriate source for each goal and keep comparison paths clearly separated if needed.
 
-## 11. Quyền, bí mật và chi phí theo từng tuyến
+## 11. Permissions, secrets, and costs per path
 
-### 11.1. Quyền cần gắn với hành động
+### 11.1. Permissions must match actions
 
-Agent cần quyền đọc file khác với quyền gọi API cloud. Quyền tạo cấu hình tích hợp trong Datadog cũng khác quyền truy cập dữ liệu nguồn.
+The Agent needs file read permissions different from cloud API call permissions. Permission to create integration configurations in Datadog also differs from permission to access source data.
 
-Danh tính tự động hóa và bí mật nên có chủ sở hữu, phạm vi phù hợp và quy trình thay đổi. Khi nguồn mất quyền, telemetry có thể ngừng dù tài nguyên vẫn đang chạy bình thường.
+Automation identities and secrets should have owners, appropriate scopes, and rotation procedures. When a source loses permission, telemetry may stop even while the resource keeps running normally.
 
-### 11.2. Chi phí phát sinh ở nhiều nơi
+### 11.2. Costs arise in multiple places
 
-Ngoài sử dụng Datadog, một tuyến có thể sử dụng tài nguyên collector, API nguồn, dịch vụ chuyển tiếp, mạng hoặc lưu trữ trung gian. Cách ghi nhận cụ thể phụ thuộc nền tảng và cấu hình thực tế.
+Beyond Datadog usage, a path may consume collector resources, source API quotas, forwarding services, network transfer, or intermediate storage. Exact billing depends on the platform and actual configuration.
 
-Tối ưu cần nhìn toàn tuyến. Giảm lập chỉ mục ở cuối không tự giảm lượng dữ liệu đã tạo và vận chuyển ở đầu. Tắt một Agent cũng không tự giảm dữ liệu từ cloud integration nếu tuyến đó vẫn hoạt động.
+Optimization must look at the whole path. Reducing indexing at the end does not automatically reduce data generated and transported at the start. Turning off an Agent also does not automatically reduce cloud integration data if that path remains active.
 
-### 11.3. Dữ liệu cần vừa đủ để hành động
+### 11.3. Data should be just enough to act
 
-Chọn metric, logs hoặc traces theo câu hỏi. Dữ liệu quá ít tạo khoảng mù; thu mọi thứ không có mục đích có thể tăng nhiễu, cardinality và chi phí.
+Choose metrics, logs, or traces according to the question. Too little data creates blind spots; collecting everything without purpose can increase noise, cardinality, and cost.
 
-Sau một cuộc điều tra, xem lại tín hiệu nào hữu ích và tín hiệu nào còn thiếu. Đây là cơ sở để điều chỉnh tích hợp thay vì chỉ tăng khối lượng.
+After an investigation, review which signals were useful and which were missing. This provides the basis for tuning integrations rather than simply increasing volume.
 
-## 12. Các hiểu nhầm thường gặp
+## 12. Common misconceptions
 
-| Hiểu nhầm | Cách hiểu phù hợp |
+| Misconception | Appropriate understanding |
 | --- | --- |
-| Agent-based chỉ thu nguồn cùng host | Agent có thể truy cập nguồn từ xa khi integration và mạng cho phép |
-| API-based luôn do Datadog tự chạy | Collector có thể nằm ở nhiều nơi, cần xác định cụ thể |
-| Cloud integration thay mọi Agent | Dữ liệu cloud và dữ liệu bên trong runtime có phạm vi khác nhau |
-| Kết nối account cloud là có mọi logs và traces | Các tuyến thường cần nguồn, quyền và cấu hình riêng |
-| API trả 200 nghĩa là đã lấy đủ tài nguyên | Phân trang, quyền và bộ lọc có thể giới hạn dữ liệu |
-| Có tile integration nghĩa là dữ liệu đã đến | Cần cấu hình, kích hoạt nguồn và kiểm chứng dữ liệu mới |
-| Hai metrics cùng tên gần giống có thể cộng | Phải kiểm tra đơn vị, tập đo và cách tổng hợp |
-| Một khóa dùng cho mọi phía | Xác thực nguồn và Datadog là các quan hệ riêng |
-| Tất cả dữ liệu thiếu đều do mạng | Nguồn, quyền, parsing, sampling, thời gian và truy vấn cũng có thể gây thiếu |
+| Agent-based only collects same-host sources | The Agent can access remote sources when integration and network allow |
+| API-based is always run by Datadog itself | The collector can live in many places and must be identified specifically |
+| Cloud integration replaces every Agent | Cloud data and in-runtime data have different scopes |
+| Connecting a cloud account brings all logs and traces | Separate paths usually require separate sources, permissions, and configs |
+| API returning 200 means all resources were fetched | Pagination, permissions, and filters can limit data |
+| Having an integration tile means data has arrived | Must configure, activate the source, and verify fresh data |
+| Two similarly named metrics can be summed | Must check units, measured set, and aggregation method |
+| One key works for all sides | Source auth and Datadog auth are separate relationships |
+| All missing data is due to networking | Source, permissions, parsing, sampling, timing, and queries can also cause gaps |
 
-## 13. Bài thực hành chọn đường tích hợp
+## 13. Exercise on choosing an integration path
 
-Chọn ba nguồn trong một hệ thống học hoặc thiết kế: một ứng dụng trên máy/container, một dịch vụ managed và một dịch vụ có API.
+Pick three sources in a study or design system: an application on a machine/container, a managed service, and a service with an API.
 
-Với mỗi nguồn:
+For each source:
 
-1. Viết câu hỏi cần trả lời và loại tín hiệu cần có.
-2. Xác định dữ liệu phát sinh ở đâu.
-3. Phân loại theo các góc Agent-based, API-based và cloud; chấp nhận một nguồn thuộc nhiều góc.
-4. Vẽ đường dữ liệu cùng thành phần chạy ở từng chặng.
-5. Liệt kê quyền nguồn, quyền nơi nhận và cách cấp bí mật.
-6. Ghi nhịp dữ liệu, độ trễ có thể gặp cùng cách xử lý lỗi.
-7. Xác định tag và định danh để liên hệ với service/tài nguyên.
-8. Đề xuất phép thử không nhạy cảm để xác nhận đầu cuối.
-9. Nêu một khoảng mù mà tuyến đã chọn không thể trả lời.
-10. Kiểm tra nguy cơ thu thập trùng với một tuyến khác.
+1. Write the question to answer and the signal types needed.
+2. Identify where the data originates.
+3. Classify across the Agent-based, API-based, and cloud angles; accept that one source can belong to multiple angles.
+4. Draw the data path along with the component running at each hop.
+5. List source permissions, destination permissions, and how secrets are supplied.
+6. Record data cadence, possible latency, and error handling.
+7. Define tags and identifiers to correlate with the service/resource.
+8. Propose a non-sensitive test to verify end-to-end delivery.
+9. State one blind spot the chosen path cannot answer.
+10. Check for the risk of duplicate collection with another path.
 
-Kết quả đạt yêu cầu khi người học giải thích được dữ liệu đến Datadog bằng cách nào và giới hạn của từng nguồn. Việc chọn tích hợp lúc đó dựa trên tín hiệu cần để quan sát cùng quyết định vận hành, thay vì chỉ dựa vào tên công nghệ hoặc sự hiện diện của một mục trong giao diện.
+The result meets requirements when you can explain how data reaches Datadog and the limits of each source. Choosing an integration is then grounded in the signals needed for observability and operational decisions, rather than just technology names or the presence of an item in the UI.

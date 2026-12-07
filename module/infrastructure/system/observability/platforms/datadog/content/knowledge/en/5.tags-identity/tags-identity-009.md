@@ -1,200 +1,200 @@
-# Cardinality và tác động của user_id, request_id đến metrics
+# Cardinality and the Impact of user_id and request_id on Metrics
 
-Một metric đếm request có thể chỉ cần môi trường, dịch vụ, loại thao tác và kết quả. Nếu thêm `user_id`, metric được tách theo từng người dùng. Nếu thêm `request_id`, mỗi lần gọi có thể tạo một tổ hợp tag riêng. Dữ liệu vẫn mang tên metric cũ, nhưng số chuỗi dữ liệu và công việc xử lý có thể tăng rất mạnh.
+A request-count metric may only need environment, service, operation type, and outcome. Adding `user_id` splits the metric by each user. Adding `request_id` can create a distinct tag combination for every call. The data still carries the same metric name, yet the number of data series and processing work can grow sharply.
 
-Trong Datadog, thiết kế tag ảnh hưởng trực tiếp đến cách tổng hợp, truy vấn, tài nguyên thu thập và mức sử dụng metrics. Bài học giải thích cardinality bằng các tổ hợp thực tế, chỉ ra vì sao định danh từng người dùng hoặc request thường không phù hợp làm chiều của metrics vận hành tổng quát, và cách giữ khả năng điều tra qua logs hoặc traces.
+In Datadog, tag design directly affects aggregation, querying, collection resources, and metrics usage. This lesson explains cardinality through concrete combinations, shows why per-user or per-request identifiers are usually unsuitable as dimensions for general operational metrics, and explains how to preserve investigative power through logs or traces.
 
-Các con số trong bài là ví dụ đếm tổ hợp dữ liệu. Chúng không phải công thức tính hóa đơn, giá hoặc cam kết mức sử dụng của một sản phẩm Datadog cụ thể.
+Numbers in this lesson are illustrative data-combination counts. They are not billing formulas, pricing, or usage commitments for any specific Datadog product.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích cardinality của một tag và của tập tổ hợp tag.
-- Đếm số chuỗi khác nhau trong một ví dụ có `user_id` và `request_id`.
-- Phân biệt số lần gửi metric với số chuỗi metric.
-- Nhận diện định danh động bị giấu trong URL, thông báo lỗi hoặc version.
-- Chọn các chiều hữu hạn phục vụ câu hỏi vận hành.
-- Giữ dữ liệu điều tra chi tiết ở nơi phù hợp và hiểu chi phí của lựa chọn đó.
-- Kiểm tra tác động trước và sau khi thay đổi tag.
+- Explain cardinality of a single tag and of a set of tag combinations.
+- Count distinct series in an example with `user_id` and `request_id`.
+- Distinguish metric submission count from metric series count.
+- Spot dynamic identifiers hidden inside URLs, error messages, or version.
+- Choose bounded dimensions that serve operational questions.
+- Keep detailed investigative data in the right place and understand the trade-offs of that choice.
+- Verify impact before and after changing tags.
 
-Bạn nên biết metric có tên, giá trị, thời gian và các tag. Không cần gửi dữ liệu thật để thực hiện bài tập tính toán.
+You should know that a metric has a name, value, timestamp, and tags. You do not need to send live data to do the counting exercises.
 
-## 2. Cardinality là số lượng giá trị hoặc tổ hợp khác nhau
+## 2. Cardinality is the number of distinct values or combinations
 
-Với một tag, cardinality có thể được hiểu là số giá trị khác nhau trong phạm vi đang xét.
+For a single tag, cardinality can be understood as the number of distinct values in the scope under consideration.
 
 ```text
-Tag env có các giá trị:
+Tag env has values:
 lab, staging, production
 
-Cardinality của env trong tập dữ liệu này: 3.
+Cardinality of env in this dataset: 3.
 ```
 
-Với metric, điều cần quan tâm thường là số tổ hợp định danh khác nhau, gồm tên metric và tập chiều liên quan theo mô hình thu thập. Host hoặc metadata khác cũng có thể tham gia ngữ cảnh của chuỗi dữ liệu.
+For a metric, what typically matters is the number of distinct identifying combinations, consisting of the metric name and relevant dimensions under the collection model. Host or other metadata may also participate in the series context.
 
-Ví dụ hai mẫu cùng metric:
+Example of two samples of the same metric:
 
 ```text
 shop.checkout.requests{env:production,service:checkout-api,status_class:2xx}
 shop.checkout.requests{env:production,service:checkout-api,status_class:5xx}
 ```
 
-Chúng thuộc hai tổ hợp khác nhau vì `status_class` khác nhau. Gửi lặp lại mẫu với cùng tập tag không tạo một tổ hợp mới chỉ vì thời điểm thay đổi.
+They belong to two different combinations because `status_class` differs. Repeatedly emitting samples with the same tag set does not create a new combination merely because the timestamp changes.
 
-### Số lần gửi khác số chuỗi
+### Submission count differs from series count
 
 ```text
-1.000 lần gửi, cùng tên metric và cùng tập tag
-→ Có thể vẫn chỉ là một chuỗi logic trong ví dụ.
+1,000 submissions, same metric name and same tag set
+→ Can still be only one logical series in the example.
 
-1.000 lần gửi, mỗi lần có một request_id khác nhau
-→ Có thể có 1.000 chuỗi logic trong cùng điều kiện còn lại.
+1,000 submissions, each with a different request_id
+→ Can produce 1,000 logical series under the same remaining conditions.
 ```
 
-Cách xử lý và tính mức sử dụng thực tế còn phụ thuộc loại metric, pipeline, khoảng đánh giá và sản phẩm. Ví dụ này chỉ tách hai khái niệm thường bị nhầm.
+Actual processing and usage calculation depend on metric type, pipeline, evaluation window, and product. This example simply separates two commonly confused concepts.
 
-## 3. Ví dụ đếm chính xác với user_id và request_id
+## 3. Exact counting example with user_id and request_id
 
-Giả sử có:
+Suppose there are:
 
-- Một tên metric đếm request.
-- Một dịch vụ, một môi trường, một route, một nguồn host và một loại kết quả cố định.
-- 100 người dùng.
-- Mỗi người dùng tạo 10 request.
-- Tổng cộng 1.000 request, mỗi request có một ID riêng.
+- One request-count metric name.
+- One service, one environment, one route, one host source, and one fixed outcome type.
+- 100 users.
+- Each user makes 10 requests.
+- 1,000 requests total, each request with its own ID.
 
-| Bộ tag bổ sung | Số tổ hợp khác nhau trong ví dụ | Vì sao? |
+| Additional tag set | Distinct combinations in example | Why? |
 | --- | --- | --- |
-| Không có ID | 1 | Mọi request có cùng chiều metric |
-| Chỉ có `user_id` | 100 | Một tổ hợp cho mỗi người dùng |
-| Chỉ có `request_id` | 1.000 | Mỗi request có ID riêng |
-| Có cả `user_id` và `request_id` | 1.000 | Mỗi request chỉ thuộc một người dùng trong tập giả định |
+| No IDs | 1 | Every request has the same metric dimensions |
+| Only `user_id` | 100 | One combination per user |
+| Only `request_id` | 1,000 | Each request has its own ID |
+| Both `user_id` and `request_id` | 1,000 | Each request belongs to only one user in the assumed set |
 
-Dòng cuối không phải 100 nhân 1.000. Các chiều có quan hệ: một request ID cụ thể gắn với một user ID trong dữ liệu đã cho. Phải đếm tổ hợp thực tế, không nhân mọi số lượng một cách máy móc.
+The last row is not 100 times 1,000. The dimensions are dependent: a specific request ID is tied to one user ID in the given dataset. Count actual combinations, do not multiply all counts mechanically.
 
-Nếu cùng một request được ghi từ nhiều nguồn với các chiều khác nhau, số tổ hợp có thể khác. Mọi phép tính cần nêu rõ những chiều nào được giữ cố định và phạm vi thời gian nào đang xét.
+If the same request is recorded from multiple sources with different dimensions, the combination count can differ. Every calculation must state which dimensions are held constant and which time window is considered.
 
-### Phép nhân là giới hạn tiềm năng, không phải lúc nào cũng là thực tế
+### Multiplication is a potential upper bound, not always reality
 
-Một metric có 2 môi trường, 3 vùng, 5 route và 2 lớp kết quả có tối đa 60 tổ hợp nếu mọi kết hợp đều xuất hiện và không xét thêm chiều khác.
+A metric with 2 environments, 3 regions, 5 routes, and 2 outcome classes has at most 60 combinations if all combinations occur and no other dimensions are considered.
 
-Nếu mỗi môi trường chỉ chạy ở một số vùng hoặc một route không có mọi lớp kết quả, số tổ hợp thực tế thấp hơn. Thêm một chiều ID rất lớn vẫn có thể làm số tổ hợp tăng đáng kể, nhưng không nên dùng tích lý thuyết đó như số liệu đã quan sát.
+If each environment runs in only some regions or a route does not produce every outcome class, actual combinations are lower. Adding a very large ID dimension can still increase combinations significantly, yet that theoretical product should not be treated as observed data.
 
-## 4. Vì sao request_id làm metric bị chia nhỏ?
+## 4. Why does request_id fragment a metric?
 
-Counter hữu ích vì nhiều sự kiện được tổng hợp vào các chuỗi có ý nghĩa. Khi mỗi request có tag riêng, các sự kiện khó gom vào cùng ngữ cảnh tại nơi thu thập.
+Counters are useful because many events are aggregated into meaningful series. When each request has its own tag, events cannot easily roll up into the same context at collection time.
 
-Ví dụ DogStatsD với dữ liệu minh họa:
+Illustrative DogStatsD data example:
 
 ```text
 shop.checkout.requests:1|c|#env:production,service:checkout-api,route:create_order,status_class:2xx,user_id:u123,request_id:r001
 shop.checkout.requests:1|c|#env:production,service:checkout-api,route:create_order,status_class:2xx,user_id:u123,request_id:r002
 ```
 
-Hai dòng tạo hai tập tag khác nhau chỉ vì `request_id`. Nếu mục tiêu là biết số request tạo đơn thành công, chi tiết đó không cần thiết cho metric tổng hợp.
+The two lines create two distinct tag sets solely because of `request_id`. If the goal is to know the count of successful order-creation requests, that detail is unnecessary for an aggregated metric.
 
-Phiên bản hướng tới câu hỏi vận hành:
+A version oriented toward the operational question:
 
 ```text
 shop.checkout.requests:1|c|#env:production,service:checkout-api,route:create_order,status_class:2xx
 ```
 
-Các request cùng loại được tổng hợp theo cùng bộ chiều. Khả năng tìm từng request cần được thiết kế bằng dữ liệu chi tiết khác, không phải đưa mọi ID vào counter này.
+Requests of the same kind aggregate under the same dimension set. The ability to find an individual request should be designed via other detailed data, rather than putting every ID into this counter.
 
-### Có thể vẫn tổng số qua nhiều chuỗi nhưng phải trả chi phí xử lý
+### You can still sum across many series, but at a processing cost
 
-High cardinality không có nghĩa mọi truy vấn tổng số đều sai. Nếu dữ liệu đầy đủ và truy vấn đúng, bạn vẫn có thể cộng qua nhiều chuỗi.
+High cardinality does not mean every sum query is wrong. If data is complete and the query is right, you can still sum across many series.
 
-Vấn đề là phải thu thập, quản lý và truy vấn một số lượng ngữ cảnh lớn để trả lời một câu hỏi vốn chỉ cần một tập chiều nhỏ. Danh mục lớn cũng làm việc phân nhóm, tìm nguồn và xây cảnh báo khó hơn.
+The problem is collecting, managing, and querying a huge number of contexts to answer a question that only needed a small dimension set. A large catalog also makes grouping, locating sources, and building alerts harder.
 
-## 5. Tác động tới hệ thống thu thập và vận hành
+## 5. Impact on collection systems and operations
 
-### Ngữ cảnh cần được giữ và xử lý nhiều hơn
+### More context must be retained and processed
 
-Mỗi tổ hợp có thể cần trạng thái tổng hợp, dữ liệu chờ gửi hoặc metadata theo pipeline. Khi số tổ hợp tăng nhanh, tài nguyên CPU, bộ nhớ và khối lượng chuyển tiếp có thể tăng.
+Each combination may require aggregation state, buffered data, or pipeline metadata. When combination counts grow rapidly, CPU, memory, and forwarding volume can increase.
 
-Mức tác động phụ thuộc implementation, loại metric, chu kỳ và lưu lượng; không có một ngưỡng chung cho mọi Agent hoặc mọi workload.
+Exact impact depends on implementation, metric type, flush interval, and traffic; there is no single threshold across all Agents or workloads.
 
-### Truy vấn và giao diện khó sử dụng hơn
+### Queries and UI become harder to use
 
-Một danh sách có hàng triệu request ID thường không giúp người trực xác định nhóm lỗi. Các giới hạn kết quả hoặc chế độ hiển thị top nhóm có thể khiến bạn chỉ nhìn một phần tập dữ liệu.
+A list of millions of request IDs usually does not help an on-call responder identify an error group. Result limits or top-group displays can leave you viewing only a slice of the dataset.
 
-Giới hạn số dòng trên biểu đồ không làm các chuỗi đã được thu thập biến mất. Cũng không nên lấy một tập top nhóm làm mẫu số cho toàn dịch vụ nếu truy vấn không bao phủ toàn bộ dữ liệu cần thiết.
+Limiting the number of lines on a chart does not make the already-collected series disappear. Nor should a top-group subset be used as the denominator for the entire service if the query does not cover all required data.
 
-### Cảnh báo bị chia thành quá nhiều nhóm
+### Alerts split into too many groups
 
-Nếu monitor phân nhóm theo ID từng request hoặc từng người dùng, có thể xuất hiện quá nhiều nhóm nhỏ, ít mẫu và khó có hành động vận hành rõ ràng.
+If a monitor groups by per-request or per-user ID, too many small, low-sample groups can appear without clear operational actions.
 
-Một nhóm chỉ có một request sẽ có tỷ lệ lỗi 0% hoặc 100%, nhưng điều đó chưa nói lên sức khỏe tổng thể. Chọn chiều phân nhóm theo trách nhiệm xử lý, tác động và số lượng mẫu cần thiết.
+A group with a single request has a 0% or 100% error rate, which says little about overall health. Choose grouping dimensions by operational ownership, impact, and required sample size.
 
-### Mức sử dụng và chi phí có thể tăng
+### Usage and cost can rise
 
-Custom metrics và những dữ liệu được sinh từ pipeline khác có cách tính mức sử dụng tùy sản phẩm. Số tổ hợp tag, loại metric, các giá trị tổng hợp và cấu hình liên quan đều có thể ảnh hưởng.
+Custom metrics and pipeline-generated data have product-dependent usage calculations. Tag combination counts, metric types, aggregations, and related settings can all have an effect.
 
-Không đồng nhất một chuỗi logic trong ví dụ với một đơn vị tính phí trong mọi trường hợp. Ví dụ, histogram hoặc distribution có cơ chế và các kết quả tổng hợp riêng; cần kiểm tra mô hình sử dụng của loại dữ liệu thực tế.
+Do not equate one logical series in an example with one billing unit in every case. For example, histograms or distributions have separate mechanics and generated aggregations; inspect the usage model for the actual data type.
 
-## 6. user_id có vấn đề gì khác request_id?
+## 6. How does user_id differ from request_id?
 
-`user_id` thường ít giá trị hơn `request_id`, nhưng số người dùng vẫn có thể rất lớn và tăng theo thời gian. Một người có thể xuất hiện ở nhiều route, vùng, phiên bản và trạng thái, tạo thêm nhiều tổ hợp.
+`user_id` usually has fewer values than `request_id`, yet user counts can still be very large and grow over time. One user can appear across multiple routes, regions, versions, and statuses, generating even more combinations.
 
-Trước khi dùng user ID làm tag metric, hỏi:
+Before using user ID as a metric tag, ask:
 
-- Câu hỏi vận hành có thực sự cần một chuỗi cho mỗi người dùng không?
-- Tổng số người dùng và số tổ hợp trong khoảng sử dụng là bao nhiêu?
-- Người trực có thể hành động theo chiều này không?
-- Dữ liệu có nhạy cảm hoặc có thể liên hệ tới cá nhân không?
-- Có loại dữ liệu hoặc hệ thống phù hợp hơn cho phân tích chi tiết không?
+- Does the operational question truly require a series per user?
+- What is the total number of users and combinations over the usage window?
+- Can an on-call responder act on this dimension?
+- Is the data sensitive or linkable to an individual?
+- Is there a more suitable data type or system for detailed analysis?
 
-Có những bài toán giới hạn cần theo dõi từng đối tượng, nhưng chúng cần ngân sách và thiết kế rõ. Không dùng `user_id` làm tag mặc định trong thư viện metrics dùng chung của mọi dịch vụ.
+Bounded use cases exist that require per-entity tracking, yet they need clear budgets and design. Do not include `user_id` as a default tag in shared metrics libraries across all services.
 
-### Hash ID không làm cardinality tự giảm
+### Hashing IDs does not automatically lower cardinality
 
-Nếu mỗi user ID được chuyển thành một hash riêng và không xảy ra trùng trong phạm vi sử dụng, số giá trị khác nhau gần như giữ nguyên. Chuỗi trông khó đọc hơn nhưng vẫn tạo số chiều tương tự.
+If each user ID is turned into a distinct hash without collisions within the usage scope, the number of distinct values stays essentially the same. Strings look less readable yet still create the same dimension count.
 
-Hash cũng không tự loại bỏ mọi yêu cầu bảo vệ dữ liệu. Một giá trị có thể liên kết lại hoặc dùng để theo dõi cùng một chủ thể vẫn cần được quản trị phù hợp.
+Hashing also does not automatically eliminate all data-protection requirements. A value that can be linked back or used to track the same subject still needs appropriate governance.
 
-Cắt ngắn ID đến mức xảy ra trùng có thể làm mất ý nghĩa hoặc tạo kết quả khó giải thích. Nếu chủ động chia vào một số bucket hữu hạn, hãy ghi rõ đó là dữ liệu theo bucket, không còn là số liệu từng người dùng.
+Truncating IDs until collisions occur can destroy meaning or create hard-to-explain results. If intentionally bucketing into a finite set of buckets, label it clearly as bucketed data, no longer per-user metrics.
 
-## 7. Những chiều thay thế có giới hạn
+## 7. Bounded alternative dimensions
 
-Khi cần phân biệt hành vi giữa các nhóm, chọn chiều hữu hạn và có giá trị vận hành.
+When you need to distinguish behavior across groups, choose bounded, operationally valuable dimensions.
 
-| Nhu cầu | Chiều có thể xem xét | Điều kiện |
+| Need | Dimension to consider | Condition |
 | --- | --- | --- |
-| Phân biệt môi trường | `env` | Tập giá trị được quản lý |
-| Phân biệt công việc | Route chuẩn hóa hoặc loại job | Không chứa ID riêng |
-| Phân biệt kết quả | Lớp trạng thái hoặc loại lỗi ổn định | Không dùng toàn bộ thông báo động |
-| Phân biệt gói dịch vụ | Nhóm gói hoặc tier | Tập giá trị hữu hạn, không chứa thông tin cá nhân không cần thiết |
-| Phân biệt nơi chạy | Vùng hoặc nhóm triển khai | Phù hợp với câu hỏi và cơ chế thu thập |
-| So sánh phát hành | `version` | Đại diện artefact, không đổi theo request |
+| Distinguish environment | `env` | Managed value set |
+| Distinguish work | Normalized route or job type | Contains no per-item IDs |
+| Distinguish outcome | Status class or stable error type | Does not use full dynamic message |
+| Distinguish service plan | Plan group or tier | Bounded value set, no unnecessary personal data |
+| Distinguish run location | Region or deployment group | Fits the question and collection mechanism |
+| Compare releases | `version` | Represents artifact, does not change per request |
 
-Không thêm tất cả những chiều này vào mọi metric. Mỗi chiều cần một câu hỏi cụ thể và một ước lượng tác động.
+Do not add all of these dimensions to every metric. Each dimension needs a concrete question and an impact estimate.
 
-Ví dụ, một metric về số checkout thất bại có thể cần route và lớp kết quả. Một metric đo độ sâu hàng đợi có thể không cần route HTTP hoặc tier người dùng.
+For example, a metric for failed checkouts may need route and outcome class. A metric measuring queue depth may not need HTTP route or user tier.
 
-## 8. Định danh động có thể ẩn trong các tên khác
+## 8. Dynamic identifiers can hide under other names
 
-Không chỉ các tag có tên `user_id` hoặc `request_id` mới tạo cardinality cao.
+Tags named `user_id` or `request_id` are not the only ones creating high cardinality.
 
-| Dữ liệu bị đưa vào chiều metric | Vấn đề | Hướng chuẩn hóa |
+| Data put into a metric dimension | Problem | Normalization direction |
 | --- | --- | --- |
-| `url:/users/123/orders/987` | ID nằm trong đường dẫn | Route template hoặc tên thao tác |
-| `error:timeout for request r001` | Thông báo thay đổi theo request | Loại lỗi hữu hạn |
-| `session:...` | Mỗi phiên tạo giá trị mới | Giữ chi tiết trong dữ liệu sự kiện phù hợp |
-| `timestamp:...` | Mỗi thời điểm tạo giá trị khác | Thời gian là trục dữ liệu, không phải tag tùy ý |
-| `duration:487.312` | Giá trị đo bị biến thành chiều | Gửi duration làm giá trị hoặc phân bố phù hợp |
-| `service:api-pod-abc` | Dịch vụ đổi tên theo instance | Service logic ổn định; instance ở metadata phù hợp |
+| `url:/users/123/orders/987` | IDs inside the path | Route template or operation name |
+| `error:timeout for request r001` | Message varies per request | Bounded error category |
+| `session:...` | Every session creates a new value | Keep detail in appropriate event data |
+| `timestamp:...` | Every timestamp creates a different value | Time is a data axis, not an arbitrary tag |
+| `duration:487.312` | Measured value turned into dimension | Emit duration as value or suitable distribution |
+| `service:api-pod-abc` | Service renamed per instance | Stable logical service; instance in proper metadata |
 
-Định danh container, pod và metadata nền tảng cũng có thể rất nhiều giá trị. Một số pipeline hỗ trợ mức cardinality cho metadata tự động; cần hiểu loại dữ liệu nào bị ảnh hưởng.
+Container identifiers, pods, and platform metadata can also have many values. Some pipelines support cardinality levels for automatic metadata; understand which data types are affected.
 
-Không giả định một lựa chọn cardinality thấp của Agent sẽ tự loại mọi `user_id` hoặc `request_id` mà mã ứng dụng đã gửi tường minh. Chẳng hạn, cấu hình cardinality cho enrichment DogStatsD cần được phân biệt với tập tag do client tự đưa vào payload.
+Do not assume a low-cardinality setting on the Agent will automatically strip every `user_id` or `request_id` explicitly emitted by application code. For instance, cardinality configuration for DogStatsD enrichment must be distinguished from tags placed in the payload by the client itself.
 
-## 9. Giữ chi tiết điều tra trong logs và traces
+## 9. Keeping investigative detail in logs and traces
 
-Metric trả lời câu hỏi về số lượng, xu hướng và phân bố. Logs hoặc traces có thể hỗ trợ điều tra một sự kiện hoặc lần xử lý cụ thể khi được thiết kế và thu thập phù hợp.
+Metrics answer questions about counts, trends, and distributions. Logs or traces support investigating a specific event or execution when properly designed and collected.
 
-Ví dụ log minh họa:
+Illustrative log example:
 
 ```json
 {
@@ -208,160 +208,160 @@ Ví dụ log minh họa:
 }
 ```
 
-Các ID trong ví dụ chỉ là dữ liệu giả. Việc lưu user reference cần có mục đích, quyền truy cập và chính sách bảo vệ phù hợp. Không phải mọi log đều cần cả hai định danh.
+IDs in the example are mock data. Storing user references requires appropriate purpose, access permissions, and protection policies. Not every log needs both identifiers.
 
-### Logs và traces cũng có chi phí cùng giới hạn
+### Logs and traces also carry cost and limits
 
-Chuyển ID khỏi metrics không biến việc lưu chi tiết thành miễn phí. Logs và traces có khối lượng, thời gian lưu, chính sách chọn lọc, quyền truy cập và chi phí riêng.
+Moving IDs out of metrics does not make storing details free. Logs and traces have their own volume, retention, filtering/sampling policies, access controls, and costs.
 
-Một trace bị sampling hoặc một log bị lọc có thể không tìm lại được. Nếu nhu cầu là lưu đầy đủ lịch sử giao dịch hoặc số liệu nghiệp vụ chính xác, cần hệ thống ghi nhận có đảm bảo phù hợp; không mặc định telemetry đã đáp ứng yêu cầu đó.
+A sampled trace or filtered log may not be retrievable. If the requirement is full transaction history or exact business accounting, a recording system with appropriate guarantees is needed; do not assume telemetry satisfies that requirement.
 
-### Kết nối các loại tín hiệu
+### Connecting signal types
 
-Dùng `env`, `service`, `version` và khoảng thời gian để thu hẹp phạm vi. Với điều tra từng request, cấu hình trace context hoặc ID tương thích theo cơ chế hỗ trợ.
+Use `env`, `service`, `version`, and time range to narrow scope. For per-request investigation, configure trace context or compatible IDs per supported mechanisms.
 
-Một trường tùy ý tên `request_id` không tự tạo trace correlation trong Datadog. Cần kiểm tra định dạng, pipeline và dữ liệu thực tế.
+An arbitrary field named `request_id` does not automatically create trace correlation in Datadog. Check the format, pipeline, and live data.
 
-## 10. Tổng hợp đúng sau khi bỏ chiều ID
+## 10. Aggregating accurately after removing an ID dimension
 
-Nếu bỏ `user_id` khỏi một metric đếm lỗi và metric đếm request, bạn vẫn có thể giữ tổng số theo những chiều còn lại, miễn là cơ chế phát và tổng hợp đúng.
+If you drop `user_id` from an error-count metric and a request-count metric, you can still keep totals across the remaining dimensions, provided emission and aggregation are accurate.
 
-Tỷ lệ lỗi toàn nhóm nên được tính từ các số đếm tương ứng:
+A group-wide error rate should be computed from the corresponding counts:
 
 ```text
-Tỷ lệ lỗi = tổng request lỗi / tổng request
+Error rate = total error requests / total requests
 ```
 
-Không lấy trung bình đơn giản tỷ lệ lỗi của từng người dùng nếu số request khác nhau.
+Do not take a simple average of per-user error rates when request counts differ.
 
-Ví dụ:
+Example:
 
-| Người dùng | Request | Lỗi | Tỷ lệ lỗi riêng |
+| User | Requests | Errors | Individual error rate |
 | --- | --- | --- | --- |
 | A | 1 | 1 | 100% |
 | B | 999 | 0 | 0% |
 
-Tỷ lệ lỗi toàn bộ là 1 trên 1.000, tức 0,1%. Trung bình hai tỷ lệ riêng là 50%, trả lời một câu hỏi khác và gây hiểu nhầm nếu gọi là tỷ lệ lỗi request toàn dịch vụ.
+The overall error rate is 1 in 1,000, or 0.1%. Averaging the two individual rates gives 50%, answering a different question and misleading if presented as the service-wide request error rate.
 
-### Phân vị cũng không cộng hoặc trung bình tùy ý
+### Percentiles also cannot be summed or averaged arbitrarily
 
-Không tính P95 toàn dịch vụ bằng cách lấy trung bình P95 từng người dùng hoặc từng instance. Khi cần phân bố độ trễ, chọn loại metric và cách tổng hợp hỗ trợ câu hỏi đó.
+Do not compute a service-wide P95 by averaging per-user or per-instance P95s. When latency distributions are needed, pick a metric type and aggregation method that supports that question.
 
-### Giảm cardinality khác sampling sự kiện
+### Reducing cardinality differs from event sampling
 
-Bỏ chiều ID và tổng hợp đầy đủ theo các chiều còn lại có thể giữ số đếm tổng. Bỏ bớt sự kiện một cách ngẫu nhiên là một thay đổi khác, có thể làm số đếm thiếu nếu không có cơ chế phù hợp.
+Dropping an ID dimension and aggregating fully over the remaining dimensions can preserve total counts. Randomly dropping events is a different change that can undercount if not backed by an appropriate mechanism.
 
-Không giảm chi phí bằng cách tùy tiện chỉ gửi một phần counter rồi coi kết quả là tổng request thực tế. Nếu dùng sampling, cần hiểu cách tính, sai số và phạm vi dữ liệu.
+Do not cut costs by arbitrarily emitting only a fraction of counter increments and treating the result as true total requests. If sampling is used, understand the calculation, error margin, and data scope.
 
-## 11. Bỏ group-by không sửa dữ liệu đã thu thập
+## 11. Dropping group-by does not fix collected data
 
-Giả sử metric vẫn được gửi kèm `request_id`, nhưng dashboard chỉ tổng hợp theo `service`. Giao diện trông đơn giản hơn, song những tổ hợp chi tiết vẫn có thể được tiếp nhận và xử lý.
+Suppose a metric is still emitted with `request_id`, while a dashboard aggregates only by `service`. The UI looks simpler, yet the granular combinations may still be ingested and processed.
 
-Để giảm cardinality ở nguồn, cần sửa bộ tag mà client hoặc pipeline phát ra. Với các khả năng quản lý tag hoặc số chiều được index, cần kiểm tra rõ phần nào ảnh hưởng dữ liệu tiếp nhận, phần nào ảnh hưởng truy vấn và cách tính mức sử dụng.
+To reduce cardinality at the source, modify the tag set emitted by the client or pipeline. For features managing tags or indexed dimensions, verify clearly which parts affect ingested data, which affect queries, and how usage is calculated.
 
-Không suy ra rằng “không hiển thị tag” đồng nghĩa “không còn chi phí của tag”. Xác nhận bằng dữ liệu sử dụng của đúng sản phẩm.
+Do not infer that "not displaying a tag" means "no more tag cost". Confirm using usage data for the exact product.
 
-Tương tự, lọc chỉ 100 nhóm trên biểu đồ không làm metric phía sau chỉ còn 100 chuỗi.
+Similarly, filtering to only the top 100 groups on a graph does not reduce the underlying metric to 100 series.
 
-## 12. Xây ngân sách cardinality cho một metric
+## 12. Building a cardinality budget for a metric
 
-Một bản thiết kế nhỏ có thể gồm:
+A small design specification can include:
 
 ```text
-Tên metric và loại dữ liệu:
-Câu hỏi vận hành cần trả lời:
-Chủ sở hữu:
+Metric name and data type:
+Operational question to answer:
+Owner:
 
-Các tag được phép:
-Tập giá trị hoặc giới hạn dự kiến cho từng tag:
-Những chiều có quan hệ với nhau:
-Số tổ hợp quan sát được ở dữ liệu đại diện:
-Khoảng thời gian đo:
+Allowed tags:
+Expected value set or bound for each tag:
+Dependent dimensions:
+Observed combinations on representative data:
+Measurement window:
 
-Nguồn tự động thêm metadata:
-Loại dữ liệu hoặc kết quả tổng hợp được sinh thêm:
-Cách theo dõi mức sử dụng:
-Ngưỡng cần xem xét lại:
+Sources automatically adding metadata:
+Additional data types or aggregations generated:
+How usage is tracked:
+Threshold for review:
 
-Nơi lưu chi tiết từng request nếu cần:
-Quyền truy cập và thời gian giữ chi tiết:
+Where per-request details are stored if needed:
+Access permissions and detail retention:
 ```
 
-Ngân sách không cần bắt đầu bằng một con số hoàn hảo. Điều quan trọng là có giả định rõ, đo dữ liệu đại diện và xác định ai xử lý khi số tổ hợp vượt dự kiến.
+A budget does not have to start with a perfect number. What matters is explicit assumptions, measuring representative data, and identifying who acts when combinations exceed expectations.
 
-Khi ước lượng, không chỉ lấy số tag. Năm tag có tập giá trị nhỏ có thể ít tổ hợp hơn một tag `request_id` không giới hạn.
+When estimating, do not count only the number of tags. Five tags with small value sets can yield fewer combinations than a single unbounded `request_id` tag.
 
-## 13. Quy trình sửa metric đang có cardinality cao
+## 13. Workflow for fixing a high-cardinality metric
 
-### Bước 1: xác định metric và nguồn phát
+### Step 1: identify the metric and emission source
 
-Kiểm tra metric nào tăng số chiều, thành phần nào thêm tag và thời điểm bắt đầu. Tag có thể đến từ mã ứng dụng, thư viện dùng chung, cấu hình exporter hoặc enrichment.
+Check which metric is growing in dimensions, which component attaches the tags, and when it started. Tags may come from application code, shared libraries, exporter configuration, or enrichment.
 
-### Bước 2: xác định câu hỏi cần giữ
+### Step 2: identify questions to preserve
 
-Liệt kê những truy vấn và monitor cần tồn tại sau thay đổi. Nếu một nhóm đang dùng dữ liệu per-user, cần hiểu nhu cầu đó trước khi xóa chiều.
+List queries and monitors that must remain intact after the change. If a team relies on per-user data, understand that requirement before removing the dimension.
 
-### Bước 3: chọn tập tag mới
+### Step 3: choose a new tag set
 
-Ưu tiên các chiều ổn định, hữu hạn và có giá trị vận hành. Chọn nơi phù hợp cho chi tiết được bỏ khỏi metric, hoặc ghi nhận khả năng điều tra sẽ giảm nếu không giữ chi tiết.
+Favor stable, bounded, operationally valuable dimensions. Select an appropriate home for details removed from the metric, or document reduced investigability if details are not retained.
 
-### Bước 4: thử trên phạm vi nhỏ
+### Step 4: test in a small scope
 
-Dùng lab hoặc một nguồn được phép. Kiểm tra metric mới còn đúng tên, đơn vị, loại, số đếm và các chiều quan trọng.
+Use a lab or permitted source. Verify the new metric keeps the right name, unit, type, counts, and critical dimensions.
 
-### Bước 5: áp dụng và theo dõi
+### Step 5: roll out and monitor
 
-Xác nhận những nguồn đã nhận cấu hình mới. So sánh số tổ hợp, tài nguyên thu thập, dữ liệu sử dụng và tính đúng của các truy vấn cần giữ.
+Confirm sources have received the new configuration. Compare combination counts, collection resources, usage data, and accuracy of preserved queries.
 
-### Bước 6: giải thích giai đoạn chuyển tiếp
+### Step 6: explain the transition period
 
-Các chuỗi cũ có thể vẫn nằm trong cửa sổ xem hoặc đánh giá sử dụng. Không kỳ vọng mọi con số giảm ngay khi một deployment được cập nhật.
+Old series may still fall within the viewing window or usage evaluation window. Do not expect all numbers to drop the instant one deployment updates.
 
-Ghi mốc thay đổi và phạm vi nguồn đã sửa. Nếu chỉ một phần workload được cập nhật, hệ thống có thể tiếp tục phát tag cũ từ những nguồn còn lại.
+Record the change timestamp and scope of fixed sources. If only part of the workload is updated, remaining sources may continue emitting the old tag.
 
-## 14. Tình huống: thêm request_id để điều tra lỗi
+## 14. Scenario: adding request_id to investigate errors
 
-Một nhóm thêm `request_id` vào mọi metric HTTP vì muốn tìm request lỗi. Sau vài ngày, danh mục chiều tăng mạnh nhưng dashboard tổng chỉ cần service, route và kết quả.
+A team adds `request_id` to every HTTP metric because they want to find failing requests. After a few days, the dimension catalog grows rapidly, yet the overview dashboard only needs service, route, and outcome.
 
-Phương án cần xem xét:
+Options to consider:
 
-- Loại `request_id` khỏi tập tag của metrics vận hành đó.
-- Giữ route theo mẫu và trạng thái theo tập giá trị đã định nghĩa.
-- Dùng logs hoặc traces có ID cho điều tra chi tiết, theo chính sách thu thập và quyền phù hợp.
-- Xác nhận tổng request và tổng lỗi vẫn được thu thập đúng sau thay đổi.
-- Cập nhật những truy vấn đang phụ thuộc chiều request ID.
-- Theo dõi mức sử dụng trong khoảng đánh giá phù hợp.
+- Remove `request_id` from the tag set of those operational metrics.
+- Keep route as a template and status as a defined value set.
+- Use logs or traces carrying IDs for detailed investigation, under appropriate collection and permission policies.
+- Confirm total requests and total errors are still collected accurately after the change.
+- Update queries relying on the request ID dimension.
+- Monitor usage over an appropriate evaluation window.
 
-Không chỉ xóa group-by trên dashboard hoặc hash request ID rồi coi vấn đề đã được giải quyết. Hai thay đổi đó không loại số tổ hợp chi tiết theo mục tiêu ở đây.
+Do not merely remove group-by on a dashboard or hash request IDs and consider the problem solved. Neither change eliminates granular combinations for the goal here.
 
-## 15. Bài tập thực hành tư duy
+## 15. Thinking practice exercise
 
-Trong một khoảng đo có 2.000 request, 200 người dùng và một metric. Giữ cố định host, môi trường, route cùng loại kết quả. Mỗi request có ID riêng và thuộc đúng một người dùng.
+In one measurement window there are 2,000 requests, 200 users, and one metric. Hold host, environment, route, and outcome type constant. Each request has a unique ID and belongs to exactly one user.
 
-Hãy trả lời:
+Answer:
 
-1. Có bao nhiêu tổ hợp nếu không có ID?
-2. Nếu chỉ thêm user ID, số tổ hợp là bao nhiêu?
-3. Nếu chỉ thêm request ID, số tổ hợp là bao nhiêu?
-4. Nếu thêm cả hai, vì sao không tự động là 200 nhân 2.000?
-5. Nếu hash mọi ID nhưng vẫn giữ giá trị phân biệt, điều gì thay đổi về cardinality?
-6. Nếu bỏ ID khỏi metric, bạn cần giữ dữ liệu nào ở nơi khác để tìm một request cụ thể?
-7. Vì sao chưa thể suy ra hóa đơn chỉ từ các kết quả trên?
+1. How many combinations exist with no IDs?
+2. If only user ID is added, how many combinations?
+3. If only request ID is added, how many combinations?
+4. If both are added, why is it not automatically 200 times 2,000?
+5. If every ID is hashed while preserving distinct values, what changes about cardinality?
+6. If IDs are removed from the metric, what data must be kept elsewhere to locate a specific request?
+7. Why can you not infer the bill solely from the results above?
 
-Tiếp theo, xét tag `error_message` chứa cả mã đơn hàng trong thông báo. Đề xuất một chiều thay thế ổn định và cách giữ chi tiết phục vụ điều tra.
+Next, examine an `error_message` tag containing order IDs inside the message. Propose a stable alternative dimension and a way to preserve details for investigation.
 
-Bài làm đạt yêu cầu khi đếm tổ hợp thực tế, phân biệt mức sử dụng với hóa đơn và nêu rõ đánh đổi khi bỏ chiều chi tiết.
+The exercise is complete when actual combinations are counted, usage is distinguished from billing, and trade-offs of dropping detailed dimensions are clearly stated.
 
-## 16. Tự kiểm tra
+## 16. Self-check
 
-1. Cardinality của một tag khác số tổ hợp của metric như thế nào?
-2. Vì sao số lần gửi metric không đồng nghĩa số chuỗi?
-3. Request ID tác động thế nào tới khả năng tổng hợp counter?
-4. Vì sao user ID đã hash vẫn có thể có cardinality cao?
-5. Những tên tag nào có thể che giấu định danh động?
-6. Bỏ group-by hoặc giới hạn top nhóm trên dashboard có giảm dữ liệu đã thu thập không?
-7. Vì sao logs và traces cần được đánh giá chi phí, quyền và độ đầy đủ riêng?
-8. Giảm chiều tag khác sampling sự kiện ở điểm nào?
-9. Cần kiểm tra gì để biết thay đổi cardinality đã có hiệu quả mà vẫn giữ số liệu đúng?
+1. How does the cardinality of one tag differ from metric combination counts?
+2. Why does metric submission count not equal series count?
+3. How does request ID affect counter aggregation?
+4. Why can a hashed user ID still have high cardinality?
+5. Which tag names can hide dynamic identifiers?
+6. Does removing group-by or limiting top groups on a dashboard reduce collected data?
+7. Why must logs and traces be evaluated separately for cost, permissions, and completeness?
+8. How does reducing tag dimensions differ from event sampling?
+9. What should be checked to confirm a cardinality change worked while keeping numbers accurate?
 
-Hãy trả lời theo câu hỏi vận hành, tổ hợp thực tế, nguồn phát và dữ liệu chi tiết cần giữ. Một metric được thiết kế tốt tập trung vào những chiều giúp ra quyết định và để định danh từng lần xử lý ở nơi phù hợp với mục đích điều tra.
+Answer in terms of operational questions, actual combinations, emission sources, and detailed data to retain. A well-designed metric focuses on dimensions that drive decisions and places per-execution identifiers where they fit the investigative purpose.

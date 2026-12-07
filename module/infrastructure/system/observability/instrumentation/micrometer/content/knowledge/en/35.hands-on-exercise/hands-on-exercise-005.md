@@ -1,71 +1,71 @@
-# Bật histogram có ngưỡng dịch vụ và kiểm chứng trên dữ liệu mô phỏng
+# Enable Histograms with Service-Level Thresholds and Verify Against Simulated Data
 
-Trong bài thực hành này, bạn sẽ instrument thời gian xử lý thanh toán bằng Micrometer Timer, bật histogram có các ngưỡng dịch vụ cụ thể và kiểm tra kết quả trên một tập độ trễ mô phỏng. Mục tiêu là đi từ cấu hình bucket đến dữ liệu có thể truy vấn: biết bao nhiêu request hoàn tất trong 100 ms, 300 ms, 500 ms và 1 giây; tính tỷ lệ đáp ứng mục tiêu; sau đó xác minh bucket được xuất qua Prometheus.
+In this hands-on exercise, you will instrument payment processing duration using a Micrometer Timer, enable histograms with explicit service-level thresholds, and verify the results against a simulated set of latencies. The goal is to go from bucket configuration to queryable data: knowing how many requests complete within 100 ms, 300 ms, 500 ms, and 1 second; calculating the percentage meeting the target; and then verifying the buckets exported via Prometheus.
 
-Một histogram có hai vai trò cần phân biệt. Các bucket SLO là ranh giới thời gian mà đội vận hành muốn theo dõi rõ ràng. Percentile histogram tạo thêm bucket phù hợp để backend như Prometheus tính percentile có thể tổng hợp giữa nhiều instance. Cả hai giúp trả lời câu hỏi về phân phối độ trễ, nhưng chúng không tự tạo cảnh báo hoặc tự quyết định dịch vụ đạt SLO.
+A histogram has two distinct roles to distinguish. SLO buckets are duration boundaries that the operations team wants to monitor explicitly. Percentile histograms generate additional buckets suitable for backends like Prometheus to compute percentiles that can be aggregated across multiple instances. Both help answer questions about latency distribution, but they do not automatically trigger alerts or determine whether the service meets its SLO.
 
-Bài thuộc module **OBSERVABILITY_INSTRUMENTATION_MICROMETER**. Bạn sẽ thực hành Timer, histogram, service-level objective boundaries, dữ liệu mô phỏng, Prometheus exposition và truy vấn tỷ lệ request đáp ứng ngưỡng.
+This lesson belongs to the **OBSERVABILITY_INSTRUMENTATION_MICROMETER** module. You will practice Timer, histograms, service-level objective boundaries, simulated data, Prometheus exposition, and querying the percentage of requests meeting a threshold.
 
-## 1. Mục tiêu và tình huống thực hành
+## 1. Objectives and Practice Scenario
 
-Giả sử một dịch vụ thanh toán có endpoint:
+Suppose a payment service has an endpoint:
 
 ~~~text
 POST /payments/{id}/authorize
 ~~~
 
-Đội vận hành muốn theo dõi thời gian authorize và đánh giá mục tiêu:
+The operations team wants to monitor authorization duration and evaluate the target:
 
-**Ít nhất 95% request phải hoàn tất trong 300 ms.**
+**At least 95% of requests must complete within 300 ms.**
 
-Để điều tra phân phối, ta chọn các ranh giới histogram:
+To inspect the distribution, we choose these histogram boundaries:
 
-| Ranh giới | Ý nghĩa |
+| Boundary | Meaning |
 |---:|---|
-| 100 ms | Rất nhanh |
-| 300 ms | Ngưỡng SLO cần đánh giá |
-| 500 ms | Chậm hơn mục tiêu |
-| 1.000 ms | Chậm rõ rệt |
+| 100 ms | Very fast |
+| 300 ms | SLO threshold to evaluate |
+| 500 ms | Slower than target |
+| 1,000 ms | Noticeably slow |
 
-Tập dữ liệu mô phỏng gồm 10 request:
+The simulated dataset consists of 10 requests:
 
 ~~~text
 45, 80, 120, 180, 240, 260, 280, 310, 420, 900 ms
 ~~~
 
-Sau bài thực hành, bạn cần làm được các việc sau:
+After this exercise, you should be able to:
 
-- Tạo Timer có tên và tag ổn định.
-- Cấu hình explicit SLO buckets.
-- Bật percentile histogram để backend có thể tính percentile tổng hợp.
-- Ghi một tập dữ liệu mô phỏng có thể lặp lại.
-- Kiểm tra count, total time và max bằng SimpleMeterRegistry.
-- Kiểm tra các bucket được xuất qua Prometheus.
-- Tính tỷ lệ request hoàn tất trong 300 ms và đánh giá mục tiêu 95%.
-- Giải thích vì sao bucket boundaries không đồng nghĩa với alert hay SLO policy tự động.
+- Create a Timer with a stable name and tags.
+- Configure explicit SLO buckets.
+- Enable percentile histograms so the backend can compute aggregatable percentiles.
+- Record a repeatable simulated dataset.
+- Check count, total time, and max using SimpleMeterRegistry.
+- Verify the buckets exported via Prometheus.
+- Calculate the percentage of requests completing within 300 ms and evaluate the 95% target.
+- Explain why bucket boundaries do not equate to alerts or automatic SLO policies.
 
-## 2. Phân biệt các cấu hình phân phối
+## 2. Distinguish Distribution Configurations
 
-Micrometer Timer hỗ trợ nhiều cách công bố thống kê:
+Micrometer Timer supports several ways to publish statistics:
 
-| Cấu hình | Tác dụng | Có thể tổng hợp giữa instance? |
+| Configuration | Effect | Aggregatable across instances? |
 |---|---|---|
-| serviceLevelObjectives(...) | Thêm bucket tại các ranh giới do đội vận hành chọn | Có, với backend hỗ trợ histogram |
-| publishPercentileHistogram() | Xuất bucket được Micrometer tạo để backend tính percentile | Có, với backend hỗ trợ |
-| publishPercentiles(0.95) | Tính percentile trong ứng dụng và xuất giá trị đó | Không nên cộng/gộp percentile giữa instance |
-| minimumExpectedValue / maximumExpectedValue | Giới hạn khoảng bucket tự động và phạm vi thống kê | Không phải SLO; là giới hạn phân phối |
+| serviceLevelObjectives(...) | Adds buckets at boundaries chosen by operations | Yes, with backends supporting histograms |
+| publishPercentileHistogram() | Exports buckets generated by Micrometer for backend percentile calculation | Yes, with backends supporting histograms |
+| publishPercentiles(0.95) | Computes percentiles inside the application and exports those values | Should not sum/aggregate percentiles across instances |
+| minimumExpectedValue / maximumExpectedValue | Bounds the automatic bucket range and statistical range | Not an SLO; it is a distribution range limit |
 
-Trong bài này, ta kết hợp serviceLevelObjectives và publishPercentileHistogram:
+In this exercise, we combine `serviceLevelObjectives` and `publishPercentileHistogram`:
 
-- SLO boundaries tạo bucket đúng tại 100 ms, 300 ms, 500 ms và 1 giây.
-- Percentile histogram thêm các bucket tự động để truy vấn percentile linh hoạt hơn.
-- Minimum/maximum expected value giới hạn phạm vi histogram tự động, giúp kiểm soát số bucket và bộ nhớ.
+- SLO boundaries create exact buckets at 100 ms, 300 ms, 500 ms, and 1 second.
+- Percentile histograms add automatic buckets for more flexible percentile queries.
+- Minimum/maximum expected values bound the automatic histogram range, helping control bucket count and memory usage.
 
-Khi dùng Prometheus, histogram có thể được tổng hợp giữa nhiều instance bằng cách cộng các bucket tương ứng rồi tính percentile bằng histogram_quantile. Percentile tính riêng trong từng instance không có tính chất này. [Micrometer: Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html).
+When using Prometheus, histograms can be aggregated across multiple instances by summing the corresponding buckets and then computing percentiles via `histogram_quantile`. Percentiles computed locally in each instance do not have this property. [Micrometer: Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html).
 
-## 3. Chuẩn bị dependency và endpoint Prometheus
+## 3. Prepare Dependencies and the Prometheus Endpoint
 
-Nếu dùng Spring Boot với Maven, cần Actuator và registry Prometheus tương thích với phiên bản Spring Boot của dự án:
+If using Spring Boot with Maven, you need Actuator and the Prometheus registry compatible with your project's Spring Boot version:
 
 ~~~xml
 <dependency>
@@ -87,9 +87,9 @@ Nếu dùng Spring Boot với Maven, cần Actuator và registry Prometheus tư�
 </dependency>
 ~~~
 
-Ví dụ endpoint và MockMvc trong bài giả định ứng dụng Spring MVC. Nếu dự án dùng WebFlux, dùng web starter và test client tương ứng của WebFlux.
+The endpoint and MockMvc examples in this lesson assume a Spring MVC application. If the project uses WebFlux, use the corresponding WebFlux web starter and test client.
 
-Để expose endpoint scrape, thêm cấu hình:
+To expose the scrape endpoint, add the configuration:
 
 ~~~yaml
 management:
@@ -99,13 +99,13 @@ management:
         include: health,prometheus
 ~~~
 
-Cấu hình exposure chỉ đưa endpoint vào web layer. Nếu ứng dụng có Spring Security hoặc chạy trong môi trường mạng được bảo vệ, hãy cho phép Prometheus scraper truy cập bằng cơ chế xác thực và network policy phù hợp.
+Exposure configuration only exposes the endpoint in the web layer. If the application uses Spring Security or runs in a protected network environment, allow the Prometheus scraper access via appropriate authentication and network policies.
 
-Phiên bản Micrometer nên được quản lý bởi Spring Boot dependency management/BOM tương thích. Không ép riêng một phiên bản Micrometer mới hơn hoặc cũ hơn mà chưa kiểm tra tương thích.
+The Micrometer version should be managed by a compatible Spring Boot dependency management/BOM. Do not force a newer or older Micrometer version separately without checking compatibility.
 
-## 4. Tạo Timer với SLO boundaries
+## 4. Create a Timer with SLO Boundaries
 
-Tạo component giữ một Timer cho route authorize. Tag route dùng route template và method có tập giá trị hữu hạn:
+Create a component holding a Timer for the authorize route. The `route` tag uses the route template and `method` has a bounded set of values:
 
 ~~~java
 import java.time.Duration;
@@ -147,20 +147,20 @@ public class PaymentAuthorizationMetrics {
 }
 ~~~
 
-Một số điểm cần chú ý:
+Points to note:
 
-- Timer được đăng ký một lần khi component khởi tạo và được tái sử dụng.
-- route là route template, không chứa payment ID.
-- Không thêm customerId, requestId hoặc transactionId vào tag.
-- serviceLevelObjectives nhận Duration, nên đơn vị trong code rõ ràng.
-- minimumExpectedValue và maximumExpectedValue giới hạn histogram tự động; chúng không loại bỏ các SLO boundary đã khai báo.
-- publishPercentileHistogram phù hợp khi backend có thể tính percentile từ bucket, ví dụ Prometheus.
+- The Timer is registered once when the component initializes and is reused.
+- `route` is a route template, containing no payment ID.
+- Do not add `customerId`, `requestId`, or `transactionId` to tags.
+- `serviceLevelObjectives` accepts `Duration`, so units in code are explicit.
+- `minimumExpectedValue` and `maximumExpectedValue` bound automatic histograms; they do not drop declared SLO boundaries.
+- `publishPercentileHistogram` is suitable when the backend can calculate percentiles from buckets, such as Prometheus.
 
-Nếu chỉ cần các bucket SLO cố định và không cần percentile histogram tự động, có thể bỏ publishPercentileHistogram. Các ranh giới được khai báo bằng serviceLevelObjectives vẫn là cấu hình bucket tường minh cho registry hỗ trợ histogram. Khi bật cả hai, SLO boundaries được thêm bên cạnh các bucket tự động.
+If you only need fixed SLO buckets and do not need automatic percentile histograms, you can omit `publishPercentileHistogram`. Boundaries declared via `serviceLevelObjectives` remain explicit bucket configurations for registries supporting histograms. When both are enabled, SLO boundaries are added alongside automatic buckets.
 
-## 5. Ghi dữ liệu mô phỏng
+## 5. Record Simulated Data
 
-Tạo một runner để ghi tập độ trễ cố định khi ứng dụng khởi động:
+Create a runner to record a fixed set of latencies when the application starts:
 
 ~~~java
 import java.time.Duration;
@@ -200,13 +200,13 @@ public class PaymentLatencySimulation implements ApplicationRunner {
 }
 ~~~
 
-Runner chỉ phục vụ bài thực hành. Trong hệ thống thật, gọi metrics.record(elapsed) tại nơi đo thời gian xử lý request, hoặc dùng Timer.Sample/Observation để đo trực tiếp lifecycle của thao tác.
+The runner is solely for this hands-on exercise. In a real system, call `metrics.record(elapsed)` where request processing time is measured, or use `Timer.Sample`/`Observation` to directly measure the operation lifecycle.
 
-Không dùng dữ liệu mô phỏng để kết luận hiệu năng production. Nó chỉ giúp xác minh cấu hình bucket và cách diễn giải số liệu một cách xác định.
+Do not use simulated data to draw conclusions about production performance. It only helps verify bucket configuration and metric interpretation deterministically.
 
-## 6. Kiểm tra Timer bằng SimpleMeterRegistry
+## 6. Verify the Timer with SimpleMeterRegistry
 
-Trước khi kiểm tra endpoint, hãy xác nhận instrumentation ghi đúng số mẫu. SimpleMeterRegistry phù hợp với unit test vì không cần Prometheus server.
+Before checking the endpoint, verify that instrumentation records the exact number of samples. `SimpleMeterRegistry` is well suited for unit tests because it does not require a Prometheus server.
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -258,57 +258,57 @@ class PaymentAuthorizationMetricsTest {
 }
 ~~~
 
-Kết quả mong đợi:
+Expected results:
 
-| Giá trị | Kết quả |
+| Value | Result |
 |---|---:|
 | Count | 10 |
-| Total time | 2 835 ms |
-| Mean time | 283,5 ms |
+| Total time | 2,835 ms |
+| Mean time | 283.5 ms |
 | Max | 900 ms |
 
-SimpleMeterRegistry xác nhận Timer nhận đủ dữ liệu và các thống kê cơ bản. Để xác minh bucket exposition theo định dạng Prometheus, cần chạy integration test hoặc ứng dụng có PrometheusMeterRegistry; không dùng assertion count/total ở SimpleMeterRegistry thay cho kiểm tra endpoint histogram.
+`SimpleMeterRegistry` confirms that the Timer received all data and basic statistics. To verify bucket exposition in Prometheus format, run an integration test or an application with `PrometheusMeterRegistry`; do not use count/total assertions in `SimpleMeterRegistry` as a substitute for checking the histogram endpoint.
 
-## 7. Tính bucket counts từ dữ liệu mô phỏng
+## 7. Calculate Bucket Counts from Simulated Data
 
-Histogram bucket của Prometheus là bucket tích lũy. Bucket le="0.3" chứa tất cả quan sát có thời gian nhỏ hơn hoặc bằng 300 ms, bao gồm cả các quan sát đã nằm trong bucket le="0.1".
+Prometheus histogram buckets are cumulative buckets. The `le="0.3"` bucket includes all observations with duration less than or equal to 300 ms, including observations already in the `le="0.1"` bucket.
 
-Đếm dữ liệu mẫu:
+Counting the sample data:
 
-| SLO boundary | Các mẫu nằm trong bucket | Count tích lũy |
+| SLO boundary | Samples in bucket | Cumulative count |
 |---:|---|---:|
 | 100 ms | 45, 80 | 2 |
 | 300 ms | 45, 80, 120, 180, 240, 260, 280 | 7 |
-| 500 ms | Các mẫu đến 420 ms | 9 |
-| 1.000 ms | Tất cả mẫu đến 900 ms | 10 |
-| +Inf | Tất cả quan sát | 10 |
+| 500 ms | Samples up to 420 ms | 9 |
+| 1,000 ms | All samples up to 900 ms | 10 |
+| +Inf | All observations | 10 |
 
-Tổng thời gian:
+Total time:
 
 \[
 45+80+120+180+240+260+280+310+420+900=2835\text{ ms}
 \]
 
-Tỷ lệ request hoàn tất trong 300 ms:
+Percentage of requests completing within 300 ms:
 
 \[
 \frac{7}{10}\times100\%=70\%
 \]
 
-Mục tiêu đặt ra là 95% request hoàn tất trong 300 ms. Tập dữ liệu mô phỏng chỉ đạt 70%, nên không đạt mục tiêu.
+The target is 95% of requests completing within 300 ms. The simulated dataset only reaches 70%, so it fails to meet the target.
 
-Lưu ý: serviceLevelObjectives chỉ khai báo ranh giới để thu thập dữ liệu. Nó không tự đặt mục tiêu 95%, không tự đánh dấu pass/fail và không tự tạo alert. Phần đánh giá mục tiêu được thực hiện bằng truy vấn hoặc hệ thống SLO/alerting.
+Note: `serviceLevelObjectives` only declares boundaries for data collection. It does not set a 95% goal, does not mark pass/fail, and does not automatically generate alerts. Target evaluation is performed via queries or an SLO/alerting system.
 
-## 8. Xác minh histogram trên Prometheus endpoint
+## 8. Verify Histograms on the Prometheus Endpoint
 
-Khởi động ứng dụng rồi đọc endpoint:
+Start the application and read the endpoint:
 
 ~~~powershell
 $response = Invoke-WebRequest -Uri "http://localhost:8080/actuator/prometheus"
 $response.Content | Select-String "payment_authorization_duration_seconds"
 ~~~
 
-Với Prometheus classic histogram, tên Timer được chuẩn hóa thành metric có hậu tố đơn vị seconds. Các dòng sau minh họa những bucket SLO trong exposition; percentile histogram có thể tạo thêm các bucket khác:
+With Prometheus classic histograms, the Timer name is normalized into a metric with the `seconds` unit suffix. The lines below illustrate the SLO buckets in the exposition; percentile histograms may create additional buckets:
 
 ~~~text
 payment_authorization_duration_seconds_bucket{method="POST",route="/payments/{id}/authorize",le="0.1"} 2.0
@@ -320,22 +320,22 @@ payment_authorization_duration_seconds_count{method="POST",route="/payments/{id}
 payment_authorization_duration_seconds_sum{method="POST",route="/payments/{id}/authorize"} 2.835
 ~~~
 
-Khi kiểm tra output thực tế:
+When inspecting actual output:
 
-- Có sample _bucket với le="0.1", le="0.3", le="0.5" và le="1.0".
-- Count của bucket tăng dần vì bucket tích lũy.
-- Bucket +Inf bằng tổng count.
-- _count bằng 10.
-- _sum bằng 2.835 giây.
-- Label route và method giữ đúng giá trị cố định.
+- There are `_bucket` samples with `le="0.1"`, `le="0.3"`, `le="0.5"`, and `le="1.0"`.
+- Bucket counts increase monotonically because buckets are cumulative.
+- The `+Inf` bucket equals the total count.
+- `_count` equals 10.
+- `_sum` equals 2.835 seconds.
+- Labels `route` and `method` retain their exact fixed values.
 
-Nếu không thấy bucket SLO, kiểm tra Timer có được tạo bằng serviceLevelObjectives hay không, registry/exporter có hỗ trợ histogram không và MeterFilter có loại meter hoặc tag không. Nếu không thấy bất kỳ sample nào, kiểm tra endpoint, dependency registry và việc simulation runner đã chạy.
+If SLO buckets are missing, verify that the Timer was built with `serviceLevelObjectives`, that the registry/exporter supports histograms, and that no `MeterFilter` strips meters or tags. If no samples appear at all, check the endpoint, registry dependency, and whether the simulation runner executed.
 
-### Tự động kiểm tra endpoint bằng MockMvc
+### Automate Endpoint Verification with MockMvc
 
-Với ứng dụng Spring Boot có starter test và MockMvc, có thể kiểm tra exposition trong integration test:
+In a Spring Boot application with starter test and MockMvc, you can verify exposition in an integration test:
 
-Các import MockMvc dưới đây theo cách tổ chức package của Spring Boot 3.x. Khi dùng Spring Boot major version khác, kiểm tra package test auto-configuration và starter tương ứng trong tài liệu phiên bản đó.
+The MockMvc imports below follow Spring Boot 3.x package organization. When using another Spring Boot major version, check the corresponding test auto-configuration packages and starters in that version's documentation.
 
 ~~~java
 import static org.hamcrest.Matchers.containsString;
@@ -371,11 +371,11 @@ class PrometheusHistogramIntegrationTest {
 }
 ~~~
 
-Test này xác nhận endpoint có histogram bucket tại ngưỡng 300 ms và có sample count. Nếu ứng dụng bật Spring Security, cấu hình test authentication phù hợp hoặc kiểm thử bằng tài khoản/role scraper được phép; không tắt bảo mật endpoint chỉ để làm test pass.
+This test verifies that the endpoint contains the histogram bucket at the 300 ms threshold and the count sample. If Spring Security is enabled in the application, configure appropriate test authentication or test using an authorized scraper account/role; do not disable endpoint security just to make the test pass.
 
-## 9. Tính tỷ lệ đáp ứng SLO bằng PromQL
+## 9. Calculate SLO Compliance Ratio with PromQL
 
-Với dữ liệu mô phỏng đã được ghi một lần, có thể xem trực tiếp tỷ lệ tích lũy:
+With simulated data recorded once, you can inspect the cumulative ratio directly:
 
 ~~~promql
 payment_authorization_duration_seconds_bucket{
@@ -390,9 +390,9 @@ payment_authorization_duration_seconds_count{
 }
 ~~~
 
-Kết quả mong đợi là 0.7, tương ứng 70%.
+The expected result is 0.7, corresponding to 70%.
 
-Trong production, nên tính tỷ lệ trên một cửa sổ thời gian bằng rate:
+In production, compute the ratio over a time window using `rate`:
 
 ~~~promql
 sum by (route, method) (
@@ -406,9 +406,9 @@ sum by (route, method) (
 )
 ~~~
 
-Để đánh giá mục tiêu 95%, so sánh kết quả với 0.95. Ví dụ, nếu tỷ lệ thấp hơn 0.95 liên tục trong khoảng thời gian đã thống nhất, SLO đang bị vi phạm trong cửa sổ đó. Chính sách alert cần thêm điều kiện thời gian, xử lý dữ liệu thiếu và quy tắc loại trừ traffic phù hợp.
+To evaluate the 95% target, compare the result against 0.95. For instance, if the ratio stays below 0.95 continuously over an agreed time window, the SLO is being breached in that window. Alerting policies need additional duration conditions, missing-data handling, and appropriate traffic exclusion rules.
 
-Có thể ước lượng p95 từ histogram:
+You can estimate p95 from the histogram:
 
 ~~~promql
 histogram_quantile(
@@ -419,11 +419,11 @@ histogram_quantile(
 )
 ~~~
 
-Giữ label le trong phép tổng hợp để histogram_quantile có thể nội suy percentile. Không cộng trực tiếp các giá trị p95 client-side của nhiều instance.
+Keep the `le` label in the aggregation so `histogram_quantile` can interpolate the percentile. Do not directly aggregate client-side p95 values across multiple instances.
 
-## 10. Cấu hình tương đương bằng Spring Boot properties
+## 10. Equivalent Configuration via Spring Boot Properties
 
-Thay vì cấu hình distribution trên Timer.Builder, Spring Boot có thể cấu hình theo meter name trong application.yml:
+Instead of configuring distribution on `Timer.Builder`, Spring Boot can configure it by meter name in `application.yml`:
 
 ~~~yaml
 management:
@@ -439,7 +439,7 @@ management:
         payment.authorization.duration: 5s
 ~~~
 
-Nếu dùng cách cấu hình này, Timer có thể được đăng ký bằng name và tag bình thường:
+When using this configuration approach, the Timer can be registered simply with name and tags:
 
 ~~~java
 Timer timer = Timer.builder("payment.authorization.duration")
@@ -450,82 +450,82 @@ Timer timer = Timer.builder("payment.authorization.duration")
         .register(registry);
 ~~~
 
-Chọn một nơi quản lý cấu hình phân phối làm nguồn chính: Timer.Builder hoặc Spring Boot properties. Tránh khai báo hai bộ ngưỡng khác nhau cho cùng meter rồi khó xác định cấu hình cuối cùng được áp dụng.
+Choose one place as the single source of truth for distribution configuration: `Timer.Builder` or Spring Boot properties. Avoid declaring two different threshold sets for the same meter and making it hard to tell which configuration takes effect.
 
-Các property trên áp dụng cho meter ID bắt đầu bằng tên đã chỉ định; tên cụ thể và cách bind cần được kiểm tra theo phiên bản Spring Boot của dự án. [Spring Boot: Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html).
+The properties above apply to Meter IDs starting with the specified name; exact property names and binding behavior should be checked against your project's Spring Boot version. [Spring Boot: Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html).
 
-## 11. So sánh ba cấu hình histogram
+## 11. Compare Three Histogram Configurations
 
-Hãy thử chạy cùng dữ liệu mô phỏng với ba cấu hình:
+Try running the same simulated data with three configurations:
 
-| Cấu hình | Kết quả mong đợi | Khi nên dùng |
+| Configuration | Expected result | When to use |
 |---|---|---|
-| Không histogram, không SLO | Count, sum và các thống kê Timer cơ bản | Chỉ cần throughput và tổng thời gian |
-| Chỉ serviceLevelObjectives | Bucket tại các ngưỡng dịch vụ đã chọn | Cần đo tỷ lệ đáp ứng một số ngưỡng cố định |
-| serviceLevelObjectives + publishPercentileHistogram | Bucket SLO cộng bucket tự động | Cần cả SLO ratio và percentile tổng hợp linh hoạt |
+| No histogram, no SLO | Count, sum, and basic Timer stats | Only throughput and total time are needed |
+| `serviceLevelObjectives` only | Buckets at chosen service thresholds | Need to measure compliance ratio for a few fixed thresholds |
+| `serviceLevelObjectives` + `publishPercentileHistogram` | SLO buckets plus automatic buckets | Need both SLO ratios and flexible aggregatable percentiles |
 
-Percentile histogram có thể tạo thêm nhiều bucket cho mỗi meter identity. Giới hạn minimum/maximum expected value và số tag để kiểm soát bộ nhớ, số series và payload export. Không bật histogram cho mọi meter chỉ vì có thể bật.
+Percentile histograms can create many additional buckets per meter identity. Bound minimum/maximum expected values and tag counts to control memory, series count, and export payload size. Do not enable histograms for every meter just because you can.
 
-## 12. Những lỗi thường gặp trong bài thực hành
+## 12. Common Errors in This Exercise
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to fix |
 |---|---|---|
-| Có Timer nhưng không có bucket | Chưa bật SLO/histogram hoặc registry không hỗ trợ | Kiểm tra Timer.Builder và exporter |
-| Chỉ thấy _count và _sum | Histogram chưa được publish hoặc output bị filter | Kiểm tra cấu hình phân phối |
-| Bucket le="0.3" có count lớn hơn số mẫu dưới 300 ms | Có thể đang đọc bucket tích lũy nhưng diễn giải như bucket riêng | Nhớ le là nhỏ hơn hoặc bằng |
-| p95 không xuất hiện | Chỉ bật histogram; percentile được tính ở backend chứ không xuất client-side | Dùng histogram_quantile trong Prometheus |
-| p95 không thể tổng hợp đúng giữa instance | Đang dùng publishPercentiles client-side | Dùng publishPercentileHistogram |
-| Timer không có dữ liệu mô phỏng | ApplicationRunner chưa chạy hoặc component không được scan | Kiểm tra Spring context và log khởi động |
-| Không truy cập được /actuator/prometheus | Chưa expose endpoint hoặc security chặn | Kiểm tra Actuator, exposure và quyền scraper |
-| Tên metric khác dự kiến | Naming convention của registry chuẩn hóa tên | Tìm tên đã export trong endpoint |
-| Số series tăng mạnh | Quá nhiều tag hoặc histogram bật trên meter cardinality cao | Giảm tag và giới hạn histogram theo meter |
+| Timer exists without buckets | SLO/histogram not enabled or registry doesn't support it | Check `Timer.Builder` and exporter |
+| Only `_count` and `_sum` visible | Histogram not published or output filtered | Check distribution configuration |
+| Bucket `le="0.3"` has count larger than samples under 300 ms | Reading a cumulative bucket as if it were an exclusive bucket | Remember `le` means less than or equal to |
+| p95 does not appear | Only histogram enabled; percentiles are computed on the backend, not exported client-side | Use `histogram_quantile` in Prometheus |
+| p95 cannot be aggregated properly across instances | Using client-side `publishPercentiles` | Use `publishPercentileHistogram` |
+| Timer has no simulated data | `ApplicationRunner` did not run or component wasn't scanned | Check Spring context and startup logs |
+| Cannot access `/actuator/prometheus` | Endpoint not exposed or blocked by security | Check Actuator, exposure, and scraper permissions |
+| Metric name differs from expected | Registry naming convention normalizes the name | Check the exported name in the endpoint |
+| Series count spikes | Too many tags or histogram enabled on a high-cardinality meter | Reduce tags and restrict histograms per meter |
 
-## 13. Bài tập mở rộng
+## 13. Extension Exercises
 
-Sau khi hoàn thành phần chính, thực hiện các thử nghiệm sau:
+After completing the main part, run the following experiments:
 
-**Thử nghiệm A — Thay đổi ngưỡng**
+**Experiment A — Change thresholds**
 
-Đổi SLO boundaries thành 100 ms, 250 ms, 400 ms và 800 ms. Tính lại bucket counts từ tập mẫu. Giải thích vì sao tỷ lệ request dưới 250 ms khác tỷ lệ dưới 300 ms.
+Change SLO boundaries to 100 ms, 250 ms, 400 ms, and 800 ms. Recalculate bucket counts from the sample set. Explain why the ratio of requests under 250 ms differs from the ratio under 300 ms.
 
-**Thử nghiệm B — Cải thiện dữ liệu mô phỏng**
+**Experiment B — Improve simulated data**
 
-Thay ba mẫu chậm nhất bằng 180 ms, 220 ms và 250 ms. Ghi lại dữ liệu và xác định tỷ lệ dưới 300 ms có đạt 95% không. Đừng quên reset registry hoặc khởi động lại ứng dụng để không trộn hai lần mô phỏng.
+Replace the three slowest samples with 180 ms, 220 ms, and 250 ms. Re-record the data and determine whether the ratio under 300 ms reaches 95%. Remember to reset the registry or restart the application so you do not mix two simulation runs.
 
-**Thử nghiệm C — So sánh percentile**
+**Experiment C — Compare percentiles**
 
-Chạy một instance với publishPercentiles(0.95), sau đó chạy nhiều instance và so sánh cách tổng hợp với publishPercentileHistogram(). Giải thích vì sao không thể lấy trung bình các giá trị p95 của từng instance để có p95 toàn hệ thống.
+Run one instance with `publishPercentiles(0.95)`, then run multiple instances and compare how aggregation works versus `publishPercentileHistogram()`. Explain why you cannot average per-instance p95 values to get a system-wide p95.
 
-**Thử nghiệm D — Kiểm soát chi phí**
+**Experiment D — Control cost**
 
-Tăng số route tag hoặc thêm một tag có nhiều giá trị. Quan sát số meter và series khi histogram bật. Sau đó loại dimension không cần thiết và so sánh lại.
+Increase the number of route tags or add a tag with many values. Observe the meter and series counts when histograms are enabled. Then remove the unnecessary dimension and compare again.
 
-**Thử nghiệm E — Thiết kế alert**
+**Experiment E — Design an alert**
 
-Viết điều kiện cảnh báo khi tỷ lệ request dưới 300 ms thấp hơn 95% trong một cửa sổ liên tục. Nêu cách xử lý khi tổng request quá thấp hoặc không có dữ liệu.
+Write an alerting condition for when the ratio of requests under 300 ms drops below 95% over a continuous window. State how to handle cases where total request volume is too low or no data is present.
 
-## 14. Tiêu chí hoàn thành
+## 14. Completion Criteria
 
-Bài thực hành đạt yêu cầu khi bạn có thể cung cấp:
+The exercise meets requirements when you can provide:
 
-- Code đăng ký Timer với tên ổn định và tag có cardinality thấp.
-- Cấu hình histogram có bốn SLO boundaries.
-- Tập dữ liệu mô phỏng gồm 10 độ trễ.
-- Test xác nhận count = 10, total time = 2 835 ms và max = 900 ms.
-- Bảng bucket counts tích lũy: 2, 7, 9, 10 và +Inf = 10.
-- Kết quả tỷ lệ dưới 300 ms là 70%, thấp hơn mục tiêu 95%.
-- Bằng chứng endpoint Prometheus có bucket, count và sum.
-- PromQL tính tỷ lệ SLO và p95.
-- Giải thích được khác biệt giữa SLO boundaries, percentile histogram và client-side percentiles.
-- Giải thích được tác động của histogram đến số bucket, bộ nhớ và time series.
+- Code registering a Timer with a stable name and low-cardinality tags.
+- Histogram configuration with four SLO boundaries.
+- Simulated dataset of 10 latencies.
+- Test confirming count = 10, total time = 2,835 ms, and max = 900 ms.
+- Cumulative bucket count table: 2, 7, 9, 10, and +Inf = 10.
+- Result showing the ratio under 300 ms is 70%, below the 95% target.
+- Evidence of the Prometheus endpoint containing bucket, count, and sum.
+- PromQL calculating the SLO ratio and p95.
+- Explanation of differences between SLO boundaries, percentile histograms, and client-side percentiles.
+- Explanation of the impact of histograms on bucket count, memory, and time series.
 
-## 15. Tổng kết thực hành
+## 15. Practice Summary
 
-Bạn đã cấu hình Timer để thu thập độ trễ thanh toán, thêm các bucket tại 100 ms, 300 ms, 500 ms và 1 giây, rồi ghi dữ liệu mô phỏng để kiểm chứng. Từ bucket tích lũy, có thể tính trực tiếp tỷ lệ request đáp ứng ngưỡng 300 ms; tập mẫu cho kết quả 70%, thấp hơn mục tiêu 95%.
+You configured a Timer to collect payment latency, added buckets at 100 ms, 300 ms, 500 ms, and 1 second, and recorded simulated data for verification. From cumulative buckets, you can directly compute the ratio of requests meeting the 300 ms threshold; the sample set yields 70%, below the 95% target.
 
-Khi triển khai thực tế, hãy chọn ranh giới phù hợp với SLO của dịch vụ, dùng percentile histogram nếu cần tổng hợp percentile giữa các instance, giữ tag cardinality thấp và kiểm tra dữ liệu ở cả MeterRegistry lẫn endpoint export. Histogram cung cấp dữ liệu để đánh giá; chính sách SLO, truy vấn và alerting mới quyết định khi nào dịch vụ được xem là đạt hoặc vi phạm mục tiêu.
+In real deployments, choose boundaries suited to your service's SLO, use percentile histograms if you need to aggregate percentiles across instances, keep tag cardinality low, and verify data in both the `MeterRegistry` and the export endpoint. Histograms provide the data for evaluation; SLO policies, queries, and alerting determine when a service is considered compliant or in breach.
 
-## Tài liệu tham khảo
+## References
 
 - [Micrometer - Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html)
 - [Micrometer - Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html)

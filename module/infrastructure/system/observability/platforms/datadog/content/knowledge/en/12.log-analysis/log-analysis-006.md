@@ -1,14 +1,14 @@
-# Phát hiện mẫu log lặp lại bằng Patterns
+# Detecting Repeated Log Patterns with Patterns
 
-Trong một sự cố, hàng nghìn logs có thể chỉ lặp vài loại thông điệp với request ID, địa chỉ hoặc thời lượng khác nhau. Đọc từng dòng làm mất thời gian và khó nhận ra nhóm chiếm nhiều dữ liệu. Patterns giúp tổ chức những bản ghi có cấu trúc thông điệp tương tự thành nhóm để người điều tra chọn nơi xem sâu.
+During an incident, thousands of logs may just repeat a few message templates with different request IDs, addresses, or durations. Reading line by line wastes time and makes it hard to spot which group dominates the data. Patterns organizes records sharing a similar message structure into groups so investigators can pick where to look deeper.
 
-Một nhóm lớn có thể phản ánh lỗi phổ biến, một vòng retry, log quá chi tiết hoặc dữ liệu được chuyển tiếp lặp. Một nhóm mới có thể do deploy đổi câu chữ chứ chưa chắc là lỗi mới. Vì vậy, cần dùng Patterns cùng phạm vi, thời gian, log đại diện và các tín hiệu khác.
+A large group might reflect a common error, a retry loop, overly verbose logging, or duplicated forwarding. A new group might result from a deployment changing wording rather than a brand-new failure. Therefore, use Patterns alongside scope, time, representative logs, and other signals.
 
-Bài học hướng dẫn dùng khả năng Patterns trong Datadog để giảm lượng nội dung cần đọc, đồng thời giữ đúng giới hạn của một phép nhóm theo thông điệp.
+This lesson explains how to use Datadog's Patterns capability to reduce reading volume while respecting the limits of message-based grouping.
 
-## 1. Patterns giúp nhìn cấu trúc lặp
+## 1. Patterns reveals repeated structure
 
-Giả sử có các message tổng hợp:
+Suppose there are synthetic messages:
 
 ```text
 Request lab-001 to payment timed out after 2000 ms
@@ -16,124 +16,124 @@ Request lab-002 to payment timed out after 2100 ms
 Request lab-003 to payment timed out after 2000 ms
 ```
 
-Về ý nghĩa quan sát, chúng có cùng khung và khác một số giá trị. Có thể mô tả mẫu khái niệm:
+In observational terms, they share the same template while differing in a few values. The conceptual pattern can be described as:
 
 ```text
 Request <request_id> to payment timed out after <duration_ms> ms
 ```
 
-Ký hiệu trong dấu `<...>` là cách bài học mô tả phần thay đổi, không phải cú pháp query hoặc cam kết về ký hiệu mà giao diện sử dụng.
+Notation in `<...>` is how this lesson describes variable parts, not query syntax or a guarantee about symbols displayed by the UI.
 
-Patterns tự nhóm theo khả năng phân tích của tính năng. Kết quả thật có thể tách hoặc gộp khác một ví dụ trên giấy, vì thuật toán nhìn nội dung, dữ liệu và phạm vi hiện có.
+Patterns groups automatically per the feature's analytical capabilities. Actual output can split or merge differently from a paper example because the algorithm inspects available content, data, and scope.
 
-### 1.1. Nhóm cấu trúc không phải nhóm nguyên nhân
+### 1.1. Structural grouping is not root-cause grouping
 
-Nhiều request có cùng message timeout có thể do:
+Multiple requests sharing the same timeout message can stem from:
 
-- Phụ thuộc phản hồi chậm.
-- Giới hạn connection pool ở phía gọi.
-- Mạng hoặc proxy gặp vấn đề.
-- Timeout cấu hình quá ngắn.
-- Retry tạo nhiều thông điệp cho cùng request.
+- A slow-responding dependency.
+- Caller-side connection pool limits.
+- Network or proxy issues.
+- Too-short timeout configuration.
+- Retries generating multiple messages for the same request.
 
-Patterns cho biết điều gì đang được ghi lặp, chưa đủ để chọn một nguyên nhân trong các giả thuyết đó.
+Patterns shows what is being logged repeatedly; it is not enough to pick one cause among those hypotheses.
 
-### 1.2. Nhóm không phải khử trùng
+### 1.2. Grouping is not deduplication
 
-Nếu một bản ghi bị gửi hai lần, cả hai có thể nằm cùng pattern. Việc gộp hiển thị không tự xóa bản sao hoặc bảo đảm count là số sự kiện duy nhất.
+If one record was forwarded twice, both may land in the same pattern. Display grouping does not automatically remove duplicates or guarantee the count equals unique events.
 
-Cần phân biệt những sự kiện khác nhau có cùng cấu trúc với bản sao của cùng một sự kiện.
+Distinguish separate events sharing the same structure from duplicate copies of a single event.
 
-## 2. Đặt câu hỏi trước khi mở Patterns
+## 2. Ask the question before opening Patterns
 
-Một số câu hỏi phù hợp:
+Suitable questions include:
 
-| Câu hỏi | Điều Patterns có thể giúp |
+| Question | What Patterns can help with |
 | --- | --- |
-| Những loại message nào lặp nhiều trong service này? | Nhận diện các nhóm nội dung chính |
-| Lỗi nào chiếm nhiều logs trong khoảng sự cố? | Chọn nhóm để mở chi tiết |
-| Sau deploy có khung thông điệp khác không? | So mẫu trong phạm vi thời gian có kiểm soát |
-| Vì sao khối lượng logs tăng? | Tìm một message lặp hoặc một vòng lỗi nổi bật |
-| Các dòng timeout khác nhau chủ yếu ở ID hay có nhiều dạng lỗi? | Giảm nhu cầu đọc từng dòng |
+| Which message types repeat most in this service? | Identify primary content groups |
+| Which error dominates logs during the incident window? | Pick groups to open in detail |
+| Did message templates change after deploy? | Compare patterns within a controlled time scope |
+| Why did log volume spike? | Find a repeating message or prominent error loop |
+| Do timeout lines differ mainly by ID or are there multiple error shapes? | Reduce line-by-line reading |
 
-Các câu hỏi như “toàn bộ request có tỷ lệ lỗi bao nhiêu?” hoặc “nguyên nhân gốc chính xác là gì?” cần thêm hợp đồng và dữ liệu khác. Patterns có thể dẫn đường nhưng không tự cung cấp mẫu số hoặc bằng chứng nhân quả đầy đủ.
+Questions like "what is the error rate across all requests?" or "what is the exact root cause?" require additional contracts and data. Patterns can guide the way, but it does not automatically supply a denominator or full causal proof.
 
-## 3. Tập dữ liệu đầu vào quyết định kết quả
+## 3. Input dataset determines the result
 
-Patterns phân tích tập logs thuộc query và phạm vi mà tính năng có thể truy cập. Nó không tự nhìn toàn bộ mọi logs từng được ứng dụng tạo.
+Patterns analyzes the log set belonging to the query and scope accessible to the feature. It does not automatically see every log ever generated by the application.
 
-Cần xác định:
+Identify:
 
-- Organization/site đang xem.
-- Service, môi trường và nguồn đã lọc.
-- Khoảng thời gian theo timestamp chính thức.
-- Dataset/index hoặc phạm vi truy vấn nếu có.
-- Quyền và các chính sách dữ liệu liên quan.
-- Sampling, giới hạn truy vấn/hiển thị hoặc lựa chọn dữ liệu nếu được cung cấp.
+- Active organization/site.
+- Filtered service, environment, and source.
+- Time range by official timestamp.
+- Dataset/index or query scope if applicable.
+- Permissions and relevant data policies.
+- Sampling, query/display limits, or data selection if provided.
 
-Một nguồn chỉ giữ log lỗi sẽ cho tập patterns khác nguồn giữ mọi hoạt động. Không diễn giải tỷ trọng patterns trong tập lỗi như tỷ trọng mọi request.
+A source keeping only error logs yields a different pattern set than one keeping all activity. Do not interpret pattern share within an error set as share of all requests.
 
-### Query khởi đầu
+### Starting query
 
-Ví dụ:
+Example:
 
 ```text
 service:checkout-api env:prod
 ```
 
-Nếu câu hỏi chỉ tập trung logs được nhận diện là error:
+If the question focuses strictly on logs recognized as errors:
 
 ```text
 service:checkout-api env:prod status:error
 ```
 
-Trạng thái phải được pipeline nhận diện đúng. Nếu ứng dụng ghi lỗi thật ở mức WARN hoặc một field chưa remap, filter error có thể bỏ sót dữ liệu cần điều tra.
+Status must be recognized properly by the pipeline. If the application logs real errors at `WARN` or an unmapped field, filtering `error` can miss data needed for investigation.
 
-Đừng mở rộng mọi service ngay từ đầu nếu chỉ một workload là phạm vi sự cố. Những message giống nhau từ nhiều công nghệ có thể tạo bối cảnh khó đọc.
+Do not pull in every service from the start if only one workload is in scope. Similar messages across multiple technologies can make context harder to read.
 
-## 4. Quy trình dùng Patterns
+## 4. Workflow for using Patterns
 
 ```mermaid
 flowchart LR
-    Q[Chọn câu hỏi và phạm vi] --> P[Mở góc nhìn Patterns]
-    P --> R[Xem các nhóm và tần suất theo khả năng hiển thị]
-    R --> S[Mở logs đại diện của một nhóm]
-    S --> C[So thuộc tính, thời gian và nguồn]
-    C --> H[Đặt giả thuyết cần kiểm tra]
-    H --> T[Đối chiếu metrics, traces và thay đổi]
+    Q[Choose question and scope] --> P[Open Patterns view]
+    P --> R[Inspect groups and frequencies per display capabilities]
+    R --> S[Open representative logs of a group]
+    S --> C[Compare attributes, time, and source]
+    C --> H[Form testable hypotheses]
+    H --> T[Cross-check metrics, traces, and changes]
 ```
 
-### Bước 1: giữ cửa sổ đủ tập trung
+### Step 1: keep the window focused enough
 
-Chọn khoảng bao gồm triệu chứng và một phần bối cảnh trước đó. Cửa sổ quá dài có thể trộn nhiều deploy hoặc các loại traffic khác nhau.
+Pick a range covering the symptom and some preceding context. Too wide a window can blend multiple deploys or different traffic mixes.
 
-Ghi mốc thời gian để khi chuyển qua logs chi tiết hoặc tín hiệu khác, phạm vi vẫn tương đương.
+Note the timestamps so that when pivoting to detailed logs or other signals, the scope remains equivalent.
 
-### Bước 2: xem những nhóm được tạo
+### Step 2: review generated groups
 
-Các khả năng hiển thị có thể cung cấp thông tin như nội dung mẫu, tần suất hoặc ngữ cảnh liên quan. Đọc ý nghĩa của con số và phạm vi hiện tại, không mặc định mọi dòng đã được liệt kê đầy đủ trên màn hình.
+Display capabilities may provide template text, frequency, or related context. Read what the numbers and current scope mean; do not assume every line is listed in full on screen.
 
-Nhóm có nhiều logs là một ứng viên ưu tiên, không tự là nhóm gây ảnh hưởng người dùng lớn nhất.
+The group with the most logs is a priority candidate, not automatically the group with the biggest user impact.
 
-### Bước 3: mở bản ghi đại diện
+### Step 3: open representative records
 
-Đọc nhiều hơn một log nếu cần. So các trường như service, route, dependency, error type, retry/attempt, version và tài nguyên theo dữ liệu thực tế.
+Read more than one log when needed. Compare fields like `service`, `route`, dependency, error type, retry/attempt, `version`, and resources against actual data.
 
-Một mẫu có thể làm mờ những giá trị thay đổi mà chúng lại quan trọng về ngữ nghĩa. Đừng chỉ đọc phần khung rồi bỏ qua thuộc tính nguồn.
+A template can blur varying values that carry crucial semantics. Do not read only the skeleton while ignoring source attributes.
 
-### Bước 4: chuyển về query cụ thể
+### Step 4: pivot back to a concrete query
 
-Dùng thao tác drill-down hoặc bộ lọc do công cụ hỗ trợ, sau đó xem query được áp dụng. Không sao chép mẫu khái niệm có placeholder rồi coi đó là regex hoặc cú pháp tìm kiếm hợp lệ.
+Use the drill-down action or filter supported by the tool, then inspect the applied query. Do not copy a conceptual template containing placeholders and treat it as valid regex or search syntax.
 
-Lưu lại phạm vi cùng những điều kiện đã dùng để người khác tái hiện.
+Save the scope along with used conditions so others can reproduce it.
 
-### Bước 5: đối chiếu bằng chứng
+### Step 5: cross-check evidence
 
-Metrics giúp đo quy mô traffic/lỗi/độ trễ. Traces giúp xem đường thực thi. Sự kiện thay đổi cung cấp mốc deploy/cấu hình. Patterns chọn nhóm logs để đọc trong bức tranh này.
+Metrics measure traffic/error/latency scale. Traces reveal execution paths. Change events provide deploy/config milestones. Patterns picks which log groups to read within that picture.
 
-## 5. Ví dụ nhóm logs tổng hợp
+## 5. Synthetic log grouping example
 
-Giả sử có tám message:
+Suppose there are eight messages:
 
 ```text
 1. Request lab-001 to payment timed out after 2000 ms
@@ -146,86 +146,86 @@ Giả sử có tám message:
 8. Unsupported synthetic payload format
 ```
 
-Một cách nhóm khái niệm có thể là:
+A conceptual grouping might be:
 
-| Mẫu | Số message trong ví dụ | Hướng đọc tiếp |
+| Pattern | Messages in example | Next reading direction |
 | --- | --- | --- |
-| Request tới payment timeout | 3 | Xem dependency, timeout và retry |
-| Database connection refused | 2 | Xem đích kết nối và phạm vi tài nguyên |
-| Checkout completed | 2 | Xem loại request và thời lượng |
-| Unsupported payload | 1 | Xem trường hợp hiếm có quan trọng không |
+| Request to payment timed out | 3 | Check dependency, timeouts, and retries |
+| Database connection refused | 2 | Check target connection and resource scope |
+| Checkout completed | 2 | Check request types and durations |
+| Unsupported payload | 1 | Check if rare case is critical |
 
-Kết quả này giải thích mục tiêu của việc nhóm. Công cụ thực tế có thể tạo ranh giới khác, nên người học cần kiểm tra các bản ghi bên trong từng pattern.
+This output illustrates the goal of grouping. The actual tool may draw different boundaries, so learners should inspect records inside each pattern.
 
-### 5.1. Mẫu phổ biến và mẫu hiếm đều có thể cần chú ý
+### 5.1. Both common and rare patterns may need attention
 
-Ba timeout có thể là nhiều request lỗi hoặc retry của một request. Một unsupported payload duy nhất có thể là sự kiện hiếm nhưng nghiêm trọng trong một chức năng quan trọng.
+Three timeouts could be multiple failed requests or retries of one request. A single unsupported payload could be a rare yet severe event in a critical function.
 
-Không loại mọi nhóm ít bản ghi khỏi cuộc điều tra chỉ vì chúng nằm cuối bảng tần suất.
+Do not exclude low-count groups from investigation just because they sit at the bottom of the frequency table.
 
-### 5.2. Giá trị bị tổng quát hóa có thể phân biệt hai tình huống
+### 5.2. Generalized values may distinguish two situations
 
-Một token động có thể là duration, mã lỗi hoặc tên phụ thuộc. Nếu việc nhóm làm chúng trông tương tự, hãy dùng thuộc tính có cấu trúc để tách theo chiều quan trọng.
+A dynamic token might be duration, an error code, or a dependency name. If grouping makes them look identical, use structured attributes to split along the important dimension.
 
-Ví dụ, có thể cần group/filter thêm theo `error_type` hoặc dependency thay vì cố đọc sự khác biệt chỉ trong message.
+For instance, you may need to group or filter further by `error_type` or dependency instead of trying to read differences inside `message` alone.
 
-## 6. Tần suất, tỷ trọng và lưu lượng không cùng nghĩa
+## 6. Frequency, share, and traffic do not mean the same thing
 
-### 6.1. Count pattern là count của tập bản ghi phù hợp
+### 6.1. Pattern count is the count of matching records
 
-Nếu một request tạo năm dòng retry, pattern có thể có năm logs. Không gọi đó là năm request lỗi nếu hợp đồng không nói vậy.
+If one request produces five retry lines, the pattern may have five logs. Do not call that five failed requests unless the contract states so.
 
-Nếu nguồn bị chuyển tiếp lặp, count tăng còn có thể phản ánh đường thu chứ không phải hoạt động ứng dụng.
+If a source is forwarded repeatedly, increased count can also reflect the collection path rather than application behavior.
 
-### 6.2. Tỷ trọng trong logs không tự là error rate request
+### 6.2. Log share is not automatically request error rate
 
-Có thể tính một tỷ trọng khái niệm:
+You can compute a conceptual share:
 
 ```text
 pattern_log_share =
     logs_of_this_pattern / all_logs_in_the_same_query_population
 ```
 
-Tỷ trọng đó chỉ mô tả tập logs. Nếu muốn tỷ lệ request gặp lỗi, cần tử số/mẫu số cùng đơn vị request và nguồn đủ đại diện.
+That share only describes the log set. If you want the rate of requests encountering an error, both numerator and denominator must use request units and a sufficiently representative source.
 
-Nếu giao diện hiển thị phần trăm, cần hiểu mẫu số cùng phạm vi mà nó sử dụng. Không tự lấy tổng các patterns đang hiển thị trong một danh sách giới hạn làm toàn bộ quần thể.
+If the UI displays percentages, understand the denominator and scope it uses. Do not sum the visible patterns in a capped list and call that the entire population.
 
-### 6.3. Khối lượng tăng cùng traffic chưa chắc bất thường
+### 6.3. Volume rising alongside traffic is not necessarily anomalous
 
-Một pattern tăng từ 100 lên 300 logs trong khi traffic tăng tương ứng có thể phản ánh tải hợp lệ. Cũng có thể một thay đổi logging khiến mỗi request phát ba lần nhiều dòng hơn.
+A pattern growing from 100 to 300 logs while traffic grows proportionally may reflect legitimate load. Or a logging change may cause each request to emit three times as many lines.
 
-Đối chiếu request count, schema và logging level để phân biệt. Message lặp nhiều là dấu hiệu cần giải thích, không tự là bằng chứng lỗi tăng.
+Cross-check request counts, schemas, and logging levels to tell them apart. Many repeated messages are a clue to explain, not automatic proof of rising errors.
 
-## 7. So sánh trước và sau thay đổi
+## 7. Comparing before and after a change
 
-Có thể dùng Patterns để đọc các giai đoạn, nhưng cần giữ điều kiện so sánh:
+You can use Patterns across periods, provided comparison conditions stay consistent:
 
-| Yếu tố | Vì sao cần giữ rõ? |
+| Factor | Why keep it explicit? |
 | --- | --- |
-| Query/service/env | Tránh so hai tập nguồn khác nhau |
-| Cửa sổ và độ dài | Count của 5 phút không trực tiếp so với 1 giờ |
-| Traffic/loại request | Mức hoạt động và phân bố công việc có thể đổi |
-| Phiên bản/pipeline | Message hoặc field có thể được viết lại |
-| Chính sách dữ liệu | Sampling/indexing có thể thay tập còn thấy |
-| Metadata | Đổi service/source có thể đưa log sang nhóm khác |
+| Query/`service`/`env` | Avoid comparing two different source populations |
+| Window and duration | A 5-minute count does not compare directly to 1 hour |
+| Traffic/request mix | Activity levels and workload distribution can shift |
+| Version/pipeline | Messages or fields may have been rewritten |
+| Data policies | Sampling/indexing can alter which records remain visible |
+| Metadata | Changing `service`/`source` can move logs to a different group |
 
-### 7.1. Mẫu mới không tự là lỗi mới
+### 7.1. A new pattern is not automatically a new error
 
-Một deployment đổi message từ “Payment failed” thành “Payment authorization failed” có thể tạo mẫu khác mà hành vi không thay đổi.
+A deployment changing a message from "Payment failed" to "Payment authorization failed" can create a new pattern even when behavior did not change.
 
-Một source mới bắt đầu gửi hoặc pipeline parse message theo cách khác cũng có thể làm cấu trúc nhóm đổi. Ghi mốc thay đổi trước khi kết luận.
+A new source starting emission or a pipeline parsing messages differently can also shift group structure. Note change milestones before concluding.
 
-### 7.2. Mẫu biến mất không tự là phục hồi
+### 7.2. A disappearing pattern is not automatically recovery
 
-Có thể do rule lọc mới, logging level đổi, source dừng hoặc dữ liệu không còn trong phạm vi query. Xác nhận bằng traffic, lỗi, độ trễ và sức khỏe đường thu.
+It could stem from a new exclusion rule, logging level change, stopped source, or data falling outside query scope. Confirm via traffic, errors, latency, and ingestion health.
 
-Một pattern không còn hiển thị trong một cửa sổ không chứng minh nó chưa từng tồn tại ở lịch sử ngoài cửa sổ đó.
+A pattern no longer appearing in one window does not prove it never existed historically outside that window.
 
-## 8. Chất lượng message ảnh hưởng chất lượng nhóm
+## 8. Message quality affects group quality
 
-### 8.1. Khung thông điệp ổn định
+### 8.1. Stable message templates
 
-Một thông điệp có mốc sự kiện rõ và giá trị động ở thuộc tính giúp đọc dễ hơn:
+A message with clear event phrasing and dynamic values in attributes makes reading easier:
 
 ```json
 {
@@ -239,125 +239,125 @@ Một thông điệp có mốc sự kiện rõ và giá trị động ở thuộ
 }
 ```
 
-Các trường phải được parse theo pipeline thực tế. Một message ổn định không thay thế thuộc tính chi tiết; hai phần bổ sung cho nhau.
+Fields must be parsed by the active pipeline. A stable message does not replace detailed attributes; the two complement each other.
 
-### 8.2. Raw JSON trong message
+### 8.2. Raw JSON inside message
 
-Nếu một envelope hoặc JSON lồng chưa được parse, công cụ có thể nhìn một chuỗi nhiều phần động thay vì các field mong muốn. Kiểm tra lớp message và pipeline trước khi cố giải thích pattern khó hiểu.
+If an unparsed envelope or nested JSON remains in `message`, the tool may see a string with many dynamic parts instead of intended fields. Inspect the message layer and pipeline before trying to interpret confusing patterns.
 
-### 8.3. Stack trace và nhiều dòng
+### 8.3. Stack traces and multi-line logs
 
-Một stack trace bị chia thành nhiều bản ghi có thể tạo nhiều patterns cho cùng một lỗi. Một quy tắc nhiều dòng quá rộng có thể gộp những sự kiện không cùng ngữ cảnh.
+A stack trace split into separate records can create multiple patterns for a single error. An overly broad multi-line rule can merge unrelated events.
 
-Ranh giới log cần đúng trước khi count pattern được dùng cho quyết định.
+Log boundaries must be accurate before pattern counts inform decisions.
 
-## 9. Patterns không phải cơ chế che dữ liệu
+## 9. Patterns is not a data masking mechanism
 
-Việc giao diện tổng quát hóa một phần message không chứng minh giá trị gốc đã được xóa hoặc không còn truy cập. Khi mở log đại diện, nội dung nguồn có thể vẫn tồn tại theo chính sách dữ liệu.
+Having the UI generalize part of a message does not prove the original value was deleted or is inaccessible. When opening a representative log, source content may still exist per data policies.
 
-Không gửi token, mật khẩu hoặc thông tin thật chỉ vì hy vọng nó sẽ được thay bằng placeholder trong pattern. Giảm dữ liệu từ nguồn hoặc dùng bước che/lọc được thiết kế và kiểm chứng tại ranh giới phù hợp.
+Do not send tokens, passwords, or real data hoping they will turn into placeholders in Patterns. Strip sensitive data at the source or use a masking/filtering step designed and verified at the proper boundary.
 
-Khi chia sẻ một mẫu hay ảnh chụp, kiểm tra cả giá trị cố định trong message. Một chuỗi nhạy cảm xuất hiện giống nhau ở nhiều dòng có thể bị xem là phần khung chứ không phải tham số động.
+When sharing a pattern or screenshot, check static parts of the message too. A sensitive string appearing identically across lines can be treated as template text rather than a dynamic parameter.
 
-## 10. Phân biệt lặp nghiệp vụ, retry và bản ghi trùng
+## 10. Distinguishing business repetition, retries, and duplicate records
 
-| Hiện tượng | Bằng chứng cần tìm |
+| Phenomenon | Evidence to look for |
 | --- | --- |
-| Nhiều thao tác độc lập cùng gặp lỗi | Request/job ID khác, đơn vị sự kiện đúng |
-| Một thao tác retry nhiều lần | Chung ngữ cảnh, attempt hoặc trace thể hiện nhiều lần gọi |
-| Cùng log bị forward nhiều lần | Nội dung/ID sự kiện và nguồn chuyển có dấu hiệu lặp |
-| Ứng dụng ghi cùng lỗi ở nhiều lớp | Stack/log context và vị trí logging khác nhau |
-| Collector tự tạo vòng lỗi | Nguồn log thuộc thành phần thu, khối lượng và cấu hình liên quan |
+| Multiple independent operations hitting errors | Distinct request/job IDs; consistent event unit |
+| One operation retrying multiple times | Shared context, attempt number, or trace showing multiple calls |
+| Same log forwarded multiple times | Identical event content/ID and signs of duplicate delivery paths |
+| Application logging same error across layers | Distinct stack/log context and logging call sites |
+| Collector creating its own error loop | Log source belongs to collector component; check volume and config |
 
-Không có một dấu hiệu đơn lẻ luôn đủ để phân loại. Hai message giống nhau có thể là hai sự kiện thật; hai message khác metadata cũng có thể là hai bản sao của một sự kiện.
+No single clue always suffices for classification. Two identical messages can be two real events; two records with different metadata can still be duplicates of one event.
 
-Dùng log đại diện, dữ liệu nguồn, trace và bản đồ đường thu để kiểm tra giả thuyết.
+Use representative logs, source data, traces, and collection-path maps to test hypotheses.
 
-## 11. Ví dụ điều tra pattern timeout tăng
+## 11. Example investigation: rising timeout pattern
 
-### Quan sát
+### Observation
 
-Trong khoảng sự cố, một pattern “payment timeout” chiếm nhiều logs của checkout hơn baseline.
+During the incident window, a "payment timeout" pattern accounts for more checkout logs than baseline.
 
-### Câu hỏi tiếp theo
+### Next questions
 
-1. Traffic checkout có tăng không?
-2. Mỗi request đang retry nhiều hơn hay số request độc lập tăng lỗi?
-3. Pattern có tập trung ở một version, region hoặc instance không?
-4. Có thay đổi timeout, pool, tuyến mạng hoặc dependency không?
-5. Sampling, logging level hoặc tuyến forwarding có đổi không?
+1. Did checkout traffic increase?
+2. Is each request retrying more, or are more independent requests failing?
+3. Is the pattern concentrated in one version, region, or instance?
+4. Did timeouts, pools, network routes, or dependencies change?
+5. Did sampling, logging levels, or forwarding paths change?
 
-### Thu hẹp
+### Narrowing down
 
-Chọn đúng nhóm và mở nhiều bản ghi. So dependency, error type, attempt, thời lượng và metadata. Dùng trace nếu có liên kết hợp lệ để xem request chờ ở đâu.
+Select the exact group and open multiple records. Compare dependency, error type, attempt, duration, and metadata. Use traces if valid links exist to see where requests wait.
 
-### Kiểm chứng
+### Verification
 
-Metrics đo quy mô lỗi/độ trễ; traces thể hiện cơ chế; logs cho chi tiết. Sau thay đổi theo quy trình, xác nhận traffic vẫn có và các tín hiệu phục hồi phù hợp.
+Metrics measure error/latency scale; traces show the mechanism; logs provide details. After applying a fix following procedure, confirm traffic remains present and recovery signals align.
 
-Kết luận nên nói rõ dữ liệu ủng hộ gì. “Pattern timeout tăng” là quan sát; “dịch vụ thanh toán là nguyên nhân gốc” cần bằng chứng sâu hơn.
+Conclusions should state clearly what the data supports. "Timeout pattern increased" is an observation; "payment service is the root cause" requires deeper evidence.
 
-## 12. Làm việc với tập patterns lớn
+## 12. Working with large pattern sets
 
-Khi số nhóm nhiều:
+When there are many groups:
 
-- Thu hẹp service/env trước.
-- Chọn một khoảng gắn với triệu chứng.
-- Tách nguồn hoặc mức độ khi đúng câu hỏi.
-- Dùng field có cấu trúc để phân biệt loại sự kiện.
-- Xem cả nhóm tần suất cao và nhóm hiếm có mức ảnh hưởng lớn.
-- Ghi lại query khi drill-down thêm điều kiện.
+- Narrow `service`/`env` first.
+- Choose a window tied to the symptom.
+- Separate sources or severities when matching the question.
+- Use structured fields to separate event types.
+- Inspect both high-frequency groups and high-impact rare groups.
+- Record the query as drill-down adds conditions.
 
-Không thay message ứng dụng chỉ để làm số pattern ít đi nếu việc đó xóa thông tin quan trọng. Có thể giữ khung ổn định và đưa chi tiết vào thuộc tính được thiết kế.
+Do not alter application messages solely to reduce pattern counts if doing so strips critical context. Keep a stable template and place details in structured attributes.
 
-Giới hạn hiển thị hoặc query không tự làm biến mất dữ liệu nền. Nếu cần báo cáo tổng, dùng phép phân tích và phạm vi phù hợp, không cộng những nhóm đang thấy bằng mắt.
+Display or query limits do not make underlying data disappear. If reporting totals, use appropriate analytics and scope rather than eyeballing visible groups.
 
-## 13. Một ghi chép điều tra bằng Patterns
+## 13. An investigation note using Patterns
 
-Có thể dùng mẫu ngắn:
+You can use a brief template:
 
 ```text
-Câu hỏi: vì sao logs lỗi checkout tăng?
-Phạm vi: organization, service/env, dataset và thời gian
-Pattern quan sát: mô tả khung message
-Tần suất/tỷ trọng: số liệu cùng nghĩa và mẫu số đã biết
-Log đại diện: các bản ghi tổng hợp hoặc được phép chia sẻ
-Chiều khác biệt: version/region/dependency/attempt nếu có
-Giả thuyết: nguyên nhân cần kiểm tra
-Bằng chứng bổ sung: metrics, traces, thay đổi
-Giới hạn: sampling, dữ liệu thiếu, đơn vị log/request, khung message đổi
-Bước tiếp theo: kiểm tra cụ thể hoặc xác nhận phục hồi
+Question: why did checkout error logs increase?
+Scope: organization, service/env, dataset, and time range
+Observed pattern: description of message template
+Frequency/share: meaningful numbers and known denominator
+Representative logs: synthetic or authorized shareable records
+Differentiating dimensions: version/region/dependency/attempt if present
+Hypothesis: cause to verify
+Additional evidence: metrics, traces, changes
+Limitations: sampling, missing data, log/request unit, changed message template
+Next step: specific check or recovery confirmation
 ```
 
-Mẫu giúp tránh biến một hình ảnh nhóm message thành kết luận quá chắc chắn.
+Templates help avoid turning a pattern-group screenshot into an overconfident conclusion.
 
-## 14. Những lỗi thường gặp
+## 14. Common mistakes
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | How to improve |
 | --- | --- | --- |
-| Pattern lớn nhất được coi là nguyên nhân | Nhầm triệu chứng với cơ chế | Đọc log đại diện và đối chiếu tín hiệu khác |
-| Count logs được gọi là count request | Retry/nhiều dòng làm sai quy mô | Xác định đơn vị quan sát |
-| Grouping được coi là dedup | Không phát hiện thu trùng | Kiểm tra nguồn và ID/ngữ cảnh sự kiện |
-| Mẫu mới được coi là lỗi mới | Bỏ qua thay đổi câu chữ/schema | So deployment và pipeline |
-| Mẫu biến mất được coi là phục hồi | Có thể mất dữ liệu hoặc đổi filter | Xác nhận traffic cùng sức khỏe đường thu |
-| Bỏ mọi nhóm hiếm | Có thể bỏ lỗi nghiêm trọng | Ưu tiên theo ảnh hưởng và ngữ nghĩa |
-| Dùng placeholder như query | Tìm kiếm không tương đương | Dùng drill-down/cú pháp thực tế và kiểm tra filter |
-| Tin rằng Patterns đã che dữ liệu | Có thể vẫn giữ nội dung gốc | Xử lý dữ liệu nhạy cảm ở đúng ranh giới |
-| So hai cửa sổ không tương đương | Nhầm biến động tải với bất thường | Giữ scope và baseline rõ |
+| Treating largest pattern as root cause | Confusing symptom with mechanism | Read representative logs and check other signals |
+| Calling log count request count | Retries/multi-line distort scale | Define observation unit |
+| Treating grouping as deduplication | Missing duplicate collection | Inspect source and event ID/context |
+| Treating a new template as a new bug | Overlooking wording/schema edits | Check deployments and pipelines |
+| Treating a vanished pattern as recovery | Could be data loss or filter change | Confirm traffic and pipeline health |
+| Ignoring all rare groups | May miss critical failures | Prioritize by impact and semantics |
+| Using placeholders as a query | Non-equivalent search | Use real drill-down/syntax and verify filters |
+| Believing Patterns masked sensitive data | Original content may still be stored | Handle sensitive data at the right boundary |
+| Comparing two non-equivalent windows | Mistaking load variance for anomaly | Keep scope and baseline clear |
 
-## 15. Bài thực hành tìm mẫu lặp
+## 15. Hands-on exercise: finding repeated patterns
 
-Trong tập logs lab hoặc dữ liệu được phép:
+In a lab log set or authorized data:
 
-1. Chọn câu hỏi, service/env và thời gian cụ thể.
-2. Tạo hoặc chọn một số message tổng hợp có khung lặp và giá trị động.
-3. Mở Patterns theo khả năng tài khoản.
-4. Ghi các nhóm được tạo và so với nhóm khái niệm dự kiến.
-5. Mở ít nhất hai log đại diện của một nhóm.
-6. Chỉ ra giá trị động nào quan trọng cho ngữ nghĩa và field nào giúp tách rõ hơn.
-7. Giải thích count pattern đang đo gì và vì sao chưa tự là tỷ lệ lỗi request.
-8. Kiểm tra một giả thuyết retry hoặc thu trùng bằng ngữ cảnh nguồn.
-9. So một khoảng baseline phù hợp, ghi những điều có thể làm mẫu thay đổi.
-10. Viết một kết luận có quan sát, bằng chứng bổ sung và giới hạn.
+1. Choose a specific question, `service`/`env`, and time range.
+2. Generate or select several synthetic messages with repeated templates and dynamic values.
+3. Open Patterns per account capabilities.
+4. Note the generated groups and compare with expected conceptual groups.
+5. Open at least two representative logs from one group.
+6. Point out which dynamic values matter semantically and which fields separate them more cleanly.
+7. Explain what pattern count measures and why it is not automatically a request error rate.
+8. Test a retry or duplicate-collection hypothesis using source context.
+9. Compare against a suitable baseline window, noting what could alter patterns.
+10. Write a conclusion with observations, supporting evidence, and limitations.
 
-Bài học đạt yêu cầu khi người học dùng Patterns để giảm lượng logs phải đọc mà vẫn giữ được khác biệt quan trọng giữa các bản ghi. Những nhóm message lặp trở thành điểm vào của cuộc điều tra trong Datadog, còn mức ảnh hưởng và nguyên nhân được xác nhận bằng hợp đồng dữ liệu cùng các tín hiệu liên quan.
+This lesson meets expectations when you use Patterns to reduce log reading volume while preserving crucial differences across records. Repeated message groups serve as entry points for investigation in Datadog, while impact and root cause are confirmed using data contracts and related signals.

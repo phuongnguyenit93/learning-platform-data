@@ -1,17 +1,17 @@
-# Tag, Tags và cách xây dựng tập nhãn nhất quán
+# Tag, Tags, and Building a Consistent Label Set
 
-Trong Micrometer, một meter thường cần nhiều chiều thông tin để trả lời câu hỏi vận hành: request đến từ khu vực nào, thao tác nào đang chạy, kết quả thành công hay thất bại, hoặc đơn hàng được tạo qua kênh nào. Micrometer biểu diễn các chiều đó bằng **tag**. Một tag là một cặp key/value; tập hợp nhiều tag được dùng khi đăng ký hoặc tra cứu meter.
+In Micrometer, a meter often needs multiple dimensions of information to answer operational questions: which region a request came from, which operation is running, whether the outcome succeeded or failed, or which channel an order was created through. Micrometer represents those dimensions using **tags**. A tag is a key/value pair; a collection of tags is used when registering or looking up a meter.
 
-Thiết kế tags quyết định cách metrics được phân nhóm và truy vấn ở hệ thống nhận. Nếu các meter dùng tên tag và giá trị không nhất quán, dashboard khó so sánh và truy vấn trở nên phức tạp. Nếu tag nhận quá nhiều giá trị khác nhau, số chuỗi thời gian có thể tăng nhanh. Vì vậy, cần xây dựng một quy ước nhãn ổn định, có ý nghĩa nghiệp vụ và giới hạn được cardinality.
+Tag design determines how metrics are grouped and queried in the receiving system. If meters use inconsistent tag names and values, dashboards become difficult to compare and queries become complex. If a tag accepts too many distinct values, the number of time series can grow rapidly. Therefore, you should establish a label convention that is stable, business-meaningful, and bounded in cardinality.
 
-## 1. Tag và Tags trong Micrometer
+## 1. Tag and Tags in Micrometer
 
-Micrometer cung cấp hai kiểu API cơ bản:
+Micrometer provides two basic API types:
 
-- **Tag** biểu diễn một nhãn đơn, gồm tên khóa (key) và giá trị (value).
-- **Tags** biểu diễn một tập hợp các Tag để truyền vào API đăng ký meter. Đây là kiểu collection bất biến; các thao tác kết hợp tạo ra tập Tags mới thay vì sửa tập ban đầu.
+- **Tag** represents a single label consisting of a key name and a value.
+- **Tags** represents a collection of Tag objects passed into meter registration APIs. It is an immutable collection type; combining operations create a new Tags instance rather than mutating the original.
 
-Ví dụ:
+Example:
 
 ~~~java
 import io.micrometer.core.instrument.Tag;
@@ -26,7 +26,7 @@ Tags dimensions = Tags.of(
 );
 ~~~
 
-Có thể tạo Tags trực tiếp từ các cặp key/value:
+You can also create Tags directly from key/value pairs:
 
 ~~~java
 Tags dimensions = Tags.of(
@@ -36,15 +36,15 @@ Tags dimensions = Tags.of(
 );
 ~~~
 
-Mỗi key cần mô tả một chiều phân loại ổn định; value cho biết meter thuộc nhóm nào trên chiều đó. Trong ví dụ, operation phân loại thao tác, result phân loại kết quả và region phân loại khu vực triển khai hoặc xử lý.
+Each key should describe a stable classification dimension; the value indicates which group the meter belongs to along that dimension. In the example, operation classifies the action, result classifies the outcome, and region classifies the deployment or processing region.
 
-Trong hệ sinh thái metrics, một số backend gọi các cặp này là label. Chẳng hạn, Prometheus biểu diễn tag của Micrometer thành label trên metric được xuất. Trong mã ứng dụng, nên dùng thuật ngữ và API Tag/Tags của Micrometer; backend có thể áp dụng quy tắc tên riêng khi xuất dữ liệu.
+In the metrics ecosystem, some backends call these pairs labels. For example, Prometheus represents Micrometer tags as labels on exported metrics. In application code, use Micrometer's Tag/Tags terminology and APIs; the backend may apply its own naming rules when exporting data.
 
-## 2. Tags tham gia vào định danh meter như thế nào?
+## 2. How Do Tags Participate in Meter Identity?
 
-Tên meter mô tả đại lượng được đo, còn tags bổ sung các chiều phân tích. Ví dụ, orders.created là số đơn hàng được tạo; các tags channel=web và result=success xác định nhóm đơn hàng cần quan sát.
+The meter name describes the quantity being measured, while tags add analytical dimensions. For example, orders.created is the number of created orders; the tags channel=web and result=success identify the group of orders to observe.
 
-Với cùng tên meter, mỗi tổ hợp tags khác nhau có thể tạo thành một chuỗi thời gian riêng ở backend. Có thể hình dung:
+For the same meter name, each distinct combination of tags can produce a separate time series in the backend. You can picture it as:
 
 ~~~text
 orders.created{channel="web", result="success"}
@@ -52,51 +52,51 @@ orders.created{channel="mobile", result="success"}
 orders.created{channel="web", result="failure"}
 ~~~
 
-Ba chuỗi trên cùng đo số đơn hàng được tạo, nhưng đại diện cho ba nhóm khác nhau. Nhờ vậy, hệ thống giám sát có thể so sánh kênh bán hàng và kết quả xử lý.
+These three series all measure the number of created orders, but represent three different groups. This allows the monitoring system to compare sales channels and processing outcomes.
 
-Trong Micrometer, khi đăng ký một meter với cùng tên và cùng tags trên cùng registry, ứng dụng thường nhận lại meter đã đăng ký để tiếp tục cập nhật số đo. Vì thế, có thể tra cứu meter theo tags ở mỗi lần xử lý nếu các giá trị thuộc một tập hữu hạn. Nếu giá trị tag thay đổi liên tục theo từng request, mỗi tổ hợp mới có thể làm tăng số meter và chuỗi thời gian.
+In Micrometer, when registering a meter with the same name and the same tags on the same registry, the application normally gets back the already registered meter to continue updating measurements. Thus, you can look up a meter by tags on each operation if the values belong to a finite set. If tag values change continuously per request, each new combination can increase the number of meters and time series.
 
-Không nên dùng tên meter để mã hóa những chiều phân loại có thể biểu diễn bằng tags. Ví dụ, thay vì tạo riêng orders.created.web và orders.created.mobile, nên dùng một meter orders.created với tag channel. Cách này giúp truy vấn và so sánh các nhóm nhất quán hơn.
+Do not use the meter name to encode classification dimensions that can be represented by tags. For example, instead of creating separate orders.created.web and orders.created.mobile meters, use a single orders.created meter with a channel tag. This makes querying and comparing groups more consistent.
 
-## 3. Xây dựng tập tags có cấu trúc
+## 3. Building a Structured Tags Set
 
-Một tập tags tốt có ba đặc điểm:
+A good tag set has three characteristics:
 
-1. **Ý nghĩa rõ ràng:** mỗi key trả lời một câu hỏi phân tích cụ thể.
-2. **Nhất quán:** các meter cùng miền nghiệp vụ dùng chung cách viết key và quy ước value.
-3. **Có giới hạn:** mỗi key chỉ nhận một số lượng value hữu hạn, dự đoán được.
+1. **Clear meaning:** each key answers a specific analytical question.
+2. **Consistency:** meters in the same business domain share the same key spelling and value convention.
+3. **Boundedness:** each key accepts only a finite, predictable number of values.
 
-Ví dụ một quy ước cho dịch vụ đơn hàng:
+Example convention for an order service:
 
-| Key | Ý nghĩa | Tập giá trị ví dụ |
+| Key | Meaning | Example Value Set |
 | --- | --- | --- |
-| service | Dịch vụ tạo ra metric | order-service, payment-service |
-| environment | Môi trường chạy | dev, staging, production |
-| region | Khu vực triển khai | ap-southeast-1, ap-southeast-2 |
-| operation | Thao tác nghiệp vụ | create, cancel, refund |
-| result | Kết quả thao tác | success, failure, timeout |
-| channel | Kênh tạo đơn | web, mobile, partner, other |
+| service | Service emitting the metric | order-service, payment-service |
+| environment | Runtime environment | dev, staging, production |
+| region | Deployment region | ap-southeast-1, ap-southeast-2 |
+| operation | Business operation | create, cancel, refund |
+| result | Operation outcome | success, failure, timeout |
+| channel | Order creation channel | web, mobile, partner, other |
 
-Các key trên chỉ là ví dụ. Một meter không cần mang tất cả các key này. Chỉ thêm chiều dữ liệu khi nó có ích cho câu hỏi vận hành của meter đó. Chẳng hạn, metric về số đơn hàng có thể cần channel và result; metric về kích thước payload có thể chỉ cần operation.
+The keys above are just examples. A meter does not need to carry all of these keys. Only add a data dimension when it helps answer an operational question for that meter. For instance, an order count metric may need channel and result; a payload size metric may only need operation.
 
-### Quy ước cho key
+### Conventions for Keys
 
-- Dùng tên ngắn, có ý nghĩa và viết theo một kiểu thống nhất, ví dụ chữ thường với dấu gạch dưới: payment_method, deployment_zone.
-- Giữ cùng một key cho cùng một khái niệm trên toàn ứng dụng. Không dùng lúc status, lúc result, lúc outcome nếu cả ba cùng biểu diễn kết quả xử lý.
-- Không tạo key động từ dữ liệu request. Key phải được định nghĩa trước trong mã hoặc cấu hình.
-- Không đặt tên key theo một backend cụ thể. Micrometer có thể chuyển đổi tên khi xuất qua NamingConvention của registry.
+- Use short, meaningful names written in a uniform style, such as lowercase with underscores: payment_method, deployment_zone.
+- Keep the same key for the same concept across the entire application. Do not alternate between status, result, and outcome if all three represent the processing result.
+- Do not generate keys dynamically from request data. Keys must be predefined in code or configuration.
+- Do not name keys specifically for a particular backend. Micrometer can transform names during export via the registry's NamingConvention.
 
-### Quy ước cho value
+### Conventions for Values
 
-- Chuẩn hóa chữ hoa/thường, khoảng trắng và cách viết trước khi ghi nhận.
-- Dùng tập giá trị hữu hạn, có danh sách hoặc enum rõ ràng.
-- Dùng giá trị đại diện như other hoặc unknown cho dữ liệu không nhận diện được.
-- Không đưa giá trị null, chuỗi tùy ý hoặc nội dung lỗi tự do vào tag.
-- Giữ cùng một ý nghĩa cho một value. Ví dụ, success luôn có nghĩa là thao tác nghiệp vụ hoàn tất thành công, không dùng khi chỗ khác lại có nghĩa là request chỉ được tiếp nhận.
+- Normalize letter casing, whitespace, and spelling before recording.
+- Use a finite value set with a clear list or enum.
+- Use a fallback value such as other or unknown for unrecognized data.
+- Do not put null values, arbitrary strings, or free-form error text into tags.
+- Keep the same meaning for a value. For example, success should always mean the business operation completed successfully—not used elsewhere to mean the request was merely accepted.
 
-## 4. Dùng Tag và Tags khi đăng ký meter
+## 4. Using Tag and Tags When Registering a Meter
 
-API của MeterRegistry nhận một tập tags để tìm hoặc đăng ký meter. Ví dụ sau ghi nhận số đơn tạo thành công theo kênh:
+MeterRegistry APIs accept a Tags collection to look up or register a meter. The following example records the count of successfully created orders by channel:
 
 ~~~java
 import io.micrometer.core.instrument.Counter;
@@ -139,13 +139,13 @@ public class OrderMetrics {
 }
 ~~~
 
-Hàm normalizeChannel chuyển dữ liệu đầu vào thành một trong bốn giá trị đã định nghĩa. Nếu client gửi một chuỗi mới hoặc bất thường, metric vẫn được ghi vào nhóm other thay vì tạo thêm một chuỗi thời gian mới cho mỗi giá trị.
+The normalizeChannel function maps input data into one of four defined values. If a client sends a new or unexpected string, the metric is recorded under the other group instead of creating a new time series for each value.
 
-Có thể dùng cùng cách cho Timer:
+The same approach can be used for a Timer:
 
 ~~~java
 Timer timer = Timer.builder("orders.create.duration")
-    .description("Thời gian xử lý thao tác tạo đơn")
+    .description("Time spent processing order creation")
     .tags(Tags.of(
         "channel", "web",
         "result", "success"
@@ -155,11 +155,11 @@ Timer timer = Timer.builder("orders.create.duration")
 timer.record(() -> orderRepository.save(order));
 ~~~
 
-Đoạn mã trên minh họa việc gắn tags khi đăng ký Timer. Trong luồng thực tế, result cần phản ánh kết quả thật của thao tác; nếu thao tác có thể thất bại hoặc timeout, hãy ghi nhận các trường hợp đó bằng nhánh instrumentation tương ứng. Không gắn cố định result=success cho mọi lần thực hiện nếu kết quả có thể thay đổi.
+The snippet above illustrates attaching tags when registering a Timer. In a real flow, result should reflect the actual outcome of the operation; if the operation can fail or time out, record those cases in the corresponding instrumentation branches. Do not hardcode result=success for every execution if the outcome can vary.
 
-### Kết hợp các tập Tags
+### Combining Tags Sets
 
-Tags có thể được tái sử dụng và kết hợp. Ví dụ, ứng dụng có thể tạo một tập tags chung cho ngữ cảnh nghiệp vụ rồi bổ sung chiều cụ thể:
+Tags can be reused and combined. For example, an application can create a shared tag set for a business context and then add specific dimensions:
 
 ~~~java
 Tags serviceTags = Tags.of(
@@ -176,11 +176,11 @@ Tags successTags = operationTags.and(
 );
 ~~~
 
-Các lời gọi and tạo ra tập tags mới. serviceTags vẫn giữ nội dung ban đầu; operationTags và successTags là các tập riêng. Không thêm lặp cùng một key với những value mâu thuẫn trong một meter. Nếu một chiều là thông tin chung của toàn ứng dụng, cân nhắc cấu hình common tags ở registry thay vì tự thêm lại trong từng service.
+Calls to and produce new tag sets. serviceTags keeps its original contents; operationTags and successTags are separate sets. Do not repeatedly add the same key with conflicting values on a single meter. If a dimension is application-wide information, consider configuring common tags on the registry instead of adding them manually in every service.
 
-## 5. Common tags và tags riêng của meter
+## 5. Common Tags and Meter-Specific Tags
 
-Common tags là những chiều áp dụng cho hầu hết hoặc toàn bộ metrics trong một ứng dụng, ví dụ service, environment hoặc region. Micrometer cho phép cấu hình chúng ở registry:
+Common tags are dimensions applied to most or all metrics in an application, such as service, environment, or region. Micrometer allows configuring them on the registry:
 
 ~~~java
 registry.config().commonTags(
@@ -189,7 +189,7 @@ registry.config().commonTags(
 );
 ~~~
 
-Trong Spring Boot, có thể cấu hình common tags tập trung qua MeterRegistryCustomizer:
+In Spring Boot, common tags can be configured centrally via MeterRegistryCustomizer:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -210,60 +210,60 @@ public class MetricsConfiguration {
 }
 ~~~
 
-Common tags giúp mọi metrics có cùng ngữ cảnh triển khai. Tags riêng của meter mô tả chiều đặc thù của phép đo như operation, result hoặc channel.
+Common tags give all metrics a consistent deployment context. Meter-specific tags describe dimensions unique to the measurement, such as operation, result, or channel.
 
-Trước khi chọn common tags, hãy cân nhắc:
+Before choosing common tags, consider:
 
-- Giá trị có thực sự giống nhau cho toàn bộ meter trong registry không?
-- Có cần chiều này để lọc hoặc phân nhóm metrics trên dashboard không?
-- Giá trị có ổn định trong suốt vòng đời tiến trình không?
-- Key có bị trùng với tags riêng mà các service sẽ thêm không?
+- Is the value truly the same for every meter in the registry?
+- Is this dimension needed to filter or group metrics on dashboards?
+- Is the value stable over the entire process lifecycle?
+- Could the key collide with meter-specific tags added by services?
 
-Không nên dùng common tag cho dữ liệu thay đổi theo từng request. Common tags thường được cấu hình một lần lúc khởi tạo registry; chúng không phải nơi truyền thông tin của request hiện tại.
+Do not use common tags for data that changes per request. Common tags are typically configured once at registry initialization; they are not a place to pass per-request context.
 
-## 6. Cardinality và tác động của tập tags
+## 6. Cardinality and the Impact of Tag Sets
 
-Cardinality là số tổ hợp nhãn khác nhau được tạo ra cho một metric. Mỗi tổ hợp tên metric và tags thường tương ứng với một chuỗi thời gian riêng ở backend.
+Cardinality is the number of distinct label combinations generated for a metric. Each combination of metric name and tags typically corresponds to a separate time series in the backend.
 
-Giả sử metric orders.created có các chiều:
+Suppose the metric orders.created has these dimensions:
 
-- channel có 4 giá trị.
-- result có 3 giá trị.
-- region có 2 giá trị.
+- channel has 4 values.
+- result has 3 values.
+- region has 2 values.
 
-Nếu mọi tổ hợp đều xuất hiện, metric có thể tạo tối đa:
+If all combinations occur, the metric can create at most:
 
 \[
 4 \times 3 \times 2 = 24
 \]
 
-chuỗi thời gian. Khi thêm customerId với hàng trăm nghìn giá trị, số chuỗi có thể tăng rất lớn. Các histogram còn có thể xuất nhiều chuỗi bổ sung cho bucket, count và sum tùy registry và backend.
+time series. Adding customerId with hundreds of thousands of values can make the series count grow dramatically. Histograms can also export many additional series for buckets, count, and sum depending on the registry and backend.
 
-| Tag có cardinality thấp | Tag có cardinality cao |
+| Low-Cardinality Tags | High-Cardinality Tags |
 | --- | --- |
-| result=success/failure/timeout | request_id với giá trị gần như duy nhất mỗi request |
-| channel=web/mobile/partner | customer_id với một giá trị cho mỗi khách hàng |
-| method=GET/POST/PUT/DELETE | URL thô có path chứa ID tài nguyên |
-| region=ap-southeast-1/ap-southeast-2 | email, session ID hoặc mã đơn hàng |
+| result=success/failure/timeout | request_id with a nearly unique value per request |
+| channel=web/mobile/partner | customer_id with one value per customer |
+| method=GET/POST/PUT/DELETE | Raw URL whose path contains resource IDs |
+| region=ap-southeast-1/ap-southeast-2 | email, session ID, or order code |
 
-Tags có cardinality cao làm tăng:
+High-cardinality tags increase:
 
-- Số meter và bộ nhớ cần quản lý trong tiến trình ứng dụng.
-- Số chuỗi thời gian và dung lượng lưu trữ ở backend.
-- Chi phí thu thập, truyền dữ liệu và truy vấn.
-- Độ phức tạp khi xây dựng dashboard và cảnh báo.
+- The number of meters and memory required in the application process.
+- The number of time series and storage volume in the backend.
+- Collection, transmission, and query costs.
+- Complexity when building dashboards and alerts.
 
-Hãy đưa dữ liệu định danh một request hoặc một thực thể cụ thể vào trace hoặc log khi cần điều tra chi tiết. Metrics phù hợp hơn với số liệu tổng hợp theo những chiều có giới hạn.
+Put data that identifies a specific request or entity into traces or logs when detailed investigation is needed. Metrics are better suited for aggregated numbers across bounded dimensions.
 
-### Chuẩn hóa route thay vì dùng URL thực tế
+### Normalizing Routes Instead of Using Actual URLs
 
-Với HTTP server metrics, không dùng URL chứa ID thực tế như /orders/839201 làm tag. Hãy dùng route template /orders/{id}. Các request thuộc cùng endpoint khi đó được gom vào một nhóm, trong khi vẫn giữ được thông tin route cần cho phân tích.
+For HTTP server metrics, do not use URLs containing actual IDs such as /orders/839201 as a tag. Use the route template /orders/{id}. Requests to the same endpoint are then grouped together while still preserving the route information needed for analysis.
 
-Tương tự, không đưa exception message, SQL query, token, địa chỉ email hoặc nội dung do người dùng nhập vào tags. Những giá trị này khó giới hạn và thường không phải chiều tổng hợp phù hợp.
+Similarly, do not put exception messages, SQL queries, tokens, email addresses, or user-supplied input into tags. These values are hard to bound and are usually not suitable aggregation dimensions.
 
-## 7. Bảo vệ registry bằng MeterFilter
+## 7. Protecting the Registry with MeterFilter
 
-Thiết kế tags trong mã là lớp kiểm soát đầu tiên. Có thể bổ sung MeterFilter để giới hạn số giá trị của một tag cho nhóm meter nhất định:
+Designing tags in code is the first layer of control. You can add a MeterFilter to limit the number of values for a tag on a given group of meters:
 
 ~~~java
 import io.micrometer.core.instrument.config.MeterFilter;
@@ -278,24 +278,24 @@ registry.config().meterFilter(
 );
 ~~~
 
-Ví dụ này giới hạn tối đa bốn giá trị khác nhau cho tag channel của các meter có tên bắt đầu bằng orders. Khi vượt ngưỡng, filter được cấu hình để từ chối meter mới có tag value vượt giới hạn.
+This example limits the channel tag to at most four distinct values for meters whose names start with orders.. When the threshold is exceeded, the filter is configured to deny new meters with out-of-limit tag values.
 
-Hãy cài đặt filter trong giai đoạn cấu hình registry, trước khi các meter liên quan được đăng ký. Chọn ngưỡng dựa trên danh sách giá trị hợp lệ đã thiết kế. Filter là lớp bảo vệ bổ sung; nó không thay thế việc chuẩn hóa dữ liệu đầu vào và cũng không xóa các chuỗi thời gian đã được backend lưu trước đó.
+Install filters during registry configuration, before relevant meters are registered. Choose thresholds based on the designed list of valid values. A filter is an additional safeguard; it does not replace input normalization and does not delete time series already stored by the backend.
 
-## 8. Duy trì quy ước tags nhất quán
+## 8. Maintaining Consistent Tag Conventions
 
-Trong ứng dụng có nhiều service hoặc nhiều nhóm phát triển, quy ước tags cần được quản lý như một phần của hợp đồng metrics.
+In applications with multiple services or development teams, tag conventions should be managed as part of the metrics contract.
 
-Một cách tổ chức thực tế:
+A practical way to organize this:
 
-1. Tạo danh mục key dùng chung, ghi rõ ý nghĩa, kiểu dữ liệu và tập value hợp lệ.
-2. Dùng enum hoặc hàm chuẩn hóa để chuyển dữ liệu đầu vào sang value chuẩn.
-3. Định nghĩa helper hoặc component metrics cho các nhóm nghiệp vụ dùng chung.
-4. Dùng common tags cho ngữ cảnh triển khai ổn định.
-5. Dùng tags riêng cho chiều phân tích của từng meter.
-6. Review cardinality trước khi thêm tag mới vào metric được xuất thường xuyên.
+1. Create a shared key catalog documenting meaning, data type, and valid value sets.
+2. Use enums or normalization functions to map input data to canonical values.
+3. Define metrics helpers or components for shared business domains.
+4. Use common tags for stable deployment context.
+5. Use meter-specific tags for each meter's analytical dimensions.
+6. Review cardinality before adding a new tag to frequently exported metrics.
 
-Ví dụ một helper cho kết quả xử lý:
+Example of a helper for operation outcomes:
 
 ~~~java
 public enum OperationResult {
@@ -315,7 +315,7 @@ public enum OperationResult {
 }
 ~~~
 
-Khi ghi nhận metric, dùng tagValue() để mọi nơi cùng biểu diễn kết quả theo một bộ giá trị:
+When recording a metric, use tagValue() so every place represents the outcome with the same set of values:
 
 ~~~java
 Tags tags = Tags.of(
@@ -326,11 +326,11 @@ Tags tags = Tags.of(
 registry.counter("orders.operation", tags).increment();
 ~~~
 
-Không cần ép mọi metric trong ứng dụng dùng cùng một tập tags. Điều cần thống nhất là cùng một key phải có cùng ý nghĩa, cùng một khái niệm phải dùng cùng cách đặt tên, và mỗi meter chỉ mang những chiều có ích cho việc phân tích nó.
+You do not need to force every metric in an application to carry the exact same tag set. What must be consistent is that the same key carries the same meaning, the same concept uses the same naming, and each meter carries only dimensions useful for analyzing it.
 
-## 9. Kiểm thử tập tags
+## 9. Testing Tag Sets
 
-Có thể dùng SimpleMeterRegistry để kiểm tra meter được đăng ký với đúng tên và tags, không cần khởi động backend:
+You can use SimpleMeterRegistry to verify that meters are registered with the right name and tags without starting a backend:
 
 ~~~java
 import io.micrometer.core.instrument.Counter;
@@ -351,27 +351,27 @@ assertThat(counter.getId().getTag("channel")).isEqualTo("web");
 assertThat(counter.getId().getTag("result")).isEqualTo("success");
 ~~~
 
-Các kiểm thử hữu ích nên bao gồm:
+Useful tests should cover:
 
-- Giá trị đầu vào hợp lệ được ánh xạ sang đúng tag value.
-- Giá trị null hoặc ngoài danh sách được chuyển thành other hoặc unknown.
-- Cùng một khái niệm dùng cùng key và value trên các meter liên quan.
-- Không có ID, URL thô hoặc dữ liệu tự do lọt vào tags.
-- Các tổ hợp tags nằm trong giới hạn cardinality đã dự kiến.
-- Common tags xuất hiện trên meter được đăng ký qua registry đã cấu hình.
+- Valid input values map to the expected tag values.
+- Null or out-of-list values convert to other or unknown.
+- The same concept uses the same keys and values across related meters.
+- No IDs, raw URLs, or free-form data leak into tags.
+- Tag combinations stay within expected cardinality limits.
+- Common tags appear on meters registered through the configured registry.
 
-Kiểm thử SimpleMeterRegistry xác nhận hành vi đăng ký và ghi nhận trong ứng dụng. Muốn xác minh tên label sau khi chuyển đổi hoặc dữ liệu đến backend, cần kiểm tra endpoint export và cấu hình của registry đích.
+Testing with SimpleMeterRegistry verifies registration and recording behavior in the application. To verify transformed label names or data reaching the backend, inspect the export endpoint and the target registry's configuration.
 
-## 10. Checklist khi thiết kế tag mới
+## 10. Checklist When Designing a New Tag
 
-Trước khi thêm một tag vào meter, hãy trả lời:
+Before adding a tag to a meter, answer:
 
-- Tag này giúp trả lời câu hỏi vận hành nào?
-- Key đã tồn tại với cùng ý nghĩa ở nơi khác chưa?
-- Value có tập hữu hạn và có thể chuẩn hóa không?
-- Số tổ hợp tags tối đa dự kiến là bao nhiêu?
-- Có thể dùng route template, enum hoặc nhóm giá trị thay cho dữ liệu thô không?
-- Đây là chiều chung của toàn ứng dụng hay chỉ áp dụng cho meter này?
-- Có cần thêm kiểm thử hoặc MeterFilter để bảo vệ cardinality không?
+- Which operational question does this tag help answer?
+- Does the key already exist with the same meaning elsewhere?
+- Does the value have a finite set and can it be normalized?
+- What is the expected maximum number of tag combinations?
+- Can a route template, enum, or value bucket be used instead of raw data?
+- Is this an application-wide dimension or specific to this meter?
+- Should tests or a MeterFilter be added to protect cardinality?
 
-Tag và Tags là cơ chế đơn giản để phân nhóm metrics, nhưng chất lượng của dữ liệu phụ thuộc vào quy ước mà ứng dụng áp dụng. Một tập nhãn nhỏ, rõ nghĩa và nhất quán giúp dashboard dễ đọc, truy vấn dễ viết và chi phí giám sát có thể dự đoán. Hãy xem mỗi tag như một phần của hợp đồng dữ liệu vận hành: xác định ý nghĩa trước, giới hạn giá trị, dùng thống nhất và kiểm thử trước khi đưa vào production.
+Tag and Tags are a simple mechanism for grouping metrics, yet data quality depends on the conventions the application enforces. A small, well-defined, and consistent label set makes dashboards easy to read, queries easy to write, and monitoring costs predictable. Treat each tag as part of your operational data contract: define its meaning first, bound its values, use it consistently, and test it before going to production.

@@ -1,68 +1,68 @@
-# Chuẩn hóa service, status, message và trace ID
+# Normalizing Service, Status, Message, and Trace ID
 
-Các ứng dụng có thể gọi cùng một thông tin bằng những tên khác nhau: app_name hoặc component cho dịch vụ, level hoặc severity cho mức log, msg hoặc text cho nội dung. Nếu chỉ parse mà chưa chọn trường chính thức, dữ liệu vẫn có thể khó tìm và không liên kết được với APM.
+Applications may call the same information by different names: `app_name` or `component` for service, `level` or `severity` for log level, `msg` or `text` for content. If you only parse without selecting official fields, data can remain hard to search and fail to link with APM.
 
-Bài này hướng dẫn chuẩn hóa bốn trường service, status, message và trace ID trong Datadog. Mục tiêu là biến những schema khác nhau thành ngữ cảnh nhất quán, đồng thời giữ đúng ý nghĩa của sự kiện và ID được ứng dụng tạo ra.
+This lesson explains how to normalize four fields—service, status, message, and trace ID—in Datadog. The goal is to turn differing schemas into consistent context while preserving the true meaning of events and application-generated IDs.
 
-## 1. Phân biệt thuộc tính nguồn với trường chính thức
+## 1. Distinguish Source Attributes from Official Fields
 
-| Thuộc tính nguồn có thể gặp | Trường chính thức cần đạt | Vai trò |
+| Possible source attributes | Target official field | Role |
 |---|---|---|
-| app_name, app_component, Workload | service | Danh tính dịch vụ tạo log |
-| severity_text, log_level, level | status | Mức độ nghiêm trọng |
-| display_text, msg, summary_text | message | Nội dung chính của log |
-| correlation.trace_id, dd.trace_id | trace_id | Liên kết log với trace tương ứng |
+| app_name, app_component, Workload | service | Identity of the service producing the log |
+| severity_text, log_level, level | status | Severity level |
+| display_text, msg, summary_text | message | Primary content of the log |
+| correlation.trace_id, dd.trace_id | trace_id | Links the log to the corresponding trace |
 
-Một thuộc tính `app_component:checkout-api` tồn tại trong JSON không tự chứng minh official service là checkout-api. Tương tự, một trường có tên request_id không tự trở thành trace ID.
+An attribute `app_component:checkout-api` existing in JSON does not by itself prove the official service is `checkout-api`. Likewise, a field named `request_id` does not automatically become a trace ID.
 
-Datadog có các reserved attributes tham gia trải nghiệm Logs và kết nối tín hiệu. Chuẩn hóa là chọn đúng nguồn cho các trường đó, không chỉ đổi nhãn cột trên dashboard. [Attributes and Aliasing](https://docs.datadoghq.com/logs/log_configuration/attributes_naming_convention/).
+Datadog has reserved attributes participating in the Logs experience and cross-signal linking. Normalization means choosing the right source for those fields, not merely renaming column headers on a dashboard. [Attributes and Aliasing](https://docs.datadoghq.com/logs/log_configuration/attributes_naming_convention/).
 
-Ba thao tác cần tách riêng:
+Three operations to separate:
 
-1. **Parse:** đưa thông tin từ text hoặc JSON thành thuộc tính.
-2. **Chuẩn hóa giá trị:** thống nhất tên dịch vụ, severity hoặc cấu trúc nội dung theo hợp đồng.
-3. **Remap:** chọn thuộc tính làm trường chính thức.
+1. **Parse:** turn information from text or JSON into attributes.
+2. **Normalize values:** align service names, severities, or message structures per contract.
+3. **Remap:** select attributes as official fields.
 
-Một parser có thể hoàn thành bước đầu nhưng chưa hoàn thành hai bước sau.
+A parser may finish the first step while leaving the next two unfinished.
 
-## 2. Ưu tiên hợp đồng tại ứng dụng và cấu hình triển khai
+## 2. Prefer Contracts at the Application and Deployment Config
 
-Nếu có thể sửa nguồn, hãy thống nhất service, env và version ở cấu hình triển khai, giữ severity có tập giá trị rõ và phát JSON có schema ổn định.
+If the source can be edited, standardize `service`, `env`, and `version` in deployment configuration, keep severity to an explicit value set, and emit JSON with a stable schema.
 
-Ví dụ nguồn hiện đại có thể dùng message/status cùng các trường correlation được SDK hỗ trợ. Khi JSON preprocessing hoặc integration đã ánh xạ đúng, không cần thêm một bộ remapper trùng chức năng.
+For example, modern sources can use message/status along with correlation fields supported by the SDK. When JSON preprocessing or an integration already maps properly, there is no need to add a duplicate remapper.
 
-Pipeline chuẩn hóa hữu ích khi:
+Normalization pipelines are useful when:
 
-- Hỗ trợ ứng dụng cũ chưa thay formatter ngay.
-- Tích hợp sản phẩm bên ngoài có tên field riêng.
-- Chuyển đổi dần nhiều schema về một mô hình chung.
-- Parse text log rồi chọn các field đã trích xuất.
+- Supporting legacy applications whose formatter cannot change immediately.
+- Integrating external products with their own field names.
+- Gradually migrating multiple schemas toward a common model.
+- Parsing text logs and then selecting extracted fields.
 
-Không dùng pipeline để sửa mọi xung đột bằng phỏng đoán. Nếu cùng một event chứa hai service khác nhau do cấu hình tracer và logger không thống nhất, cần xác định giá trị đúng từ kiến trúc ứng dụng.
+Do not use pipelines to resolve every conflict by guesswork. If one event contains two different services because tracer and logger configs disagree, determine the right value from application architecture.
 
-## 3. Preprocessing chạy trước pipeline tùy chỉnh
+## 3. Preprocessing Runs Before Custom Pipelines
 
-JSON logs có khả năng được parse tự động, sau đó các reserved attributes có thể được xác định qua preprocessing. Các pipeline phù hợp tiếp tục chạy processor theo thứ tự.
+JSON logs can be parsed automatically, after which reserved attributes can be identified via preprocessing. Matching pipelines then run processors in order.
 
 ```mermaid
 flowchart LR
-    A["Log từ ứng dụng"] --> B["Thu thập và ranh giới event"]
-    B --> C["JSON preprocessing hoặc parsing phù hợp"]
-    C --> D["Thuộc tính nguồn"]
-    D --> E["Chuẩn hóa giá trị"]
+    A["Log from application"] --> B["Collection and event boundaries"]
+    B --> C["JSON preprocessing or appropriate parsing"]
+    C --> D["Source attributes"]
+    D --> E["Value normalization"]
     E --> F["Service / Status / Message / Trace remapper"]
-    F --> G["Trường chính thức và truy vấn"]
+    F --> G["Official fields and querying"]
 ```
 
-Sơ đồ là mô hình để giải thích các bước; một integration có thể đã cung cấp nhiều phần xử lý bên trong pipeline của nó.
+The diagram is a model to explain steps; an integration may already provide much of the processing inside its own pipeline.
 
-Vì preprocessing đi trước, việc thêm một processor cuối pipeline không có nghĩa mọi reserved value trước đó đều bị thay thế. Các processor có quy tắc xung đột riêng. [Log Pipelines](https://docs.datadoghq.com/logs/log_configuration/pipelines/).
+Because preprocessing runs first, adding a processor at the end of a pipeline does not mean all earlier reserved values are replaced. Processors have their own conflict rules. [Log Pipelines](https://docs.datadoghq.com/logs/log_configuration/pipelines/).
 
-Trước khi thêm remapper, mở một log mẫu và kiểm tra các trường chính thức hiện tại, JSON nguồn, pipeline khớp và processor đã có.
+Before adding a remapper, open a sample log and inspect current official fields, source JSON, matching pipelines, and existing processors.
 
-## 4. Ví dụ schema cũ cần chuẩn hóa
+## 4. Example Legacy Schema Needing Normalization
 
-Giả sử Agent thu một JSON log như sau:
+Suppose the Agent collects a JSON log like this:
 
 ```json
 {
@@ -84,24 +84,24 @@ Giả sử Agent thu một JSON log như sau:
 }
 ```
 
-Các ID trong mẫu chỉ minh họa cấu trúc. Khi kiểm chứng liên kết APM, dùng ID thực do SDK của request thử sinh ra; mẫu tĩnh không tạo ra một trace thật trên Datadog.
+IDs in the sample only illustrate structure. When verifying APM correlation, use real IDs generated by the SDK for a test request; static samples do not create a real trace in Datadog.
 
-Giả sử nguồn đã có source checkout-custom và tag env:lab. Mục tiêu sau chuẩn hóa:
+Suppose the source already has source `checkout-custom` and tag `env:lab`. Targets after normalization:
 
-| Trường | Giá trị mong muốn |
+| Field | Desired value |
 |---|---|
 | service | checkout-api |
 | status | error |
 | message | Payment provider timed out while submitting checkout |
-| trace ID chính thức | ID tương ứng correlation.trace_id, được giữ nguyên |
-| operation và http.status_code | Giữ làm thuộc tính nghiệp vụ |
-| lab_run và record_id | Giữ để xác minh lô thử |
+| Official trace ID | ID matching correlation.trace_id, preserved intact |
+| operation and http.status_code | Kept as business attributes |
+| lab_run and record_id | Kept to verify the test batch |
 
-Không có nhu cầu biến mã HTTP 504 thành status 504. Nó vẫn ở http.status_code; severity của event đến từ severity_text theo hợp đồng mẫu.
+There is no need to turn HTTP code 504 into status 504. It stays in `http.status_code`; event severity comes from `severity_text` per the sample contract.
 
-## 5. Service Remapper: chọn danh tính dịch vụ
+## 5. Service Remapper: Choosing Service Identity
 
-Với app_component đã mang giá trị chuẩn checkout-api:
+With `app_component` already carrying canonical value `checkout-api`:
 
 ```json
 {
@@ -112,17 +112,17 @@ Với app_component đã mang giá trị chuẩn checkout-api:
 }
 ```
 
-Processor chọn thuộc tính làm official service. Nó không tự biết CheckoutAPI, checkout-api-prod và checkout_api có phải cùng một dịch vụ hay không. Nếu có các biến thể đó, chuẩn hóa giá trị bằng mapping rõ hoặc sửa nguồn trước khi remap.
+The processor picks the attribute as the official service. It does not automatically know whether `CheckoutAPI`, `checkout-api-prod`, and `checkout_api` are the same service. If those variants exist, normalize values with an explicit mapping or fix the source before remapping.
 
-Service cần tương ứng với danh tính trong APM khi cùng một ứng dụng. Dùng env để phân biệt lab/prod và version để phân biệt bản triển khai; tránh tạo một service mới cho mỗi host hoặc mỗi release mà không có chủ đích.
+Service should match the identity in APM when referring to the same application. Use `env` to distinguish lab/prod and `version` to distinguish deployments; avoid creating a new service per host or per release unintentionally.
 
-Service Remapper có quy tắc về processor đầu tiên được áp dụng, không phải cứ remapper đặt sau sẽ ghi đè. Kiểm tra thứ tự khi nhiều pipeline cùng khớp log. [Service Remapper](https://docs.datadoghq.com/logs/log_configuration/processors/service_remapper/).
+Service Remapper follows rules based on the first processor applied, rather than a later remapper simply overwriting. Check order when multiple pipelines match the log. [Service Remapper](https://docs.datadoghq.com/logs/log_configuration/processors/service_remapper/).
 
-Nếu service đã được Agent hoặc Unified Service Tagging cung cấp đúng, hãy giữ một nguồn chịu trách nhiệm chính. Không tạo thêm giá trị cạnh tranh chỉ vì JSON có một tên gần giống.
+If service is already properly supplied by the Agent or Unified Service Tagging, keep one primary owner. Do not add competing values just because JSON happens to have a similar-sounding key.
 
-## 6. Status Remapper: đưa severity về ngữ nghĩa chung
+## 6. Status Remapper: Bringing Severity to Common Semantics
 
-Với severity_text chứa các mức như INFO, WARN và ERROR:
+With `severity_text` containing levels like INFO, WARN, and ERROR:
 
 ```json
 {
@@ -133,25 +133,25 @@ Với severity_text chứa các mức như INFO, WARN và ERROR:
 }
 ```
 
-Status Remapper áp dụng mapping severity được hỗ trợ. Ví dụ WARN có thể thành warning, ERROR thành error; các số nguyên 0–7 có ý nghĩa theo chuẩn Syslog. Một giá trị tùy ý không nhất thiết được diễn giải đúng mong muốn. [Log Status Remapper](https://docs.datadoghq.com/logs/log_configuration/processors/log_status_remapper/).
+Status Remapper applies supported severity mappings. For example, WARN can become warning, ERROR becomes error; integers 0–7 follow Syslog conventions. An arbitrary value is not necessarily interpreted as intended. [Log Status Remapper](https://docs.datadoghq.com/logs/log_configuration/processors/log_status_remapper/).
 
-Nếu framework dùng mức số như 10, 20, 30, 40, 50, cần một mapping theo framework trước khi chọn official status. Không đưa trực tiếp số 50 vào rồi giả định đó là error.
+If a framework uses numeric levels such as 10, 20, 30, 40, 50, a framework-specific mapping is needed before choosing official status. Do not pass 50 directly and assume it becomes error.
 
-Đối với status suy từ HTTP:
+Regarding status derived from HTTP:
 
-| Dữ liệu | Ý nghĩa |
+| Data | Meaning |
 |---|---|
-| http.status_code = 504 | Kết quả HTTP |
-| severity_text = ERROR | Severity của bản ghi |
-| status = error | Severity chính thức sau remap |
+| http.status_code = 504 | HTTP outcome |
+| severity_text = ERROR | Record severity |
+| status = error | Official severity after remapping |
 
-Khi tổ chức muốn suy severity từ HTTP code, dùng một quy tắc có tên, có phạm vi và có xử lý cho các nhóm mã. Không làm quy tắc đó vô tình áp dụng lên mọi log nghiệp vụ của service.
+When an organization wants to derive severity from HTTP codes, use a named, scoped rule with handling for code groups. Do not let that rule accidentally apply to every business log of the service.
 
-Một bản ghi info về retry dự kiến và một exception nghiêm trọng có thể cùng chứa HTTP 503 nhưng cần thông điệp và mức xử lý khác nhau. Chuẩn hóa phải giữ ý nghĩa vận hành.
+An info record about an expected retry and a critical exception might both contain HTTP 503 yet need different messages and handling levels. Normalization must preserve operational meaning.
 
-## 7. Message Remapper: chọn nội dung chính
+## 7. Message Remapper: Selecting Primary Content
 
-Với schema mẫu, display_text là thông điệp dễ đọc, còn summary_text là phương án dự phòng:
+In the sample schema, `display_text` is the human-readable message, while `summary_text` is the fallback:
 
 ```json
 {
@@ -162,21 +162,21 @@ Với schema mẫu, display_text là thông điệp dễ đọc, còn summary_te
 }
 ```
 
-Danh sách sources biểu diễn thứ tự nguồn thay thế khi một thuộc tính không tồn tại. Nó không nối tất cả chuỗi thành một message.
+The `sources` list expresses fallback order when an attribute does not exist. It does not concatenate all strings into one message.
 
-Nếu cần ghép mã lỗi với nội dung, tạo một thuộc tính chuỗi theo thiết kế, chẳng hạn qua String Builder, rồi remap thuộc tính đó. Kiểm tra trường hợp thiếu từng phần thay vì để message trở thành một chuỗi khó hiểu. [Log Message Remapper](https://docs.datadoghq.com/logs/log_configuration/processors/log_message_remapper/).
+If an error code must be combined with content, build a string attribute by design—such as via String Builder—and remap that attribute. Test missing-part cases instead of letting message turn into a confusing string. [Log Message Remapper](https://docs.datadoghq.com/logs/log_configuration/processors/log_message_remapper/).
 
-Đặt Message Remapper sau các parser còn cần đọc message gốc. Nếu thay message quá sớm, một Grok Parser phía sau có thể không còn thấy prefix, ID hoặc timestamp mà nó đang chờ.
+Place Message Remapper after parsers that still need to read the original message. If message is replaced too early, a subsequent Grok Parser may no longer see the prefix, ID, or timestamp it expects.
 
-Giữ các chi tiết có cấu trúc như error.code, operation hoặc http.status_code trong thuộc tính riêng. Không nhét toàn bộ chúng vào message rồi bỏ field, vì điều đó làm việc lọc và thống kê khó hơn.
+Keep structured details like `error.code`, `operation`, or `http.status_code` in their own attributes. Do not stuff all of them into message and drop fields, as that makes filtering and statistics harder.
 
-Nếu cần giữ raw message để điều tra, xác định rõ nơi lưu và phạm vi cần giữ. Nhân đôi toàn bộ nội dung lớn cho mọi event có thể làm payload tăng mà không cần thiết.
+If keeping raw message for investigation is needed, specify where it is stored and the scope to keep. Duplicating large payloads on every event can inflate payload size unnecessarily.
 
-## 8. Trace ID là danh tính trace, không phải ID tùy ý
+## 8. Trace ID Is Trace Identity, Not an Arbitrary ID
 
-Một trace có thể bao gồm nhiều span đi qua nhiều service. Trace ID nhận diện trace; span ID nhận diện một span trong trace đó. Request ID của ứng dụng, order ID và correlation ID tùy chỉnh không tự bằng trace ID của SDK.
+A trace can span many spans across multiple services. Trace ID identifies the trace; span ID identifies one span within that trace. Application request IDs, order IDs, and custom correlation IDs are not automatically equivalent to SDK trace IDs.
 
-Để liên kết log với trace, log phải chứa ID của context tracing đúng tại lúc phát log. Sau đó ID cần được parse và được Datadog nhận làm trường correlation chính thức.
+To link logs to traces, the log must contain the active tracing context ID at log emission time. The ID then needs to be parsed and recognized by Datadog as the official correlation field.
 
 ```json
 {
@@ -187,45 +187,45 @@ Một trace có thể bao gồm nhiều span đi qua nhiều service. Trace ID n
 }
 ```
 
-Trace Remapper chọn thuộc tính nguồn làm trace ID gắn với log. Nếu SDK đã inject dd.trace_id và preprocessing/integration đã xử lý đúng, có thể không cần processor tùy chỉnh này. [Trace Remapper](https://docs.datadoghq.com/logs/log_configuration/processors/trace_remapper/).
+Trace Remapper selects the source attribute as the trace ID attached to the log. If the SDK already injects `dd.trace_id` and preprocessing/integration handles it properly, this custom processor may not be needed. [Trace Remapper](https://docs.datadoghq.com/logs/log_configuration/processors/trace_remapper/).
 
-Không tạo một trace ID ngẫu nhiên ở pipeline để lấp ô trống. Giá trị đó không khớp trace ứng dụng đã gửi và có thể khiến việc điều tra khó hiểu hơn.
+Do not generate a random trace ID in a pipeline to fill an empty slot. That value will not match traces sent by the application and can confuse investigations.
 
-Log khởi động, log scheduler hoặc thao tác ngoài một span đang hoạt động có thể không có trace ID. Đó là trường hợp cần được định nghĩa trong schema, không phải lý do gán cùng một ID giả cho mọi log.
+Startup logs, scheduler logs, or operations outside an active span may have no trace ID. That case should be defined in the schema, not treated as a reason to assign a fake ID to every log.
 
-## 9. Giữ ID dạng chuỗi và giữ nguyên biểu diễn được hỗ trợ
+## 9. Keep IDs as Strings and Preserve Supported Representations
 
-Một trace ID có thể vượt khả năng biểu diễn chính xác của kiểu số phổ thông trong các công cụ trung gian. Nếu parse nó thành số thực, ID có thể bị làm tròn trước khi tới remapper.
+A trace ID can exceed the exact precision of common numeric types in intermediate tools. If parsed as a floating-point number, the ID can be rounded before reaching the remapper.
 
-Nguyên tắc:
+Principles:
 
-- Serialize trace và span ID thành chuỗi.
-- Với text log, dùng matcher giữ chuỗi thay vì matcher số.
-- Giữ nguyên ID do SDK và cấu hình tương thích cung cấp.
-- Không tự bỏ số 0 đầu, rút ngắn ID hoặc đổi hệ cơ số theo phỏng đoán.
-- Kiểm tra cả đoạn đường từ formatter tới collector.
+- Serialize trace and span IDs as strings.
+- For text logs, use matchers that preserve strings rather than numeric matchers.
+- Keep intact the IDs provided by the SDK and compatible configuration.
+- Do not strip leading zeros, truncate IDs, or convert bases by guesswork.
+- Check the entire path from formatter to collector.
 
-Datadog có hỗ trợ các dạng ID theo SDK và cơ chế tracing, bao gồm triển khai có 128-bit trace ID. Không áp dụng một quy tắc “mọi ID phải là số thập phân 64-bit” cho tất cả ứng dụng.
+Datadog supports ID forms per SDK and tracing mechanisms, including deployments with 128-bit trace IDs. Do not apply a blanket rule that "all IDs must be 64-bit decimal numbers" across every application.
 
-Một rule text minh họa:
+An illustrative text rule:
 
 ```text
 legacy_context service=%{notSpace:app_component} level=%{word:severity_text} trace_id=%{notSpace:correlation.trace_id} %{data:display_text}
 ```
 
-Với log tương ứng:
+With a corresponding log:
 
 ```text
 service=checkout-api level=ERROR trace_id=6a000000000000001234567890abcdef Payment provider timed out
 ```
 
-Rule giữ ID dưới dạng chuỗi. Nó không xác nhận trace thật có tồn tại; bước đó thuộc kiểm chứng correlation.
+The rule keeps the ID as a string. It does not confirm that a real trace exists; that step belongs to correlation verification.
 
-Tài liệu xử lý log correlation nhấn mạnh parse trace/span ID thành chuỗi và remap đúng reserved attribute. [Correlated Logs Troubleshooting](https://docs.datadoghq.com/tracing/troubleshooting/correlated-logs-not-showing-up-in-the-trace-id-panel/).
+Troubleshooting documentation for log correlation emphasizes parsing trace/span IDs as strings and remapping the right reserved attributes. [Correlated Logs Troubleshooting](https://docs.datadoghq.com/tracing/troubleshooting/correlated-logs-not-showing-up-in-the-trace-id-panel/).
 
-## 10. Span ID bổ sung độ chính xác khi cần
+## 10. Span ID Adds Precision When Needed
 
-Nếu có span_id thực, có thể dùng Span Remapper theo schema tương ứng:
+If a real `span_id` is present, Span Remapper can be used per the corresponding schema:
 
 ```json
 {
@@ -236,153 +236,153 @@ Nếu có span_id thực, có thể dùng Span Remapper theo schema tương ứn
 }
 ```
 
-Span ID không thay cho trace ID. Một ID span đứng riêng cũng không thể hiện đầy đủ trace mà nó thuộc về.
+Span ID does not replace trace ID. A standalone span ID does not fully identify the trace it belongs to either.
 
-Có thể chuẩn hóa trace ID trước để liên kết tổng thể, rồi thêm span correlation khi nguồn và SDK cung cấp đúng. Giữ cả hai ID là chuỗi và cùng context, không lấy trace ID của request này ghép với span ID của một tác vụ khác. [Span Remapper](https://docs.datadoghq.com/logs/log_configuration/processors/span_remapper/).
+You can normalize trace ID first for overall linking, then add span correlation when the source and SDK provide it accurately. Keep both IDs as strings from the same context; do not pair one request's trace ID with another task's span ID. [Span Remapper](https://docs.datadoghq.com/logs/log_configuration/processors/span_remapper/).
 
-Trong luồng bất đồng bộ, việc truyền context phải đúng trước lúc logger đọc ID. Pipeline không thể biết ID cũ bị rò từ thread pool là của request nào nếu dữ liệu nguồn đã sai.
+In asynchronous flows, context propagation must be right before the logger reads the ID. Pipelines cannot tell if a stale ID leaked from a thread pool when the source data is already wrong.
 
-## 11. SDK injection giải quyết nguồn context
+## 11. SDK Injection Solves Context Sourcing
 
-Tùy ngôn ngữ và logger, Datadog SDK có khả năng inject trace/span ID cùng ngữ cảnh service. Cấu hình cụ thể phụ thuộc phiên bản và logger được hỗ trợ.
+Depending on language and logger, the Datadog SDK can inject trace/span IDs along with service context. Exact configuration depends on version and supported logger.
 
-Với Java, chẳng hạn, cần kiểm tra tracer có chạy, log injection có hiệu lực và formatter có serialize các trường correlation đúng. Một giá trị trong MDC không tự xuất hiện nếu layout hoặc JSON encoder bỏ nó. [Correlating Java Logs and Traces](https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/java/).
+For Java, for example, check that the tracer runs, log injection is active, and the formatter serializes correlation fields accurately. A value in MDC will not appear automatically if the layout or JSON encoder omits it. [Correlating Java Logs and Traces](https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/java/).
 
-Khi thao tác ngoài một span hoạt động, API correlation có thể không cung cấp ID hợp lệ. Hãy giữ trường hợp không có context là không có context, thay vì ép nó thành một trace có thật.
+When operating outside an active span, correlation APIs may provide no valid ID. Keep missing-context cases as no context rather than forcing them into an existing trace.
 
-Bộ tag env, service và version cần thống nhất giữa logs và APM để lọc đúng phạm vi. Chúng giúp liên kết ngữ cảnh, còn trace ID giúp xác định đúng trace cụ thể.
+`env`, `service`, and `version` tags should align between logs and APM for proper scope filtering. They help link context, while trace ID identifies the exact trace.
 
-Sau khi correlation cấu hình đúng, log vẫn có thể trỏ tới trace không được ingest hoặc không được giữ vì logs và traces có cơ chế sampling/retention độc lập. Điều đó không tự chứng minh remapper sai. [Correlate Logs and Traces](https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/).
+Even after correlation is configured properly, a log may still point to a trace that was not ingested or retained because logs and traces have independent sampling/retention mechanisms. That does not by itself prove the remapper is wrong. [Correlate Logs and Traces](https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/).
 
-## 12. Cấu trúc pipeline mẫu
+## 12. Sample Pipeline Structure
 
-Với JSON schema cũ ở mục 4, một pipeline lab có thể có filter dựa trên ngữ cảnh đã tồn tại:
+For the legacy JSON schema in section 4, a lab pipeline might filter on existing context:
 
 ```text
 source:checkout-custom env:lab
 ```
 
-Trình tự mẫu:
+Sample sequence:
 
-| Bước | Vai trò |
+| Step | Role |
 |---|---|
-| Parse JSON tự động hoặc Grok khi đầu vào là text | Có app_component, severity_text, display_text và correlation.trace_id |
-| Mapping giá trị khi cần | Chuyển biến thể dịch vụ/severity về hợp đồng |
-| Service Remapper | Chọn service |
-| Status Remapper | Chọn severity chính thức |
-| Trace/Span Remapper | Chọn correlation từ ID đã có |
-| Message Remapper | Chọn thông điệp sau các parser còn cần raw message |
+| Auto JSON parse or Grok for text input | Obtain app_component, severity_text, display_text, and correlation.trace_id |
+| Value mapping when needed | Map service/severity variants to contract |
+| Service Remapper | Select service |
+| Status Remapper | Select official severity |
+| Trace/Span Remapper | Select correlation from existing IDs |
+| Message Remapper | Select message after parsers still needing raw message |
 
-Các payload processor trong bài mô tả cấu hình, không phải lệnh đã được gửi vào tài khoản Datadog.
+Processor payloads in this lesson describe configuration, not commands already sent to a Datadog account.
 
-Không lọc pipeline theo một service chỉ được chính Service Remapper bên trong nó tạo ra nếu service đó chưa tồn tại lúc chọn pipeline. Dùng source, tag hoặc thuộc tính đã có, rồi kiểm chứng filter bằng log mẫu.
+Do not filter a pipeline on a service only created by the Service Remapper inside it if that service does not exist yet at pipeline selection. Use source, tags, or already present attributes, then verify the filter with sample logs.
 
-Kiểm tra các pipeline tích hợp trước và sau. Các remapper service/status/message/trace có quy tắc ưu tiên khác với các processor thông thường; không dùng giả định “pipeline cuối cùng sẽ sửa hết”.
+Check built-in integration pipelines before and after. Service/status/message/trace remappers have different precedence rules from ordinary processors; do not assume "the last pipeline fixes everything."
 
-## 13. Các tình huống xung đột cần có quyết định rõ
+## 13. Conflict Scenarios Requiring Explicit Decisions
 
-| Tình huống | Quyết định thiết kế |
+| Scenario | Design decision |
 |---|---|
-| Agent service là checkout-api, app_component là checkout-worker | Xác định dịch vụ thật của nguồn, sửa cấu hình xung đột |
-| severity_text là WARN nhưng message ghi ERROR | Theo hợp đồng severity, điều tra formatter nếu không nhất quán |
-| display_text trống, summary_text có nội dung | Thử riêng hành vi trường trống và trường vắng, xác định fallback |
-| Có dd.trace_id và correlation.trace_id khác nhau | Chọn nguồn context đáng tin, điều tra injection |
-| Message Remapper làm parser sau đó No Match | Đổi thứ tự hoặc đổi source attribute của parser |
-| ID có ở JSON nhưng không có liên kết | Kiểm tra parse, remap, định dạng, trace sẵn có và time range |
-| Log không có span đang hoạt động | Cho phép thiếu correlation theo schema |
-| Một integration đã chuẩn hóa đúng | Giữ luồng chuẩn, tránh remapper trùng |
+| Agent service is checkout-api, app_component is checkout-worker | Determine true service of source, fix conflicting config |
+| severity_text is WARN yet message says ERROR | Follow severity contract, investigate formatter if inconsistent |
+| display_text empty, summary_text has content | Test empty vs. missing field behavior separately, define fallback |
+| Both dd.trace_id and different correlation.trace_id present | Choose reliable context source, investigate injection |
+| Message Remapper causes later parser No Match | Change order or change parser's source attribute |
+| ID present in JSON yet no link appears | Check parsing, remapping, format, trace availability, and time range |
+| Log outside active span | Allow missing correlation per schema |
+| An integration already normalizes properly | Keep standard flow, avoid duplicate remapper |
 
-Trong một log có hai ID khác nhau, không ưu tiên giá trị trông dài hơn chỉ vì nó có vẻ mới hơn. Lần theo context tracer và nguồn phát để biết ID nào đúng.
+When a log has two different IDs, do not favor the longer-looking one just because it looks newer. Trace back to the tracer context and emitter to know which ID is right.
 
-Một chuỗi tên dịch vụ chuẩn hóa cũng phải có ý nghĩa kiến trúc. Mapping mọi ứng dụng về cùng một service để dễ tìm sẽ làm mất khả năng phân biệt nguồn.
+A normalized service name string must also make architectural sense. Mapping every application to the same service for easier searching loses the ability to distinguish sources.
 
-## 14. Kiểm chứng bằng một request thật
+## 14. Verify with a Real Request
 
-Dùng một ứng dụng lab đã instrument APM và có luồng thu thập logs đang hoạt động. Chọn một request có thể tạo log trong span đang hoạt động.
+Use a lab application already instrumented with APM and active log collection. Pick a request that emits logs inside an active span.
 
-1. Phát request A có record_id riêng.
-2. Ghi lại trace ID thực từ công cụ hoặc SDK tương ứng.
-3. Tìm log bằng record_id hoặc thuộc tính lab.
-4. Xác nhận official service, status và message.
-5. Đi từ log tới trace hoặc từ trace tới các log correlation.
-6. Phát request B, xác nhận ID khác và không kéo nhầm log của A.
-7. Thử một log ngoài span để xem trường hợp thiếu ID được xử lý đúng.
-8. Nếu có async work, kiểm tra context của tác vụ đó.
+1. Send request A with a distinct `record_id`.
+2. Record the real trace ID from the corresponding tool or SDK.
+3. Find the log by `record_id` or lab attributes.
+4. Confirm official `service`, `status`, and `message`.
+5. Navigate from the log to the trace or from the trace to correlated logs.
+6. Send request B, confirm a different ID and no cross-pulling of A's logs.
+7. Test a log outside a span to check missing-ID handling.
+8. If async work exists, check context for that task.
 
-Ví dụ truy vấn bắt đầu:
+Example starting query:
 
 ```text
 env:lab @lab_run:normalize-01 @record_id:event-001
 ```
 
-Sau đó xác minh trường chính thức:
+Then verify official fields:
 
 ```text
 service:checkout-api env:lab status:error @lab_run:normalize-01
 ```
 
-Khi có trace ID thật, có thể tìm bằng reserved trace_id theo khả năng truy vấn của giao diện. Một field nguồn như correlation.trace_id có thể được tìm với @ nếu còn được giữ; nó không thay thế bằng chứng official correlation.
+When a real trace ID is available, you can search by reserved `trace_id` per UI query capabilities. A source field like `correlation.trace_id` can be searched with `@` if retained; it does not replace evidence of official correlation.
 
-Trace/span ID có thể được trình bày đặc biệt hoặc không nằm trong danh sách thuộc tính thông thường tùy trải nghiệm giao diện. Dùng chức năng correlation và truy vấn đúng trường thay vì chỉ dựa vào việc nhìn thấy một cột.
+Trace/span IDs may be presented specially or omitted from ordinary attribute lists depending on UI experience. Use correlation features and query the right fields rather than relying solely on seeing a column.
 
-## 15. Phân biệt log cùng host với log cùng trace
+## 15. Distinguish Same-Host Logs from Same-Trace Logs
 
-Trong trang trace, một số chế độ xem log có thể lọc theo host, container hoặc pod trong khoảng thời gian liên quan. Thấy log ở đó chưa tự chứng minh đã remap trace ID.
+On the trace page, some log views can filter by host, container, or pod over the relevant time range. Seeing a log there does not prove trace ID was remapped.
 
-| Kiểu liên hệ | Ý nghĩa |
+| Link type | Meaning |
 |---|---|
-| Cùng host và thời gian | Có thể liên quan hạ tầng nhưng chưa chắc cùng request |
-| Cùng container/pod | Cùng workload thực thi, vẫn có nhiều request |
-| Cùng service | Cùng ứng dụng, phạm vi rộng |
-| Cùng trace ID | Cùng trace theo ID được gắn |
-| Cùng span ID tương ứng | Ngữ cảnh chi tiết hơn trong trace |
+| Same host and time | Potentially related at infrastructure level, not necessarily same request |
+| Same container/pod | Same execution workload, still many requests |
+| Same service | Same application, broad scope |
+| Same trace ID | Same trace per attached ID |
+| Corresponding span ID | More granular context within the trace |
 
-Khi kiểm chứng, chọn đúng chế độ theo trace ID và đối chiếu hai request độc lập. Điều này phát hiện trường hợp liên kết trông có vẻ thành công chỉ vì mọi log cùng chạy trên một host.
+When verifying, select the mode strictly by trace ID and cross-check two independent requests. This catches cases where linking looks successful merely because all logs run on one host.
 
-Nếu trace không còn tìm được, kiểm tra khoảng thời gian, site/organization, quyền truy cập và cách traces được ingest/retained trước khi sửa remapper.
+If the trace can no longer be found, check time range, site/organization, access permissions, and how traces are ingested/retained before editing the remapper.
 
-## 16. Theo dõi kết quả sau thay đổi
+## 16. Monitor Results After Changes
 
-Thay đổi pipeline ở intake tác động log mới. Phát một lô mới có lab_run khác, giữ mẫu trước/sau và kiểm tra các tài sản phụ thuộc:
+Pipeline changes at intake affect new logs. Emit a new batch with a different `lab_run`, retain before/after samples, and check dependent assets:
 
-- Saved view còn chọn đúng service không?
-- Log monitor dùng status chính thức có nhận đúng tập sự kiện không?
-- Message mới còn giữ thông tin phục vụ điều tra không?
-- Truy vấn dựa vào field nguồn còn cần thiết hay nên chuyển sang chuẩn?
-- Correlation có trỏ đúng trace thay vì một ID bị làm tròn hoặc cũ?
+- Do saved views still select the right service?
+- Do log monitors using official status receive the right event set?
+- Does the new message still keep info needed for investigation?
+- Are queries relying on source fields still needed or should they move to standard fields?
+- Does correlation point to the right trace rather than a rounded or stale ID?
 
-Không suy ra thiếu log chỉ từ việc số lượng trong một service giảm sau chuẩn hóa. Log có thể đã chuyển sang service đúng; cần đối chiếu tổng lô thử và scope trước/sau.
+Do not infer missing logs just because count under one service drops after normalization. Logs may have moved to the right service; compare total test batch volume and before/after scope.
 
-Khi kết quả bất thường, tách việc “thuộc tính không có”, “remapper chưa chạy”, “remapper khác đã chạy trước” và “trace đích không sẵn có”. Mỗi trường hợp cần bằng chứng khác nhau.
+When results look abnormal, separate "attribute missing," "remapper did not run," "another remapper ran earlier," and "target trace unavailable." Each case requires different evidence.
 
-## 17. Bài thực hành và câu hỏi tự kiểm tra
+## 17. Practice Lab and Self-Check Questions
 
-Chuẩn bị ba mẫu lab: một event đủ bốn nhóm field, một event dùng message fallback và một event ngoài trace context. Nếu có nguồn text, parse field nguồn trước rồi áp dụng cùng hợp đồng chuẩn hóa.
+Prepare three lab samples: one event with all four field groups, one event using message fallback, and one event outside trace context. If using a text source, parse source fields first and apply the same normalization contract.
 
-Bảng hoàn thành:
+Completion checklist:
 
-| Mục | Bằng chứng |
+| Item | Evidence |
 |---|---|
-| Service | Giá trị chính thức khớp APM và kiến trúc |
-| Status | Severity nguồn được ánh xạ đúng |
-| Message | Nội dung chính đúng, fallback được thử |
-| Trace ID | Giữ chuỗi từ context thật, không bị đổi |
-| Correlation | Request A và B trỏ tới đúng trace riêng |
-| Không có context | Không tạo ID giả |
-| Thứ tự pipeline | Không có remapper cạnh tranh ngoài dự kiến |
-| Phạm vi thay đổi | Log mới và tài sản phụ thuộc đã được đối chiếu |
+| Service | Official value matches APM and architecture |
+| Status | Source severity mapped accurately |
+| Message | Primary content right, fallback tested |
+| Trace ID | Preserved as string from real context, unaltered |
+| Correlation | Requests A and B point to their own traces |
+| Missing context | No fake ID created |
+| Pipeline order | No unintended competing remappers |
+| Scope of change | New logs and dependent assets cross-checked |
 
-Tự kiểm tra:
+Self-check:
 
-- Vì sao app_component đã parse chưa chắc là official service?
-- Chuẩn hóa giá trị khác chọn field nguồn như thế nào?
-- Vì sao số HTTP 500 không nên được đưa trực tiếp vào Status Remapper như severity?
-- Sources của Message Remapper là fallback hay phép nối chuỗi?
-- Vì sao Message Remapper thường cần đặt sau parser còn đọc raw message?
-- Request ID có tự trở thành trace ID khi đổi tên không?
-- Vì sao parse ID bằng kiểu số có thể phá correlation?
-- Log ngoài span có bắt buộc phải có trace ID không?
-- Vì sao trace bị sampling không giữ được chưa chắc là lỗi pipeline?
-- Thấy log ở chế độ cùng host có chứng minh correlation theo trace ID không?
+- Why is parsed `app_component` not necessarily the official service?
+- How does value normalization differ from choosing a source field?
+- Why should HTTP 500 not be fed directly into Status Remapper as severity?
+- Are `sources` in Message Remapper a fallback list or string concatenation?
+- Why does Message Remapper usually need to be placed after parsers that still read raw message?
+- Does a request ID automatically become a trace ID when renamed?
+- Why can parsing IDs as numbers break correlation?
+- Must a log outside a span have a trace ID?
+- Why is a trace dropped by sampling not necessarily a pipeline bug?
+- Does seeing a log in same-host view prove trace ID correlation?
 
-Chuẩn hóa hoàn tất khi các trường chính thức phản ánh đúng nguồn, mức log, thông điệp và context tracing thực tế. Kết quả cần được chứng minh bằng log mới và request thật, không chỉ bằng tên field hoặc một preview có vẻ hợp lệ.
+Normalization is complete when official fields accurately reflect source, log level, message, and real tracing context. Results must be proved with new logs and real requests, not merely field names or a preview that looks valid.

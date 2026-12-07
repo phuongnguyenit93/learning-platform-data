@@ -1,154 +1,154 @@
-# Đọc trạng thái Agent và danh sách check đang chạy
+# Reading Agent Status and the Running Checks List
 
-Dịch vụ Datadog Agent đang chạy nhưng dashboard không có số liệu mới. Một integration xuất hiện trong cấu hình nhưng không thấy trong danh sách check. Một check có hàng nghìn lần chạy thành công trước đây nhưng đang lỗi ở lần gần nhất. Để xử lý các tình huống này, cần đọc trạng thái theo từng lớp thay vì chỉ tìm chữ “running”.
+The Datadog Agent service is running yet dashboards show no new numbers. An integration appears in configuration yet is missing from the check list. A check has thousands of prior successful runs yet is failing on the latest run. To handle these situations, read status layer by layer instead of merely looking for the word “running.”
 
-Bài học hướng dẫn cách sử dụng thông tin trạng thái Agent, xác định check và instance liên quan, phân biệt lỗi thu thập với lỗi chuyển tiếp và kiểm tra kết quả tại Datadog. Đây là bước nền tảng trước khi dựa vào metrics, logs, APM traces, dashboard và cảnh báo để điều tra hệ thống.
+This lesson guides you through using Agent status output, identifying relevant checks and instances, distinguishing collection errors from forwarding errors, and verifying results in Datadog. This is a foundational step before relying on metrics, logs, APM traces, dashboards, and alerts to investigate systems.
 
-Các đoạn output trong bài là bản rút gọn phục vụ học tập, không phải cam kết định dạng của mọi phiên bản. Tên section và trường có thể khác theo hệ điều hành, phiên bản Agent và tính năng được bật.
+Output snippets in this lesson are abbreviated for learning purposes and do not guarantee exact formatting across all versions. Section names and fields may vary by OS, Agent version, and enabled features.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt trạng thái tiến trình, trạng thái check và trạng thái dữ liệu đầu cuối.
-- Lấy thông tin trạng thái từ đúng host, container hoặc pod.
-- Đọc danh sách check theo từng instance.
-- Diễn giải thời gian thực thi, lần thành công gần nhất, số lần chạy và lượng dữ liệu.
-- Phân biệt lỗi check với service check mà integration phát ra.
-- Chọn bước kiểm tra tiếp theo dựa trên bằng chứng.
-- Chia sẻ kết quả chẩn đoán mà không làm lộ secret.
+- Distinguish process status, check status, and end-to-end data status.
+- Retrieve status information from the right host, container, or pod.
+- Read the check list instance by instance.
+- Interpret execution time, last successful run, run counts, and emitted data volume.
+- Distinguish check execution errors from service checks emitted by an integration.
+- Select the next inspection step based on evidence.
+- Share diagnostic results without exposing secrets.
 
-Bạn nên hiểu Agent thu thập dữ liệu từ nguồn rồi chuyển tiếp tới Datadog. Không cần kết nối một hệ thống production để hoàn thành bài tập.
+You should understand that the Agent collects data from sources and forwards it to Datadog. You do not need access to a production system to complete the exercises.
 
-## 2. Ba câu hỏi khác nhau về “Agent có hoạt động không?”
+## 2. Three Different Questions Behind “Is the Agent Working?”
 
-| Lớp kiểm tra | Câu hỏi | Bằng chứng phù hợp | Chưa chứng minh được |
+| Inspection Layer | Question | Appropriate Evidence | What It Does Not Prove |
 | --- | --- | --- | --- |
-| Tiến trình | Service hoặc container có đang chạy không? | Trạng thái tiến trình, thời gian khởi động | Check cần dùng có thành công không |
-| Thu thập | Check hoặc pipeline có nhận được dữ liệu không? | Trạng thái instance, lần chạy mới nhất, lỗi và dữ liệu thu được | Dữ liệu đã tới organization đích chưa |
-| Đầu cuối | Người dùng có thể tìm dữ liệu đúng nguồn và thời gian không? | Dữ liệu mới tại Datadog với ngữ cảnh đúng | Toàn bộ các luồng khác đều khỏe |
+| Process | Is the service or container running? | Process state, uptime | Whether required checks succeed |
+| Collection | Is the check or pipeline receiving data? | Instance status, latest run, errors, and collected data | Whether data reached the target organization |
+| End-to-end | Can users find data for the right source and time? | Fresh data in Datadog with right context | Whether all other streams are healthy |
 
-Một Agent có thể vẫn chạy trong khi integration không xác thực được với cơ sở dữ liệu. Một check có thể thu thập thành công nhưng pipeline gửi bị lỗi mạng. Một pipeline có thể gửi được nhưng người xem đang ở sai organization hoặc lọc nhầm môi trường.
+An Agent can keep running while an integration fails to authenticate to a database. A check can collect successfully while the sending pipeline hits a network error. A pipeline can send successfully while the viewer is in the wrong organization or filtering the wrong environment.
 
-Hãy ghi rõ lớp đang kiểm tra để tránh kết luận rộng hơn bằng chứng.
+Explicitly note which layer you are inspecting to avoid concluding beyond your evidence.
 
-## 3. Check là gì và instance là gì?
+## 3. What Are a Check and an Instance?
 
 ### Check
 
-Check là tác vụ thu thập hoặc kiểm tra một nguồn theo integration và cấu hình tương ứng. Nó có thể đọc dữ liệu hệ điều hành, kết nối dịch vụ hoặc truy vấn một endpoint.
+A check is a task that collects from or tests a source according to the corresponding integration and configuration. It may read OS data, connect to a service, or query an endpoint.
 
-Nhiều check được lập lịch chạy theo chu kỳ. Vì vậy, tiêu đề “Running Checks” trong thông tin trạng thái thường nên được hiểu trong ngữ cảnh các check được Collector vận hành, không có nghĩa mọi check đều đang thực thi đồng thời tại đúng thời điểm bạn đọc output.
+Many checks are scheduled to run periodically. Thus, the “Running Checks” heading in status output should generally be understood as checks operated by the Collector, not that every check is executing simultaneously at the exact moment you read the output.
 
-### Instance của check
+### Check Instance
 
-Một integration có thể được cấu hình cho nhiều nguồn. Mỗi cấu hình nguồn tương ứng có thể tạo một instance riêng.
+An integration can be configured for multiple sources. Each corresponding source configuration can create a separate instance.
 
 ```text
-Integration: cơ sở dữ liệu
-├─ Instance A: nguồn đọc dữ liệu
-└─ Instance B: nguồn xử lý giao dịch
+Integration: database
+├─ Instance A: read-only source
+└─ Instance B: transaction-processing source
 ```
 
-Instance A thành công không chứng minh instance B thành công. Khi điều tra, cần nhận diện đúng instance và các tag hoặc thông tin nguồn liên quan.
+Instance A succeeding does not prove instance B succeeds. When investigating, identify the exact instance and associated tags or source information.
 
-Không chỉ dựa vào tên integration ở cấp ngoài. Mở từng instance cần thiết và kiểm tra thời gian cùng lỗi gần nhất.
+Do not stop at the top-level integration name. Expand each needed instance and inspect timestamps alongside recent errors.
 
-### Ba loại “check” dễ nhầm
+### Three Easily Confused Types of “Check”
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| Integration check đang được Agent thực thi | Tác vụ thu thập hoặc kiểm tra nguồn |
-| Service check do integration phát ra | Một loại dữ liệu trạng thái, chẳng hạn nguồn có thể kết nối hay không |
-| Monitor trong Datadog | Cơ chế đánh giá điều kiện để phát hiện trạng thái cần chú ý |
+| Integration check executed by the Agent | Task collecting from or testing a source |
+| Service check emitted by an integration | A status signal type, e.g., whether a source is reachable |
+| Monitor in Datadog | Condition evaluation mechanism detecting states requiring attention |
 
-Một integration có thể thực thi bình thường và phát service check ở trạng thái không tốt vì nguồn có vấn đề. Điều này khác với check bị lỗi thực thi, chẳng hạn không đọc được cấu hình hoặc gặp exception khi thu thập.
+An integration can execute normally and emit an unhealthy service check because the target source has a problem. This differs from a check failing execution, such as being unable to read configuration or hitting an exception during collection.
 
-## 4. Lấy trạng thái từ đúng Agent
+## 4. Retrieving Status from the Right Agent
 
-Trước khi chạy lệnh, xác định Agent nào phụ trách nguồn dữ liệu đang điều tra:
+Before running commands, identify which Agent is responsible for the data source under investigation:
 
 ```text
 Host / node:
-Container / pod nếu có:
-Vai trò Agent:
-Nguồn hoặc dịch vụ cần thu thập:
-Organization và site đích:
-Khoảng thời gian cần kiểm tra:
+Container / pod (if any):
+Agent role:
+Source or service to collect:
+Target organization and site:
+Time range to inspect:
 ```
 
-Nếu có nhiều node, xem một Agent bất kỳ chưa đủ. Nguồn cần kiểm tra có thể nằm ở node khác hoặc được giao cho runner khác trong mô hình phân phối check.
+When multiple nodes exist, checking any random Agent is insufficient. The source under review may sit on another node or be assigned to another runner in a check-distribution model.
 
-### Ví dụ trên Linux
+### Example on Linux
 
-Với triển khai phù hợp, có thể sử dụng:
+On suitable deployments, you can run:
 
 ```bash
 sudo datadog-agent status
 sudo datadog-agent configcheck
 ```
 
-`status` cung cấp thông tin trạng thái. `configcheck` hỗ trợ xem các cấu hình integration mà Agent nhận diện. Hai lệnh trả lời hai câu hỏi khác nhau: Agent biết cấu hình nào và việc thực thi thực tế đang ra sao.
+`status` provides status information. `configcheck` helps inspect integration configurations recognized by the Agent. The two commands answer different questions: which configurations the Agent knows about, and how actual execution is going.
 
-Nếu Agent được quản lý bởi systemd, trạng thái service có thể xem bằng:
+If the Agent is managed by systemd, service status can be viewed via:
 
 ```bash
 sudo systemctl status datadog-agent
 ```
 
-Lệnh service không thay thế thông tin trạng thái check.
+The service command does not replace check status information.
 
-### Ví dụ trên Windows
+### Example on Windows
 
-Một đường dẫn cài đặt thường gặp có thể được gọi trong PowerShell như sau:
+A common installation path can be invoked in PowerShell as follows:
 
 ```powershell
 & "$env:ProgramFiles\Datadog\Datadog Agent\bin\agent.exe" status
 ```
 
-Cần dùng đúng đường dẫn và quyền của máy đang kiểm tra. Không kết luận Agent dừng chỉ vì một lệnh dùng sai đường dẫn hoặc không đủ quyền giao tiếp với Agent.
+Use the exact path and privileges for the machine under inspection. Do not conclude the Agent is stopped solely because a command used the wrong path or lacked privileges to communicate with the Agent.
 
-### Ví dụ trong container
-
-```bash
-docker exec <ten-container-agent> agent status
-```
-
-Ví dụ với pod Kubernetes:
+### Examples in Containers
 
 ```bash
-kubectl exec -n <namespace> <ten-pod-agent> -c agent -- agent status
+docker exec <agent-container-name> agent status
 ```
 
-Các giá trị trong dấu `<...>` phải được thay bằng đối tượng thực tế. Tên container, cách gọi executable và quyền thực thi phụ thuộc triển khai.
+Example with a Kubernetes pod:
 
-Khi pod có nhiều container, chọn đúng container Agent cần xem. Trạng thái của một thành phần phụ không tự đại diện cho toàn bộ các thành phần trong pod.
+```bash
+kubectl exec -n <namespace> <agent-pod-name> -c agent -- agent status
+```
 
-## 5. Đọc phần tổng quan trước khi mở từng check
+Values inside `<...>` must be replaced with actual objects. Container names, executable invocations, and execution permissions depend on the deployment.
 
-Các thông tin tổng quan giúp xác định bạn có đang đọc đúng tiến trình và đúng mốc thời gian:
+When a pod has multiple containers, select the right Agent container to inspect. The status of an auxiliary component does not automatically represent all components in the pod.
 
-- Phiên bản Agent và nền tảng.
-- Host hoặc ngữ cảnh định danh.
-- Thời gian Agent khởi động và thời gian lấy trạng thái.
-- Site hoặc thông tin đích được thể hiện theo phiên bản.
-- Trạng thái các thành phần và pipeline liên quan.
+## 5. Read the Overview Before Opening Individual Checks
 
-### Vì sao thời gian khởi động quan trọng?
+Overview details help confirm you are reading the right process and the right timestamp:
 
-Nhiều bộ đếm được tích lũy từ khi thành phần khởi động. Một Agent vừa restart có thể có ít lần chạy và ít mẫu dữ liệu dù trước đó đã vận hành nhiều ngày.
+- Agent version and platform.
+- Host or identity context.
+- Agent start time and status capture time.
+- Site or destination info as displayed by that version.
+- Status of relevant components and pipelines.
 
-Không so sánh trực tiếp hai tổng số tích lũy nếu các tiến trình có thời gian chạy khác nhau. Khi cần đánh giá thay đổi, dùng khoảng thời gian và ngữ cảnh thích hợp.
+### Why Does Start Time Matter?
 
-### Vì sao đúng host chưa đủ?
+Many counters accumulate from when the component started. An Agent that just restarted may show few runs and few data samples even if it had been operating for days before.
 
-Một host có thể chạy nhiều workload hoặc nhiều thành phần Agent trong các phạm vi khác nhau. Trong môi trường container, tên host hiển thị và nơi thực sự thu thập cần được hiểu theo cấu hình triển khai.
+Do not directly compare two cumulative totals if the processes have different uptimes. When evaluating changes, use an appropriate time window and context.
 
-Nếu dữ liệu thiếu ở một nguồn, hãy đối chiếu nguồn đó với instance và Agent phụ trách, thay vì chỉ nhìn tên host có vẻ đúng.
+### Why Is the Right Host Not Enough?
 
-## 6. Đọc một instance trong danh sách check
+A host can run multiple workloads or multiple Agent components across different scopes. In container environments, displayed hostnames and actual collection locations must be understood per deployment config.
 
-Đây là excerpt mô phỏng để minh họa cách đọc:
+If data is missing for a source, match that source against the responsible instance and Agent rather than relying solely on a host name that looks right.
+
+## 6. Reading an Instance in the Check List
+
+Here is a simulated excerpt illustrating how to read it:
 
 ```text
 Collector
@@ -164,35 +164,35 @@ Collector
       Service Checks: Last Run: 1
 ```
 
-Không cần ghi nhớ tên trường theo đúng từng ký tự. Cần trả lời các câu hỏi sau.
+You do not need to memorize exact field names character-for-character. Answer the following questions.
 
-### Instance nào đang được mô tả?
+### Which Instance Is Being Described?
 
-Kiểm tra instance ID và ngữ cảnh nguồn. Một tên rút gọn hoặc ID có thể không dễ đọc; dùng cấu hình liên quan để đối chiếu mà không làm lộ thông tin xác thực.
+Check the instance ID and source context. An abbreviated name or ID may be hard to read; cross-check using relevant configuration without exposing credentials.
 
-### Check đã chạy lần nào chưa?
+### Has the Check Run Yet?
 
-Tổng số lần chạy giúp phân biệt một instance đã được thực thi với một cấu hình mới chỉ được nhận diện. Tuy nhiên, tổng số lớn chỉ phản ánh lịch sử từ phạm vi bộ đếm, không khẳng định lần gần nhất thành công.
+Total runs helps distinguish an instance that has executed from a newly recognized configuration. However, a large total only reflects history within the counter's scope; it does not prove the latest run succeeded.
 
-### Lần thực thi gần nhất có mới không?
+### Is the Last Execution Recent?
 
-So sánh thời gian thực thi với thời điểm lấy trạng thái và chu kỳ dự kiến. Một check chạy mỗi chu kỳ dài không nên bị đánh giá giống check có chu kỳ ngắn.
+Compare the execution timestamp against the status capture time and expected interval. A check running on a long interval should not be judged like a check with a short interval.
 
-Nếu Agent vừa khởi động hoặc nguồn được phát hiện động, có thể cần thời gian để check được lập lịch. Không đưa ra một ngưỡng “chờ tối đa” chung cho mọi integration.
+If the Agent just started or a source was dynamically discovered, scheduling the check may take time. Do not impose a single universal “max wait” threshold across all integrations.
 
-### Lần thành công gần nhất có theo kịp lần thực thi không?
+### Did the Last Successful Execution Keep Up with Execution?
 
-Nếu hai mốc gần nhau và không có lỗi liên quan, đó là dấu hiệu tốt cho việc thực thi. Nếu lần thực thi vẫn mới nhưng lần thành công đã cũ, check có thể đang tiếp tục chạy và lỗi.
+If the two timestamps are close and there are no related errors, that is a good sign for execution. If the last execution is recent yet the last success is old, the check may still be running and failing.
 
-### Lần chạy gần nhất tạo loại dữ liệu nào?
+### What Kind of Data Did the Latest Run Produce?
 
-Metric samples, service checks và các dữ liệu khác cần được hiểu theo thiết kế integration. Một check có thể phát trạng thái mà không phát metric trong một tình huống hợp lệ.
+Metric samples, service checks, and other outputs must be understood per integration design. A check can legitimately emit status without emitting metrics in a valid scenario.
 
-Không coi `Last Run: 0` ở một bộ đếm là lỗi trong mọi trường hợp. Cần biết loại dữ liệu kỳ vọng, trạng thái nguồn và điều kiện cấu hình.
+Do not treat `Last Run: 0` on a counter as an error in every case. Know the expected data types, source state, and configuration conditions.
 
-## 7. Nhận diện lỗi hiện tại trong lịch sử có nhiều lần thành công
+## 7. Spotting a Current Error Amid a History of Successes
 
-Excerpt mô phỏng thứ hai:
+Second simulated excerpt:
 
 ```text
 example_database
@@ -203,214 +203,214 @@ example_database
   Error: authentication failed
 ```
 
-Có thể rút ra:
+We can deduce:
 
-- Check vẫn được thực thi tới thời điểm gần nhất.
-- Lần thành công gần nhất đã cũ hơn lần thực thi hiện tại.
-- Có lỗi xác thực cần kiểm tra ở nguồn mà instance này kết nối tới.
+- The check is still executing up to the latest interval.
+- The last successful run is older than the current execution.
+- There is an authentication error to investigate at the source this instance connects to.
 
-Chưa thể kết luận:
+We cannot yet conclude:
 
-- API key Datadog chắc chắn sai.
-- Toàn bộ integration trên mọi instance đều lỗi.
-- Dịch vụ cơ sở dữ liệu đã ngừng hoạt động.
-- Dữ liệu trước đó đã bị mất.
+- The Datadog API key is definitely wrong.
+- The entire integration across all instances is failing.
+- The database service is down.
+- Prior data was lost.
 
-Thông báo xác thực có thể liên quan tài khoản dùng để kết nối nguồn, không phải thông tin xác thực gửi dữ liệu tới Datadog. Cần xác định chặng đang lỗi trước khi đổi secret.
+An authentication message may relate to the account used to connect to the source, not the credentials used to submit data to Datadog. Identify the failing stage before rotating secrets.
 
-### Đọc warnings theo tác động
+### Reading Warnings by Impact
 
-Warning có thể cho biết cấu hình chưa tối ưu, một điều kiện bị bỏ qua hoặc một giới hạn có thể ảnh hưởng kết quả. Không bỏ qua warning chỉ vì không thấy error; cũng không coi mọi warning là sự cố nghiêm trọng.
+A warning can indicate suboptimal config, a skipped condition, or a limit that might affect results. Do not ignore warnings just because no error appears; nor treat every warning as a critical outage.
 
-Đặt câu hỏi: warning có làm mất dữ liệu cần dùng, thay đổi phạm vi thu thập hay ảnh hưởng việc diễn giải không? Quyết định tiếp theo dựa trên tác động đó.
+Ask: does the warning drop needed data, alter collection scope, or affect interpretation? Base your next decision on that impact.
 
-## 8. Dùng configcheck để phân biệt chưa nhận cấu hình và lỗi thực thi
+## 8. Using `configcheck` to Distinguish Unloaded Config from Execution Errors
 
-Một integration không xuất hiện trong trạng thái có thể chưa được Agent nhận diện hoặc chưa được thực thi. `configcheck` hỗ trợ tìm hiểu Agent đang biết cấu hình nào.
+An integration missing from status may not yet be recognized by the Agent or may not have executed yet. `configcheck` helps inspect which configurations the Agent knows about.
 
-Trình tự kiểm tra:
+Inspection sequence:
 
-1. Xác nhận đúng Agent và đúng nguồn.
-2. Kiểm tra cấu hình integration có được nhận diện không.
-3. Nếu có, xác định instance tương ứng và trạng thái thực thi.
-4. Nếu không, kiểm tra nguồn cấu hình, cú pháp, vị trí hoặc cơ chế discovery.
-5. Kiểm tra thông báo lỗi tải cấu hình nếu có.
+1. Confirm the right Agent and right source.
+2. Check whether the integration configuration is recognized.
+3. If yes, identify the corresponding instance and execution status.
+4. If no, inspect configuration source, syntax, location, or discovery mechanism.
+5. Check configuration loading error messages if any.
 
-### Cấu hình có thể đến từ nhiều nơi
+### Configuration Can Come from Multiple Places
 
-Tùy triển khai, cấu hình có thể đến từ file, annotation, label, template hoặc cơ chế quản lý khác. Việc một file tồn tại trên host không chứng minh Agent trong container đã được cung cấp file đó.
+Depending on deployment, configuration can come from files, annotations, labels, templates, or other management mechanisms. A file existing on the host does not prove the Agent inside a container has been provided that file.
 
-Tương tự, một template được khai báo không có nghĩa điều kiện discovery đã khớp nguồn. Nếu integration được phân phối sang runner khác, cần kiểm tra nơi thực thi thực tế.
+Similarly, a declared template does not mean discovery conditions matched the source. If integrations are dispatched to another runner, check the actual execution location.
 
-### Cấu hình được nhận diện chưa chứng minh nguồn truy cập được
+### Recognized Config Does Not Prove the Source Is Reachable
 
-Một instance có thể tải cấu hình thành công nhưng lỗi DNS, kết nối, quyền hoặc xác thực khi chạy. Đây là lúc chuyển từ kiểm tra cấu hình sang kiểm tra đường truy cập của chính tiến trình Agent.
+An instance may load configuration cleanly yet fail DNS, connectivity, permissions, or authentication at runtime. This is the point to shift from configuration checks to checking access paths from the Agent process itself.
 
-Không chỉ thử từ máy cá nhân của người vận hành rồi kết luận Agent phải kết nối được. Hai môi trường có thể khác mạng, proxy, tài khoản và DNS.
+Do not test solely from an operator's personal workstation and conclude the Agent must be able to connect. The two environments may differ in network, proxy, account, and DNS.
 
-## 9. Chạy một check thủ công khi cần khoanh vùng
+## 9. Running a Check Manually When Needed to Isolate
 
-Một số triển khai cho phép gọi check để xem kết quả thu thập trực tiếp:
+Some deployments allow invoking a check to observe direct collection results:
 
 ```bash
-sudo datadog-agent check <ten-integration>
+sudo datadog-agent check <integration-name>
 ```
 
-Đây là ví dụ cú pháp; cần chọn tên check thực tế được phiên bản và integration hỗ trợ.
+This is a syntax example; select an actual check name supported by your version and integration.
 
-Khác với việc chỉ xem trạng thái, lệnh này thực thi hoạt động thu thập của check. Nó có thể kết nối nguồn, thực hiện truy vấn hoặc tạo thêm tải theo thiết kế integration. Chỉ dùng khi có phạm vi kiểm tra phù hợp và không lặp liên tục thiếu mục đích.
+Unlike merely reading status, this command executes the check's collection activity. It can connect to the source, run queries, or generate extra load per integration design. Use only within an appropriate testing scope and avoid pointless repeated runs.
 
-### Check thủ công có thể giúp gì?
+### What Can a Manual Check Help With?
 
-- Hiện lỗi khi truy cập nguồn.
-- Xem loại dữ liệu check có thể tạo.
-- Kiểm tra một giả thuyết sau thay đổi cấu hình.
+- Surfacing errors when accessing the source.
+- Viewing the types of data the check can produce.
+- Testing a hypothesis after configuration changes.
 
-### Chưa chứng minh điều gì?
+### What Does It Not Prove?
 
-- Tiến trình Agent được quản lý đang đọc cùng nguồn cấu hình hoặc môi trường.
-- Lịch chạy định kỳ đã hoạt động.
-- Forwarder đang gửi dữ liệu thành công.
-- Dữ liệu đã xuất hiện ở đúng organization.
+- That the managed Agent process is reading the same configuration source or environment.
+- That periodic scheduling is working.
+- That the forwarder is sending data successfully.
+- That data has appeared in the right organization.
 
-Sau kiểm tra thủ công, quay lại trạng thái của Agent đang vận hành và xác nhận kết quả đầu cuối.
+After manual testing, return to the running Agent's status and confirm end-to-end results.
 
-## 10. Đọc phần chuyển tiếp riêng với phần thu thập
+## 10. Reading Forwarding Separately from Collection
 
-Sau khi check thành công, kiểm tra pipeline gửi dữ liệu. Tùy phiên bản và thành phần, thông tin có thể gồm giao dịch gửi, lỗi, retry, hàng đợi hoặc các trạng thái liên quan.
+After a check succeeds, inspect the data sending pipeline. Depending on version and component, information may include submission transactions, errors, retries, queues, or related states.
 
-Không cần tìm một bộ đếm cố định cho mọi triển khai. Cần xác định:
+There is no need to hunt for one fixed counter across every deployment. Identify:
 
-- Có lỗi chuyển tiếp đang tiếp diễn không?
-- Lỗi thuộc loại kết nối, xác thực, endpoint hay xử lý dữ liệu?
-- Retry hoặc dữ liệu chờ có tăng theo thời gian không?
-- Có dữ liệu mới thực sự tới Datadog không?
+- Are there ongoing forwarding errors?
+- Are errors connectivity, authentication, endpoint, or data-processing related?
+- Are retries or queued data increasing over time?
+- Is fresh data actually arriving in Datadog?
 
-Một số retry trong quá khứ không tự chứng minh hệ thống đang lỗi. Tổng số gửi thành công trong quá khứ cũng không chứng minh hiện tại không lỗi. Đọc các bộ đếm cùng thời gian, lần lỗi gần nhất và dữ liệu mới.
+A few past retries do not automatically prove the system is currently failing. A large historical count of successful sends does not prove the present is error-free either. Read counters alongside timestamps, latest errors, and fresh data.
 
-### Check thành công nhưng không thấy metric
+### Check Succeeds Yet Metric Is Missing
 
-Kiểm tra lần lượt:
+Check step by step:
 
 ```text
-Check có tạo metric mong đợi?
+Did the check create the expected metric?
         ↓
-Metric có tên và tag nào?
+What are the metric's name and tags?
         ↓
-Pipeline gửi có hoạt động?
+Is the sending pipeline working?
         ↓
-Site và organization có đúng?
+Are site and organization right?
         ↓
-Người xem có quyền, thời gian và bộ lọc đúng?
+Does the viewer have the right permissions, time range, and filters?
 ```
 
-Một số tích hợp có điều kiện để phát một metric cụ thể. Không tìm được một tên metric chưa đủ để kết luận toàn bộ check không chạy.
+Some integrations emit specific metrics conditionally. Not finding one metric name is insufficient to conclude the entire check is not running.
 
-## 11. Logs và traces có trạng thái riêng
+## 11. Logs and Traces Have Their Own Status
 
-Danh sách integration check không phải danh sách đầy đủ mọi pipeline dữ liệu của Agent.
+The integration check list is not an exhaustive list of every Agent data pipeline.
 
-- Logs cần được kiểm tra nguồn, quyền đọc hoặc cơ chế nhận, xử lý và chuyển tiếp.
-- Traces cần instrumentation, đường ứng dụng tới bộ thu nhận và luồng chuyển tiếp APM.
-- Dữ liệu tiến trình hoặc tính năng dùng system-probe cần kiểm tra các thành phần liên quan.
+- Logs require checking source, read permissions or ingestion mechanism, processing, and forwarding.
+- Traces require instrumentation, application-to-receiver path, and the APM forwarding stream.
+- Process data or features using `system-probe` require checking their corresponding components.
 
-Một check CPU thành công không xác nhận Trace Agent đang nhận spans. Không thấy một integration check tên “ứng dụng của tôi” cũng chưa chứng minh APM của ứng dụng không hoạt động; hai luồng có mô hình khác nhau.
+A successful CPU check does not confirm the Trace Agent is receiving spans. Not seeing an integration check named “my-app” also does not prove application APM is broken; the two streams follow different models.
 
-Khi đọc status, xác định section hoặc công cụ chẩn đoán phù hợp với loại dữ liệu bị thiếu, thay vì áp dụng một kết luận cho toàn bộ Agent.
+When reading status, locate the section or diagnostic tool matching the missing data type rather than drawing one conclusion for the entire Agent.
 
-## 12. Tình huống: một integration có hai instance
+## 12. Scenario: One Integration with Two Instances
 
-Giả sử integration cơ sở dữ liệu có hai instance:
+Suppose a database integration has two instances:
 
-| Instance | Thực thi gần nhất | Thành công gần nhất | Tình trạng minh họa |
+| Instance | Last Execution | Last Success | Illustrative Condition |
 | --- | --- | --- | --- |
-| `reader` | 10:16 UTC | 10:16 UTC | Có dữ liệu mới |
-| `writer` | 10:16 UTC | 10:05 UTC | Lỗi xác thực ở nguồn |
+| `reader` | 10:16 UTC | 10:16 UTC | Fresh data arriving |
+| `writer` | 10:16 UTC | 10:05 UTC | Source authentication error |
 
-Dashboard tổng vẫn có metrics từ `reader`. Nếu chỉ nhìn việc tên integration tồn tại hoặc một biểu đồ còn dữ liệu, người vận hành có thể bỏ sót lỗi ở `writer`.
+An aggregate dashboard still shows metrics from `reader`. Looking only at whether the integration name exists or whether a chart still has data can cause operators to miss the failure on `writer`.
 
-### Cách khoanh vùng
+### How to Isolate
 
-1. Xác nhận instance nào gắn với nguồn đang cần quan sát.
-2. Đọc trạng thái của từng instance và phân biệt lỗi hiện tại với lịch sử thành công.
-3. Kiểm tra secret hoặc quyền dùng để truy cập nguồn `writer`, không tự đổi API key Datadog.
-4. Sau khi sửa, xác nhận lần thành công mới xuất hiện theo chu kỳ phù hợp.
-5. Kiểm tra metric mới của đúng instance hoặc tag tại Datadog.
-6. Kiểm tra dashboard và cảnh báo có thể hiện được việc một nguồn riêng bị thiếu dữ liệu không.
+1. Confirm which instance corresponds to the source needing observation.
+2. Read the status of each instance and separate current failure from past success.
+3. Check the secret or permissions used to access the `writer` source; do not arbitrarily change the Datadog API key.
+4. After fixing, confirm a new successful timestamp appears on the expected interval.
+5. Verify new metrics for the exact instance or tag in Datadog.
+6. Check whether dashboards and alerts can surface missing data for an individual source.
 
-Nếu dashboard tiếp tục hiển thị giá trị cũ, cần biết cách biểu đồ truy vấn và tổng hợp dữ liệu. Một giá trị vẫn hiện trên màn hình chưa chứng minh nguồn vừa gửi mẫu mới.
+If a dashboard continues displaying old values, understand how the chart queries and aggregates data. A value still visible on screen does not prove the source just sent new samples.
 
-## 13. Thu thập bằng chứng chẩn đoán có thể tái hiện
+## 13. Collecting Reproducible Diagnostic Evidence
 
-Một bản ghi ngắn có thể gồm:
+A concise record may include:
 
 ```text
-Thời gian và múi giờ lấy trạng thái:
+Status capture timestamp and timezone:
 Agent / host / pod:
-Phiên bản:
-Check và instance:
-Nguồn cấu hình được nhận diện:
-Chu kỳ dự kiến nếu đã biết:
+Version:
+Check and instance:
+Recognized configuration source:
+Expected interval (if known):
 
-Thực thi gần nhất:
-Thành công gần nhất:
-Dữ liệu kỳ vọng và dữ liệu thực tế:
-Lỗi / warning đã che thông tin nhạy cảm:
-Trạng thái pipeline gửi:
+Last execution:
+Last success:
+Expected vs. actual data:
+Redacted errors / warnings:
+Sending pipeline status:
 
-Organization / site đang kiểm tra:
-Bộ lọc và khoảng thời gian tìm dữ liệu:
-Giả thuyết tiếp theo:
+Organization / site checked:
+Filters and time range searched:
+Next hypothesis:
 ```
 
-Không đưa API key, mật khẩu kết nối nguồn, token hoặc toàn bộ payload nhạy cảm vào báo cáo. Kiểm tra output trước khi chia sẻ vì thông tin chẩn đoán có thể chứa hostname, đường dẫn hoặc cấu hình không cần thiết cho người nhận.
+Do not include API keys, source connection passwords, tokens, or full sensitive payloads in reports. Review output before sharing because diagnostic data can expose hostnames, paths, or configurations unnecessary for the recipient.
 
-Nếu cần so sánh trước và sau, giữ cùng phạm vi và ghi mốc thay đổi. Không so một instance trước thay đổi với instance khác sau thay đổi rồi coi đó là bằng chứng phục hồi.
+When comparing before and after, keep the scope identical and note change timestamps. Do not compare one instance before a change against a different instance after a change and treat that as proof of recovery.
 
-## 14. Các cách diễn giải cần tránh
+## 14. Interpretations to Avoid
 
-- **“Service running nên Agent khỏe hoàn toàn”:** mới xác nhận lớp tiến trình.
-- **“Tên check có trong danh sách nên mọi instance tốt”:** cần đọc từng instance.
-- **“Total Runs lớn nên hiện tại thành công”:** cần xem lần thực thi, thành công và lỗi gần nhất.
-- **“Không có metric nên check lỗi”:** cần biết loại dữ liệu và điều kiện phát metric.
-- **“Authentication failed nên đổi API key Datadog”:** có thể lỗi xác thực với nguồn integration.
-- **“Check thủ công thành công nên pipeline hoàn tất”:** còn lịch chạy, chuyển tiếp và truy vấn đầu cuối.
-- **“Retry từng xuất hiện nên hiện tại đang mất dữ liệu”:** cần đối chiếu thời gian và trạng thái hiện tại.
-- **“Một Agent khác chạy được nên nguồn này cũng tốt”:** cần đúng Agent, mạng và instance.
+- **“Service running means the Agent is completely healthy”:** only confirms the process layer.
+- **“Check name is in the list so all instances are fine”:** inspect each instance individually.
+- **“Total Runs is high so it is currently succeeding”:** check last execution, last success, and recent errors.
+- **“No metrics means the check failed”:** know the data type and metric emission conditions.
+- **“Authentication failed so change the Datadog API key”:** it may be authentication to the integration source.
+- **“Manual check succeeded so the pipeline is complete”:** scheduled runs, forwarding, and end-to-end querying remain.
+- **“Retries occurred so data is currently being lost”:** cross-check timestamps and current state.
+- **“Another Agent works so this source is fine too”:** verify the exact Agent, network, and instance.
 
-## 15. Bài tập thực hành tư duy
+## 15. Conceptual Practice Exercise
 
-Bạn nhận được ba thông tin:
+You receive three pieces of information:
 
 ```text
-Agent đã chạy được 3 ngày.
-Check X có tổng số lần chạy rất lớn.
-Lần thực thi gần nhất mới xảy ra, nhưng lần thành công gần nhất cách đây 30 phút.
+The Agent has been running for 3 days.
+Check X has a very large total run count.
+The last execution just happened, yet the last successful run was 30 minutes ago.
 ```
 
-Dashboard có dữ liệu của cùng integration nhưng không rõ từ instance nào.
+A dashboard shows data for the same integration, though it is unclear from which instance.
 
-Hãy viết kế hoạch kiểm tra:
+Write an inspection plan:
 
-1. Thông tin nào còn thiếu để xác định nguồn đang lỗi?
-2. Bạn cần đọc gì trong trạng thái instance?
-3. `configcheck` giúp trả lời câu hỏi nào?
-4. Khi nào một lần chạy check thủ công có ích và giới hạn của nó là gì?
-5. Làm sao phân biệt lỗi ở nguồn với lỗi gửi tới Datadog?
-6. Dữ liệu nào cần xem để xác nhận phục hồi?
-7. Bạn sẽ che thông tin nào trước khi chia sẻ kết quả?
+1. What information is missing to pinpoint the failing source?
+2. What should you read inside the instance status?
+3. Which question does `configcheck` help answer?
+4. When is a manual check run useful, and what are its limits?
+5. How do you distinguish a source error from a Datadog submission error?
+6. What data should you look at to confirm recovery?
+7. What information would you redact before sharing results?
 
-Bài làm đạt yêu cầu khi không dùng thời gian chạy của Agent hoặc tổng số lần chạy làm bằng chứng thành công hiện tại, xác định đúng instance và kiểm tra dữ liệu mới ở organization đích.
+The exercise is complete when you do not use Agent uptime or total run count as proof of current success, identify the exact instance, and check fresh data in the target organization.
 
-## 16. Tự kiểm tra
+## 16. Self-Check
 
-1. Ba lớp trạng thái cần phân biệt trong bài là gì?
-2. Vì sao “Running Checks” không nên được hiểu là mọi check đều thực thi đồng thời?
-3. Check, instance, service check và monitor khác nhau ra sao?
-4. Vì sao cần xem cả lần thực thi và lần thành công gần nhất?
-5. Khi metric samples bằng 0, cần biết thêm điều gì trước khi kết luận lỗi?
-6. Có cấu hình trong `configcheck` chứng minh được điều gì và chưa chứng minh được điều gì?
-7. Vì sao cần kiểm tra trạng thái đúng node hoặc runner?
-8. Một check thành công nhưng metric không xuất hiện có thể cần kiểm tra những chặng nào?
+1. What are the three status layers to distinguish in this lesson?
+2. Why should “Running Checks” not be read as all checks executing simultaneously?
+3. How do check, instance, service check, and monitor differ?
+4. Why inspect both last execution and last successful execution?
+5. When metric samples equal 0, what else must you know before concluding an error?
+6. What does appearing in `configcheck` prove, and what does it not prove?
+7. Why inspect status on the exact node or runner?
+8. If a check succeeds yet metrics do not appear, which stages may need checking?
 
-Hãy trả lời bằng bằng chứng ở từng chặng: tiến trình, cấu hình, thực thi, chuyển tiếp và dữ liệu mới. Cách đọc này giúp biến một output dài thành quyết định kiểm tra tiếp theo có căn cứ.
+Answer with evidence at each stage: process, configuration, execution, forwarding, and fresh data. Reading output this way turns a long status dump into an evidence-based next inspection step.

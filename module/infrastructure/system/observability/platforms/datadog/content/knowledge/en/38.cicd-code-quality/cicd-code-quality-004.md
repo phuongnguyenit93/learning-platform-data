@@ -1,660 +1,662 @@
-# Phân tích thời gian chờ, thời gian chạy và pipeline thất bại
+# Analyzing Queue Time, Execution Time, and Pipeline Failures
 
-Một pipeline mất 30 phút không có nghĩa các lệnh đã chạy trong 30 phút. Nó có thể chờ runner, chờ một dependency trong đồ thị job, dừng ở bước phê duyệt hoặc chạy lại sau failure. Nếu gộp các khoảng này thành một con số, nhóm dễ tăng tài nguyên ở sai chỗ hoặc tối ưu một job không ảnh hưởng thời gian phản hồi.
+A pipeline taking 30 minutes does not mean commands ran for 30 minutes. It may wait for a runner, wait on a dependency in the job graph, pause at an approval step, or rerun after a failure. Collapsing these intervals into one number makes it easy for teams to add capacity in the wrong place or optimize a job that does not affect feedback time.
 
-Bài học thuộc chương **CI/CD và chất lượng mã**, hướng dẫn dùng dữ liệu Datadog CI Visibility trong trải nghiệm CI/CD Optimization để phân tích thời gian và pipeline thất bại. Metrics, logs, pipeline traces cùng ngữ cảnh runner giúp nối số tổng với nguyên nhân cần điều tra. Tên repository, job, số liệu và thời điểm dưới đây đều tự dựng cho lab. Bài viết không sửa workflow, chạy pipeline, gửi telemetry hay tạo monitor thật.
+This lesson belongs to the **CI/CD and Code Quality** chapter, guiding how to use Datadog CI Visibility data in the CI/CD Optimization experience to analyze timing and pipeline failures. Metrics, logs, pipeline traces, and runner context help connect aggregate figures to the root cause needing investigation. Repository names, jobs, numbers, and timestamps below are fabricated for the lab. This lesson does not edit workflows, run pipelines, send telemetry, or create real monitors.
 
-## 1. Chọn câu hỏi trước khi chọn chỉ số duration
+## 1. Choose the Question Before Choosing a Duration Metric
 
-Các câu hỏi sau cần những phép đo khác nhau:
+The following questions require different measurements:
 
-| Câu hỏi | Đại lượng cần xem |
+| Question | Quantity to Inspect |
 |---|---|
-| Người phát triển chờ bao lâu để có kết quả cần dùng? | Khoảng từ mốc gửi/kích hoạt đã chọn tới kết quả |
-| Vì sao job chưa bắt đầu? | Readiness, queue, điều kiện lịch hoặc phê duyệt |
-| Lệnh nào chạy chậm? | Thời gian thực thi và breakdown bên trong job |
-| Tổng công việc runner tăng bao nhiêu? | Thời gian/tài nguyên của các job và attempt |
-| Vì sao pipeline đỏ? | Job gây failure, lỗi và đường phụ thuộc |
-| Retry có giúp hay chỉ che vấn đề? | Kết quả đầu, kết quả cuối, các attempt và chi phí bổ sung |
+| How long do developers wait for usable results? | Interval from chosen submit/trigger milestone to outcome |
+| Why has a job not started yet? | Readiness, queue, schedule condition, or approval |
+| Which command is running slowly? | Execution time and breakdown inside the job |
+| How much did total runner work increase? | Time/resources across jobs and attempts |
+| Why is the pipeline red? | Job causing failure, error, and dependency path |
+| Did retries help or just mask an issue? | First outcome, final outcome, attempts, and extra cost |
 
-Đừng dùng từ “duration” mà bỏ qua đối tượng, mốc bắt đầu/kết thúc và đơn vị. Duration của pipeline, job và command có thể bao phủ các khoảng khác nhau.
+Do not use the word "duration" while ignoring target, start/end milestones, and units. Pipeline, job, and command durations can cover different intervals.
 
-Tài liệu Datadog phân biệt execution time, queue time và approval wait time; khả năng thu thập thay đổi theo CI provider. Cần đối chiếu integration đang dùng trước khi coi mọi thành phần đều có dữ liệu. [Tài liệu duration breakdown](https://docs.datadoghq.com/continuous_integration/#duration-breakdown)
+Datadog documentation distinguishes execution time, queue time, and approval wait time; collection capabilities vary by CI provider. Cross-check the integration in use before assuming every component has data. [Duration Breakdown Documentation](https://docs.datadoghq.com/continuous_integration/#duration-breakdown)
 
-Trong bài học, **thời gian phản hồi** là phép đo do nhóm định nghĩa từ một mốc đầu tới kết quả cần dùng. Đây không phải lời khẳng định mọi màn hình Datadog có sẵn một field mang đúng định nghĩa đó.
+In this lesson, **feedback time** is a measurement defined by the team from a starting milestone to a usable outcome. This is not a claim that every Datadog screen has a built-in field matching that exact definition.
 
-## 2. Phân biệt các loại chờ
+## 2. Distinguish Types of Waiting
 
-| Loại thời gian | Ví dụ lab | Câu hỏi điều tra |
+| Time Type | Lab Example | Investigation Question |
 |---|---|---|
-| Chờ dependency | Job test chưa đủ điều kiện vì build chưa xong | Đồ thị phụ thuộc có cần thiết không? |
-| Chờ runner | Job đã sẵn sàng nhưng chưa có tài nguyên phù hợp | Queue, label, capacity hoặc giới hạn đồng thời? |
-| Chờ phê duyệt | Job/pipeline dừng ở điểm cần người chấp thuận | Chủ ý quy trình hay đầu mối chưa rõ? |
-| Chuẩn bị job | Tải image, dependency, khởi tạo môi trường sau khi bắt đầu theo nguồn | Thuộc phần nào trong cách đo của provider? |
-| Thực thi công việc | Compile, test, package hoặc lệnh cụ thể | CPU, I/O, dữ liệu, cache hay hành vi mã? |
-| Chờ giữa các attempt | Failure kết thúc rồi một lúc sau mới retry | Quyết định hoặc cơ chế retry hoạt động thế nào? |
+| Waiting on dependency | Test job ineligible because build has not finished | Is the dependency graph necessary? |
+| Waiting for runner | Job is ready but no matching resource is available | Queue, labels, capacity, or concurrency limits? |
+| Waiting for approval | Job/pipeline pauses where human approval is required | Process intent or unclear owner? |
+| Job preparation | Pulling images, dependencies, environment init after source start | Which part of provider measurement does this belong to? |
+| Task execution | Compiling, testing, packaging, or specific command | CPU, I/O, data, cache, or code behavior? |
+| Wait between attempts | Failure ends, then retry starts later | How do retry decisions or mechanisms operate? |
 
-Không phải mọi khoảng chưa chạy lệnh đều là queue. Một job chưa đủ dependency không nhất thiết đã nằm trong hàng chờ runner. Một khoảng approval có chủ ý cũng không phải bằng chứng thiếu máy.
+Not every interval before commands run is queue time. A job whose dependencies are unmet is not necessarily sitting in a runner queue. An intentional approval window is also not proof of machine shortage.
 
-Các nhãn trong UI cần đọc theo tài liệu của field. Ví dụ Wait time trong explorer có thể nói tới manual approval; không tự coi nó là tất cả loại chờ trong sơ đồ hệ thống. [Tài liệu các facet thời gian của CI Explorer](https://docs.datadoghq.com/continuous_integration/explorer/#default-ci-facets)
+UI labels should be read according to field documentation. For instance, Wait time in the explorer may refer to manual approval; do not assume it covers every wait type in a system diagram. [CI Explorer Time Facets Documentation](https://docs.datadoghq.com/continuous_integration/explorer/#default-ci-facets)
 
-Nếu chưa biết một khoảng thuộc loại nào, ghi “chưa phân loại được” và tìm bằng chứng. Không tự lấy duration tổng trừ thời gian command rồi gọi phần còn lại là thời gian thiếu runner.
+If you do not yet know which category an interval belongs to, record it as "unclassified" and look for evidence. Do not subtract command duration from total duration and call the remainder "runner shortage time".
 
-## 3. Xác minh dữ liệu trước khi giải thích một pipeline
+## 3. Verify Data Before Explaining a Pipeline
 
-Một phép phân tích cần đúng execution, đúng attempt và đúng tập dữ liệu.
+An analysis requires the right execution, the right attempt, and the right dataset.
 
-Mẫu phạm vi lab:
+Lab scope template:
 
 ```text
 Repository: checkout-lab
 Pipeline: checkout-pr
-Branch / loại trigger: nhánh feature, PR pipeline
-Execution / attempt: RUN-LAB-201, attempt đầu
+Branch / trigger type: feature branch, PR pipeline
+Execution / attempt: RUN-LAB-201, first attempt
 Commit: COMMIT-LAB-X
-Cửa sổ: 2026-11-29 09:00–10:00 +07:00
-Runner: pool linux-lab, cấu hình được ghi trong hồ sơ
-Nguồn: CI provider integration đã chọn
+Window: 2026-11-29 09:00–10:00 +07:00
+Runner: pool linux-lab, configuration recorded in profile
+Source: selected CI provider integration
 ```
 
-Đây là mẫu mô tả, không phải schema API hoặc giá trị có thật.
+This is a descriptive template, not an API schema or real values.
 
-Đọc một execution đã biết để kiểm tra:
+Inspect a known execution to check:
 
-- Commit và loại trigger khớp với câu hỏi.
-- Các job kỳ vọng có hiện diện.
-- Start/end có thứ tự hợp lý và múi giờ rõ.
-- Field queue/run/approval được provider hỗ trợ và thực sự có giá trị.
-- Execution là chạy gốc, full retry hay partial retry.
-- Log và thông tin runner có được thu thập, có quyền xem và còn dữ liệu.
+- Commit and trigger type match the question.
+- Expected jobs are present.
+- Start/end timestamps have sensible ordering and clear time zones.
+- Queue/run/approval fields are supported by the provider and actually populated.
+- Execution is an initial run, full retry, or partial retry.
+- Logs and runner info are collected, accessible, and present.
 
-Dữ liệu thiếu không phải số 0. Một job không có queue field không chứng minh nó được cấp runner ngay. Không thấy log cũng chưa chứng minh job không sinh lỗi.
+Missing data is not zero. A job lacking a queue field does not prove it received a runner immediately. Seeing no logs does not prove the job produced no errors.
 
-Với custom pipeline qua public API, Datadog yêu cầu ID riêng cho execution và mô hình parent/child nhất quán; việc tái dùng ID có thể làm UI hiển thị dữ liệu sai execution. Hướng dẫn này dành cho đường API, các integration provider có thể khác. [Tài liệu Pipeline Data Model and Execution Types](https://docs.datadoghq.com/continuous_integration/guides/pipeline_data_model/)
+For custom pipelines via the public API, Datadog requires unique IDs per execution and a consistent parent/child model; reusing IDs can cause the UI to display data on the wrong execution. This guidance applies to the API path; provider integrations may differ. [Pipeline Data Model and Execution Types Documentation](https://docs.datadoghq.com/continuous_integration/guides/pipeline_data_model/)
 
-Không sửa payload hay ID chỉ để làm biểu đồ đẹp trong một bài đọc. Trước tiên ghi lại dấu hiệu dữ liệu chưa đáng tin và giao đầu mối thu thập xác minh.
+Do not alter payloads or IDs just to make charts look clean in a reading exercise. First record signs of untrustworthy data and hand off to the collection owner to verify.
 
-## 4. Đi từ tổng quan tới execution cụ thể trong Datadog
+## 4. Go from Overview to a Specific Execution in Datadog
 
-CI/CD Optimization hợp nhất trải nghiệm pipeline và test. Với câu hỏi thời gian pipeline, bắt đầu ở pipeline executions; khi cần đi sâu lỗi kiểm thử, bổ sung dữ liệu test tương ứng. [Tài liệu CI/CD Optimization](https://docs.datadoghq.com/cicd/)
+CI/CD Optimization unifies the pipeline and test experiences. For pipeline timing questions, start at pipeline executions; when needing to drill into test errors, bring in the corresponding test data. [CI/CD Optimization Documentation](https://docs.datadoghq.com/cicd/)
 
-Một trình tự điều tra:
+An investigation sequence:
 
-1. Chọn repository, pipeline, branch và khoảng thời gian.
-2. Tách loại trigger hoặc runner nếu chúng có hành vi khác nhau.
-3. Xem xu hướng và phân bố trước khi mở một mẫu execution.
-4. Mở execution chậm hoặc lỗi, kiểm tra flame graph/span list và thuộc tính.
-5. Chuyển mức pipeline sang job/step/command theo câu hỏi.
-6. Mở logs hoặc nguồn provider khi dữ liệu đã được liên kết.
-7. So sánh với execution phù hợp, ghi bằng chứng và giới hạn.
+1. Select repository, pipeline, branch, and time range.
+2. Separate trigger types or runners if they behave differently.
+3. Inspect trends and distributions before opening a sample execution.
+4. Open a slow or failed execution, inspecting the flame graph/span list and attributes.
+5. Switch from pipeline level to job/step/command level based on the question.
+6. Open logs or provider source when data is linked.
+7. Compare against an appropriate execution, recording evidence and limitations.
 
-Danh sách Pipelines được tài liệu mô tả theo thống kê default branch trong khoảng chọn; vì vậy không tự coi số tổng ở đó là tất cả PR execution. Kiểm tra branch và phạm vi thực tế của view. [Tài liệu Search and Manage CI Pipelines](https://docs.datadoghq.com/continuous_integration/search/)
+The Pipelines list is documented as showing statistics on the default branch within the selected range; therefore, do not assume aggregate numbers there represent all PR executions. Check the actual branch and scope of the view. [Search and Manage CI Pipelines Documentation](https://docs.datadoghq.com/continuous_integration/search/)
 
-Ví dụ query lab ở explorer, khi các field tương ứng tồn tại:
+Lab query example in the explorer, when corresponding fields exist:
 
 ```text
 ci_level:pipeline @ci.pipeline.name:"checkout-pr" @git.branch:main
 ```
 
-Muốn tập trung vào failure:
+To focus on failures:
 
 ```text
 ci_level:pipeline @ci.pipeline.name:"checkout-pr" @git.branch:main @ci.status:error
 ```
 
-Tên pipeline là dữ liệu tự dựng. Query minh họa cần được kiểm tra trên một event đã biết; không có kết quả có thể do tên/field, scope, quyền hoặc thời gian không đúng.
+The pipeline name is fabricated data. Illustrative queries should be tested against a known event; getting no results may be due to wrong name/field, scope, permissions, or time range.
 
-Cú pháp attribute dùng tiền tố `@`; các Boolean operators và tìm attribute có quy tắc phân biệt hoa thường. Dùng facet panel rồi đọc lại query là cách tránh đoán tên field. [Tài liệu CI Visibility Search Syntax](https://docs.datadoghq.com/continuous_integration/explorer/search_syntax/)
+Attribute syntax uses the `@` prefix; Boolean operators and attribute searches have case-sensitivity rules. Using the facet panel and reading the resulting query avoids guessing field names. [CI Visibility Search Syntax Documentation](https://docs.datadoghq.com/continuous_integration/explorer/search_syntax/)
 
-Không dùng cùng một truy vấn trộn mọi mức pipeline và job để đếm “số pipeline”. Mỗi mức trả lời một câu hỏi khác.
+Do not use a single query mixing pipeline and job levels to count "number of pipelines". Each level answers a different question.
 
-## 5. Dựng timeline cho một execution trước khi cộng thời gian
+## 5. Build an Execution Timeline Before Summing Durations
 
-Dữ liệu tự dựng sau giả sử chỉ có các khoảng được mô tả, không retry:
+The following fabricated data assumes only the described intervals, with no retries:
 
-| Mốc +07:00 | Diễn biến |
+| Milestone +07:00 | Timeline Event |
 |---|---|
-| 09:00 | Yêu cầu pipeline được gửi |
-| 09:04 | Build bắt đầu sau khoảng chờ tài nguyên ban đầu |
-| 09:10 | Build kết thúc, hai job test đủ dependency |
-| 09:10–09:18 | Test A chạy 8 phút |
-| 09:10–09:12 | Test B chờ runner phù hợp |
-| 09:12–09:17 | Test B chạy 5 phút |
-| 09:18–09:25 | Điểm phê duyệt giữ luồng trước package |
-| 09:25–09:28 | Package chạy 3 phút, có kết quả cuối |
+| 09:00 | Pipeline request submitted |
+| 09:04 | Build starts after initial resource wait |
+| 09:10 | Build ends; two test jobs have dependencies met |
+| 09:10–09:18 | Test A runs for 8 minutes |
+| 09:10–09:12 | Test B waits for matching runner |
+| 09:12–09:17 | Test B runs for 5 minutes |
+| 09:18–09:25 | Approval gate holds flow before package |
+| 09:25–09:28 | Package runs for 3 minutes; final result available |
 
-Theo mô hình này:
+Under this model:
 
 ```text
-Thời gian từ yêu cầu tới kết quả = 28 phút
-Chờ tài nguyên ban đầu = 4 phút
-Build = 6 phút
-Đoạn hai nhánh test = max(8, 2 + 5) = 8 phút
-Phê duyệt = 7 phút
-Package = 3 phút
+Time from request to result = 28 min
+Initial resource wait = 4 min
+Build = 6 min
+Two-branch test segment = max(8, 2 + 5) = 8 min
+Approval = 7 min
+Package = 3 min
 
-4 + 6 + 8 + 7 + 3 = 28 phút
+4 + 6 + 8 + 7 + 3 = 28 min
 ```
 
-Tổng thời gian chạy của job là 6 + 8 + 5 + 3 = 22 job-phút. Đây không phải 22 phút trôi qua nối tiếp vì hai job test chồng nhau.
+Total job execution time is 6 + 8 + 5 + 3 = 22 job-minutes. This is not 22 sequential elapsed minutes because the two test jobs overlap.
 
-Queue của B là 2 phút nhưng không kéo dài thời điểm package trong mô hình: B vẫn kết thúc trước A. Tối ưu queue B có thể có ích cho mục tiêu khác, nhưng không tự làm kết quả cuối tới sớm hơn.
+B's queue is 2 minutes, yet it does not delay the package timestamp in the model: B still finishes before A. Optimizing B's queue may help other goals, but will not by itself bring the final outcome earlier.
 
-Bảng là cách tính cho tình huống lab với mốc đã biết, không quy định rằng mọi field duration Datadog luôn thỏa một phép cộng giống vậy. Đối chiếu semantics, overlap và phạm vi trước khi lập công thức với dữ liệu thật.
+The table is a calculation for a lab scenario with known milestones, not a rule that all Datadog duration fields always satisfy an identical sum. Cross-check semantics, overlap, and scope before writing formulas on real data.
 
-## 6. Critical path chỉ ra nơi quyết định thời điểm hoàn tất
+## 6. Critical Path Shows What Determines Completion Time
 
-Critical path là đường phụ thuộc dài nhất quyết định thời gian của execution trong mô hình. Datadog có thể làm nổi bật đường này và cung cấp `@ci.on_critical_path`, `@ci.critical_path.exclusive_time` ở mức job. [Tài liệu Identify CI Jobs on the Critical Path](https://docs.datadoghq.com/continuous_integration/guides/identify_highest_impact_jobs_with_critical_path/)
+The critical path is the longest dependency chain determining the execution duration in the model. Datadog can highlight this path and provides `@ci.on_critical_path` and `@ci.critical_path.exclusive_time` at the job level. [Identify CI Jobs on the Critical Path Documentation](https://docs.datadoghq.com/continuous_integration/guides/identify_highest_impact_jobs_with_critical_path/)
 
-Với ví dụ ở trên:
+With the example above:
 
 ```mermaid
 flowchart LR
-    Q["Chờ đầu: 4 phút"] --> B["Build: 6 phút"]
-    B --> A["Test A: 8 phút"]
-    B --> QB["Queue B: 2 phút"]
-    QB --> T["Test B: 5 phút"]
-    A --> W["Phê duyệt: 7 phút"]
+    Q["Initial wait: 4 min"] --> B["Build: 6 min"]
+    B --> A["Test A: 8 min"]
+    B --> QB["Queue B: 2 min"]
+    QB --> T["Test B: 5 min"]
+    A --> W["Approval: 7 min"]
     T --> W
-    W --> P["Package: 3 phút"]
+    W --> P["Package: 3 min"]
 ```
 
-Đây là sơ đồ mô tả thời gian lab, không phải hình graph native xuất từ Datadog.
+This diagram illustrates lab timing, not a native graph image exported from Datadog.
 
-Nếu A giảm từ 8 xuống 4 phút, đoạn test còn max(4, 2 + 5) = 7 phút. Pipeline chỉ giảm 1 phút, từ 28 xuống 27, vì đường B trở thành ràng buộc.
+If A drops from 8 to 4 minutes, the test segment becomes max(4, 2 + 5) = 7 minutes. The pipeline only drops by 1 minute, from 28 to 27, because path B becomes the constraint.
 
-Nếu B hết queue nhưng A giữ 8 phút, đoạn test vẫn 8 phút. Nếu giảm thời gian phê duyệt 3 phút trong điều kiện được phép, pipeline giảm 3 phút theo mô hình.
+If B's queue drops to zero while A stays at 8 minutes, the test segment stays 8 minutes. If approval time drops by 3 minutes under permitted conditions, the pipeline drops by 3 minutes in the model.
 
-Cần đọc critical path cùng điều kiện vận hành. Một approval có chủ ý không được tự xóa chỉ để giảm số; queue cũng cần xem theo runner class và mục tiêu coverage. Sau một cải thiện, đường quyết định có thể thay đổi.
+Read the critical path alongside operational constraints. An intentional approval must not be deleted just to shrink numbers; queues must also be viewed by runner class and coverage goals. After an improvement, the determining path may shift.
 
-Không hiểu exclusive time như lời hứa cứ giảm một job bao nhiêu thì pipeline giảm bấy nhiêu. Đồ thị, overlap và nhánh cạnh tranh đặt giới hạn cho hiệu quả.
+Do not read exclusive time as a guarantee that reducing a job by X always reduces the pipeline by X. Graphs, overlap, and competing branches bound the impact.
 
-## 7. Xem phân bố và tập execution có thể so sánh
+## 7. Look at Distributions and Comparable Executions
 
-Một execution giúp hiểu cơ chế; một tập đủ phù hợp giúp biết vấn đề có lặp lại và đáng ưu tiên không.
+One execution reveals mechanics; an appropriately comparable set reveals whether the issue recurs and warrants priority.
 
-Baseline tự dựng:
+Fabricated baseline:
 
 ```text
-Cùng pipeline, branch/trigger và loại runner.
-Cùng cách đếm attempt và trạng thái.
-Cửa sổ so sánh được ghi rõ.
-Xem median cùng p90/p95 khi có đủ mẫu.
-Đọc số mẫu, số thiếu dữ liệu và tập execution bị loại.
+Same pipeline, branch/trigger, and runner type.
+Same attempt and status counting rules.
+Comparison window clearly documented.
+Inspect median alongside p90/p95 when sample size suffices.
+Read sample count, missing data count, and excluded executions.
 ```
 
-Không cộng p95 queue với p95 runtime rồi gọi đó là p95 thời gian hoàn tất. Hai percentile có thể đến từ những execution khác nhau. Nếu cần phân bố tổng, tính trên các khoảng tổng của từng execution đúng định nghĩa.
+Do not sum p95 queue with p95 runtime and call it p95 completion time. Two percentiles may come from different executions. If a total distribution is needed, compute it across the per-execution totals matching your definition.
 
-Cũng không lấy trung bình duration mọi execution mà bỏ qua status. Failure sớm có thể làm mean giảm, dù người phát triển cần nhiều lần chạy hơn để có một kết quả dùng được.
+Also do not average duration across all executions while ignoring status. Early failures can drag down the mean even though developers need more runs to obtain a usable result.
 
-Một pipeline release có approval không so trực tiếp với PR pipeline không approval. Cache lạnh, thay đổi lớn, matrix khác hoặc runner khác đều có thể làm cơ cấu thời gian đổi.
+A release pipeline with approvals is not directly comparable to a PR pipeline without approvals. Cold caches, large diffs, different matrices, or different runners can all alter timing structure.
 
-Ghi thay đổi chính sách trong kỳ: fail-fast, cancel run cũ, thêm job, đổi retry hoặc đổi phạm vi test. Một đường duration đẹp hơn sau khi giảm việc phải làm chưa tự chứng minh cùng mức kiểm tra đã được thực hiện nhanh hơn.
-## 8. Điều tra queue theo readiness, runner và giới hạn đồng thời
+Record policy changes within the period: fail-fast, canceling superseded runs, adding jobs, changing retries, or changing test scope. A cleaner duration curve after reducing the work performed does not prove the same checks were executed faster.
 
-Một khoảng queue cao là dấu hiệu cần giải thích, chưa phải kết luận “mua thêm runner”.
+## 8. Investigate Queues by Readiness, Runners, and Concurrency Limits
 
-Dùng một job có queue đã xác nhận và đặt các câu hỏi:
+A high queue interval is a symptom to explain, not a conclusion to "buy more runners".
 
-| Giả thuyết | Bằng chứng nên tìm |
+Use a job with a confirmed queue and ask:
+
+| Hypothesis | Evidence to Look For |
 |---|---|
-| Thiếu capacity cho lớp runner này | Số job đủ điều kiện chờ cùng lúc, runner khả dụng, giới hạn được áp dụng |
-| Label hoặc điều kiện runner không khớp | Yêu cầu của job và tập runner thực sự đủ điều kiện |
-| Autoscaling khởi tạo chậm | Mốc cấp tài nguyên, đăng ký runner, sẵn sàng và bắt đầu job |
-| Giới hạn concurrency chủ ý | Cấu hình khóa/concurrency, job đang giữ quyền chạy |
-| Dependency hoặc approval chưa xong | Mốc đủ điều kiện và đồ thị thực thi |
-| Provider hoặc integration báo mốc khác kỳ vọng | Timestamp ở nguồn, định nghĩa field và dữ liệu thiếu |
+| Insufficient capacity for this runner class | Eligible jobs waiting concurrently, available runners, applied limits |
+| Mismatched runner labels or conditions | Job requirements vs. actually eligible runner pool |
+| Slow autoscaling spin-up | Provisioning, runner registration, readiness, and job start timestamps |
+| Intentional concurrency limit | Lock/concurrency settings, jobs holding execution slots |
+| Unmet dependency or approval | Readiness timestamp and execution graph |
+| Provider or integration reports unexpected timestamps | Source timestamps, field definitions, and missing data |
 
-Đây là bảng giả thuyết điều tra, không khẳng định Datadog tự thu thập đủ mọi cột với mọi provider.
+This is an investigative hypothesis table, not a claim that Datadog automatically collects all columns for every provider.
 
-Nếu có metric hạ tầng được liên kết cho integration đang dùng, xem CPU, memory hoặc sức khỏe runner theo đúng host và cửa sổ. Nếu chưa có correlation, đối chiếu nguồn khác được phép xem; đừng dùng biểu đồ toàn bộ runner để kết luận về một pool cụ thể.
+If infrastructure metrics are linked for your integration, inspect runner CPU, memory, or health on the exact host and window. Without correlation, inspect other permitted sources; do not use a chart of all runners to draw conclusions about a specific pool.
 
-Runner rảnh không nhất thiết đủ điều kiện cho job: khác hệ điều hành, kiến trúc, label hoặc quyền có thể khiến nó không dùng được. Ngược lại, runner bận không tự chứng minh thiếu capacity nếu chính sách chỉ cho một job của nhóm chạy mỗi lần.
+An idle runner is not necessarily eligible for a job: different OS, architecture, labels, or permissions may prevent it from picking up work. Conversely, busy runners do not prove insufficient capacity if policy permits only one job per team at a time.
 
-Một queue tăng vào giờ cao điểm nên được so với số job đến và thời gian phục vụ. Tuy nhiên, tránh lấy các giá trị trung bình ở hai cửa sổ khác nhau để suy ra chính xác cần thêm bao nhiêu runner.
+Queue spikes during peak hours should be compared against job arrival counts and service times. Still, avoid using averages across two different windows to deduce the exact number of runners to buy.
 
-Biện pháp có thể là sửa label, điều chỉnh lịch workload, giảm công việc lặp, thay giới hạn đã lỗi thời hoặc bổ sung capacity. Chọn theo bằng chứng và ràng buộc tổ chức; không tăng mức song song trước khi biết downstream có chịu được tải hay không.
+Remediation could be fixing labels, scheduling workloads, cutting redundant work, updating stale limits, or adding capacity. Choose based on evidence and organizational constraints; do not raise parallelism before knowing whether downstream dependencies can handle the load.
 
-## 9. Tách thời gian chạy thành chuẩn bị, lệnh và thu dọn
+## 9. Split Execution Time into Preparation, Commands, and Teardown
 
-Một job tên `tests` có thể làm nhiều việc trước khi test runner bắt đầu.
+A job named `tests` can perform many steps before the test runner starts.
 
-Ví dụ lab:
+Lab example:
 
-| Phần nối tiếp trong job | Thời gian |
+| Sequential Part Within Job | Duration |
 |---|---:|
-| Lấy dependency và chuẩn bị môi trường | 5 phút |
-| Khởi động dịch vụ phục vụ test | 2 phút |
-| Chạy test | 4 phút |
-| Thu thập và upload report | 1 phút |
-| Tổng | 12 phút |
+| Fetch dependencies and prepare environment | 5 min |
+| Start services supporting tests | 2 min |
+| Run tests | 4 min |
+| Collect and upload reports | 1 min |
+| Total | 12 min |
 
-Nếu test được tối ưu 25%, phần chạy test giảm 1 phút và job còn 11 phút. Không tự báo job nhanh hơn 25%.
+If tests are optimized by 25%, test execution drops by 1 minute and the job becomes 11 minutes. Do not claim the job became 25% faster.
 
-Datadog có custom commands để đo phần lệnh riêng trong pipeline trace, giúp phân biệt với setup/teardown của job. Khả năng này có điều kiện hỗ trợ và cấu hình theo provider. [Tài liệu Adding Custom Commands to Pipeline Traces](https://docs.datadoghq.com/continuous_integration/pipelines/custom_commands/)
+Datadog supports custom commands to measure specific command execution inside pipeline traces, helping separate them from job setup/teardown. This capability has provider-specific support and setup requirements. [Adding Custom Commands to Pipeline Traces Documentation](https://docs.datadoghq.com/continuous_integration/pipelines/custom_commands/)
 
-Cú pháp tham chiếu:
-
-```text
-datadog-ci trace --name "<TEN_DOAN_CONG_VIEC>" -- <LENH_CAN_DO>
-```
-
-Đây là ví dụ để đọc. Wrapper thực thi lệnh bên trong và có thể gửi dữ liệu khi được cấu hình; không cần chạy nó để hoàn thành bài học.
-
-Phân tích có thể đi theo từng phần:
-
-- Chuẩn bị chậm: kiểm tra cache hit/miss, kích thước dependency hoặc image, phiên bản và nguồn tải.
-- Test chậm: xem dữ liệu Test Optimization nếu đã thiết lập, configuration, suite/test cụ thể.
-- Upload chậm: kiểm tra kích thước artifact, kết nối và cách lưu, thay vì quy toàn bộ cho test.
-- Lệnh dùng tài nguyên cao: đối chiếu CPU/I/O/memory và workload với điều kiện quan sát được.
-
-Cache cần kiểm tra đúng nội dung và khóa, không chỉ tỷ lệ hit. Một cache cho kết quả sai hoặc che thiếu dependency có thể làm job nhanh hơn nhưng giảm tính đúng của kiểm thử.
-
-Nếu giai đoạn chưa được đo, ghi giới hạn và đề xuất một đoạn đo có mục tiêu. Không tạo quá nhiều span/tag động không phục vụ câu hỏi chỉ để trace trông chi tiết.
-
-## 10. Tìm failure có tác dụng quyết định
-
-Một pipeline đỏ thường có nhiều job không success, nhưng không phải mỗi hàng đều là một nguyên nhân độc lập.
-
-Ví dụ tự dựng:
+Reference syntax:
 
 ```text
-build: error — compilation không hoàn tất
-unit-tests: skipped — dependency build không đáp ứng
-integration-tests: canceled — chính sách fail-fast trong tình huống lab
-package: skipped — đầu vào cần thiết không có
+datadog-ci trace --name "<TASK_SEGMENT_NAME>" -- <COMMAND_TO_MEASURE>
 ```
 
-Bắt đầu từ failure của build và log phù hợp. Không báo bốn lỗi độc lập hoặc kết luận cả unit và integration tests đều có assertion fail.
+This is an example for reading. The wrapper executes the inner command and can send data when configured; running it is not required to complete this lesson.
 
-Những câu hỏi cần trả lời:
+Analysis can proceed part by part:
 
-1. Job nào thực sự đã chạy và thất bại?
-2. Job nào bị bỏ qua, hủy hoặc block vì điều kiện khác?
-3. Failure nào làm luồng không thể hoàn thành theo quy tắc đã đặt?
-4. Có nhiều failure độc lập cần điều tra song song không?
-5. Dòng lỗi cuối là nguyên nhân hay chỉ thông báo wrapper trả exit code khác 0?
+- Slow preparation: check cache hit/miss, dependency or image size, versions, and download sources.
+- Slow tests: inspect Test Optimization data if configured, configuration, and specific suites/tests.
+- Slow upload: inspect artifact size, connectivity, and storage path rather than blaming tests.
+- High resource commands: cross-check CPU/I/O/memory and workload against observed conditions.
 
-“Job kết thúc đầu tiên” không luôn là nguyên nhân đầu tiên. Thứ tự ingestion và đồng hồ cũng có thể khác thứ tự thực; cần xem log nguồn, mốc và cơ chế.
+Caching requires verifying exact contents and keys, not just hit rates. A cache serving stale data or hiding missing dependencies can speed up a job while undermining test correctness.
 
-Phân loại công việc theo bằng chứng:
+If a phase is not measured yet, note the gap and propose targeted measurement. Do not create excessive spans or dynamic tags that serve no question just to make traces look detailed.
 
-| Dấu hiệu lab | Hướng điều tra ban đầu |
+## 10. Find the Determining Failure
+
+A red pipeline often has multiple non-success jobs, yet not every row represents an independent cause.
+
+Fabricated example:
+
+```text
+build: error — compilation incomplete
+unit-tests: skipped — build dependency unmet
+integration-tests: canceled — fail-fast policy in lab scenario
+package: skipped — required inputs unavailable
+```
+
+Start from the build failure and matching logs. Do not report four independent errors or conclude that both unit and integration tests had assertion failures.
+
+Questions to answer:
+
+1. Which job actually ran and failed?
+2. Which jobs were skipped, canceled, or blocked due to other conditions?
+3. Which failure prevented the workflow from completing under configured rules?
+4. Are there multiple independent failures needing parallel investigation?
+5. Is the last error line the root cause or just a wrapper reporting a non-zero exit code?
+
+"First job to finish" is not always the first root cause. Ingestion order and clocks can also differ from true order; inspect source logs, timestamps, and mechanisms.
+
+Classify tasks by evidence:
+
+| Lab Symptom | Initial Investigation Direction |
 |---|---|
-| Compile error lặp ở cùng vị trí | Mã, dependency, toolchain hoặc cấu hình build |
-| Test assertion không đạt | Test, code và dữ liệu/configuration tương ứng |
-| Không lấy được image hoặc dependency | Truy cập, credentials, registry, mạng và môi trường |
-| Runner mất kết nối | Hạ tầng, provider hoặc vòng đời runner |
-| Script không tìm thấy file | Working directory, artifact, điều kiện và script |
-| Timeout toàn job | Phần thực thi, thời gian chờ bên trong và giới hạn đã đặt |
+| Compile error repeating at same location | Code, dependencies, toolchain, or build configuration |
+| Test assertion not met | Corresponding test, code, and test data/configuration |
+| Failed to fetch image or dependency | Access, credentials, registry, network, and environment |
+| Runner lost connection | Infrastructure, provider, or runner lifecycle |
+| Script file not found | Working directory, artifacts, conditions, and scripts |
+| Whole job timeout | Execution phase, internal waits, and configured limits |
 
-Bảng là hướng điều tra, không tự kết luận ownership hoặc nguyên nhân chỉ từ một câu error.
+This table guides investigation and does not assign ownership or root cause solely from one error string.
 
-Nếu failure ở đường deploy hoặc thao tác có side effect, xem trạng thái hệ thống và idempotency trước khi đề xuất chạy lại. Không coi một lần retry là phép đọc vô hại.
+If a failure occurred on a deploy path or an operation with side effects, inspect system state and idempotency before suggesting a rerun. Do not treat a retry as a harmless read operation.
 
-## 11. Dùng Logs Analysis để phân nhóm, rồi đọc bằng chứng
+## 11. Use Logs Analysis to Group, Then Read Evidence
 
-Datadog Logs Analysis dùng log liên quan để tạo thông điệp và phân loại domain/subdomain. Các domain được mô tả gồm `code`, `platform`, `unknown`; facet như `@error.message`, `@error.domain`, `@error.subdomain` được dùng ở mức job. [Tài liệu CI Jobs Failure Analysis](https://docs.datadoghq.com/continuous_integration/guides/use_ci_jobs_failure_analysis/)
+Datadog Logs Analysis uses relevant logs to generate messages and classify domain/subdomain. Documented domains include `code`, `platform`, and `unknown`; facets like `@error.message`, `@error.domain`, and `@error.subdomain` are used at the job level. [CI Jobs Failure Analysis Documentation](https://docs.datadoghq.com/continuous_integration/guides/use_ci_jobs_failure_analysis/)
 
-Query lab để xem nhóm job lỗi, khi nguồn có các field đó:
+Lab query to inspect groups of failing jobs when those fields exist in the source:
 
 ```text
 ci_level:job @ci.pipeline.name:"checkout-pr" @ci.status:error
 ```
 
-Sau đó có thể group theo error domain/subdomain trong view hỗ trợ. Đừng lấy domain suy đoán rồi sửa mọi lỗi theo cùng một cách.
+You can then group by error domain/subdomain in supported views. Do not take a guessed domain and fix every failure the same way.
 
-Phân loại hỗ trợ ưu tiên triage, nhưng chưa chứng minh đầy đủ cơ chế. Một timeout có thể liên quan mạng, tải, deadline hoặc dependency; một lỗi credentials có thể là secret thiếu, sai scope, hết hạn hoặc sai môi trường.
+Classification helps prioritize triage, but does not prove the full mechanism. A timeout can relate to network, load, deadline, or dependencies; a credentials error can be a missing secret, wrong scope, expiration, or wrong environment.
 
-Nếu nguồn có thông tin provider riêng, giữ phân biệt giữa nhãn provider và nhãn tăng cường. Ví dụ tài liệu GitLab lưu `error.provider_message`, `error.provider_domain` cho lỗi do GitLab cung cấp; các nhãn này không mặc định dùng cùng taxonomy với Logs Analysis. [Tài liệu lỗi GitLab](https://docs.datadoghq.com/continuous_integration/pipelines/gitlab/#view-error-messages-for-pipeline-failures)
+If the source provides provider-specific info, keep provider labels distinct from enriched labels. For instance, GitLab docs note `error.provider_message` and `error.provider_domain` for errors supplied by GitLab; these labels do not automatically share the same taxonomy as Logs Analysis. [GitLab Errors Documentation](https://docs.datadoghq.com/continuous_integration/pipelines/gitlab/#view-error-messages-for-pipeline-failures)
 
-Tài liệu Logs Analysis mô tả “relevant” dựa trên so sánh với log của các execution thành công trước. Vì vậy relevant không có nghĩa dòng đó chắc là nguyên nhân; vẫn cần đọc chuỗi sự kiện. [Tài liệu cách xác định relevant logs](https://docs.datadoghq.com/continuous_integration/guides/use_ci_jobs_failure_analysis/#how-does-ci-visibility-identify-the-relevant-logs-of-a-ci-job)
+Logs Analysis docs describe "relevant" based on comparison with logs from previous successful executions. Thus, relevant does not mean that line is definitely the root cause; you still need to read the sequence of events. [How CI Visibility Identifies Relevant Logs Documentation](https://docs.datadoghq.com/continuous_integration/guides/use_ci_jobs_failure_analysis/#how-does-ci-visibility-identify-the-relevant-logs-of-a-ci-job)
 
-Một failure được gắn `unknown` nên giữ như chưa phân loại, không tự chuyển thành lỗi ứng dụng để mọi hàng đều có owner code.
+A failure tagged `unknown` should stay unclassified rather than being forced into an application error so every row has a code owner.
 
-Log có thể chứa đường dẫn, đầu ra công cụ hoặc dữ liệu nhạy cảm. Chỉ liên kết/trích phần cần thiết theo quyền và chính sách tổ chức; đừng chép token vào hồ sơ điều tra.
+Logs can contain paths, tool output, or sensitive data. Link or excerpt only what is needed per organizational permissions and policy; do not paste tokens into investigation records.
 
-## 12. Retry thay đổi cả thời gian lẫn cách đếm
+## 12. Retries Change Both Timing and Counting
 
-Một retry có thể là full pipeline, một phần job hoặc một stage theo provider và cơ chế. Cùng commit không có nghĩa cùng execution.
+A retry can be a full pipeline, a subset of jobs, or a stage depending on provider and mechanism. Same commit does not mean same execution.
 
-Mô hình public API của Datadog dùng ID khác cho full/partial retry và có `previous_attempt` để liên kết. Partial retry có phạm vi thời gian riêng, không gộp lại cả attempt trước; integration provider có thể có cách biểu diễn tương ứng khác. [Tài liệu retry execution types](https://docs.datadoghq.com/continuous_integration/guides/pipeline_data_model/#full-retries)
+Datadog's public API model uses distinct IDs for full/partial retries and uses `previous_attempt` to link them. Partial retries have their own time span without merging the entire prior attempt; provider integrations may represent this correspondingly differently. [Retry Execution Types Documentation](https://docs.datadoghq.com/continuous_integration/guides/pipeline_data_model/#full-retries)
 
-Ví dụ thời gian tự dựng:
+Fabricated timing example:
 
 ```text
 Attempt 1: 10:00–10:08, failure
-Chờ quyết định/chạy lại: 10:08–10:15
+Wait for decision/rerun: 10:08–10:15
 Attempt 2: 10:15–10:20, success
 
-Thời gian attempt: 8 phút và 5 phút
-Thời gian từ đầu tới kết quả đạt: 20 phút
-Khoảng giữa attempts: 7 phút
+Attempt durations: 8 min and 5 min
+Time from start to passing outcome: 20 min
+Interval between attempts: 7 min
 ```
 
-Không dùng duration 5 phút của attempt cuối để báo người phát triển chỉ chờ 5 phút. Cũng không coi 20 phút là tổng công việc runner nếu có job song song hoặc chỉ retry một phần.
+Do not use the 5-minute duration of the final attempt to report that developers only waited 5 minutes. Nor should you treat 20 minutes as total runner work if jobs ran in parallel or only a partial retry occurred.
 
-Datadog Automatic Job Retries dùng classifier để yêu cầu retry qua CI provider và cần bật với các điều kiện tương ứng. Có thể nhận diện các job thuộc cơ chế này bằng `@ci.job.retry_reason:auto_retry`. [Tài liệu Automatic Job Retries](https://docs.datadoghq.com/continuous_integration/pipelines/automatic_retries/)
+Datadog Automatic Job Retries uses classifiers to request retries via the CI provider and requires enabling under matching conditions. Jobs belonging to this mechanism can be identified via `@ci.job.retry_reason:auto_retry`. [Automatic Job Retries Documentation](https://docs.datadoghq.com/continuous_integration/pipelines/automatic_retries/)
 
-Query tham chiếu:
+Reference query:
 
 ```text
 ci_level:job @ci.job.retry_reason:auto_retry
 ```
 
-Hành vi phụ thuộc provider. Tài liệu GitHub Actions nêu retry chờ workflow kết thúc và có thể rerun toàn bộ failed jobs cùng nhau, kể cả job không được phân loại retriable, do giới hạn API provider. Không mô tả cơ chế như thể luôn chỉ chạy đúng một job lỗi tạm thời. [Tài liệu GitHub Actions automatic retries](https://docs.datadoghq.com/continuous_integration/pipelines/automatic_retries/#github-actions-automatic-job-retries)
+Behavior depends on the provider. GitHub Actions documentation notes that retries wait for the workflow to finish and may rerun all failed jobs together, including jobs not classified as retriable, due to provider API constraints. Do not describe the mechanism as always rerunning only the single transient-failing job. [GitHub Actions Automatic Retries Documentation](https://docs.datadoghq.com/continuous_integration/pipelines/automatic_retries/#github-actions-automatic-job-retries)
 
-Retry thành công không tự chứng minh failure trước là flaky test hoặc không có defect. So sánh điều kiện giữa attempts: runner, dependency, cache, môi trường ngoài và artifact có thực sự giữ nguyên không?
+A passing retry does not prove the earlier failure was a flaky test or defect-free. Compare conditions between attempts: did runners, dependencies, cache, external environment, and artifacts truly stay the same?
 
-Trước bật retry, xác định giới hạn, side effect, quyền cần thiết và cách xem failure đầu. Tăng tỷ lệ xanh cuối cùng có thể đi cùng tăng tải queue hoặc trì hoãn phát hiện một vấn đề lặp lại.
+Before enabling retries, define limits, side effects, required permissions, and how initial failures remain visible. Increasing final green rate can come alongside higher queue load or delayed detection of a recurring problem.
 
-## 13. Tỷ lệ thất bại cần mẫu số và trạng thái rõ
+## 13. Failure Rates Require Clear Denominators and Statuses
 
-Một tỷ lệ pipeline error cần định nghĩa tập đếm. Có ít nhất ba câu hỏi:
+A pipeline error rate needs a defined counting set. There are at least three questions:
 
-- Bao nhiêu lượt yêu cầu gốc không đạt ngay lần đầu?
-- Bao nhiêu lượt vẫn không đạt sau chính sách retry?
-- Bao nhiêu execution/attempt được thu thập có trạng thái error?
+- How many initial requests failed on the first attempt?
+- How many requests still failed after retry policy?
+- How many collected executions/attempts had error status?
 
-Ví dụ tự dựng với 100 yêu cầu gốc, tất cả đã hoàn tất, không có canceled/skipped trong tập này:
+Fabricated example with 100 initial requests, all completed, with no canceled/skipped in this set:
 
 ```text
-Lần đầu:
+Initial attempt:
 80 success, 20 error.
 
-Sau đó:
-15 trong 20 yêu cầu được retry một lần và success.
-5 yêu cầu còn error cuối cùng.
+Afterward:
+15 of 20 requests retried once and succeeded.
+5 requests remained final error.
 ```
 
-Cách đếm:
+Counting methods:
 
-| Đại lượng | Cách tính trong ví dụ |
+| Metric | Calculation in Example |
 |---|---|
-| Failure lần đầu theo yêu cầu gốc | 20/100 = 20% |
-| Failure cuối theo yêu cầu gốc | 5/100 = 5% |
-| Error trên mọi attempt đã nêu | 20/115 ≈ 17,39% |
-| Số execution/attempt | 100 + 15 = 115 |
+| First-attempt failure by initial request | 20/100 = 20% |
+| Final failure by initial request | 5/100 = 5% |
+| Error across all stated attempts | 20/115 ≈ 17.39% |
+| Execution/attempt count | 100 + 15 = 115 |
 
-Cả ba tỷ lệ khác nhau mà không mâu thuẫn. Chúng nói về đơn vị và chính sách khác nhau.
+All three rates differ without contradiction. They speak to different units and policies.
 
-Khi có canceled, running, blocked hoặc skipped, quyết định cách trình bày từng trạng thái. Một run bị hủy vì commit mới có thể không là defect; một run bị hủy do chờ quá lâu có thể phản ánh trải nghiệm tệ. Không lặng lẽ gộp cả hai thành success hoặc error.
+When canceled, running, blocked, or skipped statuses exist, decide how to present each. A run canceled due to a newer commit may not be a defect; a run canceled after waiting too long can reflect a poor experience. Do not silently lump either into success or error.
 
-Nếu tính failure trên success + error đã hoàn tất, đồng thời báo số canceled/blocked/running ngoài mẫu số để người đọc biết phần bị loại. Không coi công thức đó luôn là cách mặc định của mọi view Datadog; cần đối chiếu số đếm và định nghĩa.
+If computing failure over completed success + error, report canceled/blocked/running counts outside the denominator so readers know what was excluded. Do not assume that formula is always the default of every Datadog view; verify counts and definitions.
 
-Một failure rate giảm cùng duration giảm có thể do fail-fast hoặc cancel run cũ làm tập quan sát đổi. Kiểm tra workload, chính sách và số kết quả dùng được trước khi gọi đó là cải thiện reliability.
-## 14. So sánh execution chậm hoặc lỗi với một mẫu phù hợp
+A dropping failure rate alongside dropping duration can result from fail-fast or auto-canceling old runs changing the observed set. Check workload, policy, and usable outcome counts before calling it a reliability improvement.
 
-Một phép so sánh hữu ích cần giữ đủ điều kiện để giải thích khác biệt. “Cùng tên pipeline” chưa bảo đảm cùng workload.
+## 14. Compare a Slow or Failed Execution with an Appropriate Sample
 
-Hồ sơ so sánh lab:
+A useful comparison preserves enough conditions to explain differences. "Same pipeline name" does not guarantee the same workload.
 
-| Điều kiện | Execution A | Execution B |
+Lab comparison profile:
+
+| Condition | Execution A | Execution B |
 |---|---|---|
-| Loại trigger | PR | PR |
-| Runner class | Linux lab cùng lớp | Linux lab cùng lớp |
-| Cấu hình workflow | Phiên bản được ghi | Có thay đổi nào không? |
-| Phạm vi công việc | Build và cùng tập test dự kiến | Có job mới hoặc job bị bỏ không? |
-| Cache | Trạng thái cần ghi | Có khác A không? |
-| Retry | Attempt đầu | Attempt đầu hay partial retry? |
-| Thời điểm | Ngoài giờ tải cao | Trong giờ tải cao? |
-| Kết quả | Success | Success/error theo nguồn |
+| Trigger type | PR | PR |
+| Runner class | Linux lab same class | Linux lab same class |
+| Workflow configuration | Recorded version | Any changes? |
+| Work scope | Build and same expected test set | Any new or skipped jobs? |
+| Cache | Status to record | Different from A? |
+| Retry | First attempt | First attempt or partial retry? |
+| Time of day | Off-peak | Peak load? |
+| Result | Success | Success/error per source |
 
-Bảng không yêu cầu hai execution phải hoàn toàn giống nhau. Nó giúp người đọc biết khác biệt nào cần xét trước khi quy mọi biến động cho commit.
+The table does not require two executions to be identical. It tells readers which differences to check before attributing every variance to the commit.
 
-Giả sử B chậm hơn A 8 phút, phần lệnh test không đổi nhưng queue trên đúng runner pool tăng 8 phút. Có thể ưu tiên điều tra queue. Chưa được kết luận code B làm test chậm chỉ vì nó là commit mới hơn.
+Suppose B is 8 minutes slower than A, test commands are unchanged, yet queuing on the exact runner pool rose by 8 minutes. You can prioritize investigating the queue. Do not conclude B's code slowed tests down simply because it is a newer commit.
 
-Nếu runtime tăng cùng lúc dependency image đổi, cache lạnh và runner đổi lớp, cần tách các giả thuyết. Một lần rollback đồng thời đảo cả ba không tự chứng minh yếu tố nào quyết định.
+If runtime rises at the same time a dependency image changes, cache goes cold, and runner class changes, separate the hypotheses. A single rollback reversing all three does not prove which factor was decisive.
 
-Bằng chứng nên gồm query/filter, cửa sổ, execution/attempt, mốc và nguồn log quan trọng. Dùng giả thuyết có điều kiện:
+Evidence should include query/filters, window, execution/attempt, milestones, and key log sources. Use conditional hypotheses:
 
 ```text
-Quan sát:
-Queue của lớp runner lab tăng, thời gian command trong tập so sánh chưa đổi rõ.
+Observation:
+Queue for the lab runner class increased; command times in the comparison set did not shift clearly.
 
-Giả thuyết:
-Capacity hoặc giới hạn concurrency của lớp runner là yếu tố cần kiểm tra.
+Hypothesis:
+Capacity or concurrency limits of the runner class are factors to check.
 
-Việc xác minh:
-Đối chiếu job đủ điều kiện chờ, runner phù hợp và chính sách concurrency
-trong cùng cửa sổ; kiểm tra metadata và mốc của nguồn.
+Verification:
+Cross-check eligible waiting jobs, available runners, and concurrency policies
+in the same window; verify source metadata and milestones.
 
-Chưa kết luận:
-Cần thêm bao nhiêu runner, hay mọi pipeline đều chịu cùng tác động.
+Inconclusive:
+How many runners to add, or whether all pipelines face the same impact.
 ```
 
-Không ghép log của attempt cuối với span của attempt đầu rồi coi đó là một chuỗi liên tục. Commit là ngữ cảnh quan trọng; execution và attempt vẫn phải được giữ rõ.
+Do not stitch logs from the final attempt onto spans from the first attempt and treat them as one continuous sequence. Commit is vital context; execution and attempt must still remain distinct.
 
-## 15. Ưu tiên cải thiện theo tác động lên mục tiêu
+## 15. Prioritize Improvements by Impact on Goals
 
-Một bảng ưu tiên nên phân biệt vấn đề và biện pháp:
+A priority table should distinguish problems from interventions:
 
-| Phát hiện được hỗ trợ | Hướng cải thiện cần đánh giá | Bằng chứng xác minh |
+| Supported Finding | Improvement Direction to Evaluate | Verification Evidence |
 |---|---|---|
-| Queue cao do runner label không khớp | Sửa yêu cầu hoặc tập runner đúng trách nhiệm | Job vào đúng pool, chờ giảm mà không sai môi trường |
-| Queue cao ở giờ cao điểm | Lập lịch, concurrency hoặc capacity phù hợp | Phân bố queue và tài nguyên trong cùng workload |
-| Dependency download nằm trên đường hoàn tất | Cache hoặc cách chuẩn bị có kiểm soát | Thời gian phần đó giảm, dependency đúng và failure không tăng |
-| Job chậm trên critical path | Tối ưu lệnh, dữ liệu hoặc chia việc phù hợp | Wall time thực giảm, critical path mới được hiểu |
-| Assertion lỗi ổn định | Sửa mã/test theo contract | Trường hợp lỗi đã biết được kiểm chứng, không chỉ rerun tới pass |
-| Môi trường lỗi lặp lại | Sửa image, quyền, dependency hoặc hạ tầng theo nguyên nhân | Failure cùng loại giảm và có bằng chứng nguồn |
-| Approval chờ do thiếu đầu mối | Làm rõ phân công và giờ phản hồi | Thời gian chờ giảm trong khi điều kiện phê duyệt vẫn được giữ |
+| High queue due to runner label mismatch | Fix job requirements or runner pool assignment | Jobs land in right pool, wait drops without wrong environment |
+| High queue during peak hours | Appropriate scheduling, concurrency, or capacity | Queue and resource distributions under matching workload |
+| Dependency download sits on completion path | Controlled caching or pre-warming | Segment duration drops, dependencies remain right, failures do not rise |
+| Slow job on critical path | Optimize commands, data, or appropriate sharding | Real wall time drops, new critical path understood |
+| Deterministic assertion error | Fix code/tests per contract | Known failure case verified, not just rerun until pass |
+| Recurring environment error | Fix image, permissions, dependencies, or infra per cause | Same error type drops with source evidence |
+| Approval waits due to unclear ownership | Clarify assignment and response hours | Wait time drops while approval conditions remain intact |
 
-Đây là các khả năng để thảo luận khi có bằng chứng, không phải danh sách thay đổi tự động phải áp dụng.
+These are options to discuss when evidence supports them, not a mandatory list of automatic changes.
 
-Một việc tiết kiệm nhiều job-phút nhưng ít wall time có thể vẫn đáng làm để giảm tài nguyên. Một việc giảm thời gian phản hồi có thể tăng nhu cầu đồng thời. Nêu cả mục tiêu và trade-off thay vì gọi chung “nhanh hơn”.
+An item saving many job-minutes but little wall time may still be worth doing to save resources. An item reducing feedback time might raise concurrency demand. State both the goal and trade-offs instead of saying generically "faster".
 
-Để đánh giá ưu tiên, ghi tần suất, số execution chịu tác động, mức ảnh hưởng, công sức và ràng buộc. Không lấy một execution cực chậm làm ước tính trực tiếp cho mọi pipeline trong tháng.
+To prioritize, record frequency, affected execution count, impact magnitude, effort, and constraints. Do not take one extreme slow execution as a direct estimate for every pipeline in the month.
 
-Chọn một thay đổi pilot để dễ đánh giá. Nếu buộc phải đổi nhiều yếu tố cùng lúc nhằm giảm gián đoạn, ghi rõ giới hạn tách hiệu quả; vẫn giữ baseline và bằng chứng sau thay đổi.
+Pick one pilot change for clean evaluation. If forced to change multiple factors simultaneously to reduce disruption, note limits in isolating effects; still keep baseline and post-change evidence.
 
-Điều kiện dừng hoặc điều chỉnh cũng cần rõ. Ví dụ cache làm tăng lỗi không tái lập hoặc tăng song song gây downstream quá tải là lý do xem lại phương án, dù median duration đang giảm.
+Stopping or adjustment criteria must also be clear. For example, caching that causes irreproducible errors or higher parallelism overloading downstream services is reason to revisit the approach, even if median duration drops.
 
-## 16. Xây view và monitor có thể dẫn tới hành động
+## 16. Build Actionable Views and Monitors
 
-Một view phục vụ đội CI nên kết nối số tổng với các execution phía sau:
+A view serving the CI team should link aggregate counts to the underlying executions:
 
-| Thành phần dự kiến | Mục đích |
+| Planned Component | Purpose |
 |---|---|
-| Số execution theo status | Biết tập dữ liệu và phần chưa có kết quả |
-| Phân bố thời gian đã định nghĩa | Phát hiện xu hướng và đuôi chậm |
-| Queue theo runner class/pipeline | Tách vấn đề tài nguyên và routing |
-| Approval wait riêng | Hiểu phần thuộc quy trình |
-| Job trên critical path | Chọn nơi tác động tới thời gian hoàn tất |
-| Failure theo nhóm đã xác minh | Tập trung vấn đề lặp lại |
-| Retry và first-attempt result | Không để final success che bất ổn |
-| Link execution/provider/log | Cho phép đọc lại bằng chứng |
+| Executions by status | Know dataset size and incomplete outcomes |
+| Defined duration distribution | Spot trends and slow tails |
+| Queue by runner class/pipeline | Separate resource and routing issues |
+| Separate approval wait | Understand process-owned intervals |
+| Jobs on critical path | Pick where completion time can be affected |
+| Failures by verified group | Focus on recurring issues |
+| Retries and first-attempt results | Prevent final success from hiding instability |
+| Execution/provider/log links | Allow reading underlying evidence |
 
-Đây là thiết kế báo cáo tự dựng; chỉ dùng field và phép tổng hợp thực sự có trong nguồn. Không vẽ một cột thiếu dữ liệu thành 0.
+This is a fabricated reporting design; use only fields and aggregations actually available in the source. Do not plot a field lacking data as 0.
 
-Datadog CI Pipeline monitors cho phép chọn mức event và đánh giá count, facet hoặc measure. Có thể dùng formulas để tính error rate từ số failed events và tổng events trong cùng scope. [Tài liệu CI/CD & Test Monitor](https://docs.datadoghq.com/monitors/types/ci/)
+Datadog CI Pipeline monitors allow choosing event levels and evaluating counts, facets, or measures. Formulas can compute error rate from failed events and total events in the same scope. [CI/CD & Test Monitor Documentation](https://docs.datadoghq.com/monitors/types/ci/)
 
-Khi tạo một monitor thật theo quy trình tổ chức, xác định rõ:
+When creating a real monitor per organizational process, specify clearly:
 
 ```text
 Scope:
 Repository / pipeline / branch / trigger / event level.
 
-Điều kiện:
-Ngưỡng gắn với hành động cần có; cửa sổ và số mẫu phù hợp.
+Condition:
+Threshold tied to actionable response; appropriate window and sample count.
 
-Người nhận:
-Đầu mối có khả năng đọc dữ liệu và xử lý.
+Recipients:
+Point of contact able to read data and act.
 
-Bằng chứng:
-Execution link, query và runbook cần dùng.
+Evidence:
+Execution link, query, and runbook to follow.
 
-Ngoại lệ:
-Canceled, partial retry, lịch approval, thiếu dữ liệu.
+Exceptions:
+Canceled runs, partial retries, approval schedules, missing data.
 ```
 
-Bài này chỉ thiết kế, không tạo monitor hoặc gửi notification.
+This lesson only covers design; it does not create monitors or send notifications.
 
-Một count failure tuyệt đối có thể tăng khi số run tăng dù tỷ lệ không đổi. Một tỷ lệ trên quá ít run có thể dao động lớn. Cần xem cả tần suất, mẫu số và hậu quả trước khi chọn điều kiện cảnh báo.
+An absolute failure count can rise when run volume increases even if the rate is unchanged. A rate over too few runs can swing wildly. Examine frequency, denominator, and consequences before selecting alert conditions.
 
-Không page người trực production cho mọi lỗi feature branch nếu tổ chức chưa xác định hành động khẩn cấp tương ứng. Người nhận cần biết đây là vấn đề CI, code hay luồng phát hành, cùng bước điều tra đầu.
+Do not page production on-call for every feature-branch failure unless the organization has defined a matching urgent action. Recipients need to know whether it is a CI, code, or release-flow issue, along with the first investigation step.
 
-Với default branch không có run mới, không kết luận pipeline khỏe chỉ vì không có error event. Có thể không có công việc, lịch thay đổi hoặc ingestion gặp vấn đề; chọn cách theo dõi phù hợp với kỳ vọng hoạt động.
+When a default branch has no new runs, do not conclude the pipeline is healthy merely because there are zero error events. There might be no work, a schedule change, or an ingestion problem; choose monitoring aligned with expected activity.
 
-## 17. Bài thực hành: một pipeline chậm, một failure và một retry
+## 17. Exercise: One Slow Pipeline, One Failure, and One Retry
 
-Bài thực hành có thể làm bằng bảng và bản nháp. Không cần chạy workflow hoặc gửi dữ liệu tới Datadog.
+This exercise can be done with tables and drafts. You do not need to run workflows or send data to Datadog.
 
-### 17.1. Phân tích thời gian của execution thành công
+### 17.1. Analyze Timing of a Successful Execution
 
-Dùng timeline:
+Use this timeline:
 
 ```text
-11:00 — Gửi yêu cầu.
-11:03 — Build bắt đầu.
-11:09 — Build hoàn tất.
-11:09–11:18 — Test A chạy.
-11:09–11:13 — Test B chờ runner.
-11:13–11:19 — Test B chạy.
-11:19–11:24 — Chờ phê duyệt.
-11:24–11:27 — Package chạy.
+11:00 — Request submitted.
+11:03 — Build starts.
+11:09 — Build completes.
+11:09–11:18 — Test A runs.
+11:09–11:13 — Test B waits for runner.
+11:13–11:19 — Test B runs.
+11:19–11:24 — Waiting for approval.
+11:24–11:27 — Package runs.
 ```
 
-Theo các giả định lab, không có khoảng khác hoặc retry:
+Under lab assumptions, with no other intervals or retries:
 
 ```text
-Thời gian từ yêu cầu tới kết quả = 27 phút.
-Đoạn test = max(9, 4 + 6) = 10 phút.
-Tổng job-time = 6 + 9 + 6 + 3 = 24 job-phút.
+Time from request to result = 27 min.
+Test segment = max(9, 4 + 6) = 10 min.
+Total job-time = 6 + 9 + 6 + 3 = 24 job-minutes.
 ```
 
-Đường B kéo dài thời điểm bắt đầu approval. Tuy vậy, nếu giảm queue B từ 4 xuống 0 mà A giữ 9, đoạn test thành 9 phút và chỉ tiết kiệm 1 phút cho kết quả cuối.
+Path B extends when approval starts. Yet reducing B's queue from 4 to 0 while A remains 9 makes the test segment 9 minutes and saves only 1 minute on the final outcome.
 
-Người học cần giải thích vì sao tiết kiệm 4 phút queue của một job không đồng nghĩa tiết kiệm 4 phút pipeline trong mô hình này.
+Learners should explain why saving 4 minutes of queue on one job does not equal saving 4 minutes on the pipeline in this model.
 
-### 17.2. Đưa ra giả thuyết queue
+### 17.2. Formulate a Queue Hypothesis
 
-Dữ kiện bổ sung:
+Additional facts:
 
 ```text
-Test B yêu cầu một lớp runner riêng.
-Trong cùng cửa sổ có nhiều job khác chờ lớp đó.
-Một pool runner khác đang rảnh nhưng chưa biết có đủ điều kiện cho Test B.
+Test B requires a dedicated runner class.
+In the same window, multiple other jobs wait on that class.
+Another runner pool is idle, but eligibility for Test B is unknown.
 ```
 
-Đề xuất dữ liệu cần kiểm tra: labels, yêu cầu hệ điều hành/tài nguyên, concurrency, runner sẵn sàng và thời điểm đủ dependency.
+Propose data to inspect: labels, OS/resource requirements, concurrency, available runners, and dependency readiness timestamps.
 
-Không tự kết luận pool rảnh có thể dùng ngay hoặc một con số cụ thể về capacity phải mua. Viết điều kiện cần đáp ứng trước khi thay đổi.
+Do not conclude the idle pool can be used immediately or specify an exact number of runners to buy. Write down the criteria that must be satisfied before making a change.
 
-### 17.3. Phân tích execution thất bại riêng
+### 17.3. Analyze a Separate Failed Execution
 
-Một execution khác cùng pipeline có dữ liệu lab:
+Another execution of the same pipeline has lab data:
 
 ```text
-12:00 — Yêu cầu run.
-12:02–12:05 — Build chạy và failure do không lấy được dependency.
-Test A / B — Không chạy vì điều kiện phía trước chưa đạt.
-Package — Không chạy.
+12:00 — Run requested.
+12:02–12:05 — Build runs and fails because dependencies could not be fetched.
+Test A / B — Did not run because prior condition was unmet.
+Package — Did not run.
 ```
 
-Thời gian tới failure là 5 phút. Nó ngắn hơn execution thành công 27 phút nhưng không có kết quả kiểm thử cần dùng.
+Time to failure is 5 minutes. It is shorter than the 27-minute successful execution, yet yields no usable test results.
 
-Hồ sơ điều tra cần gồm:
+The investigation record should contain:
 
-- Message và log liên quan tới dependency.
-- Mã/phiên bản, nguồn tải và tình trạng quyền/kết nối.
-- Job chưa chạy và lý do, thay vì gán assertion failure cho chúng.
-- Điều đã xác nhận và giả thuyết cần kiểm tra.
+- Messages and logs related to dependencies.
+- Package ID/version, download source, and permission/connectivity status.
+- Unexecuted jobs and reasons, instead of attributing assertion failures to them.
+- Confirmed facts and hypotheses to test.
 
-Nếu classifier gợi ý lỗi platform/dependencies, dùng nó làm hướng triage và đối chiếu nguồn; không bỏ qua cấu hình dependency hoặc thay đổi mã chỉ vì nhãn đó.
+If a classifier suggests a platform/dependencies error, use it for triage direction and verify at the source; do not ignore dependency configs or alter code purely because of that label.
 
-### 17.4. Theo dõi retry
+### 17.4. Track the Retry
 
-Giả sử sau xử lý điều kiện lab, một full retry được gửi lúc 12:15 và có kết quả đạt lúc 12:40.
+Suppose after resolving the lab condition, a full retry is submitted at 12:15 and passes at 12:40.
 
 ```text
-Attempt đầu: từ 12:00 tới 12:05 = 5 phút tới failure.
-Khoảng chờ retry: 12:05–12:15 = 10 phút.
-Attempt sau: từ 12:15 tới 12:40 = 25 phút tới success.
-Từ yêu cầu đầu tới kết quả đạt: 40 phút.
+First attempt: from 12:00 to 12:05 = 5 min to failure.
+Retry wait interval: 12:05–12:15 = 10 min.
+Second attempt: from 12:15 to 12:40 = 25 min to success.
+From initial request to passing outcome: 40 min.
 ```
 
-Người học cần giữ cả failure đầu và success sau. Không chỉ báo “pipeline đạt trong 25 phút” nếu câu hỏi là người phát triển đã chờ bao lâu từ yêu cầu đầu.
+Learners must preserve both the initial failure and subsequent success. Do not report only "pipeline passed in 25 minutes" if the question is how long developers waited from the initial request.
 
-Nếu retry chỉ một phần, không dùng mô hình full retry trên để tính mà không xem phạm vi job. Đọc lại ID/attempt và cách nguồn báo thời gian.
+If the retry is only partial, do not apply the full-retry model above without checking job scope. Re-read IDs/attempts and how the source reports timing.
 
-### 17.5. Viết bản đề xuất ngắn
+### 17.5. Write a Short Proposal
 
-Một sản phẩm bài tập phù hợp:
+An appropriate exercise deliverable:
 
 ```text
-Phát hiện:
-Có queue ở lớp runner riêng; phần queue B chỉ tác động một phần wall time
-do nhánh A chạy song song. Failure khác xảy ra khi lấy dependency.
+Findings:
+There is queuing on the dedicated runner class; B's queue only affects part of wall time
+because branch A runs in parallel. A separate failure occurred while fetching dependencies.
 
-Đề xuất 1:
-Xác minh routing/capacity/concurrency của lớp runner B.
-Đánh giá bằng queue cùng scope và thời gian hoàn tất, giữ cấu hình kiểm thử.
+Proposal 1:
+Verify routing/capacity/concurrency of Test B's runner class.
+Evaluate via queue in the same scope and completion time, holding test config constant.
 
-Đề xuất 2:
-Điều tra dependency failure theo log và điều kiện môi trường.
-Giữ kết quả đầu, retry và thời gian tới kết quả đạt trong báo cáo.
+Proposal 2:
+Investigate the dependency failure via logs and environment conditions.
+Keep first outcome, retries, and time-to-pass in reporting.
 
-Chưa đủ bằng chứng:
-Tăng capacity mọi pool; bỏ job test; gọi mọi failure là defect của commit mới.
+Insufficient evidence:
+Increasing capacity of every pool; dropping test jobs; calling every failure a defect of the new commit.
 ```
 
-Đây là đề xuất từ dữ liệu tự dựng, chưa phải thay đổi đã kiểm chứng. Người đọc cần thấy rõ bằng chứng nào tiếp theo sẽ quyết định phương án.
+This is a proposal from fabricated data, not a verified change. Readers need to see clearly which next evidence will decide the approach.
 
-## 18. Những lỗi phân tích thường gặp
+## 18. Common Analysis Pitfalls
 
-| Nhầm lẫn | Cách xử lý phù hợp |
+| Pitfall | Appropriate Handling |
 |---|---|
-| Mọi khoảng chưa chạy lệnh đều là queue | Phân biệt dependency, runner, approval và chuẩn bị theo nguồn |
-| Tổng job duration bằng pipeline wall time | Dựng đồ thị và tính overlap |
-| Giảm job dài nhất bao nhiêu thì pipeline giảm bấy nhiêu | Xem critical path và nhánh cạnh tranh |
-| p95 tổng bằng tổng các p95 thành phần | Tính tổng ở từng execution rồi mới lấy phân bố |
-| Mean duration giảm là pipeline tốt hơn | Kiểm tra status, fail-fast, retry, workload và kết quả dùng được |
-| Không có queue field nghĩa là queue bằng 0 | Xác minh hỗ trợ provider và coverage |
-| Exit code khác 0 là root cause đầy đủ | Truy ngược lỗi thực và các điều kiện liên quan |
-| Job skipped/canceled đều là lỗi độc lập | Đọc dependency và chính sách hủy/bỏ qua |
-| Nhãn classifier chứng minh ai phải chịu lỗi | Đối chiếu log, cấu hình và cơ chế trước khi giao việc |
-| Retry pass chứng minh failure đầu không đáng sửa | Theo dõi điều kiện, công việc thêm và mức lặp lại |
-| Cùng commit là cùng execution | Giữ run ID, attempt, trigger và scope |
-| Error rate chỉ có một mẫu số đúng cho mọi mục tiêu | Ghi rõ yêu cầu gốc, final result hay mọi attempt |
-| Thêm runner luôn sửa được thời gian chờ | Kiểm tra label, concurrency, dependency và approval |
-| Cache hit cao chứng minh pipeline đúng và nhanh | Kiểm tra dữ liệu cache, key và kết quả thực thi |
+| Every interval before commands run is queue | Distinguish dependencies, runners, approvals, and prep per source |
+| Total job duration equals pipeline wall time | Construct the graph and account for overlap |
+| Reducing the longest job always reduces the pipeline equally | Check critical path and competing branches |
+| Total p95 equals sum of component p95s | Sum per execution first, then take the distribution |
+| Lower mean duration means a better pipeline | Check status, fail-fast, retries, workload, and usable outcomes |
+| Missing queue field means queue equals 0 | Verify provider support and coverage |
+| Non-zero exit code is a complete root cause | Trace back to the actual error and related conditions |
+| Skipped/canceled jobs are independent errors | Read dependencies and skip/cancel policies |
+| Classifier label proves who is at fault | Verify logs, configs, and mechanism before assigning work |
+| Retry pass proves initial failure is not worth fixing | Track conditions, extra work, and recurrence rate |
+| Same commit means same execution | Preserve run ID, attempt, trigger, and scope |
+| Error rate has one universal denominator for all goals | State initial requests, final outcomes, or all attempts clearly |
+| Adding runners always fixes wait time | Check labels, concurrency, dependencies, and approvals |
+| High cache hit proves pipeline is right and fast | Check cached data, keys, and execution correctness |
 
-Khi không giải thích được một số liệu, quay lại đối tượng và định nghĩa trước khi chỉnh dashboard. Một phép tổng hợp đúng cú pháp vẫn có thể trả lời sai câu hỏi.
+When a metric cannot be explained, revisit the target and definition before editing dashboards. A syntactically valid aggregation can still answer the wrong question.
 
-## 19. Mẫu bàn giao và tiêu chí hoàn thành
+## 19. Handover Template and Completion Criteria
 
-Mẫu tự dựng để đọc và điền:
+Fabricated template to read and fill in:
 
 ```text
 Repository / pipeline / branch / trigger:
 Provider / runner class:
-Cửa sổ, ngày và timezone:
+Window, date, and timezone:
 Execution / attempt / commit:
-Coverage và phần dữ liệu thiếu:
+Coverage and missing data:
 
-Mục tiêu:
-Mốc đầu và mốc kết thúc:
-Định nghĩa thời gian phản hồi:
-Queue / execution / approval / khoảng khác theo nguồn:
-Đồ thị job và critical path:
-Tổng job-time / thời gian trôi qua:
-Giới hạn overlap hoặc chưa phân loại:
+Goal:
+Start and end milestones:
+Feedback time definition:
+Queue / execution / approval / other intervals per source:
+Job graph and critical path:
+Total job-time / elapsed time:
+Overlap or unclassified limitations:
 
-Status và failure có tác dụng quyết định:
-Job bị skipped / canceled / blocked và lý do:
+Status and determining failure:
+Skipped / canceled / blocked jobs and reasons:
 Error message / provider info / classifier:
-Log và bằng chứng liên quan:
-Retry: cơ chế, phạm vi, kết quả và thời gian chờ:
-Mẫu số cho từng tỷ lệ:
+Related logs and evidence:
+Retry: mechanism, scope, outcome, and wait interval:
+Denominator for each rate:
 
-So sánh baseline:
-Giả thuyết và bằng chứng cần kiểm tra:
-Thay đổi pilot:
-Owner / mốc xem lại:
-Điều kiện chấp nhận và điều kiện dừng:
-Wall time, reliability, tài nguyên cần đọc lại:
+Baseline comparison:
+Hypotheses and evidence to verify:
+Pilot change:
+Owner / review milestone:
+Acceptance and stopping criteria:
+Wall time, reliability, and resources to re-read:
 ```
 
-Người học hoàn thành bài khi có thể dựng timeline từ mốc thực, phân biệt các loại chờ và chọn đúng nơi cải thiện thời gian hoàn tất. Với failure, cần truy được job liên quan, giữ khác biệt giữa lỗi, hủy và bỏ qua, rồi giải thích retry ảnh hưởng thế nào tới thời gian và mẫu số.
+Learners complete the lesson when they can build a timeline from actual milestones, distinguish types of waiting, and select the right place to improve completion time. For failures, they must trace the relevant job, preserve distinctions among error, canceled, and skipped, and explain how retries affect timing and denominators.
 
-Datadog giúp nối xu hướng với execution, job, log và nguồn quan sát liên quan. Giá trị của phân tích nằm ở việc biến dữ liệu đó thành giả thuyết rõ, cải thiện có mục tiêu và bằng chứng đủ để biết pipeline đã tốt hơn ở khía cạnh nào.
+Datadog helps connect trends to executions, jobs, logs, and related observation sources. The value of analysis lies in turning that data into clear hypotheses, targeted improvements, and sufficient evidence to know in which aspect the pipeline improved.

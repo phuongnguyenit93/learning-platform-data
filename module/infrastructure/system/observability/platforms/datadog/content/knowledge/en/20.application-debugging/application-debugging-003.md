@@ -1,36 +1,36 @@
-# Liên kết lỗi với logs, traces, RUM và source code
+# Correlating Errors With Logs, Traces, RUM, and Source Code
 
-Một lỗi trên giao diện có thể bắt nguồn từ code frontend, một request backend, dependency phía sau hoặc cách xử lý response. Để điều tra, cần nối những bằng chứng cụ thể thay vì ghép các màn hình chỉ vì chúng cùng xuất hiện gần thời điểm sự cố.
+A UI error can originate from frontend code, a backend request, a downstream dependency, or response handling logic. To investigate, you need to link concrete evidence rather than stitching together screens merely because they appeared around the same incident timestamp.
 
-Bài học thuộc chương **Gỡ lỗi ứng dụng** của module Datadog. Bạn sẽ đi từ một error event hoặc Error Tracking issue tới logs, distributed trace, trải nghiệm người dùng trong RUM và source code của đúng bản phát hành.
+This lesson belongs to the **Application Debugging** chapter of the Datadog module. You will trace from an error event or Error Tracking issue to logs, distributed traces, user experience in RUM, and source code from the exact release.
 
-Mục tiêu là tạo một chuỗi bằng chứng có thể kiểm tra: người dùng gặp gì, request nào liên quan, backend chạy qua đâu, lỗi được ghi ở bước nào và dòng code nào của artifact đang chạy cần được xem xét.
+The goal is to build a verifiable chain of evidence: what the user experienced, which request was involved, where the backend executed, at which step the error was logged, and which code lines of the running artifact need review.
 
-## 1. Mỗi tín hiệu trả lời một phần câu hỏi
+## 1. Each Signal Answers Part of the Question
 
-| Tín hiệu | Câu hỏi chính |
+| Signal | Primary Question |
 | --- | --- |
-| Error Tracking | Những lỗi tương tự nào đang lặp lại và cần ưu tiên? |
-| RUM | Người dùng ở view/action nào và request phía browser diễn ra thế nào? |
-| Trace | Một lần thực thi đi qua service/dependency nào? |
-| Logs | Ứng dụng ghi nhận điều kiện, kết quả hoặc exception nào? |
-| Source code | Code nào của đúng build/commit tạo ra hành vi cần điều tra? |
+| Error Tracking | Which similar errors are recurring and need prioritization? |
+| RUM | Which view/action was the user on, and how did the browser request behave? |
+| Trace | Which services/dependencies did a single execution traverse? |
+| Logs | Which conditions, results, or exceptions did the application record? |
+| Source code | Which code from the exact build/commit produced the behavior under investigation? |
 
-Error Tracking gom các lỗi tương tự thành issue và hỗ trợ ưu tiên điều tra. Các khả năng hiển thị bổ sung phụ thuộc nguồn lỗi như RUM, Logs hoặc APM. [Nguồn: Error Tracking](https://docs.datadoghq.com/error_tracking/).
+Error Tracking groups similar errors into issues and supports investigation prioritization. Additional visibility capabilities depend on the error source such as RUM, Logs, or APM. [Source: Error Tracking](https://docs.datadoghq.com/error_tracking/).
 
-Một issue không phải một request. Nó có thể chứa nhiều occurrences qua thời gian. Khi cần nối logs hoặc trace, chọn một occurrence/sample cụ thể trước.
+An issue is not a single request. It can contain many occurrences over time. When correlating logs or traces, select a specific occurrence/sample first.
 
-Ngược lại, một trace có thể có nhiều error spans hoặc nhiều logs lỗi. Đếm số log lỗi không tự bằng số người dùng bị ảnh hưởng hoặc số giao dịch thất bại.
+Conversely, a single trace can contain multiple error spans or multiple error logs. Counting error logs does not automatically equal the number of affected users or failed transactions.
 
-## 2. Vẽ chuỗi liên kết trước khi tìm dữ liệu
+## 2. Map the Correlation Chain Before Searching Data
 
-Một đường điều tra checkout có thể là:
+A checkout investigation path might look like:
 
 ```text
-Error occurrence trong RUM
+Error occurrence in RUM
        |
        v
-Session / view / action liên quan
+Related session / view / action
        |
        v
 Resource: POST /checkout
@@ -39,93 +39,93 @@ Resource: POST /checkout
        v
 Backend trace: checkout-api -> payment-api
        |
-       +--> log của span/request lỗi
+       +--> log of the failing span/request
        |
-       +--> stack frame -> source code đúng commit
+       +--> stack frame -> source code at exact commit
 
 Frontend stack frame
        |
-       +--> source map -> file/line gốc
+       +--> source map -> original file/line
        |
-       +--> repository context của frontend build
+       +--> repository context of frontend build
 ```
 
-Không phải mọi error event đều có tất cả liên kết trên. Ví dụ, lỗi JavaScript xảy ra trước khi gửi request có thể không có backend trace; một lỗi batch backend có thể không liên quan đến RUM.
+Not every error event will have all of the links above. For instance, a JavaScript error occurring before sending a request will have no backend trace; a backend batch error may have no relation to RUM.
 
-Mỗi cạnh cần một kiểu bằng chứng:
+Each edge requires a specific type of evidence:
 
-| Cạnh | Bằng chứng mạnh |
+| Edge | Strong Evidence |
 | --- | --- |
-| RUM resource → trace | Trace context/ID được integration nhận diện |
-| Trace → log | Trace ID và context của log |
-| Error → code | Stack frame, artifact và metadata đúng build |
-| Error occurrence → RUM view | Session/view/action context của event |
-| Hai symptoms → cùng sự cố nghiệp vụ | Chuỗi request đã xác nhận và ngữ cảnh liên quan |
+| RUM resource → trace | Trace context/ID recognized by the integration |
+| Trace → log | Trace ID and log context |
+| Error → code | Stack frame, artifact, and exact build metadata |
+| Error occurrence → RUM view | Session/view/action context of the event |
+| Two symptoms → same business incident | Confirmed request chain and related context |
 
-“Cùng host” hoặc “cách nhau vài giây” là gợi ý để tìm tiếp. Chúng yếu hơn định danh của cùng lần thực thi.
+"Same host" or "within a few seconds" are hints for further searching. They are weaker than identifiers from the same execution.
 
-## 3. Issue grouping khác với correlation theo request
+## 3. Issue Grouping Differs From Request Correlation
 
-Error Tracking tạo fingerprint từ các đặc điểm lỗi như type, message và stack, rồi gom lỗi có fingerprint tương ứng thành issue. Explorer có thể hợp nhất việc xem nguồn lỗi RUM, Logs và APM, nhưng điều đó không biến mọi symptoms xuyên nhiều service thành cùng một execution. [Nguồn: Error Tracking Explorer](https://docs.datadoghq.com/error_tracking/explorer/).
+Error Tracking generates fingerprints from error characteristics such as type, message, and stack, and groups matching errors into issues. Explorer can unify viewing RUM, Logs, and APM error sources, but that does not turn every symptom across multiple services into the same execution. [Source: Error Tracking Explorer](https://docs.datadoghq.com/error_tracking/explorer/).
 
-Một sự cố thanh toán có thể tạo:
+A single payment failure can produce:
 
-- Exception trong payment-api.
-- Log lỗi tại checkout-api.
-- HTTP 500 mà browser nhận được.
-- Một JavaScript Error do frontend ghi nhận để báo thao tác thất bại.
+- An exception in `payment-api`.
+- An error log in `checkout-api`.
+- An HTTP 500 received by the browser.
+- A JavaScript Error recorded by the frontend to report the failed operation.
 
-Các bản ghi có thể khác type, stack và service. Không ép chúng chung fingerprint chỉ để danh sách issue trông gọn hơn.
+Those records may differ in type, stack, and service. Do not force them onto the same fingerprint just to make the issue list look tidier.
 
-Khi xem một issue, ghi rõ:
+When inspecting an issue, note clearly:
 
 ```text
 Issue:
-Nguồn error sample:
-Occurrence được chọn:
-Thời điểm:
+Error sample source:
+Selected occurrence:
+Timestamp:
 Service / env / version:
 Error type / message:
-Stack frame có ý nghĩa:
-Các IDs/context sẵn có:
+Meaningful stack frame:
+Available IDs/context:
 ```
 
-Nếu không có sample chi tiết, kiểm tra data collection và retention trước khi suy rằng issue “không có nguyên nhân”. Dữ liệu tổng hợp về issue và một sample đầy đủ có thể có điều kiện khả dụng khác nhau.
+If no detailed sample is available, inspect data collection and retention before assuming the issue "has no cause." Issue summaries and full samples can have different availability conditions.
 
-## 4. Chuẩn bị metadata nhất quán nhưng không gán sai service
+## 4. Keep Metadata Consistent Without Mislabeling Services
 
-Một hệ thống có thể dùng:
+A system might use:
 
-| Thành phần | Service | Version minh họa |
+| Component | Service | Illustrative Version |
 | --- | --- | --- |
-| Frontend web | checkout-web | web-v14 |
-| API nhận checkout | checkout-api | api-v28 |
-| Dependency payment | payment-api | payment-v9 |
+| Web frontend | `checkout-web` | `web-v14` |
+| Checkout API | `checkout-api` | `api-v28` |
+| Payment dependency | `payment-api` | `payment-v9` |
 
-Environment `lab` có thể giống nhau, nhưng service và version của từng thành phần không cần giống nhau. Không gán `checkout-web` cho backend chỉ để bộ lọc dễ dùng.
+The `lab` environment can be shared, while each component's `service` and `version` do not need to match. Do not label the backend `checkout-web` just to make filters convenient.
 
-Đối với source code, mỗi build cần ánh xạ về repository và commit của chính nó. `version` có thể là release label; không mặc định label đó chính là Git SHA.
+For source code, each build must map to its own repository and commit. `version` can be a release label; do not assume that label is literally the Git SHA.
 
-Một mã lab có kiểm soát có thể được đưa vào các tín hiệu:
+A controlled lab marker can be attached across signals:
 
 ```text
 lab_case = application-debugging-003
 lab_run_id = run-a
 ```
 
-Đây là dữ liệu bổ sung của bài thử, không phải trường correlation tự động của Datadog. Ứng dụng cần gắn hoặc truyền nó đúng theo thiết kế.
+This is supplementary test data, not an automatic Datadog correlation field. The application must attach or propagate it as designed.
 
-Không dùng mã lab thay Trace ID. Mã run giúp khoanh tập thử; Trace ID giúp nhận diện một lần thực thi đã được tracing instrument.
+Do not use a lab ID in place of a Trace ID. A run ID scopes the test batch; a Trace ID identifies a single traced execution.
 
-## 5. Đảm bảo lỗi có dữ liệu phù hợp để điều tra
+## 5. Ensure Errors Carry Sufficient Data for Investigation
 
-Một dòng message “request failed” chưa chắc có đủ stack và context cho Error Tracking.
+A single message line saying `"request failed"` likely lacks enough stack and context for Error Tracking.
 
-Datadog có yêu cầu theo từng nguồn. Với APM, troubleshooting nêu các trường `error.type`, `error.message`, `error.stack`; với RUM, nguồn lỗi và stack cũng quyết định error có được Error Tracking xử lý hay không. Lỗi nguồn `network` không tự được xử lý như một JavaScript error có stack. [Nguồn: Error Tracking Troubleshooting](https://docs.datadoghq.com/error_tracking/troubleshooting/).
+Datadog has per-source requirements. For APM, troubleshooting specifies fields like `error.type`, `error.message`, and `error.stack`; for RUM, error source and stack also determine whether Error Tracking processes the error. A `network` source error is not automatically processed like a JavaScript error with a stack. [Source: Error Tracking Troubleshooting](https://docs.datadoghq.com/error_tracking/troubleshooting/).
 
-Với error logs, cần kiểm tra service, mức severity và các error attributes đúng schema; `error.kind` và `error.stack` có vai trò trong dữ liệu log lỗi. [Nguồn: Track Backend Error Logs](https://docs.datadoghq.com/error_tracking/backend/logs/).
+For error logs, check `service`, severity level, and schema-compliant error attributes; `error.kind` and `error.stack` play key roles in error log data. [Source: Track Backend Error Logs](https://docs.datadoghq.com/error_tracking/backend/logs/).
 
-Một JSON log minh họa:
+Illustrative JSON log:
 
 ```json
 {
@@ -134,8 +134,8 @@ Một JSON log minh họa:
   "version": "api-v28",
   "status": "error",
   "message": "Checkout failed after payment call",
-  "dd.trace_id": "<TRACE_ID_DO_TRACER_TAO>",
-  "dd.span_id": "<SPAN_ID_DANG_ACTIVE>",
+  "dd.trace_id": "<TRACE_ID_GENERATED_BY_TRACER>",
+  "dd.span_id": "<ACTIVE_SPAN_ID>",
   "error": {
     "kind": "PaymentFailure",
     "message": "Simulated payment dependency failure",
@@ -146,49 +146,49 @@ Một JSON log minh họa:
 }
 ```
 
-Các IDs và tên file/line trong ví dụ là minh họa cấu trúc. Khi kiểm chứng, dùng event do ứng dụng thật tạo và giữ định danh dưới dạng chuỗi.
+The IDs and filenames/lines in the example illustrate structure. When verifying, use events produced by the actual application and keep identifiers as strings.
 
-Không chỉ nối thêm chữ “error” vào message rồi kỳ vọng hệ thống tự khôi phục stack, active context hoặc dữ liệu đã mất.
+Do not just prepend the word "error" to a message and expect the system to recover missing stacks, active context, or lost attributes.
 
-## 6. Đi từ error log tới trace
+## 6. Going From Error Log to Trace
 
-Log cần được ghi trong active tracing context hoặc được bổ sung correlation qua cơ chế SDK hỗ trợ. Các trường phải được encoder xuất và pipeline parse đúng.
+Logs must be emitted within an active tracing context or enriched with correlation via a supported SDK mechanism. Fields must be written by the encoder and parsed properly by the pipeline.
 
-Datadog dùng trace/span IDs cùng các trường service/env/version để hỗ trợ logs–traces correlation. Một log có Trace ID vẫn có thể trỏ tới trace không ingest hoặc không được giữ. [Nguồn: Connect Logs and Traces](https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/).
+Datadog uses trace/span IDs along with `service`/`env`/`version` fields to support logs–traces correlation. A log carrying a Trace ID may still point to a trace that was not ingested or retained. [Source: Connect Logs and Traces](https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/).
 
-Quy trình kiểm tra:
+Verification workflow:
 
-1. Tìm log lỗi của đúng service, environment, run và thời gian.
-2. Mở event để xác nhận Trace ID đã được nhận diện.
-3. Dùng liên kết mở trace.
-4. Kiểm tra resource, version, thời gian và service chain.
-5. Chọn span liên quan tới log, thay vì chỉ đọc root span.
+1. Find the error log for the right `service`, `env`, run, and timeframe.
+2. Open the event to confirm the Trace ID was recognized.
+3. Follow the link to open the trace.
+4. Inspect resources, versions, timings, and the service chain.
+5. Select the span related to the log rather than reading only the root span.
 
-Nếu cần tìm log khác của cùng execution, dùng Trace ID đã xác nhận. Khi xem Logs trong trace panel, phân biệt chế độ Trace ID với chế độ host/container/pod trong cùng khoảng thời gian. [Nguồn: Correlated Logs in the Trace Panel](https://docs.datadoghq.com/tracing/troubleshooting/correlated-logs-not-showing-up-in-the-trace-id-panel/).
+To find other logs from the same execution, use the confirmed Trace ID. When viewing Logs in the trace panel, distinguish Trace ID mode from host/container/pod mode over the same timeframe. [Source: Correlated Logs in the Trace Panel](https://docs.datadoghq.com/tracing/troubleshooting/correlated-logs-not-showing-up-in-the-trace-id-panel/).
 
-Một log trên cùng host có thể thuộc request khác. Một log cùng Trace ID nhưng khác Span ID có thể thuộc bước khác trong cùng trace và vẫn hữu ích.
+A log on the same host may belong to a different request. A log with the same Trace ID but a different Span ID may belong to another step in the same trace and remain useful.
 
-## 7. Đi từ RUM tới backend qua đúng resource
+## 7. Going From RUM to Backend via the Right Resource
 
-RUM giúp nhìn lỗi trong bối cảnh view, action và resource request. Với request cần correlation, Browser SDK phải được cấu hình URL tracing phù hợp; backend cần instrumentation và tiếp nhận distributed context. [Nguồn: Connect RUM and Traces](https://docs.datadoghq.com/tracing/other_telemetry/rum/).
+RUM lets you inspect errors in the context of views, actions, and resource requests. For requests needing correlation, the Browser SDK must be configured with appropriate URL tracing; the backend must be instrumented and accept distributed context. [Source: Connect RUM and Traces](https://docs.datadoghq.com/tracing/other_telemetry/rum/).
 
-Một quy trình:
+A workflow:
 
-1. Chọn error occurrence trong RUM.
-2. Xem session/view/action gắn với event.
-3. Tìm resource request phù hợp về URL, method, thời gian và ngữ cảnh.
-4. Mở backend trace từ resource có correlation.
-5. Xác nhận backend nhận đúng request mục tiêu.
+1. Select the error occurrence in RUM.
+2. View the session/view/action attached to the event.
+3. Locate the resource request matching the URL, method, timestamp, and context.
+4. Open the backend trace from the correlated resource.
+5. Confirm the backend received the exact target request.
 
-Session ID hoặc View ID không phải định danh của một HTTP request. Một view có thể gửi nhiều requests giống URL, kể cả retries hoặc polling.
+A Session ID or View ID is not an identifier for a single HTTP request. One view can send many requests to the same URL, including retries or polling.
 
-Cũng không mặc định error JavaScript tùy chỉnh trực tiếp mang Trace ID của request vừa kết thúc. Có thể cần đi qua resource và dùng các bằng chứng bổ sung của ứng dụng.
+Also do not assume a custom JavaScript error directly carries the Trace ID of a just-finished request. You may need to pivot through the resource and use additional application-level evidence.
 
-Ví dụ phản chứng: browser có TypeError do đọc một thuộc tính chưa tồn tại trước khi gọi API. Khi đó, không tìm thấy backend trace cho lỗi này là điều có thể đúng, chứ chưa chứng minh integration hỏng.
+Counterexample: the browser hits a `TypeError` reading an undefined property before calling the API. In that case, finding no backend trace for the error may be expected behavior rather than a broken integration.
 
-## 8. Bài lab frontend ghi nhận lỗi có stack
+## 8. Frontend Lab Recording Errors With a Stack
 
-Giả định trang lab đã cài Browser RUM SDK, đã cấu hình tracing cho `https://api.lab.example` và backend có endpoint lỗi thử nghiệm. Đoạn sau minh họa một lỗi được ghi nhận thủ công:
+Assume the lab page has the Browser RUM SDK installed, tracing configured for `https://api.lab.example`, and a backend test failure endpoint. The following snippet illustrates a manually recorded error:
 
 ```javascript
 import { datadogRum } from '@datadog/browser-rum';
@@ -223,28 +223,28 @@ async function runCheckoutLab() {
 }
 ```
 
-API `addError` hỗ trợ thêm context cho error event; context giúp khoanh phép thử, còn RUM context cung cấp view/session liên quan. [Nguồn: Browser RUM Advanced Configuration](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/advanced_configuration/).
+The `addError` API supports attaching context to the error event; custom context scopes the test while RUM context provides the linked view/session. [Source: Browser RUM Advanced Configuration](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/advanced_configuration/).
 
-Các điều kiện của lab cần được chuẩn bị:
+Lab prerequisites to prepare:
 
-- Endpoint có hành vi lỗi đã biết và không tạo tác dụng phụ thật.
-- CORS chấp nhận request cùng các headers cần thiết của phép thử.
-- Backend tiếp nhận mã run nếu muốn gắn nó vào log/span.
-- RUM resource được thu và có distributed tracing context.
-- Lỗi được phát sinh sau khi SDK khởi tạo.
+- The endpoint has known failure behavior and causes no real side effects.
+- CORS permits the request and required test headers.
+- The backend accepts the run ID if you want it recorded in logs/spans.
+- The RUM resource is collected and carries distributed tracing context.
+- The error occurs after SDK initialization.
 
-Ví dụ cố ý tạo một JavaScript Error khi response không thành công. Nó không có nghĩa mọi HTTP 500 tự biến thành một Error Tracking issue có stack.
+The example deliberately creates a JavaScript Error when the response fails. It does not mean every HTTP 500 automatically turns into a RUM Error Tracking issue with a stack.
 
-Trong ứng dụng thật, định nghĩa rõ khi nào cần báo một lỗi đã được xử lý, tránh ghi lặp cùng error bằng nhiều đường ngoài chủ đích.
+In real applications, define clearly when handled errors should be reported to avoid unintentionally recording the same error through multiple paths.
 
-## 9. Từ stack trace tới code của đúng build
+## 9. From Stack Trace to Code of the Exact Build
 
-Source Code Integration giúp liên kết telemetry và stack frames với repository, source snippets và context links. [Nguồn: Source Code Integration](https://docs.datadoghq.com/source_code/).
+Source Code Integration links telemetry and stack frames to repositories, source snippets, and context links. [Source: Source Code Integration](https://docs.datadoghq.com/source_code/).
 
-Để mở đúng code, cần ít nhất một ánh xạ đáng tin cậy giữa:
+Opening the right code requires at least a reliable mapping across:
 
 ```text
-Telemetry của version đang chạy
+Telemetry of the running version
         |
         v
 Artifact/build
@@ -253,216 +253,216 @@ Artifact/build
 Repository + commit
         |
         v
-File path + line/column của frame
+File path + frame line/column
 ```
 
-Datadog có thể đọc Git metadata từ build artifacts và gắn các tags như `git.commit.sha`, `git.repository_url` lên spans theo hướng dẫn SDK. [Nguồn: Service Mapping for Source Code Integration](https://docs.datadoghq.com/source_code/service-mapping/).
+Datadog can read Git metadata from build artifacts and attach tags like `git.commit.sha` and `git.repository_url` to spans per SDK guidance. [Source: Service Mapping for Source Code Integration](https://docs.datadoghq.com/source_code/service-mapping/).
 
-Khi mở code, xác nhận commit tương ứng với version tạo event. Không dùng nhánh mặc định hiện tại để giải thích một lỗi từ bản phát hành cũ nếu code đã thay đổi.
+When opening code, confirm the commit corresponds to the version that emitted the event. Do not use the current default branch to explain an error from an older release if the code has changed.
 
-Một backend exception có thể được throw lại hoặc wrap qua nhiều lớp. Frame ứng dụng đầu tiên là điểm bắt đầu điều tra, không luôn là dòng tạo ra nguyên nhân gốc.
+A backend exception may be rethrown or wrapped across layers. The first application frame is an investigation starting point, not always the line that created the root cause.
 
-Nếu source link không xuất hiện, phân biệt thiếu repository mapping, thiếu commit, path không khớp, quyền repository hoặc artifact chưa có metadata. Việc trace đã nối được không tự chứng minh Source Code Integration đã hoàn tất.
+If source links do not appear, distinguish among missing repository mapping, missing commit, mismatched path, repository permissions, or artifacts lacking metadata. Having connected traces does not prove Source Code Integration is complete.
 
-## 10. JavaScript minified cần source map phù hợp
+## 10. Minified JavaScript Needs Matching Source Maps
 
-Frontend production thường dùng bundle được minify. Stack frame như một dòng trong `app.abc123.js` khó đọc nếu không ánh xạ về source gốc.
+Production frontends typically serve minified bundles. A stack frame pointing to a line in `app.abc123.js` is hard to read without mapping back to original source.
 
-Source maps giúp unminify stack traces thành file/line/code gốc; việc liên kết repository lại là một lớp bổ sung. [Nguồn: Upload JavaScript Source Maps](https://docs.datadoghq.com/real_user_monitoring/guide/upload-javascript-source-maps/).
+Source maps unminify stack traces to original files/lines/code; repository linking is an additional layer. [Source: Upload JavaScript Source Maps](https://docs.datadoghq.com/real_user_monitoring/guide/upload-javascript-source-maps/).
 
-Tài liệu hiện tại có hai phương pháp matching:
+Current documentation covers two matching methods:
 
-| Phương pháp | Điều kiện cần kiểm tra |
+| Method | Prerequisites to Check |
 | --- | --- |
-| Debug ID | Bundle và source map cùng Debug ID, SDK hỗ trợ |
-| Service + version | Đúng service/version của events và đường dẫn bundle |
+| Debug ID | Bundle and source map share the same Debug ID; SDK supports it |
+| Service + version | Exact event `service`/`version` and bundle path |
 
-Debug ID được tài liệu khuyến nghị, với yêu cầu SDK tương ứng; Browser RUM cần 7.6.0+ hoặc Browser Logs cần 7.10.0+ cho cách matching được mô tả. [Nguồn: Debug ID source map matching](https://docs.datadoghq.com/real_user_monitoring/guide/upload-javascript-source-maps/#debug-id-recommended).
+Debug ID is recommended by documentation, with corresponding SDK requirements; Browser RUM requires 7.6.0+ or Browser Logs requires 7.10.0+ for the documented matching behavior. [Source: Debug ID source map matching](https://docs.datadoghq.com/real_user_monitoring/guide/upload-javascript-source-maps/#debug-id-recommended).
 
-Ví dụ các lệnh CI dự kiến cho phương pháp Debug ID:
+Example expected CI commands for the Debug ID method:
 
 ```bash
 datadog-ci sourcemaps inject ./dist
 datadog-ci sourcemaps upload ./dist --debug-id
 ```
 
-Đây là ví dụ cấu hình pipeline, không phải thao tác cần chạy khi đang đọc một incident. Công đoạn inject sửa artifacts; phải triển khai đúng bộ artifacts đã được xử lý và tính các byte-dependent artifacts ở đúng thứ tự build.
+These are pipeline configuration examples, not commands to run while reading an incident. The inject step modifies artifacts; you must deploy the processed artifacts and compute byte-dependent artifacts in the right build order.
 
-Không kết hợp cờ `--debug-id` với các cờ service/version/path của phương pháp khác.
+Do not combine `--debug-id` with the `service`/`version`/path flags from the other method.
 
-## 11. Matching theo service/version và kiểm chứng source map
+## 11. Service/Version Matching and Source Map Verification
 
-Nếu dùng cách service/version, một lệnh minh họa:
+If using the `service`/`version` method, an illustrative command is:
 
 ```bash
 datadog-ci sourcemaps upload ./dist --service checkout-web --release-version web-v14 --minified-path-prefix https://web.lab.example/assets
 ```
 
-Các giá trị phải khớp events frontend và vị trí bundle được phục vụ. Source map cần tương ứng đúng file minified từ cùng build. [Nguồn: source map matching theo service/version](https://docs.datadoghq.com/real_user_monitoring/guide/upload-javascript-source-maps/#service-and-version).
+Values must match frontend events and where bundles are served. Source maps must match the exact minified files from the same build. [Source: service/version source map matching](https://docs.datadoghq.com/real_user_monitoring/guide/upload-javascript-source-maps/#service-and-version).
 
-Trong bài lab, hãy kiểm tra bằng một error mới sau khi pipeline và deployment đã đúng:
+In the lab, verify with a new error once the pipeline and deployment are correct:
 
-| Dữ liệu | Bằng chứng cần xác nhận |
+| Data | Evidence to Confirm |
 | --- | --- |
-| Event | Thuộc checkout-web/web-v14 hoặc build đang thử |
-| Bundle | URL/hash đúng artifact đang được browser tải |
-| Source map | Được upload cho matching method đã chọn |
-| Stack gốc | File/function/line có ý nghĩa |
-| Repository | Mở đúng commit của frontend build |
+| Event | Belongs to `checkout-web`/`web-v14` or the build under test |
+| Bundle | URL/hash matches the artifact actually loaded by the browser |
+| Source map | Uploaded for the chosen matching method |
+| Original stack | Meaningful file/function/line |
+| Repository | Opens the exact commit of the frontend build |
 
-Upload thành công chưa đủ chứng minh matching đúng. Một mapping sai có thể không unminify được hoặc dẫn người đọc tới artifact khác.
+A successful upload does not guarantee matching works. A mismatched map may fail to unminify or point readers to a different artifact.
 
-Cũng không dùng source map của backend cho frontend chỉ vì cùng số release của hệ thống. Mỗi bundle/build cần bộ thông tin phù hợp của chính nó.
+Also do not reuse backend source maps for the frontend merely because they share a system release number. Each bundle/build needs its own matching metadata.
 
-## 12. Code snippet là bằng chứng vị trí, chưa phải kết luận nguyên nhân
+## 12. Code Snippets Are Location Evidence, Not Cause Conclusions
 
-Datadog có thể hiển thị code snippets trong issue và context links để mở file, blame hoặc commit liên quan. [Nguồn: Code Snippets and Context Links](https://docs.datadoghq.com/source_code/snippets-and-links/).
+Datadog can display code snippets inside issues and context links to open files, blame, or related commits. [Source: Code Snippets and Context Links](https://docs.datadoghq.com/source_code/snippets-and-links/).
 
-Khi đọc code, đặt các câu hỏi:
+When reading code, ask:
 
-- Frame này thuộc app hay dependency?
-- Error được tạo tại đây hay chỉ được bắt/throw lại?
-- Giá trị đầu vào nào làm nhánh này chạy?
-- HTTP error là nguyên nhân hay hậu quả của lỗi sâu hơn?
-- Commit có thay đổi phần logic liên quan không?
-- Có bằng chứng nào bác bỏ giả thuyết đang xét?
+- Does this frame belong to the app or a dependency?
+- Was the error created here or merely caught/rethrown?
+- Which input values cause this branch to run?
+- Is the HTTP error the cause or the consequence of a deeper failure?
+- Did the commit alter the relevant logic?
+- Is there any evidence refuting the current hypothesis?
 
-Nhãn Suspected Cause là một phân loại giả thuyết ban đầu; tài liệu mô tả nó nhằm hỗ trợ triage, không thay thế điều tra nguyên nhân. [Nguồn: Suspected Causes](https://docs.datadoghq.com/error_tracking/suspected_causes/).
+The `Suspected Cause` label is an initial hypothesis classification; documentation describes it as a triage aid, not a replacement for cause investigation. [Source: Suspected Causes](https://docs.datadoghq.com/error_tracking/suspected_causes/).
 
-Tương tự, lỗi bắt đầu sau deployment là bằng chứng thời gian hữu ích nhưng chưa đủ nói commit đó gây lỗi. Traffic, feature flags, dữ liệu đầu vào hoặc dependency cũng có thể thay đổi cùng lúc.
+Similarly, errors starting after a deployment provide useful temporal evidence, but do not prove that commit caused the bug. Traffic, feature flags, input data, or dependencies may have changed concurrently.
 
-Một kết luận có căn cứ phải nối code với điều kiện thực thi và kiểm chứng trên trường hợp cụ thể.
+A grounded conclusion links code to execution conditions and verifies against a concrete case.
 
-## 13. Case study: checkout thất bại do dependency
+## 13. Case Study: Checkout Failure Caused by a Dependency
 
-Xét dữ liệu lab giả định:
+Consider hypothetical lab data:
 
-| Bằng chứng | Quan sát |
+| Evidence | Observation |
 | --- | --- |
-| RUM error | Người dùng gặp thông báo thao tác checkout thất bại |
-| RUM resource | POST /lab/checkout trả 500 |
-| Backend trace | checkout-api gọi payment-api, lời gọi đó thất bại |
-| Log checkout-api | Ghi PaymentFailure trong cùng Trace ID |
-| Stack backend | PaymentClient và CheckoutService trong api-v28 |
-| Source frontend | Nhánh xử lý response lỗi trong web-v14 |
-| Source backend | Code của commit tương ứng api-v28 |
+| RUM error | User sees checkout failure message |
+| RUM resource | `POST /lab/checkout` returns 500 |
+| Backend trace | `checkout-api` calls `payment-api`, and that call fails |
+| `checkout-api` log | Logs `PaymentFailure` under the same Trace ID |
+| Backend stack | `PaymentClient` and `CheckoutService` in `api-v28` |
+| Frontend source | Error-response handling branch in `web-v14` |
+| Backend source | Code at the commit matching `api-v28` |
 
-Chuỗi lập luận phù hợp:
+Sound reasoning chain:
 
-1. Error frontend phản ánh failure mà người dùng nhìn thấy.
-2. Resource có correlation xác nhận request backend tương ứng.
-3. Trace thu hẹp lỗi vào đường gọi payment-api.
-4. Log cung cấp exception/context của bước xử lý.
-5. Source code đúng build giúp đặt giả thuyết cụ thể về điều kiện gây lỗi.
+1. Frontend error reflects the failure visible to the user.
+2. Correlated resource confirms the corresponding backend request.
+3. Trace narrows the failure to the `payment-api` call path.
+4. Log provides the exception/context of the processing step.
+5. Exact-build source code supports forming a concrete hypothesis about the failure condition.
 
-Nếu frontend chỉ báo lỗi vì backend trả 500, việc sửa message frontend chưa xử lý nguyên nhân backend. Ngược lại, nếu backend trả 200 nhưng frontend parse sai schema, source frontend có thể mới là điểm cần sửa.
+If the frontend simply reports an error because the backend returned 500, editing the frontend message does not fix the backend cause. Conversely, if the backend returns 200 but the frontend misparses the schema, frontend source may be what needs fixing.
 
-Không cộng một RUM error, ba log errors và hai error spans thành sáu giao dịch thất bại. Chúng có thể là nhiều biểu hiện của cùng một execution.
+Do not add one RUM error, three log errors, and two error spans together to claim six failed transactions. They may all be multiple manifestations of a single execution.
 
-## 14. Sampling, retention và quyền truy cập tạo khoảng trống
+## 14. Sampling, Retention, and Permissions Create Gaps
 
-Một số liên kết không mở được vì dữ liệu không còn khả dụng, không phải vì IDs sai.
+Some links fail to open because data is no longer available, not because IDs are wrong.
 
-| Quan sát | Các điều kiện cần phân biệt |
+| Observation | Conditions to Distinguish |
 | --- | --- |
-| Log có Trace ID, trace thiếu | Trace không ingest/retain hoặc ngoài phạm vi xem |
-| Issue có nhưng sample rỗng | Điều kiện giữ dữ liệu chi tiết của nguồn |
-| Trace có, RUM không có | Phiên không được thu/giữ hoặc không phải request từ RUM |
-| Source link thiếu | Metadata, mapping hoặc quyền repository |
-| RUM error có, resource thiếu | Resource collection, thời điểm hoặc code path không gửi request |
+| Log has Trace ID, trace is missing | Trace not ingested/retained or outside query scope |
+| Issue exists but samples are empty | Detail retention rules of the source |
+| Trace exists, RUM is missing | Session not collected/retained or request did not originate from RUM |
+| Source link missing | Metadata, mapping, or repository permissions |
+| RUM error exists, resource missing | Resource collection, timing, or a code path that sent no request |
 
-Tài liệu troubleshooting Error Tracking lưu ý sample APM trong issue có điều kiện retention riêng; error được xử lý và error sample có thể mở không phải cùng một khẳng định. [Nguồn: Error Tracking — No error samples](https://docs.datadoghq.com/error_tracking/troubleshooting/#no-error-samples-found-for-an-issue).
+Error Tracking troubleshooting notes that APM samples in issues have their own retention rules; processed errors and openable error samples are not identical guarantees. [Source: Error Tracking — No error samples](https://docs.datadoghq.com/error_tracking/troubleshooting/#no-error-samples-found-for-an-issue).
 
-Khi điều tra, ghi nguồn Live/index hoặc cửa sổ dữ liệu tương ứng. Một liên kết hoạt động ngay khi phát sinh lỗi có thể không còn hoạt động nhiều ngày sau nếu thời hạn lưu giữa các tín hiệu khác nhau.
+During investigation, note the live/index source or corresponding data window. A link that works right when the error occurs may stop working days later if signals have different retention periods.
 
-Đừng tăng sampling mọi tín hiệu ngay khi thiếu một cạnh. Trước hết xác nhận dữ liệu từng tồn tại ở đâu, ID được nhận diện đúng chưa và người xem có đang chọn đúng scope không.
+Do not immediately crank up sampling across all signals whenever an edge is missing. First verify where data actually existed, whether IDs were recognized properly, and whether the viewer is querying the right scope.
 
-## 15. Bài thực hành: nối một occurrence từ đầu tới code
+## 15. Hands-On Exercise: Trace an Occurrence End-to-End to Code
 
-Chuẩn bị một frontend lab và backend đã instrument, có error logs được thu và một endpoint lỗi thử nghiệm. Source maps và repository integration được thiết lập theo phương pháp mà môi trường hỗ trợ.
+Prepare a lab frontend and instrumented backend with error log collection and a test failure endpoint. Configure source maps and repository integration using methods supported in your environment.
 
-### Bước 1 — Ghi baseline build
+### Step 1 — Record Build Baseline
 
-Lưu service/env/version của frontend, backend và dependency; ghi commit tương ứng. Không điền cùng một version cho tất cả nếu chúng là các artifacts khác nhau.
+Save `service`/`env`/`version` of the frontend, backend, and dependencies; record the corresponding commits. Do not fill in the same version for all of them if they are separate artifacts.
 
-### Bước 2 — Gây một lỗi có kiểm soát
+### Step 2 — Trigger a Controlled Error
 
-Dùng một `lab_run_id` mới và thao tác trên browser. Ghi thời điểm, view/action và HTTP result. Nếu dùng code ở mục 8, xác nhận endpoint là dữ liệu lab, không tạo giao dịch thật.
+Use a new `lab_run_id` and interact in the browser. Record the timestamp, view/action, and HTTP result. If using the code from section 8, confirm the endpoint uses lab data and creates no real transactions.
 
-### Bước 3 — Chọn đúng error occurrence
+### Step 3 — Select the Right Error Occurrence
 
-Trong RUM hoặc Error Tracking, lọc env/service/version và mã lab nếu có. Chọn event của lần chạy, ghi issue ID riêng với occurrence/event ID.
+In RUM or Error Tracking, filter by `env`/`service`/`version` and lab ID if present. Select the event from your run, keeping the issue ID distinct from the occurrence/event ID.
 
-### Bước 4 — Xác nhận resource và trace
+### Step 4 — Confirm Resource and Trace
 
-Từ view/action, tìm resource đúng method/URL/thời gian. Dùng correlation mở trace và đối chiếu mã run nếu backend có ghi.
+From the view/action, locate the resource matching method/URL/timestamp. Follow correlation to open the trace and cross-check the run ID if logged by the backend.
 
-Không dùng một resource khác cùng URL làm đại diện chỉ vì request mục tiêu không có trace.
+Do not pick a different resource with the same URL as a stand-in just because the target request lacks a trace.
 
-### Bước 5 — Nối logs bằng Trace ID
+### Step 5 — Correlate Logs by Trace ID
 
-Từ span liên quan, mở log theo Trace ID. Kiểm tra exception, version và thứ tự nghiệp vụ. Đọc toàn bộ stack cần thiết, không chỉ dòng message đầu.
+From the relevant span, open logs by Trace ID. Inspect the exception, version, and business sequence. Read the full necessary stack, not just the first message line.
 
-### Bước 6 — Mở source đúng build
+### Step 6 — Open Exact-Build Source
 
-Frontend: xác nhận stack đã unminify và map về đúng bundle/build.
+Frontend: confirm the stack is unminified and mapped to the right bundle/build.
 
-Backend: xác nhận repository/commit và file/line của frame. Nếu link tự động thiếu, ghi thiếu điều kiện nào; không mở HEAD rồi coi là code đang chạy.
+Backend: confirm the repository/commit and frame file/line. If automatic links are missing, record which prerequisite is missing; do not open `HEAD` and treat it as running code.
 
-### Bước 7 — Kiểm chứng với một trường hợp đối chứng
+### Step 7 — Verify With a Control Case
 
-Chọn một trong các trường hợp:
+Pick one of these cases:
 
-- Lỗi thuần frontend trước khi có HTTP request.
-- Backend lỗi nhưng frontend xử lý có chủ đích và không báo thêm JavaScript Error.
-- Một build frontend khác với source map/metadata riêng.
-- Một run thành công để đối chiếu trace và logs.
+- A pure frontend error before any HTTP request is sent.
+- A backend failure intentionally handled by the frontend without emitting an extra JavaScript Error.
+- Another frontend build with its own source map/metadata.
+- A successful run to compare trace and logs.
 
-Mục tiêu là thấy cạnh nào nên tồn tại và cạnh nào có thể không có trong mỗi tình huống.
+The objective is to see which edges should exist and which may legitimately be absent in each situation.
 
-### Bước 8 — Lưu bảng bằng chứng
+### Step 8 — Save the Evidence Table
 
-| Phần | Định danh/link hoặc quan sát |
+| Component | Identifier/Link or Observation |
 | --- | --- |
-| Issue và nguồn | Điền thực tế |
-| Occurrence/error event | Điền thực tế |
-| RUM session/view/action | Điền thực tế |
-| Resource request | Điền thực tế |
-| Trace ID và span liên quan | Điền thực tế |
-| Log lỗi theo Trace ID | Điền thực tế |
-| Frontend bundle/source map | Điền thực tế |
-| Backend repository/commit | Điền thực tế |
-| Giả thuyết | Điền thực tế |
-| Phép kiểm chứng tiếp | Điền thực tế |
+| Issue and source | Fill in actuals |
+| Occurrence/error event | Fill in actuals |
+| RUM session/view/action | Fill in actuals |
+| Resource request | Fill in actuals |
+| Trace ID and related span | Fill in actuals |
+| Error log by Trace ID | Fill in actuals |
+| Frontend bundle/source map | Fill in actuals |
+| Backend repository/commit | Fill in actuals |
+| Hypothesis | Fill in actuals |
+| Next verification step | Fill in actuals |
 
-Kết thúc traffic lab và giữ lại cấu hình đã được thống nhất cho môi trường thực hành. Không đánh dấu một issue đã sửa chỉ vì hoàn thành phép nối dữ liệu.
+Stop lab traffic and retain agreed-upon settings for the practice environment. Do not mark an issue fixed merely because you completed the data correlation exercise.
 
-## 16. Chẩn đoán nhanh khi chuỗi bị đứt
+## 16. Quick Troubleshooting When the Chain Breaks
 
-| Triệu chứng | Kiểm tra ưu tiên |
+| Symptom | Priority Check |
 | --- | --- |
-| HTTP 500 không thành RUM Error Tracking issue | Có JavaScript error/stack và nguồn phù hợp không? |
-| Error log không vào issue | Severity, service, error attributes và collection settings |
-| Log nguồn có ID, Datadog không nhận diện | JSON/parser, kiểu chuỗi và reserved mapping |
-| RUM resource không có trace | Allowed tracing URL, headers, backend instrumentation và sampling |
-| Có cùng session nhưng không chắc cùng request | Resource context, Trace ID và mã run |
-| Stack minified vẫn khó đọc | Matching method, bundle, source map và SDK version |
-| Source mở đúng file nhưng sai dòng | Commit/build/path hoặc map không tương ứng |
-| Error ở frontend và backend không cùng issue | Grouping theo đặc điểm/service; nối bằng execution context |
-| Có issue nhưng không có sample | Retention và điều kiện mẫu của nguồn |
-| Dữ liệu đầy đủ nhưng giả thuyết chưa chắc | Đối chứng, input và kiểm thử hành vi |
+| HTTP 500 does not become a RUM Error Tracking issue | Is there a JavaScript error/stack and compatible source? |
+| Error log does not enter an issue | Severity, `service`, error attributes, and collection settings |
+| Source log has ID, Datadog does not recognize it | JSON/parser, string type, and reserved mapping |
+| RUM resource has no trace | Allowed tracing URLs, headers, backend instrumentation, and sampling |
+| Same session but uncertain if same request | Resource context, Trace ID, and run ID |
+| Minified stack still hard to read | Matching method, bundle, source map, and SDK version |
+| Source opens right file but wrong line | Mismatched commit/build/path or map |
+| Frontend and backend errors are in different issues | Grouping by attributes/service; link via execution context |
+| Issue exists but has no samples | Retention and source sampling conditions |
+| Data is complete but hypothesis is uncertain | Control cases, inputs, and behavioral testing |
 
-Bắt đầu từ ranh giới gần nơi dữ liệu còn đúng nhất. Nếu source log đã thiếu ID, sửa mapping phía sau không khôi phục được ID; nếu trace không còn sẵn, đổi source map không giúp mở trace.
+Start near the boundary where the data is still intact. If the source log already lacks an ID, changing downstream mapping cannot recover it; if the trace is no longer retained, swapping source maps will not open the trace.
 
-## 17. Tự đánh giá
+## 17. Self-Assessment
 
-Hãy giải thích được các điểm sau:
+Be able to explain the following:
 
-1. Issue ID khác Trace ID và error occurrence ID thế nào?
-2. Vì sao cùng session/view chưa chứng minh cùng HTTP request?
-3. Vì sao source code phải khớp artifact/commit thay vì chỉ cùng repository?
-4. Source map và repository integration bổ sung cho nhau ra sao?
-5. Một log có Trace ID nhưng không có trace đích có thể là hành vi đúng trong trường hợp nào?
-6. Bằng chứng nào cần có trước khi quy lỗi cho một commit?
+1. How does an Issue ID differ from a Trace ID and an error occurrence ID?
+2. Why does sharing the same session/view not prove the same HTTP request?
+3. Why must source code match the artifact/commit rather than just the same repository?
+4. How do source maps and repository integration complement each other?
+5. Under what circumstance can a log with a Trace ID but no target trace be expected behavior?
+6. What evidence is needed before blaming a commit?
 
-Bạn đã hoàn thành mục tiêu khi có thể trình bày một lỗi từ trải nghiệm người dùng tới request, log và code bằng các định danh đúng, đồng thời chỉ rõ những cạnh chưa được xác nhận. Chuỗi bằng chứng đó giúp gỡ lỗi ứng dụng có căn cứ và giảm thời gian dò tìm giữa nhiều nguồn dữ liệu.
+You have met the objective when you can trace an error from user experience to request, log, and code using the right identifiers while clearly noting any unverified edges. That chain of evidence makes application debugging well-grounded and cuts down time spent hunting across disconnected data sources.

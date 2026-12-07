@@ -1,187 +1,187 @@
-# Ghi nhận trước khi có registry thành phần và việc thêm registry về sau
+# Recording Before Component Registries Exist and Adding Registries Later
 
-## Bối cảnh
+## Context
 
-Micrometer tách mã instrumentation khỏi hệ thống nhận metrics bằng abstraction **MeterRegistry**. Ứng dụng tạo **Counter**, **Gauge**, **Timer** hoặc **DistributionSummary** thông qua registry; registry chịu trách nhiệm lưu giữ hoặc chuyển phép đo đến backend như Prometheus, StatsD, Graphite hay nền tảng giám sát khác.
+Micrometer decouples instrumentation code from the metrics receiving system through the **MeterRegistry** abstraction. Applications create **Counter**, **Gauge**, **Timer**, or **DistributionSummary** instances via the registry; the registry is responsible for holding or forwarding measurements to backends such as Prometheus, StatsD, Graphite, or other monitoring platforms.
 
-Trong một số kiến trúc, ứng dụng khởi tạo meter trước khi registry xuất dữ liệu sẵn sàng. Ví dụ, một thư viện dùng API metrics ngay khi được tạo, trong khi cấu hình exporter chỉ được hoàn tất sau đó; ứng dụng cũng có thể thêm backend thứ hai khi đang chạy hoặc chuyển đổi hệ thống giám sát theo từng giai đoạn.
+In some architectures, an application initializes meters before the exporting registry is ready. For instance, a library uses the metrics API as soon as it is created while exporter configuration completes later; an application might also add a second backend at runtime or migrate monitoring systems in stages.
 
-Micrometer hỗ trợ tình huống này thông qua **CompositeMeterRegistry**. Composite registry cho phép đăng ký meter trước, sau đó thêm một hoặc nhiều registry thành phần. Tuy nhiên, cần hiểu chính xác điều gì xảy ra trong khoảng thời gian chưa có registry thành phần: **composite không lưu hàng đợi các lần ghi để phát lại về sau**. Các phép đo được thực hiện khi composite chưa có registry con sẽ không được ghi vào backend được thêm sau đó.
+Micrometer supports this scenario via **CompositeMeterRegistry**. A composite registry allows registering meters first and adding one or more component registries afterward. However, it is critical to understand what happens while no component registry is present: **a composite does not queue recordings for later replay**. Measurements taken while the composite has no child registries are not recorded into a backend added later.
 
-Đây là khác biệt quan trọng giữa việc tạo một meter và việc lưu giữ dữ liệu của meter. API có thể sẵn sàng trước backend, nhưng điều đó không đồng nghĩa mọi sự kiện đã xảy ra đều được bảo toàn.
+This is an important distinction between creating a meter and preserving a meter's data. The API may be ready before the backend, but that does not mean every event that occurred is retained.
 
-## Vai trò của MeterRegistry và CompositeMeterRegistry
+## Role of MeterRegistry and CompositeMeterRegistry
 
-**MeterRegistry** là điểm đăng ký và truy cập các meter. Một registry cụ thể thường gắn với một cách lưu trữ hoặc xuất dữ liệu:
+**MeterRegistry** is the registration and access point for meters. A concrete registry is typically tied to a storage or export mechanism:
 
-- **SimpleMeterRegistry** lưu số đo trong bộ nhớ của tiến trình, hữu ích cho kiểm thử hoặc tình huống không cần exporter.
-- **PrometheusMeterRegistry** cung cấp dữ liệu theo định dạng để Prometheus scrape.
-- Các registry khác có thể gửi dữ liệu theo giao thức push hoặc định dạng riêng của nền tảng.
-- **CompositeMeterRegistry** chuyển tiếp meter và các lần ghi nhận đến những registry thành phần đã được thêm vào nó.
+- **SimpleMeterRegistry** stores measurements in process memory, useful for tests or scenarios without an exporter.
+- **PrometheusMeterRegistry** provides data formatted for Prometheus scraping.
+- Other registries may send data via push protocols or platform-specific formats.
+- **CompositeMeterRegistry** forwards meters and recordings to the component registries added to it.
 
-Composite registry là một registry điều phối. Bản thân nó không phải một backend lưu trữ bền vững. Khi có nhiều registry thành phần, cùng một meter có thể được chuyển tiếp đến từng registry; mỗi registry áp dụng quy tắc đặt tên, bộ lọc, đơn vị xuất và cách vận chuyển riêng.
+A composite registry is a coordinating registry. It is not a durable storage backend itself. When multiple component registries are present, the same meter can be forwarded to each registry; each registry applies its own naming rules, filters, export units, and transport mechanism.
 
-Micrometer cũng cung cấp **Metrics.globalRegistry**, một composite registry dùng chung thông qua facade tĩnh **Metrics**. Các lời gọi như **Metrics.counter(...)** hoặc **Metrics.timer(...)** đăng ký meter trên global registry. Registry thành phần có thể được thêm vào global registry sau đó bằng **Metrics.addRegistry(...)**.
+Micrometer also provides **Metrics.globalRegistry**, a shared composite registry accessed through the static **Metrics** facade. Calls such as **Metrics.counter(...)** or **Metrics.timer(...)** register meters on the global registry. Component registries can be added to the global registry later using **Metrics.addRegistry(...)**.
 
-Cần phân biệt ba tình huống:
+Three situations must be distinguished:
 
-| Tình huống | Hành vi ghi nhận |
+| Situation | Recording Behavior |
 |---|---|
-| Composite registry chưa có registry thành phần | Các meter vẫn có thể được tạo, nhưng phép ghi không được lưu hoặc đệm để phát lại |
-| Composite registry đã có một hoặc nhiều registry thành phần | Các lần ghi được chuyển đến các registry thành phần tương ứng |
-| Meter được tạo trực tiếp từ một registry no-op riêng biệt | Meter đó vẫn no-op; thêm registry vào một composite khác không làm meter đã tạo tự chuyển sang composite |
+| Composite registry has no component registries yet | Meters can still be created, but writes are not stored or buffered for replay |
+| Composite registry already has one or more component registries | Recordings are forwarded to the corresponding component registries |
+| Meter is created directly from a separate no-op registry | That meter remains no-op; adding a registry to another composite does not automatically move the previously created meter to the composite |
 
-Điểm thứ ba đặc biệt quan trọng. Cơ chế thêm registry về sau chỉ có tác dụng với meter đã đăng ký trên chính **CompositeMeterRegistry** tương ứng, chẳng hạn **Metrics.globalRegistry**. Nếu ứng dụng giữ một meter từ một **NoopMeterRegistry** riêng biệt, việc thêm registry vào global registry không thay đổi meter đó.
+The third point is especially important. Adding a registry later only takes effect for meters registered on the corresponding **CompositeMeterRegistry**, such as **Metrics.globalRegistry**. If an application holds a meter from a separate **NoopMeterRegistry**, adding a registry to the global registry does not change that meter.
 
-## Ghi nhận trước khi có registry thành phần
+## Recording Before Component Registries Exist
 
-### Composite rỗng không phải là bộ đệm
+### An Empty Composite Is Not a Buffer
 
-Khi composite chưa có registry con, ứng dụng vẫn có thể yêu cầu một meter từ composite. Đối tượng meter trả về thuộc composite, nhưng chưa có meter thành phần nào nhận phép ghi.
+When a composite has no child registries yet, the application can still request a meter from the composite. The returned meter object belongs to the composite, but no component meter receives the writes yet.
 
-Ví dụ:
+Example:
 
 ~~~java
 CompositeMeterRegistry composite = new CompositeMeterRegistry();
 
 Counter completed = composite.counter("jobs.completed");
 
-completed.increment(); // Chưa có registry con: phép tăng không được lưu.
+completed.increment(); // No child registry yet: this increment is not stored.
 
 SimpleMeterRegistry simple = new SimpleMeterRegistry();
 composite.add(simple);
 
-completed.increment(); // Phép tăng này được chuyển đến registry simple.
+completed.increment(); // This increment is forwarded to the simple registry.
 
 double count = simple.get("jobs.completed")
     .counter()
     .count();
 ~~~
 
-Ở ví dụ trên, giá trị trong registry **simple** là 1.0. Lần tăng trước khi gọi **composite.add(simple)** đã bị bỏ qua. Composite không giữ lại giá trị 1 để cộng vào registry mới.
+In the example above, the value in the **simple** registry is 1.0. The increment before calling **composite.add(simple)** was dropped. The composite did not retain the value 1 to add into the new registry.
 
-Khi thêm registry thành phần, composite đăng ký các meter đã biết với registry mới. Những đối tượng meter lấy từ composite trước đó có thể tiếp tục được sử dụng; sau khi registry thành phần được thêm, các lần ghi tiếp theo sẽ được chuyển đến registry đó.
+When adding a component registry, the composite registers already-known meters with the new registry. Meter handles obtained earlier from the composite can continue to be used; once the component registry is added, subsequent recordings are forwarded to that registry.
 
-Vì thế, cần phân biệt:
+Therefore, distinguish between:
 
-- **Đăng ký meter:** tạo danh tính meter gồm tên, loại và các tag.
-- **Ghi nhận phép đo:** tăng counter, ghi thời lượng hoặc ghi một giá trị phân phối.
-- **Xuất dữ liệu:** registry thành phần cung cấp dữ liệu cho backend theo chu kỳ scrape hoặc push.
+- **Registering a meter:** creating the meter identity consisting of name, type, and tags.
+- **Recording measurements:** incrementing a counter, recording a duration, or recording a distribution value.
+- **Exporting data:** the component registry supplies data to the backend on a scrape or push interval.
 
-Đăng ký meter trước không có nghĩa là các phép ghi trước đó được lưu. Khi registry con xuất hiện, dữ liệu chỉ bắt đầu được ghi từ những lần quan sát tiếp theo.
+Registering a meter first does not mean prior recordings are saved. Once a child registry appears, data starts being recorded only from subsequent observations.
 
-### Điều gì xảy ra với từng loại meter?
+### What Happens to Each Meter Type?
 
-Mức độ ảnh hưởng phụ thuộc ngữ nghĩa của meter:
+The degree of impact depends on the meter's semantics:
 
-| Loại meter | Trước khi có registry con | Sau khi thêm registry con |
+| Meter Type | Before Child Registry Exists | After Adding Child Registry |
 |---|---|---|
-| Counter | Các lần increment không được giữ lại | Counter thành phần bắt đầu nhận các lần increment mới |
-| Timer | Các lần record thời lượng không được đệm | Các lần record tiếp theo được ghi vào timer thành phần |
-| DistributionSummary | Các giá trị đã record không được phát lại | Các giá trị mới được ghi nhận và tạo phân phối từ thời điểm đó |
-| Gauge | Không có backend đọc mẫu từ registry con | Registry mới có thể đọc giá trị hiện tại từ đối tượng hoặc hàm quan sát được đăng ký |
+| Counter | Increments are not retained | Component counter begins receiving new increments |
+| Timer | Duration recordings are not buffered | Subsequent recordings are recorded into the component timer |
+| DistributionSummary | Recorded values are not replayed | New values are recorded and form a distribution from that point on |
+| Gauge | No backend samples from a child registry | The new registry can read the current value from the registered observed object or function |
 
-Gauge có điểm khác biệt: nó phản ánh trạng thái hiện tại, không phải lịch sử sự kiện. Nếu Gauge theo dõi một đối tượng vẫn tồn tại và giá trị của đối tượng đã thay đổi trong thời gian composite chưa có registry con, registry mới có thể đọc giá trị hiện tại ở lần scrape hoặc đọc tiếp theo. Nó không tái tạo lịch sử các trạng thái đã đi qua.
+Gauge has a difference: it reflects current state rather than event history. If a Gauge tracks an object that still exists and the object's value changed while the composite had no child registry, the new registry can read the current value on the next scrape or read. It does not reconstruct the history of intermediate states.
 
-Ví dụ, Gauge theo dõi số tác vụ đang chờ. Nếu số tác vụ lần lượt là 2, 5 rồi 3 trước khi registry được thêm, backend chỉ có thể quan sát giá trị hiện tại mà supplier trả về sau khi registry bắt đầu thu thập. Nó không có chuỗi lịch sử 2, 5, 3.
+For example, suppose a Gauge tracks the number of pending tasks. If the task count was 2, 5, and then 3 before the registry was added, the backend can only observe the current value returned by the supplier after the registry starts collecting. It does not have the historical sequence 2, 5, 3.
 
-Đối với Counter, Timer và DistributionSummary, các lần ghi trước khi có registry thành phần bị mất khỏi luồng metrics. Không nên xem composite rỗng như một hàng đợi tạm thời.
+For Counter, Timer, and DistributionSummary, recordings before a component registry exists are lost from the metrics stream. Do not treat an empty composite as a temporary queue.
 
-## Thêm registry thành phần về sau
+## Adding Component Registries Later
 
-### Dùng CompositeMeterRegistry trực tiếp
+### Using CompositeMeterRegistry Directly
 
-Có thể chủ động quản lý composite registry nếu ứng dụng muốn quyết định thời điểm thêm hoặc gỡ backend:
+You can actively manage a composite registry if the application wants to control when backends are added or removed:
 
 ~~~java
 CompositeMeterRegistry composite = new CompositeMeterRegistry();
 
 Counter processed = Counter.builder("worker.messages.processed")
-    .description("So message da xu ly")
+    .description("Number of processed messages")
     .register(composite);
 
-// Các phép ghi ở thời điểm này chưa được xuất.
+// Recordings at this point are not exported yet.
 processed.increment();
 
 SimpleMeterRegistry inMemory = new SimpleMeterRegistry();
 composite.add(inMemory);
 
-// Meter đã đăng ký trên composite được kết nối tới registry mới.
+// The meter registered on the composite is connected to the new registry.
 processed.increment();
 ~~~
 
-Mẫu này hữu ích khi cần minh họa lifecycle hoặc viết kiểm thử cho hành vi thêm registry động. Trong ứng dụng thực tế, registry thành phần thường là exporter đã được cấu hình với endpoint, thông tin xác thực, chu kỳ xuất và các tùy chọn tương ứng.
+This pattern is useful for illustrating lifecycles or writing tests for dynamic registry addition. In real applications, a component registry is typically an exporter configured with an endpoint, credentials, export interval, and corresponding options.
 
-Nếu cần nhiều backend, có thể thêm nhiều registry vào cùng composite:
+If multiple backends are needed, multiple registries can be added to the same composite:
 
 ~~~java
 composite.add(prometheusRegistry);
 composite.add(statsdRegistry);
 ~~~
 
-Sau thời điểm này, các phép đo mới được chuyển đến cả hai registry. Tuy nhiên, composite không làm cho hai backend có cùng mô hình dữ liệu. Mỗi registry vẫn có thể áp dụng NamingConvention, MeterFilter, cách chuyển đổi histogram, quy tắc tag và đơn vị xuất riêng.
+From this point onward, new measurements are forwarded to both registries. However, the composite does not give the two backends the same data model. Each registry can still apply its own NamingConvention, MeterFilter, histogram conversion, tag rules, and export units.
 
-### Dùng global registry và facade Metrics
+### Using the Global Registry and the Metrics Facade
 
-Với mã sử dụng facade tĩnh, registry thành phần được thêm vào global composite:
+For code using the static facade, component registries are added to the global composite:
 
 ~~~java
 Counter completed = Metrics.counter("jobs.completed");
 
-// Nếu globalRegistry chưa có registry con, lần tăng này không được lưu.
+// If globalRegistry has no child registries yet, this increment is not stored.
 completed.increment();
 
 Metrics.addRegistry(prometheusRegistry);
 
-// Meter đã đăng ký trên globalRegistry bắt đầu được chuyển tiếp.
+// Meters registered on globalRegistry begin forwarding.
 completed.increment();
 ~~~
 
-Có thể gỡ registry thành phần bằng:
+A component registry can be removed with:
 
 ~~~java
 Metrics.removeRegistry(prometheusRegistry);
 ~~~
 
-Sau khi gỡ, composite ngừng chuyển phép ghi mới đến registry đó. Nếu registry sở hữu tài nguyên nền như scheduler, kết nối hoặc publisher, cần quản lý việc đóng tài nguyên theo lifecycle của ứng dụng và cách registry được tạo. Không nên giả định thao tác remove luôn thay thế cho việc đóng registry.
+After removal, the composite stops forwarding new writes to that registry. If the registry owns background resources such as schedulers, connections, or publishers, resource closing must be managed according to the application lifecycle and how the registry was created. Do not assume that `remove` always replaces closing the registry.
 
-Facade tĩnh tiện lợi cho thư viện hoặc mã không dễ nhận dependency qua constructor. Tuy nhiên, trạng thái global tồn tại xuyên suốt tiến trình, nên cần thận trọng với kiểm thử, nhiều application context trong cùng JVM và vòng đời của registry.
+The static facade is convenient for libraries or code that cannot easily receive dependencies via constructor. However, global state persists throughout the process, so caution is needed with tests, multiple application contexts in the same JVM, and registry lifecycles.
 
-## Thời điểm thêm registry ảnh hưởng dữ liệu thế nào?
+## How Does Registry Attachment Timing Affect Data?
 
-Hãy xem một tiến trình có ba mốc:
+Consider a process with three milestones:
 
-1. **T0:** ứng dụng tạo meter trên composite rỗng và bắt đầu ghi nhận sự kiện.
-2. **T1:** exporter được cấu hình xong và registry thành phần được thêm vào composite.
-3. **T2:** ứng dụng tiếp tục ghi nhận và backend bắt đầu scrape hoặc nhận dữ liệu.
+1. **T0:** the application creates meters on an empty composite and begins recording events.
+2. **T1:** the exporter finishes configuring and the component registry is added to the composite.
+3. **T2:** the application continues recording and the backend begins scraping or receiving data.
 
-Khoảng từ T0 đến T1 không có dữ liệu Counter, Timer hoặc DistributionSummary được lưu bởi registry thành phần. Sau T1, registry nhận các phép ghi mới. Nếu backend dùng pull, dữ liệu sẽ xuất hiện khi backend scrape sau đó; nếu backend dùng push, dữ liệu xuất hiện theo chu kỳ gửi của registry.
+Between T0 and T1, no Counter, Timer, or DistributionSummary data is stored by the component registry. After T1, the registry receives new recordings. If the backend uses pull, data appears when the backend scrapes afterward; if the backend uses push, data appears according to the registry's send interval.
 
-Với Counter, giá trị quan sát ở backend bắt đầu từ các phép tăng được nhận sau T1. Do đó, tổng số trong dashboard có thể thấp hơn tổng số sự kiện thực tế kể từ lúc tiến trình khởi động. Với Timer và DistributionSummary, phân phối cũng chỉ phản ánh các quan sát sau khi registry được kết nối.
+For a Counter, the value observed in the backend starts from increments received after T1. Consequently, totals in dashboards may be lower than the actual total events since process startup. For Timer and DistributionSummary, distributions also reflect only observations after the registry was connected.
 
-Đây là một khoảng trống dữ liệu có thật. Nó không phải lỗi truy vấn và cũng không thể được sửa bằng cách đổi tên meter. Nếu cần số liệu lịch sử đầy đủ, cần nguồn dữ liệu khác có khả năng lưu giữ sự kiện hoặc trạng thái bền vững; Micrometer composite không phải hệ thống hàng đợi hay kho dữ liệu lịch sử.
+This is a real data gap. It is not a query bug and cannot be fixed by renaming the meter. If complete historical numbers are required, you need another data source capable of persisting events or durable state; Micrometer composite is neither a message queue nor a historical data store.
 
-Không nên phát lại toàn bộ sự kiện nghiệp vụ chỉ để làm đầy Counter sau khi thêm registry. Việc phát lại có thể làm tăng gấp đôi số liệu nếu một phần sự kiện đã được ghi ở backend khác hoặc được xử lý bởi tiến trình khác. Chỉ thực hiện backfill khi có thiết kế riêng, có nguồn dữ liệu chuẩn, quy tắc chống trùng và cơ chế nhập dữ liệu được backend hỗ trợ.
+Do not replay all business events solely to backfill a Counter after adding a registry. Replaying can double-count numbers if some events were already recorded in another backend or processed by another instance. Only perform backfill with a dedicated design, a canonical data source, deduplication rules, and an ingestion mechanism supported by the backend.
 
-## Thêm registry trước khi ứng dụng bắt đầu ghi
+## Adding Registries Before the Application Starts Recording
 
-Nếu muốn tránh khoảng trống metrics, thứ tự khởi tạo nên là:
+If you want to avoid metrics gaps, the initialization order should be:
 
-1. Đọc cấu hình backend và thông tin kết nối.
-2. Tạo registry thành phần.
-3. Thêm registry vào composite hoặc hoàn tất cấu hình registry do framework quản lý.
-4. Khởi tạo các thành phần nghiệp vụ có thể tạo meter.
-5. Bắt đầu nhận request, chạy scheduler hoặc tiêu thụ message.
+1. Read backend configuration and connection details.
+2. Create component registries.
+3. Add registries to the composite or complete framework-managed registry configuration.
+4. Initialize business components that may create meters.
+5. Begin accepting requests, running schedulers, or consuming messages.
 
-Thứ tự này đặc biệt quan trọng khi thư viện tạo meter trong constructor, khi listener bắt đầu xử lý ngay sau khi khởi tạo, hoặc khi scheduler có thể chạy tác vụ nền trước khi exporter sẵn sàng.
+This order is especially critical when libraries create meters in constructors, when listeners start processing immediately upon initialization, or when schedulers may run background tasks before the exporter is ready.
 
-Nếu không thể đảm bảo thứ tự đó, cần ghi nhận rõ thời điểm bắt đầu thu thập và chấp nhận khoảng trống dữ liệu ở giai đoạn khởi động. Với số liệu có yêu cầu đầy đủ tuyệt đối, metrics không nên là nguồn dữ liệu duy nhất.
+If that order cannot be guaranteed, clearly document when collection begins and accept the startup data gap. For numbers requiring absolute completeness, metrics should not be the sole data source.
 
-## Tích hợp trong Spring Boot
+## Integration in Spring Boot
 
-Trong Spring Boot, ứng dụng thường nhận **MeterRegistry** qua dependency injection. Các dependency Actuator, Micrometer và registry exporter, cùng cấu hình của phiên bản Spring Boot đang sử dụng, quyết định những bean registry nào được tạo và cách chúng được kết hợp.
+In Spring Boot, applications typically receive **MeterRegistry** via dependency injection. Actuator, Micrometer, and registry exporter dependencies, along with the configuration of the Spring Boot version in use, determine which registry beans are created and how they are combined.
 
-Ví dụ, một thành phần nghiệp vụ nhận registry qua constructor:
+For example, a business component receiving a registry via constructor:
 
 ~~~java
 @Component
@@ -191,7 +191,7 @@ public class JobMetrics {
 
     public JobMetrics(MeterRegistry registry) {
         this.completed = Counter.builder("jobs.completed")
-            .description("So job da hoan tat")
+            .description("Number of completed jobs")
             .register(registry);
     }
 
@@ -201,49 +201,49 @@ public class JobMetrics {
 }
 ~~~
 
-Cách này giúp thành phần nghiệp vụ phụ thuộc vào abstraction MeterRegistry mà Spring cung cấp. Registry được cấu hình và quản lý theo lifecycle của application context. Khi ứng dụng có nhiều registry exporter, cấu hình tự động của Spring Boot có thể kết hợp chúng bằng composite tùy phiên bản và điều kiện classpath.
+This approach lets the business component depend on the MeterRegistry abstraction provided by Spring. The registry is configured and managed according to the application context lifecycle. When an application has multiple registry exporters, Spring Boot auto-configuration may combine them using a composite depending on the Boot version and classpath conditions.
 
-Không nên mặc định rằng mọi ứng dụng Spring Boot đều có cùng một registry mặc định. Kết quả phụ thuộc phiên bản Spring Boot, các starter/dependency được thêm, điều kiện auto-configuration và cấu hình loại trừ. Hãy kiểm tra bean MeterRegistry thực tế trong application context và cấu hình exporter tương ứng.
+Do not assume every Spring Boot application gets the same default registry. The outcome depends on the Spring Boot version, added starters/dependencies, auto-configuration conditions, and exclusion settings. Inspect the actual MeterRegistry bean in the application context and the corresponding exporter configuration.
 
-Nếu thành phần nghiệp vụ được khởi tạo trước khi registry thật được kết nối, cần xác minh nó đang nhận loại registry nào. Meter được tạo trên một composite có thể được chuyển tiếp khi registry con được thêm vào composite đó. Meter được tạo trực tiếp trên một NoopMeterRegistry riêng thì không tự động chuyển sang registry khác.
+If a business component is initialized before a real registry is connected, verify what kind of registry it receives. Meters created on a composite can be forwarded once a child registry is added to that composite. Meters created directly on a separate NoopMeterRegistry will not automatically transfer to another registry.
 
-### Hạn chế dùng global static trong ứng dụng có dependency injection
+### Limiting Static Global Usage in Applications with Dependency Injection
 
-Trong ứng dụng Spring Boot, nên ưu tiên inject MeterRegistry vào component hoặc constructor. Cách này giúp:
+In Spring Boot applications, prefer injecting MeterRegistry into components or constructors. This helps:
 
-- Nhìn thấy rõ dependency metrics của thành phần.
-- Dễ thay registry trong kiểm thử.
-- Tránh trạng thái global dùng chung giữa các application context.
-- Để Spring quản lý khởi tạo và đóng registry theo lifecycle.
-- Dễ cấu hình chung tag, filter và exporter tại tầng cấu hình.
+- Make a component's metrics dependency explicit.
+- Easily swap the registry in tests.
+- Avoid shared global state across application contexts.
+- Let Spring manage registry initialization and shutdown by lifecycle.
+- Easily configure common tags, filters, and exporters at the configuration layer.
 
-Global registry vẫn hữu ích cho thư viện cần tích hợp metrics mà không muốn buộc người dùng truyền registry qua mọi API. Nếu dùng cách này, thư viện nên ghi rõ cách ứng dụng thêm registry thành phần và thời điểm cần thực hiện.
+The global registry remains useful for libraries that need metrics integration without forcing users to pass a registry through every API. If using this approach, the library should clearly document how the application adds component registries and when it must be done.
 
-## Thêm hoặc gỡ registry trong lúc ứng dụng đang chạy
+## Adding or Removing Registries While the Application Is Running
 
-Composite registry cho phép thay đổi tập registry thành phần trong thời gian chạy. Cách này có thể dùng khi chuyển đổi backend, bật thêm một đích xuất dữ liệu hoặc ngừng một exporter gặp sự cố.
+A composite registry allows changing the set of component registries at runtime. This can be used when switching backends, enabling an additional export destination, or stopping a failing exporter.
 
-Tuy nhiên, thao tác động cần có quy tắc lifecycle rõ ràng:
+However, dynamic changes require clear lifecycle rules:
 
-- **Thêm registry:** các meter đã đăng ký trên composite được đăng ký vào registry mới; các phép ghi tiếp theo được chuyển tiếp.
-- **Gỡ registry:** các phép ghi tiếp theo không còn được gửi đến registry đã gỡ.
-- **Meter mới:** tiếp tục được đăng ký trên composite và được chuyển đến các registry thành phần hiện tại.
-- **Tài nguyên exporter:** cần được đóng đúng thời điểm sau khi ngừng sử dụng, tránh rò rỉ thread, scheduler hoặc kết nối.
-- **Chuyển đổi backend:** trong giai đoạn xuất song song, cùng một phép đo có thể được gửi đến hai nơi; cần kiểm tra chi phí, cardinality và khả năng đối chiếu dữ liệu.
+- **Adding a registry:** meters already registered on the composite are registered in the new registry; subsequent writes are forwarded.
+- **Removing a registry:** subsequent writes are no longer sent to the removed registry.
+- **New meters:** continue to be registered on the composite and forwarded to the current component registries.
+- **Exporter resources:** must be closed at the right time after stopping use to avoid leaking threads, schedulers, or connections.
+- **Backend migration:** during dual export, the same measurement may be sent to two places; inspect cost, cardinality, and data reconciliation.
 
-Không nên thay đổi registry thành phần liên tục theo từng request. Registry thường mang cấu hình và tài nguyên nền, nên thay đổi cần được điều phối ở cấp ứng dụng. Nếu dùng xuất kép trong giai đoạn migration, hãy đặt thời điểm bắt đầu và kết thúc rõ ràng, đồng thời xác định backend nào là nguồn dữ liệu chính sau khi chuyển đổi.
+Do not continuously add or remove component registries per request. Registries typically hold configuration and background resources, so changes must be coordinated at the application level. If using dual export during a migration window, define explicit start and end times and specify which backend is the primary data source after cutover.
 
-Cũng cần lưu ý rằng mỗi registry có thể áp dụng bộ lọc và quy ước tên riêng. Một meter bị MeterFilter từ chối ở registry này vẫn có thể được nhận ở registry khác. Vì thế, việc meter được tạo thành công trên composite không đảm bảo mọi backend đều lưu hoặc xuất meter đó.
+Also note that each registry may apply its own filters and naming conventions. A meter rejected by a MeterFilter in one registry can still be accepted in another. Therefore, successfully creating a meter on the composite does not guarantee every backend stores or exports that meter.
 
-## Kiểm thử hành vi thêm registry sau
+## Testing Late Registry Attachment Behavior
 
-Có thể dùng **SimpleMeterRegistry** làm registry thành phần để kiểm tra thời điểm dữ liệu bắt đầu được ghi nhận:
+You can use **SimpleMeterRegistry** as a component registry to verify when data starts getting recorded:
 
 ~~~java
 CompositeMeterRegistry composite = new CompositeMeterRegistry();
 Counter counter = composite.counter("test.events");
 
-counter.increment(); // Chưa có registry con: không được lưu.
+counter.increment(); // No child registry yet: not stored.
 
 SimpleMeterRegistry child = new SimpleMeterRegistry();
 composite.add(child);
@@ -255,11 +255,11 @@ assertThat(child.get("test.events")
     .count()).isEqualTo(1.0);
 ~~~
 
-Kiểm thử trên xác nhận phép tăng trước khi thêm registry không được phát lại. Phép tăng sau khi thêm registry được ghi nhận trong registry con.
+The test above confirms that the increment prior to adding the registry is not replayed. The increment after adding the registry is recorded in the child registry.
 
-Có thể mở rộng kiểm thử cho Timer và DistributionSummary để xác minh các lần record trước thời điểm kết nối không xuất hiện trong registry mới. Với Gauge, nên kiểm tra giá trị hiện tại được đọc sau khi registry được thêm, đồng thời tránh kỳ vọng backend có lịch sử các giá trị Gauge trước đó.
+You can extend the test to Timer and DistributionSummary to verify that recordings prior to attachment do not appear in the new registry. For Gauge, check the current value read after the registry is added, while avoiding expecting the backend to hold prior Gauge history.
 
-Nếu kiểm thử **Metrics.globalRegistry**, cần dọn dẹp registry đã thêm sau mỗi test:
+If testing **Metrics.globalRegistry**, clean up the added registry after each test:
 
 ~~~java
 SimpleMeterRegistry registry = new SimpleMeterRegistry();
@@ -276,43 +276,43 @@ try {
 }
 ~~~
 
-Không để registry hoặc meter global của một test ảnh hưởng test khác. Với bộ kiểm thử song song, trạng thái global có thể gây ra kết quả không ổn định nếu nhiều test cùng thêm, gỡ hoặc ghi vào các meter có cùng danh tính.
+Do not let global registries or meters from one test affect another test. With parallel test suites, global state can cause flaky results if multiple tests concurrently add, remove, or write to meters sharing the same identity.
 
-Ngoài kiểm thử đơn vị, nên có kiểm thử tích hợp xác minh exporter thực sự hoạt động sau khi registry được thêm: endpoint scrape có meter, publisher gửi dữ liệu, tên và tag được chuẩn hóa như dự kiến, và lỗi kết nối được quan sát qua log hoặc cơ chế giám sát phù hợp.
+Beyond unit tests, include integration tests verifying that the exporter actually works after the registry is attached: the scrape endpoint exposes the meter, the publisher sends data, names and tags normalize as expected, and connection errors are observed via logs or appropriate monitoring.
 
-## Những sai lầm thường gặp
+## Common Mistakes
 
-**Cho rằng composite rỗng sẽ đệm dữ liệu.** Composite cho phép tạo meter trước registry thành phần nhưng không lưu các phép ghi để phát lại. Counter, Timer và DistributionSummary bị mất các quan sát trong khoảng này.
+**Assuming an empty composite buffers data.** A composite allows creating meters before component registries exist, but it does not store writes for replay. Counter, Timer, and DistributionSummary lose observations during this interval.
 
-**Tạo meter từ NoopMeterRegistry rồi thêm registry vào global registry.** Meter đã tạo từ no-op registry riêng vẫn no-op. Muốn hỗ trợ thêm backend về sau, meter phải được đăng ký trên composite sẽ nhận registry thành phần.
+**Creating meters from NoopMeterRegistry and then adding a registry to the global registry.** Meters created from a separate no-op registry stay no-op. To support adding backends later, meters must be registered on the composite that will receive the component registry.
 
-**Thêm exporter sau khi scheduler hoặc listener đã chạy mà không đánh giá khoảng trống.** Các sự kiện trước thời điểm thêm registry không có trong dữ liệu xuất. Hãy cấu hình exporter trước khi bắt đầu workload nếu cần tránh khoảng trống.
+**Adding an exporter after schedulers or listeners have started without evaluating the gap.** Events prior to attaching the registry are missing from exported data. Configure exporters before starting workloads if gaps must be avoided.
 
-**Cho rằng mọi meter cũ đều phải tạo lại sau khi thêm registry.** Meter được đăng ký trên composite có thể được kết nối tới registry thành phần mới. Có thể tiếp tục dùng handle composite cũ; các phép ghi sau khi kết nối được chuyển tiếp.
+**Assuming all old meters must be recreated after adding a registry.** Meters registered on a composite can be connected to a newly added component registry. You can keep using the existing composite meter handle; writes after connection are forwarded.
 
-**Dùng metrics làm nguồn dữ liệu lịch sử duy nhất.** Composite registry không phải message queue hay kho lưu trữ bền vững. Số liệu cần đầy đủ phải có nguồn lưu trữ phù hợp với yêu cầu nghiệp vụ.
+**Using metrics as the sole historical data source.** A composite registry is not a message queue or durable repository. Numbers requiring completeness must have a storage source suited to business requirements.
 
-**Quên quản lý lifecycle khi gỡ registry.** Gỡ registry khỏi composite và đóng tài nguyên exporter là hai trách nhiệm cần được phối hợp. Nếu bỏ qua việc đóng tài nguyên, ứng dụng có thể giữ thread hoặc kết nối không cần thiết.
+**Forgetting lifecycle management when removing a registry.** Removing a registry from a composite and closing exporter resources are two responsibilities that must be coordinated. Skipping resource closure can leave unnecessary threads or connections open.
 
-**Giả định các registry thành phần xuất dữ liệu giống nhau.** Composite chỉ chuyển tiếp phép đo. NamingConvention, MeterFilter, histogram, đơn vị, tag và cơ chế vận chuyển vẫn phụ thuộc từng registry.
+**Assuming component registries export identical data.** A composite only forwards measurements. NamingConvention, MeterFilter, histograms, units, tags, and transport mechanisms still depend on each registry.
 
-## Checklist thiết kế
+## Design Checklist
 
-Trước khi dùng registry có thể được thêm về sau, hãy xác minh:
+Before using a registry that may be attached later, verify:
 
-1. Meter được đăng ký trên CompositeMeterRegistry nào?
-2. Composite hiện có registry thành phần nào và thời điểm chúng sẵn sàng là khi nào?
-3. Có thành phần nào bắt đầu ghi metrics trước khi exporter được kết nối không?
-4. Khoảng ghi nhận trước khi thêm registry có thể bị mất hay không?
-5. Có cần cấu hình exporter trước khi khởi động listener, scheduler hoặc consumer không?
-6. Nếu dùng Gauge, supplier có còn hợp lệ và phản ánh đúng trạng thái khi registry bắt đầu đọc không?
-7. Các registry thành phần có cùng nhận meter sau khi áp dụng filter và naming convention riêng không?
-8. Khi thêm hoặc gỡ registry, tài nguyên nền được khởi tạo và đóng như thế nào?
-9. Kiểm thử có xác nhận dữ liệu trước và sau thời điểm thêm registry không?
-10. Có nguồn dữ liệu bền vững khác nếu nghiệp vụ yêu cầu lịch sử đầy đủ không?
+1. Which CompositeMeterRegistry are meters registered on?
+2. Which component registries does the composite currently have and when are they ready?
+3. Does any component start recording metrics before the exporter is connected?
+4. Can recordings made before adding the registry be tolerated if lost?
+5. Must the exporter be configured before starting listeners, schedulers, or consumers?
+6. If using a Gauge, will the supplier remain valid and accurately reflect state when the registry starts reading?
+7. Do all component registries accept the meter after applying their own filters and naming conventions?
+8. When adding or removing a registry, how are background resources initialized and closed?
+9. Do tests verify data both before and after the registry attachment point?
+10. Is there another durable data source if the business requires complete history?
 
-## Kết luận
+## Conclusion
 
-Micrometer cho phép tạo meter trên CompositeMeterRegistry trước khi có registry thành phần và kết nối các registry về sau. Cơ chế này giúp tách thời điểm instrumentation khỏi thời điểm cấu hình exporter, đồng thời hỗ trợ xuất một meter đến nhiều backend.
+Micrometer allows creating meters on CompositeMeterRegistry before component registries exist and connecting registries later. This mechanism decouples instrumentation timing from exporter configuration timing while supporting exporting a single meter to multiple backends.
 
-Giới hạn cần nhớ là composite không đệm và phát lại các phép ghi đã xảy ra khi chưa có registry con. Counter, Timer và DistributionSummary chỉ được ghi từ lúc registry thành phần kết nối; Gauge có thể cung cấp trạng thái hiện tại khi backend bắt đầu đọc. Muốn tránh khoảng trống metrics, hãy khởi tạo registry trước khi ứng dụng bắt đầu xử lý workload, ưu tiên dependency injection trong Spring Boot và kiểm thử rõ lifecycle thêm/gỡ registry.
+The limitation to remember is that a composite does not buffer and replay recordings that occurred when no child registries were present. Counter, Timer, and DistributionSummary are recorded only from when the component registry connects; Gauge can provide current state once the backend starts reading. To avoid metrics gaps, initialize registries before the application begins processing workloads, prefer dependency injection in Spring Boot, and thoroughly test the add/remove registry lifecycle.

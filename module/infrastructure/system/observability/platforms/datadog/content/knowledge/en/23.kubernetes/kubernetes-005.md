@@ -1,109 +1,109 @@
-# Autodiscovery bằng annotations và DatadogInstrumentation khi hỗ trợ
+# Autodiscovery with Annotations and DatadogInstrumentation When Supported
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Pods có thể được tạo lại, đổi IP hoặc chuyển sang node khác. Một file cấu hình check ghi cứng IP cũ sẽ nhanh chóng sai. Autodiscovery giúp gắn mẫu cấu hình quan sát với workload/container, rồi giải quyết các giá trị thực tế khi môi trường thay đổi.
+Pods can be recreated, change IPs, or move to another node. A check config file with a hardcoded old IP quickly breaks. Autodiscovery attaches observation configuration templates to a workload/container, then resolves real values as the environment changes.
 
-Trên Kubernetes, annotations là một cách biểu diễn mẫu cấu hình. Với tổ hợp phiên bản hỗ trợ, `DatadogInstrumentation` cung cấp một custom resource có cấu trúc để quản lý checks và logs theo target. Hai cách cần được chọn cùng với ownership, vòng đời cấu hình và khả năng của cluster.
+On Kubernetes, annotations are one way to express configuration templates. With supported version combinations, `DatadogInstrumentation` provides a structured custom resource to manage checks and logs by target. Choose between the two alongside ownership, configuration lifecycle, and cluster capabilities.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả chuỗi discovery, template resolution, scheduling, execution và delivery.
-- Viết annotation v2 tại đúng Pod/container và phân biệt nó với logs annotation.
-- Sử dụng host/port template variables mà không nhầm network của Agent với ứng dụng.
-- Kiểm tra điều kiện CRD/controller trước khi dùng `DatadogInstrumentation`.
-- Viết một CR cho checks/logs theo workload và hiểu khác biệt schema với annotations.
-- Điều tra precedence, credentials, network và trường hợp cấu hình hợp lệ nhưng chưa có dữ liệu.
+- Describe the chain of discovery, template resolution, scheduling, execution, and delivery.
+- Write a v2 annotation on the right Pod/container and distinguish it from a logs annotation.
+- Use host/port template variables without confusing the Agent's network with the application's.
+- Verify CRD/controller prerequisites before using `DatadogInstrumentation`.
+- Write a CR for per-workload checks/logs and understand schema differences from annotations.
+- Investigate precedence, credentials, network, and cases where config is valid yet data is missing.
 
-Ví dụ giới hạn ở integration checks và logs. Cùng custom resource có thể có thêm trường cho tính năng khác ở phiên bản mới; không suy mọi chức năng có cùng yêu cầu hoặc cùng vòng đời áp dụng.
+Examples are limited to integration checks and logs. The same custom resource may include additional fields for other features in newer versions; do not assume every feature shares the same requirements or application lifecycle.
 
-## 2. Autodiscovery tự động hóa điều gì?
+## 2. What Does Autodiscovery Automate?
 
-Autodiscovery không tự biết mọi giao thức của ứng dụng. Nó kết hợp thông tin về đối tượng đang chạy với mẫu cấu hình có điều kiện phù hợp, rồi tạo check configuration cụ thể.
+Autodiscovery does not automatically know every application protocol. It combines information about a running object with a matching configuration template to generate a concrete check configuration.
 
-Ví dụ mô hình:
+Model example:
 
 ```text
-Container tên cache xuất hiện.
-Mẫu cấu hình chỉ định integration redisdb.
-Biến host được giải quyết thành địa chỉ phù hợp.
-Một check instance được lên lịch ở Agent có trách nhiệm.
-Check kết nối Redis và thu dữ liệu.
+Container named cache appears.
+Config template specifies integration redisdb.
+Host variable resolves to the appropriate address.
+A check instance is scheduled on the responsible Agent.
+Check connects to Redis and collects data.
 ```
 
-Agent theo dõi môi trường động, matching và giải quyết template theo khả năng nguồn. Khi container thay đổi, cấu hình tương ứng được quản lý theo vòng đời đó. [Basic Agent Autodiscovery](https://docs.datadoghq.com/getting_started/containers/autodiscovery/).
+The Agent watches the dynamic environment, matches, and resolves templates according to source capabilities. As containers change, corresponding configs are managed along that lifecycle. [Basic Agent Autodiscovery](https://docs.datadoghq.com/getting_started/containers/autodiscovery/).
 
-Integration vẫn cần code có sẵn, endpoint hợp lệ và quyền truy cập mục tiêu. Một annotation không tự cài package bên thứ ba, mở firewall hoặc làm ứng dụng tạo metrics endpoint.
+The integration still needs available code, a valid endpoint, and target access permissions. An annotation does not install third-party packages, open firewalls, or make an application expose a metrics endpoint.
 
-## 3. Năm bước cần có bằng chứng
+## 3. Five Steps Needing Evidence
 
 ```mermaid
 flowchart LR
-    A[Workload và config source] --> B[Discovery hoặc target validation]
-    B --> C[Giải quyết template và metadata]
-    C --> D[Scheduling hoặc dispatch tới executor]
-    D --> E[Integration hoặc log collection thực thi]
-    E --> F[Dữ liệu tới Datadog]
+    A[Workload and config source] --> B[Discovery or target validation]
+    B --> C[Resolve template and metadata]
+    C --> D[Scheduling or dispatch to executor]
+    D --> E[Integration or log collection executes]
+    E --> F[Data reaches Datadog]
 ```
 
-Các trạng thái khác nhau:
+Distinct states:
 
-| Bằng chứng | Nó xác nhận | Chưa xác nhận |
+| Evidence | What It Confirms | What It Does Not Confirm |
 |---|---|---|
-| Object Kubernetes tồn tại | API nhận manifest | Agent đã đọc hoặc áp dụng |
-| Target hợp lệ | Trỏ được workload/container theo cơ chế | Target network truy cập được |
-| Config đã resolve | Template tạo cấu hình cụ thể | Check đã chạy thành công |
-| Check đang chạy | Executor đã nhận công việc | Metrics/logs đã tới backend |
-| Dữ liệu nhận được | Pipeline có output | Tags, đơn vị và coverage đã đúng toàn bộ |
+| Kubernetes object exists | API accepted manifest | Agent read or applied it |
+| Target valid | Mechanism points to workload/container | Target network reachable |
+| Config resolved | Template produced concrete config | Check ran successfully |
+| Check running | Executor received the job | Metrics/logs reached backend |
+| Data received | Pipeline produces output | Tags, units, and coverage are all accurate |
 
-Tách các bước giúp tránh sửa JSON khi lỗi thật là password, hoặc đổi credentials khi Agent chưa nhận cấu hình.
+Separating the steps prevents editing JSON when the real issue is a password, or rotating credentials before the Agent has even picked up the config.
 
-## 4. Chọn annotations hay custom resource
+## 4. Choosing Annotations or a Custom Resource
 
-| Tiêu chí | Pod annotations | DatadogInstrumentation cho checks/logs |
+| Criterion | Pod Annotations | DatadogInstrumentation for Checks/Logs |
 |---|---|---|
-| Nơi cấu hình | Metadata của Pod hoặc Pod template | Resource riêng trỏ tới target |
-| Cách biểu diễn | JSON nằm trong giá trị annotation | Spec YAML có cấu trúc theo CRD |
-| Ownership | Thường đi cùng manifest ứng dụng | Có thể quản lý cấu hình quan sát tách biệt |
-| Thay đổi template ứng dụng | Có nếu sửa Pod template | Không cần sửa workload chỉ để cập nhật config checks/logs theo cơ chế hỗ trợ |
-| Điều kiện nền | Agent/provider và syntax phù hợp | Agent/Cluster Agent, CRD, controller, RBAC cùng version phù hợp |
-| Kiểm chứng | Pod annotation → Agent config → execution | CR status → Agent config → execution |
+| Where config lives | Pod or Pod template metadata | Separate resource pointing to target |
+| Representation | JSON embedded in annotation value | Structured YAML spec per CRD |
+| Ownership | Usually accompanies application manifests | Can manage observability config separately |
+| Changes app template | Yes if editing Pod template | No workload edit needed just to update checks/logs config per supported mechanism |
+| Foundation prerequisites | Suitable Agent/provider and syntax | Compatible Agent/Cluster Agent, CRD, controller, RBAC, and versions |
+| Verification | Pod annotation → Agent config → execution | CR status → Agent config → execution |
 
-Không chọn CR chỉ vì tên mới hơn. Nếu cluster chưa có hỗ trợ hoặc quy trình ownership chưa rõ, annotations có thể là cách phù hợp trong phạm vi đã xác nhận.
+Do not pick the CR simply because its name is newer. If the cluster lacks support or ownership workflows are unclear, annotations may be the appropriate choice within verified scope.
 
-Ngược lại, nếu việc nhúng JSON làm quản lý checks/logs khó theo dõi và hạ tầng đã hỗ trợ CR, resource riêng có thể giúp review và validation rõ hơn. Dù chọn cách nào, vẫn cần một nguồn cấu hình chủ đạo cho cùng mục tiêu.
+Conversely, if embedded JSON makes checks/logs configs hard to track and infrastructure supports the CR, a separate resource can make review and validation clearer. Either way, maintain a single authoritative config source for the same target.
 
-## 5. Điều kiện trước khi cấu hình
+## 5. Prerequisites Before Configuring
 
-Ghi lại:
+Record:
 
 ```text
 Kubernetes / Agent / Cluster Agent versions.
-Helm chart hoặc Operator và schema đang dùng.
-Integration có trong image executor không.
-Tên workload, namespace và container thật.
-Endpoint, port và cách xác thực mục tiêu.
-Cách Agent nhận metadata và configs.
-Logs có được bật nếu cấu hình logs không.
+Helm chart or Operator and schema in use.
+Whether the integration is included in the executor image.
+Real workload name, namespace, and container name.
+Target endpoint, port, and authentication method.
+How the Agent receives metadata and configs.
+Whether logs are enabled if configuring logs.
 ```
 
-Một số integrations cần filesystem hoặc process data đặc thù, nên không phải cứ có container là mọi check đều phù hợp Autodiscovery. Community integration có thể cần image Agent bổ sung code.
+Some integrations require specific filesystem or process data, so having a container does not mean every check fits Autodiscovery. Community integrations may require an Agent image with extra code.
 
-Kiểm tra tài liệu setup của integration trước: một số endpoint phải bật, tài khoản cần quyền đọc hoặc certificate phải được cấp. Autodiscovery giải quyết cấu hình động, không thay các điều kiện đó.
+Check the integration's setup docs first: some endpoints must be enabled, accounts need read privileges, or certificates must be provided. Autodiscovery resolves dynamic configuration; it does not replace those prerequisites.
 
-Bắt đầu bằng một workload lab và dữ liệu giả. Không cần bật thu toàn cluster để chứng minh một cấu hình nhỏ hoạt động.
+Start with a lab workload and mock data. You do not need cluster-wide collection enabled to prove a small config works.
 
-## 6. Annotations v2: key trỏ tới container name
+## 6. Annotations v2: Key Points to Container Name
 
-Annotation v2 dùng cấu trúc:
+Annotation v2 uses the structure:
 
 ```text
 ad.datadoghq.com/<CONTAINER_NAME>.checks
 ```
 
-`<CONTAINER_NAME>` phải khớp `spec.containers[].name`, không phải tên Deployment, Pod, image hay service logic. Trong nội dung JSON, tên integration lại là tên check, ví dụ `redisdb`.
+`<CONTAINER_NAME>` must match `spec.containers[].name`, not the Deployment, Pod, image, or logical service name. Inside the JSON payload, the integration name is the check name, such as `redisdb`.
 
-Ví dụ fragment Pod template của Deployment có container tên `cache`:
+Pod template fragment for a Deployment with a container named `cache`:
 
 ```yaml
 spec:
@@ -132,57 +132,57 @@ spec:
               containerPort: 6379
 ```
 
-Thay image placeholder và ghép vào workload lab đầy đủ. Ví dụ không cấu hình authentication, chỉ dùng cho mục tiêu lab đã được giới hạn; môi trường thật cần cấu hình truy cập phù hợp.
+Replace the image placeholder and embed into a complete lab workload. The example configures no authentication and is only for a restricted lab target; real environments require proper access controls.
 
-AD annotations v2 được hỗ trợ từ Agent 7.36 theo tài liệu integration. Với bản cũ, dùng phương án tương thích đã xác nhận. [Kubernetes and Integrations](https://docs.datadoghq.com/containers/kubernetes/integrations/).
+AD annotations v2 are supported from Agent 7.36 per integration docs. On older versions, use a verified compatible method. [Kubernetes and Integrations](https://docs.datadoghq.com/containers/kubernetes/integrations/).
 
-## 7. Pod trực tiếp khác Pod template
+## 7. Direct Pod vs. Pod Template
 
-Nếu workload là `kind: Pod`, annotation đặt tại `metadata.annotations` của Pod. Nếu Pods được tạo bởi Deployment hoặc workload có template, cấu hình cần tới metadata của Pods được tạo, chẳng hạn `spec.template.metadata.annotations`.
+If the workload is `kind: Pod`, annotations go in the Pod's `metadata.annotations`. If Pods are created by a Deployment or templated workload, config must reach the created Pods' metadata, such as `spec.template.metadata.annotations`.
 
-Annotation chỉ ở `metadata.annotations` của Deployment không tự đồng nghĩa Pod có annotation đó. Mở object Pod thực tế để kiểm tra, thay vì chỉ nhìn manifest parent.
+An annotation placed only on the Deployment's top-level `metadata.annotations` does not automatically give the Pod that annotation. Inspect the live Pod object rather than reading only the parent manifest.
 
-Thay đổi `spec.template` của Deployment có thể tạo rollout theo hành vi Kubernetes. Lập kế hoạch thay đổi qua nguồn quản lý ứng dụng và quan sát Pods mới/cũ trong cửa sổ đó.
+Modifying a Deployment's `spec.template` can trigger a rollout per Kubernetes behavior. Plan changes through the application management source and watch new/old Pods during that window.
 
-Nếu sửa annotation trên một Pod do controller quản lý, thay đổi có thể mất khi Pod được thay thế. Không dùng một sửa tạm ở Pod làm nguồn cấu hình lâu dài mà không cập nhật template hoặc phương án quản lý phù hợp.
+If you edit an annotation on a controller-managed Pod directly, the change may be lost when the Pod is replaced. Do not treat a temporary Pod edit as durable configuration without updating the template or appropriate management method.
 
-## 8. Có hai lớp cú pháp
+## 8. Two Syntax Layers
 
-YAML của Kubernetes chứa một giá trị annotation là chuỗi JSON. Cả hai lớp phải hợp lệ.
+Kubernetes YAML holds an annotation value that is a JSON string. Both layers must be valid.
 
-Các lỗi thường gặp:
+Common mistakes:
 
-- JSON có dấu phẩy cuối hoặc dùng nháy đơn như object literal.
-- Thụt lề YAML làm annotation rơi sai cấp.
-- Giá trị bị templating của Helm thay đổi trước khi tới Kubernetes.
-- Integration name sai hoặc `instances` không đúng cấu trúc.
-- Container name trong key khác tên thật.
+- JSON has trailing commas or single quotes like an object literal.
+- YAML indentation puts the annotation at the wrong level.
+- Helm templating alters values before reaching Kubernetes.
+- Wrong integration name or malformed `instances` structure.
+- Container name in key differs from the real name.
 
-Kubernetes có thể chấp nhận một chuỗi annotation mà không biết JSON bên trong có hợp lệ với Agent hay không. Thành công ở API không đủ thay thế kiểm tra cấu hình Agent.
+Kubernetes can accept an annotation string without knowing whether the embedded JSON is valid for the Agent. API acceptance does not replace checking Agent configuration.
 
-Với v1, cấu trúc nhiều annotation gồm các arrays cần đối chiếu theo schema của phiên bản đó. Không trộn một phần v1 và một phần v2 cho cùng config rồi kỳ vọng Agent tự ghép đúng ý định.
+With v1, multi-annotation array structures must match that version's schema. Do not mix part v1 and part v2 for the same config and expect the Agent to merge your intent.
 
-Review giá trị sau render và trên Pod thực tế. File template trong Git chưa chứng minh đó là giá trị cuối Agent nhìn thấy.
+Review values after rendering and on the live Pod. A template file in Git does not prove what the Agent finally sees.
 
-## 9. Template variables: host và port của ai?
+## 9. Template Variables: Whose Host and Port?
 
-| Biến | Ý nghĩa cần kiểm tra |
+| Variable | Meaning to Verify |
 |---|---|
-| `%%host%%` | IP của container/target theo ngữ cảnh Autodiscovery |
-| `%%port%%` | Lựa chọn port theo quy tắc nguồn, không tự là metrics port |
-| `%%port_<NAME>%%` | Port có tên tương ứng khi nền tảng hỗ trợ |
-| `%%kube_namespace%%` | Namespace theo metadata Kubernetes |
-| `%%kube_pod_name%%` | Tên Pod theo nguồn |
+| `%%host%%` | Container/target IP per Autodiscovery context |
+| `%%port%%` | Port chosen by source rules, not automatically the metrics port |
+| `%%port_<NAME>%%` | Port with matching name when supported by platform |
+| `%%kube_namespace%%` | Namespace from Kubernetes metadata |
+| `%%kube_pod_name%%` | Pod name from source |
 
-Datadog mô tả `%%port%%` là port cao nhất trong danh sách được sắp theo số; nếu ứng dụng mở nhiều cổng, kết quả có thể khác cổng cần thu. Dùng named port hoặc giá trị rõ khi phù hợp và kiểm tra resolved config. [Autodiscovery Template Variables](https://docs.datadoghq.com/containers/guide/template_variables/).
+Datadog notes `%%port%%` picks the highest port in the numerically sorted list; if an app opens multiple ports, the result may differ from the port you want to collect. Use named ports or explicit values when appropriate and verify resolved config. [Autodiscovery Template Variables](https://docs.datadoghq.com/containers/guide/template_variables/).
 
-`localhost` trong check thường được hiểu từ nơi check chạy. Nếu Agent ở Pod khác, localhost không tự trỏ tới ứng dụng. Template host không phải cơ chế scan tìm mọi service, cũng không bảo đảm NetworkPolicy cho phép truy cập.
+`localhost` in a check is usually interpreted from where the check executes. If the Agent runs in another Pod, localhost does not point to the application. Host templating is neither a service-discovery port scanner nor a guarantee that NetworkPolicy allows access.
 
-Với một Pod nhiều containers chia sẻ network, vẫn cần chọn container identity và cổng đúng cho cấu hình/metadata mong muốn.
+In a multi-container Pod sharing a network namespace, you still need the right container identity and port for the intended configuration/metadata.
 
-## 10. Logs annotation là một đường riêng
+## 10. Logs Annotation Is a Separate Path
 
-Ví dụ fragment tại cùng Pod metadata:
+Fragment on the same Pod metadata:
 
 ```yaml
 annotations:
@@ -195,30 +195,30 @@ annotations:
     ]
 ```
 
-Key `.logs` khác `.checks`; nội dung là danh sách log configurations. Nó không tự làm metrics integration chạy. Logs Agent cùng nguồn đọc logs cần được bật và có quyền phù hợp. [Kubernetes Log Collection](https://docs.datadoghq.com/containers/kubernetes/log/).
+The `.logs` key differs from `.checks`; its content is a list of log configurations. It does not make a metrics integration run. The Logs Agent and log read sources must be enabled with appropriate permissions. [Kubernetes Log Collection](https://docs.datadoghq.com/containers/kubernetes/log/).
 
-Nếu dùng file logs, cấu hình path phải được Agent truy cập qua nguồn/mount phù hợp, không chỉ là path trong filesystem riêng của ứng dụng. Nếu dùng stdout/stderr, xác định đường thu runtime/node đang được cấu hình.
+If using file logs, the configured path must be accessible to the Agent via proper sources/mounts, not merely inside the application's private filesystem. If using stdout/stderr, check how node/runtime collection is configured.
 
-Service trong logs nên khớp hợp đồng service/env/version. Có annotation source đúng chưa đủ tạo trace correlation nếu ứng dụng chưa có trace context và pipeline chưa giữ identifiers.
+`service` in logs should match the service/env/version contract. Having the right source annotation is not enough for trace correlation if the app lacks trace context and pipelines fail to preserve identifiers.
 
-## 11. Khi nào DatadogInstrumentation có sẵn?
+## 11. When Is DatadogInstrumentation Available?
 
-Với checks/logs, hướng dẫn Datadog yêu cầu Agent và Cluster Agent 7.82+ cùng CRD được cài bằng Operator 1.29+ hoặc Helm chart 3.236.0+. Controller mặc định bật ở Operator 1.30+ hoặc chart 3.241.0+; các tổ hợp sớm hơn trong phạm vi hỗ trợ cần cấu hình bật tương ứng. [Configure Autodiscovery with DatadogInstrumentation CRD](https://docs.datadoghq.com/containers/guide/configure-autodiscovery-with-the-datadoginstrumentation-crd/).
+For checks/logs, Datadog guidance requires Agent and Cluster Agent 7.82+ with the CRD installed via Operator 1.29+ or Helm chart 3.236.0+. The controller is enabled by default in Operator 1.30+ or chart 3.241.0+; earlier combinations within the supported range require explicit enablement config. [Configure Autodiscovery with DatadogInstrumentation CRD](https://docs.datadoghq.com/containers/guide/configure-autodiscovery-with-the-datadoginstrumentation-crd/).
 
-Đây là điều kiện theo tài liệu của tính năng, không thay việc kiểm tra release thực tế. Có CRD chưa chứng minh controller đang chạy; controller có nhưng Agent cũ có thể chưa thực thi đúng luồng.
+These are documented feature prerequisites, not a substitute for checking the live release. Having the CRD does not prove the controller is running; having the controller while the Agent is older may still fail to execute the flow properly.
 
-Các lệnh đọc có thể bắt đầu bằng:
+Read commands can start with:
 
 ```sh
 kubectl get crd datadoginstrumentations.datadoghq.com
 kubectl explain datadoginstrumentation.spec
 ```
 
-Không tự tạo một CRD gần giống chỉ để API nhận manifest. Dùng CRD/controller tương thích từ nguồn triển khai được quản lý và xác nhận RBAC cùng Agent configuration.
+Do not hand-craft an approximate CRD just so the API accepts the manifest. Use compatible CRDs/controllers from the managed deployment source and verify RBAC plus Agent configuration.
 
-## 12. Ví dụ CR tương đương cho workload
+## 12. Equivalent CR Example for a Workload
 
-Giả sử Deployment `cache-lab` và container `cache` tồn tại trong namespace `lab-observability`. Phương án CR cho cùng mục tiêu checks/logs có thể là:
+Suppose Deployment `cache-lab` and container `cache` exist in namespace `lab-observability`. A CR option for the same checks/logs target can be:
 
 ```yaml
 apiVersion: datadoghq.com/v1alpha1
@@ -249,102 +249,102 @@ spec:
         service: cache-lab
 ```
 
-Đây là phương án thay cho annotations của cùng mục tiêu trong bài lab, không phải yêu cầu bật đồng thời cả hai. Các fields typed của CR và payload integration cần theo schema đã cài; xem [DatadogInstrumentation API types](https://pkg.go.dev/github.com/DataDog/datadog-operator/api/datadoghq/v1alpha1).
+This is an alternative to annotations for the same lab target, not a requirement to enable both simultaneously. Typed CR fields and integration payloads must match the installed schema; see [DatadogInstrumentation API types](https://pkg.go.dev/github.com/DataDog/datadog-operator/api/datadoghq/v1alpha1).
 
-Tên CR, tên workload target và tên container là ba giá trị khác nhau. Đặt chúng giống nhau vì tiện không làm mất yêu cầu phải trỏ đúng từng lớp.
+CR name, target workload name, and container name are three different values. Naming them similarly for convenience does not remove the need to target each layer accurately.
 
-## 13. Đọc schema theo đúng lớp
+## 13. Reading Schemas at the Right Layer
 
-| Trong annotations | Trong CR checks/logs | Vai trò |
+| In Annotations | In Checks/Logs CR | Role |
 |---|---|---|
-| Container name ở annotation key | `containerName` | Chọn container thuộc target workload |
-| Tên integration là key JSON | `integration` | Chọn code check |
-| `init_config` | `initConfig` | Cấu hình khởi tạo theo lớp tương ứng |
-| `instances` | `instances` | Payload các instances của integration |
-| Annotation `.logs` | `config.logs` | Cấu hình thu logs |
+| Container name in annotation key | `containerName` | Select container within target workload |
+| Integration name as JSON key | `integration` | Select check code |
+| `init_config` | `initConfig` | Initialization config at corresponding layer |
+| `instances` | `instances` | Payload of integration instances |
+| `.logs` annotation | `config.logs` | Log collection configuration |
 
-Đừng đổi mọi key snake_case bên trong `instances` sang camelCase theo thói quen. `instances` còn là payload riêng của integration; schema CR bao ngoài không tự đổi tên mọi field mà integration đọc.
+Do not convert every snake_case key inside `instances` to camelCase out of habit. `instances` remains an integration-specific payload; the outer CR schema does not rename every field read by the integration.
 
-Ngược lại, copy nguyên JSON annotation thành một chuỗi đặt dưới `spec.config` cũng không tạo đúng CR. Chuyển cấu trúc theo schema và kiểm tra server-side validation phù hợp với quy trình lab.
+Conversely, copying the raw annotation JSON as a string under `spec.config` will not create a valid CR either. Translate the structure to the schema and check server-side validation per lab workflow.
 
-Nếu dùng loại target khác, kiểm tra nó được hỗ trợ ở version đó. Không tự thêm một custom controller kind vào `targetRef` rồi mong hệ thống suy Pod templates của nó giống Deployment.
+If targeting another workload type, verify it is supported in that version. Do not put an arbitrary custom controller kind into `targetRef` and expect the system to infer Pod templates like a Deployment.
 
-## 14. Target scope và Service targets
+## 14. Target Scope and Service Targets
 
-CR checks/logs trỏ tới target trong cùng namespace theo hướng dẫn tính năng. Cần đúng API version, kind và name. Những yêu cầu đó giúp phân biệt hai workload cùng tên ở namespace khác nhau.
+Checks/logs CRs point to targets in the same namespace per feature docs. API version, kind, and name must be accurate. Those requirements distinguish workloads sharing a name across namespaces.
 
-Target một Kubernetes Service có semantics khác target workload: nó có thể cấu hình endpoint checks cho các endpoints của Service theo hỗ trợ tương ứng. Không thêm `containerName` như với workload target khi schema Service target không dùng field đó.
+Targeting a Kubernetes Service has different semantics from targeting a workload: it can configure endpoint checks for the Service's endpoints per supported behavior. Do not add `containerName` as with a workload target when the Service target schema does not use that field.
 
-Cần hiểu đơn vị:
-
-```text
-Workload/container target: cấu hình theo các container phù hợp.
-Service endpoint target: quan sát từng endpoint theo cơ chế endpoint checks.
-Cluster check tới địa chỉ chung: một mục tiêu logic khác.
-```
-
-Không mặc định Service target chỉ gọi một ClusterIP chung. Cũng không suy mọi Service có Pod-backed endpoints; trường hợp không có Pod association cần được kiểm tra theo cơ chế chuyển đổi/phân công.
-
-Chọn loại target theo câu hỏi cần đo và xác nhận executor thật, không chỉ theo địa chỉ dễ tìm nhất.
-
-## 15. Cùng tên instrumentation nhưng khác vòng đời APM
-
-Bài này dùng `DatadogInstrumentation` để cấu hình checks/logs. Ở các tổ hợp mới, CR còn có thể cấu hình APM Single Step Instrumentation qua phần riêng.
-
-Tính năng APM có yêu cầu và thời điểm áp dụng khác: hướng dẫn hiện hành nêu cấu hình cho Pod được tạo, nên workload đang tồn tại cần restart phù hợp để nhận thay đổi. Không dùng kết luận “cập nhật checks/logs không cần rollout ứng dụng” cho mọi trường APM. [Single Step APM Instrumentation on Kubernetes](https://docs.datadoghq.com/tracing/trace_collection/single-step-apm/kubernetes/).
-
-Tương tự, Autodiscovery chạy một Redis integration không tự tạo distributed traces cho mọi ứng dụng gọi Redis. Traces cần instrumentation ở ứng dụng theo runtime và đường gửi tương ứng.
-
-Tên resource không quyết định loại dữ liệu đã có. Hãy kiểm tra phần spec được dùng và kết quả thật của từng chức năng.
-
-## 16. Precedence và nguồn cấu hình trùng
-
-Theo hướng dẫn Autodiscovery hiện hành, Pod annotations có ưu tiên cao hơn `DatadogInstrumentation`; CR có ưu tiên cao hơn cấu hình tĩnh/auto-configuration trong phạm vi cơ chế đó. Cấu hình annotations đang áp dụng không bị CR tự ghi đè chỉ vì CR mới hơn.
-
-Vì vậy, khi thử CR mà kết quả vẫn theo giá trị cũ, kiểm tra các annotations còn trên Pods và template. Kiểm tra cả auto-configuration hoặc mounted configs phù hợp.
-
-Một kế hoạch chuyển đổi nên ghi:
+Understand the units:
 
 ```text
-Nguồn hiện tại và target.
-Cấu hình mong muốn ở CR.
-Annotations nào còn có ưu tiên.
-Thời điểm bỏ nguồn cũ và tác động rollout nếu sửa template.
-Bằng chứng nguồn mới đã được sử dụng.
-Cách quay lại theo nguồn quản lý.
+Workload/container target: configured per matching container.
+Service endpoint target: observes each endpoint via endpoint checks.
+Cluster check to a shared address: a different logical target.
 ```
 
-Không tạo nhiều CR cạnh tranh cùng target để chia ownership tùy ý. Kiểm tra validation/quy tắc một resource cho target theo phiên bản đang dùng. Nếu cần nhiều checks, tổ chức trong cấu trúc được hỗ trợ thay vì tạo xung đột.
+Do not assume a Service target only calls one shared ClusterIP. Nor assume every Service has Pod-backed endpoints; cases without Pod association must be checked under conversion/assignment rules.
 
-## 17. Credentials và template environment
+Pick the target type matching the measurement question and verify the real executor, not just the easiest address to find.
 
-Không ghi password/token thật vào annotations hoặc CR vì chúng là Kubernetes objects có thể được nhiều vai trò đọc. Dùng cơ chế secret được integration và cách triển khai hỗ trợ.
+## 15. Same Instrumentation Name, Different APM Lifecycle
 
-Một điểm quan trọng: biến `%%env_<ENV_VAR>%%` được định nghĩa theo environment mà Agent process nhìn thấy. Đặt password chỉ trong application container không tự chứng minh check chạy ở Agent/runner có giá trị đó.
+This lesson uses `DatadogInstrumentation` to configure checks/logs. On newer combinations, the CR can also configure APM Single Step Instrumentation through a separate section.
 
-Trước khi dùng secret, xác định:
+APM features have different requirements and application timing: current docs note configuration applies to newly created Pods, so existing workloads need an appropriate restart to pick up changes. Do not apply "updating checks/logs requires no application rollout" to every APM field. [Single Step APM Instrumentation on Kubernetes](https://docs.datadoghq.com/tracing/trace_collection/single-step-apm/kubernetes/).
 
-- Component nào resolve hoặc dùng credential?
-- Check chạy ở node Agent hay runner?
-- Secret/certificate có tới đúng executor không?
-- Template/log output có che dữ liệu khi chẩn đoán không?
-- Thay secret có cần reload/restart theo cơ chế đó không?
+Similarly, Autodiscovery running a Redis integration does not automatically produce distributed traces for every application calling Redis. Traces require application instrumentation per runtime and submission path.
 
-Không thêm mọi application environment vào Agent để giải quyết một credential. Cấp đúng dữ liệu cần thiết và kiểm chứng quyền query của integration trên target.
+The resource name does not dictate what data types you already have. Check the exact spec section used and the actual output of each feature.
 
-## 18. Network và filesystem vẫn là điều kiện riêng
+## 16. Precedence and Duplicate Config Sources
 
-Một resolved host/port hợp lệ không bảo đảm kết nối thành công. Cần route, NetworkPolicy, listener, TLS và authentication theo integration.
+Per current Autodiscovery guidance, Pod annotations take precedence over `DatadogInstrumentation`; the CR takes precedence over static/auto-configuration within that mechanism's scope. Active annotations are not automatically overridden by a CR just because the CR is newer.
 
-Nếu integration cần file hoặc executable cục bộ, executor phải nhìn thấy nguồn đó với quyền phù hợp. CR hoặc annotation chỉ mô tả cấu hình, không tự mount application filesystem vào Agent.
+Therefore, when testing a CR and results still reflect old settings, check for remaining annotations on Pods and templates. Also check auto-configuration or mounted configs as applicable.
 
-Với file logs, cũng cần xác nhận rotation và symlink. Một path đọc được ở lần đầu có thể không còn cùng object sau khi ứng dụng tạo file mới.
+A migration plan should record:
 
-Một lỗi “connection refused” khác “permission denied” và khác “invalid configuration”. Phân loại trước khi sửa. Đừng đổi template host thành localhost chỉ vì localhost chạy được từ shell trong application Pod; check có thể đang chạy từ nơi khác.
+```text
+Current source and target.
+Desired config in the CR.
+Which annotations still hold precedence.
+When to remove old source and rollout impact if editing templates.
+Evidence the new source is active.
+How to revert via management source.
+```
 
-## 19. Kiểm chứng annotations và CR theo từng bước
+Do not create multiple competing CRs for the same target to split ownership arbitrarily. Check validation/single-resource rules per target in your version. If multiple checks are needed, organize them within supported structures instead of creating conflicts.
 
-Dùng namespace/Pod/container thật thay placeholders:
+## 17. Credentials and Template Environment
+
+Never put real passwords/tokens into annotations or CRs because they are Kubernetes objects readable by multiple roles. Use secret mechanisms supported by the integration and deployment method.
+
+An important detail: `%%env_<ENV_VAR>%%` variables are resolved from the environment seen by the Agent process. Putting a password only in the application container does not prove a check running on an Agent/runner sees that value.
+
+Before using a secret, determine:
+
+- Which component resolves or uses the credential?
+- Does the check run on the node Agent or a runner?
+- Do secrets/certificates reach the right executor?
+- Does template/log output redact data during diagnostics?
+- Does changing a secret require reload/restart under that mechanism?
+
+Do not inject all application environment variables into the Agent just to supply one credential. Provide only required data and verify integration query permissions on the target.
+
+## 18. Network and Filesystem Remain Separate Prerequisites
+
+A valid resolved host/port does not guarantee a successful connection. Route, NetworkPolicy, listener, TLS, and authentication per integration are still required.
+
+If an integration requires local files or executables, the executor must see that source with proper permissions. A CR or annotation only describes configuration; it does not mount the application filesystem into the Agent.
+
+For file logs, also verify rotation and symlinks. A path readable initially may no longer point to the same object after the application rotates files.
+
+"Connection refused" differs from "permission denied" and from "invalid configuration." Classify before fixing. Do not change a template host to `localhost` just because `localhost` works from a shell inside the application Pod; the check may execute from elsewhere.
+
+## 19. Verifying Annotations and CR Step by Step
+
+Replace placeholders with real namespace/Pod/container names:
 
 ```sh
 kubectl -n <WORKLOAD_NS> get pod <APP_POD> -o yaml
@@ -356,15 +356,15 @@ kubectl -n <AGENT_NS> exec <NODE_AGENT_POD> -c <AGENT_CONTAINER> -- agent config
 kubectl -n <AGENT_NS> exec <NODE_AGENT_POD> -c <AGENT_CONTAINER> -- agent status
 ```
 
-Chỉ dùng lệnh CR khi môi trường đã có CRD và resource đó. Output có thể chứa metadata hoặc cấu hình nhạy cảm, nên chỉ lưu phần cần thiết đã xử lý phù hợp.
+Use the CR command only when the environment has that CRD and resource. Output may include sensitive metadata or config, so retain only needed redacted portions.
 
-CR status cho biết việc chấp nhận cấu hình theo controller. Tiếp tục tìm check tại executor, source/provider, host/port đã resolve, số lần chạy và lỗi. Sau đó mới xem metrics/logs cùng tags ở backend.
+CR status reports acceptance by the controller. Continue checking the check on the executor, source/provider, resolved host/port, run counts, and errors. Only then inspect metrics/logs and tags in the backend.
 
-Một provider/source của cấu hình CR có thể giúp chứng minh Agent đang dùng resource mong muốn; không chỉ suy từ việc tên integration giống nhau. Chú ý source mới sau chuyển đổi và khoảng dữ liệu tới trễ.
+A CR provider/source entry helps prove the Agent is using the intended resource; do not infer solely from matching integration names. Watch for the new source after switching and account for delayed data arrival.
 
-## 20. Ví dụ mở rộng với OpenMetrics
+## 20. Extended Example with OpenMetrics
 
-Nếu ứng dụng lab có endpoint `/metrics`, container khai báo named port `metrics` và integration hỗ trợ cấu hình tương ứng, phần instance có thể chọn phạm vi nhỏ:
+If the lab application has a `/metrics` endpoint, the container declares named port `metrics`, and the integration supports the corresponding config, the instance section can keep a narrow scope:
 
 ```yaml
 openmetrics_endpoint: "http://%%host%%:%%port_metrics%%/metrics"
@@ -373,85 +373,85 @@ metrics:
   - lab_queue_depth: queue.depth
 ```
 
-Đây là payload instance cho OpenMetrics, cần đặt vào cấu trúc annotation/CR phù hợp và metric nguồn phải thật sự tồn tại. Nó không tự làm ứng dụng export metrics.
+This is an instance payload for OpenMetrics; place it in the appropriate annotation/CR structure and ensure the source metric actually exists. It does not make the application export metrics on its own.
 
-Cấu hình chọn metric và namespace cần theo semantics integration. Đừng bắt đầu bằng regex lấy mọi metric nếu chỉ cần một gauge để kiểm chứng; labels của endpoint có thể tạo nhiều dimensions và dữ liệu. [Kubernetes Prometheus and OpenMetrics Collection](https://docs.datadoghq.com/containers/kubernetes/prometheus/).
+Metric selection and namespace config must follow integration semantics. Do not start with a regex capturing every metric if you only need one gauge for verification; endpoint labels can create high dimensions and data volume. [Kubernetes Prometheus and OpenMetrics Collection](https://docs.datadoghq.com/containers/kubernetes/prometheus/).
 
-Đừng nhầm metrics namespace prefix với Kubernetes namespace. Một bên đặt tên nhóm metric; bên kia là phạm vi resource Kubernetes.
+Do not confuse the metrics namespace prefix with a Kubernetes namespace. One prefixes metric names; the other scopes Kubernetes resources.
 
-## 21. Bảng chẩn đoán
+## 21. Troubleshooting Table
 
-| Hiện tượng | Hướng kiểm tra |
+| Symptom | Where to Check |
 |---|---|
-| Pod có annotation nhưng không có config | Đúng cấp metadata, container name, JSON và discovery/provider |
-| Integration không được tìm thấy | Tên check, package trong image executor và version |
-| Host/port sai | Template variables, named ports và resolved config |
-| Logs có nhưng metrics không | `.logs` và `.checks` là cấu hình/pipeline khác nhau |
-| API không nhận CR | CRD, API version, schema và quyền thao tác |
-| CR có nhưng không reconcile | Controller, Agent/Cluster Agent version, RBAC và config enable |
-| CR target không hợp lệ | Namespace, kind/apiVersion/name và target support |
-| CR đã accepted nhưng check lỗi | Executor, credentials, network, file access và integration config |
-| Sửa CR nhưng config không đổi | Annotations ưu tiên, nguồn trùng và dữ liệu/config chưa cập nhật |
-| Chỉ một số replicas có dữ liệu | Pods cũ/mới, node coverage, filters và locality |
-| Mất sau reschedule | Source config gắn Pod tạm, template thiếu hoặc metadata chậm |
-| Quá nhiều series/logs | Scope metrics, labels/tags, auto-config và nguồn thu trùng |
+| Pod has annotation but no config | Right metadata level, container name, JSON, and discovery/provider |
+| Integration not found | Check name, package inside executor image, and version |
+| Wrong host/port | Template variables, named ports, and resolved config |
+| Logs present but no metrics | `.logs` and `.checks` are separate configs/pipelines |
+| API rejects CR | CRD, API version, schema, and action permissions |
+| CR exists but does not reconcile | Controller, Agent/Cluster Agent version, RBAC, and enable config |
+| Invalid CR target | Namespace, kind/apiVersion/name, and target support |
+| CR accepted yet check errors | Executor, credentials, network, file access, and integration config |
+| Edited CR but config unchanged | Higher-priority annotations, duplicate sources, and unrefreshed config/data |
+| Only some replicas report data | Old/new Pods, node coverage, filters, and locality |
+| Lost after reschedule | Config attached to ephemeral Pod, missing template, or slow metadata |
+| Too many series/logs | Metric scope, labels/tags, auto-config, and duplicate collection |
 
-Bảng là hướng kiểm tra, không phải kết luận chắc chắn. Tìm bước đầu tiên sai trong chuỗi discovery → resolve → execute → delivery.
+The table guides investigation rather than giving guaranteed conclusions. Find the first broken step in discovery → resolve → execute → delivery.
 
-## 22. Bài thực hành và mẫu ghi nhận
+## 22. Lab Exercise and Recording Template
 
-Dùng một workload lab có container `cache` và endpoint đã biết. Chọn một phương án ở mỗi pha, tránh để annotations ưu tiên che kết quả CR mà không nhận ra.
+Use a lab workload with container `cache` and a known endpoint. Pick one method per phase, taking care that higher-precedence annotations do not silently mask CR results.
 
-1. Với annotations, đặt config tại Pod template và kiểm tra Pod thật nhận đúng giá trị.
-2. Xác nhận template resolve, integration chạy và có dữ liệu đúng tags.
-3. Thử thay container name trong một bản lab riêng để nhận ra lỗi matching, rồi sửa lại.
-4. Nếu tổ hợp hỗ trợ CR, xác nhận CRD/controller/versions trước.
-5. Chuyển sang resource CR theo kế hoạch, xử lý annotations cũ và quan sát nguồn config thực tế.
-6. Thay một giá trị không nhạy cảm của check trong CR, xác nhận config và dữ liệu mới; ghi rõ có hay không thay vòng đời Pods.
-7. Thử reschedule/rollout có kiểm soát để xem identity và template tiếp nối.
-8. Gỡ phần cấu hình lab không còn dùng qua nguồn quản lý; xem có nguồn mặc định xuất hiện trở lại không.
+1. With annotations, place config on the Pod template and verify live Pods receive the right values.
+2. Confirm template resolution, integration execution, and data arriving with the right tags.
+3. Deliberately alter the container name in a separate lab copy to observe matching failure, then restore it.
+4. If your version stack supports the CR, verify CRD/controller/versions first.
+5. Migrate to the CR resource per plan, handle old annotations, and observe the live config source.
+6. Change a non-sensitive check setting in the CR, verify new config and data; note whether Pod lifecycle changed.
+7. Perform a controlled reschedule/rollout to observe identity and template continuity.
+8. Remove unused lab configuration through the management source; check whether any default auto-config reappears.
 
-Mẫu ghi nhận:
+Recording template:
 
 ```text
-Mục tiêu integration/logs:
+Integration/logs goal:
 Workload namespace / kind / name:
-Container name và image:
-Agent / Cluster Agent / chart hoặc Operator versions:
+Container name and image:
+Agent / Cluster Agent / chart or Operator versions:
 
-Phương án annotations hay CR:
-CRD/controller/target support nếu dùng:
-Nguồn cấu hình và precedence:
-Template variables cùng giá trị đã resolve:
-Code integration và executor:
-Credentials/network/filesystem cần thiết:
+Method annotations or CR:
+CRD/controller/target support if used:
+Config source and precedence:
+Template variables and resolved values:
+Integration code and executor:
+Required credentials/network/filesystem:
 
-Bằng chứng:
-Object/Pod metadata thật:
-Controller accepted nếu có:
+Evidence:
+Actual Object/Pod metadata:
+Controller accepted if applicable:
 Agent config source:
-Check execution hoặc log tailing:
-Dữ liệu backend và tags:
-Tài nguyên/cardinality:
-Rollout/reschedule và giới hạn:
-Cách cập nhật hoặc gỡ config:
+Check execution or log tailing:
+Backend data and tags:
+Resources/cardinality:
+Rollout/reschedule and limits:
+How to update or remove config:
 ```
 
-Đừng đánh dấu đạt chỉ vì manifest đã apply. Bằng chứng cần đi đến nguồn thực thi và dữ liệu cuối.
+Do not mark complete solely because a manifest applied. Evidence must reach the executor and final data.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-1. Autodiscovery tự động hóa phần nào và không tự mở điều kiện truy cập nào?
-2. Container name trong annotation key khác integration name trong JSON thế nào?
-3. Deployment metadata và Pod template metadata khác nhau ra sao với Autodiscovery?
-4. Vì sao API Kubernetes nhận annotation chưa chứng minh JSON đó hợp lệ với Agent?
-5. `%%host%%` khác localhost từ góc nhìn executor thế nào?
-6. Vì sao `%%port%%` có thể không phải cổng metrics bạn muốn?
-7. `.logs` có tự tạo integration metrics hoặc traces không?
-8. Có CRD có đủ chứng minh DatadogInstrumentation controller đang hoạt động không?
-9. `initConfig` của CR và `init_config` trong annotation cần được chuyển ra sao?
-10. Khi annotations cùng áp dụng, CR mới có tự ghi đè mọi cấu hình cũ không?
-11. Environment placeholder được nhìn từ Agent khác application environment thế nào?
-12. Cập nhật checks/logs không cần sửa workload có đồng nghĩa mọi thay đổi APM cũng không cần Pod mới không?
+1. What does Autodiscovery automate, and which access prerequisites does it not open on its own?
+2. How does the container name in the annotation key differ from the integration name inside JSON?
+3. How do Deployment metadata and Pod template metadata differ for Autodiscovery?
+4. Why does Kubernetes API accepting an annotation not prove the JSON is valid for the Agent?
+5. How does `%%host%%` differ from `localhost` from the executor's perspective?
+6. Why might `%%port%%` not pick the metrics port you want?
+7. Does `.logs` automatically produce integration metrics or traces?
+8. Is having the CRD enough to prove the `DatadogInstrumentation` controller is active?
+9. How should CR `initConfig` and annotation `init_config` be translated?
+10. When annotations also apply, does a new CR automatically override every old configuration?
+11. How does an environment placeholder seen by the Agent differ from the application environment?
+12. Does updating checks/logs without modifying the workload mean every APM change also needs no new Pod?
 
-Hãy chọn nguồn cấu hình phù hợp với khả năng cluster, rồi kiểm chứng target, template, executor và dữ liệu theo từng bước. Autodiscovery có giá trị khi cấu hình quan sát đi theo đúng workload trong môi trường động, đồng thời vẫn giữ rõ ownership, quyền truy cập và giới hạn thu thập.
+Choose the configuration source suited to cluster capabilities, then verify target, template, executor, and data step by step. Autodiscovery pays off when observability config follows workloads through a dynamic environment while keeping ownership, access rights, and collection limits clear.

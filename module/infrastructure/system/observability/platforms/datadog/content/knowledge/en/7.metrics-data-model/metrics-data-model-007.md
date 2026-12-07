@@ -1,125 +1,125 @@
-# Metrics hạ tầng, integration metrics và custom metrics
+# Infrastructure metrics, integration metrics, and custom metrics
 
-Một dashboard Datadog có thể hiển thị CPU của host, số kết nối Redis và số checkout thành công trong cùng một khoảng thời gian. Tất cả đều là metrics, nhưng chúng xuất phát từ các nguồn khác nhau, có chủ sở hữu khác nhau và trả lời những câu hỏi khác nhau.
+A Datadog dashboard can display host CPU, Redis connection count, and successful checkouts over the same time range. All of them are metrics, yet they come from different sources, have different owners, and answer different questions.
 
-Metrics hạ tầng giúp hiểu tài nguyên và nền chạy. Integration metrics thể hiện dữ liệu được một tích hợp thu thập hoặc chuyển đổi từ công nghệ nguồn. Custom metrics bổ sung những đại lượng do ứng dụng hoặc tổ chức định nghĩa cho nhu cầu riêng.
+Infrastructure metrics help understand resources and the execution platform. Integration metrics expose data collected or converted by an integration from an underlying technology. Custom metrics add quantities defined by the application or organization for specific needs.
 
-Ba nhóm này có thể giao nhau. “Hạ tầng” mô tả phạm vi đại lượng; “integration” mô tả đường hoặc gói thu thập; “custom” có thể mô tả dữ liệu tự định nghĩa và còn có nghĩa riêng trong quản lý sử dụng dịch vụ. Cần giữ rõ các góc nhìn để chọn đúng dữ liệu và tránh suy luận sai về chi phí.
+These three groups can overlap. "Infrastructure" describes the scope of the quantity; "integration" describes the collection path or package; "custom" can describe user-defined data and also carries a specific meaning in service usage management. Keep these perspectives distinct to select the right data and avoid false assumptions about cost.
 
-## 1. So sánh vai trò của ba nhóm
+## 1. Comparing the roles of the three groups
 
-| Nhóm | Câu hỏi điển hình | Nguồn thường gặp | Giới hạn cần nhớ |
+| Group | Typical question | Common sources | Limitations to remember |
 | --- | --- | --- | --- |
-| Metrics hạ tầng | Tài nguyên có đủ không, có dấu hiệu bão hòa hoặc lỗi nền không? | Hệ điều hành, host, container, nền tảng cloud | Không tự mô tả đầy đủ tác động lên người dùng |
-| Integration metrics | Công nghệ hoặc phụ thuộc đang hoạt động thế nào? | Database, cache, queue, web server, API dịch vụ | Chỉ có dữ liệu mà nguồn, quyền và integration hỗ trợ |
-| Custom metrics | Hoạt động ứng dụng/nghiệp vụ cần theo dõi có đạt kỳ vọng không? | Mã ứng dụng, custom check, API, DogStatsD hoặc cơ chế tạo metric phù hợp | Cần tự chịu trách nhiệm về định nghĩa, chất lượng và cardinality |
+| Infrastructure metrics | Are resources sufficient, or are there signs of saturation or underlying faults? | Operating system, host, container, cloud platform | Do not by themselves fully describe user impact |
+| Integration metrics | How is a technology or dependency behaving? | Database, cache, queue, web server, service API | Only contains data supported by the source, permissions, and integration |
+| Custom metrics | Is the tracked application/business activity meeting expectations? | Application code, custom check, API, DogStatsD, or suitable metric generation mechanism | You own the definition, quality, and cardinality |
 
-Không có nhóm nào đủ cho mọi cuộc điều tra. CPU bình thường không loại trừ checkout lỗi. Số checkout thành công giảm không tự chỉ ra database hay mạng là nguyên nhân.
+No single group suffices for every investigation. Normal CPU does not rule out checkout errors. A drop in successful checkouts does not automatically point to the database or network as the cause.
 
 ```mermaid
 flowchart TD
-    U[Câu hỏi vận hành] --> I[Hạ tầng: tài nguyên và giới hạn]
-    U --> D[Integration: trạng thái thành phần/phụ thuộc]
-    U --> C[Custom: hành vi ứng dụng/nghiệp vụ]
-    I --> R[Đối chiếu với logs, traces và thay đổi]
+    U[Operational question] --> I[Infrastructure: resources and limits]
+    U --> D[Integration: component/dependency state]
+    U --> C[Custom: application/business behavior]
+    I --> R[Correlate with logs, traces, and changes]
     D --> R
     C --> R
 ```
 
-## 2. Metrics hạ tầng: hiểu tài nguyên và nền chạy
+## 2. Infrastructure metrics: understanding resources and runtime platform
 
-### 2.1. Những nhóm đại lượng thường gặp
+### 2.1. Common quantity categories
 
-| Nhóm | Ví dụ đại lượng | Hướng điều tra |
+| Category | Example quantities | Investigation direction |
 | --- | --- | --- |
-| CPU | Mức sử dụng, thời gian hệ thống, giới hạn/throttling khi có dữ liệu | Công việc dùng CPU hay đang bị giới hạn? |
-| Bộ nhớ | Bộ nhớ tiến trình/container/host, áp lực hoặc lỗi cấp phát | Phạm vi nào gần giới hạn và phần bộ nhớ nào tăng? |
-| Đĩa/filesystem | Dung lượng, inode, độ trễ hoặc thông lượng I/O | Hết chỗ hay chờ I/O? |
-| Mạng | Lưu lượng, lỗi, kết nối theo khả năng nguồn | Có thay đổi giao tiếp hoặc giới hạn tài nguyên mạng không? |
-| Container/nền tảng | Tài nguyên được cấp, số workload, restart và trạng thái | Có thay đổi vòng đời hoặc công suất không? |
+| CPU | Utilization, system time, limits/throttling when data exists | Is work consuming CPU or being throttled? |
+| Memory | Process/container/host memory, pressure or allocation failures | Which scope is near its limit and which memory portion is growing? |
+| Disk/filesystem | Capacity, inodes, I/O latency or throughput | Out of space or waiting on I/O? |
+| Network | Traffic, errors, connections per source capability | Is communication changing or hitting network resource limits? |
+| Container/platform | Allocated resources, workload count, restarts, and status | Are lifecycle or capacity changes occurring? |
 
-Một tên metric hạ tầng thường gặp là `system.cpu.user`. Khi dùng bất kỳ metric cụ thể nào, kiểm tra định nghĩa, đơn vị và phạm vi được cung cấp bởi nguồn thực tế.
+A commonly seen infrastructure metric name is `system.cpu.user`. When using any specific metric, inspect the definition, unit, and scope provided by the actual source.
 
-### 2.2. Phạm vi đo quyết định cách đọc
+### 2.2. Measurement scope determines how to read it
 
-CPU của host có thể gồm nhiều ứng dụng. Bộ nhớ container chịu giới hạn khác tổng RAM của host. RSS của tiến trình không đồng nhất với Java heap.
+Host CPU can include multiple applications. Container memory is bounded differently from total host RAM. Process RSS is not identical to Java heap.
 
-Vì vậy, một câu nói như “bộ nhớ đang 80%” cần bổ sung:
+Therefore, a statement like "memory is at 80%" needs additions:
 
-- 80% của phạm vi nào?
-- Mẫu số là RAM host, giới hạn container hay heap tối đa?
-- Giá trị đo ở thời điểm hay tổng hợp qua khoảng nào?
-- Những tiến trình hoặc workload nào nằm trong phạm vi?
+- 80% of which scope?
+- Is the denominator host RAM, container limit, or max heap?
+- Is the value instantaneous or aggregated over what interval?
+- Which processes or workloads fall within the scope?
 
-Không gán một metric host dùng chung cho một service duy nhất nếu quan hệ đó không có cơ sở. Có thể cần dữ liệu tiến trình/container hoặc metric ứng dụng để thu hẹp.
+Do not attribute a shared host metric to a single service if that relationship has no basis. You may need process/container data or application metrics to narrow it down.
 
-### 2.3. Mức sử dụng cao chưa đủ kết luận sự cố
+### 2.3. High utilization alone is not enough to conclude an incident
 
-Một CPU bận có thể đang xử lý hiệu quả lượng việc tăng. Một bộ nhớ dùng nhiều có thể bao gồm cache có ích. Ngược lại, ứng dụng có thể chậm trong khi CPU thấp vì đang chờ pool, khóa hoặc dịch vụ bên ngoài.
+A busy CPU might be efficiently processing increased workload. High memory usage might include useful cache. Conversely, an application may be slow while CPU is low because it is waiting on pools, locks, or external services.
 
-Metrics hạ tầng cần được đối chiếu với lưu lượng, lỗi, độ trễ và giới hạn. Điều đáng quan tâm là tài nguyên có gây hoặc phản ánh suy giảm khả năng phục vụ hay không.
+Infrastructure metrics must be cross-checked against traffic, errors, latency, and limits. What matters is whether resources are causing or reflecting service degradation.
 
-### 2.4. Dữ liệu Agent và dữ liệu cloud có thể khác nhau
+### 2.4. Agent data and cloud data can differ
 
-Cùng một VM có thể có số liệu từ Agent và từ nhà cung cấp cloud. Chúng có thể khác nhịp đo, độ trễ, cách chuẩn hóa và tập tài nguyên được bao gồm.
+The same VM may have metrics from the Agent and from a cloud provider. They can differ in measurement cadence, latency, normalization, and the set of included resources.
 
-Tên gần giống không chứng minh hai metric phải khớp từng điểm. Cần đọc định nghĩa nguồn trước khi dùng chúng để đối chiếu hoặc thay thế nhau.
+Similar names do not prove two metrics must match point-for-point. Read source definitions before using them to cross-check or replace one another.
 
-## 3. Integration metrics: hiểu thành phần và phụ thuộc
+## 3. Integration metrics: understanding components and dependencies
 
-### 3.1. Integration làm gì?
+### 3.1. What does an integration do?
 
-Một integration có thể đọc API, chạy truy vấn quan sát, đọc endpoint thống kê hoặc dùng cơ chế khác để chuyển dữ liệu nguồn thành metrics cùng ngữ cảnh trong Datadog.
+An integration can read APIs, run observation queries, poll statistics endpoints, or use other mechanisms to turn source data into metrics with context in Datadog.
 
-Ví dụ:
+For example:
 
 ```text
 Redis/database/web server/cloud service
-  → giao diện dữ liệu được hỗ trợ
-  → integration hoặc thành phần thu thập
-  → metric có tên, loại, đơn vị và tag tương ứng
+  → supported data interface
+  → integration or collection component
+  → metric with corresponding name, type, unit, and tags
 ```
 
-Một số integration chạy qua Agent; một số dùng API hoặc cơ chế cloud. “Integration metrics” không có nghĩa tất cả được thu từ cùng nơi hoặc theo cùng lịch.
+Some integrations run via the Agent; some use APIs or cloud mechanisms. "Integration metrics" does not mean all of them are collected from the same place or on the same schedule.
 
-### 3.2. Những câu hỏi integration metrics hỗ trợ
+### 3.2. Questions integration metrics support
 
-- Database đang có bao nhiêu kết nối hoặc công việc chờ?
-- Cache có dấu hiệu thay đổi hit/miss hay bộ nhớ không?
-- Queue có backlog, tốc độ xử lý hoặc consumer hoạt động thế nào?
-- Load balancer có backend khỏe và phản hồi lỗi không?
-- Dịch vụ managed có tiến gần một giới hạn được công bố không?
+- How many connections or waiting jobs does the database currently have?
+- Does the cache show changes in hit/miss or memory?
+- How are queue backlog, processing rate, or consumers behaving?
+- Does the load balancer have healthy backends and error responses?
+- Is a managed service approaching a published limit?
 
-Ví dụ tên metric có thể gặp ở một tích hợp Redis là `redis.net.clients`. Cần xác nhận metric và định nghĩa thực sự được phiên bản/cấu hình integration đang dùng cung cấp.
+An example metric name you may encounter in a Redis integration is `redis.net.clients`. Verify the actual metric and definition provided by the integration version and configuration in use.
 
-### 3.3. Integration không tự kích hoạt mọi dữ liệu
+### 3.3. Integrations do not automatically enable all data
 
-Sự hiện diện của một integration trong giao diện hoặc một thư mục cấu hình chưa chứng minh đang có dữ liệu. Nguồn có thể cần bật endpoint, quyền đọc, thông tin xác thực hoặc cấu hình loại dữ liệu riêng.
+The presence of an integration in the UI or a config directory does not prove data is flowing. The source may require enabling an endpoint, read permissions, credentials, or dedicated data-type settings.
 
-Một integration hoạt động ở mức cơ bản cũng chưa chắc có mọi metric nâng cao. Một số đại lượng cần quyền, cấu hình hoặc tính năng bổ sung của nguồn và đường thu thập.
+An integration working at a basic level also does not guarantee every advanced metric is present. Some quantities require additional permissions, settings, or features from the source and collection path.
 
-### 3.4. Đọc định nghĩa nguồn thay vì đoán từ tên
+### 3.4. Read source definitions instead of guessing from names
 
-Một metric “connections” có thể là đang mở, đang hoạt động, tổng đã tạo hoặc giới hạn cho phép. Một metric “requests” có thể là count theo khoảng, rate hoặc counter tích lũy trước chuyển đổi.
+A "connections" metric could be currently open, active, total created, or allowed limit. A "requests" metric could be an interval count, a rate, or a cumulative counter prior to conversion.
 
-Trước khi tạo dashboard, ghi rõ:
+Before building a dashboard, document clearly:
 
-| Thuộc tính | Câu hỏi |
+| Attribute | Question |
 | --- | --- |
-| Định nghĩa | Điều gì được tính và điều gì bị loại? |
-| Đơn vị | Số lượng, phần trăm, byte, giây hay một đơn vị khác? |
-| Kiểu | Gauge, count/rate hoặc dữ liệu phân bố? |
-| Phạm vi | Một instance, một cluster hay toàn dịch vụ? |
-| Nhịp | Bao lâu có dữ liệu mới và có độ trễ nguồn không? |
-| Tag | Có thể phân nhóm theo những chiều nào? |
+| Definition | What is counted and what is excluded? |
+| Unit | Count, percent, bytes, seconds, or another unit? |
+| Type | Gauge, count/rate, or distribution data? |
+| Scope | One instance, one cluster, or the whole service? |
+| Cadence | How often does new data arrive and is there source delay? |
+| Tags | Which dimensions can be grouped by? |
 
-Không dùng tên metric làm nguồn duy nhất để hiểu đại lượng.
+Do not use the metric name as the sole source for understanding the quantity.
 
-## 4. Custom metrics: định nghĩa điều hệ thống riêng cần biết
+## 4. Custom metrics: defining what your specific system needs to know
 
-### 4.1. Những đại lượng cần tự phát
+### 4.1. Quantities you need to emit yourself
 
-Ví dụ trong một hệ thống checkout:
+Example in a checkout system:
 
 ```text
 shop.checkout.started
@@ -129,26 +129,26 @@ shop.queue.depth
 shop.checkout.duration
 ```
 
-Các tên là minh họa, chưa tự xác định kiểu hoặc đơn vị. Mỗi metric cần hợp đồng riêng.
+The names are illustrative and do not by themselves define type or unit. Each metric needs its own contract.
 
-Custom metrics có thể phản ánh kết quả nghiệp vụ hoặc chi tiết kỹ thuật mà integration chưa cung cấp. Chẳng hạn, “đã thanh toán và ghi đơn thành công” là một mốc mà hệ điều hành không biết.
+Custom metrics can reflect business outcomes or technical details that integrations do not provide. For instance, "paid and order persisted successfully" is a milestone the operating system does not know.
 
-### 4.2. Chọn điểm đo chính xác
+### 4.2. Pick the exact measurement point
 
-Với `shop.checkout.completed`, cần thống nhất thành công là gì:
+For `shop.checkout.completed`, agree on what success means:
 
-- Đã gọi xong dịch vụ thanh toán?
-- Đã ghi đơn hàng bền vững?
-- Đã gửi response thành công?
-- Đã hoàn tất một bước bất đồng bộ sau đó?
+- Payment service call finished?
+- Order durably persisted?
+- Success response sent?
+- A subsequent async step completed?
 
-Nếu mỗi nhóm chọn một nghĩa, tổng metric sẽ không còn là một chỉ tiêu thống nhất. Retry cũng cần được xem xét: một thao tác người dùng có thể có nhiều lần thử bên trong.
+If each team chooses a different meaning, the metric total will no longer be a unified indicator. Retries must also be considered: one user action can involve multiple internal attempts.
 
-Có thể cần tách “số lần thử thanh toán” và “số checkout hoàn tất” thành hai đại lượng. Không dùng một metric cho cả hai chỉ vì chúng cùng liên quan checkout.
+You may need to separate "payment attempts" and "completed checkouts" into two quantities. Do not use one metric for both just because both relate to checkout.
 
-### 4.3. Hợp đồng custom metric
+### 4.3. Custom metric contract
 
-Ví dụ tài liệu thiết kế:
+Example design document:
 
 ```yaml
 metric_contract:
@@ -165,233 +165,233 @@ metric_contract:
   retry_rule: count_the_defined_business_completion
 ```
 
-Đây không phải payload Datadog hay một bảo đảm xử lý đúng một lần. Nó mô tả ý định để người triển khai chọn cơ chế và kiểm chứng hành vi phù hợp.
+This is neither a Datadog payload nor an exactly-once processing guarantee. It describes the intent so implementers choose the right mechanism and verify behavior.
 
-### 4.4. Những đường phát custom metrics
+### 4.4. Submission paths for custom metrics
 
-| Đường | Đặc điểm cần hiểu |
+| Path | Characteristics to understand |
 | --- | --- |
-| DogStatsD tới Agent | Đầu nhận cục bộ/nội bộ, kiểu metric, gom dữ liệu và khả năng mất gói theo phương thức truyền |
-| API tiếp nhận phù hợp | Xác thực, schema, timestamp, batch và retry |
-| Custom Agent check | Lịch đọc nguồn, xử lý lỗi, kiểu dữ liệu và chủ sở hữu mã |
-| Metric tạo từ dữ liệu khác khi được hỗ trợ | Điều kiện chọn, tổng hợp, tính đầy đủ và chính sách dữ liệu nguồn |
+| DogStatsD to Agent | Local/internal receiver, metric types, data batching, and potential packet loss per transport |
+| Appropriate ingestion API | Authentication, schema, timestamps, batching, and retries |
+| Custom Agent check | Source polling schedule, error handling, data types, and code owner |
+| Metrics generated from other data when supported | Selection criteria, aggregation, completeness, and source data policies |
 
-Một đường thu khác không tự làm hợp đồng metric đúng. Logic đếm, đơn vị và ngữ cảnh vẫn cần nhất quán.
+A different collection path does not automatically make the metric contract right. Counting logic, units, and context must still be consistent.
 
-### 4.5. Metrics quan sát không tự là sổ cái giao dịch
+### 4.5. Observability metrics are not automatically a transaction ledger
 
-Telemetry có thể đi qua buffer, retry, lấy mẫu hoặc đường truyền có giới hạn. Dữ liệu tổng hợp không giữ đầy đủ từng giao dịch.
+Telemetry can pass through buffers, retries, sampling, or bounded pipelines. Aggregated data does not retain every individual transaction in full.
 
-Với nhu cầu đối chiếu từng checkout hoặc số liệu cần độ chính xác giao dịch, phải có nguồn dữ liệu và thiết kế đáp ứng yêu cầu đó. Custom metric có thể giúp phát hiện bất thường nhanh, nhưng không mặc định thay nguồn dữ liệu giao dịch.
+For reconciling individual checkouts or figures requiring transactional accuracy, you must have a data source and design meeting those requirements. Custom metrics help detect anomalies quickly, yet do not by default replace transactional data sources.
 
-## 5. Các nhóm giao nhau như thế nào?
+## 5. How the groups intersect
 
-### 5.1. Metric hạ tầng có thể được integration thu
+### 5.1. Infrastructure metrics can be collected by an integration
 
-CPU hoặc filesystem được thu bằng một thành phần tích hợp vẫn là dữ liệu hạ tầng về mặt câu hỏi vận hành. Vì vậy, phân loại theo phạm vi và theo đường thu không loại trừ nhau.
+CPU or filesystem data collected by an integrated component remains infrastructure data from an operational-question standpoint. Therefore, classifying by scope and classifying by collection path are not mutually exclusive.
 
-### 5.2. Integration có thể thu dữ liệu tự định nghĩa
+### 5.2. Integrations can collect user-defined data
 
-Một integration tổng quát như OpenMetrics có thể thu metrics do ứng dụng tự đặt. Custom check cũng có thể đọc nguồn riêng và phát metric.
+A generic integration like OpenMetrics can collect application-defined metrics. A custom check can also read proprietary sources and emit metrics.
 
-Có từ integration trong đường đi không tự biến mọi metric thành một nhóm sử dụng hoặc tính phí cố định. Phải xem metric nào được thu và cấu hình nào đang áp dụng.
+Having the word integration in the path does not automatically place every metric into a fixed usage or billing bucket. You must inspect which metrics are collected and what configuration applies.
 
-### 5.3. Custom metric không phải một kiểu số liệu riêng
+### 5.3. Custom metric is not a separate data type
 
-Custom metric có thể là gauge, count/rate hoặc phân bố. Hạ tầng và integration metrics cũng có các loại tương ứng.
+A custom metric can be a gauge, count/rate, or distribution. Infrastructure and integration metrics also have corresponding types.
 
-| Góc phân loại | Ví dụ |
+| Classification lens | Examples |
 | --- | --- |
-| Phạm vi | Hạ tầng, ứng dụng, nghiệp vụ |
-| Nguồn/đường thu | Agent, integration cloud, API, DogStatsD, custom check |
-| Kiểu dữ liệu | Gauge, count/rate, histogram/distribution theo cơ chế hỗ trợ |
-| Quản lý sử dụng | Cách sản phẩm và tài khoản ghi nhận metric thực tế |
+| Scope | Infrastructure, application, business |
+| Source/collection path | Agent, cloud integration, API, DogStatsD, custom check |
+| Data type | Gauge, count/rate, histogram/distribution per supported mechanism |
+| Usage management | How the product and account actually meter the metric |
 
-Tách các góc này giúp nói chính xác hơn. Ví dụ, một queue depth do custom check đọc là gauge về trạng thái kỹ thuật, được thu qua Agent và có cách ghi nhận sử dụng cần kiểm tra theo tài khoản.
+Separating these lenses helps you speak precisely. For example, a queue depth read by a custom check is a gauge of a technical state, collected via the Agent, with usage metering that should be checked against the account.
 
-## 6. Không suy chi phí chỉ từ tên nhóm
+## 6. Do not infer cost solely from the group name
 
-Trong thiết kế kỹ thuật, custom metrics thường chỉ dữ liệu tổ chức tự định nghĩa. Trong quản lý dịch vụ, phạm vi custom metrics hoặc loại sử dụng còn phụ thuộc định nghĩa của sản phẩm, nguồn, cấu hình và tài khoản.
+In technical design, custom metrics usually refer to data defined by the organization. In service management, custom metric scope or usage category also depends on product definitions, sources, configuration, and account terms.
 
-Các điểm cần nhớ:
+Points to remember:
 
-- Không mặc định mọi metric do integration thu đều không tính vào custom metrics.
-- Không mặc định một tên metric tương đương một đơn vị sử dụng duy nhất.
-- Tổ hợp tag và nguồn có thể tạo nhiều chuỗi dưới cùng một tên.
-- Metric được tạo từ logs, traces hoặc nguồn khác có thể có cách ghi nhận sử dụng riêng theo tính năng.
-- Việc thu, lập chỉ mục hoặc cho phép truy vấn theo chiều tag có thể chịu các cấu hình khác nhau.
+- Do not assume every metric collected by an integration is excluded from custom metrics.
+- Do not assume one metric name equals one single usage unit.
+- Tag and source combinations can generate multiple series under the same name.
+- Metrics generated from logs, traces, or other sources may have separate usage accounting per feature.
+- Collection, indexing, or queryability by tag dimensions can be governed by different settings.
 
-Khi cần quản lý chi phí, dùng thông tin sử dụng thực tế và cấu hình đang áp dụng. Các ví dụ kỹ thuật trong bài không thay cho định nghĩa thương mại của tài khoản.
+When managing cost, use actual usage reporting and active configuration. Technical examples in this lesson do not replace commercial account definitions.
 
-### Cardinality có giá trị thiết kế riêng
+### Cardinality has its own design cost
 
-Một custom metric chỉ có tên `shop.checkout.completed` nhưng gắn customer ID hoặc request ID mới liên tục có thể tạo nhiều ngữ cảnh. Một metric cùng tên với tag ổn định như service/env/region thường dễ quản lý hơn.
+A single custom metric named `shop.checkout.completed` attached to continuously new customer IDs or request IDs can generate many contexts. A metric of the same name with stable tags like service/env/region is far easier to manage.
 
-Định danh chi tiết có thể cần trong logs/traces. Không thêm vào metric chỉ vì dữ liệu nguồn đã có sẵn trường đó.
+Granular identifiers may belong in logs/traces. Do not add them to metrics merely because the source data happens to contain that field.
 
-## 7. Xây một bộ metrics đầu tiên có mục đích
+## 7. Building an initial set of metrics with purpose
 
-Thay vì thu mọi metric có thể lấy, chọn theo một chuỗi câu hỏi.
+Instead of collecting every possible metric, select along a chain of questions.
 
-### 7.1. Lớp tác động ứng dụng
+### 7.1. Application impact layer
 
-Cần biết lưu lượng, lỗi, độ trễ và kết quả quan trọng của service. Dữ liệu có thể đến từ instrumentation, integration hoặc custom metrics tùy hệ thống.
+You need to know traffic, errors, latency, and key service outcomes. Data can come from instrumentation, integrations, or custom metrics depending on the system.
 
-### 7.2. Lớp phụ thuộc
+### 7.2. Dependency layer
 
-Chọn các đại lượng có thể giải thích hành vi: kết nối, queue, độ trễ nguồn, giới hạn hoặc lỗi của database/cache/dịch vụ phụ thuộc.
+Select quantities that can explain behavior: connections, queues, upstream latency, limits, or errors of databases/caches/dependent services.
 
-### 7.3. Lớp hạ tầng
+### 7.3. Infrastructure layer
 
-Xem tài nguyên cùng giới hạn của tiến trình, container hoặc host liên quan. Không cần mọi chỉ số trên mọi máy nếu chưa có câu hỏi hay trách nhiệm sử dụng rõ.
+Inspect resources and limits of relevant processes, containers, or hosts. You do not need every metric on every machine without a clear question or operational owner.
 
-Một bảng đầu tiên có thể là:
+An initial table might be:
 
-| Mục tiêu | Metric hoặc nhóm đại lượng | Chủ sở hữu |
+| Goal | Metric or quantity group | Owner |
 | --- | --- | --- |
-| Biết checkout còn phục vụ tốt | Lưu lượng, lỗi, độ trễ, kết quả hoàn tất | Nhóm checkout |
-| Biết có chờ phụ thuộc | Queue, kết nối, thời gian phản hồi nguồn | Nhóm service cùng nhóm phụ thuộc |
-| Biết tài nguyên có hạn chế | CPU, bộ nhớ, I/O, giới hạn container | Nhóm ứng dụng/hạ tầng theo phạm vi |
-| Biết đường quan sát còn hoạt động | Lỗi collector, nguồn im lặng, độ trễ dữ liệu | Nhóm nền tảng quan sát |
+| Know checkout still serves well | Traffic, errors, latency, completion outcomes | Checkout team |
+| Know if waiting on dependencies | Queues, connections, upstream response time | Service team with dependency team |
+| Know if resources are constrained | CPU, memory, I/O, container limits | App/infra team per scope |
+| Know observability pipeline works | Collector errors, silent sources, data latency | Observability platform team |
 
-## 8. Truy vấn ví dụ theo từng nguồn
+## 8. Example queries by source
 
-### 8.1. Metric hạ tầng
+### 8.1. Infrastructure metric
 
-Với nguồn đã có metric và tag tương ứng:
+Given a source with the corresponding metric and tags:
 
 ```text
 avg:system.cpu.user{env:prod} by {host}
 ```
 
-Truy vấn giúp so sánh các host. Cần đọc đơn vị, cách chuẩn hóa và nguồn host trước khi kết luận CPU của ứng dụng nào đang cao.
+The query helps compare hosts. Read the unit, normalization, and host source before concluding which application's CPU is high.
 
-### 8.2. Metric integration
+### 8.2. Integration metric
 
-Nếu integration Redis đang phát metric này và ngữ cảnh phù hợp:
+If the Redis integration emits this metric and the context matches:
 
 ```text
 avg:redis.net.clients{env:prod}
 ```
 
-Trung bình trên toàn phạm vi chỉ là một lựa chọn truy vấn. Nếu cần số kết nối của từng instance hoặc tổng của các nguồn độc lập, chọn phân nhóm và phép gộp tương ứng. Một host có thể chứa nhiều instance, nên host không phải lúc nào cũng đủ để phân biệt.
+Averaging across the entire scope is just one query choice. If you need connections per instance or the sum of independent sources, choose the corresponding grouping and aggregation. One host can run multiple instances, so `host` is not always enough to distinguish them.
 
-### 8.3. Custom metric đếm kết quả
+### 8.3. Custom metric counting outcomes
 
-Giả sử `shop.checkout.completed` được phát theo loại đếm phù hợp, chẳng hạn counter qua DogStatsD:
+Suppose `shop.checkout.completed` is emitted with an appropriate counting type, such as a counter via DogStatsD:
 
 ```text
 sum:shop.checkout.completed{env:prod,service:checkout-api}.as_count()
 ```
 
-Truy vấn minh họa xem số lượng theo khoảng phù hợp với ngữ nghĩa count/rate của nguồn. Không áp dụng `.as_count()` máy móc cho một gauge snapshot không cùng ý nghĩa.
+The query illustrates viewing interval volume aligned with the source's count/rate semantics. Do not mechanically apply `.as_count()` to a snapshot gauge that does not share that meaning.
 
-### 8.4. Giữ cùng phạm vi khi đối chiếu
+### 8.4. Keep the same scope when correlating
 
-Nếu metric checkout lọc một region nhưng metric Redis lấy mọi region, mối liên hệ có thể bị làm mờ. Nếu hạ tầng dùng cửa sổ rộng còn ứng dụng dùng cửa sổ ngắn, các đỉnh có thể không trùng.
+If checkout metrics filter one region while Redis metrics pull all regions, correlations can become blurred. If infrastructure uses a wide window while application metrics use a short window, peaks may not align.
 
-Đối chiếu service, môi trường, tài nguyên, thời gian và phiên bản khi phù hợp. Chỉ gán những chiều có cơ sở với nguồn; dữ liệu dùng chung có thể cần một cách liên hệ khác.
+Match service, environment, resource, time, and version where appropriate. Only assign dimensions that have a real basis in the source; shared data may require a different correlation approach.
 
-## 9. Ví dụ điều tra: checkout hoàn tất giảm
+## 9. Investigation example: completed checkouts drop
 
-Giả sử trong cùng khoảng thời gian:
+Suppose during the same time range:
 
-| Quan sát | Nguồn | Điều có thể suy ra ban đầu |
+| Observation | Source | Initial inference |
 | --- | --- | --- |
-| Request đến gần như không đổi | Metrics lưu lượng ứng dụng | Kết quả giảm chưa được giải thích chỉ bằng ít traffic hơn |
-| Checkout hoàn tất giảm, lỗi tăng | Custom/application metrics | Có tác động lên kết quả phục vụ |
-| Kết nối hoặc queue ở phụ thuộc tăng | Integration metrics | Phụ thuộc hoặc khả năng phục vụ cần được kiểm tra |
-| CPU host chưa tăng đáng kể | Metrics hạ tầng | Chưa có bằng chứng CPU host là điểm bão hòa chính |
+| Incoming requests nearly flat | Application traffic metrics | Drop in outcomes is not explained solely by less traffic |
+| Completed checkouts drop, errors rise | Custom/application metrics | Service delivery is impacted |
+| Connections or queues at dependency rise | Integration metrics | Dependency or serving capacity needs inspection |
+| Host CPU has not risen noticeably | Infrastructure metrics | No evidence yet that host CPU is the main bottleneck |
 
-Các quan sát tạo giả thuyết về chờ phụ thuộc hoặc giới hạn pool. Chưa đủ để kết luận nguyên nhân.
+These observations form a hypothesis about dependency waiting or pool limits. They are not yet enough to prove root cause.
 
-Dùng traces xem request mất thời gian ở đâu, logs xác nhận timeout/retry và sự kiện thay đổi để xem có cấu hình mới. Nếu request chờ pool trước khi gửi đến phụ thuộc, chỉ nhìn thời gian xử lý phía phụ thuộc có thể bỏ sót phần chờ.
+Use traces to see where requests spend time, logs to confirm timeouts/retries, and change events to check for new configurations. If requests wait on a pool before calling the dependency, looking only at dependency-side processing time may miss the wait time.
 
-Sau khi điều chỉnh trong phạm vi được phép, kiểm tra traffic, kết quả, lỗi và độ trễ cùng phục hồi. Một metric queue giảm khi traffic đã dừng không tự chứng minh vấn đề được sửa.
+After tuning within permitted scope, verify that traffic, outcomes, errors, and latency recover together. A queue metric dropping once traffic has stopped does not prove the issue is fixed.
 
-Ví dụ cho thấy mỗi nhóm metric bổ sung một phần câu chuyện: tác động, thành phần và tài nguyên.
+The example shows each metric group contributes one part of the story: impact, component, and resource.
 
-## 10. Lập danh mục metric tối thiểu
+## 10. Establishing a minimal metric catalog
 
-Một danh mục giúp người viết dashboard và người trực không phải đoán:
+A catalog keeps dashboard authors and on-call engineers from guessing:
 
-| Trường | Nội dung cần ghi |
+| Field | Content to record |
 | --- | --- |
-| Tên metric | Tên thực tế được truy vấn |
-| Ý nghĩa | Đại lượng và các trường hợp được tính |
-| Loại/đơn vị | Gauge, count/rate, phân bố; đơn vị thống nhất |
-| Nguồn | Agent, integration, ứng dụng, API hoặc tuyến cụ thể |
-| Phạm vi | Host, instance, service, queue hoặc tập tài nguyên |
-| Tag cần thiết | Service/env và các chiều đúng với nguồn |
-| Nhịp/độ trễ | Tần suất nguồn và đặc điểm cập nhật |
-| Chủ sở hữu | Người/nhóm quyết định định nghĩa và xử lý lỗi |
-| Đối tượng sử dụng | Dashboard, monitor, báo cáo liên quan |
-| Giới hạn | Sampling, thiếu dữ liệu, đếm lặp hoặc độ chính xác |
+| Metric name | Actual name queried |
+| Meaning | Quantity and counted cases |
+| Type/unit | Gauge, count/rate, distribution; consistent unit |
+| Source | Agent, integration, application, API, or specific pipeline |
+| Scope | Host, instance, service, queue, or resource set |
+| Required tags | Service/env and dimensions valid for the source |
+| Cadence/latency | Source frequency and update characteristics |
+| Owner | Person/team owning definition and troubleshooting |
+| Consumers | Related dashboards, monitors, reports |
+| Limits | Sampling, missing data, double-counting, or precision |
 
-Với integration metric, dựa trên định nghĩa nguồn và cấu hình. Với custom metric, nhóm phát dữ liệu phải viết và duy trì hợp đồng.
+For integration metrics, rely on source definitions and configuration. For custom metrics, the emitting team must write and maintain the contract.
 
-### Vòng đời metric
+### Metric lifecycle
 
-Khi đổi tên, đơn vị, tag hoặc logic phát, kiểm tra các đối tượng phụ thuộc. Dữ liệu cũ có thể giữ nghĩa trước đó; không làm cùng một tên chứa hai đơn vị hoặc hai định nghĩa mâu thuẫn mà không có kế hoạch.
+When changing name, unit, tags, or emission logic, check dependent resources. Old data can retain its previous meaning; do not let the same name hold two conflicting units or definitions without a plan.
 
-Khi một service ngừng, xem lại collector, custom check và monitor để tránh giữ nguồn lỗi hoặc metric không còn người dùng.
+When a service is retired, review collectors, custom checks, and monitors to avoid keeping failing sources or orphaned metrics.
 
-## 11. Chất lượng dữ liệu cần được kiểm chứng
+## 11. Data quality must be verified
 
-Một metric hữu ích cần qua bốn lớp:
+A useful metric must pass four layers:
 
 ```text
-Nguồn đo đúng
-  → thu thập đúng
-  → ngữ cảnh đúng
-  → truy vấn đúng
+Accurate source measurement
+  → accurate collection
+  → accurate context
+  → accurate query
 ```
 
-### Nguồn đo đúng
+### Accurate source measurement
 
-Định nghĩa, đơn vị, điểm đo và logic retry phù hợp.
+Appropriate definition, unit, measurement point, and retry logic.
 
-### Thu thập đúng
+### Accurate collection
 
-Nguồn được đọc/gửi, quyền và mạng hoạt động, giới hạn không làm mất dữ liệu ngoài dự kiến.
+Source is readable/submittable, permissions and network work, and limits do not drop data unexpectedly.
 
-### Ngữ cảnh đúng
+### Accurate context
 
-Service, env, nguồn tài nguyên và các tag không mâu thuẫn. Một metric chung không bị gán sai thành dữ liệu riêng của một ứng dụng.
+Service, env, resource source, and tags do not conflict. A shared metric is not misattributed as belonging solely to one application.
 
-### Truy vấn đúng
+### Accurate query
 
-Phép tổng hợp theo nguồn và thời gian có nghĩa. Không lấy trung bình các p95 cục bộ làm p95 toàn hệ thống; không trung bình tỷ lệ lỗi không trọng số khi lưu lượng giữa các nhóm khác nhau.
+Aggregations across sources and over time make sense. Do not average local p95s as system-wide p95; do not take unweighted averages of error rates when traffic across groups differs.
 
-Mỗi lớp đều có thể làm dashboard sai dù các lớp còn lại vẫn hoạt động.
+Any layer can break a dashboard even while the other layers keep running.
 
-## 12. Những lỗi phân loại thường gặp
+## 12. Common classification mistakes
 
-| Hiểu nhầm | Cách hiểu phù hợp |
+| Misconception | Appropriate understanding |
 | --- | --- |
-| Metrics hạ tầng và integration là hai nhóm tách biệt | Một metric hạ tầng có thể được integration thu |
-| Integration luôn cung cấp mọi dữ liệu của công nghệ | Phụ thuộc khả năng, quyền và cấu hình nguồn |
-| Custom metric là một kiểu như gauge | Custom mô tả nguồn/định nghĩa, còn gauge là kiểu dữ liệu |
-| CPU thấp nghĩa ứng dụng khỏe | Ứng dụng có thể lỗi hoặc chờ tài nguyên khác |
-| Có nhiều metric thì quan sát tốt | Cần đúng câu hỏi, ngữ cảnh và khả năng hành động |
-| Một tên metric là một đơn vị sử dụng | Có nhiều tổ hợp nguồn/tag và cách ghi nhận cụ thể |
-| Mọi metric qua integration đều có cùng cách tính phí | Cần xem định nghĩa cùng cấu hình sử dụng thực tế |
-| Không có dữ liệu là giá trị 0 | Có thể là lỗi nguồn, thu thập hoặc truy vấn |
-| Hai tuyến cùng nguồn nên có thể cộng | Cần kiểm tra chồng lấn, đơn vị và ngữ nghĩa |
+| Infrastructure and integration metrics are mutually exclusive | An infrastructure metric can be collected by an integration |
+| Integrations always expose every metric of a technology | Depends on source capabilities, permissions, and config |
+| Custom metric is a type like gauge | Custom describes source/definition, whereas gauge is a data type |
+| Low CPU means the application is healthy | The app may be failing or waiting on other resources |
+| Having many metrics means good observability | Needs the right questions, context, and actionability |
+| One metric name equals one usage unit | There are multiple source/tag combinations and specific metering |
+| All metrics via integrations share the same billing | Check definitions alongside actual usage configuration |
+| No data means value 0 | Could be a source, collection, or query issue |
+| Two paths from the same source can be summed | Check overlap, units, and semantics |
 
-## 13. Bài thực hành chọn và giải thích metrics
+## 13. Hands-on exercise: selecting and explaining metrics
 
-Chọn một service thử nghiệm cùng một phụ thuộc được phép quan sát.
+Choose a test service together with a dependency you are permitted to observe.
 
-1. Liệt kê một metric hạ tầng, một metric do integration cung cấp và một metric tự định nghĩa hoặc cần bổ sung.
-2. Với mỗi metric, ghi tên, nguồn, kiểu, đơn vị, phạm vi và chủ sở hữu.
-3. Giải thích các nhóm có giao nhau ở đâu.
-4. Viết một câu hỏi vận hành mà từng metric giúp trả lời.
-5. Nêu một câu hỏi mà từng metric không thể tự trả lời.
-6. Truy vấn các nguồn trong cùng môi trường và khoảng thời gian phù hợp.
-7. Kiểm tra tag cùng phép tổng hợp giữa các nguồn.
-8. Chọn một tình huống lỗi tổng hợp và mô tả cách dùng ba lớp để điều tra.
-9. Xác định một nguy cơ cardinality hoặc đếm lặp.
-10. Kiểm tra cách sử dụng của các metric trong tài khoản thay vì suy từ tên nhóm.
+1. List one infrastructure metric, one integration-provided metric, and one user-defined or needed custom metric.
+2. For each metric, record name, source, type, unit, scope, and owner.
+3. Explain where the groups overlap.
+4. Write an operational question each metric helps answer.
+5. State a question each metric cannot answer on its own.
+6. Query the sources within the same environment and matching time range.
+7. Check tags and cross-source aggregations.
+8. Pick an overall failure scenario and describe how to use all three layers to investigate.
+9. Identify one cardinality or double-counting risk.
+10. Check actual usage accounting of the metrics in the account rather than inferring from group names.
 
-Bài học hoàn tất khi người học biết chọn metric theo vai trò, hiểu hợp đồng và nguồn của nó, rồi kết hợp các lớp để kiểm tra giả thuyết. Metrics hạ tầng, integration metrics và custom metrics bổ sung cho nhau để Datadog phản ánh cả điều kiện chạy, trạng thái thành phần và kết quả phục vụ của hệ thống.
+The lesson is complete when you can select metrics by role, understand their contract and source, and combine the layers to test hypotheses. Infrastructure metrics, integration metrics, and custom metrics complement one another so Datadog reflects runtime conditions, component health, and service delivery outcomes.

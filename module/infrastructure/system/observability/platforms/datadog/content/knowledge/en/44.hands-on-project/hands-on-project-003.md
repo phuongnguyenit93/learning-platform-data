@@ -1,64 +1,64 @@
-# Thiết kế dashboard theo RED, USE và hành trình người dùng
+# Designing Dashboards Around RED, USE, and User Journeys
 
-Một dashboard hữu ích giúp người trực trả lời được ba câu hỏi liên tiếp: người dùng đang bị ảnh hưởng ở đâu, service nào thay đổi và tài nguyên nào cần điều tra. Nhiều biểu đồ CPU đặt cạnh một số request chưa tạo thành luồng trả lời đó. Cần chọn tín hiệu, thống nhất cách đo và sắp xếp chúng theo quyết định mà người đọc sẽ đưa ra.
+A useful dashboard helps an on-call engineer answer three sequential questions: where are users affected, which service changed, and which resource needs investigation. Many CPU charts placed next to a request count do not form that reasoning flow. Signals must be selected, measured consistently, and arranged around the decisions the reader needs to make.
 
-Trong bài thực hành này, bạn thiết kế dashboard Datadog cho hành trình checkout. RED mô tả hành vi request của API, USE giúp kiểm tra tài nguyên phục vụ request, còn hành trình người dùng cho biết tác động ở các bước mua hàng. Dashboard cũng có đường chuyển sang logs, traces và RUM để kiểm chứng giả thuyết.
+In this hands-on lab, you design a Datadog dashboard for a checkout journey. RED describes API request behavior, USE checks the resources serving those requests, and the user journey reveals impact across purchasing steps. The dashboard also provides paths into logs, traces, and RUM to verify hypotheses.
 
-Các tên service, custom metrics, tags và số liệu dưới đây là hợp đồng dữ liệu của hệ thống mẫu. Chúng không mặc định tồn tại trong tài khoản Datadog. Khi áp dụng, tạo dữ liệu trong môi trường học tập hoặc ánh xạ sang telemetry thực tế có cùng ý nghĩa; không thay tên rồi giữ nguyên công thức nếu cách đo khác.
+The service names, custom metrics, tags, and figures below are the data contract of a sample system. They do not exist by default in a Datadog account. When applying them, generate data in a learning environment or map to real telemetry with the same semantics; do not rename metrics while keeping the same formulas if measurement semantics differ.
 
-## 1. Xác định người đọc và quyết định cần hỗ trợ
+## 1. Identifying the audience and the decisions to support
 
-Người đọc chính là kỹ sư trực checkout. Trong vài phút đầu, họ cần biết:
+The primary reader is the on-call engineer for checkout. In the first few minutes, they need to know:
 
-- Có người dùng hoặc giao dịch bị ảnh hưởng không, ở bước nào?
-- Mức lỗi và độ trễ của API thay đổi cùng thời điểm nào?
-- Tình trạng đó tập trung ở route, instance hoặc phiên bản nào?
-- Có bằng chứng tài nguyên bão hòa hoặc chờ đợi không?
-- Cần mở nguồn dữ liệu nào để tìm bằng chứng tiếp theo?
+- Are users or transactions impacted, and at which step?
+- When did API error rates and latency change?
+- Is the issue concentrated in a specific route, instance, or version?
+- Is there evidence of resource saturation or queuing?
+- Which data source should be opened next for further evidence?
 
-Người quản lý sản phẩm có thể dùng hàng hành trình để xem một thay đổi ảnh hưởng conversion ra sao. Người vận hành hạ tầng dùng hàng USE để khoanh vùng. Hai vai trò này không cần mọi chi tiết xuất hiện cùng lúc ở phần đầu.
+Product managers can use the journey row to see how a change affects conversion. Infrastructure operators use the USE row to isolate bottlenecks. Neither role needs every detail crowded at the very top.
 
-### 1.1. Ba cách nhìn bổ sung cho nhau
+### 1.1. Three complementary perspectives
 
-| Cách nhìn | Đối tượng đo | Câu hỏi | Ví dụ trong checkout |
+| Perspective | What it measures | Question | Example in checkout |
 | --- | --- | --- | --- |
-| RED | Request của service | Có bao nhiêu request, lỗi bao nhiêu, mất bao lâu? | RPS, tỷ lệ server error, p95 request duration |
-| USE | Tài nguyên có giới hạn | Đang sử dụng bao nhiêu, có việc phải chờ không, có lỗi tài nguyên không? | Connection pool usage, pending acquisitions, pool timeouts |
-| Hành trình | Các bước có ý nghĩa với người dùng | Người dùng tới bước nào, rời ở đâu, hoàn thành ra sao? | Bắt đầu checkout, gửi thanh toán, thấy xác nhận đơn |
+| RED | Service requests | How many requests, how many errors, how long do they take? | RPS, server error rate, p95 request duration |
+| USE | Bounded resources | How much is used, is work waiting, are there resource errors? | Connection pool usage, pending acquisitions, pool timeouts |
+| Journey | Meaningful user steps | How far do users get, where do they drop, how do they complete? | Start checkout, submit payment, see order confirmation |
 
-RED là Rate, Errors và Duration của request; Tom Wilkie trình bày phương pháp này như một mẫu instrument service nhất quán. [Bài trình bày RED Method tại CNCF](https://www.youtube.com/watch?v=TJLpYXbnfQ4).
+RED stands for Request Rate, Errors, and Duration; Tom Wilkie presented this method as a consistent service instrumentation pattern. [RED Method Talk at CNCF](https://www.youtube.com/watch?v=TJLpYXbnfQ4).
 
-USE là Utilization, Saturation và Errors của từng tài nguyên. Brendan Gregg cũng nêu việc áp dụng cho tài nguyên phần mềm và các giới hạn do phần mềm đặt ra. [Phương pháp USE của Brendan Gregg](https://www.brendangregg.com/usemethod.html).
+USE stands for Utilization, Saturation, and Errors for every resource. Brendan Gregg also discusses applying it to software resources and software-imposed limits. [Brendan Gregg's USE Method](https://www.brendangregg.com/usemethod.html).
 
-Tỷ lệ lỗi HTTP thấp chưa chứng minh người dùng mua hàng được: frontend có thể lỗi trước khi gọi API. CPU chưa cao cũng chưa loại trừ nghẽn connection pool. Dashboard cần giữ cả ba góc nhìn và cho người đọc đối chiếu cùng khoảng thời gian.
+A low HTTP error rate does not prove users can complete purchases: the frontend might fail before calling the API. Low CPU does not rule out connection pool exhaustion either. A dashboard must retain all three perspectives and let readers compare them over the same time window.
 
-### 1.2. Tiêu chí thành công của dashboard
+### 1.2. Dashboard success criteria
 
-Dashboard đạt mục tiêu khi một người không tham gia xây dựng có thể đọc được phạm vi, hiểu mẫu số, tìm đúng phần thay đổi và mở dữ liệu chi tiết phù hợp. Việc biểu đồ có dữ liệu chỉ là điều kiện ban đầu.
+A dashboard meets its goal when someone who did not build it can read the scope, understand the denominators, pinpoint what changed, and open the appropriate detailed data. A chart merely having data is only the starting condition.
 
-Trong bài này, kết quả cần có là bố cục dashboard, các truy vấn đã ánh xạ đúng nguồn, mô tả định nghĩa và một ghi nhận điều tra ngắn từ tình huống kiểm thử. Không cần gây lỗi trên sản xuất hoặc mở chia sẻ công khai để hoàn thành thực hành.
+In this lab, the deliverables are the dashboard layout, queries mapped to the right sources, documented definitions, and a brief investigation record from a test scenario. You do not need to break production or enable public sharing to complete the lab.
 
-## 2. Hệ thống mẫu và ranh giới của từng tín hiệu
+## 2. Sample system and boundaries of each signal
 
 ```mermaid
 flowchart LR
-    U[Người dùng trên web] --> W[shop-web]
+    U[Web user] --> W[shop-web]
     W --> A[checkout-api]
     A --> P[Connection pool]
     P --> D[Database]
     W --> R[RUM views actions errors]
     A --> T[Request metrics logs traces]
-    P --> M[Pool gauges và timeout counts]
-    H[Host chạy API] --> S[System metrics]
-    R --> B[Dashboard checkout]
+    P --> M[Pool gauges and timeout counts]
+    H[API host] --> S[System metrics]
+    R --> B[Checkout dashboard]
     T --> B
     M --> B
     S --> B
 ```
 
-Luồng người dùng được chọn là mở checkout, gửi thanh toán và thấy xác nhận đơn. API nhận và xử lý request; database được truy cập qua connection pool. Hạ tầng mẫu là host Linux có Agent gửi system metrics.
+The selected user flow is opening checkout, submitting payment, and seeing order confirmation. The API receives and processes requests; the database is accessed through a connection pool. The sample infrastructure is a Linux host with an Agent sending system metrics.
 
-Tên mẫu:
+Sample names:
 
 ```text
 env:lab
@@ -67,51 +67,51 @@ API service: checkout-api
 Web service: shop-web
 Host: lab-node-a
 Journey: checkout
-Route nghiệp vụ chuẩn hóa: checkout_confirm
+Normalized business route: checkout_confirm
 Pool: orders
 ```
 
-Sơ đồ là kiến trúc bài thực hành. Hệ thống có payment provider, message queue hoặc nhiều services cần bổ sung quan hệ và telemetry tương ứng, không gộp chúng thành một khối rồi quy mọi lỗi vào database.
+The diagram represents the lab architecture. Systems with payment providers, message queues, or multiple services must add the corresponding relationships and telemetry rather than lumping them into one block and blaming the database for every error.
 
-### 2.1. Điều kiện dữ liệu trước khi dựng widget
+### 2.1. Data prerequisites before building widgets
 
-Cần có quyền tạo hoặc sửa dashboard và đọc những nguồn dữ liệu sẽ dùng. Agent phải gửi system metrics từ host mẫu; ứng dụng hoặc một bộ phát dữ liệu học tập phải gửi custom metrics theo hợp đồng ở phần tiếp theo.
+You need permissions to create or edit dashboards and read the data sources used. The Agent must send system metrics from the sample host; the application or a learning generator must emit custom metrics matching the contract in the next section.
 
-Nếu làm phần hành trình bằng RUM, cần một application RUM có các views/actions liên quan và quyền truy cập phù hợp. Khi chưa có RUM, vẫn hoàn thành được phần RED và USE, nhưng phải đánh dấu phần hành trình còn thiếu dữ liệu quan sát thực tế; backend request count không tự thay thế funnel của người dùng.
+If building the journey section with RUM, you need a RUM application with the relevant views/actions and appropriate access permissions. Without RUM, you can still complete the RED and USE sections, provided you mark the journey section as lacking real observation data; backend request counts cannot substitute for a user funnel.
 
-Trước khi thêm nhiều widgets, mở Metrics Explorer và kiểm tra từng metric có xuất hiện, đúng type, unit, tags và cửa sổ thời gian hay chưa. Chọn một khoảng có traffic mẫu đã biết để đối chiếu. Đừng dùng màu xanh để che việc truy vấn chưa có dữ liệu.
+Before adding many widgets, open Metrics Explorer and verify each metric appears with the right type, unit, tags, and time window. Choose a window with known sample traffic for reconciliation. Do not use green styling to mask queries that have no data.
 
-### 2.2. Chọn nguồn đo chính, tránh cộng trùng
+### 2.2. Choosing primary measurement sources and avoiding double-counting
 
-Bài dùng custom request metrics làm nguồn RED chính để định nghĩa rõ phạm vi. Nếu môi trường đã có APM request metrics phù hợp, có thể ánh xạ sang chúng và bỏ nguồn custom trùng nghĩa.
+This lab uses custom request metrics as the primary RED source to define scope explicitly. If your environment already has appropriate APM request metrics, you can map to them and omit redundant custom metrics.
 
-Không cộng APM hits với custom request counts nếu cả hai mô tả cùng request. Cũng không dùng số spans còn được tìm thấy trong Trace Explorer làm mặc định cho tổng traffic; nguồn thống kê và nguồn trace chi tiết cần có hợp đồng riêng về sampling và phạm vi.
+Do not sum APM hits with custom request counts if both describe the same requests. Likewise, do not use the number of spans found in Trace Explorer as a default proxy for total traffic; aggregate statistics and detailed trace storage follow separate sampling and scope contracts.
 
-Một request có thể phát sinh nhiều spans hoặc retry downstream. Rate ở ingress của API, số lượt gọi database và số đơn hàng là ba đại lượng khác nhau.
+A single request can generate multiple spans or downstream retries. API ingress rate, database call counts, and completed orders are three distinct quantities.
 
-## 3. Viết hợp đồng dữ liệu cho mỗi số sẽ hiển thị
+## 3. Writing a data contract for every displayed number
 
-### 3.1. Custom metrics của bài thực hành
+### 3.1. Lab custom metrics
 
-| Metric mẫu | Cách gửi/loại | Đơn vị và ngữ nghĩa |
+| Sample metric | Submission/type | Unit and semantics |
 | --- | --- | --- |
-| `shop.requests` | DogStatsD COUNT, tăng khi request kết thúc | Request hoàn tất tại API ingress, đúng một lần mỗi request |
-| `shop.request.duration` | DISTRIBUTION | Seconds, từ lúc API nhận tới lúc request kết thúc |
-| `shop.pool.in_use` | GAUGE | Số connection đang được sử dụng trong một pool instance |
-| `shop.pool.capacity` | GAUGE | Số connection tối đa được cấu hình cho cùng pool instance |
-| `shop.pool.pending` | GAUGE | Số lượt đang chờ lấy connection của cùng pool instance |
-| `shop.pool.timeouts` | DogStatsD COUNT | Một lần tăng cho mỗi acquisition timeout |
-| `shop.checkout.started` | DogStatsD COUNT | Một lần tăng khi backend chấp nhận bắt đầu một checkout attempt |
-| `shop.checkout.completed` | DogStatsD COUNT | Một lần tăng khi một đơn được xác nhận, có chống tăng trùng |
-| `shop.checkout.duration` | DISTRIBUTION | Seconds từ bắt đầu tới xác nhận, chỉ với attempts đã hoàn thành |
+| `shop.requests` | DogStatsD COUNT, incremented when request finishes | Completed requests at API ingress, exactly once per request |
+| `shop.request.duration` | DISTRIBUTION | Seconds, from API receipt to request completion |
+| `shop.pool.in_use` | GAUGE | Number of connections currently in use in a pool instance |
+| `shop.pool.capacity` | GAUGE | Maximum configured connections for the same pool instance |
+| `shop.pool.pending` | GAUGE | Number of requests waiting to acquire a connection on the same pool instance |
+| `shop.pool.timeouts` | DogStatsD COUNT | Incremented once per acquisition timeout |
+| `shop.checkout.started` | DogStatsD COUNT | Incremented once when the backend accepts the start of a checkout attempt |
+| `shop.checkout.completed` | DogStatsD COUNT | Incremented once when an order is confirmed, deduplicated |
+| `shop.checkout.duration` | DISTRIBUTION | Seconds from start to confirmation, for completed attempts only |
 
-COUNT gửi qua DogStatsD có thể được lưu dưới dạng RATE trong Datadog, nên cần kiểm tra submission type và in-app type thay vì suy từ tên metric. [Tài liệu DogStatsD Metric Submission](https://docs.datadoghq.com/metrics/custom_metrics/dogstatsd_metrics_submission/).
+COUNT metrics submitted via DogStatsD may be stored as RATE in Datadog, so check the submission type and in-app type instead of guessing from the metric name. [DogStatsD Metric Submission](https://docs.datadoghq.com/metrics/custom_metrics/dogstatsd_metrics_submission/).
 
-Các gauges pool phải có cùng nhịp quan sát, phạm vi và bộ định danh instance. `capacity` là mức cấu hình hiện tại, không phải số connection đã từng được tạo. Khi capacity bằng 0 hoặc không biết, tỷ lệ sử dụng chưa có ý nghĩa và cần được ghi rõ.
+Pool gauges must share the same observation cadence, scope, and instance identifiers. `capacity` is the current configured maximum, not the cumulative number of connections ever created. When `capacity` is 0 or unknown, utilization percentage is undefined and should be noted clearly.
 
-### 3.2. Quy ước lỗi và duration của API
+### 3.2. API error and duration conventions
 
-Với `shop.requests`, chọn các tags có miền giá trị được kiểm soát:
+For `shop.requests`, choose tags with bounded value domains:
 
 ```text
 env:lab
@@ -121,11 +121,11 @@ route:checkout_confirm
 outcome:ok | error
 ```
 
-Trong hợp đồng bài này, `outcome:error` là request trả server error hoặc kết thúc bằng lỗi chưa được xử lý. Các phản hồi còn lại thuộc `outcome:ok`; quy ước này không khẳng định mọi 4xx là trải nghiệm tốt. Một payment decline hoặc validation failure cần được phân tích ở hành trình nghiệp vụ nếu có ảnh hưởng tới người dùng.
+In this lab's contract, `outcome:error` means a request returning a server error or ending in an unhandled exception. Remaining responses fall under `outcome:ok`; this convention does not claim all 4xx responses are good user experiences. A payment decline or validation failure needs analysis in the business journey if it affects users.
 
-Mọi request đã kết thúc đều tăng đúng một nhánh outcome. Thời gian request, kể cả request lỗi, đi vào distribution. Nếu chỉ ghi duration cho request thành công, widget phải có tên mô tả giới hạn đó và không được diễn giải là độ trễ của toàn bộ API.
+Every completed request increments exactly one outcome branch. Request duration—including error requests—is recorded in the distribution. If duration is recorded only for successful requests, the widget title must state that restriction and must not be interpreted as latency for the entire API.
 
-Pseudocode diễn tả hợp đồng, không phải SDK code có thể chạy trực tiếp:
+Pseudocode describing the contract, not directly runnable SDK code:
 
 ```text
 when API request finishes:
@@ -134,133 +134,133 @@ when API request finishes:
     observe elapsed_seconds in shop.request.duration
 ```
 
-Request chưa kết thúc chưa xuất hiện trong completion count. Vì vậy rate trong bài là tốc độ request hoàn tất; khi hệ thống treo, nó có thể giảm trong lúc pending work tăng. Cần đọc RED cùng hàng chờ và các tín hiệu đầu vào nếu muốn phân biệt thiếu traffic với xử lý không kịp.
+In-flight requests that have not finished do not yet appear in completion counts. Therefore, rate here is the completed request rate; when a system hangs, completion rate can drop while pending work climbs. Read RED alongside queues and ingress signals to distinguish missing traffic from stalled processing.
 
-### 3.3. Tags phục vụ truy vấn và điều tra
+### 3.3. Tags for querying and investigation
 
-| Phạm vi | Tags cần cho bài | Lưu ý |
+| Scope | Required lab tags | Notes |
 | --- | --- | --- |
-| API RED | `env`, `service`, `version`, `route`, `outcome` | Route là tên chuẩn hóa, không chứa order ID |
-| Pool | `env`, `service`, `pool`, `host`, `instance` | Ghép các gauges trên cùng một instance |
-| System metrics | `env`, `host`, `team` theo tagging host | Có thể không có tag service của ứng dụng |
-| Checkout metrics | `env`, `service`, `journey` | Định nghĩa chống tăng trùng nằm ở nơi phát metric |
-| RUM | Application, environment, views/actions và thuộc tính đã kiểm tra | Web service có thể khác tên API service |
+| API RED | `env`, `service`, `version`, `route`, `outcome` | `route` is a normalized name, containing no order ID |
+| Pool | `env`, `service`, `pool`, `host`, `instance` | Align gauges on the exact same instance |
+| System metrics | `env`, `host`, `team` per host tagging | May lack the application's `service` tag |
+| Checkout metrics | `env`, `service`, `journey` | Deduplication definition lives at the emission source |
+| RUM | Application, environment, views/actions, and verified attributes | Web service name may differ from API service name |
 
-Không thêm `request_id`, `order_id`, email, raw URL hoặc session ID làm metric tags để tiện drill-down. Dùng tags có số giá trị hữu hạn cho dashboard; cần định danh chi tiết thì tìm trong nguồn phù hợp với chính sách dữ liệu của đội.
+Do not add `request_id`, `order_id`, email, raw URL, or session ID as metric tags for convenient drill-down. Use bounded tags on dashboards; look up detailed identifiers in sources governed by the team's data policy.
 
-Datadog xác định custom metric từ tổ hợp tên và tag values, bao gồm host. Thêm chiều có nhiều giá trị làm thay đổi số tổ hợp cần quản lý. [Tài liệu Custom Metrics](https://docs.datadoghq.com/metrics/custom_metrics/).
+Datadog identifies a custom metric by the combination of metric name and tag values, including `host`. Adding high-cardinality dimensions changes the number of combinations you must manage. [Custom Metrics](https://docs.datadoghq.com/metrics/custom_metrics/).
 
-### 3.4. Hợp đồng cho sự kiện hành trình
+### 3.4. Contract for journey events
 
-Ba sự kiện RUM mẫu:
+Three sample RUM events:
 
-| Sự kiện/action | Thời điểm phát | Điều không được suy ra |
+| Event/action | Emission timing | What must not be inferred |
 | --- | --- | --- |
-| `checkout_started` | Người dùng bắt đầu checkout theo quy tắc thống nhất | Chưa chắc backend đã nhận attempt |
-| `payment_submitted` | Người dùng thực hiện bước gửi thanh toán | Chưa chứng minh thanh toán được chấp nhận |
-| `order_confirmed` | UI có trạng thái xác nhận theo quy tắc ứng dụng | Chưa tự đối soát với sổ giao dịch nghiệp vụ |
+| `checkout_started` | User starts checkout per agreed rule | Does not prove backend received the attempt |
+| `payment_submitted` | User performs payment submission step | Does not prove payment was accepted |
+| `order_confirmed` | UI reaches confirmation state per app rule | Not automatically reconciled against the business ledger |
 
-Tên ổn định và ngữ nghĩa nhất quán quan trọng hơn việc tự động thu thật nhiều clicks. Double-click hoặc rerender không được làm tăng event nghiệp vụ một cách ngoài dự kiến.
+Stable names and consistent semantics matter more than auto-capturing every click. Double-clicks or re-renders must not inflate business events unexpectedly.
 
-RUM cho biết phần trải nghiệm được quan sát trong cấu hình thu hiện tại. Đối chiếu sampling, consent, trình chặn và phạm vi thiết bị trước khi diễn giải mức bao phủ. Dữ liệu hành trình quan sát được và số đơn xác nhận ở backend có thể khác nhau mà chưa có lỗi trong công thức.
+RUM shows the portion of experience observed under the current collection configuration. Account for sampling, consent, blockers, and device scope before interpreting coverage. Observed journey counts and backend confirmed order counts can differ without any bug in the formulas.
 
-## 4. Vẽ bố cục theo thứ tự câu hỏi
+## 4. Sketching the layout in question order
 
-Bố cục đề xuất cho bài:
+Suggested layout for the lab:
 
 ```text
-[Tiêu đề, owner, phạm vi, định nghĩa lỗi, ghi chú dữ liệu]
+[Title, owner, scope, error definition, data notes]
 [env] [api_service] [host] [journey] [global time]
 
-A. Tác động và hành trình
-   Checkout started | Confirmed orders | Link funnel / kết quả funnel
-   Duration của completed checkout | Frontend errors ở bước checkout
+A. Impact and journey
+   Checkout started | Confirmed orders | Funnel link / funnel result
+   Completed checkout duration | Frontend errors in checkout step
 
-B. RED của API
+B. API RED
    Completed RPS | Error count + error % | p50/p95 duration
-   Routes/versions cần xem tiếp
+   Routes/versions to inspect next
 
-C. USE của tài nguyên
+C. Resource USE
    Pool in-use / capacity | Pending | Acquisition timeouts
-   Host CPU user+system | Host load chuẩn hóa, có chú thích giới hạn
+   Host CPU user+system | Normalized host load, with limit note
 
-D. Bằng chứng và hành động tiếp theo
-   Links logs / traces / RUM / host | Timeline thay đổi | Runbook và giới hạn
+D. Evidence and next actions
+   Links to logs / traces / RUM / host | Change timeline | Runbook and limits
 ```
 
-Đây là bố cục để hiện thực bằng các widgets phù hợp, không phải một JSON có thể import trực tiếp. Giữ hàng đầu đủ ngắn để người đọc biết tác động và phạm vi trước khi cuộn xuống tài nguyên.
+This is a layout to implement using appropriate widgets, not a directly importable JSON template. Keep the top row concise so readers see impact and scope before scrolling down to resources.
 
-### 4.1. Mỗi widget phải có một câu hỏi
+### 4.1. Every widget must answer one question
 
-| Widget | Câu hỏi | Kiểu biểu diễn phù hợp |
+| Widget | Question | Suitable visualization |
 | --- | --- | --- |
-| Checkout started/completed | Lưu lượng nghiệp vụ trong kỳ thay đổi ra sao? | Counts theo thời gian hoặc Query Value tổng kỳ |
-| Funnel | Người dùng được quan sát rời ở bước nào? | Funnel nếu hỗ trợ, hoặc link analysis đã lưu |
-| Completed request rate | API đang hoàn tất bao nhiêu request mỗi giây? | Timeseries |
-| Errors | Lỗi là bao nhiêu và chiếm tỷ lệ nào? | Count và percentage trong widgets riêng hoặc panel rõ unit |
-| Request duration | Đuôi độ trễ có thay đổi không? | p50 và p95 timeseries |
-| Pool utilization | Instance nào gần giới hạn? | Timeseries theo instance hoặc table |
-| Pending/timeouts | Có bằng chứng chờ và thất bại khi lấy connection không? | Gauge timeseries và count bars |
-| Host CPU/load | Host nào cần điều tra thêm? | Timeseries theo host |
+| Checkout started/completed | How did business volume change over the period? | Counts over time or period-total Query Value |
+| Funnel | Where are observed users dropping off? | Funnel if supported, or link to saved analysis |
+| Completed request rate | How many requests per second is the API completing? | Timeseries |
+| Errors | How many errors occurred and what percentage do they represent? | Count and percentage in separate widgets or panels with explicit units |
+| Request duration | Did the latency tail shift? | p50 and p95 timeseries |
+| Pool utilization | Which instance is near its limit? | Timeseries by instance or table |
+| Pending/timeouts | Is there evidence of waiting and connection acquisition failures? | Gauge timeseries and count bars |
+| Host CPU/load | Which host needs further investigation? | Timeseries by host |
 
-Không ghép mọi đơn vị lên một trục chỉ để giảm số widgets. Nếu đặt request rate cạnh error percentage, cần giữ unit và scale rõ ràng; hai đường cao ngang nhau không có ý nghĩa về mức độ bằng nhau.
+Do not merge unrelated units onto a single axis just to reduce widget count. If placing request rate beside error percentage, keep units and scales explicit; two lines at the same visual height do not mean equal severity.
 
-### 4.2. Tiêu đề phải nói đủ ý nghĩa
+### 4.2. Titles must convey full meaning
 
-Tên `Errors` chưa cho biết đó là count hay phần trăm, của đâu và trong khoảng nào. Dùng tiêu đề như `API server errors / completed requests (%)` hoặc `Pool acquisition timeouts (count per bucket)`.
+A title like `Errors` fails to state whether it is a count or percentage, for which scope, and over what interval. Use titles like `API server errors / completed requests (%)` or `Pool acquisition timeouts (count per bucket)`.
 
-Chú thích phần đầu ghi mặc định môi trường `lab`, owner, định nghĩa lỗi, metric nguồn và các phần chưa được thu. Với duration, ghi rõ đơn vị seconds và phạm vi request/completed checkout, tránh để người đọc tự đoán từ độ lớn số.
+Top notes should state the default `lab` environment, owner, error definition, source metrics, and any uncollected signals. For duration, explicitly state units (seconds) and scope (requests vs. completed checkouts), rather than letting readers guess from number magnitudes.
 
-## 5. Tạo dashboard và bộ lọc có phạm vi rõ
+## 5. Creating the dashboard and scoping filters clearly
 
-Tạo một dashboard trong không gian làm việc của môi trường học tập, đặt tên có mục đích như `Checkout — Journey, RED, USE`. Thêm phần mô tả ở đầu và các nhóm theo bố cục đã vẽ. Tên nút có thể khác theo phiên bản giao diện; điều cần giữ là nguồn truy vấn, cách aggregate và phạm vi mỗi widget.
+Create a dashboard in the learning workspace with a purposeful name such as `Checkout — Journey, RED, USE`. Add the header description and groups matching your sketch. Button names may vary by UI version; what matters is preserving the query source, aggregation, and scope of each widget.
 
-Datadog cho phép chọn visualization, metric, filter, time aggregation, space aggregation và functions trong graph editor. [Tài liệu Dashboard Querying](https://docs.datadoghq.com/dashboards/querying/).
+Datadog lets you configure visualization, metric, filter, time aggregation, space aggregation, and functions in the graph editor. [Dashboard Querying](https://docs.datadoghq.com/dashboards/querying/).
 
-### 5.1. Tạo template variables từ tags thực có
+### 5.1. Creating template variables from actual tags
 
-| Tên variable | Tag nguồn | Mặc định của bài | Widgets sử dụng |
+| Variable name | Source tag | Lab default | Widgets using it |
 | --- | --- | --- | --- |
-| `env` | `env` | `lab` | Mọi nguồn có trường/tag tương ứng đã ánh xạ |
+| `env` | `env` | `lab` | All sources with matching mapped field/tag |
 | `api_service` | `service` | `checkout-api` | API RED, pool, backend checkout metrics |
-| `host` | `host` | `*` | System metrics và nhóm điều tra theo host |
-| `journey` | `journey` | `checkout` | Backend journey metrics; RUM khi đã có thuộc tính tương ứng |
+| `host` | `host` | `*` | System metrics and host-level investigation group |
+| `journey` | `journey` | `checkout` | Backend journey metrics; RUM when matching attribute exists |
 
-Trong ví dụ truy vấn, `$env` và `$api_service` là template variables đã tạo trong dashboard. Variable `api_service` dùng tag `service`; tên variable không phải một tag mới.
+In query examples, `$env` and `$api_service` are template variables created on the dashboard. The variable `api_service` uses the `service` tag; the variable name is not a new tag.
 
-Datadog hỗ trợ template variables để lọc/group widgets và lưu các lựa chọn thành saved views. [Tài liệu Template Variables](https://docs.datadoghq.com/dashboards/template_variables/).
+Datadog supports template variables to filter/group widgets and save selections as saved views. [Template Variables](https://docs.datadoghq.com/dashboards/template_variables/).
 
-Không thêm cùng một filter vào mọi nguồn theo thói quen. Host system metrics có thể không mang tag `service:checkout-api`; RUM của web mang service khác. Nếu ép tag API vào hai nguồn đó, chúng có thể biến mất dù hệ thống vẫn có dữ liệu.
+Do not apply the exact same filter to every source out of habit. Host system metrics may lack `service:checkout-api`; web RUM carries a different service name. Forcing the API tag onto those two sources can make them disappear even while the system is emitting data.
 
-### 5.2. Thử query cố định trước, thêm variable sau
+### 5.2. Test a fixed query first, add variables afterward
 
-Bắt đầu với query có scope cố định:
+Start with a fixed-scope query:
 
 ```text
 sum:shop.requests{env:lab,service:checkout-api}.as_rate()
 ```
 
-Khi đã đối chiếu được dữ liệu, thay filters bằng template variables được graph editor nhận diện:
+Once data is verified, replace filters with template variables recognized by the graph editor:
 
 ```text
 sum:shop.requests{$env,$api_service}.as_rate()
 ```
 
-Trong UI, chọn variable ở phần filter và kiểm tra query hiển thị. Ví dụ dùng `$env` như một bộ lọc template hoàn chỉnh; không tự biến nó thành một đoạn chuỗi chứa tag lặp nếu editor đã xử lý tag và giá trị.
+In the UI, select the variable in the filter box and inspect the rendered query. The example uses `$env` as a complete template filter; do not manually turn it into a string with repeated tag keys if the editor already handles tag and value substitution.
 
-Tạo saved view cho `lab / checkout-api / all hosts`, sau đó kiểm tra thêm một host cụ thể. Việc thay `host` chỉ tác động những widgets được thiết kế dùng host; cần ghi rõ điều đó ngay gần bộ lọc hoặc nhóm liên quan.
+Create a saved view for `lab / checkout-api / all hosts`, then test selecting a specific host. Changing `host` affects only widgets designed to use `host`; note that explicitly near the filters or relevant group.
 
-### 5.3. Giữ cửa sổ thời gian nhất quán
+### 5.3. Keeping time windows consistent
 
-Dùng global time cho những widgets cần so sánh trong sự cố. Một widget riêng có time override phải ghi rõ khoảng đó trong tiêu đề hoặc mô tả. Khi chụp bằng chứng, ghi mốc tuyệt đối và timezone thay vì chỉ ghi “last 15m”.
+Use global time for widgets that must be compared during an incident. Any widget with a custom time override must state that window in its title or description. When capturing evidence, record absolute timestamps and timezone instead of writing only "last 15m".
 
-Nếu xem 15 phút rồi chuyển sang một ngày, độ phân giải và bucket có thể thay đổi. Datadog tự rollup theo khung thời gian; custom rollup không thể buộc độ phân giải nhỏ hơn mức query cho phép. [Tài liệu Rollup](https://docs.datadoghq.com/dashboards/functions/rollup/).
+Switching from 15 minutes to one day can change resolution and bucket size. Datadog applies automatic rollup based on the timeframe; custom rollups cannot force finer resolution than the query allows. [Rollup](https://docs.datadoghq.com/dashboards/functions/rollup/).
 
-Đừng kết luận đỉnh lỗi đã giảm chỉ vì đường biểu diễn mượt hơn sau khi zoom out. Giữ một khoảng ngắn để xem diễn biến và một khoảng dài để xem bối cảnh, với unit và cách aggregate được hiểu rõ.
+Do not conclude an error spike shrank just because the line looks smoother after zooming out. Keep a short window to see dynamics and a long window for context, with units and aggregations clearly understood.
 
-## 6. Dựng hàng RED của API
+## 6. Building the API RED row
 
-### 6.1. Rate: tổng request hoàn tất mỗi giây
+### 6.1. Rate: total completed requests per second
 
 Query:
 
@@ -268,93 +268,93 @@ Query:
 sum:shop.requests{$env,$api_service}.as_rate()
 ```
 
-Chọn timeseries, unit request/second và tiêu đề `API completed requests / second`. Không chia thêm cho 60 chỉ vì trục X đang dùng phút.
+Select timeseries, unit `request/second`, and title `API completed requests / second`. Do not divide additionally by 60 just because the X-axis displays minutes.
 
-`as_rate()` thể hiện biến thiên theo giây; `as_count()` thể hiện lượng trong interval, với hành vi phụ thuộc type và interval metadata. [Tài liệu Metric Type Modifiers](https://docs.datadoghq.com/metrics/custom_metrics/type_modifiers/).
+`as_rate()` shows per-second rate of change; `as_count()` shows quantity per interval, with behavior depending on metric type and interval metadata. [Metric Type Modifiers](https://docs.datadoghq.com/metrics/custom_metrics/type_modifiers/).
 
-Nếu nguồn mẫu hoàn tất đều 120 request mỗi phút, tốc độ trung bình mong đợi khoảng 2 request/second. Dùng phép đối chiếu đơn giản này trước khi đọc biến động phức tạp.
+If the sample source steadily completes 120 requests per minute, expect an average rate around 2 requests/second. Use this simple sanity check before reading complex fluctuations.
 
-Khi cần tìm route nào thay đổi, thêm widget riêng:
+When you need to identify which route changed, add a separate widget:
 
 ```text
 sum:shop.requests{$env,$api_service} by {route}.as_rate()
 ```
 
-Giới hạn số đường và chọn route có ý nghĩa. Không đưa hàng trăm routes lên cùng một biểu đồ rồi dựa vào legend để điều tra.
+Limit the number of series and focus on meaningful routes. Do not put hundreds of routes onto one chart and rely on the legend for investigation.
 
-### 6.2. Errors: giữ count và tỷ lệ cùng mẫu số
+### 6.2. Errors: keeping count and ratio on the same denominator
 
-Tạo hai queries trong widget tỷ lệ:
+Create two queries in the ratio widget:
 
 ```text
 a = sum:shop.requests{$env,$api_service}.as_count()
 b = sum:shop.requests{$env,$api_service,outcome:error}.as_count()
 ```
 
-Trong ô formula, nhập:
+In the formula box, enter:
 
 ```text
 100 * b / a
 ```
 
-Ở đây `a = ...` và `b = ...` mô tả tên query và nội dung tương ứng; khi nhập vào editor, đặt tên query riêng, không dán cả phép gán vào ô metric. Đơn vị formula là percent.
+Here `a = ...` and `b = ...` denote the query names and their expressions; in the editor, name each query separately instead of pasting the assignment into the metric field. The formula unit is percent.
 
-Hai queries phải dùng cùng phạm vi và bucket thời gian. `b` là tập con của `a`, với cùng định nghĩa request hoàn tất. Nếu group theo route, cả hai phải có cùng group-by; không chia một vector theo routes cho một tổng không có cùng ý nghĩa rồi gọi đó là tỷ lệ lỗi từng route.
+Both queries must share the same scope and time buckets. `b` is a subset of `a`, using the same completed-request definition. If grouping by route, both must share the same `by {route}`; do not divide a per-route vector by an ungrouped total and call it per-route error rate.
 
-Thêm widget error count dùng query `b`, unit requests per bucket. Tỷ lệ 50% từ 2 request và tỷ lệ 5% từ 100.000 request mô tả hai tình huống có mức ảnh hưởng khác nhau.
+Add an error count widget using query `b`, unit `requests per bucket`. A 50% rate from 2 requests and a 5% rate from 100,000 requests describe two very different levels of impact.
 
-Khi mẫu số bằng 0, tỷ lệ không xác định. Khi dữ liệu thiếu, cũng chưa biết tỷ lệ. Giữ cách hiển thị phù hợp như no data/N/A và ghi chú; đừng biến cả hai thành “0% lỗi” bằng một phép điền mặc định không có bằng chứng.
+When the denominator is 0, the rate is undefined. When data is missing, the rate is also unknown. Keep an appropriate display such as `no data` / `N/A` and document it; do not convert either into "0% errors" via an unsupported default fill.
 
-### 6.3. Không lấy trung bình tỷ lệ để tính tổng kỳ
+### 6.3. Do not average ratios to compute a period total
 
-Ví dụ hai buckets có traffic khác nhau:
+Example with two buckets of different traffic volumes:
 
 | Bucket | Requests | Errors | Error percentage |
 | --- | ---: | ---: | ---: |
-| A | 1.000 | 10 | 1% |
+| A | 1,000 | 10 | 1% |
 | B | 10 | 5 | 50% |
-| Tổng | 1.010 | 15 | Khoảng 1,49% |
+| Total | 1,010 | 15 | About 1.49% |
 
-Tỷ lệ lỗi toàn kỳ là `100 × 15 / 1.010`, không phải trung bình `1%` và `50%` bằng `25,5%`.
+The overall error rate is `100 × 15 / 1,010`, not the average of `1%` and `50%` (`25.5%`).
 
-Timeseries formula ở trên là tỷ lệ theo bucket. Nếu thêm một số tổng kỳ, cần tính từ tổng error count và tổng request count của cùng kỳ trước khi chia. Không chọn reducer `avg` của đường phần trăm rồi đặt tên `Overall error rate`.
+The timeseries formula above computes per-bucket ratios. If adding an overall period figure, compute it from total error count and total request count over the same period before dividing. Do not pick the `avg` reducer on a percentage line and label it `Overall error rate`.
 
-Để bài thực hành dễ kiểm chứng, có thể dùng hai Query Value hiển thị tổng requests và tổng errors, rồi đối chiếu tỷ lệ toàn kỳ từ hai tổng đó. Nếu cấu hình thêm formula cho số toàn kỳ, dùng chính bộ dữ liệu A/B để xác minh thứ tự aggregate thực tế của widget trước khi nghiệm thu.
+To make the lab easy to verify, you can use two Query Value widgets showing total requests and total errors, then check the overall ratio from those two totals. If configuring a formula for the overall figure, use the A/B dataset to verify the widget's actual aggregation order before sign-off.
 
-Query Value có các lựa chọn rút gọn như `avg`, `sum`, `max` và `last`; cần chọn theo ý nghĩa số muốn hiển thị. [Tài liệu Query Value Widget](https://docs.datadoghq.com/dashboards/widgets/query_value/).
+Query Value offers reducers such as `avg`, `sum`, `max`, and `last`; choose based on the meaning of the number you want to show. [Query Value Widget](https://docs.datadoghq.com/dashboards/widgets/query_value/).
 
-### 6.4. Duration: dùng distribution và percentile đúng tập dữ liệu
+### 6.4. Duration: using distributions and percentiles on the right dataset
 
-Query mẫu:
+Sample queries:
 
 ```text
 p50:shop.request.duration{$env,$api_service}
 p95:shop.request.duration{$env,$api_service}
 ```
 
-Chọn hai đường có legend rõ, unit seconds. Nếu dùng millisecond để hiển thị, kiểm tra đổi đơn vị trong widget; không vừa nhân 1.000 trong formula vừa áp một bước chuyển đổi nữa.
+Use two series with clear legends and unit `seconds`. If displaying in milliseconds, adjust the display unit in the widget; do not both multiply by 1,000 in the formula and apply a unit conversion on top.
 
-Distribution hỗ trợ percentiles trên tập dữ liệu được aggregate, và cần bật khả năng percentile tương ứng trong Metrics Catalog. Không gửi cùng tên metric dưới type khác. [Tài liệu Distributions](https://docs.datadoghq.com/metrics/distributions/).
+Distributions support percentiles over aggregated datasets, and percentile computation must be enabled in Metrics Catalog. Do not submit the same metric name under different types. [Distributions](https://docs.datadoghq.com/metrics/distributions/).
 
-p95 cho biết mức mà khoảng 95% giá trị trong tập được xét không vượt quá. Nó không phải thời gian của “request thứ 95” trong thứ tự nhận, không phải maximum và không phải phần trăm request lỗi.
+`p95` indicates the threshold not exceeded by roughly 95% of values in the evaluated set. It is not the duration of the "95th request" by arrival order, not the maximum, and not the percentage of error requests.
 
-Nếu mỗi host đã tự tính một p95 rồi gửi thành gauge, trung bình các gauges đó không trở thành p95 của toàn service. Muốn percentile toàn service, dùng nguồn có khả năng aggregate distribution phù hợp. Tương tự, trung bình p95 theo phút không mặc định là p95 của cả ngày.
+If each host precomputes a p95 and emits it as a gauge, averaging those gauges does not yield the service-wide p95. For service-wide percentiles, use a source capable of proper distribution aggregation. Similarly, the average of per-minute p95s is not the daily p95.
 
-Khi traffic ít, p95 có thể thay đổi nhiều theo vài mẫu. Đọc nó cùng số lượng request và mở các traces đại diện nếu cần kiểm tra loại request đang chậm.
+When traffic is low, p95 can swing widely based on a few samples. Read it alongside request count and open representative traces to inspect which requests are slow.
 
-### 6.5. Tách route và version khi có câu hỏi
+### 6.5. Separating route and version when investigating
 
-Một route ít traffic nhưng rất chậm có thể bị che trong số tổng. Thêm bảng/top list theo `route` cho latency hoặc errors, rồi drill-down vào scope đã chọn.
+A low-traffic but very slow route can be hidden inside an aggregate total. Add a table/top list by `route` for latency or errors, then drill down into the selected scope.
 
-So sánh phiên bản cần giữ route, môi trường và loại traffic phù hợp. Phiên bản mới xử lý traffic khác không phải một phép thử đối chứng tự nhiên. Đặt deployment marker để giúp tìm mốc, nhưng không kết luận nguyên nhân chỉ từ việc hai đường đổi cùng lúc.
+Version comparisons require matching route, environment, and traffic mix. A new version serving different traffic is not a natural A/B comparison. Add deployment markers to pinpoint timestamps, but do not conclude causality solely because two lines changed around the same time.
 
-## 7. Dựng hàng USE cho connection pool và host
+## 7. Building the USE row for the connection pool and host
 
-Connection pool là tài nguyên có giới hạn rõ, thuận tiện để thấy khác nhau giữa utilization và saturation. Host metrics cung cấp góc nhìn hạ tầng song song; chúng không thay thế số đo chờ connection.
+A connection pool is a resource with explicit limits, making it ideal for seeing the difference between utilization and saturation. Host metrics provide a parallel infrastructure view; they do not replace connection wait measurements.
 
-### 7.1. Utilization của từng pool instance
+### 7.1. Per-instance pool utilization
 
-Hai queries:
+Two queries:
 
 ```text
 a = max:shop.pool.in_use{$env,$api_service,pool:orders} by {host,instance,pool}
@@ -367,13 +367,13 @@ Formula:
 100 * a / b
 ```
 
-Tiêu đề `Orders pool in-use / configured capacity (%)`, group theo cùng định danh instance. Trong hợp đồng này, mỗi group có một nguồn đo; `max` ở space aggregation không được dùng để ghép các nguồn trùng hoặc sửa dữ liệu mâu thuẫn.
+Title `Orders pool in-use / configured capacity (%)`, grouped by the same instance identifiers. Under this contract, each group has one measurement source; `max` in space aggregation must not be used to merge duplicate sources or mask conflicting data.
 
-Ví dụ instance A dùng 18/20 connections thì utilization là 90%. Instance B dùng 1/20 thì là 5%. Một số trung bình của fleet có thể làm người đọc bỏ qua A, nên giữ bảng hoặc đường theo instance.
+For example, if instance A uses 18/20 connections, utilization is 90%. If instance B uses 1/20, it is 5%. A fleet-wide average could hide instance A, so keep a per-instance table or timeseries.
 
-Nếu cần tỷ lệ fleet, phép `sum(in_use) / sum(capacity)` trả lời câu hỏi khác với instance cao nhất. Ghi rõ phạm vi và dùng các mẫu được lấy trong cùng khoảng; không lấy `max in_use` ở một thời điểm chia cho `min capacity` ở thời điểm khác rồi gọi đó là một phép đo đồng thời.
+If a fleet ratio is needed, `sum(in_use) / sum(capacity)` answers a different question than the hottest instance. State the scope clearly and use samples from the same window; do not divide `max in_use` at one moment by `min capacity` at another and call it a simultaneous measurement.
 
-### 7.2. Saturation: số lượt đang chờ
+### 7.2. Saturation: pending acquisitions
 
 Query:
 
@@ -381,11 +381,11 @@ Query:
 max:shop.pool.pending{$env,$api_service,pool:orders} by {host,instance,pool}
 ```
 
-Đơn vị là pending acquisition, không phải percent. Dùng timeseries để thấy thời gian bắt đầu, độ dài và instance tập trung. Nếu có metric wait duration phù hợp, thêm nó để biết các lượt chờ kéo dài bao lâu.
+The unit is pending acquisitions, not percent. Use a timeseries to see start time, duration, and which instance is affected. If a pool wait duration metric is available, add it to see how long waiting requests block.
 
-Utilization cao mà pending bằng 0 chưa chứng minh người dùng đã phải chờ. Pending tăng là bằng chứng trực tiếp hơn về việc có nhu cầu chưa được phục vụ ở pool đang đo. Tuy nhiên, vẫn cần traces/logs hoặc số đo database để tìm vì sao connection chưa được trả về.
+High utilization with zero pending does not prove requests are waiting. Rising pending counts are more direct evidence of unmet demand at the measured pool. Even then, traces/logs or database metrics are needed to see why connections are not being returned.
 
-### 7.3. Errors của tài nguyên: acquisition timeouts
+### 7.3. Resource errors: acquisition timeouts
 
 Query:
 
@@ -393,42 +393,42 @@ Query:
 sum:shop.pool.timeouts{$env,$api_service,pool:orders} by {host,instance,pool}.as_count()
 ```
 
-Tiêu đề `Orders pool acquisition timeouts (count per bucket)`. Đây là lỗi lấy tài nguyên theo hợp đồng, không phải error percentage của API.
+Title `Orders pool acquisition timeouts (count per bucket)`. This represents resource acquisition failures under the contract, not the API error percentage.
 
-Một pool timeout có thể được ứng dụng retry hoặc chuyển thành phản hồi lỗi. Số pool timeouts và số failed requests không nhất thiết bằng nhau; không cộng hai số để tạo một chỉ số “tổng lỗi hệ thống”.
+A pool timeout may be retried by the application or turned into an error response. Pool timeout counts and failed request counts do not necessarily match; do not add them together into a "total system errors" number.
 
-### 7.4. Bổ sung CPU và load của host
+### 7.4. Adding host CPU and load
 
-Với hệ thống host Linux mẫu, tạo:
+For the sample Linux host, create:
 
 ```text
 a = avg:system.cpu.user{$env,$host} by {host}
 b = avg:system.cpu.system{$env,$host} by {host}
 ```
 
-Formula `a + b`, tiêu đề `Host CPU user + system (%)`. Hai metrics có đơn vị percent; không nhân 100 lần nữa. Đây là tổng hai trạng thái CPU được chọn, không mô tả mọi trạng thái như steal hoặc I/O wait.
+Formula `a + b`, title `Host CPU user + system (%)`. Both metrics are already in percent; do not multiply by 100 again. This sums two selected CPU states and does not describe all states such as steal or I/O wait.
 
-Thêm widget:
+Add widget:
 
 ```text
 avg:system.load.norm.1{$env,$host} by {host}
 ```
 
-Datadog định nghĩa `system.load.norm.1` là load trung bình một phút chuẩn hóa theo số CPUs và chỉ có trên Linux; `system.cpu.user`/`system.cpu.system` là percent của trạng thái tương ứng. [Tài liệu System Check](https://docs.datadoghq.com/integrations/system/).
+Datadog defines `system.load.norm.1` as the one-minute load average normalized by CPU count (available on Linux only); `system.cpu.user`/`system.cpu.system` are percentages of those respective CPU states. [System Check](https://docs.datadoghq.com/integrations/system/).
 
-Ghi load là tín hiệu bổ sung cần diễn giải, không dán nhãn nó là độ dài CPU run queue đo trực tiếp. Load thay đổi có thể cần kiểm tra thêm nguồn chờ khác; một ngưỡng số đơn lẻ chưa chứng minh CPU là nguyên nhân.
+Label load as a supporting signal requiring interpretation rather than a direct CPU run-queue length measurement. Load shifts may warrant checking other wait sources; a single numeric threshold does not prove CPU is the bottleneck.
 
-System widgets dùng `$env` và `$host`, không bắt buộc `$api_service`. Nếu một host chạy nhiều services, CPU host không tự cho biết checkout đã dùng bao nhiêu. Muốn phân bổ tới container/process cần nguồn và phép đo tương ứng.
+System widgets use `$env` and `$host`, not necessarily `$api_service`. If a host runs multiple services, host CPU alone does not show how much checkout consumed. Attributing to containers/processes requires the corresponding sources and measurements.
 
-### 7.5. Ghi những ô USE chưa có số đo
+### 7.5. Noting USE cells without measurements
 
-Bài minh họa đủ U/S/E cho pool và một phần tín hiệu host. Nó không phải checklist đầy đủ cho CPU, memory, disk, network và mọi dependency. Với tài nguyên chưa có metric saturation hoặc error đáng tin, ghi `chưa có số đo` và đường điều tra tiếp.
+The lab covers full U/S/E for the pool and partial signals for the host. It is not a full checklist for CPU, memory, disk, network, and every dependency. For resources lacking reliable saturation or error metrics, mark `not measured` and document the next investigation path.
 
-Không gắn server error HTTP vào ô CPU Errors chỉ để bảng USE trông đủ ba cột. Một lỗi ứng dụng không tự mô tả lỗi phần cứng hoặc lỗi cấp phát tài nguyên.
+Do not put HTTP server errors into the CPU Errors cell just to make a USE table look complete. An application error does not describe hardware or resource-allocation failures.
 
-## 8. Dựng hàng hành trình người dùng
+## 8. Building the user journey row
 
-### 8.1. Hiển thị lưu lượng nghiệp vụ backend
+### 8.1. Displaying backend business flow
 
 Queries:
 
@@ -437,41 +437,41 @@ sum:shop.checkout.started{$env,$api_service,$journey}.as_count()
 sum:shop.checkout.completed{$env,$api_service,$journey}.as_count()
 ```
 
-Dùng bars theo thời gian hoặc Query Value với `sum` cho tổng trong kỳ, unit attempts/orders. Ghi rõ completed là đơn được xác nhận trong kỳ, không phải mọi attempt đã bắt đầu trong kỳ đó đều đã được xử lý xong.
+Use bars over time or a Query Value with `sum` for the period total, unit `attempts/orders`. Clarify that `completed` counts orders confirmed within the period, not necessarily attempts that started within that exact same period.
 
-Ví dụ 15 phút hiện tại có 100 starts nhưng 110 completions vì một số attempts bắt đầu trước cửa sổ. Phép `completed / started` có thể vượt 100%; đó không phải conversion của một cohort chung.
+For example, the current 15-minute window might have 100 starts and 110 completions because some attempts started before the window began. `completed / started` can exceed 100%; that is not cohort conversion.
 
-Nếu muốn conversion theo attempt, cần theo dõi cùng một nhóm bắt đầu, quy tắc kết thúc, deduplication và thời gian chờ kết quả. Không sửa con số bằng cách chặn tỷ lệ ở 100% rồi giữ tên conversion.
+If you want per-attempt conversion, you must track the same starting cohort, completion rules, deduplication, and outcome wait horizon. Do not cap the ratio at 100% and keep calling it conversion.
 
-### 8.2. Tạo funnel từ các bước RUM
+### 8.2. Building a funnel from RUM steps
 
-Trong RUM Explorer, chọn đúng web application, môi trường và khoảng thời gian. Xác nhận có ba actions đã định nghĩa trước khi dựng funnel:
+In RUM Explorer, select the right web application, environment, and time range. Confirm the three defined actions exist before building the funnel:
 
 ```text
 checkout_started → payment_submitted → order_confirmed
 ```
 
-RUM hỗ trợ phân tích funnel từ các views/actions và cho biết chuyển đổi qua workflow. [Tài liệu RUM Visualize — Funnels](https://docs.datadoghq.com/real_user_monitoring/explorer/visualize/#funnels).
+RUM supports funnel analysis from views/actions to show progression through a workflow. [RUM Visualize — Funnels](https://docs.datadoghq.com/real_user_monitoring/explorer/visualize/#funnels).
 
-Đọc rõ đơn vị đếm, quy tắc nối bước và cửa sổ chuyển đổi mà công cụ đang dùng. Nếu nền tảng phân tích không biểu diễn được cohort nghiệp vụ bạn cần, ghi giới hạn; không tự đổi ý nghĩa kết quả thành số đơn hoàn thành theo attempt.
+Read the counting unit, step-linking rules, and conversion window used by the tool. If the analytics tool cannot express the exact business cohort you need, document the limitation rather than relabeling the result as per-attempt completion.
 
-Khi giao diện/tài khoản hỗ trợ đưa visualization phù hợp lên dashboard, kiểm tra lại scope sau khi thêm. Nếu không hỗ trợ trực tiếp, đặt link tới phân tích đã lưu và ghi các điều kiện cần giữ. Một link có phạm vi đúng hữu ích hơn một bar chart ba event counts được đặt tên là funnel dù chưa nối hành trình.
+When the UI/account supports adding the funnel visualization to the dashboard, re-verify its scope after adding. If direct embedding is unavailable, place a link to the saved analysis and record the conditions to keep. A properly scoped link is more useful than a bar chart of three unrelated event counts labeled as a funnel.
 
-### 8.3. Tìm action và frontend errors của bước checkout
+### 8.3. Finding actions and frontend errors for the checkout step
 
-Với event type Action và dữ liệu mẫu đã có, một filter minh họa là:
+With event type `Action` and sample data present, an illustrative filter is:
 
 ```text
 env:lab @action.name:payment_submitted
 ```
 
-Tên custom action được thể hiện trong `action.name`; chọn application đúng và kiểm tra event thực tế trước khi dùng filter. [Tài liệu Browser RUM Data Collected](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/data_collected/#action-attributes).
+Custom action names appear in `action.name`; select the right application and inspect an actual event before using the filter. [Browser RUM Data Collected](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/data_collected/#action-attributes).
 
-Để xem frontend errors, chọn event type Error và scope tới views/bước checkout bằng thuộc tính thực tế đã xác nhận. Không dán action filter sang errors nếu schema nguồn không có trường đó. Custom attributes dùng để phân tích có thể cần khai báo facet/measure phù hợp. [Tài liệu Search RUM Events](https://docs.datadoghq.com/real_user_monitoring/explorer/search/).
+To view frontend errors, choose event type `Error` and scope to checkout views/steps using verified attributes. Do not copy action filters blindly onto errors if the source schema lacks those fields. Custom attributes used for analysis may need facet/measure declarations. [Search RUM Events](https://docs.datadoghq.com/real_user_monitoring/explorer/search/).
 
-Một widget event count trả lời có bao nhiêu errors được quan sát. Muốn “tỷ lệ session có lỗi”, cần tử số là các sessions có lỗi và mẫu số là cùng tập sessions được quan sát; số error events chia pageviews là đại lượng khác.
+An event-count widget tells you how many errors were observed. For "percentage of sessions with errors," the numerator must be sessions with errors and the denominator must be the same set of observed sessions; dividing error events by pageviews measures something else.
 
-### 8.4. Duration của checkout đã hoàn thành
+### 8.4. Duration of completed checkouts
 
 Query:
 
@@ -479,193 +479,193 @@ Query:
 p95:shop.checkout.duration{$env,$api_service,$journey}
 ```
 
-Đơn vị seconds, tên `Completed checkout duration p95`. Metric chỉ có samples của attempts hoàn thành, nên không bao gồm thời gian chờ của attempts vẫn đang treo hoặc đã rời bỏ.
+Unit `seconds`, title `Completed checkout duration p95`. The metric only contains samples from completed attempts, so it excludes wait times of attempts still hanging or abandoned.
 
-Có thể thấy duration của completed attempts giảm trong lúc conversion giảm vì những attempts chậm nhất không hoàn thành. Đọc duration cùng funnel và throughput; một đường latency đẹp hơn chưa chứng minh toàn bộ trải nghiệm tốt hơn.
+Duration of completed attempts can drop even while conversion drops because the slowest attempts never finish. Read duration alongside the funnel and throughput; a prettier latency curve does not prove overall user experience improved.
 
-## 9. Nối dashboard với logs, traces và thay đổi triển khai
+## 9. Linking the dashboard to logs, traces, and deployment changes
 
-### 9.1. Mỗi hàng có một đường điều tra tiếp
+### 9.1. Every row has a next investigation path
 
-| Điểm bắt đầu | Nguồn mở tiếp | Ngữ cảnh cần giữ |
+| Starting point | Next source to open | Context to preserve |
 | --- | --- | --- |
-| Error percentage tăng ở một route | Logs và traces của API | Env, service, route, thời gian |
-| p95 tăng trên một version | Traces đại diện của version đó | Route, version và phạm vi duration |
-| Pool pending tăng ở instance A | Pool/application logs, traces, dữ liệu database | Host/instance/pool, thời gian |
-| CPU host A thay đổi | Host/process/container view phù hợp | Host và thời gian |
-| Funnel rơi ở payment step | RUM events/views/errors | Application, môi trường, bước và thời gian |
+| Error percentage spikes on a route | API logs and traces | `env`, `service`, `route`, time |
+| p95 increases on a version | Representative traces for that version | `route`, `version`, and duration range |
+| Pool pending increases on instance A | Pool/application logs, traces, database data | `host`/`instance`/`pool`, time |
+| Host A CPU shifts | Appropriate host/process/container view | `host` and time |
+| Funnel drops at payment step | RUM events/views/errors | Application, environment, step, and time |
 
-Context links của Datadog có thể nối widget sang các trang dữ liệu khác và truyền filters/time range khi phù hợp; một click trên timeseries có thể mang phạm vi bucket được chọn. [Tài liệu Context Links](https://docs.datadoghq.com/dashboards/guide/context-links/).
+Datadog context links connect widgets to other data pages while passing filters and time ranges where supported; clicking a timeseries can carry the selected bucket's timeframe. [Context Links](https://docs.datadoghq.com/dashboards/guide/context-links/).
 
-Sau khi thêm link, mở thử từ một series cụ thể và đọc filter thực tế ở trang đích. Nếu khoảng bucket quá hẹp để xem chuỗi trước/sau lỗi, mở rộng có chủ đích và ghi lại khoảng mới. Đừng cho rằng link có tên `Logs` thì mặc định đã có mọi filter bạn cần.
+After adding a link, test-open it from a specific series and inspect the actual filters on the destination page. If the bucket timeframe is too narrow to see events before/after the error, widen it deliberately and note the new range. Do not assume a link named `Logs` automatically includes all required filters.
 
-### 9.2. Giữ ngữ cảnh mà không làm lộ dữ liệu
+### 9.2. Preserving context without leaking sensitive data
 
-Dùng các trường scope cần thiết trong link; tránh đưa tokens, email, raw query parameters của người dùng hoặc bí mật cấu hình vào URL. Link có thể được sao chép cùng dashboard hoặc ghi lại trong lịch sử trình duyệt.
+Include only necessary scope fields in links; avoid placing tokens, emails, raw user query parameters, or configuration secrets into URLs. Links can be copied along with the dashboard or saved in browser history.
 
-Một link tĩnh tới runbook cần có owner và nội dung phù hợp với triệu chứng. Một link tới toàn bộ Log Explorer không có scope là điểm xuất phát yếu hơn link đã được kiểm tra từ env/service/route hiện tại.
+A static link to a runbook needs an owner and content matching the symptom. A link to all of Log Explorer with no scope is a weaker starting point than a verified link scoped to the current `env`/`service`/`route`.
 
-Logs/traces chỉ giúp nối sâu khi việc instrument và correlation đã có. Nếu không có trace ID trong log hoặc không còn trace tương ứng, ghi giới hạn và dùng timestamp cùng các thuộc tính đáng tin; không khẳng định đã nối đúng request chỉ vì hai sự kiện xảy ra gần nhau.
+Logs and traces link deeply only when instrumentation and correlation are in place. If logs lack a trace ID or the matching trace is gone, document the limit and use timestamps and reliable attributes; never claim two events belong to the exact same request merely because they happened close together.
 
-### 9.3. Đặt timeline thay đổi cạnh bằng chứng
+### 9.3. Placing the change timeline next to evidence
 
-Thêm events/annotations về deployment, thay đổi cấu hình hoặc mốc thử nghiệm khi có nguồn ghi nhận phù hợp. Ghi thời điểm, phạm vi và phiên bản; tránh đặt một marker chung cho mọi services nếu rollout diễn ra nhiều đợt.
+Add events/annotations for deployments, configuration changes, or test milestones when a reliable event source exists. Record timestamp, scope, and version; avoid putting one global marker across all services if rollouts happen in stages.
 
-Hai tín hiệu đổi gần nhau giúp chọn giả thuyết. Muốn kết luận thay đổi triển khai gây lỗi, cần thêm bằng chứng như khác biệt giữa nhóm, trace chậm, lỗi cụ thể hoặc kết quả tái hiện có kiểm soát.
+Two signals changing near each other help form a hypothesis. Concluding a deployment caused an error requires additional evidence such as cohort differences, slow traces, specific errors, or controlled reproduction.
 
-Không dùng một marker deployment thay cho nhãn version trong dữ liệu nếu mục tiêu là so sánh request giữa phiên bản cũ và mới.
+Do not use a deployment marker as a substitute for `version` tags in data when the goal is comparing requests between old and new versions.
 
-## 10. Chọn cách trình bày để đọc đúng trong lúc có sự cố
+## 10. Formatting choices for accurate incident reading
 
-### 10.1. Đơn vị, trục và reducer phải nhất quán
+### 10.1. Units, axes, and reducers must be consistent
 
-Một đường rate có unit requests/second, count có unit requests/bucket, gauge có unit tại thời điểm quan sát. Không gắn cùng nhãn `requests` cho cả ba rồi kỳ vọng người đọc hiểu từ hình dạng.
+A rate series uses `requests/second`, a count uses `requests/bucket`, and a gauge uses its point-in-time unit. Do not slap the label `requests` on all three and expect readers to guess from line shapes.
 
-Với Query Value, ghi đó là tổng trong kỳ, giá trị cuối hay giá trị lớn nhất. `Last` không thay thế tổng và `max` không mô tả thời gian hệ thống ở mức đó bao lâu. Nếu hiển thị một duration percentile của cả kỳ, dùng cách tính trên tập distribution của kỳ được hỗ trợ; không rút gọn bằng trung bình các percentile theo bucket.
+For Query Value widgets, state whether it shows the period sum, last value, or max. `Last` does not replace sum, and `max` does not tell how long the system stayed at that level. When showing a period-wide duration percentile, use a supported distribution calculation over the period rather than averaging per-bucket percentiles.
 
-Khi đặt một đường tham chiếu, ghi đơn vị và nguồn của nó. Ví dụ đường `0,5 seconds` là mục tiêu minh họa của lab, không phải chuẩn mặc định cho mọi checkout API. Quyết định mục tiêu thực tế cần dựa trên nhu cầu người dùng và đặc điểm service.
+When placing a reference line, state its unit and source. For example, a `0.5 seconds` line is an illustrative lab target, not a universal standard for every checkout API. Real targets must be based on user needs and service characteristics.
 
-### 10.2. Màu sắc hỗ trợ ngữ nghĩa
+### 10.2. Color supports meaning
 
-Có thể dùng một bảng màu ổn định: traffic màu trung tính, latency một màu dễ nhận, errors màu cảnh báo. Giữ legend và nhãn để nội dung vẫn đọc được khi không phân biệt rõ màu.
+Use a consistent palette: neutral colors for traffic, a clear accent for latency, warning colors for errors. Keep legends and labels so content stays readable without relying on color alone.
 
-Không tô xanh những widget chưa có dữ liệu. Không tô đỏ utilization chỉ vì nó cao hơn một con số tùy chọn khi chưa có mục tiêu và ngữ cảnh tài nguyên. Một connection pool dùng 90% trong khoảng ngắn có thể cần theo dõi, nhưng pending và timeout mới giúp hiểu ảnh hưởng đang thấy.
+Never color widgets green when they have no data. Do not color utilization red just because it crosses an arbitrary number without context and goals. A connection pool at 90% briefly may warrant watching, while pending acquisitions and timeouts reveal actual user impact.
 
-Màu của Query Value không tự tạo monitor. Alerting cần định nghĩa riêng về phép đo, cửa sổ, mẫu số tối thiểu và hành động; dashboard chỉ cung cấp ngữ cảnh quan sát.
+Coloring on a Query Value does not create a monitor. Alerting requires separate definitions for measurement, window, minimum denominator, and actions; a dashboard provides observational context.
 
-### 10.3. Top list và group-by có giới hạn
+### 10.3. Top lists and group-bys have limits
 
-Dùng top list để tìm nhóm cần mở tiếp, không mô tả nó là toàn bộ hệ thống. Tổng các dòng đang thấy có thể không bằng tổng mọi nhóm nếu chỉ hiển thị một phần.
+Use top lists to pick which group to inspect next, not to represent the whole system. The sum of displayed rows may not equal the total of all groups if only top entries are shown.
 
-Một route thiếu tag hoặc một instance không phát metric có thể không nằm trong danh sách. Khi dùng group-by, kiểm tra dữ liệu thiếu chiều và ghi rõ đường về view tổng. Tăng số groups đến mức không đọc được không giải quyết vấn đề thiếu dữ liệu.
+A route missing a tag or an instance not emitting a metric may be absent from the list. When using group-by, check for missing-dimension data and provide an obvious path back to the aggregate view. Increasing the displayed group limit until the chart is unreadable does not fix missing data.
 
-### 10.4. Phân biệt zero, no traffic và no data
+### 10.4. Distinguishing zero, no traffic, and no data
 
-| Trạng thái | Ý nghĩa cần kiểm tra | Cách trình bày |
+| State | Meaning to check | Presentation |
 | --- | --- | --- |
-| Có requests, zero errors đã được xác nhận | Hệ thống có xử lý trong phạm vi và chưa ghi lỗi theo quy tắc | Có thể hiển thị 0 theo hợp đồng nguồn |
-| Không có requests trong kỳ | Tỷ lệ lỗi chưa có mẫu số | Không trình bày là 100% thành công |
-| Metric không tới hoặc filter không khớp | Chưa có bằng chứng cho phạm vi đang xem | No data/N/A và hướng kiểm tra nguồn |
-| Có requests nhưng không có error series | Có thể chưa từng phát series, có thể thiếu telemetry | Xác minh emission trước khi điền zero |
-| RUM không quan sát được một nhóm | Chưa biết hành trình của nhóm đó | Ghi giới hạn coverage, không suy là không có người dùng |
+| Requests present, confirmed zero errors | System processed traffic in scope and recorded no errors per rule | May display `0` per source contract |
+| Zero requests in period | Error rate has an undefined denominator | Do not present as 100% success |
+| Metric missing or filter mismatch | No evidence for the current scope | `No data` / `N/A` and source-check guidance |
+| Requests present, no error series | Series may never have been emitted, or telemetry is missing | Verify emission before zero-filling |
+| RUM does not observe a group | Journey of that group is unknown | Note coverage limits; do not assume zero users |
 
-Nếu nguồn count cần biểu diễn zero rõ ràng, thiết kế việc phát số đo và kiểm tra nhịp thu tương ứng. Việc thay gap bằng zero ở widget chỉ được dùng khi hợp đồng dữ liệu và trạng thái thu hỗ trợ cách hiểu đó.
+If a count source needs explicit zeros, design emission and check collection cadence accordingly. Replacing gaps with zero in widgets is acceptable only when the data contract and collection state support that interpretation.
 
-## 11. Thực hành bằng các tình huống có kiểm soát
+## 11. Practicing with controlled scenarios
 
-Thực hiện trong môi trường lab với dữ liệu giả. Có thể dùng bộ phát số đo mẫu theo hợp đồng hoặc một ứng dụng demo có tính năng mô phỏng lỗi. Không cần tái hiện mọi lỗi bằng thao tác vào hạ tầng thật để học cách đọc dashboard.
+Run these in the lab environment using synthetic data. You can use a sample metric emitter matching the contract or a demo app with fault simulation. You do not need to break real infrastructure to learn how to read the dashboard.
 
-Mỗi tình huống ghi mốc bắt đầu/kết thúc, scope, giả thuyết và bằng chứng mong đợi trước khi chạy. Kết thúc thì trả môi trường về trạng thái ban đầu và giữ một khoảng baseline để so sánh.
+For each scenario, record start/end timestamps, scope, hypothesis, and expected evidence before running. Afterward, restore the environment to its initial state and keep a baseline window for comparison.
 
-### 11.1. Baseline: số liệu dễ tính bằng tay
+### 11.1. Baseline: numbers easy to verify by hand
 
-Chọn một cửa sổ hoàn chỉnh có số request đã biết. Ví dụ dữ liệu giả của lab trong 10 phút:
+Choose a complete window with known request volume. Example lab synthetic data over 10 minutes:
 
 ```text
-Requests hoàn tất: 1.200
-Server errors theo hợp đồng: 12
-Tốc độ hoàn tất trung bình: 2 requests/second
-Tỷ lệ lỗi toàn kỳ: 1%
-Pool instance A: 4/20 connections đang dùng, pending 0
-Pool timeouts: 0 theo dữ liệu nguồn đã xác nhận
+Completed requests: 1,200
+Server errors per contract: 12
+Average completion rate: 2 requests/second
+Period-wide error rate: 1%
+Pool instance A: 4/20 connections in use, pending 0
+Pool timeouts: 0 per confirmed source data
 ```
 
-Đối chiếu tổng count và unit rate. Không yêu cầu mọi bucket hiển thị đúng 2 nếu traffic không phát đều; điều cần phân biệt là số trung bình của kỳ với giá trị tại từng bucket.
+Reconcile total count and rate units. Do not expect every bucket to show exactly 2 if traffic is uneven; what matters is distinguishing the period average from individual bucket values.
 
-Latency cần distribution mẫu riêng, không tính được chỉ từ hai con số request và errors. Đừng ghi một p95 kỳ vọng nếu chưa định nghĩa tập duration được phát.
+Latency requires its own sample distribution and cannot be derived from request and error counts. Do not write down an expected p95 without defining the emitted duration set.
 
-### 11.2. Pool chờ tăng trong khi CPU chưa cao
+### 11.2. Pool waiting rises while CPU stays low
 
-Tạo một tình huống mẫu mà pool có nhiều connections đang dùng, pending tăng và một số acquisition timeouts. Có thể mô phỏng trực tiếp các số đo để kiểm tra dashboard; nếu tạo tải thật, giới hạn scope và cơ chế dừng trong lab.
+Create a sample scenario where the pool has many connections in use, pending rises, and some acquisition timeouts occur. You can simulate the metrics directly to test the dashboard; if generating real load, enforce scope and stop conditions in the lab.
 
-Luồng đọc mong đợi:
+Expected reading flow:
 
-1. Kiểm tra hành trình: số completed hoặc funnel có thay đổi không?
-2. RED: latency/error thay đổi lúc nào và route nào tập trung?
-3. USE: instance nào gần capacity, pending và timeouts diễn biến ra sao?
-4. Host CPU có thay đổi đồng thời không?
-5. Mở traces/logs để phân biệt DB chậm, connection giữ lâu hoặc pool cấu hình chưa phù hợp.
+1. Check journey: did confirmed orders or the funnel change?
+2. RED: when did latency/errors change and on which route?
+3. USE: which instance is near capacity, and how did pending and timeouts behave?
+4. Did host CPU change at the same time?
+5. Open traces/logs to distinguish a slow DB, long-held connections, or a misconfigured pool.
 
-Không kết luận cần tăng pool size chỉ từ utilization cao. Một pool lớn hơn có thể chuyển áp lực xuống database; quyết định xử lý cần bằng chứng của tài nguyên phía sau và mục tiêu vận hành.
+Do not conclude you need a bigger pool size from high utilization alone. A larger pool can push pressure onto the database; remediation decisions require evidence from downstream resources and operational goals.
 
-### 11.3. Frontend lỗi trước khi gửi thanh toán
+### 11.3. Frontend errors before submitting payment
 
-Dùng một lỗi demo có kiểm soát hoặc bộ events mẫu khiến người dùng bắt đầu checkout nhưng không tới `payment_submitted`. Backend API có thể vẫn có error percentage thấp vì những người dùng đó chưa gửi request tới nó.
+Use a controlled demo error or sample event set where users start checkout but never reach `payment_submitted`. The backend API may still report a low error percentage because those users never sent requests to it.
 
-Hàng hành trình phải giúp thấy thay đổi bước, cùng frontend errors hoặc events liên quan. Hàng RED cần được đọc theo traffic thực nhận, không dùng nó để phủ nhận triệu chứng frontend.
+The journey row must reveal the step drop alongside related frontend errors or events. The RED row should be read strictly against traffic actually received, not used to deny a frontend symptom.
 
-Mở một hành trình đại diện trong phạm vi RUM được quan sát, kiểm tra view/action và mốc lỗi. Nếu chỉ có event counts rời rạc, ghi rằng chưa có bằng chứng đủ để nối toàn bộ hành trình của cùng một người/attempt.
+Open a representative journey within observed RUM scope and inspect views, actions, and error timestamps. If you only have disconnected event counts, note that there is insufficient evidence to stitch a single user/attempt's entire journey.
 
-### 11.4. Một instance có vấn đề bị che trong tổng
+### 11.4. One troubled instance hidden in the aggregate
 
-Tạo hoặc phát dữ liệu cho hai pool instances: A gần giới hạn và pending cao, B còn nhiều capacity. View fleet có thể trông tương đối ổn trong khi A bị nghẽn.
+Create or emit data for two pool instances: A near capacity with high pending, B with plenty of spare capacity. A fleet view may look relatively calm while A is bottlenecked.
 
-Widget theo `host,instance,pool` phải giúp chọn A. Chuyển filter host và mở link tới đúng dữ liệu của A; xác minh scope tại trang đích. Không dùng trung bình utilization của hai instances làm kết luận cho mọi request.
+The per-`host,instance,pool` widget must pinpoint A. Switch the host filter and follow the link to A's data; verify scope on the destination page. Never use the average utilization of two instances to draw conclusions for every request.
 
-### 11.5. Kiểm tra biến mất dữ liệu
+### 11.5. Testing data disappearance
 
-Dừng bộ phát dữ liệu mẫu hoặc chọn một scope chắc chắn không có dữ liệu, rồi quan sát cách dashboard hiển thị. Bài tập nhằm xác minh rằng gaps không trở thành “không lỗi, độ trễ bằng 0” và người đọc biết bước kiểm tra nguồn tiếp theo.
+Stop the sample emitter or select a scope guaranteed to have no data, and observe how the dashboard behaves. This exercise verifies that gaps do not turn into "zero errors, zero latency" and that readers know the next source-checking step.
 
-Sau đó khôi phục phát dữ liệu và xác nhận telemetry mới xuất hiện. Đừng thay query thành toàn bộ môi trường chỉ để widget có đường vẽ mà bỏ mất scope đã chọn.
+Then resume data emission and confirm fresh telemetry appears. Never broaden a query to the whole environment just to make a line show up on a widget at the expense of the chosen scope.
 
-## 12. Nghiệm thu dashboard của bài thực hành
+## 12. Verifying the lab dashboard
 
-### 12.1. Kiểm tra các phạm vi bằng một ma trận nhỏ
+### 12.1. Checking scopes with a small verification matrix
 
-| Thao tác | Điều cần quan sát |
+| Action | What to observe |
 | --- | --- |
-| Chọn `env=lab` | Các widgets đọc đúng nguồn của lab, phần không ánh xạ được có chú thích |
-| Chọn API service | RED/pool/backend journey đổi đúng scope; RUM không bị ép tên API |
-| Chọn một host | Host widgets đổi đúng; phần service tổng còn lại được mô tả rõ |
-| Chọn một route ở view điều tra | Error numerator/denominator và latency giữ cùng route |
-| Đổi 15 phút thành một giờ | Counts, rates và độ phân giải vẫn được hiểu đúng |
-| Mở logs/traces từ một series | Scope và thời gian tại đích khớp hoặc giới hạn được nêu |
-| Chọn khoảng không có traffic | Tỷ lệ không được trình bày như thành công chắc chắn |
+| Select `env=lab` | Widgets read the lab sources; unmapped parts are annotated |
+| Select API service | RED/pool/backend journey update scope; RUM is not forced onto API name |
+| Select one host | Host widgets update; remaining service-wide panels are clearly described |
+| Select one route in drill-down | Error numerator/denominator and latency share the same route |
+| Switch 15m to 1h | Counts, rates, and resolution remain properly interpreted |
+| Open logs/traces from a series | Destination scope and timeframe match, or limits are noted |
+| Select a no-traffic interval | Ratio is not presented as assured 100% success |
 
-Đây là tiêu chí người học dùng để nghiệm thu sản phẩm của bài. Khi chưa có dữ liệu cho một ô, đánh dấu chưa thực hiện và nêu phần cần chuẩn bị; không ghi PASS theo suy đoán từ cấu hình.
+These are the learner's criteria to sign off on the lab deliverable. If a cell lacks data, mark it not executed and note what needs preparation; do not mark PASS based on configuration guesses.
 
-### 12.2. Hồ sơ bàn giao tối thiểu
+### 12.2. Minimum handoff record
 
-Một ghi nhận ngắn nên gồm:
+A short note should include:
 
 ```text
-Dashboard và owner:
-Mục tiêu / người đọc chính:
-Môi trường và saved view dùng khi kiểm tra:
-Khoảng thời gian tuyệt đối, timezone:
-Nguồn RED, định nghĩa errors, unit duration:
-Nguồn USE và tài nguyên chưa có số đo:
-Các bước journey, nguồn funnel, quy tắc đếm:
-Kết quả đối chiếu count/rate/ratio:
-Tình huống đã thử và bằng chứng quan sát:
-Links điều tra đã mở thử:
-Giới hạn, phần còn thiếu, bước tiếp theo:
+Dashboard and owner:
+Purpose / primary reader:
+Environment and saved view used for verification:
+Absolute time window, timezone:
+RED source, error definition, duration unit:
+USE sources and unmeasured resources:
+Journey steps, funnel source, counting rules:
+Count/rate/ratio reconciliation results:
+Scenarios tested and observed evidence:
+Investigation links test-opened:
+Limits, missing parts, next steps:
 ```
 
-Nếu có ảnh chụp, giữ tên dashboard, scope và thời gian đọc được. Ảnh không thay thế link tới dashboard hoặc truy vấn nguồn; một ảnh cắt mất bộ lọc dễ làm người sau hiểu sai phạm vi.
+If including screenshots, keep the dashboard title, scope, and timeframe legible. Screenshots do not replace links to the dashboard or source queries; a screenshot with cropped-out filters easily misleads readers about scope.
 
-### 12.3. Tiêu chí đánh giá sản phẩm
+### 12.3. Deliverable evaluation criteria
 
-| Nội dung | Đạt khi |
+| Area | Met when |
 | --- | --- |
-| Tác động người dùng | Có bước journey rõ, không đồng nhất API health với checkout thành công |
-| RED | Rate, error count/tỷ lệ và duration có định nghĩa cùng unit đúng |
-| USE | Tài nguyên được chỉ rõ, utilization tách saturation, error có ý nghĩa với tài nguyên |
-| Phép tổng hợp | Biết khác nhau giữa count/rate/gauge, ratio theo bucket/tổng kỳ và percentile |
-| Bộ lọc | Mỗi nguồn có scope đúng, thiếu tag không bị che bằng query quá rộng |
-| Điều tra | Có đường tới logs/traces/RUM hoặc view tài nguyên đã kiểm tra |
-| Dữ liệu thiếu | Zero, no traffic và no data được phân biệt |
-| Chi phí và dữ liệu | Tags có phạm vi được kiểm soát, không đưa định danh cá nhân vào metrics |
-| Bàn giao | Người khác biết cách mở view, đọc giới hạn và chọn bước tiếp theo |
+| User impact | Clear journey steps; API health is not equated with checkout completion |
+| RED | Rate, error count/ratio, and duration have exact definitions and units |
+| USE | Resources are explicit; utilization is separated from saturation; errors fit the resource |
+| Aggregation | Distinctions between count/rate/gauge, per-bucket vs. period ratios, and percentiles are clear |
+| Filters | Each source has accurate scope; missing tags are not masked by overly broad queries |
+| Investigation | Verified paths to logs/traces/RUM or resource views exist |
+| Missing data | Zero, no traffic, and no data are distinguished |
+| Cost and data | Tags are bounded; no personal identifiers in metrics |
+| Handoff | Others know how to open views, read limits, and choose next steps |
 
-Không đánh giá dashboard chỉ bằng số widgets. Một bản ngắn nhưng đúng nghĩa và có đường điều tra cụ thể có thể hỗ trợ tốt hơn một màn hình dài mà không rõ mẫu số hoặc phạm vi.
+Do not judge a dashboard by widget count alone. A compact board with accurate semantics and clear investigation links supports responders better than a sprawling screen with unclear denominators or scopes.
 
-## 13. Duy trì dashboard sau lần thực hành đầu
+## 13. Maintaining the dashboard after initial practice
 
-Gắn owner cho dashboard và cập nhật mô tả khi đổi metric, route, service hoặc bước nghiệp vụ. Một thay đổi instrument làm lỗi từ “5xx” thành “mọi phản hồi không 2xx” là thay đổi ngữ nghĩa, cần ghi mốc để người đọc không so sánh hai kỳ như cùng định nghĩa.
+Assign an owner to the dashboard and update descriptions whenever metrics, routes, services, or business steps change. An instrumentation change shifting errors from "5xx" to "all non-2xx responses" is a semantic change and must be marked so readers do not compare two periods as if definitions were identical.
 
-Khi thêm widget, viết câu hỏi nó trả lời và nguồn cần dùng. Nếu không giúp một quyết định cụ thể hoặc trùng với biểu đồ hiện có, xem lại bố cục trước khi thêm chiều group-by mới.
+When adding a widget, document the question it answers and the required source. If it does not inform a specific decision or duplicates an existing chart, review the layout before adding a new group-by dimension.
 
-Theo dõi các tags có nhiều giá trị và những metrics không còn phục vụ câu hỏi nào. Giữ request/order identifiers trong nguồn chi tiết phù hợp thay vì tăng metric cardinality để thuận tiện cho một lần điều tra. Không tăng mức thu logs/traces/RUM chỉ để làm dashboard đầy hơn khi chưa biết câu hỏi cần trả lời.
+Watch for high-cardinality tags and metrics that no longer answer any question. Keep request/order identifiers in appropriate detailed sources rather than inflating metric cardinality for one-off investigations. Never raise log/trace/RUM collection just to make a dashboard look fuller before knowing what question needs an answer.
 
-Sau mỗi tình huống thực hành hoặc sự cố, ghi nơi người đọc đã bị mất scope, hiểu nhầm unit hoặc phải tìm dữ liệu ngoài dashboard. Dùng những phát hiện đó để cập nhật đường điều tra và định nghĩa. Dashboard tốt giúp chuyển từ tác động người dùng tới bằng chứng service và tài nguyên, đồng thời nói rõ điều telemetry hiện có chưa thể kết luận.
+After every lab scenario or incident, note where readers lost scope, misunderstood a unit, or had to hunt outside the dashboard. Use those findings to refine investigation paths and definitions. A good dashboard bridges user impact to service and resource evidence while staying honest about what current telemetry cannot yet prove.

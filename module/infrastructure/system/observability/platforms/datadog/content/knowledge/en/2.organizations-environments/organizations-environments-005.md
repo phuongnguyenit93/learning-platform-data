@@ -1,427 +1,427 @@
-# Vai trò người dùng, nhóm và tài khoản dịch vụ
+# User roles, teams, and service accounts
 
-Một organization Datadog thường có nhiều người cùng làm việc: kỹ sư phát triển xem traces, nhóm trực xử lý cảnh báo, nhóm nền tảng quản lý Agent và các chương trình tự động gọi API. Nếu mọi người dùng chung một tài khoản hoặc mọi chương trình dùng khóa của quản trị viên, rất khó biết ai đã làm gì và khó thay đổi quyền mà không gây gián đoạn.
+A Datadog organization usually has many people working together: development engineers viewing traces, on-call teams handling alerts, platform teams managing Agents, and automated programs calling APIs. If everyone shares one account or every program uses an administrator's key, it is very hard to tell who did what and hard to change permissions without causing disruption.
 
-Để quản trị đúng, cần phân biệt **người dùng**, **vai trò**, **nhóm** và **tài khoản dịch vụ**. Người dùng và tài khoản dịch vụ là các định danh thực hiện hành động. Vai trò mô tả quyền được cấp. Nhóm giúp tổ chức con người, chủ sở hữu và trách nhiệm vận hành. Thông tin xác thực cho phép một định danh hoặc nguồn gửi dữ liệu chứng minh quyền truy cập theo cơ chế tương ứng.
+To govern properly, distinguish **users**, **roles**, **teams**, and **service accounts**. Users and service accounts are the identities performing actions. Roles describe granted permissions. Teams help organize people, ownership, and operational responsibilities. Credentials allow an identity or data sender to prove access rights through the corresponding mechanism.
 
-Bài học này tập trung vào cách phối hợp những khái niệm đó trong Datadog, để cấp quyền phù hợp, quản lý tự động hóa và duy trì khả năng truy vết khi làm việc với metrics, logs, traces, dashboard và monitor.
+This lesson focuses on how to coordinate these concepts in Datadog to grant appropriate permissions, manage automation, and maintain auditability when working with metrics, logs, traces, dashboards, and monitors.
 
-## 1. Phân biệt các khái niệm nền tảng
+## 1. Distinguish foundational concepts
 
-| Khái niệm | Câu hỏi chính | Ví dụ minh họa |
+| Concept | Core question | Illustrative example |
 |---|---|---|
-| Người dùng | Người nào đang thực hiện hành động? | Kỹ sư trực vận hành |
-| Vai trò | Định danh được phép thực hiện nhóm hành động nào? | Xem dữ liệu, quản lý monitor, quản trị một số cấu hình |
-| Nhóm | Ai cùng chịu trách nhiệm cho một dịch vụ hoặc lĩnh vực? | Nhóm Learning Platform |
-| Tài khoản dịch vụ | Chương trình nào cần một định danh độc lập với nhân sự? | Tác vụ CI gửi sự kiện triển khai |
-| Khóa hoặc thông tin xác thực | Yêu cầu được xác thực bằng cách nào? | Khóa dùng bởi một chương trình gọi API |
+| User | Which person is performing the action? | On-call operations engineer |
+| Role | Which group of actions is the identity allowed to perform? | View data, manage monitors, administer certain configurations |
+| Team | Who shares responsibility for a service or domain? | Learning Platform team |
+| Service account | Which program needs an identity independent of staff? | CI job sending deployment events |
+| Key or credential | How is the request authenticated? | Key used by a program calling the API |
 
-Các khái niệm này liên quan với nhau nhưng không hoán đổi cho nhau.
+These concepts are related but not interchangeable.
 
-Ví dụ, “Learning Platform” là nhóm chịu trách nhiệm cho dịch vụ. Điều đó không tự xác định mọi thành viên được sửa tất cả monitor, xem toàn bộ logs hay quản lý khóa. Những quyền đó cần được cấp qua cơ chế phù hợp.
+For example, "Learning Platform" is the team responsible for the service. That does not automatically grant every member permission to edit all monitors, view all logs, or manage keys. Those permissions must be granted through the appropriate mechanism.
 
-Tương tự, tên một tài khoản dịch vụ không tự giới hạn quyền của nó. Tài khoản có tên “read-only-bot” vẫn có thể có quyền rộng nếu cấu hình thực tế được cấp rộng.
+Similarly, the name of a service account does not by itself limit its permissions. An account named "read-only-bot" can still have broad permissions if the actual configuration grants them broadly.
 
-## 2. Người dùng: định danh cho một con người
+## 2. Users: an identity for a human
 
-### 2.1. Mỗi người nên có định danh riêng
+### 2.1. Each person should have an individual identity
 
-Tài khoản cá nhân giúp:
+Individual accounts help:
 
-- Áp dụng quyền theo công việc của từng người.
-- Thay đổi hoặc thu hồi quyền khi trách nhiệm thay đổi.
-- Gắn hoạt động quản trị với người thực hiện khi có dữ liệu ghi nhận tương ứng.
-- Tránh việc chia sẻ mật khẩu hoặc thông tin xác thực giữa nhiều người.
+- Apply permissions matching each person's job.
+- Modify or revoke permissions when responsibilities change.
+- Tie administrative activity to the actor when corresponding audit records exist.
+- Avoid sharing passwords or credentials among multiple people.
 
-Một tài khoản chung như “team-admin” khiến việc điều tra thay đổi khó hơn: cùng một tên có thể đại diện cho nhiều người, và thu hồi quyền của một người thường kéo theo việc thay đổi thông tin xác thực cho cả nhóm.
+A shared account like "team-admin" makes investigating changes harder: the same name can represent multiple people, and revoking one person's access often forces changing credentials for the entire group.
 
-Đối với truy cập của con người, nên dùng cơ chế đăng nhập và bảo vệ tài khoản phù hợp với tổ chức. Khi có hệ thống danh tính tập trung, cần xác định rõ nơi quản lý vòng đời người dùng và cách thay đổi đó được phản ánh vào Datadog.
+For human access, use login and account protection mechanisms appropriate to the organization. When there is a centralized identity system, clearly define where user lifecycle is managed and how those changes reflect into Datadog.
 
-### 2.2. Tư cách thành viên organization là một phạm vi quan trọng
+### 2.2. Organization membership is an important scope
 
-Một người có thể tham gia nhiều organization nhưng có quyền khác nhau ở từng nơi.
+One person can belong to multiple organizations yet hold different permissions in each.
 
-Ví dụ:
+Example:
 
-| Organization | Trách nhiệm của cùng một người |
+| Organization | Responsibilities of the same person |
 |---|---|
-| Organization sản phẩm A | Xem dữ liệu và quản lý monitor thuộc công việc được giao |
-| Organization sản phẩm B | Chỉ xem một số dữ liệu phục vụ phối hợp |
-| Organization thử nghiệm | Quản trị cấu hình phục vụ học tập |
+| Product Organization A | View data and manage monitors belonging to assigned work |
+| Product Organization B | View only certain data for coordination |
+| Sandbox Organization | Administer configurations for learning |
 
-Quyền tại một organization không nên được suy ra từ quyền tại organization khác. Khi xử lý lỗi “không sửa được monitor”, cần xác nhận người dùng đang ở đúng organization và có đúng quyền tại đó.
+Permissions in one organization should not be inferred from permissions in another organization. When troubleshooting a "cannot edit monitor" error, confirm the user is in the right organization and holds the right permissions there.
 
-### 2.3. Đăng nhập được không đồng nghĩa có mọi quyền
+### 2.3. Being able to log in does not mean having all permissions
 
-Xác thực trả lời “đây là ai?”. Phân quyền trả lời “được làm gì?”.
+Authentication answers "who is this?" Authorization answers "what are they allowed to do?"
 
-Một người đăng nhập thành công có thể vẫn không được xem một loại dữ liệu, chỉnh một tài nguyên hoặc quản lý cấu hình. Đây có thể là hành vi đúng của chính sách, không phải lỗi đăng nhập.
+A person who logs in successfully may still be unable to view a data type, edit a resource, or manage configurations. This can be the intended behavior of policy, not a login failure.
 
-## 3. Vai trò: tập hợp quyền theo công việc
+## 3. Roles: permission sets by job function
 
-Datadog sử dụng cơ chế quyền theo vai trò để quản trị những khả năng người dùng hoặc tài khoản được phép thực hiện. Các quyền cụ thể và khả năng tùy chỉnh cần được xác định theo cấu hình của organization.
+Datadog uses role-based permissions to govern the capabilities a user or account is permitted to perform. Specific permissions and customization capabilities must be determined according to the organization's configuration.
 
-Cách tiếp cận hữu ích là bắt đầu từ công việc cần làm, rồi ánh xạ sang quyền tương ứng. Không nên bắt đầu bằng việc cấp vai trò rộng nhất và chờ đến khi có vấn đề mới thu hẹp.
+A useful approach is to start from the work to be done, then map to the corresponding permissions. Do not start by granting the broadest role and wait until a problem occurs to narrow it.
 
-### 3.1. Tách quyền xem, sửa và quản trị
+### 3.1. Separate view, edit, and administrative permissions
 
-Ba nhóm trách nhiệm thường khác nhau:
+Three responsibility groups usually differ:
 
-- **Xem và điều tra:** đọc metrics, logs, traces hoặc dashboard trong phạm vi được phép.
-- **Thay đổi tài nguyên vận hành:** tạo hay sửa monitor, dashboard hoặc cấu hình liên quan.
-- **Quản trị tổ chức:** quản lý người dùng, quyền, thông tin xác thực hoặc cấu hình quan trọng.
+- **View and investigate:** read metrics, logs, traces, or dashboards within permitted scope.
+- **Modify operational resources:** create or edit monitors, dashboards, or related configurations.
+- **Organization administration:** manage users, permissions, credentials, or critical configurations.
 
-Một kỹ sư cần tìm log để xử lý lỗi không nhất thiết cần quản lý người dùng. Một tác vụ tạo sự kiện triển khai không nhất thiết cần sửa monitor.
+An engineer who needs to search logs to troubleshoot errors does not necessarily need to manage users. A job creating deployment events does not necessarily need to edit monitors.
 
-### 3.2. Vai trò nên phản ánh trách nhiệm ổn định
+### 3.2. Roles should reflect stable responsibilities
 
-Ví dụ khái niệm:
+Conceptual example:
 
-| Vai trò theo công việc | Nhu cầu điển hình |
+| Job-based role | Typical needs |
 |---|---|
-| Người xem vận hành | Đọc thông tin cần thiết để theo dõi và điều tra |
-| Người vận hành dịch vụ | Điều tra và thay đổi một số tài nguyên vận hành được giao |
-| Người quản trị nền tảng quan sát | Quản lý cấu hình thu thập và các thiết lập trong trách nhiệm |
-| Người quản trị truy cập | Quản lý định danh và quyền theo quy trình |
+| Operations viewer | Read information needed for monitoring and investigation |
+| Service operator | Investigate and edit certain assigned operational resources |
+| Observability platform administrator | Manage collection configurations and settings within responsibility |
+| Access administrator | Manage identities and permissions according to process |
 
-Đây là mô hình thiết kế, không phải danh sách tên vai trò bắt buộc trong giao diện Datadog.
+This is a design model, not a mandatory list of role names in the Datadog UI.
 
-Cần kiểm tra từng quyền cụ thể thay vì chỉ đọc tên vai trò. Hai organization có thể đặt tên tương tự nhưng cấu hình khác nhau.
+Check each specific permission rather than just reading the role name. Two organizations may use similar names yet have different configurations.
 
-### 3.3. Quyền đối với dữ liệu và tài nguyên cần được xem đầy đủ
+### 3.3. Permissions on data and resources must be reviewed completely
 
-Một mô hình quyền có thể bao gồm nhiều lớp: vai trò, quyền trên tài nguyên và những hạn chế dữ liệu được hỗ trợ cho loại dữ liệu cụ thể.
+A permission model may include multiple layers: roles, resource-level permissions, and data restrictions supported for specific data types.
 
-Vì vậy, cần tránh hai suy luận:
+Therefore, avoid two inferences:
 
-- “Có quyền xem dashboard thì chắc chắn xem được mọi dữ liệu trong dashboard.”
-- “Không sửa được dashboard thì chắc chắn không thể truy vấn dữ liệu của nó.”
+- "Having permission to view a dashboard definitely means viewing all data in the dashboard."
+- "Not being able to edit a dashboard definitely means being unable to query its data."
 
-Dashboard, dữ liệu bên dưới và hành động chỉnh sửa có thể có những cơ chế quyền khác nhau. Phải kiểm chứng theo tài khoản và tài nguyên thực tế.
+Dashboards, underlying data, and edit actions can have different permission mechanisms. Verify against the actual account and resources.
 
-Một biến dashboard được đặt sẵn theo môi trường không phải cơ chế cấp quyền. Nếu cần hạn chế dữ liệu production, phải xác định chính sách thực sự được áp dụng cho loại dữ liệu liên quan.
+A dashboard variable preset to an environment is not an authorization mechanism. If production data must be restricted, identify the policy actually enforced for the relevant data type.
 
-## 4. Nhóm: tổ chức trách nhiệm và sở hữu
+## 4. Teams: organizing responsibility and ownership
 
-### 4.1. Nhóm giúp mô tả ai chịu trách nhiệm
+### 4.1. Teams help describe who is responsible
 
-Nhóm có thể đại diện cho một đội sản phẩm, một chức năng nền tảng hoặc một đơn vị vận hành. Trong bối cảnh Datadog, việc gắn trách nhiệm với nhóm giúp người khác biết ai sở hữu dịch vụ và nên liên hệ với ai khi có vấn đề.
+A team can represent a product squad, a platform function, or an operations unit. In the Datadog context, attaching responsibility to a team helps others know who owns a service and who to contact when issues arise.
 
-Ví dụ:
+Example:
 
 ```text
-Nhóm Learning Platform
-  -> sở hữu learning-api
-  -> phụ trách runbook đăng ký khóa học
-  -> duy trì dashboard và monitor liên quan
+Learning Platform team
+  -> owns learning-api
+  -> maintains course enrollment runbooks
+  -> maintains related dashboards and monitors
 ```
 
-Quyền thực thi những hành động cụ thể vẫn cần được cấu hình. “Sở hữu” trong tài liệu hoặc metadata không tự thay mọi lớp phân quyền.
+Permissions to execute specific actions still need to be configured. "Ownership" in documentation or metadata does not automatically replace every authorization layer.
 
-### 4.2. Nhóm trong Datadog và nhóm ở hệ thống danh tính có thể khác nhau
+### 4.2. Teams in Datadog and groups in the identity system can differ
 
-Một tổ chức có thể có:
+An organization may have:
 
-- Nhóm nhân sự ở hệ thống danh tính.
-- Nhóm được dùng cho ánh xạ quyền.
-- Nhóm trong Datadog dùng cho sở hữu và phối hợp.
-- Nhóm trực hoặc kênh nhận cảnh báo.
+- HR/organizational groups in the identity system.
+- Groups used for permission mapping.
+- Teams in Datadog used for ownership and coordination.
+- On-call teams or alert notification channels.
 
-Những nhóm này có thể liên kết theo cấu hình nhưng không nên mặc định luôn đồng nhất.
+These groups can be linked by configuration, but should not be assumed to always be identical.
 
-Nếu một người được thêm vào nhóm ở hệ thống danh tính, cần biết điều gì thực sự được đồng bộ: tư cách thành viên, vai trò hay thuộc tính khác. Nếu chưa có ánh xạ, thay đổi có thể không tạo ra quyền mong đợi.
+If a person is added to a group in the identity system, you need to know what is actually synchronized: membership, roles, or other attributes. If no mapping exists, the change may not produce the expected permissions.
 
-### 4.3. Thành viên nhóm không tự bảo đảm nhận cảnh báo
+### 4.3. Team membership does not automatically guarantee receiving alerts
 
-Một monitor cần có cấu hình thông báo phù hợp. Chỉ ghi tên nhóm ở một nơi không chứng minh người trực sẽ nhận cảnh báo.
+A monitor needs appropriate notification configuration. Simply listing a team name in one place does not prove on-call engineers will receive alerts.
 
-Cần xác định:
+Determine:
 
-- Monitor gửi thông báo bằng cơ chế nào?
-- Địa chỉ hoặc điểm nhận nào đang được dùng?
-- Ai duy trì lịch trực hoặc danh sách nhận?
-- Việc thay đổi thành viên nhóm có cập nhật nơi nhận không?
-- Có kiểm thử thông báo theo quy trình được phép không?
+- Through what mechanism does the monitor send notifications?
+- Which address or destination is being used?
+- Who maintains the on-call schedule or recipient list?
+- Does changing team membership update notification destinations?
+- Are notifications tested according to an authorized procedure?
 
-Sở hữu dịch vụ, quyền sửa monitor và tuyến nhận thông báo là những trách nhiệm liên quan nhưng cần được xác nhận riêng.
+Service ownership, monitor edit permissions, and notification routing are related responsibilities that must be verified separately.
 
-## 5. Tài khoản dịch vụ: định danh cho chương trình
+## 5. Service accounts: identities for programs
 
-### 5.1. Tự động hóa cần danh tính độc lập với nhân sự
+### 5.1. Automation needs an identity independent of staff
 
-Một chương trình gọi API có vòng đời khác với một người. Chương trình có thể chạy liên tục hoặc theo lịch, trong khi người tạo nó có thể đổi nhóm hoặc rời tổ chức.
+A program calling APIs has a different lifecycle from a person. The program may run continuously or on a schedule, while its creator may change teams or leave the organization.
 
-Tài khoản dịch vụ cung cấp một định danh không gắn với việc đăng nhập tương tác của một nhân viên cụ thể. Trong Datadog, tài khoản dịch vụ có thể được dùng để sở hữu application keys phục vụ tự động hóa, với quyền phù hợp được quản trị cho tài khoản đó.
+A service account provides an identity not tied to the interactive login of a specific employee. In Datadog, service accounts can be used to own application keys for automation, with appropriate permissions governed for that account.
 
-Ví dụ:
+Examples:
 
-- Tác vụ CI ghi nhận một sự kiện triển khai.
-- Chương trình xuất một tập dữ liệu được phép.
-- Công cụ đồng bộ cấu hình monitor trong phạm vi được giao.
-- Tác vụ kiểm tra một trạng thái vận hành qua API.
+- A CI job recording a deployment event.
+- A program exporting an authorized dataset.
+- A tool syncing monitor configurations within an assigned scope.
+- A job checking an operational status via API.
 
-Không nên dùng khóa cá nhân của quản trị viên làm thông tin xác thực mặc định cho mọi tác vụ.
+Do not use an administrator's personal key as the default credential for every job.
 
-### 5.2. Tài khoản dịch vụ vẫn cần chủ sở hữu là con người hoặc nhóm
+### 5.2. Service accounts still need a human or team owner
 
-“Tài khoản không phải con người” không có nghĩa “không ai chịu trách nhiệm”.
+"Non-human account" does not mean "nobody is responsible."
 
-Một bản ghi quản trị tối thiểu nên trả lời:
+A minimal governance record should answer:
 
-| Thông tin | Ví dụ minh họa |
+| Information | Illustrative example |
 |---|---|
-| Mục đích | Gửi sự kiện triển khai của learning-api |
-| Định danh | svc-learning-deploy |
-| Chủ sở hữu | Nhóm Learning Platform |
-| Nơi sử dụng | Pipeline triển khai production |
-| Quyền cần thiết | Chỉ những hành động API được công việc yêu cầu |
-| Nơi lưu bí mật | Kho bí mật của hệ thống CI |
-| Cách thay khóa | Cập nhật bí mật, kiểm chứng tác vụ, thu hồi khóa cũ |
-| Điều kiện ngừng dùng | Pipeline hoặc dịch vụ bị loại bỏ |
+| Purpose | Send deployment events for learning-api |
+| Identifier | svc-learning-deploy |
+| Owner | Learning Platform team |
+| Where used | Production deployment pipeline |
+| Required permissions | Only the API actions required by the job |
+| Secret storage location | CI system secret store |
+| Key rotation procedure | Update secret, verify job, revoke old key |
+| Decommission condition | Pipeline or service is retired |
 
-Đây là mẫu quản trị trong bài học, không phải yêu cầu schema của Datadog.
+This is a governance template in this lesson, not a Datadog schema requirement.
 
-### 5.3. Quyền nên theo mục đích của chương trình
+### 5.3. Permissions should match the program's purpose
 
-Một tác vụ chỉ đọc dữ liệu không cần quyền sửa monitor. Một tác vụ đồng bộ monitor không nên có thêm quyền quản trị người dùng nếu công việc không yêu cầu.
+A job that only reads data does not need permission to edit monitors. A job syncing monitors should not also have user-management permissions if the job does not require them.
 
-Nếu hai chương trình có mục đích và phạm vi rất khác nhau, nên đánh giá việc dùng định danh hoặc thông tin xác thực tách biệt. Điều này giúp thu hồi và điều tra có phạm vi rõ hơn.
+If two programs have very different purposes and scopes, evaluate using separate identities or credentials. This makes revocation and investigation have a clearer scope.
 
-Tuy nhiên, tạo quá nhiều tài khoản mà không có chủ sở hữu cũng làm quản trị khó hơn. Đơn vị tách nên có lý do gắn với trách nhiệm, quyền và vòng đời thực tế.
+However, creating too many accounts without owners also makes governance harder. The unit of separation should have a reason tied to actual responsibility, permissions, and lifecycle.
 
-## 6. API key, application key và định danh sử dụng
+## 6. API key, application key, and usage identity
 
-Thông tin xác thực cần được phân biệt theo chức năng. Với API của Datadog, API key và application key không phải hai tên cho cùng một thứ.
+Credentials must be distinguished by function. For Datadog APIs, an API key and an application key are not two names for the same thing.
 
-| Loại | Ý nghĩa khái quát | Điểm quản trị cần lưu ý |
+| Type | General meaning | Governance points to note |
 |---|---|---|
-| API key | Gắn yêu cầu hoặc nguồn gửi với organization theo cơ chế API tương ứng; thường xuất hiện trong đường gửi telemetry | Quản lý nguồn sử dụng, organization nhận và khả năng thu hồi |
-| Application key | Gắn các thao tác API tương ứng với người dùng hoặc tài khoản dịch vụ và quyền của định danh đó | Quản lý chủ sở hữu, quyền và scope của khóa khi có cấu hình |
-| Tham chiếu bí mật | Cách chương trình lấy thông tin xác thực từ nơi lưu an toàn | Không đưa giá trị bí mật vào mã nguồn hoặc đầu ra chẩn đoán |
+| API key | Ties requests or senders to an organization per the corresponding API mechanism; commonly appears in telemetry ingestion paths | Manage usage sources, receiving organization, and revocability |
+| Application key | Ties corresponding API operations to a user or service account and that identity's permissions | Manage owner, permissions, and key scopes when configured |
+| Secret reference | How a program retrieves credentials from secure storage | Do not put secret values into source code or diagnostic output |
 
-Yêu cầu xác thực cụ thể phụ thuộc endpoint và loại sản phẩm. Không nên kết luận rằng một API key đơn lẻ cho phép mọi thao tác quản trị, hoặc mọi yêu cầu đều cần cùng một cặp khóa.
+Specific authentication requirements depend on the endpoint and product type. Do not conclude that a single API key permits every administrative operation, or that every request needs the same key pair.
 
-Khi dùng application key, cần xem quyền của định danh sở hữu cùng với phạm vi của khóa và các chính sách áp dụng. Một khóa không nên được hiểu là cách vượt qua quyền của chủ sở hữu.
+When using an application key, review the owning identity's permissions together with the key's scopes and applicable policies. A key should not be understood as a way to bypass the owner's permissions.
 
-### Ví dụ về vòng đời dễ gây lỗi
+### Example of a lifecycle prone to failure
 
-Một kỹ sư tạo application key cá nhân cho tác vụ báo cáo. Sau đó, tài khoản của kỹ sư bị vô hiệu hóa hoặc quyền bị thay đổi. Tác vụ có thể không còn thực hiện được thao tác trước đây.
+An engineer creates a personal application key for a reporting job. Later, the engineer's account is disabled or permissions are changed. The job may no longer be able to perform its previous operation.
 
-Bản sửa bền vững là xác định danh tính phù hợp cho tự động hóa, cấp đúng quyền và cập nhật bí mật theo quy trình. Cấp lại quyền quản trị rộng cho tài khoản cá nhân chỉ để tác vụ chạy tiếp có thể làm sai mô hình trách nhiệm.
+The durable fix is identifying an appropriate identity for automation, granting the right permissions, and updating secrets per process. Re-granting broad administrative permissions to the personal account just so the job keeps running can break the accountability model.
 
-### Không dùng khóa như tên người
+### Do not use keys as people's names
 
-Nếu một log tác vụ chỉ ghi “dùng khóa triển khai” mà không có định danh tác vụ và chủ sở hữu, việc truy vết vẫn khó. Nên quản lý quan hệ giữa chương trình, tài khoản dịch vụ, khóa và nơi chạy.
+If a job log only states "used deployment key" without a job identifier and owner, tracing remains difficult. Manage the relationship between program, service account, key, and execution location.
 
-Không ghi giá trị khóa vào log để phục vụ truy vết. Có thể dùng tên hoặc tham chiếu quản trị không chứa bí mật theo cơ chế của hệ thống.
+Do not log key values for traceability. Use non-secret names or governance references per system mechanisms.
 
-## 7. Mô hình quan hệ tổng thể
+## 7. Overall relationship model
 
 ```mermaid
 flowchart TB
-    HUMAN[Người dùng cá nhân] --> ROLE[Vai trò và quyền]
-    BOT[Tài khoản dịch vụ] --> ROLE
-    TEAM[Nhóm chịu trách nhiệm] --> OWN[Sở hữu dịch vụ và tài nguyên]
-    TEAM -. ánh xạ khi được cấu hình .-> ROLE
-    BOT --> APPKEY[Application key cho tác vụ API]
-    JOB[Chương trình tự động] --> APPKEY
-    ROLE --> ACCESS[Hành động và dữ liệu được phép]
+    HUMAN[Individual user] --> ROLE[Roles and permissions]
+    BOT[Service account] --> ROLE
+    TEAM[Responsible team] --> OWN[Service and resource ownership]
+    TEAM -. mapped when configured .-> ROLE
+    BOT --> APPKEY[Application key for API tasks]
+    JOB[Automated program] --> APPKEY
+    ROLE --> ACCESS[Permitted actions and data]
     APPKEY --> ACCESS
-    ORG[Organization Datadog] --> APIKEY[API key thuộc phạm vi organization]
-    SOURCE[Nguồn telemetry hoặc chương trình phù hợp] --> APIKEY
+    ORG[Datadog organization] --> APIKEY[Organization-scoped API key]
+    SOURCE[Telemetry source or eligible program] --> APIKEY
 ```
 
-Sơ đồ nhấn mạnh ba điểm:
+The diagram emphasizes three points:
 
-1. Nhóm và vai trò có thể liên kết theo cấu hình, nhưng không tự đồng nghĩa.
-2. Chương trình cần định danh và thông tin xác thực thích hợp cho hành động của nó.
-3. Quyền thực tế phải được đánh giá cùng phạm vi organization, loại dữ liệu và tài nguyên.
+1. Teams and roles can be linked by configuration, but are not automatically synonymous.
+2. Programs need an identity and credentials appropriate for their actions.
+3. Effective permissions must be evaluated alongside organization scope, data types, and resources.
 
-Đây là sơ đồ khái niệm, không mô tả đầy đủ mọi cách xác thực được hỗ trợ.
+This is a conceptual diagram and does not describe every supported authentication method.
 
-## 8. Thiết kế ma trận quyền theo công việc
+## 8. Design a permission matrix by job function
 
-Trước khi cấu hình, có thể viết một ma trận nhu cầu.
+Before configuring, you can write a requirements matrix.
 
-Giả sử có bốn đối tượng:
+Suppose there are four subjects:
 
-- Người xem báo cáo.
-- Kỹ sư trực dịch vụ.
-- Người quản trị truy cập.
-- Tài khoản dịch vụ của pipeline triển khai.
+- Report viewer.
+- Service on-call engineer.
+- Access administrator.
+- Deployment pipeline service account.
 
-| Công việc | Người xem | Kỹ sư trực | Quản trị truy cập | Tài khoản pipeline |
+| Task | Viewer | On-call engineer | Access admin | Pipeline account |
 |---|---|---|---|---|
-| Xem dữ liệu được giao | Cần | Cần | Tùy trách nhiệm | Chỉ nếu tác vụ cần |
-| Điều tra traces và logs liên quan | Tùy nhu cầu | Cần | Tùy trách nhiệm | Thường không cần |
-| Chỉnh monitor được giao | Không mặc định | Theo trách nhiệm | Không mặc định | Chỉ khi tác vụ có mục tiêu đó |
-| Quản lý người dùng và quyền | Không | Không mặc định | Cần | Không |
-| Gửi sự kiện triển khai | Không | Có thể qua công cụ được giao | Không mặc định | Cần |
-| Quản trị mọi integration | Không | Không mặc định | Tùy phân công | Không |
+| View assigned data | Needed | Needed | Depends on responsibility | Only if task requires |
+| Investigate related traces and logs | Depending on need | Needed | Depends on responsibility | Usually not needed |
+| Edit assigned monitors | Not by default | Per responsibility | Not by default | Only if task has that goal |
+| Manage users and permissions | No | Not by default | Needed | No |
+| Send deployment events | No | Possibly via assigned tool | Not by default | Needed |
+| Administer all integrations | No | Not by default | Per assignment | No |
 
-Đây là ma trận yêu cầu, chưa phải cấu hình quyền thật. Bước tiếp theo là ánh xạ từng ô “cần” sang quyền hoặc cơ chế tài nguyên được hỗ trợ, rồi kiểm chứng.
+This is a requirements matrix, not real permission configuration yet. The next step is mapping each "Needed" cell to supported permissions or resource mechanisms, then verifying.
 
-Không gộp mọi ô “cần” của mọi đối tượng thành một vai trò dùng chung. Điều đó sẽ làm mỗi đối tượng nhận thêm quyền mà công việc của nó không yêu cầu.
+Do not merge every "Needed" cell of every subject into one shared role. Doing so grants every subject extra permissions their work does not require.
 
-## 9. Vòng đời truy cập của con người
+## 9. Human access lifecycle
 
-### 9.1. Khi tham gia
+### 9.1. Upon onboarding
 
-Quy trình nên xác định:
+The process should determine:
 
-1. Organization cần tham gia.
-2. Nhóm chịu trách nhiệm và người duyệt theo quy trình tổ chức.
-3. Công việc phải làm.
-4. Vai trò và phạm vi tài nguyên phù hợp.
-5. Cách đăng nhập và bảo vệ tài khoản.
-6. Bằng chứng người dùng có đủ quyền để làm việc.
+1. Target organization to join.
+2. Responsible team and approver per organizational process.
+3. Work to be performed.
+4. Appropriate role and resource scope.
+5. Login method and account protection.
+6. Evidence that the user has sufficient permissions to work.
 
-Bằng chứng có thể là thực hiện một thao tác đọc cần thiết và xác nhận một thao tác ngoài phạm vi bị hạn chế, trong môi trường hoặc tài nguyên thử được giao.
+Evidence can be performing a required read operation and confirming an out-of-scope operation is restricted, in an assigned sandbox or test resource.
 
-### 9.2. Khi đổi trách nhiệm
+### 9.2. Upon changing responsibilities
 
-Thêm quyền mới cần đi cùng xem xét quyền cũ. Nếu chỉ cộng dồn quyền qua nhiều lần chuyển nhóm, người dùng có thể giữ nhiều quyền không còn cần thiết.
+Adding new permissions must accompany reviewing old permissions. If permissions are only accumulated across multiple team transfers, a user can retain many permissions no longer needed.
 
-Cũng cần xem lại:
+Also review:
 
-- Sở hữu dashboard hoặc monitor.
-- Nơi nhận cảnh báo.
-- Application keys cá nhân đang được dùng bởi chương trình.
-- Tài nguyên cần bàn giao.
-- Quyền trong các organization khác.
+- Dashboard or monitor ownership.
+- Alert notification destinations.
+- Personal application keys currently used by programs.
+- Resources needing handover.
+- Permissions in other organizations.
 
-### 9.3. Khi rời tổ chức hoặc ngừng tham gia
+### 9.3. Upon leaving the organization or offboarding
 
-Thu hồi truy cập của con người cần được phối hợp với việc kiểm kê tự động hóa và bàn giao tài nguyên. Mục tiêu là chấm dứt quyền không còn hợp lệ mà vẫn duy trì những tác vụ được tổ chức cho phép tiếp tục hoạt động dưới định danh phù hợp.
+Revoking human access must be coordinated with inventorying automation and handing over resources. The goal is terminating invalid permissions while keeping organization-approved tasks running under appropriate identities.
 
-Không giữ một tài khoản cá nhân hoạt động vô thời hạn chỉ vì chưa biết chương trình nào đang dùng khóa của tài khoản đó. Đó là dấu hiệu cần làm rõ quan hệ phụ thuộc.
+Do not keep a personal account active indefinitely just because it is unknown which program uses that account's key. That is a sign that dependencies need to be clarified.
 
-## 10. Vòng đời tài khoản dịch vụ và khóa
+## 10. Lifecycle of service accounts and keys
 
-### Tạo
+### Creation
 
-Ghi mục đích, chủ sở hữu, organization, nơi chạy và quyền cần thiết. Tạo thông tin xác thực bằng cơ chế phù hợp, rồi lưu trong nơi quản lý bí mật.
+Record purpose, owner, organization, execution location, and required permissions. Create credentials using the appropriate mechanism, then store them in secret management.
 
-### Triển khai
+### Deployment
 
-Chương trình lấy bí mật qua cơ chế được giao. Không đưa giá trị vào mã nguồn, tệp cấu hình công khai, dashboard hoặc output của tác vụ.
+Programs fetch secrets via the assigned mechanism. Do not put values into source code, public config files, dashboards, or task output.
 
-### Kiểm chứng
+### Verification
 
-Xác nhận thao tác cần thiết thành công. Đồng thời, kiểm tra một giới hạn quan trọng bằng cách an toàn trong phạm vi thử, để biết quyền không rộng ngoài dự định.
+Confirm the needed operation succeeds. At the same time, safely test an important boundary within a test scope to verify permissions are not broader than intended.
 
-### Thay khóa
+### Key rotation
 
-Một quy trình thay khóa thường gồm:
+A key rotation workflow usually consists of:
 
-1. Chuẩn bị khóa mới với quyền phù hợp.
-2. Cập nhật nơi lưu bí mật và chương trình sử dụng.
-3. Xác nhận tác vụ hoạt động bằng cấu hình mới.
-4. Thu hồi khóa cũ theo quy trình.
-5. Xác nhận không còn chương trình phụ thuộc khóa cũ.
+1. Prepare a new key with appropriate permissions.
+2. Update secret storage and consuming programs.
+3. Confirm tasks operate using the new configuration.
+4. Revoke the old key per process.
+5. Confirm no program still depends on the old key.
 
-Cách chuyển tiếp cụ thể cần phù hợp với cơ chế xác thực và yêu cầu vận hành của tổ chức.
+Specific transition methods must suit the authentication mechanism and the organization's operational requirements.
 
-### Ngừng dùng
+### Decommissioning
 
-Khi chương trình không còn tồn tại, cần thu hồi thông tin xác thực và xử lý tài khoản dịch vụ không còn mục đích sử dụng. Một khóa không được dùng gần đây chưa tự chứng minh có thể xóa ngay; cần kiểm tra những tác vụ chạy thưa hoặc theo đợt.
+When a program no longer exists, revoke credentials and handle service accounts that no longer have a usage purpose. A key not used recently does not by itself prove it can be deleted immediately; check infrequent or batch jobs.
 
-## 11. Chẩn đoán lỗi quyền mà không mở rộng quá mức
+## 11. Diagnose permission errors without over-privileging
 
-### Trường hợp A: xem được dữ liệu nhưng không sửa được monitor
+### Case A: can view data but cannot edit monitor
 
-Kiểm tra quyền thay đổi monitor và các hạn chế tài nguyên liên quan. Quyền đọc không tự bao gồm quyền sửa.
+Check monitor edit permissions and related resource restrictions. Read permission does not automatically include edit permission.
 
-Không cần cấp quyền quản trị organization chỉ để giải quyết một quyền chỉnh sửa cụ thể.
+Do not grant organization administrator permissions just to solve a specific edit permission issue.
 
-### Trường hợp B: thành viên nhóm mới không có quyền mong đợi
+### Case B: new team member lacks expected permissions
 
-Kiểm tra mối liên hệ giữa thành viên nhóm và vai trò. Có thể nhóm chỉ phục vụ sở hữu, hoặc ánh xạ từ hệ thống danh tính chưa được thiết lập hay đồng bộ đúng.
+Check the link between team membership and roles. The team may only serve ownership, or mapping from the identity system may not be set up or synced properly yet.
 
-Đừng giả định việc xuất hiện trong danh sách nhóm đã hoàn tất cấp quyền.
+Do not assume appearing on a team roster completes permission provisioning.
 
-### Trường hợp C: tác vụ API bắt đầu bị từ chối
+### Case C: an API task starts getting rejected
 
-Kiểm tra từng lớp:
+Check layer by layer:
 
-1. Đúng site và organization chưa?
-2. Thông tin xác thực còn hiệu lực không?
-3. Chủ sở hữu application key còn đúng quyền không?
-4. Scope của khóa có cho phép thao tác cần thiết không?
-5. Endpoint và tài nguyên có yêu cầu quyền khác không?
-6. Có chính sách hoặc giới hạn truy cập nào liên quan không?
+1. Right site and organization?
+2. Are credentials still valid?
+3. Does the application key owner still have the right permissions?
+4. Do the key's scopes permit the needed operation?
+5. Do the endpoint and resource require other permissions?
+6. Are there related access policies or restrictions?
 
-Thông báo từ chối là bằng chứng để khoanh vùng. Không sao chép khóa quản trị viên vào chương trình như một cách thử mặc định.
+Rejection messages are evidence for isolating the cause. Do not copy an administrator key into the program as a default troubleshooting step.
 
-### Trường hợp D: đã thu hồi một người nhưng tác vụ vẫn chạy
+### Case D: a person was revoked yet the task keeps running
 
-Nếu tác vụ dùng tài khoản dịch vụ độc lập, nó có thể tiếp tục chạy đúng thiết kế. Cần xem định danh thực sự được dùng, thay vì suy ra tác vụ phải dừng chỉ vì người từng triển khai nó đã rời nhóm.
+If the task uses an independent service account, it may continue running as designed. Check which identity is actually used, rather than inferring the task must stop just because the person who deployed it left the team.
 
-Nếu tác vụ đáng ra không còn được phép hoạt động, phải thu hồi đúng tài khoản hoặc khóa liên quan theo phạm vi quyết định.
+If the task is no longer supposed to operate, revoke the exact related account or key according to the scope of the decision.
 
-## 12. Sai lầm thường gặp
+## 12. Common mistakes
 
-| Sai lầm | Hệ quả | Cách sửa mô hình |
+| Mistake | Consequence | How to fix the model |
 |---|---|---|
-| Dùng một tài khoản chung cho cả nhóm | Khó quy trách nhiệm và thu hồi riêng | Dùng định danh cá nhân |
-| Xem nhóm là vai trò | Cấp quyền thiếu hoặc sai kỳ vọng | Mô tả rõ liên kết nhóm, vai trò và quyền |
-| Dùng khóa cá nhân cho tự động hóa lâu dài | Phụ thuộc vòng đời nhân sự | Dùng tài khoản dịch vụ phù hợp |
-| Cấp quyền quản trị để tránh lỗi API | Phạm vi hành động rộng hơn công việc | Xác định endpoint và quyền thật sự cần |
-| Coi bộ lọc dashboard là quyền dữ liệu | Có thể lộ dữ liệu ngoài phạm vi dự kiến | Dùng và kiểm chứng cơ chế quyền phù hợp |
-| Không ghi chủ sở hữu tài khoản dịch vụ | Khó thay khóa hoặc ngừng dùng | Quản lý mục đích và trách nhiệm |
-| Chỉ kiểm tra thao tác thành công | Không phát hiện quyền cấp quá rộng | Kiểm chứng cả giới hạn quan trọng |
-| Thu hồi khóa mà không biết nơi sử dụng | Tác vụ hợp lệ bị gián đoạn | Kiểm kê phụ thuộc và chuyển tiếp có kiểm chứng |
+| Using one shared account for the whole team | Hard to attribute accountability and revoke individually | Use individual identities |
+| Treating teams as roles | Missing or mismatched permissions | Clearly define links among teams, roles, and permissions |
+| Using personal keys for long-term automation | Depends on staff lifecycle | Use appropriate service accounts |
+| Granting admin permissions to avoid API errors | Action scope broader than the job | Identify the endpoint and permissions actually needed |
+| Treating dashboard filters as data permissions | May expose data outside expected scope | Use and verify appropriate permission mechanisms |
+| Not recording service account owners | Hard to rotate keys or decommission | Manage purpose and accountability |
+| Only testing successful operations | Fails to detect over-broad permissions | Verify important boundaries as well |
+| Revoking keys without knowing usage locations | Valid tasks are disrupted | Inventory dependencies and transition with verification |
 
-## 13. Bài tập thiết kế truy cập
+## 13. Access design exercise
 
-### Bối cảnh
+### Context
 
-Một nhóm vận hành `learning-api` và `notification-worker`. Có người chỉ xem báo cáo, người trực xử lý sự cố, người quản lý quyền và pipeline gửi thông tin triển khai.
+A team operates `learning-api` and `notification-worker`. There are report-only viewers, on-call incident responders, permission administrators, and a pipeline sending deployment information.
 
-### Yêu cầu 1: Xác định định danh
+### Requirement 1: Identify identities
 
-Liệt kê người dùng cá nhân và tài khoản dịch vụ cần có. Với từng định danh, ghi organization, mục đích và chủ sở hữu.
+List the individual users and service accounts needed. For each identity, record organization, purpose, and owner.
 
-Không tạo một tài khoản dịch vụ chỉ để nhiều người cùng đăng nhập bằng nó.
+Do not create a single service account just for multiple people to log in with it.
 
-### Yêu cầu 2: Tách nhóm và vai trò
+### Requirement 2: Separate teams and roles
 
-Tạo một nhóm chủ sở hữu dịch vụ. Sau đó mô tả riêng các quyền cần cho người xem, người trực và chương trình triển khai.
+Create a service-owning team. Then separately describe the permissions needed for viewers, on-call responders, and the deployment program.
 
-Giải thích điều gì chỉ là quan hệ sở hữu và điều gì là quyền được thực thi.
+Explain what is merely an ownership relationship and what is an enforced permission.
 
-### Yêu cầu 3: Lập ma trận kiểm chứng
+### Requirement 3: Build a verification matrix
 
-| Đối tượng | Thao tác phải thành công | Giới hạn cần xác nhận |
+| Subject | Operations that must succeed | Boundaries to confirm |
 |---|---|---|
-| Người xem | Xem dữ liệu được giao | Không có quyền thay đổi ngoài công việc |
-| Người trực | Điều tra và thao tác vận hành được giao | Không tự có quyền quản trị người dùng |
-| Người quản lý quyền | Quản lý truy cập theo phạm vi | Không mặc định cần mọi dữ liệu nghiệp vụ |
-| Tài khoản pipeline | Thực hiện thao tác API mục tiêu | Không sửa tài nguyên ngoài mục tiêu |
+| Viewer | View assigned data | No edit permissions outside job |
+| On-call responder | Investigate and perform assigned operational actions | Does not automatically have user admin rights |
+| Access manager | Manage access within scope | Does not by default need all business data |
+| Pipeline account | Perform target API operations | Cannot edit resources outside target |
 
-Thực hiện kiểm chứng trên tài nguyên thử hoặc phạm vi đã được giao. Bảng mô tả mong muốn phải được đối chiếu với quyền thực tế.
+Verify on test resources or within the assigned scope. The table of expected behavior must be checked against actual permissions.
 
-### Yêu cầu 4: Mô tả thay khóa
+### Requirement 4: Describe key rotation
 
-Viết quy trình thay application key của pipeline: người thực hiện, nơi cập nhật, cách kiểm chứng và thời điểm thu hồi khóa cũ.
+Write a procedure to rotate the pipeline's application key: who executes, where updated, how verified, and when the old key is revoked.
 
-Không đưa giá trị khóa vào tài liệu bài tập.
+Do not put key values into the exercise document.
 
-### Yêu cầu 5: Xử lý thay đổi nhân sự
+### Requirement 5: Handle personnel changes
 
-Giả sử người tạo pipeline rời nhóm. Chỉ ra những gì cần bàn giao và giải thích vì sao chương trình không nên phụ thuộc vào tài khoản cá nhân của người đó.
+Suppose the pipeline creator leaves the team. Point out what needs to be handed over and explain why the program should not depend on that person's individual account.
 
-## 14. Tự kiểm tra kiến thức
+## 14. Knowledge self-check
 
-1. Người dùng, vai trò, nhóm và tài khoản dịch vụ khác nhau ở trách nhiệm nào?
-2. Vì sao tư cách thành viên một nhóm không tự chứng minh người dùng có quyền sửa monitor?
-3. Xác thực và phân quyền trả lời hai câu hỏi nào?
-4. Vì sao một chương trình tự động nên có định danh độc lập với nhân sự?
-5. API key và application key có ý nghĩa khác nhau như thế nào?
-6. Quyền của chủ sở hữu khóa và scope của khóa cần được xem cùng nhau ra sao?
-7. Nếu một tác vụ API bị từ chối, cần kiểm tra gì trước khi mở rộng quyền?
-8. Cần kiểm kê những phụ thuộc nào khi một người rời tổ chức?
-9. Vì sao kiểm tra thao tác thành công chưa đủ để xác nhận cấu hình quyền đúng?
-10. Một tài khoản dịch vụ cần những thông tin quản trị nào để có thể duy trì lâu dài?
+1. In what responsibilities do users, roles, teams, and service accounts differ?
+2. Why does membership in a team not automatically prove a user has permission to edit monitors?
+3. Which two questions do authentication and authorization answer?
+4. Why should an automated program have an identity independent of staff?
+5. How do an API key and an application key differ in meaning?
+6. How must a key owner's permissions and a key's scopes be evaluated together?
+7. If an API task is rejected, what should be checked before expanding permissions?
+8. Which dependencies must be inventoried when a person leaves the organization?
+9. Why is verifying a successful operation not enough to confirm a permission configuration is correct?
+10. What governance information does a service account need to be maintainable long-term?
 
-Quản trị truy cập hiệu quả bắt đầu từ việc biết rõ ai hoặc chương trình nào thực hiện hành động, công việc đó cần quyền gì và ai chịu trách nhiệm cho vòng đời của quyền. Khi những quan hệ này rõ ràng, việc điều tra, thay đổi nhân sự và duy trì tự động hóa trong Datadog sẽ có cơ sở kiểm chứng.
+Effective access governance begins with knowing clearly who or which program performs an action, what permissions that work requires, and who is accountable for the lifecycle of those permissions. When these relationships are clear, investigations, staff changes, and maintaining automation in Datadog will have a verifiable foundation.

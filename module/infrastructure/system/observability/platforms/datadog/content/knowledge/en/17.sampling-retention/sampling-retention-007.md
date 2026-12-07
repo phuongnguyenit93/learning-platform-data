@@ -1,50 +1,50 @@
-# Thứ tự filter và khả năng tìm kiếm từng span
+# Filter Ordering and Per-Span Searchability
 
-Khi cấu hình retention cho Datadog APM, hai quyết định dễ bị nhập làm một: filter nào xử lý một span trước, và sau đó span nào trở thành đối tượng có thể tìm kiếm. Một hệ thống vẫn có thể giữ được trace để mở flame graph nhưng thiếu đúng span mà người trực vận hành muốn dùng làm điều kiện tìm kiếm. Ngược lại, một filter bao quát đặt quá sớm có thể làm filter ưu tiên lỗi phía dưới mất tác dụng.
+When configuring retention for Datadog APM, two decisions easily get merged into one: which filter processes a span first, and subsequently which spans become searchable objects. A system can still retain a trace to open a flame graph while lacking the exact span the on-call operator wants to use as a search condition. Conversely, an overly broad filter placed too early can render an error-prioritizing filter below it ineffective.
 
-Bài học này thuộc chương Sampling và retention, tập trung vào cách thiết kế, kiểm tra và vận hành retention filter để phục vụ điều tra lỗi và độ trễ. Các ví dụ dùng hệ thống thanh toán gồm `checkout-api`, `payments-api` và `inventory-api`; mọi tên service, thuộc tính và tỷ lệ đều là dữ liệu minh họa.
+This lesson belongs to the Sampling and Retention chapter, focusing on designing, testing, and operating retention filters to support error and latency investigation. Examples use a payment system consisting of `checkout-api`, `payments-api`, and `inventory-api`; all service names, attributes, and rates are illustrative data.
 
-## 1. Đầu ra cần đạt trước khi sửa filter
+## 1. Desired outputs before editing filters
 
-Trước khi chọn tỷ lệ giữ, hãy viết được hai câu riêng biệt:
+Before picking retention rates, write down two separate sentences:
 
-- “Tôi muốn tìm các span nào bằng truy vấn nào?”
-- “Nếu một span khớp nhiều filter, filter nào phải có quyền quyết định trước?”
+- "Which spans do I want to find using which query?"
+- "If a span matches multiple filters, which filter must have precedence to decide first?"
 
-Ví dụ, yêu cầu “giữ trace checkout lỗi” còn quá rộng. Nó có thể mang một trong ba nghĩa:
+For example, the request "keep errored checkout traces" is too broad. It can carry one of three meanings:
 
-| Nhu cầu vận hành | Đối tượng cần tìm | Bằng chứng cần kiểm tra |
+| Operational need | Object to find | Evidence to verify |
 | --- | --- | --- |
-| Liệt kê request checkout bị lỗi | Entry span của `checkout-api` có trạng thái lỗi | Truy vấn trả về đúng entry span |
-| Tìm lỗi của nhà cung cấp thanh toán | Span có thuộc tính nhà cung cấp và trạng thái lỗi | Truy vấn trực tiếp trả về span thanh toán |
-| Tìm checkout có gọi thanh toán lỗi dù checkout đã phục hồi | Quan hệ giữa ít nhất hai span trong cùng trace | Truy vấn trace dùng đúng nguồn dữ liệu và đúng quan hệ |
+| List errored checkout requests | Entry span of `checkout-api` with error status | Query returns the exact entry span |
+| Find payment provider errors | Span with provider attribute and error status | Direct query returns the payment span |
+| Find checkouts that called an errored payment even if checkout recovered | Relationship between at least two spans in the same trace | Trace query uses the right data source and relationship |
 
-Ba nhu cầu có thể cần những lựa chọn indexing khác nhau. Một tên filter giống với yêu cầu nghiệp vụ chưa chứng minh rằng filter đáp ứng được yêu cầu ấy.
+These three needs may require different indexing choices. A filter name resembling the business requirement does not prove the filter satisfies that requirement.
 
-## 2. Phân biệt các tập dữ liệu trước khi đọc kết quả
+## 2. Distinguish datasets before reading results
 
-Dùng các thuật ngữ sau trong trao đổi giữa nhóm ứng dụng và nhóm nền tảng:
+Use these terms in discussions between application and platform teams:
 
-| Thuật ngữ | Ý nghĩa trong bài |
+| Term | Meaning in this lesson |
 | --- | --- |
-| Span được tạo | Instrumentation đã ghi nhận một thao tác |
-| Span được ingest | Dữ liệu đã đến tầng tiếp nhận APM của Datadog |
-| Span được index | Span có mặt trong tập dữ liệu được giữ để phục vụ tìm kiếm theo retention |
-| Span hiển thị trong trace | Span xuất hiện khi mở ngữ cảnh trace, chẳng hạn flame graph |
-| Kết quả span query | Các span thỏa điều kiện trong nguồn dữ liệu đang truy vấn |
-| Kết quả trace query | Các trace thỏa quan hệ giữa những span query thành phần |
+| Generated span | Instrumentation recorded an operation |
+| Ingested span | Data reached Datadog's APM intake layer |
+| Indexed span | Span present in the dataset retained to serve retention search |
+| Span displayed in trace | Span appearing when opening trace context, such as a flame graph |
+| Span query result | Spans meeting conditions in the queried data source |
+| Trace query result | Traces meeting relationships among component span queries |
 
-Retention không khôi phục một span chưa từng đến Datadog. Vì vậy, một kiểm tra filter phải bắt đầu từ việc xác nhận dữ liệu đầu vào đã được ingest. Nếu trace context bị đứt giữa hai service, tăng retention của service đầu cũng không tự nối lại quan hệ cha con.
+Retention does not recover a span that never reached Datadog. Therefore, a filter check must begin by confirming input data was ingested. If trace context broke between two services, increasing retention on the first service will not automatically reconnect parent-child relationships.
 
-Trong Trace Explorer, Live Search và Indexed Data Search dùng các nguồn dữ liệu khác nhau. Live Search hiện cho phép tìm dữ liệu ingest trong cửa sổ gần thời gian thực; tìm dữ liệu indexed chỉ xét những span được giữ. Khi so sánh hai kết quả, ghi rõ chế độ và khoảng thời gian. [Tài liệu Trace Explorer của Datadog](https://docs.datadoghq.com/tracing/trace_explorer/).
+In Trace Explorer, Live Search and Indexed Data Search use different data sources. Live Search currently allows searching ingested data in a near-real-time window; indexed data search considers only retained spans. When comparing two results, note the mode and time range. [Datadog Trace Explorer documentation](https://docs.datadoghq.com/tracing/trace_explorer/).
 
-Một thao tác tìm kiếm “không có kết quả” chỉ nói rằng truy vấn không tìm được đối tượng trong nguồn dữ liệu và ngữ cảnh hiện tại. Nó chưa đủ để kết luận request không xảy ra.
+A search returning "no results" only says the query found no matching objects in the current data source and context. It is insufficient to conclude the request never occurred.
 
-## 3. Filter khớp trước có quyền quyết định trước
+## 3. Earlier matching filters decide first
 
-Với các retention filter được áp dụng theo danh sách có thứ tự, span khớp một filter phía trên sẽ được filter đó quyết định giữ hoặc bỏ theo tỷ lệ. Custom filter phía dưới không tiếp tục nhận span đã được xử lý, kể cả khi span không được chọn giữ ở filter trước. Do đó, tỷ lệ của filter dưới không phải một lần “cứu” bổ sung cho phần bị loại ở filter trên. [Tài liệu Trace Retention của Datadog](https://docs.datadoghq.com/tracing/trace_pipeline/trace_retention/).
+With retention filters applied in an ordered list, a span matching an upper filter is decided to be kept or dropped by that filter according to its rate. Custom filters lower down do not continue receiving spans already processed, even if the span was not selected to be kept by the earlier filter. Hence, a lower filter's rate is not a secondary "rescue" for portions dropped by an upper filter. [Datadog Trace Retention documentation](https://docs.datadoghq.com/tracing/trace_pipeline/trace_retention/).
 
-Có thể mô tả ý nghĩa của danh sách custom filter bằng mã giả:
+The semantics of an ordered custom filter list can be illustrated in pseudocode:
 
 ```text
 for span in eligible_ingested_spans:
@@ -55,89 +55,89 @@ for span in eligible_ingested_spans:
             stop_evaluating_this_custom_filter_list(span)
 ```
 
-Đây là mô hình giải thích thứ tự, không phải mã triển khai của Datadog. Nó cũng không mô phỏng toàn bộ Intelligent Retention, các filter đặc thù sản phẩm hoặc cách chọn mẫu nội bộ.
+This is a model explaining order, not Datadog's implementation code. Nor does it model all of Intelligent Retention, product-specific filters, or internal sampling mechanics.
 
-Hai hệ quả quan trọng khi đọc danh sách:
+Two important consequences when reading the list:
 
-1. `match` và `retained` là hai sự kiện khác nhau. Span có thể khớp filter nhưng không được giữ do tỷ lệ.
-2. Filter bao quát có thể che mất filter cụ thể. Một filter không index thêm span chưa chắc có query sai; các span mục tiêu có thể đã gặp filter trước.
+1. `match` and `retained` are two different events. A span can match a filter yet not be kept due to the rate.
+2. Broad filters can shadow specific filters. A filter indexing zero additional spans does not necessarily have a broken query; target spans may have hit an earlier filter.
 
-Không suy ra rằng filter có tỷ lệ 0% sẽ xóa mọi bản sao trace khỏi hệ thống. Kết luận đó vượt ra ngoài hành vi của một danh sách custom filter, vì còn các cơ chế retention và lưu dữ liệu khác. Quy tắc giảm indexing cũng không thay thế việc kiểm soát dữ liệu nhạy cảm tại nguồn.
+Do not infer that a filter with a 0% rate deletes every copy of a trace from the system. That conclusion goes beyond the behavior of a custom filter list, as other retention and data storage mechanisms exist. Rules reducing indexing also do not replace controlling sensitive data at the source.
 
-## 4. Ví dụ filter bao quát che filter lỗi
+## 4. Example of a broad filter shadowing an error filter
 
-Giả sử nhóm muốn giữ 100% span lỗi của `checkout-api` trong production, đồng thời giữ khoảng 10% span còn lại của service này. Hai query minh họa là:
+Suppose a team wants to keep 100% of `checkout-api` error spans in production, while keeping about 10% of the service's remaining spans. Two illustrative queries are:
 
 ```text
-# Lỗi checkout
+# Checkout errors
 service:checkout-api env:prod status:error
 
-# Toàn bộ checkout trong production
+# All checkout in production
 service:checkout-api env:prod
 ```
 
-Nếu đặt như sau:
+If ordered as follows:
 
-| Vị trí | Filter | Tỷ lệ giữ span |
+| Position | Filter | Span retention rate |
 | --- | --- | --- |
-| 1 | Toàn bộ checkout production | 10% |
-| 2 | Lỗi checkout production | 100% |
+| 1 | All production checkout | 10% |
+| 2 | Production checkout errors | 100% |
 
-Mọi span checkout production đều khớp vị trí 1. Lỗi cũng thuộc tập này, nên vị trí 2 không nhận lại những span lỗi bị bỏ ở vị trí 1. Nhãn “giữ lỗi 100%” vẫn có trên màn hình nhưng không có nghĩa mọi lỗi đầu vào được custom filter đó giữ.
+Every production checkout span matches position 1. Errors belong to this set too, so position 2 never receives back error spans dropped at position 1. The label "keep 100% errors" stays on screen yet does not mean all incoming errors are kept by that custom filter.
 
-Thứ tự phù hợp với ý định trên là:
+An order matching the intent above is:
 
-| Vị trí | Filter | Tỷ lệ giữ span |
+| Position | Filter | Span retention rate |
 | --- | --- | --- |
-| 1 | Lỗi checkout production | 100% |
-| 2 | Toàn bộ checkout production | 10% |
+| 1 | Production checkout errors | 100% |
+| 2 | All production checkout | 10% |
 
-Trong mô hình minh họa có 100.000 span đủ điều kiện, gồm 1.000 span lỗi và 99.000 span không lỗi:
+In an illustrative model with 100,000 eligible spans, comprising 1,000 error spans and 99,000 non-error spans:
 
 ```text
-Thứ tự bao quát trước:
-  Span lỗi được giữ kỳ vọng:     1.000 × 10% =    100
-  Span không lỗi được giữ:      99.000 × 10% =  9.900
-  Tổng kỳ vọng:                                10.000
+Broad-first order:
+  Expected kept error spans:     1,000 × 10% =    100
+  Kept non-error spans:         99,000 × 10% =  9,900
+  Expected total:                              10,000
 
-Thứ tự lỗi trước:
-  Span lỗi được giữ:             1.000 × 100% = 1.000
-  Span không lỗi được giữ:      99.000 × 10%  = 9.900
-  Tổng kỳ vọng:                                10.900
+Error-first order:
+  Kept error spans:              1,000 × 100% = 1,000
+  Kept non-error spans:         99,000 × 10%  = 9,900
+  Expected total:                              10,900
 ```
 
-Đây là tính toán kỳ vọng của hai custom filter trong ví dụ, chưa cộng các nguồn indexing khác. Không dùng con số này làm cam kết số lượng chính xác cho một khoảng thời gian ngắn hay làm công thức tính hóa đơn. Các span trong cùng trace cũng có thể cùng chịu một quyết định chọn mẫu, nên không nên giả định mỗi span luôn là một phép thử ngẫu nhiên độc lập.
+This is an expected calculation for the two custom filters in the example, excluding other indexing sources. Do not treat this number as an exact count commitment for a short interval or as a billing formula. Spans within the same trace may also share a sampling decision, so one should not assume each span is always an independent random trial.
 
-Điều đáng chú ý là đổi thứ tự vừa tăng khả năng điều tra lỗi vừa tăng lượng index kỳ vọng. Thứ tự là một phần của chính sách sử dụng dữ liệu, không phải chi tiết trình bày.
+Notably, swapping order increases both error investigative capability and expected indexed volume. Order is part of the data usage policy, not a cosmetic display detail.
 
-## 5. Thiết kế thứ tự từ mức ưu tiên thực tế
+## 5. Design ordering from practical priorities
 
-Một danh sách dễ giải thích thường đặt nhóm có ý định giữ đặc biệt trước nhóm bao quát hơn. Tuy nhiên, không có quy tắc máy móc rằng query dài nhất luôn đứng đầu. Cần xem tập giao nhau và mục tiêu vận hành.
+An easily explainable list typically places groups intended for special retention before broader groups. However, there is no mechanical rule that the longest query always goes first. You must examine intersecting sets and operational goals.
 
-Ví dụ chính sách:
+Example policy:
 
-| Thứ tự dự kiến | Nhóm span | Mục tiêu |
+| Planned order | Span group | Goal |
 | --- | --- | --- |
-| 1 | Lỗi cuối cùng của checkout production | Đủ mẫu để điều tra sự cố ảnh hưởng người dùng |
-| 2 | Checkout production vượt ngưỡng chậm đã thống nhất | Điều tra độ trễ ngoài nhóm lỗi đã xử lý |
-| 3 | Span thuộc luồng đối soát quan trọng | Giữ bằng chứng cho một quy trình cụ thể |
-| 4 | Checkout production còn lại | Mẫu nền để so sánh hành vi thông thường |
+| 1 | Production checkout final errors | Sufficient samples to investigate user-impacting incidents |
+| 2 | Production checkout exceeding agreed slow threshold | Investigate latency outside already-handled error group |
+| 3 | Spans in critical reconciliation flow | Keep evidence for a specific process |
+| 4 | Remaining production checkout | Baseline sample to compare normal behavior |
 
-Nếu một span vừa lỗi vừa chậm, nó được tính vào nhánh phía trên trong danh sách này. Không cộng riêng “số span lỗi được giữ” và “số span chậm được giữ” rồi mặc định hai tập không giao nhau.
+If a span is both errored and slow, it counts toward the upper branch in this list. Do not separately sum "kept error spans" and "kept slow spans" assuming the two sets are disjoint.
 
-Với mỗi filter, ghi lại:
+For each filter, document:
 
-- Query và thuộc tính mà query phụ thuộc.
-- Loại span mục tiêu: entry span, client span, span nghiệp vụ hoặc toàn bộ trace khi có cơ chế phù hợp.
-- Những filter phía trên có thể khớp cùng span.
-- Lý do filter được đặt ở vị trí này.
-- Người chịu trách nhiệm và thời điểm xem xét lại tỷ lệ.
+- Query and attributes the query depends on.
+- Target span type: entry span, client span, business span, or full trace when supported mechanisms exist.
+- Upper filters that might match the same span.
+- Why the filter is placed at this position.
+- Owner and when to review the rate again.
 
-Một thay đổi nhỏ như thêm `env:prod` vào filter trên có thể chuyển quyền xử lý của hàng nghìn span sang filter dưới. Vì vậy, khi xem xét thay đổi, đọc cả danh sách thực thi cùng trạng thái bật/tắt. Tên filter hoặc một ảnh chụp query riêng lẻ không đủ mô tả cấu hình.
+A small edit like adding `env:prod` to an upper filter can shift processing precedence for thousands of spans to a lower filter. Thus, when reviewing changes, read the entire execution list along with enabled/disabled states. A filter name or a standalone query screenshot is insufficient to describe the configuration.
 
-## 6. Tìm kiếm span xét thuộc tính trên đối tượng đang khớp
+## 6. Span search evaluates attributes on the matching object
 
-Xét trace được ứng dụng minh họa phát ra:
+Consider a trace emitted by the illustrative application:
 
 ```text
 Trace T-42
@@ -147,56 +147,56 @@ Trace T-42
    └─ s4  inventory-api  reserve
 ```
 
-Các thuộc tính được gắn có chủ ý như sau; đây là fixture học tập, không khẳng định mọi SDK tự sinh các key này:
+Attributes are deliberately attached as follows; this is a learning fixture, not an assertion that every SDK auto-generates these keys:
 
-| Span | Thuộc tính liên quan |
+| Span | Relevant attributes |
 | --- | --- |
 | s1 | `service:checkout-api`, `env:prod`, `status:ok`, `business.flow:checkout` |
 | s2 | `service:payments-api`, `env:prod`, `status:error`, `payment.provider:bank-a` |
 | s3 | `service:payments-api`, `env:prod`, `status:error`, `dependency.kind:external-api` |
 | s4 | `service:inventory-api`, `env:prod`, `status:ok`, `inventory.operation:reserve` |
 
-Ví dụ query span:
+Span query example:
 
 ```text
 service:payments-api env:prod status:error @payment.provider:bank-a
 ```
 
-Nếu s2 có thể tìm trong dataset đang chọn, đây là query phù hợp để tìm s2. Nhưng query sau không diễn đạt “checkout có payment provider bank-a ở một span con”:
+If `s2` is searchable in the selected dataset, this is the right query to find `s2`. However, the following query does not express "checkout having payment provider `bank-a` on a child span":
 
 ```text
 service:checkout-api @payment.provider:bank-a
 ```
 
-Trong fixture, không span nào đồng thời có service `checkout-api` và thuộc tính `payment.provider:bank-a`. Việc hai thuộc tính xuất hiện ở hai vị trí khác nhau trong cùng trace không làm chúng trở thành thuộc tính của cùng một span.
+In the fixture, no single span simultaneously has service `checkout-api` and attribute `payment.provider:bank-a`. Two attributes appearing in different places within the same trace does not make them attributes of the same span.
 
-Cú pháp Datadog dùng `@` cho span attribute thông thường; các thuộc tính dành riêng như `service`, `env`, `status` và `resource_name` có cách viết không cần tiền tố đó. Kiểm tra key thực tế trên span trước khi viết query. [Tài liệu Query Syntax](https://docs.datadoghq.com/tracing/trace_explorer/query_syntax/).
+Datadog syntax uses `@` for regular span attributes; reserved attributes like `service`, `env`, `status`, and `resource_name` are written without that prefix. Check actual keys on the span before writing queries. [Query Syntax documentation](https://docs.datadoghq.com/tracing/trace_explorer/query_syntax/).
 
-## 7. Nhìn thấy span trong flame graph chưa chứng minh span đó searchable
+## 7. Seeing a span in a flame graph does not prove that span is searchable
 
-Giả sử s1 được index bởi một span-level filter, còn s2, s3 và s4 không có trong tập span indexed đang dùng để tìm kiếm. Người vận hành tìm được s1, mở trace, rồi nhìn thấy các span liên quan trong ngữ cảnh hiển thị. Từ đó không thể suy ra query trực tiếp vào thuộc tính chỉ có trên s2 sẽ trả về s2.
+Suppose `s1` is indexed by a span-level filter, while `s2`, `s3`, and `s4` are not in the indexed span set used for search. The operator finds `s1`, opens the trace, and sees the related spans in the display context. From that, one cannot infer that querying directly on an attribute present only on `s2` will return `s2`.
 
-Datadog phân biệt ngữ cảnh hiển thị toàn trace khi mở một span được giữ với tập span được index để tìm kiếm. Vì vậy, “tôi đã nhìn thấy thuộc tính này khi mở trace” và “thuộc tính này nằm trên một span searchable” là hai bằng chứng khác nhau. [Tài liệu về ngữ cảnh hiển thị và tìm kiếm](https://docs.datadoghq.com/tracing/trace_pipeline/trace_retention/).
+Datadog distinguishes full-trace display context when opening a retained span from the set of spans indexed for search. Therefore, "I saw this attribute when opening the trace" and "this attribute is on a searchable span" are two different pieces of evidence. [Documentation on display context and search](https://docs.datadoghq.com/tracing/trace_pipeline/trace_retention/).
 
-Trong fixture này, ba kiểm tra có thể cho kết quả:
+In this fixture, three checks might yield:
 
-| Thao tác | Kết quả mong đợi theo giả định fixture |
+| Action | Expected result under fixture assumptions |
 | --- | --- |
-| Tìm `service:checkout-api` trong Indexed Data | Có thể tìm s1 |
-| Mở trace từ s1 | Có thể xem các span liên quan đã được thu thập |
-| Tìm trực tiếp `@payment.provider:bank-a` trong Indexed Data | Không tìm s2 nếu s2 không được index bởi bất kỳ nguồn phù hợp nào |
+| Search `service:checkout-api` in Indexed Data | Can find `s1` |
+| Open trace from `s1` | Can view collected related spans |
+| Search directly `@payment.provider:bank-a` in Indexed Data | Does not find `s2` if `s2` was not indexed by any eligible source |
 
-Phải xác nhận giả định về indexing trước khi dùng fixture. Intelligent Retention hoặc filter khác có thể đã index s2, làm query thứ ba vẫn có kết quả. Điều đó không làm sai sự phân biệt giữa hiển thị và searchable; nó cho thấy có thêm một đường giữ dữ liệu cần được giải thích.
+Indexing assumptions must be verified before using the fixture. Intelligent Retention or another filter might have indexed `s2`, causing the third query to still return results. That does not invalidate the distinction between display and searchability; it indicates an extra retention path needing explanation.
 
-Ngữ cảnh trace cũng bị giới hạn bởi dữ liệu đã thu thập. Một span không được instrument, không truyền đến Datadog hoặc không liên kết đúng trace không tự xuất hiện chỉ vì root span được giữ.
+Trace context is also bounded by collected data. A span that was not instrumented, not sent to Datadog, or not linked to the right trace does not appear automatically just because the root span was retained.
 
-## 8. Chọn span-level hay trace-level theo câu hỏi điều tra
+## 8. Choose span-level or trace-level by investigation question
 
-Khi cần truy vấn riêng các lỗi provider, một filter nhắm đúng span mang `payment.provider` có thể đáp ứng yêu cầu. Khi cần đặt câu hỏi qua nhiều service trong cùng trace, hãy xem xét khả năng Trace Queries và nguồn dữ liệu mà tính năng đó hỗ trợ.
+When needing to query provider errors in isolation, a filter targeting spans carrying `payment.provider` can meet the requirement. When needing to ask questions across multiple services in the same trace, look at Trace Queries capabilities and the data sources that feature supports.
 
-Datadog hiện hỗ trợ span-level retention và trace-level retention. Trace-level retention có thể index các span còn lại của trace được chọn; điều này mở rộng khả năng truy vấn nhưng cũng mở rộng lượng dữ liệu index. Trace Queries dùng các trace từ Intelligent Retention và trace-level retention, thay vì mặc định sử dụng mọi span được giữ riêng lẻ. [Tài liệu Trace Queries](https://docs.datadoghq.com/tracing/trace_explorer/trace_queries/).
+Datadog currently supports span-level retention and trace-level retention. Trace-level retention can index remaining spans of selected traces; this expands querying capabilities yet also expands indexed volume. Trace Queries uses traces from Intelligent Retention and trace-level retention, rather than automatically using every span kept individually. [Trace Queries documentation](https://docs.datadoghq.com/tracing/trace_explorer/trace_queries/).
 
-Với T-42, có thể thiết kế câu hỏi dưới dạng:
+For `T-42`, a question can be designed as:
 
 ```text
 Span query a:
@@ -209,137 +209,137 @@ Traces matching:
   a && b
 ```
 
-Câu hỏi là: “Trong cùng trace có span checkout và span thanh toán lỗi với provider bank-a hay không?” Nếu cần quan hệ thượng nguồn, sử dụng toán tử quan hệ phù hợp được giao diện hỗ trợ thay vì chỉ kiểm tra cùng tồn tại.
+The question is: "In the same trace, are there a checkout span and an errored payment span with provider `bank-a`?" If upstream/downstream ordering is needed, use appropriate relational operators supported by the UI rather than merely checking co-occurrence.
 
-Khi tổng hợp theo `business.flow`, cần chọn span query có thuộc tính này. Trong fixture, `business.flow` nằm trên s1 thuộc query a; nhóm dữ liệu từ query b theo thuộc tính đó sẽ không tự lấy giá trị từ s1. Hãy ghi rõ cả query dùng để chọn trace và nhóm span dùng làm đối tượng tổng hợp.
+When aggregating by `business.flow`, select the span query carrying this attribute. In the fixture, `business.flow` is on `s1` belonging to query `a`; grouping results from query `b` by that attribute will not automatically pull the value from `s1`. Explicitly state both the query selecting traces and the span group used as the aggregation target.
 
-Không bật giữ toàn trace cho mọi service chỉ để giải quyết một thuộc tính đang đặt sai chỗ. Trước hết xác định câu hỏi cần một span hay nhiều span, rồi mới chọn mức mở rộng indexing tương ứng.
+Do not turn on whole-trace retention for every service just to solve an attribute placed in the wrong spot. First determine whether the question needs one span or multiple spans, then pick the corresponding indexing expansion level.
 
-## 9. Đặt thuộc tính ở nơi hỗ trợ đúng truy vấn
+## 9. Place attributes where they support the right queries
 
-Một thuộc tính hữu ích cho tìm kiếm phải xuất hiện trên đúng loại span mà nhóm định tìm. Đó là quyết định instrumentation, không chỉ là quyết định retention.
+An attribute useful for search must appear on the exact span type the team intends to search. That is an instrumentation decision, not merely a retention decision.
 
-Ví dụ:
+Examples:
 
-- `business.flow` trên entry span giúp tìm request theo luồng nghiệp vụ.
-- `payment.provider` trên span thực hiện thanh toán giúp phân biệt provider khi điều tra lỗi.
-- Một thuộc tính phân loại kết quả trên entry span giúp phân biệt request cuối cùng thất bại với request đã retry thành công.
+- `business.flow` on the entry span helps search requests by business flow.
+- `payment.provider` on the span executing payment helps distinguish providers when investigating errors.
+- An outcome classification attribute on the entry span helps distinguish requests that ultimately failed from requests that retried and succeeded.
 
-Không mặc định rằng tag đặt ở root sẽ được sao chép sang mọi span con, hay metadata của span con tự xuất hiện trên root. Kiểm tra dữ liệu thực tế sau instrumentation và các bước xử lý đang áp dụng.
+Do not assume a tag placed on the root is copied to every child span, or that child span metadata automatically appears on the root. Inspect actual data after instrumentation and active processing steps.
 
-Với dữ liệu cần tìm kiếm, xác nhận ba điều:
+For searchable data, verify three things:
 
-1. Key có tồn tại trên span mục tiêu không?
-2. Kiểu và giá trị có đúng với query không?
-3. Span mục tiêu có được index trong dataset muốn sử dụng không?
+1. Does the key exist on the target span?
+2. Do the type and value match the query?
+3. Is the target span indexed in the dataset you intend to use?
 
-Tạo facet không thay cho ba điều đó. Facet hỗ trợ cách tổ chức, hiển thị và phân tích thuộc tính; Datadog không yêu cầu tạo facet chỉ để tìm span bằng thuộc tính hoặc dùng thuộc tính trong retention filter. [Tài liệu Span Tags, Attributes, and Facets](https://docs.datadoghq.com/tracing/trace_explorer/span_tags_attributes/).
+Creating a facet does not substitute for those three checks. Facets aid in organizing, displaying, and analyzing attributes; Datadog does not require creating a facet just to search spans by attribute or use an attribute in a retention filter. [Span Tags, Attributes, and Facets documentation](https://docs.datadoghq.com/tracing/trace_explorer/span_tags_attributes/).
 
-Chọn nhãn phân loại ổn định, có số lượng giá trị được kiểm soát. Không đưa payload thanh toán, số thẻ hoặc thông tin cá nhân vào span chỉ để làm query thuận tiện hơn. Nếu cần nhận diện một lần chạy thử, dùng mã thử nghiệm không mang dữ liệu thật và giới hạn vòng đời của nó.
+Choose stable classification labels with controlled cardinality. Do not put payment payloads, card numbers, or personal data onto spans just to make queries convenient. If needing to identify a test run, use a test ID carrying no real data and limit its lifecycle.
 
-## 10. Xây bộ ca kiểm tra theo giao nhau giữa filter
+## 10. Build a test suite around filter intersections
 
-Đánh giá thứ tự bằng các trường hợp đầu vào cụ thể, không chỉ đọc tên filter. Bảng sau dùng chính sách lỗi trước, chậm sau, mẫu nền cuối:
+Evaluate ordering using concrete input cases, not just by reading filter names. The table below uses an error-first, slow-second, baseline-last policy:
 
-| Ca | Service và môi trường | Trạng thái | Chậm? | Filter phải xử lý trước |
+| Case | Service and environment | Status | Slow? | Filter that must process first |
 | --- | --- | --- | --- | --- |
-| A | Checkout production | Lỗi | Có | Filter lỗi |
-| B | Checkout production | Lỗi | Không | Filter lỗi |
-| C | Checkout production | Thành công | Có | Filter chậm |
-| D | Checkout production | Thành công | Không | Filter mẫu nền |
-| E | Checkout staging | Lỗi | Có | Không khớp ba filter production trong fixture |
-| F | Payments production | Lỗi | Có | Không khớp filter chỉ nhắm checkout |
+| A | Production checkout | Error | Yes | Error filter |
+| B | Production checkout | Error | No | Error filter |
+| C | Production checkout | Success | Yes | Slow filter |
+| D | Production checkout | Success | No | Baseline filter |
+| E | Staging checkout | Error | Yes | Matches none of the three prod filters in fixture |
+| F | Production payments | Error | Yes | Does not match checkout-only filter |
 
-Bổ sung các ca về thuộc tính:
+Additional cases on attributes:
 
-| Ca | Dữ liệu thử | Điều cần phát hiện |
+| Case | Test data | What to detect |
 | --- | --- | --- |
-| G | `payment.provider` chỉ ở span con | Query root kết hợp provider không khớp một span |
-| H | Thuộc tính provider bị thiếu trên một nhánh retry | Query và filter phụ thuộc thuộc tính sẽ thiếu nhánh đó |
-| I | Span được index riêng nhưng trace chưa thuộc dataset trace query | Tìm span được nhưng câu hỏi qua nhiều span có thể không có dữ liệu |
-| J | Span xuất hiện trong Live Search nhưng không còn searchable ở Indexed Data | Cần kiểm tra retention sau khi đã xác nhận ingest |
-| K | Filter ưu tiên bị tắt | Quyền xử lý chuyển sang filter enabled tiếp theo có query khớp |
-| L | Query bao quát được đưa lên đầu | Ca lỗi/chậm có thể bị chặn trước filter chuyên biệt |
+| G | `payment.provider` only on child span | Root query combined with provider matches no single span |
+| H | Provider attribute missing on one retry branch | Queries and filters depending on attribute miss that branch |
+| I | Span indexed individually but trace not in trace query dataset | Span search works yet multi-span questions may have no data |
+| J | Span appears in Live Search but not searchable in Indexed Data | Must inspect retention after confirming ingestion |
+| K | Priority filter disabled | Processing precedence passes to next enabled filter with matching query |
+| L | Broad query moved to the top | Error/slow cases may be intercepted before specialized filters |
 
-Với filter giữ dưới 100%, một request không được tìm thấy chưa chứng minh filter lỗi. Dùng một tập sự kiện đủ lớn để quan sát tỷ lệ, đồng thời dùng các ca giữ 100% có phạm vi nhỏ khi cần kiểm chứng xác định đường đi. Vẫn phải kiểm tra ingestion và nguồn giữ khác trước khi diễn giải kết quả.
+With filters retaining under 100%, one missing request does not prove the filter is broken. Use a large enough event set to observe rates, while using narrowly scoped 100% cases when deterministic path verification is required. Ingestion and other retention sources must still be checked before interpreting results.
 
-## 11. Quy trình thay đổi có thể kiểm chứng
+## 11. Verifiable change workflow
 
-### Bước 1: Ghi nhận cấu hình và nhu cầu tìm kiếm
+### Step 1: Record configuration and search needs
 
-Lưu trong quy trình quản lý cấu hình hiện có tên, định danh filter, query, tỷ lệ, trạng thái và thứ tự thực thi. Ghi hai hoặc ba query đại diện mà người trực sự cố thực sự cần dùng.
+Save in your existing config management process the name, filter identifier, query, rate, state, and execution order. Record two or three representative queries that incident responders genuinely need to run.
 
-Datadog có API quản lý retention filter và thao tác riêng để đổi thứ tự thực thi. Nếu tự động hóa, phải đưa thứ tự vào trạng thái cấu hình cần quản lý; tạo đủ filter chưa chứng minh chúng đang chạy theo đúng thứ tự. [Tài liệu API APM Retention Filters](https://docs.datadoghq.com/api/latest/apm-retention-filters/).
+Datadog has an API for managing retention filters and a separate operation to change execution order. If automating, order must be included in managed configuration state; creating all filters does not prove they are running in the right order. [API APM Retention Filters documentation](https://docs.datadoghq.com/api/latest/apm-retention-filters/).
 
-### Bước 2: Phân tích phần giao nhau
+### Step 2: Analyze intersections
 
-Với mỗi filter định sửa, liệt kê filter phía trên có thể bắt cùng span. Đặc biệt xem các query rất rộng như chỉ có `env:prod`, một service toàn bộ hoặc một wildcard không được giới hạn.
+For each filter you plan to edit, list upper filters that could catch the same span. Especially examine very broad queries such as just `env:prod`, an entire service, or an unconstrained wildcard.
 
-### Bước 3: Tạo dữ liệu mới có kiểm soát
+### Step 3: Generate new controlled data
 
-Phát sinh fixture không chứa dữ liệu thật, đủ phân biệt ca lỗi, chậm, thành công và thuộc tính trên các span khác nhau. Ghi lại thời gian phát sinh cùng trace ID hoặc mã thử nghiệm để tìm lại.
+Generate fixtures containing no real data, sufficient to distinguish error, slow, success, and attributes across different spans. Record generation timestamps along with trace IDs or test IDs for retrieval.
 
-### Bước 4: Kiểm tra đầu vào rồi kiểm tra indexing
+### Step 4: Verify intake then verify indexing
 
-Xác nhận span đã được ingest, xem key thực tế và cấu trúc trace. Sau đó kiểm tra trong nguồn Indexed Data đúng thời gian. Không chỉ mở trace từ một đường dẫn đã biết rồi xem đó là bằng chứng truy vấn thuộc tính thành công.
+Confirm spans were ingested, check actual keys and trace structure. Then check in the Indexed Data source for the right timestamp. Do not merely open a trace from a known link and treat that as proof of a successful attribute query.
 
-### Bước 5: Đối chiếu quyền xử lý và lượng sử dụng
+### Step 5: Reconcile processing precedence and usage
 
-Xem filter nào thực sự index dữ liệu, lượng tăng/giảm có phù hợp với việc chuyển quyền xử lý dự kiến không. Một filter phía dưới về 0 sau khi thêm filter trên là dấu hiệu cần giải thích, kể cả khi tổng lượng index toàn hệ thống vẫn trông bình thường.
+Check which filter actually indexed the data and whether increases/decreases match expected precedence shifts. A lower filter dropping to 0 after adding an upper filter is a sign needing explanation, even if total system-wide indexed volume looks normal.
 
-### Bước 6: Xác nhận sau thay đổi và chuẩn bị khôi phục
+### Step 6: Verify after change and prepare rollback
 
-Dùng trace mới phát sinh sau thời điểm áp dụng. Không kỳ vọng đổi filter sẽ tự index lại lịch sử đã bị bỏ. Giữ bản cấu hình trước đó để có thể trả lại query, tỷ lệ, trạng thái và thứ tự nếu xuất hiện khoảng trống điều tra hoặc lượng sử dụng vượt dự kiến.
+Use new traces generated after the activation timestamp. Do not expect changing a filter to re-index previously dropped history. Keep the prior configuration so query, rate, state, and order can be restored if investigative gaps or unexpected usage spikes appear.
 
-## 12. Đọc số lượng theo đúng đơn vị và mẫu số
+## 12. Read counts in the right units and denominators
 
-Không dùng thay thế lẫn nhau ba đơn vị: span, trace và request nghiệp vụ. Một request checkout có thể tạo hàng chục span; một trace có thể chứa nhiều span khớp cùng query; một luồng nghiệp vụ có thể trải qua nhiều trace nếu có bước bất đồng bộ.
+Do not use three units interchangeably: span, trace, and business request. One checkout request can generate dozens of spans; one trace can contain multiple spans matching the same query; one business flow can span multiple traces if asynchronous steps exist.
 
-Ví dụ hệ thống phát sinh 1.000 request, mỗi request có 20 span. Một thay đổi từ giữ một entry span sang index thêm các span khác của trace có thể tăng số span indexed nhiều lần dù số request điều tra được không tăng tương ứng.
+For example, a system generates 1,000 requests, each with 20 spans. A change from keeping one entry span to indexing additional spans of the trace can multiply indexed span counts severalfold even though investigable request counts did not grow proportionally.
 
-Khi báo cáo, nên ghi rõ:
+When reporting, explicitly write:
 
 ```text
-Khoảng thời gian: 10:00–10:30
-Phạm vi: env:prod, checkout-api
-Đơn vị lưu lượng đầu vào: span đã ingest
-Đơn vị sử dụng retention: span indexed
-Đối tượng điều tra: request checkout lỗi
-Nguồn truy vấn: Indexed Data, đúng query đã thống nhất
-Phiên bản cấu hình filter: bản đã áp dụng trước khi tạo dữ liệu thử
+Time range: 10:00–10:30
+Scope: env:prod, checkout-api
+Input traffic unit: ingested spans
+Retention usage unit: indexed spans
+Investigation target: errored checkout requests
+Query source: Indexed Data, agreed exact query
+Filter config version: revision applied prior to generating test data
 ```
 
-Kết quả indexed ưu tiên lỗi và chậm là một mẫu đã được lựa chọn theo mục đích điều tra. Tỷ lệ lỗi trên mẫu này không tự đại diện cho tỷ lệ lỗi của toàn bộ traffic. Dùng nguồn metrics có mẫu số rõ ràng cho sức khỏe tổng thể, và dùng các span được giữ để tìm nguyên nhân cụ thể.
+Indexed results prioritizing errors and slowness are a selectively sampled dataset for investigative purposes. Error rates on this sample do not automatically represent the error rate of all traffic. Use metrics sources with clear denominators for overall health, and use retained spans to find specific root causes.
 
-## 13. Các dấu hiệu cần điều tra
+## 13. Signals needing investigation
 
-| Dấu hiệu | Giả thuyết nên kiểm tra | Bằng chứng cần lấy |
+| Signal | Hypothesis to check | Evidence to gather |
 | --- | --- | --- |
-| Filter lỗi 100% nhưng ít span lỗi được giữ bởi filter đó | Filter rộng phía trên đã xử lý span | Thứ tự enabled filter và ca giao nhau |
-| Tìm được root, tìm thuộc tính con không thấy | Span con chỉ có trong ngữ cảnh hiển thị hoặc ngoài tập indexed | Span ID, thuộc tính thực tế và nguồn indexing |
-| Query cùng service có kết quả, thêm thuộc tính là mất hết | Thuộc tính không nằm trên span của service đó hoặc giá trị khác | Chi tiết từng span của một trace mẫu |
-| Live Search có dữ liệu, lịch sử không có | Span đã ingest nhưng không được retention chọn | Chế độ truy vấn, khoảng thời gian, cấu hình hiệu lực lúc phát sinh |
-| Thêm facet nhưng vẫn không tìm được | Vấn đề nằm ở dữ liệu, query hoặc indexing | Key/kiểu/giá trị, span mục tiêu và nguồn dữ liệu |
-| Đổi thứ tự làm lượng index tăng | Ngoại lệ giữ cao đã có quyền xử lý trước filter nền | Số span giao nhau và tỷ lệ của hai nhánh |
-| Tìm span thành công nhưng trace query rỗng | Hai cách truy vấn dùng dataset hoặc quan hệ khác nhau | Nguồn trace query và hai span query thành phần |
-| Kết quả khác dashboard hoặc monitor | Sản phẩm đang xét tập span hoặc điều kiện khác | Query đầy đủ, nguồn retention, cửa sổ thời gian |
+| 100% error filter yet few error spans kept by it | Broad filter above processed the spans | Order of enabled filters and intersection cases |
+| Root found, child attribute search returns nothing | Child span only in display context or outside indexed set | Span ID, actual attributes, and indexing source |
+| Service-only query returns results, adding attribute returns empty | Attribute not on that service's span or value differs | Per-span details of a sample trace |
+| Live Search has data, history does not | Span ingested but not selected by retention | Query mode, time range, effective config at generation time |
+| Added facet yet still unsearchable | Issue lies in data, query, or indexing | Key/type/value, target span, and data source |
+| Changing order increased indexed volume | High-keep exception gained precedence over baseline filter | Intersecting span count and rates of both branches |
+| Span search succeeds yet trace query is empty | Both queries use different datasets or relationships | Trace query source and both component span queries |
+| Results differ from dashboard or monitor | Product evaluates a different span set or condition | Full query, retention source, time window |
 
-Đừng sửa đồng thời instrumentation, tỷ lệ ingest và toàn bộ danh sách retention khi chưa có giả thuyết rõ. Thay đổi có phạm vi nhỏ giúp xác định nguyên nhân và giảm công sức khôi phục.
+Do not edit instrumentation, ingestion rates, and the entire retention list simultaneously without a clear hypothesis. Narrowly scoped changes help pinpoint root causes and reduce rollback effort.
 
-## 14. Bài thực hành
+## 14. Lab exercise
 
-Dùng môi trường thử nghiệm để thiết kế ba filter cho checkout: lỗi, chậm và mẫu nền. Chọn một định nghĩa chậm cụ thể cho endpoint thử; đây là ngưỡng của bài tập, không phải ngưỡng phổ quát cho mọi service.
+Use a test environment to design three filters for checkout: error, slow, and baseline sample. Choose a concrete slowness definition for the test endpoint; this is an exercise threshold, not a universal threshold for every service.
 
-Thực hiện theo trình tự:
+Follow this sequence:
 
-1. Vẽ trace qua checkout và payment, ghi thuộc tính trên từng span.
-2. Viết query tìm entry span checkout và query riêng tìm payment error.
-3. Lập bảng các span khớp một, hai hoặc ba filter.
-4. So sánh hai thứ tự: mẫu nền trước và ngoại lệ trước.
-5. Dự đoán filter có quyền xử lý từng ca trước khi quan sát.
-6. Tạo dữ liệu mới, xác nhận ingest, rồi thử query trong nguồn indexed phù hợp.
-7. Mở một trace từ span được tìm thấy và đối chiếu span hiển thị với span searchable.
-8. Nếu tài khoản hỗ trợ, thử câu hỏi qua hai span bằng Trace Queries trên dataset tương ứng.
-9. Ghi lượng sử dụng thay đổi và giải thích theo đơn vị span, thay vì chỉ đếm số trace nhìn thấy.
+1. Diagram the trace through checkout and payment, noting attributes on each span.
+2. Write a query finding the checkout entry span and a separate query finding payment errors.
+3. Tabulate spans matching one, two, or all three filters.
+4. Compare two orderings: baseline-first vs. exceptions-first.
+5. Predict which filter has precedence for each case before observing.
+6. Generate new data, confirm ingestion, then test queries in the appropriate indexed source.
+7. Open a trace from a found span and compare displayed spans with searchable spans.
+8. If the account supports it, test a question across two spans with Trace Queries on the corresponding dataset.
+9. Record usage changes and explain them in span units rather than just counting visible traces.
 
-Bản ghi thực hành cần trả lời được: filter nào quyết định trước, span nào thực sự searchable, thuộc tính của query nằm ở đâu và chi phí indexing tăng vì lý do gì. Khi bốn câu hỏi này có bằng chứng cụ thể, chính sách retention mới trở thành một cấu hình mà nhóm vận hành có thể giải thích và kiểm chứng.
+The lab record must answer: which filter decides first, which spans are truly searchable, where query attributes reside, and why indexing cost increased. When these four questions have concrete evidence, the new retention policy becomes a configuration the operations team can explain and verify.

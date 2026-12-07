@@ -1,262 +1,262 @@
-# Thiết kế dashboard theo câu hỏi vận hành và đối tượng sử dụng
+# Designing Dashboards Around Operational Questions and Target Audiences
 
-Một dashboard hữu ích giúp người xem đưa ra quyết định. Nó cho biết hệ thống đang có vấn đề gì, ảnh hưởng tới đâu và nên mở bằng chứng nào tiếp theo. Số lượng biểu đồ hoặc mức độ đầy của màn hình không tự tạo ra giá trị đó.
+A useful dashboard helps viewers make decisions. It shows what is wrong in the system, where the impact reaches, and which evidence to open next. The number of charts or how crowded the screen looks does not create that value on its own.
 
-Trong Datadog, dashboard có thể kết hợp metrics, logs, traces, trạng thái monitor, SLO và những nguồn phù hợp khác. Thiết kế cần bắt đầu từ người sử dụng và câu hỏi vận hành, sau đó mới chọn dữ liệu, phép tổng hợp và widget.
+In Datadog, dashboards can combine metrics, logs, traces, monitor states, SLOs, and other appropriate sources. Design must start from the user and the operational question, and only then choose the data, aggregations, and widgets.
 
-Bài học dùng dịch vụ Checkout của một cửa hàng demo. Tên metric, vùng, dữ liệu, ngưỡng và bố cục là ví dụ học tập; cần đối chiếu với hợp đồng telemetry của hệ thống khi áp dụng.
+This lesson uses the Checkout service of a demo store. Metric names, regions, data, thresholds, and layouts are learning examples; cross-check them against your system's telemetry contract when applying them in practice.
 
-## 1. Viết quyết định mà dashboard phải hỗ trợ
+## 1. Write the Decision the Dashboard Must Support
 
-Trước khi thêm widget, hoàn thành câu:
-
-```text
-Người xem __________ cần biết __________
-để quyết định __________ trong khoảng thời gian __________.
-```
-
-Ví dụ:
+Before adding a widget, complete this sentence:
 
 ```text
-Người trực Checkout cần biết request có đang thất bại hoặc chậm,
-vùng nào bị ảnh hưởng và điều gì vừa thay đổi,
-để chọn hướng điều tra trong vài phút đầu của sự cố.
+The viewer __________ needs to know __________
+in order to decide __________ within the timeframe __________.
 ```
 
-Câu này cụ thể hơn “dashboard cho Checkout”. Nó giúp chọn ưu tiên và loại bỏ biểu đồ không phục vụ công việc.
+Example:
 
-Một widget nên trả lời ít nhất một câu hỏi có thể nêu thành lời:
+```text
+The Checkout on-call engineer needs to know whether requests are failing or slow,
+which region is affected, and what recently changed,
+in order to choose an investigation direction during the first few minutes of an incident.
+```
 
-- Người dùng có đang gặp lỗi không?
-- Độ trễ tăng từ thời điểm nào?
-- Chỉ một vùng hay toàn bộ dịch vụ bị ảnh hưởng?
-- Có deployment hoặc thay đổi cấu hình gần thời điểm đó không?
-- Dependency nào đóng góp nhiều thời gian?
-- Có đủ năng lực để phục vụ tải hiện tại không?
-- Sau can thiệp, triệu chứng đã phục hồi chưa?
+This statement is more specific than "a dashboard for Checkout." It helps prioritize content and eliminate charts that do not serve the job.
 
-Nếu không giải thích được một widget giúp trả lời câu nào hoặc dẫn tới hành động nào, nên xem lại việc đưa nó vào màn hình chính.
+A widget should answer at least one question that can be stated in plain words:
 
-## 2. Chọn đối tượng sử dụng chính
+- Are users encountering errors?
+- Since when did latency increase?
+- Is only one region or the entire service affected?
+- Was there a deployment or configuration change around that time?
+- Which dependency is contributing the most time?
+- Is there enough capacity to serve the current load?
+- After an intervention, have the symptoms recovered?
 
-Một hệ thống có nhiều người xem nhưng họ không cần cùng một mức chi tiết.
+If you cannot explain which question a widget helps answer or which action it leads to, reconsider placing it on the main screen.
 
-| Người sử dụng | Quyết định cần hỗ trợ | Thời gian thường xem | Mức chi tiết phù hợp |
+## 2. Choose the Primary Audience
+
+A system has multiple viewers, and they do not all need the same level of detail.
+
+| User | Decisions to support | Typical timeframe viewed | Appropriate level of detail |
 | --- | --- | --- | --- |
-| Người trực dịch vụ | Có sự cố, phạm vi nào, điều tra ở đâu? | Hiện tại và trước/sau sự cố | Triệu chứng, vùng, dependency, liên kết trace/log |
-| Owner dịch vụ | Thay đổi có làm dịch vụ tốt hoặc xấu đi? | Giờ, ngày, các lần triển khai | Phân bố latency, lỗi, phiên bản, tải |
-| Đội nền tảng | Có thiếu năng lực hoặc lỗi hạ tầng chung? | Phút đến tuần | Cluster, node, tài nguyên, queue |
-| Người quản lý độ tin cậy | Mục tiêu phục vụ và rủi ro đang thay đổi thế nào? | Tuần, tháng | SLO, error budget, xu hướng và tác động |
-| Người quản lý chi phí | Chi phí đến từ workload nào? | Ngày, kỳ sử dụng | Usage, đơn vị công việc, phân bổ theo owner |
+| Service on-call engineer | Is there an incident, what is the scope, where to investigate? | Current and before/after incident | Symptoms, region, dependencies, trace/log links |
+| Service owner | Did a change make the service better or worse? | Hours, days, deployments | Latency distribution, errors, versions, load |
+| Platform team | Is there a capacity shortage or shared infrastructure failure? | Minutes to weeks | Cluster, nodes, resources, queues |
+| Reliability manager | How are service targets and risk changing? | Weeks, months | SLOs, error budgets, trends, and impact |
+| Cost manager | Which workloads are driving costs? | Days, usage periods | Usage, units of work, attribution by owner |
 
-Bảng là gợi ý về nhu cầu, không quy định rằng một chức danh chỉ được xem một loại dữ liệu.
+This table suggests typical needs; it does not dictate that a job title may only view one kind of data.
 
-### 2.1. Tách màn hình khi câu hỏi và nhịp sử dụng khác nhau
+### 2.1. Split Screens When Questions and Cadences Differ
 
-Người trực cần nhìn một spike trong 15 phút. Người quản lý xu hướng cần so sánh nhiều tuần. Đặt tất cả lên cùng một trang mặc định có thể làm cả hai khó dùng.
+An on-call engineer needs to inspect a spike over 15 minutes. A trend reviewer needs to compare multiple weeks. Putting everything on the same default page can make both hard to use.
 
-Có thể tổ chức:
+You can organize dashboards as follows:
 
 ```text
 Checkout Operations
-  -> tình trạng hiện tại và đường điều tra
+  -> current status and investigation path
 
 Checkout Release Review
-  -> so sánh trước/sau triển khai
+  -> before/after deployment comparison
 
 Checkout Reliability
-  -> SLO, error budget và xu hướng dài hơn
+  -> SLOs, error budgets, and longer-term trends
 
 Platform Capacity
-  -> tài nguyên và giới hạn năng lực
+  -> resources and capacity limits
 ```
 
-Các dashboard liên kết với nhau, dùng cùng định nghĩa metric khi phù hợp. Không cần nhân bản mọi widget trên mọi trang.
+Dashboards can link to each other and share the same metric definitions where appropriate. There is no need to duplicate every widget on every page.
 
-Nếu dùng tab trong một dashboard, đặt tên theo công việc hoặc câu hỏi. Tab chỉ giúp tổ chức; nó không sửa một định nghĩa số liệu chưa rõ.
+If using tabs within a dashboard, name them by task or question. Tabs only help organize layout; they do not fix an unclear metric definition.
 
-### 2.2. Xác định điều người xem đã biết
+### 2.2. Identify What the Viewer Already Knows
 
-Một chuyên gia database hiểu lock wait; người trực toàn nền tảng có thể cần một mô tả ngắn và link runbook. Một mã lỗi nội bộ quen thuộc với tác giả có thể không có ý nghĩa với đội khác.
+A database specialist understands lock waits; a platform-wide on-call engineer may need a brief description and a runbook link. An internal error code familiar to the author may mean nothing to another team.
 
-Dùng tên dễ hiểu, đơn vị rõ và ghi chú ngắn về điều cần làm khi bất thường. Không biến dashboard thành tài liệu dài, nhưng giữ đủ ngữ cảnh để người không tạo nó vẫn sử dụng được.
+Use clear names, explicit units, and short notes on what to do when values are abnormal. Do not turn a dashboard into a long document, but keep enough context so someone who did not build it can still use it.
 
-## 3. Tạo bản mô tả trước khi chọn widget
+## 3. Create a Specification Before Choosing Widgets
 
-Một bản thiết kế ngắn cho bài mẫu:
+A short design spec for the sample scenario:
 
 ```yaml
 title: Checkout Operations
-primary_audience: Người trực Checkout
-purpose: Phát hiện tác động và thu hẹp hướng điều tra
+primary_audience: Checkout on-call engineer
+purpose: Detect impact and narrow the investigation direction
 owner: team-commerce
 default_scope:
   env: prod
   service: checkout
   region: all
-default_timeframe: 30 phút gần nhất
+default_timeframe: Last 30 minutes
 primary_questions:
-  - Có request lỗi hoặc chậm không?
-  - Vùng hoặc endpoint nào bị ảnh hưởng?
-  - Triệu chứng bắt đầu khi nào?
-  - Có thay đổi hoặc dependency liên quan không?
+  - Are requests failing or slow?
+  - Which region or endpoint is affected?
+  - When did the symptoms start?
+  - Are there related changes or dependencies?
 next_actions:
-  - Mở trace cùng phạm vi và thời gian
-  - Mở log lỗi liên quan
-  - Mở runbook của đội
+  - Open traces with the same scope and timeframe
+  - Open related error logs
+  - Open the team's runbook
 ```
 
-Đây là tài liệu thiết kế, không phải schema để import trực tiếp qua Datadog API.
+This is a design document, not a schema to import directly via the Datadog API.
 
-Bổ sung các điều kiện về dữ liệu:
+Add the data conditions:
 
-| Thành phần | Quyết định cần ghi |
+| Component | Decision to record |
 | --- | --- |
-| Request | Đếm request HTTP, giao dịch hay người dùng? |
-| Failure | Status nào hoặc kết quả nghiệp vụ nào được xem là lỗi? |
-| Latency | Đo tại client, gateway, service hay toàn journey? |
-| Scope | Môi trường, service, region, endpoint nào? |
-| Thời gian | Cửa sổ mặc định, timezone, độ trễ dữ liệu |
-| Nguồn | Metric nào, APM stats hay indexed spans/logs? |
-| Thiếu dữ liệu | Hiện unknown/no data hay có trường hợp hợp lệ bằng zero? |
-| Điều tra tiếp | Link đi đâu và cần giữ những bộ lọc nào? |
+| Request | Counting HTTP requests, transactions, or users? |
+| Failure | Which statuses or business outcomes count as errors? |
+| Latency | Measured at the client, gateway, service, or full journey? |
+| Scope | Which environment, service, region, or endpoint? |
+| Time | Default window, timezone, data latency |
+| Source | Which metrics, APM stats, or indexed spans/logs? |
+| Missing data | Show unknown/no data, or are there valid zero cases? |
+| Next investigation | Where do links go and which filters must be preserved? |
 
-Nếu chưa biết “failure” có nghĩa gì, thêm một query `status:error` chưa giải quyết được phần thiết kế.
+If you do not yet know what "failure" means, adding a `status:error` query does not solve the design gap.
 
-## 4. Sắp xếp từ tác động tới bằng chứng
+## 4. Arrange from Impact to Evidence
 
-Một cấu trúc cho người trực:
+A structure for the on-call engineer:
 
 ```text
-1. Phạm vi đang xem và tình trạng dữ liệu
-2. Người dùng/request có bị ảnh hưởng?
-3. Ảnh hưởng tập trung ở đâu?
-4. Triệu chứng thay đổi theo thời gian ra sao?
-5. Có thay đổi hoặc dependency liên quan?
-6. Tài nguyên nào có thể giải thích triệu chứng?
-7. Mở bằng chứng và runbook ở đâu?
+1. Current scope and data status
+2. Are users/requests affected?
+3. Where is the impact concentrated?
+4. How do symptoms change over time?
+5. Are there related changes or dependencies?
+6. Which resources could explain the symptoms?
+7. Where to open evidence and runbooks?
 ```
 
-Không cần bắt đầu bằng CPU chỉ vì đây là metric sẵn có. CPU cao có thể đi cùng tải hợp lệ; lỗi nghiệp vụ có thể xảy ra khi CPU bình thường.
+There is no need to start with CPU just because it is an available metric. High CPU can accompany valid load; business errors can occur while CPU is normal.
 
-Hướng dẫn dashboard của Datadog cũng nhấn mạnh phần tổng quan ưu tiên, nhóm widget có liên quan và tiêu đề/legend dễ đọc. Đây là cơ sở để bố trí thông tin, không phải yêu cầu mọi dashboard phải giống một template. [Datadog dashboard design guidelines](https://datadoghq.dev/integrations-core/guidelines/dashboards/).
+Datadog's dashboard guidelines also emphasize a prioritized overview, grouping related widgets, and readable titles/legends. This is a basis for laying out information, not a requirement that every dashboard look like one template. [Datadog dashboard design guidelines](https://datadoghq.dev/integrations-core/guidelines/dashboards/).
 
-### Bố cục học tập
+### Learning Layout
 
 ```text
 ┌────────────────────────────────────────────────────────────┐
 │ Checkout Operations | env=prod | service=checkout | 30m     │
-│ Owner, phạm vi, định nghĩa lỗi ngắn, runbook                │
+│ Owner, scope, short failure definition, runbook             │
 ├──────────────────┬──────────────────┬──────────────────────┤
 │ Request volume   │ Failure rate     │ Latency p95          │
-│ + xu hướng ngắn  │ + số lỗi/tổng    │ + đơn vị             │
+│ + short trend    │ + errors/total   │ + unit               │
 ├────────────────────────────────────────────────────────────┤
-│ Request / failure / latency theo cùng khoảng thời gian     │
+│ Requests / failures / latency over the same timeframe       │
 ├─────────────────────────────┬──────────────────────────────┤
-│ Bảng region/endpoint        │ Deployment và thay đổi       │
-│ volume, lỗi, tỷ lệ, latency  │ trong phạm vi liên quan      │
-├─────────────────────────────┬──────────────────────────────┤
-│ Dependency latency/errors   │ Capacity và saturation       │
+│ Region/endpoint table       │ Deployments and changes      │
+│ volume, errors, rate, lat.  │ within relevant scope        │
+├─────────────────────────────┴──────────────────────────────┤
+│ Dependency latency/errors   │ Capacity and saturation      │
 ├────────────────────────────────────────────────────────────┤
-│ Link: traces | logs | service detail | runbook | notebook   │
+│ Links: traces | logs | service detail | runbook | notebook  │
 └────────────────────────────────────────────────────────────┘
 ```
 
-Đây là wireframe để thảo luận. Không phải mọi hệ thống cần đúng số ô hoặc cùng kích thước. Nếu dashboard phải xem từ xa trên TV, cần ít chữ và ít series hơn màn hình điều tra trên laptop.
+This is a wireframe for discussion. Not every system needs the exact same number of boxes or sizes. If a dashboard must be viewed from a distance on a TV, it needs less text and fewer series than an investigation screen on a laptop.
 
-## 5. Chuyển câu hỏi thành hợp đồng widget
+## 5. Turn Questions into Widget Contracts
 
-Mỗi widget cần được hiểu như một phép đo có ngữ cảnh.
+Each widget should be understood as a measurement with context.
 
-| Câu hỏi | Widget gợi ý | Dữ liệu cần đúng | Hành động tiếp theo |
+| Question | Suggested widget | Data that must be accurate | Next action |
 | --- | --- | --- | --- |
-| Có tải thực tế không? | Query Value và timeseries | Request count/rate của đúng service | Kiểm tra traffic drop hoặc nguồn dữ liệu |
-| Có lỗi không? | Failure rate cùng số lỗi | Tử số/mẫu số cùng scope | Phân tách theo vùng/endpoint |
-| Có chậm không? | Timeseries latency distribution | Phạm vi latency và percentile | Mở trace chậm/dependency |
-| Ảnh hưởng tập trung ở đâu? | Table theo region/endpoint | Cùng group key, volume đủ ngữ cảnh | Chọn nhóm cần điều tra |
-| Có gì vừa thay đổi? | Event overlay hoặc event list | Đúng service/env/time | So sánh deployment/config |
-| Có thiếu năng lực không? | Resource/queue widgets | Tài nguyên thực sự phục vụ workload | Xem saturation, scaling, dependency |
-| Dữ liệu có mới không? | Freshness/coverage khi có nguồn | Tín hiệu thu thập đáng tin cậy | Điều tra telemetry trước khi kết luận |
+| Is there actual load? | Query Value and timeseries | Request count/rate of the right service | Check traffic drop or data source |
+| Are there errors? | Failure rate alongside error count | Numerator/denominator with same scope | Break down by region/endpoint |
+| Is it slow? | Latency distribution timeseries | Latency scope and percentile | Open slow traces/dependencies |
+| Where is impact concentrated? | Table by region/endpoint | Same group key, volume for context | Select group to investigate |
+| What recently changed? | Event overlay or event list | Matching service/env/time | Compare deployments/configs |
+| Is there a capacity shortage? | Resource/queue widgets | Resources actually serving the workload | Inspect saturation, scaling, dependencies |
+| Is the data fresh? | Freshness/coverage when available | Reliable ingestion signal | Investigate telemetry before concluding |
 
-Datadog cung cấp nhiều widget và nguồn dữ liệu; chọn dạng thể hiện theo câu hỏi. Có thể bắt đầu từ preset rồi chỉnh theo mục đích, thay vì coi mọi widget có sẵn đều phải giữ. [Dashboard widgets](https://docs.datadoghq.com/dashboards/widgets/).
+Datadog provides many widgets and data sources; choose the visualization form based on the question. You can start from a preset and adapt it to the purpose, rather than treating every pre-built widget as mandatory to keep. [Dashboard widgets](https://docs.datadoghq.com/dashboards/widgets/).
 
-### 5.1. Hợp đồng một widget cụ thể
-
-```text
-Tên: Checkout failure rate — selected window
-Câu hỏi: Có bao nhiêu request trong phạm vi bị xem là thất bại?
-Tử số: Số request kết thúc với failure theo hợp đồng ứng dụng
-Mẫu số: Tổng request hợp lệ trong cùng cửa sổ
-Group: theo region khi cần phân tách
-Đơn vị: %
-Thời gian: cửa sổ được ghi trên widget/dashboard
-Thiếu mẫu số: không đủ dữ liệu, không tự coi là 100% thành công
-Điều tra: mở nhóm request lỗi của cùng region/time
-```
-
-Tên metric nội bộ chưa đủ làm tiêu đề. Người xem cần biết con số đại diện cho điều gì.
-
-## 6. Chọn biểu đồ theo thao tác đọc
-
-### 6.1. Query Value cho một số tổng hợp
-
-Query Value có thể hiển thị giá trị cuối hoặc giá trị tổng hợp trên cửa sổ, chẳng hạn avg, sum, max hoặc last theo cấu hình. Nó không mặc định luôn là “ngay lúc này”. [Query Value Widget](https://docs.datadoghq.com/dashboards/widgets/query_value/).
-
-Ví dụ cùng một chuỗi latency có thể tạo ra:
+### 5.1. Contract for a Specific Widget
 
 ```text
-Last: giá trị ở thời điểm cuối có dữ liệu
-Avg: trung bình các điểm theo cấu hình
-Max: đỉnh trong cửa sổ
-Percentile: phân vị theo nguồn/chế độ được hỗ trợ
+Name: Checkout failure rate — selected window
+Question: How many requests in scope are considered failed?
+Numerator: Number of requests ending in failure per the application contract
+Denominator: Total valid requests in the same window
+Group: by region when breakdown is needed
+Unit: %
+Time: window indicated on the widget/dashboard
+Missing denominator: insufficient data; do not assume 100% success
+Investigation: open the failed request group for the same region/time
 ```
 
-Đặt tiêu đề phản ánh phép đọc:
+An internal metric name alone is not enough as a title. Viewers need to know what the number represents.
 
-- “Checkout requests — tổng trong 30 phút”.
-- “Checkout latency p95 — cửa sổ đang chọn”.
-- “Queue depth — giá trị cuối”.
-- “Queue depth — đỉnh trong 1 giờ”.
+## 6. Choose Charts Based on Reading Action
 
-Không dùng cùng một tiêu đề “Queue” cho cả last và max rồi mong người xem tự phân biệt.
+### 6.1. Query Value for a Single Aggregated Number
 
-### 6.2. Timeseries cho diễn biến
+Query Value can display the last value or an aggregated value over the window, such as avg, sum, max, or last depending on configuration. It does not always mean "right now" by default. [Query Value Widget](https://docs.datadoghq.com/dashboards/widgets/query_value/).
 
-Timeseries giúp nhìn thời điểm bắt đầu, xu hướng, đợt tăng ngắn và phục hồi. Datadog có rollup theo thời gian; điểm cuối chưa đủ dữ liệu có thể được hiển thị là partial data. [Timeseries Widget](https://docs.datadoghq.com/dashboards/widgets/timeseries/).
-
-Khi mở rộng từ 15 phút sang 7 ngày, mức chi tiết có thể đổi. Một spike ngắn có thể bị làm mờ bởi tổng hợp. Không diễn giải “không thấy spike ở biểu đồ tuần” là “không từng có spike”.
-
-Giữ trục thời gian của các biểu đồ cần so sánh thẳng hàng. Nếu một widget dùng khung giờ khác, ghi rõ để tránh nhìn nhầm tương quan.
-
-### 6.3. Table để so sánh nhiều nhóm
-
-Table phù hợp khi cần đặt volume, lỗi, tỷ lệ và latency cạnh nhau theo region, endpoint hoặc version.
-
-Trong Datadog, các cột có thể được query độc lập rồi ghép theo group; giới hạn kết quả khác nhau có thể tạo N/A. Cần kiểm tra group key, limit và cột dùng để sắp xếp. [Table Widget](https://docs.datadoghq.com/dashboards/widgets/table/).
-
-Một ô N/A không tự có nghĩa bằng zero. Có thể nhóm đó thiếu dữ liệu ở một query hoặc không nằm trong tập kết quả được lấy.
-
-### 6.4. Top List và heatmap có mục đích riêng
-
-Top List giúp tìm những nhóm đứng đầu theo một đại lượng đã chọn. Nó không chứng minh các nhóm ngoài top đều khỏe.
-
-Heatmap hữu ích khi muốn thấy phân bố và các cụm độ trễ. Một con số p95 có thể che việc phân bố đổi thành hai nhóm rất khác nhau.
-
-Không dùng nhiều series trên một biểu đồ chỉ vì query có thể trả về. Nếu người xem phải dò hàng chục màu, có thể cần table, top N hoặc phân tách dashboard.
-
-## 7. Định nghĩa số liệu trước khi viết query
-
-Giả sử ứng dụng demo phát ba custom metrics:
+For example, the same latency series can produce:
 
 ```text
-shop.checkout.requests    COUNT         request hoàn tất
-shop.checkout.failures    COUNT         request thuộc nhóm failure
-shop.checkout.duration   DISTRIBUTION  duration theo giây
+Last: value at the latest timestamp with data
+Avg: average of points per configuration
+Max: peak within the window
+Percentile: percentile per supported source/mode
 ```
 
-Đây là tên metric do ví dụ tự đặt. Chúng không phải tên metric Datadog tích hợp sẵn.
+Write titles that reflect the reading method:
 
-Tag được thiết kế:
+- "Checkout requests — total in 30m".
+- "Checkout latency p95 — selected window".
+- "Queue depth — last value".
+- "Queue depth — peak in 1h".
+
+Do not use the same title "Queue" for both last and max and expect viewers to tell them apart.
+
+### 6.2. Timeseries for Trends Over Time
+
+Timeseries helps reveal start times, trends, short spikes, and recovery. Datadog performs time rollups; the final point without complete data may be displayed as partial data. [Timeseries Widget](https://docs.datadoghq.com/dashboards/widgets/timeseries/).
+
+When expanding from 15 minutes to 7 days, granularity can change. A short spike may be smoothed out by aggregation. Do not interpret "no spike visible on the weekly chart" as "there was never a spike."
+
+Keep the time axes of charts being compared aligned. If one widget uses a different timeframe, note it explicitly to avoid mistaking correlations.
+
+### 6.3. Table to Compare Multiple Groups
+
+Table fits well when you need to place volume, errors, rate, and latency side by side by region, endpoint, or version.
+
+In Datadog, columns can be queried independently and then joined by group; differing result limits can produce N/A. Check group keys, limits, and the sorting column. [Table Widget](https://docs.datadoghq.com/dashboards/widgets/table/).
+
+An N/A cell does not automatically mean zero. That group may lack data in one query or fall outside the returned result set.
+
+### 6.4. Top List and Heatmap Have Distinct Purposes
+
+Top List helps find the top groups by a selected measure. It does not prove that groups outside the top list are healthy.
+
+Heatmap is useful when you want to see distributions and latency clusters. A single p95 number can hide that a distribution split into two very different clusters.
+
+Do not put many series on one chart just because a query can return them. If viewers have to trace dozens of colors, you may need a table, top N, or separate dashboards.
+
+## 7. Define Metrics Before Writing Queries
+
+Suppose the demo application emits three custom metrics:
+
+```text
+shop.checkout.requests    COUNT         completed requests
+shop.checkout.failures    COUNT         requests in the failure group
+shop.checkout.duration   DISTRIBUTION  duration in seconds
+```
+
+These are custom example metric names. They are not built-in Datadog metrics.
+
+Designed tags:
 
 ```text
 env
@@ -266,223 +266,223 @@ endpoint
 version
 ```
 
-`endpoint` dùng route đã chuẩn hóa, chẳng hạn `/checkout/:id`, thay vì đường dẫn chứa ID của từng đơn. Định danh từng request nên ở trace/log phù hợp.
+`endpoint` uses a normalized route, such as `/checkout/:id`, rather than paths containing individual order IDs. Per-request identifiers belong in traces or logs as appropriate.
 
-### 7.1. COUNT và RATE phải được đọc đúng
+### 7.1. COUNT and RATE Must Be Read Correctly
 
-Ví dụ query cho throughput:
+Example query for throughput:
 
 ```text
 sum:shop.checkout.requests{$env,$service}.as_rate()
 ```
 
-Ví dụ query số lượng theo khoảng tổng hợp:
+Example query for count over the aggregation interval:
 
 ```text
 sum:shop.checkout.requests{$env,$service}.as_count()
 ```
 
-Các modifier `as_count()` và `as_rate()` liên quan cách biểu diễn count/rate theo thời gian; dùng theo metric type và cách gửi dữ liệu thực tế. [Metric Type Modifiers](https://docs.datadoghq.com/metrics/custom_metrics/type_modifiers/).
+The `as_count()` and `as_rate()` modifiers relate to how count/rate are represented over time; use them according to the metric type and how data is actually submitted. [Metric Type Modifiers](https://docs.datadoghq.com/metrics/custom_metrics/type_modifiers/).
 
-Trong Query Value hiển thị tổng request của toàn cửa sổ, còn phải chọn đúng phép tổng hợp thời gian. Một điểm count của một bucket không tự là tổng 30 phút.
+In a Query Value displaying total requests for the entire window, you must also choose the right time aggregation. A single bucket's count is not automatically the 30-minute total.
 
-### 7.2. Tỷ lệ lỗi cần cùng tập request
+### 7.2. Error Rate Needs the Same Request Population
 
-Định nghĩa mong muốn:
+Desired definition:
 
 ```text
-Failure rate trong cửa sổ
-    = 100 × tổng failure requests trong cửa sổ
-            / tổng requests trong cùng cửa sổ
+Failure rate in window
+    = 100 × total failure requests in window
+            / total requests in the same window
 ```
 
-Tử số và mẫu số cần cùng môi trường, service, region, thời gian và quy tắc loại trừ. Nếu tử số chỉ prod nhưng mẫu số gồm staging, tỷ lệ sẽ bị làm thấp sai.
+The numerator and denominator need the same environment, service, region, timeframe, and exclusion rules. If the numerator is prod-only while the denominator includes staging, the rate will be artificially deflated.
 
-Cũng cần thống nhất request bị từ chối hợp lệ, lỗi xác thực, timeout hoặc hủy request có thuộc “failure” đang bảo vệ hay không. Không để định nghĩa thay đổi âm thầm giữa dashboard và SLO.
+You also need to agree on whether legitimately rejected requests, auth errors, timeouts, or canceled requests belong to the "failure" being protected. Do not let definitions drift silently between dashboards and SLOs.
 
-### 7.3. Không lấy trung bình đơn giản của các tỷ lệ
+### 7.3. Do Not Take a Simple Average of Rates
 
-Ví dụ trong cùng cửa sổ:
+Example in the same window:
 
-| Region | Tổng requests | Failures | Failure rate |
+| Region | Total requests | Failures | Failure rate |
 | --- | --- | --- | --- |
-| region-a | 10.000 | 50 | 0,5% |
+| region-a | 10,000 | 50 | 0.5% |
 | region-b | 100 | 20 | 20% |
 
-Tỷ lệ toàn hệ thống:
+System-wide rate:
 
 ```text
-100 × (50 + 20) / (10.000 + 100)
-    ≈ 0,693%
+100 × (50 + 20) / (10,000 + 100)
+    ≈ 0.693%
 ```
 
-Trung bình đơn giản của `0,5%` và `20%` là `10,25%`, không phải tỷ lệ toàn hệ thống.
+The simple average of `0.5%` and `20%` is `10.25%`, not the system-wide rate.
 
-Đồng thời, con số toàn hệ thống khoảng `0,693%` có thể che việc region-b đang lỗi 20%. Vì vậy cần cả tổng quan lẫn phân tách.
+At the same time, the system-wide figure of roughly `0.693%` can hide that region-b is failing at 20%. That is why both overview and breakdown are needed.
 
-Table nên có volume và số lỗi cạnh tỷ lệ. Một nhóm 1/1 lỗi và một nhóm 2.000/10.000 lỗi có cùng nhu cầu xem xét khác nhau tùy tác động, không nên ưu tiên chỉ bằng một con số phần trăm.
+Tables should include volume and error counts alongside the rate. A group with 1/1 error and a group with 2,000/10,000 errors require different scrutiny depending on impact, and should not be prioritized by percentage alone.
 
-### 7.4. Phân vị cần nguồn dữ liệu phù hợp
+### 7.4. Percentiles Need an Appropriate Data Source
 
-Không lấy trung bình p95 của các Pod để gọi là p95 toàn service. Muốn phân vị toàn tập, cần cách thu thập/tổng hợp giữ được phân bố phù hợp.
+Do not average the p95 across Pods and call it the service-wide p95. To compute a population-wide percentile, you need collection and aggregation that preserve the underlying distribution.
 
-Datadog distribution metric hỗ trợ tính percentile trên dữ liệu phân bố khi cấu hình query tương ứng được bật. [Distributions](https://docs.datadoghq.com/metrics/distributions/).
+Datadog distribution metrics support percentile calculation over distributed data when the corresponding query configuration is enabled. [Distributions](https://docs.datadoghq.com/metrics/distributions/).
 
-Với metric duration của ví dụ, một query minh họa:
+With the example duration metric, an illustrative query:
 
 ```text
 p95:shop.checkout.duration{$env,$service}
 ```
 
-Đảm bảo metric thực sự là distribution và có hỗ trợ percentile cần dùng. Không đổi một gauge trung bình thành p95 chỉ bằng cách đổi chữ trên tiêu đề.
+Ensure the metric is genuinely a distribution and supports the needed percentile. Do not turn an average gauge into a p95 simply by changing the text in the title.
 
-## 8. Giữ ngữ nghĩa thời gian nhất quán
+## 8. Keep Time Semantics Consistent
 
-Một dashboard có ít nhất bốn lớp thời gian cần hiểu:
+A dashboard has at least four time layers to understand:
 
-| Lớp | Câu hỏi |
+| Layer | Question |
 | --- | --- |
-| Khoảng xem | Đang xem 30 phút, 24 giờ hay một khoảng cố định? |
-| Bucket/rollup | Mỗi điểm biểu diễn khoảng bao lâu? |
-| Tổng hợp widget | Con số lớn là last, sum, avg, max hay percentile? |
-| Độ mới dữ liệu | Dữ liệu mới nhất thực sự tới khi nào? |
+| Viewing range | Looking at 30 minutes, 24 hours, or a fixed range? |
+| Bucket/rollup | How long an interval does each point represent? |
+| Widget aggregation | Is the big number last, sum, avg, max, or percentile? |
+| Data freshness | Up to what time does the latest data actually exist? |
 
-Bản thân tốc độ refresh giao diện không chứng minh dữ liệu bên dưới mới ở cùng nhịp. Datadog thay refresh rate theo timeframe và kiểu chia sẻ. [Dashboard refresh rate](https://docs.datadoghq.com/dashboards/#refresh-rate).
+UI refresh speed alone does not prove the underlying data updates at the same cadence. Datadog varies refresh rates by timeframe and sharing mode. [Dashboard refresh rate](https://docs.datadoghq.com/dashboards/#refresh-rate).
 
-### 8.1. Global time và thời gian riêng của widget
+### 8.1. Global Time vs. Widget-Specific Time
 
-Ví dụ dashboard vận hành dùng 30 phút gần nhất, trong khi widget SLO cố định 30 ngày. Điều đó có thể hữu ích nếu ghi rõ:
-
-```text
-SLO availability — 30 ngày
-Request failure rate — cửa sổ dashboard
-```
-
-Không để hai widget trông như cùng thời gian rồi so trực tiếp chúng.
-
-Khi điều tra một sự cố, chọn khoảng cố định bao trùm trước, trong và sau sự cố. Nếu vẫn để “last 30 minutes” trong lúc viết báo cáo, nội dung biểu đồ sẽ tiếp tục trượt theo thời gian.
-
-### 8.2. Timezone và mốc thay đổi
-
-Ghi rõ timezone khi phối hợp nhiều đội hoặc lưu bằng chứng:
+For example, an operations dashboard uses the last 30 minutes while an SLO widget is fixed to 30 days. This can be helpful if stated clearly:
 
 ```text
-09:20 UTC+7: bắt đầu tăng lỗi
-09:16 UTC+7: deployment candidate
-09:28 UTC+7: can thiệp
+SLO availability — 30 days
+Request failure rate — dashboard window
 ```
 
-Các mốc trên là dữ liệu giả định. Việc deployment xảy ra trước lỗi tạo một giả thuyết cần điều tra, chưa tự chứng minh nguyên nhân.
+Do not make two widgets look like they share the same timeframe and compare them directly.
 
-Nếu dùng so sánh cùng giờ hôm trước hoặc tuần trước, xem tính tương đồng của traffic, ngày làm việc và khung thời gian. Một ngày nghỉ có thể không phải đường cơ sở phù hợp.
+When investigating an incident, select a fixed range covering before, during, and after the incident. If you leave it on "last 30 minutes" while writing a report, the chart contents will keep sliding over time.
 
-### 8.3. Trạng thái hiện tại khác lịch sử cửa sổ
+### 8.2. Timezones and Change Timestamps
 
-Một Query Value `last` có thể đã bình thường sau khi phục hồi, trong khi failure rate tổng 30 phút vẫn cao. Hai số không mâu thuẫn nếu có tên và thời gian rõ.
-
-Ngược lại, một số trung bình 24 giờ tốt có thể che một sự cố đang diễn ra trong vài phút gần nhất. Chọn default time theo quyết định của người sử dụng.
-
-## 9. Template variables phải áp dụng đúng widget và đúng nguồn
-
-Datadog template variables cho phép lọc hoặc nhóm widget động, đặt giá trị mặc định và lưu saved view. Khi thêm biến, chọn các widget được áp dụng. [Template Variables](https://docs.datadoghq.com/dashboards/template_variables/).
-
-Bộ biến tối thiểu cho bài mẫu:
+State the timezone explicitly when coordinating across teams or saving evidence:
 
 ```text
-env      -> mặc định prod
-service  -> mặc định checkout
-region   -> mặc định tất cả vùng cần quan sát
+09:20 UTC+7: errors started rising
+09:16 UTC+7: candidate deployment
+09:28 UTC+7: intervention
 ```
 
-Không thêm mọi tag vào header. Mỗi biến cần phục vụ một thao tác thường dùng hoặc thu hẹp phạm vi quan trọng.
+These timestamps are hypothetical data. A deployment occurring before errors creates a hypothesis to investigate; it does not prove causality on its own.
 
-### 9.1. Đổi bộ lọc chưa chắc mọi widget đã đổi
+If comparing against the same hour yesterday or last week, consider similarity in traffic, workdays, and timeframes. A holiday may not be an appropriate baseline.
 
-Một dashboard có thể chứa:
+### 8.3. Current State Differs from Window History
 
-- Metric dùng tag `service`.
-- Logs dùng cùng tên service.
-- Events được gắn tag chưa đầy đủ.
-- Metric cluster không có tag service.
-- Widget dùng timeframe hoặc query cố định.
+A `last` Query Value may already be normal after recovery while the 30-minute total failure rate remains high. The two numbers do not contradict each other if names and timeframes are clear.
 
-Khi đổi `service`, phải biết widget nào đổi và widget nào giữ ngữ cảnh chung. Nếu tài nguyên cluster là nền chung của nhiều dịch vụ, có thể giữ widget đó nhưng ghi rõ phạm vi.
+Conversely, a good 24-hour average can mask an ongoing incident in the last few minutes. Choose the default timeframe according to the user's decision.
 
-Không ép một filter không có trong nguồn rồi để widget trống mà không giải thích. Cũng không để một widget vẫn xem toàn bộ production trong khi tiêu đề khiến người xem tưởng nó chỉ còn Checkout.
+## 9. Template Variables Must Apply to the Right Widgets and Sources
 
-### 9.2. Biến và giá trị biến
+Datadog template variables allow dynamic widget filtering or grouping, setting default values, and saving views. When adding a variable, select the widgets it applies to. [Template Variables](https://docs.datadoghq.com/dashboards/template_variables/).
 
-Trong query metric, biến như `$env` có thể áp dụng tag đã chọn. Khi cần riêng phần value cho một trường khác, dùng cú pháp phù hợp như `$env.value` theo nguồn và chức năng.
+Minimal variable set for the sample lesson:
 
-Với nhiều nguồn, kiểm tra bằng preview và một tập dữ liệu đã biết. Đừng suy rằng cùng tên biến sẽ tự chuyển mọi schema và tag của mọi sản phẩm.
+```text
+env      -> default prod
+service  -> default checkout
+region   -> default all regions to observe
+```
 
-### 9.3. Wildcard là phạm vi thật
+Do not put every tag into the header. Each variable should serve a frequent action or narrow an important scope.
 
-Giá trị `*` thường mở rộng phạm vi xem. Nếu người trực quên đang xem mọi service hoặc mọi môi trường, có thể đọc một con số tổng không liên quan tới incident.
+### 9.1. Changing a Filter May Not Change Every Widget
 
-Mô tả ở đầu dashboard nên thể hiện phạm vi đang chọn. Saved view có thể giúp mở nhanh một góc nhìn thường dùng, nhưng vẫn cần kiểm tra filter khi chuyển sang điều tra khác.
+A dashboard may contain:
 
-Template variable là công cụ truy vấn, không phải ranh giới bảo mật. Không dùng dropdown chỉ có vài giá trị như bằng chứng rằng người xem không truy cập được dữ liệu khác.
+- Metrics using the `service` tag.
+- Logs using the same service name.
+- Events with incomplete tags.
+- Cluster metrics without a service tag.
+- Widgets with a fixed timeframe or query.
 
-## 10. Kết hợp metrics, logs, traces và thay đổi
+When changing `service`, know which widgets update and which keep a shared context. If cluster resources are shared across multiple services, you can keep that widget while explicitly noting its scope.
 
-### 10.1. Mỗi nguồn cung cấp một loại bằng chứng
+Do not force a filter that does not exist in a source and leave the widget blank without explanation. Nor should a widget keep viewing all of production while its title leads viewers to believe it only shows Checkout.
 
-| Nguồn | Giá trị chính cho dashboard vận hành |
+### 9.2. Variable vs. Variable Value
+
+In metric queries, a variable like `$env` can apply the selected tag. When you need only the value portion for another field, use the appropriate syntax such as `$env.value` depending on the source and feature.
+
+Across multiple sources, test using preview and a known dataset. Do not assume the same variable name automatically translates across every product schema and tag.
+
+### 9.3. Wildcards Are Real Scope
+
+The `*` value usually expands the viewing scope. If an on-call engineer forgets they are looking at all services or all environments, they may read an aggregate number unrelated to the incident.
+
+The header description of the dashboard should reflect the selected scope. Saved views help quickly open a common perspective, but still verify filters when switching to another investigation.
+
+Template variables are a querying tool, not a security boundary. Do not treat a dropdown with only a few values as proof that viewers cannot access other data.
+
+## 10. Combine Metrics, Logs, Traces, and Changes
+
+### 10.1. Each Source Provides a Different Type of Evidence
+
+| Source | Primary value for an operations dashboard |
 | --- | --- |
-| Metrics | Xu hướng và phép tổng hợp theo định nghĩa đã thiết kế |
-| APM | Request, dependency và cấu trúc thực thi |
-| Logs | Chi tiết sự kiện, lỗi và ngữ cảnh |
-| RUM | Trải nghiệm phía người dùng thật theo phạm vi thu thập |
-| Synthetic | Hành trình kiểm tra từ vị trí và cấu hình xác định |
-| SLO | Mục tiêu phục vụ cùng ngân sách lỗi theo định nghĩa |
-| Events | Deployment, cấu hình, thay đổi hạ tầng hoặc mốc vận hành |
+| Metrics | Trends and aggregations per designed definitions |
+| APM | Requests, dependencies, and execution structure |
+| Logs | Event details, errors, and context |
+| RUM | Real user experience within collection scope |
+| Synthetic | Test journeys from defined locations and configurations |
+| SLO | Service targets with error budgets per definition |
+| Events | Deployments, configs, infrastructure changes, or operational milestones |
 
-Không bắt mọi nguồn phải trả cùng một count. Nếu log bị lọc hoặc indexed traces chỉ giữ một tập request, số bản ghi nhìn thấy có thể khác metric request toàn tập.
+Do not require every source to return the same count. If logs are filtered or indexed traces only retain a subset of requests, visible record counts can differ from full-population request metrics.
 
-Trước khi ghép một tỷ lệ từ hai nguồn, kiểm tra chúng có cùng đơn vị, phạm vi, sampling, retention và định nghĩa hay không. Có thể đặt hai nguồn cạnh nhau để điều tra, nhưng phép chia cần một quan hệ dữ liệu hợp lệ.
+Before combining a ratio from two sources, check whether they share the same units, scope, sampling, retention, and definitions. You can place two sources side by side for investigation, but division requires a valid data relationship.
 
-### 10.2. Overlay giúp đặt giả thuyết
+### 10.2. Overlays Help Form Hypotheses
 
-Timeseries có thể dùng event overlay để đặt mốc thay đổi cạnh tín hiệu vận hành. [Timeseries event overlay](https://docs.datadoghq.com/dashboards/widgets/timeseries/#event-overlay).
+Timeseries can use event overlays to place change timestamps alongside operational signals. [Timeseries event overlay](https://docs.datadoghq.com/dashboards/widgets/timeseries/#event-overlay).
 
-Ví dụ lỗi tăng sau deployment v42:
+Example of errors rising after deployment v42:
 
 ```text
-Quan sát:
-  failure rate tăng sau mốc deployment.
+Observation:
+  failure rate increased after the deployment marker.
 
-Giả thuyết:
-  v42 hoặc thay đổi đi kèm có thể liên quan.
+Hypothesis:
+  v42 or an accompanying change may be involved.
 
-Cần thêm:
-  phân tách version, region, endpoint;
-  trace/log lỗi;
-  thay đổi dependency;
-  diễn biến sau can thiệp.
+Still needed:
+  breakdown by version, region, endpoint;
+  error traces/logs;
+  dependency changes;
+  behavior after intervention.
 ```
 
-Không đổi tiêu đề biểu đồ thành “Deployment gây lỗi” chỉ từ vị trí hai mốc.
+Do not rename the chart title to "Deployment caused errors" solely from the proximity of two markers.
 
-### 10.3. Logs trên dashboard cần vừa đủ
+### 10.3. Keep Logs on Dashboards Sufficiently Focused
 
-Một log stream lỗi có thể hỗ trợ nhìn nhanh dấu hiệu. Tuy nhiên, một vùng log lớn không có filter hoặc grouping có thể cuốn trôi thông tin quan trọng và chiếm màn hình.
+An error log stream can assist with a quick glance at symptoms. However, a large unfiltered or ungrouped log pane can wash away important details and dominate the screen.
 
-Dùng dashboard để thấy mẫu lỗi hoặc một số trường cần thiết, sau đó mở Log Explorer để phân tích sâu hơn. Không cần sao chép mọi chi tiết điều tra lên màn hình tổng quan.
+Use the dashboard to spot error patterns or a few essential fields, then open Log Explorer for deeper analysis. You do not need to duplicate every investigation detail onto the overview screen.
 
-## 11. Thiết kế đường đi từ widget tới hành động
+## 11. Design Paths from Widgets to Action
 
-Một dashboard vận hành nên có đường điều tra:
+An operations dashboard should have an investigation path:
 
 ```mermaid
 flowchart TD
-    O["Tổng quan Checkout"]
-    G["Region/endpoint bị ảnh hưởng"]
-    T["Trace và dependency liên quan"]
-    L["Log lỗi trong cùng phạm vi"]
-    I["Hạ tầng phục vụ workload"]
-    R["Runbook và owner"]
-    N["Notebook lưu điều tra"]
+    O["Checkout Overview"]
+    G["Affected region/endpoint"]
+    T["Related traces and dependencies"]
+    L["Error logs in the same scope"]
+    I["Infrastructure serving the workload"]
+    R["Runbook and owner"]
+    N["Notebook capturing investigation"]
 
     O --> G
     G --> T
@@ -493,295 +493,295 @@ flowchart TD
     L --> N
 ```
 
-Datadog context links nối widget tới các trang liên quan và có thể mang filter, nhóm được chọn và thời gian theo kiểu widget. [Context Links](https://docs.datadoghq.com/dashboards/guide/context-links/).
+Datadog context links connect widgets to related pages and can carry filters, selected groups, and timeframes depending on the widget type. [Context Links](https://docs.datadoghq.com/dashboards/guide/context-links/).
 
-Khi kiểm tra link, xác nhận:
+When testing links, verify:
 
-- Đúng môi trường và service.
-- Đúng region/endpoint được chọn.
-- Đúng khoảng thời gian cần điều tra.
-- Không mất một filter quan trọng.
-- Người sử dụng thực tế có quyền mở đích.
-- Có dữ liệu tại đích hoặc biết giới hạn retention/sampling.
+- Correct environment and service.
+- Correct selected region/endpoint.
+- Correct timeframe to investigate.
+- No critical filter is dropped.
+- Intended users actually have permission to open the target.
+- Data exists at the target, or retention/sampling limits are known.
 
-Đối với timeseries, link từ một điểm có thể chỉ tập trung vào bucket thời gian đó. Nếu cần thêm bối cảnh trước/sau, mở rộng cửa sổ có chủ đích.
+For timeseries, linking from a single point may focus only on that time bucket. If you need before/after context, widen the window intentionally.
 
-Không dùng một URL trang chủ chung thay cho mọi link. Người trực không nên phải gõ lại toàn bộ scope sau mỗi lần chuyển màn hình.
+Do not use a generic homepage URL for every link. On-call engineers should not have to re-type the entire scope after every screen switch.
 
-### Ghi chú hành động ngắn
+### Short Action Notes
 
-Một note cạnh bảng vùng có thể là:
+A note next to the region table might say:
 
 ```text
-Ưu tiên nhóm có số failure đáng kể hoặc tác động quan trọng.
-Chọn region/endpoint rồi mở traces và logs cùng thời gian.
-Nếu không có dữ liệu mới, kiểm tra telemetry trước khi kết luận đã phục hồi.
+Prioritize groups with significant failure counts or major impact.
+Select the region/endpoint, then open traces and logs for the same timeframe.
+If there is no recent data, check telemetry before concluding recovery.
 ```
 
-Note hướng dẫn cách đọc và bước tiếp theo, không thay thế runbook đầy đủ.
+Notes guide reading and next steps; they do not replace a full runbook.
 
-## 12. Phân biệt dashboard, monitor và Notebook
+## 12. Distinguish Dashboards, Monitors, and Notebooks
 
-### 12.1. Dashboard để nhìn và điều tra
+### 12.1. Dashboards Are for Visibility and Investigation
 
-Dashboard giúp khám phá dữ liệu, đổi scope và quan sát mối quan hệ. Màu đỏ của một widget theo conditional formatting chưa tự tạo một thông báo trực vận hành.
+Dashboards help explore data, change scopes, and observe relationships. A widget turning red via conditional formatting does not automatically create an on-call operational alert.
 
-### 12.2. Monitor để đánh giá và thông báo theo quy tắc
+### 12.2. Monitors Evaluate and Notify by Rules
 
-Monitor có cửa sổ, grouping, điều kiện No Data, thời gian đánh giá và chính sách thông báo riêng. Không mặc định một đường biểu đồ vượt màu sẽ tương đương monitor đang Alert.
+Monitors have their own evaluation windows, grouping, No Data conditions, evaluation schedules, and notification policies. Do not assume a chart line crossing a color threshold is equivalent to a monitor being in Alert.
 
-Nếu dashboard và monitor dùng cùng một khái niệm, giữ định nghĩa nhất quán và ghi rõ khác biệt thời gian hoặc phép tổng hợp. Khi hai nơi có kết quả khác, kiểm tra query và phạm vi trước khi kết luận một bên sai.
+If a dashboard and a monitor share a concept, keep definitions consistent and note differences in timeframe or aggregation. When the two show different results, inspect queries and scopes before assuming one side is wrong.
 
-### 12.3. Notebook để giữ lập luận và bằng chứng
+### 12.3. Notebooks Capture Reasoning and Evidence
 
-Datadog Notebook kết hợp nội dung văn bản với đồ thị, phù hợp điều tra, runbook và postmortem. Có thể dùng thời gian chung hoặc thời gian cục bộ cho graph. [Notebooks](https://docs.datadoghq.com/notebooks/).
+Datadog Notebooks combine narrative text with graphs, making them suitable for investigations, runbooks, and postmortems. Graphs can use global time or local time. [Notebooks](https://docs.datadoghq.com/notebooks/).
 
-Ví dụ khi incident xảy ra:
+Example during an incident:
 
 ```text
 Dashboard:
-  phát hiện region-b có lỗi.
+  detected errors in region-b.
 
 Notebook:
-  ghi mốc sự cố, scope, giả thuyết,
-  graph với thời gian cố định,
-  link trace/log và kết quả can thiệp.
+  records incident timeline, scope, hypotheses,
+  graphs with fixed timeframes,
+  trace/log links, and intervention results.
 ```
 
-Một dashboard live thay đổi theo thời gian không tự lưu đầy đủ câu chuyện điều tra. Nếu cần bằng chứng cho postmortem, giữ mốc thời gian, query, filter và kết luận có thể kiểm tra lại.
+A live dashboard that shifts over time does not preserve the full investigation story on its own. When evidence is needed for a postmortem, keep timestamps, queries, filters, and verifiable conclusions.
 
-Notebook cũng không tự bảo đảm nội dung graph bất biến mãi mãi. Retention và dữ liệu nguồn vẫn ảnh hưởng việc mở lại; cần chuẩn bị bằng chứng theo quy trình của đội.
+Nor does a Notebook guarantee graph contents remain immutable forever. Retention and source data still affect reopening; prepare evidence according to your team's process.
 
-## 13. Thiết kế màu sắc, trục và tiêu đề để tránh hiểu sai
+## 13. Design Colors, Axes, and Titles to Prevent Misreading
 
-### 13.1. Màu phải có ý nghĩa ổn định
+### 13.1. Colors Must Have Consistent Meaning
 
-Nếu đỏ biểu thị tình trạng cần chú ý, không dùng đỏ ngẫu nhiên cho một service bình thường ở biểu đồ khác mà không có legend.
+If red indicates a state requiring attention, do not randomly use red for a normal service in another chart without a legend.
 
-Không chỉ dựa vào màu. Hiển thị tên, giá trị, đơn vị và trạng thái hoặc ngưỡng khi cần. Người xem có thể dùng màn hình khác, chế độ sáng/tối hoặc gặp khó khăn khi phân biệt màu.
+Do not rely solely on color. Display names, values, units, and states or thresholds where needed. Viewers may use different screens, light/dark modes, or have color vision deficiencies.
 
-Một biểu đồ nhiều service có thể dùng màu nhất quán theo nhóm. Conditional formatting lại dùng màu theo trạng thái. Hai mục đích nên được hiểu rõ.
+A multi-service chart may use consistent colors by group. Conditional formatting uses color by status. Keep these two purposes distinct.
 
-### 13.2. Ngưỡng cần gắn với đại lượng đang hiển thị
+### 13.2. Thresholds Must Match the Displayed Quantity
 
-Ngưỡng của failure rate không tự là ngưỡng của số failure. Ngưỡng trên giá trị raw cũng có thể khác con số đã autoformat.
+A failure rate threshold is not automatically a failure count threshold. A threshold on raw values can also differ from autoformatted numbers.
 
-Ví dụ metric latency lưu theo giây:
+For example, a latency metric stored in seconds:
 
 ```text
-Raw value: 0,5 giây
-Hiển thị:  500 ms
+Raw value: 0.5 seconds
+Displayed: 500 ms
 ```
 
-Quy tắc conditional formatting cần theo đơn vị mà tính năng yêu cầu; Datadog Query Value dùng raw value cho quy tắc này. [Query Value visual formatting rules](https://docs.datadoghq.com/dashboards/widgets/query_value/#visual-formatting-rules).
+Conditional formatting rules must follow the unit required by the feature; Datadog Query Value uses the raw value for these rules. [Query Value visual formatting rules](https://docs.datadoghq.com/dashboards/widgets/query_value/#visual-formatting-rules).
 
-Nếu nhập `500` khi raw unit là giây, widget có thể tô màu sai nghiêm trọng.
+Entering `500` when the raw unit is seconds can cause severely wrong coloring.
 
-### 13.3. Trục không được tạo tương quan giả
+### 13.3. Axes Must Not Create False Correlations
 
-Đặt CPU phần trăm và latency mili giây trên cùng trục có thể khó hiểu. Dùng panel riêng hoặc trục/đơn vị được ghi rõ.
+Placing CPU percentage and latency in milliseconds on the same axis can be confusing. Use separate panels or clearly labeled axes/units.
 
-Autoscale cũng có thể làm một thay đổi nhỏ trông rất lớn khi trục Y bị cắt hẹp. Với so sánh nhiều panel, xem chúng có dùng cùng thang hay không.
+Autoscaling can also make a small change look huge when the Y-axis is tightly cropped. When comparing multiple panels, check whether they use the same scale.
 
-Không cần cố định mọi trục từ zero trong mọi tình huống. Quan trọng là người đọc hiểu thang đo và không dùng khác biệt hình ảnh làm bằng chứng định lượng sai.
+You do not need to force every axis to start at zero in all situations. What matters is that readers understand the scale and do not use visual differences as false quantitative proof.
 
-### 13.4. Tiêu đề nên chứa phép đọc
+### 13.4. Titles Should Include the Reading Method
 
-Ví dụ tốt hơn tên metric thô:
+Examples better than raw metric names:
 
 ```text
 Checkout requests — req/s
-Checkout failures — số trong cửa sổ
-Checkout failure rate — % request
+Checkout failures — count in window
+Checkout failure rate — % of requests
 Checkout latency p95 — ms
 Payment dependency latency — p95
 Queue depth — last value
 ```
 
-Nếu một widget cố định 30 ngày hoặc chỉ xem một vùng, đưa thông tin đó vào tên hoặc mô tả. Không buộc người xem phải mở editor mới biết con số nói gì.
+If a widget is fixed to 30 days or watches only one region, put that into the title or description. Do not force viewers to open the editor just to know what a number says.
 
-## 14. Đọc zero, No Data và dữ liệu cũ khác nhau
+## 14. Read Zero, No Data, and Stale Data Differently
 
-| Trạng thái | Có thể có nghĩa | Không nên tự kết luận |
+| State | Possible meaning | Should not automatically conclude |
 | --- | --- | --- |
-| Zero đo được | Có nguồn báo cáo giá trị bằng không | Hệ thống khỏe trong mọi chiều |
-| No Data | Không có dữ liệu trong phạm vi/query | Không có request lỗi |
-| N/A trong bảng | Query/cột không có nhóm tương ứng | Giá trị của nhóm bằng zero |
-| Điểm cuối cũ | Nguồn ngừng gửi hoặc dữ liệu đến chậm | Trạng thái hiện tại giống điểm cũ |
-| Partial bucket | Khoảng tổng hợp chưa hoàn tất | Traffic vừa giảm theo đúng phần nhìn thấy |
+| Measured zero | Source reported a value of zero | System is healthy in every dimension |
+| No Data | No data in scope/query | There are zero failed requests |
+| N/A in table | Query/column lacks the matching group | The group's value is zero |
+| Stale last point | Source stopped sending or data is delayed | Current state matches the stale point |
+| Partial bucket | Aggregation interval is incomplete | Traffic dropped exactly as shown |
 
-Ví dụ request volume biến mất và failure rate không có điểm mới. Không nên ghi “0% failure — healthy”. Có thể ứng dụng không nhận traffic, telemetry bị mất hoặc scope sai.
+For example, request volume disappears and failure rate has no new points. Do not label it "0% failure — healthy." The application may receive no traffic, telemetry may be dropped, or the scope may be wrong.
 
-Một nguồn failure count chỉ phát khi có lỗi có hành vi khác nguồn phát zero đều đặn khi không có lỗi. Hãy hiểu hợp đồng emit dữ liệu trước khi điền zero vào khoảng trống.
+A failure count source that emits only when errors occur behaves differently from one that emits zeros steadily when there are no errors. Understand the emission contract before filling gaps with zeros.
 
-Nếu áp dụng interpolation hoặc default zero, ghi lý do và kiểm chứng hậu quả. Việc biến mọi khoảng trống thành zero có thể làm dashboard đẹp hơn nhưng mất tín hiệu thu thập bị gián đoạn.
+If applying interpolation or default zero, document the reason and verify the consequences. Turning every gap into zero may make a dashboard look nicer while hiding collection interruptions.
 
-Có thể thêm thông tin freshness/coverage nếu hệ thống có nguồn phù hợp. Đừng tạo một nhãn “data fresh” cố định không dựa trên phép đo.
+You can add freshness/coverage info if the system has a suitable source. Do not put a static "data fresh" label that is not backed by measurement.
 
-## 15. Kiểm chứng thiết kế bằng tình huống vận hành
+## 15. Validate the Design with Operational Scenarios
 
-Kiểm tra dashboard theo công việc người xem phải làm, không chỉ theo việc widget có render.
+Test the dashboard against the tasks viewers must perform, not just whether widgets render.
 
-### Tình huống A: Lỗi chỉ ở một region
+### Scenario A: Errors in Only One Region
 
-Dữ liệu mẫu có region-b failure rate 20%, vùng khác thấp hơn.
+Sample data has region-b failure rate at 20%, other regions lower.
 
-Cần xác nhận người trực:
+Verify the on-call engineer can:
 
-1. Thấy dấu hiệu tác động từ trang đầu.
-2. Tìm được region-b.
-3. Thấy số request/số lỗi cạnh tỷ lệ.
-4. Mở trace/log đúng region và thời gian.
-5. Không bị một số trung bình toàn hệ thống che mất phạm vi nhỏ.
+1. Spot signs of impact from the top page.
+2. Locate region-b.
+3. See request counts/error counts next to the rate.
+4. Open traces/logs for the exact region and time.
+5. Not have the small scope masked by a system-wide average.
 
-### Tình huống B: Vừa phục hồi sau sự cố
+### Scenario B: Just Recovered from an Incident
 
-Last value đã bình thường nhưng cửa sổ 30 phút còn lỗi.
+The last value is normal, but the 30-minute window still contains errors.
 
-Cần xác nhận người xem phân biệt hiện tại và lịch sử, mở được biểu đồ diễn biến và không coi hai số là mâu thuẫn.
+Verify viewers distinguish current vs. historical, can open the trend chart, and do not view the two numbers as contradictory.
 
-### Tình huống C: Không còn dữ liệu
+### Scenario C: No More Data
 
-Chọn một scope không có dữ liệu hoặc dùng môi trường học tập đã ngừng phát metric.
+Select a scope without data or use a learning environment that stopped emitting metrics.
 
-Cần xác nhận dashboard hiển thị thiếu dữ liệu có thể nhận biết, không tự tô xanh mọi ô.
+Verify the dashboard visibly indicates missing data rather than turning every tile green.
 
-### Tình huống D: Một widget bỏ sót filter
+### Scenario D: A Widget Missed a Filter
 
-Đổi từ prod sang staging.
+Switch from prod to staging.
 
-Cần kiểm tra từng nhóm widget, đặc biệt events, logs và metric tài nguyên chung. Nếu một panel giữ toàn cluster, nó phải thể hiện đúng phạm vi.
+Check each widget group, especially events, logs, and shared resource metrics. If a panel stays cluster-wide, it must state its scope accurately.
 
-### Tình huống E: Người khác dùng dashboard
+### Scenario E: Someone Else Uses the Dashboard
 
-Nhờ một người không tạo dashboard thực hiện một nhiệm vụ:
+Ask someone who did not build the dashboard to complete a task:
 
 ```text
-Xác định region có vấn đề trong khoảng 09:15–09:30,
-nêu bằng chứng và mở một request lỗi liên quan.
+Identify the region with issues during 09:15–09:30,
+cite evidence, and open a related failed request.
 ```
 
-Quan sát chỗ họ phải hỏi lại, hiểu sai đơn vị hoặc mất filter. Đó là dữ liệu để sửa thiết kế.
+Observe where they have to ask questions, misread units, or lose filters. That is data for improving the design.
 
-Không đặt một ngưỡng thời gian sử dụng tùy ý rồi coi nó là tiêu chuẩn chung. Mục tiêu là giảm thao tác và tăng khả năng ra quyết định đúng trong bối cảnh của đội.
+Do not set an arbitrary time-to-complete threshold and treat it as a universal standard. The goal is to reduce friction and increase accurate decision-making in your team's context.
 
-## 16. Quản lý quyền và vòng đời dashboard
+## 16. Manage Permissions and Dashboard Lifecycle
 
-### 16.1. Owner và nguồn định nghĩa
+### 16.1. Owner and Definition Source
 
-Ghi owner, mục đích, phạm vi và nơi báo lỗi định nghĩa. Khi service đổi tên, schema tag thay đổi hoặc metric được thay thế, dashboard cần được cập nhật.
+Record the owner, purpose, scope, and where to report definition bugs. When services are renamed, tag schemas change, or metrics are replaced, the dashboard needs updating.
 
-Giữ một nguồn định nghĩa cho khái niệm quan trọng như failure rate. Nếu mỗi dashboard dùng một cách tính khác nhau mà không có lý do, người sử dụng sẽ mất niềm tin.
+Maintain a single source of definitions for key concepts like failure rate. If every dashboard computes it differently without reason, users lose trust.
 
-### 16.2. Quyền sửa khác quyền xem
+### 16.2. Edit Permissions Differ from View Permissions
 
-Datadog có cấu hình quyền trên dashboard; giới hạn quyền sửa không tự đồng nghĩa đã chặn mọi người xem nội dung. Cần kiểm tra quyền xem dashboard, quyền dữ liệu và khả năng mở các link đích theo môi trường tổ chức. [Dashboard permissions](https://docs.datadoghq.com/dashboards/configure/#permissions).
+Datadog provides permission settings on dashboards; restricting edit rights does not automatically mean viewers are blocked from seeing content. Verify dashboard view permissions, data permissions, and target link access in your organization's environment. [Dashboard permissions](https://docs.datadoghq.com/dashboards/configure/#permissions).
 
-Template variables không thay thế kiểm soát truy cập. Một dashboard chỉ hiện service của một đội do default filter không phải bằng chứng dữ liệu đội khác đã được bảo vệ.
+Template variables do not replace access control. A dashboard showing only one team's service via a default filter is not proof that other teams' data is protected.
 
-### 16.3. Chia sẻ ngoài tổ chức là quyết định riêng
+### 16.3. External Sharing Is a Separate Decision
 
-Datadog có các hình thức chia sẻ dashboard/graph ra ngoài. Khi cần dùng, chọn cách chia sẻ phù hợp dữ liệu và quyền được cấp. [Dashboard sharing](https://docs.datadoghq.com/dashboards/sharing/).
+Datadog supports ways to share dashboards/graphs externally. When needed, choose a sharing method matching the data and granted permissions. [Dashboard sharing](https://docs.datadoghq.com/dashboards/sharing/).
 
-Đối với bài học này, công việc là thiết kế dashboard; không có yêu cầu tạo link public, gửi báo cáo hoặc publish dashboard.
+For this lesson, the task is designing a dashboard; there is no requirement to create public links, send reports, or publish dashboards.
 
-Khi áp dụng, tránh đưa raw log, tên khách hàng, request ID hoặc dữ liệu nội bộ nhạy cảm vào màn hình dành cho đối tượng không cần chúng. Có thể tạo góc nhìn tổng hợp phù hợp thay vì chia sẻ nguyên trang điều tra.
+When applying in practice, avoid putting raw logs, customer names, request IDs, or sensitive internal data on screens meant for audiences that do not need them. You can create a suitable summary view instead of sharing the entire investigation page.
 
-### 16.4. Giữ dashboard còn dùng được
+### 16.4. Keep Dashboards Usable
 
-Một lịch review theo nhu cầu của đội nên kiểm tra:
+A review schedule based on team needs should check:
 
-- Query và metric còn tồn tại.
-- Default scope còn phù hợp.
-- Owner/runbook còn đúng.
-- Link mở được và giữ ngữ cảnh.
-- Số liệu có được đối chiếu với định nghĩa hiện hành.
-- Widget còn phục vụ câu hỏi nào.
-- Các bản clone có bị lệch định nghĩa.
-- Một thay đổi dashboard có ảnh hưởng người sử dụng khác không.
+- Queries and metrics still exist.
+- Default scope is still appropriate.
+- Owner/runbook are still accurate.
+- Links open and preserve context.
+- Numbers match current definitions.
+- Which question each widget still serves.
+- Whether cloned copies have drifted in definition.
+- Whether a dashboard change affects other users.
 
-Datadog có version history trong cấu hình dashboard; dùng cơ chế quản lý thay đổi phù hợp với cách tổ chức vận hành. [Dashboard configuration](https://docs.datadoghq.com/dashboards/configure/).
+Datadog provides version history in dashboard settings; use change management practices suited to how your organization operates. [Dashboard configuration](https://docs.datadoghq.com/dashboards/configure/).
 
-Không giữ một widget lỗi vĩnh viễn chỉ vì nó từng được template tạo ra. Ghi rõ dữ liệu chưa có hoặc loại bỏ khi nó không còn phục vụ mục tiêu.
+Do not keep a broken widget forever simply because a template created it. Note that data is unavailable or remove it when it no longer serves the goal.
 
-## 17. Mẫu thiết kế Checkout Operations hoàn chỉnh
+## 17. Complete Checkout Operations Design Template
 
-| Vị trí | Nội dung | Câu hỏi trả lời | Giới hạn cần ghi |
+| Position | Content | Question answered | Limitations to note |
 | --- | --- | --- | --- |
-| Header | Owner, env/service/region, timeframe, runbook | Đang xem gì và ai chịu trách nhiệm? | Scope hiện tại |
-| Tổng quan 1 | Request volume/rate | Có tải và tải đổi thế nào? | Request không đồng nghĩa user |
-| Tổng quan 2 | Failure count/rate | Có request thất bại không? | Định nghĩa failure và mẫu số |
-| Tổng quan 3 | Latency p95 | Trải nghiệm request có chậm không? | Điểm đo và nguồn phân bố |
-| Diễn biến | Timeseries cùng thời gian | Bắt đầu, đỉnh và phục hồi khi nào? | Rollup/partial data |
-| Phân tách | Table region/endpoint | Nhóm nào bị ảnh hưởng? | Volume và giới hạn top/query |
-| Thay đổi | Events/deployment | Có gì vừa thay đổi? | Correlation chưa là nguyên nhân |
-| Dependency | Latency/errors của payment/inventory | Có phần phụ thuộc liên quan không? | Phạm vi gọi và sampling |
-| Capacity | Queue, CPU/memory hoặc tín hiệu liên quan | Có dấu hiệu saturation không? | Tài nguyên chung hay riêng |
-| Điều tra | Traces/logs/notebook/runbook links | Làm gì tiếp? | Quyền và retention |
+| Header | Owner, env/service/region, timeframe, runbook | What am I viewing and who is responsible? | Current scope |
+| Overview 1 | Request volume/rate | Is there load and how is it changing? | Request does not equal user |
+| Overview 2 | Failure count/rate | Are requests failing? | Failure definition and denominator |
+| Overview 3 | Latency p95 | Is request experience slow? | Measurement point and distribution source |
+| Trend | Timeseries with shared timeframe | When did it start, peak, and recover? | Rollup/partial data |
+| Breakdown | Table by region/endpoint | Which group is affected? | Volume and top/query limits |
+| Changes | Events/deployments | What recently changed? | Correlation is not causality |
+| Dependencies | Latency/errors of payment/inventory | Is a dependency involved? | Call scope and sampling |
+| Capacity | Queue, CPU/memory, or related signals | Are there signs of saturation? | Shared vs. dedicated resources |
+| Investigation | Traces/logs/notebook/runbook links | What to do next? | Permissions and retention |
 
-Nếu một ô không có dữ liệu, không tự chế một metric thay thế chỉ để đủ bố cục. Ghi nhận khoảng trống telemetry và quyết định bổ sung theo giá trị vận hành.
+If a box has no data, do not invent a substitute metric just to fill the layout. Record the telemetry gap and decide whether to add it based on operational value.
 
-Các widget trên có thể bắt đầu bằng ít panel rồi mở rộng sau khi người sử dụng kiểm chứng. Một dashboard nhỏ trả lời rõ vài câu hỏi có thể được dùng thường xuyên hơn một trang lớn khó đọc.
+The widgets above can start with fewer panels and expand after users validate them. A small dashboard that clearly answers a few questions can be used more often than a large, hard-to-read page.
 
-## 18. Bài thực hành từ câu hỏi tới bản thiết kế
+## 18. Hands-On Exercise: From Questions to Design Spec
 
-### Bước 1: Chọn người sử dụng chính
+### Step 1: Choose the Primary User
 
-Chọn người trực, owner dịch vụ hoặc người xem xu hướng. Viết quyết định và khoảng thời gian cần hỗ trợ.
+Choose an on-call engineer, service owner, or trend viewer. Write down the decision and timeframe to support.
 
-Sản phẩm cần có: một câu mô tả mục đích đủ cụ thể để loại bỏ widget không liên quan.
+Expected deliverable: a purpose statement specific enough to eliminate unrelated widgets.
 
-### Bước 2: Viết các câu hỏi theo thứ tự
+### Step 2: Write Questions in Order
 
-Với người trực, bắt đầu từ tác động, phạm vi, thời điểm và hướng điều tra. Với người xem xu hướng, bắt đầu từ mục tiêu phục vụ và thay đổi qua thời gian.
+For on-call engineers, start with impact, scope, timing, and investigation direction. For trend viewers, start with service targets and changes over time.
 
-Sản phẩm cần có: danh sách ưu tiên, không phải danh sách metric sẵn có.
+Expected deliverable: a prioritized list, not a list of available metrics.
 
-### Bước 3: Lập hợp đồng widget
+### Step 3: Build Widget Contracts
 
-Với mỗi câu hỏi, ghi nguồn, query scope, đơn vị, phép tổng hợp, thời gian, cách đọc thiếu dữ liệu và hành động tiếp theo.
+For each question, record source, query scope, unit, aggregation, timeframe, how to read missing data, and next action.
 
-Chọn ít nhất một tỷ lệ và kiểm tra tử số/mẫu số bằng dữ liệu mẫu có thể tính tay.
+Choose at least one rate and verify numerator/denominator manually using sample data.
 
-### Bước 4: Chọn bố cục và bộ lọc
+### Step 4: Choose Layout and Filters
 
-Vẽ wireframe; đặt default scope/time. Nêu rõ widget nào dùng thời gian hoặc phạm vi riêng.
+Draw a wireframe; set default scope/time. Specify which widgets use their own timeframe or scope.
 
-Sản phẩm cần có: bản thiết kế mà người khác hiểu được dù chưa mở editor Datadog.
+Expected deliverable: a design spec that others can understand without opening the Datadog editor.
 
-### Bước 5: Áp dụng vào Datadog trong môi trường học tập
+### Step 5: Apply in Datadog in a Learning Environment
 
-Tạo dashboard hoặc clone preset phù hợp, chọn nguồn và widget theo thiết kế. Đối chiếu metadata metric và query trong editor.
+Create a dashboard or clone a suitable preset, selecting sources and widgets per the design. Cross-check metric metadata and queries in the editor.
 
-Quy trình tạo dashboard bắt đầu từ tên và lựa chọn layout trong Datadog. [Dashboards: get started](https://docs.datadoghq.com/dashboards/#get-started).
+Dashboard creation starts from naming and choosing a layout in Datadog. [Dashboards: get started](https://docs.datadoghq.com/dashboards/#get-started).
 
-Không coi việc clone thành công là thiết kế đã hoàn tất. Điều chỉnh để trả lời đúng câu hỏi của người sử dụng.
+Do not treat a successful clone as a finished design. Adjust it to answer the user's exact questions.
 
-### Bước 6: Kiểm tra ba trạng thái dữ liệu
+### Step 6: Test Three Data States
 
-Dùng dữ liệu bình thường, dữ liệu bất thường và không có dữ liệu. Đổi template variable và timeframe để tìm widget hiểu sai scope hoặc phép tổng hợp.
+Use normal data, abnormal data, and no data. Change template variables and timeframes to spot widgets with wrong scopes or aggregations.
 
-Kiểm tra một drilldown thực sự giữ đúng ngữ cảnh.
+Verify that a drilldown actually preserves the right context.
 
-### Bước 7: Thử với người dùng dashboard
+### Step 7: Test with a Dashboard User
 
-Giao một tình huống cụ thể. Ghi chỗ họ mất thời gian hoặc đưa ra kết luận sai. Sửa tiêu đề, cấu trúc và link dựa trên quan sát.
+Assign a specific scenario. Note where they spend extra time or draw wrong conclusions. Revise titles, structure, and links based on observations.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- Một dashboard cần hỗ trợ quyết định nào trước khi chọn widget?
-- Vì sao người trực và người xem xu hướng có thể cần các dashboard khác nhau?
-- Query Value đang hiển thị last hay tổng hợp toàn cửa sổ?
-- Vì sao trung bình tỷ lệ lỗi giữa các region có thể sai?
-- Vì sao không lấy trung bình p95 của các Pod làm p95 service?
-- Widget nào giữ phạm vi riêng khi đổi service hoặc env?
-- Một metric không có dữ liệu có được đổi thành zero trong trường hợp này không?
-- Con số tổng tốt có thể che lỗi của một nhóm nhỏ như thế nào?
-- Một event deployment gần spike cho biết điều gì và chưa cho biết điều gì?
-- Link từ dashboard có giữ đúng time/filter khi mở trace và log không?
-- Khi nào nên chuyển phần điều tra sang Notebook?
-- Màu đỏ trên dashboard có tự tạo cảnh báo trực vận hành không?
-- Bộ lọc template có phải cơ chế bảo vệ quyền truy cập không?
-- Ai chịu trách nhiệm khi metric hoặc định nghĩa của dashboard thay đổi?
+- Which decision must a dashboard support before choosing widgets?
+- Why might on-call engineers and trend viewers need different dashboards?
+- Is Query Value showing last or a window-wide aggregation?
+- Why can averaging error rates across regions be wrong?
+- Why shouldn't you average Pod p95 values to get service p95?
+- Which widgets keep their own scope when changing service or env?
+- Should a metric with no data be turned into zero in this case?
+- How can a good overall number hide errors in a small group?
+- What does a deployment event near a spike tell you, and what does it not tell you?
+- Do links from the dashboard preserve the right time/filters when opening traces and logs?
+- When should an investigation move to a Notebook?
+- Does red color on a dashboard automatically create an operational on-call alert?
+- Are template filters an access-control mechanism?
+- Who is responsible when a dashboard's metrics or definitions change?
 
-Một dashboard vận hành có giá trị khi người xem hiểu đúng phạm vi, nhận ra tác động và đi tiếp được tới bằng chứng. Thiết kế theo câu hỏi và đối tượng sử dụng giúp metrics, logs, traces và thay đổi hệ thống trở thành một luồng ra quyết định có thể kiểm tra.
+An operations dashboard is valuable when viewers understand the exact scope, recognize impact, and can proceed to evidence. Designing around questions and target audiences turns metrics, logs, traces, and system changes into a verifiable decision-making flow.

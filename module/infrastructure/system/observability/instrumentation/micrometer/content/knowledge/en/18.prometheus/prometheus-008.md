@@ -1,12 +1,12 @@
-# Đọc Counter bằng rate và độ trễ trung bình từ dữ liệu Timer
+# Reading Counters with rate and average latency from Timer data
 
-Trong module `OBSERVABILITY_INSTRUMENTATION_MICROMETER`, Micrometer ghi nhận sự kiện và thời lượng qua các meter như `Counter` và `Timer`. Khi xuất sang Prometheus, các meter này trở thành time series có nhãn. PromQL giúp chuyển các giá trị tích lũy thành tốc độ trong một khoảng thời gian, đồng thời tính độ trễ trung bình từ tổng thời gian và số lần ghi nhận của Timer.
+In the `OBSERVABILITY_INSTRUMENTATION_MICROMETER` module, Micrometer records events and durations through meters such as `Counter` and `Timer`. When exported to Prometheus, these meters become labeled time series. PromQL converts cumulative values into rates over a time range, and calculates average latency from a Timer's total duration and recording count.
 
-Điểm quan trọng là phải hiểu dữ liệu đang được lưu dưới dạng counter tích lũy. `rate()` tính tốc độ tăng mỗi giây và tự xử lý counter reset; Timer cung cấp `_count` và `_sum`, từ đó ta tính được thời lượng trung bình của những lần đo đã hoàn tất. Các truy vấn cần giữ đúng nhãn và thứ tự tổng hợp để không làm sai kết quả khi service chạy nhiều instance.
+The key is understanding that the data is stored as cumulative counters. `rate()` calculates the per-second rate of increase and automatically handles counter resets; a Timer provides `_count` and `_sum`, from which we calculate the average duration of completed measurements. Queries must keep the right labels and aggregation order so results are not skewed when a service runs multiple instances.
 
-## 1. Counter và Timer được xuất thành time series
+## 1. Counter and Timer exported as time series
 
-`Counter` trong Micrometer dùng để đếm sự kiện chỉ tăng. Ví dụ, ứng dụng đếm số đơn hàng được tạo:
+A `Counter` in Micrometer counts monotonically increasing events. For example, an application counts created orders:
 
 ```java
 Counter ordersCreated = Counter.builder("orders.created")
@@ -17,9 +17,9 @@ Counter ordersCreated = Counter.builder("orders.created")
 ordersCreated.increment();
 ```
 
-Với Prometheus registry, counter thường được chuẩn hóa thành tên có hậu tố `_total`, chẳng hạn `orders_created_total`, cùng label `channel="web"`. Tên chính xác có thể thay đổi theo quy tắc đặt tên và phiên bản registry; hãy kiểm tra endpoint exposition của ứng dụng trước khi viết truy vấn.
+With the Prometheus registry, a counter is typically normalized to a name with the `_total` suffix, such as `orders_created_total`, with label `channel="web"`. Exact names can vary by naming rules and registry version; inspect the application's exposition endpoint before writing queries.
 
-`Timer` ghi nhận thời lượng và số lần thao tác hoàn tất:
+A `Timer` records the duration and count of completed operations:
 
 ```java
 Timer createOrder = Timer.builder("orders.create.duration")
@@ -30,59 +30,59 @@ Timer createOrder = Timer.builder("orders.create.duration")
 createOrder.record(() -> orderService.create(command));
 ```
 
-Với Prometheus registry, timer thường xuất ít nhất hai chuỗi số liệu quan trọng:
+With the Prometheus registry, a timer typically exports at least two important measurement series:
 
-- `<timer_name>_seconds_count`: số lần ghi nhận đã hoàn tất.
-- `<timer_name>_seconds_sum`: tổng thời lượng của các lần ghi nhận, tính bằng giây.
+- `<timer_name>_seconds_count`: number of completed recordings.
+- `<timer_name>_seconds_sum`: total duration of recordings, in seconds.
 
-Nếu histogram được bật, registry còn xuất các bucket `_bucket`; tùy cấu hình có thể có thêm `_max` hoặc các thống kê khác. Đối với ví dụ trên, tên sau chuẩn hóa có thể là `orders_create_duration_seconds_count` và `orders_create_duration_seconds_sum`.
+If histograms are enabled, the registry also exports `_bucket` buckets; depending on configuration, `_max` or other statistics may also be present. For the example above, the normalized names may be `orders_create_duration_seconds_count` and `orders_create_duration_seconds_sum`.
 
-Timer chỉ cập nhật count và sum khi lần đo kết thúc. Một thao tác vẫn đang chạy chưa được tính vào `_count` hoặc `_sum` cho đến khi `record(...)` hoặc sample được dừng.
+A Timer only updates count and sum when a measurement finishes. An operation still in progress is not yet counted in `_count` or `_sum` until `record(...)` or the sample is stopped.
 
-## 2. Vì sao cần rate()?
+## 2. Why is rate() needed?
 
-Counter lưu tổng tích lũy kể từ khi meter bắt đầu. Ví dụ, một time series có thể tăng từ 100 lên 160 rồi lên 250. Chỉ nhìn giá trị 250 không cho biết hệ thống đang xử lý bao nhiêu sự kiện mỗi giây.
+A Counter stores a cumulative total since the meter started. For instance, a time series might increase from 100 to 160 and then to 250. Looking only at 250 does not tell you how many events per second the system is currently processing.
 
-Prometheus `rate()` tính tốc độ tăng trung bình mỗi giây trong một range vector:
+Prometheus `rate()` computes the per-second average rate of increase in a range vector:
 
 ```promql
 rate(orders_created_total[5m])
 ```
 
-Truy vấn này trả về tốc độ tăng của counter trong cửa sổ 5 phút, đơn vị là sự kiện/giây. Prometheus ước lượng độ dốc từ các mẫu trong cửa sổ và điều chỉnh cho counter reset. Vì phép tính được nội suy đến ranh giới cửa sổ, kết quả có thể là số thập phân dù sự kiện được đếm theo số nguyên.
+This query returns the counter's rate of increase over a 5-minute window, in events per second. Prometheus estimates the slope from samples inside the window and adjusts for counter resets. Because the calculation is extrapolated to the window boundaries, the result can be a decimal number even when events are counted as integers.
 
-`rate()` phù hợp cho dashboard và alert cần tốc độ tương đối ổn định. Cửa sổ dài làm đường biểu diễn mượt hơn nhưng phản ứng chậm hơn; cửa sổ ngắn phản ứng nhanh nhưng nhạy với dao động và scrape thưa.
+`rate()` fits dashboards and alerts needing a relatively smooth rate. Longer windows yield smoother lines but react slower; shorter windows react faster but are sensitive to fluctuations and sparse scrapes.
 
-## 3. Chọn cửa sổ rate theo scrape interval
+## 3. Choosing the rate window based on scrape interval
 
-Range vector trong `rate(metric[5m])` xác định khoảng thời gian Prometheus dùng để tính tốc độ. Cửa sổ cần chứa đủ mẫu scrape để phép tính ổn định. Một quy tắc thực hành thường dùng là chọn ít nhất khoảng bốn lần scrape interval.
+The range vector in `rate(metric[5m])` specifies the time range Prometheus uses to compute the rate. The window must contain enough scrape samples for the calculation to be stable. A common rule of thumb is to pick at least roughly four times the scrape interval.
 
-Ví dụ:
+Examples:
 
-| Scrape interval | Cửa sổ rate thường dùng để bắt đầu |
+| Scrape interval | Common starting rate window |
 | --- | --- |
-| 10 giây | 1 phút |
-| 15 giây | 1 phút hoặc 5 phút |
-| 30 giây | 2 phút hoặc 5 phút |
-| 60 giây | 5 phút |
+| 10 seconds | 1 minute |
+| 15 seconds | 1 minute or 5 minutes |
+| 30 seconds | 2 minutes or 5 minutes |
+| 60 seconds | 5 minutes |
 
-Đây là điểm bắt đầu, không phải công thức cố định. Hãy cân nhắc độ trễ mong muốn, lưu lượng và cách dashboard hiển thị. Nếu cửa sổ quá ngắn, có thể không đủ hai mẫu hợp lệ sau một lần restart hoặc gián đoạn scrape; nếu quá dài, sự cố ngắn có thể bị làm mờ.
+This is a starting point, not a rigid formula. Consider desired latency, traffic volume, and how the dashboard is displayed. If the window is too short, there may not be two valid samples after a restart or scrape gap; if too long, brief incidents can be smoothed away.
 
-## 4. Tính thông lượng từ Counter
+## 4. Calculating throughput from a Counter
 
-**Số đơn được tạo mỗi giây:**
+**Orders created per second:**
 
 ```promql
 rate(orders_created_total[5m])
 ```
 
-Nếu có nhiều instance, Prometheus lưu một time series cho từng instance. Muốn biết thông lượng toàn service, tính rate cho từng series rồi cộng lại:
+If there are multiple instances, Prometheus stores one time series per instance. To get service-wide throughput, calculate rate for each series first and then sum:
 
 ```promql
 sum(rate(orders_created_total[5m]))
 ```
 
-Muốn xem theo kênh:
+To view by channel:
 
 ```promql
 sum by (channel) (
@@ -90,7 +90,7 @@ sum by (channel) (
 )
 ```
 
-Kết quả vẫn có đơn vị sự kiện/giây. Để hiển thị số đơn ước tính mỗi phút, nhân kết quả với 60:
+The result is still in events per second. To display estimated orders per minute, multiply the result by 60:
 
 ```promql
 sum by (channel) (
@@ -98,19 +98,19 @@ sum by (channel) (
 ) * 60
 ```
 
-Chỉ giữ các label có ý nghĩa và cardinality thấp. Nếu `channel` là tập giá trị hữu hạn như `web`, `mobile` và `partner`, việc nhóm theo kênh hữu ích cho dashboard.
+Keep only meaningful, low-cardinality labels. If `channel` has a finite set of values such as `web`, `mobile`, and `partner`, grouping by channel is useful for dashboards.
 
-## 5. Dùng increase() để tính số sự kiện trong cửa sổ
+## 5. Using increase() to calculate event count in a window
 
-`increase()` trả về mức tăng ước tính của counter trong toàn bộ khoảng thời gian chỉ định:
+`increase()` returns the estimated counter increase over the entire specified interval:
 
 ```promql
 increase(orders_created_total[1h])
 ```
 
-Truy vấn này cho biết số đơn ước tính được tạo trong một giờ gần nhất. Kết quả có thể là số thập phân do Prometheus nội suy ở ranh giới range; không nên mặc định nó luôn là số nguyên.
+This query gives the estimated number of orders created in the last hour. The result can be a decimal because Prometheus extrapolates at range boundaries; do not assume it is always an integer.
 
-Khi tổng hợp nhiều instance:
+When aggregating across multiple instances:
 
 ```promql
 sum by (channel) (
@@ -118,15 +118,15 @@ sum by (channel) (
 )
 ```
 
-`increase()` hữu ích cho thống kê lượng sự kiện trong cửa sổ, còn `rate()` thường phù hợp hơn khi vẽ thông lượng liên tục hoặc tạo alert. Về bản chất, `increase()` tương đương `rate()` nhân với độ dài cửa sổ tính theo giây, với cùng cơ chế xử lý reset và nội suy.
+`increase()` is useful for summarizing event volume over a window, whereas `rate()` is usually more suitable for plotting continuous throughput or building alerts. Under the hood, `increase()` is essentially `rate()` multiplied by the window length in seconds, using the same reset handling and extrapolation.
 
-## 6. Counter reset khi ứng dụng khởi động lại
+## 6. Counter resets on application restart
 
-Counter trong Micrometer thường nằm trong bộ nhớ của tiến trình. Khi JVM hoặc container khởi động lại, counter bắt đầu lại từ đầu. Ví dụ, time series có thể tăng từ 500 lên 530, sau đó giảm về 0 khi instance restart rồi tăng lên 12.
+Micrometer Counters typically live in process memory. When the JVM or container restarts, the counter starts over from the beginning. For instance, a time series might grow from 500 to 530, drop to 0 when the instance restarts, and then rise to 12.
 
-Đây là counter reset, không nhất thiết là dữ liệu sai. Prometheus `rate()` và `increase()` nhận biết counter giảm và điều chỉnh phép tính để ước lượng mức tăng trong cửa sổ. Điều này hoạt động tốt khi mỗi instance có nhãn nhận diện riêng, chẳng hạn `instance`, `pod` hoặc `instance_id`.
+This is a counter reset, not necessarily corrupted data. Prometheus `rate()` and `increase()` detect counter decreases and adjust the calculation to estimate the increase in the window. This works properly when each instance has an identifying label, such as `instance`, `pod`, or `instance_id`.
 
-Khi tổng hợp nhiều instance, phải tính rate cho từng time series trước rồi mới cộng:
+When aggregating across multiple instances, you must calculate rate for each time series first before summing:
 
 ```promql
 sum by (service) (
@@ -134,18 +134,18 @@ sum by (service) (
 )
 ```
 
-Không cộng counter thô của các instance rồi mới tính rate. Nếu một instance reset, tổng đã cộng có thể che mất lần reset hoặc tạo một bước giảm khó diễn giải. `rate()` cần nhìn thấy từng chuỗi riêng để xử lý reset đúng.
+Do not sum raw counters across instances first and then compute rate. If one instance resets, the summed total can mask the reset or create an uninterpretable drop. `rate()` needs to see each individual series to handle resets properly.
 
-## 7. Timer cung cấp count và sum
+## 7. Timer provides count and sum
 
-Một Timer tích lũy hai đại lượng cần thiết để tính độ trễ trung bình:
+A Timer accumulates the two quantities required to compute average latency:
 
-- `count`: số lần thao tác đã được ghi nhận.
-- `sum`: tổng thời lượng của tất cả lần ghi nhận.
+- `count`: number of recorded operations.
+- `sum`: total duration of all recordings.
 
-Ví dụ, ba request hoàn tất lần lượt trong 0,1 giây, 0,2 giây và 0,3 giây. Khi đó count bằng 3, sum bằng 0,6 giây và trung bình là 0,2 giây/request.
+For example, three requests complete in 0.1 seconds, 0.2 seconds, and 0.3 seconds respectively. Then count is 3, sum is 0.6 seconds, and the mean is 0.2 seconds per request.
 
-Trong Prometheus, tên metric thường có hậu tố `_seconds_count` và `_seconds_sum`. Đây là các giá trị tích lũy; muốn tính trung bình trong một cửa sổ 5 phút, hãy tính tốc độ tăng của từng đại lượng rồi chia:
+In Prometheus, metric names typically have `_seconds_count` and `_seconds_sum` suffixes. These are cumulative values; to compute the average over a 5-minute window, calculate the rate of increase of each quantity and divide:
 
 ```promql
 sum(rate(http_server_requests_seconds_sum[5m]))
@@ -153,15 +153,15 @@ sum(rate(http_server_requests_seconds_sum[5m]))
 sum(rate(http_server_requests_seconds_count[5m]))
 ```
 
-Tử số có đơn vị giây/giây, tức số giây thời lượng được ghi nhận trong mỗi giây thực. Mẫu số có đơn vị request/giây. Chia hai giá trị cho nhau cho kết quả giây/request, chính là độ trễ trung bình của các request hoàn tất trong cửa sổ.
+The numerator has units of seconds per second, i.e., seconds of duration recorded per real second. The denominator has units of requests per second. Dividing them produces seconds per request, which is the average latency of requests completed in the window.
 
-Không dùng trực tiếp `_sum / _count` nếu mục tiêu là trung bình trong 5 phút. Cách chia raw counter cho kết quả trung bình kể từ khi meter bắt đầu, không phải chỉ trong cửa sổ 5 phút.
+Do not use `_sum / _count` directly if your goal is the average over 5 minutes. Dividing raw counters yields the average since the meter started, not just over the 5-minute window.
 
-## 8. Độ trễ trung bình theo route hoặc method
+## 8. Average latency by route or method
 
-Spring Boot thường tự ghi nhận HTTP server request bằng meter `http.server.requests` khi Actuator và instrumentation web được cấu hình. Prometheus registry chuẩn hóa tên thành dạng như `http_server_requests_seconds_count` và `http_server_requests_seconds_sum`.
+Spring Boot typically records HTTP server requests automatically with the `http.server.requests` meter when Actuator and web instrumentation are configured. The Prometheus registry normalizes names to forms such as `http_server_requests_seconds_count` and `http_server_requests_seconds_sum`.
 
-Để tính trung bình theo route:
+To calculate average by route:
 
 ```promql
 sum by (uri) (
@@ -173,7 +173,7 @@ sum by (uri) (
 )
 ```
 
-Để xem theo method và route:
+To view by method and route:
 
 ```promql
 sum by (method, uri) (
@@ -185,15 +185,15 @@ sum by (method, uri) (
 )
 ```
 
-Hai vế phải được tổng hợp theo cùng tập label để Prometheus ghép đúng series khi chia. Có thể bổ sung `status` hoặc `outcome` nếu dashboard cần phân biệt kết quả HTTP. Tên tag mặc định có thể thay đổi theo phiên bản Spring Boot hoặc instrumentation; hãy xác nhận label thực tế trước khi dùng.
+Both sides must be aggregated by the exact same label set so Prometheus pairs the matching series when dividing. You can add `status` or `outcome` if the dashboard needs to distinguish HTTP results. Default tag names can vary by Spring Boot or instrumentation version; verify actual labels before using them.
 
-Với tag `uri`, dùng route template như `/api/orders/{id}`. Không đưa đường dẫn có ID thật vào label, vì mỗi ID có thể tạo time series riêng và làm cardinality tăng nhanh.
+For the `uri` tag, use route templates such as `/api/orders/{id}`. Do not put paths containing real IDs into labels, because each ID can create a separate time series and rapidly inflate cardinality.
 
-## 9. Vì sao phải rate trước rồi mới sum?
+## 9. Why rate must come before sum
 
-Khi service chạy nhiều replica, mỗi instance có một counter riêng. Prometheus cần phát hiện reset của từng counter trước khi các giá trị được cộng thành tổng.
+When a service runs multiple replicas, each instance has its own counter. Prometheus needs to detect resets on each counter before values are summed into a total.
 
-**Cách đúng:**
+**Correct way:**
 
 ```promql
 sum by (uri) (
@@ -201,9 +201,9 @@ sum by (uri) (
 )
 ```
 
-`rate()` xử lý từng time series theo nhãn đầy đủ, gồm cả instance. Sau đó `sum by(uri)` cộng tốc độ giữa các instance nhưng giữ lại chiều route.
+`rate()` processes each time series by its full label set, including instance. Then `sum by(uri)` adds rates across instances while keeping the route dimension.
 
-**Cách dễ gây sai:**
+**Error-prone way:**
 
 ```promql
 rate(
@@ -211,30 +211,30 @@ rate(
 )
 ```
 
-Biểu thức thứ hai tạo một tổng trước khi tính rate. Nếu một instance reset trong khi instance khác vẫn tăng, bước tổng hợp có thể che mất reset của instance đã khởi động lại. Quy tắc thực hành là áp dụng `rate()` hoặc `increase()` lên từng counter series trước khi aggregate.
+The second expression computes a sum before taking the rate. If one instance resets while other instances keep increasing, the aggregation step can hide the restarted instance's reset. The rule of thumb is to apply `rate()` or `increase()` to individual counter series before aggregating.
 
-## 10. Trung bình có trọng số khác với trung bình các instance
+## 10. Weighted average differs from the average of instance averages
 
-Không nên tính độ trễ trung bình toàn service bằng cách lấy trung bình cộng của các độ trễ trung bình từng instance. Mỗi instance có thể xử lý số request khác nhau.
+You should not compute service-wide average latency by taking the arithmetic mean of each instance's average latency. Each instance may handle a very different number of requests.
 
-Ví dụ:
+Example:
 
-| Instance | Số request | Độ trễ trung bình |
+| Instance | Request count | Average latency |
 | --- | ---: | ---: |
 | A | 100 | 100 ms |
 | B | 900 | 300 ms |
 
-Trung bình cộng của hai instance là 200 ms, nhưng trung bình của toàn bộ 1.000 request là:
+The arithmetic average of the two instances is 200 ms, whereas the average of all 1,000 requests is:
 
 \[
 \frac{100\times100 + 900\times300}{100+900}=280\text{ ms}
 \]
 
-Truy vấn `sum(rate(_sum)) / sum(rate(_count))` tự tạo ra trung bình có trọng số theo số request, vì tử số và mẫu số đều được cộng từ các quan sát gốc. Tránh `avg()` trên các giá trị trung bình per-instance nếu muốn biết độ trễ trung bình của toàn service.
+The query `sum(rate(_sum)) / sum(rate(_count))` naturally computes the request-weighted average, because both numerator and denominator are summed from the underlying observations. Avoid `avg()` over per-instance averages if you want the service-wide average latency.
 
-## 11. Lọc lỗi và tính tỷ lệ lỗi từ Timer count
+## 11. Filtering errors and calculating error rate from Timer count
 
-Timer HTTP có thể mang tag `status` hoặc `outcome`. Nếu muốn tính tỷ lệ phản hồi 5xx, dùng count rate của nhóm lỗi chia cho count rate của toàn bộ request:
+An HTTP Timer can carry `status` or `outcome` tags. To calculate the 5xx response rate, divide the count rate of the error group by the count rate of all requests:
 
 ```promql
 sum(rate(http_server_requests_seconds_count{status=~"5.."}[5m]))
@@ -242,15 +242,15 @@ sum(rate(http_server_requests_seconds_count{status=~"5.."}[5m]))
 sum(rate(http_server_requests_seconds_count[5m]))
 ```
 
-Kết quả là tỷ lệ trong khoảng từ 0 đến 1 khi có traffic. Nhân với 100 để hiển thị phần trăm. Nếu muốn phân tích theo route, thêm `uri` vào cả hai vế và giữ cùng tập label.
+The result is a ratio between 0 and 1 when traffic exists. Multiply by 100 to display as a percentage. If breaking down by route, add `uri` to both sides and keep the same label set.
 
-Nếu ứng dụng không có tag `status`, hãy dùng tag thực tế như `outcome` hoặc bổ sung instrumentation phù hợp. Không suy đoán tên label từ dashboard khác.
+If the application does not have a `status` tag, use the actual tag such as `outcome` or add suitable instrumentation. Do not guess label names from another dashboard.
 
-## 12. Trung bình không thay thế p95 hoặc p99
+## 12. Averages do not replace p95 or p99
 
-Trung bình cho biết tổng thời gian chia cho số lần hoàn tất. Nó có thể che khuất một nhóm nhỏ request rất chậm. Ví dụ, 99 request mất 50 ms và một request mất 5 giây có thể tạo ra trung bình tương đối thấp, trong khi người dùng của request chậm vẫn có trải nghiệm rất xấu.
+The mean shows total time divided by completion count. It can hide a small group of very slow requests. For example, 99 requests taking 50 ms and one request taking 5 seconds can produce a relatively low mean, while the user experiencing the slow request has a terrible experience.
 
-Nếu cần p95 hoặc p99, phải bật histogram cho Timer và truy vấn bucket. Với classic histogram của Prometheus:
+If you need p95 or p99, enable histograms on the Timer and query buckets. With Prometheus classic histograms:
 
 ```promql
 histogram_quantile(
@@ -261,19 +261,19 @@ histogram_quantile(
 )
 ```
 
-`histogram_quantile()` ước lượng percentile từ bucket đã tổng hợp. Nếu chỉ có `_sum` và `_count`, ta tính được trung bình nhưng không thể tái dựng p95/p99. Histogram làm tăng số time series nên cần chọn bucket và tag có cardinality phù hợp.
+`histogram_quantile()` estimates percentiles from aggregated buckets. With only `_sum` and `_count`, you can compute the mean, but you cannot reconstruct p95/p99. Histograms increase the number of time series, so choose buckets and tags with appropriate cardinality.
 
-## 13. Không có request trong cửa sổ thì không có độ trễ trung bình
+## 13. No requests in the window means no average latency
 
-Nếu không có request hoàn tất trong 5 phút, tốc độ tăng của `_count` bằng 0 hoặc không có series trong cửa sổ. Khi đó không có mẫu để tính trung bình có ý nghĩa. Phép chia có thể trả `NaN`, vô cực hoặc không có series tùy dữ liệu và biểu thức.
+If no requests completed in 5 minutes, the rate of `_count` is 0 or no series appear in the window. In that case, there are no samples to calculate a meaningful average. Division may return `NaN`, infinity, or an empty result depending on the data and expression.
 
-Dashboard nên thể hiện trạng thái “No data” hoặc ẩn giá trị trung bình khi mẫu số bằng 0. Không tự thay kết quả thành 0 ms, vì 0 ms có nghĩa đã có request và chúng hoàn tất tức thì; điều đó khác hoàn toàn với việc không có request.
+Dashboards should show a "No data" state or hide the average value when the denominator is 0. Do not replace the result with 0 ms, because 0 ms means requests arrived and completed instantaneously, which is completely different from having no requests.
 
-Khi service có traffic thấp, tăng cửa sổ từ 1 phút lên 5 hoặc 10 phút có thể giúp truy vấn ổn định hơn. Tuy nhiên, cửa sổ dài cũng làm phản ứng với thay đổi chậm hơn.
+When a service has low traffic, increasing the window from 1 minute to 5 or 10 minutes can make queries more stable. However, a longer window also slows down response to changes.
 
-## 14. Kiểm tra dữ liệu trước khi viết PromQL
+## 14. Verifying data before writing PromQL
 
-Với Spring Boot, có thể thêm Actuator và Prometheus registry:
+With Spring Boot, you can add Actuator and the Prometheus registry:
 
 ```groovy
 dependencies {
@@ -282,7 +282,7 @@ dependencies {
 }
 ```
 
-Expose endpoint Prometheus trong `application.yml`:
+Expose the Prometheus endpoint in `application.yml`:
 
 ```yaml
 management:
@@ -292,34 +292,34 @@ management:
         include: health,prometheus
 ```
 
-Khi ứng dụng chạy, kiểm tra `/actuator/prometheus` để xác nhận:
+Once the application runs, inspect `/actuator/prometheus` to confirm:
 
-- Counter có tên và hậu tố thực tế nào.
-- Timer có `_seconds_count` và `_seconds_sum` không.
-- Label có đúng `uri`, `method`, `status`, `outcome` như truy vấn dự kiến không.
-- Histogram bucket `_bucket` có xuất hiện nếu cần percentile không.
-- Các instance có label phân biệt để Prometheus nhận biết từng chuỗi counter không.
+- What actual names and suffixes Counters have.
+- Whether Timers have `_seconds_count` and `_seconds_sum`.
+- Whether labels match `uri`, `method`, `status`, `outcome` as expected by queries.
+- Whether histogram `_bucket` series appear if percentiles are needed.
+- Whether instances have distinguishing labels so Prometheus recognizes each counter series.
 
-Sau đó tạo một số request thử, chờ ít nhất vài lần scrape và quan sát counter tăng. Với Timer, so sánh count và sum trước/sau khi các request hoàn tất. Không kỳ vọng request đang chạy đã được cộng vào count.
+Then generate some test requests, wait for at least a few scrapes, and observe the counters increasing. For Timers, compare count and sum before and after requests complete. Do not expect an in-flight request to already be added to count.
 
-## 15. Các lỗi thường gặp
+## 15. Common errors
 
-| Hiện tượng | Nguyên nhân nên kiểm tra |
+| Symptom | Causes to check |
 | --- | --- |
-| `rate()` trả về rỗng | Range window chưa có đủ mẫu scrape hoặc tên/label metric sai |
-| Tốc độ tăng đột biến sau restart | Counter reset, nhãn instance thay đổi hoặc truy vấn aggregate trước rate |
-| Thông lượng toàn service thấp hơn tổng từng instance | Có filter hoặc grouping label làm mất series; kiểm tra selector và `sum by` |
-| Độ trễ trung bình sai đơn vị | Chia metric không cùng đơn vị hoặc dùng timer metric không có hậu tố `_seconds` như dự kiến |
-| Trung bình thay đổi dù latency từng instance ổn định | Lưu lượng giữa các instance thay đổi; dùng tỷ lệ tổng sum trên tổng count |
-| Trung bình bằng 0 khi không có request | Dashboard đã thay no-data bằng 0; không có quan sát thì không có độ trễ trung bình |
-| Không thấy p95 | Histogram chưa bật hoặc truy vấn không có `_bucket` và label `le` |
-| p95 toàn service sai | Đang lấy trung bình các quantile client-side thay vì tổng hợp histogram bucket |
-| Timer count thấp hơn số request đang chạy | Timer chỉ ghi nhận khi thao tác hoàn tất |
+| `rate()` returns empty | Range window lacks enough scrape samples or metric name/label is wrong |
+| Sudden spike in rate after restart | Counter reset, instance label changed, or query aggregated before rate |
+| Service-wide throughput lower than sum of instances | A filter or grouping label dropped series; check selector and `sum by` |
+| Average latency has wrong unit | Divided metrics with mismatched units or timer metric lacks expected `_seconds` suffix |
+| Average changes even though per-instance latency is stable | Traffic shifted across instances; use ratio of total sum over total count |
+| Average equals 0 when there are no requests | Dashboard replaced no-data with 0; with no observations there is no average latency |
+| p95 is missing | Histogram not enabled or query lacks `_bucket` and `le` label |
+| Service-wide p95 is wrong | Averaging client-side quantiles instead of aggregating histogram buckets |
+| Timer count is lower than active requests | Timer only records when operations finish |
 
-Khi truy vấn sai, hãy xác nhận tên metric và label từ exposition trước, kiểm tra reset và số mẫu scrape tiếp theo, rồi xác minh thứ tự `rate` trước `sum`. Đối với độ trễ, kiểm tra riêng `_sum`, `_count` và đơn vị trước khi đánh giá biểu thức trung bình.
+When a query produces wrong results, confirm metric names and labels from exposition first, check resets and scrape sample counts next, and verify the `rate` before `sum` order. For latency, inspect `_sum`, `_count`, and units individually before evaluating the average expression.
 
-## 16. Nguyên tắc áp dụng
+## 16. Guiding principles
 
-Dùng `rate()` để chuyển counter tích lũy thành tốc độ mỗi giây và `increase()` để ước lượng lượng sự kiện trong một cửa sổ. Khi có nhiều instance, áp dụng hàm này lên từng time series trước rồi mới tổng hợp. Prometheus xử lý counter reset tốt hơn khi còn nhìn thấy nhãn nhận diện từng instance.
+Use `rate()` to turn cumulative counters into per-second rates and `increase()` to estimate event volume over a window. When there are multiple instances, apply these functions to each time series first before aggregating. Prometheus handles counter resets better when labels identifying each instance are still visible.
 
-Với Timer, tính độ trễ trung bình trong cửa sổ bằng tốc độ tăng của `_sum` chia cho tốc độ tăng của `_count`. Giữ cùng tập label ở hai vế, hiểu kết quả theo đơn vị giây/request và xử lý riêng trường hợp không có request. Trung bình mô tả xu hướng chung; muốn quan sát đuôi phân phối, hãy bật histogram và truy vấn p95/p99 từ bucket.
+For a Timer, compute average latency in a window as the rate of increase of `_sum` divided by the rate of increase of `_count`. Keep the same label set on both sides, interpret the result in seconds per request, and handle the zero-request case separately. The average describes general trends; to observe distribution tails, enable histograms and query p95/p99 from buckets.

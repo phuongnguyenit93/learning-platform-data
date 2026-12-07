@@ -1,26 +1,26 @@
-# Tích hợp Spring Boot, Prometheus registry và endpoint được bảo vệ
+# Integrate Spring Boot, Prometheus Registry, and a Secured Endpoint
 
-Bài thực hành này xây dựng một ứng dụng Java dùng Micrometer để ghi nhận metrics, Spring Boot Actuator để expose dữ liệu và Prometheus để scrape. Endpoint `/actuator/prometheus` chạy trên management port riêng, yêu cầu danh tính `metrics-scraper` có role `METRICS`; Prometheus được cấu hình gửi Basic Auth khi scrape. API nghiệp vụ dùng một tài khoản khác để minh họa phân quyền độc lập.
+This hands-on exercise builds a Java application using Micrometer to record metrics, Spring Boot Actuator to expose data, and Prometheus to scrape it. The `/actuator/prometheus` endpoint runs on a separate management port, requiring the `metrics-scraper` identity with role `METRICS`; Prometheus is configured to send Basic Auth when scraping. The business API uses a different account to demonstrate independent authorization.
 
-Phạm vi thuộc module `OBSERVABILITY_INSTRUMENTATION_MICROMETER`: sử dụng `Counter` và `Timer` để đo hoạt động tra cứu đơn hàng, tích hợp `micrometer-registry-prometheus`, quản lý cấu hình Spring Boot, kiểm soát quyền truy cập và xác minh đường đi từ meter tới Prometheus. Bài thực hành dùng Spring Boot 3.5.x, Java 21, Maven và Docker Compose làm môi trường mẫu. Khi áp dụng cho release train khác, để BOM của Spring Boot quản lý phiên bản Micrometer tương ứng.
+The scope belongs to the `OBSERVABILITY_INSTRUMENTATION_MICROMETER` module: using `Counter` and `Timer` to measure order lookup operations, integrating `micrometer-registry-prometheus`, managing Spring Boot configuration, controlling access, and verifying the pipeline from meters to Prometheus. The exercise uses Spring Boot 3.5.x, Java 21, Maven, and Docker Compose as the sample environment. When applying this to another release train, let the Spring Boot BOM manage the corresponding Micrometer version.
 
-## 1. Kết quả cần đạt
+## 1. Expected Outcomes
 
-Sau bài thực hành, bạn có thể:
+After this exercise, you will be able to:
 
-- Tạo ứng dụng Spring Boot có Actuator và Prometheus registry.
-- Inject `MeterRegistry` và ghi nhận `Counter`, `Timer` từ code nghiệp vụ.
-- Chạy Actuator trên management port riêng.
-- Chỉ expose `health` và `prometheus`.
-- Bảo vệ `/actuator/prometheus` bằng HTTP Basic và role `METRICS`.
-- Cấp tài khoản API role `USER` riêng với tài khoản scrape.
-- Để Prometheus scrape qua mạng Docker nội bộ bằng `password_file`.
-- Kiểm thử trường hợp chưa xác thực, sai role và đúng role.
-- Kiểm tra metric được nhận tại Prometheus UI và truy vấn được.
+- Create a Spring Boot application with Actuator and the Prometheus registry.
+- Inject `MeterRegistry` and record `Counter` and `Timer` from business code.
+- Run Actuator on a dedicated management port.
+- Expose only `health` and `prometheus`.
+- Protect `/actuator/prometheus` with HTTP Basic and role `METRICS`.
+- Provision an API account with role `USER` separate from the scrape account.
+- Let Prometheus scrape over an internal Docker network using `password_file`.
+- Test unauthenticated, wrong-role, and valid-role cases.
+- Verify that metrics are received in the Prometheus UI and are queryable.
 
-## 2. Kiến trúc lab
+## 2. Lab Architecture
 
-Ứng dụng mở hai cổng. Port `8080` phục vụ API; port `8081` dành cho Actuator và chỉ được các container trong mạng monitoring truy cập. Prometheus chạy trên port `9090` để người học mở giao diện cục bộ.
+The application opens two ports. Port `8080` serves the API; port `8081` is dedicated to Actuator and is accessible only by containers on the monitoring network. Prometheus runs on port `9090` so learners can open the local UI.
 
 ```mermaid
 flowchart LR
@@ -31,20 +31,20 @@ flowchart LR
     P --> UI[Prometheus UI :9090]
 ```
 
-Các ranh giới bảo vệ:
+Security boundaries:
 
-| Thành phần | Cổng | Quyền truy cập |
+| Component | Port | Access permission |
 | --- | ---: | --- |
 | Order API | 8080 | `api-user`, role `USER` |
-| Actuator health | 8081 | Public trong lab, không trả chi tiết khi chưa được phép |
+| Actuator health | 8081 | Public in the lab, does not return details when unauthorized |
 | Actuator Prometheus | 8081 | `metrics-scraper`, role `METRICS` |
-| Prometheus UI | 9090 | Publish ra máy phát triển để kiểm tra lab |
+| Prometheus UI | 9090 | Published to host machine for lab inspection |
 
-Management port không được publish ra host trong Docker Compose. Prometheus kết nối tới `order-service:8081` bằng DNS nội bộ của Compose network. Đây là cấu hình lab; production cần đặt API sau TLS, giới hạn mạng, quản lý secret tập trung và áp dụng chính sách truy cập theo hạ tầng thực tế.
+The management port is not published to the host in Docker Compose. Prometheus connects to `order-service:8081` via internal Compose network DNS. This is a lab configuration; production should place APIs behind TLS, restrict network access, centralize secret management, and apply access policies appropriate to the actual infrastructure.
 
-## 3. Chuẩn bị dự án Maven
+## 3. Prepare the Maven Project
 
-Tạo một dự án với cấu trúc sau:
+Create a project with the following structure:
 
 ```text
 micrometer-prometheus-lab/
@@ -66,7 +66,7 @@ micrometer-prometheus-lab/
         └── PrometheusEndpointSecurityTest.java
 ```
 
-Tạo `pom.xml`:
+Create `pom.xml`:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -131,9 +131,9 @@ Tạo `pom.xml`:
 </project>
 ```
 
-Không pin version riêng cho `micrometer-core` hoặc registry. Spring Boot parent import dependency management để chọn các phiên bản Micrometer tương thích. Nếu dùng Spring Boot patch khác, thay version parent bằng patch đã được tổ chức phê duyệt và kiểm tra lại JDK baseline.
+Do not pin separate versions for `micrometer-core` or the registry. The Spring Boot parent imports dependency management to select compatible Micrometer versions. If using a different Spring Boot patch, replace the parent version with an organization-approved patch and re-verify the JDK baseline.
 
-Tạo application class:
+Create the application class:
 
 ```java
 package com.example.observability;
@@ -149,9 +149,9 @@ public class OrderApplication {
 }
 ```
 
-## 4. Cấu hình Spring Boot và management endpoint
+## 4. Configure Spring Boot and the Management Endpoint
 
-Tạo `src/main/resources/application.yml`:
+Create `src/main/resources/application.yml`:
 
 ```yaml
 spring:
@@ -179,15 +179,15 @@ management:
       application: ${spring.application.name}
 ```
 
-`management.server.port` tách Actuator khỏi cổng API. `management.server.address: 0.0.0.0` cho phép Prometheus trong container khác kết nối đến port 8081; Docker Compose sẽ giới hạn đường truy cập ở network nội bộ và không publish port này ra host.
+`management.server.port` separates Actuator from the API port. `management.server.address: 0.0.0.0` allows Prometheus in another container to connect to port 8081; Docker Compose restricts access to the internal network and does not publish this port to the host.
 
-`spring.config.import` nạp các file secret trong `/run/secrets/` thành property. Ví dụ file có tên `app.security.metrics-password` sẽ cung cấp property `${app.security.metrics-password}`. Khi chạy local không có thư mục secret, tiền tố `optional:` cho phép ứng dụng khởi động nếu các property được truyền bằng cấu hình khác.
+`spring.config.import` loads secret files in `/run/secrets/` as properties. For example, a file named `app.security.metrics-password` provides the property `${app.security.metrics-password}`. When running locally without the secrets directory, the `optional:` prefix allows the application to start if properties are supplied via other configurations.
 
-Chỉ expose `health` và `prometheus`. Không dùng wildcard `*` trong production. Các endpoint như `env`, `configprops`, `heapdump`, `threaddump` và `shutdown` không thuộc phạm vi scrape của lab.
+Expose only `health` and `prometheus`. Do not use the wildcard `*` in production. Endpoints such as `env`, `configprops`, `heapdump`, `threaddump`, and `shutdown` are outside the scraping scope of this lab.
 
-## 5. Tạo bean metrics và giữ meter để tái sử dụng
+## 5. Create the Metrics Bean and Hold Meters for Reuse
 
-Tạo `metrics/OrderMetrics.java`:
+Create `metrics/OrderMetrics.java`:
 
 ```java
 package com.example.observability.metrics;
@@ -224,11 +224,11 @@ public class OrderMetrics {
 }
 ```
 
-Spring Boot inject registry đã được auto-configure từ Prometheus dependency. Hai meter được đăng ký trong constructor của singleton bean và giữ ở field `final`; mỗi request chỉ cập nhật counter hoặc timer. `Timer.record(Supplier)` vẫn ghi nhận thời lượng khi supplier ném exception.
+Spring Boot injects the registry auto-configured from the Prometheus dependency. Both meters are registered in the singleton bean's constructor and stored in `final` fields; each request simply updates the counter or timer. `Timer.record(Supplier)` still records duration when the supplier throws an exception.
 
-## 6. Tạo service và API tạo dữ liệu metrics
+## 6. Create the Service and API to Generate Metric Data
 
-Tạo `api/OrderResponse.java`:
+Create `api/OrderResponse.java`:
 
 ```java
 package com.example.observability.api;
@@ -241,7 +241,7 @@ public record OrderResponse(
 }
 ```
 
-Tạo `service/OrderService.java`:
+Create `service/OrderService.java`:
 
 ```java
 package com.example.observability.service;
@@ -267,7 +267,7 @@ public class OrderService {
 }
 ```
 
-Tạo `api/OrderController.java`:
+Create `api/OrderController.java`:
 
 ```java
 package com.example.observability.api;
@@ -294,11 +294,11 @@ public class OrderController {
 }
 ```
 
-API trả dữ liệu demo nhưng vẫn tạo metrics thực tế. Mỗi lần gọi thành công làm `orders.lookups` tăng một đơn vị và ghi một mẫu vào `orders.lookup.duration`. Không đưa `orderId` vào tag; ID chỉ nằm trong path/response để tránh tạo time series theo từng đơn hàng.
+The API returns demo data while still generating real metrics. Each successful call increments the `orders.lookups` counter by one and records a sample in `orders.lookup.duration`. Do not put `orderId` into tags; IDs belong only in the path/response to avoid creating time series per order.
 
-## 7. Bảo vệ Actuator và API bằng các SecurityFilterChain riêng
+## 7. Protect Actuator and API with Separate SecurityFilterChains
 
-Tạo `security/SecurityConfiguration.java`:
+Create `security/SecurityConfiguration.java`:
 
 ```java
 package com.example.observability.security;
@@ -384,17 +384,17 @@ public class SecurityConfiguration {
 }
 ```
 
-Ba filter chain có thứ tự rõ ràng:
+The three filter chains have explicit ordering:
 
-- Chain 1 chỉ áp dụng cho Actuator. Health được phép truy cập theo chính sách lab; Prometheus yêu cầu `ROLE_METRICS`; các endpoint Actuator khác bị từ chối.
-- Chain 2 chỉ áp dụng cho `/api/**` và yêu cầu `ROLE_USER`.
-- Chain 3 từ chối mọi request không khớp hai vùng trên.
+- Chain 1 applies only to Actuator. Health is permitted per lab policy; Prometheus requires `ROLE_METRICS`; other Actuator endpoints are denied.
+- Chain 2 applies only to `/api/**` and requires `ROLE_USER`.
+- Chain 3 denies all requests matching neither region above.
 
-`hasRole("METRICS")` tương ứng authority `ROLE_METRICS`. Tài khoản API không có role này nên không thể scrape metrics; tài khoản scraper cũng không có role `USER` nên không gọi được API. Các request dùng HTTP Basic trong lab; production phải bảo vệ đường truyền bằng HTTPS/mTLS và dùng identity/secret provider phù hợp.
+`hasRole("METRICS")` corresponds to the `ROLE_METRICS` authority. The API account lacks this role and therefore cannot scrape metrics; the scraper account also lacks `ROLE_USER` and therefore cannot call the API. Requests use HTTP Basic in the lab; production must protect transport with HTTPS/mTLS and use appropriate identity/secret providers.
 
-## 8. Tạo secret cho local Docker Compose
+## 8. Create Secrets for Local Docker Compose
 
-Tạo thư mục `secrets/` và hai file:
+Create a `secrets/` directory and two files:
 
 ```text
 secrets/
@@ -402,17 +402,17 @@ secrets/
 └── app.security.metrics-password
 ```
 
-Điền hai mật khẩu ngẫu nhiên dài, khác nhau, bằng password manager. Ghi file không có newline cuối để tránh mật khẩu bị thêm ký tự xuống dòng. Thêm vào `.gitignore`:
+Fill in two long, distinct random passwords using a password manager. Write the files without trailing newlines to avoid appending newline characters to the passwords. Add to `.gitignore`:
 
 ```gitignore
 /secrets/
 ```
 
-Không commit hai file này, không ghi mật khẩu trực tiếp vào `application.yml`, `prometheus.yml`, Dockerfile hoặc `docker-compose.yml`. Docker Compose sẽ mount file thành secret read-only trong container. Spring Boot config tree đọc secret của ứng dụng; Prometheus đọc cùng secret metrics qua `password_file`.
+Do not commit these two files, and do not hardcode passwords directly into `application.yml`, `prometheus.yml`, Dockerfile, or `docker-compose.yml`. Docker Compose mounts the files as read-only secrets inside containers. The Spring Boot config tree reads the application's secrets; Prometheus reads the same metrics secret via `password_file`.
 
-## 9. Cấu hình Prometheus scrape có xác thực
+## 9. Configure Authenticated Prometheus Scraping
 
-Tạo `prometheus.yml`:
+Create `prometheus.yml`:
 
 ```yaml
 global:
@@ -429,11 +429,11 @@ scrape_configs:
       password_file: /run/secrets/app.security.metrics-password
 ```
 
-Prometheus kết nối tới tên service `order-service` trong mạng Compose và management port 8081. `basic_auth` gửi đúng danh tính `metrics-scraper`; `password_file` đọc mật khẩu từ secret được mount. Không dùng API password ở đây và không cấp tài khoản admin cho scraper.
+Prometheus connects to the `order-service` service name on the Compose network and management port 8081. `basic_auth` sends the `metrics-scraper` identity; `password_file` reads the password from the mounted secret. Do not use the API password here and do not grant an admin account to the scraper.
 
-## 10. Đóng gói ứng dụng và chạy hai container
+## 10. Package the Application and Run Both Containers
 
-Tạo `Dockerfile`:
+Create `Dockerfile`:
 
 ```dockerfile
 FROM maven:3.9.9-eclipse-temurin-21 AS build
@@ -450,7 +450,7 @@ EXPOSE 8080 8081
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ```
 
-Tạo `docker-compose.yml`:
+Create `docker-compose.yml`:
 
 ```yaml
 services:
@@ -496,18 +496,18 @@ secrets:
     file: ./secrets/app.security.metrics-password
 ```
 
-Chỉ port 8080 của API và port 9090 của Prometheus UI được publish ra host. Port 8081 chỉ được expose trong mạng Docker để Prometheus truy cập. Với Docker Compose local, file-backed secrets là cách tiện để thực hành; môi trường production nên dùng secret manager hoặc cơ chế secret của nền tảng triển khai.
+Only API port 8080 and Prometheus UI port 9090 are published to the host. Port 8081 is only exposed within the Docker network for Prometheus access. With local Docker Compose, file-backed secrets are a convenient way to practice; production environments should use a secret manager or the deployment platform's native secret mechanism.
 
-## 11. Khởi động và gọi API để tạo metrics
+## 11. Start Up and Call the API to Generate Metrics
 
-Kiểm tra cấu hình Compose và Prometheus:
+Validate the Compose and Prometheus configurations:
 
 ```powershell
 docker compose config
 docker compose run --rm prometheus promtool check config /etc/prometheus/prometheus.yml
 ```
 
-Build và khởi động:
+Build and start:
 
 ```powershell
 docker compose up --build -d
@@ -515,14 +515,14 @@ docker compose ps
 docker compose logs -f order-service prometheus
 ```
 
-Trong PowerShell, đọc mật khẩu API từ file secret và gọi endpoint:
+In PowerShell, read the API password from the secret file and call the endpoint:
 
 ```powershell
 $apiPassword = Get-Content -Raw .\secrets\app.security.api-password
 curl.exe -i -u "api-user:$apiPassword" http://localhost:8080/api/orders/order-100
 ```
 
-Gọi lặp lại vài lần với các order ID khác nhau. Response JSON có dạng:
+Call it repeatedly with different order IDs. The JSON response looks like:
 
 ```json
 {
@@ -532,26 +532,26 @@ Gọi lặp lại vài lần với các order ID khác nhau. Response JSON có d
 }
 ```
 
-Mỗi request thành công tăng counter `orders.lookups` và ghi một mẫu vào `orders.lookup.duration`. ID thay đổi không tạo thêm tag hay time series.
+Each successful request increments the `orders.lookups` counter and records a sample in `orders.lookup.duration`. Varying IDs do not create extra tags or time series.
 
-## 12. Xác minh endpoint được bảo vệ
+## 12. Verify the Secured Endpoint
 
-Test ở phần tiếp theo xác minh đủ ba trạng thái. Có thể dùng `curl.exe` khi management port được truy cập từ một máy trong network nội bộ; trong Compose lab, port 8081 không publish ra host nên Prometheus là client scrape trực tiếp.
+Tests in the next section verify all three states. `curl.exe` can be used when the management port is reachable from a machine on the internal network; in the Compose lab, port 8081 is not published to the host, so Prometheus acts as the direct scrape client.
 
-| Request | Kết quả mong đợi | Giải thích |
+| Request | Expected result | Explanation |
 | --- | ---: | --- |
-| Không gửi credentials tới `/actuator/prometheus` | 401 | Chưa xác thực |
-| Gửi `api-user` tới `/actuator/prometheus` | 403 | Đã xác thực nhưng thiếu role `METRICS` |
-| Gửi `metrics-scraper` tới `/actuator/prometheus` | 200 | Đúng danh tính và role |
-| Không credentials tới `/actuator/health` | 200 | Health được phép trong lab |
-| Không credentials tới `/api/orders/order-100` | 401 | API yêu cầu role `USER` |
-| Gửi `api-user` tới API | 200 | Tài khoản API hợp lệ |
+| No credentials to `/actuator/prometheus` | 401 | Unauthenticated |
+| Send `api-user` to `/actuator/prometheus` | 403 | Authenticated but missing `METRICS` role |
+| Send `metrics-scraper` to `/actuator/prometheus` | 200 | Correct identity and role |
+| No credentials to `/actuator/health` | 200 | Health is permitted in the lab |
+| No credentials to `/api/orders/order-100` | 401 | API requires `USER` role |
+| Send `api-user` to API | 200 | Valid API account |
 
-Đừng publish port 8081 chỉ để kiểm tra từ host. Dùng integration test qua management port ngẫu nhiên hoặc chạy một client chẩn đoán trong cùng network khi cần xác minh trực tiếp.
+Do not publish port 8081 just to test from the host. Use integration tests against a random management port or run a diagnostic client on the same network when direct verification is needed.
 
-## 13. Viết integration test cho 401, 403 và 200
+## 13. Write Integration Tests for 401, 403, and 200
 
-Tạo `PrometheusEndpointSecurityTest.java`:
+Create `PrometheusEndpointSecurityTest.java`:
 
 ```java
 package com.example.observability;
@@ -624,43 +624,43 @@ class PrometheusEndpointSecurityTest {
 }
 ```
 
-`management.server.port=0` yêu cầu Spring Boot chọn management port ngẫu nhiên cho test; `@LocalManagementPort` cung cấp port thực tế. Test override secret bằng mật khẩu giả lập, không đọc secret production. TestRestTemplate gọi endpoint qua HTTP thật trong test context, vì vậy xác minh cả authentication lẫn authorization trên management server riêng.
+`management.server.port=0` tells Spring Boot to pick a random management port for the test; `@LocalManagementPort` provides the actual port. The test overrides secrets with mock passwords rather than reading production secrets. `TestRestTemplate` calls endpoints over real HTTP in the test context, thereby verifying both authentication and authorization on the separate management server.
 
-Chạy test:
+Run the tests:
 
 ```powershell
 mvn test
 ```
 
-Nếu test báo không tìm thấy `@LocalManagementPort`, kiểm tra Spring Boot test dependency và việc management server có thực sự chạy trên port riêng. Không đổi test thành MockMvc trên application port mà vẫn tuyên bố đã kiểm tra management port riêng.
+If the test reports `@LocalManagementPort` cannot be found, verify the Spring Boot test dependency and that the management server is actually running on a separate port. Do not switch the test to MockMvc on the application port and still claim to have tested the separate management port.
 
-## 14. Xác minh Prometheus đã scrape thành công
+## 14. Verify Prometheus Scraped Successfully
 
-Mở Prometheus UI:
+Open the Prometheus UI:
 
 ```text
 http://localhost:9090/targets
 ```
 
-Job `order-service` phải có trạng thái `UP`. Nếu target `DOWN`, mở scrape error để xem status hoặc lỗi kết nối. Tiếp theo, vào tab Graph và chạy các truy vấn:
+The `order-service` job must have status `UP`. If the target is `DOWN`, inspect the scrape error to see the status or connection failure. Next, go to the Graph tab and run the queries:
 
 ```promql
 up{job="order-service"}
 ```
 
-Kết quả mong đợi là `1` khi scrape thành công.
+Expected result is `1` when scraping succeeds.
 
 ```promql
 orders_lookups_total
 ```
 
-Counter phải tăng sau khi gọi API nhiều lần và được scrape ở chu kỳ tiếp theo.
+The counter should increase after calling the API multiple times and being scraped on the next cycle.
 
 ```promql
 rate(orders_lookups_total[5m])
 ```
 
-Truy vấn tốc độ tra cứu trung bình mỗi giây trong cửa sổ 5 phút.
+Queries the average lookup rate per second over a 5-minute window.
 
 ```promql
 rate(orders_lookup_duration_seconds_sum[5m])
@@ -668,76 +668,76 @@ rate(orders_lookup_duration_seconds_sum[5m])
 rate(orders_lookup_duration_seconds_count[5m])
 ```
 
-Truy vấn thời lượng tra cứu trung bình trong cửa sổ. Tên metric là dạng Prometheus thường được tạo từ tên Micrometer; xác nhận tên thực tế trong tab Graph hoặc `/actuator/prometheus` nếu naming convention của phiên bản registry khác.
+Queries the average lookup duration within the window. Metric names follow standard Prometheus conventions generated from Micrometer names; confirm actual names in the Graph tab or `/actuator/prometheus` if your registry version uses a different naming convention.
 
-## 15. Kiểm tra và chẩn đoán từng lớp
+## 15. Layered Checks and Diagnostics
 
-| Triệu chứng | Kiểm tra | Hướng xử lý |
+| Symptom | Check | How to fix |
 | --- | --- | --- |
-| 404 `/actuator/prometheus` | Registry dependency, exposure và base path | Thêm Prometheus registry, expose endpoint và kiểm tra path |
-| 401 từ Prometheus | Username/password file, file mount và nội dung secret | Xác nhận tên user, secret path, quyền đọc và không có newline thừa |
-| 403 từ Prometheus | Role của user | Tài khoản scraper phải có role `METRICS` |
-| Prometheus target `DOWN` với connection refused | Port, bind address, container network | Kiểm tra management port 8081 và `0.0.0.0` trong container |
-| Prometheus target `DOWN` với timeout | Endpoint chậm hoặc mạng lỗi | Xem scrape duration, log app và network policy |
-| Target `UP` nhưng không thấy counter | Chưa gọi API hoặc selector sai | Gọi API, đợi scrape cycle và tìm tên series thực tế |
-| API trả 401 | Credentials API | Dùng `api-user`, không dùng scraper user |
-| API trả 403 | Role API | API yêu cầu `USER`; scraper chỉ có `METRICS` |
-| Spring không tạo được UserDetailsService | Secret property thiếu | Kiểm tra hai file config tree hoặc test properties |
-| Secret không khớp | File có newline hoặc Compose mount sai target | Ghi file không newline và kiểm tra secret mount |
+| 404 `/actuator/prometheus` | Registry dependency, exposure, and base path | Add Prometheus registry, expose endpoint, and check path |
+| 401 from Prometheus | Username/password file, file mount, and secret content | Verify username, secret path, read permissions, and no trailing newline |
+| 403 from Prometheus | User's role | Scraper account must have role `METRICS` |
+| Prometheus target `DOWN` with connection refused | Port, bind address, container network | Check management port 8081 and `0.0.0.0` inside container |
+| Prometheus target `DOWN` with timeout | Slow endpoint or network failure | Inspect scrape duration, app logs, and network policy |
+| Target `UP` but counter missing | API not called yet or wrong selector | Call API, wait for scrape cycle, and find actual series name |
+| API returns 401 | API credentials | Use `api-user`, not the scraper user |
+| API returns 403 | API role | API requires `USER`; scraper only has `METRICS` |
+| Spring fails to create UserDetailsService | Missing secret property | Check the two config tree files or test properties |
+| Secret mismatch | File contains newline or Compose mounted wrong target | Write file without newline and check secret mount |
 
-Quy trình debug nên đi từ trong ra ngoài: kiểm tra ứng dụng khởi động và registry bean; kiểm tra endpoint trên management server; kiểm tra authentication/authorization; kiểm tra kết nối từ Prometheus; cuối cùng kiểm tra query. Nếu registry đã có meter nhưng target vẫn `DOWN`, vấn đề nằm ở endpoint/network/authentication chứ không phải Counter hoặc Timer.
+Debugging should proceed from the inside out: verify application startup and registry bean; verify endpoint on management server; verify authentication/authorization; verify connectivity from Prometheus; finally verify queries. If the registry already has the meters but the target is still `DOWN`, the issue lies in the endpoint/network/authentication rather than Counter or Timer.
 
-## 16. Kiểm tra cardinality và quyền truy cập dữ liệu
+## 16. Check Cardinality and Data Access Permissions
 
-Trong lab, `orders.lookups` không có tag `orderId`. Nếu thêm `orderId` vào tag, mỗi đơn hàng có thể tạo một time series riêng. Điều này làm tăng bộ nhớ registry, scrape payload và chi phí lưu trữ backend.
+In the lab, `orders.lookups` does not have an `orderId` tag. Adding `orderId` as a tag would create a separate time series per order. This increases registry memory, scrape payload, and backend storage costs.
 
-Metrics endpoint cũng có thể tiết lộ tên service, trạng thái runtime và nhãn tùy chỉnh. Vì vậy:
+Metrics endpoints can also reveal service names, runtime states, and custom labels. Therefore:
 
-- Không gắn token, email, customer ID, order ID hoặc URL thô vào metric tag.
-- Dùng role `METRICS` riêng cho scraper.
-- Không expose endpoint quản trị chỉ để Prometheus scrape.
-- Không đưa management port vào public ingress.
-- Dùng secret file hoặc secret manager, không ghi credential vào Git.
-- Trong production, dùng HTTPS/mTLS giữa scraper và management endpoint.
+- Never attach tokens, emails, customer IDs, order IDs, or raw URLs to metric tags.
+- Use a dedicated `METRICS` role for the scraper.
+- Do not expose administrative endpoints just to let Prometheus scrape.
+- Do not place the management port on public ingress.
+- Use secret files or a secret manager; never store credentials in Git.
+- In production, use HTTPS/mTLS between the scraper and management endpoints.
 
-## 17. Tiêu chí hoàn thành và dọn dẹp
+## 17. Completion Criteria and Cleanup
 
-Lab hoàn thành khi tất cả điều kiện sau đúng:
+The lab is complete when all the following conditions hold:
 
-- [ ] Ứng dụng Spring Boot khởi động với Prometheus registry.
-- [ ] API `GET /api/orders/{orderId}` yêu cầu role `USER`.
-- [ ] `/actuator/health` trả 200 theo cấu hình lab.
-- [ ] `/actuator/prometheus` trả 401 khi không có credentials.
-- [ ] `api-user` nhận 403 khi gọi Prometheus endpoint.
-- [ ] `metrics-scraper` nhận 200 khi gọi Prometheus endpoint.
-- [ ] Management port 8081 không được publish ra host trong Compose.
-- [ ] Prometheus target `order-service` ở trạng thái `UP`.
-- [ ] Counter và Timer xuất hiện trong Prometheus sau khi gọi API.
-- [ ] Integration tests cho 401/403/200 chạy thành công.
-- [ ] Secret không nằm trong source control.
+- [ ] Spring Boot application starts with the Prometheus registry.
+- [ ] API `GET /api/orders/{orderId}` requires role `USER`.
+- [ ] `/actuator/health` returns 200 per lab configuration.
+- [ ] `/actuator/prometheus` returns 401 without credentials.
+- [ ] `api-user` receives 403 when calling the Prometheus endpoint.
+- [ ] `metrics-scraper` receives 200 when calling the Prometheus endpoint.
+- [ ] Management port 8081 is not published to the host in Compose.
+- [ ] Prometheus target `order-service` is in state `UP`.
+- [ ] Counter and Timer appear in Prometheus after calling the API.
+- [ ] Integration tests for 401/403/200 pass.
+- [ ] Secrets are not in source control.
 
-Dừng và xóa container/network của lab:
+Stop and remove the lab's containers and networks:
 
 ```powershell
 docker compose down
 ```
 
-Giữ file secret local nếu muốn chạy lại lab; xóa chúng bằng password manager/quy trình quản lý secret khi không còn cần. Không dùng lại các mật khẩu lab trong môi trường khác.
+Keep local secret files if you plan to re-run the lab; delete them via your password manager/secret management process when no longer needed. Do not reuse lab passwords in any other environment.
 
-## 18. Mở rộng sau bài thực hành
+## 18. Next Steps After the Exercise
 
-Khi hoàn thành luồng scrape cơ bản, có thể mở rộng theo các hướng:
+Once the basic scrape pipeline is working, you can extend it in the following directions:
 
-1. Bật histogram cho Timer và truy vấn p95/p99.
-2. Thêm `MeterFilter` để giới hạn hoặc chuẩn hóa tag.
-3. Thêm `ObservationRegistry` để kết nối metrics với tracing.
-4. Chạy Prometheus trong namespace riêng và áp dụng Kubernetes NetworkPolicy chỉ cho phép scraper truy cập management port.
-5. Thay Basic Auth bằng mTLS hoặc identity của service mesh.
-6. Tạo alert cho scrape target down, request rate và latency.
+1. Enable histograms on the Timer and query p95/p99.
+2. Add `MeterFilter` to bound or normalize tags.
+3. Add `ObservationRegistry` to connect metrics with tracing.
+4. Run Prometheus in a separate namespace and apply a Kubernetes NetworkPolicy allowing only the scraper to access the management port.
+5. Replace Basic Auth with mTLS or service mesh identity.
+6. Create alerts for scrape target down, request rate, and latency.
 
-Khi thay đổi registry hoặc Spring Boot release, giữ dependency theo BOM, kiểm tra dependency graph và chạy lại integration test. Nếu endpoint, authentication hoặc metric naming thay đổi, cập nhật scrape config và dashboard cùng lần nâng cấp.
+When changing the registry or Spring Boot release, keep dependencies aligned with the BOM, inspect the dependency graph, and re-run integration tests. If the endpoint, authentication, or metric naming changes, update scrape configs and dashboards in the same upgrade.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Boot Actuator](https://docs.spring.io/spring-boot/reference/actuator/index.html)
 - [Spring Boot Endpoint Security](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.security)

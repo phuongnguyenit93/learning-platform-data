@@ -1,14 +1,14 @@
-# Tiêm registry vào bean và tách cấu hình khỏi mã nghiệp vụ
+# Injecting the Registry into Beans and Separating Configuration from Business Code
 
-Trong module `OBSERVABILITY_INSTRUMENTATION_MICROMETER`, Micrometer cung cấp API thống nhất để ứng dụng Java ghi nhận `Counter`, `Gauge`, `Timer`, `DistributionSummary` và các meter khác. Khi dùng Spring Boot Actuator, ứng dụng thường được tự cấu hình một `MeterRegistry` dựa trên dependency registry có trong classpath. Các bean cần ghi nhận metrics có thể nhận registry qua dependency injection.
+In the `OBSERVABILITY_INSTRUMENTATION_MICROMETER` module, Micrometer provides a unified API for Java applications to record `Counter`, `Gauge`, `Timer`, `DistributionSummary`, and other meters. When using Spring Boot Actuator, the application is typically auto-configured with a `MeterRegistry` based on the registry dependencies on the classpath. Beans that need to record metrics can receive the registry via dependency injection.
 
-Thiết kế tốt nên tách ba trách nhiệm: cấu hình exporter và chính sách chung ở lớp cấu hình ứng dụng; đăng ký meter trong bean instrumentation; gọi các phương thức có ý nghĩa nghiệp vụ từ service. Cách tổ chức này giữ code nghiệp vụ dễ đọc, giúp thay đổi backend hoặc tag chung ít ảnh hưởng đến luồng xử lý, đồng thời làm cho instrumentation dễ kiểm thử.
+A good design separates three responsibilities: configuring the exporter and global policies in the application configuration layer; registering meters in instrumentation beans; and calling business-meaningful methods from services. This organization keeps business code readable, makes changing backends or common tags less disruptive to processing flows, and makes instrumentation easy to test.
 
-## 1. Spring Boot tạo MeterRegistry như thế nào?
+## 1. How Does Spring Boot Create MeterRegistry?
 
-Khi có Spring Boot Actuator và dependency của một Micrometer registry, auto-configuration của Spring Boot tạo và cấu hình registry tương ứng. Ví dụ, dependency `micrometer-registry-prometheus` cung cấp `PrometheusMeterRegistry`; Spring Boot kết nối nó với Actuator để expose endpoint Prometheus khi endpoint được bật và expose.
+When Spring Boot Actuator and a Micrometer registry dependency are present, Spring Boot auto-configuration creates and configures the corresponding registry. For example, the `micrometer-registry-prometheus` dependency provides `PrometheusMeterRegistry`; Spring Boot wires it into Actuator to expose the Prometheus endpoint when the endpoint is enabled and exposed.
 
-Với Gradle:
+With Gradle:
 
 ```groovy
 dependencies {
@@ -17,7 +17,7 @@ dependencies {
 }
 ```
 
-Với Maven, dùng starter Actuator và dependency registry tương ứng, đồng thời để Spring Boot dependency management quản lý phiên bản Micrometer tương thích:
+With Maven, use the Actuator starter and the corresponding registry dependency, while letting Spring Boot dependency management manage compatible Micrometer versions:
 
 ```xml
 <dependency>
@@ -30,11 +30,11 @@ Với Maven, dùng starter Actuator và dependency registry tương ứng, đồ
 </dependency>
 ```
 
-Khi registry đã được auto-configure, Spring quản lý vòng đời bean và có thể inject `MeterRegistry` vào các component. Không cần tự khởi tạo `PrometheusMeterRegistry` trong từng service hoặc controller.
+Once the registry is auto-configured, Spring manages the bean lifecycle and can inject `MeterRegistry` into components. There is no need to manually instantiate `PrometheusMeterRegistry` in each service or controller.
 
-## 2. Inject MeterRegistry bằng constructor
+## 2. Injecting MeterRegistry via Constructor
 
-Constructor injection làm rõ bean cần registry nào và giúp phụ thuộc được kiểm tra ngay khi Spring tạo bean:
+Constructor injection makes clear which registry a bean needs and ensures the dependency is checked when Spring creates the bean:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -68,20 +68,20 @@ public class OrderMetrics {
 }
 ```
 
-Spring tìm một bean phù hợp với kiểu `MeterRegistry` và truyền vào constructor. Bean `OrderMetrics` đăng ký meter một lần trong lúc khởi tạo, giữ tham chiếu đến `Counter`, sau đó cập nhật counter qua phương thức `orderCreated()`.
+Spring finds a bean matching `MeterRegistry` and passes it into the constructor. The `OrderMetrics` bean registers the meters once at initialization, keeps references to `Counter`, and then updates the counter via `orderCreated()`.
 
-Constructor injection có một số lợi ích:
+Constructor injection offers several benefits:
 
-- Phụ thuộc của bean được thể hiện rõ trong chữ ký constructor.
-- Field có thể khai báo `final`, tránh thay đổi registry sau khi khởi tạo.
-- Unit test có thể truyền một `SimpleMeterRegistry` mà không cần khởi động Spring.
-- Không cần gọi `Metrics.globalRegistry` hoặc truy cập một registry static toàn cục.
+- Bean dependencies are explicitly visible in the constructor signature.
+- Fields can be declared `final`, preventing registry changes after initialization.
+- Unit tests can pass a `SimpleMeterRegistry` without starting Spring.
+- There is no need to call `Metrics.globalRegistry` or access a global static registry.
 
-Nếu ứng dụng có nhiều registry riêng biệt và bean cần một registry cụ thể, hãy thiết kế rõ registry nào được inject, có thể thông qua composite registry do Spring Boot quản lý hoặc qualifier phù hợp. Với cấu hình thông thường, inject `MeterRegistry` là đủ.
+If an application has multiple separate registries and a bean needs a specific registry, design explicitly which registry is injected, either through the Spring Boot-managed composite registry or an appropriate qualifier. For typical configurations, injecting `MeterRegistry` is sufficient.
 
-## 3. Đăng ký meter một lần, dùng lại trong các lần xử lý
+## 3. Register Meters Once, Reuse Across Processing Calls
 
-Không tạo builder và đăng ký meter mới cho mỗi request. Hãy tạo meter khi bean instrumentation được khởi tạo và giữ tham chiếu để tái sử dụng:
+Do not create a builder and register a new meter on every request. Create meters when the instrumentation bean is initialized and hold references for reuse:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -125,13 +125,13 @@ public class CheckoutMetrics {
 }
 ```
 
-Hai counter có cùng tên nhưng tag `result` khác nhau nên là hai meter khác nhau. Mỗi meter được đăng ký trong constructor; các lần xử lý chỉ gọi phương thức ghi nhận. Registry sẽ quản lý meter theo định danh và exporter đọc số liệu từ registry đó.
+The two counters share the same name but have different `result` tags, so they are two distinct meters. Each meter is registered in the constructor; processing calls only invoke recording methods. The registry manages meters by identity and the exporter reads values from that registry.
 
-Đăng ký meter tập trung cũng giúp reviewer nhận ra metric nào tồn tại, tên và tag nào được sử dụng, cũng như loại meter có đúng ý nghĩa hay không.
+Centralized meter registration also helps reviewers see which metrics exist, which names and tags are used, and whether the meter type matches the intended semantics.
 
-## 4. Giữ mã nghiệp vụ độc lập với chi tiết MeterRegistry
+## 4. Keeping Business Code Independent of MeterRegistry Details
 
-Service nghiệp vụ nên mô tả sự kiện ở mức ý nghĩa như “đơn hàng được tạo” hoặc “checkout bị từ chối”. Không nên rải tên metric, tag key, cấu hình histogram và logic export trong nhiều nhánh nghiệp vụ.
+Business services should describe events at a semantic level such as "order created" or "checkout rejected". Metric names, tag keys, histogram configurations, and export logic should not be scattered across multiple business branches.
 
 ```java
 import org.springframework.stereotype.Service;
@@ -158,17 +158,17 @@ public class OrderApplicationService {
 }
 ```
 
-Ở đây `OrderApplicationService` biết sự kiện cần ghi nhận thông qua `OrderMetrics`, nhưng không biết metric được đặt tên ra sao, tag nào được gắn hoặc dữ liệu được gửi tới Prometheus hay backend khác. Các chi tiết đó nằm trong bean instrumentation và cấu hình registry.
+Here `OrderApplicationService` knows which events to record via `OrderMetrics`, without knowing how metrics are named, what tags are attached, or whether data is sent to Prometheus or another backend. Those details reside in the instrumentation bean and registry configuration.
 
-Nếu ứng dụng cần tách sâu hơn, có thể định nghĩa một interface nhỏ như `OrderTelemetry` trong lớp application và cung cấp implementation Micrometer ở lớp infrastructure. Cách này hữu ích khi module nghiệp vụ cần được kiểm thử độc lập hoặc có nhiều implementation telemetry. Với ứng dụng nhỏ, một component `OrderMetrics` riêng có thể đã đủ rõ ràng.
+If the application needs deeper decoupling, you can define a small interface such as `OrderTelemetry` in the application layer and provide a Micrometer implementation in the infrastructure layer. This is useful when the business module needs independent testing or multiple telemetry implementations. For smaller applications, a dedicated `OrderMetrics` component is often clear enough.
 
-Lưu ý về transaction: ví dụ trên tăng counter sau khi `repository.save()` trả về. Nếu metric phải có nghĩa “transaction đã commit”, thao tác tăng counter cần diễn ra sau commit, chẳng hạn qua transaction synchronization hoặc sự kiện after-commit. Counter không tham gia transaction database và không tự rollback khi giao dịch bị hủy.
+Note on transactions: the example above increments the counter after `repository.save()` returns. If the metric must mean "transaction committed", incrementing the counter needs to happen after commit, such as via transaction synchronization or an after-commit event. Counters do not participate in database transactions and do not roll back automatically when a transaction is aborted.
 
-## 5. Dùng MeterBinder khi muốn đóng gói một nhóm meter
+## 5. Using MeterBinder When Packaging a Group of Meters
 
-`MeterBinder` là một cơ chế của Micrometer để đóng gói việc đăng ký một nhóm meter. Bean triển khai `MeterBinder` định nghĩa phương thức `bindTo(MeterRegistry)`; Spring Boot có thể tự động bind các bean này vào registry được quản lý.
+`MeterBinder` is a Micrometer mechanism for packaging the registration of a group of meters. A bean implementing `MeterBinder` defines the `bindTo(MeterRegistry)` method; Spring Boot can automatically bind these beans to the managed registry.
 
-Ví dụ, một binder theo dõi độ sâu queue:
+For example, a binder tracking queue depth:
 
 ```java
 import io.micrometer.core.instrument.Gauge;
@@ -199,13 +199,13 @@ public class OrderQueueMetrics implements MeterBinder {
 }
 ```
 
-`queueDepth` là field của bean nên có tham chiếu mạnh và sống cùng bean. `bindTo` đăng ký gauge cho registry được truyền vào; code xử lý queue chỉ cập nhật trạng thái. Nếu binder được bind vào nhiều registry, mỗi registry có meter riêng nhưng cùng quan sát object trạng thái này.
+`queueDepth` is a bean field, so it has a strong reference and lives as long as the bean. `bindTo` registers the gauge on the passed-in registry; queue processing code only updates the state. If the binder is bound to multiple registries, each registry has its own meter observing this same state object.
 
-Nên dùng `MeterBinder` khi muốn tái sử dụng một nhóm instrumentation, đóng gói các meter của một thành phần hoặc để Spring Boot quản lý việc bind vào registry. Với một vài meter đơn giản chỉ dùng trong một bean, constructor injection trực tiếp có thể dễ đọc hơn.
+Use `MeterBinder` when you want to reuse a group of instrumentations, package meters for a component, or let Spring Boot manage binding to registries. For a few simple meters used within a single bean, direct constructor injection can be easier to read.
 
-## 6. Dùng MeterRegistryCustomizer cho cấu hình chung
+## 6. Using MeterRegistryCustomizer for Shared Configuration
 
-`MeterRegistryCustomizer` cho phép tùy chỉnh registry trước khi meter được đăng ký, ví dụ thêm tag chung cho mọi meter. Đây là nơi phù hợp cho cấu hình áp dụng ở cấp ứng dụng, không phải nơi service nghiệp vụ tự thêm tag.
+`MeterRegistryCustomizer` allows customizing a registry before meters are registered, such as adding common tags to all meters. This is the right place for application-level configuration, rather than having business services add tags themselves.
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -228,22 +228,22 @@ public class MetricsConfiguration {
 }
 ```
 
-Các tag `application` và `region` được áp dụng nhất quán cho meter của registry. Giá trị phải có tập hữu hạn và ổn định; không dùng user ID, request ID hoặc URL có ID thực tế làm common tag.
+The `application` and `region` tags are applied consistently to the registry's meters. Values must come from a finite, stable set; do not use user ID, request ID, or URLs containing actual IDs as common tags.
 
-`MeterRegistryCustomizer` và `MeterBinder` có trách nhiệm khác nhau:
+`MeterRegistryCustomizer` and `MeterBinder` have different responsibilities:
 
-| Cơ chế | Trách nhiệm |
+| Mechanism | Responsibility |
 | --- | --- |
-| `MeterRegistryCustomizer` | Tùy chỉnh registry, ví dụ common tags hoặc cấu hình chung |
-| `MeterBinder` | Đăng ký một nhóm meter cụ thể vào registry |
-| Bean instrumentation inject `MeterRegistry` | Đăng ký và cập nhật meter gắn với một thành phần ứng dụng |
-| `MeterFilter` | Chấp nhận, từ chối, đổi tên, sửa tag hoặc cấu hình thống kê cho meter phù hợp |
+| `MeterRegistryCustomizer` | Customizes the registry, such as common tags or shared configuration |
+| `MeterBinder` | Registers a specific group of meters into the registry |
+| Instrumentation bean injecting `MeterRegistry` | Registers and updates meters tied to an application component |
+| `MeterFilter` | Accepts, denies, renames, modifies tags, or configures statistics for matching meters |
 
-Giữ mỗi cơ chế ở đúng vai trò giúp tránh một lớp cấu hình phải biết quá nhiều về nghiệp vụ.
+Keeping each mechanism in its proper role prevents a configuration layer from having to know too much about business logic.
 
-## 7. Đặt cấu hình exporter trong application.yml
+## 7. Placing Exporter Configuration in application.yml
 
-Thông tin backend và exporter nên được quản lý bằng cấu hình môi trường thay vì hard-code trong service. Ví dụ với Spring Boot và Prometheus:
+Backend and exporter details should be managed via environment configuration rather than hard-coded in services. Example with Spring Boot and Prometheus:
 
 ```yaml
 spring:
@@ -260,9 +260,9 @@ management:
       environment: ${APP_ENV:local}
 ```
 
-Ứng dụng expose endpoint `/actuator/prometheus` khi Prometheus registry có trong classpath, endpoint được bật và được expose. Prometheus server cấu hình scrape target ở phía server; ứng dụng không cần biết địa chỉ Prometheus để phục vụ scrape.
+The application exposes the `/actuator/prometheus` endpoint when the Prometheus registry is on the classpath and the endpoint is enabled and exposed. The Prometheus server configures scrape targets on the server side; the application does not need to know Prometheus's address to serve scrapes.
 
-Với registry push như Datadog, cấu hình endpoint, API key và step trong cấu hình môi trường. Ví dụ minh họa cho Spring Boot 3.x:
+For push registries like Datadog, configure the endpoint, API key, and step in environment configuration. Illustrative example for Spring Boot 3.x:
 
 ```yaml
 management:
@@ -273,13 +273,13 @@ management:
         step: 30s
 ```
 
-Prefix cấu hình có thể thay đổi theo phiên bản Spring Boot và registry. Kiểm tra configuration metadata của phiên bản dự án trước khi áp dụng. Không lưu API key trong source control; cấp credentials bằng secret manager hoặc biến môi trường của nền tảng triển khai.
+Configuration prefixes may vary by Spring Boot and registry version. Check your project version's configuration metadata before applying. Do not store API keys in source control; provide credentials via a secret manager or deployment platform environment variables.
 
-## 8. Cấu hình phân phối tập trung
+## 8. Centralizing Distribution Configuration
 
-Các cấu hình histogram và SLO cũng nên nằm ở lớp cấu hình thay vì lặp lại trong mọi service. Có thể dùng properties của Spring Boot hoặc `MeterFilter` tùy phạm vi cần áp dụng.
+Histogram and SLO configurations should also reside in the configuration layer rather than being repeated across services. You can use Spring Boot properties or `MeterFilter` depending on the scope required.
 
-Ví dụ cấu hình histogram và SLO cho HTTP request qua application properties:
+Example configuring histogram and SLO for HTTP requests via application properties:
 
 ```yaml
 management:
@@ -291,51 +291,51 @@ management:
         http.server.requests: 100ms,300ms,1s
 ```
 
-Tên property và cách hỗ trợ phụ thuộc phiên bản Spring Boot. Khi cần quy tắc phức tạp theo loại meter, prefix hoặc tag, có thể khai báo `MeterFilter` trong `@Configuration`. Cần nhớ Timer sử dụng đơn vị thời gian; DistributionSummary sử dụng đơn vị do ứng dụng ghi nhận. Không áp dụng một ngưỡng SLO cho hai meter có đơn vị khác nhau.
+Property names and support depend on the Spring Boot version. When complex rules by meter type, prefix, or tags are needed, declare a `MeterFilter` in `@Configuration`. Remember that Timer uses time units; DistributionSummary uses the unit recorded by the application. Do not apply a single SLO threshold to two meters with different units.
 
-## 9. Tránh những cách quản lý registry gây khó bảo trì
+## 9. Avoiding Registry Management Patterns That Hurt Maintainability
 
-Một số cách triển khai làm phụ thuộc telemetry lan rộng hoặc khiến registry bị tách khỏi exporter:
+Certain patterns spread telemetry dependencies or cause a registry to become detached from the exporter:
 
-**Tạo registry thủ công trong service:**
+**Manually creating a registry in a service:**
 
 ```java
-// Không nên dùng trong service được Spring quản lý.
+// Should not be used in a Spring-managed service.
 SimpleMeterRegistry registry = new SimpleMeterRegistry();
 ```
 
-Registry này độc lập với registry mà Spring Boot cấu hình. Meter ghi vào đó có thể không xuất hiện trong endpoint production.
+This registry is independent of the registry configured by Spring Boot. Meters recorded in it may not appear in production endpoints.
 
-**Dùng static global registry:**
+**Using the static global registry:**
 
 ```java
-// Tránh phụ thuộc ngầm vào global registry.
+// Avoid implicit dependency on the global registry.
 Metrics.counter("orders.created").increment();
 ```
 
-Static global registry khiến phụ thuộc khó thấy trong constructor và có thể gây khác biệt giữa môi trường test, ứng dụng và nhiều registry. Ưu tiên inject registry hoặc một bean metrics.
+The static global registry hides dependencies from constructors and can cause discrepancies between test environments, applications, and multiple registries. Prefer injecting the registry or a metrics bean.
 
-**Đăng ký meter mỗi lần xử lý:**
+**Registering a meter on every call:**
 
 ```java
-// Không nên tạo và đăng ký builder theo mỗi request.
+// Avoid creating and registering builders on every request.
 Counter.builder("orders.created").register(registry).increment();
 ```
 
-Registry có thể tái sử dụng meter cùng tên/tag, nhưng code vẫn phải tra cứu/đăng ký lặp lại và làm ranh giới khai báo metric khó kiểm soát. Hãy giữ tham chiếu meter trong bean sống lâu.
+The registry can reuse a meter with the same name/tags, but the code still performs repeated lookups/registrations and blurs metric declaration boundaries. Hold meter references in long-lived beans.
 
-**Đưa dữ liệu không giới hạn vào tag:**
+**Putting unbounded data into tags:**
 
 ```java
-// Tránh: mỗi orderId có thể tạo một time series.
+// Avoid: each orderId can create a time series.
 registry.counter("orders.created", "orderId", orderId).increment();
 ```
 
-Tag cần có cardinality thấp. Nếu cần tra cứu một đơn hàng cụ thể, dùng log hoặc trace.
+Tags need low cardinality. If you need to look up a specific order, use logs or traces.
 
-## 10. Kiểm thử bean instrumentation mà không khởi động Spring
+## 10. Testing Instrumentation Beans Without Starting Spring
 
-Bean nhận `MeterRegistry` qua constructor có thể được kiểm thử bằng `SimpleMeterRegistry`:
+A bean receiving `MeterRegistry` via constructor can be tested with `SimpleMeterRegistry`:
 
 ```java
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -358,11 +358,11 @@ class OrderMetricsTest {
 }
 ```
 
-Test tập trung vào hành vi bean và không cần tạo Spring ApplicationContext. Với code nghiệp vụ, có thể mock `OrderMetrics` để xác minh service phát tín hiệu ở đúng nhánh thành công/thất bại mà không phụ thuộc vào Micrometer.
+The test focuses on bean behavior without needing to create a Spring ApplicationContext. For business code, you can mock `OrderMetrics` to verify the service emits signals in the right success/failure branches without depending on Micrometer.
 
-## 11. Kiểm thử tích hợp với Spring Boot
+## 11. Integration Testing with Spring Boot
 
-Unit test không xác minh auto-configuration, customizer, binder hoặc endpoint export. Một integration test có thể khởi động Spring context và lấy registry đã được Boot cấu hình:
+Unit tests do not verify auto-configuration, customizers, binders, or endpoint export. An integration test can start the Spring context and obtain the Boot-configured registry:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -390,34 +390,34 @@ class MetricsContextTest {
 }
 ```
 
-Với Prometheus, có thể kiểm tra thêm endpoint `/actuator/prometheus` để xác nhận metric được export với tên và label đúng. Với registry push, dùng test server hoặc collector để xác nhận request gửi đi, đồng thời kiểm tra timeout và lỗi xác thực.
+With Prometheus, you can additionally check the `/actuator/prometheus` endpoint to verify metrics are exported with the right names and labels. With push registries, use a test server or collector to verify outgoing requests, while also testing timeouts and authentication failures.
 
-## 12. Vòng đời bean và registry
+## 12. Bean and Registry Lifecycle
 
-Registry do Spring quản lý thường sống trong vòng đời `ApplicationContext`. Bean metrics singleton có thể đăng ký meter trong constructor hoặc `bindTo()` và giữ tham chiếu đến meter trong suốt thời gian ứng dụng hoạt động.
+A Spring-managed registry typically lives for the lifetime of the `ApplicationContext`. Singleton metrics beans can register meters in their constructor or `bindTo()` and hold references to those meters for the application's lifetime.
 
-Tránh đăng ký meter từ bean prototype hoặc request-scoped nếu meter thực chất là thống kê toàn ứng dụng. Việc tạo nhiều bean có thể dẫn đến đăng ký lặp, giữ object nguồn không cần thiết hoặc tạo tag/meter không ổn định. Với Gauge, object nguồn cần được giữ sống bởi bean hoặc thành phần sở hữu trạng thái; registry không nhất thiết giữ tham chiếu mạnh tới object được quan sát.
+Avoid registering meters from prototype or request-scoped beans if the meter is effectively an application-wide statistic. Creating many beans can lead to repeated registrations, unnecessarily retaining source objects, or creating unstable tags/meters. For Gauges, the source object must be kept alive by the bean or component owning the state; the registry does not necessarily hold a strong reference to the observed object.
 
-Khi ứng dụng có nhiều registry, cần hiểu binder/customizer được áp dụng cho registry nào. Không giữ một registry tự tạo trong static field rồi mong Spring Boot tự export nó. Hãy để cấu hình Spring quyết định registry và inject đúng bean được quản lý.
+When an application has multiple registries, understand which registries binders/customizers apply to. Do not hold a manually created registry in a static field and expect Spring Boot to export it automatically. Let Spring configuration determine the registry and inject the properly managed bean.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-| Hiện tượng | Nguyên nhân nên kiểm tra |
+| Symptom | Causes to check |
 | --- | --- |
-| Không inject được `MeterRegistry` | Thiếu Actuator/registry dependency hoặc auto-configuration bị loại trừ |
-| Meter xuất hiện trong unit test nhưng không có ở endpoint | Test dùng `SimpleMeterRegistry`; production registry khác hoặc endpoint chưa expose |
-| Common tag không xuất hiện | `MeterRegistryCustomizer` chưa được tạo, cấu hình sai hoặc meter đăng ký trong registry khác |
-| MeterBinder không được gọi | Bean binder không nằm trong ApplicationContext hoặc cấu hình auto-configuration không nhận bean |
-| Có hai series giống nghĩa | Meter được đăng ký ở nhiều nơi với tên/tag khác nhau hoặc binder và bean metrics trùng nhau |
-| Counter tăng hai lần | Service và listener cùng ghi nhận một sự kiện, hoặc retry bị tính như sự kiện mới |
-| Gauge chuyển thành NaN | Object nguồn không còn tham chiếu mạnh hoặc hàm đọc không còn giá trị |
-| Cardinality tăng nhanh | Tag chứa ID, URL thô hoặc dữ liệu đầu vào tùy ý |
-| API key xuất hiện trong log/repository | Credentials được hard-code hoặc log cấu hình nhạy cảm |
+| Unable to inject `MeterRegistry` | Missing Actuator/registry dependency or auto-configuration excluded |
+| Meter appears in unit test but missing at endpoint | Test uses `SimpleMeterRegistry`; production uses a different registry or endpoint is not exposed |
+| Common tag does not appear | `MeterRegistryCustomizer` not created, misconfigured, or meter registered in another registry |
+| MeterBinder is not invoked | Binder bean not in ApplicationContext or auto-configuration not picking up the bean |
+| Two series with the same meaning | Meter registered in multiple places with different names/tags, or binder and metrics bean overlap |
+| Counter increments twice | Service and listener both record one event, or retries counted as new events |
+| Gauge turns into NaN | Source object lost strong reference or value supplier returns no value |
+| Cardinality grows rapidly | Tag contains IDs, raw URLs, or arbitrary input data |
+| API key appears in logs/repository | Credentials hard-coded or sensitive config logged |
 
-Khi chẩn đoán, kiểm tra theo thứ tự: dependency registry, auto-configuration, bean `MeterRegistry`, customizer/binder, meter ID và tag, cuối cùng là endpoint export. Không kết luận exporter lỗi chỉ vì một unit test với `SimpleMeterRegistry` đã chạy thành công.
+When diagnosing, check in order: registry dependency, auto-configuration, `MeterRegistry` bean, customizer/binder, meter ID and tags, and finally the export endpoint. Do not conclude the exporter is broken just because a unit test with `SimpleMeterRegistry` passed.
 
-## 14. Nguyên tắc áp dụng
+## 14. Guiding Principles
 
-Inject `MeterRegistry` bằng constructor vào bean instrumentation sống lâu. Đăng ký meter một lần và giữ tham chiếu để ghi nhận nhiều lần. Để service nghiệp vụ gọi các phương thức có ý nghĩa như `orderCreated()` hoặc `recordProcessing()` thay vì biết tên metric, tag và giao thức export.
+Inject `MeterRegistry` via constructor into long-lived instrumentation beans. Register meters once and retain references to record repeatedly. Let business services call meaningful methods like `orderCreated()` or `recordProcessing()` instead of knowing metric names, tags, and export protocols.
 
-Dùng `MeterBinder` để đóng gói một nhóm meter có thể tái sử dụng; dùng `MeterRegistryCustomizer` cho cấu hình chung như common tags; dùng `MeterFilter` cho quy tắc lọc và cấu hình meter; đặt endpoint, credentials và step của exporter trong cấu hình môi trường. Cuối cùng, kiểm thử bean bằng `SimpleMeterRegistry` và kiểm thử tích hợp endpoint/transport bằng registry production. Cách phân chia này giúp instrumentation nhất quán, dễ thay đổi backend và dễ bảo trì khi ứng dụng mở rộng.
+Use `MeterBinder` to package a reusable group of meters; use `MeterRegistryCustomizer` for shared configuration like common tags; use `MeterFilter` for filtering and meter configuration rules; place exporter endpoints, credentials, and step in environment configuration. Finally, test beans with `SimpleMeterRegistry` and integration-test endpoints/transport with the production registry. This separation keeps instrumentation consistent, makes changing backends easier, and keeps code maintainable as the application scales.

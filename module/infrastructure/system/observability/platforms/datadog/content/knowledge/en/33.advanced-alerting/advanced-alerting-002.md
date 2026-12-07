@@ -1,370 +1,370 @@
-# Anomaly monitor và điều kiện dữ liệu lịch sử
+# Anomaly Monitors and Historical Data Requirements
 
-Một API thường nhận nhiều request vào giờ làm việc và ít request vào ban đêm. Lưu lượng 300 request mỗi giây có thể bình thường lúc 02:00 nhưng đáng nghi lúc 10:00. Một ngưỡng cố định khó diễn tả đầy đủ sự khác biệt đó.
+An API typically receives many requests during business hours and few at night. A traffic rate of 300 requests per second may be normal at 02:00 yet suspicious at 10:00. A fixed threshold can hardly express that distinction adequately.
 
-Anomaly monitor trong Datadog phát hiện khi một metric lệch khỏi hành vi được kỳ vọng từ lịch sử. Nó phù hợp khi dữ liệu có quy luật đủ rõ để việc so với quá khứ có ý nghĩa. Trước khi chọn thuật toán hoặc độ nhạy, cần xác nhận lịch sử của đúng series và phạm vi có đủ, đều và đại diện cho hệ thống hiện tại.
+Anomaly monitors in Datadog detect when a metric deviates from behavior expected based on history. They fit when data follows a clear enough pattern for past comparison to be meaningful. Before selecting an algorithm or sensitivity, confirm that history for the exact series and scope is sufficient, consistent, and representative of the current system.
 
-Bài học hướng dẫn chọn tình huống sử dụng, kiểm tra điều kiện lịch sử, đọc các tham số quan trọng và đánh giá một cấu hình trước khi đưa vào vận hành. Các metric, dải kỳ vọng và tình huống trong ví dụ đều là minh họa, không phải kết quả đã chạy trên tài khoản Datadog của bạn.
+This lesson guides selecting use cases, checking historical requirements, reading key parameters, and evaluating a configuration before putting it into operations. Metrics, expected bands, and scenarios in examples are illustrative, not results executed on your Datadog account.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích anomaly theo baseline thay đổi theo thời gian.
-- Phân biệt độ rộng dải kỳ vọng với tỷ lệ điểm bất thường để kích hoạt monitor.
-- Kiểm tra lịch sử theo seasonality và theo nhóm dữ liệu.
-- Chọn basic, agile hoặc robust theo đặc tính tín hiệu.
-- Phân biệt lịch sử xây baseline, query_window và alert_window.
-- Nhận biết rủi ro do dữ liệu thưa, zero, đổi tag hoặc thay đổi hành vi.
-- Thiết kế thử nghiệm để đánh giá giá trị vận hành của cảnh báo.
+- Explain anomalies in terms of a time-varying baseline.
+- Distinguish expected band width from the ratio of anomalous points required to trigger a monitor.
+- Check history by seasonality and by data group.
+- Choose basic, agile, or robust according to signal characteristics.
+- Distinguish baseline-building history, `query_window`, and `alert_window`.
+- Recognize risks from sparse data, zeros, tag changes, or behavioral shifts.
+- Design tests to evaluate an alert's operational value.
 
-## 1. Anomaly là lệch khỏi hành vi kỳ vọng
+## 1. An Anomaly Is a Deviation from Expected Behavior
 
-Một mô hình khái niệm:
+A conceptual model:
 
 ```text
-Lịch sử của series
-+ quy luật chu kỳ và thuật toán
-→ dải giá trị kỳ vọng theo thời gian
+Series history
++ seasonal patterns and algorithm
+→ expected value band over time
 
-Giá trị quan sát hiện tại
-+ hướng cần phát hiện
-→ điểm có được coi là bất thường không?
+Current observed value
++ direction to detect
+→ is the point considered anomalous?
 
-Tỷ lệ điểm bất thường trong cửa sổ
-→ điều kiện cảnh báo
+Ratio of anomalous points in the window
+→ alert condition
 ```
 
-Anomaly detection có thể tính tới xu hướng, thời điểm trong ngày và ngày trong tuần. Nó bổ sung một cách đặt câu hỏi khi ngưỡng tĩnh khó bao phủ các quy luật đó. [Datadog Anomaly Monitor](https://docs.datadoghq.com/monitors/types/anomaly/)
+Anomaly detection can account for trends, time of day, and day of week. It adds a way of asking questions when static thresholds struggle to cover those patterns. [Datadog Anomaly Monitor](https://docs.datadoghq.com/monitors/types/anomaly/)
 
-### 1.1. Một giá trị có thể bình thường hoặc bất thường tùy thời điểm
+### 1.1. A Value Can Be Normal or Anomalous Depending on Time
 
-Ví dụ lưu lượng của một cổng tra cứu nội bộ:
+Traffic example for an internal lookup portal:
 
-| Thời điểm | Dải kỳ vọng minh họa | Quan sát | Cách đọc |
+| Time | Illustrative expected band | Observation | Interpretation |
 | --- | --- | --- | --- |
-| Đêm | 120–220 request/s | 180 | Nằm trong dải |
-| Giờ làm việc | 900–1.300 request/s | 300 | Thấp hơn kỳ vọng |
-| Cuối tuần | 180–400 request/s | 300 | Có thể bình thường theo chu kỳ tuần |
+| Night | 120–220 requests/s | 180 | Within band |
+| Business hours | 900–1,300 requests/s | 300 | Lower than expected |
+| Weekend | 180–400 requests/s | 300 | May be normal for the weekly cycle |
 
-Các dải này do bài học đặt để minh họa. Mô hình thật không đơn giản lấy trung bình cùng một giờ rồi cộng một hằng số.
+These bands are set by the lesson for illustration. Real models do not simply average the same hour and add a constant.
 
-Điều quan trọng là câu hỏi: “Khác thường so với hành vi nào, trong bối cảnh thời gian nào?”.
+The key question is: "Unusual compared to what behavior, and in what time context?"
 
-### 1.2. Bất thường không tự đồng nghĩa sự cố
+### 1.2. Anomalous Does Not Automatically Mean an Incident
 
-Một chiến dịch tăng lưu lượng có thể tạo anomaly hợp lệ về mặt thống kê nhưng không cần đánh thức người trực. Ngược lại, hệ thống có thể hoạt động ở một mức nguy hiểm đã kéo dài đủ lâu để metric không còn khác nhiều so với lịch sử.
+A campaign increasing traffic can produce a statistically valid anomaly without needing to page on-call staff. Conversely, a system can operate at a dangerous level long enough that the metric no longer differs much from recent history.
 
-Vì vậy, cần phân biệt:
+Therefore, distinguish:
 
-- Bất thường theo mô hình.
-- Tác động vận hành hoặc người dùng.
-- Hành động cần thực hiện.
-- Giới hạn không được phép vượt dù lịch sử ra sao.
+- Anomalous according to the model.
+- Operational or user impact.
+- Action required.
+- Limits that must never be crossed regardless of history.
 
-Anomaly monitor không tự chọn thay bạn mức tác động cần phản ứng.
+An anomaly monitor does not choose the actionable impact level for you.
 
-### 1.3. Anomaly không thay ngưỡng giới hạn đã biết
+### 1.3. Anomalies Do Not Replace Known Hard Thresholds
 
-Nếu disk gần hết, một giới hạn tuyệt đối thường vẫn cần được giám sát. Việc disk tăng đều như các tuần trước không làm dung lượng còn lại trở nên an toàn.
+If disk space is nearly full, an absolute limit usually still needs monitoring. Disk usage rising steadily just like previous weeks does not make remaining space safe.
 
-Tương tự, độ trễ trên giới hạn cam kết có ý nghĩa riêng, dù nó không bị mô hình đánh dấu là mới lạ. Có thể sử dụng anomaly để phát hiện thay đổi bất ngờ và threshold để bảo vệ giới hạn đã biết, mỗi monitor có mục đích rõ.
+Similarly, latency above a committed limit has its own significance, even if the model does not flag it as novel. You can use anomaly detection to spot unexpected shifts and thresholds to guard known boundaries, with each monitor serving a clear purpose.
 
-## 2. Chọn tín hiệu có thể học được từ lịch sử
+## 2. Choose Signals That Can Be Learned from History
 
-| Tín hiệu | Mức phù hợp để cân nhắc | Điều cần kiểm tra |
+| Signal | Suitability to consider | What to verify |
 | --- | --- | --- |
-| Lưu lượng có nhịp ngày và tuần | Thường là ứng viên tốt | Chu kỳ có ổn định và có dữ liệu đủ dài không? |
-| Số giao dịch tăng dần theo quy mô | Có thể phù hợp | Thuật toán phản ứng thế nào với thay đổi mức nền? |
-| Gauge biến động ngẫu nhiên không quy luật | Cần thận trọng | Baseline có giá trị hơn threshold đơn giản không? |
-| Lỗi hiếm, nhiều khoảng không có sự kiện | Thường khó dùng trực tiếp | Zero, dữ liệu thưa và tác động của một lỗi |
-| Metric mới thu thập | Chưa phù hợp cho mô hình theo mùa dài | Có đủ lịch sử của đúng chu kỳ không? |
-| Tín hiệu chỉ xuất hiện một lần mỗi tháng | Cần cách thiết kế khác hoặc đủ lịch sử thích hợp | Nhịp gửi và yêu cầu kiểm tra kỳ chạy |
-| Tài nguyên có giới hạn cứng | Anomaly chỉ là bổ sung nếu có ích | Giữ monitor giới hạn tuyệt đối phù hợp |
+| Traffic with daily and weekly rhythms | Often a good candidate | Is the cycle stable and is data long enough? |
+| Transactions growing gradually with scale | Can be suitable | How does the algorithm react to baseline shifts? |
+| Irregularly fluctuating random gauge | Use caution | Does a baseline add value over a simple threshold? |
+| Rare errors, many zero-event periods | Usually hard to use directly | Zeros, sparse data, and single-error impact |
+| Newly collected metric | Not yet suited for long seasonal models | Is there enough history for the right cycle? |
+| Signal appearing once a month | Needs another design or suitable history | Emission cadence and run-check requirements |
+| Resource with a hard limit | Anomaly is only supplementary if useful | Keep appropriate absolute-limit monitors |
 
-Datadog mô tả anomaly như một công cụ cho metric có quy luật dự đoán được, thay vì áp dụng cho mọi nguồn dữ liệu. [Anomaly Monitors FAQ](https://docs.datadoghq.com/monitors/guide/anomaly-monitor/#should-i-use-anomaly-detection-for-everything)
+Datadog describes anomaly detection as a tool for metrics with predictable patterns rather than every data source. [Anomaly Monitors FAQ](https://docs.datadoghq.com/monitors/guide/anomaly-monitor/#should-i-use-anomaly-detection-for-everything)
 
-Một bài kiểm tra thực dụng là mở lịch sử và tự trả lời: “Tôi có thể giải thích phần lớn nhịp tăng giảm bình thường bằng thời gian, hoạt động hệ thống hoặc lịch nghiệp vụ không?”. Nếu chưa thể, cần tìm hiểu tín hiệu trước khi tin vào một dải kỳ vọng tự động.
+A practical check is to open the history and ask yourself: "Can I explain most normal ups and downs by time, system activity, or business schedule?" If not, investigate the signal before trusting an automated expected band.
 
-## 3. Điều kiện lịch sử: đủ chu kỳ là điểm bắt đầu
+## 3. Historical Requirements: Sufficient Cycles Are the Starting Point
 
-### 3.1. Seasonality xác định mẫu thời gian cần học
+### 3.1. Seasonality Defines the Time Pattern to Learn
 
-Với thuật toán theo mùa, các lựa chọn có ý nghĩa:
+For seasonal algorithms, meaningful choices are:
 
-| Seasonality | Mẫu so sánh cần tìm |
+| Seasonality | Pattern to look for |
 | --- | --- |
-| Hourly | Quy luật lặp trong từng giờ |
-| Daily | Quy luật theo thời điểm trong ngày |
-| Weekly | Quy luật theo thời điểm và ngày trong tuần |
+| Hourly | Repeating pattern within each hour |
+| Daily | Pattern by time of day |
+| Weekly | Pattern by time of day and day of week |
 
-Hourly không có nghĩa chỉ nhìn lại một giờ. Weekly cũng không phải một rolling window bảy ngày để đặt ngưỡng. Đây là loại chu kỳ mô hình cần học.
+Hourly does not mean only looking back one hour. Nor is weekly a seven-day rolling window for setting a threshold. It is the cycle type the model must learn.
 
-Một ứng dụng chỉ bận từ thứ Hai đến thứ Sáu có thể cần xem xét weekly vì 10:00 thứ Hai và 10:00 Chủ nhật có hành vi khác nhau.
+An application busy only Monday through Friday may need weekly seasonality because Monday at 10:00 and Sunday at 10:00 behave differently.
 
-### 3.2. Lịch sử tối thiểu theo mùa
+### 3.2. Minimum History by Seasonality
 
-Tài liệu Datadog yêu cầu tối thiểu ba chu kỳ lịch sử cho baseline theo seasonality đã chọn:
+Datadog documentation requires a minimum of three historical cycles for a baseline under the chosen seasonality:
 
-| Seasonality | Lịch sử tối thiểu cần có |
+| Seasonality | Minimum history required |
 | --- | --- |
-| Hourly | Ba giờ |
-| Daily | Ba ngày |
-| Weekly | Ba tuần |
+| Hourly | Three hours |
+| Daily | Three days |
+| Weekly | Three weeks |
 
-Thiếu lịch sử có thể khiến mô hình chưa tạo được baseline hoặc monitor chưa đánh giá hữu ích. [Troubleshooting No Data — Historical Data](https://docs.datadoghq.com/monitors/guide/troubleshooting-no-data/#insufficient-historical-data-anomaly-and-forecast-monitors)
+Insufficient history can prevent the model from building a baseline or keep the monitor from evaluating usefully. [Troubleshooting No Data — Historical Data](https://docs.datadoghq.com/monitors/guide/troubleshooting-no-data/#insufficient-historical-data-anomaly-and-forecast-monitors)
 
-Các thuật toán theo mùa có thể sử dụng lịch sử dài hơn mức tối thiểu; tài liệu anomaly nêu khả năng dùng tới sáu tuần. Mức tối thiểu không phải chứng nhận mô hình đã phù hợp cho vận hành. [Anomaly Monitor — Seasonality](https://docs.datadoghq.com/monitors/types/anomaly/#seasonality)
+Seasonal algorithms can use longer history than the minimum; anomaly documentation mentions using up to six weeks. Minimum history is not certification that the model is ready for operations. [Anomaly Monitor — Seasonality](https://docs.datadoghq.com/monitors/types/anomaly/#seasonality)
 
-Quy tắc ba chu kỳ này cần được hiểu trong bối cảnh seasonal algorithms. Basic không học seasonality và có cách dùng lịch sử ngắn hơn; không áp câu “mọi anomaly bắt buộc chờ ba tuần” cho basic.
+This three-cycle rule applies in the context of seasonal algorithms. Basic does not learn seasonality and uses shorter history; do not apply "every anomaly must wait three weeks" to basic.
 
-### 3.3. Ba tuần lịch không bằng ba tuần dữ liệu có chất lượng
+### 3.3. Three Calendar Weeks Do Not Equal Three Weeks of Quality Data
 
-Giả sử metric bắt đầu tồn tại cách đây 25 ngày, nhưng:
+Suppose a metric started existing 25 days ago, yet:
 
-- Chỉ gửi trong 10 ngày đầu.
-- Sau đó mất một tuần vì cấu hình lỗi.
-- Tên service đổi ba ngày trước.
-- Group by region mới chỉ xuất hiện hôm qua.
+- It only emitted for the first 10 days.
+- Then a week was lost due to a misconfiguration.
+- The service name changed three days ago.
+- Group-by region only appeared yesterday.
 
-Bạn chưa có đủ bằng chứng rằng series đang đánh giá có ba chu kỳ tuần đại diện. Cần kiểm tra dữ liệu thực, không chỉ ngày tạo metric hoặc monitor.
+You do not yet have sufficient evidence that the evaluated series has three representative weekly cycles. Check the actual data, not just the metric or monitor creation date.
 
-### 3.4. Phân biệt metric mới và monitor mới
+### 3.4. Distinguish a New Metric from a New Monitor
 
-Một monitor vừa tạo có thể truy vấn metric đã có lịch sử ổn định. Một monitor tồn tại lâu có thể chuyển sang một scope mới gần như chưa có lịch sử.
+A newly created monitor can query a metric that already has stable history. A long-standing monitor can switch to a new scope with almost no history.
 
-Vì vậy, điều cần kiểm tra là lịch sử của query và các series mà monitor đang sử dụng. Ngày tạo monitor không phải đại lượng thay thế cho độ trưởng thành dữ liệu.
+Therefore, check the history of the exact query and series the monitor uses. Monitor creation date is not a proxy for data maturity.
 
-## 4. Lịch sử phải đúng phạm vi và đúng ý nghĩa
+## 4. History Must Match Scope and Meaning
 
-### 4.1. Cùng tên metric chưa chắc cùng series
+### 4.1. Same Metric Name Does Not Guarantee Same Series
 
-Giả sử có metric COUNT `lab.portal.requests` với tag env, service và region.
+Suppose there is a COUNT metric `lab.portal.requests` with `env`, `service`, and `region` tags.
 
 ```text
 sum:lab.portal.requests{env:prod,service:catalog-api} by {region}.as_rate()
 ```
 
-Lịch sử toàn dịch vụ không tự bảo đảm mỗi region đều có đủ dữ liệu. Một region mới mở hôm qua là nhóm mới, dù tổng metric đã tồn tại nhiều tháng.
+Service-wide history does not guarantee every region has enough data. A region opened yesterday is a new group, even if the total metric has existed for months.
 
-Nếu group by version hoặc pod, nhiều nhóm có vòng đời ngắn sẽ khó có lịch sử theo mùa dài. Chọn nhóm ổn định theo câu hỏi vận hành, chẳng hạn region hoặc service khi phù hợp.
+Grouping by `version` or `pod` creates many short-lived groups that struggle to accumulate long seasonal history. Choose stable groups aligned with operational questions, such as `region` or `service` when appropriate.
 
-### 4.2. Thay query có thể thay đối tượng đang học
+### 4.2. Changing a Query Can Change What Is Being Learned
 
-Các thay đổi cần đánh giá lại:
+Changes requiring re-evaluation:
 
-| Thay đổi | Vì sao cần xem lại lịch sử? |
+| Change | Why re-check history? |
 | --- | --- |
-| Bỏ một bộ lọc region | Trộn thêm một nhóm tải khác |
-| Thêm group by endpoint | Tạo các series nhỏ hơn, có lịch sử khác nhau |
-| Đổi sum sang average | Đổi đại lượng tổng hợp |
-| Đổi count sang rate | Đổi cách đọc và đơn vị |
-| Đổi định nghĩa sự kiện | Dữ liệu trước và sau không còn cùng ý nghĩa |
-| Đổi sampling hoặc cách instrumentation | Có thể tạo thay đổi mức nền do quan sát |
+| Removing a region filter | Mixes in another load group |
+| Adding group by endpoint | Creates smaller series with different histories |
+| Switching sum to average | Changes the aggregated quantity |
+| Switching count to rate | Changes interpretation and unit |
+| Changing event definition | Before and after data no longer share the same meaning |
+| Changing sampling or instrumentation | Can create an observation-induced baseline shift |
 
-Không khẳng định mọi thao tác đều “reset training” theo cùng một cơ chế. Điều cần làm là kiểm tra baseline và lịch sử của query mới, thay vì giả định chất lượng mô hình được giữ nguyên.
+Do not claim every action "resets training" via the exact same mechanism. What you must do is inspect the new query's baseline and history rather than assuming model quality remains intact.
 
-### 4.3. Lịch sử cần đại diện cho hoạt động hiện tại
+### 4.3. History Should Represent Current Operations
 
-Một hệ thống mới chuyển phần lớn người dùng sang region khác có thể có đủ nhiều tuần dữ liệu, nhưng phân bố tải vừa thay đổi đáng kể.
+A system that recently migrated most users to another region may have weeks of data, yet load distribution just shifted significantly.
 
-Tương tự, lịch sử từ giai đoạn chỉ có khách hàng thử nghiệm có thể không đại diện cho vận hành chính thức. Mô hình không tự hiểu rằng một bước tăng là quyết định kinh doanh được chấp thuận.
+Similarly, history from an early pilot-only phase may not represent full production. A model does not inherently know that a step increase was an approved business decision.
 
-Ghi lại những thay đổi lớn trong lịch sử và xem các thuật toán phản ứng thế nào. Đây là bước đánh giá mô hình, không phải lý do loại bỏ mọi dữ liệu trước thay đổi một cách tùy tiện.
+Document major historical changes and observe how algorithms respond. That is model evaluation, not a reason to arbitrarily discard all pre-change data.
 
-### 4.4. Lịch sử sự cố và ngày đặc biệt
+### 4.4. Incident History and Special Days
 
-Một kỳ nghỉ, đợt bán hàng hoặc sự cố kéo dài có thể tạo dữ liệu khác thường. Cần xem chúng có xuất hiện trong giai đoạn dùng đánh giá cấu hình không.
+A holiday, sales event, or prolonged outage can generate unusual data. Check whether they appear in the period used to evaluate the configuration.
 
-Đừng giả định seasonal monitor tự hiểu mọi ngày lễ hay kế hoạch chiến dịch. Weekly mô tả nhịp tuần, không phải một lịch nghiệp vụ đầy đủ của tổ chức.
+Do not assume a seasonal monitor automatically knows all holidays or campaign schedules. Weekly describes a weekly rhythm, not a complete organizational business calendar.
 
-## 5. Basic, agile và robust
+## 5. Basic, Agile, and Robust
 
-Ba thuật toán hiện hành giải quyết các kiểu tín hiệu và thay đổi khác nhau.
+The three current algorithms address different signal patterns and shifts.
 
-| Thuật toán | Đặc tính chính | Câu hỏi khi chọn |
+| Algorithm | Key characteristics | Question when choosing |
 | --- | --- | --- |
-| Basic | Dải dựa trên các quantile gần đây, không học mùa vụ | Tín hiệu có cần mô hình theo giờ/ngày/tuần không? |
-| Agile | Học mùa vụ và thích nghi nhanh hơn với thay đổi mức nền | Mức nền thay đổi có thường là hành vi được chấp thuận không? |
-| Robust | Học mùa vụ, giữ baseline ổn định hơn trước thay đổi kéo dài | Một thay đổi mức nền kéo dài có cần tiếp tục bị coi là bất thường không? |
+| Basic | Band based on recent quantiles, no seasonal learning | Does the signal need an hourly/daily/weekly model? |
+| Agile | Learns seasonality and adapts faster to level shifts | Are baseline shifts usually approved behavior? |
+| Robust | Learns seasonality, keeps baseline steadier against prolonged shifts | Should a prolonged baseline shift continue to be flagged as anomalous? |
 
-Datadog giải thích basic dùng rolling quantile, agile dựa trên SARIMA đã điều chỉnh, còn robust dựa trên seasonal-trend decomposition. [Giới thiệu các thuật toán anomaly của Datadog](https://www.datadoghq.com/blog/introducing-anomaly-detection-datadog/)
+Datadog explains that basic uses rolling quantiles, agile is based on a modified SARIMA, and robust is based on seasonal-trend decomposition. [Introducing Datadog's Anomaly Detection Algorithms](https://www.datadoghq.com/blog/introducing-anomaly-detection-datadog/)
 
-### 5.1. Basic không giải quyết thiếu mùa vụ bằng cách tự đoán chu kỳ
+### 5.1. Basic Does Not Solve Missing Seasonality by Guessing Cycles
 
-Basic có thể xuất hiện dải sớm hơn một mô hình cần nhiều chu kỳ. Điều đó không có nghĩa nó là cách thay thế tương đương cho weekly khi chưa đủ dữ liệu.
+Basic can display bands sooner than a model requiring multiple cycles. That does not make it an equivalent substitute for weekly when data is insufficient.
 
-Nếu lưu lượng ban ngày cao, ban đêm thấp, một mô hình không biết nhịp ngày có thể đọc phần chuyển bình thường khác với mong muốn của bạn. Chọn basic vì đặc tính tín hiệu phù hợp, không chỉ vì muốn thấy dải ngay.
+If daytime traffic is high and nighttime traffic is low, a model unaware of daily cycles can interpret normal transitions differently than intended. Choose basic because the signal characteristics fit, not just to see bands right away.
 
-### 5.2. Agile và thay đổi mức nền
+### 5.2. Agile and Baseline Shifts
 
-Ví dụ một bản phát hành làm tăng số request hợp lệ vì mở tính năng mới. Nếu mức nền mới được chấp thuận, việc thích nghi nhanh có thể có ích.
+For example, a release increases valid requests by launching a new feature. If the new level is expected, adapting quickly can help.
 
-Nhưng nếu một sự cố làm lưu lượng tụt kéo dài, khả năng thích nghi cũng tạo đánh đổi: một hành vi xấu tồn tại đủ lâu có thể ảnh hưởng kỳ vọng. Cần xem tình huống đó trong preview và giữ các tín hiệu tác động độc lập.
+However, if an outage causes a prolonged traffic drop, adaptability brings a trade-off: bad behavior lasting long enough can affect expectations. Inspect that scenario in preview and keep independent impact signals.
 
-### 5.3. Robust và sự thay đổi kéo dài
+### 5.3. Robust and Prolonged Changes
 
-Nếu đội cần tiếp tục nhận ra một mức giảm kéo dài so với hành vi cũ, baseline ổn định hơn có thể phù hợp. Đổi lại, một thay đổi chủ ý có thể tiếp tục bị đánh dấu trong thời gian cần mô hình thích nghi.
+If a team needs to keep flagging a prolonged drop compared to old behavior, a steadier baseline may fit better. In exchange, an intentional change may remain flagged while the model adapts.
 
-Không có thuật toán nào tự biết thay đổi do deployment là tốt hay xấu. Quyết định chọn cần dựa trên các ví dụ thật của dịch vụ.
+No algorithm inherently knows whether a deployment-induced shift is good or bad. Base the choice on real service examples.
 
-### 5.4. So sánh trên cùng dữ liệu
+### 5.4. Compare on the Same Data
 
-Giữ nguyên metric query, scope, seasonality và khoảng lịch sử khi so sánh thuật toán. Nếu đồng thời đổi các yếu tố đó, khó xác định điều gì tạo ra khác biệt.
+Keep metric query, scope, seasonality, and historical range fixed when comparing algorithms. Changing those simultaneously makes it hard to tell what caused differences.
 
-Đừng chọn thuật toán chỉ vì dải của nó ôm sát đường dữ liệu nhất. Dải quá sát có thể tạo nhiều cảnh báo không có hành động; dải quá rộng có thể bỏ qua thay đổi quan trọng.
+Do not pick an algorithm simply because its band hugs the data line most tightly. Too tight a band can cause non-actionable alerts; too wide a band can miss important shifts.
 
-## 6. Ba mức nhạy cảm khác nhau
+## 6. Three Different Sensitivity Controls
 
-### 6.1. Độ rộng dải: deviations hoặc bounds
+### 6.1. Band Width: Deviations or Bounds
 
-Hàm anomalies() tạo dải kỳ vọng trên biểu đồ. Bounds điều khiển độ rộng dải; tăng giá trị này thường làm nhiều điểm nằm trong dải hơn. [Algorithms — Anomalies](https://docs.datadoghq.com/dashboards/functions/algorithms/#anomalies)
+The `anomalies()` function draws an expected band on graphs. Bounds control band width; increasing this value generally keeps more points inside the band. [Algorithms — Anomalies](https://docs.datadoghq.com/dashboards/functions/algorithms/#anomalies)
 
-Bounds không phải phần trăm request lỗi hay mức giảm phần trăm. Cũng không nên suy một giá trị bounds thành một xác suất chính xác như “mọi điểm ngoài dải chắc chắn là sự cố với độ tin cậy 99,7%”. Dữ liệu vận hành và thuật toán không được bảo đảm thỏa giả định đó.
+Bounds are not an error request percentage or percentage drop. Nor should a bounds value be extrapolated into an exact probability such as "every point outside the band is definitely an incident with 99.7% confidence." Operational data and algorithms are not guaranteed to satisfy that assumption.
 
-### 6.2. Hướng cần phát hiện
+### 6.2. Detection Direction
 
-Chọn hướng theo tác động:
+Choose direction by impact:
 
-| Hướng | Ví dụ mục đích |
+| Direction | Example purpose |
 | --- | --- |
-| Below | Phát hiện request giảm khác thường |
-| Above | Phát hiện số retry tăng khác thường |
-| Both | Quan tâm cả tăng và giảm so với kỳ vọng |
+| Below | Detect an unusual drop in requests |
+| Above | Detect an unusual spike in retries |
+| Both | Care about both increases and decreases from expected |
 
-Nếu chỉ muốn phát hiện tụt lưu lượng, hướng below có thể giảm việc phải xử lý các mức tăng hợp lệ. Nhưng lưu lượng tăng vẫn có thể gây quá tải, nên đó có thể là một câu hỏi khác cần tín hiệu riêng.
+If you only want to catch traffic drops, the `below` direction can reduce dealing with valid spikes. However, traffic spikes can still cause overload, so that may be a separate question needing its own signal.
 
-### 6.3. Tỷ lệ điểm bất thường trong trigger window
+### 6.3. Ratio of Anomalous Points in the Trigger Window
 
-Monitor không chỉ hỏi có một điểm ngoài dải hay không. Nó có thể yêu cầu một tỷ lệ điểm trong alert window được xem là bất thường.
+A monitor does not just ask whether one point fell outside the band. It can require a fraction of points in the alert window to be deemed anomalous.
 
-Ví dụ giả định đầy đủ 30 bucket một phút:
+Hypothetical example with 30 full one-minute buckets:
 
 ```text
-Trigger window: 30 phút
+Trigger window: 30 minutes
 Critical threshold: 0.8
-Cần ít nhất 80% số điểm được xét là bất thường.
+At least 80% of evaluated points must be anomalous.
 
 24 / 30 = 0.8
 ```
 
-Ví dụ này giả định mỗi bucket có một điểm hợp lệ, không thiếu dữ liệu và dùng so sánh >= như query minh họa. Không suy rằng trong mọi trường hợp chỉ cần đếm 24 phút đồng hồ, vì rollup, dữ liệu thiếu và query có thể thay tập điểm được đánh giá.
+This example assumes every bucket has a valid point, no missing data, and uses `>=` as in the illustrative query. Do not assume every case is simply counting 24 wall-clock minutes, because rollups, missing data, and query structure can change the set of evaluated points.
 
-### 6.4. Không trộn ba loại phần trăm
+### 6.4. Do Not Mix Up Three Types of Percentages
 
-Một câu “cảnh báo khi bất thường 80%” dễ gây nhầm giữa:
+A phrase like "alert on 80% anomaly" easily causes confusion among:
 
-- Lưu lượng giảm 80%.
-- 80% request bị lỗi.
-- 80% điểm trong cửa sổ nằm ngoài dải.
+- Traffic dropping by 80%.
+- 80% of requests failing.
+- 80% of points in the window falling outside the band.
 
-Anomaly threshold kiểu 0.8 nói về loại thứ ba. Độ lệch lớn hay nhỏ khỏi dải là một vấn đề khác với tỷ lệ điểm nằm ngoài dải.
+An anomaly threshold like `0.8` refers to the third kind. How large or small the deviation from the band is differs from the proportion of points outside the band.
 
-## 7. Lịch sử baseline, query_window và alert_window
+## 7. Baseline History, `query_window`, and `alert_window`
 
-Đây là phần dễ nhầm khi đọc query anomaly.
+This is an easy area to misread in anomaly queries.
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| Lịch sử cho baseline | Cung cấp dữ liệu để mô hình xác định kỳ vọng theo mùa |
-| query_window | Khoảng ngữ cảnh xuất hiện trên đồ thị thông báo |
-| alert_window hoặc trigger_window | Khoảng điểm dùng kiểm tra điều kiện anomaly |
-| recovery_window | Khoảng dùng kiểm tra điều kiện phục hồi |
-| interval | Độ dài bucket rollup của anomaly query |
+| Baseline history | Provides data for the model to determine seasonal expectations |
+| `query_window` | Context range shown on notification graphs |
+| `alert_window` or `trigger_window` | Point range used to evaluate the anomaly condition |
+| `recovery_window` | Range used to evaluate the recovery condition |
+| `interval` | Rollup bucket length of the anomaly query |
 
-Theo tài liệu Datadog, query_window không thay thế alert_window trong đánh giá và cần ít nhất dài bằng alert_window. [Anomaly Monitor — Query](https://docs.datadoghq.com/monitors/types/anomaly/#query)
+According to Datadog documentation, `query_window` does not replace `alert_window` during evaluation and must be at least as long as `alert_window`. [Anomaly Monitor — Query](https://docs.datadoghq.com/monitors/types/anomaly/#query)
 
-Ví dụ, cấu hình có:
+For example, a configuration has:
 
 ```text
 Seasonality: weekly
-Lịch sử sẵn có: nhiều tuần
+Available history: multiple weeks
 query_window: last_4h
 alert_window: last_30m
 ```
 
-Không được đọc là “mô hình chỉ học bốn giờ lịch sử” hoặc “monitor yêu cầu bốn giờ bất thường”. Phần last_4h có vai trò ngữ cảnh hiển thị trong cấu trúc query anomaly đó.
+Do not read this as "the model only learns four hours of history" or "the monitor requires four hours of anomalies." The `last_4h` part serves display context in that anomaly query structure.
 
-### 7.1. Trigger window và recovery window cần nhất quán
+### 7.1. Trigger Window and Recovery Window Must Be Consistent
 
-Một cửa sổ phục hồi quá ngắn có thể tạo điều kiện mâu thuẫn: phần dài trước đó vẫn đủ tỷ lệ bất thường để alert, trong khi vài phút cuối đủ bình thường để recovery.
+A recovery window that is too short can create conflicting conditions: the longer preceding period still has enough anomalous ratio to alert, while the last few minutes are normal enough to recover.
 
-Datadog kiểm tra các ràng buộc giữa hai cửa sổ và threshold để tránh điều kiện alert và recovery cùng được thỏa. Khi bắt đầu, hai cửa sổ bằng nhau thường dễ giải thích hơn; sau đó mới điều chỉnh theo nhu cầu và các ràng buộc được editor chấp nhận.
+Datadog enforces constraints between the two windows and thresholds to prevent alert and recovery conditions from being met simultaneously. Starting with equal window lengths is usually easier to explain; adjust later based on needs and constraints accepted by the editor.
 
-### 7.2. Rollup interval ảnh hưởng độ phân giải
+### 7.2. Rollup Interval Affects Resolution
 
-Bucket quá lớn có thể che một biến động ngắn. Bucket quá nhỏ có thể phơi nhiều nhiễu mà monitor không cần phản ứng.
+Buckets that are too large can hide brief shifts. Buckets that are too small can expose noise the monitor does not need to react to.
 
-Với anomaly, cần kiểm tra rollup trong cấu hình nâng cao và trong metric query. Nếu query đã có rollup rõ, nó có thể ảnh hưởng cách lựa chọn rollup khác được áp dụng. [Anomaly FAQ — Rollup](https://docs.datadoghq.com/monitors/guide/anomaly-monitor/#how-does-setting-the-rollup-interval-in-advanced-options-differ-from-setting-it-on-the-query-using-rollup)
+For anomalies, check the rollup both in advanced options and in the metric query. If the query already specifies an explicit rollup, it can affect how other rollup selections apply. [Anomaly FAQ — Rollup](https://docs.datadoghq.com/monitors/guide/anomaly-monitor/#how-does-setting-the-rollup-interval-in-advanced-options-differ-from-setting-it-on-the-query-using-rollup)
 
-Không thay rollup chỉ để làm dải đẹp hơn. Kiểm tra hậu quả đối với thời gian phát hiện và các sự cố ngắn cần quan tâm.
+Do not change rollup merely to make bands look smoother. Check consequences for detection time and brief incidents of concern.
 
-## 8. Dữ liệu thưa, zero và baseline
+## 8. Sparse Data, Zeros, and Baselines
 
-### 8.1. Zero phải có ý nghĩa
+### 8.1. Zeros Must Have Meaning
 
-Với count request gửi đều hoặc được biểu diễn đầy đủ, một khoảng thực sự không có request có thể có ý nghĩa zero. Nhưng một collector mất kết nối cũng làm dữ liệu biến mất.
+For request counts emitted regularly or represented completely, an interval truly having zero requests can meaningfully be zero. Yet a disconnected collector also makes data disappear.
 
-Nếu mô hình coi mọi khoảng thiếu là zero, mất thu thập có thể tạo anomaly tụt lưu lượng. Nếu bỏ qua mọi khoảng thiếu, bạn lại có thể bỏ qua một dấu hiệu quan sát quan trọng. Cần xác định hợp đồng dữ liệu và phản ứng mong muốn.
+If the model treats every missing interval as zero, collection loss can trigger a traffic-drop anomaly. If it ignores every missing interval, you might miss an important observability gap. Define the data contract and desired reaction.
 
-### 8.2. count_default_zero không phải nút làm mô hình chính xác hơn
+### 8.2. `count_default_zero` Is Not a Button to Make Models More Accurate
 
-Tham số count_default_zero điều khiển cách count thiếu giá trị được diễn giải. FAQ Datadog nêu trường hợp job định kỳ chỉ có count khi chạy: có thể cần cách xử lý khác việc coi giữa các lần chạy là zero. [Anomaly FAQ — Count Metrics](https://docs.datadoghq.com/monitors/guide/anomaly-monitor/#what-if-i-want-my-count-metric-treated-as-a-gauge)
+The `count_default_zero` parameter controls how missing count values are interpreted. Datadog's FAQ notes periodic jobs that only emit counts while running: they may need different handling than treating gaps between runs as zero. [Anomaly FAQ — Count Metrics](https://docs.datadoghq.com/monitors/guide/anomaly-monitor/#what-if-i-want-my-count-metric-treated-as-a-gauge)
 
-Chọn theo định nghĩa nguồn, không theo mong muốn làm biến mất cảnh báo. Với tín hiệu chỉ xuất hiện một lần mỗi giờ, cần hỏi anomaly có phù hợp hơn một monitor theo lịch hoặc kiểm tra hoàn thành hay không.
+Choose based on source definition, not a desire to make alerts go away. For a signal appearing once per hour, ask whether anomaly detection fits better than a scheduled monitor or completion check.
 
-### 8.3. Kiểm tra nhịp gửi bằng dữ liệu thật
+### 8.3. Verify Emission Cadence with Real Data
 
-Một đường biểu đồ liền có thể che khoảng trống do cách hiển thị hoặc fill. Kiểm tra timestamp và thử cách nhìn thể hiện điểm dữ liệu rõ hơn để xác định nhịp gửi thực tế.
+A continuous line chart can hide gaps due to rendering or fill behavior. Inspect timestamps and try views that show individual data points clearly to determine actual emission cadence.
 
-Tài liệu Datadog hướng dẫn kiểm tra dữ liệu thưa và điều chỉnh full window, delay hoặc lịch theo đặc tính nguồn. [Monitoring Sparse Metrics](https://docs.datadoghq.com/monitors/guide/monitoring-sparse-metrics/)
+Datadog provides guidance on inspecting sparse data and adjusting full window, delay, or schedules based on source traits. [Monitoring Sparse Metrics](https://docs.datadoghq.com/monitors/guide/monitoring-sparse-metrics/)
 
-Thêm fill không tạo lịch sử vận hành đã quan sát. Nó thêm một giả định về giá trị ở khoảng thiếu, và giả định đó có thể ảnh hưởng baseline.
+Adding fill does not create observed operational history. It adds an assumption about values during missing intervals, and that assumption can influence the baseline.
 
-### 8.4. Thiếu lịch sử không phải sự ổn định
+### 8.4. Missing History Is Not Stability
 
-Một region mới không có bounds hoặc monitor chưa đánh giá hữu ích không có nghĩa region khỏe. Cần một cách quan sát tạm thời có ý nghĩa, chẳng hạn threshold trên tín hiệu tác động đã biết, cho tới khi đủ điều kiện dùng mô hình theo mùa.
+A new region lacking bounds or a monitor not yet evaluating usefully does not mean the region is healthy. You need meaningful interim monitoring—such as thresholds on known impact signals—until seasonal modeling requirements are met.
 
-Không đổi weekly thành daily chỉ để vượt điều kiện lịch sử nếu hệ thống có khác biệt ngày làm việc và cuối tuần rõ rệt.
+Do not switch weekly to daily just to clear historical requirements if the system clearly differs between weekdays and weekends.
 
-## 9. Múi giờ và lịch nghiệp vụ
+## 9. Time Zones and Business Schedules
 
-Nếu hành vi theo giờ địa phương, cần cấu hình mô hình theo đúng bối cảnh. Với agile hoặc robust và daily/weekly seasonality, Datadog hỗ trợ timezone để xử lý nhịp địa phương và thay đổi daylight saving time. [Anomaly Detection and Time Zones](https://docs.datadoghq.com/monitors/guide/how-to-update-anomaly-monitor-timezone/)
+If behavior follows local time, configure the model for that context. With agile or robust and daily/weekly seasonality, Datadog supports time zones to handle local rhythms and daylight saving time changes. [Anomaly Detection and Time Zones](https://docs.datadoghq.com/monitors/guide/how-to-update-anomaly-monitor-timezone/)
 
-Ví dụ, một dịch vụ chỉ phục vụ nhân viên theo giờ làm việc tại một khu vực nên được kiểm tra theo nhịp địa phương đó. Với dịch vụ toàn cầu, một timezone duy nhất có thể không giải thích được mọi nhóm người dùng; có thể cần scope theo vùng vận hành nếu dữ liệu và trách nhiệm phù hợp.
+For example, an employee-only service used during business hours in one region should be evaluated against that local rhythm. For a global service, a single time zone may not explain every user cohort; scoping by operational region may be needed if data and ownership align.
 
-Múi giờ không giải quyết mọi lịch đặc biệt:
+Time zones do not solve every special schedule:
 
-- Ngày lễ không diễn ra mỗi tuần.
-- Chiến dịch có thể chỉ diễn ra một lần.
-- Đợt thay đổi giờ làm việc có thể tạo mức nền mới.
-- Một job theo lịch tháng không được mô tả đầy đủ bằng weekly.
+- Holidays do not occur every week.
+- Campaigns may run only once.
+- Business-hour policy shifts can establish a new baseline.
+- A monthly scheduled job is not fully described by weekly seasonality.
 
-Ghi các ngoại lệ đã biết và kiểm tra hành vi monitor quanh chúng. Nếu dùng downtime cho hoạt động được kế hoạch hóa, vẫn cần xác nhận dữ liệu và trạng thái sau giai đoạn đó.
+Document known exceptions and review monitor behavior around them. If using downtimes for planned activities, still verify data and status after that period.
 
-## 10. Một cấu hình minh họa có thể đọc được
+## 10. A Readable Illustrative Configuration
 
-Giả sử hệ thống có metric COUNT `lab.portal.requests` đã được xác nhận cách đếm, đơn vị và nhịp gửi. Mục tiêu là phát hiện tụt lưu lượng ngoài quy luật tuần của một API ổn định.
+Suppose the system has a COUNT metric `lab.portal.requests` with confirmed counting semantics, unit, and emission cadence. The goal is to detect traffic drops outside the weekly pattern of a stable API.
 
-Thiết kế minh họa:
+Illustrative design:
 
-| Thành phần | Lựa chọn |
+| Component | Choice |
 | --- | --- |
-| Scope | Prod, catalog-api, một region ổn định |
-| Metric hiển thị | Request rate |
+| Scope | Prod, `catalog-api`, one stable region |
+| Displayed metric | Request rate |
 | Algorithm | Robust |
 | Seasonality | Weekly |
 | Direction | Below |
 | Deviations | 3 |
-| Trigger window | 30 phút |
-| Recovery window | 30 phút |
+| Trigger window | 30 minutes |
+| Recovery window | 30 minutes |
 | Critical threshold | 0.8 |
 | Critical recovery | 0 |
-| Interval | 60 giây |
-| Query window | Bốn giờ ngữ cảnh |
-| Dữ liệu lịch sử | Đã kiểm tra đủ chu kỳ và chất lượng |
+| Interval | 60 seconds |
+| Query window | Four hours of context |
+| Historical data | Verified sufficient cycles and quality |
 
-Các giá trị này không phải cấu hình mặc định nên áp cho mọi dịch vụ.
+These values are not defaults to apply to every service.
 
-### 10.1. Query minh họa
+### 10.1. Illustrative Query
 
 ```text
 avg(last_4h):anomalies(
@@ -379,13 +379,13 @@ avg(last_4h):anomalies(
 ) >= 0.8
 ```
 
-Query được ngắt dòng để dễ đọc; khi nhập cần theo cú pháp mà editor chấp nhận. Đây là ví dụ giải thích các thành phần, không phải lệnh đã được thực thi.
+The query is wrapped onto multiple lines for readability; when entering it, use syntax accepted by the editor. This is an example explaining components, not an executed command.
 
-Ở ví dụ này, true chỉ phù hợp nếu cách biểu diễn count và dữ liệu thiếu đã được kiểm chứng theo hợp đồng nguồn. Nó không thay một monitor kiểm tra đường thu thập độc lập.
+In this example, `true` is only appropriate if count representation and missing data have been verified against the source contract. It does not replace an independent monitor checking the ingestion pipeline.
 
-### 10.2. Phần options liên quan
+### 10.2. Relevant Options Section
 
-Đoạn sau chỉ là phần cấu hình liên quan, chưa phải request body tạo monitor đầy đủ:
+The snippet below is only the relevant configuration section, not a complete monitor creation request body:
 
 ```json
 {
@@ -400,278 +400,278 @@ Query được ngắt dòng để dễ đọc; khi nhập cần theo cú pháp m
 }
 ```
 
-Critical trong options phải khớp threshold ở query; trigger_window phải khớp alert_window. Các recovery threshold được biểu diễn theo tỷ lệ điểm bất thường của cửa sổ phục hồi. Với critical_recovery bằng 0, mục tiêu là không còn điểm bất thường trong recovery window.
+`critical` in options must match the query threshold; `trigger_window` must match `alert_window`. Recovery thresholds are expressed as the ratio of anomalous points in the recovery window. With `critical_recovery` at 0, the aim is zero remaining anomalous points in the recovery window.
 
-Khi quản lý bằng API, nên bắt đầu từ cấu hình đã tạo và kiểm tra trên giao diện rồi export JSON theo hướng dẫn Datadog, thay vì tự suy toàn bộ payload. Đồng thời kiểm tra khả năng dùng tính năng và API trong gói tài khoản đang có.
+When managing via API, start from a configuration created and checked in the UI and export JSON per Datadog guidance, rather than guessing the entire payload. Also verify feature and API availability in your current account plan.
 
-### 10.3. Những gì cấu hình này không tự xác nhận
+### 10.3. What This Configuration Does Not Automatically Confirm
 
-Nó không chứng minh:
+It does not prove:
 
-- Lưu lượng giảm là sự cố thay vì nhu cầu giảm hợp lệ.
-- Request đến được xử lý đúng.
-- Region mới cũng có đủ lịch sử.
-- Pipeline metric đang hoạt động bình thường khi không có dữ liệu.
-- Ngưỡng 80% là mức phản ứng phù hợp cho đội.
+- The traffic drop is an incident rather than valid lower demand.
+- Arriving requests are processed properly.
+- A new region also has sufficient history.
+- The metric pipeline is healthy when data is absent.
+- The 80% threshold is the right reaction level for the team.
 
-Những điều đó cần tín hiệu và quy trình kiểm tra bổ sung.
+Those require supplementary signals and verification procedures.
 
-## 11. Quy trình thiết lập và kiểm tra trong Datadog
+## 11. Setup and Verification Workflow in Datadog
 
-### Bước 1: Xác nhận câu hỏi vận hành
+### Step 1: Confirm the Operational Question
 
-Ví dụ: “Phát hiện tụt lưu lượng không được giải thích bởi nhịp ngày và tuần, để kiểm tra đường vào API”.
+For example: "Detect traffic drops unexplained by daily and weekly rhythms, to inspect the API ingress path."
 
-Ghi người nhận sẽ làm gì khi được thông báo. Nếu không có hành động, có thể chỉ cần một góc nhìn phân tích thay vì monitor gửi tin.
+Record what recipients will do when notified. If there is no action, an analytical view may suffice instead of a paging monitor.
 
-### Bước 2: Kiểm tra query nguồn
+### Step 2: Check the Source Query
 
-Mở metric trong Explorer hoặc dashboard với đúng scope. Xác nhận:
+Open the metric in Explorer or a dashboard with the right scope. Confirm:
 
-- Đơn vị và kiểu metric.
-- Tổng hợp theo series.
-- Tag và nhóm.
-- Nhịp gửi.
-- Các giai đoạn mất dữ liệu.
-- Những thay đổi instrumentation.
+- Unit and metric type.
+- Aggregation across series.
+- Tags and groups.
+- Emission cadence.
+- Data-loss periods.
+- Instrumentation changes.
 
-Không bắt đầu từ phần deviations khi query chưa phản ánh đúng đại lượng.
+Do not start from deviations before the query reflects the right quantity.
 
-### Bước 3: Kiểm tra lịch sử theo chu kỳ
+### Step 3: Inspect History by Cycle
 
-Xem nhiều chu kỳ hoàn chỉnh và các nhóm dự kiến. Ghi dữ liệu mới bắt đầu khi nào và thay đổi lớn xảy ra ở đâu.
+View multiple complete cycles and intended groups. Note when data started and where major shifts occurred.
 
-Đối với weekly, kiểm tra cả ngày làm việc và cuối tuần. Đối với daily, kiểm tra giờ cao điểm và thấp điểm. Đừng chỉ chọn một đoạn đồ thị dễ nhìn nhất.
+For weekly, check both weekdays and weekends. For daily, check peak and off-peak hours. Do not cherry-pick the cleanest-looking graph segment.
 
-### Bước 4: Chọn thuật toán và seasonality
+### Step 4: Choose Algorithm and Seasonality
 
-Bắt đầu từ đặc tính tín hiệu, rồi so sánh trên cùng lịch sử. Một series có thay đổi mức nền hợp lệ thường xuyên cần được đánh giá khác series có baseline ổn định.
+Start from signal traits, then compare on the same history. A series with frequent valid baseline shifts needs different evaluation than one with a stable baseline.
 
-Nếu lịch sử chưa đủ, ghi rõ điều kiện còn thiếu và duy trì cách giám sát phù hợp trong thời gian chờ.
+If history is insufficient, note what is missing and maintain suitable interim monitoring while waiting.
 
-### Bước 5: Thiết kế hướng, độ rộng và cửa sổ
+### Step 5: Design Direction, Width, and Windows
 
-Thay từng yếu tố có chủ đích:
+Change one element deliberately:
 
-1. Hướng quan tâm.
+1. Direction of interest.
 2. Deviations.
 3. Trigger window.
-4. Tỷ lệ điểm cần bất thường.
-5. Recovery window và threshold.
-6. Interval và chính sách dữ liệu.
+4. Ratio of points required to be anomalous.
+5. Recovery window and threshold.
+6. Interval and data policy.
 
-Không đổi tất cả cùng lúc rồi đánh giá bằng cảm giác dải đã đẹp hơn.
+Do not change everything at once and judge simply by whether the band looks nicer.
 
-### Bước 6: Xem lịch sử và preview
+### Step 6: Inspect History and Preview
 
-Dùng Historical View để hiểu quy luật, và Evaluation Preview để xem cách cấu hình hiện tại đọc biến động. Chọn cả:
+Use Historical View to understand patterns, and Evaluation Preview to see how the current configuration interprets fluctuations. Pick examples including:
 
-- Sự cố đã biết.
-- Giai đoạn bình thường nhiều biến động.
-- Mức nền thay đổi có chủ đích.
-- Ngày đặc biệt.
-- Giai đoạn thiếu dữ liệu.
+- Known incidents.
+- Normal volatile periods.
+- Intentional baseline shifts.
+- Special days.
+- Missing-data periods.
 
-Preview là bằng chứng về hành vi dự kiến của cấu hình trên dữ liệu đang có. Nó không chứng minh mọi dữ liệu đó đã sẵn sàng đúng thời điểm trong quá khứ.
+Preview provides evidence of expected configuration behavior on available data. It does not prove all that data was ready on time in the past.
 
-### Bước 7: Đưa vào một phạm vi quan sát có trách nhiệm
+### Step 7: Deploy to an Accountable Observation Scope
 
-Trước khi mở rộng routing, xác nhận thông báo có scope, cửa sổ, hướng lệch và đường điều tra. Theo dõi phản hồi người trực để biết cảnh báo có giúp quyết định hay chỉ tạo thêm công việc.
+Before expanding routing, ensure notifications contain scope, window, deviation direction, and investigation path. Track responder feedback to see whether alerts aid decisions or just add toil.
 
-Việc tạo monitor thực và gửi thông báo cần dùng quyền, môi trường và đích nhận được tổ chức cho phép.
+Creating live monitors and sending notifications must use permissions, environments, and destinations authorized by the organization.
 
-## 12. Tình huống: tụt lưu lượng giờ làm việc
+## 12. Scenario: Business-Hours Traffic Drop
 
-### 12.1. Dữ liệu ban đầu
+### 12.1. Initial Data
 
-Catalog API có năm tuần lịch sử ở một region. Nhóm đã xác nhận:
+Catalog API has five weeks of history in one region. The team confirmed:
 
-- Mỗi ngày làm việc có nhịp tăng vào buổi sáng.
-- Cuối tuần thấp hơn rõ.
-- Metric và tag giữ ổn định.
-- Một lần thiếu dữ liệu đã được nhận diện.
-- Region này không mới được mở.
-- Có metric request và phép kiểm tra đường vào độc lập.
+- Each weekday has a morning ramp-up.
+- Weekends are noticeably lower.
+- Metrics and tags stayed stable.
+- One data gap has been identified.
+- This region was not newly opened.
+- Independent request metrics and ingress checks exist.
 
-Nhóm chọn weekly để phân biệt ngày làm việc và cuối tuần. Có năm tuần không tự chứng minh cấu hình tốt; đó chỉ là đủ điều kiện để tiếp tục kiểm tra.
+The team chooses weekly seasonality to distinguish weekdays from weekends. Having five weeks does not automatically prove a good configuration; it merely satisfies the prerequisite to continue testing.
 
-### 12.2. Một mức giảm cần điều tra
+### 12.2. A Drop Requiring Investigation
 
-Vào giờ thường có khoảng 1.000–1.300 request/s, quan sát giảm còn 350 request/s. Một threshold thấp cố định 200 chưa kích hoạt, vì 350 vẫn lớn hơn 200.
+During hours that normally see 1,000–1,300 requests/s, observations drop to 350 requests/s. A static low threshold of 200 has not fired, because 350 is still above 200.
 
-Nếu dải anomaly tại thời điểm đó có cận dưới khoảng 800 theo ví dụ, các điểm 350 có thể được đánh dấu below. Khi tỷ lệ điểm trong trigger window đạt điều kiện, monitor cảnh báo.
+If the anomaly band at that time has a lower bound around 800 per the example, the 350 points can be flagged `below`. When the ratio of points in the trigger window meets the condition, the monitor alerts.
 
-Anomaly ở đây phát hiện sự khác biệt theo bối cảnh thời gian. Nó chưa xác định request bị mất ở DNS, gateway, client hay nhu cầu người dùng.
+Here, anomaly detection identifies a time-contextual difference. It has not determined whether requests were lost at DNS, gateway, client, or user demand.
 
-### 12.3. Kiểm tra tín hiệu độc lập
+### 12.3. Check Independent Signals
 
-Người trực đối chiếu:
+On-call staff cross-check:
 
-| Tín hiệu | Câu hỏi |
+| Signal | Question |
 | --- | --- |
-| Synthetic hoặc kiểm tra đường vào | Người dùng có tiếp cận được API không? |
-| Gateway metrics | Request có bị chặn hoặc chuyển hướng không? |
-| APM | Những request còn vào có lỗi hoặc chậm không? |
-| Logs | Có lỗi xác thực, routing hoặc cấu hình không? |
-| Deployment và thay đổi | Có thay đổi gần thời điểm bắt đầu không? |
-| Nguồn metric | Có giảm do instrumentation hoặc collector không? |
+| Synthetics or ingress checks | Can users reach the API? |
+| Gateway metrics | Are requests being blocked or rerouted? |
+| APM | Are incoming requests failing or slow? |
+| Logs | Are there auth, routing, or config errors? |
+| Deployments and changes | Was there a change near the start time? |
+| Metric source | Did the drop result from instrumentation or collector issues? |
 
-Nếu Synthetic và lưu lượng từ gateway đều cho thấy vấn đề, giả thuyết tác động đường vào mạnh hơn. Nếu chỉ một metric ứng dụng giảm sau khi đổi instrumentation, ưu tiên kiểm tra đường quan sát.
+If Synthetics and gateway traffic both show issues, the ingress-impact hypothesis grows stronger. If only one app metric drops right after an instrumentation change, prioritize checking the observability pipeline.
 
-### 12.4. Tình huống thay đổi hợp lệ
+### 12.4. Valid Change Scenario
 
-Tuần sau, tổ chức chuyển người dùng sang API mới theo kế hoạch. Lưu lượng API cũ giảm kéo dài là điều được chấp thuận.
+Next week, the organization migrates users to a new API as planned. A prolonged traffic decline on the old API is expected and approved.
 
-Mô hình robust có thể tiếp tục thấy mức giảm khác thường so với lịch sử cũ. Không nên giải quyết bằng cách tăng deviations đến mức mọi sự cố đều bị che. Cần xem lại mục đích monitor, scope và vòng đời dịch vụ.
+A robust model may continue flagging the drop as unusual relative to old history. Do not solve this by raising deviations so high that real incidents are masked. Review the monitor's purpose, scope, and service lifecycle.
 
-Một monitor đúng cho hệ thống cũ có thể không còn cần cùng định nghĩa sau thay đổi kiến trúc.
+A monitor that was right for the old system may no longer need the same definition after an architectural change.
 
-## 13. Đánh giá chất lượng cảnh báo
+## 13. Evaluating Alert Quality
 
-### 13.1. Lập tập tình huống có nhãn vận hành
+### 13.1. Build a Dataset with Operational Labels
 
-Không chỉ dùng từ “anomaly đúng” theo hình dạng biểu đồ. Với từng trường hợp, ghi:
+Do not just label "true anomaly" by chart shape. For each case, record:
 
-- Có tác động cần hành động không?
-- Cảnh báo có phát hiện không?
-- Phát hiện lúc nào so với thời điểm cần phản ứng?
-- Có giai đoạn bình thường bị cảnh báo không?
-- Recovery có phù hợp không?
-- Có đủ dữ liệu để kết luận không?
+- Was there actionable impact?
+- Did the alert detect it?
+- When was it detected relative to when action was needed?
+- Were normal periods alerted?
+- Was recovery appropriate?
+- Was there enough data to conclude?
 
-Các nhãn này phản ánh mục đích monitor, thay vì cố đoán mọi bất thường thống kê.
+These labels reflect monitor purpose rather than trying to guess every statistical anomaly.
 
-### 13.2. So sánh cấu hình bằng kết quả cụ thể
+### 13.2. Compare Configurations with Concrete Results
 
-| Cấu hình thử | Sự cố đã biết | Cảnh báo không cần hành động | Thời gian phát hiện | Nhận xét |
+| Trial config | Known incidents | Non-actionable alerts | Detection time | Notes |
 | --- | --- | --- | --- | --- |
-| A | Tự ghi số phát hiện/bỏ sót | Tự ghi | Tự ghi | Dải, window, seasonality |
-| B | Tự ghi số phát hiện/bỏ sót | Tự ghi | Tự ghi | Giữ cùng dữ liệu so sánh |
+| A | Record detected/missed | Record | Record | Band, window, seasonality |
+| B | Record detected/missed | Record | Record | Keep same comparison data |
 
-Đây là biểu mẫu để điền từ thử nghiệm, không phải số đo của Datadog.
+This is a template to fill from testing, not Datadog measurements.
 
-Không có cảnh báo trong một tuần bình thường chưa đủ chứng minh monitor nhạy. Bắt được một sự cố cũng chưa chứng minh nó ít nhiễu ở mọi kỳ khác.
+Zero alerts during a normal week does not prove sensitivity. Catching one incident does not prove low noise across all other periods.
 
-### 13.3. Xem lại sau thay đổi lớn
+### 13.3. Review After Major Changes
 
-Đánh giá lại khi:
+Re-evaluate when:
 
-- Thêm region hoặc khách hàng lớn.
-- Đổi sampling, metric type hoặc tên tag.
-- Thay hành vi định kỳ.
-- Chuyển traffic giữa dịch vụ.
-- Thay lịch job.
-- Có một giai đoạn xấu kéo dài làm hành vi nền thay đổi.
+- Adding a region or major customer.
+- Changing sampling, metric type, or tag names.
+- Changing periodic behavior.
+- Shifting traffic between services.
+- Changing job schedules.
+- Experiencing a prolonged bad period that shifts baseline behavior.
 
-Mục tiêu là xác nhận mô hình còn phản ánh câu hỏi hiện tại, không phải liên tục chỉnh để không bao giờ có cảnh báo.
+The goal is to confirm the model still answers the current question, not to keep tweaking until alerts never happen.
 
-## 14. Lỗi thường gặp
+## 14. Common Pitfalls
 
-| Vấn đề | Nguyên nhân có thể | Hướng xử lý |
+| Issue | Possible cause | Approach |
 | --- | --- | --- |
-| Không thấy baseline hữu ích | Thiếu chu kỳ hoặc series mới | Kiểm tra lịch sử đúng query và nhóm |
-| Weekly gây khó hiểu ở metric mới | Chưa có ba tuần phù hợp | Chờ đủ dữ liệu, dùng tín hiệu bảo vệ thích hợp |
-| Daily báo vào cuối tuần | Nhịp tuần chưa được biểu diễn | Kiểm tra seasonality và đủ lịch sử |
-| Nhiều anomaly ở nguồn thưa | Zero, fill hoặc nhịp gửi không phù hợp | Xác định hợp đồng dữ liệu |
-| Dải thay đổi khi zoom | Rollup và độ phân giải khác | So cùng query, interval và bối cảnh monitor |
-| Cảnh báo kéo dài sau thay đổi hợp lệ | Baseline phản ánh mức cũ | Xem lại mục đích và phản ứng thuật toán |
-| Agile thích nghi với mức xấu kéo dài | Thay đổi mức nền ảnh hưởng dự đoán | Đánh giá robust và tín hiệu tác động độc lập |
-| Một nhóm mới không được bảo vệ như nhóm cũ | Không đủ lịch sử của nhóm | Kiểm tra vòng đời group by |
-| Tưởng 0.8 là giảm 80% | Nhầm tỷ lệ điểm bất thường với độ giảm | Viết rõ đại lượng threshold |
-| Tưởng last_4h là cửa sổ kích hoạt | Nhầm query_window với alert_window | Đọc cấu trúc anomaly query |
-| Tăng bounds để hết mọi cảnh báo | Đang che cả tín hiệu hữu ích | Đánh giá lại false alarm và bỏ sót |
-| Anomaly được coi là nguyên nhân gốc | Mô hình chỉ phát hiện lệch hành vi | Điều tra logs, traces và dependency |
+| No useful baseline shown | Missing cycles or new series | Check history of exact query and groups |
+| Weekly behaves unexpectedly on new metric | Fewer than three suitable weeks | Wait for sufficient data; use suitable protective signals |
+| Daily alerts on weekends | Weekly rhythm unrepresented | Check seasonality and sufficient history |
+| Many anomalies on sparse source | Unsuitable zeros, fill, or cadence | Define data contract |
+| Band changes when zooming | Different rollup and resolution | Compare same query, interval, and monitor context |
+| Prolonged alerts after valid change | Baseline reflects old level | Review purpose and algorithm reaction |
+| Agile adapts to prolonged bad state | Level shift affects predictions | Evaluate robust and independent impact signals |
+| New group lacks protection of old ones | Insufficient group history | Review group-by lifecycle |
+| Thinking 0.8 means 80% drop | Confusing anomalous point ratio with drop size | Document exact threshold quantity |
+| Thinking `last_4h` is trigger window | Confusing `query_window` with `alert_window` | Read anomaly query structure |
+| Raising bounds to silence all alerts | Masking useful signals too | Re-evaluate false alarms and misses |
+| Treating anomaly as root cause | Model only detects behavioral deviation | Investigate logs, traces, and dependencies |
 
-Một anomaly có thể nhìn khác khi zoom vì các điểm được tổng hợp ở độ phân giải khác. FAQ Datadog giải thích hiện tượng này; hãy dùng cấu hình và cửa sổ của monitor làm điểm neo khi đối chiếu. [Anomaly FAQ — Zoom Levels](https://docs.datadoghq.com/monitors/guide/anomaly-monitor/#why-does-an-anomaly-disappear-when-i-zoom-in)
+An anomaly can look different when zooming in because points aggregate at a different resolution. Datadog's FAQ explains this; use the monitor's configuration and window as the anchor when comparing. [Anomaly FAQ — Zoom Levels](https://docs.datadoghq.com/monitors/guide/anomaly-monitor/#why-does-an-anomaly-disappear-when-i-zoom-in)
 
-## 15. Bài thực hành
+## 15. Lab Exercises
 
-### Phần A: Kiểm tra độ sẵn sàng của dữ liệu
+### Part A: Check Data Readiness
 
-Chọn một metric có nhịp thời gian rõ trong môi trường học. Lập bảng:
+Select a metric with a clear time rhythm in a learning environment. Build a table:
 
-| Nội dung | Kết quả cần ghi |
+| Item | Result to record |
 | --- | --- |
-| Metric và đơn vị | Tự điền |
-| Query và scope | Tự điền |
-| Group by | Tự điền |
-| Lịch sử mỗi nhóm | Tự điền |
-| Seasonality dự kiến | Tự điền |
-| Khoảng thiếu dữ liệu | Tự điền |
-| Thay đổi lớn trong lịch sử | Tự điền |
-| Zero có ý nghĩa gì? | Tự điền |
-| Tác động cần phản ứng | Tự điền |
+| Metric and unit | Fill in |
+| Query and scope | Fill in |
+| Group by | Fill in |
+| History per group | Fill in |
+| Expected seasonality | Fill in |
+| Missing-data gaps | Fill in |
+| Major historical changes | Fill in |
+| What does zero mean? | Fill in |
+| Actionable impact | Fill in |
 
-Kết luận dữ liệu đã đủ để thử seasonal anomaly hay cần bổ sung điều kiện nào. Không kết luận chỉ dựa trên ngày tạo metric.
+Conclude whether data is sufficient to try seasonal anomaly detection or what prerequisites are still needed. Do not conclude based solely on metric creation date.
 
-### Phần B: Tính tỷ lệ điểm bất thường
+### Part B: Calculate Anomalous Point Ratio
 
-Giả sử cửa sổ có 20 điểm hợp lệ, cùng độ phân giải:
+Suppose the window has 20 valid points at the same resolution:
 
-- 15 điểm below dải.
-- 5 điểm trong dải.
-- Direction là below.
-- Critical threshold là 0.8 với toán tử >=.
+- 15 points below the band.
+- 5 points inside the band.
+- Direction is `below`.
+- Critical threshold is `0.8` with operator `>=`.
 
-Tỷ lệ là 15/20 = 0,75 nên chưa đạt 0,8. Nếu có 16 điểm below, tỷ lệ là 0,8 và đạt điều kiện minh họa.
+The ratio is 15/20 = 0.75, so it has not reached 0.8. With 16 points below, the ratio is 0.8 and meets the illustrative condition.
 
-Giải thích vì sao kết quả này không cho biết lưu lượng giảm bao nhiêu phần trăm.
+Explain why this result does not state by what percentage traffic dropped.
 
-### Phần C: Phân biệt ba khoảng
+### Part C: Distinguish Three Ranges
 
-Một cấu hình có weekly seasonality, query_window last_4h và alert_window last_30m.
+A configuration has weekly seasonality, `query_window` `last_4h`, and `alert_window` `last_30m`.
 
-1. Tối thiểu cần bao nhiêu chu kỳ lịch sử cho seasonal baseline?
-2. Bốn giờ có phải toàn bộ lịch sử mô hình sử dụng không?
-3. Khoảng nào dùng kiểm tra tỷ lệ điểm bất thường?
-4. Recovery window có vai trò gì?
+1. How many historical cycles are required at minimum for the seasonal baseline?
+2. Is four hours the entire history the model uses?
+3. Which range is used to check the anomalous point ratio?
+4. What role does `recovery_window` play?
 
-Cần ba chu kỳ tuần phù hợp; query_window là ngữ cảnh hiển thị trong cấu trúc này, alert_window là khoảng kiểm tra và recovery_window dành cho phục hồi.
+Three suitable weekly cycles are required; `query_window` serves display context in this structure, `alert_window` is the evaluation range, and `recovery_window` is for recovery.
 
-### Phần D: So sánh thuật toán
+### Part D: Compare Algorithms
 
-Chọn một đoạn có nhịp lặp và một đoạn có thay đổi mức nền. So basic, agile và robust trên cùng query.
+Choose one segment with repeating rhythm and one with a baseline shift. Compare basic, agile, and robust on the same query.
 
-Ghi:
+Record:
 
-- Dải kỳ vọng đọc được như thế nào?
-- Biến động bình thường nào bị đánh dấu?
-- Sự cố hoặc thay đổi cần phản ứng nào được phát hiện?
-- Mức nền mới được thích nghi ra sao?
-- Có đủ lịch sử để so sánh công bằng không?
+- How readable is the expected band?
+- Which normal fluctuations are flagged?
+- Which actionable incidents or changes are detected?
+- How is the new baseline adapted to?
+- Is there enough history for a fair comparison?
 
-Không chọn theo hình ảnh đẹp nhất; chọn theo câu hỏi và kết quả vận hành.
+Do not pick by the prettiest visual; pick by operational question and outcomes.
 
-### Phần E: Tạo bản thiết kế thông báo
+### Part E: Draft a Notification Design
 
-Viết một thông báo cho trường hợp tụt lưu lượng:
+Write a notification for a traffic-drop scenario:
 
 ```text
-Nhóm và phạm vi:
-Hướng lệch: below
-Cửa sổ kiểm tra:
-Tỷ lệ điểm bất thường:
-Seasonality và mô hình:
-Tín hiệu tác động cần đối chiếu:
-Liên kết query nguồn, dashboard và runbook:
-Chủ sở hữu:
+Group and scope:
+Deviation direction: below
+Evaluation window:
+Anomalous point ratio:
+Seasonality and model:
+Impact signals to cross-check:
+Source query, dashboard, and runbook links:
+Owner:
 ```
 
-Nếu thử gửi, chỉ dùng đích được phép trong sandbox. Việc kiểm tra đường gửi không thay thế việc kiểm tra chất lượng anomaly và dữ liệu lịch sử.
+If testing delivery, use only authorized sandbox destinations. Testing the delivery path does not substitute for validating anomaly quality and historical data.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Anomaly khác ngưỡng tuyệt đối ở câu hỏi nào?
-2. Vì sao ngoài dải không tự đồng nghĩa có sự cố?
-3. Hourly, daily và weekly cần tối thiểu bao nhiêu lịch sử theo mùa?
-4. Ba tuần metric tồn tại có đủ chứng minh mọi region đều có lịch sử phù hợp không?
-5. Basic khác agile và robust về seasonality ra sao?
-6. Thích nghi nhanh với mức nền mới tạo lợi ích và đánh đổi gì?
-7. Deviations khác critical threshold 0.8 như thế nào?
-8. Query_window khác alert_window và lịch sử baseline ra sao?
-9. Vì sao count_default_zero cần dựa trên hợp đồng dữ liệu?
-10. Timezone giải quyết được gì và không giải quyết được lịch đặc biệt nào?
-11. Khi lịch sử có deployment hoặc thay đổi kiến trúc lớn, cần kiểm tra gì?
-12. Cần bằng chứng nào trước khi đưa anomaly monitor thành tín hiệu vận hành quan trọng?
+1. How does anomaly detection differ from an absolute threshold in the question it asks?
+2. Why does being outside the band not automatically mean an incident?
+3. How much minimum seasonal history do hourly, daily, and weekly require?
+4. Does a metric existing for three weeks prove every region has suitable history?
+5. How does basic differ from agile and robust regarding seasonality?
+6. What benefits and trade-offs come from fast adaptation to a new baseline?
+7. How do deviations differ from a critical threshold of 0.8?
+8. How does `query_window` differ from `alert_window` and baseline history?
+9. Why must `count_default_zero` be based on the data contract?
+10. What does a time zone solve, and what special schedules does it not solve?
+11. When history contains deployments or major architectural changes, what must be checked?
+12. What evidence is needed before promoting an anomaly monitor to a critical operational signal?
 
-Một anomaly monitor đáng tin cần lịch sử đúng phạm vi, chu kỳ có ý nghĩa, cấu hình có thể giải thích và phản ứng gắn với tác động. Khi những điều kiện đó chưa đủ, việc chờ thêm dữ liệu và duy trì một cách giám sát phù hợp là một phần của thiết kế vận hành.
+A reliable anomaly monitor requires properly scoped history, meaningful seasonality, an explainable configuration, and responses tied to impact. When those conditions are not yet met, waiting for more data and maintaining suitable interim monitoring are part of good operational design.

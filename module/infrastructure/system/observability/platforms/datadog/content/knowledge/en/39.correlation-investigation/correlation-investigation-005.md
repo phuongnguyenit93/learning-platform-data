@@ -1,46 +1,46 @@
-# Dùng logs để kiểm tra lỗi cụ thể và dữ liệu thực thi
+# Using Logs to Verify Specific Errors and Execution Data
 
-Trace có thể cho biết một lời gọi sang dependency kéo dài, nhưng chưa luôn giải thích cấu hình timeout đang được dùng, đã retry bao nhiêu lần hoặc nhánh xử lý nào được chọn. Logs giúp kiểm tra những chi tiết mà ứng dụng thực sự ghi lại trong lần thực thi đó.
+A trace can show that a call to a dependency took a long time, yet it does not always explain which timeout config was in effect, how many retries happened, or which branch was taken. Logs let you inspect the details the application actually wrote during that execution.
 
-Giá trị của log nằm ở ngữ cảnh và mức bằng chứng. Một dòng “timeout” cho biết thành phần ghi log đã quan sát điều gì; nó chưa tự chứng minh dependency chết hoặc database có lỗi. Để dùng logs trong Datadog, cần tìm đúng sự kiện, đọc các thuộc tính đã được parse, nối các bước liên quan và đối chiếu với trace hoặc metrics khi cần.
+A log's value lies in its context and level of evidence. A line saying “timeout” tells you what the logging component observed; it does not prove the dependency died or the database has an error. To use logs in Datadog, find the right events, read parsed attributes, link related steps, and cross-check with traces or metrics when needed.
 
-Bài học dùng `checkout-api` gọi `inventory-api` làm ví dụ. Request đặt hàng thất bại sau hai lần thử giữ hàng. Các tên, ID, timestamp và số liệu dưới đây là minh họa, không phải dữ liệu của một sự cố thật.
+This lesson uses `checkout-api` calling `inventory-api` as an example. An order-placement request fails after two stock-reservation attempts. All names, IDs, timestamps, and values below are illustrative, not data from a real incident.
 
-## 1. Đặt câu hỏi cụ thể trước khi tìm log
+## 1. Ask a Specific Question Before Searching Logs
 
-Một truy vấn hữu ích bắt đầu từ điều cần xác minh. “Tìm tất cả lỗi production” thường quá rộng; “request đặt hàng này đã dùng deadline nào và thất bại ở bước nào?” giúp chọn phạm vi rõ ràng hơn.
+A useful query starts with what needs to be verified. “Find all production errors” is usually too broad; “what deadline did this order-placement request use and at which step did it fail?” sets a much clearer scope.
 
-| Câu hỏi | Bằng chứng nên tìm |
+| Question | Evidence to look for |
 | --- | --- |
-| Lỗi cụ thể là gì? | Loại lỗi, message, stack hoặc error code đã được ghi |
-| Lỗi xuất hiện ở đâu? | Service, version, host/pod, operation và logger |
-| Lần thực thi nào? | Trace ID, request ID, job/message ID theo cơ chế của ứng dụng |
-| Điều gì xảy ra trước lỗi? | Bước bắt đầu, nhánh lựa chọn, dependency call, retry |
-| Ứng dụng dùng dữ liệu/cấu hình nào? | Những giá trị đã được ghi có chủ đích, như timeout hoặc rule-set version |
-| Kết quả cuối là gì? | Log kết thúc, response, trạng thái tác vụ và bằng chứng liên quan |
-| Lỗi có lặp theo một nhóm không? | Tập log tương tự theo version, region hoặc operation |
+| What is the exact error? | Recorded error type, message, stack, or error code |
+| Where did the error appear? | Service, version, host/pod, operation, and logger |
+| Which execution? | Trace ID, request ID, job/message ID per application mechanism |
+| What happened before the error? | Start step, chosen branch, dependency calls, retries |
+| What data/config did the app use? | Intentionally logged values, such as timeout or rule-set version |
+| What was the final outcome? | Completion log, response, task state, and related evidence |
+| Does the error repeat within a cohort? | Similar logs by version, region, or operation |
 
-Không phải ứng dụng nào cũng ghi đủ các giá trị trong bảng. Nếu trường cần kiểm tra không tồn tại, kết luận phải phản ánh giới hạn đó. Không tái dựng một giá trị bí mật, payload hay trạng thái đã ghi vào database chỉ từ một message không liên quan.
+Not every application logs all values in the table. If a field you want to check does not exist, your conclusion must reflect that limitation. Do not reconstruct secrets, payloads, or database-committed state from an unrelated message.
 
-Một phiếu đầu vào cho ví dụ:
+Initial input ticket for the example:
 
 ```text
 Service: checkout-api
 Env: prod
-Khoảng thời gian: 14:10–14:12 UTC+07:00
-Operation cần kiểm tra: reserve_inventory
-Request ID đã biết: req-demo-42
-Triệu chứng: đặt hàng kết thúc bằng timeout
-Câu hỏi: đã có retry và deadline thực tế nào được dùng?
+Time range: 14:10–14:12 UTC+07:00
+Operation to inspect: reserve_inventory
+Known Request ID: req-demo-42
+Symptom: order placement ended with timeout
+Question: were there retries and what actual deadline was used?
 ```
 
-Giữ thời gian và múi giờ khi chuyển từ trace, RUM hoặc một cảnh báo sang Logs Explorer. Để một khoảng nhỏ trước và sau request giúp đọc bước khởi đầu, retry và kết quả cuối; chỉ mở đúng thời điểm có dòng error có thể bỏ mất nguyên nhân gần nhất.
+Preserve time range and timezone when switching from traces, RUM, or an alert to Logs Explorer. Leaving a small buffer before and after the request helps read initialization, retries, and final outcome; opening only the exact timestamp of the error line can miss the immediate precursor.
 
-## 2. Hiểu log như một record có cấu trúc
+## 2. Understand a Log as a Structured Record
 
-Trong Datadog, một log có phần ngữ cảnh như service, host, container, version và phần nội dung gồm message cùng attributes được trích xuất hoặc bổ sung qua pipeline. Log side panel cho phép xem hai phần này. [Log Side Panel](https://docs.datadoghq.com/logs/explorer/side_panel/).
+In Datadog, a log has context fields such as service, host, container, and version, plus content consisting of the message and attributes extracted or enriched via pipelines. The Log side panel displays both sections. [Log Side Panel](https://docs.datadoghq.com/logs/explorer/side_panel/).
 
-Ví dụ JSON mô phỏng một record kết thúc operation:
+Example JSON simulating an operation-completion record:
 
 ```json
 {
@@ -69,355 +69,355 @@ Ví dụ JSON mô phỏng một record kết thúc operation:
 }
 ```
 
-Đây là schema do ví dụ lựa chọn, không phải mẫu mà mọi integration tự sinh. Khi áp dụng, cần xác nhận các giá trị nằm ở attributes thực tế sau xử lý, và service/env/version đã được thu thập, chuẩn hóa theo cấu hình của tổ chức.
+This is a schema chosen by the example, not a template generated automatically by every integration. When applying in practice, verify which values exist in post-processing attributes and ensure service/env/version are collected and normalized per your organization's configuration.
 
-### 2.1. Phân biệt thông điệp, mức log và trạng thái nghiệp vụ
+### 2.1. Distinguish Message, Log Level, and Business Outcome
 
-- `message` là lời mô tả do ứng dụng hoặc thành phần ghi log tạo ra.
-- `status` là mức log được Datadog nhận diện, chẳng hạn info, warn hoặc error.
-- `event` và `operation` trong ví dụ là attributes tùy chỉnh giúp phân loại diễn biến.
-- `error.kind` và `error.message` mô tả lỗi mà record ghi nhận.
-- `duration_ms` và `attempt_count` là dữ liệu số với ý nghĩa được nhóm quy định.
+- `message` is the description generated by the application or logging component.
+- `status` is the log level recognized by Datadog, such as info, warn, or error.
+- `event` and `operation` in the example are custom attributes helping categorize progression.
+- `error.kind` and `error.message` describe the error recorded by that entry.
+- `duration_ms` and `attempt_count` are numeric data with meanings defined by the team.
 
-Một HTTP 500 không tự biến mọi record liên quan thành `status:error`. Một log error cũng không tự chứng minh request cuối thất bại: ứng dụng có thể xử lý lỗi rồi thành công ở lần thử tiếp theo. Cần đọc hợp đồng logging và kết quả cuối của operation.
+An HTTP 500 does not automatically turn every related record into `status:error`. An error log also does not prove the overall request failed: the application may handle the error and succeed on a subsequent retry. Read the logging contract and final operation outcome.
 
-### 2.2. Kiểu dữ liệu và đơn vị là một phần của bằng chứng
+### 2.2. Data Types and Units Are Part of the Evidence
 
-Trong JSON, `duration_ms: 1890` khác một chuỗi `duration_ms: "1890 ms"`. Để lọc hoặc phân tích số, cần biết kiểu đã được parse và đơn vị. Không so sánh `duration_ms` với một trường duration tính theo nanosecond mà không chuyển đổi.
+In JSON, `duration_ms: 1890` differs from a string `duration_ms: "1890 ms"`. To filter or analyze numerically, know the parsed type and unit. Do not compare `duration_ms` against a duration field measured in nanoseconds without converting.
 
-Tương tự, `execution.timeout_ms` mô tả deadline ứng dụng ghi lại, còn `duration_ms` ở record cuối có thể là tổng operation gồm nhiều lần thử và khoảng chờ. Hai trường không bằng nhau chưa phải dữ liệu sai; cần biết mỗi trường đo phần nào.
+Likewise, `execution.timeout_ms` describes the deadline the application logged, while `duration_ms` on the final record may be the total operation duration spanning multiple attempts and wait intervals. The two fields not matching does not mean bad data; know what each field measures.
 
-Nếu log dùng tên khác nhau cho cùng ý nghĩa, Datadog có cơ chế attributes và aliasing để thống nhất quy ước. Khi điều tra, đọc giá trị đã được chuẩn hóa và nguồn gốc của nó thay vì tự đoán tên field. [Attributes and Aliasing](https://docs.datadoghq.com/logs/log_configuration/attributes_naming_convention/).
+If logs use different names for the same meaning, Datadog provides attribute naming conventions and aliasing to unify them. When investigating, inspect the normalized value and its origin rather than guessing field names. [Attributes and Aliasing](https://docs.datadoghq.com/logs/log_configuration/attributes_naming_convention/).
 
-## 3. Tìm từ phạm vi rộng vừa đủ đến một thực thi
+## 3. Narrow from a Broad-Enough Scope to a Single Execution
 
-Chọn đúng organization, nguồn dữ liệu/index có quyền truy cập và khoảng thời gian trước khi xây query. Sau đó đi từ service tới error mẫu, rồi dùng ID để nối những record của cùng thực thi.
+Select the right organization, accessible data sources/indexes, and time range before building a query. Then go from service to a sample error, and use IDs to stitch together records of the same execution.
 
-### 3.1. Tìm một mẫu lỗi
+### 3.1. Find a Sample Error
 
 ```text
 env:prod service:checkout-api status:error
 ```
 
-Nếu đã có mã request và trường đó được parse như ví dụ:
+If you have a request ID and that field is parsed as in the example:
 
 ```text
 env:prod service:checkout-api @request_id:"req-demo-42"
 ```
 
-Để tìm loại sự kiện kết thúc đã được quy ước:
+To find a defined completion event type:
 
 ```text
 env:prod service:checkout-api @event:inventory_reservation_failed
 ```
 
-Trong Logs Explorer, reserved attributes như `service`, `status`, `host` không cần tiền tố `@`; attributes tùy chỉnh dùng `@`. Tìm attributes/tags không bắt buộc tạo facet; với điều kiện so sánh số cần cấu hình numeric facet phù hợp. [Log Search Syntax](https://docs.datadoghq.com/logs/explorer/search_syntax/).
+In Logs Explorer, reserved attributes like `service`, `status`, and `host` do not require the `@` prefix; custom attributes use `@`. Searching attributes/tags does not require creating facets; numeric comparisons require an appropriately configured numeric facet. [Log Search Syntax](https://docs.datadoghq.com/logs/explorer/search_syntax/).
 
-Tên và giá trị trong query phải khớp dữ liệu thật. `@request_id` là tên của ví dụ; ứng dụng khác có thể dùng `request.id` hoặc một tên đã được alias. Dùng side panel của một record để thêm điều kiện theo thuộc tính thực tế sẽ ít sai hơn gõ theo trí nhớ.
+Field names and values in queries must match real data. `@request_id` is the example's name; another app might use `request.id` or an aliased field. Using a record's side panel to filter by actual attributes is less error-prone than typing from memory.
 
-### 3.2. Chọn cách tìm text đúng mục đích
+### 3.2. Choose Text Search Fit for Purpose
 
-Khi chưa biết field chứa lỗi, có thể dùng text để khám phá, rồi chuyển sang lọc attributes cụ thể khi đã xác định chúng.
+When you do not yet know which field holds the error, use text search to explore, then switch to filtering specific attributes once identified.
 
 ```text
 env:prod service:checkout-api timeout
 ```
 
-Hoặc full-text trên các thuộc tính:
+Or full-text across attributes:
 
 ```text
 env:prod service:checkout-api *:timeout
 ```
 
-Free-text và full-text có phạm vi khác nhau; cú pháp full-text `*:` không dùng được trong mọi nơi như Live Tail hoặc các bộ lọc cấu hình pipeline/index. Giá trị attribute có ký tự đặc biệt nên được quote hoặc escape theo cú pháp. [Phạm vi text search và escaping](https://docs.datadoghq.com/logs/explorer/search_syntax/).
+Free-text and full-text have different scopes; full-text syntax `*:` cannot be used everywhere, such as in Live Tail or pipeline/index configuration filters. Attribute values with special characters should be quoted or escaped per syntax. [Text Search Scope and Escaping](https://docs.datadoghq.com/logs/explorer/search_syntax/).
 
-Không dùng một từ `timeout` để thay cho toàn bộ lỗi liên quan. Các record retry có thể ghi `deadline_exceeded`, còn kết quả cuối dùng một event name khác. Ngược lại, một message có chữ timeout có thể chỉ mô tả cấu hình được nạp, chưa có request nào thất bại.
+Do not treat the single word `timeout` as covering all related errors. Retry records might log `deadline_exceeded`, while the final outcome uses another event name. Conversely, a message containing “timeout” might only log loaded configuration, with no request failing.
 
-### 3.3. Bỏ filter lỗi khi dựng lại thực thi
+### 3.3. Drop the Error Filter When Reconstructing Execution
 
-Sau khi tìm được `req-demo-42`, bỏ `status:error` để xem cả bước bắt đầu, warn retry và kết quả:
+After finding `req-demo-42`, remove `status:error` to see initialization, warn retries, and outcome:
 
 ```text
 env:prod service:checkout-api @request_id:"req-demo-42"
 ```
 
-Nếu request ID được truyền thống nhất giữa các service, có thể mở rộng có chủ đích:
+If request IDs propagate consistently across services, you can deliberately expand:
 
 ```text
 env:prod @request_id:"req-demo-42"
 ```
 
-Phải xác nhận quy ước ID trước khi dùng query thứ hai. Một số hệ thống cấp ID mới tại từng hop; một số ID chỉ duy nhất trong phạm vi service hoặc một khoảng thời gian. Không coi hai chuỗi giống nhau là bằng chứng toàn cục khi cơ chế tạo ID không bảo đảm điều đó.
+Confirm the ID convention before running the second query. Some systems mint new IDs at each hop; some IDs are only unique within one service or time span. Do not treat two identical strings as global correlation when the ID generation mechanism does not guarantee it.
 
-## 4. Mở log mẫu và kiểm tra ngữ cảnh trước khi đọc nguyên nhân
+## 4. Open a Sample Log and Check Context Before Reading Cause
 
-Một record phù hợp query mới là điểm bắt đầu. Mở side panel để xác nhận service, version, host/container và các attributes bên trong. Có thể thêm các cột request ID, operation, event, attempt và duration vào danh sách để dễ đối chiếu các record trong tập nhỏ.
+A record matching your query is just the starting point. Open the side panel to verify service, version, host/container, and internal attributes. You can add columns for request ID, operation, event, attempt, and duration to the list view to compare records in a small set easily.
 
-### 4.1. Xác nhận thời gian chính thức
+### 4.1. Verify the Official Timestamp
 
-Datadog chọn timestamp từ các trường được hỗ trợ hoặc từ date remapper; nếu không có timestamp phù hợp và không cấu hình trường riêng, thời điểm nhận log có thể trở thành thời gian của record. Vì vậy cần kiểm tra thời gian chính thức đang phản ánh event hay thời điểm nhận. [Log Date Remapper](https://docs.datadoghq.com/logs/log_configuration/processors/log_date_remapper/).
+Datadog selects timestamps from supported fields or a date remapper; without a matching timestamp or explicit configuration, log ingestion time can become the record's timestamp. Always verify whether the official timestamp reflects event time or ingestion time. [Log Date Remapper](https://docs.datadoghq.com/logs/log_configuration/processors/log_date_remapper/).
 
-Trong JSON ví dụ, `07:10:31.890Z` tương ứng `14:10:31.890` tại UTC+07:00. Không so trực tiếp với giờ local rồi kết luận log đến trước request bảy giờ.
+In the JSON example, `07:10:31.890Z` corresponds to `14:10:31.890` in UTC+07:00. Do not compare it directly against local time and conclude the log arrived seven hours before the request.
 
-Với queue hoặc buffering, log có thể đến Datadog trễ hơn thời điểm thực thi. Với nhiều máy, đồng hồ có thể lệch. Dùng ID, số thứ tự của operation nếu có và quan hệ trace để hỗ trợ dựng diễn biến; không xem thứ tự record xuất hiện trên màn hình là một thứ tự nhân quả toàn hệ thống.
+With queues or buffering, logs can arrive at Datadog later than execution time. Across multiple hosts, clocks can skew. Use IDs, operation sequence numbers if present, and trace links to help reconstruct progression; do not treat the order records appear on screen as system-wide causal order.
 
-### 4.2. Kiểm tra log đã được parse đủ chưa
+### 4.2. Check Whether the Log Is Fully Parsed
 
-Nếu record chỉ có một chuỗi JSON nằm trong `message`, các trường nhìn thấy trong chuỗi chưa chắc đã thành attributes có thể lọc. Nếu query `@request_id` không ra dữ liệu, mở record mẫu để xem cấu trúc thực tế trước khi đổi ID.
+If a record merely holds a JSON string inside `message`, fields visible inside that string may not yet be filterable attributes. If querying `@request_id` yields no results, open a sample record to inspect actual structure before changing the ID.
 
-Datadog hỗ trợ kiểm tra parser bằng sample log. Khi cần sửa định dạng, nên xác nhận từng phần trích xuất như timestamp, mức log và trường cần dùng, thay vì tạo một biểu thức lớn rồi chỉ xem nó có khớp hay không. [Thực hành parsing log](https://docs.datadoghq.com/logs/guide/log-parsing-best-practice/).
+Datadog supports testing parsers against sample logs. When fixing formats, verify each extracted piece—timestamp, log level, and needed fields—rather than writing one huge expression and only checking whether it matches. [Log Parsing Best Practices](https://docs.datadoghq.com/logs/guide/log-parsing-best-practice/).
 
-Trong quá trình điều tra, ghi nhận vấn đề parsing nếu phát hiện; thay đổi pipeline là một công việc cấu hình cần phạm vi và mẫu xác minh riêng. Không thay hàng loạt parser chỉ để làm một query hiện tại có kết quả.
+During an investigation, note parsing issues if found; modifying pipelines is a configuration task needing its own scope and verification samples. Do not alter parsers broadly just to make one current query return hits.
 
-### 4.3. Đọc exception cùng dữ liệu đi kèm
+### 4.3. Read Exceptions Together with Accompanying Data
 
-Khi có stack trace, xác định loại exception, message, operation, nơi bắt lỗi và chuỗi exception được ghi. Một `DependencyTimeout` ở caller có thể là kết quả của deadline cục bộ. Nó chưa phân biệt được server chưa nhận request, server xử lý chậm, phản hồi bị trễ hay caller đã hết thời gian chờ.
+When a stack trace is present, identify exception type, message, operation, catch site, and recorded exception chain. A `DependencyTimeout` on the caller can result from a local deadline. By itself it does not distinguish whether the server never received the request, processed slowly, had a delayed response, or the caller ran out of patience.
 
-Một frame ném lỗi cho biết vị trí phát hiện hoặc phát ra exception, chưa luôn là nơi tạo dữ liệu sai. Dòng cuối cùng của một chuỗi exception cũng không tự xác nhận nguyên nhân nghiệp vụ sâu nhất. Dùng stack để chọn chỗ kiểm tra, rồi đối chiếu đầu vào, cấu hình và kết quả thực thi đã có bằng chứng.
+The frame throwing an error tells where the exception was detected or raised, not always where bad data originated. The last line of a chained exception also does not confirm the deepest business cause. Use the stack to pick where to inspect, then cross-check inputs, config, and evidenced execution results.
 
-Nếu stack bị tách thành nhiều log, cần kiểm tra dữ liệu cùng nguồn/file và cơ chế multiline của đường thu thập. Đừng nối ngẫu nhiên hai phần stack từ các request đồng thời chỉ vì chúng đứng cạnh nhau.
+If a stack trace is split across multiple log lines, check source/file consistency and multiline handling in the collection pipeline. Never stitch together two stack fragments from concurrent requests just because they sit next to each other.
 
-### 4.4. Dùng View in context có giới hạn rõ ràng
+### 4.4. Use View in Context with Clear Boundaries
 
-**View in context** mở các log gần record được chọn, có thể gồm record không khớp query ban đầu, dựa trên ngữ cảnh như host, service, filename hoặc container. Nó hữu ích để tìm các thông điệp khởi đầu và kết thúc bị filter loại ra. [Xem log trong ngữ cảnh](https://docs.datadoghq.com/logs/explorer/side_panel/).
+**View in context** opens logs near the selected record—potentially including records excluded by the initial query—based on context like host, service, filename, or container. It is useful for finding start and completion messages filtered out initially. [View Logs in Context](https://docs.datadoghq.com/logs/explorer/side_panel/).
 
-Các record gần nhau vẫn có thể thuộc nhiều request. Kiểm tra lại request/trace/operation ID trước khi đưa một dòng vào timeline. Nếu một pod xử lý hàng trăm request, “cùng pod” là phạm vi tìm kiếm, không phải định danh cùng thực thi.
+Adjacent records can still belong to many different requests. Re-verify request/trace/operation IDs before placing a line into a timeline. If a pod handles hundreds of requests, “same pod” is a search scope, not proof of the same execution.
 
-## 5. Dựng timeline của request mẫu
+## 5. Build the Sample Request Timeline
 
-Giả sử đã xác nhận các record sau cùng thuộc request `req-demo-42`. Bảng dùng thời gian tương đối từ lúc operation bắt đầu để dễ đọc:
+Suppose the following records have been confirmed as belonging to `req-demo-42`. The table uses relative time from operation start for readability:
 
-| Mốc | Mức log | Event minh họa | Dữ liệu quan trọng |
+| Time | Log level | Illustrative event | Key data |
 | --- | --- | --- | --- |
-| 0 ms | info | `reservation_started` | timeout mỗi lần thử: 900 ms, tối đa 2 lần |
+| 0 ms | info | `reservation_started` | per-attempt timeout: 900 ms, max 2 attempts |
 | 2 ms | info | `dependency_call_started` | attempt 1, dependency inventory |
 | 902 ms | warn | `dependency_attempt_timeout` | attempt 1, elapsed 900 ms |
-| 930 ms | info | `dependency_retry_scheduled` | chuẩn bị attempt 2 |
+| 930 ms | info | `dependency_retry_scheduled` | preparing attempt 2 |
 | 980 ms | info | `dependency_call_started` | attempt 2 |
-| 1.880 ms | warn | `dependency_attempt_timeout` | attempt 2, elapsed 900 ms |
-| 1.890 ms | error | `inventory_reservation_failed` | attempt_count 2, tổng operation 1.890 ms |
+| 1,880 ms | warn | `dependency_attempt_timeout` | attempt 2, elapsed 900 ms |
+| 1,890 ms | error | `inventory_reservation_failed` | attempt_count 2, total operation 1,890 ms |
 
-Đây là timeline giả định được dựng từ những log mà ứng dụng đã chọn ghi. Trong hệ thống thật, chỉ đưa các dòng đã tìm thấy và đối chiếu; nếu thiếu bước retry scheduled, không điền nó như một sự kiện đã quan sát chỉ vì code có cơ chế retry.
+This is a hypothetical timeline assembled from logs the application chose to emit. In a real system, include only found and verified lines; if the retry-scheduled step is missing, do not fill it in as an observed event just because the code has retry logic.
 
-### 5.1. Điều có thể xác nhận
+### 5.1. What Can Be Confirmed
 
-Từ timeline này có thể ghi:
+From this timeline, you can record:
 
-- Caller đã ghi hai lần thử gọi inventory trong cùng operation.
-- Mỗi lần caller quan sát timeout ở deadline 900 ms.
-- Operation kết thúc với event thất bại sau khoảng 1.890 ms.
-- Tổng thời gian gồm nhiều lần thử và khoảng chuyển tiếp, không phải một lời gọi đơn dài 1.890 ms.
+- The caller logged two attempts to call inventory within the same operation.
+- Both times the caller observed a timeout at the 900 ms deadline.
+- The operation ended with a failure event after roughly 1,890 ms.
+- Total duration spans multiple attempts and transition intervals, not one single 1,890 ms call.
 
-Chưa thể xác nhận:
+Not yet confirmed:
 
-- Inventory hoàn toàn không nhận request.
-- Inventory đã hoặc chưa ghi dữ liệu giữ hàng.
-- Database bị quá tải.
-- Retry là nguyên nhân đầu tiên của sự cố.
+- Whether inventory never received the requests at all.
+- Whether inventory wrote stock-reservation data or not.
+- Whether the database is overloaded.
+- Whether retries were the initial cause of the incident.
 
-Nếu caller timeout nhưng dependency vẫn hoàn tất sau đó, trạng thái nghiệp vụ cuối có thể cần được kiểm tra ở nguồn sở hữu. Một log “reservation started” không chứng minh giao dịch đã commit, và việc không tìm thấy “reservation succeeded” cũng không tự chứng minh rollback.
+If the caller timed out yet the dependency still finished afterward, final business state may need verification at the owning source. A “reservation started” log does not prove a transaction committed, and not finding “reservation succeeded” does not prove rollback.
 
-### 5.2. Phân biệt request, attempt và lỗi được log
+### 5.2. Distinguish Requests, Attempts, and Logged Errors
 
-Trong bảng có hai warn timeout và một error tổng kết. Đây là ba log liên quan tới một operation thất bại, không phải ba người dùng hoặc ba đơn hàng lỗi.
+The table has two timeout warnings and one summary error. These are three logs belonging to one failed operation, not three failed users or three failed orders.
 
-Một exception còn có thể được ghi ở nhiều tầng: HTTP client, service nghiệp vụ và handler. Trước khi tính phạm vi, xác định event nào đại diện cho kết quả cuối và ID nào đại diện cho đơn vị cần đếm. Nếu không có quy ước đó, số log error chủ yếu phản ánh cách logging, không phải một tỷ lệ lỗi nghiệp vụ đáng tin cậy.
+An exception can also be logged across multiple layers: HTTP client, business service, and handler. Before measuring scope, identify which event represents final outcome and which ID represents the unit to count. Without that convention, error log counts mainly reflect logging practices rather than a reliable business error rate.
 
-## 6. Kiểm tra dữ liệu thực thi và giả thuyết
+## 6. Check Execution Data and Hypotheses
 
-Logs hữu ích khi giúp phân biệt các lời giải thích cạnh tranh. Thay vì tìm một message khớp suy đoán sẵn có, lập các dấu hiệu cần thấy và dấu hiệu có thể bác bỏ giả thuyết.
+Logs shine when helping distinguish competing explanations. Rather than searching for a message matching a preconceived guess, list signs you expect to see and signs that would refute the hypothesis.
 
-| Giả thuyết | Bằng chứng log cần kiểm tra | Dữ liệu đối chiếu |
+| Hypothesis | Log evidence to check | Comparison data |
 | --- | --- | --- |
-| Bản mới dùng timeout thấp hơn | Deadline được ghi ở operation và version tương ứng | Hồ sơ cấu hình runtime, bản phát hành |
-| Chỉ một nhánh xử lý lỗi | Rule-set hoặc feature flag đã chọn trong request | Nhóm request tương tự đi nhánh khác |
-| Retry làm request kéo dài | Attempt, khoảng chờ và kết quả cuối | Trace waterfall và policy retry |
-| Caller gửi dữ liệu không hợp lệ | Validation code và thông tin đầu vào tối thiểu đã được ghi | Hợp đồng API, lỗi nhận tại dependency |
-| Một instance có cấu hình khác | Host/pod, version và dấu hiệu cấu hình | Nhóm instance bình thường |
+| New release uses lower timeout | Deadline logged on operation and corresponding version | Runtime config records, release notes |
+| Only one code branch fails | Rule-set or feature flag selected in the request | Similar requests taking another branch |
+| Retries prolong requests | Attempts, wait gaps, and final outcome | Trace waterfall and retry policy |
+| Caller sends invalid data | Validation code and minimal recorded input info | API contract, errors received at dependency |
+| One instance has different config | Host/pod, version, and config markers | Healthy instance group |
 
-Không dùng giá trị cấu hình hiện tại để khẳng định cấu hình của request xảy ra trước một lần thay đổi. Log ghi tại thời điểm thực thi có thể hỗ trợ điều đó nếu chứa giá trị cần kiểm tra; nếu không, phải đối chiếu lịch sử cấu hình hoặc artifact tương ứng.
+Do not use current configuration values to assert what config a request used before a change. Logs emitted at execution time can support that if they record the value; otherwise, cross-check config history or corresponding artifacts.
 
-### 6.1. Đầu vào và nhánh xử lý
+### 6.1. Inputs and Execution Branches
 
-Một log có `execution.rule_set_version=stock-policy-7` giúp biết phiên bản rule được chọn trong mẫu. Nó không cho biết toàn bộ nội dung rule trừ khi có nguồn tương ứng. Một log có `cart_item_count=4` không chứng minh danh sách item cụ thể hoặc giá trị tồn kho.
+A log containing `execution.rule_set_version=stock-policy-7` tells you which rule version was chosen in that sample. It does not reveal the full contents of the rule unless you have the corresponding source. A log with `cart_item_count=4` does not reveal the exact item list or stock levels.
 
-Nên kiểm tra những thuộc tính có thể giải thích hành vi: operation, nhánh chọn, số lượng phần tử, mã kết quả, timeout, attempt hoặc phiên bản cấu hình. Không cần ghi toàn bộ request/response để có khả năng điều tra. Nếu một thuộc tính không được ghi, đánh dấu là chưa biết thay vì dùng dữ liệu của request khác để lấp chỗ trống.
+Check attributes that explain behavior: operation, chosen branch, item counts, result codes, timeouts, attempts, or config versions. You do not need to log entire requests/responses to investigate effectively. If an attribute is not logged, mark it unknown rather than borrowing data from another request to fill the blank.
 
-### 6.2. Lọc các record số để tìm mẫu tương tự
+### 6.2. Filter Numeric Records to Find Similar Patterns
 
-Khi các trường đã được parse kiểu số và được cấu hình numeric facet phù hợp, có thể dùng query minh họa:
+Once fields are parsed as numbers and appropriate numeric facets are configured, you can use an illustrative query:
 
 ```text
 env:prod service:checkout-api @attempt_count:>=2 @duration_ms:>1500
 ```
 
-Điều kiện này tìm record có dữ liệu tương ứng, không bảo đảm mọi record là lỗi. Có thể thêm event kết thúc mong muốn sau khi biết schema. Đơn vị 1.500 trong ví dụ là mili giây do tên trường quy định; không sao chép ngưỡng sang `duration` của nguồn khác mà chưa kiểm tra đơn vị.
+This finds records carrying matching data; it does not guarantee all matches are errors. You can add the desired completion event once you know the schema. The number 1,500 in the example is milliseconds as implied by the field name; do not copy the threshold to a `duration` field in another source without checking its unit.
 
-### 6.3. Kiểm tra một mẫu bình thường
+### 6.3. Inspect a Normal Sample
 
-So sánh với request thành công cùng operation, env và cấu hình tương đương. Tìm khác biệt có ý nghĩa: cùng timeout nhưng một lần chỉ dùng attempt 1, hoặc cùng endpoint nhưng lỗi tập trung ở rule-set mới.
+Compare with a successful request for the same operation, env, and comparable config. Look for meaningful differences: same timeout yet only 1 attempt needed, or same endpoint yet errors concentrated in a new rule-set.
 
-Giữ phạm vi so sánh rõ ràng. Một log thành công từ staging hoặc một endpoint đọc dữ liệu không đủ phủ định lỗi ở operation giữ hàng production. Nếu hai nhóm khác cả version, region và payload shape, cần tiếp tục tách nhỏ thay vì gán nguyên nhân cho biến đầu tiên nhìn thấy.
+Keep comparison scope clear. A successful log from staging or a read-only endpoint does not refute errors in the production stock-reservation operation. If two cohorts differ in version, region, and payload shape simultaneously, break them down further instead of blaming the first variable seen.
 
-## 7. Đối chiếu với trace và metrics
+## 7. Cross-Check with Traces and Metrics
 
-Logs–traces correlation dựa vào trace ID/span ID cùng các thuộc tính như service, env và version được ghi, parse đúng. Datadog khuyến nghị cấu hình theo tracer/ngôn ngữ phù hợp để các giá trị được đưa vào log. [Kết nối logs và traces](https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/).
+Logs–traces correlation relies on trace ID/span ID along with properly emitted and parsed attributes like service, env, and version. Datadog recommends configuring per tracer/language guidelines so these values are injected into logs. [Connect Logs and Traces](https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/).
 
-Khi mở trace liên quan, đối chiếu hai lời gọi inventory và khoảng chờ với timeline log. Trace giúp xác nhận quan hệ gọi; log giúp giải thích attempt hoặc deadline mà span tổng quát chưa thể hiện. Nếu hai nguồn không khớp, kiểm tra ID, timestamp, phần instrument và ý nghĩa duration trước khi chọn một nguồn làm kết luận.
+When opening the correlated trace, cross-check the two inventory calls and wait gaps against the log timeline. Traces confirm call relationships; logs explain attempts or deadlines that generic spans do not show. If the two sources disagree, verify IDs, timestamps, instrumented segments, and duration definitions before picking one for a conclusion.
 
-Không tự tạo trace ID cho log lịch sử hoặc thay ID để làm hai nguồn khớp. Nếu không có context đã được truyền, có thể dùng request ID hay dữ liệu điều phối khác với mức chắc chắn được ghi rõ.
+Do not invent trace IDs for historical logs or swap IDs to force two sources to match. If context was not propagated, you can use request IDs or other correlation data with certainty explicitly noted.
 
-Datadog cũng cho phép chuyển giữa log và metrics liên quan, chẳng hạn mở Metrics tab trong log panel. Cần kiểm tra đúng host/container hoặc service scope trước khi diễn giải. [Liên kết logs với metrics](https://docs.datadoghq.com/logs/guide/correlate-logs-with-metrics/).
+Datadog also lets you pivot between logs and related metrics, such as opening the Metrics tab in the log panel. Verify the right host/container or service scope before interpreting. [Correlate Logs with Metrics](https://docs.datadoghq.com/logs/guide/correlate-logs-with-metrics/).
 
-Một metric pool wait tăng ở inventory có thể hỗ trợ giả thuyết chờ tài nguyên. Nhưng nếu log mẫu thuộc checkout và metric đang xem thuộc một host khác không nằm trên đường gọi, sự trùng thời gian là chưa đủ. Luôn nối lại service, instance và cửa sổ thời gian đang kiểm tra.
+An elevated pool-wait metric in inventory can support a resource-contention hypothesis. However, if the sample log is from checkout and the viewed metric belongs to an unrelated host not on the call path, time coincidence is not enough. Always reconnect service, instance, and time window under inspection.
 
-## 8. Từ lỗi cụ thể sang một mẫu cần điều tra
+## 8. From a Specific Error to a Pattern to Investigate
 
-Sau khi hiểu một request, mới mở rộng để biết mẫu đó xuất hiện ở đâu và từ khi nào. Chọn event hoặc error kind ổn định thay vì một message chứa nhiều ID động.
+After understanding one request, expand to learn where and since when that pattern appears. Pick a stable event or error kind rather than a message full of dynamic IDs.
 
-Ví dụ:
+Example:
 
 ```text
 env:prod service:checkout-api @event:inventory_reservation_failed
 ```
 
-Sau đó nhóm hoặc so sánh theo version, host/pod, region hoặc rule-set nếu những trường này có trong dữ liệu. Kiểm tra cả khoảng trước và trong sự cố để phân biệt mẫu mới xuất hiện với một thông điệp lâu nay đã có.
+Then group or compare by version, host/pod, region, or rule-set if those fields exist in the data. Inspect both before and during the incident to distinguish a newly emerged pattern from a long-standing message.
 
-Datadog Patterns gom những log có nội dung tương tự và hỗ trợ mở các mẫu để xem record liên quan. Tính năng này hữu ích khi nhiều dòng nhiễu che mất nhóm lỗi khác; kết quả mẫu vẫn cần được đọc và xác nhận bằng log cụ thể. [Grouping Logs Into Patterns](https://docs.datadoghq.com/logs/explorer/analytics/patterns/).
+Datadog Patterns groups logs with similar content and lets you open patterns to inspect matching records. This helps when noisy lines obscure other error groups; pattern results still must be read and confirmed using concrete logs. [Grouping Logs Into Patterns](https://docs.datadoghq.com/logs/explorer/analytics/patterns/).
 
-### Không dùng log count làm số giao dịch thất bại một cách mặc định
+### Do Not Use Log Counts as Failed Transaction Counts by Default
 
-Giả sử 50 request lỗi, mỗi request ghi hai warn timeout và một error tổng kết. Tập này có 150 record ở các mức được chọn. Nếu handler còn log lại exception, số dòng có thể tăng dù số request không đổi.
+Suppose 50 requests fail, each emitting two warn timeouts and one summary error. This set contains 150 records across the selected levels. If a handler also re-logs the exception, line counts can rise even when request counts stay flat.
 
-Muốn đo request lỗi từ log, phải xác định event kết thúc đại diện và cơ chế định danh đủ rõ. Nếu log bị sampling hoặc bị lọc theo mức, tập đó còn có thể thiếu. Dùng metrics hoặc nguồn nghiệp vụ thích hợp khi cần một mẫu số đáng tin cậy; log mẫu phục vụ giải thích diễn biến chứ không tự cung cấp toàn bộ tỷ lệ.
+To measure failed requests from logs, you must define a representative completion event and sufficiently clear identifier. If logs are sampled or filtered by level, the set can still undercount. Use metrics or an appropriate business source when a reliable denominator is required; sample logs explain execution rather than supplying full rates on their own.
 
-### Chọn một nhóm so sánh để tránh kết luận vội
+### Pick a Comparison Group to Avoid Hasty Conclusions
 
-Ví dụ lỗi tập trung trên `checkout-2026.11.29.1`, nhưng version đó cũng chỉ chạy ở một region. Chưa thể tách tác động của version khỏi region chỉ bằng bảng đếm. Kiểm tra phân bố lưu lượng, cấu hình, instance và request thành công trong nhóm đó trước khi gán nguyên nhân.
+For example, errors concentrate on `checkout-2026.11.29.1`, yet that version also runs only in one region. You cannot separate version effect from region effect using a count table alone. Check traffic distribution, config, instances, and successful requests in that cohort before assigning cause.
 
-Khi thay đổi filter, ghi lại câu hỏi đang được đặt. Query theo `error.kind` trả lời nhóm exception; query theo event kết thúc trả lời một loại kết quả operation; query theo request ID trả lời diễn biến một thực thi. Chúng có thể trả các số lượng khác nhau mà không mâu thuẫn.
+When changing filters, note which question is being asked. Querying by `error.kind` answers exception grouping; querying by completion event answers a specific operation outcome; querying by request ID answers one execution's flow. They can return different counts without contradicting each other.
 
-## 9. Khi không tìm thấy log hoặc dữ liệu bị thiếu
+## 9. When Logs Are Not Found or Data Is Missing
 
-Không tìm thấy record trong query hiện tại chỉ có nghĩa record chưa xuất hiện trong tập dữ liệu mà query, thời gian và quyền hiện tại cho phép xem. Cần khoanh vùng đường dữ liệu trước khi kết luận ứng dụng không ghi hoặc lỗi không xảy ra.
+Finding no records in the current query only means none appeared in the dataset accessible under the current query, time range, and permissions. Narrow down the data pipeline before concluding the app did not log or the error never happened.
 
 ```mermaid
 flowchart LR
-    A["Ứng dụng tạo log"] --> B["Collector / forwarder"]
-    B --> C["Parsing và enrichment"]
-    C --> D["Lưu giữ và phạm vi tìm kiếm"]
-    D --> E["Query và quyền của người xem"]
+    A["App generates log"] --> B["Collector / forwarder"]
+    B --> C["Parsing and enrichment"]
+    C --> D["Retention and search scope"]
+    D --> E["Query and viewer permissions"]
 ```
 
-Sơ đồ là cách phân lớp kiểm tra, không phải cam kết mọi hệ thống dùng cùng một collector hoặc kho lưu trữ.
+This diagram is a layered checklist, not a guarantee that every system uses the exact same collector or storage backend.
 
-| Kiểm tra | Câu hỏi cụ thể |
+| Check | Specific question |
 | --- | --- |
-| Thời gian | Đang dùng giờ sự kiện hay giờ nhận, có sai múi giờ không? |
-| Phạm vi nguồn | Đúng organization, env, service, index hoặc loại dữ liệu chưa? |
-| Schema | ID có nằm trong attribute thật hay chỉ trong message? |
-| Mức log | Ứng dụng có ghi mức đó và đường thu thập có giữ nó không? |
-| Thu thập | Collector có đọc đúng file/container và gửi được không? |
-| Xử lý | Parser/remapper có làm đổi tên, mức hoặc timestamp không? |
-| Lưu giữ | Tập đang tìm có còn trong thời hạn, bị loại hoặc giới hạn quota không? |
-| Quyền | Người điều tra có quyền nhìn thấy đúng nguồn log không? |
+| Time | Using event time or ingestion time; any timezone mismatch? |
+| Source scope | Right organization, env, service, index, or data type? |
+| Schema | Is the ID in an actual attribute or only inside message text? |
+| Log level | Does the app emit that level and does the pipeline retain it? |
+| Collection | Is the collector reading the right file/container and able to ship? |
+| Processing | Did a parser/remapper rename fields, alter level, or shift timestamp? |
+| Retention | Is the target window still within retention, excluded, or quota-limited? |
+| Permissions | Does the investigator have permission to view that log source? |
 
-Datadog mô tả restriction query, quyền truy cập index, quota và sai lệch timestamp là các nguyên nhân thường gặp khi log không xuất hiện. Cần kiểm tra theo phạm vi nguồn bị ảnh hưởng, không mặc định yêu cầu mở rộng quyền cho mọi dữ liệu. [Logs Troubleshooting](https://docs.datadoghq.com/logs/troubleshooting/).
+Datadog lists restriction queries, index permissions, quotas, and timestamp skew as common reasons logs do not appear. Check within the affected source scope rather than immediately requesting broader permissions across all data. [Logs Troubleshooting](https://docs.datadoghq.com/logs/troubleshooting/).
 
-### 9.1. Phân biệt log đang đến với log lịch sử
+### 9.1. Distinguish Live Incoming Logs from Historical Logs
 
-Live Tail cho phép xem log streaming sau xử lý, bao gồm cả log được index và không được index. Khi lượng log khớp quá lớn, kết quả hiển thị có thể được sampling; nên thu hẹp query khi kiểm tra một nguồn. [Live Tail](https://docs.datadoghq.com/logs/explorer/live_tail/).
+Live Tail shows streaming logs post-processing, including both indexed and unindexed logs. When matching volume is high, displayed results may be sampled; narrow your query when inspecting a source. [Live Tail](https://docs.datadoghq.com/logs/explorer/live_tail/).
 
-Thấy log mới trong Live Tail không chứng minh record lịch sử cần điều tra đã được giữ để tìm kiếm. Ngược lại, không thấy record cũ trong Live Tail là điều không giúp kết luận về lịch sử, vì đây là màn hình cho dữ liệu đang chảy vào.
+Seeing new logs in Live Tail does not prove the historical record under investigation was retained for search. Conversely, not seeing old records in Live Tail says nothing about history, because it is a view for live streaming data.
 
-Indexes cho phép phân tách retention, quota và phạm vi dữ liệu tìm kiếm. Kiểm tra lựa chọn index cùng chính sách lưu giữ khi query không có kết quả. [Log Indexes](https://docs.datadoghq.com/logs/log_configuration/indexes/).
+Indexes allow separating retention, quotas, and searchable scope. Verify index selection and retention policies when a query returns nothing. [Log Indexes](https://docs.datadoghq.com/logs/log_configuration/indexes/).
 
-Nếu tổ chức có archive hoặc kho dữ liệu khác cho khoảng cần điều tra, xác định phạm vi có thật và cách truy cập theo quy trình đã thiết lập. Không hứa có thể khôi phục mọi record: việc đó phụ thuộc dữ liệu đã được giữ ở đâu, có đầy đủ không và cơ chế tìm kiếm tương ứng.
+If your organization keeps archives or another store for the target window, confirm actual coverage and access mechanisms per established procedures. Do not promise every record can be restored: that depends on where data was saved, completeness, and corresponding search mechanisms.
 
-### 9.2. Có trace ID nhưng không mở được trace
+### 9.2. Trace ID Present Without an Openable Trace
 
-Logs và traces được lấy mẫu độc lập. Một log có thể chứa trace ID nhưng trace tương ứng không được nhận hoặc không được giữ, nên thiếu trace không tự chứng minh injection sai. [Lưu ý sampling khi nối logs và traces](https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/).
+Logs and traces are sampled independently. A log can contain a trace ID while the corresponding trace was neither ingested nor retained, so a missing trace does not prove faulty injection. [Sampling Notes When Connecting Logs and Traces](https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/).
 
-Trong trường hợp này, vẫn có thể dùng ID đã ghi để tìm những log cùng context nếu dữ liệu đó còn được giữ. Ghi rõ trace chi tiết chưa có để đối chiếu; không biến một nhóm log cùng ID thành một trace hoàn chỉnh tự dựng.
+In this case, you can still use the logged ID to find other logs sharing the same context if retained. Note explicitly that detailed traces are unavailable for cross-check; do not turn a group of logs sharing an ID into an invented complete trace.
 
-### 9.3. Message hoặc stack bị cắt
+### 9.3. Truncated Messages or Stack Traces
 
-Nếu chỉ thấy phần đầu exception hoặc thiếu thuộc tính, kiểm tra record nguồn, parsing, multiline và giới hạn kích thước trên đường gửi. Datadog có thể truncate log quá lớn; một message đã bị cắt không cung cấp bằng chứng rằng phần cuối không tồn tại ở nguồn. [Xử lý truncated logs](https://docs.datadoghq.com/logs/troubleshooting/).
+If you only see the beginning of an exception or missing attributes, check the source record, parsing, multiline rules, and size limits along the ingestion path. Datadog may truncate oversized logs; a truncated message does not prove the tail did not exist at the source. [Handling Truncated Logs](https://docs.datadoghq.com/logs/troubleshooting/).
 
-Không giải quyết bằng cách mặc định ghi payload lớn hơn. Tách thông tin điều tra cần thiết thành trường có cấu trúc, giữ lỗi và context đủ dùng, rồi quản lý artifact lớn theo nhu cầu riêng.
+Do not solve this by logging larger payloads by default. Extract needed investigative details into structured fields, keep sufficient error and context data, and manage large artifacts separately per need.
 
-## 10. Cải thiện logging sau khi xác định khoảng trống
+## 10. Improve Logging After Identifying Gaps
 
-Một cuộc điều tra có thể cho thấy thiếu attempt number, cấu hình deadline hoặc event kết thúc. Hãy biến khoảng trống thành một thay đổi cụ thể, kiểm tra được, thay vì bật debug cho toàn hệ thống vô thời hạn.
+An investigation may reveal missing attempt numbers, deadline settings, or completion events. Turn gaps into specific, verifiable changes instead of enabling debug logging system-wide indefinitely.
 
-Ví dụ đề xuất cho `reserve_inventory`:
+Example proposals for `reserve_inventory`:
 
-| Nhu cầu | Trường/sự kiện đề xuất của nhóm | Lý do |
+| Need | Proposed team field/event | Reason |
 | --- | --- | --- |
-| Nối các bước của một operation | Request/operation ID theo quy ước | Phân biệt các thực thi đồng thời |
-| Hiểu retry | Attempt và event bắt đầu/kết thúc phù hợp | Không nhầm tổng thời gian với một lần gọi |
-| Xác định cấu hình | Deadline hoặc phiên bản cấu hình cần thiết | So sánh với artifact và thời điểm sự cố |
-| Xác nhận kết quả | Event kết thúc và outcome | Phân biệt lỗi tạm thời với thất bại cuối |
-| Nối sang telemetry khác | Trace context và service/env/version đúng | Mở rộng bằng chứng theo cùng request |
+| Link steps of an operation | Request/operation ID per convention | Separate concurrent executions |
+| Understand retries | Attempt and start/end events | Avoid mistaking total time for one call |
+| Identify configuration | Needed deadline or config version | Compare against artifacts and incident timing |
+| Confirm outcome | Completion event and outcome | Separate transient errors from final failure |
+| Pivot to other telemetry | Trace context and accurate service/env/version | Expand evidence for the same request |
 
-Không phải mỗi request đều cần mọi sự kiện ở mọi mức. Chọn thông tin phục vụ câu hỏi vận hành, giữ mức log nhất quán và tránh ghi lại cùng exception ở quá nhiều tầng mà không thêm ngữ cảnh.
+Not every request needs every event at every log level. Pick details serving operational questions, keep log levels consistent, and avoid re-logging the same exception across too many layers without adding context.
 
-Với thông tin đầu vào, ưu tiên những giá trị mô tả hành vi như số item, loại thao tác, mã validation hoặc rule-set version. Token, mật khẩu, dữ liệu thanh toán và toàn bộ thông tin cá nhân không cần xuất hiện để xác nhận một retry đã chạy. Nếu cần ID để nối thực thi, dùng định danh theo quy ước được phép của hệ thống.
+For inputs, prefer behavioral descriptors like item count, action type, validation code, or rule-set version. Tokens, passwords, payment data, and full personal details do not need to appear just to confirm a retry ran. When an ID is needed to link execution, use identifiers compliant with system conventions.
 
-Nếu phải tăng mức log tạm thời, xác định service/instance hoặc operation, thời gian áp dụng, điều kiện dừng và người thu lại cấu hình. Sau khi có đủ bằng chứng, kiểm tra log mới có giải quyết được câu hỏi và khối lượng phát sinh có phù hợp không.
+If log verbosity must be raised temporarily, specify target service/instance or operation, duration, stop conditions, and owner to revert the config. Once enough evidence is gathered, verify whether the new logs answer the question and whether generated volume is acceptable.
 
-Bản sửa logging cần được xác nhận bằng một request thành công, một lỗi dự kiến và một trường hợp retry trong môi trường phù hợp. Đừng chỉ xác nhận “có log mới”; cần kiểm tra field đúng kiểu, ID đúng context, timestamp đúng và không lộ dữ liệu ngoài mục tiêu.
+Logging fixes should be verified with one successful request, one expected failure, and one retry case in an appropriate environment. Do not merely verify “new logs appeared”; check field types, context IDs, accurate timestamps, and absence of unintended data exposure.
 
-## 11. Bài thực hành: kiểm chứng một giả thuyết timeout
+## 11. Exercise: Verify a Timeout Hypothesis
 
-Trong môi trường thực hành, dùng một service có structured logs và một lời gọi dependency có thể tạo độ trễ kiểm soát được. Không cần gây lỗi ở production để thực hành thao tác tìm kiếm.
+In a practice environment, use a service with structured logs and a dependency call where delay can be controlled. You do not need to cause production errors to practice searching.
 
-### Chuẩn bị ba trường hợp
+### Prepare Three Cases
 
-1. Request thành công ở attempt đầu, cùng operation với trường hợp lỗi.
-2. Attempt đầu timeout nhưng attempt sau thành công.
-3. Cả hai attempt timeout, operation kết thúc thất bại.
+1. Request succeeds on attempt 1, same operation as the failing case.
+2. First attempt times out, subsequent attempt succeeds.
+3. Both attempts time out, operation ends in failure.
 
-Đảm bảo ứng dụng đã có những log cần thiết để đọc kết quả; nếu chưa có, ghi rõ phần còn thiếu trước khi đưa ra kết luận.
+Ensure the application emits the logs needed to read outcomes; if any are missing, note the gaps before drawing conclusions.
 
-### Thực hiện
+### Execution
 
-| Bước | Việc cần làm | Bằng chứng đầu ra |
+| Step | Action | Output evidence |
 | --- | --- | --- |
-| 1 | Chọn thời gian, env và service | Query cùng phạm vi rõ ràng |
-| 2 | Tìm một event lỗi mẫu | Log kết thúc có request/operation ID |
-| 3 | Bỏ filter mức lỗi, tìm theo ID | Tập record gồm các bước liên quan |
-| 4 | Dựng timeline | Attempt, deadline, kết quả từng bước đã quan sát |
-| 5 | So sánh trường hợp thành công | Khác biệt có ý nghĩa về attempt hoặc cấu hình |
-| 6 | Mở trace/metrics nếu có | Đối chiếu context và thời gian |
-| 7 | Viết kết luận | Điều đã xác nhận, giả thuyết và dữ liệu còn thiếu |
+| 1 | Choose time, env, and service | Query with clear shared scope |
+| 2 | Find a sample error event | Completion log with request/operation ID |
+| 3 | Drop error-level filter, search by ID | Record set containing related steps |
+| 4 | Build timeline | Observed attempts, deadlines, step outcomes |
+| 5 | Compare successful case | Meaningful difference in attempts or config |
+| 6 | Open traces/metrics if available | Cross-check context and timing |
+| 7 | Write conclusion | Confirmed facts, hypotheses, and missing data |
 
-Với trường hợp thứ hai, kiểm tra người học có tránh đếm warn timeout thành giao dịch thất bại hay không. Với trường hợp thứ ba, kiểm tra có tránh khẳng định dependency đã rollback chỉ vì caller ghi timeout hay không.
+For the second case, verify that learners avoid counting timeout warnings as failed transactions. For the third case, verify they avoid claiming the dependency rolled back solely because the caller logged a timeout.
 
-Thử thêm một query sai tên attribute hoặc giữ `status:error` trong lúc tìm timeline. Người học cần nhận ra vì sao kết quả bị thiếu và sửa đúng phạm vi tìm kiếm, thay vì kết luận các bước trước lỗi chưa từng chạy.
+Try adding a query with a misspelled attribute name or keeping `status:error` while building the timeline. Learners should recognize why results are missing and correct the search scope instead of concluding pre-error steps never ran.
 
-## 12. Ghi kết luận có thể đối chiếu
+## 12. Write Verifiable Conclusions
 
-Một ghi nhận ngắn cho ví dụ có thể viết:
+A short record for the example could read:
 
 ```text
-Đã xác nhận:
-  Request req-demo-42 ở checkout-api/prod thực hiện 2 attempt giữ hàng.
-  Log ghi timeout 900 ms cho mỗi attempt.
-  Event kết thúc ghi outcome lỗi với tổng duration 1.890 ms.
+Confirmed:
+  Request req-demo-42 in checkout-api/prod made 2 stock-reservation attempts.
+  Logs record a 900 ms timeout per attempt.
+  Completion event records failure outcome with 1,890 ms total duration.
 
-Chưa xác nhận:
-  Inventory nhận và xử lý từng attempt ra sao.
-  Trạng thái dữ liệu giữ hàng cuối cùng.
-  Cơ chế gây chậm ở dependency.
+Unconfirmed:
+  How inventory received and processed each attempt.
+  Final state of stock-reservation data.
+  Mechanism causing slowness in dependency.
 
-Bước tiếp theo:
-  Đối chiếu context của lời gọi tại inventory và dữ liệu thực thi tương ứng.
+Next step:
+  Cross-check call context in inventory and corresponding execution data.
 
-Bằng chứng thực tế cần lưu:
-  Query, khoảng thời gian/múi giờ, log mẫu, ID và link trace nếu có.
+Real evidence to store:
+  Queries, time range/timezone, sample logs, IDs, and trace link if available.
 ```
 
-Đây là cách trình bày mẫu; các giá trị trong công việc thật phải đến từ dữ liệu đã kiểm tra. Một kết luận tốt nêu rõ trường nào được log ghi nhận, phép nối nào đã được xác minh và phần nào vẫn là giả thuyết.
+This is a sample presentation; values in real work must come from inspected data. A strong conclusion clearly states which fields logs captured, which links were verified, and which parts remain hypotheses.
 
-Bước điều tra bằng logs hoàn tất khi đã tìm đúng thực thi, đọc được lỗi trong ngữ cảnh, kiểm tra dữ liệu thực thi cần thiết và xác định giới hạn của tập log. Từ đó, trace hoặc metrics được dùng để kiểm tra phần còn thiếu thay vì thay thế bằng suy đoán.
+The log investigation step is complete once you locate the right execution, read the error in context, check necessary execution data, and define the log dataset's limitations. From there, traces or metrics are used to inspect remaining gaps rather than filling them with guesswork.

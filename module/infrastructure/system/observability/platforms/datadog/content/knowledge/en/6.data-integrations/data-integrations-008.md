@@ -1,39 +1,39 @@
-# Viết custom Agent check khi chưa có integration phù hợp
+# Writing a Custom Agent Check When No Suitable Integration Exists
 
-Một hệ thống nội bộ có thể cung cấp trạng thái hữu ích qua HTTP hoặc một giao diện riêng nhưng chưa có integration Datadog đáp ứng đúng nhu cầu. Custom Agent check cho phép bổ sung logic thu thập trong Agent: đọc nguồn, kiểm tra dữ liệu, phát metrics và ghi nhận khả năng lấy dữ liệu.
+An internal system may expose useful status over HTTP or a custom interface without having a Datadog integration that meets your exact needs. A custom Agent check lets you add collection logic inside the Agent: reading the source, validating data, emitting metrics, and recording whether collection succeeded.
 
-Custom check cũng tạo ra mã phải được vận hành. Nó cần hợp đồng dữ liệu, giới hạn thời gian, cách xử lý lỗi, kiểm thử và chủ sở hữu. Mục tiêu là thêm một đường quan sát có thể giải thích, không biến Agent thành nơi chạy mọi công việc nghiệp vụ.
+A custom check also introduces code that must be operated. It needs a data contract, time limits, error handling, testing, and an owner. The goal is to add an explainable observability path, not turn the Agent into a runner for arbitrary business tasks.
 
-Bài học xây dựng một check nhỏ đọc độ sâu hàng đợi từ HTTP JSON. Dữ liệu mẫu được tạo tổng hợp trong môi trường lab.
+This lesson builds a small check reading queue depth from HTTP JSON. Sample data is generated synthetically in a lab environment.
 
-## 1. Khi nào cần custom check?
+## 1. When is a custom check needed?
 
-Trước khi viết mã, kiểm tra các lựa chọn đã có:
+Before writing code, check existing options:
 
-| Khả năng của nguồn | Lựa chọn cần xem xét |
+| Source capability | Option to consider |
 | --- | --- |
-| Đã có integration phù hợp | Dùng và cấu hình integration đó theo khả năng thực tế |
-| Có endpoint Prometheus/OpenMetrics | Có thể dùng integration tương ứng thay vì tự parse lại |
-| Ứng dụng chủ động phát metric nghiệp vụ | DogStatsD hoặc API tiếp nhận được hỗ trợ có thể phù hợp |
-| Có HTTP JSON hoặc giao diện riêng cần chuyển thành metrics | Custom check có thể là lựa chọn |
-| Cần theo dõi đường đi của request | Cần tracing/instrumentation, không chỉ một check định kỳ |
+| Suitable integration already exists | Use and configure that integration per its actual capabilities |
+| Has a Prometheus/OpenMetrics endpoint | Can use the corresponding integration rather than re-parsing manually |
+| Application actively emits business metrics | DogStatsD or a supported intake API may fit |
+| Has HTTP JSON or custom interface to turn into metrics | A custom check may be the right choice |
+| Need to trace request paths | Needs tracing/instrumentation, not just a periodic check |
 
-Một custom check phù hợp thường có phạm vi nhỏ, dữ liệu nguồn ổn định và công việc thu thập hữu hạn. Không đưa một tác vụ xử lý dữ liệu lớn, thay đổi nghiệp vụ hoặc quét toàn hệ thống không giới hạn vào vòng chạy Agent.
+A good custom check usually has a small scope, stable source data, and bounded collection work. Do not put heavy data processing, business mutations, or unbounded system-wide scans inside an Agent check loop.
 
-## 2. Luồng dữ liệu của ví dụ
+## 2. Example data flow
 
 ```mermaid
 flowchart LR
-    S[Endpoint JSON tổng hợp] --> C[Custom Agent check]
-    C --> V[Kiểm tra schema và giá trị]
-    V --> M[Gauge: số công việc đang chờ]
-    V --> H[Service check: có lấy được dữ liệu không]
-    M --> A[Đường gửi của Agent]
+    S[Synthetic JSON endpoint] --> C[Custom Agent check]
+    C --> V[Validate schema and values]
+    V --> M[Gauge: number of waiting jobs]
+    V --> H[Service check: whether data could be collected]
+    M --> A[Agent sending pipeline]
     H --> A
     A --> D[Datadog]
 ```
 
-Nguồn mẫu trả:
+Sample source returns:
 
 ```json
 {
@@ -41,23 +41,23 @@ Nguồn mẫu trả:
 }
 ```
 
-Hợp đồng:
+Contract:
 
-| Mục | Quy định |
+| Item | Specification |
 | --- | --- |
-| Phương thức | HTTP GET |
-| Nội dung | JSON object |
-| Trường bắt buộc | `depth` |
-| Kiểu giá trị | Số nguyên không âm, không chấp nhận boolean |
-| Ý nghĩa | Số công việc đang chờ tại thời điểm nguồn đo |
-| Đơn vị | Job/công việc |
-| Tác động | Chỉ đọc trạng thái, không tạo hoặc xóa job |
+| Method | HTTP GET |
+| Content | JSON object |
+| Required field | `depth` |
+| Value type | Non-negative integer; booleans rejected |
+| Meaning | Number of jobs waiting at the time the source measured |
+| Unit | Jobs |
+| Side effect | Read-only status; does not create or delete jobs |
 
-Trường `depth` không phải tổng công việc đã hoàn thành, nên được phát như gauge. Nếu nguồn đổi ý nghĩa thành số tích lũy, phải xem lại loại metric và cách chuyển đổi.
+The `depth` field is not a cumulative total of completed jobs, so it is emitted as a gauge. If the source changes semantics to a cumulative number, you must revisit the metric type and conversion logic.
 
-## 3. Những thành phần cần chuẩn bị
+## 3. Components to prepare
 
-Một custom check dạng file thường có hai phần:
+A file-based custom check typically has two parts:
 
 ```text
 checks.d/
@@ -68,27 +68,27 @@ conf.d/
    └─ conf.yaml
 ```
 
-Với cách cài Agent Linux thông dụng, chúng thường nằm dưới `/etc/datadog-agent`. Trên Windows, thư mục cấu hình thường nằm dưới `%ProgramData%\Datadog`. Container hoặc hệ thống quản lý triển khai có cách cung cấp file riêng.
+For common Linux Agent installations, these usually reside under `/etc/datadog-agent`. On Windows, configuration folders usually sit under `%ProgramData%\Datadog`. Containers or deployment management systems provide files through their own mechanisms.
 
-Tên module check và thư mục cấu hình phải khớp theo cơ chế Agent nạp check. Ví dụ dùng tên `learning_queue` ở cả hai nơi.
+The check module name and config directory must match per the Agent's check-loading mechanism. The example uses `learning_queue` in both places.
 
-### 3.1. Môi trường Python của Agent
+### 3.1. The Agent's Python environment
 
-Custom check chạy trong môi trường mà Agent sử dụng, với API check và thư viện có sẵn theo bản cài. Không mặc định môi trường Python của terminal giống môi trường đó.
+A custom check runs in the environment used by the Agent, with check APIs and libraries bundled with that installation. Do not assume your terminal's Python environment matches that environment.
 
-Chạy file trực tiếp bằng một Python hệ thống không tương đương chạy qua Agent. Cũng không cài gói tùy ý vào môi trường hệ thống rồi giả định Agent sẽ import được.
+Running the file directly with a system Python is not equivalent to running through the Agent. Also do not install arbitrary packages into the system environment and assume the Agent can import them.
 
-Ví dụ dùng API `AgentCheck` và HTTP wrapper của bộ thư viện Agent. Cần xác nhận khả năng tương thích với phiên bản Agent triển khai. Nếu cần phụ thuộc bổ sung, quản lý chúng theo cơ chế được hỗ trợ và có thể tái tạo.
+The example uses the `AgentCheck` API and HTTP wrapper from the Agent's library suite. Confirm compatibility with your deployed Agent version. If extra dependencies are needed, manage them via supported, reproducible mechanisms.
 
-### 3.2. Quyền và vị trí nguồn
+### 3.2. Permissions and source location
 
-Agent cần đọc file check, file cấu hình và truy cập endpoint từ môi trường mạng của nó. Tài khoản chạy Agent có thể khác tài khoản người học mở terminal.
+The Agent must be able to read the check file, configuration file, and access the endpoint from its network environment. The account running the Agent may differ from the learner's terminal account.
 
-`127.0.0.1` chỉ đúng khi endpoint có thể tiếp cận qua loopback của chính môi trường Agent. Nếu nguồn ở một container hoặc máy khác, dùng địa chỉ được phép theo thiết kế mạng.
+`127.0.0.1` is valid only when the endpoint is reachable via the Agent environment's own loopback. If the source lives in another container or machine, use an address permitted by the network design.
 
-## 4. Tạo một nguồn JSON tổng hợp
+## 4. Creating a synthetic JSON source
 
-Nếu chưa có endpoint thử, có thể tạo nguồn bằng Node.js trong môi trường thực hành. Lưu thành `queue-source.mjs`:
+If no test endpoint exists yet, you can create a source with Node.js in your practice environment. Save as `queue-source.mjs`:
 
 ```javascript
 import http from 'node:http';
@@ -111,23 +111,23 @@ server.listen(9106, '127.0.0.1', () => {
 });
 ```
 
-Khởi động với môi trường Node.js hỗ trợ các API của ví dụ:
+Start with a Node.js environment supporting the example's APIs:
 
 ```powershell
 node .\queue-source.mjs
 ```
 
-Kiểm tra nguồn từ môi trường phù hợp:
+Test the source from an appropriate environment:
 
 ```powershell
 Invoke-RestMethod -Uri 'http://127.0.0.1:9106/status'
 ```
 
-Nguồn chỉ trả một giá trị tổng hợp cố định, chưa phải hệ thống queue thật. Dùng nó để chứng minh check đọc, kiểm tra và phát dữ liệu đúng trước khi kết nối một nguồn phức tạp hơn.
+The source returns only a fixed synthetic value, not a real queue system. Use it to prove the check reads, validates, and emits data accurately before connecting a more complex source.
 
-## 5. Viết file learning_queue.py
+## 5. Writing learning_queue.py
 
-Nội dung minh họa:
+Illustrative content:
 
 ```python
 import math
@@ -206,54 +206,54 @@ class LearningQueueCheck(AgentCheck):
         )
 ```
 
-Đây là một check có phạm vi nhỏ để học cơ chế. Khi đưa vào vận hành, cần đánh giá thêm hợp đồng endpoint, xác thực, kích thước phản hồi, cách retry và khả năng tương thích của môi trường.
+This is a small-scoped check for learning the mechanics. Before moving to operations, additionally evaluate endpoint contracts, authentication, response size, retry handling, and environment compatibility.
 
-### 5.1. Vì sao kế thừa AgentCheck?
+### 5.1. Why inherit from AgentCheck?
 
-`AgentCheck` cung cấp giao diện để Agent chạy check và nhận dữ liệu phát ra. `self.gauge` gửi một phép đo gauge vào đường xử lý metrics của Agent; `self.service_check` phát một trạng thái service check.
+`AgentCheck` provides the interface for the Agent to run the check and receive emitted data. `self.gauge` sends a gauge measurement into the Agent's metrics pipeline; `self.service_check` emits a service check status.
 
-Check không cần tự tạo HTTP request đến Datadog intake hoặc tự giữ API key Datadog. Nó dùng đường gửi Agent đã được cấu hình.
+The check does not need to craft HTTP requests to Datadog intake or manage a Datadog API key itself. It uses the already-configured Agent sending path.
 
-### 5.2. Vì sao dùng HTTP wrapper?
+### 5.2. Why use the HTTP wrapper?
 
-`self.http` cung cấp cơ chế HTTP của thư viện check trong Agent. Nó giúp sử dụng các khả năng cấu hình và hành vi được hỗ trợ của môi trường thay vì tự tạo một lớp mạng không có quy ước.
+`self.http` provides the HTTP mechanism of the Agent's check library. It lets you leverage supported configuration options and environment behaviors instead of building an unstandardized network layer.
 
-Cần hiểu những tùy chọn thực tế của integration wrapper khi bổ sung auth, proxy, TLS hoặc retry. Không chép một khóa từ thư viện khác rồi giả định wrapper sẽ nhận nó.
+Understand the wrapper's actual integration options when adding auth, proxies, TLS, or retries. Do not copy a key from another library and assume the wrapper accepts it.
 
-### 5.3. Vì sao kiểm tra kiểu boolean riêng?
+### 5.3. Why check boolean type explicitly?
 
-Trong Python, boolean có quan hệ kiểu với số nguyên. Nếu chỉ kiểm tra `isinstance(depth, int)`, giá trị JSON `true` có thể được chấp nhận như một số.
+In Python, booleans have a type relationship with integers (`bool` is a subclass of `int`). If you only check `isinstance(depth, int)`, JSON `true` could be accepted as a number.
 
-Hợp đồng queue depth yêu cầu một số nguyên không âm. Loại trừ boolean giúp tránh một nguồn sai schema âm thầm trở thành metric 1 hoặc 0.
+The queue depth contract requires a non-negative integer. Explicitly excluding booleans prevents a schema-violating source from silently turning into metric `1` or `0`.
 
-### 5.4. Vì sao không gửi 0 khi đọc thất bại?
+### 5.4. Why not send 0 when reading fails?
 
-Lỗi lấy dữ liệu không có nghĩa hàng đợi trống. Gửi 0 khi timeout hoặc JSON lỗi sẽ biến một khoảng mù thành dấu hiệu khỏe giả.
+A data fetch failure does not mean the queue is empty. Sending `0` on timeout or malformed JSON turns a blind spot into a false healthy signal.
 
-Ví dụ chỉ gửi gauge khi dữ liệu hợp lệ. Khi không lấy được, nó phát service check báo việc thu thập thất bại. Monitor theo queue depth cần có chính sách dữ liệu thiếu phù hợp nếu sau đó không có điểm gauge mới.
+The example only emits the gauge when data is valid. When collection fails, it emits a service check reporting collection failure. Monitors on queue depth need an appropriate missing-data policy if no fresh gauge points follow.
 
-### 5.5. Service check này đo khả năng thu thập
+### 5.5. This service check measures collectability
 
-Tên `learning.queue.source.can_collect` và trạng thái của nó có nghĩa:
+The name `learning.queue.source.can_collect` and its statuses mean:
 
-| Trạng thái | Ý nghĩa trong ví dụ |
+| Status | Meaning in example |
 | --- | --- |
-| OK | Đã đọc được phản hồi hợp lệ và phát phép đo |
-| CRITICAL | Không lấy được trạng thái theo hợp đồng trong lần chạy đó |
+| `OK` | Valid response was read and measurement emitted |
+| `CRITICAL` | Failed to retrieve status matching the contract on that run |
 
-OK không có nghĩa queue depth ở mức chấp nhận được. Queue có thể có 100.000 job nhưng vẫn trả JSON hợp lệ. Điều kiện backlog cần được đánh giá riêng theo công suất và yêu cầu vận hành.
+`OK` does not mean queue depth is at an acceptable level. A queue could have 100,000 jobs and still return valid JSON. Backlog thresholds must be evaluated separately against capacity and operational requirements.
 
-Ngược lại, CRITICAL không chứng minh queue đã hỏng. Có thể đường mạng, xác thực, endpoint hoặc schema đang có vấn đề.
+Conversely, `CRITICAL` does not prove the queue itself is broken. Networking, authentication, the endpoint, or the schema might be at fault.
 
-### 5.6. Vì sao thông báo lỗi không chứa toàn bộ response?
+### 5.6. Why do error messages exclude the full response?
 
-Phản hồi hoặc exception có thể chứa URL, dữ liệu hoặc thông tin xác thực ngoài nhu cầu. Ví dụ ghi một thông điệp ổn định và tên loại lỗi, không in toàn bộ body hay cấu hình instance.
+Responses or exceptions may contain URLs, data, or credentials beyond what is needed. The example logs a stable message and error class name instead of printing the entire body or instance configuration.
 
-Nếu cần thêm chẩn đoán, chọn những trường có mục đích và kiểm tra dữ liệu thực tế. Không bật log toàn bộ môi trường hoặc headers để chữa một lỗi đơn lẻ.
+If more diagnostics are needed, select purposeful fields and inspect real data safely. Do not enable logging of the full environment or headers just to fix a single bug.
 
-## 6. Cấu hình instance cho check
+## 6. Configuring an instance for the check
 
-Tạo cấu hình theo nguồn quản lý Agent thực tế, với nội dung như:
+Create configuration in the actual Agent management source with content like:
 
 ```yaml
 init_config: {}
@@ -269,33 +269,33 @@ instances:
       - team:learning
 ```
 
-Ý nghĩa:
+Meaning:
 
-| Khóa | Vai trò |
+| Key | Role |
 | --- | --- |
-| `url` | Endpoint nguồn mà custom code đọc |
-| `queue` | Tên queue ổn định được thêm làm tag |
-| `timeout` | Giá trị thời gian chờ cho lời gọi HTTP trong check |
-| `min_collection_interval` | Thiết lập nhịp tối thiểu theo cơ chế check được hỗ trợ |
-| `tags` | Ngữ cảnh phát kèm metric và service check |
+| `url` | Source endpoint read by custom code |
+| `queue` | Stable queue name added as a tag |
+| `timeout` | Wait timeout value for the HTTP call in the check |
+| `min_collection_interval` | Sets minimum cadence per supported check mechanism |
+| `tags` | Context emitted alongside the metric and service check |
 
-`url`, `queue` và `timeout` được mã ví dụ đọc. Các thiết lập lịch chạy thuộc khả năng chung của Agent cần được xác nhận trên bản triển khai. Không thêm khóa tùy ý vào YAML rồi kỳ vọng code tự sử dụng.
+`url`, `queue`, and `timeout` are read by the example code. Scheduling settings belong to general Agent capabilities and should be confirmed on the deployed version. Do not add arbitrary keys to YAML expecting code to pick them up automatically.
 
-### 6.1. Mỗi instance là một mục tiêu có ý nghĩa
+### 6.1. Each instance is a meaningful target
 
-Có thể thêm instance cho queue khác nếu nguồn và logic phù hợp. Mỗi instance cần target, tag và chủ sở hữu rõ ràng.
+You can add instances for other queues if the source and logic fit. Each instance needs a clear target, tags, and owner.
 
-Không triển khai cùng một check ở mọi node để cùng đọc một giá trị của queue chung nếu chưa thiết kế việc chống đếm lặp hoặc cách tổng hợp. Hai Agent gửi cùng gauge có thể tạo hai chuỗi nguồn; cộng chúng có thể tăng gấp đôi giá trị quan sát.
+Do not deploy the same check across every node reading a single shared queue value without designing deduplication or aggregation handling. Two Agents sending the same gauge can create two source series; summing them could double the observed value.
 
-### 6.2. Giữ tag ở tập giá trị ổn định
+### 6.2. Keep tags within a stable value set
 
-`queue:payment`, `env:lab` và tên service giúp lọc. Request ID hoặc một ID mới mỗi lần chạy không phù hợp cho metric này.
+`queue:payment`, `env:lab`, and service name aid filtering. A request ID or a fresh ID on every run does not belong on this metric.
 
-Tên queue được lấy từ cấu hình instance có chủ đích, không từ một giá trị bất kỳ trong response để tự mở rộng tag không giới hạn. Khi cần phát nhiều queue, phải quản lý tập mục tiêu và cardinality.
+The queue name is deliberately taken from instance configuration, not from an arbitrary response field that could expand tags unboundedly. When multiple queues need emission, manage the target set and cardinality.
 
-## 7. Nạp và chạy check qua Agent
+## 7. Loading and running the check through the Agent
 
-Sau khi đưa code cùng cấu hình vào đúng nơi, áp dụng theo phương thức cài đặt Agent. Với Linux thông dụng, các lệnh chẩn đoán có dạng:
+After placing code and config in the right spots, apply per the Agent installation method. For common Linux setups, diagnostic commands look like:
 
 ```bash
 sudo datadog-agent configcheck
@@ -303,30 +303,30 @@ sudo datadog-agent check learning_queue
 sudo datadog-agent status
 ```
 
-Cách gọi khác nhau theo Windows, container hoặc công cụ quản lý. Lệnh chạy check thực sự truy cập các endpoint cấu hình, nên dùng trong phạm vi được phép.
+Invocations differ across Windows, containers, or management tools. Running `check` actively accesses configured endpoints, so use it within authorized scope.
 
-### 7.1. Kiểm tra module được tìm thấy
+### 7.1. Verify the module is found
 
-Nếu Agent không nạp được check, xem:
+If the Agent fails to load the check, verify:
 
-- File `learning_queue.py` ở đúng thư mục check đang được dùng.
-- Tên cấu hình khớp module.
-- Cú pháp Python phù hợp môi trường Agent.
-- File có quyền đọc cho tài khoản chạy Agent.
-- Các import có sẵn theo bản cài.
-- Tên file không vô tình che khuất một module khác như `json.py`, `http.py` hoặc `requests.py`.
+- `learning_queue.py` is in the exact checks directory being used.
+- Config name matches the module.
+- Python syntax fits the Agent environment.
+- File is readable by the account running the Agent.
+- Imports are available in the installation.
+- Filename does not accidentally shadow another module like `json.py`, `http.py`, or `requests.py`.
 
-Không cần biến file thành một chương trình shell riêng chỉ để Agent import. Quyền và đường dẫn phải theo cách đóng gói thực tế.
+You do not need to turn the file into a standalone shell script just for the Agent to import it. Permissions and paths must follow the actual packaging.
 
-### 7.2. Kiểm tra instance được nạp
+### 7.2. Verify the instance is loaded
 
-Cấu hình có thể hợp lệ YAML nhưng thiếu trường code yêu cầu. Trong ví dụ, thiếu URL hoặc queue tạo lỗi cấu hình của lần chạy thay vì phát một giá trị giả.
+Configuration can be valid YAML yet miss a field required by code. In the example, a missing `url` or `queue` produces a configuration error at runtime instead of emitting a dummy value.
 
-Xem cấu hình Agent đã nhận diện, không chỉ bản trong repository. Với container hoặc quản lý cấu hình tập trung, file nguồn có thể chưa được triển khai tới tiến trình.
+Inspect the configuration recognized by the Agent, not just the file in the repository. With containers or centralized configuration management, the source file may not yet have rolled out to the process.
 
-### 7.3. Kiểm tra đầu ra
+### 7.3. Verify output
 
-Với nguồn mẫu đang chạy, kỳ vọng có:
+With the sample source running, expect:
 
 ```text
 Metric: learning.queue.depth
@@ -337,140 +337,140 @@ Service check: learning.queue.source.can_collect
 Status: OK
 ```
 
-Agent có thể bổ sung ngữ cảnh nguồn theo cấu hình. Kết quả cụ thể cần được xem trong lần chạy check và sau đó ở Datadog.
+The Agent may attach source context per configuration. Concrete results should be viewed during the check run and afterward in Datadog.
 
-Một lần chạy thủ công thành công chưa chứng minh lịch thu thập tự động và đường gửi đều khỏe. Xem trạng thái sau khi check chạy theo lịch, rồi tìm dữ liệu mới ở nơi nhận.
+A single successful manual run does not prove automatic collection scheduling and the delivery path are healthy. Check `status` after scheduled execution, then search for fresh data at the destination.
 
-## 8. Tìm dữ liệu trong Datadog
+## 8. Finding data in Datadog
 
-Chọn đúng organization/site và khoảng thời gian sau khi check hoạt động. Tìm metric:
+Select the right organization/site and a time range after the check became active. Search for metric:
 
 ```text
 learning.queue.depth
 ```
 
-Truy vấn minh họa:
+Illustrative query:
 
 ```text
 avg:learning.queue.depth{env:lab,service:learning-checkout-api} by {queue}
 ```
 
-Với một nguồn tổng hợp duy nhất, kỳ vọng queue `payment` có giá trị gần 7 theo mức tổng hợp đang xem.
+With a single synthetic source, expect queue `payment` near `7` at the viewed aggregation level.
 
-Kiểm tra tag, đơn vị và nguồn. Nếu có nhiều Agent đo cùng queue, cần hiểu số chuỗi và phép tổng hợp trước khi kết luận giá trị toàn hệ thống.
+Verify tags, units, and source. If multiple Agents measure the same queue, understand series count and aggregation before concluding a system-wide value.
 
-Service check là một dạng tín hiệu trạng thái riêng; không mặc định nó xuất hiện như một metric gauge cùng tên. Dùng khả năng xem hoặc tạo monitor service check được hỗ trợ để kiểm tra trạng thái tương ứng.
+Service check is a separate status signal type; do not assume it appears as a gauge metric with the same name. Use supported service-check viewing or monitor creation tools to inspect its status.
 
-### Thử lỗi nguồn
+### Testing source failure
 
-Trong lab, dừng nguồn JSON rồi chờ check có lần chạy mới. Kỳ vọng không có phép đo gauge hợp lệ mới và service check cho biết không thu thập được.
+In the lab, stop the JSON source and wait for a new check run. Expect no fresh valid gauge measurements and the service check indicating collection failed.
 
-Dữ liệu gauge trước đó vẫn có thể còn trên biểu đồ hoặc được hiển thị theo cách nội suy của truy vấn. Không diễn giải một đường cũ còn nhìn thấy là check vẫn đang đọc được nguồn.
+Previous gauge data may still show on charts or be rendered by query interpolation. Do not interpret a still-visible old line as proof the check can still read the source.
 
-Khởi động lại nguồn và xác nhận cả phép đo mới lẫn trạng thái OK. Đây là kiểm tra phục hồi của đường thu thập, không chỉ kiểm tra khởi động lần đầu.
+Restart the source and confirm both fresh measurements and `OK` status. This tests recovery of the collection path, not just initial startup.
 
-## 9. Thiết kế timeout, retry và giới hạn công việc
+## 9. Designing timeouts, retries, and bounded work
 
-Một check chạy trong Agent nên hoàn thành công việc hữu hạn. Cần xem tổng thời gian của toàn lần chạy, không chỉ một giá trị timeout trong mã.
+A check running inside the Agent should finish bounded work. Account for the total duration of the whole run, not just a single timeout value in code.
 
-Tùy thư viện, timeout HTTP có thể áp dụng cho các giai đoạn như kết nối hoặc đọc, không phải một deadline tuyệt đối cho mọi hoạt động cùng retry. Nếu thêm nhiều lời gọi, phân trang hoặc backoff, tổng thời gian có thể dài hơn dự kiến.
+Depending on the library, an HTTP timeout may apply to phases like connect or read, rather than an absolute deadline across all calls and retries. Adding multiple calls, pagination, or backoff can make total duration longer than expected.
 
-Khi mở rộng check, xác định:
+When extending a check, specify:
 
-- Số mục tiêu tối đa và số request trong một lần chạy.
-- Cách xử lý phân trang.
-- Kích thước phản hồi theo hợp đồng và cách tránh đọc dữ liệu không giới hạn.
-- Hành vi khi một mục tiêu lỗi còn mục tiêu khác khỏe.
-- Lịch chạy có phù hợp độ trễ nguồn không.
-- Mức CPU, bộ nhớ và mạng khi fleet cùng chạy check.
+- Maximum targets and requests in one run.
+- How pagination is handled.
+- Contracted response size and how to avoid unbounded reads.
+- Behavior when one target fails while others are healthy.
+- Whether the schedule fits source latency.
+- CPU, memory, and network usage when the fleet runs the check together.
 
-Không retry vô hạn trong vòng check. Nếu nguồn lỗi kéo dài, cần phát tín hiệu về lỗi thu thập và để quy trình vận hành xử lý thay vì giữ Agent bận vô hạn.
+Do not retry infinitely inside a check run. If the source stays broken, emit a collection failure signal and let operational workflows respond rather than keeping the Agent busy indefinitely.
 
-## 10. Kiểm thử logic có ý nghĩa
+## 10. Meaningful logic testing
 
-Trước khi dùng ngoài lab, kiểm tra các tình huống theo hợp đồng. Có thể viết kiểm thử với phản hồi HTTP giả hoặc fixture phù hợp môi trường phát triển check.
+Before using outside the lab, test scenarios against the contract. Write unit tests with mocked HTTP responses or fixtures fitting the check development environment.
 
-| Tình huống | Kết quả cần kiểm tra |
+| Scenario | Result to verify |
 | --- | --- |
-| `{"depth": 7}` | Có gauge 7 và trạng thái thu thập OK |
-| `{"depth": 0}` | Có gauge 0; đây là giá trị đo hợp lệ |
-| `{"depth": -1}` | Không gửi gauge, báo lỗi thu thập |
-| `{"depth": true}` | Không chấp nhận boolean như số lượng |
-| Thiếu `depth` | Không tạo giá trị thay thế tùy ý |
-| JSON là array hoặc chuỗi | Không chấp nhận sai schema |
-| HTTP 503 hoặc timeout | Báo không thu thập được, không gửi 0 |
-| URL hoặc queue thiếu | Lỗi cấu hình được nhìn thấy |
-| Tags sai kiểu | Lỗi cấu hình, không phát ngữ cảnh khó dự đoán |
-| Nguồn hồi phục | Gauge và trạng thái OK trở lại khi có dữ liệu hợp lệ |
+| `{"depth": 7}` | Emits gauge `7` and collection status `OK` |
+| `{"depth": 0}` | Emits gauge `0`; this is a valid measurement |
+| `{"depth": -1}` | Does not send gauge; reports collection failure |
+| `{"depth": true}` | Rejects boolean as a count |
+| Missing `depth` | Does not invent an arbitrary fallback value |
+| JSON is an array or string | Rejects invalid schema |
+| HTTP 503 or timeout | Reports unable to collect; does not send `0` |
+| Missing `url` or `queue` | Visible configuration error |
+| Wrongly typed `tags` | Configuration error; no unpredictable context emitted |
+| Source recovers | Gauge and `OK` status return when valid data arrives |
 
-Kiểm thử logic cần tập trung vào hành vi phát dữ liệu, loại lỗi và ngữ cảnh. Kiểm thử chạy Agent cùng nguồn lab bổ sung bằng chứng về import, cấu hình, quyền và mạng.
+Logic tests should focus on emission behavior, error types, and context. Running the Agent against a lab source adds evidence for imports, configuration, permissions, and networking.
 
-Sau cùng vẫn cần một phép thử đầu cuối để chứng minh dữ liệu đến Datadog đúng tên, tag và thời gian.
+Finally, an end-to-end test is still required to prove data reaches Datadog with the right name, tags, and timestamp.
 
-## 11. Bảo vệ dữ liệu và thông tin xác thực
+## 11. Protecting data and credentials
 
-Nguồn thật có thể yêu cầu xác thực hoặc HTTPS. Tích hợp những yêu cầu đó bằng cơ chế được hỗ trợ của môi trường và thư viện check, giữ bí mật ngoài code cùng lịch sử mã nguồn.
+Real sources may require authentication or HTTPS. Integrate those requirements via supported mechanisms of the environment and check library, keeping secrets out of code and source control history.
 
-Không đưa token vào tên metric hoặc tag. Tránh log toàn bộ URL nếu nó có query chứa bí mật, và không in nguyên cấu hình instance khi chẩn đoán.
+Do not put tokens into metric names or tags. Avoid logging full URLs if query parameters contain secrets, and never print raw instance configs during diagnostics.
 
-TLS cần được xác thực đúng theo hostname và chuỗi tin cậy. Một lỗi chứng thư cần được xử lý tại nguyên nhân thay vì bỏ kiểm tra mặc định.
+TLS must be verified properly against hostname and trust chain. Certificate errors should be fixed at the root cause rather than bypassing verification by default.
 
-Quyền nguồn nên đủ cho việc đọc trạng thái. Custom check quan sát queue không cần quyền tạo, xóa hoặc xử lý công việc nếu hợp đồng chỉ yêu cầu đọc.
+Source permissions should suffice only for reading status. A custom check observing a queue does not need permissions to create, delete, or process jobs if the contract only calls for reading.
 
-## 12. Đóng gói và vận hành custom check
+## 12. Packaging and operating custom checks
 
-### 12.1. Quản lý code cùng cấu hình
+### 12.1. Manage code alongside configuration
 
-Lưu code, schema, mô tả metric và kiểm thử trong nguồn quản lý có chủ sở hữu. Triển khai qua quy trình có thể tái tạo, thay vì sửa thủ công trên nhiều máy mà không biết phiên bản nào đang chạy.
+Store code, schema, metric descriptions, and tests in a managed source with an owner. Deploy via a reproducible process rather than editing files manually on many machines without knowing which version runs where.
 
-Code check và phiên bản Agent có quan hệ tương thích. Khi nâng Agent, đưa custom check vào danh sách kiểm tra sau thay đổi.
+Check code and Agent versions have compatibility relationships. When upgrading the Agent, include custom checks in post-change verification lists.
 
-### 12.2. Triển khai ở phạm vi nhỏ trước
+### 12.2. Roll out in a small scope first
 
-Chọn một instance hoặc một nhóm Agent thử, xác nhận nguồn, metric, service check và tài nguyên sử dụng. Sau khi có bằng chứng, mới mở rộng.
+Choose one instance or a pilot group of Agents; verify source, metrics, service checks, and resource usage. Only expand once backed by evidence.
 
-Nếu có nhiều Agent có thể đọc một nguồn dùng chung, xác định trách nhiệm thu thập và cơ chế dự phòng rõ ràng. Không tạo vô tình nhiều bản đo trùng chỉ vì cùng file cấu hình được phát cho cả fleet.
+If multiple Agents can read a shared source, define collection ownership and failover clearly. Do not accidentally create duplicate measurements just because the same config file is distributed to the entire fleet.
 
-### 12.3. Theo dõi chính check
+### 12.3. Monitor the check itself
 
-Theo dõi lỗi lặp, thời gian chạy nếu có thông tin, khối lượng metric và tác động tài nguyên. Một custom check có thể trở thành nguồn nhiễu nếu endpoint bị bỏ nhưng cấu hình vẫn tiếp tục tồn tại.
+Watch recurring errors, execution duration if available, metric volume, and resource impact. A custom check can become a noise source if an endpoint is retired while configuration lingers.
 
-Ghi lại người xử lý khi schema nguồn đổi hoặc thư viện không tương thích. Khi workload ngừng, loại bỏ check, monitor và tài liệu liên quan theo kế hoạch.
+Document who handles schema changes at the source or library incompatibilities. When the workload retires, remove the check, monitors, and related docs according to plan.
 
-### 12.4. Cân nhắc chuyển thành tích hợp được đóng gói
+### 12.4. Consider graduating to a packaged integration
 
-Nếu check được dùng rộng, có nhiều phụ thuộc hoặc cần phát hành theo phiên bản riêng, một file đơn lẻ có thể không còn đủ cho quản lý lâu dài. Có thể xem xét cách đóng gói và kiểm thử integration theo hệ sinh thái được hỗ trợ.
+If a check sees wide use, gains multiple dependencies, or needs independent versioned releases, a single standalone file may no longer suffice for long-term management. Consider packaging and testing it as an integration per the supported ecosystem.
 
-Quyết định nên dựa trên phạm vi sử dụng và nhu cầu bảo trì, không cần tăng độ phức tạp ngay từ bài thực hành đầu tiên.
+Base that decision on usage scope and maintenance needs rather than adding complexity on your very first practice check.
 
-## 13. Những lỗi thường gặp
+## 13. Common errors
 
-| Triệu chứng | Khả năng cần kiểm tra |
+| Symptom | Possibility to inspect |
 | --- | --- |
-| Agent báo không có check | Tên module, thư mục, quyền đọc hoặc nguồn triển khai |
-| Import lỗi | Phụ thuộc/môi trường Agent, cú pháp hoặc file che module |
-| Chạy trong terminal được nhưng Agent lỗi | Khác tài khoản, môi trường, mạng hoặc kho CA |
-| Check chạy nhưng metric luôn 0 | Có thể đang dùng giá trị mặc định sai khi nguồn thiếu |
-| Check OK nhưng ứng dụng vẫn có vấn đề | OK chỉ đo khả năng thu thập, không phải mọi điều kiện nghiệp vụ |
-| Gauge xuất hiện nhiều nguồn | Nhiều Agent/instance cùng đọc một mục tiêu |
-| Dữ liệu không có tag mong đợi | Code chưa truyền tag, cấu hình sai hoặc ngữ cảnh mâu thuẫn |
-| Agent CPU/bộ nhớ tăng | Công việc quá lớn, phản hồi lớn, vòng lặp hoặc retry không giới hạn |
-| Có metric nhưng không tìm được service check như gauge | Hai loại tín hiệu khác nhau cần cách xem phù hợp |
-| Nâng Agent xong custom check lỗi | Tương thích code, API hoặc phụ thuộc cần được kiểm tra |
+| Agent reports check not found | Module name, directory, read permissions, or deployment source |
+| Import error | Agent dependencies/environment, syntax, or filename shadowing a module |
+| Works in terminal yet fails in Agent | Different user, environment, network, or CA store |
+| Check runs yet metric is always `0` | Might be substituting a wrong default when source is missing |
+| Check `OK` yet application still has issues | `OK` only measures collectability, not all business conditions |
+| Gauge shows multiple sources | Multiple Agents/instances reading the same target |
+| Data missing expected tags | Code did not pass tags, wrong config, or conflicting context |
+| Agent CPU/memory rises | Work too heavy, huge responses, loops, or unbounded retries |
+| Metric exists yet service check missing as gauge | Two different signal types needing appropriate viewers |
+| Custom check fails after Agent upgrade | Code, API, or dependency compatibility needs checking |
 
-## 14. Bài thực hành hoàn chỉnh
+## 14. Complete practice exercise
 
-Trong môi trường được phép:
+In an authorized environment:
 
-1. Viết hợp đồng JSON cho một nguồn không nhạy cảm.
-2. Chạy nguồn tổng hợp và kiểm tra từ vị trí có ý nghĩa với Agent.
-3. Đưa file check cùng cấu hình instance vào nguồn quản lý đúng.
-4. Chạy qua Agent, xác nhận import, cấu hình và kết quả.
-5. Tìm gauge cùng tag trong Datadog.
-6. Kiểm tra trạng thái service check theo cách được hỗ trợ.
-7. Tạo ít nhất một lỗi schema và một lỗi kết nối trong lab.
-8. Xác nhận lỗi không bị biến thành gauge 0.
-9. Khôi phục nguồn, kiểm tra dữ liệu mới và trạng thái trở lại OK.
-10. Ghi chủ sở hữu, cách triển khai, kiểm thử và giới hạn của check.
+1. Write a JSON contract for a non-sensitive source.
+2. Run the synthetic source and test from a location meaningful to the Agent.
+3. Place the check file and instance config in the right management source.
+4. Run through the Agent; verify import, config, and output.
+5. Find the gauge along with tags in Datadog.
+6. Inspect the service check status via the supported viewer.
+7. Trigger at least one schema error and one connectivity error in the lab.
+8. Confirm errors are not turned into a `0` gauge.
+9. Restore the source; verify fresh data and return to `OK` status.
+10. Document owner, deployment method, tests, and limits of the check.
 
-Bài học hoàn tất khi người học giải thích được nguồn nào được đọc, giá trị nào đủ hợp lệ để phát metric và tín hiệu nào cho biết việc thu thập thất bại. Một custom Agent check có phạm vi rõ, dữ liệu có hợp đồng và cách vận hành có kiểm chứng giúp lấp khoảng trống quan sát mà vẫn giữ Agent dễ quản lý.
+The lesson is complete when you can explain which source is read, which values are valid enough to emit metrics, and which signal indicates collection failure. A custom Agent check with clear scope, a contracted payload, and verified operations fills observability gaps while keeping the Agent manageable.

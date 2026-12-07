@@ -1,84 +1,84 @@
-# Phân trang, giới hạn tốc độ, retry và xử lý lỗi
+# Pagination, Rate Limits, Retries, and Error Handling
 
-## 1. Mục tiêu: hoàn thành đúng công việc khi API không luôn trả kết quả ngay
+## 1. Goal: Completing the Job Accurately When the API Does Not Always Return Results Immediately
 
-Automation Datadog có thể cần đọc nhiều trang logs, liệt kê tài nguyên hoặc cập nhật dashboard và monitor qua Terraform. Một request thành công chưa chắc toàn bộ công việc đã hoàn tất; một request timeout cũng chưa chắc thao tác ghi chưa xảy ra.
+Datadog automation may need to read many pages of logs, list resources, or update dashboards and monitors via Terraform. A successful request does not guarantee the entire task is finished; a timed-out request also does not guarantee a write operation did not occur.
 
-Bài thuộc chương **API và Terraform**, hướng dẫn thiết kế việc gọi API theo bốn phần gắn với nhau:
+This lesson in the **API and Terraform** chapter guides you through designing API calls around four interconnected parts:
 
-- **Phân trang**: lấy đủ tập dữ liệu theo contract của endpoint.
-- **Giới hạn tốc độ**: điều tiết các request cùng dùng tài nguyên API.
-- **Retry**: thử lại lỗi phù hợp với giới hạn thời gian và số lần.
-- **Xử lý lỗi**: phân biệt lỗi đầu vào, quyền, dữ liệu chưa đủ và kết quả ghi chưa rõ.
+- **Pagination**: fetching the full dataset according to the endpoint contract.
+- **Rate limiting**: throttling requests that share API resources.
+- **Retries**: retrying eligible errors within bounded time and attempt limits.
+- **Error handling**: distinguishing input errors, permission errors, incomplete data, and ambiguous write outcomes.
 
-Sau bài học, bạn cần mô tả được điều kiện kết thúc, checkpoint, retry budget và bằng chứng hoàn tất cho một job. Với Terraform, bạn cần biết provider retry và số thao tác đồng thời khác nhau, đồng thời biết cách đánh giá một apply thất bại sau khi đã thay đổi một phần.
+After this lesson, you should be able to describe the stop condition, checkpoint, retry budget, and completion evidence for a job. For Terraform, you should know how provider retries differ from concurrent operations, and how to evaluate a failed apply after partial changes have occurred.
 
-Ví dụ, cursor, headers, ID và số liệu trong bài là **dữ liệu giả lập**. Tên trường và tính năng được đối chiếu tài liệu ngày 29/11/2026; kiểm tra endpoint, SDK và provider version thực tế trước khi áp dụng. Bài không yêu cầu chạy API hoặc Terraform trên tài khoản thật.
+Examples, cursors, headers, IDs, and numbers in this lesson are **mock data**. Field names and features were cross-checked against documentation on 2026-11-29; verify actual endpoint, SDK, and provider versions before applying. This lesson does not require running API or Terraform calls against a real account.
 
-## 2. Đọc contract của đúng endpoint
+## 2. Read the Contract of the Exact Endpoint
 
-Đừng bắt đầu từ vòng lặp retry chung cho mọi API. Trước tiên ghi contract của thao tác cần làm:
+Do not start with a generic retry loop for every API. First record the contract of the operation to perform:
 
-| Nội dung | Điều phải xác nhận |
+| Item | What must be confirmed |
 | --- | --- |
-| Site và base URL | Đúng organization/site và API host |
-| Method và path | Endpoint đọc, truy vấn hay thay đổi tài nguyên |
-| Authentication | Danh tính, credential và scope phù hợp |
-| Pagination | Cursor hay page/offset, tên trường và điều kiện hết |
-| Response | Dữ liệu, metadata, warnings và trạng thái nghiệp vụ |
-| Rate limit | Header, bucket và phạm vi áp dụng |
-| Retry | Lỗi nào có thể thử, thao tác có an toàn để lặp không |
-| Giới hạn công việc | Deadline, số trang, số record, lượng dữ liệu |
-| Đầu ra | Lưu ở đâu và chống xử lý trùng bằng cách nào |
+| Site and base URL | Right organization/site and API host |
+| Method and path | Read, query, or resource-mutating endpoint |
+| Authentication | Appropriate identity, credential, and scope |
+| Pagination | Cursor or page/offset, field names, and end condition |
+| Response | Data, metadata, warnings, and operational status |
+| Rate limit | Headers, bucket, and scope of enforcement |
+| Retry | Which errors can be retried, whether repeating is safe |
+| Job limits | Deadline, max pages, max records, data volume |
+| Output | Where to store it and how to prevent duplicate processing |
 
-Logs API v2 có endpoint tìm kiếm bằng POST tại `/api/v2/logs/events/search`; query có `filter`, `sort` và `page`. Quyền đọc tương ứng là `logs_read_data`. [Search logs (POST)](https://docs.datadoghq.com/api/latest/logs/search-logs-post/)
+Logs API v2 provides a POST search endpoint at `/api/v2/logs/events/search`; the query uses `filter`, `sort`, and `page`. The corresponding read permission is `logs_read_data`. [Search logs (POST)](https://docs.datadoghq.com/api/latest/logs/search-logs-post/)
 
-POST trong ví dụ này dùng để truy vấn. Không suy từ chữ POST rằng mọi thao tác đều tạo tài nguyên, và cũng không suy rằng mọi POST đều có thể retry như truy vấn này.
+POST in this example is used for querying. Do not infer from the word POST that every operation creates a resource, nor infer that every POST can be retried like this query.
 
-Nếu dùng SDK hoặc provider, kiểm tra phiên bản và các hành vi đã có sẵn. Một wrapper không biết SDK đang retry có thể vô tình nhân số lần gọi.
+If using an SDK or provider, check the version and built-in behaviors. A wrapper unaware that the SDK already retries can inadvertently multiply the number of calls.
 
-## 3. Phân trang là một phần của tính đúng đắn
+## 3. Pagination Is Part of Correctness
 
-Các kiểu thường gặp:
+Common styles:
 
-| Kiểu | Cách tiếp tục | Điểm cần lưu ý |
+| Style | How to continue | Key caveats |
 | --- | --- | --- |
-| Cursor | Dùng token do server trả | Không tự giải mã hoặc tự chế cursor |
-| Page number | Tăng số trang theo contract | Xác nhận trang bắt đầu và điều kiện hết |
-| Offset | Dịch vị trí đọc theo contract | Tập dữ liệu thay đổi có thể ảnh hưởng kết quả |
-| Next link | Theo đường dẫn được trả | Kiểm tra origin và xử lý authentication phù hợp |
-| Time partition | Chia cửa sổ truy vấn | Không tự thay thế pagination nếu endpoint còn giới hạn |
+| Cursor | Use the token returned by the server | Never decode or fabricate cursors yourself |
+| Page number | Increment page number per contract | Confirm starting page and end condition |
+| Offset | Shift read position per contract | Changing datasets can affect results |
+| Next link | Follow the returned URL | Check origin and handle authentication properly |
+| Time partition | Split query windows | Do not replace pagination if an endpoint still has limits |
 
-Tên trường không thống nhất giữa sản phẩm. Logs v2 dùng `meta.page.after` để gửi lại thành `page.cursor`; Metrics inventory có endpoint dùng `meta.pagination.next_cursor`. [Logs pagination](https://docs.datadoghq.com/logs/guide/collect-multiple-logs-with-pagination/), [Metrics inventory API](https://docs.datadoghq.com/api/latest/metrics/list-all-metrics-with-volumes-and-query-activity/)
+Field names are not uniform across products. Logs v2 uses `meta.page.after` to send back as `page.cursor`; Metrics inventory has an endpoint using `meta.pagination.next_cursor`. [Logs pagination](https://docs.datadoghq.com/logs/guide/collect-multiple-logs-with-pagination/), [Metrics inventory API](https://docs.datadoghq.com/api/latest/metrics/list-all-metrics-with-volumes-and-query-activity/)
 
-Vì vậy nên có adapter cho từng endpoint thay vì một hàm cố lấy `next_cursor` ở mọi response.
+Therefore, you should have an adapter per endpoint rather than a single function hardcoding `next_cursor` on every response.
 
-Một trang có ít record hơn page size không tự là điều kiện kết thúc cho mọi API. Nếu contract còn cursor tiếp, phải xử lý theo cursor đó. Ngược lại, một trang đủ record nhưng không có thông tin tiếp không có nghĩa client được tự tính một cursor mới.
+A page with fewer records than the page size is not automatically the end condition for every API. If the contract still provides a next cursor, process that cursor. Conversely, a full page without continuation info does not mean the client may compute a new cursor itself.
 
-Trong sổ job, ghi riêng:
+In the job ledger, record separately:
 
 ```text
 Endpoint:
 Filter:
-Thời gian từ–đến:
+Time from–to:
 Sort:
 Page size:
-Cursor đã xử lý gần nhất:
-Số trang thành công:
-Số record đã lưu:
-Trạng thái đầy đủ hay còn dở:
+Most recently processed cursor:
+Successful page count:
+Saved record count:
+Status (complete or incomplete):
 ```
 
-## 4. Ví dụ Logs API v2 với cửa sổ thời gian cố định
+## 4. Logs API v2 Example with a Fixed Time Window
 
-Dùng query giả phục vụ điều tra checkout:
+Use a mock query for a checkout investigation:
 
 ```http
 POST /api/v2/logs/events/search
 Content-Type: application/json
 ```
 
-Body đầu tiên:
+First body:
 
 ```json
 {
@@ -94,9 +94,9 @@ Body đầu tiên:
 }
 ```
 
-Page size 100 là lựa chọn minh họa, không phải khẳng định về mặc định hoặc trần của mọi endpoint.
+Page size 100 is an illustrative choice, not a claim about the default or ceiling of every endpoint.
 
-Response rút gọn tự soạn:
+Abbreviated mock response:
 
 ```json
 {
@@ -112,7 +112,7 @@ Response rút gọn tự soạn:
 }
 ```
 
-Request tiếp theo giữ filter và sort, thêm cursor:
+The next request keeps filter and sort, and adds the cursor:
 
 ```json
 {
@@ -129,101 +129,101 @@ Request tiếp theo giữ filter và sort, thêm cursor:
 }
 ```
 
-Datadog mô tả việc lấy cursor từ kết quả trước và gửi lại để đọc tiếp. Dùng thời gian tuyệt đối giúp kiểm soát một lượt quét thay vì để cửa sổ `now` dịch chuyển giữa các trang. [Collect multiple logs with Pagination](https://docs.datadoghq.com/logs/guide/collect-multiple-logs-with-pagination/)
+Datadog documents taking the cursor from the previous result and sending it back to continue reading. Using absolute timestamps helps control a single scan instead of letting a `now` window shift between pages. [Collect multiple logs with Pagination](https://docs.datadoghq.com/logs/guide/collect-multiple-logs-with-pagination/)
 
-Cửa sổ cố định vẫn không tự bảo đảm một snapshot bất biến của dữ liệu. Log đến trễ, quyền, index hoặc dữ liệu lưu trữ thay đổi có thể ảnh hưởng tập đọc. Ghi thời điểm chạy và xử lý late arrival theo nhu cầu.
+A fixed window still does not guarantee an immutable snapshot of data. Late-arriving logs, permissions, indexes, or storage changes can affect the read set. Record the run time and handle late arrivals as needed.
 
-Các mẫu HTTP trên không chứa credential. Khi dùng thật, cấu hình đúng API host và cơ chế xác thực được endpoint hỗ trợ; tránh ghi secret vào log chẩn đoán.
+The HTTP samples above contain no credentials. In real use, configure the right API host and authentication mechanism supported by the endpoint; avoid writing secrets into diagnostic logs.
 
-## 5. Vòng lặp phân trang và checkpoint
+## 5. Pagination Loop and Checkpointing
 
-Thuật toán minh họa cho một truy vấn đọc:
+Illustrative algorithm for a read query:
 
 ```text
-cursor = checkpoint hợp lệ hoặc không có
-seen_cursors = tập rỗng
+cursor = valid checkpoint or none
+seen_cursors = empty set
 
-lặp:
-    nếu hết deadline hoặc vượt giới hạn trang:
-        kết thúc ở trạng thái chưa hoàn tất
+loop:
+    if deadline reached or page limit exceeded:
+        finish in incomplete state
 
-    response = đọc trang bằng cùng filter/sort và cursor
-               với retry có giới hạn
+    response = read page with same filter/sort and cursor
+               with bounded retry
 
-    xác minh HTTP, schema, status và warnings
-    nếu trang không đáp ứng chính sách đầy đủ:
-        dừng hoặc chuyển sang xử lý dữ liệu chưa đủ
+    verify HTTP, schema, status, and warnings
+    if page does not meet completeness policy:
+        stop or transition to incomplete-data handling
 
-    lưu record theo khóa ổn định, chống xử lý trùng
-    chỉ khi lưu trang thành công:
-        lưu checkpoint tương ứng với trang đã commit
+    store records by stable key, preventing duplicate processing
+    only after page storage succeeds:
+        save checkpoint corresponding to the committed page
 
-    next_cursor = adapter đọc cursor tiếp
-    nếu không còn next_cursor theo contract:
-        đánh dấu hoàn tất lượt quét
-        kết thúc
+    next_cursor = adapter reads next cursor
+    if no next_cursor per contract:
+        mark scan complete
+        finish
 
-    nếu next_cursor lặp hoặc không tiến triển:
-        báo lỗi phân trang, giữ checkpoint đã commit
+    if next_cursor repeats or makes no progress:
+        report pagination error, keep committed checkpoint
 
-    thêm next_cursor vào seen_cursors
+    add next_cursor to seen_cursors
     cursor = next_cursor
 ```
 
-Đây là thuật toán do bài học đề xuất, không phải implementation của Datadog SDK.
+This is an algorithm proposed by the lesson, not a Datadog SDK implementation.
 
-Thứ tự lưu rất quan trọng. Nếu checkpoint tiến lên trước khi record được lưu bền vững, job có thể bỏ mất trang khi khởi động lại. Nếu record được lưu nhưng checkpoint chưa lưu, job có thể đọc lại trang; đầu ra cần chịu được việc lặp đó.
+Save order matters. If the checkpoint advances before records are durably stored, the job can drop a page on restart. If records are stored but the checkpoint is not yet saved, the job can re-read the page; the output must tolerate that replay.
 
-Trong hệ thống thật, có thể dùng transaction để commit record cùng checkpoint nếu kho dữ liệu hỗ trợ. Nếu không, thiết kế việc ghi lại cùng record không tạo tác động trùng không mong muốn.
+In real systems, a transaction can commit records together with the checkpoint if the data store supports it. Otherwise, design writes so replaying the same record does not cause unwanted duplicate effects.
 
-Checkpoint nên gắn với:
+A checkpoint should be tied to:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| Job và query fingerprint | Không dùng cursor của query khác |
-| Site và danh tính/phạm vi liên quan | Tránh resume sang tập dữ liệu khác |
-| Cửa sổ, sort, page size | Giữ contract của lượt đọc |
-| Cursor tiếp sau trang đã commit | Biết vị trí tiếp tục |
-| Số record và số trang đã lưu | Phục vụ đối chiếu |
-| Thời điểm và phiên bản adapter | Chẩn đoán sau thay đổi |
-| Trạng thái | Còn dở, hoàn tất hoặc cần điều tra |
+| Job and query fingerprint | Avoid using a cursor from a different query |
+| Site and relevant identity/scope | Avoid resuming into a different dataset |
+| Window, sort, page size | Preserve the read contract |
+| Next cursor after committed page | Know where to resume |
+| Saved record and page counts | Support reconciliation |
+| Timestamp and adapter version | Diagnose after changes |
+| Status | Incomplete, complete, or needs investigation |
 
-Không coi cursor là credential, nhưng cũng không cần phát tán toàn bộ cursor trong kênh công khai. Nó có thể chứa hoặc tham chiếu ngữ cảnh truy vấn; log theo quy định dữ liệu của tổ chức.
+Do not treat a cursor as a credential, but there is no need to broadcast full cursors in public channels either. It may contain or reference query context; log according to the organization's data policy.
 
-## 6. HTTP thành công chưa chắc dữ liệu đầy đủ
+## 6. HTTP Success Does Not Guarantee Complete Data
 
-Logs search response có `meta.status` như `done` hoặc `timeout`, cùng `meta.warnings`; warnings có thể đi kèm partial results. Có `request_id` để đối chiếu request. [Logs response model](https://docs.datadoghq.com/api/latest/logs/search-logs-post/)
+A logs search response has `meta.status` such as `done` or `timeout`, plus `meta.warnings`; warnings can accompany partial results. There is a `request_id` for request correlation. [Logs response model](https://docs.datadoghq.com/api/latest/logs/search-logs-post/)
 
-Thiết kế một chính sách rõ:
+Design a clear policy:
 
-| Tình huống | Cách xử lý minh họa |
+| Situation | Illustrative handling |
 | --- | --- |
-| HTTP thành công, schema đúng, không có cảnh báo ảnh hưởng đầy đủ | Tiếp tục đọc và commit theo contract |
-| HTTP thành công nhưng status timeout | Không tự đánh dấu đầy đủ |
-| Có warning về index hoặc nguồn | Ghi phạm vi thiếu, không coi mọi nguồn đã được đọc |
-| Body sai schema hoặc không parse được | Lỗi protocol/contract, không tiến checkpoint |
-| Trang rỗng có cursor tiếp | Kiểm tra contract và tiến triển; không suy kết thúc chỉ từ số record |
-| Cursor lặp | Dừng để tránh vòng lặp và tải vô hạn |
+| HTTP success, valid schema, no warnings affecting completeness | Continue reading and commit per contract |
+| HTTP success but status timeout | Do not mark complete automatically |
+| Warning about an index or source | Record missing scope, do not assume every source was read |
+| Malformed body or unparseable schema | Protocol/contract error, do not advance checkpoint |
+| Empty page with a next cursor | Check contract and progress; do not infer completion from record count alone |
+| Repeated cursor | Stop to prevent infinite loops and load |
 
-Nếu job dùng dữ liệu để đối soát, dữ liệu chưa đủ có thể cần làm job thất bại có kiểm soát. Nếu dùng báo cáo tham khảo, có thể xuất kết quả kèm nhãn giới hạn. Quyết định này thuộc yêu cầu công việc, không chỉ thuộc HTTP client.
+If a job uses data for reconciliation, incomplete data may need to fail the job in a controlled way. If used for reference reporting, results can be emitted with a limitation label. This decision belongs to the task requirements, not just the HTTP client.
 
-Chia cửa sổ thời gian nhỏ hơn có thể giúp một số truy vấn, nhưng phải giữ quy tắc biên. Đừng giả định mọi endpoint dùng khoảng `[from, to)`; xem semantics và chống trùng theo ID khi đọc các cửa sổ liền nhau hoặc chồng lấn.
+Splitting into smaller time windows can help some queries, but boundary rules must be kept. Do not assume every endpoint uses `[from, to)`; check semantics and deduplicate by ID when reading adjacent or overlapping windows.
 
-Không đọc lại toàn bộ cửa sổ liên tục chỉ để tìm sự chắc chắn. Cần có giới hạn lần thử, mốc kết thúc và cách báo phần dữ liệu còn thiếu.
+Do not endlessly re-read the entire window just hoping for certainty. There must be attempt limits, a stop milestone, and a way to report missing portions.
 
-## 7. Đọc rate-limit headers và điều tiết request
+## 7. Reading Rate-Limit Headers and Throttling Requests
 
-Datadog trả HTTP 429 khi vượt giới hạn áp dụng. Các endpoint có thể dùng bucket riêng hoặc chung; không có một ngưỡng request duy nhất cho mọi API. Các headers cần nhận diện: [Rate Limits](https://docs.datadoghq.com/api/latest/rate-limits/)
+Datadog returns HTTP 429 when applicable limits are exceeded. Endpoints may use separate or shared buckets; there is no single request threshold across all APIs. Headers to recognize: [Rate Limits](https://docs.datadoghq.com/api/latest/rate-limits/)
 
-| Header | Ý nghĩa |
+| Header | Meaning |
 | --- | --- |
-| `X-RateLimit-Limit` | Số request được phép trong kỳ |
-| `X-RateLimit-Period` | Độ dài kỳ, tính bằng giây |
-| `X-RateLimit-Remaining` | Số request còn lại trong kỳ |
-| `X-RateLimit-Reset` | Số giây tới lần reset tiếp |
-| `X-RateLimit-Name` | Tên giới hạn để đối chiếu |
+| `X-RateLimit-Limit` | Requests allowed per period |
+| `X-RateLimit-Period` | Period length in seconds |
+| `X-RateLimit-Remaining` | Remaining requests in period |
+| `X-RateLimit-Reset` | Seconds until next reset |
+| `X-RateLimit-Name` | Limit name for correlation |
 
-Response giả lập:
+Mock response:
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -234,72 +234,72 @@ X-RateLimit-Reset: 12
 X-RateLimit-Name: lab-query-bucket
 ```
 
-Trong ví dụ, Reset là số giây chờ tới reset, không phải Unix timestamp. Không cần đợi trọn 60 giây nếu contract và header cho biết còn 12 giây; cũng không được hiểu Period=60 thành 60 request mỗi giây.
+In this example, Reset is the seconds to wait until reset, not a Unix timestamp. There is no need to wait the full 60 seconds if the contract and header indicate 12 seconds remain; nor should Period=60 be misread as 60 requests per second.
 
-Giả sử một bucket có 300 request trong 60 giây:
+Suppose a bucket has 300 requests in 60 seconds:
 
 ```text
-Tốc độ trung bình tương đương = 300 / 60 = 5 request/giây
+Equivalent average rate = 300 / 60 = 5 requests/second
 ```
 
-Đây là phép tính mô tả ví dụ. Nó không có nghĩa client được gửi 300 request đồng thời, hoặc 5 request/giây luôn tránh được 429 khi nhiều job cùng dùng bucket.
+This is an illustrative calculation. It does not mean a client may send 300 requests concurrently, or that 5 requests/second always avoids 429 when multiple jobs share the bucket.
 
-Thiết kế cần tính toàn bộ consumer: Terraform, job inventory, báo cáo và script của người dùng. Mỗi job tự giữ mức nhỏ vẫn có thể vượt giới hạn khi cộng lại.
+Design must account for all consumers: Terraform, inventory jobs, reports, and user scripts. Even if each job stays small on its own, combined traffic can exceed the limit.
 
-Có thể dùng hàng đợi và bộ điều tiết dùng chung theo bucket đã nhận diện. Giảm tốc trước khi hết Remaining giúp tránh việc mọi worker cùng nhận 429 rồi cùng thức dậy.
+A shared queue and rate limiter keyed by the identified bucket can be used. Slowing down before Remaining hits zero helps avoid every worker getting 429 and waking up together.
 
-## 8. Retry với backoff, jitter và deadline
+## 8. Retrying with Backoff, Jitter, and Deadlines
 
-Retry làm tăng tải lên hệ thống đang gặp lỗi. Backoff tăng khoảng cách giữa các lần thử; jitter phân tán thời điểm thử để các client không quay lại cùng lúc. Cần tránh retry ở nhiều lớp mà không biết tổng số lần. [Timeouts, retries, and backoff with jitter](https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/)
+Retries add load to a failing system. Backoff increases spacing between attempts; jitter spreads retry timing so clients do not return simultaneously. Avoid retrying across multiple layers without knowing total attempt counts. [Timeouts, retries, and backoff with jitter](https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/)
 
-Một công thức minh họa do bài học chọn:
+An illustrative formula chosen by this lesson:
 
 ```text
-k = 0 cho lần retry đầu tiên
+k = 0 for the first retry
 local_cap(k) = min(cap, base × 2^k)
 local_wait(k) = random_uniform(0, local_cap(k))
 wait = max(server_min_wait, local_wait(k))
 ```
 
-Ví dụ `base=1 giây`, `cap=8 giây` cho các khoảng jitter lần lượt là 0–1, 0–2, 0–4, 0–8, 0–8 giây. Những con số này là tham số bài tập, không phải mặc định Datadog.
+For example, `base=1 second`, `cap=8 seconds` produces jitter ranges of 0–1, 0–2, 0–4, 0–8, and 0–8 seconds respectively. These numbers are exercise parameters, not Datadog defaults.
 
-Nếu server yêu cầu tối thiểu 12 giây mà local cap là 8, vẫn cần tôn trọng 12 giây. Cap của phần backoff cục bộ không được dùng để rút ngắn yêu cầu chờ của server. Nếu không còn đủ deadline để đợi, kết thúc có kiểm soát.
+If the server requires at least 12 seconds while the local cap is 8, still honor 12 seconds. Local backoff cap must never be used to shorten a server-requested wait. If insufficient deadline remains to wait, finish in a controlled manner.
 
-Theo HTTP, `Retry-After` có thể là số giây hoặc HTTP-date. Không giả định mọi Datadog endpoint đều trả header này; dùng khi hiện diện và phù hợp contract. [RFC 9110: Retry-After](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3)
+Per HTTP, `Retry-After` can be a number of seconds or an HTTP-date. Do not assume every Datadog endpoint returns this header; use it when present and aligned with the contract. [RFC 9110: Retry-After](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3)
 
-Nguyên tắc xử lý thời gian:
+Time-handling principles:
 
-| Loại thời gian | Cách dùng |
+| Time type | Usage |
 | --- | --- |
-| Per-attempt timeout | Giới hạn một lần gọi |
-| Job deadline | Giới hạn toàn công việc, gồm chờ và retry |
-| Server wait | Hướng dẫn chờ từ response |
-| Retry budget | Số lần hoặc lượng request cho phép thử lại |
-| Clock cho deadline | Dùng đồng hồ đơn điệu trong implementation |
-| HTTP-date | Parse theo chuẩn và đổi thành thời gian chờ phù hợp |
+| Per-attempt timeout | Limits a single call |
+| Job deadline | Limits the entire task, including waits and retries |
+| Server wait | Wait guidance from response |
+| Retry budget | Allowed retry count or volume |
+| Clock for deadlines | Use a monotonic clock in implementation |
+| HTTP-date | Parse per standard and convert to an appropriate wait duration |
 
-Kiểm tra header thiếu, sai định dạng, giá trị âm hoặc quá lớn. Không để một lỗi parse tạo vòng lặp retry tức thì. Nếu server wait lớn hơn budget, báo trạng thái có thể tiếp tục sau thay vì ngủ vô hạn.
+Validate missing, malformed, negative, or excessively large headers. Never let a parse error create a tight retry loop. If server wait exceeds the remaining budget, report a resumable state rather than sleeping indefinitely.
 
-## 9. Phân loại lỗi trước khi quyết định thử lại
+## 9. Classifying Errors Before Deciding to Retry
 
-| Tình huống | Hướng xử lý mặc định của thiết kế minh họa |
+| Situation | Default handling in illustrative design |
 | --- | --- |
-| 400 hoặc schema/query không hợp lệ | Sửa đầu vào; không lặp cùng request |
-| 401 | Kiểm tra authentication và credential |
-| 403 | Kiểm tra permission, scope và các điều kiện truy cập |
-| 404 | Kiểm tra path, site, ID và trạng thái tài nguyên |
-| 409 hoặc lỗi xung đột | Đọc contract và trạng thái; không tự coi mọi xung đột là tạm thời |
-| 429 | Chờ theo thông tin hợp lệ, điều tiết và retry trong budget nếu thao tác phù hợp |
-| 500/502/503/504 | Cân nhắc retry có giới hạn theo semantics thao tác |
-| Mất kết nối hoặc timeout | Phân biệt đọc với ghi; thao tác ghi có thể đã xảy ra |
-| HTTP 2xx nhưng dữ liệu chưa đủ | Xử lý tính đầy đủ, không đánh dấu hoàn tất chỉ từ mã HTTP |
-| Response sai schema | Lỗi contract/protocol, giữ checkpoint an toàn |
+| 400 or invalid schema/query | Fix input; do not repeat the same request |
+| 401 | Check authentication and credentials |
+| 403 | Check permissions, scopes, and access conditions |
+| 404 | Check path, site, ID, and resource state |
+| 409 or conflict error | Read contract and state; do not assume every conflict is transient |
+| 429 | Wait per valid hints, throttle, and retry within budget if operation fits |
+| 500/502/503/504 | Consider bounded retry per operation semantics |
+| Connection loss or timeout | Distinguish reads from writes; a write may already have happened |
+| HTTP 2xx with incomplete data | Handle completeness, do not mark complete from HTTP code alone |
+| Malformed response schema | Contract/protocol error, preserve safe checkpoint |
 
-Bảng là chính sách thiết kế cần điều chỉnh theo endpoint. Không phải mọi 4xx đều có cùng nguyên nhân, và không phải mọi 5xx đều an toàn để lặp thao tác ghi.
+This table is a design policy to tune per endpoint. Not every 4xx has the same cause, and not every 5xx is safe to repeat write operations on.
 
-Với lỗi quyền, retry cùng credential không làm role hoặc scope tự thay đổi. Chỉ tiếp tục khi đã xác định và sửa điều kiện truy cập hoặc có quy tắc đồng bộ phù hợp.
+For permission errors, retrying the same credential will not fix roles or scopes by itself. Continue only after identifying and fixing access conditions or following an appropriate sync rule.
 
-Với response lỗi, lưu thông tin đủ chẩn đoán:
+For error responses, log enough diagnostic details:
 
 ```text
 operation_id
@@ -308,85 +308,85 @@ method
 attempt_number
 http_status
 error_class
-request_id nếu có
+request_id if present
 elapsed_ms
 retry_wait_ms
 decision: retry / stop / reconcile / incomplete
 ```
 
-Không ghi toàn bộ Authorization header, API/application key hoặc nội dung log nhạy cảm. Error body cũng có thể chứa ngữ cảnh dữ liệu; xử lý theo chính sách của tổ chức.
+Never log full Authorization headers, API/application keys, or sensitive log contents. Error bodies can also contain data context; handle them under organizational policy.
 
-## 10. Retry thao tác ghi và kết quả chưa xác định
+## 10. Retrying Write Operations and Uncertain Outcomes
 
-HTTP phân biệt semantics idempotent với thao tác không thể tự giả định lặp an toàn. RFC 9110 không khuyến nghị client tự retry một thao tác không idempotent nếu không biết semantics thực tế an toàn hoặc không biết request trước chưa được áp dụng. [RFC 9110: Idempotent Methods](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2)
+HTTP distinguishes idempotent semantics from operations that cannot safely be assumed repeatable. RFC 9110 does not recommend clients automatically retry non-idempotent operations unless actual semantics are safe or the client knows the prior request was not applied. [RFC 9110: Idempotent Methods](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2)
 
-So sánh:
+Comparison:
 
-| Thao tác | Khi timeout |
+| Operation | On timeout |
 | --- | --- |
-| Truy vấn logs chỉ đọc | Có thể đọc lại trong budget, rồi chống trùng đầu ra |
-| Tạo monitor mới | Có thể server đã tạo nhưng response bị mất |
-| Cập nhật một tài nguyên | Có thể đã áp dụng; cần đối chiếu trạng thái |
-| Xóa tài nguyên | Kiểm tra semantics endpoint và trạng thái còn tồn tại |
-| Gửi notification hoặc hành động bên ngoài | Có thể tạo tác động trùng nếu lặp |
+| Read-only log query | Can re-read within budget, then deduplicate output |
+| Create a new monitor | Server may have created it while response was lost |
+| Update a resource | May already be applied; need state reconciliation |
+| Delete a resource | Check endpoint semantics and whether resource still exists |
+| Send notification or external action | May cause duplicate side effects if repeated |
 
-Tình huống giả lập:
+Mock scenario:
 
 ```text
-T0: Client gửi yêu cầu tạo monitor.
-T1: Server tạo MONITOR-LAB-42.
-T2: Kết nối mất trước khi client nhận response.
-T3: Client thấy timeout.
+T0: Client sends a request to create a monitor.
+T1: Server creates MONITOR-LAB-42.
+T2: Connection drops before client receives the response.
+T3: Client observes a timeout.
 ```
 
-T3 không chứng minh monitor chưa được tạo. Gửi lại thao tác tạo có thể tạo thêm tài nguyên nếu endpoint không có cơ chế idempotency phù hợp.
+T3 does not prove the monitor was not created. Resending the create request can create an extra resource if the endpoint lacks an appropriate idempotency mechanism.
 
-Cách thiết kế:
+Design approach:
 
-1. Định nghĩa một operation ID của công việc để theo dõi.
-2. Chỉ dùng idempotency key nếu endpoint thực sự hỗ trợ theo contract.
-3. Giữ ID tài nguyên ngay khi nhận được.
-4. Khi kết quả ghi chưa rõ, chuyển sang trạng thái cần đối chiếu.
-5. Đọc trạng thái remote và xem dấu vết trước khi tạo lại.
-6. Xác nhận có một tài nguyên đúng với công việc, không chỉ một response thành công.
+1. Define a task operation ID for tracking.
+2. Use an idempotency key only if the endpoint truly supports it per contract.
+3. Persist resource IDs immediately upon receipt.
+4. When a write outcome is unclear, transition to a reconciliation-needed state.
+5. Read remote state and inspect traces/records before recreating.
+6. Verify one resource matches the job, not just one successful response.
 
-Operation ID nội bộ không tự làm API idempotent. Gắn tên giống nhau cũng không chứng minh tài nguyên là duy nhất. Nếu cần nhận diện tài nguyên, phải chọn cách được endpoint và quy trình quản lý hỗ trợ.
+An internal operation ID does not make an API idempotent on its own. Reusing the same name also does not prove uniqueness. When resource identification is needed, choose a method supported by the endpoint and management workflow.
 
-Thuộc tính idempotent nói về tác động dự kiến khi lặp, không bảo đảm mọi response trả về giống nhau hoặc không có log/audit bổ sung.
+Idempotency describes the intended effect on repetition; it does not guarantee identical responses or zero additional logs/audit entries.
 
-## 11. Giới hạn retry ở một nơi có thể hiểu được
+## 11. Bounding Retries in One Understandable Place
 
-Một job có thể đi qua các lớp:
+A job may pass through layers:
 
 ```text
 CI runner → wrapper script → SDK/provider → HTTP transport → API
 ```
 
-Nếu SDK thực hiện tối đa 4 lần gọi cho một request logic, wrapper chạy lại 3 lần, tổng có thể tới 12 lần gọi. Nếu wrapper chạy lại cả job nhiều trang, các trang đã thành công còn có thể bị đọc hoặc xử lý lại.
+If the SDK makes up to 4 calls per logical request and a wrapper retries 3 times, the total can reach 12 calls. If the wrapper retries an entire multi-page job, already-successful pages can also be re-read or reprocessed.
 
-Trong thiết kế, cần ghi:
+In the design, record:
 
-| Giới hạn | Ví dụ minh họa |
+| Limit | Illustrative example |
 | --- | --- |
-| Tổng attempts cho một trang | 4, tính cả lần đầu |
-| Deadline một job | Một giá trị do yêu cầu công việc quyết định |
-| Tổng request của job | Có trần, tính cả retry |
-| Giới hạn trang | Dừng có checkpoint thay vì chạy vô hạn |
-| Giới hạn record/bytes | Tránh tải tập dữ liệu lớn ngoài dự kiến |
-| Concurrency | Điều tiết cùng các consumer khác |
-| Trạng thái dừng | Hoàn tất, còn dở, lỗi cố định, kết quả ghi cần đối chiếu |
+| Total attempts per page | 4, including the initial attempt |
+| Job deadline | A value determined by task requirements |
+| Total job requests | Capped, including retries |
+| Page limit | Stop with checkpoint instead of running forever |
+| Record/bytes limit | Avoid pulling unexpectedly huge datasets |
+| Concurrency | Coordinate with other consumers |
+| Stop states | Complete, incomplete, permanent error, write needs reconciliation |
 
-Phân biệt rõ `max_retries` với `max_attempts`. Trong quy ước bài học, 3 retry sau lần đầu tương đương tối đa 4 attempts; thư viện thực tế phải được đọc theo tài liệu của nó.
+Clearly distinguish `max_retries` from `max_attempts`. In this lesson's convention, 3 retries after the first attempt equals at most 4 attempts; real libraries must be checked in their own documentation.
 
-Không lấy “đã retry nhiều lần” làm điều kiện thành công. Khi hết budget, trả thông tin công việc đã hoàn tất đến đâu, checkpoint nào bền vững và có được phép resume hay không.
+Do not treat "retried many times" as a success criterion. When budget runs out, report how far the job got, which checkpoint is durable, and whether resuming is allowed.
 
-Một job đang bị 429 lặp lại cần được điều tiết hoặc lập lịch lại. Tăng retries có thể kéo dài thất bại và chiếm thêm quota của các công việc khác.
+A job repeatedly hitting 429 needs throttling or rescheduling. Increasing retries can prolong failures and consume quota needed by other tasks.
 
-## 12. Terraform: provider retry, parallelism và apply thất bại
+## 12. Terraform: Provider Retries, Parallelism, and Failed Applies
 
-Datadog provider hiện có các tùy chọn như `http_client_retry_enabled`, `http_client_retry_max_retries`, `http_client_retry_jitter` và timeout cho retry. Tài liệu mô tả retry với 429 và 5xx; kiểm tra schema của phiên bản provider được dự án chọn. [Datadog provider](https://registry.terraform.io/providers/DataDog/datadog/latest/docs)
+The Datadog provider currently offers options like `http_client_retry_enabled`, `http_client_retry_max_retries`, `http_client_retry_jitter`, and retry timeout. The docs describe retrying on 429 and 5xx; check the schema of the provider version chosen by the project. [Datadog provider](https://registry.terraform.io/providers/DataDog/datadog/latest/docs)
 
-Ví dụ cấu hình minh họa, chưa phải bộ tham số phù hợp mọi dự án:
+Illustrative configuration example, not a parameter set suitable for every project:
 
 ```hcl
 provider "datadog" {
@@ -398,55 +398,55 @@ provider "datadog" {
 }
 ```
 
-Credential cần được cấp bằng cơ chế được dự án quản lý. Không hard-code secret vào ví dụ hoặc tự thay schema theo suy đoán.
+Credentials must be supplied via a project-managed mechanism. Never hardcode secrets into examples or guess schema fields.
 
-Terraform có `-parallelism` để giới hạn số thao tác đồng thời khi đi qua graph. Nó không phải bộ giới hạn request/giây của Datadog. `plan` còn đọc trạng thái remote để tính thay đổi nên cũng có thể tạo API traffic. [Terraform plan](https://developer.hashicorp.com/terraform/cli/commands/plan)
+Terraform has `-parallelism` to limit concurrent operations while walking the graph. It is not a Datadog requests-per-second rate limiter. `plan` also reads remote state to compute diffs and therefore generates API traffic too. [Terraform plan](https://developer.hashicorp.com/terraform/cli/commands/plan)
 
-Ví dụ để thảo luận trong môi trường đã cấu hình:
+Example for discussion in a configured environment:
 
 ```text
 terraform plan -parallelism=2
 ```
 
-Giá trị 2 chỉ minh họa cách giảm concurrency. Một resource có thể gọi nhiều API, và nhiều workspace có thể cùng tiêu thụ một bucket. Giảm parallelism cần được đánh giá cùng thời gian chạy và tổng tải.
+A value of 2 only illustrates lowering concurrency. A single resource can make multiple API calls, and multiple workspaces can consume the same bucket. Lowering parallelism must be weighed against runtime and total load.
 
-Khi apply lỗi, Terraform ghi nhận các thay đổi đã xảy ra vào state và không tự rollback một apply hoàn tất một phần. [Errors during an apply operation](https://developer.hashicorp.com/terraform/cli/commands/apply#errors-during-an-apply-operation)
+When apply errors occur, Terraform records changes already made into state and does not automatically roll back a partially completed apply. [Errors during an apply operation](https://developer.hashicorp.com/terraform/cli/commands/apply#errors-during-an-apply-operation)
 
-Trình tự xử lý:
+Handling sequence:
 
-1. Giữ log và xác định lỗi ở request/resource nào.
-2. Đối chiếu state cùng tài nguyên remote, nhất là thao tác tạo bị mất response.
-3. Sửa nguyên nhân như quota, quyền, cấu hình hoặc nguồn dữ liệu.
-4. Tạo lại plan và đọc các thay đổi còn lại.
-5. Tiếp tục theo quy trình áp dụng của dự án.
+1. Preserve logs and identify which request/resource failed.
+2. Reconcile state with remote resources, especially creations whose response was lost.
+3. Fix the root cause such as quota, permissions, configuration, or data source.
+4. Generate a new plan and review the remaining changes.
+5. Proceed per the project's apply workflow.
 
-Không dùng vòng lặp vô hạn chạy lại apply. Không xóa state hoặc bỏ lock chỉ để làm lệnh tiếp tục; chúng là cơ chế khác với xử lý 429. Một plan hoặc state có thể chứa dữ liệu nhạy cảm và cần được quản lý như artifact của công việc.
+Do not wrap apply in an infinite retry loop. Do not delete state or drop locks just to make the command continue; those are different mechanisms from handling 429. A plan or state can contain sensitive data and must be managed as a job artifact.
 
-## 13. Quan sát chính automation đang gọi API
+## 13. Observing the API-Calling Automation Itself
 
-Một client gọi API cũng là một thành phần cần quan sát. Khi chỉ thấy “job failed”, người trực khó biết lỗi do quyền, quota, dữ liệu chưa đủ hay thao tác ghi chưa xác định.
+An API-calling client is itself a component that needs observability. When someone only sees "job failed", on-call cannot easily tell whether the fault was permissions, quota, incomplete data, or an uncertain write.
 
-Các số đo tự đề xuất:
+Self-proposed metrics:
 
-| Số đo | Mục đích |
+| Measurement | Purpose |
 | --- | --- |
-| Request attempts | Biết tải thực, gồm retry |
-| Logical operations | Phân biệt công việc với số lần gọi |
-| 429 count và wait time | Theo dõi áp lực quota |
-| Latency mỗi attempt | Phát hiện chậm ở một endpoint |
-| Thời gian toàn job | Bao gồm chờ, phân trang và lưu dữ liệu |
-| Pages committed | Biết tiến độ bền vững |
-| Records read và records written | Phát hiện sai lệch đầu ra |
-| Partial/warning count | Không che dữ liệu chưa đủ |
-| Retry budget exhausted | Biết job dừng vì hết giới hạn |
-| Cursor loop detected | Phát hiện client không tiến triển |
-| Unknown write outcome | Buộc đối chiếu thao tác ghi |
+| Request attempts | Know true load, including retries |
+| Logical operations | Separate work units from call counts |
+| 429 count and wait time | Track quota pressure |
+| Latency per attempt | Detect slowness on a specific endpoint |
+| Full job duration | Includes waits, pagination, and persistence |
+| Pages committed | Track durable progress |
+| Records read and records written | Detect output discrepancies |
+| Partial/warning count | Avoid hiding incomplete data |
+| Retry budget exhausted | Know the job stopped due to budget |
+| Cursor loop detected | Detect non-advancing client |
+| Unknown write outcome | Force write reconciliation |
 
-Nếu tạo metric riêng, các tên là do nhóm thiết kế; không nhầm với metric có sẵn của Datadog. Chọn tag ổn định như endpoint family, operation và error class; tránh dùng cursor, request ID hoặc secret làm tag metric.
+If creating custom metrics, names are chosen by the team; do not confuse them with built-in Datadog metrics. Pick stable tags like endpoint family, operation, and error class; avoid using cursors, request IDs, or secrets as metric tags.
 
-Datadog có API rate-limit visibility metrics trong namespace `datadog.apis.rate_limit.usage.*` cùng dashboard để xem tiêu thụ và request bị chặn theo phạm vi hỗ trợ. [API usage metrics](https://docs.datadoghq.com/api/latest/rate-limits/)
+Datadog provides API rate-limit visibility metrics in the `datadog.apis.rate_limit.usage.*` namespace along with a dashboard to inspect consumption and blocked requests within supported scope. [API usage metrics](https://docs.datadoghq.com/api/latest/rate-limits/)
 
-Log chẩn đoán tự soạn:
+Self-authored diagnostic log:
 
 ```json
 {
@@ -462,99 +462,99 @@ Log chẩn đoán tự soạn:
 }
 ```
 
-Không ghi body logs gốc chỉ để debug vòng retry. Với dữ liệu xuất, áp dụng quyền, retention và nơi lưu phù hợp như mọi nguồn telemetry khác.
+Do not log raw log bodies just to debug a retry loop. For exported data, apply permissions, retention, and storage appropriate like any telemetry source.
 
-Một cảnh báo hữu ích nên chỉ ra ảnh hưởng: “job chưa đọc hết cửa sổ 09:00–09:15” cụ thể hơn “có 429”. 429 đơn lẻ đã được phục hồi không có cùng tác động với job hết deadline và thiếu dữ liệu.
+A useful alert should state impact: "job failed to finish reading 09:00–09:15 window" is more actionable than "saw a 429". A single recovered 429 does not have the same impact as a job hitting its deadline with missing data.
 
-## 14. Tình huống giả lập: đọc logs qua nhiều trang khi quota thay đổi
+## 14. Mock Scenario: Reading Multi-Page Logs While Quota Changes
 
-Giả sử job có cửa sổ và query ở mục 4. Các sự kiện sau được dựng cho bài:
+Suppose a job uses the window and query from Section 4. The following events are constructed for the exercise:
 
-| Bước | Quan sát |
+| Step | Observation |
 | --- | --- |
-| 1 | Trang đầu trả thành công, được lưu và checkpoint đã commit |
-| 2 | Trang tiếp trả 429 với Reset còn 12 giây |
-| 3 | Job còn 40 giây deadline nên có thể chờ theo chính sách |
-| 4 | Retry đọc lại cùng cursor, trang trả thành công |
-| 5 | Record của trang đã lưu nhưng process dừng trước khi cập nhật checkpoint |
-| 6 | Job khởi động lại từ checkpoint cũ và đọc lại trang |
-| 7 | Kho đầu ra xử lý theo log ID nên không tạo bản ghi logic trùng |
-| 8 | Trang sau trả HTTP 200 nhưng warning cho biết một nguồn thiếu |
-| 9 | Job dừng với trạng thái dữ liệu chưa đầy đủ, giữ phần đã commit |
+| 1 | First page returns successfully, is saved, and checkpoint is committed |
+| 2 | Next page returns 429 with Reset of 12 seconds |
+| 3 | Job has 40 seconds of deadline left so it can wait per policy |
+| 4 | Retry reads the same cursor; page returns successfully |
+| 5 | Page records are saved, but process stops before updating checkpoint |
+| 6 | Job restarts from old checkpoint and re-reads the page |
+| 7 | Output store handles records by log ID so no logical duplicates are created |
+| 8 | Subsequent page returns HTTP 200, but warning indicates a missing source |
+| 9 | Job stops with incomplete data status, keeping committed portions |
 
-Cách đánh giá:
+Evaluation:
 
-**Bước 2–4:** retry đúng trang, không đổi filter hoặc tự nhảy cursor. Thời gian chờ phải tính vào deadline.
+**Steps 2–4:** retry the exact page without altering filter or skipping the cursor. Wait time must count toward the deadline.
 
-**Bước 5–7:** checkpoint không thể loại bỏ mọi khả năng đọc lại. Cần đầu ra có hành vi ghi phù hợp khi cùng ID xuất hiện lần nữa.
+**Steps 5–7:** checkpointing cannot eliminate every possibility of re-reading. The output needs safe write behavior when the same ID appears again.
 
-**Bước 8–9:** HTTP 200 không đủ cho báo cáo đối soát yêu cầu đầy đủ. Giữ request ID và warning để điều tra, không báo toàn cửa sổ đã hoàn tất.
+**Steps 8–9:** HTTP 200 is not enough for reconciliation reports requiring completeness. Keep the request ID and warning to investigate rather than reporting the full window complete.
 
-Biến thể về deadline:
-
-```text
-Server wait: 12 giây
-Thời gian job còn lại: 9 giây
-
-Quyết định:
-Không rút server wait xuống 8 hoặc 9 giây để tiếp tục gọi.
-Dừng có checkpoint và trạng thái còn dở theo chính sách.
-```
-
-Biến thể về thao tác ghi:
+Deadline variant:
 
 ```text
-Một request tạo dashboard timeout.
-Không biết server đã tạo hay chưa.
+Server wait: 12 seconds
+Remaining job time: 9 seconds
 
-Quyết định:
-Chuyển sang đối chiếu tài nguyên/state.
-Không dùng cơ chế retry truy vấn logs để tạo lại ngay.
+Decision:
+Do not shorten server wait to 8 or 9 seconds to keep calling.
+Stop with checkpoint and incomplete status per policy.
 ```
 
-Một hồ sơ hoàn tất tình huống cần ghi rõ kết quả đầu ra, phần cửa sổ đã commit, nguồn còn thiếu và bước tiếp theo. “Đã chạy đến trang 4” là tiến độ, không phải bằng chứng đủ dữ liệu.
+Write variant:
 
-## 15. Bộ ca kiểm tra thiết kế
+```text
+A dashboard creation request times out.
+Unknown whether the server created it.
 
-Các ca sau dùng fake transport, response dựng sẵn và kho dữ liệu giả khi triển khai client. Bài học chỉ mô tả kỳ vọng, chưa chạy test trên API hoặc môi trường thật.
+Decision:
+Transition to resource/state reconciliation.
+Do not use the logs-query retry mechanism to recreate immediately.
+```
 
-| Ca | Đầu vào giả | Kết quả mong đợi |
+A scenario completion record should state output results, committed window portions, missing sources, and next steps. "Reached page 4" is progress, not evidence of complete data.
+
+## 15. Design Test Suite
+
+The cases below use a fake transport, canned responses, and a mock datastore when implementing the client. This lesson describes expectations only and has not run tests against a real API or environment.
+
+| Case | Mock input | Expected result |
 | --- | --- | --- |
-| P1 | Một trang, không có cursor tiếp | Lưu một lần, hoàn tất nếu metadata đạt |
-| P2 | Nhiều trang có cursor | Giữ filter/sort, đi đủ chuỗi |
-| P3 | Trang ít record nhưng có cursor | Không kết thúc chỉ vì ít record |
-| P4 | Cursor lặp | Dừng có lỗi, không vòng lặp vô hạn |
-| P5 | Crash sau lưu record trước checkpoint | Resume không tạo tác động trùng |
-| R1 | 429 rồi thành công | Chờ hợp lệ, thử lại cùng trang |
-| R2 | Reset lớn hơn deadline còn lại | Dừng có kiểm soát, không gọi sớm |
-| R3 | Header sai định dạng | Fallback hoặc lỗi theo chính sách, không tight loop |
-| E1 | 400/403 | Không retry cùng request vô ích |
-| E2 | 503 trên truy vấn đọc | Retry trong budget nếu policy cho phép |
-| E3 | HTTP 200 kèm warning ảnh hưởng đầy đủ | Không tự báo hoàn tất |
-| E4 | Body không parse được | Không tiến checkpoint |
-| W1 | Timeout sau tạo tài nguyên | Đánh dấu cần đối chiếu |
-| B1 | SDK và wrapper đều retry | Kiểm tra tổng attempts thực tế |
-| T1 | Terraform apply lỗi sau một phần thay đổi | Đối chiếu state/remote và tạo plan mới |
+| P1 | One page, no next cursor | Store once, complete if metadata passes |
+| P2 | Multiple pages with cursors | Preserve filter/sort, walk entire chain |
+| P3 | Page with few records but has cursor | Do not stop just because records are few |
+| P4 | Repeated cursor | Stop with error, no infinite loop |
+| P5 | Crash after storing records before checkpoint | Resume creates no duplicate effects |
+| R1 | 429 then success | Valid wait, retry same page |
+| R2 | Reset exceeds remaining deadline | Controlled stop, no early call |
+| R3 | Malformed header | Bounded fallback or error per policy, no tight loop |
+| E1 | 400/403 | Do not futilely retry the same request |
+| E2 | 503 on read query | Retry within budget if policy permits |
+| E3 | HTTP 200 with warning affecting completeness | Do not report complete automatically |
+| E4 | Unparseable body | Do not advance checkpoint |
+| W1 | Timeout after resource creation | Mark as needing reconciliation |
+| B1 | Both SDK and wrapper retry | Check actual total attempts |
+| T1 | Terraform apply fails after partial changes | Reconcile state/remote and build new plan |
 
-Khi triển khai, inject đồng hồ, random và sleep vào phần retry để kiểm tra mà không phải đợi thời gian thật. Đếm số attempt ở transport thay vì chỉ đếm số lần gọi hàm cấp cao.
+When implementing, inject clock, random, and sleep into the retry layer to test without waiting real wall time. Count attempts at the transport layer instead of only counting high-level function calls.
 
-Các bất biến nên được kiểm tra:
+Invariants to verify:
 
 ```text
-- Không tiến checkpoint trước khi trang được commit.
-- Không vượt total request budget.
-- Không ngủ ngắn hơn server minimum hợp lệ.
-- Không bắt đầu attempt mới sau deadline.
-- Không tự retry thao tác ghi chưa rõ kết quả.
-- Không báo đầy đủ khi policy đánh dấu partial.
-- Không ghi credential vào log lỗi.
+- Never advance checkpoint before the page is committed.
+- Never exceed total request budget.
+- Never sleep shorter than valid server minimum.
+- Never start a new attempt after the deadline.
+- Never auto-retry a write operation with an uncertain outcome.
+- Never report complete when policy flags partial.
+- Never write credentials into error logs.
 ```
 
-Những phép kiểm tra này đánh giá hành vi của công việc khi lỗi xảy ra, không chỉ so rằng một công thức backoff trả ra một con số.
+These checks evaluate job behavior under failure, not merely whether a backoff formula returns a number.
 
-## 16. Thuật toán tham chiếu cho một client chỉ đọc
+## 16. Reference Algorithm for a Read-Only Client
 
-Pseudocode sau tổng hợp các phần. Đây là thiết kế minh họa, không phải code SDK và không phù hợp để dùng nguyên cho thao tác ghi.
+The following pseudocode ties the pieces together. It is an illustrative design, not SDK code, and is not suitable to reuse verbatim for write operations.
 
 ```text
 function run_read_job(contract, query, checkpoint, budgets):
@@ -589,7 +589,7 @@ function run_read_job(contract, query, checkpoint, budgets):
         cursor = next_cursor
 ```
 
-Phần retry của truy vấn đọc:
+Retry portion of the read query:
 
 ```text
 function read_with_retry(request, contract, budgets):
@@ -602,7 +602,7 @@ function read_with_retry(request, contract, budgets):
 
         if outcome is acceptable HTTP response:
             return outcome
-            # metadata completeness được kiểm tra ở lớp page
+            # metadata completeness is checked at the page layer
 
         decision = contract.classify(outcome)
 
@@ -625,91 +625,91 @@ function read_with_retry(request, contract, budgets):
         wait without exceeding job cancellation/deadline policy
 ```
 
-Các chi tiết còn phải được implementation chốt:
+Details still to be finalized by the implementation:
 
-| Chi tiết | Vì sao không bỏ qua |
+| Detail | Why not skip it |
 | --- | --- |
-| Cancellation | Người vận hành có thể cần dừng job |
-| Commit failure | Không tiến checkpoint khi kho đầu ra lỗi |
-| Cursor hết hiệu lực | Cần cách resume theo contract, không tự chế token |
-| Late arrival | Lượt quét cố định không tự chứng minh mọi log đã đến |
-| Dữ liệu trùng | Đọc lại trang hoặc cửa sổ có thể lặp record |
-| Quyền thay đổi | Tập dữ liệu nhìn thấy có thể thay đổi giữa các lượt |
-| Diagnostics | Không được đưa secret và dữ liệu gốc vào lỗi |
-| Schema mới | Adapter cần phát hiện contract thay đổi |
-| Giới hạn bộ nhớ | Không giữ toàn bộ tập log nếu mục tiêu có thể stream |
+| Cancellation | Operators may need to stop the job |
+| Commit failure | Do not advance checkpoint when output store fails |
+| Expired cursor | Need contract-compliant resume, not fabricated tokens |
+| Late arrival | Fixed scan does not prove all logs have arrived |
+| Duplicate data | Re-reading pages or windows can repeat records |
+| Permission changes | Visible dataset may change between runs |
+| Diagnostics | Must not leak secrets or raw data into errors |
+| Schema changes | Adapter needs to detect contract shifts |
+| Memory limits | Do not buffer entire log sets if streaming is possible |
 
-Nếu yêu cầu phải bảo đảm một ảnh dữ liệu bất biến hoặc đầy đủ tại một thời điểm, cần xác nhận API có khả năng đó. Không tự gọi một cursor loop là cơ chế snapshot.
+If requirements demand an immutable or complete point-in-time snapshot, verify the API supports that capability. Do not call a cursor loop a snapshot mechanism on your own.
 
-## 17. Bài thực hành và bàn giao khi job dừng
+## 17. Exercises and Handover When a Job Stops
 
-### Bài tập A: Phân trang
+### Exercise A: Pagination
 
-Dựng ba response giả: trang có cursor, trang ít record vẫn có cursor và trang cuối không còn cursor. Viết thứ tự request và thời điểm commit checkpoint. Thêm một response cursor lặp rồi nêu cách dừng.
+Construct three mock responses: a page with a cursor, a page with few records that still has a cursor, and a final page with no cursor. Write the request order and when the checkpoint commits. Add a repeated-cursor response and state how to stop.
 
-### Bài tập B: Tính chờ
+### Exercise B: Computing Wait Time
 
-Giả sử local jitter tạo ra 3 giây, Reset hợp lệ là 12 giây:
+Suppose local jitter yields 3 seconds, and a valid Reset is 12 seconds:
 
-- Nếu deadline còn 40 giây, nêu thời gian chờ tối thiểu.
-- Nếu deadline còn 9 giây, nêu trạng thái dừng.
-- Nếu header không parse được, mô tả policy fallback có giới hạn.
+- If 40 seconds remain before deadline, state the minimum wait time.
+- If 9 seconds remain before deadline, state the stop status.
+- If the header is unparseable, describe a bounded fallback policy.
 
-Không dùng cap 8 giây của local backoff để cắt server wait 12 giây.
+Do not use the 8-second local backoff cap to trim the 12-second server wait.
 
-### Bài tập C: Retry và ghi trùng
+### Exercise C: Retries and Duplicate Writes
 
-Phân tích một timeout sau thao tác tạo monitor. Nêu dữ liệu cần giữ để đối chiếu, cách nhận diện tài nguyên remote và điều kiện mới được thử lại. Giải thích vì sao operation ID nội bộ chưa đủ làm endpoint idempotent.
+Analyze a timeout after a monitor creation call. State what data to keep for reconciliation, how to identify the remote resource, and under what condition retrying is allowed. Explain why an internal operation ID alone does not make an endpoint idempotent.
 
-### Bài tập D: Terraform
+### Exercise D: Terraform
 
-Một apply thất bại sau khi hai tài nguyên được cập nhật và một request bị 429. Viết kế hoạch gồm kiểm tra retry của provider, tổng consumer cùng bucket, state/remote, parallelism và plan mới. Không đề xuất xóa state hoặc lặp apply vô hạn.
+An apply fails after two resources were updated and one request returned 429. Write a plan covering provider retry checks, total consumers sharing the bucket, state/remote reconciliation, parallelism, and a new plan. Do not propose deleting state or infinitely looping apply.
 
-### Mẫu bàn giao
+### Handover Template
 
 ```text
 JOB
-Mục tiêu, endpoint, site, danh tính thực thi
+Goal, endpoint, site, execution identity
 
-PHẠM VI
-Query, cửa sổ tuyệt đối, sort, page size
+SCOPE
+Query, absolute window, sort, page size
 
 BUDGET
 Deadline, attempts, total requests, pages, concurrency
 
-TIẾN ĐỘ BỀN VỮNG
-Checkpoint, số trang/record đã commit
+DURABLE PROGRESS
+Checkpoint, committed pages/records
 
-LỖI
-HTTP/error class, request ID, warning, server wait
+ERRORS
+HTTP/error class, request ID, warnings, server wait
 
-QUYẾT ĐỊNH
-Hoàn tất / còn dở / lỗi cố định / ghi cần đối chiếu
+DECISION
+Complete / incomplete / permanent error / write needs reconciliation
 
-DỮ LIỆU VÀ TÀI NGUYÊN
-Nguồn có thể thiếu, output đã tạo, tài nguyên remote liên quan
+DATA AND RESOURCES
+Possibly missing sources, created output, related remote resources
 
-BƯỚC TIẾP
-Resume, sửa quyền/query, đối chiếu ghi, điều tiết hoặc plan lại
+NEXT STEPS
+Resume, fix permissions/query, reconcile write, throttle, or replan
 
-NGƯỜI PHỤ TRÁCH
-Chủ job và người xử lý phần còn lại
+OWNER
+Job owner and person handling remaining work
 ```
 
-Một người tiếp nhận cần biết job đã làm xong phần nào và việc tiếp tục có thể tạo trùng dữ liệu hoặc tài nguyên hay không.
+A recipient needs to know how much the job finished and whether continuing could create duplicate data or resources.
 
-## 18. Tài liệu đối chiếu
+## 18. Reference Documentation
 
-Các nguồn chính thức để kiểm tra contract và hành vi:
+Official sources to verify contracts and behavior:
 
-- [Datadog Rate Limits](https://docs.datadoghq.com/api/latest/rate-limits/): headers, bucket và visibility.
-- [Search logs (POST)](https://docs.datadoghq.com/api/latest/logs/search-logs-post/): request, metadata và lỗi.
-- [Collect multiple logs with Pagination](https://docs.datadoghq.com/logs/guide/collect-multiple-logs-with-pagination/): cursor và luồng đọc logs.
-- [Metrics inventory API](https://docs.datadoghq.com/api/latest/metrics/list-all-metrics-with-volumes-and-query-activity/): ví dụ contract pagination khác.
-- [Datadog Terraform provider](https://registry.terraform.io/providers/DataDog/datadog/latest/docs): retry settings theo phiên bản.
-- [Terraform plan](https://developer.hashicorp.com/terraform/cli/commands/plan): đọc remote state và parallelism.
-- [Terraform apply](https://developer.hashicorp.com/terraform/cli/commands/apply): xử lý lỗi và thay đổi một phần.
-- [RFC 9110: HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): semantics retry, idempotency và Retry-After.
-- [AWS: Timeouts, retries, and backoff with jitter](https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/): thiết kế retry và tránh khuếch đại tải.
+- [Datadog Rate Limits](https://docs.datadoghq.com/api/latest/rate-limits/): headers, buckets, and visibility.
+- [Search logs (POST)](https://docs.datadoghq.com/api/latest/logs/search-logs-post/): requests, metadata, and errors.
+- [Collect multiple logs with Pagination](https://docs.datadoghq.com/logs/guide/collect-multiple-logs-with-pagination/): cursors and log reading flow.
+- [Metrics inventory API](https://docs.datadoghq.com/api/latest/metrics/list-all-metrics-with-volumes-and-query-activity/): example of a different pagination contract.
+- [Datadog Terraform provider](https://registry.terraform.io/providers/DataDog/datadog/latest/docs): version-specific retry settings.
+- [Terraform plan](https://developer.hashicorp.com/terraform/cli/commands/plan): reading remote state and parallelism.
+- [Terraform apply](https://developer.hashicorp.com/terraform/cli/commands/apply): error handling and partial changes.
+- [RFC 9110: HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): retry semantics, idempotency, and Retry-After.
+- [AWS: Timeouts, retries, and backoff with jitter](https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/): retry design and avoiding load amplification.
 
-Lưu contract, checkpoint, budget và bằng chứng kết quả của công việc. Chỉ đánh dấu hoàn tất khi đã xác nhận phạm vi dữ liệu hoặc trạng thái tài nguyên cần đạt; khi chưa đủ, trả trạng thái rõ ràng để có thể tiếp tục an toàn.
+Save the contract, checkpoint, budget, and result evidence for the job. Mark complete only after confirming the target data scope or resource state; when incomplete, return a clear status so it can resume safely.

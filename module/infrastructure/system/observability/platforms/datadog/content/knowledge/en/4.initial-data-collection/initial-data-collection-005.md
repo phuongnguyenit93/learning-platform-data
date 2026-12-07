@@ -1,56 +1,56 @@
-# Gửi trace của một yêu cầu HTTP từ ứng dụng Java
+# Sending an HTTP Request Trace from a Java Application
 
-Độ trễ tổng của một API cho biết người gọi phải đợi bao lâu, nhưng để quan sát thao tác xử lý bên trong JVM, ứng dụng cần tạo dữ liệu tracing. Trong một mô hình Datadog phổ biến, Java tracer gửi dữ liệu tới Trace Agent; Agent tiếp tục chuyển dữ liệu tới site và organization được cấu hình.
+Total latency of an API indicates how long callers have to wait, but to observe processing operations inside the JVM, the application needs to produce tracing data. In a common Datadog model, the Java tracer sends data to the Trace Agent; the Agent then forwards the data to the configured site and organization.
 
-Bài học tạo một HTTP server Java nhỏ, nạp `dd-java-agent.jar` vào JVM và instrument phương thức xử lý request. Cách làm này giúp nhìn rõ một lần gọi HTTP tạo ra span như thế nào mà không cần dựng một framework web hoàn chỉnh.
+This lesson creates a small Java HTTP server, loads `dd-java-agent.jar` into the JVM, and instruments the request-handling method. This approach clearly shows how an HTTP call produces a span without needing to set up a full web framework.
 
-Đây là lab quan sát một thao tác xử lý request. Với ứng dụng framework thực tế, cần sử dụng instrumentation tương thích để có ngữ nghĩa HTTP, tên route và truyền ngữ cảnh phân tán phù hợp. Việc instrument một phương thức không tự thay thế toàn bộ các khả năng đó.
+This is a lab for observing a single request-handling operation. With real framework applications, compatible instrumentation should be used to obtain proper HTTP semantics, route names, and distributed context propagation. Instrumenting a single method does not automatically replace all of those capabilities.
 
-## 1. Mục tiêu và điều kiện chuẩn bị
+## 1. Objectives and Prerequisites
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Vẽ hai chặng ứng dụng Java tới Trace Agent và Agent tới Datadog.
-- Nạp Java agent đúng vị trí trong lệnh khởi động JVM.
-- Cấu hình `service`, `env`, `version` và địa chỉ Agent.
-- Tạo request HTTP và tìm trace chứa thao tác xử lý tương ứng.
-- So sánh một request bình thường với một request cố ý chậm.
-- Phân biệt dữ liệu tracing với log và mã phản hồi HTTP.
+- Diagram the two hops from the Java application to the Trace Agent and from the Agent to Datadog.
+- Load the Java agent in the correct position within the JVM startup command.
+- Configure `service`, `env`, `version`, and the Agent address.
+- Generate HTTP requests and locate traces containing the corresponding handling operation.
+- Compare a normal request with an intentionally slow request.
+- Distinguish tracing data from logs and HTTP response codes.
 
-Chuẩn bị:
+Prerequisites:
 
-- JDK 21 cho ví dụ mã trong bài, hoặc bộ công cụ tương thích đã được kiểm tra cho lab.
-- Một bản `dd-java-agent.jar` từ kênh phát hành chính thức, đã chọn phiên bản hỗ trợ runtime đang dùng.
-- Docker và Docker Compose nếu sử dụng Agent container theo ví dụ.
-- Organization, site, API key và quyền xem dữ liệu APM phù hợp.
-- Thư mục lab riêng và mức sử dụng dữ liệu đã được cho phép.
+- JDK 21 for the code example in this lesson, or a compatible toolchain verified for the lab.
+- A copy of `dd-java-agent.jar` from the official release channel, with a version chosen to support the runtime in use.
+- Docker and Docker Compose if using the Agent container as shown in the example.
+- An organization, site, API key, and appropriate permissions to view APM data.
+- A dedicated lab directory and authorized data usage allowance.
 
-Ghi lại phiên bản JDK, Java tracer và Agent image. Khi cần tái hiện chính xác, dùng phiên bản hoặc digest đã được phê duyệt thay vì dựa vào một tag có thể thay đổi.
+Record the JDK, Java tracer, and Agent image versions. When exact reproducibility is required, use approved versions or digests rather than relying on a mutable tag.
 
-Không cần Maven hoặc Gradle cho ứng dụng này. API key chỉ được cung cấp cho Agent trong mô hình lab, không được đưa vào mã Java.
+Maven or Gradle is not needed for this application. The API key is provided only to the Agent in the lab model and is not placed in Java code.
 
-## 2. Đường đi của trace
+## 2. Path of a Trace
 
 ```mermaid
 flowchart LR
-    C[HTTP client trên máy lab] --> J[JVM có dd-java-agent]
-    J -->|Tracing HTTP tới bộ thu nhận| T[Trace Agent trong container]
-    T -->|Kết nối ra site Datadog| D[Organization đích]
-    D --> V[Tìm và xem trace]
+    C[HTTP client on lab machine] --> J[JVM with dd-java-agent]
+    J -->|Tracing HTTP to receiver| T[Trace Agent in container]
+    T -->|Outbound to Datadog site| D[Target organization]
+    D --> V[Search and inspect trace]
 ```
 
-Có hai HTTP endpoint khác nhau:
+There are two distinct HTTP endpoints:
 
-| Endpoint | Vai trò trong lab |
+| Endpoint | Role in the Lab |
 | --- | --- |
-| `http://127.0.0.1:18081/hello` | API của ứng dụng Java để tạo công việc cần đo |
-| `http://127.0.0.1:8126` | Đầu vào tracing của Agent được ánh xạ về loopback máy lab |
+| `http://127.0.0.1:18081/hello` | Java application API to generate work to measure |
+| `http://127.0.0.1:8126` | Agent tracing intake mapped to the lab machine's loopback |
 
-Ứng dụng trả HTTP 200 không chứng minh tracer gửi được dữ liệu. Tracer gửi được tới Agent cũng chưa chứng minh Agent gửi được tới organization đích. Cần kiểm tra từng chặng.
+The application returning HTTP 200 does not prove the tracer can send data. The tracer sending data to the Agent does not yet prove the Agent can deliver to the target organization. Each hop must be checked.
 
-## 3. Chuẩn bị thư mục và cấu hình Agent
+## 3. Preparing the Directory and Agent Configuration
 
-Cấu trúc lab:
+Lab structure:
 
 ```text
 java-http-trace-lab/
@@ -64,9 +64,9 @@ java-http-trace-lab/
 └─ out/
 ```
 
-`out` sẽ được tạo khi biên dịch. Đặt JAR tracer đã xác nhận nguồn và phiên bản tại `dd-java-agent.jar`.
+`out` will be created upon compilation. Place the tracer JAR with verified origin and version at `dd-java-agent.jar`.
 
-Tạo `.gitignore` trước khi điền secret:
+Create `.gitignore` before entering secrets:
 
 ```gitignore
 .env
@@ -75,29 +75,29 @@ out/
 dd-java-agent.jar
 ```
 
-Tạo `.env` theo thông tin được cấp cho lab:
+Create `.env` according to the information provisioned for the lab:
 
 ```dotenv
-DD_API_KEY=<api-key-cua-organization-lab>
+DD_API_KEY=<lab-organization-api-key>
 DD_SITE=datadoghq.eu
 LAB_HOSTNAME=java-http-trace-lab-01
 DATADOG_AGENT_IMAGE=datadog/agent:7
 ```
 
-Site EU trong ví dụ cần được thay nếu organization thuộc site khác. `DD_SITE` nhận tên site; không điền URL giao diện vào trường này.
+The EU site in the example should be replaced if the organization belongs to another site. `DD_SITE` takes the site name; do not enter the UI URL in this field.
 
-File `.env` có thể chứa secret cục bộ. Bảo vệ quyền đọc và không đưa vào Git, ticket hoặc ảnh chụp. Nếu môi trường có cơ chế quản lý secret riêng, dùng cơ chế đó để cấp `DD_API_KEY` cho Agent.
+The `.env` file may contain local secrets. Protect read permissions and do not put it into Git, tickets, or screenshots. If your environment has a dedicated secret management mechanism, use it to supply `DD_API_KEY` to the Agent.
 
-Tạo `compose.yaml`:
+Create `compose.yaml`:
 
 ```yaml
 services:
   agent:
-    image: '${DATADOG_AGENT_IMAGE:?Can_chon_Agent_image}'
+    image: '${DATADOG_AGENT_IMAGE:?Agent_image_must_be_selected}'
     environment:
-      DD_API_KEY: '${DD_API_KEY:?Can_cung_cap_API_key}'
-      DD_SITE: '${DD_SITE:?Can_xac_nhan_site}'
-      DD_HOSTNAME: '${LAB_HOSTNAME:?Can_dat_hostname_lab}'
+      DD_API_KEY: '${DD_API_KEY:?API_key_is_required}'
+      DD_SITE: '${DD_SITE:?Site_must_be_confirmed}'
+      DD_HOSTNAME: '${LAB_HOSTNAME:?Lab_hostname_must_be_set}'
       DD_ENV: lab
       DD_TAGS: "project:java-http-trace-lab purpose:training"
       DD_APM_ENABLED: "true"
@@ -107,11 +107,11 @@ services:
       - "127.0.0.1:8126:8126"
 ```
 
-JVM sẽ chạy trên host của máy lab và kết nối qua cổng ánh xạ tới container. `DD_APM_NON_LOCAL_TRAFFIC=true` phục vụ việc nhận kết nối đi vào container theo mô hình này. Cổng publish bị giới hạn ở loopback host.
+The JVM will run on the lab machine's host and connect through the mapped port to the container. `DD_APM_NON_LOCAL_TRAFFIC=true` enables receiving connections entering the container in this model. The published port is restricted to the host loopback.
 
-Ví dụ không mount Docker socket hoặc dữ liệu production. Nó tập trung vào chặng nhận tracing, không cấu hình thu thập toàn bộ host.
+The example does not mount the Docker socket or production data. It focuses on the tracing intake stage and does not configure full host collection.
 
-Khởi động Agent từ thư mục lab:
+Start the Agent from the lab directory:
 
 ```powershell
 docker compose -p java-http-trace-lab config --quiet
@@ -119,11 +119,11 @@ docker compose -p java-http-trace-lab up -d
 docker compose -p java-http-trace-lab exec agent agent status
 ```
 
-Dùng chế độ kiểm tra cấu hình không in nội dung đã nội suy vì cấu hình đó có thể chứa API key. Xác nhận phần APM được bật và kiểm tra lỗi liên quan trước khi chạy ứng dụng.
+Use the config validation mode that does not print interpolated contents because that configuration may contain the API key. Confirm the APM section is enabled and check for related errors before running the application.
 
-## 4. Tạo HTTP server Java
+## 4. Creating the Java HTTP Server
 
-Tạo `src/lab/HttpLab.java`:
+Create `src/lab/HttpLab.java`:
 
 ```java
 package lab;
@@ -201,46 +201,46 @@ public class HttpLab {
 }
 ```
 
-Ứng dụng dùng HTTP server của JDK. Hai route giúp tạo dữ liệu dễ phân biệt:
+The application uses the JDK's HTTP server. Two routes help generate easily distinguishable data:
 
-- `/hello`: phản hồi bình thường.
-- `/slow`: chờ khoảng 400 ms trước khi phản hồi.
+- `/hello`: normal response.
+- `/slow`: waits approximately 400 ms before responding.
 
-Các đường dẫn khác trả 404. Thời gian chờ là dữ liệu mô phỏng để quan sát, không đại diện cho một nguyên nhân chậm thực tế.
+Other paths return 404. The wait time is simulated data for observation and does not represent a real slowness root cause.
 
-Log chỉ dùng route chuẩn hóa và thông tin tối thiểu. Không ghi query string, header xác thực hoặc nội dung người dùng vào ví dụ.
+Logs use only normalized routes and minimal information. Do not log query strings, authentication headers, or user content in the example.
 
-Biên dịch tại thư mục lab:
+Compile from the lab directory:
 
 ```powershell
 javac --add-modules jdk.httpserver -d out src/lab/HttpLab.java
 ```
 
-Nếu biên dịch lỗi, xử lý JDK, module hoặc nội dung mã trước. Tracer chưa tham gia vào bước biên dịch này.
+If compilation fails, resolve JDK, module, or code issues first. The tracer does not participate in this compilation step.
 
-## 5. Chọn phương thức cần instrument
+## 5. Selecting the Method to Instrument
 
-Trong lab, cấu hình Java tracer tạo span cho phương thức:
+In the lab, configure the Java tracer to create a span for the method:
 
 ```text
 lab.HttpLab[handleRequest]
 ```
 
-Đây là giá trị cho `DD_TRACE_METHODS`, một cơ chế tracing phương thức được Java tracer hỗ trợ. Tên class có package và tên method phải khớp mã đã biên dịch.
+This is the value for `DD_TRACE_METHODS`, a method-tracing mechanism supported by the Java tracer. The package-qualified class name and method name must match the compiled code.
 
-Một lần HTTP request đi qua `handleRequest` sẽ tạo thao tác có thể quan sát khi cấu hình tracer có hiệu lực. Nếu đã có span cha từ instrumentation tương thích, span phương thức có thể nằm trong trace đó; nếu chưa có ngữ cảnh hoạt động, phương thức có thể mở đầu một trace.
+An HTTP request passing through `handleRequest` will produce an observable operation when the tracer configuration is in effect. If a parent span already exists from compatible instrumentation, the method span can sit inside that trace; if there is no active context, the method can initiate a trace.
 
-### Giới hạn cần hiểu
+### Limitations to Understand
 
-Tracing phương thức không tự mô tả đầy đủ ngữ nghĩa web. Không mặc nhiên kỳ vọng span tùy chỉnh có tên route HTTP, mọi tag HTTP hoặc khả năng trích xuất trace context từ header như instrumentation web framework.
+Method tracing does not automatically describe full web semantics. Do not assume a custom span will have an HTTP route name, all HTTP tags, or trace context extraction from headers like web framework instrumentation.
 
-Trong ứng dụng thực tế, ưu tiên instrumentation tương thích với framework và thư viện đang dùng, rồi bổ sung tracing phương thức khi cần quan sát phần chưa được bao phủ. Tránh instrument quá nhiều phương thức vì có thể tăng overhead và lượng spans.
+In real applications, prioritize instrumentation compatible with the frameworks and libraries in use, then supplement with method tracing when needing to observe uncovered areas. Avoid instrumenting too many methods because it can increase overhead and span volume.
 
-Bài này không yêu cầu sửa bytecode, thêm annotation hoặc thêm dependency Datadog vào mã nguồn. Java agent thực hiện instrumentation khi JVM nạp các class liên quan.
+This lesson does not require modifying bytecode, adding annotations, or adding Datadog dependencies to the source code. The Java agent performs instrumentation when the JVM loads the relevant classes.
 
-## 6. Khởi động JVM cùng dd-java-agent
+## 6. Starting the JVM with dd-java-agent
 
-Mở một phiên PowerShell tại thư mục lab và đặt cấu hình cho tiến trình Java sẽ được tạo:
+Open a PowerShell session in the lab directory and set the configuration for the Java process to be launched:
 
 ```powershell
 $env:DD_SERVICE = 'java-http-lab'
@@ -254,32 +254,32 @@ $env:DD_TRACE_METHODS = 'lab.HttpLab[handleRequest]'
 java --add-modules jdk.httpserver '-javaagent:./dd-java-agent.jar' -cp out lab.HttpLab
 ```
 
-Giữ terminal này chạy để phục vụ HTTP. Mở terminal thứ hai để tạo request và xem trạng thái Agent.
+Keep this terminal running to serve HTTP requests. Open a second terminal to generate requests and inspect Agent status.
 
-### Những điểm dễ sai trong lệnh JVM
+### Common Mistakes in the JVM Command
 
-`-javaagent` phải là tùy chọn JVM, xuất hiện trước tên main class hoặc trước `-jar` khi chạy một ứng dụng đóng gói. Nếu đặt sau tên main class, nó có thể trở thành đối số ứng dụng thay vì tùy chọn nạp Java agent.
+`-javaagent` must be a JVM option, appearing before the main class name or before `-jar` when running a packaged application. If placed after the main class name, it may become an application argument instead of an option loading the Java agent.
 
-Đường dẫn JAR phải đúng và JVM phải đọc được file. Với đường dẫn có khoảng trắng, truyền toàn bộ đối số `-javaagent:...` trong dấu nháy phù hợp với shell.
+The JAR path must be valid and readable by the JVM. For paths containing spaces, pass the entire `-javaagent:...` argument in quotes appropriate for your shell.
 
-Biến được đặt trong terminal này được tiến trình Java khởi tạo từ đây nhận theo cơ chế môi trường. Chúng không tự cập nhật một JVM đã chạy trước đó hoặc một service khởi động từ nơi khác.
+Variables set in this terminal are picked up by Java processes started from it via the environment mechanism. They do not automatically update a previously running JVM or a service started elsewhere.
 
-### Cấu hình ứng dụng và cấu hình Agent khác nhau
+### Application Configuration and Agent Configuration Differ
 
-| Giá trị | Đặt ở đâu trong lab? | Mục đích |
+| Value | Where Set in Lab? | Purpose |
 | --- | --- | --- |
-| API key, site | Container Agent | Gửi tiếp dữ liệu tới Datadog |
-| `DD_AGENT_HOST`, `DD_TRACE_AGENT_PORT` | Tiến trình Java | Tìm đầu vào tracing của Agent |
-| `DD_SERVICE`, `DD_ENV`, `DD_VERSION` | Tiến trình Java | Mô tả dữ liệu tracing của ứng dụng |
-| `DD_TRACE_METHODS` | Tiến trình Java | Chọn phương thức được instrument trong bài |
+| API key, site | Agent container | Forward data onward to Datadog |
+| `DD_AGENT_HOST`, `DD_TRACE_AGENT_PORT` | Java process | Locate the Agent's tracing intake |
+| `DD_SERVICE`, `DD_ENV`, `DD_VERSION` | Java process | Describe the application's tracing data |
+| `DD_TRACE_METHODS` | Java process | Select the method instrumented in this lesson |
 
-Đặt `DD_SERVICE` cho một tiến trình Agent không tự cấu hình mọi JVM trên máy. Ngược lại, đặt site ở một shell ứng dụng không tự sửa đích chuyển tiếp của Agent container.
+Setting `DD_SERVICE` on an Agent process does not automatically configure every JVM on the machine. Conversely, setting the site in an application shell does not automatically change the forwarding destination of the Agent container.
 
-Nếu môi trường đã có URL tracing riêng, chẳng hạn `DD_TRACE_AGENT_URL`, kiểm tra cấu hình có hiệu lực để tránh một đích riêng làm bạn hiểu nhầm tác dụng của host và port vừa đặt.
+If the environment already has a dedicated tracing URL, such as `DD_TRACE_AGENT_URL`, check the effective configuration to avoid a separate target causing you to misunderstand the effect of the host and port just set.
 
-## 7. Tạo request HTTP và ghi khoảng thời gian
+## 7. Generating HTTP Requests and Recording the Timeframe
 
-Trong terminal thứ hai:
+In the second terminal:
 
 ```powershell
 Get-Date -Format o
@@ -288,71 +288,71 @@ Invoke-RestMethod 'http://127.0.0.1:18081/slow'
 Get-Date -Format o
 ```
 
-Kết quả HTTP mong đợi:
+Expected HTTP output:
 
 ```json
 {"route":"hello","status":200}
 ```
 
-Và:
+And:
 
 ```json
 {"route":"slow","status":200}
 ```
 
-Ghi khoảng thời gian và múi giờ để tìm trace. Chỉ tạo một số ít request trong lab; không cần tạo tải lớn.
+Record the timeframe and timezone to search for traces. Generate only a few requests in the lab; there is no need to generate heavy load.
 
-Ở terminal ứng dụng, tìm hai log tương ứng. Giá trị `duration_ms` của `slow` thường lớn hơn `hello` do độ trễ cố ý thêm vào. Thời gian thực tế còn phụ thuộc lập lịch và máy lab.
+In the application terminal, look for the two corresponding logs. The `duration_ms` value of `slow` is typically larger than `hello` due to the intentionally added delay. Actual duration also depends on scheduling and the lab machine.
 
-Log này xác nhận phương thức đã thực thi. Việc log có tên dịch vụ giống trace không tự tạo liên kết bằng trace ID; log correlation và gửi log lên Datadog cần cấu hình riêng khi học phần đó.
+This log confirms the method executed. Having the same service name in logs and traces does not automatically create trace ID linking; log correlation and shipping logs to Datadog require separate configuration in those respective lessons.
 
-## 8. Xác nhận tracer đã được nạp
+## 8. Verifying the Tracer Was Loaded
 
-Đọc thông tin khởi động của JVM và tracer. Cần xác định:
+Read the startup information of the JVM and tracer. Determine:
 
-- JVM đã nhận tùy chọn `-javaagent` và đọc được JAR.
-- Phiên bản tracer phù hợp với runtime.
-- Tên service, môi trường và đích Agent có đúng không.
-- Có lỗi instrumentation hoặc lỗi gửi dữ liệu không.
+- Whether the JVM accepted the `-javaagent` option and could read the JAR.
+- Whether the tracer version matches the runtime.
+- Whether the service name, environment, and Agent target are correct.
+- Whether there are instrumentation or data-sending errors.
 
-Không chỉ dựa vào việc HTTP server đã in dòng “listening”. HTTP server có thể chạy bình thường khi tùy chọn Java agent bị bỏ quên.
+Do not rely solely on the HTTP server printing the "listening" line. The HTTP server can run normally when the Java agent option was omitted.
 
-Không mặc định mọi phiên bản tracer in cùng một dòng hoặc cùng trường cấu hình. Đọc theo ý nghĩa và tránh chia sẻ toàn bộ output nếu chứa thông tin môi trường không cần thiết.
+Do not assume every tracer version prints the exact same line or configuration fields. Read for meaning and avoid sharing full output if it contains unnecessary environment information.
 
-Nếu thay biến tracing hoặc sửa danh sách phương thức, khởi động lại JVM theo quy trình lab để cấu hình được đọc đúng. Chỉ sửa biến trong một terminal khác không thay cấu hình tiến trình đang chạy.
+If you change tracing variables or edit the method list, restart the JVM according to the lab procedure so the configuration is read properly. Simply editing variables in another terminal does not change a running process's configuration.
 
-## 9. Xác nhận Trace Agent nhận và chuyển tiếp
+## 9. Verifying the Trace Agent Receives and Forwards
 
-Sau khi có request, xem trạng thái Agent:
+After making requests, check Agent status:
 
 ```powershell
 docker compose -p java-http-trace-lab exec agent agent status
 ```
 
-Tập trung vào phần tracing hoặc APM theo phiên bản:
+Focus on the tracing or APM section depending on version:
 
-- Đầu vào APM đã được bật chưa?
-- Có dấu hiệu nhận dữ liệu từ ứng dụng sau lúc tạo request không?
-- Có lỗi xử lý hoặc chuyển tiếp đang tiếp diễn không?
-- Site và thông tin xác thực của Agent có đúng không?
+- Is APM intake enabled?
+- Is there evidence of receiving data from the application after generating requests?
+- Are there ongoing processing or forwarding errors?
+- Are the Agent's site and credentials correct?
 
-Có thể xem phạm vi log Agent liên quan:
+You can inspect the relevant scope of Agent logs:
 
 ```powershell
 docker compose -p java-http-trace-lab logs --tail=100 agent
 ```
 
-Kiểm tra và che thông tin nhạy cảm trước khi chia sẻ. Không in toàn bộ môi trường container vì có API key.
+Review and redact sensitive information before sharing. Do not print the entire container environment because it contains the API key.
 
-### Khi JVM không tìm được Agent
+### When the JVM Cannot Reach the Agent
 
-Kiểm tra cổng ánh xạ, địa chỉ loopback và container đang chạy. Trong bài, Java chạy trên host nên `127.0.0.1:8126` trỏ tới cổng publish trên host.
+Check the mapped port, loopback address, and running container. In this lesson, Java runs on the host so `127.0.0.1:8126` points to the port published on the host.
 
-Nếu chuyển Java vào container khác, `127.0.0.1` của container đó thường không phải Agent ở container riêng. Cần thay cấu hình theo mạng triển khai, chẳng hạn dùng tên service Agent trong mạng chung. Không sao chép địa chỉ của mô hình host sang mô hình container mà không kiểm tra topology.
+If moving Java into another container, `127.0.0.1` inside that container is usually not the Agent in its own container. Update the configuration to match the deployment network, such as using the Agent service name on a shared network. Do not copy addresses from the host model to the container model without verifying the topology.
 
-## 10. Tìm trace trong Datadog
+## 10. Finding Traces in Datadog
 
-Mở đúng site và organization. Trong công cụ xem APM traces, chọn khoảng thời gian đã tạo request và tìm theo ngữ cảnh:
+Open the right site and organization. In the APM trace viewer, select the timeframe when requests were generated and search by context:
 
 ```text
 service:java-http-lab
@@ -360,115 +360,115 @@ env:lab
 version:1.0.0
 ```
 
-Dùng những bộ lọc tương ứng mà giao diện cung cấp. Không cần dựa vào một vị trí menu cố định để hoàn thành bài.
+Use the corresponding filters provided by the UI. You do not need to rely on a fixed menu location to complete the lesson.
 
-Mở trace có thao tác tương ứng với phương thức `handleRequest`. Tên operation hoặc resource hiển thị phụ thuộc instrumentation và phiên bản. Với tracing phương thức, tên có thể thể hiện class hoặc method thay vì URL `/hello`.
+Open a trace containing the operation corresponding to the `handleRequest` method. The displayed operation or resource name depends on instrumentation and version. With method tracing, the name may show the class or method instead of the `/hello` URL.
 
-Kiểm tra:
+Verify:
 
-- Service có đúng `java-http-lab` không?
-- Thời điểm có nằm trong lần chạy lab không?
-- Có span cho phương thức được cấu hình không?
-- Request chậm có thời lượng phù hợp với phần chờ cố ý thêm không?
-- Có span cha hoặc span khác do instrumentation tương thích tạo ra không?
+- Is the service exactly `java-http-lab`?
+- Does the timestamp fall within the lab run?
+- Is there a span for the configured method?
+- Does the slow request have a duration matching the intentionally added wait?
+- Are there parent spans or other spans created by compatible instrumentation?
 
-Một request có thể có nhiều span. Không đếm số span rồi coi đó là số request HTTP.
+One request can have multiple spans. Do not count the number of spans and treat that as the number of HTTP requests.
 
-### Không tìm được trace chưa chứng minh request không xảy ra
+### Not Finding a Trace Does Not Prove the Request Did Not Happen
 
-Instrumentation, sampling, chính sách thu thập và lưu giữ đều ảnh hưởng đến dữ liệu có thể tìm. Ngoài ra còn có độ trễ xử lý hoặc bộ lọc sai.
+Instrumentation, sampling, collection policies, and retention all affect searchable data. Processing latency or wrong filters can also be factors.
 
-Hãy kiểm tra lần lượt nguồn tạo span, chặng gửi tới Agent, chuyển tiếp, organization và phạm vi tìm kiếm. Nếu cần thay chính sách sampling cho một kiểm tra nhỏ, phải hiểu phạm vi và tác động; không tăng thu thập toàn bộ production để thử một vấn đề lab.
+Check in sequence: span generation, sending to the Agent, forwarding, organization, and search scope. If you need to change a sampling policy for a small check, understand its scope and impact; do not increase collection across all of production to test a lab issue.
 
-## 11. Diễn giải thời lượng đúng phạm vi
+## 11. Interpreting Duration Within Proper Scope
 
-Span phương thức đo khoảng xử lý được instrumentation bao quanh. Thời gian mà HTTP client nhìn thấy còn có thể gồm thiết lập kết nối, truyền dữ liệu và xử lý ở phía client.
+A method span measures the processing interval wrapped by instrumentation. The time seen by an HTTP client may also include connection setup, data transfer, and client-side processing.
 
-Do đó:
+Therefore:
 
 ```text
-Thời lượng span phương thức
-không mặc nhiên bằng toàn bộ thời gian cảm nhận của người gọi.
+Method span duration
+does not automatically equal the caller's entire perceived duration.
 ```
 
-Trong lab `/slow`, `Thread.sleep(400)` tạo khoảng chờ trong phương thức. Nó giúp thấy span dài hơn mà không cần CPU tăng cao.
+In the `/slow` lab path, `Thread.sleep(400)` creates a wait inside the method. It lets you observe a longer span without needing high CPU usage.
 
-Điều này cũng minh họa một nguyên tắc điều tra: độ trễ cao có thể đến từ chờ, không chỉ tính toán. Trong hệ thống thật, cần dữ liệu bổ sung để phân biệt chờ kết nối, I/O, khóa hoặc dịch vụ phụ thuộc.
+This also illustrates an investigation principle: high latency can come from waiting, not only computation. In real systems, additional data is needed to distinguish connection waits, I/O, locks, or dependent services.
 
-Không lấy một trace lab làm bằng chứng về phân vị độ trễ toàn dịch vụ. Muốn đánh giá P95 cần dữ liệu và cách tổng hợp phù hợp trên tập request được xác định rõ.
+Do not take a single lab trace as proof of service-wide latency percentiles. Evaluating P95 requires data and appropriate aggregation over a clearly defined request set.
 
-## 12. Mã HTTP và trạng thái lỗi của span cần được hiểu riêng
+## 12. HTTP Status Codes and Span Error Status Must Be Understood Separately
 
-Ứng dụng có thể trả một mã lỗi nhưng instrumentation phương thức chỉ quan sát việc method kết thúc bình thường. Ngược lại, một exception có thể được xử lý ở lớp khác trước khi người dùng nhận phản hồi.
+An application can return an error status code while method instrumentation only observes the method returning normally. Conversely, an exception can be handled at another layer before the user receives a response.
 
-Vì vậy, đừng giả định mọi span tùy chỉnh tự có trường HTTP status hoặc được đánh dấu lỗi chỉ từ mã bạn gửi qua `HttpExchange`.
+Therefore, do not assume every custom span automatically gets an HTTP status field or is marked as an error solely from the code you send via `HttpExchange`.
 
-Trong ứng dụng web thực tế, instrumentation framework phù hợp giúp gắn ngữ nghĩa HTTP. Với thao tác tùy chỉnh, việc thêm tag và thông tin lỗi cần theo API tracing được hỗ trợ cùng thiết kế của ứng dụng.
+In real web applications, appropriate framework instrumentation attaches HTTP semantics. For custom operations, adding tags and error details must follow the supported tracing API along with application design.
 
-Bài này xác nhận trace của thao tác xử lý thành công và chậm. Quan sát lỗi đầy đủ cần một bài kiểm tra riêng có định nghĩa rõ về exception, phản hồi HTTP và kết quả nghiệp vụ.
+This lesson verifies traces of successful and slow handling operations. Full error observation requires a separate test with clear definitions for exceptions, HTTP responses, and business outcomes.
 
-## 13. Bảng khoanh vùng lỗi
+## 13. Fault Isolation Table
 
-| Hiện tượng | Câu hỏi nên kiểm tra |
+| Symptom | Questions to Check |
 | --- | --- |
-| JVM báo không mở được JAR agent | File, đường dẫn, quyền đọc và tính toàn vẹn của artefact có đúng không? |
-| HTTP chạy nhưng không có dấu hiệu tracer | `-javaagent` có nằm trong tùy chọn JVM trước main class không? |
-| Không có span phương thức | Class/package/method có khớp `DD_TRACE_METHODS`, cấu hình đã vào đúng JVM chưa? |
-| Tracer báo lỗi kết nối Agent | Agent có chạy, cổng 8126 được ánh xạ và địa chỉ có đúng với topology không? |
-| Agent nhận dữ liệu nhưng không thấy trên Datadog | Site, API key, chuyển tiếp, quyền sản phẩm và organization có đúng không? |
-| Tìm thấy service nhưng không thấy trace vừa tạo | Khoảng thời gian, bộ lọc, sampling và dữ liệu được giữ có phù hợp không? |
-| Đổi biến nhưng hành vi không đổi | JVM hoặc Agent nào cần nhận lại cấu hình, có endpoint ghi đè không? |
-| Span không có route HTTP mong đợi | Đang dùng tracing phương thức hay instrumentation HTTP có ngữ nghĩa tương ứng? |
+| JVM reports cannot open agent JAR | Are the file, path, read permissions, and artifact integrity correct? |
+| HTTP runs with no sign of tracer | Is `-javaagent` placed in JVM options before the main class? |
+| No method span | Do class/package/method match `DD_TRACE_METHODS`, and did config reach the right JVM? |
+| Tracer reports Agent connection error | Is the Agent running, port 8126 mapped, and address accurate for the topology? |
+| Agent receives data but nothing in Datadog | Are site, API key, forwarding, product permissions, and organization correct? |
+| Service found but recent trace missing | Are timeframe, filters, sampling, and retained data appropriate? |
+| Changed variable but behavior unchanged | Which JVM or Agent needs to pick up the config again, and is an endpoint overriding it? |
+| Span lacks expected HTTP route | Are you using method tracing or HTTP instrumentation with corresponding semantics? |
 
-Đổi API key không sửa lỗi Java gửi tới sai cổng. Đổi host Agent cũng không sửa được một phương thức chưa được instrument. Xác định đúng chặng trước khi thay cấu hình.
+Changing the API key will not fix Java sending to the wrong port. Changing the Agent host will not fix an uninstrumented method. Identify the right stage before modifying configuration.
 
-## 14. Tiêu chí hoàn thành và bằng chứng
+## 14. Completion Criteria and Evidence
 
-Một báo cáo lab ngắn nên gồm:
+A short lab report should include:
 
 ```text
 JDK / Java tracer / Agent image:
-Organization và site:
+Organization and site:
 Service / env / version:
-Khoảng thời gian tạo request và múi giờ:
+Request generation timeframe and timezone:
 
-Request /hello: kết quả HTTP và log cục bộ
-Request /slow: kết quả HTTP và log cục bộ
+/hello request: HTTP result and local log
+/slow request: HTTP result and local log
 
-Bằng chứng Agent nhận dữ liệu:
-Trace hoặc span đã tìm được:
-Thời lượng quan sát và cách giải thích:
-Giới hạn instrumentation còn tồn tại:
+Evidence of Agent receiving data:
+Trace or span located:
+Observed duration and explanation:
+Remaining instrumentation limitations:
 ```
 
-Có thể ghi mã tham chiếu trace hoặc liên kết nội bộ theo quyền truy cập của tổ chức. Không ghi API key hoặc cấu hình chứa secret.
+You may include a trace reference ID or internal link per your organization's access rules. Do not include API keys or configurations containing secrets.
 
-Hoàn thành khi bạn tìm được span phương thức của lần gọi lab trong đúng service và môi trường, giải thích được khác biệt giữa hai request và chỉ ra hai chặng chuyển dữ liệu. Container còn chạy hoặc HTTP 200 đơn lẻ chưa đủ.
+Completion is achieved when you locate the method span from the lab call in the right service and environment, explain the difference between the two requests, and identify the two data transfer hops. Containers still running or HTTP 200 alone are insufficient.
 
-## 15. Dừng lab
+## 15. Stopping the Lab
 
-Dừng ứng dụng bằng thao tác kết thúc phù hợp trong terminal đang chạy JVM. Cho ứng dụng và tracer cơ hội kết thúc theo cơ chế thông thường của chúng; tránh cưỡng bức kill ngay khi vừa tạo request nếu đang muốn quan sát việc gửi dữ liệu cuối.
+Stop the application using the appropriate termination action in the terminal running the JVM. Give the application and tracer an opportunity to shut down cleanly via their normal mechanism; avoid force-killing immediately after making requests if you want to observe final data flushing.
 
-Dừng Agent và mạng project từ đúng thư mục lab:
+Stop the Agent and project network from the lab directory:
 
 ```powershell
 docker compose -p java-http-trace-lab down
 ```
 
-Dữ liệu đã gửi lên Datadog vẫn tuân theo chính sách lưu giữ của organization. Xử lý API key lab theo quy trình quản lý secret khi không còn cần dùng.
+Data already sent to Datadog remains subject to the organization's retention policy. Handle the lab API key according to secret management procedures when it is no longer needed.
 
-Các biến môi trường đặt trong terminal vẫn có thể còn ở phiên đó. Đóng phiên lab hoặc dọn cấu hình trước khi dùng terminal để khởi động ứng dụng khác, tránh vô tình gán service và môi trường của bài học cho một workload khác.
+Environment variables set in the terminal may still persist in that session. Close the lab session or clear the configuration before using the terminal to start another application, avoiding accidentally assigning the lesson's service and environment to another workload.
 
-## 16. Tự kiểm tra
+## 16. Self-Check
 
-1. `-javaagent` phải nằm ở đâu trong lệnh chạy JVM và vì sao?
-2. Vai trò của `DD_TRACE_METHODS` trong ứng dụng này là gì?
-3. Tracing một phương thức khác instrumentation HTTP framework ở những điểm nào?
-4. Vì sao ứng dụng Java không cần API key trong mô hình gửi qua Agent?
-5. `127.0.0.1` thay đổi ý nghĩa như thế nào nếu đưa Java vào container riêng?
-6. Khi Agent có nhận dữ liệu nhưng không thấy trace, cần kiểm tra tiếp những lớp nào?
-7. Vì sao `/slow` có thể tạo span dài mà không cần CPU cao?
-8. Vì sao một mã HTTP lỗi chưa tự bảo đảm span phương thức tùy chỉnh được đánh dấu lỗi?
-9. Những bằng chứng nào giúp xác nhận đúng trace của lần thực hành?
+1. Where must `-javaagent` appear in the JVM launch command and why?
+2. What is the role of `DD_TRACE_METHODS` in this application?
+3. How does tracing a single method differ from HTTP framework instrumentation?
+4. Why does the Java application not need an API key in the model that sends through the Agent?
+5. How does the meaning of `127.0.0.1` change if Java is placed in a separate container?
+6. When the Agent receives data but no trace appears, which layers should you check next?
+7. Why can `/slow` produce a long span without needing high CPU?
+8. Why does an error HTTP status code not automatically ensure a custom method span is marked as an error?
+9. What evidence confirms the exact trace from your practice run?
 
-Hãy trả lời theo đường đi từ HTTP request tới phương thức được instrument, từ JVM tới Agent và từ Agent tới Datadog. Cách nhìn này giúp mở rộng sang tracing các thư viện, dịch vụ phụ thuộc và luồng phân tán ở các bài tiếp theo.
+Answer along the path from the HTTP request to the instrumented method, from the JVM to the Agent, and from the Agent to Datadog. This perspective helps extend to tracing libraries, dependent services, and distributed flows in later lessons.

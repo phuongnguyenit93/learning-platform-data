@@ -1,58 +1,58 @@
-# Giám sát tác vụ định kỳ, xử lý thông điệp hoặc thư viện tích hợp khi được hỗ trợ
+# Monitoring Scheduled Tasks, Message Processing, or Supported Library Integrations
 
-## Mục tiêu
+## Objectives
 
-Micrometer không yêu cầu ứng dụng tự tạo mọi metric. Nhiều thành phần Java và framework đã có binder hoặc integration để đưa số liệu vận hành vào MeterRegistry. Ví dụ, executor có thể cung cấp số worker đang chạy và số tác vụ trong hàng đợi; Spring có thể tạo Observation cho mỗi lần chạy một phương thức @Scheduled; thư viện messaging có thể ghi thời gian publish hoặc xử lý message.
+Micrometer does not require an application to hand-craft every metric. Many Java components and frameworks ship with binders or integrations that feed operational telemetry directly into `MeterRegistry`. For example, an executor can expose active worker counts and queue depth; Spring can create an `Observation` for every invocation of a `@Scheduled` method; messaging libraries can record publish or message-handling durations.
 
-Các integration này chỉ hoạt động khi loại tài nguyên, thư viện và phiên bản đang dùng được hỗ trợ. Cần phân biệt ba phạm vi:
+These integrations work only when the resource type, library, and version in use are supported. Distinguish three scopes:
 
-- **Pool metrics:** trạng thái của executor hoặc scheduler như active threads, queue size, pool size và số tác vụ hoàn tất.
-- **Task/message metrics:** thời gian thực thi một job hoặc xử lý một message, cùng kết quả thành công hay thất bại.
-- **Library metrics:** thống kê do client hoặc thư viện cung cấp, chẳng hạn Kafka client, RabbitMQ connection factory, Hibernate hoặc Spring Integration.
+- **Pool metrics:** executor or scheduler state such as active threads, queue size, pool size, and completed task counts.
+- **Task/message metrics:** execution duration of a job or processing time of a message, along with success or failure outcome.
+- **Library metrics:** statistics exposed by a client or library, such as Kafka clients, RabbitMQ connection factories, Hibernate, or Spring Integration.
 
-Sau bài này, bạn có thể chọn binder phù hợp, bật quan sát tác vụ định kỳ, đọc metrics xử lý message, nhận biết điều kiện auto-configuration của Spring Boot và kiểm tra số liệu mà không đăng ký trùng meter.
+After this lesson, you can choose the right binder, enable observation of scheduled tasks, read message-processing metrics, recognize Spring Boot auto-configuration conditions, and verify telemetry without double-registering meters.
 
-## Các cách tích hợp built-in
+## Built-in Integration Mechanisms
 
-Micrometer và Spring Boot có nhiều cách đưa số liệu vào registry:
+Micrometer and Spring Boot offer several ways to feed telemetry into a registry:
 
-| Cơ chế | Vai trò | Ví dụ |
+| Mechanism | Role | Examples |
 |---|---|---|
-| MeterBinder | Đăng ký một nhóm meter từ một đối tượng có sẵn | ExecutorServiceMetrics, JVM binders |
-| Executor wrapper | Bọc executor để đo cả thời gian tác vụ | ExecutorServiceMetrics.monitor(...) |
-| Observation | Ghi nhận một hoạt động có điểm bắt đầu, kết thúc và metadata | Tác vụ @Scheduled, publish/process message |
-| Library listener/integration | Lắng nghe vòng đời hoặc hoạt động của thư viện | Kafka producer/consumer, RabbitMQ, Hibernate |
-| Spring Boot auto-configuration | Tự nối các integration được hỗ trợ vào MeterRegistry | ThreadPoolTaskScheduler, JmsTemplate, DataSource |
+| `MeterBinder` | Registers a group of meters from an existing object | `ExecutorServiceMetrics`, JVM binders |
+| Executor wrapper | Wraps an executor to also time individual tasks | `ExecutorServiceMetrics.monitor(...)` |
+| `Observation` | Records an operation with start, end, and metadata | `@Scheduled` tasks, message publish/process |
+| Library listener/integration | Listens to library lifecycle or activity | Kafka producer/consumer, RabbitMQ, Hibernate |
+| Spring Boot auto-configuration | Automatically wires supported integrations into `MeterRegistry` | `ThreadPoolTaskScheduler`, `JmsTemplate`, `DataSource` |
 
-Một thư viện có hỗ trợ metrics không có nghĩa mọi hành vi của thư viện đều được đo. Hãy đọc rõ metric nào được tạo, điều kiện bật, tag mặc định và phạm vi thời gian mà metric đại diện.
+Just because a library supports metrics does not mean all of its behavior is measured. Check exactly which meters are produced, enabling conditions, default tags, and the time span each meter covers.
 
-## Giám sát executor và scheduler
+## Monitoring Executors and Schedulers
 
-### ExecutorServiceMetrics theo dõi điều gì?
+### What does ExecutorServiceMetrics track?
 
-Micrometer cung cấp ExecutorServiceMetrics trong package binder.jvm để theo dõi các executor được hỗ trợ, chủ yếu là ThreadPoolExecutor và ForkJoinPool.
+Micrometer provides `ExecutorServiceMetrics` in the `binder.jvm` package to monitor supported executors, primarily `ThreadPoolExecutor` and `ForkJoinPool`.
 
-Với ThreadPoolExecutor, các meter thường gặp gồm:
+For `ThreadPoolExecutor`, common meters include:
 
-| Meter | Loại | Ý nghĩa |
+| Meter | Type | Meaning |
 |---|---|---|
-| executor | Timer | Thời gian chạy tác vụ khi dùng executor wrapper |
-| executor.idle | Timer | Thời gian tác vụ chờ trong queue trước khi chạy |
-| executor.completed | FunctionCounter | Tổng số tác vụ hoàn tất, giá trị xấp xỉ |
-| executor.active | Gauge | Số thread hiện đang thực thi tác vụ |
-| executor.queued | Gauge | Số tác vụ đang chờ trong queue |
-| executor.queue.remaining | Gauge | Sức chứa queue còn lại theo khả năng hiện tại |
-| executor.pool.size | Gauge | Số thread hiện có trong pool |
-| executor.pool.core | Gauge | Kích thước core của pool |
-| executor.pool.max | Gauge | Số thread tối đa được phép |
+| `executor` | Timer | Task execution duration when using the executor wrapper |
+| `executor.idle` | Timer | Time a task waited in the queue before running |
+| `executor.completed` | FunctionCounter | Total completed tasks, approximate value |
+| `executor.active` | Gauge | Threads currently executing tasks |
+| `executor.queued` | Gauge | Tasks currently waiting in the queue |
+| `executor.queue.remaining` | Gauge | Remaining queue capacity given current bounds |
+| `executor.pool.size` | Gauge | Current number of threads in the pool |
+| `executor.pool.core` | Gauge | Configured core pool size |
+| `executor.pool.max` | Gauge | Maximum allowed thread count |
 
-Các giá trị này giúp phát hiện pool bão hòa. Ví dụ, active tiến gần pool.max trong khi queued tăng liên tục có thể cho thấy tốc độ nhận tác vụ cao hơn tốc độ xử lý.
+These values help detect pool saturation. For instance, `active` approaching `pool.max` while `queued` climbs steadily can indicate submission rate outpacing processing capacity.
 
-Với ForkJoinPool, nhóm meter khác nhau và có thêm thông tin như steals, running, parallelism hoặc delayed tùy loại pool và phiên bản Java. Không giả định mọi loại executor đều xuất ra cùng một tập meter.
+For `ForkJoinPool`, the meter set differs and includes details such as steals, running, parallelism, or delayed counts depending on the pool type and Java version. Do not assume all executor types emit the same set of meters.
 
-### Binder trực tiếp và monitor wrapper
+### Direct binder vs. monitor wrapper
 
-Có hai cách dùng phổ biến:
+There are two common usage patterns:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -67,9 +67,9 @@ ExecutorServiceMetrics binder = new ExecutorServiceMetrics(
 binder.bindTo(registry);
 ~~~
 
-Cách này đăng ký các meter trạng thái của executor. Nó không tự đo thời lượng từng tác vụ được gửi vào executor.
+This registers the executor's state meters. It does not automatically time individual tasks submitted to the executor.
 
-Nếu muốn có thêm Timer cho thời gian thực thi và thời gian chờ trong queue, dùng monitor(...). Phương thức trả về một executor wrapper; hãy gửi mọi tác vụ qua đối tượng được trả về:
+If you also want `Timer` metrics for execution duration and queue wait time, use `monitor(...)`. This method returns a wrapped executor; submit all tasks through that returned wrapper:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -95,7 +95,7 @@ scheduler.scheduleWithFixedDelay(
 );
 ~~~
 
-Wrapper này đo trạng thái pool và thời gian thực thi tác vụ. Các meter được đăng ký cho executor wrapper sẽ được gỡ khi wrapper được shutdown. Vì vậy, hãy shutdown đối tượng trả về:
+This wrapper tracks pool state and task execution duration. Meters registered for the wrapped executor are removed when the wrapper is shut down. Therefore, shut down the returned object:
 
 ~~~java
 scheduler.shutdown();
@@ -104,15 +104,15 @@ if (!scheduler.awaitTermination(30, TimeUnit.SECONDS)) {
 }
 ~~~
 
-Không tiếp tục submit task qua executor gốc sau khi đã bọc. Làm vậy sẽ bỏ qua instrumentation và có thể khiến số liệu không bao phủ toàn bộ công việc.
+Do not keep submitting tasks to the underlying unwrapped executor after wrapping it. Doing so bypasses instrumentation and leaves telemetry incomplete.
 
-Không đăng ký đồng thời binder và wrapper cho cùng executor với cùng tên/tag nếu không có chủ đích. Hai lần bind có thể tạo xung đột meter identity hoặc làm số liệu khó diễn giải.
+Do not register both the binder and the wrapper for the same executor using the same name/tags unintentionally. Double binding can create meter identity conflicts or make numbers hard to interpret.
 
-### Spring Boot tự instrument task executor và task scheduler
+### Spring Boot auto-instrumentation for task executors and schedulers
 
-Khi có Spring Boot Actuator và Micrometer phù hợp, Spring Boot tự instrument các bean ThreadPoolTaskExecutor và ThreadPoolTaskScheduler nếu executor nền ThreadPoolExecutor có thể truy cập được. Metrics được gắn tag name theo bean name.
+When Spring Boot Actuator and Micrometer are present, Spring Boot automatically instruments `ThreadPoolTaskExecutor` and `ThreadPoolTaskScheduler` beans if the underlying `ThreadPoolExecutor` is accessible. Metrics are tagged with `name` matching the bean name.
 
-Ví dụ một scheduler do ứng dụng khai báo:
+Example of an application-declared scheduler:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -133,26 +133,26 @@ public class TaskSchedulingConfiguration {
 }
 ~~~
 
-Bean này được Spring Boot nhận diện và instrument theo tên maintenanceScheduler khi điều kiện auto-configuration phù hợp. Không cần tạo một ExecutorServiceMetrics binder thứ hai cho cùng scheduler.
+When auto-configuration conditions are satisfied, Spring Boot detects and instruments this bean under the name `maintenanceScheduler`. You do not need to add a second `ExecutorServiceMetrics` binder for the same scheduler.
 
-Nếu ứng dụng dùng SimpleAsyncTaskExecutor hoặc scheduler không dựa trên ThreadPoolExecutor, các meter về kích thước pool và queue có thể không có. Hãy xác minh loại executor thực tế thay vì suy ra từ việc ứng dụng có @Async hoặc @Scheduled.
+If the application uses `SimpleAsyncTaskExecutor` or a scheduler not backed by `ThreadPoolExecutor`, pool size and queue meters may be absent. Verify the actual executor implementation rather than inferring from the presence of `@Async` or `@Scheduled`.
 
-### Pool metrics không thay thế task metrics
+### Pool metrics do not replace task metrics
 
-ExecutorServiceMetrics cho biết pool đang hoạt động thế nào. Nó không tự trả lời:
+`ExecutorServiceMetrics` reveals how the pool is behaving. It does not by itself answer:
 
-- Một công việc nghiệp vụ cụ thể chạy thành công hay thất bại?
-- Job định kỳ có chạy đúng thời điểm dự kiến không?
-- Công việc đã bị bỏ qua hoặc trễ lịch bao lâu?
-- Một message đã chờ trong broker bao lâu trước khi consumer nhận?
+- Did a specific business job succeed or fail?
+- Did a scheduled job start at its expected wall-clock time?
+- How many runs were skipped or how late was the schedule?
+- How long did a message wait in the broker before a consumer picked it up?
 
-Để đo thời gian và kết quả từng lần chạy, dùng Observation của Spring Framework hoặc instrument nghiệp vụ riêng. Để đo backlog, hãy dùng queue depth hoặc consumer lag do broker/client cung cấp nếu có.
+To measure individual run duration and outcome, use Spring Framework's `Observation` or dedicated business instrumentation. To measure backlog, inspect queue depth or consumer lag exposed by the broker or client where available.
 
-## Giám sát từng lần chạy @Scheduled bằng Observation
+## Monitoring Individual @Scheduled Runs with Observation
 
-Spring Framework hỗ trợ Observation cho mỗi lần thực thi phương thức @Scheduled từ Spring Framework 6.1. Observation có tên mặc định tasks.scheduled.execution và có thể tạo Timer metrics cũng như trace khi hệ thống observation được cấu hình.
+Spring Framework supports `Observation` for each execution of a `@Scheduled` method starting in Spring Framework 6.1. The observation defaults to the name `tasks.scheduled.execution` and can generate both `Timer` metrics and traces when observation support is configured.
 
-Để bật ghi nhận, gắn ObservationRegistry vào ScheduledTaskRegistrar:
+To enable recording, attach `ObservationRegistry` to `ScheduledTaskRegistrar`:
 
 ~~~java
 import io.micrometer.observation.ObservationRegistry;
@@ -178,7 +178,7 @@ public class SchedulingObservationConfiguration implements SchedulingConfigurer 
 }
 ~~~
 
-Một job có thể được viết như sau:
+A scheduled job can be written as follows:
 
 ~~~java
 import org.springframework.scheduling.annotation.Scheduled;
@@ -189,82 +189,82 @@ public class ReconciliationJob {
 
     @Scheduled(fixedDelay = 60_000)
     public void reconcile() {
-        // Đọc trạng thái và đối chiếu dữ liệu cần xử lý.
+        // Read state and reconcile pending records.
     }
 }
 ~~~
 
-Mỗi lần gọi reconcile() sẽ có một observation. Các low-cardinality key mặc định gồm:
+Each invocation of `reconcile()` produces an observation. Default low-cardinality keys include:
 
-| Key | Ý nghĩa |
+| Key | Meaning |
 |---|---|
-| code.function | Tên phương thức được lập lịch |
-| code.namespace | Tên đầy đủ của lớp chứa phương thức |
-| error | Tên lớp exception hoặc none |
-| outcome | SUCCESS, ERROR hoặc UNKNOWN |
+| `code.function` | Name of the scheduled method |
+| `code.namespace` | Fully qualified name of the enclosing class |
+| `error` | Exception class name or `none` |
+| `outcome` | `SUCCESS`, `ERROR`, or `UNKNOWN` |
 
-Những tag này giúp phân biệt job và kết quả mà không tạo một series cho mỗi lần chạy. Không thêm thời điểm chạy, request ID hoặc dữ liệu đầu vào riêng của từng lần chạy làm metric tag.
+These tags distinguish jobs and outcomes without creating a new series per run. Do not add execution timestamps, request IDs, or per-run input data as metric tags.
 
-### Observation đo thời gian chạy, không đo độ trễ lịch
+### Observation measures execution time, not schedule lag
 
-tasks.scheduled.execution đo thời gian thực thi của mỗi lần gọi. Nó không tự cho biết task bắt đầu muộn bao nhiêu so với thời điểm cron dự kiến, có lần chạy nào bị bỏ qua hay khoảng cách giữa hai lần hoàn tất có bất thường hay không.
+`tasks.scheduled.execution` measures how long each invocation runs. It does not automatically report how late the task started relative to its cron schedule, whether runs were skipped, or whether gaps between completions are abnormal.
 
-Nếu cần đo schedule lag, hãy so sánh thời điểm bắt đầu thực tế với thời điểm dự kiến hoặc tạo metric nghiệp vụ riêng. Nếu cần biết công việc hoàn tất đúng hạn, hãy theo dõi thêm thời điểm thành công gần nhất hoặc một SLO cho chu kỳ chạy.
+If you need schedule lag, compare actual start time against expected scheduled time or emit a dedicated business metric. If you need to verify timely completion, track the timestamp of the last successful run or an SLO around execution cadence.
 
-## Giám sát xử lý thông điệp
+## Monitoring Message Processing
 
-### JMS publish và process
+### JMS publish and process
 
-Spring Boot có thể instrument các JmsTemplate và phương thức @JmsListener có sẵn trong application context. Hai observation thường gặp là:
+Spring Boot can instrument `JmsTemplate` beans and `@JmsListener` methods in the application context. Two common observations are:
 
-- jms.message.publish: thời gian gửi message đến broker.
-- jms.message.process: thời gian ứng dụng xử lý message đã nhận.
+- `jms.message.publish`: time spent sending a message to the broker.
+- `jms.message.process`: time spent by the application processing a received message.
 
-Spring Framework cung cấp Jakarta JMS instrumentation khi dependency Micrometer Jakarta tương ứng có mặt và ObservationRegistry được cấu hình cho thành phần JMS. Trong Spring Boot, auto-configuration nối các integration được hỗ trợ cho JmsTemplate và listener.
+Spring Framework provides Jakarta JMS instrumentation when the corresponding Micrometer Jakarta dependency is present and `ObservationRegistry` is configured on JMS components. In Spring Boot, auto-configuration wires supported integrations for `JmsTemplate` and listeners.
 
-Hai phép đo này trả lời thời gian gửi và thời gian xử lý. Chúng không đo thời gian message nằm chờ trong broker trước khi được giao cho consumer. Muốn theo dõi backlog hoặc tuổi message, cần dùng số liệu broker hoặc metadata thời điểm enqueue.
+These two measurements answer send duration and processing duration. They do not measure how long a message sat in the broker waiting for delivery to a consumer. To monitor backlog or message age, rely on broker metrics or enqueue-timestamp metadata.
 
-### Kafka listener và KafkaTemplate
+### Kafka listener and KafkaTemplate
 
-Spring for Apache Kafka cung cấp Timer cho listener và thao tác gửi qua KafkaTemplate khi Micrometer được phát hiện trên classpath và application context có một MeterRegistry. Các timer thường có tên:
+Spring for Apache Kafka provides `Timer` metrics for listeners and `KafkaTemplate` sends when Micrometer is on the classpath and a `MeterRegistry` exists in the application context. Common timer names:
 
-| Meter | Ý nghĩa | Tag tiêu biểu |
+| Meter | Meaning | Typical Tags |
 |---|---|---|
-| spring.kafka.listener | Thời gian xử lý một lần gọi listener | name, result, exception |
-| spring.kafka.template | Thời gian gửi qua KafkaTemplate | name, result, exception |
+| `spring.kafka.listener` | Processing time of a single listener invocation | `name`, `result`, `exception` |
+| `spring.kafka.template` | Send duration via `KafkaTemplate` | `name`, `result`, `exception` |
 
-Với container chạy đồng thời, tag name của listener có thể được thêm hậu tố theo từng thread/container con. Điều này giúp xem phân bố thời gian theo consumer worker.
+With concurrent listener containers, the listener `name` tag may receive a suffix per consumer thread/child container. This lets you inspect timing distributions per consumer worker.
 
-Spring Kafka cũng có MicrometerConsumerListener và MicrometerProducerListener để quản lý KafkaClientMetrics khi producer/consumer được tạo hoặc đóng. Spring Boot tự đăng ký listener cho các factory được auto-configure. Với factory tự tạo, cần kiểm tra xem listener đã được nối hay chưa.
+Spring Kafka also provides `MicrometerConsumerListener` and `MicrometerProducerListener` to manage `KafkaClientMetrics` when producers/consumers are created or closed. Spring Boot auto-registers these listeners on auto-configured factories. For manually constructed factories, verify that the listeners are attached.
 
-Từ Spring Kafka 3.0, có thể bật Observation cho KafkaTemplate và listener container. Khi observationEnabled được bật, các Timer cũ do integration quản lý sẽ được thay bằng metrics do Observation quản lý. Không bật cả hai chỉ với mục đích tạo thêm một bộ Timer cho cùng thao tác.
+Since Spring Kafka 3.0, you can enable Observation on `KafkaTemplate` and listener containers. When `observationEnabled` is true, legacy integration-managed Timers are replaced by Observation-managed metrics. Do not enable both simply to emit two parallel sets of Timers for the same operation.
 
-Nếu listener xử lý batch, mặc định có thể chỉ tạo một observation cho cả batch. Nếu cần observation từng record, kiểm tra cấu hình recordObservationsInBatch của phiên bản Spring Kafka đang dùng. Không diễn giải một observation batch thành số lượng message riêng lẻ.
+If a listener handles batches, default behavior may emit a single observation for the entire batch. If you need per-record observations, check the `recordObservationsInBatch` setting in your Spring Kafka version. Do not interpret a batch observation count as an individual message count.
 
-### RabbitMQ và Spring Integration
+### RabbitMQ and Spring Integration
 
-Spring Boot tự instrument các RabbitMQ connection factory có sẵn với metric tên rabbitmq. Đây là số liệu của connection factory và client; không mặc định đồng nghĩa với thời gian xử lý nghiệp vụ của từng message.
+Spring Boot auto-instruments available RabbitMQ connection factories under the metric prefix `rabbitmq`. These reflect connection factory and client telemetry; they do not by default measure business processing time per message.
 
-Spring Integration cung cấp Micrometer support khi có MeterRegistry bean. Metrics được xuất dưới prefix spring.integration. Các channel, handler hoặc component cụ thể có thể có meter tùy cấu hình và loại integration.
+Spring Integration provides Micrometer support when a `MeterRegistry` bean is present. Metrics are exported under the `spring.integration` prefix. Specific channels, handlers, or components may expose meters depending on configuration and integration type.
 
-Khi cần latency của handler hoặc nghiệp vụ sau khi nhận message, hãy kiểm tra Observation support của integration đang dùng. Nếu thành phần không tự tạo observation, có thể instrument điểm xử lý bằng Observation hoặc Timer.
+When you need handler or business processing latency after message receipt, check Observation support for your integration. If a component does not emit observations automatically, instrument the handler boundary with an `Observation` or `Timer`.
 
-## Một số thư viện có built-in metrics
+## Libraries with Built-in Metrics
 
-Spring Boot và Micrometer có nhiều integration khác ngoài executor và messaging:
+Spring Boot and Micrometer include many integrations beyond executors and messaging:
 
-| Thành phần | Điều kiện hoặc cách bật | Nhóm metric |
+| Component | Condition or How to Enable | Metric Group |
 |---|---|---|
-| JVM | Spring Boot auto-configuration hoặc JVM binders | Memory, buffer pool, GC, thread, class loading |
-| DataSource | DataSource có metadata provider được hỗ trợ | Active, idle, min/max connections; Hikari có prefix riêng |
-| Hibernate | Có hibernate-micrometer và bật hibernate.generate_statistics | Thống kê Hibernate theo EntityManagerFactory |
-| Spring Data Repository | Spring Boot auto-configuration | Thời gian và trạng thái invocation |
-| MongoDB | MongoClient auto-configured | Command timer và connection pool gauges |
-| Kafka | Spring Kafka factory listeners hoặc auto-configuration | Producer/consumer client metrics và listener/template timers |
-| RabbitMQ | RabbitMQ connection factory được auto-configure | Connection/client metrics |
-| Spring Integration | Có MeterRegistry bean | Metrics của các integration component |
+| JVM | Spring Boot auto-configuration or JVM binders | Memory, buffer pools, GC, threads, class loading |
+| DataSource | `DataSource` with a supported metadata provider | Active, idle, min/max connections; Hikari has its own prefix |
+| Hibernate | `hibernate-micrometer` present and `hibernate.generate_statistics` enabled | Hibernate statistics per `EntityManagerFactory` |
+| Spring Data Repository | Spring Boot auto-configuration | Invocation duration and status |
+| MongoDB | Auto-configured `MongoClient` | Command timers and connection pool gauges |
+| Kafka | Spring Kafka factory listeners or auto-configuration | Producer/consumer client metrics and listener/template timers |
+| RabbitMQ | Auto-configured RabbitMQ connection factory | Connection/client metrics |
+| Spring Integration | `MeterRegistry` bean present | Integration component metrics |
 
-Ví dụ bật Hibernate statistics:
+Example enabling Hibernate statistics:
 
 ~~~yaml
 spring:
@@ -273,15 +273,15 @@ spring:
       "[hibernate.generate_statistics]": true
 ~~~
 
-Đồng thời cần có dependency org.hibernate.orm:hibernate-micrometer trong runtime classpath. Chỉ bật property mà thiếu integration dependency thì không đủ để tạo Hibernate metrics.
+You also need `org.hibernate.orm:hibernate-micrometer` on the runtime classpath. Enabling the property without the integration dependency is not enough to produce Hibernate metrics.
 
-Không phải mọi thư viện đều có binder. Nếu không có integration chính thức, hãy kiểm tra thư viện có listener, callback hoặc statistics API hay không. Khi cần, viết binder nhỏ đọc trạng thái nguồn hoặc tạo Observation tại ranh giới thao tác. Không dùng reflection hoặc truy cập nội bộ không ổn định chỉ để cố lấy metrics.
+Not every library ships with a binder. If no official integration exists, check whether the library exposes listeners, callbacks, or statistics APIs. When needed, write a small binder reading the source state or wrap operation boundaries in an `Observation`. Never use reflection or unstable internal APIs just to scrape metrics.
 
-## Cách kiểm tra metrics đã được đăng ký
+## How to Verify Registered Metrics
 
-### Dùng Actuator metrics endpoint
+### Using the Actuator metrics endpoint
 
-Spring Boot cung cấp endpoint chẩn đoán /actuator/metrics. Endpoint này không nhất thiết được expose qua HTTP mặc định; cần cấu hình exposure phù hợp:
+Spring Boot provides the `/actuator/metrics` diagnostic endpoint. This endpoint is not necessarily exposed over HTTP by default; configure exposure appropriately:
 
 ~~~yaml
 management:
@@ -291,13 +291,13 @@ management:
         include: health,metrics
 ~~~
 
-Liệt kê meter name:
+List meter names:
 
 ~~~http
 GET /actuator/metrics
 ~~~
 
-Đọc một meter và lọc theo tag:
+Inspect a meter and filter by tag:
 
 ~~~http
 GET /actuator/metrics/executor.active?tag=name:maintenanceScheduler
@@ -305,28 +305,28 @@ GET /actuator/metrics/tasks.scheduled.execution
 GET /actuator/metrics/jms.message.process
 ~~~
 
-Tên ở Actuator endpoint là tên meter Micrometer trước khi registry chuyển sang naming convention của backend. Ví dụ Prometheus có thể chuyển dấu chấm thành dấu gạch dưới. Hãy xem tên thực tế tại endpoint export hoặc backend.
+Names at the Actuator endpoint are Micrometer meter names before the registry translates them to backend naming conventions. For example, Prometheus converts dots to underscores. Always check actual names at the export endpoint or backend.
 
-### Diễn giải cùng lúc pool, task và message
+### Interpreting pool, task, and message metrics together
 
-Một dashboard vận hành nên đặt các nhóm metric cạnh nhau:
+An operational dashboard should place these metric groups side by side:
 
-| Quan sát | Cách diễn giải |
+| Observation | Interpretation |
 |---|---|
-| executor.active gần pool.max, executor.queued tăng | Pool có thể thiếu năng lực xử lý |
-| executor.idle tăng | Tác vụ chờ lâu trước khi được chạy |
-| tasks.scheduled.execution tăng | Bản thân job định kỳ chạy lâu hơn |
-| outcome=ERROR tăng | Job định kỳ thường xuyên thất bại |
-| spring.kafka.listener duration tăng | Listener xử lý chậm hơn |
-| Kafka consumer lag tăng | Message tích lũy chưa được xử lý kịp |
-| jms.message.process duration tăng | Thời gian xử lý message trong ứng dụng tăng |
-| RabbitMQ queue depth tăng | Broker đang giữ nhiều message chờ |
+| `executor.active` near `pool.max`, `executor.queued` climbing | Pool may lack processing capacity |
+| `executor.idle` rising | Tasks wait longer in queue before running |
+| `tasks.scheduled.execution` rising | The scheduled job itself is running slower |
+| `outcome=ERROR` rising | Scheduled jobs are failing frequently |
+| `spring.kafka.listener` duration rising | Consumer listener processing has slowed down |
+| Kafka consumer lag growing | Messages are accumulating faster than they are consumed |
+| `jms.message.process` duration rising | In-app message processing duration is increasing |
+| RabbitMQ queue depth rising | Broker is holding more unconsumed messages |
 
-Một Timer xử lý message có thể tăng trong khi queue depth vẫn thấp; ngược lại, listener có thể xử lý nhanh nhưng consumer không đủ số worker để theo kịp tốc độ đến. Hãy kết hợp metric từ ứng dụng với metric của broker.
+A message-processing `Timer` can rise even while queue depth stays low; conversely, listeners can run fast while too few consumer workers cause lag to grow. Combine application-side metrics with broker metrics.
 
-## Kiểm thử binder executor
+## Testing Executor Binders
 
-SimpleMeterRegistry phù hợp để xác minh meter do ExecutorServiceMetrics đăng ký:
+`SimpleMeterRegistry` is well suited for verifying meters registered by `ExecutorServiceMetrics`:
 
 ~~~java
 import io.micrometer.core.instrument.Tag;
@@ -371,76 +371,76 @@ class ExecutorMetricsTest {
 }
 ~~~
 
-Test này xác minh wrapper đo một lần thực thi. Trong integration test, hãy xác minh meter được gỡ khi executor shutdown và không còn task nào tiếp tục ghi qua executor gốc.
+This test verifies that the wrapper times a single execution. In integration tests, verify that meters are removed upon executor shutdown and that no tasks bypass the wrapper by submitting directly to the underlying executor.
 
-### Kiểm thử message integration
+### Testing message integrations
 
-SimpleMeterRegistry không thay thế được kiểm thử với broker thật. Với JMS hoặc Kafka, nên có integration test xác nhận:
+`SimpleMeterRegistry` cannot replace testing against a real broker. For JMS or Kafka, write integration tests that verify:
 
-1. Publish một message thử nghiệm.
-2. Listener nhận và xử lý message.
-3. Timer hoặc Observation tương ứng tăng count.
-4. Nhánh xử lý lỗi được phản ánh trong outcome/result.
-5. Các tag giữ cardinality thấp.
-6. Đóng producer, consumer hoặc listener container không để lại meter động ngoài vòng đời mong muốn.
+1. Publishing a test message.
+2. Listener receiving and processing the message.
+3. The corresponding `Timer` or `Observation` increments its count.
+4. Error paths are reflected in `outcome`/`result`.
+5. Tags maintain low cardinality.
+6. Closing producers, consumers, or listener containers does not leak dynamic meters beyond their intended lifecycle.
 
-Nếu dùng batch listener, xác nhận count phản ánh một batch hay từng record theo cấu hình. Không giả định hai chế độ có cùng semantics.
+If using batch listeners, confirm whether counts reflect batches or individual records per configuration. Do not assume both modes share identical semantics.
 
-## Kiểm soát tag và cardinality
+## Controlling Tags and Cardinality
 
-Built-in integration thường cung cấp tag mặc định có ý nghĩa như executor bean name, listener name, result hoặc exception class. Khi bổ sung tag, hãy giữ tập giá trị hữu hạn.
+Built-in integrations generally provide sensible default tags such as executor bean name, listener name, result, or exception class. When adding custom tags, keep value sets finite.
 
-Không dùng các giá trị sau làm metric tag:
+Do not use the following as metric tags:
 
-- Message ID hoặc correlation ID duy nhất.
-- User ID, email hoặc customer ID.
-- Nội dung message hoặc payload.
-- Raw exception message.
-- URL đầy đủ chứa query string hoặc dữ liệu cá nhân.
+- Unique message IDs or correlation IDs.
+- User IDs, emails, or customer IDs.
+- Message contents or payloads.
+- Raw exception messages.
+- Full URLs containing query strings or personal data.
 
-Nếu cần truy vết một message riêng, dùng trace/log correlation. Metrics nên dùng destination, listener, operation, result hoặc nhóm lỗi có số lượng hữu hạn.
+When tracing an individual message, use trace/log correlation. Metrics should stick to bounded dimensions like destination, listener, operation, result, or error category.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-**Nhầm pool metrics với business metrics.** executor.active và executor.queued mô tả pool; chúng không xác nhận job hoàn tất đúng hạn.
+**Confusing pool metrics with business metrics.** `executor.active` and `executor.queued` describe the pool; they do not confirm a job finished on schedule.
 
-**Cho rằng mọi @Scheduled đều tự có Observation.** Cần Spring Framework hỗ trợ và ObservationRegistry được gắn vào ScheduledTaskRegistrar.
+**Assuming every `@Scheduled` method automatically emits observations.** Requires Spring Framework support and attaching `ObservationRegistry` to `ScheduledTaskRegistrar`.
 
-**Dùng binder nhưng kỳ vọng có task Timer.** ExecutorServiceMetrics.bindTo() đăng ký số liệu pool; dùng monitor() để bọc executor và đo thời gian task.
+**Using the binder and expecting task Timers.** `ExecutorServiceMetrics.bindTo()` registers pool gauges/counters; use `monitor()` to wrap the executor and time tasks.
 
-**Đo message processing như queue wait.** Timer của listener đo thời gian xử lý trong ứng dụng, không phải thời gian message nằm trong broker.
+**Treating message processing time as queue wait time.** Listener Timers measure in-application processing time, not time spent sitting in the broker.
 
-**Bật Observation và Timer legacy cùng lúc.** Một số integration thay Timer bằng Observation khi bật observationEnabled. Kiểm tra semantics trước khi cộng hoặc so sánh count.
+**Enabling Observation and legacy Timers simultaneously.** Some integrations replace legacy Timers with Observation metrics when `observationEnabled` is set. Verify semantics before summing or comparing counts.
 
-**Tự đăng ký meter trùng với auto-configuration.** Spring Boot có thể đã instrument executor, Kafka factory hoặc DataSource. Kiểm tra registry trước khi thêm binder thủ công.
+**Manually registering meters already handled by auto-configuration.** Spring Boot may already instrument your executor, Kafka factory, or `DataSource`. Inspect the registry before adding manual binders.
 
-**Kỳ vọng mọi thư viện đều có binder.** Built-in metrics phụ thuộc loại thư viện, dependency, phiên bản và cách tạo bean. Với integration không được hỗ trợ, cần instrument thủ công.
+**Expecting every library to have a binder.** Built-in metrics depend on library type, dependencies, versions, and bean wiring. Unsupported integrations require manual instrumentation.
 
-**Đưa message ID vào tag.** Mỗi message tạo một series mới, làm cardinality tăng rất nhanh.
+**Putting message IDs into tags.** Every message generates a new time series, rapidly exploding cardinality.
 
-## Checklist triển khai
+## Deployment Checklist
 
-1. Xác định đang cần pool health, task execution, message processing hay client/library metrics.
-2. Kiểm tra loại executor hoặc thư viện có nằm trong phạm vi hỗ trợ không.
-3. Ưu tiên Spring Boot auto-configuration nếu bean đã được hỗ trợ.
-4. Dùng ExecutorServiceMetrics.bindTo() cho pool metrics hoặc monitor() khi cần task timers.
-5. Với @Scheduled, gắn ObservationRegistry vào ScheduledTaskRegistrar và kiểm tra Spring Framework version.
-6. Với JMS/Kafka, xác minh integration, observationEnabled và listener/template factory.
-7. Phân biệt processing duration, queue wait, queue depth và consumer lag.
-8. Không bind thủ công lần thứ hai nếu auto-configuration đã tạo cùng meter.
-9. Giữ tag có cardinality thấp và không chứa định danh từng message.
-10. Kiểm tra /actuator/metrics và endpoint export của backend.
-11. Viết unit test cho binder và integration test cho broker khi cần.
-12. Xác minh vòng đời executor, listener và client để tránh meter tồn tại ngoài tài nguyên.
+1. Determine whether you need pool health, task execution, message processing, or client/library metrics.
+2. Check whether the executor type or library falls within supported scope.
+3. Prefer Spring Boot auto-configuration when beans are already supported.
+4. Use `ExecutorServiceMetrics.bindTo()` for pool metrics or `monitor()` when task timers are needed.
+5. For `@Scheduled`, attach `ObservationRegistry` to `ScheduledTaskRegistrar` and verify Spring Framework version.
+6. For JMS/Kafka, verify integration dependencies, `observationEnabled`, and listener/template factories.
+7. Distinguish processing duration, queue wait, queue depth, and consumer lag.
+8. Never bind manually a second time if auto-configuration already creates the same meters.
+9. Keep tags low-cardinality and free of per-message identifiers.
+10. Inspect `/actuator/metrics` and the backend export endpoint.
+11. Write unit tests for binders and integration tests with brokers when needed.
+12. Verify executor, listener, and client lifecycles so meters do not outlive their underlying resources.
 
-## Kết luận
+## Conclusion
 
-Built-in metrics giúp quan sát executor, scheduler, message integration và thư viện mà không phải tự đo mọi thao tác. ExecutorServiceMetrics cho biết trạng thái pool và có thể bọc executor để đo thời gian task; Spring Observation đo từng lần chạy @Scheduled; JMS và Kafka có integration cho publish/process; Spring Boot còn tự nối một số binder và client metrics khi dependency cùng loại bean được hỗ trợ. Hãy kiểm tra điều kiện auto-configuration, phân biệt thời gian xử lý với backlog, giữ tag có cardinality thấp và kiểm thử vòng đời của thành phần được instrument.
+Built-in metrics provide visibility into executors, schedulers, messaging integrations, and libraries without instrumenting every operation manually. `ExecutorServiceMetrics` exposes pool state and can wrap executors to time tasks; Spring Observation times individual `@Scheduled` runs; JMS and Kafka integrations track publish/process flows; and Spring Boot auto-wires binders and client metrics when dependencies and supported bean types are present. Always check auto-configuration conditions, distinguish processing duration from backlog, keep tags low-cardinality, and test the lifecycle of instrumented components.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer - JVM and Executor Metrics](https://docs.micrometer.io/micrometer/reference/reference/jvm.html): JVM binders, ExecutorServiceMetrics, monitor và các meter của executor.
-- [Spring Boot - Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): task execution, JMS, DataSource, Hibernate, RabbitMQ, Kafka, Spring Integration và các auto-configured metrics.
-- [Spring Framework - Observability Support](https://docs.spring.io/spring-framework/reference/integration/observability.html): Observation, tác vụ @Scheduled và JMS publish/process.
-- [Spring for Apache Kafka - Monitoring](https://docs.spring.io/spring-kafka/reference/kafka/micrometer.html): listener/template timers, native Kafka client metrics và Observation.
-- [Spring Framework 6.1 Release Notes](https://github.com/spring-projects/spring-framework/wiki/Spring-Framework-6.1-Release-Notes): phiên bản giới thiệu Observation instrumentation cho @Scheduled.
+- [Micrometer - JVM and Executor Metrics](https://docs.micrometer.io/micrometer/reference/reference/jvm.html): JVM binders, `ExecutorServiceMetrics`, `monitor`, and executor meters.
+- [Spring Boot - Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): task execution, JMS, DataSource, Hibernate, RabbitMQ, Kafka, Spring Integration, and auto-configured metrics.
+- [Spring Framework - Observability Support](https://docs.spring.io/spring-framework/reference/integration/observability.html): `Observation`, `@Scheduled` tasks, and JMS publish/process.
+- [Spring for Apache Kafka - Monitoring](https://docs.spring.io/spring-kafka/reference/kafka/micrometer.html): listener/template timers, native Kafka client metrics, and Observation.
+- [Spring Framework 6.1 Release Notes](https://github.com/spring-projects/spring-framework/wiki/Spring-Framework-6.1-Release-Notes): release introducing Observation instrumentation for `@Scheduled`.

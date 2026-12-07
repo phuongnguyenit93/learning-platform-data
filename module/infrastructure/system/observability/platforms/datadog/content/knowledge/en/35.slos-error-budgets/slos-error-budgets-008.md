@@ -1,469 +1,469 @@
-# Burn-rate alert với nhiều cửa sổ đánh giá
+# Multi-Window Burn-Rate Alerts
 
-SLO có thể vẫn đạt mục tiêu trong 30 ngày trong khi một sự cố mới đang làm người dùng gặp lỗi liên tục. Ngược lại, SLO có thể chưa phục hồi sau một sự cố cũ dù hệ thống hiện đã hoạt động bình thường. Chỉ nhìn trạng thái SLO của cả cửa sổ chưa đủ để quyết định có cần đánh thức người trực lúc này hay không.
+An SLO can still meet its 30-day objective while a new incident is causing continuous user errors. Conversely, an SLO may not yet have recovered from a past incident even though the system is currently working normally. Looking solely at full-window SLO status is insufficient to decide whether to wake an on-call engineer right now.
 
-Burn-rate alert đánh giá mức không tốt gần đây so với tỷ lệ không tốt mà mục tiêu SLO cho phép. Dùng một cửa sổ dài cùng một cửa sổ ngắn giúp xác định cả mức nghiêm trọng và việc sự cố còn tiếp diễn. Datadog hỗ trợ cách đánh giá này trong SLO burn-rate alert. [Burn Rate Alerts](https://docs.datadoghq.com/service_level_objectives/burn_rate/)
+Burn-rate alerts evaluate recent bad levels relative to the bad ratio permitted by the SLO target. Pairing a long window with a short window identifies both severity and whether the incident is still ongoing. Datadog supports this evaluation in SLO burn-rate alerts. [Burn Rate Alerts](https://docs.datadoghq.com/service_level_objectives/burn_rate/)
 
-Bài này tập trung vào cách hiểu, tính và cấu hình điều kiện nhiều cửa sổ trong Datadog. Những ngưỡng, số liệu và tên dịch vụ trong ví dụ dùng để học cách thiết kế; cần điều chỉnh theo SLI, lưu lượng và khả năng phản ứng của hệ thống thực tế.
+This lesson focuses on understanding, calculating, and configuring multi-window conditions in Datadog. Thresholds, numbers, and service names in examples serve to teach design; adjust them to fit the SLI, traffic, and response capability of real systems.
 
-## 1. Burn rate là một hệ số so với tỷ lệ không tốt được phép
+## 1. Burn Rate Is a Multiplier Relative to Allowed Bad Ratio
 
-Gọi S là mục tiêu SLO dưới dạng số từ 0 đến 1. Với SLO 99,9%, S bằng 0,999 và tỷ lệ không tốt được phép là:
+Let S be the SLO target as a number from 0 to 1. With a 99.9% SLO, S equals 0.999 and the allowed bad ratio is:
 
 ```text
-b = 1 - S = 0,001 = 0,1%
+b = 1 - S = 0.001 = 0.1%
 ```
 
-Trong một cửa sổ đánh giá w, gọi e(w) là tỷ lệ không tốt quan sát được. Burn rate của cửa sổ đó là:
+In an evaluation window w, let e(w) be the observed bad ratio. That window's burn rate is:
 
 ```text
 BR(w) = e(w) / b
 ```
 
-Với SLI theo request:
+For a request-based SLI:
 
 ```text
-e(w) = số request không tốt trong w / tổng request đủ điều kiện trong w
+e(w) = bad requests in w / eligible total requests in w
 ```
 
-Với SLI theo thời gian, tử và mẫu mang đơn vị thời gian theo định nghĩa của SLO, chẳng hạn thời gian không tốt chia tổng thời gian được tính. Không lấy tỷ lệ lỗi request của một nguồn khác để tự thay thế burn rate của SLO theo thời gian.
+For a time-based SLI, numerator and denominator carry time units per the SLO definition, such as bad time divided by total counted time. Do not take a request error ratio from another source to substitute for a time-based SLO's burn rate.
 
-Burn rate không có đơn vị. Datadog giải thích nó như tỷ số giữa error rate quan sát được và error budget dưới dạng tỷ lệ; việc nói đến “số request ngân sách” hoặc “số phút ngân sách” cần thêm mẫu số tương ứng. [Burn rate is a better error rate](https://www.datadoghq.com/blog/burn-rate-is-better-error-rate/)
+Burn rate is dimensionless. Datadog explains it as the ratio between the observed error rate and the error budget as a rate; speaking of "budget requests" or "budget minutes" requires the corresponding denominator. [Burn rate is a better error rate](https://www.datadoghq.com/blog/burn-rate-is-better-error-rate/)
 
-Với cùng mục tiêu 99,9%:
+With the same 99.9% target:
 
-| Tỷ lệ không tốt trong cửa sổ | Burn rate | Cách đọc |
+| Bad Ratio in Window | Burn Rate | Interpretation |
 |---|---:|---|
-| 0% | 0 | Không quan sát thấy phần không tốt trong dữ liệu được tính |
-| 0,05% | 0,5 | Bằng một nửa tỷ lệ không tốt được phép |
-| 0,1% | 1 | Bằng tỷ lệ không tốt được phép |
-| 0,6% | 6 | Gấp sáu lần tỷ lệ không tốt được phép |
-| 1,44% | 14,4 | Gấp 14,4 lần tỷ lệ không tốt được phép |
-| 100% | 1.000 | Toàn bộ quần thể được tính đều không tốt |
+| 0% | 0 | No bad portion observed in counted data |
+| 0.05% | 0.5 | Half the allowed bad ratio |
+| 0.1% | 1 | Equal to the allowed bad ratio |
+| 0.6% | 6 | Six times the allowed bad ratio |
+| 1.44% | 14.4 | 14.4 times the allowed bad ratio |
+| 100% | 1,000 | Entire counted population is bad |
 
-Burn rate 14,4 không có nghĩa là 14,4% request lỗi. Với mục tiêu 99,9%, nó tương ứng 1,44% không tốt. Cũng không có nghĩa là đã sử dụng đúng 14,4% ngân sách toàn kỳ.
+A burn rate of 14.4 does not mean 14.4% of requests failed. Under a 99.9% target, it corresponds to 1.44% bad. Nor does it mean exactly 14.4% of the period budget has been spent.
 
-### Burn rate hiện tại và ngân sách còn lại trả lời hai câu khác nhau
+### Current Burn Rate and Remaining Budget Answer Two Different Questions
 
-- Burn rate hỏi: mức không tốt trong cửa sổ gần đây cao gấp bao nhiêu so với mức được phép?
-- Ngân sách còn lại hỏi: trên toàn cửa sổ SLO đang xét, đã sử dụng bao nhiêu phần ngân sách?
+- Burn rate asks: how many times higher than the allowed rate is the bad level in the recent window?
+- Remaining budget asks: across the full SLO window under review, how much of the budget has been consumed?
 
-Sự cố mới có thể tạo burn rate cao trong khi ngân sách còn nhiều. Sau khi khắc phục, burn rate gần đây có thể giảm về thấp nhưng ngân sách còn lại vẫn âm vì sự cố cũ chưa rời khỏi cửa sổ SLO.
+A new incident can create a high burn rate while plenty of budget remains. After mitigation, recent burn rate can drop low while remaining budget stays negative because the past incident has not aged out of the SLO window.
 
-Error-budget alert của Datadog đánh giá phần trăm ngân sách đã tiêu thụ; burn-rate alert đánh giá tốc độ tương đối gần đây. Có thể dùng cả hai cho các quyết định khác nhau. [Error Budget Alerts](https://docs.datadoghq.com/service_level_objectives/error_budget/)
+Datadog error-budget alerts evaluate the percentage of budget consumed; burn-rate alerts evaluate recent relative speed. Both can be used for different decisions. [Error Budget Alerts](https://docs.datadoghq.com/service_level_objectives/error_budget/)
 
-## 2. Hai cửa sổ của một điều kiện phải kết hợp bằng AND
+## 2. Two Windows of One Condition Must Combine with AND
 
-Với một ngưỡng R, cách diễn đạt khái niệm là:
+Given a threshold R, the conceptual expression is:
 
 ```text
-Cảnh báo khi:
-    BR(cửa sổ dài) vượt R
-    VÀ
-    BR(cửa sổ ngắn) vượt R
+Alert when:
+    BR(long window) exceeds R
+    AND
+    BR(short window) exceeds R
 ```
 
-Cửa sổ dài tích lũy đủ bằng chứng để một đỉnh rất ngắn không tự chi phối quyết định. Cửa sổ ngắn kiểm tra mức không tốt gần đây còn cao hay không. Khi hệ thống phục hồi, phần dữ liệu mới tốt có thể kéo cửa sổ ngắn xuống trước khi toàn bộ lỗi cũ rời khỏi cửa sổ dài.
+The long window accumulates enough evidence so a very brief spike does not dominate decisions on its own. The short window verifies whether recent bad behavior remains elevated. When the system recovers, new good data pulls the short window down before old errors leave the long window.
 
-Cách phối hợp hai cửa sổ giúp cải thiện thời gian kết thúc cảnh báo so với chỉ nhìn cửa sổ dài. Đổi tên một error-rate alert thành burn-rate alert mà vẫn giữ nguyên một cửa sổ không tự tạo ra lợi ích này. [Burn rate is a better error rate](https://www.datadoghq.com/blog/burn-rate-is-better-error-rate/)
+Combining two windows improves alert reset time compared to watching only the long window. Renaming an error-rate alert to burn-rate alert while keeping a single window does not deliver this benefit. [Burn rate is a better error rate](https://www.datadoghq.com/blog/burn-rate-is-better-error-rate/)
 
-Giả sử ngưỡng R là 14,4:
+Suppose threshold R is 14.4:
 
-| Burn rate dài | Burn rate ngắn | Điều kiện cặp cửa sổ | Ý nghĩa có thể gặp |
+| Long Burn Rate | Short Burn Rate | Window-Pair Condition | Possible Meaning |
 |---:|---:|---|---|
-| 20 | 25 | Đạt điều kiện cảnh báo | Suy giảm đủ lớn và còn diễn ra gần đây |
-| 20 | 2 | Không đạt AND | Lỗi cũ còn trong cửa sổ dài, hiện đã giảm |
-| 2 | 40 | Không đạt AND | Đỉnh gần đây chưa đủ bằng chứng ở cửa sổ dài |
-| 2 | 2 | Không đạt AND | Cả hai đều dưới ngưỡng |
+| 20 | 25 | Alert condition met | Significant degradation still occurring recently |
+| 20 | 2 | AND not met | Old errors linger in long window, now subsided |
+| 2 | 40 | AND not met | Recent spike lacks sufficient evidence in long window |
+| 2 | 2 | AND not met | Both below threshold |
 
-Bảng chỉ mô tả điều kiện số học. Trạng thái thông báo thực tế còn chịu ảnh hưởng của dữ liệu sẵn có, chu kỳ đánh giá và cấu hình monitor.
+The table describes arithmetic conditions only. Actual notification status is also influenced by data availability, evaluation cadence, and monitor configuration.
 
-Nếu dùng OR trong cùng một cặp, chỉ cần một cửa sổ cao là cảnh báo. Đỉnh ngắn sẽ lọt qua cửa sổ ngắn; lỗi đã kết thúc vẫn giữ điều kiện ở cửa sổ dài. Như vậy sẽ mất cả hai tác dụng phối hợp vừa nêu.
+Using OR within one pair triggers an alert when either window is high. Brief spikes slip through the short window; ended incidents keep triggering through the long window. That loses both benefits of pairing.
 
-### Cửa sổ đánh giá không phải thời gian chờ cố định
+### Evaluation Windows Are Not Fixed Wait Times
 
-“Cửa sổ dài một giờ” nghĩa là tính trên dữ liệu của một giờ gần nhất, không có nghĩa luôn chờ sự cố kéo dài đủ một giờ mới đánh giá. Sự cố càng nặng càng có thể kéo tỷ lệ trung bình của cửa sổ dài qua ngưỡng sớm hơn.
+"One-hour long window" means computing over the past hour of data, not always waiting a full hour into an incident before evaluating. The more severe the incident, the sooner it pulls the long window's average ratio past the threshold.
 
-Cũng không đồng nghĩa với “điều kiện phải đúng liên tục trong một giờ”. Cơ chế yêu cầu một ngưỡng được giữ liên tục trong một duration khác với cơ chế so sánh tỷ lệ trên hai cửa sổ. Google SRE phân tích cách nhiều cửa sổ phối hợp để nhận diện tiêu thụ ngân sách còn đang xảy ra, thay vì chỉ tăng thời gian chờ của một cảnh báo. [Alerting on SLOs](https://sre.google/workbook/alerting-on-slos/)
+Nor does it mean "the condition must hold continuously for one hour." Requiring a threshold to hold continuously for a duration differs from comparing ratios across two windows. Google SRE analyzes how multiple windows combine to detect ongoing budget consumption rather than merely adding delay to an alert. [Alerting on SLOs](https://sre.google/workbook/alerting-on-slos/)
 
-## 3. Nhiều cặp cửa sổ để bắt cả suy giảm nhanh và chậm
+## 3. Multiple Window Pairs to Catch Both Fast and Slow Degradation
 
-Một cặp dùng ngưỡng cao và cửa sổ ngắn phù hợp để nhận ra mức suy giảm nghiêm trọng. Tuy nhiên, nếu mức không tốt luôn nằm dưới ngưỡng cao đó, nó vẫn có thể kéo dài đủ lâu để tiêu thụ nhiều ngân sách mà cặp này không kích hoạt.
+A pair with a high threshold and short windows detects severe degradation well. However, if bad levels stay just below that high threshold, they can persist long enough to burn significant budget without triggering that pair.
 
-Có thể thiết kế thêm các cặp có ngưỡng thấp hơn và cửa sổ dài hơn:
+Additional pairs with lower thresholds and longer windows can be designed:
 
 ```text
-Nhánh nhanh = dài 1 giờ và ngắn 5 phút đều vượt R_nhanh
-Nhánh vừa  = dài 6 giờ và ngắn 30 phút đều vượt R_vừa
-Nhánh chậm = dài 24 giờ và ngắn 2 giờ đều vượt R_chậm
+Fast branch   = 1-hour long and 5-minute short both exceed R_fast
+Medium branch = 6-hour long and 30-minute short both exceed R_medium
+Slow branch   = 24-hour long and 2-hour short both exceed R_slow
 
-Cần phản ứng nếu nhánh nhanh HOẶC nhánh vừa HOẶC nhánh chậm đạt điều kiện.
+Respond if fast branch OR medium branch OR slow branch meets its condition.
 ```
 
-**AND nằm bên trong từng cặp; OR nằm giữa những nhánh cần phát hiện độc lập.** Không đòi cả ba nhánh cùng đạt, vì như vậy nhánh chậm sẽ trì hoãn phản ứng với một sự cố nặng mới bắt đầu.
+**AND sits inside each pair; OR sits between branches that need independent detection.** Do not require all three branches to fire together, as the slow branch would delay response to a severe newly started incident.
 
 ```mermaid
 flowchart LR
-    A[BR 1h cao] --> C[AND nhánh nhanh]
-    B[BR 5m cao] --> C
-    D[BR 6h cao] --> F[AND nhánh vừa]
-    E[BR 30m cao] --> F
-    G[BR 24h cao] --> I[AND nhánh chậm]
-    H[BR 2h cao] --> I
-    C --> J[Ít nhất một nhánh đạt]
+    A[BR 1h high] --> C[AND fast branch]
+    B[BR 5m high] --> C
+    D[BR 6h high] --> F[AND medium branch]
+    E[BR 30m high] --> F
+    G[BR 24h high] --> I[AND slow branch]
+    H[BR 2h high] --> I
+    C --> J[At least one branch met]
     F --> J
     I --> J
-    J --> K[Định tuyến theo mức cần phản ứng]
+    J --> K[Route by required response level]
 ```
 
-Google SRE trình bày cách dùng nhiều burn rate và ghép cửa sổ dài/ngắn để cân bằng phát hiện, độ chính xác và thời gian kết thúc cảnh báo. Tỷ lệ cửa sổ ngắn bằng 1/12 cửa sổ dài là một điểm xuất phát, không phải định luật cho mọi dịch vụ. [Alerting on SLOs](https://sre.google/workbook/alerting-on-slos/)
+Google SRE presents using multiple burn rates and pairing long/short windows to balance detection speed, precision, and alert reset time. A short window equal to 1/12 of the long window is a starting point, not a rigid law for every service. [Alerting on SLOs](https://sre.google/workbook/alerting-on-slos/)
 
-### Chọn ngưỡng từ phần ngân sách lý thuyết cần phát hiện
+### Choosing Thresholds from the Theoretical Budget Share to Detect
 
-Gọi W là độ dài cửa sổ mục tiêu SLO, L là cửa sổ dài của alert, R là ngưỡng burn rate. Một quan hệ hữu ích để thiết kế là:
+Let W be the SLO target window length, L the alert's long window, and R the burn-rate threshold. A helpful design relationship is:
 
 ```text
-F_lý_thuyết = R × L / W
-R = F_lý_thuyết × W / L
+F_theoretical = R × L / W
+R = F_theoretical × W / L
 ```
 
-F là phần ngân sách, dùng số thập phân: 2% tương ứng 0,02. L và W phải dùng cùng đơn vị. Với cửa sổ mục tiêu 30 ngày, W bằng 720 giờ:
+F is the budget fraction in decimal: 2% corresponds to 0.02. L and W must use the same unit. For a 30-day target window, W equals 720 hours:
 
-| Nhánh minh họa | Cửa sổ dài | Cửa sổ ngắn | Phần ngân sách lý thuyết muốn phát hiện | Burn rate suy ra |
+| Illustrative Branch | Long Window | Short Window | Theoretical Budget Share to Detect | Derived Burn Rate |
 |---|---|---|---:|---:|
-| Nhanh | 1 giờ | 5 phút | 2% | `0,02 × 720 / 1 = 14,4` |
-| Vừa | 6 giờ | 30 phút | 5% | `0,05 × 720 / 6 = 6` |
-| Chậm | 24 giờ | 2 giờ | 10% | `0,10 × 720 / 24 = 3` |
+| Fast | 1 hour | 5 minutes | 2% | `0.02 × 720 / 1 = 14.4` |
+| Medium | 6 hours | 30 minutes | 5% | `0.05 × 720 / 6 = 6` |
+| Slow | 24 hours | 2 hours | 10% | `0.10 × 720 / 24 = 3` |
 
-Các cặp 30 ngày này cũng xuất hiện trong ví dụ cấu hình burn rate của Datadog. [Burn Rate Alerts](https://docs.datadoghq.com/service_level_objectives/burn_rate/)
+These 30-day pairs also appear in Datadog's burn-rate configuration examples. [Burn Rate Alerts](https://docs.datadoghq.com/service_level_objectives/burn_rate/)
 
-Bảng giúp giải thích ý nghĩa của ngưỡng. Nó chưa quyết định nhánh nào phải gọi người trực, nhánh nào tạo công việc xử lý trong giờ làm việc. Quyết định đó còn phụ thuộc hậu quả người dùng, thời gian khắc phục và khả năng phản ứng của team.
+The table explains what thresholds mean. It does not by itself decide which branch pages on-call versus creating business-hours follow-up work. That decision also depends on user consequences, remediation time, and team response capacity.
 
-### Thay cửa sổ mục tiêu phải tính lại ngưỡng
+### Changing the Target Window Requires Recalculating Thresholds
 
-Nếu vẫn muốn phát hiện 2% ngân sách lý thuyết trong một giờ nhưng chuyển từ SLO 30 ngày sang 7 ngày:
-
-```text
-R = 0,02 × (7 × 24) / 1 = 3,36
-```
-
-Giữ nguyên ngưỡng 14,4 ở SLO 7 ngày tương ứng:
+If you still want to detect 2% of theoretical budget in one hour while switching from a 30-day SLO to a 7-day SLO:
 
 ```text
-F_lý_thuyết = 14,4 × 1 / 168 ≈ 8,57%
+R = 0.02 × (7 × 24) / 1 = 3.36
 ```
 
-Do đó, sao chép nguyên bộ ngưỡng từ một cửa sổ mục tiêu khác sẽ thay đổi mức ngân sách mà team định phát hiện. Cũng cần kiểm tra SLO có nhiều target: alert đang dựa vào target 7, 30 hay 90 ngày phải được thể hiện rõ trong cấu hình và mô tả.
+Keeping the 14.4 threshold on a 7-day SLO corresponds to:
 
-### Kiểm tra ngưỡng có thể đạt được không
+```text
+F_theoretical = 14.4 × 1 / 168 ≈ 8.57%
+```
 
-Vì tỷ lệ không tốt không vượt 100%, burn rate lớn nhất theo phép tính là:
+Therefore, copying a threshold set verbatim from another target window changes the budget share the team intends to detect. Also check SLOs with multiple targets: which 7-, 30-, or 90-day target the alert relies on must be clear in configuration and description.
+
+### Checking Whether Thresholds Are Achievable
+
+Because the bad ratio cannot exceed 100%, the highest possible burn rate by calculation is:
 
 ```text
 BR_max = 1 / (1 - S)
 ```
 
-| Mục tiêu SLO | Burn rate tối đa theo phép tính |
+| SLO Target | Maximum Burn Rate by Calculation |
 |---|---:|
-| 99,9% | 1.000 |
+| 99.9% | 1,000 |
 | 99% | 100 |
 | 95% | 20 |
 | 90% | 10 |
 
-Với mục tiêu 90%, ngưỡng 14,4 không thể đạt ngay cả khi mọi kết quả đều không tốt. Một bộ ngưỡng hợp lý ở dịch vụ có mục tiêu cao có thể trở thành điều kiện không khả thi ở dịch vụ khác. Mục tiêu 100% cũng không phù hợp với phép tính burn rate vì mẫu số bằng zero; Datadog yêu cầu target dưới 100% để dùng lợi ích của error budget và SLO alert. [Service Level Objectives](https://docs.datadoghq.com/service_level_objectives/)
+With a 90% target, a threshold of 14.4 is unreachable even if every outcome is bad. Thresholds sensible for a high-target service become impossible conditions on another service. A 100% target is likewise incompatible with burn-rate math because the denominator is zero; Datadog requires targets below 100% to benefit from error budgets and SLO alerts. [Service Level Objectives](https://docs.datadoghq.com/service_level_objectives/)
 
-## 4. Ví dụ tính đủ hai cửa sổ
+## 4. Full Two-Window Calculation Example
 
-Giả sử SLO availability của API production có mục tiêu 99,9% trong 30 ngày. Bad event là request không đạt theo hợp đồng SLI; tổng request gồm đúng quần thể đủ điều kiện, cùng môi trường và dịch vụ.
+Suppose a production API availability SLO has a 99.9% target over 30 days. Bad events are requests failing the SLI contract; total requests cover the exact eligible population, same environment and service.
 
-Dữ liệu tại một thời điểm đánh giá:
+Data at one evaluation point:
 
-| Phạm vi | Tổng request | Request không tốt | Tỷ lệ không tốt | Burn rate |
+| Scope | Total Requests | Bad Requests | Bad Ratio | Burn Rate |
 |---|---:|---:|---:|---:|
-| 1 giờ gần nhất | 100.000 | 2.000 | 2% | 20 |
-| 5 phút gần nhất | 10.000 | 250 | 2,5% | 25 |
+| Past 1 hour | 100,000 | 2,000 | 2% | 20 |
+| Past 5 minutes | 10,000 | 250 | 2.5% | 25 |
 
-Tính riêng từng cửa sổ:
-
-```text
-b = 1 - 0,999 = 0,001
-BR_1h = (2.000 / 100.000) / 0,001 = 20
-BR_5m = (250 / 10.000) / 0,001 = 25
-
-Với R = 14,4:
-    20 > 14,4 VÀ 25 > 14,4
-    → cặp cửa sổ đạt điều kiện cảnh báo.
-```
-
-Năm phút nằm bên trong một giờ, vì vậy không cộng 2.000 và 250 để tính số lỗi của giờ đó. 250 request không tốt của cửa sổ ngắn đã thuộc tập 2.000 request không tốt trong cửa sổ dài.
-
-### Sau khi khắc phục
-
-Ở một lần đánh giá sau, giả sử cửa sổ dài vẫn có burn rate 18 do còn nhiều lỗi cũ. Trong năm phút gần nhất chỉ có 10 request không tốt trên 10.000 request:
+Calculate each window separately:
 
 ```text
-BR_5m = (10 / 10.000) / 0,001 = 1
+b = 1 - 0.999 = 0.001
+BR_1h = (2,000 / 100,000) / 0.001 = 20
+BR_5m = (250 / 10,000) / 0.001 = 25
 
-18 > 14,4 nhưng 1 không vượt 14,4
-→ điều kiện AND của nhánh nhanh không còn đạt.
+With R = 14.4:
+    20 > 14.4 AND 25 > 14.4
+    → window pair meets alert condition.
 ```
 
-Nhánh nhanh có thể kết thúc điều kiện trước khi tất cả lỗi cũ rời khỏi một giờ gần nhất. Đây không phải bằng chứng ngân sách đã được phục hồi. Cũng cần kiểm tra các nhánh khác và những chỉ số khác của hành trình người dùng, đặc biệt nếu mới chỉ xử lý một phần nguyên nhân.
+The five minutes sit inside the one hour, so do not add 2,000 and 250 to get that hour's error count. The short window's 250 bad requests already belong to the 2,000 bad requests in the long window.
 
-### Thời gian phát hiện là kết quả của dữ liệu
+### After Mitigation
 
-Để thấy cửa sổ một giờ không đồng nghĩa chờ một giờ, xét một mô hình đơn giản: lưu lượng đều, dữ liệu trước sự cố hoàn toàn tốt, sau sự cố có 20% request không tốt. Trong d phút đầu, tỷ lệ không tốt của cửa sổ một giờ xấp xỉ:
+At a later evaluation, suppose the long window still has burn rate 18 from lingering older errors. In the past five minutes there are only 10 bad requests out of 10,000:
 
 ```text
-e_1h ≈ 0,20 × d / 60
+BR_5m = (10 / 10,000) / 0.001 = 1
+
+18 > 14.4 but 1 does not exceed 14.4
+→ fast branch's AND condition is no longer met.
 ```
 
-Ngưỡng 14,4 với target 99,9% tương ứng 1,44% không tốt. Đặt hai vế bằng nhau:
+The fast branch can clear its condition before all old errors leave the past hour. This is not proof that the budget has recovered. Also check other branches and other user-journey metrics, especially if only a partial root cause was addressed.
+
+### Detection Time Is a Function of the Data
+
+To see why a one-hour window does not mean waiting one hour, consider a simple model: steady traffic, completely good data before the incident, and 20% bad requests once the incident starts. Over the first d minutes, the one-hour window's bad ratio is roughly:
 
 ```text
-0,20 × d / 60 = 0,0144
-→ d = 4,32 phút
+e_1h ≈ 0.20 × d / 60
 ```
 
-Trong mô hình này, cửa sổ dài có thể tiến tới ngưỡng sau khoảng bốn phút mười chín giây; cửa sổ ngắn cũng phải đạt điều kiện thì nhánh mới kích hoạt. Đây là phép ước tính với các giả định đã nêu, không phải thời hạn gửi thông báo của Datadog. Độ trễ telemetry, nhịp đánh giá, lượng request thực tế và thời gian định tuyến đều ảnh hưởng thời điểm người trực nhận được tin.
-
-## 5. Tiêu thụ ngân sách lý thuyết khác với phần đã tiêu thụ thực tế
-
-Với SLO theo thời gian, một giờ luôn chiếm một phần cố định của cửa sổ thời gian đầy đủ. Với SLO theo sự kiện, một giờ cao điểm có thể chứa nhiều request hơn hẳn một giờ ban đêm. Vì vậy, công thức R × L / W không mặc nhiên cho biết phần ngân sách sự kiện đã dùng thực tế. Datadog nêu rõ phép quy đổi này dùng phép ngoại suy lưu lượng của cửa sổ dài. [Burn Rate Alerts](https://docs.datadoghq.com/service_level_objectives/burn_rate/)
-
-Có thể thấy khác biệt bằng phép tính trực tiếp. Giả sử cửa sổ SLO 30 ngày có 10.000.000 request, mục tiêu 99,9%:
+A 14.4 threshold on a 99.9% target corresponds to 1.44% bad. Set both sides equal:
 
 ```text
-Số request không tốt cho phép trên tập hiện tại:
-    10.000.000 × 0,001 = 10.000
+0.20 × d / 60 = 0.0144
+→ d = 4.32 minutes
 ```
 
-Nếu giờ vừa qua có 100.000 request và 2.000 request không tốt như ví dụ trên:
+In this model, the long window can cross the threshold after roughly four minutes and nineteen seconds; the short window must also satisfy its condition before the branch triggers. This is an estimate under the stated assumptions, not a Datadog notification SLA. Telemetry lag, evaluation intervals, actual traffic volume, and routing time all affect when responders receive the alert.
+
+## 5. Theoretical Budget Consumption Differs from Actual Consumed Share
+
+For a time-based SLO, one hour always occupies a fixed share of a full time window. For an event-based SLO, a peak hour can contain far more requests than a nighttime hour. Thus, `R × L / W` does not automatically tell you how much of the event budget was actually spent. Datadog states clearly that this conversion relies on extrapolating the long window's traffic. [Burn Rate Alerts](https://docs.datadoghq.com/service_level_objectives/burn_rate/)
+
+Direct calculation reveals the difference. Suppose the 30-day SLO window has 10,000,000 requests and a 99.9% target:
 
 ```text
-Phần ngân sách của tập hiện tại do lỗi trong giờ này đóng góp:
-    2.000 / 10.000 = 20%
-
-Phần lý thuyết theo độ dài thời gian:
-    20 × 1 / 720 ≈ 2,78%
+Allowed bad requests on current set:
+    10,000,000 × 0.001 = 10,000
 ```
 
-Hai giá trị khác nhau vì giờ này chiếm 1% lượng request toàn cửa sổ, trong khi một giờ chỉ chiếm khoảng 0,139% của 30 ngày. Nếu quần thể và quy tắc tính giống nhau, phép tính sự kiện có thể viết:
+If the past hour had 100,000 requests and 2,000 bad requests as in the example above:
 
 ```text
-F_thực_tế_của_L = lỗi_trong_L / ((1 - S) × tổng_request_trong_W)
-                = BR(L) × tổng_request_trong_L / tổng_request_trong_W
+Share of current set's budget contributed by this hour's errors:
+    2,000 / 10,000 = 20%
+
+Theoretical share by time length:
+    20 × 1 / 720 ≈ 2.78%
 ```
 
-Cửa sổ W là cửa sổ hiện tại, không phải dự đoán tổng traffic tương lai. Khi cửa sổ cuốn thay đổi, mẫu số này cũng có thể thay đổi.
+The two values differ because this hour held 1% of the full window's requests, whereas one hour is only about 0.139% of 30 days. When population and rules match, the event calculation can be written:
 
-Bởi vậy, thông báo nên nói “burn rate cao trên một giờ và năm phút”, còn khẳng định “đã dùng 2% ngân sách tháng” phải có phép tính ngân sách thực tế hỗ trợ. Tương tự, W/BR là thời gian lý thuyết để tiêu thụ một ngân sách đầy đủ với tốc độ giả định được giữ nguyên; nó không tự là đồng hồ đếm ngược chính xác của ngân sách còn lại lúc này.
+```text
+F_actual_of_L = errors_in_L / ((1 - S) × total_requests_in_W)
+              = BR(L) × total_requests_in_L / total_requests_in_W
+```
 
-## 6. Cấu hình cặp cửa sổ trong Datadog
+Window W is the current window, not a forecast of total future traffic. As the rolling window shifts, this denominator can change as well.
 
-SLO alert được tạo từ **Monitors → New Monitor → SLO**, hoặc từ luồng thiết lập alert của SLO. Chọn đúng SLO trước khi đặt điều kiện. Loại alert này hỗ trợ metric-based SLO, Time Slice SLO và monitor-based SLO được tạo từ các Metric Monitor types phù hợp. Không coi một SLO dựa trên Synthetic hoặc Service Check là tự động hỗ trợ burn-rate alert chỉ vì nó có uptime. [SLO Alerts](https://docs.datadoghq.com/monitors/types/slo/)
+Therefore, notifications should say "high burn rate over one hour and five minutes", whereas claiming "used 2% of monthly budget" requires an actual budget calculation to back it up. Likewise, W/BR is the theoretical time to consume one full budget at an assumed constant speed; it is not automatically an exact countdown for remaining budget right now.
 
-Một trình tự cấu hình cho ví dụ 30 ngày:
+## 6. Configuring Window Pairs in Datadog
 
-1. Xác định SLO production và target 30 ngày cần bảo vệ. Kiểm tra tử/mẫu của SLI trước khi chỉnh ngưỡng alert.
-2. Chọn **Burn Rate** trong điều kiện alert.
-3. Đặt nhánh nhanh với threshold 14,4 và long window một giờ; xem short window mà giao diện tính ra.
-4. Chọn mức phản ứng, thông tin điều tra và người chịu trách nhiệm phù hợp với nhánh này.
-5. Tạo thêm monitor cho nhánh sáu giờ và nhánh 24 giờ nếu cần bảo vệ các kiểu suy giảm đó.
-6. Đặt tên và tag để phân biệt các nhánh nhưng vẫn liên kết được về cùng SLO.
+SLO alerts are created from **Monitors → New Monitor → SLO**, or from an SLO's alert setup flow. Select the right SLO before setting conditions. This alert type supports metric-based SLOs, Time Slice SLOs, and monitor-based SLOs built from eligible Metric Monitor types. Do not assume an SLO backed by Synthetics or Service Checks automatically supports burn-rate alerts simply because it reports uptime. [SLO Alerts](https://docs.datadoghq.com/monitors/types/slo/)
 
-Theo tài liệu hiện tại, long window của native burn-rate alert nằm từ 1 đến 48 giờ. UI tính short window bằng 1/12 long window; có thể đổi short window qua API hoặc Terraform, và short window phải nhỏ hơn long window. [Burn Rate Alerts](https://docs.datadoghq.com/service_level_objectives/burn_rate/)
+A configuration sequence for the 30-day example:
 
-Giới hạn 48 giờ cần được kiểm tra khi chuyển thiết kế từ tài liệu phương pháp khác. Ví dụ long window ba ngày trong một chiến lược SRE không thể được chép nguyên thành `long_window("3d")` của native alert này. Muốn quan sát suy giảm lâu hơn, cần thiết kế trong khả năng hỗ trợ thực tế hoặc dùng tín hiệu bổ sung, thay vì cho rằng mọi cặp cửa sổ trong tài liệu tham khảo đều là cấu hình Datadog hợp lệ.
+1. Identify the production SLO and 30-day target to protect. Check the SLI numerator/denominator before tuning alert thresholds.
+2. Select **Burn Rate** in alert conditions.
+3. Configure the fast branch with threshold 14.4 and a one-hour long window; check the short window computed by the UI.
+4. Choose the response level, investigation info, and owner appropriate for this branch.
+5. Add monitors for the six-hour and 24-hour branches if protection against those degradation patterns is needed.
+6. Name and tag them to distinguish branches while linking back to the same SLO.
 
-### Query thể hiện cả hai cửa sổ
+Per current documentation, native burn-rate alerts support long windows from 1 to 48 hours. The UI sets the short window to 1/12 of the long window; the short window can be customized via API or Terraform, and must be shorter than the long window. [Burn Rate Alerts](https://docs.datadoghq.com/service_level_objectives/burn_rate/)
 
-Cú pháp query của SLO burn-rate alert có các phần SLO ID, target window, long window, short window và threshold. Ví dụ sau dùng placeholder `<SLO_ID>`; cần thay bằng ID SLO thực và chọn target đã tồn tại trong SLO. [Burn Rate Alerts](https://docs.datadoghq.com/service_level_objectives/burn_rate/)
+Check the 48-hour limit when adapting designs from external methodology docs. For instance, a three-day long window in an SRE strategy cannot be copied directly as `long_window("3d")` in this native alert. To observe longer degradations, design within supported capabilities or use supplementary signals rather than assuming every reference window pair is valid Datadog syntax.
 
-Nhánh nhanh:
+### Queries Expressing Both Windows
+
+SLO burn-rate alert query syntax includes the SLO ID, target window, long window, short window, and threshold. The examples below use `<SLO_ID>` as a placeholder; replace it with a real SLO ID and choose an existing target in that SLO. [Burn Rate Alerts](https://docs.datadoghq.com/service_level_objectives/burn_rate/)
+
+Fast branch:
 
 ```text
 burn_rate("<SLO_ID>").over("30d").long_window("1h").short_window("5m") > 14.4
 ```
 
-Nhánh vừa:
+Medium branch:
 
 ```text
 burn_rate("<SLO_ID>").over("30d").long_window("6h").short_window("30m") > 6
 ```
 
-Nhánh chậm:
+Slow branch:
 
 ```text
 burn_rate("<SLO_ID>").over("30d").long_window("24h").short_window("120m") > 3
 ```
 
-Mỗi dòng mô tả một monitor riêng trong thiết kế này. Một query đã chứa cặp long/short; không cần tách thành hai monitor một cửa sổ rồi tự ghép AND để có hành vi cơ bản của native burn-rate alert. Cũng không ghép ba dòng bằng một chuỗi OR tùy ý rồi coi đó là query native hợp lệ.
+Each line describes a separate monitor in this design. One query already contains the long/short pair; you do not split it into two single-window monitors and manually AND them together to get basic native burn-rate alert behavior. Nor should you combine the three lines into an arbitrary OR string assuming that forms a valid native query.
 
-Các query minh họa dùng toán tử `>` như mẫu trong tài liệu. Khi đối chiếu điểm đúng bằng threshold, kiểm tra điều kiện và giá trị chưa làm tròn trong cấu hình thực, tránh suy ra trạng thái từ một con số đã được làm tròn trên màn hình.
+Illustrative queries use `>` as in documentation examples. When checking points exactly equal to the threshold, verify the operator and unrounded values in the live config rather than inferring status from a rounded display number.
 
-### Phân biệt scope của SLO và nhãn tổ chức alert
+### Distinguishing SLO Scope from Alert Organization Labels
 
-Trong thiết kế này, ba monitor cùng đánh giá overall của một SLO. Tag `service`, `env`, `team` và `alert_branch` trên monitor giúp tìm kiếm, sở hữu và định tuyến; chúng không tự thay bộ lọc dữ liệu của SLO được tham chiếu.
+In this design, all three monitors evaluate the overall scope of one SLO. Tags `service`, `env`, `team`, and `alert_branch` on the monitor help with search, ownership, and routing; they do not alter the referenced SLO's data filters.
 
-Nếu muốn bảo vệ một vùng cụ thể, cần chọn đúng phạm vi SLO hoặc nhóm mà tính năng alert đang đánh giá. Burn rate overall có thể bị chi phối bởi vùng lưu lượng lớn. Không suy luận mọi vùng đều tốt chỉ vì overall thấp; nên có dashboard thể hiện các nhóm quan trọng và xác định nhóm nào cần điều kiện bảo vệ riêng.
+To protect a specific region, select the right SLO scope or group supported by the alerting feature. Overall burn rate can be dominated by a high-traffic region. Do not assume all regions are healthy merely because overall is low; maintain dashboards showing key groups and identify which groups need dedicated protection.
 
-## 7. Điều chỉnh cửa sổ dựa trên hành vi vận hành
+## 7. Tuning Windows Based on Operational Behavior
 
-Tăng short window có thể làm tín hiệu gần đây bớt dao động, nhưng cũng khiến dữ liệu xấu còn ảnh hưởng lâu hơn sau khi khắc phục. Giảm short window giúp phản ánh thay đổi mới nhanh hơn, nhưng một cửa sổ ít sự kiện có thể trở nên rất nhạy với từng lỗi.
+Lengthening the short window dampens recent fluctuations, yet also keeps bad data affecting status longer after mitigation. Shortening the short window reflects new changes faster, yet a window with few events can become overly sensitive to single errors.
 
-Đừng chỉnh một tham số mà không biết vấn đề đang cần giải quyết:
+Do not adjust a parameter without knowing what problem you are solving:
 
-| Hiện tượng | Điều cần kiểm tra trước | Hướng đánh giá thiết kế |
+| Symptom | What to Check First | Design Evaluation Direction |
 |---|---|---|
-| Nhánh nhanh báo vì một đợt lỗi ngắn đã kết thúc | Cả hai cửa sổ còn vượt ngưỡng không, dữ liệu đến trễ không? | Xem short window, độ trễ thu thập và bằng chứng sự cố |
-| Suy giảm kéo dài nhưng không có alert | Burn rate có luôn dưới các ngưỡng đang đặt không? | Bổ sung nhánh ngưỡng thấp/cửa sổ dài nếu tác động cần xử lý |
-| Alert phục hồi chậm | Short window có còn chứa nhiều phần không tốt không? | Xem độ dài short window và cách nguồn SLO ghi nhận phục hồi |
-| Alert quá thường xuyên khi ít traffic | Mỗi cửa sổ có bao nhiêu sự kiện? | Đánh giá đơn vị SLI, mục tiêu và mức phản ứng |
-| Mọi nhánh cùng kích hoạt | Sự cố có thỏa cả ba cặp điều kiện không? | Xem định tuyến và gom ngữ cảnh thông báo |
+| Fast branch fires on a brief error burst that already ended | Are both windows still breaching, is data arriving late? | Review short window, ingestion lag, and incident evidence |
+| Prolonged degradation with no alert | Was burn rate staying below configured thresholds? | Add a lower-threshold/longer-window branch if impact warrants action |
+| Alert recovers slowly | Does the short window still hold many bad events? | Review short window length and how the SLO source records recovery |
+| Alerts too frequently under low traffic | How many events fall in each window? | Reassess SLI unit, target, and response level |
+| All branches trigger simultaneously | Did the incident satisfy all three pairs? | Check routing and notification context grouping |
 
-Nhánh nhanh không nhất thiết là ưu tiên cao nhất trong mọi sản phẩm. Một lỗi nội dung sai có thể nghiêm trọng dù chỉ ảnh hưởng ít request; một nhánh chậm của hành trình quan trọng có thể cần phản ứng ngay. Burn rate gắn mức không tốt với mục tiêu SLO; mức độ ảnh hưởng và hành động vẫn cần được đặt trong ngữ cảnh.
+The fast branch is not automatically highest priority in every product. A wrong-content bug can be critical even on few requests; a slow branch on a vital journey may need immediate action. Burn rate ties bad behavior to the SLO target; severity and actions still require context.
 
-### Nhiều nhánh có thể phát hiện cùng một sự cố
+### Multiple Branches Can Detect the Same Incident
 
-Nếu burn rate giữ ở mức 30 đủ lâu trên mọi cửa sổ của ví dụ, cả ba nhánh đều có thể đạt điều kiện. Khi từng monitor có người nhận riêng, một sự cố có thể tạo nhiều thông báo.
+If burn rate stays at 30 long enough across all example windows, all three branches can meet their conditions. When each monitor has separate recipients, one incident can generate multiple notifications.
 
-Dùng cùng định danh SLO và dịch vụ trong thông báo để người trực nhận ra đây là các góc đánh giá của cùng một đối tượng. Quy định nhánh nào gọi trực, nhánh nào tạo công việc theo dõi; nếu hệ thống quản lý sự cố có khả năng gom thông báo, cấu hình và kiểm tra hành vi gom đó. Không giả định chỉ vì cùng SLO ID mà mọi tích hợp sẽ tự gộp thành một sự cố duy nhất.
+Include the same SLO identifier and service in messages so responders recognize these as views of the same subject. Specify which branch pages on-call and which files follow-up tasks; if the incident management tool supports alert grouping, configure and test that grouping behavior. Do not assume every integration auto-merges into a single incident solely because they share an SLO ID.
 
-## 8. Ít lưu lượng, mất dữ liệu và đơn vị SLO
+## 8. Low Traffic, Missing Data, and SLO Units
 
-### Một lỗi có thể tạo burn rate rất cao
+### One Error Can Create a Very High Burn Rate
 
-Với mục tiêu 99,9%, giả sử một cửa sổ chỉ có 50 request và một request không tốt:
+With a 99.9% target, suppose a window has only 50 requests and one bad request:
 
 ```text
 e = 1/50 = 2%
-BR = 0,02/0,001 = 20
+BR = 0.02/0.001 = 20
 ```
 
-Con số 20 đúng theo định nghĩa, nhưng cần đọc cùng 50 request và một lỗi. Thêm cửa sổ ngắn không làm biến mất vấn đề ít mẫu; nó thậm chí có thể chứa ít sự kiện hơn.
+The number 20 is exact by definition, yet must be read alongside 50 requests and one error. Adding a short window does not eliminate small-sample issues; it may contain even fewer events.
 
-Các hướng thiết kế có thể xem xét gồm chọn SLI phản ánh đúng kết quả người dùng, đánh giá lại mục tiêu, dùng kiểm tra tổng hợp bổ sung và chọn mức phản ứng tương ứng. Nếu thêm điều kiện số mẫu tối thiểu bằng một cơ chế khác, phải đánh giá những lỗi hợp lệ sẽ bị bỏ qua khi dưới ngưỡng mẫu. Đừng thêm một điều kiện số lượng tùy tiện rồi cho rằng mọi sự cố ít traffic đều không đáng quan tâm.
+Design directions to consider include picking an SLI that reflects user outcomes, revisiting the target, adding synthetic checks, and choosing matching response levels. If adding a minimum sample size condition via another mechanism, evaluate which valid errors get ignored below the sample threshold. Do not slap on an arbitrary count gate and assume every low-traffic incident can be ignored.
 
-Với zero request, tỷ lệ 0/0 không phải bằng chứng thành công. Cần phân biệt dịch vụ nhàn rỗi đúng dự kiến với đường vào bị hỏng hoặc telemetry ngừng gửi. Một phép kiểm tra từ bên ngoài hoặc tín hiệu heartbeat có thể cung cấp bằng chứng bổ sung, nhưng phải có hợp đồng đo và người xử lý riêng.
+With zero requests, 0/0 is not proof of success. Distinguish an expected idle service from a broken ingress path or stopped telemetry. External probes or heartbeats can supply supplementary evidence, but need their own measurement contract and owner.
 
-### Mất dữ liệu có thể làm tín hiệu trông tốt hơn thực tế
+### Data Loss Can Make Signals Look Better Than Reality
 
-Cách SLO xử lý thiếu dữ liệu ảnh hưởng trực tiếp tới burn rate đầu vào. Metric-based SLO bỏ phần thiếu khỏi phép tính theo quy tắc sản phẩm; monitor-based phụ thuộc monitor nguồn; Time Slice tính missing data là uptime. [SLO Type Comparison](https://docs.datadoghq.com/service_level_objectives/guide/slo_types_comparison/)
+How an SLO handles missing data directly impacts input burn rates. Metric-based SLOs skip missing data in calculations per product rules; monitor-based depends on the source monitor; Time Slice counts missing data as uptime. [SLO Type Comparison](https://docs.datadoghq.com/service_level_objectives/guide/slo_types_comparison/)
 
-Với Time Slice, đoạn thiếu vẫn có thể hiện màu xám trên timeline dù được tính uptime. [Time Slice SLOs](https://docs.datadoghq.com/service_level_objectives/time_slice/)
+With Time Slice, missing stretches still render gray on the timeline even while counted as uptime. [Time Slice SLOs](https://docs.datadoghq.com/service_level_objectives/time_slice/)
 
-Do đó, một burn rate giảm khi Agent hoặc bộ phát metric mất kết nối không tự chứng minh dịch vụ đã phục hồi. Theo dõi độ trễ telemetry, số nguồn dự kiến đang báo và sự thay đổi bất thường của mẫu số. Khi điều tra, kiểm tra cả chất lượng đường thu thập lẫn kết quả người dùng.
+Therefore, a burn rate dropping when an Agent or metric emitter disconnects does not prove the service recovered. Monitor telemetry lag, expected reporting source counts, and unusual denominator drops. When investigating, check both pipeline health and user outcomes.
 
-### Với Time Slice, độ phân giải thời gian vẫn có ý nghĩa
+### With Time Slice, Time Resolution Still Matters
 
-Nếu SLO phân loại theo slice, phần không tốt đến từ các khoảng đã bị đánh giá không đạt. Một request lỗi không tự là một đơn vị downtime; một slice năm phút không tốt cũng không chứng minh mọi request trong năm phút đều lỗi.
+If an SLO classifies by slice, the bad portion comes from intervals evaluated as failing. One failed request does not automatically equal one downtime unit; one bad five-minute slice does not prove every request in those five minutes failed.
 
-Vì vậy, cùng ngưỡng burn rate nhưng hai SLO có loại SLI khác nhau vẫn có thể kích hoạt ở thời điểm khác nhau. Cần biết bad behavior của SLO nguồn là request, lần thử hay thời gian. Không dùng nhãn “availability” để suy ra đơn vị mà bỏ qua định nghĩa thực tế của SLI.
+Thus, two SLOs with identical burn-rate thresholds yet different SLI types can fire at different times. Know whether the source SLO's bad behavior is requests, attempts, or time. Do not infer the unit from an "availability" label while ignoring the actual SLI definition.
 
-## 9. Thông báo phải nói rõ hai cửa sổ và việc cần làm
+## 9. Notifications Must Clarify Both Windows and Required Actions
 
-Một tin “SLO đỏ” chưa đủ để biết tình trạng hiện tại. Với burn-rate alert, thông tin tối thiểu nên gồm:
+A message saying "SLO is red" is insufficient to understand current status. For burn-rate alerts, minimum information should include:
 
-- Tên SLO, môi trường, phạm vi đánh giá và target đang dùng.
-- Ngưỡng burn rate, cửa sổ dài và cửa sổ ngắn.
-- Burn rate quan sát được của cả hai cửa sổ.
-- Dashboard để xem lưu lượng, phần không tốt, nhóm bị ảnh hưởng và chất lượng telemetry.
-- Runbook, người chịu trách nhiệm và cách đánh giá phục hồi.
+- SLO name, environment, evaluated scope, and target in use.
+- Burn-rate threshold, long window, and short window.
+- Observed burn rate in both windows.
+- Dashboard showing traffic, bad portion, affected groups, and telemetry health.
+- Runbook, owner, and how to verify recovery.
 
-Datadog hỗ trợ các template variable `{{long_window_burn_rate}}`, `{{short_window_burn_rate}}` cho burn-rate alert, và `{{timeframe}}` cho cửa sổ SLO. [SLO Alerts](https://docs.datadoghq.com/monitors/types/slo/)
+Datadog supports the template variables `{{long_window_burn_rate}}` and `{{short_window_burn_rate}}` for burn-rate alerts, and `{{timeframe}}` for the SLO window. [SLO Alerts](https://docs.datadoghq.com/monitors/types/slo/)
 
-Mẫu nội dung minh họa, cần thay các URL và thông tin sở hữu bằng giá trị thực của tổ chức:
+Illustrative message template—replace URLs and ownership info with the organization's real values:
 
 ```text
-Checkout production — nhánh burn nhanh
+Checkout production — fast burn branch
 
 Target window: {{timeframe}}
-Điều kiện: burn rate của 1h và 5m cùng vượt 14.4.
+Condition: 1h and 5m burn rates both exceed 14.4.
 Long-window burn rate: {{long_window_burn_rate}}
 Short-window burn rate: {{short_window_burn_rate}}
 
-Kiểm tra ngay:
-1. Lưu lượng và số bad events có tăng hoặc giảm bất thường không?
-2. Nhóm nào đang bị ảnh hưởng, và đường telemetry còn đầy đủ không?
-3. Có thay đổi triển khai hoặc cấu hình gần thời điểm bắt đầu không?
+Check immediately:
+1. Did traffic or bad event counts spike or drop unusually?
+2. Which group is affected, and is the telemetry path intact?
+3. Were there deployments or config changes near the start time?
 
-Dashboard: <URL_DASHBOARD>
-Runbook: <URL_RUNBOOK>
-Owner: <NHOM_PHU_TRACH_CHECKOUT>
+Dashboard: <DASHBOARD_URL>
+Runbook: <RUNBOOK_URL>
+Owner: <CHECKOUT_OWNING_TEAM>
 ```
 
-Không mô tả mẫu trên thành “đã dùng 2% ngân sách” nếu chỉ dựa vào ngưỡng 14,4 và cửa sổ một giờ. Cần phân biệt ý nghĩa lý thuyết dùng để thiết kế với số ngân sách thực tế đang hiển thị cho SLO.
+Do not word that template as "used 2% of budget" solely from the 14.4 threshold and one-hour window. Separate the theoretical design meaning from the actual budget displayed on the SLO.
 
-### Trình tự điều tra khi nhận cảnh báo
+### Investigation Sequence When Receiving an Alert
 
-**Xác nhận đối tượng và dữ liệu.** Mở đúng SLO, target window và nhánh monitor. Xem hai burn rate, mẫu số, phần không tốt và thời điểm metric mới nhất. Nếu chỉ có ảnh chụp một con số, chưa đủ để kết luận nguyên nhân.
+**Verify target and data.** Open the exact SLO, target window, and monitor branch. Check both burn rates, denominators, bad counts, and latest metric timestamps. A single snapshot number is not enough to conclude root cause.
 
-**Xác định ảnh hưởng.** Tách theo vùng, tuyến API, phiên bản hoặc hành trình phù hợp với dữ liệu đang có. Phân biệt lỗi thực tế của người dùng với sai lệch do thay tag, mất nguồn hoặc đổi instrumentation.
+**Determine impact.** Break down by region, API route, version, or journey using available data. Separate real user errors from artifacts caused by tag changes, lost emitters, or instrumentation changes.
 
-**Đi theo bằng chứng nguyên nhân.** Từ thời gian và nhóm bị ảnh hưởng, tìm log lỗi và trace chậm tương ứng. Kiểm tra sự thay đổi ở các dependency và lần triển khai liên quan. Việc SLO phát hiện tác động không tự chỉ ra database, mạng hoặc code nào là nguyên nhân.
+**Follow causal evidence.** From the affected time and group, inspect corresponding error logs and slow traces. Check changes across relevant dependencies and deployments. An SLO detecting impact does not by itself point to which database, network, or code is at fault.
 
-**Áp dụng biện pháp xử lý phù hợp.** Chọn hành động theo runbook và quyền vận hành thực tế của team. Ghi thời điểm hành động để đối chiếu với sự thay đổi của hai cửa sổ.
+**Apply appropriate mitigation.** Pick actions per the runbook and the team's actual operational permissions. Record action timestamps to compare against shifts in both windows.
 
-**Xác nhận phục hồi có đủ bằng chứng.** Kiểm tra tín hiệu người dùng và dữ liệu thu thập, rồi xem short window giảm và các nhánh còn lại. Giữ việc đánh giá ngân sách toàn kỳ tách khỏi việc một nhánh alert không còn đạt điều kiện.
+**Confirm recovery with evidence.** Inspect user signals and ingestion data, then watch the short window drop and remaining branches clear. Keep full-period budget evaluation separate from an alert branch no longer meeting its trigger condition.
 
-## 10. Đối chiếu hành vi trước khi dùng để gọi người trực
+## 10. Reconciling Behavior Before Using for Paging
 
-Có thể dùng các tình huống dưới đây để giải thích cho team hành vi của nhánh nhanh target 99,9%, R = 14,4, long window một giờ và short window năm phút. Các số đều là dữ liệu minh họa và mỗi cửa sổ dùng đúng tổng request đủ điều kiện của nó.
+Use the scenarios below to walk the team through how a fast branch behaves with a 99.9% target, R = 14.4, one-hour long window, and five-minute short window. All numbers are illustrative, and each window uses its own eligible total requests.
 
-| Tình huống | Dữ liệu 1h: bad/total | BR 1h | Dữ liệu 5m: bad/total | BR 5m | Kết quả AND của nhánh nhanh |
+| Scenario | 1h Data: bad/total | 1h BR | 5m Data: bad/total | 5m BR | Fast Branch AND Result |
 |---|---:|---:|---:|---:|---|
-| Hoạt động dưới mức cho phép | 50/100.000 | 0,5 | 2/10.000 | 0,2 | Không đạt |
-| Đỉnh gần đây, chưa đủ ở cửa sổ dài | 200/100.000 | 2 | 100/5.000 | 20 | Không đạt |
-| Suy giảm còn diễn ra | 2.000/100.000 | 20 | 250/10.000 | 25 | Đạt |
-| Lỗi cũ còn nhiều, hiện đã giảm | 1.800/100.000 | 18 | 10/10.000 | 1 | Không đạt |
-| Một lỗi trên lưu lượng rất thấp | 1/50 | 20 | 1/5 | 200 | Đạt |
+| Operating below allowance | 50/100,000 | 0.5 | 2/10,000 | 0.2 | Not met |
+| Recent spike, insufficient in long window | 200/100,000 | 2 | 100/5,000 | 20 | Not met |
+| Ongoing degradation | 2,000/100,000 | 20 | 250/10,000 | 25 | Met |
+| Many old errors, now subsided | 1,800/100,000 | 18 | 10/10,000 | 1 | Not met |
+| One error on very low traffic | 1/50 | 20 | 1/5 | 200 | Met |
 
-Hàng cuối giúp team thảo luận về tính phù hợp của mục tiêu và cách phản ứng. Nó không phải lỗi số học cần được “sửa” bằng cách giảm giá trị hiển thị. Cả hai cửa sổ thực sự vượt ngưỡng theo quần thể đã chọn.
+The last row prompts the team to discuss whether the objective and response fit. It is not an arithmetic error to be "fixed" by lowering displayed values. Both windows genuinely crossed the threshold on the chosen population.
 
-Ngoài đối chiếu điều kiện, khi triển khai thực tế cần quan sát một số đường đi:
+Beyond condition checks, observe several behaviors during real rollout:
 
-- Một sự cố mới đủ lớn có được phát hiện với độ trễ chấp nhận được không?
-- Khi hết lỗi, nhánh nhanh còn giữ điều kiện bao lâu do dữ liệu trong short window?
-- Suy giảm dưới ngưỡng nhanh nhưng kéo dài có được nhánh vừa hoặc chậm nhận ra không?
-- Mất telemetry có được nhận biết bằng tín hiệu bổ sung, hay bị hiểu thành phục hồi?
-- Khi nhiều nhánh cùng đạt, thông báo có đến đúng người và có bị trùng ngữ cảnh không?
+- Is a sufficiently large new incident detected within acceptable latency?
+- Once errors stop, how long does the fast branch stay triggered due to short-window data?
+- Is sustained degradation below the fast threshold caught by medium or slow branches?
+- Is lost telemetry caught by supplementary signals, or mistaken for recovery?
+- When multiple branches trigger together, do notifications reach the right people without fragmented context?
 
-Đây là các câu hỏi về phép đo và phản ứng. Việc bản xem trước có dữ liệu hoặc kênh thông báo nhận được một tin thử chưa chứng minh toàn bộ logic SLO, cửa sổ và quy trình xử lý đều đúng.
+These are questions about measurement and response. Seeing data in a preview or receiving one test message in a channel does not prove the entire SLO logic, windows, and handling process are sound.
 
-## 11. Ghi lại hợp đồng để người khác duy trì được
+## 11. Document the Contract so Others Can Maintain It
 
-Với bộ monitor minh họa, một bản mô tả thiết kế có thể là:
+For the illustrative monitor set, a design description could read:
 
 ```yaml
 slo: checkout_availability_prod
 sli_unit: eligible_request
 slo_target_percent: 99.9
 slo_target_window: 30d
-scope: overall_cua_cung_mot_slo
+scope: overall_of_same_slo
 branches:
   fast:
     long_window: 1h
     short_window: 5m
     burn_rate_threshold: 14.4
-    response: xu_ly_khan_neu_tac_dong_dang_dien_ra
+    response: urgent_handling_if_impact_ongoing
   medium:
     long_window: 6h
     short_window: 30m
     burn_rate_threshold: 6
-    response: danh_gia_tac_dong_va_uu_tien_xu_ly
+    response: assess_impact_and_prioritize_fix
   slow:
     long_window: 24h
     short_window: 120m
     burn_rate_threshold: 3
-    response: tao_viec_theo_doi_theo_chinh_sach_team
+    response: create_tracking_work_per_team_policy
 within_branch_logic: long_AND_short
-across_branches: moi_nhanh_co_the_phat_hien_doc_lap
-owner: nhom_checkout
+across_branches: each_branch_can_detect_independently
+owner: checkout_team
 ```
 
-Khối trên là tài liệu thiết kế, không phải payload API hoặc file cấu hình Datadog để áp dụng trực tiếp. Các mức phản ứng cần được thống nhất với người trực trước khi sử dụng thật.
+This block is a design document, not an API payload or directly applicable Datadog config file. Response levels must be agreed upon with on-call responders before real use.
 
-Khi thay target, định nghĩa bad event, phạm vi tag hoặc loại SLO, xem lại các ngưỡng và ý nghĩa thông báo. Thay target sẽ đổi hệ số chuẩn hóa burn rate; thay mẫu số sẽ đổi quần thể đang được bảo vệ. Ghi ngày và lý do thay đổi để việc so sánh lịch sử không nhầm thay đổi phép đo với thay đổi chất lượng phục vụ.
+When changing targets, bad-event definitions, tag scopes, or SLO types, review alert thresholds and message meanings. Changing the target changes the burn-rate normalization factor; changing the denominator changes the protected population. Record dates and reasons for changes so historical comparisons do not mistake measurement changes for service quality changes.
 
-Người nhận bàn giao cần tìm được đúng SLO, hiểu AND của từng cặp, biết nhánh nào yêu cầu hành động nào và có đường đi từ cảnh báo đến dữ liệu điều tra. Một ngưỡng chỉ có giá trị vận hành khi team có thể giải thích vì sao nó báo, bằng chứng nào chứng minh ảnh hưởng còn diễn ra và hành động nào sẽ giúp người dùng phục hồi trải nghiệm.
+Someone taking over needs to find the right SLO, understand each pair's AND logic, know which branch demands which action, and have a path from alert to investigation data. A threshold has operational value only when the team can explain why it fires, what evidence proves impact is ongoing, and what action restores the user experience.

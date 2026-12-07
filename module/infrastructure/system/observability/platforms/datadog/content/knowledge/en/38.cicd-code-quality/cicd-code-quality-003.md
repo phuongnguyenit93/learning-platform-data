@@ -1,164 +1,164 @@
-# Tích hợp GitHub Actions hoặc nền tảng CI được hỗ trợ
+# Integrating GitHub Actions or Supported CI Platforms
 
-Khi một pipeline chậm hoặc thất bại, người vận hành cần biết lần chạy nào bị ảnh hưởng, job nào có vấn đề và sự thay đổi bắt đầu từ đâu. Mở từng trang của nền tảng CI có thể giải quyết một lần điều tra; tích hợp CI với Datadog giúp đặt các lần chạy vào cùng một ngữ cảnh quan sát.
+When a pipeline slows down or fails, operators need to know which run was affected, which job had an issue, and where the change started. Opening individual pages of the CI platform can resolve a single investigation; integrating CI with Datadog brings runs into a shared observability context.
 
-Bài học này dùng GitHub Actions làm luồng thực hành chính. Sau đó, bài trình bày cách áp dụng cùng quy trình xác minh cho GitLab hoặc Jenkins. Mục tiêu là thu được dữ liệu pipeline có thể đối chiếu với nguồn CI, hiểu phạm vi quyền và biết phần quan sát nào còn cần cấu hình thêm.
+This lesson uses GitHub Actions as the main hands-on flow. It then shows how to apply the same verification workflow to GitLab or Jenkins. The goal is to collect pipeline data reconcilable with the CI source, understand permission boundaries, and know which additional observation layers still need configuration.
 
-CI Visibility cung cấp góc nhìn về kết quả, hiệu năng và độ tin cậy của pipeline. Mức hỗ trợ phụ thuộc provider và tính năng; cần đọc compatibility matrix của nguồn đang dùng thay vì giả định mọi nền tảng có cùng độ chi tiết. [Continuous Integration Visibility](https://docs.datadoghq.com/continuous_integration/).
+CI Visibility provides insight into pipeline results, performance, and reliability. Support levels depend on the provider and feature; read the compatibility matrix for your source instead of assuming all platforms have the same granularity. [Continuous Integration Visibility](https://docs.datadoghq.com/continuous_integration/).
 
-## 1. Xác định điều cần quan sát trước khi bật tích hợp
+## 1. Define What to Observe Before Enabling the Integration
 
-Một mục tiêu ban đầu phù hợp:
+A suitable initial goal:
 
-> Với repository thử nghiệm, tìm được một lần workflow thành công và một lần thất bại trong Datadog, đối chiếu đúng commit, branch, job và liên kết về nền tảng CI.
+> For the test repository, locate one successful workflow run and one failed run in Datadog, matching the commit, branch, jobs, and link back to the CI platform.
 
-Mục tiêu này cụ thể hơn “đã kết nối GitHub”. Một tài khoản đã xuất hiện trong integration nhưng chưa có pipeline đúng phạm vi vẫn chưa đáp ứng nhu cầu quan sát.
+This goal is more specific than "GitHub is connected". An account appearing in the integration without properly scoped pipelines does not yet meet observation needs.
 
-Lập bảng ngữ cảnh cho lần tích hợp:
+Create a context table for the integration:
 
-| Thành phần | Ví dụ học tập |
+| Component | Learning Example |
 | --- | --- |
-| Nền tảng | GitHub Actions |
-| Tài khoản hoặc tổ chức | Tổ chức thử nghiệm được phép dùng |
+| Platform | GitHub Actions |
+| Account or organization | Permitted test organization |
 | Repository | `checkout-ci-lab` |
 | Workflow | `Datadog integration smoke` |
-| Branch mặc định | Tên thực tế của repository |
-| Nhánh thử nghiệm | Theo quy trình của đội |
-| Runner | Runner đã được phép sử dụng |
-| Datadog organization/site | Tổ chức và vùng dữ liệu đích |
-| Người sở hữu | Team quản lý repository và pipeline |
-| Kết quả cần xác minh | Run, job, trạng thái, thời gian, metadata |
+| Default branch | Actual repository default branch |
+| Test branch | Per team workflow |
+| Runner | Permitted runner |
+| Datadog organization/site | Target organization and data region |
+| Owner | Team managing the repository and pipeline |
+| Results to verify | Run, job, status, timestamps, metadata |
 
-Các tên ở trên là ví dụ, không phải tài nguyên cần tạo ngoài phạm vi bài học. Khi thực hành, chọn repository và runner có sẵn hoặc được phép thiết lập.
+The names above are examples, not resources that must be created outside the lesson scope. In practice, choose an existing or permitted repository and runner.
 
-Nếu repository đang có workflow quan trọng, có thể dùng một run đã biết thay cho tạo workflow thử. Điều cốt yếu là có một nguồn đối chiếu rõ ràng.
+If the repository already has a critical workflow, you can use a known run instead of creating a smoke workflow. What matters is having a clear reference source.
 
-## 2. Phân biệt các lớp dữ liệu của CI/CD
+## 2. Distinguish CI/CD Data Layers
 
-Một job tên `test` thất bại chưa có nghĩa Datadog đã biết test case nào lỗi. Một pipeline thành công cũng chưa có nghĩa artifact đã được triển khai lên production.
+A job named `test` failing does not mean Datadog knows which test case failed. A successful pipeline also does not mean artifacts have been deployed to production.
 
-| Lớp dữ liệu | Câu hỏi được trả lời |
+| Data Layer | Questions Answered |
 | --- | --- |
-| Pipeline/workflow execution | Luồng chạy nào thành công, thất bại hoặc bị hủy? |
-| Job/step theo mức hỗ trợ | Phần nào mất thời gian hoặc không hoàn tất? |
-| Job logs | Lệnh và công cụ đã ghi điều gì? |
-| Test-level data | Test suite hoặc test case nào có kết quả gì? |
-| Code analysis | Công cụ phân tích phát hiện vấn đề nào trong mã? |
-| Artifact/deployment | Thành phần nào được tạo và đã được triển khai ở đâu? |
-| Runtime telemetry | Service thực tế có lỗi hoặc độ trễ như thế nào? |
+| Pipeline/workflow execution | Which run succeeded, failed, or was canceled? |
+| Job/step per support level | Which part took time or did not complete? |
+| Job logs | What did commands and tools output? |
+| Test-level data | Which test suite or test case had what result? |
+| Code analysis | What issues did analysis tools find in code? |
+| Artifact/deployment | What component was produced and where was it deployed? |
+| Runtime telemetry | How are errors or latency behaving in the live service? |
 
-Đây là các lớp cần phân biệt về mặt vận hành. Một integration có thể hỗ trợ nhiều lớp, nhưng bật một lớp không tự chứng minh mọi lớp khác đã hoàn tất cấu hình.
+These are operationally distinct layers. One integration may support multiple layers, but enabling one layer does not prove all other layers are configured.
 
-Test Optimization có hướng dẫn setup theo ngôn ngữ, JUnit XML và các tình huống như chạy tests trong container. Nếu cần dữ liệu test chi tiết, thực hiện luồng setup tương ứng với test framework và môi trường. [Language Setup for Test Optimization](https://docs.datadoghq.com/tests/setup/).
+Test Optimization has setup guides by language, JUnit XML, and scenarios like running tests in containers. If detailed test data is needed, follow the setup flow matching the test framework and environment. [Language Setup for Test Optimization](https://docs.datadoghq.com/tests/setup/).
 
-Trong lần tích hợp đầu, hãy làm pipeline data rõ trước. Sau đó mới bổ sung test instrumentation, log storage hoặc phân tích mã theo câu hỏi cụ thể. Cách tiến từng lớp giúp xác định lỗi nằm ở đường thu thập nào.
+In the initial integration, get pipeline data clear first. Then add test instrumentation, log storage, or code analysis based on concrete questions. Stepping layer by layer helps pinpoint which collection path has an error.
 
-## 3. Hiểu đường đi của dữ liệu GitHub Actions
+## 3. Understand the GitHub Actions Data Path
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ```mermaid
 flowchart LR
-    R[Repository và workflow] --> E[Lần chạy GitHub Actions]
-    A[GitHub App đã cài đặt] --> G[Phạm vi repository và quyền]
-    E --> I[Tích hợp CI]
+    R[Repository and workflow] --> E[GitHub Actions run]
+    A[Installed GitHub App] --> G[Repository scope and permissions]
+    E --> I[CI Integration]
     G --> I
     I --> D[Datadog CI pipeline data]
-    D --> X[Đối chiếu run và jobs]
-    X --> S[Liên kết về nguồn GitHub]
+    D --> X[Reconcile run and jobs]
+    X --> S[Link back to GitHub source]
 ```
 
-GitHub App và pipeline workflow có vai trò khác nhau. App là phần kết nối giữa hai hệ thống theo quyền được cấp. Workflow là cấu hình công việc mà GitHub Actions thực thi.
+The GitHub App and pipeline workflow play different roles. The App is the connection between the two systems according to granted permissions. The workflow is the job configuration executed by GitHub Actions.
 
-Do đó, khi không thấy dữ liệu, cần kiểm tra cả hai:
+Therefore, when data does not appear, check both:
 
-- Workflow có thực sự tạo một run ở GitHub không?
-- Repository đó có nằm trong phạm vi integration đã bật không?
+- Did the workflow actually create a run in GitHub?
+- Is that repository within the enabled integration scope?
 
-Không bắt đầu bằng cách thêm một bước upload tùy ý vào mọi job khi chưa biết đường tích hợp chính thức đã hoạt động hay chưa. Hai đường gửi song song có thể làm việc truy vết khó hơn nếu không hiểu chúng thu thập những dữ liệu gì.
+Do not start by adding an ad-hoc upload step to every job before knowing whether the official integration path is working. Two parallel ingestion paths can make tracing harder if you do not understand what data each collects.
 
-## 4. Chuẩn bị quyền và phạm vi repository
+## 4. Prepare Permissions and Repository Scope
 
-Khi cài GitHub App, GitHub hiển thị permissions được yêu cầu và cho phép chọn repository mà app được truy cập khi app yêu cầu repository permissions. Việc cài trên organization phụ thuộc quyền và chính sách của organization. [Installing a GitHub App](https://docs.github.com/en/apps/using-github-apps/installing-a-github-app-from-a-third-party).
+When installing a GitHub App, GitHub displays requested permissions and lets you choose which repositories the app can access when it requests repository permissions. Installing on an organization depends on organization permissions and policies. [Installing a GitHub App](https://docs.github.com/en/apps/using-github-apps/installing-a-github-app-from-a-third-party).
 
-Với một lần triển khai thử, chọn repository có phạm vi nhỏ giúp kiểm tra được dữ liệu và cách quản lý quyền trước khi mở rộng.
+For a pilot deployment, choosing a narrowly scoped repository helps verify data and permission management before expanding.
 
-Bảng trách nhiệm:
+Responsibility table:
 
-| Công việc | Cần xác định ai thực hiện |
+| Task | Who Must Be Identified |
 | --- | --- |
-| Cấu hình integration trong Datadog | Người có quyền đối với integration và sản phẩm liên quan |
-| Tạo/cài GitHub App | Người có quyền phù hợp trên tài khoản hoặc organization |
-| Chọn repository | Người chịu trách nhiệm phạm vi installation |
-| Sửa workflow thử nghiệm | Người có quyền thay đổi repository theo quy trình |
-| Chạy workflow | Người có quyền chạy theo chính sách CI |
-| Đọc dữ liệu trong Datadog | Nhóm cần dùng dữ liệu để điều tra |
+| Configure integration in Datadog | Someone with permissions for integrations and related products |
+| Create/install GitHub App | Someone with appropriate permissions on the account or organization |
+| Select repositories | Person responsible for installation scope |
+| Edit test workflow | Someone permitted to change the repository per workflow policy |
+| Trigger workflow | Someone permitted to run workflows per CI policy |
+| Read data in Datadog | Team needing data for investigation |
 
-Quyền của người xem Datadog không đồng nghĩa họ có quyền sửa repository. Ngược lại, một developer có thể chạy workflow nhưng không có quyền cài app trên organization.
+Permission to view Datadog does not mean permission to edit the repository. Conversely, a developer may be able to run workflows without having permission to install an app on the organization.
 
-Nếu giao diện yêu cầu organization owner xử lý installation, ghi lại đúng bước đang chờ và repository cần được cấp. Không giải quyết bằng cách chuyển sang một repository khác rồi tuyên bố repository ban đầu đã tích hợp.
+If the UI requires an organization owner to handle installation, record the exact pending step and repositories needing access. Do not work around it by switching to another repository and claiming the original repository is integrated.
 
-## 5. Thiết lập GitHub Actions trong Datadog
+## 5. Set Up GitHub Actions in Datadog
 
-Theo luồng chính thức:
+According to the official flow:
 
-1. Mở GitHub integration tile trong Datadog.
-2. Chọn tạo GitHub App hoặc dùng app phù hợp đã có.
-3. Chọn tài khoản/organization và tính năng cần dùng.
-4. Cấp `Actions: Read Only`, hoàn tất tạo và cài app trên GitHub.
-5. Vào Software Delivery → CI/CD Optimization → Add a Pipeline Provider → GitHub.
-6. Chọn Enable Account, bật CI Visibility cho account hoặc repository được chọn.
+1. Open the GitHub integration tile in Datadog.
+2. Choose to create a GitHub App or use an appropriate existing app.
+3. Select the account/organization and required features.
+4. Grant `Actions: Read Only`, finish creating and installing the app on GitHub.
+5. Go to Software Delivery → CI/CD Optimization → Add a Pipeline Provider → GitHub.
+6. Select Enable Account, enabling CI Visibility for the selected account or repositories.
 
-Giao diện cũ dùng tên CI Visibility. [GitHub Actions Setup](https://docs.datadoghq.com/continuous_integration/pipelines/github/).
+Older interfaces use the name CI Visibility. [GitHub Actions Setup](https://docs.datadoghq.com/continuous_integration/pipelines/github/).
 
-Sau khi hoàn tất, ghi một hồ sơ cấu hình ngắn:
+Once complete, record a brief configuration profile:
 
 ```text
 Datadog organization/site:
 GitHub account/organization:
 GitHub App installation:
-Repository được chọn:
-Thời điểm bật:
-Người/nhóm sở hữu:
-Mục tiêu kiểm tra:
+Selected repositories:
+Time enabled:
+Owner / team:
+Verification goal:
 ```
 
-Không ghi private key, token hoặc secret vào hồ sơ này.
+Do not record private keys, tokens, or secrets in this profile.
 
-Hai điều cần xác nhận độc lập:
+Two items to confirm independently:
 
-| Tại GitHub | Tại Datadog |
+| In GitHub | In Datadog |
 | --- | --- |
-| App đã được cài vào đúng tài khoản và repository | CI Visibility đã bật cho đúng account/repository |
-| Permissions phản ánh cấu hình đã chọn | Đang xem đúng organization/site |
-| Workflow có run để đối chiếu | Cửa sổ thời gian chứa run đó |
+| App installed on right account and repositories | CI Visibility enabled for right account/repositories |
+| Permissions reflect chosen configuration | Viewing the right organization/site |
+| Workflow has runs to reconcile | Time window contains that run |
 
-“App đã cài” và “repository đã được bật quan sát” là hai phần của quy trình. Kiểm tra từng phần giúp tìm lỗi nhanh hơn việc tháo và cài lại toàn bộ integration.
+"App installed" and "repository enabled for observation" are two parts of the process. Checking each part helps isolate errors faster than tearing down and reinstalling the whole integration.
 
-## 6. Giữ credentials đúng nơi sử dụng
+## 6. Keep Credentials Where They Are Used
 
-Trong bài thực hành, không cần tự tạo một bước gửi API tới Datadog chỉ để làm workflow có vẻ đã được instrument. Luồng ở trên sử dụng GitHub App cho phần tích hợp pipeline.
+In this lab, you do not need to create a custom API call step to Datadog just to make a workflow look instrumented. The flow above uses the GitHub App for pipeline integration.
 
-Nếu bổ sung một công cụ upload, test instrumentation hoặc nền tảng khác, hãy xác định credentials riêng của công cụ đó. Không sao chép cấu hình xác thực từ provider này sang provider khác.
+If adding an upload tool, test instrumentation, or another platform, identify the specific credentials of that tool. Do not copy authentication configs from one provider to another.
 
-Phân biệt các loại giá trị:
+Distinguish the types of values:
 
-| Giá trị | Vai trò |
+| Value | Role |
 | --- | --- |
-| GitHub App permissions | Quyền integration truy cập tài nguyên GitHub |
-| GitHub App installation scope | Repository mà installation được phép dùng |
-| `GITHUB_TOKEN` của job | Quyền của job khi làm việc với GitHub |
-| Datadog API key nếu một luồng cụ thể cần | Xác thực gửi dữ liệu theo công cụ và cấu hình |
-| Datadog site | Vùng đích của dữ liệu |
-| Metadata như branch/commit | Ngữ cảnh để nhận diện lần chạy |
+| GitHub App permissions | Integration permissions to access GitHub resources |
+| GitHub App installation scope | Repositories the installation is allowed to use |
+| Job's `GITHUB_TOKEN` | Permissions of the job when interacting with GitHub |
+| Datadog API key if a specific flow needs it | Authentication for sending data per tool and config |
+| Datadog site | Target data region |
+| Metadata such as branch/commit | Context to identify the run |
 
-Một thay đổi ở `permissions` trong YAML workflow điều chỉnh quyền token của workflow, không tự thay permissions của GitHub App đã cài. Khi điều tra lỗi quyền, xác định đúng lớp trước khi sửa.
+Changing `permissions` in workflow YAML adjusts the workflow token's permissions, not the permissions of the installed GitHub App. When investigating permission errors, identify the right layer before editing.
 
-Không in secret bằng lệnh shell để “kiểm tra đã nhận biến chưa”. Kiểm tra sự hiện diện và lỗi xác thực theo công cụ, giữ giá trị bí mật trong cơ chế secret phù hợp.
+Do not print secrets with shell commands to "check if the variable was received". Check presence and auth errors using tool diagnostics, keeping secrets in the proper secret store.
 
-## 7. Tạo workflow thử nghiệm nhỏ, có kết quả dự đoán được
+## 7. Create a Small Test Workflow with Predictable Outcomes
 
-Nếu cần một workflow riêng trong repository học tập, ví dụ sau tạo hai jobs và có thể chủ động cho job thứ hai thất bại:
+If a dedicated workflow is needed in a learning repository, the example below creates two jobs and lets the second job fail intentionally:
 
 ```yaml
 name: Datadog integration smoke
@@ -203,362 +203,362 @@ jobs:
           printf '%s\n' 'Integration sample completed successfully'
 ```
 
-Workflow này không checkout mã, không build ứng dụng và không triển khai. Kết quả của nó chỉ phục vụ kiểm tra luồng quan sát pipeline.
+This workflow does not check out code, build the app, or deploy. Its outcome solely serves to verify the pipeline observation flow.
 
-Đặt trong `.github/workflows/` theo cách quản lý thay đổi của repository. Với `workflow_dispatch`, workflow file cần có trên default branch để nhận trigger thủ công. `inputs` hỗ trợ boolean; `needs` xác định phụ thuộc giữa jobs và `permissions` điều chỉnh quyền `GITHUB_TOKEN`. [GitHub workflow syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax).
+Place it in `.github/workflows/` per the repository's change management process. For `workflow_dispatch`, the workflow file must exist on the default branch to accept manual triggers. `inputs` supports booleans; `needs` defines dependencies between jobs, and `permissions` adjusts `GITHUB_TOKEN` permissions. [GitHub Workflow Syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax).
 
-Trong ví dụ, `permissions: {}` phù hợp vì không có bước gọi GitHub API hay checkout mã. Với workflow thật, cấp quyền đúng các thao tác mà pipeline cần; không áp dụng máy móc giá trị này cho mọi workflow.
+In the example, `permissions: {}` fits because no step calls the GitHub API or checks out code. For real workflows, grant the permissions the pipeline actually needs; do not apply this setting mechanically to every workflow.
 
-Nếu chính sách tổ chức không cho dùng `ubuntu-latest`, dùng runner được đội cho phép và shell tương thích. Ghi runner thực tế vào kết quả thực hành để tránh so hiệu năng giữa các loại máy mà không biết.
+If organization policy disallows `ubuntu-latest`, use a team-permitted runner and compatible shell. Record the actual runner in practice results to avoid unknowingly comparing performance across different machine types.
 
-## 8. Chạy thành công rồi đối chiếu từ nguồn
+## 8. Run Successfully Then Reconcile from Source
 
-Chạy workflow với `simulate_failure=false`. Tại GitHub, ghi:
+Run the workflow with `simulate_failure=false`. In GitHub, record:
 
 ```text
 Repository:
 Workflow name:
 Run URL:
 Run ID:
-Run attempt nếu có:
+Run attempt if applicable:
 Branch/ref:
 Commit SHA:
-Trạng thái cuối:
-Thời gian bắt đầu/kết thúc:
-Kết quả từng job:
+Final status:
+Start/end time:
+Per-job results:
 ```
 
-Sau đó mở Datadog trong đúng cửa sổ thời gian và tìm execution tương ứng. Dùng repository, workflow và commit để thu hẹp. Chọn trường/facet thực sự có trong giao diện thay vì tự đoán query path.
+Then open Datadog in the right time window and find the corresponding execution. Use repository, workflow, and commit to narrow down. Pick actual fields/facets available in the UI rather than guessing query paths.
 
-Một bảng đối chiếu:
+A reconciliation table:
 
-| Nội dung | Giá trị ở GitHub | Giá trị ở Datadog | Kết quả |
+| Item | Value in GitHub | Value in Datadog | Result |
 | --- | --- | --- | --- |
-| Repository | Theo run nguồn | Theo execution | Khớp/không khớp |
-| Workflow | Tên mẫu | Pipeline tương ứng | Khớp/không khớp |
-| Commit | SHA cụ thể | Metadata Git | Khớp/thiếu |
-| Branch/ref | Theo nguồn | Metadata tương ứng | Khớp/thiếu |
-| Kết quả | Success | Theo dữ liệu thu được | Giải thích nếu khác |
-| Jobs | Prepare, Verify | Các phần thực thi quan sát được | Đối chiếu phạm vi hỗ trợ |
-| Link nguồn | URL run | Link CI provider | Mở đúng run |
+| Repository | Per source run | Per execution | Match/mismatch |
+| Workflow | Sample name | Corresponding pipeline | Match/mismatch |
+| Commit | Specific SHA | Git metadata | Match/missing |
+| Branch/ref | Per source | Corresponding metadata | Match/missing |
+| Outcome | Success | Per collected data | Explain if different |
+| Jobs | Prepare, Verify | Observed execution parts | Check against support scope |
+| Source link | Run URL | CI provider link | Opens exact run |
 
-Đừng kết luận tích hợp đã đúng chỉ vì có một pipeline cùng tên. Hai repository có thể dùng cùng tên workflow; một workflow có thể có nhiều run cùng ngày.
+Do not conclude the integration is correct simply because a pipeline with the same name exists. Two repositories can share a workflow name; one workflow can have multiple runs on the same day.
 
-## 9. Dùng đúng trang để tìm lần chạy
+## 9. Use the Right Page to Find the Run
 
-Pipeline List hiển thị thống kê theo default branch. Execution list và các bộ lọc theo branch/time range dùng để tìm các lần chạy cụ thể; execution view cung cấp flame graph hoặc span list và liên kết về CI provider. [Search and Manage CI Pipelines](https://docs.datadoghq.com/continuous_integration/search/).
+Pipeline List displays statistics by default branch. The execution list and branch/time range filters are used to find specific runs; the execution view provides a flame graph or span list and a link back to the CI provider. [Search and Manage CI Pipelines](https://docs.datadoghq.com/continuous_integration/search/).
 
-Vì vậy, nếu test trên feature branch không xuất hiện trong danh sách tổng hợp, trước tiên tìm execution bằng branch và thời gian phù hợp. Không dùng một trang tổng hợp có phạm vi khác để kết luận ingest bị lỗi.
+Therefore, if a test on a feature branch does not appear in the summary list, first search executions using the appropriate branch and time range. Do not use a summary page with a different scope to conclude ingestion is broken.
 
-Khi tìm thấy execution:
+When the execution is found:
 
-1. Đối chiếu metadata với run nguồn.
-2. Xem cấu trúc jobs.
-3. Đọc thời gian và trạng thái từng phần.
-4. Mở link về provider để xác nhận đúng đối tượng.
-5. Ghi phần nào chưa có dữ liệu.
+1. Reconcile metadata with the source run.
+2. Inspect the job structure.
+3. Read timing and status for each part.
+4. Open the provider link to confirm the exact object.
+5. Note which parts lack data yet.
 
-Mục tiêu là chứng minh đường liên kết giữa hai hệ thống hoạt động. Phân tích xu hướng pipeline cần nhiều lần chạy và mẫu so sánh phù hợp, thực hiện sau khi bước này rõ ràng.
+The goal is proving the link between the two systems works. Pipeline trend analysis requires more runs and suitable comparison samples, done once this step is clear.
 
-## 10. Tạo một thất bại có chủ đích để kiểm tra trạng thái
+## 10. Create an Intentional Failure to Verify Status
 
-Chạy workflow mẫu với `simulate_failure=true` trong repository thử nghiệm. Kết quả dự kiến:
+Run the sample workflow with `simulate_failure=true` in the test repository. Expected outcome:
 
 ```text
-Prepare integration sample: thành công.
-Verify integration sample: thất bại ở bước Produce the selected result.
-Workflow: thất bại theo cấu hình mẫu.
+Prepare integration sample: success.
+Verify integration sample: failed at step Produce the selected result.
+Workflow: failed per sample configuration.
 ```
 
-Trong Datadog, kiểm tra execution này khác với lần thành công, có đúng commit/ref và có thể mở lại nguồn GitHub.
+In Datadog, verify this execution is distinct from the successful run, has the right commit/ref, and links back to the GitHub source.
 
-Một câu ghi nhận:
+A record note:
 
-> Run thử nghiệm có lỗi chủ đích được đối chiếu với đúng execution trong Datadog. Job Verify thất bại đúng vị trí dự kiến. Chưa đánh giá độ bao phủ test case hoặc log storage.
+> Test run with intentional failure reconciled against the exact execution in Datadog. Verify job failed at the expected location. Test case coverage or log storage not yet evaluated.
 
-Bài kiểm tra này xác nhận trạng thái thất bại được quan sát. Nó không chứng minh Datadog đã hiểu toàn bộ nguyên nhân lỗi của mọi job thật.
+This check confirms failure status is observed. It does not prove Datadog understands the root cause of failures in every real job.
 
-Không thêm `continue-on-error` hoặc một lệnh luôn `exit 0` chỉ để pipeline thử trông xanh. Những thay đổi đó có thể khiến ý nghĩa trạng thái khác với kỳ vọng của phép kiểm tra.
+Do not add `continue-on-error` or a command that always exits `0` just to make the test pipeline look green. Those changes can make status semantics differ from what the check expects.
 
-Nếu workflow thật có cơ chế xử lý lỗi riêng, ghi rõ lỗi ở step có làm job/pipeline thất bại hay không. Lỗi log và trạng thái pipeline có thể không đồng nhất theo thiết kế.
+If a real workflow has custom error handling, record whether a step error causes the job/pipeline to fail. Log errors and pipeline status may differ by design.
 
-## 11. Phân biệt run mới, rerun và một phần được chạy lại
+## 11. Distinguish New Runs, Reruns, and Partial Reruns
 
-Sau một thất bại, có thể tạo run mới hoặc chạy lại theo tính năng provider. Khi đối chiếu, không dùng mỗi commit SHA làm định danh duy nhất.
+After a failure, a new run or rerun may be triggered per provider capabilities. When reconciling, do not use only commit SHA as a unique identifier.
 
-Cùng commit có thể có:
+The same commit can have:
 
-- Nhiều workflow khác nhau.
-- Nhiều run của cùng workflow.
-- Nhiều attempt.
-- Một phần jobs được chạy lại.
-- Thời gian chờ và điều kiện môi trường khác nhau.
+- Different workflows.
+- Multiple runs of the same workflow.
+- Multiple attempts.
+- A subset of jobs rerun.
+- Different queue times and environmental conditions.
 
-Mẫu ghi:
+Record template:
 
 ```text
-Commit: một SHA đã xác định
+Commit: an identified SHA
 Workflow: Datadog integration smoke
-Run nguồn: URL cụ thể
-Attempt hoặc execution: giá trị thực tế nếu provider hiển thị
-Phạm vi chạy lại: toàn bộ hay một phần theo thao tác đã chọn
-Kết quả cuối: theo run/attempt đang xem
+Source run: specific URL
+Attempt or execution: actual value if shown by provider
+Rerun scope: full or partial per selected action
+Final outcome: per the run/attempt under review
 ```
 
-Không gộp một job thành công ở attempt sau với thời gian của attempt trước rồi gọi đó là một lần chạy duy nhất.
+Do not merge a successful job from a later attempt with the timing of a prior attempt and call it a single run.
 
-Nếu dữ liệu biểu diễn retry khác cách người đọc mong đợi, dùng link nguồn và metadata để giải thích trước khi sửa integration. Quy tắc phân tích failure rate cần quyết định rõ đơn vị đếm: lần chạy ban đầu, tất cả attempts hay kết quả cuối của một ý định build.
+If data represents retries differently from expectations, use the source link and metadata to explain before altering the integration. Failure-rate analysis rules must clearly define the counting unit: initial run, all attempts, or final outcome of a build intent.
 
-## 12. Đọc thời gian pipeline theo câu hỏi vận hành
+## 12. Read Pipeline Timing by Operational Question
 
-Sau khi dữ liệu đúng run, có thể hỏi vì sao thời gian tăng. Phân biệt:
+Once data matches the right run, you can ask why duration increased. Distinguish:
 
-| Thành phần thời gian | Câu hỏi |
+| Time Component | Question |
 | --- | --- |
-| Chờ tài nguyên chạy | Runner có sẵn hay công việc phải xếp hàng? |
-| Thực thi job | Lệnh hoặc công cụ có chậm hơn không? |
-| Chờ điều kiện thủ công | Quy trình có đang đợi người quyết định? |
-| Phụ thuộc giữa jobs | Job nào làm phần sau chưa bắt đầu được? |
-| Retry | Thời gian tăng vì phải chạy lại hay do một lần chạy chậm? |
+| Resource wait | Were runners available or did tasks queue? |
+| Job execution | Did commands or tools run slower? |
+| Manual condition wait | Was the workflow waiting on a human decision? |
+| Inter-job dependencies | Which job kept downstream parts from starting? |
+| Retries | Did time increase due to reruns or one slow run? |
 
-Provider và integration quyết định những thành phần nào được cung cấp. Không tự gọi một khoảng trống trên biểu đồ là “CPU chậm” khi nó có thể là thời gian chờ.
+The provider and integration determine which components are provided. Do not automatically label a gap on a chart "slow CPU" when it may be wait time.
 
-Một ví dụ suy luận:
+An example inference:
 
 ```text
 Baseline:
-Workflow hoàn tất khoảng 8 phút.
-Job test chạy khoảng 5 phút.
+Workflow completes in about 8 minutes.
+Test job runs about 5 minutes.
 
-Sau thay đổi:
-Workflow hoàn tất khoảng 18 phút.
-Job test vẫn chạy khoảng 5 phút.
-Khoảng chờ trước khi jobs bắt đầu tăng đáng kể.
+After change:
+Workflow completes in about 18 minutes.
+Test job still runs about 5 minutes.
+Wait interval before jobs start increased noticeably.
 ```
 
-Dữ liệu này ưu tiên giả thuyết về khả năng cấp runner hoặc điều phối. Nó chưa ủng hộ việc sửa test code chỉ để giảm thời gian thực thi.
+This data favors a hypothesis about runner provisioning or scheduling capacity. It does not support editing test code solely to reduce execution time.
 
-Ngược lại, nếu thời gian chờ ổn định nhưng một job test tăng từ 5 lên 14 phút, cần xem workload, cache, dependency và tài nguyên của job đó.
+Conversely, if wait time is stable while a test job jumps from 5 to 14 minutes, examine that job's workload, cache, dependencies, and resources.
 
-So sánh các run cùng loại: branch, trigger, runner, matrix và cấu hình tương đối phù hợp. Một nightly full build không phải baseline trực tiếp của pull request chạy tập kiểm tra rút gọn.
+Compare runs of the same kind: matching branch, trigger, runner, matrix, and configuration. A nightly full build is not a direct baseline for a pull request running a trimmed test subset.
 
-## 13. Bổ sung logs theo nhu cầu điều tra
+## 13. Add Logs Based on Investigation Needs
 
-Nếu Logs Storage đã bật cho provider, log liên quan có thể xem ở tab Logs của pipeline execution. [Pipeline logs](https://docs.datadoghq.com/continuous_integration/search/).
+If Logs Storage is enabled for the provider, related logs can be viewed in the Logs tab of the pipeline execution. [Pipeline Logs](https://docs.datadoghq.com/continuous_integration/search/).
 
-Với GitHub Actions, bật Logs Storage trong CI/CD Repository settings theo phạm vi cần dùng; logs được lưu ở Log Management và tính phí riêng. [GitHub Actions Logs Storage](https://docs.datadoghq.com/continuous_integration/pipelines/github/#logs-storage).
+For GitHub Actions, enable Logs Storage in CI/CD Repository settings for the needed scope; logs are stored in Log Management and billed separately. [GitHub Actions Logs Storage](https://docs.datadoghq.com/continuous_integration/pipelines/github/#logs-storage).
 
-Trước khi mở rộng thu thập log, trả lời:
+Before expanding log collection, answer:
 
-- Loại lỗi nào cần log để điều tra?
-- Repository và jobs nào có giá trị quan sát cao?
-- Có nội dung nhạy cảm hoặc payload lớn trong output không?
-- Nhóm nào cần đọc log?
-- Retention và cách lưu có phù hợp nhu cầu không?
+- What failure types need logs for investigation?
+- Which repositories and jobs have high observation value?
+- Is there sensitive content or large payloads in output?
+- Which team needs to read the logs?
+- Are retention and storage appropriate for the needs?
 
-Với workflow mẫu, chuỗi `Intentional integration sample failure` là dấu nhận diện do bài học tự tạo. Nếu log storage đã được cấu hình, có thể dùng nó để xác minh đúng job log. Nếu chưa bật, mở log ở provider vẫn giúp đối chiếu kết quả; không gọi việc thiếu tab log là thất bại của toàn bộ pipeline integration.
+With the sample workflow, the string `Intentional integration sample failure` is an identifier created by the lesson. If log storage is configured, it can be used to verify the right job log. If not yet enabled, opening logs in the provider still helps verify results; do not call the absence of a log tab a failure of the entire pipeline integration.
 
-Phân biệt hai kết quả:
+Distinguish two outcomes:
 
 ```text
-Pipeline status và metadata đã được thu thập.
-Job log đã được lưu và liên kết.
+Pipeline status and metadata have been collected.
+Job logs have been stored and linked.
 ```
 
-Một kết quả có thể đạt khi kết quả còn lại chưa được thiết lập.
+One outcome can be achieved while the other is not yet set up.
 
-Không sao chép toàn bộ log thất bại vào một tag hoặc field tự do để thay log storage. Điều đó làm dữ liệu khó quản lý và có thể đưa nội dung không phù hợp vào nơi không dành cho nó.
+Do not copy entire failure logs into a freeform tag or field as a substitute for log storage. That makes data hard to manage and can place inappropriate content where it does not belong.
 
-## 14. Bổ sung thông tin hạ tầng runner khi cần
+## 14. Add Runner Infrastructure Info When Needed
 
-Nếu câu hỏi là “runner có thiếu tài nguyên không?”, dữ liệu pipeline cần được nối tới hạ tầng phù hợp. Với GitHub Actions, tài liệu hướng dẫn dùng Agent trên host chạy job và cấu hình tương quan phù hợp loại runner. [Infrastructure correlation](https://docs.datadoghq.com/continuous_integration/pipelines/github/#correlate-infrastructure-metrics-to-jobs).
+If the question is "is the runner short on resources?", pipeline data needs to be linked to the right infrastructure. For GitHub Actions, docs explain using the Agent on the job host and configuring correlation appropriate to the runner type. [Infrastructure Correlation](https://docs.datadoghq.com/continuous_integration/pipelines/github/#correlate-infrastructure-metrics-to-jobs).
 
-Đừng xem dữ liệu của máy cài Agent ở một nơi khác rồi cho rằng nó thuộc runner đang chạy job.
+Do not look at data from a machine running the Agent elsewhere and assume it belongs to the runner executing the job.
 
-Agent có thể thu thập các nhóm metrics hệ thống như CPU, memory, disk và network theo nền tảng. [Getting Started with the Agent](https://docs.datadoghq.com/getting_started/agent/).
+The Agent can collect system metric groups such as CPU, memory, disk, and network depending on the platform. [Getting Started with the Agent](https://docs.datadoghq.com/getting_started/agent/).
 
-Khi đối chiếu, cần có:
+When cross-referencing, you need:
 
-| Thông tin | Vì sao cần |
+| Information | Why Needed |
 | --- | --- |
-| Job và thời gian thực thi | Giữ đúng cửa sổ |
-| Runner hoặc host identity | Tránh gắn nhầm máy |
-| Loại runner | Phân biệt hạ tầng do đội quản lý với môi trường khác |
-| Khối lượng công việc đồng thời | Một host có thể chạy nhiều tác vụ |
-| CPU/memory/IO phù hợp | Kiểm tra giả thuyết tài nguyên |
-| Giới hạn container nếu có | Host còn trống không bảo đảm container còn tài nguyên |
+| Job and execution window | Keep the exact time window |
+| Runner or host identity | Avoid attaching the wrong machine |
+| Runner type | Distinguish team-managed infrastructure from other environments |
+| Concurrent workload | One host may run multiple tasks |
+| Relevant CPU/memory/I/O | Test resource hypotheses |
+| Container limits if any | Free host capacity does not guarantee container capacity |
 
-Một spike CPU cùng thời gian job chậm là tín hiệu cần kiểm tra, chưa chứng minh CPU là nguyên nhân duy nhất. Cache miss, thay dependency hoặc thay loại runner cũng có thể ảnh hưởng.
+A CPU spike during a slow job is a signal to check, not proof that CPU is the sole cause. Cache misses, dependency changes, or runner type changes can also play a role.
 
-Nếu job rất ngắn hoặc không có hạ tầng correlation, ghi rõ nguồn chưa đủ để kết luận. Bài smoke ở trên chủ yếu kiểm tra ingest và metadata; không phải phép benchmark runner.
+If a job is very short or lacks infrastructure correlation, note that the source is insufficient to conclude. The smoke workflow above primarily checks ingestion and metadata; it is not a runner benchmark.
 
-## 15. Giữ metadata nhất quán để nối với service
+## 15. Keep Metadata Consistent to Link with Services
 
-Pipeline data có giá trị hơn khi có thể tìm theo đúng repository, branch, commit, workflow và chủ sở hữu.
+Pipeline data becomes more valuable when searchable by exact repository, branch, commit, workflow, and owner.
 
-Một mô hình ngữ cảnh do đội tự quy ước:
+A context model defined by the team:
 
 ```text
-Repository → nơi chứa mã
-Workflow → quy trình build/test/release
-Run → lần thực thi cụ thể
-Artifact → sản phẩm được tạo ra
-Deployment → lần đưa artifact vào môi trường
-Service/version → thành phần thực tế đang chạy
+Repository → where code lives
+Workflow → build/test/release process
+Run → specific execution
+Artifact → produced output
+Deployment → applying artifact to an environment
+Service/version → actual running component
 ```
 
-Không rút gọn tất cả thành một tag `service`. Một repository có thể chứa nhiều service; một pipeline có thể tạo nhiều artifact; một artifact có thể được triển khai nhiều lần.
+Do not collapse everything into a single `service` tag. One repository can contain multiple services; one pipeline can produce multiple artifacts; one artifact can be deployed multiple times.
 
-Trong hồ sơ triển khai, có thể giữ liên kết:
+In deployment records, you can maintain the link:
 
 ```text
 Commit SHA → run URL → artifact ID/digest → deployment → runtime version
 ```
 
-Đây là mô hình truy vết cần được xây từ dữ liệu thật, không phải tính năng tự động được bảo đảm chỉ vì đã bật CI Visibility.
+This is a traceability model to build from real data, not an automatic feature guaranteed simply by turning on CI Visibility.
 
-Giả sử pipeline thành công tạo artifact A nhưng deployment dùng artifact B từ lần chạy trước. Quan sát pipeline A không giải thích trực tiếp hành vi runtime của B. Cần đối chiếu artifact và deployment trước khi quy lỗi vận hành cho commit mới nhất.
+Suppose a successful pipeline produces artifact A, but deployment uses artifact B from an earlier run. Observing pipeline A does not directly explain B's runtime behavior. Cross-check artifacts and deployments before blaming operational bugs on the latest commit.
 
-Với môi trường, phân biệt pipeline chạy trên hạ tầng CI với deployment nhắm tới production. Tag `env` của một integration có thể được dùng để phân biệt các CI instance hoặc môi trường thu thập. Không tự hiểu mọi `env:production` trên dữ liệu CI là bằng chứng code đã chạy ở production.
+For environments, distinguish the pipeline running on CI infrastructure from a deployment targeting production. An `env` tag on an integration may be used to distinguish CI instances or collection environments. Do not automatically assume every `env:production` on CI data is proof that code ran in production.
 
-## 16. Khi dùng GitLab thay GitHub Actions
+## 16. When Using GitLab Instead of GitHub Actions
 
-Với GitLab.com, tích hợp cấu hình tại Settings → Integrations → Datadog ở project hoặc group. Các giá trị gồm Active, Datadog site, API key và Enable CI Visibility; cấu hình cần theo phiên bản GitLab và phạm vi đang dùng. [GitLab Setup](https://docs.datadoghq.com/continuous_integration/pipelines/gitlab/).
+For GitLab.com, the integration is configured under Settings → Integrations → Datadog at the project or group level. Fields include Active, Datadog site, API key, and Enable CI Visibility; configuration depends on the GitLab version and scope in use. [GitLab Setup](https://docs.datadoghq.com/continuous_integration/pipelines/gitlab/).
 
-Điểm khác với luồng GitHub của bài là đường cấu hình và credentials. Không tìm một GitHub App cho repository nằm trên GitLab.
+The difference from the lesson's GitHub flow is the configuration path and credentials. Do not look for a GitHub App for a repository hosted on GitLab.
 
-Quy trình kiểm tra vẫn giữ nguyên:
+The verification workflow stays the same:
 
-1. Xác định project/group được chọn.
-2. Chọn site đích và credentials phù hợp.
-3. Bật đúng phần CI cần thu thập.
-4. Lưu cấu hình theo hướng dẫn của phiên bản.
-5. Chạy một pipeline đã biết kết quả.
-6. Đối chiếu project, branch, commit, jobs và link nguồn.
-7. Ghi rõ phần dữ liệu chưa được thiết lập.
+1. Identify the selected project/group.
+2. Select the target site and appropriate credentials.
+3. Enable the right CI collection features.
+4. Save configuration per version documentation.
+5. Run a pipeline with a known outcome.
+6. Reconcile project, branch, commit, jobs, and source link.
+7. Note which data layers are not yet configured.
 
-Một bảng so sánh cho triển khai của đội:
+A comparison table for team rollout:
 
-| Câu hỏi | Giá trị cần ghi khi dùng GitLab |
+| Question | Value to Record When Using GitLab |
 | --- | --- |
-| Phạm vi | Project hay group |
-| Nguồn cấu hình | Integration được áp dụng ở đâu |
-| Site | Vùng dữ liệu Datadog đích |
-| Credentials | Cơ chế và chủ sở hữu, không ghi secret |
-| Run đối chiếu | Pipeline URL cụ thể |
-| Branch/commit | Theo pipeline nguồn |
-| Tính năng bổ sung | Logs, test data hoặc runner correlation đã thiết lập đến đâu |
+| Scope | Project or group |
+| Config source | Where the integration is applied |
+| Site | Target Datadog data region |
+| Credentials | Mechanism and owner, without recording secrets |
+| Reference run | Specific pipeline URL |
+| Branch/commit | Per source pipeline |
+| Additional features | How far logs, test data, or runner correlation are configured |
 
-Không mặc định tất cả project trong group đã dùng cùng cấu hình hiệu lực. Khi một project có hành vi khác, đối chiếu cấu hình thực tế của project đó.
+Do not assume every project in a group uses the exact same effective configuration. When a project behaves differently, check that project's actual configuration.
 
-Nếu một biến pipeline không xuất hiện trong Datadog, kiểm tra loại pipeline và trường dữ liệu được provider cung cấp. Không đưa secret thành custom parameter chỉ để dễ tìm trong explorer.
+If a pipeline variable does not appear in Datadog, check the pipeline type and fields supplied by the provider. Do not turn secrets into custom parameters just to make them easy to search in the explorer.
 
-## 17. Khi dùng Jenkins
+## 17. When Using Jenkins
 
-Jenkins sử dụng Datadog Jenkins plugin cho CI Visibility ở cả chế độ Agentless và Agent-based. Agent cần khi muốn tương quan infrastructure metrics. Chọn cách cấu hình phù hợp với controller, workers và kết nối mạng. [Jenkins Setup](https://docs.datadoghq.com/continuous_integration/pipelines/jenkins/).
+Jenkins uses the Datadog Jenkins plugin for CI Visibility in both Agentless and Agent-based modes. The Agent is needed when correlating infrastructure metrics. Choose configuration suited to your controller, workers, and network connectivity. [Jenkins Setup](https://docs.datadoghq.com/continuous_integration/pipelines/jenkins/).
 
-Một lộ trình thiết lập:
+A setup roadmap:
 
-| Bước | Điều cần xác nhận |
+| Step | What to Confirm |
 | --- | --- |
-| Kiểm tra tương thích | Jenkins, plugin và tính năng cần dùng |
-| Chọn đường gửi | Agentless hoặc qua Agent theo hướng dẫn |
-| Cấu hình credentials/site | Thuộc đúng tổ chức Datadog |
-| Kiểm tra kết nối | Controller/plugin đến đích theo kiến trúc |
-| Chọn pipeline thử | Build có tên và kết quả dễ đối chiếu |
-| Đối chiếu execution | Pipeline, jobs/stages theo mô hình được hỗ trợ |
-| Mở rộng | Thêm logs hoặc worker metrics có mục tiêu |
+| Check compatibility | Jenkins, plugin, and needed features |
+| Choose ingestion path | Agentless or via Agent per documentation |
+| Configure credentials/site | Belonging to the right Datadog organization |
+| Check connectivity | Controller/plugin to destination per architecture |
+| Pick test pipeline | Build with clear name and predictable result |
+| Reconcile execution | Pipeline, jobs/stages per supported model |
+| Expand | Add targeted logs or worker metrics |
 
-Đừng chỉ cài Agent rồi cho rằng plugin và cấu hình CI đã hoàn tất. Agent thu thập hạ tầng và integration pipeline là những phần cần được kiểm tra theo đường gửi thực tế.
+Do not merely install the Agent and assume the plugin and CI configuration are complete. Infrastructure Agent collection and pipeline integration are parts that must be verified along the actual ingestion path.
 
-Với Jenkins có nhiều worker, pipeline chạy ở worker A không nhất thiết phản ánh tài nguyên của controller. Đối chiếu node chạy job trước khi đọc CPU hoặc memory.
+With Jenkins using multiple workers, a pipeline running on worker A does not necessarily reflect the controller's resources. Cross-check which node ran the job before reading CPU or memory.
 
-Nếu một controller quản lý nhiều nhóm, xác định ai sở hữu plugin, credentials và cấu hình toàn cục. Một thay đổi phục vụ một pipeline có thể ảnh hưởng nhiều nhóm nếu phạm vi cấu hình rộng.
+If one controller serves multiple teams, identify who owns the plugin, credentials, and global configuration. A change meant for one pipeline can affect multiple teams if configuration scope is broad.
 
-Bắt đầu với pipeline thử hoặc luồng đã được phép quan sát. Khi cần thay plugin hoặc cấu hình controller dùng chung, áp dụng quy trình vận hành của hệ thống đó.
+Start with a test pipeline or a workflow approved for observation. When shared plugin or controller settings must change, follow that system's operational process.
 
-## 18. Chọn provider theo tính năng cần dùng
+## 18. Choose Provider Capabilities Based on Needs
 
-Không cần đổi nền tảng CI chỉ để theo một ví dụ của bài. Chọn provider đang dùng rồi kiểm tra các câu hỏi sau:
+You do not need to switch CI platforms just to follow an example in this lesson. Select the provider you use and check these questions:
 
-| Nhu cầu | Câu hỏi tương thích |
+| Need | Compatibility Question |
 | --- | --- |
-| Theo dõi run đang chạy | Provider có hỗ trợ trạng thái đang chạy không? |
-| Xem mức job/step | Độ chi tiết được gửi là mức nào? |
-| Đọc job log trong Datadog | Có Logs Storage và đã bật chưa? |
-| Tương quan runner metrics | Cần Agent, hostname hay metadata nào? |
-| Theo dõi retry | Partial retry được biểu diễn ra sao? |
-| Tìm theo team | Metadata hoặc tag nào được hỗ trợ? |
-| Xem test case | Cần instrumentation hoặc report upload nào? |
+| Track running runs | Does the provider support running status? |
+| View job/step level | What granularity is sent? |
+| Read job logs in Datadog | Is Logs Storage available and enabled? |
+| Correlate runner metrics | What Agent, hostname, or metadata is needed? |
+| Track retries | How are partial retries represented? |
+| Search by team | What metadata or tags are supported? |
+| View test cases | What instrumentation or report upload is needed? |
 
-Compatibility matrix là nguồn để chọn đường setup. Phép kiểm tra trên dữ liệu thật là nguồn để xác nhận setup đang có hiệu lực.
+The compatibility matrix is the source for selecting a setup path. Verification on real data is the source for confirming setup is effective.
 
-Nếu provider không hỗ trợ một khả năng, ghi đó là giới hạn tính năng thay vì cố sửa query để làm dữ liệu xuất hiện. Nếu provider có hỗ trợ nhưng dữ liệu thiếu, mới điều tra cấu hình và đường thu thập.
+If a provider does not support a capability, record that as a feature limitation instead of trying to tweak queries to make data appear. If the provider supports it but data is missing, then investigate configuration and the collection path.
 
-Với provider tùy chỉnh, sử dụng hướng dẫn và schema chính thức tương ứng. Không tự gửi JSON bắt chước một provider khác vì thấy cấu trúc trên giao diện có vẻ giống nhau.
+For custom providers, use the corresponding official guide and schema. Do not manually craft JSON mimicking another provider just because the UI structure looks similar.
 
-## 19. Xử lý trường hợp không thấy dữ liệu theo từng lớp
+## 19. Troubleshoot Missing Data Layer by Layer
 
-Điều tra từ gần nguồn nhất:
+Investigate starting closest to the source:
 
 ```mermaid
 flowchart TD
-    A[Không thấy run trong Datadog] --> B{Có run nguồn?}
-    B -->|Không| C[Kiểm tra trigger và cấu hình CI]
-    B -->|Có| D{Đúng account và repository?}
-    D -->|Không| E[Sửa phạm vi installation hoặc integration]
-    D -->|Có| F{Đúng site và time range?}
-    F -->|Không| G[Chọn lại phạm vi xem]
-    F -->|Có| H{Đang xem đúng branch và execution?}
-    H -->|Không| I[Tìm execution cụ thể]
-    H -->|Có| J[Kiểm tra quyền, kết nối và trạng thái thu thập]
+    A[Run not visible in Datadog] --> B{Source run exists?}
+    B -->|No| C[Check triggers and CI configuration]
+    B -->|Yes| D{Right account and repository?}
+    D -->|No| E[Fix installation or integration scope]
+    D -->|Yes| F{Right site and time range?}
+    F -->|No| G[Reselect view scope]
+    F -->|Yes| H{Viewing right branch and execution?}
+    H -->|No| I[Search for specific execution]
+    H -->|Yes| J[Check permissions, connectivity, and ingestion status]
 ```
 
-Bảng ghi kết quả kiểm tra:
+Verification check table:
 
-| Câu hỏi | Bằng chứng phù hợp |
+| Question | Appropriate Evidence |
 | --- | --- |
-| Workflow có chạy không? | Run URL và trạng thái ở provider |
-| Run có kết thúc không? | Thời điểm và kết quả cuối |
-| Repository được cấp không? | Phạm vi app/integration hiện tại |
-| Đã bật CI cho repository chưa? | Cấu hình hiệu lực ở Datadog |
-| Đang xem đúng tổ chức/site không? | Organization và site đang chọn |
-| Query có quá hẹp không? | Tìm theo run/commit và mở rộng có kiểm soát |
-| Branch có bị lọc không? | Phạm vi list/execution đang dùng |
-| Có lỗi gửi dữ liệu không? | Log hoặc kiểm tra kết nối của cơ chế thu thập |
+| Did the workflow run? | Run URL and status at provider |
+| Did the run finish? | Timestamp and final outcome |
+| Is the repository granted? | Current app/integration scope |
+| Is CI enabled for the repository? | Effective configuration in Datadog |
+| Viewing the right organization/site? | Selected organization and site |
+| Is the query too narrow? | Search by run/commit and widen systematically |
+| Is the branch filtered out? | Scope of list/execution view in use |
+| Are there send errors? | Logs or connectivity checks of collection mechanism |
 
-Một số provider chỉ có đủ thông tin sau khi pipeline hoàn tất; “Pipeline not found” có thể liên quan dữ liệu đang thu từng phần. Với trạng thái running, thiếu sự kiện từ provider cũng có thể khiến trạng thái chưa được cập nhật như nguồn. [CI Visibility Troubleshooting](https://docs.datadoghq.com/cicd/troubleshooting/pipelines/).
+Some providers only have full info after pipeline completion; "Pipeline not found" can relate to partially ingested data. For running status, missed events from the provider can also leave status un-updated relative to the source. [CI Visibility Troubleshooting](https://docs.datadoghq.com/cicd/troubleshooting/pipelines/).
 
-Vì vậy, xác nhận trạng thái ở provider trước khi kết luận “pipeline vẫn chạy” hoặc “pipeline chưa từng tồn tại”.
+Therefore, confirm status at the provider before concluding "the pipeline is still running" or "the pipeline never existed".
 
-Không xóa và tạo lại integration như bước đầu tiên. Việc đó có thể làm mất cơ hội hiểu lỗi nằm ở phạm vi, quyền, mạng hay bộ lọc.
+Do not delete and recreate the integration as a first step. Doing so can forfeit the chance to learn whether the error lay in scope, permissions, network, or filters.
 
-## 20. Xử lý dữ liệu có nhưng không đúng kỳ vọng
+## 20. Handle Data That Exists but Differs from Expectations
 
-| Hiện tượng | Hướng kiểm tra |
+| Symptom | Investigation Direction |
 | --- | --- |
-| Có workflow, không thấy run feature branch | Trang tổng hợp, branch filter và time range |
-| Tên giống nhưng commit khác | Đang xem nhầm run hoặc repository |
-| Run thành công nhưng có log error | Lệnh có xử lý lỗi hoặc cho phép tiếp tục không? |
-| Job bị skip | Dependency/condition của workflow nguồn |
-| Có execution nhưng không có test cases | Setup test-level data theo ngôn ngữ/framework |
-| Có trạng thái nhưng không có log | Logs Storage và phạm vi ingest log |
-| Có job nhưng không có host metrics | Runner identity và đường Agent/correlation |
-| Thời gian khác nguồn | Đang so queue, wall-clock, execution hay retry? |
-| Nhiều execution cho cùng commit | Workflow khác, run khác hoặc attempts |
-| Đang chạy ở Datadog nhưng nguồn đã xong | Độ mới của dữ liệu và sự kiện trạng thái |
+| Workflow exists, feature branch run missing | Summary page, branch filter, and time range |
+| Same name but different commit | Viewing wrong run or repository |
+| Run succeeded but has error logs | Do commands handle errors or allow continuing? |
+| Job skipped | Source workflow dependencies/conditions |
+| Execution exists without test cases | Language/framework test-level data setup |
+| Status exists without logs | Logs Storage and log ingestion scope |
+| Job exists without host metrics | Runner identity and Agent/correlation path |
+| Duration differs from source | Comparing queue, wall-clock, execution, or retries? |
+| Multiple executions for same commit | Different workflows, runs, or attempts |
+| Running in Datadog when source finished | Data freshness and status events |
 
-Chưa thấy một trường không có nghĩa cần thay toàn bộ pipeline. Chọn đúng lớp dữ liệu và tìm cấu hình liên quan.
+Not seeing one field does not mean the whole pipeline needs changing. Pick the right data layer and look for the related configuration.
 
-Nếu dữ liệu lỗi ở một job đặc biệt, so nó với một job bình thường trong cùng run. Sự khác biệt có thể nằm ở container, runner, reusable workflow hoặc cách tạo metadata; đừng suy ra toàn bộ repository đều mất quan sát.
+If data fails for one specific job, compare it with a normal job in the same run. Differences can lie in containers, runners, reusable workflows, or how metadata is produced; do not assume the entire repository lost observability.
 
-Khi báo vấn đề cho người quản lý integration, đưa một run nguồn cụ thể và một execution cụ thể. “Pipeline không lên” thiếu định danh thường khiến người tiếp nhận phải hỏi lại từ đầu.
+When reporting an issue to the integration owner, provide a specific source run and a specific execution. "Pipelines aren't showing up" without identifiers usually forces the recipient to start from scratch.
 
-## 21. Đặt tên và tag để phục vụ quản lý
+## 21. Name and Tag for Manageability
 
-Tên workflow nên phản ánh quy trình ổn định. Thông tin thay đổi theo từng run như commit hoặc run number nên dùng metadata tương ứng thay vì đưa hết vào tên workflow.
+Workflow names should reflect stable processes. Information that varies per run such as commit or run number should use corresponding metadata instead of packing everything into the workflow name.
 
-Ví dụ quy ước của đội:
+Team convention example:
 
 ```text
 Workflow: Checkout build and test
@@ -569,139 +569,139 @@ Owner: Commerce team
 Repository: checkout-service
 ```
 
-Nếu mỗi lần chạy đổi workflow name thành một chuỗi ngẫu nhiên, việc so xu hướng có thể bị chia vụn.
+If every run changes the workflow name to a random string, trend comparison becomes fragmented.
 
-Một số nguyên tắc quản lý dữ liệu:
+Data management principles:
 
-- Team có danh tính và người chịu trách nhiệm rõ.
-- Repository được nhận diện thống nhất.
-- Branch và commit giữ đúng ngữ nghĩa nguồn.
-- Môi trường CI được phân biệt với deployment target.
-- Các chiều phân nhóm có mục đích vận hành.
-- Dữ liệu nhạy cảm không trở thành tag hay tên job.
+- Teams have clear identities and owners.
+- Repositories are identified consistently.
+- Branches and commits preserve source semantics.
+- CI environments are distinguished from deployment targets.
+- Grouping dimensions serve operational purposes.
+- Sensitive data does not become tags or job names.
 
-Không biến token, địa chỉ email khách hàng, payload request hoặc toàn bộ lỗi thành tag tự định nghĩa. Chi tiết điều tra nên ở nguồn phù hợp và có quyền truy cập tương ứng.
+Do not turn tokens, customer email addresses, request payloads, or entire error messages into custom tags. Investigation details belong in appropriate sources with matching access controls.
 
-Việc chuẩn hóa không có nghĩa sửa mọi tên hiện có ngay. Bắt đầu bằng quy ước cho phần tích hợp mới và ghi ánh xạ cho dữ liệu đang dùng.
+Standardizing does not mean renaming everything currently existing at once. Start with conventions for new integrations and record mappings for existing data.
 
-## 22. Kiểm soát chi phí và phạm vi thu thập
+## 22. Control Costs and Collection Scope
 
-Mở rộng từ một repository sang cả organization là thay đổi phạm vi dữ liệu. Cần nhìn cả giá trị thu được và lượng dữ liệu bổ sung.
+Expanding from one repository to an entire organization is a data-scope change. Look at both value gained and added data volume.
 
-CI/CD Optimization có cách tính usage/billing riêng; tài liệu hiện hành mô tả committers dựa trên Git author email và các điều kiện tính theo tháng, cùng quy tắc cho test spans. Đối chiếu trang billing và hợp đồng của tổ chức khi mở rộng. [CI/CD Optimization Billing](https://docs.datadoghq.com/account_management/billing/ci_visibility/).
+CI/CD Optimization has its own usage/billing model; current docs describe committers based on Git author email and monthly counting rules, along with rules for test spans. Cross-check the billing page and your organization's contract when scaling. [CI/CD Optimization Billing](https://docs.datadoghq.com/account_management/billing/ci_visibility/).
 
-Không ước lượng chi phí chỉ bằng số workflow file. Hai repository có cùng số file nhưng số người đóng góp, số lần chạy và log volume rất khác nhau.
+Do not estimate costs solely from the number of workflow files. Two repositories with the same file count can differ greatly in contributor counts, run frequency, and log volume.
 
-Một bảng theo dõi mở rộng:
+Expansion tracking table:
 
-| Nội dung | Cần ghi |
+| Item | What to Record |
 | --- | --- |
-| Repository mới | Chủ sở hữu và mục đích |
-| Tần suất chạy | PR, push, lịch hoặc thủ công |
-| Logs | Có cần lưu, loại nào, retention nào |
-| Tests | Có thu test-level data không |
-| Runner | Có thêm hạ tầng quan sát không |
-| Người sử dụng | Team nào điều tra dữ liệu |
-| Giá trị kỳ vọng | Giảm thời gian tìm lỗi, theo dõi bottleneck hay mục tiêu khác |
+| New repository | Owner and purpose |
+| Run frequency | PR, push, scheduled, or manual |
+| Logs | Needed or not, which type, which retention |
+| Tests | Collect test-level data or not |
+| Runners | Additional infrastructure observation or not |
+| Consumers | Which team investigates the data |
+| Expected value | Reduce failure triage time, track bottlenecks, or other goal |
 
-Nếu một repository không có người sử dụng dữ liệu và không có mục tiêu rõ, nên xác định lại nhu cầu trước khi mở thêm nhiều lớp thu thập.
+If a repository has no data consumer and no clear goal, revisit the need before turning on more collection layers.
 
-Với log, ưu tiên nội dung phục vụ lỗi và hiệu năng CI. Không bật output cực chi tiết cho mọi công cụ chỉ để có nhiều dữ liệu; volume và nội dung cần phù hợp câu hỏi.
+For logs, prioritize content supporting CI failures and performance. Do not turn on maximally verbose output for every tool just to have more data; volume and content should match the questions asked.
 
-## 23. Phân biệt quan sát với hành động tự động trên CI
+## 23. Distinguish Observation from Automated CI Actions
 
-Một integration để xem pipeline có thể cùng tồn tại với tính năng phân tích, comment, retry hoặc workflow automation. Những khả năng này có tác động khác nhau tới quy trình CI.
+An integration for viewing pipelines can coexist with analysis, commenting, retry, or workflow automation features. These capabilities impact the CI workflow differently.
 
-Bảng phân loại:
+Classification table:
 
-| Hành vi | Tác động |
+| Behavior | Impact |
 | --- | --- |
-| Xem trạng thái và metadata | Phục vụ quan sát |
-| Lưu log | Thêm dữ liệu và chính sách truy cập/lưu giữ |
-| Phân tích lỗi | Thêm diễn giải cần được đối chiếu |
-| Viết comment vào PR | Ghi nội dung lên repository |
-| Retry job | Tạo thêm công việc thực thi |
-| Chặn merge hoặc deployment | Thay đổi luồng phát hành |
+| View status and metadata | Serves observation |
+| Store logs | Adds data and access/retention policies |
+| Failure analysis | Adds interpretation requiring verification |
+| Write PR comments | Writes content onto the repository |
+| Retry jobs | Generates additional execution work |
+| Block merge or deployment | Alters release flow |
 
-Không mở rộng từ quan sát sang hành động tự động chỉ vì integration đã có kết nối.
+Do not jump from observation to automated actions simply because the integration is connected.
 
-Nếu muốn dùng retry hoặc comment, kiểm tra riêng permissions, phạm vi repository và hành vi cụ thể của tính năng đó. Một mô hình quan sát dùng quyền đọc không tự là mô hình cho mọi tính năng ghi.
+If you want to use retries or comments, separately check permissions, repository scope, and the specific behavior of that feature. An observation model using read permissions is not automatically a model for write features.
 
-Khi một công cụ phân tích gợi ý nguyên nhân, đối chiếu với log và kết quả thực thi. Gợi ý có ích để bắt đầu điều tra nhưng không thay thế việc xác nhận command, dependency hoặc điều kiện đã gây lỗi.
+When an analysis tool suggests a cause, cross-check with logs and execution results. Suggestions are helpful to start an investigation, but do not replace verifying the command, dependency, or condition that failed.
 
-Trong bài thực hành đầu tiên, chỉ cần chứng minh dữ liệu pipeline đúng. Các quyết định tự động có thể được thiết kế sau với quyền và tiêu chí riêng.
+In the first lab, simply prove pipeline data is accurate. Automated decisions can be designed later with separate permissions and criteria.
 
-## 24. Hồ sơ hoàn tất tích hợp có thể bàn giao
+## 24. Handover-Ready Integration Record
 
-Một hồ sơ ngắn nên trả lời:
+A brief record should answer:
 
 ```text
-Phạm vi:
+Scope:
 Provider, account/organization, repository/project, Datadog site.
 
-Cơ chế:
-GitHub App hoặc integration/plugin theo provider.
+Mechanism:
+GitHub App or integration/plugin per provider.
 
-Quyền và chủ sở hữu:
-Nhóm quản lý installation, credentials và cấu hình.
-Không ghi secret.
+Permissions and ownership:
+Team managing installation, credentials, and configuration.
+Do not record secrets.
 
-Đã xác minh:
-- Run thành công: URL nguồn và execution trong Datadog.
-- Run thất bại: URL nguồn và execution trong Datadog.
-- Commit, branch và jobs đã đối chiếu.
-- Liên kết về provider mở đúng run.
+Verified:
+- Successful run: source URL and execution in Datadog.
+- Failed run: source URL and execution in Datadog.
+- Commit, branch, and jobs reconciled.
+- Link back to provider opens exact run.
 
-Chưa thiết lập:
-Logs Storage, test-level data, runner correlation hoặc tính năng khác
-nếu chưa nằm trong phạm vi.
+Not yet configured:
+Logs Storage, test-level data, runner correlation, or other features
+if outside current scope.
 
-Giới hạn:
-Provider feature, quyền, mạng hoặc độ bao phủ đã biết.
+Limitations:
+Known provider features, permissions, network, or coverage limits.
 
-Vận hành:
-Người tiếp nhận, cách kiểm tra khi dữ liệu không xuất hiện,
-và phạm vi mở rộng tiếp theo nếu có.
+Operations:
+Recipient owner, how to check when data stops appearing,
+and next expansion scope if any.
 ```
 
-Không ghi “CI/CD đã hoàn tất quan sát end-to-end” nếu mới xác minh hai run pipeline. Mô tả đúng phạm vi giúp nhóm sau biết còn gì phải cấu hình.
+Do not write "End-to-end CI/CD observability completed" if only two pipeline runs have been verified. Accurate scope descriptions help subsequent teams know what still needs setup.
 
-Cũng không dùng một pipeline smoke thành công làm bằng chứng chất lượng mã của ứng dụng. Workflow mẫu không chạy test sản phẩm; nó chỉ kiểm tra đường quan sát.
+Nor should you use a successful smoke pipeline as evidence of application code quality. The sample workflow runs no product tests; it only validates the observation path.
 
-## 25. Bài thực hành theo trình tự
+## 25. Step-by-Step Practice Exercise
 
-Thực hiện trên repository và tài khoản đã được phép dùng.
+Perform on a permitted repository and account.
 
-### Bước 1: Chọn provider và repository
+### Step 1: Choose Provider and Repository
 
-Ghi tổ chức, site, repository/project và chủ sở hữu. Xác nhận nguồn tài liệu setup phù hợp với provider và phiên bản.
+Record organization, site, repository/project, and owner. Confirm the setup doc matches your provider and version.
 
-### Bước 2: Cấu hình tích hợp
+### Step 2: Configure Integration
 
-Với GitHub, hoàn tất app installation và phạm vi CI Visibility. Với GitLab hoặc Jenkins, dùng luồng chính thức tương ứng. Ghi vị trí cấu hình, không ghi credentials.
+With GitHub, finish app installation and CI Visibility scope. With GitLab or Jenkins, follow the corresponding official flow. Record config location, not credentials.
 
-### Bước 3: Chuẩn bị run đối chiếu
+### Step 3: Prepare Reference Runs
 
-Dùng workflow mẫu hoặc pipeline sẵn có có kết quả đã biết. Nếu dùng mẫu, đưa file vào repository theo quy trình của đội và bảo đảm trigger thủ công hoạt động.
+Use the sample workflow or an existing pipeline with known results. If using the sample, place the file in the repository per team process and ensure manual triggers work.
 
-### Bước 4: Đối chiếu thành công
+### Step 4: Reconcile Success
 
-Chạy hoặc chọn một run thành công. Tìm execution đúng, so repository, workflow, commit, branch, jobs và link nguồn.
+Run or pick a successful run. Find the exact execution, comparing repository, workflow, commit, branch, jobs, and source link.
 
-### Bước 5: Đối chiếu thất bại
+### Step 5: Reconcile Failure
 
-Dùng lỗi chủ đích của workflow mẫu hoặc run lỗi đã biết. Xác định đúng job thất bại và cách trạng thái được biểu diễn.
+Use the sample workflow's intentional failure or a known failed run. Identify the exact failing job and how status is represented.
 
-### Bước 6: Kiểm tra một trường hợp tìm kiếm khác
+### Step 6: Test Another Search Case
 
-Tìm run trên branch khác hoặc xem run/attempt khác cùng commit. Giải thích vì sao không thể dùng mỗi tên workflow để nhận diện.
+Find a run on a different branch or inspect another run/attempt on the same commit. Explain why workflow name alone cannot identify runs.
 
-### Bước 7: Chọn một lớp quan sát bổ sung
+### Step 7: Pick One Additional Observation Layer
 
-Nếu có nhu cầu và quyền, kiểm tra log hoặc runner metrics. Nếu chưa thiết lập, ghi rõ điều kiện cần và không coi nó đã đạt.
+If needed and permitted, check logs or runner metrics. If not set up, document prerequisites and do not mark it complete.
 
-### Bước 8: Viết hồ sơ bàn giao
+### Step 8: Write the Handover Record
 
-Dùng mẫu ở trên, nêu phần đạt, phần chưa làm và cách tìm lại hai run. Người khác phải có thể mở đúng nguồn mà không cần hỏi người thực hành nhớ run nào.
+Using the template above, state what passed, what remains undone, and how to locate the two runs again. Someone else must be able to open the exact source without asking the practitioner which run it was.
 
-Kết quả bài thực hành là một integration có bằng chứng đối chiếu được. Từ nền tảng đó, đội có thể phân tích thời gian chờ, lỗi lặp lại và chất lượng quy trình phát hành bằng dữ liệu có danh tính và phạm vi rõ ràng.
+The exercise deliverable is an integration with reconcilable evidence. From that foundation, the team can analyze wait times, recurring failures, and release quality using data with clear identity and scope.

@@ -1,111 +1,111 @@
-# Quy tắc giữ trace lỗi, trace chậm và luồng nghiệp vụ quan trọng
+# Rules for Retaining Errored Traces, Slow Traces, and Critical Business Flows
 
-Khi không thể giữ mọi trace chi tiết, cần ưu tiên những trường hợp giúp điều tra và bảo vệ khả năng phục vụ. Trace lỗi cho biết thao tác thất bại thế nào; trace chậm làm rõ thời gian chờ; trace của luồng quan trọng giữ bằng chứng cho những công việc có ảnh hưởng lớn dù chúng chưa được gắn error flag.
+When you cannot keep every detailed trace, you must prioritize cases that aid investigation and protect service availability. Errored traces show how operations fail; slow traces clarify wait times; traces of critical flows preserve evidence for high-impact work even when not flagged as errors.
 
-Một chính sách tốt không chỉ viết “giữ mọi lỗi và request chậm”. Nó cần định nghĩa lỗi ở cấp nào, ngưỡng chậm áp vào thao tác nào, luồng nào thật sự quan trọng và dữ liệu còn đi đến điểm quyết định không. Các rule cũng cần được thử với phần giao nhau, giới hạn tài nguyên và traffic thực tế.
+A good policy does not merely state "keep all errors and slow requests." It must define at what level errors occur, which operations a slowness threshold applies to, which flows are truly critical, and whether data still reaches the decision point. Rules must also be tested against overlaps, resource limits, and real traffic.
 
-Trong Datadog, nơi lựa chọn dữ liệu có thể là tracer, Agent/collector hoặc khả năng retention phía nền tảng theo cấu hình hỗ trợ. Bài học thiết kế ý định cùng phương pháp kiểm chứng; không đưa ra một schema rule duy nhất có thể dùng cho mọi tracer, collector và retention filter.
+In Datadog, the data selection point can be the tracer, Agent/collector, or platform-side retention capabilities per supported configuration. This lesson designs intent and verification methods; it does not provide a single rule schema usable across all tracers, collectors, and retention filters.
 
-## 1. Giữ bằng chứng cho mục tiêu nào?
+## 1. For which goal is evidence kept?
 
-| Nhóm | Mục tiêu chẩn đoán | Câu hỏi ví dụ |
+| Group | Diagnostic goal | Example question |
 | --- | --- | --- |
-| Lỗi cuối cùng | Hiểu request/công việc không hoàn tất | Lỗi phát sinh ở đâu, có phụ thuộc nào liên quan? |
-| Lỗi đã phục hồi | Hiểu retry/fallback làm tăng chi phí hoặc độ trễ | Vì sao request thành công nhưng phải thử nhiều lần? |
-| Chậm | Hiểu đường chặn hoàn thành và phần đuôi latency | Thao tác nào kéo dài request? |
-| Luồng quan trọng | Giữ bối cảnh cho kết quả có ý nghĩa vận hành/nghiệp vụ | Bước xác nhận đơn có được hoàn tất theo hợp đồng? |
-| Mẫu nền | Có trường hợp bình thường để so sánh | Trace thành công thông thường khác trace lỗi ra sao? |
+| Final error | Understand incomplete requests/jobs | Where did the error arise, and are any dependencies involved? |
+| Recovered error | Understand retries/fallbacks increasing cost or latency | Why did the request succeed yet require multiple attempts? |
+| Slow | Understand completion blocking paths and latency tail | Which operation prolonged the request? |
+| Critical flow | Preserve context for operationally/business-meaningful outcomes | Was order confirmation completed per contract? |
+| Baseline sample | Have normal cases for comparison | How do normal successful traces differ from errored traces? |
 
-Các nhóm bổ sung cho nhau. Chỉ giữ lỗi/chậm có thể làm thiếu ví dụ bình thường để đối chiếu và tạo một tập dữ liệu không đại diện toàn traffic.
+Groups complement each other. Keeping only errors/slow cases can leave a lack of normal examples for comparison and create a dataset unrepresentative of all traffic.
 
-Không cần mọi luồng quan trọng đều được giữ với cùng tỷ lệ. Mức giữ phải xuất phát từ nhu cầu bằng chứng, traffic, khả năng sản phẩm và phạm vi sử dụng được chấp nhận.
+Not all critical flows need to be kept at the same rate. Retention levels must derive from evidence needs, traffic, product capabilities, and acceptable usage scope.
 
-## 2. Xác định điểm quyết định và tập đầu vào
+## 2. Identify decision points and input set
 
 ```mermaid
 flowchart LR
-    A[Ứng dụng tạo spans và ngữ cảnh] --> S[Lựa chọn trước intake nếu có]
-    S --> C[Tracer, Agent hoặc collector theo tuyến]
-    C --> I[Datadog tiếp nhận dữ liệu phù hợp]
-    I --> R[Lựa chọn lưu giữ/tìm kiếm theo khả năng]
-    R --> Q[Trace Explorer và điều tra chi tiết]
+    A[Application generates spans and context] --> S[Pre-intake selection if any]
+    S --> C[Tracer, Agent, or collector along the route]
+    C --> I[Datadog ingests eligible data]
+    I --> R[Retention/search selection per capabilities]
+    R --> Q[Trace Explorer and detailed investigation]
 ```
 
-Sơ đồ là mô hình chức năng; cơ chế cụ thể có thể đặt ở những vị trí khác nhau. Với mỗi rule, cần hỏi:
+The diagram is a functional model; specific mechanisms can reside in different places. For each rule, ask:
 
-1. Thành phần nào thực thi?
-2. Nó nhìn thấy thuộc tính và kết quả nào ở thời điểm đó?
-3. Đơn vị được chọn là trace, một tập spans hay span riêng?
-4. Dữ liệu nào đã bị loại trước đó?
-5. Kết quả còn khả dụng ở đâu và trong khoảng nào?
+1. Which component executes it?
+2. Which attributes and outcomes does it see at that time?
+3. Is the selected unit a trace, a set of spans, or an individual span?
+4. Which data was dropped beforehand?
+5. Where and for what duration does the result remain available?
 
-Một retention filter chỉ có thể chọn từ dữ liệu giai đoạn đó nhận được. Nó không tạo lại trace đã bị một head sampler phía trước loại mà không có cơ chế bổ sung đưa dữ liệu tới.
+A retention filter can only select from the data that stage receives. It cannot recreate traces dropped by an upstream head sampler without a supplementary mechanism delivering the data.
 
-### Tên rule không quyết định semantics
+### Rule names do not define semantics
 
-Một rule tên `keep_all_errors` có thể chỉ khớp một loại span hoặc một service. Không dùng tên làm bằng chứng đã bao phủ mọi lỗi của toàn trace phân tán.
+A rule named `keep_all_errors` might match only one span type or one service. Do not use a name as proof of covering every error across the entire distributed trace.
 
-Đọc điều kiện, phạm vi và hành vi thực tế. Khả năng giữ spans phục vụ tìm kiếm và khả năng có đủ cây trace cần được kiểm tra riêng theo sản phẩm.
+Read the conditions, scope, and actual behavior. Retaining spans for searchability and having the full trace tree must be verified separately per product.
 
-## 3. Hợp đồng cho mỗi quy tắc
+## 3. A contract for each rule
 
-Một bản mô tả cần có:
+A description should include:
 
-| Mục | Nội dung |
+| Item | Content |
 | --- | --- |
-| Mục đích | Câu hỏi điều tra cần giữ khả năng trả lời |
-| Phạm vi | Service/env/operation/resource và những chiều đúng với nguồn |
-| Đơn vị | Request vào, attempt, tác vụ nghiệp vụ hay một loại span |
-| Điều kiện | Lỗi, duration, thuộc tính luồng hoặc tổ hợp |
-| Giai đoạn | Điểm quyết định và dữ liệu có thể nhìn thấy |
-| Mức chọn | Tỷ lệ/giới hạn theo cơ chế được hỗ trợ |
-| Quan hệ chồng lấn | Rule khác có thể cùng khớp không? |
-| Phụ thuộc | Trường do instrumentation hoặc pipeline nào cung cấp? |
-| Kiểm chứng | Fixture và bằng chứng ở nơi tìm dữ liệu |
-| Chủ sở hữu | Ai sửa rule và xem lại khi workload đổi? |
+| Purpose | Investigation question that must remain answerable |
+| Scope | Service/env/operation/resource and source-accurate dimensions |
+| Unit | Incoming request, attempt, business task, or span type |
+| Condition | Error, duration, flow attributes, or combination |
+| Stage | Decision point and visible data |
+| Selection level | Rate/limits per supported mechanism |
+| Overlap relationship | Can other rules match simultaneously? |
+| Dependencies | Which instrumentation or pipeline supplies the fields? |
+| Verification | Fixtures and evidence where data is searched |
+| Owner | Who edits the rule and reviews when workloads change? |
 
-Không dùng một giá trị giả cho field thiếu chỉ để nó đi vào rule quan trọng. Field thiếu là một khoảng trống cần phát hiện.
+Do not supply a fake value for a missing field just so it enters a critical rule. A missing field is a gap that needs to be discovered.
 
-## 4. Quy tắc cho lỗi: chọn đúng cấp kết quả
+## 4. Rules for errors: choosing the right outcome level
 
-### 4.1. Request lỗi cuối cùng
+### 4.1. Requests with final errors
 
-Một ý định:
+An intent statement:
 
 ```text
-Giữ dữ liệu phù hợp của thao tác vào checkout khi kết quả cuối
-được instrumentation nhận diện là lỗi kỹ thuật theo hợp đồng.
+Keep eligible data for the checkout entry operation when the final outcome
+is identified by instrumentation as a technical error per contract.
 ```
 
-Cần biết span nào đại diện kết quả cuối. Root toàn trace có thể ở frontend, trong khi local entry của checkout là một span có parent ở service khác.
+You need to know which span represents the final outcome. The global trace root might be in the frontend, while checkout's local entry is a span with a parent in another service.
 
-Nếu rule chỉ xét global root, nó có thể không chọn đúng đơn vị checkout cần điều tra. Nếu rule xét mọi span của service, có thể bao gồm nhiều thao tác con cho một request.
+If a rule only inspects global roots, it might miss the checkout unit needing investigation. If a rule inspects every span in the service, it might include multiple child operations for one request.
 
-### 4.2. Child error đã được phục hồi
+### 4.2. Recovered child errors
 
-Ví dụ:
+Example:
 
 ```text
-Checkout request: thành công
+Checkout request: success
 ├─ Payment attempt 1: timeout
-├─ Payment attempt 2: thành công
-└─ Lưu đơn: thành công
+├─ Payment attempt 2: success
+└─ Save order: success
 ```
 
-Rule “có bất kỳ span lỗi” có thể chọn trace này. Điều đó có thể hữu ích để theo dõi retry, nhưng tập được chọn không phải những request cuối cùng thất bại.
+A rule "any span has an error" can select this trace. That can be useful for tracking retries, yet the selected set does not represent requests that ultimately failed.
 
-Có thể tách hai mục tiêu:
+You can separate the two goals:
 
-| Mục tiêu | Điều kiện khái niệm |
+| Goal | Conceptual condition |
 | --- | --- |
-| Điều tra ảnh hưởng người dùng | Kết quả cuối lỗi của đơn vị request/công việc |
-| Điều tra suy giảm được che bởi retry | Attempt lỗi, fallback hoặc số retry theo hợp đồng |
+| Investigate user impact | Final error outcome of the request/job unit |
+| Investigate retry-masked degradation | Failed attempt, fallback, or retry count per contract |
 
-Cần phương thức truy vấn hoặc rule hỗ trợ quan hệ mong muốn. Một query AND trên thuộc tính của cùng span không tự là điều kiện “trace có span A và span B” nếu công cụ không cung cấp semantics đó.
+You need a query method or rule supporting the desired relationship. An AND query over attributes of the same span is not automatically a "trace containing span A and span B" condition unless the tool provides those semantics.
 
-### 4.3. Từ chối nghiệp vụ không luôn là lỗi kỹ thuật
+### 4.3. Business declines are not always technical errors
 
-Một thanh toán bị từ chối hợp lệ khác với timeout không xác định được kết quả. Hợp đồng có thể dùng:
+A legitimate payment decline differs from a timeout with an indeterminate outcome. A contract might use:
 
 ```text
 outcome = approved
@@ -113,64 +113,64 @@ outcome = declined
 outcome = technical_error
 ```
 
-Không đánh dấu mọi declined thành ERROR chỉ để retention rule giữ được nó. Nếu cần giữ declined quan trọng, tạo điều kiện theo outcome phù hợp thay vì làm sai error classification.
+Do not mark every `declined` as `ERROR` just so a retention rule catches it. If important declines need to be kept, create conditions on the appropriate outcome rather than corrupting error classification.
 
-### 4.4. Nhóm lỗi phải ổn định
+### 4.4. Error groups must be stable
 
-Error type hoặc reason class có thể hữu ích. Toàn bộ exception message thường có giá trị động, nội dung nhạy cảm hoặc không ổn định.
+Error types or reason classes can be useful. Full exception messages often contain dynamic values, sensitive content, or instability.
 
-Giữ chi tiết theo chính sách dữ liệu để điều tra, nhưng không dùng mọi message tự do làm tên service, resource hoặc tag metric mới.
+Keep details per data policy for investigation, yet do not turn arbitrary messages into new service names, resources, or metric tags.
 
-## 5. Quy tắc cho trace chậm
+## 5. Rules for slow traces
 
-### 5.1. Chậm so với mốc nào?
+### 5.1. Slow compared to what benchmark?
 
-Một ngưỡng thời lượng cần chỉ rõ:
+A duration threshold must specify:
 
-- Service và môi trường.
-- Operation/resource hoặc loại công việc.
-- Span nào đo ranh giới cần quan sát.
-- Đơn vị và cách diễn giải duration.
-- Lý do ngưỡng có ý nghĩa.
+- Service and environment.
+- Operation/resource or work type.
+- Which span measures the boundary to observe.
+- Units and duration interpretation.
+- Why the threshold is meaningful.
 
-Endpoint tra cứu nhanh và tác vụ báo cáo có mục tiêu khác nhau. Một ngưỡng chung có thể giữ quá nhiều tác vụ vốn dài, trong khi bỏ một endpoint tăng gấp nhiều lần nhưng chưa chạm cùng ngưỡng.
+A fast lookup endpoint and a reporting task have different goals. A single global threshold might keep too many naturally long tasks while missing an endpoint that degraded several-fold without crossing that threshold.
 
-### 5.2. Ngưỡng cố định và baseline
+### 5.2. Fixed thresholds and baselines
 
-Ngưỡng cố định theo mục tiêu phục vụ dễ giải thích. Baseline theo resource giúp nhận ra thay đổi tương đối, nhưng cơ chế tính động và khả năng áp dụng phải được hỗ trợ, không thể suy từ một nhãn rule.
+Fixed thresholds tied to serving goals are easy to explain. Per-resource baselines help detect relative changes, yet dynamic calculation mechanisms and applicability must be supported rather than inferred from a rule label.
 
-Có thể chọn ngưỡng từ dữ liệu đại diện rồi quản lý cập nhật có chủ đích. Không giả định một retention rule tự biết p95 hiện tại của toàn hệ thống nếu chưa có khả năng đó.
+Thresholds can be chosen from representative data and then deliberately maintained. Do not assume a retention rule automatically knows the system-wide current p95 without that capability.
 
-### 5.3. Duration của trace không phải tổng mọi span
+### 5.3. Trace duration is not the sum of all spans
 
-Span cha có thể bao gồm con; nhiều span con chạy song song. Cộng mọi duration làm đếm trùng thời gian.
+Parent spans can enclose children; multiple child spans run in parallel. Summing all durations double-counts time.
 
-Nếu mục tiêu là request chậm, dùng ranh giới request phù hợp. Nếu cần giữ một database call chậm, đặt tên mục tiêu rõ là thao tác phụ thuộc chậm, không gọi nó tự động là toàn request chậm.
+If the goal is slow requests, use the appropriate request boundary. If you need to keep a slow database call, name the goal explicitly as slow dependency operations rather than automatically calling the whole request slow.
 
-### 5.4. Request chưa kết thúc
+### 5.4. Incomplete requests
 
-Một điều kiện dựa vào duration hoàn tất cần dữ liệu kết thúc hoặc cơ chế đặc biệt tương ứng. Request đang kẹt có thể chưa xuất span hoàn tất ở thời điểm cần điều tra.
+A condition based on completion duration requires completion data or a corresponding special mechanism. A stuck request might not yet have emitted a finished span at investigation time.
 
-Cần tín hiệu khác như số công việc đang xử lý, queue, timeout hoặc runtime diagnostics theo khả năng. Retention của trace hoàn tất không tự bao phủ mọi công việc chưa hoàn tất.
+Other signals are needed, such as in-flight job counts, queues, timeouts, or runtime diagnostics per capabilities. Retention of completed traces does not automatically cover all incomplete work.
 
-## 6. Quy tắc cho luồng nghiệp vụ quan trọng
+## 6. Rules for critical business flows
 
-### 6.1. Định nghĩa quan trọng bằng danh mục
+### 6.1. Defining critical via a catalog
 
-Các ví dụ có thể là:
+Examples might include:
 
-| Luồng | Lý do giữ bằng chứng |
+| Flow | Reason to retain evidence |
 | --- | --- |
-| Xác nhận đơn sau thanh toán | Cần hiểu quan hệ giữa bước thanh toán và lưu kết quả |
-| Hoàn tiền | Có tác động nghiệp vụ cao, có thể cần điều tra cả trường hợp không gắn lỗi |
-| Chuyển trạng thái công việc trọng yếu | Kết quả không được mô tả đủ bằng HTTP status |
-| Tác vụ định kỳ ít lần | Mẫu ngẫu nhiên nhỏ dễ không có trường hợp đại diện |
+| Post-payment order confirmation | Need to understand the relationship between payment step and saving result |
+| Refunds | High business impact; may need investigation even without error flags |
+| Critical job state transitions | Outcome is not adequately described by HTTP status |
+| Low-frequency scheduled tasks | Small random samples easily lack representative cases |
 
-Những ví dụ này không yêu cầu mọi tổ chức giữ toàn bộ chúng. Chọn theo hệ thống và chính sách dữ liệu thực tế.
+These examples do not require every organization to keep all of them. Choose based on actual systems and data policies.
 
-### 6.2. Thuộc tính hữu hạn để chọn luồng
+### 6.2. Bounded attributes for selecting flows
 
-Một schema có thể có:
+A schema might have:
 
 ```text
 business.flow = checkout_confirmation
@@ -178,213 +178,213 @@ business.outcome = completed
 business.importance = high
 ```
 
-Các tên chỉ là gợi ý thiết kế, không phải tags dành riêng tự kích hoạt tính năng Datadog. Cần instrument, cấp giá trị có kiểm soát và kiểm tra mapping cuối.
+Names are design suggestions only, not reserved tags that automatically activate Datadog features. You must instrument, assign values with controls, and verify final mapping.
 
-Không dùng mã đơn hàng, email hoặc nội dung thanh toán làm cách duy nhất xác định nhóm luồng. Một lớp phân loại ổn định thường đủ để chọn phạm vi.
+Do not use order IDs, emails, or payment contents as the sole way to identify flow groups. A stable classification layer is usually sufficient to select scope.
 
-### 6.3. Nguồn gắn mức quan trọng phải đáng tin cậy
+### 6.3. Importance-labeling sources must be trustworthy
 
-Một header do client tự gửi không nên tự quyết định request nào được coi là luồng đặc biệt nếu không có quy tắc chuẩn hóa. Nếu mọi request có thể tự gắn `high`, lượng giữ có thể tăng ngoài thiết kế.
+A header sent directly by a client should not decide which requests count as special flows without normalization rules. If every request can tag itself `high`, retained volume can grow out of control.
 
-Đặt thuộc tính từ logic hoặc cấu hình có thẩm quyền với nghĩa rõ. Giữ chi tiết đầu vào chỉ khi cần và được phép, không dùng raw payload để phân loại thuận tiện.
+Set attributes from authoritative logic or configuration with clear meaning. Keep input details only when necessary and permitted, rather than using raw payloads for convenient classification.
 
-### 6.4. Quan trọng không đồng nghĩa bắt buộc hoàn tất trong một trace
+### 6.4. Critical does not mean forced completion in a single trace
 
-Một workflow bất đồng bộ có thể gồm nhiều traces hoặc spans có liên kết theo cơ chế hỗ trợ. Chỉ chọn span request ban đầu chưa chắc giữ được tác vụ nền sau đó.
+An asynchronous workflow can span multiple traces or spans linked via supported mechanisms. Selecting only the initial request span does not guarantee keeping subsequent background tasks.
 
-Vẽ đơn vị công việc và các ranh giới. Nếu cần giữ nhiều phần, thiết kế điều kiện cho từng tuyến cùng định danh liên hệ phù hợp; không kéo dài root span vô hạn chỉ để có một cây duy nhất.
+Map work units and boundaries. If multiple parts need to be retained, design conditions for each route along with appropriate correlation identifiers; do not stretch a root span indefinitely just to have a single tree.
 
-## 7. Mẫu nền giúp đọc trường hợp bình thường
+## 7. Baseline samples help read normal cases
 
-Giữ thêm một phần traffic không khớp các điều kiện đặc biệt giúp:
+Keeping an additional portion of traffic not matching special conditions helps:
 
-- So cấu trúc trace bình thường với lỗi/chậm.
-- Phát hiện sự thay đổi chưa được rule đặc biệt nhận diện.
-- Kiểm tra schema/resource trên những đường ít lỗi.
-- Có bối cảnh cho một số trường hợp thành công.
+- Compare normal trace structure against errored/slow ones.
+- Detect changes not yet recognized by special rules.
+- Verify schemas/resources on low-error paths.
+- Provide context for some successful cases.
 
-Tỷ lệ nền cần theo lưu lượng và nhu cầu. Một sample rate nhỏ trên một endpoint cực hiếm có thể không giữ được trường hợp nào trong khoảng quan sát.
+Baseline rates must match traffic and needs. A small sample rate on an extremely rare endpoint might retain zero cases during the observation window.
 
-Không mặc định mẫu nền tự đại diện toàn traffic khi phía trước đã có sampling khác hoặc khi có rate limit thay đổi giữa nhóm.
+Do not assume the baseline sample automatically represents all traffic when upstream has other sampling or when rate limits vary across groups.
 
-## 8. Tính phần chồng lấn giữa các rule
+## 8. Accounting for overlap between rules
 
-Một trace có thể vừa lỗi, vừa chậm, vừa thuộc luồng quan trọng. Cộng count khớp của từng rule có thể đếm cùng dữ liệu nhiều lần.
+A trace can be simultaneously errored, slow, and part of a critical flow. Adding matching counts from individual rules can count the same data multiple times.
 
-Nếu muốn giữ khi khớp bất kỳ rule nào, ý định là hợp các tập, không phải tổng số lần khớp.
+If the intent is to keep when matching any rule, the intent is the union of sets, not the sum of matches.
 
 ```mermaid
 flowchart TD
-    A[Tập dữ liệu tới điểm quyết định] --> E[Điều kiện lỗi]
-    A --> S[Điều kiện chậm]
-    A --> B[Điều kiện luồng quan trọng]
-    E --> U[Hợp các tập theo semantics được hỗ trợ]
+    A[Dataset arriving at decision point] --> E[Error condition]
+    A --> S[Slow condition]
+    A --> B[Critical flow condition]
+    E --> U[Union of sets per supported semantics]
     S --> U
     B --> U
-    A --> N[Mẫu nền của phần còn lại theo thiết kế]
-    U --> K[Tập được chọn]
+    A --> N[Baseline sample of remainder per design]
+    U --> K[Selected set]
     N --> K
 ```
 
-### Ví dụ theo các nhóm không chồng lấn
+### Example using disjoint groups
 
-Giả sử trong 100.000 đơn vị trace đủ điều kiện:
+Suppose out of 100,000 eligible trace units:
 
-| Nhóm phân hoạch để ước lượng | Số lượng | Chính sách minh họa |
+| Partition group for estimation | Count | Illustrative policy |
 | --- | --- | --- |
-| Có lỗi theo hợp đồng | 1.000 | Giữ theo điều kiện đã chọn |
-| Chậm nhưng chưa thuộc nhóm lỗi | 1.800 | Giữ theo điều kiện đã chọn |
-| Luồng quan trọng, chưa thuộc hai nhóm trên | 6.000 | Giữ theo điều kiện đã chọn |
-| Phần còn lại | 91.200 | Giữ ngẫu nhiên 10% theo mô hình giả định |
+| Error per contract | 1,000 | Keep per chosen condition |
+| Slow and not in error group | 1,800 | Keep per chosen condition |
+| Critical flow, not in above two groups | 6,000 | Keep per chosen condition |
+| Remainder | 91,200 | Keep 10% randomly per assumed model |
 
-Lượng kỳ vọng:
+Expected volume:
 
 ```text
-1000 + 1800 + 6000 + 0,1 × 91200 = 17920
+1000 + 1800 + 6000 + 0.1 × 91200 = 17920
 ```
 
-Đây là ước lượng count trên một mô hình có tập đầu vào đầy đủ, chọn theo ý định và không chạm giới hạn. Nó không phải công thức tính phí hoặc lời hứa runtime sẽ giữ chính xác 17.920 trace.
+This is a count estimate on a model with a complete input set, selecting as intended and hitting no limits. It is not a billing formula or a runtime promise to keep exactly 17,920 traces.
 
-### Thứ tự và giới hạn phải được đọc theo công cụ
+### Ordering and limits must be read per tool
 
-Một triển khai có thể có thứ tự rule, ưu tiên, OR/AND, tỷ lệ hoặc giới hạn riêng. Không lấy bảng trên làm cấu hình rồi giả định mọi sản phẩm áp first-match hoặc cùng cách khử chồng.
+An implementation may have rule ordering, precedence, OR/AND, rates, or separate limits. Do not take the table above as configuration and assume every product applies first-match or the same deduplication method.
 
-Kiểm tra trace khớp nhiều điều kiện và xem thông tin lý do chọn khi công cụ cung cấp.
+Inspect traces matching multiple conditions and examine selection-reason info when the tool provides it.
 
-## 9. Giữ dữ liệu không tự có trace đầy đủ
+## 9. Retaining data does not automatically mean full traces
 
-Một rule có thể chọn một span để tìm kiếm hoặc một tập trace theo cơ chế hỗ trợ. Cần xác nhận những phần đích nào thực sự khả dụng khi mở kết quả.
+A rule may select a span for search or a set of traces per supported mechanisms. You must confirm which target parts are actually available when opening results.
 
-Những nguyên nhân thiếu dữ liệu gồm:
+Reasons for missing data include:
 
-- Một service chưa được instrument.
-- Propagation đứt giữa các service.
-- Sampling trước đó đã loại dữ liệu.
-- Một số spans đến muộn hoặc mất vận chuyển.
-- Trace lớn hoặc giới hạn runtime ảnh hưởng xử lý.
-- Chính sách lưu giữ/quyền khác nhau.
+- A service has not been instrumented.
+- Propagation broke between services.
+- Earlier sampling dropped data.
+- Some spans arrived late or were lost in transit.
+- Large traces or runtime limits affected processing.
+- Different retention/permission policies.
 
-Một child span quan trọng được giữ riêng vẫn có thể hữu ích. Chỉ cần ghi đúng rằng nó chưa tự cung cấp toàn bộ ngữ cảnh parent và các nhánh.
+An individually kept critical child span can still be useful. Simply note accurately that it does not automatically provide all parent context and sibling branches.
 
-Không đổi mọi service về cùng tên hoặc tự điền parent ID để làm trace trông đầy đủ. Cần sửa nguồn và đường thu.
+Do not rename every service to the same name or fabricate parent IDs to make traces look complete. Fix the source and collection pipeline.
 
-## 10. Thiết kế giới hạn để không mất kiểm soát
+## 10. Design limits so you do not lose control
 
-Traffic lỗi hoặc chậm có thể tăng mạnh trong sự cố. Nếu rule giữ nhóm đó, mức sử dụng có thể tăng đúng lúc hệ thống đang chịu áp lực.
+Error or slow traffic can surge sharply during an incident. If a rule retains that group, usage can spike right when the system is under pressure.
 
-Cần đánh giá:
+Evaluate:
 
-| Nội dung | Câu hỏi |
+| Area | Question |
 | --- | --- |
-| Traffic bình thường | Những nhóm nào tạo phần lớn lượng giữ? |
-| Đợt lỗi diện rộng | Nếu nhiều request cùng khớp, pipeline chịu được không? |
-| Trace size | Một trace có nhiều spans/events có chi phí xử lý khác không? |
-| Buffer/state | Có giới hạn gì trước khi quyết định/gửi? |
-| Giới hạn chọn | Runtime có giới hạn tốc độ hoặc chính sách vượt ngưỡng thế nào? |
-| Output | Đích chậm/từ chối ảnh hưởng tập giữ ra sao? |
-| Quan sát | Có thấy dữ liệu bị bỏ và lý do không? |
+| Normal traffic | Which groups generate most of the kept volume? |
+| Widespread error surge | If many requests match simultaneously, can the pipeline withstand it? |
+| Trace size | Do traces with many spans/events carry different processing costs? |
+| Buffer/state | What limits exist before deciding/sending? |
+| Selection limits | How does the runtime enforce rate limits or threshold-exceeded policies? |
+| Output | How do slow/rejecting destinations affect the kept set? |
+| Visibility | Are dropped data and reasons visible? |
 
-Một giới hạn có thể làm tỷ lệ giữ thực khác giá trị cấu hình. Vì thế, “100% theo rule” cần được đọc trong điều kiện dữ liệu tới, tài nguyên và khả năng sản phẩm, không như một bảo đảm không mất trong mọi sự cố.
+A limit can make the effective retention rate differ from the configured value. Therefore, "100% per rule" must be read subject to arriving data, resources, and product capabilities, not as a lossless guarantee in every incident.
 
-### Ưu tiên phải có chủ đích
+### Prioritization must be intentional
 
-Nếu cần phân cấp khi không đủ budget, xác định luồng nào cần bằng chứng nhất và cách duy trì mẫu của những nhóm còn lại theo hỗ trợ. Không để một endpoint debug nhiều traffic chiếm hết khả năng quan sát của nguồn trọng yếu.
+If tiering is needed when budget is tight, identify which flows need evidence most and how to maintain samples of the remaining groups as supported. Do not let a high-traffic debug endpoint consume observability capacity for critical sources.
 
-Không sửa hoặc xóa error flag để làm rule ít khớp hơn. Điều chỉnh chính sách chọn và capacity trong khi giữ đúng nghĩa nguồn.
+Do not edit or remove error flags to make rules match less often. Adjust selection policies and capacity while preserving source semantics.
 
-## 11. Đọc số liệu từ tập được giữ
+## 11. Reading numbers from the kept set
 
-### Tỷ lệ lỗi
+### Error rate
 
-Nếu giữ mọi lỗi và chỉ 10% thành công, count thô trong tập chi tiết không đại diện tỷ lệ lỗi toàn traffic. Cần nguồn metrics/thống kê phù hợp với tập cần đo.
+If all errors and only 10% of successes are kept, raw counts in the detailed set do not represent the all-traffic error rate. Use metrics/statistics sources suited to the target population.
 
 ### Latency
 
-Tập ưu tiên request chậm có phân bố duration bị chọn lọc. p95 của nó không tự là p95 toàn service.
+A set prioritizing slow requests has a selectively filtered duration distribution. Its p95 is not automatically the service-wide p95.
 
-### Số luồng nghiệp vụ
+### Business flow counts
 
-Một workflow có nhiều spans, retries hoặc nhiều traces có thể tạo nhiều bản ghi. Không gọi count spans khớp `business.flow` là số giao dịch duy nhất nếu chưa có hợp đồng và phép phân tích phù hợp.
+A workflow with multiple spans, retries, or multiple traces can create multiple records. Do not call the count of spans matching `business.flow` the number of unique transactions without an appropriate contract and analysis.
 
-### So trước/sau
+### Before/after comparisons
 
-Nếu chính sách giữ đổi giữa hai thời kỳ, số trace tìm được hoặc tỷ trọng các loại có thể đổi mà traffic thực không đổi tương ứng.
+If retention policies change between two periods, searchable trace counts or type shares can change without corresponding changes in real traffic.
 
-Ghi mốc thay đổi policy và dùng cùng nguồn thống kê để đối chiếu mức ảnh hưởng.
+Record policy change timestamps and use the same statistical source to compare impact magnitude.
 
-## 12. Ma trận fixture cho ba nhóm ưu tiên
+## 12. Fixture matrix for the three priority groups
 
-Dùng thao tác tổng hợp, không có dữ liệu thật:
+Use synthetic operations without real data:
 
-| Ca thử | Kết quả mong muốn theo ý định |
+| Test case | Expected outcome per intent |
 | --- | --- |
-| Nhanh, thành công, luồng thông thường | Thuộc mẫu nền nếu được chọn |
-| Request lỗi cuối | Khớp rule lỗi đúng đơn vị |
-| Attempt lỗi rồi request thành công | Khớp hoặc không theo mục tiêu phục hồi đã ghi rõ |
-| Request chậm không lỗi | Khớp rule chậm theo đúng ranh giới và đơn vị |
-| Luồng quan trọng nhanh, thành công | Khớp rule nghiệp vụ nếu đó là ý định |
-| Vừa lỗi vừa chậm vừa quan trọng | Kết quả theo semantics chồng lấn đã xác nhận |
-| Thiếu outcome hoặc field luồng | Có khoảng trống được thấy, không được gán thành hợp lệ tùy ý |
-| Downstream lỗi nhưng root phía trước khác status | Kiểm tra phạm vi span/trace của điều kiện |
-| Công việc async hoàn tất muộn | Xem rule có đủ dữ liệu và đúng liên kết không |
-| Nhóm vượt giới hạn thử trong lab | Hành vi chọn/drop và telemetry phù hợp khả năng |
+| Fast, successful, normal flow | Belongs to baseline sample if selected |
+| Request with final error | Matches error rule on the right unit |
+| Errored attempt then successful request | Matches or does not match per explicitly documented recovery goal |
+| Slow request without error | Matches slow rule per exact boundary and unit |
+| Fast, successful critical flow | Matches business rule if intended |
+| Errored, slow, and critical simultaneously | Outcome follows confirmed overlap semantics |
+| Missing outcome or flow field | Gap is surfaced, not arbitrarily coerced to valid |
+| Downstream error but upstream root has different status | Verify span/trace scope of condition |
+| Async work completing late | Check whether rule has sufficient data and right links |
+| Group exceeding test limit in lab | Selection/drop behavior and telemetry match capabilities |
 
-Không phải ca nào cũng phải tạo dữ liệu production hoặc tăng tải lớn. Có thể kiểm tra logic bằng công cụ thử hỗ trợ và giới hạn phần runtime theo phạm vi được phép.
+Not every case requires generating production data or high load. Logic can be verified with supported testing tools while limiting runtime portions to authorized scopes.
 
-## 13. Quy trình cấu hình và kiểm chứng
+## 13. Configuration and verification workflow
 
-### Bước 1: kiểm tra instrumentation
+### Step 1: check instrumentation
 
-Service/env/version, operation/resource, error và business attributes phải có nghĩa trước khi rule dùng chúng. Mở spans mẫu để xác nhận, không chỉ xem cấu hình code.
+`service`/`env`/`version`, `operation`/`resource`, errors, and business attributes must be meaningful before rules use them. Open sample spans to verify, not just code configurations.
 
-### Bước 2: chọn đúng cơ chế
+### Step 2: choose the right mechanism
 
-Xác định tracer/Agent/collector hoặc retention feature nào thực thi ý định. Ghi phiên bản, quyền, điểm quyết định và tập đầu vào.
+Identify which tracer/Agent/collector or retention feature executes the intent. Record versions, permissions, decision points, and input sets.
 
-Không nhập cú pháp retention của một thành phần vào cấu hình một thành phần khác.
+Do not paste one component's retention syntax into another component's configuration.
 
-### Bước 3: thử logic với fixture
+### Step 3: test logic with fixtures
 
-Kiểm tra cả khớp, không khớp và giao nhiều điều kiện. Xác nhận query đang xét cùng span hay một quan hệ trace được công cụ hỗ trợ.
+Test matches, non-matches, and intersections of multiple conditions. Verify whether the query evaluates the same span or a tool-supported trace relationship.
 
-### Bước 4: triển khai một phạm vi nhỏ
+### Step 4: deploy to a small scope
 
-Dùng lab/canary có hoạt động đại diện. Giữ nguồn cấu hình chuẩn và cách khôi phục đã được hiểu.
+Use lab/canary with representative activity. Keep the canonical config source and understood rollback paths.
 
-### Bước 5: xác nhận dữ liệu mới
+### Step 5: confirm new data
 
-Ghi thời gian, service/env/version và thao tác thử. Chứng minh một trace/span cụ thể có thể tìm theo đúng tập dữ liệu và quyền.
+Record timestamps, `service`/`env`/`version`, and test operations. Prove a specific trace/span can be found in the right dataset and permissions.
 
-Không thấy một trace riêng trong mẫu nền ngẫu nhiên chưa đủ kết luận rule hỏng. Với điều kiện xác định, kiểm tra upstream loss và limits nếu kết quả khác kỳ vọng.
+Not seeing an individual trace in a random baseline sample is insufficient to conclude a rule is broken. For deterministic conditions, check upstream loss and limits if results differ from expectations.
 
-### Bước 6: đánh giá lượng và tính hữu ích
+### Step 6: evaluate volume and usefulness
 
-Theo dõi tập giữ, các nhóm, giới hạn và số lượng được quan sát. Mở dữ liệu để kiểm tra có đủ ngữ cảnh cho câu hỏi, không chỉ “count đã tăng”.
+Track the kept set, groups, limits, and observed counts. Open the data to check whether context suffices for the questions, not just "count went up."
 
-### Bước 7: mở rộng cùng giám sát
+### Step 7: expand with monitoring
 
-Mở theo nhóm sau khi tiêu chí đạt. Có người theo dõi mức sử dụng và các dấu hiệu thiếu dữ liệu khi traffic thay đổi.
+Expand by group once criteria pass. Assign someone to watch usage and signs of missing data when traffic shifts.
 
-## 14. Quan sát và xem lại chính sách
+## 14. Observing and reviewing the policy
 
-Những thông tin hữu ích theo khả năng triển khai:
+Useful signals depending on deployment capabilities:
 
-- Phân bố dữ liệu đầu vào theo service/resource/version.
-- Lượng được chọn và thông tin cơ chế/lý do chọn khi có.
-- Dữ liệu bị bỏ, giới hạn, lỗi gửi và độ trễ.
-- Rule không còn khớp sau đổi schema.
-- Rule khớp quá rộng hoặc trường quan trọng thiếu.
-- Trace size và lượng spans/events.
-- Sử dụng intake/tìm kiếm/lưu giữ theo tài khoản.
-- Mức độ có ích của traces trong những cuộc điều tra thật.
+- Input data distribution by service/resource/version.
+- Selected volume and selection mechanism/reason info when available.
+- Dropped data, limits, export errors, and latency.
+- Rules no longer matching after schema changes.
+- Overly broad rules or missing critical fields.
+- Trace size and span/event volume.
+- Intake/search/retention usage per account.
+- Usefulness of traces in real investigations.
 
-Có thể xem lại sau deploy lớn, thay tracer, đổi traffic, thêm luồng nghiệp vụ hoặc một sự cố thiếu trace.
+Review after major deploys, tracer changes, traffic shifts, added business flows, or an incident with missing traces.
 
-Không có một tỷ lệ giữ tốt mãi cho mọi giai đoạn hệ thống. Mẫu rất nhỏ có thể đủ ở service nhiều traffic nhưng không đủ ở job chỉ chạy vài lần.
+No single retention rate stays optimal forever across all system stages. A very small sample may suffice for a high-traffic service yet be insufficient for a job running only a few times.
 
-## 15. Hồ sơ chính sách có thể bàn giao
+## 15. A handoff-ready policy record
 
-Ví dụ ý định, không phải schema chạy:
+Example intent, not a runnable schema:
 
 ```yaml
 retention_policy_intent:
@@ -394,46 +394,46 @@ retention_policy_intent:
   owner: checkout-and-observability-teams
   observation_unit: defined_checkout_operation
   priorities:
-    final_technical_error: "<DIEU_KIEN_VA_CO_CHE_DA_XAC_NHAN>"
-    recovered_retry: "<GIU_KHI_CO_MUC_DICH>"
-    slow_request: "<RANH_GIOI_VA_NGUONG_THEO_RESOURCE>"
-    important_flow: "<DANH_MUC_DUOC_QUAN_LY>"
-    baseline: "<QUY_TAC_CHON_VA_GIOI_HAN>"
-  overlap_semantics: "<HANH_VI_THUC_TE>"
-  upstream_selection: "<DU_LIEU_NAO_TOI_DIEM_QUYET_DINH>"
-  verification: "<FIXTURE_VA_QUERY>"
+    final_technical_error: "<CONFIRMED_CONDITION_AND_MECHANISM>"
+    recovered_retry: "<KEEP_WHEN_PURPOSEFUL>"
+    slow_request: "<BOUNDARY_AND_PER_RESOURCE_THRESHOLD>"
+    important_flow: "<MANAGED_CATALOG>"
+    baseline: "<SELECTION_RULE_AND_LIMITS>"
+  overlap_semantics: "<ACTUAL_BEHAVIOR>"
+  upstream_selection: "<WHAT_DATA_REACHES_DECISION_POINT>"
+  verification: "<FIXTURES_AND_QUERIES>"
 ```
 
-Ghi thêm phiên bản/cấu hình hiệu lực, mốc thay đổi và cách đọc dữ liệu trước/sau. Không ghi bí mật hoặc nội dung request thật vào tài liệu rule.
+Also record versions/effective config, change timestamps, and how to read before/after data. Do not record secrets or real request contents in rule docs.
 
-## 16. Những lỗi thường gặp
+## 16. Common mistakes
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Giữ mọi error span được gọi là mọi request lỗi | Sai đơn vị và tác động | Tách final outcome với child/attempt error |
-| Declined bị đánh ERROR để rule khớp | Làm sai dữ liệu nguồn | Điều kiện nghiệp vụ riêng có nghĩa |
-| Một ngưỡng chậm cho mọi resource | Giữ quá nhiều hoặc bỏ regression quan trọng | Ranh giới và mục tiêu theo loại thao tác |
-| Tổng mọi duration làm latency | Đếm trùng/lồng và song song | Dùng span/đường đo phù hợp |
-| Nhãn important do nguồn tùy ý tự gắn | Phạm vi tăng ngoài kiểm soát | Danh mục và nguồn cấp đáng tin cậy |
-| Cộng count từng rule làm tổng giữ | Đếm trùng phần giao | Đọc hợp tập và semantics thật |
-| Retention được kỳ vọng khôi phục dữ liệu đã bỏ | Không có bằng chứng quá khứ | Lập bản đồ upstream và ghi giới hạn |
-| Tập ưu tiên lỗi được dùng tính error rate traffic | Tỷ lệ lệch | Nguồn thống kê có hợp đồng phù hợp |
-| Rule khớp được coi là trace đầy đủ | Thiếu parent/child không được phát hiện | Kiểm tra nội dung và quan hệ thực tế |
-| Không xem lại sau schema/tracer đổi | Rule âm thầm thiếu tác dụng | Fixture và kiểm tra định kỳ theo thay đổi |
+| Calling keeping all error spans keeping all errored requests | Wrong unit and impact | Separate final outcome from child/attempt errors |
+| Marking declined as ERROR so rules match | Corrupts source data | Meaningful separate business condition |
+| One slowness threshold for every resource | Keeps too much or misses key regressions | Boundaries and targets by operation type |
+| Summing all durations as latency | Double-counts nested and parallel work | Use appropriate span/measurement path |
+| Arbitrary sources setting important tags | Scope grows out of control | Catalog and trustworthy assignment sources |
+| Summing individual rule counts as total kept | Double-counts overlapping sections | Read set union and actual semantics |
+| Expecting retention to recover dropped data | Missing past evidence | Map upstream and record limits |
+| Using error-prioritized set to compute traffic error rate | Skewed rate | Statistical source with an appropriate contract |
+| Treating rule match as a complete trace | Undetected missing parent/child | Check actual contents and relationships |
+| Not reviewing after schema/tracer changes | Rules silently become ineffective | Fixtures and periodic change-triggered checks |
 
-## 17. Bài thực hành thiết kế quy tắc giữ dữ liệu
+## 17. Data retention rule design exercise
 
-Trong môi trường được phép hoặc với một mô hình có thể xem xét:
+In an authorized environment or with a reviewable model:
 
-1. Chọn service/env cùng đơn vị request/công việc cần giữ.
-2. Định nghĩa final error, recovered retry và outcome nghiệp vụ.
-3. Chọn ngưỡng chậm theo resource và nêu lý do.
-4. Lập danh mục luồng quan trọng cùng nguồn cấp thuộc tính.
-5. Vẽ điểm quyết định, dữ liệu đã bị chọn trước và đơn vị thực sự được giữ.
-6. Thiết kế mẫu nền cùng cách hiểu tính đại diện.
-7. Ước lượng lượng giữ bằng các nhóm không chồng lấn, ghi giả định.
-8. Thử fixture có cả giao nhiều điều kiện và field thiếu.
-9. Xác nhận dữ liệu mới đủ ngữ cảnh để điều tra và giới hạn có thể làm mất.
-10. Viết hồ sơ chính sách, chủ sở hữu, mức sử dụng cần theo dõi và điều kiện xem lại.
+1. Select `service`/`env` and the request/job unit to keep.
+2. Define final errors, recovered retries, and business outcomes.
+3. Choose per-resource slowness thresholds and state why.
+4. Build a catalog of critical flows along with attribute sources.
+5. Map decision points, upstream-selected data, and the unit actually retained.
+6. Design a baseline sample along with how representativeness is interpreted.
+7. Estimate kept volume using disjoint groups, noting assumptions.
+8. Test fixtures including overlapping conditions and missing fields.
+9. Confirm new data has enough context for investigation and identify limits that can cause loss.
+10. Write the policy record, owner, usage metrics to track, and review triggers.
 
-Bài học hoàn tất khi người học giải thích được vì sao một trace/span được giữ và những câu hỏi tập đó còn trả lời được. Quy tắc ưu tiên lỗi, chậm và luồng nghiệp vụ trong Datadog tạo giá trị khi đi cùng hợp đồng nguồn, giới hạn chọn, mẫu nền và bằng chứng kiểm chứng thay vì chỉ một danh sách filter.
+This lesson is complete when the learner can explain why a trace/span was kept and which questions that set can still answer. Rules prioritizing errors, slowness, and business flows in Datadog deliver value when paired with source contracts, selection limits, baseline samples, and verification evidence rather than just a list of filters.

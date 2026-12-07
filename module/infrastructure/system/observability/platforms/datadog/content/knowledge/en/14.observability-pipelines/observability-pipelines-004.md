@@ -1,43 +1,43 @@
-# Phân tích, bổ sung trường, lọc và che dữ liệu tại Worker
+# Parsing, Enriching, Filtering, and Masking Data at the Worker
 
-Observability Pipelines Worker có thể xử lý logs trước khi gửi tới destination theo những sources, processors và outputs được phiên bản triển khai hỗ trợ. Một bản ghi có thể cần parse từ text, chuẩn hóa danh tính, thêm bối cảnh, loại nhiễu và che một số nội dung.
+The Observability Pipelines Worker can process logs before sending them to a destination using sources, processors, and outputs supported by the deployed version. A record may need to be parsed from text, have its identity normalized, be enriched with context, have noise removed, and have some content masked.
 
-Những bước này liên quan trực tiếp với nhau. Filter cần trường do parser tạo. Lookup cần khóa đã chuẩn hóa. Rule che phải bao phủ các vị trí mà dữ liệu cần bảo vệ có thể xuất hiện, kể cả bản sao do bước trước tạo.
+These steps depend directly on one another. Filters need fields created by parsers. Lookups need normalized keys. Masking rules must cover every location where protected data can appear, including copies created by earlier steps.
 
-Bài học xây dựng một pipeline khái niệm bằng dữ liệu tổng hợp, sau đó kiểm chứng ý nghĩa của đầu ra. Các snippet mô tả hợp đồng và logic; không phải schema cấu hình Worker để nạp nguyên vẹn. Tên processor, cú pháp và lựa chọn phải được chuyển sang khả năng thực tế của bản triển khai.
+This lesson builds a conceptual pipeline using synthetic data, then verifies the meaning of the output. Snippets describe contracts and logic; they are not Worker configuration schemas to load verbatim. Processor names, syntax, and options must be translated into the actual capabilities of your deployment.
 
-## 1. Bốn nhóm thao tác
+## 1. Four groups of operations
 
-| Thao tác | Mục đích | Ví dụ |
+| Operation | Purpose | Example |
 | --- | --- | --- |
-| Phân tích/parse | Biến nội dung thành cấu trúc và kiểu có thể xử lý | Lấy service code và duration từ JSON |
-| Bổ sung/chuẩn hóa | Thêm bối cảnh hoặc đưa về hợp đồng chung | Service, env, owner team, đơn vị thời lượng |
-| Lọc | Chọn bản ghi tiếp tục theo điều kiện | Bỏ health check thành công theo phạm vi đã định nghĩa |
-| Che/bỏ trường | Giảm nội dung không cần chuyển tới đích | Thay token tổng hợp bằng placeholder |
+| Parse | Turn content into processable structure and types | Extract service code and duration from JSON |
+| Enrich/normalize | Add context or conform to a shared contract | Service, env, owner team, duration unit |
+| Filter | Select records to continue based on conditions | Drop successful health checks within a defined scope |
+| Mask/drop fields | Reduce content that should not reach destinations | Replace synthetic token with a placeholder |
 
-Một processor chạy thành công về kỹ thuật chưa chứng minh dữ liệu đúng nghĩa. Parse một giá trị là string rồi dùng như số hoặc gán nhầm owner vẫn có thể làm cuộc điều tra sai.
+A processor running without technical errors does not prove the data is semantically valid. Parsing a value as a string and treating it as a number, or assigning the wrong owner, can still mislead investigations.
 
-## 2. Luồng xử lý có phụ thuộc
+## 2. Dependent processing flow
 
 ```mermaid
 flowchart LR
-    S[Source] --> P[Parse theo schema]
-    P --> V[Kiểm tra trường và kiểu]
-    V --> E[Bổ sung/chuẩn hóa ngữ cảnh]
-    E --> F[Lọc có chủ đích]
-    F --> M[Che hoặc bỏ nội dung theo chính sách]
+    S[Source] --> P[Parse per schema]
+    P --> V[Validate fields and types]
+    V --> E[Enrich/normalize context]
+    E --> F[Intentional filtering]
+    F --> M[Mask or drop content per policy]
     M --> O[Destination]
-    P --> X[Nhánh lỗi được thiết kế]
+    P --> X[Designed error branch]
     V --> X
 ```
 
-Sơ đồ là một thiết kế minh họa, không phải thứ tự bắt buộc cho mọi nguồn. Một bước loại bản ghi rõ ràng không cần parse có thể được đặt sớm nếu đúng hợp đồng; một bước che có thể cần chạy trước chặng có nguy cơ tạo bản sao.
+This diagram is an illustrative design, not a mandatory order for every source. An obvious record drop that needs no parsing can be placed early if it fits the contract; a masking step may need to run before any stage that risks creating copies.
 
-Điều phải biết là trạng thái dữ liệu tại mỗi bước và những ranh giới mà dữ liệu đã đi qua.
+What you must know is the state of the data at each step and which boundaries the data has crossed.
 
-## 3. Hợp đồng đầu vào của ví dụ
+## 3. Input contract for the example
 
-Nguồn phát nội dung JSON tổng hợp:
+The source emits synthetic JSON content:
 
 ```json
 {
@@ -60,17 +60,17 @@ Nguồn phát nội dung JSON tổng hợp:
 }
 ```
 
-Giá trị token là fixture, không phải bí mật thật. Timestamp minh họa phải được thay bằng thời gian nguồn hợp lệ trong lượt thử thực tế.
+The token value is a fixture, not a real secret. The illustrative timestamp must be replaced with a valid source time in real test runs.
 
-### Nguồn giao string hay object?
+### Does the source deliver a string or an object?
 
-Một connector có thể đã giải mã JSON thành cấu trúc, trong khi nguồn khác đưa toàn nội dung vào một field string. Chọn parser trên đúng lớp.
+One connector may already decode JSON into structured fields, while another puts the entire content into a string field. Choose the parser at the right layer.
 
-Không parse lại một object như text hoặc coi một chuỗi chứa JSON là đã có mọi thuộc tính nested. Kiểm tra dữ liệu mà source connector thực sự đưa cho Worker.
+Do not re-parse an object as text, or assume a string containing JSON already exposes nested attributes. Inspect the data the source connector actually hands to the Worker.
 
-## 4. Bước 1: parse theo format được định nghĩa
+## 4. Step 1: parse according to the defined format
 
-Mục tiêu là có các field rõ:
+The goal is to have clear fields:
 
 ```text
 app.service_code
@@ -83,69 +83,69 @@ outcome
 auth.token
 ```
 
-### 4.1. Kiểu dữ liệu phải đúng
+### 4.1. Data types must be accurate
 
-`request.duration_ms` trong hợp đồng là số không âm theo đơn vị milliseconds. Chuỗi `"1200 ms"` cần xử lý khác một numeric 1200.
+In the contract, `request.duration_ms` is a non-negative number in milliseconds. A string `"1200 ms"` requires different handling from a numeric `1200`.
 
-Nếu source đổi kiểu, không tự điền 0 hoặc ép mọi giá trị theo cách làm mất lỗi schema. Có thể cần parse/convert rõ hoặc đưa bản ghi sang hành vi lỗi đã thiết kế.
+If the source changes type, do not auto-fill `0` or coerce values in a way that hides schema errors. You may need explicit parsing/conversion or to route the record to designed error handling.
 
-### 4.2. Parse không tự xác nhận nghĩa
+### 4.2. Parsing does not validate meaning
 
-Một JSON hợp lệ có thể thiếu service code, có môi trường sai hoặc duration âm. Parse chỉ chứng minh cấu trúc được đọc theo khả năng đó, không chứng minh hợp đồng đã đạt.
+Valid JSON can still miss a service code, contain an invalid environment, or have a negative duration. Parsing only proves the structure could be read with that capability, not that the contract was satisfied.
 
-Tách kiểm tra hợp lệ khỏi thao tác đọc format giúp biết lỗi nằm ở đâu.
+Separating validation from format parsing helps pinpoint where an error occurred.
 
-### 4.3. Envelope và dữ liệu ứng dụng
+### 4.3. Envelopes and application data
 
-Cloud forwarder hoặc runtime có thể bọc nội dung trong một lớp khác. Cần giữ nguồn/timestamp đúng và chỉ parse nội dung ứng dụng ở lớp phù hợp.
+Cloud forwarders or runtimes may wrap content in another layer. Keep the true source and timestamp accurate, and parse application content only at the appropriate layer.
 
-Không làm mất metadata của envelope khi nó là bằng chứng duy nhất về tài nguyên phát log, cũng không gán metadata Worker thành nguồn ứng dụng.
+Do not discard envelope metadata when it is the only evidence of the log-emitting resource, and do not assign Worker metadata as the application source.
 
-## 5. Bước 2: xác định hành vi khi dữ liệu không hợp lệ
+## 5. Step 2: define behavior when data is invalid
 
-Một hợp đồng thử có thể yêu cầu:
+A test contract might require:
 
 ```text
-service_code có trong danh mục được quản lý
-environment thuộc phạm vi lab của tuyến thử
-duration_ms là numeric không âm khi sự kiện cần thời lượng
-message và event_name có nghĩa theo schema
+service_code is in a managed catalog
+environment belongs to the test route's lab scope
+duration_ms is a non-negative number when the event requires duration
+message and event_name are meaningful per schema
 ```
 
-Những trường nào bắt buộc phải tùy loại sự kiện. Health check không nhất thiết có cùng field với checkout.
+Which fields are required must depend on the event type. A health check does not necessarily have the same fields as a checkout event.
 
-### 5.1. Không dùng một luật bắt buộc cho mọi nguồn
+### 5.1. Do not apply one mandatory rule to every source
 
-Một pipeline xử lý nhiều schema cần phân loại trước khi áp kiểm tra riêng. Nếu buộc mọi log phải có request ID, có thể loại mất sự kiện khởi động hoặc lỗi runtime không thuộc request.
+A pipeline handling multiple schemas needs classification before applying specific checks. Requiring a request ID on every log can drop startup events or runtime errors outside a request context.
 
-### 5.2. Nhánh lỗi phải được thiết kế
+### 5.2. Error branches must be designed
 
-Tùy khả năng hỗ trợ, có thể chọn nhánh/destination xử lý lỗi, giữ một dạng đã được phép hoặc loại có quan sát theo chính sách. Điều quan trọng là không mất âm thầm và không gửi raw data ngoài phạm vi được chấp nhận.
+Depending on supported capabilities, you may choose an error branch/destination, retain an approved form, or drop with observability per policy. What matters is avoiding silent loss and preventing raw data from escaping outside acceptable bounds.
 
-Một fallback “giữ nguyên mọi raw log” có thể bỏ qua bước che cần thiết nếu parser thất bại. Cần kiểm tra bản ghi lỗi cùng yêu cầu dữ liệu, không chỉ bản ghi parse thành công.
+A fallback that "keeps all raw logs as-is" can bypass necessary masking if the parser fails. Inspect failed records against data requirements, not only successfully parsed records.
 
-### 5.3. Phân biệt lỗi dữ liệu và lỗi runtime
+### 5.3. Distinguish data errors from runtime errors
 
-- Dữ liệu sai schema cần được sửa nguồn hoặc xử lý theo nhánh lỗi.
-- Processor/cấu hình không hỗ trợ cần sửa pipeline.
-- Worker hết tài nguyên hoặc destination lỗi cần xử lý vận hành.
+- Data violating the schema must be fixed at the source or handled on an error branch.
+- Unsupported processors or configurations require fixing the pipeline.
+- Worker resource exhaustion or destination failures require operational intervention.
 
-Một bộ đếm chung “errors” chưa đủ nếu không biết loại nào đang tăng.
+A single generic "errors" counter is insufficient if you cannot tell which type is rising.
 
-## 6. Bước 3: bổ sung và chuẩn hóa trường
+## 6. Step 3: enrich and normalize fields
 
-Giả sử một danh mục được quản lý ánh xạ:
+Suppose a managed catalog maps:
 
 ```text
 svc-checkout → service learning-checkout-api
 svc-checkout → owner team learning
 ```
 
-Có thể dùng mapping/lookup hoặc bước chỉnh trường được phiên bản hỗ trợ. Cần giữ nguồn chuẩn cho mỗi chiều.
+You can use mappings/lookups or field-editing steps supported by your version. Maintain a canonical source for each dimension.
 
-### 6.1. Danh tính workload
+### 6.1. Workload identity
 
-Đầu ra mong muốn:
+Expected output:
 
 ```text
 service = learning-checkout-api
@@ -154,110 +154,110 @@ version = lab-v1
 owner_team = learning
 ```
 
-Không gán service/env từ một header hoặc chuỗi tùy ý của người dùng nếu hợp đồng cần metadata triển khai đáng tin cậy. Một nguồn tự khai và một danh mục được quản lý có vai trò khác nhau.
+Do not set `service` or `env` from an arbitrary user header or string if the contract requires trustworthy deployment metadata. Self-reported sources and managed catalogs serve different roles.
 
-Nếu cùng field được gán ở nhiều nơi, xác định quy tắc ưu tiên của processor và pipeline. Không giả định bước cuối luôn ghi đè mọi giá trị trước.
+If the same field is set in multiple places, verify precedence rules for the processor and pipeline. Do not assume the last step always overwrites every earlier value.
 
-### 6.2. Chuyển đổi đơn vị
+### 6.2. Unit conversion
 
-Nếu cần field seconds:
+If a seconds field is needed:
 
 ```text
 request.duration_seconds = request.duration_ms / 1000
 ```
 
-Với đầu vào 1200 ms, giá trị là 1,2 giây. Giữ tên nguồn/đích rõ giúp tránh một processor sau tiếp tục chia trường đã đổi đơn vị thêm lần nữa.
+With an input of 1200 ms, the value is 1.2 seconds. Keeping clear source and target names prevents a later processor from dividing an already converted field a second time.
 
-Không dùng cùng một tên field cho milliseconds ở nguồn này và seconds ở nguồn khác.
+Do not use the same field name for milliseconds in one source and seconds in another.
 
-### 6.3. Thời gian sự kiện
+### 6.3. Event time
 
-Giữ `event_time` theo hợp đồng, hoặc chuẩn hóa bằng khả năng date được hỗ trợ khi cần. Giờ Worker xử lý không tự thay thế thời điểm sự kiện ứng dụng.
+Keep `event_time` per contract, or normalize using supported date capabilities when needed. The time the Worker processes the event does not automatically replace the application event timestamp.
 
-Một log đến muộn vẫn cần được đọc trong bối cảnh độ trễ, không làm timestamp mới chỉ để nó xuất hiện trong cửa sổ hiện tại.
+A late-arriving log should still be read in the context of latency, rather than having its timestamp rewritten just to make it appear in the current window.
 
-### 6.4. Bổ sung có mục đích
+### 6.4. Purposeful enrichment
 
-Không thêm mọi metadata vào mọi log. Chọn các trường phục vụ lọc, điều tra, định tuyến hoặc quản lý theo mục đích rõ.
+Do not add every piece of metadata to every log. Choose fields that serve filtering, investigation, routing, or governance with a clear purpose.
 
-Một request ID hữu ích trong log không cần tự trở thành tag của mọi metric tạo downstream.
+A request ID useful in logs does not need to automatically become a tag on every downstream derived metric.
 
-## 7. Bước 4: lọc bản ghi theo ý định
+## 7. Step 4: filter records by intent
 
-Một rule khái niệm:
+A conceptual rule:
 
 ```text
-Nếu schema đã hợp lệ
-và event_name là health_check_success
-và outcome là success:
-    loại khỏi nhánh gửi chính theo chính sách lab
-Ngược lại:
-    tiếp tục
+If schema is valid
+and event_name is health_check_success
+and outcome is success:
+    drop from primary delivery branch per lab policy
+Otherwise:
+    continue
 ```
 
-Đây là logic mô tả, không phải cú pháp processor. Cần chuyển sang điều kiện được Worker hỗ trợ và kiểm chứng.
+This is descriptive logic, not processor syntax. Translate it into conditions supported by the Worker and verify it.
 
-### 7.1. Lọc theo field đã có
+### 7.1. Filter on fields that already exist
 
-Nếu điều kiện dựa trên `event_name` đã parse, đặt sau bước tạo field đó. Nếu filter chạy khi nội dung vẫn là một string raw, nó có thể không có cùng semantics.
+If the condition relies on parsed `event_name`, place it after the step that creates that field. If a filter runs while content is still a raw string, it may not have the same semantics.
 
-### 7.2. Giữ lỗi khác với nhiễu thông thường
+### 7.2. Keeping errors is different from dropping routine noise
 
-Không loại mọi message có chữ health nếu health check thất bại là bằng chứng cần thiết. Chọn điều kiện cụ thể và có fixture cho cả success/error.
+Do not drop every message containing the word "health" if failed health checks are required evidence. Use specific conditions and include fixtures for both success and error cases.
 
-### 7.3. Hiểu vị trí mất dữ liệu
+### 7.3. Understand where data is dropped
 
-Một log bị loại ở Worker trước destination không đóng góp vào xử lý phía sau của nhánh đó, bao gồm metric từ logs hoặc archive phía sau nếu không có đường riêng được thiết kế.
+A log dropped at the Worker before the destination does not contribute to downstream processing on that branch, including log-based metrics or downstream archives unless a separate path is designed.
 
-Không gọi việc giảm indexing ở Datadog là tương đương với filter tại Worker. Chúng tác động ở những ranh giới khác nhau.
+Do not treat reducing indexing in Datadog as equivalent to filtering at the Worker. They take effect at different boundaries.
 
-## 8. Bước 5: che hoặc bỏ nội dung
+## 8. Step 5: mask or remove content
 
-Với fixture, có thể thay:
+With the fixture, you can replace:
 
 ```text
 auth.token = DEMO_ONLY_TOKEN
 ```
 
-bằng:
+with:
 
 ```text
 auth.token = [REDACTED]
 ```
 
-Nếu trường hoàn toàn không cần ở đích, loại trường hoặc object theo cơ chế được hỗ trợ có thể là một thiết kế khác. Chọn theo nhu cầu, giữ cấu trúc đầu ra hợp lệ.
+If the field is completely unnecessary at the destination, deleting the field or object via a supported mechanism can be another design. Choose based on requirements while keeping the output structure valid.
 
-### 8.1. Dùng đúng loại processor
+### 8.1. Use the right processor type
 
-Worker có các khả năng chỉnh/che/scan dữ liệu theo phiên bản và cấu hình. Không đưa nguyên `log_processing_rules` của Agent hoặc JSON processor của Log Management vào Worker rồi giả định dùng cùng schema.
+The Worker has editing/masking/scanning capabilities depending on version and configuration. Do not copy an Agent's `log_processing_rules` or a Log Management JSON processor directly into the Worker and assume the same schema applies.
 
-Tên giống nhau về mục đích không có nghĩa cùng tùy chọn hoặc cùng regex engine. Thử bằng công cụ và runtime thực tế.
+Similar purpose names do not mean identical options or regex engines. Test with the actual tools and runtime.
 
-### 8.2. Che field chưa chắc che mọi bản sao
+### 8.2. Masking one field may not mask all copies
 
-Giá trị fixture có thể còn ở:
+The fixture value may still remain in:
 
-- Message đã nội suy nội dung.
-- Field raw chứa bản sao toàn payload.
-- Một thuộc tính do processor trước tạo.
-- Nhánh lỗi không parse được.
-- Một destination tách ra trước bước che.
+- Interpolated message strings.
+- A raw field holding a copy of the full payload.
+- An attribute created by an earlier processor.
+- An unparsed error branch.
+- A destination split off before the masking step.
 
-Kiểm tra toàn output và từng nhánh liên quan. Không giữ raw payload ở đầu ra chỉ để dễ debug nếu nó làm mất mục tiêu che dữ liệu.
+Inspect the entire output and every relevant branch. Do not keep raw payloads in the output just for easier debugging if doing so defeats the data masking goal.
 
-### 8.3. Không hứa xóa bản gốc ở mọi nơi
+### 8.3. Do not promise removal of originals everywhere
 
-Rule Worker tác động ở chặng xử lý tương ứng. File/stdout/cloud source trước đó có thể đã giữ nội dung gốc; buffer hoặc cơ chế chẩn đoán cũng cần được xem theo cấu hình thực tế.
+Worker rules apply at their processing hop. Upstream files, stdout, or cloud sources may have already retained original content; buffers or diagnostic mechanisms must also be checked per actual configuration.
 
-Giảm dữ liệu không cần thiết từ ứng dụng vẫn là một phần quan trọng. Che ở Worker không tự sửa mọi bản sao đã tồn tại trước nó.
+Reducing unnecessary data at the application remains critical. Masking at the Worker does not automatically alter copies that already existed prior to it.
 
-### 8.4. Fixture phải là dữ liệu tổng hợp
+### 8.4. Fixtures must be synthetic data
 
-Không cần dùng khóa thật để kiểm tra khả năng che. Các chuỗi có nhãn `DEMO_ONLY_...` đủ giúp so đầu vào/đầu ra mà không đưa bí mật vào công cụ preview hoặc báo cáo.
+You do not need real keys to verify masking capabilities. Strings labeled `DEMO_ONLY_...` are sufficient to compare input and output without exposing secrets in preview tools or reports.
 
-## 9. Một đầu ra mong muốn
+## 9. An expected output
 
-Sau parse, chuẩn hóa và che, bản ghi checkout ví dụ có thể là:
+After parsing, normalizing, and masking, the example checkout record could look like:
 
 ```json
 {
@@ -280,148 +280,148 @@ Sau parse, chuẩn hóa và che, bản ghi checkout ví dụ có thể là:
 }
 ```
 
-Đây là hợp đồng nội dung, không phải cam kết mọi destination nhận nguyên JSON này với cùng field semantics. Output connector cần serialize/map theo schema đích được hỗ trợ.
+This is a content contract, not a guarantee that every destination receives this exact JSON with identical field semantics. Output connectors must serialize/map according to supported destination schemas.
 
-Nếu Datadog pipeline phía sau tiếp tục chuẩn hóa, xác định phần nào là trách nhiệm Worker và phần nào ở phía nhận. Tránh chia đơn vị, đổi service hoặc che theo hai logic mâu thuẫn.
+If downstream Datadog pipelines continue normalizing, clarify which parts are the Worker's responsibility and which belong on the receiving side. Avoid dividing units, changing `service`, or masking with two conflicting sets of logic.
 
-## 10. Thứ tự và phân nhánh có thể tạo kết quả khác
+## 10. Ordering and branching can change outcomes
 
-### Parse sau filter
+### Parsing after filtering
 
-Field cần lọc chưa tồn tại, làm tập bản ghi khác ý định.
+The field needed by the filter does not exist yet, producing a different record set than intended.
 
-### Lookup trước chuẩn hóa khóa
+### Lookup before key normalization
 
-Case hoặc khoảng trắng sai có thể làm không khớp dù bảng có giá trị tương ứng.
+Incorrect casing or whitespace can cause lookup misses even when the table has a matching entry.
 
-### Sao chép raw trước che nhưng không xử lý bản sao
+### Copying raw before masking without masking the copy
 
-Field chính được che nhưng payload gốc vẫn đi tới destination.
+The main field is masked, yet the original payload still goes to the destination.
 
-### Tách destination trước che
+### Splitting destinations before masking
 
-Một nhánh có thể nhận dữ liệu chưa được xử lý như nhánh khác. Mỗi nhánh phải có hợp đồng dữ liệu riêng được kiểm chứng.
+One branch can receive unprocessed data compared to another branch. Each branch must have its own verified data contract.
 
-### Chuyển đơn vị lặp
+### Repeated unit conversion
 
-Một field được đổi hai lần làm số liệu sai dù mọi processor không báo lỗi kỹ thuật.
+A field converted twice yields wrong values without any processor reporting a technical error.
 
-Hãy vẽ trạng thái trước/sau và các nhánh, không chỉ đọc danh sách tên processors.
+Diagram before/after states and branches rather than just reading a list of processor names.
 
-## 11. Ma trận fixture cho pipeline
+## 11. Fixture matrix for the pipeline
 
-Có thể dùng sáu trường hợp:
+Six test cases can be used:
 
-| Mẫu | Nội dung | Kỳ vọng theo thiết kế thử |
+| Sample | Content | Expected per test design |
 | --- | --- | --- |
-| A | Checkout success hợp lệ, có token fixture | Giữ, bổ sung đúng, che token |
-| B | Payment timeout hợp lệ | Giữ lỗi và ngữ cảnh, che field tương ứng |
-| C | Health check success theo rule | Loại có chủ đích ở nhánh chính |
-| D | Health check failed | Giữ để điều tra |
-| E | JSON không hợp lệ | Hành vi lỗi đã thiết kế, không raw fallback ngoài ý định |
-| F | Thiếu service code bắt buộc của schema này | Hành vi thiếu ngữ cảnh rõ, không gán một service thật tùy ý |
+| A | Valid checkout success with fixture token | Kept, enriched accurately, token masked |
+| B | Valid payment timeout | Error and context kept, corresponding field masked |
+| C | Health check success matching rule | Intentionally dropped on primary branch |
+| D | Health check failed | Kept for investigation |
+| E | Invalid JSON | Designed error behavior, no unintended raw fallback |
+| F | Missing required service code for this schema | Clear missing-context behavior, not assigned an arbitrary real service |
 
-Nếu thiết kế thử chọn A/B/D vào output chính, C bị lọc và E/F đi xử lý lỗi, sau khi hoàn tất không còn hàng đợi, có thể đối chiếu sáu đầu vào theo các nhóm logic đó.
+If the test design sends A/B/D to primary output, filters C, and routes E/F to error handling, once queues drain you can reconcile all six inputs against those logical groups.
 
-Không áp một phương trình count đơn giản cho pipeline có fan-out, tách một bản ghi thành nhiều bản ghi hoặc nhiều lần retry. Cần chọn đơn vị bản ghi logic và từng nhánh, không chỉ đếm số lần gửi mạng.
+Do not apply a simple count equation to pipelines with fan-out, record splitting, or multiple retries. Use logical record units and per-branch accounting rather than just counting network sends.
 
-### Test thêm biến thể che dữ liệu
+### Test additional masking variants
 
-Tạo fixture có cùng token giả ở message hoặc raw copy để phát hiện khoảng chưa được bao phủ. Test này quan trọng hơn chỉ kiểm tra một field đẹp đã biết chắc rule khớp.
+Create fixtures with the same fake token in `message` or a raw copy to uncover gaps in coverage. This test is more important than only testing a clean field you already know matches the rule.
 
-## 12. Kiểm chứng từ cấu hình đến destination
+## 12. Verifying from configuration to destination
 
-1. Xác định cấu hình/pipeline chuẩn và phiên bản Worker.
-2. Thử fixture bằng khả năng preview/test được hỗ trợ nếu có.
-3. Triển khai ở phạm vi lab nhỏ.
-4. Xác nhận Worker đã nạp đúng cấu hình.
-5. Gửi fixture qua source connector thật.
-6. Đọc trạng thái source/processor/output theo telemetry có sẵn.
-7. Tìm bản ghi mới tại destination, kiểm tra toàn nội dung cùng metadata.
-8. Đối chiếu bản ghi được giữ, bị loại và lỗi theo hợp đồng.
-9. Thử phục hồi nguồn/đích trong phạm vi được phép nếu cần chứng minh hành vi đó.
-10. Ghi kết quả cùng giới hạn chưa xác nhận.
+1. Identify the canonical pipeline/configuration and Worker version.
+2. Test fixtures using supported preview/test tools if available.
+3. Deploy to a small lab scope.
+4. Confirm the Worker loaded the right configuration.
+5. Send fixtures through the real source connector.
+6. Read source/processor/output status via available telemetry.
+7. Locate new records at the destination and inspect full content plus metadata.
+8. Reconcile kept, dropped, and error records against the contract.
+9. Test source/destination recovery within approved scope if required to prove that behavior.
+10. Document results and unverified limits.
 
-Preview đúng chỉ kiểm tra một phần. Một Worker chạy thật còn phụ thuộc mạng, quyền, bí mật, nguồn và cách output đích diễn giải dữ liệu.
+A correct preview tests only part of the picture. A live Worker also depends on networking, permissions, secrets, sources, and how the target output interprets data.
 
-## 13. Quan sát chính pipeline
+## 13. Observing the pipeline itself
 
-Các tín hiệu cần theo dõi theo khả năng triển khai:
+Signals to monitor per deployment capabilities:
 
-| Khu vực | Câu hỏi |
+| Area | Questions |
 | --- | --- |
-| Source | Có bản ghi vào và có lỗi tiếp nhận không? |
-| Parse/validate | Schema nào lỗi, thay đổi có làm lỗi tăng không? |
-| Enrichment | Field thiếu hoặc lookup không khớp ra sao? |
-| Filter | Lượng loại có phù hợp với loại sự kiện không? |
-| Mask | Có fixture chứng minh đầu ra và kiểm tra schema mới không? |
-| Buffer | Dữ liệu chờ, độ trễ và dữ liệu bị bỏ có tăng không? |
-| Output | Destination nào lỗi/retry hoặc xử lý chậm? |
+| Source | Are records arriving and are there ingestion errors? |
+| Parse/validate | Which schemas fail, and do changes cause error spikes? |
+| Enrichment | How do missing fields or unmatched lookups behave? |
+| Filter | Does the drop volume match the expected event types? |
+| Mask | Do fixtures prove output behavior and test new schemas? |
+| Buffer | Are queued data, latency, and dropped data increasing? |
+| Output | Which destinations are failing/retrying or processing slowly? |
 
-CPU thấp không chứng minh pipeline khỏe nếu không có nguồn vào. Tốc độ output thấp cũng có thể là filter chủ đích hoặc lỗi; cần dữ liệu theo chặng để phân biệt.
+Low CPU does not prove a pipeline is healthy if no input is arriving. Low output rate can also reflect intentional filtering or an error; per-hop data is needed to tell them apart.
 
-Đầu ra masking cần được kiểm tra bằng fixture và quy trình, không chỉ một bộ đếm “processor chạy”.
+Masking output must be checked with fixtures and process controls, not just a "processor ran" counter.
 
-## 14. Hiệu năng và mức sử dụng
+## 14. Performance and usage
 
-Parse, regex/scan, lookup và sao chép field đều có công việc xử lý. Payload lớn hoặc nhiều bản ghi có thể tăng CPU/RAM và làm nguồn/đích gặp backpressure.
+Parsing, regex/scanning, lookups, and field copying all require processing work. Large payloads or high record counts can raise CPU/RAM usage and trigger backpressure on sources or destinations.
 
-Thiết kế có thể:
+Design choices can include:
 
-- Chọn schema và phạm vi processor rõ.
-- Loại các bản ghi đã xác định không cần ở vị trí phù hợp.
-- Tránh parse hoặc chuyển đổi cùng dữ liệu nhiều lần.
-- Không giữ raw copy ngoài mục đích.
-- Kiểm tra giới hạn kích thước và buffer theo hỗ trợ.
-- Đo bằng traffic đại diện trước khi mở rộng.
+- Clearly scoping schemas and processors.
+- Dropping known unnecessary records at an appropriate stage.
+- Avoiding parsing or converting the same data multiple times.
+- Not retaining raw copies without purpose.
+- Checking size and buffer limits per support.
+- Measuring with representative traffic before expanding.
 
-Giảm số bản ghi gửi không tự giảm mọi sử dụng trước Worker, và che nội dung không tự giảm số log. Đọc khối lượng cùng kiểu công việc ở từng chặng.
+Reducing outbound record counts does not reduce all resource usage before the Worker, and masking content does not reduce log counts. Review volume alongside the type of work at each hop.
 
-## 15. Quản lý thay đổi
+## 15. Change management
 
-Mỗi thay đổi nên có:
+Every change should include:
 
 ```text
-Mục đích và nguồn áp dụng
-Trạng thái đầu vào/đầu ra mong muốn
-Fixture cả thành công, lỗi và không khớp
-Phạm vi Worker/cấu hình cần cập nhật
-Đối tượng downstream bị ảnh hưởng
-Bằng chứng sau triển khai
-Cách phục hồi cấu hình đã kiểm chứng
+Purpose and target sources
+Expected input/output state
+Fixtures for success, error, and non-matching cases
+Scope of Workers/configuration to update
+Affected downstream consumers
+Post-deployment evidence
+Verified configuration rollback procedure
 ```
 
-Khi rollback, giữ yêu cầu xử lý dữ liệu của tuyến. Không bỏ bước che hoặc gửi raw ngoài ý định chỉ để làm lỗi parse tạm thời biến mất.
+During rollback, preserve the route's data processing requirements. Do not remove masking or send raw data unintentionally just to make a parse error temporarily disappear.
 
-Thay rule không tự viết lại dữ liệu đã đi qua destination. Ghi thời điểm hiệu lực để người điều tra hiểu dữ liệu trước/sau có thể khác.
+Changing rules does not rewrite data already sent to a destination. Record effective timestamps so investigators understand why data before and after may differ.
 
-## 16. Những lỗi thường gặp
+## 16. Common mistakes
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Dùng sai lớp parse | Không có field hoặc hỏng nội dung | Kiểm tra output source connector |
-| JSON hợp lệ được coi là đúng schema | Metadata/đơn vị sai vẫn đi qua | Validate theo loại sự kiện |
-| Filter dùng field chưa tạo | Bỏ sót hoặc giữ ngoài ý định | Sắp đúng phụ thuộc |
-| Gán owner/service từ nguồn không kiểm soát | Ngữ cảnh sai | Nguồn chuẩn và quy tắc ưu tiên rõ |
-| Chia đơn vị hai lần | Số liệu lệch hệ số | Trường nguồn/đích cùng một chủ xử lý |
-| Che một field nhưng giữ raw copy | Nội dung vẫn được gửi | Kiểm tra toàn record và mọi nhánh |
-| Parse fail gửi raw mặc định | Bỏ qua chính sách dữ liệu | Nhánh lỗi có hợp đồng |
-| Chỉ kiểm tra output tồn tại | Không thấy nội dung sai hoặc dữ liệu bị loại | Ma trận fixture và bằng chứng theo chặng |
-| Tăng buffer để chữa lỗi ngữ nghĩa | Dữ liệu vẫn sai và dùng thêm tài nguyên | Phân loại lỗi trước khi thay công suất |
+| Parsing at the wrong layer | Missing fields or corrupted content | Inspect source connector output |
+| Treating valid JSON as valid schema | Wrong metadata/units pass through | Validate per event type |
+| Filtering on an uncreated field | Unintended drops or leaks | Order dependencies properly |
+| Assigning owner/service from uncontrolled sources | Incorrect context | Authoritative source and clear precedence rules |
+| Dividing units twice | Values off by a factor | Clear ownership between source/target fields |
+| Masking one field while keeping a raw copy | Sensitive content still sent | Inspect full records and all branches |
+| Defaulting parse failures to raw send | Bypasses data policy | Error branch with an explicit contract |
+| Checking only that output exists | Misses wrong content or dropped data | Fixture matrix and per-hop evidence |
+| Increasing buffers to fix semantic errors | Data remains wrong while consuming more resources | Classify error types before changing capacity |
 
-## 17. Bài thực hành xử lý tại Worker
+## 17. Lab exercise: processing at the Worker
 
-Trong môi trường hoặc công cụ thử được phép:
+In an approved environment or test tool:
 
-1. Định nghĩa một schema JSON tổng hợp và field bắt buộc theo sự kiện.
-2. Chọn sources/processors/destination thực sự được bản triển khai hỗ trợ.
-3. Parse và kiểm tra kiểu ở đúng lớp dữ liệu.
-4. Bổ sung service/env/owner theo nguồn chuẩn.
-5. Thiết kế một rule lọc có cả trường hợp giữ và loại.
-6. Che hoặc bỏ một field fixture, kiểm tra cả bản sao trong message/raw.
-7. Xác định hành vi parse fail/thiếu field, không dùng raw fallback tùy ý.
-8. Chạy ma trận fixture rồi kiểm chứng qua Worker thật.
-9. Đối chiếu nội dung destination cùng telemetry source/processor/output.
-10. Ghi chủ sở hữu, giới hạn, ảnh hưởng downstream và cách phục hồi.
+1. Define a synthetic JSON schema and required fields per event type.
+2. Select sources, processors, and a destination actually supported by the deployment.
+3. Parse and validate types at the right data layer.
+4. Enrich `service`, `env`, and `owner` from an authoritative source.
+5. Design a filter rule with both keep and drop cases.
+6. Mask or drop a fixture field, and check copies in `message` or raw fields.
+7. Define behavior for parse failures and missing fields without arbitrary raw fallbacks.
+8. Run the fixture matrix and verify through a real Worker.
+9. Reconcile destination content with source/processor/output telemetry.
+10. Document owners, limits, downstream impact, and recovery steps.
 
-Bài học hoàn tất khi người học giải thích được trạng thái của một bản ghi qua từng bước và chứng minh đầu ra đúng hợp đồng. Parse, enrichment, filter và masking tại Observability Pipelines Worker tạo giá trị khi cùng có phạm vi, thứ tự và hành vi lỗi rõ, giúp logs đến Datadog hoặc destination khác với đủ ngữ cảnh và nội dung được kiểm soát.
+This lesson is complete when you can explain a record's state through each step and prove the output matches its contract. Parsing, enrichment, filtering, and masking in the Observability Pipelines Worker deliver value when paired with clear scope, ordering, and error behavior—helping logs reach Datadog or other destinations with the right context and controlled content.

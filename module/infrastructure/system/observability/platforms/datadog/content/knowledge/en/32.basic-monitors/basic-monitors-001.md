@@ -1,57 +1,57 @@
-# Phân biệt biểu đồ phân tích và điều kiện đánh giá monitor
+# Distinguishing Analysis Charts from Monitor Evaluation Conditions
 
-Bạn nhìn thấy một đỉnh vượt đường ngưỡng trên dashboard, nhưng monitor vẫn ở trạng thái OK. Trong tình huống khác, biểu đồ đã hạ xuống, còn monitor vẫn ALERT. Cả hai đều có thể là hành vi đúng nếu điều kiện đánh giá khác với cách bạn đang đọc biểu đồ.
+You see a spike crossing the threshold line on a dashboard, yet the monitor remains in the OK state. In another scenario, the chart has already dropped, while the monitor is still in ALERT. Both can be correct behavior if the evaluation condition differs from how you are reading the chart.
 
-Biểu đồ giúp khám phá dữ liệu: xu hướng, đỉnh, nhóm khác biệt và thời điểm thay đổi. Monitor biến một câu hỏi vận hành thành quy tắc được đánh giá lặp lại, rồi quản lý trạng thái và thông báo. Muốn giải thích vì sao monitor có cảnh báo hay không, cần đọc toàn bộ quy tắc thay vì chỉ nhìn hình dạng đường biểu diễn.
+Charts help explore data: trends, spikes, differing groups, and when changes occurred. A monitor turns an operational question into a rule evaluated repeatedly, then manages state and notifications. To explain why a monitor alerts or does not alert, you need to read the entire rule instead of only looking at the shape of the plotted line.
 
-Bài học tập trung vào metric threshold monitor trong Datadog. Các ví dụ dùng metric giả định để làm rõ phép tính; cần thay bằng dữ liệu thực và kiểm tra kiểu metric, tag, đơn vị trước khi sử dụng. Logs, APM, RUM, service check hoặc Synthetic monitor có cách đánh giá riêng, nên không áp dụng máy móc mọi công thức trong bài cho mọi loại monitor.
+This lesson focuses on metric threshold monitors in Datadog. The examples use hypothetical metrics to clarify the calculations; replace them with real data and check the metric type, tags, and units before use. Logs, APM, RUM, service check, or Synthetic monitors have their own evaluation rules, so do not mechanically apply every formula in this lesson to every monitor type.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt dữ liệu nguồn, giá trị được đánh giá, trạng thái và thông báo.
-- Đọc hai lớp tổng hợp trong một metric monitor query.
-- Giải thích ảnh hưởng của cửa sổ, tần suất và độ trễ đánh giá.
-- Nhận ra khác biệt giữa tỷ lệ của tổng và tổng hoặc trung bình các tỷ lệ.
-- Đối chiếu dashboard với monitor theo đúng nhóm và khoảng thời gian.
-- Chuyển một quan sát trên biểu đồ thành điều kiện có thể kiểm chứng.
+- Distinguish source data, evaluated value, state, and notification.
+- Read the two aggregation layers in a metric monitor query.
+- Explain the effects of evaluation window, frequency, and delay.
+- Recognize the difference between the ratio of sums and the sum or average of ratios.
+- Reconcile a dashboard with a monitor using the exact same group and time range.
+- Turn an observation on a chart into a verifiable condition.
 
-## 1. Hai công cụ trả lời những câu hỏi khác nhau
+## 1. Two Tools Answering Different Questions
 
-Một biểu đồ có thể trả lời “CPU thay đổi thế nào trong ngày?”, “Region nào chậm hơn?” hoặc “Đỉnh lỗi có xuất hiện gần deployment không?”. Người dùng có thể zoom, chọn lại biến, đổi cách nhóm và thử nhiều giả thuyết.
+A chart can answer "How does CPU change throughout the day?", "Which region is slower?", or "Did the error spike appear near a deployment?". Users can zoom, reselect variables, change grouping, and test multiple hypotheses.
 
-Một monitor cần câu hỏi đủ cụ thể để hệ thống đánh giá mà không chờ người đọc: “Giá trị trung bình của chỉ số bận trên mỗi worker, trong năm phút vừa qua, có vượt 80% không?”.
+A monitor needs a question specific enough for the system to evaluate without waiting for a human reader: "Does the average busy value per worker over the last five minutes exceed 80%?".
 
-| Nội dung | Biểu đồ phân tích | Điều kiện monitor |
+| Aspect | Analysis chart | Monitor condition |
 | --- | --- | --- |
-| Mục đích trực tiếp | Quan sát và khám phá | Quyết định điều kiện có đạt hay không |
-| Phạm vi | Có thể thay đổi khi điều tra | Được xác định trong cấu hình truy vấn |
-| Thời gian | Khoảng hiển thị do người xem chọn | Cửa sổ tại từng lần đánh giá |
-| Kết quả chính | Một hoặc nhiều series, bảng hoặc số | Giá trị đánh giá cho từng nhóm và trạng thái |
-| Ngưỡng | Có thể chỉ là marker tham khảo | Là một phần quy tắc so sánh |
-| Dữ liệu thiếu | Có thể thấy khoảng trống hoặc cách fill | Phải có hành vi đánh giá và trạng thái phù hợp |
-| Hành động tiếp theo | Người đọc chọn hướng điều tra | Cập nhật trạng thái, áp dụng quy tắc thông báo |
+| Immediate purpose | Observe and explore | Decide whether a condition is met |
+| Scope | Can be changed during investigation | Defined in the query configuration |
+| Time | Display range chosen by the viewer | Evaluation window at each evaluation run |
+| Primary output | One or more series, tables, or numbers | Evaluated value per group and state |
+| Threshold | May only be a reference marker | Part of the comparison rule |
+| Missing data | May show gaps or fill behavior | Must have appropriate evaluation and state behavior |
+| Next action | Reader chooses investigation direction | Update state, apply notification rules |
 
-Một đường ngang màu đỏ trên dashboard không tự tạo monitor. Tương tự, một dashboard có tên “Production” không làm monitor tự nhận bộ lọc prod của dashboard đó.
+A horizontal red line on a dashboard does not automatically create a monitor. Likewise, a dashboard named "Production" does not make a monitor automatically inherit that dashboard's prod filter.
 
-Khi xuất phát từ một biểu đồ, hãy xem nó là một giả thuyết về điều kiện cần giám sát. Bạn vẫn cần xác định chính xác đối tượng, thời gian, phép tính và phản ứng khi dữ liệu thiếu.
+When starting from a chart, treat it as a hypothesis about the condition to monitor. You still need to specify the exact target, time, calculation, and reaction when data is missing.
 
-## 2. Bốn lớp cần tách rõ khi đọc monitor
+## 2. Four Layers to Separate Clearly When Reading a Monitor
 
-### 2.1. Dữ liệu nguồn
+### 2.1. Source data
 
-Đây là dữ liệu được truy vấn sau khi áp dụng metric, tag, nhóm và các hàm liên quan. Nó có thể đã được rollup hoặc tổng hợp; không nên hiểu mọi điểm trên màn hình là từng mẫu nguyên bản do ứng dụng gửi.
+This is the data queried after applying the metric, tags, grouping, and related functions. It may already have been rolled up or aggregated; you should not assume every point on the screen is each raw sample sent by the application.
 
-Ví dụ, một đường worker có các điểm trong năm phút:
+For example, a worker series has points over five minutes:
 
 ```text
 30, 30, 30, 30, 95
 ```
 
-Các điểm này cho thấy một đỉnh. Chúng chưa cho biết monitor sẽ so 95, trung bình 43 hay một giá trị khác với ngưỡng.
+These points show a spike. They do not yet tell you whether the monitor will compare 95, the average 43, or another value against the threshold.
 
-### 2.2. Giá trị được đánh giá
+### 2.2. Evaluated value
 
-Monitor áp dụng quy tắc đánh giá để tạo giá trị dùng so sánh. Với ví dụ trên:
+The monitor applies an evaluation rule to produce the value used for comparison. With the example above:
 
 ```text
 average = (30 + 30 + 30 + 30 + 95) / 5 = 43
@@ -59,286 +59,286 @@ maximum = 95
 minimum = 30
 ```
 
-Cùng dữ liệu, điều kiện average > 80 không đạt, còn maximum > 80 đạt. Khác biệt nằm ở câu hỏi được cấu hình.
+With the same data, the condition `average > 80` is not met, whereas `maximum > 80` is met. The difference lies in the configured question.
 
-### 2.3. Trạng thái monitor hoặc nhóm
+### 2.3. Monitor or group state
 
-Trạng thái cho biết monitor đang ở OK, WARN, ALERT hoặc một trạng thái dữ liệu phù hợp với loại và cấu hình. Nó có thể chịu ảnh hưởng của recovery threshold, lần đánh giá bị bỏ qua hoặc các tùy chọn khác.
+State indicates whether the monitor is in OK, WARN, ALERT, or a data state appropriate to its type and configuration. It can be affected by recovery thresholds, skipped evaluations, or other options.
 
-Datadog lưu trạng thái theo nhóm; kết quả một lần đánh giá và trạng thái được giữ lại không phải lúc nào cũng trùng nhau. Một lần đánh giá bị bỏ qua có thể giữ nguyên trạng thái trước đó. [Troubleshooting Monitor Alerts](https://docs.datadoghq.com/monitors/guide/troubleshooting-monitor-alerts/)
+Datadog tracks state per group; the result of a single evaluation and the retained state do not always match. A skipped evaluation may preserve the previous state. [Troubleshooting Monitor Alerts](https://docs.datadoghq.com/monitors/guide/troubleshooting-monitor-alerts/)
 
-### 2.4. Thông báo
+### 2.4. Notification
 
-Thông báo là lớp gửi nội dung tới người hoặc tích hợp đã cấu hình. Điều kiện đạt không có nghĩa mỗi điểm dữ liệu hoặc mỗi lần đánh giá đều gửi một tin mới. Việc gửi còn liên quan đến chuyển trạng thái, người nhận, routing, renotify và các cấu hình thông báo.
+Notification is the layer that sends content to configured people or integrations. Meeting a condition does not mean every data point or every evaluation sends a new message. Delivery also involves state transitions, recipients, routing, renotify, and notification configurations.
 
-Datadog cung cấp nội dung thông báo có biến và các đích nhận qua tích hợp. Khi kiểm tra việc cảnh báo, cần kiểm tra cả điều kiện lẫn cấu hình gửi. [Monitor Notifications](https://docs.datadoghq.com/monitors/notify/)
+Datadog provides notification content with variables and destinations through integrations. When checking alerting, you need to check both the condition and the delivery configuration. [Monitor Notifications](https://docs.datadoghq.com/monitors/notify/)
 
 ```mermaid
 flowchart LR
-    A["Dữ liệu được thu thập"] --> B["Truy vấn và nhóm"]
-    B --> C["Cửa sổ và phép tổng hợp"]
-    C --> D["Giá trị đánh giá"]
-    D --> E["Ngưỡng và quy tắc trạng thái"]
-    E --> F["Trạng thái từng nhóm"]
-    F --> G["Quy tắc thông báo"]
+    A["Collected data"] --> B["Query and grouping"]
+    B --> C["Window and aggregation"]
+    C --> D["Evaluated value"]
+    D --> E["Thresholds and state rules"]
+    E --> F["Per-group state"]
+    F --> G["Notification rules"]
 ```
 
-Nếu người trực không nhận tin, cần xác định vấn đề nằm ở lớp nào. Thay ngưỡng ngay từ đầu có thể che một lỗi routing hoặc một lần đánh giá bị bỏ qua.
+If the on-call engineer does not receive a message, you need to identify which layer has the issue. Changing the threshold right away can mask a routing error or a skipped evaluation.
 
-## 3. Đọc một metric monitor query theo từng phần
+## 3. Reading a Metric Monitor Query Part by Part
 
-Giả sử hệ thống có metric GAUGE tên `lab.worker.busy_pct`, đơn vị phần trăm từ 0 đến 100. Mỗi worker gửi mức bận của chính nó; dữ liệu có tag env, service và worker.
+Suppose the system has a GAUGE metric named `lab.worker.busy_pct`, in percentage units from 0 to 100. Each worker reports its own busy level; the data has tags `env`, `service`, and `worker`.
 
-Truy vấn minh họa:
+Illustrative query:
 
 ```text
 avg(last_5m):avg:lab.worker.busy_pct{env:prod,service:report-worker} by {worker} > 80
 ```
 
-Đọc từ phạm vi dữ liệu tới điều kiện:
+Read from data scope to condition:
 
-| Thành phần | Ý nghĩa trong ví dụ |
+| Component | Meaning in the example |
 | --- | --- |
-| lab.worker.busy_pct | Chỉ số mức bận của worker |
-| env:prod, service:report-worker | Chỉ chọn dữ liệu thuộc phạm vi này |
-| by {worker} | Tạo series riêng cho từng giá trị worker |
-| avg: ở phần metric query | Tổng hợp các series nguồn khớp trong từng nhóm |
-| avg(last_5m) | Lấy trung bình theo cửa sổ năm phút của từng nhóm |
-| > 80 | Điều kiện vượt ngưỡng |
+| lab.worker.busy_pct | Worker busy level metric |
+| env:prod, service:report-worker | Select only data within this scope |
+| by {worker} | Create a separate series for each worker value |
+| avg: in the metric query part | Aggregate matching source series within each group |
+| avg(last_5m) | Take the average over the five-minute window for each group |
+| > 80 | Threshold-exceeding condition |
 
-Cấu hình metric monitor phân biệt metric aggregation, group by và monitor query aggregation. Các lựa chọn này cần được đọc riêng. [Metric Monitor](https://docs.datadoghq.com/monitors/types/metric/)
+Metric monitor configuration separates metric aggregation, group by, and monitor query aggregation. These choices must be read separately. [Metric Monitor](https://docs.datadoghq.com/monitors/types/metric/)
 
-Ở ví dụ này, nếu mỗi worker chỉ có một series nguồn tại một thời điểm thì lớp avg của truy vấn không làm thay đổi giá trị đó. Nếu một nhóm chứa nhiều series, lớp tổng hợp này trở nên rất quan trọng.
+In this example, if each worker has only one source series at a given timestamp, the query's `avg` layer does not change that value. If a group contains multiple series, this aggregation layer becomes very important.
 
-Đừng đọc câu query thành “worker vượt 80% trong năm phút liên tục”. Nó đang hỏi giá trị trung bình trong cửa sổ có vượt 80 hay không. Các đỉnh và đáy bên trong vẫn có thể tồn tại.
+Do not read the query as "the worker exceeds 80% for five continuous minutes." It is asking whether the average value in the window exceeds 80. Spikes and dips inside the window can still exist.
 
-### 3.1. Tổng hợp theo không gian
+### 3.1. Space aggregation
 
-Tổng hợp theo không gian gộp các series cùng thời điểm theo phạm vi và nhóm đã chọn.
+Space aggregation combines series at the same timestamp according to the selected scope and grouping.
 
-Giả sử hai worker có mức bận ổn định:
+Suppose two workers have steady busy levels:
 
-| Worker | Mức bận |
+| Worker | Busy level |
 | --- | --- |
 | worker-a | 90% |
 | worker-b | 10% |
 
-Nếu bỏ group by và lấy trung bình cả hai, giá trị là 50%. Điều kiện trung bình toàn nhóm > 80 không đạt. Nếu đánh giá riêng từng worker, worker-a có thể đạt điều kiện > 80.
+If you remove `group by` and average both, the value is 50%. The group-wide average condition `> 80` is not met. If evaluated separately per worker, `worker-a` can meet the condition `> 80`.
 
-Không có kết quả nào tự động đúng cho mọi mục đích. Giám sát năng lực trung bình của cả đội worker và phát hiện một worker bị kẹt là hai yêu cầu khác nhau.
+No single outcome is automatically right for every purpose. Monitoring the average capacity of the entire worker fleet and detecting a stuck worker are two different requirements.
 
-### 3.2. Tổng hợp theo thời gian
+### 3.2. Time aggregation
 
-Sau khi có series của mỗi nhóm, monitor cần phép tổng hợp trong cửa sổ thời gian. Với truy vấn trên, avg(last_5m) là phần này.
+After obtaining a series for each group, the monitor needs an aggregation across the time window. In the query above, `avg(last_5m)` is this part.
 
-Hai chữ avg trong query có thể trông giống nhau nhưng trả lời hai câu hỏi:
+The two `avg` keywords in the query may look similar, but they answer two different questions:
 
-- Gộp những series nào trong cùng thời điểm?
-- Gộp những điểm thời gian nào trong cửa sổ?
+- Which series at the same timestamp should be combined?
+- Which time points within the window should be combined?
 
-Một sai sót thường gặp là thấy dashboard dùng avg rồi cho rằng monitor đã dùng cùng phép tính. Cần xem avg đang nằm ở lớp nào.
+A common mistake is seeing a dashboard use `avg` and assuming the monitor uses the same calculation. You must check which layer `avg` sits in.
 
-## 4. Average, max, min và sum tạo các điều kiện khác nhau
+## 4. Average, Max, Min, and Sum Create Different Conditions
 
-Với một threshold monitor thông thường, dữ liệu trong cửa sổ được rút về giá trị để so sánh. Ý nghĩa của max và min còn phụ thuộc chiều so sánh: cảnh báo khi cao và cảnh báo khi thấp có cách đọc khác nhau. [Monitor Aggregators](https://docs.datadoghq.com/monitors/guide/monitor_aggregators/)
+For a typical threshold monitor, data within the window is reduced to a value for comparison. The meaning of `max` and `min` also depends on the comparison direction: alerting when high and alerting when low are read differently. [Monitor Aggregators](https://docs.datadoghq.com/monitors/guide/monitor_aggregators/)
 
-Dùng bộ dữ liệu minh họa gồm năm điểm đã căn thẳng theo thời gian:
+Use an illustrative dataset of five time-aligned points:
 
 ```text
 30, 30, 30, 30, 95
 ```
 
-| Điều kiện | Giá trị tính được | Có đạt điều kiện không? |
+| Condition | Computed value | Is the condition met? |
 | --- | --- | --- |
-| avg > 80 | 43 | Không |
-| max > 80 | 95 | Có |
-| min > 80 | 30 | Không |
-| min < 40 | 30 | Có |
-| max < 40 | 95 | Không |
+| avg > 80 | 43 | No |
+| max > 80 | 95 | Yes |
+| min > 80 | 30 | No |
+| min < 40 | 30 | Yes |
+| max < 40 | 95 | No |
 
-Bảng này mô tả phép so sánh trên bộ dữ liệu đầy đủ giả định. Trong hệ thống thật, phải xét thêm dữ liệu thiếu, nội suy, rollup và khả năng đánh giá của cửa sổ.
+This table describes the comparison on a hypothetical complete dataset. In a real system, you must also account for missing data, interpolation, rollup, and whether the window can be evaluated.
 
-### 4.1. Average: mức trung bình có ý nghĩa vận hành
+### 4.1. Average: operationally meaningful average level
 
-Average hữu ích nếu bạn quan tâm một mức sử dụng cao kéo dài đủ để trung bình tăng. Tuy nhiên, average có thể che đỉnh ngắn.
+Average is useful if you care about high utilization sustained long enough to raise the average. However, average can hide short spikes.
 
-Ví dụ, hàng đợi thường có 5 job nhưng tăng lên 100 trong một phút rồi xử lý hết. Trung bình cửa sổ dài có thể thấp hơn ngưỡng, trong khi một nhóm khách hàng vẫn phải chờ lâu. Nếu tác động người dùng là thời gian chờ, có thể cần một chỉ số phản ánh thời gian chờ thay vì chỉ đổi average sang max.
+For example, a queue normally has 5 jobs, spikes to 100 for one minute, and then drains completely. The average over a long window may stay below the threshold, while one group of customers still waits a long time. If the user impact is wait time, you may need a metric that reflects wait time instead of just switching `average` to `max`.
 
-Chọn phép tổng hợp phải gắn với hậu quả cần phát hiện.
+Choosing an aggregator must be tied to the consequence you need to detect.
 
-### 4.2. Max: quan tâm có đỉnh vượt ngưỡng trong cửa sổ
+### 4.2. Max: caring whether a spike exceeds the threshold in the window
 
-Với điều kiện “cao hơn”, max nhạy với một điểm cao. Đỉnh còn nằm trong cửa sổ thì giá trị max vẫn cao, dù điểm mới nhất đã trở lại bình thường.
+With an "above" condition, `max` is sensitive to a single high point. As long as the spike remains in the window, the `max` value stays high even if the latest point has returned to normal.
 
-Đây là lý do biểu đồ ở phút hiện tại đã giảm nhưng monitor dùng max vẫn có thể ALERT. Người đọc đang nhìn điểm mới nhất, còn monitor đang nhìn cả cửa sổ.
+This is why a chart at the current minute has already dropped while a monitor using `max` can still be in ALERT. The reader is looking at the latest point, whereas the monitor is looking at the entire window.
 
-Một max của dữ liệu đã được rollup vẫn là max trên series sau truy vấn. Nếu một đỉnh ngắn đã bị trung bình hóa trong bucket trước đó, việc dùng max ở lớp monitor không khôi phục được mẫu gốc đã mất trong phép tổng hợp.
+A `max` over rolled-up data is still a `max` over the post-query series. If a short spike was averaged out in an earlier bucket, using `max` at the monitor layer cannot recover the original sample lost during aggregation.
 
-### 4.3. Min: quan tâm các điểm quan sát đều cao
+### 4.3. Min: caring that all observed points are high
 
-Với điều kiện “cao hơn”, min > ngưỡng yêu cầu điểm thấp nhất trong cửa sổ vẫn lớn hơn ngưỡng. Điều này gần với yêu cầu duy trì mức cao, nhưng chỉ trên các điểm được truy vấn và đánh giá.
+With an "above" condition, `min > threshold` requires even the lowest point in the window to remain above the threshold. This is closer to requiring a sustained high level, but only across the points queried and evaluated.
 
-Không nên gọi đó là bằng chứng tuyệt đối rằng đại lượng luôn cao liên tục ở mọi thời điểm. Ví dụ hệ thống chỉ có một mẫu cao rồi mất dữ liệu, cách xử lý dữ liệu thiếu sẽ quyết định monitor có được đánh giá và trạng thái gì.
+You should not call it absolute proof that the quantity is continuously high at every instant. For instance, if the system has only one high sample and then loses data, missing-data handling determines whether the monitor is evaluated and what state it takes.
 
-Với yêu cầu “thấp hơn”, vai trò đổi lại: min phát hiện một điểm thấp, max < ngưỡng yêu cầu mọi điểm quan sát đều thấp.
+With a "below" requirement, the roles reverse: `min` detects a single low point, while `max < threshold` requires all observed points to be low.
 
-### 4.4. Sum: tổng có phù hợp với loại dữ liệu không?
+### 4.4. Sum: does the sum fit the data type?
 
-Nếu một count metric biểu thị số lần lỗi trong các khoảng, cộng các khoảng phù hợp có thể trả lời “Có bao nhiêu lỗi trong cửa sổ?”.
+If a count metric represents the number of errors in intervals, summing the appropriate intervals can answer "How many errors occurred in the window?".
 
-Nếu một gauge biểu thị số job đang chờ, cộng các ảnh chụp 10, 10, 10 không có nghĩa đã có 30 job khác nhau. Có thể đó vẫn là cùng 10 job qua ba lần đo.
+If a gauge represents the number of queued jobs, summing snapshots of 10, 10, 10 does not mean there were 30 distinct jobs. It may still be the same 10 jobs across three measurements.
 
-Đơn vị giúp phát hiện sai nghĩa:
+Units help reveal semantic errors:
 
-- Số lỗi trong cửa sổ: một tổng số sự kiện.
-- Request mỗi giây: một tốc độ.
-- Số job đang chờ: một mức tồn tại tại thời điểm đo.
-- Thời gian phản hồi: một đại lượng đo trên request hoặc tập request.
+- Errors in the window: a total count of events.
+- Requests per second: a rate.
+- Queued jobs: a level existing at the time of measurement.
+- Response time: a quantity measured per request or set of requests.
 
-Không chọn sum chỉ vì muốn monitor nhạy hơn. Trước hết cần biết tổng đó biểu thị đại lượng nào.
+Do not choose `sum` simply because you want a more sensitive monitor. First, you need to know what quantity that sum represents.
 
-## 5. Khoảng hiển thị, cửa sổ đánh giá và tần suất đánh giá
+## 5. Display Range, Evaluation Window, and Evaluation Frequency
 
-Ba khái niệm này thường bị gọi chung là “thời gian”.
+These three concepts are often lumped together as "time".
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| Khoảng hiển thị | Người đọc đang xem bao lâu? | Dashboard hiển thị 24 giờ |
-| Cửa sổ đánh giá | Một lần monitor lấy dữ liệu trong khoảng nào? | last_5m |
-| Tần suất đánh giá | Hệ thống thực hiện đánh giá bao lâu một lần? | Một lần mỗi phút theo cấu hình thông thường |
-| Độ trễ đánh giá | Cửa sổ kết thúc lùi về quá khứ bao xa? | evaluation delay 120 giây |
+| Display range | How long a range is the reader viewing? | Dashboard displays 24 hours |
+| Evaluation window | Over what interval does one monitor run fetch data? | last_5m |
+| Evaluation frequency | How often does the system perform an evaluation? | Once per minute under typical configuration |
+| Evaluation delay | How far back in the past does the window end? | evaluation delay of 120 seconds |
 
-Datadog thường đánh giá mỗi phút với cửa sổ dưới 24 giờ; cửa sổ lớn hơn hoặc lịch đánh giá tùy chỉnh có thể có tần suất khác. Source Data và Evaluated Data trong màn hình cấu hình giúp xem dữ liệu và hành vi đánh giá riêng. [Configure Monitors](https://docs.datadoghq.com/monitors/configuration/)
+Datadog typically evaluates every minute for windows under 24 hours; larger windows or custom schedules may have different frequencies. Source Data and Evaluated Data in the configuration screen help inspect raw query data and evaluation behavior separately. [Configure Monitors](https://docs.datadoghq.com/monitors/configuration/)
 
-### 5.1. Rolling window không chờ hết từng khối năm phút
+### 5.1. A rolling window does not wait for each five-minute block to finish
 
-Với cửa sổ năm phút, các lần đánh giá liên tiếp có dữ liệu chồng lấn:
+With a five-minute window, consecutive evaluations have overlapping data:
 
 ```text
-Lần tại 12:00 → khoảng năm phút trước 12:00
-Lần tại 12:01 → khoảng năm phút trước 12:01
-Lần tại 12:02 → khoảng năm phút trước 12:02
+Run at 12:00 → five-minute interval before 12:00
+Run at 12:01 → five-minute interval before 12:01
+Run at 12:02 → five-minute interval before 12:02
 ```
 
-Ví dụ này giả định lịch mỗi phút và không có evaluation delay. Mốc biên cụ thể còn liên quan bucket của dữ liệu; mục đích sơ đồ là thể hiện cửa sổ trượt.
+This example assumes a per-minute schedule and no evaluation delay. Exact boundary timestamps also relate to data buckets; the diagram's purpose is to illustrate a sliding window.
 
-Đừng hiểu last_5m là “chỉ kiểm tra vào 12:00, 12:05, 12:10”. Cũng đừng coi việc một điểm cao xuất hiện ở hai lần đánh giá chồng nhau là hai sự kiện độc lập.
+Do not interpret `last_5m` as "only check at 12:00, 12:05, 12:10." Also do not treat a single high point appearing in two overlapping evaluations as two independent incidents.
 
-### 5.2. Cửa sổ dài đổi đặc tính phát hiện
+### 5.2. A longer window changes detection characteristics
 
-Một cửa sổ average dài thường làm các biến động ngắn tác động ít hơn đến trung bình. Đổi lại, sự cố tăng đột ngột có thể cần thêm thời gian để giá trị vượt ngưỡng, và thời gian trở lại bình thường cũng thay đổi.
+A longer `average` window typically makes short fluctuations affect the average less. In return, a sudden incident may take longer for the value to cross the threshold, and recovery time also changes.
 
-Giả sử trước sự cố worker ổn định ở 20%, sau đó lên 100%. Với mẫu đều và cửa sổ năm phút:
+Suppose before the incident a worker is steady at 20%, then rises to 100%. With uniform samples and a five-minute window:
 
-| Thành phần trong cửa sổ | Average minh họa |
+| Composition in the window | Illustrative average |
 | --- | --- |
-| Bốn phút cũ 20%, một phút mới 100% | 36% |
-| Ba phút cũ 20%, hai phút mới 100% | 52% |
-| Một phút cũ 20%, bốn phút mới 100% | 84% |
+| Four old minutes at 20%, one new minute at 100% | 36% |
+| Three old minutes at 20%, two new minutes at 100% | 52% |
+| One old minute at 20%, four new minutes at 100% | 84% |
 
-Monitor average > 80 không phát hiện ngay mẫu cao đầu tiên trong ví dụ này. Đó là hệ quả của quy tắc, không phải bằng chứng monitor đang chậm do lỗi kỹ thuật.
+An `average > 80` monitor does not detect the first high sample immediately in this example. That is a consequence of the rule, not evidence that the monitor is slow due to a technical bug.
 
-Nếu yêu cầu vận hành cần phát hiện nhanh hơn, hãy xem lại chỉ số, cửa sổ và phép tổng hợp. Đừng tự động giảm ngưỡng mà không xem tác động đến giai đoạn bình thường.
+If operational requirements demand faster detection, revisit the metric, window, and aggregator. Do not automatically lower the threshold without checking the impact on normal periods.
 
-### 5.3. Evaluation delay dịch cửa sổ
+### 5.3. Evaluation delay shifts the window
 
-Theo API Datadog, evaluation_delay là số giây lùi thời điểm đánh giá dữ liệu, hữu ích với metric được gửi bù. [Monitor API — evaluation_delay](https://docs.datadoghq.com/api/latest/monitors/create-a-monitor/)
+According to the Datadog API, `evaluation_delay` is the number of seconds to shift the data evaluation time backward, useful for backfilled metrics. [Monitor API — evaluation_delay](https://docs.datadoghq.com/api/latest/monitors/create-a-monitor/)
 
-Giả sử:
+Suppose:
 
 ```text
-Thời điểm đánh giá: 12:00
-Cửa sổ: 5 phút
-Evaluation delay: 2 phút
+Evaluation time: 12:00
+Window: 5 minutes
+Evaluation delay: 2 minutes
 
-Khoảng dữ liệu cần xem: xấp xỉ 11:53 đến 11:58
+Data range to inspect: approximately 11:53 to 11:58
 ```
 
-So monitor với điểm dashboard tại 12:00 sẽ lệch bối cảnh. Hãy xem khoảng mà monitor thực sự đánh giá.
+Comparing the monitor against a dashboard point at 12:00 will be misaligned in context. Look at the range the monitor actually evaluates.
 
-Delay không phải chờ hai phút rồi kiểm tra lại cùng điều kiện theo trạng thái trước. Nó thay đổi khoảng dữ liệu được truy vấn ở mỗi lần đánh giá. Chọn delay dựa trên độ trễ dữ liệu đã quan sát và nhu cầu phản ứng, thay vì dùng một con số chung cho mọi nguồn.
+Delay does not mean waiting two minutes and rechecking the same condition based on the previous state. It changes the data range queried on each evaluation. Choose delay based on observed data latency and response needs, rather than applying one generic number to every source.
 
-### 5.4. Phân biệt các loại chờ
+### 5.4. Distinguishing the types of waiting
 
-| Cấu hình hoặc hiện tượng | Tác động chính |
+| Configuration or phenomenon | Primary effect |
 | --- | --- |
-| Evaluation window | Lượng lịch sử dùng cho mỗi lần tính |
-| Evaluation delay | Dịch cửa sổ về quá khứ |
-| New group delay | Hoãn bắt đầu đánh giá nhóm mới |
-| Require full window | Điều kiện dữ liệu để một lần đánh giá được thực hiện |
-| Renotify | Gửi nhắc lại theo cấu hình sau khi đã có trạng thái phù hợp |
+| Evaluation window | Amount of history used for each calculation |
+| Evaluation delay | Shifts the window into the past |
+| New group delay | Postpones starting evaluation for a new group |
+| Require full window | Data condition required for an evaluation to run |
+| Renotify | Sends reminders as configured after a matching state exists |
 
-New group delay phục vụ nhóm mới, chẳng hạn cho một worker khởi động. Nó không thay thế evaluation delay của nguồn dữ liệu gửi muộn. Các cơ chế cũng không đồng nghĩa với “đại lượng phải xấu liên tục trong đúng N phút”.
+New group delay serves new groups, such as a worker starting up. It does not replace evaluation delay for a late-arriving data source. Nor do these mechanisms mean "the quantity must be continuously bad for exactly N minutes."
 
-## 6. Biểu đồ thay đổi khi zoom: điều đó nói gì về monitor?
+## 6. Charts Change When Zooming: What Does That Tell You About the Monitor?
 
-### 6.1. Điểm hiển thị có thể đã được rollup
+### 6.1. Displayed points may already be rolled up
 
-Datadog tự tổng hợp điểm để biểu đồ phù hợp với khoảng hiển thị. Rollup interval phụ thuộc truy vấn và cách hiển thị; custom rollup điều khiển việc gộp trong các bucket. [Tài liệu Rollup](https://docs.datadoghq.com/dashboards/functions/rollup/)
+Datadog automatically aggregates points so a chart fits its display range. The rollup interval depends on the query and display; custom rollup controls aggregation within buckets. [Rollup Documentation](https://docs.datadoghq.com/dashboards/functions/rollup/)
 
-Một đỉnh 30 giây có thể nhìn rất rõ khi xem 15 phút, nhưng ít rõ khi xem cả tuần. Bạn chưa thể kết luận monitor phải có trạng thái khác chỉ vì thay đổi cách zoom làm đường biểu diễn khác đi.
+A 30-second spike may look very clear on a 15-minute view, but less clear on a full-week view. You cannot conclude the monitor should have a different state just because changing zoom alters the plotted curve.
 
-Để điều tra, cố định khoảng thời gian ngắn quanh lần đánh giá và dùng query đúng của monitor. Nếu vẫn khác, tiếp tục kiểm tra phép tổng hợp theo thời gian và các hàm.
+To investigate, pin a short time range around the evaluation and use the monitor's exact query. If it still differs, continue checking time aggregation and functions.
 
-### 6.2. Rollup không phải evaluation window
+### 6.2. Rollup is not the evaluation window
 
-Ví dụ:
+Example:
 
 ```text
-.rollup(avg,60) → gộp mẫu thành bucket 60 giây theo cách chỉ định.
-avg(last_5m)    → phép đánh giá trên cửa sổ năm phút.
+.rollup(avg,60) → aggregate samples into 60-second buckets as specified.
+avg(last_5m)    → evaluation over a five-minute window.
 ```
 
-Hai bước có thể cùng xuất hiện nhưng không thay thế nhau. Trong một pipeline đơn giản, monitor có thể nhận series các bucket rồi tiếp tục tính trung bình trong cửa sổ.
+Both steps can appear together, but they do not replace each other. In a simple pipeline, the monitor can receive a series of buckets and then compute the average over the window.
 
-Việc căn biên bucket cũng quan trọng. Tài liệu Datadog lưu ý rollup trong monitor có thể lệch với cửa sổ đánh giá, tạo bucket chưa hoàn tất; thường nên tránh thêm rollup nếu không có lý do rõ. [Rollups in Monitors](https://docs.datadoghq.com/dashboards/functions/rollup/#rollups-in-monitors)
+Bucket alignment also matters. Datadog documentation notes that rollups in monitors can misalign with the evaluation window, creating incomplete buckets; it is usually best to avoid adding rollup without a clear reason. [Rollups in Monitors](https://docs.datadoghq.com/dashboards/functions/rollup/#rollups-in-monitors)
 
-Không thêm moving average hoặc custom rollup chỉ để đồ thị “trông giống” điều kiện mong muốn. Mỗi hàm thêm vào cần được giải thích bằng ý nghĩa tín hiệu và ảnh hưởng tới độ trễ phát hiện.
+Do not add moving averages or custom rollups just to make a graph "look like" the desired condition. Every added function must be justified by signal meaning and its effect on detection latency.
 
-### 6.3. Một Query Value cũng chưa chắc là giá trị monitor
+### 6.3. A Query Value is not necessarily the monitor value either
 
-Một widget số duy nhất có vẻ gần monitor vì nó rút dữ liệu về một số. Tuy nhiên, số đó có thể dùng last, avg, max hoặc sum trên khoảng khác, thậm chí scope khác do template variable.
+A single-number widget seems close to a monitor because it reduces data to one number. However, that number might use `last`, `avg`, `max`, or `sum` over a different range, or even a different scope due to template variables.
 
-Muốn dùng để đối chiếu một lần đánh giá, phải khớp:
+To use it to reconcile an evaluation, you must match:
 
-- Cùng metric và query functions.
-- Cùng scope và group.
-- Cùng khoảng dữ liệu, kể cả evaluation delay.
-- Cùng phép tính và thứ tự thao tác.
-- Cùng đơn vị.
+- The same metric and query functions.
+- The same scope and group.
+- The same data range, including evaluation delay.
+- The same calculation and order of operations.
+- The same unit.
 
-Đặc biệt với công thức có as_count(), không nên tái tạo bằng một phép chia trên dashboard rồi mặc định mọi lớp tổng hợp đã tương đương.
+Especially for formulas with `as_count()`, do not recreate them with a division on a dashboard and assume all aggregation layers are equivalent.
 
-## 7. Tỷ lệ lỗi: cùng công thức a/b vẫn có thể khác nghĩa
+## 7. Error Rate: The Same `a/b` Formula Can Still Mean Different Things
 
-### 7.1. Hai câu hỏi khác nhau
+### 7.1. Two different questions
 
-Giả sử một API có hai phút dữ liệu đã căn thẳng:
+Suppose an API has two minutes of aligned data:
 
-| Phút | Request lỗi | Tổng request | Tỷ lệ của phút |
+| Minute | Failed requests | Total requests | Per-minute rate |
 | --- | --- | --- | --- |
 | 1 | 10 | 100 | 10% |
-| 2 | 1 | 1.000 | 0,1% |
+| 2 | 1 | 1,000 | 0.1% |
 
-Có ít nhất hai phép tính:
+There are at least two calculations:
 
 ```text
-Trung bình hai tỷ lệ:
-(10% + 0,1%) / 2 = 5,05%
+Average of the two rates:
+(10% + 0.1%) / 2 = 5.05%
 
-Tỷ lệ của tổng request:
-(10 + 1) / (100 + 1.000) * 100 = 1%
+Rate of total requests:
+(10 + 1) / (100 + 1,000) * 100 = 1%
 ```
 
-Một bên cho mỗi phút trọng số như nhau. Bên kia cho mỗi request trọng số như nhau. Cả hai đều có thể có mục đích phân tích, nhưng không thể gọi chúng là cùng một điều kiện.
+One gives each minute equal weight. The other gives each request equal weight. Both can have analytical value, but you cannot call them the same condition.
 
-Nếu yêu cầu là “tỷ lệ request lỗi trong cửa sổ”, phép tính tỷ lệ của tổng thường phản ánh trực tiếp hơn tập request trong cửa sổ. Mẫu số phải cùng tập với tử số, và request lỗi phải là tập con phù hợp của request tổng.
+If the requirement is "the rate of failed requests in the window," the ratio of sums usually reflects the request set in the window more directly. The denominator must cover the same set as the numerator, and failed requests must be an appropriate subset of total requests.
 
-### 7.2. as_count() có đường đánh giá riêng
+### 7.2. `as_count()` has its own evaluation path
 
-Trong monitor Datadog, công thức có as_count() sử dụng đường đánh giá làm tổng hợp thời gian trước phép toán; đường thông thường áp dụng công thức trước rồi tổng hợp theo thời gian. Tài liệu khuyến nghị sum kết hợp as_count() cho tỷ lệ lỗi theo cách tổng hợp này. [as_count() in Monitor Evaluations](https://docs.datadoghq.com/monitors/guide/as-count-in-monitor-evaluations/)
+In Datadog monitors, a formula with `as_count()` uses an evaluation path that performs time aggregation before arithmetic; the standard path applies the formula first and then aggregates over time. Documentation recommends `sum` combined with `as_count()` for error rates using this aggregation approach. [as_count() in Monitor Evaluations](https://docs.datadoghq.com/monitors/guide/as-count-in-monitor-evaluations/)
 
-Với metric COUNT minh họa:
+With an illustrative COUNT metric:
 
 ```text
 sum(last_5m):
@@ -348,40 +348,40 @@ sum:lab.api.requests{env:prod,service:billing-api}.as_count()
 > 0.02
 ```
 
-Query được ngắt dòng để dễ đọc; khi nhập cần dùng cú pháp query mà editor chấp nhận. Ngưỡng 0.02 ở đây tương ứng tỷ lệ 2%, vì công thức chưa nhân 100.
+The query is wrapped onto multiple lines for readability; when entering it, use query syntax accepted by the editor. Here, the threshold `0.02` corresponds to a 2% rate because the formula is not multiplied by 100.
 
-Điều kiện trên có ý nghĩa dự kiến là tổng request lỗi chia tổng request trong cửa sổ vượt 2%. Nó chỉ phù hợp nếu metric có mô hình đếm, scope và tag nhất quán như đã giả định.
+This condition has the intended meaning that total failed requests divided by total requests in the window exceeds 2%. It is only appropriate if the metrics have the assumed consistent counting model, scope, and tags.
 
-Nếu công thức hiển thị nhân 100, ngưỡng phải cùng thang phần trăm. Ngược lại, giữ tỷ lệ từ 0 đến 1 thì không nhập ngưỡng 2 để diễn tả 2%.
+If the formula displays multiplied by 100, the threshold must be on the same percentage scale. Conversely, keeping the ratio from 0 to 1 means you must not enter a threshold of `2` to represent 2%.
 
-### 7.3. Ví dụ sự khác biệt với một biểu đồ
+### 7.3. Example of differing from a chart
 
-Giả sử dashboard đang vẽ tỷ lệ theo từng bucket, và một bucket có 10% lỗi. Monitor tỷ lệ tổng năm phút có thể vẫn dưới 2% nếu phần lớn request ở các bucket khác thành công.
+Suppose a dashboard plots the rate per bucket, and one bucket has 10% errors. A five-minute total-rate monitor can still stay below 2% if most requests in the other buckets succeeded.
 
-Kết luận “đường tỷ lệ đã vượt 2%, monitor bỏ sót” chỉ đúng khi đường đó biểu diễn đúng đại lượng monitor đánh giá. Bạn cần tính lại tổng tử số và mẫu số trong cửa sổ trước.
+Concluding "the rate line crossed 2%, so the monitor missed it" is only valid when that line represents the exact quantity the monitor evaluates. You must first recompute the sums of the numerator and denominator within the window.
 
-Tương tự, lấy sum của các tỷ lệ từng bucket không tạo ra tỷ lệ request của cửa sổ. Một con số tăng khi kéo dài khoảng xem có thể chỉ là tổng nhiều tỷ lệ, không phải chất lượng dịch vụ xấu hơn.
+Similarly, taking the `sum` of per-bucket rates does not produce the request rate of the window. A number that grows when extending the display range may just be the sum of many rates, not worse service quality.
 
-### 7.4. Không có request không phải tỷ lệ lỗi bằng 0 một cách mặc định
+### 7.4. No requests is not a 0 error rate by default
 
-Nếu mẫu số bằng 0, phép chia không có giá trị tỷ lệ thông thường. Nếu chỉ có rất ít request, một lỗi duy nhất cũng tạo tỷ lệ lớn.
+If the denominator is 0, division has no normal ratio value. If there are very few requests, a single error also creates a large ratio.
 
-Vì vậy, cần phân biệt:
+Therefore, distinguish between:
 
-- Có đủ lưu lượng để đánh giá tỷ lệ có ý nghĩa.
-- Không có lưu lượng nhưng đó là hành vi bình thường.
-- Không có dữ liệu vì đường thu thập gặp vấn đề.
-- Nguồn tử số và mẫu số không đến cùng lúc.
+- Having enough traffic for a meaningful rate evaluation.
+- Having no traffic when that is normal behavior.
+- Having no data because the collection path has an issue.
+- The numerator and denominator sources not arriving at the same time.
 
-Các công thức trên không tự giải quyết mọi trường hợp này. Có thể cần điều kiện lưu lượng, monitor bổ sung hoặc mô hình thu thập phù hợp. Lựa chọn phụ thuộc câu hỏi vận hành và loại monitor; không nên chèn zero vào mọi chỗ trống để làm trạng thái có vẻ ổn định.
+The formulas above do not automatically solve all of these cases. You may need a traffic condition, an additional monitor, or an appropriate collection model. The choice depends on the operational question and monitor type; do not fill every gap with zero just to make states look stable.
 
-## 8. Group by ảnh hưởng điều kiện và phạm vi cảnh báo
+## 8. Group By Affects Both the Condition and Alert Scope
 
-### 8.1. Đánh giá chung và đánh giá riêng
+### 8.1. Combined evaluation vs. separate evaluation
 
-Một dashboard có thể vẽ một đường cho mỗi region để hỗ trợ so sánh. Monitor có thể đánh giá một giá trị toàn dịch vụ, hoặc giá trị từng region, tùy query.
+A dashboard may plot one line per region to aid comparison. A monitor can evaluate one service-wide value, or a value per region, depending on the query.
 
-Giả sử dữ liệu worker:
+Suppose the worker data is:
 
 | Region | Worker | Busy |
 | --- | --- | --- |
@@ -390,336 +390,336 @@ Giả sử dữ liệu worker:
 | region-b | worker-c | 10% |
 | region-b | worker-d | 10% |
 
-Trung bình toàn bộ là 52,5%. Trung bình region-a là 95%. Nếu yêu cầu cần phát hiện một region bị bão hòa, trung bình toàn bộ có thể che mất vấn đề.
+The overall average is 52.5%. The `region-a` average is 95%. If the requirement is to detect a saturated region, an overall average can mask the problem.
 
-Cần viết rõ đơn vị chịu trách nhiệm: một worker, một queue, một region, một service hay toàn bộ hệ thống.
+Write down the accountable unit explicitly: one worker, one queue, one region, one service, or the entire system.
 
-### 8.2. Nhóm tính toán và nhóm thông báo
+### 8.2. Evaluation groups and notification groups
 
-Độ chi tiết của thông báo có thể được cấu hình riêng trong giới hạn các nhóm của query. API notify_by cho phép chọn một tập con các group-by tag; `["*"]` dùng cách thông báo simple alert. [Monitor API Options](https://docs.datadoghq.com/monitors/guide/monitor_api_options/)
+Notification granularity can be configured separately within the bounds of the query's groups. The `notify_by` API option lets you select a subset of the group-by tags; `["*"]` uses simple alert notification behavior. [Monitor API Options](https://docs.datadoghq.com/monitors/guide/monitor_api_options/)
 
-Vì vậy, nhận một thông báo không tự cho biết query chỉ có một nhóm. Ngược lại, nhiều nhóm xấu không nhất thiết đồng nghĩa mỗi nhóm luôn gửi một tin độc lập trong mọi cấu hình.
+Therefore, receiving one notification does not by itself mean the query has only one group. Conversely, multiple bad groups do not necessarily mean each group always sends an independent message under every configuration.
 
-Khi điều tra, chọn đúng nhóm trên trang trạng thái monitor. Đừng so nhóm worker-a với một widget đang tổng hợp tất cả worker.
+When investigating, select the right group on the monitor status page. Do not compare group `worker-a` against a widget aggregating all workers.
 
-### 8.3. Metadata của monitor không thay bộ lọc dữ liệu
+### 8.3. Monitor metadata does not replace data filters
 
-Gắn tag quản lý như team hoặc env vào đối tượng monitor giúp tổ chức và routing. Để chọn dữ liệu prod, truy vấn dữ liệu vẫn cần scope phù hợp.
+Attaching management tags like `team` or `env` to the monitor object helps with organization and routing. To select prod data, the data query still needs an appropriate scope.
 
-Một tên monitor có chữ prod hoặc một tag quản lý `env:prod` không đủ chứng minh query không chứa staging. Cần đọc phần from/filter trong query, giống như kiểm tra các điều kiện trong một câu truy vấn dữ liệu.
+A monitor name containing "prod" or a management tag `env:prod` is not enough to prove the query excludes staging. You must read the `from`/filter clause in the query, just like checking conditions in a data query.
 
-Ngoài ra, kiểm tra tag group by có mặt trên metric. Một nhóm N/A có thể thấy trên dashboard nhưng không được đánh giá như nhóm metric monitor thông thường. [Troubleshooting No Data](https://docs.datadoghq.com/monitors/guide/troubleshooting-no-data/)
+In addition, check whether the `group by` tag is present on the metric. An `N/A` group may appear on a dashboard yet not be evaluated like a regular metric monitor group. [Troubleshooting No Data](https://docs.datadoghq.com/monitors/guide/troubleshooting-no-data/)
 
-## 9. Dữ liệu thiếu và cửa sổ không đủ
+## 9. Missing Data and Insufficient Windows
 
-### 9.1. Ba tình trạng cần phân biệt
+### 9.1. Three states to distinguish
 
-| Tình trạng | Ví dụ | Ý nghĩa vận hành |
+| State | Example | Operational meaning |
 | --- | --- | --- |
-| Giá trị 0 được gửi | Worker báo queue depth = 0 | Có quan sát và giá trị bằng 0 |
-| Không có sự kiện khớp | Không có log lỗi trong khoảng | Phụ thuộc loại query, cách đếm và đường thu thập |
-| Không có điểm metric | Agent hoặc ứng dụng ngừng gửi | Chưa biết đại lượng đang bằng bao nhiêu |
+| Value 0 sent | Worker reports queue depth = 0 | Observation exists and its value is 0 |
+| No matching events | No error logs in the interval | Depends on query type, counting method, and collection path |
+| No metric points | Agent or application stopped sending | Current value of the quantity is unknown |
 
-Không nên suy “không thấy lỗi” thành “dịch vụ khỏe” nếu đường dữ liệu cũng ngừng hoạt động. Với một metric báo đều, mất tín hiệu và giá trị thấp là hai điều kiện khác nhau.
+You should not infer "no errors seen" as "healthy service" if the data pipeline also stopped working. For a regularly reporting metric, signal loss and low value are two distinct conditions.
 
-### 9.2. Require full window là điều kiện về dữ liệu
+### 9.2. Require full window is a data condition
 
-Metric monitor có lựa chọn require hoặc không require full window. Datadog dùng các bucket và tiêu chí riêng để xác định cửa sổ đủ; nếu không đạt, lần đánh giá có thể bị hủy và trạng thái giữ nguyên. Nó không phải yêu cầu mọi thời điểm liên tục đều có một mẫu. [Metric Monitor — Data Window](https://docs.datadoghq.com/monitors/types/metric/#data-window)
+Metric monitors have an option to require or not require a full window. Datadog uses buckets and specific criteria to determine whether a window is full; if not met, the evaluation may be skipped and the state preserved. It is not a requirement that every continuous instant has a sample. [Metric Monitor — Data Window](https://docs.datadoghq.com/monitors/types/metric/#data-window)
 
-Ví dụ, một metric chỉ gửi vài điểm cách nhau khá lâu. Dashboard kéo dài một giờ có thể vẫn vẽ được đường, nhưng monitor cửa sổ ngắn có ít dữ liệu để đánh giá. Bật full window có thể làm một số lần đánh giá bị bỏ qua.
+For example, a metric only emits a few points spaced far apart. A dashboard spanning one hour can still draw a line, whereas a short-window monitor has little data to evaluate. Enabling full window can cause some evaluations to be skipped.
 
-Giải pháp cần bắt đầu từ đặc tính nguồn: tần suất gửi, độ trễ, loại metric và ý nghĩa khi không có mẫu. Đừng bật full window với mục đích chung chung “để chính xác hơn” rồi bỏ qua việc monitor không còn đánh giá như kỳ vọng.
+The solution must start from the source characteristics: emission frequency, latency, metric type, and what having no samples means. Do not enable full window with a vague goal "to be more accurate" and then overlook that the monitor no longer evaluates as expected.
 
-### 9.3. Fill và nội suy có thể thay đổi câu hỏi
+### 9.3. Fill and interpolation can change the question
 
-Một đường biểu diễn liên tục có thể chứa giá trị nội suy hoặc fill. Điều đó không bảo đảm nguồn đã gửi liên tục.
+A continuous plotted line may contain interpolated or filled values. That does not guarantee the source emitted continuously.
 
-Với phép chia, tử số và mẫu số thiếu hoặc lệch bucket có thể làm kết quả không hợp lệ hoặc dẫn tới skipped evaluation. Datadog khuyến nghị cân nhắc cách fill theo loại metric và tránh nội suy count/rate tùy tiện. [Monitor Arithmetic and Sparse Metrics](https://docs.datadoghq.com/monitors/guide/monitor-arithmetic-and-sparse-metrics/)
+For division, missing or bucket-misaligned numerators and denominators can make results invalid or lead to skipped evaluations. Datadog recommends considering fill behavior by metric type and avoiding arbitrary interpolation of counts/rates. [Monitor Arithmetic and Sparse Metrics](https://docs.datadoghq.com/monitors/guide/monitor-arithmetic-and-sparse-metrics/)
 
-Trước khi thêm fill, hãy mô tả ý nghĩa giá trị được thêm. Nếu “giữ giá trị cuối” có nghĩa một worker đã ngừng gửi nhưng vẫn được coi là bận 90%, đó là thay đổi giả định về trạng thái, không chỉ làm đẹp đường biểu đồ.
+Before adding a fill, describe what the added value means. If "keep last value" means a worker that stopped reporting is still treated as 90% busy, that is changing the state assumption, not just making the chart look nicer.
 
-### 9.4. Chọn hành vi missing data theo ý nghĩa
+### 9.4. Choose missing-data behavior by meaning
 
-Các monitor và loại query có tùy chọn xử lý thiếu dữ liệu khác nhau. Khi cấu hình, xem chính xác tùy chọn khả dụng và trạng thái kết quả; không mặc định mọi monitor đều xử lý giống nhau.
+Different monitors and query types have different missing-data handling options. When configuring, check the exact available options and resulting states; do not assume every monitor handles them the same way.
 
-Ví dụ nguyên tắc thiết kế:
+Design principles example:
 
-- Metric heartbeat báo đều: mất tín hiệu là một tình trạng cần phát hiện.
-- Count lỗi gửi theo sự kiện: không phát sinh sự kiện có thể bình thường, nhưng cần biết đường thu thập vẫn hoạt động.
-- Tỷ lệ request lỗi: mẫu số thiếu cần được xử lý khác mẫu số có request và tử số bằng 0.
-- Tài nguyên đã hủy: cần phân biệt vòng đời bình thường với mất tín hiệu bất thường.
+- Regularly reporting heartbeat metric: signal loss is a condition that must be detected.
+- Event-driven error count: no events occurring may be normal, but you need to know the collection path is still working.
+- Failed request rate: a missing denominator must be handled differently from a denominator with requests and a numerator of 0.
+- Terminated resources: distinguish normal lifecycle from abnormal signal loss.
 
-Chính sách này thuộc định nghĩa monitor. Một dashboard còn hiển thị dữ liệu cũ không chứng minh monitor đang đánh giá được dữ liệu mới.
+This policy belongs to the monitor definition. A dashboard still displaying old data does not prove the monitor is currently evaluating new data.
 
-## 10. Recovery threshold giải thích một số trạng thái tưởng như chậm
+## 10. Recovery Threshold Explains Some States That Seem Slow
 
-Giả sử monitor cảnh báo khi giá trị đánh giá > 80, và recovery threshold là 70.
+Suppose a monitor alerts when the evaluated value `> 80`, and the recovery threshold is `70`.
 
-| Giá trị đánh giá mới | Nếu trước đó đang ALERT |
+| New evaluated value | If previously in ALERT |
 | --- | --- |
-| 90 | Vẫn vượt ngưỡng |
-| 75 | Chưa đạt recovery threshold |
-| 65 | Đã vượt qua ngưỡng phục hồi theo chiều giảm |
+| 90 | Still exceeds threshold |
+| 75 | Has not reached recovery threshold |
+| 65 | Passed recovery threshold downward |
 
-Recovery threshold tạo khoảng tách giữa điều kiện vào cảnh báo và điều kiện phục hồi, giúp giảm chuyển trạng thái liên tục quanh một mốc. Chiều và dấu so sánh cụ thể phụ thuộc điều kiện alert. [Recovery Thresholds](https://docs.datadoghq.com/monitors/guide/recovery-thresholds/)
+The recovery threshold creates separation between the alert entry condition and recovery condition, helping reduce rapid state flapping around a single boundary. The specific comparison direction and sign depend on the alert condition. [Recovery Thresholds](https://docs.datadoghq.com/monitors/guide/recovery-thresholds/)
 
-Vì vậy, nếu dashboard có đường tham khảo 80 và giá trị hiện tại là 75, trạng thái ALERT chưa chắc sai. Cần xem recovery threshold và cả phép tổng hợp trên cửa sổ.
+Therefore, if a dashboard has a reference line at 80 and the current value is 75, the ALERT state is not necessarily wrong. Check both the recovery threshold and the window aggregation.
 
-Kết hợp thêm max(last_5m), bạn có hai lý do khác nhau khiến trạng thái chưa phục hồi:
+Combined with `max(last_5m)`, you have two distinct reasons why the state has not recovered:
 
-1. Đỉnh cũ còn nằm trong cửa sổ nên giá trị đánh giá vẫn cao.
-2. Giá trị đánh giá đã dưới ngưỡng alert nhưng chưa đạt ngưỡng recovery.
+1. The old spike is still inside the window, so the evaluated value remains high.
+2. The evaluated value is below the alert threshold, but has not reached the recovery threshold.
 
-Hai nguyên nhân này cần được kiểm tra riêng. Đừng dùng “monitor có độ trễ” như một giải thích chung khi chưa chỉ ra đang nói tới cửa sổ, evaluation delay hay quy tắc recovery.
+These two causes must be checked separately. Do not use "the monitor has latency" as a catch-all explanation without specifying whether you mean the window, evaluation delay, or recovery rule.
 
-## 11. Đọc đúng các biểu đồ trong trang monitor
+## 11. Reading the Charts on the Monitor Page Correctly
 
-### 11.1. History và Evaluation
+### 11.1. History and Evaluation
 
-History Graph cho thấy dữ liệu của query; Evaluation Graph cho thấy giá trị sau khi áp dụng cách đánh giá trên cửa sổ. Hai đồ thị có thể khác về giá trị và cách khớp thời gian, nhất là khi có công thức hoặc evaluation delay. [Monitor History and Evaluation Graphs](https://docs.datadoghq.com/monitors/guide/history_and_evaluation_graphs/)
+The History Graph shows the query's data; the Evaluation Graph shows the value after applying the window evaluation rule. The two graphs can differ in values and time alignment, especially when formulas or evaluation delay are involved. [Monitor History and Evaluation Graphs](https://docs.datadoghq.com/monitors/guide/history_and_evaluation_graphs/)
 
-Trong ví dụ worker:
+In the worker example:
 
 ```text
-History trong cửa sổ: 30, 30, 30, 30, 95
-Evaluation của avg:   43
+History in the window: 30, 30, 30, 30, 95
+Evaluation of avg:     43
 ```
 
-So ngưỡng 80 với 95 chỉ giải thích một điểm History. Để giải thích monitor average, cần so 80 với 43 tại lần đánh giá đó.
+Comparing threshold 80 against 95 only explains one History point. To explain the `average` monitor, compare 80 against 43 at that evaluation.
 
-Tại màn hình cấu hình, Source Data và Evaluated Data cũng hỗ trợ hai góc nhìn tương ứng. Preview giúp kiểm tra dự kiến hành vi với cấu hình hiện tại, nhưng không thay thế việc hiểu dữ liệu và điều kiện vận hành.
+On the configuration screen, Source Data and Evaluated Data provide the two corresponding views. Preview helps check expected behavior with the current configuration, but does not replace understanding the data and operational conditions.
 
-### 11.2. Preview hiện tại và trạng thái lịch sử
+### 11.2. Current preview and historical state
 
-Khi bạn sửa cửa sổ hoặc ngưỡng rồi xem preview lịch sử, bạn đang hỏi cấu hình hiện tại sẽ đánh giá dữ liệu như thế nào. Không nên mặc định đó là bằng chứng chính xác về mọi cấu hình đã từng được dùng tại thời điểm quá khứ.
+When you edit the window or threshold and view the historical preview, you are asking how the current configuration would evaluate that data. You should not assume it is exact proof of every configuration that was in effect at past times.
 
-Nếu điều tra một cảnh báo thật, ghi lại cấu hình áp dụng lúc cảnh báo, nhóm và thời điểm liên quan. Sau đó mới so với cấu hình mới đang thử.
+When investigating a real alert, record the configuration active at the time of the alert, the group, and the relevant timestamp. Only then compare against the new candidate configuration being tested.
 
-### 11.3. Tái tạo một lần đánh giá
+### 11.3. Reproducing a single evaluation
 
-Một quy trình đối chiếu:
+A reconciliation workflow:
 
-1. Chọn một nhóm và một thời điểm cụ thể ở Evaluation Graph.
-2. Ghi giá trị được đánh giá.
-3. Xác định cửa sổ dữ liệu, kể cả evaluation delay.
-4. Xem các điểm nguồn trong đúng cửa sổ.
-5. Kiểm tra tổng hợp không gian, tổng hợp thời gian và công thức.
-6. So kết quả với threshold, recovery và tình trạng dữ liệu.
-7. Sau khi giải thích trạng thái, mới kiểm tra lớp thông báo.
+1. Pick a specific group and timestamp on the Evaluation Graph.
+2. Record the evaluated value.
+3. Determine the data window, including evaluation delay.
+4. Inspect the source points within that exact window.
+5. Verify space aggregation, time aggregation, and formula.
+6. Compare the result against threshold, recovery, and data status.
+7. Only after explaining the state, check the notification layer.
 
-Có thể dùng Notebook hoặc Query Value để hỗ trợ tính một giá trị trong khoảng cố định, nhưng cần tái tạo đúng phép tính. Với as_count(), kiểm tra riêng các tổng và phép chia thay vì chỉ nhìn đường tỷ lệ.
+You can use a Notebook or Query Value to help compute a value over a fixed range, but you must reproduce the exact calculation. With `as_count()`, inspect the sums and division separately rather than just looking at a rate curve.
 
-## 12. Ba tình huống thường gặp
+## 12. Three Common Scenarios
 
-### 12.1. Đường vượt ngưỡng nhưng monitor không ALERT
+### 12.1. Line crosses threshold, yet monitor does not ALERT
 
-Dữ liệu worker trong năm phút là 30, 30, 30, 30, 95. Dashboard vẽ đường và marker 80. Monitor dùng avg(last_5m) > 80.
+Worker data over five minutes is 30, 30, 30, 30, 95. The dashboard plots the line and a marker at 80. The monitor uses `avg(last_5m) > 80`.
 
-Giá trị đánh giá là 43, nên điều kiện không đạt. Đỉnh 95 là tín hiệu đáng phân tích nhưng không đáp ứng quy tắc trung bình đã chọn.
+The evaluated value is 43, so the condition is not met. The spike of 95 is a signal worth analyzing, but it does not satisfy the chosen average rule.
 
-Các hướng xem xét:
+Directions to consider:
 
-- Nếu đỉnh ngắn gây hậu quả cần phản ứng, đánh giá max hoặc chỉ số tác động phù hợp.
-- Nếu mục tiêu là mức bận cao kéo dài, average có thể đang phù hợp.
-- Nếu busy không phản ánh người dùng chờ, bổ sung chỉ số chờ hoặc độ trễ.
+- If a short spike causes consequences requiring action, evaluate `max` or an appropriate impact metric.
+- If the goal is sustained high busyness, `average` may be appropriate.
+- If busyness does not reflect user wait time, add a wait or latency metric.
 
-Không đổi max chỉ vì muốn đồ thị và trạng thái cùng màu. Quyết định phải dựa vào điều gì cần đánh thức người trực.
+Do not switch to `max` just because you want the chart and state to share the same color. The decision must be based on what needs to wake the on-call engineer.
 
-### 12.2. Đường mới đã bình thường nhưng monitor vẫn ALERT
+### 12.2. Latest line is normal, yet monitor is still ALERT
 
-Monitor dùng max(last_5m) > 80. Một điểm 95 vừa xuất hiện, sau đó các điểm mới đều 30.
+The monitor uses `max(last_5m) > 80`. A point of 95 just occurred, followed by new points all at 30.
 
-Trong khi điểm 95 còn trong cửa sổ, max vẫn là 95. Sau khi nó ra khỏi cửa sổ, giá trị đánh giá mới có thể giảm. Nếu có evaluation delay hoặc recovery threshold, cần xét thêm hai cấu hình này.
+While the 95 point remains in the window, `max` is still 95. Only after it leaves the window can the evaluated value drop. If there is an evaluation delay or recovery threshold, account for those two settings as well.
 
-Cách giải thích cho người trực nên cụ thể: “Monitor đang đánh giá max trong năm phút; đỉnh 95 vẫn nằm trong cửa sổ của lần đánh giá này”. Câu đó hữu ích hơn “Datadog cập nhật chậm”.
+An explanation for the on-call engineer should be specific: "The monitor evaluates max over five minutes; the 95 spike is still inside this evaluation's window." That statement is more useful than "Datadog updates slowly."
 
-### 12.3. Dashboard có dữ liệu nhưng monitor không đánh giá như kỳ vọng
+### 12.3. Dashboard has data, yet monitor does not evaluate as expected
 
-Dashboard đang hiển thị mọi môi trường trong 24 giờ; monitor chỉ chọn prod, group by worker và dùng last_5m.
+The dashboard displays all environments over 24 hours; the monitor only selects prod, groups by `worker`, and uses `last_5m`.
 
-Sau khi thu hẹp dashboard về đúng prod, một số series bị mất do thiếu worker tag. Phần còn lại có dữ liệu thưa và được gửi muộn.
+After narrowing the dashboard down to prod, some series disappear due to missing the `worker` tag. The remaining ones have sparse data and arrive late.
 
-Ở đây có nhiều sai khác độc lập:
+Here there are multiple independent discrepancies:
 
-- Scope môi trường khác.
-- Tag group by thiếu.
-- Cửa sổ ngắn hơn khoảng hiển thị.
-- Thời điểm dữ liệu đến ảnh hưởng khả năng đánh giá.
+- Different environment scope.
+- Missing `group by` tag.
+- Window shorter than the display range.
+- Data arrival timing affecting evaluability.
 
-Cần sửa hoặc xác nhận từng khác biệt. Giảm ngưỡng không giúp monitor có thêm dữ liệu đúng.
+Each difference must be fixed or confirmed. Lowering the threshold does not give the monitor more valid data.
 
-## 13. Chuyển quan sát thành một điều kiện có thể vận hành
+## 13. Turning an Observation into an Operational Condition
 
-### Bước 1: Viết tác động và đối tượng
+### Step 1: Write the impact and target
 
-Ví dụ ban đầu: “Worker trông có vẻ rất bận”.
+Initial example: "The worker looks very busy."
 
-Viết lại thành yêu cầu: “Phát hiện từng worker của report-worker ở prod có mức bận trung bình cao, vì nó có thể làm thời gian chờ công việc tăng”.
+Rewrite as a requirement: "Detect each worker of `report-worker` in prod having high average busyness, because it can increase job wait time."
 
-Câu này vẫn cần kiểm tra quan hệ với thời gian chờ, nhưng đã chỉ rõ scope và đơn vị đánh giá.
+This sentence still needs validation of the relationship with wait time, but it specifies the scope and evaluation unit clearly.
 
-### Bước 2: Xác nhận metric đo đúng điều cần biết
+### Step 2: Confirm the metric measures what you need to know
 
-Busy là phần trăm gì: CPU, thread hoạt động, slot xử lý hay một định nghĩa riêng? Nó được gửi bao lâu một lần? Một worker có nhiều series theo queue không?
+What percentage is busy: CPU, active threads, processing slots, or a custom definition? How often is it emitted? Does one worker have multiple series per queue?
 
-Nếu metric chưa có định nghĩa rõ, dừng việc chọn ngưỡng để làm rõ dữ liệu. Một query đúng cú pháp không sửa được phép đo sai nghĩa.
+If the metric lacks a clear definition, pause threshold selection to clarify the data. A syntactically valid query cannot fix a semantically wrong measurement.
 
-### Bước 3: Chọn phép tổng hợp theo câu hỏi
+### Step 3: Choose the aggregator according to the question
 
-| Câu hỏi vận hành | Hướng phép tính cần xem xét |
+| Operational question | Calculation direction to consider |
 | --- | --- |
-| Một đỉnh có đáng quan tâm không? | Max trên cửa sổ phù hợp |
-| Mức cao trung bình có gây tác động không? | Average |
-| Các điểm quan sát đều cao không? | Min với điều kiện trên ngưỡng |
-| Có bao nhiêu lỗi trong cửa sổ? | Tổng trên mô hình count phù hợp |
-| Bao nhiêu phần request thất bại? | Tỷ lệ tổng lỗi trên tổng request |
-| Một nhóm có bị che bởi trung bình chung không? | Group by đúng đơn vị chịu ảnh hưởng |
+| Does a single spike matter? | Max over an appropriate window |
+| Does a high average level cause impact? | Average |
+| Are all observed points high? | Min with an above-threshold condition |
+| How many errors occurred in the window? | Sum over an appropriate count model |
+| What fraction of requests failed? | Ratio of total errors to total requests |
+| Is one group masked by an overall average? | Group by the exact affected unit |
 
-Bảng là hướng thiết kế, không phải công thức dùng chung cho mọi nguồn. Cần kiểm tra đánh đổi giữa phát hiện nhanh, nhiễu và mức tác động.
+This table is a design guide, not a one-size-fits-all formula for every source. You must check trade-offs among fast detection, noise, and impact severity.
 
-### Bước 4: Chọn thời gian và chính sách dữ liệu
+### Step 4: Choose timing and data policy
 
-Ghi cụ thể:
+Specify explicitly:
 
-- Cửa sổ đánh giá.
-- Tần suất dự kiến theo loại cấu hình.
-- Độ trễ dữ liệu và evaluation delay nếu cần.
-- Cách xử lý nhóm mới.
+- Evaluation window.
+- Expected frequency by configuration type.
+- Data latency and evaluation delay if needed.
+- New group handling.
 - Require full window.
-- Hành vi khi không có điểm dữ liệu.
+- Behavior when no data points exist.
 
-Không dùng một trường “duration” để bao hàm tất cả các quyết định này trong mô tả.
+Do not use a single "duration" field to cover all these decisions in a specification.
 
-### Bước 5: Chọn threshold và recovery có căn cứ
+### Step 5: Choose threshold and recovery with evidence
 
-Dùng dữ liệu giai đoạn bình thường và giai đoạn có tác động để xem điều kiện có phân biệt được hai trường hợp không. Ghi đơn vị ngưỡng và lý do vận hành.
+Use data from normal periods and impact periods to see whether the condition distinguishes the two cases. Document the threshold unit and operational rationale.
 
-Ngưỡng 80 trong bài chỉ minh họa phép tính. Nó không phải khuyến nghị chung rằng mọi worker, CPU hay pool đều nên cảnh báo ở 80%.
+The threshold 80 in this lesson only illustrates the calculation. It is not a general recommendation that every worker, CPU, or pool should alert at 80%.
 
-### Bước 6: Chuẩn bị đường điều tra
+### Step 6: Prepare the investigation path
 
-Thông báo nên dẫn người nhận tới dữ liệu đúng nhóm và khoảng thời gian. Với ví dụ worker, đường đi có thể là:
+The notification should guide the recipient to the data for the exact group and time range. For the worker example, the path could be:
 
 ```text
-Monitor worker busy
-→ queue wait và tuổi job cũ nhất
-→ logs/traces của job chậm
-→ tài nguyên và dependency
-→ runbook xử lý đã được nhóm thống nhất
+Worker busy monitor
+→ queue wait and oldest job age
+→ logs/traces of slow jobs
+→ resources and dependencies
+→ team-agreed remediation runbook
 ```
 
-Giá trị của monitor đến từ khả năng hỗ trợ quyết định. Nếu điều kiện đúng nhưng không có hành động hoặc bằng chứng tiếp theo, cần xem lại mức ưu tiên và thiết kế quy trình.
+A monitor's value comes from supporting decisions. If the condition triggers yet there is no follow-up action or evidence, reconsider the priority level and workflow design.
 
-## 14. Bảng đối chiếu khi dashboard và monitor khác nhau
+## 14. Reconciliation Checklist When Dashboard and Monitor Differ
 
-| Kiểm tra | Điều cần ghi nhận | Dấu hiệu sai khác |
+| Check | What to record | Signs of mismatch |
 | --- | --- | --- |
-| Metric | Tên, kiểu, định nghĩa | Cùng tên gần giống nhưng khác nguồn |
-| Đơn vị | Giây, ms, byte, tỷ lệ, phần trăm | Hiển thị đổi đơn vị nhưng threshold giữ thang khác |
-| Scope | env, service, region, tag khác | Dashboard theo biến, monitor dùng lọc cố định khác |
-| Group | Các tag group by và nhóm đang xem | So một nhóm với trung bình toàn bộ |
-| Tổng hợp không gian | avg, sum, min, max theo series | Worker xấu bị gộp với worker tốt |
-| Tổng hợp thời gian | avg, min, max, sum trên cửa sổ | So đỉnh với average |
-| Công thức | Tử số, mẫu số, thứ tự tính | Tỷ lệ của tổng khác trung bình tỷ lệ |
-| Rollup và hàm | Bucket, moving rollup, fill | Điểm hiển thị đã bị làm mượt |
-| Cửa sổ | Khoảng nguồn của lần đánh giá | Dashboard 24 giờ, monitor năm phút |
-| Delay | Khoảng lùi và nhóm mới | So sai thời điểm |
-| Dữ liệu thiếu | Mẫu, tag, timestamp, khả năng đánh giá | Trạng thái cũ bị hiểu là kết quả mới |
-| Recovery | Điều kiện phục hồi | Dưới alert threshold nhưng chưa phục hồi |
-| Thông báo | Trạng thái, người nhận, routing | Điều kiện đạt nhưng không có tin ở đích mong muốn |
+| Metric | Name, type, definition | Similar names but different sources |
+| Unit | Seconds, ms, bytes, ratio, percent | Display converts units while threshold keeps another scale |
+| Scope | env, service, region, other tags | Dashboard uses variables, monitor uses different fixed filters |
+| Group | Group-by tags and viewed group | Comparing one group against the overall average |
+| Space aggregation | avg, sum, min, max across series | Bad worker averaged with healthy workers |
+| Time aggregation | avg, min, max, sum over window | Comparing a spike against average |
+| Formula | Numerator, denominator, calculation order | Ratio of sums differs from average of ratios |
+| Rollup and functions | Bucket, moving rollup, fill | Displayed points were smoothed |
+| Window | Source range of the evaluation run | 24-hour dashboard vs. five-minute monitor |
+| Delay | Lookback offset and new group | Comparing wrong timestamps |
+| Missing data | Samples, tags, timestamps, evaluability | Stale state mistaken for a fresh result |
+| Recovery | Recovery condition | Below alert threshold yet not recovered |
+| Notification | State, recipients, routing | Condition met yet no message at expected destination |
 
-Thứ tự này đi từ dữ liệu tới phép tính rồi tới vận hành. Nó giúp tránh việc sửa một lớp trong khi nguyên nhân nằm ở lớp khác.
+This order moves from data to calculation to operations. It helps avoid fixing one layer while the root cause lies in another.
 
-## 15. Bài thực hành với phép tính nhỏ
+## 15. Practice Exercises with Small Calculations
 
-### Phần A: So sánh các aggregator
+### Part A: Comparing aggregators
 
-Giả sử một gauge có các điểm đã căn thẳng trong cửa sổ:
+Suppose a gauge has aligned points in the window:
 
 ```text
 20, 20, 90, 90, 90
 ```
 
-Tính:
+Compute:
 
 1. Average.
 2. Max.
 3. Min.
-4. Điều kiện nào đạt nếu ngưỡng là > 80?
-5. Giá trị mới nhất có đủ để suy ra kết quả average không?
+4. Which condition is met if the threshold is `> 80`?
+5. Is the latest value enough to deduce the average result?
 
-Kết quả đối chiếu: average bằng 62, max bằng 90, min bằng 20. Chỉ max > 80 đạt trên bộ dữ liệu này. Giá trị cuối 90 không cho biết trung bình toàn cửa sổ.
+Reference result: average is 62, max is 90, min is 20. Only `max > 80` is met on this dataset. The final value 90 does not tell you the window-wide average.
 
-### Phần B: Scope toàn bộ và scope theo nhóm
+### Part B: Overall scope vs. grouped scope
 
-Hai region có mức trung bình trong cửa sổ:
+Two regions have window averages:
 
 ```text
 region-a = 92
 region-b = 12
 ```
 
-Giả sử mỗi region có một series với trọng số bằng nhau trong ví dụ.
+Assume each region has one series with equal weight in the example.
 
-1. Tính average toàn bộ.
-2. So với điều kiện > 80.
-3. So với monitor đánh giá từng region.
-4. Viết hai câu hỏi vận hành khác nhau mà hai cấu hình đang trả lời.
+1. Compute the overall average.
+2. Compare against `> 80`.
+3. Compare against a monitor evaluating each region separately.
+4. Write the two different operational questions the two configurations answer.
 
-Kết quả đối chiếu: average toàn bộ là 52. Một monitor toàn bộ theo average không đạt điều kiện; nhóm region-a đạt nếu được đánh giá riêng với cùng ngưỡng và dữ liệu đủ.
+Reference result: overall average is 52. An overall average monitor does not meet the condition; group `region-a` meets it if evaluated separately with the same threshold and sufficient data.
 
-### Phần C: Tỷ lệ tổng và trung bình tỷ lệ
+### Part C: Ratio of sums and average of ratios
 
-Dùng dữ liệu:
+Use the data:
 
-| Khoảng | Lỗi | Request |
+| Interval | Errors | Requests |
 | --- | --- | --- |
 | A | 4 | 20 |
 | B | 6 | 980 |
 
-1. Tính tỷ lệ từng khoảng.
-2. Tính trung bình hai tỷ lệ.
-3. Tính tỷ lệ tổng.
-4. Nếu ngưỡng là 5%, kết quả khác nhau ra sao?
+1. Compute each interval's rate.
+2. Compute the average of the two rates.
+3. Compute the ratio of sums.
+4. If the threshold is 5%, how do the outcomes differ?
 
-Tỷ lệ từng khoảng là 20% và khoảng 0,6122%. Trung bình hai tỷ lệ khoảng 10,3061%, còn tỷ lệ tổng là 1%. Hai cách đặt trọng số tạo quyết định khác nhau.
+Each interval's rate is 20% and approximately 0.6122%. The average of the two rates is approximately 10.3061%, while the ratio of sums is 1%. The two weighting methods yield different decisions.
 
-### Phần D: Khớp thời gian đánh giá
+### Part D: Matching evaluation time
 
-Giả sử monitor được đánh giá tại 16:10, cửa sổ mười phút và delay ba phút.
+Suppose a monitor is evaluated at 16:10, with a ten-minute window and a three-minute delay.
 
-1. Xác định khoảng dữ liệu xấp xỉ cần đối chiếu.
-2. Giải thích vì sao điểm nguồn tại 16:10 chưa phải dữ liệu tương ứng.
-3. Ghi cả hai mốc tuyệt đối và múi giờ trong bản điều tra.
+1. Determine the approximate data range to reconcile.
+2. Explain why a source point at 16:10 is not part of the corresponding data.
+3. Record both absolute timestamps and timezone in the investigation notes.
 
-Khoảng đối chiếu xấp xỉ 15:57 đến 16:07. Mốc 16:10 là thời điểm thực hiện đánh giá, trong khi cửa sổ nguồn đã được lùi lại.
+Approximate reconciliation range is 15:57 to 16:07. Timestamp 16:10 is when the evaluation ran, whereas the source window was shifted backward.
 
-### Phần E: Kiểm tra trong Datadog
+### Part E: Checking in Datadog
 
-Trong môi trường học, chọn một metric có dữ liệu và một scope nhỏ:
+In a learning environment, pick a metric with data and a small scope:
 
-1. Vẽ query nguồn.
-2. Mở cấu hình metric threshold monitor phù hợp.
-3. So Source Data và Evaluated Data.
-4. Đổi average sang max trong preview và ghi sự khác biệt.
-5. Xem một trường hợp thiếu dữ liệu hoặc scope không có dữ liệu.
-6. Ghi cấu hình đầy đủ để người khác tái tạo phép đối chiếu.
+1. Plot the source query.
+2. Open a matching metric threshold monitor configuration.
+3. Compare Source Data and Evaluated Data.
+4. Switch `average` to `max` in preview and note the difference.
+5. Inspect a missing-data case or a scope with no data.
+6. Record the full configuration so someone else can reproduce the reconciliation.
 
-Chỉ gửi thông báo thử tới đích được phép sử dụng trong môi trường học. Việc bấm thử thông báo kiểm tra đường gửi; nó không tự chứng minh điều kiện dữ liệu sẽ kích hoạt đúng trong sản xuất.
+Only send test notifications to destinations permitted in the learning environment. Clicking test notification checks the delivery path; it does not by itself prove the data condition will trigger properly in production.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Vì sao một đỉnh trên dashboard chưa đủ chứng minh monitor average phải ALERT?
-2. Hai lớp avg trong một metric monitor query khác nhau ở đâu?
-3. Max(last_5m) có thể còn cao khi điểm mới nhất đã giảm vì sao?
-4. Min > ngưỡng có chứng minh đại lượng cao liên tục trong mọi giây không?
-5. Vì sao sum của gauge queue depth không phải tổng job đã phát sinh?
-6. Evaluation delay khác new group delay và renotify thế nào?
-7. Vì sao tỷ lệ tổng request khác trung bình tỷ lệ từng phút?
-8. Khi monitor có as_count(), cần chú ý thứ tự phép tính nào?
-9. Một lần đánh giá bị bỏ qua có ý nghĩa gì đối với trạng thái đang hiển thị?
-10. Vì sao cần kiểm tra scope của query thay vì suy từ tên hoặc tag quản lý monitor?
-11. Preview với cấu hình mới có chứng minh cấu hình lịch sử đã hoạt động giống vậy không?
-12. Cần kiểm tra gì trước khi thay threshold vì không nhận được thông báo?
+1. Why is a spike on a dashboard not enough to prove an `average` monitor must ALERT?
+2. How do the two `avg` layers in a metric monitor query differ?
+3. Why can `max(last_5m)` remain high when the latest point has already dropped?
+4. Does `min > threshold` prove the quantity was continuously high during every second?
+5. Why is the `sum` of a `queue depth` gauge not the total number of jobs created?
+6. How does evaluation delay differ from new group delay and renotify?
+7. Why does the overall request error rate differ from the average of per-minute rates?
+8. When a monitor uses `as_count()`, what order of operations must you pay attention to?
+9. What does a skipped evaluation mean for the currently displayed state?
+10. Why should you check the query scope instead of inferring it from the monitor name or management tags?
+11. Does previewing with a new configuration prove that historical configurations behaved the same way?
+12. What should you check before changing the threshold because no notification was received?
 
-Bạn đã nắm được bài học khi có thể chọn một nhóm, một thời điểm đánh giá, xác định đúng dữ liệu nguồn và tự tính được vì sao điều kiện đạt hoặc không đạt. Khi đó, biểu đồ là công cụ kiểm tra và điều tra; monitor là quy tắc được mô tả rõ, có dữ liệu phù hợp và có đường phản ứng cụ thể.
+You have mastered this lesson when you can pick a group and an evaluation timestamp, identify the exact source data, and calculate for yourself why the condition is or is not met. At that point, charts serve as verification and investigation tools; monitors are clearly specified rules backed by appropriate data and concrete response paths.

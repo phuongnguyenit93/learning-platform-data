@@ -1,76 +1,76 @@
-# Điều chỉnh log indexing, archive và quota theo giá trị sử dụng
+# Tuning Log Indexing, Archiving, and Quotas by Usage Value
 
-Một dòng log lỗi thanh toán và một dòng health check thành công đều chiếm chỗ trong hệ thống log, nhưng chúng không phục vụ cùng một công việc. Dòng thứ nhất có thể cần ngay khi khách hàng không thanh toán được. Dòng thứ hai có thể chỉ đóng góp vào xu hướng hoặc làm mẫu cho việc kiểm tra đường thu thập.
+A payment error log and a successful health check log both occupy space in a logging system, yet they do not serve the same job. The first may be needed immediately when a customer cannot complete payment. The second may only contribute to trends or serve as a sample verifying collection health.
 
-Điều chỉnh chi phí Logs trong Datadog bắt đầu bằng việc xác định log nào cần cho cảnh báo, điều tra và đối soát; cần lấy ra nhanh đến mức nào; và phải giữ khả năng đó trong bao lâu. Từ yêu cầu ấy, đội vận hành mới chọn cách indexing, archive và quota phù hợp.
+Tuning Logs costs in Datadog starts by identifying which logs are needed for alerting, investigation, and reconciliation; how fast they must be retrieved; and how long that capability must last. Only from those requirements do operations teams choose appropriate indexing, archiving, and quotas.
 
-Bài học thuộc chương **Chi phí và quản trị**, tập trung vào cách đưa ra quyết định và kiểm chứng tác động trên khả năng quan sát. Các tên log, tỷ lệ lấy mẫu, thời hạn và quota trong ví dụ đều là giả định học tập. Chúng không phải mặc định, đơn giá hoặc cấu hình nên áp dụng nguyên xi cho tài khoản Datadog.
+This lesson belongs to the **Cost and Governance** chapter and focuses on making decisions and verifying impacts on observability. Log names, sampling rates, durations, and quotas in examples are hypothetical for learning. They are not defaults, unit prices, or configurations to apply verbatim to a Datadog account.
 
-## 1. Định nghĩa giá trị sử dụng bằng công việc cụ thể
+## 1. Define usage value through concrete jobs
 
-Một nhóm log có giá trị khi giúp hoàn thành một công việc đã được xác định. “Log quan trọng” là mô tả quá rộng để chọn chính sách; cần nêu rõ người dùng và câu hỏi.
+A log group has value when it helps complete a defined job. "Important logs" is too broad a description for choosing policies; you must specify the user and the question.
 
-| Công việc giả định | Câu hỏi cần trả lời | Đặc điểm truy cập |
+| Hypothetical job | Question to answer | Access characteristics |
 |---|---|---|
-| Trực sự cố checkout | Giao dịch đang lỗi ở bước nào? | Cần bằng chứng trong lúc xử lý |
-| Kiểm tra rollout | Phiên bản mới có sinh mẫu lỗi khác không? | Truy vấn tập trung quanh lần phát hành |
-| Hỗ trợ khách hàng | Giao dịch đã có những lần retry nào? | Tìm theo định danh trong cửa sổ hỗ trợ |
-| Đối soát định kỳ | Những sự kiện nào thuộc kỳ đang kiểm tra? | Truy cập theo lịch hoặc theo yêu cầu |
-| Theo dõi health check | Nguồn hoặc dịch vụ có ngừng hoạt động không? | Cần số tổng hợp hoặc dấu hiệu bất thường |
-| Debug một lỗi đang điều tra | Ngữ cảnh chi tiết ở phạm vi đã chọn là gì? | Nhu cầu tăng tạm thời rồi kết thúc |
+| Checkout incident on-call | At which step is the transaction failing? | Needs evidence while handling the incident |
+| Rollout verification | Does the new version produce different error patterns? | Queries clustered around releases |
+| Customer support | Which retries occurred on the transaction? | Lookup by identifier within support window |
+| Periodic reconciliation | Which events belong to the period under review? | Accessed on schedule or on demand |
+| Health check monitoring | Did a source or service stop operating? | Needs aggregate counts or anomaly signals |
+| Debugging an active issue | What is the detailed context within a chosen scope? | Temporary spike in need that later ends |
 
-Với từng công việc, hãy ghi:
+For each job, record:
 
 ```text
-Người sử dụng:
-Câu hỏi:
-Nguồn log cần có:
-Trường dùng để tìm hoặc liên kết:
-Thời gian cần nhận được kết quả:
-Khoảng lịch sử cần truy cập:
-Mức thiếu dữ liệu có thể chấp nhận:
-Chủ sở hữu chính sách:
+User:
+Question:
+Required log sources:
+Fields used for lookup or correlation:
+Required turnaround time for results:
+Historical window to access:
+Acceptable data-loss level:
+Policy owner:
 ```
 
-Hai nhóm cùng có mức `info` vẫn có thể cần chính sách khác nhau. Một sự kiện nghiệp vụ thành công có thể cần để đối soát; một thông báo thành công lặp lại có thể ít được dùng hơn. Mức log chỉ là một thuộc tính, không phải bảng xếp hạng giá trị sử dụng.
+Two groups both at `info` level can still require different policies. A successful business event may be needed for reconciliation; a repeated successful status message may be used far less. Log level is merely one attribute, not a ranking of usage value.
 
-Khi không có người sở hữu hoặc không biết câu hỏi mà nhóm log phục vụ, cần bổ sung thông tin trước khi kéo dài retention hay loại bỏ dữ liệu hàng loạt.
+When no owner exists or the question served by a log group is unknown, gather that information before extending retention or bulk-dropping data.
 
-## 2. Tách ba điểm điều khiển và một đường nhận dữ liệu
+## 2. Separate three control points and one intake path
 
-Đội vận hành cần phân biệt rõ:
+Operations teams must clearly distinguish:
 
-| Thành phần | Quyết định được đặt ra | Điều không thể tự suy ra |
+| Component | Decision being made | What cannot be automatically inferred |
 |---|---|---|
-| Ingestion | Dữ liệu nào đã được nhận vào nền tảng? | Không phải mọi log đã nhận đều nằm trong tập tìm kiếm đang chọn |
-| Indexing | Log nào được giữ ở đường tìm kiếm tương ứng? | Indexed events giảm không chứng minh bytes nhận giảm |
-| Archive | Bản lưu nào được đưa tới đích dài hạn? | Có cấu hình archive không chứng minh đã lấy lại được dữ liệu |
-| Quota | Giới hạn lượng log đi vào index trong chu kỳ đã định | Không phải bảo đảm tổng chi phí của mọi thành phần bị chặn ở cùng mức |
+| Ingestion | Which data entered the platform? | Not every received log sits in the chosen search set |
+| Indexing | Which logs are kept in the corresponding search path? | Lower indexed events do not prove ingested bytes fell |
+| Archive | Which backups are sent to long-term destinations? | Having archive config does not prove data is retrievable |
+| Quota | Cap on logs entering an index in a defined cycle | Not a guarantee all billing components are capped at that level |
 
-Một sơ đồ tư duy:
+A mental diagram:
 
 ```mermaid
 flowchart LR
-    A[Ứng dụng và hạ tầng] --> B[Thu thập và gửi]
-    B --> C[Logs được nhận]
-    C --> D[Đường indexing theo chính sách]
-    C --> E[Đường archive theo cấu hình]
-    C --> F[Đường tổng hợp đã thiết kế]
-    D --> G[Truy vấn và tài sản phụ thuộc]
-    E --> H[Tìm lại dữ liệu cũ]
+    A[Applications and infrastructure] --> B[Collection and shipping]
+    B --> C[Received logs]
+    C --> D[Indexing path per policy]
+    C --> E[Archive path per config]
+    C --> F[Designed aggregation path]
+    D --> G[Queries and dependent assets]
+    E --> H[Historical data retrieval]
 ```
 
-Sơ đồ chỉ thể hiện các quyết định cần đánh giá; nó không mô tả mọi thành phần nội bộ của Datadog.
+This diagram only shows decisions to evaluate; it does not describe all internal Datadog components.
 
-Nếu mục tiêu là giảm lượng dữ liệu rời môi trường, cần đánh giá cả nguồn phát hoặc bước trước khi gửi. Nếu mục tiêu là giảm phần log tìm kiếm thường dùng, indexing là điểm cần xem. Nếu mục tiêu là giải quyết yêu cầu hỗ trợ đến muộn, cần đánh giá đường lưu và đường truy cập dữ liệu cũ.
+If the goal is to reduce data leaving the environment, evaluate emitters or pre-send steps. If the goal is to reduce routinely searchable logs, indexing is the point to inspect. If the goal is to handle late-arriving support requests, evaluate storage and historical access paths.
 
-Một thay đổi có thể tác động nhiều công việc cùng lúc. Vì vậy, ghi rõ “đang điều chỉnh ở đâu” giúp người duyệt biết chỉ tiêu nào nên đổi và khả năng nào cần được kiểm chứng.
+A single change can affect multiple jobs simultaneously. Thus, stating clearly "where we are tuning" helps approvers see which metric should change and which capabilities need verification.
 
-## 3. Phân loại bằng thuộc tính ổn định và có chủ sở hữu
+## 3. Classify using stable, owned attributes
 
-Một chính sách tốt cần nhận diện được nhóm log bằng dữ liệu có cấu trúc. Nếu chỉ dựa vào một từ trong message, thay đổi nội dung thông báo có thể làm quy tắc đổi hành vi.
+A good policy identifies log groups via structured data. Relying solely on a word inside a message allows message-text changes to alter rule behavior.
 
-Ví dụ một bản ghi giả định:
+Example hypothetical record:
 
 ```json
 {
@@ -84,515 +84,515 @@ Ví dụ một bản ghi giả định:
 }
 ```
 
-Các trường `event_type` và `log_purpose` trong ví dụ do bài học đặt ra. Chúng chỉ hữu ích nếu ứng dụng hoặc bước xử lý thực sự tạo chúng đúng cách. Không nên viết filter rồi mặc định mọi nguồn đã có cùng cấu trúc.
+Fields `event_type` and `log_purpose` in this example are invented by the lesson. They are useful only if applications or processing steps actually produce them reliably. Do not write filters assuming every source already shares the same schema.
 
-Bảng phân nhóm giả định:
+Hypothetical grouping table:
 
-| Nhóm | Căn cứ nhận diện | Người xác nhận |
+| Group | Identification basis | Verifier |
 |---|---|---|
-| Lỗi nghiệp vụ cần điều tra | Loại sự kiện và dịch vụ | Đội ứng dụng |
-| Sự kiện cần đối soát | Mục đích bản ghi đã định nghĩa | Đội nghiệp vụ và chủ sở hữu dữ liệu |
-| Health check thành công | Loại sự kiện cùng kết quả | Đội vận hành |
-| Debug tạm thời | Phạm vi tính năng hoặc đợt điều tra | Người phụ trách sự cố |
-| Nhóm chưa phân loại | Thiếu hoặc không khớp thuộc tính | Đội sở hữu nguồn phát |
+| Business errors requiring investigation | Event type and service | Application team |
+| Events requiring reconciliation | Defined record purpose | Business team and data owner |
+| Successful health checks | Event type plus outcome | Operations team |
+| Temporary debug logs | Feature scope or investigation batch | Incident owner |
+| Unclassified group | Missing or mismatched attributes | Emitter-owning team |
 
-Nhóm chưa phân loại cần được quan sát. Nếu mọi dữ liệu mới rơi vào một nhóm chung không ai xem, chính sách có thể bỏ sót nguồn giá trị hoặc nguồn gây tăng usage.
+The unclassified group must be watched. If all new data falls into a generic bucket nobody reviews, policies can miss valuable sources or sources driving usage spikes.
 
-Phải thử cả trường hợp thiếu thuộc tính, giá trị sai và loại sự kiện mới. Một quy tắc có vẻ đúng với vài log mẫu chưa bảo đảm hành vi đúng khi nguồn phát không đồng nhất.
+Test missing attributes, bad values, and new event types too. A rule looking right on a few sample logs does not guarantee proper behavior when emitters are inconsistent.
 
-Quản trị log có liên hệ trực tiếp với chất lượng tags và attributes: dữ liệu được đặt tên rõ ràng giúp chính sách chi phí bớt phụ thuộc vào việc đoán nội dung message.
+Log governance connects directly to tag and attribute quality: clearly named data keeps cost policies from guessing message text.
 
-## 4. Thiết kế thứ tự index và exclusion có chủ đích
+## 4. Design index order and exclusions intentionally
 
-Trong Datadog, log đi vào index đầu tiên có filter phù hợp. Bên trong index, exclusion được xét theo thứ tự; chỉ exclusion đầu tiên đang hoạt động và phù hợp quyết định việc xử lý ở bước đó. Loại khỏi index không đồng nghĩa bỏ trước ingestion; các đường khác còn phụ thuộc cấu hình của chúng. [Tài liệu Log Indexes](https://docs.datadoghq.com/logs/log_configuration/indexes/).
+In Datadog, logs enter the first index with a matching filter. Inside an index, exclusions are evaluated in order; only the first active matching exclusion determines handling at that step. Excluding from an index does not mean dropping before ingestion; other paths still depend on their own configurations. [Log Indexes Documentation](https://docs.datadoghq.com/logs/log_configuration/indexes/).
 
-Có thể dùng bảng định tuyến giả định để kiểm tra thiết kế trước khi cấu hình:
+Use a hypothetical routing table to validate design before configuring:
 
-| Thứ tự ý định | Tập log | Đường dự kiến |
+| Intended order | Log set | Target path |
 |---|---|---|
-| 1 | Sự kiện đối soát đã được xác nhận | Nhóm chính sách đối soát |
-| 2 | Lỗi cần trực sự cố | Nhóm chính sách điều tra |
-| 3 | Health check thành công lặp lại | Nhóm chính sách lưu lượng lớn |
-| 4 | Phần còn lại | Nhóm mặc định được theo dõi |
+| 1 | Verified reconciliation events | Reconciliation policy group |
+| 2 | Errors needing incident on-call | Investigation policy group |
+| 3 | Repeated successful health checks | High-volume policy group |
+| 4 | Remainder | Monitored default group |
 
-Đây là bảng ý định, không phải bản cấu hình có thể nhập trực tiếp.
+This is an intent table, not a configuration ready for direct import.
 
-Vấn đề cần kiểm tra là giao nhau giữa các tập. Một log có thể vừa là lỗi vừa thuộc quy trình đối soát. Chính sách nào phải có hiệu lực với log đó? Câu trả lời phải được quyết định trước, không để thứ tự vô tình trả lời thay.
+What must be checked is overlap between sets. A single log can be both an error and part of a reconciliation workflow. Which policy must win for that log? Decide that upfront rather than letting accidental order decide.
 
-Tương tự, một quy tắc rất rộng đặt trước quy tắc hẹp có thể làm quy tắc hẹp không còn xử lý dữ liệu như người viết mong muốn. Việc chỉ nhìn tên filter chưa đủ; cần cho các log mẫu đi qua theo đúng thứ tự.
+Similarly, a very broad rule placed before a narrow rule can prevent the narrow rule from ever seeing the data as intended. Reading filter names alone is insufficient; trace sample logs through the exact order.
 
-Một bảng kiểm chứng tối thiểu nên có:
+A minimal verification table should include:
 
 ```text
-Log mẫu:
-Các điều kiện mà log phù hợp:
-Quy tắc đầu tiên phù hợp:
-Đường thực sự nhận log:
-Phần được giữ tìm kiếm:
-Phần còn được lưu ở đường khác:
+Sample log:
+Conditions the log matches:
+First matching rule:
+Path actually receiving the log:
+Portion retained for search:
+Portion still stored on other paths:
 ```
 
-Không nên xóa index để thực hiện một thay đổi thử về bộ lọc. Hãy chọn thao tác phù hợp với mục tiêu và xác minh tác động của chính thao tác đó.
+Do not delete an index to perform a small filter test. Choose the operation suited to the goal and verify the impact of that exact operation.
 
-## 5. Exclusion và sampling cần bảo vệ ngữ cảnh điều tra
+## 5. Exclusions and sampling must protect investigative context
 
-Với một nhóm log lặp lại, đội có thể đề xuất giữ một phần trong tập tìm kiếm. Nhưng một tỷ lệ phần trăm không mô tả đầy đủ chất lượng bằng chứng.
+For a repetitive log group, teams may propose keeping a fraction in the search set. Yet a percentage alone does not describe evidence quality.
 
-Xét luồng giả định của một giao dịch:
+Consider a hypothetical transaction flow:
 
 ```text
-Bắt đầu -> kiểm tra tồn kho -> gọi thanh toán -> retry -> hoàn tất
+Start -> inventory check -> payment call -> retry -> complete
 ```
 
-Nếu chỉ giữ các sự kiện rời rạc, người điều tra có thể thấy bước retry nhưng thiếu phần bắt đầu hoặc kết quả. Nếu mục tiêu là dựng trình tự giao dịch, cần đánh giá cách giữ ngữ cảnh ở cấp thực thể thích hợp, với trường liên kết thực sự tồn tại.
+Keeping isolated events lets an investigator see the retry step while missing the start or outcome. If the goal is reconstructing transaction sequence, evaluate keeping context at an appropriate entity level using a correlation field that genuinely exists.
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-- Đang chọn log độc lập hay chọn theo một thực thể có liên kết?
-- Các nguồn cùng một giao dịch có dùng cùng định danh không?
-- Lỗi hiếm có thể bị mất khỏi tập tìm kiếm như thế nào?
-- Có nhóm sự kiện nào cần chính sách riêng?
-- Mẫu còn lại phục vụ xem xu hướng hay phục vụ xác minh một trường hợp cụ thể?
+- Are you selecting logs independently or by a linked entity?
+- Do sources along the same transaction share the same identifier?
+- How might rare errors be lost from the search set?
+- Do any event groups need a separate policy?
+- Is the remaining sample for trend viewing or verifying specific cases?
 
-Không nên tính tỷ lệ lỗi nghiệp vụ trực tiếp từ tập log đã bị chọn lọc nếu chưa hiểu cách chọn và mẫu số. Chẳng hạn, giữ phần lớn lỗi nhưng chỉ một phần thành công sẽ làm tỷ lệ lỗi trong tập tìm kiếm khác tỷ lệ của luồng gốc.
+Do not calculate business error rates directly from a selectively filtered log set without understanding selection and denominators. For example, keeping most errors while keeping only a slice of successes makes the error rate in the search set differ from the raw stream's rate.
 
-Ví dụ giả định:
+Hypothetical example:
 
-| Luồng gốc | Số sự kiện | Phần giữ trong bài toán |
+| Raw stream | Event count | Retained in exercise |
 |---|---:|---:|
-| Thành công | 9.900 | 990 |
-| Thất bại | 100 | 100 |
+| Success | 9,900 | 990 |
+| Failed | 100 | 100 |
 
-Tỷ lệ thất bại của luồng gốc là 1%. Trong tập giữ gồm 1.090 sự kiện, tỷ lệ khoảng 9,17%. Hai tỷ lệ trả lời hai câu hỏi khác nhau.
+The raw stream failure rate is 1%. Within the retained set of 1,090 events, the rate is about 9.17%. Those two rates answer two different questions.
 
-Ví dụ là phép tính minh họa về mẫu số, không phải cấu hình sampling được đề xuất. Khi cần cảnh báo tỷ lệ, hãy xác định một nguồn đo có phạm vi phù hợp thay vì suy diễn từ tập tìm kiếm đã thay chính sách.
+This example illustrates denominators, not a recommended sampling configuration. When rate alerts are needed, identify a measurement source with appropriate scope rather than inferring from a policy-altered search set.
 
-## 6. Chọn retention và tầng truy vấn theo hạn xử lý công việc
+## 6. Pick retention and query tiers by job turnaround
 
-Thời hạn lưu cần được gắn với công việc: cửa sổ điều tra của đội trực, độ trễ nhận yêu cầu hỗ trợ hoặc chu kỳ đối soát. “Càng lâu càng tốt” không giúp đánh giá giá trị của phần chi phí thêm.
+Retention durations should tie to the job: on-call investigation window, support ticket arrival lag, or reconciliation cycles. "As long as possible" does not help evaluate the value of extra cost.
 
-Bảng yêu cầu giả định:
+Hypothetical requirements table:
 
-| Nhóm log | Cần kết quả trong | Khoảng lịch sử | Phép dùng cần có |
+| Log group | Results needed within | Historical range | Required operations |
 |---|---|---|---|
-| Lỗi đang xảy ra | Trong ca xử lý | Cửa sổ gần | Lọc, đọc ngữ cảnh và liên kết |
-| Điều tra rollout | Khi đánh giá phát hành | Các đợt cần so sánh | Phân nhóm theo phiên bản |
-| Đối soát theo yêu cầu | Trong hạn nghiệp vụ | Dài hơn cửa sổ trực | Tìm lại tập giao dịch liên quan |
-| Debug tạm thời | Khi xử lý lỗi cụ thể | Phạm vi đợt debug | Đọc chi tiết đã chọn |
+| Active errors | Within shift handling time | Recent window | Filter, read context, and correlate |
+| Rollout investigation | During release evaluation | Versions to compare | Group by version |
+| On-demand reconciliation | Within business SLA | Longer than on-call window | Retrieve related transaction set |
+| Temporary debug | While fixing specific bug | Debug window | Read selected details |
 
-Các thời gian cần được đội điền bằng căn cứ thật; bảng không ấn định số ngày chung.
+Durations must be filled in by teams using real evidence; this table does not prescribe universal day counts.
 
-Nếu xem xét Flex Logs, cần kiểm tra tính năng phù hợp. Tài liệu hiện hành mô tả Flex cho lưu dài và truy vấn khi cần; Flex hỗ trợ dashboard nhưng không hỗ trợ monitors và Watchdog. Một nhóm log dùng trong monitor cần được đánh giá trước khi đổi đường lưu. [Tài liệu Flex Logs](https://docs.datadoghq.com/logs/log_configuration/flex_logs/).
+If considering Flex Logs, check feature fit. Current documentation describes Flex for long retention and on-demand querying; Flex supports dashboards but does not support monitors and Watchdog. Log groups used in monitors must be evaluated before changing storage paths. [Flex Logs Documentation](https://docs.datadoghq.com/logs/log_configuration/flex_logs/).
 
-Đừng nghiệm thu bằng câu “log vẫn còn xem được”. Cần kiểm chứng thao tác cụ thể: tổng hợp theo trường nào, dùng trên tài sản nào và với độ trễ nào.
+Do not sign off with "logs are still viewable." Verify concrete operations: aggregating by which fields, on which assets, and at what latency.
 
-Kéo dài một thời hạn lưu mới cũng không tự tạo lại dữ liệu đã hết hạn hoặc chưa từng được giữ. Khi lập kế hoạch, hãy tách tác động tới luồng mới và khả năng hiện có của dữ liệu cũ.
+Extending a new retention period also does not recreate expired data or data never retained. When planning, separate impacts on new streams from availability of older data.
 
-## 7. Archive phải có bằng chứng dữ liệu đến đích
+## 7. Archives must have proof data reaches the destination
 
-Datadog Log Archives có thể chuyển logs đã ingest sang cloud storage của tổ chức, gồm cả logs không indexed theo cấu hình archive. Tài liệu cũng cung cấp `datadog.archives.logs.bytes` và `datadog.archives.logs.count` để quan sát dữ liệu archive thành công. Cần xác định đường đang dùng là archive từ Datadog hay đường trực tiếp từ môi trường qua Observability Pipelines. [Tài liệu Log Archives](https://docs.datadoghq.com/logs/log_configuration/archives/).
+Datadog Log Archives can forward ingested logs to organization-owned cloud storage, including unindexed logs per archive config. Documentation also provides `datadog.archives.logs.bytes` and `datadog.archives.logs.count` to observe successful archiving. Identify whether the path is Datadog archiving or direct-from-environment archiving via Observability Pipelines. [Log Archives Documentation](https://docs.datadoghq.com/logs/log_configuration/archives/).
 
-Một thiết kế archive cần được kiểm chứng ở nhiều tầng:
+An archive design needs verification across multiple layers:
 
-| Tầng kiểm chứng | Bằng chứng cần có |
+| Verification layer | Required evidence |
 |---|---|
-| Phạm vi | Nhóm log cần lưu có phù hợp filter không? |
-| Đường ghi | Dữ liệu mẫu có thực sự đến đúng đích không? |
-| Nội dung | Các trường dùng để tìm và liên kết còn không? |
-| Vòng đời | Bản dữ liệu còn trong khoảng cần giữ không? |
-| Đường đọc | Có thể lấy lại dữ liệu bằng cơ chế dự kiến không? |
-| Người sử dụng | Người phụ trách có đủ quyền và hướng dẫn không? |
+| Scope | Do the logs needing archival match the filter? |
+| Write path | Does sample data actually arrive at the right destination? |
+| Content | Do fields used for lookup and correlation remain intact? |
+| Lifecycle | Does data remain for the required duration? |
+| Read path | Can data be retrieved through the planned mechanism? |
+| Users | Do responsible staff have permissions and runbooks? |
 
-Một trạng thái cấu hình hợp lệ hỗ trợ kiểm tra thiết lập, nhưng chưa thay thế việc tìm lại một tập log biết trước. Cần giữ bằng chứng có mốc thời gian và định danh mẫu rõ ràng.
+A valid configuration status supports setup checks, yet does not replace retrieving a known set of logs. Keep evidence with clear timestamps and sample identifiers.
 
-Ví dụ, đội đặt một giao dịch lab với mã `TX-LAB-042`, ghi mốc UTC và các sự kiện mong đợi. Sau khi dữ liệu được xử lý, họ kiểm tra đúng đích lưu và đường tìm lại. Không cần dùng dữ liệu khách hàng thật để thực hiện bài học về đường dữ liệu.
+For instance, a team creates a lab transaction `TX-LAB-042`, records the UTC timestamp and expected events, and after processing verifies the storage destination and retrieval path. Real customer data is unnecessary for learning data paths.
 
-Ngoài ra, hãy ghi người sở hữu storage và người sở hữu Logs. Nếu quyền ghi bị thay đổi hoặc vòng đời bucket được chỉnh, ai sẽ phát hiện và ai sửa? Một chính sách archive không có trách nhiệm vận hành rõ ràng sẽ khó dùng khi cần gấp.
+In addition, record the storage owner and Logs owner. If write permissions change or bucket lifecycles are edited, who detects and fixes it? An archive policy without clear operational ownership is hard to use in emergencies.
 
-Việc giảm indexing chỉ nên dựa vào archive như một đường bằng chứng thay thế khi đường đó đã được kiểm chứng cho công việc liên quan.
+Reducing indexing should rely on archives as backup evidence only after that path has been verified for the relevant job.
 
-## 8. Đánh giá cả đường tìm lại và chi phí điều tra
+## 8. Evaluate both retrieval paths and investigation costs
 
-Archive Search có thể tìm trực tiếp trên archive mà không rehydrate trước. Chế độ Search hiển thị kết quả trên trang riêng và có giới hạn phân tích; để có khả năng sử dụng rộng hơn trong nền tảng hoặc giữ kết quả lâu hơn, cần xem các lựa chọn Search & Rehydration. [Tài liệu Archive Search](https://docs.datadoghq.com/logs/explorer/archive_search/).
+Archive Search can query directly on archives without pre-rehydrating. Search mode displays results on a dedicated page with limited analytics; for broader platform usage or longer result retention, inspect Search & Rehydration options. [Archive Search Documentation](https://docs.datadoghq.com/logs/explorer/archive_search/).
 
-Điều này đặt ra hai yêu cầu nghiệm thu khác nhau:
+This sets two different acceptance requirements:
 
-| Công việc | Kết quả cần chứng minh |
+| Job | Outcome to prove |
 |---|---|
-| Đọc một số sự kiện của giao dịch cũ | Tìm đúng bản ghi và nội dung cần đối soát |
-| Phân tích đợt lỗi cũ theo nhiều chiều | Đường truy cập hỗ trợ phép phân tích và tập dữ liệu cần dùng |
+| Read a few events from an old transaction | Find the exact records and contents needed for reconciliation |
+| Analyze an old error burst across dimensions | Access path supports required analytics and dataset |
 
-Không nên lấy việc mở được một bản ghi để chứng minh mọi dashboard hay notebook đều truy cập được cùng dữ liệu.
+Do not treat opening one record as proof that every dashboard or notebook can access the same data.
 
-Một phiếu tìm lại có thể dùng mẫu:
+A retrieval ticket can use a template:
 
 ```text
-Câu hỏi điều tra:
-Khoảng thời gian UTC:
-Nguồn hoặc archive:
-Định danh hoặc điều kiện tìm:
-Trường phải có trong kết quả:
-Đường truy cập dự kiến:
-Giới hạn quét hoặc khôi phục:
-Người chịu trách nhiệm:
-Điều kiện mở rộng phạm vi:
+Investigation question:
+UTC time range:
+Source or archive:
+Identifier or search criteria:
+Fields required in results:
+Expected access path:
+Scan or restore limit:
+Responsible person:
+Conditions to expand scope:
 ```
 
-Trong bài toán chi phí, cần tính cả dữ liệu quét, storage, đường truyền và công sức vận hành theo cấu hình thực tế. Một tập dữ liệu ít được truy vấn có thể phù hợp với đường lưu khác; nhưng nếu người hỗ trợ phải mở rất nhiều lần hoặc mất quá lâu để tìm lại, thiết kế cần được đánh giá lại.
+In cost analysis, account for scanned data, storage, transfer, and operational effort under the actual setup. A rarely queried dataset can suit an alternate storage tier; yet if support must open it frequently or retrieval takes too long, re-evaluate the design.
 
-Thu hẹp khoảng thời gian và phạm vi giúp cuộc điều tra có thể kiểm soát. Tuy nhiên, ít kết quả không tự chứng minh ít dữ liệu được đọc. Hãy quan sát số liệu của cơ chế tìm lại, thay vì chỉ nhìn số dòng kết quả.
+Narrowing time range and scope keeps investigations manageable. However, few returned results do not automatically mean little data was scanned. Observe metrics from the retrieval mechanism rather than just counting result rows.
 
-Các giới hạn và lựa chọn tầng storage còn phụ thuộc nhà cung cấp cùng tính năng đang dùng. Trước khi đổi vòng đời storage, cần xác minh đường đọc vẫn hỗ trợ lớp lưu trữ được chọn, không chỉ xem giá lưu mỗi đơn vị.
+Storage-tier limits and options also depend on providers and active features. Before altering storage lifecycles, verify the read path still supports the chosen storage class rather than looking only at unit storage rates.
 
-## 9. Hiểu đúng giới hạn mà daily quota đặt ra
+## 9. Understand the exact boundary set by daily quotas
 
-Daily quota giới hạn số log được index trong một ngày, sau bước exclusion. Khi chạm quota, log mới không còn được index vào index đó; các đường như Live Tail, archive và log-based metrics vẫn có thể tiếp tục theo cấu hình. Quota này không phải công tắc dừng toàn bộ ingestion. [Tài liệu daily quota của Log Indexes](https://docs.datadoghq.com/logs/log_configuration/indexes/#set-daily-quota).
+Daily quotas limit how many logs are indexed in a day, after exclusions. Upon hitting the quota, new logs are no longer indexed into that index; paths like Live Tail, archives, and log-based metrics can continue per configuration. This quota is not a kill switch stopping all ingestion. [Log Indexes Daily Quota Documentation](https://docs.datadoghq.com/logs/log_configuration/indexes/#set-daily-quota).
 
-Hệ quả vận hành cần được viết thành lời trước khi đặt quota:
+State the operational consequence in words before setting a quota:
 
-> Nếu nhóm dữ liệu vượt mức, đội nào sẽ thiếu dữ liệu trên đường tìm kiếm này, trong khoảng nào và sẽ dùng đường nào để tiếp tục làm việc?
+> If the data group exceeds the cap, which team loses data on this search path, during what window, and which path will they use to continue working?
 
-Một giới hạn có thể hữu ích để ngăn sự tăng đột biến của nhóm log có giá trị thấp, nhưng vẫn có khả năng làm mất bằng chứng tìm kiếm của nhóm được đặt chung trong index đó. Do đó, cần xem phạm vi index cùng với quota.
+A cap can usefully curb spikes in low-value logs, yet still drop search evidence for higher-value groups placed in the same index. Hence, review index scope alongside quota.
 
-Ví dụ suy luận giả định:
+Hypothetical reasoning example:
 
-- Một nguồn debug phát rất nhiều log ngoài dự kiến.
-- Nhóm lỗi nghiệp vụ dùng chung một index với nguồn debug.
-- Cả hai cùng chịu một giới hạn lượng của nhóm.
-- Nếu giới hạn được dùng hết trước khi lỗi cần điều tra xuất hiện, đường tìm kiếm có thể không đáp ứng như đội mong muốn.
+- A debug source emits far more logs than expected.
+- Business error logs share an index with that debug source.
+- Both share one group cap.
+- If the cap runs out before critical errors occur, the search path may fail to serve the team as expected.
 
-Ví dụ không khẳng định log lỗi luôn được ưu tiên hoặc luôn bị bỏ. Nó chỉ ra rằng giới hạn lượng không tự đánh giá giá trị nghiệp vụ của từng sự kiện.
+This example does not claim error logs are always prioritized or always dropped. It shows that volume caps do not themselves judge the business value of individual events.
 
-Hãy quyết định cách bảo vệ nhóm thiết yếu bằng thiết kế phạm vi, chính sách chọn dữ liệu và phương án phản ứng khi usage tăng. Không dùng một quota chung như thay thế cho việc phân loại.
+Protect essential groups via scope design, selection policies, and spike response plans. Do not treat a shared quota as a replacement for classification.
 
-Cũng không nên tự giả định log vượt quota sẽ rơi sang index phía sau hoặc xuất hiện trở lại sau reset. Muốn có đường khác, cần thiết kế và kiểm chứng đường đó; dữ liệu đã không được index cần được đánh giá qua bản lưu thực sự tồn tại.
+Also do not assume logs exceeding a quota spill over to the next index or reappear after reset. To have another path, design and verify that path; unindexed data must be evaluated via storage copies that actually exist.
 
-## 10. Tính quota từ tải và thời gian phản ứng
+## 10. Size quotas from traffic load and reaction time
 
-Một quota cần có căn cứ về tải thông thường, biến động hợp lệ và khả năng phản ứng của đội. Đặt quá sát mức bình thường có thể gây gián đoạn tìm kiếm; đặt rất xa có thể không tạo tín hiệu kiểm soát hữu ích.
+A quota needs grounding in normal load, legitimate variance, and team reaction capacity. Setting it too close to normal traffic risks disrupting search; setting it far away may fail to provide useful control signals.
 
-Đối với bài tập, đặt:
+For this exercise, let:
 
 ```text
-Q = quota giả định, tính bằng events trong một chu kỳ
-U = lượng đã dùng trong đúng chu kỳ đó
-R = tốc độ dùng quota giả định nếu giữ ổn định
-H = Q - U, phần còn lại
+Q = hypothetical quota, in events per cycle
+U = amount already consumed in that cycle
+R = hypothetical quota burn rate if steady
+H = Q - U, remaining headroom
 
-Thời gian còn lại theo giả định tốc độ ổn định = H / R
+Remaining time assuming steady rate = H / R
 ```
 
-Phép tính chỉ là mô hình dự báo ngắn hạn, không phải bộ dự báo hoặc cách tổng hợp nội bộ của Datadog. Nếu tốc độ thay đổi, kết quả sẽ đổi.
+This calculation is a short-term forecast model, not Datadog's internal forecaster or aggregation method. If the rate changes, the result changes.
 
-Ví dụ giả định:
+Hypothetical example:
 
-| Đại lượng | Giá trị |
+| Quantity | Value |
 |---|---:|
-| Q | 1.000.000 events |
-| U | 700.000 events |
-| R | 20.000 events/phút |
-| H | 300.000 events |
-| Thời gian còn lại ở tốc độ đã giả định | 15 phút |
+| Q | 1,000,000 events |
+| U | 700,000 events |
+| R | 20,000 events/minute |
+| H | 300,000 events |
+| Remaining time at assumed rate | 15 minutes |
 
-Một ngưỡng cảnh báo 70% trong ví dụ có vẻ sớm, nhưng nếu đội mất 30 phút mới phản ứng thì khoảng đệm 15 phút chưa đủ. Chọn ngưỡng theo phần trăm cần đi kèm tốc độ và thời gian xử lý.
+A 70% alert threshold in this example looks early, yet if the team takes 30 minutes to respond, a 15-minute buffer is insufficient. Choosing percentage thresholds must factor in burn rate and handling time.
 
-Cần kiểm tra cả chu kỳ reset. API của Datadog có các trường cho quota, ngưỡng cảnh báo và thời điểm reset với UTC offset; thay đổi bằng API cần hiểu cấu hình được gửi có ngữ nghĩa thay thế như thế nào. Trong bài này chỉ thiết kế chính sách, không thực hiện lời gọi cập nhật. [Tài liệu Update an index](https://docs.datadoghq.com/api/latest/logs-indexes/update-an-index/).
+Also check reset cycles. Datadog's API has fields for quota, warning threshold, and reset time with UTC offset; making API changes requires understanding replacement semantics of sent payloads. This lesson only designs policies and does not execute update calls. [Update an Index Documentation](https://docs.datadoghq.com/api/latest/logs-indexes/update-an-index/).
 
-Một chu kỳ nghiệp vụ theo giờ Việt Nam có thể không trùng chu kỳ quota đang cấu hình. Báo cáo nên ghi rõ mốc reset và múi giờ, tránh so sánh tổng “hôm nay” của hai cửa sổ khác nhau.
+A business cycle in Vietnam time may not align with the configured quota cycle. Reports should state reset time and timezone clearly, avoiding comparing "today's" totals across two mismatched windows.
 
-## 11. Cảnh báo quota phải có hành động đi kèm
+## 11. Quota alerts must carry accompanying actions
 
-Cảnh báo “sắp hết quota” có ích khi người nhận biết phải làm gì. Một thông báo chỉ chứa con số thường khiến đội mất thêm thời gian tìm index, nguồn tăng và chính sách đang áp dụng.
+An "approaching quota" alert is useful when recipients know what to do. A notification showing only a number forces teams to spend extra time locating the index, spiking source, and active policies.
 
-Datadog hướng dẫn theo dõi usage Logs riêng cho lượng nhận và lượng indexed, trong đó có cách sử dụng estimated usage cùng các chiều như service và index. Hướng dẫn cũng đề cập theo dõi sự kiện đạt quota. Cần chọn cửa sổ đo phù hợp với chu kỳ mà chính sách sử dụng. [Tài liệu Best Practices for Log Management](https://docs.datadoghq.com/logs/guide/best-practices-for-log-management/).
+Datadog recommends monitoring Logs usage separately for ingested and indexed volumes, including using estimated usage with dimensions like service and index. Guidance also covers tracking quota-reached events. Choose measurement windows matching the cycle the policy uses. [Best Practices for Log Management](https://docs.datadoghq.com/logs/guide/best-practices-for-log-management/).
 
-Mẫu thông báo do bài học đề xuất:
+Lesson-proposed notification template:
 
 ```text
-Nhóm dữ liệu:
-Index và môi trường:
-Đã dùng / quota / chu kỳ reset:
-Tốc độ gần đây và nguồn tăng:
-Công việc có thể bị ảnh hưởng:
-Chủ sở hữu cần phản hồi:
-Đường xem chính sách và truy vấn usage:
-Đường tìm dữ liệu thay thế đã kiểm chứng:
-Hành động đầu tiên:
+Data group:
+Index and environment:
+Used / quota / reset cycle:
+Recent rate and spiking source:
+Work potentially impacted:
+Owner to respond:
+Link to policy and usage query:
+Verified alternative data lookup path:
+First action:
 ```
 
-Các hành động có thể bao gồm kiểm tra rollout, xem nguồn debug mới bật, kiểm tra phân loại sai hoặc liên hệ người sở hữu dữ liệu. Không mặc định tăng quota luôn là câu trả lời đúng.
+Actions can include checking rollouts, inspecting newly enabled debug sources, checking misclassifications, or contacting data owners. Do not assume raising the quota is always the right answer.
 
-Nên có một bảng lựa chọn đã thống nhất:
+Keep an agreed decision table:
 
-| Tình huống giả định | Hướng xem xét |
+| Hypothetical scenario | Direction to review |
 |---|---|
-| Tải nghiệp vụ tăng hợp lệ | Đánh giá lại dự báo và mức sử dụng được chấp nhận |
-| Debug bị bật quá rộng | Thu hẹp hoặc kết thúc đợt debug theo trách nhiệm đã giao |
-| Nguồn mới chưa phân nhóm | Xác nhận mục đích và chọn chính sách phù hợp |
-| Mẫu lỗi tăng do sự cố | Ưu tiên điều tra, giữ bằng chứng thiết yếu và theo dõi usage |
-| Quy tắc chọn dữ liệu không đúng | Sửa phạm vi với tập mẫu và readback cấu hình |
+| Legitimate business load increase | Re-evaluate forecasts and acceptable usage levels |
+| Debug enabled too broadly | Narrow or end debug session per assigned ownership |
+| New unclassified source | Confirm purpose and assign appropriate policy |
+| Error spike from an incident | Prioritize investigation, preserve critical evidence, and watch usage |
+| Misconfigured selection rule | Fix scope with samples and configuration readback |
 
-Cảnh báo quota và cảnh báo sức khỏe đường thu thập cần được xem cùng nhau. Một biểu đồ usage giảm có thể do chính sách thành công, nhưng cũng có thể do nguồn ngừng gửi. Người trực cần biết cả hai khả năng để kiểm tra.
+Quota alerts and pipeline-health alerts must be viewed together. A falling usage chart can reflect a successful policy, yet it can also mean a source stopped sending. On-call needs both possibilities in mind.
 
-## 12. Dùng log-based metrics cho xu hướng khi phù hợp
+## 12. Use log-based metrics for trends when appropriate
 
-Datadog có thể tạo count hoặc distribution metrics từ luồng log ingest, độc lập với phần log được giữ qua exclusion để tìm kiếm. Metrics tạo từ logs được tính là custom metrics; filter tạo metric có những giới hạn riêng, nên cần kiểm tra metric thực sự phát điểm trước khi dựa vào nó. [Tài liệu Generate Metrics from Ingested Logs](https://docs.datadoghq.com/logs/logs_to_metrics/).
+Datadog can generate count or distribution metrics from ingested log streams independently of logs kept through exclusions for search. Metrics generated from logs count as custom metrics; metric-generation filters carry their own limitations, so verify the metric actually emits datapoints before relying on it. [Generate Metrics from Ingested Logs](https://docs.datadoghq.com/logs/logs_to_metrics/).
 
-Ví dụ thiết kế giả định:
+Hypothetical design example:
 
 ```text
-Cần theo dõi:
-  số health check theo service, env và nhóm kết quả
+Need to track:
+  health check counts by service, env, and outcome group
 
-Cần tìm kiếm chi tiết:
-  lỗi health check và một tập bằng chứng phù hợp
+Need detailed search:
+  health check errors and a suitable evidence sample
 
-Không cần cho phép metric:
-  nhóm theo từng request_id hoặc toàn bộ nội dung message
+Should not allow metric to:
+  group by individual request_id or full message text
 ```
 
-Số tổng hợp có thể giúp theo dõi xu hướng trong khi chính sách tìm kiếm chi tiết được chọn riêng. Nhưng số tổng hợp không chứa mọi trường của các bản ghi gốc.
+Aggregate numbers can track trends while detailed search policies are chosen separately. However, aggregates lack all fields of raw records.
 
-Trước khi thay log detail bằng một chỉ số, hỏi:
+Before replacing log detail with a metric, ask:
 
-1. Chỉ số có đủ mẫu số để trả lời câu hỏi không?
-2. Những chiều nào thực sự cần cho cảnh báo?
-3. Có trường định danh nào đang vô tình tạo cardinality lớn?
-4. Khi xảy ra một trường hợp cụ thể, bằng chứng chi tiết nằm ở đâu?
-5. Đường đo có được thử với dữ liệu biết trước không?
+1. Does the metric have an adequate denominator to answer the question?
+2. Which dimensions are genuinely needed for alerting?
+3. Are any identifier fields accidentally creating high cardinality?
+4. When a specific case occurs, where does detailed evidence live?
+5. Was the measurement path tested with known sample data?
 
-Một thiết kế chuyển chi phí từ Logs sang Metrics cần được đánh giá tổng thể. Không nên tạo metric phân nhóm theo từng giao dịch chỉ để giảm indexed logs rồi coi mọi phần còn lại là miễn phí.
+A design shifting cost from Logs to Metrics must be evaluated holistically. Do not build metrics grouped by every transaction solely to lower indexed logs and treat everything else as free.
 
-Đặc biệt, đừng lấy truy vấn trong Log Explorer làm bằng chứng duy nhất rằng filter tạo metric sẽ có dữ liệu. Các cơ chế xử lý có thể hỗ trợ khác nhau; cần quan sát đầu ra của chính đường tổng hợp đã cấu hình.
+Specifically, never rely on a Log Explorer query alone as proof a metric-generation filter will produce data. Processing mechanisms can support different syntax; observe outputs from the configured aggregation path itself.
 
-## 13. Tính tác động bằng đơn vị riêng cho từng đường
+## 13. Calculate impact in separate units per path
 
-Xét một ngày giả định có 10 triệu log nhận vào. Bốn nhóm đã được phân loại đầy đủ và không giao nhau:
+Consider a hypothetical day with 10 million received logs. Four groups are completely and disjointly classified:
 
-| Nhóm | Log nhận, triệu events | Tỷ lệ giữ tìm kiếm trong mô hình | Log giữ tìm kiếm, triệu events |
+| Group | Received logs, million events | Model search retention rate | Search-retained logs, million events |
 |---|---:|---:|---:|
-| Lỗi cần điều tra | 0,2 | 100% | 0,2 |
-| Sự kiện nghiệp vụ đã xác nhận | 0,8 | 100% | 0,8 |
-| Access log thành công thường gặp | 3,0 | 20% | 0,6 |
-| Health check thành công lặp lại | 6,0 | 5% | 0,3 |
-| Tổng | 10,0 | Không dùng một tỷ lệ chung | 1,9 |
+| Errors needing investigation | 0.2 | 100% | 0.2 |
+| Confirmed business events | 0.8 | 100% | 0.8 |
+| Routine successful access logs | 3.0 | 20% | 0.6 |
+| Repeated successful health checks | 6.0 | 5% | 0.3 |
+| Total | 10.0 | No single shared rate | 1.9 |
 
-Các tỷ lệ là giả định để luyện tính, không phải chính sách được khuyến nghị. Bảng cũng giả định lượng giữ đúng theo mô hình, không dự báo kết quả ngẫu nhiên của một bộ lấy mẫu thật.
+Rates are hypothetical for arithmetic practice, not recommended policies. The table also assumes retained counts match the model exactly rather than predicting random outcomes of a real sampler.
 
-Nếu trước đó cả 10 triệu được giữ trong đường tìm kiếm đang xét, phương án làm phần này giảm 8,1 triệu events, tức 81%. Từ bảng chỉ có thể kết luận về chỉ tiêu đó.
+If all 10 million were previously kept in the search path under review, this plan reduces that metric by 8.1 million events, or 81%. From the table, you can only conclude about that metric.
 
-Không thể tự kết luận:
+You cannot automatically conclude:
 
-- Ingested bytes đã giảm 81%.
-- Chi phí archive giảm 81%.
-- Tổng chi phí Logs giảm 81%.
-- Khả năng điều tra giữ nguyên.
-- Mọi log lỗi đều sẽ có trong đường tìm kiếm bất kể quota.
+- Ingested bytes dropped 81%.
+- Archive costs dropped 81%.
+- Total Logs costs dropped 81%.
+- Investigative capability remained unchanged.
+- Every error log will be in the search path regardless of quota.
 
-Để quyết định, còn cần đo lượng bytes, trạng thái archive, quota, truy vấn phụ thuộc và usage theo điều kiện thực tế. Số events không có kích thước giống nhau: 100.000 log stack trace có thể khác đáng kể 100.000 thông báo ngắn.
+To decide, also measure byte volume, archive status, quotas, dependent queries, and usage under actual conditions. Events are not uniform in size: 100,000 stack-trace logs can differ substantially from 100,000 short messages.
 
-Nếu phương án archive được thiết kế bao phủ cả bốn nhóm, hãy ghi điều đó như một yêu cầu riêng. Lượng archive thực tế phải được kiểm chứng; không lấy tổng bảng làm bằng chứng rằng storage đã nhận đủ.
+If the archive plan is designed to cover all four groups, record that as a separate requirement. Actual archived volume must be verified; do not treat the table total as proof storage received everything.
 
-Báo cáo rõ ràng có thể viết:
+A clear report can read:
 
-> Trong mô hình được xét, lượng giữ tìm kiếm giảm từ 10 xuống 1,9 triệu events. Ingestion chưa thay đổi theo thiết kế. Chưa kết luận tiền hoặc chất lượng điều tra cho tới khi hoàn thành các kiểm chứng đã liệt kê.
+> In the modeled scope, search retention drops from 10 to 1.9 million events. Ingestion is unchanged by design. No monetary or investigation-quality conclusions are drawn until listed verifications complete.
 
-## 14. Lập baseline và theo dõi trước, sau thay đổi
+## 14. Establish baselines and monitor before and after changes
 
-Một baseline cần mô tả tải nghiệp vụ và trạng thái hệ thống, không chỉ lưu một ảnh chụp tổng Logs.
+A baseline must describe business load and system state, not just save a snapshot of total Logs.
 
-| Chiều cần ghi | Lý do |
+| Dimension to record | Reason |
 |---|---|
-| Dịch vụ và môi trường | Tránh so dữ liệu khác phạm vi |
-| Lưu lượng nghiệp vụ | Phân biệt tăng tải với tăng độ ồn |
-| Thời điểm rollout hoặc debug | Giải thích thay đổi nguồn log |
-| Events và bytes nhận | Quan sát ingestion riêng |
-| Events indexed theo nhóm | Đánh giá mục tiêu chọn dữ liệu |
-| Kết quả archive | Đánh giá đường bằng chứng khác |
-| Quota, phần đã dùng và reset | Đánh giá thời gian còn lại trong chu kỳ |
-| Truy vấn và monitor thiết yếu | Đánh giá khả năng quan sát |
+| Service and environment | Avoid comparing data across mismatched scopes |
+| Business traffic | Separate load growth from noise growth |
+| Rollout or debug timestamps | Explain log-source changes |
+| Received events and bytes | Observe ingestion independently |
+| Indexed events by group | Evaluate data-selection goals |
+| Archive outcomes | Evaluate the alternate evidence path |
+| Quota, consumed share, and reset | Evaluate remaining headroom in cycle |
+| Essential queries and monitors | Evaluate observability capability |
 
-Khi so sánh, ưu tiên các cửa sổ có điều kiện tương đương hoặc ghi rõ khác biệt. “Hôm qua nhiều hơn hôm nay” có thể chỉ phản ánh ngày khuyến mại đã kết thúc.
+When comparing, prefer windows with comparable conditions or document differences. "Yesterday was higher than today" might simply reflect a promo event ending.
 
-Datadog phân biệt estimated usage gần thời gian thực và finalized usage đã xử lý để phản ánh usage tính phí. Estimated usage hữu ích cho phản ứng sớm, còn kết luận về kỳ tính cần đối chiếu nguồn usage phù hợp. [Tài liệu Usage Metrics](https://docs.datadoghq.com/account_management/billing/usage_metrics/).
+Datadog distinguishes near real-time estimated usage from finalized usage processed to reflect billable usage. Estimated usage aids early response, whereas period conclusions require reconciling appropriate usage sources. [Usage Metrics Documentation](https://docs.datadoghq.com/account_management/billing/usage_metrics/).
 
-Một kế hoạch theo dõi có thể chia hai thời điểm:
+A monitoring plan can have two checkpoints:
 
-1. **Sau khi áp dụng:** xác minh đúng phạm vi, dữ liệu mẫu, trạng thái tài sản và dấu hiệu usage ban đầu.
-2. **Sau khi đủ dữ liệu:** đối chiếu tải, chu kỳ quota, usage hoàn tất và công việc điều tra thực tế.
+1. **Right after applying:** verify scope, sample data, asset health, and initial usage signs.
+2. **Once data is complete:** reconcile traffic, quota cycles, finalized usage, and real investigative tasks.
 
-Đừng kết luận tiết kiệm khi dữ liệu đã ngừng đến do Agent hoặc đường gửi gặp vấn đề. Cần một kiểm tra độc lập rằng nguồn vẫn hoạt động.
+Do not declare savings when data stopped arriving due to an Agent or shipping failure. Keep an independent check confirming sources are still active.
 
-Cũng không nên mở rộng thử nghiệm chỉ vì chưa chạm quota trong một cửa sổ ngắn. Nếu đợt tăng thật chỉ xảy ra vào cuối ngày hoặc cuối kỳ, cần kế hoạch quan sát bao phủ tình huống đó.
+Nor expand a test solely because a short window never hit quota. If real spikes occur only at end of day or end of period, ensure observation plans cover that scenario.
 
-## 15. Kiểm chứng filter với tập log dương, âm và giao nhau
+## 15. Verify filters with positive, negative, and overlapping logs
 
-Một filter chính sách cần được thử trên các log nên khớp, không nên khớp và log nằm trong nhiều nhóm. Dữ liệu mẫu giúp phát hiện việc chính sách lấy nhầm môi trường hoặc loại bỏ sai sự kiện.
+A policy filter must be tested on logs that should match, should not match, and belong to multiple groups. Sample data catches policies matching the wrong environment or dropping the wrong events.
 
-Ví dụ query dùng trên schema giả định của bài:
+Example query on the lesson's hypothetical schema:
 
 ```text
 env:lab service:checkout @event_type:healthcheck status:info
 ```
 
-Trong cú pháp Logs của Datadog, thuộc tính riêng được tìm bằng `@`; reserved attributes như `service` và `status` không cần tiền tố đó. Các cơ chế filter cũng có giới hạn khác truy vấn full-text trong Explorer; không mặc định mọi query xem kết quả đều dùng được nguyên xi ở mọi cấu hình. [Tài liệu Log Search Syntax](https://docs.datadoghq.com/logs/explorer/search_syntax/).
+In Datadog Logs syntax, custom attributes are queried with `@`; reserved attributes like `service` and `status` omit that prefix. Filter mechanisms also have different limits from Explorer full-text queries; do not assume every search query works verbatim in every configuration. [Log Search Syntax Documentation](https://docs.datadoghq.com/logs/explorer/search_syntax/).
 
-Query trên chỉ là ví dụ cho dữ liệu có các trường đã nêu. Nó không chứng minh mọi health check đều dùng `info`, cũng không tự xác định log nào có giá trị thấp.
+The query above is solely an example for data with the stated fields. It does not prove every health check uses `info`, nor identify low-value logs by itself.
 
-Tập mẫu nên bao gồm:
+Test samples should include:
 
-| Trường hợp | Mục tiêu kiểm tra |
+| Case | Verification goal |
 |---|---|
-| Health check lab thành công | Query có khớp đúng nhóm dự kiến không? |
-| Health check production | Có lọt qua phạm vi môi trường không? |
-| Health check failed | Có bị coi nhầm như bản ghi thành công không? |
-| Log khác chứa từ healthcheck trong message | Có bị chọn chỉ vì nội dung text không? |
-| Log thiếu `event_type` | Đi vào chính sách nào? |
-| Sự kiện lỗi đồng thời thuộc nhóm đối soát | Thứ tự quy tắc xử lý ra sao? |
-| Loại sự kiện mới | Nhóm mặc định có được theo dõi không? |
+| Successful lab health check | Does the query match the intended group? |
+| Production health check | Does it leak across environment scope? |
+| Failed health check | Is it mistakenly treated as a success record? |
+| Unrelated log containing "healthcheck" in message | Is it matched merely on message text? |
+| Log missing `event_type` | Which policy does it fall into? |
+| Error event also in reconciliation group | How does rule order handle it? |
+| New event type | Is the default group monitored? |
 
-Sau khi kiểm tra từng filter, cần kiểm tra thứ tự đầy đủ. Hai filter riêng đều hợp lý vẫn có thể tạo hành vi không đúng khi đặt cùng nhau.
+After testing individual filters, test the complete ordering. Two individually sensible filters can produce unintended behavior when combined.
 
-Một kết quả kiểm chứng nên ghi tên log mẫu, điều kiện khớp, quy tắc thực sự áp dụng và đường còn bằng chứng. Không chỉ ghi “filter chạy được” hoặc “có trả kết quả”.
+A verification result should list sample log names, matching conditions, the rule actually applied, and remaining evidence paths. Do not simply write "filter works" or "returns results."
 
-## 16. Triển khai từng bước với chủ sở hữu và hạn kết thúc ngoại lệ
+## 16. Roll out incrementally with owners and exception expiration
 
-Một thay đổi chính sách có thể được mô tả bằng phiếu:
+A policy change can be documented with a ticket:
 
 ```text
-Vấn đề:
-  Nhóm log nào tăng và công việc nào đang dùng?
+Problem:
+  Which log group grew and which jobs use it?
 
-Phạm vi:
-  Dịch vụ, môi trường, index và cửa sổ áp dụng.
+Scope:
+  Service, environment, index, and active window.
 
-Thay đổi:
-  Filter, phần giữ tìm kiếm, retention, archive hoặc quota nào?
+Change:
+  Which filter, search retention rate, retention duration, archive, or quota?
 
-Kỳ vọng:
-  Chỉ tiêu usage nào thay đổi, đơn vị gì?
+Expectation:
+  Which usage metric changes, in what unit?
 
-Bảo vệ:
-  Truy vấn, monitor và đường tìm lại nào phải còn hoạt động?
+Protection:
+  Which queries, monitors, and retrieval paths must remain working?
 
-Kiểm chứng:
-  Tập mẫu, thời điểm đọc lại cấu hình và bằng chứng sau áp dụng.
+Verification:
+  Sample set, config readback time, and post-change evidence.
 
-Phản ứng:
-  Ai quyết định điều chỉnh hoặc khôi phục, trong trường hợp nào?
+Response:
+  Who decides to adjust or revert, and under what conditions?
 
-Thời hạn:
-  Khi nào xem lại, đặc biệt với debug hoặc quota tạm tăng?
+Expiration:
+  When to review, especially for temporary debug or quota bumps?
 ```
 
-Không cần thay tất cả thành phần trong một lần. Nếu vừa đổi phân loại, tỷ lệ giữ, retention và quota, đội sẽ khó giải thích nguyên nhân khi một truy vấn mất dữ liệu.
+You do not need to change every component at once. Changing classification, keep rates, retention, and quotas simultaneously makes root-causing missing query data difficult.
 
-Một thứ tự thử có thể là: xác minh phân nhóm và archive trước; thay một chính sách chọn dữ liệu ở phạm vi lab; theo dõi; rồi mới đánh giá quota hoặc mở rộng phạm vi. Thứ tự thực tế cần phù hợp hệ thống, nhưng mỗi bước nên có bằng chứng riêng.
+One testing sequence could be: verify grouping and archiving first; change one selection policy in lab scope; monitor; then evaluate quotas or broaden scope. Actual sequencing should suit the system, yet each step needs independent evidence.
 
-Với debug tạm thời, cần có người chịu trách nhiệm và mốc kết thúc. Một ngoại lệ không có hạn dễ trở thành nguồn chi phí thường trực.
+Temporary debug requires an owner and end date. An unbounded exception easily becomes permanent cost.
 
-Với quota tạm tăng trong sự cố, hãy ghi lý do cùng hạn xem lại. Không nên tự động hạ trở lại vào thời điểm làm gián đoạn cuộc điều tra vẫn đang diễn ra; cần gắn việc kết thúc ngoại lệ với trạng thái công việc và người phụ trách.
+For temporary quota bumps during incidents, record the reason and review deadline. Do not auto-lower it at a moment that disrupts an ongoing investigation; tie ending exceptions to job status and owner sign-off.
 
-Đọc lại cấu hình sau khi lưu giúp xác nhận chính sách thực tế đúng với ý định. Kiểm chứng dữ liệu sau đó mới cho thấy tác động vận hành, và cả hai đều cần được ghi riêng.
+Reading back configuration after saving confirms the active policy matches intent. Verifying data afterward demonstrates operational impact, and both must be recorded separately.
 
-## 17. Thực hành trên giấy: quota có thể chặn bằng chứng xuất hiện muộn
+## 17. Paper exercise: quotas can block late-arriving evidence
 
-Bài tập này dùng mô hình rời rạc, thứ tự tuần tự và quota nhỏ để dễ tính. Đây không phải giới hạn tối thiểu của giao diện Datadog hoặc mô phỏng chính xác thời điểm xử lý của nền tảng. Không cần thay đổi tài khoản thật.
+This exercise uses a discrete model, sequential order, and small quota for easy arithmetic. It is neither a minimum Datadog UI limit nor an exact simulation of platform processing timing. No real account changes are required.
 
-### Dữ liệu
+### Data
 
-Có 12 sự kiện theo thứ tự:
+There are 12 events in order:
 
-| Thứ tự | Nhóm | Định danh |
+| Order | Group | Identifier |
 |---:|---|---|
-| 1 | Health check thành công | H1 |
-| 2 | Health check thành công | H2 |
-| 3 | Nghiệp vụ | B1 |
-| 4 | Lỗi cần điều tra | E1 |
-| 5 | Health check thành công | H3 |
-| 6 | Nghiệp vụ | B2 |
-| 7 | Lỗi cần điều tra | E2 |
-| 8 | Health check thành công | H4 |
-| 9 | Nghiệp vụ | B3 |
-| 10 | Health check thành công | H5 |
-| 11 | Health check thành công | H6 |
-| 12 | Lỗi cần điều tra | E3 |
+| 1 | Successful health check | H1 |
+| 2 | Successful health check | H2 |
+| 3 | Business event | B1 |
+| 4 | Error needing investigation | E1 |
+| 5 | Successful health check | H3 |
+| 6 | Business event | B2 |
+| 7 | Error needing investigation | E2 |
+| 8 | Successful health check | H4 |
+| 9 | Business event | B3 |
+| 10 | Successful health check | H5 |
+| 11 | Successful health check | H6 |
+| 12 | Error needing investigation | E3 |
 
-Giả định filter của mô hình loại H1, H2, H3 và H4 khỏi tập dự định giữ tìm kiếm. Những sự kiện còn lại cùng đi vào một nhóm có quota 6. Bài tập coi archive là một đường riêng đã được thiết kế; việc có bản archive phải được kiểm chứng độc lập.
+Assume the model's filter excludes H1, H2, H3, and H4 from the intended search-retained set. Remaining events enter a group with a quota of 6. The exercise treats archiving as a separately designed path; archive existence must be verified independently.
 
-### Bước 1: xác định tập sau filter
+### Step 1: determine the post-filter set
 
-Tập còn lại theo thứ tự:
+Remaining events in order:
 
 ```text
 B1, E1, B2, E2, B3, H5, H6, E3
 ```
 
-Có 8 sự kiện. Nếu chỉ nhìn tỷ lệ loại, có thể nói đã giảm phần dự định giữ từ 12 xuống 8. Nhưng cần xét quota.
+There are 8 events. Looking only at exclusion rates, one might say intended retention dropped from 12 to 8. Now factor in quota.
 
-### Bước 2: áp dụng giới hạn của mô hình
+### Step 2: apply the model's cap
 
-Với quota 6, sáu sự kiện đầu còn trong đường tìm kiếm của mô hình:
+With a quota of 6, the first six events stay in the model's search path:
 
 ```text
 B1, E1, B2, E2, B3, H5
 ```
 
-H6 và E3 không nằm trong tập đó. E3 có giá trị điều tra nhưng xuất hiện sau khi phần quota của mô hình đã dùng hết.
+H6 and E3 are absent from that set. E3 has investigative value yet arrived after the model's quota was exhausted.
 
-Điểm cần học: một giới hạn lượng không tự thực hiện ưu tiên nghiệp vụ. Chỉ thêm nhãn “quan trọng” trong tài liệu không làm bản ghi được bảo vệ nếu thiết kế đường dữ liệu chưa thể hiện điều đó.
+Key takeaway: a volume cap does not automatically enforce business priority. Writing "important" in docs will not protect a record if data-path design does not express it.
 
-### Bước 3: đề xuất phương án
+### Step 3: propose options
 
-Người học có thể chọn các hướng và nêu đánh đổi:
+Learners can choose paths and state tradeoffs:
 
-| Hướng | Điều cần đánh giá |
+| Option | What to evaluate |
 |---|---|
-| Giảm phần health check trong nhóm tìm kiếm | Có còn phát hiện được health check lỗi và nguồn ngừng gửi không? |
-| Tách nhóm thiết yếu khỏi nhóm chịu nhiễu | Quy tắc giao nhau, thứ tự và quota của từng nhóm có đúng không? |
-| Tăng quota có căn cứ | Tải hợp lệ, chi phí và khoảng đệm phản ứng là gì? |
-| Dùng đường archive để tìm E3 | Có lấy được trong hạn xử lý sự cố không? |
-| Tạo chỉ số tổng hợp phù hợp | Có đủ mẫu số và không tạo quá nhiều chiều metric không? |
+| Reduce health checks in search group | Can failed health checks and silent sources still be detected? |
+| Separate critical groups from noisy groups | Are overlapping rules, order, and per-group quotas correct? |
+| Raise quota with justification | What are legitimate load, cost, and response headroom? |
+| Use archive path to find E3 | Can it be retrieved within incident handling SLAs? |
+| Create suitable aggregate metrics | Are denominators adequate without creating excessive metric dimensions? |
 
-Không có một đáp án duy nhất nếu yêu cầu vận hành khác nhau. Tuy nhiên, phương án phải nói được log nào giữ, đường nào tìm, quota ảnh hưởng ra sao và bằng chứng nào còn thiếu.
+There is no single answer when operational requirements differ. However, proposals must state which logs are kept, where they are searched, how quotas interact, and what evidence remains missing.
 
-### Bước 4: lập nghiệm thu
+### Step 4: define acceptance checks
 
-Viết ít nhất bốn kiểm chứng:
+Write at least four verifications:
 
-1. Tìm đúng các log lỗi mẫu E1, E2 và E3 bằng đường đã giao trách nhiệm.
-2. Xác nhận nhóm bị giảm đúng là log thành công đã phân loại.
-3. Xác nhận cảnh báo hoặc chỉ số health check vẫn phản ánh dữ liệu cần thiết.
-4. Xác nhận đường archive có dữ liệu và có thể truy cập bằng quyền phù hợp.
+1. Find sample error logs E1, E2, and E3 via their assigned path.
+2. Confirm reduced groups are indeed the classified success logs.
+3. Confirm health check alerts or metrics still reflect needed data.
+4. Confirm the archive path holds data and is accessible with proper permissions.
 
-Nếu thực hành trên lab được cho phép, dùng định danh mẫu và thời gian UTC biết trước. Không cần cố làm cạn quota production để chứng minh hiểu cơ chế; mô hình cùng kiểm tra cấu hình và dữ liệu có phạm vi đủ để hoàn thành bài học.
+If practicing on a permitted lab, use sample IDs and pre-known UTC timestamps. You do not need to exhaust production quotas to prove understanding; the model plus scoped config and data checks suffice to complete the lesson.
 
-## 18. Duyệt chính sách bằng bằng chứng sử dụng
+## 18. Review policies using usage evidence
 
-Một phiên xem lại chính sách có thể xoay quanh các câu hỏi:
+A policy review session can center on these questions:
 
-**Nhóm log này đã giúp hoàn thành công việc nào?**
+**Which job did this log group help complete?**
 
-Tìm bằng chứng từ sự cố, yêu cầu hỗ trợ, đối soát hoặc truy vấn có mục đích. Việc ít được xem gần đây chưa đủ để khẳng định vô dụng nếu có nhu cầu theo kỳ hoặc tình huống hiếm đã xác nhận.
+Seek evidence from incidents, support tickets, reconciliations, or purposeful queries. Infrequent recent views do not prove uselessness if confirmed periodic or rare-incident needs exist.
 
-**Phần tìm kiếm nhanh có đang dành cho dữ liệu đúng giá trị không?**
+**Is fast search dedicated to the right-value data?**
 
-Xem nguồn lớn, nhóm lặp lại và dữ liệu chưa phân loại. So sánh với các truy vấn cần thiết, không chỉ xếp hạng theo kích thước.
+Inspect top emitters, repetitive groups, and unclassified data. Compare against essential queries rather than ranking purely by size.
 
-**Archive có thực sự là đường sử dụng được không?**
+**Is the archive actually a usable path?**
 
-Cần kết quả tìm lại mẫu, thời gian hoàn thành và quyền phù hợp. Một bản lưu chưa được kiểm chứng không nên được coi là lời giải đã hoàn tất.
+Require sample retrieval results, completion times, and proper permissions. An unverified backup should not be treated as a finished solution.
 
-**Quota đã từng tạo khoảng thiếu dữ liệu nào?**
+**What data gaps have quotas previously caused?**
 
-Đối chiếu sự kiện quota, thời điểm và công việc chịu ảnh hưởng. Xác định cần chỉnh quota, cách phân nhóm hay nguồn log gây nhiễu.
+Review quota events, timestamps, and affected work. Decide whether to adjust quotas, grouping rules, or noisy emitters.
 
-**Tỷ lệ lỗi hoặc xu hướng đang dùng có đúng mẫu số không?**
+**Do active error rates or trends have the right denominator?**
 
-Nếu tập logs thay chính sách giữ, cần kiểm tra chỉ số và monitor có còn dựa trên nguồn phù hợp. Không mặc định một tập log đã chọn lọc đại diện đầy đủ cho luồng nghiệp vụ.
+If log sets changed retention policies, verify metrics and monitors still use appropriate sources. Do not assume a filtered log set fully represents business traffic.
 
-**Kết luận về tiền đã có căn cứ chưa?**
+**Are monetary conclusions grounded?**
 
-Ghi rõ usage, đơn vị, kỳ tính và phần chi phí được xét. Phân biệt giảm indexed events với giảm ingestion, giảm storage hoặc giảm tổng tiền.
+State usage, unit, billing period, and cost portion under review. Distinguish reducing indexed events from reducing ingestion, storage, or total bill.
 
-Một chính sách log được quản trị tốt phải cho biết nhóm nào cần tìm ngay, nhóm nào có thể tìm qua archive, giới hạn nào đang áp dụng và ai xử lý khi đường dữ liệu không còn đáp ứng công việc đã giao.
+A well-governed log policy must state which groups need immediate search, which can use archives, which limits apply, and who acts when the data path no longer meets its assigned job.

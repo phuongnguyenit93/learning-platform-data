@@ -1,52 +1,52 @@
-# TimeGauge cho giá trị thời gian được lấy tại thời điểm quan sát
+# TimeGauge for Time Values Sampled at Observation Time
 
-Micrometer cung cấp `TimeGauge` để đo một giá trị có đơn vị thời gian tại thời điểm registry lấy mẫu. Ví dụ, ứng dụng có thể xuất thời gian JVM đã chạy, tuổi của tác vụ đang hoạt động hoặc khoảng thời gian kể từ lần đồng bộ gần nhất.
+Micrometer provides `TimeGauge` to measure a value with a time unit at the time the registry samples it. For example, an application can expose how long the JVM has been running, the age of an active task, or the elapsed time since the last synchronization.
 
-TimeGauge có cách hoạt động giống một Gauge: nó đọc một giá trị hiện tại từ đối tượng hoặc hàm được cung cấp khi metrics được quan sát. Điểm khác biệt là giá trị đầu vào có đơn vị thời gian rõ ràng. Micrometer chuyển đổi giá trị đó sang đơn vị thời gian cơ sở của registry/backend khi xuất metrics.
+TimeGauge works like a Gauge: it reads a current value from a provided object or function when metrics are observed. The difference is that the input value has an explicit time unit. Micrometer converts that value to the base time unit of the registry/backend when exporting metrics.
 
-TimeGauge phù hợp khi câu hỏi cần trả lời là **giá trị thời gian hiện tại đang là bao nhiêu**. Nếu cần ghi nhận thời lượng của nhiều lần thực hiện, hãy dùng Timer; nếu cần theo dõi từng tác vụ đang hoạt động, hãy cân nhắc LongTaskTimer.
+TimeGauge is appropriate when the question to answer is **what the current time value is**. If you need to record the duration of multiple executions, use Timer; if you need to track individual active tasks, consider LongTaskTimer.
 
-## 1. TimeGauge đo giá trị thời gian tại thời điểm lấy mẫu
+## 1. TimeGauge measures time values at sampling time
 
-TimeGauge không đo thời gian của một khối mã theo cách Timer làm. Thay vào đó, nó đọc một giá trị thời gian đã có trong ứng dụng hoặc tính giá trị đó tại thời điểm quan sát.
+TimeGauge does not measure the duration of a code block the way Timer does. Instead, it reads a time value that already exists in the application or computes that value at observation time.
 
-Ví dụ, JVM đã chạy được 25 phút. Một TimeGauge theo dõi uptime sẽ xuất giá trị tương ứng với 25 phút ở lần scrape hiện tại. Sau một phút, lần scrape tiếp theo sẽ đọc giá trị mới, khoảng 26 phút.
+For example, the JVM has been running for 25 minutes. A TimeGauge tracking uptime will export a value corresponding to 25 minutes at the current scrape. One minute later, the next scrape will read the new value, around 26 minutes.
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng giữ trạng thái thời gian"]
-    B["TimeGauge đọc value function"]
-    C["Chuyển đổi TimeUnit sang base unit"]
-    D["Registry export metrics"]
-    E["Backend lưu mẫu tại thời điểm scrape/publish"]
+    A["Application holds time state"]
+    B["TimeGauge reads value function"]
+    C["Convert TimeUnit to base unit"]
+    D["Registry exports metrics"]
+    E["Backend stores sample at scrape/publish time"]
     A --> B --> C --> D --> E
 ```
 
-Mỗi lần lấy mẫu, TimeGauge gọi hàm đọc giá trị. Nó không lưu lại mọi giá trị trung gian giữa hai lần scrape. Vì vậy, đây vẫn là một phép đo trạng thái hiện tại, chịu ảnh hưởng của chu kỳ thu thập.
+At each sampling, TimeGauge invokes the value-reading function. It does not retain every intermediate value between two scrapes. Therefore, it remains a measurement of current state, subject to the collection interval.
 
-## 2. Khác biệt giữa TimeGauge, Gauge, Timer và LongTaskTimer
+## 2. Differences between TimeGauge, Gauge, Timer, and LongTaskTimer
 
-Các meter này có thể cùng liên quan đến thời gian nhưng trả lời những câu hỏi khác nhau:
+These meters may all relate to time, yet they answer different questions:
 
-| Meter | Dữ liệu được ghi nhận | Câu hỏi phù hợp |
+| Meter | Recorded data | Appropriate question |
 |---|---|---|
-| **Gauge** | Giá trị hiện tại của một trạng thái số | Hiện có bao nhiêu phần tử trong hàng đợi? |
-| **TimeGauge** | Giá trị thời gian hiện tại, có chuyển đổi đơn vị | JVM đã chạy bao lâu? Tuổi hiện tại của tác vụ là bao nhiêu? |
-| **Timer** | Số lần thực hiện và thời lượng của các lần đã record | Các lần xử lý request mất bao lâu? p95 là bao nhiêu? |
-| **LongTaskTimer** | Số tác vụ đang hoạt động và thời lượng của các sample còn mở | Có bao nhiêu tác vụ đang chạy? Tác vụ đang chạy lâu nhất bao lâu? |
+| **Gauge** | Current value of a numeric state | How many elements are currently in the queue? |
+| **TimeGauge** | Current time value, with unit conversion | How long has the JVM been running? What is the current age of the task? |
+| **Timer** | Execution count and durations of recorded runs | How long did request processing runs take? What is p95? |
+| **LongTaskTimer** | Number of active tasks and durations of open samples | How many tasks are currently running? How long has the longest running task been active? |
 
-Ví dụ:
+For example:
 
-- `worker.queue.depth` nên là Gauge vì nó đếm số phần tử hiện có.
-- `process.uptime` phù hợp với TimeGauge vì nó là giá trị thời gian đã chạy tại thời điểm quan sát.
-- `http.server.requests` phù hợp với Timer vì mỗi request hoàn tất tạo một lần ghi nhận thời lượng.
-- `report.generation.active` phù hợp với LongTaskTimer vì cần theo dõi nhiều lần chạy đang hoạt động và thời lượng của chúng.
+- `worker.queue.depth` should be a Gauge because it counts the current number of elements.
+- `process.uptime` fits TimeGauge because it is the elapsed running time at observation time.
+- `http.server.requests` fits Timer because each completed request produces a duration recording.
+- `report.generation.active` fits LongTaskTimer because you need to track multiple active runs and their durations.
 
-Không dùng TimeGauge để thay thế Timer khi cần phân bố thời lượng của các request đã hoàn tất. TimeGauge chỉ xuất một giá trị hiện tại cho mỗi meter và không cung cấp count, histogram hoặc percentile của từng lần thực hiện.
+Do not use TimeGauge to replace Timer when you need the duration distribution of completed requests. TimeGauge only exports a single current value per meter and does not provide count, histogram, or percentiles for individual executions.
 
-## 3. TimeUnit và chuyển đổi đơn vị
+## 3. TimeUnit and unit conversion
 
-Khi tạo TimeGauge, cần chỉ rõ đơn vị của giá trị mà hàm đọc trả về. API builder có dạng:
+When creating a TimeGauge, you must specify the unit of the value returned by the reading function. The builder API has the form:
 
 ```java
 TimeGauge.builder(
@@ -57,23 +57,23 @@ TimeGauge.builder(
 )
 ```
 
-Tham số `TimeUnit` mô tả đơn vị của giá trị do `valueFunction` trả về. Micrometer chuyển đổi giá trị sang base time unit mà registry sử dụng khi xuất dữ liệu.
+The `TimeUnit` parameter describes the unit of the value returned by `valueFunction`. Micrometer converts the value to the base time unit used by the registry when exporting data.
 
-Ví dụ, nếu hàm trả về `1500` và khai báo `TimeUnit.MILLISECONDS`, giá trị tương ứng là 1,5 giây. Nếu khai báo nhầm `TimeUnit.SECONDS`, Micrometer sẽ hiểu đó là 1500 giây và số liệu bị sai rất lớn.
+For example, if the function returns `1500` and `TimeUnit.MILLISECONDS` is declared, the corresponding value is 1.5 seconds. If `TimeUnit.SECONDS` is mistakenly declared, Micrometer will interpret that as 1500 seconds and the metric will be off by a huge factor.
 
-| Giá trị từ hàm | TimeUnit khai báo | Thời lượng thực | Giá trị quy đổi |
+| Value from function | Declared TimeUnit | Actual duration | Converted value |
 |---:|---|---:|---:|
-| 1500 | MILLISECONDS | 1,5 giây | 1,5 giây |
-| 1,5 | SECONDS | 1,5 giây | 1,5 giây |
-| 1500000000 | NANOSECONDS | 1,5 giây | 1,5 giây |
+| 1500 | MILLISECONDS | 1.5 seconds | 1.5 seconds |
+| 1.5 | SECONDS | 1.5 seconds | 1.5 seconds |
+| 1500000000 | NANOSECONDS | 1.5 seconds | 1.5 seconds |
 
-Đơn vị cần khớp với dữ liệu thực tế. Đừng chỉ nhìn vào tên biến như `duration` hoặc `elapsed`; hãy kiểm tra API nguồn trả về nano giây, mili giây hay giây.
+The unit must match the actual data. Do not just look at variable names like `duration` or `elapsed`; verify whether the source API returns nanoseconds, milliseconds, or seconds.
 
-Với Prometheus, các giá trị thời gian thường được chuẩn hóa theo giây và tên series thường có hậu tố đơn vị như `_seconds`. Tên cuối cùng phụ thuộc naming convention của registry. Hãy xác nhận endpoint export trước khi viết truy vấn dashboard hoặc alert.
+With Prometheus, time values are typically normalized to seconds and series names typically have a unit suffix such as `_seconds`. The final name depends on the registry's naming convention. Confirm the export endpoint before writing dashboard queries or alerts.
 
-## 4. Ví dụ: theo dõi JVM uptime
+## 4. Example: tracking JVM uptime
 
-`RuntimeMXBean.getUptime()` trả về thời gian JVM đã hoạt động tính bằng mili giây. Đây là một giá trị thời gian hiện tại, phù hợp để xuất bằng TimeGauge.
+`RuntimeMXBean.getUptime()` returns how long the JVM has been running in milliseconds. This is a current time value, suitable for exporting with TimeGauge.
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -106,17 +106,17 @@ public class ProcessTimeMetrics {
 }
 ```
 
-Ở mỗi lần lấy mẫu, Micrometer gọi `RuntimeMXBean.getUptime()` và chuyển mili giây sang đơn vị cơ sở của registry. Dashboard có thể hiển thị uptime hiện tại của từng instance.
+At each sampling, Micrometer calls `RuntimeMXBean.getUptime()` and converts milliseconds to the registry's base unit. A dashboard can display the current uptime of each instance.
 
-Ví dụ, nếu một instance vừa khởi động lại, uptime của instance đó sẽ nhỏ hơn các instance còn lại. Điều này giúp nhận biết restart hoặc rollout khi quan sát cùng các metrics khác như process start time, request rate và lỗi khởi động.
+For example, if one instance has just restarted, its uptime will be smaller than the remaining instances. This helps identify restarts or rollouts when observed alongside other metrics such as process start time, request rate, and startup errors.
 
-Trong ví dụ, `runtimeBean` được giữ trong field của component. Điều này quan trọng vì Gauge và TimeGauge thường giữ tham chiếu yếu đến đối tượng được theo dõi; nếu không còn tham chiếu mạnh, đối tượng có thể bị garbage collector thu hồi và meter có thể trả về `NaN`.
+In the example, `runtimeBean` is held in a field of the component. This is important because Gauge and TimeGauge typically hold a weak reference to the tracked object; without a strong reference, the object may be reclaimed by the garbage collector and the meter may return `NaN`.
 
-## 5. Ví dụ: tuổi của tác vụ đang hoạt động
+## 5. Example: age of an active task
 
-TimeGauge cũng có thể đọc tuổi hiện tại của một tác vụ. Giá trị này cần được tính tại thời điểm scrape, thay vì chỉ lưu một duration cố định lúc tác vụ bắt đầu.
+TimeGauge can also read the current age of a task. This value needs to be computed at scrape time, rather than storing a fixed duration when the task starts.
 
-Ví dụ sau theo dõi một tác vụ batch đơn lẻ đang hoạt động:
+The following example tracks a single active batch task:
 
 ```java
 public class ActiveJobState {
@@ -143,7 +143,7 @@ public class ActiveJobState {
 }
 ```
 
-Đăng ký TimeGauge với đơn vị nano giây:
+Register the TimeGauge with nanoseconds as the unit:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -174,19 +174,19 @@ public class BatchJobMetrics {
 }
 ```
 
-Khi tác vụ đang chạy, hàm `ageNanos()` tính khoảng thời gian từ lúc bắt đầu đến thời điểm lấy mẫu. Khi tác vụ hoàn tất, `finish()` chuyển trạng thái về không hoạt động và TimeGauge trả về 0.
+While the task is running, `ageNanos()` calculates the elapsed time from the start time until sampling time. When the task completes, `finish()` transitions the state to inactive and TimeGauge returns 0.
 
-Ví dụ này chỉ đại diện cho một tác vụ đang hoạt động tại một thời điểm. Nếu hệ thống chạy nhiều tác vụ đồng thời và cần biết số tác vụ, tổng thời lượng hoặc tác vụ lâu nhất, hãy dùng LongTaskTimer. Không nên tạo một tag chứa job ID cho mỗi lần chạy vì sẽ làm tăng cardinality.
+This example represents only one active task at a time. If the system runs multiple tasks concurrently and needs the task count, total duration, or longest task, use LongTaskTimer. Do not create a tag containing a job ID for each run because it increases cardinality.
 
-### Vì sao dùng System.nanoTime()?
+### Why use System.nanoTime()?
 
-`System.nanoTime()` phù hợp để đo khoảng thời gian đã trôi qua vì nó dùng đồng hồ monotonic, không bị thay đổi bởi việc chỉnh đồng hồ hệ thống hoặc đồng bộ NTP như đồng hồ thời gian thực.
+`System.nanoTime()` is suitable for measuring elapsed time intervals because it uses a monotonic clock, unaffected by system clock adjustments or NTP synchronization like a wall-clock.
 
-Không nên lấy `System.currentTimeMillis()` trừ một timestamp rồi xem kết quả là thời lượng nếu mục tiêu cần chống ảnh hưởng của thay đổi đồng hồ hệ thống. `currentTimeMillis()` phù hợp với timestamp lịch, còn `nanoTime()` phù hợp với elapsed time.
+Do not subtract a timestamp from `System.currentTimeMillis()` and treat the result as a duration if the goal is resilience against system clock changes. `currentTimeMillis()` is suited for calendar timestamps, whereas `nanoTime()` is suited for elapsed time.
 
-## 6. Khi nào dùng TimeGauge cho thời gian kể từ một sự kiện?
+## 6. When to use TimeGauge for time since an event?
 
-Một ví dụ khác là tuổi của lần đồng bộ thành công gần nhất. Ứng dụng lưu thời điểm monotonic khi lần đồng bộ thành công, rồi tính khoảng thời gian đã trôi qua mỗi khi TimeGauge được lấy mẫu.
+Another example is the age of the most recent successful synchronization. The application stores the monotonic timestamp when a sync succeeds, then computes the elapsed time whenever the TimeGauge is sampled.
 
 ```java
 import java.util.concurrent.atomic.AtomicLong;
@@ -215,7 +215,7 @@ public class SyncState {
 }
 ```
 
-Đăng ký meter:
+Register the meter:
 
 ```java
 TimeGauge.builder(
@@ -228,50 +228,50 @@ TimeGauge.builder(
     .register(registry);
 ```
 
-Giá trị tăng dần theo thời gian cho đến khi một lần đồng bộ thành công mới cập nhật mốc bắt đầu. Nếu chưa từng đồng bộ thành công, ví dụ trả về 0 chỉ để minh họa cách tính; trong hệ thống thật cần phân biệt trạng thái chưa từng thành công bằng một Gauge hoặc trạng thái riêng như `catalog.sync.has.succeeded`. Không nên diễn giải số 0 là vừa đồng bộ thành công nếu trạng thái chưa từng chạy.
+The value increases over time until a new successful sync updates the start reference. If a sync has never succeeded, the example returns 0 only to illustrate the calculation; in a real system you should distinguish the never-succeeded state with a separate Gauge or status such as `catalog.sync.has.succeeded`. Do not interpret 0 as having just synced successfully if it has never run.
 
-TimeGauge trong ví dụ đo tuổi của sự kiện gần nhất, không phải thời lượng của lần đồng bộ. Nếu cần thời gian thực thi của mỗi lần đồng bộ, hãy record Timer quanh thao tác.
+The TimeGauge in the example measures the age of the latest event, not the duration of a sync run. If you need the execution time of each sync, record a Timer around the operation.
 
-## 7. Giá trị được lấy mẫu, không phải lịch sử
+## 7. Sampled values, not history
 
-TimeGauge đọc giá trị mỗi khi registry hoặc backend lấy metrics. Nếu giá trị thay đổi nhiều lần giữa hai lần scrape, backend chỉ lưu các giá trị ở thời điểm thu thập.
+TimeGauge reads the value each time the registry or backend collects metrics. If the value changes multiple times between two scrapes, the backend only stores the values at collection times.
 
-Ví dụ tuổi tác vụ tăng liên tục:
+For example, a continuously increasing task age:
 
-| Thời điểm scrape | Tuổi tác vụ |
+| Scrape time | Task age |
 |---|---:|
-| 10:00:00 | 10 giây |
-| 10:00:15 | 25 giây |
-| 10:00:30 | 40 giây |
-| 10:00:45 | 55 giây |
+| 10:00:00 | 10 seconds |
+| 10:00:15 | 25 seconds |
+| 10:00:30 | 40 seconds |
+| 10:00:45 | 55 seconds |
 
-Backend lưu bốn mẫu trên. Nó không lưu từng mili giây mà hàm `ageNanos()` đã trả về giữa các lần scrape.
+The backend stores the four samples above. It does not store every millisecond that `ageNanos()` returned between scrapes.
 
-Điều này phù hợp để xem xu hướng hoặc cảnh báo một trạng thái thời gian hiện tại đã vượt ngưỡng. Nếu trạng thái vượt ngưỡng rồi biến mất giữa hai lần scrape, alert có thể bỏ lỡ; khi mọi lần vượt ngưỡng cần được lưu lại, ứng dụng nên phát sự kiện hoặc tăng Counter khi điều kiện xảy ra.
+This is suitable for viewing trends or alerting when a current time state exceeds a threshold. If the state exceeds the threshold and disappears between two scrapes, an alert may miss it; when every threshold breach must be recorded, the application should emit an event or increment a Counter when the condition occurs.
 
-## 8. Xuất TimeGauge và truy vấn backend
+## 8. Exporting TimeGauge and querying the backend
 
-TimeGauge được đăng ký vào MeterRegistry và xuất qua registry tương ứng. Với Spring Boot Actuator và Prometheus registry, có thể kiểm tra các series tại endpoint:
+TimeGauge is registered with a MeterRegistry and exported through the corresponding registry. With Spring Boot Actuator and the Prometheus registry, you can inspect the series at the endpoint:
 
 ```text
 /actuator/prometheus
 ```
 
-Ví dụ, nếu registry xuất uptime dưới tên `process_uptime_seconds`, có thể truy vấn:
+For example, if the registry exports uptime under `process_uptime_seconds`, you can query:
 
 ```promql
 process_uptime_seconds
 ```
 
-Với tuổi tác vụ đang hoạt động, giả sử series là `batch_job_active_age_seconds`, có thể cảnh báo khi tuổi vượt 10 phút:
+For the active task age, assuming the series is `batch_job_active_age_seconds`, you can alert when the age exceeds 10 minutes:
 
 ```promql
 batch_job_active_age_seconds > 600
 ```
 
-Tên series trong ví dụ chỉ minh họa. Cần kiểm tra chính xác tên được export, đơn vị và tags tại endpoint của ứng dụng trước khi dùng truy vấn.
+The series names in the examples are for illustration only. Check the exact exported name, unit, and tags at your application's endpoint before using queries.
 
-Nếu ứng dụng chạy nhiều instance, mỗi instance thường có một series riêng theo các nhãn định danh như `instance`, `service` hoặc `environment`. Có thể dùng `max` để tìm giá trị tuổi lớn nhất trong nhóm:
+If the application runs multiple instances, each instance usually has its own series distinguished by identifying labels such as `instance`, `service`, or `environment`. You can use `max` to find the highest age across a group:
 
 ```promql
 max by (service, environment) (
@@ -279,11 +279,11 @@ max by (service, environment) (
 )
 ```
 
-Chỉ giữ các nhãn có tập giá trị hữu hạn và có ý nghĩa phân tích. Không đưa ID của từng job, tên file hoặc user ID vào tag. Nếu cần truy tìm một lần chạy cụ thể, dùng log hoặc trace.
+Keep only labels with a bounded set of values and analytical meaning. Do not put individual job IDs, filenames, or user IDs into tags. If you need to trace a specific run, use logs or traces.
 
-## 9. Kiểm thử TimeGauge
+## 9. Testing TimeGauge
 
-Có thể dùng `SimpleMeterRegistry` để kiểm tra meter đọc giá trị từ đối tượng theo dõi. Ví dụ dưới đây dùng một giá trị thời gian tính bằng mili giây; SimpleMeterRegistry dùng mili giây làm base time unit.
+You can use `SimpleMeterRegistry` to verify that the meter reads values from the tracked object. The example below uses a time value in milliseconds; SimpleMeterRegistry uses milliseconds as its base time unit.
 
 ```java
 import io.micrometer.core.instrument.TimeGauge;
@@ -320,40 +320,39 @@ class TimeGaugeTest {
 }
 ```
 
-Test xác nhận TimeGauge đọc giá trị mới từ đối tượng mỗi khi `value()` được gọi. Với registry có base time unit khác, giá trị đọc ra sẽ được chuyển đổi theo đơn vị cơ sở của registry. Khi kiểm tra endpoint export, cần xác nhận cả tên series và hậu tố đơn vị.
+The test verifies that TimeGauge reads the updated value from the object each time `value()` is called. With a registry that has a different base time unit, the read value will be converted according to the registry's base unit. When checking the export endpoint, verify both the series name and the unit suffix.
 
-Không nên kiểm tra thời gian thực với một giá trị tuyệt đối thay đổi theo lịch chạy test. Hãy dùng nguồn thời gian có thể điều khiển hoặc một đối tượng giữ giá trị cố định như ví dụ trên.
+Do not test real wall-clock time against an absolute value that varies with test execution scheduling. Use a controllable time source or an object holding a fixed value as in the example above.
 
-## 10. Các lỗi thường gặp
+## 10. Common mistakes
 
-- **Khai báo sai TimeUnit:** giá trị mili giây nhưng khai báo giây làm số đo sai theo hệ số 1000.
-- **Dùng TimeGauge để đo mọi lần thực thi:** TimeGauge chỉ lấy một giá trị hiện tại; Timer mới lưu count và phân bố duration của các lần record.
-- **Dùng TimeGauge cho nhiều tác vụ đồng thời:** một giá trị không thể mô tả riêng từng sample; LongTaskTimer phù hợp hơn để tổng hợp active task.
-- **Truyền timestamp epoch như thể là duration:** TimeGauge hiểu giá trị là đại lượng thời gian cần quy đổi, không tự diễn giải timestamp lịch.
-- **Dùng đồng hồ wall-clock cho elapsed time:** thay đổi đồng hồ hệ thống có thể làm tuổi tác vụ nhảy hoặc âm; dùng monotonic clock như `System.nanoTime()`.
-- **Không giữ tham chiếu đến đối tượng được theo dõi:** tham chiếu yếu có thể khiến đối tượng bị garbage collector thu hồi và meter trả về `NaN`.
-- **Cho rằng TimeGauge lưu các thay đổi trung gian:** backend chỉ nhận giá trị tại thời điểm scrape/publish.
-- **Đưa định danh duy nhất vào tag:** làm tăng cardinality; dùng log hoặc trace cho định danh từng lần chạy.
+- **Declaring the wrong TimeUnit:** returning milliseconds while declaring seconds makes measurements wrong by a factor of 1000.
+- **Using TimeGauge to measure every execution:** TimeGauge only takes one current value; Timer is what stores the count and duration distribution of recorded runs.
+- **Using TimeGauge for multiple concurrent tasks:** a single value cannot describe individual samples separately; LongTaskTimer is better suited for aggregating active tasks.
+- **Passing an epoch timestamp as if it were a duration:** TimeGauge treats the value as a time quantity to convert, and does not automatically interpret calendar timestamps.
+- **Using a wall-clock for elapsed time:** system clock changes can make task age jump or become negative; use a monotonic clock such as `System.nanoTime()`.
+- **Not holding a reference to the tracked object:** a weak reference may allow the object to be garbage-collected and the meter to return `NaN`.
+- **Assuming TimeGauge retains intermediate changes:** the backend only receives the value at scrape/publish time.
+- **Putting unique identifiers into tags:** increases cardinality; use logs or traces for per-run identifiers.
 
-## 11. Checklist sử dụng TimeGauge
+## 11. Checklist for using TimeGauge
 
-- [ ] Đại lượng cần đo là một giá trị thời gian hiện tại.
-- [ ] Đã chọn đúng đối tượng hoặc hàm cung cấp giá trị.
-- [ ] Đơn vị của giá trị trả về khớp với `TimeUnit` khai báo.
-- [ ] Đối tượng được giữ tham chiếu mạnh trong suốt vòng đời meter.
-- [ ] Dùng monotonic clock khi tính elapsed time.
-- [ ] Phân biệt trạng thái chưa có dữ liệu với giá trị thời gian bằng 0.
-- [ ] Dùng Timer nếu cần count và phân bố thời lượng của các lần thực hiện.
-- [ ] Dùng LongTaskTimer nếu cần theo dõi nhiều tác vụ đang hoạt động.
-- [ ] Xác nhận base unit, tên series và tag sau khi export.
-- [ ] Kiểm soát cardinality và không đưa task ID vào tag.
+- [ ] The quantity to measure is a current time value.
+- [ ] The right object or value-providing function has been selected.
+- [ ] The unit of the returned value matches the declared `TimeUnit`.
+- [ ] A strong reference to the object is kept throughout the meter's lifecycle.
+- [ ] A monotonic clock is used when calculating elapsed time.
+- [ ] The no-data state is distinguished from a time value of 0.
+- [ ] Timer is used if count and duration distribution of executions are needed.
+- [ ] LongTaskTimer is used if multiple active tasks need to be tracked.
+- [ ] Base unit, series name, and tags are verified after export.
+- [ ] Cardinality is controlled and task IDs are not put into tags.
 
-TimeGauge là lựa chọn phù hợp khi ứng dụng có một giá trị thời gian cần được quan sát như trạng thái hiện tại. Khai báo đúng TimeUnit giúp Micrometer chuyển đổi sang đơn vị của backend, còn việc giữ đối tượng sống đủ lâu giúp giá trị luôn có thể được đọc. Hãy chọn TimeGauge cho uptime hoặc tuổi hiện tại của một trạng thái; chọn Timer cho lịch sử thời lượng đã hoàn tất và LongTaskTimer cho các tác vụ dài đang hoạt động.
+TimeGauge is the right choice when an application has a time value that needs to be observed as current state. Declaring the correct TimeUnit allows Micrometer to convert to the backend's unit, while keeping the target object alive ensures the value can always be read. Choose TimeGauge for uptime or current age of a state; choose Timer for completed duration history and LongTaskTimer for active long-running tasks.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer TimeGauge API](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/TimeGauge.html) — builder, TimeUnit và giá trị được quy đổi.
-- [Micrometer Gauges](https://docs.micrometer.io/micrometer/reference/concepts/gauges.html) — cách Gauge lấy mẫu giá trị hiện tại và lưu ý về weak reference.
-- [Micrometer Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html) — ghi nhận số lần thực hiện và phân bố thời lượng.
-- [Micrometer Long Task Timers](https://docs.micrometer.io/micrometer/reference/concepts/long-task-timers.html) — quan sát tác vụ đang hoạt động.
-
+- [Micrometer TimeGauge API](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/TimeGauge.html) — builder, TimeUnit, and converted values.
+- [Micrometer Gauges](https://docs.micrometer.io/micrometer/reference/concepts/gauges.html) — how Gauge samples current values and weak reference notes.
+- [Micrometer Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html) — recording execution counts and duration distributions.
+- [Micrometer Long Task Timers](https://docs.micrometer.io/micrometer/reference/concepts/long-task-timers.html) — observing active tasks.

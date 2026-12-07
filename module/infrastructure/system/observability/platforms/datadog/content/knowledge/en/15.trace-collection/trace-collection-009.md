@@ -1,108 +1,108 @@
-# Liên kết trace với logs và runtime metrics
+# Correlating Traces With Logs and Runtime Metrics
 
-Một trace cho biết request đã đi qua những bước nào và mất thời gian ở đâu. Log có thể giải thích lỗi cụ thể hoặc trạng thái nghiệp vụ ở một bước. Runtime metrics bổ sung bối cảnh của tiến trình, chẳng hạn bộ nhớ, CPU, garbage collection hoặc số thread.
+A trace shows which steps a request went through and where time was spent. Logs can explain a specific error or business state during a step. Runtime metrics add process context, such as memory, CPU, garbage collection, or thread counts.
 
-Ba nguồn này liên kết bằng những khóa khác nhau. **Trace ID và span ID** giúp tìm log gắn với một operation cụ thể. **Service, môi trường, phiên bản và danh tính runtime** giúp đối chiếu trạng thái ứng dụng trong khoảng thời gian liên quan.
+These three signals correlate through different keys. **Trace ID and span ID** locate logs tied to a specific operation. **Service, environment, version, and runtime identity** align application state within the relevant time window.
 
-Bài này hướng dẫn cấu hình, kiểm chứng và điều tra với cả ba nguồn. Ví dụ chính dùng Python, Datadog SDK và Agent trong lab. Mã và dữ liệu bên dưới chưa được thực thi trên một hệ thống thật.
+This lesson guides configuring, verifying, and investigating with all three sources. Main examples use Python, the Datadog SDK, and the Agent in a lab. Code and outputs below have not been executed on a live system.
 
-## 1. Chọn đúng câu hỏi cho từng tín hiệu
+## 1. Pick the Right Question for Each Signal
 
-| Tín hiệu | Câu hỏi điển hình | Đơn vị quan sát |
+| Signal | Typical Question | Unit of Observation |
 |---|---|---|
-| Trace/span | Request chậm ở bước nào? | Operation và các quan hệ của nó |
-| Log | Lỗi cụ thể là gì, có ngữ cảnh nào? | Bản ghi sự kiện |
-| Runtime metric | Tiến trình có áp lực tài nguyên hoặc thay đổi hoạt động không? | Chuỗi số đo của runtime hoặc nhóm runtime |
-| Host/container metric | Hạ tầng chứa tiến trình có vấn đề gì? | Host, container hoặc tài nguyên hạ tầng |
+| Trace/span | Which step slowed down the request? | An operation and its relationships |
+| Log | What was the specific error and context? | An event record |
+| Runtime metric | Is the process under resource pressure or changing behavior? | Time series of a runtime or runtime group |
+| Host/container metric | Is the underlying infrastructure having an issue? | Host, container, or infrastructure resource |
 
-Ví dụ:
+Example:
 
 ```text
 Trace:
-payment.call mất 850 ms
+payment.call took 850 ms
 
-Log gắn cùng span:
-dependency timeout khi gọi hệ thống thanh toán
+Log attached to same span:
+dependency timeout when calling payment system
 
 Runtime:
-RSS và CPU của tiến trình trong cửa sổ liên quan
+Process RSS and CPU in the relevant window
 
-Hạ tầng:
-CPU throttling hoặc lỗi mạng của container, nếu có dữ liệu tương ứng
+Infrastructure:
+Container CPU throttling or network errors, if corresponding data exists
 ```
 
-Một log cùng thời điểm nhưng thuộc request khác không tự trở thành lời giải thích của trace. Một metric CPU tăng ở toàn bộ service cũng chưa chứng minh request đang xem gây tăng CPU.
+A log with a matching timestamp belonging to a different request does not automatically explain the trace. Rising CPU metrics across the whole service also do not prove the inspected request caused the CPU increase.
 
-Liên kết dữ liệu là bước thu hẹp ngữ cảnh. Kết luận nguyên nhân cần thêm bằng chứng phù hợp.
+Correlating data narrows the context. Concluding a root cause requires additional supporting evidence.
 
-## 2. Bản đồ các khóa liên kết
+## 2. Map of Correlation Keys
 
-| Khóa | Dùng để nối | Điều cần giữ |
+| Key | Used to Connect | What to Preserve |
 |---|---|---|
-| Trace ID | Các span và log trong một trace | Đúng định dạng, không bị đổi kiểu làm mất dữ liệu |
-| Span ID | Log với operation đang active | Lấy tại thời điểm ghi log |
-| service | Danh tính dịch vụ giữa telemetry | Tên ổn định và nhất quán |
-| env | Tách môi trường | Cùng giá trị và cách viết |
-| version | Phân biệt bản triển khai | Phản ánh version thực tế |
-| runtime_id | Phân biệt instance runtime khi được hỗ trợ | Không nhầm với Trace ID hoặc job ID |
-| host/container metadata | Bối cảnh hạ tầng | Đúng tài nguyên và khoảng thời gian |
+| Trace ID | Spans and logs within one trace | Valid format, not type-converted in a way that loses precision |
+| Span ID | Logs to the active operation | Captured at the time the log is emitted |
+| service | Service identity across telemetry | Stable and consistent name |
+| env | Environment separation | Matching value and casing |
+| version | Deployment release distinction | Reflects actual deployed version |
+| runtime_id | Distinguishes runtime instances when supported | Do not confuse with Trace ID or job ID |
+| host/container metadata | Infrastructure context | Correct resource and time range |
 
-Datadog khuyến nghị đưa trace ID, span ID và các giá trị Unified Service Tagging vào log. Log cần được parse thành thuộc tính để cơ chế correlation sử dụng được. [Tài liệu Correlate Logs and Traces](https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/)
+Datadog recommends injecting trace ID, span ID, and Unified Service Tagging values into logs. Logs must be parsed into attributes for correlation mechanisms to work. [Correlate Logs and Traces documentation](https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/)
 
-### Một log có hai mức quan hệ
+### A log has two levels of relationship
 
-Ví dụ:
+For example:
 
 ```text
 service=checkout-api, env=lab
 ```
 
-giúp tìm log của dịch vụ trong môi trường.
+helps find logs for that service in that environment.
 
-Thêm trace ID giúp chọn log thuộc request đang điều tra. Thêm span ID giúp thu hẹp vào một operation của request đó.
+Adding trace ID narrows down to logs from the request under investigation. Adding span ID narrows down to a single operation inside that request.
 
-Không coi ba mức này là tương đương:
+Do not treat these three levels as equivalent:
 
 ```text
-Cùng service
-Cùng trace
-Cùng span
+Same service
+Same trace
+Same span
 ```
 
-Một trace có thể đi qua nhiều service; trong một service cũng có nhiều request đồng thời.
+A trace can cross multiple services; within one service, many requests execute concurrently.
 
-## 3. Tách ba đường thu thập
+## 3. Separating the Three Collection Paths
 
 ```mermaid
 flowchart LR
-    A["Ứng dụng và Datadog SDK"] --> T["Đường traces"]
-    A --> L["Logger và log output"]
-    A --> M["Đường runtime metrics"]
-    T --> G["Agent và intake phù hợp"]
-    L --> C["Thu thập, parse và index logs"]
-    M --> R["DogStatsD hoặc đường export được chọn"]
+    A["Application and Datadog SDK"] --> T["Traces path"]
+    A --> L["Logger and log output"]
+    A --> M["Runtime metrics path"]
+    T --> G["Agent and appropriate intake"]
+    L --> C["Collect, parse, and index logs"]
+    M --> R["DogStatsD or chosen export path"]
     G --> D["Datadog APM"]
     C --> D
     R --> D
 ```
 
-Sơ đồ thể hiện các đường cần kiểm chứng, không khẳng định mọi triển khai đi qua cùng một endpoint.
+The diagram depicts paths to verify, not a claim that every deployment passes through a single endpoint.
 
-Bật log injection chỉ thêm thông tin tương quan vào log record theo integration. Nó không tự chứng minh log đã được thu thập, parse và giữ trong index.
+Enabling log injection only adds correlation info to log records per integration. It does not prove logs were collected, parsed, and retained in the index.
 
-Tương tự, có trace qua cổng APM không chứng minh đường runtime metrics đã hoạt động. Trong cấu hình DogStatsD của bài, đây là một đường metric riêng.
+Similarly, having traces flow through the APM port does not prove the runtime metrics path works. In this lesson's DogStatsD setup, that is a separate metric path.
 
-Một kế hoạch kiểm chứng phải có câu trả lời cho cả ba:
+A verification plan must answer all three:
 
 ```text
-Trace tới đâu?
-Log được ghi và thu thập ở đâu?
-Runtime metrics được gửi bằng đường nào?
+Where do traces go?
+Where are logs written and collected?
+Which path delivers runtime metrics?
 ```
 
-## 4. Thiết lập danh tính chung trước
+## 4. Establish Shared Identity First
 
-Ví dụ cấu hình của ứng dụng lab:
+Example lab application configuration:
 
 ```text
 DD_ENV=lab
@@ -110,22 +110,22 @@ DD_SERVICE=checkout-api
 DD_VERSION=correlation-lab-v1
 ```
 
-Ba giá trị này hỗ trợ liên kết giữa traces, metrics và logs. `version` nên phân biệt các bản triển khai khác nhau, còn service giữ danh tính dịch vụ ổn định. [Tài liệu Unified Service Tagging](https://docs.datadoghq.com/getting_started/tagging/unified_service_tagging/)
+These three values support linking across traces, metrics, and logs. `version` should distinguish different releases while `service` maintains a stable service identity. [Unified Service Tagging documentation](https://docs.datadoghq.com/getting_started/tagging/unified_service_tagging/)
 
-Kiểm tra dữ liệu thực tế, không chỉ manifest:
+Check actual ingested data, not just manifests:
 
-| Nguồn | Điều cần thấy |
+| Source | What to See |
 |---|---|
-| Trace | env, service, version hiệu lực của SDK |
-| Log | service chính thức và các giá trị môi trường/phiên bản được chuẩn hóa |
-| Runtime metric | Tag tương ứng và instance có thể nhận diện |
-| Agent/container | Metadata hỗ trợ đối chiếu khi cần |
+| Trace | Effective `env`, `service`, `version` from SDK |
+| Log | Canonical `service` and normalized environment/version values |
+| Runtime metric | Corresponding tags and identifiable instance |
+| Agent/container | Supporting metadata for cross-checking when needed |
 
-Một log JSON có trường `env` chưa đủ để khẳng định mọi query `env:lab` đều hoạt động như mong muốn. Kiểm tra nó đang là tag, thuộc tính hay đã được integration chuẩn hóa.
+A JSON log containing an `env` field does not ensure every `env:lab` query works as expected. Check whether it is stored as a tag, an attribute, or normalized by an integration.
 
-Nếu log giữ môi trường dưới dạng thuộc tính, query có thể cần `@env:lab`. Nếu tổ chức dùng tag Unified Service Tagging, dùng cú pháp tag tương ứng. Mục tiêu là giá trị và ý nghĩa nhất quán, không phải ép mọi schema có cùng hình thức thô.
+If logs store environment as an attribute, queries may require `@env:lab`. If your organization uses Unified Service Tagging tags, use the matching tag syntax. The goal is consistent values and semantics, not forcing identical raw shapes across every schema.
 
-### Các sai lệch dễ bị bỏ qua
+### Subtle mismatches easily overlooked
 
 ```text
 Trace: service=checkout-api
@@ -136,50 +136,50 @@ Trace: env=lab
 Metric: env=Lab
 ```
 
-Các giá trị gần giống vẫn có thể làm việc điều hướng hoặc lọc dữ liệu khác nhau. Xác nhận chữ hoa/thường và tên thật tại đầu nhận.
+Similar-looking values can still cause navigation or filtering mismatches. Confirm exact casing and names at the receiving end.
 
-## 5. Log injection phải diễn ra trong context đúng
+## 5. Log Injection Must Happen Inside the Right Context
 
-Log cần lấy ID từ context đang active tại thời điểm ghi. Khi đã rời scope, logger không nên tiếp tục gắn ID của request trước.
+Logs should pull IDs from the context active at the moment of logging. Once execution leaves that scope, the logger must not keep attaching the previous request's ID.
 
-Ví dụ đúng về ý định:
+Correct intent example:
 
 ```text
-Bắt đầu request span
-    → bắt đầu payment span
-        → ghi log lỗi của lần gọi
-    → kết thúc payment span
-Kết thúc request span
+Start request span
+    → start payment span
+        → log call error
+    → finish payment span
+Finish request span
 ```
 
-Log trong payment span có thể gắn với span đó. Log khởi động ứng dụng ngoài mọi trace có thể không có ID hợp lệ; đó là trường hợp bình thường, không cần tạo một Trace ID giả.
+Logs emitted inside the payment span can bind to that span. Application startup logs outside any trace will lack valid IDs; that is normal and does not call for inventing a fake Trace ID.
 
-### Với Python logging
+### With Python logging
 
-Datadog hướng dẫn kích hoạt auto instrumentation và đưa các thuộc tính `dd.trace_id`, `dd.span_id`, `dd.env`, `dd.service`, `dd.version` của log record vào output. Việc có thuộc tính trong record chưa đủ nếu formatter không ghi chúng ra. [Tài liệu Correlating Python Logs and Traces](https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/python/)
+Datadog guides enabling auto instrumentation and outputting log record attributes `dd.trace_id`, `dd.span_id`, `dd.env`, `dd.service`, and `dd.version`. Having attributes on the record is insufficient if the formatter does not write them out. [Correlating Python Logs and Traces documentation](https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/python/)
 
-Các bước:
+Steps:
 
-1. SDK được nạp trước khi sử dụng đường logging cần instrument.
-2. Logging integration tương ứng được kích hoạt.
-3. Formatter giữ các trường correlation.
-4. Ứng dụng ghi log trong một span đang active.
-5. Đường thu thập giữ nguyên các trường.
-6. Log processing parse và ánh xạ đúng.
+1. Load the SDK before using the logging path to instrument.
+2. Enable the corresponding logging integration.
+3. Formatter preserves correlation fields.
+4. Application logs while a span is active.
+5. Collection pipeline preserves the fields intact.
+6. Log processing parses and maps them accurately.
 
-Không lưu context của một request vào biến toàn cục để dùng cho mọi log sau đó. Với worker xử lý nhiều job, đó có thể là nguồn log liên kết nhầm.
+Do not store a request's context in a global variable reused across subsequent logs. In multi-job workers, that causes misattributed log links.
 
-## 6. Ví dụ Python: log JSON trong span
+## 6. Python Example: JSON Logs Inside Spans
 
-Giả định:
+Assumptions:
 
-- SDK và Agent đã được cài theo compatibility phù hợp.
-- Dùng `ddtrace-run` để nạp instrumentation.
-- Log stdout được thu như một bản ghi JSON mỗi dòng.
-- Không có một formatter khác loại các trường mới.
-- Trace và runtime metrics dùng cùng service/env/version.
+- SDK and Agent are installed per compatible versions.
+- Run with `ddtrace-run` to load instrumentation.
+- Stdout logs are collected as one JSON record per line.
+- No downstream formatter strips the new fields.
+- Traces and runtime metrics share the same `service`/`env`/`version`.
 
-Cấu hình lab về mặt ý định:
+Lab configuration by intent:
 
 ```text
 DD_ENV=lab
@@ -192,9 +192,9 @@ DD_AGENT_HOST=datadog-agent
 DD_DOGSTATSD_PORT=8125
 ```
 
-Hostname chỉ là ví dụ. Các biến cho đường trace và metric phải được đối chiếu với SDK, transport và vị trí Agent thực tế. Không mặc định localhost trong container là Agent.
+Hostnames are illustrative. Trace and metric variables must match the actual SDK, transport, and Agent location. Do not assume `localhost` inside a container points to the Agent.
 
-Mã ứng dụng:
+Application code:
 
 ```python
 import json
@@ -267,31 +267,31 @@ if __name__ == "__main__":
         tracer.shutdown()
 ```
 
-Giả sử file là `correlation_lab.py`:
+Assuming the file is `correlation_lab.py`:
 
 ```bash
 ddtrace-run python correlation_lab.py
 ```
 
-Bài giữ tiến trình lab hoạt động khoảng một phút để có thời gian quan sát. Đây không phải cam kết rằng runtime metrics sẽ luôn xuất hiện sau đúng một phút; cần kiểm tra chu kỳ gửi và khả năng thu thập thực tế.
+This keeps the lab process running for roughly one minute to provide observation time. It is not a guarantee that runtime metrics always appear after exactly one minute; check actual emission intervals and collection behavior.
 
-Mã dùng span tự tạo để thấy scope rõ ràng. Khi áp dụng vào ứng dụng đã auto instrument, không tạo thêm một server span cùng nghĩa chỉ để lặp lại ví dụ.
+The code creates spans manually so scope is explicit. When applying to an already auto-instrumented application, do not add a duplicate server span with the same meaning merely to mimic this example.
 
-### Điều cần thấy trong output
+### What to look for in output
 
-Các log của cùng lần `process_order` nên có Trace ID liên quan. Log trong `payment.call` nên gắn Span ID của operation đó, khác Span ID của span bao ngoài.
+Logs from the same `process_order` iteration should share the related Trace ID. The log inside `payment.call` should carry that operation's Span ID, different from the outer span's Span ID.
 
-Log khởi động nằm ngoài span không được kỳ vọng có một Trace ID hợp lệ của request.
+The startup log outside any span must not be expected to carry a valid request Trace ID.
 
-Các ID do SDK sinh không được hardcode theo mẫu. Không điền một ID bất kỳ vào trường correlation chỉ để làm nút điều hướng xuất hiện.
+SDK-generated IDs must not be hardcoded to sample numbers. Do not put an arbitrary ID into correlation fields just to make navigation buttons appear.
 
-## 7. Parse và ánh xạ ID ở đường logs
+## 7. Parsing and Mapping IDs in the Logs Pipeline
 
-Các trường có trong JSON cần được hệ thống logs nhận thành thuộc tính. Với định dạng văn bản, phải parse trước khi ánh xạ.
+Fields present in JSON must be recognized as attributes by the logs system. For plain-text formats, parsing must precede mapping.
 
-Nếu dùng pipeline tự quản lý, Trace Remapper xác định thuộc tính nào là trace ID chính thức của log. Log integration phù hợp có thể đã xử lý phần này. [Tài liệu Trace Remapper](https://docs.datadoghq.com/logs/log_configuration/processors/trace_remapper/)
+When using self-managed pipelines, a Trace Remapper specifies which attribute acts as the log's official trace ID. Appropriate log integrations may already handle this step. [Trace Remapper documentation](https://docs.datadoghq.com/logs/log_configuration/processors/trace_remapper/)
 
-Trích đoạn cấu hình minh họa:
+Illustrative configuration snippet:
 
 ```json
 {
@@ -302,140 +302,140 @@ Trích đoạn cấu hình minh họa:
 }
 ```
 
-Đây là một processor object để giải thích, không phải toàn bộ request tạo hoặc sửa pipeline.
+This is a single processor object for explanation, not a complete API request to create or update a pipeline.
 
-Trước khi thêm remapper:
+Before adding a remapper:
 
 ```text
-Xem log đã ingest
-    → xác nhận trường và kiểu
-    → xem integration/pipeline hiện có
-    → xác nhận trace ID chính thức
-    → bổ sung mapping nếu thực sự cần
+Inspect ingested logs
+    → verify fields and types
+    → check existing integration/pipeline
+    → identify canonical trace ID
+    → add mapping only if actually needed
 ```
 
-Không thêm nhiều remapper cạnh tranh khi chưa biết quy tắc nào đang được áp dụng.
+Do not stack multiple competing remappers without knowing which rule is currently active.
 
-### ID phải giữ nguyên biểu diễn SDK cung cấp
+### IDs must keep the exact representation supplied by the SDK
 
-Trace ID và Span ID không phải giá trị để tính toán. Giữ chúng như chuỗi theo đầu ra và hướng dẫn của SDK.
+Trace IDs and Span IDs are not numbers for arithmetic. Keep them as strings per SDK output and documentation.
 
-Các lỗi thường gặp:
+Common mistakes:
 
-- Parse ID dài thành số floating point rồi mất độ chính xác.
-- Cắt ID để vừa một field cũ.
-- Đổi decimal sang hex hoặc ngược lại không theo quy tắc của đường thu thập.
-- Bỏ số 0 ở đầu khi định dạng cần giữ chúng.
-- Chọn nhầm request ID nghiệp vụ làm trace ID.
-- Có ID trong message nhưng chưa parse thành thuộc tính.
+- Parsing long IDs as floating-point numbers and losing precision.
+- Truncating IDs to fit an old field.
+- Converting decimal to hex or vice versa inconsistently with pipeline rules.
+- Stripping leading zeros when the format requires keeping them.
+- Choosing a business request ID as the trace ID.
+- Leaving IDs inside the message string without parsing them into attributes.
 
-Python log correlation hướng dẫn các ID được parse như chuỗi và remap đúng khi không dùng integration log chuẩn. [Tài liệu Correlating Python Logs and Traces](https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/python/)
+Python log correlation instructs parsing IDs as strings and remapping appropriately when not using a standard log integration. [Correlating Python Logs and Traces documentation](https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/python/)
 
-Khi có ID 64-bit hoặc 128-bit tùy cấu hình, dùng khả năng hỗ trợ của SDK và pipeline tương ứng; không tự rút gọn để giống một ảnh chụp trong bài hướng dẫn cũ.
+When using 64-bit or 128-bit IDs depending on configuration, rely on matching SDK and pipeline support; do not truncate them just to resemble screenshots from older tutorials.
 
-## 8. Runtime metrics dùng đường thu thập riêng
+## 8. Runtime Metrics Use a Separate Collection Path
 
-Runtime metrics mô tả trạng thái runtime như bộ nhớ, garbage collection và hoạt động thực thi. Hỗ trợ, cách bật và bộ metric phụ thuộc ngôn ngữ và phiên bản. Một flag chung không tạo ra khả năng chưa được runtime hỗ trợ. [Tài liệu Runtime Metrics](https://docs.datadoghq.com/tracing/metrics/runtime_metrics/)
+Runtime metrics describe runtime state such as memory, garbage collection, and execution activity. Support, enablement, and metric sets depend on language and version. A generic flag does not create capabilities unsupported by the runtime. [Runtime Metrics documentation](https://docs.datadoghq.com/tracing/metrics/runtime_metrics/)
 
-Bài dùng đường DogStatsD:
+This lesson uses the DogStatsD path:
 
 ```text
 SDK runtime metrics
-    → DogStatsD endpoint của Agent
+    → Agent DogStatsD endpoint
     → Datadog Metrics
 ```
 
-Trong Python, `DD_RUNTIME_METRICS_ENABLED` bật thu thập runtime metrics; cấu hình host, port hoặc URL DogStatsD cần đúng với đường gửi đã chọn. `DD_TRACE_AGENT_URL` không thay mọi thiết lập metric. [Tài liệu Configuring the Python SDK](https://docs.datadoghq.com/tracing/trace_collection/library_config/python/)
+In Python, `DD_RUNTIME_METRICS_ENABLED` enables runtime metric collection; DogStatsD host, port, or URL settings must match the chosen delivery path. `DD_TRACE_AGENT_URL` does not replace all metric settings. [Configuring the Python SDK documentation](https://docs.datadoghq.com/tracing/trace_collection/library_config/python/)
 
-Một ma trận kiểm tra:
+A verification matrix:
 
-| Traces | Logs | Runtime metrics | Hướng đọc |
+| Traces | Logs | Runtime Metrics | How to Read |
 |---|---|---|---|
-| Có | Có | Có | Có thể bắt đầu đối chiếu |
-| Có | Không | Có | Kiểm tra logging, collection và processing |
-| Có | Có | Không | Kiểm tra hỗ trợ, enablement và đường metric |
-| Không | Có ID | Có | Kiểm tra trace ingestion/retention và SDK |
-| Không | Không | Không | Kiểm tra tiến trình, SDK, Agent và cấu hình chung |
+| Yes | Yes | Yes | Ready to begin cross-checking |
+| Yes | No | Yes | Check logging, collection, and processing |
+| Yes | Yes | No | Check support, enablement, and metric path |
+| No | Has ID | Yes | Check trace ingestion/retention and SDK |
+| No | No | No | Check process, SDK, Agent, and common config |
 
-### Không dùng việc trace hoạt động để bỏ qua metric transport
+### Do not skip checking metric transport just because traces work
 
-Trong container, có thể mở đường TCP cho APM nhưng chưa có đường UDP hoặc socket cho DogStatsD.
+In containers, the TCP path for APM may be open while the UDP or socket path for DogStatsD is missing.
 
-Cần kiểm tra:
+Check:
 
-- Agent có nhận DogStatsD theo transport đã chọn không?
-- Host/port hoặc socket ứng dụng sử dụng có đúng không?
-- Nếu khác container, có đường mạng và listener phù hợp không?
-- Nếu dùng socket, mount và quyền truy cập đã đúng chưa?
-- Tiến trình sống đủ lâu để có dữ liệu theo cơ chế thu thập không?
-- Có metric ở Metrics Explorer nhưng bị query lọc sai không?
+- Does the Agent accept DogStatsD over the chosen transport?
+- Are the host/port or socket used by the app accurate?
+- If in separate containers, do network paths and listeners align?
+- If using a socket, are mounts and permissions correct?
+- Does the process stay alive long enough to emit metrics per collection intervals?
+- Are metrics present in Metrics Explorer yet hidden by wrong query filters?
 
-Không kiểm tra cổng UDP bằng kết luận từ một phép thử TCP. Chọn công cụ và bằng chứng tương ứng transport.
+Do not test a UDP port by extrapolating from a TCP probe. Use tools and evidence matching the transport.
 
-## 9. Nối metric tới đúng runtime
+## 9. Linking Metrics to the Right Runtime
 
-Cùng service có thể có nhiều process và replica. Nếu chỉ xem trung bình toàn service, một instance có vấn đề có thể bị che bởi các instance khác.
+A single service can run multiple processes and replicas. Looking only at service-wide averages can hide one unhealthy instance behind others.
 
-Khi SDK hỗ trợ enhanced runtime metrics, `runtime_id` giúp phân biệt một runtime instance; cấu hình và mặc định khác theo ngôn ngữ. Nó không phải khóa gắn một metric riêng cho từng request. [Tài liệu Runtime Metrics](https://docs.datadoghq.com/tracing/metrics/runtime_metrics/)
+When the SDK supports enhanced runtime metrics, `runtime_id` distinguishes an individual runtime instance; configuration and defaults vary by language. It is not a key attaching a separate metric to each request. [Runtime Metrics documentation](https://docs.datadoghq.com/tracing/metrics/runtime_metrics/)
 
-Ví dụ câu hỏi:
+Example questions:
 
 ```text
-Request chậm ở replica nào?
-Trong khoảng đó, runtime tương ứng có áp lực bộ nhớ hay CPU không?
-Version nào đang chạy?
-Các replica khác có cùng hiện tượng không?
+On which replica were requests slow?
+During that window, did that runtime experience memory or CPU pressure?
+Which version was running?
+Did other replicas show the same behavior?
 ```
 
-Nếu cần runtime ID trong Python theo khả năng của phiên bản đang dùng, kiểm tra hướng dẫn và dữ liệu nhận được trước khi thêm bộ lọc theo tag này.
+If you need runtime ID in Python per your version's capabilities, check documentation and received data before adding filters on that tag.
 
-Không copy runtime ID của một process đã restart rồi mong nó vẫn đại diện cho process mới.
+Do not copy the runtime ID of a restarted process and expect it to represent the new process.
 
-### Runtime ID khác PID và Trace ID
+### Runtime ID differs from PID and Trace ID
 
-| Giá trị | Vai trò |
+| Value | Role |
 |---|---|
-| Trace ID | Một distributed trace |
-| Span ID | Một operation |
-| PID | ID tiến trình của hệ điều hành trong phạm vi của nó |
-| runtime_id | Danh tính runtime dùng cho telemetry khi được hỗ trợ |
-| container ID | Danh tính container |
-| service | Tập ứng dụng cùng vai trò |
+| Trace ID | One distributed trace |
+| Span ID | One operation |
+| PID | OS process ID within its scope |
+| runtime_id | Telemetry runtime identity when supported |
+| container ID | Container identity |
+| service | Set of applications sharing a role |
 
-Một metric có runtime ID hỗ trợ chọn đúng tiến trình. Nó vẫn có thể bao gồm hoạt động của nhiều request đang chạy đồng thời trong tiến trình ấy.
+A metric with runtime ID helps select the right process. It still aggregates activity from all concurrent requests running inside that process.
 
-## 10. Tìm log từ trace và trace từ log
+## 10. Navigating From Trace to Log and Log to Trace
 
-Một quy trình điều tra:
+An investigation workflow:
 
-1. Chọn service, môi trường và time range có sự cố.
-2. Mở một trace đại diện.
-3. Xác định span cần kiểm tra, chẳng hạn payment.call.
-4. Dùng phần log tương quan để đọc các bản ghi liên quan.
-5. Kiểm tra timestamp, service và operation của từng log.
-6. Nếu cần, mở log để đọc error type, message và dữ liệu nghiệp vụ phù hợp.
-7. Quay lại trace và đánh giá giả thuyết.
+1. Select the service, environment, and incident time range.
+2. Open a representative trace.
+3. Identify the span to inspect, such as `payment.call`.
+4. Use the correlated logs view to read related records.
+5. Check each log's timestamp, service, and operation.
+6. If needed, open the log to inspect error type, message, and permitted business data.
+7. Return to the trace and evaluate hypotheses.
 
-Ở chiều ngược lại:
+In the reverse direction:
 
-1. Tìm log lỗi theo điều kiện rõ.
-2. Kiểm tra nó có correlation hợp lệ không.
-3. Mở trace liên quan nếu dữ liệu còn khả dụng.
-4. Xem span bao ngoài và các operation phụ thuộc.
+1. Find error logs matching explicit criteria.
+2. Verify they carry valid correlation.
+3. Open the linked trace if still available.
+4. Inspect outer spans and dependency operations.
 
-Không chỉ tìm log có cùng service trong cả ngày rồi gọi đó là “log của trace”.
+Do not search all logs of a service across an entire day and call them "logs of the trace."
 
-### Cần giữ đúng time range
+### Maintain the right time range
 
-Một task bất đồng bộ có thể xử lý sau request tạo việc. Nếu có propagation qua queue, các log liên quan có thể nằm ở thời điểm khác.
+An async task may execute after the creating request. With queue propagation, related logs can sit at a different timestamp.
 
-Time range quá hẹp có thể làm một liên kết đúng trông như thiếu dữ liệu. Time range quá rộng lại đưa nhiều log ngoài câu hỏi vào phần đọc thủ công.
+Too narrow a time range can make a valid link look empty. Too wide a time range pulls unrelated logs into manual review.
 
-Bắt đầu quanh operation đang xem, rồi mở rộng theo evidence như queue wait hoặc retry.
+Start around the operation under inspection, then expand based on evidence like queue wait or retries.
 
-### Span ID giải thích vị trí của log
+### Span ID clarifies where a log belongs
 
-Một trace có ba span:
+A trace has three spans:
 
 ```text
 checkout.process
@@ -443,236 +443,236 @@ checkout.process
 └── payment.call
 ```
 
-Một log timeout thuộc payment.call có ý nghĩa khác log của inventory.call. Nếu chỉ gắn Trace ID mà không có Span ID, vẫn có thể tìm log trong request, nhưng phạm vi operation cụ thể cần được đánh giá thêm.
+A timeout log belonging to `payment.call` has a different meaning than one from `inventory.call`. Having only Trace ID without Span ID still locates logs within the request, yet leaves the exact operation needing further verification.
 
-## 11. Vì sao có trace ID nhưng không mở được trace?
+## 11. Why Might a Log Have a Trace ID Yet Fail to Open a Trace?
 
-Logs và traces được lấy mẫu và giữ theo các chính sách độc lập. Một log có thể giữ Trace ID đúng nhưng trace không được ingest hoặc không còn được giữ. Tình huống này không tự chứng minh injection bị lỗi. [Tài liệu Logs Troubleshooting](https://docs.datadoghq.com/logs/troubleshooting/#log-has-a-trace-id-but-the-associated-trace-is-missing)
+Logs and traces are sampled and retained under independent policies. A log can hold a valid Trace ID while the trace was never ingested or is no longer retained. This does not automatically prove injection failed. [Logs Troubleshooting documentation](https://docs.datadoghq.com/logs/troubleshooting/#log-has-a-trace-id-but-the-associated-trace-is-missing)
 
-Thứ tự kiểm tra:
+Verification order:
 
 ```text
-ID có đúng và parse đúng không?
-Dữ liệu thuộc đúng tổ chức/site và môi trường không?
-Time range có phù hợp không?
-SDK và Agent có lỗi gửi trace không?
-Sampling hoặc retention có ảnh hưởng không?
-Log và trace có cùng chính sách thời gian cần điều tra không?
+Is the ID valid and parsed accurately?
+Does data belong to the right organization/site and environment?
+Is the time range appropriate?
+Did SDK or Agent report trace-sending errors?
+Did sampling or retention affect availability?
+Do logs and traces share retention policies covering the investigation window?
 ```
 
-Ở chiều ngược lại, trace còn nhưng log không xuất hiện có thể do collection, exclusion, quota, retention hoặc quyền đọc.
+Conversely, a trace existing without logs may stem from collection, exclusion, quota, retention, or read permissions.
 
-Không “sửa” một trường ID đúng chỉ vì dữ liệu ở đầu kia không còn khả dụng.
+Do not "fix" a valid ID field just because data on the other side is unavailable.
 
-### Phân biệt ba trạng thái báo cáo
+### Distinguish three reporting states
 
-| Trạng thái | Điều đã biết |
+| State | What Is Known |
 |---|---|
-| Correlation được ghi | ID có mặt đúng lúc ghi log |
-| Correlation được nhận diện | Hệ thống logs nhận đúng thuộc tính liên kết |
-| Dữ liệu đầu kia khả dụng | Có trace hoặc log để mở theo quyền và thời gian |
+| Correlation written | ID was present when the log was emitted |
+| Correlation recognized | Logs system parsed the linking attribute accurately |
+| Opposite signal available | Trace or log can be opened per permissions and retention |
 
-Có thể đạt hai trạng thái đầu nhưng chưa đạt trạng thái cuối. Khi bàn giao, nêu đúng phần đã xác nhận.
+It is possible to satisfy the first two states without the third. When handing off, state accurately which part was verified.
 
-## 12. Đối chiếu trace với runtime metrics theo phạm vi
+## 12. Aligning Traces With Runtime Metrics by Scope
 
-Sau khi chọn trace chậm, xem runtime metrics trong cửa sổ bao quanh operation và đúng instance nếu dữ liệu hỗ trợ.
+After selecting a slow trace, inspect runtime metrics in a window bracketing the operation and for the exact instance if supported.
 
-Ví dụ phân tích giả định:
+Hypothetical analysis example:
 
 ```text
 10:02:00–10:03:00:
-Một số request checkout chậm hơn nền
+Several checkout requests slower than baseline
 
-Trace đại diện:
-Thời gian chủ yếu nằm ở bước render
+Representative trace:
+Most time spent inside render step
 
-Logs liên quan:
-Có thông báo render bắt đầu và kết thúc, không có lỗi dependency
+Correlated logs:
+Render start and end messages present, no dependency errors
 
 Runtime:
-Bộ nhớ và hoạt động GC tăng trên instance tương ứng
+Memory and GC activity elevated on the corresponding instance
 ```
 
-Quan sát này hỗ trợ hướng điều tra allocation hoặc công việc trong process. Chưa đủ để kết luận GC là nguyên nhân của từng request.
+This observation supports investigating allocations or in-process work. It is not yet sufficient to conclude GC caused every slow request.
 
-Cần thêm bằng chứng như:
+Additional evidence needed:
 
-- Nhiều trace đại diện có cùng mẫu.
-- Diễn biến ở các instance khác.
-- Version hoặc thay đổi workload liên quan.
-- Profiling hoặc số đo chi tiết khi cần.
-- Loại trừ dependency và queue wait nếu chúng là giả thuyết phù hợp.
+- Multiple representative traces showing the same pattern.
+- Behavior on other instances.
+- Related release version or workload shifts.
+- Profiles or detailed measurements when needed.
+- Ruling out dependencies and queue wait if plausible.
 
-### Metric có độ phân giải và phép tổng hợp riêng
+### Metrics have their own resolution and aggregation
 
-Một request kéo dài 80 ms có thể nằm trong một bucket metric dài hơn. Metric của bucket không phải mẫu đo riêng của đúng 80 ms đó.
+An 80 ms request may sit inside a longer metric bucket. The bucket value is not an isolated measurement of that exact 80 ms alone.
 
-Nếu chia nhỏ time range và áp một phép nội suy, dữ liệu không tự trở thành số đo ở độ phân giải chưa từng thu thập.
+Narrowing the time range and interpolating does not turn metrics into measurements at a resolution never collected.
 
-Kiểm tra:
+Check:
 
 ```text
-Metric đo gì?
-Gauge, count hay dạng khác?
-Đơn vị là gì?
-Rollup nào đang áp dụng?
-Đang average, max hay sum qua instance?
-Có cùng runtime và version với trace không?
+What does the metric measure?
+Gauge, count, or another type?
+What is the unit?
+Which rollup is applied?
+Is it averaged, maxed, or summed across instances?
+Does it match the trace's runtime and version?
 ```
 
-Tên chứa “gc” không đủ để biết giá trị là số lần, thời gian, tốc độ hay tỷ phần. Đọc metadata trước khi đặt câu kết luận hoặc ngưỡng.
+A name containing "gc" does not tell you whether the value is count, duration, rate, or fraction. Read metric metadata before stating conclusions or setting thresholds.
 
-## 13. Thiết kế một dashboard phục vụ điều tra
+## 13. Designing an Investigation Dashboard
 
-Không cần đưa mọi metric runtime lên một trang. Chọn một số góc nhìn gắn với câu hỏi:
+You do not need every runtime metric on one page. Pick views tied to questions:
 
-| Vùng | Nội dung |
+| Section | Content |
 |---|---|
-| Request | Lưu lượng, lỗi, độ trễ theo service/version |
-| Trace | Liên kết hoặc góc nhìn dẫn tới trace đại diện |
-| Log | Log liên quan trong cùng phạm vi |
-| Runtime | Bộ nhớ, CPU, GC hoặc thread phù hợp runtime |
-| Hạ tầng | Tài nguyên host/container cần để đánh giá giả thuyết |
-| Thay đổi | Mốc triển khai hoặc cấu hình có liên quan |
+| Requests | Throughput, errors, latency by service/version |
+| Traces | Links or views leading to representative traces |
+| Logs | Correlated logs in the same scope |
+| Runtime | Memory, CPU, GC, or threads appropriate to runtime |
+| Infrastructure | Host/container resources to evaluate hypotheses |
+| Changes | Relevant deployment or config milestones |
 
-Giữ bộ lọc môi trường, service và version dễ nhìn. Khi điều tra một instance, cần biết widget nào thực sự hỗ trợ và áp dụng bộ lọc instance.
+Keep environment, service, and version filters prominent. When investigating a single instance, know which widgets actually support and apply an instance filter.
 
-### Tránh tổng hợp làm mờ instance lỗi
+### Avoid aggregations that hide a failing instance
 
-Giả sử hai process cùng service có RSS:
+Suppose two processes in the same service have RSS:
 
 ```text
 Process A: 900 MiB
 Process B: 100 MiB
 ```
 
-Average là 500 MiB. Con số này không mô tả process A. Nếu trace chậm thuộc A, xem average có thể làm hướng điều tra thiếu căn cứ.
+The average is 500 MiB. That figure does not describe process A. If slow traces belong to A, reading only the average can misdirect the investigation.
 
-Tương tự, tổng CPU của nhiều instance không thể đem so trực tiếp với một giá trị CPU per-process nếu chưa thống nhất đơn vị và cách tổng hợp.
+Likewise, summed CPU across multiple instances cannot be compared directly against a per-process CPU figure without aligning units and aggregations.
 
-### Tránh Trace ID làm tag metric
+### Avoid using Trace ID as a metric tag
 
-Runtime metrics không nên được chia theo Trace ID để cố tạo quan hệ một-một với request. Điều đó làm số tổ hợp tăng mạnh và sai mô hình quan sát tài nguyên tiến trình.
+Runtime metrics should not be tagged by Trace ID to force a one-to-one mapping with requests. That explodes combinations and breaks the process-resource observation model.
 
-Giữ ID request và trace trong trace/log phục vụ điều tra. Dùng các chiều metric có ý nghĩa vận hành và được quản lý.
+Keep request and trace IDs in traces and logs for investigation. Use operationally meaningful, bounded dimensions for metrics.
 
-## 14. Kiểm chứng trong lab theo từng lớp
+## 14. Layer-by-Layer Verification in the Lab
 
-### Lớp ứng dụng
+### Application layer
 
-Quan sát stdout hoặc file log thử:
+Inspect stdout or test log files:
 
-- Log có JSON hợp lệ mỗi dòng không?
-- Message nghiệp vụ còn đọc được không?
-- Trong span có ID tương quan không?
-- Các log khác scope có ID thay đổi phù hợp không?
-- Log ngoài span không bị gán ID của request trước không?
+- Is each log line valid JSON?
+- Are business messages still readable?
+- Do logs inside spans carry correlation IDs?
+- Do logs across different scopes change IDs appropriately?
+- Do logs outside spans avoid inheriting the previous request's ID?
 
-### Lớp logs
+### Logs layer
 
-Sau ingest:
+After ingestion:
 
-- Timestamp có đúng cửa sổ không?
-- service/env/version có giữ đúng không?
-- ID có bị parse thành số mất chính xác không?
-- Có mapping trace ID chính thức không?
-- Có quota, exclusion hoặc quyền hạn đang tác động không?
+- Do timestamps match the test window?
+- Are `service`/`env`/`version` preserved accurately?
+- Were IDs kept as strings rather than precision-loss numbers?
+- Is canonical trace ID mapping active?
+- Are quotas, exclusions, or permissions interfering?
 
-### Lớp traces
+### Traces layer
 
-Trong APM:
+In APM:
 
-- Có trace của phiên lab không?
-- Span payment.call nằm đúng dưới checkout.process không?
-- Log của payment có mở từ operation tương ứng không?
-- Đổi vòng xử lý có tạo span và Trace ID mới đúng thiết kế không?
+- Does the lab session trace appear?
+- Does `payment.call` sit properly beneath `checkout.process`?
+- Can payment logs be opened from the corresponding operation?
+- Does the next loop iteration create a fresh span and Trace ID as designed?
 
-### Lớp runtime metrics
+### Runtime metrics layer
 
-Trong metric hoặc service view:
+In metrics or service views:
 
-- Có metric của runtime đang chạy không?
-- Có đúng tag service/env/version không?
-- Có chọn được instance phù hợp khi được hỗ trợ không?
-- Metric có dữ liệu trong giai đoạn lab không?
-- Transport metric có lỗi hoặc cấu hình khác trace transport không?
+- Are metrics present for the running runtime?
+- Do `service`/`env`/`version` tags match?
+- Can individual instances be selected when supported?
+- Do metrics cover the lab window?
+- Is metric transport failing or configured differently from trace transport?
 
-Khi mọi lớp có bằng chứng, thử thêm một error path có kiểm soát. Kiểm tra log lỗi nằm trong span nào và context có được dọn sau đó không.
+Once every layer shows evidence, test a controlled error path. Confirm which span holds the error log and verify scope cleanup afterward.
 
-### Ma trận kết quả nên lưu
+### Result matrix to save
 
 ```text
-SDK và runtime version
-Agent và mô hình triển khai
-Cách bật injection
-Formatter hoặc logger integration
-Một Trace ID và Span ID của phiên thử
-Tên/đường parse và remapping
-Cách bật runtime metrics
-Transport và tag của metric
-Time range tuyệt đối
-Kết quả đạt, thiếu hoặc chưa kết luận
+SDK and runtime versions
+Agent and deployment model
+How injection is enabled
+Formatter or logger integration
+One Trace ID and Span ID from the test run
+Parsing and remapping names/paths
+How runtime metrics are enabled
+Metric transport and tags
+Absolute time range
+Pass, missing, or inconclusive items
 ```
 
-Không lưu một đống ảnh không có query, thời gian hoặc nguồn dữ liệu; người khác sẽ khó kiểm chứng lại.
+Do not save a pile of screenshots without queries, timestamps, or data sources; others will struggle to reproduce them.
 
-## 15. Các lỗi thường gặp và hướng sửa
+## 15. Common Errors and Fixes
 
-| Hiện tượng | Kiểm tra trước |
+| Symptom | Check First |
 |---|---|
-| Log chỉ có message, không có ID | SDK logging integration và formatter |
-| Local log có ID, ingest không thấy | Agent collection, parse, field rename/drop |
-| ID trong message nhưng không liên kết | Chưa parse hoặc mapping chưa đúng |
-| ID thay đổi sau parse | Kiểu dữ liệu và độ chính xác |
-| Log ngoài request có ID cũ | Scope rò hoặc ID được cache trong logger |
-| Có ID nhưng trace missing | Sampling, retention, lỗi gửi, tổ chức/site |
-| Trace có nhưng runtime trống | Hỗ trợ, flag enable, đường DogStatsD hoặc export |
-| Metric có nhưng không hiện cùng trace | env/service/runtime scope và phiên bản hỗ trợ |
-| Trace nhanh nhưng service memory cao | Có thể là các operation khác trong process |
-| Log lỗi và CPU tăng cùng lúc | Chỉ là tương quan ban đầu, cần kiểm tra phạm vi và giả thuyết |
-| Restart rồi không thấy cùng runtime | Danh tính runtime đã đổi |
-| Worker async gắn log nhầm trace | Truyền và đóng context đúng execution |
+| Logs have message only, no IDs | SDK logging integration and formatter |
+| Local logs have IDs, ingested logs do not | Agent collection, parsing, field rename/drop |
+| IDs inside message yet not linked | Missing parsing or incorrect mapping |
+| IDs mutated after parsing | Data type and precision |
+| Logs outside requests carry stale IDs | Leaked scope or cached ID in logger |
+| ID present yet trace missing | Sampling, retention, send error, org/site |
+| Traces present yet runtime metrics empty | Support, enable flag, DogStatsD path, or export |
+| Metrics exist yet do not appear alongside trace | `env`/`service`/runtime scope and supported version |
+| Fast trace yet high service memory | Could be other operations in the same process |
+| Error logs and CPU rise together | Initial correlation only; verify scope and hypotheses |
+| Same runtime missing after restart | Runtime identity changed |
+| Async worker links logs to wrong trace | Context passing and closing per execution |
 
-Sửa lỗi ở lớp đã có bằng chứng sai. Không bật thêm mọi tính năng SDK hoặc thay tất cả pipeline chỉ vì thiếu một liên kết.
+Fix at the layer with evidence of failure. Do not enable every SDK feature or replace entire pipelines just because one link is missing.
 
-## 16. Bài tập và tự kiểm tra
+## 16. Exercises and Self-Check
 
-### Bài tập A — formatter bỏ ID
+### Exercise A — Formatter drops IDs
 
-SDK đã thêm correlation vào log record nhưng formatter chỉ xuất `message`. Vì sao log ingest chưa liên kết với trace?
+The SDK added correlation fields to the log record, yet the formatter outputs only `message`. Why do ingested logs fail to link to traces?
 
-Các giá trị chưa được ghi vào output để đường thu thập nhận. Cần điều chỉnh formatter hoặc logger integration phù hợp, rồi kiểm tra cả log thô và thuộc tính sau ingest.
+The values were never written into output for the collection pipeline to read. Adjust the formatter or logger integration, then verify both raw logs and post-ingest attributes.
 
-### Bài tập B — trace hoạt động nhưng metric trống
+### Exercise B — Traces work yet metrics are empty
 
-Ứng dụng gửi được trace tới Agent ở 8126. Runtime metrics qua DogStatsD không có dữ liệu. Có thể bỏ qua cấu hình mạng vì trace đã hoạt động không?
+The app sends traces to the Agent on 8126. Runtime metrics via DogStatsD show no data. Can you skip checking metric networking just because traces work?
 
-Không. Hai đường có transport và listener riêng. Cần kiểm tra cấu hình metric đúng theo môi trường.
+No. The two paths use distinct transports and listeners. Verify metric configuration for the environment.
 
-### Bài tập C — có log nhưng trace không còn
+### Exercise C — Logs exist yet trace is gone
 
-Log vẫn có Trace ID đúng, nhưng dữ liệu trace không được giữ theo chính sách. Có nên đổi ID hoặc thêm remapper khác không?
+Logs have valid Trace IDs, yet trace data was not retained per policy. Should you edit the IDs or add another remapper?
 
-Chưa có cơ sở. Kiểm tra chính sách ingest/retention và trạng thái dữ liệu trước; ID đúng không tự tạo lại trace đã không còn.
+There is no basis for doing so. Check ingestion/retention policies and data availability first; a valid ID cannot resurrect an unretained trace.
 
-### Bài tập D — runtime metric không thuộc request
+### Exercise D — Runtime metrics do not belong to one request
 
-Một trace chậm 100 ms nằm trong bucket metric có CPU cao. Có thể nói request đó gây CPU cao không?
+A slow 100 ms trace sits inside a metric bucket with high CPU. Can you state that specific request caused the high CPU?
 
-Chưa. Metric có thể gồm nhiều operation trong cùng process và khoảng thời gian. Cần thêm bằng chứng về phạm vi, instance, workload và thời gian.
+Not yet. The metric can reflect many operations in the same process and time window. Gather further evidence on scope, instance, workload, and timing.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Cùng service khác cùng trace và cùng span như thế nào?
-2. Vì sao injection và collection là hai bước cần kiểm tra riêng?
-3. Formatter cần giữ những trường correlation nào?
-4. Vì sao ID nên được parse như chuỗi?
-5. Khi nào cần Trace Remapper?
-6. runtime_id khác Trace ID và PID ở vai trò nào?
-7. Vì sao không dùng Trace ID làm tag runtime metric?
-8. Trace có nhưng metric không có gợi ý kiểm tra đường nào?
-9. Vì sao logs và traces có thể không cùng khả dụng dù ID đúng?
-10. Một kết luận nguyên nhân từ ba tín hiệu cần thêm những bằng chứng gì?
+1. How does "same service" differ from "same trace" and "same span"?
+2. Why are injection and collection two separate steps to verify?
+3. Which correlation fields should the formatter keep?
+4. Why should IDs be parsed as strings?
+5. When is a Trace Remapper needed?
+6. How does `runtime_id` differ in role from Trace ID and PID?
+7. Why not use Trace ID as a runtime metric tag?
+8. Having traces without metrics suggests checking which path?
+9. Why might logs and traces not both be available even with valid IDs?
+10. What additional evidence is needed to conclude root cause from all three signals?
 
-Bạn đã nắm được chủ đề khi có thể đi từ trace tới log cụ thể, chọn bối cảnh runtime phù hợp và phân biệt rõ điều quan sát được với giả thuyết về nguyên nhân lỗi hoặc độ trễ.
+You have mastered this topic when you can move from a trace to specific logs, select matching runtime context, and clearly separate observed evidence from hypotheses about error or latency causes.

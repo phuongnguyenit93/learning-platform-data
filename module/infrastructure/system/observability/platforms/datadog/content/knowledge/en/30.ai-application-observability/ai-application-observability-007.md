@@ -1,121 +1,121 @@
-# Che dữ liệu trong prompt, input và output
+# Redacting Data in Prompts, Inputs, and Outputs
 
-Prompt, phản hồi model và kết quả công cụ có thể mang thông tin cá nhân, tài liệu nội bộ hoặc credential. Khi bật quan sát ứng dụng AI, những dữ liệu này có thể đi qua nhiều nhánh: request gửi model, span telemetry, logs, đánh giá chất lượng và dataset phục vụ thí nghiệm. Che ở một màn hình không chứng minh đã kiểm soát mọi bản sao.
+Prompts, model responses, and tool outputs can carry personal data, internal documents, or credentials. Once AI application observability is enabled, this data can travel across multiple branches: model requests, telemetry spans, logs, quality evaluations, and experiment datasets. Masking one UI view does not prove every copy is controlled.
 
-Bài học thuộc chương **Quan sát ứng dụng AI**, hướng dẫn thiết kế việc giảm thu thập và redaction cho Datadog Agent Observability. Nội dung phân biệt xử lý trước khi emit span, Sensitive Data Scanner, quyền truy cập, dữ liệu multimodal và ranh giới với payload gửi model. Mọi dữ liệu, marker, code và tình huống đều tự dựng cho lab. Bài viết không đọc secret thật, không chạy SDK/model và không thay đổi chính sách dữ liệu bên ngoài.
+This lesson belongs to the **AI Application Observability** chapter and explains how to design data minimization and redaction for Datadog Agent Observability. It distinguishes pre-emit span processing, Sensitive Data Scanner, access controls, multimodal payloads, and the boundary with payloads sent to models. All data, markers, code, and scenarios are self-constructed for the lab. This article does not read real secrets, execute SDKs/models, or alter external data policies.
 
-## 1. Xác định dữ liệu cần bảo vệ và nơi nó đi tới
+## 1. Identify Data to Protect and Where It Goes
 
-Bắt đầu bằng câu hỏi cụ thể: không muốn nội dung rời process, không muốn lưu raw content vào telemetry, hay chỉ muốn một nhóm người được xem? Ba mục tiêu cần các control khác nhau.
+Start with concrete questions: do you want content never to leave the process, never to be stored as raw content in telemetry, or only to be visible to a specific group? Those three goals require different controls.
 
-| Dữ liệu | Vị trí có thể chứa bản sao |
+| Data | Locations that may hold copies |
 | --- | --- |
-| Câu hỏi người dùng | Request body, prompt messages, root span, logs |
-| Tài liệu retrieval | Context gửi model, retrieval span, tool output |
-| Kết quả model | Response stream, LLM span, log, feedback |
-| Tool arguments/results | Tool span, API call, lỗi, trace của service khác |
-| Secret | Headers, query string, exception message, metadata |
-| Ảnh/audio/tệp | Message parts, transcript, nội dung inline hoặc tham chiếu |
+| User question | Request body, prompt messages, root span, logs |
+| Retrieved documents | Context sent to model, retrieval span, tool output |
+| Model result | Response stream, LLM span, logs, feedback |
+| Tool arguments/results | Tool span, API call, errors, downstream service traces |
+| Secrets | Headers, query strings, exception messages, metadata |
+| Images/audio/files | Message parts, transcripts, inline payloads, or references |
 
-Các vị trí trên là inventory để kiểm tra, không khẳng định mọi integration tự thu tất cả chúng. Quyền và schema thực tế tùy SDK, framework, đường gửi dữ liệu và cấu hình.
+These locations serve as a checklist, not a claim that every integration captures all of them automatically. Actual rights and schemas depend on SDK, framework, export path, and configuration.
 
-Đặt owner cho dữ liệu và mục đích quan sát. Nếu chỉ cần latency, lỗi và tokens của một cohort, không mặc định phải lưu toàn bộ hội thoại để đạt mục tiêu đó.
+Assign an owner for data and observability goals. If you only need latency, errors, and tokens for a cohort, you do not automatically have to store full conversations to achieve that goal.
 
-## 2. Tách payload ứng dụng khỏi payload quan sát
+## 2. Separate Application Payloads From Observability Payloads
 
 ```mermaid
 flowchart LR
-    U[Input ứng dụng] --> APP[Xử lý nghiệp vụ]
-    APP --> MP[Payload gửi model hoặc tool]
-    APP --> TC[Bản dữ liệu dành cho telemetry]
-    TC --> PRE[Giảm dữ liệu hoặc redact trước emit]
+    U[Application input] --> APP[Business processing]
+    APP --> MP[Payload sent to model or tool]
+    APP --> TC[Data copy for telemetry]
+    TC --> PRE[Minimize or redact before emit]
     PRE --> DD[Agent Observability]
-    DD --> ACL[Quyền truy cập và dữ liệu được lưu]
-    MP --> RES[Model hoặc tool xử lý]
+    DD --> ACL[Access control and stored data]
+    MP --> RES[Model or tool processes]
     RES --> APP
 ```
 
-Sơ đồ tách hai đường dữ liệu. Redact một span không tự chứng minh request gửi provider đã được redact. Ngược lại, gửi model một nội dung đã giảm nhạy cảm không bảo đảm ứng dụng không log input gốc ở bước trước.
+The diagram separates two data paths. Redacting a span does not prove the request sent to the provider was redacted. Conversely, sending sanitized content to a model does not guarantee the application did not log the original input beforehand.
 
-Nếu mục tiêu là bảo vệ nội dung trước khi gửi model, cần control trong đường request đó và sử dụng chính dữ liệu đã được xử lý. Nếu mục tiêu là không gửi raw content tới Datadog, cần kiểm soát bản telemetry trước ranh giới tương ứng.
+If your goal is protecting content before sending it to a model, controls must live on that request path and pass the processed data onward. If your goal is keeping raw content out of Datadog, control the telemetry copy before that boundary.
 
-Không sửa dữ liệu nghiệp vụ của ứng dụng một cách ngoài chủ đích chỉ vì đang thêm observability. Giữ bản dữ liệu phục vụ quan sát và ranh giới xử lý rõ, đặc biệt khi ứng dụng dùng lại các object input/output giữa nhiều bước.
+Do not unintentionally mutate business application data merely because you are adding observability. Keep telemetry copies and processing boundaries distinct, especially when the app reuses input/output objects across steps.
 
-## 3. Bốn lớp control giải quyết bốn việc
+## 3. Four Control Layers Solve Four Problems
 
-| Lớp | Mục tiêu | Giới hạn cần giữ rõ |
+| Layer | Goal | Limit to keep clear |
 | --- | --- | --- |
-| Không thu hoặc chỉ cho phép metadata | Giảm dữ liệu ngay từ thiết kế | Chưa xử lý các nhánh log/error khác |
-| Redact/filter trước emit | Sửa hoặc bỏ payload telemetry trước khi gửi | Chỉ bao phủ span/field/đường đã được cấu hình |
-| Scanner trên dữ liệu được chọn | Phát hiện và áp hành động theo rules | Không tự nhận ra mọi bí mật/ngữ cảnh |
-| Access control và retention | Giới hạn ai xem, lưu trong bao lâu | Không thay thế việc giảm nội dung đã thu |
+| Do not collect or allow metadata only | Minimize data by design | Does not cover separate log/error branches |
+| Redact/filter before emit | Edit or drop telemetry payloads before sending | Covers only configured spans/fields/paths |
+| Scanner on selected data | Detect and apply rule actions | Cannot recognize every secret or context automatically |
+| Access control and retention | Restrict who views and how long data persists | Does not replace minimizing captured content |
 
-Datadog có span processors ở ứng dụng để sửa input/output hoặc ngăn emit, cùng Sensitive Data Scanner và Data Access Control cho Agent Observability. Xem [Data Governance](https://docs.datadoghq.com/llm_observability/data_governance/).
+Datadog provides in-app span processors to edit inputs/outputs or prevent emit, alongside Sensitive Data Scanner and Data Access Control for Agent Observability. See [Data Governance](https://docs.datadoghq.com/llm_observability/data_governance/).
 
-Chọn lớp theo yêu cầu. Nếu raw content không được rời môi trường, cần chứng minh control trước ranh giới đó; không dùng ảnh UI đã che làm bằng chứng nội dung chưa từng được gửi.
+Choose layers matching requirements. If raw content must never leave the environment, prove the control operates before that boundary; never use a masked UI screenshot as proof that content was never transmitted.
 
-Khi kết hợp nhiều lớp, ghi vai trò và thứ tự. Hai control cùng tồn tại không có nghĩa mọi field tự đi qua cả hai, nhất là khi có pipeline khác cho logs, APM hoặc HTTP API.
+When combining layers, document roles and ordering. Two coexisting controls do not mean every field flows through both, especially when separate pipelines exist for logs, APM, or HTTP APIs.
 
-## 4. Phân loại trước khi viết regex
+## 4. Classify Before Writing Regex
 
-Một policy tự dựng cho lab:
+A self-constructed lab policy:
 
 ```text
-Luôn loại khỏi telemetry:
-  API key, password, authorization/cookie và secret của công cụ
+Always exclude from telemetry:
+  API keys, passwords, authorization/cookies, and tool secrets
 
-Mặc định không thu raw content:
-  User prompt, tài liệu riêng, tool args/results có thể chứa dữ liệu người thật
+Exclude raw content by default:
+  User prompts, private documents, tool args/results that may contain real user data
 
-Có thể giữ theo mục đích:
-  Model/provider, duration, trạng thái lỗi đã giảm nhạy cảm, usage thực
-  Version ứng dụng/prompt/knowledge và nhãn policy ổn định
+May retain by purpose:
+  Model/provider, duration, sanitized error status, actual usage
+  App/prompt/knowledge versions and stable policy labels
 
-Được dùng trong lab:
-  Nội dung giả đủ để kiểm tra cơ chế và đánh giá tradeoff
+Permitted in lab:
+  Synthetic content sufficient to test mechanisms and assess tradeoffs
 ```
 
-Đây là policy minh họa, không phải mặc định Datadog hoặc một quy định pháp lý. Mỗi tổ chức cần xác định dữ liệu và mức thu phù hợp với ứng dụng thực của mình.
+This is an illustrative policy, not a Datadog default or legal regulation. Each organization must define data categories and collection levels fitting its real applications.
 
-Ưu tiên field allowlist khi schema rõ. Nếu biết `access_token` luôn là secret, không cần chờ regex đoán hình thức của giá trị. Với văn bản tự do, detection theo pattern có thể bổ sung nhưng không thay thế việc biết nguồn dữ liệu.
+Prefer field allowlists when schemas are clear. If you know `access_token` is always a secret, do not wait for regex to guess value shapes. For free-form text, pattern detection supplements—but never replaces—knowing data sources.
 
-Một email, mã đơn hàng hoặc ID nội bộ có thể nhạy cảm theo ngữ cảnh. Đừng chỉ bảo vệ những chuỗi trông như mật khẩu rồi xem phần còn lại là dữ liệu công khai.
+An email address, order code, or internal ID can be sensitive depending on context. Do not protect only strings shaped like passwords and treat everything else as public data.
 
-## 5. Chọn hành động theo điều còn cần để điều tra
+## 5. Pick Actions Based on What Remains Needed for Investigation
 
-| Hành động thiết kế | Ví dụ đầu ra giả | Tradeoff |
+| Design action | Synthetic output example | Tradeoff |
 | --- | --- | --- |
-| Bỏ hẳn nội dung | Không ghi field hoặc không emit span theo policy | Mất một phần khả năng điều tra |
-| Redact toàn bộ giá trị | `[REDACTED]` | Giữ vị trí nhưng mất ngữ nghĩa chi tiết |
-| Redact một phần | Chỉ giữ phần được policy cho phép | Phần còn lại vẫn có thể nhận diện |
-| Thay ID bằng định danh giả | `subject_lab_01` | Cần quản lý cách nối và phạm vi |
-| Chỉ giữ cấu trúc/số đếm | Role, số tool calls hoặc kích thước | Không kiểm tra được đầy đủ nội dung câu trả lời |
+| Drop content completely | Omit field or suppress span per policy | Reduces investigative detail |
+| Redact full value | `[REDACTED]` | Preserves position while removing semantic detail |
+| Partial redaction | Retain only policy-permitted portion | Remaining characters can still identify |
+| Replace ID with synthetic alias | `subject_lab_01` | Requires managing mapping and scope |
+| Keep structure/counts only | Roles, tool call count, or sizes | Cannot fully inspect answer content |
 
-“Che” trong bài là khái niệm chung. Tên thao tác **Mask** ở một sản phẩm cụ thể có semantics khác redaction; không dùng hai từ như thể đều khôi phục được dữ liệu hoặc đều được hỗ trợ ở mọi nguồn.
+"Redacting" here is a general concept. The **Mask** action in a specific product carries different semantics from redaction; do not treat the two terms as interchangeable as if both were reversible or supported across every source.
 
-Plain hash không tự làm dữ liệu ẩn danh tuyệt đối. Giá trị ít khả năng, ID theo tập nhỏ hoặc một định danh ổn định có thể còn bị suy đoán hoặc liên kết. Nếu cần pseudonymous ID có kiểm soát, thiết kế cơ chế phía ứng dụng được owner chấp thuận, không mặc định mọi hash scanner tương đương một cơ chế bảo vệ định danh đã được thiết kế riêng.
+Plain hashing does not automatically make data strictly anonymous. Low-entropy values, small ID sets, or stable identifiers can still be guessed or correlated. If controlled pseudonymous IDs are needed, design an owner-approved application-side mechanism rather than assuming every scanner hash equals a dedicated identity-protection scheme.
 
-Đối với credential, ưu tiên loại bỏ thay vì giữ một phần hoặc dùng hash làm nhãn debug. Không cần phần đầu/cuối API key để theo dõi version credential nếu đã có metadata quản lý phù hợp.
+For credentials, prefer full removal over partial retention or hash debugging labels. You do not need the first/last characters of an API key to track credential versions when proper management metadata exists.
 
-## 6. Span processor sửa bản dữ liệu telemetry trước khi emit
+## 6. Span Processors Modify Telemetry Copies Before Emit
 
-SDK Agent Observability cho phép processor nhận span, sửa input/output rồi trả lại span, hoặc trả `None`/`null` để không emit span. Có thể dùng tags để chọn điều kiện. Xem [SDK Reference: Span Processing](https://docs.datadoghq.com/llm_observability/instrument/sdk/#span-processing).
+The Agent Observability SDK lets processors inspect a span, modify its input/output and return it, or return `None`/`null` to suppress emitting the span. Tags can be used for conditional selection. See [SDK Reference: Span Processing](https://docs.datadoghq.com/llm_observability/instrument/sdk/#span-processing).
 
-Các quyết định cần có trước khi triển khai:
+Decisions required before implementation:
 
-1. Processor áp cho app/process và span kinds nào.
-2. Schema input/output của từng kind và SDK version.
-3. Khi gặp field hoặc kiểu dữ liệu chưa biết, giữ, sửa hay bỏ gì.
-4. Metadata, tags, tên span, lỗi và media được kiểm soát ở đâu.
-5. Khi processor không chạy hoặc có lỗi, đường emit thực tế có hành vi nào.
+1. Which apps/processes and span kinds the processor applies to.
+2. Input/output schemas for each kind and SDK version.
+3. What to keep, edit, or drop when encountering unknown fields or types.
+4. Where metadata, tags, span names, errors, and media are governed.
+5. How the emit path behaves if the processor does not run or raises an error.
 
-Không mặc định một processor cho LLM text messages sẽ xử lý đúng retrieval documents, tool JSON và audio/image parts. Bỏ qua schema lạ có thể làm mất lớp bảo vệ ở đúng lúc integration được nâng cấp.
+Do not assume a processor built for LLM text messages automatically handles retrieval documents, tool JSON, or audio/image parts. Skipping unfamiliar schemas can strip protection right when an integration upgrades.
 
-Không hứa SDK tự mặc định “fail closed” khi processor ném exception nếu chưa kiểm chứng hành vi phiên bản đang dùng. Policy của ứng dụng cần được thể hiện và kiểm tra trong lab.
+Do not promise the SDK defaults to "fail closed" when a processor throws an exception without verifying your exact version's behavior. Application policies must be explicit and tested in the lab.
 
-## 7. Ví dụ processor lab chỉ chấp nhận text messages đơn giản
+## 7. Lab Processor Example Accepting Only Simple Text Messages
 
-Code Python sau minh họa policy hẹp cho lab có SDK tương thích đã được khởi tạo. Nó chỉ cho emit spans gắn tag policy đúng và có input/output dạng list các message chỉ gồm `role`, `content` là text. Trường hợp khác bị bỏ span trong ví dụ, không được ngầm giữ raw content.
+The Python snippet below illustrates a narrow policy for a lab with a compatible SDK already initialized. It allows emitting only spans tagged with the matching policy whose input/output are lists of messages containing solely text `role` and `content`. Everything else is dropped in this example rather than silently retaining raw content.
 
 ```python
 from ddtrace.llmobs import LLMObs
@@ -144,314 +144,314 @@ def redact_lab_text_span(span):
     return span
 
 
-# Chỉ đăng ký trong process lab có policy đã được chuẩn bị.
+# Register only in a lab process with a prepared policy.
 LLMObs.register_processor(redact_lab_text_span)
 ```
 
-Các spans lab được chọn cần mang `lab_capture_policy=redact_text` theo cách annotate được SDK hỗ trợ. Code không thực hiện lời gọi model và chưa được chạy trong bài này.
+Selected lab spans must carry `lab_capture_policy=redact_text` using SDK-supported annotation. This code performs no model calls and has not been executed in this lesson.
 
-Đây không phải bộ lọc production hoàn chỉnh: nó không scrub error, tags, metadata hoặc các đường log/APM khác; những dữ liệu đó phải đã đáp ứng policy lab riêng. Nó cũng bỏ toàn bộ spans không được chọn hoặc có schema ngoài phạm vi, nên có thể làm mất cấu trúc trace. Không copy vào process đang phục vụ thật rồi kỳ vọng độ phủ quan sát không đổi.
+This is not a complete production filter: it does not scrub errors, tags, metadata, or separate log/APM pipelines; those data items must independently satisfy lab policy. It also drops all unselected spans or out-of-scope schemas, which can break trace trees. Do not copy this into a live serving process expecting unchanged observability coverage.
 
-Mục tiêu ví dụ là thấy rõ lựa chọn dữ liệu được phép, thay nội dung và bỏ trường hợp không hỗ trợ. Trước khi dùng thực, đối chiếu kiểu span với SDK, kiểm chứng dữ liệu thực emit và thiết kế riêng cho những kind cần giữ.
+The example's goal is to make explicit selection of permitted data, content replacement, and dropping unsupported shapes clear. Before real use, check span schemas in your SDK, verify emitted payloads, and design specifically for the kinds you need to keep.
 
-## 8. Đi hết cây trace, không chỉ LLM span cuối
+## 8. Cover the Entire Trace Tree, Not Just the Final LLM Span
 
-Một user input có thể xuất hiện ở root workflow, LLM input, retrieval query và tool arguments. Output có thể được ghi ở cả LLM span và root response. Che bản cuối không loại các bản còn lại.
+User input can appear on the root workflow, LLM inputs, retrieval queries, and tool arguments. Output can be recorded on both the LLM span and the root response. Redacting only the final copy leaves the rest exposed.
 
-Lập bảng cho đường dữ liệu cụ thể:
+Map out the concrete data paths:
 
-| Span hoặc nguồn | Field cần kiểm tra | Mục tiêu |
+| Span or source | Fields to inspect | Goal |
 | --- | --- | --- |
-| Agent/workflow root | Input/output và metadata | Không giữ hội thoại gốc ngoài phạm vi |
-| LLM | Messages, prompt variables, completion | Áp policy cho cả input lẫn output |
-| Retrieval | Query và nội dung/tên tài liệu | Không thu nguồn riêng ngoài mục đích |
-| Tool | Arguments, results, nested JSON | Kiểm soát dữ liệu từ công cụ và caller |
-| Error | Message, traceback và response provider | Tránh lặp lại input hoặc credential |
-| Logs/APM | Payload và thuộc tính tương ứng | Không để nhánh khác giữ raw content |
+| Agent/workflow root | Input/output and metadata | Do not retain raw conversations out of scope |
+| LLM | Messages, prompt variables, completions | Enforce policy on both input and output |
+| Retrieval | Queries and document text/titles | Do not collect private sources beyond purpose |
+| Tool | Arguments, results, nested JSON | Control data from tools and callers |
+| Errors | Messages, tracebacks, provider responses | Avoid echoing inputs or credentials |
+| Logs/APM | Payloads and matching attributes | Prevent parallel branches from keeping raw content |
 
-Không cần giữ nguyên toàn bộ nội dung ở mỗi node để hiểu thời gian. Có thể giữ tên thao tác, status, duration, model/provider, usage thực và một nhãn policy ổn định.
+You do not need to keep full raw content on every node to understand timing. You can preserve operation names, status, duration, model/provider, actual usage, and a stable policy label.
 
-Nếu dùng nhiều đường SDK, OpenTelemetry hoặc HTTP API, kiểm tra control trên từng đường. Processor đăng ký trong một SDK không tự áp cho payload do code khác gửi trực tiếp hoặc cho log của service downstream.
+If using multiple SDKs, OpenTelemetry, or HTTP API paths, verify controls on every path. A processor registered in one SDK does not apply to payloads sent directly by other code or downstream service logs.
 
-Một thay đổi instrumentation có thể bổ sung span hoặc field mới. Xem nó như thay đổi độ phủ dữ liệu: cập nhật inventory và kiểm chứng lại policy trước khi mở rộng traffic.
+An instrumentation update can introduce new spans or fields. Treat it as a data-coverage change: update your inventory and re-verify policies before expanding traffic.
 
-## 9. Sensitive Data Scanner của Agent Observability
+## 9. Agent Observability Sensitive Data Scanner
 
-Agent Observability có cấu hình scanning được quản lý riêng trong Sensitive Data Scanner, với rules có thể chỉnh theo nguồn này. Các hành động được hỗ trợ gồm **Redact**, **Partially Redact** và **Hash**; **Mask** không hỗ trợ cho Agent Observability theo bảng sản phẩm hiện hành. Xem [Sensitive Data Scanner](https://docs.datadoghq.com/security/sensitive_data_scanner/).
+Agent Observability has dedicated scanning configuration managed inside Sensitive Data Scanner, with rules configurable for this source. Supported actions include **Redact**, **Partially Redact**, and **Hash**; **Mask** is not supported for Agent Observability per the current product table. See [Sensitive Data Scanner](https://docs.datadoghq.com/security/sensitive_data_scanner/).
 
-Điều đó có nghĩa không thiết kế quy trình “unmask prompt gốc” dựa vào khả năng Mask của logs/APM/RUM rồi áp sang Agent Observability. Kiểm tra đúng action và đúng nguồn dữ liệu của rule đang cấu hình.
+That means you must not design an "unmask original prompt" workflow assuming logs/APM/RUM Mask capabilities transfer to Agent Observability. Check exact actions and exact data sources for configured rules.
 
-Một quy trình thiết kế trong lab:
+A design workflow in the lab:
 
-1. Chọn dữ liệu Agent Observability của app lab và xác định rule cần kiểm tra.
-2. Dùng library rule phù hợp hoặc custom pattern cho marker giả theo mục tiêu.
-3. Chọn hành động và replacement text được policy cho phép.
-4. Kiểm chứng trường hợp match, không match, nhiều lần xuất hiện và schema khác nhau.
-5. Đối chiếu kết quả thực trước khi mở rộng phạm vi.
+1. Select Agent Observability data for the lab app and identify rules to test.
+2. Use suitable library rules or custom patterns targeting synthetic markers.
+3. Choose policy-permitted actions and replacement text.
+4. Test matches, non-matches, multiple occurrences, and varying schemas.
+5. Verify actual results before expanding scope.
 
-Library rule không tự hiểu mọi ID nội bộ hoặc mọi cách diễn đạt dữ liệu riêng. Custom regex quá rộng cũng có thể che nhầm nội dung quan trọng hoặc làm phép đánh giá mất dữ kiện.
+Library rules do not automatically know every internal ID or custom phrasing. Overly broad custom regex can also redact important technical context or strip facts needed by evaluations.
 
-Nếu yêu cầu dữ liệu không được rời process/hạ tầng, cần xác nhận điểm thực thi control và dữ liệu trước ranh giới. Việc thấy scanner đã thay nội dung trong kết quả không đủ để chứng minh raw payload chưa từng đi qua đường truyền trước đó.
+If data must never leave the process/infrastructure, confirm where controls execute relative to that boundary. Seeing a scanner replace content afterward is not enough to prove raw payloads never crossed the wire earlier.
 
-## 10. Phát hiện khác với hành động thay dữ liệu
+## 10. Detection Differs From Data-Modifying Actions
 
-Một finding nói hệ thống nhận diện dấu hiệu theo rule. Hành động redact/hash nói dữ liệu được xử lý theo cấu hình. Một nhãn sensitive trên evaluator không tự chứng minh field đã được sửa ở mọi nơi.
+A finding states the system detected a pattern matching a rule. A redact/hash action states data was transformed per configuration. A sensitivity label from an evaluator does not prove the field was edited everywhere.
 
-Khi kiểm tra cấu hình, ghi cả hai:
-
-```text
-Rule: Nhận diện marker hoặc loại dữ liệu nào?
-Scope: App/span/field nào thực sự đi qua rule?
-Action: Chỉ phát hiện, thay toàn bộ, thay một phần hay hash?
-Result: Dữ liệu đầu ra thực còn gì?
-Exceptions: Trường nào không thuộc phạm vi hoặc chưa hỗ trợ?
-```
-
-Không đưa nguyên giá trị match vào thông báo để chứng minh scanner phát hiện được nó. Có thể ghi loại finding, tên rule, policy version và link kết quả theo quyền phù hợp mà không copy nội dung nhạy cảm.
-
-Với kiểm tra phát hiện dùng sampling hoặc một tập spans được chọn, không suy rằng mọi input của mọi request đã được bảo vệ. Độ phủ detection và độ phủ transformation phải được đánh giá theo control thực đang dùng.
-
-Các thay đổi rule cần xét tác dụng lên dữ liệu mới và dữ liệu đã lưu. Không hứa cấu hình mới sẽ xử lý hồi tố mọi bản sao cũ nếu sản phẩm/workflow chưa xác nhận điều đó.
-
-## 11. Nếu dùng AI Gateway, capture mode có phạm vi riêng
-
-AI Gateway có **Metadata only** và **Full capture** cho nội dung ghi vào Agent Observability. Metadata only không ghi prompt/response text; các capture items tùy chọn thêm cấu trúc hoặc số đếm. Full capture bổ sung nội dung theo khả năng hỗ trợ. Xem [Security and Data Capture in AI Gateway](https://docs.datadoghq.com/ai_gateway/security/).
-
-Đây là control của AI Gateway, không phải biến môi trường chung làm mọi SDK Agent Observability ngừng thu nội dung. Tính năng và quyền cần được đối chiếu với trạng thái hỗ trợ/site hiện có; không cần đưa thêm Gateway chỉ để áp một policy SDK đang giải quyết được yêu cầu.
-
-Metadata only cũng không đồng nghĩa mọi field còn lại vô hại. Tài liệu nêu tags, email caller và lỗi provider vẫn có thể được ghi theo đường này. Không đưa raw prompt/secret vào custom tags rồi kỳ vọng tên mode sẽ loại chúng.
-
-Giữ defaults và overrides được quản lý rõ. Một override Full capture cho app thử nghiệm có thể làm phạm vi nội dung thay đổi dù phần code ứng dụng không đổi. Người có quyền sửa capture policy và người xem dữ liệu cần nằm trong thiết kế quyền đã xác định.
-
-Control capture quyết định điều gì được ghi. Nó không tự quyết định ai được đọc nội dung đã ghi; quyền truy cập dữ liệu là lớp riêng.
-
-## 12. Che telemetry không tự che nội dung gửi model
-
-Nếu mục tiêu là không gửi dữ liệu nhạy cảm cho provider hoặc tool, cần biến đổi request ở đường nghiệp vụ và dùng kết quả biến đổi cho lời gọi tiếp theo. Không suy từ trace đã redact rằng request model ban đầu cũng đã được sửa.
-
-Datadog AI Guard phân biệt automatic integrations báo findings với đường SDK/API trực tiếp trả nội dung đã redact để ứng dụng sử dụng. Xem [AI Guard: Redact Sensitive Data](https://docs.datadoghq.com/security/ai_guard/sensitive_data_redaction/). Đây là cơ chế có điều kiện hỗ trợ riêng, không phải tác dụng mặc định của span processor.
-
-Ví dụ tư duy:
+When inspecting configuration, record both:
 
 ```text
-Mục tiêu A: Không lưu raw prompt trong telemetry
-  -> Kiểm soát bản span/export và mọi nhánh quan sát liên quan
-
-Mục tiêu B: Không gửi raw prompt cho model
-  -> Kiểm soát payload gọi model và trạng thái hội thoại dùng ở lượt sau
+Rule: Which marker or data type does it detect?
+Scope: Which apps/spans/fields actually pass through the rule?
+Action: Detect only, full replace, partial replace, or hash?
+Result: What remains in actual output data?
+Exceptions: Which fields are out of scope or unsupported?
 ```
 
-Nếu chỉ xử lý lượt mới nhưng ứng dụng giữ input gốc trong lịch sử rồi gửi lại ở lượt tiếp theo, mục tiêu B chưa được đáp ứng. Nếu chỉ sửa model payload nhưng debug log còn bản gốc, mục tiêu A cũng có thể chưa đạt.
+Never copy the matched value into notifications to prove the scanner caught it. Log the finding type, rule name, policy version, and authorized links without duplicating sensitive content.
 
-Bài học không triển khai guardrail runtime hoặc sửa logic ứng dụng. Nó chỉ yêu cầu mô tả đúng ranh giới khi thiết kế chính sách che dữ liệu và bằng chứng cần kiểm tra.
+When detection checks rely on sampling or selected span subsets, do not infer every input of every request is protected. Detection coverage and transformation coverage must be evaluated against the actual controls in place.
 
-## 13. Tool data, retrieval và prompt templates có thể mang nội dung ngoài dự kiến
+Rule updates must be assessed for new data versus already-stored data. Never promise that editing a rule retroactively scrubs all historical copies unless the product/workflow explicitly guarantees it.
 
-Tool output thường là JSON hoặc văn bản từ hệ thống khác. Một tool chỉ đọc vẫn có thể trả thông tin cá nhân hoặc secret bị đưa nhầm vào response. Retrieval có thể kéo cả đoạn tài liệu không cần cho câu hỏi.
+## 11. With AI Gateway, Capture Modes Have Their Own Scope
 
-Ưu tiên chọn trường và lượng dữ liệu cần đưa vào telemetry. Nếu chỉ cần biết tool trả bao nhiêu kết quả và status gì, đừng lưu toàn bộ object theo thói quen debug.
+AI Gateway provides **Metadata only** and **Full capture** for content recorded in Agent Observability. Metadata only does not record prompt/response text; optional capture items add structure or counts. Full capture adds content as supported. See [Security and Data Capture in AI Gateway](https://docs.datadoghq.com/ai_gateway/security/).
 
-Với prompt templates, phân biệt template tĩnh và variables runtime. Lưu prompt version giúp so thay đổi, nhưng không thay thế policy cho các values điền vào template. Tên template cũng không nên chứa dữ liệu người dùng.
+This is an AI Gateway control, not a global environment variable stopping every Agent Observability SDK from capturing content. Features and permissions must be checked against current site/support status; do not introduce a Gateway merely to enforce a policy an SDK already solves.
 
-Một policy theo field có thể là:
+Metadata only also does not mean every remaining field is harmless. Documentation notes tags, caller emails, and provider errors can still be recorded on this path. Do not stuff raw prompts/secrets into custom tags expecting the mode name to strip them.
+
+Keep defaults and overrides cleanly governed. A Full capture override on a test app can alter captured content even when application code stays untouched. Who can edit capture policies and who can view data must both sit inside your defined permission design.
+
+Capture controls govern what gets recorded. They do not decide who may read recorded content; data access control is a separate layer.
+
+## 12. Redacting Telemetry Does Not Redact Content Sent to Models
+
+If your goal is preventing sensitive data from reaching providers or tools, transform the request on the business path and pass the transformed result to subsequent calls. Never infer from a redacted trace that the original model request was also sanitized.
+
+Datadog AI Guard distinguishes automatic integrations reporting findings from direct SDK/API paths returning redacted content for the application to use. See [AI Guard: Redact Sensitive Data](https://docs.datadoghq.com/security/ai_guard/sensitive_data_redaction/). That mechanism has its own support conditions and is not a default effect of span processors.
+
+Mental model:
+
+```text
+Goal A: Do not store raw prompts in telemetry
+  -> Control span/export copies and every parallel observability branch
+
+Goal B: Do not send raw prompts to models
+  -> Control model call payloads and conversation state reused on later turns
+```
+
+If you sanitize only the latest turn while the app keeps original input in history and resends it on the next turn, Goal B is unmet. If you sanitize only the model payload while debug logs retain the original, Goal A may still fail.
+
+This lesson does not implement runtime guardrails or rewrite application logic. It only requires specifying boundaries accurately when designing redaction policies and verification evidence.
+
+## 13. Tool Data, Retrieval, and Prompt Templates Can Carry Unexpected Content
+
+Tool outputs are often JSON or text from other systems. Even a read-only tool can return personal info or secrets accidentally embedded in responses. Retrieval can pull full document sections unnecessary for the question.
+
+Prefer selecting specific fields and minimal data for telemetry. If you only need to know how many results a tool returned and its status, avoid logging the entire object out of debugging habit.
+
+For prompt templates, separate static templates from runtime variables. Saving prompt versions helps compare changes, yet does not replace policy for values injected into templates. Template names themselves should never carry user data.
+
+A field-level policy might look like:
 
 ```text
 Tool result:
-  Giữ status và count của tập kết quả giả
-  Không giữ access_token, cookie, raw customer object
+  Keep status and count of synthetic result set
+  Exclude access_token, cookies, raw customer objects
 
 Retrieval:
-  Giữ knowledge version và số tài liệu được chọn
-  Chỉ thu excerpt khi nguồn và mục đích đã được phép
+  Keep knowledge version and selected document count
+  Capture excerpts only when source and purpose are authorized
 
 Prompt:
-  Giữ template/version metadata cần thiết
-  Variables runtime được giảm dữ liệu theo policy riêng
+  Keep necessary template/version metadata
+  Minimize runtime variables per separate policy
 ```
 
-Không gán ý nghĩa “an toàn” cho content chỉ vì nó do tool hoặc tài liệu nội bộ trả về. Chọn theo dữ liệu và quyền, không theo việc nó xuất hiện trước hay sau lời gọi model.
+Do not assume content is "safe" merely because a tool or internal document returned it. Classify by data content and permissions, not by whether it appeared before or after a model call.
 
-## 14. Multimodal và dữ liệu cấu trúc cần policy khác text phẳng
+## 14. Multimodal and Structured Data Need Policies Beyond Flat Text
 
-Agent Observability có hỗ trợ images/audio trên messages theo SDK/integration. Xem [Multimodal Support](https://docs.datadoghq.com/llm_observability/instrument/multimodal/). Một processor chỉ thay chuỗi `content` không tự xử lý media, content blocks hoặc transcript ở field khác.
+Agent Observability supports images/audio on messages depending on SDK/integration. See [Multimodal Support](https://docs.datadoghq.com/llm_observability/instrument/multimodal/). A processor replacing only string `content` will not handle media, content blocks, or transcripts in other fields.
 
-Base64 là encoding, không phải encryption hoặc redaction. Tệp ảnh chụp màn hình có thể chứa thông tin riêng; audio có thể chứa lời nói và định danh; URL media có thể có query hoặc credential ngắn hạn.
+Base64 is encoding, not encryption or redaction. Screenshot files can hold private details; audio can carry speech and identifiers; media URLs can carry query parameters or short-lived credentials.
 
-Không mặc định regex cho text sẽ nhận diện nội dung bên trong ảnh/audio. Xác định loại media, các bản transcript, message parts, tham chiếu URL và payload inline nào được thu ở đường hiện có.
+Do not assume text regex will detect contents inside images or audio. Identify media types, transcripts, message parts, URL references, and inline payloads captured on active paths.
 
-Với dữ liệu cấu trúc, xét nested fields và các giá trị được serialize thành chuỗi JSON. Một rule chỉ nhìn `email` ở cấp đầu không bảo vệ trường tương tự nằm trong object con hoặc một tool error string.
+For structured data, inspect nested fields and values serialized into JSON strings. A rule looking only at top-level `email` will miss the same field inside a nested object or a tool error string.
 
-Khi chưa có bộ xử lý phù hợp cho một loại payload, chọn không thu hoặc bỏ span theo policy đã thống nhất thay vì giữ nguyên để tiện xem sau. Ghi rõ tác động mất dữ liệu để đội điều tra hiểu giới hạn.
+When no suitable processor exists for a payload type, opt not to collect it or drop the span per agreed policy rather than leaving raw data intact for convenience. Document the visibility loss so investigators understand limits.
 
-## 15. Thiết kế rules và kiểm tra các trường hợp biên
+## 15. Designing Rules and Testing Edge Cases
 
-Một rule có ích phải có phạm vi, hành động và cách chứng minh kết quả. “Che email” còn thiếu thông tin nếu chưa biết rule nhìn vào messages hay cả metadata, xử lý input/output nào và áp dụng trên đường thu nào.
+A useful rule specifies scope, action, and proof of outcome. "Redact email" is incomplete unless you know whether the rule checks messages or metadata too, which inputs/outputs it covers, and which collection paths it guards.
 
-Dùng mẫu thiết kế sau cho từng loại dữ liệu:
+Use this design template per data category:
 
-| Câu hỏi | Ví dụ policy cho lab |
+| Question | Example lab policy |
 |---|---|
-| Vì sao cần kiểm soát? | Nội dung hỗ trợ khách hàng có thể chứa định danh |
-| Field nào được phép thu? | Chỉ text messages có schema đã xác định |
-| Phạm vi nào? | Ứng dụng lab, cả input và output của các kind được hỗ trợ |
-| Hành động nào? | Thay toàn bộ message bằng marker cố định |
-| Không nhận diện được schema thì sao? | Không emit span theo policy lab |
-| Ai chịu trách nhiệm? | Người sở hữu đường instrumentation và người duyệt policy dữ liệu |
-| Kiểm chứng ở đâu? | Payload sau processor, span đã thu và các nhánh logs độc lập |
+| Why is control needed? | Customer support text may contain identifiers |
+| Which fields may be collected? | Only text messages matching a defined schema |
+| What is the scope? | Lab app, both input and output of supported kinds |
+| What is the action? | Replace full message text with a fixed marker |
+| What if the schema is unrecognized? | Suppress emitting the span per lab policy |
+| Who is accountable? | Instrumentation path owner and data policy reviewer |
+| Where is it verified? | Post-processor payloads, ingested spans, and separate log branches |
 
-Thay toàn bộ message giảm khả năng lộ dữ liệu qua phần text đó nhưng cũng giảm giá trị điều tra. Redaction từng đoạn có thể giữ ngữ cảnh tốt hơn; đổi lại, nó phụ thuộc vào chất lượng nhận diện và vị trí xuất hiện dữ liệu. Lựa chọn phải xuất phát từ mục đích sử dụng đã được chấp nhận.
+Replacing full messages lowers exposure risk through that text field yet reduces diagnostic value. Partial redaction preserves more context; in exchange, it depends on detection quality and where data appears. Base the choice on approved usage goals.
 
-Với rule dựa trên pattern, dùng nhiều dạng fixture: viết hoa/thường, dấu cách, ký tự Unicode, xuống dòng, JSON được escape và nội dung nằm trong error string. Một pattern khớp chuỗi mẫu không chứng minh đã bao phủ mọi cách biểu diễn.
+For pattern-based rules, test varied fixtures: uppercase/lowercase, whitespace, Unicode characters, newlines, escaped JSON, and content embedded in error strings. Matching one sample string does not prove every representation is covered.
 
-Nếu rule xóa quá rộng, thông tin kỹ thuật có thể biến mất; nếu quá hẹp, dữ liệu có thể còn sót. Không sửa bằng cách thêm hàng loạt ngoại lệ chưa có mục đích rõ. Ghi lại trường hợp được chấp nhận và trường hợp chưa hỗ trợ để tránh biến một rule ngắn thành cam kết “lọc mọi dữ liệu nhạy cảm”.
+If a rule strips too broadly, technical diagnostics vanish; if too narrowly, sensitive data leaks. Avoid patching gaps by piling on ad-hoc exceptions without clear intent. Document accepted cases and unsupported cases so a brief rule never turns into a promise of "filtering all sensitive data".
 
-Với partial redaction, xem lại phần còn hiển thị có cần thiết cho công việc hay không. Giữ vài ký tự để so sánh không tự làm một giá trị mất khả năng định danh khi ghép cùng thời gian, tên dịch vụ hoặc thông tin khác.
+With partial redaction, review whether remaining visible characters are still needed. Keeping a few characters for comparison does not strip identifiability when combined with timestamps, service names, or other context.
 
-## 16. Kiểm chứng bằng marker giả ở cả hai phía của ranh giới
+## 16. Verifying With Synthetic Markers on Both Sides of the Boundary
 
-Dùng dữ liệu tự dựng, có marker riêng cho từng vị trí. Không đưa credential hoặc dữ liệu người dùng thật vào hệ thống chỉ để thử khả năng che.
+Use self-constructed data with distinct markers per location. Never feed real credentials or real user data into systems merely to test redaction.
 
-Ví dụ bộ fixture:
+Example fixture set:
 
 ```text
 Input user message:    LAB_PRIVATE_INPUT_007
-Output assistant:     LAB_PRIVATE_OUTPUT_007
-Tool result:          LAB_PRIVATE_TOOL_007
-Retrieval excerpt:    LAB_PRIVATE_DOCUMENT_007
-Error string:         LAB_PRIVATE_ERROR_007
-Metadata value:       LAB_PRIVATE_METADATA_007
-Fake email:           person-lab@example.invalid
+Output assistant:      LAB_PRIVATE_OUTPUT_007
+Tool result:           LAB_PRIVATE_TOOL_007
+Retrieval excerpt:     LAB_PRIVATE_DOCUMENT_007
+Error string:          LAB_PRIVATE_ERROR_007
+Metadata value:        LAB_PRIVATE_METADATA_007
+Fake email:            person-lab@example.invalid
 ```
 
-Các marker này không tự khớp mọi thư viện detector có sẵn. Nếu kiểm tra một scanner cụ thể, cấu hình rule lab nhận diện marker hoặc dùng mẫu giả phù hợp với loại detector theo hướng dẫn của nhà cung cấp. Không coi “scanner không phát hiện marker tùy ý” là bằng chứng hệ thống hoạt động sai hoặc dữ liệu đã an toàn.
+These markers do not automatically match every built-in detector library. If testing a specific scanner, configure a lab rule recognizing the marker or use synthetic samples matching the detector type per provider docs. Never treat "scanner did not flag an arbitrary marker" as proof of malfunction or safety.
 
-Chọn kết quả kỳ vọng trước khi thử:
+Define expected outcomes before testing:
 
-| Tình huống | Kết quả kỳ vọng theo policy ví dụ |
+| Scenario | Expected outcome per example policy |
 |---|---|
-| Text input thuộc phạm vi processor | Nội dung bị thay bằng marker redaction |
-| Text output thuộc phạm vi processor | Nội dung bị thay bằng marker redaction |
-| Message có content blocks chưa hỗ trợ | Span không emit theo policy lab |
-| Marker nằm trong tool span ở process khác | Được kiểm tra bằng control của đường đó |
-| Marker nằm trong metadata chưa có bộ lọc | Fixture phải bị chặn hoặc bỏ field trước khi emit |
-| Log độc lập chứa marker | Được xử lý bởi policy logs riêng |
-| Nội dung là mã lỗi kỹ thuật được phép | Vẫn giữ đủ thông tin cần cho điều tra |
+| In-scope text input to processor | Content replaced with redaction marker |
+| In-scope text output to processor | Content replaced with redaction marker |
+| Message with unsupported content blocks | Span not emitted per lab policy |
+| Marker inside tool span in another process | Checked by that path's control |
+| Marker inside unfiltered metadata | Fixture must be blocked or field stripped before emit |
+| Separate log containing marker | Handled by separate log policy |
+| Content is a permitted technical error code | Enough diagnostic info preserved |
 
-Kiểm tra ít nhất ba điểm khi môi trường lab cho phép:
+Check at least three checkpoints when the lab environment allows:
 
-1. **Trước control:** fixture có đúng marker và đi đúng đường cần thử.
-2. **Sau control, trước đường ra tương ứng:** dữ liệu được thay hoặc bị loại theo thiết kế.
-3. **Sau khi thu:** các field thực thấy trong Datadog phù hợp với kết quả kỳ vọng, kể cả root, child, metadata và error.
+1. **Before control:** fixture carries the exact marker along the intended path.
+2. **After control, before outbound boundary:** data is replaced or dropped per design.
+3. **After collection:** actual fields visible in Datadog match expected outcomes across root, child, metadata, and errors.
 
-Nếu chỉ kiểm tra giao diện, kết luận phù hợp là “không thấy marker ở những field đã kiểm tra”. Muốn khẳng định nội dung không rời ứng dụng, cần bằng chứng ở ranh giới trước khi gửi. Với cả hai loại kiểm tra, dùng dữ liệu giả để bản ghi kiểm chứng không trở thành nguồn lộ mới.
+If checking only the UI, the valid conclusion is "no marker appeared in inspected fields." Proving content never left the application requires evidence at the pre-transmit boundary. In both checks, use synthetic data so verification logs never create a new leak.
 
-Một bản xem span rỗng chưa chứng minh nguyên nhân là redaction: có thể sai filter, sai môi trường, span không được thu hoặc chưa tới hệ thống. Dùng thông tin kỹ thuật được phép như mã chạy lab, thời điểm và policy version để phân biệt những trường hợp này.
+Viewing an empty span does not prove redaction caused it: it could be a wrong filter, wrong environment, uncaptured span, or delayed delivery. Use permitted technical info like lab run IDs, timestamps, and policy versions to tell these cases apart.
 
-## 17. Giữ tín hiệu vận hành và ghi rõ phần phân tích bị mất
+## 17. Keep Operational Signals and Document Lost Analysis
 
-Che nội dung làm thay đổi các câu hỏi có thể trả lời từ telemetry. Nếu mọi input/output đều bị thay, người điều tra khó tái hiện câu trả lời sai hoặc đánh giá mức độ bám sát tài liệu từ nội dung đã lưu.
+Redacting content changes which questions telemetry can answer. If every input/output is replaced, investigators will struggle to reproduce wrong answers or evaluate grounding from stored text.
 
-Thiết kế phần metadata được phép để vẫn quan sát được hoạt động, chẳng hạn tên dịch vụ, môi trường, phiên bản triển khai, loại thao tác, trạng thái và số đo độ trễ. Chỉ giữ model/provider hoặc thông tin token/cost khi đường thu hiện có hỗ trợ và policy cho phép; không tự suy ra những số đo thiếu từ nội dung đã bị bỏ.
+Design permitted metadata so operations stay observable, such as service name, environment, deployment version, operation kind, status, and latency measurements. Keep model/provider or token/cost data only when supported by the collection path and allowed by policy; never infer missing figures from dropped content.
 
-Không gắn prompt, tool arguments hoặc định danh người dùng vào tags để bù cho messages đã che. Cách đó chuyển nội dung sang một field khác và có thể tăng số giá trị tag cần quản lý. Cần xem xét cả ý nghĩa dữ liệu lẫn mục đích tổng hợp khi thiết kế tags.
+Do not stuff prompts, tool arguments, or user identifiers into tags to compensate for redacted messages. Doing so simply moves data into another field and can bloat tag cardinality. Consider both data meaning and aggregation purpose when designing tags.
 
-Ví dụ phân công câu hỏi:
+Example question mapping:
 
-| Câu hỏi vận hành | Dữ liệu tối thiểu có thể hữu ích |
+| Operational question | Minimum helpful data |
 |---|---|
-| Bản triển khai mới có tăng độ trễ không? | Phiên bản, thời gian, duration, số lượt quan sát |
-| Tool nào thường lỗi? | Tên tool theo danh mục, trạng thái, nhóm lỗi được chuẩn hóa |
-| Một policy mới có làm mất nhiều span không? | Policy version, số trường hợp xử lý/bỏ được đếm theo danh mục |
-| Câu trả lời có tiết lộ nội dung riêng không? | Cần phương pháp đánh giá và bộ dữ liệu được phép riêng |
+| Did the new deploy increase latency? | Version, timestamp, duration, observed count |
+| Which tool fails most often? | Categorized tool name, status, normalized error group |
+| Did a new policy drop many spans? | Policy version, counts of processed/dropped spans by category |
+| Did answers disclose private content? | Requires dedicated evaluation method and authorized dataset |
 
-Các số đếm về hoạt động của bộ lọc cũng cần giảm dữ liệu: ghi “schema không hỗ trợ” hoặc “field bị bỏ”, tránh ghi lại giá trị gốc để giải thích vì sao nó bị che.
+Filter activity counts should also minimize data: record "unsupported schema" or "dropped field" rather than logging the original value to explain why it was masked.
 
-Redaction telemetry không làm số token mà model thực tế đã xử lý giảm theo. Muốn giảm lượng dữ liệu gửi model hoặc mức sử dụng, phải thay đổi payload/luồng ứng dụng phù hợp rồi đo lại. Không dùng việc input trông ngắn hơn trên màn hình làm bằng chứng chi phí model đã giảm.
+Redacting telemetry does not lower the tokens a model actually processed. To reduce data sent to models or lower usage, change application payloads/flows appropriately and remeasure. Do not treat shorter-looking inputs on a screen as proof that model spend dropped.
 
-## 18. Quyền truy cập, retention và các bản sao phục vụ đánh giá
+## 18. Access Control, Retention, and Copies for Evaluation
 
-Policy nội dung và quyền truy cập bổ sung cho nhau. Với dữ liệu được phép giữ, vẫn xác định nhóm nào được đọc, qua giao diện hay API nào và trong bao lâu. Datadog mô tả giới hạn theo ML application và project trong [Data Access Control](https://docs.datadoghq.com/llm_observability/data_governance/access_control/).
+Content policies and access controls reinforce each other. Even for data permitted for retention, define which groups may read it, through which UI or APIs, and for how long. Datadog describes restrictions by ML application and project in [Data Access Control](https://docs.datadoghq.com/llm_observability/data_governance/access_control/).
 
-Chọn và kiểm tra đúng ứng dụng/project khi cấu hình; không xem một tên được gõ trong tài liệu là bằng chứng restriction đã có hiệu lực. Kiểm chứng bằng danh tính lab có vai trò tương ứng, bao gồm đường API hoặc export nếu chúng thuộc quy trình sử dụng.
+Select and verify the exact app/project when configuring; never treat a name typed in documentation as proof a restriction is active. Verify using lab identities holding the corresponding roles, including API or export paths if part of workflows.
 
-Khi scope có experiment chạy từ SDK, đọc phần giới hạn hiện hành của cơ chế project restriction và xác định control áp dụng cho các span đó. Không suy rộng quyền của một màn hình project sang mọi đường thu và mọi đối tượng dữ liệu.
+When scope includes SDK-driven experiments, review current limitations on project restrictions and confirm which controls cover those spans. Never extrapolate permissions from one project screen to all collection paths and data objects.
 
-Trace được xem để điều tra có thể được chuyển sang annotation, dataset hoặc experiment qua thao tác riêng. Trước khi đưa ví dụ vào các đối tượng này, xác định dữ liệu đã được giảm tới mức nào và liệu việc lưu cho mục đích mới có được phép. Cấu hình che mới không tự chứng minh những bản sao trước đó đã được xử lý.
+Traces inspected during investigations can be copied into annotations, datasets, or experiments via separate actions. Before copying examples into those objects, check how minimized the data is and whether storing it for the new purpose is permitted. New redaction rules do not prove earlier copies were sanitized.
 
-Retention cũng khác nhau giữa các loại đối tượng. Tra cứu [Data Governance](https://docs.datadoghq.com/llm_observability/data_governance/) cho loại dữ liệu đang dùng và chính sách của tổ chức. Không dùng thời gian lưu trace để suy ra thời gian tồn tại của dataset, annotation hoặc tài liệu đã export.
+Retention also differs across object types. Check [Data Governance](https://docs.datadoghq.com/llm_observability/data_governance/) for the data types used and organizational policies. Never infer dataset, annotation, or exported-file lifetimes from trace retention.
 
-Bản chụp màn hình, file tải về, nội dung đưa vào ticket và bản ghi thí nghiệm nằm trong phạm vi quản lý riêng của quy trình tạo chúng. Khi lập danh mục dữ liệu, ghi cả các bước chia sẻ này thay vì dừng ở cấu hình thu ban đầu.
+Screenshots, downloaded files, ticket excerpts, and experiment logs sit under separate governance for the workflows creating them. When inventorying data, include those sharing steps rather than stopping at initial capture config.
 
-## 19. Khi phát hiện dữ liệu đã được emit
+## 19. When Exposed Data Has Already Been Emitted
 
-Đặt mục tiêu thực tế: hạn chế phát sinh thêm, xác định phạm vi bản sao và chuyển việc xử lý cho đúng người có quyền. Không mở rộng quyền đọc hoặc sao chép toàn bộ payload để “tìm cho đủ”.
+Set realistic goals: stop further emission, scope existing copies, and route cleanup to authorized owners. Do not widen read access or copy entire payloads "just to inspect thoroughly".
 
-Một quy trình nội bộ có thể gồm:
+An internal response workflow might include:
 
-1. Ghi nhận môi trường, đường instrumentation, thời điểm và field liên quan bằng thông tin tối thiểu.
-2. Liên hệ người sở hữu để hạn chế hoặc dừng phần capture gây vấn đề theo quy trình vận hành.
-3. Xác định dữ liệu nằm trong telemetry nào, có được chuyển sang dataset, export hoặc nơi chia sẻ khác không.
-4. Nếu là credential thật, chuyển người sở hữu credential xử lý việc thu hồi/thay thế theo quy trình của hệ thống đó.
-5. Xử lý các bản đã lưu theo quyền và chức năng thực có; không giả định đổi rule hiện tại sẽ xóa lịch sử.
-6. Kiểm chứng đường thu đã sửa bằng fixture giả rồi mới ghi nhận kết quả khắc phục.
+1. Record environment, instrumentation path, timestamp, and affected fields using minimal details.
+2. Contact the owner to restrict or halt the offending capture per operational procedures.
+3. Determine where the data landed across telemetry and whether it moved to datasets, exports, or other shares.
+4. If real credentials were exposed, hand off revocation/rotation to the credential owner via that system's process.
+5. Handle stored copies using authorized roles and actual capabilities; never assume editing a current rule deletes history.
+6. Verify the fixed collection path with synthetic fixtures before closing remediation.
 
-Đây là khung phối hợp, không phải lệnh thực thi xóa dữ liệu hoặc thay credential. Quyết định và thao tác cụ thể cần đúng vai trò phụ trách, công cụ và quy trình đang áp dụng.
+This is a coordination framework, not a command executing data deletion or credential rotation. Specific decisions and actions belong to the appropriate owners, tools, and active processes.
 
-Trong báo cáo, ưu tiên thời gian, loại field, phạm vi và mã tham chiếu được phép. Tránh dán nguyên prompt, output hoặc giá trị nhạy cảm vào ticket để mô tả sự cố. Nếu cần chứng minh một rule thất bại, dựng lại mẫu giả tương đương khi có thể.
+In incident reports, favor timestamps, field names, scope, and permitted reference IDs. Avoid pasting raw prompts, outputs, or sensitive values into tickets to describe the issue. When proving a rule failed, reconstruct an equivalent synthetic sample whenever possible.
 
-## 20. Thay đổi policy phải đi kèm kiểm chứng đường thu
+## 20. Policy Changes Must Accompany Collection Path Verification
 
-Một ứng dụng có thể thêm tool, đổi SDK, đổi provider hoặc bật loại nội dung mới. Những thay đổi này có thể làm schema khác bộ fixture trước đó. Gắn version cho policy và mô tả rõ những đường đã được kiểm chứng.
+An application may add tools, upgrade SDKs, switch providers, or enable new content types. Those changes can break assumptions built into earlier fixture sets. Version policies and state clearly which paths have been verified.
 
-Với processor, xem hành vi thực khi callback gặp dữ liệu lạ hoặc phát sinh lỗi. Không tự đặt giả định rằng một exception luôn làm toàn bộ pipeline dừng gửi an toàn. Ví dụ ở mục 7 chỉ chủ động trả `None` cho các dạng không được hỗ trợ; nó không phải mô tả chung về xử lý mọi lỗi SDK.
+For processors, verify actual behavior when callbacks meet unfamiliar data or raise errors. Never assume an exception safely halts the entire export pipeline. The Section 7 example explicitly returns `None` for unsupported shapes; it is not a general description of how every SDK handles errors.
 
-Triển khai thử ở phạm vi nhỏ đã được cho phép, dùng dữ liệu giả và quan sát cả tác động mất dữ liệu. Nếu cần khôi phục sau một thay đổi lỗi, phương án dự phòng nên được quyết định trước: giảm capture, bỏ phần không hỗ trợ hoặc dùng một policy đã được chấp nhận. Không mặc định bật lại full capture chỉ để phục hồi màn hình điều tra.
+Roll out changes in a small authorized scope using synthetic data while watching visibility loss. If rollback is needed after a broken change, decide fallback options in advance: tighten capture, drop unsupported parts, or revert to an approved policy. Never default to enabling full capture just to restore debugging screens.
 
-Đếm các nhóm kết quả như “đã che”, “đã bỏ vì schema” và “lỗi bộ xử lý” khi có cách đo phù hợp. Các số đếm giúp thấy khoảng trống vận hành; chúng không thay thế việc kiểm tra payload và không chứng minh mọi loại dữ liệu đều được nhận diện.
+Count categories such as "redacted", "dropped for schema", and "processor error" where measurable. Counts reveal operational gaps; they do not replace inspecting payloads and do not prove every sensitive type is detected.
 
-Đối với scanner phía dịch vụ, theo dõi phạm vi rule đang bật, quyền chỉnh sửa và các thay đổi cấu hình. Một giai đoạn không có finding có thể do không có dữ liệu phù hợp hoặc do thiếu độ bao phủ; cần diễn giải cùng thông tin thu thập thực tế.
+For service-side scanners, track active rule scopes, edit permissions, and config changes. A period with zero findings can reflect absent sensitive data or missing coverage; interpret alongside actual collection context.
 
-## 21. Bài thực hành với dữ liệu tự dựng
+## 21. Hands-On Exercise With Self-Constructed Data
 
-Bài thực hành dưới đây là thiết kế để người học áp dụng trong lab đã được cấp phép. Nội dung này không ghi nhận SDK, scanner hoặc model đã được chạy trong quá trình soạn bài.
+The exercise below is designed for learners in an authorized lab. It does not claim SDKs, scanners, or models were executed while authoring this lesson.
 
-**Bước 1 — Vẽ đường dữ liệu.** Chọn một ứng dụng lab có một lời gọi model và một tool trả object giả. Tách rõ payload gửi model, span, log và dữ liệu có thể chuyển sang đánh giá. Đánh dấu process và cơ chế thu của mỗi nhánh.
+**Step 1 — Draw data paths.** Pick a lab app with one model call and one tool returning a synthetic object. Separate model payloads, spans, logs, and data eligible for evaluation. Label the process and collection mechanism on each branch.
 
-**Bước 2 — Lập policy.** Chọn text messages nào được thay toàn bộ, metadata nào được phép và loại payload nào phải bỏ. Viết kết quả kỳ vọng cho cả input, output, tool, error và nested fields.
+**Step 2 — Define policy.** Choose which text messages get replaced entirely, which metadata is allowed, and which payload types must be dropped. Write expected outcomes for inputs, outputs, tools, errors, and nested fields.
 
-**Bước 3 — Chuẩn bị fixtures.** Dùng các marker giả riêng biệt ở mục 16 và thêm một mẫu kỹ thuật được phép giữ. Nếu chọn thử scanner, bảo đảm rule lab được thiết kế để khớp marker đó.
+**Step 3 — Prepare fixtures.** Use the distinct synthetic markers from Section 16 and add one technical sample permitted to remain. If testing a scanner, ensure lab rules are designed to match those markers.
 
-**Bước 4 — Chọn control đúng đường.** Chỉ dùng span processor, scanner hoặc capture mode phù hợp với cách tích hợp hiện có. Nếu không dùng AI Gateway, không thêm nó chỉ để có một tùy chọn che nội dung. Nếu không có quyền cấu hình scanner, ghi rõ phần đó chưa được kiểm chứng.
+**Step 4 — Apply controls on the right path.** Use only span processors, scanners, or capture modes matching existing integrations. If you do not use AI Gateway, do not add it merely for another redaction option. If you lack permission to configure scanners, mark that part unverified.
 
-**Bước 5 — Quan sát kết quả.** Theo dõi một lần chạy lab bằng thông tin kỹ thuật được phép. Kiểm tra trước/sau control tại ranh giới cần chứng minh và những field thực thu trong Datadog. Không đưa dữ liệu thật vào phép thử.
+**Step 5 — Observe results.** Trace a lab run using permitted technical metadata. Inspect before/after controls at the boundary to prove and inspect actual fields captured in Datadog. Never feed real data into tests.
 
-**Bước 6 — Ghi giới hạn.** Nêu rõ các span kind, process, media, logs hoặc đường API chưa được thử. Với control thay đổi payload ứng dụng, kiểm tra riêng nội dung thực chuyển cho model; không dùng kết quả trên màn hình telemetry thay cho bước này.
+**Step 6 — Record limits.** State untested span kinds, processes, media, logs, or API paths. For controls modifying application payloads, inspect actual content sent to the model separately; never use telemetry UI views as a substitute.
 
-Một kết quả đủ cụ thể có dạng: “Trong lần chạy lab X, processor Y thay input/output text của các span thuộc policy Z; marker tool trong process khác được xử lý bởi control T. Media chưa được thu trong bài thử.” Tránh kết luận bao trùm “hệ thống không còn dữ liệu nhạy cảm” từ một phép thử có phạm vi nhỏ.
+A sufficiently concrete result reads: "In lab run X, processor Y replaced text input/output on spans matching policy Z; tool markers in another process were handled by control T. Media was not captured in this test." Avoid sweeping claims like "the system contains no sensitive data" from a narrow test.
 
-## 22. Mẫu bàn giao policy và bằng chứng
+## 22. Policy and Evidence Handoff Template
 
 ```text
-Ứng dụng/môi trường:
-Người sở hữu đường thu:
-Mục đích quan sát cần giữ:
+Application/environment:
+Collection path owner:
+Observability purpose to preserve:
 Policy version:
 
-Đường thu và vị trí control:
-Span kind/schema đã hỗ trợ:
-Input/output/metadata/error được phép:
-Hành động với payload không hỗ trợ:
-Phạm vi scanner hoặc capture mode nếu có:
+Collection paths and control placement:
+Supported span kinds/schemas:
+Permitted inputs/outputs/metadata/errors:
+Action on unsupported payloads:
+Scanner scope or capture mode if any:
 
-Bộ fixture giả và kết quả kỳ vọng:
-Điểm kiểm chứng trước khi gửi:
-Điểm kiểm chứng sau khi thu:
-Kết quả thực hiện, chưa thực hiện và giới hạn:
+Synthetic fixture set and expected outcomes:
+Pre-transmit verification checkpoint:
+Post-ingest verification checkpoint:
+Executed, unexecuted, and limited items:
 
-Phạm vi quyền truy cập:
-Retention theo loại đối tượng:
-Dataset/export/bản sao cần quản lý:
-Người xử lý khi phát hiện dữ liệu ngoài policy:
+Access control scope:
+Retention by object type:
+Datasets/exports/copies requiring governance:
+Escalation owner for out-of-policy emissions:
 ```
 
-Bảo vệ dữ liệu trong ứng dụng AI cần một quyết định rõ cho từng nhánh dữ liệu: nội dung nào được gửi để ứng dụng hoạt động, nội dung nào được phép quan sát và nội dung nào được phép giữ lại để đánh giá. Chọn control theo vị trí cần bảo vệ, kiểm chứng bằng dữ liệu giả tại đúng ranh giới và ghi rõ các đường chưa bao phủ. Nhờ đó, nhóm vận hành vẫn giữ được tín hiệu cần thiết mà không biến việc bật quan sát thành mặc định lưu mọi prompt và output.
+Protecting data in AI applications requires explicit decisions per data branch: what gets sent for the app to function, what may be observed, and what may be retained for evaluation. Place controls at the boundaries needing protection, verify with synthetic data at those boundaries, and document uncovered paths. That keeps needed signals available without turning observability into storing every prompt and output by default.

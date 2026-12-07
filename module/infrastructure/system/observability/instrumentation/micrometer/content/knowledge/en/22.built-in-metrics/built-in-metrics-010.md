@@ -1,87 +1,87 @@
-# Kiểm tra điều kiện của thư viện hoặc framework để biết phép đo thực sự được tạo
+# Verifying Library or Framework Conditions to Confirm Metrics Are Actually Created
 
-Micrometer và Spring Boot có thể tự đăng ký nhiều phép đo từ JVM, HTTP server, datasource, cache, executor và các thư viện tích hợp. Tuy nhiên, việc thêm một dependency hoặc bật Actuator không có nghĩa mọi meter đều xuất hiện. Mỗi nhóm built-in metrics thường chỉ được tạo khi các điều kiện về classpath, bean, cấu hình và loại ứng dụng được đáp ứng.
+Micrometer and Spring Boot can automatically register many measurements from the JVM, HTTP servers, datasources, caches, executors, and integrated libraries. However, adding a dependency or enabling Actuator does not guarantee every meter will appear. Each built-in metric group is typically created only when classpath, bean, property, and application-type conditions are met.
 
-Muốn biết một phép đo có thực sự được tạo, cần kiểm tra cả điều kiện kích hoạt lẫn registry đang chạy. Condition report giải thích vì sao một auto-configuration hoặc binder được bật/tắt; MeterRegistry và endpoint Actuator cho biết meter có được đăng ký thực tế hay không. Hai loại bằng chứng này bổ sung cho nhau.
+To know whether a measurement is actually created, check both activation conditions and the running registry. The condition evaluation report explains why an auto-configuration or binder matched or did not match; `MeterRegistry` and Actuator endpoints prove whether the meter was actually registered. These two forms of evidence complement each other.
 
-## 1. Built-in metrics được tạo qua những lớp nào?
+## 1. Through Which Layers Are Built-in Metrics Created?
 
-Một phép đo có sẵn thường đi qua chuỗi sau:
+A built-in measurement typically flows through the following chain:
 
 ~~~mermaid
 flowchart TD
-    A["Dependency có trên classpath"] --> B{"Auto-configuration phù hợp?"}
-    B -- "Không" --> X["Không tạo binder / instrumentation"]
-    B -- "Có" --> C{"Bean và property cần thiết có mặt?"}
-    C -- "Không" --> X
-    C -- "Có" --> D["Binder hoặc instrumentation được cấu hình"]
-    D --> E["Meter được đăng ký vào MeterRegistry"]
-    E --> F{"Có dữ liệu hoặc thao tác được đo?"}
-    F -- "Chưa" --> G["Meter có thể chưa xuất hiện hoặc chưa có mẫu"]
-    F -- "Có" --> H["Actuator / exporter đọc và xuất metric"]
+    A["Dependency on classpath"] --> B{"Matching auto-configuration?"}
+    B -- "No" --> X["No binder / instrumentation created"]
+    B -- "Yes" --> C{"Required beans and properties present?"}
+    C -- "No" --> X
+    C -- "Yes" --> D["Binder or instrumentation configured"]
+    D --> E["Meter registered in MeterRegistry"]
+    E --> F{"Data or measured operation occurred?"}
+    F -- "Not yet" --> G["Meter may be absent or lack samples"]
+    F -- "Yes" --> H["Actuator / exporter reads and publishes metric"]
 ~~~
 
-Có thể chia thành bốn câu hỏi:
+This breaks down into four questions:
 
-1. **Có đúng thư viện không?** Class cần thiết và integration module phải nằm trên runtime classpath.
-2. **Framework có kích hoạt integration không?** Auto-configuration phải thỏa các điều kiện class, bean, property và application type.
-3. **Meter có được đăng ký không?** Binder hoặc instrumentation phải chạy với MeterRegistry thực tế.
-4. **Có dữ liệu được ghi nhận và endpoint được truy cập không?** Một số meter chỉ xuất hiện sau khi thao tác tương ứng xảy ra; endpoint cũng phải được expose và cho phép truy cập.
+1. **Is the right library present?** Required classes and integration modules must be on the runtime classpath.
+2. **Did the framework activate the integration?** Auto-configuration must satisfy class, bean, property, and application-type conditions.
+3. **Was the meter registered?** The binder or instrumentation must execute against the active `MeterRegistry`.
+4. **Has data been recorded and is the endpoint reachable?** Some meters appear only after the measured operation occurs; endpoints must also be exposed and accessible.
 
-Không nên gộp bốn bước thành một kết luận duy nhất. Ví dụ, một dependency có thể đã có nhưng auto-configuration không match vì thiếu bean. Ngược lại, binder có thể đã được đăng ký nhưng HTTP request chưa từng chạy nên meter request chưa xuất hiện.
+Do not collapse these four steps into a single assumption. For example, a dependency may be present while auto-configuration fails to match because a bean is missing. Conversely, a binder may be registered, yet no HTTP request has executed so the request meter has not appeared yet.
 
-## 2. Điều kiện classpath: thư viện có thực sự hiện diện?
+## 2. Classpath Conditions: Is the Library Actually Present?
 
-Nhiều integration được bảo vệ bằng điều kiện tương tự ConditionalOnClass. Spring Boot chỉ áp dụng cấu hình khi class được yêu cầu có thể nạp từ runtime classpath.
+Many integrations are guarded by conditions like `ConditionalOnClass`. Spring Boot applies the configuration only when required classes can be loaded from the runtime classpath.
 
-Ví dụ:
+Examples:
 
-- JVM metrics cần Micrometer binder và các API JVM phù hợp.
-- HTTP server metrics cần web server stack được hỗ trợ và instrumentation tương ứng.
-- Datasource metrics cần datasource và metadata hoặc integration cho pool được sử dụng.
-- Cache metrics cần cache abstraction/provider hoặc cache manager mà binder hỗ trợ.
-- Metrics cho thư viện bên thứ ba cần module Micrometer integration tương ứng nếu module đó được tách riêng.
+- JVM metrics require Micrometer binders and appropriate JVM APIs.
+- HTTP server metrics require a supported web server stack and its instrumentation.
+- Datasource metrics require a datasource and metadata or integration for the pool in use.
+- Cache metrics require a cache abstraction/provider or cache manager supported by the binder.
+- Third-party library metrics require the corresponding Micrometer integration module when packaged separately.
 
-Có dependency trong file build chưa chắc đã có class ở runtime. Dependency có thể nằm ở scope test, bị exclude, bị conflict version hoặc không được đóng gói vào artifact triển khai.
+Having a dependency declared in a build file does not guarantee its classes are present at runtime. The dependency could be scoped to `test`, excluded, overridden by a version conflict, or omitted from the deployed artifact.
 
-Với Gradle:
+With Gradle:
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency micrometer --configuration runtimeClasspath
 ~~~
 
-Với Maven:
+With Maven:
 
 ~~~bash
 ./mvnw dependency:tree -Dincludes=io.micrometer,org.springframework.boot
 ~~~
 
-Hãy kiểm tra runtime classpath của đúng module chạy ứng dụng, không chỉ module chứa mã instrumentation. Nếu class có trong compile classpath nhưng không có trong runtime classpath, auto-configuration có thể không được kích hoạt khi khởi động.
+Inspect the runtime classpath of the module that actually runs the application, not just a library module holding instrumentation code. If a class exists on the compile classpath but is absent from the runtime classpath, auto-configuration may fail to activate at startup.
 
-## 3. Điều kiện bean: framework có đối tượng để đo không?
+## 3. Bean Conditions: Does the Framework Have an Object to Measure?
 
-Một số auto-configuration chỉ tạo binder khi một bean phù hợp đã tồn tại. Đây là cách Spring Boot tránh tạo metrics cho thành phần mà ứng dụng không sử dụng.
+Some auto-configurations create a binder only when an eligible bean already exists. This is how Spring Boot avoids emitting metrics for components the application does not use.
 
-Ví dụ:
+Examples:
 
-| Thành phần cần đo | Điều kiện thường gặp |
+| Component to Measure | Common Conditions |
 | --- | --- |
-| Datasource | Có bean DataSource và pool/provider được hỗ trợ |
-| Cache | Có CacheManager hoặc cache implementation phù hợp |
-| HTTP server | Ứng dụng chạy web stack được hỗ trợ |
-| Executor | Có executor bean thuộc loại có thể instrument |
-| Client HTTP | Có client hoặc builder được framework instrument |
+| Datasource | A `DataSource` bean and a supported pool/provider exist |
+| Cache | A `CacheManager` or compatible cache implementation exists |
+| HTTP server | Application runs a supported web stack |
+| Executor | An executor bean of an instrumentable type exists |
+| HTTP client | A framework-instrumented client or builder exists |
 
-Tên bean và loại bean quan trọng. Một thư viện có thể được thêm vào classpath nhưng ứng dụng không tạo đối tượng tương ứng, do đó binder không có nguồn trạng thái để đọc.
+Bean names and types matter. A library may sit on the classpath while the application never instantiates the corresponding bean, leaving the binder with no state source to read.
 
-Các điều kiện bean phổ biến gồm:
+Common bean conditions include:
 
-- ConditionalOnBean: chỉ cấu hình khi bean yêu cầu đã có.
-- ConditionalOnMissingBean: chỉ tạo bean mặc định nếu ứng dụng chưa cung cấp bean thay thế.
-- ConditionalOnSingleCandidate: chỉ chọn khi có một ứng viên phù hợp hoặc một ứng viên primary.
+- `ConditionalOnBean`: configures only when the required bean already exists.
+- `ConditionalOnMissingBean`: creates a default bean only if the application has not supplied an alternative.
+- `ConditionalOnSingleCandidate`: matches only when one eligible candidate or one primary candidate exists.
 
-Ví dụ minh họa một auto-configuration:
+Illustrative example of an auto-configuration:
 
 ~~~java
 @Configuration(proxyBeanMethods = false)
@@ -97,23 +97,23 @@ class ExampleDataSourceMetricsConfiguration {
 }
 ~~~
 
-Đây là ví dụ minh họa cách điều kiện được kết hợp; tên class và cách triển khai thực tế phụ thuộc Spring Boot/Micrometer version. Khi điều tra một binder cụ thể, hãy đọc condition report của chính auto-configuration đang chạy.
+This example shows how conditions combine; actual class names and implementations depend on your Spring Boot/Micrometer version. When troubleshooting a specific binder, read the condition evaluation report for the actual auto-configuration running.
 
-### Bean thay thế có thể làm cấu hình mặc định không match
+### Replacement beans can cause default configurations not to match
 
-Nếu ứng dụng tự khai báo bean thay thế, điều kiện ConditionalOnMissingBean có thể khiến bean mặc định không được tạo. Điều này thường là hành vi có chủ ý để tránh hai thành phần cùng quản lý một nguồn trạng thái.
+If an application defines its own replacement bean, `ConditionalOnMissingBean` can suppress creation of the default bean. This is normally intentional to avoid two components managing the same state source.
 
-Ví dụ, ứng dụng tự cung cấp một MeterBinder hoặc một datasource metrics binder có thể khiến auto-configuration mặc định lùi lại. Khi đó cần xác định bean nào đang sở hữu việc đăng ký meter và nó có thực sự đăng ký đúng các phép đo mong muốn không.
+For example, providing a custom `MeterBinder` or datasource metrics binder can cause the default auto-configuration to back off. In that case, identify which bean owns meter registration and confirm it registers the expected measurements.
 
-## 4. Điều kiện property: cấu hình có cho phép instrumentation không?
+## 4. Property Conditions: Does Configuration Allow Instrumentation?
 
-Auto-configuration có thể phụ thuộc vào property. Các điều kiện thường gặp:
+Auto-configuration can depend on properties. Common conditions:
 
-- ConditionalOnProperty: chỉ bật khi property có giá trị phù hợp.
-- Property có thể bật/tắt một nhóm metrics hoặc exporter.
-- Cấu hình quản lý có thể giới hạn việc export, distribution hoặc một loại instrumentation.
+- `ConditionalOnProperty`: activates only when a property matches an expected value.
+- Properties can enable/disable metric groups or exporters.
+- Management settings can restrict exports, distributions, or specific instrumentation types.
 
-Ví dụ về một cấu hình tùy chỉnh:
+Example of a custom configuration:
 
 ~~~java
 @Configuration(proxyBeanMethods = false)
@@ -124,34 +124,34 @@ Ví dụ về một cấu hình tùy chỉnh:
     matchIfMissing = false
 )
 class QueueMetricsConfiguration {
-    // Khai báo binder cho queue khi app.metrics.queue.enabled=true.
+    // Declare the queue binder when app.metrics.queue.enabled=true.
 }
 ~~~
 
-Property ví dụ này thuộc ứng dụng, không phải property chuẩn của Spring Boot. Khi kiểm tra built-in metrics, phải tra đúng property của phiên bản Spring Boot và integration đang dùng; không đoán tên property từ tên meter.
+This example property belongs to the application, not to Spring Boot's standard properties. When verifying built-in metrics, look up the exact property for your Spring Boot version and integration; never guess property names from meter names.
 
-Một điểm cần phân biệt:
+An important distinction:
 
-- **Không tạo binder:** điều kiện auto-configuration không match, nên instrumentation có thể chưa được đăng ký.
-- **Tạo binder nhưng lọc meter:** binder đã chạy, nhưng MeterFilter hoặc cấu hình enable/deny có thể chặn meter.
-- **Không export:** meter tồn tại trong registry nhưng registry/exporter hoặc endpoint chưa được cấu hình để đưa dữ liệu ra ngoài.
+- **Binder not created:** auto-configuration condition failed to match, so instrumentation was never registered.
+- **Binder created but meter filtered:** the binder ran, yet a `MeterFilter` or enable/deny setting blocked the meter.
+- **Not exported:** the meter exists in the registry, yet the registry/exporter or endpoint is not configured to expose it externally.
 
-Ba trạng thái này có biểu hiện khác nhau và cần được kiểm tra riêng.
+These three states produce different symptoms and must be checked separately.
 
-## 5. Điều kiện application type và web stack
+## 5. Application Type and Web Stack Conditions
 
-Không phải mọi ứng dụng Spring Boot đều có cùng tập metrics. Một ứng dụng command-line, servlet web application và reactive web application có các thành phần runtime khác nhau.
+Not every Spring Boot application exposes the same set of metrics. A command-line application, a servlet web application, and a reactive web application have different runtime components.
 
-Ví dụ:
+Examples:
 
-- HTTP server metrics chỉ có ý nghĩa khi có server nhận request.
-- Servlet instrumentation và reactive instrumentation có thể dùng integration khác nhau.
-- Client metrics phụ thuộc loại client và cách nó được tạo.
-- Một ứng dụng không có datasource thì không có connection pool metrics.
+- HTTP server metrics are meaningful only when a server handles requests.
+- Servlet instrumentation and reactive instrumentation may rely on different integrations.
+- Client metrics depend on client type and how it was constructed.
+- An application without a datasource will not have connection pool metrics.
 
-Nếu ứng dụng dùng WebClient hoặc RestTemplate, việc tạo client theo builder do Spring Boot quản lý thường là yếu tố quan trọng để instrumentation được áp dụng. Tự tạo client bằng constructor hoặc factory riêng có thể bỏ qua customizer mà framework cung cấp.
+When using `WebClient` or `RestTemplate`, creating clients via Boot-managed builders is usually essential for instrumentation to apply. Instantiating clients directly via constructors or custom factories can bypass framework customizers.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 @Configuration
@@ -164,79 +164,79 @@ class ClientConfiguration {
 }
 ~~~
 
-Khi dùng builder được Spring Boot tùy biến, client có thể nhận observation/customizer tích hợp sẵn. Nếu tạo RestTemplate độc lập, không nên giả định nó tự có cùng instrumentation. Cần xác minh cấu hình client thực tế và meter sau khi gửi request.
+Using a Spring Boot–customized builder allows the client to receive built-in observation customizers. If you construct a standalone `RestTemplate`, do not assume it gets the same instrumentation automatically. Verify actual client configuration and inspect meters after sending a request.
 
-## 6. Các nhóm built-in metrics thường gặp và điều kiện tạo
+## 6. Common Built-in Metric Groups and Creation Conditions
 
-Tên meter và điều kiện chính xác có thể thay đổi theo Spring Boot, Micrometer, web stack và thư viện pool. Bảng dưới đây là định hướng để biết cần kiểm tra thành phần nào.
+Exact meter names and conditions vary across Spring Boot, Micrometer, web stacks, and pool libraries. The table below points to what to inspect.
 
-| Nhóm | Ví dụ tên meter thường gặp | Điều kiện cần kiểm tra |
+| Group | Common Example Meter Names | Conditions to Verify |
 | --- | --- | --- |
-| JVM | jvm.memory.used, jvm.threads.live, jvm.gc.pause | JVM binder được bind vào registry |
-| Process/system | process.uptime, system.cpu.usage | Binder hệ thống tương ứng và quyền đọc thông tin runtime |
-| HTTP server | http.server.requests | Web server được hỗ trợ, observation/metrics auto-configuration và request đi qua server |
-| Datasource | jdbc.connections.active, jdbc.connections.idle | DataSource bean, pool metadata và binder phù hợp |
-| Cache | cache.gets, cache.puts | CacheManager/provider và cache được instrument |
-| Executor | executor.active, executor.queued, executor.pool.size | Executor bean thuộc loại hỗ trợ và được bind |
-| HTTP client | http.client.requests | Client được tạo qua integration/builder được instrument |
+| JVM | `jvm.memory.used`, `jvm.threads.live`, `jvm.gc.pause` | JVM binders bound to registry |
+| Process/system | `process.uptime`, `system.cpu.usage` | Corresponding system binders and runtime read permissions |
+| HTTP server | `http.server.requests` | Supported web server, observation/metrics auto-configuration, and requests passing through server |
+| Datasource | `jdbc.connections.active`, `jdbc.connections.idle` | `DataSource` bean, pool metadata, and matching binder |
+| Cache | `cache.gets`, `cache.puts` | `CacheManager`/provider and instrumented caches |
+| Executor | `executor.active`, `executor.queued`, `executor.pool.size` | Executor bean of supported type and bound |
+| HTTP client | `http.client.requests` | Client created via instrumented integration/builder |
 
-Đừng coi bảng này là danh sách meter luôn xuất hiện ở mọi dự án. Một meter có thể không tồn tại vì ứng dụng không dùng thành phần đó, vì binder không được cấu hình, hoặc vì tên/semantics đã thay đổi giữa các phiên bản.
+Do not treat this table as a list of meters guaranteed to exist in every project. A meter may be absent because the application does not use that component, the binder is unconfigured, or names/semantics changed across versions.
 
-## 7. JVM metrics: kiểm tra binder và registry
+## 7. JVM Metrics: Checking Binders and Registry
 
-JVM metrics thường được cung cấp bởi binder của Micrometer. Các meter phổ biến gồm:
+JVM metrics are generally supplied by Micrometer binders. Common meters include:
 
-- jvm.memory.used và jvm.memory.max: bộ nhớ theo memory area.
-- jvm.threads.live: số thread hiện tại.
-- jvm.classes.loaded: số class đã nạp.
-- jvm.gc.pause: thời gian hoặc sự kiện liên quan đến garbage collection.
+- `jvm.memory.used` and `jvm.memory.max`: memory by memory area.
+- `jvm.threads.live`: current thread count.
+- `jvm.classes.loaded`: loaded class count.
+- `jvm.gc.pause`: duration or events tied to garbage collection.
 
-Nếu không thấy nhóm JVM:
+If the JVM group is missing:
 
-1. Kiểm tra Micrometer core có trên runtime classpath.
-2. Kiểm tra JVM binder được Spring Boot/Micrometer bind vào registry nào.
-3. Kiểm tra có MeterFilter chặn prefix jvm hay không.
-4. Kiểm tra đang xem đúng application context và đúng MeterRegistry.
-5. Tra cứu tên canonical qua Actuator Metrics.
+1. Check that `micrometer-core` is on the runtime classpath.
+2. Check which registry Spring Boot/Micrometer binds JVM binders to.
+3. Check whether a `MeterFilter` blocks the `jvm` prefix.
+4. Confirm you are inspecting the right application context and `MeterRegistry`.
+5. Look up canonical names via Actuator Metrics.
 
-JVM binder không cần request HTTP để ghi nhận các giá trị trạng thái cơ bản, nhưng endpoint export vẫn phải truy cập được. Một số phép đo chỉ cập nhật khi JVM có hoạt động tương ứng, ví dụ garbage collection.
+JVM binders do not need HTTP requests to record baseline state values, though the export endpoint must still be reachable. Certain measurements update only when the corresponding JVM activity occurs, such as garbage collection.
 
-## 8. HTTP server metrics: cần request đi qua server
+## 8. HTTP Server Metrics: Requests Must Pass Through the Server
 
-HTTP server metrics thường được ghi nhận khi request đi qua instrumentation của server. Việc ứng dụng khởi động thành công và endpoint metrics đã được expose chưa đủ để bảo đảm meter request xuất hiện.
+HTTP server metrics are recorded when requests traverse server instrumentation. Application startup success and an exposed metrics endpoint do not by themselves guarantee the request meter already exists.
 
-Quy trình xác minh:
+Verification steps:
 
-1. Xác nhận ứng dụng là web application và dùng server được hỗ trợ.
-2. Xác nhận Actuator/Micrometer observation integration có mặt.
-3. Gửi một request đến endpoint ứng dụng.
-4. Kiểm tra meter http.server.requests trong Actuator Metrics.
-5. Nếu dùng Prometheus, kiểm tra tên đã chuẩn hóa trong exposition.
+1. Confirm the application is a web application running a supported server.
+2. Confirm Actuator/Micrometer observation integration is present.
+3. Send a request to an application endpoint.
+4. Check `http.server.requests` in Actuator Metrics.
+5. If using Prometheus, check the normalized name in the exposition output.
 
-Ví dụ:
+Example:
 
 ~~~bash
 curl http://localhost:8080/actuator/health
 curl http://localhost:8080/actuator/metrics/http.server.requests
 ~~~
 
-Tên meter có thể chỉ xuất hiện sau request đầu tiên. Nếu request được gửi qua proxy, gateway hoặc một đường xử lý không đi qua server instrumentation mong đợi, nó có thể không được tính trong meter đó.
+Meter names may appear only after the first request. If requests travel through a proxy, gateway, or handler path bypassing the expected server instrumentation, they may not appear in that meter.
 
-Tags như method, status, outcome và uri giúp phân tích request. URI thường được chuẩn hóa thành route template; tránh tag bằng URL thô có ID động vì sẽ tạo cardinality rất cao.
+Tags like `method`, `status`, `outcome`, and `uri` help analyze requests. URIs are normally normalized into route templates; avoid tagging raw URLs with dynamic IDs, as that explodes cardinality.
 
-## 9. Datasource metrics: kiểm tra loại connection pool
+## 9. Datasource Metrics: Checking the Connection Pool Type
 
-Datasource metrics thường phụ thuộc DataSource và pool implementation. Spring Boot/Micrometer có thể lấy metadata từ các pool được hỗ trợ để tạo các phép đo như active, idle, max và min connections.
+Datasource metrics generally depend on `DataSource` and the pool implementation. Spring Boot/Micrometer extract metadata from supported pools to expose metrics like active, idle, max, and min connections.
 
-Điều cần xác minh:
+Things to verify:
 
-- DataSource có thực sự được tạo thành bean trong ApplicationContext không?
-- DataSource đang dùng HikariCP, Tomcat JDBC Pool, DBCP2 hay pool khác?
-- Module hỗ trợ pool tương ứng có trên runtime classpath không?
-- Pool có cung cấp metadata/getter mà binder cần không?
-- MeterFilter có chặn các meter jdbc hoặc tên prefix liên quan không?
+- Is the `DataSource` actually registered as a bean in the `ApplicationContext`?
+- Does the `DataSource` use HikariCP, Tomcat JDBC Pool, DBCP2, or another pool?
+- Is the corresponding pool support module on the runtime classpath?
+- Does the pool expose the metadata/getters required by the binder?
+- Does any `MeterFilter` block `jdbc` meters or related prefixes?
 
-Ví dụ kiểm tra meter sau khi ứng dụng khởi động:
+Example checking a meter after startup:
 
 ~~~java
 Gauge active = registry.find("jdbc.connections.active")
@@ -244,71 +244,71 @@ Gauge active = registry.find("jdbc.connections.active")
     .gauge();
 ~~~
 
-Tag thực tế phụ thuộc cấu hình và phiên bản. Khi test, không hardcode tag chưa được xác nhận; trước tiên xem availableTags ở Actuator hoặc liệt kê Meter.Id trong registry.
+Actual tags depend on configuration and version. In tests, avoid hard-coding unverified tags; inspect `availableTags` in Actuator or list `Meter.Id` entries in the registry first.
 
-Nếu ứng dụng tự tạo DataSource ngoài ApplicationContext hoặc tạo nhiều pool theo cách động, auto-configuration mặc định có thể không nhìn thấy đầy đủ các pool. Khi đó cần đăng ký binder riêng hoặc điều chỉnh cách tạo bean.
+If the application constructs `DataSource` instances outside the `ApplicationContext` or creates multiple pools dynamically, default auto-configuration may miss them. In that case, register binders explicitly or adjust bean creation.
 
-## 10. Cache và executor metrics: bean có tồn tại chưa đủ
+## 10. Cache and Executor Metrics: Having a Bean Is Not Enough
 
-Cache metrics có thể phụ thuộc cache manager, provider và cách binder truy cập từng cache. Một cache manager tồn tại nhưng không có cache được instrument hoặc cache chưa được tạo có thể làm số meter khác với kỳ vọng.
+Cache metrics depend on the cache manager, provider, and how binders access individual caches. Having a cache manager without instrumented caches—or before caches are created—can yield fewer meters than expected.
 
-Executor metrics phụ thuộc loại executor. Một executor được tạo bằng Executors.newFixedThreadPool() và giữ trong field không nhất thiết tự động được bind như một bean executor mà Spring Boot nhận diện. Nếu muốn built-in metrics, hãy dùng loại bean/integration được hỗ trợ hoặc tạo MeterBinder riêng.
+Executor metrics depend on the executor implementation. An executor created with `Executors.newFixedThreadPool()` and stored in a field will not automatically be bound like a Spring-recognized executor bean. For built-in metrics, use supported bean/integration types or register a custom `MeterBinder`.
 
-Với executor, các chỉ số thường có ý nghĩa:
+For executors, meaningful indicators typically include:
 
-- active: số thread đang thực thi.
-- queued: số task đang chờ.
-- pool size: số thread hiện có.
-- completed: tổng task đã hoàn tất, nếu implementation cung cấp.
+- `active`: threads currently executing.
+- `queued`: tasks currently waiting.
+- `pool size`: current threads in the pool.
+- `completed`: total completed tasks, if exposed by the implementation.
 
-Khi kiểm tra, xác nhận đúng executor mà ứng dụng thực sự submit task. Nếu có nhiều executor, meter có thể được phân biệt bằng tag name hoặc executor name.
+When verifying, ensure you inspect the exact executor to which the application actually submits tasks. If multiple executors exist, meters are typically distinguished by `name` or executor name tags.
 
-## 11. Condition Evaluation Report cho biết vì sao cấu hình match hoặc không match
+## 11. Condition Evaluation Report Explains Why Configurations Match or Fail
 
-Spring Boot có thể hiển thị báo cáo đánh giá điều kiện auto-configuration. Chạy ứng dụng với debug:
+Spring Boot can output an auto-configuration condition evaluation report. Run the application with debug logging:
 
 ~~~bash
 ./gradlew bootRun --args='--debug'
 ~~~
 
-Hoặc chạy jar:
+Or when running a JAR:
 
 ~~~bash
 java -jar app.jar --debug
 ~~~
 
-Trong log, tìm phần CONDITIONS EVALUATION REPORT. Báo cáo phân nhóm:
+In the logs, locate `CONDITIONS EVALUATION REPORT`. The report groups entries into:
 
-- Positive matches: điều kiện đã match.
-- Negative matches: điều kiện không match.
-- Exclusions: auto-configuration bị loại trừ.
-- Unconditional classes: cấu hình không phụ thuộc điều kiện thông thường.
+- Positive matches: conditions that matched.
+- Negative matches: conditions that did not match.
+- Exclusions: excluded auto-configurations.
+- Unconditional classes: configurations without standard conditions.
 
-Khi một built-in metrics không xuất hiện, tìm tên auto-configuration hoặc class binder tương ứng. Negative match thường cung cấp lý do như thiếu class, thiếu bean, property không bật hoặc ứng dụng không thuộc loại cần thiết.
+When a built-in metric is absent, search for the corresponding auto-configuration or binder class name. Negative matches usually explain why: missing class, missing bean, disabled property, or mismatched application type.
 
-Condition report chỉ giải thích quyết định cấu hình. Nó không chứng minh meter đã được đăng ký hoặc exporter đã gửi được dữ liệu. Sau khi condition match, vẫn phải kiểm tra bean/binder và MeterRegistry.
+The condition report explains configuration decisions only. It does not prove meters were registered or exporters delivered data. Even after conditions match, inspect the bean/binder and `MeterRegistry`.
 
-## 12. Kiểm tra điều kiện qua Actuator Conditions endpoint
+## 12. Inspecting Conditions via the Actuator Conditions Endpoint
 
-Nếu ứng dụng có Actuator và Conditions endpoint được bật, có thể truy cập:
+If the application includes Actuator and the Conditions endpoint is enabled, you can visit:
 
 ~~~text
 /actuator/conditions
 ~~~
 
-Endpoint này hiển thị kết quả condition evaluation trong ApplicationContext. Để expose:
+This endpoint displays condition evaluation results from the `ApplicationContext`. To expose it:
 
 ~~~properties
 management.endpoints.web.exposure.include=health,metrics,conditions
 ~~~
 
-Endpoint conditions là công cụ chẩn đoán nhạy cảm vì có thể tiết lộ tên class, bean và cấu trúc nội bộ ứng dụng. Chỉ expose trong môi trường quản trị được bảo vệ; không công khai cho người dùng bên ngoài.
+The `conditions` endpoint is a sensitive diagnostic tool because it reveals class names, bean names, and internal application structure. Expose it only in protected admin environments; never expose it publicly.
 
-Nếu endpoint không xuất hiện, kiểm tra Actuator dependency, exposure configuration, management port/path và security rules. Không nhầm việc endpoint bị ẩn với việc auto-configuration không match.
+If the endpoint returns 404 or is unavailable, check Actuator dependencies, exposure settings, management port/path, and security rules. Do not mistake a hidden endpoint for a failed auto-configuration match.
 
-## 13. Xác minh meter thực sự đã được đăng ký
+## 13. Verifying Meters Are Actually Registered
 
-Sau khi condition report cho thấy auto-configuration match, kiểm tra registry:
+After the condition report shows auto-configuration matched, inspect the registry:
 
 ~~~java
 import io.micrometer.core.instrument.Meter;
@@ -332,61 +332,61 @@ class MetricsDiagnostics {
 }
 ~~~
 
-Đoạn code chỉ nên dùng tạm trong môi trường phát triển hoặc test; tránh in toàn bộ danh sách meter ở production nếu số lượng lớn hoặc tags chứa thông tin không phù hợp để log.
+Use this snippet only temporarily in development or testing; avoid printing the full meter list in production where lists may be huge or tags may contain data unsuitable for logs.
 
-Có thể tra cứu một meter cụ thể:
+You can query a specific meter:
 
 ~~~java
 Meter meter = registry.find("jvm.memory.used").meter();
 if (meter == null) {
-    // Meter chưa được đăng ký trong registry này.
+    // Meter has not been registered in this registry.
 }
 ~~~
 
-Nếu meter chưa có, cần quay lại kiểm tra binder, điều kiện và filter. Nếu meter có trong registry nhưng không thấy ở endpoint Prometheus, kiểm tra registry exporter, endpoint exposure và quy tắc naming.
+If the meter is missing, step back and inspect binders, conditions, and filters. If the meter exists in the registry yet is missing from the Prometheus endpoint, inspect registry exporters, endpoint exposure, and naming rules.
 
-## 14. Endpoint Actuator Metrics là bằng chứng ở lớp ứng dụng
+## 14. Actuator Metrics Endpoint as Application-Layer Evidence
 
-Endpoint generic:
+Generic endpoint:
 
 ~~~text
 GET /actuator/metrics
 ~~~
 
-Liệt kê tên meter đã được registry quản lý và có thể được Actuator quan sát. Tra cứu một meter:
+Lists meter names managed by the registry and visible to Actuator. Inspect a specific meter:
 
 ~~~text
 GET /actuator/metrics/jvm.memory.used
 ~~~
 
-Lọc tag:
+Filter by tag:
 
 ~~~text
 GET /actuator/metrics/http.server.requests?tag=method:GET
 ~~~
 
-Phản hồi gồm measurements và availableTags tùy meter. Nếu tên không có trong danh sách, có thể meter chưa được đăng ký hoặc không thuộc registry mà endpoint đang đọc.
+Responses include `measurements` and `availableTags` depending on the meter. If a name is absent from the list, the meter was not registered or belongs to a different registry than the one the endpoint reads.
 
-Một số meter chỉ được đăng ký khi có thao tác đầu tiên. Vì vậy, khi kiểm tra HTTP, cache hoặc client metrics, hãy thực hiện thao tác đại diện trước khi kết luận rằng binder không hoạt động.
+Some meters register lazily upon first activity. Therefore, for HTTP, cache, or client metrics, trigger a representative operation before concluding a binder is broken.
 
-## 15. Phân biệt meter chưa được tạo, meter bị lọc và meter không được export
+## 15. Distinguishing Uncreated, Filtered, and Unexported Meters
 
-| Trạng thái | Condition report | Registry | Endpoint/export |
+| State | Condition Report | Registry | Endpoint/Export |
 | --- | --- | --- | --- |
-| Auto-configuration không match | Có negative match | Không có meter từ binder đó | Không có dữ liệu |
-| Binder không được tạo do thiếu bean/property | Điều kiện liên quan không match | Không có meter tương ứng | Không có dữ liệu |
-| Meter bị MeterFilter từ chối | Auto-configuration có thể vẫn match | Meter không được đăng ký hoặc bị từ chối | Không có dữ liệu |
-| Meter đã đăng ký nhưng chưa có thao tác | Condition có thể match | Meter có thể có giá trị ban đầu hoặc chưa được tạo tùy instrumentation | Có thể chưa thấy sample hoặc count bằng 0 |
-| Meter có trong registry nhưng exporter không có | Condition và binder có thể đều match | Có meter | Kiểm tra registry type, naming, filter và endpoint |
-| Endpoint không truy cập được | Không nói lên condition | Meter có thể vẫn tồn tại | Kiểm tra exposure, port, path và security |
+| Auto-configuration did not match | Negative match present | No meter from that binder | No data |
+| Binder not created due to missing bean/property | Related condition did not match | No corresponding meter | No data |
+| Meter denied by `MeterFilter` | Auto-configuration may still match | Meter not registered or denied | No data |
+| Meter registered but no activity yet | Condition may match | Meter may hold initial value or remain uncreated depending on instrumentation | Sample may be missing or count 0 |
+| Meter in registry yet absent from exporter | Condition and binder may both match | Meter present | Check registry type, naming, filter, and endpoint |
+| Endpoint unreachable | Does not reflect conditions | Meter may still exist | Check exposure, port, path, and security |
 
-Bảng này giúp chọn đúng bước điều tra. Đừng sửa dependency nếu vấn đề chỉ là endpoint chưa được expose; cũng đừng chỉ mở endpoint nếu binder chưa từng được tạo.
+This table helps choose the right investigative step. Do not tweak dependencies if the issue is merely endpoint exposure; conversely, do not merely open endpoints if the binder was never created.
 
-## 16. Kiểm tra MeterFilter và cấu hình enable/deny
+## 16. Checking MeterFilter and Enable/Deny Configuration
 
-MeterFilter có thể từ chối, đổi tên, thêm tags hoặc giới hạn meter. Vì vậy, auto-configuration có thể match nhưng meter vẫn không xuất hiện trong registry.
+A `MeterFilter` can deny, rename, add tags to, or cap meters. Thus auto-configuration can match while the meter still fails to appear in the registry.
 
-Ví dụ từ chối một prefix:
+Example denying a prefix:
 
 ~~~java
 registry.config().meterFilter(
@@ -394,13 +394,13 @@ registry.config().meterFilter(
 );
 ~~~
 
-Khi đó JVM binder vẫn có thể được tạo, nhưng meter có tên bắt đầu bằng jvm. bị từ chối khi đăng ký. Condition report không nhất thiết báo auto-configuration thất bại vì bộ lọc hoạt động ở lớp MeterRegistry.
+Here the JVM binder may still be instantiated, yet meters starting with `jvm.` are rejected upon registration. The condition report will not necessarily indicate an auto-configuration failure because filtering occurs at the `MeterRegistry` layer.
 
-Spring Boot cũng cung cấp các property để cấu hình metrics enable/disable và distribution. Cú pháp, mức ưu tiên và phạm vi áp dụng phụ thuộc phiên bản. Hãy xem configuration metadata của đúng dependency; tránh suy ra rằng một property enable/disable meter cũng bật/tắt auto-configuration hoặc binder.
+Spring Boot also provides properties to configure metrics enable/disable and distributions. Syntax, precedence, and scope depend on version. Consult configuration metadata for your exact dependency; do not assume a meter enable/disable property toggles auto-configuration or binder beans.
 
-## 17. Kiểm thử điều kiện auto-configuration
+## 17. Testing Auto-Configuration Conditions
 
-Với Spring Boot, ApplicationContextRunner giúp kiểm tra điều kiện mà không cần khởi động toàn bộ ứng dụng:
+With Spring Boot, `ApplicationContextRunner` tests conditions without booting the full application:
 
 ~~~java
 import io.micrometer.core.instrument.binder.MeterBinder;
@@ -437,20 +437,20 @@ class QueueMetricsAutoConfigurationTest {
 }
 ~~~
 
-Đây là ví dụ minh họa cho auto-configuration của ứng dụng. Với auto-configuration của Spring Boot, cần đưa đúng configuration class vào runner và cung cấp hoặc loại bỏ bean/property để kiểm tra từng nhánh điều kiện.
+This example demonstrates testing an application auto-configuration. For Spring Boot auto-configurations, pass the exact auto-configuration class into the runner and supply or omit beans/properties to exercise each condition branch.
 
-Nên kiểm tra ít nhất:
+Verify at least:
 
-- Classpath có/không có integration module.
-- Bean nguồn có/không có.
-- Property bật/tắt.
-- Bean tùy chỉnh có làm điều kiện MissingBean không match.
-- Binder thực sự đăng ký meter vào registry.
-- MeterFilter có chặn meter như dự kiến.
+- Presence/absence of integration modules on the classpath.
+- Presence/absence of source beans.
+- Enable/disable properties.
+- Whether custom beans cause `ConditionalOnMissingBean` not to match.
+- Whether the binder actually registers meters into the registry.
+- Whether `MeterFilter` blocks meters as expected.
 
-## 18. Integration test xác nhận built-in metric
+## 18. Integration Tests Confirming Built-in Metrics
 
-Unit test điều kiện không thay thế kiểm thử với ApplicationContext thực tế. Có thể dùng SpringBootTest để xác nhận binder và meter:
+Unit tests on conditions cannot replace tests with a real `ApplicationContext`. Use `@SpringBootTest` to verify binders and meters:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -474,41 +474,41 @@ class BuiltInMetricsIntegrationTest {
 }
 ~~~
 
-Test cụ thể phải dùng dependency và auto-configuration thực tế của dự án. Với HTTP metrics, hãy gửi request trước rồi mới kiểm tra meter. Với datasource/cache/executor metrics, cần tạo đúng bean và thực hiện thao tác tương ứng nếu meter được đăng ký lười.
+Concrete tests must use your project's real dependencies and auto-configuration. For HTTP metrics, send a request before checking the meter. For datasource/cache/executor metrics, ensure the corresponding beans exist and trigger relevant operations if meters register lazily.
 
-Nếu cần xác nhận Prometheus export, dùng PrometheusMeterRegistry hoặc kiểm thử HTTP endpoint /actuator/prometheus. SimpleMeterRegistry chỉ xác minh logic meter trong bộ nhớ, không chứng minh naming convention hay exporter hoạt động.
+To validate Prometheus exports, use `PrometheusMeterRegistry` or test the HTTP endpoint `/actuator/prometheus`. `SimpleMeterRegistry` validates in-memory meter logic only; it does not prove naming conventions or exporters work.
 
-## 19. Quy trình điều tra khi một built-in metric không xuất hiện
+## 19. Troubleshooting Workflow When a Built-in Metric Is Missing
 
-Thực hiện theo thứ tự:
+Execute in order:
 
-1. Xác định tên canonical dự kiến và nhóm instrumentation tương ứng.
-2. Kiểm tra dependency và runtime classpath của ứng dụng.
-3. Xác nhận application type và web/client stack phù hợp.
-4. Kiểm tra bean nguồn như DataSource, CacheManager, Executor hoặc HTTP client.
-5. Bật debug condition report hoặc truy cập Conditions endpoint trong môi trường an toàn.
-6. Tìm positive/negative match của auto-configuration liên quan.
-7. Kiểm tra binder bean có tồn tại và đã được bind vào registry cần xem không.
-8. Kiểm tra MeterFilter và các property enable/deny.
-9. Thực hiện thao tác nghiệp vụ để tạo mẫu nếu instrumentation đăng ký lười.
-10. Tra cứu tên canonical qua /actuator/metrics.
-11. Kiểm tra exposition qua /actuator/prometheus hoặc exporter tương ứng.
-12. Xác minh endpoint exposure, management port/path và security.
+1. Identify the expected canonical name and instrumentation group.
+2. Check dependencies and the application's runtime classpath.
+3. Confirm application type and web/client stack compatibility.
+4. Check source beans such as `DataSource`, `CacheManager`, `Executor`, or HTTP clients.
+5. Enable the debug condition report or inspect the Conditions endpoint in a safe environment.
+6. Look up positive/negative matches for the relevant auto-configuration.
+7. Verify the binder bean exists and was bound to the target registry.
+8. Inspect `MeterFilter` beans and enable/deny properties.
+9. Trigger a business operation to emit samples if instrumentation registers lazily.
+10. Look up the canonical name via `/actuator/metrics`.
+11. Check exposition via `/actuator/prometheus` or the corresponding exporter.
+12. Verify endpoint exposure, management port/path, and security rules.
 
-Thu thập bằng chứng ở từng lớp giúp xác định chính xác nguyên nhân thay vì thêm dependency hoặc bật mọi cấu hình một cách thử-sai.
+Gathering evidence at each layer pinpoints the exact cause instead of blindly adding dependencies or enabling properties by trial and error.
 
-## 20. Checklist trước khi kết luận metrics đã được tạo
+## 20. Checklist Before Concluding Metrics Are Created
 
-- [ ] Dependency integration có trong runtime classpath.
-- [ ] Auto-configuration class phù hợp được import và không bị exclude.
-- [ ] Điều kiện classpath, bean, property và application type đã match.
-- [ ] Binder hoặc instrumentation bean đã được tạo.
-- [ ] Binder đã bind vào đúng MeterRegistry.
-- [ ] Không có MeterFilter hoặc cấu hình enable/deny chặn meter.
-- [ ] Đã thực hiện thao tác cần thiết nếu meter được đăng ký lười.
-- [ ] Meter xuất hiện trong registry.getMeters() hoặc Actuator Metrics.
-- [ ] Tên và tags đúng như kỳ vọng.
-- [ ] Exporter và endpoint đã được cấu hình, expose và truy cập được.
-- [ ] Integration test xác nhận đường export nếu cần kiểm chứng backend.
+- [ ] Integration dependencies are present on the runtime classpath.
+- [ ] Appropriate auto-configuration classes are imported and not excluded.
+- [ ] Classpath, bean, property, and application-type conditions match.
+- [ ] Binder or instrumentation bean is instantiated.
+- [ ] Binder is bound to the right `MeterRegistry`.
+- [ ] No `MeterFilter` or enable/deny property blocks the meter.
+- [ ] Triggering operation executed if meters register lazily.
+- [ ] Meter appears in `registry.getMeters()` or Actuator Metrics.
+- [ ] Name and tags match expectations.
+- [ ] Exporter and endpoint are configured, exposed, and reachable.
+- [ ] Integration tests verify the export path when backend delivery must be validated.
 
-Built-in metrics chỉ xuất hiện khi điều kiện của thư viện hoặc framework được đáp ứng và instrumentation thực sự đăng ký meter vào registry. Condition report giải thích vì sao auto-configuration được bật hoặc bỏ qua; kiểm tra MeterRegistry và endpoint xác nhận kết quả cuối cùng. Khi tách riêng dependency, điều kiện, binder, filter và export, việc chẩn đoán một phép đo bị thiếu sẽ rõ ràng và có thể lặp lại.
+Built-in metrics appear only when library or framework conditions are met and instrumentation actually registers meters into the registry. Condition reports explain why auto-configuration ran or backed off; inspecting `MeterRegistry` and endpoints confirms the final outcome. Separating dependencies, conditions, binders, filters, and export makes diagnosing missing measurements clear and repeatable.

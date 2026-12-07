@@ -1,34 +1,34 @@
-# Đánh đổi độ chính xác, bộ nhớ và số chuỗi công bố
+# Balancing Accuracy, Memory, and Published Time Series Count
 
-Micrometer có thể công bố phân phối của thời lượng hoặc giá trị đo thông qua percentile, histogram và các ngưỡng Service Level Objective (SLO). Mỗi cách cung cấp một góc nhìn khác nhau. Percentile phía ứng dụng thuận tiện khi chỉ cần một số phân vị đã chọn; histogram cho backend dữ liệu theo bucket để tính phân vị và tổng hợp giữa nhiều instance; SLO bucket tập trung vào những ngưỡng vận hành cụ thể.
+Micrometer can publish distributions of durations or measured values via percentiles, histograms, and Service Level Objective (SLO) thresholds. Each approach offers a distinct perspective. Application-side percentiles are convenient when only a few selected quantiles are needed; histograms supply the backend with bucketed data to compute quantiles and aggregate across instances; SLO buckets focus on specific operational thresholds.
 
-Bật càng nhiều thống kê thì chi phí bộ nhớ, lượng dữ liệu xuất và số chuỗi thời gian càng tăng. Thiết kế tốt bắt đầu từ câu hỏi vận hành cần trả lời, sau đó chọn số percentile hoặc bucket cần thiết, giới hạn phạm vi giá trị và giữ tag có cardinality thấp. Không có một cấu hình tối đa phù hợp cho mọi meter.
+Enabling more statistics increases memory footprint, exported data volume, and time series count. Good design starts from the operational question to answer, then picks the required percentiles or buckets, bounds the value range, and keeps tags low-cardinality. No single maximal configuration fits every meter.
 
-## 1. Phân phối và percentile trả lời câu hỏi gì?
+## 1. What questions do distributions and percentiles answer?
 
-Một giá trị trung bình có thể che khuất nhóm request chậm. Ví dụ, phần lớn request hoàn tất trong 100 ms nhưng một nhóm nhỏ mất vài giây. Trung bình có thể vẫn trông chấp nhận được trong khi người dùng gặp độ trễ cao.
+An average value can mask a slow group of requests. For instance, most requests may complete in 100 ms while a small group takes several seconds. The average may still look acceptable while users experience high latency.
 
-Percentile mô tả vị trí của một giá trị trong phân phối. Với p95 bằng 400 ms, khoảng 95% số quan sát trong tập dữ liệu và cửa sổ tính toán có thời lượng không vượt quá mức xấp xỉ 400 ms; khoảng 5% còn lại cao hơn mức đó. Đây không phải là thời lượng trung bình và cũng không có nghĩa mọi request đều hoàn tất trong 400 ms.
+A percentile describes the position of a value in a distribution. With p95 equal to 400 ms, roughly 95% of observations in the dataset and computation window have a duration not exceeding approximately 400 ms; the remaining roughly 5% are higher. This is neither an average duration nor a guarantee that every request completes within 400 ms.
 
-| Thống kê | Câu hỏi trả lời | Hạn chế |
+| Statistic | Question answered | Limitation |
 |---|---|---|
-| Count | Có bao nhiêu lần đo? | Không cho biết thời lượng |
-| Total time | Tổng thời gian tích lũy là bao nhiêu? | Không cho biết phân phối |
-| Mean | Thời lượng trung bình là bao nhiêu? | Có thể che khuất đuôi phân phối |
-| Max | Giá trị lớn nhất trong phạm vi lưu giữ là bao nhiêu? | Nhạy với một quan sát cực đoan và phụ thuộc cửa sổ |
-| p50 | Mốc giữa phân phối nằm ở đâu? | Không mô tả nhóm chậm nhất |
-| p95 / p99 | Đuôi phân phối có chậm đến mức nào? | Cần đủ mẫu và hiểu phạm vi tính toán |
-| Histogram | Có bao nhiêu quan sát nằm trong các khoảng giá trị? | Số bucket ảnh hưởng kích thước dữ liệu |
+| Count | How many measurements occurred? | Does not reveal duration |
+| Total time | What is the cumulative total time? | Does not reveal distribution |
+| Mean | What is the average duration? | Can mask the tail of the distribution |
+| Max | What is the largest value in the retention scope? | Sensitive to a single extreme observation and depends on window |
+| p50 | Where does the middle of the distribution lie? | Does not describe the slowest group |
+| p95 / p99 | How slow is the tail of the distribution? | Requires sufficient samples and understanding of computation scope |
+| Histogram | How many observations fall within value intervals? | Bucket count affects data volume |
 
-Với Timer, đại lượng được phân phối là thời lượng. Với DistributionSummary, đại lượng là giá trị số được ứng dụng ghi nhận, chẳng hạn kích thước payload, số bản ghi trong batch hoặc lượng dữ liệu xử lý. Timer và DistributionSummary có thể hỗ trợ thống kê phân phối, nhưng đơn vị và cách diễn giải khác nhau.
+For `Timer`, the distributed quantity is duration. For `DistributionSummary`, the quantity is a numeric value recorded by the application, such as payload size, batch record count, or processed data volume. Both `Timer` and `DistributionSummary` support distribution statistics, though their units and interpretation differ.
 
-## 2. Hai cách công bố percentile
+## 2. Two ways to publish percentiles
 
-Micrometer hỗ trợ hai cách tiếp cận phổ biến: tính percentile ở phía ứng dụng và công bố histogram để backend tính percentile.
+Micrometer supports two common approaches: computing percentiles on the application side and publishing histograms for the backend to compute percentiles.
 
-### Percentile phía ứng dụng
+### Application-side percentiles
 
-Dùng cấu hình publishPercentiles để yêu cầu meter công bố một số phân vị đã chọn:
+Use `publishPercentiles` to instruct the meter to publish selected quantiles:
 
 ~~~java
 Timer requestTimer = Timer.builder("http.server.requests.duration")
@@ -36,15 +36,15 @@ Timer requestTimer = Timer.builder("http.server.requests.duration")
     .register(meterRegistry);
 ~~~
 
-Registry tính các giá trị phân vị trong phạm vi dữ liệu mà meter giữ và công bố chúng dưới dạng các chuỗi số liệu riêng. Cách này phù hợp khi dashboard chỉ cần một số percentile cố định và không cần tính lại phân vị từ bucket ở backend.
+The registry computes quantile values over the data scope retained by the meter and publishes them as separate metric series. This fits dashboards needing only a few fixed percentiles without recomputing quantiles from buckets on the backend.
 
-Điểm giới hạn quan trọng là percentile tính ở từng meter instance hoặc từng chuỗi tag không thể cộng gộp chính xác để tạo percentile của toàn bộ nhóm. Ví dụ, không thể lấy trung bình p95 của ba instance để suy ra p95 của cả dịch vụ. Muốn có percentile tổng hợp đúng cách, cần dữ liệu histogram có thể tổng hợp ở backend.
+An important limitation is that percentiles computed on individual meter instances or tag series cannot be accurately aggregated to form a percentile for the entire group. For example, you cannot average the p95 of three instances to derive the service-wide p95. Obtaining a properly aggregated percentile requires aggregable histogram data on the backend.
 
-Percentile phía ứng dụng cũng làm tăng số chuỗi được xuất theo số quantile đã chọn. Nếu mỗi meter có nhiều tổ hợp tag, số chuỗi percentile tăng tương ứng.
+Application-side percentiles also increase exported series count based on the number of chosen quantiles. If each meter has many tag combinations, percentile series grow proportionally.
 
-### Histogram bucket phía backend
+### Backend histogram buckets
 
-Dùng publishPercentileHistogram để công bố các bucket phân phối:
+Use `publishPercentileHistogram` to publish distribution buckets:
 
 ~~~java
 Timer requestTimer = Timer.builder("http.server.requests.duration")
@@ -52,7 +52,7 @@ Timer requestTimer = Timer.builder("http.server.requests.duration")
     .register(meterRegistry);
 ~~~
 
-Backend nhận số lượng quan sát tích lũy theo bucket và có thể tính percentile bằng truy vấn của hệ thống đó. Với Prometheus, có thể dùng histogram_quantile trên các bucket rate đã tổng hợp:
+The backend receives cumulative observation counts per bucket and can compute percentiles via its query engine. With Prometheus, `histogram_quantile` can be used over aggregated bucket rates:
 
 ~~~promql
 histogram_quantile(
@@ -63,31 +63,31 @@ histogram_quantile(
 )
 ~~~
 
-Giá trị percentile do histogram trả về là ước lượng dựa trên ranh giới bucket và phép nội suy của backend; nó không khôi phục từng mẫu thô. Bucket càng phù hợp và đủ chi tiết quanh vùng cần quan sát thì ước lượng càng hữu ích, nhưng thêm bucket làm tăng chi phí. Vì vậy, cần chọn độ phân giải dựa trên ngưỡng và vùng phân phối quan trọng.
+Percentile values returned by a histogram are estimates based on bucket boundaries and backend interpolation; they do not reconstruct individual raw samples. The better placed and more detailed the buckets around the region of interest, the more useful the estimate—though more buckets increase cost. Therefore, pick resolution based on key thresholds and distribution regions.
 
-Tên metric ví dụ phụ thuộc NamingConvention và registry đang dùng. Với nhiều instance, việc cộng các bucket theo nhãn bucket boundary trước khi tính quantile cho phép backend tính phân vị trên tổng phân phối. Nếu muốn phân tích theo route hoặc method, giữ các chiều đó trong phép nhóm; chỉ giữ những nhãn thực sự cần thiết.
+The example metric name depends on the `NamingConvention` and registry in use. Across multiple instances, summing buckets by the bucket-boundary label before computing quantiles allows the backend to calculate percentiles over the combined distribution. To slice by route or method, preserve those dimensions in the grouping; retain only the labels genuinely needed.
 
-Histogram phía backend phù hợp khi cần tổng hợp giữa instance, thay đổi percentile trong truy vấn hoặc dùng cùng dữ liệu cho nhiều dashboard. Đổi lại, mỗi bucket tạo thêm dữ liệu và chuỗi thời gian. Không bật histogram cho mọi meter một cách mặc định nếu chưa có nhu cầu.
+Backend histograms suit cases requiring cross-instance aggregation, changing percentiles at query time, or reusing the same data across multiple dashboards. In exchange, each bucket creates additional data and time series. Do not enable histograms on every meter by default without a clear need.
 
-## 3. Percentile và histogram không thể thay thế nhau trong mọi trường hợp
+## 3. Percentiles and histograms are not interchangeable in every case
 
-| Tiêu chí | Percentile phía ứng dụng | Histogram phía backend |
+| Criterion | Application-side percentiles | Backend histograms |
 |---|---|---|
-| Cách cấu hình | Chọn quantile như p50, p95, p99 | Bật percentile histogram hoặc khai báo bucket SLO |
-| Nơi tính percentile | Trong ứng dụng/registry | Trong backend truy vấn |
-| Tổng hợp nhiều instance | Không thể gộp percentile riêng thành percentile chính xác | Có thể tổng hợp bucket trước khi tính |
-| Linh hoạt truy vấn | Chỉ các quantile đã cấu hình được công bố | Có thể tính quantile khác từ bucket có sẵn |
-| Dữ liệu xuất | Một chuỗi cho mỗi quantile và tổ hợp tag | Một chuỗi cho mỗi bucket và tổ hợp tag |
-| Chi phí | Bộ đệm thống kê phía ứng dụng và các chuỗi percentile | Bộ nhớ/cấu trúc histogram và nhiều chuỗi bucket |
-| Khi phù hợp | Dashboard cố định, một meter instance hoặc không cần gộp percentile | Dịch vụ nhiều instance, truy vấn linh hoạt, SLO và phân tích phân phối tổng |
+| Configuration method | Select quantiles such as p50, p95, p99 | Enable percentile histogram or declare SLO buckets |
+| Where percentiles are computed | Inside the application/registry | In the backend query engine |
+| Multi-instance aggregation | Cannot merge individual percentiles into an accurate percentile | Buckets can be aggregated prior to computation |
+| Query flexibility | Only preconfigured quantiles are published | Different quantiles can be computed from available buckets |
+| Exported data | One series per quantile and tag combination | One series per bucket and tag combination |
+| Cost | Application-side statistical buffers and percentile series | Histogram memory/structure and many bucket series |
+| Best suited for | Fixed dashboards, single meter instance, or no cross-instance percentile aggregation | Multi-instance services, flexible querying, SLOs, and overall distribution analysis |
 
-Có thể bật cả hai nếu có lý do rõ ràng, nhưng làm vậy sẽ cộng thêm chi phí của cả hai cách. Hãy tránh bật đồng thời chỉ vì muốn “có đủ dữ liệu”. Mỗi cấu hình cần gắn với một truy vấn, cảnh báo hoặc quyết định vận hành cụ thể.
+Both can be enabled if there is a clear reason, though doing so adds the cost of both approaches together. Avoid enabling both simultaneously merely to "have plenty of data." Each setting should correspond to a specific query, alert, or operational decision.
 
-## 4. SLO bucket là ngưỡng cần kiểm tra
+## 4. SLO buckets are thresholds to check
 
-Percentile trả lời một câu hỏi theo thứ hạng trong phân phối. SLO bucket đếm số quan sát nằm dưới các ngưỡng đã định trước. Ví dụ, đội vận hành có thể quan tâm có bao nhiêu request hoàn tất trong 100 ms, 300 ms hoặc 1 giây.
+Percentiles answer a rank-based question within a distribution. SLO buckets count observations falling below predefined thresholds. For example, operations may care how many requests finish within 100 ms, 300 ms, or 1 second.
 
-Với Timer, có thể cấu hình các ngưỡng bằng Duration:
+For `Timer`, thresholds can be configured using `Duration`:
 
 ~~~java
 Timer.builder("checkout.duration")
@@ -99,7 +99,7 @@ Timer.builder("checkout.duration")
     .register(meterRegistry);
 ~~~
 
-Với DistributionSummary, các ngưỡng là giá trị số theo đơn vị nghiệp vụ của meter:
+For `DistributionSummary`, thresholds are numeric values in the meter's business unit:
 
 ~~~java
 DistributionSummary.builder("import.batch.records")
@@ -107,17 +107,17 @@ DistributionSummary.builder("import.batch.records")
     .register(meterRegistry);
 ~~~
 
-Các SLO boundary giúp backend biết số quan sát nằm trong hoặc dưới từng ngưỡng. Ví dụ, nếu có 10.000 request và bucket 300 ms chứa 9.700 quan sát, có thể suy ra khoảng 97% request không vượt quá ngưỡng đó trong tập dữ liệu được đo.
+SLO boundaries let the backend know how many observations lie at or below each threshold. For instance, if there are 10,000 requests and the 300 ms bucket holds 9,700 observations, roughly 97% of requests did not exceed that threshold in the measured dataset.
 
-Khi backend nhận đúng bucket SLO tại ngưỡng 300 ms, số quan sát trong bucket đó là số đo trực tiếp cho điều kiện không vượt quá 300 ms. Đây khác với percentile được ước lượng giữa hai bucket; độ chính xác của phép kiểm tra ngưỡng phụ thuộc việc boundary cần thiết đã được xuất hay chưa.
+When the backend receives an exact SLO bucket at the 300 ms boundary, the observation count in that bucket is a direct measurement of the condition "not exceeding 300 ms." This differs from a percentile interpolated between two buckets; the accuracy of the threshold check depends on whether the required boundary was exported.
 
-SLO bucket không tự định nghĩa chính sách SLO hoàn chỉnh. Đội vận hành vẫn cần xác định cửa sổ đánh giá, điều kiện loại trừ, mẫu số, mục tiêu tỷ lệ và cách xử lý thiếu dữ liệu. Bucket chỉ cung cấp dữ liệu để truy vấn những điều kiện đó.
+SLO buckets do not define a complete SLO policy on their own. Operations still need to define the evaluation window, exclusion rules, denominator, target ratio, and missing-data handling. Buckets simply supply the data to query those conditions.
 
-Cũng cần phân biệt SLO bucket với percentile. Một ngưỡng 300 ms trả lời có bao nhiêu request nằm trong giới hạn; p95 trả lời giá trị tại vị trí 95% của phân phối. Hai thông tin bổ sung cho nhau.
+Also distinguish SLO buckets from percentiles. A 300 ms threshold answers how many requests fell within the limit; p95 answers the value at the 95th percentile position of the distribution. The two pieces of information complement each other.
 
-## 5. Giới hạn phạm vi giá trị kỳ vọng
+## 5. Bounding the expected value range
 
-Histogram cần biết khoảng giá trị đáng quan tâm. Với Timer, có thể giới hạn khoảng thời lượng kỳ vọng bằng minimumExpectedValue và maximumExpectedValue. Với DistributionSummary, các giá trị này nằm trong đơn vị của đại lượng được đo.
+A histogram needs to know the value range of interest. For `Timer`, the expected duration span can be bounded with `minimumExpectedValue` and `maximumExpectedValue`. For `DistributionSummary`, these values are in the unit of the measured quantity.
 
 ~~~java
 Timer.builder("database.query.duration")
@@ -127,7 +127,7 @@ Timer.builder("database.query.duration")
     .register(meterRegistry);
 ~~~
 
-Ví dụ với DistributionSummary:
+Example with `DistributionSummary`:
 
 ~~~java
 DistributionSummary.builder("message.payload.bytes")
@@ -137,19 +137,19 @@ DistributionSummary.builder("message.payload.bytes")
     .register(meterRegistry);
 ~~~
 
-Khoảng kỳ vọng nên dựa trên dữ liệu thực tế và mục tiêu phân tích. Nếu đặt giới hạn quá rộng, histogram có thể cần nhiều bucket hơn và tạo thêm dữ liệu. Nếu đặt giới hạn quá hẹp, độ chi tiết ở vùng quan trọng hoặc cách biểu diễn các giá trị ngoài khoảng có thể không đáp ứng mục tiêu. Hành vi chi tiết với giá trị ngoài khoảng và tập bucket được tạo phụ thuộc implementation, registry và phiên bản; hãy kiểm chứng dữ liệu xuất thực tế thay vì giả định mọi backend xử lý giống nhau.
+The expected range should be grounded in real data and analytical goals. Setting bounds too wide may require more buckets and produce extra data. Setting bounds too narrow may leave key regions or out-of-range values without the intended representation. Exact behavior for out-of-range values and generated bucket sets depends on implementation, registry, and version; verify actual exported data rather than assuming every backend behaves identically.
 
-Không đặt maximumExpectedValue chỉ dựa trên một request bình thường nếu hệ thống có thể gặp batch hoặc payload lớn hợp lệ. Hãy xem xét cả trường hợp hiếm nhưng hợp lệ, giới hạn nghiệp vụ và những giá trị cần cảnh báo.
+Do not set `maximumExpectedValue` based solely on a typical request if the system can encounter legitimate large batches or payloads. Account for rare-but-valid cases, business limits, and values that should trigger alerts.
 
-## 6. Bộ đệm theo thời gian và độ ổn định thống kê
+## 6. Time-window buffers and statistical stability
 
-Một số thống kê phân phối, đặc biệt percentile và max, có phạm vi lưu giữ theo cửa sổ thời gian thay vì là lịch sử vô hạn. Micrometer cung cấp cấu hình expiry và bufferLength cho các thống kê dạng time-window.
+Some distribution statistics, notably percentiles and `max`, have time-windowed retention rather than infinite history. Micrometer provides `expiry` and `bufferLength` settings for time-windowed statistics.
 
-- **expiry** xác định thời gian của mỗi cửa sổ con.
-- **bufferLength** xác định số cửa sổ được giữ.
-- Cửa sổ lưu giữ tổng thể phụ thuộc tích của expiry và bufferLength.
+- **expiry** sets the duration of each sub-window.
+- **bufferLength** sets how many sub-windows are retained.
+- Overall retention window depends on the product of `expiry` and `bufferLength`.
 
-Ví dụ, nếu expiry là một phút và bufferLength là ba, phạm vi lưu giữ xấp xỉ ba phút. Cấu hình mặc định phụ thuộc loại registry và step của nó; cần xem xét cách registry xuất dữ liệu trước khi thay đổi.
+For example, if `expiry` is one minute and `bufferLength` is three, the retention scope is roughly three minutes. Default settings depend on the registry type and its step; inspect how the registry exports data before changing them.
 
 ~~~java
 Timer.builder("worker.execution.duration")
@@ -159,60 +159,60 @@ Timer.builder("worker.execution.duration")
     .register(meterRegistry);
 ~~~
 
-Cửa sổ ngắn phản ứng nhanh với thay đổi nhưng thống kê có thể biến động mạnh khi số mẫu ít. Cửa sổ dài ổn định hơn nhưng phản ứng chậm với tình trạng mới. Khi điều chỉnh expiry hoặc bufferLength, cần cân bằng nhu cầu phản ánh tình trạng gần đây với chi phí bộ nhớ và độ ổn định của số liệu.
+Short windows react quickly to changes, though statistics can fluctuate sharply when sample counts are low. Long windows are steadier, though slow to reflect new conditions. When tuning `expiry` or `bufferLength`, balance responsiveness to recent state against memory cost and metric stability.
 
-Không nhầm cửa sổ thống kê phía ứng dụng với khoảng thời gian truy vấn ở backend. Ví dụ, Prometheus có thể truy vấn rate trong năm phút trong khi percentile phía ứng dụng giữ dữ liệu theo cửa sổ riêng. Hai kết quả có thể không đại diện cùng một tập quan sát.
+Do not confuse the application-side statistics window with backend query ranges. For example, Prometheus might query `rate` over five minutes while application-side percentiles retain data over their own window. The two results may not represent the exact same set of observations.
 
-## 7. Chi phí bộ nhớ và số chuỗi thời gian
+## 7. Memory cost and time series count
 
-Bật thống kê phân phối tạo thêm trạng thái ở phía ứng dụng và dữ liệu ở phía backend. Có hai loại chi phí cần xem riêng:
+Enabling distribution statistics adds application-side state and backend-side data. Two distinct costs must be evaluated separately:
 
-1. **Bộ nhớ trong ứng dụng**: histogram, bộ đệm percentile, cửa sổ thời gian và trạng thái của từng meter ID.
-2. **Số chuỗi ở backend**: mỗi tổ hợp tên meter, tag và bucket hoặc percentile có thể trở thành một chuỗi riêng.
+1. **In-application memory**: histograms, percentile buffers, time windows, and per-meter-ID state.
+2. **Backend series count**: each combination of meter name, tags, and bucket or percentile can become a separate series.
 
-Số chuỗi có thể tăng nhanh khi nhân các chiều:
+Series counts can grow rapidly when dimensions multiply:
 
-- Nhiều meter name.
-- Nhiều tổ hợp tag.
-- Nhiều percentile hoặc bucket.
-- Nhiều instance hoặc target.
-- Nhiều môi trường hoặc cluster.
+- Many meter names.
+- Many tag combinations.
+- Many percentiles or buckets.
+- Many instances or targets.
+- Many environments or clusters.
 
-Ví dụ, một meter có 4 giá trị route, 3 giá trị method, 2 giá trị status class và 20 bucket. Số tổ hợp tối đa trước khi tính các chiều target/instance là 4 × 3 × 2 × 20 = 480 chuỗi bucket. Nếu có 10 instance, backend có thể nhận khoảng 4.800 chuỗi. Con số thực tế phụ thuộc các tổ hợp xuất hiện và cách backend lưu histogram, nhưng phép nhân này giúp thấy vì sao tag và bucket cần được kiểm soát cùng nhau.
+For example, a meter has 4 route values, 3 method values, 2 status classes, and 20 buckets. The maximum combinations before target/instance dimensions is 4 × 3 × 2 × 20 = 480 bucket series. Across 10 instances, the backend may receive roughly 4,800 series. Actual numbers depend on active combinations and how the backend stores histograms, yet this multiplication shows why tags and buckets must be controlled together.
 
-Với percentile phía ứng dụng, nếu có 3 quantile thay vì 20 bucket, riêng phần percentile có thể tạo khoảng 3 chuỗi cho mỗi tổ hợp tag. Tuy nhiên, meter vẫn có thể xuất count, total time, max và các chuỗi cơ sở khác tùy registry. Vì vậy, không so sánh số chuỗi chỉ bằng số percentile hoặc bucket.
+With application-side percentiles, having 3 quantiles instead of 20 buckets may generate around 3 series per tag combination for the quantiles alone. However, the meter may still export `count`, total time, `max`, and other base series depending on the registry. Therefore, do not compare series counts solely by the number of percentiles vs. buckets.
 
-## 8. Cardinality của tag và thống kê phân phối
+## 8. Tag cardinality and distribution statistics
 
-Tag có cardinality cao làm tăng số meter ID trước khi histogram hoặc percentile nhân thêm chuỗi. Không dùng các giá trị như request ID, user ID, order ID, session ID hoặc URL chứa định danh làm tag cho Timer và DistributionSummary.
+High-cardinality tags multiply meter IDs before histograms or percentiles add further series. Never use values such as request ID, user ID, order ID, session ID, or URLs containing identifiers as tags on `Timer` and `DistributionSummary`.
 
-Nên dùng giá trị hữu hạn:
+Use bounded values instead:
 
-| Tag | Giá trị phù hợp | Giá trị cần tránh |
+| Tag | Appropriate values | Values to avoid |
 |---|---|---|
-| method | GET, POST, PUT, DELETE | Tên method tùy ý từ đầu vào |
-| route | /orders/{id}, /payments | URL đầy đủ chứa ID |
-| result | success, failure, rejected | Nội dung exception tự do |
-| region | ap-southeast, eu-west | Địa chỉ IP hoặc tọa độ riêng lẻ |
-| payload.type | json, xml, binary | Tên file hoặc object ID |
+| method | GET, POST, PUT, DELETE | Arbitrary method names from raw input |
+| route | /orders/{id}, /payments | Full URLs containing IDs |
+| result | success, failure, rejected | Free-form exception messages |
+| region | ap-southeast, eu-west | Individual IP addresses or coordinates |
+| payload.type | json, xml, binary | File names or object IDs |
 
-Không chỉ cardinality của từng tag mới quan trọng. Tổ hợp nhiều tag nhỏ vẫn có thể tạo ra rất nhiều meter ID. Trước khi bật histogram, hãy ước lượng số tổ hợp tag đồng thời với số bucket và số instance.
+Individual tag cardinality is not all that matters. Combining several small tags can still generate huge numbers of meter IDs. Before enabling histograms, estimate concurrent tag combinations alongside bucket counts and instance counts.
 
-## 9. Chọn cấu hình theo câu hỏi vận hành
+## 9. Selecting configurations by operational question
 
-Không nên bật tất cả thống kê cho mọi meter. Có thể bắt đầu bằng các lựa chọn sau:
+Do not enable every statistic for every meter. Start with these choices:
 
-| Nhu cầu | Cấu hình gợi ý | Lý do |
+| Need | Recommended configuration | Reason |
 |---|---|---|
-| Chỉ cần count và total time | Timer mặc định | Chi phí thấp hơn, đủ cho lưu lượng và tổng thời gian |
-| Dashboard cần p50 và p95 cố định của một instance | publishPercentiles(0.50, 0.95) | Công bố trực tiếp quantile cần xem |
-| Cần p95 tổng hợp trên nhiều instance | publishPercentileHistogram() | Backend tổng hợp bucket rồi tính quantile |
-| Cần kiểm tra tỷ lệ request dưới 300 ms | serviceLevelObjectives(...) | Bucket bám sát ngưỡng SLO |
-| Phân phối kích thước payload | DistributionSummary với histogram hoặc SLO | Đo giá trị số không phải thời gian |
-| Chỉ cần một số ngưỡng cụ thể | SLO bucket, không nhất thiết bật toàn histogram | Giảm dữ liệu không cần thiết |
-| Cần điều tra vùng đuôi hiếm | Histogram với phạm vi và bucket phù hợp | Có thể truy vấn nhiều quantile và ngưỡng |
+| Only count and total time needed | Default `Timer` | Lower cost, sufficient for throughput and total duration |
+| Dashboard needs fixed p50 and p95 for one instance | `publishPercentiles(0.50, 0.95)` | Directly publishes desired quantiles |
+| Need aggregated p95 across multiple instances | `publishPercentileHistogram()` | Backend aggregates buckets then computes quantiles |
+| Need to check ratio of requests under 300 ms | `serviceLevelObjectives(...)` | Buckets align directly with SLO thresholds |
+| Payload size distribution | `DistributionSummary` with histogram or SLO | Measures non-time numeric values |
+| Need only a few specific thresholds | SLO buckets, without necessarily enabling full histogram | Reduces unnecessary data |
+| Need to investigate rare tail behavior | Histogram with appropriate range and buckets | Allows querying multiple quantiles and thresholds |
 
-Ví dụ cấu hình Timer kết hợp histogram và SLO:
+Example Timer configuration combining histograms and SLOs:
 
 ~~~java
 Timer.builder("checkout.duration")
@@ -227,11 +227,11 @@ Timer.builder("checkout.duration")
     .register(meterRegistry);
 ~~~
 
-Chỉ bật cả histogram và SLO khi có nhu cầu rõ ràng. Một số registry có thể kết hợp SLO boundary với bucket histogram, làm số bucket xuất tăng. Kiểm tra cấu hình hiệu lực và output của backend để biết chính xác số chuỗi.
+Enable both histograms and SLOs only when clearly justified. Some registries merge SLO boundaries with histogram buckets, increasing exported bucket counts. Inspect effective configuration and backend output for exact series counts.
 
-## 10. Ví dụ truy vấn histogram và SLO trên Prometheus
+## 10. Example histogram and SLO queries in Prometheus
 
-Với Timer được xuất dưới dạng histogram Prometheus, có thể tính p95 trên tất cả instance bằng cách tổng hợp bucket trước:
+For a Timer exported as a Prometheus histogram, p95 across all instances can be computed by aggregating buckets first:
 
 ~~~promql
 histogram_quantile(
@@ -242,7 +242,7 @@ histogram_quantile(
 )
 ~~~
 
-Nếu muốn p95 theo route, giữ route trong phép nhóm:
+To get p95 by route, keep `route` in the grouping:
 
 ~~~promql
 histogram_quantile(
@@ -253,7 +253,7 @@ histogram_quantile(
 )
 ~~~
 
-Để tính tỷ lệ request không vượt quá 300 ms, dùng bucket tương ứng với ngưỡng 0,3 giây và tổng số request:
+To calculate the ratio of requests taking no more than 300 ms, use the bucket matching the 0.3-second threshold and total request count:
 
 ~~~promql
 sum(rate(checkout_duration_seconds_bucket{le="0.3"}[5m]))
@@ -261,53 +261,52 @@ sum(rate(checkout_duration_seconds_bucket{le="0.3"}[5m]))
 sum(rate(checkout_duration_seconds_count[5m]))
 ~~~
 
-Tên metric, đơn vị và nhãn bucket phải khớp dữ liệu thực tế được registry xuất. Nếu base time unit là giây thì ngưỡng 300 ms tương ứng 0,3 giây. Không sao chép truy vấn mà chưa xác minh tên metric và đơn vị ở backend.
+Metric names, units, and bucket labels must match what the registry actually exports. If the base time unit is seconds, a 300 ms threshold corresponds to 0.3 seconds. Do not copy queries without verifying actual metric names and units on the backend.
 
-Histogram bucket của Prometheus thường là bucket tích lũy: bucket có giới hạn lớn hơn bao gồm các quan sát thuộc bucket nhỏ hơn. Khi tổng hợp, cần giữ nhãn **le** để không trộn các ranh giới. Nếu xóa nhãn này trước khi tính histogram_quantile, backend không còn thông tin bucket để ước lượng phân vị.
+Prometheus histogram buckets are typically cumulative: a bucket with a larger upper bound includes observations belonging to smaller buckets. When aggregating, preserve the **le** label so boundaries are not mixed together. Dropping this label before calling `histogram_quantile` leaves the backend without bucket structure to estimate quantiles.
 
-## 11. Kiểm chứng cấu hình và dữ liệu thực tế
+## 11. Verifying configuration and actual data
 
-Cấu hình builder chỉ thể hiện ý định. Kết quả công bố cuối cùng còn phụ thuộc registry, backend, NamingConvention, phiên bản Micrometer và các MeterFilter được áp dụng.
+Builder configuration expresses intent. Final published output also depends on registry, backend, `NamingConvention`, Micrometer version, and applied `MeterFilter`s.
 
-Khi kiểm chứng, hãy:
+When verifying, do the following:
 
-1. Đăng ký meter với cấu hình mong muốn trong một registry đại diện cho môi trường sử dụng.
-2. Ghi các giá trị mẫu ở gần minimum, các ngưỡng SLO, vùng giữa và gần maximum.
-3. Kiểm tra count và total time hoặc total amount vẫn đúng.
-4. Xem các percentile được công bố có đúng quantile đã chọn không.
-5. Xem histogram bucket và SLO boundary thực tế ở endpoint/exporter.
-6. Đếm số chuỗi sinh ra cho một tổ hợp tag và nhân với số instance dự kiến.
-7. Kiểm tra truy vấn percentile sau khi tổng hợp nhiều instance.
-8. Thử một meter có tag cardinality lớn trong môi trường kiểm thử để xác nhận giới hạn và cảnh báo, không dùng dữ liệu nhạy cảm thật.
+1. Register the meter with the desired configuration in a registry representative of the target environment.
+2. Record sample values near the minimum, at SLO thresholds, in the middle region, and near the maximum.
+3. Verify `count` and total time or total amount remain accurate.
+4. Check whether published percentiles match the selected quantiles.
+5. Inspect actual histogram buckets and SLO boundaries at the endpoint/exporter.
+6. Count series generated for one tag combination and multiply by expected instance count.
+7. Test percentile queries after aggregating across multiple instances.
+8. Test a meter with higher tag cardinality in a staging environment to confirm limits and alerts, without using sensitive real data.
 
-Có thể dùng SimpleMeterRegistry để kiểm tra cấu hình meter và các phép đo cơ bản trong bộ nhớ, nhưng không nên xem nó là bằng chứng đầy đủ về số bucket hoặc cách xuất của một registry cụ thể. Kiểm thử tích hợp với backend đích là cần thiết khi quyết định phụ thuộc vào cấu trúc histogram được xuất.
+`SimpleMeterRegistry` can be used to verify meter configuration and basic in-memory measurements, but it should not be treated as sufficient proof of bucket counts or export behavior of a concrete registry. Integration testing against the target backend is required when decisions depend on exported histogram structure.
 
-## 12. Những lỗi thường gặp
+## 12. Common mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Lấy trung bình p95 từ nhiều instance | Percentile tổng hợp sai | Tổng hợp histogram bucket rồi tính quantile |
-| Bật histogram cho mọi meter | Tăng bộ nhớ và số chuỗi không cần thiết | Chỉ bật nơi có truy vấn hoặc SLO cần thiết |
-| Chọn quá nhiều percentile | Tạo thêm chuỗi và trạng thái trong ứng dụng | Chỉ giữ quantile cần theo dõi |
-| Đặt expected range quá rộng | Có thể tăng số bucket và chi phí | Chọn khoảng dựa trên dữ liệu và giới hạn nghiệp vụ |
-| Đặt expected range quá hẹp | Mất độ chi tiết ở vùng giá trị quan trọng | Kiểm tra cả giá trị cực đoan hợp lệ |
-| Dùng tag có ID riêng | Nhân cardinality với từng bucket/quantile | Dùng tag hữu hạn và trace cho chi tiết từng request |
-| Nhầm SLO bucket với percentile | Đọc sai ý nghĩa dữ liệu | Phân biệt ngưỡng giá trị với thứ hạng phân phối |
-| Truy vấn sai đơn vị | Kết quả ngưỡng và percentile sai | Đối chiếu base unit và tên metric xuất |
-| So sánh các cửa sổ khác nhau | Kết luận không nhất quán | Ghi rõ phạm vi thời gian của thống kê và truy vấn |
+| Averaging p95 across instances | Wrong aggregated percentile | Aggregate histogram buckets, then compute quantile |
+| Enabling histograms on every meter | Unnecessary memory and series growth | Enable only where queries or SLOs require them |
+| Selecting too many percentiles | Creates extra series and in-app state | Keep only quantiles actively monitored |
+| Setting expected range too wide | Can increase bucket count and cost | Pick range based on data and business limits |
+| Setting expected range too narrow | Loses detail in key value regions | Account for valid extreme values as well |
+| Using tags with unique IDs | Multiplies cardinality by every bucket/quantile | Use bounded tags and traces for per-request details |
+| Confusing SLO buckets with percentiles | Misreads data meaning | Distinguish value thresholds from distribution ranks |
+| Querying with the wrong unit | Wrong threshold and percentile results | Cross-check base unit and exported metric name |
+| Comparing different windows | Inconsistent conclusions | Explicitly document statistical and query time scopes |
 
-## 13. Checklist thiết kế
+## 13. Design checklist
 
-- [ ] Đã xác định câu hỏi cần trả lời: percentile, histogram hay ngưỡng SLO.
-- [ ] Chỉ bật percentile phía ứng dụng cho những quantile thực sự cần công bố.
-- [ ] Dùng histogram khi cần tổng hợp phân phối giữa nhiều instance hoặc truy vấn linh hoạt.
-- [ ] Chọn SLO boundary từ mục tiêu vận hành cụ thể.
-- [ ] Đặt minimumExpectedValue và maximumExpectedValue theo phạm vi dữ liệu hợp lệ.
-- [ ] Chọn expiry và bufferLength phù hợp với cửa sổ quan sát.
-- [ ] Ước lượng số bucket hoặc quantile nhân với tổ hợp tag và instance.
-- [ ] Giữ tag có cardinality thấp.
-- [ ] Xác minh đơn vị và tên metric thực tế ở backend.
-- [ ] Kiểm thử số liệu và số chuỗi với registry/backend đích trước khi mở rộng cấu hình.
+- [ ] Identified the question to answer: percentiles, histograms, or SLO thresholds.
+- [ ] Enabled application-side percentiles only for quantiles actually needing publication.
+- [ ] Used histograms when cross-instance aggregation or flexible querying is required.
+- [ ] Chosen SLO boundaries from concrete operational goals.
+- [ ] Set `minimumExpectedValue` and `maximumExpectedValue` to match valid data spans.
+- [ ] Chosen `expiry` and `bufferLength` suited to the observation window.
+- [ ] Estimated bucket or quantile count multiplied by tag combinations and instances.
+- [ ] Kept tags low-cardinality.
+- [ ] Verified actual units and metric names on the backend.
+- [ ] Tested metrics and series counts against the target registry/backend before rolling out broadly.
 
-Phân phối và percentile giúp nhìn thấy vùng chậm mà trung bình không thể hiện. Percentile phía ứng dụng đơn giản khi cần một số quantile cố định; histogram linh hoạt và có thể tổng hợp giữa các instance; SLO bucket đo trực tiếp những ngưỡng vận hành đã chọn. Mỗi thống kê đều tiêu tốn bộ nhớ hoặc số chuỗi, vì vậy hãy bắt đầu từ câu hỏi cần trả lời, giới hạn tag và bucket, rồi kiểm chứng dữ liệu thực tế trước khi áp dụng rộng rãi.
-
+Distributions and percentiles surface slow regions that averages conceal. Application-side percentiles are straightforward when a few fixed quantiles suffice; histograms are flexible and aggregable across instances; SLO buckets directly measure chosen operational thresholds. Every statistic consumes memory or time series, so start from the question to answer, constrain tags and buckets, and verify real output before broad adoption.

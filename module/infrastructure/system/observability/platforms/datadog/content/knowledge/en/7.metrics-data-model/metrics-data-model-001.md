@@ -1,14 +1,14 @@
-# Metric name, điểm dữ liệu, timestamp, tags và chuỗi thời gian
+# Metric name, data points, timestamps, tags, and time series
 
-Một biểu đồ metrics không chỉ là danh sách các con số. Mỗi giá trị cần có đại lượng, thời gian và ngữ cảnh để biết nó mô tả điều gì. Trong Datadog, tên metric giúp nhận diện đại lượng; timestamp đặt dữ liệu trên trục thời gian; tags và thông tin nguồn phân biệt những chuỗi thuộc các phạm vi khác nhau.
+A metrics graph is not just a list of numbers. Every value needs a quantity, a time, and a context to know what it describes. In Datadog, the metric name identifies the quantity; the timestamp places the data on the time axis; tags and source information distinguish series belonging to different scopes.
 
-Hiểu mô hình này giúp viết truy vấn đúng, giải thích vì sao một metric có nhiều đường, nhận ra dữ liệu thiếu và kiểm soát cardinality. Đây cũng là nền tảng để xây dashboard hoặc monitor có ý nghĩa vận hành.
+Understanding this model helps you write accurate queries, explain why a metric has multiple lines, recognize missing data, and control cardinality. It is also the foundation for building operationally meaningful dashboards and monitors.
 
-Bài học dùng metric `shop.queue.depth`, biểu diễn số công việc đang chờ trong hàng đợi, làm ví dụ. Các số và nguồn đều là minh họa.
+This lesson uses the `shop.queue.depth` metric, representing the number of jobs waiting in a queue, as an example. All numbers and sources are illustrative.
 
-## 1. Năm thành phần của một phép đo
+## 1. Five components of a measurement
 
-Có thể mô tả một phép đo như sau:
+A measurement can be described as follows:
 
 ```text
 Metric name: shop.queue.depth
@@ -20,44 +20,44 @@ Tags:
   service:checkout-api
   region:ap-southeast-1
   queue:payment
-Meaning: số công việc đang chờ tại thời điểm nguồn đo
+Meaning: number of jobs waiting at the time the source measured
 Unit: job
 Type: gauge
 ```
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| Metric name | Nhận diện đại lượng cần quan sát |
-| Value | Giá trị số của phép đo hoặc phép tổng hợp nguồn |
-| Timestamp | Đặt giá trị vào thời gian |
-| Tags | Mô tả các chiều phân loại của dữ liệu |
-| Source/context | Giúp phân biệt tài nguyên hoặc nguồn phát trong mô hình thu thập |
+| Metric name | Identifies the quantity to observe |
+| Value | Numeric value of the measurement or source aggregation |
+| Timestamp | Places the value in time |
+| Tags | Describes the classification dimensions of the data |
+| Source/context | Helps distinguish the resource or emission source in the collection model |
 
-Kiểu metric và đơn vị giúp diễn giải giá trị. Số `7` có nghĩa khác nhau nếu là 7 job đang chờ, 7 request trong một khoảng hay 7 mili giây.
+The metric type and unit help interpret the value. The number `7` has different meanings if it is 7 waiting jobs, 7 requests in an interval, or 7 milliseconds.
 
-Không phải mọi loại metric đều được lưu và xử lý như một scalar đơn giản. Dữ liệu phân bố có thể giữ thông tin tổng hợp của nhiều quan sát theo cơ chế riêng. Mô hình điểm và chuỗi trong bài trước hết giúp hiểu các metric scalar thông dụng, sau đó cần kết hợp với kiểu dữ liệu cụ thể.
+Not all metric types are stored and processed as a simple scalar. Distribution data can retain aggregated information of multiple observations via its own mechanism. The point-and-series model in this lesson primarily helps understand common scalar metrics, and then needs to be combined with the specific data type.
 
-## 2. Metric name: tên của đại lượng
+## 2. Metric name: the name of the quantity
 
-### 2.1. Một tên cần có nghĩa ổn định
+### 2.1. A name needs a stable meaning
 
-`shop.queue.depth` trả lời “đang đo đại lượng nào”, không trả lời toàn bộ “đo ở đâu”. Phần môi trường, service, region và queue có thể nằm trong tags.
+`shop.queue.depth` answers "which quantity is being measured", not the entire "where is it measured". Environment, service, region, and queue can reside in tags.
 
-Hợp đồng tên metric cần mô tả:
+A metric name contract should describe:
 
 ```text
-Tên: shop.queue.depth
-Ý nghĩa: số công việc đang chờ
-Loại: gauge
-Đơn vị: job
-Phạm vi nguồn: một hàng đợi theo thiết kế thu thập
+Name: shop.queue.depth
+Meaning: number of jobs waiting
+Type: gauge
+Unit: job
+Source scope: one queue per collection design
 ```
 
-Nếu một lần gửi là số công việc đang chờ, lần khác là số công việc đã xử lý từ lúc khởi động, cùng tên đó sẽ chứa hai ý nghĩa không tương thích.
+If one submission is the number of waiting jobs and another is the number of jobs processed since startup, the same name will contain two incompatible meanings.
 
-### 2.2. Tách danh tính đại lượng khỏi giá trị biến động
+### 2.2. Separate quantity identity from fluctuating values
 
-Một cách tổ chức có cấu trúc:
+A structured way to organize names:
 
 ```text
 shop.queue.depth
@@ -65,31 +65,31 @@ shop.queue.oldest_job_age
 shop.checkout.requests
 ```
 
-Có thể dùng quy ước tên bằng chữ, số, dấu chấm và gạch dưới phù hợp với đường thu thập. Cần kiểm tra quy tắc tên và chuẩn hóa thực tế được Datadog hỗ trợ.
+You can use a naming convention with letters, numbers, dots, and underscores suitable for the collection pipeline. Check the actual naming rules and normalization supported by Datadog.
 
-Không nối mỗi request ID, customer ID hoặc timestamp vào tên metric. Những giá trị riêng lẻ sẽ tạo nhiều tên không có lợi cho truy vấn tổng hợp và làm số lượng metric khó quản lý.
+Do not append each request ID, customer ID, or timestamp to the metric name. Individual values will create many names that are unhelpful for aggregated queries and make the number of metrics hard to manage.
 
-### 2.3. Tên giống nhau chưa chứng minh cùng đơn vị
+### 2.3. Identical names do not prove identical units
 
-Hai nguồn cùng phát `shop.request.duration` nhưng một nguồn gửi giây, nguồn kia gửi mili giây sẽ tạo dữ liệu khó diễn giải. Nếu các nguồn cùng một ngữ cảnh, vấn đề còn khó thấy hơn vì các giá trị có thể nằm trên cùng chuỗi.
+Two sources both emitting `shop.request.duration`, where one sends seconds and the other sends milliseconds, will produce data that is difficult to interpret. If the sources share the same context, the issue is even harder to notice because the values may sit on the same series.
 
-Thống nhất đơn vị tại hợp đồng nguồn. Thay nhãn hiển thị đơn vị không tự chuyển đổi các số đã được gửi.
+Standardize units in the source contract. Changing the unit display label does not automatically convert numbers that have already been sent.
 
-### 2.4. Đổi tên tạo ra danh tính mới
+### 2.4. Renaming creates a new identity
 
-Nếu chuyển từ `shop.queue.depth` sang `shop.queue.pending_jobs`, các truy vấn và monitor theo tên cũ không tự hiểu đây là cùng đại lượng.
+If you switch from `shop.queue.depth` to `shop.queue.pending_jobs`, queries and monitors using the old name will not automatically recognize this as the same quantity.
 
-Khi đổi tên, cần kế hoạch chuyển cấu hình và cách đọc lịch sử. Không mặc định dữ liệu cũ sẽ được đổi tên hồi tố chỉ vì ứng dụng đã phát tên mới.
+When renaming, you need a plan for migrating configurations and reading history. Do not assume historical data will be retroactively renamed just because the application started emitting the new name.
 
-## 3. Điểm dữ liệu: giá trị gắn với thời gian
+## 3. Data points: values tied to time
 
-Với một metric scalar, có thể hình dung điểm dữ liệu là:
+For a scalar metric, a data point can be thought of as:
 
 ```text
 (timestamp, value)
 ```
 
-Ví dụ:
+For example:
 
 ```text
 (03:00:00Z, 7)
@@ -97,83 +97,83 @@ Ví dụ:
 (03:00:20Z, 9)
 ```
 
-Ba điểm này thuộc cùng một chuỗi nếu tên metric, nguồn và ngữ cảnh nhận diện của chúng không đổi.
+These three points belong to the same series if their metric name, source, and identifying context do not change.
 
-### 3.1. Một điểm không nhất thiết là một sự kiện
+### 3.1. A point is not necessarily an event
 
-Giá trị CPU có thể là một thống kê trên một khoảng đo. Một count có thể đếm nhiều sự kiện trong khoảng. Một điểm phân bố có thể đại diện nhiều giá trị quan sát.
+A CPU value may be a statistic over a measurement interval. A count may count multiple events within an interval. A distribution point may represent multiple observed values.
 
-Vì vậy, đếm số điểm trên biểu đồ không cho ra số request. Mỗi loại dữ liệu cần có hợp đồng về cách hình thành giá trị.
+Therefore, counting the number of points on a graph does not yield the number of requests. Each data type needs a contract on how the value is formed.
 
-| Ví dụ giá trị | Ý nghĩa cần biết |
+| Example value | Meaning to know |
 | --- | --- |
-| Gauge `7` | Trạng thái đo được, như 7 job đang chờ |
-| Count `20` trong một khoảng | Có 20 lần xảy ra theo định nghĩa nguồn |
-| Rate `2` request/giây | Tốc độ đã được chuẩn hóa theo thời gian |
-| Giá trị percentile | Một thống kê của phân bố được xác định |
+| Gauge `7` | Measured state, such as 7 waiting jobs |
+| Count `20` in an interval | 20 occurrences per the source definition |
+| Rate `2` requests/second | Time-normalized rate |
+| Percentile value | A statistic of a defined distribution |
 
-Không chia một rate cho thời gian thêm lần nữa chỉ vì nó xuất hiện ở một điểm có timestamp. Tương tự, không coi một count của cả khoảng là giá trị mỗi giây nếu chưa có phép chuyển phù hợp.
+Do not divide a rate by time again just because it appears at a point with a timestamp. Similarly, do not treat a count for an entire interval as a per-second value without an appropriate conversion.
 
-### 3.2. Giá trị 0 là dữ liệu có nghĩa
+### 3.2. Value 0 is meaningful data
 
-Với queue depth, giá trị 0 nói rằng nguồn đã đo và thấy không có công việc chờ theo phạm vi của nó.
+For queue depth, a value of 0 states that the source measured and found no waiting jobs within its scope.
 
-Không có điểm mới có thể là nguồn ngừng, đường thu thập lỗi, không phát dữ liệu hoặc chính sách nguồn chỉ gửi trong một số điều kiện. Nó không tự mang nghĩa hàng đợi trống.
+Having no new points may mean the source stopped, the collection pipeline failed, no data was emitted, or the source policy only sends under certain conditions. It does not automatically mean the queue is empty.
 
-### 3.3. Giá trị không hợp lệ cần được xử lý tại nguồn
+### 3.3. Invalid values need to be handled at the source
 
-Dữ liệu thiếu, chuỗi không phải số hoặc các giá trị không hữu hạn không nên được biến thành 0 một cách tùy ý. Hành vi chấp nhận hoặc loại dữ liệu phụ thuộc đường tiếp nhận, nhưng nguồn phải có chính sách rõ.
+Missing data, non-numeric strings, or non-finite values should not be arbitrarily turned into 0. Acceptance or rejection behavior depends on the ingestion pipeline, but the source must have a clear policy.
 
-Một custom check không đọc được queue nên báo vấn đề thu thập thay vì gửi gauge 0 để làm biểu đồ có điểm. Metric khỏe giả nguy hiểm hơn một khoảng trống được nhận diện đúng.
+A custom check that cannot read the queue should report a collection issue instead of sending a gauge of 0 just to put points on a graph. A falsely healthy metric is more dangerous than a properly identified gap.
 
-## 4. Timestamp: đặt dữ liệu vào đúng thời điểm
+## 4. Timestamp: placing data at the right time
 
-### 4.1. Thời điểm đo và thời điểm đến khác nhau
+### 4.1. Measurement time and arrival time differ
 
-Một phép đo có thể trải qua:
+A measurement may go through:
 
 ```text
-Thời điểm nguồn đo
-  → thời điểm Agent đọc hoặc nhận
-  → thời điểm được gửi
-  → thời điểm Datadog tiếp nhận
-  → thời điểm có thể truy vấn
+Time the source measures
+  → time the Agent reads or receives
+  → time it is sent
+  → time Datadog ingests
+  → time it becomes queryable
 ```
 
-Timestamp của dữ liệu và thời điểm dữ liệu xuất hiện trong giao diện có thể khác. Retry hoặc backlog có thể làm dữ liệu đến muộn.
+The data timestamp and the time the data appears in the UI may differ. Retries or backlogs can cause data to arrive late.
 
-Khi so sánh với logs, traces hoặc sự kiện deploy, cần biết nguồn timestamp và mức độ tin cậy của đồng hồ.
+When comparing with logs, traces, or deployment events, you need to know the timestamp source and clock reliability.
 
-### 4.2. Dùng thời gian không mơ hồ
+### 4.2. Use unambiguous time
 
-Dạng ISO 8601 có chỉ rõ UTC hoặc offset giúp trao đổi rõ ràng:
+ISO 8601 format specifying UTC or an offset helps communicate clearly:
 
 ```text
 2026-11-29T03:00:00Z
 2026-11-29T10:00:00+07:00
 ```
 
-Hai cách viết trên biểu diễn cùng một thời điểm. Giao diện có thể hiển thị theo múi giờ của người dùng mà không làm thay đổi thời điểm thực.
+The two notations above represent the same point in time. The UI can display according to the user's timezone without changing the actual point in time.
 
-Một API hoặc thư viện có thể yêu cầu Unix timestamp với đơn vị riêng. Nhầm giây với mili giây làm số timestamp lệch hệ số 1.000. Phải dùng định dạng và đơn vị mà đường tiếp nhận yêu cầu.
+An API or library may require a Unix timestamp in a specific unit. Confusing seconds with milliseconds shifts the timestamp number by a factor of 1,000. You must use the format and unit required by the ingestion pipeline.
 
-### 4.3. Đồng hồ lệch làm dữ liệu khó tìm
+### 4.3. Clock skew makes data hard to find
 
-Nếu nguồn đặt timestamp vào tương lai hoặc quá khứ ngoài dự kiến, dữ liệu có thể nằm ngoài cửa sổ truy vấn hoặc bị đường tiếp nhận từ chối theo giới hạn tương ứng.
+If a source sets timestamps into the future or unexpectedly far into the past, the data may fall outside the query window or be rejected by the ingestion pipeline according to its limits.
 
-Không mặc định mọi API metrics cho phép gửi lại dữ liệu lịch sử tùy ý. Khả năng backfill và giới hạn timestamp phụ thuộc loại dữ liệu, sản phẩm cùng phương thức tiếp nhận.
+Do not assume every metrics API allows backfilling arbitrary historical data. Backfill capability and timestamp limits depend on the data type, product, and ingestion method.
 
-Khi vừa gửi mà không thấy metric, ngoài mạng và xác thực, cần kiểm tra cả đồng hồ, timestamp và thời gian đang xem.
+When you just sent a metric and cannot see it, in addition to network and authentication, check the clock, timestamp, and the time range being viewed.
 
-### 4.4. Thứ tự đến không nhất thiết là thứ tự thời gian
+### 4.4. Arrival order is not necessarily chronological order
 
-Một điểm có timestamp cũ có thể đến sau điểm mới vì retry hoặc nhiều đường truyền. Hệ thống có cách xử lý dữ liệu đến muộn theo khả năng của nó.
+A point with an older timestamp may arrive after a newer point due to retries or multiple transmission paths. The system handles late-arriving data according to its capabilities.
 
-Cũng không mặc định nhiều điểm cùng timestamp sẽ luôn được giữ thành nhiều bản ghi riêng hoặc theo một quy tắc ghi đè duy nhất. Khi thiết kế nguồn có khả năng gửi lặp, cần hiểu ngữ nghĩa của đường thu thập và kiểu metric.
+Also do not assume multiple points with the same timestamp will always be kept as separate records or follow a single overwrite rule. When designing a source capable of duplicate submissions, understand the semantics of the collection pipeline and metric type.
 
-## 5. Tags: các chiều của dữ liệu
+## 5. Tags: the dimensions of data
 
-Tags cung cấp ngữ cảnh dạng `key:value`:
+Tags provide context in `key:value` form:
 
 ```text
 env:prod
@@ -182,179 +182,179 @@ region:ap-southeast-1
 queue:payment
 ```
 
-Tên metric xác định đại lượng, còn tags chia đại lượng thành các nhóm có nghĩa. Cùng metric queue depth có thể có nhiều queue, region hoặc môi trường.
+The metric name identifies the quantity, while tags split the quantity into meaningful groups. The same queue depth metric can have multiple queues, regions, or environments.
 
-### 5.1. Một tag cần nghĩa rõ
+### 5.1. A tag needs a clear meaning
 
-`env` mô tả môi trường, không nên khi thì là `prod`, khi thì là tên cluster. `queue` mô tả tên hàng đợi được đo, không phải mã từng job.
+`env` describes the environment; it should not sometimes be `prod` and other times a cluster name. `queue` describes the name of the measured queue, not the ID of each job.
 
-Tập giá trị có quy ước giúp truy vấn đáng tin. Nếu cùng môi trường có các giá trị `prod`, `production` và `prd`, người dùng phải biết mọi biến thể hoặc sẽ bỏ sót dữ liệu.
+A standardized set of values makes queries reliable. If the same environment has values `prod`, `production`, and `prd`, users must know every variant or they will miss data.
 
-### 5.2. Thứ tự tag không tạo ra nghĩa khác
+### 5.2. Tag order does not create a different meaning
 
-Hai tập sau có cùng nội dung ngữ cảnh:
+The following two sets have the same contextual content:
 
 ```text
 env:prod,service:checkout-api,queue:payment
 queue:payment,env:prod,service:checkout-api
 ```
 
-Không dùng thứ tự trong danh sách để nhận diện nguồn hoặc biểu diễn ưu tiên nghiệp vụ. Danh tính phụ thuộc nội dung ngữ cảnh, không phải cách trình bày của một dòng ví dụ.
+Do not use list order to identify a source or represent business priority. Identity depends on the contextual content, not the presentation order of an example line.
 
-### 5.3. Thay đổi giá trị tag có thể tạo chuỗi khác
+### 5.3. Changing tag values can create a different series
 
-`version:release-42` và `version:release-43` phân biệt hai ngữ cảnh. Khi phiên bản mới phát dữ liệu, nó có thể tạo các chuỗi tương ứng; dữ liệu cũ vẫn mang ngữ cảnh trước đó theo chính sách lưu giữ.
+`version:release-42` and `version:release-43` distinguish two contexts. When a new version emits data, it can create corresponding series; old data retains its previous context according to retention policies.
 
-Một đổi tên team, queue hoặc service cũng có thể ảnh hưởng truy vấn và lịch sử. Không coi đổi tag chỉ là sửa nhãn của mọi điểm đã tồn tại.
+Renaming a team, queue, or service can also affect queries and history. Do not treat changing a tag as merely relabeling all existing points.
 
-### 5.4. Không gán tag khi quan hệ không có cơ sở
+### 5.4. Do not assign tags when the relationship is unfounded
 
-Một host có nhiều service không nên bị coi là CPU của một service duy nhất. Một metric toàn bộ database dùng chung không tự thuộc namespace của một ứng dụng đang gọi nó.
+A host running multiple services should not be treated as the CPU of a single service. A metric for an entire shared database does not automatically belong to the namespace of one calling application.
 
-Gán tag sai làm kết quả trông cụ thể nhưng không chính xác. Tốt hơn là giữ phạm vi nguồn rõ và liên hệ qua các chiều phù hợp.
+Assigning incorrect tags makes results look specific but inaccurate. It is better to keep the source scope clear and correlate through appropriate dimensions.
 
-## 6. Chuỗi thời gian: các điểm của cùng một danh tính
+## 6. Time series: points of the same identity
 
-Trong mô hình scalar thông dụng, có thể hình dung danh tính chuỗi gồm:
+In the common scalar model, a series identity can be pictured as comprising:
 
 ```text
-Metric name + nguồn/host liên quan + tập tags
+Metric name + associated source/host + tag set
 ```
 
-Chi tiết nguồn và ngữ cảnh phụ thuộc đường thu thập. Một số dữ liệu không gắn host theo cùng cách; không phải mọi metric đều phải có một máy vật lý.
+Source and context details depend on the collection pipeline. Some data is not tied to a host in the same way; not every metric has to correspond to a physical machine.
 
-Ví dụ ba chuỗi:
+Example of three series:
 
-| Chuỗi | Tên | Nguồn | Tags phân biệt |
+| Series | Name | Source | Distinguishing tags |
 | --- | --- | --- | --- |
 | S1 | `shop.queue.depth` | `worker-host-a` | `env:prod`, `queue:payment` |
 | S2 | `shop.queue.depth` | `worker-host-b` | `env:prod`, `queue:payment` |
 | S3 | `shop.queue.depth` | `worker-host-a` | `env:prod`, `queue:email` |
 
-S1 và S2 khác nguồn; S1 và S3 khác queue. Chúng có cùng tên metric nhưng không phải cùng chuỗi.
+S1 and S2 differ by source; S1 and S3 differ by queue. They share the same metric name but are not the same series.
 
-### 6.1. Nhiều điểm không có nghĩa nhiều chuỗi
+### 6.1. Many points do not mean many series
 
-Nếu S1 gửi giá trị mỗi 10 giây trong một giờ, số điểm tăng nhưng danh tính chuỗi vẫn giữ nguyên.
+If S1 sends a value every 10 seconds for an hour, the number of points increases, but the series identity remains unchanged.
 
-Nếu mỗi điểm lại được gắn một request ID mới làm tag, danh tính thay đổi liên tục và số chuỗi có thể tăng. Đây là khác biệt giữa độ dày dữ liệu theo thời gian và cardinality.
+If each point is attached to a new request ID as a tag, the identity changes continuously and the number of series can grow. This is the difference between data density over time and cardinality.
 
-### 6.2. Một điểm trên biểu đồ có thể gộp nhiều chuỗi
+### 6.2. One point on a graph can combine multiple series
 
-Giả sử dữ liệu:
+Suppose the data is:
 
-| Timestamp UTC | S1 | S2 |
+| UTC Timestamp | S1 | S2 |
 | --- | --- | --- |
 | 03:00:00 | 7 | 3 |
 | 03:00:10 | 2 | 4 |
 | 03:00:20 | 9 | 5 |
 
-Nếu lấy trung bình giữa S1 và S2 tại mỗi thời điểm theo mô hình minh họa, có các giá trị 5, 3 và 7. Nếu lấy tổng, có 10, 6 và 14.
+If you take the average between S1 and S2 at each timestamp in the illustrative model, you get values 5, 3, and 7. If you take the sum, you get 10, 6, and 14.
 
-Cả hai phép toán đều đúng về số học nhưng trả lời hai câu hỏi khác nhau. Tính đúng về cú pháp hoặc số học chưa bảo đảm đúng nghĩa vận hành.
+Both operations are arithmetically correct, but they answer two different questions. Syntactic or arithmetic correctness does not guarantee operational correctness.
 
-### 6.3. Hiểu nguồn có bị đo lặp không
+### 6.3. Understand whether sources double-measure
 
-Nếu S1 và S2 cùng đọc một hàng đợi dùng chung, tổng có thể đếm lặp backlog. Nếu chúng đo hai hàng đợi độc lập, tổng có thể là đại lượng cần dùng.
+If S1 and S2 both read the same shared queue, summing can double-count the backlog. If they measure two independent queues, summing may be the required quantity.
 
-Cần biết mỗi chuỗi đại diện tài nguyên nào trước khi chọn phép tổng hợp. Tags giúp phân biệt, nhưng không tự chứng minh hai nguồn độc lập.
+You need to know which resource each series represents before choosing an aggregation. Tags help distinguish them, but do not by themselves prove two sources are independent.
 
-## 7. Hai trục tổng hợp: giữa các chuỗi và theo thời gian
+## 7. Two axes of aggregation: across series and over time
 
-### 7.1. Tổng hợp giữa các chuỗi
+### 7.1. Aggregation across series
 
-Đây là việc gộp các nguồn trong cùng phạm vi truy vấn. Ví dụ:
+This is combining sources within the same query scope. For example:
 
 ```text
 avg:shop.queue.depth{env:prod,service:checkout-api}
 ```
 
-Phạm vi chọn mọi chuỗi khớp env/service rồi dùng phép trung bình theo ngữ nghĩa truy vấn. Nếu phân nhóm theo region:
+The scope selects all series matching env/service and then applies the average according to query semantics. If grouping by region:
 
 ```text
 avg:shop.queue.depth{env:prod,service:checkout-api} by {region}
 ```
 
-Kết quả có thể là nhiều đường, mỗi đường tổng hợp một nhóm region.
+The result can be multiple lines, each aggregating one region group.
 
-Tag dùng để phân nhóm phải có trên dữ liệu theo cách được hỗ trợ. Thiếu tag không tự có nghĩa nguồn thuộc một region mặc định.
+The tag used for grouping must exist on the data in a supported way. A missing tag does not automatically mean the source belongs to a default region.
 
-### 7.2. Tổng hợp theo thời gian
+### 7.2. Aggregation over time
 
-Một biểu đồ dài cần gộp nhiều điểm vào các khoảng rộng hơn để hiển thị và truy vấn. Với ba giá trị của S1 là 7, 2, 9:
+A long graph needs to group multiple points into wider intervals for display and querying. Given S1's three values of 7, 2, 9:
 
-| Phép toán trên tập minh họa | Kết quả | Ý nghĩa có thể đọc |
+| Operation on illustrative set | Result | Readable meaning |
 | --- | --- | --- |
-| Trung bình | 6 | Mức trung bình của ba mẫu có trọng số bằng nhau trong ví dụ |
-| Lớn nhất | 9 | Đỉnh trong những mẫu được quan sát |
-| Giá trị cuối | 9 | Mẫu cuối của tập theo thời gian |
-| Tổng số học | 18 | Tổng các snapshot, không tự là số job khác nhau |
+| Average | 6 | Average of the three equally weighted samples in the example |
+| Max | 9 | Peak among the observed samples |
+| Last value | 9 | Last sample in the set chronologically |
+| Arithmetic sum | 18 | Sum of snapshots, not automatically the number of distinct jobs |
 
-Bảng giải thích ý nghĩa số học, không quy định mọi lựa chọn truy vấn đều có cùng cách áp dụng. Với dữ liệu thật, khoảng đo, trọng số và kiểu metric quyết định phép tổng hợp phù hợp.
+The table explains arithmetic meaning, not that every query option applies the same way. With real data, measurement interval, weighting, and metric type determine the appropriate aggregation.
 
-Cộng các snapshot queue depth theo thời gian thường không cho số công việc đã xử lý. Một job có thể còn chờ trong nhiều lần đo và bị tính nhiều lần.
+Summing queue depth snapshots over time usually does not give the number of jobs processed. One job may remain waiting across multiple measurements and be counted multiple times.
 
-### 7.3. Biểu đồ đổi khi cửa sổ đổi
+### 7.3. Graphs change when the window changes
 
-Khi chuyển từ 15 phút sang nhiều ngày, độ rộng tổng hợp có thể thay đổi. Một đỉnh ngắn có thể bị làm phẳng trong trung bình rộng, trong khi max giúp giữ đỉnh nhưng không mô tả thời lượng tác động.
+When switching from 15 minutes to several days, the aggregation width can change. A short spike may be smoothed out in a wide average, while max preserves the spike without describing the duration of impact.
 
-Trước khi kết luận hệ thống đã khác, kiểm tra cửa sổ, rollup, phép tổng hợp và phạm vi tag.
+Before concluding the system has changed, check the window, rollup, aggregation, and tag scope.
 
-### 7.4. Group by không thay dữ liệu nguồn
+### 7.4. Group by does not alter source data
 
-Bỏ group by làm biểu đồ có ít đường hơn, nhưng không tự giảm số chuỗi nguồn đã được phát. Đổi `avg` thành `sum` cũng không đổi hợp đồng metric ở ứng dụng.
+Removing group by makes the graph have fewer lines, but does not automatically reduce the number of emitted source series. Changing `avg` to `sum` also does not change the metric contract in the application.
 
-Phân biệt tối ưu hiển thị/truy vấn với thay đổi thu thập hoặc quản lý dữ liệu. Chúng tác động ở những chặng khác nhau.
+Distinguish display/query optimization from collection or data management changes. They act at different stages.
 
-## 8. Cardinality: số danh tính chuỗi khác nhau
+## 8. Cardinality: number of distinct series identities
 
-Cardinality liên quan đến số giá trị phân biệt và tổ hợp ngữ cảnh. Với metric scalar, càng nhiều tổ hợp tên/nguồn/tags xuất hiện, càng có thể tạo nhiều chuỗi.
+Cardinality relates to the number of distinct values and context combinations. For scalar metrics, the more combinations of name/source/tags appear, the more series can be created.
 
-Giả sử một tên metric có:
+Suppose a metric name has:
 
 ```text
-2 môi trường × 4 service × 3 queue
+2 environments × 4 services × 3 queues
 ```
 
-Nếu mọi tổ hợp đều được phát, riêng ba chiều này có thể tạo tối đa 24 tổ hợp trước khi xét nguồn và các chiều khác. Số thực tế có thể thấp hơn vì không phải service nào cũng có mọi queue hoặc môi trường.
+If all combinations are emitted, these three dimensions alone can create up to 24 combinations before considering sources and other dimensions. The actual number may be lower because not every service has every queue or environment.
 
-Không nhân mọi chiều một cách máy móc nếu giữa chúng có quan hệ phụ thuộc. Cần đo số tổ hợp thực sự xuất hiện.
+Do not multiply every dimension mechanically if there are dependencies between them. You need to measure the combinations that actually appear.
 
-### 8.1. So sánh hai thiết kế
+### 8.1. Comparing two designs
 
-| Thiết kế | Hành vi |
+| Design | Behavior |
 | --- | --- |
-| Metric ổn định, tag env/service/queue có danh mục | Có thể so sánh qua thời gian và phân nhóm có chủ đích |
-| Tên chứa request ID hoặc tag mới mỗi request | Số danh tính tăng liên tục, khó dùng cho tổng hợp thông thường |
+| Stable metric, cataloged env/service/queue tags | Comparable over time and purposefully groupable |
+| Name containing request ID or new tag per request | Number of identities grows continuously, hard to use for normal aggregation |
 
-Những định danh chi tiết có thể hữu ích trong logs/traces. Chúng không cần trở thành một chiều của mọi metric.
+Detailed identifiers can be useful in logs/traces. They do not need to become a dimension of every metric.
 
-### 8.2. Số điểm, số chuỗi và chi phí là các đại lượng riêng
+### 8.2. Point count, series count, and cost are separate quantities
 
-Tăng nhịp đo có thể tăng số điểm. Thêm tag có nhiều giá trị có thể tăng số chuỗi. Cách ghi nhận sử dụng hoặc chi phí còn phụ thuộc sản phẩm và cấu hình thực tế.
+Increasing measurement cadence can increase point count. Adding a high-cardinality tag can increase series count. How usage or cost is accounted for also depends on the product and actual configuration.
 
-Không ước lượng chỉ bằng số tên metric. Một tên có thể tạo rất nhiều chuỗi; nhiều điểm của một chuỗi cũng không tương đương với nhiều tên khác nhau.
+Do not estimate solely by the number of metric names. One name can create very many series; many points of one series are also not equivalent to many different names.
 
-## 9. Từ dữ liệu nguồn đến điểm có thể truy vấn
+## 9. From source data to a queryable point
 
-Một chuỗi điển hình có thể qua:
+A typical series may pass through:
 
 ```text
-Nguồn đo
-  → thư viện hoặc integration
+Measurement source
+  → library or integration
   → Agent/collector
-  → gom và chuyển đổi theo kiểu dữ liệu
-  → gửi đến Datadog
-  → lưu và phục vụ truy vấn
+  → batching and conversion by data type
+  → sent to Datadog
+  → stored and served for queries
 ```
 
-Một thông điệp nguồn không nhất thiết tương ứng một điểm hiển thị. Ví dụ, nhiều lần gửi gauge trong một khoảng xử lý có thể được rút gọn theo ngữ nghĩa gauge; counter có thể được chuẩn hóa theo thời gian; dữ liệu phân bố có cách tổng hợp riêng.
+One source message does not necessarily correspond to one displayed point. For example, multiple gauge submissions within a processing interval may be reduced according to gauge semantics; a counter may be time-normalized; distribution data has its own aggregation.
 
-Vì vậy, khi giá trị biểu đồ khác số vừa gửi, cần kiểm tra cả kiểu metric, nhịp gửi, gom lô, ngữ cảnh nguồn và truy vấn. Không chỉ kiểm tra mạng.
+Therefore, when the graph value differs from the number just sent, check the metric type, send cadence, batching, source context, and query—not just the network.
 
-### Hợp đồng dữ liệu ở mỗi chặng
+### Data contract at each stage
 
-Một mô tả khái niệm có thể như sau:
+A conceptual description might look like:
 
 ```yaml
 metric_contract:
@@ -370,53 +370,53 @@ metric_contract:
   missing_data: not_equivalent_to_zero
 ```
 
-Đây là tài liệu thiết kế, không phải payload API Datadog. Nó giúp ứng dụng, Agent và người viết truy vấn cùng hiểu một ý nghĩa.
+This is a design document, not a Datadog API payload. It helps the application, the Agent, and query writers share the same understanding.
 
-## 10. Cách đọc một biểu đồ có phương pháp
+## 10. How to read a graph methodically
 
-Trước khi dùng biểu đồ để quyết định, kiểm tra:
+Before using a graph to make decisions, check:
 
-1. **Tên:** đại lượng nào đang được đo?
-2. **Kiểu và đơn vị:** giá trị là snapshot, count, rate hay một thống kê khác?
-3. **Nguồn:** host, container, service hoặc tài nguyên nào?
-4. **Tags:** bộ lọc có đúng môi trường và phạm vi không?
-5. **Thời gian:** timestamp, múi giờ và độ trễ có được hiểu đúng không?
-6. **Giữa chuỗi:** đang sum, avg hay phân nhóm thế nào?
-7. **Theo thời gian:** đang gộp trên cửa sổ nào?
-8. **Dữ liệu thiếu:** khoảng trống và nội suy có thể che điều gì?
-9. **Ngữ nghĩa:** các nguồn có đo lặp cùng một tài nguyên không?
-10. **Giới hạn:** có sampling, tổng hợp hoặc phần dữ liệu nào chưa thấy không?
+1. **Name:** which quantity is being measured?
+2. **Type and unit:** is the value a snapshot, count, rate, or another statistic?
+3. **Source:** which host, container, service, or resource?
+4. **Tags:** do the filters match the right environment and scope?
+5. **Time:** are timestamp, timezone, and latency understood properly?
+6. **Across series:** how is it summed, averaged, or grouped?
+7. **Over time:** over what window is it aggregated?
+8. **Missing data:** what might gaps and interpolation be hiding?
+9. **Semantics:** do sources double-measure the same resource?
+10. **Limits:** is there sampling, aggregation, or unseen data?
 
-Không cần ghi cả mười mục cho mọi lần xem. Khi một kết quả bất thường hoặc dùng cho cảnh báo quan trọng, các câu hỏi này giúp kiểm tra nền tảng của kết luận.
+You do not need to write down all ten items for every view. When a result is anomalous or used for critical alerting, these questions help verify the basis of the conclusion.
 
-## 11. Những hiểu nhầm thường gặp
+## 11. Common misconceptions
 
-| Hiểu nhầm | Cách hiểu phù hợp |
+| Misconception | Appropriate understanding |
 | --- | --- |
-| Một metric name là một chuỗi duy nhất | Một tên có thể có nhiều nguồn và tổ hợp tags |
-| Mỗi điểm là một request | Điểm có thể tổng hợp nhiều quan sát hoặc là trạng thái |
-| Không có điểm nghĩa là 0 | Dữ liệu thiếu có nhiều nguyên nhân |
-| Gửi 7 thì mọi biểu đồ phải hiện đúng 7 | Có gom theo thời gian, nhiều nguồn và phép tổng hợp |
-| Đổi đơn vị hiển thị là đổi giá trị nguồn | Cần chuyển đổi số theo hợp đồng phù hợp |
-| Đổi tag sẽ sửa toàn bộ lịch sử | Dữ liệu cũ có thể giữ ngữ cảnh cũ |
-| Có nhiều đường nghĩa metric bị lặp lỗi | Có thể là các chuỗi khác nhau hợp lệ; cần xem nguồn |
-| Bỏ group by làm giảm cardinality đã thu | Nó thay cách trình bày, không tự thay nguồn dữ liệu |
-| Trung bình mọi tỷ lệ/p95 tạo tổng thể | Tỷ lệ và percentile cần cách gộp đúng |
-| Timestamp là thời điểm dữ liệu đến màn hình | Nó có thể mô tả thời điểm đo trước đó |
+| One metric name is one single series | One name can have multiple sources and tag combinations |
+| Each point is one request | A point can aggregate multiple observations or represent a state |
+| No points means 0 | Missing data has many causes |
+| Sending 7 means every graph must show exactly 7 | Time bucketing, multiple sources, and aggregations apply |
+| Changing the display unit changes the source value | Numeric values must be converted per the appropriate contract |
+| Changing a tag updates all history | Historical data can retain old context |
+| Having multiple lines means the metric is duplicated in error | They can be valid distinct series; inspect the sources |
+| Removing group by reduces collected cardinality | It changes presentation, not automatically the data source |
+| Averaging all rates/p95s yields the overall value | Rates and percentiles require proper aggregation |
+| Timestamp is when data arrives on screen | It can describe an earlier measurement time |
 
-## 12. Bài thực hành xây và đọc chuỗi thời gian
+## 12. Hands-on exercise: building and reading time series
 
-Chọn một metric tổng hợp hoặc nguồn được phép quan sát.
+Choose a synthetic metric or a source you are permitted to observe.
 
-1. Viết tên, kiểu, đơn vị và ý nghĩa của metric.
-2. Ghi ít nhất ba điểm cùng danh tính với timestamp rõ ràng.
-3. Thêm một nguồn hoặc một giá trị tag khác để tạo chuỗi thứ hai.
-4. Chỉ ra những phần giống và khác trong danh tính hai chuỗi.
-5. Viết truy vấn lọc đúng môi trường và service.
-6. So sánh một kết quả tổng hợp chung với kết quả phân nhóm.
-7. Thay cửa sổ thời gian hoặc phép tổng hợp và giải thích khác biệt.
-8. Nêu một tình huống thiếu dữ liệu khác với giá trị 0.
-9. Ước lượng các tổ hợp tag có thể có và đối chiếu với tổ hợp thực tế.
-10. Chọn một tag chi tiết không nên thêm vào metric, giải thích nơi phù hợp hơn để giữ nó.
+1. Write down the metric's name, type, unit, and meaning.
+2. Record at least three points of the same identity with clear timestamps.
+3. Add a different source or tag value to create a second series.
+4. Point out what is identical and different in the identities of the two series.
+5. Write a query filtering the correct environment and service.
+6. Compare an overall aggregated result with a grouped result.
+7. Change the time window or aggregation and explain the difference.
+8. State a missing-data scenario distinct from a zero value.
+9. Estimate possible tag combinations and compare against actual combinations.
+10. Choose a granular tag that should not be added to the metric and explain a better place to store it.
 
-Kết quả cần thể hiện được một điểm thuộc chuỗi nào, tại thời điểm nào và phép truy vấn đã biến các chuỗi thành biểu đồ ra sao. Khi nắm mô hình này, người học có thể đọc metrics trong Datadog với đầy đủ ngữ cảnh thay vì diễn giải một con số tách khỏi nguồn, thời gian và cách tổng hợp.
+The output should demonstrate which series a point belongs to, at what time, and how the query turned the series into a graph. Once you grasp this model, you can read metrics in Datadog with full context instead of interpreting a number detached from its source, time, and aggregation.

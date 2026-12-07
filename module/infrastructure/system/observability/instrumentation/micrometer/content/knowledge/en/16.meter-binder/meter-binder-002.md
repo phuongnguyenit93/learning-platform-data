@@ -1,33 +1,33 @@
-# Cài đặt bindTo với tên, tag và đối tượng theo dõi được kiểm soát
+# Implementing bindTo with Controlled Names, Tags, and Observed Objects
 
-`MeterBinder` là extension point của Micrometer để gom việc đăng ký một nhóm meter có liên quan vào một thành phần. Interface này có phương thức `bindTo(MeterRegistry registry)`; khi được gọi, binder đăng ký các Counter, Gauge, Timer hoặc meter khác vào registry được truyền vào.
+`MeterBinder` is Micrometer's extension point for grouping the registration of a related set of meters into a single component. The interface defines the `bindTo(MeterRegistry registry)` method; when called, the binder registers Counters, Gauges, Timers, or other meters into the passed-in registry.
 
-Một binder tốt mô tả các phép đo của một thành phần hoặc một nguồn trạng thái cụ thể. Nó dùng tên ổn định, tag có tập giá trị kiểm soát được và đối tượng theo dõi có vòng đời phù hợp. Với Gauge hoặc FunctionCounter, binder thường giữ tham chiếu đến nguồn dữ liệu rồi đăng ký hàm đọc trên nguồn đó. Khi trạng thái thay đổi, ứng dụng cập nhật chính nguồn dữ liệu; không đăng ký meter mới ở mỗi lần thay đổi.
+A well-designed binder describes the measurements of a specific component or state source. It uses stable names, tags with controlled value sets, and observed objects with an appropriate lifecycle. For a Gauge or FunctionCounter, the binder typically keeps a reference to the data source and registers a reader function on that source. When state changes, the application updates the data source itself; it does not register a new meter on every change.
 
-Trong Spring Boot, các bean triển khai `MeterBinder` được tự động bind vào các MeterRegistry do ứng dụng quản lý. Với ứng dụng Micrometer độc lập, cần gọi `bindTo(registry)` cho registry muốn sử dụng. Phương thức `bindTo` nhận registry làm tham số để cùng một binder có thể đăng ký meter vào nhiều registry khác nhau.
+In Spring Boot, beans implementing `MeterBinder` are automatically bound to the application-managed MeterRegistries. In a standalone Micrometer application, you must call `bindTo(registry)` on the registry you intend to use. The `bindTo` method accepts a registry as a parameter so the same binder can register meters into multiple different registries.
 
-## 1. MeterBinder giải quyết vấn đề gì?
+## 1. What problem does MeterBinder solve?
 
-Một thành phần như cache, queue hoặc connection pool có thể cần nhiều phép đo:
+A component such as a cache, queue, or connection pool may require multiple measurements:
 
-- Gauge cho số phần tử hiện tại.
-- FunctionCounter cho tổng số lần eviction hoặc lỗi tích lũy từ nguồn dữ liệu.
-- Timer cho thời lượng một thao tác.
-- Counter cho các sự kiện mà thành phần chủ động ghi nhận.
+- A Gauge for the current number of elements.
+- A FunctionCounter for total cumulative evictions or errors from a data source.
+- A Timer for the duration of an operation.
+- A Counter for events actively recorded by the component.
 
-Nếu từng service tự đăng ký những meter này, tên, tag và cách đo có thể bị lặp lại hoặc không thống nhất. `MeterBinder` gom phần khai báo vào một nơi, giúp mã nghiệp vụ tập trung vào hành vi của thành phần.
+If each service registers these meters individually, names, tags, and measurement logic can become duplicated or inconsistent. `MeterBinder` consolidates the declarations in one place, allowing business code to focus on component behavior.
 
-Một binder thường có ba trách nhiệm:
+A binder typically has three responsibilities:
 
-1. Nhận một nguồn dữ liệu hoặc đối tượng trạng thái cần quan sát.
-2. Đăng ký meter với tên, tag, mô tả và đơn vị phù hợp trong `bindTo`.
-3. Cho phép thành phần sở hữu trạng thái cập nhật dữ liệu theo vòng đời ứng dụng.
+1. Receives a data source or state object to observe.
+2. Registers meters with appropriate names, tags, descriptions, and units inside `bindTo`.
+3. Allows the component owning the state to update the data over the application lifecycle.
 
-Binder không phải một registry mới, cũng không phải nơi lưu lịch sử metrics. Nó chỉ kết nối nguồn dữ liệu của ứng dụng với các meter trong registry.
+A binder is neither a new registry nor a place to store metrics history. It simply connects the application's data sources to the meters in the registry.
 
-## 2. Cấu trúc của MeterBinder
+## 2. Structure of MeterBinder
 
-Interface nằm trong package `io.micrometer.core.instrument.binder`:
+The interface resides in the `io.micrometer.core.instrument.binder` package:
 
 ~~~java
 package io.micrometer.core.instrument.binder;
@@ -39,7 +39,7 @@ public interface MeterBinder {
 }
 ~~~
 
-Một implementation nhận registry rồi đăng ký meter:
+An implementation receives a registry and registers meters:
 
 ~~~java
 final class ApplicationMetrics implements MeterBinder {
@@ -50,23 +50,23 @@ final class ApplicationMetrics implements MeterBinder {
 }
 ~~~
 
-Ví dụ này chỉ minh họa contract. Trong ứng dụng thực tế, binder nên đăng ký các meter có ý nghĩa và gắn với trạng thái hoặc hành vi của một thành phần cụ thể.
+This example only illustrates the contract. In a real application, a binder should register meaningful meters tied to the state or behavior of a specific component.
 
-Không nên giữ một registry toàn cục trong binder. Hãy dùng tham số `registry` của `bindTo` để đăng ký meter vào đúng registry mà framework hoặc ứng dụng yêu cầu.
+Do not hold a global registry inside the binder. Use the `registry` parameter of `bindTo` to register meters into the exact registry requested by the framework or application.
 
-## 3. Thiết kế tên meter và tag
+## 3. Designing Meter Names and Tags
 
-Tên meter cần mô tả đại lượng hoặc trạng thái, ổn định qua các lần triển khai. Quy ước thường dùng là chữ thường, các thành phần phân tách bằng dấu chấm:
+Meter names should describe the quantity or state and remain stable across deployments. The common convention is lowercase, dot-separated segments:
 
-| Tên meter | Ý nghĩa |
+| Meter name | Meaning |
 |---|---|
-| `cache.entries` | Số phần tử hiện có trong cache |
-| `cache.evictions` | Tổng số lần phần tử bị loại khỏi cache |
-| `queue.depth` | Số phần tử hiện đang chờ |
-| `worker.active` | Số worker đang hoạt động |
-| `connection.pool.active` | Số kết nối đang được sử dụng |
+| `cache.entries` | Current number of entries in the cache |
+| `cache.evictions` | Total number of times entries were evicted from the cache |
+| `queue.depth` | Current number of waiting items |
+| `worker.active` | Number of active workers |
+| `connection.pool.active` | Number of connections currently in use |
 
-Tag thể hiện chiều phân loại của cùng một đại lượng. Ví dụ, một binder có thể thêm `cache=catalog` hoặc `pool=primary` nếu tập giá trị được xác định trước.
+Tags represent classification dimensions of the same quantity. For example, a binder can add `cache=catalog` or `pool=primary` if the value set is predetermined.
 
 ~~~java
 Gauge.builder("cache.entries", cacheState, CacheState::entryCount)
@@ -75,34 +75,34 @@ Gauge.builder("cache.entries", cacheState, CacheState::entryCount)
         .register(registry);
 ~~~
 
-Không đưa các giá trị sau vào tên hoặc tag metrics:
+Do not put the following values into metric names or tags:
 
-- Cache key, user ID, order ID hoặc request ID.
-- Tên file hoặc URL có path/query động.
-- Nội dung exception hoặc câu truy vấn đã nội suy tham số.
-- Timestamp hoặc UUID tạo mới cho mỗi lần chạy.
+- Cache keys, user IDs, order IDs, or request IDs.
+- File names or URLs with dynamic paths/queries.
+- Exception messages or queries with interpolated parameters.
+- Timestamps or UUIDs generated per run.
 
-Các giá trị này có thể tạo một meter ID mới cho mỗi đối tượng hoặc request, khiến cardinality tăng không giới hạn. Nếu cần định danh chi tiết để điều tra, hãy dùng log hoặc trace; metrics nên tổng hợp theo nhóm ổn định.
+These values can create a new meter ID for every object or request, causing cardinality to grow unboundedly. If you need granular identifiers for investigation, use logs or traces; metrics should aggregate along stable dimensions.
 
-## 4. Chọn đúng loại meter cho nguồn dữ liệu
+## 4. Choosing the Right Meter Type for the Data Source
 
-MeterBinder không quyết định loại meter thay cho người thiết kế. Cần chọn theo ngữ nghĩa:
+MeterBinder does not choose the meter type for the designer. You must choose based on semantics:
 
-| Nhu cầu | Meter phù hợp | Lý do |
+| Requirement | Appropriate meter | Reason |
 |---|---|---|
-| Số phần tử hiện tại trong queue | Gauge | Trạng thái có thể tăng hoặc giảm |
-| Tổng số lần cache eviction | Counter hoặc FunctionCounter | Sự kiện tích lũy, không giảm |
-| Thời lượng một lần tải cache | Timer | Đo thao tác đã hoàn tất |
-| Số lần tải cache hiện đang chạy và thời lượng đang chạy | LongTaskTimer | Quan sát tác vụ chưa hoàn tất |
-| Phân bố kích thước payload | DistributionSummary | Đại lượng số không phải thời gian |
+| Current number of items in a queue | Gauge | State that can increase or decrease |
+| Total cache evictions | Counter or FunctionCounter | Cumulative event, non-decreasing |
+| Duration of a cache load | Timer | Measures a completed operation |
+| Currently running cache loads and their elapsed duration | LongTaskTimer | Observes in-progress tasks |
+| Payload size distribution | DistributionSummary | Non-time numeric quantity |
 
-Với Counter, ứng dụng chủ động gọi `increment()` khi sự kiện xảy ra. FunctionCounter quan sát một nguồn số tích lũy bên ngoài, chẳng hạn tổng eviction trong cache. Không dùng FunctionCounter cho một giá trị có thể giảm; loại meter này yêu cầu nguồn dữ liệu mang ý nghĩa tích lũy đơn điệu.
+With a Counter, the application actively calls `increment()` when an event occurs. A FunctionCounter observes an external cumulative numeric source, such as total cache evictions. Do not use a FunctionCounter for a value that can decrease; this meter type requires a data source with monotonically cumulative semantics.
 
-Gauge biểu diễn snapshot tại thời điểm thu thập. Không dùng Gauge để đếm tổng số sự kiện, và không dùng Counter để biểu diễn số phần tử hiện tại.
+A Gauge represents a snapshot at collection time. Do not use a Gauge to count total events, and do not use a Counter to represent the current number of items.
 
-## 5. Ví dụ: bind Gauge và FunctionCounter từ một đối tượng trạng thái
+## 5. Example: Binding a Gauge and FunctionCounter from a State Object
 
-Giả sử ứng dụng có cache catalog. Thành phần cần theo dõi số entry hiện tại và tổng số eviction. Đầu tiên, tạo một đối tượng trạng thái có vòng đời dài:
+Suppose the application has a catalog cache. The component needs to track the current number of entries and total evictions. First, create a long-lived state object:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -134,7 +134,7 @@ final class CacheState {
 }
 ~~~
 
-Sau đó, binder đăng ký meter dựa trên chính đối tượng này:
+Next, the binder registers meters backed by this exact object:
 
 ~~~java
 import io.micrometer.core.instrument.FunctionCounter;
@@ -167,27 +167,27 @@ final class CacheMetrics implements MeterBinder {
 }
 ~~~
 
-Khi cache thay đổi, ứng dụng cập nhật `CacheState`:
+When the cache changes, the application updates `CacheState`:
 
 ~~~java
 state.entryAdded();
 state.recordEviction();
 ~~~
 
-Gauge đọc `entryCount()` mỗi khi được lấy mẫu. FunctionCounter đọc tổng eviction tích lũy. Binder chỉ đăng ký meter; nó không cần chạy lại `bindTo` sau mỗi thay đổi trạng thái.
+The Gauge reads `entryCount()` whenever it is sampled. The FunctionCounter reads the cumulative eviction total. The binder only registers the meters; it does not need to re-run `bindTo` after each state change.
 
-Micrometer Gauge thường giữ tham chiếu yếu đến object được quan sát. Ở ví dụ này, `CacheMetrics` giữ `CacheState` trong field, và bean sở hữu binder có vòng đời ứng dụng. Vì vậy, nguồn dữ liệu vẫn có tham chiếu mạnh trong suốt thời gian cần đo.
+A Micrometer Gauge typically holds a weak reference to the observed object. In this example, `CacheMetrics` holds `CacheState` in a field, and the bean owning the binder has application lifetime. Thus, the data source retains a strong reference for the entire duration it needs to be measured.
 
-## 6. Vì sao bindTo nhận MeterRegistry làm tham số?
+## 6. Why Does bindTo Take MeterRegistry as a Parameter?
 
-Một ứng dụng có thể có nhiều registry, ví dụ một registry xuất Prometheus và một registry xuất đến backend khác. Cùng một binder có thể được gọi với từng registry để đăng ký các meter tương ứng.
+An application may have multiple registries, for instance one registry exporting to Prometheus and another exporting to a different backend. The same binder can be invoked with each registry to register the corresponding meters.
 
-Điều này dẫn đến hai nguyên tắc:
+This leads to two principles:
 
-- Binder giữ nguồn dữ liệu và quy tắc đặt tên/tag; registry cụ thể được truyền vào khi bind.
-- Không lưu một Counter, Gauge hoặc Timer đã đăng ký ở registry đầu tiên vào field rồi dùng lại cho registry khác.
+- The binder holds the data source and naming/tagging rules; the specific registry is passed in when binding.
+- Do not store a Counter, Gauge, or Timer registered in the first registry in a field and reuse it for another registry.
 
-Ví dụ không nên làm:
+Example to avoid:
 
 ~~~java
 final class BadMetricsBinder implements MeterBinder {
@@ -202,13 +202,13 @@ final class BadMetricsBinder implements MeterBinder {
 }
 ~~~
 
-Nếu binder được bind vào registry thứ hai, field `counter` vẫn trỏ đến meter của registry đầu tiên. Các thao tác sau đó có thể chỉ cập nhật một backend.
+If the binder is bound to a second registry, the `counter` field still points to the meter of the first registry. Subsequent operations may update only one backend.
 
-Với meter có trạng thái cập nhật trực tiếp như Gauge hoặc FunctionCounter, nên để binder đăng ký chúng vào từng registry bằng nguồn dữ liệu chung. Với Counter/Timer cần được gọi từ đường nghiệp vụ, hãy thiết kế cách truy cập meter theo từng registry hoặc dùng cơ chế registry/composite phù hợp; không giữ một meter của registry cụ thể trong singleton binder rồi giả định mọi registry đều nhận được số đo.
+For meters backed by directly updated state like Gauge or FunctionCounter, let the binder register them into each registry using the shared data source. For Counters/Timers that must be called from business paths, design per-registry meter access or use the appropriate registry/composite mechanism; do not keep a single registry-specific meter in a singleton binder and assume every registry receives the measurements.
 
-## 7. Tích hợp MeterBinder với Spring Boot
+## 7. Integrating MeterBinder with Spring Boot
 
-Trong ứng dụng Spring Boot có Actuator và Micrometer, các bean triển khai `MeterBinder` được framework tự động bind vào các MeterRegistry do context quản lý. Có thể khai báo binder như một bean:
+In a Spring Boot application with Actuator and Micrometer, beans implementing `MeterBinder` are automatically bound by the framework to the context-managed MeterRegistries. You can declare the binder as a bean:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -228,11 +228,11 @@ class CacheMetricsConfiguration {
 }
 ~~~
 
-Spring Boot nhận bean `CacheMetrics` và gọi `bindTo(registry)` khi cấu hình registry. Ứng dụng không cần gọi `cacheMetrics.bindTo(registry)` thêm lần nữa nếu đã dùng cơ chế tự động này.
+Spring Boot detects the `CacheMetrics` bean and calls `bindTo(registry)` when configuring the registry. The application does not need to call `cacheMetrics.bindTo(registry)` again when using this automatic mechanism.
 
-Các binder do Micrometer cung cấp cũng được Spring Boot sử dụng để thu thập metrics nền tảng, ví dụ thông tin JVM, hệ điều hành, executor hoặc cache tùy dependency và cấu hình. Chỉ bật các binder cần thiết và kiểm tra tag được xuất ra.
+Micrometer-provided binders are also used by Spring Boot to collect platform metrics, such as JVM, operating system, executor, or cache information depending on dependencies and configuration. Enable only the binders you need and inspect the exported tags.
 
-Nếu không dùng Spring Boot, có thể đăng ký thủ công:
+If you are not using Spring Boot, you can register manually:
 
 ~~~java
 SimpleMeterRegistry registry = new SimpleMeterRegistry();
@@ -242,11 +242,11 @@ CacheMetrics binder = new CacheMetrics(state);
 binder.bindTo(registry);
 ~~~
 
-Ứng dụng phải quản lý vòng đời registry thủ công nếu registry có tài nguyên cần giải phóng.
+The application must manage the registry lifecycle manually if the registry holds resources that need to be released.
 
-## 8. Cấu hình common tags và MeterFilter
+## 8. Configuring Common Tags and MeterFilter
 
-Common tags áp dụng các chiều chung như application hoặc environment cho meter trong registry. Cấu hình nên diễn ra trước khi binder đăng ký meter:
+Common tags apply shared dimensions such as `application` or `environment` to meters in a registry. Configuration should take place before binders register meters:
 
 ~~~java
 registry.config().commonTags(
@@ -257,9 +257,9 @@ registry.config().commonTags(
 cacheMetrics.bindTo(registry);
 ~~~
 
-Tag chung phải ổn định và có số lượng giá trị nhỏ. Không dùng request ID, customer ID hoặc tenant ID tùy ý làm common tags.
+Common tags must be stable and have a small number of values. Do not use arbitrary request IDs, customer IDs, or tenant IDs as common tags.
 
-MeterFilter có thể giới hạn hoặc từ chối meter theo tên/tag khi được đăng ký. Ví dụ:
+`MeterFilter` can restrict or deny meters by name/tag upon registration. For example:
 
 ~~~java
 registry.config().meterFilter(
@@ -267,24 +267,24 @@ registry.config().meterFilter(
 );
 ~~~
 
-Nếu filter từ chối meter do binder đăng ký, meter đó sẽ không xuất hiện như mong đợi. Khi điều tra thiếu metrics, kiểm tra cả binder, MeterFilter, naming convention và registry exporter.
+If a filter denies a meter registered by a binder, that meter will not appear as expected. When investigating missing metrics, check the binder, `MeterFilter`, naming convention, and registry exporter.
 
-## 9. Bind nhiều meter có liên quan
+## 9. Binding Multiple Related Meters
 
-Một binder có thể đăng ký nhiều meter cùng thuộc một thành phần. Ví dụ, binder của executor có thể đăng ký:
+A single binder can register multiple meters belonging to the same component. For example, an executor binder can register:
 
-- Gauge số tác vụ đang hoạt động.
-- Gauge kích thước hàng đợi.
-- Gauge số thread hiện tại.
-- FunctionCounter tổng số tác vụ đã hoàn tất nếu nguồn dữ liệu cung cấp bộ đếm tích lũy.
+- A Gauge for the number of active tasks.
+- A Gauge for the queue size.
+- A Gauge for the current number of threads.
+- A FunctionCounter for the total number of completed tasks if the data source exposes a cumulative counter.
 
-Các meter nên dùng chung một quy ước tag, chẳng hạn `executor=reporting`, để dashboard có thể lọc cùng một thành phần. Mỗi tên vẫn cần biểu diễn đúng một đại lượng.
+The meters should share a consistent tagging convention, such as `executor=reporting`, so dashboards can filter for the same component. Each name still needs to represent a single well-defined quantity.
 
-Không nên biến một binder thành nơi đăng ký mọi metrics của toàn ứng dụng. Hãy chia binder theo thành phần hoặc nguồn dữ liệu, ví dụ `CacheMetrics`, `QueueMetrics`, `WorkerPoolMetrics`. Cấu trúc này giúp người đọc xác định nơi sở hữu trạng thái và nơi khai báo phép đo.
+Do not turn a single binder into the registration point for every metric in the entire application. Split binders by component or data source, such as `CacheMetrics`, `QueueMetrics`, and `WorkerPoolMetrics`. This structure helps readers identify where state is owned and where measurements are declared.
 
-## 10. Binder có thể được bind vào nhiều registry
+## 10. A Binder Can Be Bound to Multiple Registries
 
-Vì `bindTo` nhận một registry làm tham số, cùng một binder có thể phục vụ nhiều registry. Mỗi registry quản lý meter riêng, dù chúng cùng đọc từ một đối tượng trạng thái.
+Because `bindTo` takes a registry as a parameter, the same binder can serve multiple registries. Each registry manages its own meters, even though they all read from the same state object.
 
 ~~~java
 CacheState state = new CacheState();
@@ -299,13 +299,13 @@ binder.bindTo(second);
 state.entryAdded();
 ~~~
 
-Khi mỗi registry thu thập meter, Gauge trong cả hai registry đều đọc từ cùng `CacheState`. Đây là cách phù hợp với nguồn dữ liệu trạng thái có thể chia sẻ.
+When each registry polls its meters, the Gauge in both registries reads from the same `CacheState`. This is well suited for shareable state data sources.
 
-Không phải mọi cách triển khai binder đều tự động an toàn khi bind nhiều lần. Tránh tạo tác dụng phụ trong `bindTo`, tránh thay đổi trạng thái nghiệp vụ khi đăng ký meter và không giả định `bindTo` chỉ được gọi đúng một lần trong toàn bộ ứng dụng. Nếu binder tạo listener hoặc callback, cần quản lý đăng ký và hủy listener theo vòng đời phù hợp.
+Not every binder implementation is automatically safe to bind multiple times. Avoid side effects inside `bindTo`, avoid mutating business state during meter registration, and do not assume `bindTo` is called only once across the entire application. If a binder creates listeners or callbacks, listener registration and deregistration must follow an appropriate lifecycle.
 
-## 11. Kiểm thử MeterBinder
+## 11. Testing MeterBinder
 
-Có thể dùng `SimpleMeterRegistry` để kiểm tra binder đã đăng ký đúng tên, tag và loại meter:
+You can use `SimpleMeterRegistry` to verify that a binder registers the right meter names, tags, and types:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -339,60 +339,60 @@ class CacheMetricsTest {
 }
 ~~~
 
-Kiểm thử này xác minh Gauge đọc trạng thái mới từ cùng object và FunctionCounter phản ánh tổng sự kiện tích lũy.
+This test verifies that the Gauge reads the updated state from the same object and the FunctionCounter reflects the cumulative event total.
 
-Nên kiểm tra thêm:
+You should also check:
 
-1. Binder đăng ký đầy đủ meter dự kiến.
-2. Tên, tag, mô tả và đơn vị đúng quy ước.
-3. Nguồn dữ liệu được giữ tham chiếu mạnh trong suốt vòng đời cần đo.
-4. FunctionCounter không giảm và không bị dùng cho nguồn trạng thái có thể giảm.
-5. Cùng binder có thể bind vào hai registry nếu đây là yêu cầu của ứng dụng.
-6. MeterFilter và common tags không làm mất hoặc biến đổi meter ngoài dự kiến.
+1. The binder registers all expected meters.
+2. Names, tags, descriptions, and units follow conventions.
+3. The data source retains a strong reference throughout the measurement lifetime.
+4. FunctionCounter does not decrease and is not used for state sources that can drop.
+5. The same binder can be bound to two registries if required by the application.
+6. `MeterFilter` and common tags do not unexpectedly drop or alter meters.
 
-SimpleMeterRegistry phù hợp cho unit test, nhưng không xác minh định dạng backend. Với Prometheus hoặc registry khác, hãy có kiểm thử tích hợp để kiểm tra endpoint scrape hoặc dữ liệu xuất.
+`SimpleMeterRegistry` is suitable for unit tests, but it does not verify backend formatting. For Prometheus or other registries, write integration tests to verify the scrape endpoint or exported output.
 
-## 12. Những lỗi thường gặp
+## 12. Common Pitfalls
 
-**Đăng ký meter trong mỗi lần xử lý.** Binder nên đăng ký meter trong `bindTo`; cập nhật trạng thái hoặc ghi số đo diễn ra ở đường nghiệp vụ. Không gọi lại bindTo sau mỗi sự kiện.
+**Registering meters on every execution.** A binder should register meters in `bindTo`; updating state or recording measurements happens on the business path. Do not call `bindTo` again after every event.
 
-**Lưu meter của registry đầu tiên vào field rồi dùng cho mọi registry.** Meter thuộc registry cụ thể. Hãy đăng ký meter vào tham số registry hiện tại, hoặc thiết kế quản lý tham chiếu theo từng registry.
+**Storing the first registry's meter in a field and using it for every registry.** Meters belong to a specific registry. Register meters into the current registry parameter, or design per-registry reference management.
 
-**Dùng tên và tag động không giới hạn.** Mỗi tổ hợp tên/tag có thể tạo một chuỗi thời gian. Chọn danh mục giá trị hữu hạn và chuẩn hóa trước khi đăng ký.
+**Using unbounded dynamic names and tags.** Each name/tag combination can create a time series. Choose a finite set of values and normalize them before registration.
 
-**Dùng Gauge cho số sự kiện tích lũy.** Gauge đọc trạng thái hiện tại. Dùng Counter hoặc FunctionCounter cho tổng sự kiện tùy nguồn dữ liệu.
+**Using a Gauge for cumulative event counts.** A Gauge reads current state. Use a Counter or FunctionCounter for total events depending on the data source.
 
-**Dùng FunctionCounter cho nguồn có thể giảm.** FunctionCounter giả định giá trị tích lũy đơn điệu. Dùng Gauge nếu giá trị biểu diễn trạng thái có thể tăng hoặc giảm.
+**Using a FunctionCounter for a source that can decrease.** FunctionCounter assumes monotonically cumulative values. Use a Gauge if the value represents state that can go up or down.
 
-**Không giữ object được Gauge quan sát.** Gauge có thể giữ tham chiếu yếu; object bị thu hồi có thể làm số đo thành NaN. Binder hoặc component sở hữu trạng thái cần giữ tham chiếu mạnh.
+**Not keeping the Gauge's observed object alive.** A Gauge may hold a weak reference; if the object is reclaimed, measurements can become NaN. The binder or state-owning component must retain a strong reference.
 
-**Gọi bindTo thủ công trong Spring Boot khi binder đã là bean.** Spring Boot tự động bind các bean MeterBinder. Gọi thêm thủ công có thể tạo đăng ký dư thừa hoặc làm luồng cấu hình khó hiểu.
+**Calling bindTo manually in Spring Boot when the binder is already a bean.** Spring Boot automatically binds `MeterBinder` beans. Calling it manually as well can cause redundant registration or make the configuration flow confusing.
 
-**Đặt tác dụng phụ nghiệp vụ trong bindTo.** Bind chỉ nên đăng ký instrumentation. Không tải cache, mở kết nối nghiệp vụ hoặc thay đổi trạng thái ứng dụng khi framework bind meter.
+**Placing business side effects inside bindTo.** Binding should only register instrumentation. Do not warm caches, open business connections, or mutate application state when the framework binds meters.
 
-## 13. Checklist thiết kế MeterBinder
+## 13. MeterBinder Design Checklist
 
-Trước khi đưa binder vào ứng dụng, hãy xác minh:
+Before introducing a binder into an application, verify:
 
-- [ ] Binder gom các meter thuộc cùng một thành phần hoặc nguồn dữ liệu.
-- [ ] `bindTo` đăng ký meter vào đúng registry được truyền vào.
-- [ ] Tên meter ổn định và mô tả đúng đại lượng.
-- [ ] Tag cố định, có tập giá trị hữu hạn và không chứa ID động.
-- [ ] Loại meter đúng ngữ nghĩa: Gauge cho trạng thái, Counter/FunctionCounter cho sự kiện tích lũy, Timer cho thời lượng.
-- [ ] Object được Gauge quan sát có vòng đời đủ dài và được giữ tham chiếu mạnh.
-- [ ] FunctionCounter đọc nguồn tích lũy không giảm.
-- [ ] Binder không giữ meter của registry này để dùng cho registry khác.
-- [ ] Spring Boot tự động bind bean MeterBinder; không gọi thủ công lần nữa nếu không có lý do.
-- [ ] Unit test xác minh meter, tag và dữ liệu sau khi trạng thái thay đổi.
-- [ ] Kiểm thử exporter nếu cần xác nhận định dạng backend.
+- [ ] The binder groups meters belonging to the same component or data source.
+- [ ] `bindTo` registers meters into the exact registry passed in.
+- [ ] Meter names are stable and accurately describe the measured quantity.
+- [ ] Tags are fixed, have a finite value set, and contain no dynamic IDs.
+- [ ] Meter types match semantics: Gauge for state, Counter/FunctionCounter for cumulative events, Timer for durations.
+- [ ] Objects observed by Gauges have a sufficient lifetime and hold a strong reference.
+- [ ] FunctionCounters read non-decreasing cumulative sources.
+- [ ] The binder does not store a meter from one registry to use with another registry.
+- [ ] Spring Boot automatically binds `MeterBinder` beans; do not invoke manually again without reason.
+- [ ] Unit tests verify meters, tags, and values after state changes.
+- [ ] Exporter tests are included if backend format verification is needed.
 
-## 14. Kết luận
+## 14. Conclusion
 
-`MeterBinder` giúp đóng gói việc đăng ký các meter của một thành phần vào phương thức `bindTo(MeterRegistry)`. Binder nên giữ nguồn dữ liệu có vòng đời phù hợp, đăng ký meter bằng tên và tag ổn định, sau đó để ứng dụng cập nhật nguồn dữ liệu hoặc ghi sự kiện qua đúng API.
+`MeterBinder` encapsulates the registration of a component's meters inside the `bindTo(MeterRegistry)` method. A binder should hold data sources with an appropriate lifecycle, register meters with stable names and tags, and then let the application update data sources or record events through the proper APIs.
 
-Trong Spring Boot, khai báo binder như bean để framework tự động bind vào registry. Với ứng dụng độc lập, gọi `bindTo` cho từng registry cần sử dụng. Hãy thiết kế binder không phụ thuộc vào một registry cụ thể, kiểm soát cardinality, giữ tham chiếu đến object Gauge và kiểm thử cả việc đăng ký lẫn hành vi đọc số đo. Cách tổ chức này tạo instrumentation nhất quán và dễ mở rộng khi ứng dụng có nhiều thành phần hoặc backend metrics.
+In Spring Boot, declare the binder as a bean so the framework binds it to the registry automatically. In standalone applications, call `bindTo` for each registry you need to use. Design binders to be independent of any specific registry, control cardinality, retain references to Gauge objects, and test both registration and measurement reading behavior. This organization yields consistent instrumentation that scales cleanly as an application adds more components or metrics backends.
 
-## Tài liệu tham khảo
+## References
 
 - [Micrometer – Meter Binders](https://docs.micrometer.io/micrometer/reference/concepts/meter-binders.html)
 - [Micrometer – Gauges](https://docs.micrometer.io/micrometer/reference/concepts/gauges.html)

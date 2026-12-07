@@ -1,63 +1,63 @@
-# Tích hợp email, Slack, Microsoft Teams và công cụ trực vận hành
+# Integrating Email, Slack, Microsoft Teams, and On-Call Tools
 
-Một monitor Datadog có thể phát hiện độ trễ tăng đúng lúc nhưng sự cố vẫn chậm được xử lý nếu thông báo tới sai nhóm, nằm trong kênh không ai theo dõi hoặc không có người nhận trách nhiệm. Tích hợp thông báo cần nối được tín hiệu kỹ thuật với người có khả năng hành động.
+A Datadog monitor may detect a latency spike right on time, yet an incident still takes too long to resolve if notifications reach the wrong group, land in an unmonitored channel, or lack an accountable owner. Notification integrations must connect technical signals with someone able to take action.
 
-Bài học thuộc chương **Định tuyến thông báo**, tập trung kết nối email, Slack, Microsoft Teams và công cụ trực vận hành với monitor Datadog. Các địa chỉ, handle, service và timeline dưới đây là giả định cho lab. Nội dung hướng dẫn thao tác để người học thực hiện trong phạm vi được giao; bài viết không tự kết nối tài khoản, cài ứng dụng, sửa monitor, tạo Page hay gửi thông báo thử.
+This lesson belongs to the **Notification Routing** chapter, focusing on connecting email, Slack, Microsoft Teams, and on-call tools to Datadog monitors. The addresses, handles, services, and timelines below are hypothetical for the lab. The content guides hands-on steps for learners to perform within their assigned scope; the article does not connect accounts, install apps, edit monitors, create Pages, or send test notifications on its own.
 
-## 1. Hiểu đường đi của thông báo
+## 1. Understand the Notification Path
 
-Có thể hình dung luồng xử lý như sau:
+You can picture the processing flow as follows:
 
 ```mermaid
 flowchart LR
-    A[Metric, log hoặc trace] --> B[Monitor đánh giá]
-    B --> C[Chọn người nhận và nội dung]
-    C --> D[Integration chuyển tới đích]
-    D --> E[Người phụ trách nhận và xử lý]
+    A[Metric, log, or trace] --> B[Monitor evaluation]
+    B --> C[Select recipients and content]
+    C --> D[Integration delivers to destination]
+    D --> E[Responsible responder receives and handles]
 ```
 
-Mỗi đoạn trả lời một câu hỏi khác nhau:
+Each segment answers a different question:
 
-| Đoạn cần xác minh | Câu hỏi vận hành |
+| Segment to verify | Operational question |
 |---|---|
-| Tín hiệu → monitor | Query có phát hiện đúng tình huống, đúng service và environment không? |
-| Monitor → người nhận | Transition này render ra handle nào; có rule bổ sung recipient không? |
-| Người nhận → integration | Handle có ánh xạ tới đúng tài khoản, tenant, channel hoặc paging service không? |
-| Integration → đích | Có bằng chứng tin đã xuất hiện ở đích cần kiểm tra không? |
-| Đích → người xử lý | Ai nhận trách nhiệm, theo lịch nào và làm gì khi không có phản hồi? |
+| Signal → monitor | Does the query detect the right condition, service, and environment? |
+| Monitor → recipient | Which handles does this transition render; do rules add recipients? |
+| Recipient → integration | Does the handle map to the right account, tenant, channel, or paging service? |
+| Integration → destination | Is there evidence the message appeared at the destination being checked? |
+| Destination → responder | Who takes ownership, on what schedule, and what happens if unacknowledged? |
 
-“Tin xuất hiện trong Slack” mới là một phần của đường đi. Nó không tự chứng minh người trực đang thức, có quyền mở log/APM hoặc đã bắt đầu điều tra. Tương tự, monitor ALERT và Page đang được acknowledge là hai trạng thái thuộc hai lớp xử lý khác nhau.
+"A message appeared in Slack" is only one segment of the path. It does not prove the on-call responder is awake, has permission to open logs/APM, or has begun investigating. Similarly, a monitor in ALERT and an acknowledged Page are two states belonging to two distinct handling layers.
 
-Trong module quan sát hệ thống, notification nên đưa người nhận tới đúng dashboard, log và trace để kiểm chứng giả thuyết. Không cần chép toàn bộ telemetry vào tin nhắn: scope rõ và đường dẫn điều tra hữu ích thường giúp bắt đầu nhanh hơn một thông báo rất dài.
+In the system observability module, notifications should direct recipients to the right dashboard, logs, and traces to verify hypotheses. You do not need to copy all telemetry into the message: clear scope and useful investigation links generally help responders start faster than a very long message.
 
-## 2. Chọn vai trò của từng kênh trước khi cấu hình
+## 2. Choose Each Channel's Role Before Configuring
 
-Không có yêu cầu mọi monitor phải gửi vào cả bốn loại đích. Chọn đích theo việc người nhận cần làm và thời gian phản hồi đã thống nhất.
+There is no requirement for every monitor to send to all four destination types. Choose destinations based on what recipients need to do and the agreed response time.
 
-| Đích | Vai trò phù hợp trong thiết kế giả định | Điều phải xác minh |
+| Destination | Suitable role in hypothetical design | What must be verified |
 |---|---|---|
-| Email | Theo dõi, lưu dấu trao đổi hoặc nhận thông tin có thể xử lý theo quy trình hộp thư | Hộp thư/nhóm thư còn chủ sở hữu và có người xử lý |
-| Slack | Cộng tác nhanh trong kênh mà nhóm vận hành đang dùng | Đúng workspace, channel, thành viên và app |
-| Microsoft Teams | Cộng tác trong team/channel của tổ chức | Đúng tenant, team, channel và đường tích hợp hiện hành |
-| Công cụ trực vận hành | Giao việc khẩn, định tuyến theo lịch và chuyển cấp khi chưa được tiếp nhận | Đúng đội, lịch trực, escalation và phương thức liên lạc của người trực |
+| Email | Tracking, preserving communication trails, or receiving items handled via inbox workflows | Shared inbox/mailing list still has owners and active readers |
+| Slack | Fast collaboration in the channel used by the operations group | Right workspace, channel, members, and app |
+| Microsoft Teams | Collaboration in the organization's team/channel | Right tenant, team, channel, and current integration path |
+| On-call tool | Urgent assignment, schedule-based routing, and escalation when unacknowledged | Right team, schedule, escalation, and responder contact methods |
 
-Ví dụ tự dựng:
+Self-constructed examples:
 
-- Lỗi checkout ảnh hưởng khách hàng: paging cho đội đang trực; chat là nơi nhóm cùng theo dõi điều tra.
-- Dung lượng lab gần đầy nhưng chưa cần phản ứng ngoài giờ: thông báo tới kênh lab và hộp thư phụ trách theo quy ước của nhóm.
-- Chất lượng telemetry suy giảm: gửi cho đội sở hữu đường thu thập, cùng thông tin về nguồn bị mất quan sát.
+- Customer-impacting checkout errors: page the on-call team; chat serves as where the group follows the investigation together.
+- Lab capacity nearly full without requiring after-hours response: notify the lab channel and responsible mailbox per group convention.
+- Telemetry quality degradation: send to the team owning the collection pipeline, along with details about which source lost observability.
 
-Đây là cách phân công của ví dụ, không phải mapping severity mặc định của sản phẩm. Một hộp thư có quy trình xử lý chặt chẽ có thể là đích chính cho một loại công việc; một kênh chat đông người vẫn có thể không có ai chịu trách nhiệm.
+These are example assignments, not default product severity mappings. A shared inbox with a strict handling workflow can be a primary destination for one type of work; a crowded chat channel can still have nobody taking ownership.
 
-Khi dùng nhiều đích, ghi rõ ai là **người xử lý chính**, ai chỉ cần biết và kênh nào ghi nhận việc nhận trách nhiệm. Tránh để mỗi nơi nghĩ nơi còn lại sẽ xử lý.
+When using multiple destinations, explicitly document who is the **primary responder**, who only needs awareness, and which channel records ownership acceptance. Avoid each side assuming the other will handle it.
 
-## 3. Tách tên handle khỏi danh tính đích thật
+## 3. Separate Handle Names from Real Destination Identities
 
-Handle là tên Datadog dùng để chọn recipient. Nó không chứng minh endpoint phía sau còn đúng. Một tên như `lab-checkout` có thể bị ánh xạ nhầm sang channel cũ hoặc paging service thuộc đội khác nếu cấu hình thay đổi.
+A handle is the name Datadog uses to select a recipient. It does not prove the underlying endpoint is still accurate. A name like `lab-checkout` could be mapped by mistake to an old channel or a paging service owned by another team if configurations changed.
 
-Datadog dùng các `@notification` trong cấu hình người nhận. Chọn recipient từ gợi ý của giao diện để đối chiếu handle đã cấu hình; xem [Notifications — Notification recipients](https://docs.datadoghq.com/monitors/notify/#notification-recipients).
+Datadog uses `@notification` mentions in recipient configuration. Select recipients from UI autocomplete suggestions to verify configured handles; see [Notifications — Notification recipients](https://docs.datadoghq.com/monitors/notify/#notification-recipients).
 
-Các dạng minh họa:
+Illustrative formats:
 
 ```text
 Email:       @ops-lab@example.com
@@ -67,411 +67,411 @@ PagerDuty:   @pagerduty-lab-checkout
 On-Call:     @oncall-lab-checkout
 ```
 
-Những dòng này mô tả cú pháp, không xác nhận các đích đã tồn tại. Dòng email cần địa chỉ thực được phép sử dụng; những handle integration cần được cấu hình trước. Handle Slack thực tế có thể kèm tên account/workspace; sử dụng đúng lựa chọn hiện ra trong organization của mình.
+These lines illustrate syntax, not confirmation that those destinations exist. The email line requires a real authorized address; integration handles must be configured beforehand. Real Slack handles may include an account/workspace name; use the exact choice shown in your organization.
 
-Để quản lý ánh xạ trong bài tập, dùng bảng thiết kế như sau:
+To manage mappings in the exercise, use a design table like this:
 
-| Tên logic | Đích dự kiến | Chủ sở hữu xác nhận | Mục đích |
+| Logical name | Expected destination | Confirmed owner | Purpose |
 |---|---|---|---|
-| `mail-checkout-lab` | Hộp thư nhóm lab | Nhóm checkout lab | Theo dõi và nhận recovery |
-| `chat-checkout-lab` | Một Slack workspace/channel hoặc một Teams tenant/team/channel đã chọn | Nhóm cộng tác lab | Điều tra chung |
-| `page-checkout-lab` | Đội/lịch paging lab | Người quản lý lịch trực lab | Nhận trách nhiệm và escalation |
+| `mail-checkout-lab` | Lab group mailbox | Checkout lab group | Tracking and receiving recovery |
+| `chat-checkout-lab` | A chosen Slack workspace/channel or Microsoft Teams tenant/team/channel | Lab collaboration group | Shared investigation |
+| `page-checkout-lab` | Lab paging team/schedule | Lab on-call schedule manager | Ownership intake and escalation |
 
-Bảng không chứa token hoặc URL bí mật. Khi cần tham chiếu endpoint, dùng tên tài nguyên và vị trí cấu hình được quản lý, không dán credential vào mô tả monitor.
+The table contains no tokens or secret URLs. When referencing an endpoint, use the resource name and managed configuration location; do not paste credentials into monitor descriptions.
 
-Hai channel trùng tên ở hai workspace không phải cùng một đích. Tương tự, Datadog Team, Microsoft Teams team và PagerDuty service là ba loại đối tượng khác nhau dù tên hiển thị giống nhau.
+Two channels with the same name in two workspaces are not the same destination. Likewise, a Datadog Team, a Microsoft Teams team, and a PagerDuty service are three distinct object types even if their display names match.
 
-## 4. Email: xác minh hộp thư và người chịu trách nhiệm
+## 4. Email: Verify the Mailbox and Accountable Readers
 
-Datadog hỗ trợ `@<EMAIL>` cho người nhận ngoài Datadog. Địa chỉ thuộc Datadog user đang pending invitation hoặc disabled không nhận notification; bộ lọc thư cũng có thể chặn tin. Đối chiếu [Notifications — Email](https://docs.datadoghq.com/monitors/notify/#email).
+Datadog supports `@<EMAIL>` for recipients outside Datadog. Addresses belonging to Datadog users who have pending invitations or are disabled do not receive notifications; mail filters can also block messages. Check [Notifications — Email](https://docs.datadoghq.com/monitors/notify/#email).
 
-Một cách triển khai lab:
+A lab implementation approach:
 
-1. Chọn hộp thư hoặc danh sách phân phối do nhóm lab kiểm soát.
-2. Xác minh người sở hữu hộp thư và ai đang đọc thư theo mục tiêu của lab.
-3. Điền recipient vào monitor hoặc rule theo thiết kế đã thống nhất.
-4. Khi được phép gửi thử, kiểm tra ở hộp thư đích và lưu dấu kết quả tối thiểu.
-5. Kiểm tra cả thông báo ban đầu và thông báo kết thúc chu kỳ cần theo dõi.
+1. Choose a mailbox or distribution list controlled by the lab group.
+2. Verify the mailbox owner and who reads incoming mail per lab goals.
+3. Add the recipient to the monitor or rule per the agreed design.
+4. When permitted to send a test, check the target mailbox and save minimal outcome evidence.
+5. Verify both the initial notification and the cycle-ending notification to monitor.
 
-Đừng nhầm “địa chỉ gõ đúng” với “mọi thành viên nhóm đã nhận”. Mailing list có thể đổi thành viên, chặn người gửi bên ngoài hoặc phân phối khác nhau theo chính sách tổ chức. Nếu tin xuất hiện trong hộp thư nhóm nhưng không tới một cá nhân, cần kiểm tra đường phân phối thư; sửa threshold của monitor không giải quyết đoạn này.
+Do not confuse "address typed right" with "every team member received it." Mailing lists can change membership, block external senders, or distribute differently under org policies. If a message appears in the group mailbox yet misses an individual, check mail distribution paths; adjusting the monitor threshold will not fix that segment.
 
-Email gửi tới một người cũng không tự cấp cho người đó quyền mở monitor, dashboard, log hay trace trong Datadog. Người học cần kiểm tra khả năng truy cập tài nguyên điều tra theo quyền phù hợp; không biến dashboard thành công khai chỉ để khắc phục một đường dẫn không mở được.
+An email sent to someone also does not grant them permission to open monitors, dashboards, logs, or traces in Datadog. Learners should check access to investigation resources under appropriate permissions; do not make dashboards public just to fix an inaccessible link.
 
-Với email, ưu tiên tiêu đề có service, environment và vấn đề; phần đầu nội dung nêu hành động cần làm. Tên cá nhân thay đổi theo ca trực nên có thể làm cấu hình recipient nhanh lỗi thời. Nếu quy trình đã có đội và lịch trực, dùng đúng cơ chế phân công của quy trình đó thay vì đoán một địa chỉ đang trực.
+For email, prioritize titles containing service, environment, and problem; put the needed action at the top of the body. Individual names change across shifts and quickly make recipient settings stale. If a process already has a team and on-call schedule, use that process's assignment mechanism rather than guessing an on-call email address.
 
-## 5. Slack: kết nối workspace và xác nhận channel
+## 5. Slack: Connect the Workspace and Confirm the Channel
 
-Với Datadog App for Slack, thêm workspace trong integration rồi cấp quyền theo quy trình quản trị. Channel nhận thông báo phải hiện trong integration tile. Với private channel, mời app vào channel; public channel có thể thêm qua tile hoặc mời app. Xem [Slack — Setup](https://docs.datadoghq.com/integrations/slack/#setup).
+With the Datadog App for Slack, add the workspace in the integration and grant permissions per admin procedures. The receiving channel must appear in the integration tile. For private channels, invite the app to the channel; public channels can be added via the tile or by inviting the app. See [Slack — Setup](https://docs.datadoghq.com/integrations/slack/#setup).
 
-Sau đó chọn đúng recipient `@slack...` từ gợi ý. Không lấy tên channel nhìn thấy ở một workspace rồi tự coi đó là handle chính xác của workspace khác.
+Then pick the exact `@slack...` recipient from suggestions. Do not take a channel name seen in one workspace and assume it is the right handle in another workspace.
 
-Ví dụ thiết kế lab có một workspace `Lab Operations` và channel `lab-checkout`. Người triển khai cần trả lời:
+Suppose the lab design has a `Lab Operations` workspace and a `lab-checkout` channel. The implementer needs to answer:
 
-- Workspace được kết nối có đúng tổ chức dự kiến không?
-- App có mặt tại channel và channel có xuất hiện trong cấu hình Datadog không?
-- Người trực lab có thể xem channel, kể cả khi channel là private không?
-- Thông báo có đủ service/environment để tránh nhầm với production không?
-- Người nhận biết nơi nào để ghi nhận đã tiếp nhận công việc không?
+- Is the connected workspace the intended organization?
+- Is the app present in the channel, and does the channel appear in Datadog configuration?
+- Can lab responders view the channel, including if it is private?
+- Does the notification include enough service/environment context to avoid confusion with production?
+- Do recipients know where to record that they have taken ownership?
 
-Trong bước kiểm tra được phép, nhìn trực tiếp channel đích thay vì kết luận từ việc handle đã được lưu. Một người thấy tin trên máy mình chưa chứng minh tất cả người trực có cùng thiết lập notification của Slack.
+During authorized testing, inspect the target channel directly rather than inferring delivery from the handle being saved. One person seeing the message on their machine does not prove all responders share the same Slack notification settings.
 
-Để giữ quá trình điều tra dễ theo dõi, có thể quy ước thảo luận dưới một thông báo gốc và ghi người phụ trách ở đầu thread. Quy ước làm việc của nhóm cần được ghi rõ, đặc biệt khi nhiều nhóm cùng đọc kênh.
+To keep investigations easy to follow, teams can agree to discuss under the parent alert message and note the responder at the top of the thread. Team working conventions should be documented clearly, especially when multiple groups read the same channel.
 
-Nếu dùng tính năng threading qua monitor notification rule, Datadog hỗ trợ gom notification theo alert cycle nhưng đây là best-effort; lỗi có thể khiến tin gửi riêng. Không dùng việc “tin phải nằm trong thread” làm dấu hiệu duy nhất chứng minh không có cảnh báo. Tham khảo [Slack — Threading notifications](https://docs.datadoghq.com/integrations/slack/#threading-notifications-in-slack).
+If using threading via monitor notification rules, Datadog supports grouping notifications per alert cycle, though this is best-effort; errors can cause messages to post separately. Do not rely on "message must be in a thread" as sole proof no alert occurred. Refer to [Slack — Threading notifications](https://docs.datadoghq.com/integrations/slack/#threading-notifications-in-slack).
 
-## 6. Microsoft Teams: dùng đúng tenant, team và channel
+## 6. Microsoft Teams: Use the Right Tenant, Team, and Channel
 
-Datadog hiện hướng dẫn Datadog App theo tenant: kết nối tenant, thêm app vào team, rồi tạo handle chọn team/channel. Recipient dùng `@teams-<HANDLE>`. Loại private/shared channel có điều kiện riêng cần đối chiếu phiên bản đang dùng. Xem [Microsoft Teams — Setup](https://docs.datadoghq.com/integrations/microsoft-teams/#setup).
+Datadog currently documents the tenant-based Datadog App: connect the tenant, add the app to the team, then create a handle selecting the team/channel. Recipients use `@teams-<HANDLE>`. Private/shared channel types have specific conditions that must be checked against the version in use. See [Microsoft Teams — Setup](https://docs.datadoghq.com/integrations/microsoft-teams/#setup).
 
-Chuỗi danh tính cần ghi rõ trong lab:
+Identity chain to document clearly in the lab:
 
 ```text
 Datadog organization/site
-→ Microsoft tenant đã kết nối
+→ connected Microsoft tenant
 → Microsoft Teams team
-→ channel đích
+→ destination channel
 → notification handle
 ```
 
-Có nhiều channel cùng tên là tình huống hoàn toàn có thể xảy ra trong thiết kế tổ chức. Việc chọn đúng tenant/team quan trọng ngang việc chọn tên channel. Trước khi chuyển cảnh báo thật, người sở hữu channel cần xác nhận đích và nhóm người được xem nội dung.
+Having multiple channels with the same name is a realistic organizational scenario. Selecting the right tenant/team matters just as much as selecting the channel name. Before routing real alerts, channel owners should confirm the destination and who can view its content.
 
-Microsoft xác nhận Office 365 Connectors, gồm connector-based Incoming Webhooks, đã retired tháng 5/2026. Không dùng hướng dẫn connector cũ để triển khai mới. Đường webhook hiện hành dùng Workflows; xem [Microsoft Learn — Create Incoming Webhooks](https://learn.microsoft.com/en-us/microsoftteams/platform/webhooks-and-connectors/how-to/add-incoming-webhook).
+Microsoft confirmed that Office 365 Connectors, including connector-based Incoming Webhooks, retired in May 2026. Do not use old connector guides for new setups. The current webhook path uses Workflows; see [Microsoft Learn — Create Incoming Webhooks](https://learn.microsoft.com/en-us/microsoftteams/platform/webhooks-and-connectors/how-to/add-incoming-webhook).
 
-Nếu dùng Microsoft Workflows Webhooks thay cho Datadog App, cấu hình workflow tương thích rồi tạo handle trong phần Workflows của integration theo [hướng dẫn Datadog Microsoft Teams](https://docs.datadoghq.com/integrations/microsoft-teams/#create-a-microsoft-workflows-webhook). URL webhook là thông tin cần bảo vệ, không đặt trong message hoặc tài liệu chia sẻ rộng.
+If using Microsoft Workflows Webhooks instead of the Datadog App, configure a compatible workflow and then create a handle in the Workflows section of the integration per [Datadog Microsoft Teams instructions](https://docs.datadoghq.com/integrations/microsoft-teams/#create-a-microsoft-workflows-webhook). Webhook URLs are sensitive information; do not place them inside messages or widely shared documents.
 
-Không giả định Workflows và Datadog App có cùng quyền tương tác, cùng khả năng hiển thị và cùng vòng đời quản lý. Chọn một đường tích hợp cụ thể cho lab, ghi rõ đường đang dùng và kiểm chứng thực tế tại đích.
+Do not assume Workflows and the Datadog App have the same interactive permissions, rendering capabilities, and management lifecycle. Choose one specific integration path for the lab, record which path is used, and verify delivery at the destination.
 
-## 7. Quản lý chủ sở hữu của đường Teams Workflows
+## 7. Managing Ownership of the Teams Workflows Path
 
-Một workflow có thể gửi đúng trong ngày tạo nhưng dừng hoạt động khi người tạo rời nhóm hoặc connection mất hiệu lực. Microsoft lưu ý workflow gắn với owner cụ thể, không tự thuộc về Teams team/channel; có thể bổ sung co-owner để duy trì quản lý. Xem [Microsoft Learn — Workflows limitations](https://learn.microsoft.com/en-us/microsoftteams/platform/webhooks-and-connectors/how-to/add-incoming-webhook#limitations).
+A workflow may deliver fine on creation day yet stop working when the creator leaves the group or a connection expires. Microsoft notes that workflows belong to specific owners, not automatically to the Teams team/channel; co-owners can be added to maintain management. See [Microsoft Learn — Workflows limitations](https://learn.microsoft.com/en-us/microsoftteams/platform/webhooks-and-connectors/how-to/add-incoming-webhook#limitations).
 
-Trong hồ sơ tích hợp, tách ba trách nhiệm:
+In the integration dossier, separate three responsibilities:
 
-| Trách nhiệm | Cần biết điều gì |
+| Responsibility | What needs to be known |
 |---|---|
-| Sở hữu nghiệp vụ của đích | Nhóm nào cần nhận notification và xử lý công việc? |
-| Quản trị workflow/connection | Ai có thể sửa, khôi phục quyền hoặc bàn giao workflow? |
-| Sở hữu cấu hình Datadog | Ai quản lý handle, monitor/rule và kiểm tra ánh xạ? |
+| Business ownership of destination | Which group needs to receive notifications and handle the work? |
+| Workflow/connection administration | Who can edit, restore permissions, or hand off the workflow? |
+| Datadog configuration ownership | Who manages handles, monitors/rules, and verifies mappings? |
 
-Ba trách nhiệm có thể do cùng một nhóm đảm nhiệm, nhưng không nên bỏ trống chỉ vì “đã có URL webhook”. Một tên handle ổn định không tự giữ cho workflow phía sau hoạt động.
+All three responsibilities may sit with the same group, yet none should be left blank just because "there is already a webhook URL." A stable handle name does not keep the underlying workflow alive on its own.
 
-Với lab, ghi lại tên workflow, chủ sở hữu và đích bằng thông tin tham chiếu không chứa secret. Khi đổi owner, đổi connection hoặc thay channel, coi đây là thay đổi đường chuyển giao cần kiểm chứng lại. Không đợi tới một sự cố quan trọng mới phát hiện đường tích hợp đã phụ thuộc vào tài khoản không còn sử dụng.
+For the lab, record the workflow name, owner, and destination using non-secret references. When changing owners, connections, or channels, treat it as a delivery-path change needing re-verification. Do not wait until a major incident to discover the integration path depended on a deactivated account.
 
-Nếu tồn tại hai workflow cùng gửi tới một channel trong thời gian chuyển đổi, ghi rõ cái nào đang phục vụ và cái nào đang được kiểm tra. Tắt đường cũ chỉ sau khi đã chứng minh đường mới phù hợp với kế hoạch chuyển đổi và có cách quay lại; tránh để hai đường cùng tạo tác động mà người trực không biết.
+If two workflows send to the same channel during a transition, clearly document which serves production and which is under test. Turn off the old path only after proving the new path meets the transition plan and has a rollback option; avoid both paths creating impacts unknown to on-call responders.
 
-## 8. PagerDuty: ánh xạ monitor tới đúng service trực vận hành
+## 8. PagerDuty: Map Monitors to the Right On-Call Service
 
-PagerDuty là một ví dụ công cụ paging bên ngoài Datadog. Theo [Datadog — PagerDuty](https://docs.datadoghq.com/integrations/pagerduty/#setup), cấu hình service và integration key phía PagerDuty, rồi thêm service tương ứng trong integration Datadog. Recipient có dạng `@pagerduty-<serviceName>`; phải có tên service, không dùng `@pagerduty` đơn lẻ.
+PagerDuty is an example of an external paging tool. Per [Datadog — PagerDuty](https://docs.datadoghq.com/integrations/pagerduty/#setup), configure the service and integration key on the PagerDuty side, then add the corresponding service in the Datadog integration. Recipients take the form `@pagerduty-<serviceName>`; a service name is required—do not use `@pagerduty` alone.
 
-Quy trình học trong môi trường được phép:
+Learning workflow in an authorized environment:
 
-1. Người quản lý paging xác nhận service lab và đội chịu trách nhiệm.
-2. Người có quyền cấu hình integration thực hiện kết nối bằng credential được quản lý.
-3. Chọn handle service lab từ gợi ý trong cấu hình notification.
-4. Đối chiếu lịch, người nhận và chính sách escalation phía paging theo mục tiêu của bài tập.
-5. Khi được phép thử, kiểm chứng cả trigger và recovery trên cùng tình huống lab.
+1. The paging administrator confirms the lab service and responsible team.
+2. Someone authorized to configure integrations connects it using managed credentials.
+3. Select the lab service handle from autocomplete suggestions in notification settings.
+4. Verify schedules, responders, and escalation policies on the paging side per exercise goals.
+5. When permitted to test, verify both trigger and recovery on the same lab scenario.
 
-Một tên service PagerDuty không tự tương đương `service:checkout` trong telemetry. Tag telemetry hỗ trợ mô tả và định tuyến; handle integration chọn service phía paging. Cần xác minh quan hệ đó thay vì dựa vào tên giống nhau.
+A PagerDuty service name is not automatically equivalent to `service:checkout` in telemetry. Telemetry tags support description and routing; integration handles select the service on the paging side. That relationship must be verified rather than relying on matching names.
 
-Không chép integration key vào message, runbook phổ biến hoặc ảnh chụp màn hình bàn giao. Người nhận notification chỉ cần biết vấn đề và nơi điều tra; họ thường không cần credential dùng để kết nối hai hệ thống.
+Do not copy integration keys into messages, widely shared runbooks, or handoff screenshots. Notification recipients only need to know the issue and where to investigate; they generally do not need credentials connecting the two systems.
 
-Datadog nêu giới hạn 1.024 ký tự cho notification gửi PagerDuty, vì vậy mô tả có thể bị cắt. Đặt thông tin nhận diện và hành động đầu tiên ở đầu; nội dung dài đặt ở tài nguyên điều tra được cấp quyền. Tham khảo [PagerDuty — Sending monitor alerts](https://docs.datadoghq.com/integrations/pagerduty/#sending-monitor-alerts-to-pagerduty).
+Datadog states a 1,024-character limit for notifications sent to PagerDuty, so descriptions can be truncated. Put identifying details and first actions at the top; keep long content in authorized investigation resources. Refer to [PagerDuty — Sending monitor alerts](https://docs.datadoghq.com/integrations/pagerduty/#sending-monitor-alerts-to-pagerduty).
 
-Đừng coi PagerDuty đã tạo incident là bằng chứng người trực đã acknowledge. Cần đọc trạng thái tương ứng ở hệ thống paging và theo quy trình của tổ chức.
+Do not treat PagerDuty having created an incident as proof an on-call responder has acknowledged it. Read the corresponding status in the paging system and follow organizational procedures.
 
-## 9. Datadog On-Call: từ đội sở hữu tới người đang trực
+## 9. Datadog On-Call: From Owning Team to Active Responder
 
-Nếu organization dùng Datadog On-Call, Page được gửi tới đội đã onboard bằng handle `@oncall-<team-handle>`. Chẳng hạn đội lab có handle `lab-checkout` dùng `@oncall-lab-checkout`. Xem [On-Call — Trigger Pages from monitors](https://docs.datadoghq.com/incident_response/on-call/pages/#trigger-pages-from-monitors).
+If the organization uses Datadog On-Call, Pages are sent to an onboarded team using `@oncall-<team-handle>`. For example, a lab team with handle `lab-checkout` uses `@oncall-lab-checkout`. See [On-Call — Trigger Pages from monitors](https://docs.datadoghq.com/incident_response/on-call/pages/#trigger-pages-from-monitors).
 
-Một đội Datadog được gắn trên monitor để thể hiện ownership chưa tự chứng minh đội đó đã có cấu hình On-Call đầy đủ. Trước khi nhận một Page làm đầu ra mong đợi, xác minh đội, lịch trực, routing và escalation trong môi trường đang dùng.
+A Datadog Team attached to a monitor to indicate ownership does not prove that team already has full On-Call configuration. Before expecting a Page as output, verify the team, schedule, routing, and escalation in the environment being used.
 
-Trong On-Call, Page có các trạng thái chính:
+In On-Call, Pages have core states:
 
-| Trạng thái Page | Ý nghĩa cần phân biệt |
+| Page state | Meaning to distinguish |
 |---|---|
-| Triggered | Đang chờ có người nhận trách nhiệm |
-| Acknowledged | Người phản hồi đã nhận việc |
-| Resolved | Page đã được đóng |
+| Triggered | Waiting for someone to take ownership |
+| Acknowledged | Responder has taken the work |
+| Resolved | Page has been closed |
 
-Đối chiếu [Pages — Lifecycle](https://docs.datadoghq.com/incident_response/on-call/pages/). Việc acknowledge Page không có nghĩa metric đã về ngưỡng khỏe; monitor có thể vẫn ALERT trong lúc người trực điều tra. Đóng Page cũng cần đặt trong bối cảnh chính sách đóng, không tự thay bằng chứng kiểm tra business request.
+Compare [Pages — Lifecycle](https://docs.datadoghq.com/incident_response/on-call/pages/). Acknowledging a Page does not mean the metric returned to healthy thresholds; the monitor may stay in ALERT while the responder investigates. Closing a Page also belongs in the context of closure policies and does not replace verifying business requests.
 
-Escalation policy của On-Call có thể chọn người, đội hoặc người đang trực theo schedule và đặt thời gian chuyển cấp. Xem [Escalation Policies](https://docs.datadoghq.com/incident_response/on-call/escalation_policies/). Ví dụ thiết kế tự dựng:
+On-Call escalation policies can target users, teams, or whoever is on-call per schedule and set escalation delays. See [Escalation Policies](https://docs.datadoghq.com/incident_response/on-call/escalation_policies/). Self-constructed design examples:
 
-| Tình huống lab | Đầu ra cần kiểm tra |
+| Lab scenario | Output to verify |
 |---|---|
-| Người trực chính nhận Page | Đúng người đang thuộc ca và có khả năng nhận trách nhiệm |
-| Người chính chưa acknowledge | Đường chuyển cấp đã thống nhất có người dự phòng |
-| Đổi ca giữa chừng | Quy trình bàn giao chỉ rõ ai đang chịu trách nhiệm |
-| Đội có khoảng trống lịch | Người quản lý lịch nhận biết và có phương án xử lý |
+| Primary responder receives Page | Right person on shift and able to take ownership |
+| Primary has not acknowledged | Agreed escalation path has a backup |
+| Shift handoff mid-incident | Handoff procedure clearly shows who is responsible |
+| Team has a schedule gap | Schedule manager is aware and has a mitigation plan |
 
-Người trực còn cần kiểm tra notification preferences, contact method và khả năng nhận trên thiết bị. Khả năng phone/SMS phụ thuộc hỗ trợ địa điểm; không giả định mọi số đều dùng được. Xem [On-Call — Notification Preferences](https://docs.datadoghq.com/incident_response/on-call/notification_preferences/).
+Responders also need to verify notification preferences, contact methods, and device reachability. Phone/SMS availability depends on regional support; do not assume every number works. See [On-Call — Notification Preferences](https://docs.datadoghq.com/incident_response/on-call/notification_preferences/).
 
-Nếu đồng thời gửi tới PagerDuty và Datadog On-Call, xác định rõ đó là lựa chọn có chủ đích, thử nghiệm chuyển đổi hay cấu hình trùng. Hai hệ thống có thể tạo hai Page/incident và hai chuỗi escalation; thêm một đích không tự tạo khả năng dự phòng được điều phối.
+If sending simultaneously to both PagerDuty and Datadog On-Call, clarify whether that is intentional, a migration test, or duplicate setup. Two systems can create two Pages/incidents and two escalation chains; adding a second destination does not create coordinated redundancy on its own.
 
-## 10. Thiết kế đầy đủ vòng đời trigger và recovery
+## 10. Design the Full Trigger and Recovery Lifecycle
 
-Tích hợp ban đầu thường được kiểm tra bằng một thông báo ALERT. Tuy nhiên, người nhận còn cần biết khi nào điều kiện kết thúc và đối tượng paging nào cần được đóng.
+Initial integrations are often tested with a single ALERT notification. However, recipients also need to know when the condition ends and which paging object should be closed.
 
-Với PagerDuty và Datadog On-Call, tài liệu yêu cầu handle có mặt trong recovery notification để tự resolve đối tượng đã được monitor kích hoạt. Nếu handle chỉ nằm trong nhánh `is_alert`, auto-resolution không hoạt động theo cơ chế đó. Xem [PagerDuty — Severity mapping and recovery](https://docs.datadoghq.com/integrations/pagerduty/#severity-mapping-for-monitors-and-incidents) và [On-Call — Resolving Pages automatically](https://docs.datadoghq.com/incident_response/on-call/pages/#resolving-pages-automatically).
+For both PagerDuty and Datadog On-Call, documentation requires the handle to appear in the recovery notification to auto-resolve the object triggered by the monitor. If the handle sits only inside the `is_alert` branch, auto-resolution will not trigger under that mechanism. See [PagerDuty — Severity mapping and recovery](https://docs.datadoghq.com/integrations/pagerduty/#severity-mapping-for-monitors-and-incidents) and [On-Call — Resolving Pages automatically](https://docs.datadoghq.com/incident_response/on-call/pages/#resolving-pages-automatically).
 
-Để thiết kế vòng đời, lập bảng trước khi viết template:
+To design the lifecycle, build a table before writing the template:
 
-| Transition giả định | Người cần biết | Kết quả cần kiểm chứng |
+| Hypothetical transition | Who needs to know | Outcome to verify |
 |---|---|---|
-| OK → ALERT | Đội xử lý chính, channel điều tra | Đúng đích và có cơ chế nhận trách nhiệm |
-| ALERT kéo dài/renotify | Theo chính sách đã chọn | Không nhầm là một incident mới nếu vẫn cùng vấn đề |
-| ALERT → OK | Những đích cần biết recovery, gồm handle paging phù hợp | Thông báo có đủ handle và đối tượng tương ứng được xử lý đúng |
-| ALERT → WARNING, nếu monitor có warning | Theo thiết kế riêng của transition này | Không mặc định đồng nhất với ALERT → OK |
-| NO DATA, nếu có thông báo | Đội chịu trách nhiệm theo mục tiêu mất quan sát | Nội dung không gọi thiếu telemetry là business error đã xác nhận |
+| OK → ALERT | Primary handling team, investigation channel | Right destination and ownership intake mechanism |
+| Prolonged ALERT / renotify | Per chosen policy | Not mistaken for a new incident if still the same issue |
+| ALERT → OK | Destinations needing recovery, including appropriate paging handle | Notification includes handles and corresponding object updates properly |
+| ALERT → WARNING, if monitor has warning | Per dedicated design for this transition | Do not assume identical to ALERT → OK |
+| NO DATA, if notified | Team responsible for loss-of-observability goal | Content does not label missing telemetry a confirmed business error |
 
-Renotification của monitor và escalation của công cụ trực là hai cơ chế khác nhau. Không cấu hình chúng bằng cách đoán rằng mỗi lần nhắc sẽ có tác dụng giống nhau ở mọi integration. Chọn một tình huống lab, ghi trạng thái trước/sau và đối chiếu hành vi công cụ đang dùng.
+Monitor renotification and on-call tool escalation are two separate mechanisms. Do not configure them guessing every reminder behaves identically across integrations. Pick one lab scenario, record before/after states, and verify the behavior of the tool in use.
 
-Recovery của monitor phản ánh logic được cấu hình, còn sự cố business có thể cần kiểm tra bổ sung. Khi kết thúc xử lý, người trực cần biết đang đóng một notification, một Page hay một incident rộng hơn. Những đối tượng này không phải lúc nào cũng có cùng thời điểm kết thúc.
+Monitor recovery reflects configured logic, whereas a business incident may need additional checks. When wrapping up handling, responders must know whether they are closing a notification, a Page, or a broader incident. Those objects do not always end at the same moment.
 
-## 11. Ví dụ message cho một lab ALERT → OK
+## 11. Example Message for a Lab ALERT → OK Flow
 
-Ví dụ dưới đây chỉ dành cho monitor lab được thiết kế có chu kỳ ALERT → OK, không có warning và không routing NO DATA tới paging trong bài thử này. Chọn **một** đích paging đã được phép; đoạn minh họa dùng PagerDuty cùng Slack.
+The example below is strictly for a lab monitor designed with an ALERT → OK cycle, without warning and without routing NO DATA to paging in this exercise. Pick **one** authorized paging destination; the snippet uses PagerDuty alongside Slack.
 
 ```text
 {{#is_alert}}
-[LAB] Checkout cần điều tra
+[LAB] Checkout needs investigation
 Service: checkout
 Environment: lab
-Hành động đầu tiên: mở monitor, kiểm tra dashboard lab và
-đối chiếu log/trace trong cùng khoảng thời gian.
-Nhóm xử lý chính: checkout lab.
+First action: open the monitor, check the lab dashboard, and
+cross-check logs/traces in the same time window.
+Primary handler group: checkout lab.
 @slack-lab-checkout @pagerduty-lab-checkout
 {{/is_alert}}
 
 {{#is_alert_recovery}}
-[LAB] Monitor checkout chuyển từ ALERT về OK
-Kiểm tra trạng thái đối tượng paging và kết quả xử lý lab.
+[LAB] Checkout monitor transitioned from ALERT to OK
+Check paging object status and lab handling results.
 @slack-lab-checkout @pagerduty-lab-checkout
 {{/is_alert_recovery}}
 ```
 
-Các handle là giả định, cần thay bằng recipient thực đã cấu hình và được phép thử. `is_alert_recovery` mô tả ALERT → OK; monitor có các transition khác cần thiết kế nhánh tương ứng. Tham khảo [Notification Variables — Conditional variables](https://docs.datadoghq.com/monitors/notify/variables/#conditional-variables).
+The handles are hypothetical and must be replaced with real recipients configured and authorized for testing. `is_alert_recovery` describes ALERT → OK; monitors with other transitions need matching branches designed. Refer to [Notification Variables — Conditional variables](https://docs.datadoghq.com/monitors/notify/variables/#conditional-variables).
 
-Nếu chọn Datadog On-Call thay PagerDuty, thay handle paging bằng handle đội lab tương ứng **ở cả hai nhánh**. Đây là thay lựa chọn paging cho ví dụ, không phải chỉ dẫn gửi đồng thời tới hai công cụ.
+If choosing Datadog On-Call instead of PagerDuty, replace the paging handle with the corresponding lab team handle **in both branches**. That swaps the paging choice for the example, not an instruction to send to both tools at once.
 
-Trước khi dùng message với monitor nhiều group, thay các dòng context tĩnh bằng biến phù hợp được hỗ trợ và kiểm tra giá trị render cho từng group. Một biến không tồn tại trong group có thể làm message thiếu thông tin. Không tự ghép tên channel hoặc địa chỉ từ tag chưa kiểm soát rồi coi đó là định tuyến đáng tin cậy.
+Before using the message on a multi-group monitor, replace static context lines with appropriate supported variables and check rendered values for each group. A variable absent in a group can leave the message missing details. Do not concatenate channel names or addresses from unvalidated tags and treat that as reliable routing.
 
-Runbook nên hướng dẫn xác minh triệu chứng và tìm bằng chứng trong metrics, logs, traces trước khi hành động. Một message cảnh báo không nên tự chỉ định thao tác nguy hiểm như xóa dữ liệu hoặc restart hàng loạt khi chưa có bước kiểm chứng nguyên nhân.
+Runbooks should guide symptom verification and finding evidence in metrics, logs, and traces before acting. An alert message should not prescribe risky actions like deleting data or bulk restarts before root-cause verification steps.
 
-Khi đọc mẫu, kiểm tra xem handle có nằm trong nhánh sẽ render hay không. Một tên recipient nhìn thấy trong source template chưa chứng minh recipient xuất hiện trong recovery thực tế.
+When reviewing a template, check whether handles sit inside branches that will actually render. Seeing a recipient name in the template source does not prove that recipient appears in real recoveries.
 
-## 12. Kết hợp integration với monitor notification rules
+## 12. Combining Integrations with Monitor Notification Rules
 
-Integration xác định cách tới một đích; monitor notification rule xác định notification nào được thêm recipient. Rule match theo notification tagset và hỗ trợ recipient có điều kiện. Xem [Monitor Notification Rules](https://docs.datadoghq.com/monitors/notify/notification_rules/).
+Integrations define how to reach a destination; monitor notification rules define which notifications receive added recipients. Rules match on the notification tagset and support conditional recipients. See [Monitor Notification Rules](https://docs.datadoghq.com/monitors/notify/notification_rules/).
 
-Trong lab, có thể thiết kế scope như:
+In the lab, a scope can be designed like:
 
 ```text
 service:checkout AND env:lab
 ```
 
-Đây là ví dụ điều kiện chọn phạm vi, không phải toàn bộ cấu hình rule. Người học còn phải chọn recipient, điều kiện trạng thái và kiểm chứng rule thực sự áp dụng cho notification cần thử.
+This is an example scope condition, not the full rule setup. Learners must also pick recipients, state conditions, and verify the rule actually applies to the test notification.
 
-Một thiết kế giả định:
+A hypothetical design:
 
-| Phạm vi/điều kiện | Đích dự kiến |
+| Scope/condition | Expected destination |
 |---|---|
-| Checkout lab cần theo dõi | Channel lab đã chọn |
-| Checkout lab ALERT trong bài thử paging | Handle paging lab đã được xác nhận |
-| Checkout lab recovery tương ứng | Đích cần xử lý vòng đời recovery |
-| Notification ngoài lab | Không được đi vào đích paging lab của bài tập |
+| Checkout lab requiring monitoring | Selected lab channel |
+| Checkout lab ALERT in paging exercise | Confirmed lab paging handle |
+| Corresponding Checkout lab recovery | Destination handling the recovery lifecycle |
+| Notifications outside lab | Must not enter the exercise's lab paging destination |
 
-Kiểm tra Recipient Summary và các rule áp dụng, không chỉ đọc message. Tài liệu nêu rule ảnh hưởng monitor được tạo/cập nhật sau khi lưu rule; monitor cũ cần được xác minh hiệu lực. Dynamic routing hiện là Preview và có điều kiện cấu hình; không mặc định organization nào cũng đã bật.
+Check the Recipient Summary and matching rules, not just the message. Documentation notes that rules affect monitors created or updated after saving the rule; older monitors must have effectiveness verified. Dynamic routing is currently in Preview with setup prerequisites; do not assume every organization has it enabled.
 
-Khi một người bỏ handle khỏi message nhưng notification vẫn tới channel, hãy kiểm tra nguồn recipient từ rule. Ngược lại, tên đội được gắn cho ownership chưa đủ để kết luận tất cả thông báo tự đi đúng đích.
+When someone removes a handle from the message yet notifications still reach the channel, check rule-based recipient sources. Conversely, a team name attached for ownership is not enough to conclude all notifications automatically go to the right destination.
 
-Monitor notification rules và Page routing rules của On-Call là hai lớp khác nhau. On-Call routing được cấu hình theo đội, có thứ tự từ trên xuống và fallback; xem [On-Call — Routing Rules](https://docs.datadoghq.com/incident_response/on-call/routing_rules/). Không sao chép giả định về thứ tự hoặc cú pháp của lớp này sang lớp kia.
+Monitor notification rules and On-Call Page routing rules are two different layers. On-Call routing is configured per team, evaluated top-down with a fallback; see [On-Call — Routing Rules](https://docs.datadoghq.com/incident_response/on-call/routing_rules/). Do not copy assumptions about ordering or syntax from one layer to the other.
 
-Một đường đi rõ ràng cần trả lời cả hai câu: “notification nào chọn đội này?” và “sau khi tới đội, Page được giao cho ai?”.
+A clear path needs to answer both: "which notifications select this team?" and "once at the team, who gets assigned the Page?"
 
-## 13. Gửi đủ context để điều tra mà vẫn kiểm soát dữ liệu
+## 13. Send Enough Context to Investigate While Controlling Data
 
-Một notification hữu ích giúp người trực xác định vấn đề và bước tiếp theo. Trong ví dụ checkout lab, phần đầu nên trả lời:
+A useful notification helps the responder identify the issue and next step. In the checkout lab example, the top section should answer:
 
-- Service và environment nào đang bị ảnh hưởng?
-- Group hoặc đối tượng nào cần điều tra?
-- Monitor chuyển trạng thái gì, tại thời điểm nào?
-- Triệu chứng cần kiểm chứng là lỗi, độ trễ hay thiếu telemetry?
-- Đội nào xử lý chính và mở tài nguyên điều tra nào trước?
+- Which service and environment are affected?
+- Which group or target needs investigation?
+- Which state did the monitor transition to, and at what time?
+- Is the symptom to verify errors, latency, or missing telemetry?
+- Which team is primary owner, and which investigation resource should open first?
 
-Khi dùng liên kết vào dashboard, logs hoặc APM, giữ phạm vi và thời gian phù hợp với cảnh báo. Người nhận phải hiểu liệu đang nhìn service chung, một endpoint hay một host. Một đường dẫn mở đúng Datadog site nhưng sai environment vẫn có thể đưa điều tra lệch hướng.
+When linking to dashboards, logs, or APM, keep scope and timeframe aligned with the alert. Recipients must tell whether they are viewing the whole service, one endpoint, or one host. A link opening the right Datadog site yet the wrong environment can still derail the investigation.
 
-Đừng đánh đồng quyền xem channel với quyền xem tài nguyên nguồn. Có hai nhóm dữ liệu cần cân nhắc riêng:
+Do not equate channel view permissions with source resource permissions. Two data groups require separate consideration:
 
-| Dạng nội dung | Điều cần kiểm tra |
+| Content form | What to verify |
 |---|---|
-| Link tới tài nguyên Datadog | Người xử lý có quyền mở đúng tài nguyên và phạm vi cần thiết không? |
-| Dữ liệu đã chép vào message/card/email | Những người có quyền đọc đích có được xem chính dữ liệu đó không? |
+| Link to Datadog resource | Does the responder have permission to open the right resource and needed scope? |
+| Data copied into message/card/email | Should everyone who can read the destination view that exact data? |
 
-Ví dụ, một log chứa request payload được chép vào email đã trở thành bản sao ở hệ thống thư. Việc giới hạn quyền xem log trong Datadog không tự thu hồi bản sao đó. Với nội dung nhạy cảm, dùng mô tả đã giảm dữ liệu và link tới nơi điều tra được phân quyền.
+For example, a log containing a request payload copied into an email becomes a copy in the mail system. Restricting log permissions in Datadog later does not revoke that copy. For sensitive content, use minimized descriptions and link to access-controlled investigation views.
 
-Tên tag cũng có thể mang thông tin không nên đưa ra kênh rộng. Giữ các định danh vận hành cần thiết, tránh dùng email khách hàng, token hoặc toàn bộ URL có query nhạy cảm làm ngữ cảnh thông báo. Đừng thêm dữ liệu chỉ vì template có thể render được nó.
+Tag names can also carry data unsuitable for wide channels. Keep necessary operational identifiers and avoid using customer emails, tokens, or full URLs with sensitive query strings as notification context. Do not include data solely because the template can render it.
 
-Để message dễ dùng trên nhiều đích, đặt thông tin quan trọng ở các dòng đầu, dùng định dạng đơn giản và kiểm tra cách hiển thị ở từng kênh. Không dùng màu, ảnh snapshot hoặc bảng nhiều cột làm cách duy nhất truyền đạt mức độ ảnh hưởng.
+To keep messages usable across destinations, place key facts in the opening lines, use simple formatting, and inspect how each channel renders it. Do not rely on color, snapshot images, or multi-column tables as the sole way to communicate severity.
 
-## 14. Kiểm tra ba lớp: render, delivery và phản hồi
+## 14. Test Three Layers: Render, Delivery, and Response
 
-Một bài kiểm tra thông báo nên phân biệt ba kết quả, vì mỗi kết quả chứng minh một điều khác nhau.
+A notification test should distinguish three outcomes, because each proves something different.
 
-### Lớp 1: nội dung và recipient được render
+### Layer 1: Rendered content and recipients
 
-Đọc template, điều kiện trạng thái, scope/group và nguồn recipient từ rule. Với từng transition định thử, liệt kê người nhận mong đợi trước khi gửi. Kiểm tra cả đích cần xuất hiện lẫn đích phải vắng mặt.
+Read the template, state conditions, scope/group, and rule-based recipient sources. For each transition to test, list expected recipients before sending. Check both destinations that must appear and destinations that must stay absent.
 
-Ví dụ, test của `env:lab` cần được thiết kế để không gọi paging production. Nếu có rule rộng áp dụng thêm recipient, cần làm rõ trước khi coi template là đã cô lập.
+For instance, an `env:lab` test must be designed not to page production on-call. If a broad rule adds extra recipients, clarify that before assuming the template is isolated.
 
-### Lớp 2: thông báo xuất hiện đúng đích
+### Layer 2: Notification appears at the right destination
 
-Datadog **Test Notifications → Run Test** gửi thật tới người và service được liệt kê. Test tạo event có tiêu đề `[TEST]`; chọn transition/group phù hợp cấu hình. Xem [Notifications — Test notifications](https://docs.datadoghq.com/monitors/notify/#test-notifications).
+Datadog **Test Notifications → Run Test** sends for real to the listed people and services. The test creates an event titled `[TEST]`; choose a transition/group supported by the configuration. See [Notifications — Test notifications](https://docs.datadoghq.com/monitors/notify/#test-notifications).
 
-Chỉ thực hiện gửi khi đích, thời điểm và người tham gia bài thử đã được thống nhất. Nếu đích là paging, test có thể gây tác động vận hành theo cấu hình của hệ thống nhận. Nhãn `[TEST]` không biến nó thành thao tác chỉ xem trước.
+Send only when destinations, timing, and exercise participants are agreed upon. If the destination is paging, a test can trigger operational effects per the receiving system's configuration. The `[TEST]` label does not turn it into a preview-only action.
 
-Tại đích, đối chiếu:
+At the destination, cross-check:
 
-| Bằng chứng cần ghi | Ví dụ kết quả hợp lệ trong lab |
+| Evidence to record | Example valid lab result |
 |---|---|
-| Đích cụ thể | Tin nằm trong đúng hộp thư, workspace/channel hoặc tenant/team/channel |
-| Context | Service, environment và group không bị rỗng hoặc nhầm |
-| Trạng thái | Nội dung phản ánh đúng transition đang thử |
-| Đối tượng paging | Tạo/đóng đúng đối tượng mong đợi của bài thử |
-| Thời gian | Có mốc bắt đầu và mốc quan sát được, kèm múi giờ |
+| Specific destination | Message sits in the exact mailbox, workspace/channel, or tenant/team/channel |
+| Context | Service, environment, and group are neither empty nor wrong |
+| State | Content accurately reflects the transition being tested |
+| Paging object | Creates/closes the expected object for the exercise |
+| Timing | Includes start timestamp and observed timestamp, with timezone |
 
-Đừng chỉ ghi “đã bấm Run Test”. Ghi kết quả nhìn thấy và phần chưa xác minh. Việc một tin tới Slack không chứng minh Teams hoặc PagerDuty cũng đã nhận, dù chúng được chọn trong cùng một cấu hình.
+Do not merely write "clicked Run Test." Record what was observed and what remains unverified. A message arriving in Slack does not prove Teams or PagerDuty received it, even if selected in the same setup.
 
-### Lớp 3: người phụ trách có thể nhận và xử lý
+### Layer 3: Responsible person can receive and handle it
 
-Với mục tiêu paging, xác minh người nhận đúng ca, có phương thức liên lạc dùng được, biết cách acknowledge và có đường escalation đã thống nhất. Với mục tiêu theo dõi qua chat/email, xác minh ai đọc và xử lý theo quy trình đã chọn.
+For paging goals, verify the right on-call person receives it, has working contact methods, knows how to acknowledge, and has an agreed escalation path. For chat/email tracking goals, verify who reads and acts per the chosen workflow.
 
-Notification test không thay cho kiểm chứng query phát hiện một incident thật. Nó cũng không tự chứng minh mọi chuyển cấp hoặc thay ca đều hoạt động. Phạm vi bài thử cần nói rõ đang kiểm tra nội dung, đường chuyển tin hay đầy đủ quy trình tiếp nhận.
+A notification test does not replace verifying that a query detects a real incident. Nor does it prove all escalations or shift handoffs work. Test scope must state clearly whether it checked content, delivery path, or the full intake workflow.
 
-Nếu chưa được phép gửi tới đích thật, vẫn có thể hoàn thành bảng thiết kế và đọc cấu hình; ghi “chưa kiểm chứng delivery”, không ghi “đã tích hợp thành công”.
+If not yet authorized to send to real destinations, you can still finish the design table and read configuration; record "delivery unverified," not "integration succeeded."
 
-## 15. Điều tra lỗi theo đoạn đường bị đứt
+## 15. Troubleshooting Failures by Broken Segment
 
-Khi không thấy notification, bắt đầu từ bằng chứng đã có rồi thu hẹp đoạn chưa chắc chắn. Bảng sau mô tả hướng điều tra, không khẳng định một nguyên nhân duy nhất cho mọi lỗi.
+When a notification is missing, start from existing evidence and narrow down the uncertain segment. The table below describes investigation directions, not a single root cause for every failure.
 
-| Triệu chứng | Đoạn cần kiểm tra trước | Câu hỏi giúp phân biệt |
+| Symptom | Segment to check first | Distinguishing question |
 |---|---|---|
-| Không có ALERT đúng lúc | Tín hiệu và evaluation | Monitor có thực sự phát hiện điều kiện thuộc scope không? |
-| Có ALERT nhưng không thấy recipient mong đợi | Template và rule | Handle có render trong transition/group đó không? |
-| Email không tới hộp thư | Địa chỉ và đường phân phối | Địa chỉ/user có hợp lệ; thư có bị chặn hoặc phân loại không? |
-| Slack không có tin | Handle, workspace và channel | Đúng workspace; app và channel có được cấu hình không? |
-| Teams không có tin | Tenant/team/channel và kiểu tích hợp | Đang dùng App, Workflows hay connector cũ; connection có còn hoạt động không? |
-| Paging tới sai đội | Ánh xạ handle và cấu hình phía paging | Service/Team nào thực sự nhận; lịch/routing nào có hiệu lực? |
-| Page tồn tại nhưng người trực chưa nhận được | Phương thức liên lạc và escalation | Ai đang được nhắm tới; có bằng chứng gửi/nhận ở lớp đó không? |
-| Recovery có tin chat nhưng Page vẫn mở | Vòng đời recovery | Handle paging có mặt trong recovery và đối tượng cần đóng có khớp không? |
-| Một người nhận lặp nhiều lần | Nguồn thông báo và vòng đời | Có nhiều monitor, nhiều đường integration, renotify hoặc escalation không? |
-| Người nhận mở link bị từ chối | Quyền tài nguyên điều tra | Họ có quyền cần thiết và đang ở đúng organization/site không? |
+| No ALERT on time | Signal and evaluation | Did the monitor actually detect the condition within scope? |
+| ALERT occurred yet expected recipient missing | Template and rules | Did the handle render in that transition/group? |
+| Email did not reach mailbox | Address and mail delivery path | Is the address/user valid; was mail blocked or filtered? |
+| No message in Slack | Handle, workspace, and channel | Right workspace; are the app and channel configured? |
+| No message in Teams | Tenant/team/channel and integration type | Using App, Workflows, or legacy connector; is the connection still active? |
+| Paging went to wrong team | Handle mapping and paging-side setup | Which Service/Team actually received it; what schedule/routing is active? |
+| Page exists yet on-call did not receive it | Contact methods and escalation | Who is being targeted; is there send/receive evidence at that layer? |
+| Recovery posted in chat yet Page stays open | Recovery lifecycle | Was the paging handle in recovery, and does the target object match? |
+| One person notified repeatedly | Notification sources and lifecycle | Are there multiple monitors, multiple integrations, renotify, or escalations? |
+| Responder denied access clicking link | Investigation resource permissions | Do they have required permissions and are they in the right org/site? |
 
-Không thay threshold chỉ để làm một notification xuất hiện nếu đoạn lỗi nằm ở integration. Tương tự, việc gõ thêm handle nhiều lần không giải quyết credential mất hiệu lực.
+Do not change thresholds just to make a notification appear when the broken segment is in the integration. Similarly, typing a handle multiple times does not fix expired credentials.
 
-Khi cần nhờ nhóm khác kiểm tra, cung cấp tên monitor/group, transition, thời gian, tên handle và đích mong đợi. Không gửi credential để chứng minh rằng mình đã cấu hình. Nếu bằng chứng có nội dung nhạy cảm, dùng bản đã giảm dữ liệu hoặc tham chiếu được cấp quyền.
+When asking another team to check, provide monitor/group name, transition, time, handle name, and expected destination. Do not send credentials to prove you configured it. If evidence contains sensitive content, use a redacted version or authorized references.
 
-Thông báo tới chậm cần có hai mốc rõ ràng: mốc monitor tạo điều kiện/notification liên quan và mốc quan sát tại đích. Mốc người dùng mở ứng dụng có thể muộn hơn lúc tin đã tới; không dùng hai mốc khác nghĩa để kết luận integration chậm bao nhiêu.
+Delayed notifications need two clear timestamps: when the monitor generated the relevant condition/notification and when it was observed at the destination. When a user opens an app may be later than when the message arrived; do not use two timestamps with different meanings to claim how slow an integration is.
 
-## 16. Kiểm soát trùng lặp và chuyển đổi kênh
+## 16. Controlling Duplication and Channel Migrations
 
-Một cảnh báo gửi vào hai đích có thể có chủ đích: paging để giao việc, chat để cộng tác. Vấn đề xuất hiện khi đường đi không rõ khiến cùng người bị gọi nhiều lần hoặc recovery chỉ đóng được một phần.
+An alert sent to two destinations can be intentional: paging to assign work, chat to collaborate. Problems appear when unclear paths notify the same person multiple times or recovery closes only one side.
 
-Ví dụ tự dựng, monitor lab gửi trực tiếp tới `@pagerduty-lab-checkout`, đồng thời một đường khác cũng chuyển cùng tình huống tới hệ thống paging. Trước khi gọi đây là dự phòng, cần biết:
+As a self-constructed example, a lab monitor sends directly to `@pagerduty-lab-checkout`, while another path also forwards the same scenario to the paging system. Before calling this redundancy, you need to know:
 
-1. Hai đường tạo cùng đối tượng hay hai đối tượng riêng?
-2. Nếu chỉ một đường nhận recovery thì đối tượng còn lại được xử lý thế nào?
-3. Người trực acknowledge ở đâu, và đội còn lại nhìn thấy việc nhận trách nhiệm bằng cách nào?
-4. Đường nào phải tiếp tục hoạt động khi một integration lỗi?
-5. Ai xác nhận việc chuyển đổi đã xong và ai quản lý cấu hình cũ?
+1. Do the two paths create the same object or two separate objects?
+2. If only one path receives recovery, how is the other object handled?
+3. Where does the on-call responder acknowledge, and how does the other group see ownership was taken?
+4. Which path must keep working if one integration fails?
+5. Who confirms migration completion and who manages the old configuration?
 
-Không giả định có một cơ chế fallback tự động giữa email, Slack, Teams và paging chỉ vì cả bốn đã được kết nối. Nếu cần fallback, thiết kế và kiểm chứng cơ chế cụ thể cùng chủ sở hữu của nó.
+Do not assume an automatic fallback exists across email, Slack, Teams, and paging just because all four are connected. If a fallback is needed, design and verify that specific mechanism with its owner.
 
-Khi chuyển từ channel hoặc công cụ paging cũ sang mới, dùng một kế hoạch có thể đối chiếu:
+When migrating from an old channel or paging tool to a new one, use a reconcilable plan:
 
-| Giai đoạn | Bằng chứng cần có |
+| Phase | Required evidence |
 |---|---|
-| Trước chuyển đổi | Đích cũ, recipient sources, đối tượng đang mở và cấu hình cần khôi phục |
-| Chuẩn bị đích mới | Chủ sở hữu, quyền xem, lịch/escalation nếu có và handle đúng |
-| Kiểm tra được phép | Trigger/recovery và tác động tới người tham gia lab |
-| Chuyển routing | Phạm vi nhỏ đã xác định; biết cấu hình nào vừa đổi |
-| Kết thúc | Không còn recipient cũ ngoài ý muốn; có người nhận trách nhiệm duy trì |
+| Pre-migration | Old destination, recipient sources, open objects, and rollback configuration |
+| Prepare new destination | Owner, view permissions, schedule/escalation if any, and right handle |
+| Authorized test | Trigger/recovery and impact on lab participants |
+| Switch routing | Defined small scope; know exact settings just changed |
+| Completion | No unintended old recipients remain; someone owns maintenance |
 
-Giữ đặc biệt cẩn thận với monitor đang ALERT khi chuyển routing. Một trigger có thể đã tới hệ thống cũ trong khi recovery tương lai chỉ còn tới đích mới. Cần thống nhất cách xử lý đối tượng đang mở, không giả định đổi handle sẽ tự chuyển lịch sử và trạng thái giữa hai công cụ.
+Be especially careful with monitors currently in ALERT during routing changes. A trigger may have gone to the old system while future recovery only goes to the new destination. Agree on how to handle open objects; do not assume swapping a handle transfers history and state between two tools automatically.
 
-Số lượng notification còn chịu ảnh hưởng từ group, transition, renotify và escalation. Có thể dùng bảng liệt kê nhóm đích để ước lượng tải cho người trực; đây không phải công thức tính phí Datadog hoặc phí của nhà cung cấp paging. Nếu cần ước lượng chi phí, dựa vào usage và hợp đồng cụ thể của các sản phẩm đang dùng.
+Notification volume is also affected by groups, transitions, renotify, and escalations. You can use a destination-group listing to estimate responder load; this is not a Datadog billing or paging provider pricing formula. If estimating costs, rely on actual usage and contracts for the products used.
 
-## 17. Bài thực hành: nối một monitor lab với chat và paging
+## 17. Practice Exercise: Connect a Lab Monitor to Chat and Paging
 
-Mục tiêu là giải thích được một đường thông báo hoàn chỉnh. Không bắt buộc một organization phải cài cả Slack lẫn Teams hoặc đồng thời có nhiều công cụ trực vận hành.
+The goal is to explain a complete notification path. An organization does not have to install both Slack and Teams or run multiple on-call tools simultaneously.
 
-### Bước 1: chọn hai vai trò
+### Step 1: choose two roles
 
-Chọn một đích cộng tác: Slack **hoặc** Microsoft Teams theo môi trường hiện có. Chọn một đích paging nếu bài thực hành có quyền sử dụng: Datadog On-Call **hoặc** PagerDuty. Email có thể dùng để học cách nhận notification theo hộp thư nhóm.
+Pick one collaboration destination: Slack **or** Microsoft Teams depending on the available environment. Pick one paging destination if authorized for the lab: Datadog On-Call **or** PagerDuty. Email can be used to practice receiving notifications via a group mailbox.
 
-Nếu chỉ được thiết kế mà chưa có quyền kết nối, giữ trạng thái bài tập là thiết kế và xác minh cấu hình đọc được. Không tạo integration bằng tài khoản cá nhân chỉ để hoàn thành một ô kiểm tra.
+If only designing without permission to connect integrations, keep the exercise status as design and verifiable readable settings. Do not create integrations using personal accounts just to check a box.
 
-### Bước 2: viết ánh xạ và mục tiêu
+### Step 2: write the mapping and goal
 
-Dùng các giá trị tự dựng sau để mô tả, rồi thay bằng tài nguyên lab thực khi được phép:
+Use the following self-constructed values to describe it, then swap in real lab resources when authorized:
 
 ```text
 Service: checkout
 Environment: lab
-Triệu chứng: monitor lỗi/độ trễ cần người lab điều tra
-Đích chat: một channel lab đã chọn
-Đích paging: một đội hoặc service paging lab
-Người xử lý chính: đội checkout lab
-Đích cần nhận recovery: chat và paging đã chọn
-Không thuộc phạm vi: recipient production
+Symptom: error/latency monitor needing lab investigation
+Chat destination: a chosen lab channel
+Paging destination: a lab paging team or service
+Primary handler: checkout lab team
+Destinations needing recovery: chosen chat and paging
+Out of scope: production recipients
 ```
 
-Ghi chính xác tên đích và người sở hữu. Đừng bỏ qua tenant/workspace chỉ vì chỉ có một channel tên `lab-checkout` trong màn hình hiện tại.
+Record exact destination names and owners. Do not omit tenant/workspace just because only one channel named `lab-checkout` appears on the current screen.
 
-### Bước 3: lập ma trận trước khi thử
+### Step 3: build a matrix before testing
 
-| Trường hợp | Đầu ra mong đợi trong bài tập |
+| Case | Expected outcome in exercise |
 |---|---|
-| ALERT của checkout lab | Tới chat lab và paging lab đã chọn |
-| Recovery tương ứng | Tới các đích cần khép vòng đời; kiểm tra đối tượng paging |
-| Một service ngoài phạm vi | Không đi vào routing dành riêng cho checkout lab |
-| Cùng service nhưng environment ngoài lab | Không gọi đích paging lab bằng rule của bài tập |
-| Người trực chưa acknowledge | Có hành vi chuyển cấp đúng với thiết kế được phép kiểm tra |
-| App/workflow/handle thay đổi | Bài kiểm tra nhận ra cấu hình cần xác minh lại |
+| Checkout lab ALERT | Reaches chosen lab chat and lab paging |
+| Corresponding recovery | Reaches destinations needed to close lifecycle; verify paging object |
+| An out-of-scope service | Does not enter routing dedicated to checkout lab |
+| Same service, non-lab environment | Does not trigger lab paging via exercise rules |
+| Responder has not acknowledged | Escalation behaves per design authorized for testing |
+| App/workflow/handle changed | Check catches configuration needing re-verification |
 
-Những hàng ngoài scope nên được kiểm tra bằng đọc cấu hình hoặc dữ liệu giả phù hợp; không cần tạo cảnh báo production. Chỉ thực hiện hành động gửi, paging hoặc chuyển cấp trong phạm vi thực hành đã được giao.
+Out-of-scope rows should be verified by reading configurations or appropriate mock data; there is no need to trigger production alerts. Perform sending, paging, or escalation actions only within the authorized exercise scope.
 
-### Bước 4: ghi nhận kết quả theo từng lớp
+### Step 4: record results layer by layer
 
-Tách bảng thiết kế, kết quả render và bằng chứng nhận tại đích. Nếu chỉ xác minh chat, ghi paging chưa kiểm chứng. Nếu Page đã tạo nhưng chưa kiểm tra người trực nhận được, không ghi toàn bộ quy trình đã đạt.
+Separate the design table, render results, and destination delivery evidence. If only chat was verified, mark paging as unverified. If a Page was created yet responder receipt was not tested, do not mark the whole workflow as passed.
 
-Khi có lỗi, đánh dấu đoạn đường cần điều tra theo phần trước và sửa nguyên nhân đã có bằng chứng. Sau một thay đổi, kiểm tra lại phần chịu tác động, gồm recovery nếu recipient hoặc template vừa đổi.
+When failures occur, mark the segment needing investigation per earlier sections and fix the evidenced cause. After a change, retest affected parts, including recovery if recipients or templates changed.
 
-Đầu ra tốt của bài tập là người học có thể chỉ ra monitor/group nào, transition nào, recipient từ nguồn nào, integration tới tài nguyên nào và ai nhận trách nhiệm. Việc liệt kê bốn logo integration chưa chứng minh được điều đó.
+A good exercise output lets the learner point out which monitor/group, which transition, which recipient source, which integration target resource, and who takes ownership. Listing four integration logos does not prove that.
 
-## 18. Hồ sơ bàn giao và duy trì tích hợp
+## 18. Handoff Dossier and Integration Maintenance
 
-Đường notification cần được duy trì sau ngày cấu hình. Những thay đổi như đổi tên channel, tái cấu trúc đội, thay người sở hữu workflow, đổi lịch hoặc xoay credential có thể làm ánh xạ cũ không còn đúng.
+Notification paths require upkeep after configuration day. Changes like channel renames, team restructurings, workflow owner changes, schedule edits, or credential rotations can invalidate old mappings.
 
-Có thể dùng mẫu bàn giao ngắn sau:
+You can use this short handoff template:
 
 ```text
-Mục tiêu và phạm vi monitor/group:
-Datadog organization/site và environment:
-Nguồn recipient: template, notification rule hoặc cấu hình khác:
-Email: địa chỉ/nhóm thư và người sở hữu:
-Chat: workspace hoặc tenant/team/channel; tên handle:
-Kiểu tích hợp Teams nếu có: Datadog App hoặc Workflows:
-Paging: công cụ, service/Team, lịch và escalation chịu trách nhiệm:
-Các transition được routing và các đích nhận recovery:
-Người xử lý chính; nơi ghi nhận acknowledge:
-Tài nguyên điều tra và quyền truy cập cần có:
-Mốc kiểm tra, phạm vi được thử và bằng chứng tối thiểu:
-Phần chưa kiểm chứng hoặc giới hạn còn lại:
-Chủ sở hữu cấu hình; điều kiện cần kiểm tra lại:
-Cách xử lý đối tượng đang mở khi chuyển routing:
+Monitor/group goal and scope:
+Datadog organization/site and environment:
+Recipient sources: template, notification rule, or other settings:
+Email: address/mailing list and owner:
+Chat: workspace or tenant/team/channel; handle name:
+Teams integration type if applicable: Datadog App or Workflows:
+Paging: tool, service/Team, responsible schedule and escalation:
+Routed transitions and recovery-receiving destinations:
+Primary handler; where acknowledgement is recorded:
+Investigation resources and required access permissions:
+Test date, tested scope, and minimal evidence:
+Unverified parts or remaining limitations:
+Configuration owner; conditions requiring re-verification:
+How open objects are handled during routing changes:
 ```
 
-Hồ sơ không cần chứa token, integration key hoặc URL webhook. Nó cần đủ để người có thẩm quyền tìm cấu hình và biết ai chịu trách nhiệm khi đường thông báo thay đổi.
+The dossier does not need tokens, integration keys, or webhook URLs. It needs enough detail for authorized staff to locate configurations and know who is responsible when notification paths change.
 
-Tích hợp hoàn chỉnh nối được ba điều: monitor phát hiện đúng phạm vi, notification tới đúng đích và người phù hợp nhận được công việc. Kiểm tra riêng trigger, recovery và quá trình tiếp nhận giúp email, Slack, Microsoft Teams và công cụ trực vận hành trở thành một phần hữu ích của việc vận hành dựa trên metrics, logs và traces.
+A complete integration connects three things: monitors detect the right scope, notifications reach the right destinations, and the right people receive the work. Testing triggers, recoveries, and intake workflows separately makes email, Slack, Microsoft Teams, and on-call tools a useful part of operations built on metrics, logs, and traces.

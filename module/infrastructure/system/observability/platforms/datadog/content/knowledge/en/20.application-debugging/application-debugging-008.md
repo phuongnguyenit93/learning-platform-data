@@ -1,115 +1,115 @@
-# Exception Replay và dữ liệu trạng thái tại thời điểm lỗi
+# Exception Replay and Error-Time State Data
 
-Stack trace cho biết một đường code liên quan tới lỗi, nhưng thường chưa trả lời được các biến có giá trị gì và vì sao chương trình đi vào nhánh đó. Exception Replay bổ sung ngữ cảnh thực thi cùng variable snapshots cho những exception được hỗ trợ, giúp người điều tra có thêm bằng chứng ngay trong Error Tracking.
+A stack trace shows a code path related to an error, yet rarely answers what values variables held or why execution entered that branch. Exception Replay adds execution context and variable snapshots for supported exceptions, giving investigators richer evidence directly inside Error Tracking.
 
-Tên “Replay” không có nghĩa Datadog tự gửi lại request, chạy lại giao dịch hoặc phục hồi nguyên một tiến trình về quá khứ. Trong workflow của bài, người vận hành xem dữ liệu đã được thu quanh một lần exception, rồi dùng nó để đặt giả thuyết và thiết kế ca tái hiện phù hợp.
+The name "Replay" does not mean Datadog automatically resends requests, replays transactions, or rolls an entire process back in time. In this workflow, operators inspect data captured around a single exception occurrence and use it to form hypotheses and build appropriate reproduction cases.
 
-## 1. Exception Replay bổ sung gì cho Error Tracking?
+## 1. What Does Exception Replay Add to Error Tracking?
 
-| Nguồn | Câu hỏi thường trả lời |
+| Source | Question Typically Answered |
 | --- | --- |
-| Issue trong Error Tracking | Những lỗi nào được nhóm lại và có mức ảnh hưởng nào? |
-| APM trace | Request đi qua các service/dependency ra sao? |
-| Stack trace | Những frame nào liên quan tới lỗi được báo cáo? |
-| Exception Replay snapshot | Giá trị trạng thái nào đã được thu ở các frame/vị trí liên quan? |
-| Logs nghiệp vụ | Các sự kiện và kết quả được ứng dụng chủ động ghi lại |
+| Error Tracking issue | Which errors are grouped together and what is their impact? |
+| APM trace | How did the request flow across services/dependencies? |
+| Stack trace | Which frames were involved in the reported error? |
+| Exception Replay snapshot | Which state values were captured at relevant frames/locations? |
+| Business logs | Events and outcomes actively logged by the application |
 
-Theo tài liệu Datadog hiện tại, Exception Replay hỗ trợ các exception từ APM của những runtime được liệt kê; nó không áp dụng trực tiếp cho mọi lỗi nguồn Logs hoặc RUM. Việc một issue có stack trace không tự chứng minh issue đó có dữ liệu replay. [Tài liệu Exception Replay in Error Tracking](https://docs.datadoghq.com/error_tracking/backend/exception_replay/).
+Per current Datadog documentation, Exception Replay supports APM exceptions for listed runtimes; it does not apply directly to all Logs or RUM error sources. An issue having a stack trace does not prove it has replay data. [Exception Replay in Error Tracking Documentation](https://docs.datadoghq.com/error_tracking/backend/exception_replay/).
 
-Mục tiêu là giảm khoảng trống giữa “đã biết có lỗi” và “đã biết điều kiện cụ thể của một lần lỗi”. Snapshot vẫn là bằng chứng quan sát có giới hạn, không phải kết luận root cause hoàn chỉnh.
+The goal is closing the gap between "we know an error occurred" and "we know the exact conditions of an occurrence." A snapshot remains bounded observational evidence, not a complete root cause conclusion.
 
-## 2. Hiểu đúng “trạng thái tại thời điểm lỗi”
+## 2. Understanding "State at the Time of Error" Properly
 
-Dữ liệu có thể gồm local variables, parameters và thông tin của các frame được capture theo cơ chế runtime. Cần đọc chúng cùng vị trí và thời gian capture.
+Data may include local variables, parameters, and frame details captured per runtime mechanics. Read them together with capture location and timestamp.
 
-Không nên suy rằng một snapshot là:
+Do not assume a snapshot is:
 
-- Bản chụp nguyên tử của mọi thread trong tiến trình.
-- Toàn bộ heap hoặc tất cả field của mọi object.
-- Toàn bộ request body và response từ dependency.
-- Trạng thái database đúng cùng thời điểm.
-- Lịch sử thay đổi mọi biến trước khi exception xảy ra.
+- An atomic freeze-frame of every thread in the process.
+- The entire heap or all fields of every object.
+- The full request body and dependency responses.
+- Exact database state at that instant.
+- A mutation history of every variable prior to the exception.
 
-Ví dụ một biến `itemCount` bằng 0 ở frame đã capture là bằng chứng tại frame/lần thu đó. Nó chưa cho biết biến được đặt thành 0 ở đâu, có bị thread khác thay đổi không hoặc mọi occurrence cùng issue đều có giá trị giống nhau.
+For example, seeing `itemCount` equal to `0` in a captured frame is evidence at that frame and capture instant. It does not show where it became `0`, whether another thread modified it, or whether every occurrence in the issue holds the same value.
 
-Với nhiều frame hoặc nhiều sample, không ghép các giá trị từ những occurrence khác nhau thành một trạng thái tưởng tượng của cùng request. Giữ định danh sample, trace/span liên quan, version và timestamp trong quá trình điều tra.
+Across multiple frames or samples, never stitch values from different occurrences into an imaginary state of one request. Keep sample IDs, related trace/span IDs, `version`, and timestamps explicit during investigation.
 
-## 3. Điều kiện sử dụng cần kiểm tra
+## 3. Prerequisites to Check Before Use
 
-Các yếu tố quan trọng:
+Key factors:
 
-| Nhóm | Cần xác nhận |
+| Area | What to Verify |
 | --- | --- |
-| Nguồn lỗi | Exception thuộc APM và đường instrumentation được hỗ trợ |
-| Runtime/SDK | Ngôn ngữ, phiên bản SDK và các giới hạn runtime |
-| Agent/site | Agent cùng Datadog site có hỗ trợ chức năng |
-| Enablement | Môi trường/service thực sự đã bật theo đường cấu hình phù hợp |
-| Remote Configuration | Cần thiết cho những đường bật/quản lý trong ứng dụng tương ứng |
-| Identity | Service, env, version khớp artifact đang chạy |
-| Dữ liệu snapshot | Đường log ingest/index và quyền xem đáp ứng yêu cầu |
+| Error source | Exception comes from APM and a supported instrumentation path |
+| Runtime/SDK | Language, SDK version, and runtime limitations |
+| Agent/site | Agent and Datadog site support the feature |
+| Enablement | `env`/`service` actually has it enabled via the right config path |
+| Remote Configuration | Required for corresponding in-app enablement/management paths |
+| Identity | `service`, `env`, `version` match the running artifact |
+| Snapshot data | Log ingest/index pipeline and read permissions meet requirements |
 
-Đường bật mặc định, trong giao diện hoặc qua biến môi trường có yêu cầu phiên bản khác nhau. Không lấy phiên bản tối thiểu của một cách bật áp cho tất cả cách còn lại. Kiểm tra bảng setup cho tổ hợp SDK/Agent đang dùng.
+Default, UI-based, and environment-variable enablement paths can have different version requirements. Never apply one enablement path's minimum version blindly to all others. Check the setup matrix for your exact SDK/Agent pair.
 
-Một khai báo bật thủ công có thể là:
+A manual enablement setting might be:
 
 ```text
 DD_EXCEPTION_REPLAY_ENABLED=true
 ```
 
-Đây là phần cấu hình minh họa, không thay thế setup APM, Agent, identity và support. Nếu cấu hình runtime yêu cầu restart/rollout để nhận biến, việc sửa manifest chưa làm process cũ tự nhận giá trị mới. Cũng cần kiểm tra nguồn cấu hình có quyền ưu tiên thực tế, không chỉ một toggle trên giao diện.
+This is an illustrative snippet, not a substitute for APM, Agent, identity, and support prerequisites. If runtime config requires a restart/rollout to take effect, editing a manifest will not update old running processes. Also check which config source takes precedence rather than relying solely on a UI toggle.
 
-## 4. Hiểu đường dữ liệu snapshot
+## 4. Understanding the Snapshot Data Path
 
-Có thể hình dung:
+Picture it as:
 
 ```text
-Exception xảy ra trên đường APM được hỗ trợ
+Exception occurs on a supported APM path
     ↓
-SDK chọn/capture ngữ cảnh theo cơ chế và giới hạn
+SDK selects/captures context per mechanics and limits
     ↓
-Redaction và giới hạn dữ liệu tại đường thu
+Redaction and data limits applied at collection path
     ↓
-Snapshot được gửi như dữ liệu log có liên kết APM
+Snapshot shipped as log data linked to APM
     ↓
-Ingest/index/retention theo cấu hình
+Ingest / index / retention per configuration
     ↓
-Error Tracking hiển thị sample cùng ngữ cảnh replay
+Error Tracking displays sample with replay context
 ```
 
-Vì snapshot và span có đường lưu/tìm kiếm liên quan nhưng khác nhau, trace có thể còn trong khi snapshot không còn khả dụng, hoặc snapshot đã được thu nhưng không tìm được trong phạm vi quyền/thời gian/index hiện tại.
+Because snapshots and spans follow related yet distinct storage/search paths, a trace can remain while the snapshot expires, or a snapshot may be captured yet hidden by current permissions, timeframes, or index filters.
 
-Exception Replay snapshots dùng nguồn `source:dd_debugger` theo hướng dẫn Datadog. Kiểm tra tuyến log này thay vì chỉ xem log file nghiệp vụ của ứng dụng. Cấu hình index cần giữ được dữ liệu mong muốn và không bị một tuyến ưu tiên trước loại ngoài ý định.
+Exception Replay snapshots use `source:dd_debugger` per Datadog documentation. Inspect that log route rather than checking only application business log files. Index configuration must retain expected records without an earlier catch-all or filter dropping them unintentionally.
 
-Log đi vào index đầu tiên có filter khớp; exclusion filters có thể loại log khỏi indexing. Một index đặt sau catch-all không tự cứu được log đã đi vào tuyến trước. [Tài liệu Logs Indexes](https://docs.datadoghq.com/logs/log_configuration/indexes/).
+Logs enter the first matching index; exclusion filters can drop logs from indexing. An index placed after a catch-all cannot rescue logs already routed earlier. [Logs Indexes Documentation](https://docs.datadoghq.com/logs/log_configuration/indexes/).
 
-Không mở retention rộng cho toàn bộ logs chỉ để sửa một khoảng trống snapshot. Xác định đúng source, phạm vi và yêu cầu lưu dữ liệu trước.
+Do not extend retention broadly for all logs just to fix a snapshot gap. Identify the exact source, scope, and storage requirements first.
 
-## 5. Bắt đầu điều tra từ issue và một occurrence cụ thể
+## 5. Start Investigating From an Issue and a Specific Occurrence
 
-Khi có lỗi cần xem:
+When reviewing an error:
 
-1. Chọn đúng service, môi trường và khoảng thời gian.
-2. Mở issue, đọc error type/message và các sample.
-3. Xác định sample có Exception Replay data.
-4. Ghi version, timestamp, process cùng trace/span liên quan.
-5. Mở stack/frame và variable data được cung cấp.
-6. Đối chiếu code của artifact tương ứng.
+1. Select the right `service`, environment, and time range.
+2. Open the issue and read error type/message and samples.
+3. Identify samples carrying Exception Replay data.
+4. Record `version`, timestamp, process, and related trace/span.
+5. Open provided stacks/frames and variable data.
+6. Compare against source code of the matching artifact.
 
-Query được Datadog hướng dẫn để tìm errors có dữ liệu debug đã capture là:
+The Datadog-documented query to find errors with captured debug data is:
 
 ```text
 @error.debug_info_captured:true
 ```
 
-Dùng trong Error Tracking Explorer phù hợp, kết hợp phạm vi service/env và thời gian cần điều tra. Cú pháp field và giao diện cần được xác nhận theo nguồn hiện tại; không thay nó thành một query log tùy ý rồi kỳ vọng cùng kết quả.
+Use it in the appropriate Error Tracking Explorer combined with `service`/`env` scope and timeframe. Confirm exact field syntax and UI behavior in your active source rather than turning it into an arbitrary log query expecting identical results.
 
-Một issue có thể có nhiều sample theo nhiều version. Chọn đúng occurrence cần giải thích, đặc biệt trong rolling deployment. Sample cuối cùng của issue không tự đại diện cho mọi request của release mới.
+An issue can span samples across multiple versions. Pick the exact occurrence you want to explain, especially during rolling deployments. The latest sample in an issue does not automatically represent every request on the new release.
 
-## 6. Nối stack với source code đúng version
+## 6. Linking Stacks to Exact-Version Source Code
 
-Source Code Integration giúp hiển thị code preview và các giá trị đã capture trong ngữ cảnh source phù hợp. Điều cần tin cậy không chỉ là tên file mà còn là commit/build của artifact đang chạy.
+Source Code Integration renders code previews and captured values in relevant source context. Reliability depends not only on filenames, but on matching the commit/build of the running artifact.
 
-Ví dụ lỗi ở:
+Example error path:
 
 ```text
 UnitPriceCalculator.calculate
@@ -117,49 +117,49 @@ OrderPricingService.quote
 OrderController.create
 ```
 
-Nếu source preview trỏ branch mới hơn production, một số dòng hoặc local variables có thể đã khác. Đối chiếu version/deployment với repository reference trước khi diễn giải.
+If source preview points to a branch newer than production, lines or local variables may have shifted. Cross-check `version`/deployment against repository references before interpreting.
 
-Stack được báo cáo cũng có ngữ nghĩa theo tracer. Datadog mô tả rằng stack trên error span có thể là stack ở nơi lỗi được xử lý, không luôn là chính vị trí throw trong mọi ngôn ngữ/phiên bản. Không bỏ qua cause chain hoặc cho rằng frame đầu hiển thị luôn là nơi tạo nguyên nhân gốc. [Tài liệu Stack Traces in Error Tracking](https://docs.datadoghq.com/tracing/error_tracking/stack_traces/).
+Reported stacks also follow tracer semantics. Datadog notes that the stack on an error span may capture where the error was handled rather than always the exact throw site across every language/version. Never ignore cause chains or assume the top displayed frame created the root cause. [Stack Traces in Error Tracking Documentation](https://docs.datadoghq.com/tracing/error_tracking/stack_traces/).
 
-Đọc từ frame ứng dụng có ý nghĩa, sau đó đi lên caller để xem dữ liệu tới từ đâu. Một frame framework ghi nhận exception thường là ranh giới quan sát, chưa phải đoạn code cần sửa.
+Read from meaningful application frames upward to callers to trace where inputs came from. A framework frame recording the exception is often an observation boundary, not the code needing edits.
 
-## 7. Đọc giá trị null, bị che và thiếu dữ liệu khác nhau
+## 7. Reading Null, Redacted, and Missing Data Differently
 
-| Hiển thị/tình trạng | Cách diễn giải đúng |
+| Display / State | Correct Interpretation |
 | --- | --- |
-| `null` được capture rõ | Giá trị null của biến/field tại điểm thu tương ứng |
-| Redacted | Giá trị đã bị che; chưa biết giá trị thực |
-| Truncated/limited | Chỉ có một phần theo giới hạn capture/serialization |
-| Không có biến | Có thể ngoài scope, không được chọn/capture hoặc thiếu thông tin runtime |
-| Capture/evaluation error | Đường đọc hoặc biểu diễn giá trị gặp lỗi |
-| Không có snapshot cho occurrence | Chưa có bằng chứng trạng thái qua Exception Replay cho occurrence đó |
+| Explicit `null` captured | Variable/field actually held `null` at capture point |
+| Redacted | Value was masked; real value is unknown |
+| Truncated / limited | Partial value per capture/serialization limits |
+| Variable missing | Possibly out of scope, unselected/uncaptured, or missing runtime info |
+| Capture / evaluation error | Error reading or representing the value |
+| No snapshot for occurrence | No state evidence via Exception Replay for that occurrence |
 
-Không biến “redacted” thành chuỗi rỗng trong ca tái hiện, cũng không điền `null` cho mọi biến không hiển thị. Những lựa chọn đó sẽ tạo một đầu vào mới không được snapshot chứng minh.
+Do not turn "redacted" into an empty string in a reproduction case, nor fill `null` for every missing variable. Those choices fabricate inputs unsupported by the snapshot.
 
-Nếu một collection chỉ hiển thị một phần, không kết luận đó là toàn bộ collection. Nếu có count/size được thu, đọc thêm thông tin đó; vẫn kiểm tra ý nghĩa theo công cụ và giới hạn.
+If a collection displays partially, never treat it as the entire collection. If a count/size was captured, read that too—still verifying its meaning against tool limits.
 
-Một số biến có thể đã thay đổi qua các bước xử lý. Chỉ so sánh các giá trị khi biết chúng thuộc frame/vị trí và occurrence nào. “Cùng tên biến” ở hai method không làm chúng trở thành cùng một đối tượng.
+Variables can mutate across processing steps. Compare values only when you know which frame/location and occurrence they belong to. "Same variable name" across two methods does not make them the same object.
 
-## 8. Redaction là một phần của bằng chứng
+## 8. Redaction Is Part of the Evidence
 
-Exception Replay áp dụng cơ chế che dữ liệu, bao gồm mode và các quy tắc theo identifier/type theo khả năng runtime. Strict và Targeted có mức thu/che khác nhau; tên field, kiểu dữ liệu và mẫu nhạy cảm có thể ảnh hưởng những gì được hiển thị.
+Exception Replay enforces data scrubbing, including modes and identifier/type rules per runtime capabilities. Strict and Targeted modes differ in what they collect/mask; field names, data types, and sensitive patterns affect what appears.
 
-Dùng tài liệu scrubbing để hiểu chính sách và kiểm chứng bằng dữ liệu thử; không đổi mode hoặc nới identifier rules chỉ vì một field bị che trong lúc điều tra. Có thể câu hỏi được trả lời bằng số, Boolean hoặc nhãn phân loại thay vì nội dung gốc. [Tài liệu Sensitive Data Scrubbing](https://docs.datadoghq.com/tracing/live_debugger/sensitive-data-scrubbing/).
+Use scrubbing documentation to understand policies and verify with test data; never weaken modes or relax identifier rules simply because a field appeared masked during investigation. Often the question can be answered with numbers, Booleans, or classification labels instead of raw text. [Sensitive Data Scrubbing Documentation](https://docs.datadoghq.com/tracing/live_debugger/sensitive-data-scrubbing/).
 
-Ví dụ:
+For example:
 
-| Câu hỏi | Dữ liệu thường đủ để bắt đầu |
+| Question | Data Usually Sufficient to Start |
 | --- | --- |
-| Có chia cho 0 không? | Giá trị divisor hoặc count đã capture |
-| Có dùng fallback không? | Boolean hoặc kết quả nhánh |
-| Danh sách có vượt ngưỡng không? | Count/kích thước phù hợp |
-| Token nào chính xác đã dùng? | Thường không cần để bắt đầu; kiểm tra trạng thái xác thực và metadata an toàn |
+| Did division by zero happen? | Captured divisor or count value |
+| Was fallback taken? | Boolean or branch outcome |
+| Did a list exceed a threshold? | Appropriate count/size |
+| Which exact token was used? | Usually unnecessary to start; check auth status and safe metadata |
 
-Snapshot là dữ liệu ứng dụng cần quyền truy cập và retention phù hợp. Khi đưa vào báo cáo hoặc ca kiểm thử, trích phần cần thiết hoặc tạo dữ liệu giả giữ đúng đặc tính gây lỗi, không sao chép nguyên context thật sang nơi khác.
+Snapshots are application data requiring proper access control and retention. When writing reports or tests, extract only needed properties or craft synthetic inputs preserving failure characteristics rather than copying raw production context elsewhere.
 
-## 9. Ví dụ một exception do dữ liệu không thỏa invariant
+## 9. Example: Exception Caused by Violating a Data Invariant
 
-Code Java minh họa:
+Illustrative Java code:
 
 ```java
 BigDecimal calculateUnitPrice(BigDecimal total, int itemCount) {
@@ -170,7 +170,7 @@ BigDecimal calculateUnitPrice(BigDecimal total, int itemCount) {
 }
 ```
 
-Giả sử nhóm có một sample ArithmeticException và snapshot ghi nhận:
+Suppose the team sees an `ArithmeticException` sample whose snapshot records:
 
 ```yaml
 service: orders-api
@@ -183,192 +183,192 @@ observed_variables:
   fallbackUsed_in_related_frame: false
 ```
 
-Đây là mẫu ghi chép minh họa, không phải schema snapshot thực tế của Datadog. `fallbackUsed` ở frame liên quan chỉ được dùng khi đã xác nhận nó thuộc cùng occurrence và có ý nghĩa tương ứng.
+This is an illustrative note template, not an actual Datadog snapshot schema. `fallbackUsed` in a related frame should only be used once confirmed to belong to the same occurrence with matching semantics.
 
-Có thể kết luận hẹp rằng divisor từ `itemCount` bằng 0 trong lần thực thi được quan sát, phù hợp với exception chia cho 0. Chưa thể kết luận mọi lỗi cùng issue đều có cùng nguyên nhân, hoặc `total` có một giá trị cụ thể.
+You can narrowly conclude that the divisor `itemCount` was `0` in this observed execution, consistent with division by zero. You cannot yet conclude every error in the issue shares this cause or what specific value `total` held.
 
-Các câu hỏi tiếp theo:
+Follow-up questions:
 
-- Hợp đồng `calculateUnitPrice` có cho phép order rỗng không?
-- Validation ở caller có bị bỏ qua trên một nhánh không?
-- `itemCount` là dữ liệu nhận vào, số sau lọc hay số sau loại phần tử lỗi?
-- Có thay đổi code/config trong version này ảnh hưởng count không?
-- Có đường song song hoặc cập nhật trạng thái khiến count khác dự kiến không?
+- Does `calculateUnitPrice`'s contract permit empty orders?
+- Was caller validation bypassed along some branch?
+- Is `itemCount` raw input, post-filter count, or post-error-removal count?
+- Did a code/config change in this version alter count handling?
+- Could concurrency or state updates alter count unexpectedly?
 
-Không sửa bằng cách âm thầm thay 0 thành 1 chỉ để exception biến mất. Cần chọn hành vi đúng với nghiệp vụ, chẳng hạn từ chối đầu vào không hợp lệ hoặc xử lý order rỗng theo hợp đồng rõ ràng.
+Never "fix" this by silently turning `0` into `1` just to make the exception vanish. Implement proper business behavior—either rejecting invalid inputs or handling empty orders per explicit contract.
 
-## 10. Từ snapshot tới ca tái hiện an toàn
+## 10. From Snapshot to a Safe Reproduction Case
 
-Bản capture có thể cho một điều kiện quan trọng nhưng thiếu phần lớn môi trường. Xây một ca tối thiểu từ invariant đã biết:
+A capture may reveal one crucial condition while omitting most of the environment. Build a minimal test from the known invariant:
 
 ```text
-Đầu vào giả:
+Synthetic input:
   itemCount = 0
-  total = một số tiền giả hợp lệ cho bài thử
+  total = a valid synthetic amount for testing
 
-Đường chạy:
-  gọi cùng method/caller theo hợp đồng cần kiểm tra
+Execution path:
+  invoke the same method/caller per the contract under test
 
-Kỳ vọng trước sửa:
-  tái hiện failure phù hợp hoặc xác nhận còn điều kiện thiếu
+Pre-fix expectation:
+  reproduce the matching failure or confirm missing conditions
 
-Kỳ vọng sau sửa:
-  hành vi với order rỗng đúng hợp đồng, không có phép chia không hợp lệ
+Post-fix expectation:
+  empty-order behavior follows contract without invalid division
 ```
 
-Nếu không tái hiện được, không sửa snapshot bằng cách đoán thêm giá trị để buộc ra exception rồi gọi đó là cùng lỗi. Ghi những gì còn thiếu: cấu hình, trạng thái dependency, dữ liệu đã qua biến đổi, concurrency hoặc lifecycle.
+If it fails to reproduce, do not guess extra values into the snapshot just to force an exception and call it the same bug. Document what is missing: config, dependency state, transformed data, concurrency, or lifecycle.
 
-Với lỗi liên quan đồng thời, giá trị của một snapshot có thể chưa mô tả thứ tự sự kiện giữa các thread. Cần thêm evidence như log timeline, trace relation, lock state hoặc kiểm thử concurrency phù hợp.
+For concurrency bugs, a single snapshot may not reveal event ordering across threads. Gather additional evidence such as log timelines, trace relationships, lock states, or targeted concurrency tests.
 
-Với lỗi gọi dịch vụ ngoài, dùng dữ liệu giả và stub/môi trường thử để tái hiện loại response/timeout. Không phát lại nguyên request giao dịch thật chỉ vì tên tính năng có chữ Replay.
+For external service failures, use synthetic data and stubs/test environments to reproduce response types or timeouts. Never replay real production transaction requests merely because the feature name includes "Replay."
 
-## 11. Không nhầm capture mới với phục hồi lịch sử
+## 11. Do Not Confuse New Captures With Historical Recovery
 
-Nếu tính năng chưa bật tại thời điểm lỗi cũ, bật hôm nay không tự lấy lại các biến của request đã kết thúc hôm qua. Nó tạo khả năng thu dữ liệu của những occurrence phù hợp trong tương lai theo cơ chế SDK.
+If the feature was off when an older bug occurred, enabling it today will not recover variables from yesterday's finished requests. It enables capturing future eligible occurrences per SDK mechanics.
 
-Một số runtime cần quan sát exception trước khi có thể capture ở occurrence tiếp theo. Ngoài ra, rate limit, loại frame và các giới hạn thu có thể làm không có snapshot ngay lần đầu thử.
+Some runtimes must observe an exception first before capturing on subsequent occurrences. Additionally, rate limits, frame types, and capture caps can prevent a snapshot on the very first attempt.
 
-Khi xác minh:
+When verifying:
 
 ```text
-Thời điểm bật/hiệu lực cấu hình
+Enablement / config effective timestamp
     ↓
-Lần phát sinh exception mới có kiểm soát
+Controlled new exception occurrence
     ↓
-Điều kiện capture thực sự được thỏa
+Capture conditions actually satisfied
     ↓
-Snapshot mới được ingest/index
+New snapshot ingested / indexed
 ```
 
-Không dùng sample cũ chỉ có stack để chứng minh bật không thành công. Ngược lại, một snapshot lịch sử còn lưu không chứng minh process mới đang tiếp tục capture sau khi cấu hình đã thay đổi.
+Never cite an older stack-only sample to claim enablement failed. Conversely, a stored historical snapshot does not prove a newly deployed process is still capturing after config changes.
 
-## 12. Rate limit làm snapshot khác bộ đếm lỗi
+## 12. Rate Limits Make Snapshots Differ From Error Counters
 
-Exception Replay có giới hạn capture để kiểm soát chi phí. SDK còn có các cấu hình về khoảng cách capture, số frame hoặc giới hạn phân tích tùy ngôn ngữ và phiên bản. Đọc cấu hình đúng runtime thay vì sao chép giá trị của SDK khác. [Tham chiếu cấu hình Java SDK](https://docs.datadoghq.com/tracing/trace_collection/library_config/java/).
+Exception Replay enforces capture limits to control overhead. SDKs also expose settings for capture intervals, frame counts, or analysis limits depending on language and version. Read docs for your exact runtime instead of copying settings from another SDK. [Java SDK Configuration Reference](https://docs.datadoghq.com/tracing/trace_collection/library_config/java/).
 
-Vì vậy:
+Consequently:
 
-- Một issue nhiều occurrences có thể chỉ có một số ít snapshots.
-- Snapshot count không phải error count hoặc failed-request count.
-- Những snapshot nhìn thấy được không tự là mẫu ngẫu nhiên đại diện mọi biến thể đầu vào.
-- Một frame không có dữ liệu có thể do giới hạn thu, không phải frame đó không chạy.
+- An issue with thousands of occurrences may hold only a handful of snapshots.
+- Snapshot count is neither error count nor failed-request count.
+- Visible snapshots are not automatically a random sample representing all input variants.
+- A frame lacking variables may reflect capture limits, not that the frame never executed.
 
-Ví dụ 10.000 lỗi và 2 snapshots không cho phép kết luận “chỉ 2 request có giá trị biến bất thường”. Chỉ có thể nói có hai lần capture được quan sát theo giới hạn hiện tại.
+For example, 10,000 errors and 2 snapshots do not justify concluding "only 2 requests had unusual variable values." You can only state two captures were observed under current limits.
 
-Dùng Error Tracking/traffic metrics thích hợp để đo tác động và dùng snapshots để giải thích từng trường hợp. Nếu thiếu coverage cho một giả thuyết cụ thể, cân nhắc một logpoint/probe có mục tiêu trong môi trường được hỗ trợ, thay vì lập tức giảm mọi giới hạn capture.
+Use Error Tracking/traffic metrics to measure impact and snapshots to explain concrete cases. If coverage is missing for a specific hypothesis, consider a targeted logpoint/probe in supported environments rather than dropping all capture limits globally.
 
-## 13. Quy trình khi chưa thấy dữ liệu replay
+## 13. Workflow When Replay Data Is Missing
 
-| Dấu hiệu | Điều cần kiểm tra |
+| Symptom | What to Check |
 | --- | --- |
-| Issue chỉ từ Logs hoặc RUM | Nguồn đó không tự đáp ứng phạm vi APM Exception Replay |
-| APM có lỗi nhưng không có snapshot | Enablement, support, occurrence mới và capture limits |
-| Có snapshot ở version cũ, không có ở mới | Rollout, SDK/runtime khác, identity và thời điểm cấu hình hiệu lực |
-| Một số frame không có variables | Scope/symbol, frame exclusions và giới hạn capture |
-| Variables bị che | Redaction mode/identifier/type rules và dữ liệu thử |
-| Đã có debug capture metadata nhưng không mở được | Quyền, khoảng thời gian, index/retention và liên kết dữ liệu |
-| Logs `source:dd_debugger` không có trong tìm kiếm | Tuyến ingest/index, exclusion filters, quota và thời gian |
-| Capture không tới ngay lần đầu | Runtime có thể cần occurrence tiếp theo và có rate limit |
-| Chỉ một số instance hoạt động | SDK, Agent, config và artifact theo từng nhóm |
+| Issue comes only from Logs or RUM | Those sources do not automatically fall within APM Exception Replay scope |
+| APM errors exist without snapshots | Enablement, support, new occurrences, and capture limits |
+| Snapshots on old version, missing on new | Rollout, differing SDK/runtime, identity, and config effective time |
+| Some frames lack variables | Scope/symbols, frame exclusions, and capture limits |
+| Variables appear masked | Redaction modes/identifier/type rules and test inputs |
+| Debug capture metadata exists but won't open | Permissions, time range, index/retention, and data linking |
+| `source:dd_debugger` logs missing in search | Ingest/index route, exclusion filters, quotas, and timeframe |
+| Capture does not arrive on first hit | Runtime may wait for next occurrence plus rate limiting |
+| Only certain instances capture | SDK, Agent, config, and artifact differences per group |
 
-Đừng đổi mọi thành phần cùng lúc. Tách lỗi theo chuỗi: supported source → cấu hình hiệu lực → capture → upload → indexing → quyền/tìm kiếm. Mỗi bước cần một bằng chứng.
+Never change every component at once. Isolate step by step: supported source → effective config → capture → upload → indexing → permissions/search. Each step needs its own piece of evidence.
 
-Nếu cần xem diagnostic logs, thu trong phạm vi và thời gian vừa đủ. Không đưa toàn bộ startup environment hoặc snapshot vào một báo cáo công khai để chẩn đoán một cờ cấu hình.
+When checking diagnostic logs, keep scope and duration minimal. Never paste full startup environments or snapshots into public reports just to debug a config flag.
 
-## 14. Kết hợp với logpoints, traces và profiling
+## 14. Combining With Logpoints, Traces, and Profiling
 
-Mỗi công cụ có điểm mạnh khác nhau:
+Each tool has different strengths:
 
-| Công cụ | Khi nên dùng |
+| Tool | When to Use |
 | --- | --- |
-| Exception Replay | Cần context của exception được hỗ trợ |
-| Live Debugger logpoint | Cần quan sát một điều kiện/nhánh không nhất thiết ném exception |
-| Dynamic span/tag | Cần ranh giới thời gian hoặc phân loại bổ sung trong trace |
-| APM trace | Cần đường gọi service/dependency và tác động request |
-| Continuous Profile | Cần code dùng CPU, allocation hoặc chờ tài nguyên theo nguồn hỗ trợ |
+| Exception Replay | Need context from supported exceptions |
+| Live Debugger logpoint | Need to observe a condition/branch that doesn't necessarily throw |
+| Dynamic span/tag | Need added timing boundaries or classification inside traces |
+| APM trace | Need service/dependency call path and request impact |
+| Continuous Profile | Need code consuming CPU, allocations, or waiting on resources per supported profile |
 
-Live Debugger cho phép đặt điểm quan sát có điều kiện và có vòng đời Debug Session. Nó không tự biến thành bản ghi đầy đủ của mọi lần lỗi; cần quản lý rate limit, location, capture và dữ liệu tương tự. [Tài liệu Live Debugger](https://docs.datadoghq.com/tracing/live_debugger/).
+Live Debugger lets you place conditional observation points with Debug Session lifecycles. It does not become a full record of every error; manage rate limits, locations, capture size, and data carefully. [Live Debugger Documentation](https://docs.datadoghq.com/tracing/live_debugger/).
 
-Ví dụ `itemCount=0` đã được thấy nhưng chưa biết nó trở thành 0 sau bước nào. Có thể thêm logpoint chỉ ghi count và nhãn nhánh tại ranh giới xử lý trước đó, trong phạm vi thử phù hợp. Không cần capture toàn bộ order ở mọi dòng.
+For instance, seeing `itemCount=0` does not show which step set it to `0`. You can add a logpoint logging only the count and branch label at an earlier processing boundary within a controlled scope—no need to capture the whole order at every line.
 
-Nếu snapshot chỉ cho thấy thread chờ, dùng trace/profile/runtime evidence để xác định khoảng chờ, dependency hoặc lock. Một local variable không phải phép đo thời gian hay bằng chứng về lịch lập lịch của các thread khác.
+If a snapshot only shows a thread waiting, use traces/profiles/runtime evidence to identify wait durations, dependencies, or locks. Local variables are not timing measurements or proof of cross-thread scheduling.
 
-## 15. Kiểm chứng fix bằng dữ liệu và hành vi
+## 15. Verifying the Fix With Data and Behavior
 
-Sau khi xác nhận nguyên nhân:
+After confirming the cause:
 
-1. Viết ca kiểm chứng từ invariant/đường chạy đã biết, dùng dữ liệu giả.
-2. Sửa logic theo hợp đồng nghiệp vụ.
-3. Kiểm tra ca bình thường, ca biên và ca thất bại liên quan.
-4. Triển khai theo phạm vi được quản lý, ghi version và thời điểm.
-5. So sánh error rate/occurrences trong workload thích hợp.
-6. Kiểm tra các request mới đi qua nhánh đã sửa.
-7. Xác nhận không chuyển failure thành kết quả nghiệp vụ sai hoặc lỗi khác.
+1. Write verification tests from known invariants/paths using synthetic data.
+2. Fix logic per business contract.
+3. Test normal, boundary, and related failure cases.
+4. Deploy through managed rollout, noting `version` and timestamp.
+5. Compare error rates/occurrences under appropriate workload.
+6. Verify new requests traverse the fixed branch.
+7. Confirm failures were not silently converted into wrong business outcomes or different bugs.
 
-Trong ví dụ order rỗng, fix có thể là validation rõ hoặc hỗ trợ trường hợp rỗng theo thiết kế. Ca sau sửa cần kiểm tra cả HTTP status/kết quả, thông điệp phù hợp và đường xử lý; không chỉ kiểm tra ArithmeticException không còn xuất hiện.
+In the empty-order example, the fix may be explicit validation or supporting empty orders by design. Post-fix checks must validate HTTP status/outcomes, appropriate messages, and execution paths—not merely confirm `ArithmeticException` disappeared.
 
-Không có snapshot mới sau fix chưa đủ chứng minh lỗi hết, vì capture có thể bị giới hạn. Cần nguồn lỗi và traffic độc lập với số snapshot, cùng ca tái hiện từng gây lỗi.
+Having no new snapshots after a fix does not prove the bug is gone, because capture can be rate-limited. Rely on error metrics and traffic independent of snapshot counts, alongside the previously failing reproduction case.
 
-Nếu lỗi hiếm hoặc theo batch, ghi thời gian cần quan sát tiếp. Resolve issue phải dựa trên bằng chứng triển khai và kiểm chứng của nhóm, không chỉ việc bảng Variables đang trống.
+For rare or batch-triggered errors, note the required observation window. Resolving an issue must rest on deployment and team verification evidence—not just an empty Variables panel.
 
-## 16. Quản lý dữ liệu, quyền và vòng đời cấu hình
+## 16. Managing Data, Permissions, and Configuration Lifecycle
 
-Trạng thái thu và trạng thái lưu là hai việc riêng:
+Collection state and storage state are separate concerns:
 
 ```text
-Tắt capture mới
+Stop new captures
     ≠
-Xóa dữ liệu snapshot đã lưu
+Delete stored snapshot data
 ```
 
-Khi đổi cấu hình hoặc dừng thu, xác nhận nó có hiệu lực trên đúng service/environment/process. Dữ liệu cũ còn hiển thị có thể do retention; dữ liệu mới không xuất hiện có thể do rate limit. Dùng timestamp để phân biệt.
+When changing settings or disabling capture, confirm it took effect on the exact `service`/`env`/process. Old visible records may reflect retention; missing new records may reflect rate limits. Use timestamps to tell them apart.
 
-Với một sự cố, bản ghi điều tra nên chứa:
+For an incident, the investigation record should contain:
 
-| Nội dung | Mục đích |
+| Item | Purpose |
 | --- | --- |
-| Issue/sample/trace links | Giữ đường truy ngược bằng chứng |
-| Service/env/version/time | Không trộn các occurrence khác nhau |
-| Frame và giá trị cần thiết | Nêu điều kiện đã quan sát |
-| Field bị che/thiếu | Giới hạn kết luận |
-| Giả thuyết và ca tái hiện | Nối từ bằng chứng tới hành động |
-| Fix và version triển khai | Kiểm chứng kết quả |
-| Owner và thời điểm xem lại cấu hình | Quản lý thu dữ liệu tiếp tục |
+| Issue/sample/trace links | Keep evidence traceable |
+| `service`/`env`/`version`/timestamp | Avoid mixing distinct occurrences |
+| Key frames and values | State observed conditions |
+| Redacted/missing fields | Bound conclusions |
+| Hypothesis and reproduction case | Connect evidence to action |
+| Fix and deployed version | Verify outcome |
+| Owner and config review date | Govern ongoing data collection |
 
-Không sao chép raw snapshots vào mọi ticket hoặc message. Dùng link có quyền và phần tóm tắt tối thiểu; giữ các artifact chẩn đoán theo chính sách dữ liệu đang áp dụng.
+Do not copy raw snapshots into every ticket or message. Use permissioned links and minimal summaries; keep diagnostic artifacts compliant with active data policies.
 
-## 17. Những kết luận dễ sai
+## 17. Common Premature Conclusions
 
-| Kết luận vội | Cách hiểu cần sửa |
+| Premature Conclusion | Correction |
 | --- | --- |
-| Replay tự chạy lại request lỗi | Đây là workflow xem context đã thu, không tự thực thi giao dịch |
-| Bật hôm nay sẽ có locals của lỗi hôm qua | Dữ liệu chỉ có nếu đã được thu cho occurrence phù hợp |
-| Có stack là chắc có replay | Nguồn, support và capture còn cần đáp ứng |
-| Snapshot là toàn bộ process tại một thời điểm nguyên tử | Nó là phần context được capture với giới hạn |
-| Field không hiện nghĩa null | Có thể redacted, ngoài scope, thiếu hoặc bị giới hạn |
-| Mọi sample cùng issue có cùng trạng thái | Cần đọc từng occurrence và grouping |
-| Một snapshot chứng minh mọi lỗi có cùng nguyên nhân | Nó chỉ trực tiếp chứng minh trường hợp được capture |
-| Số snapshot là số request lỗi | Rate limit và capture policy làm hai đơn vị khác nhau |
-| Không có snapshot mới là fix đã thành công | Kiểm tra traffic/error metrics và ca tái hiện |
-| Nới redaction là bước đầu tiên để debug | Ưu tiên dữ liệu số/Boolean/phân loại đủ mục tiêu |
-| Trace còn thì snapshot luôn còn | Retention, indexing và quyền có thể khác |
-| Thay divisor 0 thành 1 là đã sửa lỗi | Cần giữ đúng hợp đồng nghiệp vụ |
+| Replay automatically re-executes failed requests | It is a workflow for inspecting captured context, not re-running transactions |
+| Enabling today recovers locals from yesterday's errors | Data exists only if captured for eligible occurrences |
+| Having a stack guarantees replay data | Source, support, and capture rules must all be met |
+| Snapshot captures the whole process atomically | It is a bounded capture of selected context |
+| Missing field means null | May be redacted, out of scope, missing, or capped |
+| Every sample in an issue shares identical state | Inspect individual occurrences and grouping |
+| One snapshot proves every error shares the same cause | It directly proves only the captured case |
+| Snapshot count equals failed request count | Rate limits and capture policies decouple the two units |
+| No new snapshots means the fix succeeded | Verify traffic/error metrics and reproduction cases |
+| Relaxing redaction is the first step to debug | Prefer numbers/Booleans/categories sufficient for the goal |
+| If trace exists, snapshot must exist | Retention, indexing, and permissions can differ |
+| Changing divisor 0 to 1 fixes the bug | Must preserve the actual business contract |
 
-## 18. Bài thực hành
+## 18. Hands-On Exercise
 
-Trong môi trường thử nghiệm được hỗ trợ, dùng một lỗi APM có thể tạo có kiểm soát bằng dữ liệu giả.
+In a supported test environment, use an APM error that can be triggered controllably with synthetic data.
 
-Thực hiện:
+Steps:
 
-1. Ghi runtime/SDK/Agent, service/env/version và cách bật Exception Replay.
-2. Xác nhận tuyến snapshot logs, retention và quyền xem cần thiết.
-3. Tạo occurrence mới phù hợp, đọc giới hạn capture của runtime trước khi kỳ vọng dữ liệu.
-4. Tìm sample có replay, ghi timestamp, version và trace/span liên quan.
-5. Đọc một frame có biến quan trọng, phân biệt giá trị thật với redacted/missing/truncated.
-6. Đối chiếu source của artifact đã deploy, không dùng branch khác để giải thích số dòng.
-7. Viết giả thuyết từ bằng chứng hẹp và tạo ca tái hiện tối thiểu bằng dữ liệu giả.
-8. Sửa theo hợp đồng, kiểm tra ca bình thường và ca biên liên quan.
-9. Đối chiếu kết quả sau triển khai bằng traffic/errors, không chỉ số snapshots.
-10. Ghi điều đã xác nhận, dữ liệu còn thiếu và cách quản lý cấu hình thu tiếp theo.
+1. Record runtime/SDK/Agent, `service`/`env`/`version`, and how Exception Replay is enabled.
+2. Verify the snapshot log pipeline, retention, and needed read permissions.
+3. Trigger a suitable new occurrence, checking runtime capture limits before expecting data.
+4. Locate a sample with replay, recording timestamp, `version`, and related trace/span.
+5. Inspect a frame with key variables, distinguishing true values from redacted/missing/truncated.
+6. Compare against source from the deployed artifact—never use another branch to explain line numbers.
+7. State a hypothesis from narrow evidence and build a minimal synthetic reproduction case.
+8. Fix per contract and test normal plus relevant edge cases.
+9. Verify post-deploy results via traffic/errors rather than snapshot count alone.
+10. Document confirmed facts, missing data, and ongoing collection config governance.
 
-Bài thực hành đạt mục tiêu khi có thể dùng snapshot để giải thích một điều kiện lỗi cụ thể, biết giới hạn của trạng thái đã thu và chuyển bằng chứng đó thành ca kiểm chứng cùng thay đổi đúng nghiệp vụ.
+The exercise succeeds when you can use a snapshot to explain a concrete failure condition, articulate the limits of captured state, and turn that evidence into a verification test and contract-accurate fix.

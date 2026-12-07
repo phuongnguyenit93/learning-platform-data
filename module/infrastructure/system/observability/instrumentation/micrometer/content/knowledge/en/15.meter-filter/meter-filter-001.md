@@ -1,67 +1,67 @@
-# Vai trò của MeterFilter trong chấp nhận, ánh xạ và cấu hình meter
+# The Role of MeterFilter in Accepting, Mapping, and Configuring Meters
 
-MeterFilter là điểm mở rộng của Micrometer để áp dụng chính sách lên meter khi chúng được đăng ký vào MeterRegistry. Filter có thể quyết định một meter được chấp nhận hay bị từ chối, ánh xạ lại định danh của meter hoặc cấu hình các thống kê phân phối như histogram và percentile.
+MeterFilter is Micrometer's extension point for applying policies to meters when they are registered into a MeterRegistry. A filter can decide whether a meter is accepted or denied, remap a meter's identifier, or configure distribution statistics such as histograms and percentiles.
 
-Ba trách nhiệm này giải quyết ba nhóm vấn đề khác nhau. Chấp nhận kiểm soát meter nào được phép xuất hiện; ánh xạ chuẩn hóa tên và tag; cấu hình điều chỉnh cách Timer hoặc DistributionSummary ghi nhận thống kê phân phối. Hiểu đúng vai trò của từng phương thức giúp giữ instrumentation nhất quán và ngăn metrics không cần thiết làm tăng cardinality.
+These three responsibilities solve three different groups of problems. Acceptance controls which meters are allowed to appear; mapping standardizes names and tags; configuration adjusts how a Timer or DistributionSummary records distribution statistics. Understanding the exact role of each method helps keep instrumentation consistent and prevents unnecessary metrics from increasing cardinality.
 
-Bài học thuộc module OBSERVABILITY_INSTRUMENTATION_MICROMETER. Module này hướng dẫn sử dụng Micrometer để đo lường ứng dụng Java bằng counter, gauge, timer, distribution summary và nhãn có kiểm soát; tích hợp Spring Boot, xuất metrics đến hệ giám sát, kiểm soát cardinality, kiểm thử instrumentation và diễn giải số đo vận hành.
+This lesson belongs to the OBSERVABILITY_INSTRUMENTATION_MICROMETER module. This module guides you on using Micrometer to instrument Java applications with counters, gauges, timers, distribution summaries, and controlled labels; integrating Spring Boot, exporting metrics to monitoring systems, controlling cardinality, testing instrumentation, and interpreting operational measurements.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của MeterFilter trong vòng đời đăng ký meter.
-- Phân biệt ba phương thức `accept`, `map` và `configure`.
-- Chọn filter có sẵn để cho phép, từ chối, đổi tên hoặc chuẩn hóa tag.
-- Áp dụng chính sách giới hạn số meter và số giá trị tag.
-- Cấu hình histogram hoặc percentile cho một nhóm meter.
-- Đăng ký MeterFilter đúng thời điểm trong ứng dụng Spring Boot.
-- Kiểm thử filter bằng SimpleMeterRegistry và hiểu giới hạn của unit test.
+- Explain the role of MeterFilter in the meter registration lifecycle.
+- Distinguish between the three methods `accept`, `map`, and `configure`.
+- Choose built-in filters to allow, deny, rename, or normalize tags.
+- Apply policies to limit the number of meters and tag values.
+- Configure histograms or percentiles for a group of meters.
+- Register MeterFilter at the right time in a Spring Boot application.
+- Test filters using SimpleMeterRegistry and understand the limits of unit tests.
 
-## 1. MeterFilter nằm ở đâu trong kiến trúc?
+## 1. Where Does MeterFilter Sit in the Architecture?
 
-Ứng dụng tạo Counter, Gauge, Timer hoặc DistributionSummary thông qua MeterRegistry. Khi một meter được đăng ký, registry áp dụng các MeterFilter đã cấu hình. Filter có thể từ chối meter, biến đổi Meter.Id hoặc điều chỉnh DistributionStatisticConfig trước khi meter được tạo.
+The application creates a Counter, Gauge, Timer, or DistributionSummary through a MeterRegistry. When a meter is registered, the registry applies the configured MeterFilters. A filter can deny the meter, transform the Meter.Id, or adjust the DistributionStatisticConfig before the meter is created.
 
-Có thể hình dung luồng như sau:
+You can visualize the flow as follows:
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng đăng ký meter"] --> B["MeterRegistry"]
+    A["Application registers meter"] --> B["MeterRegistry"]
     B --> C["MeterFilter.accept"]
-    C --> D{"Quyết định"}
-    D -->|"DENY"| E["Không đăng ký meter"]
+    C --> D{"Decision"}
+    D -->|"DENY"| E["Do not register meter"]
     D -->|"ACCEPT / NEUTRAL"| F["MeterFilter.map"]
-    F --> G["Meter.Id sau ánh xạ"]
+    F --> G["Meter.Id after mapping"]
     G --> H["MeterFilter.configure"]
-    H --> I["Tạo meter với cấu hình cuối"]
+    H --> I["Create meter with final config"]
     I --> J["Registry / exporter"]
 ```
 
-MeterFilter tham gia lúc đăng ký meter. Nó không được gọi lại mỗi khi ứng dụng gọi `increment()`, `record()` hoặc khi registry đọc giá trị Gauge. Vì vậy, filter phù hợp với chính sách metadata và cấu hình meter, không phải xử lý từng measurement.
+MeterFilter participates at meter registration time. It is not called again every time the application calls `increment()`, `record()`, or when the registry reads a Gauge value. Therefore, filters are suitable for metadata policies and meter configuration, not for processing individual measurements.
 
-Một MeterFilter được thêm vào registry sau khi meter đã tồn tại không tự động sửa lại meter đó. Hãy cấu hình filter trước khi các component nghiệp vụ hoặc binder đăng ký meter.
+A MeterFilter added to a registry after a meter already exists does not automatically modify that meter. Configure filters before business components or binders register meters.
 
-## 2. Ba phương thức chính
+## 2. The Three Main Methods
 
-MeterFilter cung cấp ba điểm mở rộng chính:
+MeterFilter provides three main extension points:
 
-| Phương thức | Trách nhiệm | Ví dụ |
+| Method | Responsibility | Example |
 | --- | --- | --- |
-| `accept(Meter.Id id)` | Chấp nhận, từ chối hoặc không đưa ra quyết định | Từ chối meter debug |
-| `map(Meter.Id id)` | Trả về định danh đã ánh xạ | Đổi tag cũ thành tag chuẩn, loại tag không cần |
-| `configure(Meter.Id id, DistributionStatisticConfig config)` | Điều chỉnh cấu hình thống kê phân phối | Bật histogram cho HTTP Timer |
+| `accept(Meter.Id id)` | Accept, deny, or abstain from deciding | Deny debug meters |
+| `map(Meter.Id id)` | Return a mapped identifier | Rename legacy tag to standard tag, remove unneeded tags |
+| `configure(Meter.Id id, DistributionStatisticConfig config)` | Adjust distribution statistics configuration | Enable histogram for HTTP Timer |
 
-### accept: quyết định meter có được đăng ký không
+### accept: deciding whether a meter is registered
 
-`accept` trả về một trong các giá trị MeterFilterReply:
+`accept` returns one of the MeterFilterReply values:
 
-- `ACCEPT`: chấp nhận meter.
-- `DENY`: từ chối đăng ký meter.
-- `NEUTRAL`: filter hiện tại không đưa ra ý kiến, để các filter khác tiếp tục quyết định.
+- `ACCEPT`: accept the meter.
+- `DENY`: deny registration of the meter.
+- `NEUTRAL`: the current filter expresses no opinion, letting other filters continue deciding.
 
-Nếu một meter bị từ chối, registry không tạo meter thực tế cho định danh đó. Mã instrumentation vẫn có thể nhận một meter no-op để lời gọi ghi nhận không làm hỏng luồng nghiệp vụ, nhưng số đo sẽ không được xuất.
+If a meter is denied, the registry does not create an actual meter for that identifier. Instrumentation code may still receive a no-op meter so recording calls do not break business flows, but measurements will not be exported.
 
-Ví dụ từ chối nhóm meter phục vụ debug:
+Example of denying a group of meters meant for debugging:
 
 ```java
 import io.micrometer.core.instrument.config.MeterFilter;
@@ -78,15 +78,15 @@ public class MetricsFilterConfiguration {
 }
 ```
 
-Filter trên từ chối các meter có tên bắt đầu bằng `internal.debug`. Có thể dùng cách tương tự để từ chối một họ metric không còn được sử dụng hoặc không thuộc phạm vi quan sát của dịch vụ.
+The filter above denies meters whose names start with `internal.debug`. You can use a similar approach to deny a family of metrics that is no longer used or falls outside the service's observability scope.
 
-Để cho phép một nhóm tên cụ thể, có thể dùng `acceptNameStartsWith`. Hãy cân nhắc thứ tự và các filter khác trong registry để chính sách cho phép không vô tình làm mất tác dụng của quy tắc từ chối rộng hơn.
+To allow a specific group of names, you can use `acceptNameStartsWith`. Consider the order and other filters in the registry so that an allow policy does not accidentally negate a broader deny rule.
 
-### map: chuẩn hóa Meter.Id
+### map: normalizing Meter.Id
 
-`map` nhận Meter.Id hiện tại và trả về định danh có thể đã thay đổi name, tag hoặc metadata. Đây là điểm phù hợp để thống nhất quy ước giữa các component, loại bỏ chiều tag không cần thiết hoặc ánh xạ giá trị tag về tập hữu hạn.
+`map` receives the current Meter.Id and returns an identifier that may have modified name, tags, or metadata. This is the right place to unify conventions across components, drop unnecessary tag dimensions, or map tag values to a finite set.
 
-Ví dụ, chuẩn hóa các giá trị `channel` về một allow-list:
+For example, normalizing `channel` values to an allow-list:
 
 ```java
 import java.util.Set;
@@ -105,9 +105,9 @@ MeterFilter normalizeChannelTag() {
 }
 ```
 
-Các giá trị ngoài danh sách được ánh xạ thành `other`. Điều này giảm số giá trị khác nhau của tag và làm dữ liệu nhất quán hơn. Chỉ dùng cách này khi việc gộp các giá trị không nhận diện được thành `other` phù hợp với mục tiêu phân tích.
+Values outside the list are mapped to `other`. This reduces the number of distinct tag values and makes data more consistent. Only use this approach when grouping unrecognized values into `other` aligns with analysis goals.
 
-Có thể đổi tên tag trong một nhóm meter:
+You can rename a tag in a group of meters:
 
 ```java
 @Bean
@@ -120,32 +120,32 @@ MeterFilter renameLegacyCheckoutTag() {
 }
 ```
 
-Ví dụ này đổi tag `client` thành `channel` đối với meter có tên bắt đầu bằng `checkout`. Trước khi áp dụng, cần bảo đảm meter không đồng thời có cả hai tag với ý nghĩa khác nhau. Nếu hai key cùng tồn tại, việc đổi tên có thể làm mất hoặc gây xung đột chiều phân loại.
+This example renames the `client` tag to `channel` for meters whose names start with `checkout`. Before applying it, ensure the meter does not simultaneously have both tags with different meanings. If both keys coexist, renaming can lose data or cause classification dimension conflicts.
 
-Một số factory method hữu ích khác:
+Some other useful factory methods:
 
-| Factory method | Tác dụng |
+| Factory method | Effect |
 | --- | --- |
-| `ignoreTags("sessionId", "requestId")` | Loại các tag key được chỉ định khỏi định danh |
-| `replaceTagValues(...)` | Thay giá trị tag bằng hàm ánh xạ |
-| `renameTag(prefix, from, to)` | Đổi tên tag trong nhóm meter theo prefix |
-| `commonTags(...)` | Bổ sung tag chung cho meter |
-| `denyNameStartsWith(prefix)` | Từ chối meter theo tiền tố tên |
-| `acceptNameStartsWith(prefix)` | Chấp nhận meter theo tiền tố tên |
+| `ignoreTags("sessionId", "requestId")` | Remove the specified tag keys from the identifier |
+| `replaceTagValues(...)` | Replace tag values using a mapping function |
+| `renameTag(prefix, from, to)` | Rename a tag in a group of meters by prefix |
+| `commonTags(...)` | Add common tags to meters |
+| `denyNameStartsWith(prefix)` | Deny meters by name prefix |
+| `acceptNameStartsWith(prefix)` | Accept meters by name prefix |
 
-Không nên dựa vào filter để làm sạch dữ liệu nhạy cảm đã được thu thập một cách tùy tiện. Tốt nhất hãy loại dữ liệu nhạy cảm ngay tại nguồn instrumentation. `ignoreTags` và các phép ánh xạ là lớp bảo vệ bổ sung; chúng không thay thế chính sách dữ liệu ở nơi tạo meter.
+Do not rely on filters to sanitize sensitive data that was collected indiscriminately. It is best to exclude sensitive data right at the instrumentation source. `ignoreTags` and mappings are an additional safeguard; they do not replace data policies where meters are created.
 
-### configure: điều chỉnh thống kê phân phối
+### configure: adjusting distribution statistics
 
-`configure` nhận Meter.Id và DistributionStatisticConfig hiện tại, rồi trả về cấu hình được áp dụng cho meter. Đây là nơi thích hợp để điều chỉnh các thống kê như:
+`configure` receives a Meter.Id and the current DistributionStatisticConfig, and returns the configuration applied to the meter. This is the appropriate place to adjust statistics such as:
 
-- Bật hoặc tắt percentile histogram.
-- Chọn các percentile tính trong tiến trình.
-- Khai báo service level objective boundaries.
-- Đặt miền giá trị kỳ vọng nhỏ nhất và lớn nhất.
-- Điều chỉnh expiry và buffer length cho thống kê time-window.
+- Enabling or disabling percentile histograms.
+- Selecting percentiles computed in-process.
+- Declaring service level objective boundaries.
+- Setting the minimum and maximum expected value range.
+- Adjusting expiry and buffer length for time-window statistics.
 
-Ví dụ bật percentile histogram cho HTTP server request Timer:
+Example of enabling percentile histograms for an HTTP server request Timer:
 
 ```java
 import io.micrometer.core.instrument.Meter;
@@ -176,26 +176,26 @@ MeterFilter httpRequestHistogram() {
 }
 ```
 
-Filter chỉ tác động đến meter có tên bắt đầu bằng `http.server.requests`. Các meter khác giữ nguyên cấu hình hiện tại. Ví dụ dùng `merge(config)` để kết hợp chính sách histogram với các giá trị cấu hình đã có; khi cần ghi đè một thuộc tính cụ thể, hãy kiểm tra quy tắc merge của phiên bản Micrometer đang dùng.
+The filter only affects meters whose names start with `http.server.requests`. Other meters keep their existing configuration. The example uses `merge(config)` to combine the histogram policy with existing configuration values; when you need to override a specific property, check the merge rules for the Micrometer version in use.
 
-Không bật histogram cho mọi meter một cách mặc định nếu chỉ một số metric cần percentile. Histogram làm tăng số chuỗi thời gian theo bucket, tổ hợp tag và số instance.
+Do not enable histograms for all meters by default if only a few metrics need percentiles. Histograms multiply the number of time series across buckets, tag combinations, and instance counts.
 
-## 3. Dùng factory method hay tự triển khai MeterFilter?
+## 3. Factory Methods or Custom MeterFilter Implementation?
 
-Micrometer cung cấp nhiều factory method cho các chính sách phổ biến. Hãy ưu tiên chúng khi hành vi đã đủ rõ:
+Micrometer provides many factory methods for common policies. Prefer them when the behavior is already clear enough:
 
-- Dùng `denyNameStartsWith` để loại một họ meter.
-- Dùng `maximumAllowableMetrics` để giới hạn số Meter.Id trong registry.
-- Dùng `maximumAllowableTags` để giới hạn số giá trị của một tag trong nhóm meter.
-- Dùng `replaceTagValues` để chuẩn hóa giá trị tag.
-- Dùng `renameTag` để chuyển đổi quy ước tag trong quá trình di trú.
-- Dùng `ignoreTags` để loại các chiều tag không cần thiết.
+- Use `denyNameStartsWith` to exclude a family of meters.
+- Use `maximumAllowableMetrics` to cap the number of Meter.Ids in the registry.
+- Use `maximumAllowableTags` to cap the number of values for a tag in a group of meters.
+- Use `replaceTagValues` to normalize tag values.
+- Use `renameTag` to migrate tag conventions.
+- Use `ignoreTags` to drop unnecessary tag dimensions.
 
-Tự triển khai MeterFilter khi chính sách cần kết hợp điều kiện phức tạp hoặc cần điều chỉnh DistributionStatisticConfig theo tên và loại meter.
+Implement a custom MeterFilter when the policy requires combining complex conditions or needs to adjust DistributionStatisticConfig based on meter name and type.
 
-### Giới hạn số giá trị tag
+### Limiting the number of tag values
 
-Ví dụ giới hạn số route được chấp nhận cho HTTP server request:
+Example of limiting the number of accepted routes for HTTP server requests:
 
 ```java
 @Bean
@@ -209,11 +209,11 @@ MeterFilter limitHttpRoutes() {
 }
 ```
 
-Filter giới hạn tối đa 40 giá trị tag `uri` cho nhóm meter có tên bắt đầu bằng `http.server.requests`. Khi số giá trị mới vượt ngưỡng, filter được truyền vào làm `onMaxReached` sẽ quyết định xử lý; ở đây `MeterFilter.deny()` từ chối meter vượt giới hạn.
+The filter limits to a maximum of 40 `uri` tag values for meters whose names start with `http.server.requests`. When new values exceed the threshold, the filter passed as `onMaxReached` decides how to handle it; here `MeterFilter.deny()` rejects meters exceeding the limit.
 
-Đây là hàng rào bảo vệ cardinality. Nó không thay thế việc chuẩn hóa URI thành route template như `/orders/{id}`. Nếu ứng dụng gửi raw URL, các giá trị đầu tiên vẫn có thể được chấp nhận trước khi chạm ngưỡng.
+This is a cardinality guardrail. It does not replace normalizing URIs into route templates such as `/orders/{id}`. If the application sends raw URLs, the first values can still be accepted before hitting the threshold.
 
-### Giới hạn tổng số meter
+### Limiting the total number of meters
 
 ```java
 @Bean
@@ -222,30 +222,30 @@ MeterFilter limitRegistryMeters() {
 }
 ```
 
-Giới hạn này kiểm soát số meter được đăng ký trong registry. Nó không đồng nghĩa với giới hạn tổng số chuỗi thời gian ở backend. Timer hoặc histogram có thể được xuất thành nhiều series cho một Meter.Id, do đó vẫn cần theo dõi series thực tế ở hệ thống giám sát.
+This limit controls the number of meters registered in the registry. It does not equate to a limit on the total number of time series in the backend. A Timer or histogram can be exported as multiple series for a single Meter.Id, so you still need to monitor actual series counts in the monitoring system.
 
-## 4. Thứ tự và phạm vi áp dụng filter
+## 4. Filter Order and Scope
 
-MeterFilter được thêm vào cấu hình của một MeterRegistry. Khi đăng ký meter, registry sử dụng các filter đã cấu hình để quyết định chấp nhận, ánh xạ và cấu hình meter. Nếu có nhiều filter, thứ tự đăng ký có thể ảnh hưởng kết quả, đặc biệt khi một filter đổi tên hoặc tag và filter tiếp theo kiểm tra định danh.
+MeterFilter is added to the configuration of a MeterRegistry. When registering a meter, the registry uses the configured filters to decide acceptance, mapping, and configuration of the meter. If there are multiple filters, registration order can affect the outcome, especially when one filter renames a meter or tag and a subsequent filter inspects the identifier.
 
-Ví dụ, nếu một filter đổi tag `client` thành `channel`, filter giới hạn cardinality cần kiểm tra đúng key sau ánh xạ. Hãy tổ chức filter theo thứ tự dễ hiểu và tránh nhiều filter cùng thay đổi một tag theo các quy tắc mâu thuẫn.
+For example, if a filter renames the `client` tag to `channel`, a cardinality-limiting filter needs to check the right key after mapping. Organize filters in a clear order and avoid having multiple filters modify the same tag with conflicting rules.
 
-Một số nguyên tắc:
+Some principles:
 
-- Đăng ký filter trước khi meter được tạo.
-- Đặt quy tắc từ chối rõ ràng để tránh xuất meter không cần thiết.
-- Chuẩn hóa name và tag trước khi áp dụng chính sách phụ thuộc định danh đã chuẩn hóa.
-- Đặt giới hạn cardinality cho tên meter và tag key sau khi đã xác định quy ước cuối cùng.
-- Tránh các filter trùng lặp hoặc ánh xạ vòng lặp giữa nhiều key.
-- Kiểm tra hành vi khi nhiều filter cùng tác động đến một meter.
+- Register filters before meters are created.
+- Set explicit deny rules to avoid exporting unnecessary meters.
+- Normalize names and tags before applying policies that depend on the normalized identifier.
+- Set cardinality limits for meter names and tag keys after the final naming convention is determined.
+- Avoid duplicate filters or cyclic mappings across multiple keys.
+- Verify behavior when multiple filters affect the same meter.
 
-MeterFilter áp dụng ở cấp registry. Nếu ứng dụng có nhiều registry, hãy xác nhận filter được cấu hình cho từng registry cần bảo vệ. Không giả định filter trên một registry tự động điều chỉnh registry khác được tạo riêng.
+MeterFilter applies at the registry level. If the application has multiple registries, verify that filters are configured for each registry that needs protection. Do not assume filters on one registry automatically govern another separately created registry.
 
-## 5. Tích hợp MeterFilter trong Spring Boot
+## 5. Integrating MeterFilter in Spring Boot
 
-Trong ứng dụng Spring Boot có Micrometer Actuator, có thể khai báo MeterFilter dưới dạng bean. Cơ chế auto-configuration của Spring Boot áp dụng các bean MeterFilter vào MeterRegistry được quản lý.
+In a Spring Boot application with Micrometer Actuator, you can declare a MeterFilter as a bean. Spring Boot's auto-configuration applies MeterFilter beans to the managed MeterRegistry.
 
-Ví dụ kết hợp chính sách từ chối và giới hạn tag:
+Example combining a deny policy and a tag limit:
 
 ```java
 import io.micrometer.core.instrument.config.MeterFilter;
@@ -272,29 +272,29 @@ public class MetricsPolicyConfiguration {
 }
 ```
 
-Các component nghiệp vụ vẫn inject MeterRegistry như bình thường. Filter hoạt động ở bước đăng ký meter, nên mã nghiệp vụ không cần biết chi tiết chính sách.
+Business components still inject MeterRegistry as usual. Filters operate at the meter registration step, so business code does not need to know policy details.
 
-Nếu tự tạo MeterRegistry thay vì dùng auto-configuration, hãy thêm filter qua `registry.config().meterFilter(...)` trước khi đăng ký meter:
+If you create a MeterRegistry manually instead of using auto-configuration, add filters via `registry.config().meterFilter(...)` before registering meters:
 
 ```java
 registry.config()
         .meterFilter(MeterFilter.denyNameStartsWith("internal.debug"));
 ```
 
-Phân biệt MeterFilter với MeterRegistryCustomizer:
+Distinguish MeterFilter from MeterRegistryCustomizer:
 
-| Thành phần | Phạm vi | Mục đích |
+| Component | Scope | Purpose |
 | --- | --- | --- |
-| MeterFilter | Từng meter khi đăng ký | Chấp nhận, ánh xạ và cấu hình meter |
-| MeterRegistryCustomizer | Toàn registry | Cấu hình registry, ví dụ common tags hoặc chính sách chung |
+| MeterFilter | Per meter upon registration | Accept, map, and configure meters |
+| MeterRegistryCustomizer | Entire registry | Configure the registry, e.g., common tags or global policies |
 
-Dùng MeterRegistryCustomizer khi muốn cấu hình đối tượng registry. Dùng MeterFilter khi chính sách cần đánh giá hoặc thay đổi từng Meter.Id.
+Use MeterRegistryCustomizer when you want to configure the registry object itself. Use MeterFilter when the policy needs to evaluate or modify individual Meter.Ids.
 
-## 6. Kiểm thử MeterFilter bằng SimpleMeterRegistry
+## 6. Testing MeterFilter with SimpleMeterRegistry
 
-Có thể kiểm tra hành vi filter mà không cần khởi động backend bên ngoài. Điều quan trọng là thêm filter trước khi đăng ký meter.
+You can test filter behavior without starting an external backend. The key is adding the filter before registering meters.
 
-### Kiểm thử từ chối meter
+### Testing meter denial
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -324,9 +324,9 @@ class MeterFilterAcceptTest {
 }
 ```
 
-Test xác nhận meter bị từ chối không xuất hiện trong registry. Trong mã nghiệp vụ, thao tác increment vẫn không làm gián đoạn luồng xử lý vì meter bị từ chối được thay bằng implementation no-op phù hợp.
+The test confirms that a denied meter does not appear in the registry. In business code, the increment operation still does not disrupt processing flow because the denied meter is replaced by an appropriate no-op implementation.
 
-### Kiểm thử ánh xạ tag
+### Testing tag mapping
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -368,51 +368,51 @@ class MeterFilterMapTest {
 }
 ```
 
-Test kiểm tra định danh sau ánh xạ. Có thể bổ sung trường hợp các giá trị hợp lệ vẫn được giữ nguyên và trường hợp nhiều giá trị không hợp lệ cùng được gom vào `other`.
+The test checks the identifier after mapping. You can add cases ensuring valid values remain unchanged and multiple invalid values are all grouped into `other`.
 
-### Kiểm thử giới hạn cardinality
+### Testing cardinality limits
 
-Với `maximumAllowableTags`, hãy kiểm tra các trường hợp:
+For `maximumAllowableTags`, test these cases:
 
-1. Các giá trị tag khác nhau dưới ngưỡng đều được đăng ký.
-2. Giá trị mới sau ngưỡng bị từ chối theo `onMaxReached`.
-3. Các meter khác prefix không bị ảnh hưởng.
-4. Các giá trị tag lặp lại không bị tính thành giá trị mới.
-5. Tên meter và tag key khớp với định danh thực tế sau các filter ánh xạ.
+1. Distinct tag values below the threshold are all registered.
+2. New values after the threshold are rejected according to `onMaxReached`.
+3. Meters with other prefixes are unaffected.
+4. Repeated tag values are not counted as new values.
+5. The meter name and tag key match the actual identifier after mapping filters.
 
-SimpleMeterRegistry xác nhận hành vi ở lớp Micrometer. Nó không chứng minh exporter hoặc backend có đúng số series như mong muốn; cần kiểm tra thêm đầu ra registry production khi chính sách ảnh hưởng đến export.
+SimpleMeterRegistry verifies behavior at the Micrometer layer. It does not prove that the exporter or backend has the exact desired number of series; additionally inspect production registry output when policies affect export.
 
-## 7. Các lỗi thường gặp
+## 7. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Thêm filter sau khi meter đã được đăng ký | Meter hiện có không tự được cập nhật | Cấu hình filter trước khi tạo meter |
-| Dùng `ACCEPT` cho mọi meter mà không xem các quy tắc khác | Có thể làm chính sách chấp nhận quá rộng | Dùng `NEUTRAL` khi filter không có quyết định |
-| Nhầm `map` với xử lý measurement | Kỳ vọng filter thay đổi giá trị Counter hoặc Gauge | Dùng filter cho Meter.Id và cấu hình; xử lý dữ liệu tại instrumentation |
-| Đổi tên tag sau khi filter giới hạn đã chạy | Giới hạn có thể kiểm tra sai key | Xác định thứ tự ánh xạ và giới hạn |
-| Chỉ dùng maximumAllowableMetrics | Không kiểm soát được series do histogram sinh ra | Theo dõi cardinality thực tế ở backend |
-| Dùng replaceTagValues để che dữ liệu nhạy cảm | Dữ liệu gốc có thể vẫn được thu thập ở nơi khác | Loại bỏ dữ liệu nhạy cảm tại nguồn |
-| Bật histogram cho toàn bộ meter | Tăng chi phí lưu trữ và ingest | Chỉ cấu hình nhóm meter cần percentile |
-| Cho rằng filter ở registry A áp dụng registry B | Một registry riêng vẫn có thể xuất meter ngoài chính sách | Cấu hình và kiểm tra từng registry |
-| Chỉ kiểm thử factory method đơn lẻ | Không phát hiện xung đột thứ tự filter | Kiểm thử chuỗi filter thực tế |
+| Adding filters after meters are already registered | Existing meters are not automatically updated | Configure filters before creating meters |
+| Returning `ACCEPT` for all meters without checking other rules | Can make the acceptance policy overly broad | Return `NEUTRAL` when the filter makes no decision |
+| Confusing `map` with measurement processing | Expecting filters to change Counter or Gauge values | Use filters for Meter.Id and configuration; process data at instrumentation |
+| Renaming a tag after a limiting filter has run | The limit may check the wrong key | Establish mapping and limiting order |
+| Using only maximumAllowableMetrics | Does not control series generated by histograms | Monitor actual cardinality in the backend |
+| Using replaceTagValues to mask sensitive data | Raw data may still be collected elsewhere | Remove sensitive data at the source |
+| Enabling histograms for all meters | Increases storage and ingestion costs | Configure only meter groups that need percentiles |
+| Assuming filters on registry A apply to registry B | A separate registry may still export out-of-policy meters | Configure and verify each registry |
+| Testing only individual factory methods | Fails to catch filter ordering conflicts | Test the actual filter chain |
 
-## 8. Checklist thiết kế MeterFilter
+## 8. MeterFilter Design Checklist
 
-Trước khi đưa chính sách vào ứng dụng, hãy xác nhận:
+Before rolling a policy into an application, confirm:
 
-1. Meter nào cần được chấp nhận hoặc từ chối?
-2. Điều kiện có dựa trên tên, loại meter hay tag không?
-3. Có cần ánh xạ tên hoặc tag về quy ước chung không?
-4. Các giá trị tag có tập hữu hạn và được chuẩn hóa trước không?
-5. Giới hạn tag và giới hạn tổng meter có phù hợp với ngân sách không?
-6. Có meter nào cần histogram hoặc percentile riêng không?
-7. Filter đã được đăng ký trước khi binder và component tạo meter chưa?
-8. Thứ tự filter có làm thay đổi kết quả ánh xạ hoặc giới hạn không?
-9. Unit test đã kiểm tra accept, map và configure chưa?
-10. Đầu ra exporter có phản ánh đúng chính sách đã cấu hình không?
+1. Which meters need to be accepted or denied?
+2. Are conditions based on name, meter type, or tags?
+3. Do names or tags need to be mapped to a common convention?
+4. Do tag values have a finite set and get normalized beforehand?
+5. Are tag limits and total meter limits aligned with the budget?
+6. Do any meters need dedicated histograms or percentiles?
+7. Are filters registered before binders and components create meters?
+8. Does filter order change mapping or limiting outcomes?
+9. Do unit tests verify accept, map, and configure?
+10. Does exporter output reflect the configured policies accurately?
 
-## Kết luận
+## Conclusion
 
-MeterFilter là cơ chế áp dụng chính sách ở thời điểm meter được đăng ký vào MeterRegistry. `accept` quyết định meter có được tạo hay không; `map` chuẩn hóa Meter.Id; `configure` điều chỉnh thống kê phân phối của meter. Các factory method có sẵn đáp ứng nhiều nhu cầu thường gặp như từ chối meter, đổi tên tag, chuẩn hóa giá trị và giới hạn cardinality.
+MeterFilter is the mechanism for applying policies at the time a meter is registered into a MeterRegistry. `accept` decides whether a meter is created; `map` normalizes Meter.Id; `configure` adjusts a meter's distribution statistics. Built-in factory methods cover many common needs such as denying meters, renaming tags, normalizing values, and limiting cardinality.
 
-Hãy cấu hình filter sớm, tổ chức thứ tự rõ ràng và kiểm thử cả chuỗi filter thay vì chỉ kiểm tra từng factory method. Kết hợp chính sách ở MeterFilter với thiết kế tag an toàn tại nguồn và kiểm tra đầu ra registry sẽ giúp hệ thống metrics nhất quán, dễ vận hành và có chi phí kiểm soát được.
+Configure filters early, organize order clearly, and test the entire filter chain rather than only testing individual factory methods. Combining policies in MeterFilter with safe tag design at the source and checking registry output will keep the metrics system consistent, easy to operate, and cost-controlled.

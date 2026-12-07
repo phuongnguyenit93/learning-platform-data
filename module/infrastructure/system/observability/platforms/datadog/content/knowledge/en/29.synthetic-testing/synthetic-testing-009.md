@@ -1,428 +1,428 @@
-# Liên kết Synthetic test với APM trace
+# Linking Synthetic tests with APM traces
 
-Một Synthetic test báo API chậm giúp phát hiện hợp đồng không đạt, nhưng chưa giải thích backend đã tiêu thời gian ở đâu. APM trace của đúng request giúp đi tiếp: endpoint nào nhận yêu cầu, các dịch vụ nào tham gia, thao tác nào lỗi hoặc kéo dài và cần đối chiếu log, metrics nào.
+A Synthetic test reporting a slow API detects a contract violation, yet does not explain where the backend spent time. The APM trace of that exact request picks up from there: which endpoint received the request, which services participated, which operation errored or dragged, and which logs and metrics to inspect.
 
-Bài học thuộc chương **Kiểm thử tổng hợp**, hướng dẫn nối một kết quả Datadog Synthetic với trace xử lý tương ứng, rồi sử dụng liên kết đó để điều tra. Nội dung phân biệt HTTP API test, Multistep API test và Browser test, đặc biệt cách chọn đúng run, attempt, step và request. Các domain, dịch vụ, số liệu, cấu hình và tình huống trong bài là ví dụ tự dựng. Không có test thật, cấu hình tích hợp hoặc thay đổi APM bên ngoài nào được thực hiện ở đây.
+This lesson belongs to the **Synthetic Testing** chapter and guides how to connect a Datadog Synthetic result with its corresponding backend trace and use that link for investigation. It distinguishes HTTP API tests, Multistep API tests, and Browser tests—especially how to select the right run, attempt, step, and request. Domains, services, figures, configurations, and scenarios in this article are fabricated examples. No real tests, integration changes, or external APM edits are performed here.
 
-## 1. Liên kết để trả lời câu hỏi của một lần gọi cụ thể
+## 1. Link to answer questions about a specific call
 
-Giả sử test đọc danh mục có assertion response time dưới 800 ms, nhưng một run mất 1.600 ms. Mục tiêu điều tra đầu tiên là tìm trace của request trong run đó, từ đúng location và attempt, rồi đọc phần xử lý backend tương ứng.
+Suppose a catalog read test asserts response time under 800 ms, yet one run takes 1,600 ms. The first investigation goal is finding the trace for the request in that run—from the exact location and attempt—and reading the corresponding backend processing.
 
-Một trace của cùng endpoint ở thời điểm gần đó chỉ là ứng viên. Nếu có retry, polling hoặc nhiều location chạy cùng lúc, nó có thể thuộc request khác với lần fail đang xem.
+A trace of the same endpoint around a nearby timestamp is only a candidate. With retries, polling, or multiple locations running concurrently, it may belong to a different request from the failure under review.
 
-Liên kết có ích khi giữ được chuỗi bằng chứng:
+Linking is useful when preserving the chain of evidence:
 
 ```text
-Test định nghĩa hợp đồng
-  -> run và attempt cụ thể
-  -> step hoặc HTTP request cụ thể
-  -> trace backend tương ứng
-  -> span, log và tài nguyên cần kiểm tra
+Test defines the contract
+  -> specific run and attempt
+  -> specific step or HTTP request
+  -> corresponding backend trace
+  -> spans, logs, and resources to inspect
 ```
 
-Một nút mở APM là điểm bắt đầu điều tra. Tiếp tục xác nhận service, endpoint, thời gian và kết quả trong trace, thay vì coi việc mở được một flame graph là đã xác định nguyên nhân.
+An "open APM" button is an investigation starting point. Continue confirming service, endpoint, timing, and outcome inside the trace rather than treating an opened flame graph as root cause found.
 
-## 2. Phạm vi hỗ trợ cần xác định trước
+## 2. Determine support scope upfront
 
-Tài liệu [Synthetics APM](https://docs.datadoghq.com/tracing/other_telemetry/synthetics/) liệt kê HTTP API tests, Multistep API tests và Browser tests. Endpoint cần được instrument ở APM, dùng HTTP server và thư viện hỗ trợ distributed tracing.
+[Synthetics APM](https://docs.datadoghq.com/tracing/other_telemetry/synthetics/) documentation lists HTTP API tests, Multistep API tests, and Browser tests. Endpoints must be instrumented for APM, using HTTP servers and libraries supporting distributed tracing.
 
-| Loại phép đo | Cách đọc phạm vi của bài |
+| Measurement type | How to read this lesson's scope |
 | --- | --- |
-| HTTP API test tới backend đã instrument | Tìm trace của request HTTP trong kết quả run |
-| Multistep có các bước HTTP | Tìm theo đúng bước và lần thực thi request |
-| Browser test | Chọn step/resource; cấu hình URL nhận APM headers trong Synthetic Settings |
-| DNS, TCP hoặc SSL test độc lập | Không mặc định có trace của một request ứng dụng |
-| gRPC hoặc cơ chế khác ngoài phạm vi tích hợp đã xác nhận | Kiểm tra hỗ trợ thực của SDK/pipeline; không suy rộng tự động |
+| HTTP API test to instrumented backend | Look up the HTTP request trace inside run results |
+| Multistep with HTTP steps | Look up per exact step and request execution |
+| Browser test | Select step/resource; configure URLs receiving APM headers in Synthetic Settings |
+| Standalone DNS, TCP, or SSL test | Do not assume an application request trace exists |
+| gRPC or other mechanisms outside confirmed integration | Verify actual SDK/pipeline support; do not extrapolate automatically |
 
-Một phép DNS fail trước khi có HTTP request không tạo ra lần xử lý ở resource API để mở trace. Một TCP test kết nối được cũng chưa chứng minh backend đã chạy endpoint nghiệp vụ.
+A DNS check failing before any HTTP request generates no processing on the resource API to trace. A TCP test connecting successfully also does not prove the backend executed a business endpoint.
 
-Với backend dùng pipeline hoặc instrumentation khác, đối chiếu hỗ trợ của tổ hợp hiện có. Việc trace xuất hiện trong Datadog và việc sản phẩm tạo được liên kết Synthetic là hai điều cần xác minh riêng.
+For backends using different pipelines or instrumentation, verify support for your exact stack. Whether traces appear in Datadog and whether the product builds a Synthetic link are two separate things to verify.
 
-## 3. Phân biệt test ID, run, step và trace ID
+## 3. Distinguish test ID, run, step, and trace ID
 
-| Khái niệm | Ý nghĩa khi điều tra | Nhầm lẫn cần tránh |
+| Concept | Meaning in investigation | Confusion to avoid |
 | --- | --- | --- |
-| Test | Cấu hình phép đo và assertions | Coi một test là một lần xử lý duy nhất |
-| Run/result | Một lượt thực thi theo lịch, chạy tay hoặc CI | Trộn kết quả ở nhiều thời điểm |
-| Attempt/retry | Lần thử cụ thể của phép đo | Mở trace của retry đạt để giải thích attempt fail |
-| Step | Một bước trong chuỗi hoặc hành động browser | Coi mọi step luôn chỉ phát một request |
-| Request/resource | Lần gọi HTTP cụ thể | Đồng nhất mọi lần gọi cùng URL |
-| Trace ID | Nhận diện trace phân tán | Dùng test ID làm trace ID |
-| Span ID/parent relationship | Quan hệ các thao tác bên trong trace | Yêu cầu mọi span ID phải giống nhau |
+| Test | Measurement config and assertions | Treating a test as a single execution |
+| Run/result | One execution by schedule, manual, or CI | Mixing results across timestamps |
+| Attempt/retry | Specific retry/attempt of a run | Opening a passing retry's trace to explain a failed attempt |
+| Step | One step in a chain or browser action | Assuming every step fires exactly one request |
+| Request/resource | Specific HTTP call | Equating all calls to the same URL |
+| Trace ID | Distributed trace identifier | Using test ID as trace ID |
+| Span ID / parent relationship | Hierarchy of operations inside a trace | Expecting all span IDs to be identical |
 
-Test ID và run ID hỗ trợ bối cảnh Synthetic; chúng không thay thế trace context truyền theo request. Một multistep test có thể có nhiều request riêng, và một Browser step có thể kích hoạt nhiều request song song.
+Test ID and run ID provide Synthetic context; they do not replace trace context propagated with requests. A multistep test can issue multiple separate requests, and one Browser step can trigger many parallel requests.
 
-Giữ ID kỹ thuật dưới dạng chuỗi khi đối chiếu. Không tự cắt hoặc chuyển ID dài qua kiểu số để làm chúng có vẻ giống nhau. Nếu đang xem hai định dạng hiển thị khác nhau, dùng liên kết và công cụ hỗ trợ đối chiếu thay vì đổi giá trị bằng tay.
+Keep technical IDs as strings when comparing. Never truncate or cast long IDs to numeric types to make them look alike. When viewing two different display formats, use links and comparison tools instead of manually editing values.
 
-## 4. Hai đường dữ liệu cùng tạo bằng chứng
+## 4. Two data paths jointly create evidence
 
 ```mermaid
 flowchart LR
-    T[Worker thực thi Synthetic] -->|Kết quả assertions và timing| SR[Kết quả Synthetic]
-    T -->|HTTP có trace context tích hợp| G[Gateway hoặc edge]
-    G --> A[catalog-api được instrument]
-    A --> B[inventory-api được instrument]
-    A -->|Spans| AP[Thu nhận APM]
+    T[Worker executes Synthetic] -->|Assertion results and timings| SR[Synthetic result]
+    T -->|HTTP with integrated trace context| G[Gateway or edge]
+    G --> A[Instrumented catalog-api]
+    A --> B[Instrumented inventory-api]
+    A -->|Spans| AP[APM ingestion]
     B -->|Spans| AP
-    SR --> C[Liên kết test result với trace]
+    SR --> C[Link test result with trace]
     AP --> C
 ```
 
-Worker gửi kết quả phép đo, còn instrumentation backend gửi spans theo pipeline của dịch vụ. Request nghiệp vụ thành công không tự chứng minh cả hai đường thu nhận telemetry đều hoạt động.
+The worker submits measurement results, while backend instrumentation submits spans along the service's pipeline. A successful business request does not automatically prove both telemetry ingestion paths are healthy.
 
-Trace context giúp nối hai bên. Nếu edge bỏ context, tracer không đọc được định dạng đến hoặc spans không được gửi, một phần bằng chứng có thể thiếu dù test vẫn ghi được status và timing.
+Trace context bridges the two sides. If the edge strips context, the tracer cannot parse the incoming format, or spans fail to send, part of the evidence may vanish even while the test records statuses and timings.
 
-Ngược lại, backend có thể gửi trace cho nhiều request khác trong khi chính test fail ở DNS hoặc bị chặn trước server. Hãy bám vào request cụ thể thay vì dùng sự tồn tại chung của service trong APM làm bằng chứng liên kết.
+Conversely, the backend may emit traces for many other requests while the test itself fails at DNS or gets blocked before reaching the server. Anchor on the specific request rather than using general service presence in APM as proof of linkage.
 
-## 5. Chuẩn bị một đường gọi lab để kiểm chứng
+## 5. Prepare a lab call path for verification
 
-Lập bản đồ trước khi thay cấu hình:
+Map out the path before changing configurations:
 
 ```text
-Test minh họa: lab-catalog-read
-Loại: HTTP API test
+Illustrative test: lab-catalog-read
+Type: HTTP API test
 Method/path: GET /v1/catalog/items/synthetic-item-001
-Đích lab: API catalog do nhóm quản lý
-Location: Có quyền và đường mạng tới đích
+Lab target: team-managed catalog API
+Location: authorized with network reachability to target
 Backend: edge -> catalog-api -> inventory-api
-Dữ liệu: Một mặt hàng giả ổn định
-Assertions: Status và nội dung đúng; thời gian theo ngân sách lab
-Owner: Nhóm test, nhóm catalog và nhóm edge
+Data: stable synthetic item
+Assertions: right status and content; timing within lab budget
+Owners: test team, catalog team, and edge team
 ```
 
-Endpoint ở APM cần có bằng chứng hoạt động từ một request lab đã biết, với instrumentation và đường gửi span đúng. Kiểm tra thư viện/phiên bản hiện có theo danh sách hỗ trợ, không chỉ cài Agent rồi giả định mọi framework đã tạo server span.
+The endpoint in APM needs confirmed activity from a known lab request, with proper instrumentation and span submission path. Check active library/version support lists rather than merely installing the Agent and assuming every framework emits server spans.
 
-Xác nhận đúng Datadog site, tổ chức, môi trường dữ liệu và quyền xem Synthetic cùng APM. Nếu hai luồng đang được xem ở phạm vi dữ liệu khác nhau, đổi bộ lọc tại một màn hình không tự đưa trace về đúng nơi.
+Confirm the right Datadog site, organization, data environment, and permissions to view both Synthetic and APM. If the two streams are viewed in different data scopes, tweaking filters on one screen will not bring the trace into view.
 
-Tag như `env`, `service` và `version` giúp lọc, hiểu deploy và ownership. Không đổi mọi service thành một tên hoặc đồng nhất phiên bản test với phiên bản backend để tạo liên kết; quan hệ của từng request vẫn cần context và dữ liệu phù hợp.
+Tags like `env`, `service`, and `version` aid filtering, deploy context, and ownership. Never rename all services to one name or force test versions to equal backend versions to fabricate links; per-request correlation still requires proper context and data.
 
-## 6. HTTP API test: để tích hợp quản lý context
+## 6. HTTP API test: let integration manage context
 
-Với endpoint HTTP đã đáp ứng điều kiện tracing, Datadog mô tả liên kết trace tương ứng với test result qua tích hợp Synthetic–APM. Xem [Synthetics APM](https://docs.datadoghq.com/tracing/other_telemetry/synthetics/).
+For HTTP endpoints meeting tracing requirements, Datadog links corresponding traces to test results via Synthetic–APM integration. See [Synthetics APM](https://docs.datadoghq.com/tracing/other_telemetry/synthetics/).
 
-Thiết kế kiểm chứng nhỏ: chọn một GET đọc dữ liệu giả, chạy từ một location, có status/body assertion rõ và ghi thời điểm run. Tránh bắt đầu bằng một chuỗi ghi phức tạp có nhiều retry, vì sẽ khó phân biệt lỗi liên kết với tác dụng của dữ liệu thử.
+Design a minimal verification: choose one read-only GET on synthetic data, run from one location with clear status/body assertions, and record the run timestamp. Avoid starting with a complex write chain with heavy retries, which makes separating linking bugs from test-data side effects harder.
 
-Không tự đặt một trace ID cố định trong custom header của mọi lần chạy. Không copy header từ một run cũ vào test. Cơ chế tích hợp phải tạo context phù hợp với request, còn backend tiếp nhận context theo instrumentation đang dùng.
+Never hard-code a static trace ID in custom headers across runs. Never copy headers from an old run into a test. The integration mechanism must generate request-specific context, while the backend continues context via active instrumentation.
 
-Nếu test yêu cầu auth, dùng credential lab đúng contract qua variable được bảo vệ. Trace context không thay cho auth, và credential ứng dụng không được đưa vào trường tracing để làm request có vẻ đã liên kết.
+If the test needs auth, pass lab credentials per contract via protected variables. Trace context does not replace auth, and application credentials must never be placed in tracing fields just to make requests look linked.
 
-Thử nghiệm ban đầu nên có ít request và được owner lab đồng ý. Bài viết chỉ hướng dẫn cách thiết kế và quan sát; không có request hoặc test được tạo thật từ các ví dụ này.
+Initial tests should send minimal traffic with lab owner approval. This article only teaches design and observation; no real requests or tests are generated from these examples.
 
-## 7. Browser test: chọn URL nhận APM headers trong Synthetic Settings
+## 7. Browser test: allowlist URLs receiving APM headers in Synthetic Settings
 
-Browser tests cần khai báo đích được thêm APM integration headers tại **Synthetic Settings → Integration Settings → APM integration for browser tests**. Xem [Synthetic Integration Settings](https://docs.datadoghq.com/synthetics/platform/settings/#apm-integration-for-browser-tests).
+Browser tests require declaring targets that receive APM integration headers under **Synthetic Settings → Integration Settings → APM integration for browser tests**. See [Synthetic Integration Settings](https://docs.datadoghq.com/synthetics/platform/settings/#apm-integration-for-browser-tests).
 
-Ví dụ pattern cho một API lab, cần thay bằng đích thật đã được phép:
+Example pattern for a lab API, to replace with your real authorized target:
 
 ```text
 https://api.example.test/v1/catalog/*
 ```
 
-Pattern dùng host cụ thể và giới hạn path. Các trường hợp minh họa cho phạm vi mong muốn:
+The pattern targets a specific host and bounded path. Illustrative cases for intended scope:
 
-| URL | Phạm vi mong muốn |
+| URL | Expected scope |
 | --- | --- |
-| `https://api.example.test/v1/catalog/items/one` | Nằm trong đường dẫn catalog được chọn |
-| `https://api.example.test/v1/billing/items/one` | Ngoài đường dẫn catalog |
-| `https://cdn.example.test/v1/catalog/image.png` | Host khác |
-| `https://third-party.example/collect` | Bên thứ ba |
+| `https://api.example.test/v1/catalog/items/one` | Within selected catalog path |
+| `https://api.example.test/v1/billing/items/one` | Outside catalog path |
+| `https://cdn.example.test/v1/catalog/image.png` | Different host |
+| `https://third-party.example/collect` | Third party |
 
-Tài liệu tích hợp có quy tắc wildcard theo domain/path; kiểm tra matching thật trước khi áp dụng rộng. Không dùng mọi domain chỉ vì một resource chưa có trace. Cấu hình chung cũng cần được xem xét ảnh hưởng tới các browser tests liên quan.
+Integration docs specify domain/path wildcard rules; verify actual matching before applying broadly. Never allowlist every domain just because one resource lacks a trace. Global settings must also be checked for impact on related browser tests.
 
-Cấu hình này là của Synthetic. Nếu ứng dụng đồng thời dùng Browser RUM, `allowedTracingUrls` trong RUM là một đường cấu hình khác; chỉnh nó không thay thế bước chọn đích của Synthetic browser integration.
+This setting belongs to Synthetic. If the app also uses Browser RUM, `allowedTracingUrls` in RUM is a separate configuration; editing it does not replace Synthetic browser integration targeting.
 
-Sau khi cập nhật cấu hình trong lab, dùng run mới để kiểm chứng. Không yêu cầu một kết quả lịch sử tự xuất hiện context mà request khi đó chưa mang theo.
+After updating settings in the lab, trigger a new run to verify. Do not expect historical results to retroactively display context those requests never carried.
 
-## 8. Nhận diện tracing headers mà không tự dựng định danh
+## 8. Recognize tracing headers without fabricating identifiers
 
-Tài liệu tích hợp mô tả các header Datadog và W3C dùng để truyền context. Các origin Synthetic API và Browser được phân biệt trong tích hợp; xem [Synthetics APM](https://docs.datadoghq.com/tracing/other_telemetry/synthetics/).
+Integration docs describe Datadog and W3C headers used to carry context. Synthetic API and Browser origins are distinguished in the integration; see [Synthetics APM](https://docs.datadoghq.com/tracing/other_telemetry/synthetics/).
 
-| Nhóm thông tin | Ví dụ tên header | Mục đích quan sát |
+| Information group | Example header names | Observation purpose |
 | --- | --- | --- |
-| Định danh trace | `x-datadog-trace-id` hoặc trace ID trong `traceparent` | Nhận diện lần xử lý phân tán |
-| Quan hệ cha | `x-datadog-parent-id` hoặc parent trong `traceparent` | Nối thao tác kế tiếp vào context |
-| Nguồn Synthetic | `x-datadog-origin` | Phân biệt nguồn tích hợp khi được truyền và tiếp nhận |
-| Quyết định lấy mẫu | `x-datadog-sampling-priority` hoặc flags tương ứng | Tham gia quyết định thu nhận trace |
+| Trace identifier | `x-datadog-trace-id` or trace ID in `traceparent` | Identify the distributed execution |
+| Parent relationship | `x-datadog-parent-id` or parent in `traceparent` | Link subsequent operations into context |
+| Synthetic origin | `x-datadog-origin` | Distinguish integration source when passed and accepted |
+| Sampling decision | `x-datadog-sampling-priority` or matching flags | Participate in trace ingestion decisions |
 
-Đừng yêu cầu mọi request luôn có nguyên bộ header trong bảng: định dạng, SDK và đường đi cần được kiểm tra theo cấu hình hỗ trợ thực tế. Không sửa các giá trị bằng tay để chúng giống một ảnh chụp trong tài liệu.
+Do not expect every request to always carry the exact table of headers: formats, SDKs, and paths must be verified against active support configs. Never edit values manually to match documentation screenshots.
 
-Trace context là metadata quan sát, không phải thông tin xác thực. Origin Synthetic hoặc Trace ID không cho caller quyền gọi API, không thay thế xác thực ứng dụng và không phải bằng chứng một request đáng tin chỉ dựa vào header.
+Trace context is observability metadata, not authentication material. A Synthetic origin or Trace ID grants no caller permission to invoke an API, does not replace app authentication, and is not proof a request is trustworthy based solely on headers.
 
-Khi cần kiểm tra context, chỉ xem các trường liên quan bằng công cụ được phép trong lab. Không lưu toàn bộ request headers chứa authorization hoặc cookie vào log dùng chung để tiện đối chiếu.
+When inspecting context, view only relevant fields using authorized lab tools. Never log full request headers containing authorization tokens or cookies into shared logs for easy comparison.
 
-## 9. Backend phải tiếp nhận và truyền context qua từng hop
+## 9. Backend must extract and propagate context across every hop
 
-Instrumentation cần extract context đến trước khi tạo server span, giữ context trong quá trình xử lý và inject context cho lời gọi downstream phù hợp. Datadog mô tả chiều extract/inject và các cách xử lý context trong [Trace Context Propagation](https://docs.datadoghq.com/tracing/trace_collection/trace_context_propagation/?tab=java).
+Instrumentation must extract incoming context before creating a server span, preserve context during processing, and inject context into downstream calls appropriately. Datadog describes extract/inject direction and context handling in [Trace Context Propagation](https://docs.datadoghq.com/tracing/trace_collection/trace_context_propagation/?tab=java).
 
-Một đường kiểm tra tự dựng:
+A fabricated verification path:
 
 ```text
 Synthetic request
-  -> edge nhận context
-  -> catalog-api tiếp nối context và tạo server span
-  -> HTTP client trong catalog-api truyền context
-  -> inventory-api tiếp nối và gửi span
+  -> edge receives context
+  -> catalog-api continues context and creates server span
+  -> HTTP client in catalog-api injects context
+  -> inventory-api continues and emits span
 ```
 
-Nếu edge không được instrument nhưng forward header phù hợp, backend vẫn có thể đọc context được gửi đến. Nếu edge có tracing, nó có thể tạo span và truyền context mới của hop đó. Parent ID thay đổi theo quan hệ hợp lý không đồng nghĩa mất trace.
+If an edge is uninstrumented yet forwards headers properly, the backend can still read incoming context. If the edge traces requests, it can create a span and pass new hop context downstream. Changing Parent ID along valid parent-child links does not mean a lost trace.
 
-Nếu catalog-api có server span nối đúng nhưng inventory-api tách thành trace khác, kiểm tra HTTP client, async context và extractor ở hop backend. Mở rộng URL allowlist của browser không sửa được đoạn context đã mất sau server entry.
+If `catalog-api` has a properly linked server span while `inventory-api` splits into a separate trace, check the HTTP client, async context propagation, and extractors on backend hops. Expanding the browser URL allowlist will not fix context lost after server entry.
 
-Một số hệ thống có chủ đích restart hoặc bỏ context tại ranh giới tin cậy. Kiểm tra policy và khả năng liên kết được hỗ trợ trước khi đổi. Không bỏ một chính sách bảo vệ chỉ để hình trace liền hơn.
+Some systems intentionally restart or drop context at trust boundaries. Verify policies and supported linking options before changing them. Never drop a security boundary just to make trace graphs look continuous.
 
-Khi nhiều định dạng context cùng tồn tại, đối chiếu extractor và thứ tự xử lý theo SDK. Không thêm tất cả định dạng rồi coi mọi trace trùng hoặc tách là hành vi ngẫu nhiên.
+When multiple context formats coexist, check extractor precedence and SDK handling order. Do not enable every format blindly and treat duplicate or split traces as random behavior.
 
-## 10. Đi từ API test result tới đúng trace
+## 10. Navigate from an API test result to the exact trace
 
-Bắt đầu ở test details, chọn run/result đang cần điều tra với đúng thời gian và location. Ghi attempt hoặc retry nếu có. Với multistep, mở đúng step HTTP trước khi xem trace.
+Start in test details and select the run/result under investigation with the exact timestamp and location. Note attempt or retry if applicable. For multistep tests, open the exact HTTP step before viewing traces.
 
-Tài liệu API tests hướng dẫn xem kết quả thất bại, assertions, response và phần Traces khi tích hợp APM có dữ liệu. Xem [Getting Started with API Tests](https://docs.datadoghq.com/getting_started/synthetics/api_test/).
+API test docs describe inspecting failed results, assertions, responses, and the Traces tab when APM integration has data. See [Getting Started with API Tests](https://docs.datadoghq.com/getting_started/synthetics/api_test/).
 
-Một trình tự đọc:
+A reading sequence:
 
-1. Đọc assertion hoặc loại lỗi đầu tiên khiến run không đạt.
-2. Xác định method, URL/endpoint, status và thời lượng request.
-3. Mở trace liên quan trong kết quả nếu có; chọn đúng request khi danh sách có nhiều mục.
-4. Đối chiếu service, resource/endpoint, thời gian và trạng thái ở server span.
-5. Lưu liên kết test result và trace để người khác kiểm tra cùng bằng chứng.
+1. Read the first assertion or error type that failed the run.
+2. Identify method, URL/endpoint, status, and request duration.
+3. Open the linked trace in results if present; select the exact request when multiple items appear.
+4. Confirm service, resource/endpoint, timestamps, and status on the server span.
+5. Save links to both the test result and trace so colleagues inspect the same evidence.
 
-Không mở trace của một run đạt gần đó rồi gán vào run fail. Không lọc một cửa sổ quá hẹp hoặc sai timezone rồi kết luận backend chưa hề thu nhận request.
+Never open a trace from a nearby passing run and attach it to a failed run. Never filter an overly narrow window or wrong timezone and conclude the backend never received the request.
 
-Nếu trace mở được nhưng endpoint khác, kiểm tra redirect, step đã chọn và attempt. Auth endpoint và resource API có thể xuất hiện gần nhau trong cùng hành trình nhưng giải thích hai lần xử lý khác nhau.
+If an opened trace shows a different endpoint, check redirects, selected step, and attempt. Auth endpoints and resource APIs can sit close together in one journey while explaining two separate executions.
 
-## 11. Browser step có thể liên quan nhiều trace
+## 11. A browser step can involve multiple traces
 
-Browser test results có Resources và Traces theo step. Một step có thể gọi nhiều URL và tạo nhiều trace tùy cấu hình đích. Xem [Browser Testing Results](https://docs.datadoghq.com/synthetics/browser_tests/test_results/#backend-traces).
+Browser test results show Resources and Traces per step. A single step can invoke multiple URLs and produce multiple traces depending on target configs. See [Browser Testing Results](https://docs.datadoghq.com/synthetics/browser_tests/test_results/#backend-traces).
 
-Ví dụ, bước “mở trang danh mục” gọi:
+For example, an "open catalog page" step invokes:
 
 ```text
-GET /catalog                    -> HTML từ web service
-GET /v1/catalog/items            -> API danh mục
-GET /v1/profile                  -> API hồ sơ thử
-GET /assets/catalog.js          -> static resource
+GET /catalog                    -> HTML from web service
+GET /v1/catalog/items           -> Catalog API
+GET /v1/profile                 -> Test profile API
+GET /assets/catalog.js          -> Static resource
 ```
 
-Bước browser fail vì không thấy tên mặt hàng chưa chỉ ra request nào gây lỗi. Đọc errors, resources và assertion liên quan trước, rồi chọn trace của request có quan hệ với dữ liệu cần hiển thị.
+A browser step failing because an item name is missing does not immediately show which request failed. Read errors, resources, and relevant assertions first, then pick the trace for the request tied to the missing display data.
 
-Nếu API hồ sơ chậm nhưng trang chỉ chờ dữ liệu danh mục, cần kiểm tra quan hệ trên đường thực thi frontend trước khi quy hồ sơ là nguyên nhân. Nếu catalog trả đúng nhưng JavaScript render lỗi, backend trace có thể tốt trong khi browser step vẫn fail đúng mục tiêu.
+If the profile API is slow while the page only awaits catalog data, verify dependencies on the frontend execution path before blaming the profile service. If catalog returns valid data while JavaScript fails to render, backend traces can look clean while the browser step accurately fails.
 
-Tại phần Traces, xác nhận endpoint và service cho từng trace. Không chọn trace dài nhất trong danh sách chỉ vì nó trông nổi bật; chọn theo phụ thuộc của hành động và triệu chứng.
+In the Traces section, verify endpoint and service for each trace. Never automatically pick the longest trace in the list just because it stands out; pick based on action dependencies and symptoms.
 
-Không cần thu toàn bộ payload nhạy cảm để xác nhận một trace thuộc resource. Dùng method, đích, thời gian, liên kết tích hợp và các trường nhận diện đã được phép lưu trước.
+You do not need full sensitive payloads to confirm a trace belongs to a resource. Use method, target, timing, integration links, and permitted identifying fields first.
 
-## 12. Multistep giữ quan hệ nghiệp vụ, không ép một Trace ID
+## 12. Multistep preserves business correlation without forcing one Trace ID
 
-Giả sử chuỗi lab có ba request:
+Suppose the lab chain has three requests:
 
 ```text
-Bước 1: POST /oauth/token
-Bước 2: POST /synthetic/drafts
-Bước 3: GET /synthetic/drafts/<ID vừa tạo>
+Step 1: POST /oauth/token
+Step 2: POST /synthetic/drafts
+Step 3: GET /synthetic/drafts/<newly created ID>
 ```
 
-Mỗi request có thể tạo một trace backend riêng. Quan hệ cả chuỗi được hiểu qua test run, step và dữ liệu truyền giữa bước; không có yêu cầu tất cả dùng cùng một Trace ID.
+Each request can create a separate backend trace. Overall chain correlation is understood through the test run, step, and data passed between steps; there is no requirement that all share a single Trace ID.
 
-Nếu bước 3 fail assertion dữ liệu, mở trace của bước 3 trước để xem API đã xử lý lần đọc như thế nào. Khi nghi dữ liệu chưa được ghi đúng, đối chiếu thêm bước 2 và ID/run key tương ứng.
+If Step 3 fails a data assertion, open Step 3's trace first to see how the API handled the read. When suspecting data was never written properly, compare Step 2 and the corresponding ID/run key.
 
-Không copy context của bước 1 vào custom headers mọi bước để biến chuỗi thành một trace nhân tạo. Cách đó có thể làm sai quan hệ và khiến nhiều request có vẻ thuộc cùng một lần xử lý mà không phản ánh hành vi thực.
+Do not copy Step 1's context into custom headers across all steps to force the chain into one artificial trace. That distorts relationships and makes distinct requests look like one execution without reflecting real behavior.
 
-Với chuỗi có ghi, retry test có thể tạo thêm dữ liệu. Trước khi chạy lại để lấy trace, kiểm tra tính lặp an toàn, cleanup và namespace thử. Một lỗi liên kết không tự cấp lý do gửi lại giao dịch thực.
+For chains with writes, retrying tests can create extra data. Before re-running to capture traces, check repeatability safety, cleanup, and test namespaces. A tracing link issue is never justification for resending real transactions.
 
-## 13. Test fail không luôn có một server span lỗi
+## 13. A failed test does not always produce an errored server span
 
-| Tình huống | Điều có thể xảy ra ở APM |
+| Scenario | What may happen in APM |
 | --- | --- |
-| DNS/TCP/TLS thất bại trước resource API | Chưa có server request tương ứng để tạo span ứng dụng |
-| HTTP 200 nhưng JSON sai assertion | Backend xử lý được HTTP nhưng contract test không đạt |
-| Browser không tìm thấy element | API có thể đúng; cần xem frontend hoặc fixture |
-| Downstream lỗi nhưng backend fallback thành công | Có span lỗi nhưng người dùng/test có thể vẫn đạt |
-| Request browser timeout nhưng server tiếp tục xử lý | Có thể có trace xử lý dù caller đã ngừng chờ |
-| Test dùng credential sai | Lỗi có thể nằm ở auth/policy thay vì logic endpoint |
+| DNS/TCP/TLS fails before resource API | No server request yet to create an application span |
+| HTTP 200 yet JSON fails assertion | Backend handled HTTP cleanly while test contract failed |
+| Browser element not found | API may be fine; inspect frontend or fixture |
+| Downstream errors yet backend falls back cleanly | Error span exists while user/test may still pass |
+| Browser request times out while server keeps working | Trace may still exist despite caller stopping wait |
+| Test uses wrong credentials | Failure may lie in auth/policy rather than endpoint logic |
 
-Đọc trạng thái theo lớp: phép đo Synthetic, response request, xử lý backend và kết quả hành động. Không coi mọi test đỏ là server exception, cũng không coi mọi trace không có error là test viết sai.
+Read state by layer: Synthetic check, request response, backend processing, and action outcome. Do not assume every red test is a server exception, nor assume every error-free trace means the test is misconfigured.
 
-Ví dụ, API trả `available: false` cho fixture mà contract yêu cầu true. Trace có thể cho thấy một đường xử lý nhanh, hợp lệ về kỹ thuật. Tiếp tục kiểm tra dữ liệu, phiên bản logic và kỳ vọng fixture; không tìm mãi exception không tồn tại.
+For instance, the API returns `available: false` for a fixture where the contract expects true. The trace may show a fast, technically valid path. Proceed to inspect data, logic version, and fixture expectations instead of hunting endlessly for a nonexistent exception.
 
-Ở chiều ngược lại, span gọi cache có lỗi nhưng API fallback sang database và trả kết quả đúng. Điều cần hỏi là fallback có làm độ trễ hoặc chất lượng vượt contract không, thay vì tự nâng mọi span error thành sự cố toàn hành trình.
+Conversely, a cache span errors while the API falls back to the database and returns valid results. The question to ask is whether fallback pushed latency or quality outside the contract, rather than elevating every span error to a full-journey outage.
 
-## 14. So timing theo đúng ranh giới đo
+## 14. Compare timings along exact measurement boundaries
 
-HTTP Synthetic có các timing như DNS, TCP, TLS, first byte, download và redirect khi áp dụng; chúng mô tả góc nhìn client của test. Xem [API Test Timings](https://docs.datadoghq.com/synthetics/guide/api_test_timing_variations/).
+HTTP Synthetic provides timings like DNS, TCP, TLS, first byte, download, and redirects where applicable; they describe the test's client-side view. See [API Test Timings](https://docs.datadoghq.com/synthetics/guide/api_test_timing_variations/).
 
-Server span thường chỉ bao trùm một phần đường đi đó. Nếu Synthetic response time là 1.600 ms còn server span 1.000 ms, không tự gán 600 ms còn lại thành “độ trễ mạng”. Các ranh giới, hop trung gian, redirect hoặc phần chưa instrument cần được đối chiếu thêm.
+Server spans usually cover only part of that path. If Synthetic response time is 1,600 ms while the server span is 1,000 ms, never automatically label the remaining 600 ms "network latency." Boundaries, intermediate hops, redirects, or uninstrumented segments must be checked further.
 
-Browser step duration còn có ý nghĩa riêng liên quan hành động và điều kiện hoàn tất của step; không đồng nhất nó với thời gian một HTTP request hoặc một span. Xem [How Step Duration is Determined](https://docs.datadoghq.com/synthetics/guide/step-duration/).
+Browser step duration also has its own semantics tied to step actions and completion conditions; do not equate it with one HTTP request or one span's time. See [How Step Duration is Determined](https://docs.datadoghq.com/synthetics/guide/step-duration/).
 
-Ba câu hỏi tách biệt:
+Keep three questions distinct:
 
-- Worker chờ request hoặc hành động hoàn tất trong bao lâu?
-- Server đã dành thời gian cho thao tác nào trong request được nối?
-- Sau response, frontend còn cần làm gì để assertion hoặc trạng thái UI đạt?
+- How long did the worker wait for the request or action to complete?
+- What operations did the server spend time on inside the linked request?
+- After the response, what else did the frontend do to satisfy assertions or UI state?
 
-Trong trace, không cộng mọi span cha/con hoặc các nhánh chạy song song. Dùng thứ tự, độ bao trùm và đường quyết định thời gian hoàn thành để lập giả thuyết.
+Inside a trace, never sum all parent/child spans or parallel branches. Use execution order, overlap, and the critical path to form hypotheses.
 
-Nếu có một khoảng trống, ghi nó là phần chưa giải thích. Chọn phép đo tiếp theo để phân biệt proxy, mạng, hàng đợi hoặc instrumentation thiếu, thay vì biến phép trừ hai con số tổng thành nguyên nhân đã xác nhận.
+If an unexplained gap remains, document it as unexplained. Pick the next measurement to separate proxies, network, queues, or missing instrumentation instead of turning subtraction of two totals into a confirmed root cause.
 
-## 15. Tình huống: API trả 500 và trace có downstream lỗi
+## 15. Scenario: API returns 500 and trace shows downstream error
 
-Giả sử một run HTTP lab kiểm tra catalog nhận 500. Test yêu cầu status 200 nên fail. Trace của đúng request cho thấy catalog-api gọi inventory-api, lời gọi inventory lỗi rồi catalog trả 500 theo nhánh xử lý hiện tại.
+Suppose a lab HTTP run checking catalog receives 500. The test expects status 200 and fails. The exact request's trace shows `catalog-api` calling `inventory-api`, the inventory call erroring, and catalog returning 500 per its current error handling.
 
-Chuỗi bằng chứng nên được ghi:
-
-```text
-Run/attempt và location đã chọn
-  -> GET endpoint catalog, status 500
-  -> server span catalog-api trong trace tương ứng
-  -> span gọi inventory-api không đạt
-  -> log/error và thời gian liên quan nếu đã cấu hình thu nhận
-```
-
-Dùng Trace View để xem spans, service/resource, trạng thái và timeline; các cách hiển thị gồm flame graph và waterfall được mô tả trong [Trace View](https://docs.datadoghq.com/tracing/trace_explorer/trace_view/).
-
-Chưa dừng ở kết luận “inventory hỏng”. Cần kiểm tra vì sao lời gọi không đạt: endpoint sai, credential giữa dịch vụ, timeout, dữ liệu hay lỗi nội bộ. Một server 500 ở catalog là triệu chứng cuối, còn downstream error giúp khoanh đường điều tra.
-
-Nếu có log được liên kết theo trace context, mở đúng log của request. Nếu log chưa có thông tin correlation, đối chiếu theo các trường được phép và thời gian, đồng thời ghi giới hạn. Không bịa sự tồn tại của log chỉ vì APM có span.
-
-Đối chiếu metrics inventory và hạ tầng trong cùng khoảng thời gian để kiểm tra giả thuyết, chẳng hạn cạn pool hoặc tài nguyên. CPU cao cùng thời điểm chưa đủ chứng minh nó gây ra lỗi của request này.
-
-## 16. Tình huống: backend nhanh nhưng Browser step vẫn chậm
-
-Timeline tự dựng của một lượt mở catalog:
+Record the chain of evidence:
 
 ```text
-0 ms       Worker bắt đầu hành động mở catalog
-100 ms     Request catalog được phát
-500 ms     Request catalog hoàn tất
-2.400 ms   Step đạt điều kiện hoàn tất đang đo
+Selected run/attempt and location
+  -> GET catalog endpoint, status 500
+  -> catalog-api server span in corresponding trace
+  -> failing inventory-api call span
+  -> related logs/errors and timestamps if collection is configured
 ```
 
-Trace của request catalog cho server span khoảng 220 ms. Bằng chứng này cho thấy phần xử lý server của request được nối khá nhỏ so với cả step, nhưng chưa giải thích toàn bộ thời gian còn lại.
+Use Trace View to inspect spans, service/resource, status, and timeline; views including flame graph and waterfall are described in [Trace View](https://docs.datadoghq.com/tracing/trace_explorer/trace_view/).
 
-Kiểm tra tiếp resources khác, JavaScript errors, tải tài nguyên, các request đang chờ và assertion/điều kiện UI liên quan. Có thể một request khác là phụ thuộc quyết định, hoặc xử lý/render frontend sau dữ liệu mới là phần đáng chú ý.
+Do not stop at concluding "inventory is broken." Verify why the call failed: wrong endpoint, inter-service credentials, timeout, bad data, or internal bug. Server 500 at catalog is the final symptom, while the downstream error narrows the investigation path.
 
-Không sửa API chỉ vì nó là trace duy nhất đang mở. Cũng không lập tức quy cho mạng bằng cách lấy step duration trừ server duration. Những khoảng đo này không có cùng ranh giới.
+If logs correlate via trace context, open the exact request's logs. If logs lack correlation info, match using permitted fields and timestamps while noting limitations. Never assume logs exist solely because APM has spans.
 
-Một thử nghiệm có ý nghĩa là thay một yếu tố trong lab, giữ dữ liệu, browser/device, location và cấu hình test tương đương rồi đo lại. Nếu tối ưu API 100 ms nhưng step vẫn hơn hai giây, tiếp tục kiểm tra giả thuyết frontend hoặc dependency còn lại.
+Compare inventory and infrastructure metrics in the same window to test hypotheses such as pool or resource exhaustion. Coinciding high CPU alone does not prove it caused this request's failure.
 
-Khi dùng kết quả để quyết định cải tiến, xem thêm nhiều lượt trong cohort liên quan. Một trace giải thích một lần xử lý, không tự đại diện phân phối độ trễ của mọi người dùng.
+## 16. Scenario: backend is fast yet the Browser step remains slow
 
-## 17. Liên kết, ingestion và sampling là các điều kiện riêng
+Fabricated timeline of opening catalog:
 
-Trace context tới server chưa chứng minh span đã được ingest. SDK/Agent/pipeline phải gửi được dữ liệu, và các quyết định sampling/giới hạn thu nhận có thể ảnh hưởng dữ liệu quan sát. Xem [Ingestion Mechanisms](https://docs.datadoghq.com/tracing/trace_pipeline/ingestion_mechanisms/).
+```text
+0 ms       Worker starts action to open catalog
+100 ms     Catalog request is issued
+500 ms     Catalog request completes
+2,400 ms   Step meets measured completion condition
+```
 
-Datadog mô tả nguồn thu nhận Synthetic với các ingestion reason riêng như `synthetics` và `synthetics-browser`. Kiểm tra nguồn thực trên usage/pipeline phù hợp khi cần phân biệt với lưu lượng người dùng.
+The catalog request's trace shows a server span around 220 ms. This evidence shows server processing for the linked request is small compared to the whole step, yet does not explain the remaining time.
 
-Khi thiếu trace, tách các câu hỏi:
+Inspect other resources, JavaScript errors, asset downloads, pending requests, and related UI assertions/conditions. Another request may be the critical dependency, or frontend processing/rendering after data arrives may dominate.
 
-1. Request có context đúng từ cơ chế tích hợp không?
-2. Server tracer có nhận và tiếp nối context không?
-3. Spans có rời SDK/Agent qua đường thu nhận đúng không?
-4. Pipeline có giữ được dữ liệu cần quan sát không?
-5. Phạm vi tìm kiếm, thời gian và quyền xem có đúng không?
+Never optimize the API solely because it is the only trace currently open. Nor immediately blame the network by subtracting server duration from step duration. Those intervals do not share boundaries.
 
-Đừng tăng sampling toàn bộ dịch vụ lên mức cao chỉ vì một test chưa thấy trace. Nếu context bị edge bỏ hoặc endpoint chưa instrument, tăng lưu lượng thu nhận không tạo ra quan hệ còn thiếu.
+A meaningful experiment varies one factor in the lab while holding data, browser/device, location, and test config comparable, then re-measures. If optimizing the API by 100 ms leaves the step above two seconds, keep testing frontend or remaining-dependency hypotheses.
 
-Ở chiều ngược lại, chỉ nhìn sampling mặc định của traffic thông thường cũng chưa mô tả chính xác xử lý request Synthetic. Đối chiếu cơ chế tích hợp, SDK và ingestion reason thực tế thay vì suy ra từ một con số của nguồn khác.
+When using results to prioritize improvements, inspect multiple runs across the relevant cohort. One trace explains one execution; it does not automatically represent latency distributions for all users.
 
-## 18. Retention quyết định khả năng điều tra lại
+## 17. Linking, ingestion, and sampling are separate conditions
 
-Tài liệu tích hợp mô tả việc giữ trace Synthetic 15 ngày qua **Synthetics Default retention filter**. Xem [Synthetics APM](https://docs.datadoghq.com/tracing/other_telemetry/synthetics/). Đối chiếu filter, pipeline và thời hạn thực đang áp dụng ở tài khoản trước khi hứa mọi run luôn mở được trace lịch sử.
+Trace context reaching the server does not prove spans were ingested. SDK/Agent/pipeline must transmit data, and sampling/ingestion controls can affect captured telemetry. See [Ingestion Mechanisms](https://docs.datadoghq.com/tracing/trace_pipeline/ingestion_mechanisms/).
 
-Retention filter áp dụng lên spans đã ingest và có cấu hình trong tài khoản; xem [Trace Retention](https://docs.datadoghq.com/tracing/trace_pipeline/trace_retention/). Filter không phục hồi request chưa tạo span hoặc dữ liệu chưa từng được gửi.
+Datadog documents Synthetic ingestion sources with dedicated ingestion reasons like `synthetics` and `synthetics-browser`. Check actual sources in usage/pipeline views when separating Synthetic from user traffic.
 
-Các trường hợp cần giữ riêng:
+When traces are missing, separate these questions:
 
-| Trạng thái quan sát | Hướng xác minh |
+1. Did the request carry proper context from the integration mechanism?
+2. Did the server tracer receive and continue that context?
+3. Did spans leave the SDK/Agent over the right ingestion path?
+4. Did the pipeline retain the telemetry needed for observation?
+5. Are search scope, timeframe, and view permissions right?
+
+Never crank sampling up across the entire service just because one test lacks traces. If the edge drops context or endpoints lack instrumentation, ingesting more traffic will not create missing links.
+
+Conversely, looking solely at default sampling rates for regular traffic does not accurately describe Synthetic request handling. Check actual integration, SDK, and ingestion reasons rather than inferring from numbers belonging to another source.
+
+## 18. Retention determines ability to investigate later
+
+Integration docs describe 15-day retention for Synthetic traces via the **Synthetics Default retention filter**. See [Synthetics APM](https://docs.datadoghq.com/tracing/other_telemetry/synthetics/). Verify active filters, pipelines, and retention periods in your account before promising every run can always open historical traces.
+
+Retention filters apply to ingested spans and are configured per account; see [Trace Retention](https://docs.datadoghq.com/tracing/trace_pipeline/trace_retention/). Filters cannot recover requests that never emitted spans or data never transmitted.
+
+Keep these observed states distinct:
+
+| Observed state | Verification direction |
 | --- | --- |
-| Không có dấu hiệu liên kết ngay sau run mới | Kiểm tra hỗ trợ, context và thu nhận |
-| Đã từng mở được nhưng về sau không tìm thấy | Kiểm tra retention, filter và cửa sổ thời gian |
-| Người A mở được, người B không mở được | Kiểm tra quyền và phạm vi dữ liệu, không kết luận mất trace |
-| Test result còn nhưng trace không còn khả dụng | Hai luồng dữ liệu có thể có vòng đời lưu trữ khác |
+| No link immediately after new run | Check support scope, context, and ingestion |
+| Previously opened, later missing | Check retention, filters, and time window |
+| Person A can open, Person B cannot | Check permissions and data scope; do not claim trace lost |
+| Test result exists yet trace unavailable | Two data streams can have different retention lifecycles |
 
-Bàn giao link tới result và trace cùng thời điểm, service/version và nhận định đã kiểm tra. Một link trống ở tương lai không làm những dữ kiện đã ghi được trở thành kết luận chắc chắn về lỗi propagation lúc chạy.
+Hand over links to both results and traces alongside timestamps, service/version, and verified findings. An expired link in the future does not invalidate recorded facts about context propagation at runtime.
 
-Nếu hành trình cần lưu bằng chứng lâu hoặc thường được điều tra muộn, owner cần xác định chính sách phù hợp với ngân sách. Thay retention là thay đổi quản lý dữ liệu, không phải bước sửa tự động cho mọi trường hợp thiếu trace.
+If a journey needs longer evidence retention or frequent late investigation, owners must define policies aligned with budgets. Changing retention is a data-management change, not an automatic fix for all missing traces.
 
-## 19. Chẩn đoán liên kết theo nơi đầu tiên mất bằng chứng
+## 19. Diagnose linking at the first point evidence disappears
 
-| Triệu chứng | Kiểm tra gần nhất | Điều không nên làm vội |
+| Symptom | Closest check | What not to rush into |
 | --- | --- | --- |
-| Loại test không có HTTP request được hỗ trợ | Phạm vi tích hợp và giao thức thực | Đòi server span cho DNS test |
-| Browser resource chưa có liên kết | URL integration settings, request thực và cấu hình run | Thay RUM config rồi cho rằng Synthetic đã được sửa |
-| Request phát nhưng không có context phù hợp | Cơ chế tích hợp, custom headers và đích được chọn | Dùng trace ID cố định để nối tay |
-| Edge nhận context, backend không nhận | Forwarding, tracing của proxy và ranh giới tin cậy | Tăng sampling trước khi xác định hop mất |
-| Server nhận context nhưng trace tách | Extractor, định dạng và policy tiếp nối | Buộc tất cả span IDs giống nhau |
-| Downstream tách khỏi server trace | Client instrumentation và async context | Chỉ sửa browser allowlist |
-| Spans không tới Datadog | SDK/Agent/pipeline và phạm vi gửi | Chỉ mở rộng time window rồi bỏ qua thu nhận |
-| Trace có nhưng không tìm trong run | Result/attempt/request, quyền và thời gian | Chọn trace gần nhất theo cảm tính |
-| Trace đúng và nhanh, test vẫn fail | Assertions, fixture, frontend hoặc request khác | Coi mọi failure là lỗi backend được trace |
+| Test type has no supported HTTP request | Integration scope and actual protocol | Demanding server spans for a DNS test |
+| Browser resource lacks link | URL integration settings, actual requests, and run config | Editing RUM config assuming Synthetic is fixed |
+| Request sent without proper context | Integration mechanism, custom headers, and target selection | Hard-coding static trace IDs manually |
+| Edge receives context, backend does not | Forwarding, proxy tracing, and trust boundaries | Raising sampling before finding the dropping hop |
+| Server receives context yet trace splits | Extractors, formats, and continuation policies | Forcing all span IDs to match |
+| Downstream splits from server trace | Client instrumentation and async context | Editing only browser allowlists |
+| Spans never reach Datadog | SDK/Agent/pipeline and transmission paths | Widening time windows and ignoring ingestion |
+| Trace exists yet missing from run | Result/attempt/request, permissions, and timestamps | Picking nearest trace by guesswork |
+| Trace healthy and fast, test still fails | Assertions, fixtures, frontend, or other requests | Blaming every failure on the traced backend |
 
-Trước khi điều chỉnh, ghi một giả thuyết và bằng chứng sẽ xác nhận hoặc bác bỏ nó. Sau thay đổi ở lab, dùng run mới, giữ cùng cohort và kiểm tra lại đúng request.
+Before making edits, write down a hypothesis and what evidence confirms or refutes it. After lab changes, use a new run in the same cohort and re-verify the exact request.
 
-Đối với Browser test, lỗi ở đường browser như request bị chặn cần đọc từ kết quả browser thực. Một HTTP client ngoài browser gửi thành công chưa chứng minh cơ chế browser đã hoạt động như kỳ vọng.
+For Browser tests, browser-path errors like blocked requests must be read from real browser results. Succeeding with an HTTP client outside the browser does not prove the browser path behaved as expected.
 
-Đối với private location, vị trí chạy và đường gửi telemetry cũng là yếu tố. Khi cùng test chỉ mất bằng chứng ở một location, so worker, mạng và cấu hình liên quan thay vì đổi toàn bộ application tracing cùng lúc.
+For private locations, execution location and telemetry paths are also factors. When the same test loses links at only one location, compare workers, networking, and related configs instead of changing application tracing everywhere at once.
 
-## 20. Kiểm soát dữ liệu và chi phí của liên kết
+## 20. Control data and costs of linking
 
-Nhiều location, nhiều browser/device, nhiều request trong một step và retries đều có thể tăng số lần backend xử lý cùng số spans thu nhận. Một browser run không tương đương một trace hay một span.
+Multiple locations, multiple browsers/devices, many requests per step, and retries all multiply backend executions and ingested spans. One browser run does not equal one trace or one span.
 
-Đối chiếu usage theo service/env và ingestion reason. Datadog cung cấp metrics như `datadog.estimated_usage.apm.ingested_bytes` và `datadog.estimated_usage.apm.indexed_spans`; xem [APM Usage Metrics](https://docs.datadoghq.com/tracing/trace_pipeline/metrics/). Tần suất test và chính sách giữ dữ liệu cần có owner, mục đích và phạm vi rõ.
+Monitor usage by service/env and ingestion reason. Datadog provides metrics such as `datadog.estimated_usage.apm.ingested_bytes` and `datadog.estimated_usage.apm.indexed_spans`; see [APM Usage Metrics](https://docs.datadoghq.com/tracing/trace_pipeline/metrics/). Test cadence and retention policies need clear owners, goals, and scopes.
 
-Không dự toán chỉ từ số test hoặc chỉ từ sampling của user traffic. Kiểm tra request thực, fan-out downstream và cơ chế Synthetic của pipeline khi tăng độ phủ. Bài này không đưa giá hoặc công thức hóa đơn cho tài khoản cụ thể.
+Do not estimate strictly from test count or user-traffic sampling rates. Check actual requests, downstream fan-out, and Synthetic pipeline handling when expanding coverage. This article provides no pricing or billing formulas for specific accounts.
 
-Để liên kết không cần đưa business secret vào span tags. Giữ URL, auth variable, body capture và log trong phạm vi dữ liệu đã được phép. Khi cần xem header context, không đồng thời xuất authorization/cookie không liên quan.
+Linking does not require putting business secrets into span tags. Keep URLs, auth variables, body captures, and logs within permitted data boundaries. When inspecting context headers, do not simultaneously dump unrelated authorization headers or cookies.
 
-Ưu tiên dữ liệu giả và request đọc cho lab. Link nội bộ tới result/trace thường hữu ích hơn một HAR hoặc ảnh đầy đủ mang dữ liệu nhạy cảm; người nhận vẫn cần quyền phù hợp để đánh giá bằng chứng.
+Prefer synthetic data and read-only requests for labs. Internal links to results/traces are usually safer and more useful than full HAR files or screenshots carrying sensitive data; recipients still need proper permissions to evaluate evidence.
 
-## 21. Thực hành lab từ result tới trace
+## 21. Lab practice from result to trace
 
-Các bước sau để học viên tự thực hiện trong môi trường được quyền dùng. Chúng chưa được chạy trong bài viết. Cần backend đã có APM, endpoint lab, location tiếp cận được và quyền xem hai sản phẩm.
+These steps are for learners to run in an authorized environment. They have not been executed inside this article. You need an APM-instrumented backend, lab endpoint, reachable location, and permissions across both products.
 
-1. **Chọn một request dễ nhận diện.** Dùng GET đọc fixture giả, một location và ít lần chạy. Ghi service, env, version và đường edge/backend.
-2. **Xác nhận backend tracing.** Kiểm tra instrumentation cùng đường gửi spans của endpoint bằng bằng chứng lab đã biết. Không mặc định service hiện tên trong APM là đủ cho mọi endpoint.
-3. **Cấu hình theo loại test.** HTTP API test dùng tích hợp được hỗ trợ; Browser test cần URL APM integration trong Synthetic Settings. Giữ phạm vi host/path nhỏ và đúng quyền quản lý cấu hình.
-4. **Tạo run mới có kiểm soát.** Ghi run, attempt, location, step/request và expected assertion. Không tạo lưu lượng lên đích mẫu trong bài.
-5. **Mở trace tương ứng.** Đối chiếu service/resource, thời điểm, trạng thái và downstream. Quay lại result để chắc đang giải thích đúng request.
-6. **So ranh giới thời gian.** Đọc waterfall/timing của Synthetic cùng server spans. Ghi phần đã giải thích và phần còn cần quan sát.
-7. **Tạo tình huống không đạt trong bản lab tách biệt.** Có thể đổi expected assertion để thấy test fail dù backend vẫn xử lý bình thường. Nếu mô phỏng độ trễ/lỗi backend, chỉ dùng cơ chế đã chuẩn bị của lab.
-8. **Kết thúc phép thử.** Thu hồi cấu hình/lịch thử không giữ lại theo thỏa thuận, giữ bằng chứng đã giảm dữ liệu nhạy cảm và ghi owner cho thay đổi cần tiếp tục.
+1. **Pick an easily identifiable request.** Use a GET reading a synthetic fixture, one location, and few runs. Record service, env, version, and edge/backend path.
+2. **Confirm backend tracing.** Verify instrumentation and span ingestion for the endpoint using known lab evidence. Do not assume a service name visible in APM covers every endpoint.
+3. **Configure by test type.** HTTP API tests use supported integration; Browser tests require APM integration URLs in Synthetic Settings. Keep host/path scope narrow and respect config-management permissions.
+4. **Trigger a controlled new run.** Record run, attempt, location, step/request, and expected assertions. Never send traffic to sample endpoints in this article.
+5. **Open the corresponding trace.** Verify service/resource, timestamp, status, and downstream calls. Return to the result to confirm you are explaining the exact request.
+6. **Compare timing boundaries.** Read Synthetic waterfalls/timings alongside server spans. Record what is explained and what still needs observation.
+7. **Create a failure case in an isolated lab test.** You can flip an expected assertion to see a failed test while the backend still processes normally. If simulating backend latency/errors, use only prepared lab mechanisms.
+8. **Conclude the experiment.** Tear down temporary configs/schedules as agreed, retain redacted evidence, and assign owners for follow-up changes.
 
-Nếu thử multistep, chọn trace riêng của từng HTTP step thay vì buộc chúng cùng ID. Nếu thử Browser, ghi ít nhất hai resources của một step và giải thích vì sao chọn một request để điều tra.
+If practicing multistep, open each HTTP step's separate trace rather than forcing shared IDs. If practicing Browser, record at least two resources from one step and explain why you picked one request to investigate.
 
-Tiêu chí đạt là chứng minh được chuỗi result → request → trace, phân biệt việc chưa có trace với request chưa tới server, và nêu giới hạn của kết luận. Không ghi “đã kiểm chứng end-to-end” chỉ từ một nút Traces xuất hiện.
+Pass criteria include demonstrating the chain result → request → trace, distinguishing missing traces from requests never reaching servers, and stating conclusion boundaries. Never mark "verified end-to-end" merely because a Traces button appeared.
 
-## 22. Mẫu bàn giao điều tra Synthetic–APM
+## 22. Synthetic–APM investigation handover template
 
 ```text
-Bối cảnh:
-  Test, loại test và version cấu hình:
-  Run/result, attempt/retry và cửa sổ thời gian:
-  Location, browser/device nếu liên quan:
-  Step và request/resource được chọn:
+Context:
+  Test, test type, and config version:
+  Run/result, attempt/retry, and time window:
+  Location, browser/device if relevant:
+  Selected step and request/resource:
 
-Hợp đồng và triệu chứng:
-  Expected assertion và actual result:
-  Method, endpoint và status đã giảm dữ liệu nhạy cảm:
-  Timing Synthetic và phạm vi đo:
+Contract and symptom:
+  Expected assertion and actual result:
+  Redacted method, endpoint, and status:
+  Synthetic timing and measurement scope:
 
-Liên kết:
-  Instrumentation backend và URL integration nếu cần:
-  Đường edge/proxy và context đã kiểm tra:
-  Trace link/ID, service/resource, env và version backend:
-  Server/downstream spans cùng trạng thái:
+Linkage:
+  Backend instrumentation and URL integration if needed:
+  Edge/proxy path and verified context:
+  Trace link/ID, service/resource, env, and backend version:
+  Server/downstream spans and statuses:
 
-Phân tích:
-  Điều trace đã giải thích:
-  Ranh giới hoặc phần chưa được instrument:
-  Logs/metrics liên quan và mức chắc chắn:
-  Sampling/retention/quyền hoặc giới hạn quan sát:
+Analysis:
+  What the trace explained:
+  Uninstrumented boundaries or gaps:
+  Related logs/metrics and confidence level:
+  Sampling/retention/permissions or observation limits:
 
-Hành động:
-  Giả thuyết, owner và thay đổi đề xuất:
-  Cách kiểm chứng bằng run mới:
-  Dữ liệu, usage và điều kiện thu hồi cấu hình thử:
+Actions:
+  Hypothesis, owner, and proposed change:
+  How to re-verify with a new run:
+  Data, usage, and teardown conditions for test configs:
 ```
 
-Giữ danh tính của lần gọi xuyên suốt quá trình điều tra: chọn đúng kết quả Synthetic, đúng request rồi mới đọc trace của nó. Khi cấu hình context, thu nhận và lưu trữ được hiểu rõ, liên kết này giúp nối hợp đồng bên ngoài với xử lý backend cụ thể. Kết hợp thêm frontend, logs và hạ tầng để chọn thay đổi có bằng chứng và đo lại trong cùng phạm vi.
+Preserve the call's exact identity throughout investigation: pick the right Synthetic result, the right request, and only then inspect its trace. When context propagation, ingestion, and retention are understood, this link connects external contracts to concrete backend execution. Combine with frontend, logs, and infrastructure signals to select evidence-backed changes and re-measure within the same scope.

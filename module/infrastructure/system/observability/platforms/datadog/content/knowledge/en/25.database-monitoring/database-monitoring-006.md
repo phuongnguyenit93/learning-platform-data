@@ -1,211 +1,211 @@
-# Điều tra lock, wait, connection và giới hạn tài nguyên
+# Investigating locks, waits, connections, and resource limits
 
-Ứng dụng có thể timeout khi CPU database vẫn thấp. Số kết nối có thể tăng vì một transaction giữ lock, khiến các request phía sau không trả connection về pool. Một connection pool hết chỗ cũng có thể làm request chờ trước khi SQL được gửi tới database.
+An application can time out even while database CPU remains low. Connection counts can rise because a transaction holds a lock, preventing downstream requests from returning connections to the pool. An exhausted connection pool can also make requests wait before SQL is ever sent to the database.
 
-Vì vậy, khi database chậm, câu hỏi đầu tiên không phải luôn là “cần tăng CPU bao nhiêu?”. Cần xác định hoạt động đang chờ ở đâu, ai giữ tài nguyên và giới hạn nào thực sự bị chạm.
+Therefore, when a database is slow, the first question is not always "how much CPU should we add?" You must determine where activity is waiting, what holds the resource, and which limit is actually being hit.
 
-Bài học thuộc phần **Cơ sở dữ liệu** trong chương trình học Datadog. Bạn sẽ phối hợp Database Monitoring, integration metrics, metrics hạ tầng, APM và logs để điều tra lock, waits, connections cùng các giới hạn tài nguyên.
+This lesson belongs to the **Databases** section of the Datadog curriculum. You will combine Database Monitoring, integration metrics, infrastructure metrics, APM, and logs to investigate locks, waits, connections, and resource limits.
 
-Ví dụ SQL sử dụng PostgreSQL 18 và chỉ đọc trạng thái. Với engine khác, giữ phương pháp điều tra nhưng dùng đúng views, wait types và khả năng Datadog hỗ trợ cho engine đó.
+SQL examples use PostgreSQL 18 and only read state. For other engines, keep the investigation method while using the views, wait types, and Datadog capabilities supported for that engine.
 
-## 1. Kết quả cần đạt
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt lock được giữ bình thường với lock đang gây blocking.
-- Đọc waits theo loại thay vì coi mọi wait là cùng một vấn đề.
-- Phân biệt connection được mở, session đang chạy SQL và connection đang được ứng dụng mượn.
-- Xác định waiter, blocker trực tiếp và điểm đầu của chuỗi blocking.
-- Kiểm tra tổng connection budget khi ứng dụng scale hoặc rollout.
-- Đối chiếu CPU, memory, storage, I/O và các giới hạn cấu hình.
-- Xây dựng kết luận có timeline, phạm vi và bằng chứng trước khi chọn cách xử lý.
+- Distinguish normally held locks from locks causing blocking.
+- Read waits by type instead of treating every wait as the same problem.
+- Distinguish open connections, sessions actively running SQL, and connections borrowed by an application.
+- Identify waiters, immediate blockers, and the head of a blocking chain.
+- Check the total connection budget when an application scales or rolls out.
+- Cross-reference CPU, memory, storage, I/O, and effective configuration limits.
+- Build a conclusion with timeline, scope, and evidence before choosing an action.
 
-Bài học tập trung vào điều tra. Những thay đổi như kết thúc session, đổi timeout hoặc tăng giới hạn cần một quyết định vận hành dựa trên tác động đã xác định.
+This lesson focuses on investigation. Changes such as terminating sessions, adjusting timeouts, or raising limits require an operational decision grounded in verified impact.
 
-## 2. Một request có thể chờ ở nhiều lớp
+## 2. A request can wait at multiple layers
 
 ```mermaid
 flowchart LR
-    R[Request hoặc tác vụ] --> Q[Chờ thread hoặc hàng đợi ứng dụng]
-    Q --> P[Chờ connection pool]
-    P --> N[Kết nối và truyền dữ liệu]
-    N --> D[Database nhận lệnh]
-    D --> L[Lock, I/O, CPU hoặc hoạt động nội bộ]
-    L --> O[Trả kết quả và hoàn tất transaction]
+    R[Request or job] --> Q[Wait on application thread or queue]
+    Q --> P[Wait on connection pool]
+    P --> N[Connect and transmit data]
+    N --> D[Database receives command]
+    D --> L[Lock, I/O, CPU, or internal activity]
+    L --> O[Return results and finish transaction]
 ```
 
-Các lớp có thể tạo ra triệu chứng tương tự:
+Different layers can produce similar symptoms:
 
-| Điểm chờ | Triệu chứng có thể thấy |
+| Wait point | Observable symptom |
 |---|---|
-| Pool ứng dụng | Request chậm nhưng database chưa nhận query tương ứng |
-| Tạo kết nối | Lỗi connect, xác thực, mạng hoặc giới hạn connection |
-| Lock | Query tồn tại nhưng phải đợi hoạt động khác |
-| I/O | Query chờ đọc/ghi hoặc đường lưu trữ không đáp ứng |
-| CPU | Nhiều hoạt động tranh năng lực xử lý |
-| Client nhận dữ liệu | Database chờ phía client trong một trạng thái cụ thể |
-| Transaction chưa kết thúc | Tài nguyên có thể tiếp tục bị giữ sau khi statement đã xong |
+| Application pool | Requests are slow yet the database has not received matching queries |
+| Connection creation | Connect, auth, network, or connection-limit errors |
+| Lock | Query exists yet must wait on another activity |
+| I/O | Query waits on reads/writes or unresponsive storage |
+| CPU | Concurrent activities contend for compute capacity |
+| Client reading results | Database waits on client in a specific state |
+| Unfinished transaction | Resources can remain held after a statement finishes |
 
-Đừng dùng một metric chung về latency để suy ra lớp chờ. Hãy tìm bằng chứng cho từng đoạn.
+Do not use a single overall latency metric to guess the wait layer. Gather evidence for each segment.
 
-Một database span trong APM cũng cần được hiểu theo instrumentation cụ thể. Không mặc định nó bao phủ toàn bộ thời gian chờ lấy connection ở pool.
+A database span in APM must also be interpreted per its instrumentation. Do not assume it covers all time spent waiting for a connection from the pool.
 
-## 3. Xác định phạm vi trước khi mở biểu đồ
+## 3. Lock scope before opening charts
 
-Ghi một bộ thông tin cố định:
+Record a fixed set of details:
 
 ```text
-Sự cố:
-Môi trường:
+Incident:
+Environment:
 Database engine/version:
 Database instance:
-Writer hoặc replica:
-Ứng dụng và phiên bản:
-Khoảng thời gian, múi giờ:
-Triệu chứng:
-Thay đổi gần thời điểm sự cố:
+Writer or replica:
+Application and version:
+Time range, time zone:
+Symptom:
+Changes near incident start:
 ```
 
-Ví dụ:
+Example:
 
-> Checkout production bắt đầu timeout từ 10:12 đến 10:18 trên writer A sau một lần rollout.
+> Production checkout began timing out from 10:12 to 10:18 on writer A after a rollout.
 
-Phạm vi này giúp tránh so CPU của replica B với query đang chờ trên writer A.
+This scope prevents comparing replica B's CPU against queries waiting on writer A.
 
-Trên Datadog, bắt đầu từ database instance cụ thể rồi xem các phần dữ liệu liên quan. Trang Database Hosts cung cấp các góc nhìn như metrics, active connections, blocking queries và calling services theo engine và cấu hình được hỗ trợ. [Exploring Database Hosts](https://docs.datadoghq.com/database_monitoring/database_hosts/).
+In Datadog, start from the specific database instance and inspect related data tabs. The Database Hosts page offers views such as metrics, active connections, blocking queries, and calling services depending on supported engine and configuration. [Exploring Database Hosts](https://docs.datadoghq.com/database_monitoring/database_hosts/).
 
-Không phải mọi tab hoặc trường đều có ở mọi engine. Nếu thiếu, xác nhận khả năng và cấu hình trước khi coi đó là bằng chứng “không có blocking”.
+Not every tab or field exists on every engine. If absent, confirm capabilities and configuration before treating its absence as proof of "no blocking."
 
-## 4. Lock là cơ chế bình thường; blocking kéo dài mới cần ngữ cảnh
+## 4. Locks are normal; prolonged blocking needs context
 
-Database dùng locks để điều phối truy cập đồng thời. Sự tồn tại của nhiều locks không tự chứng minh hệ thống bị nghẽn.
+Databases use locks to coordinate concurrent access. Having many locks does not by itself prove the system is blocked.
 
-Trong PostgreSQL, các lock modes có quy tắc xung đột khác nhau. Những locks tương thích có thể cùng tồn tại; yêu cầu xung đột phải chờ. Deadlock là trường hợp có vòng phụ thuộc chờ, khác với một chuỗi chờ chưa tạo vòng. [PostgreSQL: Explicit Locking](https://www.postgresql.org/docs/18/explicit-locking.html).
+In PostgreSQL, lock modes follow conflict rules. Compatible locks can coexist; conflicting requests must wait. A deadlock is a cycle of waiting dependencies, distinct from a linear wait chain with no cycle. [PostgreSQL: Explicit Locking](https://www.postgresql.org/docs/18/explicit-locking.html).
 
-### 4.1. Phân biệt ba câu hỏi
+### 4.1. Distinguish three questions
 
-| Câu hỏi | Ý nghĩa |
+| Question | Meaning |
 |---|---|
-| Có bao nhiêu locks đang được giữ? | Quy mô hoạt động khóa hiện tại |
-| Có bao nhiêu yêu cầu chưa được cấp lock? | Dấu hiệu đang có hoạt động chờ |
-| Ai chặn ai và trong bao lâu? | Bằng chứng trực tiếp để điều tra tác động |
+| How many locks are currently held? | Scale of current locking activity |
+| How many lock requests have not been granted? | Sign of active waiting |
+| Who is blocking whom and for how long? | Direct evidence for investigating impact |
 
-Một biểu đồ tổng locks tăng có thể đơn giản phản ánh workload tăng. Cần xem trạng thái granted/waiting, loại lock, transaction và tài nguyên liên quan.
+A rising total locks chart can simply reflect higher workload. Inspect granted/waiting status, lock type, transaction, and the resource involved.
 
-Trong `pg_locks`, `granted=true` là lock đã được giữ; `false` là yêu cầu đang chờ. View này có thể có nhiều dòng cho cùng đối tượng hoặc process, nên số dòng không phải số query nghiệp vụ bị chặn. [PostgreSQL: pg_locks](https://www.postgresql.org/docs/18/view-pg-locks.html).
+In `pg_locks`, `granted=true` means an already-held lock; `false` means a waiting request. This view can have multiple rows per object or process, so row counts do not equal the count of blocked business queries. [PostgreSQL: pg_locks](https://www.postgresql.org/docs/18/view-pg-locks.html).
 
-### 4.2. Waiter chậm nhất có thể là nạn nhân
+### 4.2. The slowest waiter may be the victim
 
-Giả sử:
+Suppose:
 
 ```text
-Transaction A giữ tài nguyên
+Transaction A holds resource
   ↓
-Query B chờ A
+Query B waits on A
   ↓
-Request tiếp tục giữ connection trong pool
+Request continues holding a pool connection
   ↓
-Request C chờ lấy connection
+Request C waits to borrow a connection
 ```
 
-C có thể timeout mà chưa gửi SQL. B có duration cao nhưng không phải tác nhân giữ tài nguyên đầu tiên.
+C can time out without ever sending SQL. B has high duration, yet is not the initial holder of the resource.
 
-Nếu chỉ chọn query chậm nhất rồi xử lý query đó, bạn có thể tác động vào waiter trong khi blocker vẫn tồn tại.
+If you only pick the slowest query and act on it, you may disrupt a waiter while the blocker remains intact.
 
-### 4.3. Một blocker không nhất thiết đang dùng CPU
+### 4.3. A blocker does not have to be using CPU
 
-Transaction A có thể thực hiện một thay đổi rồi chờ thao tác tiếp theo từ ứng dụng trong khi transaction chưa kết thúc.
+Transaction A can perform a change and then wait for the application's next step while the transaction stays open.
 
-Khi đó, CPU thấp không loại trừ tác động của A. Cần xem tuổi transaction, trạng thái session và quan hệ blocking, không chỉ top queries theo thời gian thực thi.
+In that state, low CPU does not rule out A's impact. Inspect transaction age, session state, and blocking relationships, not just top queries by execution time.
 
-## 5. Wait: phải biết đang chờ điều gì
+## 5. Waits: know what is being waited on
 
-Với PostgreSQL, `state` và `wait_event` là hai thông tin độc lập. Một backend `active` vẫn có thể đang chờ. `query_start` của session không active có thể là thời điểm bắt đầu query trước đó, không phải một query vẫn đang chạy. [PostgreSQL: pg_stat_activity](https://www.postgresql.org/docs/18/monitoring-stats.html#MONITORING-PG-STAT-ACTIVITY-VIEW).
+In PostgreSQL, `state` and `wait_event` are two independent pieces of information. An `active` backend can still be waiting. A non-active session's `query_start` may be when its previous query started, not a query still running. [PostgreSQL: pg_stat_activity](https://www.postgresql.org/docs/18/monitoring-stats.html#MONITORING-PG-STAT-ACTIVITY-VIEW).
 
-Một bảng đọc nhanh:
+Quick-reading table:
 
-| Trạng thái hoặc dấu hiệu | Cách đặt câu hỏi |
+| State or signal | How to frame the question |
 |---|---|
-| Active và có wait | Query đang chờ ở điểm nào? |
-| Active nhưng không có wait được báo | Cần đối chiếu CPU và hoạt động; chưa đủ để kết luận luôn đang chạy CPU |
-| Idle | Connection đang chờ lệnh mới từ client |
-| Idle in transaction | Transaction còn mở dù chưa chạy statement mới |
-| Wait loại Lock | Có yêu cầu lock cần tìm blocker |
-| Wait loại I/O | Cần xác định thao tác đọc/ghi cùng tài nguyên liên quan |
-| Wait liên quan client | Cần xem trạng thái session và hành vi client |
+| Active with a wait event | Where is the query waiting? |
+| Active with no reported wait | Cross-check CPU and activity; not enough alone to conclude continuous CPU execution |
+| Idle | Connection waiting for a new command from the client |
+| Idle in transaction | Transaction still open despite no active statement running |
+| Lock wait type | Lock request needing blocker identification |
+| I/O wait type | Read/write operation and storage resource to inspect |
+| Client-related wait | Check session state and client behavior |
 
-Tên và ngữ nghĩa wait types khác nhau theo engine. Không dịch một wait name của PostgreSQL thành một wait name của SQL Server chỉ dựa trên từ giống nhau.
+Wait type names and semantics vary by engine. Do not translate a PostgreSQL wait name into a SQL Server wait name merely because words look alike.
 
-### 5.1. Không phải mọi wait đều bất thường
+### 5.1. Not every wait is abnormal
 
-Một background process chờ công việc có thể là trạng thái bình thường. Một connection idle chờ lệnh cũng không tương đương query bị nghẽn.
+A background process waiting for work can be normal. An idle connection waiting for a command is not the same as a blocked query.
 
-Cần đánh giá:
+Evaluate:
 
-- Wait thuộc session hoặc process loại nào?
-- Có workload cần hoàn tất trong khoảng đó không?
-- Wait kéo dài và tác động đến latency hay throughput thế nào?
-- Mức đó khác baseline ra sao?
+- What kind of session or process owns the wait?
+- Was there workload expected to complete during that period?
+- How long does the wait last and how does it affect latency or throughput?
+- How does this level compare with baseline?
 
-Nếu nhóm toàn bộ waits mà không xét trạng thái, bạn có thể biến sự nhàn rỗi bình thường thành cảnh báo giả.
+Grouping all waits together without checking state can turn normal idleness into false alarms.
 
-### 5.2. Wait có thể là hệ quả của giới hạn khác
+### 5.2. A wait can be a symptom of another limit
 
-Ví dụ, chờ I/O có thể liên quan lượng dữ liệu đọc, storage latency, throughput hoặc công việc ghi khác. Wait type là điểm bắt đầu để phân loại, không phải toàn bộ nguyên nhân.
+For example, I/O waits can relate to bytes read, storage latency, throughput, or competing write work. Wait type is the starting point for classification, not the entire root cause.
 
-Tương tự, nhiều query chờ lock có thể bắt nguồn từ một transaction bị ứng dụng giữ mở, chứ không phải database thiếu khả năng cấp connection.
+Similarly, many queries waiting on locks can originate from an application holding a transaction open, rather than a database unable to grant connections.
 
-## 6. Đọc dữ liệu trong Datadog theo ba lớp
+## 6. Read Datadog data across three layers
 
-### 6.1. Lớp database activity và blocking
+### 6.1. Database activity and blocking layer
 
-Trên instance cần điều tra:
+On the target instance:
 
-1. Chọn đúng khoảng thời gian.
-2. Xem hoạt động và nhóm connection theo chiều có sẵn.
-3. Mở blocking queries nếu được hỗ trợ.
-4. Chọn waiter hoặc blocker liên quan để xem ngữ cảnh.
-5. Giữ instance, database và thời gian khi chuyển sang samples hoặc query details.
+1. Select the exact time range.
+2. Inspect activity and group connections by available dimensions.
+3. Open blocking queries if supported.
+4. Pick the relevant waiter or blocker to view context.
+5. Keep instance, database, and time filters when navigating to samples or query details.
 
-Lưu lại định danh query, trạng thái và thời điểm; đừng chỉ chụp một bảng không có bộ lọc.
+Record query identifiers, states, and timestamps; do not rely solely on an unfiltered table screenshot.
 
-### 6.2. Lớp integration metrics
+### 6.2. Integration metrics layer
 
-Với PostgreSQL, các metrics hữu ích có thể gồm `postgresql.connections`, `postgresql.active_waiting_queries`, `postgresql.activity.xact_start_age` và `postgresql.max_connections`. Một số cần tùy chọn thu hoạt động tương ứng. `postgresql.percent_usage_connections` được mô tả theo đơn vị fraction, nên phải kiểm tra cách hiển thị trước khi đặt ngưỡng phần trăm. [Postgres Data Collected](https://docs.datadoghq.com/integrations/postgres/#data-collected).
+For PostgreSQL, useful metrics can include `postgresql.connections`, `postgresql.active_waiting_queries`, `postgresql.activity.xact_start_age`, and `postgresql.max_connections`. Some require corresponding activity collection options. `postgresql.percent_usage_connections` is documented as a fraction, so check display units before setting percentage thresholds. [Postgres Data Collected](https://docs.datadoghq.com/integrations/postgres/#data-collected).
 
-Ví dụ, 0,8 theo fraction biểu diễn 80% theo phép quy đổi. Nếu widget đã chuyển đơn vị phần trăm, không nhân thêm một lần nữa.
+For instance, 0.8 as a fraction represents 80% when converted. If a widget already converts to percent, do not multiply again.
 
-Không cộng `max_connections` lặp theo từng database logic rồi coi đó là giới hạn tổng server.
+Do not sum `max_connections` repeatedly across logical databases and call that the total server limit.
 
-### 6.3. Lớp ứng dụng và nền tảng
+### 6.3. Application and platform layer
 
-Đặt cùng trục thời gian:
+Align on the same timeline:
 
-- Request latency, error và throughput.
-- Pool active/idle/pending hoặc dữ liệu tương ứng.
-- Số replica ứng dụng.
-- CPU, memory, I/O và storage của đúng database.
-- Deployment, batch jobs hoặc thay đổi cấu hình.
+- Request latency, errors, and throughput.
+- Pool active/idle/pending metrics or equivalents.
+- Application replica count.
+- CPU, memory, I/O, and storage of the exact database.
+- Deployments, batch jobs, or configuration changes.
 
-Mục tiêu là tìm chuỗi xảy ra trước/sau, không chỉ tìm hai biểu đồ cùng tăng.
+The goal is finding a before/after causal sequence, not merely two lines rising together.
 
-Một chuỗi giả thuyết:
+A hypothesis chain:
 
 ```text
-Transaction kéo dài
-  → blocking tăng
-  → thời gian giữ connection tăng
-  → pool pending tăng
-  → request timeout
+Long-running transaction
+  -> blocking rises
+  -> connection hold duration rises
+  -> pool pending rises
+  -> request timeouts
 ```
 
-Muốn kết luận, cần bằng chứng ở từng mũi tên quan trọng.
+To conclude this happened, gather evidence at each key arrow.
 
-## 7. Kiểm tra PostgreSQL bằng truy vấn chỉ đọc
+## 7. Inspect PostgreSQL with read-only queries
 
-Các truy vấn sau dành cho môi trường có quyền xem trạng thái phù hợp. Một số trường có thể bị hạn chế bởi quyền. Kết quả là snapshot hiện tại, không thay thế lịch sử DBM.
+The following queries assume appropriate monitoring privileges. Some fields may be restricted by permissions. Results are current snapshots, not substitutes for DBM history.
 
-### 7.1. Nhìn tổng connections theo trạng thái và client
+### 7.1. View connection totals by state and client
 
 ```sql
 SELECT datname,
@@ -227,18 +227,18 @@ GROUP BY datname,
 ORDER BY sessions DESC;
 ```
 
-Bộ lọc tập trung vào client backends và bỏ session chẩn đoán hiện tại. Đừng dùng tổng ở đây như toàn bộ mọi process của server.
+Filters focus on client backends and exclude the diagnostic session itself. Do not treat this total as all server processes.
 
-Kết quả giúp đặt câu hỏi:
+Results prompt questions:
 
-- Một ứng dụng có nhiều connections idle không?
-- Có nhóm idle in transaction đáng chú ý không?
-- Những session active đang chờ loại nào?
-- Client nào thay đổi mạnh so với bình thường?
+- Does one application hold many idle connections?
+- Is there a notable `idle in transaction` group?
+- What wait types are active sessions experiencing?
+- Which client shifted sharply from normal?
 
-Một snapshot không chứng minh leak. Để đặt giả thuyết leak, cần xu hướng và ngữ cảnh vòng đời connection.
+A single snapshot does not prove a leak. To hypothesize a leak, check trends and connection lifecycle context.
 
-### 7.2. Phân biệt tuổi transaction và tuổi statement đang active
+### 7.2. Distinguish transaction age from active statement age
 
 ```sql
 SELECT pid,
@@ -264,13 +264,13 @@ WHERE backend_type = 'client backend'
 ORDER BY xact_start NULLS LAST;
 ```
 
-Cột `active_query_age` chỉ được tính cho session active để tránh gọi tuổi của query cũ là “query đang chạy”.
+`active_query_age` is calculated only for active sessions to avoid calling an old query's age "a currently running query."
 
-Tuổi transaction lớn là một tín hiệu cần xem, chưa tự chứng minh transaction đang chặn người khác. Kết hợp với quan hệ blocking và mục đích tác vụ.
+High transaction age is a signal worth checking, not automatic proof that the transaction blocks others. Combine it with blocking relationships and job purpose.
 
-Không cần đưa SQL text vào mọi báo cáo. Khi cần statement cụ thể, dùng phạm vi và cách chia sẻ phù hợp với dữ liệu của tổ chức.
+You do not need SQL text in every report. When specific statements are needed, follow organizational scope and sharing rules.
 
-### 7.3. Tìm quan hệ blocking trực tiếp
+### 7.3. Find direct blocking relationships
 
 ```sql
 SELECT blocked.pid AS waiting_pid,
@@ -292,162 +292,162 @@ WHERE blocked.wait_event_type = 'Lock'
 ORDER BY blocked.pid, blockers.blocker_pid;
 ```
 
-`pg_blocking_pids` cung cấp các PID chặn việc lấy lock, bao gồm tình huống liên quan thứ tự trong hàng đợi. Có trường hợp đặc biệt như prepared transaction được biểu diễn bằng PID 0 hoặc kết quả liên quan parallel query. Không dùng phép join này như một bộ phân tích toàn bộ lock manager. [PostgreSQL: pg_blocking_pids](https://www.postgresql.org/docs/18/functions-info.html).
+`pg_blocking_pids` returns PIDs blocking lock acquisition, including lock-queue ordering effects. Special cases exist, such as prepared transactions shown as PID 0 or parallel query interactions. Do not treat this join as a full lock-manager analyzer. [PostgreSQL: pg_blocking_pids](https://www.postgresql.org/docs/18/functions-info.html).
 
-Một dòng cho biết quan hệ trực tiếp tại thời điểm đọc. Nếu blocker cũng đang chờ, tiếp tục kiểm tra blocker đó để tìm chuỗi phụ thuộc.
+Each row shows a direct relationship at read time. If a blocker is itself waiting, continue checking that blocker to trace the dependency chain.
 
-Không gọi truy vấn chẩn đoán với tần suất cực cao trên mọi session. Việc quan sát cũng cần phù hợp tải hệ thống.
+Do not run diagnostic queries at extreme frequencies across every session. Observation must fit system load as well.
 
-## 8. Đọc chuỗi blocking và nhận diện điểm tác động
+## 8. Read blocking chains and identify the point of impact
 
-Giả sử snapshot cho thấy:
+Suppose a snapshot shows:
 
 ```text
-Session 301 chặn session 402
-Session 402 chặn session 503
-Session 402 chặn session 504
+Session 301 blocks session 402
+Session 402 blocks session 503
+Session 402 blocks session 504
 ```
 
-Bạn cần xem cả 301 và 402:
+You need to inspect both 301 and 402:
 
-- 301 có phải điểm đầu đang giữ tài nguyên không?
-- 402 đang chờ tài nguyên gì và đồng thời giữ gì?
-- Các session bị ảnh hưởng thuộc ứng dụng nào?
-- Transaction bắt đầu từ lúc nào?
-- Có thay đổi hoặc job liên quan không?
+- Is 301 the head currently holding the resource?
+- What is 402 waiting on and what does it simultaneously hold?
+- Which applications own the affected sessions?
+- When did the transaction start?
+- Is there an associated change or job?
 
-Một sơ đồ phụ thuộc không tự nói lên ý định nghiệp vụ. Transaction dài có thể là tác vụ được thiết kế, hoặc có thể là lỗi giữ transaction qua một lời gọi bên ngoài.
+A dependency graph alone does not reveal business intent. A long transaction might be a designed batch job, or a bug holding a transaction across an external call.
 
-### 8.1. Idle in transaction cần được xem đúng
+### 8.1. Interpret "idle in transaction" accurately
 
-Một transaction mở nhưng idle có thể giữ locks hoặc kéo dài những tác động liên quan vòng đời transaction. Chỉ nhìn query hiện tại có thể không đủ thấy statement đã tạo lock trước đó.
+An open but idle transaction can retain locks or extend transaction-lifecycle effects. Looking only at the current query may miss earlier statements that acquired locks.
 
-PostgreSQL có `idle_in_transaction_session_timeout` để giới hạn trạng thái này; nó khác `idle_session_timeout` cho session idle không ở trong transaction. Tài liệu cũng nêu tác động của transaction mở tới việc thu hồi tuples cũ. [Client Connection Defaults](https://www.postgresql.org/docs/18/runtime-config-client.html).
+PostgreSQL provides `idle_in_transaction_session_timeout` to bound this state; it differs from `idle_session_timeout` for idle sessions outside transactions. Documentation also notes the impact of open transactions on reclaiming old tuples. [Client Connection Defaults](https://www.postgresql.org/docs/18/runtime-config-client.html).
 
-Khi điều tra, hỏi đội ứng dụng:
+When investigating, ask the application team:
 
-- Ranh giới transaction nằm ở đâu?
-- Có HTTP call hoặc thao tác chờ người dùng bên trong transaction không?
-- Nhánh exception có hoàn tất transaction đúng cách không?
-- Connection được trả về pool với trạng thái nào?
-- Job có thể bị treo giữa các statements không?
+- Where are the transaction boundaries?
+- Are HTTP calls or user waits occurring inside a transaction?
+- Do exception paths close or roll back transactions properly?
+- In what state are connections returned to the pool?
+- Can a job hang between statements?
 
-Đó là các giả thuyết kiểm tra, không phải kết luận tự động từ một dòng idle in transaction.
+These are hypotheses to test, not automatic conclusions from seeing `idle in transaction`.
 
-### 8.2. Deadlock khác blocking kéo dài
+### 8.2. Deadlocks differ from prolonged blocking
 
-Deadlock có vòng chờ. Một chuỗi B chờ A trong thời gian dài chưa đủ để gọi là deadlock.
+A deadlock involves a wait cycle. A long chain where B waits on A is not enough to be called a deadlock.
 
-Khi có lỗi deadlock:
+When deadlock errors occur:
 
-- Lấy thông tin lỗi và transaction liên quan.
-- Xác định thứ tự truy cập tài nguyên.
-- Kiểm tra retry ở ứng dụng.
-- Đánh giá những lần lỗi có tạo thêm workload không.
+- Capture the error details and involved transactions.
+- Identify resource acquisition order.
+- Check application retry behavior.
+- Evaluate whether failed attempts add extra workload.
 
-Một snapshot sau khi database đã xử lý deadlock có thể không còn vòng chờ. Vì vậy, logs và dữ liệu lịch sử quan trọng.
+A snapshot taken after the database resolves a deadlock will no longer show the cycle. Thus, logs and historical data are essential.
 
-## 9. Connection ở ứng dụng khác session active trong database
+## 9. Application-active connections differ from database-active sessions
 
-Một pool có thể đánh dấu connection là active vì nó đang được ứng dụng mượn, trong khi database đang thấy session đó idle giữa hai statements.
+A pool can mark a connection as active because application code borrowed it, while the database sees that session as idle between two statements.
 
-Ngược lại, một session database active có thể đang chờ lock. “Active” trong hai lớp không phải cùng một phép đo.
+Conversely, a database-active session may be waiting on a lock. "Active" in the two layers does not measure the same thing.
 
-| Lớp | Active thường được dùng để mô tả |
+| Layer | What "active" typically describes |
 |---|---|
-| Connection pool | Connection đang được checkout cho code ứng dụng |
-| Database activity | Session đang xử lý một query theo ngữ nghĩa engine |
-| Request ứng dụng | Request chưa hoàn tất |
+| Connection pool | Connection checked out to application code |
+| Database activity | Session processing a query per engine semantics |
+| Application request | Request not yet completed |
 
-Khi báo cáo, luôn kèm nguồn và ý nghĩa thay vì chỉ viết “active tăng”.
+When reporting, always include the source and definition instead of simply writing "active increased."
 
-### 9.1. Pool hết chỗ không luôn có nghĩa database hết connection
+### 9.1. An exhausted pool does not always mean the database is out of connections
 
-Nếu pool của một replica có giới hạn nhỏ và các connections đang bị giữ lâu, thread mới có thể chờ trong pool dù database còn nhiều slots.
+If a replica's pool has a small limit and connections are held for a long time, new threads can queue in the pool even though the database still has plenty of slots.
 
-Hướng điều tra:
+Investigation steps:
 
-1. Pool nào và replica nào có pending?
-2. Connections đang được giữ bao lâu?
-3. Có query chậm hoặc blocking tương ứng không?
-4. Code có giữ connection trong lúc làm việc khác không?
-5. Có timeout khi tạo connection mới hay chỉ khi chờ mượn?
-6. Những replica khác có cùng triệu chứng không?
+1. Which pool and which replica show pending threads?
+2. How long are connections being held?
+3. Are there matching slow queries or blocking?
+4. Is code holding connections while doing non-DB work?
+5. Are timeouts occurring while opening new connections or only waiting to borrow?
+6. Do other replicas show the same symptom?
 
-HikariCP integration có các metrics về active, idle, max, pending và timeout theo khả năng xuất của nguồn. Dùng đúng integration hoặc metric mapping của ứng dụng đang triển khai; không mặc định mọi bản Micrometer/JMX dùng cùng tên. [HikariCP integration](https://docs.datadoghq.com/integrations/hikaricp/).
+The HikariCP integration offers metrics for active, idle, max, pending, and timeouts depending on what the source exports. Use the integration or metric mapping for your deployed application; do not assume every Micrometer/JMX setup uses identical names. [HikariCP integration](https://docs.datadoghq.com/integrations/hikaricp/).
 
-### 9.2. Không tăng pool ngay khi thấy pending
+### 9.2. Do not immediately enlarge the pool when pending appears
 
-Một pool lớn hơn có thể làm nhiều SQL đồng thời hơn. Nếu điểm nghẽn là lock hoặc I/O, điều đó có thể tăng số waiter mà không tăng throughput.
+A bigger pool allows more concurrent SQL. If the bottleneck is locks or I/O, that can increase waiters without raising throughput.
 
-Trước khi tăng, xác nhận:
+Before increasing pool size, verify:
 
-- Workload có thể hưởng lợi từ concurrency thêm không?
-- Database còn năng lực ở tài nguyên liên quan không?
-- Tổng connection budget có đủ không?
-- Timeout và hành vi retry có phù hợp không?
-- Có thể giảm thời gian giữ connection hoặc số calls không?
+- Can the workload benefit from higher concurrency?
+- Does the database have headroom in the relevant resources?
+- Does the total connection budget allow it?
+- Are timeouts and retries configured appropriately?
+- Can connection hold times or call counts be reduced instead?
 
-Chọn thay đổi dựa trên điểm chờ đã xác định.
+Pick changes based on the identified wait point.
 
-## 10. Connection budget phải tính cả scale và rollout
+## 10. Connection budgets must account for scaling and rollouts
 
-Trong PostgreSQL, `max_connections` là giới hạn đồng thời ở cấp server; các reserved slots và giới hạn theo role/database cũng cần được xét theo phiên bản và cấu hình. Không coi tất cả slots danh nghĩa đều dành cho ứng dụng. [PostgreSQL Connection Settings](https://www.postgresql.org/docs/18/runtime-config-connection.html).
+In PostgreSQL, `max_connections` is the server-wide concurrency cap; reserved slots and per-role/per-database limits must also be factored in by version and config. Do not treat all nominal slots as available to applications. [PostgreSQL Connection Settings](https://www.postgresql.org/docs/18/runtime-config-connection.html).
 
-Một ví dụ lập kế hoạch, không phải cấu hình mặc định:
+A planning example, not a default configuration:
 
 ```text
-Giới hạn server giả định:                  200
-Phần dự phòng theo thiết kế đội vận hành:  20
-Ngân sách client ứng dụng xem xét:         180
+Hypothetical server limit:               200
+Reserved per ops team design:             20
+Application client budget considered:    180
 ```
 
-Giả sử:
+Suppose:
 
-| Thành phần | Số instance ứng dụng | Pool max mỗi instance | Tiềm năng connections |
+| Component | App instances | Max pool per instance | Potential connections |
 |---|---:|---:|---:|
-| Checkout bình thường | 8 | 20 | 160 |
-| Jobs và công cụ khác | Theo thiết kế | Tổng hợp | 15 |
-| Tổng bình thường | | | 175 |
-| Checkout khi scale hoặc chồng rollout | 12 | 20 | 240 |
-| Tổng khi mở rộng, gồm nhóm khác | | | 255 |
+| Normal checkout | 8 | 20 | 160 |
+| Jobs and other tools | By design | Combined | 15 |
+| Normal total | | | 175 |
+| Checkout during scale or overlapping rollout | 12 | 20 | 240 |
+| Expanded total, including other groups | | | 255 |
 
-255 vượt ngân sách giả định 180.
+255 exceeds the hypothetical 180 budget.
 
-Pool max là khả năng tối đa, không có nghĩa mọi connection luôn mở. Nhưng khi thiết kế capacity, cần biết điều gì xảy ra nếu nhiều pool cùng tăng tới mức đó.
+Pool max is the upper bound, not a claim every connection is always open. Yet for capacity planning, you must know what happens if multiple pools scale toward their maxima simultaneously.
 
-### 10.1. Những thành phần hay bị bỏ quên
+### 10.1. Commonly forgotten consumers
 
-- Nhiều data sources trong cùng một process.
-- Writer và reader pools khác nhau.
-- Replica cũ và mới cùng tồn tại trong rollout.
-- Jobs, migration, công cụ phân tích và tác vụ vận hành.
-- Monitoring và quản trị.
-- Proxy hoặc pooler trung gian có giới hạn riêng.
-- Nhiều service cùng dùng một instance database.
+- Multiple data sources inside the same process.
+- Separate writer and reader pools.
+- Old and new replicas coexisting during rollouts.
+- Jobs, migrations, analytics tools, and ops utilities.
+- Monitoring and administration.
+- Intermediate proxies or poolers with their own limits.
+- Multiple services sharing one database instance.
 
-Một phép nhân “replicas × pool max” chỉ đúng với tập pool mà bạn đã thực sự liệt kê.
+A "replicas × pool max" calculation is accurate only for the exact set of pools you actually listed.
 
-### 10.2. Lỗi tạo kết nối có thể làm tình hình xấu hơn
+### 10.2. Connection creation failures can make things worse
 
-Nếu nhiều client retry ngay khi bị từ chối, số connection attempts có thể tăng dù số connections thành công không tăng.
+If many clients retry immediately upon rejection, connection attempts can spike even when successful connections do not rise.
 
-Cần xem logs và metrics của ứng dụng để phân biệt:
+Inspect application logs and metrics to distinguish:
 
-- Hết slot.
-- Sai credential.
-- Lỗi DNS hoặc mạng.
-- TLS không phù hợp.
+- Out of slots.
+- Invalid credentials.
+- DNS or network errors.
+- TLS mismatch.
 - Pool timeout.
-- Database tạm thời không sẵn sàng.
+- Temporary database unavailability.
 
-Đừng gộp mọi lỗi thành “database max connections”.
+Do not lump every error under "database max connections."
 
-## 11. Kiểm tra giới hạn cấu hình thực sự đang có hiệu lực
+## 11. Verify which configuration limits are actually in effect
 
-Một file cấu hình mong muốn không bảo đảm server đã áp dụng thay đổi. Một số tham số cần restart hoặc có phạm vi session riêng.
+A desired configuration file does not guarantee the server applied the change. Some parameters require a restart or have session-specific scopes.
 
-Ví dụ truy vấn đọc:
+Example read query:
 
 ```sql
 SELECT name,
@@ -468,312 +468,312 @@ WHERE name IN (
 ORDER BY name;
 ```
 
-Danh sách tham số cần điều chỉnh theo phiên bản. Các giá trị nhìn thấy cũng phải được hiểu theo phạm vi và quyền của session đang kiểm tra.
+Adjust the parameter list for your version. Visible values must also be interpreted per the scope and privileges of the checking session.
 
-`pg_settings` cung cấp runtime parameters và thông tin như đơn vị, cùng trạng thái thay đổi cần restart. Không đọc một số setting thiếu unit rồi tự coi đó là MB hoặc giây. [PostgreSQL: pg_settings](https://www.postgresql.org/docs/18/view-pg-settings.html).
+`pg_settings` exposes runtime parameters along with details such as units and pending-restart flags. Do not read a unitless setting number and guess it means MB or seconds. [PostgreSQL: pg_settings](https://www.postgresql.org/docs/18/view-pg-settings.html).
 
-Nếu Datadog có thu settings của instance, có thể dùng nó để đối chiếu. Luôn xác nhận thời điểm cập nhật và server đích.
+If Datadog collects instance settings, use them for cross-checking. Always confirm refresh timestamp and target server.
 
-### 11.1. Timeout là những giới hạn khác nhau
+### 11.1. Timeouts are distinct boundaries
 
-| Loại | Mục đích cần phân biệt |
+| Type | Purpose to distinguish |
 |---|---|
-| Pool acquisition timeout | Giới hạn chờ mượn connection phía ứng dụng |
-| Connect timeout | Giới hạn ở quá trình thiết lập kết nối theo client |
-| Statement timeout | Giới hạn thời gian statement theo engine/configuration |
-| Lock timeout | Giới hạn thời gian chờ lấy lock |
-| Idle in transaction timeout | Giới hạn session nhàn trong transaction mở |
+| Pool acquisition timeout | Limit waiting to borrow a connection on the app side |
+| Connect timeout | Limit on connection establishment per client |
+| Statement timeout | Limit on statement execution time per engine/config |
+| Lock timeout | Limit waiting to acquire a lock |
+| Idle in transaction timeout | Limit for idle sessions inside open transactions |
 
-Không đặt mọi timeout bằng một con số rồi coi hệ thống đã được bảo vệ nhất quán.
+Do not set every timeout to the same number and assume uniform protection.
 
-Cần biết khi timeout xảy ra:
+Know what happens when a timeout triggers:
 
-- Request hoặc transaction còn ở trạng thái nào?
-- Ứng dụng có rollback hoặc đóng tài nguyên đúng không?
-- Có retry không, và retry có an toàn với nghiệp vụ không?
-- Timeout được ghi ở logs nào?
-- Tổng thời gian xử lý có còn đáp ứng mục tiêu người dùng không?
+- What state is the request or transaction left in?
+- Does the application roll back or close resources cleanly?
+- Are there retries, and are retries business-safe?
+- Which logs record the timeout?
+- Does overall processing still meet user latency targets?
 
-Một timeout giúp giới hạn một kiểu chờ, nhưng không tự sửa nguyên nhân.
+A timeout caps one form of waiting, yet does not fix the underlying cause.
 
-## 12. CPU, memory và I/O: tìm giới hạn có bằng chứng
+## 12. CPU, memory, and I/O: find limits with evidence
 
 ### 12.1. CPU
 
-Đối chiếu CPU với throughput, query activity và waits.
+Compare CPU with throughput, query activity, and waits.
 
-Các mẫu cần phân biệt:
+Patterns to distinguish:
 
-| Mẫu quan sát | Hướng kiểm tra |
+| Observed pattern | Investigation direction |
 |---|---|
-| CPU cao, throughput vẫn tăng | Workload có thể đang sử dụng tài nguyên hữu ích; xét mục tiêu và headroom |
-| CPU cao, latency tăng, throughput không tăng | Có thể đang bão hòa hoặc làm nhiều công việc kém hiệu quả |
-| CPU thấp, lock waits cao | Ưu tiên quan hệ blocking |
-| CPU thấp, I/O waits cao | Ưu tiên đường lưu trữ và workload I/O |
-| CPU trung bình vừa phải | Kiểm tra độ phân giải và phân bố; một số hoạt động vẫn có thể bị giới hạn |
+| High CPU, throughput still rising | Workload may be using resources productively; assess targets and headroom |
+| High CPU, rising latency, flat throughput | Possible saturation or inefficient work |
+| Low CPU, high lock waits | Prioritize blocking relationships |
+| Low CPU, high I/O waits | Prioritize storage path and I/O workload |
+| Moderate average CPU | Check resolution and distribution; some operations can still be bottlenecked |
 
-Không dùng một ngưỡng CPU cố định cho mọi engine và workload. Cũng không xem CPU thấp là bằng chứng database khỏe khi người dùng đang timeout.
+Do not apply a single fixed CPU threshold across all engines and workloads. Do not treat low CPU as proof of a healthy database while users are timing out either.
 
 ### 12.2. Memory
 
-Database thường dùng memory cho nhiều mục đích: buffers, cache hệ điều hành, sessions và thao tác query. Một con số “used” cao chưa tự chứng minh leak.
+Databases use memory for many purposes: buffers, OS page cache, sessions, and query operators. A high "used" figure alone does not prove a leak.
 
-Với PostgreSQL, `work_mem` không phải một trần memory đơn giản cho cả server hay mỗi connection. Một query có thể có nhiều thao tác sort/hash; nhiều sessions có thể chạy các thao tác đó đồng thời. [PostgreSQL Resource Consumption](https://www.postgresql.org/docs/18/runtime-config-resource.html).
+In PostgreSQL, `work_mem` is not a simple cap for the whole server or per connection. One query can run multiple sort/hash nodes, and multiple sessions can run them concurrently. [PostgreSQL Resource Consumption](https://www.postgresql.org/docs/18/runtime-config-resource.html).
 
-Do đó, không tính:
+Therefore, do not calculate:
 
 ```text
-Memory server luôn bằng:
+Server memory always equals:
   max_connections × work_mem
 ```
 
-Đó không phải công thức chính xác về tổng mức dùng. Cần xét workload, parallelism, các vùng memory khác và giới hạn thực tế.
+That is not an accurate formula for total consumption. Factor in workload, parallelism, other memory pools, and actual bounds.
 
-Khi nghi áp lực memory, xem thêm dấu hiệu khả dụng, swap, lỗi, restart/OOM nếu nguồn có, cùng query activity và tác vụ nền.
+When suspecting memory pressure, inspect available memory, swap, errors, restarts/OOMs where available, alongside query activity and background tasks.
 
-Tăng `work_mem` để giảm spill có thể làm tăng áp lực tổng khi concurrency cao. Đánh giá cả hai phía trước khi chọn.
+Raising `work_mem` to reduce spills can raise total pressure under high concurrency. Evaluate both sides before changing it.
 
-### 12.3. I/O và storage
+### 12.3. I/O and storage
 
-Tách ít nhất:
+Separate at least:
 
 - IOPS.
 - Throughput.
-- Latency đọc/ghi.
-- Queue hoặc số yêu cầu đang chờ.
-- Dung lượng trống.
-- Các giới hạn hoặc credits có áp dụng cho loại tài nguyên đang dùng.
+- Read/write latency.
+- Queue depth or waiting requests.
+- Free space.
+- Burst credits or caps applicable to the resource tier.
 
-Ví dụ RDS có các metrics như CPUUtilization, ReadLatency, WriteLatency, DiskQueueDepth và FreeableMemory theo phạm vi hỗ trợ; đơn vị cloud console và CloudWatch cũng cần được đối chiếu. Không suy ra mọi instance đều có cùng credits hoặc khả năng storage. [Amazon RDS CloudWatch Metrics](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/rds-metrics.html).
+For example, RDS provides metrics like `CPUUtilization`, `ReadLatency`, `WriteLatency`, `DiskQueueDepth`, and `FreeableMemory` within supported scope; cloud console and CloudWatch units must be checked too. Do not assume every instance type shares the same credits or storage behavior. [Amazon RDS CloudWatch Metrics](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/rds-metrics.html).
 
-Nhiều IOPS không tự chứng minh disk bị bão hòa. Cần so với giới hạn thực của cấu hình và kiểm tra latency/queue cùng workload.
+High IOPS alone does not prove disk saturation. Compare against the configuration's actual limits and inspect latency/queue alongside workload.
 
-Ngược lại, latency cao với IOPS thấp vẫn cần điều tra đường storage hoặc kiểu thao tác; không loại trừ chỉ vì một biểu đồ chưa chạm trần.
+Conversely, high latency with low IOPS still warrants checking the storage path or operation patterns; do not rule it out just because one chart is below its ceiling.
 
-### 12.4. Đúng host và đúng loại tài nguyên
+### 12.4. Right host and right resource type
 
-Với managed database, Agent thường kết nối từ xa, còn metrics hệ thống cần nguồn cloud tương ứng. CPU máy chạy Agent không thay cho CPU database server. [DBM Setup Architectures](https://docs.datadoghq.com/database_monitoring/architecture/).
+For managed databases, the Agent typically connects remotely while system metrics require the corresponding cloud source. CPU of the Agent host does not substitute for CPU of the database server. [DBM Setup Architectures](https://docs.datadoghq.com/database_monitoring/architecture/).
 
-Với database trong container, phân biệt mức dùng host, container và giới hạn container. Một host còn tài nguyên không bảo đảm container chưa chạm giới hạn được cấp.
+For containerized databases, distinguish host usage, container usage, and container limits. Free resources on the host do not guarantee the container has not hit its allocated limit.
 
-## 13. Runbook điều tra theo bằng chứng
+## 13. Evidence-based investigation runbook
 
-### Bước 1: Xác nhận tác động
+### Step 1: Confirm impact
 
-Ghi error rate, latency, throughput và nhóm request/tác vụ bị ảnh hưởng. Xác định đây là vấn đề người dùng, công việc nền hay chỉ biến động metric.
+Record error rate, latency, throughput, and affected requests/jobs. Determine whether this is a user-facing issue, background work, or metric noise.
 
-### Bước 2: Giữ instance và timeline
+### Step 2: Lock instance and timeline
 
-Chọn database đích, writer/replica, cửa sổ thời gian và phiên bản ứng dụng. Kiểm tra đường quan sát có còn dữ liệu mới không.
+Pick the target database, writer/replica, time window, and application version. Verify observability pipelines still deliver fresh data.
 
-### Bước 3: Phân loại điểm chờ
+### Step 3: Classify the wait point
 
-- Pending ở pool?
-- Lỗi tạo connection?
-- Query đã tới database và đang chờ?
-- Có blocking chain?
-- Có dấu hiệu tài nguyên bị giới hạn?
+- Pending in pool?
+- Connection creation errors?
+- Query reached database and waiting?
+- Blocking chain present?
+- Signs of resource limits?
 
-Một sự cố có thể có nhiều lớp; ghi thứ tự phát sinh.
+One incident can span multiple layers; record the order in which they emerged.
 
-### Bước 4: Tìm đối tượng cụ thể
+### Step 4: Identify concrete objects
 
-Lấy session/PID, query signature, application/client và transaction liên quan theo dữ liệu có sẵn.
+Capture session/PID, query signature, application/client, and involved transaction from available data.
 
-PID có thể thay đổi hoặc được tái sử dụng qua thời gian. Khi báo cáo, giữ cả instance và timestamp; không dùng một PID đứng riêng làm định danh lâu dài.
+PIDs can change or be reused over time. When reporting, include both instance and timestamp; never use a standalone PID as a long-term identifier.
 
-### Bước 5: Đối chiếu nguồn khác
+### Step 5: Correlate with other sources
 
-Khi đã cấu hình correlation phù hợp, Datadog có thể liên kết hoạt động database với APM services và traces. Việc có trace cụ thể vẫn phụ thuộc dữ liệu đã được thu. [Correlate DBM and Traces](https://docs.datadoghq.com/database_monitoring/connect_dbm_and_apm/).
+When appropriate correlation is configured, Datadog can link database activity to APM services and traces. Finding a specific trace still depends on collected trace data. [Correlate DBM and Traces](https://docs.datadoghq.com/database_monitoring/connect_dbm_and_apm/).
 
-Dùng logs để xác nhận lỗi, timeout, retry hoặc nội dung thay đổi. Không mặc định database query samples ghi đầy đủ mọi hoạt động; collection có cơ chế chọn và sampling riêng. [DBM Data Collected](https://docs.datadoghq.com/database_monitoring/data_collected/).
+Use logs to verify errors, timeouts, retries, or change details. Do not assume database query samples record every operation; collection uses its own selection and sampling rules. [DBM Data Collected](https://docs.datadoghq.com/database_monitoring/data_collected/).
 
-### Bước 6: Chọn hành động có mục tiêu
+### Step 6: Choose targeted action
 
-| Bằng chứng | Hướng xử lý cần đánh giá |
+| Evidence | Remediation direction to evaluate |
 |---|---|
-| Transaction giữ mở gây blocking | Phối hợp chủ sở hữu hoàn tất transaction hoặc xử lý theo runbook |
-| Pool giữ connection quá lâu | Kiểm tra ranh giới transaction và đoạn code giữ tài nguyên |
-| Connection budget vượt thiết kế | Điều chỉnh kế hoạch concurrency, pool hoặc topology |
-| Query workload tăng ngoài dự kiến | Điều tra callers, số calls/request hoặc batch |
-| I/O có áp lực rõ | Kiểm tra workload, plan và giới hạn storage |
-| CPU/memory thực sự bão hòa | Đánh giá tối ưu workload và cấp tài nguyên phù hợp |
+| Open transaction causing blocking | Coordinate with owner to complete transaction or follow runbook |
+| Pool holding connections too long | Inspect transaction boundaries and code holding resources |
+| Connection budget exceeds design | Adjust concurrency, pool, or topology planning |
+| Unexpected surge in query workload | Investigate callers, calls/request, or batching |
+| Clear I/O pressure | Inspect workload, plans, and storage limits |
+| True CPU/memory saturation | Evaluate workload optimization and appropriate sizing |
 
-Không dùng một thao tác thay thế cho mọi trường hợp.
+Do not apply one action as a cure-all.
 
-### Bước 7: Xác nhận phục hồi
+### Step 7: Verify recovery
 
-Sau thay đổi, kiểm tra cả:
+After any change, check all of:
 
-- Blocking và waits.
-- Pool pending và thời gian mượn connection.
-- Errors, latency và throughput.
-- Tài nguyên database.
-- Workload chưa hoàn tất hoặc retry.
-- Tính đúng đắn của kết quả nghiệp vụ.
+- Blocking and waits.
+- Pool pending and connection checkout duration.
+- Errors, latency, and throughput.
+- Database resources.
+- Backlogged work or retries.
+- Correctness of business outcomes.
 
-Connections giảm vì mọi client bị mất kết nối chưa phải phục hồi thành công.
+Connections dropping because all clients lost connectivity is not successful recovery.
 
-## 14. Khi cần can thiệp session
+## 14. When session intervention is needed
 
-Hủy statement, kết thúc session và hoàn tất transaction là các tác động khác nhau. PostgreSQL có các hàm riêng cho cancel query và terminate session; quyền và ngữ nghĩa cần được đối chiếu trước khi sử dụng. [PostgreSQL Server Signaling Functions](https://www.postgresql.org/docs/18/functions-admin.html).
+Canceling a statement, terminating a session, and completing a transaction are different actions. PostgreSQL has separate functions to cancel a query versus terminate a session; privileges and semantics must be checked before use. [PostgreSQL Server Signaling Functions](https://www.postgresql.org/docs/18/functions-admin.html).
 
-Trước một hành động can thiệp, biên bản nên có:
+Before intervening, notes should include:
 
-- Đúng instance, session và thời điểm hiện tại.
-- Quan hệ blocking đã xác nhận.
-- Chủ sở hữu và mục đích hoạt động.
-- Tác động nghiệp vụ có thể xảy ra.
-- Hành vi rollback/retry dự kiến.
-- Bằng chứng cần giữ và tiêu chí phục hồi.
+- Exact current instance, session, and timestamp.
+- Confirmed blocking relationship.
+- Owner and purpose of the activity.
+- Potential business impact.
+- Expected rollback/retry behavior.
+- Evidence to preserve and recovery criteria.
 
-Một session idle in transaction không có statement đang chạy để việc cancel statement tự trở thành cách đóng transaction. Cần chọn đúng tác động cho trạng thái thực tế.
+An `idle in transaction` session has no active statement running for statement cancellation to close the transaction. Pick the action matching the actual state.
 
-Nếu chỉ tăng giới hạn connections, các waiter có thể tăng thêm. Nếu chỉ khởi động lại ứng dụng, triệu chứng có thể tạm biến mất nhưng lỗi quản lý transaction vẫn còn.
+Merely raising connection limits may let more waiters pile up. Merely restarting the application may briefly clear symptoms while leaving the transaction-management bug intact.
 
-Mục tiêu là khôi phục hoạt động và giải quyết nguyên nhân; không chỉ làm một biểu đồ giảm.
+The goal is restoring service and resolving root cause, not merely making one chart go down.
 
-## 15. Cảnh báo và dashboard cho từng lớp
+## 15. Alerts and dashboards for each layer
 
-Một dashboard điều tra có thể có bốn nhóm:
+An investigation dashboard can organize four groups:
 
-| Nhóm | Nội dung |
+| Group | Content |
 |---|---|
-| Tác động ứng dụng | Latency, errors, throughput, pool pending |
-| Database activity | Connections theo trạng thái, active waits, transaction age |
-| Blocking | Số waiter, blocker liên quan và thời gian |
-| Tài nguyên | CPU, memory, I/O latency/queue, dung lượng và giới hạn |
+| Application impact | Latency, errors, throughput, pool pending |
+| Database activity | Connections by state, active waits, transaction age |
+| Blocking | Waiter counts, involved blockers, and duration |
+| Resources | CPU, memory, I/O latency/queue, capacity, and limits |
 
-Giữ các biến phạm vi instance, môi trường và thời gian thống nhất.
+Keep instance, environment, and time variables consistent.
 
-### 15.1. Ngưỡng cần gắn với tác động
+### 15.1. Tie thresholds to impact
 
-Một connection utilization cao nhưng ổn định có ý nghĩa khác việc tăng nhanh kèm lỗi.
+High yet steady connection utilization means something different from a rapid spike accompanied by errors.
 
-Cân nhắc:
+Consider:
 
-- Mức sử dụng so với ngân sách thực.
-- Tốc độ tăng.
-- Thời gian kéo dài.
-- Workload hoặc thời điểm theo lịch.
-- Latency, pending và lỗi liên quan.
-- Khả năng xử lý trước khi chạm trần.
+- Usage relative to actual budget.
+- Rate of growth.
+- Sustained duration.
+- Scheduled workloads or time of day.
+- Related latency, pending counts, and errors.
+- Lead time before hitting the ceiling.
 
-Không lấy ngưỡng từ một ví dụ rồi áp dụng vào mọi database.
+Do not copy thresholds from one example blindly across every database.
 
-### 15.2. Monitor đang đếm loại dữ liệu nào?
+### 15.2. Which data type is the monitor counting?
 
-DBM monitors có các tình huống như Waiting Queries hoặc Long Running Queries, dựa trên nguồn dữ liệu được chọn. Cần hiểu monitor đang đánh giá samples/events hay metrics, thay vì xem mọi count là số giao dịch duy nhất. [Database Monitoring Monitor](https://docs.datadoghq.com/monitors/types/database_monitoring/).
+DBM monitors include conditions like Waiting Queries or Long Running Queries based on selected data sources. Know whether the monitor evaluates samples/events or metrics instead of treating every count as unique transactions. [Database Monitoring Monitor](https://docs.datadoghq.com/monitors/types/database_monitoring/).
 
-Sự vắng mặt của một wait sample có thể là trạng thái bình thường. Tách cảnh báo hiệu năng khỏi việc phát hiện đường collection bị mất dữ liệu.
+Absence of a wait sample can be normal. Separate performance alerting from detecting silent collection failures.
 
-Thông báo nên ghi instance, môi trường, cửa sổ, điều kiện và đường tới ngữ cảnh điều tra, cùng đội chịu trách nhiệm.
+Notifications should list instance, environment, time window, condition, link to investigation context, and responsible team.
 
-## 16. Tình huống: CPU thấp nhưng checkout timeout
+## 16. Scenario: low CPU yet checkout timeouts
 
-### 16.1. Dữ liệu ban đầu
+### 16.1. Initial observations
 
-Trong khoảng giả định:
+During a hypothetical window:
 
-- Request latency tăng.
-- Pool pending tăng.
-- Số connections tăng.
-- CPU database khoảng mức thông thường.
-- Nhiều sessions đang chờ lock.
+- Request latency rises.
+- Pool pending rises.
+- Connections rise.
+- Database CPU stays near normal levels.
+- Many sessions wait on locks.
 
-Nhóm không tăng CPU ngay. Họ mở blocking activity trên đúng writer.
+The team does not immediately scale CPU. They inspect blocking activity on the exact writer.
 
-### 16.2. Tìm chuỗi nguyên nhân
+### 16.2. Tracing the causal chain
 
-Nhóm phát hiện một transaction của tác vụ đối soát giữ tài nguyên. Sau một thao tác ghi, ứng dụng chờ một lời gọi bên ngoài khi transaction chưa kết thúc.
+The team finds a reconciliation job's transaction holding a resource. After a write operation, the application waits on an external call while the transaction remains open.
 
-Các query checkout cần tài nguyên đó bị chặn. Connections bị giữ lâu, làm pool hết khả năng phục vụ request mới.
+Checkout queries needing that resource are blocked. Connections stay checked out, exhausting the pool's capacity to serve new requests.
 
-Timeline được dựng:
+Constructed timeline:
 
-| Mốc | Bằng chứng |
+| Time | Evidence |
 |---|---|
-| 10:10 | Transaction tác vụ đối soát bắt đầu |
-| 10:11 | Nhóm checkout bắt đầu có lock waits |
-| 10:12 | Pool pending tăng |
-| 10:13 | Request timeout và retry tăng |
-| Sau xử lý transaction | Waits giảm, pool phục hồi và request hoàn tất trở lại |
+| 10:10 | Reconciliation job transaction begins |
+| 10:11 | Checkout queries start showing lock waits |
+| 10:12 | Pool pending rises |
+| 10:13 | Request timeouts and retries rise |
+| After transaction resolved | Waits drop, pool recovers, requests resume completing |
 
-Các mốc là dữ liệu minh họa; kết luận thật phải dựa vào timestamp đã thu.
+Timestamps here are illustrative; real conclusions must rely on collected timestamps.
 
-### 16.3. Vì sao tăng connections không giải quyết?
+### 16.3. Why adding connections does not solve it
 
-Thêm connections không giải phóng tài nguyên mà transaction đang giữ. Nó có thể cho phép nhiều query hơn cùng chờ.
+Adding connections does not release the resource held by the transaction. It simply allows more queries to wait together.
 
-Hướng khắc phục bền vững cần xem lại ranh giới transaction và việc gọi bên ngoài, cùng timeout/retry phù hợp. Sau đó kiểm tra cả correctness và hiệu năng dưới tải tương đương.
+A lasting fix reviews transaction boundaries and external calls alongside proper timeouts/retries, then verifies both correctness and performance under equivalent load.
 
-### 16.4. Một tình huống khác có cùng triệu chứng
+### 16.4. Another scenario with identical symptoms
 
-Nếu pool pending tăng nhưng database không có lock waits, connections còn trong ngân sách và query duration bình thường, hướng điều tra có thể nằm ở pool hoặc code giữ connection.
+If pool pending rises while the database shows no lock waits, connections stay within budget, and query duration is normal, investigation points toward the pool or code holding connections.
 
-Nếu I/O latency và queue tăng trước khi connections dồn lại, giới hạn storage hoặc workload I/O có thể là giả thuyết mạnh hơn.
+If I/O latency and queue depth rise before connections pile up, storage limits or I/O workload is the stronger hypothesis.
 
-Triệu chứng giống nhau không có nghĩa nguyên nhân giống nhau.
+Identical symptoms do not imply identical root causes.
 
-## 17. Bài thực hành và tiêu chí hoàn thành
+## 17. Lab exercise and completion criteria
 
-### Nhiệm vụ
+### Task
 
-Trong môi trường đã có quyền quan sát, chọn một khoảng hoạt động hoặc dữ liệu sự cố mẫu.
+In an environment with observation access, pick an activity window or sample incident dataset.
 
-1. Ghi instance, engine và timeline.
-2. Xác nhận trạng thái các nguồn quan sát.
-3. Đọc connections theo trạng thái và ứng dụng.
-4. Tìm waits và phân loại theo dữ liệu có.
-5. Nếu có blocking, lập danh sách waiter/blocker trực tiếp.
-6. Kiểm tra tuổi transaction và hoạt động của blocker.
-7. Đối chiếu pool và replica ứng dụng.
-8. Tính connection budget giả định hoặc thực tế đã xác nhận.
-9. Kiểm tra CPU, memory, I/O và giới hạn tương ứng.
-10. Nêu ít nhất hai giả thuyết rồi chỉ ra bằng chứng phân biệt.
-11. Đề xuất một hành động có mục tiêu và tiêu chí phục hồi.
-12. Ghi phần chưa đủ dữ liệu.
+1. Record instance, engine, and timeline.
+2. Verify status of observation sources.
+3. Read connections by state and application.
+4. Locate waits and classify them using available data.
+5. If blocking exists, list direct waiter/blocker pairs.
+6. Check transaction age and blocker activity.
+7. Cross-check application pools and replicas.
+8. Calculate a hypothetical or verified actual connection budget.
+9. Check CPU, memory, I/O, and corresponding limits.
+10. State at least two hypotheses and identify the evidence distinguishing them.
+11. Propose a targeted action and recovery criteria.
+12. Record gaps where data is insufficient.
 
-Không cần tạo deadlock hoặc làm đầy connection production để thực hành. Nếu không có môi trường, dùng tình huống giả lập và đánh dấu những phần chưa kiểm chứng.
+Do not create deadlocks or exhaust production connections to practice. If no environment is available, use a synthetic scenario and mark unverified items accordingly.
 
-### Mẫu biên bản
+### Report template
 
 ```text
-Triệu chứng và tác động:
-Instance / engine / môi trường:
-Khoảng thời gian và múi giờ:
-Connections và ngân sách:
+Symptoms and impact:
+Instance / engine / environment:
+Time range and time zone:
+Connections and budget:
 Pool active / idle / pending:
-Trạng thái session:
+Session states:
 Wait type/event:
 Waiter:
-Blocker trực tiếp:
-Điểm đầu chuỗi nếu xác định được:
-Tuổi transaction:
-Query signature hoặc thông tin hoạt động:
+Direct blocker:
+Head of chain if identifiable:
+Transaction age:
+Query signature or activity info:
 CPU/memory/I/O:
-Giới hạn cấu hình có hiệu lực:
-APM/logs liên quan:
-Giả thuyết:
-Bằng chứng ủng hộ:
-Bằng chứng còn thiếu:
-Hành động đề xuất:
-Tiêu chí phục hồi:
-Chủ sở hữu:
+Effective configuration limits:
+Related APM/logs:
+Hypothesis:
+Supporting evidence:
+Missing evidence:
+Proposed action:
+Recovery criteria:
+Owner:
 ```
 
-### Tiêu chí hoàn thành
+### Completion criteria
 
-Bài thực hành đạt yêu cầu khi:
+The lab passes when:
 
-- Không nhầm lock count với số query bị chặn.
-- Phân biệt waiter và blocker bằng quan hệ cụ thể.
-- Không coi session active luôn chạy CPU.
-- Không tính tuổi query cũ của session idle thành thời gian query đang chạy.
-- Phân biệt pool active với database active.
-- Connection budget xét cả nhiều service, scale và rollout.
-- Giới hạn tài nguyên có nguồn, đơn vị và phạm vi rõ.
-- Hành động xử lý gắn với bằng chứng và tác động nghiệp vụ.
-- Phục hồi được xác nhận bằng hoạt động thành công của hệ thống.
+- Lock counts are not confused with blocked query counts.
+- Waiters and blockers are distinguished by concrete relationships.
+- Active sessions are not assumed to always burn CPU.
+- Stale query ages on idle sessions are not treated as currently running query times.
+- Pool active is distinguished from database active.
+- Connection budgets account for multiple services, scaling, and rollouts.
+- Resource limits cite clear sources, units, and scopes.
+- Remediation actions tie to evidence and business impact.
+- Recovery is verified by successful system operations.
 
-Kết quả của điều tra là một chuỗi giải thích có thể kiểm chứng: hoạt động nào bị chờ, đang chờ gì, ai hoặc giới hạn nào giữ nó lại và thay đổi nào giúp hệ thống hoàn tất công việc bình thường.
+The outcome of an investigation is a verifiable explanatory chain: which activity waited, what it waited on, who or what limit held it back, and which change restores normal completion of work.

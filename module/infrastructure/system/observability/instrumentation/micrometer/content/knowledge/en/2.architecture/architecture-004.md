@@ -1,54 +1,54 @@
-# Từ một meter trong ứng dụng đến nhiều chuỗi ở hệ thống nhận
+# From One Meter in the Application to Multiple Series in the Receiving System
 
-Khi thêm một `Counter` hoặc `Timer` vào ứng dụng, ta thường nghĩ mình đang tạo ra một chỉ số duy nhất. Nhưng dữ liệu mà hệ thống giám sát nhận được có thể gồm nhiều chuỗi thời gian (time series) cho cùng một điểm instrumentation. Một meter có thể được đăng ký với nhiều bộ tag; riêng các meter phân phối như `Timer` còn có thể xuất nhiều thống kê như số lần ghi nhận, tổng thời gian, giá trị cực đại và các bucket của histogram.
+When adding a `Counter` or `Timer` to an application, we often assume we are creating a single metric. However, the data received by the monitoring system can consist of multiple time series for a single instrumentation point. One meter can be registered with multiple tag sets; moreover, distribution meters like `Timer` can export multiple statistics such as observation count, total time, maximum value, and histogram buckets.
 
-Muốn đọc đúng số liệu vận hành, cần theo dõi toàn bộ đường đi: mã ứng dụng tạo meter, `MeterRegistry` quản lý meter, registry chuyên biệt chuyển đổi và xuất dữ liệu, rồi hệ thống nhận lưu các chuỗi thời gian theo tên metric cùng nhãn. Hiểu đường đi này cũng giúp kiểm soát cardinality trước khi một thay đổi nhỏ trong code làm tăng mạnh lượng dữ liệu phải thu thập và lưu trữ.
+To read operational metrics accurately, you need to follow the full path: application code creates a meter, `MeterRegistry` manages the meter, a specialized registry converts and exports the data, and the receiving system stores time series by metric name and labels. Understanding this path also helps control cardinality before a small code change causes a sharp spike in collected and stored data volume.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt meter, meter ID, measurement và time series.
-- Mô tả vai trò của `MeterRegistry`, registry xuất dữ liệu và backend giám sát.
-- Giải thích vì sao một điểm instrumentation có thể tạo nhiều meter ID hoặc nhiều chuỗi thời gian.
-- Nhận diện các yếu tố làm tăng cardinality và chọn tag có miền giá trị hữu hạn.
-- Lần theo dữ liệu từ mã Java đến endpoint Prometheus hoặc luồng OTLP.
+- Distinguish meter, meter ID, measurement, and time series.
+- Describe the roles of `MeterRegistry`, export registries, and the monitoring backend.
+- Explain why one instrumentation point can produce multiple meter IDs or multiple time series.
+- Identify factors that increase cardinality and choose tags with finite value domains.
+- Trace data from Java code to a Prometheus endpoint or OTLP stream.
 
-## Bốn khái niệm cần tách biệt
+## Four Concepts to Separate
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Meter | Công cụ đo một đại lượng có ý nghĩa trong ứng dụng | `Counter` đếm đơn hàng; `Timer` đo thời gian xử lý |
-| Meter ID | Danh tính dùng để phân biệt một meter trong registry, chủ yếu dựa trên tên và tập tag | `orders.created` với `channel=web` |
-| Measurement | Giá trị hoặc thống kê mà meter cung cấp khi thu thập | Giá trị counter; count và total time của timer |
-| Time series | Dãy điểm dữ liệu theo thời gian được backend phân biệt bằng tên metric và tập nhãn | `orders_created_total{channel="web"}` |
+| Meter | Instrument measuring a meaningful quantity in the application | `Counter` counting orders; `Timer` measuring processing duration |
+| Meter ID | Identity distinguishing a meter in the registry, primarily based on name and tag set | `orders.created` with `channel=web` |
+| Measurement | Value or statistic provided by a meter upon collection | Counter value; count and total time of a timer |
+| Time series | Sequence of timestamped data points distinguished by the backend via metric name and label set | `orders_created_total{channel="web"}` |
 
-Meter là khái niệm instrumentation ở phía ứng dụng. Time series là cách hệ thống nhận lưu và truy vấn dữ liệu. Hai khái niệm này liên quan trực tiếp nhưng không có quan hệ một-một.
+A meter is an instrumentation concept on the application side. A time series is how the receiving system stores and queries data. These two concepts are directly related, yet they do not have a one-to-one mapping.
 
-## Đường đi của một meter
+## Path of a Meter
 
 ```mermaid
 flowchart LR
-    A[Code Java tạo hoặc cập nhật meter] --> B[MeterRegistry]
-    B --> C[Registry chuyên biệt]
-    C --> D[Định dạng và xuất metrics]
-    D --> E[Collector hoặc endpoint nhận]
-    E --> F[Kho time series]
-    F --> G[Query, dashboard và alert]
-    B --> H[MeterFilter và common tags]
+    A[Java code creates or updates meter] --> B[MeterRegistry]
+    B --> C[Specialized registry]
+    C --> D[Format and export metrics]
+    D --> E[Collector or receiving endpoint]
+    E --> F[Time series store]
+    F --> G[Query, dashboard, and alert]
+    B --> H[MeterFilter and common tags]
     H --> C
 ```
 
-### 1. Code ứng dụng ghi nhận sự kiện hoặc trạng thái
+### 1. Application code records events or state
 
-Ứng dụng chọn meter theo ý nghĩa của đại lượng cần đo:
+The application selects a meter based on the semantics of the quantity to measure:
 
-- `Counter` dành cho số lần xảy ra sự kiện và chỉ tăng.
-- `Gauge` biểu diễn giá trị hiện tại có thể tăng hoặc giảm, chẳng hạn số tác vụ đang chờ.
-- `Timer` ghi thời lượng và số lần một thao tác được thực hiện.
-- `DistributionSummary` ghi nhận phân phối của một đại lượng không nhất thiết là thời gian, chẳng hạn kích thước payload.
+- `Counter` is for event occurrence counts and only increases.
+- `Gauge` represents a current value that can go up or down, such as the number of queued tasks.
+- `Timer` records the duration and count of an operation.
+- `DistributionSummary` records the distribution of a quantity that is not necessarily time, such as payload size.
 
-Ví dụ, một ứng dụng bán hàng đếm số đơn được tạo theo kênh bán:
+For example, an e-commerce application counts orders created by sales channel:
 
 ```java
 @Component
@@ -78,32 +78,32 @@ public class OrderMetrics {
 }
 ```
 
-`MeterRegistry` được Spring Boot cung cấp dưới dạng bean khi ứng dụng đã tích hợp Actuator và một registry phù hợp. Mã nghiệp vụ chỉ cần dùng API Micrometer chung; không phải tự định dạng dòng Prometheus hay tự gửi HTTP đến hệ thống giám sát.
+`MeterRegistry` is provided by Spring Boot as a bean when the application integrates Actuator and a suitable registry. Business code only needs to use the common Micrometer API; it does not have to format Prometheus lines or send HTTP requests directly to the monitoring system.
 
-Lệnh `registry.counter(...)` tìm hoặc đăng ký meter có tên và tập tag tương ứng. Khi cùng tên và cùng tag được yêu cầu nhiều lần, registry tái sử dụng meter đã đăng ký. Khi giá trị `channel` khác nhau, mỗi tổ hợp tag tạo một meter ID riêng. Trong ví dụ trên, `web`, `store`, `partner` và `other` là bốn giá trị hữu hạn có thể xuất hiện.
+The `registry.counter(...)` call looks up or registers a meter with the matching name and tag set. When the same name and tags are requested multiple times, the registry reuses the already registered meter. When the `channel` value differs, each tag combination creates a separate meter ID. In the example above, `web`, `store`, `partner`, and `other` are four finite values that can appear.
 
-### 2. MeterRegistry quản lý meter
+### 2. MeterRegistry manages meters
 
-`MeterRegistry` là điểm đăng ký và truy cập tập meter trong ứng dụng. API chung của Micrometer giúp phần instrumentation ít phụ thuộc vào nhà cung cấp backend. Registry cũng là nơi cấu hình các quy tắc áp dụng cho meter, ví dụ:
+`MeterRegistry` is the point for registering and accessing the set of meters in the application. Micrometer's common API keeps instrumentation loosely coupled to backend vendors. The registry is also where rules applied to meters are configured, for example:
 
-- Gắn tag chung như `application`, `environment` hoặc `region`.
-- Từ chối meter hoặc tag không được phép.
-- Đổi tên meter hoặc chuẩn hóa tag bằng `MeterFilter`.
-- Cấu hình cách thu thập phân phối cho `Timer` và `DistributionSummary`.
+- Attaching common tags such as `application`, `environment`, or `region`.
+- Rejecting disallowed meters or tags.
+- Renaming meters or normalizing tags using `MeterFilter`.
+- Configuring distribution collection for `Timer` and `DistributionSummary`.
 
-Một ứng dụng có thể dùng `SimpleMeterRegistry` để kiểm thử trong bộ nhớ, hoặc dùng registry chuyên biệt để xuất dữ liệu. `CompositeMeterRegistry` có thể chuyển cùng một lần ghi nhận đến nhiều registry con, chẳng hạn vừa phục vụ Prometheus vừa gửi dữ liệu đến một hệ thống nhận OTLP. Khi đó, cùng instrumentation trong code có thể xuất hiện ở nhiều đích, theo quy tắc đặt tên và đơn vị của từng registry.
+An application can use `SimpleMeterRegistry` for in-memory testing, or a specialized registry to export data. `CompositeMeterRegistry` can forward the same recording to multiple child registries, such as serving Prometheus while also sending data to an OTLP receiver. In that case, the same instrumentation in code can appear at multiple destinations, following the naming and unit conventions of each registry.
 
-### 3. Registry chuyên biệt chuyển đổi và xuất dữ liệu
+### 3. Specialized registry converts and exports data
 
-Micrometer cung cấp API và mô hình meter chung; mỗi registry triển khai cách biểu diễn phù hợp với hệ thống nhận. Ví dụ:
+Micrometer provides a shared API and meter model; each registry implements a representation suited to its receiving system. For example:
 
-- `PrometheusMeterRegistry` cung cấp dữ liệu theo định dạng Prometheus để Prometheus scrape.
-- Registry OTLP chuyển dữ liệu sang OpenTelemetry Protocol để gửi đến collector hoặc endpoint tương thích.
-- Các registry khác có thể dùng cơ chế push theo chu kỳ hoặc giao thức riêng.
+- `PrometheusMeterRegistry` exposes data in Prometheus format for Prometheus to scrape.
+- An OTLP registry converts data into the OpenTelemetry Protocol to send to a collector or compatible endpoint.
+- Other registries may use periodic push mechanisms or proprietary protocols.
 
-Registry có thể chuẩn hóa tên, đơn vị và kiểu dữ liệu khi xuất. Vì vậy tên được viết trong Java như `orders.created` không nhất thiết xuất hiện nguyên dạng ở backend. Prometheus thường dùng quy ước tên có dấu gạch dưới và hậu tố thể hiện loại hoặc đơn vị metric. Hãy kiểm tra dữ liệu thực tế tại endpoint hoặc trong backend thay vì suy ra tên cuối cùng chỉ từ tên trong code.
+A registry may normalize names, units, and data types upon export. Thus a name written in Java like `orders.created` does not necessarily appear verbatim in the backend. Prometheus typically uses underscore-separated naming conventions and suffixes indicating metric type or unit. Inspect actual data at the endpoint or in the backend instead of inferring the final name solely from the name in code.
 
-Với Spring Boot, một cấu hình Prometheus phổ biến cần dependency Actuator và registry Prometheus, sau đó mở endpoint cần thiết:
+With Spring Boot, a common Prometheus setup requires the Actuator and Prometheus registry dependencies, followed by exposing the necessary endpoint:
 
 ```yaml
 management:
@@ -113,21 +113,21 @@ management:
         include: health,prometheus
 ```
 
-Khi ứng dụng chạy, endpoint `/actuator/prometheus` cho phép Prometheus lấy dữ liệu nếu endpoint được bật và được mạng giám sát truy cập. Với OTLP, ứng dụng thường gửi dữ liệu đến collector; collector có thể xử lý, định tuyến hoặc chuyển tiếp đến backend lưu trữ.
+When the application runs, the `/actuator/prometheus` endpoint allows Prometheus to pull data if the endpoint is enabled and reachable by the monitoring network. With OTLP, the application typically sends data to a collector; the collector can process, route, or forward it to a storage backend.
 
-### 4. Hệ thống nhận lưu chuỗi thời gian
+### 4. Receiving system stores time series
 
-Ở phía Prometheus, một chuỗi thời gian được xác định bởi tên metric và tập label. Mỗi điểm dữ liệu có giá trị cùng timestamp. Với hệ thống nhận khác, thuật ngữ và mô hình lưu trữ có thể khác, nhưng nguyên tắc phân biệt dữ liệu theo tên metric và thuộc tính đi kèm vẫn rất quan trọng.
+On the Prometheus side, a time series is identified by a metric name and a set of labels. Each data point carries a value along with a timestamp. In other receiving systems, terminology and storage models may differ, but the principle of distinguishing data by metric name and accompanying attributes remains crucial.
 
-Một metric có cùng tên nhưng có `channel="web"` và `channel="store"` là hai chuỗi thời gian riêng. Backend có thể nhóm chúng khi truy vấn bằng cách bỏ hoặc tổng hợp theo label, nhưng chúng vẫn là hai chuỗi riêng trong dữ liệu được lưu.
+Metrics with the same name but `channel="web"` and `channel="store"` are two separate time series. The backend can group them during queries by dropping or aggregating over labels, yet they remain two distinct series in stored data.
 
-## Vì sao một meter có thể tạo nhiều chuỗi thời gian?
+## Why Can One Meter Create Multiple Time Series?
 
-Có hai nguyên nhân chính cần xem xét riêng.
+There are two main causes to examine separately.
 
-### Nhiều tổ hợp tag tạo nhiều meter ID
+### Multiple tag combinations create multiple meter IDs
 
-Quay lại `orders.created`. Nếu ứng dụng ghi nhận đơn hàng từ hai kênh, dữ liệu Prometheus minh họa có thể trông như sau:
+Returning to `orders.created`: if the application records orders from two channels, illustrative Prometheus output might look like this:
 
 ```text
 # TYPE orders_created_total counter
@@ -135,19 +135,19 @@ orders_created_total{channel="web"} 12
 orders_created_total{channel="store"} 7
 ```
 
-Đây là một metric family với hai chuỗi thời gian vì tập label khác nhau. Trong Micrometer, hai tập tag đó cũng tương ứng với hai meter ID. Nếu ứng dụng tiếp tục thêm tag `region`, mỗi kênh có thể được chia thành nhiều chuỗi theo từng vùng đã quan sát.
+This is one metric family with two time series because the label sets differ. In Micrometer, those two tag sets also correspond to two meter IDs. If the application subsequently adds a `region` tag, each channel can split into multiple series for each observed region.
 
-Về mặt khái niệm, danh tính meter được tạo từ tên và tập tag. Thứ tự tag không nên được dùng để tạo ý nghĩa khác nhau; `channel=web` và `region=apac` mô tả cùng một tập thuộc tính dù thứ tự khai báo thay đổi. Loại meter, mô tả và đơn vị cung cấp thêm ngữ nghĩa cho việc xử lý và xuất dữ liệu.
+Conceptually, meter identity is formed from the name and tag set. Tag order should not be relied upon to carry different meanings; `channel=web` and `region=apac` describe the same set of attributes regardless of declaration order. Meter type, description, and unit provide additional semantics for processing and exporting data.
 
-### Một meter phân phối có nhiều thống kê
+### A distribution meter has multiple statistics
 
-`Timer` là một meter, nhưng nó không chỉ cung cấp một con số. Tối thiểu, nó theo dõi số lần ghi nhận và tổng thời gian. Tùy registry và cấu hình phân phối, dữ liệu xuất còn có thể gồm giá trị cực đại, bucket histogram hoặc percentile.
+`Timer` is one meter, yet it does not emit just a single number. At a minimum, it tracks observation count and total duration. Depending on the registry and distribution configuration, exported data may also include max value, histogram buckets, or percentiles.
 
-Ví dụ, một `Timer` đo thời gian xử lý thanh toán:
+For example, a `Timer` measuring payment processing duration:
 
 ```java
 Timer paymentTimer = Timer.builder("payment.processing")
-    .description("Thời gian xử lý thanh toán")
+    .description("Payment processing duration")
     .tag("provider", "card")
     .publishPercentileHistogram()
     .register(registry);
@@ -155,7 +155,7 @@ Timer paymentTimer = Timer.builder("payment.processing")
 paymentTimer.record(() -> paymentGateway.charge(command));
 ```
 
-Với cùng meter ID `payment.processing` và `provider=card`, Prometheus có thể nhận các chuỗi có dạng minh họa sau:
+With the same meter ID `payment.processing` and `provider=card`, Prometheus might receive series in the following illustrative form:
 
 ```text
 payment_processing_seconds_count{provider="card"} 20
@@ -165,47 +165,47 @@ payment_processing_seconds_bucket{provider="card",le="0.5"} 17
 payment_processing_seconds_bucket{provider="card",le="+Inf"} 20
 ```
 
-Đây là ví dụ rút gọn để thể hiện quan hệ giữa một timer và nhiều chuỗi; tên, số bucket và các chuỗi phụ thuộc registry, phiên bản và cấu hình thực tế. `count` cho biết số lần ghi nhận, `sum` là tổng thời gian, còn các bucket cho biết số lần có thời lượng nhỏ hơn hoặc bằng một ngưỡng. Nếu bật percentile phía client, registry có thể xuất thêm các chuỗi percentile; percentile tính riêng trên từng instance thường không thể cộng hoặc lấy trung bình để tạo percentile chính xác cho toàn cụm. Histogram bucket phù hợp hơn khi cần tổng hợp phân phối giữa nhiều instance.
+This is a simplified example showing the relationship between one timer and multiple series; exact names, bucket counts, and series depend on the registry, version, and actual configuration. `count` indicates the number of recordings, `sum` is the total duration, and buckets indicate how many recordings had a duration less than or equal to a threshold. If client-side percentiles are enabled, the registry may export additional percentile series; percentiles calculated per instance generally cannot be summed or averaged to produce accurate cluster-wide percentiles. Histogram buckets are better suited when aggregating distributions across multiple instances.
 
-`DistributionSummary` có mô hình tương tự nhưng ghi nhận các giá trị số tùy ý thay vì thời lượng. Ví dụ, một summary đo kích thước payload có thể xuất count, sum và histogram của kích thước. Do đó, khi nhìn số chuỗi ở backend, hãy tính cả số tổ hợp tag lẫn số thống kê mà meter tạo ra.
+`DistributionSummary` follows a similar model but records arbitrary numeric values rather than durations. For instance, a summary measuring payload size can export count, sum, and a size histogram. Therefore, when estimating series count in the backend, account for both the number of tag combinations and the number of statistics produced by the meter.
 
-Có thể ước lượng sơ bộ:
-
-```text
-số chuỗi thời gian ≈ số tổ hợp tag thực tế × số chuỗi thống kê mỗi meter ID
-```
-
-Đây là cách ước lượng cho một metric family; tổng toàn ứng dụng là tổng đóng góp của các meter family, registry và instance đang được thu thập. Số bucket, percentile, tag chung và số replica đều có thể làm con số tăng thêm.
-
-## Cardinality: chi phí ẩn của tag
-
-Cardinality là số lượng chuỗi thời gian riêng biệt. Với một metric có nhiều tag, mỗi tổ hợp giá trị tag được quan sát có thể tạo một chuỗi. Nếu một metric có 100 route, 5 method, 10 mã trạng thái và 20 instance, số tổ hợp tối đa theo tích các miền giá trị là:
+A rough estimate can be made as:
 
 ```text
-100 × 5 × 10 × 20 = 100.000 tổ hợp
+number of time series ≈ actual tag combinations × statistic series per meter ID
 ```
 
-Không phải mọi tổ hợp đều nhất thiết xuất hiện, nhưng phép nhân này cho thấy một tag có miền giá trị lớn có thể khuếch đại số chuỗi rất nhanh. Nếu meter là histogram, mỗi tổ hợp còn có nhiều bucket cùng chuỗi count và sum.
+This estimates a single metric family; the application-wide total is the sum of contributions across all meter families, registries, and collected instances. Bucket counts, percentiles, common tags, and replica counts can all increase that number further.
 
-Các tag thường an toàn khi miền giá trị nhỏ và ổn định:
+## Cardinality: The Hidden Cost of Tags
+
+Cardinality is the number of distinct time series. For a metric with multiple tags, each observed combination of tag values can create a series. If a metric has 100 routes, 5 methods, 10 status codes, and 20 instances, the maximum combinations by multiplying the value domains is:
+
+```text
+100 × 5 × 10 × 20 = 100,000 combinations
+```
+
+Not every combination will necessarily occur, but this multiplication shows how a single tag with a large value domain can amplify series counts very quickly. If the meter is a histogram, each combination also produces multiple buckets along with count and sum series.
+
+Tags are generally safe when their value domains are small and stable:
 
 - `method`: `GET`, `POST`, `PUT`, `DELETE`.
 - `outcome`: `SUCCESS`, `CLIENT_ERROR`, `SERVER_ERROR`.
 - `channel`: `web`, `store`, `partner`, `other`.
 - `environment`: `dev`, `staging`, `prod`.
 
-Các giá trị thường gây cardinality cao và không nên đưa trực tiếp vào tag:
+Values that typically cause high cardinality and should not go directly into tags:
 
-- ID đơn hàng, ID người dùng, session ID hoặc request ID.
-- Email, số điện thoại, địa chỉ IP hoặc token.
-- URL đầy đủ có ID động, ví dụ `/orders/849203`.
-- Nội dung tìm kiếm, tên file hoặc thông điệp lỗi tùy biến.
+- Order IDs, user IDs, session IDs, or request IDs.
+- Email addresses, phone numbers, IP addresses, or tokens.
+- Full URLs containing dynamic IDs, such as `/orders/849203`.
+- Search queries, filenames, or arbitrary error messages.
 
-Với HTTP server metrics, hãy dùng route template như `/orders/{id}` thay cho URL đã được thay ID thực tế. Nếu cần điều tra một request riêng lẻ, log hoặc trace thường phù hợp hơn metrics; metrics nên mô tả xu hướng tổng hợp với tập nhãn nhỏ.
+For HTTP server metrics, use route templates such as `/orders/{id}` instead of URLs with real IDs substituted. If you need to investigate an individual request, logs or traces are usually a better fit than metrics; metrics should describe aggregated trends with a small label set.
 
-### Đặt giới hạn ngay tại registry
+### Setting limits right at the registry
 
-Trong Spring Boot, có thể cấu hình tag chung và bộ lọc cho registry. Ví dụ dưới đây giới hạn số giá trị `uri` được chấp nhận cho metric `http.server.requests`:
+In Spring Boot, you can configure common tags and filters for the registry. The example below caps the number of accepted `uri` values for `http.server.requests`:
 
 ```java
 @Bean
@@ -224,23 +224,23 @@ MeterRegistryCustomizer<MeterRegistry> metricsConfiguration() {
 }
 ```
 
-Giới hạn này là lớp bảo vệ bổ sung khi có giá trị tag ngoài dự kiến. Nó không thay thế việc thiết kế tag đúng từ đầu: nếu metric bị từ chối, dashboard hoặc alert phụ thuộc metric đó có thể thiếu dữ liệu. Hãy chọn miền giá trị hữu hạn, chuẩn hóa đầu vào và theo dõi số chuỗi trước khi triển khai rộng.
+This limit acts as an extra safeguard when unexpected tag values appear. It does not replace designing tags properly from the start: if a metric is denied, dashboards or alerts relying on it may lose data. Choose finite value domains, normalize inputs, and monitor series counts before broad rollout.
 
-## Đọc số liệu đúng ở backend
+## Reading Data Correctly in the Backend
 
-Counter là giá trị tích lũy và thường không giảm trong vòng đời của process. Để xem tốc độ phát sinh sự kiện, truy vấn tốc độ tăng thay vì đọc trực tiếp giá trị tích lũy. Ví dụ PromQL:
+A counter is a cumulative value and typically does not decrease during a process's lifetime. To view the rate of event generation, query the rate of increase instead of reading the cumulative value directly. PromQL example:
 
 ```promql
 rate(orders_created_total[5m])
 ```
 
-Để so sánh kênh bán, giữ label `channel` trong phép nhóm. Khi cần tổng số đơn trên mọi kênh, có thể tổng hợp và bỏ label đó:
+To compare sales channels, preserve the `channel` label in the grouping operation. When you need the total orders across all channels, aggregate and drop that label:
 
 ```promql
 sum by (channel) (rate(orders_created_total[5m]))
 ```
 
-Với timer có histogram, có thể ước lượng percentile trên nhiều instance bằng bucket rate. Ví dụ p95 theo ứng dụng:
+For a timer with a histogram, you can estimate percentiles across multiple instances using bucket rates. Example application-wide p95:
 
 ```promql
 histogram_quantile(
@@ -249,20 +249,20 @@ histogram_quantile(
 )
 ```
 
-Khi cần phân tích theo provider, thêm `provider` vào nhóm tổng hợp. Kết quả percentile là ước lượng dựa trên bucket và độ phân giải histogram; nó không giống percentile chính xác được tính riêng trong từng process.
+When breaking down by provider, add `provider` to the aggregation group. The percentile result is an estimate based on buckets and histogram resolution; it is not identical to an exact percentile computed independently inside each process.
 
-Một số kiểm tra hữu ích khi dashboard đột nhiên có nhiều chuỗi hoặc thiếu dữ liệu:
+Useful checks when a dashboard suddenly shows many series or missing data:
 
-1. Xem tên metric và toàn bộ label tại endpoint export của ứng dụng.
-2. So sánh các giá trị tag thực tế với miền giá trị đã thiết kế.
-3. Kiểm tra có ID hoặc URL động nào bị đưa vào tag hay không.
-4. Kiểm tra cấu hình histogram, percentile và số bucket của `Timer` hoặc `DistributionSummary`.
-5. Kiểm tra common tags, số replica và số registry đang xuất dữ liệu.
-6. Kiểm tra `MeterFilter` có từ chối meter hoặc tag mới hay không.
+1. Inspect the metric name and all labels at the application's export endpoint.
+2. Compare actual tag values against the designed value domain.
+3. Check whether any dynamic IDs or URLs have been put into tags.
+4. Check histogram, percentile, and bucket count settings on `Timer` or `DistributionSummary`.
+5. Check common tags, replica count, and how many registries are exporting data.
+6. Check whether a `MeterFilter` is denying new meters or tags.
 
-## Kiểm thử đường đi ở cấp ứng dụng
+## Testing the Path at the Application Level
 
-`SimpleMeterRegistry` hữu ích để xác minh code tạo đúng meter và cập nhật đúng giá trị mà không cần chạy backend giám sát:
+`SimpleMeterRegistry` is useful for verifying that code creates the right meters and updates values properly without running a monitoring backend:
 
 ```java
 SimpleMeterRegistry registry = new SimpleMeterRegistry();
@@ -281,15 +281,15 @@ assertEquals(2.0, webOrders.count());
 assertEquals(1.0, storeOrders.count());
 ```
 
-Kiểm thử này xác nhận hai tập tag được phân biệt và mỗi counter nhận đúng số lần tăng. Với `Timer`, có thể ghi một số thời lượng xác định rồi kiểm tra `count()` và `totalTime(...)`. Những kiểm thử này không xác nhận endpoint Prometheus hoặc luồng OTLP hoạt động; cần kiểm thử tích hợp riêng để xác minh cấu hình registry, endpoint, kết nối collector và tên metric thực tế.
+This test confirms that the two tag sets are kept distinct and each counter receives the expected increments. For `Timer`, you can record known durations and verify `count()` and `totalTime(...)`. These tests do not verify that a Prometheus endpoint or OTLP pipeline works; separate integration tests are needed to verify registry configuration, endpoints, collector connectivity, and actual metric names.
 
-## Những điểm cần nhớ
+## Key Takeaways
 
-- Một điểm instrumentation trong code không đồng nghĩa với một time series ở backend.
-- Cùng tên meter nhưng khác tập tag tạo các meter ID riêng; cùng meter ID được đăng ký lặp lại sẽ được registry tái sử dụng.
-- Một `Timer` hoặc `DistributionSummary` có thể xuất nhiều chuỗi thống kê cho cùng một meter ID.
-- Registry chuyên biệt quyết định cách chuyển đổi tên, đơn vị, thống kê và giao thức xuất.
-- Cardinality tăng theo số tổ hợp tag thực tế, số thống kê được xuất và số instance được thu thập.
-- Tag nên có miền giá trị nhỏ, ổn định và có ý nghĩa tổng hợp; dữ liệu định danh từng request nên nằm trong log hoặc trace.
+- One instrumentation point in code does not equate to one time series in the backend.
+- Same meter name with different tag sets produces separate meter IDs; repeatedly registering the same meter ID reuses it in the registry.
+- A `Timer` or `DistributionSummary` can export multiple statistic series for a single meter ID.
+- The specialized registry determines how names, units, statistics, and export protocols are translated.
+- Cardinality grows with actual tag combinations, exported statistics, and collected instances.
+- Tags should have small, stable value domains with aggregated meaning; per-request identifying data belongs in logs or traces.
 
-Khi thêm một meter mới, hãy trả lời ba câu hỏi trước khi phát hành: đại lượng này cần đo bằng meter nào, tag nào tạo ra các chiều phân tích có ích, và registry sẽ xuất những chuỗi nào đến backend? Ba câu hỏi đó nối được ý nghĩa trong code với chi phí và khả năng sử dụng của dữ liệu vận hành.
+When adding a new meter, answer three questions before release: which meter type should measure this quantity, which tags provide useful analytical dimensions, and which series will the registry export to the backend? Those three questions connect intent in code with the cost and usability of operational data.

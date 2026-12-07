@@ -1,69 +1,69 @@
-# Kiểm chứng log trước sau xử lý và tránh mất trường quan trọng
+# Verifying Logs Before and After Processing and Preventing Loss of Critical Fields
 
-Một pipeline có thể chạy không báo lỗi nhưng làm mất số 0 đầu của request ID, đổi sai đơn vị thời lượng hoặc bỏ một phần stack trace. Record vẫn xuất hiện trong tìm kiếm, nên việc chỉ kiểm tra “có log” không phát hiện được những thay đổi đó.
+A pipeline can run without reporting errors yet strip leading zeros from a request ID, convert duration units wrongly, or drop part of a stack trace. The record still appears in search, so merely checking "logs exist" will not catch those changes.
 
-Kiểm chứng trước và sau xử lý cần dựa trên hợp đồng trường: giá trị nào phải giữ, giá trị nào được chuyển đổi và dữ liệu nào phải được loại theo chủ đích. Kết quả còn cần được thử trong truy vấn, routing và những downstream thực sự sử dụng nó.
+Verification before and after processing must rest on a field contract: which values must be preserved, which are transformed, and which data must be intentionally removed. Results also need testing in queries, routing, and the downstream consumers that actually use them.
 
-Bài học hướng dẫn cách lập fixture, so sánh theo ngữ nghĩa, kiểm tra từng ranh giới và xác nhận bằng record mới. Mọi mẫu là dữ liệu giả; không dùng secret hoặc payload người dùng thật để thử quy tắc.
+This lesson explains how to build fixtures, compare semantically, check each boundary, and confirm with new records. All samples are synthetic data; never use real secrets or real user payloads to test rules.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân loại field phải giữ, được biến đổi, tùy chọn và phải loại.
-- So sánh record theo ngữ nghĩa thay vì chỉ so chuỗi JSON.
-- Kiểm tra timestamp, kiểu số, đơn vị, ID và stack trace.
-- Nhận diện field bị mất do xung đột tên hoặc cấu trúc lồng nhau.
-- Phân biệt parser preview với dữ liệu thực tế đã qua toàn pipeline.
-- Kiểm tra downstream cùng độ bao phủ sau thay đổi.
-- Ghi giới hạn bằng chứng và khả năng xử lý dữ liệu lịch sử.
+- Categorize fields into must-preserve, transformed, optional, and must-drop.
+- Compare records semantically rather than comparing raw JSON strings.
+- Verify timestamps, numeric types, units, IDs, and stack traces.
+- Spot fields lost due to naming conflicts or nested structures.
+- Distinguish parser preview from live data that passed through all pipelines.
+- Verify downstream consumers and coverage after changes.
+- Document evidence boundaries and historical data handling capabilities.
 
-Bạn nên hiểu parsing, remapping, chuyển kiểu và indexing là những bước khác nhau trong vòng đời logs.
+You should understand that parsing, remapping, type casting, and indexing are distinct steps in the log lifecycle.
 
-## 2. Bắt đầu bằng hợp đồng trường
+## 2. Start with a Field Contract
 
-Không phải mọi khác biệt đều là lỗi. Chuyển `level=ERROR` thành status chuẩn `error` là thay đổi mong muốn. Xóa một token giả trong bài kiểm tra cũng là kết quả cần đạt. Ngược lại, biến ID `000123` thành số 123 có thể phá liên kết.
+Not every difference is a bug. Turning `level=ERROR` into canonical status `error` is a desired change. Removing a synthetic test token is also a required outcome. Conversely, turning ID `000123` into number `123` can break correlation.
 
-| Nhóm | Câu hỏi | Ví dụ |
+| Group | Question | Example |
 | --- | --- | --- |
-| Phải giữ ngữ nghĩa | Điều gì cần còn nguyên để điều tra? | Request ID, trace context, mốc sự kiện, HTTP method |
-| Được biến đổi | Phép chuyển đổi nào đã được định nghĩa? | Giây sang ms, level sang status chuẩn |
-| Tùy chọn có điều kiện | Khi nào field được phép thiếu? | Field chỉ có ở một loại sự kiện |
-| Phải loại hoặc che | Điều gì không được còn trong output? | Token thử, mật khẩu hoặc dữ liệu không được phép |
-| Metadata phát sinh | Trường nào do collector hoặc hệ thống tạo? | Thông tin nguồn và thời gian quan sát theo cơ chế |
+| Must preserve semantics | What must stay intact for investigations? | Request ID, trace context, event instant, HTTP method |
+| Transformed | Which conversions are defined? | Seconds to ms, level to standard status |
+| Conditionally optional | When may a field be absent? | Field present only on one event type |
+| Must drop or mask | What must not remain in output? | Test tokens, passwords, or disallowed data |
+| Generated metadata | Which fields come from collector or system? | Source info and observed times per mechanism |
 
-Ghi hợp đồng trước khi sửa processor. Nếu chỉ xem output rồi quyết định field nào “có vẻ không cần”, bạn dễ hợp thức hóa mất dữ liệu ngoài dự kiến.
+Write the contract before editing processors. Looking only at output and deciding which fields "seem unnecessary" makes it easy to rationalize unintended data loss.
 
-### Giữ quan trọng không đồng nghĩa giữ mọi raw data
+### Preserving Essentials Does Not Mean Keeping All Raw Data
 
-Một bản sao raw có thể giúp kiểm chứng nhưng cũng có thể chứa dữ liệu nhạy cảm. Chỉ giữ hoặc chia sẻ theo phạm vi được phép, ưu tiên fixture giả và mô tả giá trị mong đợi.
+A raw copy can aid verification yet also contain sensitive data. Keep or share only within permitted scope, preferring synthetic fixtures and expected value descriptions.
 
-Nếu field phải được che, tiêu chí thành công là không còn giá trị không được phép ở những bản sao thuộc phạm vi xử lý, không phải giữ nó để tiện debug.
+If a field must be masked, the success criterion is zero disallowed values left in copies within processing scope—not keeping it around for convenient debugging.
 
-## 3. Chọn ranh giới để quan sát
+## 3. Choose Boundaries to Observe
 
-Có thể cần phân biệt:
+You may need to distinguish:
 
 ```text
-A. Record ứng dụng tạo tại nguồn.
-B. Record mà collector đọc sau các bước nguồn như multiline.
-C. Đầu vào đại diện của pipeline hoặc processor đang thử.
-D. Output preview của processor hoặc chuỗi xử lý.
-E. Record thực tế có thể tìm ở Datadog sau đường xử lý.
-F. Những đích khác đã được cấu hình, như archive hoặc metrics từ logs.
+A. Record created by application at source.
+B. Record read by collector after source steps like multiline.
+C. Representative input to the pipeline or processor under test.
+D. Preview output of the processor or processing chain.
+E. Actual record searchable in Datadog after the processing path.
+F. Other configured destinations, such as archives or log-based metrics.
 ```
 
-Không phải mọi ranh giới đều có sẵn một bản snapshot cho người dùng. Ghi rõ đâu là dữ liệu quan sát trực tiếp, đâu là fixture đại diện và đâu chưa có bằng chứng.
+Not every boundary provides a user-accessible snapshot. Clearly record what was directly observed, what used a representative fixture, and where evidence is still lacking.
 
-### Vì sao so đúng ranh giới quan trọng?
+### Why Comparing at the Right Boundary Matters
 
-Nếu stack trace đã bị tách thành nhiều record tại collector, parser phía sau có thể chưa từng nhận toàn bộ trace trong một record. So output với một fixture ghép đầy đủ sẽ không mô tả đúng đường thực tế.
+If a stack trace was split into multiple records at the collector, downstream parsers never received the full trace in one record. Comparing output against a merged fixture will not describe the live path accurately.
 
-Nếu record bị index exclusion, nó có thể không xuất hiện trong tập tìm kiếm dù processor đã xử lý. Đây là vấn đề khả năng quan sát ở chặng sau, chưa tự là mất field trong parser.
+If a record is dropped by index exclusion, it may not appear in search even though processors handled it. That is a visibility issue at a later stage, not automatically a field loss inside the parser.
 
-## 4. Fixture mẫu có các field dễ bị làm sai
+## 4. Sample Fixture with Fields Prone to Corruption
 
-Ví dụ record lab:
+Example lab record:
 
 ```json
 {
@@ -90,334 +90,334 @@ Ví dụ record lab:
 }
 ```
 
-`authorization` chứa giá trị giả để thử chính sách loại hoặc che. Không thay bằng token thật.
+`authorization` contains a synthetic value to test dropping or masking policies. Never replace it with a real token.
 
-Timestamp là mốc minh họa. Với phép thử dữ liệu mới, sử dụng thời gian phù hợp và ghi múi giờ để tìm đúng cửa sổ.
+Timestamp is an illustrative marker. For live data tests, use an appropriate time and note the timezone to search the right window.
 
-### Hợp đồng kết quả cho fixture
+### Outcome Contract for the Fixture
 
-| Field hoặc ý nghĩa | Kết quả mong muốn |
+| Field or meaning | Expected outcome |
 | --- | --- |
-| Dấu mốc lab | Còn đủ để tìm record thử trong phạm vi được chọn |
-| Thời điểm sự kiện | Cùng thời điểm với 09:00:00.123 UTC của ngày trong ví dụ |
-| Service | `checkout-api` theo remapper được cấu hình |
-| Status | `error`, tách khỏi HTTP status code |
-| `http.status_code` | Số nguyên 504 |
-| `http.method` | Vẫn là `POST` |
-| `http.route` | Vẫn theo route template đã định nghĩa |
-| `duration_ms` | Số 1.250 theo phép đổi giây sang ms |
-| `request_id` | Chuỗi `000123` |
-| Trace và span ID | Bảo toàn biểu diễn đúng định dạng nguồn và cơ chế correlation |
-| Stack trace | Giữ nội dung cùng thứ tự các phần cần điều tra |
-| Giá trị token thử | Không còn ở output thuộc phạm vi cần che |
+| Lab marker | Remains intact enough to locate the test record within chosen scope |
+| Event time | Same instant as `09:00:00.123 UTC` on the example date |
+| Service | `checkout-api` per configured remapper |
+| Status | `error`, separate from HTTP status code |
+| `http.status_code` | Integer `504` |
+| `http.method` | Still `POST` |
+| `http.route` | Still follows the defined route template |
+| `duration_ms` | Number `1,250` per seconds-to-ms conversion |
+| `request_id` | String `000123` |
+| Trace and span ID | Preserves representation matching source format and correlation mechanism |
+| Stack trace | Preserves content and order of sections needed for investigation |
+| Test token value | Absent from output within scope requiring masking |
 
-Các field gốc như `app` hoặc `elapsed_seconds` được giữ hay loại theo thiết kế đã ghi. Không coi việc chúng biến mất là lỗi nếu đã chủ đích ánh xạ và loại, cũng không bỏ qua nếu việc mất chưa được xác nhận.
+Original fields like `app` or `elapsed_seconds` are kept or removed according to the documented design. Do not treat their disappearance as an error if intentionally mapped and dropped, nor ignore it if loss was unconfirmed.
 
-## 5. So sánh theo ngữ nghĩa thay vì byte JSON
+## 5. Compare Semantically Rather Than by JSON Bytes
 
-Hai JSON object có thứ tự key khác nhau vẫn có thể mô tả cùng dữ liệu. Một timestamp có thể đổi cách biểu diễn múi giờ nhưng vẫn là cùng một thời điểm.
+Two JSON objects with different key orders can describe the exact same data. A timestamp can change timezone representation while denoting the exact same instant.
 
-Ngược lại, hai giá trị nhìn gần giống có thể khác ý nghĩa:
+Conversely, two similar-looking values can have different meanings:
 
-| Trước và sau | Đánh giá theo hợp đồng ví dụ |
+| Before and after | Assessment per example contract |
 | --- | --- |
-| Thời gian `+07:00` sang UTC cùng instant | Có thể đúng |
-| `"504"` sang số 504 | Đúng nếu đã chủ đích chuyển kiểu |
-| `"1.25"` giây sang số 1.250 ms | Đúng nếu hệ số và ranh giới đo đúng |
-| `"000123"` sang số 123 | Sai với ID cần bảo toàn |
-| `http` object chỉ còn status, mất method | Mất thông tin ngoài dự kiến |
-| Token thử bị loại theo phạm vi | Đúng theo chính sách |
+| Time `+07:00` to UTC same instant | Can be valid |
+| `"504"` to number `504` | Valid if intentionally type-cast |
+| `"1.25"` seconds to number `1,250` ms | Valid if multiplier and measurement boundary match |
+| `"000123"` to number `123` | Wrong for an ID needing preservation |
+| `http` object retains only status, loses method | Unintended information loss |
+| Test token removed per scope | Valid per policy |
 
-### Không bỏ qua mọi khác biệt về thứ tự
+### Do Not Ignore All Order Differences
 
-Thứ tự key object thường không có ý nghĩa nghiệp vụ. Thứ tự frame trong stack trace hoặc phần tử một mảng công việc có thể rất quan trọng.
+Object key order usually carries no business meaning. Frame order in a stack trace or element order in a task array can be critical.
 
-Chỉ chuẩn hóa những khác biệt biểu diễn đã được cho phép. Không sắp xếp mọi mảng hoặc bỏ mọi timestamp chỉ để so sánh dễ hơn.
+Normalize only permitted representational differences. Do not sort every array or strip every timestamp just to make diffs easier.
 
-### Metadata phát sinh cần tiêu chí riêng
+### Generated Metadata Needs Separate Criteria
 
-Thời điểm tiếp nhận hoặc định danh hạ tầng có thể được tạo trong lúc chạy. Có thể kiểm tra kiểu và phạm vi thay vì yêu cầu bằng một literal trong fixture.
+Ingestion time or infrastructure identifiers may be generated at runtime. You can verify types and ranges instead of requiring equality with a literal in the fixture.
 
-Nhưng timestamp sự kiện, môi trường hoặc nguồn phục vụ routing không được tự bỏ khỏi kiểm tra chỉ vì chúng có chữ “metadata”.
+However, event timestamp, environment, or routing-related sources must not be excluded from checks merely because someone calls them "metadata."
 
-## 6. Kiểm tra timestamp như một thời điểm
+## 6. Verify Timestamp as an Instant
 
-Cần xác nhận:
+Confirm:
 
-- Field nguồn dùng format nào?
-- Có offset hoặc timezone không?
-- Nếu là epoch, đơn vị là giây hay mili giây?
-- Field nào cuối cùng làm timestamp chuẩn?
-- Có processor khác cùng tác động không?
+- Which format does the source field use?
+- Is there an offset or timezone?
+- If epoch, is the unit seconds or milliseconds?
+- Which field ends up as the canonical timestamp?
+- Do other processors also touch it?
 
-Với mẫu, `16:00:00.123+07:00` tương ứng `09:00:00.123Z`. Đó là chuyển biểu diễn, không phải mất bảy giờ sự kiện.
+In the sample, `16:00:00.123+07:00` corresponds to `09:00:00.123Z`. That is a representation change, not losing seven hours of event time.
 
-Nếu timestamp bị hiểu theo timezone mặc định khác, log có thể nằm ngoài cửa sổ bạn đang tìm. Nếu cast một epoch giây thành số rồi đọc như mili giây, kết quả có thể lệch rất xa.
+If the timestamp is interpreted under a different default timezone, logs can fall outside the window you search. If epoch seconds are cast to a number and read as milliseconds, the resulting instant can drift dramatically.
 
-Preview cần kiểm tra field đã parse; kiểm chứng đầu cuối cần kiểm tra record thực tế được tìm theo đúng thời điểm. Một trường custom `event_time` vẫn còn không chứng minh date remapper đã chọn nó.
+Preview must verify the parsed field; end-to-end verification must check that the live record is found at the right instant. A custom `event_time` field still existing does not prove Date Remapper selected it.
 
-## 7. Kiểm tra số, đơn vị và miền giá trị
+## 7. Verify Numbers, Units, and Value Domains
 
-Với thời lượng:
+For duration:
 
 ```text
-Nguồn: elapsed_seconds = "1.25".
-Sau chuyển kiểu: 1,25 giây.
-Sau đổi đơn vị: duration_ms = 1.250 ms.
+Source: elapsed_seconds = "1.25".
+After type casting: 1.25 seconds.
+After unit conversion: duration_ms = 1,250 ms.
 ```
 
-Thử những giá trị dễ đối chiếu, cả nhỏ và lớn. Kiểm tra loại số, phần thập phân và dấu.
+Test easy-to-verify values, both small and large. Check numeric kind, decimals, and sign.
 
-### Những lỗi cần bắt
+### Errors to Catch
 
-- Chỉ đổi tên thành `_ms` nhưng không nhân hệ số.
-- Nhân hệ số cho cả nguồn vốn đã dùng ms.
-- Ép số thập phân thành integer không theo thiết kế.
-- Bỏ dấu chấm hoặc dấu phẩy sai cách.
-- Gán giá trị lỗi thành 0 khiến thống kê tốt lên giả.
-- Chuyển một ID thành số vì chỉ chứa chữ số.
+- Renaming to `_ms` without multiplying.
+- Multiplying sources that already use ms.
+- Casting decimals to integer unintentionally.
+- Stripping dots or commas wrongly.
+- Setting invalid values to `0`, making statistics look artificially better.
+- Converting an ID to a number just because it contains digits.
 
-Một trường số tồn tại chưa đủ; nó cần đúng đơn vị và đại diện đúng giai đoạn xử lý.
+A numeric field existing is not enough; it must have the right unit and represent the right processing phase.
 
-Nếu miền thời lượng yêu cầu không âm, thử giá trị âm như một mẫu không hợp lệ và xác định đường xử lý. Đừng tự lấy trị tuyệt đối để biến lỗi nguồn thành dữ liệu có vẻ đúng.
+If duration's domain requires non-negative values, test negative values as invalid samples and define handling. Do not take absolute values automatically to turn source bugs into plausible-looking numbers.
 
-## 8. Bảo toàn request ID và trace context
+## 8. Preserve Request IDs and Trace Context
 
-ID dùng để nối dữ liệu cần được giữ đúng biểu diễn của cơ chế đang dùng. Trace ID, span ID hoặc request ID không nên được đưa qua phép tính số chỉ để chuẩn hóa.
+IDs used to join data must preserve the exact representation of the mechanism in use. Trace IDs, span IDs, or request IDs should not go through numeric arithmetic just to normalize.
 
-### Rủi ro mất chính xác
+### Precision Loss Risk
 
-Một số môi trường biểu diễn số bằng dạng không giữ chính xác mọi integer lớn. Nếu một ID dài bị chuyển thành số rồi serialize lại, một số chữ số có thể thay đổi mà người đọc khó nhận ra.
+Some environments represent numbers in forms that do not preserve every large integer accurately. If a long ID is converted to a number and re-serialized, digits can change subtly without readers noticing.
 
-Vì vậy, với ID theo hợp đồng chuỗi, giữ chuỗi và kiểm tra toàn bộ giá trị. Không chỉ so prefix hoặc số ký tự.
+Therefore, for IDs under a string contract, keep strings and inspect the full value—not just prefixes or character counts.
 
-### Định dạng tracer có thể khác nhau
+### Tracer Formats Can Vary
 
-Trace ID có thể dùng biểu diễn và độ dài khác theo SDK hoặc cơ chế tracing. Không tự cắt ID, đổi mọi thứ sang decimal hoặc gán một chiều dài duy nhất cho mọi nguồn.
+Trace IDs can use different formats and lengths depending on SDK or tracing mechanism. Do not truncate IDs, convert everything to decimal, or enforce one fixed length across all sources.
 
-Đối chiếu với định dạng correlation được hỗ trợ và dữ liệu tracer thực tế. Field đã giữ đúng không tự chứng minh trace tương ứng còn có trong tập được giữ.
+Cross-check against supported correlation formats and live tracer data. A properly preserved field does not by itself prove the corresponding trace still exists in retained data.
 
-### Kiểm tra liên kết thực tế khi thuộc phạm vi
+### Check Live Linking When in Scope
 
-Với một request lab có cả log và trace, thử đi từ record tới trace hoặc đối chiếu cùng ngữ cảnh theo khả năng được cấu hình. Nếu không thấy trace, phân biệt lỗi ID với sampling, thời gian lưu, quyền và đường thu thập APM.
+For a lab request having both logs and traces, try navigating from the record to the trace or cross-checking the same context per configured capability. If the trace is missing, separate ID bugs from sampling, retention, permissions, and APM collection paths.
 
-Không dùng việc “có trường trace_id” làm bằng chứng toàn bộ correlation đã hoạt động.
+Do not use "trace_id field exists" as proof that full correlation works.
 
-## 9. Bảo toàn object và stack trace
+## 9. Preserve Objects and Stack Traces
 
-### Cấu trúc lồng nhau
+### Nested Structures
 
-Một processor ghi đích `http` có thể làm mất các nhánh nếu cấu hình không giữ cấu trúc theo mong đợi. Kiểm tra các sibling field như method và route sau khi đổi status code.
+A processor writing to `http` can drop sibling branches if configuration does not preserve structure as expected. Check sibling fields like `method` and `route` after altering status code.
 
-Không chỉ xác nhận field vừa sửa. Những field cạnh nó cũng là một phần hợp đồng.
+Do not verify only the field just edited. Adjacent fields are part of the contract too.
 
-### Stack trace
+### Stack Traces
 
-So record lỗi đầy đủ:
+Compare full error records:
 
-- Exception gốc còn không?
-- Các frame quan trọng còn và đúng thứ tự không?
-- `Caused by` hoặc `Suppressed` có bị cắt không?
-- Newline có còn biểu diễn đúng cho việc đọc không?
-- Có nhiều exception độc lập bị ghép vào một record không?
+- Is the root exception still present?
+- Are key frames preserved in the right order?
+- Were `Caused by` or `Suppressed` sections truncated?
+- Do newlines render cleanly enough for reading?
+- Were multiple independent exceptions merged into one record?
 
-Chỉ thấy chuỗi `Caused by` không đủ để xác nhận toàn bộ stack trace đã giữ. Dùng fixture có phần đầu, giữa và cuối dễ nhận diện.
+Merely seeing the string `Caused by` is not enough to prove the full stack trace stayed intact. Use fixtures with easily identifiable head, middle, and tail lines.
 
-CRLF và LF có thể là khác biệt biểu diễn được chấp nhận nếu nội dung và ranh giới không đổi. Nhưng không chuẩn hóa bằng cách xóa mọi khoảng trắng nếu điều đó che mất cấu trúc cần điều tra.
+CRLF vs. LF can be an acceptable representational difference if content and boundaries stay unchanged. Do not normalize by stripping all whitespace if that obscures structure needed for debugging.
 
-## 10. Kiểm tra dữ liệu phải được loại hoặc che
+## 10. Verify Data That Must Be Dropped or Masked
 
-Trong fixture, token giả cần biến mất hoặc được thay bằng biểu diễn theo chính sách. Hãy kiểm tra mọi nơi thuộc phạm vi output cần bảo vệ:
+In the fixture, the fake token must disappear or be replaced according to policy. Check everywhere inside the output scope requiring protection:
 
-- Thuộc tính đã extract.
-- Message hoặc raw text còn giữ.
-- Bản sao field nguồn sau remapping.
-- Object lồng hoặc chuỗi payload đã được parse.
-- Những đích dữ liệu khác đã được cấu hình liên quan.
+- Extracted attributes.
+- Retained message or raw text.
+- Source field copies after remapping.
+- Nested objects or parsed payload strings.
+- Related other configured data destinations.
 
-Một field bị che nhưng message vẫn chứa nguyên giá trị thử là kết quả chưa đạt đối với yêu cầu che toàn record đó.
+A masked field while message still holds the raw test value fails a whole-record masking requirement.
 
-Không giữ secret thật trong fixture hoặc báo cáo để tiện so sánh. Dùng giá trị giả có dấu mốc và tiêu chí rõ.
+Do not store real secrets in fixtures or reports for easy comparison. Use tagged synthetic values and explicit criteria.
 
-Việc che tại một pipeline không tự chứng minh mọi bản sao trước ingestion hoặc ngoài pipeline đã được xử lý. Ghi giới hạn phạm vi của bằng chứng.
+Masking inside one pipeline does not prove every copy prior to ingestion or outside that pipeline was handled. Document the scope boundaries of your evidence.
 
-## 11. Xây bảng thử thay vì chỉ một record đẹp
+## 11. Build a Test Table Instead of One Happy Record
 
-| Tình huống | Điều cần kiểm tra |
+| Scenario | What to verify |
 | --- | --- |
-| Record đủ trường | Hợp đồng chuẩn |
-| Thiếu field bắt buộc | Có đường nhận diện, không biến thành dữ liệu bình thường giả |
-| Null hoặc rỗng | Hành vi khác zero được giữ đúng |
-| Giá trị số lỗi | Không có cast hoặc fallback gây sai nghĩa |
-| ID có số 0 đầu hoặc rất dài | Bảo toàn chuỗi đầy đủ |
-| Nguồn và đích cùng tồn tại | Quy tắc ưu tiên không làm mất dữ liệu chưa được cho phép |
-| Object có nhiều nhánh | Sibling field còn nguyên theo hợp đồng |
-| Stack trace dài hoặc multiline | Đủ nội dung và ranh giới |
-| Field nhạy cảm thử | Được loại ở những bản sao trong phạm vi |
-| Nguồn khác | Không chịu thay đổi ngoài dự kiến |
+| Complete record | Standard contract |
+| Missing required field | Observable path, not turned into fake normal data |
+| Null or empty | Behavior distinct from zero is preserved |
+| Invalid numeric value | No casting or fallback distorting meaning |
+| ID with leading zeros or very long | Full string preserved |
+| Source and target coexist | Precedence rules do not silently drop unauthorized data |
+| Multi-branch object | Sibling fields remain intact per contract |
+| Long or multiline stack trace | Full content and boundaries |
+| Synthetic sensitive field | Removed across copies within scope |
+| Other source | No unintended side effects |
 
-Đặt kết quả mong đợi cho từng field. Một dấu PASS chung không đủ để người khác hiểu điều gì đã được bảo đảm.
+Specify expected output for every field. A blanket PASS mark does not tell others what was actually verified.
 
-Nếu dùng fallback parser, phân biệt record parse đầy đủ với record chỉ được giữ dưới dạng chưa parse. Tỷ lệ có rule khớp không tự là tỷ lệ chuẩn hóa thành công.
+If using a fallback parser, separate fully parsed records from records kept merely as unparsed text. Rule-match rate does not automatically equal successful normalization rate.
 
-## 12. Thử từng bước và thử cả chuỗi
+## 12. Test Step by Step and End-to-End
 
-Một processor riêng có thể đúng nhưng chuỗi tổng thể sai vì bước sau ghi đè hoặc pipeline khác cùng tác động.
+An individual processor may work yet the overall chain fails because a later step overwrites it or another pipeline interferes.
 
-Trình tự kiểm tra:
+Verification sequence:
 
-1. Xác nhận source attribute và input thật của bước cần thử.
-2. Thử parsing với fixture.
-3. Thử remapping cùng lựa chọn giữ nguồn hoặc xử lý xung đột.
-4. Thử chuyển kiểu và đổi đơn vị.
-5. Thử các remapper thuộc tính chuẩn.
-6. Xem output cuối của toàn đường có thể kiểm tra.
-7. Gửi probe mới qua đường collector thực tế.
+1. Confirm source attribute and real input to the step under test.
+2. Test parsing with fixtures.
+3. Test remapping along with source-retention or conflict options.
+4. Test type casting and unit conversion.
+5. Test standard attribute remappers.
+6. Inspect final output of the full testable path.
+7. Send a new probe through the live collector path.
 
-Nếu công cụ chỉ cho xem preview một phần, ghi rõ phần chưa xác nhận. Không gọi một preview processor là snapshot của mọi pipeline đang hoạt động.
+If the tool only previews part of the flow, state what remains unverified. Do not treat one processor preview as a snapshot of every active pipeline.
 
-### Tách lỗi logic khỏi lỗi đường dữ liệu
+### Separate Logic Errors from Data-Path Errors
 
-Probe không tới có thể do collector, site, index hoặc quyền. Probe tới nhưng field sai có thể do pipeline hoặc nguồn thực khác fixture.
+A probe failing to arrive may stem from collector, site, index, or permissions. A probe arriving with wrong fields may stem from pipelines or live source differing from fixtures.
 
-Xác định record cùng dấu mốc trước, rồi mới đánh giá các field. Tránh đồng thời đổi mạng, parser và routing khiến bạn không biết hành động nào tạo khác biệt.
+Locate the record by marker first, then evaluate fields. Avoid simultaneously changing network, parsers, and routing so you lose track of which action caused what change.
 
-## 13. Kiểm tra truy vấn và downstream
+## 13. Check Queries and Downstream Consumers
 
-Một schema đúng trong preview cần hoạt động với những nơi sử dụng nó.
+A schema that looks right in preview must work where it is consumed.
 
-Ví dụ sau khi xác nhận HTTP code là số:
+Example after confirming numeric HTTP code:
 
 ```text
 @http.status_code:[500 TO 599]
 ```
 
-Với request ID cần giữ chuỗi:
+For request ID needing string preservation:
 
 ```text
 @request_id:"000123"
 ```
 
-Dùng query phù hợp với field thực tế đã được xử lý. Một cột không hiển thị trên bảng không có nghĩa field bị mất; mở đầy đủ record trước khi kết luận.
+Query using the actual processed fields. A column hidden in a table view does not mean the field is lost; open the full record before concluding.
 
-### Những downstream cần kiểm tra
+### Downstream Assets to Check
 
-| Nơi sử dụng | Nguy cơ khi field thay đổi |
+| Consumer | Risk when fields change |
 | --- | --- |
-| Query và bảng tìm kiếm | Tên hoặc kiểu không còn khớp |
-| Dashboard | Nhóm hoặc phép tổng hợp chỉ còn tập con |
-| Log-based metric | Mất điều kiện lọc hoặc tăng cardinality ngoài ý muốn |
-| Monitor | Im lặng vì thiếu field hoặc cảnh báo sai do giá trị 0 giả |
-| Index routing | Record sang index khác hoặc bị loại theo điều kiện |
-| Correlation APM | ID hoặc service/env không còn đúng |
-| Archive hoặc luồng khác | Lưu dữ liệu đã biến đổi khác kỳ vọng |
+| Queries and search tables | Name or type no longer matches |
+| Dashboards | Grouping or aggregations cover only a subset |
+| Log-based metrics | Filter condition lost or unintended cardinality spike |
+| Monitors | Silent from missing field, or false alert from fake zero |
+| Index routing | Record moves to another index or gets excluded |
+| APM correlation | ID or service/env no longer aligns |
+| Archives or other streams | Stores differently transformed data than expected |
 
-Không mặc định việc tạo facet hoặc measure sẽ sửa dữ liệu sai kiểu trong mọi record. Kiểm tra hợp đồng ở nguồn cùng pipeline và những dữ liệu mới sau sửa.
+Do not assume creating a facet or measure fixes mistyped data across all records. Check the contract at the source, pipelines, and new data after fixes.
 
-## 14. Đối soát record phải theo sự kiện logic
+## 14. Reconcile Records by Logical Events
 
-Mười dòng vật lý không nhất thiết là mười record logic nếu có multiline. Một sự kiện có thể được cố ý loại theo chính sách. Sampling hoặc exclusion cũng có thể làm tập tìm kiếm chỉ là một phần đường ingest.
+Ten physical lines are not necessarily ten logical records when multiline exists. An event may be intentionally dropped per policy. Sampling or exclusions can also make search results only a subset of ingest.
 
-Trước khi đếm trước/sau, ghi:
-
-```text
-Đơn vị đếm là dòng hay sự kiện?
-Có phép ghép, lọc hoặc chọn mẫu nào không?
-Mỗi fixture dự kiến trở thành bao nhiêu record?
-Tập quan sát sau là ingest, index hay một đường khác?
-```
-
-Nếu cần đối soát chính xác trong lab, dùng một nhánh thử có hành vi đủ xác định và số lượng nhỏ theo phạm vi được phép. Không tắt mọi chính sách production chỉ để làm phép đếm dễ hơn.
-
-Dấu mốc thử nên được giữ ở nơi phù hợp trong logs. Không tạo một tag metric mới cho từng fixture để làm đối soát.
-
-## 15. Theo dõi chất lượng sau thay đổi
-
-Những dấu hiệu cần quan sát trong cửa sổ đại diện:
-
-- Field quan trọng còn trên đúng tập record.
-- Tỷ lệ thiếu, lỗi kiểu hoặc fallback không tăng ngoài dự kiến.
-- Số source và lưu lượng còn có độ bao phủ phù hợp.
-- Giá trị duration, status và service có miền hợp lệ.
-- Query cùng monitor còn trả đúng câu hỏi.
-- Khối lượng hoặc metric dẫn xuất không tăng bất thường.
-
-Một số trung bình tốt hơn có thể do record lỗi parse bị bỏ khỏi phép tổng hợp. Một số lỗi giảm có thể do severity không được remap, không phải ứng dụng đã ít lỗi hơn.
-
-Đọc các chỉ số chất lượng cùng số lượng nguồn và record, tránh tối ưu hình thức của dashboard mà làm mất bằng chứng.
-
-## 16. Quản lý thay đổi và dữ liệu lịch sử
-
-Trước triển khai, lưu cấu hình có thể khôi phục theo quy trình và giữ bộ fixture được phép. Xác định điều kiện trả cấu hình nếu field quan trọng bị mất.
-
-Ghi mốc, phạm vi nguồn và phiên bản format đã áp dụng. Nếu rollout từng phần, dữ liệu mới có thể cùng lúc gồm nhiều schema.
-
-Dữ liệu đã được xử lý không tự có lại field từng bị bỏ chỉ vì pipeline được sửa. Một số cơ chế đọc lại hoặc xử lý lại có thể có điều kiện riêng, nhưng không được mặc định khi chưa có nguồn dữ liệu cùng chức năng phù hợp.
-
-Nếu cần so lịch sử, giải thích giai đoạn khác hợp đồng hoặc tách phạm vi. Đừng ghép mọi record thành một đường liên tục rồi coi chúng hoàn toàn tương đương.
-
-## 17. Mẫu biên bản kiểm chứng
+Before counting before/after, note:
 
 ```text
-Nguồn / pipeline / phiên bản cấu hình:
-Phạm vi service và môi trường:
-Fixture hoặc dấu mốc dữ liệu mới:
-Khoảng thời gian và múi giờ:
-
-Field phải giữ:
-Field được biến đổi và công thức:
-Field tùy chọn:
-Field phải loại hoặc che:
-Metadata phát sinh được kiểm tra theo điều kiện:
-
-Kết quả parsing:
-Kết quả kiểu và đơn vị:
-Kết quả timestamp chuẩn:
-Kết quả ID và correlation nếu thuộc phạm vi:
-Kết quả object / stack trace:
-Kết quả dữ liệu nhạy cảm thử:
-
-Query và downstream đã kiểm tra:
-Ranh giới quan sát trực tiếp:
-Điều chưa được xác nhận:
-Mốc triển khai / điều kiện trả cấu hình:
+Is the unit lines or events?
+Is any merging, filtering, or sampling applied?
+How many records should each fixture become?
+Is the post-check set ingest, index, or another path?
 ```
 
-Chỉ ghi dữ liệu giả hoặc đã được phép. Dùng tham chiếu thay cho secret và không đưa payload nhạy cảm vào báo cáo.
+If exact reconciliation is needed in a lab, use a test branch with deterministic behavior and small volume within permitted scope. Do not disable all production policies just to make counting easier.
 
-## 18. Bài tập thực hành tư duy
+Test markers should live in appropriate log fields. Do not create a new metric tag per fixture just for reconciliation.
 
-Một output sau xử lý có những điểm sau:
+## 15. Monitor Quality After Changes
+
+Signals to watch over a representative window:
+
+- Key fields remain on the expected record set.
+- Missing, type-error, or fallback rates do not spike unexpectedly.
+- Source counts and volumes maintain expected coverage.
+- Duration, status, and service values stay within valid domains.
+- Queries and monitors continue answering the right questions.
+- Volume or derived metrics do not surge abnormally.
+
+Better averages can result from parse-failed records being excluded from aggregations. Lower error counts can result from unremapped severity rather than fewer application errors.
+
+Read quality indicators alongside source and record counts, avoiding cosmetic dashboard improvements that hide lost evidence.
+
+## 16. Change Management and Historical Data
+
+Before deploying, save a rollback-ready configuration per procedure and keep allowed fixtures. Define rollback triggers if critical fields are lost.
+
+Record the timestamp, source scope, and applied format version. During partial rollouts, new data may contain multiple schemas simultaneously.
+
+Already processed data does not automatically regain a previously dropped field just because a pipeline is fixed. Some re-reading or reprocessing mechanisms may have specific conditions, yet should not be assumed without matching data sources and capabilities.
+
+If historical comparisons are needed, explain periods with different contracts or separate scopes. Do not merge records into one continuous line and treat them as fully equivalent.
+
+## 17. Verification Report Template
 
 ```text
-Timestamp đổi từ +07:00 sang UTC cùng thời điểm.
-request_id đổi từ "000123" thành 123.
-duration_ms mang giá trị 1.25 dù nguồn là giây.
-http.status_code đã là số 504 nhưng http.method bị mất.
-error.stack còn exception đầu nhưng thiếu Caused by.
-authorization đã che, raw message vẫn chứa token thử.
+Source / pipeline / config version:
+Service and environment scope:
+Fixture or new data marker:
+Time range and timezone:
+
+Fields that must be preserved:
+Transformed fields and formulas:
+Optional fields:
+Fields that must be dropped or masked:
+Generated metadata checked conditionally:
+
+Parsing results:
+Type and unit results:
+Canonical timestamp results:
+ID and correlation results if in scope:
+Object / stack trace results:
+Synthetic sensitive data results:
+
+Queries and downstream checked:
+Directly observed boundaries:
+What remains unverified:
+Rollout milestone / rollback criteria:
 ```
 
-Hãy phân loại từng thay đổi là đúng, sai hoặc cần thêm bằng chứng theo hợp đồng. Sau đó nêu:
+Record only synthetic or permitted data. Use references instead of secrets and keep sensitive payloads out of reports.
 
-1. Processor hoặc ranh giới nào cần kiểm tra tiếp?
-2. Những fixture nào phải bổ sung?
-3. Query hoặc monitor nào có thể trả kết quả sai?
-4. Bằng chứng nào xác nhận sửa đúng ở dữ liệu mới?
-5. Điều gì không thể khẳng định về dữ liệu lịch sử chỉ từ kết quả mới?
+## 18. Thought Exercise
 
-Bài làm đạt yêu cầu khi đánh giá theo ngữ nghĩa, không chỉ sự tồn tại của record hoặc kiểu hiển thị.
+Post-processing output exhibits the following:
 
-## 19. Tự kiểm tra
+```text
+Timestamp changed from +07:00 to UTC at the same instant.
+request_id changed from "000123" to 123.
+duration_ms holds 1.25 even though source was seconds.
+http.status_code is numeric 504, yet http.method vanished.
+error.stack keeps the first exception yet misses Caused by.
+authorization was masked, while raw message still contains the test token.
+```
 
-1. Vì sao cần chia field thành phải giữ, được biến đổi và phải loại?
-2. So JSON theo byte có thể báo khác biệt không có ý nghĩa ở đâu?
-3. Những khác biệt về thứ tự hoặc timestamp nào không nên bỏ qua?
-4. Vì sao ID dài hoặc có số 0 đầu cần được kiểm tra toàn bộ biểu diễn?
-5. Kiểm tra field vừa sửa có đủ để bảo vệ object lồng nhau không?
-6. Bằng chứng nào xác nhận stack trace không bị cắt ngoài dự kiến?
-7. Vì sao một field đã che chưa chứng minh toàn record không còn giá trị đó?
-8. Preview đúng chưa bảo đảm những downstream nào?
-9. Dữ liệu mới đúng có tự phục hồi field đã mất trong lịch sử không?
+Classify each change as valid, invalid, or needing more evidence per contract. Then state:
 
-Hãy trả lời bằng giá trị trước, giá trị sau và hợp đồng đã chọn. Kiểm chứng có giá trị khi nó chứng minh dữ liệu vẫn trả lời được những câu hỏi điều tra quan trọng sau mọi phép biến đổi được áp dụng.
+1. Which processor or boundary should be checked next?
+2. Which fixtures must be added?
+3. Which queries or monitors could return wrong results?
+4. What evidence confirms the fix on new data?
+5. What cannot be claimed about historical data from new results alone?
+
+An answer meets requirements when evaluated by semantics rather than record existence or display formatting alone.
+
+## 19. Self-Check
+
+1. Why must fields be divided into must-preserve, transformed, and must-drop?
+2. Where can byte-level JSON comparison report meaningless differences?
+3. Which order or timestamp differences should not be ignored?
+4. Why must long IDs or IDs with leading zeros be checked in full representation?
+5. Is checking only the edited field enough to protect nested objects?
+6. What evidence confirms a stack trace was not unexpectedly truncated?
+7. Why does one masked field not prove the whole record lacks that value?
+8. Which downstream assets are not guaranteed by a valid preview?
+9. Does accurate new data automatically restore fields lost in history?
+
+Answer with before values, after values, and the chosen contract. Verification has value when it proves data still answers critical investigative questions after every transformation is applied.

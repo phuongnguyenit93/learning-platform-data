@@ -1,83 +1,83 @@
-# Định danh cluster và ánh xạ namespace, pod, workload thành tags
+# Cluster Identity and Mapping Namespace, Pod, and Workload to Tags
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Hai cluster đều có namespace `default` và Deployment `checkout` là tình huống bình thường. Nếu truy vấn chỉ theo tên Deployment, dữ liệu có thể bị gộp ngoài ý định. Ngược lại, nếu chỉ dùng Pod name cho mọi dashboard, mỗi rollout có thể tạo tập tên mới và làm lịch sử khó theo dõi.
+Two clusters both having a `default` namespace and a `checkout` Deployment is normal. If a query filters only by Deployment name, data may be unintentionally merged. Conversely, if every dashboard relies solely on Pod names, each rollout creates new names and makes history hard to track.
 
-Một mô hình tags tốt cần hai lớp: định danh ổn định để tổng hợp theo workload và định danh cụ thể để tìm đúng instance. Cluster, namespace, workload, Pod và container không thay thế nhau; chúng mô tả các phạm vi khác nhau.
+A sound tag model needs two layers: stable identifiers to aggregate by workload and specific identifiers to locate an exact instance. Cluster, namespace, workload, Pod, and container do not replace each other; they describe different scopes.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Đặt cluster name nhất quán và phân biệt nó với kubeconfig context, env hoặc region.
-- Mô tả quan hệ namespace, workload owner, Pod và container.
-- Phân biệt Kubernetes Service với `service` của ứng dụng trong Datadog.
-- Gắn service/env/version tại đúng resource và Pod template.
-- Cấu hình label extraction theo resource type cùng version được hỗ trợ.
-- Kiểm chứng tags trên từng signal, kiểm soát cardinality và điều tra metadata bị thiếu hoặc mâu thuẫn.
+- Set a consistent cluster name and distinguish it from kubeconfig context, env, or region.
+- Describe relationships among namespace, workload owner, Pod, and container.
+- Distinguish a Kubernetes Service from the application's `service` in Datadog.
+- Attach service/env/version on the proper resource and Pod template.
+- Configure label extraction per supported resource type and version.
+- Verify tags on each signal, control cardinality, and investigate missing or conflicting metadata.
 
-Ví dụ sử dụng Agent/Cluster Agent trên Kubernetes. Schema chart/Operator, khả năng extraction và tập tags còn phụ thuộc phiên bản cùng nguồn dữ liệu thực tế.
+Examples use the Agent/Cluster Agent on Kubernetes. Chart/Operator schemas, extraction capabilities, and tag sets also depend on versions and actual data sources.
 
-## 2. Bản đồ định danh
+## 2. Identity Map
 
 ```mermaid
 flowchart TD
     C[Cluster] --> N[Namespace]
-    N --> W[Workload như Deployment StatefulSet Job]
-    W --> R[Controller trung gian nếu có]
+    N --> W[Workload such as Deployment StatefulSet Job]
+    W --> R[Intermediate controller if any]
     R --> P[Pod]
     P --> K[Container]
-    S[Kubernetes Service] -. chọn endpoints theo cấu hình .-> P
-    A[Datadog service logic] -. định danh ứng dụng có chủ đích .-> K
+    S[Kubernetes Service] -. selects endpoints per config .-> P
+    A[Datadog logical service] -. intentional application identity .-> K
 ```
 
-Sơ đồ là mô hình quan hệ để suy nghĩ. Namespace là phạm vi tổ chức tên và resources, không phải một owner controller của mọi object trong nó. Một số resources không namespaced. Một Pod có thể do controller khác tạo hoặc không có owner thuộc loại trong ví dụ.
+The diagram is a relationship model for reasoning. A namespace is an organizational scope for names and resources, not an owner controller of every object inside it. Some resources are non-namespaced. A Pod may be created by another controller or have no owner of the example types.
 
-Kubernetes Service là một đối tượng truy cập mạng theo cấu hình. Datadog `service` là tên logic của ứng dụng/dịch vụ được quan sát. Hai tên có thể giống để thuận tiện, nhưng không bắt buộc và không có quan hệ một đối một trong mọi hệ thống.
+A Kubernetes Service is a configured network access object. A Datadog `service` is the logical name of the observed application/service. The two names may match for convenience, though this is not mandatory and does not form a one-to-one relationship in every system.
 
-Đừng suy service logic chỉ bằng cách lấy namespace hoặc tên Service gần nhất. Cần quy ước rõ và bằng chứng telemetry.
+Do not infer a logical service merely by grabbing the namespace or nearest Service name. You need clear conventions and telemetry evidence.
 
-## 3. Vai trò của từng lớp
+## 3. Role of Each Layer
 
-| Lớp | Ví dụ | Mục đích chính |
+| Layer | Example | Primary Purpose |
 |---|---|---|
-| Cluster | acme-stg-sea-01 | Phân biệt hệ Kubernetes đang quan sát |
-| Namespace | commerce | Phạm vi resource và tổ chức workload |
-| Workload | Deployment checkout | Tổng hợp qua các replicas và vòng rollout |
-| Pod name | checkout-... | Tìm một Pod theo tên tại một thời điểm |
-| Pod UID | UID do Kubernetes cấp | Phân biệt lần tồn tại cụ thể của object |
-| Container ID | ID runtime | Tìm một container cụ thể trong vòng đời |
-| Service logic | checkout-api | Liên kết ứng dụng qua traces/logs/metrics |
-| Env/version | staging / checkout-42 | Phân biệt môi trường và artifact |
+| Cluster | acme-stg-sea-01 | Distinguish the Kubernetes system under observation |
+| Namespace | commerce | Resource scope and workload organization |
+| Workload | Deployment checkout | Aggregate across replicas and rollout cycles |
+| Pod name | checkout-... | Locate a Pod by name at a point in time |
+| Pod UID | UID assigned by Kubernetes | Distinguish a specific lifetime instance of an object |
+| Container ID | Runtime ID | Locate a specific container within its lifecycle |
+| Logical service | checkout-api | Correlate application across traces/logs/metrics |
+| Env/version | staging / checkout-42 | Distinguish environment and artifact |
 
-Một Pod cùng tên có thể được tạo lại với UID mới. Tên có phạm vi theo loại resource và namespace, còn UID phân biệt object theo cơ chế Kubernetes. [Object Names and IDs](https://kubernetes.io/docs/concepts/overview/working-with-objects/names/).
+A Pod with the same name can be recreated with a new UID. Names are scoped by resource type and namespace, while UIDs distinguish objects under Kubernetes mechanisms. [Object Names and IDs](https://kubernetes.io/docs/concepts/overview/working-with-objects/names/).
 
-Không dùng Pod name hay container ID làm version phần mềm. Chúng đổi theo vòng đời triển khai và có vai trò khác.
+Do not use Pod name or container ID as a software version. They change across deployment lifecycles and serve different roles.
 
-## 4. Cluster name cần có hợp đồng
+## 4. Cluster Name Needs a Contract
 
-Một cluster name dùng trong Datadog nên:
+A cluster name used in Datadog should:
 
-- Phân biệt được các cluster cùng xuất dữ liệu trong phạm vi quản lý.
-- Ổn định qua rollout ứng dụng và node replacement bình thường.
-- Có chủ sở hữu và nguồn cấu hình rõ.
-- Phù hợp quy tắc ký tự của bản cài.
+- Distinguish clusters exporting data within the management scope.
+- Stay stable across normal application rollouts and node replacements.
+- Have a clear owner and configuration source.
+- Comply with character rules of the installation.
 
-Ví dụ `acme-stg-sea-01` có thể phản ánh tổ chức, môi trường và địa điểm theo quy ước nội bộ. Tuy nhiên, env và region vẫn nên được quản lý bằng tags phù hợp; không bắt người dùng parse mọi ý nghĩa từ một chuỗi cluster name.
+For example, `acme-stg-sea-01` may reflect organization, environment, and location by internal convention. Still, env and region should be managed with proper tags; do not force users to parse all meaning out of a single cluster name string.
 
-Tên kubeconfig context là tên client dùng để chọn kết nối. Nó không tự là cluster identity mà Agent đã gửi. Tên cloud cluster, tên hiển thị hoặc giá trị suy ra tự động cũng cần kiểm tra kết quả thực tế.
+A kubeconfig context name is a client-side name used to select a connection. It is not automatically the cluster identity sent by the Agent. Cloud cluster names, display names, or auto-inferred values must also be verified against actual results.
 
-Nếu hai cluster độc lập đang chạy đồng thời, đừng để chúng vô tình dùng cùng identifier. Nếu tái tạo/migration có chủ đích dùng lại tên, cần quyết định cách giữ lịch sử và tránh chồng lấn trong thời gian cả hai cùng tồn tại.
+If two independent clusters run concurrently, do not let them accidentally share the same identifier. If an intentional rebuild/migration reuses a name, decide how to preserve history and avoid overlap while both coexist.
 
-## 5. Cấu hình cluster name ở nguồn quản lý
+## 5. Configuring Cluster Name at the Management Source
 
-Ví dụ fragment Helm:
+Helm fragment example:
 
 ```yaml
 datadog:
   clusterName: acme-stg-sea-01
 ```
 
-Ví dụ fragment Operator với schema tương ứng:
+Operator fragment example with matching schema:
 
 ```yaml
 spec:
@@ -85,27 +85,27 @@ spec:
     clusterName: acme-stg-sea-01
 ```
 
-Datadog cũng có cấu hình `DD_CLUSTER_NAME` cho các cách triển khai liên quan. Tài liệu mô tả quy tắc cluster identifier gồm chữ thường, số và dấu gạch ngang, bắt đầu bằng chữ, kết thúc bằng chữ hoặc số, với giới hạn độ dài theo cấu hình được hướng dẫn. Đối chiếu tại [Kubernetes Agent Configuration](https://docs.datadoghq.com/containers/kubernetes/configuration/).
+Datadog also provides `DD_CLUSTER_NAME` for relevant deployment methods. Documentation specifies cluster identifier rules using lowercase letters, digits, and hyphens, starting with a letter and ending with a letter or digit, within documented length limits. Reference [Kubernetes Agent Configuration](https://docs.datadoghq.com/containers/kubernetes/configuration/).
 
-Đây là các fragments thể hiện cùng ý định, không phải ba nguồn cần bật đồng thời. Chọn nguồn quản lý hiện có và xác nhận nó tới các thành phần cần dùng.
+These fragments express the same intent, not three sources to enable simultaneously. Pick your existing management source and confirm it reaches all required components.
 
-Không chỉ đặt cluster name cho một Pod Agent thử nghiệm rồi coi toàn bộ node Agents, Cluster Agent và runners đã nhất quán. Kiểm tra manifest hiệu lực cùng dữ liệu nhận.
+Do not set cluster name on only one test Agent pod and assume all node Agents, Cluster Agent, and runners are consistent. Verify the effective manifests and received data.
 
-## 6. Tự phát hiện cluster name và giá trị khai báo
+## 6. Auto-Detected vs. Declared Cluster Name
 
-Một số nền tảng có cơ chế phát hiện tên cluster. Cần biết nó có hoạt động trong môi trường của mình không, nguồn nào được dùng và thứ tự ưu tiên khi có giá trị khai báo.
+Some platforms include cluster name auto-detection. You need to know whether it works in your environment, which source it uses, and the precedence when a declared value is present.
 
-Không dùng tên suy ra chưa kiểm chứng cho một môi trường nhiều cluster. Một bản cài thiếu quyền hoặc metadata cloud có thể không có kết quả như mong muốn. Datadog có hướng dẫn riêng về [Kubernetes Cluster Name Automatic Detection](https://docs.datadoghq.com/containers/guide/kubernetes-cluster-name-detection/).
+Do not rely on unverified inferred names for a multi-cluster environment. An installation lacking permissions or cloud metadata may not produce the expected result. Datadog provides a dedicated guide on [Kubernetes Cluster Name Automatic Detection](https://docs.datadoghq.com/containers/guide/kubernetes-cluster-name-detection/).
 
-Sau khi cài hoặc đổi cấu hình, tìm đúng tag cluster trong dữ liệu mới. Nếu lịch sử đã gửi dưới tên khác, đổi cấu hình hiện tại không tự hợp nhất mọi lịch sử.
+After installing or changing configuration, locate the exact cluster tag in fresh data. If history was already submitted under another name, changing current configuration does not automatically merge all past history.
 
-Cluster name cũng liên quan các views và khả năng tương quan. Nếu một trang explorer báo thiếu cluster name, cần sửa nguồn cấu hình/phát hiện thay vì chỉ thêm một tag tự đặt có tên gần giống vào vài logs.
+Cluster name also ties into views and correlation capabilities. If an explorer page reports a missing cluster name, fix the configuration/detection source instead of simply adding a similarly named custom tag to a few logs.
 
-## 7. Namespace không phải env hoặc service
+## 7. Namespace Is Not Env or Service
 
-Một namespace có thể chứa nhiều ứng dụng: API, workers, cache và các thành phần phụ. Nó cũng có thể đại diện một đội hoặc một ranh giới quản lý, không nhất thiết là môi trường production/staging.
+One namespace can hold multiple applications: APIs, workers, caches, and auxiliary components. It may also represent a team or administrative boundary, not necessarily a production/staging environment.
 
-Ví dụ:
+Example:
 
 ```text
 Cluster: acme-stg-sea-01
@@ -114,63 +114,63 @@ Services: checkout-api, payment-worker
 Env: staging
 ```
 
-Nếu đặt `service=commerce` cho mọi container chỉ vì cùng namespace, bạn có thể làm mất sự phân biệt hai ứng dụng. Nếu namespace tên `prod` nhưng một workload được dùng cho thử nghiệm đặc biệt, cần đọc chính sách thực tế thay vì tự suy nghĩa.
+If you assign `service=commerce` to every container just because they share a namespace, you lose the distinction between the two applications. If a namespace is named `prod` yet one workload is used for special testing, consult actual policy rather than guessing meaning.
 
-Namespace tags hữu ích cho ownership hoặc cost allocation khi chúng phản ánh đúng toàn bộ namespace. Service/version thường cần được đặt ở workload/container để không ép mọi ứng dụng dùng cùng giá trị.
+Namespace tags are useful for ownership or cost allocation when they accurately reflect the entire namespace. Service/version typically belongs at the workload/container level so every application is not forced into the same value.
 
-Không gắn một version namespace để đại diện mọi release trong namespace có nhiều service độc lập.
+Do not attach a single namespace version to represent all releases inside a namespace with multiple independent services.
 
-## 8. Workload identity qua owner relationships
+## 8. Workload Identity via Owner Relationships
 
-Một Deployment thường quản lý ReplicaSets, rồi ReplicaSet quản lý Pods. StatefulSet, DaemonSet, Job và CronJob có chuỗi owner phù hợp với loại workload của chúng.
+A Deployment typically manages ReplicaSets, which in turn manage Pods. StatefulSet, DaemonSet, Job, and CronJob have owner chains matching their workload types.
 
-Kubernetes thể hiện quan hệ điều khiển qua owner references; chúng khác label selectors dùng để chọn một tập objects. [Owners and Dependents](https://kubernetes.io/docs/concepts/overview/working-with-objects/owners-dependents/).
+Kubernetes expresses control relationships through owner references; these differ from label selectors used to choose sets of objects. [Owners and Dependents](https://kubernetes.io/docs/concepts/overview/working-with-objects/owners-dependents/).
 
-Để tổng hợp bền qua rollout, dùng workload identity khi có sẵn thay vì tự cắt chuỗi hash của Pod name. Regex lấy phần trước dấu gạch có thể sai với tên ứng dụng phức tạp hoặc loại controller khác.
+For durable aggregation across rollouts, use workload identity when available instead of stripping Pod name hash suffixes. Regex matching before hyphens can fail on complex app names or different controller types.
 
-Không phải mọi Pod đều có tag Deployment. Một Pod của StatefulSet hoặc Job nên được đọc theo owner của nó, không điền `kube_deployment` giả để mọi dòng có cùng schema.
+Not every Pod has a Deployment tag. A StatefulSet or Job Pod should be read by its own owner rather than fabricating a `kube_deployment` tag just so all rows share the same schema.
 
-Khi metadata owner thiếu, kiểm tra quyền đọc, nguồn metadata và vòng đời object trước khi thay bằng một suy đoán từ tên.
+When owner metadata is missing, check read permissions, metadata sources, and object lifecycle before replacing it with a name-based guess.
 
-## 9. Những tags thường gặp trong Datadog
+## 9. Common Tags in Datadog
 
-| Tag hoặc nhóm | Ý nghĩa cần xác nhận |
+| Tag or Group | Meaning to Confirm |
 |---|---|
 | `kube_cluster_name` | Cluster identity |
-| `kube_namespace` | Namespace của resource namespaced |
-| `kube_deployment` | Workload Deployment liên quan nếu có |
-| `kube_stateful_set`, `kube_daemon_set`, `kube_job` | Loại owner/workload tương ứng khi có |
-| `pod_name` | Tên Pod theo nguồn dữ liệu |
-| `container_name`, `container_id` | Container metadata theo nguồn và cardinality |
-| `env`, `service`, `version` | Unified service tagging của ứng dụng |
+| `kube_namespace` | Namespace of namespaced resource |
+| `kube_deployment` | Related Deployment workload if present |
+| `kube_stateful_set`, `kube_daemon_set`, `kube_job` | Corresponding owner/workload type when present |
+| `pod_name` | Pod name per data source |
+| `container_name`, `container_id` | Container metadata per source and cardinality |
+| `env`, `service`, `version` | Application unified service tagging |
 
-Datadog Kubernetes Explorer mô tả tags tạo từ resource attributes, gồm cluster, namespace và workload relationships. Tập fields trong explorer không nên được coi là tập dimensions luôn có trên mọi metric. [Kubernetes Explorer](https://docs.datadoghq.com/containers/monitoring/kubernetes_explorer/).
+Datadog Kubernetes Explorer describes tags built from resource attributes, including cluster, namespace, and workload relationships. Fields shown in the explorer should not be assumed to exist as dimensions on every metric. [Kubernetes Explorer](https://docs.datadoghq.com/containers/monitoring/kubernetes_explorer/).
 
-Trước khi viết query, mở một metric/log/span/resource mẫu và kiểm tra key thật. Một nguồn OpenTelemetry hoặc integration khác có thể dùng attributes ban đầu khác rồi mới mapping.
+Before writing a query, open a sample metric/log/span/resource and check the exact keys. An OpenTelemetry or other integration source may use different initial attributes before mapping.
 
-Không tự thay `pod_name` bằng `kube_pod_name` chỉ vì tên nào trông giống quy ước hơn. Dùng schema của đúng nguồn.
+Do not substitute `kube_pod_name` for `pod_name` solely because one looks more consistent. Use the schema of the actual source.
 
-## 10. Labels, annotations và selectors
+## 10. Labels, Annotations, and Selectors
 
-Labels là key/value trên Kubernetes objects và thường được dùng để nhóm/chọn resources. Annotations phục vụ metadata khác theo cách công cụ sử dụng; không mặc định mọi annotation đều nên biến thành metric tag.
+Labels are key/value pairs on Kubernetes objects typically used to group/select resources. Annotations serve other metadata as consumed by tools; do not assume every annotation should become a metric tag.
 
-Labels còn có thể tham gia selectors của Services hoặc controllers. Khi chuẩn hóa tags, đừng sửa tùy ý các labels đang quyết định membership của ứng dụng. Giữ phần dùng cho selection ổn định, thêm metadata quan sát theo key có chủ đích. [Labels and Selectors](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/).
+Labels may also participate in Service or controller selectors. When standardizing tags, do not arbitrarily alter labels that govern application membership. Keep selection labels stable and add observability metadata under intentional keys. [Labels and Selectors](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/).
 
-Ví dụ cần tách:
+Example separation:
 
 ```text
-app=checkout: có thể đang được selector dùng.
-tags.datadoghq.com/service=checkout-api: khai báo service quan sát.
-example.com/team=commerce: ownership label theo quy ước lab.
+app=checkout: may be used by a selector.
+tags.datadoghq.com/service=checkout-api: declares observation service.
+example.com/team=commerce: ownership label per lab convention.
 ```
 
-Ba key có thể liên quan cùng workload nhưng không vì thế thay thế nhau. Quy tắc extraction cần ghi rõ key nào ánh xạ thành tag nào.
+Three keys may relate to the same workload without replacing one another. Extraction rules should specify which key maps to which tag.
 
-## 11. Unified service tagging tại workload và Pod template
+## 11. Unified Service Tagging on Workload and Pod Template
 
-Một Deployment có metadata của chính nó và metadata template cho Pods sẽ tạo. Đặt labels ở parent giúp dữ liệu của parent; đặt ở Pod template giúp Pods mới có labels cần thiết.
+A Deployment has its own metadata and a metadata template for the Pods it creates. Putting labels on the parent benefits parent data; putting them on the Pod template ensures created Pods carry the required labels.
 
-Ví dụ rút gọn:
+Condensed example:
 
 ```yaml
 apiVersion: apps/v1
@@ -201,15 +201,15 @@ spec:
           image: registry.example.test/checkout:checkout-42
 ```
 
-Image là địa chỉ minh họa, cần thay bằng artifact lab của bạn. Đây không phải cấu hình production hoàn chỉnh với resources, probes và các điều kiện vận hành.
+The image is an illustrative address; replace it with your lab artifact. This is not a complete production config with resources, probes, and operational safeguards.
 
-Datadog hướng dẫn đặt các labels chuẩn trên workload cùng Pod template để có phạm vi unified tagging mong muốn. [Unified Service Tagging](https://docs.datadoghq.com/getting_started/tagging/unified_service_tagging/).
+Datadog recommends placing standard labels on both the workload and Pod template to achieve the desired unified tagging scope. [Unified Service Tagging](https://docs.datadoghq.com/getting_started/tagging/unified_service_tagging/).
 
-## 12. Cấu hình ứng dụng phải khớp labels
+## 12. Application Configuration Must Match Labels
 
-Labels không tự nạp tracer hoặc bảo đảm SDK trong process đã có đúng service/env/version. Dùng nguồn deploy chung hoặc injection được hỗ trợ để tránh hai bộ giá trị khác nhau.
+Labels do not automatically load a tracer or guarantee the SDK inside a process has the right service/env/version. Use a shared deployment source or supported injection to prevent two divergent value sets.
 
-Với tracer hỗ trợ các biến tương ứng, có thể dùng Downward API lấy labels của Pod. Fragment trong container:
+For tracers supporting the corresponding variables, the Downward API can read Pod labels. Container fragment:
 
 ```yaml
 env:
@@ -227,15 +227,15 @@ env:
         fieldPath: metadata.labels['tags.datadoghq.com/version']
 ```
 
-Cần kiểm tra implementation ứng dụng thật sự dùng các biến này. Với OpenTelemetry SDK, dùng resource configuration phù hợp và mapping theo đường gửi; không tự giả định biến `DD_*` luôn được mọi SDK đọc.
+Verify the application implementation actually uses these variables. With the OpenTelemetry SDK, use appropriate resource configuration and mapping along the submission path; do not assume `DD_*` variables are read by every SDK.
 
-Giá trị environment được cấp cho process có vòng đời khác việc sửa label sau đó. Nếu labels/runtime configuration thay đổi, kiểm tra có cần rollout/restart để process nhận giá trị mới theo cơ chế đang dùng.
+Environment values passed to a process have a different lifecycle from later label edits. If labels/runtime config change, check whether a rollout/restart is required for the process to pick up new values under your mechanism.
 
-Đừng sửa riêng tag version ở một phía để làm một biểu đồ trông đúng trong khi artifact thực sự khác.
+Do not edit only the version tag on one side to make a chart look right while the actual running artifact differs.
 
-## 13. Trích custom labels theo resource type
+## 13. Extracting Custom Labels by Resource Type
 
-Với Agent/Cluster Agent và chart hỗ trợ schema tương ứng, fragment Helm có thể khai báo:
+With Agent/Cluster Agent and a chart supporting the corresponding schema, a Helm fragment can declare:
 
 ```yaml
 datadog:
@@ -248,86 +248,86 @@ datadog:
       example.com/tier: tier
 ```
 
-Ý nghĩa là chọn loại object nguồn rồi map key label sang tag key. `deployments.apps` dùng dạng resource plural cùng API group; Pods/namespaces thuộc core group dùng tên tương ứng.
+This selects source object types and maps label keys to tag keys. `deployments.apps` uses plural resource form plus API group; Pods/namespaces in the core group use their respective names.
 
-Đây là fragment extraction, không tự tạo labels trên các objects. Cần source labels có giá trị đúng và cấu hình được đưa tới các thành phần thu phù hợp. Tài liệu hiện hành hướng dẫn nhóm cấu hình resource labels/annotations để thống nhất các đường tagging liên quan. [Kubernetes Tag Extraction](https://docs.datadoghq.com/containers/kubernetes/tag/).
+This is an extraction fragment; it does not create labels on objects. Valid source labels and delivery of the configuration to the right collectors are still required. Current docs organize resource labels/annotations configs to unify related tagging paths. [Kubernetes Tag Extraction](https://docs.datadoghq.com/containers/kubernetes/tag/).
 
-Nếu bản cài dùng schema cũ, kiểm tra phương án tương thích và kế hoạch chuyển đổi. Không trộn key Helm với key Operator hoặc thêm cả legacy/new mappings mâu thuẫn mà chưa hiểu thứ tự ưu tiên.
+If the installation uses an older schema, check compatibility options and migration plans. Do not mix Helm keys with Operator keys or add conflicting legacy/new mappings without understanding precedence.
 
-## 14. Cascade cần được hiểu theo phạm vi
+## 14. Cascade Must Be Understood by Scope
 
-Không mặc định label của Deployment tự xuất hiện trên logs hoặc usage metrics của Pod con. Với custom label cần dùng ở Pod data, đặt nó trên Pod template và cấu hình extraction đúng resource.
+Do not assume a Deployment label automatically appears on logs or usage metrics of child Pods. For a custom label needed on Pod data, place it on the Pod template and configure extraction for the proper resource.
 
-Namespace metadata có cơ chế truyền tags xuống Pods/containers ở những phiên bản và nguồn được hỗ trợ. Việc áp dụng lên `kubernetes_state.*` còn có điều kiện tương thích riêng. Kiểm tra phiên bản và thành phần thực thi state check thay vì suy từ kết quả container metrics.
+Namespace metadata has mechanisms to propagate tags down to Pods/containers in supported versions and sources. Application to `kubernetes_state.*` also carries specific compatibility conditions. Verify the version and the component running the state check rather than inferring from container metric results.
 
-Ví dụ một label `example.com/tier=backend` chỉ có trên Deployment có thể hữu ích cho dữ liệu resource Deployment. Nó không thay thế `example.com/team=commerce` trên Pod nếu câu hỏi là ownership của log/container cụ thể.
+For instance, a label `example.com/tier=backend` present only on a Deployment may be useful for Deployment resource data. It does not replace `example.com/team=commerce` on the Pod if the question is ownership of a specific container/log.
 
-Tốt nhất duy trì ma trận:
+It is best to maintain a matrix:
 
 ```text
-Label nguồn ở object nào?
-Tag đích ở nguồn telemetry nào?
-Có cascade không và dựa vào cơ chế/version nào?
-Đã kiểm chứng bằng record nào?
+Which object holds the source label?
+Which telemetry source gets the target tag?
+Does it cascade, and via which mechanism/version?
+Which record verified it?
 ```
 
-Một quy tắc extraction đúng cú pháp vẫn có thể không đạt mục tiêu vì nguồn label đặt ở sai cấp.
+A syntactically valid extraction rule can still miss its goal if the source label sits at the wrong level.
 
-## 15. Một Pod có nhiều container
+## 15. A Pod with Multiple Containers
 
-Pod có thể chứa ứng dụng chính, proxy hoặc sidecar khác. Tags cấp Pod áp dụng theo phạm vi Pod có thể không đủ để phân biệt service logic của từng container.
+A Pod may contain a main application, proxy, or other sidecars. Pod-level tags applied across the Pod may not distinguish the logical service of each container.
 
-Cần quyết định:
+You must decide:
 
-- Cả Pod là một đơn vị quan sát ứng dụng hay có nhiều service logic?
-- Container nào tạo traces/logs đang xem?
-- Tag service ở cấp Pod có phản ánh đúng các container không?
-- Có cần cấu hình tagging theo container được nền tảng hỗ trợ không?
+- Is the whole Pod one logical observation unit or multiple logical services?
+- Which container produces the traces/logs under review?
+- Does a Pod-level service tag accurately represent every container?
+- Is platform-supported per-container tagging needed?
 
-Không gắn version của ứng dụng chính cho sidecar như thể nó chạy cùng artifact nếu điều đó không đúng. Cũng không tạo service mới theo container ID để né việc phân biệt role.
+Do not attach the main application's version to a sidecar as if it ran the same artifact when that is untrue. Nor should you create new services per container ID to avoid distinguishing roles.
 
-Khi thiếu tags trên một container, kiểm tra đúng tên container trong cấu hình và nguồn metadata. Với một Pod đang rollout, tên logic, container image và identity lần chạy cần được đối chiếu riêng.
+When tags are missing on a container, verify the exact container name in config and metadata sources. During a rolling Pod update, logical name, container image, and run identity must be checked individually.
 
-## 16. Tag của signal nào?
+## 16. Which Signal Owns Which Tags?
 
-| Nguồn | Cần kiểm chứng riêng |
+| Source | Verify Separately |
 |---|---|
-| Node/host metrics | Cluster/node tags; không ép mọi metric thuộc một service |
-| Container usage | Cluster/namespace/workload cùng service khi cơ chế tagging đáp ứng |
-| Kubernetes state metrics | Resource type, labels extraction, cluster và namespace |
-| Logs | Tags sau thu/parsing, source container và service identity |
-| APM spans | Tracer/resource config, metadata association và version |
-| Resource explorer | Object metadata, owner relationships và fields hiển thị |
-| Profiles qua đường khác | Định danh process/service/version theo cơ chế profiling |
+| Node/host metrics | Cluster/node tags; do not force every metric onto a service |
+| Container usage | Cluster/namespace/workload plus service when tagging mechanism applies |
+| Kubernetes state metrics | Resource type, label extraction, cluster, and namespace |
+| Logs | Tags after collection/parsing, container source, and service identity |
+| APM spans | Tracer/resource config, metadata association, and version |
+| Resource explorer | Object metadata, owner relationships, and displayed fields |
+| Profiles via separate path | Process/service/version identity per profiling mechanism |
 
-Một tag xuất hiện ở explorer không bảo đảm có trên metric dimension để group-by. Một trace có service đúng cũng không tự chứng minh state metric của Deployment đã nhận custom label.
+A tag appearing in the explorer does not guarantee it exists as a metric dimension for group-by. A trace with the right service does not automatically prove a Deployment's state metric received a custom label.
 
-Cùng cluster/namespace/service giúp thu hẹp bối cảnh, nhưng log-trace correlation còn cần trace/span identifiers cùng context đúng. Đừng thay các định danh đó bằng Pod name rồi coi mọi log trong Pod là của cùng request.
+Shared cluster/namespace/service narrow down context, yet log-trace correlation still needs trace/span identifiers and valid context. Do not replace those identifiers with Pod name and treat every log in the Pod as belonging to the same request.
 
-## 17. Cardinality theo mục tiêu
+## 17. Cardinality by Purpose
 
-Cluster, namespace và workload thường phục vụ tổng hợp lâu dài. Pod name, UID và container ID phục vụ lần tồn tại cụ thể, có số giá trị tăng theo rollout, jobs và autoscaling.
+Cluster, namespace, and workload serve long-term aggregation. Pod name, UID, and container ID serve specific lifetimes whose values grow across rollouts, jobs, and autoscaling.
 
-Ví dụ mô hình:
+Model example:
 
 ```text
-4 cluster × 10 namespace × 20 workload = 800 tổ hợp tiềm năng
-Nếu thêm 15 replicas mỗi workload: có thể có 12.000 nhóm instance
+4 clusters × 10 namespaces × 20 workloads = 800 potential combinations
+If adding 15 replicas per workload: potentially 12,000 instance groups
 ```
 
-Đây là ví dụ không gian kết hợp, không phải số series thực tế hoặc dự báo chi phí. Quan hệ giữa dimensions và nguồn metrics quyết định kết quả cụ thể.
+This illustrates combinatorial space, not exact active series counts or cost forecasts. Relationships between dimensions and metric sources govern actual outcomes.
 
-Không bật mọi tag high cardinality trên mọi check chỉ để một dashboard dễ drill down. Chọn signal và phép đo cần chi tiết đó, giữ đường tổng hợp theo workload.
+Do not enable high-cardinality tags on every check just to make one dashboard easy to drill down. Select the signals and measurements needing that detail while keeping workload-level aggregation paths.
 
-Không dùng request ID, user ID, commit message dài hoặc timestamp làm label được trích rộng thành metric tags. Version build bất biến có ích, nhưng cần chính sách số giá trị cùng thời gian tồn tại.
+Do not turn request IDs, user IDs, long commit messages, or timestamps into labels broadly extracted as metric tags. Immutable build versions are useful, though they require policy on value count and retention lifetime.
 
-Tần suất rollouts cũng ảnh hưởng cardinality lịch sử dù số Pods chạy đồng thời không lớn.
+Rollout frequency also affects historical cardinality even when concurrent Pod count is modest.
 
-## 18. Nhiều nguồn cấu hình và tags mâu thuẫn
+## 18. Multiple Config Sources and Conflicting Tags
 
-Một workload có thể nhận tags từ global Agent config, cloud/node, namespace, Pod labels, container config và tracer. Giá trị `env` hoặc `service` ở cấp quá rộng có thể gây mâu thuẫn.
+A workload may receive tags from global Agent config, cloud/node, namespace, Pod labels, container config, and tracer. Setting `env` or `service` too broadly can introduce conflicts.
 
-Ví dụ:
+Example:
 
 ```text
 Agent global: env=production
@@ -335,15 +335,15 @@ Pod label: env=staging
 Tracer: env=stage
 ```
 
-Không mặc định một giá trị luôn ghi đè sạch hai giá trị còn lại. Tùy nguồn, có thể có nhiều giá trị hoặc sự khác nhau giữa signals.
+Do not assume one value cleanly overrides the other two. Depending on the source, multiple values or discrepancies across signals can arise.
 
-Với mỗi tag quan trọng, ghi nguồn chuẩn và chính sách nếu thiếu. Sửa tại nguồn có trách nhiệm rồi kiểm tra dữ liệu mới. Đừng thêm thêm một lớp remap ở mọi pipeline chỉ để che mâu thuẫn chưa hiểu.
+For every critical tag, document the canonical source and fallback policy. Fix at the responsible source and verify fresh data. Do not layer remapping rules across every pipeline just to hide an uninvestigated conflict.
 
-Các tags hạ tầng như region hoặc node pool cũng có phạm vi. Không lấy region của một gateway hoặc management component để gán cho mọi workload từ nhiều cluster.
+Infrastructure tags like region or node pool also have scope. Do not take the region of a gateway or management component and assign it to workloads from multiple clusters.
 
-## 19. Kiểm chứng theo một đường đi của object
+## 19. Verifying Along an Object's Path
 
-Một số lệnh đọc minh họa:
+Illustrative read commands:
 
 ```sh
 kubectl get namespace commerce --show-labels
@@ -357,9 +357,9 @@ kubectl -n commerce get pod <POD> -o jsonpath='{.metadata.uid}'
 kubectl -n commerce get pod <POD> -o jsonpath='{.metadata.ownerReferences}'
 ```
 
-Đối chiếu nguồn Kubernetes trước, sau đó kiểm tra Agent/Cluster Agent đã nhận metadata và dữ liệu backend có tag đích chưa. Không cần xuất toàn bộ manifests hoặc environment chứa thông tin không liên quan.
+Cross-check Kubernetes sources first, then verify Agent/Cluster Agent metadata and backend data for the target tag. Avoid dumping full manifests or environments with unrelated details.
 
-Một scope kiểm tra trong giao diện Datadog có thể bắt đầu bằng:
+An inspection scope in the Datadog UI can start with:
 
 ```text
 kube_cluster_name:acme-stg-sea-01
@@ -367,112 +367,112 @@ kube_namespace:commerce
 kube_deployment:checkout
 ```
 
-Tùy nơi truy vấn, dùng cú pháp metric scope hoặc search phù hợp. Xác nhận tag tồn tại trên đúng metric/log/resource rồi mới dùng group-by; không coi chuỗi filter này là một query hoàn chỉnh dùng được ở mọi sản phẩm.
+Depending on where you query, use the appropriate metric scope or search syntax. Verify the tag exists on the target metric/log/resource before using group-by; do not treat this filter snippet as a complete query across all products.
 
-Ghi cả thời gian dữ liệu được tạo, vì Pod mới và cũ có thể cùng xuất hiện trong cửa sổ rollout.
+Record the timestamp of data creation, because old and new Pods may coexist during a rollout window.
 
-## 20. Lab có nhiều namespace và version
+## 20. Lab with Multiple Namespaces and Versions
 
-Dùng cluster lab cùng dữ liệu giả. Chuẩn bị ít nhất:
+Use a lab cluster with mock data. Prepare at least:
 
 ```text
 Cluster acme-stg-sea-01:
     namespace commerce: checkout-api, version checkout-42
     namespace sandbox: checkout-api, version checkout-lab
 
-Một rollout của checkout trong commerce tạo Pods mới.
+A rollout of checkout in commerce creating new Pods.
 ```
 
-Nếu có môi trường lab thứ hai, dùng namespace/workload cùng tên nhưng cluster name khác để kiểm tra ranh giới cluster.
+If a second lab environment is available, reuse the same namespace/workload names with a different cluster name to test cluster boundaries.
 
-Các kỳ vọng:
+Expectations:
 
-1. Query theo cluster không kéo nhầm cluster khác.
-2. Query theo namespace tách commerce và sandbox.
-3. Workload identity giữ khả năng tổng hợp khi Pods thay.
-4. Version phân biệt artifact cũ/mới trong rollout.
-5. Pod UID/container identity chỉ đúng lần chạy.
-6. Custom team/cost tags xuất hiện đúng resource và signal đã thiết kế.
-7. Sidecar nếu có không bị gán service/version sai ngoài ý định.
+1. Querying by cluster does not pull in another cluster.
+2. Querying by namespace separates `commerce` and `sandbox`.
+3. Workload identity preserves aggregation when Pods are replaced.
+4. Version distinguishes old/new artifacts during rollout.
+5. Pod UID/container identity pinpoints a specific run.
+6. Custom team/cost tags appear on the intended resources and signals.
+7. Sidecars, if present, are not unintentionally tagged with the wrong service/version.
 
-Không cần tạo tải cao. Mục tiêu là tính đúng identity và mapping. Khi thử rollout, xác nhận code/artifact thật tương ứng version thay vì chỉ đổi label.
+High load is not needed. The goal is accurate identity and mapping. When testing rollout, ensure the actual code/artifact corresponds to the version rather than only changing a label.
 
-## 21. Hai tình huống dễ đọc sai
+## 21. Two Easily Misread Scenarios
 
-### Cùng Deployment name ở hai cluster
+### Same Deployment Name in Two Clusters
 
-Dashboard chỉ lọc `kube_deployment:checkout`, nên gộp hai môi trường khác nhau. Một cluster đang lỗi nhưng average chung che tác động.
+A dashboard filters only by `kube_deployment:checkout`, merging two different environments. One cluster is failing while the combined average masks the impact.
 
-Cách sửa là thêm ranh giới cluster và env phù hợp, rồi kiểm tra dữ liệu nguồn có đúng cluster identity. Không đổi tên tất cả Deployments chỉ để bù cho việc thiếu cluster scope.
+The fix is adding appropriate cluster and env boundaries, then checking source data has the right cluster identity. Do not rename all Deployments solely to compensate for missing cluster scope.
 
-### Team label có ở Deployment nhưng logs thiếu
+### Team Label Exists on Deployment but Missing on Logs
 
-Parent Deployment có `example.com/team`, extraction được cấu hình cho Deployment, nhưng Pod template không có label. Explorer của Deployment có tag, logs Pod không có.
+The parent Deployment carries `example.com/team`, extraction is configured for Deployments, yet the Pod template lacks the label. Deployment explorer shows the tag, while Pod logs lack it.
 
-Cần đặt label tại Pod template nếu đó là hợp đồng mong muốn và cấu hình extraction cho Pods. Sau rollout hoặc cập nhật phù hợp, kiểm tra Pods cùng logs mới; không suy dữ liệu lịch sử đã tự được gắn lại.
+Place the label on the Pod template if that is the intended contract and configure extraction for Pods. After a rollout or appropriate update, verify new Pods and fresh logs; do not expect historical data to be re-tagged automatically.
 
-Hai tình huống đều nhắc rằng tags phải có đúng nguồn, đúng cấp và đúng phạm vi query.
+Both scenarios highlight that tags require the right source, right level, and right query scope.
 
-## 22. Bảng chẩn đoán và hợp đồng mapping
+## 22. Troubleshooting Table and Mapping Contract
 
-| Hiện tượng | Hướng kiểm tra |
+| Symptom | Where to Check |
 |---|---|
-| Nhiều cluster bị gộp | Cluster name nguồn, bản cài không nhất quán và query scope |
-| Cluster name thiếu | Giá trị khai báo/phát hiện, component config và quyền metadata |
-| Pod có nhưng không có workload tag | Owner relationships, resource type và metadata visibility |
-| Custom tag chỉ có trên parent | Label/extraction ở parent khác Pod template và Pod data |
-| Container metric có tag nhưng state metric không | Pipeline/thành phần/version và extraction cho resource state |
-| Tag env có nhiều giá trị | Global/namespace/Pod/tracer sources mâu thuẫn |
-| Rollout làm dashboard mất dữ liệu | Query gắn Pod name/UID hoặc version quá cụ thể |
-| Pod name giữ nhưng dữ liệu lifecycle đổi | UID/container identity và việc tái tạo object |
-| Group-by không có tag | Cardinality và schema metric thực tế |
-| Labels đúng nhưng APM sai service | Tracer/resource configuration và association riêng |
+| Multiple clusters merged | Cluster name source, inconsistent installs, and query scope |
+| Cluster name missing | Declared/auto-detected value, component config, and metadata permissions |
+| Pod exists without workload tag | Owner relationships, resource type, and metadata visibility |
+| Custom tag only on parent | Label/extraction at parent differs from Pod template and Pod data |
+| Container metric has tag but state metric lacks it | Pipeline/component/version and resource state extraction |
+| Tag `env` has multiple values | Conflicting global/namespace/Pod/tracer sources |
+| Rollout makes dashboard lose data | Query tied to Pod name/UID or overly specific version |
+| Pod name stays same while lifecycle data changes | UID/container identity and object recreation |
+| Tag missing in group-by | Cardinality and actual metric schema |
+| Labels right but APM shows wrong service | Tracer/resource config and separate association |
 
-Mẫu hợp đồng:
+Contract template:
 
 ```text
-Cluster name và nguồn quản lý:
-Agent / Cluster Agent / chart hoặc Operator versions:
+Cluster name and management source:
+Agent / Cluster Agent / chart or Operator versions:
 
-Mỗi cấp identity:
+Each identity level:
 Cluster / namespace / kind / workload:
-Pod name / UID / container identity khi cần:
-Service / env / version và artifact:
+Pod name / UID / container identity when needed:
+Service / env / version and artifact:
 
-Mỗi mapping:
-Object type và API group:
-Label/annotation nguồn:
-Tag key đích:
-Giá trị và nguồn chịu trách nhiệm:
-Parent hay Pod template:
-Cascade/version nếu có:
-Signal áp dụng:
-Cardinality và dữ liệu cần tránh:
+Each mapping:
+Object type and API group:
+Source label/annotation:
+Target tag key:
+Value and responsible source:
+Parent or Pod template:
+Cascade/version if applicable:
+Applicable signals:
+Cardinality and data to avoid:
 
-Bằng chứng:
-Object Kubernetes thực tế:
-Metadata bộ thu:
-Metric/log/span/explorer nhận được:
-Hai namespaces hoặc clusters:
-Rollout và Pod replacement:
-Giới hạn dữ liệu lịch sử:
+Evidence:
+Actual Kubernetes object:
+Collector metadata:
+Received metric/log/span/explorer:
+Two namespaces or clusters:
+Rollout and Pod replacement:
+Historical data limitations:
 ```
 
-Mẫu giúp phân biệt “label tồn tại” với “tag đã có trên signal cần dùng”.
+This template separates "the label exists" from "the tag is present on the signal you need."
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-1. Vì sao cluster name trong kubeconfig context chưa chứng minh tag cluster của Agent đã đúng?
-2. Namespace có luôn tương đương env hoặc service không?
-3. Tên Pod và UID khác nhau khi object được tạo lại thế nào?
-4. Container restart bên trong Pod có buộc mọi lớp identity đều đổi không?
-5. Vì sao workload owner tốt hơn việc cắt suffix Pod name bằng regex?
-6. Kubernetes Service và Datadog `service` khác nhau ở đâu?
-7. Label trên Deployment khác label trong Pod template thế nào?
-8. Labels đúng có tự nạp tracer và cấu hình service trong process không?
-9. Vì sao extraction cho `deployments.apps` không tự có nghĩa logs Pod nhận custom tag?
-10. Namespace tag cascade cần kiểm tra gì với từng signal/version?
-11. Một tag có trên resource explorer có luôn là metric dimension không?
-12. Khi sửa cluster name hoặc mapping hiện tại, dữ liệu lịch sử có tự thay đổi không?
+1. Why does the cluster name in kubeconfig context not prove the Agent's cluster tag is right?
+2. Does a namespace always correspond to an env or a service?
+3. How do Pod name and UID differ when an object is recreated?
+4. Does a container restart inside a Pod force every identity layer to change?
+5. Why is workload owner better than stripping Pod name suffixes with regex?
+6. How do a Kubernetes Service and a Datadog `service` differ?
+7. How does a label on a Deployment differ from a label in the Pod template?
+8. Do right labels automatically load a tracer and configure service inside a process?
+9. Why does extraction for `deployments.apps` not automatically mean Pod logs receive the custom tag?
+10. What must be verified for namespace tag cascade per signal/version?
+11. Is a tag visible in the resource explorer always a metric dimension?
+12. When updating current cluster name or mapping, does historical data change automatically?
 
-Hãy dùng cluster, namespace và workload để giữ khả năng tổng hợp, rồi dùng Pod/container identity để đi tới lần chạy cụ thể. Khi mỗi tag có nguồn, phạm vi và bằng chứng rõ, bạn có thể điều tra Kubernetes trong Datadog mà không gộp nhầm môi trường hoặc đánh mất lịch sử qua mỗi rollout.
+Use cluster, namespace, and workload to preserve aggregation, then use Pod/container identity to drill down to a specific run. When each tag has a clear source, scope, and evidence, you can investigate Kubernetes in Datadog without merging environments or losing history across every rollout.

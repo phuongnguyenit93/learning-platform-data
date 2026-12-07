@@ -1,116 +1,116 @@
-# Downtime, maintenance window và phạm vi mute
+# Downtime, Maintenance Windows, and Mute Scope
 
-Một đợt nâng cấp cơ sở dữ liệu có thể khiến ứng dụng trả lỗi trong vài phút dù nhóm vận hành đã chuẩn bị trước. Nếu mọi monitor đều gửi thông báo như một sự cố bất ngờ, người trực sẽ nhận nhiều cảnh báo đã biết. Tuy nhiên, mute quá rộng có thể khiến một lỗi thanh toán ở region khác trôi qua trong im lặng.
+A database upgrade may cause an application to return errors for a few minutes even when the operations team prepared ahead. If every monitor sends notifications like an unexpected incident, on-call responders receive many known alerts. However, muting too broadly can let a payment error in another region slip by in silence.
 
-Trong Datadog, thiết kế downtime bắt đầu từ câu hỏi: **trong khoảng thời gian nào, những cảnh báo nào đã được dự kiến và ai chịu trách nhiệm theo dõi phần ảnh hưởng đó?** Bài học này thuộc nội dung định tuyến thông báo: quyết định thông báo nào được tạm ngưng là một phần của việc đưa tín hiệu đến đúng người, đúng lúc.
+In Datadog, designing a downtime starts from the question: **during which time window, which alerts are expected, and who is responsible for watching that impact?** This lesson belongs to notification routing: deciding which notifications are temporarily paused is part of delivering signals to the right people at the right time.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt downtime, maintenance window và thao tác mute.
-- Chọn riêng monitor và nhóm cảnh báo cần tác động.
-- Lập lịch một lần hoặc lặp lại có múi giờ rõ ràng.
-- Dự kiến thông báo tại thời điểm bắt đầu, kết thúc và phục hồi.
-- Kiểm tra hệ thống và khả năng cảnh báo sau bảo trì bằng bằng chứng.
+- Distinguish downtime, maintenance windows, and mute actions.
+- Select specific monitors and alert groups to target.
+- Schedule one-time or recurring windows with explicit timezones.
+- Anticipate notifications at start, end, and recovery.
+- Verify the system and alerting capability after maintenance using evidence.
 
-Các tên dịch vụ, tag, metric, monitor ID, lịch và mã yêu cầu thay đổi trong bài đều là ví dụ tự xây dựng. Những cấu hình minh họa cần được thay bằng dữ liệu của môi trường thực hành.
+Service names, tags, metrics, monitor IDs, schedules, and change request IDs in this lesson are self-constructed examples. Illustrative configurations must be replaced with data from the practice environment.
 
-## 1. Xác định đúng thứ đang được tạm ngưng
+## 1. Identify Exactly What Is Being Temporarily Paused
 
-### 1.1. Maintenance window là thỏa thuận vận hành
+### 1.1. A maintenance window is an operational agreement
 
-Maintenance window là khoảng thời gian nhóm dự định thực hiện thay đổi: vá hệ điều hành, thay instance, nâng phiên bản ứng dụng hoặc chuyển vai trò database. Cửa sổ này mô tả công việc và tác động dự kiến.
+A maintenance window is the timeframe when a team plans to execute a change: OS patching, instance replacement, application version upgrade, or database role failover. This window describes the work and expected impact.
 
-Ví dụ:
+Example:
 
-> Từ 22:00 đến 22:45 theo giờ Việt Nam, nhóm Checkout nâng cấp database phục vụ checkout-api tại region ap-southeast-1. Một số yêu cầu có thể chậm hoặc thất bại trong giai đoạn chuyển đổi. Nhóm trực theo dõi dashboard và có phương án rollback.
+> From 22:00 to 22:45 Vietnam time, the Checkout team upgrades the database serving `checkout-api` in region `ap-southeast-1`. Some requests may be slow or fail during cutover. The on-call team monitors dashboards and has a rollback plan.
 
-Một maintenance window có thể bao gồm nhiều bước: chuẩn bị, chuyển traffic, thay đổi, xác minh và phục hồi. Không phải bước nào cũng cần mute, và không phải monitor nào của dịch vụ cũng cần bị mute.
+A maintenance window can include multiple steps: preparation, traffic shifting, change execution, verification, and recovery. Not every step needs muting, and not every monitor on the service should be muted.
 
-### 1.2. Downtime là cấu hình tác động đến thông báo
+### 1.2. Downtime is a configuration affecting notifications
 
-Downtime ngăn thông báo của phần nằm trong phạm vi; monitor vẫn đánh giá và chuyển trạng thái. Mute không làm điều kiện lỗi biến mất. [Datadog Downtimes](https://docs.datadoghq.com/monitors/downtimes/).
+Downtime suppresses notifications for what falls inside its scope; monitors continue evaluating and transitioning states. Muting does not make error conditions disappear. [Datadog Downtimes](https://docs.datadoghq.com/monitors/downtimes/).
 
-Điều này tạo ra hai câu hỏi độc lập:
+This creates two independent questions:
 
-| Câu hỏi | Bằng chứng nên xem |
+| Question | Evidence to inspect |
 | --- | --- |
-| Dịch vụ có đang lỗi hoặc chậm không? | Metrics, logs, traces, kết quả kiểm tra và trạng thái monitor |
-| Nhóm vận hành có được thông báo tự động không? | Downtime đang hiệu lực, phạm vi mute và cấu hình thông báo |
+| Is the service actually failing or slow? | Metrics, logs, traces, test results, and monitor state |
+| Is the operations team notified automatically? | Active downtime, mute scope, and notification settings |
 
-Trong ví dụ, ứng dụng có thể đang trả lỗi thật trong lúc nâng cấp. Downtime chỉ phản ánh quyết định rằng nhóm đã biết tác động này và đang trực tiếp theo dõi.
+In the example, the application may be returning real errors during the upgrade. Downtime merely reflects the decision that the team already knows this impact and is watching directly.
 
-### 1.3. Mute là hành động, cần một lý do và thời hạn
+### 1.3. Muting is an action requiring a reason and expiration
 
-Khi nói “mute cảnh báo”, hãy ghi rõ đối tượng:
+When saying "muted the system," explicitly state the target:
 
-- Mute một monitor cụ thể.
-- Mute một nhóm của monitor có nhiều nhóm.
-- Mute một tập monitor được chọn bằng monitor tags.
-- Mute đến một thời điểm hoặc theo lịch lặp đã xác định.
+- Mute a specific monitor.
+- Mute one group of a multi-group monitor.
+- Mute a set of monitors selected by monitor tags.
+- Mute until a defined timestamp or on a defined recurring schedule.
 
-Câu “đã mute hệ thống” không đủ để bàn giao. Người ca sau cần biết phạm vi nào đang im lặng và ai sẽ kiểm tra khi cửa sổ kết thúc.
+Saying "system muted" is insufficient for handoff. The next shift needs to know which scope is silent and who will check when the window ends.
 
-Một hồ sơ bảo trì hữu ích có thể viết như sau:
+A useful maintenance record can be written as:
 
 ```text
 Change: CHG-DEMO-042
 Service: checkout-api
 Environment: prod
 Region: ap-southeast-1
-Work: nâng cấp database phục vụ checkout
+Work: upgrade database serving checkout
 Window: 22:00–22:45 Asia/Ho_Chi_Minh
-Expected symptom: tăng latency và lỗi kết nối trong giai đoạn chuyển đổi
-Mute intent: chỉ các cảnh báo kỹ thuật đã dự kiến cho phạm vi trên
-Owner: nhóm Checkout, kỹ sư trực của đợt thay đổi
-Validation: API kiểm thử thành công, traffic trở lại, không còn lỗi kết nối
-Rollback decision: đánh giá tại 22:25 nếu lỗi vượt thời gian dự kiến
+Expected symptom: elevated latency and connection errors during cutover
+Mute intent: only expected technical alerts for the scope above
+Owner: Checkout team, on-call engineer for the change
+Validation: test API succeeds, traffic returns, no remaining connection errors
+Rollback decision: evaluate at 22:25 if errors exceed expected duration
 ```
 
-Đây là mẫu ghi nhận cho con người, không phải schema cấu hình Datadog.
+This is a human record template, not a Datadog configuration schema.
 
-## 2. Thiết kế phạm vi theo hai lớp
+## 2. Design Scope in Two Layers
 
-### 2.1. Lớp chọn monitor và lớp chọn nhóm
+### 2.1. Monitor selection layer and group selection layer
 
-Datadog áp dụng lựa chọn monitor trước, rồi lọc group scope. Monitor tags là metadata gắn lên monitor; chúng độc lập với tag của dữ liệu. Các monitor tags được chọn cùng nhau dùng quan hệ AND. [Scoping Downtime](https://docs.datadoghq.com/monitors/guide/scoping_downtimes/).
+Datadog applies monitor selection first, then filters by group scope. Monitor tags are metadata attached to monitors; they are independent of data tags. Multiple monitor tags selected together use an `AND` relationship. [Scoping Downtime](https://docs.datadoghq.com/monitors/guide/scoping_downtimes/).
 
-Có thể mô hình hóa quyết định này bằng:
+This decision can be modeled as:
 
 ```text
-Phạm vi mute dự kiến
-    = monitor được chọn
-      giao với nhóm cảnh báo phù hợp
-      trong thời gian downtime có hiệu lực
+Intended mute scope
+    = selected monitors
+      intersected with matching alert groups
+      while the downtime is active
 ```
 
-Mô hình trên dùng để lập kế hoạch. Khi thao tác thật, còn phải xác nhận quyền tác động và kết quả preview của tài khoản thực hiện.
+This model is for planning. When acting for real, you must also confirm permissions to mute and the executing account's preview results.
 
 ```mermaid
 flowchart TD
-    A[Danh sách monitor] --> B[Chọn monitor cụ thể hoặc monitor tags]
-    B --> C[Các monitor thuộc đợt bảo trì]
-    C --> D[Lọc group scope]
-    D --> E[Những nhóm được tạm ngưng thông báo]
-    F[Lịch và múi giờ] --> E
-    G[Quyền của chủ thể tạo downtime] --> E
+    A[Monitor list] --> B[Select specific monitors or monitor tags]
+    B --> C[Monitors belonging to the maintenance]
+    C --> D[Filter group scope]
+    D --> E[Groups whose notifications are paused]
+    F[Schedule and timezone] --> E
+    G[Permissions of downtime creator] --> E
 ```
 
-Nếu chỉ đúng lớp thứ nhất, bạn có thể mute cả những region không bảo trì. Nếu chỉ nghĩ về lớp thứ hai nhưng chọn sai monitor tags, monitor cần mute có thể bị bỏ sót.
+Getting only the first layer right can mute non-maintenance regions. Thinking only about the second layer while picking the wrong monitor tags can miss monitors that needed muting.
 
-### 2.2. Tình huống mẫu với bốn monitor
+### 2.2. Sample scenario with four monitors
 
-Giả sử hệ thống có những monitor sau:
+Suppose the system has these monitors:
 
-| Monitor minh họa | Monitor tags | Cách phân nhóm trong ví dụ |
+| Illustrative monitor | Monitor tags | Grouping in example |
 | --- | --- | --- |
-| M1: latency Checkout | `team:checkout`, `maintenance:db-upgrade` | `service,region` |
-| M2: lỗi kết nối database | `team:checkout`, `maintenance:db-upgrade` | `service,region` |
-| M3: lỗi xử lý Payment | `team:payments` | `service,region` |
-| M4: kiểm tra luồng mua hàng tổng thể | `team:checkout`, `coverage:customer-journey` | Theo thiết kế bài kiểm tra |
+| M1: Checkout latency | `team:checkout`, `maintenance:db-upgrade` | `service,region` |
+| M2: Database connection errors | `team:checkout`, `maintenance:db-upgrade` | `service,region` |
+| M3: Payment processing errors | `team:payments` | `service,region` |
+| M4: End-to-end purchase flow check | `team:checkout`, `coverage:customer-journey` | Per test design |
 
-Trong bài thực hành, nhóm muốn mute M1 và M2 tại `ap-southeast-1`. M3 phải giữ khả năng thông báo. M4 được giữ làm tín hiệu giám sát tác động ngoài dự kiến của cả luồng mua hàng.
+In the exercise, the team wants to mute M1 and M2 in `ap-southeast-1`. M3 must keep alerting capability. M4 is kept as a signal watching for unexpected impact across the whole purchase flow.
 
-Một lựa chọn hợp lý cho tình huống này là:
+A sensible selection for this scenario is:
 
 ```text
 Monitor selector:
@@ -121,129 +121,129 @@ Group scope:
   service:checkout-api AND region:ap-southeast-1
 ```
 
-Hai monitor tags trong ví dụ được gắn trực tiếp lên M1 và M2. Tag `region` trong group scope được đối chiếu với nhóm mà monitor thực tế đánh giá. Không thể kết luận chỉ bằng việc một host ở region đó đã có tag đúng.
+The two monitor tags in the example are attached directly to M1 and M2. The `region` tag in group scope is matched against the groups the monitor actually evaluates. You cannot conclude coverage solely because a host in that region carries the tag.
 
-### 2.3. Bảng đối chiếu phạm vi dự kiến
+### 2.3. Expected scope reconciliation table
 
-| Monitor / nhóm giả định | Kết quả mong muốn | Lý do thiết kế |
+| Hypothetical monitor / group | Desired outcome | Design rationale |
 | --- | --- | --- |
-| M1, checkout-api, ap-southeast-1 | Mute | Latency dự kiến trong đợt nâng cấp |
-| M2, checkout-api, ap-southeast-1 | Mute | Lỗi kết nối đã có người theo dõi |
-| M1, checkout-api, eu-west-1 | Giữ thông báo | Region này không bảo trì |
-| M3, payment-api, ap-southeast-1 | Giữ thông báo | Dịch vụ khác cần tiếp tục được bảo vệ |
-| M4, luồng mua hàng tổng thể | Giữ thông báo theo kế hoạch | Cần nhận biết tác động vượt dự kiến |
+| M1, `checkout-api`, `ap-southeast-1` | Mute | Expected latency during upgrade |
+| M2, `checkout-api`, `ap-southeast-1` | Mute | Connection errors already monitored directly |
+| M1, `checkout-api`, `eu-west-1` | Keep notifications | This region is not under maintenance |
+| M3, `payment-api`, `ap-southeast-1` | Keep notifications | Another service must remain protected |
+| M4, end-to-end purchase flow | Keep notifications per plan | Need visibility into impact exceeding expectations |
 
-Bảng này là tiêu chí chấp nhận do nhóm tự đặt ra. Khi preview khác bảng, hãy giải thích chênh lệch trước khi bắt đầu thay đổi.
+This table is the team's own acceptance criteria. When preview differs from the table, explain the discrepancy before starting the change.
 
-### 2.4. Phân nhóm quyết định độ chi tiết có thể kiểm soát
+### 2.4. Grouping determines controllable granularity
 
-Giả sử M1 theo dõi metric thực hành:
+Suppose M1 tracks a practice metric:
 
 ```text
 avg(last_5m):avg:lab.checkout.latency_ms{env:prod} by {service,region} > 800
 ```
 
-Trong ví dụ này, mỗi cặp `service,region` có thể được xem xét riêng. Metric `lab.checkout.latency_ms` là metric tự đặt, không phải metric Datadog có sẵn.
+In this example, each `service,region` pair can be handled separately. The `lab.checkout.latency_ms` metric is self-defined, not a built-in Datadog metric.
 
-Nếu một monitor chỉ tính một giá trị chung cho mọi region, đợt bảo trì có thể làm thay đổi giá trị chung đó. Khi ấy, yêu cầu “mute đúng một region” cần được xem lại cùng cách monitor tổng hợp dữ liệu. Đừng coi một chuỗi group scope là cách tạo ra các nhóm mà monitor chưa có.
+If a monitor computes only a single combined value across all regions, maintenance can shift that combined value. Then a requirement to "mute just one region" must be reviewed alongside how the monitor aggregates data. Do not treat a group scope string as a way to invent groups the monitor does not yet have.
 
-Cách xử lý khi thiết kế chưa phù hợp:
+How to handle a misaligned design:
 
-1. Xác định monitor đang cảnh báo cho đối tượng nào.
-2. Xem group thực tế và các tag hiện diện.
-3. Quyết định mute cả monitor có chấp nhận được trong cửa sổ này không.
-4. Nếu cần phân tách lâu dài, lập thay đổi cấu hình monitor riêng.
-5. Giữ một tín hiệu độc lập để phát hiện ảnh hưởng ngoài dự kiến trong lúc bảo trì.
+1. Identify what the monitor is alerting on.
+2. Check actual groups and present tags.
+3. Decide whether muting the whole monitor during this window is acceptable.
+4. If long-term separation is needed, plan a separate monitor configuration change.
+5. Keep an independent signal to detect unexpected impact during maintenance.
 
-Việc điều chỉnh monitor là quyết định thiết kế giám sát, nên có lý do rõ ràng; không sửa vội chỉ để làm preview trông đúng.
+Adjusting a monitor is a monitoring design decision needing clear justification; do not rush edits solely to make a downtime preview look right.
 
-## 3. Viết group scope đủ rõ để kiểm tra
+## 3. Write Group Scopes Clear Enough to Verify
 
-### 3.1. Các mẫu phạm vi thường dùng
+### 3.1. Common scope patterns
 
-Trong group scope, Datadog hỗ trợ AND, tập giá trị OR cùng key, wildcard `*` và phép loại trừ phù hợp cú pháp. OR giữa hai key khác nhau cần tách downtime. [Scoping Downtime](https://docs.datadoghq.com/monitors/guide/scoping_downtimes/).
+In group scopes, Datadog supports `AND`, `OR` value sets on the same key, `*` wildcards, and syntax-compliant exclusions. `OR` across two different keys requires splitting into separate downtimes. [Scoping Downtime](https://docs.datadoghq.com/monitors/guide/scoping_downtimes/).
 
-| Group scope minh họa | Ý định trong bài thực hành |
+| Illustrative group scope | Intent in exercise |
 | --- | --- |
-| `service:checkout-api AND region:ap-southeast-1` | Một dịch vụ tại một region |
-| `env:(dev OR staging)` | Hai môi trường ngoài production |
-| `host:checkout-worker-*` | Các host theo tiền tố đã thống nhất |
-| `env:* -env:prod` | Có tag môi trường, đồng thời loại production |
-| `*` | Mọi group thuộc tập monitor đã chọn |
+| `service:checkout-api AND region:ap-southeast-1` | One service in one region |
+| `env:(dev OR staging)` | Two non-production environments |
+| `host:checkout-worker-*` | Hosts matching an agreed prefix |
+| `env:* -env:prod` | Has environment tag, while excluding production |
+| `*` | All groups belonging to the selected monitor set |
 
-Không dùng ký tự `*` chỉ vì chưa xác định được tag. Dấu sao thể hiện một quyết định mở rộng phạm vi, cần được diễn giải bằng danh sách đối tượng mong muốn.
+Do not use `*` simply because tags have not been identified yet. An asterisk represents a decision to broaden scope, which must be justified by a list of intended targets.
 
-Ví dụ, `host:checkout-worker-*` có thể phù hợp với một đợt thay toàn bộ worker của Checkout. Nhưng nếu nhóm chỉ thay một worker, scope đó rộng hơn công việc. Chọn host cụ thể sẽ giúp người kiểm tra hiểu đúng tác động.
+For instance, `host:checkout-worker-*` may fit replacing all Checkout workers. Yet if the team replaces only one worker, that scope is wider than the work. Picking the specific host helps reviewers understand the true impact.
 
-### 3.2. Khi nào nên tách thành nhiều downtime
+### 3.2. When to split into multiple downtimes
 
-Yêu cầu sau có hai nhánh khác bản chất:
-
-```text
-Mute các group service:checkout-api
-HOẶC các group host:legacy-db-01
-```
-
-Thay vì cố tạo biểu thức khó kiểm tra, lập hai downtime với cùng mã thay đổi:
-
-- Downtime A cho tập monitor và group của Checkout.
-- Downtime B cho monitor và host database liên quan.
-
-Cách tách này còn giúp kết thúc phần database sớm hơn nếu database phục hồi trước ứng dụng. Mỗi downtime cần giữ cùng thông tin owner và đường dẫn hồ sơ bảo trì để dễ đối chiếu.
-
-### 3.3. Tránh những suy luận thiếu bằng chứng
-
-Một monitor có tag `team:checkout` chưa chứng minh mọi group của nó đều là Checkout. Tương tự, một dịch vụ có dữ liệu chứa `env:prod` chưa chứng minh monitor đã được gắn monitor tag `env:prod`.
-
-Hãy tách rõ ba dòng trong hồ sơ:
+The following requirement has two fundamentally different branches:
 
 ```text
-Monitor tags: dùng để chọn đối tượng monitor.
-Query/filter: xác định dữ liệu được đánh giá.
-Alert groups: xác định đối tượng nhận trạng thái cảnh báo.
+Mute groups service:checkout-api
+OR groups host:legacy-db-01
 ```
 
-Trong một đợt bảo trì, những dòng này có thể dùng các key giống nhau nhưng đảm nhiệm vai trò khác nhau.
+Instead of trying to craft a hard-to-verify expression, create two downtimes with the same change ID:
 
-## 4. Lập lịch theo thời gian thực tế của công việc
+- Downtime A for Checkout monitors and groups.
+- Downtime B for related database monitors and host.
 
-### 4.1. Bắt đầu và kết thúc cần phục vụ kế hoạch thay đổi
+Splitting also lets the database downtime end earlier if the database recovers before the application. Each downtime should carry the same owner details and maintenance record reference for easy cross-checking.
 
-Một cửa sổ 22:00–22:45 không có nghĩa bạn phải mute từ sáng để “chắc chắn không quên”. Ngược lại, nếu đợt thay đổi có bước drain traffic gây lỗi từ 21:55, bắt đầu mute lúc 22:00 có thể không bao trùm tác động đã dự kiến.
+### 3.3. Avoid unsupported inferences
 
-Mẫu phân bổ cho tình huống Checkout:
+A monitor tagged `team:checkout` does not prove all its groups belong to Checkout. Likewise, a service whose data contains `env:prod` does not prove the monitor carries an `env:prod` monitor tag.
 
-| Mốc giờ Việt Nam | Hoạt động dự kiến | Quyết định vận hành |
+Keep three lines distinct in records:
+
+```text
+Monitor tags: used to select monitor objects.
+Query/filter: defines which data is evaluated.
+Alert groups: defines which targets receive alert states.
+```
+
+During maintenance, these lines may share key names yet perform different roles.
+
+## 4. Schedule According to Real Work Timing
+
+### 4.1. Start and end must serve the change plan
+
+A 22:00–22:45 window does not mean muting from morning "just to be sure not to forget." Conversely, if the change includes traffic draining that causes errors at 21:55, starting the mute at 22:00 may miss expected impact.
+
+Sample allocation for the Checkout scenario:
+
+| Vietnam time | Expected activity | Operational decision |
 | --- | --- | --- |
-| 21:50 | Chụp tình trạng ban đầu, kiểm tra owner và phạm vi | Chưa bắt đầu thao tác ảnh hưởng |
-| 22:00 | Bắt đầu chuyển đổi | Downtime bắt đầu theo lịch |
-| 22:05–22:20 | Nâng cấp và khởi động lại thành phần | Theo dõi lỗi, latency, kết nối |
-| 22:25 | Mốc quyết định tiếp tục hoặc rollback | Không chờ đến hết cửa sổ mới quyết định |
-| 22:30–22:40 | Kiểm tra traffic và luồng nghiệp vụ | Thu thập bằng chứng phục hồi |
-| 22:45 | Kết thúc cửa sổ | Xác nhận khả năng cảnh báo và bàn giao |
+| 21:50 | Capture baseline state, verify owner and scope | Have not begun impactful steps yet |
+| 22:00 | Begin cutover | Downtime starts on schedule |
+| 22:05–22:20 | Upgrade and restart components | Monitor errors, latency, connections |
+| 22:25 | Go/no-go rollback checkpoint | Do not wait until window end to decide |
+| 22:30–22:40 | Verify traffic and business flows | Gather recovery evidence |
+| 22:45 | End window | Confirm alerting capability and hand off |
 
-Đây là ví dụ phân chia trách nhiệm. Thời lượng phải dựa trên đặc điểm triển khai và khả năng phục hồi của hệ thống cụ thể.
+This is an example division of responsibilities. Durations must match the deployment characteristics and recovery behavior of the specific system.
 
-### 4.2. Phân biệt giờ hiển thị và giờ dùng để lập lịch
+### 4.2. Distinguish display timezone from scheduling time
 
-Với API v2, lịch một lần dùng timestamp UTC có offset bằng zero. Lịch lặp dùng `schedule.timezone` và `start` không kèm UTC offset; `display_timezone` là múi giờ hiển thị. [Schedule a downtime](https://docs.datadoghq.com/api/latest/downtimes/schedule-a-downtime.md).
+In API v2, one-time schedules use UTC timestamps with zero offset. Recurring schedules use `schedule.timezone` and `start` without UTC offset; `display_timezone` is the display timezone. [Schedule a downtime](https://docs.datadoghq.com/api/latest/downtimes/schedule-a-downtime.md).
 
-Ví dụ quy đổi cho Việt Nam:
+Conversion example for Vietnam:
 
 ```text
-22:00 Asia/Ho_Chi_Minh  <=> 15:00Z cùng ngày
-22:45 Asia/Ho_Chi_Minh  <=> 15:45Z cùng ngày
+22:00 Asia/Ho_Chi_Minh  <=> 15:00Z same day
+22:45 Asia/Ho_Chi_Minh  <=> 15:45Z same day
 ```
 
-Khi bàn giao giữa nhiều quốc gia, ghi cả tên múi giờ và thời điểm UTC. Một dòng chỉ có “10 PM” dễ bị hiểu nhầm là giờ của người đọc.
+When handing off across countries, write both the timezone name and the UTC timestamp. A line stating only "10 PM" is easily misread as the reader's local time.
 
-Với lịch ở vùng có chuyển giờ mùa hè, cần xem các lần xuất hiện quanh ngày đổi giờ. Đừng quy đổi một lần sang UTC rồi mặc định giờ địa phương luôn giống nhau trong cả năm.
+For schedules in regions with daylight saving transitions, inspect occurrences around DST change dates. Do not convert once to UTC and assume local hours stay identical year-round.
 
-### 4.3. Lịch lặp cần có phạm vi công việc ổn định
+### 4.3. Recurring schedules need a stable work scope
 
-Downtime lặp phù hợp khi công việc và phạm vi thực sự lặp: chẳng hạn một tác vụ dọn dữ liệu trong môi trường staging vào tối Chủ nhật. RRULE mô tả nhịp lặp; thời điểm bắt đầu và duration được khai báo riêng. [Downtime Examples](https://docs.datadoghq.com/monitors/downtimes/examples/).
+Recurring downtimes fit when both the work and scope truly recur: for instance, a staging data cleanup job on Sunday nights. `RRULE` describes recurrence cadence; start time and duration are declared separately. [Downtime Examples](https://docs.datadoghq.com/monitors/downtimes/examples/).
 
-Ví dụ thiết kế lịch cho staging:
+Example schedule design for staging:
 
 ```json
 {
@@ -258,151 +258,151 @@ Ví dụ thiết kế lịch cho staging:
 }
 ```
 
-Đây chỉ là phần `schedule` của một cấu hình minh họa. Hãy kiểm tra các lần xuất hiện mà UI hiển thị thay vì chỉ đọc chuỗi RRULE.
+This is only the `schedule` portion of an illustrative config. Check the occurrences displayed by the UI rather than reading only the RRULE string.
 
-Bốn lần bảo trì có thể là một lựa chọn tốt hơn lịch vô thời hạn khi nhóm đang thử quy trình mới. Sau bốn lần, owner xem lại tác động trước khi gia hạn.
+Four maintenance runs can be a better choice than an indefinite schedule while a team tests a new process. After four runs, the owner reviews the impact before renewing.
 
-Mute ngoài giờ làm việc là một chính sách vận hành riêng. Nếu dịch vụ vẫn phục vụ khách hàng ban đêm, việc người sở hữu nghỉ không tự biến các lỗi ngoài giờ thành lỗi có thể bỏ qua.
+Muting outside business hours is a separate operational policy. If a service still serves customers overnight, owners being off work does not turn after-hours errors into ignorable errors.
 
-## 5. Hiểu chính xác điều gì xảy ra khi cửa sổ kết thúc
+## 5. Understand Exactly What Happens When the Window Ends
 
-### 5.1. Kết thúc đúng lịch và hủy thủ công là hai tình huống khác nhau
+### 5.1. Scheduled expiration and manual cancellation behave differently
 
-Mặc định, downtime hết hạn khi monitor còn ALERT, WARNING hoặc NO DATA sẽ phát thông báo mới; hủy thủ công mặc định không phát thông báo tức thời đó. Các lựa chọn kết thúc có thể thay đổi hành vi này. [Datadog Downtimes](https://docs.datadoghq.com/monitors/downtimes/).
+By default, a downtime expiring while a monitor is still ALERT, WARNING, or NO DATA triggers a new notification; manual cancellation by default does not emit that immediate notification. End options can alter this behavior. [Datadog Downtimes](https://docs.datadoghq.com/monitors/downtimes/).
 
-Trong hồ sơ bảo trì, nên quyết định trước:
-
-```text
-Nếu hết cửa sổ mà monitor còn lỗi:
-  Nhóm trực phải nhận được tín hiệu để tiếp tục xử lý.
-
-Nếu công việc xong sớm và hủy downtime:
-  Người kết thúc phải kiểm tra trạng thái và bàn giao trực tiếp.
-```
-
-Không dùng “đã hủy mute” làm bằng chứng rằng một thông báo đã được gửi.
-
-### 5.2. Recovery có thể xuất hiện trong lúc downtime còn hiệu lực
-
-Với một alert đã bắt đầu trước downtime, recovery đầu tiên trong downtime mặc định vẫn được gửi. Tùy chọn `mute_first_recovery_notification` có thể tắt thông báo đó. [Datadog Downtimes](https://docs.datadoghq.com/monitors/downtimes/).
-
-Đây là điểm cần xét khi hệ thống ngoài Datadog dùng recovery để đóng một việc đang mở. Nhóm nên xác định cơ chế đóng việc của tích hợp đang dùng trước khi chọn tắt recovery.
-
-Ví dụ tự xây dựng:
+In the maintenance record, decide upfront:
 
 ```text
-21:50  Monitor phát ALERT, người trực đã nhận thông báo.
-22:00  Downtime bắt đầu để thực hiện sửa chữa.
-22:15  Điều kiện lỗi biến mất, monitor chuyển về OK.
-22:45  Downtime kết thúc.
+If the window ends while the monitor is still failing:
+  The on-call team must receive a signal to continue handling.
+
+If work finishes early and downtime is canceled:
+  Whoever ends it must verify status and hand off directly.
 ```
 
-Ở đây, người trực cần hiểu recovery 22:15 là kết quả đánh giá monitor. Họ vẫn cần kiểm tra điều kiện hoàn tất đợt thay đổi, chẳng hạn truy vấn nghiệp vụ và traffic đã trở lại.
+Do not use "canceled mute" as proof that a notification was sent.
 
-### 5.3. Sau khi bỏ mute, các thông báo trong tương lai vẫn cần được xét
+### 5.2. Recovery can occur while downtime is active
 
-Hết hoặc hủy downtime cho phép recovery và renotify theo cấu hình tiếp tục được gửi. Ép trạng thái về resolved không sửa dữ liệu nguồn; nhóm có thể quay lại trạng thái lỗi. [Prevent alerts from Monitors that were in downtime](https://docs.datadoghq.com/monitors/guide/prevent-alerts-from-monitors-that-were-in-downtime/).
+For an alert that started before downtime, the first recovery during downtime is still sent by default. The `mute_first_recovery_notification` option can suppress that notification. [Datadog Downtimes](https://docs.datadoghq.com/monitors/downtimes/).
 
-Vì vậy, quy trình kết thúc nên kiểm tra dữ liệu thay vì tìm cách làm monitor trông xanh:
+This matters when external systems rely on recovery to close open items. Teams should check the closure mechanism of their integrations before choosing to mute recovery.
 
-- Metric đã có điểm mới sau thay đổi chưa?
-- Số lượng yêu cầu đã trở lại mức có ý nghĩa chưa?
-- Logs còn lỗi kết nối hoặc timeout không?
-- Trace của giao dịch kiểm thử có đi qua đúng dependency không?
-- Nếu group từng thiếu dữ liệu, nguyên nhân thiếu dữ liệu đã được xử lý chưa?
+Self-constructed example:
 
-Nếu dữ liệu vẫn thể hiện lỗi, tạo quyết định tiếp tục điều tra hoặc rollback. Một monitor còn ALERT sau bảo trì là thông tin cần xử lý, không phải trở ngại cần che đi.
+```text
+21:50  Monitor fires ALERT, on-call responder receives notification.
+22:00  Downtime begins to perform repair.
+22:15  Error condition disappears, monitor transitions to OK.
+22:45  Downtime ends.
+```
 
-### 5.4. Lập bảng kỳ vọng trước khi bảo trì
+Here, the responder must understand the 22:15 recovery is a monitor evaluation result. They still need to verify completion criteria for the change, such as business queries and traffic returning.
 
-Bảng sau là kịch bản kiểm tra cho ví dụ; kết quả gửi cuối cùng còn tùy lựa chọn downtime và cấu hình monitor:
+### 5.3. After unmuting, future notifications still need consideration
 
-| Tình huống | Điều cần quan sát | Quyết định của người thực hiện |
+Expiration or cancellation of downtime allows configured recovery and renotify messages to resume. Forcing status to resolved does not fix source data; groups can return to failing states. [Prevent alerts from Monitors that were in downtime](https://docs.datadoghq.com/monitors/guide/prevent-alerts-from-monitors-that-were-in-downtime/).
+
+Thus, closing procedures should verify data instead of trying to make monitors look green:
+
+- Do metrics have fresh post-change data points?
+- Have request counts returned to meaningful levels?
+- Do logs still show connection errors or timeouts?
+- Does a test transaction trace pass through the right dependencies?
+- If a group previously lost data, has the cause of missing data been resolved?
+
+If data still shows errors, make a decision to continue investigating or roll back. A monitor remaining ALERT after maintenance is actionable information, not an obstacle to hide.
+
+### 5.4. Build an expectation table before maintenance
+
+The following table is a test script for the example; final delivery outcomes also depend on downtime options and monitor settings:
+
+| Scenario | What to observe | Executor decision |
 | --- | --- | --- |
-| OK trước cửa sổ, lỗi xuất hiện trong cửa sổ | Trạng thái thay đổi nhưng thông báo trong phạm vi được mute | Theo dõi tác động so với kế hoạch |
-| Lỗi tồn tại đến hết hạn | Hành vi thông báo khi hết hạn | Chuyển tiếp trách nhiệm xử lý |
-| Lỗi đã tồn tại trước cửa sổ rồi phục hồi | Recovery đầu tiên và cấu hình mute recovery | Kiểm tra tích hợp đóng việc |
-| Kết thúc sớm bằng hủy thủ công | Trạng thái hiện tại và lựa chọn thông báo khi hủy | Bàn giao trực tiếp nếu cần |
-| Một group ngoài phạm vi lỗi | Khả năng thông báo của group đối chứng | Xử lý như sự cố ngoài dự kiến |
+| OK before window, error occurs inside window | State changes yet scoped notifications are muted | Track impact vs. plan |
+| Error persists past expiration | Expiration notification behavior | Hand over handling responsibility |
+| Error existed before window then recovers | First recovery and recovery mute setting | Check closure integration |
+| Ended early via manual cancel | Current state and cancel notification option | Direct handoff if needed |
+| An out-of-scope group fails | Notification capability of control group | Treat as unexpected incident |
 
-Bảng kỳ vọng giúp phân biệt “không nhận được tin vì đúng kế hoạch” với “không nhận được tin vì cấu hình sai”.
+An expectation table helps distinguish "received no message as planned" from "received no message due to misconfiguration."
 
-## 6. Tạo downtime qua giao diện theo hồ sơ đã chuẩn bị
+## 6. Create Downtime via UI from Prepared Records
 
-### 6.1. Chuẩn bị danh sách đích trước khi mở form
+### 6.1. Prepare target lists before opening the form
 
-Với tình huống Checkout, cần có:
+For the Checkout scenario, prepare:
 
 ```text
-Phải mute:
+Must mute:
   M1 / checkout-api / ap-southeast-1
   M2 / checkout-api / ap-southeast-1
 
-Phải giữ thông báo:
+Must keep notifying:
   M1 / checkout-api / eu-west-1
   M3 / payment-api / ap-southeast-1
-  M4 / kiểm tra luồng mua hàng tổng thể
+  M4 / end-to-end purchase flow check
 
-Thời gian:
+Timeframe:
   22:00–22:45 Asia/Ho_Chi_Minh
 
-Owner và bằng chứng:
+Owner and evidence:
   CHG-DEMO-042
-  dashboard Checkout
-  logs và traces của giao dịch kiểm thử
+  Checkout dashboard
+  logs and traces of test transaction
 ```
 
-Danh sách đối chứng quan trọng ngang danh sách cần mute. Nếu mọi thứ đều im lặng, bạn cần bằng chứng cho thấy sự im lặng là đúng phạm vi.
+The control list is just as important as the mute list. If everything goes silent, you need evidence proving the silence matched the right scope.
 
-### 6.2. Điền form và kiểm tra preview
+### 6.2. Fill out the form and inspect the preview
 
-Luồng thực hành có thể thực hiện như sau:
+A practice workflow can proceed as follows:
 
-1. Mở trang quản lý Downtimes và chọn tạo lịch.
-2. Chọn monitor cụ thể hoặc monitor tags đã chuẩn bị.
-3. Điền group scope tương ứng đợt thay đổi.
-4. Dùng **Preview affected monitors** và đối chiếu danh sách đích.
-5. Chọn lịch, giờ bắt đầu, giờ kết thúc và múi giờ.
-6. Viết thông điệp có owner, lý do, phạm vi và mã thay đổi.
-7. Kiểm tra lựa chọn recovery và thông báo khi kết thúc.
-8. Xem lại tổng thể rồi mới lưu trong môi trường được phép thực hành.
+1. Open the Downtimes management page and choose create schedule.
+2. Select specific monitors or prepared monitor tags.
+3. Enter the group scope matching the change.
+4. Use **Preview affected monitors** and cross-check the target list.
+5. Set schedule, start time, end time, and timezone.
+6. Write a message including owner, reason, scope, and change ID.
+7. Check recovery and end-notification options.
+8. Review overall settings before saving in an authorized practice environment.
 
-Preview có thể giới hạn theo quyền mute. Monitor mới hoặc được chỉnh sửa để khớp scope có thể tham gia downtime đã lên lịch. [Datadog Downtimes](https://docs.datadoghq.com/monitors/downtimes/).
+Previews may be scoped by mute permissions. Monitors created or edited later to match the scope can join an already scheduled downtime. [Datadog Downtimes](https://docs.datadoghq.com/monitors/downtimes/).
 
-Do đó, một lịch tạo trước đợt triển khai nhiều ngày cần được xem lại gần giờ bắt đầu. Đợt triển khai có thể bổ sung monitor hoặc thay tag khiến tập đối tượng khác lúc lập lịch.
+Consequently, a schedule created days ahead of deployment needs re-checking near start time. The deployment might add monitors or alter tags, changing the matching target set from when it was scheduled.
 
-Khi chỉ có một monitor bị ảnh hưởng, chọn monitor đó thường dễ kiểm tra. Khi có nhiều monitor theo một quy ước tag ổn định, chọn bằng monitor tags giúp quản lý cả tập. Đây là lựa chọn thiết kế theo tình huống, không có yêu cầu mọi downtime đều phải dùng cùng một kiểu selector.
+When only one monitor is affected, selecting that monitor directly is usually easiest to verify. When many monitors follow a stable tag convention, selecting by monitor tags helps manage the set. This is a situational design choice; there is no rule that every downtime must use the same selector type.
 
-### 6.3. Viết thông điệp đủ để bàn giao
+### 6.3. Write messages sufficient for handoff
 
 ```markdown
-Bảo trì Checkout database — CHG-DEMO-042
+Checkout database maintenance — CHG-DEMO-042
 
-Phạm vi: checkout-api / prod / ap-southeast-1.
-Cửa sổ: 22:00–22:45 Asia/Ho_Chi_Minh.
-Tác động dự kiến: tăng latency và lỗi kết nối trong lúc chuyển đổi.
-Owner: kỹ sư trực của nhóm Checkout.
-Mốc quyết định rollback: 22:25.
-Kiểm tra hoàn tất: API nghiệp vụ thành công, traffic trở lại,
-không còn lỗi kết nối mới và monitor được đánh giá trên dữ liệu mới.
-Tra cứu: đường dẫn change, dashboard và runbook của môi trường thực hành.
+Scope: checkout-api / prod / ap-southeast-1.
+Window: 22:00–22:45 Asia/Ho_Chi_Minh.
+Expected impact: elevated latency and connection errors during cutover.
+Owner: Checkout team on-call engineer.
+Rollback checkpoint: 22:25.
+Completion checks: business API succeeds, traffic returns,
+no new connection errors, and monitors evaluate on fresh data.
+References: change ticket, dashboard, and runbook links for practice environment.
 ```
 
-Thông điệp cho downtime nên giải thích việc tạm ngưng cảnh báo. Runbook xử lý lỗi chi tiết có thể được dẫn qua liên kết phù hợp.
+A downtime message should explain the alert pause. Detailed error-handling runbooks can be linked appropriately.
 
-Datadog có thông báo vòng đời downtime cho các đích đã cấu hình. [Datadog Downtimes](https://docs.datadoghq.com/monitors/downtimes/). Vì vậy, một thao tác tạo thử có thể tạo thông báo thật; trong bài thực hành, dùng đích thử nghiệm phù hợp và chỉ gửi khi người tham gia biết mục đích.
+Datadog supports downtime lifecycle notifications to configured destinations. [Datadog Downtimes](https://docs.datadoghq.com/monitors/downtimes/). Therefore, a test creation can generate real notifications; in exercises, use appropriate test destinations and send only when participants know the intent.
 
-### 6.4. Không suy rộng từ một nút mute
+### 6.4. Do not generalize from a single mute button
 
-Sau khi thao tác ở trang monitor, hãy kiểm tra lại các downtime liên quan thay vì chỉ nhìn biểu tượng. Một thao tác unmute tại monitor không xóa các lịch downtime đã tồn tại. [Datadog Downtimes](https://docs.datadoghq.com/monitors/downtimes/).
+After acting on a monitor page, check related downtimes instead of looking only at an icon. Clicking unmute on a monitor does not delete existing downtime schedules. [Datadog Downtimes](https://docs.datadoghq.com/monitors/downtimes/).
 
-Ví dụ, bạn có thể đã tắt một mute ngắn do chính mình tạo, trong khi lịch bảo trì hằng tuần vẫn đang tác động. Khi cần kết thúc tác động cụ thể, xác định đúng downtime và lịch của nó.
+For instance, you may have ended a short manual mute you created, while a weekly maintenance schedule remains active. When needing to end a specific suppression, identify the exact downtime and its schedule.
 
-## 7. Đọc cấu hình API mà không bỏ sót phạm vi
+## 7. Read API Configurations Without Missing Scope
 
-### 7.1. Payload một lần cho một monitor
+### 7.1. One-time payload for one monitor
 
-Payload dưới đây minh họa một cửa sổ tương lai từ 22:00 đến 22:45 giờ Việt Nam. `123456789` là ID giả định, không được dùng làm ID thật.
+The payload below illustrates a future window from 22:00 to 22:45 Vietnam time. `123456789` is a hypothetical ID, not to be used as a real ID.
 
 ```json
 {
@@ -418,7 +418,7 @@ Payload dưới đây minh họa một cửa sổ tương lai từ 22:00 đến 
         "start": "2027-01-17T15:00:00Z",
         "end": "2027-01-17T15:45:00Z"
       },
-      "message": "CHG-DEMO-042: nang cap Checkout DB; owner nhom Checkout; kiem tra phuc hoi truoc khi ket thuc.",
+      "message": "CHG-DEMO-042: upgrade Checkout DB; owner Checkout team; verify recovery before ending.",
       "mute_first_recovery_notification": false,
       "notify_end_types": [
         "expired"
@@ -433,24 +433,24 @@ Payload dưới đây minh họa một cửa sổ tương lai từ 22:00 đến 
 }
 ```
 
-Ở đây, thông báo khi kết thúc được khai báo chủ động. Đừng đọc `notify_end_states` như ngưỡng đánh giá monitor: nó chọn trạng thái liên quan đến hành vi cuối downtime.
+Here, end notifications are explicitly declared. Do not read `notify_end_states` as monitor evaluation thresholds: it selects which states trigger end-of-downtime notification behavior.
 
-Những phần quan trọng để người đọc đối chiếu là:
+Key parts for readers to cross-check:
 
-| Phần | Câu hỏi khi đọc payload |
+| Part | Question when reading payload |
 | --- | --- |
-| `monitor_identifier` | Monitor nào thuộc đợt thay đổi? |
-| `scope` | Group nào của monitor cần mute? |
-| `schedule` | Có bắt đầu và kết thúc rõ ràng chưa? |
-| `display_timezone` | Người vận hành thấy lịch theo múi giờ nào? |
-| `message` | Có tìm được owner và hồ sơ thay đổi không? |
-| `notify_end_types`, `notify_end_states` | Kỳ vọng thông báo khi hết cửa sổ là gì? |
+| `monitor_identifier` | Which monitor belongs to the change? |
+| `scope` | Which monitor groups should be muted? |
+| `schedule` | Are start and end clearly defined? |
+| `display_timezone` | In which timezone do operators see the schedule? |
+| `message` | Can the owner and change record be located? |
+| `notify_end_types`, `notify_end_states` | What notifications are expected when the window ends? |
 
-Schema và các trường lựa chọn nằm trong tài liệu [Schedule a downtime](https://docs.datadoghq.com/api/latest/downtimes/schedule-a-downtime.md). Bài này chỉ đưa payload để học cách đọc và thiết kế; không thực hiện yêu cầu tạo downtime.
+Schemas and optional fields live in [Schedule a downtime](https://docs.datadoghq.com/api/latest/downtimes/schedule-a-downtime.md). This lesson shows the payload only to learn reading and design; it does not execute requests to create downtimes.
 
-### 7.2. Khi chọn tập monitor bằng tags
+### 7.2. When selecting a monitor set by tags
 
-Thay phần nhận diện monitor bằng:
+Replace the monitor identifier with:
 
 ```json
 {
@@ -461,15 +461,15 @@ Thay phần nhận diện monitor bằng:
 }
 ```
 
-Hãy so sánh phần này với bảng M1–M4 trước đó. Câu hỏi cần trả lời không phải “JSON có hợp lệ không?” mà là “những monitor nào đang có đồng thời hai tag này?”.
+Compare this with the M1–M4 table earlier. The question to answer is not "is the JSON valid?" but "which monitors currently hold both of these tags?"
 
-Một automation triển khai cũng cần có cùng hồ sơ và tiêu chí kiểm tra như thao tác tay. Tạo downtime thành công về mặt API chưa chứng minh tập monitor đúng với đợt bảo trì.
+Automated deployment also needs the same records and verification criteria as manual actions. API success creating a downtime does not prove the monitor set matches the maintenance.
 
-### 7.3. Tra cứu downtime theo ID để đối chiếu
+### 7.3. Look up downtime by ID to reconcile
 
-API v2 có các thao tác liệt kê, đọc, cập nhật, hủy downtime và xem downtime đang khớp một monitor. [Downtimes API](https://docs.datadoghq.com/api/latest/downtimes/).
+API v2 provides operations to list, read, update, cancel downtimes, and view downtimes matching a monitor. [Downtimes API](https://docs.datadoghq.com/api/latest/downtimes/).
 
-Ví dụ tra cứu chỉ đọc, với host và ID cần được thay theo tài khoản thực hành:
+Read-only lookup example, with host and ID to be replaced per practice account:
 
 ```bash
 curl --request GET \
@@ -478,296 +478,296 @@ curl --request GET \
   --header "DD-APPLICATION-KEY: $DD_APP_KEY"
 ```
 
-Đọc kết quả để đối chiếu selector, scope, lịch và nội dung. Khi có automation, lưu ID downtime vào hồ sơ của đợt thay đổi để thao tác kết thúc nhắm đúng đối tượng.
+Read the response to verify selector, scope, schedule, and message. When using automation, save the downtime ID into the change record so ending operations target the exact object.
 
-Dùng hostname API đúng Datadog site. Đừng thay hostname ứng dụng vào URL rồi mặc định đó cũng là hostname API.
+Use the API hostname matching your Datadog site. Do not paste the web app hostname into the URL assuming it is also the API hostname.
 
-Không cần tạo thêm downtime để kiểm tra một downtime đã có. Bắt đầu bằng thông tin đang tồn tại, người tạo và lịch của nó.
+There is no need to create another downtime to inspect an existing one. Start with existing details, creator, and schedule.
 
-## 8. Xử lý phạm vi chồng lấn và quyền tác động
+## 8. Handle Overlapping Scopes and Permissions
 
-### 8.1. Một group có thể liên quan đến nhiều lịch
+### 8.1. One group can be affected by multiple schedules
 
-Giả sử có hai kế hoạch:
+Suppose two plans exist:
 
 ```text
 D1:
-  công việc nâng cấp database Checkout
+  Checkout database upgrade work
   22:00–22:45
   checkout-api / ap-southeast-1
 
 D2:
-  công việc bảo trì network của cùng region
+  Network maintenance work in the same region
   22:30–23:00
-  một tập monitor network và ứng dụng có liên quan
+  a set of related network and application monitors
 ```
 
-Tại 22:45, người phụ trách database kết thúc D1. Nếu D2 cũng tác động group đang xem, cần xem D2 trước khi kết luận group đã có thể gửi thông báo bình thường.
+At 22:45, the database owner ends D1. If D2 also affects the group being checked, inspect D2 before concluding the group can notify normally again.
 
-Trong bàn giao, ghi tên và ID từng downtime thay vì chỉ ghi “đã unmute”. Việc theo dõi từng lịch giúp hai nhóm không kết thúc nhầm phần bảo trì của nhau.
+In handoffs, record each downtime's name and ID rather than just writing "unmuted." Tracking individual schedules prevents teams from accidentally ending each other's maintenance.
 
-Đối với recovery đầu tiên, tùy chọn tắt recovery được cộng dồn: nếu một downtime chồng lấn bật tùy chọn đó, recovery đầu tiên bị mute. [Datadog Downtimes](https://docs.datadoghq.com/monitors/downtimes/).
+For the first recovery, the recovery-suppression option stacks: if any overlapping downtime enables that option, the first recovery is muted. [Datadog Downtimes](https://docs.datadoghq.com/monitors/downtimes/).
 
-Đây là lý do lựa chọn recovery nên được ghi vào hồ sơ khi nhiều nhóm cùng thao tác.
+That is why recovery choices should be documented when multiple teams operate concurrently.
 
-### 8.2. Phân biệt scope khớp và tài khoản được phép mute
+### 8.2. Distinguish matching scope from accounts permitted to mute
 
-Với downtime access controls đang ở Preview, tác động phụ thuộc quyền của người tạo; preview cũng phản ánh quyền đó. [Datadog Downtimes](https://docs.datadoghq.com/monitors/downtimes/).
+With downtime access controls in Preview, effects depend on the creator's permissions; previews reflect those permissions too. [Datadog Downtimes](https://docs.datadoghq.com/monitors/downtimes/).
 
-Trong ví dụ, nhóm Checkout có thể hiểu đúng scope nhưng không có quyền mute monitor Network do nhóm khác sở hữu. Lúc ấy, mở rộng biểu thức scope sẽ không giải quyết được phần quyền.
+In the example, Checkout may get the scope right yet lack permission to mute Network monitors owned by another team. In that case, broadening the scope expression will not fix permissions.
 
-Một cách bàn giao rõ ràng là:
+A clear handoff looks like:
 
 ```text
-Checkout chịu trách nhiệm:
-  xác nhận M1 và M2, group Checkout, lịch D1.
+Checkout responsible for:
+  confirming M1 and M2, Checkout groups, schedule D1.
 
-Network chịu trách nhiệm:
-  xác nhận các monitor Network, lịch D2.
+Network responsible for:
+  confirming Network monitors, schedule D2.
 
-Người điều phối thay đổi:
-  đối chiếu thời gian, tín hiệu bảo vệ còn hoạt động,
-  và kết quả kiểm tra cuối cửa sổ.
+Change coordinator:
+  reconciling timing, active guardrail signals,
+  and end-of-window verification results.
 ```
 
-Nếu preview không có monitor mong muốn, kiểm tra quyền cùng với tag và cách phân nhóm. Đừng giả định preview rỗng luôn có nghĩa không có monitor nào liên quan.
+If preview omits expected monitors, check permissions alongside tags and grouping. Do not assume an empty preview always means no monitors are involved.
 
-## 9. Giữ tín hiệu quan sát trong lúc thông báo bị mute
+## 9. Keep Observability Signals While Notifications Are Muted
 
-### 9.1. Dùng metrics, logs và traces để theo dõi tác động
+### 9.1. Use metrics, logs, and traces to track impact
 
-Đối với Checkout, có thể chuẩn bị một dashboard có:
+For Checkout, you can prepare a dashboard showing:
 
-- Lượng request để biết hệ thống đã nhận traffic trở lại chưa.
-- Tỷ lệ lỗi và latency theo region để tách nơi bảo trì khỏi nơi đối chứng.
-- Số kết nối hoặc tình trạng tài nguyên database phù hợp hệ thống.
-- Logs lỗi kết nối, timeout và retry của dịch vụ.
-- Trace của giao dịch kiểm thử để xác định dependency còn chậm.
+- Request volume to see if traffic has returned.
+- Error rate and latency by region to separate maintenance targets from control groups.
+- Connection counts or database resource state relevant to the system.
+- Logs of connection errors, timeouts, and service retries.
+- Traces of test transactions to spot dependencies still running slow.
 
-Những tín hiệu này phục vụ quyết định tiếp tục, rollback hoặc kết thúc. Việc chọn ngưỡng và thời lượng cần dựa trên đặc điểm dịch vụ; bảng mẫu không thay thế tiêu chí vận hành đã thống nhất.
+These signals inform continue, rollback, or completion decisions. Thresholds and durations must suit the specific service; sample panels do not replace agreed operational criteria.
 
-Một giao dịch kiểm thử thành công là bằng chứng hữu ích nhưng có giới hạn. Nó chưa chứng minh toàn bộ traffic, mọi phương thức thanh toán và mọi nhóm người dùng đã ổn định.
+One successful test transaction is helpful yet limited evidence. It does not prove all traffic, all payment methods, and all user segments are stable.
 
-### 9.2. Mute Synthetic monitor và pause test có tác dụng khác nhau
+### 9.2. Muting a Synthetic monitor differs from pausing the test
 
-Mute Synthetic monitor chỉ tạm ngưng thông báo; test vẫn chạy. Pause test dừng thực thi, làm thay đổi dữ liệu quan sát được. [Understanding Synthetic Monitor Alerting](https://docs.datadoghq.com/synthetics/guide/how-synthetics-monitors-trigger-alerts/).
+Muting a Synthetic monitor only pauses notifications; the test continues running. Pausing a test stops execution, altering observed data. [Understanding Synthetic Monitor Alerting](https://docs.datadoghq.com/synthetics/guide/how-synthetics-monitors-trigger-alerts/).
 
-Trong tình huống Checkout, nhóm có thể muốn tiếp tục chạy bài kiểm tra luồng mua hàng để quan sát quá trình phục hồi. Khi đó, quyết định về thông báo phải được tách khỏi quyết định có tiếp tục thực thi test hay không.
+In the Checkout scenario, the team may want the purchase flow check to keep running to observe recovery progress. Thus, decisions about notifications must be separated from decisions on whether to continue executing tests.
 
-Nếu một test bị pause để tránh tác động lên hệ thống đang nâng cấp, hồ sơ cần ghi người bật lại và bằng chứng lần chạy đầu sau khi bật. Một khoảng trống kết quả không thể được đọc như tất cả giao dịch đều thành công.
+If a test is paused to avoid impacting an upgrading system, the record must note who will re-enable it and evidence from the first run afterward. A gap in results cannot be read as all transactions succeeding.
 
-### 9.3. Downtime và SLO correction là hai quyết định cần kiểm tra riêng
+### 9.3. Downtime and SLO corrections are two separate decisions to verify
 
-SLO status correction điều chỉnh cách tính SLO trong cửa sổ đã chọn. Datadog có thể gợi ý tạo correction từ downtime theo monitor tags; người cấu hình vẫn cần xem phạm vi và áp dụng. [Service Level Objectives](https://docs.datadoghq.com/service_level_objectives/#slo-status-corrections).
+SLO status corrections adjust how SLOs are calculated during a chosen window. Datadog can suggest creating corrections from downtimes based on monitor tags; configurators still must review scope and apply them. [Service Level Objectives](https://docs.datadoghq.com/service_level_objectives/#slo-status-corrections).
 
-Vì vậy, đừng coi việc đã mute cảnh báo là bằng chứng rằng khoảng bảo trì đã được loại khỏi báo cáo SLO.
+Therefore, do not treat muting alerts as proof the maintenance interval was excluded from SLO reports.
 
-Trong hồ sơ Checkout, có thể ghi:
+In the Checkout record, you can document:
 
 ```text
-Thông báo:
-  tạm mute nhóm kỹ thuật đã dự kiến.
+Notifications:
+  temporarily muted expected technical group.
 
-Đo lường tác động:
-  vẫn giữ dữ liệu lỗi, latency và giao dịch trong khoảng thay đổi.
+Impact measurement:
+  retained error, latency, and transaction data during change window.
 
 SLO:
-  xử lý theo chính sách đã thống nhất với bên sử dụng dịch vụ;
-  nếu có correction, ghi riêng phạm vi và lý do.
+  handled per policy agreed with service consumers;
+  if corrected, document scope and rationale separately.
 ```
 
-Điều này giúp nhóm sau đợt thay đổi trả lời được cả hai câu hỏi: đã tạm ngưng thông báo nào và khách hàng đã trải qua chất lượng dịch vụ ra sao.
+This lets the team answer both questions after the change: which notifications were paused and what service quality customers experienced.
 
-### 9.4. Không dùng mute làm biện pháp kiểm soát chi phí thu thập
+### 9.4. Do not use muting as a collection cost-control measure
 
-Một cửa sổ im lặng không phải bằng chứng dữ liệu metrics, logs hoặc traces đã ngừng được gửi. Nếu mục tiêu là giảm chi phí, cần phân tích riêng khối lượng telemetry và cấu hình thu thập.
+A silent window is not proof metrics, logs, or traces stopped being sent. If the goal is reducing cost, analyze telemetry volume and collection settings separately.
 
-Trong bảo trì, dữ liệu thường là bằng chứng quan trọng để điều tra lỗi phát sinh. Quyết định giảm dữ liệu phải cân nhắc khả năng xác minh phục hồi, thay vì chỉ dựa vào số thông báo đã giảm.
+During maintenance, data is often vital evidence for investigating emerging failures. Decisions to cut data must weigh recovery verification needs, rather than looking solely at reduced notification counts.
 
-## 10. Bài thực hành: thiết kế một cửa sổ bảo trì có đối chứng
+## 10. Practice Exercise: Design a Controlled Maintenance Window
 
-Bài thực hành dưới đây có thể thực hiện trên giấy hoặc trong một tổ chức thử nghiệm. Không cần gây lỗi trên production.
+The exercise below can be done on paper or in a test organization. There is no need to cause production errors.
 
-### 10.1. Chuẩn bị tình huống
+### 10.1. Prepare the scenario
 
-Dùng mô hình M1–M4 và hồ sơ CHG-DEMO-042. Ghi rõ:
+Use the M1–M4 model and record CHG-DEMO-042. State clearly:
 
 ```text
-Đối tượng thay đổi:
+Change target:
   checkout-api / prod / ap-southeast-1
 
-Hiện tượng được dự kiến:
-  latency tăng và lỗi kết nối trong giai đoạn chuyển đổi
+Expected phenomena:
+  elevated latency and connection errors during cutover
 
-Hiện tượng phải tiếp tục được phát hiện:
-  lỗi Payment
-  lỗi Checkout tại region khác
-  lỗi luồng mua hàng vượt phạm vi đã dự kiến
+Phenomena that must keep being detected:
+  Payment errors
+  Checkout errors in other regions
+  Purchase flow errors exceeding expected scope
 
-Thời gian:
+Timeframe:
   22:00–22:45 Asia/Ho_Chi_Minh
 ```
 
-Lập bảng nhóm cần mute và nhóm đối chứng. Nếu bạn chưa biết monitor có những group nào, ghi đó là thông tin còn thiếu; chưa chuyển sang kết luận scope đã đúng.
+Build a table of groups to mute and control groups. If you do not yet know which groups a monitor has, record that as missing information; do not jump to concluding the scope is right.
 
-### 10.2. Thiết kế hai cấu hình để so sánh
+### 10.2. Design two configurations to compare
 
-**Phương án A**:
+**Option A**:
 
 ```text
-Chọn M1 và M2 theo monitor cụ thể.
+Select M1 and M2 as specific monitors.
 Group scope: service:checkout-api AND region:ap-southeast-1
 ```
 
-**Phương án B**:
+**Option B**:
 
 ```text
-Chọn monitor tags:
+Select monitor tags:
   team:checkout
   maintenance:db-upgrade
 Group scope: service:checkout-api AND region:ap-southeast-1
 ```
 
-Câu hỏi thảo luận:
+Discussion questions:
 
-- Phương án nào dễ kiểm tra cho một thay đổi nhỏ chỉ có hai monitor?
-- Nếu thêm monitor M5 sau khi lên lịch, ai kiểm tra nó có nên thuộc cửa sổ?
-- Nếu M2 mất tag `maintenance:db-upgrade`, phương án nào có thể thay đổi tập đích?
-- Nếu người tạo không có quyền với M2, bằng chứng nào giúp phát hiện phần còn thiếu?
+- Which option is easier to verify for a small change involving just two monitors?
+- If monitor M5 is added after scheduling, who checks whether it belongs in the window?
+- If M2 loses the `maintenance:db-upgrade` tag, which option changes its target set?
+- If the creator lacks permissions on M2, what evidence reveals the missing piece?
 
-Không cần chọn một phương án đúng cho mọi trường hợp. Cần chỉ ra điều kiện khiến phương án được chọn phù hợp với đợt thay đổi này.
+There is no need to pick one universally right option for every case. Point out the conditions making the chosen option fit this specific change.
 
-### 10.3. Dự kiến ba diễn biến theo thời gian
+### 10.3. Anticipate three progressions over time
 
-| Diễn biến giả định | Câu trả lời cần có |
+| Hypothetical progression | Questions to answer |
 | --- | --- |
-| Checkout phục hồi lúc 22:20, mọi kiểm tra tốt | Có kết thúc sớm không, ai bàn giao và kiểm tra downtime khác? |
-| Đến 22:40 vẫn lỗi kết nối | Gia hạn có lý do hay rollback; ai quyết định trước 22:45? |
-| 22:10 Payment ở region khác lỗi | Cảnh báo đối chứng có còn hoạt động và ai xử lý? |
+| Checkout recovers at 22:20, all checks pass | End early or not; who hands off and checks other downtimes? |
+| At 22:40 connection errors persist | Extend with rationale or roll back; who decides before 22:45? |
+| At 22:10 Payment fails in another region | Are control alerts still active and who handles it? |
 
-Với mỗi diễn biến, viết một dòng về dữ liệu cần xem và một dòng về người chịu trách nhiệm. Mục tiêu là làm rõ hành động sau tín hiệu, không chỉ ghi trạng thái monitor.
+For each progression, write one line on the data to inspect and one line on the accountable person. The goal is clarifying actions after signals, not merely noting monitor state.
 
-### 10.4. Kiểm tra khôi phục khả năng thông báo
+### 10.4. Verify restoration of notification capability
 
-Sau một lần thực hành được phép trong môi trường thử nghiệm:
+After an authorized exercise in a test environment:
 
-1. Xem downtime nào còn tác động monitor hoặc group.
-2. Xem dữ liệu mới và trạng thái hiện tại của các monitor liên quan.
-3. Đối chiếu lựa chọn thông báo khi kết thúc với diễn biến thực tế.
-4. Kiểm tra một tình huống cảnh báo thử có kiểm soát nếu kế hoạch yêu cầu.
-5. Ghi kết quả và đóng hồ sơ khi đủ bằng chứng.
+1. Check which downtimes still affect the monitors or groups.
+2. Check fresh data and current state of relevant monitors.
+3. Compare end-notification options with actual progression.
+4. Test a controlled sample alert scenario if required by the plan.
+5. Record results and close the record once evidence is sufficient.
 
-Nếu gửi test notification, hãy coi đó là kiểm tra đích nhận. Nó không tự chứng minh scope downtime và điều kiện đánh giá đã hoạt động đúng trong diễn biến bảo trì.
+If sending a test notification, treat it as a destination check. It does not prove downtime scope and evaluation conditions worked accurately during the maintenance sequence.
 
-## 11. Điều tra khi hành vi mute khác kỳ vọng
+## 11. Troubleshooting When Mute Behavior Differs from Expectations
 
-### 11.1. Vẫn nhận cảnh báo trong cửa sổ
+### 11.1. Still receiving alerts during the window
 
-Bắt đầu từ thông báo cụ thể: monitor nào, group nào, thời điểm nào và trạng thái gì?
+Start from the concrete notification: which monitor, which group, what time, and what state?
 
-| Điểm cần đối chiếu | Giả thuyết cần kiểm tra |
+| Point to reconcile | Hypothesis to test |
 | --- | --- |
-| Monitor ID | Một monitor tương tự chưa thuộc selector |
-| Monitor tags | Thiếu một tag trong tổ hợp chọn |
-| Group thực tế | `region` hoặc `service` không giống hồ sơ |
-| Lịch và múi giờ | Thông báo nằm ngoài cửa sổ đang hiệu lực |
-| Quyền tác động | Monitor khớp scope nhưng người tạo không được mute |
-| Loại thông báo | Recovery hoặc thông báo vòng đời được hiểu nhầm là alert mới |
+| Monitor ID | A similar monitor was not included in the selector |
+| Monitor tags | A tag is missing from the selected combination |
+| Actual group | `region` or `service` differs from the record |
+| Schedule and timezone | Notification fell outside the active window |
+| Permissions | Monitor matched scope yet creator lacked permission to mute |
+| Notification type | Recovery or lifecycle message mistaken for a new alert |
 
-Không mở rộng scope ngay sau thông báo đầu tiên. Trước hết xác định nó có thuộc tập đã dự kiến mute hay không. Có thể đó chính là tín hiệu bảo vệ mà kế hoạch muốn giữ.
+Do not broaden scope immediately after the first notification. First determine whether it belonged to the intended mute set. It might be the very guardrail signal the plan wanted to preserve.
 
-### 11.2. Không nhận cảnh báo sau bảo trì
+### 11.2. No alerts after maintenance
 
-Chia điều tra thành các lớp:
-
-```text
-1. Có dữ liệu mới để đánh giá không?
-2. Điều kiện monitor có thật sự đạt ngưỡng không?
-3. Group đang xem có đúng với thông báo mong đợi không?
-4. Có downtime khác còn tác động không?
-5. Cấu hình thông báo và đích nhận có phù hợp không?
-6. Hành vi kết thúc đang xét là hết hạn hay hủy thủ công?
-```
-
-Ví dụ, nếu ứng dụng chưa nhận traffic trở lại, tỷ lệ lỗi thấp có thể đi kèm rất ít request. Nếu downtime đã hết nhưng một lịch lặp khác đang bắt đầu, việc chỉ xem lịch vừa kết thúc sẽ thiếu thông tin.
-
-### 11.3. Preview khác với danh sách trong hồ sơ
-
-Một chênh lệch hữu ích cần được ghi cụ thể:
+Break the investigation into layers:
 
 ```text
-Kỳ vọng: M1 và M2.
-Preview: chỉ M1.
-Chưa kết luận phạm vi hoàn chỉnh.
-Cần kiểm tra: tags của M2, group của M2, quyền với M2.
+1. Is fresh data arriving for evaluation?
+2. Did the monitor condition actually cross the threshold?
+3. Does the group inspected match the expected notification?
+4. Is another downtime still taking effect?
+5. Are notification settings and destinations appropriate?
+6. Is the end behavior examined expiration or manual cancellation?
 ```
 
-Nếu preview có thêm M4, xem M4 có vô tình được gắn monitor tag của nhóm bảo trì hay không. Sau khi tìm nguyên nhân, chọn cách sửa phù hợp với ý nghĩa lâu dài của tag; đừng gắn hoặc gỡ tag tùy tiện mà không hiểu những cấu hình khác đang dùng nó.
+For example, if the app has not started receiving traffic again, a low error rate may accompany very few requests. If one downtime ended yet a recurring schedule just began, looking solely at the ended schedule misses context.
 
-### 11.4. Công việc hoàn tất nhưng monitor chưa OK
+### 11.3. Preview differs from the record list
 
-Đối chiếu thời điểm có dữ liệu mới, cửa sổ đánh giá và biểu hiện thực tế. Một thay đổi vừa hoàn tất có thể chưa được phản ánh đủ trong dữ liệu mà monitor đang dùng.
-
-Người kết thúc bảo trì nên ghi mức chắc chắn của bằng chứng:
+A useful discrepancy should be recorded concretely:
 
 ```text
-22:34: ứng dụng đã lên, request kiểm thử thành công.
-22:36: traffic thực đã quay lại.
-22:40: lỗi kết nối mới không còn xuất hiện trong phạm vi đang kiểm tra.
-22:43: các monitor liên quan được xem lại trên dữ liệu mới.
+Expected: M1 and M2.
+Preview: M1 only.
+Scope not yet concluded complete.
+Need to check: M2 tags, M2 groups, permissions on M2.
 ```
 
-Các mốc này là ví dụ cách ghi nhật ký, không phải thời gian chờ bắt buộc cho mọi monitor.
+If preview includes M4 unexpectedly, check whether M4 accidentally received the maintenance group's monitor tag. After finding the cause, fix it consistently with the tag's long-term meaning; do not add or remove tags arbitrarily without knowing what else uses them.
 
-## 12. Quản lý downtime như một phần của vòng đời vận hành
+### 11.4. Work finished yet monitor is not OK
 
-### 12.1. Tránh để ngoại lệ trở thành trạng thái thường trực
+Compare when fresh data arrived, the evaluation window, and actual symptoms. A just-completed change may not yet be fully reflected in the data the monitor uses.
 
-Một downtime dài hạn có thể che giấu monitor không còn phù hợp, một sự cố chưa xử lý hoặc thiếu người sở hữu. Monitor Quality có thể chỉ ra monitor bị mute hoặc mute một phần hơn 60 ngày. [Monitor Quality](https://docs.datadoghq.com/monitors/quality/).
-
-Mốc sản phẩm này không phải mục tiêu chờ đến mới xem lại. Nhóm có thể rà soát sớm hơn theo nhịp triển khai của mình, nhất là các lịch không có thời điểm kết thúc.
-
-Với mỗi lịch lặp, hãy giữ:
-
-- Owner còn đang chịu trách nhiệm.
-- Lý do công việc vẫn lặp.
-- Phạm vi dịch vụ và môi trường còn đúng.
-- Tiêu chí kết thúc hoặc ngày xem lại.
-- Tín hiệu bảo vệ vẫn có người theo dõi trong cửa sổ.
-
-Nếu lý do mute là monitor quá nhiễu, tạo công việc sửa thiết kế cảnh báo và gắn người xử lý. Gia hạn mute nhiều lần mà không có hướng giải quyết sẽ làm giảm giá trị giám sát.
-
-### 12.2. Ghi nhận đủ để điều tra sau này
-
-Một bản ghi kết thúc tốt có thể là:
+Whoever closes maintenance should record evidence certainty:
 
 ```text
-CHG-DEMO-042 — hoàn tất
-
-Cửa sổ thực tế: 22:00–22:43 Asia/Ho_Chi_Minh.
-Đối tượng: checkout-api / prod / ap-southeast-1.
-Downtime: ID của lịch đã dùng.
-Kết thúc: hủy sớm sau kiểm tra, ghi rõ lựa chọn thông báo.
-Bằng chứng: dashboard, logs và trace giao dịch kiểm thử.
-Monitor còn lỗi: không có trong phạm vi đã kiểm tra.
-Group ngoài phạm vi: Payment và Checkout region đối chứng được kiểm tra.
-Lịch khác: đã đối chiếu, ghi riêng lịch còn hiệu lực nếu có.
-Owner bàn giao: kỹ sư trực của nhóm Checkout.
+22:34: application is up, test request succeeded.
+22:36: live traffic returned.
+22:40: no new connection errors appearing in checked scope.
+22:43: relevant monitors reviewed against fresh data.
 ```
 
-Nếu còn điều chưa xác minh, ghi thẳng điều đó cùng người tiếp tục xử lý. “Hết giờ bảo trì” và “mọi kiểm tra đã hoàn tất” là hai mốc có thể khác nhau.
+These timestamps are logging examples, not mandatory wait times for every monitor.
 
-### 12.3. Tiêu chí chấp nhận cho thiết kế downtime
+## 12. Managing Downtime as Part of the Operational Lifecycle
 
-Một thiết kế có thể được đem vào thực hành khi người thực hiện trả lời được những câu hỏi sau:
+### 12.1. Avoid letting exceptions become permanent state
 
-1. Công việc nào tạo ra tác động đã biết?
-2. Monitor nào và group nào phải mute?
-3. Những cảnh báo ngoài phạm vi nào phải tiếp tục hoạt động?
-4. Lịch, múi giờ và thời điểm kết thúc có rõ không?
-5. Recovery và thông báo cuối cửa sổ được dự kiến như thế nào?
-6. Ai theo dõi dữ liệu trong lúc thông báo bị mute?
-7. Nếu công việc kéo dài hoặc có lỗi ngoài dự kiến, ai quyết định?
-8. Bằng chứng nào xác nhận dịch vụ và khả năng cảnh báo đã trở lại?
+A long-running downtime can hide an obsolete monitor, an unresolved incident, or missing ownership. Monitor Quality can flag monitors muted or partially muted for over 60 days. [Monitor Quality](https://docs.datadoghq.com/monitors/quality/).
 
-Những câu trả lời này làm cho downtime trở thành một quyết định vận hành có thể kiểm tra. Metrics, logs, traces và trạng thái monitor tiếp tục cung cấp bằng chứng; phạm vi mute xác định phần thông báo nào được tạm ngưng trong lúc nhóm chủ động thực hiện thay đổi.
+This product threshold is not a target to wait for before reviewing. Teams can review earlier on their deployment cadence, especially schedules with no end date.
+
+For every recurring schedule, maintain:
+
+- An active accountable owner.
+- Why the work still recurs.
+- Whether service and environment scopes remain accurate.
+- Exit criteria or review date.
+- Whether guardrail signals still have watchers during the window.
+
+If the reason for muting is a noisy monitor, create a task to fix the alert design with an assigned owner. Renewing mutes repeatedly without addressing the issue erodes monitoring value.
+
+### 12.2. Record enough for future investigation
+
+A good closing record could look like:
+
+```text
+CHG-DEMO-042 — completed
+
+Actual window: 22:00–22:43 Asia/Ho_Chi_Minh.
+Target: checkout-api / prod / ap-southeast-1.
+Downtime: ID of the schedule used.
+Completion: canceled early after checks, notification option noted.
+Evidence: dashboard, logs, and test transaction trace.
+Monitors still failing: none within checked scope.
+Out-of-scope groups: Payment and control Checkout region checked.
+Other schedules: reconciled, remaining active schedules noted separately if any.
+Handoff owner: Checkout team on-call engineer.
+```
+
+If items remain unverified, state them plainly alongside who continues checking. "Maintenance time ended" and "all checks completed" are two milestones that can differ.
+
+### 12.3. Acceptance criteria for a downtime design
+
+A design is ready for execution when the implementer can answer:
+
+1. Which work causes the known impact?
+2. Which monitors and which groups must be muted?
+3. Which out-of-scope alerts must remain active?
+4. Are schedule, timezone, and end time clear?
+5. How are recovery and end-of-window notifications expected to behave?
+6. Who watches the data while notifications are muted?
+7. If work runs long or unexpected failures appear, who makes the call?
+8. What evidence confirms the service and alerting capability have returned?
+
+These answers make downtime a verifiable operational decision. Metrics, logs, traces, and monitor states continue supplying evidence; mute scope defines which notifications are temporarily paused while the team executes a change.

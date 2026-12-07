@@ -1,97 +1,97 @@
-# Thứ tự bộ lọc và tác động của quyết định chấp nhận sớm
+# Filter Ordering and the Impact of Early Acceptance Decisions
 
-## Mục tiêu
+## Objectives
 
-MeterFilter cho phép kiểm soát meter trước khi chúng được đăng ký vào MeterRegistry. Một filter có thể từ chối meter, chấp nhận meter, giữ nguyên quyết định để filter kế tiếp xem xét, đổi tên hoặc tag, hay điều chỉnh cấu hình phân bố như histogram và percentile.
+MeterFilter lets you control meters before they are registered into a MeterRegistry. A filter can deny a meter, accept a meter, remain neutral so the next filter can examine it, rename or change tags, or adjust distribution configuration such as histograms and percentiles.
 
-Thứ tự đăng ký filter có ảnh hưởng trực tiếp đến kết quả. Đặc biệt, khi accept() trả về ACCEPT, vòng đánh giá chấp nhận kết thúc sớm: những filter accept() phía sau không còn cơ hội từ chối meter đó. Nếu đặt một filter cho phép rộng ở trước filter giới hạn cardinality hoặc filter từ chối, chính sách bảo vệ có thể bị vô hiệu hóa.
+Filter registration order directly affects the outcome. In particular, when accept() returns ACCEPT, the acceptance evaluation loop ends early: subsequent accept() filters no longer have an opportunity to deny that meter. If a broad allow filter is placed before a cardinality-limiting filter or a deny filter, the protective policy can be bypassed.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt ACCEPT, NEUTRAL và DENY.
-- Sắp xếp filter theo nguyên tắc từ chối cụ thể, giới hạn tài nguyên, cho phép có chọn lọc rồi mới áp dụng mặc định.
-- Nhận biết tác động của ACCEPT sớm và tránh đặt nó trước các filter cần được thực thi.
-- Phân biệt giai đoạn quyết định đăng ký với việc biến đổi Meter.Id và cấu hình thống kê.
-- Kiểm thử thứ tự filter bằng SimpleMeterRegistry.
+- Distinguish between ACCEPT, NEUTRAL, and DENY.
+- Order filters following the principle of specific denials, resource limits, selective allowances, and then defaults.
+- Recognize the impact of early ACCEPT and avoid placing it before filters that must execute.
+- Separate the registration decision phase from transforming Meter.Id and configuring statistics.
+- Test filter ordering using SimpleMeterRegistry.
 
-## MeterFilter tham gia vào quá trình đăng ký meter như thế nào?
+## How Does MeterFilter Participate in Meter Registration?
 
-Một MeterFilter có ba trách nhiệm chính:
+A MeterFilter has three main responsibilities:
 
-| Hook | Vai trò | Ví dụ |
+| Hook | Role | Example |
 |---|---|---|
-| accept(Meter.Id) | Quyết định meter có được đăng ký hay không | Từ chối metric debug hoặc chỉ cho phép metric nghiệp vụ |
-| map(Meter.Id) | Biến đổi danh tính meter | Đổi tên, bỏ hoặc chuẩn hóa tag |
-| configure(Meter.Id, DistributionStatisticConfig) | Điều chỉnh thống kê phân bố | Bật histogram hoặc đặt percentile cho một nhóm timer |
+| accept(Meter.Id) | Decide whether the meter is registered | Deny debug metrics or allow only business metrics |
+| map(Meter.Id) | Transform the meter identity | Rename, drop, or normalize tags |
+| configure(Meter.Id, DistributionStatisticConfig) | Adjust distribution statistics | Enable histograms or set percentiles for a group of timers |
 
-Meter.Id chứa tên meter, tag, base unit và description. Các filter dùng thông tin này để đưa ra quyết định hoặc biến đổi cấu hình.
+Meter.Id contains the meter name, tags, base unit, and description. Filters use this information to make decisions or transform configuration.
 
-MeterFilter được gắn vào cấu hình registry:
+MeterFilter is attached to the registry configuration:
 
 ~~~java
 registry.config()
         .meterFilter(MeterFilter.denyNameStartsWith("internal.debug"));
 ~~~
 
-Hãy cấu hình filter ngay sau khi tạo registry và trước khi đăng ký các meter đầu tiên. Filter được áp dụng trong quá trình đăng ký meter; không nên kỳ vọng thêm một filter muộn sẽ xóa hoặc biến đổi ngược những meter đã tồn tại.
+Configure filters immediately after creating the registry and before registering the first meters. Filters are applied during meter registration; do not expect adding a filter later to delete or retroactively transform existing meters.
 
-## Ba quyết định trong accept()
+## The Three Decisions in accept()
 
-Phương thức accept() trả về một trong ba giá trị MeterFilterReply:
+The accept() method returns one of three MeterFilterReply values:
 
-| Kết quả | Ý nghĩa | Điều gì xảy ra tiếp theo? |
+| Outcome | Meaning | What happens next? |
 |---|---|---|
-| NEUTRAL | Filter không có ý kiến | Tiếp tục xét accept() của filter kế tiếp |
-| ACCEPT | Chấp nhận meter | Kết thúc sớm vòng xét chấp nhận; các filter accept() phía sau không được hỏi |
-| DENY | Từ chối meter | Kết thúc sớm vòng xét chấp nhận; meter không được đăng ký bình thường |
+| NEUTRAL | Filter has no opinion | Continue checking accept() on the next filter |
+| ACCEPT | Accept the meter | End the acceptance check loop early; subsequent accept() filters are not consulted |
+| DENY | Deny the meter | End the acceptance check loop early; the meter is not registered normally |
 
-Nếu mọi filter đều trả về NEUTRAL, meter được chấp nhận theo chính sách mặc định của registry.
+If all filters return NEUTRAL, the meter is accepted under the registry's default policy.
 
-Điểm quan trọng là ACCEPT và DENY đều là quyết định kết thúc đối với vòng đánh giá accept(). NEUTRAL mới là kết quả cho phép kiểm tra tiếp. Vì vậy, một filter trả ACCEPT có thể ngăn filter phía sau thực hiện quyết định DENY.
+The key point is that both ACCEPT and DENY are terminal decisions for the accept() evaluation loop. Only NEUTRAL allows checking to continue. Therefore, a filter returning ACCEPT can prevent a later filter from executing a DENY decision.
 
-### Ví dụ ba filter nối tiếp
+### Example of three chained filters
 
-Giả sử registry có thứ tự:
+Suppose a registry has the following order:
 
-1. Filter A: từ chối tên bắt đầu bằng internal.
-2. Filter B: chấp nhận tên bắt đầu bằng business.
-3. Filter C: từ chối mọi meter còn lại.
+1. Filter A: deny names starting with internal.
+2. Filter B: accept names starting with business.
+3. Filter C: deny all remaining meters.
 
-Quá trình xét:
+Evaluation process:
 
-| Tên meter | Filter A | Filter B | Filter C | Kết quả |
+| Meter Name | Filter A | Filter B | Filter C | Result |
 |---|---|---|---|---|
-| internal.debug.events | DENY | Không được gọi | Không được gọi | Từ chối |
-| business.orders.created | NEUTRAL | ACCEPT | Không được gọi | Chấp nhận sớm |
-| jvm.memory.used | NEUTRAL | NEUTRAL | DENY | Từ chối |
+| internal.debug.events | DENY | Not called | Not called | Denied |
+| business.orders.created | NEUTRAL | ACCEPT | Not called | Accepted early |
+| jvm.memory.used | NEUTRAL | NEUTRAL | DENY | Denied |
 
-Sơ đồ quyết định:
+Decision diagram:
 
 ~~~text
-Meter mới
+New meter
    |
    v
 Filter A: internal.* ?
-   | DENY ----------------------> Từ chối
+   | DENY ----------------------> Denied
    | NEUTRAL
    v
 Filter B: business.* ?
-   | ACCEPT --------------------> Chấp nhận, dừng xét accept
+   | ACCEPT --------------------> Accepted, stop checking accept
    | NEUTRAL
    v
 Filter C: deny all
    |
    v
-Từ chối
+Denied
 ~~~
 
-Đây là cách dùng thứ tự để thể hiện chính sách: một số meter bị cấm tuyệt đối, một nhóm được cho phép rõ ràng, phần còn lại bị từ chối.
+This is how ordering expresses policy: certain meters are strictly prohibited, one group is explicitly allowed, and the rest are denied.
 
-## Tác động của ACCEPT sớm
+## Impact of Early ACCEPT
 
-### Filter cho phép rộng có thể vô hiệu hóa filter phía sau
+### A broad allow filter can disable downstream filters
 
-Đoạn cấu hình sau cho phép mọi meter có tên bắt đầu bằng business:
+The following configuration allows all meters whose names start with business:
 
 ~~~java
 registry.config()
@@ -99,20 +99,20 @@ registry.config()
         .meterFilter(MeterFilter.deny());
 ~~~
 
-Với meter business.orders.created, filter đầu trả ACCEPT. Filter deny() phía sau không được gọi trong vòng xét chấp nhận. Với meter jvm.memory.used, filter đầu trả NEUTRAL, sau đó deny() trả DENY.
+For the meter business.orders.created, the first filter returns ACCEPT. The deny() filter after it is not called during the acceptance loop. For jvm.memory.used, the first filter returns NEUTRAL, and then deny() returns DENY.
 
-Điều này có thể được dùng có chủ đích để tạo allow-list. Nhưng nếu phía sau còn filter giới hạn số meter, giới hạn tag hoặc từ chối một trường hợp đặc biệt, đặt ACCEPT quá sớm có thể làm các quyết định đó không còn hiệu lực.
+This can be used intentionally to build an allow-list. However, if there are filters downstream that cap meter counts, cap tag values, or deny a special case, placing ACCEPT too early can render those decisions ineffective.
 
-### Đặt DENY cụ thể và giới hạn trước ACCEPT rộng
+### Place specific DENY and limits before broad ACCEPT
 
-Ví dụ, ứng dụng muốn:
+For example, an application wants to:
 
-- Từ chối metric debug nội bộ.
-- Giới hạn số giá trị tag tenant của metric nghiệp vụ.
-- Cho phép các metric business còn lại.
-- Từ chối mọi nhóm khác.
+- Deny internal debug metrics.
+- Cap the number of tenant tag values on business metrics.
+- Allow the remaining business metrics.
+- Deny all other groups.
 
-Hãy đăng ký theo thứ tự:
+Register them in this order:
 
 ~~~java
 registry.config()
@@ -133,26 +133,26 @@ registry.config()
         .meterFilter(MeterFilter.deny());
 ~~~
 
-Với metric business.orders.created có tag tenant:
+For the metric business.orders.created with a tenant tag:
 
-- Khi chưa vượt 20 giá trị tenant, filter giới hạn trả NEUTRAL; filter allow-list sau đó trả ACCEPT.
-- Khi đã vượt giới hạn, filter giới hạn trả DENY; filter allow-list không được gọi.
-- Metric internal.debug.* bị từ chối ngay ở filter đầu.
-- Metric ngoài hai nhóm trên đi đến filter cuối và bị từ chối.
+- While under 20 tenant values, the limiting filter returns NEUTRAL; the allow-list filter after it returns ACCEPT.
+- Once the limit is exceeded, the limiting filter returns DENY; the allow-list filter is not called.
+- internal.debug.* metrics are denied immediately at the first filter.
+- Metrics outside the two groups above reach the final filter and are denied.
 
-Nếu đổi thứ tự, đặt acceptNameStartsWith("business.") trước maximumAllowableTags(...), các meter nghiệp vụ sẽ được chấp nhận sớm và filter giới hạn không còn được xét trong vòng accept(). Đây là lý do các filter có khả năng từ chối hoặc giới hạn phải được đặt trước filter cho phép rộng.
+If you swap the order and put acceptNameStartsWith("business.") before maximumAllowableTags(...), business meters will be accepted early and the limiting filter will no longer be checked in the accept() loop. This is why filters capable of denying or limiting must be placed before broad allow filters.
 
-## Dùng NEUTRAL để phối hợp nhiều chính sách
+## Using NEUTRAL to Coordinate Multiple Policies
 
-Một filter nên trả NEUTRAL khi nó không chịu trách nhiệm quyết định cuối cùng cho meter đó. Ví dụ:
+A filter should return NEUTRAL when it is not responsible for the final decision on that meter. For example:
 
-- Filter A chỉ quan tâm tên internal.debug.*.
-- Filter B chỉ quan tâm metric business.*.
-- Filter C là chính sách mặc định cho các meter còn lại.
+- Filter A only cares about names internal.debug.*.
+- Filter B only cares about metrics business.*.
+- Filter C is the default policy for remaining meters.
 
-Khi meter không thuộc phạm vi của filter, trả NEUTRAL để các filter tiếp theo được xem xét. Không trả ACCEPT chỉ vì filter hiện tại không thấy vấn đề; điều đó sẽ biến một nhận xét cục bộ thành quyết định cuối cùng và chặn chính sách của các filter sau.
+When a meter is outside a filter's scope, return NEUTRAL so subsequent filters can examine it. Do not return ACCEPT just because the current filter sees no issue; doing so turns a local observation into a final decision and blocks downstream filter policies.
 
-Ví dụ custom filter:
+Custom filter example:
 
 ~~~java
 import io.micrometer.core.instrument.Meter;
@@ -171,34 +171,34 @@ public final class InternalMetricFilter implements MeterFilter {
 }
 ~~~
 
-Filter này chỉ chịu trách nhiệm từ chối metric debug. Các tên khác được chuyển tiếp cho filter kế tiếp.
+This filter is only responsible for denying debug metrics. Other names are passed along to the next filter.
 
-## Phân biệt accept với map và configure
+## Separating accept from map and configure
 
-Không nên gộp mọi hành vi của MeterFilter thành một quyết định ACCEPT/DENY.
+Do not collapse every MeterFilter behavior into an ACCEPT/DENY decision.
 
-### accept quyết định đăng ký
+### accept decides registration
 
-accept() trả lời câu hỏi meter có được đăng ký hay không. Thứ tự và short-circuit của ACCEPT/DENY áp dụng cho vòng đánh giá quyết định này.
+accept() answers whether the meter is registered. Ordering and short-circuiting of ACCEPT/DENY apply to this decision evaluation loop.
 
-### map biến đổi danh tính
+### map transforms identity
 
-map() có thể thay đổi Meter.Id, ví dụ đổi tên hoặc loại bỏ tag. Nếu mục tiêu là chuẩn hóa tên/tag, hãy dùng filter chuyên cho mapping thay vì trả ACCEPT để cố bỏ qua chính sách khác.
+map() can modify Meter.Id, such as renaming or removing tags. If the goal is normalizing names/tags, use dedicated mapping filters rather than returning ACCEPT to try bypassing other policies.
 
-Một ví dụ bỏ tag nhạy cảm khỏi metric:
+An example of dropping sensitive tags from metrics:
 
 ~~~java
 registry.config()
         .meterFilter(MeterFilter.ignoreTags("sessionId", "requestId"));
 ~~~
 
-Tên và tag cuối cùng cần được thiết kế nhất quán với dashboard. Khi đổi tên hoặc bỏ tag đang được truy vấn, hãy cập nhật dashboard và alert phụ thuộc vào chúng.
+Final names and tags should be designed consistently with dashboards. When renaming or removing tags currently queried, update the dashboards and alerts that depend on them.
 
-### configure điều chỉnh thống kê phân bố
+### configure adjusts distribution statistics
 
-configure() dùng để thay đổi cấu hình phân bố của meter, chẳng hạn percentile histogram, SLA boundaries hoặc cửa sổ thống kê. Đây là trách nhiệm khác với quyết định chấp nhận.
+configure() is used to change a meter's distribution configuration, such as percentile histograms, SLA boundaries, or statistical windows. This is a separate responsibility from acceptance decisions.
 
-Ví dụ bật percentile histogram cho timer HTTP:
+Example of enabling percentile histograms for HTTP timers:
 
 ~~~java
 import io.micrometer.core.instrument.Meter;
@@ -224,13 +224,13 @@ MeterFilter httpHistogram = new MeterFilter() {
 registry.config().meterFilter(httpHistogram);
 ~~~
 
-Đoạn code trên chỉ minh họa cách cấu hình thống kê theo tên meter. Hãy chọn bucket/giới hạn phù hợp với miền latency và backend. Histogram làm tăng số chuỗi dữ liệu; không bật đại trà nếu chưa tính chi phí.
+The snippet above only illustrates how to configure statistics by meter name. Choose buckets/bounds suited to the latency domain and backend. Histograms increase the number of time series; do not enable them indiscriminately without accounting for cost.
 
-Các hook map() và configure() là trách nhiệm riêng của filter pipeline. Không dùng kết quả ACCEPT như một cách thay thế cho mapping hoặc cấu hình thống kê; hãy đặt từng chính sách vào đúng hook và kiểm thử theo phiên bản Micrometer mà dự án đang sử dụng.
+The map() and configure() hooks are distinct responsibilities of the filter pipeline. Do not use an ACCEPT outcome as a substitute for mapping or statistics configuration; place each policy in the right hook and test against the Micrometer version the project uses.
 
-## Giới hạn cardinality và thứ tự filter
+## Cardinality Limits and Filter Ordering
 
-maximumAllowableTags(...) là một filter thường cần được đặt trước allow-list rộng. Ví dụ:
+maximumAllowableTags(...) is a filter that typically needs to be placed before a broad allow-list. For example:
 
 ~~~java
 MeterFilter tenantLimit = MeterFilter.maximumAllowableTags(
@@ -245,17 +245,17 @@ registry.config()
         .meterFilter(MeterFilter.acceptNameStartsWith("business."));
 ~~~
 
-Filter giới hạn cho phép các giá trị tag đã nằm trong ngân sách. Khi xuất hiện giá trị mới vượt ngưỡng, nhánh onMaxReached trả DENY và meter mới không được đăng ký bình thường.
+The limiting filter allows tag values within the budget. When a new value exceeds the threshold, the onMaxReached branch returns DENY and the new meter is not registered normally.
 
-Giới hạn này không tự chuẩn hóa tenant lạ thành other. Nó chỉ chặn meter vượt ngưỡng. Nếu muốn gom giá trị vào nhóm cố định, hãy chuẩn hóa ở instrumentation trước khi meter được tạo, rồi dùng MeterFilter làm lớp bảo vệ bổ sung.
+This limit does not automatically normalize unknown tenants to other. It only blocks meters exceeding the threshold. If you want to group values into a fixed set, normalize in instrumentation before creating the meter, then use MeterFilter as an extra safeguard.
 
-Tương tự, maximumAllowableMetrics(...) có thể giới hạn tổng số meter được đăng ký. Hãy đặt các filter giới hạn trước filter ACCEPT rộng để quyết định giới hạn có cơ hội được xét.
+Similarly, maximumAllowableMetrics(...) can cap the total number of registered meters. Place limiting filters before broad ACCEPT filters so limit decisions have a chance to be evaluated.
 
-## Kiểm thử thứ tự filter
+## Testing Filter Ordering
 
-Nên kiểm thử chính sách ở cấp registry để xác nhận thứ tự thực tế. SimpleMeterRegistry phù hợp cho unit test vì không cần kết nối backend.
+You should test policies at the registry level to verify actual ordering. SimpleMeterRegistry is well suited for unit tests because it requires no backend connection.
 
-### ACCEPT sớm chặn DENY phía sau
+### Early ACCEPT blocks downstream DENY
 
 ~~~java
 import io.micrometer.core.instrument.MeterFilter;
@@ -284,9 +284,9 @@ class MeterFilterOrderTest {
 }
 ~~~
 
-Test này chứng minh ACCEPT của filter đầu kết thúc vòng xét chấp nhận; filter từ chối phía sau không loại bỏ meter nghiệp vụ.
+This test proves that ACCEPT from the first filter terminates the acceptance loop; the deny filter after it does not exclude the business meter.
 
-### Đặt DENY trước ACCEPT
+### Placing DENY before ACCEPT
 
 ~~~java
 @Test
@@ -307,53 +307,53 @@ void earlierDenyCannotBeOverriddenByLaterAccept() {
 }
 ~~~
 
-Vì filter đầu đã trả DENY, filter allow-list phía sau không được gọi. Đây là lý do thứ tự đăng ký phải phản ánh thứ tự ưu tiên của chính sách.
+Because the first filter already returned DENY, the allow-list filter after it is not called. This is why registration order must reflect policy priority.
 
-### Kiểm thử giới hạn tag trước allow-list
+### Testing tag limits before an allow-list
 
-Với maximumAllowableTags(...), hãy tạo các meter cùng tên nhưng có nhiều giá trị tag khác nhau. Xác minh số giá trị trong giới hạn được đăng ký và giá trị mới vượt ngưỡng bị từ chối. Sau đó đổi thứ tự để kiểm chứng rằng filter allow-list rộng đặt trước có thể khiến giới hạn không được xét trong vòng accept.
+With maximumAllowableTags(...), create meters with the same name but many distinct tag values. Verify that values within the limit are registered and new values past the threshold are denied. Then reverse the order to verify that placing a broad allow-list filter first can prevent the limit from being checked in the accept loop.
 
-Không chỉ kiểm thử trường hợp bình thường. Nên có test cho:
+Do not test only the happy path. Include tests for:
 
-- Tên nằm trong nhóm bị từ chối cụ thể.
-- Tên được allow-list chấp nhận sớm.
-- Tên không khớp filter nào và đi đến default deny.
-- Meter có tag vượt ngưỡng.
-- Mapping tên/tag và cấu hình histogram vẫn đúng mục đích sau khi thay đổi thứ tự.
+- Names in a specifically denied group.
+- Names accepted early by an allow-list.
+- Names matching no filter and reaching default deny.
+- Meters with tags exceeding the threshold.
+- Name/tag mapping and histogram configuration still matching intent after reordering.
 
-## Quy tắc sắp xếp filter trong ứng dụng
+## Filter Ordering Guidelines in Applications
 
-Một thứ tự dễ đọc và dễ kiểm thử thường là:
+A readable and testable order is typically:
 
-1. **Từ chối cụ thể:** chặn metric nội bộ, debug hoặc metric không được phép xuất.
-2. **Giới hạn tài nguyên:** áp dụng maximum metrics, maximum tags và các guardrail cardinality.
-3. **Cho phép có chọn lọc:** chấp nhận các prefix hoặc nhóm metric đã được duyệt.
-4. **Chính sách mặc định:** chấp nhận hoặc từ chối phần còn lại tùy mục tiêu triển khai.
-5. **Mapping/configuration:** tổ chức riêng các quy tắc đổi tên/tag và thống kê phân bố; kiểm thử chúng như các hành vi độc lập.
+1. **Specific denials:** block internal, debug, or disallowed metrics.
+2. **Resource limits:** apply maximum metrics, maximum tags, and cardinality guardrails.
+3. **Selective allowances:** accept approved metric prefixes or groups.
+4. **Default policy:** accept or deny the remainder depending on deployment goals.
+5. **Mapping/configuration:** organize renaming/tag rules and distribution statistics separately; test them as independent behaviors.
 
-Nếu registry cần xuất mọi metric mặc định và chỉ chặn một số nhóm, có thể không cần default deny. Khi đó, các filter cụ thể trả DENY cho nhóm bị cấm và NEUTRAL cho phần còn lại.
+If a registry needs to export all metrics by default and only block certain groups, a default deny may not be needed. In that case, specific filters return DENY for prohibited groups and NEUTRAL for the rest.
 
-Không có một thứ tự duy nhất phù hợp cho mọi ứng dụng. Điều quan trọng là ghi rõ chính sách, hiểu filter nào có thể trả kết quả kết thúc và kiểm thử các trường hợp có thể bị short-circuit.
+No single order fits every application. What matters is documenting the policy explicitly, understanding which filters can return terminal results, and testing cases susceptible to short-circuiting.
 
-## Checklist trước khi đưa filter vào production
+## Pre-Production Filter Checklist
 
-1. Mỗi filter có một trách nhiệm rõ ràng: accept, map hoặc configure.
-2. Filter không quyết định cuối cùng trả NEUTRAL.
-3. Các điều kiện DENY cụ thể được đặt trước ACCEPT rộng.
-4. Giới hạn cardinality và số meter được đặt trước allow-list có thể short-circuit.
-5. Có default policy rõ ràng cho meter không khớp nhóm nào.
-6. Filter được cấu hình trước khi meter đầu tiên được đăng ký.
-7. Đã kiểm tra tác động của mapping đến tên/tag mà dashboard sử dụng.
-8. Histogram/percentile chỉ bật cho metric cần thiết và có ngân sách cardinality.
-9. Unit test xác minh cả ACCEPT sớm, DENY sớm và NEUTRAL tiếp tục.
-10. Integration test xác nhận endpoint export chỉ chứa meter dự kiến.
+1. Each filter has one clear responsibility: accept, map, or configure.
+2. Filters that do not make a final decision return NEUTRAL.
+3. Specific DENY conditions are placed before broad ACCEPT.
+4. Cardinality and meter-count limits are placed before allow-lists that could short-circuit.
+5. There is an explicit default policy for meters matching no group.
+6. Filters are configured before the first meter is registered.
+7. Impact of mapping on names/tags used by dashboards has been checked.
+8. Histograms/percentiles are enabled only for needed metrics with a cardinality budget.
+9. Unit tests verify early ACCEPT, early DENY, and continuing NEUTRAL.
+10. Integration tests confirm the export endpoint contains only expected meters.
 
-## Kết luận
+## Conclusion
 
-Thứ tự MeterFilter quyết định chính sách chấp nhận meter. NEUTRAL cho phép filter kế tiếp xem xét; DENY từ chối ngay; ACCEPT chấp nhận sớm và ngăn các filter accept() phía sau đưa ra quyết định. Vì vậy, hãy đặt từ chối cụ thể và giới hạn cardinality trước allow-list rộng, rồi mới áp dụng chính sách mặc định. Tách riêng trách nhiệm accept, map và configure, đồng thời kiểm thử thứ tự bằng SimpleMeterRegistry, sẽ giúp tránh việc một quyết định chấp nhận sớm vô tình bỏ qua guardrail quan trọng.
+MeterFilter order determines meter acceptance policy. NEUTRAL lets the next filter inspect; DENY rejects immediately; ACCEPT accepts early and prevents downstream accept() filters from deciding. Therefore, place specific denials and cardinality limits before broad allow-lists, and apply default policies afterward. Keeping accept, map, and configure responsibilities separate while testing ordering with SimpleMeterRegistry prevents an early acceptance decision from inadvertently bypassing critical guardrails.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer - Meter Filters](https://docs.micrometer.io/micrometer/reference/concepts/meter-filters.html): quyết định accept/deny, mapping meter ID và cấu hình distribution.
-- [Micrometer - MeterFilter API](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/config/MeterFilter.html): các factory filter và các hook accept, map, configure.
-- [Micrometer - MeterFilterReply API](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/config/MeterFilterReply.html): semantics của ACCEPT, NEUTRAL và DENY.
+- [Micrometer - Meter Filters](https://docs.micrometer.io/micrometer/reference/concepts/meter-filters.html): accept/deny decisions, meter ID mapping, and distribution configuration.
+- [Micrometer - MeterFilter API](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/config/MeterFilter.html): filter factories and accept, map, configure hooks.
+- [Micrometer - MeterFilterReply API](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/config/MeterFilterReply.html): semantics of ACCEPT, NEUTRAL, and DENY.

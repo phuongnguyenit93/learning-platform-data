@@ -1,58 +1,58 @@
-# Chuẩn hóa timestamp bằng Date Remapper
+# Normalizing Timestamps with Date Remapper
 
-Một log có thể chứa nhiều thời điểm: lúc sự kiện xảy ra trong ứng dụng, lúc runtime ghi ra nguồn, lúc cloud tiếp nhận và lúc forwarder gửi đi. Datadog cần một thời gian chuẩn để đặt bản ghi vào cửa sổ truy vấn và liên hệ với metrics, traces hoặc deployment.
+A log may carry multiple timestamps: when the event occurred in the application, when the runtime wrote it to the source, when the cloud received it, and when a forwarder sent it. Datadog needs one canonical timestamp to place the record in query windows and correlate it with metrics, traces, or deployments.
 
-Date Remapper gán thời gian chính thức của log từ thuộc tính nguồn được chọn theo khả năng định dạng hỗ trợ. Nó không tự quyết định thời điểm nào có ý nghĩa nhất đối với hệ thống, cũng không thay cho việc parse một chuỗi ngày tùy ý.
+Date Remapper assigns the log's official timestamp from a selected source attribute according to supported format capabilities. It does not decide on its own which timestamp is most meaningful for the system, nor does it substitute for parsing an arbitrary date string.
 
-Bài học hướng dẫn chọn nguồn thời gian, chuẩn hóa định dạng, đặt Date Remapper đúng vị trí và kiểm chứng bằng dữ liệu tổng hợp.
+This lesson explains how to select a time source, normalize formats, position Date Remapper properly, and verify with synthetic data.
 
-## 1. Ba mốc thời gian cần phân biệt
+## 1. Three Time Milestones to Distinguish
 
-| Mốc | Ý nghĩa | Ví dụ |
+| Milestone | Meaning | Example |
 | --- | --- | --- |
-| Event time | Thời điểm sự kiện xảy ra tại nguồn | Request kết thúc trong ứng dụng |
-| Thời điểm trung gian | Lúc collector/cloud/forwarder đọc hoặc xử lý | Log được đưa vào một batch |
-| Ingestion/availability time | Lúc nền tảng tiếp nhận hoặc dữ liệu có thể truy vấn | Người vận hành bắt đầu tìm thấy bản ghi |
+| Event time | When the event occurred at the source | Request finished in the application |
+| Intermediate time | When collector/cloud/forwarder read or processed it | Log placed into a batch |
+| Ingestion/availability time | When the platform ingested it or data became queryable | Operator starts finding the record |
 
-Các mốc có thể cách nhau do buffer, retry hoặc backlog. Một log xuất hiện lúc 10:05 có thể mô tả sự kiện lúc 10:00.
+Milestones can diverge due to buffering, retries, or backlog. A log appearing at 10:05 may describe an event at 10:00.
 
-Nếu dùng giờ forwarder thay cho event time, log có thể trông cùng thời điểm với một sự cố khác dù sự kiện thực đã xảy ra trước đó. Nếu đồng hồ ứng dụng sai, event time cũng có thể dẫn tới liên hệ sai.
+If forwarder time is used instead of event time, logs can appear simultaneous with a different incident even though the real event happened earlier. If the application clock is wrong, event time can also lead to false correlation.
 
-### 1.1. Chọn thời gian theo câu hỏi
+### 1.1. Choose Time Based on the Question
 
-Với log request, event time thường là mốc xảy ra sự kiện mà log mô tả. Với bản ghi tổng hợp theo khoảng, phải xác định mốc đầu/cuối hoặc quy ước tương ứng của nguồn.
+For request logs, event time is usually the moment the event described by the log occurred. For interval-aggregated records, you must specify start/end milestones or the source's corresponding convention.
 
-Không chọn trường `scheduled_at` của một công việc tương lai làm thời gian log chỉ vì nó trông giống timestamp. Trường đó có thể mô tả kế hoạch, không phải thời điểm sự kiện hiện tại xảy ra.
+Do not pick a future job's `scheduled_at` field as the log timestamp just because it looks like a timestamp. That field may describe a plan, not when the current event occurred.
 
-### 1.2. Thời gian chính thức và thuộc tính nguồn khác vai trò
+### 1.2. Official Time and Source Attributes Have Different Roles
 
-Một thuộc tính `app.event_time` có thể tồn tại trong log nhưng chưa được dùng làm thời gian chính thức. Người dùng vẫn có thể thấy log trong cửa sổ theo mốc khác nếu remapping chưa đúng.
+An attribute `app.event_time` may exist in the log without being used as the official time. Users may still see logs in windows according to another milestone if remapping is not configured properly.
 
-Date Remapper thay cách bản ghi được đặt trên trục thời gian theo cấu hình. Nó không chỉ đổi tên một field hiển thị.
+Date Remapper changes how the record is placed on the timeline per configuration. It does not merely rename a display field.
 
-## 2. Parse trước, remap sau khi cần
+## 2. Parse First, Remap Afterward When Needed
 
 ```mermaid
 flowchart LR
-    S[Chuỗi thời gian hoặc trường nguồn] --> P[Parser/chuẩn hóa định dạng nếu cần]
-    P --> A[Thuộc tính thời gian hợp lệ]
+    S[Time string or source field] --> P[Parser/format normalization if needed]
+    P --> A[Valid time attribute]
     A --> R[Date Remapper]
-    R --> T[Thời gian chính thức của log]
-    T --> Q[Cửa sổ truy vấn và tương quan]
+    R --> T[Official timestamp of the log]
+    T --> Q[Query windows and correlation]
 ```
 
-Có hai trường hợp:
+There are two cases:
 
-| Trường hợp | Cách xử lý |
+| Case | How to handle |
 | --- | --- |
-| Nguồn đã có định dạng Date Remapper nhận được | Chọn đúng thuộc tính nguồn và kiểm chứng |
-| Nguồn là chuỗi tùy chỉnh trong message | Parse theo format/múi giờ, rồi remap thuộc tính kết quả |
+| Source already has a format Date Remapper accepts | Select the right source attribute and verify |
+| Source is a custom string inside message | Parse with format/timezone, then remap the resulting attribute |
 
-Không đặt một chuỗi bất kỳ vào Date Remapper rồi kỳ vọng processor đoán đúng format, locale và timezone.
+Do not feed an arbitrary string into Date Remapper and expect the processor to guess format, locale, and timezone correctly.
 
-## 3. Ví dụ ISO 8601 có múi giờ rõ ràng
+## 3. ISO 8601 Example with Explicit Timezone
 
-Nguồn tổng hợp:
+Synthetic source:
 
 ```json
 {
@@ -66,32 +66,32 @@ Nguồn tổng hợp:
 }
 ```
 
-Nếu JSON đã được parse thành thuộc tính tương ứng, Date Remapper có thể dùng `app.event_time` theo cấu hình hỗ trợ.
+If JSON has been parsed into the corresponding attribute, Date Remapper can use `app.event_time` per supported configuration.
 
-Hai chuỗi dưới đây biểu diễn cùng một thời điểm:
+The two strings below represent the same instant:
 
 ```text
 2026-11-29T10:00:00.123+07:00
 2026-11-29T03:00:00.123Z
 ```
 
-`Z` biểu diễn UTC. Offset `+07:00` cho biết giờ nguồn đi trước UTC bảy giờ ở mốc này.
+`Z` denotes UTC. Offset `+07:00` indicates source time is seven hours ahead of UTC at this instant.
 
-### 3.1. Không cộng bảy giờ thêm lần nữa
+### 3.1. Do Not Add Seven Hours a Second Time
 
-Nếu chuỗi đã có offset đúng, parser có đủ thông tin để quy về thời điểm. Cộng offset thủ công trước khi remap có thể làm lệch thêm bảy giờ.
+If the string already carries the right offset, the parser has enough information to resolve the instant. Manually adding an offset before remapping can shift it by another seven hours.
 
-Múi giờ hiển thị trong giao diện là một lớp khác. Cùng một thời điểm có thể hiện 03:00 ở UTC hoặc 10:00 ở UTC+07 mà không có thay đổi dữ liệu.
+Display timezone in the UI is a different layer. The same instant can display as 03:00 in UTC or 10:00 in UTC+07 without altering the underlying data.
 
-### 3.2. Dữ liệu ví dụ không phải timestamp để gửi mãi
+### 3.2. Example Data Is Not a Timestamp to Send Forever
 
-Các ngày trong bài minh họa phép chuyển đổi. Khi thực hành, tạo dữ liệu mới ở khoảng thời gian được đường tiếp nhận cho phép và ghi thời điểm kỳ vọng.
+Dates in this lesson illustrate conversions. During practice, generate new data within the timeframe accepted by the ingestion path and note the expected timestamp.
 
-Không dùng một fixture cũ rồi kết luận cấu hình lỗi chỉ vì không thấy trong “15 phút gần nhất”.
+Do not use an old fixture and conclude the configuration is broken merely because it does not show up in "Last 15 minutes."
 
-## 4. Cấu hình Date Remapper
+## 4. Configuring Date Remapper
 
-Trong pipeline phù hợp, chọn thuộc tính chứa thời gian nguồn hợp lệ. Một mô tả processor theo hình dạng cấu hình được hỗ trợ có thể là:
+In the appropriate pipeline, choose the attribute holding the valid source timestamp. A processor description in a supported configuration shape might look like:
 
 ```json
 {
@@ -102,291 +102,291 @@ Trong pipeline phù hợp, chọn thuộc tính chứa thời gian nguồn hợp
 }
 ```
 
-Đây là một processor minh họa, không phải toàn bộ request tạo pipeline. Pipeline còn cần phạm vi filter và vị trí đúng trong chuỗi xử lý.
+This is an illustrative processor, not a complete pipeline creation request. The pipeline also needs a filter scope and the right position in the processing chain.
 
-### 4.1. Source là tên thuộc tính
+### 4.1. Source Is an Attribute Name
 
-`app.event_time` chỉ thuộc tính đã tồn tại trong log ở thời điểm processor chạy. Không dùng nguyên cú pháp tìm kiếm `@app.event_time:...` làm tên nguồn.
+`app.event_time` refers to an attribute already present in the log when the processor runs. Do not pass search syntax like `@app.event_time:...` as the source name.
 
-Nếu trường vẫn nằm trong một chuỗi JSON bên trong message, cần xử lý lớp parse tương ứng trước.
+If the field is still inside a JSON string within message, parse that layer first.
 
-### 4.2. Chọn nhiều nguồn cần có quy tắc
+### 4.2. Multiple Sources Require Rules
 
-Một hệ thống có thể có event timestamp ở nhiều field. Cần biết thứ tự và hành vi khi nguồn thiếu hoặc không hợp lệ theo processor thực tế.
+A system may have event timestamps in multiple fields. You need to know the order and behavior when a source is missing or invalid per the actual processor.
 
-Không giả định field đầu sai sẽ luôn tự động được bỏ để thử field tiếp theo theo ý muốn. Khi các schema khác nhau, tách phạm vi pipeline hoặc chuẩn hóa một field nguồn rõ ràng có thể dễ kiểm chứng hơn.
+Do not assume a malformed first field will always automatically be skipped to try the next field as desired. When schemas differ, splitting pipeline scopes or normalizing into a single explicit source field can be easier to verify.
 
-### 4.3. Tránh nhiều remapper cùng nhận trách nhiệm
+### 4.3. Avoid Multiple Remappers Claiming Responsibility
 
-Date Remapper có quy tắc ưu tiên trong thứ tự pipeline; không nên coi việc thêm một remapper phía sau là cách chắc chắn ghi đè thời gian đã được một remapper trước xử lý.
+Date Remapper has precedence rules within pipeline order; adding a later remapper should not be treated as a guaranteed way to overwrite a timestamp already handled by an earlier remapper.
 
-Thiết kế một nguồn thời gian chuẩn cho mỗi schema, đặt processor đúng nơi và kiểm tra toàn chuỗi pipeline. Các integration có sẵn có thể đã xử lý thời gian, nên cần xem tương tác trước khi thêm bước mới.
+Design one canonical time source per schema, place the processor properly, and check the entire pipeline chain. Built-in integrations may already handle timestamps, so check interactions before adding new steps.
 
-## 5. Chuỗi local không có offset cần hợp đồng timezone
+## 5. Local Strings Without Offsets Need a Timezone Contract
 
-Giả sử message:
+Suppose message is:
 
 ```text
 2026-11-29 10:00:00.123 INFO Synthetic checkout completed
 ```
 
-Chuỗi không tự cho biết đó là UTC hay giờ địa phương. Nếu nguồn được định nghĩa dùng `Asia/Ho_Chi_Minh`, parser cần có ngữ cảnh đó.
+The string does not state by itself whether it is UTC or local time. If the source is defined to use `Asia/Ho_Chi_Minh`, the parser needs that context.
 
-Một quy tắc Grok minh họa theo khả năng date matcher tương ứng:
+An illustrative Grok rule using the corresponding date matcher capability:
 
 ```text
 checkout_line %{date("yyyy-MM-dd HH:mm:ss.SSS","Asia/Ho_Chi_Minh"):app.event_time} %{word:app.level} %{data:app.message}
 ```
 
-Quy tắc có tên `checkout_line`, parse thời gian theo format được chỉ định và tạo thuộc tính thời gian cho bước remap. Cú pháp và kết quả cần được kiểm chứng trong parser thực tế đang dùng.
+The rule is named `checkout_line`, parses time per the specified format, and creates the time attribute for the remap step. Syntax and output must be verified in the actual parser in use.
 
-Sau đó Date Remapper lấy `app.event_time` làm nguồn thời gian chính thức.
+Then Date Remapper takes `app.event_time` as the official time source.
 
-### 5.1. Đừng dùng timezone của người đang mở giao diện
+### 5.1. Do Not Use the UI Viewer's Timezone
 
-Timezone parser phải phản ánh nguồn, không phải vị trí người vận hành. Hai người mở Datadog ở hai múi giờ không nên làm cùng một log được diễn giải thành hai thời điểm khác nhau.
+The parser timezone must reflect the source, not the operator's location. Two people opening Datadog in two timezones should not cause the same log to be interpreted as two different instants.
 
-Với nguồn nhiều region hoặc có daylight saving theo khu vực, cần format chứa offset hoặc quy tắc timezone chính xác. Một offset cố định không luôn tương đương timezone theo khu vực ở mọi ngày.
+For multi-region sources or regions with daylight saving time, use formats containing explicit offsets or accurate timezone rules. A fixed offset is not always equivalent to a regional timezone on every day.
 
-### 5.2. Ưu tiên nguồn tự phát thời gian không mơ hồ
+### 5.2. Prefer Unambiguous Source Timestamps
 
-Nếu có thể sửa ứng dụng, một định dạng có timezone/offset rõ thường dễ duy trì hơn chuỗi local cần suy từ cấu hình ngoài.
+If the application can be modified, a format with an explicit timezone/offset is usually easier to maintain than local strings requiring external configuration inference.
 
-Không dùng parser để đoán timezone từ tên host hoặc nội dung không được quản lý nếu có nguồn chuẩn tốt hơn.
+Do not use parsers to guess timezones from hostnames or unmanaged text if a better canonical source is available.
 
-## 6. Epoch seconds và milliseconds
+## 6. Epoch Seconds and Milliseconds
 
-Unix epoch biểu diễn thời gian kể từ mốc chuẩn, nhưng đơn vị phải rõ. Hai giá trị có thể biểu diễn cùng thời điểm:
+Unix epoch represents time since the reference epoch, but the unit must be explicit. Two values can represent the same instant:
 
 ```text
 Epoch seconds:      1795921200.123
 Epoch milliseconds: 1795921200123
 ```
 
-Trong ví dụ, chúng tương ứng mốc UTC `2026-11-29T03:00:00.123Z` nếu được diễn giải đúng đơn vị.
+In the example, they correspond to UTC `2026-11-29T03:00:00.123Z` if interpreted in the right unit.
 
-Date Remapper và các parser có các dạng epoch được hỗ trợ cụ thể; không mặc định một số nguyên bất kỳ sẽ được tự đoán là giây, mili giây hay micro giây.
+Date Remapper and parsers have specific supported epoch forms; do not assume an arbitrary integer will be auto-detected as seconds, milliseconds, or microseconds.
 
-### 6.1. Chuẩn hóa trước khi remap
+### 6.1. Normalize Before Remapping
 
-Nếu nguồn phát epoch seconds nhưng đường remap cần dạng khác, dùng parser/biến đổi được hỗ trợ để chuyển đúng đơn vị, rồi kiểm chứng bằng một thời điểm biết trước.
+If the source emits epoch seconds while the remap path expects another form, use supported parsers/transformations to convert to the right unit, then verify with a known instant.
 
-Công thức đơn vị cơ bản:
+Basic unit formula:
 
 ```text
 milliseconds = seconds × 1000
 ```
 
-Không áp dụng phép nhân này cho một giá trị đã là milliseconds. Chuyển sai sẽ làm thời điểm đi rất xa trong quá khứ hoặc tương lai và có thể vượt giới hạn tiếp nhận.
+Do not apply this multiplication to a value already in milliseconds. Wrong conversion pushes the timestamp far into the past or future and can exceed ingestion limits.
 
-### 6.2. Số lớn và độ chính xác
+### 6.2. Large Numbers and Precision
 
-Các ngôn ngữ, serializer và trường số có thể có giới hạn độ chính xác. Khi truyền timestamp có độ phân giải cao, cần giữ biểu diễn đúng theo schema và kiểu hỗ trợ.
+Languages, serializers, and numeric fields can have precision limits. When transmitting high-resolution timestamps, preserve representation per schema and supported types.
 
-Độ chính xác hiển thị hoặc parse có thể thấp hơn nguồn. Không suy thứ tự ở mức micro/nano giây chỉ từ một giao diện đang hiển thị ít chữ số hơn.
+Display or parsed precision may be lower than the source. Do not infer micro/nanosecond ordering solely from a UI displaying fewer digits.
 
-## 7. Những lỗi format thường gặp
+## 7. Common Format Mistakes
 
-### Tháng và phút
+### Month and Minute
 
-Trong nhiều mẫu date parser, `MM` biểu diễn tháng còn `mm` biểu diễn phút. Đổi hoa/thường có thể tạo kết quả sai hoặc parse thất bại.
+In many date parser patterns, `MM` denotes month while `mm` denotes minute. Swapping case can produce wrong values or parse failures.
 
-### Giờ 12 và 24
+### 12-Hour and 24-Hour Clocks
 
-Mẫu giờ 12 cần ngữ cảnh AM/PM phù hợp; mẫu 24 giờ có nghĩa khác. Không lấy một format từ nguồn khác rồi chỉ thay dấu phân cách.
+12-hour patterns require proper AM/PM context; 24-hour patterns mean something else. Do not take a format from another source and change only the delimiters.
 
-### Ngày, năm và tuần
+### Day, Year, and Week
 
-Các ký hiệu như ngày trong tháng, ngày trong năm, năm lịch hoặc năm theo tuần có thể khác. Sai format có thể chỉ lộ ra ở ranh giới tháng/năm.
+Symbols such as day-of-month, day-of-year, calendar year, or week-based year can differ. A format mistake may only surface at month/year boundaries.
 
-### Phần thập phân của giây
+### Fractional Seconds
 
-Nguồn có số chữ số khác với pattern có thể cần một khả năng parser tương ứng. Kiểm tra dữ liệu thực tế, không chỉ một dòng ví dụ có đúng ba chữ số.
+Sources with a different number of digits than the pattern may require corresponding parser capability. Check real data, not just one sample line with exactly three digits.
 
-### Thiếu năm hoặc timezone
+### Missing Year or Timezone
 
-Một số format legacy/syslog có thể thiếu năm hoặc timezone. Nếu parser phải suy từ bối cảnh, cần hiểu quy tắc và kiểm tra ranh giới năm hoặc dữ liệu đến muộn.
+Some legacy/syslog formats may omit year or timezone. If the parser must infer from context, understand the rules and test year boundaries or late-arriving data.
 
-Tên ký hiệu cụ thể cần theo date matcher đang sử dụng. Kiến thức từ một thư viện date không bảo đảm áp dụng nguyên vẹn cho parser khác.
+Specific symbols must follow the date matcher being used. Knowledge from one date library is not guaranteed to carry over intact to another parser.
 
-## 8. Thứ tự pipeline và phạm vi chọn
+## 8. Pipeline Order and Selection Scope
 
-Một thứ tự có chủ đích:
+An intentional sequence:
 
 ```text
-Filter nguồn/schema có sẵn
-  → parse thời gian
-  → chuẩn hóa đơn vị/định dạng nếu cần
+Filter on available source/schema
+  → parse time
+  → normalize unit/format if needed
   → Date Remapper
-  → các bước phụ thuộc vào dữ liệu đã chuẩn hóa
+  → steps depending on normalized data
 ```
 
-### 8.1. Filter phải dựa trên dữ liệu đã có
+### 8.1. Filters Must Rely on Existing Data
 
-Nếu pipeline lọc theo `app.event_time` nhưng field chỉ được parser trong pipeline đó tạo sau filter, bản ghi có thể không vào được bước parse theo ý định.
+If a pipeline filters on `app.event_time` while that field is only created by a parser inside the same pipeline after the filter, records may not enter the parse step as intended.
 
-Dùng source, service hoặc metadata có sẵn để chọn schema, rồi parse thuộc tính bên trong.
+Use available source, service, or metadata to select the schema, then parse internal attributes.
 
-### 8.2. Không áp một parser cho mọi nguồn
+### 8.2. Do Not Apply One Parser to Every Source
 
-Hai nguồn có thể cùng field `time` nhưng khác format/đơn vị/timezone. Một pipeline quá rộng có thể diễn giải được một phần nhưng sai những trường hợp khác.
+Two sources may share a field named `time` with different formats, units, or timezones. An overly broad pipeline might interpret some correctly while getting others wrong.
 
-Tách theo hợp đồng nguồn hoặc chuẩn hóa tại nơi phát để giảm suy đoán.
+Split by source contract or normalize at emission to reduce guesswork.
 
-### 8.3. Giữ bằng chứng thời gian nguồn khi cần
+### 8.3. Retain Source Time Evidence When Needed
 
-Để điều tra lệch thời gian, có thể giữ field nguồn theo chính sách dữ liệu. Nếu cần đo độ trễ, phải có các mốc event/receive phù hợp được giữ bằng cơ chế hỗ trợ.
+To investigate clock skew, you can retain the source field per data policy. If latency needs to be measured, appropriate event/receive milestones must be preserved via supported mechanisms.
 
-Không mặc định Date Remapper tự tạo và lưu mọi thời điểm trung gian để người dùng tính lại sau này.
+Do not assume Date Remapper automatically creates and stores all intermediate timestamps for users to recompute later.
 
-## 9. Dữ liệu đến muộn và giới hạn tiếp nhận
+## 9. Late-Arriving Data and Ingestion Limits
 
-### 9.1. Backlog không nên làm mất nghĩa event time
+### 9.1. Backlog Should Not Erase Event Time Meaning
 
-Một forwarder xả log sau vài phút có thể làm bản ghi xuất hiện muộn nhưng vẫn thuộc khoảng sự kiện cũ. Người dùng tìm theo giờ gửi có thể không thấy nếu thời gian chính thức đã remap đúng về event time.
+A forwarder flushing logs after several minutes can make records appear late yet still belong to an earlier event interval. Users searching by send time may miss them if official time was properly remapped to event time.
 
-Ghi mốc phát sinh và mốc tiếp nhận quan sát được trong phép thử, rồi chọn cửa sổ đủ để đối chiếu.
+Record observed generation and ingestion times in tests, then pick a wide enough window for cross-checking.
 
-### 9.2. Remapper không phải cơ chế backfill vô hạn
+### 9.2. Remapper Is Not an Infinite Backfill Mechanism
 
-Các đường tiếp nhận có giới hạn với dữ liệu quá cũ hoặc quá xa trong tương lai. Date Remapper không nên được dùng để vượt qua giả định đó bằng cách tùy tiện thay timestamp.
+Ingestion paths have limits on data too far in the past or future. Date Remapper should not be used to bypass those assumptions by arbitrarily altering timestamps.
 
-Nếu cần nhập lịch sử, xác định khả năng backfill và công cụ tương ứng theo sản phẩm/đường dữ liệu thực tế. Không giả định bật một processor sẽ làm mọi log cũ được chấp nhận.
+If historical import is needed, verify backfill capabilities and appropriate tools per actual product/data path. Do not assume enabling a processor makes every old log accepted.
 
-### 9.3. Ảnh hưởng lên cảnh báo
+### 9.3. Impact on Alerting
 
-Monitor theo cửa sổ có thể xử lý dữ liệu đến muộn khác với dữ liệu đến đúng nhịp, tùy loại và cấu hình. Cần thiết kế độ trễ/cửa sổ đánh giá theo dữ liệu thực tế.
+Windowed monitors may handle late-arriving data differently from on-time data, depending on type and configuration. Design evaluation delay/windows according to real data behavior.
 
-Không đổi timestamp thành giờ hiện tại chỉ để một log cũ kích hoạt lại một điều kiện, nếu việc đó làm sai mối quan hệ thời gian. Hãy xử lý yêu cầu vận hành bằng cơ chế có ý nghĩa rõ.
+Do not change timestamps to the current time just so an old log re-triggers a condition if doing so breaks time relationships. Address operational needs through a mechanism with clear semantics.
 
-## 10. Múi giờ hiển thị và dữ liệu sai thực sự
+## 10. Display Timezone vs. Truly Wrong Data
 
-Hai tình huống cần phân biệt:
+Two situations to distinguish:
 
-| Hiện tượng | Khả năng |
+| Symptom | Possibility |
 | --- | --- |
-| 03:00 UTC và 10:00 UTC+07 cùng một sự kiện | Hai cách hiển thị của cùng thời điểm |
-| Nguồn 10:00+07 bị ghi thành 10:00 UTC | Diễn giải lệch bảy giờ |
-| Field nguồn đúng nhưng thời gian chính thức ở giờ nhận | Remap chưa hoạt động như hợp đồng hoặc có bước ưu tiên khác |
-| Log nằm ở năm bất thường | Sai đơn vị epoch, pattern hoặc timestamp nguồn |
-| Thời gian tương lai nhỏ liên tục | Có thể đồng hồ nguồn lệch; cần kiểm tra |
+| 03:00 UTC and 10:00 UTC+07 for the same event | Two display views of the same instant |
+| Source 10:00+07 recorded as 10:00 UTC | Seven-hour misinterpretation |
+| Source field right, yet official time at receive time | Remap not working per contract or another step took precedence |
+| Log sits in an unusual year | Wrong epoch unit, pattern, or source timestamp |
+| Consistently small future timestamps | Possible source clock skew; investigate |
 
-Kiểm tra một mốc UTC biết trước giúp phân biệt lỗi dữ liệu với đổi timezone giao diện. Tránh cộng/trừ giờ thử nhiều lần cho đến khi “trông đúng” mà không còn hiểu phép chuyển.
+Checking a known UTC instant helps separate data bugs from UI timezone changes. Avoid adding/subtracting hours repeatedly by trial and error until it "looks right" without understanding the conversion.
 
-## 11. Kiểm chứng bằng ma trận thời gian
+## 11. Verify Using a Time Matrix
 
-Tạo fixture tổng hợp theo hợp đồng nguồn:
+Create synthetic fixtures per source contract:
 
-| Mẫu | Kỳ vọng |
+| Sample | Expectation |
 | --- | --- |
-| ISO có `Z` | Diễn giải UTC rõ ràng |
-| ISO có `+07:00` cùng thời điểm | Thời gian chuẩn tương đương mẫu UTC |
-| Chuỗi local không offset | Parse đúng theo timezone đã định nghĩa |
-| Epoch đúng đơn vị | Khớp một mốc ISO biết trước |
-| Epoch sai đơn vị | Bị phát hiện, không âm thầm coi là thời gian đúng |
-| Trường thiếu | Có hành vi được ghi rõ, không giả nguồn đã đo được |
-| Chuỗi sai format | Parser/remap được kiểm tra theo khả năng thực tế |
-| Dữ liệu đến muộn có kiểm soát | Thời gian sự kiện giữ đúng nghĩa, khả năng tiếp nhận được xác nhận |
-| Ranh giới ngày/năm | Pattern không đổi nghĩa ở thời điểm biên |
+| ISO with `Z` | Unambiguous UTC interpretation |
+| ISO with `+07:00` for same instant | Standard time equivalent to UTC sample |
+| Local string without offset | Parsed accurately per defined timezone |
+| Epoch in right unit | Matches a known ISO instant |
+| Epoch in wrong unit | Detected, not silently treated as valid time |
+| Missing field | Documented behavior, not pretending source measured it |
+| Malformed string | Parser/remap checked against real behavior |
+| Controlled late-arriving data | Event time semantics preserved, ingestion verified |
+| Day/year boundary | Pattern keeps consistent meaning at boundaries |
 
-Không cần gửi một ngày ngoài giới hạn thật để thử mọi lỗi. Có thể kiểm tra logic bằng công cụ thử mẫu của parser/pipeline nếu được hỗ trợ, rồi dùng bản ghi mới cho xác nhận đầu cuối.
+You do not need to send an out-of-bounds date to test every failure. Logic can be checked with parser/pipeline sample testing tools if supported, then new records used for end-to-end verification.
 
-### Quy trình readback thời gian
+### Time Readback Procedure
 
-1. Ghi thời điểm kỳ vọng bằng UTC và timezone nguồn.
-2. Kiểm tra field trước Date Remapper.
-3. Kiểm tra cấu hình nguồn cùng thứ tự pipeline.
-4. Xem thời gian chính thức trong kết quả xử lý.
-5. Tìm log mới trong cửa sổ Datadog tương ứng.
-6. Đổi timezone hiển thị nếu cần để xác nhận cùng một thời điểm.
-7. Đối chiếu với metric/trace thử có mốc biết trước, ghi độ trễ còn lại.
+1. Record the expected instant in UTC and source timezone.
+2. Check the field before Date Remapper.
+3. Check source configuration and pipeline order.
+4. Inspect official timestamp in processing output.
+5. Search new logs in the corresponding Datadog window.
+6. Switch display timezone if needed to confirm the same instant.
+7. Cross-check with a test metric/trace having a known timestamp, noting remaining lag.
 
-Một field timestamp đẹp trong JSON chưa đủ; phải kiểm tra thời gian chính thức được dùng để tìm kiếm.
+A nicely formatted timestamp field in JSON is not enough; you must verify the official timestamp used for search.
 
-## 12. Chẩn đoán khi log nằm sai khoảng
+## 12. Diagnosing When Logs Sit in the Wrong Range
 
-### Không thấy trong cửa sổ vừa gửi
+### Not Visible in the Just-Sent Window
 
-Kiểm tra nguồn timestamp, timezone, độ trễ, đồng hồ, tổ chức/site và giới hạn tiếp nhận. Mở rộng có kiểm soát để tìm theo sự kiện thử, không gửi lặp vô hạn.
+Check timestamp source, timezone, lag, clocks, organization/site, and ingestion limits. Widen the search window in a controlled way to locate the test event instead of resending endlessly.
 
-### Trường parse đúng nhưng Date Remapper không đổi
+### Field Parsed Right, Yet Date Remapper Made No Change
 
-Kiểm tra tên attribute, kiểu đầu vào, khả năng định dạng và việc remapper khác đã được áp dụng trước đó. Cũng cần bảo đảm đang xem bản ghi mới sau cấu hình, không phải dữ liệu lịch sử.
+Check attribute name, input type, format compatibility, and whether another remapper was already applied earlier. Also ensure you are inspecting new records after configuration, not historical data.
 
-### Mọi log lệch đúng một số giờ
+### Every Log Shifted by an Exact Number of Hours
 
-Xem nguồn đã có offset hay chưa và parser có bị gán timezone sai hoặc chuyển thủ công thêm lần nữa không. Phân biệt với cài đặt hiển thị của người dùng.
+Check whether the source already has an offset and whether the parser applied the wrong timezone or a manual shift was added on top. Separate this from user display settings.
 
-### Chỉ lỗi ở một số ngày
+### Fails Only on Certain Dates
 
-Xem pattern ngày/tháng, locale, phần thập phân hoặc ranh giới năm. Một fixture duy nhất không kiểm chứng được mọi format nguồn.
+Check day/month patterns, locale, fractional seconds, or year boundaries. A single fixture cannot verify every source format variation.
 
-### Sau thay forwarder thì thời gian đổi
+### Time Changed After Changing Forwarder
 
-Kiểm tra field envelope nào được chọn, pipeline/source có đổi không và nội dung ứng dụng có bị bọc thêm một lớp chưa parse. Region của forwarder không nên tự quyết định timezone của sự kiện nguồn.
+Check which envelope field is selected, whether pipeline/source changed, and whether application content was wrapped in an unparsed layer. A forwarder's region should not dictate the source event's timezone.
 
-## 13. Tác động tới các khả năng khác
+## 13. Impact on Other Capabilities
 
-### Tương quan logs với traces
+### Correlating Logs with Traces
 
-Ngay cả khi trace ID đúng, timestamp lệch có thể làm cuộc điều tra khó hiểu hoặc đường tìm theo cửa sổ không khớp. Giữ ngữ cảnh và thời gian cùng đúng.
+Even when trace ID is right, skewed timestamps can confuse investigations or cause windowed lookups to miss. Keep both context and time accurate.
 
-### Metrics tạo từ logs
+### Log-Based Metrics
 
-Một quy tắc suy metric có thể chịu ngữ nghĩa thời gian và giới hạn dữ liệu tương ứng. Thay timestamp có thể đổi cách người dùng đối chiếu metric với sự kiện.
+A metric derivation rule may follow time semantics and corresponding data limits. Changing timestamps can alter how users align metrics with events.
 
-### Dòng thời gian deploy và sự cố
+### Deployment and Incident Timelines
 
-Nếu log dùng giờ nhận còn deployment dùng giờ xảy ra, backlog có thể tạo tương quan sai. Ghi rõ chất lượng đồng hồ và độ trễ khi kết luận quan hệ nhân quả.
+If logs use receive time while deployments use occurrence time, backlogs can create false correlations. State clock quality and lag clearly when concluding causality.
 
-### Quản lý dữ liệu lịch sử
+### Managing Historical Data
 
-Sửa pipeline không nên được mặc định là viết lại thời gian của toàn bộ logs đã lưu. Khả năng xử lý lại hoặc nhập lịch sử nếu có cần được xác nhận riêng.
+Editing a pipeline should not be assumed to rewrite timestamps of all stored logs. Reprocessing or historical import capabilities, if any, must be verified separately.
 
-## 14. Quản lý cấu hình thời gian
+## 14. Managing Time Configuration
 
-Có thể duy trì một hợp đồng ngắn:
+You can maintain a short contract:
 
 ```text
-Nguồn: checkout application logs
-Field nguồn: app.event_time
-Ý nghĩa: request đã kết thúc tại ứng dụng
-Format: ISO 8601 có timezone, hoặc parser local theo schema được chỉ định
-Đơn vị epoch nếu dùng: ghi rõ, không suy đoán
-Pipeline phụ thuộc: parser trước Date Remapper
-Chủ sở hữu: nhóm checkout/nền tảng quan sát
-Kiểm chứng: hai biểu diễn timezone của cùng mốc và bản ghi mới đầu cuối
+Source: checkout application logs
+Source field: app.event_time
+Meaning: request completed in application
+Format: ISO 8601 with timezone, or local parser per specified schema
+Epoch unit if used: explicitly documented, never guessed
+Pipeline dependency: parser before Date Remapper
+Owner: checkout / observability platform team
+Verification: two timezone representations of same instant and end-to-end new record
 ```
 
-Khi đổi logging library, runtime, forwarder hoặc schema, chạy lại những fixture thời gian quan trọng. Một thay đổi nhỏ về field hoặc đơn vị có thể làm log xuất hiện sai toàn bộ cửa sổ.
+When changing logging libraries, runtimes, forwarders, or schemas, rerun key time fixtures. A minor change in field or unit can push logs across completely wrong windows.
 
-## 15. Những lỗi thường gặp
+## 15. Common Mistakes
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Chọn thời gian scheduled thay event | Dòng thời gian sai nghĩa | Viết hợp đồng mốc sự kiện |
-| Có field nhưng chưa remap | Log vẫn theo thời gian khác | Kiểm tra thời gian chính thức |
-| Remap trước parser | Nguồn chưa tồn tại/hợp lệ | Sắp đúng phụ thuộc |
-| Chuỗi local bị coi là UTC | Lệch giờ | Gán timezone đúng với nguồn |
-| Offset đã có nhưng còn cộng thủ công | Lệch hai lần | Dùng một cơ chế diễn giải rõ |
-| Giây và mili giây bị nhầm | Thời điểm rất xa hoặc bị từ chối | Chuẩn hóa đúng đơn vị |
-| Nhiều Date Remapper được coi là ghi đè cuối | Kết quả không như kỳ vọng | Kiểm tra ưu tiên, chọn một chủ thời gian |
-| Chỉ xem một dòng mẫu | Bỏ sót format/biên ngày | Ma trận fixture đại diện |
-| Dùng giờ nhận để che backlog | Mất tương quan sự kiện | Giữ nghĩa event time và theo dõi độ trễ riêng |
+| Choosing scheduled time instead of event time | Misleading timeline | Write an event-milestone contract |
+| Field exists yet unremapped | Logs remain on another timestamp | Inspect official timestamp |
+| Remapping before parser | Source does not exist/isn't valid yet | Order dependencies properly |
+| Local string treated as UTC | Hour shift | Assign timezone matching source |
+| Offset already present plus manual addition | Double shift | Use one clear interpretation mechanism |
+| Seconds and milliseconds confused | Distant timestamp or rejected | Normalize right unit |
+| Assuming multiple Date Remappers override last | Unexpected outcome | Check precedence, pick one time owner |
+| Checking only one sample line | Misses formats/date boundaries | Representative fixture matrix |
+| Using receive time to hide backlog | Loses event correlation | Preserve event time semantics and monitor lag separately |
 
-## 16. Bài thực hành Date Remapper
+## 16. Date Remapper Practice Lab
 
-Trong môi trường được phép:
+In an allowed environment:
 
-1. Chọn một schema log tổng hợp và thời điểm sự kiện có nghĩa.
-2. Ghi format, timezone hoặc đơn vị epoch của nguồn.
-3. Tạo parser nếu field chưa được trích xuất/chuẩn hóa.
-4. Đặt Date Remapper sau bước cung cấp field hợp lệ.
-5. Kiểm tra pipeline khác có nhận trách nhiệm thời gian không.
-6. Thử hai biểu diễn cùng thời điểm với timezone khác nhau.
-7. Xác nhận thời gian chính thức và cửa sổ tìm kiếm của log mới.
-8. Giải thích một lỗi đơn vị và một lỗi timezone.
-9. Mô tả cách quan sát dữ liệu đến muộn mà không đổi nghĩa sự kiện.
-10. Ghi chủ sở hữu và fixture cần chạy khi schema thay đổi.
+1. Choose a synthetic log schema and a meaningful event timestamp.
+2. Document source format, timezone, or epoch unit.
+3. Build a parser if the field is not yet extracted/normalized.
+4. Place Date Remapper after the step providing the valid field.
+5. Check whether other pipelines claim time responsibility.
+6. Test two representations of the same instant with different timezones.
+7. Confirm the official timestamp and search window of new logs.
+8. Explain one unit mistake and one timezone mistake.
+9. Describe how to observe late-arriving data without altering event semantics.
+10. Document the owner and fixtures to run when schema changes.
 
-Bài học hoàn tất khi người học chứng minh được thời gian chính thức của log phản ánh đúng mốc nguồn đã chọn. Date Remapper có giá trị khi đi cùng parser, đơn vị, timezone và thứ tự rõ ràng, giúp logs trong Datadog nằm đúng dòng thời gian để phục vụ điều tra cùng các tín hiệu khác.
+The lesson is complete when the learner proves the log's official timestamp reflects the chosen source milestone. Date Remapper is valuable when paired with explicit parsing, units, timezones, and ordering, placing logs in Datadog on the right timeline for investigation alongside other signals.

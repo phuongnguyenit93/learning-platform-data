@@ -1,52 +1,52 @@
-# Chọn phiên bản Micrometer tương thích với JDK và framework
+# Choosing a Micrometer Version Compatible with Your JDK and Framework
 
-## Mục tiêu
+## Objectives
 
-Khi thêm Micrometer vào một ứng dụng Java, câu hỏi đầu tiên thường là nên dùng phiên bản Micrometer nào. Chọn phiên bản mới nhất theo số phiên bản chưa đủ để bảo đảm ứng dụng chạy được. Phiên bản đó còn phải phù hợp với JDK dùng để biên dịch và chạy ứng dụng, framework đang sử dụng, các thư viện tích hợp và registry xuất metrics.
+When adding Micrometer to a Java application, the first question is usually which Micrometer version to use. Picking the latest version by version number alone is not enough to guarantee the application will run. That version must also match the JDK used to compile and run the application, the framework in use, the integration libraries, and the metrics export registry.
 
-Quyết định này có ảnh hưởng trực tiếp đến khả năng biên dịch, khởi động, tự cấu hình và nâng cấp về sau. Một phiên bản Micrometer có thể chạy độc lập trên một JDK nhất định nhưng vẫn không tương thích với bộ thư viện mà framework đang quản lý. Vì vậy, hãy kiểm tra toàn bộ dependency graph trước khi thêm hoặc nâng cấp dependency.
+This decision directly affects compilation, startup, auto-configuration, and future upgrades. A Micrometer version may run standalone on a given JDK yet still be incompatible with the set of libraries managed by the framework. Therefore, check the entire dependency graph before adding or upgrading dependencies.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định JDK tối thiểu của ứng dụng và của các module Micrometer cần dùng.
-- Chọn phiên bản Micrometer theo phiên bản Spring Boot hoặc framework đang chạy.
-- Dùng BOM để đồng bộ phiên bản core, registry và test module.
-- Khai báo dependency bằng Maven hoặc Gradle.
-- Kiểm tra phiên bản thực tế được resolve và xác minh ứng dụng sau khi nâng cấp.
+- Identify the minimum JDK of your application and of the Micrometer modules you need.
+- Choose a Micrometer version based on the Spring Boot or framework version you are running.
+- Use a BOM to align core, registry, and test module versions.
+- Declare dependencies with Maven or Gradle.
+- Inspect the actually resolved versions and verify the application after an upgrade.
 
-## Ba lớp tương thích cần kiểm tra
+## Three Compatibility Layers to Check
 
-Việc chọn phiên bản nên đi theo thứ tự sau:
+Version selection should follow this order:
 
-1. **JDK của ứng dụng:** xác định phiên bản Java thấp nhất mà môi trường build, môi trường chạy và image triển khai phải hỗ trợ.
-2. **Framework và nền tảng:** xác định phiên bản Spring Boot, Spring Framework hoặc framework khác; đọc yêu cầu JDK và bộ dependency được framework kiểm thử.
-3. **Micrometer và registry:** chọn dòng Micrometer tương thích với framework, sau đó dùng đúng module registry cho backend metrics.
+1. **Application JDK:** Identify the lowest Java version that your build environment, runtime environment, and deployment image must support.
+2. **Framework and platform:** Identify the Spring Boot, Spring Framework, or other framework version; review its JDK requirements and the dependency set tested by the framework.
+3. **Micrometer and registry:** Choose the Micrometer release line compatible with the framework, then use the appropriate registry module for your metrics backend.
 
-Micrometer core là thư viện Java tương đối độc lập với framework. Phần lớn artifact Micrometer hoạt động với Java 8 trở lên, nhưng một số artifact bổ sung có yêu cầu cao hơn, chẳng hạn module dành riêng cho Java 11 hoặc Jetty 11. Khi ứng dụng dùng Spring Boot, yêu cầu JDK của Spring Boot thường cao hơn yêu cầu cơ bản của Micrometer và trở thành giới hạn cần tuân thủ.
+Micrometer core is a relatively framework-independent Java library. Most Micrometer artifacts work with Java 8 and later, though some additional artifacts have higher requirements, such as modules dedicated to Java 11 or Jetty 11. When an application uses Spring Boot, Spring Boot's JDK requirement is usually higher than Micrometer's baseline requirement and becomes the limiting constraint to follow.
 
-Ngoài JDK, hãy kiểm tra cả các thành phần liên quan:
+Beyond the JDK, also check related components:
 
-- Phiên bản Spring Framework và Spring Boot.
-- Phiên bản Kotlin hoặc Groovy nếu dự án sử dụng các ngôn ngữ này.
-- Servlet container hoặc web server nếu có module tích hợp tương ứng.
-- Phiên bản client của hệ thống giám sát và giao thức export.
-- Các thư viện khác đang dùng chung Micrometer như Spring Integration, Reactor hoặc Hibernate.
+- Spring Framework and Spring Boot versions.
+- Kotlin or Groovy versions if the project uses those languages.
+- The servlet container or web server if a corresponding integration module is used.
+- Monitoring system client versions and export protocols.
+- Other libraries sharing Micrometer, such as Spring Integration, Reactor, or Hibernate.
 
-Không nên xem hai dependency cùng biên dịch được là đủ tương thích. Chúng còn phải phối hợp được ở runtime và nằm trong các dòng phiên bản được nhà cung cấp hỗ trợ.
+Do not assume two dependencies are compatible simply because they compile together. They must also work together at runtime and belong to vendor-supported release lines.
 
-## Kiểm tra yêu cầu JDK
+## Checking JDK Requirements
 
-### Phân biệt JDK build và JDK runtime
+### Distinguishing Build JDK and Runtime JDK
 
-Một dự án có thể được biên dịch trên JDK mới nhưng triển khai trên JRE hoặc JDK cũ hơn. Trong trường hợp đó, phiên bản Java của compiler không chứng minh rằng mọi dependency đều chạy được trên runtime.
+A project may be compiled on a newer JDK yet deployed on an older JRE or JDK. In that case, the compiler's Java version does not prove that every dependency can run on the runtime.
 
-Hãy kiểm tra ít nhất ba nơi:
+Check at least three places:
 
-- JDK chạy Maven hoặc Gradle trên máy phát triển và CI.
-- Java toolchain hoặc cấu hình source/target/release của dự án.
-- JDK có trong container image hoặc máy chủ triển khai.
+- The JDK running Maven or Gradle on developer machines and CI.
+- The Java toolchain or the project's source/target/release configuration.
+- The JDK present in the container image or deployment host.
 
-Các lệnh sau giúp xác định môi trường hiện tại:
+The following commands help identify the current environment:
 
 ~~~bash
 java -version
@@ -54,7 +54,7 @@ java -version
 ./gradlew --version
 ~~~
 
-Trên Windows, có thể dùng các wrapper tương ứng:
+On Windows, you can use the corresponding wrappers:
 
 ~~~powershell
 java -version
@@ -62,9 +62,9 @@ java -version
 .\gradlew.bat --version
 ~~~
 
-Lệnh wrapper cho biết phiên bản Java mà Maven hoặc Gradle đang dùng. Cấu hình toolchain và runtime triển khai vẫn cần được kiểm tra riêng.
+The wrapper commands show which Java version Maven or Gradle is running on. Toolchain settings and the deployment runtime still need to be checked separately.
 
-Ví dụ, dự án có thể khai báo Java toolchain 17 trong Gradle:
+For example, a project can declare a Java 17 toolchain in Gradle:
 
 ~~~kotlin
 java {
@@ -74,53 +74,53 @@ java {
 }
 ~~~
 
-Toolchain giúp thống nhất compiler được dùng khi build. Nó không tự nâng JDK trong container production. Image triển khai vẫn phải chứa JDK/JRE đủ mới để nạp được bytecode của ứng dụng và các dependency.
+A toolchain standardizes the compiler used during builds. It does not automatically upgrade the JDK inside the production container. The deployment image must still contain a JDK/JRE new enough to load the bytecode of both the application and its dependencies.
 
-### Yêu cầu JDK của Spring Boot
+### Spring Boot JDK Requirements
 
-Spring Boot quy định baseline JDK cho toàn ứng dụng. Các con số sau là ví dụ từ các bản phát hành ổn định được công bố tại thời điểm tháng 11 năm 2026:
+Spring Boot defines the JDK baseline for the entire application. The following figures are examples from stable releases published as of November 2026:
 
-| Nền tảng | JDK tối thiểu | Dải JDK được công bố tương thích | Spring Framework tối thiểu |
+| Platform | Minimum JDK | Published Supported JDK Range | Minimum Spring Framework |
 |---|---:|---:|---|
-| Spring Boot 3.5.16 | 17 | đến Java 25 | 6.2.19 |
-| Spring Boot 4.2.0 | 17 | đến Java 27 | 7.1.0 |
+| Spring Boot 3.5.16 | 17 | up to Java 25 | 6.2.19 |
+| Spring Boot 4.2.0 | 17 | up to Java 27 | 7.1.0 |
 
-Đây là yêu cầu của từng bản Spring Boot, không phải ma trận tương thích riêng của Micrometer. Một bản Spring Boot mới có thể hỗ trợ JDK mới hơn mà không có nghĩa mọi ứng dụng cũ đã sẵn sàng nâng cấp. Hãy kiểm tra phiên bản cụ thể mà dự án đang dùng trong tài liệu System Requirements của Spring Boot.
+These are requirements of the specific Spring Boot releases, not a standalone Micrometer compatibility matrix. A newer Spring Boot release may support newer JDKs, which does not mean every legacy application is ready to upgrade. Always check the exact version your project uses in Spring Boot's System Requirements documentation.
 
-### Yêu cầu riêng của module Micrometer
+### Module-Specific Micrometer Requirements
 
-Micrometer được chia thành nhiều artifact. Module core chứa API instrumentation và các loại meter phổ biến. Các module tích hợp bổ sung có thể sử dụng API hoặc lớp của JDK, web server hay framework cụ thể.
+Micrometer is split into multiple artifacts. The core module contains the instrumentation API and common meter types. Additional integration modules may use APIs or classes from a specific JDK, web server, or framework.
 
-Ví dụ:
+For example:
 
-- micrometer-core cung cấp API metrics chung.
-- micrometer-registry-prometheus cung cấp registry xuất metrics theo định dạng Prometheus.
-- micrometer-test cung cấp tiện ích kiểm thử.
-- micrometer-java11 hoặc micrometer-jetty11 là các module có yêu cầu JDK hoặc nền tảng riêng.
-- micrometer-java21 bổ sung instrumentation dành cho các khả năng của Java 21, ví dụ quan sát virtual threads trong tích hợp phù hợp.
+- micrometer-core provides the general metrics API.
+- micrometer-registry-prometheus provides the registry that exports metrics in Prometheus format.
+- micrometer-test provides testing utilities.
+- micrometer-java11 or micrometer-jetty11 are modules with specific JDK or platform requirements.
+- micrometer-java21 adds instrumentation for Java 21 capabilities, such as observing virtual threads in supported integrations.
 
-Khi chọn module có tên gắn với phiên bản JDK, hãy kiểm tra đúng tài liệu của artifact đó. Không suy ra rằng mọi module trong Micrometer đều có cùng baseline Java với micrometer-core.
+When choosing a module whose name is tied to a JDK version, check the documentation for that specific artifact. Do not assume every module in Micrometer shares the same Java baseline as micrometer-core.
 
-## Chọn phiên bản theo framework
+## Choosing a Version by Framework
 
-### Khi dùng Spring Boot
+### When Using Spring Boot
 
-Spring Boot cung cấp một bộ dependency đã được chọn và kiểm thử cùng nhau thông qua BOM spring-boot-dependencies. Bộ này quản lý phiên bản Micrometer và các thư viện liên quan. Nếu dự án đã dùng Spring Boot dependency management, hãy để Spring Boot chọn phiên bản Micrometer.
+Spring Boot provides a curated set of dependencies selected and tested together through the spring-boot-dependencies BOM. This BOM manages the versions of Micrometer and related libraries. If your project already uses Spring Boot dependency management, let Spring Boot choose the Micrometer version.
 
-Hai ví dụ dưới đây cho thấy phiên bản Micrometer được quản lý theo dòng Spring Boot tại thời điểm tháng 11 năm 2026:
+The two examples below show the Micrometer versions managed by Spring Boot release lines as of November 2026:
 
-| Spring Boot | Phiên bản Micrometer do BOM quản lý | Ghi chú |
+| Spring Boot | BOM-Managed Micrometer Version | Notes |
 |---|---:|---|
-| 3.5.16 | 1.15.12 | Dòng Spring Boot 3.5, yêu cầu Java 17 trở lên |
-| 4.2.0 | 1.18.0 | Dòng Spring Boot 4.2, yêu cầu Java 17 trở lên |
+| 3.5.16 | 1.15.12 | Spring Boot 3.5 line, requires Java 17 or later |
+| 4.2.0 | 1.18.0 | Spring Boot 4.2 line, requires Java 17 or later |
 
-Các phiên bản trong bảng là ví dụ tham chiếu theo bản phát hành được nêu, không phải quy tắc cố định cho mọi bản vá của Spring Boot. Khi nâng cấp Spring Boot, hãy xem lại managed dependency coordinates của đúng phiên bản mới.
+The versions in the table are reference examples for the stated releases, not fixed rules for every Spring Boot patch release. When upgrading Spring Boot, review the managed dependency coordinates for that exact new version.
 
-Một lợi ích quan trọng của BOM là các module Micrometer được giữ đồng bộ. Nếu registry Prometheus được khai báo mà không có version, Spring Boot sẽ chọn phiên bản phù hợp với bộ dependency của mình.
+An important benefit of the BOM is keeping Micrometer modules aligned. If the Prometheus registry is declared without a version, Spring Boot selects the version matching its dependency set.
 
 ### Spring Boot 3.x
 
-Với Spring Boot 3.x, Actuator cung cấp tích hợp và auto-configuration cho Micrometer. Ví dụ dưới đây thêm Actuator và registry Prometheus. Phiên bản của các dependency được Spring Boot quản lý:
+With Spring Boot 3.x, Actuator provides Micrometer integration and auto-configuration. The example below adds Actuator and the Prometheus registry. Dependency versions are managed by Spring Boot:
 
 ~~~xml
 <dependencies>
@@ -137,7 +137,7 @@ Với Spring Boot 3.x, Actuator cung cấp tích hợp và auto-configuration ch
 </dependencies>
 ~~~
 
-Với Gradle Kotlin DSL, nếu dự án đã áp dụng Spring Boot plugin và cấu hình dependency management tương ứng:
+With Gradle Kotlin DSL, if the project has applied the Spring Boot plugin and configured the corresponding dependency management:
 
 ~~~kotlin
 dependencies {
@@ -146,11 +146,11 @@ dependencies {
 }
 ~~~
 
-Không cần gắn một phiên bản Micrometer riêng vào từng dependency. Khi dùng Spring Boot parent hoặc BOM, hãy để dependency management cung cấp version.
+There is no need to pin a separate Micrometer version on each dependency. When using the Spring Boot parent or BOM, let dependency management supply the version.
 
 ### Spring Boot 4.x
 
-Spring Boot 4 có cấu trúc module và starter được tách rõ hơn. Starter Micrometer Metrics có tên spring-boot-starter-micrometer-metrics. Với ứng dụng cần Actuator endpoint và Micrometer metrics, có thể khai báo các dependency sau:
+Spring Boot 4 separates modules and starters more explicitly. The Micrometer Metrics starter is named spring-boot-starter-micrometer-metrics. For an application needing Actuator endpoints and Micrometer metrics, you can declare the following dependencies:
 
 ~~~xml
 <dependencies>
@@ -172,7 +172,7 @@ Spring Boot 4 có cấu trúc module và starter được tách rõ hơn. Starte
 </dependencies>
 ~~~
 
-Với Gradle Kotlin DSL:
+With Gradle Kotlin DSL:
 
 ~~~kotlin
 dependencies {
@@ -182,13 +182,13 @@ dependencies {
 }
 ~~~
 
-Các dependency trên phải dùng cùng phiên bản Spring Boot BOM. Không tự gán version cho registry nếu BOM đã quản lý nó. Khi dùng một starter cấp cao hơn đã kéo Micrometer Metrics vào dependency graph, tránh khai báo trùng lặp không cần thiết; hãy kiểm tra dependency tree để biết thành phần nào đã được đưa vào.
+These dependencies must use the same Spring Boot BOM version. Do not assign a manual version to the registry if the BOM already manages it. When using a higher-level starter that already brings Micrometer Metrics into the dependency graph, avoid redundant declarations; inspect the dependency tree to see what is already included.
 
-### Khi không dùng Spring Boot
+### When Not Using Spring Boot
 
-Với ứng dụng Java thuần hoặc ứng dụng dùng Spring Framework mà không dùng Spring Boot dependency management, có thể nhập Micrometer BOM để đồng bộ các artifact Micrometer.
+For plain Java applications or applications using Spring Framework without Spring Boot dependency management, you can import the Micrometer BOM to align Micrometer artifacts.
 
-Ví dụ Gradle:
+Gradle example:
 
 ~~~kotlin
 dependencies {
@@ -199,7 +199,7 @@ dependencies {
 }
 ~~~
 
-Ví dụ Maven:
+Maven example:
 
 ~~~xml
 <dependencyManagement>
@@ -234,122 +234,122 @@ Ví dụ Maven:
 </dependencies>
 ~~~
 
-Phiên bản 1.18.0 trong ví dụ là phiên bản minh họa cho một bộ Micrometer BOM ở thời điểm bài viết được cập nhật. Khi bắt đầu dự án mới, hãy kiểm tra trang phát hành và chính sách hỗ trợ để chọn bản vá mới nhất còn được hỗ trợ, đồng thời xác nhận JDK của tất cả module cần dùng.
+Version 1.18.0 in the example illustrates a Micrometer BOM release at the time this article was updated. When starting a new project, check the releases page and support policy to pick the latest supported patch release, and verify the JDK requirement of every module you need.
 
-Nếu framework khác đã cung cấp BOM hoặc extension riêng cho Micrometer, hãy ưu tiên bộ dependency mà framework đó hỗ trợ. Chỉ nhập Micrometer BOM trực tiếp khi không có một dependency management phù hợp hơn.
+If another framework already provides its own BOM or extension for Micrometer, prefer the dependency set supported by that framework. Only import the Micrometer BOM directly when no more suitable dependency management exists.
 
-## BOM và quản lý phiên bản
+## BOM and Version Management
 
-### BOM giải quyết vấn đề gì?
+### What Problem Does a BOM Solve?
 
-Micrometer có nhiều artifact được phát hành cùng một dòng phiên bản, chẳng hạn:
+Micrometer has multiple artifacts released together in a single release train, such as:
 
 - micrometer-core.
 - micrometer-commons.
 - micrometer-observation.
-- micrometer-registry-prometheus hoặc registry cho backend khác.
+- micrometer-registry-prometheus or a registry for another backend.
 - micrometer-test.
 
-Nếu mỗi artifact được gán một version độc lập, dự án có thể vô tình trộn các module từ những dòng phát hành khác nhau. Khi API nội bộ hoặc hành vi tích hợp thay đổi, việc trộn phiên bản có thể gây lỗi biên dịch hoặc lỗi runtime.
+If each artifact is given an independent version, the project can accidentally mix modules from different release lines. When internal APIs or integration behavior change, mixing versions can cause compilation failures or runtime errors.
 
-BOM (Bill of Materials) khai báo phiên bản được khuyến nghị cho một nhóm dependency. Sau khi import BOM, các dependency thuộc nhóm đó có thể được khai báo mà không cần lặp lại version.
+A BOM (Bill of Materials) declares recommended versions for a group of dependencies. After importing the BOM, dependencies in that group can be declared without repeating their versions.
 
-Hãy chỉ dùng một nguồn quản lý phiên bản chính cho cùng một nhóm dependency:
+Use only one primary version management source for the same group of dependencies:
 
-| Loại dự án | Nguồn quản lý nên ưu tiên |
+| Project Type | Preferred Management Source |
 |---|---|
-| Spring Boot có parent/BOM | Spring Boot dependency management |
-| Spring Framework không dùng Boot | Micrometer BOM hoặc BOM nền tảng của tổ chức |
-| Java thuần | Micrometer BOM |
-| Framework khác có extension metrics | BOM/extension chính thức của framework |
+| Spring Boot with parent/BOM | Spring Boot dependency management |
+| Spring Framework without Boot | Micrometer BOM or organization platform BOM |
+| Plain Java | Micrometer BOM |
+| Other framework with a metrics extension | Official framework BOM/extension |
 
-Không nên vừa để Spring Boot BOM quản lý Micrometer, vừa import một Micrometer BOM khác mà không có lý do và kiểm tra rõ thứ tự ưu tiên. Hai BOM có thể đưa ra các version khác nhau; kết quả cuối cùng phụ thuộc quy tắc resolution của Maven hoặc Gradle.
+Do not let the Spring Boot BOM manage Micrometer while simultaneously importing another Micrometer BOM without a clear reason and checking precedence rules. Two BOMs can specify different versions; the final outcome depends on Maven or Gradle resolution rules.
 
-### Không chỉ nâng riêng micrometer-core
+### Do Not Upgrade Only micrometer-core
 
-Một lỗi thường gặp là nâng micrometer-core lên bản mới nhưng để micrometer-registry-prometheus hoặc micrometer-test ở bản cũ. Điều này làm dependency graph không đồng nhất.
+A common mistake is upgrading micrometer-core to a newer version while leaving micrometer-registry-prometheus or micrometer-test on an older version. This makes the dependency graph inconsistent.
 
-Nếu cần ghi đè version do framework quản lý:
+If you need to override a framework-managed version:
 
-1. Xác định lỗi hoặc tính năng cụ thể cần giải quyết.
-2. Kiểm tra phiên bản Micrometer được framework hỗ trợ.
-3. Đọc release notes và compatibility notes của Micrometer.
-4. Kiểm tra các artifact Micrometer liên quan có thể nâng cùng nhau hay không.
-5. Chạy kiểm thử biên dịch, unit test, integration test và kiểm tra export.
-6. Ghi lại lý do override để lần nâng cấp framework sau có thể đánh giá lại.
+1. Identify the specific bug or feature you need to address.
+2. Check which Micrometer versions the framework supports.
+3. Read Micrometer's release notes and compatibility notes.
+4. Check whether related Micrometer artifacts can be upgraded together.
+5. Run compilation checks, unit tests, integration tests, and export verification.
+6. Document the reason for the override so it can be re-evaluated on the next framework upgrade.
 
-Không dùng một version override chỉ vì nó có số lớn hơn. Phiên bản mới có thể thay đổi API, module hoặc hành vi mà framework chưa tích hợp và kiểm thử.
+Do not override a version simply because its number is higher. A newer version may change APIs, modules, or behaviors that the framework has not yet integrated and tested.
 
-## Xem chính sách hỗ trợ của Micrometer
+## Reviewing Micrometer's Support Policy
 
-Tương thích kỹ thuật và được hỗ trợ là hai tiêu chí khác nhau. Một dòng phiên bản cũ có thể vẫn chạy được nhưng đã hết thời hạn nhận bản sửa lỗi cộng đồng.
+Technical compatibility and active support are two different criteria. An older release line may still run, yet have passed its community bug-fix window.
 
-Trang chính sách hỗ trợ Micrometer công bố thời điểm phát hành và thời điểm kết thúc hỗ trợ cho từng dòng. Tại thời điểm tháng 11 năm 2026, thông tin được công bố gồm:
+The Micrometer support policy page publishes the initial release date and end-of-support date for each line. As of November 2026, the published information includes:
 
-| Dòng Micrometer | Bắt đầu phát hành | Kết thúc OSS support |
+| Micrometer Line | Initial Release | End of OSS Support |
 |---|---|---|
 | 1.18.x | 2026-11 | 2027-12 |
 | 1.17.x | 2026-06 | 2027-07 |
 | 1.16.x | 2025-11 | 2026-12 |
 | 1.15.x | 2025-05 | 2026-06 |
 
-OSS support là thời gian cộng đồng cung cấp các bản sửa lỗi và cập nhật bảo mật. Một số dòng có thể tiếp tục được hỗ trợ theo hợp đồng doanh nghiệp sau khi kết thúc OSS support. Hãy đọc chính sách hiện hành thay vì chỉ nhìn số phiên bản.
+OSS support is the period during which the community provides bug fixes and security updates. Some lines may continue to receive commercial support after OSS support ends. Check the current policy rather than relying solely on version numbers.
 
-Ví dụ, Spring Boot 3.5.16 quản lý Micrometer 1.15.12. Theo lịch hỗ trợ Micrometer, dòng 1.15.x đã qua mốc kết thúc OSS support vào tháng 6 năm 2026, dù có thể còn chương trình hỗ trợ doanh nghiệp mở rộng. Nếu yêu cầu vận hành bắt buộc phải dùng dòng Micrometer còn OSS support, nhóm cần đánh giá lộ trình framework, chính sách hỗ trợ doanh nghiệp và compatibility trước khi thay đổi BOM.
+For example, Spring Boot 3.5.16 manages Micrometer 1.15.12. According to Micrometer's support schedule, the 1.15.x line passed its OSS support end date in June 2026, even though extended commercial support programs may exist. If operational policy requires a Micrometer line still under OSS support, the team needs to evaluate the framework roadmap, commercial support policies, and compatibility before changing the BOM.
 
-Đối với production:
+For production:
 
-- Ưu tiên bản stable và bản vá mới nhất trong dòng được hỗ trợ.
-- Tránh dùng SNAPSHOT, milestone hoặc release candidate làm dependency production nếu không có quy trình thử nghiệm riêng.
-- Kiểm tra advisory bảo mật và release notes trước mỗi lần nâng cấp.
-- Ghi nhận thời điểm kết thúc hỗ trợ của dependency quan trọng trong kế hoạch nâng cấp.
+- Prefer stable releases and the latest patch version in a supported line.
+- Avoid using SNAPSHOT, milestone, or release candidate versions as production dependencies unless you have a dedicated testing process.
+- Check security advisories and release notes before every upgrade.
+- Track end-of-support dates for critical dependencies in your upgrade plan.
 
-## Kiểm tra dependency đã được resolve
+## Inspecting Resolved Dependencies
 
-Khai báo trong build file chỉ mô tả yêu cầu. Maven hoặc Gradle mới là nơi quyết định phiên bản thực tế sau khi áp dụng BOM, dependency constraints và các dependency bắc cầu.
+Declarations in a build file only express intent. Maven or Gradle determines the actual versions after applying BOMs, dependency constraints, and transitive dependencies.
 
 ### Maven
 
-Xem tất cả dependency Micrometer trong cây dependency:
+View all Micrometer dependencies in the dependency tree:
 
 ~~~bash
 ./mvnw dependency:tree -Dincludes=io.micrometer
 ~~~
 
-Nếu dùng Windows:
+On Windows:
 
 ~~~powershell
 .\mvnw.cmd dependency:tree -Dincludes=io.micrometer
 ~~~
 
-Có thể xuất effective POM để kiểm tra dependency management sau khi Maven áp dụng parent và các BOM:
+You can generate the effective POM to inspect dependency management after Maven applies the parent and BOMs:
 
 ~~~bash
 ./mvnw help:effective-pom
 ~~~
 
-Trong kết quả, kiểm tra các artifact như micrometer-core, micrometer-commons, micrometer-observation và registry đang dùng có cùng dòng phiên bản hay không.
+In the output, verify whether artifacts such as micrometer-core, micrometer-commons, micrometer-observation, and your registry share the same version line.
 
 ### Gradle
 
-Xem dependency tree của runtime:
+View the runtime dependency tree:
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
 ~~~
 
-Tìm lý do Gradle chọn một version cụ thể:
+Find out why Gradle selected a specific version:
 
 ~~~bash
 ./gradlew dependencyInsight --dependency micrometer-core --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency micrometer-registry-prometheus --configuration runtimeClasspath
 ~~~
 
-Lệnh dependencyInsight đặc biệt hữu ích khi một dependency bắc cầu yêu cầu phiên bản khác với phiên bản do BOM cung cấp. Kết quả cho biết đường dependency và quy tắc resolution dẫn đến version cuối cùng.
+The dependencyInsight command is especially helpful when a transitive dependency requests a different version than the one provided by the BOM. Its output shows the dependency path and resolution rule that led to the final version.
 
-### Đọc kết quả
+### Reading the Output
 
-Giả sử dependency tree hiển thị:
+Suppose the dependency tree displays:
 
 ~~~text
 io.micrometer:micrometer-core:1.18.0
@@ -358,79 +358,79 @@ io.micrometer:micrometer-observation:1.18.0
 io.micrometer:micrometer-registry-prometheus:1.18.0
 ~~~
 
-Đây là dấu hiệu các module chính đang dùng cùng một dòng. Nếu kết quả có cả 1.15.x và 1.18.x, hãy tìm dependency kéo phiên bản cũ vào, sau đó xác định cách xử lý ở BOM hoặc dependency constraints. Không loại trừ module một cách tùy tiện vì dependency bắc cầu có thể được một thư viện khác sử dụng.
+This indicates that the core modules are aligned on the same line. If the output shows both 1.15.x and 1.18.x, find which dependency pulled in the older version, then decide how to handle it in the BOM or dependency constraints. Do not exclude modules arbitrarily, as a transitive dependency may be required by another library.
 
-## Quy trình chọn phiên bản trong một dự án mới
+## Version Selection Workflow for a New Project
 
-Hãy thực hiện theo trình tự:
+Follow this sequence:
 
-1. **Chốt JDK production.** Xác định JDK nhỏ nhất mà ứng dụng phải chạy trên máy chủ hoặc container.
-2. **Chọn framework.** Kiểm tra phiên bản framework còn được hỗ trợ và yêu cầu JDK tương ứng.
-3. **Xác định dependency management.** Kiểm tra framework có BOM hoặc extension quản lý Micrometer hay không.
-4. **Chọn registry.** Chọn đúng artifact cho Prometheus, OTLP, Datadog, Graphite hoặc backend đang sử dụng.
-5. **Chọn dòng hỗ trợ.** Đối chiếu support policy và release notes của Micrometer.
-6. **Để BOM quản lý version.** Không tự gán version riêng cho từng module nếu BOM đã quản lý.
-7. **Kiểm tra dependency graph.** Dùng dependency:tree hoặc dependencyInsight để xác nhận kết quả resolve.
-8. **Kiểm thử trên runtime mục tiêu.** Build, chạy test và khởi động ứng dụng bằng JDK tương ứng với production.
+1. **Lock down the production JDK.** Identify the minimum JDK the application must run on in servers or containers.
+2. **Select the framework.** Check which framework versions are supported and their corresponding JDK requirements.
+3. **Identify dependency management.** Check whether the framework provides a BOM or extension that manages Micrometer.
+4. **Select the registry.** Pick the right artifact for Prometheus, OTLP, Datadog, Graphite, or whichever backend you use.
+5. **Choose a supported line.** Cross-reference Micrometer's support policy and release notes.
+6. **Let the BOM manage versions.** Do not pin individual module versions if a BOM already manages them.
+7. **Inspect the dependency graph.** Use dependency:tree or dependencyInsight to confirm resolved versions.
+8. **Test on the target runtime.** Build, run tests, and start the application using the same JDK as production.
 
-Một ví dụ quyết định:
+An example decision matrix:
 
-| Bối cảnh | Cách chọn |
+| Context | Selection Approach |
 |---|---|
-| Ứng dụng Spring Boot 3.5 đang chạy Java 17 | Giữ phiên bản Micrometer mà BOM của đúng bản Boot quản lý; đánh giá riêng tình trạng hỗ trợ của dòng đó |
-| Ứng dụng Spring Boot 4.2 chạy Java 21 | Dùng BOM Spring Boot 4.2; thêm starter Micrometer Metrics và registry tương ứng |
-| Ứng dụng Java thuần chạy Java 17 | Dùng Micrometer BOM cho dòng stable được hỗ trợ, sau khi xác nhận từng artifact tương thích với JDK 17 |
-| Ứng dụng framework khác | Ưu tiên BOM hoặc extension chính thức của framework; chỉ tự quản lý Micrometer khi framework không cung cấp |
+| Spring Boot 3.5 app running Java 17 | Keep the Micrometer version managed by that Boot version's BOM; separately assess the support status of that line |
+| Spring Boot 4.2 app running Java 21 | Use the Spring Boot 4.2 BOM; add the Micrometer Metrics starter and the corresponding registry |
+| Plain Java app running Java 17 | Use the Micrometer BOM for a supported stable line, after confirming each artifact is compatible with JDK 17 |
+| App on another framework | Prefer the framework's official BOM or extension; only manage Micrometer manually if the framework provides none |
 
-## Nâng cấp Micrometer an toàn
+## Upgrading Micrometer Safely
 
-Nâng cấp Micrometer độc lập với framework có thể hữu ích khi cần bản vá bảo mật hoặc một tính năng mới. Tuy nhiên, thay đổi này tác động đến toàn bộ nhóm artifact liên quan và có thể làm thay đổi cách registry xuất dữ liệu.
+Upgrading Micrometer independently of the framework can be useful when you need a security fix or a new feature. However, this change affects the entire group of related artifacts and may change how the registry exports data.
 
-Trước khi nâng cấp:
+Before upgrading:
 
-- Đọc release notes giữa version hiện tại và version đích.
-- Kiểm tra các API đã deprecated hoặc bị loại bỏ.
-- Kiểm tra thay đổi trong registry đang dùng, đặc biệt là định dạng metrics, tên metric và label.
-- Kiểm tra yêu cầu JDK của module mới.
-- Xác định các thư viện khác đang dùng chung Micrometer.
+- Read the release notes between the current version and the target version.
+- Check for deprecated or removed APIs.
+- Check for changes in the registry you use, especially metric formats, metric names, and labels.
+- Verify the JDK requirements of the new modules.
+- Identify other libraries sharing Micrometer.
 
-Sau khi nâng cấp:
+After upgrading:
 
-- Chạy compile và toàn bộ unit test liên quan đến instrumentation.
-- Chạy integration test để kiểm tra auto-configuration và endpoint export.
-- Kiểm tra dependency tree để chắc chắn các artifact đã đồng bộ.
-- Khởi động ứng dụng bằng đúng JDK của production.
-- So sánh tên metric, tag, unit và histogram trước/sau nếu dashboard hoặc alert phụ thuộc vào chúng.
+- Run compilation and all unit tests related to instrumentation.
+- Run integration tests to verify auto-configuration and export endpoints.
+- Inspect the dependency tree to confirm all artifacts are aligned.
+- Start the application on the exact production JDK.
+- Compare metric names, tags, units, and histograms before and after if dashboards or alerts depend on them.
 
-Nếu nâng cấp framework và Micrometer cùng lúc, hãy tách thay đổi theo từng bước khi có thể. Điều đó giúp xác định lỗi phát sinh từ framework, JDK hay registry dễ hơn.
+If upgrading both the framework and Micrometer at the same time, separate the changes into steps when possible. That makes it easier to isolate whether an issue comes from the framework, JDK, or registry.
 
-## Những lỗi tương thích thường gặp
+## Common Compatibility Pitfalls
 
-**Chọn Micrometer mới nhất cho một framework cũ.** Framework có thể chưa được kiểm thử với API hoặc module mới. Hãy bắt đầu từ BOM của framework.
+**Picking the latest Micrometer for an older framework.** The framework may not have been tested with newer APIs or modules. Start from the framework's BOM.
 
-**Chỉ kiểm tra JDK biên dịch.** Bytecode có thể được tạo trên JDK mới nhưng không chạy được trên runtime cũ. Kiểm tra Java toolchain và container image.
+**Checking only the compile JDK.** Bytecode may be produced on a newer JDK and fail to run on an older runtime. Check both the Java toolchain and container images.
 
-**Gán version riêng cho từng registry.** Registry có thể lệch dòng với micrometer-core. Hãy dùng BOM để đồng bộ.
+**Assigning separate versions to each registry.** The registry can drift out of sync with micrometer-core. Use a BOM to align them.
 
-**Import nhiều BOM có version xung đột.** Kết quả resolution có thể khác dự định. Xác định một nguồn quản lý version chính và kiểm tra dependency tree.
+**Importing multiple BOMs with conflicting versions.** Resolution results may differ from expectations. Establish one primary version management source and inspect the dependency tree.
 
-**Dùng artifact của module tích hợp không phù hợp.** Một module cho Jetty, Jakarta hoặc JDK cụ thể có thể có yêu cầu riêng. Kiểm tra tài liệu của đúng artifact.
+**Using an incompatible integration module artifact.** A module for Jetty, Jakarta, or a specific JDK may have its own requirements. Check the documentation for that exact artifact.
 
-**Bỏ qua support policy.** Phiên bản có thể còn chạy nhưng đã hết nhận bản sửa lỗi cộng đồng. Đối chiếu lịch hỗ trợ trước khi chọn cho production.
+**Ignoring the support policy.** A version may still run while no longer receiving community bug fixes. Check the support schedule before choosing it for production.
 
-**Dùng bản preview trong production.** Milestone, release candidate và snapshot phục vụ thử nghiệm. Chỉ sử dụng trong production khi tổ chức có quy trình chấp nhận rủi ro rõ ràng.
+**Using preview releases in production.** Milestones, release candidates, and snapshots are for testing. Use them in production only when the organization has an explicit risk acceptance process.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer - Installing](https://docs.micrometer.io/micrometer/reference/installing.html): cách thêm Micrometer BOM và registry dependency.
-- [Micrometer - Support](https://micrometer.io/support/): lịch hỗ trợ của các dòng Micrometer.
-- [Micrometer GitHub](https://github.com/micrometer-metrics/micrometer): yêu cầu Java của các artifact và thông tin phát hành.
-- [Spring Boot 3.5 - System Requirements](https://docs.spring.io/spring-boot/3.5/system-requirements.html): baseline JDK và Spring Framework của Boot 3.5.
-- [Spring Boot 4.2 - System Requirements](https://docs.spring.io/spring-boot/4.2/system-requirements.html): baseline JDK và Spring Framework của Boot 4.2.
-- [Spring Boot 3.5 - Managed Dependency Coordinates](https://docs.spring.io/spring-boot/3.5/appendix/dependency-versions/coordinates.html): phiên bản dependency do BOM Boot 3.5 quản lý.
-- [Spring Boot 4.2 - Managed Dependency Coordinates](https://docs.spring.io/spring-boot/4.2/appendix/dependency-versions/coordinates.html): phiên bản dependency do BOM Boot 4.2 quản lý.
-- [Spring Boot 4.2 - Metrics](https://docs.spring.io/spring-boot/4.2/reference/actuator/metrics.html): tích hợp Micrometer và registry.
+- [Micrometer - Installing](https://docs.micrometer.io/micrometer/reference/installing.html): how to add the Micrometer BOM and registry dependencies.
+- [Micrometer - Support](https://micrometer.io/support/): support schedule for Micrometer release lines.
+- [Micrometer GitHub](https://github.com/micrometer-metrics/micrometer): Java requirements per artifact and release details.
+- [Spring Boot 3.5 - System Requirements](https://docs.spring.io/spring-boot/3.5/system-requirements.html): JDK and Spring Framework baselines for Boot 3.5.
+- [Spring Boot 4.2 - System Requirements](https://docs.spring.io/spring-boot/4.2/system-requirements.html): JDK and Spring Framework baselines for Boot 4.2.
+- [Spring Boot 3.5 - Managed Dependency Coordinates](https://docs.spring.io/spring-boot/3.5/appendix/dependency-versions/coordinates.html): dependency versions managed by the Boot 3.5 BOM.
+- [Spring Boot 4.2 - Managed Dependency Coordinates](https://docs.spring.io/spring-boot/4.2/appendix/dependency-versions/coordinates.html): dependency versions managed by the Boot 4.2 BOM.
+- [Spring Boot 4.2 - Metrics](https://docs.spring.io/spring-boot/4.2/reference/actuator/metrics.html): Micrometer and registry integration.
 
-## Kết luận
+## Conclusion
 
-Để chọn phiên bản Micrometer, trước hết hãy xác định JDK production, sau đó xác định framework và BOM đang quản lý dependency. Với Spring Boot, ưu tiên phiên bản Micrometer do đúng dòng Spring Boot cung cấp; với ứng dụng độc lập, dùng Micrometer BOM để đồng bộ core, registry và test module. Cuối cùng, kiểm tra support policy, dependency graph và chạy ứng dụng trên đúng runtime mục tiêu. Quy trình này giúp chọn được bộ phiên bản tương thích, có thể kiểm chứng và thuận tiện bảo trì.
+To choose a Micrometer version, first determine the production JDK, then identify the framework and BOM managing dependencies. For Spring Boot, prefer the Micrometer version provided by that exact Spring Boot line; for standalone applications, use the Micrometer BOM to align core, registry, and test modules. Finally, verify the support policy, dependency graph, and run the application on the target runtime. This process yields a compatible, verifiable, and maintainable set of versions.

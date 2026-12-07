@@ -1,37 +1,37 @@
-# Phân biệt tên meter trong Actuator với tên được xuất sang Prometheus
+# Distinguishing Meter Names in Actuator from Names Exported to Prometheus
 
-Trong ứng dụng Spring Boot dùng Micrometer, cùng một meter có thể được nhìn thấy dưới hai tên khác nhau tùy endpoint đang truy cập. Endpoint Actuator Metrics hiển thị tên meter theo định danh Micrometer mà ứng dụng đăng ký. Endpoint Prometheus hiển thị tên đã được chuyển đổi theo quy ước đặt tên của Prometheus, đồng thời có thể bổ sung đơn vị và hậu tố theo loại metric.
+In a Spring Boot application using Micrometer, the same meter can appear under two different names depending on which endpoint is accessed. The Actuator Metrics endpoint displays the meter name using the Micrometer identity registered by the application. The Prometheus endpoint displays a name converted according to Prometheus naming conventions, and may also add units and suffixes based on the metric type.
 
-Ví dụ, mã ứng dụng đăng ký **orders.created**. Actuator có thể tra cứu meter bằng tên **orders.created**, trong khi Prometheus thường nhận counter với tên **orders_created_total**. Đây là cùng một phép đo ở hai lớp biểu diễn khác nhau, không phải hai meter nghiệp vụ riêng biệt.
+For example, application code registers **orders.created**. Actuator looks up the meter by the name **orders.created**, while Prometheus typically receives a counter named **orders_created_total**. These are the same measurement at two different representation layers, not two separate business meters.
 
-## 1. Hai endpoint, hai mục đích
+## 1. Two Endpoints, Two Purposes
 
-Spring Boot Actuator và Micrometer cung cấp hai endpoint thường được dùng khi kiểm tra metrics:
+Spring Boot Actuator and Micrometer provide two endpoints commonly used when inspecting metrics:
 
-| Endpoint | Mục đích | Dạng dữ liệu |
+| Endpoint | Purpose | Data format |
 | --- | --- | --- |
-| /actuator/metrics | Liệt kê meter mà ứng dụng đang quản lý | Danh sách tên meter Micrometer |
-| /actuator/metrics/{name} | Xem measurement và tags của một meter | JSON theo Meter.Id |
-| /actuator/prometheus | Cung cấp dữ liệu để Prometheus scrape | Prometheus exposition format |
+| `/actuator/metrics` | List meters managed by the application | List of Micrometer meter names |
+| `/actuator/metrics/{name}` | View measurements and tags of a meter | JSON by Meter.Id |
+| `/actuator/prometheus` | Provide data for Prometheus to scrape | Prometheus exposition format |
 
-Endpoint /actuator/metrics giúp nhà phát triển kiểm tra instrumentation trong ứng dụng. Endpoint /actuator/prometheus phục vụ hệ thống Prometheus thu thập dữ liệu. Hai endpoint đọc cùng registry nhưng trình bày dữ liệu theo hai hợp đồng khác nhau.
+The `/actuator/metrics` endpoint helps developers inspect instrumentation inside the application. The `/actuator/prometheus` endpoint serves Prometheus data collection. Both endpoints read the same registry, yet present data under two different contracts.
 
 ~~~mermaid
 flowchart TD
-    A["Mã ứng dụng"] --> B["MeterRegistry"]
+    A["Application code"] --> B["MeterRegistry"]
     B --> C["Meter.Id<br/>orders.created"]
     B --> D["Actuator Metrics endpoint"]
     B --> E["PrometheusMeterRegistry"]
-    D --> F["/actuator/metrics/orders.created<br/>JSON, tên Micrometer"]
+    D --> F["/actuator/metrics/orders.created<br/>JSON, Micrometer name"]
     E --> G["Prometheus NamingConvention"]
     G --> H["/actuator/prometheus<br/>orders_created_total"]
 ~~~
 
-Không dùng tên đã chuẩn hóa cho Prometheus để tra cứu endpoint Actuator Metrics. Ngược lại, không giả định tên canonical có dấu chấm trong mã sẽ xuất hiện nguyên dạng trong Prometheus.
+Do not use Prometheus-normalized names to query the Actuator Metrics endpoint. Conversely, do not assume a dot-separated canonical name in code will appear unchanged in Prometheus.
 
-## 2. Tên canonical của meter trong Micrometer
+## 2. Canonical Meter Names in Micrometer
 
-Khi đăng ký meter, ứng dụng cung cấp tên và tags cho MeterRegistry:
+When registering a meter, the application provides a name and tags to MeterRegistry:
 
 ~~~java
 Counter created = registry.counter(
@@ -41,19 +41,19 @@ Counter created = registry.counter(
 created.increment();
 ~~~
 
-Tên orders.created là tên canonical mà instrumentation sử dụng. Nó là một phần của Meter.Id, cùng với tags và metadata khác. Trong Actuator Metrics, tên này được dùng để tìm meter:
+The name `orders.created` is the canonical name used by instrumentation. It is part of `Meter.Id`, along with tags and other metadata. In Actuator Metrics, this name is used to locate the meter:
 
 ~~~text
 GET /actuator/metrics/orders.created
 ~~~
 
-Có thể lọc theo tag:
+You can filter by tag:
 
 ~~~text
 GET /actuator/metrics/orders.created?tag=channel:web
 ~~~
 
-Phản hồi JSON có thể có cấu trúc tương tự:
+The JSON response may have a structure similar to:
 
 ~~~json
 {
@@ -73,46 +73,46 @@ Phản hồi JSON có thể có cấu trúc tương tự:
 }
 ~~~
 
-Phản hồi thực tế còn phụ thuộc meter, tags, description, base unit và phiên bản Spring Boot. Với Timer, danh sách measurements có thể bao gồm COUNT, TOTAL_TIME và MAX. Endpoint này cho biết meter mà registry đang quản lý và các thống kê Micrometer cung cấp; nó không mô phỏng định dạng scrape của Prometheus.
+Actual responses also depend on the meter, tags, description, base unit, and Spring Boot version. For a Timer, the measurements list may include `COUNT`, `TOTAL_TIME`, and `MAX`. This endpoint shows which meters the registry manages and the statistics Micrometer provides; it does not simulate the Prometheus scrape format.
 
-### Quy tắc đặt tên trong mã
+### Naming Rules in Code
 
-- Dùng tên canonical có ý nghĩa, thường theo dạng phân cấp với dấu chấm, ví dụ orders.create.duration.
-- Giữ tên ổn định giữa các phiên bản ứng dụng.
-- Dùng tags để phân loại theo chiều có tập giá trị hữu hạn.
-- Không mã hóa channel, user ID hoặc request ID vào tên meter.
-- Đặt base unit và description khi chúng giúp người đọc hiểu đại lượng.
+- Use meaningful canonical names, usually hierarchical with dots, such as `orders.create.duration`.
+- Keep names stable across application versions.
+- Use tags to categorize along dimensions with finite value sets.
+- Do not encode channel, user ID, or request ID into meter names.
+- Set `baseUnit` and `description` when they help readers understand the quantity.
 
-Tên canonical là hợp đồng ở lớp instrumentation. Nó không cần tuân theo chính xác quy tắc ký tự của mọi backend vì registry chịu trách nhiệm chuyển đổi khi export.
+The canonical name is the contract at the instrumentation layer. It does not have to follow the exact character rules of every backend because the registry handles conversion upon export.
 
-## 3. Prometheus NamingConvention chuyển đổi tên như thế nào?
+## 3. How Does Prometheus NamingConvention Convert Names?
 
-Prometheus có quy ước đặt tên metric và label riêng. Prometheus registry áp dụng NamingConvention để chuyển tên Micrometer thành tên hợp lệ và phù hợp với semantics của Prometheus.
+Prometheus has its own metric and label naming conventions. The Prometheus registry applies a NamingConvention to convert Micrometer names into valid names matching Prometheus semantics.
 
-Các thay đổi thường gặp:
+Common transformations include:
 
-- Dấu chấm hoặc dấu gạch nối trong tên canonical được chuyển thành dấu gạch dưới.
-- Ký tự không phù hợp với quy tắc tên metric được chuẩn hóa.
-- Đơn vị được thêm vào tên khi phù hợp với quy ước Prometheus.
-- Counter được biểu diễn với hậu tố _total.
-- Timer được biểu diễn theo đơn vị cơ sở là giây và có các series count, sum, max; histogram có thêm bucket nếu được bật.
+- Dots or hyphens in canonical names are converted to underscores.
+- Characters incompatible with metric naming rules are normalized.
+- Units are appended to names when consistent with Prometheus conventions.
+- Counters are represented with the `_total` suffix.
+- Timers are represented with seconds as the base unit and expose `count`, `sum`, and `max` series; histograms add buckets if enabled.
 
-Ví dụ tổng quát:
+General examples:
 
-| Meter trong mã Micrometer | Dạng tên thường thấy trong Prometheus |
+| Meter in Micrometer code | Typical name seen in Prometheus |
 | --- | --- |
-| orders.created (Counter) | orders_created_total |
-| orders.queue.depth (Gauge) | orders_queue_depth |
-| orders.create.duration (Timer) | orders_create_duration_seconds_count, _sum, _max |
-| uploads.payload.size (DistributionSummary, base unit bytes) | uploads_payload_size_bytes_count, _sum, _max |
+| `orders.created` (Counter) | `orders_created_total` |
+| `orders.queue.depth` (Gauge) | `orders_queue_depth` |
+| `orders.create.duration` (Timer) | `orders_create_duration_seconds_count`, `_sum`, `_max` |
+| `uploads.payload.size` (DistributionSummary, base unit bytes) | `uploads_payload_size_bytes_count`, `_sum`, `_max` |
 
-Tên cụ thể còn phụ thuộc loại meter, base unit, cấu hình histogram/percentile, naming convention và phiên bản registry/client. Vì vậy, hãy xem exposition thực tế khi viết truy vấn.
+Exact names also depend on meter type, base unit, histogram/percentile configuration, naming convention, and registry/client version. Therefore, inspect the actual exposition when writing queries.
 
-## 4. Counter: hậu tố total trong Prometheus
+## 4. Counter: The `_total` Suffix in Prometheus
 
-Counter Micrometer biểu diễn một giá trị tích lũy chỉ tăng trong vòng đời meter. Prometheus biểu diễn loại metric này như counter và thường xuất tên series với hậu tố _total.
+A Micrometer Counter represents a cumulative, monotonically increasing value over the meter's lifetime. Prometheus represents this metric type as a counter and typically exports the series name with a `_total` suffix.
 
-Mã instrumentation:
+Instrumentation code:
 
 ~~~java
 registry.counter(
@@ -121,7 +121,7 @@ registry.counter(
 ).increment();
 ~~~
 
-Prometheus exposition có thể trông như sau:
+Prometheus exposition may look like:
 
 ~~~text
 # HELP orders_created_total
@@ -129,28 +129,28 @@ Prometheus exposition có thể trông như sau:
 orders_created_total{channel="web"} 12.0
 ~~~
 
-Actuator Metrics vẫn tra cứu bằng orders.created, còn truy vấn Prometheus dùng orders_created_total. Khi viết PromQL, dùng tên đã xuất:
+Actuator Metrics still looks up `orders.created`, while Prometheus queries use `orders_created_total`. When writing PromQL, use the exported name:
 
 ~~~promql
 sum(rate(orders_created_total[5m]))
 ~~~
 
-Không tự thêm hậu tố _total vào tên canonical khi đăng ký Counter chỉ vì thấy hậu tố này ở Prometheus. Registry đã xử lý việc biểu diễn counter theo quy ước của backend. Nếu tên canonical vốn có hậu tố hoặc có cấu hình đặc biệt, hãy xác minh exposition để tránh hậu tố lặp hoặc xung đột.
+Do not manually add a `_total` suffix to the canonical name when registering a Counter just because you see it in Prometheus. The registry already handles representing counters according to the backend's convention. If a canonical name already includes a suffix or uses special configuration, check the exposition to avoid duplicate suffixes or conflicts.
 
-## 5. Timer: đơn vị giây và các series thành phần
+## 5. Timer: Seconds Unit and Component Series
 
-Timer ghi nhận số lần thực hiện và thời gian. Micrometer cho phép ghi bằng nhiều đơn vị, nhưng Prometheus quy ước thời gian theo giây. Registry chuyển đổi giá trị khi export.
+Timer records execution count and duration. Micrometer allows recording in various units, whereas Prometheus standardizes time in seconds. The registry converts values during export.
 
 ~~~java
 Timer timer = Timer.builder("orders.create.duration")
-    .description("Thời gian tạo đơn hàng")
+    .description("Time to create an order")
     .tag("channel", "web")
     .register(registry);
 
 timer.record(() -> orderService.create(command));
 ~~~
 
-Trong Prometheus, các series phổ biến gồm:
+In Prometheus, common series include:
 
 ~~~text
 orders_create_duration_seconds_count{channel="web"} 12
@@ -158,13 +158,13 @@ orders_create_duration_seconds_sum{channel="web"} 1.84
 orders_create_duration_seconds_max{channel="web"} 0.42
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- _count: số lần ghi nhận.
-- _sum: tổng thời gian của các lần ghi nhận, tính bằng giây.
-- _max: giá trị lớn nhất theo semantics thống kê của Timer và cửa sổ mà registry duy trì.
+- `_count`: number of recordings.
+- `_sum`: total duration of recordings, in seconds.
+- `_max`: maximum value according to Timer statistical semantics and the window maintained by the registry.
 
-Nếu bật histogram, Prometheus còn nhận các bucket:
+If histograms are enabled, Prometheus also receives buckets:
 
 ~~~text
 orders_create_duration_seconds_bucket{channel="web",le="0.1"} 4
@@ -172,9 +172,9 @@ orders_create_duration_seconds_bucket{channel="web",le="0.3"} 9
 orders_create_duration_seconds_bucket{channel="web",le="+Inf"} 12
 ~~~
 
-Bucket là số lượng quan sát tích lũy có giá trị nhỏ hơn hoặc bằng ngưỡng le. Tên metric canonical vẫn là orders.create.duration trong Micrometer và Actuator; các hậu tố _seconds_count, _seconds_sum, _seconds_bucket thuộc cách biểu diễn của Prometheus.
+Buckets are cumulative counts of observations less than or equal to the `le` threshold. The canonical metric name remains `orders.create.duration` in Micrometer and Actuator; the `_seconds_count`, `_seconds_sum`, and `_seconds_bucket` suffixes belong to Prometheus's representation.
 
-Truy vấn p95 trên histogram có thể dùng:
+Querying p95 on the histogram can use:
 
 ~~~promql
 histogram_quantile(
@@ -185,23 +185,23 @@ histogram_quantile(
 )
 ~~~
 
-Truy vấn này cần histogram được bật và bucket được export. Nếu chỉ có count/sum/max mà không có bucket, không thể tính histogram quantile bằng truy vấn trên.
+This query requires histograms to be enabled and buckets to be exported. If only `count`/`sum`/`max` exist without buckets, histogram quantiles cannot be computed with the query above.
 
-## 6. DistributionSummary và base unit
+## 6. DistributionSummary and Base Unit
 
-DistributionSummary ghi nhận phân phối của một đại lượng không nhất thiết là thời gian, chẳng hạn kích thước payload. Base unit giúp registry chuyển đổi và đặt tên phù hợp với backend.
+DistributionSummary records the distribution of a quantity that is not necessarily time, such as payload size. Base unit helps the registry convert and name the metric appropriately for the backend.
 
 ~~~java
 DistributionSummary payloadSize = DistributionSummary
     .builder("uploads.payload.size")
-    .description("Kích thước payload được tiếp nhận")
+    .description("Received payload size")
     .baseUnit("bytes")
     .register(registry);
 
 payloadSize.record(64 * 1024);
 ~~~
 
-Prometheus có thể xuất các series dạng:
+Prometheus may export series like:
 
 ~~~text
 uploads_payload_size_bytes_count 1
@@ -209,13 +209,13 @@ uploads_payload_size_bytes_sum 65536
 uploads_payload_size_bytes_max 65536
 ~~~
 
-Nếu không khai báo base unit, tên xuất có thể không chứa phần đơn vị. Không thêm đơn vị vào tên canonical rồi đồng thời khai báo base unit nếu điều đó làm tên xuất lặp đơn vị. Hãy chọn một quy ước nhất quán và kiểm tra tên cuối cùng.
+If no base unit is declared, the exported name may omit the unit segment. Do not include the unit in the canonical name while also declaring `baseUnit` if doing so duplicates the unit in the exported name. Choose a consistent convention and inspect the final name.
 
-## 7. Tags trong Actuator trở thành labels trong Prometheus
+## 7. Tags in Actuator Become Labels in Prometheus
 
-Micrometer gọi các chiều phân loại là tags. Prometheus gọi các chiều này là labels. Giá trị thường được giữ nguyên về ý nghĩa, trong khi key có thể được chuẩn hóa để phù hợp quy tắc đặt tên của Prometheus.
+Micrometer calls classification dimensions "tags". Prometheus calls these dimensions "labels". Values usually preserve their semantic content, while keys may be normalized to fit Prometheus naming rules.
 
-Mã:
+Code:
 
 ~~~java
 registry.counter(
@@ -225,7 +225,7 @@ registry.counter(
 ).increment();
 ~~~
 
-Actuator JSON có thể hiển thị:
+Actuator JSON may display:
 
 ~~~json
 {
@@ -237,17 +237,17 @@ Actuator JSON có thể hiển thị:
 }
 ~~~
 
-Prometheus exposition có thể hiển thị:
+Prometheus exposition may display:
 
 ~~~text
 orders_created_total{channel="web",result="success"} 1.0
 ~~~
 
-Tags không làm thay đổi tên canonical của meter; chúng tạo các chiều phân biệt meter hoặc series. Trong Prometheus, mỗi tổ hợp label values có thể tạo một time series riêng.
+Tags do not change the canonical name of a meter; they create dimensions that distinguish meters or series. In Prometheus, each combination of label values can create a separate time series.
 
-### Common tags
+### Common Tags
 
-Common tags được thêm ở cấp registry, ví dụ service và environment. Chúng thường xuất hiện trong cả endpoint Actuator lẫn labels của Prometheus, nhưng vẫn chịu quy tắc chuyển đổi tên label của registry.
+Common tags are added at the registry level, such as `service` and `environment`. They typically appear in both the Actuator endpoint and Prometheus labels, still subject to the registry's label name conversion rules.
 
 ~~~java
 registry.config().commonTags(
@@ -256,11 +256,11 @@ registry.config().commonTags(
 );
 ~~~
 
-Không đưa request ID, user ID, email hoặc order ID vào tags. Cardinality cao làm tăng số time series, dung lượng lưu trữ và chi phí truy vấn.
+Do not put request ID, user ID, email, or order ID into tags. High cardinality increases time series count, storage footprint, and query cost.
 
-## 8. Cấu hình endpoint trong Spring Boot
+## 8. Configuring Endpoints in Spring Boot
 
-Để dùng cả hai endpoint, ứng dụng cần Actuator và Prometheus registry:
+To use both endpoints, the application needs Actuator and the Prometheus registry:
 
 ~~~kotlin
 dependencies {
@@ -269,13 +269,13 @@ dependencies {
 }
 ~~~
 
-Để expose cả metrics endpoint và Prometheus scrape endpoint:
+To expose both the metrics endpoint and the Prometheus scrape endpoint:
 
 ~~~properties
 management.endpoints.web.exposure.include=health,metrics,prometheus
 ~~~
 
-Sau khi ứng dụng chạy:
+Once the application is running:
 
 ~~~bash
 curl http://localhost:8080/actuator/metrics
@@ -284,13 +284,13 @@ curl "http://localhost:8080/actuator/metrics/orders.created?tag=channel:web"
 curl http://localhost:8080/actuator/prometheus
 ~~~
 
-Lệnh thứ hai dùng tên canonical của Micrometer. Lệnh cuối trả về exposition để Prometheus scrape, trong đó tên đã được chuẩn hóa. Nếu chỉ expose prometheus, endpoint metrics có thể không truy cập được; ngược lại, expose metrics không tự tạo Prometheus registry nếu dependency tương ứng chưa có.
+The second command uses Micrometer's canonical name. The last command returns the exposition for Prometheus scraping, where names are normalized. If only `prometheus` is exposed, the `metrics` endpoint may be inaccessible; conversely, exposing `metrics` does not automatically create a Prometheus registry if the corresponding dependency is missing.
 
-Trong production, cần cấu hình bảo mật cho Actuator endpoints. Không nên expose toàn bộ management endpoints ra mạng công khai chỉ để tiện debug.
+In production, configure security for Actuator endpoints. Do not expose all management endpoints to public networks merely for debugging convenience.
 
-## 9. Đọc cùng một meter qua hai endpoint
+## 9. Reading the Same Meter via Both Endpoints
 
-Giả sử service đăng ký:
+Suppose a service registers:
 
 ~~~java
 Counter counter = registry.counter(
@@ -313,93 +313,93 @@ Prometheus exposition:
 orders_created_total{channel="web"} 3.0
 ~~~
 
-Hai kết quả nói về cùng một meter:
+Both results refer to the exact same meter:
 
-| Thuộc tính | Actuator Metrics | Prometheus |
+| Attribute | Actuator Metrics | Prometheus |
 | --- | --- | --- |
-| Tên | orders.created | orders_created_total |
-| Tag/label | channel=web | channel="web" |
-| Dạng dữ liệu | JSON measurements | Text exposition |
-| Người sử dụng chính | Developer, operator khi debug ứng dụng | Prometheus scraper và PromQL |
-| Quy ước đơn vị/hậu tố | Theo Meter.Id và measurements | Theo Prometheus NamingConvention |
+| Name | `orders.created` | `orders_created_total` |
+| Tag/label | `channel=web` | `channel="web"` |
+| Data format | JSON measurements | Text exposition |
+| Primary user | Developers, operators debugging the app | Prometheus scraper and PromQL |
+| Unit/suffix convention | Per `Meter.Id` and measurements | Per Prometheus `NamingConvention` |
 
-Khi debug, bắt đầu từ tên canonical trong Actuator để xác nhận instrumentation có đăng ký meter. Sau đó kiểm tra exposition để xác nhận registry đã chuyển đổi và xuất meter đúng như mong muốn.
+When debugging, start from the canonical name in Actuator to confirm instrumentation registered the meter. Then check the exposition to confirm the registry converted and exported the meter as intended.
 
-## 10. Va chạm tên sau khi chuẩn hóa
+## 10. Name Collisions After Normalization
 
-Hai tên canonical khác nhau có thể trở thành cùng một tên sau khi chuyển sang định dạng Prometheus. Ví dụ:
+Two distinct canonical names can become the exact same name after conversion to Prometheus format. For example:
 
 ~~~text
 cache.hit-rate
 cache.hit_rate
 ~~~
 
-Cả hai có thể được chuẩn hóa thành:
+Both can be normalized to:
 
 ~~~text
 cache_hit_rate
 ~~~
 
-Ngoài ra, quy tắc thêm đơn vị hoặc hậu tố theo loại meter có thể làm hai tên canonical khác nhau trở nên khó phân biệt ở backend. Registry có thể từ chối meter, cảnh báo hoặc xử lý theo implementation khi phát hiện xung đột.
+In addition, rules adding units or suffixes by meter type can make two different canonical names indistinguishable on the backend. The registry may reject the meter, log warnings, or handle it according to the implementation when a conflict is detected.
 
-Để tránh:
+To avoid this:
 
-- Dùng một quy ước tên canonical nhất quán.
-- Không dùng dấu chấm, dấu gạch dưới và dấu gạch nối tùy tiện cho cùng một khái niệm.
-- Không tạo hai meter cùng mục đích nhưng khác loại với tên dễ chuẩn hóa thành một.
-- Đặt base unit rõ ràng và không lặp đơn vị trong tên.
-- Kiểm tra exposition sau khi thêm meter mới.
+- Use a consistent canonical naming convention.
+- Do not mix dots, underscores, and hyphens arbitrarily for the same concept.
+- Do not create two meters with the same purpose but different types using names that normalize to the same string.
+- Set a clear base unit and do not repeat the unit in the name.
+- Check exposition after adding new meters.
 
-Nếu Actuator hiển thị hai tên khác nhau nhưng Prometheus chỉ thấy một series hoặc gặp lỗi đăng ký, hãy kiểm tra kết quả chuẩn hóa và các hậu tố do registry thêm vào.
+If Actuator shows two distinct names but Prometheus shows only one series or encounters a registration error, inspect the normalized output and suffixes added by the registry.
 
-## 11. NamingConvention và phiên bản registry
+## 11. NamingConvention and Registry Versions
 
-Micrometer dùng NamingConvention của registry để chuyển tên meter và tag key sang quy ước backend. Prometheus registry cung cấp convention riêng; naming convention có thể khác với registry khác như StatsD hoặc OTLP.
+Micrometer uses the registry's `NamingConvention` to convert meter names and tag keys to backend conventions. The Prometheus registry provides its own convention; naming conventions can differ from other registries like StatsD or OTLP.
 
-Vì vậy:
+Therefore:
 
-- Không giả định tên xuất từ Prometheus giống tên xuất từ OTLP hoặc StatsD.
-- Không viết truy vấn PromQL dựa trên tên canonical trong mã nếu chưa xác nhận tên exposition.
-- Khi nâng Micrometer hoặc Prometheus Java Client, kiểm tra lại tên, unit, suffix và histogram exposition.
-- Nếu ứng dụng tùy chỉnh NamingConvention, ghi nhận thay đổi như một phần hợp đồng metrics vì dashboard và alert có thể phụ thuộc tên đã xuất.
+- Do not assume names exported by Prometheus match names exported by OTLP or StatsD.
+- Do not write PromQL queries based on canonical names in code without verifying the exported exposition name.
+- When upgrading Micrometer or the Prometheus Java Client, re-verify names, units, suffixes, and histogram exposition.
+- If the application customizes `NamingConvention`, treat the change as part of the metrics contract since dashboards and alerts may depend on exported names.
 
-Một lần nâng cấp registry có thể giữ nguyên code instrumentation nhưng thay đổi chi tiết exposition. Đây là lý do cần integration test cho endpoint /actuator/prometheus thay vì chỉ kiểm thử Counter/Timer bằng SimpleMeterRegistry.
+A registry upgrade may leave instrumentation code untouched while changing exposition details. This is why an integration test for `/actuator/prometheus` is needed rather than testing Counter/Timer solely with `SimpleMeterRegistry`.
 
-## 12. Kiểm thử và chẩn đoán
+## 12. Testing and Diagnostics
 
-### Kiểm tra instrumentation qua Actuator
+### Checking Instrumentation via Actuator
 
-Sau khi gọi thao tác nghiệp vụ, truy cập:
+After invoking the business operation, access:
 
 ~~~text
 /actuator/metrics/orders.created
 ~~~
 
-Nếu meter không xuất hiện, kiểm tra:
+If the meter does not appear, check:
 
-- Code có thực sự gọi registry.counter(...) hoặc đăng ký meter không.
-- Meter có bị MeterFilter từ chối không.
-- Có đang inject đúng registry được Spring Boot quản lý không.
-- Tên canonical và tags có đúng không.
+- Whether code actually calls `registry.counter(...)` or registers the meter.
+- Whether the meter was denied by a `MeterFilter`.
+- Whether the Spring Boot-managed registry is being injected.
+- Whether the canonical name and tags are accurate.
 
-### Kiểm tra export qua Prometheus
+### Checking Export via Prometheus
 
-Truy cập:
+Access:
 
 ~~~text
 /actuator/prometheus
 ~~~
 
-Tìm tên đã chuẩn hóa, ví dụ orders_created_total. Nếu Actuator có meter nhưng Prometheus exposition không có, kiểm tra:
+Look for the normalized name, such as `orders_created_total`. If Actuator shows the meter but Prometheus exposition does not, check:
 
-- Prometheus registry dependency và auto-configuration.
-- MeterFilter hoặc cấu hình export.
-- Xung đột tên sau NamingConvention.
-- Endpoint có expose và registry có scrape format phù hợp không.
+- Prometheus registry dependency and auto-configuration.
+- MeterFilters or export configuration.
+- Name collisions after `NamingConvention`.
+- Whether the endpoint is exposed and the registry has the right scrape format.
 
-### Integration test với PrometheusMeterRegistry
+### Integration Testing with PrometheusMeterRegistry
 
-Có thể kiểm tra exposition trực tiếp bằng registry thật:
+You can test exposition directly using the real registry:
 
 ~~~java
 import io.micrometer.core.instrument.Counter;
@@ -433,23 +433,23 @@ class PrometheusNamingTest {
 }
 ~~~
 
-Package io.micrometer.prometheusmetrics áp dụng cho Prometheus registry dùng client 1.x trong các dòng Micrometer tương ứng. Nếu dự án dùng artifact simpleclient cũ, package import sẽ khác. Hãy dùng đúng registry artifact do dependency management của dự án chọn.
+The `io.micrometer.prometheusmetrics` package applies to the Prometheus registry using client 1.x in corresponding Micrometer versions. If the project uses the legacy `simpleclient` artifact, package imports will differ. Use the exact registry artifact selected by the project's dependency management.
 
-Kiểm thử này xác nhận tên trong exposition của registry. Integration test Spring Boot có thể bổ sung bước gọi HTTP đến /actuator/prometheus để kiểm tra cả endpoint mapping và exposure.
+This test verifies the name in the registry's exposition. A Spring Boot integration test can add an HTTP call to `/actuator/prometheus` to check both endpoint mapping and exposure.
 
-## 13. Checklist khi đối chiếu tên metric
+## 13. Metric Name Reconciliation Checklist
 
-- [ ] Đã xác định tên canonical mà code đăng ký.
-- [ ] Dùng tên canonical để truy vấn /actuator/metrics/{name}.
-- [ ] Đã bật và expose endpoint metrics nếu cần debug bằng Actuator.
-- [ ] Đã thêm Prometheus registry dependency đúng phiên bản.
-- [ ] Dùng exposition thực tế để xác định tên metric Prometheus.
-- [ ] Đã kiểm tra hậu tố _total của Counter.
-- [ ] Đã kiểm tra đơn vị giây và hậu tố của Timer.
-- [ ] Đã kiểm tra base unit của DistributionSummary.
-- [ ] Đã đối chiếu tags trong Actuator với labels trong Prometheus.
-- [ ] Đã kiểm tra va chạm sau khi chuẩn hóa tên.
-- [ ] Đã xác minh histogram buckets nếu truy vấn percentile/SLO.
-- [ ] Đã có integration test cho Prometheus exposition.
+- [ ] Identify the canonical name registered by code.
+- [ ] Use the canonical name to query `/actuator/metrics/{name}`.
+- [ ] Enable and expose the `metrics` endpoint if debugging via Actuator is needed.
+- [ ] Add the Prometheus registry dependency at the right version.
+- [ ] Use actual exposition to confirm Prometheus metric names.
+- [ ] Verify the `_total` suffix on Counters.
+- [ ] Verify the seconds unit and suffixes on Timers.
+- [ ] Verify the `baseUnit` on DistributionSummaries.
+- [ ] Reconcile tags in Actuator with labels in Prometheus.
+- [ ] Check for collisions after name normalization.
+- [ ] Verify histogram buckets if querying percentiles/SLOs.
+- [ ] Have an integration test for Prometheus exposition.
 
-Tên meter trong Actuator phản ánh định danh Micrometer mà ứng dụng đăng ký. Tên trong Prometheus là kết quả của NamingConvention cùng quy tắc biểu diễn loại metric và đơn vị. Hãy dùng tên canonical để debug instrumentation qua Actuator và dùng tên đã xuất để viết PromQL. Kiểm tra cả hai endpoint giúp phân biệt lỗi đăng ký meter với lỗi chuyển đổi hoặc export.
+Meter names in Actuator reflect the Micrometer identity registered by the application. Names in Prometheus are the result of `NamingConvention` along with metric type and unit representation rules. Use canonical names to debug instrumentation via Actuator, and use exported names when writing PromQL. Inspecting both endpoints helps separate meter registration errors from conversion or export errors.

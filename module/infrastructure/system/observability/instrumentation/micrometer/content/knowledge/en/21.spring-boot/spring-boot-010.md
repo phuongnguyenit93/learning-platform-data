@@ -1,31 +1,31 @@
-# Composite registry, global registry và nguy cơ đăng ký ngoài vòng đời Spring
+# Composite Registry, Global Registry, and Risks of Registering Outside the Spring Lifecycle
 
-Micrometer cho phép một ứng dụng gửi cùng một meter đến nhiều hệ thống metrics. `CompositeMeterRegistry` thực hiện việc này bằng cách nhận nhiều registry con và chuyển các meter được đăng ký vào từng registry. Bên cạnh đó, Micrometer cung cấp `Metrics.globalRegistry`, một composite registry tĩnh để mã Java có thể ghi metrics mà không cần giữ tham chiếu đến một `MeterRegistry` cụ thể.
+Micrometer allows an application to send the same meter to multiple metrics systems. `CompositeMeterRegistry` accomplishes this by holding multiple child registries and forwarding registered meters into each registry. Alongside this, Micrometer provides `Metrics.globalRegistry`, a static composite registry so Java code can record metrics without holding a reference to a specific `MeterRegistry`.
 
-Trong ứng dụng Spring Boot, registry thường được cấu hình và quản lý theo vòng đời ApplicationContext. Cách an toàn, dễ kiểm thử nhất là inject `MeterRegistry` vào bean và tạo meter trong vòng đời bean đó. Dùng global registry hoặc tự tạo registry ngoài Spring có thể làm số đo bị mất trong giai đoạn khởi tạo, bỏ qua cấu hình của Spring, rò rỉ trạng thái giữa test hoặc khiến registry không được đóng đúng lúc.
+In a Spring Boot application, registries are typically configured and managed along the ApplicationContext lifecycle. The safest and most testable approach is to inject `MeterRegistry` into beans and create meters within that bean lifecycle. Using the global registry or manually creating registries outside Spring can lose measurements during startup, bypass Spring configuration, leak state between tests, or leave registries unclosed.
 
-Bài học này giải thích cách composite và global registry hoạt động, cách Spring Boot kết nối chúng, và những nguyên tắc cần tuân thủ khi đăng ký meter.
+This lesson explains how composite and global registries work, how Spring Boot wires them, and the principles to follow when registering meters.
 
-## 1. Vì sao cần nhiều registry?
+## 1. Why Multiple Registries?
 
-Một ứng dụng có thể cần xuất metrics đến nhiều đích:
+An application may need to export metrics to multiple destinations:
 
-- Prometheus để scrape và lưu chuỗi thời gian.
-- JMX để công cụ quản trị JVM đọc MBean.
-- Một backend khác để gửi metrics đến nền tảng giám sát tập trung.
-- SimpleMeterRegistry trong test để xác minh instrumentation trong bộ nhớ.
+- Prometheus for scraping and time-series storage.
+- JMX for JVM management tools to read MBeans.
+- Another backend to send metrics to a centralized monitoring platform.
+- SimpleMeterRegistry in tests to verify instrumentation in memory.
 
-Nếu mã nghiệp vụ phụ thuộc trực tiếp vào từng loại registry, việc thay đổi backend sẽ lan rộng qua nhiều lớp. Micrometer giải quyết vấn đề đó bằng API chung `MeterRegistry`. Mã nghiệp vụ đăng ký Counter, Gauge hoặc Timer một lần; registry chịu trách nhiệm chuyển số đo đến backend tương ứng.
+If business code depends directly on each registry type, switching backends spreads across many layers. Micrometer solves this via the shared `MeterRegistry` API. Business code registers a Counter, Gauge, or Timer once; the registry handles forwarding measurements to the corresponding backend.
 
-Khi có nhiều registry, `CompositeMeterRegistry` đóng vai trò điều phối:
+When multiple registries exist, `CompositeMeterRegistry` acts as the coordinator:
 
 ```mermaid
 flowchart TD
-    A["Mã nghiệp vụ<br/>Counter, Gauge, Timer"]
+    A["Business code<br/>Counter, Gauge, Timer"]
     B["CompositeMeterRegistry"]
     C["PrometheusMeterRegistry"]
     D["JmxMeterRegistry"]
-    E["Registry khác"]
+    E["Other registry"]
     F["Prometheus server"]
     G["JMX client"]
 
@@ -37,17 +37,17 @@ flowchart TD
     D --> G
 ```
 
-Mỗi registry con có thể áp dụng quy tắc xuất dữ liệu riêng. Một meter được đăng ký qua composite sẽ được chuyển đến các registry con đang được gắn vào composite đó.
+Each child registry can apply its own export rules. A meter registered through the composite is forwarded to the child registries currently attached to that composite.
 
-## 2. CompositeMeterRegistry hoạt động như thế nào?
+## 2. How Does CompositeMeterRegistry Work?
 
-`CompositeMeterRegistry` là một `MeterRegistry` chứa các registry khác. Có thể thêm hoặc gỡ registry con trong thời gian chạy:
+`CompositeMeterRegistry` is a `MeterRegistry` containing other registries. Child registries can be added or removed at runtime:
 
-- `add(registry)`: gắn registry con vào composite.
-- `remove(registry)`: gỡ registry con khỏi composite.
-- Các meter đăng ký qua composite được chuyển đến những registry con đang được gắn.
+- `add(registry)`: attaches a child registry to the composite.
+- `remove(registry)`: detaches a child registry from the composite.
+- Meters registered through the composite are forwarded to the currently attached child registries.
 
-Ví dụ dưới đây dùng hai `SimpleMeterRegistry` để minh họa cơ chế. Trong ứng dụng thật, có thể thay chúng bằng Prometheus, JMX hoặc registry phù hợp với backend:
+The example below uses two `SimpleMeterRegistry` instances to illustrate the mechanism. In a real application, they can be replaced with Prometheus, JMX, or backend-appropriate registries:
 
 ```java
 import io.micrometer.core.instrument.CompositeMeterRegistry;
@@ -99,44 +99,44 @@ public class CompositeRegistryExample {
 }
 ```
 
-Hai registry con đều nhận ba lần tăng ban đầu. Sau khi gỡ registry thứ hai, lần tăng tiếp theo chỉ được chuyển đến registry thứ nhất. Việc gỡ registry không có nghĩa là dữ liệu đã export ở backend bị xóa; nó chỉ ngừng chuyển các cập nhật tiếp theo đến registry đó.
+Both child registries receive the initial three increments. After removing the second registry, the subsequent increment is forwarded only to the first registry. Removing a registry does not delete already-exported data from the backend; it simply stops forwarding future updates to that registry.
 
-Trong ví dụ độc lập, cần quản lý và đóng các registry đã tạo theo vòng đời của chương trình. Không tạo composite hoặc registry con mới trong mỗi request.
+In standalone examples, manage and close created registries according to the program's lifecycle. Do not create a new composite or child registry on every request.
 
-## 3. Đăng ký meter trước khi có registry con
+## 3. Registering Meters Before Child Registries Exist
 
-Composite có thể được tạo trước khi các registry con sẵn sàng. Khi đó, meter vẫn có thể được đăng ký trên composite, nhưng chưa có backend nhận dữ liệu.
+A composite can be created before child registries are ready. At that stage, meters can still be registered on the composite, though no backend receives the data yet.
 
-Ví dụ:
+Example:
 
 ```java
 CompositeMeterRegistry composite = new CompositeMeterRegistry();
 
 Counter jobs = composite.counter("jobs.completed");
 
-// Chưa có registry con nhận dữ liệu tại thời điểm này.
+// No child registry receives data at this moment.
 jobs.increment();
 
 SimpleMeterRegistry child = new SimpleMeterRegistry();
 composite.add(child);
 
-// Các lần cập nhật sau khi child được gắn sẽ được chuyển đến child.
+// Updates after child is attached are forwarded to child.
 jobs.increment();
 ```
 
-Lần tăng trước khi có registry con không được lưu thành lịch sử để phát lại cho backend. Khi registry con được gắn, các meter đang có trong composite được kết nối với registry đó; các lần cập nhật tiếp theo mới được ghi nhận ở registry con.
+Increments made before a child registry exists are not stored as history to be replayed to the backend. Once a child registry is attached, existing meters in the composite are connected to that registry; only subsequent updates are recorded in the child registry.
 
-Điều này quan trọng khi dùng registry được gắn động. Nếu ứng dụng ghi metrics trước khi registry thật được thêm vào, dữ liệu của giai đoạn đó có thể bị mất. Hãy bảo đảm registry cần thiết đã sẵn sàng trước khi bắt đầu luồng nghiệp vụ cần đo, hoặc chấp nhận rõ ràng khoảng thời gian chưa có backend.
+This matters when using dynamically attached registries. If the application records metrics before the real registry is added, data from that period can be lost. Ensure required registries are ready before starting business flows to be measured, or explicitly accept the window without a backend.
 
-## 4. Global registry của Micrometer
+## 4. Micrometer's Global Registry
 
-Micrometer cung cấp một registry tĩnh:
+Micrometer provides a static registry:
 
 ```java
 Metrics.globalRegistry
 ```
 
-Đây là một `CompositeMeterRegistry`. Các registry cụ thể có thể được thêm vào global registry, sau đó mã Java dùng các phương thức tĩnh của `Metrics` để tạo hoặc lấy meter:
+This is a `CompositeMeterRegistry`. Specific registries can be added to the global registry, and Java code uses `Metrics` static methods to create or retrieve meters:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -153,13 +153,13 @@ public class LegacyJobService {
 }
 ```
 
-Lợi ích của global registry là mã không cần nhận `MeterRegistry` qua constructor. Điều này có thể tiện trong thư viện cũ, mã tích hợp khó thay đổi hoặc thành phần không được tạo bởi dependency injection container.
+The benefit of the global registry is that code does not need to receive `MeterRegistry` via constructor. This can be convenient in legacy libraries, hard-to-change integration code, or components not created by a dependency injection container.
 
-Tuy nhiên, global registry là trạng thái tĩnh dùng chung trong JVM. Nó không tự gắn với một ApplicationContext cụ thể và có thể tồn tại lâu hơn bean hoặc test đã tạo meter. Vì vậy, dùng global registry cần quản lý rõ thời điểm thêm registry con, loại bỏ registry và cô lập trạng thái.
+However, the global registry is shared static state across the JVM. It is not automatically bound to a specific ApplicationContext and can outlive beans or tests that created meters. Therefore, using the global registry requires explicitly managing when child registries are added, removed, and state-isolated.
 
-## 5. Gắn registry vào global registry
+## 5. Attaching a Registry to the Global Registry
 
-Có thể thêm và gỡ registry bằng API tĩnh:
+Registries can be added and removed using the static API:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -178,13 +178,13 @@ try {
 }
 ```
 
-Ví dụ này phù hợp để minh họa vòng đời của registry được gắn thủ công. Trong ứng dụng Spring Boot, không nên tự thêm một registry đã được Boot quản lý vào global registry nếu Boot đã tự động thực hiện việc đó. Tự gắn thủ công một registry đã được Boot quản lý hoặc thêm một registry khác cùng xuất đến backend tương tự có thể làm cấu hình khó hiểu và tạo dữ liệu trùng ở hệ thống nhận.
+This example illustrates the lifecycle of a manually attached registry. In a Spring Boot application, do not manually add a Boot-managed registry to the global registry if Boot already does so automatically. Manually attaching a Boot-managed registry or adding another registry exporting to the same backend can make configuration confusing and create duplicate data in the receiving system.
 
-Khi tự quản lý registry thủ công, phải có điểm tháo gỡ tương ứng. Nếu ứng dụng khởi động và dừng nhiều lần trong cùng JVM, việc bỏ quên registry cũ có thể khiến global registry tiếp tục giữ tham chiếu đến registry hoặc thành phần của ApplicationContext cũ.
+When managing a registry manually, there must be a matching detachment point. If an application starts and stops multiple times in the same JVM, forgetting to remove an old registry can leave the global registry holding references to the old registry or components from an old ApplicationContext.
 
-## 6. Spring Boot kết nối MeterRegistry với global registry
+## 6. Spring Boot Connects MeterRegistry to the Global Registry
 
-Spring Boot tự cấu hình các registry có mặt trên runtime classpath và cung cấp `MeterRegistry` để inject vào bean. Theo cấu hình mặc định, registry do Spring Boot quản lý thường được bind vào `Metrics.globalRegistry`. Thuộc tính sau điều khiển hành vi đó:
+Spring Boot auto-configures registries present on the runtime classpath and exposes `MeterRegistry` for injection into beans. Under default configuration, registries managed by Spring Boot are typically bound to `Metrics.globalRegistry`. The following property controls that behavior:
 
 ```yaml
 management:
@@ -192,7 +192,7 @@ management:
     use-global-registry: true
 ```
 
-Khi bật, mã sử dụng `Metrics.counter(...)` có thể gửi số đo qua global registry đến registry được Boot gắn vào. Khi đặt thành `false`, registry tự động của Boot không được bind vào global registry; các bean inject `MeterRegistry` vẫn có thể ghi metrics bình thường.
+When enabled, code using `Metrics.counter(...)` can send measurements through the global registry to the registry attached by Boot. When set to `false`, Boot's auto-configured registry is not bound to the global registry; beans injecting `MeterRegistry` can still record metrics normally.
 
 ```yaml
 management:
@@ -200,13 +200,13 @@ management:
     use-global-registry: false
 ```
 
-Chọn `false` khi muốn tránh sử dụng static global registry và yêu cầu các thành phần nhận registry qua dependency injection. Đây thường là lựa chọn phù hợp với ứng dụng mới cần ranh giới rõ ràng, kiểm thử dễ dàng và nhiều ApplicationContext trong cùng JVM.
+Choose `false` when you want to avoid using the static global registry and require components to receive the registry via dependency injection. This is usually the right choice for new applications needing clear boundaries, easy testing, and multiple ApplicationContexts within the same JVM.
 
-Không nên đồng thời dựa vào static API và injected registry mà không có chủ đích. Nếu global registry không được gắn vào registry của Boot, các lời gọi static có thể không xuất hiện trong backend dù các meter được tạo qua bean vẫn hoạt động.
+Do not rely on both the static API and an injected registry simultaneously without intent. If the global registry is not attached to Boot's registry, static calls may not appear in the backend even though meters created through beans still work.
 
-## 7. Cách ưu tiên: inject MeterRegistry vào bean Spring
+## 7. Preferred Approach: Injecting MeterRegistry into Spring Beans
 
-Trong ứng dụng Spring Boot, hãy để Spring quản lý registry và inject nó vào component cần instrument:
+In a Spring Boot application, let Spring manage the registry and inject it into components needing instrumentation:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -232,23 +232,23 @@ public class JobMetrics {
 }
 ```
 
-Spring tạo bean sau khi registry đã sẵn sàng để inject. Meter được đăng ký trong constructor và giữ bằng field, sau đó các phương thức nghiệp vụ chỉ cập nhật meter đã có.
+Spring creates the bean after the registry is ready for injection. The meter is registered in the constructor and stored in a field, and business methods simply update the existing meter.
 
-Cách này có các lợi ích:
+This approach offers several advantages:
 
-- Phụ thuộc registry được khai báo rõ qua constructor.
-- Có thể thay registry trong test bằng `SimpleMeterRegistry`.
-- Registry, filter, common tags và customizer do Spring Boot cấu hình được áp dụng nhất quán.
-- Vòng đời bean và registry nằm trong cùng ApplicationContext.
-- Không cần trạng thái static dùng chung giữa các test hoặc context.
+- The registry dependency is explicitly declared via the constructor.
+- Tests can substitute the registry with `SimpleMeterRegistry`.
+- Registries, filters, common tags, and customizers configured by Spring Boot apply consistently.
+- Bean and registry lifecycles reside in the same ApplicationContext.
+- No shared static state across tests or contexts is needed.
 
-Không nên gọi `new SimpleMeterRegistry()` bên trong service để ghi metrics production. Làm vậy sẽ tạo registry riêng không được Spring Boot export, trừ khi ứng dụng chủ động nối registry đó vào một composite hoặc backend khác.
+Do not call `new SimpleMeterRegistry()` inside a service to record production metrics. Doing so creates a private registry not exported by Spring Boot, unless the application explicitly wires that registry into a composite or another backend.
 
-## 8. Dùng MeterBinder cho instrumentation gắn với bean
+## 8. Using MeterBinder for Bean-Attached Instrumentation
 
-Khi một thành phần muốn tự công bố một nhóm meter, có thể triển khai `MeterBinder`. Spring Boot phát hiện các bean `MeterBinder` và bind chúng vào registry được cấu hình.
+When a component wants to publish a group of meters, it can implement `MeterBinder`. Spring Boot detects `MeterBinder` beans and binds them to the configured registry.
 
-Ví dụ:
+Example:
 
 ```java
 import io.micrometer.core.instrument.Gauge;
@@ -285,45 +285,45 @@ public class QueueMetrics implements MeterBinder {
 }
 ```
 
-`MeterBinder` tách việc đăng ký meter khỏi logic nghiệp vụ. Đối tượng `queueDepth` được giữ làm field để Gauge có thể đọc giá trị trong suốt vòng đời bean.
+`MeterBinder` separates meter registration from business logic. The `queueDepth` object is held as a field so the Gauge can read its value throughout the bean's lifecycle.
 
-Cách này đặc biệt hữu ích khi instrumentation cần bind vào registry do Spring quản lý. Không tự tạo một registry mới bên trong `bindTo()`; hãy sử dụng tham số registry mà Spring truyền vào.
+This is especially useful when instrumentation needs to bind to the Spring-managed registry. Do not instantiate a new registry inside `bindTo()`; use the `registry` parameter passed in by Spring.
 
-## 9. Nguy cơ đăng ký meter ngoài vòng đời Spring
+## 9. Risks of Registering Meters Outside the Spring Lifecycle
 
-Đăng ký meter ngoài vòng đời Spring thường xảy ra khi:
+Registering meters outside the Spring lifecycle typically occurs when:
 
-- Tạo meter trong static field hoặc static initializer.
-- Dùng `Metrics.counter(...)` trong thư viện hoặc lớp tiện ích không nhận registry.
-- Tự tạo `MeterRegistry` bằng `new` trong một service.
-- Tạo registry hoặc meter trong callback chạy trước khi ApplicationContext hoàn tất khởi tạo.
-- Giữ tham chiếu đến registry của ApplicationContext cũ sau khi context đã đóng.
+- Creating meters in a static field or static initializer.
+- Using `Metrics.counter(...)` in a library or utility class that does not receive a registry.
+- Manually creating a `MeterRegistry` with `new` inside a service.
+- Creating a registry or meter in a callback executing before ApplicationContext finishes initializing.
+- Holding a reference to an old ApplicationContext's registry after the context has closed.
 
-Các trường hợp này có thể dẫn đến một số vấn đề.
+These situations can cause several problems.
 
-### Đăng ký quá sớm
+### Registering Too Early
 
-Static initializer có thể chạy khi class được nạp, trước khi Spring Boot tạo và gắn registry thật vào global registry. Meter vẫn được tạo trên composite tĩnh, nhưng các lần cập nhật trước khi registry con sẵn sàng có thể không được backend nhận.
+A static initializer may run when the class is loaded, before Spring Boot creates and attaches the real registry to the global registry. The meter is still created on the static composite, but increments occurring before the child registry is ready may not reach the backend.
 
-### Bỏ qua cấu hình Spring
+### Bypassing Spring Configuration
 
-Một registry được tạo thủ công có thể không nhận `MeterRegistryCustomizer`, common tags, `MeterFilter`, binder tự động, cấu hình histogram hoặc export endpoint của Spring Boot. Mã vẫn ghi metrics nhưng dữ liệu không xuất hiện ở backend mà nhóm vận hành đang theo dõi.
+A manually created registry may not receive `MeterRegistryCustomizer`, common tags, `MeterFilter`, automatic binders, histogram configurations, or Spring Boot export endpoints. Code still records metrics, yet data does not appear in the backend monitored by operations.
 
-### Rò rỉ trạng thái giữa ApplicationContext
+### State Leakage Across ApplicationContexts
 
-Global registry sống ở cấp classloader/JVM, trong khi bean sống theo ApplicationContext. Nếu context bị đóng nhưng registry vẫn được gắn vào global registry, static state có thể giữ tham chiếu đến registry cũ. Điều này dễ gặp trong test context, ứng dụng plugin hoặc môi trường có nhiều lần khởi tạo context.
+The global registry lives at the classloader/JVM level, whereas beans live per ApplicationContext. If a context closes while a registry remains attached to the global registry, static state can retain a reference to the old registry. This commonly happens in context tests, plugin applications, or environments with multiple context initializations.
 
-### Dữ liệu test ảnh hưởng lẫn nhau
+### Test Data Cross-Contamination
 
-Một test tăng static Counter có thể làm test khác đọc thấy giá trị đã tăng từ lần chạy trước. Test phụ thuộc vào thứ tự thực thi hoặc trạng thái toàn cục sẽ khó chạy song song và khó tái hiện lỗi.
+One test incrementing a static Counter can cause another test to read the accumulated value from the previous run. Tests relying on execution order or global state become hard to parallelize and difficult to reproduce failures on.
 
-### Registry không được đóng
+### Unclosed Registries
 
-Registry push hoặc registry có tài nguyên nền cần được đóng đúng vòng đời. Tạo registry thủ công mà không đóng có thể để lại scheduler, thread hoặc tài nguyên kết nối. Với Spring-managed registry, Spring Boot quản lý vòng đời; với registry tự tạo, ứng dụng phải chịu trách nhiệm.
+Push registries or registries holding background resources must be closed according to their lifecycle. Manually creating a registry without closing it can leave behind schedulers, threads, or connection resources. For Spring-managed registries, Spring Boot manages the lifecycle; for manually created registries, the application bears responsibility.
 
-## 10. Static initialization và thời điểm registry sẵn sàng
+## 10. Static Initialization and Registry Readiness Timing
 
-Ví dụ dưới đây tiện về cú pháp nhưng phụ thuộc global registry:
+The example below is concise syntactically, but relies on the global registry:
 
 ```java
 public class PaymentMetrics {
@@ -337,9 +337,9 @@ public class PaymentMetrics {
 }
 ```
 
-Nếu class được nạp trước khi registry con được thêm vào global registry, các lần tăng xảy ra trong khoảng đó có thể không được ghi nhận ở backend. Ngoài ra, Counter tĩnh tồn tại suốt vòng đời classloader, khiến trạng thái dễ rò rỉ giữa các test hoặc ApplicationContext.
+If the class is loaded before a child registry is added to the global registry, increments occurring in that window may not be recorded in the backend. Additionally, the static Counter persists for the classloader's lifetime, making state prone to leaking between tests or ApplicationContexts.
 
-Cách viết rõ ràng hơn trong Spring:
+A clearer pattern in Spring:
 
 ```java
 @Component
@@ -357,13 +357,13 @@ public class PaymentMetrics {
 }
 ```
 
-Meter được tạo trong lúc Spring khởi tạo bean và gắn với registry mà context cung cấp. Không cần giả định thời điểm một static registry được khởi tạo hoặc được thêm backend.
+The meter is created when Spring initializes the bean and attaches it to the context-provided registry. There is no need to assume when a static registry is initialized or when a backend is added.
 
-## 11. Composite registry trong Spring Boot: để auto-configuration quản lý
+## 11. Composite Registry in Spring Boot: Let Auto-configuration Manage It
 
-Khi có nhiều registry implementation trên classpath, Spring Boot có thể cấu hình các registry và composite theo cơ chế auto-configuration. Trong trường hợp thông thường, chỉ cần thêm dependency registry cần dùng và inject `MeterRegistry` vào bean.
+When multiple registry implementations are on the classpath, Spring Boot can configure registries and the composite via auto-configuration. In typical cases, simply add the needed registry dependencies and inject `MeterRegistry` into beans.
 
-Ví dụ dependencies:
+Example dependencies:
 
 ```xml
 <dependencies>
@@ -386,15 +386,15 @@ Ví dụ dependencies:
 </dependencies>
 ```
 
-Khi cả Prometheus và JMX registry được cấu hình, ứng dụng có thể xuất meter đến cả hai đích. Mã nghiệp vụ vẫn chỉ nhận một `MeterRegistry` được Spring cung cấp.
+When both Prometheus and JMX registries are configured, the application can export meters to both destinations. Business code still receives only a single Spring-provided `MeterRegistry`.
 
-Trước khi tự khai báo một `CompositeMeterRegistry` bean, hãy xác định Boot đã tạo registry nào. Tạo thêm một composite tùy chỉnh mà không hiểu auto-configuration có thể làm xuất hiện hai nhánh registry hoặc khiến meter được đăng ký vào registry không được endpoint quản lý.
+Before manually declaring a `CompositeMeterRegistry` bean, determine which registries Boot already created. Adding a custom composite without understanding auto-configuration can create two registry branches or cause meters to be registered into a registry not managed by endpoints.
 
-Chỉ tự cấu hình composite khi cần một chính sách điều phối đặc biệt. Khi đó, cần xác định rõ registry con nào được thêm, ai sở hữu vòng đời của từng registry và cách các customizer/filter được áp dụng.
+Only configure a composite manually when a special coordination policy is required. When doing so, clearly establish which child registries are added, who owns each registry's lifecycle, and how customizers/filters are applied.
 
-## 12. Kiểm tra cấu hình registry trong ứng dụng
+## 12. Verifying Registry Configuration in the Application
 
-Có thể inject registry vào một component kiểm tra hoặc dùng test để xác nhận meter được đăng ký:
+You can inject the registry into an inspection component or use tests to verify meters are registered:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -419,21 +419,21 @@ class MetricsVerificationConfiguration {
 }
 ```
 
-Đây là ví dụ kiểm tra trong môi trường phát triển. Không nên duyệt và in toàn bộ registry trong mỗi request production vì số lượng meter có thể lớn.
+This is an inspection example for development environments. Do not iterate over and print the entire registry on every production request because the number of meters can be large.
 
-Có thể kiểm tra thêm:
+Additional checks include:
 
-- Registry được inject có phải composite hay không.
-- Các registry con cần thiết đã được gắn chưa.
-- Meter có tên và tag như dự kiến không.
-- Các common tags và filter có được áp dụng không.
-- Endpoint hoặc backend thực tế có nhận metrics không.
+- Whether the injected registry is a composite.
+- Whether the required child registries are attached.
+- Whether meters have the expected names and tags.
+- Whether common tags and filters are applied.
+- Whether the actual endpoint or backend receives metrics.
 
-Không nên chỉ kiểm tra rằng một bean `MeterRegistry` tồn tại. Điều quan trọng là meter cần thiết đã được đăng ký và registry đích đang nhận được số đo.
+Do not merely check that a `MeterRegistry` bean exists. What matters is that required meters are registered and target registries receive measurements.
 
-## 13. Kiểm thử: ưu tiên registry riêng thay vì global state
+## 13. Testing: Prefer Isolated Registries Over Global State
 
-Trong unit test, tạo một registry mới và inject trực tiếp vào lớp cần kiểm tra:
+In unit tests, create a fresh registry and inject it directly into the class under test:
 
 ```java
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -464,15 +464,15 @@ class JobMetricsTest {
 }
 ```
 
-Mỗi test có registry riêng nên không chia sẻ số đếm với test khác. Nếu kiểm thử Spring context, có thể inject registry từ context và kiểm tra meter sau khi bean đã được khởi tạo.
+Each test has its own registry and does not share counts with other tests. When testing a Spring context, inject the registry from the context and check meters after beans are initialized.
 
-Nếu buộc phải kiểm thử code legacy dùng `Metrics.globalRegistry`, cần quản lý việc thêm/gỡ registry và trạng thái meter tĩnh thật cẩn thận. Không nên để test dựa vào thứ tự chạy hoặc dùng chung một global counter có giá trị tích lũy qua nhiều test. Khi có thể, refactor thành constructor injection để test độc lập.
+If forced to test legacy code using `Metrics.globalRegistry`, carefully manage adding/removing registries and static meter state. Do not let tests depend on execution order or share a global counter accumulating across multiple tests. Refactor to constructor injection whenever possible for independent testing.
 
-## 14. Quản lý vòng đời khi tự tạo registry
+## 14. Managing Lifecycle When Creating Registries Manually
 
-Nếu ứng dụng Java độc lập không dùng Spring, có thể tự tạo registry và composite. Khi đó, ứng dụng chịu trách nhiệm đóng các registry khi kết thúc.
+In standalone Java applications not using Spring, you can create registries and composites manually. In that case, the application is responsible for closing registries upon shutdown.
 
-Ví dụ quản lý một registry con và composite:
+Example managing a child registry and composite:
 
 ```java
 import io.micrometer.core.instrument.CompositeMeterRegistry;
@@ -501,31 +501,30 @@ public class StandaloneMetrics implements AutoCloseable {
 }
 ```
 
-Trong ứng dụng thực tế, cần tuân theo hợp đồng sở hữu tài nguyên của registry và tránh đóng cùng một registry nhiều lần nếu composite hoặc container đã quản lý việc đó. Ví dụ trên nhấn mạnh rằng nơi tạo registry phải có kế hoạch đóng nó.
+In real applications, follow the registry's resource ownership contract and avoid closing the same registry multiple times if the composite or container already handles it. The example above emphasizes that whoever creates a registry must have a plan to close it.
 
-Với Spring Boot, ưu tiên để auto-configuration tạo và đóng registry theo ApplicationContext. Không giữ static reference đến registry của context rồi tiếp tục dùng sau khi context đã đóng.
+With Spring Boot, prefer letting auto-configuration create and close registries along with the ApplicationContext. Do not retain a static reference to a context registry and continue using it after the context has closed.
 
-## 15. Checklist lựa chọn registry và vòng đời
+## 15. Registry Selection and Lifecycle Checklist
 
-- [ ] Xác định ứng dụng cần xuất metrics đến một hay nhiều backend.
-- [ ] Dùng CompositeMeterRegistry khi cần phân phối cùng meter đến nhiều registry.
-- [ ] Trong Spring Boot, ưu tiên auto-configuration thay vì tự tạo composite cạnh tranh.
-- [ ] Inject MeterRegistry qua constructor của bean.
-- [ ] Dùng MeterBinder cho nhóm instrumentation gắn với vòng đời Spring.
-- [ ] Chỉ dùng Metrics.globalRegistry khi có lý do tương thích rõ ràng.
-- [ ] Kiểm tra `management.metrics.use-global-registry` nếu dùng static Metrics API.
-- [ ] Không tạo meter hoặc registry trong static initializer nếu không kiểm soát thời điểm backend sẵn sàng.
-- [ ] Không tự thêm registry vào global registry nếu Boot đã tự động bind nó.
-- [ ] Đảm bảo registry thủ công được gỡ và đóng đúng lúc.
-- [ ] Dùng SimpleMeterRegistry riêng cho mỗi unit test.
-- [ ] Kiểm tra meter thực tế trong registry và backend, không chỉ kiểm tra bean tồn tại.
+- [ ] Determine whether the application needs to export metrics to one or multiple backends.
+- [ ] Use `CompositeMeterRegistry` when distributing the same meter to multiple registries.
+- [ ] In Spring Boot, prefer auto-configuration instead of creating a competing composite manually.
+- [ ] Inject `MeterRegistry` via bean constructors.
+- [ ] Use `MeterBinder` for instrumentation groups tied to the Spring lifecycle.
+- [ ] Use `Metrics.globalRegistry` only when there is a clear compatibility reason.
+- [ ] Check `management.metrics.use-global-registry` if using the static `Metrics` API.
+- [ ] Do not create meters or registries in static initializers without controlling when backends become ready.
+- [ ] Do not manually add a registry to the global registry if Boot already binds it automatically.
+- [ ] Ensure manually created registries are detached and closed on time.
+- [ ] Use an isolated `SimpleMeterRegistry` per unit test.
+- [ ] Verify actual meters in the registry and backend, not just that a bean exists.
 
-CompositeMeterRegistry giúp Micrometer xuất cùng một meter đến nhiều hệ thống, còn Metrics.globalRegistry cung cấp điểm truy cập tĩnh dùng chung trong JVM. Trong Spring Boot, cách ổn định nhất là để framework quản lý registry và inject nó vào bean hoặc MeterBinder. Chỉ dùng global registry khi cần tích hợp với mã không được quản lý bởi Spring, đồng thời kiểm soát thời điểm gắn registry, trạng thái static và việc tháo gỡ tài nguyên. Điều đó giúp metrics không bị mất ở giai đoạn khởi tạo, không rò rỉ giữa test và luôn đi theo đúng vòng đời ứng dụng.
+`CompositeMeterRegistry` enables Micrometer to export the same meter to multiple systems, while `Metrics.globalRegistry` provides a JVM-wide shared static access point. In Spring Boot, the most reliable approach is letting the framework manage the registry and injecting it into beans or `MeterBinder`. Use the global registry only when integrating with code not managed by Spring, while controlling registry attachment timing, static state, and resource teardown. Doing so prevents losing metrics at startup, avoids cross-test leakage, and keeps metrics aligned with the application lifecycle.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer Registry Concepts](https://docs.micrometer.io/micrometer/reference/concepts/registry.html) — registry, composite registry và global registry.
-- [Micrometer Metrics API](https://docs.micrometer.io/micrometer/reference/concepts/meters.html) — cách đăng ký và sử dụng meter.
-- [Spring Boot Actuator Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html) — auto-configuration, MeterRegistry, MeterBinder và global registry.
-- [Micrometer CompositeMeterRegistry API](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/CompositeMeterRegistry.html) — API thêm và gỡ registry con.
-
+- [Micrometer Registry Concepts](https://docs.micrometer.io/micrometer/reference/concepts/registry.html) — registries, composite registry, and global registry.
+- [Micrometer Metrics API](https://docs.micrometer.io/micrometer/reference/concepts/meters.html) — how to register and use meters.
+- [Spring Boot Actuator Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html) — auto-configuration, MeterRegistry, MeterBinder, and global registry.
+- [Micrometer CompositeMeterRegistry API](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/CompositeMeterRegistry.html) — API for adding and removing child registries.

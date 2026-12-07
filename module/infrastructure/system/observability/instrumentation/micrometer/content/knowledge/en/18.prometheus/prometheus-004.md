@@ -1,12 +1,12 @@
-# Chuyển tên, đơn vị và tag Micrometer thành chuỗi Prometheus
+# Converting Micrometer names, units, and tags into Prometheus series
 
-Micrometer cho phép ứng dụng Java đặt tên meter theo ngữ nghĩa nghiệp vụ, chẳng hạn `orders.created` hoặc `checkout.payment.duration`. Khi dùng Prometheus registry, tên meter và tag được chuyển sang quy ước đặt tên của Prometheus trước khi xuất ra endpoint exposition. Đơn vị cũng có thể được thể hiện trong tên metric, còn tag trở thành label dùng để phân biệt các chuỗi thời gian.
+Micrometer lets Java applications name meters using business semantics, such as `orders.created` or `checkout.payment.duration`. When using the Prometheus registry, meter names and tags are converted to Prometheus naming conventions before being exported to the exposition endpoint. Units can also be reflected in the metric name, while tags become labels that distinguish time series.
 
-Vì vậy, tên nhìn thấy trong mã Java không nhất thiết giống tên được truy vấn trong PromQL. Muốn đọc đúng dữ liệu, cần hiểu ba bước: Micrometer định danh meter bằng tên và tag; Prometheus naming convention chuẩn hóa tên và khóa tag; registry xuất một hoặc nhiều chuỗi metric tùy loại meter và cấu hình phân phối.
+Therefore, the name seen in Java code is not necessarily identical to the name queried in PromQL. To read the data accurately, you need to understand three steps: Micrometer identifies a meter by name and tags; the Prometheus naming convention normalizes the name and tag keys; the registry exports one or more metric series depending on the meter type and distribution configuration.
 
-## Từ Meter.Id đến chuỗi thời gian
+## From Meter.Id to time series
 
-`Meter.Id` mang tên, tập tag, loại meter và metadata như description hoặc base unit. Phần cốt lõi dùng để phân biệt một meter trong registry là tên cùng tập tag; loại meter cũng cần tương thích khi nhiều nơi đăng ký cùng định danh. Ví dụ:
+`Meter.Id` carries the name, tag set, meter type, and metadata such as description or base unit. The core part used to distinguish a meter in a registry is the name together with the tag set; the meter type must also be compatible when multiple places register the same identifier. Example:
 
 ```java
 Counter.builder("orders.created")
@@ -14,93 +14,93 @@ Counter.builder("orders.created")
         .register(registry);
 ```
 
-Meter có tên `orders.created` và tag `channel=web`. Trong Prometheus, một chuỗi thời gian được nhận diện bởi tên metric cùng toàn bộ tập label. Nếu cùng metric được xuất với `channel="web"` và `channel="mobile"`, Prometheus lưu hai chuỗi khác nhau.
+The meter has name `orders.created` and tag `channel=web`. In Prometheus, a time series is identified by the metric name together with the complete set of labels. If the same metric is exported with `channel="web"` and `channel="mobile"`, Prometheus stores two distinct series.
 
 ```mermaid
 flowchart TD
-    A[Meter.Id trong Micrometer] --> B[Tên: orders.created]
+    A[Meter.Id in Micrometer] --> B[Name: orders.created]
     A --> C[Tag: channel = web]
     B --> D[Prometheus naming convention]
-    C --> E[Chuyển tag key thành label name]
+    C --> E[Convert tag key to label name]
     D --> F[orders_created_total]
     E --> G[channel="web"]
     F --> H[Prometheus time series]
     G --> H
 ```
 
-Quy tắc chuyển đổi là trách nhiệm của Prometheus registry. Mã nghiệp vụ nên đặt tên rõ nghĩa và dùng tag ổn định; không nên tự đổi tên meter thành dạng Prometheus ngay trong service chỉ để đoán trước exporter sẽ xuất gì.
+Conversion rules are the responsibility of the Prometheus registry. Business code should use meaningful names and stable tags; do not manually rename meters into Prometheus form directly in the service just to anticipate what the exporter will output.
 
-## Chuẩn hóa tên metric
+## Metric name normalization
 
-Prometheus yêu cầu tên metric tuân theo cú pháp identifier. Prometheus naming convention của Micrometer chuyển các tên meter theo quy tắc phù hợp với định dạng đó. Trong cách đặt tên thông dụng:
+Prometheus requires metric names to conform to identifier syntax. Micrometer's Prometheus naming convention converts meter names according to rules compatible with that format. Under common naming behavior:
 
-- Dấu chấm phân tách các phần của tên Micrometer được chuyển thành dấu gạch dưới.
-- Các ký tự không phù hợp với tên metric Prometheus được chuẩn hóa, thường thành dấu gạch dưới.
-- Tên metric được bổ sung hậu tố đơn vị hoặc hậu tố loại metric khi registry cần thể hiện chúng.
-- Counter thường được xuất với hậu tố `_total` để thể hiện giá trị tích lũy.
+- Dots separating parts of a Micrometer name are converted to underscores.
+- Characters incompatible with Prometheus metric names are normalized, typically to underscores.
+- Metric names get unit suffixes or metric type suffixes added when the registry needs to express them.
+- Counters are typically exported with the `_total` suffix to indicate a cumulative value.
 
-Ví dụ chuyển đổi thường gặp:
+Common conversion examples:
 
-| Tên meter Micrometer | Tên metric Prometheus minh họa | Ghi chú |
+| Micrometer meter name | Illustrative Prometheus metric name | Notes |
 |---|---|---|
-| `orders.created` | `orders_created_total` | Counter được thể hiện là tổng tích lũy |
-| `worker.queue.depth` | `worker_queue_depth` | Gauge phản ánh giá trị hiện tại |
-| `http.server.requests` (Timer) | `http_server_requests_seconds_count`, `http_server_requests_seconds_sum` | Timer xuất count và tổng thời gian theo giây |
-| `http.request.payload.size` (base unit `bytes`) | `http_request_payload_size_bytes_count`, `http_request_payload_size_bytes_sum` | DistributionSummary xuất count và tổng lượng theo byte |
+| `orders.created` | `orders_created_total` | Counter is represented as a cumulative total |
+| `worker.queue.depth` | `worker_queue_depth` | Gauge reflects the current value |
+| `http.server.requests` (Timer) | `http_server_requests_seconds_count`, `http_server_requests_seconds_sum` | Timer exports count and total duration in seconds |
+| `http.request.payload.size` (base unit `bytes`) | `http_request_payload_size_bytes_count`, `http_request_payload_size_bytes_sum` | DistributionSummary exports count and total amount in bytes |
 
-Đây là các tên minh họa theo Prometheus convention phổ biến của Micrometer. Tên cuối cùng còn phụ thuộc phiên bản registry, loại meter, base unit và cấu hình histogram. Hãy xem exposition thực tế của ứng dụng trước khi viết truy vấn hoặc alert.
+These are illustrative names following Micrometer's common Prometheus convention. The final name also depends on the registry version, meter type, base unit, and histogram configuration. Inspect the application's actual exposition before writing queries or alerts.
 
-### Tránh tự thêm hậu tố vào tên meter
+### Avoid manually adding suffixes to meter names
 
-Nên đặt tên meter theo đại lượng, ví dụ `checkout.payment.duration`, sau đó khai báo hoặc để registry xác định đơn vị. Với Timer, registry biết đại lượng là thời gian và xuất đơn vị chuẩn theo quy ước của nó. Nếu tự đặt tên đã có `_seconds` rồi registry lại thêm đơn vị, metric có thể bị lặp hậu tố hoặc tạo tên khó hiểu.
+Name the meter after the quantity, such as `checkout.payment.duration`, then declare or let the registry determine the unit. For a Timer, the registry knows the quantity is time and exports the standard unit according to its convention. If you manually include `_seconds` in the name and the registry adds the unit again, the metric can end up with duplicated suffixes or confusing names.
 
-Tương tự, Counter nên có tên mô tả sự kiện như `orders.created`; registry sẽ xuất hậu tố counter phù hợp. Không cần đặt tên nguồn thành `orders_created_total` rồi lại kỳ vọng mọi registry xử lý giống nhau.
+Similarly, a Counter should have a name describing the event such as `orders.created`; the registry will export the appropriate counter suffix. There is no need to name the source `orders_created_total` and expect all registries to handle it identically.
 
-## Đơn vị và base unit
+## Units and base unit
 
-Đơn vị giúp người đọc biết một giá trị biểu diễn đại lượng nào và giúp backend áp dụng cách hiển thị hoặc truy vấn phù hợp. Micrometer có thể lấy đơn vị từ loại meter, chẳng hạn Timer đo thời gian, hoặc từ `baseUnit(...)` do ứng dụng khai báo cho meter tùy chỉnh.
+Units tell readers what quantity a value represents and help backends apply appropriate display or querying behavior. Micrometer can obtain units from the meter type, such as a Timer measuring time, or from `baseUnit(...)` declared by the application for custom meters.
 
-### Timer chuẩn hóa thời gian
+### Timer normalizes time
 
-Timer nhận thời lượng qua API Java và quản lý chuyển đổi đơn vị. Ví dụ:
+Timer accepts durations via Java APIs and manages unit conversion. Example:
 
 ```java
 import java.time.Duration;
 
 Timer requestDuration = Timer.builder("http.server.request.duration")
-        .description("Thời gian xử lý HTTP request")
+        .description("HTTP request processing duration")
         .register(registry);
 
 requestDuration.record(Duration.ofMillis(250));
 ```
 
-Với Prometheus registry, thời gian thường được xuất theo giây và đơn vị được thể hiện trong tên metric, ví dụ `http_server_request_duration_seconds_count` và `http_server_request_duration_seconds_sum`. Nếu ghi 250 ms, tổng thời gian xuất ra tương đương 0,25 giây. Không nhân hoặc chia thêm trong PromQL chỉ vì code Java dùng `Duration.ofMillis(...)`.
+With the Prometheus registry, durations are typically exported in seconds and the unit is reflected in the metric name, e.g., `http_server_request_duration_seconds_count` and `http_server_request_duration_seconds_sum`. If 250 ms is recorded, the exported total time corresponds to 0.25 seconds. Do not multiply or divide further in PromQL just because the Java code used `Duration.ofMillis(...)`.
 
-### DistributionSummary dùng baseUnit
+### DistributionSummary uses baseUnit
 
-Với đại lượng không phải thời gian, khai báo `baseUnit` để nói rõ đơn vị:
+For non-time quantities, declare `baseUnit` to clarify the unit:
 
 ```java
 DistributionSummary payloadSize = DistributionSummary.builder(
                 "http.request.payload.size")
-        .description("Kích thước request payload")
+        .description("Request payload size")
         .baseUnit("bytes")
         .register(registry);
 
 payloadSize.record(8_192);
 ```
 
-Với Prometheus convention, đơn vị `bytes` thường được thêm vào tên metric, tạo các tên dạng `http_request_payload_size_bytes_count` và `http_request_payload_size_bytes_sum`. `baseUnit("bytes")` mô tả đơn vị xuất; nó không tự chuyển giá trị truyền vào `record(...)`. Code phải bảo đảm số `8_192` thực sự là byte.
+With the Prometheus convention, the `bytes` unit is typically appended to the metric name, producing names like `http_request_payload_size_bytes_count` and `http_request_payload_size_bytes_sum`. `baseUnit("bytes")` describes the exported unit; it does not automatically convert values passed to `record(...)`. Code must ensure the number `8_192` is actually in bytes.
 
-Nếu nguồn dữ liệu là KiB, cần đổi sang byte trước khi ghi nhận hoặc chọn một đơn vị chuẩn khác và giữ nhất quán. Không ghi byte và record vào cùng một DistributionSummary.
+If the data source is in KiB, convert it to bytes before recording or choose another standard unit and stay consistent. Do not record bytes and another unit into the same DistributionSummary.
 
-### Counter và Gauge không tự có đơn vị
+### Counter and Gauge do not have automatic units
 
-Counter thường đếm số lần sự kiện xảy ra. Gauge thường phản ánh một giá trị hiện tại. Nếu đại lượng cần đơn vị như byte, connection hoặc item, hãy mô tả rõ trong tên, description hoặc base unit phù hợp với builder và registry. Đừng giả định registry có thể suy ra đơn vị từ ý nghĩa nghiệp vụ của tên.
+Counters typically count event occurrences. Gauges typically reflect a current value. If the quantity needs a unit such as bytes, connections, or items, describe it clearly in the name, description, or base unit as supported by the builder and registry. Do not assume the registry can infer units from the business meaning of the name.
 
-## Tag Micrometer trở thành label Prometheus
+## Micrometer tags become Prometheus labels
 
-Tag key trong Micrometer được chuyển thành label name. Label name phải tuân theo cú pháp Prometheus, nên các ký tự không hợp lệ trong key có thể được chuẩn hóa. Ví dụ:
+Tag keys in Micrometer are converted to label names. Label names must conform to Prometheus syntax, so invalid characters in keys may be normalized. Example:
 
 ```java
 registry.counter(
@@ -110,36 +110,36 @@ registry.counter(
         .increment();
 ```
 
-Các label name được xuất có thể là `http_method` và `status_code`. Label value như `GET` hoặc `200` được xuất thành giá trị chuỗi của label; chúng không được ghép vào tên metric. Trong exposition, dữ liệu có dạng minh họa:
+Exported label names can be `http_method` and `status_code`. Label values such as `GET` or `200` are exported as string values of labels; they are not concatenated into the metric name. In exposition, the data has an illustrative form:
 
 ```text
 http_server_requests_total{http_method="GET",status_code="200"} 1.0
 ```
 
-Registry sẽ escape các ký tự đặc biệt cần thiết trong giá trị label theo định dạng exposition. Tuy vậy, không nên dùng giá trị tự do hoặc dữ liệu nhạy cảm làm label. Các giá trị như user ID, email, request ID, token hoặc URL đầy đủ vừa có thể làm lộ dữ liệu vừa tạo cardinality rất lớn.
+The registry escapes special characters needed in label values according to the exposition format. Nevertheless, do not use free-form values or sensitive data as labels. Values such as user IDs, emails, request IDs, tokens, or full URLs both risk leaking data and create massive cardinality.
 
-### Tập label xác định một chuỗi
+### A label set identifies a series
 
-Hai mẫu có cùng tên metric nhưng khác một label value là hai chuỗi thời gian:
+Two samples with the same metric name but differing by one label value are two time series:
 
 ```text
 orders_created_total{channel="web"} 12
 orders_created_total{channel="mobile"} 8
 ```
 
-Một mẫu có thêm hoặc thiếu label cũng là một chuỗi khác. Thứ tự label trong exposition không làm thay đổi danh tính chuỗi; điều quan trọng là tên metric và toàn bộ tập label.
+A sample with an added or missing label is also a different series. Label order in exposition does not alter series identity; what matters is the metric name and the complete label set.
 
-Nếu có 3 giá trị `channel`, 5 giá trị `status` và 4 giá trị `region`, số tổ hợp tối đa của một metric family là:
+If there are 3 values for `channel`, 5 values for `status`, and 4 values for `region`, the maximum combinations for a metric family is:
 
 \[
 3 \times 5 \times 4 = 60
 \]
 
-Đây là giới hạn tổ hợp trước khi tính thêm số instance và số chuỗi mà histogram tạo ra. Hãy chỉ chọn label thực sự cần để phân nhóm dashboard hoặc alert.
+This is the combination limit before factoring in instance count and the series created by histograms. Only choose labels genuinely needed to group dashboards or alerts.
 
-## Common tags trở thành label chung
+## Common tags become shared labels
 
-Micrometer cho phép thêm common tags vào các meter trong một registry:
+Micrometer allows adding common tags to meters in a registry:
 
 ```java
 registry.config().commonTags(
@@ -148,32 +148,32 @@ registry.config().commonTags(
         "region", "ap-southeast-1");
 ```
 
-Các common tag này được thêm vào meter khi registry xuất dữ liệu. Một dòng exposition có thể trông như sau:
+These common tags are added to meters when the registry exports data. An exposition line might look like:
 
 ```text
 orders_created_total{channel="web",service="checkout",environment="production",region="ap-southeast-1"} 12
 ```
 
-Common tags hữu ích để lọc theo dịch vụ, môi trường hoặc vùng triển khai. Chúng cũng làm tăng số chiều label và số chuỗi khi giá trị khác nhau giữa các tiến trình. Cấu hình common tags trước khi các meter được đăng ký để đảm bảo tất cả meter có cùng tập chiều.
+Common tags are useful for filtering by service, environment, or deployment region. They also increase label dimensions and series counts when values differ across processes. Configure common tags before meters are registered to ensure all meters have the same set of dimensions.
 
-Prometheus thường tự gắn target labels như `job` và `instance` khi scrape. Các nhãn này đến từ cấu hình scrape và service discovery, không nhất thiết là tag do Micrometer tạo. Khi phân tích cardinality toàn hệ thống, cần tính cả tag ứng dụng lẫn nhãn target do Prometheus thêm.
+Prometheus typically attaches target labels such as `job` and `instance` when scraping. These labels come from scrape configuration and service discovery, not necessarily from Micrometer-created tags. When analyzing system-wide cardinality, account for both application tags and target labels added by Prometheus.
 
-Tránh tạo common tag `instance` nếu Prometheus đã tự gắn nhãn target cùng tên. Trùng tên giữa common tag và target label có thể dẫn đến xung đột hoặc hành vi ghi đè tùy cấu hình scrape. Hãy chọn một nguồn sở hữu cho mỗi chiều dữ liệu.
+Avoid creating an `instance` common tag if Prometheus already attaches a target label of the same name. Name collisions between common tags and target labels can lead to conflicts or overwrite behavior depending on scrape configuration. Choose a single source of ownership for each data dimension.
 
-## Một meter có thể xuất thành nhiều chuỗi
+## One meter can export into multiple series
 
-Tên và tag chưa phải toàn bộ câu chuyện. Loại meter quyết định số measurement được xuất:
+Names and tags are not the whole story. The meter type determines how many measurements are exported:
 
-| Meter | Dữ liệu Prometheus thường thấy | Ghi chú |
+| Meter | Commonly seen Prometheus data | Notes |
 |---|---|---|
-| Counter | Một chuỗi tổng tích lũy, thường có hậu tố `_total` | Mỗi tổ hợp label tạo một chuỗi |
-| Gauge | Một chuỗi giá trị hiện tại | Không biểu diễn lịch sử các lần thay đổi giữa hai scrape |
-| Timer | `_count`, `_sum`, thường có `_max` | Đơn vị thời gian thường được chuẩn hóa về giây |
-| DistributionSummary | `_count`, `_sum`, có thể có `_max` | Đơn vị phụ thuộc base unit được khai báo |
-| Timer hoặc DistributionSummary bật histogram | Thêm các chuỗi `_bucket` với label `le` | Mỗi ranh giới bucket làm tăng số chuỗi |
-| Percentile phía client | Các giá trị percentile được xuất theo quy tắc registry | Không thể cộng p95 của từng instance để ra p95 toàn cụm |
+| Counter | One cumulative total series, typically suffixed with `_total` | Each label combination creates one series |
+| Gauge | One current value series | Does not represent history of changes between scrapes |
+| Timer | `_count`, `_sum`, typically `_max` | Time unit is typically normalized to seconds |
+| DistributionSummary | `_count`, `_sum`, possibly `_max` | Unit depends on declared base unit |
+| Timer or DistributionSummary with histogram enabled | Adds `_bucket` series with label `le` | Each bucket boundary increases series count |
+| Client-side percentiles | Percentile values exported per registry rules | Cannot sum each instance's p95 to get cluster-wide p95 |
 
-Ví dụ Timer bật histogram:
+Example Timer with histogram enabled:
 
 ```java
 Timer requestTimer = Timer.builder("http.server.request.duration")
@@ -186,7 +186,7 @@ Timer requestTimer = Timer.builder("http.server.request.duration")
         .register(registry);
 ```
 
-Prometheus classic histogram có thể xuất các chuỗi dạng:
+A Prometheus classic histogram may export series such as:
 
 ```text
 http_server_request_duration_seconds_bucket{le="0.1",route="/orders/{orderId}"} 120
@@ -197,13 +197,13 @@ http_server_request_duration_seconds_count{route="/orders/{orderId}"} 200
 http_server_request_duration_seconds_sum{route="/orders/{orderId}"} 31.4
 ```
 
-Các bucket Prometheus là bucket tích lũy: bucket `le="0.5"` chứa tất cả quan sát nhỏ hơn hoặc bằng 0,5 giây, bao gồm những quan sát đã nằm trong bucket 0,1 giây. Đây là ví dụ minh họa; số bucket, nhãn và tên metric thực tế phụ thuộc cấu hình và registry.
+Prometheus buckets are cumulative buckets: the `le="0.5"` bucket contains all observations less than or equal to 0.5 seconds, including observations already in the 0.1-second bucket. This is an illustrative example; actual bucket count, labels, and metric names depend on configuration and registry.
 
-Histogram cho phép backend cộng bucket tương ứng từ nhiều instance rồi ước lượng percentile. Nếu chỉ xuất percentile tính tại client, mỗi instance có percentile riêng và không thể gộp bằng phép cộng hoặc trung bình đơn giản.
+Histograms allow the backend to sum corresponding buckets across multiple instances and then estimate percentiles. If only client-calculated percentiles are exported, each instance has its own percentile and cannot be aggregated via simple addition or averaging.
 
-## Kiểm tra tên và label thực tế qua endpoint
+## Checking actual names and labels via the endpoint
 
-Với Spring Boot, thêm Actuator và Prometheus registry:
+With Spring Boot, add Actuator and the Prometheus registry:
 
 ```kotlin
 dependencies {
@@ -212,31 +212,31 @@ dependencies {
 }
 ```
 
-Expose endpoint Prometheus trong `application.properties`:
+Expose the Prometheus endpoint in `application.properties`:
 
 ```properties
 management.endpoints.web.exposure.include=health,prometheus
 ```
 
-Sau khi ứng dụng khởi động, gọi endpoint:
+Once the application starts, call the endpoint:
 
 ```text
 GET /actuator/prometheus
 ```
 
-Trong nội dung trả về, kiểm tra:
+In the returned content, inspect:
 
-1. Dòng `# HELP` để xem mô tả metric và tên family.
-2. Dòng `# TYPE` để xem loại metric mà exporter công bố.
-3. Tên metric thực tế và các hậu tố như `_total`, `_seconds`, `_bytes`, `_count`, `_sum`, `_max` hoặc `_bucket`.
-4. Tập label name và label value sau khi common tags được áp dụng.
-5. Label `le` của histogram và các ranh giới bucket đã cấu hình.
+1. `# HELP` lines to see metric descriptions and family names.
+2. `# TYPE` lines to see the metric type published by the exporter.
+3. Actual metric names and suffixes such as `_total`, `_seconds`, `_bytes`, `_count`, `_sum`, `_max`, or `_bucket`.
+4. The set of label names and label values after common tags are applied.
+5. The histogram `le` label and configured bucket boundaries.
 
-Không dựa hoàn toàn vào tên meter trong code để viết PromQL. Endpoint exposition là bằng chứng trực tiếp về cách registry hiện tại chuyển đổi metric.
+Do not rely solely on meter names in code when writing PromQL. The exposition endpoint is the direct evidence of how the current registry converts metrics.
 
-## Truy vấn PromQL theo tên sau chuyển đổi
+## Querying PromQL with converted names
 
-Sau khi xác nhận tên ở endpoint, dùng tên Prometheus trong truy vấn. Ví dụ đếm tốc độ tạo đơn hàng:
+After confirming names at the endpoint, use the Prometheus names in queries. Example counting order creation rate:
 
 ```promql
 sum by (service) (
@@ -244,7 +244,7 @@ sum by (service) (
 )
 ```
 
-Tính thời gian xử lý trung bình từ Timer:
+Calculating mean processing duration from a Timer:
 
 ```promql
 sum by (service) (
@@ -256,7 +256,7 @@ sum by (service) (
 )
 ```
 
-Ước lượng p95 từ histogram:
+Estimating p95 from a histogram:
 
 ```promql
 histogram_quantile(
@@ -267,67 +267,67 @@ histogram_quantile(
 )
 ```
 
-Tên metric trong các ví dụ là tên minh họa tương ứng với meter được mô tả. Trong ứng dụng thật, thay bằng tên lấy từ endpoint exposition. Đặc biệt, không áp dụng `rate()` cho một metric đã được exporter xuất dưới dạng delta hoặc rate; cần xác nhận temporality và loại metric trước khi truy vấn.
+The metric names in the examples are illustrative names corresponding to the described meters. In a real application, replace them with names obtained from the exposition endpoint. In particular, do not apply `rate()` to a metric already exported by the exporter as delta or rate; verify temporality and metric type before querying.
 
-## Tránh trùng tên sau chuẩn hóa
+## Avoiding name collisions after normalization
 
-Hai tên meter khác nhau có thể trở thành cùng một tên Prometheus sau khi chuẩn hóa. Ví dụ `orders.created` và `orders_created` có thể cùng được chuyển thành `orders_created`. Nếu chúng có ý nghĩa hoặc loại meter khác nhau, việc trùng tên có thể gây xung đột metric family hoặc làm dữ liệu khó diễn giải.
+Two different meter names can become the same Prometheus name after normalization. For example, `orders.created` and `orders_created` may both convert to `orders_created`. If they have different meanings or meter types, name collision can cause metric family conflicts or make data hard to interpret.
 
-Tương tự, tag key như `http.method` và `http_method` có thể chuẩn hóa thành cùng label name. Trước khi chuẩn hóa quy ước tên trong dự án, hãy kiểm tra tên metric và tag key sau chuyển đổi để tránh xung đột.
+Similarly, tag keys like `http.method` and `http_method` can normalize to the same label name. Before standardizing naming conventions in a project, inspect converted metric names and tag keys to avoid conflicts.
 
-Các nguyên tắc nên áp dụng:
+Principles to apply:
 
-- Dùng một quy ước đặt tên nhất quán, thường là các thành phần chữ thường phân tách bằng dấu chấm ở lớp Micrometer.
-- Không dùng đồng thời nhiều cách viết chỉ khác dấu chấm, dấu gạch dưới hoặc ký tự đặc biệt.
-- Không tạo hai meter khác loại có cùng tên metric sau chuẩn hóa.
-- Đặt tên tag key nhất quán giữa các module.
-- Khi đổi tên meter hoặc tag, kiểm tra lại dashboard, alert và recording rule đang phụ thuộc tên cũ.
+- Use a consistent naming convention, typically lowercase dot-separated components at the Micrometer layer.
+- Do not simultaneously use multiple spellings that differ only by dots, underscores, or special characters.
+- Do not create two meters of different types with the same metric name after normalization.
+- Name tag keys consistently across modules.
+- When renaming meters or tags, review dashboards, alerts, and recording rules that depend on old names.
 
-`MeterFilter` có thể đổi tên hoặc đổi tag trước khi đăng ký, nhưng mapping cần được thiết kế nhất quán và kiểm thử. Không dùng filter để che giấu xung đột tên mà chưa xác định rõ metric nào là nguồn chuẩn.
+`MeterFilter` can rename meters or tags before registration, but mappings must be consistently designed and tested. Do not use filters to mask name collisions without clearly determining which metric is the canonical source.
 
-## Cardinality sau khi chuyển thành label
+## Cardinality after conversion to labels
 
-Mỗi tổ hợp tên metric và tập label tạo một chuỗi thời gian. Nếu một Timer có 4 giá trị `method`, 5 nhóm `status`, 20 route template và 8 instance, số tổ hợp chuỗi cơ bản có thể đạt:
+Each combination of metric name and label set creates a time series. If a Timer has 4 `method` values, 5 `status` groups, 20 route templates, and 8 instances, the base series combinations can reach:
 
 \[
 4 \times 5 \times 20 \times 8 = 3.200
 \]
 
-Nếu Timer bật histogram với 15 bucket, số chuỗi bucket có thể lên đến khoảng:
+If the Timer enables a histogram with 15 buckets, the number of bucket series can reach around:
 
 \[
 3.200 \times 15 = 48.000
 \]
 
-Đây là ước lượng cho bucket, chưa cộng `_count`, `_sum`, `_max`, bucket `+Inf` hoặc các chiều target khác. Vì vậy, tag và histogram phải được chọn theo câu hỏi vận hành thực tế.
+This is an estimate for buckets alone, before adding `_count`, `_sum`, `_max`, the `+Inf` bucket, or other target dimensions. Therefore, tags and histograms must be chosen based on real operational questions.
 
-Không gắn các giá trị không giới hạn như `userId`, `orderId`, `requestId`, email, token hoặc URL chứa ID làm label. Với HTTP, dùng route template như `/orders/{orderId}` thay vì `/orders/12345`. Dùng log hoặc trace để điều tra từng request cụ thể.
+Do not attach unbounded values such as `userId`, `orderId`, `requestId`, email, token, or URLs containing IDs as labels. For HTTP, use route templates such as `/orders/{orderId}` instead of `/orders/12345`. Use logs or traces to investigate individual requests.
 
-## Những lỗi thường gặp
+## Common pitfalls
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra hoặc xử lý |
+| Symptom | Common cause | How to check or fix |
 |---|---|---|
-| PromQL báo không tìm thấy metric | Dùng tên Micrometer thay vì tên sau chuẩn hóa | Đọc `/actuator/prometheus` và dùng đúng tên được xuất |
-| Metric có hậu tố đơn vị khác dự kiến | Registry thêm base unit hoặc chuẩn hóa theo loại meter | Kiểm tra Timer, `baseUnit` và tên exposition |
-| Label name khác tag key trong code | Naming convention đã chuẩn hóa ký tự | Kiểm tra label name trong exposition |
-| Metric bị trùng family | Hai tên nguồn chuẩn hóa thành cùng tên hoặc xung đột loại meter | Chuẩn hóa quy ước tên và kiểm tra filter rename |
-| Số chuỗi tăng mạnh | Tag có nhiều giá trị hoặc histogram quá nhiều bucket | Giảm cardinality, chuẩn hóa route và chỉ bật histogram cần thiết |
-| Không thấy `le` | Histogram chưa được bật hoặc registry dùng kiểu xuất khác | Kiểm tra cấu hình histogram và loại Prometheus client/registry |
-| Giá trị thời gian sai đơn vị | Diễn giải giây thành mili giây hoặc tự chuyển đổi hai lần | Timer thường xuất giây; kiểm tra suffix và đơn vị ở exposition |
-| Có label `instance` hoặc `job` dù code không khai báo | Prometheus gắn target labels khi scrape | Phân biệt label do ứng dụng xuất với label do scrape config thêm |
+| PromQL reports metric not found | Used Micrometer name instead of normalized name | Read `/actuator/prometheus` and use the exact exported name |
+| Metric has a different unit suffix than expected | Registry added base unit or normalized by meter type | Check Timer, `baseUnit`, and exposition name |
+| Label name differs from tag key in code | Naming convention normalized characters | Inspect label names in exposition |
+| Duplicate metric family | Two source names normalize to the same name or meter type conflict | Standardize naming conventions and check rename filters |
+| Series count spikes | High-cardinality tag or histogram with too many buckets | Reduce cardinality, normalize routes, and only enable needed histograms |
+| Missing `le` | Histogram not enabled or registry uses a different export style | Check histogram config and Prometheus client/registry type |
+| Time values have wrong unit | Interpreted seconds as milliseconds or converted twice | Timers usually export seconds; check suffix and unit in exposition |
+| `instance` or `job` label present even though not declared in code | Prometheus attaches target labels during scrape | Distinguish app-exported labels from labels added by scrape config |
 
-## Checklist triển khai
+## Implementation checklist
 
-- [ ] Tên meter được đặt theo quy ước nhất quán ở lớp Micrometer.
-- [ ] Đã kiểm tra tên metric sau Prometheus naming convention.
-- [ ] Không tự thêm hậu tố đơn vị hoặc `_total` khi registry đã quản lý phần đó.
-- [ ] Timer được hiểu theo đơn vị xuất, thường là giây.
-- [ ] DistributionSummary khai báo `baseUnit` đúng và giá trị ghi nhận dùng cùng đơn vị.
-- [ ] Tag key được kiểm tra sau chuẩn hóa thành label name.
-- [ ] Label value có tập hữu hạn, không chứa định danh hoặc dữ liệu nhạy cảm.
-- [ ] Common tags không xung đột với target labels như `job` và `instance`.
-- [ ] Histogram bucket và các measurement mở rộng được tính vào cardinality.
-- [ ] Đã kiểm tra `# HELP`, `# TYPE`, tên metric và label trực tiếp tại endpoint exposition.
-- [ ] PromQL, dashboard và alert sử dụng tên metric đã xác minh.
+- [ ] Meter names follow a consistent convention at the Micrometer layer.
+- [ ] Checked metric names after Prometheus naming convention conversion.
+- [ ] Not manually adding unit suffixes or `_total` when the registry manages that part.
+- [ ] Timers are understood in exported units, typically seconds.
+- [ ] DistributionSummary declares the correct `baseUnit` and recorded values use the same unit.
+- [ ] Tag keys are checked after normalization to label names.
+- [ ] Label values have a finite set and contain no identifiers or sensitive data.
+- [ ] Common tags do not conflict with target labels like `job` and `instance`.
+- [ ] Histogram buckets and expanded measurements are accounted for in cardinality.
+- [ ] Verified `# HELP`, `# TYPE`, metric names, and labels directly at the exposition endpoint.
+- [ ] PromQL, dashboards, and alerts use verified metric names.
 
-Micrometer giữ API meter độc lập với backend; Prometheus registry chuyển tên, đơn vị và tag sang metric name cùng label theo quy ước Prometheus. Một meter có thể tạo nhiều chuỗi khi có nhiều tag hoặc khi Timer/DistributionSummary xuất histogram. Hãy dùng endpoint exposition làm nguồn xác nhận cuối cùng, giữ tên và label ổn định, chuẩn hóa đơn vị trước khi ghi nhận và kiểm soát cardinality để dữ liệu có thể truy vấn đáng tin cậy.
+Micrometer keeps the meter API independent of the backend; the Prometheus registry translates names, units, and tags into metric names and labels following Prometheus conventions. One meter can create multiple series when it has multiple tags or when a Timer/DistributionSummary exports a histogram. Use the exposition endpoint as the final source of confirmation, keep names and labels stable, normalize units before recording, and control cardinality so data can be queried reliably.

@@ -1,288 +1,288 @@
-# Phân biệt ingestion, indexing, retention và khả năng truy vấn
+# Distinguishing Ingestion, Indexing, Retention, and Queryability
 
-Một đội vận hành nói “đã gửi log lên Datadog”, nhưng người trực không tìm thấy giao dịch cần điều tra. Một đội khác giảm số log xuất hiện trong Log Explorer rồi kết luận lượng ingestion cũng đã giảm. Cả hai tình huống đều xuất phát từ việc gộp nhiều quyết định dữ liệu thành một khái niệm “lưu telemetry”.
+An operations team says "we sent logs to Datadog," yet the on-call engineer cannot find the transaction under investigation. Another team reduces the number of logs appearing in Log Explorer and concludes ingestion volume dropped too. Both situations stem from collapsing multiple data decisions into a single concept of "storing telemetry."
 
-Trong chương **Chi phí và quản trị**, bài học này giúp người dùng Datadog phân biệt bốn chiều: dữ liệu nào được nhận vào, dữ liệu nào được chuẩn bị cho tìm kiếm, dữ liệu tồn tại trong bao lâu và người dùng có thể hỏi điều gì trên dữ liệu đó. Đây là cơ sở để quản lý chi phí metrics, logs và APM mà vẫn giữ được bằng chứng cần thiết khi điều tra lỗi hoặc độ trễ.
+Within the **Cost and Governance** chapter, this lesson helps Datadog users distinguish four dimensions: what data is ingested, what data is prepared for search, how long data persists, and what users can query on that data. This is the foundation for managing the costs of metrics, logs, and APM while preserving the evidence needed when investigating errors or latency.
 
-Các số liệu, tên dịch vụ và chính sách trong tình huống thực hành dưới đây đều là **giả định phục vụ học tập**. Chúng không phải cấu hình mặc định, đơn giá, cam kết retention hoặc khuyến nghị áp dụng nguyên xi cho một tổ chức.
+Figures, service names, and policies in the practice scenarios below are **hypothetical for learning purposes**. They are not default configurations, unit prices, retention commitments, or recommendations to apply verbatim to an organization.
 
-## 1. Bốn câu hỏi cần trả lời độc lập
+## 1. Four questions to answer independently
 
-| Khái niệm | Câu hỏi chính | Bằng chứng nên tìm |
+| Concept | Core question | Evidence to look for |
 |---|---|---|
-| Ingestion | Nguồn nào và lượng dữ liệu nào đã đi vào hệ thống nhận? | Số liệu nhận dữ liệu, phản hồi gửi, lỗi hoặc tình trạng nguồn |
-| Indexing | Phần dữ liệu hoặc chiều phân tích nào được chọn để truy vấn theo cơ chế của sản phẩm? | Cấu hình index, retention filter, cấu hình tag và lượng indexed tương ứng |
-| Retention | Bản dữ liệu nào còn tồn tại trong bao lâu, ở tầng lưu trữ nào? | Chính sách thời hạn lưu, mốc thời gian dữ liệu, trạng thái archive hoặc historical view |
-| Khả năng truy vấn | Người nào có thể tìm, lọc, tổng hợp hoặc liên kết dữ liệu nào, qua giao diện nào? | Kết quả truy vấn có phạm vi rõ ràng, quyền truy cập, độ trễ và tính năng hỗ trợ |
+| Ingestion | Which sources and how much data entered the intake system? | Intake volume figures, send responses, errors, or source status |
+| Indexing | Which portion of data or analysis dimensions are selected for querying per the product's mechanism? | Index configuration, retention filters, tag configuration, and corresponding indexed amounts |
+| Retention | Which data persists for how long, in which storage tier? | Retention period policies, data timestamps, archive status, or historical views |
+| Queryability | Who can search, filter, aggregate, or correlate which data, through which interface? | Scoped query results, access permissions, latency, and supported features |
 
-Bốn chiều có liên quan nhưng không thay thế nhau. Ingestion thành công không đủ để chứng minh một log sẽ xuất hiện trong mọi màn hình. Có một bản lưu lâu dài cũng chưa đủ để bảo đảm dashboard có thể dùng bản đó ngay.
+The four dimensions are related but do not replace one another. Successful ingestion is not sufficient to prove a log will appear in every screen. Having a long-term copy is also not sufficient to guarantee dashboards can use that copy immediately.
 
-Có thể ghi một yêu cầu vận hành thành câu đầy đủ:
+An operational requirement can be written as a complete sentence:
 
-> Đội checkout cần tìm log lỗi theo mã giao dịch trong cửa sổ điều tra gần đây, đồng thời có đường lấy lại dữ liệu cũ khi phát sinh khiếu nại.
+> The checkout team needs to search error logs by transaction ID within the recent investigation window, while also having a path to retrieve older data when disputes arise.
 
-Câu này có ít nhất hai nhu cầu truy vấn. Một nhu cầu ưu tiên tốc độ trong sự cố; nhu cầu còn lại ưu tiên thời gian lưu dài. Nếu chỉ viết “giữ log lâu hơn”, người thiết kế chưa biết phải chọn cơ chế nào và người duyệt chưa biết lợi ích nào được mua thêm.
+This sentence contains at least two query needs. One prioritizes speed during incidents; the other prioritizes longer retention duration. Simply writing "keep logs longer" leaves designers unsure which mechanism to choose and approvers unsure what additional capability is being bought.
 
-Với từng loại telemetry, hãy hoàn thành cả bốn câu hỏi trước khi thảo luận phương án giảm chi phí.
+For each telemetry type, answer all four questions before discussing cost-reduction options.
 
-## 2. Ingestion là ranh giới nhận dữ liệu, không phải toàn bộ vòng đời
+## 2. Ingestion is the intake boundary, not the entire lifecycle
 
-Để đọc đúng một biểu đồ ingestion, trước hết cần xác định nó đo tại đâu. “Ứng dụng tạo ra”, “Agent đã đọc”, “collector đã nhận” và “Datadog đã nhận” là các mốc khác nhau. Trong một đường truyền có nhiều bộ đệm và bộ lọc, số liệu ở các mốc có thể khác nhau một cách hợp lệ.
+To read an ingestion chart accurately, first determine where it measures. "Generated by application," "read by Agent," "received by collector," and "received by Datadog" are different checkpoints. In a pipeline with multiple buffers and filters, figures at those checkpoints can legitimately differ.
 
-Sơ đồ sau là mô hình tư duy cho việc điều tra, không phải sơ đồ triển khai bắt buộc của Datadog:
+The following diagram is a mental model for investigation, not a mandatory Datadog deployment diagram:
 
 ```mermaid
 flowchart LR
-    A[Ứng dụng tạo telemetry] --> B[SDK hoặc Agent]
-    B --> C[Bộ thu thập hoặc xử lý trung gian]
-    C --> D[Điểm nhận của nền tảng]
-    D --> E[Chọn đường lưu và truy vấn]
-    B --> F[Dữ liệu bị bỏ trước khi gửi]
+    A[Application generates telemetry] --> B[SDK or Agent]
+    B --> C[Intermediate collector or processor]
+    C --> D[Platform intake endpoint]
+    D --> E[Select storage and query paths]
+    B --> F[Data dropped before sending]
     C --> F
 ```
 
-Nếu bộ lọc ở phía ứng dụng loại bỏ một bản ghi trước khi gửi, bản ghi đó không thể được một index ở phía sau giữ lại. Ngược lại, một thay đổi ở bước chọn dữ liệu tìm kiếm có thể không thay đổi lượng đã đi qua điểm nhận.
+If an application-side filter drops a record before sending, a downstream index cannot keep that record. Conversely, a change at the search-selection step may not change the amount that crossed the intake boundary.
 
-Khi một con số ingestion giảm, cần xét ít nhất ba cách giải thích:
+When an ingestion figure drops, consider at least three explanations:
 
-- Lưu lượng nghiệp vụ thực sự giảm.
-- Chính sách thu thập thay đổi theo chủ đích.
-- Nguồn hoặc đường truyền đang hỏng.
+- Business traffic genuinely decreased.
+- Collection policy changed intentionally.
+- The source or pipeline is failing.
 
-Chỉ cách thứ hai mới trực tiếp cho thấy một thay đổi thu thập đã đạt mục đích, và vẫn cần kiểm tra lượng bằng chứng còn lại. Một sự cố collector có thể tạo ra biểu đồ “tiết kiệm” rất đẹp trong khi đội trực đang mất quan sát.
+Only the second explanation directly shows a collection change achieved its goal, and you still need to check the remaining evidence. A broken collector can produce a very flattering "savings" graph while on-call engineers lose visibility.
 
-Ví dụ giả định: checkout xử lý 200.000 yêu cầu trong hai giờ trước và sau một thay đổi. Sau thay đổi, lượng log nhận chỉ còn một nửa nhưng tỷ lệ lỗi ứng dụng tăng. Cần kiểm tra nguồn lỗi có còn gửi được hay không; không thể dùng riêng mức giảm ingestion làm tiêu chí thành công.
+Hypothetical example: checkout handles 200,000 requests in the two hours before and after a change. After the change, ingested log volume drops by half, but the application error rate rises. You must check whether error sources can still send logs; ingestion reduction alone cannot serve as the success criterion.
 
-Một ghi chú ingestion hữu ích nên có cấu trúc: **nguồn, môi trường, khoảng thời gian, điểm đo, đơn vị, cơ chế lọc và người chịu trách nhiệm**.
+A useful ingestion note should be structured as: **source, environment, time range, measurement point, unit, filtering mechanism, and responsible owner**.
 
-## 3. Indexing là quyết định về đường tìm kiếm
+## 3. Indexing is a decision about the search path
 
-Từ “index” xuất hiện ở nhiều sản phẩm, nhưng không nên hiểu mọi index là cùng một loại đối tượng. Với log, đội vận hành thường quan tâm tập bản ghi nằm trong đường tìm kiếm. Với custom metrics, vấn đề có thể là những tổ hợp tag nào còn dùng để truy vấn. Với APM, lựa chọn giữ spans phục vụ tìm kiếm có ngữ nghĩa riêng.
+The word "index" appears across multiple products, yet not every index should be understood as the same type of object. For logs, operations teams usually care about the set of records placed in the search path. For custom metrics, the issue may be which tag combinations remain usable for queries. For APM, choosing to retain spans for search carries its own semantics.
 
-Đối với Logs, Datadog phân log vào **index đầu tiên có bộ lọc phù hợp**. Exclusion filter loại log khỏi index; log bị loại ở đây vẫn có thể đi qua Live Tail, được dùng tạo log-based metrics và được archive theo cấu hình tương ứng. Vì vậy, giảm indexed logs không đồng nghĩa giảm lượng log đã ingest. [Tài liệu Log Indexes](https://docs.datadoghq.com/logs/log_configuration/indexes/).
+For Logs, Datadog routes logs into the **first index with a matching filter**. Exclusion filters exclude logs from an index; excluded logs can still pass through Live Tail, be used to generate log-based metrics, and be archived per the respective configurations. Therefore, reducing indexed logs does not automatically reduce ingested log volume. [Log Indexes Documentation](https://docs.datadoghq.com/logs/log_configuration/indexes/).
 
-Từ cơ chế đó, có thể xây dựng tình huống giả định:
+From that mechanism, a hypothetical scenario can be constructed:
 
-| Nhóm log đã nhận | Chính sách tìm kiếm được đề xuất | Nhu cầu cần bảo vệ |
+| Received log group | Proposed search policy | Need to protect |
 |---|---|---|
-| Lỗi thanh toán | Giữ bằng chứng tìm kiếm phù hợp cho điều tra | Xác định giao dịch lỗi và nguyên nhân |
-| Health check thành công lặp lại | Giảm phần giữ trong đường tìm kiếm thường dùng | Vẫn biết dịch vụ có hoạt động và phát hiện trạng thái bất thường |
-| Sự kiện thay đổi cấu hình | Chọn đường tìm lại được theo thời gian cần đối soát | Dựng lịch sử thay đổi khi điều tra |
-| Debug tạm thời | Giới hạn phạm vi và thời gian bật | Có ngữ cảnh cho lỗi đang xử lý |
+| Payment errors | Retain suitable search evidence for investigation | Identify failed transactions and root cause |
+| Repeated successful health checks | Reduce the portion kept in the routine search path | Still know the service is alive and detect abnormal states |
+| Configuration change events | Choose a retrievable path matching reconciliation timelines | Reconstruct change history during investigations |
+| Temporary debug logs | Limit scope and active duration | Provide context for the issue being handled |
 
-Bảng này là bài toán thiết kế, chưa phải bản khai cấu hình. Đội cần kiểm tra nội dung từng nhóm, bộ lọc thực tế và bằng chứng thay thế trước khi thực hiện.
+This table is a design problem, not a configuration specification. The team must verify each group's contents, actual filters, and alternative evidence before taking action.
 
-Đặc biệt, một quy tắc rộng như “mọi log thành công” có thể chứa cả sự kiện nghiệp vụ hiếm, cần đối soát. Cùng một giá trị status không có nghĩa cùng giá trị điều tra. Phân nhóm theo mục đích sử dụng thường giúp đánh giá thay đổi rõ hơn so với chỉ phân nhóm theo mức log.
+In particular, a broad rule like "all successful logs" can include rare business events needed for reconciliation. Sharing the same status value does not mean sharing the same investigative value. Grouping by usage purpose generally evaluates changes more clearly than grouping solely by log level.
 
-Nếu thay đổi thứ tự index hoặc bộ lọc, hãy xem đó là thay đổi đường dữ liệu. Câu hỏi nghiệm thu là “nhóm nào đi vào đâu sau thay đổi”, không chỉ là “biểu đồ tổng có nhỏ hơn”.
+If changing index order or filters, treat it as a data-path change. The acceptance question is "which group goes where after the change," not simply "is the total chart smaller."
 
-## 4. Retention cần đi cùng tên tầng lưu và mốc thời gian
+## 4. Retention must accompany storage tier names and timestamps
 
-Một phát biểu retention thiếu đối tượng rất dễ gây hiểu nhầm:
+A retention statement missing its target object easily causes confusion:
 
-> Telemetry được giữ trong 30 ngày.
+> Telemetry is kept for 30 days.
 
-Để sử dụng được trong vận hành, cần làm rõ:
+To be operationally useful, clarify:
 
-1. Đây là logs, spans, metrics hay bản xuất nào?
-2. Bản dữ liệu nằm ở tầng nào?
-3. Khoảng thời gian được xác định theo cơ chế nào của sản phẩm?
-4. Có thể dùng giao diện nào trong khoảng thời gian đó?
-5. Sau khi rời tầng này, còn bản nào ở tầng khác hay không?
+1. Does this refer to logs, spans, metrics, or exported copies?
+2. Which tier does the data reside in?
+3. How is the duration determined by the product's mechanism?
+4. Which interfaces can be used during that duration?
+5. After leaving this tier, does a copy remain in another tier?
 
-Ví dụ giả định, một đội tự đề xuất hai lớp cho nhóm log nghiệp vụ: cửa sổ gần phục vụ điều tra thường ngày và bản lưu dài hơn để đối soát. Hai lớp có thể có thời hạn khác nhau. Khi lớp thứ nhất hết hạn, không thể kết luận tất cả bản dữ liệu đã biến mất; cũng không thể kết luận lớp thứ hai tự xuất hiện trong cùng màn hình tìm kiếm.
+In a hypothetical example, a team proposes two layers for business logs: a recent window for daily investigations and a longer copy for reconciliation. The two layers can have different durations. When the first layer expires, you cannot conclude all copies have vanished; nor can you conclude the second layer automatically appears in the same search screen.
 
-Cần phân biệt **retention của dữ liệu gốc** và **retention của sản phẩm dẫn xuất**. Một chuỗi số tổng hợp giữ được xu hướng có thể không còn nội dung chi tiết của từng sự kiện. Nó trả lời được “lỗi tăng lúc nào” nhưng có thể không trả lời được “giao dịch nào phát sinh nội dung lỗi cụ thể”.
+Distinguish **retention of raw data** from **retention of derived artifacts**. An aggregated time series preserving trends may no longer retain details of individual events. It can answer "when did errors spike" but may not answer "which transaction produced a specific error payload."
 
-Tương tự, một bảng kết quả được xuất hôm nay là một bản dữ liệu với vòng đời riêng. Không nên để chính sách retention chỉ tồn tại ở nền tảng chính trong khi các bản sao điều tra tiếp tục tồn tại không có chủ sở hữu.
+Similarly, a results table exported today is a data artifact with its own lifecycle. Retention policies should not exist only on the main platform while investigation copies persist without owners.
 
-Khi duyệt retention, hãy viết thời hạn kèm mục đích: “đủ để giải quyết khiếu nại thường đến sau bao lâu”, “đủ để so sánh hai đợt triển khai” hoặc “đủ để phát hiện xu hướng định kỳ”. Mục đích giúp người duyệt đánh giá giá trị và giúp đội trực hiểu giới hạn của bằng chứng.
+When approving retention, state the duration alongside its purpose: "long enough to resolve disputes that typically arrive after X," "long enough to compare two deployments," or "long enough to detect periodic trends." Purpose helps approvers evaluate value and helps on-call staff understand the limits of evidence.
 
-## 5. Khả năng truy vấn là một tập điều kiện
+## 5. Queryability is a set of conditions
 
-Một bản dữ liệu có thể tồn tại nhưng một truy vấn cụ thể vẫn không trả kết quả. Có thể biểu diễn yêu cầu tìm kiếm như sau:
-
-```text
-Câu hỏi điều tra
-+ loại dữ liệu
-+ khoảng thời gian
-+ tầng dữ liệu được chọn
-+ trường hoặc tag còn dùng được
-+ quyền của người truy vấn
-+ trạng thái xử lý và giới hạn của truy vấn
-= phạm vi bằng chứng thực sự có thể xem
-```
-
-Công thức trên là cách kiểm tra vận hành, không phải phép tính số lượng dữ liệu.
-
-Giả sử người trực tìm một giao dịch và thấy 0 kết quả. Trước khi kết luận giao dịch không có lỗi, họ cần phân biệt:
-
-| Điều có thể đã xảy ra | Bước làm rõ |
-|---|---|
-| Sự kiện không được tạo | Đối chiếu luồng ứng dụng và nguồn sự kiện |
-| Sự kiện bị bỏ trước khi gửi | Xem cấu hình thu thập tại nguồn và trung gian |
-| Dữ liệu đã nhận nhưng không thuộc tập tìm kiếm đang chọn | Xem chính sách và tầng dữ liệu |
-| Khoảng thời gian hoặc múi giờ lệch | Xác định mốc thời gian tuyệt đối |
-| Trường tìm kiếm không tồn tại hoặc đã đổi dạng | Kiểm tra cấu trúc một bản ghi mẫu hợp lệ |
-| Người truy vấn không có quyền xem | Nhờ người có thẩm quyền kiểm tra phạm vi truy cập |
-| Truy vấn chưa hoàn tất hoặc chạm giới hạn | Xem trạng thái và thu hẹp phạm vi |
-
-Kết quả rỗng chỉ mô tả kết quả của một truy vấn trong một phạm vi. Nó không tự chứng minh sự kiện chưa từng xảy ra.
-
-Đội cũng cần thống nhất “truy vấn được” nghĩa là gì. Đọc nội dung một log, tính tổng theo dịch vụ, dựng biểu đồ, dùng trong monitor và mở trace liên quan là những khả năng khác nhau. Một cơ chế đáp ứng nhu cầu đọc riêng lẻ chưa chắc đáp ứng nhu cầu cảnh báo liên tục.
-
-## 6. Đọc một luồng Logs theo bốn chiều
-
-Hãy dùng một bản đồ có tên từng điểm quyết định:
+A data record may exist while a specific query still returns no results. Search requirements can be expressed as:
 
 ```text
-Nguồn phát
-  -> chính sách trước khi gửi
-  -> lượng Logs Datadog nhận
-  -> đường tìm kiếm thường dùng / đường lưu khác
-  -> thời hạn của từng đường
-  -> giao diện và quyền truy vấn tương ứng
+Investigation question
++ data type
++ time range
++ selected data tier
++ usable fields or tags
++ querier's permissions
++ processing status and query limits
+= scope of evidence actually viewable
 ```
 
-Không cần vẽ mọi thành phần kỹ thuật ngay từ đầu. Với mỗi mũi tên, ghi rõ dữ liệu có thể bị bỏ, biến đổi, chọn lọc hoặc chuyển hướng tại đó hay không.
+This formula is an operational check, not a data volume calculation.
 
-Một bản đồ giả định cho checkout có thể được ghi như sau:
+Suppose an on-call engineer searches for a transaction and sees 0 results. Before concluding the transaction had no errors, they need to distinguish:
 
-| Điểm quyết định | Câu hỏi đội checkout phải trả lời |
+| What may have happened | Clarification step |
 |---|---|
-| Nguồn | Có log ứng dụng, proxy và worker thanh toán nào? |
-| Trước khi gửi | Debug nào bị tắt? Có nhóm nào bị lọc hoặc lấy mẫu? |
-| Nhận dữ liệu | Đang đo bytes, events hay một đơn vị khác? |
-| Chọn tìm kiếm | Sự kiện lỗi và thành công có được xử lý khác nhau không? |
-| Giữ dữ liệu | Tầng gần và bản lưu dài có thời hạn nào? |
-| Truy vấn | Đội trực, đội hỗ trợ và đội đối soát dùng đường nào? |
+| Event was never generated | Check application flow and event source |
+| Event was dropped before sending | Check collection config at source and intermediaries |
+| Data was received but outside the selected search set | Check policies and data tiers |
+| Time range or timezone mismatch | Verify absolute timestamps |
+| Search field does not exist or changed format | Inspect structure of a valid sample record |
+| Querier lacks read permissions | Ask an authorized person to check access scope |
+| Query incomplete or hit limits | Check status and narrow scope |
 
-Một thay đổi cần được gắn với một dòng cụ thể. Nếu mục tiêu là giảm dữ liệu gửi ra từ môi trường, phải đánh giá điểm trước hoặc tại đường gửi. Nếu mục tiêu là giảm phần log tìm kiếm thường dùng, cần đánh giá đường indexing. Nếu mục tiêu là tìm lại được log cũ, cần đánh giá cả lưu trữ và đường truy cập.
+An empty result only describes the outcome of one query within one scope. It does not prove an event never occurred.
 
-Đừng dùng “đã bật archive” làm bằng chứng duy nhất cho khả năng khôi phục. Bằng chứng vận hành là đã tìm lại được một tập mẫu có mốc thời gian và nội dung biết trước, bằng đúng đường mà đội sẽ dùng khi cần.
+Teams also need to agree on what "queryable" means. Reading a single log's body, summing by service, plotting a chart, using in a monitor, and opening a linked trace are distinct capabilities. A mechanism that satisfies ad-hoc reading may not satisfy continuous alerting.
 
-## 7. Standard Indexing và Flex Logs phục vụ các kiểu sử dụng khác nhau
+## 6. Read a Logs pipeline across four dimensions
 
-Datadog mô tả Standard Indexing cho log cần truy vấn thường xuyên; Flex Logs cho nhu cầu lưu dài và truy vấn khi cần. Flex tách storage và compute, nhưng mô hình gói có khác biệt: Starter có cách tính gộp storage và compute. Theo tài liệu hiện hành, Flex hỗ trợ dashboard nhưng không hỗ trợ monitors và Watchdog; truy vấn dashboard cũng cần được tính khi chọn compute. Không nên chuyển một nhóm log sang Flex rồi mặc định monitor dựa trên nhóm đó vẫn hoạt động như trước. [Tài liệu Flex Logs](https://docs.datadoghq.com/logs/log_configuration/flex_logs/).
-
-Với bài toán giả định của checkout, đội có thể lập bảng yêu cầu trước khi chọn tầng:
-
-| Nhu cầu | Câu hỏi đánh giá |
-|---|---|
-| Người trực mở nhiều lần mỗi giờ | Độ trễ và khả năng chịu truy vấn đồng thời có đáp ứng ca trực không? |
-| Đối soát ít khi phát sinh nhưng cần dữ liệu dài | Thời gian chuẩn bị và phạm vi tìm kiếm có đáp ứng hạn xử lý không? |
-| Dashboard tự làm mới | Tần suất, khoảng thời gian và số người xem tạo ra mức tải nào? |
-| Cảnh báo dựa trên log | Cơ chế được chọn có hỗ trợ cách cảnh báo đang sử dụng không? |
-| Điều tra đột xuất trên cửa sổ rộng | Có thể giới hạn phạm vi và kiểm soát tài nguyên truy vấn như thế nào? |
-
-Đây là bảng câu hỏi của người thiết kế. Phần trả lời phải dựa trên tính năng thực tế, cấu hình tổ chức và thử nghiệm có phạm vi phù hợp.
-
-Cần tính cả hoạt động tự động. Một nhóm dữ liệu được mô tả là “ít khi có người xem” nhưng lại nằm trong dashboard được mở trên màn hình chung cả ngày sẽ có hình thái sử dụng khác với nhóm chỉ được mở khi có phiếu điều tra.
-
-Vì vậy, hãy mô tả tải truy vấn bằng hoạt động cụ thể: ai chạy, chạy bao lâu một lần, quét khoảng thời gian nào, có bao nhiêu truy vấn cùng lúc và cần kết quả trong bao lâu. “Lưu lâu” chỉ là một phần của quyết định.
-
-## 8. Archive là bản lưu với đường truy cập riêng
-
-Log Archives cho phép chuyển log đã ingest, gồm cả log indexed và không indexed, sang cloud storage do tổ chức quản lý theo cấu hình archive. Dữ liệu lưu ở đó có thể được truy cập qua các cơ chế như Archive Search hoặc Rehydration. Cần phân biệt archive nhận dữ liệu từ Datadog với đường archive trực tiếp từ môi trường qua Observability Pipelines. [Tài liệu Log Archives](https://docs.datadoghq.com/logs/log_configuration/archives/).
-
-Một bản lưu có ích khi đi kèm bốn bằng chứng độc lập:
-
-- **Có dữ liệu:** một tập mẫu biết trước thực sự xuất hiện ở đích.
-- **Đúng nội dung:** các trường cần điều tra vẫn còn và có thể nhận diện.
-- **Còn tồn tại:** vòng đời storage đáp ứng thời gian cần giữ.
-- **Lấy lại được:** người có trách nhiệm có đường truy cập đã được kiểm chứng.
-
-Đối với ví dụ checkout, không cần thử khôi phục toàn bộ lịch sử để học nguyên lý. Có thể chọn một khoảng nhỏ có các mã giao dịch giả định, ghi thời gian, số bản ghi dự kiến và nơi cần kiểm tra. Mục tiêu là chứng minh đường dữ liệu chứ không phải tạo thêm một bản sao lớn.
-
-Đội cũng cần có chủ sở hữu cho chi phí ngoài nền tảng: lưu object, yêu cầu đọc, xử lý dữ liệu, truyền dữ liệu và công sức điều tra. Có thể ghi những khoản này là các dòng cần xác nhận với hệ thống và hợp đồng thực tế, thay vì giả định tất cả nằm trong cùng một dòng tiền Datadog.
-
-Một phương án archive không đáp ứng thời hạn xử lý của đội hỗ trợ vẫn có thể phù hợp với nhu cầu khác. Điều cần làm là ghi rõ giới hạn đó để không giao cho nó trách nhiệm mà nó chưa chứng minh được.
-
-## 9. Archive Search và Rehydration không phải cùng một trải nghiệm
-
-Archive Search hiện cho phép tìm trực tiếp trên archive mà không cần rehydrate trước. Ở chế độ Search, kết quả nằm trên trang riêng với thời gian lưu tạm; khả năng analytics và sử dụng xuyên các sản phẩm khác bị giới hạn. Muốn dùng kết quả rộng hơn trong nền tảng hoặc giữ lâu hơn, cần xem chế độ Search & Rehydration và các lựa chọn tương ứng. [Tài liệu Archive Search](https://docs.datadoghq.com/logs/explorer/archive_search/).
-
-Rehydration đưa một tập log từ archive trở lại đường phân tích của Datadog. Historical view có phạm vi thời gian, query, giới hạn lượng log và thời hạn lưu được chọn; cần archive hợp lệ cùng quyền đọc thích hợp. Vì thế, “archive còn dữ liệu” và “historical view đã sẵn sàng để truy vấn” là hai trạng thái khác nhau. [Tài liệu Rehydrating from Archives](https://docs.datadoghq.com/logs/log_configuration/rehydrating/).
-
-Hãy đặt ra hai yêu cầu giả định:
-
-| Yêu cầu | Điểm cần nghiệm thu |
-|---|---|
-| Đọc một số log của giao dịch cũ | Tìm đúng nội dung trong đường truy cập được chọn, trong thời gian xử lý cho phép |
-| Phân tích một đợt lỗi cũ theo nhiều nhóm | Đường truy cập có hỗ trợ phép phân tích cần dùng, với đủ dữ liệu và thời gian lưu kết quả |
-
-Nếu yêu cầu thứ hai cần tổng hợp, không thể nghiệm thu chỉ bằng ảnh chụp một log ở yêu cầu thứ nhất.
-
-Để kiểm soát một lần điều tra dữ liệu cũ, có thể viết phiếu ngắn:
+Use a map naming each decision point:
 
 ```text
-Mục tiêu: xác định các lần retry của giao dịch giả định TX-LAB-042
-Thời gian cần tìm: khoảng UTC đã được xác minh
-Nguồn hoặc archive: tên đích được chủ sở hữu xác nhận
-Điều kiện tìm: mã giao dịch và dịch vụ liên quan
-Kết quả cần có: nội dung sự kiện và trình tự thời gian
-Ngân sách thao tác: phạm vi quét hoặc khôi phục đã thống nhất
-Điểm dừng: đã đủ bằng chứng hoặc cần duyệt mở rộng phạm vi
+Source
+  -> pre-send policies
+  -> Log volume Datadog receives
+  -> routine search path / alternative storage path
+  -> duration of each path
+  -> corresponding query interfaces and permissions
 ```
 
-Một điều kiện tìm rất hẹp có thể giảm số kết quả, nhưng không nên tự kết luận lượng dữ liệu phải đọc giảm theo đúng cùng tỷ lệ. Cần quan sát số liệu thực tế của đường truy vấn đang dùng.
+You do not need to draw every technical component from the start. For each arrow, note whether data can be dropped, transformed, filtered, or routed there.
 
-## 10. APM có ingestion và retention filters riêng
+A hypothetical map for checkout could be written as:
 
-Trong APM, retention filters áp dụng sau ingestion để chọn spans được indexed; thay đổi chúng không thay đổi traces mà Agent thu thập và gửi vào Datadog. Tài liệu cũng phân biệt filter ở mức span và mức trace: loại thứ nhất chọn spans phù hợp, loại thứ hai có thể index toàn bộ traces chứa spans phù hợp. Vì vậy, “giữ lỗi” cần xác định đang giữ bằng chứng ở cấp nào và dùng cách tìm kiếm nào. [Tài liệu Trace Retention](https://docs.datadoghq.com/tracing/trace_pipeline/trace_retention/).
+| Decision point | Questions the checkout team must answer |
+|---|---|
+| Source | Which application, proxy, and payment worker logs exist? |
+| Pre-send | Which debug logs are off? Are any groups filtered or sampled? |
+| Intake | Are we measuring bytes, events, or another unit? |
+| Search selection | Are error and success events handled differently? |
+| Data retention | What are the durations of the near tier and long-term copy? |
+| Querying | Which path do on-call, support, and reconciliation teams use? |
 
-Không nên lấy tỷ lệ phần trăm hiển thị ở một retention filter và coi đó là tỷ lệ cuối cùng của mọi yêu cầu ứng dụng. Trước đó có thể đã có các quyết định thu thập hoặc sampling khác. Cần lần theo đường dữ liệu thực tế.
+Each change should be tied to a specific row. If the goal is to reduce data leaving the environment, evaluate before or at the send path. If the goal is to reduce routine searchable logs, evaluate the indexing path. If the goal is to retrieve old logs, evaluate both storage and the access path.
 
-Ví dụ toán học hoàn toàn giả định:
+Do not use "archive enabled" as the sole proof of recoverability. Operational proof is successfully retrieving a sample set with known timestamps and contents through the exact path the team will use when needed.
+
+## 7. Standard Indexing and Flex Logs serve different usage patterns
+
+Datadog describes Standard Indexing for logs requiring frequent querying; Flex Logs for long-term storage and on-demand querying. Flex separates storage and compute, though plan models differ: Starter bundles storage and compute together. Under current documentation, Flex supports dashboards but does not support monitors and Watchdog; dashboard queries must also be accounted for when sizing compute. Do not move a log group to Flex and assume monitors built on that group will continue working as before. [Flex Logs Documentation](https://docs.datadoghq.com/logs/log_configuration/flex_logs/).
+
+For the hypothetical checkout problem, the team can fill out a requirements table before selecting a tier:
+
+| Need | Evaluation question |
+|---|---|
+| On-call opens many times per hour | Do latency and concurrent query capacity meet on-call shift needs? |
+| Rare reconciliation requiring long history | Do preparation time and search scope meet turnaround deadlines? |
+| Auto-refreshing dashboards | What load do refresh rate, time span, and viewer count generate? |
+| Log-based alerting | Does the chosen mechanism support the alerting method in use? |
+| Ad-hoc investigation over wide windows | How can scan scope and query resources be bounded? |
+
+This is a designer's questionnaire. Answers must rely on actual features, organizational configuration, and appropriately scoped testing.
+
+Automated activity must also be counted. A dataset described as "rarely viewed by humans" that sits on a dashboard displayed on a shared wall monitor all day will have a different usage profile than one opened only when an investigation ticket arrives.
+
+Therefore, describe query load via concrete activity: who runs it, how often, what time range is scanned, how many concurrent queries run, and how fast results are needed. "Long retention" is only part of the decision.
+
+## 8. Archives are backups with their own access path
+
+Log Archives let you route ingested logs, including both indexed and non-indexed logs, to organization-managed cloud storage per archive configuration. Data stored there can be accessed via mechanisms such as Archive Search or Rehydration. Distinguish archives receiving data from Datadog from direct-from-environment archiving via Observability Pipelines. [Log Archives Documentation](https://docs.datadoghq.com/logs/log_configuration/archives/).
+
+An archive copy is useful when backed by four independent pieces of evidence:
+
+- **Data present:** a known sample set actually arrives at the destination.
+- **Correct content:** fields needed for investigation remain intact and identifiable.
+- **Still exists:** storage lifecycle satisfies the required retention period.
+- **Retrievable:** responsible users have a verified access path.
+
+For the checkout example, you do not need to test restoring the entire history to learn the principle. Select a small window containing hypothetical transaction IDs, note the timestamps, expected record count, and where to inspect. The goal is to prove the data path, not create another massive copy.
+
+Teams also need an owner for off-platform costs: object storage, read requests, data processing, data transfer, and investigation effort. These items can be recorded as lines to confirm against actual systems and contracts, rather than assuming everything sits inside one Datadog billing line.
+
+An archive option that cannot meet support's turnaround deadline may still fit another need. What matters is stating that limitation clearly so it is not given a responsibility it has not proven.
+
+## 9. Archive Search and Rehydration are not the same experience
+
+Archive Search currently lets you search directly on an archive without rehydrating first. In Search mode, results live on a dedicated page with temporary retention; analytics and cross-product usage are limited. To use results more broadly across the platform or keep them longer, review Search & Rehydration mode and its options. [Archive Search Documentation](https://docs.datadoghq.com/logs/explorer/archive_search/).
+
+Rehydration brings a set of logs from an archive back into Datadog's analysis path. A historical view has a time range, query, log volume limit, and chosen retention period; it requires a valid archive and appropriate read permissions. Thus, "archive still holds data" and "historical view is ready to query" are two different states. [Rehydrating from Archives Documentation](https://docs.datadoghq.com/logs/log_configuration/rehydrating/).
+
+Consider two hypothetical requirements:
+
+| Requirement | Acceptance check |
+|---|---|
+| Read a few logs from an old transaction | Find the exact content via the chosen access path within the allowed handling time |
+| Analyze an old error spike across multiple dimensions | Access path supports the needed analytics, with sufficient data and result retention |
+
+If the second requirement needs aggregation, it cannot be signed off using a screenshot of a single log from the first requirement.
+
+To control an old-data investigation, write a brief ticket:
 
 ```text
-Ứng dụng tạo ra:                   100.000 spans trong một cửa sổ
-Tập đã vào bước xét giữ giả định:   40.000 spans
-Tỷ lệ chọn trong ví dụ:                 25%
-Tập được chọn trong ví dụ:          10.000 spans
+Goal: identify retries for hypothetical transaction TX-LAB-042
+Time range to search: verified UTC window
+Source or archive: destination name confirmed by owner
+Search criteria: transaction ID and relevant service
+Required output: event contents and chronological order
+Operation budget: agreed scan or restore scope
+Stop point: sufficient evidence gathered or approval needed to expand scope
 ```
 
-Phép tính 40.000 × 25% cho ra 10.000. Nó không chứng minh tổ chức giữ 25% của 100.000 spans ban đầu. Ví dụ này chỉ minh họa mẫu số; nó không mô phỏng toàn bộ thuật toán retention của Datadog.
+A very narrow search condition may reduce result counts, but do not automatically assume the amount of data read drops by the exact same ratio. Observe actual figures from the query path in use.
 
-Cũng không thể thay từ “spans” bằng “requests” tùy ý. Một yêu cầu có thể tạo nhiều spans, và các nhóm yêu cầu có độ phức tạp khác nhau. Đếm spans phục vụ quản lý một khối lượng dữ liệu; đếm requests phục vụ một câu hỏi nghiệp vụ khác.
+## 10. APM has separate ingestion and retention filters
 
-Khi giảm indexed spans, đội cần giữ một số câu hỏi nghiệm thu:
+In APM, retention filters apply after ingestion to choose indexed spans; changing them does not alter the traces the Agent collects and sends to Datadog. Documentation also distinguishes span-level and trace-level filters: the former selects matching spans, whereas the latter can index entire traces containing matching spans. Therefore, "keep errors" requires specifying at which level evidence is kept and which search mode is used. [Trace Retention Documentation](https://docs.datadoghq.com/tracing/trace_pipeline/trace_retention/).
 
-- Còn tìm được lỗi thuộc dịch vụ quan trọng không?
-- Còn đủ ngữ cảnh để xác định phụ thuộc gây chậm không?
-- Có nhóm endpoint hoặc môi trường nào mất đại diện không?
-- Có đang kiểm chứng trên dữ liệu sau thời điểm thay đổi không?
-- Số liệu ingestion và indexing được quan sát riêng chưa?
+Do not take a percentage shown on a single retention filter and treat it as the final ratio of all application requests. Earlier collection or sampling decisions may already apply. Trace the actual data path.
 
-Đây là tiêu chí thiết kế cho bài tập, không phải bảo đảm rằng một bộ lọc cụ thể sẽ đáp ứng tất cả yêu cầu.
+Purely hypothetical math example:
 
-## 11. Với custom metrics, indexing gắn với các chiều truy vấn
+```text
+Application generates:                100,000 spans in a window
+Set entering hypothetical retention:   40,000 spans
+Selection rate in example:                25%
+Selected set in example:               10,000 spans
+```
 
-Metrics without Limits tách ingestion và indexing của custom metrics bằng cấu hình các tag còn queryable. Tag bị loại khỏi tập truy vấn không còn dùng được trên những truy vấn phụ thuộc tag đó. Cách hiển thị và tính usage còn tùy mô hình giá của tổ chức, nên cần kiểm tra mô hình đang áp dụng. Không nên lấy một quy tắc của custom metrics để suy ra cách tính Logs hoặc APM. [Tài liệu Metrics without Limits](https://docs.datadoghq.com/metrics/metrics-without-limits/).
+Calculating 40,000 × 25% yields 10,000. It does not prove the organization retains 25% of the original 100,000 spans. This example illustrates denominators only; it does not simulate Datadog's full retention algorithm.
 
-Ví dụ giả định cho metric `checkout.payment.attempts`:
+Nor can you freely swap the word "spans" with "requests." One request can generate many spans, and different request groups have varying complexity. Counting spans serves data volume management; counting requests answers a different business question.
 
-| Chiều dữ liệu | Giá trị sử dụng mà đội cần đánh giá |
+When reducing indexed spans, teams should keep several acceptance questions:
+
+- Can errors belonging to critical services still be found?
+- Is there enough context to identify slow dependencies?
+- Did any endpoint group or environment lose representation?
+- Are checks running against data generated after the change timestamp?
+- Are ingestion and indexing metrics observed separately?
+
+These are design criteria for the exercise, not a guarantee that a specific filter will satisfy all requirements.
+
+## 11. For custom metrics, indexing ties to query dimensions
+
+Metrics without Limits separates ingestion and indexing of custom metrics by configuring which tags remain queryable. Tags excluded from the queryable set can no longer be used in queries relying on those tags. How usage is displayed and calculated also depends on the organization's pricing model, so check the active model. Do not take one rule from custom metrics to infer how Logs or APM are billed. [Metrics without Limits Documentation](https://docs.datadoghq.com/metrics/metrics-without-limits/).
+
+Hypothetical example for metric `checkout.payment.attempts`:
+
+| Data dimension | Usage value the team needs to evaluate |
 |---|---|
-| `env` | Tách production khỏi môi trường thử nghiệm |
-| `service` | Xác định dịch vụ phát số liệu |
-| `region` | So sánh hành vi giữa các vùng |
-| `outcome` | Phân biệt kết quả thanh toán |
-| `request_id` | Nhận diện từng yêu cầu; có thể tạo rất nhiều giá trị |
+| `env` | Separate production from test environments |
+| `service` | Identify the emitting service |
+| `region` | Compare behavior across regions |
+| `outcome` | Distinguish payment outcomes |
+| `request_id` | Identify each request; can generate very many values |
 
-Trong bài tập này, đội muốn biết tỷ lệ lỗi theo vùng nhưng không dùng metric để tìm từng giao dịch. Họ có thể đề xuất giữ các chiều phục vụ tổng hợp, đồng thời bảo đảm có đường logs hoặc traces phù hợp cho việc tìm giao dịch.
+In this exercise, the team wants error rates by region but does not use the metric to look up individual transactions. They can propose keeping dimensions needed for aggregation while ensuring an appropriate logs or traces path exists for transaction lookups.
 
-Đề xuất đó cần được kiểm tra trên các tài sản đang dùng metric. Nếu một monitor lọc theo một tag sắp không còn queryable, biểu đồ tổng vẫn có thể trông bình thường trong khi monitor mất ý nghĩa phân nhóm. Vì vậy, kiểm tra “metric vẫn có dữ liệu” là chưa đủ.
+That proposal must be checked against assets using the metric. If a monitor filters by a tag about to become non-queryable, an aggregate chart may still look normal while the monitor loses its grouping meaning. Thus, checking "the metric still has data" is not enough.
 
-Một phép tính mô hình đơn giản giúp hình dung sự khác biệt: nếu mỗi tổ hợp của ba chiều độc lập đều xuất hiện, có 2 môi trường × 3 vùng × 4 kết quả, thì mô hình có 24 tổ hợp. Thêm một chiều có rất nhiều giá trị có thể làm số tổ hợp tăng mạnh. Đây là mô hình tổ hợp giả định, không phải công thức hóa đơn hoặc cách đếm thực tế cho mọi loại metric.
+A simple model calculation helps visualize the difference: if every combination of three independent dimensions appears—2 environments × 3 regions × 4 outcomes—the model has 24 combinations. Adding a dimension with very many values can cause combinations to grow sharply. This is a hypothetical combinatorial model, not an invoice formula or actual counting method for every metric type.
 
-Retained tag phục vụ được câu hỏi nào là quyết định quan sát. Giảm số chiều mà không biết các câu hỏi đang dùng sẽ làm tiết kiệm khó đánh giá và rủi ro khó phát hiện.
+Which questions a retained tag serves is an observability decision. Reducing dimensions without knowing active questions makes savings hard to evaluate and risks hard to spot.
 
-## 12. Dữ liệu dẫn xuất không thay thế mọi bằng chứng chi tiết
+## 12. Derived data does not replace all detailed evidence
 
-Một đội có thể quyết định giữ một chỉ số tổng hợp thay cho nhiều bản ghi lặp lại. Quyết định này chỉ có ý nghĩa khi biết nó giữ lại và mất đi những gì.
+A team may decide to keep an aggregated metric instead of many repetitive records. That decision is meaningful only when knowing what it preserves and what it loses.
 
-Hãy xét một tập sự kiện giả định:
+Consider a hypothetical event set:
 
 ```text
 10:00:01  checkout  region-a  success  TX-LAB-001
@@ -290,236 +290,236 @@ Hãy xét một tập sự kiện giả định:
 10:00:03  checkout  region-b  success  TX-LAB-003
 ```
 
-Một bảng tổng hợp theo vùng và kết quả có thể biểu diễn:
+An aggregation table by region and outcome could show:
 
-| Vùng | Thành công | Thất bại |
+| Region | Success | Failed |
 |---|---:|---:|
 | region-a | 1 | 1 |
 | region-b | 1 | 0 |
 
-Bảng này vẫn giúp trả lời số lượng trong tập ví dụ. Nó không chứa nguyên nhân của TX-LAB-002, nội dung lỗi hay thứ tự các bước gọi phụ thuộc. Không có phép tăng retention nào cho bảng tổng hợp tự tạo lại các chi tiết vốn không được giữ trong bảng.
+This table still answers counts in the sample set. It does not contain the cause of TX-LAB-002, the error message, or the sequence of dependency calls. No increase in retention for the summary table can recreate details that were never stored in the table.
 
-Có thể phân loại nhu cầu bằng câu hỏi:
+Needs can be categorized by question:
 
-| Câu hỏi | Dạng bằng chứng có thể cần |
+| Question | Type of evidence potentially needed |
 |---|---|
-| Tỷ lệ lỗi có tăng không? | Số đếm hoặc chuỗi tổng hợp có mẫu số rõ ràng |
-| Giao dịch cụ thể đã gặp điều gì? | Sự kiện chi tiết hoặc đường truy vết có mã liên kết |
-| Bước nào chiếm thời gian? | Dữ liệu thời gian theo bước hoặc span phù hợp |
-| Ai thay đổi cấu hình? | Sự kiện thay đổi có chủ thể và thời điểm |
-| Sau nhiều tuần còn điều tra được không? | Đường lưu và truy cập đáp ứng câu hỏi đã nêu |
+| Is the error rate rising? | Counts or aggregated series with a clear denominator |
+| What happened to a specific transaction? | Detailed events or traces with a correlation ID |
+| Which step took time? | Per-step timing data or appropriate spans |
+| Who changed the configuration? | Change events with actor and timestamp |
+| Can it still be investigated weeks later? | Storage and access path meeting the stated question |
 
-Bảng là gợi ý lựa chọn bằng chứng, không yêu cầu thu tất cả mọi loại dữ liệu cho mọi câu hỏi.
+This table suggests evidence choices; it does not require collecting every data type for every question.
 
-Trong quản trị chi phí, đây là cách thảo luận có ích hơn câu “đã có metrics nên không cần logs”. Hãy hỏi phần thông tin nào metrics đã đáp ứng, phần nào cần chi tiết, và nhóm nào có thể giảm vì không đóng góp cho câu hỏi còn lại.
+In cost governance, this is a more useful discussion than "we already have metrics so we don't need logs." Ask which information metrics already satisfy, which parts require detail, and which groups can be reduced because they contribute to no remaining questions.
 
-## 13. Tách đơn vị sử dụng trước khi so sánh chi phí
+## 13. Separate usage units before comparing costs
 
-Không cộng trực tiếp một số GB log với một số spans hoặc một số custom metrics. Ngay trong một sản phẩm, bytes đã nhận, số events được giữ, dung lượng lưu và tài nguyên truy vấn cũng là các thước đo khác nhau.
+Do not directly add GB of logs with a number of spans or a number of custom metrics. Even within one product, bytes received, events retained, storage capacity, and query compute are different measurements.
 
-Một bảng theo dõi nên ghi đơn vị trong tên cột:
+A tracking table should include units in column names:
 
-| Chỉ tiêu trong báo cáo giả định | Cần ghi thêm |
+| Metric in hypothetical report | Additional notes to record |
 |---|---|
-| Log bytes nhận trong ngày | Nguồn đo, cách tổng hợp và phạm vi môi trường |
-| Log events indexed trong ngày | Nhóm dữ liệu và đường indexing được đo |
-| Spans nhận trong ngày | Dịch vụ, môi trường và điểm đo |
-| Spans được indexed | Chính sách áp dụng và cửa sổ dữ liệu |
-| Custom metrics usage | Mô hình usage và cấu hình tag liên quan |
-| Dữ liệu đọc cho điều tra cũ | Đường truy vấn, khoảng thời gian và mức hoàn tất |
-| Chi phí storage ngoài nền tảng | Đích lưu, kỳ tính và chủ sở hữu |
+| Log bytes received per day | Measurement source, aggregation method, and environment scope |
+| Log events indexed per day | Data group and measured indexing path |
+| Spans received per day | Service, environment, and measurement point |
+| Indexed spans | Applicable policy and data window |
+| Custom metrics usage | Usage model and related tag configuration |
+| Data read for old investigations | Query path, time range, and completeness level |
+| Off-platform storage cost | Storage destination, billing period, and owner |
 
-Đây là khung báo cáo; tên đo cụ thể phải được lấy từ nguồn usage của tổ chức, không tự tạo tên metric rồi coi như có sẵn.
+This is a reporting framework; exact measurement names must come from the organization's usage sources rather than inventing metric names and assuming they exist.
 
-Datadog phân biệt finalized usage và estimated usage metrics. Finalized usage là usage đã xử lý, phản ánh giá trị dùng tính phí; estimated usage phục vụ quan sát gần thời gian thực và phát hiện biến động sớm. Không nên dùng một điểm estimated usage làm số tiền cuối cùng cần thanh toán. [Tài liệu Usage Metrics](https://docs.datadoghq.com/account_management/billing/usage_metrics/).
+Datadog distinguishes finalized usage from estimated usage metrics. Finalized usage is processed usage reflecting values used for billing; estimated usage serves near real-time visibility and early anomaly detection. Do not treat an estimated usage data point as the final amount payable. [Usage Metrics Documentation](https://docs.datadoghq.com/account_management/billing/usage_metrics/).
 
-Một thay đổi có thể cần hai lần đánh giá:
+A change may need two evaluation passes:
 
-1. **Đánh giá vận hành sớm:** dữ liệu còn đến, truy vấn thiết yếu còn hoạt động, xu hướng usage có đi đúng chiều không?
-2. **Đối chiếu sau khi số liệu ổn định:** usage hoàn tất và các khoản liên quan có phù hợp với kỳ vọng không?
+1. **Early operational review:** is data still arriving, do essential queries still work, is the usage trend moving in the expected direction?
+2. **Reconciliation after data stabilizes:** do finalized usage and related items match expectations?
 
-Để đưa usage thành ước tính tiền, còn cần đơn giá, cam kết, khoản bao gồm, cách tổng hợp và điều kiện hợp đồng thực tế. Bài học này không giả định chúng cố định theo thời gian hoặc giống nhau giữa các tổ chức.
+Turning usage into monetary estimates also requires unit prices, commitments, included allotments, aggregation rules, and actual contract terms. This lesson does not assume they are fixed over time or identical across organizations.
 
-Khi báo “giảm 40%”, hãy nêu rõ giảm 40% của cái gì, so với giai đoạn nào và trong phạm vi nào. Một tỷ lệ không có mẫu số dễ bị dùng sai trong cả báo cáo chi phí lẫn đánh giá chất lượng quan sát.
+When reporting a "40% reduction," state clearly 40% of what, compared to which period, and within which scope. A percentage without a denominator is easily misused in both cost reports and observability quality reviews.
 
-## 14. Chọn đúng điểm điều khiển cho đúng mục tiêu
+## 14. Choose the right control point for the right goal
 
-Bảng dưới là cách suy luận từ vị trí can thiệp, không phải danh sách thao tác áp dụng tự động:
+The table below shows how to reason by intervention point, not a list of automatic operations:
 
-| Mục tiêu | Điểm cần đánh giá | Khả năng cần kiểm chứng |
+| Goal | Point to evaluate | Capability to verify |
 |---|---|---|
-| Giảm dữ liệu thừa rời nguồn | Cấu hình phát và thu thập trước khi gửi | Bằng chứng quan trọng còn được tạo và gửi |
-| Giảm tập log tìm kiếm thường dùng | Đường indexing của Logs | Truy vấn sự cố và các tài sản phụ thuộc còn đáp ứng yêu cầu |
-| Giảm tập spans phục vụ tìm kiếm | Chính sách giữ của APM | Còn đủ ngữ cảnh cho nhóm lỗi và độ trễ cần điều tra |
-| Giảm chiều custom metrics không dùng | Các tag còn queryable | Dashboard, monitor và phân tích cần thiết còn dùng đúng chiều |
-| Giữ dữ liệu lâu hơn | Chính sách lưu ở tầng được chọn | Đường truy cập dữ liệu cũ có thể hoàn thành công việc cần làm |
-| Hạn chế tài nguyên khi điều tra | Phạm vi quét, đồng thời và cách dùng truy vấn | Kết quả đủ bằng chứng trong hạn xử lý |
-| Hạn chế bùng nổ debug | Phạm vi bật và thời điểm kết thúc | Người xử lý lỗi có đủ ngữ cảnh cần thiết |
+| Reduce redundant data leaving source | Emission and pre-send collection config | Critical evidence is still created and sent |
+| Reduce routine searchable log set | Logs indexing path | Incident queries and dependent assets still meet requirements |
+| Reduce spans kept for search | APM retention policies | Enough context remains for target error and latency groups |
+| Reduce unused custom metric dimensions | Queryable tags | Necessary dashboards, monitors, and analyses still use the right dimensions |
+| Retain data longer | Storage policy at chosen tier | Historical data access path can complete required work |
+| Limit resources during investigation | Scan scope, concurrency, and query usage | Results provide sufficient evidence within turnaround limits |
+| Limit debug bursts | Enabled scope and end timestamp | Error handlers have the needed context |
 
-Điểm quan trọng là ghi cả **phần usage kỳ vọng thay đổi** và **phần thông tin có nguy cơ mất**. Hai thông tin này làm đề xuất có thể được đánh giá.
+The key is recording both **expected usage change** and **information at risk of loss**. These two items make a proposal evaluable.
 
-Một phiếu thay đổi quá mơ hồ sẽ viết: “Giảm log không cần thiết”.
+An overly vague change ticket reads: "Reduce unnecessary logs."
 
-Một phiếu có thể xét duyệt trong ví dụ giả định sẽ viết:
+An approvable ticket in a hypothetical example reads:
 
-> Giảm phần health check thành công được giữ trong đường tìm kiếm thường dùng của checkout tại môi trường thử nghiệm. Theo dõi riêng lượng log nhận và lượng indexed. Trước khi mở rộng, xác minh vẫn tìm được lỗi health check, mẫu lỗi nghiệp vụ và các truy vấn phụ thuộc đã liệt kê.
+> Reduce the portion of successful health checks retained in the routine search path for checkout in the test environment. Monitor ingested volume and indexed count separately. Before expanding, verify that health check errors, sample business errors, and listed dependent queries remain searchable.
 
-Phiếu thứ hai chưa cần khóa sẵn mọi thông số, nhưng đã xác định được nơi can thiệp, phạm vi, hiệu quả kỳ vọng và tiêu chí quan sát.
+The second ticket does not need every parameter locked upfront, yet it identifies the intervention point, scope, expected effect, and observation criteria.
 
-Không nên đồng thời thay nguồn phát, bộ lọc, thời hạn lưu và cách truy vấn trong một lần thử nhỏ. Nếu kết quả đổi, đội sẽ khó biết thay đổi nào gây tác động. Khi cần triển khai nhiều điều chỉnh, hãy tách thành các bước có bằng chứng riêng và một thứ tự có thể giải thích.
+Do not simultaneously alter emitters, filters, retention durations, and query methods in one small test. If outcomes shift, the team will struggle to tell which change caused the impact. When multiple adjustments are needed, separate them into steps with individual evidence and an explainable order.
 
-## 15. Tình huống: indexed logs giảm nhưng ingestion giữ nguyên
+## 15. Scenario: indexed logs decrease while ingestion stays flat
 
-Đội checkout dùng bộ số liệu **hoàn toàn giả định** dưới đây cho hai ngày có tải nghiệp vụ tương đương:
+The checkout team uses the following **purely hypothetical** dataset across two days of comparable business load:
 
-| Chỉ tiêu | Ngày trước | Ngày sau |
+| Metric | Day before | Day after |
 |---|---:|---:|
-| Log nhận, tính theo GB | 100 | 100 |
-| Log nhận, tính theo triệu events | 10 | 10 |
-| Log indexed, tính theo triệu events | 6 | 2 |
-| Yêu cầu nghiệp vụ, tính theo triệu requests | 1 | 1 |
+| Logs received, in GB | 100 | 100 |
+| Logs received, in million events | 10 | 10 |
+| Logs indexed, in million events | 6 | 2 |
+| Business requests, in million requests | 1 | 1 |
 
-Giả định duy nhất của tình huống: đội thay đổi lựa chọn indexing, không thay nguồn phát hoặc đường gửi. Các số liệu được dùng để luyện cách diễn giải; chúng không mô tả một tài khoản thật.
+Sole assumption of the scenario: the team changed indexing selection without changing emitters or the send path. The numbers are used to practice interpretation; they do not describe a real account.
 
-Có thể kết luận từ bảng:
+What can be concluded from the table:
 
-- Indexed events giảm từ 6 triệu xuống 2 triệu, tức giảm khoảng 66,7% ở chỉ tiêu đó.
-- Hai chỉ tiêu ingestion trong bảng không đổi.
-- Lưu lượng requests trong bảng không đổi.
-- Bảng chưa cho biết số tiền cuối cùng hoặc chất lượng điều tra sau thay đổi.
+- Indexed events dropped from 6 million to 2 million, roughly a 66.7% decrease on that specific metric.
+- Both ingestion metrics in the table did not change.
+- Request traffic in the table did not change.
+- The table does not yet show the final monetary bill or post-change investigation quality.
 
-Không thể dùng bảng để kết luận “giảm tổng chi phí 66,7%”. Nó cũng chưa cho thấy việc mất bốn triệu indexed events có chấp nhận được hay không.
+You cannot use the table to conclude "66.7% total cost reduction." Nor does it show whether losing four million indexed events is acceptable.
 
-Tiếp theo, đội kiểm tra ba nhóm bằng chứng giả định:
+Next, the team checks three hypothetical evidence groups:
 
-| Nhóm | Kết quả mong muốn của bài tập |
+| Group | Desired exercise outcome |
 |---|---|
-| Lỗi thanh toán đã biết | Còn tìm được nội dung và mã liên kết cần điều tra |
-| Health check thành công lặp lại | Phần được giữ tìm kiếm thay đổi đúng chủ đích |
-| Đợt lỗi hiếm trên một vùng | Không bị bỏ khỏi khả năng phát hiện và điều tra đã yêu cầu |
+| Known payment errors | Content and correlation IDs needed for investigation remain searchable |
+| Repeated successful health checks | Search-retained portion changed as intended |
+| Rare error burst in one region | Not excluded from required detection and investigation capability |
 
-Nếu lỗi hiếm không còn đủ bằng chứng, đề xuất cần điều chỉnh dù biểu đồ indexed events đạt mục tiêu. Nếu bằng chứng vẫn đủ, đội có cơ sở tiếp tục theo dõi các thành phần usage và đối chiếu chi phí sau đó.
+If rare errors no longer have enough evidence, the proposal needs adjustment even though the indexed events chart hit its target. If evidence remains sufficient, the team has grounds to continue monitoring usage components and reconciling costs afterward.
 
-Trường hợp này cho thấy vì sao mỗi báo cáo cần hai vế: **đã thay đổi lượng dữ liệu ở đâu** và **năng lực điều tra còn đáp ứng việc gì**.
+This case shows why every report needs two halves: **where data volume changed** and **which investigative capabilities still work**.
 
-## 16. Tình huống: còn archive nhưng truy vấn hiện tại không có dữ liệu
+## 16. Scenario: archive exists, yet current query shows no data
 
-Một khách hàng giả định yêu cầu đối soát giao dịch sau vài tuần. Người hỗ trợ mở truy vấn thường ngày, chọn đúng mã giao dịch nhưng không thấy kết quả. Đội biết có cấu hình archive nên nói “dữ liệu vẫn còn”.
+A hypothetical customer requests transaction reconciliation after several weeks. Support opens routine search, enters the exact transaction ID, and sees no results. Knowing an archive configuration exists, the team says "the data is still there."
 
-Cần chuyển câu nói đó thành một chuỗi kiểm tra:
+Turn that statement into a verification sequence:
 
-1. Xác định mốc UTC của giao dịch từ nguồn được đối soát.
-2. Xác định nguồn đã phát dữ liệu và định danh dùng để liên kết.
-3. Xác định giao dịch có nằm trong phạm vi được lưu ở archive lúc đó hay không.
-4. Xác minh bản dữ liệu cần tìm còn tồn tại ở đích.
-5. Xác định người điều tra có quyền và đường truy cập phù hợp.
-6. Chạy đường tìm lại với phạm vi nhỏ và quan sát trạng thái hoàn tất.
-7. Đánh giá nội dung lấy được có trả lời câu hỏi đối soát hay không.
+1. Determine the transaction's UTC timestamp from a reconciled source.
+2. Identify the source that emitted the data and the identifier used for correlation.
+3. Determine whether the transaction fell within the scope archived at that time.
+4. Verify the sought record still exists at the destination.
+5. Determine whether the investigator has appropriate permissions and access paths.
+6. Run the retrieval path with a small scope and observe completion status.
+7. Evaluate whether retrieved contents answer the reconciliation question.
 
-Nếu dừng ở bước 3, đội mới xác nhận thiết kế hoặc kỳ vọng. Nếu hoàn thành bước 6 nhưng kết quả thiếu trường cần thiết, khả năng trả lời câu hỏi vẫn chưa được chứng minh.
+Stopping at step 3 only confirms design or expectation. Completing step 6 with results missing required fields still leaves the ability to answer the question unproven.
 
-Cũng cần phân biệt hai thời gian trong phiếu sự cố:
+Also distinguish two times in an incident ticket:
 
-- **Thời gian sự kiện:** giao dịch đã xảy ra khi nào?
-- **Thời gian sẵn sàng cho điều tra:** người hỗ trợ có thể nhận bằng chứng vào lúc nào?
+- **Event time:** when did the transaction occur?
+- **Investigation readiness time:** when can support receive the evidence?
 
-Một yêu cầu hỗ trợ có hạn xử lý ngắn sẽ đánh giá đường truy cập khác với một cuộc phân tích nội bộ có thể lên lịch. Chọn tầng dữ liệu theo yêu cầu công việc giúp cuộc trao đổi chi phí cụ thể hơn.
+A support request with a short SLA evaluates access paths differently than an internal analysis that can be scheduled. Choosing data tiers by work requirements makes cost discussions more concrete.
 
-Nếu bản dữ liệu thực sự không còn, tăng một thời hạn lưu mới không tái tạo được chi tiết đã mất. Đội cần ghi nhận giới hạn bằng chứng của sự kiện cũ và thiết kế chính sách cho dữ liệu tương lai. Không nên trả lời đối soát bằng cách suy diễn nội dung chưa từng được tìm thấy.
+If the data genuinely no longer exists, increasing a new retention duration does not recreate lost details. The team should document evidence limits for the old event and design policies for future data. Never answer reconciliations by inferring content that was never found.
 
-## 17. Thực hành: lập một bản đồ dữ liệu và thử một thay đổi nhỏ
+## 17. Practice: build a data map and test one small change
 
-Bài thực hành này có thể làm bằng thiết kế trên giấy và bộ dữ liệu giả định. Nếu tổ chức cho phép thực hành trên hệ thống, dùng môi trường thử nghiệm, quyền phù hợp và dữ liệu không chứa thông tin nhạy cảm. Không cần thay đổi production để hoàn thành mục tiêu học tập.
+This exercise can be done on paper using hypothetical data. If your organization permits hands-on practice on a system, use a test environment, appropriate permissions, and data containing no sensitive information. No production changes are needed to complete the learning objectives.
 
-### Chuẩn bị một câu hỏi vận hành
+### Prepare an operational question
 
-Chọn một câu hỏi hẹp, ví dụ: “Đội trực có thể tìm nguyên nhân lỗi của giao dịch thử nghiệm trong khoảng điều tra gần đây, và có thể lấy lại bằng chứng cũ khi cần không?”
+Choose a narrow question, for example: "Can on-call find the error cause of a test transaction in the recent investigation window, and retrieve old evidence when needed?"
 
-Ghi các thuộc tính cần có:
+Record the required attributes:
 
 ```text
-Tên dịch vụ: checkout-lab
-Môi trường: lab
-Định danh giao dịch: TX-LAB-001 đến TX-LAB-010
-Bằng chứng mẫu: thành công, lỗi, retry và một lỗi phụ thuộc
-Mốc thời gian: được ghi rõ bằng UTC
-Người chịu trách nhiệm: người làm bài
+Service name: checkout-lab
+Environment: lab
+Transaction IDs: TX-LAB-001 through TX-LAB-010
+Sample evidence: success, error, retry, and a dependency error
+Timestamps: clearly recorded in UTC
+Responsible owner: learner
 ```
 
-Đây là dữ liệu mô tả cho bài tập, không phải lệnh tạo sự kiện hoặc yêu cầu gửi dữ liệu.
+This is descriptive data for the exercise, not a command to generate events or a request to emit data.
 
-### Vẽ bản đồ trước thay đổi
+### Draw the pre-change map
 
-Điền bảng mà không dùng câu “đã lên Datadog” để thay toàn bộ thông tin:
+Fill out the table without using "sent to Datadog" to replace all details:
 
-| Chiều | Nội dung người học cần điền |
+| Dimension | Content for the learner to fill in |
 |---|---|
-| Ingestion | Nguồn gửi, điểm đo, đơn vị, giới hạn và bộ lọc trước khi nhận |
-| Indexing | Quy tắc chọn dữ liệu hoặc chiều dữ liệu còn dùng để tìm |
-| Retention | Từng tầng, thời hạn áp dụng và mốc thời gian cần xác minh |
-| Truy vấn | Giao diện, quyền, câu hỏi và tính năng cần dùng |
-| Bằng chứng kiểm tra | Một tập mẫu với kết quả mong đợi |
-| Usage | Chỉ tiêu dự kiến thay đổi và chỉ tiêu dự kiến giữ nguyên |
+| Ingestion | Emitting source, measurement point, unit, limits, and pre-intake filters |
+| Indexing | Rules selecting data or dimensions remaining searchable |
+| Retention | Each tier, applicable durations, and timestamps to verify |
+| Querying | Interface, permissions, questions, and features required |
+| Verification evidence | A sample set with expected outcomes |
+| Usage | Metrics expected to change and metrics expected to stay unchanged |
 
-Nếu chưa biết một ô, ghi “chưa xác minh” cùng người hoặc nguồn cần hỏi. Việc lấp ô bằng một giả định không được đánh dấu sẽ làm bản đồ kém tin cậy.
+If a cell is unknown, mark "unverified" along with the person or source to ask. Filling cells with unmarked assumptions makes the map untrustworthy.
 
-### Đề xuất đúng một thay đổi
+### Propose exactly one change
 
-Chọn một trong các hướng: giảm sự kiện lặp trước khi gửi; giảm phần được giữ tìm kiếm; giảm chiều metric không dùng; hoặc chọn đường truy cập dữ liệu cũ phù hợp hơn.
+Choose one direction: reduce repeated events before sending; reduce the search-retained portion; reduce unused metric dimensions; or choose a better old-data access path.
 
-Viết ba dòng:
+Write three lines:
 
 ```text
-Thay đổi tại:
-Usage kỳ vọng thay đổi:
-Câu hỏi điều tra vẫn phải trả lời được:
+Change at:
+Usage expected to change:
+Investigation question that must still be answerable:
 ```
 
-Không dùng một mục tiêu như “giảm 50% chi phí” khi chưa xác định chỉ tiêu và căn cứ tính tiền. Có thể đặt mục tiêu học tập là “chứng minh indexed events thay đổi còn ingestion không đổi trong mô hình được chọn”.
+Do not use a goal like "cut costs by 50%" when billing metrics and pricing bases have not been identified. A suitable learning goal is "demonstrate indexed events change while ingestion stays unchanged in the chosen model."
 
-### Xác minh và ghi kết luận
+### Verify and record conclusions
 
-Trong một thử nghiệm được cho phép, kiểm tra bằng dữ liệu sau thời điểm thay đổi và cùng phạm vi môi trường. Ghi riêng dữ liệu cũ để tránh nhầm tác động của chính sách mới với dữ liệu đã tồn tại trước đó.
+In a permitted test, check using data after the change timestamp within the same environment scope. Record older data separately to avoid confusing the new policy's impact with pre-existing data.
 
-Mẫu kết quả:
+Result template:
 
-| Tiêu chí | Bằng chứng cần ghi |
+| Criterion | Evidence to record |
 |---|---|
-| Thay đổi đúng phạm vi | Nguồn, thời điểm và cấu hình thực sự áp dụng |
-| Đường nhận dữ liệu | Kết quả quan sát ở điểm ingestion đã xác định |
-| Đường tìm kiếm | Truy vấn trên các mẫu đã biết trước |
-| Đường lấy dữ liệu cũ | Kết quả kiểm chứng hoặc kế hoạch còn thiếu |
-| Chỉ tiêu usage | Đơn vị, cửa sổ so sánh và nguồn số liệu |
-| Quyết định tiếp theo | Giữ thử nghiệm, điều chỉnh hoặc khôi phục cấu hình |
+| Change scoped accurately | Source, timestamp, and configuration actually applied |
+| Intake path | Observation at the identified ingestion point |
+| Search path | Queries on pre-known samples |
+| Old-data retrieval path | Verification result or remaining missing plan |
+| Usage metrics | Unit, comparison window, and data source |
+| Next decision | Keep test, adjust, or revert configuration |
 
-Khôi phục cấu hình có thể giúp luồng dữ liệu mới trở lại chính sách cũ; nó không bảo đảm phục hồi mọi dữ liệu đã bị bỏ trong thời gian thử nghiệm. Vì vậy, cần chọn phạm vi thử nhỏ và xác định trước cách giữ bằng chứng quan trọng.
+Reverting configuration can return new data flows to the old policy; it does not guarantee restoring any data dropped during the test period. Therefore, choose a small test scope and decide in advance how critical evidence will be preserved.
 
-Sản phẩm hoàn thành của bài thực hành là một bản đồ có thể giải thích, một đề xuất có mẫu số usage rõ ràng và một bảng bằng chứng. Không cần đạt một tỷ lệ tiết kiệm nhất định để chứng minh đã hiểu bài.
+The finished deliverable of this exercise is an explainable map, a proposal with a clear usage denominator, and an evidence table. No fixed savings percentage is required to demonstrate mastery.
 
-## 18. Các câu hỏi tự kiểm tra khi duyệt một chính sách dữ liệu
+## 18. Self-check questions when reviewing a data policy
 
-**Vì sao một log đã ingest có thể không xuất hiện trong truy vấn thường ngày?**
+**Why might an ingested log fail to appear in routine queries?**
 
-Có thể nó không thuộc tập hoặc tầng đang tìm, đã ngoài thời hạn của đường đó, không khớp điều kiện, chưa sẵn sàng hoặc nằm ngoài quyền xem. Cần lần theo bản đồ dữ liệu và truy vấn thực tế; kết quả rỗng chưa đủ để kết luận log chưa được nhận.
+It may not belong to the searched set or tier, be outside that path's retention window, fail to match conditions, not be ready yet, or fall outside viewing permissions. Trace the data map and actual queries; an empty result is insufficient to conclude the log was never received.
 
-**Giảm indexing có luôn giảm ingestion không?**
+**Does reducing indexing always reduce ingestion?**
 
-Không có suy luận tự động như vậy. Phải xác định vị trí can thiệp và đo hai chỉ tiêu riêng. Một thay đổi chỉ tác động bước sau điểm nhận không tự thay đổi lượng đã đi qua điểm nhận.
+No such automatic inference holds. You must identify the intervention point and measure the two metrics separately. A change affecting only a step after the intake point does not automatically alter the volume crossing the intake point.
 
-**Giữ lâu hơn có bảo đảm mọi loại phân tích đều dùng được không?**
+**Does longer retention guarantee every type of analysis remains usable?**
 
-Thời gian tồn tại và năng lực truy vấn là hai chiều. Cần kiểm tra tầng, giao diện, quyền, các chiều còn có thể lọc và phép phân tích mà công việc yêu cầu.
+Persistence duration and query capability are two dimensions. Check the tier, interface, permissions, remaining filterable dimensions, and analytical operations required by the job.
 
-**Có thể dùng một chỉ số tổng hợp để thay thế toàn bộ sự kiện gốc không?**
+**Can an aggregated metric replace all raw events?**
 
-Chỉ khi các câu hỏi được giao đều có thể trả lời bằng thông tin còn lại. Một số tổng hợp không chứa mọi chi tiết của các sự kiện tạo ra nó.
+Only when every assigned question can be answered from the remaining information. An aggregate count does not hold all details of the events that produced it.
 
-**Giảm tag queryable trên metric cần kiểm tra điều gì?**
+**What must be checked when reducing queryable tags on a metric?**
 
-Cần biết những tài sản nào lọc hoặc phân nhóm bằng tag đó, câu hỏi nào sẽ mất khả năng trả lời, và có đường bằng chứng nào phù hợp cho phần chi tiết. Sự tồn tại của metric tổng không chứng minh mọi truy vấn cũ còn đúng.
+You must know which assets filter or group by that tag, which questions will lose answerability, and whether a suitable evidence path exists for the detailed portion. The continued existence of an aggregate metric does not prove all old queries remain valid.
 
-**Tại sao không chỉ báo một con số tiết kiệm?**
+**Why not report only a single savings figure?**
 
-Vì một con số tổng không cho biết lượng nào giảm, đơn vị nào được dùng, và bằng chứng điều tra nào còn lại. Báo cáo cần gắn tác động usage với thay đổi tại một điểm cụ thể và kết quả kiểm chứng năng lực quan sát.
+Because a single total figure does not show which quantity dropped, which unit was used, or what investigative evidence remains. Reports must tie usage impact to a change at a specific point and observability verification results.
 
-Một chính sách dữ liệu có thể giải thích được phải nêu rõ: **nhận phần nào, chọn phần nào để tìm, giữ ở đâu trong bao lâu và ai có thể trả lời câu hỏi gì bằng phần còn lại**.
+An explainable data policy must state clearly: **what is received, what is selected for search, where it is kept for how long, and who can answer which questions with what remains**.

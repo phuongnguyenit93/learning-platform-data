@@ -1,37 +1,37 @@
-# Đọc flame graph và so sánh profile theo thời gian
+# Reading Flame Graphs and Comparing Profiles Over Time
 
-Một flame graph giúp tìm những đường code chiếm nhiều tài nguyên trong tập dữ liệu profiling. Nhưng frame rộng chưa chắc là một hàm tự nó tốn nhiều CPU, frame nằm bên phải không có nghĩa chạy muộn hơn, và màu đỏ trong phép so sánh chưa đủ để kết luận một bản phát hành gây regression.
+A flame graph helps find code paths that consume significant resources in a profiling dataset. However, a wide frame does not automatically mean a function itself uses a lot of CPU, a frame on the right does not mean it ran later, and red in a comparison view is not enough to conclude a release caused a regression.
 
-Bài học thuộc chương **Profiling liên tục** của module Datadog. Bạn sẽ đọc một profile theo đúng đại lượng, phân biệt chi phí của hàm với chi phí các lời gọi con, rồi so sánh hai giai đoạn với điều kiện và mẫu số rõ ràng.
+This lesson belongs to the **Continuous Profiling** chapter of the Datadog module. You will read a profile using the right metric, separate a function's own cost from its callees' cost, and compare two intervals with clear conditions and denominators.
 
-Mục tiêu cuối cùng là đưa ra một giả thuyết tối ưu có bằng chứng: đoạn code nào thay đổi, thay đổi bao nhiêu, dưới workload nào và cần kiểm chứng điều gì tiếp theo.
+The ultimate goal is to form an evidence-backed optimization hypothesis: which code changed, by how much, under what workload, and what needs to be verified next.
 
-## 1. Xác định đang xem profile gì trước khi nhìn hình
+## 1. Identify What Profile You Are Viewing Before Looking at the Chart
 
-Trước mỗi lần đọc, ghi lại bốn thông tin:
+Before each reading, note four pieces of information:
 
-| Thông tin | Ví dụ |
+| Information | Examples |
 | --- | --- |
-| Phạm vi | Service, env, version, host/process hoặc endpoint |
-| Khoảng thời gian | Một profile hay tập profile trong một cửa sổ |
-| Đại lượng | CPU time, allocated bytes, allocations, wall time… |
-| Đơn vị | Giây CPU, byte, số đối tượng hoặc đại lượng tương ứng |
+| Scope | Service, env, version, host/process, or endpoint |
+| Time range | Single profile or set of profiles over a window |
+| Metric | CPU time, allocated bytes, allocations, wall time… |
+| Unit | CPU seconds, bytes, object count, or corresponding unit |
 
-Datadog cho phép tìm profiles theo các facets như service, environment, version, host và runtime. Loại profile có sẵn phụ thuộc ngôn ngữ. [Nguồn: Profile Visualizations](https://docs.datadoghq.com/profiler/profile_visualizations/).
+Datadog lets you search profiles by facets such as service, environment, version, host, and runtime. Available profile types depend on the language. [Source: Profile Visualizations](https://docs.datadoghq.com/profiler/profile_visualizations/).
 
-Một flame graph allocations rộng không chứng minh cùng đường code đó dùng nhiều CPU. Một CPU profile không mô tả toàn bộ thời gian chờ của request. Tài liệu Profile Types phân biệt các đại lượng này, bao gồm allocations với live heap và CPU với wall time. [Nguồn: Profile Types](https://docs.datadoghq.com/profiler/profile_types/).
+A wide allocations flame graph does not prove the same code path uses a lot of CPU. A CPU profile does not describe all request wait time. Profile Types documentation distinguishes these metrics, including allocations vs. live heap and CPU vs. wall time. [Source: Profile Types](https://docs.datadoghq.com/profiler/profile_types/).
 
-Một câu mô tả tốt trước khi điều tra là:
+A good opening description before investigating is:
 
-> Đang xem CPU profile của orders-api, env lab, version v2, trong cửa sổ ổn định sau warm-up.
+> Viewing CPU profile of `orders-api`, env `lab`, version `v2`, in a steady window after warm-up.
 
-Câu “hàm này rộng nhất” chỉ có ý nghĩa khi người đọc biết rộng nhất theo đại lượng và tập dữ liệu nào.
+Saying “this function is the widest” is meaningful only when readers know widest by which metric and dataset.
 
-## 2. Hình học của flame graph
+## 2. Geometry of a Flame Graph
 
-Một frame đại diện cho một đơn vị code ở mức hiển thị đã chọn, chẳng hạn method hoặc line. Độ rộng thể hiện phần đóng góp của frame trong metric profiling đang chọn; các frame con biểu diễn code được gọi từ frame cha. [Nguồn: Profiling Flame Graph Widget](https://docs.datadoghq.com/dashboards/widgets/profiling_flame_graph/).
+A frame represents a unit of code at the selected display level, such as a method or line. Width represents the frame's contribution to the selected profiling metric; child frames represent code called by the parent frame. [Source: Profiling Flame Graph Widget](https://docs.datadoghq.com/dashboards/widgets/profiling_flame_graph/).
 
-Trong cách trình bày của Datadog, có thể đọc chuỗi gọi từ hàng cha xuống các hàng code được gọi:
+In Datadog's layout, call chains can be read from parent rows down to called code rows:
 
 ```text
 handleOrder
@@ -45,32 +45,32 @@ handleOrder
   +--> writeResult
 ```
 
-Sơ đồ trên chỉ mô tả quan hệ gọi, không biểu diễn tỷ lệ bằng độ rộng.
+The diagram above shows only call relationships, not proportions via width.
 
-Những cách đọc cần tránh:
+Misreadings to avoid:
 
-- Chiều ngang không phải trục thời gian của từng request.
-- Độ cao không phải độ trễ hay mức nghiêm trọng.
-- Một hàm xuất hiện nhiều vị trí có thể do được gọi qua nhiều call paths.
-- Frame rất rộng ở tầng framework có thể bao gồm nhiều công việc con.
+- Horizontal position is not a timeline axis for an individual request.
+- Vertical height is not latency or severity.
+- A function appearing in multiple places may be called via different call paths.
+- A very wide frame at the framework layer may simply enclose many child operations.
 
-Flame graph gộp các stacks có cấu trúc liên quan để thể hiện phân bố; thứ tự ngang không cho biết một lời gọi cụ thể xảy ra trước hay sau. [Nguồn: Brendan Gregg — Flame Graphs](https://www.brendangregg.com/flamegraphs.html).
+Flame graphs merge stacks with related structure to show distribution; horizontal order does not indicate whether a specific call happened earlier or later. [Source: Brendan Gregg — Flame Graphs](https://www.brendangregg.com/flamegraphs.html).
 
-Khi muốn biết một đợt CPU spike xuất hiện lúc nào hoặc những thread nào chồng lấp, cần dữ liệu có trục thời gian, chẳng hạn timeline, thay vì suy từ vị trí ngang của flame graph.
+When you need to know when a CPU spike happened or which threads overlapped, use time-axis data such as a timeline rather than inferring from horizontal position in a flame graph.
 
-## 3. Total cost và self cost trả lời hai câu hỏi khác nhau
+## 3. Total Cost and Self Cost Answer Different Questions
 
-Dùng một mô hình 200 đơn vị CPU samples đã được quy về cùng trọng số:
+Consider a model of 200 normalized CPU sample units:
 
-| Frame | Total/inclusive | Self/exclusive | Đường con chính |
+| Frame | Total/inclusive | Self/exclusive | Main child paths |
 | --- | ---: | ---: | --- |
-| handleOrder | 200 | 20 | parseInput, encodeResponse, writeResult |
-| parseInput | 80 | 30 | normalize |
-| normalize | 50 | 50 | Không có trong mô hình |
-| encodeResponse | 60 | 60 | Không có trong mô hình |
-| writeResult | 40 | 40 | Không có trong mô hình |
+| `handleOrder` | 200 | 20 | `parseInput`, `encodeResponse`, `writeResult` |
+| `parseInput` | 80 | 30 | `normalize` |
+| `normalize` | 50 | 50 | None in model |
+| `encodeResponse` | 60 | 60 | None in model |
+| `writeResult` | 40 | 40 | None in model |
 
-Trong mô hình này:
+In this model:
 
 ```text
 handleOrder total
@@ -85,34 +85,34 @@ parseInput total
 = 80
 ```
 
-`handleOrder` rộng nhất vì nó chứa toàn bộ công việc. Nếu mục tiêu là giảm CPU thực thi trực tiếp trong một hàm, `encodeResponse` có self cost 60 đáng xem hơn self cost 20 của `handleOrder`.
+`handleOrder` is widest because it encompasses all of the work. If the goal is reducing CPU executed directly inside a single function, `encodeResponse` with self cost 60 is worth examining before `handleOrder` with self cost 20.
 
-Nếu mục tiêu là thay đổi cả một đường xử lý, `parseInput` với inclusive cost 80 vẫn là ứng viên có ý nghĩa, nhưng cần xem 50 đơn vị nằm ở `normalize`.
+If the goal is changing an entire processing path, `parseInput` with inclusive cost 80 remains a meaningful candidate, though note that 50 units sit inside `normalize`.
 
-Không cộng inclusive của cha với inclusive của con rồi gọi là tổng CPU:
+Do not add a parent's inclusive cost to a child's inclusive cost and call it total CPU:
 
 ```text
 200 + 80 + 50
 ```
 
-Phép cộng đó đếm lại cùng samples nhiều lần.
+That addition double-counts the same samples multiple times.
 
-Datadog có top list theo method dùng self time trong CPU view. Vì vậy, một frame rộng trong graph và một method đứng đầu self-time list có thể là hai kết quả khác nhau mà đều đúng. [Nguồn: Flame graph và self time](https://docs.datadoghq.com/profiler/profile_visualizations/#flame-graph).
+Datadog provides a method top list using self time in the CPU view. Thus, the widest frame in the graph and the top method in the self-time list can be two different yet both valid results. [Source: Flame graph and self time](https://docs.datadoghq.com/profiler/profile_visualizations/#flame-graph).
 
-Các đơn vị samples ở ví dụ cũng không phải số lần hàm được gọi. Một hàm tốn thời gian có thể nhận nhiều samples dù số lần gọi ít hơn một hàm rất nhanh.
+Sample units in the example are also not the number of times a function was called. A slow function can accumulate many samples even with fewer calls than a very fast function.
 
-## 4. Đọc một nhánh từ ngoài vào rồi xác nhận bằng tooltip
+## 4. Read a Branch Outside-In, Then Verify with Tooltips
 
-Một quy trình đọc profile đơn lẻ:
+A single-profile reading workflow:
 
-1. Xác nhận scope, profile type và unit.
-2. Tìm nhánh chiếm nhiều phần của metric.
-3. Đi qua các frame cha để biết đường gọi.
-4. Kiểm tra frame có self cost lớn ở đâu.
-5. Hover để ghi giá trị và tỷ trọng đang hiển thị.
-6. Reset focus khi cần so với toàn bộ profile.
+1. Confirm scope, profile type, and unit.
+2. Locate branches accounting for a large share of the metric.
+3. Follow parent frames to understand the call path.
+4. Check which frames have large self cost.
+5. Hover to record displayed values and percentages.
+6. Reset focus when comparing back against the whole profile.
 
-Ví dụ một đường giả định:
+Example hypothetical path:
 
 ```text
 HTTP handler
@@ -121,189 +121,189 @@ HTTP handler
         -> DateFormatter.format
 ```
 
-Tên `DateFormatter.format` là một gợi ý, chưa phải kết luận phải thay thư viện format ngày. Cần xác nhận nó được gọi bao nhiêu lần trong logic, dữ liệu đầu vào có gì khác và chi phí nằm ở chính method hay một lời gọi con.
+Seeing `DateFormatter.format` is a clue, not a conclusion to replace the date formatting library. Verify how many times logic invokes it, what differs in the input data, and whether cost sits in the method itself or a child call.
 
-Khi zoom hoặc focus vào một nhánh, kiểm tra mẫu số của các tỷ lệ đang nhìn. Một tỷ lệ 70% trong nhánh đã focus có thể không phải 70% của toàn service.
+When zooming or focusing on a branch, check the denominator of the displayed percentages. A 70% share inside a focused branch may not be 70% of the entire service.
 
-Tương tự, đừng coi màu trong flame graph thông thường là cùng một quy ước với màu của comparison view. Đọc legend và các tùy chọn color/sort đang được dùng.
+Likewise, do not treat colors in a standard flame graph as the same convention as colors in the comparison view. Check the legend and color/sort options currently active.
 
-## 5. Chọn góc nhìn bổ sung khi graph chưa đủ
+## 5. Pick Complementary Views When the Graph Is Not Enough
 
-| Nhu cầu | Góc nhìn phù hợp để bổ sung |
+| Need | Suitable complementary view |
 | --- | --- |
-| Biết đường gọi nào có chi phí lớn | Flame graph |
-| Tìm method có self cost cao | Method top list/table |
-| Gộp một method được gọi qua nhiều nơi | Call graph hoặc bảng phù hợp |
-| Xem spike và tương tác thread theo thời gian | Timeline |
-| Nối code với request chậm | Trace–profile integration nếu được hỗ trợ |
+| Identify which call paths have large cost | Flame graph |
+| Find methods with high self cost | Method top list/table |
+| Aggregate a method called from many places | Call graph or suitable table |
+| Inspect spikes and thread activity over time | Timeline |
+| Connect code to slow requests | Trace–profile integration if supported |
 
-Datadog call graph biểu diễn mỗi method thành một node cùng quan hệ gọi; timeline giúp quan sát phân bố công việc theo thời gian của process/profile. [Nguồn: các visualization của profiler](https://docs.datadoghq.com/profiler/profile_visualizations/).
+Datadog's call graph represents each method as a node along with call relationships; timeline helps observe work distribution over time for a process/profile. [Source: profiler visualizations](https://docs.datadoghq.com/profiler/profile_visualizations/).
 
-Ví dụ, một nhánh nhỏ trong profile tổng hợp năm phút vẫn có thể gây spike ngắn và ảnh hưởng tail latency. Flame graph tổng hợp làm nổi phần tích lũy; timeline hoặc trace cụ thể giúp kiểm tra phần spike.
+For instance, a small branch in a five-minute aggregated profile can still cause brief spikes impacting tail latency. An aggregated flame graph highlights cumulative totals; timeline or specific traces help inspect spikes.
 
-Ngược lại, một method có inclusive cost cao vì nằm trên nhiều đường gọi chưa chắc là nơi cần sửa code. Top list self cost giúp tìm nơi thực sự dùng phần tài nguyên đang xét.
+Conversely, a method with high inclusive cost from sitting on multiple call paths is not necessarily where code needs fixing. A self-cost top list helps locate where the resource in question is actually consumed.
 
-Kết hợp các góc nhìn nhằm kiểm tra cùng một giả thuyết. Không cần mở mọi visualization khi profile và bằng chứng bổ sung đã đủ để chọn bước tiếp theo.
+Combine views to test the same hypothesis. You do not need to open every visualization once the profile and supporting evidence clearly point to the next step.
 
-## 6. So sánh hai giai đoạn bắt đầu bằng một câu hỏi
+## 6. Comparing Two Periods Starts with a Question
 
-Những câu hỏi hữu ích:
+Helpful questions:
 
-- Bản phát hành v2 có làm tăng CPU trên mỗi request checkout không?
-- Thay đổi formatter có giảm lượng allocation trong cùng workload không?
-- Một đợt latency tăng có đi cùng đường code mới hay chỉ do traffic thay đổi?
-- Profile của canary khác nhóm baseline ở nhánh nào?
+- Did release `v2` increase CPU per checkout request?
+- Did the formatter change reduce allocations under the same workload?
+- Did a latency increase coincide with a new code path or only a traffic shift?
+- In which branch does the canary profile differ from the baseline group?
 
-Datadog hỗ trợ so sánh hai profiles hoặc hai tập profiles theo thời gian/tags; kết quả phù hợp hơn khi workload tương tự. [Nguồn: Compare Profiles](https://docs.datadoghq.com/profiler/compare_profiles/).
+Datadog supports comparing two profiles or two sets of profiles across time/tags; results are most meaningful when workloads are similar. [Source: Compare Profiles](https://docs.datadoghq.com/profiler/compare_profiles/).
 
-Trước khi mở comparison, điền bảng:
+Before opening a comparison, fill out this table:
 
-| Thuộc tính | A — baseline | B — target |
+| Attribute | A — baseline | B — target |
 | --- | --- | --- |
-| Service/env | Điền thực tế | Điền thực tế |
-| Version | Điền thực tế | Điền thực tế |
-| Khoảng thời gian | Điền thực tế | Điền thực tế |
-| Profile type/unit | Điền thực tế | Điền thực tế |
-| Số process/instances | Điền thực tế | Điền thực tế |
-| Traffic và request mix | Điền thực tế | Điền thực tế |
-| Runtime/SDK/engine | Điền thực tế | Điền thực tế |
-| Warm-up/background jobs | Điền thực tế | Điền thực tế |
+| Service/env | Fill actual | Fill actual |
+| Version | Fill actual | Fill actual |
+| Time window | Fill actual | Fill actual |
+| Profile type/unit | Fill actual | Fill actual |
+| Process/instance count | Fill actual | Fill actual |
+| Traffic and request mix | Fill actual | Fill actual |
+| Runtime/SDK/engine | Fill actual | Fill actual |
+| Warm-up/background jobs | Fill actual | Fill actual |
 
-Thời lượng bằng nhau chưa đủ nếu một giai đoạn xử lý gấp đôi request hoặc có nhiều jobs nền hơn. Hai version cũng có thể đang chạy trên instance sizes khác nhau.
+Equal durations are not enough if one window processed twice as many requests or ran more background jobs. Two versions might also run on different instance sizes.
 
-## 7. Hiểu chiều A–B và legend của comparison
+## 7. Understand A–B Direction and the Comparison Legend
 
-Trong phép so sánh, xác định rõ A là baseline và B là target. Datadog hiện dùng legend phân biệt:
+In a comparison, clearly establish A as baseline and B as target. Datadog currently uses this color legend:
 
-| Màu trong comparison | Ý nghĩa so với hai tập A–B |
+| Color in comparison | Meaning across sets A–B |
 | --- | --- |
-| Đỏ | Method dùng nhiều hơn trong B |
-| Xanh lá | Method dùng ít hơn trong B |
-| Tím | Method chỉ có trong A |
-| Xanh dương | Method chỉ có trong B |
+| Red | Method used more in B |
+| Green | Method used less in B |
+| Purple | Method only present in A |
+| Blue | Method only present in B |
 
-Mở comparison từ một single profile sẽ đặt profile đang xem làm B; baseline A có thể là một tập theo thời gian/tags hoặc profile cụ thể. Cần đọc tooltip và metric đang chọn để hiểu phần chênh lệch. [Nguồn: comparison view và màu](https://docs.datadoghq.com/profiler/compare_profiles/#accessing-the-comparison-view).
+Opening comparison from a single profile sets the viewed profile as B; baseline A can be a time/tag-filtered set or a specific profile. Read tooltips and the selected metric to understand differences. [Source: comparison view and colors](https://docs.datadoghq.com/profiler/compare_profiles/#accessing-the-comparison-view).
 
-Màu đỏ là tín hiệu tìm hiểu, không phải nhãn “code xấu”. Nếu B nhận nhiều công việc hơn, tăng tổng chi phí có thể là kết quả dự kiến.
+Red is a signal to investigate, not a “bad code” badge. If B handled more work, higher total cost may be expected.
 
-Tương tự, xanh dương chỉ cho biết frame xuất hiện ở B trong dữ liệu so sánh. Nó có thể là code mới, method đổi tên, thay đổi inlining/symbolization hoặc một nhánh hiếm chưa được lấy mẫu ở A.
+Similarly, blue simply indicates the frame appeared in B within the compared dataset. It may be new code, a renamed method, inlining/symbolization changes, or a rare branch that happened not to be sampled in A.
 
-Đảo A và B sẽ đảo ý nghĩa chiều thay đổi. Ghi tên baseline/target trong báo cáo để người đọc không phải suy từ một ảnh có màu.
+Swapping A and B reverses the direction of change. Label baseline and target explicitly in reports so readers do not have to guess from a colored screenshot.
 
-## 8. Phân biệt giá trị tuyệt đối với tỷ trọng
+## 8. Distinguish Absolute Values from Relative Shares
 
-Xét mô hình giả định:
+Consider a hypothetical model:
 
-| Đại lượng | A | B |
+| Metric | A | B |
 | --- | ---: | ---: |
-| Tổng CPU của tập so sánh | 100 s | 200 s |
-| CPU của method M | 30 s | 40 s |
-| Tỷ trọng M | 30% | 20% |
-| Requests của cùng tập workload | 10.000 | 20.000 |
+| Total CPU of compared set | 100 s | 200 s |
+| CPU of method M | 30 s | 40 s |
+| Share of M | 30% | 20% |
+| Requests in same workload set | 10,000 | 20,000 |
 
-Có thể viết ba nhận xét khác nhau:
+Three different observations can be written:
 
 ```text
-CPU tuyệt đối của M:
-40 - 30 = +10 s, tăng khoảng 33,3%
+Absolute CPU of M:
+40 - 30 = +10 s, up roughly 33.3%
 
-Tỷ trọng của M:
-20% - 30% = -10 điểm phần trăm
+Share of M:
+20% - 30% = -10 percentage points
 
-CPU của M trên mỗi request trong mô hình:
-A: 30 s / 10.000 = 3 ms/request
-B: 40 s / 20.000 = 2 ms/request
+CPU of M per request in the model:
+A: 30 s / 10,000 = 3 ms/request
+B: 40 s / 20,000 = 2 ms/request
 ```
 
-M chiếm tỷ trọng nhỏ hơn, dùng tổng CPU nhiều hơn, nhưng dùng ít CPU hơn trên mỗi request trong mô hình. Ba kết luận không mâu thuẫn.
+M occupies a smaller share, consumes more total CPU, yet uses less CPU per request in the model. All three statements are consistent.
 
-Ngược lại:
+Conversely:
 
-| Đại lượng | A | B |
+| Metric | A | B |
 | --- | ---: | ---: |
-| Tổng CPU | 100 s | 80 s |
-| CPU của M | 20 s | 24 s |
-| Tỷ trọng M | 20% | 30% |
+| Total CPU | 100 s | 80 s |
+| CPU of M | 20 s | 24 s |
+| Share of M | 20% | 30% |
 
-Ở đây tổng CPU giảm nhưng M tăng cả tuyệt đối lẫn tỷ trọng. Chỉ nhìn một hình đã chuẩn hóa tỷ lệ hoặc chỉ nhìn tổng service đều có thể bỏ sót một phần câu chuyện.
+Here total CPU decreased while M rose in both absolute value and share. Looking only at a normalized percentage chart or only at service totals can miss part of the story.
 
-Khi giao diện dùng normalization hoặc tỷ lệ, ghi rõ mẫu số và giữ thêm giá trị gốc cần thiết từ tooltip/table. Không giả định hai frame cùng rộng nghĩa là cùng số giây CPU khi tổng mỗi profile khác nhau.
+When the UI applies normalization or percentages, record the denominator and retain original figures from tooltips/tables as needed. Do not assume two equally wide frames mean equal CPU seconds when profile totals differ.
 
-## 9. Chuẩn hóa theo workload có điều kiện
+## 9. Conditional Normalization by Workload
 
-Những chỉ số có thể tính cho một tập đã kiểm soát:
+Metrics computable for a controlled set:
 
 ```text
-CPU trên mỗi request
-= tổng CPU của tập process đã chọn / request count tương ứng
+CPU per request
+= total CPU of selected process set / corresponding request count
 
-Allocated bytes trên mỗi request
-= tổng allocated bytes của tập tương ứng / request count
+Allocated bytes per request
+= total allocated bytes of matching set / request count
 
-CPU trên mỗi giây cửa sổ
-= tổng CPU / thời lượng quan sát
+CPU per second of window
+= total CPU / observation duration
 ```
 
-Các công thức chỉ hữu ích khi tử số và mẫu số cùng phạm vi, cùng thời gian và có mức coverage phù hợp.
+These formulas are useful only when numerator and denominator share the same scope, time range, and matching coverage.
 
-Ví dụ một profile chỉ thuộc một pod nhưng request count thuộc toàn cluster sẽ tạo ra con số sai. Profile tổng service bao gồm background jobs nhưng mẫu số chỉ đếm HTTP requests cũng cần được diễn giải thận trọng.
+For example, a profile from a single pod divided by cluster-wide request count yields an invalid number. A service-wide profile containing background jobs divided by HTTP requests alone must also be interpreted carefully.
 
-Các tình huống cần kiểm soát:
+Factors to control:
 
-| Yếu tố | Cách làm cho phép so sánh rõ hơn |
+| Factor | How to clarify the comparison |
 | --- | --- |
-| Request mix khác | So theo endpoint/loại công việc tương tự |
-| Traffic khác | Giữ số liệu gốc và chỉ số trên mỗi đơn vị công việc |
-| Autoscaling | Ghi process/instance coverage của hai tập |
-| Jobs nền | Tách scope hoặc ghi hoạt động nền tương ứng |
-| Warm-up/GC | Chọn giai đoạn ổn định và kiểm tra runtime activity |
-| SDK/engine thay đổi | Đánh giá ảnh hưởng cách thu trước khi quy cho code |
+| Different request mix | Compare by similar endpoint/work type |
+| Different traffic | Keep raw numbers and per-work-unit metrics |
+| Autoscaling | Record process/instance coverage of both sets |
+| Background jobs | Separate scope or note corresponding background activity |
+| Warm-up/GC | Choose steady windows and inspect runtime activity |
+| SDK/engine changes | Assess collection impact before attributing to code |
 
-Không dùng request count lấy từ số spans đã sample mà chưa xác nhận ý nghĩa. Mẫu số nên đến từ một nguồn đếm phù hợp hoặc workload lab đã biết.
+Do not use request counts derived from sampled spans without verifying what they represent. Denominators should come from an appropriate counter or a known lab workload.
 
-Một tỷ lệ CPU/request trong bài là phép chuẩn hóa tài nguyên, không phải latency của một request. Nhiều threads có thể dùng CPU song song; request cũng có thể chờ I/O ngoài CPU.
+A CPU/request ratio here is a resource normalization metric, not the latency of a single request. Multiple threads can burn CPU concurrently; requests can also wait on non-CPU I/O.
 
-## 10. Case study: formatter tăng chi phí sau phát hành
+## 10. Case Study: Formatter Cost Increases After Release
 
-Giả sử đội orders kiểm tra hai cửa sổ năm phút sau warm-up. Hai tập có cùng service, instance coverage và 10.000 requests với request mix tương tự. Công việc nền đã được kiểm soát cho mô hình.
+Suppose the orders team checks two five-minute post-warm-up windows. Both sets cover the same service, instance count, and 10,000 requests with similar request mix. Background jobs are controlled in the model.
 
-Dữ liệu CPU ước tính dùng để minh họa:
+Estimated CPU figures for illustration:
 
-| Phần công việc | A — v1 | B — v2 | Thay đổi |
+| Work category | A — v1 | B — v2 | Change |
 | --- | ---: | ---: | ---: |
 | Serialize/format self CPU | 30 s | 60 s | +30 s |
 | Cache-related self CPU | 48 s | 36 s | -12 s |
-| Phần self CPU còn lại | 42 s | 54 s | +12 s |
-| Tổng | 120 s | 150 s | +30 s |
+| Remaining self CPU | 42 s | 54 s | +12 s |
+| Total | 120 s | 150 s | +30 s |
 
-Tổng CPU/request của mô hình:
+Total CPU/request in the model:
 
 ```text
-A: 120 s / 10.000 = 12 ms CPU/request
-B: 150 s / 10.000 = 15 ms CPU/request
+A: 120 s / 10,000 = 12 ms CPU/request
+B: 150 s / 10,000 = 15 ms CPU/request
 
-Chênh lệch: +3 ms CPU/request, tăng 25%
+Difference: +3 ms CPU/request, a 25% increase
 ```
 
-Serialize/format tăng từ 25% lên 40% tổng CPU. Cache giảm cả giá trị tuyệt đối và tỷ trọng; phần tiết kiệm đó chưa bù phần tăng ở formatter và các công việc khác.
+Serialize/format rose from 25% to 40% of total CPU. Caching dropped in both absolute value and share; those savings did not offset the increase in the formatter and other work.
 
-Từ đây, đội có thể đặt giả thuyết:
+From this, the team can form a hypothesis:
 
-> v2 thay đổi cách format hoặc số lần format trong đường serialize, làm tăng CPU trên cùng workload.
+> `v2` changed formatting behavior or formatting frequency in the serialization path, increasing CPU on the same workload.
 
-Đây chưa phải bằng chứng nhân quả hoàn tất. Những bước tiếp theo có thể gồm:
+This is not yet complete causal proof. Next steps can include:
 
-- Focus đúng call path đi qua formatter.
-- Kiểm tra self cost và các lời gọi con.
-- Đối chiếu diff code và dữ liệu đầu vào.
-- Kiểm tra allocation profile của cùng tập.
-- Chạy phép thử thay đổi hẹp trên workload tương tự.
+- Focus on the exact call path passing through the formatter.
+- Inspect self cost and child calls.
+- Review code diffs and input data.
+- Inspect the allocation profile for the same set.
+- Run a narrow test change under a similar workload.
 
-Nếu p95 đồng thời tăng, ghi nhận đó là bằng chứng bổ sung. Không suy p95 từ tổng CPU/request hoặc lấy tỷ lệ tăng CPU làm tỷ lệ tăng latency.
+If p95 also increased simultaneously, record that as corroborating evidence. Do not infer p95 from total CPU/request or equate CPU percentage increase with latency percentage increase.
 
-## 11. Tìm code mới, code mất và đường gọi thay đổi
+## 11. Finding New Code, Disappearing Code, and Changed Call Paths
 
-Trong comparison, một frame chỉ có ở B có thể chỉ ra một đường thực thi mới:
+In a comparison, a frame present only in B may point to a new execution path:
 
 ```text
 A:
@@ -313,151 +313,151 @@ B:
 buildResponse -> newFormatter -> parsePattern -> allocateBuffer
 ```
 
-Điều cần kiểm tra là nhánh mới có thực sự làm thêm công việc hay chỉ đổi cách biểu diễn.
+What to verify is whether the new branch genuinely performs extra work or merely changed representation.
 
-Một số nguyên nhân hình dạng thay đổi:
+Possible reasons for shape changes:
 
-| Nguyên nhân | Dấu hiệu cần đối chiếu |
+| Cause | Evidence to cross-check |
 | --- | --- |
-| Refactor/đổi tên | Commit và symbol names |
-| Thêm nhánh nghiệp vụ | Request mix hoặc feature flag |
-| JIT/inlining/runtime khác | Runtime/engine và cấu hình thu |
-| Thiếu symbols/truncated stacks | Frames không đầy đủ hoặc khó nhận diện |
-| Sampling ít | Nhánh nhỏ xuất hiện/biến mất không ổn định |
-| Scope khác | Endpoint/process/time window không đồng nhất |
+| Refactoring/renaming | Commits and symbol names |
+| Added business branch | Request mix or feature flags |
+| Different JIT/inlining/runtime | Runtime/engine and collection settings |
+| Missing symbols/truncated stacks | Incomplete or unreadable frames |
+| Low sampling | Small branches appearing/disappearing unstably |
+| Different scope | Inconsistent endpoint/process/time windows |
 
-Không gọi một frame biến mất là “đã tối ưu về 0” nếu tập B quá nhỏ hoặc không chạy nhánh tương ứng.
+Do not declare a disappeared frame “optimized to zero” if set B was too small or never exercised that path.
 
-Cũng không xem frame rất sâu là mặc nhiên có lỗi đệ quy. Hãy đọc các tên frame và đường gọi cụ thể; độ sâu là thông tin cấu trúc, chưa phải độ lớn chi phí.
+Likewise, do not treat a very deep frame as automatically indicating a recursion bug. Read actual frame names and call paths; depth is structural information, not cost magnitude.
 
-## 12. Nối profile tổng hợp với trace và timeline
+## 12. Connect Aggregated Profiles with Traces and Timelines
 
-Flame graph của một tập service có thể chứa công việc của nhiều requests, threads và jobs. Khi cần giải thích một request chậm, hãy thu hẹp bằng trace–profile integration hoặc timeline nếu runtime hỗ trợ.
+A service-level flame graph can blend work from many requests, threads, and jobs. When you need to explain one slow request, narrow down using trace–profile integration or timeline if supported by the runtime.
 
-Datadog có các scope khác nhau khi mở profiling từ trace, như span cùng children, span riêng, khoảng thời gian span và full profile. Chúng không có cùng tập dữ liệu. [Nguồn: Investigate Slow Traces or Endpoints](https://docs.datadoghq.com/profiler/connect_traces_and_profiles/).
+Datadog exposes different scopes when opening profiling from a trace, such as span with children, span alone, span time range, and full profile. They do not represent the same dataset. [Source: Investigate Slow Traces or Endpoints](https://docs.datadoghq.com/profiler/connect_traces_and_profiles/).
 
-Một cách điều tra:
+An investigation flow:
 
-1. Dùng metrics xác định cửa sổ có vấn đề.
-2. Dùng comparison tìm call path tăng chi phí.
-3. Chọn một trace chậm phù hợp với endpoint/version.
-4. Kiểm tra profile scope đang áp dụng cho trace đó.
-5. Dùng timeline xem hoạt động chờ, CPU hoặc runtime theo thời gian.
-6. Quay lại profile tổng hợp để đánh giá mức phổ biến của giả thuyết.
+1. Use metrics to locate the problematic time window.
+2. Use comparison to find call paths with increased cost.
+3. Pick a slow trace matching the endpoint/version.
+4. Check which profile scope applies to that trace.
+5. Use timeline to inspect waiting, CPU, or runtime activity over time.
+6. Return to aggregated profiles to assess how widespread the hypothesis is.
 
-Một function chiếm CPU lớn trong full process profile có thể thuộc background job không nằm trong request đang mở. Ngược lại, một request hiếm nhưng rất chậm có thể không chiếm phần lớn CPU profile toàn service.
+A function taking substantial CPU in a full-process profile may belong to a background job outside the open request. Conversely, a rare yet very slow request may not dominate the service-wide CPU profile.
 
-Đừng dùng một trace duy nhất để đại diện cho toàn bộ tải; cũng đừng dùng profile tổng hợp để gán mọi hotspot cho một request cụ thể.
+Do not use a single trace to represent all traffic; nor should you use an aggregated profile to assign every hotspot to one specific request.
 
-## 13. Thao tác so sánh trong Datadog
+## 13. Performing Comparisons in Datadog
 
-Tên và vị trí điều khiển có thể thay đổi theo giao diện, nhưng các giá trị cần thiết lập vẫn là scope A, scope B và metric.
+Control names and positions can change across UI updates, yet the values to set remain scope A, scope B, and metric.
 
-Một quy trình thực hành:
+A practical workflow:
 
-1. Mở APM > Profiles, chọn service và environment.
-2. Chọn profile type phù hợp câu hỏi.
-3. Tìm cửa sổ baseline A và target B.
-4. Dùng Comparison hoặc Compare/Compare To để mở phép so sánh.
-5. Đối chiếu lại version, tags, thời gian và metric ở cả hai phía.
-6. Đọc legend rồi hover các frame thay đổi lớn.
-7. Ghi cả giá trị gốc, tỷ trọng và điều kiện workload cần thiết.
+1. Open APM > Profiles and select service and environment.
+2. Pick the profile type matching your question.
+3. Find baseline window A and target window B.
+4. Use Comparison or Compare/Compare To to open the comparison.
+5. Re-verify version, tags, timestamps, and metric on both sides.
+6. Read the legend and hover frames with large changes.
+7. Record raw values, shares, and necessary workload conditions.
 
-Datadog hỗ trợ vào comparison từ trang Comparison, từ single profile hoặc từ aggregated profile trong Explorer. [Nguồn: Compare Profiles](https://docs.datadoghq.com/profiler/compare_profiles/).
+Datadog supports entering comparison from the Comparison page, from a single profile, or from an aggregated profile in the Explorer. [Source: Compare Profiles](https://docs.datadoghq.com/profiler/compare_profiles/).
 
-Không cần một kết quả rực nhiều màu mới có giá trị. Nếu hai tập tương tự nhau, đó vẫn là bằng chứng hữu ích cho giả thuyết rằng thay đổi code không tạo khác biệt lớn ở metric đang xét trong workload đã thử.
+A comparison does not need bright contrasting colors to be valuable. If two sets look similar, that is still useful evidence supporting the hypothesis that a code change caused no major difference in that metric under the tested workload.
 
-Khi lưu kết quả, giữ link truy vấn/profile và bảng số liệu. Dữ liệu profiling có thời hạn lưu; một link không tự bảo đảm baseline sẽ luôn còn khả dụng. Nếu cần lưu bằng chứng dài hơn, dùng khả năng lưu/xuất được tổ chức cho phép. [Nguồn: Continuous Profiler](https://docs.datadoghq.com/profiler/).
+When saving findings, keep query/profile links and metric tables. Profiling data has a retention period; a link alone does not guarantee the baseline stays available indefinitely. If long-term evidence is needed, use export/retention options permitted by your organization. [Source: Continuous Profiler](https://docs.datadoghq.com/profiler/).
 
-## 14. Bài thực hành: đọc một profile rồi so hai cửa sổ
+## 14. Lab Exercise: Read One Profile, Then Compare Two Windows
 
-Chuẩn bị một service lab đã có Continuous Profiler và workload có thể lặp lại. Không cần thay toàn bộ ứng dụng; chọn một đường xử lý đủ rõ để nhận diện trong stack.
+Prepare a lab service with Continuous Profiler enabled and a repeatable workload. You do not need to alter the entire application; pick one processing path clear enough to recognize in stacks.
 
-### Bước 1 — Đặt câu hỏi và metric
+### Step 1 — State Question and Metric
 
-Ví dụ: “Biến thể B có giảm allocated bytes của phần serialize trên cùng số request không?” Ghi rõ allocations hay allocated bytes; không dùng hai tên như cùng một đại lượng.
+For example: “Does variant B reduce allocated bytes in serialization for the same number of requests?” Specify allocations vs. allocated bytes clearly; do not treat the two names as the same metric.
 
-### Bước 2 — Thu baseline
+### Step 2 — Collect Baseline
 
-Chạy workload sau warm-up, ghi version, số request, request mix, số instances và thời gian. Tìm profile có dữ liệu phù hợp.
+Run the workload after warm-up, recording version, request count, request mix, instance count, and time range. Locate a profile with matching data.
 
-Đọc một nhánh rộng và ghi total/self cost của ít nhất ba frame. Giải thích phần nào thuộc code cha và phần nào nằm ở callees.
+Inspect one wide branch and record total/self cost of at least three frames. Explain what belongs to parent code and what sits in callees.
 
-### Bước 3 — Thu target
+### Step 3 — Collect Target
 
-Đổi một yếu tố có chủ đích, chẳng hạn cách tái sử dụng formatter hoặc cấu hình trong lab. Chạy lại workload tương tự và ghi những yếu tố còn khác.
+Change one intentional factor, such as formatter reuse or configuration in the lab. Re-run a similar workload and note any factors that still differ.
 
-Nếu không thể làm workload giống nhau, ghi giới hạn đó và chuẩn bị mẫu số để phân tích; không giả vờ hai tập đã tương đương.
+If workloads cannot be made identical, document that limitation and prepare denominators for analysis; do not pretend the two sets are equivalent.
 
-### Bước 4 — Mở comparison và đọc đúng chiều
+### Step 4 — Open Comparison and Read the Right Direction
 
-Đặt A là baseline, B là target. Xác nhận metric và legend. Chọn ba vùng:
+Set A as baseline and B as target. Confirm metric and legend. Select three areas:
 
-- Một vùng tăng trong B.
-- Một vùng giảm trong B.
-- Một vùng chỉ xuất hiện ở một phía nếu có.
+- One area increasing in B.
+- One area decreasing in B.
+- One area appearing on only one side, if present.
 
-Nếu không có một loại vùng nào, ghi không quan sát được; không tạo kết luận để điền cho đủ bảng.
+If one category is absent, mark it as not observed; do not invent findings just to fill a table.
 
-### Bước 5 — Tính số liệu bổ sung
+### Step 5 — Compute Supporting Figures
 
-Dùng giá trị gốc và workload đã ghi để tính mức thay đổi phù hợp. Ghi rõ đây là giá trị ước tính từ profiling và mẫu số nào được dùng.
+Use raw values and recorded workloads to compute appropriate deltas. State clearly that these are estimates from profiling and note which denominator was used.
 
-Không cộng inclusive cost ở các mức cha con. Không trộn CPU seconds với milliseconds latency.
+Do not sum inclusive costs across parent-child levels. Do not mix CPU seconds with latency milliseconds.
 
-### Bước 6 — Viết kết luận và phép kiểm chứng tiếp
+### Step 6 — Write Conclusion and Next Verification
 
-Mẫu kết quả:
+Result template:
 
 ```text
-Câu hỏi:
+Question:
 Baseline A:
 Target B:
-Profile type và unit:
-Scope/filter:
-Workload và coverage:
+Profile type and unit:
+Scope/filters:
+Workload and coverage:
 
-Call path thay đổi:
-Giá trị A / B:
-Chênh lệch tuyệt đối:
-Chênh lệch tương đối:
-Tỷ trọng trong mỗi tập:
-Chỉ số trên mỗi đơn vị công việc nếu có:
+Changed call path:
+A / B values:
+Absolute delta:
+Relative delta:
+Share in each set:
+Per-work-unit metric if available:
 
-Bằng chứng từ trace/timeline/metrics:
-Giả thuyết:
-Giới hạn:
-Bước kiểm chứng tiếp theo:
+Evidence from traces/timeline/metrics:
+Hypothesis:
+Limitations:
+Next verification step:
 ```
 
-Một kết luận tốt có thể là “allocation của nhánh formatter giảm trong workload lab, chưa đủ bằng chứng kết luận latency production giảm”. Mức chắc chắn phải đi cùng phạm vi bằng chứng.
+A solid conclusion might be: “formatter branch allocations dropped under the lab workload; insufficient evidence yet to conclude production latency decreased.” Confidence must match the scope of evidence.
 
-## 15. Các lỗi đọc phổ biến và cách sửa
+## 15. Common Reading Mistakes and Corrections
 
-| Kết luận vội | Điều cần kiểm tra |
+| Hasty conclusion | What to verify |
 | --- | --- |
-| Frame nằm bên phải chạy sau | Flame graph không phải timeline |
-| Frame cha rộng nên chính method đó dùng CPU nhiều nhất | So total với self cost |
-| Tỷ trọng giảm nghĩa là CPU tuyệt đối giảm | So thêm tổng CPU và giá trị gốc |
-| Tổng CPU tăng nghĩa là hiệu suất mỗi request giảm | Kiểm tra request count và mix |
-| Frame chỉ ở B chắc chắn là bug mới | Đối chiếu code, symbols, sampling và scope |
-| Hai cửa sổ cùng năm phút là so sánh công bằng | Kiểm tra workload, instances và jobs nền |
-| CPU profile giải thích mọi latency | Kiểm tra dữ liệu chờ và trace/timeline |
-| Allocations cao chứng minh memory leak | Xem live heap/retention và bằng chứng khác |
-| Một sample nhỏ biến mất nghĩa là đã tối ưu | Kiểm tra coverage và độ ổn định |
-| Mọi log/trace cùng giờ đều thuộc hotspot | Xác nhận process, endpoint và context |
+| Frame on the right ran later | Flame graphs are not timelines |
+| Parent frame is wide so that method uses the most CPU itself | Compare total vs. self cost |
+| Percentage dropped means absolute CPU dropped | Also check total CPU and raw values |
+| Total CPU rose means per-request efficiency fell | Check request count and mix |
+| Frame only in B is definitely a new bug | Cross-check code, symbols, sampling, and scope |
+| Two five-minute windows make a fair comparison | Check workload, instances, and background jobs |
+| CPU profiles explain all latency | Check waiting data and traces/timeline |
+| High allocations prove a memory leak | Check live heap/retention and other evidence |
+| A small sample disappearing means it was optimized | Check coverage and stability |
+| Every log/trace in the same hour belongs to the hotspot | Confirm process, endpoint, and context |
 
-Một flame graph đẹp không thay thế được một câu hỏi tốt. Hãy luôn nói rõ metric, scope và điều kiện trước khi đánh giá độ lớn hoặc màu sắc.
+A good-looking flame graph does not substitute for a well-formed question. Always state metric, scope, and conditions before judging size or color.
 
-## 16. Tự đánh giá
+## 16. Self-Assessment
 
-Hãy giải thích bằng lời của bạn:
+Explain in your own words:
 
-1. Vì sao inclusive cost của một controller có thể lớn nhưng self cost nhỏ?
-2. Vì sao CPU của một method tăng trong khi tỷ trọng giảm?
-3. Khi nào dùng CPU/request và điều kiện nào khiến phép chia đó sai?
-4. Một frame chỉ xuất hiện ở B có thể phản ánh những thay đổi nào?
-5. Khi nào cần timeline hoặc trace thay cho profile tổng hợp?
-6. Một kết quả profiling cần thêm bằng chứng gì trước khi quy thành regression của bản phát hành?
+1. Why can a controller's inclusive cost be large while its self cost is small?
+2. Why can a method's CPU increase while its percentage share drops?
+3. When should you use CPU/request, and what conditions make that division invalid?
+4. What changes can cause a frame to appear only in B?
+5. When do you need a timeline or trace instead of an aggregated profile?
+6. What additional evidence does a profiling finding need before attributing a regression to a release?
 
-Bạn đã nắm được cách đọc và so sánh khi có thể nối hình dạng graph với số liệu, workload và giả thuyết có thể kiểm chứng. Khi đó, Continuous Profiler giúp xác định nơi cần điều tra và đo hiệu quả thay đổi code qua thời gian một cách có căn cứ.
+You have mastered reading and comparing profiles when you can connect graph shapes to numbers, workloads, and testable hypotheses. Continuous Profiler then helps pinpoint where to investigate and measure the effect of code changes over time on solid ground.

@@ -1,14 +1,14 @@
-# Cập nhật, thay thế và dọn hàng cũ trong MultiGauge theo chính sách rõ ràng
+# Updating, Replacing, and Cleaning Up Stale Rows in MultiGauge with an Explicit Policy
 
-Một số metric cần phản ánh một tập đối tượng thay đổi theo thời gian. Ví dụ, hệ thống có thể muốn công bố số đơn hàng theo trạng thái, số message theo từng queue hoặc số kết nối theo từng pool. Danh sách trạng thái, queue hay pool có thể thay đổi khi cấu hình được cập nhật hoặc khi một đối tượng không còn tồn tại.
+Some metrics need to reflect a set of objects that changes over time. For example, a system may want to publish order counts by status, message counts per queue, or connection counts per pool. The list of statuses, queues, or pools may change when configuration is updated or when an object no longer exists.
 
-Micrometer cung cấp MultiGauge để đăng ký nhiều Gauge có cùng tên nhưng khác tag. Mỗi hàng dữ liệu đầu vào tạo ra một Gauge riêng. Khi tập hàng thay đổi, ứng dụng cần quyết định rõ những hàng cũ sẽ được giữ lại, cập nhật hay xóa. Chính sách này ảnh hưởng trực tiếp đến tính đúng đắn của dashboard và cảnh báo.
+Micrometer provides MultiGauge to register multiple Gauges with the same name but different tags. Each input data row creates a separate Gauge. When the set of rows changes, the application must explicitly decide which old rows are kept, updated, or removed. This policy directly affects the correctness of dashboards and alerts.
 
-## 1. MultiGauge giải quyết bài toán nào?
+## 1. What problem does MultiGauge solve?
 
-Gauge thông thường phù hợp khi ứng dụng có một giá trị trạng thái cụ thể cần đọc. MultiGauge phù hợp khi số chiều hoặc số hàng cần theo dõi chỉ được biết tại runtime và có thể thay đổi.
+A regular Gauge is suitable when the application has a single specific state value to read. MultiGauge is suitable when the number of dimensions or rows to track is only known at runtime and can change.
 
-Ví dụ, một truy vấn cơ sở dữ liệu trả về số đơn hàng theo trạng thái:
+For example, a database query returns order counts by status:
 
 | status | orders |
 | --- | ---: |
@@ -16,21 +16,21 @@ Ví dụ, một truy vấn cơ sở dữ liệu trả về số đơn hàng theo
 | paid | 240 |
 | shipped | 72 |
 
-Ứng dụng có thể công bố cùng một metric orders.by.status với tag status khác nhau:
+The application can publish the same orders.by.status metric with different status tags:
 
 - orders.by.status{status=pending} = 18
 - orders.by.status{status=paid} = 240
 - orders.by.status{status=shipped} = 72
 
-Khi không còn đơn hàng ở trạng thái pending, truy vấn nguồn có thể không trả về hàng pending. Khi đó, ứng dụng cần quyết định liệu series pending cũ phải biến mất hay vẫn được giữ với giá trị cuối cùng.
+When there are no longer any orders in pending status, the source query might not return a pending row. At that point, the application must decide whether the old pending series should disappear or remain with its last value.
 
-MultiGauge giúp quản lý tập Gauge này bằng một lần đăng ký theo danh sách Row. Mỗi Row cung cấp tag và giá trị hoặc đối tượng cùng hàm đọc giá trị.
+MultiGauge manages this set of Gauges with a single registration taking a list of Rows. Each Row provides tags and either a value or an object with a value-reading function.
 
-## 2. Tách meter identity khỏi từng Row
+## 2. Separating meter identity from each Row
 
-MultiGauge có một định danh meter cơ sở gồm tên, tag chung, description và các thuộc tính cấu hình. Mỗi Row bổ sung tag riêng để tạo định danh cho Gauge con.
+MultiGauge has a base meter identity consisting of name, common tags, description, and configuration attributes. Each Row adds its own tags to form the identity of a child Gauge.
 
-Ví dụ:
+Example:
 
 ~~~java
 MultiGauge orderCounts = MultiGauge.builder("orders.by.status")
@@ -39,24 +39,24 @@ MultiGauge orderCounts = MultiGauge.builder("orders.by.status")
         .register(registry);
 ~~~
 
-Trong ví dụ, tên orders.by.status và tag application=orders-api là phần chung. Các Row có thể bổ sung status=pending, status=paid hoặc status=shipped.
+In the example, the name orders.by.status and the tag application=orders-api are the shared parts. Rows can add status=pending, status=paid, or status=shipped.
 
-Định danh của mỗi Gauge con được tạo từ tên meter, tag chung và tag của Row. Vì vậy:
+The identity of each child Gauge is built from the meter name, common tags, and the Row's tags. Therefore:
 
-- Các Row phải dùng cùng một schema tag có ý nghĩa nhất quán.
-- Tổ hợp tag phải phân biệt được từng hàng cần theo dõi.
-- Không tạo hai Row có cùng định danh nhưng mang hai giá trị khác nhau.
-- Tên và tag chung nên ổn định trong suốt vòng đời meter.
+- Rows must use the same consistent tag schema.
+- Tag combinations must distinguish each tracked row.
+- Do not create two Rows with the same identity carrying two different values.
+- The name and common tags should remain stable over the meter's lifecycle.
 
-Nếu hai hàng cùng có status=paid, chúng sẽ trùng định danh. Nếu cần phân biệt theo khu vực, hãy thêm tag region có miền giá trị hữu hạn; không tạo một metric mới cho mỗi bản ghi.
+If two rows both have status=paid, their identities collide. If you need to distinguish by region, add a region tag with a finite value domain; do not create a new metric per record.
 
-MeterFilter có thể đổi tên meter hoặc loại bỏ/thay đổi tag trước khi registry đăng ký Gauge. Hai Row vốn khác nhau có thể trở thành cùng meter ID sau bước lọc. Hãy kiểm tra tập tag cuối cùng sau filter và tránh cấu hình filter làm mất chiều phân biệt giữa các hàng.
+A MeterFilter can rename a meter or remove/modify tags before the registry registers the Gauge. Two originally different Rows can become the same meter ID after filtering. Check the final tag set after filters and avoid filter configurations that strip away distinguishing dimensions between rows.
 
-Hãy giữ tham chiếu đến chính đối tượng MultiGauge trong field của bean hoặc component sống đủ lâu. MultiGauge quản lý các Gauge con của nó; nếu đối tượng MultiGauge bị garbage collector thu hồi, các hàng đã đăng ký không được bảo đảm tiếp tục công bố, kể cả khi đối tượng nguồn của từng Row vẫn còn tồn tại.
+Keep a reference to the MultiGauge object itself in a field of a sufficiently long-lived bean or component. MultiGauge manages its child Gauges; if the MultiGauge object is garbage-collected, registered rows are not guaranteed to keep publishing, even if each Row's source object still exists.
 
-## 3. Đăng ký tập Row đầu tiên
+## 3. Registering the initial set of Rows
 
-Ví dụ sau tạo các hàng từ dữ liệu đã tổng hợp:
+The following example builds rows from aggregated data:
 
 ~~~java
 import java.util.List;
@@ -89,19 +89,19 @@ public class OrderStatusMetrics {
 }
 ~~~
 
-Ví dụ dùng record OrderStatusCount với hai trường status và count. Phương thức publish chuyển mỗi kết quả tổng hợp thành một Row, sau đó đăng ký toàn bộ tập hàng.
+The example uses an OrderStatusCount record with two fields status and count. The publish method converts each aggregated result into a Row, then registers the entire set of rows.
 
-Đối số boolean thứ hai trong register điều khiển việc thay thế các Row đã tồn tại với cùng định danh tag. Khi đặt true, MultiGauge cập nhật Gauge hiện có để theo dõi giá trị hoặc hàm đọc từ Row mới. Khi đặt false, Gauge đã đăng ký với cùng tag được giữ nguyên, không nhận giá trị mới.
+The second boolean argument in register controls replacing existing Rows that have the same tag identity. When set to true, MultiGauge updates the existing Gauge to track the value or reading function from the new Row. When set to false, an already registered Gauge with the same tags is kept unchanged and does not receive the new value.
 
-Một điểm cần nhớ: ở cả hai chế độ, những Row đã đăng ký trước đó nhưng không có trong danh sách mới đều bị loại khỏi MultiGauge. Mỗi lần register là một lần đối soát tập Row hiện tại, không phải một thao tác thêm delta. Vì vậy, lựa chọn overwrite không quyết định có dọn hàng vắng mặt hay không; nó chỉ quyết định cách xử lý các hàng trùng định danh.
+One important point to remember: in both modes, Rows registered previously that are absent from the new list are removed from MultiGauge. Each register call is a reconciliation of the current Row set, not a delta append operation. Therefore, the overwrite option does not decide whether absent rows are cleaned up; it only decides how rows with duplicate identities are handled.
 
-## 4. Hiểu rõ overwrite=true
+## 4. Understanding overwrite=true
 
-Với overwrite=true, các Row có cùng định danh với hàng đã đăng ký được cập nhật theo giá trị hoặc hàm đọc mới. Các hàng đã đăng ký trước đó nhưng không còn trong danh sách mới cũng được dọn khỏi MultiGauge. Đây là lựa chọn phù hợp khi mỗi lần refresh tạo ra snapshot đầy đủ và giá trị cần phản ánh snapshot mới nhất.
+With overwrite=true, Rows with the same identity as an already registered row are updated with the new value or reading function. Rows registered previously that are no longer in the new list are also cleaned up from MultiGauge. This is the right choice when each refresh produces a full snapshot and values need to reflect the latest snapshot.
 
-Ví dụ:
+Example:
 
-Lần đầu đăng ký:
+First registration:
 
 ~~~java
 List<MultiGauge.Row<?>> firstRows = List.of(
@@ -112,7 +112,7 @@ List<MultiGauge.Row<?>> firstRows = List.of(
 orderCounts.register(firstRows, true);
 ~~~
 
-Lần tiếp theo, không còn đơn pending:
+Next run, no pending orders remain:
 
 ~~~java
 List<MultiGauge.Row<?>> currentRows = List.of(
@@ -122,21 +122,21 @@ List<MultiGauge.Row<?>> currentRows = List.of(
 orderCounts.register(currentRows, true);
 ~~~
 
-Sau lần đăng ký thứ hai, hàng pending cũ được dọn khỏi MultiGauge. Các hàng paid và shipped tiếp tục được công bố với giá trị từ snapshot mới.
+After the second registration, the old pending row is cleaned up from MultiGauge. The paid and shipped rows continue to be published with values from the new snapshot.
 
-Trường hợp tập mới rỗng cũng có ý nghĩa rõ ràng:
+The case of a new empty set also has a clear meaning:
 
 ~~~java
 orderCounts.register(List.of(), true);
 ~~~
 
-Nếu danh sách rỗng là snapshot đầy đủ và hợp lệ, mọi hàng đã đăng ký trước đó sẽ bị loại bỏ. Việc dọn các hàng vắng mặt cũng xảy ra khi overwrite=false; do đó, không gọi register với danh sách rỗng chỉ vì truy vấn nguồn thất bại.
+If an empty list is a complete and valid snapshot, all previously registered rows are removed. Cleanup of absent rows also happens with overwrite=false; therefore, never call register with an empty list simply because the source query failed.
 
-## 5. Hiểu rõ overwrite=false
+## 5. Understanding overwrite=false
 
-Với overwrite=false, MultiGauge giữ nguyên Gauge đã đăng ký nếu Row mới có cùng định danh tag. Giá trị hoặc hàm đọc mới của Row đó không thay thế định nghĩa đang có. Tuy nhiên, những Row cũ không xuất hiện trong danh sách mới vẫn bị dọn. Vì vậy, overwrite=false không biến register thành thao tác cập nhật một phần.
+With overwrite=false, MultiGauge keeps the already registered Gauge if a new Row has the same tag identity. The new value or reading function of that Row does not replace the existing definition. However, old Rows that do not appear in the new list are still cleaned up. Thus, overwrite=false does not turn register into a partial update operation.
 
-Ví dụ, một tiến trình nhận được Row mới cho trạng thái paid:
+For example, a process receives a new Row for the paid status:
 
 ~~~java
 List<MultiGauge.Row<?>> changedRows = List.of(
@@ -145,29 +145,29 @@ List<MultiGauge.Row<?>> changedRows = List.of(
 orderCounts.register(changedRows, false);
 ~~~
 
-Nếu status=paid đã được đăng ký trước đó, giá trị mới 252 không thay thế giá trị cũ khi overwrite=false. Các hàng khác không có trong danh sách changedRows vẫn bị loại khỏi MultiGauge. Vì vậy, không truyền trực tiếp một delta vào register nếu muốn duy trì toàn bộ tập hiện tại.
+If status=paid was registered previously, the new value 252 does not replace the old value when overwrite=false. Other rows absent from changedRows are still removed from MultiGauge. Therefore, do not pass a delta directly into register if you intend to maintain the full current set.
 
-Chế độ này hữu ích khi muốn đăng ký một hàng lần đầu và không muốn định nghĩa của một hàng cùng tag bị thay thế bởi lần đăng ký sau. Với dữ liệu snapshot thông thường, overwrite=true thường phù hợp hơn vì nó cập nhật các giá trị hiện tại.
+This mode is useful when you want to register a row once and do not want an existing row's definition with the same tags to be replaced by a later registration. For typical snapshot data, overwrite=true is usually more appropriate because it updates current values.
 
-Nếu nguồn phát dữ liệu dạng delta, hãy duy trì trạng thái đầy đủ ở một cấu trúc riêng: áp dụng từng thay đổi vào cấu trúc đó, sau đó gửi toàn bộ tập hiện tại vào register. Khi cần cập nhật giá trị các hàng hiện có, dùng overwrite=true. Nếu chưa thể tạo snapshot đầy đủ, không gọi register cho đến khi có đủ dữ liệu.
+If the source emits delta-style events, maintain the full state in a separate structure: apply each change to that structure, then pass the entire current set to register. When values of existing rows need updating, use overwrite=true. If a complete snapshot cannot yet be built, do not call register until sufficient data is available.
 
-## 6. Quyết định chính sách từ ý nghĩa dữ liệu
+## 6. Deciding the policy from data semantics
 
-| Loại đầu vào | Ý nghĩa khi một hàng vắng mặt | Chính sách phù hợp |
+| Input type | Meaning when a row is absent | Appropriate policy |
 | --- | --- | --- |
-| Truy vấn tổng hợp trả về toàn bộ trạng thái hiện tại | Hàng vắng mặt nghĩa là trạng thái đó hiện không có dữ liệu; giá trị hàng hiện có cần được cập nhật | overwrite=true |
-| Snapshot đầy đủ danh sách queue hoặc pool | Hàng vắng mặt nghĩa là queue hoặc pool đã bị loại bỏ | Gửi toàn bộ snapshot; thường dùng overwrite=true để thay giá trị các hàng còn lại |
-| Sự kiện chỉ thông báo các hàng vừa thay đổi | Dữ liệu chưa đại diện cho toàn bộ tập hiện tại | Gộp delta vào state đầy đủ rồi register toàn bộ state |
-| Phân trang chưa tải hết dữ liệu | Hàng vắng mặt có thể chỉ nằm ở trang chưa đọc | Chờ tải đủ các trang rồi mới register |
-| Truy vấn nguồn thất bại hoặc timeout | Không biết tập hiện tại là gì | Không gọi register; giữ snapshot đã công bố và ghi nhận lỗi |
-| Snapshot hợp lệ nhưng không có hàng | Không còn đối tượng nào thuộc tập cần công bố | Gọi register với danh sách rỗng; các hàng cũ sẽ bị dọn |
-| Muốn giữ định nghĩa của hàng cùng tag đã đăng ký trước đó | Row mới cùng ID không được thay giá trị hiện tại | Dùng overwrite=false, đồng thời vẫn cung cấp đầy đủ tập Row cần giữ |
+| Aggregated query returning all current statuses | An absent row means that status currently has no data; existing row values need updating | overwrite=true |
+| Full snapshot of queue or pool list | An absent row means the queue or pool was removed | Send the full snapshot; typically use overwrite=true to replace remaining row values |
+| Events notifying only newly changed rows | Data does not yet represent the full current set | Merge deltas into full state, then register the full state |
+| Pagination not yet finished loading all data | An absent row might simply be on an unread page | Wait until all pages are loaded before calling register |
+| Source query failed or timed out | Current set is unknown | Do not call register; keep published snapshot and record the error |
+| Valid snapshot with no rows | No objects remain in the set to publish | Call register with an empty list; old rows are cleaned up |
+| Wanting to keep previously registered definition for matching tags | A new Row with the same ID must not replace the current value | Use overwrite=false while still providing the full set of Rows to keep |
 
-Một quy tắc vận hành an toàn: mỗi lần gọi register phải nhận một danh sách đầy đủ các Row cần tiếp tục được công bố. Chỉ gọi khi ứng dụng biết chắc danh sách đầu vào là đầy đủ và việc đọc nguồn đã thành công.
+A safe operational rule: every call to register must receive the complete list of Rows that should continue to be published. Call it only when the application is certain the input list is complete and reading the source succeeded.
 
-## 7. Không biến lỗi truy vấn thành snapshot rỗng
+## 7. Do not turn query errors into an empty snapshot
 
-Một lỗi phổ biến là bắt exception khi đọc dữ liệu rồi thay bằng danh sách rỗng:
+A common mistake is catching an exception when reading data and substituting an empty list:
 
 ~~~java
 List<OrderStatusCount> counts;
@@ -180,15 +180,15 @@ try {
 publish(counts);
 ~~~
 
-Nếu publish dùng overwrite=true, lỗi cơ sở dữ liệu sẽ khiến tất cả hàng hiện tại bị xóa khỏi MultiGauge. Dashboard có thể trông như không có đơn hàng, trong khi thực tế ứng dụng chỉ không đọc được dữ liệu.
+If publish uses overwrite=true, a database error will cause all current rows to be deleted from MultiGauge. Dashboards may appear as if there are zero orders, when in reality the application simply failed to read the data.
 
-Hãy phân biệt ba trạng thái:
+Distinguish three states:
 
-1. **Snapshot thành công và có dữ liệu:** công bố các hàng mới với overwrite=true.
-2. **Snapshot thành công nhưng rỗng:** công bố danh sách rỗng với overwrite=true nếu rỗng là trạng thái hợp lệ.
-3. **Không lấy được snapshot:** giữ dữ liệu đã công bố trước đó hoặc đánh dấu lỗi thu thập bằng metric riêng; không giả vờ rằng tập hiện tại rỗng.
+1. **Snapshot succeeded with data:** publish the new rows with overwrite=true.
+2. **Snapshot succeeded and is empty:** publish an empty list with overwrite=true if empty is a valid state.
+3. **Failed to obtain snapshot:** keep the previously published data or mark the collection failure with a separate metric; do not pretend the current set is empty.
 
-Ví dụ:
+Example:
 
 ~~~java
 public void refresh() {
@@ -210,13 +210,13 @@ public void refresh() {
 }
 ~~~
 
-Trong ví dụ, khi truy vấn thất bại, các hàng đã công bố được giữ nguyên và counter refreshFailures ghi nhận lỗi. Cần có thêm cơ chế quan sát độ mới của dữ liệu, ví dụ thời điểm refresh thành công gần nhất, để dashboard không nhầm giá trị cũ với giá trị hiện tại.
+In the example, when the query fails, the already published rows are kept untouched and the refreshFailures counter records the error. There should also be a mechanism to observe data freshness, such as the timestamp of the last successful refresh, so dashboards do not mistake stale values for current ones.
 
-## 8. Thay thế Row khi giá trị thay đổi
+## 8. Replacing a Row when its value changes
 
-Một Row được nhận diện bằng meter ID được tạo từ tên và tập tag. Khi cùng định danh được đăng ký lại, MultiGauge có thể thay thế định nghĩa Gauge hiện có bằng Row mới nếu overwrite=true. Với overwrite=false, định nghĩa đã đăng ký được giữ nguyên. Vì vậy, cần chọn cờ theo ý định cập nhật và không dùng tag-value để nhúng số liệu.
+A Row is identified by the meter ID built from the name and tag set. When the same identity is registered again, MultiGauge can replace the existing Gauge definition with the new Row if overwrite=true. With overwrite=false, the registered definition is retained. Therefore, choose the flag according to the update intent and do not embed numeric values into tag values.
 
-Ví dụ, giá trị pending thay đổi từ 18 thành 25:
+For example, the pending value changes from 18 to 25:
 
 ~~~java
 MultiGauge.Row<?> pendingRow = MultiGauge.Row.of(
@@ -226,13 +226,13 @@ MultiGauge.Row<?> pendingRow = MultiGauge.Row.of(
 orderCounts.register(List.of(pendingRow), true);
 ~~~
 
-Với hàng có cùng tag status=pending, lần đăng ký mới thay giá trị đang theo dõi khi dùng overwrite=true. Nếu dùng overwrite=false, Gauge đã đăng ký vẫn giữ giá trị hoặc hàm đọc trước đó. Những hàng khác không được nhắc đến trong danh sách mới đều bị dọn ở cả hai chế độ. Vì vậy, danh sách truyền vào phải là toàn bộ tập hàng cần tiếp tục công bố.
+For the row with the same tag status=pending, the new registration replaces the tracked value when using overwrite=true. If overwrite=false is used, the already registered Gauge keeps its previous value or reading function. Other rows not mentioned in the new list are cleaned up in both modes. Therefore, the list passed in must be the entire set of rows that should continue to be published.
 
-Khi giá trị của một dimension thay đổi, ví dụ trạng thái cũ waiting được thay bằng queued, định danh tag cũng thay đổi. Hàng waiting cũ không tự trở thành queued; nó là một meter ID khác. Dùng overwrite=true với snapshot đầy đủ để loại hàng waiting nếu nó không còn tồn tại.
+When a dimension value changes, for example the old status waiting is replaced by queued, the tag identity also changes. The old waiting row does not automatically turn into queued; it is a different meter ID. Use overwrite=true with a complete snapshot to remove the waiting row if it no longer exists.
 
-## 9. Dùng Row với đối tượng và hàm đọc
+## 9. Using Row with an object and a reading function
 
-Ngoài Row chứa một giá trị Number, MultiGauge còn hỗ trợ Row gắn với đối tượng và hàm chuyển đối tượng thành double. Cách này hữu ích khi cần Gauge đọc một thuộc tính hiện tại từ state holder:
+Besides Rows holding a Number value, MultiGauge also supports Rows bound to an object and a function converting the object to a double. This is useful when a Gauge needs to read a current property from a state holder:
 
 ~~~java
 QueueState state = queueStates.get(queueName);
@@ -244,68 +244,68 @@ MultiGauge.Row<?> row = MultiGauge.Row.of(
 );
 ~~~
 
-Khi dùng đối tượng làm nguồn đọc, cần giữ tham chiếu mạnh đến state holder trong suốt thời gian Gauge cần hoạt động. Gauge của Micrometer thường dùng weak reference để không giữ đối tượng ứng dụng sống mãi chỉ vì registry đã đăng ký meter.
+When using an object as the reading source, keep a strong reference to the state holder for as long as the Gauge needs to operate. Micrometer Gauges typically use a weak reference so application objects are not kept alive forever solely because a meter is registered in the registry.
 
-Nếu Row dùng một giá trị Number đã chụp từ snapshot, giá trị đó đại diện cho lần refresh. Nếu Row dùng object và hàm đọc, Gauge quan sát trạng thái của object khi được scrape. Hai cách có ngữ nghĩa khác nhau; hãy chọn dựa trên nguồn dữ liệu và yêu cầu cập nhật.
+If a Row uses a Number value captured from a snapshot, that value represents the refresh run. If a Row uses an object and a reading function, the Gauge observes the object's state at scrape time. The two approaches have different semantics; choose based on the data source and update requirements.
 
-## 10. Dọn hàng khi dimension không còn tồn tại
+## 10. Cleaning up rows when a dimension no longer exists
 
-Hãy coi tập Row của MultiGauge như một tập hợp có vòng đời:
+Treat MultiGauge's Row set as a collection with a lifecycle:
 
-- Một dimension xuất hiện lần đầu: tạo Gauge mới.
-- Dimension vẫn tồn tại: cập nhật giá trị theo Row mới nếu overwrite=true; với overwrite=false, định nghĩa Gauge đã đăng ký được giữ nguyên.
-- Dimension biến mất khỏi danh sách register: xóa Gauge cũ, bất kể overwrite là true hay false.
-- Dimension đổi tên: định danh mới xuất hiện và định danh cũ phải được dọn.
-- Toàn bộ tập rỗng hợp lệ: xóa mọi hàng cũ bằng snapshot rỗng và overwrite=true.
+- A dimension appears for the first time: create a new Gauge.
+- Dimension still exists: update the value from the new Row if overwrite=true; with overwrite=false, the already registered Gauge definition is kept.
+- Dimension disappears from the register list: delete the old Gauge, regardless of whether overwrite is true or false.
+- Dimension is renamed: the new identity appears and the old identity must be cleaned up.
+- Entire valid set is empty: delete all old rows via an empty snapshot and overwrite=true.
 
-Không cần tạo metric riêng như orders.pending, orders.paid và orders.shipped nếu những trạng thái đó chỉ là các giá trị của cùng một dimension. Dùng một tên meter và tag status giúp truy vấn, dashboard và alert thống nhất hơn.
+There is no need to create separate metrics like orders.pending, orders.paid, and orders.shipped if those statuses are merely values of the same dimension. Using a single meter name and a status tag makes queries, dashboards, and alerts more uniform.
 
-## 11. Cardinality và chính sách tag
+## 11. Cardinality and tag policy
 
-MultiGauge thuận tiện để biểu diễn tập hàng động, nhưng không có nghĩa số hàng có thể tăng vô hạn. Mỗi tổ hợp tag là một Gauge riêng và có thể tạo một time series riêng ở backend.
+MultiGauge makes it convenient to represent a dynamic set of rows, but that does not mean the row count can grow without bound. Each tag combination is a separate Gauge and can create a separate time series in the backend.
 
-Các dimension thường có thể kiểm soát:
+Dimensions that are usually controllable:
 
 - status: pending, paid, shipped, cancelled.
-- queue: tên queue được khai báo trong cấu hình.
-- pool: tên connection pool của các dịch vụ đã biết.
-- region: mã vùng triển khai hữu hạn.
+- queue: queue names declared in configuration.
+- pool: connection pool names of known services.
+- region: finite deployment region codes.
 - result_type: success, failure, timeout.
 
-Các dimension rủi ro:
+Risky dimensions:
 
-- user_id, customer_id, order_id hoặc request_id.
-- Tên file, URL động, SQL text hoặc exception message.
-- Tên tenant không giới hạn nếu hệ thống có thể tạo tenant liên tục.
-- Giá trị lấy trực tiếp từ input người dùng.
+- user_id, customer_id, order_id, or request_id.
+- Filenames, dynamic URLs, SQL text, or exception messages.
+- Unbounded tenant names if the system allows continuous tenant creation.
+- Values taken directly from user input.
 
-Nếu một hàng tương ứng với từng người dùng hoặc từng đơn hàng, metrics thường không phải nơi phù hợp để lưu từng đối tượng. Dùng log, trace hoặc hệ thống truy vấn nghiệp vụ cho dữ liệu chi tiết. MultiGauge nên đại diện cho các nhóm có ý nghĩa vận hành và tập giá trị được giới hạn.
+If a row corresponds to an individual user or individual order, metrics are usually not the right place to store per-object entries. Use logs, traces, or business query systems for detailed data. MultiGauge should represent operationally meaningful groups with bounded value sets.
 
-## 12. Đồng bộ định kỳ và tránh các lần refresh chồng lấn
+## 12. Periodic synchronization and avoiding overlapping refreshes
 
-Một ứng dụng có thể refresh MultiGauge theo lịch, chẳng hạn mỗi 30 giây đọc số lượng theo trạng thái từ cơ sở dữ liệu. Nếu hai lần refresh chạy đồng thời, snapshot cũ có thể ghi đè snapshot mới hoặc dọn hàng vừa được thêm.
+An application may refresh MultiGauge on a schedule, such as reading counts by status from the database every 30 seconds. If two refreshes run concurrently, an older snapshot can overwrite a newer snapshot or remove rows that were just added.
 
-Ví dụ tình huống:
+Example scenario:
 
-1. Refresh A bắt đầu trước và truy vấn chậm.
-2. Refresh B bắt đầu sau, lấy snapshot mới hơn và đăng ký trước.
-3. Refresh A hoàn tất sau đó và đăng ký snapshot cũ với overwrite=true.
-4. Dữ liệu mới bị thay bằng dữ liệu cũ.
+1. Refresh A starts first and runs a slow query.
+2. Refresh B starts later, gets a newer snapshot, and registers first.
+3. Refresh A finishes afterward and registers the older snapshot with overwrite=true.
+4. New data is replaced by stale data.
 
-Để tránh vấn đề này:
+To avoid this issue:
 
-- Chỉ cho phép một refresh chạy tại một thời điểm bằng scheduler không chồng lấn hoặc lock phù hợp.
-- Có thể gắn sequence/version cho snapshot và bỏ qua kết quả cũ nếu refresh mới hơn đã được áp dụng.
-- Chỉ gọi register sau khi đã đọc và chuẩn hóa xong toàn bộ snapshot.
-- Không giữ lock trong lúc thực hiện truy vấn I/O; chỉ đồng bộ phần áp dụng snapshot nếu cần.
-- Đặt timeout cho nguồn dữ liệu và theo dõi lỗi refresh.
-- Giữ MultiGauge trong một field có vòng đời phù hợp; không tạo biến cục bộ rồi để nó mất tham chiếu sau lần đăng ký.
+- Allow only one refresh to run at a time using a non-overlapping scheduler or an appropriate lock.
+- Optionally attach a sequence/version to snapshots and discard older results if a newer refresh has already been applied.
+- Call register only after the entire snapshot has been read and normalized.
+- Do not hold a lock while performing I/O queries; synchronize only the snapshot application part if needed.
+- Set timeouts on the data source and monitor refresh errors.
+- Keep MultiGauge in a field with an appropriate lifecycle; do not create a local variable and let it lose its reference after registration.
 
-Nếu dùng nhiều thread để tạo rows, hãy hoàn thành việc xây dựng danh sách trước khi gọi register. Không sửa collection rows trong lúc MultiGauge đang đăng ký.
+If multiple threads are used to construct rows, finish building the list before calling register. Do not mutate the rows collection while MultiGauge is registering.
 
-## 13. Kiểm thử cập nhật và dọn hàng
+## 13. Testing row updates and cleanup
 
-Có thể dùng SimpleMeterRegistry để kiểm tra chính sách overwrite:
+You can use SimpleMeterRegistry to verify the overwrite policy:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -352,50 +352,50 @@ class MultiGaugeTest {
 }
 ~~~
 
-Nên có thêm các kiểm thử cho những trường hợp:
+Additional tests should cover these cases:
 
-1. overwrite=false giữ nguyên giá trị của hàng cùng tag đã đăng ký trước đó.
-2. overwrite=true thay giá trị của hàng cùng tag bằng Row mới.
-3. Hàng vắng mặt bị dọn ở cả hai chế độ overwrite.
-4. Snapshot rỗng hợp lệ dọn toàn bộ hàng đã đăng ký.
-5. Lỗi truy vấn không gọi register với danh sách rỗng.
-6. Một tổ hợp tag không xuất hiện hai lần trong cùng snapshot.
-7. Delta được gộp vào state đầy đủ trước khi gọi register.
-8. Hai lần refresh không thể áp dụng ngược thứ tự thời gian.
+1. overwrite=false preserves the value of a previously registered row with the same tags.
+2. overwrite=true replaces the value of a row with the same tags using the new Row.
+3. Absent rows are cleaned up under both overwrite modes.
+4. A valid empty snapshot cleans up all registered rows.
+5. A query failure does not call register with an empty list.
+6. No tag combination appears twice in the same snapshot.
+7. Deltas are merged into the full state before calling register.
+8. Two refreshes cannot be applied out of chronological order.
 
-## 14. Những lỗi thường gặp
+## 14. Common mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng overwrite=false và nghĩ rằng hàng vắng mặt sẽ được giữ | Hàng không có trong danh sách mới vẫn bị dọn; hàng cùng tag thì giữ giá trị cũ. | Gửi toàn bộ tập Row cần giữ; dùng overwrite=true khi cần thay giá trị hiện tại. |
-| Truyền delta trực tiếp vào register | Các hàng không có trong delta bị dọn khỏi MultiGauge. | Gộp delta vào state đầy đủ rồi register toàn bộ state. |
-| Dùng overwrite=true cho dữ liệu phân trang chưa hoàn tất | Hàng ở trang chưa tải bị dọn. | Chờ tải đủ các trang rồi mới register. |
-| Chuyển lỗi truy vấn thành danh sách rỗng | Toàn bộ series hiện tại có thể bị xóa. | Giữ dữ liệu cũ và ghi nhận lỗi refresh. |
-| Dùng tag là ID từng bản ghi | Cardinality tăng rất nhanh. | Nhóm theo dimension hữu hạn có ý nghĩa vận hành. |
-| Tạo MultiGauge mới mỗi lần refresh | Khó quản lý vòng đời và dễ để lại meter ngoài ý muốn. | Tạo một MultiGauge lâu dài và đăng ký lại các Row. |
-| Hai Row có cùng tag | Hai hàng cạnh tranh cùng một meter identity. | Đảm bảo mỗi tổ hợp tag chỉ xuất hiện một lần. |
-| Refresh chồng lấn | Snapshot cũ có thể ghi đè hoặc xóa snapshot mới. | Tuần tự hóa hoặc kiểm soát phiên bản snapshot. |
-| Nhầm số Row với số sự kiện tích lũy | Chọn sai loại meter và sai cách diễn giải. | Dùng MultiGauge cho trạng thái theo nhóm; dùng Counter cho sự kiện. |
+| Using overwrite=false thinking absent rows will be kept | Rows not in the new list are still cleaned up; rows with matching tags keep old values. | Send the entire set of Rows to keep; use overwrite=true when current values need replacing. |
+| Passing deltas directly to register | Rows not in the delta are cleaned up from MultiGauge. | Merge deltas into the full state and register the entire state. |
+| Using overwrite=true on incomplete paginated data | Rows on unloaded pages are cleaned up. | Wait until all pages are loaded before calling register. |
+| Turning a query error into an empty list | All current series may be deleted. | Keep old data and record the refresh failure. |
+| Using per-record IDs as tags | Cardinality grows very fast. | Group by bounded dimensions with operational meaning. |
+| Creating a new MultiGauge on every refresh | Difficult lifecycle management and unintended leftover meters. | Create one long-lived MultiGauge and re-register Rows. |
+| Two Rows with the same tags | Two rows compete for the same meter identity. | Ensure each tag combination appears only once. |
+| Overlapping refreshes | An old snapshot can overwrite or delete a newer snapshot. | Serialize refreshes or enforce snapshot versioning. |
+| Confusing Row count with cumulative event count | Wrong meter type and misinterpretation. | Use MultiGauge for grouped state; use Counter for events. |
 
-## 15. Checklist thiết kế chính sách MultiGauge
+## 15. MultiGauge policy design checklist
 
-- [ ] Đã xác định mỗi Row đại diện cho dimension nào.
-- [ ] Tên meter và tag chung ổn định.
-- [ ] Tổ hợp tag của mỗi Row là duy nhất.
-- [ ] Miền giá trị tag hữu hạn và không chứa định danh từng bản ghi.
-- [ ] Mỗi lần register cung cấp đầy đủ tập Row cần tiếp tục được công bố.
-- [ ] overwrite=true được dùng khi giá trị của hàng cùng tag cần thay bằng dữ liệu mới.
-- [ ] overwrite=false chỉ được dùng khi muốn giữ nguyên định nghĩa của hàng cùng tag đã đăng ký.
-- [ ] Delta được gộp vào state đầy đủ trước khi gọi register.
-- [ ] Đã hiểu hàng vắng mặt bị dọn bất kể overwrite là true hay false.
-- [ ] Snapshot rỗng được phân biệt với lỗi truy vấn.
-- [ ] Mỗi lần refresh áp dụng đúng thứ tự và không ghi đè dữ liệu mới bằng snapshot cũ.
-- [ ] Đã kiểm thử cả cập nhật, giữ hàng cũ và dọn hàng cũ.
-- [ ] Đã xác minh series thực tế trên registry và backend.
+- [ ] Defined which dimension each Row represents.
+- [ ] Meter name and common tags are stable.
+- [ ] Each Row's tag combination is unique.
+- [ ] Tag value domain is finite and contains no per-record identifiers.
+- [ ] Every register call provides the full set of Rows that should continue to be published.
+- [ ] overwrite=true is used when values of matching-tag rows need replacing with new data.
+- [ ] overwrite=false is used only when keeping the already registered definition of matching-tag rows.
+- [ ] Deltas are merged into the full state before calling register.
+- [ ] Understood that absent rows are cleaned up regardless of whether overwrite is true or false.
+- [ ] Empty snapshots are distinguished from query errors.
+- [ ] Refreshes are applied in order and never overwrite newer data with stale snapshots.
+- [ ] Tested updating, keeping old rows, and cleaning up stale rows.
+- [ ] Verified actual series on the registry and backend.
 
-MultiGauge hữu ích khi ứng dụng cần công bố một tập Gauge có dimension thay đổi. Mỗi lần register đối soát tập Row và dọn những hàng vắng mặt; overwrite chỉ quyết định có thay định nghĩa của hàng cùng tag hay giữ nguyên hàng đã đăng ký. Vì vậy, dữ liệu delta phải được gộp thành tập đầy đủ trước khi đăng ký. Phân biệt snapshot rỗng với lỗi thu thập và kiểm soát thứ tự refresh giúp tránh xóa nhầm hoặc giữ lại số liệu lỗi thời.
+MultiGauge is useful when an application needs to publish a set of Gauges with changing dimensions. Each register call reconciles the Row set and cleans up absent rows; overwrite only decides whether to replace the definition of matching-tag rows or keep the already registered ones. Therefore, delta data must be merged into a complete set before registration. Distinguishing empty snapshots from collection errors and controlling refresh ordering avoids accidental deletions or retaining stale metrics.
 
-## Tài liệu tham khảo
+## References
 
 - [Micrometer MultiGauge API 1.17.0](https://javadoc.io/static/io.micrometer/micrometer-core/1.17.0/io/micrometer/core/instrument/MultiGauge.html)
 - [Micrometer Gauges reference](https://docs.micrometer.io/micrometer/reference/concepts/gauges.html)

@@ -1,61 +1,61 @@
-# Thu thập kubelet metrics, trạng thái workload và events
+# Collecting Kubelet Metrics, Workload State, and Events
 
-Một pod đang chạy chưa chắc sẵn sàng phục vụ, một Deployment thiếu replica chưa chắc do CPU cao và một Kubernetes event không phải lịch sử đầy đủ của ứng dụng. Để điều tra Kubernetes bằng Datadog, cần ghép dữ liệu tài nguyên, trạng thái mong muốn/thực tế và các diễn biến của cluster trong cùng phạm vi thời gian.
+A running pod is not necessarily ready to serve, a Deployment short on replicas is not necessarily suffering from high CPU, and a Kubernetes event is not a complete application history. To troubleshoot Kubernetes with Datadog, you need to correlate resource data, desired/actual state, and cluster occurrences within the same time window.
 
-Bài này hướng dẫn hiểu ba đường thu đó, bật các khả năng liên quan trên một triển khai Datadog đã có, xác minh dữ liệu và thực hành với một workload thử. Ta dùng thay đổi readiness có kiểm soát để thấy vì sao container có thể tiếp tục chạy và có metrics trong khi workload không còn đủ replica sẵn sàng.
+This lesson explains those three collection paths, enables the relevant capabilities on an existing Datadog deployment, verifies data, and practices on a test workload. We use a controlled readiness change to show why a container can keep running and emitting metrics while the workload no longer has enough ready replicas.
 
-## 1. Ba nguồn dữ liệu trả lời ba câu hỏi
+## 1. Three Data Sources Answer Three Questions
 
-| Nguồn | Câu hỏi chính | Ví dụ bằng chứng |
+| Source | Primary Question | Example Evidence |
 | --- | --- | --- |
-| Kubelet/runtime metrics | Container/node đang dùng tài nguyên ra sao? | CPU, memory, filesystem hoặc network theo khả năng nguồn |
-| Workload state metrics | Kubernetes mong muốn gì và đang có trạng thái gì? | Desired/ready/available replicas, pod/container conditions |
-| Kubernetes events | Thành phần Kubernetes đã báo diễn biến gì? | Scheduling, image pull, probe failure, volume attach/mount |
+| Kubelet/runtime metrics | How are containers/nodes consuming resources? | CPU, memory, filesystem, or network per source capabilities |
+| Workload state metrics | What does Kubernetes desire and what is the current state? | Desired/ready/available replicas, pod/container conditions |
+| Kubernetes events | What occurrences did Kubernetes components report? | Scheduling, image pull, probe failure, volume attach/mount |
 
-Một mô hình phổ biến:
+A common model:
 
 ```mermaid
 flowchart LR
-    K[Kubelet trên từng node] --> N[Node Agent]
+    K[Kubelet on each node] --> N[Node Agent]
     A[Kubernetes API: object state] --> S[Kubernetes State Metrics Core]
     A --> E[Event collector]
-    S --> C[Cluster Agent hoặc vị trí check được cấu hình]
+    S --> C[Cluster Agent or configured check location]
     E --> C
     N --> D[Datadog]
     C --> D
 ```
 
-Sơ đồ là mô hình để phân biệt trách nhiệm. Vị trí chạy từng check có thể được điều chỉnh theo phiên bản và kiến trúc triển khai; phải xác nhận trên cấu hình thực tế.
+The diagram is a model to separate responsibilities. Where each check runs can vary by version and deployment architecture; confirm against the actual configuration.
 
-Nếu chỉ có CPU/memory, bạn có thể bỏ sót workload Pending vì không có node để chạy. Nếu chỉ có state, bạn có thể biết thiếu replica nhưng không biết resource pressure trước đó. Nếu chỉ có events, bạn có thể bỏ sót một lỗi không tạo event hoặc đã qua thời gian lưu của nguồn.
+If you have only CPU/memory, you can miss a Pending workload with no node to run on. If you have only state, you know replicas are missing without seeing prior resource pressure. If you have only events, you can miss a failure that emitted no event or already aged out of source retention.
 
-## 2. Kubelet metrics không phải toàn bộ trạng thái cluster
+## 2. Kubelet Metrics Are Not Full Cluster State
 
-Kubelet quản lý pods trên một node và cung cấp các nguồn metrics liên quan. Agent cần tiếp cận đúng kubelet với quyền và cấu hình phù hợp distribution.
+The kubelet manages pods on a node and exposes related metric sources. The Agent needs access to the right kubelet endpoint with permissions and configuration matching the distribution.
 
-Trong Datadog, integration kubelet cung cấp các metric như `kubernetes.cpu.usage.total` theo nanocore và `kubernetes.memory.working_set` theo byte. Tên, đơn vị và availability phải được đọc theo phiên bản. [Tài liệu Datadog Kubelet integration](https://docs.datadoghq.com/integrations/kubelet/).
+In Datadog, the kubelet integration provides metrics such as `kubernetes.cpu.usage.total` in nanocores and `kubernetes.memory.working_set` in bytes. Exact names, units, and availability must be read per version. [Datadog Kubelet integration documentation](https://docs.datadoghq.com/integrations/kubelet/).
 
-Các điểm cần tách:
+Concepts to separate:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| Host CPU | Tài nguyên của máy, gồm nhiều workload và tác vụ hệ thống |
-| Container CPU | Tài nguyên của container theo metric được chọn |
-| CPU request | Khai báo tài nguyên phục vụ scheduling/semantics Kubernetes |
-| CPU limit | Giới hạn cấu hình, không phải mức sử dụng hiện tại |
-| Pod readiness | Điều kiện sẵn sàng, không suy ra trực tiếp từ CPU |
+| Host CPU | Machine resources, including multiple workloads and system tasks |
+| Container CPU | Container resources per the selected metric |
+| CPU request | Resource declaration for Kubernetes scheduling/semantics |
+| CPU limit | Configured ceiling, not current usage |
+| Pod readiness | Readiness condition, not directly inferred from CPU |
 
-Kubernetes có nhiều kubelet metrics endpoints với lifecycle khác nhau. Không mặc định metric tồn tại ở mọi Kubernetes version hoặc scrape mọi endpoint bằng một check generic bổ sung mà chưa biết Agent đã thu gì. [Tài liệu metrics của Kubernetes system components](https://kubernetes.io/docs/concepts/cluster-administration/system-metrics/).
+Kubernetes exposes multiple kubelet metrics endpoints with different lifecycles. Do not assume a metric exists in every Kubernetes version or scrape an endpoint with a generic extra check before checking what the Agent already collects. [Kubernetes system components metrics documentation](https://kubernetes.io/docs/concepts/cluster-administration/system-metrics/).
 
-Việc một endpoint trả HTTP thành công cũng chưa chứng minh toàn bộ loại metrics bạn cần có trong response. Xác minh check, tên series và tags thật trước khi viết dashboard phụ thuộc chúng.
+An HTTP endpoint returning success does not prove every metric category you need is inside the response. Verify the check, series names, and live tags before building dashboards around them.
 
-## 3. Workload state là dữ liệu của Kubernetes objects
+## 3. Workload State Is Kubernetes Object Data
 
-Desired replicas mô tả ý định; ready/available replicas mô tả trạng thái được Kubernetes báo. Đây là lớp khác với đo resource usage của một container đang chạy.
+Desired replicas describe intent; ready/available replicas describe state reported by Kubernetes. This is a different layer from measuring resource usage of a running container.
 
-Kubernetes State Metrics Core của Datadog cung cấp các metric về trạng thái và không yêu cầu triển khai riêng legacy kube-state-metrics chỉ để dùng check này. Nó cũng không tự thu Kubernetes events. [Tài liệu Kubernetes State Metrics Core](https://docs.datadoghq.com/integrations/kubernetes_state_core/).
+Datadog's Kubernetes State Metrics Core provides state metrics without requiring a separate legacy kube-state-metrics deployment just for this check. Nor does it collect Kubernetes events automatically. [Kubernetes State Metrics Core documentation](https://docs.datadoghq.com/integrations/kubernetes_state_core/).
 
-Ví dụ metric cần đối chiếu trong catalog của môi trường:
+Example metrics to verify in your environment's catalog:
 
 ```text
 kubernetes_state.deployment.replicas_desired
@@ -65,37 +65,37 @@ kubernetes_state.container.ready
 kubernetes_state.container.restarts
 ```
 
-Không cộng các metric trên với nhau. Một replica vừa ready vừa available không phải hai replica. Restart metric cũng cần đọc theo identity/container lifecycle, không cộng snapshot qua thời gian rồi gọi là số lần restart mới.
+Do not sum those metrics together. A replica that is both ready and available is not two replicas. Restart metrics must also be read per container identity/lifecycle, not summed across snapshots over time and called new restarts.
 
-Khi theo dõi một Deployment, giữ dimensions tương ứng cluster, namespace và deployment. State cấp workload không tự có host tag vì nó không thuộc riêng một node. Lọc mọi state metric bằng hostname có thể làm dữ liệu hợp lệ biến mất khỏi query.
+When tracking a Deployment, retain dimensions for cluster, namespace, and deployment. Workload-level state does not naturally carry a host tag because it does not belong to a single node. Filtering every state metric by hostname can make valid data disappear from queries.
 
-Một số phiên bản hỗ trợ phân phối phần thu pod state về node/kubelet để mở rộng quy mô. Điều đó không đổi yêu cầu phải hiểu metric nào đại diện cho object/population nào và tránh thu trùng các aggregate cấp cluster.
+Some versions support distributing pod state collection toward node/kubelet to scale out. That does not remove the need to understand which metric represents which object/population and avoid duplicating cluster-level aggregates.
 
-## 4. Kubernetes events là dữ liệu bổ sung cho điều tra
+## 4. Kubernetes Events Supplement Investigation
 
-Một event thường có object liên quan, reason, message, loại, thời gian và thông tin lặp lại tùy API/schema. Nó hữu ích để nối một trạng thái với hành động hoặc lỗi Kubernetes đã ghi nhận.
+An event typically includes an involved object, reason, message, type, timestamps, and repetition count depending on API/schema. It helps link a state with an action or error Kubernetes recorded.
 
-Ví dụ các hướng điều tra:
+Investigative directions:
 
-| Diễn biến | Câu hỏi tiếp theo |
+| Occurrence | Follow-Up Question |
 | --- | --- |
-| FailedScheduling | Tài nguyên, node selectors, taints hay constraints nào không thỏa? |
-| FailedMount | Volume/config/credential nào không được mount? |
-| BackOff | Container đang retry vì startup/crash/image hay điều kiện nào? |
-| Unhealthy | Probe nào thất bại và vì sao? |
-| NodeNotReady | Node condition và đường quản lý node thay đổi thế nào? |
+| FailedScheduling | Which resources, node selectors, taints, or constraints were unmet? |
+| FailedMount | Which volume/config/credential failed to mount? |
+| BackOff | Why is the container retrying (startup/crash/image/other)? |
+| Unhealthy | Which probe failed and why? |
+| NodeNotReady | How did node conditions and node management paths change? |
 
-Tên reason chỉ là đầu mối, không thay nội dung object/message và thời điểm. Kubernetes mô tả events có thời gian giữ giới hạn, tính chất best effort và không bảo đảm reason luôn có trigger/timing bất biến. [Tham chiếu Kubernetes Event](https://kubernetes.io/docs/reference/kubernetes-api/core/event-v1/).
+The reason name is only a clue; it does not replace object/message details and timestamps. Kubernetes notes that events have limited retention, best-effort delivery, and no immutable guarantees on triggers/timing. [Kubernetes Event reference](https://kubernetes.io/docs/reference/kubernetes-api/core/event-v1/).
 
-Không có event không chứng minh không có lỗi. Cũng không dùng tổng số hàng event làm số lần restart chính xác: một diễn biến lặp lại có thể được gộp, cập nhật count/series hoặc được Datadog xử lý theo chế độ collection.
+Missing events do not prove there were no failures. Nor should total event row count be used as exact restart count: repeated occurrences may be aggregated, updated in count/series, or processed per Datadog's collection mode.
 
-Events không phải application logs, audit logs của mọi API call hoặc trace request. Chọn đúng nguồn nếu câu hỏi cần một trong các loại dữ liệu đó.
+Events are not application logs, audit logs of every API call, or request traces. Pick the right source if your question calls for one of those data types.
 
-## 5. Chuẩn bị phạm vi và xác định nguồn quản lý
+## 5. Preparing Scope and Identifying Management Source
 
-Bài thực hành giả định đã có Datadog Agent và Cluster Agent trên cluster lab. Không cài thêm bộ thứ hai chỉ để bật một tính năng chưa có.
+This exercise assumes Datadog Agent and Cluster Agent are already present on the lab cluster. Do not install a second set just to enable an unconfigured feature.
 
-Kiểm tra:
+Check:
 
 ```bash
 kubectl config current-context
@@ -104,25 +104,25 @@ kubectl -n datadog get daemonset,deployment,pod -o wide
 helm list -A
 ```
 
-Ghi rõ:
+Record clearly:
 
 ```text
-Cluster/context và Datadog organization/site
-Namespace chạy Datadog
-Operator/DatadogAgent hay Helm release đang quản lý
-Agent và Cluster Agent versions
-Tập node cần theo dõi
-Namespace/workload lab
-Thời gian/timezone của bài thử
+Cluster/context and Datadog organization/site
+Namespace running Datadog
+Whether Operator/DatadogAgent or Helm release manages it
+Agent and Cluster Agent versions
+Set of nodes to monitor
+Lab namespace/workload
+Test time/timezone
 ```
 
-Nếu dùng Operator, thay cấu hình nguồn trong `DatadogAgent`. Nếu dùng Helm, sửa values của đúng release. Đừng vá DaemonSet do controller tạo rồi bỏ quên nguồn khai báo; thay đổi có thể bị reconcile hoặc upgrade ghi đè.
+If using the Operator, edit the source config in `DatadogAgent`. If using Helm, edit values of the exact release. Do not patch a controller-created DaemonSet and forget the declarative source; changes may be overwritten by reconciliation or upgrades.
 
-Pod Datadog Running chỉ là điều kiện đầu. Tiếp tục kiểm tra kubelet check, state check và event collection như ba phần riêng. Bạn có thể thu được một phần trong khi hai phần khác đang thiếu quyền hoặc bị tắt.
+Running Datadog Pods are only a starting condition. Inspect the kubelet check, state check, and event collection as three separate parts. You may be collecting one while the other two lack permissions or are disabled.
 
-## 6. Bật state metrics và event collection bằng Operator
+## 6. Enabling State Metrics and Event Collection with Operator
 
-Trong `DatadogAgent` đang được nhóm quản lý, giữ nguyên credentials, cluster name, site và các cấu hình hiện hữu. Bổ sung/đối chiếu đoạn features sau:
+In the `DatadogAgent` managed by your team, preserve existing credentials, cluster name, site, and current settings. Add/verify the features block:
 
 ```yaml
 spec:
@@ -133,24 +133,24 @@ spec:
       collectKubernetesEvents: true
 ```
 
-Đây là fragment để merge vào resource, không phải manifest đầy đủ để ghi đè một triển khai khác. Các feature và schema cần tương ứng Operator/CRD version đang cài.
+This is a fragment to merge into the resource, not a full manifest to overwrite another deployment. Features and schemas must match the installed Operator/CRD version.
 
-Áp dụng file nguồn sau khi đã hợp nhất cấu hình:
+Apply the source file after merging configuration:
 
 ```bash
 kubectl apply --dry-run=server -f datadog-agent.yaml
 kubectl apply -f datadog-agent.yaml
 ```
 
-Đọc `DatadogAgent` status và workloads sau reconcile. Event collection có thể đã bật theo defaults; việc khai báo rõ giúp mô tả ý định nhưng không thay kiểm tra runtime.
+Inspect `DatadogAgent` status and workloads after reconciliation. Event collection may already be enabled by defaults; explicit declaration states intent but does not replace runtime verification.
 
-Datadog hướng dẫn dùng Cluster Agent cho Kubernetes events, cùng field Operator và các giá trị Helm tương ứng. [Tài liệu Kubernetes configuration về event collection](https://docs.datadoghq.com/containers/kubernetes/configuration/#enable-kubernetes-event-collection).
+Datadog documents using the Cluster Agent for Kubernetes events, along with corresponding Operator fields and Helm values. [Kubernetes configuration docs on event collection](https://docs.datadoghq.com/containers/kubernetes/configuration/#enable-kubernetes-event-collection).
 
-Không bật logs chỉ để có Kubernetes events. Hai đường collection này có cấu hình và phạm vi khác nhau.
+Do not enable logs just to get Kubernetes events. Those two collection paths have separate configs and scopes.
 
-## 7. Bật state metrics và event collection bằng Helm
+## 7. Enabling State Metrics and Event Collection with Helm
 
-Trong values của đúng release, đối chiếu phần sau:
+In the exact release's values, verify this section:
 
 ```yaml
 datadog:
@@ -164,9 +164,9 @@ clusterAgent:
     create: true
 ```
 
-Giữ các overrides khác của triển khai và pin chart version đã chọn. Nếu RBAC do một hệ thống khác quản lý, bảo đảm quyền tương đương qua quy trình đó thay vì tạo role/binding cạnh tranh.
+Keep the deployment's other overrides and pin the chosen chart version. If RBAC is managed by another system, ensure equivalent permissions through that workflow rather than creating competing roles/bindings.
 
-Sau khi hợp nhất values, dùng lệnh upgrade theo release/namespace/version của môi trường. Ví dụ hình thức:
+After merging values, run an upgrade targeting the environment's release/namespace/version. Template command:
 
 ```bash
 helm upgrade <RELEASE_NAME> datadog/datadog \
@@ -175,104 +175,104 @@ helm upgrade <RELEASE_NAME> datadog/datadog \
   -f datadog-values.yaml
 ```
 
-Thay placeholders trước khi chạy. Không dùng một file chỉ có fragment trên để vô tình làm rơi những cấu hình cần thiết của release hiện hữu.
+Replace placeholders before running. Do not pass a file containing only the snippet above and inadvertently drop essential existing release settings.
 
-Khi chuyển từ legacy state collection, kiểm tra xem có custom `kubernetes_state` check hoặc deployment kube-state-metrics còn được dùng bởi công cụ khác không. Không xóa một thành phần dùng chung chỉ vì đường Datadog mới không cần nó; cũng không bật cả hai đường thu giống nhau rồi cộng kết quả.
+When migrating from legacy state collection, check whether a custom `kubernetes_state` check or kube-state-metrics deployment is still used by another tool. Do not delete a shared component simply because Datadog's new path no longer needs it; nor leave two identical collection paths enabled and sum their outputs.
 
-Các options và defaults thay theo chart version. Đọc `helm show values` của version đã pin và kiểm tra rendered/live configuration trước khi kết luận một toggle có hiệu lực.
+Options and defaults change by chart version. Read `helm show values` for the pinned version and check rendered/live config before concluding a toggle took effect.
 
-## 8. Kubelet cần reachability, authentication và authorization
+## 8. Kubelet Requires Reachability, Authentication, and Authorization
 
-Node Agent cần kết nối được nguồn kubelet của node tương ứng, với certificate/trust và credential được triển khai hỗ trợ. API server reachable không có nghĩa kubelet cũng reachable.
+The Node Agent must reach the corresponding node's kubelet source with certificates/trust and credentials supported by the deployment. A reachable API server does not guarantee the kubelet is reachable too.
 
-| Lớp | Dấu hiệu | Hướng xác minh |
+| Layer | Symptom | Verification Direction |
 | --- | --- | --- |
-| Địa chỉ/route | Timeout, unreachable | Node address được chọn, network policy/firewall |
-| TLS | Certificate/trust/name mismatch | Endpoint, CA và cấu hình theo distribution |
-| Authentication | 401 hoặc thông báo token/credential | Token/mount/cấu hình xác thực |
-| Authorization | 403 hoặc Forbidden | ServiceAccount, quyền với resource/subresource cần dùng |
-| Endpoint/schema | Thiếu nhóm metric hoặc parse issue | Kubernetes/Agent version và mode thu |
+| Address/route | Timeout, unreachable | Selected node address, network policy/firewall |
+| TLS | Certificate/trust/name mismatch | Endpoint, CA, and distribution-specific config |
+| Authentication | 401 or token/credential message | Token/mount/auth configuration |
+| Authorization | 403 or Forbidden | ServiceAccount, permissions on required resource/subresource |
+| Endpoint/schema | Missing metric group or parse issue | Kubernetes/Agent version and collection mode |
 
-Chỉ dùng quyền kubelet/API cần cho tính năng theo cấu hình hỗ trợ. Đừng mở anonymous access hoặc cổng read-only không xác thực như cách mặc định để sửa một lỗi quyền.
+Use only the kubelet/API permissions needed for the feature per supported config. Do not open anonymous access or an unauthenticated read-only port as a default workaround for a permission error.
 
-Nếu TLS verification không khớp trong một môi trường đặc thù, xử lý theo hướng dẫn distribution và trust model của tổ chức. Không sao chép một tùy chọn tắt verify từ ví dụ cluster khác mà chưa hiểu nguyên nhân.
+If TLS verification mismatches in a particular environment, handle it according to your distribution's guidance and the organization's trust model. Do not copy a verify-disable flag from another cluster example without understanding the root cause.
 
-Để xác minh, chọn Node Agent pod trên node có workload lab và chạy status:
+To verify, pick the Node Agent pod on the node running the lab workload and check status:
 
 ```bash
 kubectl -n datadog exec <NODE_AGENT_POD> -c agent -- agent status
 ```
 
-Tìm kubelet check và lỗi liên quan, không chỉ phần heartbeat Agent. Nếu cần diagnostics sâu hơn, dùng lệnh mà Agent version hỗ trợ và loại token/secret khỏi output chia sẻ.
+Look for the kubelet check and related errors, not just the Agent heartbeat. For deeper diagnostics, use commands supported by your Agent version and redact tokens/secrets from shared output.
 
-## 9. State check và event collector có thể hỏng độc lập
+## 9. State Check and Event Collector Can Fail Independently
 
-Kiểm tra Cluster Agent:
+Inspect the Cluster Agent:
 
 ```bash
 kubectl -n datadog exec <CLUSTER_AGENT_POD> -- datadog-cluster-agent status
 kubectl -n datadog logs <CLUSTER_AGENT_POD> --tail=100
 ```
 
-Nếu pod có nhiều container, chọn container đúng. Đọc check `kubernetes_state_core` ở vị trí được cấu hình và trạng thái event collection/leader election nếu có.
+If the pod has multiple containers, select the right container. Read the `kubernetes_state_core` check at its configured location and check event collection/leader election status if applicable.
 
-Event collection cần quyền đọc/watch events và cơ chế điều phối phù hợp để các replica không cùng thu lặp ngoài ý định. Cluster Agent có các options riêng cho event collection cùng leader election. [Tài liệu Cluster Agent Commands and Options](https://docs.datadoghq.com/containers/cluster_agent/commands/).
+Event collection needs read/watch permissions on events and coordination so multiple replicas do not unintentionally collect duplicates. The Cluster Agent provides dedicated options for event collection and leader election. [Cluster Agent Commands and Options](https://docs.datadoghq.com/containers/cluster_agent/commands/).
 
-Một lỗi cần tách rõ:
+Failures to separate:
 
 ```text
-Có deployment replica metrics nhưng events không tới
-→ kiểm tra event collection/filter/leader/RBAC riêng
+Deployment replica metrics arrive, yet events do not
+→ check event collection/filter/leader/RBAC separately
 
-Có events nhưng CPU của một node thiếu
-→ kiểm tra Node Agent/kubelet/coverage của node đó
+Events arrive, yet one node's CPU is missing
+→ check Node Agent/kubelet/coverage on that node
 
-Có CPU nhưng desired/ready replicas thiếu
-→ kiểm tra state collection/API scope/tags/query
+CPU arrives, yet desired/ready replicas are missing
+→ check state collection/API scope/tags/query
 ```
 
-Đừng chỉ restart toàn bộ Agents khi một đường thu thiếu. Xác định component chịu trách nhiệm và bằng chứng từ đường đó trước.
+Do not simply restart all Agents when one collection stream is missing. Identify the responsible component and evidence from that path first.
 
-## 10. Chọn identity và dimensions trước khi viết query
+## 10. Choosing Identity and Dimensions Before Writing Queries
 
-Ba nguồn chỉ ghép được khi nhận diện đúng cluster, namespace, workload, pod/container và thời gian.
+The three sources only correlate when cluster, namespace, workload, pod/container, and time are accurately identified.
 
-| Dimension | Vai trò |
+| Dimension | Role |
 | --- | --- |
-| Cluster | Tránh trộn workload cùng tên ở các cluster |
-| Namespace | Tránh trộn tên pod/deployment giữa môi trường |
-| Workload owner | Nhìn Deployment/StatefulSet/Job bền hơn một pod ngắn hạn |
-| Pod name/UID | Đối chiếu một instance và vòng đời cụ thể |
-| Container name/ID | Tách application container, sidecar và init container |
-| Node/host | Nối tài nguyên node với pod nằm trên node tại thời điểm đó |
+| Cluster | Avoid mixing identically named workloads across clusters |
+| Namespace | Avoid mixing pod/deployment names across environments |
+| Workload owner | Track Deployment/StatefulSet/Job more durably than an ephemeral pod |
+| Pod name/UID | Match a specific instance and lifecycle |
+| Container name/ID | Separate application container, sidecar, and init container |
+| Node/host | Link node resources to pods scheduled on that node at that time |
 
-Pod được tạo lại hoặc reschedule có thể đổi identity/node. Đừng dùng node hiện tại để giải thích mọi metric lịch sử của workload.
+Recreated or rescheduled pods can change identity/node. Do not use the current node to explain all historical workload metrics.
 
-Các tags không có mặt trên mọi metric. Query theo `pod_name` chỉ dùng được khi source và cardinality đang giữ dimension đó. Nếu không có tag, kiểm tra policy trước khi thay đổi mức cardinality toàn cluster; không coi một query trống là toàn bộ collection đã hỏng.
+Tags are not present on every metric. Querying by `pod_name` only works when the source and cardinality retain that dimension. If a tag is missing, check policy before raising cluster-wide cardinality; do not treat an empty query as total collection failure.
 
-Với state cấp Deployment, ưu tiên group theo cluster/namespace/deployment. Với kubelet container usage, cần biết đang xem mỗi container, tổng pod hay một nhóm khác. Không cộng cả series pod-level và container-level nếu chúng cùng bao phủ một lượng tài nguyên.
+For Deployment-level state, prefer grouping by cluster/namespace/deployment. For kubelet container usage, know whether you are viewing per-container, pod total, or another grouping. Do not add pod-level and container-level series together if they cover the same underlying resource usage.
 
-## 11. Đọc đơn vị và phép tổng hợp cho đúng
+## 11. Reading Units and Aggregations Correctly
 
-Một phép đổi đơn vị minh họa:
+An illustrative unit conversion:
 
 ```text
-250.000.000 nanocore
-= 0,25 core
-= 250 millicore
+250,000,000 nanocores
+= 0.25 cores
+= 250 millicores
 ```
 
-Nếu một request CPU là 500m, nó tương đương 0,5 core. So sánh phải đưa hai đại lượng về cùng unit và cùng scope. Không chia nanocore thẳng cho core rồi gọi kết quả là utilization.
+If a CPU request is 500m, that equals 0.5 cores. Comparisons must align both quantities to the same unit and scope. Do not divide nanocores directly by cores and call the result utilization.
 
-Tên có hậu tố `total` không đủ chứng minh metric backend là cumulative counter. Đọc metric type/metadata trước khi thêm rate/derivative. Với một metric đã biểu diễn mức sử dụng CPU theo thời gian, lấy rate lần nữa tạo một đại lượng khác câu hỏi ban đầu.
+A metric name ending in `total` is not enough to prove the backend metric is a cumulative counter. Read metric type/metadata before applying rate/derivative. Taking a rate again on a metric already representing CPU usage over time produces a different quantity from your original question.
 
-Memory cũng cần phân biệt working set, usage, RSS và limit. Working set là số đo/ước lượng theo nguồn, không phải bằng chứng chính xác rằng mọi byte đó không bao giờ reclaim được hoặc một giá trị đơn lẻ đủ dự đoán OOM. [Tài liệu Kubernetes resource metrics pipeline](https://kubernetes.io/docs/tasks/debug/debug-cluster/resource-metrics-pipeline/).
+Memory must also distinguish working set, usage, RSS, and limit. Working set is a source measurement/estimate, not proof that none of those bytes can be reclaimed or that one number suffices to predict OOM. [Kubernetes resource metrics pipeline](https://kubernetes.io/docs/tasks/debug/debug-cluster/resource-metrics-pipeline/).
 
-Một workload ít CPU vẫn có thể không Ready vì probe/config/dependency. Một pod dùng memory chưa chạm limit cũng chưa chứng minh không có node-level memory pressure. Xác định câu hỏi trước khi chọn tử/mẫu và aggregation.
+A low-CPU workload can still be Not Ready due to probes/config/dependencies. A pod whose memory has not hit its limit does not prove there is no node-level memory pressure. Clarify the question before selecting numerator/denominator and aggregation.
 
-## 12. Lab: workload có readiness điều khiển được
+## 12. Lab: Workload with Controllable Readiness
 
-Dùng namespace lab riêng, không chứa dữ liệu thật. Tạo manifest `telemetry-demo.yaml` sau, điều chỉnh image theo registry/version được môi trường cho phép:
+Use a dedicated lab namespace containing no production data. Create the manifest `telemetry-demo.yaml`, adjusting the image to a registry/version permitted in your environment:
 
 ```yaml
 apiVersion: v1
@@ -321,9 +321,9 @@ spec:
               memory: 32Mi
 ```
 
-Đây là workload giả có thời gian chạy hữu hạn, không phải application server hay cấu hình production. Hai replica tạo một trạng thái dễ kiểm tra; file `/tmp/ready` cho phép đổi kết quả readiness mà không chủ động kết thúc process.
+This is a finite-lived mock workload, not an application server or production configuration. Two replicas create an easy-to-inspect state; `/tmp/ready` allows toggling readiness without intentionally terminating the process.
 
-Áp vào đúng context lab:
+Apply in the right lab context:
 
 ```bash
 kubectl apply --dry-run=server -f telemetry-demo.yaml
@@ -332,11 +332,11 @@ kubectl -n observability-lab rollout status deployment/telemetry-demo
 kubectl -n observability-lab get deployment,pods -o wide
 ```
 
-Nếu admission policy hoặc image pull làm pod không chạy, xử lý điều kiện lab trước. Đó là một failure mode khác, chưa phải bài thử readiness dự định.
+If admission policies or image pull keep pods from running, resolve lab prerequisites first. That is a different failure mode, not the intended readiness test.
 
-## 13. Ghi baseline của ba nguồn
+## 13. Recording Baseline Across the Three Sources
 
-Ở Kubernetes, ghi:
+In Kubernetes, record:
 
 ```bash
 kubectl -n observability-lab get deployment telemetry-demo
@@ -344,9 +344,9 @@ kubectl -n observability-lab get pods -l app=telemetry-demo -o wide
 kubectl -n observability-lab get events --sort-by=.metadata.creationTimestamp
 ```
 
-Ghi pod name/UID, node và thời gian. Trong Datadog, tìm dữ liệu mới của namespace/workload đó. Cho phép các chu kỳ thu/gửi cần thiết và kiểm tra timestamps.
+Record pod name/UID, node, and timestamps. In Datadog, find fresh data for that namespace/workload. Allow necessary collection/submission cycles and check timestamps.
 
-Ví dụ query state, khi tags tương ứng có trong dữ liệu:
+Example state queries, when matching tags are present in data:
 
 ```text
 max:kubernetes_state.deployment.replicas_desired{kube_namespace:observability-lab,kube_deployment:telemetry-demo} by {kube_cluster_name,kube_namespace,kube_deployment}
@@ -354,27 +354,27 @@ max:kubernetes_state.deployment.replicas_desired{kube_namespace:observability-la
 max:kubernetes_state.deployment.replicas_available{kube_namespace:observability-lab,kube_deployment:telemetry-demo} by {kube_cluster_name,kube_namespace,kube_deployment}
 ```
 
-Dùng cluster tag thật để tránh trộn lab cùng tên. Hai query phải có cùng dimensions khi bạn so sánh desired và available. Chọn aggregation phù hợp một gauge theo workload; không dùng phép max để che một lỗi có nhiều collectors phát trùng mà chưa xử lý.
+Use the real cluster tag to avoid mixing similarly named labs. Both queries must share the same dimensions when comparing desired and available. Choose an aggregation appropriate to a workload-level gauge; do not use `max` to hide a duplicate-collector issue left unresolved.
 
-Ví dụ quan sát memory theo pod, nếu source giữ `pod_name`:
+Example memory query per pod, if the source retains `pod_name`:
 
 ```text
 sum:kubernetes.memory.working_set{kube_namespace:observability-lab} by {pod_name}
 ```
 
-Kiểm tra series đang chọn có đúng container/population cần cộng. Lab ít hoạt động có thể có CPU rất thấp; mục tiêu baseline là chứng minh có dữ liệu mới và identity đúng, không ép biểu đồ đạt một mức tải cố định.
+Verify selected series match the containers/population you intend to sum. An idle lab may show very low CPU; the baseline goal is proving fresh data and accurate identity, not forcing graphs to hit an arbitrary load level.
 
-Trong Event Explorer của Datadog, chọn nguồn/facets Kubernetes thực tế và thu hẹp cluster, namespace, pod cùng thời gian. Đừng chỉ tìm chuỗi tên deployment trên toàn tổ chức rồi ghép một event của cluster khác vào bài thử. [Tài liệu Datadog Event Management](https://docs.datadoghq.com/events/).
+In Datadog Event Explorer, select real Kubernetes sources/facets and narrow by cluster, namespace, pod, and time. Do not simply search the deployment name string organization-wide and attach an event from another cluster to your test. [Datadog Event Management documentation](https://docs.datadoghq.com/events/).
 
-## 14. Làm một pod không Ready mà không chủ động crash
+## 14. Making One Pod Not Ready Without Crashing It
 
-Chọn đúng một pod của `telemetry-demo` và thay placeholder trước khi chạy:
+Pick one exact pod of `telemetry-demo` and replace the placeholder before running:
 
 ```bash
 kubectl -n observability-lab exec <DEMO_POD> -c demo -- rm /tmp/ready
 ```
 
-Lệnh chỉ xóa file marker thử trong container đã chọn. Sau số lần probe thất bại theo policy, kiểm tra:
+The command only removes the test marker file inside the selected container. After failed probes per policy, check:
 
 ```bash
 kubectl -n observability-lab get pods -l app=telemetry-demo
@@ -383,134 +383,134 @@ kubectl -n observability-lab get deployment telemetry-demo
 kubectl -n observability-lab get events --sort-by=.metadata.creationTimestamp
 ```
 
-Điều cần chứng minh:
+What to prove:
 
-| Lớp | Kỳ vọng về ý nghĩa |
+| Layer | Expected Meaning |
 | --- | --- |
-| Process/container | Process vẫn có thể tiếp tục chạy |
-| Pod phase | Có thể vẫn là Running |
-| Readiness | Pod/container bị chuyển sang không Ready |
-| Deployment | Desired còn 2, ready/available bị ảnh hưởng theo thời gian/policy |
-| Kubelet metrics | Vẫn có thể tiếp tục thu tài nguyên của container đang chạy |
-| Events | Có thể có probe failure/Unhealthy liên quan nếu Kubernetes ghi nhận và collector chọn thu |
+| Process/container | Process can keep running |
+| Pod phase | May remain Running |
+| Readiness | Pod/container transitions to Not Ready |
+| Deployment | Desired remains 2, ready/available affected per timing/policy |
+| Kubelet metrics | Can continue collecting resource usage of the running container |
+| Events | Related probe failure/Unhealthy may appear if Kubernetes emits and collector captures it |
 
-Readiness failure không tự có cùng hành vi với liveness failure: nó ảnh hưởng khả năng sẵn sàng phục vụ, không tự yêu cầu restart container theo cách liveness failure làm. [Tài liệu Kubernetes probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
+Readiness failure does not behave like liveness failure: it affects service readiness rather than automatically triggering container restarts as liveness failure does. [Kubernetes probes documentation](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
 
-Đọc phase, readiness, restart count và events riêng. `Running` là phase tổng quát, không thay thế điều kiện Ready hay trạng thái mọi container. [Tài liệu Kubernetes Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/).
+Inspect phase, readiness, restart count, and events separately. `Running` is a high-level phase; it does not replace Ready conditions or individual container states. [Kubernetes Pod Lifecycle documentation](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/).
 
-Không kết luận CPU thấp gây readiness failure; trong lab, nguyên nhân đã biết là file marker bị xóa. Dữ liệu CPU chỉ chứng minh một nguồn quan sát khác vẫn hoạt động.
+Do not conclude low CPU caused readiness failure; in the lab, the known cause is removing the marker file. CPU data simply proves another observation path remains active.
 
-## 15. Khôi phục và nối timeline trong Datadog
+## 15. Recovering and Aligning the Timeline in Datadog
 
-Tạo lại file marker trên chính pod còn tồn tại:
+Recreate the marker file on the same surviving pod:
 
 ```bash
 kubectl -n observability-lab exec <DEMO_POD> -c demo -- touch /tmp/ready
 ```
 
-Nếu pod đã được thay thế, xác minh ID mới và trạng thái của nó trước; không áp một timeline của pod cũ cho instance mới.
+If the pod was replaced, verify its new ID and state first; do not apply the old pod's timeline to a new instance.
 
-Đợi readiness/available cập nhật rồi đối chiếu:
+Wait for readiness/available updates, then reconcile:
 
 ```text
-t0: baseline hai replica sẵn sàng
- t1: xóa marker trên pod đã ghi ID
- t2: Kubernetes báo readiness thay đổi
- t3: state metrics phản ánh thay đổi ở Datadog
- t4: tạo lại marker
- t5: Kubernetes sẵn sàng trở lại
- t6: có state metrics mới phản ánh phục hồi
+t0: baseline two replicas ready
+ t1: remove marker on recorded pod ID
+ t2: Kubernetes reports readiness change
+ t3: state metrics reflect change in Datadog
+ t4: recreate marker
+ t5: Kubernetes becomes ready again
+ t6: fresh state metrics reflect recovery
 ```
 
-Event timestamps và thời gian ingest có thể khác. Không dùng thứ tự các hàng đang hiển thị để chứng minh một quan hệ nhân quả đến từng giây nếu các nguồn chưa cùng mốc/độ phân giải.
+Event timestamps and ingest times may differ. Do not use display row order to prove second-by-second causality when sources are not aligned on the same clock/resolution.
 
-Một bảng kết quả tốt:
+A clear result table:
 
-| Bằng chứng | Trước lỗi | Trong lỗi | Sau phục hồi |
+| Evidence | Before Failure | During Failure | After Recovery |
 | --- | --- | --- | --- |
-| Pod identity | Ghi pod/UID | Kiểm tra vẫn cùng pod | Đối chiếu lại |
-| Phase/Ready | Ghi riêng | Running nhưng không Ready nếu đúng lab | Ready lại |
-| Desired/available | Đối chiếu Kubernetes và Datadog | Ghi giá trị cùng thời gian | Có điểm mới phục hồi |
-| Usage metrics | Có dữ liệu mới | Kiểm tra còn hay mất | Kiểm tra freshness |
-| Events | Baseline | Ghi reason/object/time nếu có | Không yêu cầu luôn có một event recovery đối xứng |
+| Pod identity | Record pod/UID | Confirm still same pod | Re-verify |
+| Phase/Ready | Record separately | Running yet Not Ready per lab | Ready again |
+| Desired/available | Compare Kubernetes and Datadog | Record values at same time | Fresh recovery point |
+| Usage metrics | Fresh data present | Check whether continuing or missing | Check freshness |
+| Events | Baseline | Record reason/object/time if present | Do not demand a symmetric recovery event every time |
 
-Mục tiêu là chứng minh ba nguồn bổ sung cho nhau. Không yêu cầu event recovery có tên cố định; state mới là bằng chứng trực tiếp về mức sẵn sàng hiện tại.
+The goal is proving the three sources complement each other. Do not require a fixed-name recovery event; updated state is the direct proof of current availability.
 
-## 16. Events: gộp, lọc, phiên bản và khoảng trống
+## 16. Events: Bundling, Filtering, Versions, and Gaps
 
-Đường thu events có thể dùng cách gộp hoặc individual/unbundled events, cùng filters theo kind/reason. Một event có trong `kubectl` chưa chắc được cấu hình để gửi thành một event riêng trong Datadog.
+Event collection paths may use bundled or individual/unbundled events, plus filters by kind/reason. An event visible in `kubectl` is not guaranteed to be configured for delivery as a separate event in Datadog.
 
-Operator có các fields như `unbundleEvents`, `collectedEventTypes` và lựa chọn collection mode theo phiên bản hỗ trợ. Cân nhắc chúng khi cần độ chi tiết cao hoặc cluster có nhiều biến động; không bật một field mới cho bản Cluster Agent chưa hỗ trợ. [Tham chiếu Operator event collection](https://docs.datadoghq.com/containers/datadog_operator/configuration/).
+The Operator provides fields like `unbundleEvents`, `collectedEventTypes`, and collection mode choices depending on supported versions. Consider them when high granularity is needed or clusters churn heavily; do not enable a new field on an older unsupported Cluster Agent. [Operator event collection reference](https://docs.datadoghq.com/containers/datadog_operator/configuration/).
 
-Khi không thấy event lab:
+When a lab event is missing:
 
 ```text
-Kubernetes có thực sự tạo event cho object đó?
-Đang xem đúng namespace, pod UID và timeframe?
-Event đã hết thời gian giữ ở nguồn chưa?
-Collector có bật, có leader và quyền cần thiết?
-Filters có chọn kind/reason này không?
-Collection có gộp nhiều diễn biến thành một record?
-Submission/site và query facets có đúng không?
+Did Kubernetes actually emit an event for that object?
+Are you viewing the right namespace, pod UID, and timeframe?
+Did the event already expire at the source?
+Is the collector enabled, holding leadership, and holding needed permissions?
+Do filters include this kind/reason?
+Did collection bundle multiple occurrences into one record?
+Are submission/site and query facets right?
 ```
 
-Không nâng mọi mức verbosity hoặc thu mọi event chỉ để bỏ qua việc xác định filter. Tăng độ chi tiết cần đánh giá lưu lượng, số lượng object và khả năng người trực đọc được kết quả.
+Do not crank up verbosity or collect every event just to avoid setting filters. Increasing granularity requires evaluating volume, object count, and operator readability.
 
-Một monitor quan trọng về capacity/readiness nên dựa vào state đủ liên tục cùng missing-data policy thích hợp. Event giúp giải thích tại sao, nhưng không phải nguồn bảo đảm duy nhất cho availability/SLO.
+A critical monitor on capacity/readiness should rely on sufficiently continuous state plus an appropriate missing-data policy. Events explain why, but are not the sole guaranteed source for availability/SLO.
 
-## 17. Độ mới, cardinality và tác động lên API server
+## 17. Freshness, Cardinality, and API Server Impact
 
-Kubernetes thay đổi nhanh, trong khi mỗi đường thu có nhịp khác nhau. Một pod sống rất ngắn có thể kết thúc giữa hai lần metric collection; event collection cũng có giới hạn riêng. Không tự suy lịch sử đầy đủ từ snapshot hiện tại.
+Kubernetes changes quickly, while each collection path runs on its own cadence. A short-lived pod can finish between two metric collections; event collection has its own limits too. Do not infer complete history from a current snapshot.
 
-Những lựa chọn cần ghi:
+Choices to document:
 
-| Lựa chọn | Tác động cần đánh giá |
+| Choice | Impact to Evaluate |
 | --- | --- |
-| Collection interval | Độ phân giải, số mẫu và tải nguồn |
-| Pod/container tags | Khả năng drill-down và số series |
-| Labels/annotations được map | Giá trị phân tích so với cardinality/metadata nhạy cảm |
-| Collectors/resources | Độ phủ objects và tải API/cache |
-| Event filters/mode | Độ chi tiết, lưu lượng và khả năng bỏ sót qua cách thu |
-| Nhiều nguồn cùng thu | Duplicate, aggregation và chi phí xử lý |
+| Collection interval | Resolution, sample count, and source load |
+| Pod/container tags | Drill-down capability and series count |
+| Mapped labels/annotations | Analytical value vs. cardinality/sensitive metadata |
+| Collectors/resources | Object coverage and API/cache load |
+| Event filters/mode | Granularity, volume, and drop risk from collection mode |
+| Multiple collection sources | Duplicates, aggregation, and processing cost |
 
-Không đưa request ID, user ID hoặc một annotation thay đổi liên tục vào mọi infrastructure metric. Dùng cluster/namespace/workload ổn định cho góc nhìn vận hành, thêm độ chi tiết chỉ ở nguồn thực sự cần.
+Do not inject request IDs, user IDs, or fast-changing annotations into every infrastructure metric. Use stable cluster/namespace/workload for operational views, adding granularity only on sources that genuinely need it.
 
-Nếu state check timeout trên cluster lớn, xác định số objects, API latency, quyền và cấu hình collectors trước khi giảm interval để “thu nhanh hơn”. Thu thường xuyên hơn có thể tăng tải mà vẫn không giải quyết thời gian xử lý.
+If the state check times out on a large cluster, inspect object counts, API latency, permissions, and collector config before shortening the interval to "collect faster." Collecting more frequently can raise load without fixing processing time.
 
-Luôn giữ monitoring cho chính bộ thu. Một state graph phẳng vì collector ngừng gửi khác với một workload không đổi. Missing data cần được mô tả riêng, không tự lấp thành trạng thái khỏe.
+Always monitor the collector itself. A flat state graph because the collector stopped sending differs from an unchanged workload. Missing data must be represented explicitly, never filled in as healthy.
 
-## 18. Phân biệt lỗi collection, query và workload
+## 18. Distinguishing Collection, Query, and Workload Errors
 
-| Triệu chứng | Kiểm tra đầu tiên |
+| Symptom | First Check |
 | --- | --- |
-| Agent Running nhưng không có kubelet metrics | Node coverage, kubelet check, endpoint/TLS/auth/network |
-| Có CPU nhưng không có deployment state | KSM Core, Cluster Agent/API, collectors và tags |
-| Có deployment state nhưng không có events | Event collector, leader/RBAC, filters và cách gộp |
-| Query theo host làm state biến mất | Metric có host dimension thật không? |
-| Ready metrics khác số bạn vừa thấy ở kubectl | Cùng cluster/object/time, collection delay và aggregation |
-| `kubectl top` lỗi nhưng Datadog vẫn có usage | Xem đường Metrics API/Metrics Server riêng |
-| Memory khác nhau giữa hai công cụ | Unit, working set/usage/RSS, timestamp và population |
-| Pod Running nhưng workload thiếu replica sẵn sàng | Ready/conditions/probes và available semantics |
-| Event count lớn hơn số hàng | Có sự lặp lại/gộp record, không suy số incident từ số hàng |
-| Metrics trùng sau migration | Legacy/custom state check và collectors hiện hành |
-| Mất điểm của pod đã kết thúc | Lifecycle, retention, scrape interval và dữ liệu lịch sử |
+| Agent Running yet no kubelet metrics | Node coverage, kubelet check, endpoint/TLS/auth/network |
+| CPU present yet no deployment state | KSM Core, Cluster Agent/API, collectors, and tags |
+| Deployment state present yet no events | Event collector, leader/RBAC, filters, and bundling |
+| Query by host makes state vanish | Does the metric genuinely carry a host dimension? |
+| Ready metrics differ from `kubectl` just now | Same cluster/object/time, collection delay, and aggregation |
+| `kubectl top` fails yet Datadog has usage | Check Metrics API/Metrics Server path separately |
+| Memory differs between two tools | Units, working set/usage/RSS, timestamp, and population |
+| Pod Running yet workload short on ready replicas | Ready/conditions/probes and available semantics |
+| Event count higher than row count | Repetition/bundling of records; do not infer incidents from row count |
+| Duplicate metrics after migration | Legacy/custom state check vs. current collectors |
+| Missing points for terminated pod | Lifecycle, retention, scrape interval, and historical data |
 
-`kubectl top` dùng Metrics Server/Metrics API để xem tài nguyên; nó không phải phép kiểm tra trực tiếp mọi đường thu kubelet của Datadog. Hai hệ thống có thể khác về trạng thái và cửa sổ đo. [Tham chiếu kubectl top](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_top/).
+`kubectl top` uses Metrics Server/Metrics API to view resources; it is not a direct test of every Datadog kubelet collection path. The two systems may differ in state and measurement windows. [kubectl top reference](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_top/).
 
-Đi theo chuỗi nguồn → quyền/kết nối → check/collector → submission → tags/query → diễn giải. Một query sai tag không nên dẫn tới việc cấp thêm quyền cho Agent; một lỗi workload thật không nên bị che bằng cách đổi cách tô màu dashboard.
+Follow source → permissions/connectivity → check/collector → submission → tags/query → interpretation. A query with wrong tags should not lead to granting broader permissions to the Agent; a real workload failure should not be masked by changing dashboard colors.
 
-## 19. Hoàn thành và dọn bài thực hành
+## 19. Completing and Cleaning Up the Lab
 
-Kết quả cần lưu gồm cluster/namespace/workload, Agent versions, pod identity, một usage metric, một state metric và event liên quan nếu nguồn có tạo/collector có thu. Kèm timeline cùng giới hạn đã biết.
+Saved results should include cluster/namespace/workload, Agent versions, pod identity, one usage metric, one state metric, and related events if emitted/collected. Include a timeline and known limitations.
 
-Sau khi hoàn tất, xóa đúng Deployment lab:
+After finishing, delete only the lab Deployment:
 
 ```bash
 kubectl -n observability-lab delete deployment telemetry-demo
 ```
 
-Chỉ xóa namespace nếu nó được tạo riêng cho bài và không có tài nguyên khác cần giữ. Không gỡ bộ Datadog dùng chung chỉ vì kết thúc workload thử.
+Delete the namespace only if it was created solely for this exercise and holds no other resources to retain. Do not uninstall a shared Datadog setup just because the test workload finished.
 
-Bài thực hành đạt mục tiêu khi bạn giải thích được vì sao usage metrics vẫn có trong lúc readiness thất bại, tìm được workload state thay đổi và dùng events như bằng chứng bổ sung đúng phạm vi. Bạn cũng cần nêu được một trường hợp event vắng mặt hoặc query trống không đồng nghĩa hệ thống khỏe.
+The exercise succeeds when you can explain why usage metrics continue during readiness failure, locate the workload state change, and use events as properly scoped corroborating evidence. You should also be able to explain a case where missing events or empty queries do not imply a healthy system.
 
-Một ghi nhận điều tra tốt có thể là: “Pod này vẫn Running và có memory samples mới, nhưng không Ready sau khi probe thất bại; Deployment còn thiếu available replica trong cùng cửa sổ. Event và describe pod hỗ trợ xác định probe liên quan.” Mỗi mệnh đề gắn với một nguồn, giúp kết luận có thể được người khác kiểm chứng.
+A solid investigation note reads: "This Pod remains Running with fresh memory samples, yet became Not Ready after probe failure; the Deployment lacked an available replica in the same window. Events and pod describe corroborate the failing probe." Each clause ties to a source, making the conclusion verifiable by others.

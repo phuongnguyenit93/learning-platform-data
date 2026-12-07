@@ -1,70 +1,70 @@
-# Error Tracking và cách nhóm lỗi theo dấu vết
+# Error Tracking and Stack-Based Error Grouping
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Một đợt sự cố có thể tạo ra hàng nghìn bản ghi lỗi, nhưng đội vận hành thường cần xử lý một số ít vấn đề có ý nghĩa. Error Tracking giúp tổ chức những lần xuất hiện lỗi thành các nhóm để theo dõi, ưu tiên và điều tra. Chất lượng nhóm phụ thuộc dữ liệu lỗi và cách nhận diện các lần xuất hiện có liên quan.
+An incident can generate thousands of error records, yet operations teams usually need to address only a small number of meaningful problems. Error Tracking organizes error occurrences into groups for tracking, prioritization, and investigation. Grouping quality depends on the error data and how related occurrences are identified.
 
-Trong bài này, “dấu vết” chủ yếu là stack trace và thông tin lỗi dùng để nhận diện. Nó khác distributed trace mô tả hành trình của một lần xử lý. Hai loại dấu vết bổ sung cho nhau: stack giúp hiểu code path của lỗi, còn trace giúp hiểu bối cảnh và tác động của lần xử lý đó.
+In this lesson, "trace" in stack-based grouping refers primarily to the stack trace and error metadata used for identification. It differs from a distributed trace, which describes the journey of a single execution. Both complement each other: the stack helps understand the code path of the error, while the trace helps understand the context and impact of that execution.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt error event, issue, stack trace, distributed trace và fingerprint.
-- Giải thích lợi ích cùng giới hạn của việc nhóm lỗi tự động.
-- Chuẩn bị dữ liệu lỗi có loại exception, thông báo và stack đủ hữu ích.
-- Nhận ra hiện tượng tách một vấn đề thành quá nhiều nhóm hoặc gộp các vấn đề khác nhau.
-- Dùng service, env, version, logs và APM để kiểm tra nhóm lỗi.
-- Ưu tiên xử lý theo tác động, xác minh sau sửa và kiểm soát dữ liệu nhạy cảm.
+- Distinguish between an error event, issue, stack trace, distributed trace, and fingerprint.
+- Explain the benefits and limitations of automatic error grouping.
+- Prepare error data with useful exception types, messages, and stacks.
+- Recognize when a single problem is split into too many groups or unrelated problems are merged.
+- Use `service`, `env`, `version`, logs, and APM to inspect error groups.
+- Prioritize fixes by impact, verify after fixing, and control sensitive data.
 
-Các nguồn dữ liệu đủ điều kiện, trường được hỗ trợ, khả năng chỉnh nhóm và cách thể hiện trạng thái phụ thuộc sản phẩm, runtime cùng cấu hình Datadog đang dùng. Cần xác nhận trên môi trường thực tế, không giả định mọi bản ghi có mức error đều tự trở thành issue.
+Eligible data sources, supported fields, group customization capabilities, and state representation depend on the Datadog product, runtime, and configuration in use. Verify on your actual environment rather than assuming every log record at the error level automatically becomes an issue.
 
-## 2. Từ nhiều lần lỗi tới một vấn đề cần xử lý
+## 2. From Many Error Occurrences to One Actionable Problem
 
-Giả sử một lỗi timeout khi xác nhận đơn hàng xuất hiện 3.000 lần. Mỗi lần có order ID, thời gian và request khác nhau, nhưng đều đi qua cùng đường gọi tới inventory.
+Suppose a timeout error during order confirmation occurs 3,000 times. Each occurrence has a different order ID, timestamp, and request, but all pass through the same call path to inventory.
 
-Nếu xử lý từng dòng log, bạn sẽ mất thời gian lặp lại. Nếu gom tất cả exception timeout của mọi dịch vụ thành một vấn đề, bạn lại có thể trộn lỗi inventory với lỗi payment hoặc xác thực.
+If you process each log line individually, you waste time repeating work. If you merge all timeout exceptions across every service into a single problem, you may mix inventory errors with payment or authentication errors.
 
-Error Tracking nằm giữa hai cực đó: tập hợp các lần xuất hiện theo dấu hiệu đủ giống để điều tra và theo dõi. Mục tiêu là một nhóm có ngữ nghĩa vận hành hữu ích, chứ không chỉ giảm số dòng hiển thị.
+Error Tracking sits between those two extremes: aggregating occurrences based on signatures similar enough to investigate and track. The goal is a group with useful operational semantics, not merely reducing the number of displayed lines.
 
 ```mermaid
 flowchart LR
-    A[Lỗi trong ứng dụng] --> B[Telemetry có dữ liệu lỗi]
-    B --> C[Thu thập và chuẩn hóa]
-    C --> D[Nhận diện và nhóm]
-    D --> E[Issue để điều tra]
-    E --> F[Logs traces và tác động]
-    F --> G[Sửa và xác minh]
+    A[Error in application] --> B[Telemetry with error data]
+    B --> C[Collection and normalization]
+    C --> D[Identification and grouping]
+    D --> E[Issue for investigation]
+    E --> F[Logs, traces, and impact]
+    F --> G[Fix and verification]
 ```
 
-Sơ đồ mô tả các bước khái niệm. Việc lỗi được thu thập từ APM, logs hoặc một nguồn khác, cùng điều kiện đủ để tạo issue, cần theo cấu hình được hỗ trợ. Không nên coi đây là một đường xử lý duy nhất cho mọi loại ứng dụng.
+The diagram illustrates the conceptual steps. Whether errors are collected from APM, logs, or another source, along with the prerequisites for creating an issue, depends on supported configurations. Do not treat this as a single processing pipeline for every type of application.
 
-## 3. Năm khái niệm phải tách rõ
+## 3. Five Concepts That Must Be Kept Distinct
 
-| Khái niệm | Ý nghĩa | Không nên đồng nhất với |
+| Concept | Meaning | Should Not Be Equated With |
 |---|---|---|
-| Error event hoặc occurrence | Một lần dữ liệu lỗi được ghi nhận theo nguồn thu thập | Một người dùng hoặc một request duy nhất |
-| Issue | Nhóm lỗi được hệ thống tổ chức để theo dõi và điều tra | Một nguyên nhân gốc đã được chứng minh |
-| Stack trace | Chuỗi frame và thông tin exception theo runtime | Distributed trace của request |
-| Distributed trace | Các span liên quan trong một lần xử lý phân tán | Fingerprint dùng cho mọi lần lỗi giống nhau |
-| Fingerprint/signature | Dấu hiệu hoặc khóa dùng để nhận diện nhóm theo cơ chế áp dụng | Trace ID, user ID hoặc order ID |
+| Error event or occurrence | A single error record captured by a collection source | A single user or a single request |
+| Issue | An error group organized by the system for tracking and investigation | A proven root cause |
+| Stack trace | A sequence of frames and exception details from the runtime | A distributed trace of a request |
+| Distributed trace | Related spans within a single distributed execution | A fingerprint used for all similar error occurrences |
+| Fingerprint/signature | A signature or key used to identify a group according to the applied mechanism | A trace ID, user ID, or order ID |
 
-Một request có thể tạo nhiều error events: một dependency lỗi, retry nhiều lần, một span lỗi và một log ở lớp xử lý. Một lỗi trong job nền cũng có thể không gắn với request HTTP nào.
+A single request can generate multiple error events: a failing dependency, multiple retries, an error span, and a log at the handler layer. An error in a background job might also have no associated HTTP request.
 
-Một issue có nhiều occurrence không chứng minh mỗi occurrence có cùng nguyên nhân cuối cùng. Nó là tập dữ liệu được nhóm theo quy tắc. Bạn vẫn cần kiểm tra các mẫu đại diện, bối cảnh và đường lỗi.
+An issue with many occurrences does not prove that every occurrence shares the same final cause. It is a dataset grouped by rules. You still need to inspect representative samples, context, and the error path.
 
-## 4. Stack trace cho biết điều gì?
+## 4. What Does a Stack Trace Tell You?
 
-Một exception trong Java có thể mang:
+A Java exception can carry:
 
-- Loại exception.
-- Thông báo mô tả lỗi.
-- Các frame ở thời điểm stack được ghi nhận.
-- Chuỗi nguyên nhân `Caused by`.
-- Các thông tin bổ sung như suppressed exceptions tùy trường hợp.
+- Exception type.
+- A message describing the error.
+- Frames at the time the stack was captured.
+- A `Caused by` cause chain.
+- Additional details such as suppressed exceptions depending on the case.
 
-Ví dụ rút gọn:
+Abbreviated example:
 
 ```text
-InventoryUnavailableException: Không thể đọc tồn kho
+InventoryUnavailableException: Cannot read inventory
     at CheckoutService.confirm(...)
     at CheckoutController.confirm(...)
 Caused by: SocketTimeoutException: Read timed out
@@ -72,34 +72,34 @@ Caused by: SocketTimeoutException: Read timed out
     at InventoryGateway.read(...)
 ```
 
-Ví dụ chỉ minh họa thông tin cần giữ, không đại diện stack thật của một thư viện cụ thể. Wrapper ở lớp nghiệp vụ và nguyên nhân phía dưới đều có thể hữu ích. Nếu chỉ lưu chuỗi “Không thể đọc tồn kho”, bạn đã bỏ mất loại nguyên nhân cùng đường gọi.
+The example only illustrates the information to preserve, not an actual stack from a specific library. Both the business-layer wrapper and the underlying cause can be useful. If you store only the string "Cannot read inventory", you lose the cause type and the call path.
 
-Stack trace thường cho thấy nơi exception được tạo hoặc ghi lại theo hành vi runtime. Nó không tự kể toàn bộ lịch sử hoạt động trước lỗi, toàn bộ biến cục bộ hay trạng thái downstream. Distributed trace, logs và metrics giúp bổ sung những phần đó.
+A stack trace typically shows where the exception was created or captured according to runtime behavior. It does not by itself tell the entire execution history prior to the error, all local variables, or downstream state. Distributed traces, logs, and metrics help fill in those parts.
 
-Đừng mặc định frame đầu tiên luôn là vị trí cần sửa. Nó có thể là thư viện, wrapper hoặc điểm phát hiện triệu chứng. Cần đọc chuỗi nguyên nhân và các frame ứng dụng có ý nghĩa.
+Do not assume the first frame is always the location that needs fixing. It may be a library, a wrapper, or the symptom detection point. Read the cause chain and meaningful application frames.
 
-## 5. Nhóm tự động là một mô hình nhận diện
+## 5. Automatic Grouping Is a Recognition Model
 
-Hệ thống nhóm lỗi có thể dựa vào loại lỗi, thông báo, stack, code location và các thông tin khác theo nguồn cùng thuật toán đang áp dụng. Không nên tự coi một công thức đơn giản là mô tả chính xác thuật toán nội bộ của Datadog.
+Error grouping systems may rely on error type, message, stack, code location, and other fields depending on the source and active algorithm. Do not treat a simplified formula as an exact description of Datadog's internal algorithm.
 
-Một mô hình hữu ích để suy nghĩ là:
+A useful mental model is:
 
 ```text
-Dữ liệu lỗi có cấu trúc
-    → nhận diện các phần ổn định
-    → phân biệt với phần biến thiên theo lần chạy
-    → tạo hoặc tìm nhóm phù hợp
+Structured error data
+    → identify stable parts
+    → distinguish from per-run variable parts
+    → create or match an appropriate group
 ```
 
-Các phần ổn định có thể là loại exception, đường gọi ứng dụng và thao tác đang thất bại. Phần biến thiên có thể gồm request ID, timestamp, mã đơn hàng hoặc giá trị đầu vào.
+Stable parts may include the exception type, application call path, and failing operation. Variable parts may include request ID, timestamp, order ID, or input values.
 
-Nếu phần biến thiên chi phối nhận diện, một vấn đề có thể bị tách thành quá nhiều issue. Nếu bỏ quá nhiều thông tin phân biệt, các lỗi khác nhau có thể bị gộp. Không có nghĩa mọi giá trị biến thiên đều phải bị xóa khỏi toàn bộ telemetry; cần giữ bối cảnh phù hợp ở trường riêng và kiểm soát dữ liệu.
+If variable parts dominate identification, a single problem can be split into too many issues. If too much distinguishing information is stripped, different errors can be merged. This does not mean every variable value must be removed from all telemetry; keep appropriate context in separate fields and control the data.
 
-## 6. Hai lỗi nhóm thường gặp
+## 6. Two Common Grouping Pitfalls
 
-### Tách quá nhiều nhóm
+### Over-Splitting Into Too Many Groups
 
-Ví dụ cùng một lỗi có thông báo:
+For example, the same error has messages:
 
 ```text
 Cannot confirm order 10001 at 10:01:02
@@ -107,25 +107,25 @@ Cannot confirm order 10002 at 10:01:03
 Cannot confirm order 10003 at 10:01:04
 ```
 
-Nếu hệ thống không nhận diện được phần ổn định, các giá trị thay đổi có thể tạo nhiều nhóm. Một nguyên nhân khác là stack bị cắt hoặc mỗi bản ghi chỉ còn một dòng khác nhau.
+If the system does not recognize the stable part, changing values can create multiple groups. Another cause is a truncated stack or records that differ on their only remaining line.
 
-Dấu hiệu vận hành là nhiều issue nhỏ có cùng đường gọi và cùng cách khắc phục. Người trực phải lặp lại triage, trong khi tổng ảnh hưởng bị chia nhỏ.
+The operational symptom is many small issues with the same call path and the same fix. On-call responders have to repeat triage while total impact is fragmented.
 
-### Gộp quá rộng
+### Over-Merging Too Broadly
 
-Ví dụ mọi lỗi dùng cùng thông báo:
+For example, every error uses the same message:
 
 ```text
 Something went wrong
 ```
 
-Nếu thiếu loại lỗi và stack, lỗi timeout inventory, lỗi dữ liệu payment và lỗi xác thực có thể khó phân biệt. Một fingerprint tùy chỉnh quá rộng cũng có thể tạo vấn đề tương tự.
+Without an error type and stack, inventory timeouts, payment data errors, and authentication errors become hard to distinguish. An overly broad custom fingerprint can create the same problem.
 
-Dấu hiệu là một issue chứa nhiều exception, endpoint hoặc cách xử lý không tương đồng. Sửa một phần nhưng issue vẫn có lỗi từ đường khác, khiến kết quả theo dõi trở nên khó hiểu.
+The symptom is a single issue containing dissimilar exceptions, endpoints, or resolutions. Fixing one part leaves errors from other paths in the same issue, making tracking confusing.
 
-## 7. Chuẩn bị dữ liệu lỗi có cấu trúc
+## 7. Preparing Structured Error Data
 
-Một bản ghi lỗi hữu ích nên có ít nhất thông tin định danh workload, thời gian, loại lỗi, thông báo và stack khi có. Với nguồn log sử dụng schema phù hợp, cấu trúc có thể được biểu diễn như sau:
+A useful error record should include at least workload identity, timestamp, error type, message, and stack when available. For a log source using an appropriate schema, the structure can be represented as follows:
 
 ```json
 {
@@ -142,313 +142,313 @@ Một bản ghi lỗi hữu ích nên có ít nhất thông tin định danh wor
 }
 ```
 
-Stack trong ví dụ được rút gọn. Khi triển khai, xác nhận parser, trường chuẩn hóa và điều kiện Error Tracking của đúng nguồn dữ liệu; chỉ có JSON giống ví dụ chưa chứng minh issue sẽ tự xuất hiện.
+The stack in the example is abbreviated. When implementing, verify the parser, normalized fields, and Error Tracking requirements for that exact data source; having JSON similar to the example does not prove an issue will automatically appear.
 
-Không giả định schema log và schema span có cùng tên thuộc tính hoặc cách ánh xạ. Tracer, logger và pipeline có thể dùng cơ chế khác nhau. Kiểm tra dữ liệu nhận thực tế ở nguồn trước khi điều tra cách nhóm.
+Do not assume log schemas and span schemas share the same attribute names or mappings. Tracers, loggers, and pipelines may use different mechanisms. Inspect the actual received data at the source before investigating grouping behavior.
 
-Các trường bối cảnh như thao tác, route chuẩn hóa hoặc dependency có thể giúp triage, nhưng không thay thế stack. Tránh đưa secret, body hoặc dữ liệu cá nhân vào message để “đủ chi tiết”.
+Context fields such as operation, normalized route, or dependency can aid triage, but they do not replace the stack. Avoid putting secrets, payloads, or personal data into messages just to be "detailed enough."
 
-## 8. Giữ nguyên exception thay vì chỉ ghi message
+## 8. Preserve the Exception Instead of Logging Only the Message
 
-Trong Java, ghi mỗi `exception.getMessage()` thường làm mất loại exception, stack và chuỗi nguyên nhân. Nếu logger được cấu hình đúng, truyền đối tượng exception ở vị trí phù hợp giúp lưu thông tin đầy đủ hơn.
+In Java, logging only `exception.getMessage()` usually discards the exception type, stack, and cause chain. If the logger is configured properly, passing the exception object in the appropriate argument preserves fuller information.
 
-Ví dụ minh họa với logger có overload nhận Throwable:
+Illustrative example with a logger overload accepting `Throwable`:
 
 ```java
 logger.error("Inventory read failed during order confirmation", exception);
 ```
 
-Cần xác nhận logging framework, formatter và collector thật sự giữ exception thành dữ liệu mong muốn. Một formatter chỉ in message vẫn có thể làm mất thông tin dù code đã truyền Throwable.
+Verify that the logging framework, formatter, and collector actually preserve the exception as the expected data. A formatter that prints only the message can still lose information even if the code passes the `Throwable`.
 
-Khi chuyển exception qua lớp nghiệp vụ, giữ nguyên nhân nếu ngữ nghĩa cho phép:
+When translating exceptions across business layers, preserve the cause if semantics permit:
 
 ```java
 throw new InventoryUnavailableException(
     "Cannot read inventory during confirmation", cause);
 ```
 
-`InventoryUnavailableException` là kiểu nghiệp vụ do ứng dụng định nghĩa và cần có constructor nhận nguyên nhân. Ví dụ này không yêu cầu vừa log vừa rethrow ở mọi tầng.
+`InventoryUnavailableException` is an application-defined business exception type and needs a constructor accepting the cause. This example does not require both logging and rethrowing at every layer.
 
-Nếu mỗi lớp đều log cùng exception rồi ném tiếp, một lần lỗi có thể tạo nhiều bản ghi gần giống. Xác định lớp chịu trách nhiệm ghi sự kiện cuối và giữ bối cảnh ở các lớp cần thiết, tránh nhân số occurrence mà không có thêm giá trị.
+If every layer logs the same exception and rethrows it, a single error can generate multiple nearly identical records. Decide which layer is responsible for logging the final event and preserve context at the necessary layers, avoiding multiplying occurrence counts without adding value.
 
-## 9. Stack nhiều dòng phải còn là một sự kiện
+## 9. Multi-Line Stacks Must Remain a Single Event
 
-Một stack trace có nhiều dòng. Nếu collector tách mỗi dòng thành một log độc lập, dòng chứa exception và các frame có thể không còn cùng sự kiện để phân tích.
+A stack trace spans multiple lines. If a collector splits each line into an independent log, the exception line and the frames may no longer belong to the same event for analysis.
 
-Dữ liệu có cấu trúc với một trường stack thường giúp giữ ranh giới rõ hơn. Nếu ứng dụng xuất văn bản nhiều dòng, cần cấu hình thu thập phù hợp với định dạng và kiểm chứng kết quả nhận được.
+Structured data with a single `stack` field usually keeps event boundaries clearer. If the application outputs multi-line text, configure collection appropriately for the format and verify the received result.
 
-Các lỗi pipeline cần kiểm tra:
+Pipeline issues to check:
 
-- Stack bị cắt do giới hạn kích thước.
-- Frame ứng dụng bị loại trong bước xử lý.
-- Trường lỗi vẫn nằm trong một chuỗi JSON chưa được parse.
-- Chuỗi nguyên nhân bị mất sau khi remap.
-- Status hoặc nguồn bị gán sai.
-- Quy tắc che dữ liệu vô tình xóa toàn bộ thông tin nhận diện.
+- Stack truncated by size limits.
+- Application frames stripped during processing.
+- Error fields still trapped inside an unparsed JSON string.
+- Cause chain lost after remapping.
+- Status or source assigned incorrectly.
+- Redaction rules unintentionally wiping out all identifying information.
 
-Đọc một mẫu dữ liệu đã xử lý trước khi sửa fingerprint. Nếu đầu vào đã thiếu stack, thay quy tắc nhóm có thể chỉ che triệu chứng và làm các issue mới kém chính xác hơn.
+Read a sample of processed data before modifying the fingerprint. If the input already lacks a stack, changing grouping rules may only mask the symptom and make new issues less accurate.
 
-## 10. Fingerprint tùy chỉnh cần có mục tiêu rõ
+## 10. Custom Fingerprints Need a Clear Purpose
 
-Một số nguồn và cấu hình có thể hỗ trợ cung cấp fingerprint hoặc cơ chế chỉnh nhóm. Chỉ dùng theo khả năng được hỗ trợ và xác nhận đúng tên trường, phạm vi cùng cách áp dụng của môi trường thực tế.
+Some sources and configurations may support providing a fingerprint or customizing grouping. Use only supported capabilities and verify the exact field name, scope, and behavior in your actual environment.
 
-Trước khi tùy chỉnh, trả lời:
+Before customizing, answer:
 
 ```text
-Nhóm tự động đang sai ở đâu?
-Những lỗi nào thực sự nên cùng một nhóm?
-Những lỗi nào bắt buộc phải tách?
-Ai sở hữu cách khắc phục của nhóm?
-Quy tắc có ổn định qua deploy không?
-Dữ liệu nào vẫn giữ để điều tra từng occurrence?
+Where is automatic grouping going wrong?
+Which errors should genuinely belong in the same group?
+Which errors must stay separate?
+Who owns the fix for the group?
+Will the rule remain stable across deploys?
+What data is still retained to investigate individual occurrences?
 ```
 
-Một khóa chính sách minh họa có thể là:
+An illustrative policy key might be:
 
 ```text
 checkout.confirm.inventory.read-timeout
 ```
 
-Đây là ví dụ về ý nghĩa của một khóa ổn định, không phải tên thuộc tính cấu hình Datadog. Nó chỉ hợp lý nếu các occurrence được gom thực sự có cùng phạm vi điều tra. Không gom mọi timeout toàn hệ thống vào khóa này.
+This is an example of the semantics of a stable key, not a Datadog configuration attribute name. It makes sense only if the aggregated occurrences truly share the same investigation scope. Do not lump every timeout system-wide into this key.
 
-Không dùng trace ID, order ID, user ID, timestamp hoặc toàn bộ message chứa biến làm fingerprint. Những giá trị đó thay đổi theo occurrence, trái với mục tiêu nhận diện vấn đề lặp lại.
+Do not use trace ID, order ID, user ID, timestamp, or an entire message containing variables as a fingerprint. Those values change per occurrence, defeating the goal of identifying recurring problems.
 
-## 11. Đánh giá quy tắc nhóm bằng hai phía
+## 11. Evaluating Grouping Rules From Both Sides
 
-Một quy tắc tốt cần tránh cả tách nhầm lẫn gộp nhầm. Chuẩn bị tập mẫu nhỏ có chủ đích:
+A good rule avoids both false splits and false merges. Prepare a small, intentional set of samples:
 
-| Mẫu | Đặc điểm | Kỳ vọng cần xem xét |
+| Sample | Characteristics | Expectation to Review |
 |---|---|---|
-| A1 và A2 | Cùng timeout inventory, khác order ID | Có thể nên cùng nhóm |
-| A3 | Cùng lỗi, khác timestamp | Không nên chỉ vì timestamp mà tách |
-| B1 | Timeout payment ở đường gọi khác | Có thể cần tách A |
-| C1 | Lỗi validation hợp lệ của đầu vào | Không mặc định cùng lỗi hạ tầng |
-| D1 | Wrapper nghiệp vụ cùng loại nhưng nguyên nhân khác | Cần kiểm tra chuỗi nguyên nhân |
-| A4 | Cùng lỗi sau deploy, line number thay đổi | Kiểm tra ý nghĩa giữ nhóm qua version |
+| A1 and A2 | Same inventory timeout, different order IDs | Likely should be in the same group |
+| A3 | Same error, different timestamps | Should not split solely due to timestamp |
+| B1 | Payment timeout on a different call path | Likely needs to be separate from A |
+| C1 | Valid input validation error | Do not merge by default with infrastructure errors |
+| D1 | Same business wrapper type but different cause | Check whether cause chain is preserved |
+| A4 | Same error after deploy, changed line numbers | Check whether keeping the group across versions makes sense |
 
-Kỳ vọng phải theo mục tiêu xử lý, không chỉ theo việc tên exception giống nhau. Hai timeout có thể do cùng dependency gặp sự cố, nhưng cũng có thể cần ownership hoặc cách khắc phục khác.
+Expectations should follow remediation goals, not merely matching exception names. Two timeouts might stem from the same failing dependency, yet still require different ownership or fixes.
 
-Không khẳng định nhóm tự động luôn tách hoặc luôn giữ nhóm khi số dòng code thay đổi. Thuật toán và nguồn dữ liệu có thể chuẩn hóa khác nhau. Kiểm chứng với dữ liệu thật của mình.
+Do not claim automatic grouping always splits or always preserves groups when code line numbers change. Algorithms and data sources may normalize differently. Verify with your own real data.
 
-Nếu thay quy tắc, ghi thời điểm và lý do. Số issue trước/sau thay đổi có thể không còn so sánh trực tiếp; ít issue hơn không tự nghĩa lỗi đã giảm.
+If you change a rule, record when and why. Issue counts before and after the change may no longer be directly comparable; fewer issues do not automatically mean errors decreased.
 
-## 12. Service, env và version giúp hiểu nhóm
+## 12. Service, Env, and Version Help Interpret Groups
 
-Nhóm lỗi chỉ hữu ích khi biết workload nào bị ảnh hưởng. `service` chỉ ứng dụng logic, `env` phân biệt môi trường, còn `version` giúp đối chiếu với bản triển khai.
+Error groups are only useful when you know which workload is affected. `service` identifies the logical application, `env` distinguishes environments, and `version` correlates with deployments.
 
-Ví dụ một issue có occurrence ở cả hai version:
-
-```text
-checkout-41: đã xuất hiện từ trước
-checkout-42: tiếp tục xuất hiện sau deploy
-```
-
-Điều đó khác với một lỗi chỉ bắt đầu được ghi nhận ở checkout-42. Tuy nhiên, “first seen” trong dữ liệu quan sát không nhất thiết là lần đầu tuyệt đối trong lịch sử hệ thống. Thu thập mới được bật, retention, backfill hoặc thay đổi quy tắc nhóm có thể ảnh hưởng cách diễn giải.
-
-Không thêm version vào fingerprint theo thói quen nếu mục tiêu là theo dõi cùng vấn đề xuyên các lần phát hành. Làm vậy có thể tạo issue mới cho mỗi release dù lỗi chưa được sửa. Ngược lại, thay đổi hành vi thực sự khác nhau cần được xem xét để tránh gộp thiếu ý nghĩa.
-
-Phạm vi nhóm giữa các service, env hoặc nguồn tùy cơ chế sản phẩm. Đừng suy ra cùng chuỗi fingerprint chắc chắn có cùng phạm vi toàn tổ chức; hãy kiểm tra cách hệ thống thực tế áp dụng.
-
-## 13. Stack trace và distributed trace bổ sung cho nhau
-
-Stack trace giúp tìm code path của lỗi. Distributed trace giúp xem lỗi xảy ra trong hoạt động nào, gọi dependency nào, có retry không và kết quả của toàn bộ request là gì.
-
-Một trình tự điều tra:
-
-1. Mở issue và xem một số occurrence đại diện.
-2. Xác nhận loại lỗi, stack, service, env, version và thời gian.
-3. Nếu có liên kết trace được hỗ trợ, đi tới span hoặc trace tương ứng.
-4. Đọc dependency, timeout, retry và các nhánh xử lý quanh lỗi.
-5. Đối chiếu logs cùng metrics trong khoảng liên quan.
-6. Kiểm tra kết quả nghiệp vụ cuối thay vì chỉ trạng thái một span.
-
-Một exception được bắt rồi trả fallback có thể làm dependency span lỗi nhưng request cuối vẫn trả thành công theo chính sách ứng dụng. Cần biết fallback có đáp ứng nghiệp vụ không, không chỉ thấy mã HTTP 200.
-
-Ngược lại, một response lỗi không phải lúc nào cũng có exception stack hữu ích. Lỗi có thể được tạo bằng kiểm tra điều kiện và trả status. Cách instrument cùng dữ liệu ứng dụng quyết định bằng chứng có sẵn.
-
-## 14. Một request có thể tạo nhiều lỗi quan sát được
-
-Giả sử 10.000 request có 50 request gặp một dependency lỗi. Mỗi request đó thử ba lần và mỗi lần đều ghi một error event:
+Example of an issue with occurrences in both versions:
 
 ```text
-Request bị ảnh hưởng: 50
-Error events từ các lần thử: 150
-Tỷ lệ request bị ảnh hưởng: 50 / 10.000 = 0,5%
-Tỷ lệ event/request: 150 / 10.000 = 1,5%
+checkout-41: already appeared earlier
+checkout-42: continues to appear after deploy
 ```
 
-Hai tỷ lệ có mẫu số và ý nghĩa khác nhau. Chưa kể một lần thử có thể tạo cả span lỗi và log lỗi tùy cách thu thập. Không mặc định các nguồn tự khử trùng mọi sự kiện của cùng request.
+That differs from an error first observed only in `checkout-42`. However, "first seen" in observational data is not necessarily the absolute first occurrence in system history. Newly enabled collection, retention, backfill, or grouping rule changes can affect interpretation.
 
-Vì vậy, số occurrence giúp hiểu tần suất dữ liệu lỗi, nhưng không tự bằng số user, request hoặc giao dịch thất bại. Muốn đo tác động cần phép đếm ở đơn vị phù hợp.
+Do not add `version` to a fingerprint out of habit if the goal is to track the same problem across releases. Doing so can create a new issue on every release even when the bug remains unfixed. Conversely, genuinely different behavioral changes should be reviewed to avoid meaningless merging.
 
-Một lỗi nền có thể ảnh hưởng nhiều request mà không tạo một occurrence cho mỗi người dùng. Ngược lại, một người dùng có thể tạo nhiều request và nhiều retry. Giữ rõ đơn vị khi báo cáo tác động.
+Grouping scope across services, environments, or sources depends on product behavior. Do not infer that identical fingerprint strings guarantee an organization-wide scope; verify how the actual system applies them.
 
-## 15. Ưu tiên issue theo tác động
+## 13. Stack Traces and Distributed Traces Complement Each Other
 
-Không nên chỉ sắp xếp theo số occurrence. Một lỗi xuất hiện ít nhưng làm thanh toán thất bại có thể quan trọng hơn một lỗi lặp nhiều ở một tác vụ phụ được phục hồi an toàn.
+A stack trace helps locate the code path of the error. A distributed trace shows which operation failed, which dependency was called, whether retries occurred, and what the overall request outcome was.
 
-| Góc nhìn | Câu hỏi |
+An investigation sequence:
+
+1. Open the issue and inspect several representative occurrences.
+2. Confirm error type, stack, `service`, `env`, `version`, and timestamp.
+3. If supported trace links exist, navigate to the corresponding span or trace.
+4. Read dependencies, timeouts, retries, and execution branches around the error.
+5. Cross-check logs and metrics within the relevant timeframe.
+6. Check the final business outcome rather than just a single span's status.
+
+An exception caught and handled with a fallback can mark a dependency span as errored while the final request still returns success per application policy. You need to know whether the fallback satisfies business requirements, not merely see HTTP 200.
+
+Conversely, an error response does not always come with a useful exception stack. Errors may be generated via conditional checks returning a status. Instrumentation and application data determine what evidence is available.
+
+## 14. One Request Can Produce Multiple Observable Errors
+
+Suppose out of 10,000 requests, 50 encounter a failing dependency. Each of those requests retries three times and each attempt logs an error event:
+
+```text
+Affected requests: 50
+Error events from attempts: 150
+Affected request rate: 50 / 10,000 = 0.5%
+Event-to-request ratio: 150 / 10,000 = 1.5%
+```
+
+The two ratios have different denominators and meanings. Furthermore, a single attempt may produce both an error span and an error log depending on collection. Do not assume sources automatically deduplicate every event from the same request.
+
+Therefore, occurrence counts help show error data frequency, but do not automatically equal failed users, requests, or transactions. Measuring impact requires counting in the appropriate unit.
+
+A background error can affect many requests without generating one occurrence per user. Conversely, one user can trigger many requests and retries. Keep units explicit when reporting impact.
+
+## 15. Prioritize Issues by Impact
+
+Do not sort solely by occurrence count. An infrequent error that blocks checkout may be far more critical than a frequent error in a secondary task that recovers safely.
+
+| Perspective | Question |
 |---|---|
-| Nghiệp vụ | Người dùng không thực hiện được việc gì? |
-| Phạm vi | Service, endpoint, region, version hoặc nhóm workload nào bị ảnh hưởng? |
-| Tần suất | Lỗi đang tăng, giảm hay chỉ có một đợt? |
-| Kết quả cuối | Có fallback, retry thành công hay thất bại hoàn toàn? |
-| Độ mới | Lỗi mới được quan sát sau thay đổi nào? |
-| Tài nguyên | Lỗi có làm cạn pool, backlog hoặc tăng tải do retry không? |
-| Độ tin cậy dữ liệu | Nhóm có đồng nhất và dữ liệu có bị thiếu không? |
+| Business | What can users no longer do? |
+| Scope | Which service, endpoint, region, version, or workload group is affected? |
+| Frequency | Is the error rising, falling, or a single spike? |
+| Final outcome | Is there a fallback, successful retry, or complete failure? |
+| Recency | After which change was the error newly observed? |
+| Resources | Is the error exhausting pools, building backlogs, or amplifying load via retries? |
+| Data reliability | Is the group homogeneous and is any data missing? |
 
-Dùng metrics tỷ lệ lỗi và latency để đặt occurrence vào bối cảnh traffic. Một issue tăng gấp đôi khi traffic tăng gấp mười khác với issue tăng gấp đôi khi traffic giảm.
+Use error rate and latency metrics to put occurrences into traffic context. An issue that doubles while traffic grows tenfold differs from an issue that doubles while traffic drops.
 
-Gắn ownership theo service hoặc đường nghiệp vụ thực tế. Một stack ở thư viện dùng chung không tự nghĩa đội thư viện là bên cần xử lý sự cố; lỗi có thể do cấu hình hoặc cách dùng ở ứng dụng.
+Assign ownership based on the actual service or business path. A stack inside a shared library does not automatically mean the library team owns the incident; the cause may be application configuration or usage.
 
-## 16. Quy trình triage một issue
+## 16. Issue Triage Workflow
 
-Có thể dùng một vòng điều tra ngắn:
+You can use a short investigation loop:
 
 ```mermaid
 flowchart TD
-    A[Issue cần xem] --> B[Kiểm tra một số occurrence]
-    B --> C{Nhóm có đồng nhất?}
-    C -->|Chưa| D[Kiểm tra schema stack và quy tắc nhóm]
-    C -->|Có| E[Xác định service env version và tác động]
+    A[Issue to review] --> B[Inspect several occurrences]
+    B --> C{Is the group homogeneous?}
+    C -->|No| D[Check schema, stack, and grouping rules]
+    C -->|Yes| E[Identify service, env, version, and impact]
     D --> E
-    E --> F[Liên kết logs traces metrics]
-    F --> G[Giả thuyết nguyên nhân]
-    G --> H[Thay đổi hoặc giảm tác động]
-    H --> I[Xác minh dưới traffic phù hợp]
+    E --> F[Correlate logs, traces, metrics]
+    F --> G[Hypothesize cause]
+    G --> H[Change or mitigate impact]
+    H --> I[Verify under appropriate traffic]
 ```
 
-Một occurrence đầu tiên giúp bắt đầu, nhưng không luôn đại diện cả nhóm. Chọn thêm mẫu từ thời điểm khác, version khác và đường gọi khác nếu issue có nhiều biến thể.
+The first occurrence helps you get started, but does not always represent the entire group. Pick additional samples from different times, versions, and call paths if the issue has multiple variants.
 
-Ghi riêng điều đã biết và điều đang giả định. Ví dụ “SocketTimeoutException ở InventoryClient” là bằng chứng stack. “Inventory server quá tải” mới là giả thuyết cần metrics hoặc dữ liệu downstream xác nhận; network, pool hoặc deadline cũng có thể liên quan.
+Record known facts separately from assumptions. For example, "`SocketTimeoutException` in `InventoryClient`" is stack evidence. "Inventory server is overloaded" is only a hypothesis requiring downstream metrics or data to confirm; network, pool, or deadline issues may also be involved.
 
-Việc đóng, giải quyết hoặc đánh dấu trạng thái trong công cụ là thao tác quản lý. Nó không tự xác nhận code đã được sửa trên mọi instance đang phục vụ traffic.
+Closing, resolving, or changing state in the tool is a management action. It does not by itself verify that fixed code is running on every instance serving traffic.
 
-## 17. Tình huống: issue timeout có hai nguyên nhân
+## 17. Scenario: A Timeout Issue With Two Causes
 
-Một issue có nhiều timeout ở cùng client đọc inventory. Ban đầu đội vận hành cho rằng tất cả do inventory server chậm.
+An issue has many timeouts in the same inventory-reading client. Initially, operations assumed all were caused by a slow inventory server.
 
-Các occurrence được chia theo version và thời gian cho thấy:
+Splitting occurrences by version and time reveals:
 
-- Version cũ có một số timeout trùng với đợt downstream latency tăng.
-- Version mới có nhiều timeout ngay cả khi downstream ổn định.
-- Traces ở version mới có thời gian chờ pool dài trước khi gửi yêu cầu.
-- Stack wrapper giống nhau nên dữ liệu đã được nhóm gần nhau.
+- The older version has some timeouts coinciding with a spike in downstream latency.
+- The newer version has many timeouts even when downstream is stable.
+- Traces in the newer version show long pool wait times before sending requests.
+- Because the wrapper stack is identical, the records were grouped together.
 
-Nhóm lỗi hữu ích vì cùng đường nghiệp vụ bị ảnh hưởng, nhưng chưa đủ chứng minh một nguyên nhân. Cần tách các giả thuyết: downstream chậm ở một thời điểm và cấu hình/tài nguyên client ở một version.
+The error group is useful because the same business path is affected, but it is not enough to prove a single cause. You must separate the hypotheses: slow downstream at one point in time vs. client configuration/resource contention in a specific version.
 
-Quyết định giữ hay tách issue phụ thuộc khả năng của công cụ cùng mục tiêu theo dõi. Dù chọn cách nào, phần ghi nhận cần phân biệt hai điều kiện và hai phép xác minh. Không dùng cùng cách khắc phục cho mọi occurrence chỉ vì chúng đang ở một nhóm.
+Deciding whether to keep or split the issue depends on tool capabilities and tracking goals. Either way, documentation must distinguish the two conditions and two verification checks. Do not apply the same remediation to every occurrence simply because they share a group.
 
-## 18. Tình huống: nhiều issue sau khi đổi cách ghi log
+## 18. Scenario: Many Issues After Changing Logging
 
-Sau một bản triển khai, số issue tăng đột biến nhưng tỷ lệ request thất bại không đổi. Message mới chứa mã đơn hàng và timestamp, còn formatter không giữ exception thành trường stack như trước.
+After a deployment, the number of issues spikes sharply while the failed request rate stays flat. New messages include the order ID and timestamp, and the formatter no longer preserves the exception in a stack field as before.
 
-Hướng kiểm tra là so một mẫu log trước và sau:
+The check is to compare a log sample before and after:
 
-1. Loại lỗi và stack có còn được parse đúng không?
-2. Message có đưa thêm phần biến thiên không?
-3. Một stack có bị tách thành nhiều log không?
-4. Cùng exception có bị log lại ở nhiều lớp không?
-5. Pipeline có thay đổi mapping hoặc redaction không?
+1. Are error type and stack still parsed properly?
+2. Did the message introduce variable parts?
+3. Is a single stack being split into multiple logs?
+4. Is the same exception being logged again across multiple layers?
+5. Did the pipeline change mapping or redaction?
 
-Nếu nguyên nhân là dữ liệu nhóm bị thay đổi, sửa schema và xác minh dữ liệu mới trước khi kết luận ứng dụng có thêm nhiều bug. Ghi thời điểm đổi cách ghi log vì số issue ở hai giai đoạn có thể không cùng định nghĩa.
+If the cause is a change in grouping data, fix the schema and verify new data before concluding the application introduced many bugs. Note when the logging change occurred because issue counts across the two periods no longer share the same definition.
 
-Không giải quyết bằng cách đặt một fingerprint chung cho mọi lỗi. Cách đó có thể làm số nhóm giảm nhưng che các vấn đề thật khác nhau.
+Do not solve this by setting one global fingerprint for all errors. That may shrink the group count while hiding genuinely distinct problems.
 
-## 19. Xác minh sau khi sửa
+## 19. Verification After a Fix
 
-Một sửa lỗi cần được xác nhận ở đúng version, môi trường và traffic. Không thấy occurrence mới trong một khoảng vắng request chưa đủ bằng chứng.
+A fix must be confirmed on the right version, environment, and traffic. Seeing no new occurrences during a quiet traffic window is insufficient evidence.
 
-Các bước nên có:
+Recommended steps:
 
-- Xác nhận artifact và version đã tới các instance cần thiết.
-- Kiểm tra còn version cũ phục vụ request không.
-- Tạo hoặc quan sát đường xử lý từng gây lỗi với dữ liệu phù hợp.
-- Đối chiếu occurrence theo thời gian cùng kết quả request và nghiệp vụ.
-- Kiểm tra retry, fallback, latency và tài nguyên để phát hiện lỗi bị che hoặc chuyển dạng.
-- Giữ thời gian quan sát đủ cho điều kiện kích hoạt, nhất là lỗi theo lịch hoặc tải cao.
+- Verify the artifact and version have reached the required instances.
+- Check whether older versions are still serving requests.
+- Trigger or observe the previously failing path with appropriate data.
+- Compare occurrences over time alongside request and business outcomes.
+- Check retries, fallbacks, latency, and resources to catch masked or shifted errors.
+- Observe long enough for trigger conditions, especially scheduled or high-load errors.
 
-Nếu stack hoặc message thay đổi sau sửa, lỗi có thể xuất hiện dưới issue khác. Giảm occurrence ở nhóm cũ chưa chắc nghĩa nguyên nhân biến mất. Xem cả tỷ lệ lỗi tổng, các nhóm mới và kết quả nghiệp vụ.
+If the stack or message changes after the fix, the error may reappear under a different issue. Fewer occurrences in the old group do not guarantee the cause disappeared. Watch overall error rates, new groups, and business outcomes.
 
-Ngược lại, occurrence từ version cũ còn chạy hoặc dữ liệu đến trễ không tự chứng minh sửa lỗi ở version mới thất bại. Cần đọc version và timestamp của sự kiện thay vì chỉ thời điểm nó xuất hiện trên giao diện.
+Conversely, occurrences from a still-running old version or delayed data do not prove the fix in the new version failed. Read the event's `version` and timestamp rather than only when it appeared in the UI.
 
-## 20. Bài thực hành nhóm lỗi có kiểm soát
+## 20. Controlled Error Grouping Lab
 
-Dùng ứng dụng lab và dữ liệu giả. Chuẩn bị các trường hợp có kết quả biết trước, không cần tạo tải lớn:
+Use a lab application and synthetic data. Prepare cases with known expected outcomes without needing heavy load:
 
-| Trường hợp | Thay đổi có chủ đích | Điều kiểm chứng |
+| Case | Intentional Change | What to Verify |
 |---|---|---|
-| Cùng lỗi lặp | Giữ code path, đổi mã dữ liệu giả | Nhóm có bị tách vì giá trị biến thiên không |
-| Khác nguyên nhân | Cùng wrapper, cause khác | Có giữ đủ chuỗi nguyên nhân để phân biệt không |
-| Khác đường gọi | Cùng loại exception, thao tác khác | Nhóm có phù hợp mục tiêu điều tra không |
-| Qua version | Thay version, giữ lỗi logic | Theo dõi được lỗi còn tồn tại sau deploy không |
-| Retry | Một request có nhiều lần thử | Phân biệt occurrence với request bị ảnh hưởng |
-| Fallback | Dependency lỗi, kết quả cuối được phục hồi | Hiểu lỗi kỹ thuật và kết quả nghiệp vụ |
-| Thiếu stack | Bản ghi chỉ có message | Nhận ra giới hạn dữ liệu trước khi chỉnh nhóm |
+| Repeated same error | Keep code path, change synthetic ID | Does the group split due to variable values? |
+| Different cause | Same wrapper, different cause | Is enough of the cause chain preserved to distinguish them? |
+| Different call path | Same exception type, different operation | Does grouping match investigation goals? |
+| Across versions | Change version, keep logic bug | Can you track that the error persists after deploy? |
+| Retry | One request with multiple attempts | Distinguish occurrences from affected requests |
+| Fallback | Dependency fails, final outcome recovers | Understand technical error vs. business outcome |
+| Missing stack | Record has message only | Recognize data limitations before tuning grouping |
 
-Với mỗi trường hợp, ghi dữ liệu đầu vào, nguồn thu thập, nhóm nhận được và kỳ vọng. Nếu sản phẩm hoặc cấu hình không nhận một loại dữ liệu, ghi rõ điều kiện còn thiếu thay vì suy ra thuật toán nhóm sai.
+For each case, record the input data, collection source, resulting group, and expectation. If the product or configuration does not ingest a given data type, note the missing prerequisite instead of assuming the grouping algorithm is broken.
 
-Chỉ thử fingerprint tùy chỉnh sau khi hiểu nhóm tự động và xác nhận nguồn hỗ trợ. Kiểm tra lại cả trường hợp cần gộp lẫn trường hợp cần tách.
+Only test custom fingerprints after understanding automatic grouping and confirming source support. Retest both cases that should merge and cases that should remain separate.
 
-## 21. Dữ liệu nhạy cảm, cardinality và chi phí
+## 21. Sensitive Data, Cardinality, and Cost
 
-Thông báo exception có thể chứa URL, query, dữ liệu người dùng hoặc thông tin kết nối. Stack cũng có thể để lộ cấu trúc code và thư viện. Chọn dữ liệu cần thiết, che phần nhạy cảm theo chính sách và kiểm tra kết quả sau xử lý.
+Exception messages may contain URLs, queries, user data, or connection details. Stacks can also expose code structure and libraries. Select necessary data, mask sensitive parts per policy, and inspect post-processing output.
 
-Tránh hai cực: đưa toàn bộ payload vào error message, hoặc xóa sạch loại lỗi cùng stack khiến nhóm không còn hữu ích. Thường nên giữ thông tin kỹ thuật ổn định và đưa bối cảnh được phép vào trường riêng.
+Avoid both extremes: dumping full payloads into error messages, or stripping error types and stacks until groups become useless. Usually you should keep stable technical information and put permitted context in separate fields.
 
-Các định danh biến thiên như request ID có thể hữu ích cho tìm một lần xử lý, nhưng không nên được dùng làm fingerprint hay tag cho mọi metric. `service`, `env`, `version`, route chuẩn hóa và loại thao tác ổn định thường dễ tổng hợp hơn.
+Variable identifiers like request IDs can be helpful for looking up a single execution, but should not be used as fingerprints or tags on every metric. `service`, `env`, `version`, normalized routes, and stable operation types are easier to aggregate.
 
-Giảm số issue bằng cách gộp rộng không có nghĩa lượng dữ liệu thu thập hoặc chi phí đã giảm. Chi phí phụ thuộc nguồn và cách tính của sản phẩm đang áp dụng. Theo dõi lượng logs/traces, mức lặp do retry và giá trị của dữ liệu, đồng thời giữ bằng chứng cần cho điều tra.
+Reducing issue counts by merging broadly does not mean collected data volume or cost decreased. Cost depends on the source and pricing model of the product in use. Monitor log/trace volume, retry duplication, and data value while preserving evidence needed for investigation.
 
-Error Tracking tổ chức dữ liệu lỗi; nó không thay thế hoàn toàn alerting, SLO, logs, APM hay kiểm thử. Một nhóm lỗi đã được theo dõi vẫn cần cơ chế phát hiện tác động và quy trình xử lý phù hợp.
+Error Tracking organizes error data; it does not fully replace alerting, SLOs, logs, APM, or testing. A tracked error group still needs impact detection and an appropriate response workflow.
 
-## 22. Mẫu ghi nhận issue
+## 22. Issue Record Template
 
 ```text
-Mô tả vấn đề và tác động:
+Problem description and impact:
 Service / env / version:
-Nguồn dữ liệu lỗi:
-Thời gian được quan sát:
+Error data source:
+Observation window:
 
-Dấu hiệu nhận diện:
-Loại exception:
-Message ổn định:
-Call path và cause quan trọng:
-Fingerprint tùy chỉnh có dùng không:
+Identification signature:
+Exception type:
+Stable message:
+Important call path and cause:
+Custom fingerprint used?:
 
-Kiểm tra nhóm:
-Các occurrence đại diện:
-Dấu hiệu tách quá nhiều hoặc gộp quá rộng:
-Khác biệt theo version / endpoint / thời gian:
+Group check:
+Representative occurrences:
+Signs of over-splitting or over-merging:
+Differences by version / endpoint / time:
 
-Tác động:
-Occurrences và đơn vị đếm:
-Request/giao dịch/người dùng bị ảnh hưởng:
-Retry / fallback / kết quả cuối:
-Trace, logs và metrics hỗ trợ:
+Impact:
+Occurrences and counting unit:
+Affected requests/transactions/users:
+Retry / fallback / final outcome:
+Supporting traces, logs, and metrics:
 
-Giả thuyết nguyên nhân:
-Thay đổi khắc phục:
-Version đã triển khai:
-Cách xác minh và thời gian quan sát:
-Giới hạn dữ liệu còn lại:
+Cause hypothesis:
+Remediation change:
+Deployed version:
+Verification method and observation window:
+Remaining data limitations:
 ```
 
-Mẫu giúp chuyển từ “có nhiều lỗi” sang một vấn đề có phạm vi, ownership và tiêu chí xác nhận rõ ràng.
+This template turns "there are many errors" into a scoped problem with clear ownership and verification criteria.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-1. Vì sao một issue chưa phải bằng chứng mọi occurrence có cùng nguyên nhân gốc?
-2. Stack trace và distributed trace trả lời hai câu hỏi khác nhau nào?
-3. Những thông tin nào mất đi khi chỉ ghi `exception.getMessage()`?
-4. Vì sao order ID hoặc trace ID không phù hợp làm fingerprint cho lỗi lặp lại?
-5. Làm sao nhận ra một issue đang gộp quá rộng?
-6. Nếu số issue tăng mà tỷ lệ request lỗi không đổi, bạn sẽ kiểm tra dữ liệu ở đâu trước?
-7. Một request retry ba lần ảnh hưởng cách đọc occurrence count thế nào?
-8. Vì sao dependency span lỗi có thể đi cùng response thành công?
-9. Khi một lỗi tồn tại qua nhiều version, thêm version vào fingerprint có thể gây hệ quả gì?
-10. Không có occurrence mới trong một giờ có đủ xác nhận sửa lỗi không?
-11. Vì sao message hoặc stack đổi sau deploy có thể làm việc xác minh khó hơn?
-12. Bạn sẽ ưu tiên một lỗi ít occurrence nhưng chặn thanh toán so với một lỗi được fallback an toàn như thế nào?
+1. Why is an issue not proof that every occurrence shares the same root cause?
+2. What two different questions do a stack trace and a distributed trace answer?
+3. What information is lost when logging only `exception.getMessage()`?
+4. Why are order IDs or trace IDs unsuitable as fingerprints for recurring errors?
+5. How do you recognize that an issue is over-merging too broadly?
+6. If issue counts rise while the failed request rate stays unchanged, where would you check the data first?
+7. How does a request retrying three times affect how you read occurrence counts?
+8. Why can a failing dependency span coexist with a successful response?
+9. When a bug spans multiple versions, what consequence can adding `version` to the fingerprint cause?
+10. Is having no new occurrences for one hour sufficient to confirm a fix?
+11. Why can a message or stack change after deployment make verification harder?
+12. How would you prioritize a low-occurrence error blocking checkout versus a high-occurrence error safely handled by a fallback?
 
-Hãy dùng nhóm lỗi như điểm bắt đầu của điều tra: kiểm tra dữ liệu và tính đồng nhất của nhóm, nối về logs cùng APM, đo tác động ở đúng đơn vị và xác minh kết quả sau thay đổi. Một nhóm hữu ích giúp giảm công việc lặp mà vẫn giữ được khác biệt cần thiết để tìm nguyên nhân.
+Use error groups as the starting point of investigation: verify data and group homogeneity, correlate back to logs and APM, measure impact in the right units, and verify outcomes after changes. A useful group reduces repetitive work while preserving the distinctions needed to find the cause.

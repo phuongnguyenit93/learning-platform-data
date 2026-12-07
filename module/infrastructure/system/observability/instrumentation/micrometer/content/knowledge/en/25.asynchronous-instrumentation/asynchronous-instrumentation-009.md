@@ -1,47 +1,47 @@
-# Kiểm thử hoàn tất chậm, lỗi bất đồng bộ và tác vụ bị hủy
+# Testing Slow Completions, Async Errors, and Cancelled Tasks
 
-## Mục tiêu
+## Objectives
 
-Trong xử lý bất đồng bộ, lời gọi phương thức thường kết thúc trước khi công việc thật sự hoàn tất. Một phương thức có thể trả về CompletableFuture hoặc CompletionStage ngay sau khi gửi tác vụ sang executor, gọi HTTP client hay publish message. Nếu dừng Timer ngay khi phương thức trả về, metric chỉ đo thời gian gửi tác vụ, không đo thời gian chờ kết quả.
+In asynchronous processing, a method call typically returns before the actual work completes. A method may return a CompletableFuture or CompletionStage immediately after submitting a task to an executor, invoking an HTTP client, or publishing a message. If you stop a Timer right when the method returns, the metric only measures task submission time, not the time waiting for the result.
 
-Muốn đo đúng latency bất đồng bộ, instrumentation phải giữ trạng thái bắt đầu cho đến khi stage hoàn tất. Đồng thời, nó cần phân biệt kết quả thành công, lỗi, timeout và cancellation. Các trường hợp này có thể có cùng thời lượng nhưng mang ý nghĩa vận hành khác nhau.
+To measure asynchronous latency accurately, instrumentation must hold the start state until the stage completes. At the same time, it must distinguish success, error, timeout, and cancellation outcomes. These cases may have the same duration yet carry very different operational meanings.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định ranh giới bắt đầu và kết thúc của một thao tác bất đồng bộ.
-- Dùng Timer.Sample để ghi thời gian khi CompletionStage hoàn tất.
-- Phân loại success, error, timeout và cancelled bằng tag có cardinality thấp.
-- Hiểu khác biệt giữa cancellation signal và việc công việc nền thực sự dừng.
-- Kiểm thử hoàn tất chậm bằng MockClock, không dùng Thread.sleep().
-- Tránh ghi metric hai lần khi có nhiều callback hoặc nhiều lớp instrumentation.
+- Identify the start and end boundaries of an asynchronous operation.
+- Use Timer.Sample to record duration when a CompletionStage completes.
+- Classify success, error, timeout, and cancelled with low-cardinality tags.
+- Understand the difference between a cancellation signal and background work actually stopping.
+- Test slow completions using MockClock without Thread.sleep().
+- Avoid double-recording metrics when multiple callbacks or instrumentation layers exist.
 
-## Vì sao đo bất đồng bộ cần giữ trạng thái đến lúc hoàn tất?
+## Why does measuring async operations require keeping state until completion?
 
-Xét một thao tác gọi dịch vụ từ xa:
+Consider a remote service call:
 
 ~~~java
 CompletableFuture<Response> future = client.fetchAsync();
 return future;
 ~~~
 
-Lời gọi fetchAsync() có thể chỉ mất vài mili giây để tạo request và trả về future. Phản hồi có thể đến sau vài trăm mili giây hoặc vài giây. Nếu dùng Timer.record() quanh lời gọi trên, Timer chỉ đo thời gian khởi tạo request.
+The call to fetchAsync() may take only a few milliseconds to build the request and return the future. The response might arrive hundreds of milliseconds or several seconds later. If you wrap that call with Timer.record(), the Timer only measures request initialization time.
 
-Hãy phân biệt các khoảng thời gian:
+Distinguish these time intervals:
 
-| Khoảng đo | Bắt đầu | Kết thúc | Câu hỏi được trả lời |
+| Measurement interval | Starts | Ends | Question answered |
 |---|---|---|---|
-| Submission latency | Trước khi submit/gọi client | Khi nhận được future | Việc gửi tác vụ mất bao lâu? |
-| Queue wait | Khi tác vụ được submit | Khi worker bắt đầu chạy | Tác vụ phải chờ bao lâu trong queue? |
-| Execution time | Khi worker bắt đầu xử lý | Khi xử lý kết thúc | Phần xử lý trên worker mất bao lâu? |
-| End-to-end async latency | Trước khi khởi tạo thao tác | Khi stage hoàn tất | Người gọi phải chờ bao lâu để nhận kết quả cuối cùng? |
+| Submission latency | Before submitting/calling client | When the future is returned | How long does it take to submit the task? |
+| Queue wait | When the task is submitted | When the worker starts running | How long did the task wait in the queue? |
+| Execution time | When the worker starts processing | When processing ends | How long did worker processing take? |
+| End-to-end async latency | Before initiating the operation | When the stage completes | How long did the caller wait to receive the final result? |
 
-Không có một khoảng đo đúng cho mọi câu hỏi. Ví dụ, latency của một lời gọi HTTP bất đồng bộ thường cần bao gồm cả thời gian chờ mạng; thời gian thực thi của callback trên worker lại là một metric khác.
+No single measurement interval answers every question. For example, the latency of an asynchronous HTTP call usually needs to include network wait time; callback execution time on a worker is a separate metric.
 
-## Dùng Timer.Sample và dừng ở callback hoàn tất
+## Using Timer.Sample and stopping in the completion callback
 
-Timer.Sample lưu thời điểm bắt đầu bằng monotonic clock của MeterRegistry. Ta có thể tạo sample trước khi gọi thao tác bất đồng bộ và dừng nó trong callback khi CompletionStage hoàn tất.
+Timer.Sample stores the start time using MeterRegistry's monotonic clock. You can create a sample before invoking the asynchronous operation and stop it in the callback when the CompletionStage completes.
 
-Ví dụ đơn giản:
+Simple example:
 
 ~~~java
 Timer.Sample sample = Timer.start(registry);
@@ -56,24 +56,24 @@ stage.whenComplete((response, error) -> {
 return stage;
 ~~~
 
-Timer chỉ được cập nhật khi stage hoàn tất. Nếu stage đang chờ, count của Timer chưa tăng. Thời gian được đo là khoảng từ trước khi gọi client đến lúc stage phát tín hiệu hoàn tất.
+The Timer is updated only when the stage completes. While the stage is pending, the Timer's count does not increase. The measured duration is the interval from right before calling the client until the stage signals completion.
 
-Không dùng Timer.record(() -> client.fetchAsync()) cho mục tiêu này. Lambda kết thúc ngay khi trả về CompletionStage, nên thời gian chờ bất đồng bộ nằm ngoài khoảng đo.
+Do not use `Timer.record(() -> client.fetchAsync())` for this purpose. The lambda returns as soon as it produces the CompletionStage, leaving the asynchronous wait time outside the measurement.
 
-### Đăng ký Timer sau khi biết kết quả
+### Registering the Timer after knowing the outcome
 
-Timer.Sample cho phép chọn Timer khi dừng sample. Nhờ đó có thể thêm outcome vào tag dựa trên kết quả cuối cùng:
+Timer.Sample allows choosing the Timer when stopping the sample. That lets you add an outcome tag based on the final result:
 
-- success: stage hoàn tất bình thường.
-- error: stage hoàn tất ngoại lệ do lỗi xử lý.
-- timeout: stage hoàn tất với TimeoutException.
-- cancelled: stage hoàn tất do CancellationException.
+- success: the stage completed normally.
+- error: the stage completed exceptionally due to a processing error.
+- timeout: the stage completed with TimeoutException.
+- cancelled: the stage completed due to CancellationException.
 
-Giữ các giá trị outcome trong một tập hữu hạn. Không dùng exception message, request ID hoặc dữ liệu đầu vào làm tag.
+Keep outcome values in a finite set. Do not use exception messages, request IDs, or input data as tags.
 
-## Tạo lớp instrumentation cho CompletionStage
+## Building an instrumentation wrapper for CompletionStage
 
-Ví dụ sau đo từ lúc bắt đầu gọi hàm cung cấp stage cho đến khi stage nguồn hoàn tất. Nó xử lý cả lỗi đồng bộ khi gọi hàm và lỗi bất đồng bộ khi stage hoàn tất:
+The following example measures from the moment the stage-providing function is invoked until the source stage completes. It handles both synchronous exceptions when calling the function and asynchronous errors when the stage completes:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -113,7 +113,7 @@ public final class AsyncOperationMetrics {
         source.whenComplete((result, failure) ->
                 stop(sample, operation, classify(failure)));
 
-        // Trả về stage nguồn, không tạo thêm một stage phụ.
+        // Return the source stage without creating an extra dependent stage.
         return source;
     }
 
@@ -149,7 +149,7 @@ public final class AsyncOperationMetrics {
 }
 ~~~
 
-Cách sử dụng:
+Usage:
 
 ~~~java
 CompletionStage<Profile> profile = metrics.observe(
@@ -158,32 +158,32 @@ CompletionStage<Profile> profile = metrics.observe(
 );
 ~~~
 
-Supplier giúp instrumentation bắt đầu sample trước khi gọi client. Nếu truyền một future đã được tạo từ trước, thời gian trước khi gọi observe() sẽ không được tính.
+Using a Supplier allows instrumentation to start the sample before calling the client. If you pass an already-created future, the time before calling observe() will be excluded.
 
-Callback whenComplete được gắn vào stage nguồn. Phương thức whenComplete trả về một stage phụ; ví dụ không trả stage phụ đó mà trả về source. Nhờ vậy, caller vẫn tương tác với chính stage mà client cung cấp. Callback chỉ làm công việc instrumentation ngắn gọn và không nên ném exception.
+The `whenComplete` callback is attached to the source stage. `whenComplete` returns a dependent stage; the example returns `source` rather than that dependent stage so the caller continues interacting with the exact stage provided by the client. The callback should perform only brief instrumentation work and should not throw exceptions.
 
-CompletionStage chỉ hoàn tất một lần, nên callback hoàn tất chỉ ghi một observation. Lỗi đồng bộ khi invocation.get() ném exception đi qua nhánh riêng và cũng chỉ dừng sample một lần. CompletionStage không định nghĩa cancel(); khả năng hủy phụ thuộc API của stage nguồn. Nếu nguồn là CompletableFuture, caller có thể hủy chính future đó. Không giả định toCompletableFuture() trên mọi implementation sẽ hủy computation gốc.
+A CompletionStage completes only once, so the completion callback records only one observation. Synchronous errors when `invocation.get()` throws take a separate branch and also stop the sample only once. CompletionStage does not define `cancel()`; cancellability depends on the source stage's API. If the source is a CompletableFuture, the caller can cancel that future directly. Do not assume calling `toCompletableFuture()` on every implementation will cancel the underlying computation.
 
-### Giữ tag có cardinality thấp
+### Keeping tags low-cardinality
 
-Tag operation nên là tên thao tác cố định như profile.load, payment.authorize hoặc inventory.reserve. Tag outcome chỉ nên nhận success, error, timeout hoặc cancelled.
+The `operation` tag should be a fixed operation name such as profile.load, payment.authorize, or inventory.reserve. The `outcome` tag should take only success, error, timeout, or cancelled.
 
-Không thêm các tag sau:
+Do not add the following tags:
 
-- profileId, orderId hoặc requestId.
-- URL đầy đủ hoặc query string.
-- Exception message.
-- Nội dung response hoặc payload.
+- profileId, orderId, or requestId.
+- Full URLs or query strings.
+- Exception messages.
+- Response contents or payloads.
 
-Nếu cần biết loại exception để điều tra, ghi exception class vào log hoặc trace. Nếu số lớp exception được kiểm soát và thật sự cần phân tích bằng metrics, hãy chuẩn hóa thành một nhóm lỗi hữu hạn thay vì xuất tên exception tùy ý.
+If you need to know the exception type for investigation, log the exception class or put it in traces. If exception classes are well controlled and truly needed for metric analysis, normalize them into a finite group of error categories rather than exporting arbitrary exception names.
 
-## Phân biệt lỗi bất đồng bộ, timeout và cancellation
+## Distinguishing async errors, timeouts, and cancellation
 
-### Lỗi bất đồng bộ
+### Async errors
 
-Khi stage hoàn tất ngoại lệ, whenComplete nhận Throwable ở tham số failure. Với CompletableFuture, lỗi có thể được bọc trong CompletionException; khi dùng get(), lỗi cũng có thể được bọc trong ExecutionException. Hãy bỏ các lớp wrapper này để phân loại nguyên nhân gốc.
+When a stage completes exceptionally, `whenComplete` receives a `Throwable` in the `failure` parameter. With CompletableFuture, the error may be wrapped in CompletionException; when using `get()`, it may also be wrapped in ExecutionException. Unwrap these wrappers to classify the root cause.
 
-Ví dụ:
+Example:
 
 ~~~java
 CompletableFuture<Response> source = new CompletableFuture<>();
@@ -193,11 +193,11 @@ source.completeExceptionally(
 );
 ~~~
 
-Instrumentation ghi outcome=error. Metric không nên lưu message của exception làm tag.
+Instrumentation records `outcome=error`. Metrics should not store the exception message as a tag.
 
 ### Timeout
 
-CompletableFuture.orTimeout(...) hoàn tất future ngoại lệ bằng TimeoutException nếu không có kết quả trước thời hạn:
+`CompletableFuture.orTimeout(...)` completes the future exceptionally with TimeoutException if no result arrives before the deadline:
 
 ~~~java
 CompletableFuture<Response> source = client.fetchAsync()
@@ -205,13 +205,13 @@ CompletableFuture<Response> source = client.fetchAsync()
         .orTimeout(2, TimeUnit.SECONDS);
 ~~~
 
-Nếu stage được instrumentation quan sát là source sau khi áp dụng orTimeout(), callback sẽ nhận TimeoutException và ghi outcome=timeout.
+If the observed stage is `source` after applying `orTimeout()`, the callback receives TimeoutException and records `outcome=timeout`.
 
-completeOnTimeout(value, timeout, unit) có semantics khác: future hoàn tất bình thường với giá trị fallback. Instrumentation chỉ nhìn thấy một kết quả thành công về mặt CompletionStage. Nếu fallback mang ý nghĩa timeout trong nghiệp vụ, hãy ghi rõ outcome riêng ở lớp nghiệp vụ hoặc dùng một kiểu kết quả thể hiện fallback.
+`completeOnTimeout(value, timeout, unit)` has different semantics: the future completes normally with the fallback value. Instrumentation sees only a successful completion at the CompletionStage level. If a fallback represents a timeout in business terms, record a separate outcome explicitly at the business layer or use a result type that represents a fallback.
 
 ### Cancellation
 
-Với CompletableFuture, cancel(...) hoàn tất future bằng CancellationException:
+With CompletableFuture, `cancel(...)` completes the future with CancellationException:
 
 ~~~java
 CompletableFuture<Response> source = client.fetchAsync().toCompletableFuture();
@@ -219,25 +219,25 @@ CompletableFuture<Response> source = client.fetchAsync().toCompletableFuture();
 boolean cancelled = source.cancel(true);
 ~~~
 
-Khi future nguồn bị hủy, callback whenComplete nhận cancellation exception và có thể ghi outcome=cancelled.
+When the source future is cancelled, the `whenComplete` callback receives the cancellation exception and can record `outcome=cancelled`.
 
-Tuy nhiên, cancellation signal không luôn đồng nghĩa với công việc nền đã dừng. CompletableFuture không trực tiếp kiểm soát computation tạo ra kết quả; tham số mayInterruptIfRunning không bảo đảm thread đang chạy bị interrupt. Một HTTP client hoặc thư viện khác có thể có API hủy request riêng.
+However, a cancellation signal does not always mean background work has stopped. CompletableFuture does not directly control the computation producing the result; the `mayInterruptIfRunning` parameter does not guarantee the running thread is interrupted. An HTTP client or other library may have its own request cancellation API.
 
-Vì vậy, cần xác định metric đang đo điều gì:
+Therefore, clarify what the metric is measuring:
 
-- Nếu đo thời gian đến khi API future báo cancellation, dừng sample khi future hoàn tất do cancel.
-- Nếu đo thời gian đến khi tác vụ thật sự dừng, phải nhận tín hiệu hoàn tất từ executor, client hoặc resource owner sau khi việc hủy đã được thực thi.
-- Nếu cancellation chỉ hủy một stage phụ, stage nguồn có thể vẫn chạy. Hãy gắn instrumentation vào đúng stage đại diện cho ranh giới cần đo.
+- If measuring time until the future API reports cancellation, stop the sample when the future completes due to cancel.
+- If measuring time until the task genuinely stops, obtain a completion signal from the executor, client, or resource owner after cancellation has taken effect.
+- If cancellation only cancels a dependent stage, the source stage may keep running. Attach instrumentation to the exact stage representing the boundary you want to measure.
 
-Không kết luận rằng worker đã ngừng chỉ từ outcome=cancelled của một CompletableFuture.
+Do not conclude that the worker has stopped solely from `outcome=cancelled` on a CompletableFuture.
 
-## Tránh đo sai ranh giới và ghi hai lần
+## Avoiding wrong boundaries and double counting
 
-### Bắt đầu trước hay sau khi submit?
+### Starting before or after submission?
 
-Nếu cần end-to-end latency từ lúc nhận yêu cầu đến khi kết quả hoàn tất, bắt đầu sample trước khi gọi client hoặc submit tác vụ.
+If you need end-to-end latency from receiving a request until the result completes, start the sample before calling the client or submitting the task.
 
-Nếu chỉ cần thời gian xử lý trên worker, bắt đầu sample bên trong Runnable/Callable khi worker thực sự chạy. Hai metric này trả lời hai câu hỏi khác nhau:
+If you only need worker processing time, start the sample inside the Runnable/Callable when the worker actually runs. These two metrics answer different questions:
 
 ~~~java
 import java.util.concurrent.RejectedExecutionException;
@@ -261,29 +261,29 @@ try {
 }
 ~~~
 
-Ví dụ trên chỉ minh họa ranh giới. Trong hệ thống thực tế, nếu cần đo queue wait riêng, hãy dừng sample submit tại thời điểm worker bắt đầu và tạo sample khác cho execution. Bảo đảm mọi nhánh success, error và cancellation đều đi qua đúng điểm dừng.
+This example only illustrates boundaries. In real systems, if you need to measure queue wait separately, stop the submission sample when the worker starts and create another sample for execution. Ensure every success, error, and cancellation branch reaches the right stop point.
 
-### Không stop sample ở cả finally lẫn callback
+### Do not stop the sample in both finally and the callback
 
-Một lỗi phổ biến là dừng Timer.Sample khi phương thức trả về future, rồi lại dừng lần nữa trong callback. Kết quả là một thao tác có thể tăng count hai lần và có hai duration khác nhau.
+A common bug is stopping `Timer.Sample` when the method returns the future, and then stopping it again inside the callback. As a result, a single operation can increment the count twice and record two different durations.
 
-Với thao tác bất đồng bộ, sample phải được dừng tại một điểm kết thúc duy nhất. Lỗi đồng bộ trước khi tạo stage cần nhánh dừng riêng; stage đã được tạo thì callback của stage chịu trách nhiệm dừng sample.
+For asynchronous operations, the sample must stop at a single termination point. Synchronous errors before stage creation need a dedicated stop branch; once a stage is created, the stage's callback is responsible for stopping the sample.
 
-### Chọn whenComplete hay whenCompleteAsync
+### Choosing whenComplete vs. whenCompleteAsync
 
-whenComplete thường chạy callback trên thread hoàn tất stage. Nếu callback chỉ ghi Timer, đây là lựa chọn đơn giản để ghi gần thời điểm hoàn tất.
+`whenComplete` typically runs the callback on the thread completing the stage. If the callback only records a Timer, this is a simple choice for recording close to the actual completion time.
 
-whenCompleteAsync đưa callback sang executor. Khi đó, sample chỉ được dừng sau khi callback được lên lịch và thực thi. Duration có thể bao gồm thêm thời gian chờ callback trong executor. Nếu muốn đo thời gian dispatch callback, đó có thể là một metric riêng; nếu chỉ muốn đo thời gian hoàn tất thao tác nguồn, hãy tránh vô tình cộng queue delay của callback.
+`whenCompleteAsync` dispatches the callback to an executor. In that case, the sample is only stopped after the callback is scheduled and executed. The duration may include extra callback queue wait in the executor. If you want to measure callback dispatch time, make that a separate metric; if you only want source operation completion time, avoid accidentally adding callback queue delay.
 
-### Không giữ Observation.Scope xuyên thread
+### Do not hold Observation.Scope across threads
 
-Observation có thể tạo cả metrics và tracing thông qua ObservationRegistry. Có thể bắt đầu Observation khi thao tác bắt đầu, gọi error(exception) khi stage thất bại và stop khi stage hoàn tất. DefaultMeterObservationHandler tạo Timer khi Observation dừng và LongTaskTimer cho observation đang hoạt động.
+Observation can produce both metrics and tracing through ObservationRegistry. You can start an Observation when the operation begins, call `error(exception)` when the stage fails, and stop it when the stage completes. `DefaultMeterObservationHandler` creates a Timer when the Observation stops and a LongTaskTimer for active observations.
 
-Scope của Observation thường gắn với thread hiện tại. Không mở Scope trên một thread rồi để nó tồn tại đến callback trên thread khác. Nếu cần truyền trace context qua ranh giới bất đồng bộ, dùng cơ chế context propagation phù hợp và mở/đóng scope trên từng thread theo đúng vòng đời.
+An Observation Scope is bound to the current thread. Do not open a Scope on one thread and leave it open until a callback on another thread. If you need to propagate trace context across asynchronous boundaries, use an appropriate context propagation mechanism and open/close scopes per thread according to their lifecycle.
 
-## Theo dõi tác vụ đang chạy lâu
+## Tracking long-running tasks
 
-Timer chỉ ghi một observation khi thao tác hoàn tất. Nếu cần nhìn thấy tác vụ vẫn đang chạy, dùng LongTaskTimer:
+Timer only records an observation when an operation completes. If you need visibility into tasks still running, use LongTaskTimer:
 
 ~~~java
 LongTaskTimer longTaskTimer = LongTaskTimer.builder("async.operation.active")
@@ -296,17 +296,17 @@ CompletionStage<Report> stage = reportService.generateAsync();
 stage.whenComplete((report, failure) -> activeSample.stop());
 ~~~
 
-LongTaskTimer theo dõi thời gian và số tác vụ đang hoạt động trước khi chúng hoàn tất. Có thể dùng LongTaskTimer cùng Timer: LongTaskTimer để quan sát tác vụ đang treo hoặc chạy quá lâu, Timer để thống kê latency sau khi kết thúc.
+LongTaskTimer tracks the elapsed time and count of active tasks before they finish. You can use LongTaskTimer alongside Timer: LongTaskTimer to spot hung or overly long tasks, and Timer to analyze latency after completion.
 
-Nếu lời gọi generateAsync() ném exception đồng bộ trước khi trả về stage, phải dừng activeSample trong nhánh catch rồi ném lại exception. Nếu không, LongTaskTimer sẽ tiếp tục coi thao tác là đang hoạt động dù không có stage nào được tạo.
+If `generateAsync()` throws a synchronous exception before returning a stage, you must stop `activeSample` in the catch block and rethrow the exception. Otherwise, LongTaskTimer will continue reporting an active operation even though no stage was created.
 
-Nếu chỉ dùng Timer, dashboard không có mẫu cho tác vụ chưa hoàn tất. Một tác vụ bị treo vô hạn có thể không làm count tăng, dù nó đang chiếm tài nguyên.
+If you only use Timer, dashboards have no samples for incomplete tasks. A task hung indefinitely may never increment the count even while consuming resources.
 
-## Dùng @Timed cho phương thức trả về CompletableFuture
+## Using @Timed on methods returning CompletableFuture
 
-Micrometer có TimedAspect để áp dụng @Timed lên phương thức được Spring AOP proxy. TimedAspect hỗ trợ phương thức trả về CompletionStage/CompletableFuture và dừng timing khi stage hoàn tất, kể cả khi hoàn tất ngoại lệ.
+Micrometer includes `TimedAspect` to apply `@Timed` to Spring AOP-proxied methods. TimedAspect supports methods returning CompletionStage/CompletableFuture and stops timing when the stage completes, including exceptional completions.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ~~~java
 import io.micrometer.core.aop.TimedAspect;
@@ -323,7 +323,7 @@ public class TimedConfiguration {
 }
 ~~~
 
-Phương thức nghiệp vụ:
+Business method:
 
 ~~~java
 import io.micrometer.core.annotation.Timed;
@@ -342,21 +342,21 @@ public class ReportService {
     }
 
     private Report generateReport() {
-        // Tạo báo cáo.
+        // Generate report.
         return new Report();
     }
 }
 ~~~
 
-TimedAspect cần Spring AOP và phương thức phải được gọi qua proxy. Self-invocation bên trong cùng bean có thể bỏ qua proxy. Spring Boot không tự nhận @Timed trên mọi phương thức bất kỳ nếu không có integration/aspect phù hợp. Hãy kiểm tra cấu hình AOP của ứng dụng trước khi dựa vào annotation.
+TimedAspect requires Spring AOP and the method must be invoked through the proxy. Self-invocation within the same bean can bypass the proxy. Spring Boot does not automatically process `@Timed` on arbitrary methods without the appropriate integration/aspect. Check your application's AOP configuration before relying on the annotation.
 
-@Timed thuận tiện khi chỉ cần duration và count. Nếu cần phân loại riêng success, error, timeout và cancelled bằng tag, instrumentation thủ công với Timer.Sample hoặc Observation có thể diễn đạt chính sách rõ hơn. Tránh đo cùng một thao tác bằng cả TimedAspect và callback Timer thủ công nếu không muốn count bị nhân đôi.
+`@Timed` is convenient when you only need duration and count. If you need separate tags for success, error, timeout, and cancelled, manual instrumentation with Timer.Sample or Observation expresses the policy more clearly. Avoid measuring the same operation with both TimedAspect and manual Timer callbacks unless you intend to double the count.
 
-## Kiểm thử hoàn tất chậm mà không dùng sleep
+## Testing slow completions without sleep
 
-Kiểm thử bất đồng bộ không nên phụ thuộc Thread.sleep() vì dễ chậm, không ổn định và tạo race condition. Có thể giữ CompletableFuture chưa hoàn tất, điều khiển thời gian bằng MockClock, rồi hoàn tất future theo ý muốn.
+Asynchronous tests should not rely on `Thread.sleep()` because it makes tests slow, flaky, and prone to race conditions. You can keep a CompletableFuture incomplete, advance time with `MockClock`, and then complete the future on demand.
 
-Ví dụ kiểm thử thành công sau bốn giây:
+Example testing successful completion after four seconds:
 
 ~~~java
 import io.micrometer.core.instrument.MockClock;
@@ -411,13 +411,13 @@ class AsyncOperationMetricsTest {
 }
 ~~~
 
-Test này chứng minh Timer chưa được tạo trước khi stage hoàn tất. Sau khi clock tiến bốn giây và future hoàn tất, Timer có đúng một observation với duration bốn giây. Không cần chờ thời gian thật.
+This test proves the Timer has not been created before the stage completes. After advancing the clock by four seconds and completing the future, the Timer has exactly one observation with a duration of four seconds. No real-time waiting is needed.
 
-## Kiểm thử lỗi, timeout và cancellation
+## Testing errors, timeouts, and cancellation
 
-Các snippet dưới đây là những phương thức test bổ sung trong cùng class AsyncOperationMetricsTest ở ví dụ trước. Chúng dùng lại các import chung đã khai báo ở đầu phần kiểm thử.
+The snippets below are additional test methods in the same `AsyncOperationMetricsTest` class from the previous example. They reuse the common imports declared at the top of the testing section.
 
-### Stage hoàn tất ngoại lệ
+### Exceptional stage completion
 
 ~~~java
 @Test
@@ -444,9 +444,9 @@ void recordsAsyncFailure() {
 }
 ~~~
 
-CompletionException được bóc để phân loại nguyên nhân bên trong là lỗi thông thường. Test chỉ xác minh outcome và count; không đưa message exception vào tag.
+CompletionException is unwrapped to classify the underlying cause as a normal error. The test verifies only outcome and count; it does not put the exception message into tags.
 
-### Stage bị hủy
+### Cancelled stage
 
 ~~~java
 @Test
@@ -471,11 +471,11 @@ void recordsCancellationSeparatelyFromFailure() {
 }
 ~~~
 
-Test này kiểm tra cancellation của chính stage nguồn. Nó không chứng minh một thread hoặc request bên ngoài đã dừng thực thi; điều đó cần test ở API thực hiện cancellation.
+This test verifies cancellation of the source stage itself. It does not prove an external thread or request stopped executing; that requires testing at the API performing the cancellation.
 
-### Stage hết thời gian chờ
+### Timed-out stage
 
-Có thể kiểm thử phân loại timeout mà không cần đợi timer thật:
+You can test timeout classification without waiting for a real timer:
 
 ~~~java
 @Test
@@ -500,11 +500,11 @@ void recordsTimeoutSeparatelyFromCancellation() {
 }
 ~~~
 
-Test này mô phỏng kết quả của orTimeout(). Một integration test riêng có thể xác minh cấu hình timeout thật của client hoặc CompletableFuture.
+This test simulates the result of `orTimeout()`. A separate integration test can verify the real timeout configuration of the client or CompletableFuture.
 
-### Lỗi đồng bộ trước khi có stage
+### Synchronous error before stage creation
 
-Nếu invocation ném exception trước khi trả về future, instrumentation cũng phải dừng sample:
+If `invocation` throws an exception before returning a future, instrumentation must also stop the sample:
 
 ~~~java
 @Test
@@ -532,11 +532,11 @@ void recordsSynchronousFailureBeforeStageCreation() {
 }
 ~~~
 
-## Đọc metrics và chẩn đoán
+## Reading metrics and diagnosing issues
 
-Giả sử timer async.operation.duration có tag operation và outcome. Các truy vấn Prometheus minh họa:
+Assuming the `async.operation.duration` timer has `operation` and `outcome` tags, illustrative Prometheus queries:
 
-### Tốc độ hoàn tất theo outcome
+### Completion rate by outcome
 
 ~~~promql
 sum by (operation, outcome) (
@@ -544,7 +544,7 @@ sum by (operation, outcome) (
 )
 ~~~
 
-### Latency trung bình của thao tác thành công
+### Average latency of successful operations
 
 ~~~promql
 sum by (operation) (
@@ -556,7 +556,7 @@ sum by (operation) (
 )
 ~~~
 
-### Tỷ lệ timeout
+### Timeout ratio
 
 ~~~promql
 sum by (operation) (
@@ -568,64 +568,64 @@ sum by (operation) (
 )
 ~~~
 
-Tên metric thực tế phụ thuộc naming convention và base unit của registry. Nếu cần percentile latency, bật histogram phù hợp và dùng histogram_quantile() trên bucket. Không lấy trung bình p95 của từng instance để suy ra p95 toàn service.
+Actual metric names depend on the registry's naming conventions and base units. If percentile latencies are needed, enable appropriate histograms and use `histogram_quantile()` over buckets. Do not average per-instance p95 values to infer service-wide p95.
 
-Khi điều tra một thao tác chậm, kết hợp:
+When investigating a slow operation, combine:
 
-- Timer duration để biết thời gian từ khi bắt đầu đến khi stage hoàn tất.
-- LongTaskTimer để thấy số tác vụ vẫn đang hoạt động và thời gian hiện tại của chúng.
-- Timer count theo outcome để biết tỷ lệ error, timeout và cancelled.
-- Executor queue metrics để biết tác vụ đang chờ worker.
-- Trace/log để tìm nguyên nhân của một request cụ thể.
+- Timer duration to see the time from start until the stage completes.
+- LongTaskTimer to see how many tasks are still active and their current elapsed times.
+- Timer count by outcome to see error, timeout, and cancellation rates.
+- Executor queue metrics to see if tasks are waiting for workers.
+- Traces/logs to find the cause of a specific request.
 
-## Những lỗi thường gặp
+## Common pitfalls
 
-**Dừng Timer khi phương thức trả về future.** Đây chỉ là submission latency. Dừng sample trong callback hoàn tất stage.
+**Stopping Timer when the method returns the future.** That is only submission latency. Stop the sample in the stage's completion callback.
 
-**Bắt đầu sample sau khi đã tạo future.** Thời gian khởi tạo hoặc submit bị loại khỏi phép đo. Nếu cần end-to-end latency, bắt đầu trước invocation.
+**Starting the sample after the future has been created.** Initialization or submission time is excluded from the measurement. If you need end-to-end latency, start before invocation.
 
-**Chỉ đo success.** Stage lỗi hoặc bị hủy không được ghi sẽ làm latency và throughput bị thiên lệch. Ghi một outcome cho mọi cách hoàn tất.
+**Measuring only success.** Failing to record errored or cancelled stages skews latency and throughput. Record an outcome for every completion path.
 
-**Gộp timeout với cancellation.** Timeout là hết deadline; cancellation là tín hiệu hủy. Hai trạng thái cần tag riêng nếu dashboard cần phân biệt.
+**Lumping timeout with cancellation.** Timeout is exceeding a deadline; cancellation is a cancel signal. The two states need separate tags if dashboards need to distinguish them.
 
-**Cho rằng cancel đồng nghĩa tác vụ đã dừng.** CompletableFuture cancellation chỉ thay đổi trạng thái future; nguồn thực thi có thể tiếp tục nếu không có cơ chế hủy tương ứng.
+**Assuming cancel means the task has stopped.** CompletableFuture cancellation only changes the future's state; the execution source may continue if no corresponding cancellation mechanism exists.
 
-**Stop sample nhiều lần.** Không dừng ở finally của phương thức submit rồi lại dừng ở callback. Mỗi thao tác chỉ có một đường kết thúc.
+**Stopping the sample multiple times.** Do not stop in the submit method's finally block and then stop again in the callback. Each operation has only one termination path.
 
-**Dùng whenCompleteAsync mà không tính queue delay.** Callback chạy muộn làm duration bị cộng thêm thời gian chờ executor. Chọn callback đồng bộ nhẹ nếu muốn dừng sát thời điểm stage hoàn tất.
+**Using whenCompleteAsync without accounting for queue delay.** Running the callback late adds executor wait time to duration. Choose a lightweight synchronous callback if you want to stop close to when the stage actually completes.
 
-**Dùng Thread.sleep() trong unit test.** Test phụ thuộc lịch CPU và thời gian thật. Dùng future điều khiển được và MockClock.
+**Using Thread.sleep() in unit tests.** Tests become dependent on CPU scheduling and wall-clock time. Use controllable futures and MockClock.
 
-**Chỉ dùng Timer cho tác vụ chạy rất lâu.** Timer chỉ có mẫu sau khi hoàn tất. Dùng thêm LongTaskTimer để quan sát tác vụ đang hoạt động.
+**Using only Timer for very long-running tasks.** Timer only records samples after completion. Also use LongTaskTimer to observe active tasks.
 
-**Bật nhiều lớp instrumentation cho cùng một thao tác.** TimedAspect, Observation và Timer thủ công có thể cùng ghi duration. Chọn một ranh giới sở hữu metric hoặc đặt tên riêng cho các khoảng đo khác nhau.
+**Enabling multiple instrumentation layers for the same operation.** TimedAspect, Observation, and manual Timers can all record duration. Pick one metric owner for the boundary or use distinct names for different intervals.
 
-**Đưa exception message hoặc ID vào tag.** Dùng nhóm outcome cố định; chi tiết điều tra để trong log hoặc trace.
+**Putting exception messages or IDs into tags.** Use a fixed set of outcomes; keep diagnostic details in logs or traces.
 
-## Checklist kiểm thử instrumentation bất đồng bộ
+## Checklist for testing async instrumentation
 
-1. Xác định rõ metric đo submission, queue wait, execution hay end-to-end latency.
-2. Bắt đầu Timer.Sample trước đúng ranh giới cần đo.
-3. Dừng sample khi stage nguồn hoàn tất, không phải khi phương thức trả future.
-4. Xử lý lỗi đồng bộ khi chưa tạo được stage.
-5. Phân loại success, error, timeout và cancelled.
-6. Bóc CompletionException/ExecutionException trước khi phân loại.
-7. Xác minh cancellation signal có thực sự dừng công việc nền hay không.
-8. Bảo đảm một thao tác chỉ ghi một duration.
-9. Giữ callback nhẹ và tránh vô tình đo queue delay của callback executor.
-10. Dùng LongTaskTimer nếu cần quan sát tác vụ chưa hoàn tất.
-11. Kiểm thử bằng CompletableFuture điều khiển được và MockClock, không dùng sleep.
-12. Giữ operation/outcome tags có cardinality hữu hạn.
-13. Kiểm tra histogram, count, total time và truy vấn trên backend.
+1. Clearly determine whether the metric measures submission, queue wait, execution, or end-to-end latency.
+2. Start Timer.Sample right before the boundary to be measured.
+3. Stop the sample when the source stage completes, not when the method returns the future.
+4. Handle synchronous errors before a stage is created.
+5. Classify success, error, timeout, and cancelled.
+6. Unwrap CompletionException/ExecutionException before classifying.
+7. Verify whether the cancellation signal actually stops background work.
+8. Ensure each operation records only one duration.
+9. Keep callbacks lightweight and avoid accidentally measuring callback executor queue delay.
+10. Use LongTaskTimer if visibility into incomplete tasks is needed.
+11. Test with controllable CompletableFutures and MockClock, without sleep.
+12. Keep operation/outcome tags finite in cardinality.
+13. Verify histograms, counts, total time, and queries on the backend.
 
-## Kết luận
+## Conclusion
 
-Đo bất đồng bộ phải theo dõi đến khi công việc thật sự phát tín hiệu hoàn tất. Timer.Sample giúp giữ thời điểm bắt đầu qua ranh giới thread và dừng trong callback của CompletionStage. Hãy ghi nhận cả thành công, lỗi, timeout và cancellation; hiểu rằng cancellation của CompletableFuture không bảo đảm computation nền đã dừng; và chỉ dừng sample một lần. MockClock cùng future điều khiển được giúp kiểm thử thời gian chậm, lỗi và hủy một cách ổn định mà không cần chờ thời gian thật.
+Asynchronous measurement must track work until it actually signals completion. Timer.Sample lets you carry the start timestamp across thread boundaries and stop inside the CompletionStage callback. Record success, error, timeout, and cancellation alike; understand that CompletableFuture cancellation does not guarantee the background computation has stopped; and stop the sample only once. MockClock combined with controllable futures makes testing slow completions, errors, and cancellations reliable without waiting for real time.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer - Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): Timer.Sample, ghi nhận duration và hỗ trợ @Timed cho phương thức trả về CompletableFuture.
-- [Micrometer - Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html): Observation lifecycle, DefaultMeterObservationHandler, Timer và LongTaskTimer.
-- [Micrometer - MockClock API](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/MockClock.html): clock có thể điều khiển để kiểm thử duration.
-- [Java - CompletionStage](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletionStage.html): semantics của whenComplete và completion bình thường/ngoại lệ.
-- [Java - CompletableFuture](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletableFuture.html): cancel, orTimeout, completeOnTimeout và semantics cancellation.
+- [Micrometer - Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): Timer.Sample, recording durations, and @Timed support for methods returning CompletableFuture.
+- [Micrometer - Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html): Observation lifecycle, DefaultMeterObservationHandler, Timer, and LongTaskTimer.
+- [Micrometer - MockClock API](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/MockClock.html): controllable clock for testing durations.
+- [Java - CompletionStage](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletionStage.html): semantics of whenComplete and normal/exceptional completion.
+- [Java - CompletableFuture](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletableFuture.html): cancel, orTimeout, completeOnTimeout, and cancellation semantics.

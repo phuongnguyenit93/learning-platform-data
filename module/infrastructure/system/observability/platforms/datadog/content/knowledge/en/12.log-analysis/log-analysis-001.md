@@ -1,196 +1,196 @@
-# Phân biệt Live Tail và Log Explorer
+# Distinguishing Live Tail and Log Explorer
 
-Khi vừa nối một nguồn logs vào Datadog, câu hỏi đầu tiên thường là: “Có bản ghi mới đang tới không?” Khi điều tra sự cố, câu hỏi lại là: “Trong khoảng xảy ra lỗi đã có những bản ghi nào và chúng cho biết điều gì?” Live Tail và Log Explorer phục vụ hai nhu cầu có liên quan nhưng khác nhau.
+When you first connect a log source to Datadog, the first question is usually: "Are new records arriving?" When investigating an incident, the question becomes: "Which records occurred during the error window and what do they tell us?" Live Tail and Log Explorer serve two related but distinct needs.
 
-Live Tail giúp quan sát luồng logs mới đến theo khả năng và phạm vi truy cập của tính năng. Log Explorer dùng để tìm, lọc và phân tích dữ liệu có thể truy vấn theo cấu hình dataset, lập chỉ mục, lưu giữ và sản phẩm đang sử dụng.
+Live Tail lets you observe the incoming log stream within the feature's capabilities and access scope. Log Explorer is used to search, filter, and analyze queryable data according to your dataset configuration, indexing, retention, and active product.
 
-Một log thấy trong Live Tail chưa tự bảo đảm sẽ tìm lại được trong Explorer sau đó. Một log không thấy ở Live Tail cũng chưa đủ chứng minh nguồn không phát dữ liệu. Hiểu tập dữ liệu cùng thời gian của mỗi góc nhìn giúp chẩn đoán đúng chặng.
+A log seen in Live Tail does not guarantee it can be found in Explorer later. Not seeing a log in Live Tail is also not enough to prove the source is not emitting data. Understanding the dataset and time perspective of each view helps diagnose the right stage.
 
-## 1. Hai công cụ trả lời hai câu hỏi
+## 1. Two tools answering two questions
 
-| Khía cạnh | Live Tail | Log Explorer |
+| Aspect | Live Tail | Log Explorer |
 | --- | --- | --- |
-| Mục tiêu chính | Xem logs mới đến, hỗ trợ kiểm tra nguồn và chẩn đoán trực tiếp | Tìm và phân tích tập logs có thể truy vấn trong khoảng đã chọn |
-| Cách quan sát | Luồng cập nhật khi có bản ghi mới phù hợp | Query trên dữ liệu và phạm vi thời gian/dataset |
-| Thời gian quan tâm | Dữ liệu đang đi vào luồng quan sát | Thời gian chính thức của logs trong cửa sổ truy vấn |
-| Tập dữ liệu | Không nên đồng nhất với tập logs được giữ để tìm kiếm theo indexing | Phụ thuộc nguồn dữ liệu, chính sách và quyền thực tế |
-| Đếm toàn bộ traffic | Luồng hiển thị có giới hạn/lấy mẫu nên không dùng làm bộ đếm đầy đủ | Phân tích theo tập truy vấn, vẫn phải hiểu nguồn, phạm vi và giới hạn |
-| Xem lại sự cố trước đó | Không phải công cụ tự phát lại toàn bộ lịch sử | Phù hợp khi dữ liệu tương ứng còn truy vấn được |
+| Primary goal | View incoming logs to support source verification and live diagnostics | Search and analyze the queryable log set within a selected range |
+| Observation method | Stream updating as new matching records arrive | Query over data and time/dataset scope |
+| Time focus | Data currently entering the observation stream | Official timestamps of logs in the query window |
+| Dataset | Should not be equated with logs retained for search via indexing | Depends on data source, policies, and actual permissions |
+| Counting total traffic | Display stream has limits/sampling so do not use as a full counter | Analyze over the queryable set, while still understanding source, scope, and limits |
+| Reviewing past incidents | Not a tool for replaying full history | Suitable when the corresponding data is still queryable |
 
-Tên giao diện và các khả năng phân tích chi tiết có thể thay đổi theo tài khoản. Các nguyên tắc về tập dữ liệu và bằng chứng cần giữ rõ.
+UI labels and detailed analysis capabilities may vary by account. The principles regarding datasets and evidence must remain clear.
 
-## 2. Đặt Live Tail và Explorer trên đường dữ liệu
+## 2. Placing Live Tail and Explorer on the data path
 
 ```mermaid
 flowchart LR
-    S[Ứng dụng và nguồn logs] --> C[Agent/forwarder/collector]
-    C --> I[Datadog tiếp nhận và xử lý theo tuyến]
-    I --> L[Live Tail: quan sát logs mới]
-    I --> D[Chính sách dữ liệu và khả năng truy vấn]
+    S[Application and log sources] --> C[Agent/forwarder/collector]
+    C --> I[Datadog ingestion and routed processing]
+    I --> L[Live Tail: observe incoming logs]
+    I --> D[Data policies and queryability]
     D --> E[Log Explorer]
 ```
 
-Sơ đồ mô tả chức năng, không phải toàn bộ chi tiết nội bộ của mọi sản phẩm. Điều quan trọng là Live Tail và Explorer không nên được coi là hai cách hiển thị chắc chắn cùng một tập bản ghi.
+The diagram illustrates functional roles, not every internal detail of every product. The key takeaway is that Live Tail and Explorer should not be treated as two views guaranteed to show the exact same set of records.
 
-### 2.1. Live Tail không đọc trực tiếp file ứng dụng
+### 2.1. Live Tail does not read application files directly
 
-Nếu Agent chưa đọc file hoặc forwarder chưa gửi được, Live Tail không thể cho thấy bản ghi đó chỉ vì file đã có dữ liệu tại nguồn.
+If the Agent has not read the file or the forwarder has not sent it yet, Live Tail cannot show that record just because the file has data at the source.
 
-Thấy một log ở Live Tail là bằng chứng rằng bản ghi đã đi đến giai đoạn mà tính năng có thể hiển thị trong phạm vi đó. Nó giúp thu hẹp điều tra về những chặng phía trước.
+Seeing a log in Live Tail is evidence that the record reached the stage where the feature can display it within that scope. It helps narrow the investigation to earlier stages.
 
-### 2.2. Live Tail không tự tạo khả năng tìm lại
+### 2.2. Live Tail does not automatically create searchability
 
-Luồng logs mới có thể bao gồm dữ liệu không được giữ trong tập tìm kiếm thông thường theo các chính sách indexing/exclusion liên quan. Cần kiểm tra chính sách dữ liệu trước khi kỳ vọng tìm lại.
+The incoming log stream may include data not kept in the standard search set due to relevant indexing/exclusion policies. Check data policies before expecting to find it again later.
 
-Đóng hoặc dừng xem Live Tail không tự dừng ingestion của Agent/forwarder. Luồng thu dữ liệu và phiên quan sát giao diện là hai việc riêng.
+Closing or stopping Live Tail does not stop ingestion by the Agent/forwarder. The data collection stream and the UI observation session are two separate things.
 
-## 3. Dùng Live Tail để kiểm tra điều gì?
+## 3. What to check with Live Tail?
 
-### 3.1. Nguồn mới có đang gửi?
+### 3.1. Is a new source sending?
 
-Mở Live Tail với phạm vi đủ rõ, tạo một bản ghi tổng hợp mới rồi kiểm tra nó có xuất hiện. Đây là cách kiểm tra đầu cuối tốt hơn nhìn tiến trình Agent đang chạy.
+Open Live Tail with a sufficiently clear scope, generate a new synthetic record, and verify whether it appears. This is a better end-to-end check than just looking at a running Agent process.
 
-Nếu xuất hiện, tiếp tục kiểm tra service, source, env và nội dung đã được nhận diện. Dữ liệu đến nhưng mang service sai vẫn là lỗi chất lượng cần sửa.
+If it appears, continue checking the recognized `service`, `source`, `env`, and content. Data arriving with the wrong `service` is still a quality issue that needs fixing.
 
-### 3.2. Một thay đổi có tác động đến log mới không?
+### 3.2. Does a change affect new logs?
 
-Sau khi đổi schema hoặc pipeline, tạo một sự kiện mới để xem kết quả. Tránh dùng một log cũ đã được xử lý theo cấu hình trước rồi kết luận thay đổi chưa có tác dụng.
+After changing a schema or pipeline, generate a new event to see the result. Avoid looking at an old log processed under the previous configuration and concluding the change had no effect.
 
-Cần biết những bước xử lý nào nằm trước góc nhìn đang quan sát. Không coi Live Tail là ảnh của mọi trạng thái thô trước mọi pipeline.
+Know which processing steps sit before the view you are observing. Do not treat Live Tail as a snapshot of all raw states before every pipeline.
 
-### 3.3. Lỗi có đang lặp trong một tình huống trực tiếp?
+### 3.3. Are errors recurring in a live scenario?
 
-Live Tail có thể giúp đọc ngữ cảnh khi thực hiện một thao tác thử hoặc theo dõi một khoảng ngắn. Dùng bộ lọc service/env và định danh chi tiết phù hợp để giảm nhiễu.
+Live Tail can help read context while running a test action or watching a short interval. Use appropriate `service`/`env` filters and detailed identifiers to reduce noise.
 
-Với logs nhiều, một luồng cuộn nhanh có thể làm người xem bỏ sót. Chuyển sang query và phân tích phù hợp khi cần đánh giá quy mô hoặc lịch sử.
+At high log volumes, a fast-scrolling stream can cause viewers to miss entries. Switch to appropriate queries and analytics when assessing scale or history.
 
-## 4. Giới hạn khi đọc Live Tail
+## 4. Limits when reading Live Tail
 
-### 4.1. Giới hạn hiển thị và sampling
+### 4.1. Display limits and sampling
 
-Ở lưu lượng cao hoặc theo cơ chế của tính năng, luồng hiển thị có thể bị giới hạn hoặc lấy mẫu. Không đếm số dòng nhìn thấy bằng mắt để gọi là tổng logs hay tổng request.
+At high throughput or depending on the feature's mechanics, the display stream may be capped or sampled. Do not count visible lines by eye and call that total logs or total requests.
 
-Một log không xuất hiện trong phiên xem có thể liên quan đến giới hạn đó, bộ lọc, thời điểm mở luồng, quyền hoặc đường dữ liệu. Cần kết hợp bằng chứng khác.
+A log missing from a viewing session may be related to those limits, filters, when the stream was opened, permissions, or the data path. Combine with other evidence.
 
-### 4.2. Mở sau khi sự kiện xảy ra
+### 4.2. Opening after an event occurred
 
-Live Tail phục vụ luồng mới. Không nên kỳ vọng nó tự lấy lại mọi log đã tới trước khi người dùng bắt đầu xem hoặc sau một lần đóng phiên.
+Live Tail serves the incoming stream. Do not expect it to retroactively fetch every log that arrived before the user started watching or after closing a session.
 
-Các khả năng pause/buffer giao diện nếu có cũng không thay cho kho lịch sử. Để tìm lại, dùng dữ liệu có thể truy vấn theo cấu hình thực tế.
+Any UI pause/buffer features, if present, do not replace a historical store. To retrieve past logs, use queryable data according to your actual configuration.
 
-### 4.3. Không phải phép đo tốc độ lỗi đầy đủ
+### 4.3. Not a complete error rate measurement
 
-Số dòng error trong Live Tail có thể không đại diện toàn bộ vì:
+The number of error lines in Live Tail may not represent the whole because:
 
-- Có sampling hoặc giới hạn hiển thị.
-- Một request tạo nhiều dòng.
-- Bộ lọc chỉ giữ một phần service/nguồn.
-- Lỗi được ghi ở các mức độ khác nhau.
-- Dữ liệu có thể đến theo batch.
+- Sampling or display limits may apply.
+- One request may generate multiple lines.
+- Filters only keep a subset of services/sources.
+- Errors are logged at different severity levels.
+- Data may arrive in batches.
 
-Dùng metric hoặc phân tích trên tập dữ liệu có hợp đồng phù hợp để đánh giá tỷ lệ. Live Tail bổ sung ngữ cảnh trực tiếp, không tự tạo mẫu số đáng tin cho mọi công thức.
+Use metrics or analytics on a dataset with a clear contract to evaluate rates. Live Tail provides live context, not a reliable denominator for every formula.
 
-## 5. Dùng Log Explorer để kiểm tra điều gì?
+## 5. What to check with Log Explorer?
 
-### 5.1. Tìm sự kiện trong một khoảng cụ thể
+### 5.1. Finding events in a specific range
 
-Chọn thời gian, dataset/index hoặc phạm vi được cung cấp, rồi lọc service, môi trường và thuộc tính liên quan.
+Select the time range, dataset/index, or provided scope, then filter by `service`, environment, and relevant attributes.
 
-Ví dụ với ngữ cảnh đã nhận diện:
+Example with recognized context:
 
 ```text
 service:checkout-api env:prod
 ```
 
-Với một thuộc tính tùy chỉnh đã parse:
+With a parsed custom attribute:
 
 ```text
 service:checkout-api env:prod @event_name:request_completed
 ```
 
-Cú pháp dựa vào kiểu field thực tế. Không có kết quả có thể do field chưa parse hoặc tên khác, không chỉ do không có log.
+Syntax depends on the actual field type. Getting no results can be caused by an unparsed field or a different field name, not only by missing logs.
 
-### 5.2. Phân tích và so sánh
+### 5.2. Analyzing and comparing
 
-Theo khả năng tài khoản, Explorer có thể cung cấp các góc nhìn tìm kiếm, phân nhóm, thống kê hoặc liên hệ dữ liệu. Khi dùng, cần biết tập dữ liệu nào đang được phân tích và những giới hạn nào áp dụng.
+Depending on account capabilities, Explorer can provide search, grouping, statistical, or data correlation views. When using them, know which dataset is being analyzed and what limits apply.
 
-Một danh sách chỉ hiển thị một số dòng không tự bằng tổng số bản ghi của query. Nếu cần count hoặc xu hướng, dùng phép phân tích được hỗ trợ và hiểu kết quả, thay vì đếm dòng đang tải trên màn hình.
+A list showing a limited number of rows does not automatically equal the query's total matching records. If you need counts or trends, use supported analytics and understand the results rather than counting rows loaded on screen.
 
-### 5.3. Điều tra lịch sử
+### 5.3. Historical investigation
 
-Explorer phù hợp để dựng lại tình huống đã xảy ra khi dữ liệu còn khả dụng. Giữ cửa sổ, timezone, filter và phạm vi dữ liệu trong ghi chép để người khác có thể tái hiện.
+Explorer is suited for reconstructing what happened when the data is still available. Keep the time window, timezone, filter, and data scope in your notes so others can reproduce it.
 
-Nếu dữ liệu không còn trong tập truy vấn hiện tại nhưng đã được lưu ở cơ chế archive/khôi phục hỗ trợ, dùng quy trình tương ứng. Live Tail không tự gọi lại lịch sử đó.
+If the data is no longer in the current queryable set but is stored in a supported archive/restore mechanism, use the corresponding workflow. Live Tail does not recall that history.
 
-## 6. Logs thấy trong Live Tail nhưng không thấy trong Explorer
+## 6. Logs seen in Live Tail but not in Explorer
 
-Đây là một triệu chứng cần phân loại, không phải mâu thuẫn tự động.
+This is a symptom to classify, not an automatic contradiction.
 
-| Khả năng | Cần kiểm tra |
+| Possibility | What to check |
 | --- | --- |
-| Chính sách dữ liệu khác | Log có thuộc tập được lập chỉ mục/lưu giữ/tìm kiếm đang chọn không? |
-| Cửa sổ thời gian sai | Timestamp chính thức của log nằm ở đâu? |
-| Filter khác | Service/env/source và query có tương đương không? |
-| Phạm vi dataset/index khác | Explorer đang truy vấn phần dữ liệu nào? |
-| Quyền khác hoặc giới hạn truy cập | Danh tính hiện tại có thấy tập dữ liệu đó không? |
-| Dữ liệu chưa sẵn sàng cho query | Có độ trễ ở chặng sau khi quan sát luồng không? |
-| Trường thay đổi sau xử lý hoặc khác dạng | Đang tìm thuộc tính hay message/tag nào? |
+| Different data policy | Does the log belong to the selected indexed/retained/searchable set? |
+| Wrong time window | Where does the log's official timestamp fall? |
+| Different filters | Are `service`/`env`/`source` and the query equivalent? |
+| Different dataset/index scope | Which data subset is Explorer querying? |
+| Different permissions or access limits | Can the current identity see that dataset? |
+| Data not yet ready for query | Is there latency in a stage after stream observation? |
+| Field changed after processing or different format | Which attribute or message/tag are you searching for? |
 
-### 6.1. Không vội sửa Agent
+### 6.1. Do not rush to fix the Agent
 
-Nếu chính bản ghi đã xuất hiện trong Live Tail, đường trước đó có bằng chứng đã chuyển được nó tới nền tảng theo góc nhìn này. Tập trung kiểm tra thời gian, phạm vi truy vấn và chính sách phía sau trước khi cài lại Agent.
+If the exact record already appeared in Live Tail, the upstream path has evidence of delivering it to the platform from that view's perspective. Focus on checking time, query scope, and downstream policies before reinstalling the Agent.
 
-Điều đó không có nghĩa mọi bản ghi của nguồn đều đã được gửi đầy đủ. Một sự kiện thành công chỉ chứng minh đường cho trường hợp đã quan sát.
+That does not mean every record from the source was sent completely. One successful event only proves the path for the observed case.
 
-### 6.2. Không dùng việc xuất hiện để kết luận đã có lưu giữ lịch sử
+### 6.2. Do not use appearance as proof of historical retention
 
-Một live stream hữu ích cho chẩn đoán không tự cam kết dữ liệu sẽ được tìm lại trong mọi cửa sổ. Yêu cầu điều tra lịch sử cần chính sách dữ liệu riêng.
+A live stream useful for diagnostics does not guarantee the data will be searchable in every window. Historical investigation requirements need explicit data policies.
 
-## 7. Logs thấy trong Explorer nhưng không thấy trong Live Tail
+## 7. Logs seen in Explorer but not in Live Tail
 
-Các khả năng gồm:
+Possibilities include:
 
-- Log đã đến trước khi mở phiên Live Tail.
-- Bộ lọc hai nơi không giống nhau.
-- Luồng đang có giới hạn/lấy mẫu hiển thị.
-- Người dùng chưa chọn đúng phạm vi hoặc quyền của tính năng.
-- Bản ghi lịch sử không phải log mới đang đi vào luồng.
+- The log arrived before the Live Tail session was opened.
+- Filters differ between the two views.
+- The stream is currently subject to display limits/sampling.
+- The user did not select the right scope or lacks feature permissions.
+- The historical record is not a new log entering the stream.
 
-Nếu Explorer có dữ liệu mới đúng nguồn, điều đó giúp chứng minh đường dữ liệu hoạt động tới khả năng query. Không nên coi Live Tail không thấy là bằng chứng chắc chắn ingestion đang hỏng.
+If Explorer has recent data from the right source, that helps prove the data path works through to queryability. Do not treat Live Tail not showing it as definitive proof that ingestion is broken.
 
-Muốn kiểm tra lại, tạo một bản ghi tổng hợp mới trong lúc Live Tail đã sẵn sàng và ghi rõ thời gian.
+To re-verify, generate a new synthetic record while Live Tail is ready and note the exact time.
 
-## 8. Thời gian sự kiện khác thời gian đến
+## 8. Event time differs from arrival time
 
-Giả sử:
+Suppose:
 
 ```text
-10:00  Ứng dụng phát sinh sự kiện
-10:04  Forwarder gửi sau thời gian chờ
-10:04  Người vận hành thấy trong luồng mới
+10:00  Application generates event
+10:04  Forwarder sends after backoff/delay
+10:04  Operator sees it in the incoming stream
 ```
 
-Nếu timestamp chính thức phản ánh sự kiện lúc 10:00, Explorer cần cửa sổ chứa 10:00. Không nhất thiết tìm ở một cửa sổ quá hẹp quanh 10:04 sẽ thấy.
+If the official timestamp reflects the event at 10:00, Explorer needs a window covering 10:00. Searching in too narrow a window around 10:04 will not necessarily show it.
 
-### 8.1. Date Remapper và pipeline ảnh hưởng tìm kiếm
+### 8.1. Date Remapper and pipelines affect search
 
-Nguồn có thể có nhiều timestamp. Nếu pipeline chọn sai hoặc nhầm giây/mili giây, log có thể nằm ngoài khoảng kỳ vọng.
+A source can have multiple timestamps. If a pipeline picks the wrong one or confuses seconds/milliseconds, the log may fall outside the expected range.
 
-Kiểm tra thời gian chính thức, không chỉ field nguồn đẹp trong JSON. Múi giờ giao diện cũng cần được phân biệt với một thời điểm thực sự bị diễn giải sai.
+Check the official timestamp, not just a neat source field in JSON. UI timezone must also be distinguished from an actually misinterpreted timestamp.
 
-### 8.2. Batch đến cùng lúc không có nghĩa sự kiện đồng thời
+### 8.2. Batch arrival does not mean simultaneous events
 
-Nhiều logs có thể được chuyển thành một batch sau backlog. Luồng nhìn dồn dập phản ánh nhịp nhận, không tự phản ánh nhịp xảy ra tại ứng dụng.
+Many logs may be delivered in a single batch after a backlog. A bursty stream reflects the ingestion cadence, not necessarily the application event cadence.
 
-Dùng timestamp và ngữ cảnh nguồn để dựng lại trình tự, đồng thời hiểu đồng hồ có thể lệch và thứ tự chuyển không luôn được giữ toàn cục.
+Use timestamps and source context to reconstruct the sequence, while keeping in mind that clocks can drift and delivery order is not always globally preserved.
 
-## 9. Một lượt thử đầu cuối bằng dữ liệu tổng hợp
+## 9. An end-to-end test using synthetic data
 
-Giả sử có service lab đã được thu logs. Phát ba sự kiện mới với schema như:
+Suppose there is a lab service with log collection enabled. Emit three new events with a schema like:
 
 ```json
 {
-  "timestamp": "<THOI_DIEM_HIEN_TAI_CO_TIMEZONE>",
+  "timestamp": "<CURRENT_TIME_WITH_TIMEZONE>",
   "service": "learning-checkout-api",
   "env": "lab",
   "event_name": "live_tail_test",
@@ -199,143 +199,143 @@ Giả sử có service lab đã được thu logs. Phát ba sự kiện mới v�
 }
 ```
 
-Timestamp là placeholder cần được nguồn tạo hợp lệ, không gửi nguyên chuỗi. Dùng sequence 1, 2, 3 trong các bản ghi riêng. Không cần dữ liệu thật hoặc khóa ứng dụng.
+The timestamp is a placeholder that the source must generate validly—do not send the literal string. Use `sequence` 1, 2, 3 in separate records. No real data or application keys are needed.
 
-### Bước 1: xác nhận nguồn
+### Step 1: confirm the source
 
-Đọc stdout/file/cloud stream tương ứng để biết bản ghi đã được tạo. Ghi mốc thời gian và số lượng kỳ vọng.
+Read the corresponding stdout/file/cloud stream to verify the records were created. Record the timestamp and expected count.
 
-### Bước 2: mở Live Tail trước khi phát lượt thử
+### Step 2: open Live Tail before emitting the test run
 
-Chọn đúng organization và phạm vi service/env. Có thể bắt đầu bằng filter đơn giản rồi thêm sự kiện khi biết field đã parse.
+Select the right organization and `service`/`env` scope. You can start with a simple filter and add event filters once you know the field is parsed.
 
 ```text
 service:learning-checkout-api env:lab
 ```
 
-Sau đó tạo các bản ghi mới. Quan sát ngữ cảnh và nội dung, không suy số dòng toàn hệ thống từ lượt xem này.
+Then generate the new records. Observe the context and content; do not infer system-wide line counts from this view.
 
-### Bước 3: kiểm tra một bản ghi cụ thể
+### Step 3: inspect a specific record
 
-Xác nhận service, source, env, timestamp, sequence và mức độ nếu có. Nếu nội dung JSON vẫn nằm trong message, ghi vấn đề parse riêng với việc dữ liệu đã đến.
+Verify `service`, `source`, `env`, `timestamp`, `sequence`, and severity level if present. If the JSON payload remains inside `message`, record the parsing issue separately from data arrival.
 
-### Bước 4: tìm trong Explorer
+### Step 4: search in Explorer
 
-Chọn khoảng thời gian chứa event time của lượt thử, đúng dataset/phạm vi tìm kiếm, rồi dùng:
+Select a time range covering the test run's event time and the right dataset/search scope, then use:
 
 ```text
 service:learning-checkout-api env:lab @event_name:live_tail_test
 ```
 
-Điều kiện thuộc tính chỉ có ý nghĩa khi field đã được nhận diện. Nếu chưa có, dùng cách tìm phù hợp với dữ liệu thực và kiểm tra pipeline.
+Attribute conditions only work when the field is recognized. If not, use a search matching the actual data and inspect the pipeline.
 
-### Bước 5: giải thích sự khác biệt nếu có
+### Step 5: explain any discrepancy
 
-Nếu chỉ Live Tail thấy, kiểm tra indexing/lưu giữ, query, timestamp và quyền. Nếu chỉ Explorer thấy, kiểm tra thời điểm mở luồng, filter và giới hạn hiển thị.
+If only Live Tail shows it, check indexing/retention, query, timestamp, and permissions. If only Explorer shows it, check when the stream was opened, filters, and display limits.
 
-Đừng thay nhiều cài đặt cùng lúc. Tìm ranh giới cuối cùng có bằng chứng rồi kiểm tra chặng tiếp theo.
+Do not change multiple settings at once. Find the last boundary with evidence and inspect the next stage.
 
-### Bước 6: kiểm tra tính độc lập của phiên xem
+### Step 6: verify viewing session independence
 
-Đóng Live Tail, tạo một lượt log thử mới rồi tìm trong Explorer khi dữ liệu phù hợp chính sách. Phép thử giúp phân biệt quan sát giao diện với việc nguồn tiếp tục gửi.
+Close Live Tail, generate a new batch of test logs, and search in Explorer when the data matches retention policies. This test distinguishes UI observation from continued source emission.
 
-Không cần thay chính sách tài khoản để hoàn thành bước này nếu môi trường đã có dữ liệu lab có thể truy vấn.
+You do not need to change account policies to complete this step if the environment already has queryable lab data.
 
-## 10. Lựa chọn theo tình huống
+## 10. Choosing by scenario
 
-| Tình huống | Góc nhìn phù hợp để bắt đầu | Bằng chứng bổ sung |
+| Scenario | Appropriate view to start | Additional evidence |
 | --- | --- | --- |
-| Vừa bật một nguồn logs | Live Tail hoặc góc kiểm tra mới đến | Nguồn tại chỗ, trạng thái collector và Explorer |
-| Xem sự cố hôm qua | Explorer với đúng thời gian/dataset | Metrics, traces và mốc thay đổi |
-| Kiểm tra parser mới | Mẫu thử và log mới qua tuyến | So các field trước/sau theo khả năng công cụ |
-| Kiểm tra log có được giữ để điều tra | Explorer và chính sách dữ liệu | Live Tail chỉ giúp xác nhận một chặng nhận |
-| Ước lượng tỷ lệ lỗi | Metric/phân tích trên tập có hợp đồng | Lưu lượng, sampling và đơn vị quan sát |
-| Đọc ngữ cảnh của thao tác thử đang chạy | Live Tail có phạm vi rõ | Request/trace ID phù hợp nếu được truyền |
-| Tìm lại logs hết khả dụng trong dataset hiện tại | Quy trình lịch sử/khôi phục được hỗ trợ nếu có | Chính sách lưu giữ nguồn và quyền |
+| Just enabled a log source | Live Tail or incoming check view | Local source, collector status, and Explorer |
+| Investigating yesterday's incident | Explorer with the right time/dataset | Metrics, traces, and change milestones |
+| Testing a new parser | Test samples and new logs through the route | Compare fields before/after per tool capabilities |
+| Verifying logs are retained for investigation | Explorer and data policies | Live Tail only confirms an ingestion stage |
+| Estimating error rate | Metrics/analytics on a contracted set | Traffic volume, sampling, and observation unit |
+| Reading context of a running test action | Scoped Live Tail | Matching request/trace ID if propagated |
+| Retrieving logs expired from current dataset | Supported historical/restore workflow if available | Source retention policy and permissions |
 
-## 11. Query giống nhau chưa bảo đảm tập giống nhau
+## 11. Same query does not guarantee same dataset
 
-Một chuỗi `service:checkout-api env:prod` có thể được dùng ở nhiều giao diện, nhưng tập dữ liệu nền, thời gian và khả năng phân tích có thể khác.
+A string like `service:checkout-api env:prod` can be used in multiple interfaces, yet the underlying dataset, timing, and analysis capabilities may differ.
 
-Cần ghi lại:
+Record the following:
 
 - Organization/site.
-- Danh tính và phạm vi truy cập.
-- Query cùng các bộ lọc bổ sung.
-- Cửa sổ thời gian hoặc thời điểm theo dõi luồng.
-- Dataset/index hoặc nguồn đang chọn nếu có.
-- Thông tin sampling/giới hạn hiển thị khi được cung cấp.
-- Chính sách dữ liệu liên quan.
+- Identity and access scope.
+- Query and additional filters.
+- Time window or stream observation time.
+- Selected dataset/index or source if applicable.
+- Sampling/display limit information when provided.
+- Relevant data policies.
 
-Không mặc định mọi toán tử hoặc phép phân tích đều có ở cả hai nơi theo cùng cách. Dùng những điều kiện cơ bản đã kiểm chứng khi so sánh đầu tiên, rồi mở rộng theo khả năng giao diện.
+Do not assume every operator or analytical operation behaves identically in both places. Start with verified basic conditions when comparing, then expand based on UI capabilities.
 
-## 12. Liên hệ với metrics và monitor từ logs
+## 12. Relation to log-based metrics and monitors
 
-Một metric tạo từ logs có thể dùng tập đầu vào ở giai đoạn khác với dữ liệu Explorer đang tìm. Việc một log không được giữ trong tập tìm kiếm không tự chứng minh nó chưa từng đóng góp vào metric.
+A metric generated from logs may use an input set at a different stage than the data Explorer searches. A log not being kept in the search set does not prove it never contributed to a metric.
 
-Ngược lại, dữ liệu bị loại trước intake không thể được Live Tail hoặc quy tắc phía sau khôi phục. Cần lập bản đồ sampling/filter theo vị trí.
+Conversely, data dropped before intake cannot be recovered by Live Tail or downstream rules. Map sampling and filters by stage position.
 
-Monitor có query, cửa sổ, ngưỡng và chính sách dữ liệu riêng. Thấy một dòng error trong Live Tail chưa đủ để kết luận monitor phải cảnh báo; không thấy dòng đó trong phiên xem cũng chưa đủ để kết luận cảnh báo sai.
+Monitors have their own query, window, threshold, and data policy. Seeing an error line in Live Tail is not enough to conclude a monitor must alert; missing that line in a viewing session is also not enough to conclude an alert is wrong.
 
-Khi đối chiếu, kiểm tra đơn vị: một request có thể có nhiều log, và một phép count logs không tự là count request.
+When cross-checking, verify the unit: one request may have multiple logs, and a log count is not automatically a request count.
 
-## 13. Quyền và chia sẻ kết quả
+## 13. Permissions and sharing results
 
-Cả hai góc nhìn có thể hiển thị nội dung ứng dụng hoặc metadata không dành cho mọi người. Dùng quyền thực tế của tài khoản để xác nhận phạm vi, không xem một filter đã chọn là hàng rào truy cập.
+Both views may display application content or metadata not meant for everyone. Use actual account permissions to confirm scope; do not treat an active filter as an access boundary.
 
-Khi chia sẻ một điều tra, lưu query, thời gian và những field cần chứng minh. Không xuất toàn bộ luồng rộng chứa nguồn ngoài phạm vi bài thử chỉ vì chúng đang cuộn trên màn hình.
+When sharing an investigation, save the query, time range, and fields needed as evidence. Do not export a broad stream containing out-of-scope sources just because they happened to scroll on screen.
 
-Dùng fixture tổng hợp giúp kiểm tra dữ liệu mà không đưa thông tin thật vào ảnh chụp hay báo cáo. Các bí mật như API key không cần xuất hiện trong log để kiểm tra đường kết nối.
+Using synthetic fixtures lets you verify data without putting real details into screenshots or reports. Secrets like API keys never need to appear in logs to test connectivity.
 
-## 14. Bảng chẩn đoán nhanh
+## 14. Quick diagnostic table
 
-| Triệu chứng | Hướng kiểm tra |
+| Symptom | Where to check |
 | --- | --- |
-| Nguồn có log, cả hai nơi đều chưa thấy | Collector/forwarder, mạng, site/organization, thời gian, filter và quyền |
-| Live Tail thấy, Explorer không thấy | Dataset/indexing/lưu giữ, cửa sổ event time, query, quyền và độ trễ |
-| Explorer thấy, Live Tail không thấy | Thời điểm mở phiên, filter, giới hạn/sampling hiển thị |
-| Log đến dồn trong Live Tail | Batch, retry hoặc backlog; xem event time |
-| Service/env khác mong muốn | Cấu hình nguồn, metadata và pipeline |
-| Log có chữ sự kiện nhưng filter thuộc tính rỗng | Trường chưa parse hoặc khác tên/cú pháp |
-| Đếm Live Tail khác count query | Tập nền, sampling, thời gian và giới hạn hiển thị khác |
-| Đóng Live Tail rồi lo nguồn dừng gửi | Kiểm tra collector độc lập; phiên giao diện không phải nguồn thu |
-| Dữ liệu lịch sử không còn | Phạm vi lưu giữ/query và khả năng khôi phục nếu được cấu hình |
+| Source has logs, neither view shows them | Collector/forwarder, network, site/organization, time, filter, and permissions |
+| Visible in Live Tail, missing in Explorer | Dataset/indexing/retention, event time window, query, permissions, and latency |
+| Visible in Explorer, missing in Live Tail | Session open time, filter, display limits/sampling |
+| Logs arrive in bursts in Live Tail | Batching, retry, or backlog; check event time |
+| `service`/`env` differs from expected | Source config, metadata, and pipeline |
+| Log message contains event text, attribute filter is empty | Field not parsed or different name/syntax |
+| Live Tail count differs from query count | Underlying set, sampling, timing, and display limits differ |
+| Worry source stopped sending after closing Live Tail | Check collector independently; UI session is not the collection source |
+| Historical data is gone | Retention/query scope and restore capability if configured |
 
-## 15. Những cách đọc sai thường gặp
+## 15. Common misinterpretations
 
-### Coi mọi log đã đến đều sẽ tìm được mãi
+### Assuming every arrived log will stay searchable forever
 
-Khả năng tìm lại phụ thuộc chính sách dữ liệu và quyền. Cần thiết kế yêu cầu điều tra lịch sử riêng.
+Searchability depends on data policies and permissions. Historical investigation needs must be designed explicitly.
 
-### Coi không thấy trong một phiên Live Tail là mất dữ liệu chắc chắn
+### Treating absence in a Live Tail session as certain data loss
 
-Luồng có thể có filter, giới hạn, sampling hoặc được mở sau sự kiện. Dùng bản ghi thử mới và bằng chứng từng chặng.
+The stream may have filters, limits, sampling, or have been opened after the event. Use a fresh test record and stage-by-stage evidence.
 
-### Coi số dòng đang nhìn thấy là tổng traffic
+### Treating visible row count as total traffic
 
-Một request có thể tạo nhiều log, luồng có thể được chọn mẫu và danh sách có giới hạn. Chọn phép đo cùng tập dữ liệu phù hợp nếu cần quy mô.
+One request can produce multiple logs, the stream can be sampled, and lists have limits. Choose an appropriate measurement and dataset when scale is needed.
 
-### Bỏ qua event time
+### Ignoring event time
 
-Một log mới đến có thể mô tả sự kiện cũ. Cửa sổ quanh giờ nhận không luôn là cửa sổ đúng để tìm.
+A newly arrived log may describe an older event. A window around arrival time is not always the right window to search.
 
-### Sửa pipeline trước khi kiểm tra query
+### Editing pipelines before checking the query
 
-Sai service/env, thời gian hoặc dataset có thể giải thích kết quả rỗng. Kiểm tra phạm vi bằng dữ liệu thực trước khi đổi cấu hình.
+Wrong `service`/`env`, time range, or dataset can explain empty results. Verify scope with real data before changing configuration.
 
-## 16. Bài thực hành phân biệt hai góc nhìn
+## 16. Hands-on exercise: distinguishing the two views
 
-Trong môi trường được phép:
+In an authorized environment:
 
-1. Chọn một service lab và xác định nơi log phát sinh.
-2. Mở Live Tail với filter service/env đúng.
-3. Tạo ba bản ghi tổng hợp mới và ghi thời điểm.
-4. Xác nhận những bản ghi quan sát được cùng ngữ cảnh đã parse.
-5. Tìm cùng sự kiện trong Explorer với event time phù hợp.
-6. Ghi dataset/chính sách/quyền liên quan khi kết quả khác.
-7. Giải thích vì sao luồng hiển thị không tự là bộ đếm đầy đủ.
-8. Nêu một tình huống log đến muộn làm hai góc nhìn có thời gian quan sát khác.
-9. Đóng phiên Live Tail và kiểm tra một bản ghi thử mới qua Explorer.
-10. Lập báo cáo gồm nguồn, query, cửa sổ, bằng chứng và giới hạn.
+1. Pick a lab service and identify where logs are generated.
+2. Open Live Tail with the proper `service`/`env` filter.
+3. Generate three new synthetic records and record the timestamps.
+4. Confirm the observed records along with their parsed context.
+5. Find the same events in Explorer with the matching event time.
+6. Note the relevant dataset/policy/permissions if results differ.
+7. Explain why the display stream is not automatically a complete counter.
+8. Describe a delayed-log scenario that gives the two views different observation times.
+9. Close the Live Tail session and verify a new test record via Explorer.
+10. Write a report covering source, query, window, evidence, and limitations.
 
-Bài học đạt yêu cầu khi người học biết chọn Live Tail để quan sát dữ liệu mới đến và Explorer để tìm/phân tích dữ liệu có thể truy vấn, đồng thời giải thích được những khác biệt giữa hai tập. Khi thời gian, phạm vi và chính sách dữ liệu được hiểu rõ, cả hai công cụ cùng giúp kiểm tra đường thu và điều tra sự cố bằng bằng chứng trong Datadog.
+This lesson is complete when you know how to choose Live Tail for observing incoming data and Explorer for searching/analyzing queryable data, and can explain the differences between the two sets. When timing, scope, and data policies are clear, both tools work together to validate the collection path and investigate incidents with evidence in Datadog.

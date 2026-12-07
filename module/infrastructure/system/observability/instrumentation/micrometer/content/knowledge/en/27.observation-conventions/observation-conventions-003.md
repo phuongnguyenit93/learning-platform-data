@@ -1,61 +1,61 @@
-# Chọn thông tin đưa vào metric hoặc ngữ cảnh phục vụ trace
+# Choosing Information for Metrics vs. Context for Traces
 
-## Một Observation có thể mang hai loại thông tin
+## An Observation Can Carry Two Types of Information
 
-Micrometer Observation mô tả một hoạt động có vòng đời, chẳng hạn xử lý request, thanh toán, tra cứu sản phẩm hoặc gửi message. Observation có thể được nhiều handler xử lý: handler metrics chuyển thông tin phù hợp thành meter và tag; handler tracing chuyển thông tin phù hợp thành span và span attributes.
+A Micrometer Observation describes an operation with a lifecycle—for instance, handling a request, processing a payment, looking up a product, or sending a message. An Observation can be processed by multiple handlers: a metrics handler converts appropriate information into meters and tags; a tracing handler converts appropriate information into spans and span attributes.
 
-Vì một Observation có thể phục vụ cả metrics lẫn traces, cần phân biệt hai nhóm thuộc tính:
+Because a single Observation can serve both metrics and traces, it is necessary to distinguish between two groups of attributes:
 
-- **Low-cardinality key-value:** các chiều phân loại có tập giá trị hữu hạn, ổn định, phù hợp để đưa vào metrics như tag.
-- **High-cardinality key-value:** thông tin chi tiết có thể có rất nhiều giá trị khác nhau, phù hợp hơn với ngữ cảnh trace khi thực sự cần.
+- **Low-cardinality key-value:** classification dimensions with a bounded, stable set of values, suitable for inclusion in metrics as tags.
+- **High-cardinality key-value:** detailed information that can take many distinct values, better suited for trace context when genuinely needed.
 
-Một metric thường được tổng hợp qua hàng nghìn hoặc hàng triệu lần thực thi. Nếu mỗi lần thực thi tạo một tag value mới, số time series tăng theo lượng request và gây áp lực lên bộ nhớ, ingest, truy vấn và chi phí lưu trữ. Trace lại mô tả từng lần thực thi riêng, nên có thể giữ một số thuộc tính chi tiết hơn để tìm một request cụ thể.
+A metric is typically aggregated across thousands or millions of executions. If every execution produces a new tag value, the number of time series grows with request volume and puts pressure on memory, ingestion, queries, and storage costs. A trace, by contrast, describes an individual execution, so it can retain more detailed attributes to locate a specific request.
 
-Điều đó không có nghĩa mọi dữ liệu duy nhất đều nên đưa vào trace. Trace vẫn được lưu trữ, truy vấn và chia sẻ qua hệ thống quan sát; dữ liệu nhạy cảm, bí mật xác thực hoặc thông tin cá nhân không cần thiết phải được loại bỏ hoặc che trước khi tạo telemetry.
+That does not mean all unique data belongs in traces. Traces are still stored, queried, and shared through observability systems; unnecessary sensitive data, authentication secrets, or personal information must be removed or masked before telemetry is generated.
 
-## Metric dimensions và span attributes trả lời hai câu hỏi khác nhau
+## Metric Dimensions and Span Attributes Answer Different Questions
 
-Metrics trả lời câu hỏi về xu hướng và tổng hợp: dịch vụ có bao nhiêu request, tỷ lệ lỗi là bao nhiêu, độ trễ p95 ra sao, queue đang sâu đến mức nào. Để so sánh các nhóm, metric cần các dimension có số giá trị giới hạn và có ý nghĩa tổng hợp.
+Metrics answer questions about trends and aggregates: how many requests a service receives, what the error rate is, what the p95 latency looks like, or how deep a queue is. To compare groups, metrics need dimensions with a limited number of values that make sense for aggregation.
 
-Traces trả lời câu hỏi về một lần thực thi: request cụ thể đi qua thành phần nào, span nào chậm, lỗi phát sinh ở bước nào. Span attributes có thể chứa thêm ngữ cảnh để tìm và phân tích một trace, miễn là dữ liệu đó an toàn và có ích.
+Traces answer questions about a single execution: which components a specific request traversed, which span was slow, and at which step an error occurred. Span attributes can hold extra context to search and analyze a trace, provided the data is safe and useful.
 
-| Thông tin | Metric tag / low-cardinality | Trace attribute / high-cardinality |
+| Information | Metric Tag / Low-Cardinality | Trace Attribute / High-Cardinality |
 |---|---|---|
-| HTTP method | GET, POST, PUT, DELETE | Có thể có nhưng thường không cần lặp lại nếu đã có thuộc tính chuẩn |
-| Route | /orders/{id}, /products/{id} | Có thể giữ route template và thông tin bổ sung an toàn |
-| Outcome | success, failure, timeout | Có thể ghi outcome và error type |
-| Region | ap-southeast-1, eu-west-1 | Có thể ghi cùng resource hoặc span context |
-| Payment method | card, wallet, bank_transfer | Có thể ghi chi tiết phương thức nếu cần và an toàn |
-| Order ID | Không dùng làm metric tag | Chỉ ghi nếu thật sự cần tra cứu và được phép |
-| User ID | Không dùng làm metric tag | Thường nên tránh; nếu có yêu cầu hợp lệ, dùng định danh giả danh và chính sách truy cập phù hợp |
-| Trace ID / Span ID | Không dùng làm metric tag | Được tracing system quản lý, không cần tự thêm thành metric dimension |
-| Exception message | Không dùng làm metric tag | Thường tránh vì chứa dữ liệu động hoặc nhạy cảm; ưu tiên error type có giới hạn |
+| HTTP method | GET, POST, PUT, DELETE | Can be present, though often redundant if standard attributes already exist |
+| Route | /orders/{id}, /products/{id} | Can retain route template and safe supplementary details |
+| Outcome | success, failure, timeout | Can record outcome and error type |
+| Region | ap-southeast-1, eu-west-1 | Can be recorded alongside resource or span context |
+| Payment method | card, wallet, bank_transfer | Can record method details if needed and safe |
+| Order ID | Do not use as a metric tag | Record only if genuinely required for lookup and permitted |
+| User ID | Do not use as a metric tag | Generally avoid; if legitimately required, use pseudonymized IDs and strict access policies |
+| Trace ID / Span ID | Do not use as a metric tag | Managed by the tracing system; no need to add manually as a metric dimension |
+| Exception message | Do not use as a metric tag | Usually avoid as it contains dynamic or sensitive data; prefer bounded error types |
 
-Một thông tin có thể xuất hiện ở cả hai loại nếu nó thực sự cần cho cả hai mục tiêu. Ví dụ outcome=success có thể là metric tag và span attribute. Nhưng order ID thường chỉ hữu ích để tìm một giao dịch cụ thể, không phải để nhóm metrics.
+A piece of information can appear in both groups if it is genuinely needed for both purposes. For example, `outcome=success` can be both a metric tag and a span attribute. An order ID, however, is typically only useful for finding a specific transaction, not for grouping metrics.
 
-## Low-cardinality: chọn dimension hữu hạn
+## Low-Cardinality: Choosing Bounded Dimensions
 
-### Dùng cho nhóm có ý nghĩa vận hành
+### Use for Operationally Meaningful Groups
 
-Low-cardinality key-value nên mô tả các nhóm ổn định mà đội vận hành muốn so sánh. Ví dụ:
+Low-cardinality key-values should describe stable groups that operations teams want to compare. For example:
 
-- operation: create, update, cancel, lookup.
-- outcome: success, failure, timeout.
-- method: GET, POST, PUT, DELETE.
-- status: 2xx, 4xx, 5xx hoặc nhóm trạng thái đã định nghĩa.
-- payment.type: card, wallet, bank_transfer.
-- region: tập vùng triển khai đã cấu hình.
-- cache.name: tập cache cố định của ứng dụng.
+- `operation`: create, update, cancel, lookup.
+- `outcome`: success, failure, timeout.
+- `method`: GET, POST, PUT, DELETE.
+- `status`: `2xx`, `4xx`, `5xx`, or defined status groups.
+- `payment.type`: card, wallet, bank_transfer.
+- `region`: configured set of deployment regions.
+- `cache.name`: fixed set of application caches.
 
-Một chiều có số giá trị nhỏ chưa chắc đã hữu ích. Chỉ thêm tag nếu nó giúp trả lời câu hỏi vận hành hoặc nghiệp vụ cụ thể. Mỗi tag bổ sung làm số series tăng theo tổ hợp với các tag khác.
+Having a small set of values does not automatically make a dimension useful. Only add a tag if it helps answer a specific operational or business question. Each additional tag multiplies the number of series across combinations with other tags.
 
-Ví dụ một Timer có 4 giá trị method, 3 giá trị outcome và 5 region có thể tạo tối đa 4 × 3 × 5 = 60 tổ hợp tag cho mỗi meter name, trước khi tính các chuỗi histogram hoặc các meter khác.
+For example, a Timer with 4 `method` values, 3 `outcome` values, and 5 `region` values can generate up to 4 × 3 × 5 = 60 tag combinations per meter name, before even accounting for histogram buckets or other meters.
 
-### Đặt tên giá trị ổn định
+### Name Values Consistently
 
-Giá trị tag nên được chuẩn hóa. Không để cùng một trạng thái có nhiều cách viết như success, SUCCESS, ok và completed nếu chúng mang cùng ý nghĩa. Không dùng thông điệp lỗi hoặc tên class tự do làm outcome.
+Tag values should be normalized. Do not allow the same state to be written in multiple ways like `success`, `SUCCESS`, `ok`, and `completed` if they mean the same thing. Do not use arbitrary error messages or class names as `outcome`.
 
-Nên ánh xạ trạng thái nội bộ sang một tập giá trị có giới hạn:
+Map internal states to a bounded set of values:
 
 ~~~java
 static String outcomeFor(Throwable error) {
@@ -69,29 +69,29 @@ static String outcomeFor(Throwable error) {
 }
 ~~~
 
-Nếu cần phân tích loại lỗi, có thể dùng một tập error type đã chuẩn hóa như timeout, validation, dependency hoặc internal. Tránh dùng exception message vì nội dung thường khác nhau theo request và có thể chứa dữ liệu đầu vào.
+If error-type breakdown is needed, use a standardized error type set such as `timeout`, `validation`, `dependency`, or `internal`. Avoid exception messages because their content varies per request and may contain input data.
 
-### Dùng route template thay cho URL đầy đủ
+### Use Route Templates Instead of Full URLs
 
-Với HTTP server metrics, route template như /orders/{id} có cardinality thấp hơn nhiều so với URL thực tế /orders/12345. Nếu dùng URL đầy đủ làm tag, mỗi resource ID có thể tạo một time series riêng.
+For HTTP server metrics, a route template like `/orders/{id}` has much lower cardinality than an actual URL `/orders/12345`. Using the full URL as a tag can create a separate time series for every resource ID.
 
-Nên ưu tiên route pattern do framework cung cấp, hoặc chuẩn hóa route thành nhóm endpoint ổn định. Nếu route không xác định, dùng một giá trị dự phòng có giới hạn như UNKNOWN thay vì ghi raw path.
+Prefer the route pattern provided by your framework, or normalize routes into stable endpoint groups. If a route cannot be resolved, use a bounded fallback value like `UNKNOWN` instead of recording the raw path.
 
-## High-cardinality: chỉ giữ trong trace khi có mục đích
+## High-Cardinality: Keep in Traces Only with Purpose
 
-High-cardinality key-value phù hợp với thông tin giúp điều tra một lần thực thi cụ thể. Ví dụ reference đã được giả danh, loại dependency chi tiết hoặc một thuộc tính định danh không nhạy cảm có thể giúp tìm trace.
+High-cardinality key-values suit information that helps investigate a specific execution—for example, a pseudonymized reference, detailed dependency type, or non-sensitive identifier that helps locate a trace.
 
-Tuy nhiên, cần trả lời trước khi thêm:
+However, answer these questions before adding one:
 
-1. Thuộc tính có thực sự giúp tìm hoặc hiểu trace không?
-2. Có thể tìm thông tin đó qua log hoặc hệ thống nghiệp vụ an toàn hơn không?
-3. Giá trị có chứa dữ liệu cá nhân, bí mật hoặc dữ liệu thanh toán không?
-4. Backend trace có quyền truy cập và retention phù hợp không?
-5. Có cần lưu giá trị đầy đủ hay chỉ một dạng đã chuẩn hóa/giả danh?
+1. Does this attribute genuinely help locate or understand the trace?
+2. Can that information be looked up more safely via logs or business systems?
+3. Does the value contain personal data, secrets, or payment data?
+4. Does the trace backend enforce appropriate access controls and retention?
+5. Is the full value required, or only a normalized/pseudonymized form?
 
-Không đưa access token, session cookie, password, số thẻ, email, địa chỉ hoặc nội dung request đầy đủ vào Observation context. High-cardinality chỉ mô tả khả năng có nhiều giá trị; nó không phải cơ chế phân loại dữ liệu hay quyền cho phép thu thập.
+Do not put access tokens, session cookies, passwords, card numbers, email addresses, physical addresses, or full request bodies into an Observation context. High-cardinality only describes the potential for many values; it is not a data-classification mechanism or permission to collect sensitive data.
 
-### Ví dụ gắn thuộc tính có chọn lọc
+### Example of Selective Attribute Attachment
 
 ~~~java
 Observation.createNotStarted(
@@ -104,15 +104,15 @@ Observation.createNotStarted(
     .observe(() -> paymentService.authorize(command));
 ~~~
 
-Trong ví dụ, payment.type và outcome phù hợp để tổng hợp metrics. safeReference chỉ nên được đưa vào trace khi đã được kiểm tra là an toàn, cần thiết và không cho phép suy ra dữ liệu nhạy cảm.
+In this example, `payment.type` and `outcome` are suitable for metric aggregation. `safeReference` should only be added to traces after verifying it is safe, necessary, and does not allow inferring sensitive data.
 
-Không nên thêm payment.reference vào low-cardinality chỉ để truy vấn metric cho một giao dịch. Hãy dùng trace search, log correlation hoặc hệ thống nghiệp vụ để tra cứu từng giao dịch.
+Do not add `payment.reference` to low-cardinality just to query a metric for a single transaction. Use trace search, log correlation, or business systems to look up individual transactions.
 
-## Đưa thuộc tính vào Observation
+## Adding Attributes to an Observation
 
-### Thêm low và high cardinality key-value trực tiếp
+### Adding Low- and High-Cardinality Key-Values Directly
 
-Observation API cho phép bổ sung các thuộc tính trước khi bắt đầu lifecycle:
+The Observation API lets you add attributes before starting the lifecycle:
 
 ~~~java
 Observation observation = Observation.createNotStarted(
@@ -129,13 +129,13 @@ OrderResult result = observation.observe(
 );
 ~~~
 
-Các low-cardinality values có thể được dùng làm metric dimensions bởi handler metrics và cũng có thể xuất hiện trong trace theo convention. High-cardinality values được dành cho handler tracing hoặc handler khác có khả năng giữ thông tin chi tiết; chúng không nên trở thành tag của metrics.
+Low-cardinality values can be used as metric dimensions by the metrics handler and can also appear in traces according to convention. High-cardinality values are intended for the tracing handler or other handlers capable of retaining detailed information; they should not become metric tags.
 
-Nên bổ sung low-cardinality values trước khi gọi observe để handler nhận được chúng trong quá trình bắt đầu. Nếu giá trị outcome chỉ biết sau khi khối mã hoàn tất, hãy dùng context/convention hoặc cập nhật thuộc tính theo API và thời điểm handler hỗ trợ. Không gắn outcome mặc định là success trước khi thao tác thực sự thành công.
+Add low-cardinality values before calling `observe` so handlers receive them during startup. If the `outcome` value is only known after the code block completes, use a context/convention or update the attribute according to the API and lifecycle timing supported by your handlers. Do not hardcode `outcome` to `success` before the operation has actually succeeded.
 
-### Tạo context riêng cho một loại Observation
+### Creating a Dedicated Context for an Observation Type
 
-Khi một nhóm Observation có nhiều thuộc tính và logic phân loại, có thể tạo context chuyên biệt:
+When a group of Observations has multiple attributes and classification logic, you can create a dedicated context:
 
 ~~~java
 public final class PaymentObservationContext extends Observation.Context {
@@ -168,25 +168,25 @@ public final class PaymentObservationContext extends Observation.Context {
 }
 ~~~
 
-Context giúp tách dữ liệu của hoạt động khỏi code tạo Observation. Convention có thể đọc context này và quyết định thuộc tính nào được đưa vào metrics hoặc traces.
+A context separates the operation's data from the code creating the Observation. A convention can read this context and decide which attributes go into metrics or traces.
 
-Không nên nhồi mọi object nghiệp vụ vào context. Chỉ giữ các giá trị cần cho convention và handler; tránh giữ object lớn hoặc tham chiếu làm kéo dài vòng đời dữ liệu.
+Do not stuff entire business entities into the context. Retain only the values needed by conventions and handlers; avoid holding large objects or references that extend object lifetimes unnecessarily.
 
-## Chuẩn hóa bằng ObservationConvention
+## Standardizing with ObservationConvention
 
-### Convention tập trung hóa tên và thuộc tính
+### Conventions Centralize Names and Attributes
 
-ObservationConvention cho phép định nghĩa quy tắc dùng chung cho một loại Observation. Convention có thể quyết định:
+`ObservationConvention` lets you define shared rules for an Observation type. A convention can determine:
 
-- Tên Observation.
-- Contextual name nếu cần cho trace.
+- The Observation name.
+- The contextual name if needed for traces.
 - Low-cardinality key-values.
 - High-cardinality key-values.
-- Context nào mà convention hỗ trợ.
+- Which contexts the convention supports.
 
-Nhờ đó, các component không phải tự tạo tag và span attributes theo cách khác nhau. Convention cũng giúp thay đổi quy tắc phân loại ở một nơi và kiểm thử tập trung.
+As a result, components do not independently construct tags and span attributes in inconsistent ways. Conventions also allow classification rules to be changed in one place and tested centrally.
 
-Ví dụ convention cho payment:
+Example convention for payments:
 
 ~~~java
 public final class PaymentObservationConvention
@@ -223,9 +223,9 @@ public final class PaymentObservationConvention
 }
 ~~~
 
-Các API và package cụ thể cần đối chiếu phiên bản Micrometer đang dùng. Ý tưởng quan trọng là convention phân loại thuộc tính theo nơi tiêu thụ; không gom mọi thuộc tính vào một danh sách tag duy nhất.
+Exact APIs and packages should be checked against your Micrometer version. The key idea is that a convention classifies attributes by consumer rather than dumping every attribute into a single tag list.
 
-Có thể tạo Observation với convention và context supplier:
+You can create an Observation with a convention and context supplier:
 
 ~~~java
 PaymentObservationContext context =
@@ -239,76 +239,76 @@ Observation.createNotStarted(
     .observe(() -> paymentService.authorize(command));
 ~~~
 
-Trong dự án thực tế, context thường được tạo sau khi có đủ dữ liệu để phân loại. Nếu outcome chỉ xác định được sau khi xử lý, có thể cập nhật context trước khi stop theo lifecycle phù hợp hoặc thiết kế convention dựa trên trạng thái cuối cùng. Tránh đóng băng outcome sai ở thời điểm bắt đầu.
+In real projects, the context is often populated once sufficient classification data is available. If `outcome` is only determined after processing, update the context before stopping according to the lifecycle, or design the convention around the final state. Avoid locking in a premature `outcome` at start time.
 
-### Contextual name và metric name
+### Contextual Name and Metric Name
 
-Tên Observation nên ổn định, mô tả loại hoạt động, ví dụ payment.authorize hoặc order.submit. Contextual name có thể cung cấp tên dễ đọc hơn cho span, nhưng không nên chứa ID duy nhất hoặc dữ liệu request.
+The Observation name should be stable and describe the operation type, such as `payment.authorize` or `order.submit`. The contextual name can provide a more readable span name, but it should not contain unique IDs or request payloads.
 
-Metric name và span name có mục đích khác nhau. Metric name phải ổn định để tổng hợp; span name phải mô tả thao tác và không tạo quá nhiều dạng tên động. Convention giúp giữ hai quy tắc này nhất quán nhưng vẫn cho phép handler diễn giải khác nhau.
+Metric names and span names serve different purposes. Metric names must remain stable for aggregation; span names must describe the operation without creating excessive dynamic variants. Conventions keep both rules consistent while still allowing handlers to interpret them differently.
 
-## Handler metrics và tracing sử dụng thuộc tính ra sao?
+## How Metrics and Tracing Handlers Use Attributes
 
-ObservationRegistry điều phối Observation đến các ObservationHandler đã đăng ký. Handler metrics có thể tạo Timer và đưa low-cardinality key-values thành meter tags. Handler tracing có thể tạo span và đưa thêm high-cardinality values thành span attributes.
+`ObservationRegistry` dispatches Observations to registered `ObservationHandler` instances. A metrics handler can create a Timer and convert low-cardinality key-values into meter tags. A tracing handler can create a span and also include high-cardinality values as span attributes.
 
-Không nên giả định mọi handler đều xuất mọi thuộc tính. Việc ánh xạ phụ thuộc handler, convention, filter và phiên bản thư viện. Nếu một thuộc tính không xuất hiện ở backend, hãy kiểm tra handler cụ thể và dữ liệu exposition thay vì kết luận Observation API đã bỏ thuộc tính.
+Do not assume every handler exports every attribute. Mapping depends on the handler, convention, filters, and library version. If an attribute does not appear in a backend, inspect the specific handler and exposition output rather than assuming the Observation API dropped it.
 
-### Metrics cần giới hạn dimension
+### Metrics Must Bound Dimensions
 
-Metrics backend thường tạo series theo tổ hợp tên metric và label. Với mỗi dimension mới, số tổ hợp có thể tăng theo phép nhân. Nếu một Timer có:
+Metrics backends typically create series per combination of metric name and labels. With each new dimension, combinations can grow multiplicatively. If a Timer has:
 
-- 4 giá trị method.
-- 3 giá trị outcome.
-- 5 giá trị region.
-- 20 bucket histogram.
+- 4 `method` values.
+- 3 `outcome` values.
+- 5 `region` values.
+- 20 histogram buckets.
 
-Số series histogram có thể xấp xỉ 4 × 3 × 5 × 20 = 1.200 cho một metric và một service instance, chưa tính count, sum, max hoặc resource dimensions. Khi nhân với nhiều service instance và nhiều metric, chi phí tăng nhanh.
+The number of histogram series can be roughly 4 × 3 × 5 × 20 = 1,200 for a single metric and single service instance—excluding count, sum, max, or resource dimensions. Multiplied across many service instances and metrics, costs escalate rapidly.
 
-Vì vậy, metrics chỉ nên nhận các chiều có giá trị tổng hợp. Dùng MeterFilter để giới hạn tag hoặc số meter có thể là lớp bảo vệ bổ sung, nhưng không thay thế việc chọn thuộc tính đúng ngay từ ObservationConvention.
+Therefore, metrics should receive only dimensions with aggregate value. Using a `MeterFilter` to cap tags or meters can serve as an extra guardrail, but it does not replace choosing the right attributes in `ObservationConvention` from the start.
 
-### Traces có thể giữ chi tiết nhưng vẫn cần kiểm soát
+### Traces Can Retain Detail but Still Require Control
 
-Trace backend có thể lưu nhiều span attributes, nhưng số lượng span, kích thước mỗi span, index fields và thời gian retention đều có chi phí. Thuộc tính high-cardinality chỉ nên được giữ khi có use case tìm kiếm hoặc điều tra cụ thể.
+Trace backends can store many span attributes, yet span counts, per-span sizes, indexed fields, and retention periods all carry costs. High-cardinality attributes should only be kept when there is a concrete search or investigation use case.
 
-Một trace có hàng trăm thuộc tính không giúp điều tra tốt hơn nếu không ai truy vấn chúng. Hãy ưu tiên các thuộc tính giải thích operation, dependency, outcome, retry hoặc lỗi; loại bỏ payload và dữ liệu không liên quan.
+A trace with hundreds of attributes does not improve diagnostics if nobody queries them. Prioritize attributes explaining the operation, dependency, outcome, retries, or errors; strip payloads and irrelevant data.
 
-Sampling có thể làm một số trace không xuất hiện, nhưng không nên dùng sampling như biện pháp bảo vệ dữ liệu nhạy cảm. Dữ liệu phải được lọc trước khi được thêm vào Observation.
+Sampling may prevent some traces from being exported, but sampling must never be treated as a sensitive-data protection control. Sensitive data must be filtered out before being added to an Observation.
 
-## Exemplar liên kết metrics với trace
+## Exemplars Link Metrics to Traces
 
-Một số registry và backend hỗ trợ exemplar để gắn tham chiếu trace vào một observation metric hoặc histogram sample. Exemplar cho phép chuyển từ điểm bất thường trên metric sang trace mẫu mà không cần thêm trace ID làm metric tag.
+Some registries and backends support exemplars to attach a trace reference to a metric observation or histogram sample. Exemplars let you jump from an anomaly on a metric chart to a sample trace without adding trace IDs as metric tags.
 
-Cơ chế này phụ thuộc registry, exporter, backend và cấu hình context propagation. Không phải mọi backend đều hỗ trợ hoặc hiển thị exemplar mặc định.
+This mechanism depends on the registry, exporter, backend, and context propagation configuration. Not all backends support or display exemplars by default.
 
-Khi exemplar được hỗ trợ:
+When exemplars are supported:
 
-- Metric vẫn dùng các dimension có cardinality thấp.
-- Trace ID được gắn vào exemplar của sample phù hợp.
-- Người vận hành có thể mở trace liên quan từ biểu đồ metric.
-- Số time series không tăng theo số trace ID.
+- Metrics continue using low-cardinality dimensions.
+- A trace ID is attached as an exemplar on qualifying samples.
+- Operators can open the associated trace directly from a metric graph.
+- Time series counts do not grow with trace IDs.
 
-Không tự tạo tag trace_id để mô phỏng exemplar. Điều đó làm cardinality tăng theo từng trace và phá vỡ khả năng tổng hợp metrics.
+Never create a `trace_id` tag to simulate exemplars. Doing so increases cardinality per trace and breaks metric aggregation.
 
-## Chọn thuộc tính theo từng tình huống
+## Choosing Attributes by Scenario
 
-| Tình huống | Nên đưa vào metrics | Có thể đưa vào trace nếu cần |
+| Scenario | Include in Metrics | Optionally Include in Traces if Needed |
 |---|---|---|
 | HTTP request | method, route template, status class, outcome | route, error type, client/server details |
-| Thanh toán | payment type, outcome, provider group | safe transaction reference, dependency details |
+| Payment | payment type, outcome, provider group | safe transaction reference, dependency details |
 | Database | operation, database system, pool name | statement type, sanitized query metadata |
-| Message processing | destination group, outcome, consumer group | message reference đã giả danh, delivery attempt |
-| Cache | cache name, operation, result hit/miss | key category hoặc metadata an toàn |
-| Batch processing | job type, outcome, batch size bucket | job reference đã giả danh, bước xử lý chi tiết |
+| Message processing | destination group, outcome, consumer group | pseudonymized message reference, delivery attempt |
+| Cache | cache name, operation, hit/miss result | key category or safe metadata |
+| Batch processing | job type, outcome, batch size bucket | pseudonymized job reference, detailed processing step |
 
-Với SQL, không đưa câu query đầy đủ chứa literal hoặc dữ liệu người dùng vào metrics hoặc traces nếu không có chính sách làm sạch. Dùng operation name, statement type hoặc query fingerprint đã được chuẩn hóa khi thực sự cần.
+For SQL, do not put full queries containing literals or user data into metrics or traces without a sanitization policy. Use the operation name, statement type, or a normalized query fingerprint when actually needed.
 
-Với message, không đưa payload vào span attributes. Nếu cần điều tra message cụ thể, dùng message ID đã được giả danh hoặc cơ chế tra cứu an toàn ở hệ thống nghiệp vụ.
+For messaging, do not put payloads into span attributes. If investigating a specific message is required, use a pseudonymized message ID or a safe lookup mechanism in the business system.
 
-## Kiểm thử convention và thuộc tính xuất ra
+## Testing Conventions and Emitted Attributes
 
-### Kiểm thử low/high cardinality ở convention
+### Testing Low/High Cardinality on the Convention
 
-Có thể viết unit test cho convention để xác nhận tên và tập key-value:
+You can write unit tests for a convention to verify names and key-value sets:
 
 ~~~java
 PaymentObservationConvention convention =
@@ -329,11 +329,11 @@ assertThat(convention.getHighCardinalityKeyValues(context))
     .contains(KeyValue.of("payment.reference", "ref-123"));
 ~~~
 
-Test cần xác nhận không có ID duy nhất trong low-cardinality set. Có thể kiểm tra tập giá trị cho từng key được giới hạn bằng enum hoặc mapping rõ ràng.
+Tests should verify that no unique IDs appear in the low-cardinality set. You can check that each key's value set is constrained by an enum or explicit mapping.
 
-### Kiểm tra meter tags
+### Testing Meter Tags
 
-Dùng ObservationRegistry có metrics handler và SimpleMeterRegistry trong test, thực thi Observation rồi kiểm tra Timer được tạo với đúng tag. Cần dùng đúng convention và handler tương ứng với phiên bản Micrometer.
+Use an `ObservationRegistry` configured with a metrics handler and `SimpleMeterRegistry` in tests, run the Observation, and verify the Timer is created with the expected tags. Use the convention and handler matching your Micrometer version.
 
 ~~~java
 Timer timer = registry.find("payment.authorize")
@@ -345,73 +345,73 @@ assertThat(timer).isNotNull();
 assertThat(timer.count()).isEqualTo(1);
 ~~~
 
-Nếu handler dùng tên meter hoặc tag convention khác, hãy xác minh từ MeterRegistry thay vì giả định tên. Test phải chứng minh high-cardinality value không xuất hiện như metric tag.
+If a handler uses different meter names or tag conventions, verify directly against `MeterRegistry` rather than assuming names. Tests must prove that high-cardinality values do not appear as metric tags.
 
-### Kiểm tra span attributes
+### Testing Span Attributes
 
-Với tracing test, dùng in-memory span exporter hoặc test span handler để xác minh:
+For tracing tests, use an in-memory span exporter or test span handler to verify:
 
-- Span name ổn định.
-- Low-cardinality attributes cần thiết xuất hiện.
-- High-cardinality attributes an toàn xuất hiện khi được cấu hình.
-- ID duy nhất không bị đưa vào metric tags.
-- Dữ liệu nhạy cảm bị loại bỏ hoặc che.
-- Context và parent-child relationship được giữ đúng.
+- Span names are stable.
+- Required low-cardinality attributes appear.
+- Safe high-cardinality attributes appear when configured.
+- Unique IDs are not placed into metric tags.
+- Sensitive data is removed or masked.
+- Context and parent-child relationships are preserved properly.
 
-Không chỉ kiểm tra convention object. Hãy kiểm tra payload thực tế mà handler tạo ra vì convention có thể được filter, transform hoặc kết hợp với thuộc tính từ instrumentation khác.
+Do not test only the convention object. Verify the actual payload produced by handlers, since conventions can be filtered, transformed, or combined with attributes from other instrumentations.
 
-### Kiểm tra cardinality
+### Testing Cardinality
 
-Có thể chạy một workload với nhiều ID khác nhau nhưng cùng operation/outcome. Kỳ vọng:
+You can run a workload with many different IDs under the same operation and outcome. Expected results:
 
-- Số meter và time series không tăng theo số ID.
-- Metric tags chỉ chứa các chiều hữu hạn.
-- Trace attributes có thể chứa reference an toàn nếu policy cho phép.
-- Không có raw ID hoặc dữ liệu nhạy cảm trong metrics exposition.
+- Meter and time series counts do not grow with the number of IDs.
+- Metric tags contain only bounded dimensions.
+- Trace attributes may contain safe references if policy permits.
+- No raw IDs or sensitive data appear in metrics exposition.
 
-Kiểm thử cardinality nên dùng nhiều giá trị giả lập và kiểm tra số series thực tế trong registry/exporter. Đừng đưa các ID này thành tag production chỉ để tiện test.
+Cardinality tests should use many synthetic values and inspect actual series counts in the registry/exporter. Never turn those IDs into production metric tags just for testing convenience.
 
-## Những sai lầm thường gặp
+## Common Mistakes
 
-**Đưa mọi Observation key-value vào metric tag.** High-cardinality có thể làm số time series tăng rất lớn. Phân loại rõ low và high cardinality.
+**Putting every Observation key-value into metric tags.** High-cardinality values can cause time series counts to explode. Clearly separate low and high cardinality.
 
-**Dùng ID duy nhất làm low-cardinality.** Request ID, order ID, user ID hoặc message ID không phải dimension tổng hợp. Để chúng ở trace context khi an toàn và thực sự cần.
+**Using unique IDs as low-cardinality values.** Request IDs, order IDs, user IDs, and message IDs are not aggregation dimensions. Keep them in trace context when safe and genuinely needed.
 
-**Nghĩ high-cardinality đồng nghĩa được phép ghi mọi dữ liệu.** Trace vẫn là dữ liệu được lưu và truy cập. Loại bỏ secret, payload và thông tin cá nhân không cần thiết.
+**Assuming high-cardinality means any data is safe to record.** Traces are still stored and accessed. Strip secrets, payloads, and unnecessary personal data.
 
-**Dùng URL đầy đủ làm route tag.** ID trong path tạo series riêng. Dùng route template hoặc endpoint group.
+**Using full URLs as the `route` tag.** IDs in paths create distinct series. Use route templates or endpoint groups.
 
-**Đặt outcome trước khi biết kết quả.** Metrics có thể phân loại sai success/failure. Xác định thời điểm và cách cập nhật context cho outcome cuối cùng.
+**Setting `outcome` before the result is known.** Metrics can misclassify success and failure. Determine the proper timing and update mechanism for the final outcome.
 
-**Lặp lại thuộc tính mặc định không có giá trị.** Các key-value trùng lặp làm tăng kích thước span và khó thống nhất convention. Chỉ giữ thuộc tính cần thiết.
+**Repeating redundant default attributes.** Duplicate key-values inflate span sizes and fragment conventions. Keep only necessary attributes.
 
-**Cho rằng mọi handler xuất cùng một thuộc tính.** Metrics và tracing handler có quy tắc ánh xạ khác nhau. Kiểm tra dữ liệu ở từng backend.
+**Assuming all handlers export identical attributes.** Metrics and tracing handlers have different mapping rules. Verify output at each backend.
 
-**Dùng trace ID làm metric tag để liên kết dashboard.** Sử dụng exemplar hoặc khả năng liên kết metrics-traces của backend.
+**Using trace IDs as metric tags to link dashboards.** Use exemplars or your backend's metrics-to-traces correlation features.
 
-**Chỉ unit test convention.** Handler hoặc filter có thể thay đổi kết quả. Kiểm thử cả meter tags và span attributes được xuất.
+**Unit-testing only the convention.** Handlers or filters can alter outputs. Test the actual exported meter tags and span attributes.
 
-**Bật histogram trên metric có nhiều dimension không giới hạn.** Bucket nhân với tag combinations làm cardinality tăng nhanh. Tính ngân sách trước khi bật.
+**Enabling histograms on metrics with many unbounded dimensions.** Buckets multiplied by tag combinations cause cardinality to grow rapidly. Calculate your series budget before enabling.
 
-## Checklist chọn thông tin cho metrics và traces
+## Checklist for Choosing Information for Metrics and Traces
 
-Trước khi thêm key-value vào Observation, hãy xác minh:
+Before adding a key-value to an Observation, verify:
 
-1. Thuộc tính phục vụ câu hỏi tổng hợp hay điều tra một lần thực thi?
-2. Nếu dùng làm metric tag, tập giá trị có hữu hạn và ổn định không?
-3. Có thể chuẩn hóa thành enum, route template hoặc nhóm operation không?
-4. Tổ hợp các tag có tạo cardinality phù hợp ngân sách không?
-5. Thuộc tính có cần xuất trong trace hay có thể tra cứu qua log/hệ thống nghiệp vụ?
-6. Giá trị có chứa secret, payload hoặc dữ liệu cá nhân không cần thiết không?
-7. High-cardinality value đã được giả danh hoặc làm sạch khi cần chưa?
-8. Convention có tập trung hóa tên và key-value cho loại Observation không?
-9. Metrics handler và tracing handler có ánh xạ thuộc tính đúng mục tiêu không?
-10. Có dùng exemplar thay vì trace ID metric tag khi backend hỗ trợ không?
-11. Test có kiểm tra cả convention, metric tags và span attributes không?
-12. Có kiểm tra cardinality khi bật histogram hoặc thêm dimension mới không?
+1. Does the attribute serve an aggregate question or single-execution investigation?
+2. If used as a metric tag, is its value set bounded and stable?
+3. Can it be normalized into an enum, route template, or operation group?
+4. Does the combination of tags keep cardinality within budget?
+5. Does the attribute need to be exported in traces, or can it be looked up via logs or business systems?
+6. Does the value contain unnecessary secrets, payloads, or personal data?
+7. Have high-cardinality values been pseudonymized or sanitized where needed?
+8. Does a convention centralize names and key-values for this Observation type?
+9. Do the metrics handler and tracing handler map attributes according to their intended goals?
+10. Are exemplars used instead of a trace ID metric tag when supported by the backend?
+11. Do tests cover the convention, metric tags, and span attributes?
+12. Was cardinality evaluated before enabling histograms or adding new dimensions?
 
-## Kết luận
+## Conclusion
 
-Chọn thông tin cho Observation cần bắt đầu từ mục tiêu sử dụng. Metrics cần low-cardinality dimensions có tập giá trị hữu hạn để tổng hợp và so sánh; traces có thể giữ thêm high-cardinality context để điều tra một lần thực thi, nhưng vẫn phải tuân thủ nguyên tắc tối thiểu hóa dữ liệu và bảo vệ thông tin.
+Choosing information for an Observation should begin with how it will be consumed. Metrics require low-cardinality dimensions with bounded value sets for aggregation and comparison; traces can carry additional high-cardinality context to investigate individual executions while still adhering to data-minimization and privacy principles.
 
-Hãy dùng ObservationConvention để chuẩn hóa tên và thuộc tính, giữ ID duy nhất ngoài metric tags, dùng route template và outcome đã chuẩn hóa, đồng thời kiểm tra cách metrics và tracing handler thực sự xuất dữ liệu. Khi cần liên kết dashboard với trace, ưu tiên exemplar hoặc cơ chế correlation của backend thay vì tạo series theo trace ID. Kiểm thử cả convention, meter tags, span attributes và cardinality để bảo đảm telemetry vừa hữu ích vừa có chi phí kiểm soát được.
+Use `ObservationConvention` to standardize names and attributes, keep unique IDs out of metric tags, use route templates and normalized outcomes, and verify how metrics and tracing handlers actually emit data. When linking dashboards to traces, prefer exemplars or backend correlation mechanisms over creating series per trace ID. Test conventions, meter tags, span attributes, and cardinality to ensure telemetry remains both useful and cost-controlled.

@@ -1,12 +1,12 @@
-# Vòng đời binder, registry và tài nguyên được quan sát
+# Lifecycle of Binder, Registry, and Observed Resources
 
-`MeterBinder` là cơ chế đóng gói việc đăng ký một nhóm meter vào `MeterRegistry`. Binder thường biết cách đọc một tài nguyên hoặc một thành phần ứng dụng, sau đó đăng ký các `Counter`, `Gauge`, `Timer` hay meter khác để registry thu thập. Trong ứng dụng Spring Boot, các bean triển khai `MeterBinder` thường được auto-configuration gắn vào registry; trong ứng dụng Java độc lập, bạn gọi `bindTo(registry)` một cách tường minh.
+`MeterBinder` is a mechanism for encapsulating the registration of a group of meters into a `MeterRegistry`. A binder typically knows how to read a resource or an application component and registers `Counter`, `Gauge`, `Timer`, or other meters for the registry to collect. In a Spring Boot application, beans implementing `MeterBinder` are usually attached to the registry by auto-configuration; in a standalone Java application, you call `bindTo(registry)` explicitly.
 
-Điểm quan trọng là binder, registry và tài nguyên được quan sát có vòng đời khác nhau. Registry quản lý meter và việc xuất số liệu. Binder mô tả cách đăng ký meter. Tài nguyên như queue, executor, connection pool hoặc cache vẫn thuộc quyền sở hữu của thành phần tạo và vận hành tài nguyên đó. Binder chỉ quan sát tài nguyên; nó không nên vô tình tạo, đóng hoặc thay đổi vòng đời của tài nguyên.
+The key point is that the binder, the registry, and the observed resource have different lifecycles. The registry manages meters and metric export. The binder describes how meters are registered. Resources such as queues, executors, connection pools, or caches remain owned by the component that creates and operates them. A binder only observes the resource; it should not accidentally create, close, or alter the lifecycle of the resource.
 
-## 1. MeterBinder và phương thức bindTo
+## 1. MeterBinder and the bindTo Method
 
-`MeterBinder` là interface của Micrometer với phương thức chính:
+`MeterBinder` is a Micrometer interface with a primary method:
 
 ```java
 public interface MeterBinder {
@@ -14,9 +14,9 @@ public interface MeterBinder {
 }
 ```
 
-Khi gọi `bindTo`, binder đăng ký các meter cần thiết vào registry được truyền vào. Binder có thể đăng ký nhiều meter cho một tài nguyên, ví dụ queue depth, số phần tử đã xử lý hoặc thời lượng xử lý.
+When `bindTo` is called, the binder registers the required meters into the passed-in registry. A binder can register multiple meters for one resource, such as queue depth, number of processed items, or processing duration.
 
-Ví dụ đơn giản:
+A simple example:
 
 ```java
 import io.micrometer.core.instrument.Gauge;
@@ -40,27 +40,27 @@ public final class QueueMetricsBinder implements MeterBinder {
 }
 ```
 
-Binder nhận tham chiếu đến trạng thái queue, rồi đăng ký một gauge. Mỗi lần registry thu thập metrics, callback đọc giá trị hiện tại từ `AtomicInteger`. Binder không tự tạo queue và cũng không quyết định lúc enqueue hoặc dequeue.
+The binder receives a reference to the queue state and registers a gauge. Each time the registry collects metrics, the callback reads the current value from the `AtomicInteger`. The binder neither creates the queue itself nor decides when items are enqueued or dequeued.
 
-## 2. Phân biệt trách nhiệm của binder, registry và tài nguyên
+## 2. Separating Responsibilities of Binder, Registry, and Resource
 
-Ba đối tượng cần có ranh giới trách nhiệm rõ ràng:
+The three entities need clear responsibility boundaries:
 
-| Đối tượng | Sở hữu hoặc quản lý | Không nên làm |
+| Entity | Owns or manages | Should not do |
 | --- | --- | --- |
-| `MeterBinder` | Quy tắc đăng ký meter và tham chiếu cần thiết để quan sát tài nguyên | Tự ý đóng tài nguyên hoặc đóng registry dùng chung |
-| `MeterRegistry` | Danh tính meter, meter đã đăng ký, cấu hình filter và cơ chế xuất dữ liệu | Quản lý nghiệp vụ của queue, executor hoặc connection pool |
-| Tài nguyên được quan sát | Trạng thái và vòng đời vận hành của chính nó | Phụ thuộc vào việc scrape metrics để cập nhật trạng thái |
+| `MeterBinder` | Meter registration rules and references needed to observe the resource | Arbitrarily close the resource or close a shared registry |
+| `MeterRegistry` | Meter identities, registered meters, filter configuration, and export mechanism | Manage the business lifecycle of queues, executors, or connection pools |
+| Observed resource | Its own operational state and lifecycle | Depend on metrics scraping to update its state |
 
-Ví dụ, một connection pool được tạo bởi cấu hình datasource hoặc thư viện pool. Binder có thể đọc số connection đang active, idle và số lần acquire. Khi ứng dụng dừng, thành phần sở hữu datasource đóng pool theo lifecycle của nó. Việc registry scrape metrics không được quyết định khi nào pool đóng.
+For example, a connection pool is created by a datasource configuration or pool library. A binder can read active connections, idle connections, and acquire counts. When the application stops, the component owning the datasource closes the pool according to its lifecycle. Registry metrics scraping must never dictate when the pool closes.
 
-Tách biệt các trách nhiệm này giúp thay registry hoặc backend mà không phải thay đổi cách tạo tài nguyên; đồng thời giúp tài nguyên hoạt động bình thường ngay cả khi metrics tạm thời không được thu thập.
+Separating these responsibilities makes it possible to swap registries or backends without changing how resources are created, while ensuring resources continue operating normally even if metrics are temporarily not collected.
 
-## 3. Vòng đời của MeterBinder trong Spring Boot
+## 3. Lifecycle of MeterBinder in Spring Boot
 
-Trong ứng dụng Spring Boot, một class triển khai `MeterBinder` có thể được khai báo thành bean bằng `@Component` hoặc `@Bean`. Auto-configuration của Actuator nhận các binder bean và áp dụng chúng cho registry được quản lý trong application context.
+In a Spring Boot application, a class implementing `MeterBinder` can be declared as a bean via `@Component` or `@Bean`. Actuator auto-configuration picks up the binder beans and applies them to the registry managed in the application context.
 
-Ví dụ với `@Bean`:
+Example with `@Bean`:
 
 ```java
 import io.micrometer.core.instrument.MeterBinder;
@@ -82,15 +82,15 @@ public class QueueMetricsConfiguration {
 }
 ```
 
-Trong ứng dụng thực tế, trạng thái queue thường nằm trong một bean chuyên trách chứ không chỉ là `AtomicInteger` độc lập. Ví dụ trên tập trung vào việc Spring quản lý binder và trạng thái được inject vào binder.
+In a real application, queue state usually resides in a dedicated bean rather than a standalone `AtomicInteger`. The example above focuses on Spring managing the binder and injecting the state into the binder.
 
-Với Spring Boot, binder bean thường được gắn vào registry do Actuator auto-configure. Nếu tự tạo registry hoặc thay đổi cách cấu hình metrics, hãy xác minh binder có được áp dụng vào registry mong muốn hay không. Không nên đồng thời để auto-configuration bind một binder và tự bind thủ công vào cùng registry nếu không có lý do rõ ràng.
+With Spring Boot, binder beans are typically attached to the Actuator auto-configured registry. If you create custom registries or alter metrics configuration, verify whether the binder is applied to the desired registry. Do not let auto-configuration bind a binder while also manually binding it to the same registry without a clear reason.
 
-Khi application context dừng, Spring quản lý lifecycle của các bean. Binder không cần tự đóng registry được inject hoặc registry mà framework quản lý.
+When the application context shuts down, Spring manages bean lifecycles. A binder does not need to close an injected registry or a framework-managed registry itself.
 
-## 4. Vòng đời trong ứng dụng Java độc lập
+## 4. Lifecycle in a Standalone Java Application
 
-Không có Spring, ứng dụng chịu trách nhiệm tạo registry, tạo tài nguyên, tạo binder và gọi `bindTo`:
+Without Spring, the application is responsible for creating the registry, creating the resource, creating the binder, and calling `bindTo`:
 
 ```java
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -111,15 +111,15 @@ public class StandaloneMetricsExample {
 }
 ```
 
-Trong ví dụ, `registry` được tạo và đóng trong cùng phạm vi `try-with-resources`. `queueDepth` là trạng thái được quan sát. Binder đăng ký gauge nhưng không đóng queue state hay registry. Với ứng dụng thực tế, tài nguyên và registry thường được giữ trong một đối tượng application hoặc container có lifecycle rõ ràng.
+In this example, `registry` is created and closed within the same `try-with-resources` scope. `queueDepth` is the observed state. The binder registers the gauge, but does not close the queue state or the registry. In real applications, resources and registries are usually held in an application object or container with an explicit lifecycle.
 
-## 5. Binder cần idempotent với cùng registry
+## 5. A Binder Should Be Idempotent on the Same Registry
 
-Một binder có thể được gọi nhiều lần với cùng một registry, vì vậy việc `bindTo` nên có tính idempotent: gọi lại không làm tăng số meter trùng lặp hoặc tạo ra nhiều meter cùng ý nghĩa ngoài dự kiến.
+A binder may be called multiple times with the same registry, so `bindTo` should be idempotent: calling it again should not increase duplicate meters or produce multiple unintended meters with the same meaning.
 
-Trong Micrometer, registry tra cứu meter theo danh tính gồm tên và tập tag. Đăng ký lại cùng tên, cùng tag và cùng loại meter thường trả về meter đã tồn tại. Dù vậy, binder vẫn cần dùng tên/tag ổn định và không tạo tag mới mỗi lần `bindTo` được gọi.
+In Micrometer, a registry looks up meters by an identity consisting of the name and tag set. Re-registering the same name, tags, and meter type generally returns the existing meter. Even so, a binder must still use stable names/tags and never generate new tags each time `bindTo` is called.
 
-Ví dụ không nên:
+Example to avoid:
 
 ```java
 @Override
@@ -131,9 +131,9 @@ public void bindTo(MeterRegistry registry) {
 }
 ```
 
-Mỗi lần gọi tạo một tag value mới, do đó tạo một meter identity mới. Registry không thể nhận ra đây là cùng một phép đo.
+Each call creates a new tag value, thereby creating a new meter identity. The registry cannot recognize that this is the same measurement.
 
-Ví dụ nên dùng:
+Recommended example:
 
 ```java
 @Override
@@ -144,16 +144,16 @@ public void bindTo(MeterRegistry registry) {
 }
 ```
 
-Danh tính meter ổn định, vì vậy việc bind lại cùng binder vào cùng registry có thể tái sử dụng meter đã đăng ký.
+The meter identity is stable, so re-binding the same binder to the same registry can reuse the already registered meter.
 
-Không để hai binder độc lập đăng ký cùng tên và tag nhưng trỏ đến hai tài nguyên khác nhau nếu ý nghĩa của chúng cần được theo dõi riêng. Registry có thể dùng lại meter đã có theo danh tính, khiến nguồn được đăng ký đầu tiên tiếp tục được quan sát. Hãy thống nhất chủ sở hữu meter hoặc phân biệt bằng tag có cardinality hữu hạn khi hai tài nguyên thực sự là hai nhóm cần đo riêng.
+Do not let two independent binders register the same name and tags pointing to two different resources if their values need to be tracked separately. The registry may reuse the existing meter by identity, causing the first-registered source to remain the one observed. Standardize the meter owner, or distinguish them with a bounded-cardinality tag when the two resources genuinely represent two separate groups to measure.
 
-### 5.1. Không dùng một cờ bound toàn cục
+### 5.1. Do Not Use a Global bound Flag
 
-Binder có thể được bind vào nhiều registry khác nhau. Vì vậy, không nên dùng một boolean như `alreadyBound` để bỏ qua mọi lần bind sau lần đầu:
+A binder can be bound to multiple different registries. Therefore, do not use a boolean such as `alreadyBound` to skip all bind calls after the first:
 
 ```java
-// Không nên: registry thứ hai sẽ không nhận được meter.
+// Avoid: the second registry will not receive any meters.
 private boolean bound;
 
 @Override
@@ -166,11 +166,11 @@ public void bindTo(MeterRegistry registry) {
 }
 ```
 
-`bound` chỉ ghi nhận binder đã từng được gọi, không cho biết nó đã được bind vào registry nào. Nếu cần lưu trạng thái đăng ký vì một yêu cầu đặc biệt, trạng thái phải gắn với từng registry và có lifecycle phù hợp. Thông thường, cách đơn giản hơn là để mỗi registry quản lý meter của chính nó và giữ `bindTo` ổn định, idempotent.
+`bound` only records that the binder has been called once, not which registries it has been bound to. If registration state must be stored for a special requirement, that state must be scoped per registry with an appropriate lifecycle. Usually, it is simpler to let each registry manage its own meters and keep `bindTo` stable and idempotent.
 
-## 6. Một binder có thể bind vào nhiều registry
+## 6. One Binder Can Bind to Multiple Registries
 
-Một binder có thể được áp dụng vào nhiều registry, ví dụ một registry phục vụ Prometheus và một registry khác phục vụ hệ thống quan sát thứ hai. Mỗi lần `bindTo(registry)` cần đăng ký meter vào đúng registry được truyền vào.
+A single binder can be applied to multiple registries, for example one registry serving Prometheus and another serving a second observability system. Each `bindTo(registry)` call must register meters into the exact registry passed in.
 
 ```java
 try (var prometheusLikeRegistry = new SimpleMeterRegistry();
@@ -188,17 +188,17 @@ try (var prometheusLikeRegistry = new SimpleMeterRegistry();
 }
 ```
 
-Hai registry có các meter instance riêng, nhưng cả hai có thể quan sát cùng một nguồn `queueDepth`. Khi nguồn thay đổi, lần thu thập tiếp theo ở mỗi registry đọc giá trị mới nhất.
+The two registries have separate meter instances, yet both can observe the same `queueDepth` source. When the source changes, the next collection on each registry reads the latest value.
 
-Không lưu một `Meter` lấy từ registry đầu tiên rồi cố dùng chính đối tượng meter đó như thể nó thuộc registry thứ hai. Binder nên đăng ký meter mới theo registry nhận được; registry quản lý meter riêng của mình.
+Do not save a `Meter` obtained from the first registry and attempt to use that exact meter object as if it belonged to the second registry. The binder should register new meters against the registry it receives; each registry manages its own meters.
 
-Nếu dùng `CompositeMeterRegistry`, hãy chọn một topology binding nhất quán. Có thể bind vào composite để meter được chuyển tiếp đến các registry con theo cấu hình composite. Tránh vừa bind binder vào composite vừa bind riêng vào từng child một cách tùy tiện, vì có thể tạo dữ liệu trùng hoặc gây khó hiểu khi kiểm tra số meter.
+If you use `CompositeMeterRegistry`, choose a consistent binding topology. You can bind to the composite so meters are forwarded to child registries according to the composite configuration. Avoid arbitrarily binding a binder to both the composite and individual children, as that can produce duplicate data or make meter counts confusing to inspect.
 
-## 7. Tài nguyên được quan sát phải sống đủ lâu
+## 7. Observed Resources Must Live Long Enough
 
-Nhiều meter dạng gauge đọc một object được truyền vào builder. Micrometer thường dùng weak reference cho object được quan sát. Nếu không còn tham chiếu mạnh nào giữ object đó, garbage collector có thể thu hồi object và gauge không còn đọc được giá trị mong muốn.
+Many gauge-style meters read an object passed into the builder. Micrometer typically uses a weak reference for the observed object. If no strong references remain pointing to that object, the garbage collector can reclaim it and the gauge can no longer read the expected value.
 
-Vì vậy, tài nguyên hoặc trạng thái cần đo phải được giữ bởi chủ sở hữu có lifecycle phù hợp. Binder có thể giữ tham chiếu đến tài nguyên trong field, nhưng điều đó không thay thế việc xác định ai tạo và ai đóng tài nguyên.
+Therefore, the resource or state to be measured must be retained by an owner with an appropriate lifecycle. A binder can keep a reference to the resource in a field, but that does not replace defining who creates and who closes the resource.
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -220,25 +220,25 @@ public final class QueueState {
 }
 ```
 
-`QueueState` là trạng thái do queue owner cập nhật. Bean queue hoặc binder giữ tham chiếu mạnh đến `QueueState` trong suốt thời gian queue hoạt động. Callback gauge chỉ đọc `depth()`; nó không tự cập nhật trạng thái.
+`QueueState` is the state updated by the queue owner. The queue bean or the binder holds a strong reference to `QueueState` for as long as the queue is active. The gauge callback only reads `depth()`; it does not mutate state itself.
 
-## 8. Khi tài nguyên được thay thế hoặc đóng
+## 8. When a Resource Is Replaced or Closed
 
-Một số tài nguyên có thể được tạo lại trong vòng đời ứng dụng, ví dụ connection pool được refresh, executor được thay thế hoặc client được reconnect. Nếu binder vẫn tham chiếu đến object cũ, gauge có thể tiếp tục đọc trạng thái cũ sau khi tài nguyên mới đã được đưa vào sử dụng.
+Some resources can be recreated during the application lifecycle, such as a refreshed connection pool, a replaced executor, or a reconnected client. If the binder still references the old object, the gauge may continue reading stale state after the new resource is already in use.
 
-Trước khi thay tài nguyên, cần quyết định semantics của metric:
+Before replacing a resource, decide the metric semantics:
 
-- Nếu metric mô tả trạng thái của một logical resource liên tục, có thể dùng một đối tượng trạng thái ổn định làm nguồn gauge và cập nhật snapshot khi resource thay đổi.
-- Nếu metric mô tả một resource instance cụ thể, cần xác định identity của instance và thời điểm meter cũ không còn phù hợp.
-- Nếu resource bị đóng vĩnh viễn, không để callback tiếp tục gọi API trên object đã đóng hoặc đã giải phóng.
+- If the metric describes the state of a continuous logical resource, you can use a stable state object as the gauge source and update its snapshot when the resource changes.
+- If the metric describes a specific resource instance, determine the instance identity and when the old meter is no longer relevant.
+- If the resource is permanently closed, do not let callbacks continue invoking APIs on a closed or disposed object.
 
-Với resource động, một lớp adapter có thể giữ tham chiếu đến resource hiện tại bằng `AtomicReference` và cung cấp một snapshot nhanh cho gauge. Khi thay resource, owner cập nhật reference; callback chỉ đọc snapshot hiện tại. Cách này tránh callback truy cập một object đã bị đóng, nhưng cần thiết kế trạng thái sau shutdown rõ ràng.
+For dynamic resources, an adapter class can hold a reference to the current resource using an `AtomicReference` and expose a fast snapshot to the gauge. When replacing the resource, the owner updates the reference; the callback only reads the current snapshot. This prevents callbacks from accessing a closed object, though post-shutdown state must still be designed clearly.
 
-Không nên tạo tag chứa UUID mới mỗi lần reconnect nếu không có nhu cầu phân tích theo từng incarnation; điều đó làm cardinality tăng theo số lần thay tài nguyên. Nếu cần phân biệt incarnation để điều tra, hãy dùng một chiều có giới hạn hoặc log/trace phù hợp.
+Do not generate a tag with a new UUID on every reconnect unless there is a real need to analyze per incarnation; doing so grows cardinality with every resource replacement. If distinguishing incarnations is needed for investigation, use a bounded dimension or appropriate logs/traces.
 
-## 9. Binder chỉ đăng ký meter, không nên tạo hoặc đóng tài nguyên
+## 9. A Binder Only Registers Meters; It Should Not Create or Close Resources
 
-Một anti-pattern là tạo executor hoặc connection pool ngay trong `bindTo`:
+An anti-pattern is creating an executor or connection pool directly inside `bindTo`:
 
 ```java
 @Override
@@ -248,9 +248,9 @@ public void bindTo(MeterRegistry registry) {
 }
 ```
 
-Nếu binder được gọi lại cho registry khác, đoạn code có thể tạo thêm executor. Binder cũng không có trách nhiệm rõ ràng để đóng các executor đã tạo. Điều này dẫn đến rò rỉ thread hoặc tài nguyên.
+If the binder is called again for another registry, this code can create an extra executor. The binder also has no clear responsibility for closing the created executors. This leads to thread or resource leaks.
 
-Thay vào đó, tài nguyên nên được tạo bởi bean hoặc factory chuyên trách. Binder nhận tài nguyên đã tồn tại:
+Instead, the resource should be created by a dedicated bean or factory. The binder accepts the already existing resource:
 
 ```java
 import io.micrometer.core.instrument.Gauge;
@@ -279,18 +279,18 @@ public final class ExecutorMetricsBinder implements MeterBinder {
 }
 ```
 
-Ở đây executor được tạo và shutdown bởi owner. Binder chỉ đăng ký hai gauge đọc trạng thái executor. Với queue có kích thước lớn, hãy kiểm tra độ phức tạp và chi phí của `getQueue().size()` trong implementation đang dùng; callback gauge nên đọc nhanh và không duyệt dữ liệu lớn.
+Here, the executor is created and shut down by its owner. The binder only registers two gauges that read executor state. For large queues, check the complexity and cost of `getQueue().size()` in the implementation in use; gauge callbacks should read quickly and never traverse large data structures.
 
-## 10. MeterBinder và MeterRegistryCustomizer khác nhau
+## 10. MeterBinder and MeterRegistryCustomizer Are Different
 
-Hai cơ chế thường được dùng cùng nhau nhưng có mục đích khác nhau:
+The two mechanisms are often used together, but serve different purposes:
 
-| Cơ chế | Mục đích | Ví dụ |
+| Mechanism | Purpose | Examples |
 | --- | --- | --- |
-| `MeterBinder` | Đăng ký meter cho một thành phần hoặc tài nguyên | JVM, executor, cache, queue, datasource pool |
-| `MeterRegistryCustomizer` | Cấu hình registry trước hoặc trong quá trình thiết lập | Common tags, filter, naming hoặc cấu hình chung |
+| `MeterBinder` | Registers meters for a component or resource | JVM, executor, cache, queue, datasource pool |
+| `MeterRegistryCustomizer` | Configures the registry before or during setup | Common tags, filters, naming, or global configuration |
 
-Ví dụ customizer thêm tag chung:
+Example of a customizer adding common tags:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -305,11 +305,11 @@ MeterRegistryCustomizer<MeterRegistry> commonTags() {
 }
 ```
 
-Customizer không thay thế binder. Customizer định cấu hình cách registry hoạt động; binder đăng ký các phép đo cụ thể. Không nên dùng customizer để tạo và sở hữu connection pool hoặc executor.
+A customizer does not replace a binder. A customizer configures how the registry behaves; a binder registers specific measurements. Do not use a customizer to create and own a connection pool or executor.
 
-## 11. Kiểm thử lifecycle và binding
+## 11. Testing Lifecycle and Binding
 
-`SimpleMeterRegistry` phù hợp để kiểm tra binder mà không cần kết nối backend. Test sau xác minh bind hai lần vào cùng registry không tạo thêm meter và gauge đọc được trạng thái mới:
+`SimpleMeterRegistry` is well suited for testing a binder without connecting to a backend. The test below verifies that binding twice to the same registry does not create extra meters and that the gauge reads updated state:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -342,41 +342,41 @@ class QueueMetricsBinderTest {
 }
 ```
 
-Có thể kiểm tra binding nhiều registry bằng cách tạo hai `SimpleMeterRegistry`, bind cùng binder vào cả hai rồi xác minh mỗi registry có meter tương ứng. Điều này phát hiện lỗi dùng cờ `bound` toàn cục khiến registry thứ hai bị bỏ qua.
+You can test multi-registry binding by creating two `SimpleMeterRegistry` instances, binding the same binder to both, and verifying that each registry has the corresponding meter. This catches bugs where a global `bound` flag skips the second registry.
 
-Với tài nguyên có lifecycle riêng, integration test nên xác minh:
+For resources with their own lifecycle, integration tests should verify:
 
-- Owner tạo tài nguyên trước khi binder đăng ký meter.
-- Binder đọc đúng tài nguyên đang hoạt động.
-- Khi resource cập nhật trạng thái, gauge phản ánh giá trị mới.
-- Khi resource đóng, callback không tiếp tục gọi API không còn hợp lệ.
-- Khi application context dừng, owner đóng resource và Spring đóng registry theo lifecycle của bean.
+- The owner creates the resource before the binder registers meters.
+- The binder reads the active resource properly.
+- When the resource updates its state, the gauge reflects the new value.
+- When the resource closes, callbacks do not continue calling invalid APIs.
+- When the application context shuts down, the owner closes the resource and Spring closes the registry according to bean lifecycles.
 
-## 12. Những lỗi thường gặp
+## 12. Common Pitfalls
 
-- **Binder tự tạo resource trong `bindTo`:** mỗi lần bind có thể tạo thêm thread, pool hoặc client.
-- **Binder đóng registry:** registry thường được application context hoặc application owner quản lý.
-- **Dùng cờ bound toàn cục:** registry thứ hai không được bind.
-- **Tạo tag ngẫu nhiên mỗi lần bind:** cùng binder tạo nhiều meter identity và cardinality tăng.
-- **Giữ meter của registry này để dùng cho registry khác:** meter thuộc registry đã đăng ký nó.
-- **Không giữ nguồn gauge sống:** weak reference có thể khiến gauge mất nguồn dữ liệu.
-- **Không xử lý resource replacement:** binder tiếp tục đọc object cũ hoặc object đã đóng.
-- **Đăng ký binder tự động rồi bind thủ công thêm lần nữa:** có thể gây đăng ký lặp hoặc khó kiểm soát cấu hình.
-- **Dùng `MeterRegistryCustomizer` thay cho binder:** customizer không phải cơ chế mô tả meter cho một resource cụ thể.
-- **Đưa phép tính nặng vào callback:** làm chậm scrape và tăng tải phụ lên ứng dụng.
+- **Binder creates resources inside `bindTo`:** each bind call may spawn extra threads, pools, or clients.
+- **Binder closes the registry:** the registry is usually managed by the application context or application owner.
+- **Using a global `bound` flag:** the second registry never gets bound.
+- **Generating random tags on each bind:** the same binder creates multiple meter identities and increases cardinality.
+- **Holding a meter from one registry to use in another:** a meter belongs to the registry that registered it.
+- **Failing to keep the gauge source alive:** weak references can cause the gauge to lose its data source.
+- **Not handling resource replacement:** the binder keeps reading the old or closed object.
+- **Auto-registering a binder and also binding it manually:** can cause duplicate registration or make configuration hard to control.
+- **Using `MeterRegistryCustomizer` instead of a binder:** a customizer is not the mechanism for describing meters of a specific resource.
+- **Putting heavy computations inside callbacks:** slows down scrapes and adds extra load to the application.
 
-## 13. Checklist thiết kế MeterBinder
+## 13. MeterBinder Design Checklist
 
-- [ ] Binder triển khai `MeterBinder` và đăng ký meter trong `bindTo(registry)`.
-- [ ] Tên và tag ổn định để binding lặp lại cùng registry có tính idempotent.
-- [ ] Binder có thể bind độc lập vào nhiều registry.
-- [ ] Không dùng một cờ `bound` toàn cục để bỏ qua registry tiếp theo.
-- [ ] Meter được đăng ký vào đúng registry truyền vào, không tái sử dụng meter từ registry khác.
-- [ ] Tài nguyên được tạo và đóng bởi owner có lifecycle rõ ràng.
-- [ ] Binder chỉ quan sát, không tự ý tạo hoặc đóng tài nguyên.
-- [ ] Đối tượng gauge được giữ sống và callback đọc nhanh, thread-safe.
-- [ ] Có kế hoạch khi tài nguyên được thay thế hoặc shutdown.
-- [ ] Spring Boot auto-binding hoặc manual binding được chọn rõ ràng, tránh bind trùng.
-- [ ] Unit test xác minh idempotency và binding nhiều registry.
+- [ ] The binder implements `MeterBinder` and registers meters in `bindTo(registry)`.
+- [ ] Names and tags are stable so repeated binding to the same registry is idempotent.
+- [ ] The binder can bind independently to multiple registries.
+- [ ] No global `bound` flag is used to skip subsequent registries.
+- [ ] Meters are registered into the exact registry passed in, without reusing meters from other registries.
+- [ ] Resources are created and closed by an owner with an explicit lifecycle.
+- [ ] The binder only observes and never creates or closes resources arbitrarily.
+- [ ] Gauge targets are kept alive and callbacks are fast and thread-safe.
+- [ ] A plan exists for when resources are replaced or shut down.
+- [ ] Either Spring Boot auto-binding or manual binding is explicitly chosen, avoiding duplicate binds.
+- [ ] Unit tests verify idempotency and multi-registry binding.
 
-`MeterBinder` giúp gom việc đăng ký meter theo từng thành phần, nhưng độ tin cậy của metrics phụ thuộc vào việc quản lý đúng vòng đời của registry và tài nguyên nguồn. Hãy để owner chịu trách nhiệm tạo, cập nhật và đóng tài nguyên; binder đăng ký meter ổn định vào từng registry; callback chỉ đọc trạng thái hiện tại với chi phí thấp. Khi ba vòng đời này được tách bạch, instrumentation dễ kiểm thử và hoạt động ổn định khi ứng dụng mở rộng hoặc thay đổi backend.
+`MeterBinder` helps organize meter registration by component, but metric reliability depends on properly managing the lifecycles of both the registry and the source resource. Let the owner be responsible for creating, updating, and closing the resource; have the binder register stable meters into each registry; and keep callbacks reading current state at low cost. When these three lifecycles are cleanly separated, instrumentation is easy to test and remains reliable as the application scales or changes backends.

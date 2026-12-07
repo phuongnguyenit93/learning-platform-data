@@ -1,72 +1,72 @@
-# Observation.Scope và việc đóng phạm vi đúng vòng đời
+# Observation.Scope and Closing Scopes Within the Proper Lifecycle
 
-Observation.Scope xác định khoảng mã lệnh mà một Observation được xem là hiện hành trên thread đang thực thi. Khi mở scope, các ObservationHandler có thể đưa context vào ThreadLocal, chẳng hạn thông tin tracing hoặc dữ liệu để logging framework bổ sung vào MDC. Khi đóng scope, các giá trị gắn với scope được dọn dẹp và scope trước đó được khôi phục.
+`Observation.Scope` defines the region of code during which an Observation is considered current on the executing thread. When a scope is opened, `ObservationHandler` instances can place context into `ThreadLocal`, such as tracing information or data for a logging framework to add to MDC. When the scope is closed, scope-bound values are cleaned up and the previous scope is restored.
 
-Scope có vòng đời riêng với Observation. Đóng scope chỉ kết thúc việc đặt Observation vào phạm vi hiện hành; thao tác này không tự dừng Observation và cũng không tự hoàn tất việc ghi nhận thời lượng. Observation vẫn cần được stop đúng lúc. Nếu quên đóng scope, thông tin context có thể rò rỉ sang công việc tiếp theo trên cùng thread. Nếu dừng Observation quá sớm, các handler có thể kết thúc phép đo khi công việc vẫn đang chạy.
+A scope has a separate lifecycle from the Observation itself. Closing the scope only ends placing the Observation in the current scope; this operation does not automatically stop the Observation and does not automatically complete duration recording. The Observation still needs to be stopped at the right time. If you forget to close a scope, context information can leak to the next task on the same thread. If you stop an Observation too early, handlers can end measurements while work is still running.
 
-Bài học thuộc module OBSERVABILITY_INSTRUMENTATION_MICROMETER. Module này hướng dẫn sử dụng Micrometer để đo lường ứng dụng Java bằng counter, gauge, timer, distribution summary và nhãn có kiểm soát; tích hợp Spring Boot, xuất metrics đến hệ giám sát, kiểm soát cardinality, kiểm thử instrumentation và diễn giải số đo vận hành.
+This lesson belongs to the `OBSERVABILITY_INSTRUMENTATION_MICROMETER` module. This module guides using Micrometer to instrument Java applications with counters, gauges, timers, distribution summaries, and controlled labels; integrating Spring Boot, exporting metrics to monitoring systems, controlling cardinality, testing instrumentation, and interpreting operational measurements.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích Observation.Scope và vai trò của scope trong vòng đời Observation.
-- Phân biệt Observation.start/stop với Scope.openScope/close.
-- Đọc Observation hiện hành trong phạm vi thực thi.
-- Dùng try-with-resources để đóng scope ngay cả khi có exception.
-- Quản lý scope lồng nhau và khôi phục scope cha theo đúng thứ tự.
-- Chọn giữa observe(), scoped() và cách quản lý scope thủ công.
-- Hiểu vì sao ThreadLocal scope không tự truyền sang thread khác.
-- Dùng Micrometer Context Propagation hoặc Reactor Context khi chuyển thread.
-- Kiểm thử việc mở, đóng và khôi phục scope.
+- Explain `Observation.Scope` and the role of scope in the Observation lifecycle.
+- Distinguish `Observation.start/stop` from `Scope.openScope/close`.
+- Read the current Observation within an execution scope.
+- Use try-with-resources to close a scope even when exceptions occur.
+- Manage nested scopes and restore parent scopes in the proper order.
+- Choose between `observe()`, `scoped()`, and manual scope management.
+- Understand why `ThreadLocal` scopes do not automatically propagate to other threads.
+- Use Micrometer Context Propagation or Reactor Context when switching threads.
+- Test opening, closing, and restoring scopes.
 
-## 1. Observation và Scope giải quyết hai việc khác nhau
+## 1. Observation and Scope Solve Two Different Problems
 
-Observation đại diện cho một thao tác cần quan sát, chẳng hạn xử lý đơn hàng, gọi dịch vụ thanh toán hoặc tiêu thụ một message. Nó có trạng thái bắt đầu, có thể nhận thông tin lỗi và kết thúc khi thao tác hoàn tất.
+An Observation represents an observable operation, such as processing an order, calling a payment service, or consuming a message. It has a started state, can receive error information, and ends when the operation completes.
 
-Scope biểu diễn khoảng thực thi mà Observation được đặt làm current trên thread hiện tại. Các handler có thể dựa vào sự kiện mở/đóng scope để quản lý dữ liệu theo thread.
+A Scope represents the execution span during which an Observation is set as current on the current thread. Handlers can rely on scope open/close events to manage thread-bound data.
 
-| Thành phần | Câu hỏi được trả lời | API chính | Ý nghĩa |
+| Component | Question answered | Primary API | Meaning |
 | --- | --- | --- | --- |
-| Observation lifecycle | Thao tác bắt đầu và kết thúc khi nào? | start(), error(), stop() | Điều khiển thời lượng và kết quả của thao tác |
-| Observation scope | Trong đoạn code nào Observation là current? | openScope(), close() | Đặt và gỡ context hiện hành trên thread |
-| Observation.Context | Handler cần chia sẻ dữ liệu gì? | getContext(), put(), get() | Lưu trạng thái dùng chung giữa instrumentation và handler |
-| ObservationRegistry | Observation nào và handler nào đang được quản lý? | create(), getCurrentObservation() | Cấu hình và truy xuất Observation hiện hành |
+| Observation lifecycle | When does the operation start and end? | `start()`, `error()`, `stop()` | Controls the duration and outcome of the operation |
+| Observation scope | In which block of code is the Observation current? | `openScope()`, `close()` | Sets and removes the current context on the thread |
+| Observation.Context | What data do handlers need to share? | `getContext()`, `put()`, `get()` | Stores shared state between instrumentation and handlers |
+| ObservationRegistry | Which Observation and handlers are being managed? | `create()`, `getCurrentObservation()` | Configures and retrieves the current Observation |
 
-Một Observation có thể đã được start nhưng chưa được đặt vào scope. Khi đó, thao tác đã bắt đầu về mặt lifecycle, nhưng các API truy xuất current observation trên thread có thể chưa tìm thấy nó.
+An Observation may have already been started without being placed in scope yet. In that case, the operation has started in terms of lifecycle, but APIs retrieving the current observation on the thread may not find it yet.
 
-Ngược lại, scope chỉ có ý nghĩa khi được mở cho một Observation. Scope không phải một meter và không tự tạo Timer. Metrics hoặc trace được tạo bởi các ObservationHandler đã đăng ký trong ObservationRegistry khi lifecycle tương ứng diễn ra.
+Conversely, a scope only has meaning when opened for an Observation. A scope is not a meter and does not create a Timer by itself. Metrics or traces are created by `ObservationHandler` instances registered in `ObservationRegistry` when the corresponding lifecycle occurs.
 
-## 2. Vòng đời Observation và Scope
+## 2. Observation and Scope Lifecycles
 
-Hai vòng đời liên quan nhưng độc lập:
+The two lifecycles are related yet independent:
 
 ~~~mermaid
 flowchart TD
-    A["Observation được tạo"] --> B["start()"]
-    B --> C["Observation đang hoạt động"]
+    A["Observation created"] --> B["start()"]
+    B --> C["Observation active"]
     C --> D["stop()"]
-    D --> E["Observation kết thúc"]
+    D --> E["Observation ended"]
 
     C --> F["openScope()"]
-    F --> G["Scope đang mở<br/>Observation là current trên thread"]
+    F --> G["Scope open<br/>Observation is current on thread"]
     G --> H["close()"]
-    H --> I["Scope kết thúc<br/>Khôi phục scope trước đó"]
+    H --> I["Scope ended<br/>Previous scope restored"]
 ~~~
 
-Các sự kiện thường gặp:
+Common events:
 
-- Gọi ~Observation.start()~ sẽ phát sự kiện bắt đầu cho các handler.
-- Gọi ~Observation.openScope()~ mở phạm vi current và thông báo cho handler rằng scope đã được mở.
-- Gọi ~Observation.Scope.close()~ đóng phạm vi current và thông báo cho handler rằng scope đã kết thúc.
-- Gọi ~Observation.error(exception)~ ghi nhận lỗi vào context của Observation.
-- Gọi ~Observation.stop()~ kết thúc Observation và cho phép handler hoàn tất Timer, span hoặc tín hiệu liên quan.
+- Calling ~Observation.start()~ emits the start event to handlers.
+- Calling ~Observation.openScope()~ opens the current scope and notifies handlers that the scope was opened.
+- Calling ~Observation.Scope.close()~ closes the current scope and notifies handlers that the scope has ended.
+- Calling ~Observation.error(exception)~ records an error in the Observation's context.
+- Calling ~Observation.stop()~ ends the Observation and lets handlers finish Timers, spans, or related signals.
 
-Scope thường được mở sau khi Observation đã start và được đóng trước khi Observation stop. Thứ tự này giúp context còn hiện hành trong toàn bộ đoạn code cần quan sát, rồi được dọn dẹp trước khi Observation hoàn tất.
+A scope is typically opened after the Observation has started and closed before the Observation stops. This order keeps the context current throughout the code block to be observed, then cleans it up before the Observation completes.
 
-### Scope không thay thế stop()
+### Scope Does Not Replace stop()
 
-Đoạn code sau chỉ đóng scope:
+The following code only closes the scope:
 
 ~~~java
 try (Observation.Scope scope = observation.openScope()) {
@@ -74,19 +74,19 @@ try (Observation.Scope scope = observation.openScope()) {
 }
 ~~~
 
-Sau khối lệnh, Observation vẫn chưa được stop. Nếu không gọi stop hoặc dùng API tự quản lý lifecycle, phép đo có thể chưa hoàn tất.
+After the block, the Observation has still not been stopped. Without calling `stop` or using a lifecycle-managing API, the measurement may remain incomplete.
 
-Đoạn code sau chỉ stop Observation:
+The following code only stops the Observation:
 
 ~~~java
 observation.stop();
 ~~~
 
-Lệnh này không phải cách thay thế cho việc đóng một scope đang mở. Nếu đã gọi openScope(), hãy đóng scope tương ứng trước khi stop Observation.
+This statement is not a substitute for closing an open scope. If `openScope()` was called, close the corresponding scope before stopping the Observation.
 
-## 3. Mở và đóng scope bằng try-with-resources
+## 3. Opening and Closing a Scope with try-with-resources
 
-~Observation.Scope~ triển khai ~AutoCloseable~, vì vậy Java try-with-resources là cách thông thường để quản lý scope:
+~Observation.Scope~ implements ~AutoCloseable~, so Java try-with-resources is the standard way to manage scopes:
 
 ~~~java
 import io.micrometer.observation.Observation;
@@ -118,31 +118,31 @@ public final class OrderService {
     }
 
     private void reserveInventory() {
-        // Kiểm tra và giữ tồn kho
+        // Check and reserve inventory
     }
 
     private void chargePayment() {
-        // Gọi dịch vụ thanh toán
+        // Call payment service
     }
 }
 ~~~
 
-Trong ví dụ:
+In the example:
 
-1. Observation được tạo và start.
-2. openScope() đặt Observation thành current trên thread.
-3. Các lời gọi nghiệp vụ chạy trong scope.
-4. Khi khối try kết thúc, Java tự gọi close() trên scope.
-5. Nếu có RuntimeException hoặc Error, lỗi được ghi vào Observation và tiếp tục được ném ra.
-6. finally gọi stop() để kết thúc Observation.
+1. The Observation is created and started.
+2. `openScope()` sets the Observation as current on the thread.
+3. Business calls execute inside the scope.
+4. When the `try` block exits, Java automatically calls `close()` on the scope.
+5. If a `RuntimeException` or `Error` occurs, the error is recorded on the Observation and rethrown.
+6. `finally` calls `stop()` to end the Observation.
 
-Điểm quan trọng là try-with-resources đóng scope trước khi đi vào catch hoặc finally bên ngoài. Vì vậy, scope được dọn dẹp ngay cả khi nghiệp vụ ném exception.
+The key point is that try-with-resources closes the scope before entering the outer `catch` or `finally`. Therefore, the scope is cleaned up even when business logic throws an exception.
 
-Không nên giữ một Scope trong field để đóng ở một thời điểm không xác định. Scope gắn với đoạn thực thi và thread đã mở nó; hãy giới hạn thời gian sống của scope bằng một khối code dễ nhận biết.
+You should not hold a `Scope` in a field to close at an indeterminate time. A scope is tied to the execution block and thread that opened it; bound the scope's lifetime to an easily identifiable code block.
 
-## 4. Dùng observe() khi muốn Micrometer quản lý toàn bộ vòng đời
+## 4. Using observe() When You Want Micrometer to Manage the Entire Lifecycle
 
-Nếu chỉ cần bao quanh một đoạn code đồng bộ, không nhất thiết phải gọi start(), openScope(), error(), close() và stop() thủ công. API observe() thực hiện các bước này:
+If you only need to wrap a synchronous code block, you do not necessarily have to call `start()`, `openScope()`, `error()`, `close()`, and `stop()` manually. The `observe()` API performs these steps:
 
 ~~~java
 Observation.createNotStarted("order.process", observationRegistry)
@@ -153,7 +153,7 @@ Observation.createNotStarted("order.process", observationRegistry)
         });
 ~~~
 
-Với Supplier, observe() còn trả lại kết quả của nghiệp vụ:
+With a `Supplier`, `observe()` also returns the business result:
 
 ~~~java
 Order order = Observation.createNotStarted(
@@ -163,20 +163,20 @@ Order order = Observation.createNotStarted(
         .observe(() -> orderRepository.findById(orderId));
 ~~~
 
-Về mặt thực thi, observe():
+In terms of execution, `observe()`:
 
-1. Start Observation.
-2. Mở Scope.
-3. Gọi Runnable hoặc Supplier.
-4. Đóng Scope khi đoạn code kết thúc.
-5. Ghi nhận exception nếu có rồi ném lại exception.
-6. Stop Observation trong finally.
+1. Starts the Observation.
+2. Opens a Scope.
+3. Invokes the `Runnable` or `Supplier`.
+4. Closes the Scope when the code block finishes.
+5. Records any exception if thrown, then rethrows the exception.
+6. Stops the Observation in `finally`.
 
-Dùng observe() khi ranh giới Observation trùng với ranh giới đoạn code cần chạy. Cách này giảm nguy cơ quên close scope hoặc stop Observation.
+Use `observe()` when the Observation boundary matches the boundary of the code block to run. This reduces the risk of forgetting to close the scope or stop the Observation.
 
-### scoped() chỉ quản lý phạm vi
+### scoped() Only Manages Scope
 
-Micrometer cũng cung cấp scoped() để chạy code bên trong scope của một Observation đã có:
+Micrometer also provides `scoped()` to run code inside the scope of an existing Observation:
 
 ~~~java
 Observation parent = Observation.start(
@@ -194,49 +194,49 @@ try {
 }
 ~~~
 
-scoped() mở và đóng Scope cho đoạn code, đồng thời báo lỗi cho Observation nếu đoạn code ném exception. Nó không tự start hoặc stop Observation.
+`scoped()` opens and closes a Scope for the code block and reports errors to the Observation if the code block throws an exception. It does not start or stop the Observation itself.
 
-Phân biệt:
+Comparison:
 
-| API | Start Observation | Mở/đóng Scope | Báo lỗi | Stop Observation |
+| API | Starts Observation | Opens/closes Scope | Reports error | Stops Observation |
 | --- | --- | --- | --- | --- |
-| ~openScope()~ và ~close()~ | Không | Có | Không tự động | Không |
-| ~scoped(...)~ | Không | Có | Có | Không |
-| ~observe(...)~ | Có | Có | Có | Có |
-| Quản lý thủ công | Theo code | Theo code | Theo code | Theo code |
+| ~openScope()~ and ~close()~ | No | Yes | Not automatic | No |
+| ~scoped(...)~ | No | Yes | Yes | No |
+| ~observe(...)~ | Yes | Yes | Yes | Yes |
+| Manual management | Per code | Per code | Per code | Per code |
 
-Nếu Observation đã được start ở tầng gọi, scoped() phù hợp để đặt nó thành current trong một đoạn xử lý con. Nếu muốn một API bao trọn lifecycle, hãy dùng observe().
+If the Observation was already started at a calling layer, `scoped()` is suitable for making it current during a sub-processing block. If you want an API that covers the entire lifecycle, use `observe()`.
 
-## 5. Current Observation và ThreadLocal
+## 5. Current Observation and ThreadLocal
 
-Khi scope được mở, Observation hiện hành có thể được truy xuất qua ObservationRegistry:
+When a scope is opened, the current Observation can be retrieved via `ObservationRegistry`:
 
 ~~~java
 Observation current = observationRegistry.getCurrentObservation();
 
 if (current != null) {
     String name = current.getContextView().getName();
-    // Sử dụng thông tin Observation hiện hành
+    // Use current Observation information
 }
 ~~~
 
-Current Observation thường được lưu theo thread thông qua cơ chế context propagation. Điều này cho phép các thành phần ở sâu trong call stack truy cập context hiện tại mà không cần truyền Observation qua từng tham số method.
+The current Observation is typically stored per thread through a context propagation mechanism. This allows components deep in the call stack to access the current context without passing the Observation through every method parameter.
 
-Ví dụ, một logging handler có thể sử dụng context hiện hành để đưa trace ID hoặc span ID vào MDC. Một tracing handler có thể đặt span tương ứng làm current để lời gọi HTTP client tiếp theo tạo span con đúng quan hệ.
+For example, a logging handler can use the current context to put trace ID or span ID into MDC. A tracing handler can set the corresponding span as current so the next HTTP client call creates a child span with the right relationship.
 
-Tuy nhiên, không nên giả định mọi handler đều dùng ThreadLocal. Scope chỉ phát ra sự kiện để handler triển khai hành vi tương ứng. Việc thêm MDC, span hoặc các giá trị thread-local phụ thuộc handler và accessor đã đăng ký.
+However, do not assume every handler uses `ThreadLocal`. A scope only emits events so handlers can implement corresponding behavior. Adding MDC, spans, or thread-local values depends on the registered handlers and accessors.
 
-Nếu không có Observation hiện hành, ~getCurrentObservation()~ có thể trả về null. Hãy kiểm tra null trước khi truy cập context.
+If there is no current Observation, ~getCurrentObservation()~ can return `null`. Check for `null` before accessing the context.
 
-### Scope đóng sẽ dọn context theo thread
+### Closing Scope Cleans Up Thread-Bound Context
 
-Khi close() được gọi, handler có thể xóa các giá trị đã gắn vào ThreadLocal hoặc khôi phục giá trị trước đó. Điều này rất quan trọng với thread pool: cùng một worker thread có thể xử lý nhiều request khác nhau trong suốt vòng đời process.
+When `close()` is called, handlers can clear values attached to `ThreadLocal` or restore previous values. This is critical with thread pools: the same worker thread can handle many different requests over the process lifetime.
 
-Nếu scope của request A không được đóng, thread có thể tiếp tục mang context của A khi xử lý request B. Log, trace hoặc các thao tác downstream của B khi đó có thể bị gắn nhầm thông tin của A.
+If request A's scope is not closed, the thread can continue carrying A's context while processing request B. Logs, traces, or downstream operations for B could then be mistakenly tagged with A's information.
 
-## 6. Scope lồng nhau và thứ tự đóng
+## 6. Nested Scopes and Closing Order
 
-Một thao tác lớn có thể tạo Observation con cho từng bước nhỏ. Khi parent scope đang mở, Observation con có thể được start và mở scope riêng.
+A large operation can create child Observations for smaller steps. While the parent scope is open, child Observations can be started and open their own scopes.
 
 ~~~java
 Observation parent = Observation.start(
@@ -263,7 +263,7 @@ try (Observation.Scope parentScope = parent.openScope()) {
         child.stop();
     }
 
-    // Sau khi child scope đóng, parent trở lại là current.
+    // After the child scope closes, parent becomes current again.
     continueCheckout();
 } catch (RuntimeException | Error error) {
     parent.error(error);
@@ -273,42 +273,42 @@ try (Observation.Scope parentScope = parent.openScope()) {
 }
 ~~~
 
-Khi child scope được mở, child là current. Khi child scope đóng, scope cha được khôi phục. Khi parent scope đóng, current Observation trước parent được khôi phục, thường là null nếu không có scope ngoài.
+When the child scope opens, `child` is current. When the child scope closes, the parent scope is restored. When the parent scope closes, the current Observation prior to `parent` is restored, typically `null` if there is no outer scope.
 
-Quy tắc đóng là LIFO (Last In, First Out):
+The closing rule is LIFO (Last In, First Out):
 
-1. Mở parent scope.
-2. Mở child scope.
-3. Đóng child scope.
-4. Đóng parent scope.
+1. Open parent scope.
+2. Open child scope.
+3. Close child scope.
+4. Close parent scope.
 
-Try-with-resources hỗ trợ quy tắc này tự nhiên. Nếu có nhiều scope được khai báo trong cùng một try-with-resources, Java đóng chúng theo thứ tự ngược lại với thứ tự mở.
+Try-with-resources supports this rule naturally. If multiple scopes are declared in the same try-with-resources statement, Java closes them in reverse order of opening.
 
-Không đóng parent scope khi child scope vẫn đang mở. Việc đóng sai thứ tự có thể làm current context bị khôi phục sai và gây rò rỉ ThreadLocal.
+Do not close the parent scope while the child scope is still open. Closing out of order can restore the wrong current context and cause `ThreadLocal` leaks.
 
-## 7. Scope phải được đóng trên thread đã mở nó
+## 7. A Scope Must Be Closed on the Thread That Opened It
 
-Scope thường gắn với ThreadLocal của thread đang thực thi. Do đó, thread mở scope cũng phải là thread đóng scope đó.
+A scope is normally tied to the executing thread's `ThreadLocal`. Therefore, the thread that opens a scope must also be the thread that closes it.
 
-Không làm như sau:
+Do not do the following:
 
 ~~~java
 Observation.Scope scope = observation.openScope();
 
 executor.submit(() -> {
-    scope.close(); // Đóng scope từ thread khác
+    scope.close(); // Closing scope from another thread
 });
 ~~~
 
-Scope không phải một token có thể chuyển tự do giữa các thread. Cách làm trên có thể không dọn đúng ThreadLocal của thread ban đầu và để context sai ở một hoặc cả hai thread.
+A scope is not a token that can be freely transferred between threads. That approach may fail to clean up the original thread's `ThreadLocal` properly and leave incorrect context on one or both threads.
 
-Nếu công việc chuyển sang thread khác, hãy truyền context bằng cơ chế Context Propagation. Ở thread đích, cơ chế này tạo phạm vi context tương ứng và tự khôi phục khi task kết thúc.
+If work moves to another thread, propagate context using the Context Propagation mechanism. On the target thread, this mechanism creates the corresponding context scope and automatically restores it when the task completes.
 
-## 8. Truyền Observation context qua Executor
+## 8. Propagating Observation Context Across an Executor
 
-Micrometer Context Propagation cung cấp ContextSnapshot và ContextExecutorService để chụp context hiện tại khi submit task rồi khôi phục nó trong thread thực thi.
+Micrometer Context Propagation provides `ContextSnapshot` and `ContextExecutorService` to capture current context when submitting a task and restore it on the executing thread.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.concurrent.ExecutorService;
@@ -343,7 +343,7 @@ public final class AsyncOrderService {
 
         try (Observation.Scope scope = parent.openScope()) {
             contextAwareExecutor.submit(() -> {
-                // Context của parent được khôi phục trên worker thread.
+                // Parent context is restored on the worker thread.
                 Observation.createNotStarted("order.persist", registry)
                         .observe(this::persistOrder);
             });
@@ -351,28 +351,28 @@ public final class AsyncOrderService {
             parent.error(error);
             throw error;
         } finally {
-            // Parent này chỉ đo thao tác submit, không đo thời gian xử lý nền.
+            // This parent only measures the submit operation, not background processing time.
             parent.stop();
         }
     }
 
     private void persistOrder() {
-        // Lưu đơn hàng
+        // Persist order
     }
 }
 ~~~
 
-ContextExecutorService chụp context ở thời điểm submit và khôi phục context đã đăng ký trên thread thực thi. Khi task kết thúc, context được khôi phục về trạng thái trước task. Trong ví dụ, parent Observation chỉ đo thao tác submit; Observation con ~order.persist~ đo công việc thực tế trên worker.
+`ContextExecutorService` captures context at submission time and restores registered context on the executing thread. When the task completes, context is restored to its pre-task state. In the example, the parent Observation only measures the submission operation; the child Observation ~order.persist~ measures the actual work on the worker.
 
-Nếu muốn một Observation cha đo toàn bộ công việc bất đồng bộ, hãy quản lý lifecycle theo tín hiệu hoàn tất của Future hoặc CompletionStage. Chỉ gọi error() khi có lỗi và stop() sau khi công việc thực sự kết thúc. Không để observe() trả về một Future chưa hoàn tất rồi cho rằng Observation tự chờ Future đó.
+If you want a parent Observation to measure the entire asynchronous work, manage the lifecycle by the completion signal of the `Future` or `CompletionStage`. Only call `error()` on failure and `stop()` after work has genuinely completed. Do not let `observe()` return an incomplete `Future` and assume the Observation automatically waits for that `Future`.
 
-Không giữ scope của thread submit mở cho đến khi task ở thread khác kết thúc. Scope ở thread submit cần được đóng ngay khi đoạn submit kết thúc; context ở thread worker được khôi phục bởi Context Propagation.
+Do not keep the submitting thread's scope open until a task on another thread finishes. The scope on the submitting thread should close as soon as the submission block ends; context on the worker thread is restored by Context Propagation.
 
-## 9. Scope trong Reactor và reactive pipeline
+## 9. Scopes in Reactor and Reactive Pipelines
 
-Reactive pipeline có thể chuyển thread giữa các operator. ThreadLocal scope không tự đi theo tín hiệu Reactor. Reactor Context là nơi lưu context theo subscription, còn Micrometer Context Propagation hỗ trợ chuyển đổi giữa Reactor Context và ThreadLocal khi cần.
+Reactive pipelines can switch threads between operators. `ThreadLocal` scopes do not automatically follow Reactor signals. Reactor Context is where per-subscription context is stored, while Micrometer Context Propagation supports bridging between Reactor Context and `ThreadLocal` when needed.
 
-Với Reactor 3.5.3 trở lên, có thể bật automatic context propagation:
+With Reactor 3.5.3 and above, automatic context propagation can be enabled:
 
 ~~~java
 import reactor.core.publisher.Hooks;
@@ -380,22 +380,22 @@ import reactor.core.publisher.Hooks;
 Hooks.enableAutomaticContextPropagation();
 ~~~
 
-Khi dùng Observation cùng Reactor, cần bảo đảm ObservationThreadLocalAccessor được cấu hình với ObservationRegistry phù hợp. Phiên bản Reactor, Micrometer Context Propagation, Micrometer và Micrometer Tracing phải tương thích với nhau.
+When using Observation with Reactor, ensure `ObservationThreadLocalAccessor` is configured with the appropriate `ObservationRegistry`. Versions of Reactor, Micrometer Context Propagation, Micrometer, and Micrometer Tracing must be compatible with each other.
 
-Nếu code đang ở ngoài reactive chain và cần chụp ThreadLocal vào Reactor Context, có thể cần dùng operator ~contextCapture()~. Khi code nằm trong reactive chain, hãy ưu tiên đưa Observation vào Reactor Context theo đúng mô hình của ứng dụng.
+If code is outside a reactive chain and needs to capture `ThreadLocal` into Reactor Context, you may need the ~contextCapture()~ operator. When code is inside a reactive chain, prefer placing the Observation into Reactor Context according to your application's model.
 
-Không mở một Observation.Scope thủ công rồi giả định scope sẽ tồn tại xuyên suốt Mono hoặc Flux. Subscription có thể chạy trên nhiều thread và tại nhiều thời điểm khác nhau. Hãy để Reactor Context hoặc integration được hỗ trợ quản lý việc khôi phục context cho từng callback.
+Do not open an `Observation.Scope` manually and assume the scope will persist across an entire `Mono` or `Flux`. Subscriptions can execute on multiple threads and at different points in time. Let Reactor Context or supported integration manage context restoration for each callback.
 
-## 10. Scope và Observation không phải tài nguyên giống nhau
+## 10. Scope and Observation Are Not the Same Resource
 
-Cần phân biệt hai loại cleanup:
+Distinguish two types of cleanup:
 
-- Scope cleanup: loại bỏ hoặc khôi phục context hiện hành trên thread.
-- Observation cleanup: hoàn tất phép đo, Timer, span hoặc các handler liên quan.
+- Scope cleanup: removing or restoring the current context on the thread.
+- Observation cleanup: finalizing the measurement, Timer, span, or related handlers.
 
-Đóng scope không có nghĩa là span đã kết thúc. Stop Observation không có nghĩa là một scope đang mở được đóng thay bạn. Một thao tác có thể cần cả hai.
+Closing a scope does not mean the span has ended. Stopping an Observation does not mean an open scope is closed on your behalf. An operation may require both.
 
-Ví dụ:
+Example:
 
 ~~~java
 Observation observation = Observation.start(
@@ -410,23 +410,23 @@ try (Observation.Scope scope = observation.openScope()) {
 }
 ~~~
 
-Trong cấu trúc này, try-with-resources đảm bảo scope đóng trước khi finally chạy. finally đảm bảo Observation stop ngay cả khi reserveInventory() ném exception.
+In this structure, try-with-resources ensures the scope closes before `finally` runs. `finally` ensures the Observation stops even if `reserveInventory()` throws an exception.
 
-### Khi nào cần quản lý scope thủ công?
+### When Do You Need Manual Scope Management?
 
-Một số tình huống cần tự gọi openScope():
+Some situations require calling `openScope()` yourself:
 
-- Chỉ một đoạn con của Observation cần current context.
-- Observation được start ở một tầng nhưng scope chỉ mở tại tầng thực thi.
-- Cần mở scope cho một Observation đã tồn tại trong callback.
-- Cần quản lý quan hệ parent/child trong một đoạn code đồng bộ cụ thể.
-- Cần kiểm tra current Observation hoặc context trong phạm vi giới hạn.
+- Only a sub-segment of an Observation needs the current context.
+- The Observation is started at one layer, while the scope is only opened at the execution layer.
+- A scope needs to be opened for an existing Observation inside a callback.
+- Parent/child relationships need to be managed within a specific synchronous code block.
+- Current Observation or context needs to be inspected within a limited scope.
 
-Nếu toàn bộ method cần được quan sát từ đầu đến cuối, observe() thường ngắn gọn và ít rủi ro hơn.
+If an entire method needs to be observed from start to finish, `observe()` is usually shorter and less risky.
 
-## 11. Kiểm thử việc mở và đóng scope
+## 11. Testing Opening and Closing Scopes
 
-Có thể dùng ObservationRegistry trong bộ nhớ để kiểm tra current Observation. Test nên xác nhận cả trạng thái trong scope và trạng thái sau khi scope đóng.
+You can use an in-memory `ObservationRegistry` to check the current Observation. Tests should verify both the state inside the scope and the state after the scope closes.
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -471,17 +471,17 @@ class ObservationScopeTest {
 }
 ~~~
 
-Test xác nhận:
+The test verifies:
 
-- Parent trở thành current khi parent scope mở.
-- Child thay parent làm current trong child scope.
-- Đóng child scope khôi phục parent.
-- Đóng parent scope đưa registry về trạng thái không có current Observation.
-- Cả hai Observation đều được stop.
+- `parent` becomes current when the parent scope opens.
+- `child` replaces `parent` as current inside the child scope.
+- Closing the child scope restores `parent`.
+- Closing the parent scope returns the registry to having no current Observation.
+- Both Observations are stopped.
 
-### Kiểm thử exception safety
+### Testing Exception Safety
 
-Thêm một test cho đường exception:
+Add a test for the exception path:
 
 ~~~java
 @Test
@@ -506,56 +506,56 @@ void closesScopeWhenWorkThrows() {
 }
 ~~~
 
-Test xác nhận scope được đóng dù code bên trong ném exception. Nếu scope không được đóng, current Observation có thể vẫn tồn tại trên thread sau test.
+The test confirms the scope is closed even if inner code throws an exception. If the scope were not closed, the current Observation could remain on the thread after the test.
 
-### Kiểm thử với ObservationHandler
+### Testing with ObservationHandler
 
-Nếu muốn xác nhận handler nhận sự kiện scope, có thể đăng ký handler thử nghiệm và ghi nhận số lần mở/đóng. Handler có thể quan sát các callback lifecycle của scope. Số lần mở và đóng phải cân bằng cho mỗi đường thực thi, kể cả khi code ném exception hoặc scope lồng nhau.
+If you want to confirm handlers receive scope events, you can register a test handler and record open/close counts. The handler can observe the scope lifecycle callbacks. Open and close counts must match for every execution path, including when code throws exceptions or scopes are nested.
 
-Test handler giúp phát hiện các lỗi mà chỉ kiểm tra current Observation chưa thể hiện hết, chẳng hạn handler tùy chỉnh không khôi phục MDC đúng cách.
+Handler tests help catch bugs that checking only the current Observation cannot reveal, such as a custom handler failing to restore MDC properly.
 
-## 12. Các lỗi thường gặp
+## 12. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to handle |
 | --- | --- | --- |
-| Gọi openScope() nhưng không close() | Context có thể rò rỉ sang task tiếp theo trên thread | Dùng try-with-resources |
-| Nghĩ close() tự stop Observation | Timer hoặc span chưa hoàn tất | Gọi stop() đúng lifecycle |
-| Gọi stop() nhưng quên close scope | Current context có thể còn tồn tại | Đóng scope trước khi stop |
-| Giữ Scope trong field hoặc biến chia sẻ | Khó kiểm soát thời điểm đóng và thread sở hữu | Giới hạn Scope trong một block |
-| Đóng scope trên thread khác | ThreadLocal của thread mở có thể không được dọn | Dùng Context Propagation |
-| Đóng parent trước child | Khôi phục current scope sai thứ tự | Đóng LIFO bằng try-with-resources |
-| Dùng observe() rồi tự mở cùng Observation thêm scope không cần thiết | Scope lồng nhau khó hiểu, dễ quản lý sai | Chỉ mở scope thủ công khi cần |
-| Gọi observe() cho task async rồi trả Future ngay | Observation có thể stop khi công việc async chưa hoàn tất | Quản lý lifecycle theo completion |
-| Nghĩ Scope tự tạo metrics | Không có handler hoặc Observation lifecycle tương ứng | Đăng ký ObservationHandler và quản lý start/stop |
-| Giả định ThreadLocal tự truyền qua Reactor | Callback ở thread khác không thấy current Observation | Dùng Reactor Context và Context Propagation |
-| Gọi reset() hoặc makeCurrent() như API thường ngày | Dùng các API low-level/deprecated và dễ phá trạng thái scope | Dùng openScope()/close() |
-| Chỉ test đường thành công | Lỗi có thể làm rò context khi exception | Test cả exception và scope lồng nhau |
+| Calling `openScope()` without `close()` | Context can leak to the next task on the thread | Use try-with-resources |
+| Thinking `close()` automatically stops the Observation | Timer or span is not finished | Call `stop()` according to lifecycle |
+| Calling `stop()` while forgetting to close scope | Current context may remain active | Close scope before stopping |
+| Holding `Scope` in a field or shared variable | Hard to control closing time and owning thread | Limit Scope to a single block |
+| Closing scope on a different thread | `ThreadLocal` of the opening thread may not be cleaned up | Use Context Propagation |
+| Closing parent before child | Current scope restored in wrong order | Close LIFO via try-with-resources |
+| Using `observe()` and manually opening another unnecessary scope for the same Observation | Confusing nested scopes, error-prone management | Open scopes manually only when needed |
+| Calling `observe()` for an async task and immediately returning a `Future` | Observation may stop before async work completes | Manage lifecycle by completion |
+| Thinking Scope creates metrics by itself | Missing corresponding handler or Observation lifecycle | Register `ObservationHandler` and manage start/stop |
+| Assuming `ThreadLocal` automatically crosses Reactor | Callbacks on other threads do not see current Observation | Use Reactor Context and Context Propagation |
+| Calling `reset()` or `makeCurrent()` as everyday APIs | Uses low-level/deprecated APIs and easily breaks scope state | Use `openScope()`/`close()` |
+| Testing only the success path | Bugs can leak context on exception | Test both exceptions and nested scopes |
 
-## 13. Checklist quản lý Scope
+## 13. Scope Management Checklist
 
-Trước khi đưa instrumentation vào production, hãy xác nhận:
+Before deploying instrumentation to production, verify:
 
-1. Observation đã được start trước khi mở scope chưa?
-2. Scope có được giới hạn trong một đoạn code rõ ràng không?
-3. Mỗi openScope() có một close() tương ứng không?
-4. Scope được đóng trên cùng thread đã mở nó không?
-5. Scope lồng nhau có được đóng theo thứ tự ngược lại không?
-6. Observation có được stop sau khi scope đóng không?
-7. Exception có được gửi qua observation.error() và tiếp tục được xử lý đúng không?
-8. Công việc async có dùng Context Propagation hoặc cơ chế tích hợp phù hợp không?
-9. Reactive pipeline có dùng Reactor Context thay vì dựa vào ThreadLocal thuần túy không?
-10. Test đã kiểm tra current Observation trước, trong và sau scope chưa?
+1. Has the Observation been started before opening a scope?
+2. Is the Scope bounded within a clear code block?
+3. Does every `openScope()` have a corresponding `close()`?
+4. Is the Scope closed on the same thread that opened it?
+5. Are nested scopes closed in reverse order?
+6. Is the Observation stopped after the scope closes?
+7. Are exceptions sent via `observation.error()` and handled properly afterward?
+8. Does async work use Context Propagation or an appropriate integration mechanism?
+9. Do reactive pipelines use Reactor Context instead of relying on raw `ThreadLocal`?
+10. Do tests verify current Observation before, during, and after the scope?
 
-## Kết luận
+## Conclusion
 
-Observation.Scope xác định khoảng thực thi mà một Observation là current trên thread hiện tại. openScope() mở phạm vi, close() dọn context và khôi phục scope trước đó. Observation.start()/stop() quản lý lifecycle của thao tác; hai cặp API này bổ sung cho nhau và không thay thế nhau.
+`Observation.Scope` defines the execution window during which an Observation is current on the current thread. `openScope()` opens the scope, and `close()` cleans up the context and restores the previous scope. `Observation.start()`/`stop()` manage the operation's lifecycle; these two API pairs complement each other and do not replace one another.
 
-Hãy dùng try-with-resources cho mọi scope thủ công, đóng scope theo thứ tự LIFO và stop Observation sau khi phạm vi cần quan sát đã kết thúc. Khi công việc chuyển thread hoặc chạy trong Reactor, dùng Context Propagation hoặc Reactor Context để khôi phục context đúng nơi. Kiểm thử cả đường exception và scope lồng nhau giúp phát hiện context leak trước khi nó ảnh hưởng đến request hoặc task tiếp theo.
+Use try-with-resources for all manual scopes, close scopes in LIFO order, and stop the Observation after the observed scope finishes. When work switches threads or runs in Reactor, use Context Propagation or Reactor Context to restore context in the right place. Testing both exception paths and nested scopes helps detect context leaks before they affect subsequent requests or tasks.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer Observation: Introduction](https://docs.micrometer.io/micrometer/reference/observation/introduction.html) — vòng đời Observation, scope lifecycle và ObservationRegistry.
-- [Micrometer Observation: Components](https://docs.micrometer.io/micrometer/reference/observation/components.html) — Observation.Context, ObservationHandler và cách các handler xử lý lifecycle.
-- [Micrometer Observation: Instrumentation](https://docs.micrometer.io/micrometer/reference/observation/instrumenting.html) — context propagation qua Executor và Reactor.
-- [Micrometer Tracing: Configuring](https://docs.micrometer.io/tracing/reference/configuring.html) — dùng Observation.Scope để đặt tracing context hiện hành và đóng scope bằng try-with-resources.
-- [Observation.Scope Javadoc](https://javadoc.io/doc/io.micrometer/micrometer-observation/latest/io/micrometer/observation/Observation.Scope.html) — AutoCloseable, close() và current Observation của scope.
+- [Micrometer Observation: Introduction](https://docs.micrometer.io/micrometer/reference/observation/introduction.html) — Observation lifecycle, scope lifecycle, and `ObservationRegistry`.
+- [Micrometer Observation: Components](https://docs.micrometer.io/micrometer/reference/observation/components.html) — `Observation.Context`, `ObservationHandler`, and how handlers process the lifecycle.
+- [Micrometer Observation: Instrumentation](https://docs.micrometer.io/micrometer/reference/observation/instrumenting.html) — context propagation across `Executor` and Reactor.
+- [Micrometer Tracing: Configuring](https://docs.micrometer.io/tracing/reference/configuring.html) — using `Observation.Scope` to set the current tracing context and closing scopes with try-with-resources.
+- [Observation.Scope Javadoc](https://javadoc.io/doc/io.micrometer/micrometer-observation/latest/io/micrometer/observation/Observation.Scope.html) — `AutoCloseable`, `close()`, and current Observation of a scope.

@@ -1,70 +1,70 @@
-# Datadog Distribution of OpenTelemetry Collector và DDOT
+# Datadog Distribution of OpenTelemetry Collector and DDOT
 
-Khi ứng dụng đã phát OpenTelemetry, đội vận hành cần chọn một đường nhận, xử lý và gửi telemetry tới Datadog. Collector nằm giữa ứng dụng và backend, nên quyết định này ảnh hưởng đến cấu hình pipeline, metadata, độ tin cậy, khả năng nâng cấp và phạm vi hỗ trợ.
+When an application already emits OpenTelemetry, the operations team must choose a path to receive, process, and send telemetry to Datadog. Because the Collector sits between the application and the backend, this decision affects pipeline configuration, metadata, reliability, upgradability, and support scope.
 
-Bài học thuộc chương **OpenTelemetry** của module Datadog, tập trung vào DDOT Collector và cách đặt nó trong kiến trúc quan sát. Bạn sẽ phân biệt distribution với protocol/SDK, đọc pipeline traces–metrics–logs và kiểm chứng dữ liệu từ ứng dụng tới Datadog.
+This lesson belongs to the **OpenTelemetry** chapter of the Datadog module, focusing on the DDOT Collector and how to position it within an observability architecture. You will distinguish the distribution from the protocol/SDK, read traces–metrics–logs pipelines, and verify data from the application to Datadog.
 
-Tài liệu sản phẩm thay đổi theo thời gian. Tại thời điểm đối chiếu **29/11/2026**, Datadog dùng DDOT cho bộ thành phần OpenTelemetry do Datadog xây dựng/hỗ trợ, đồng thời phân biệt DDOT Collector với Collector chạy cùng Datadog Agent.
+Product documentation evolves over time. As of **29/11/2026**, Datadog uses DDOT for the OpenTelemetry component suite built/supported by Datadog, while distinguishing the DDOT Collector from the Collector running alongside the Datadog Agent.
 
-## 1. DDOT là gì trong bối cảnh OpenTelemetry?
+## 1. What is DDOT in the context of OpenTelemetry?
 
-Datadog OpenTelemetry, viết tắt DDOT, là tập các thành phần OpenTelemetry do Datadog xây dựng và hỗ trợ. Có thể lựa chọn SDK và Collector từng phần; việc chọn DDOT Collector không bắt buộc ứng dụng phải thay sang DDOT SDK cùng lúc. [Nguồn: OpenTelemetry in Datadog](https://docs.datadoghq.com/opentelemetry/).
+Datadog OpenTelemetry, abbreviated as DDOT, is the set of OpenTelemetry components built and supported by Datadog. SDK and Collector choices can be made independently; choosing the DDOT Collector does not force applications to switch to the DDOT SDK at the same time. [Source: OpenTelemetry in Datadog](https://docs.datadoghq.com/opentelemetry/).
 
-Trong các hướng dẫn dùng tên “Datadog Distribution of OpenTelemetry Collector”, trọng tâm là **distribution của Collector**: một binary/image đóng gói một tập components và tích hợp được chọn.
+In guides referring to "Datadog Distribution of OpenTelemetry Collector," the focus is on the **Collector distribution**: a binary/image packaging a curated set of components and integrations.
 
-Phân biệt các khái niệm:
+Distinguish the concepts:
 
-| Khái niệm | Vai trò |
+| Concept | Role |
 | --- | --- |
-| OpenTelemetry API/SDK | Tạo và xử lý telemetry trong ứng dụng |
-| OTLP | Protocol truyền telemetry |
-| OpenTelemetry Collector | Process nhận, xử lý và export dữ liệu |
-| Collector distribution | Bản đóng gói Collector với tập components cụ thể |
-| DDOT Collector | Bản Collector do Datadog xây dựng và duy trì |
-| Datadog Exporter | Component gửi telemetry tới Datadog |
-| Datadog Connector | Component tính trace metrics từ spans |
+| OpenTelemetry API/SDK | Generates and processes telemetry inside the application |
+| OTLP | Protocol for transmitting telemetry |
+| OpenTelemetry Collector | Process that receives, processes, and exports data |
+| Collector distribution | Packaged Collector build with a specific set of components |
+| DDOT Collector | Collector distribution built and maintained by Datadog |
+| Datadog Exporter | Component that sends telemetry to Datadog |
+| Datadog Connector | Component that computes trace metrics from spans |
 
-Không dùng OTLP và DDOT như hai từ đồng nghĩa. Một upstream SDK có thể gửi OTLP tới DDOT Collector; một DDOT SDK cũng có thể gửi tới upstream Collector trong các tổ hợp được hỗ trợ.
+Do not use OTLP and DDOT as synonyms. An upstream SDK can send OTLP to the DDOT Collector; a DDOT SDK can also send to an upstream Collector in supported combinations.
 
-## 2. Phân biệt DDOT Collector với Agent's Collector
+## 2. Distinguishing DDOT Collector from Agent's Collector
 
-Tài liệu hiện tại mô tả các đường triển khai khác nhau:
+Current documentation describes different deployment paths:
 
-| Đường | Đặc điểm |
+| Path | Characteristics |
 | --- | --- |
-| DDOT Collector | Collector triển khai bằng công cụ OpenTelemetry trên Kubernetes; hiện Preview |
-| Agent's Collector | OpenTelemetry Collector chạy cùng Datadog Agent như process riêng |
-| Agent OTLP endpoint | Agent nhận OTLP trực tiếp, không phải pipeline Collector do bạn cấu hình |
-| Upstream Collector | Distribution upstream hoặc bản build khác của đội |
-| Direct OTLP ingest | Gửi tới intake OTLP phù hợp, không có Collector ở giữa |
+| DDOT Collector | Collector deployed with OpenTelemetry tooling on Kubernetes; currently in Preview |
+| Agent's Collector | OpenTelemetry Collector running alongside the Datadog Agent as a separate process |
+| Agent OTLP endpoint | Agent ingesting OTLP directly, not a Collector pipeline configured by you |
+| Upstream Collector | Upstream distribution or another build maintained by the team |
+| Direct OTLP ingest | Sending to the appropriate OTLP intake without an intermediate Collector |
 
-Datadog mô tả Agent's Collector là process riêng chạy cạnh Agent, trong khi Agent OTLP endpoint là khả năng nhận OTLP của Agent. [Nguồn: Send OpenTelemetry Data Through the Datadog Agent](https://docs.datadoghq.com/opentelemetry/setup/agent/).
+Datadog describes Agent's Collector as a separate process running alongside the Agent, whereas the Agent OTLP endpoint is the Agent's built-in OTLP ingestion capability. [Source: Send OpenTelemetry Data Through the Datadog Agent](https://docs.datadoghq.com/opentelemetry/setup/agent/).
 
-DDOT Collector trong hướng dẫn hiện tại được xây dựng/hỗ trợ bởi Datadog và ở trạng thái Preview; đường triển khai được hướng dẫn là Kubernetes. [Nguồn: DDOT Collector](https://docs.datadoghq.com/opentelemetry/setup/ddot_collector/).
+The DDOT Collector in current guidance is built/supported by Datadog and is in Preview status; the documented deployment path is Kubernetes. [Source: DDOT Collector](https://docs.datadoghq.com/opentelemetry/setup/ddot_collector/).
 
-Vì thế, khi đọc một bài hướng dẫn cũ hoặc một manifest đang chạy, hãy ghi rõ:
+Therefore, when reading an older guide or an active manifest, record clearly:
 
 ```text
-Tên image/binary:
+Image/binary name:
 Version:
-Chạy độc lập hay cùng Agent:
-Công cụ quản lý:
-Nguồn cấu hình:
-Đường OTLP từ ứng dụng:
-Exporter đích:
+Standalone or alongside Agent:
+Management tool:
+Configuration source:
+OTLP path from application:
+Target exporter:
 ```
 
-Không chỉ ghi “đang dùng DDOT” rồi suy rằng mọi deployment có cùng cổng, chart values hoặc tính năng.
+Do not simply note "using DDOT" and assume every deployment shares the same ports, chart values, or features.
 
-## 3. Đặt Collector ở đâu trong kiến trúc?
+## 3. Where to place the Collector in the architecture?
 
-Một kiến trúc ứng dụng đơn giản:
+A simple application architecture:
 
 ```text
-Ứng dụng đã instrument
+Instrumented application
   - traces
   - metrics
-  - logs nếu SDK/đường logs đã cấu hình
+  - logs if SDK/logs path configured
          |
          | OTLP
          v
@@ -75,76 +75,76 @@ DDOT Collector
 Datadog
 ```
 
-Datadog Agent có thể chạy cùng hạ tầng để cung cấp những khả năng khác như integrations hoặc các tính năng cần Agent. Khuyến nghị chạy Agent không có nghĩa phải gửi cùng telemetry ứng dụng qua cả Agent và Collector. [Nguồn: DDOT architecture và Agent](https://docs.datadoghq.com/opentelemetry/setup/ddot_collector/).
+The Datadog Agent can run on the same infrastructure to provide other capabilities such as integrations or Agent-dependent features. Recommending running the Agent does not mean sending the same application telemetry through both the Agent and the Collector. [Source: DDOT architecture and Agent](https://docs.datadoghq.com/opentelemetry/setup/ddot_collector/).
 
-Một mô hình cần vẽ rõ hơn khi triển khai Kubernetes:
+A model that needs clearer separation in Kubernetes deployments:
 
 ```text
 Application pod
      |
      v
-Collector theo topology đã chọn
+Collector per chosen topology
      |
      +--> Datadog Exporter --> Datadog
 
 Datadog Agent
-     +--> các integrations/features được giao riêng
+     +--> separately assigned integrations/features
 ```
 
-Nếu một Collector theo node và một gateway cùng tồn tại, cần xác định mỗi tầng làm gì. Không tự thêm một tầng chỉ vì có sẵn chart; mỗi tầng thêm một điểm cấu hình, resource budget và đường chẩn đoán.
+If a node-level Collector and a gateway coexist, define what each tier does. Do not add a tier merely because a chart is available; each tier adds configuration surface, a resource budget, and a diagnostic path.
 
-## 4. Distribution quyết định components có thể dùng
+## 4. Distribution determines which components can be used
 
-Cấu hình có nhắc một processor không có nghĩa binary đang chạy chứa processor đó.
+Mentioning a processor in configuration does not mean the running binary contains that processor.
 
-DDOT có danh sách receivers, processors, exporters, connectors và extensions được đóng gói theo release. Datadog có phạm vi hỗ trợ khác nhau cho components được hỗ trợ, community và custom components. [Nguồn: Included components](https://docs.datadoghq.com/opentelemetry/setup/ddot_collector/#included-components), [Support levels](https://docs.datadoghq.com/opentelemetry/compatibility/#support-levels).
+DDOT has a packaged list of receivers, processors, exporters, connectors, and extensions per release. Datadog defines different support scopes for supported, community, and custom components. [Source: Included components](https://docs.datadoghq.com/opentelemetry/setup/ddot_collector/#included-components), [Support levels](https://docs.datadoghq.com/opentelemetry/compatibility/#support-levels).
 
-Trước khi chuyển một config upstream sang DDOT, kiểm kê:
+Before moving an upstream config to DDOT, inventory:
 
-| Nhóm | Ví dụ loại chức năng |
+| Group | Example function types |
 | --- | --- |
 | Receiver | OTLP, Prometheus, file logs, host/kubelet data |
 | Processor | Batch, memory control, resource attributes, transform/filter |
-| Exporter | Datadog, OTLP tới một backend khác |
-| Connector | Trace metrics hoặc routing giữa pipelines |
-| Extension | Health, storage hoặc chức năng hỗ trợ theo bản build |
+| Exporter | Datadog, OTLP to another backend |
+| Connector | Trace metrics or routing between pipelines |
+| Extension | Health, storage, or build-specific support functions |
 
-Đối chiếu với **release đang chọn**, không chỉ danh sách mới nhất trên website. Image DDOT và version upstream components không có cùng cách đánh số; xem release manifest thay vì suy từ con số giống nhau.
+Check against the **chosen release**, not only the latest list on the website. DDOT image versions and upstream component versions do not share the same numbering scheme; inspect the release manifest rather than inferring from matching numbers.
 
-Nếu thiếu component, lựa chọn có thể là thay thiết kế, dùng distribution phù hợp hoặc build bản mở rộng theo hướng dẫn. Việc thêm component tùy chỉnh cũng cần đánh giá lại phạm vi hỗ trợ và quy trình nâng cấp.
+If a component is missing, options include redesigning, using an appropriate distribution, or building an extended distribution per guidelines. Adding custom components also requires re-evaluating support scope and upgrade procedures.
 
-## 5. Đọc cấu trúc pipeline chuẩn
+## 5. Reading standard pipeline structure
 
-Collector có các khối cấu hình riêng và chỉ dùng component khi nó được tham chiếu trong pipeline/service tương ứng. Thứ tự processors trong pipeline là một phần của hành vi xử lý. [Nguồn: OpenTelemetry Collector Configuration](https://opentelemetry.io/docs/collector/configuration/).
+The Collector has distinct configuration blocks and only uses a component when referenced in a corresponding service pipeline. Processor ordering in a pipeline is part of processing behavior. [Source: OpenTelemetry Collector Configuration](https://opentelemetry.io/docs/collector/configuration/).
 
-Mô hình:
+Model:
 
 ```text
 receivers:
-  khai báo cách nhận dữ liệu
+  declare how data is received
 
 processors:
-  khai báo các bước xử lý
+  declare processing steps
 
 connectors:
-  nối/chuyển dữ liệu giữa pipelines
+  link/transfer data between pipelines
 
 exporters:
-  khai báo đích gửi
+  declare export destinations
 
 service.pipelines:
-  lắp các components thành đường đi thực tế
+  assemble components into actual paths
 ```
 
-Một receiver OTLP có thể nhận nhiều signals, nhưng mỗi signal vẫn cần pipeline phù hợp. Có trace trong Datadog chưa chứng minh metrics hoặc logs đã được nối đường gửi.
+An OTLP receiver can accept multiple signals, yet each signal still needs its own pipeline. Seeing traces in Datadog does not prove metrics or logs have connected delivery paths.
 
-Tương tự, khai báo exporter mà quên đưa vào pipeline không tạo ra đường export. Khi điều tra, theo dõi từ receiver qua từng bước tới exporter cho **từng signal**.
+Similarly, declaring an exporter without wiring it into a pipeline creates no export path. When investigating, trace from receiver through each step to exporter for **each signal**.
 
-## 6. Datadog Exporter và Connector làm hai việc khác nhau
+## 6. Datadog Exporter and Connector do two different things
 
-Datadog Exporter gửi traces, metrics và logs tới Datadog. Datadog Connector tính trace metrics từ spans và đưa kết quả sang metrics pipeline. [Nguồn: Configure the Datadog Exporter and Connector](https://docs.datadoghq.com/opentelemetry/setup/collector_exporter/datadog_exporter/).
+The Datadog Exporter sends traces, metrics, and logs to Datadog. The Datadog Connector computes trace metrics from spans and forwards the output into the metrics pipeline. [Source: Configure the Datadog Exporter and Connector](https://docs.datadoghq.com/opentelemetry/setup/collector_exporter/datadog_exporter/).
 
-Có thể hình dung:
+Visualized as:
 
 ```text
 OTLP traces
@@ -165,17 +165,17 @@ Traces pipeline
          Datadog Exporter
 ```
 
-Connector không gửi bản sao trace sang Datadog như một trace exporter thứ hai. Trong nhánh này, nó tạo dữ liệu metrics từ spans.
+The Connector does not send a copy of traces to Datadog as a second trace exporter. In this branch, it produces metric data from spans.
 
-Nếu thêm sampling trước Connector, số spans mà Connector nhìn thấy có thể thay đổi. Cần thiết kế vị trí tính metrics theo mục tiêu, thay vì thêm sampling vào mọi pipeline rồi kỳ vọng số liệu requests/errors/latency giữ nguyên.
+If sampling is added before the Connector, the spans the Connector sees can change. You must design where metrics are calculated according to goals rather than placing sampling in every pipeline and expecting requests/errors/latency numbers to stay intact.
 
-Một service có traces nhưng thiếu hoặc sai trace metrics cần kiểm tra Connector, spans đầu vào, semantic attributes và metrics pipeline, không chỉ API key.
+A service with traces but missing or inaccurate trace metrics requires checking the Connector, input spans, semantic attributes, and the metrics pipeline—not just the API key.
 
-## 7. Cấu hình minh họa cho ba signals
+## 7. Illustrative configuration for three signals
 
-Ví dụ dưới đây mô tả **pipeline nhận OTLP ứng dụng**. Nó không thay thế toàn bộ manifest triển khai DDOT, cấu hình hostname/infrastructure hoặc RBAC của Kubernetes.
+The example below describes the **application OTLP ingestion pipeline**. It does not replace full DDOT deployment manifests, hostname/infrastructure configuration, or Kubernetes RBAC.
 
-Các giá trị batch/memory là tham số lab để đọc cấu hình, không phải sizing chuẩn cho mọi workload:
+Batch/memory values are lab parameters for reading configuration, not standard sizing for every workload:
 
 ```yaml
 receivers:
@@ -228,24 +228,24 @@ service:
       exporters: [datadog]
 ```
 
-Hướng dẫn DDOT Kubernetes dùng Connector trong traces/metrics pipelines và các tùy chọn tính stats phù hợp. [Nguồn: DDOT Kubernetes pipelines](https://docs.datadoghq.com/opentelemetry/setup/ddot_collector/kubernetes/).
+DDOT Kubernetes guides use the Connector in traces/metrics pipelines along with appropriate stats calculation options. [Source: DDOT Kubernetes pipelines](https://docs.datadoghq.com/opentelemetry/setup/ddot_collector/kubernetes/).
 
-Đọc cấu hình theo từng phần:
+Reading the configuration section by section:
 
-- `otlp` nhận HTTP hoặc gRPC theo cổng đã chọn.
-- `memory_limiter` đặt ngưỡng xử lý trong Collector; không phải cam kết process không bao giờ vượt một mức RAM.
-- `batch` gom dữ liệu trước khi gửi.
-- `datadog/connector` nhận spans từ traces và đưa trace metrics sang metrics.
-- `datadog` gửi tới site bằng API key được cấp qua môi trường.
-- Pipeline logs chỉ nhận **OTLP logs**; nó chưa tail stdout/file.
+- `otlp` receives HTTP or gRPC on the selected ports.
+- `memory_limiter` sets processing thresholds inside the Collector; it is not a guarantee the process will never exceed a certain RAM level.
+- `batch` groups data before sending.
+- `datadog/connector` receives spans from traces and feeds trace metrics into metrics.
+- `datadog` sends to the site using an API key supplied via the environment.
+- The logs pipeline only receives **OTLP logs**; it does not yet tail stdout/files.
 
-Endpoint `0.0.0.0` lắng nghe trên các interfaces của Collector. Khi triển khai, giới hạn đường mạng theo topology dự kiến; đây không phải yêu cầu mở OTLP công khai ra Internet.
+Endpoint `0.0.0.0` listens on the Collector's interfaces. When deploying, restrict network paths to the intended topology; this is not a requirement to expose OTLP publicly to the Internet.
 
-Không ghi API key trực tiếp vào file cấu hình dùng chung. Deployment cần cấp `DD_API_KEY`, `DD_SITE` và các metadata cần thiết theo hướng dẫn đã chọn.
+Do not hard-code API keys directly in shared config files. Deployments must provide `DD_API_KEY`, `DD_SITE`, and required metadata according to the chosen guide.
 
-## 8. Cấu hình SDK: protocol và endpoint phải khớp
+## 8. SDK configuration: protocol and endpoint must match
 
-Với SDK hỗ trợ các biến chuẩn tương ứng, một cấu hình định hướng:
+For SDKs supporting the corresponding standard variables, a reference configuration:
 
 ```text
 OTEL_SERVICE_NAME=orders-api
@@ -254,230 +254,230 @@ OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
 OTEL_EXPORTER_OTLP_ENDPOINT=http://<COLLECTOR_HOST>:4318
 ```
 
-Thay Collector host theo đường kết nối thực tế: node-local endpoint, Service hoặc gateway của topology đã chọn.
+Replace the Collector host according to the actual connection path: node-local endpoint, Service, or gateway of the chosen topology.
 
-OTLP exporter có endpoint chung và endpoints theo signal; với HTTP, quy tắc thêm đường dẫn signal khác nhau giữa các loại biến. Ví dụ endpoint traces riêng cần xét đường dẫn `/v1/traces` theo cấu hình SDK. [Nguồn: OTLP Exporter Configuration](https://opentelemetry.io/docs/languages/sdk-configuration/otlp-exporter/).
+OTLP exporters have a general endpoint and per-signal endpoints; for HTTP, rules for appending signal paths differ between variable types. For example, a traces-specific endpoint must account for the `/v1/traces` path per SDK configuration. [Source: OTLP Exporter Configuration](https://opentelemetry.io/docs/languages/sdk-configuration/otlp-exporter/).
 
-Các lỗi thường gặp:
+Common mistakes:
 
-| Sai lệch | Hệ quả cần kiểm tra |
+| Mismatch | Consequence to check |
 | --- | --- |
-| HTTP/protobuf gửi vào gRPC port | Lỗi protocol/kết nối |
-| Endpoint bị thêm path hai lần | Gửi sai URL |
-| SDK chỉ bật traces | Metrics/logs pipeline không có đầu vào |
-| Host sai trong container | Ứng dụng gửi tới loopback của chính nó |
-| Chưa flush khi process kết thúc | Batch cuối chưa tới Collector |
-| Sai service/env/version | Dữ liệu tới nhưng khó tìm hoặc bị chia nhóm |
+| HTTP/protobuf sent to gRPC port | Protocol/connection error |
+| Path appended twice to endpoint | Sending to wrong URL |
+| SDK only enables traces | Metrics/logs pipelines have no input |
+| Wrong host inside container | Application sends to its own loopback |
+| Missing flush on process exit | Final batch never reaches Collector |
+| Wrong service/env/version | Data arrives but is hard to find or split into wrong groups |
 
-Cấu hình một receiver logs không tự làm logger hiện tại phát OTLP logs. Cần chọn SDK logging pipeline hoặc file/container log receiver phù hợp, rồi tránh gửi cùng event qua hai đường.
+Configuring a logs receiver does not automatically make existing loggers emit OTLP logs. You must select an appropriate SDK logging pipeline or file/container log receiver, then avoid sending the same event through two paths.
 
-## 9. Kubernetes deployment cần nhiều hơn nội dung pipeline
+## 9. Kubernetes deployment requires more than pipeline content
 
-Theo hướng dẫn hiện tại, DDOT Collector có thể được triển khai bằng OpenTelemetry Operator hoặc OpenTelemetry Collector Helm chart. Các ví dụ node-level có OTLP ports, metadata và quyền truy cập cần thiết cho phần thu được bật. [Nguồn: Install the DDOT Collector on Kubernetes](https://docs.datadoghq.com/opentelemetry/setup/ddot_collector/kubernetes/).
+Per current guidance, the DDOT Collector can be deployed using the OpenTelemetry Operator or the OpenTelemetry Collector Helm chart. Node-level examples include OTLP ports, metadata, and required permissions for the enabled collection components. [Source: Install the DDOT Collector on Kubernetes](https://docs.datadoghq.com/opentelemetry/setup/ddot_collector/kubernetes/).
 
-Trước khi triển khai, ghi:
+Before deploying, record:
 
 ```text
-Collector image và version:
+Collector image and version:
 Operator/chart version:
 Topology:
 Namespace:
 OTLP exposure:
 ServiceAccount/RBAC:
-Secret cấp API key/site:
+Secret providing API key/site:
 Hostname/node identity:
-Receivers hạ tầng được bật:
+Enabled infrastructure receivers:
 Resource requests/limits:
-Nguồn cấu hình và cách cập nhật:
+Config source and update mechanism:
 ```
 
-Với image, chọn tag đã kiểm chứng; không dùng `latest` làm bằng chứng có thể tái hiện.
+For images, pick a verified tag; do not use `latest` as reproducible evidence.
 
-Việc đổi image trong resource không tự cấu hình Secret, hostname, ports hoặc log mounts. Nếu thêm file/container log collection hoặc host metrics, kiểm tra thêm quyền đọc và metadata của chính phần đó.
+Changing the image in a resource does not automatically configure Secrets, hostname, ports, or log mounts. If adding file/container log collection or host metrics, also check read permissions and metadata for those parts specifically.
 
-Một cấu hình pipeline ứng dụng chỉ gồm OTLP có thể dùng để học đường dữ liệu, nhưng chưa xác nhận các dashboard host/container sẽ đầy đủ.
+An application-only OTLP pipeline configuration can be used to learn the data path, but does not verify that host/container dashboards will be complete.
 
-## 10. Metadata quyết định dữ liệu có liên kết được hay không
+## 10. Metadata determines whether data can be correlated
 
-Các resource attributes quan trọng:
+Important resource attributes:
 
-| Attribute OpenTelemetry | Ý nghĩa |
+| OpenTelemetry attribute | Meaning |
 | --- | --- |
-| `service.name` | Service tạo telemetry |
-| `deployment.environment.name` | Môi trường triển khai |
-| `service.version` | Phiên bản ứng dụng |
-| Host/container/Kubernetes attributes | Liên kết về hạ tầng tương ứng |
+| `service.name` | Service generating telemetry |
+| `deployment.environment.name` | Deployment environment |
+| `service.version` | Application version |
+| Host/container/Kubernetes attributes | Linkage to corresponding infrastructure |
 
-Datadog ánh xạ các thuộc tính service/environment/version theo semantic conventions sang unified service tags. [Nguồn: OpenTelemetry metadata in Datadog](https://docs.datadoghq.com/opentelemetry/).
+Datadog maps service/environment/version attributes per semantic conventions to unified service tags. [Source: OpenTelemetry metadata in Datadog](https://docs.datadoghq.com/opentelemetry/).
 
-Không upsert cùng `service.name` cho mọi telemetry trong một Collector nhận dữ liệu nhiều service. Cách đó có thể xóa danh tính nguồn vốn đã đúng.
+Do not upsert the same `service.name` onto all telemetry in a Collector receiving data from multiple services. That can overwrite valid source identities.
 
-Hostname cũng cần nhất quán giữa Collector, Agent và các tầng node/gateway. Không gán hostname của gateway làm host ứng dụng chỉ vì gateway là nơi export cuối. [Nguồn: Hostname and Tagging](https://docs.datadoghq.com/opentelemetry/config/hostname_tagging/).
+Hostname must also stay consistent across the Collector, Agent, and node/gateway tiers. Do not assign a gateway's hostname as the application host just because the gateway is the final export hop. [Source: Hostname and Tagging](https://docs.datadoghq.com/opentelemetry/config/hostname_tagging/).
 
-Khi kiểm chứng, chọn một trace, metric và log của cùng service lab rồi đối chiếu tags. Có đủ ba tín hiệu trong ba màn hình khác nhau chưa chứng minh chúng có identity đúng để điều tra xuyên tín hiệu.
+When verifying, pick one trace, metric, and log from the same lab service and compare their tags. Having all three signals across three separate screens does not prove they share the right identity for cross-signal investigation.
 
-## 11. DDOT không tự làm mọi tính năng Datadog trở nên tương đương
+## 11. DDOT does not automatically make every Datadog feature equivalent
 
-Khả năng sử dụng một feature phụ thuộc tổ hợp SDK, route Collector/Agent, runtime và các thành phần liên quan.
+Feature availability depends on the combination of SDK, Collector/Agent route, runtime, and related components.
 
-Datadog có ma trận compatibility theo SDK và destination; một số features cần Agent chạy cùng. Dữ liệu OTLP tới được backend không đồng nghĩa mọi feature của Datadog SDK đều xuất hiện tự động. [Nguồn: Datadog and OpenTelemetry Compatibility](https://docs.datadoghq.com/opentelemetry/compatibility/).
+Datadog maintains compatibility matrices by SDK and destination; some features require an Agent running alongside. OTLP data reaching the backend does not mean every Datadog SDK feature appears automatically. [Source: Datadog and OpenTelemetry Compatibility](https://docs.datadoghq.com/opentelemetry/compatibility/).
 
-Một bảng yêu cầu của đội có thể là:
+A team requirements table could look like:
 
-| Nhu cầu | Bằng chứng cần xác nhận |
+| Need | Evidence to confirm |
 | --- | --- |
-| Distributed traces | Parent–child và service chain đúng |
-| Trace metrics | Requests/errors/latency trong phạm vi dự kiến |
-| Logs correlation | Context IDs và identity đúng |
-| Host/container correlation | Metadata và nguồn hạ tầng phù hợp |
-| Profiling/debugging/DB features | Tổ hợp SDK/Agent/Collector nằm trong ma trận hỗ trợ |
-| Export tới backend khác | Exporter và pipeline tương ứng đã được thử |
+| Distributed traces | Accurate parent–child and service chain |
+| Trace metrics | Requests/errors/latency within expected range |
+| Logs correlation | Accurate context IDs and identity |
+| Host/container correlation | Proper metadata and infrastructure source |
+| Profiling/debugging/DB features | SDK/Agent/Collector combination is in the support matrix |
+| Export to another backend | Corresponding exporter and pipeline tested |
 
-Không chọn Collector chỉ dựa vào việc nó có OTLP receiver. Cần xem những tính năng mà đội thực sự sử dụng và trách nhiệm vận hành từng tầng.
+Do not select a Collector based solely on it having an OTLP receiver. Look at the features the team actually uses and the operational responsibility at each layer.
 
-Tương tự, một component community có trong binary không tự mang cùng phạm vi hỗ trợ với component Datadog-supported.
+Similarly, a community component present in the binary does not automatically carry the same support scope as a Datadog-supported component.
 
-## 12. Chuyển từ upstream Collector sang DDOT
+## 12. Migrating from upstream Collector to DDOT
 
-Một lộ trình an toàn về mặt kỹ thuật:
+A technically safe path:
 
-1. Lưu image/config hiện tại và consumer phụ thuộc.
-2. Liệt kê mọi component trong pipelines/extensions.
-3. Đối chiếu chúng với DDOT release định dùng.
-4. Bổ sung environment/Secret/hostname theo hướng dẫn DDOT.
-5. Validate cấu hình bằng binary/image được chọn.
-6. Chạy một phạm vi lab hoặc canary có dữ liệu kiểm soát.
-7. So sánh signals, metadata và Collector health.
-8. Mở rộng hoặc quay lại image/config trước dựa trên kết quả.
+1. Save current image/config and dependent consumers.
+2. List every component in pipelines/extensions.
+3. Cross-check them against the target DDOT release.
+4. Add environment/Secret/hostname per DDOT guidance.
+5. Validate configuration using the chosen binary/image.
+6. Run a lab or canary scope with controlled data.
+7. Compare signals, metadata, and Collector health.
+8. Expand or roll back to the prior image/config based on results.
 
-Hướng dẫn migration hiện mô tả chuyển image và giữ pipeline config khi các components phù hợp; exporter có thể giữ nguyên. Nó cũng có điều kiện cấp API key và hostname cho Collector, kể cả một số cấu hình pipeline không dùng Datadog Exporter. [Nguồn: Migrate to the DDOT Collector](https://docs.datadoghq.com/opentelemetry/migrate/upstream_to_ddot_collector/).
+Current migration guidance describes switching the image while keeping pipeline config when components match; exporters may stay the same. It also notes requirements for providing API key and hostname to the Collector, even in some pipeline configs not using the Datadog Exporter. [Source: Migrate to the DDOT Collector](https://docs.datadoghq.com/opentelemetry/migrate/upstream_to_ddot_collector/).
 
-“Chỉ đổi image” vì vậy mô tả phần thay distribution, không loại bỏ bước kiểm tra trước chuyển đổi.
+"Just swap the image" thus describes the distribution change part, not skipping pre-migration checks.
 
-Không đổi đồng thời SDK, sampling, naming convention và Collector distribution nếu mục tiêu ban đầu là đánh giá DDOT. Khi nhiều lớp cùng đổi, khó giải thích nguyên nhân của dữ liệu thiếu hoặc metric thay đổi.
+Do not simultaneously change SDK, sampling, naming conventions, and Collector distribution if the initial goal is evaluating DDOT. When multiple layers change together, it is hard to explain the root cause of missing data or changed metrics.
 
-## 13. Theo dõi chính Collector như một service thu thập
+## 13. Monitoring the Collector itself as a collection service
 
-Collector healthy không chỉ có nghĩa pod ở trạng thái Running.
+A healthy Collector does not merely mean the pod is in Running state.
 
-Cần quan sát:
+Observe:
 
-| Ranh giới | Bằng chứng |
+| Boundary | Evidence |
 | --- | --- |
-| Receiver | Dữ liệu được nhận hoặc bị từ chối |
-| Processors | Filter/drop, memory pressure hoặc lỗi xử lý |
-| Exporter | Thành công, lỗi gửi, queue và retry nếu hỗ trợ/cấu hình |
-| Process | CPU, memory, restart/OOM |
-| Dữ liệu đích | Traces/metrics/logs đúng identity trong Datadog |
+| Receiver | Data accepted or refused |
+| Processors | Filter/drop, memory pressure, or processing errors |
+| Exporter | Success, send errors, queue, and retries if supported/configured |
+| Process | CPU, memory, restarts/OOM |
+| Target data | Traces/metrics/logs with accurate identity in Datadog |
 
-OpenTelemetry Collector có internal telemetry cho việc quan sát hoạt động của chính nó. Tên và cấu hình cụ thể cần được đối chiếu với release. [Nguồn: Collector Internal Telemetry](https://opentelemetry.io/docs/collector/internal-telemetry/).
+The OpenTelemetry Collector provides internal telemetry for observing its own behavior. Specific metric names and configuration must be checked against the release. [Source: Collector Internal Telemetry](https://opentelemetry.io/docs/collector/internal-telemetry/).
 
-Khi intake lỗi, đừng chỉ tăng batch size. Payload quá lớn, queue đầy, API/site sai hoặc network lỗi cần được tách riêng.
+When intake fails, do not simply increase batch size. Oversized payloads, full queues, wrong API/site, or network errors need to be isolated separately.
 
-Collector cũng không phải bảo đảm giao dữ liệu đúng một lần. Hành vi retry, queue và persistence phụ thuộc exporter/cấu hình. Cần đánh giá mất dữ liệu hoặc gửi lặp theo workload, thay vì giả định thêm một Collector là tự có mọi cơ chế bền vững.
+The Collector also does not guarantee exactly-once delivery. Retry, queue, and persistence behavior depend on the exporter/configuration. Evaluate data loss or duplicate delivery by workload rather than assuming adding a Collector automatically provides full durability.
 
-## 14. Tránh thu và gửi trùng khi Agent cùng tồn tại
+## 14. Avoiding duplicate collection and sending when Agent coexists
 
-Một số đường trùng phổ biến:
+Some common duplication paths:
 
 ```text
-Ứng dụng OTLP logs -> DDOT -> Datadog
-Ứng dụng stdout -> Agent tail -> Datadog
+App OTLP logs -> DDOT -> Datadog
+App stdout -> Agent tail -> Datadog
 ```
 
-Nếu đó là cùng log event, bạn có thể có hai bản dữ liệu ngoài chủ đích.
+If that is the same log event, you can end up with two unintended copies of the data.
 
-Các trường hợp khác:
+Other cases:
 
-- Collector và Agent cùng thu một bộ host/container metrics tương đương.
-- SDK gửi traces qua hai exporters về cùng Datadog organization.
-- Hai Collector instances cùng scrape một target mà chưa thiết kế HA/deduplication.
-- Tail sampling/filter được đặt ở nhiều tầng làm tập dữ liệu khó giải thích.
+- Collector and Agent simultaneously collecting an equivalent set of host/container metrics.
+- SDK sending traces through two exporters to the same Datadog organization.
+- Two Collector instances scraping the same target without HA/deduplication design.
+- Tail sampling/filtering placed across multiple layers making datasets hard to explain.
 
-Lập bảng trách nhiệm:
+Create a responsibility table:
 
-| Tín hiệu | Nguồn đo | Đường gửi chính | Đường không dùng hoặc có mục đích riêng |
+| Signal | Measurement source | Primary delivery path | Unused or dedicated-purpose path |
 | --- | --- | --- | --- |
-| App traces | SDK đã chọn | DDOT Collector | Ghi rõ |
-| App metrics | SDK đã chọn | DDOT Collector | Ghi rõ |
-| App logs | OTLP hoặc file/container | Một đường đã chọn | Ghi rõ |
-| Host/container metrics | Agent hoặc receiver phù hợp | Theo thiết kế | Ghi rõ |
+| App traces | Chosen SDK | DDOT Collector | Specify clearly |
+| App metrics | Chosen SDK | DDOT Collector | Specify clearly |
+| App logs | OTLP or file/container | Single chosen path | Specify clearly |
+| Host/container metrics | Agent or appropriate receiver | Per design | Specify clearly |
 
-Chỉ nhìn tổng log count hoặc biểu đồ metrics không đủ chứng minh không trùng. Dùng dữ liệu lab có định danh, biết số lần phát và kiểm tra cả đường thu.
+Looking only at total log counts or metric graphs is insufficient to prove there are no duplicates. Use tagged lab data with a known emission count and inspect the entire collection path.
 
-## 15. Bài thực hành: xác nhận một đường DDOT
+## 15. Hands-on exercise: validating a DDOT path
 
-Chuẩn bị môi trường Kubernetes lab đáp ứng hướng dẫn DDOT hiện hành. Bài này không yêu cầu bật thêm mọi receiver hạ tầng; tập trung trước vào OTLP ứng dụng.
+Prepare a Kubernetes lab environment meeting current DDOT guidance. This exercise does not require enabling every infrastructure receiver; focus first on application OTLP.
 
-### Bước 1 — Chốt bản triển khai
+### Step 1 — Lock down the deployment
 
-Ghi image/version, Operator/chart, config và các environment variables cần thiết. So khớp components của pipeline với distribution.
+Record image/version, Operator/chart, config, and required environment variables. Match pipeline components against the distribution.
 
-Dùng cơ chế validate của image/binary hoặc deployment tooling được chọn. Cấu hình parse được chưa thay thế phép thử end-to-end.
+Use the validation mechanism of the selected image/binary or deployment tooling. A parseable config does not substitute for an end-to-end test.
 
-### Bước 2 — Tạo telemetry có kiểm soát
+### Step 2 — Generate controlled telemetry
 
-Dùng một ứng dụng lab đã instrument để phát:
+Use an instrumented lab application to emit:
 
-- Một trace có span con.
-- Một metric với giá trị/đơn vị đã biết.
-- Một log có context của trace, nếu đường logs đã cấu hình.
+- One trace with a child span.
+- One metric with a known value/unit.
+- One log carrying trace context, if the logs path is configured.
 
-Gắn service `orders-api`, env `lab`, version `otel-lab-v1` và một mã run ở những tín hiệu phù hợp. Không dùng Trace ID hoặc mã run ngẫu nhiên làm metric tag.
+Attach service `orders-api`, env `lab`, version `otel-lab-v1`, and a run ID on appropriate signals. Do not use Trace ID or random run IDs as metric tags.
 
-### Bước 3 — Theo dõi dữ liệu đi qua Collector
+### Step 3 — Trace data flowing through the Collector
 
-Xác nhận receiver nhận đúng protocol. Kiểm tra lỗi processors/exporter và identity của Collector. Nếu không có dữ liệu đầu vào, quay lại SDK/network trước khi đổi exporter.
+Confirm the receiver accepts the right protocol. Check processor/exporter errors and Collector identity. If there is no incoming data, check the SDK/network before changing the exporter.
 
-### Bước 4 — Kiểm chứng tại Datadog
+### Step 4 — Verify in Datadog
 
-| Signal | Điều cần xác nhận |
+| Signal | What to confirm |
 | --- | --- |
-| Trace | Resource, service chain, parent–child và time range |
-| Metric | Tên sau mapping, type, unit, tags và giá trị phù hợp |
-| Log | Nội dung, service/env/version và correlation context |
-| Trace metrics | Connector hoạt động và metrics pipeline có dữ liệu |
-| Infrastructure | Metadata đúng nếu phần này thuộc phạm vi lab |
+| Trace | Resource, service chain, parent–child, and time range |
+| Metric | Name after mapping, type, unit, tags, and expected value |
+| Log | Message, service/env/version, and correlation context |
+| Trace metrics | Connector working and metrics pipeline has data |
+| Infrastructure | Accurate metadata if included in lab scope |
 
-Không ghi PASS cho logs chỉ vì trace đã thấy. Cũng không đòi collector tự tạo logs từ logger chưa được nối đường thu.
+Do not mark PASS for logs just because traces appeared. Nor should you expect the Collector to create logs from a logger with no connected collection path.
 
-### Bước 5 — Thử một lỗi có giới hạn
+### Step 5 — Test a bounded failure
 
-Trong cấu hình lab, chọn một lỗi như endpoint/protocol không khớp hoặc một component không có trong image, rồi quan sát dấu hiệu chẩn đoán.
+In the lab config, induce one failure such as an endpoint/protocol mismatch or a component absent from the image, then observe the diagnostic symptoms.
 
-Khôi phục trước khi thử tình huống tiếp theo. Không cần dùng API key thật sai trong log hoặc đưa secrets vào output để kiểm tra exporter.
+Restore before testing the next scenario. You do not need to put an invalid real API key in logs or expose secrets in output to test the exporter.
 
-### Bước 6 — Lưu kết quả và trạng thái cuối
+### Step 6 — Record results and final state
 
 ```text
-SDK và version:
+SDK and version:
 Collector distribution/image/version:
 Topology:
 OTLP endpoint/protocol:
 Components:
-Signals đã kiểm chứng:
+Verified signals:
 Metadata:
 Collector health:
-Consumer/dashboard cần theo dõi:
-Giới hạn còn lại:
-Cấu hình cuối:
+Consumers/dashboards to monitor:
+Remaining limitations:
+Final configuration:
 ```
 
-## 16. Chẩn đoán nhanh và tự đánh giá
+## 16. Quick diagnostics and self-assessment
 
-| Triệu chứng | Kiểm tra ưu tiên |
+| Symptom | Priority check |
 | --- | --- |
-| Collector không start | Component không có, config schema hoặc env bắt buộc thiếu |
-| App báo lỗi OTLP | Endpoint, protocol, DNS và network |
-| Có trace nhưng thiếu trace metrics | Connector và metrics pipeline |
-| Có metrics nhưng tags sai | Resource attributes và mapping |
-| Có trace nhưng thiếu logs | Logger/exporter logs hoặc receiver file/container |
-| Host identity khó khớp | Node/gateway metadata và Agent topology |
-| Dữ liệu tăng sau khi thêm Agent | Đường thu/send trùng |
-| Đổi image rồi dashboard lệch | Component/mapping/version và consumer phụ thuộc |
-| Pod Running nhưng dữ liệu ngừng | Receiver/exporter/internal telemetry |
-| Feature nâng cao thiếu | Compatibility của SDK + Collector + Agent |
+| Collector fails to start | Missing component, config schema, or missing required env var |
+| App reports OTLP errors | Endpoint, protocol, DNS, and network |
+| Traces exist but trace metrics missing | Connector and metrics pipeline |
+| Metrics exist but tags wrong | Resource attributes and mapping |
+| Traces exist but logs missing | Logger/logs exporter or file/container receiver |
+| Host identity hard to match | Node/gateway metadata and Agent topology |
+| Volume jumped after adding Agent | Duplicate collection/sending paths |
+| Swapped image and dashboards shifted | Component/mapping/version and dependent consumers |
+| Pod Running but data stopped | Receiver/exporter/internal telemetry |
+| Advanced feature missing | Compatibility of SDK + Collector + Agent |
 
-Hãy giải thích: DDOT Collector khác OTLP receiver của Agent thế nào; vì sao SDK và Collector là hai lựa chọn riêng; Datadog Connector tạo gì; và điều kiện nào phải kiểm tra trước khi đổi distribution.
+Explain: how the DDOT Collector differs from the Agent's OTLP receiver; why SDK and Collector are two separate choices; what the Datadog Connector produces; and what conditions must be checked before switching distributions.
 
-Bạn đã đạt mục tiêu khi vẽ được đường đi của từng signal, chỉ ra trách nhiệm của Collector/Agent và chứng minh dữ liệu đúng tới Datadog. Khi đó, DDOT trở thành một lựa chọn triển khai có thể đánh giá và vận hành, thay vì chỉ một image mới trong manifest.
+You have met the objective when you can diagram the path of each signal, specify Collector/Agent responsibilities, and prove accurate data reaches Datadog. At that point, DDOT becomes a deployable option that can be evaluated and operated, rather than just a new image in a manifest.

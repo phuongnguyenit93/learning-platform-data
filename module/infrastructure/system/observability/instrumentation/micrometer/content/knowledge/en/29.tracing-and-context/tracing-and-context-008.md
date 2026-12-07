@@ -1,16 +1,16 @@
-# Khôi phục rồi dọn ngữ cảnh để tránh lẫn dữ liệu giữa các yêu cầu
+# Restoring and Clearing Context to Prevent Data Mixing Between Requests
 
-Ứng dụng Java thường dùng `ThreadLocal` để giữ ngữ cảnh hiện tại như observation, trace/span, tenant hoặc correlation ID. Cách này thuận tiện khi một lời gọi đi qua nhiều tầng đồng bộ trên cùng thread. Tuy nhiên, server và executor thường tái sử dụng thread cho nhiều yêu cầu. Nếu ngữ cảnh của yêu cầu trước không được khôi phục hoặc xóa đúng lúc, yêu cầu tiếp theo có thể nhìn thấy trace, tenant hoặc dữ liệu của người dùng khác.
+Java applications commonly use `ThreadLocal` to hold current context such as observation, trace/span, tenant, or correlation ID. This is convenient when a call traverses multiple synchronous layers on the same thread. However, servers and executors frequently reuse threads across multiple requests. If the previous request's context is not restored or cleared at the right time, the next request can see another user's trace, tenant, or data.
 
-Micrometer Observation quản lý ngữ cảnh hiện tại thông qua `Observation.Scope`. Khi scope đóng, observation trước đó được khôi phục. Với các `ThreadLocal` khác, cần dùng `try/finally` hoặc cơ chế context propagation có scope để khôi phục trạng thái trước đó và dọn giá trị không còn hợp lệ. Trong tác vụ bất đồng bộ, phải truyền ngữ cảnh sang thread đích một cách có chủ đích rồi đóng scope ở thread đó.
+Micrometer Observation manages the current context via `Observation.Scope`. When a scope closes, the previous observation is restored. For other `ThreadLocal`s, use `try/finally` or a scoped context propagation mechanism to restore prior state and clear values that are no longer valid. In asynchronous tasks, context must be propagated intentionally to the target thread and the scope closed on that thread.
 
-Trong module `OBSERVABILITY_INSTRUMENTATION_MICROMETER`, quản lý context đúng giúp trace không bị nối nhầm giữa các request, log không mang sai correlation ID và tag quan sát không rò rỉ dữ liệu giữa các tenant. Quy tắc cốt lõi là mỗi lần gắn context vào thread phải có một điểm hoàn trả trạng thái tương ứng.
+In the `OBSERVABILITY_INSTRUMENTATION_MICROMETER` module, proper context management prevents traces from being linked across unrelated requests, prevents logs from carrying wrong correlation IDs, and prevents observation tags from leaking data across tenants. The core rule is that every time context is attached to a thread, there must be a corresponding point that returns state to normal.
 
-## 1. Vì sao thread tái sử dụng dễ gây rò rỉ context?
+## 1. Why Does Thread Reuse Easily Cause Context Leaks?
 
-Servlet container, web server và thread pool thường dùng một số lượng thread hữu hạn. Sau khi xử lý xong một request, thread không bị hủy; nó quay lại pool để xử lý request tiếp theo.
+Servlet containers, web servers, and thread pools usually use a finite number of threads. After finishing a request, a thread is not destroyed; it returns to the pool to handle the next request.
 
-Nếu code đặt dữ liệu vào `ThreadLocal` nhưng không xóa hoặc khôi phục trong mọi nhánh thực thi, giá trị có thể còn lại trên thread:
+If code puts data into a `ThreadLocal` without clearing or restoring it on every execution path, the value can remain on the thread:
 
 ```java
 private static final ThreadLocal<String> TENANT = new ThreadLocal<>();
@@ -18,25 +18,25 @@ private static final ThreadLocal<String> TENANT = new ThreadLocal<>();
 void handleRequest(String tenantId) {
     TENANT.set(tenantId);
     processRequest();
-    // Nếu processRequest ném exception, dòng dọn dữ liệu có thể không chạy.
+    // If processRequest throws an exception, the cleanup line may never run.
     TENANT.remove();
 }
 ```
 
-Ở ví dụ này, `remove()` chỉ chạy khi `processRequest()` hoàn tất bình thường. Nếu exception thoát ra, thread có thể giữ `tenantId` cũ. Một request sau được chạy trên cùng thread và đọc nhầm tenant.
+In this example, `remove()` runs only when `processRequest()` completes normally. If an exception escapes, the thread can retain the old `tenantId`. A subsequent request running on the same thread then reads the wrong tenant.
 
-Ngay cả khi đặt `remove()` trong `finally`, việc xóa vô điều kiện vẫn có thể phá ngữ cảnh lồng nhau. Nếu một hàm con tạm thời thay tenant context trong khi hàm cha vẫn cần giá trị cũ, khi hàm con kết thúc phải khôi phục giá trị của hàm cha thay vì xóa toàn bộ.
+Even when placing `remove()` in `finally`, unconditional removal can still break nested context. If a nested helper temporarily changes the tenant context while the outer caller still needs the old value, when the helper finishes it must restore the caller's value rather than clearing everything.
 
-## 2. Phân biệt khôi phục và xóa
+## 2. Distinguishing Restore and Clear
 
-Hai thao tác này có mục tiêu khác nhau:
+These two operations have different goals:
 
-| Thao tác | Khi nào dùng | Kết quả |
+| Operation | When to use | Result |
 | --- | --- | --- |
-| Khôi phục (restore) | Có thể đã tồn tại context trước khi vào scope hiện tại | Trả thread về đúng giá trị trước đó |
-| Xóa (clear/remove) | Không có context trước đó hoặc giá trị hiện tại không còn hợp lệ | Loại bỏ giá trị để thread không mang sang tác vụ tiếp theo |
+| Restore | A context may already exist before entering the current scope | Returns the thread to its exact previous value |
+| Clear/remove | No prior context existed or the current value is no longer valid | Removes the value so the thread does not carry it to the next task |
 
-Một helper an toàn thường lưu giá trị trước đó, gắn giá trị mới, rồi khôi phục trong `finally`:
+A safe helper typically saves the previous value, sets the new value, and restores in `finally`:
 
 ```java
 private static final ThreadLocal<String> TENANT = new ThreadLocal<>();
@@ -56,13 +56,13 @@ void withTenant(String tenantId, Runnable work) {
 }
 ```
 
-Nếu trước đó thread chưa có tenant, helper xóa giá trị sau khi chạy. Nếu đang ở trong một tenant scope khác, helper khôi phục tenant trước đó. Cách này hỗ trợ scope lồng nhau và vẫn dọn dữ liệu khi code ném exception.
+If the thread had no tenant before, the helper removes the value after running. If it was already inside another tenant scope, the helper restores the previous tenant. This supports nested scopes and still cleans up when code throws an exception.
 
-Không nên chỉ gọi `ThreadLocal.set(null)` như một cách dọn dữ liệu. `remove()` xóa entry của thread-local khỏi map nội bộ của thread; `set(null)` vẫn có thể giữ một entry với giá trị null và làm code đọc khó phân biệt giữa chưa thiết lập và đã thiết lập null.
+Do not simply call `ThreadLocal.set(null)` as a way to clean up. `remove()` deletes the thread-local entry from the thread's internal map; `set(null)` can still leave an entry with a null value and make code harder to distinguish between unset and explicitly set to null.
 
-## 3. Observation.Scope tự khôi phục observation trước đó
+## 3. Observation.Scope Automatically Restores the Previous Observation
 
-Micrometer cung cấp `Observation.Scope` để đặt một observation làm current trong một vùng thực thi. Khi đóng scope, observation hiện tại trước đó được khôi phục. Đây là cơ chế quan trọng khi các observation lồng nhau.
+Micrometer provides `Observation.Scope` to set an observation as current within an execution block. When the scope closes, the previous current observation is restored. This mechanism is essential when observations are nested.
 
 ```java
 Observation parent = Observation.start("orders.process", observationRegistry);
@@ -79,7 +79,7 @@ try (Observation.Scope parentScope = parent.openScope()) {
         child.stop();
     }
 
-    // Sau khi childScope đóng, parent observation được khôi phục thành current.
+    // After childScope closes, the parent observation is restored as current.
     saveOrder();
 } catch (RuntimeException ex) {
     parent.error(ex);
@@ -89,17 +89,17 @@ try (Observation.Scope parentScope = parent.openScope()) {
 }
 ```
 
-Khi `childScope.close()` chạy, Micrometer trả current observation về `parent`. Khi `parentScope.close()` chạy, current observation trước khi vào parent scope được khôi phục. Vì vậy, code bên trong không cần tự lưu và gán lại observation ThreadLocal.
+When `childScope.close()` runs, Micrometer returns the current observation to `parent`. When `parentScope.close()` runs, the current observation from before entering the parent scope is restored. Thus, inner code does not need to manually save and reassign the observation ThreadLocal.
 
-`Scope.close()` không dừng observation. `child.stop()` và `parent.stop()` vẫn cần được gọi đúng một lần. Mẫu trên đóng scope trước khi stop, đồng thời báo exception cho observation tương ứng.
+`Scope.close()` does not stop the observation. `child.stop()` and `parent.stop()` still must be called exactly once. The pattern above closes the scope before stopping, while reporting exceptions to the corresponding observation.
 
-Trong code thông thường, `Observation.observe(...)` tự quản lý start, scope, error và stop. Chỉ dùng lifecycle thủ công khi cần điều khiển rõ mốc bắt đầu/kết thúc hoặc lồng nhiều scope.
+In normal code, `Observation.observe(...)` manages start, scope, error, and stop automatically. Use the manual lifecycle only when explicit control over start/end points or multiple nested scopes is needed.
 
-## 4. Luôn đóng scope bằng try-with-resources
+## 4. Always Close Scopes with try-with-resources
 
-Không giữ scope mở bằng cách gọi `openScope()` rồi hy vọng một dòng `close()` cuối hàm sẽ được chạy. Exception, return sớm hoặc cancellation có thể bỏ qua dòng dọn context.
+Do not leave a scope open by calling `openScope()` and hoping a `close()` line at the end of the method will run. Exceptions, early returns, or cancellation can skip the context cleanup line.
 
-Mẫu nên dùng:
+Recommended pattern:
 
 ```java
 observation.start();
@@ -115,22 +115,22 @@ try {
 }
 ```
 
-Try-with-resources đảm bảo `close()` được gọi khi block kết thúc bình thường, return hoặc ném exception. Scope được đóng trước khi `catch` và `finally` bên ngoài chạy. Nhờ đó, context của observation cha được khôi phục trước khi xử lý lỗi hoặc dừng observation con.
+Try-with-resources ensures `close()` is invoked on normal completion, returns, or thrown exceptions. The scope closes before the outer `catch` and `finally` blocks run. As a result, the parent observation's context is restored before handling errors or stopping the child observation.
 
-Nếu một method chỉ cần thực hiện công việc đồng bộ trong observation, cách ngắn hơn là:
+If a method simply performs synchronous work inside an observation, a shorter form is:
 
 ```java
 Observation.createNotStarted("orders.process", observationRegistry)
         .observe(() -> performWork());
 ```
 
-Không mở scope thủ công bên ngoài rồi lại dùng `observe()` cho cùng observation; hãy chọn một cách quản lý lifecycle để tránh đóng hoặc dừng hai lần.
+Do not open a scope manually outside and also call `observe()` on the same observation; choose one lifecycle management style to avoid closing or stopping twice.
 
-## 5. Khôi phục ThreadLocal tùy biến trong filter hoặc interceptor
+## 5. Restoring Custom ThreadLocals in a Filter or Interceptor
 
-Một số ứng dụng có context riêng như tenant, locale hoặc correlation ID. Nếu cần giữ các giá trị này bằng `ThreadLocal`, hãy đóng gói việc gắn và khôi phục vào một helper hoặc scope có thể tự đóng.
+Some applications have custom context such as tenant, locale, or correlation ID. If you must keep these values in a `ThreadLocal`, encapsulate setting and restoring in a helper or an auto-closeable scope.
 
-Ví dụ với servlet filter:
+Example with a servlet filter:
 
 ```java
 public final class TenantContextFilter extends OncePerRequestFilter {
@@ -161,20 +161,20 @@ public final class TenantContextFilter extends OncePerRequestFilter {
 }
 ```
 
-`TenantContext` ở đây là holder dùng `ThreadLocal`. Filter lưu trạng thái trước đó và khôi phục trong `finally`, do đó xử lý được exception và scope lồng nhau. Nếu filter là điểm ngoài cùng của request và hợp đồng đảm bảo không có context cha, có thể chỉ cần `clear()` trong `finally`; cách lưu/khôi phục tổng quát an toàn hơn khi filter có thể được gọi lồng trong một execution context khác.
+`TenantContext` here is a holder backed by `ThreadLocal`. The filter saves the previous state and restores it in `finally`, thereby handling exceptions and nested scopes. If the filter is the outermost boundary of a request and the contract guarantees no parent context exists, calling `clear()` in `finally` may suffice; the general save/restore approach is safer when the filter can be invoked nested inside another execution context.
 
-Không lấy tenant từ một `ThreadLocal` cũ trước khi xác thực request. Context phải được tạo từ thông tin đã xác thực và chỉ tồn tại trong phạm vi xử lý tương ứng.
+Do not read a tenant from a stale `ThreadLocal` before authenticating the request. Context must be constructed from authenticated information and exist only for the corresponding processing scope.
 
-## 6. ThreadLocalAccessor khai báo cách đọc, gắn và reset context
+## 6. ThreadLocalAccessor Declares How to Read, Set, and Reset Context
 
-Thư viện Micrometer Context Propagation cung cấp `ThreadLocalAccessor` để mô tả một ThreadLocal có thể được chụp và truyền qua ranh giới thực thi. Accessor cần cung cấp:
+The Micrometer Context Propagation library provides `ThreadLocalAccessor` to describe a ThreadLocal that can be captured and propagated across execution boundaries. An accessor must provide:
 
-- Một key duy nhất để nhận diện loại context.
-- `getValue()` để đọc giá trị hiện tại trên thread.
-- `setValue(value)` để gắn giá trị đã chụp vào thread đích.
-- `setValue()` không tham số để reset/remove giá trị khi snapshot không có giá trị tương ứng.
+- A unique key to identify the context type.
+- `getValue()` to read the current value on the thread.
+- `setValue(value)` to apply the captured value on the target thread.
+- No-arg `setValue()` to reset/remove the value when the snapshot has no corresponding value.
 
-Ví dụ đăng ký accessor cho correlation ID:
+Example registering an accessor for correlation ID:
 
 ```groovy
 dependencies {
@@ -182,7 +182,7 @@ dependencies {
 }
 ```
 
-Với Spring Boot, để BOM quản lý phiên bản tương thích. Nếu đã có dependency này qua starter khác, không cần khai báo lặp lại.
+With Spring Boot, let the BOM manage compatible versions. If this dependency is already brought in by another starter, there is no need to declare it again.
 
 ```java
 import io.micrometer.context.ContextRegistry;
@@ -233,13 +233,13 @@ public final class CorrelationContext {
 }
 ```
 
-Đăng ký accessor một lần khi khởi tạo ứng dụng, không đăng ký lại mỗi request. Key phải duy nhất trong `ContextRegistry`; nếu nhiều thư viện cùng đăng ký key trùng, việc truyền context có thể ghi đè sai accessor.
+Register the accessor once during application initialization, not on every request. Keys must be unique within `ContextRegistry`; if multiple libraries register the same key, context propagation can overwrite the wrong accessor.
 
-Accessor chỉ khai báo cách truyền một giá trị. Nó không tự động truyền ThreadLocal qua mọi executor. Cần dùng `ContextSnapshot` hoặc integration tương ứng để capture ở thread nguồn, set trên thread đích và reset khi scope đóng.
+An accessor only declares how to transfer a value. It does not automatically propagate the ThreadLocal across every executor. You need `ContextSnapshot` or a matching integration to capture on the source thread, set on the target thread, and reset when the scope closes.
 
-## 7. Dùng ContextSnapshot để truyền rồi khôi phục context
+## 7. Using ContextSnapshot to Propagate and Then Restore Context
 
-`ContextSnapshot` chụp các giá trị từ những accessor đã đăng ký, sau đó có thể áp dụng chúng tạm thời trên thread khác. Khi đóng scope của snapshot, giá trị trước đó trên thread đích được khôi phục.
+`ContextSnapshot` captures values from registered accessors and can temporarily apply them on another thread. When the snapshot's scope closes, the previous values on the target thread are restored.
 
 ```java
 import io.micrometer.context.ContextRegistry;
@@ -251,26 +251,26 @@ ContextSnapshotFactory snapshotFactory = ContextSnapshotFactory.builder()
         .clearMissing(true)
         .build();
 
-// Đang ở thread nhận request; các accessor đã có giá trị hiện tại.
+// On the request-receiving thread; accessors already hold current values.
 ContextSnapshot snapshot = snapshotFactory.captureAll();
 
 executor.execute(() -> {
     try (ContextSnapshot.Scope scope = snapshot.setThreadLocals()) {
         processAsyncWork();
     }
-    // Khi scope đóng, ThreadLocal trên worker trở lại trạng thái trước đó.
+    // When the scope closes, ThreadLocals on the worker return to their previous state.
 });
 ```
 
-`captureAll()` chỉ chụp những context được đăng ký thông qua accessor. Nó không tự động sao chép mọi ThreadLocal tùy ý trong JVM. `clearMissing(true)` yêu cầu snapshot scope reset các accessor không có giá trị trong snapshot, tránh để giá trị cũ của worker tồn tại trong thời gian thực thi tác vụ mới.
+`captureAll()` captures only contexts registered via accessors. It does not automatically copy arbitrary ThreadLocals in the JVM. `clearMissing(true)` instructs the snapshot scope to reset accessors absent from the snapshot, preventing stale worker values from persisting during execution of the new task.
 
-Khi `snapshot.setThreadLocals()` được gọi, Micrometer lưu trạng thái hiện tại của thread đích, áp dụng các giá trị trong snapshot và trả về một scope. Đóng scope khôi phục trạng thái đã lưu. Vì vậy, nếu worker vốn có context của một tác vụ lồng nhau, nó được phục hồi thay vì bị xóa vô điều kiện.
+When `snapshot.setThreadLocals()` is called, Micrometer saves the target thread's current state, applies the snapshot's values, and returns a scope. Closing the scope restores the saved state. Thus, if the worker happened to hold context from an outer nested task, it is restored instead of being unconditionally wiped.
 
-Không capture snapshot ở thread worker sau khi đã bắt đầu task; lúc đó có thể chụp nhầm context của worker. Hãy capture tại thread nguồn trước khi submit task và truyền snapshot bất biến vào task.
+Do not capture a snapshot on the worker thread after the task has started; doing so risks capturing stale worker context. Capture on the source thread before submitting the task and pass the immutable snapshot into the task.
 
-## 8. Dùng ContextPropagatingTaskDecorator với Spring executor
+## 8. Using ContextPropagatingTaskDecorator with Spring Executors
 
-Spring Framework cung cấp `ContextPropagatingTaskDecorator` để tích hợp context propagation cho task được thực thi bởi một executor. Khi dùng `ThreadPoolTaskExecutor`, gắn decorator vào executor cụ thể:
+Spring Framework provides `ContextPropagatingTaskDecorator` to integrate context propagation for tasks executed by an executor. When using `ThreadPoolTaskExecutor`, attach the decorator to the specific executor:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -300,15 +300,15 @@ public class AsyncExecutorConfiguration {
 }
 ```
 
-Decorator chụp context khi task được bọc và khôi phục context trong lúc task chạy. Khi task kết thúc, scope được đóng để dọn hoặc khôi phục ThreadLocal trên worker. Việc truyền context chỉ áp dụng cho executor được gắn decorator; một executor tự tạo khác không tự động nhận cấu hình này.
+The decorator captures context when the task is wrapped and restores context while the task runs. When the task finishes, the scope closes to clear or restore ThreadLocals on the worker. Context propagation applies only to executors configured with the decorator; another manually created executor does not automatically inherit this setting.
 
-Context Propagation chỉ truyền những giá trị có accessor được đăng ký. Với Observation/Tracing, hãy dùng phiên bản Spring Boot và Micrometer tương thích để các accessor tương ứng được cấu hình. Với ThreadLocal tùy biến, đăng ký `ThreadLocalAccessor` như phần trước.
+Context Propagation transfers only values with registered accessors. For Observation/Tracing, use compatible Spring Boot and Micrometer versions so the corresponding accessors are configured. For custom ThreadLocals, register a `ThreadLocalAccessor` as shown earlier.
 
-## 9. Reactor Context khác ThreadLocal
+## 9. Reactor Context Differs from ThreadLocal
 
-Reactor dùng `Context` gắn với subscription để truyền dữ liệu qua các operator. Dữ liệu này không phụ thuộc một thread cố định, vì pipeline có thể chạy trên nhiều scheduler. Vì vậy, không nên giả định một `ThreadLocal` được set ở đầu pipeline sẽ luôn tồn tại ở mọi operator.
+Reactor uses a subscription-bound `Context` to pass data through operators. This data does not depend on a fixed thread because a pipeline can execute across multiple schedulers. Therefore, never assume a `ThreadLocal` set at the beginning of a pipeline will remain present in every operator.
 
-Với Spring Boot hỗ trợ Reactor context propagation, có thể bật chế độ tự động:
+With Spring Boot supporting Reactor context propagation, you can enable automatic mode:
 
 ```yaml
 spring:
@@ -316,44 +316,44 @@ spring:
     context-propagation: auto
 ```
 
-Chế độ này kết nối Reactor Context với các accessor ThreadLocal trong những đoạn thực thi phù hợp. Khi dùng `contextWrite`, hãy ghi dữ liệu vào Reactor Context; khi cần truy cập ThreadLocal trong callback, cơ chế propagation sẽ khôi phục giá trị trong phạm vi callback và dọn khi rời phạm vi đó.
+This mode bridges Reactor Context with ThreadLocal accessors during appropriate execution segments. When using `contextWrite`, write data into Reactor Context; when ThreadLocal access is needed in a callback, the propagation mechanism restores the value for the callback's duration and clears it upon exit.
 
-Với Reactor thuần, Context Propagation cung cấp integration qua `Hooks.enableAutomaticContextPropagation()` trên các phiên bản hỗ trợ. Cần bật hook một lần khi khởi tạo ứng dụng và hiểu rõ chi phí của việc khôi phục ThreadLocal ở mỗi operator. Không trộn lẫn việc tự set ThreadLocal thủ công với automatic propagation nếu không có quy tắc sở hữu rõ ràng.
+In standalone Reactor, Context Propagation provides integration via `Hooks.enableAutomaticContextPropagation()` on supported versions. Enable the hook once at application startup and understand the overhead of restoring ThreadLocals at each operator. Do not mix manual ThreadLocal setting with automatic propagation without clear ownership rules.
 
-## 10. Tại sao cần clearMissing khi chuyển snapshot?
+## 10. Why clearMissing Is Needed When Switching Snapshots
 
-Giả sử worker thread xử lý request A và có `tenant=A`. Sau khi task A kết thúc, một task B được submit nhưng snapshot của B không chứa tenant. Nếu cơ chế propagation chỉ ghi các giá trị có trong snapshot mà không reset giá trị vắng mặt, worker có thể vẫn giữ `tenant=A` trong lúc chạy B.
+Suppose a worker thread processed request A and held `tenant=A`. After task A ends, task B is submitted, but B's snapshot contains no tenant. If propagation only writes values present in the snapshot without resetting absent values, the worker could retain `tenant=A` while running B.
 
-Với `clearMissing(true)`, accessor không có giá trị trong snapshot được reset khi snapshot được áp dụng. Khi scope đóng, giá trị cũ trước khi áp dụng snapshot được khôi phục. Trên worker thread trống context, giá trị cũ thường là không có; do đó sau task, worker trở lại trạng thái sạch.
+With `clearMissing(true)`, accessors without values in the snapshot are reset when the snapshot is applied. When the scope closes, the previous value from before applying the snapshot is restored. On a worker thread with empty baseline context, the prior value is typically absent; therefore, after the task, the worker returns to a clean state.
 
-| Trạng thái worker trước task | Snapshot task mới | Khi task chạy | Khi scope đóng |
+| Worker state before task | New task snapshot | While task runs | When scope closes |
 | --- | --- | --- | --- |
-| `tenant=A` | `tenant=B` | `tenant=B` | Khôi phục `tenant=A` |
-| `tenant=A` | Không có tenant, `clearMissing=true` | Tenant được reset/không có | Khôi phục trạng thái trước scope (`tenant=A`) |
-| Không có tenant | `tenant=B` | `tenant=B` | Xóa tenant khỏi worker |
-| Không có tenant | Không có tenant | Không có tenant | Vẫn không có tenant |
+| `tenant=A` | `tenant=B` | `tenant=B` | Restores `tenant=A` |
+| `tenant=A` | No tenant, `clearMissing=true` | Tenant is reset/absent | Restores pre-scope state (`tenant=A`) |
+| No tenant | `tenant=B` | `tenant=B` | Clears tenant from worker |
+| No tenant | No tenant | No tenant | Still no tenant |
 
-Trong thread pool, điều quan trọng là task mới không nhìn thấy context cũ của worker. `clearMissing` bảo đảm điều đó trong phạm vi snapshot scope. Tuy nhiên, scope vẫn khôi phục trạng thái nền trước khi áp dụng snapshot. Nếu worker đã bị để lại `tenant=A` do task trước cleanup sai, khi scope của task B đóng, giá trị A sẽ được khôi phục như bảng trên. Vì vậy, `clearMissing` là lớp bảo vệ khi áp dụng snapshot; nó không thay thế việc sửa task trước để task đó luôn đóng scope và dọn context đúng cách. Không để code ngoài các scope được quản lý đọc ThreadLocal nền bị rò rỉ.
+In a thread pool, it is vital that a new task never sees stale worker context. `clearMissing` guarantees this within the snapshot scope. However, the scope still restores the baseline state from before the snapshot was applied. If the worker was left with `tenant=A` because a previous task cleaned up improperly, when task B's scope closes, value A gets restored as shown in the table above. Therefore, `clearMissing` is a protective layer while applying a snapshot; it does not replace fixing the earlier task so that it always closes its scope and cleans up context properly. Never let code outside managed scopes read leaked baseline ThreadLocals.
 
-## 11. Tránh context rò rỉ khi xử lý exception và cancellation
+## 11. Preventing Context Leaks During Exceptions and Cancellation
 
-Mọi đường thoát khỏi scope phải thực hiện cleanup:
+Every exit path from a scope must run cleanup:
 
-- Kết thúc bình thường.
-- Ném checked hoặc unchecked exception.
-- Return sớm.
-- Task bị hủy hoặc ngắt nếu code có thể phản ứng với interruption.
-- Callback async kết thúc exceptional.
+- Normal completion.
+- Throwing checked or unchecked exceptions.
+- Early return.
+- Task cancellation or interruption if code reacts to interruption.
+- Async callback completing exceptionally.
 
-Với `Observation`, dùng `observe()` hoặc try-with-resources cho scope và `finally` cho `stop()`. Với ThreadLocal tùy biến, lưu trạng thái cũ và khôi phục trong `finally`. Với `ContextSnapshot`, đặt `setThreadLocals()` trong try-with-resources.
+For `Observation`, use `observe()` or try-with-resources for scopes and `finally` for `stop()`. For custom ThreadLocals, save the old state and restore it in `finally`. For `ContextSnapshot`, place `setThreadLocals()` inside try-with-resources.
 
-Không dựa vào `ThreadPoolExecutor.afterExecute()` để xóa mọi ThreadLocal toàn cục. Executor có thể được chia sẻ bởi nhiều thư viện; xóa indiscriminately có thể phá context mà một tầng khác vẫn đang sử dụng. Hãy để từng accessor/scope chịu trách nhiệm cho giá trị mà nó sở hữu.
+Do not rely on `ThreadPoolExecutor.afterExecute()` to wipe all ThreadLocals globally. An executor may be shared by multiple libraries; wiping indiscriminately can break context that another layer is still using. Let each accessor/scope remain responsible for the values it owns.
 
-Nếu task bị hủy trước khi bắt đầu, wrapper cần bảo đảm snapshot không bị áp dụng dở dang. Nếu task đã bắt đầu và bị interrupt, `finally` trong task vẫn phải đóng scope. Tránh bắt `Throwable` chỉ để nuốt lỗi; cleanup phải chạy nhưng exception/error vẫn cần được truyền theo hợp đồng của executor.
+If a task is cancelled before starting, the wrapper must ensure the snapshot is not left half-applied. If a task has started and is interrupted, `finally` inside the task must still close the scope. Avoid catching `Throwable` solely to swallow errors; cleanup must run, while exceptions/errors still propagate according to the executor's contract.
 
-## 12. Kiểm thử việc khôi phục và dọn context
+## 12. Testing Context Restoration and Cleanup
 
-Test cần chứng minh không chỉ giá trị trong task hiện tại mà cả trạng thái sau khi scope đóng. Ví dụ kiểm tra scope lồng nhau của ThreadLocal:
+Tests must prove not only the value inside the current task, but also the state after the scope closes. Example testing nested ThreadLocal scopes:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -378,9 +378,9 @@ class TenantContextTest {
 }
 ```
 
-Test trên chứng minh child scope khôi phục parent và test tự dọn trạng thái ban đầu để không ảnh hưởng test khác.
+The test proves the child scope restores the parent and cleans up its initial state so it does not affect other tests.
 
-Kiểm thử Observation scope lồng nhau:
+Testing nested Observation scopes:
 
 ```java
 @Test
@@ -407,50 +407,50 @@ void closingChildScopeRestoresParentObservation() {
 }
 ```
 
-Kiểm thử propagation với executor nên dùng một thread pool có một worker để dễ tái sử dụng cùng thread:
+Testing propagation with an executor should use a single-worker thread pool so the same thread is easily reused:
 
-1. Submit task A với `tenant=A`; xác nhận task thấy A.
-2. Hoàn tất task A và đóng snapshot scope.
-3. Submit task B không có tenant; xác nhận task B không thấy A.
-4. Submit task C với `tenant=C`; xác nhận task thấy C.
-5. Sau mỗi task, kiểm tra worker đã trở về context trước đó.
+1. Submit task A with `tenant=A`; assert the task sees A.
+2. Complete task A and close the snapshot scope.
+3. Submit task B without a tenant; assert task B does not see A.
+4. Submit task C with `tenant=C`; assert the task sees C.
+5. After each task, verify the worker has returned to its previous context.
 
-Để test không phụ thuộc lịch chạy ngẫu nhiên, dùng executor một thread, `Future.get()` để đợi từng task và accessor có thể quan sát giá trị. Bổ sung trường hợp task ném exception để xác nhận cleanup vẫn xảy ra.
+To keep tests independent of random scheduling, use a single-thread executor, `Future.get()` to wait for each task, and an accessor capable of observing the value. Add a case where a task throws an exception to verify cleanup still runs.
 
-## 13. Các lỗi thường gặp
+## 13. Common Pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Gọi `ThreadLocal.set()` mà không có `finally` | Request sau có thể đọc giá trị cũ | Khôi phục hoặc remove trong `finally` |
-| Luôn `remove()` khi scope lồng nhau | Làm mất context của caller | Lưu và khôi phục giá trị trước đó |
-| Dùng `set(null)` để cleanup | Entry ThreadLocal vẫn có thể tồn tại và khó phân biệt trạng thái | Dùng `remove()` khi không có giá trị trước đó |
-| Quên đóng `Observation.Scope` | Current observation/trace context có thể rò sang code tiếp theo | Dùng try-with-resources |
-| Nghĩ `Scope.close()` dừng observation | Timer/span không được hoàn tất | Gọi `stop()` riêng hoặc dùng `observe()` |
-| Chỉ truyền context sang worker mà không reset missing keys | Worker có thể nhìn thấy giá trị cũ của task trước | Dùng accessor reset và `clearMissing(true)` |
-| Capture snapshot trên worker thay vì thread nguồn | Có thể chụp context của task trước | Capture trước khi submit task |
-| Tưởng mọi ThreadLocal đều được tự động truyền | Context tùy biến bị mất hoặc không được dọn | Đăng ký `ThreadLocalAccessor` và dùng propagation integration |
-| Chỉ gắn decorator cho một executor nhưng submit vào executor khác | Context không được truyền | Cấu hình decorator trên đúng executor thực thi task |
-| Dùng ThreadLocal trực tiếp trong Reactor pipeline | Context mất khi đổi scheduler hoặc operator | Dùng Reactor Context và context propagation |
-| Cleanup toàn bộ ThreadLocal trong `afterExecute` | Có thể phá context của thư viện khác | Mỗi scope/accessor chỉ dọn context mà nó sở hữu |
+| Calling `ThreadLocal.set()` without `finally` | Next request may read stale values | Restore or remove in `finally` |
+| Always calling `remove()` in nested scopes | Loses the caller's context | Save and restore the previous value |
+| Using `set(null)` for cleanup | ThreadLocal entry may remain and obscure state | Use `remove()` when no prior value existed |
+| Forgetting to close `Observation.Scope` | Current observation/trace context leaks to subsequent code | Use try-with-resources |
+| Thinking `Scope.close()` stops the observation | Timer/span is never completed | Call `stop()` separately or use `observe()` |
+| Propagating context to worker without resetting missing keys | Worker may see the previous task's stale value | Use accessor reset and `clearMissing(true)` |
+| Capturing snapshot on the worker instead of the source thread | May capture a previous task's context | Capture before submitting the task |
+| Assuming all ThreadLocals propagate automatically | Custom context gets lost or is never cleared | Register `ThreadLocalAccessor` and use propagation integration |
+| Attaching decorator to one executor while submitting to another | Context is not propagated | Configure the decorator on the actual executing executor |
+| Using ThreadLocal directly in a Reactor pipeline | Context disappears across scheduler or operator switches | Use Reactor Context and context propagation |
+| Wiping all ThreadLocals in `afterExecute` | Can break other libraries' context | Each scope/accessor cleans up only the context it owns |
 
-## 14. Quy trình quản lý context an toàn
+## 14. Safe Context Management Workflow
 
-Khi thêm một loại context vào ứng dụng, hãy thực hiện theo trình tự:
+When adding a context type to an application, follow this sequence:
 
-1. Xác định context thuộc request, observation, trace, tenant hay tác vụ async.
-2. Ưu tiên dùng `Observation.Scope`, Reactor Context hoặc abstraction context có sẵn thay vì tạo ThreadLocal mới.
-3. Nếu cần ThreadLocal tùy biến, định nghĩa accessor có key duy nhất và phương thức reset rõ ràng.
-4. Khi vào scope, lưu trạng thái trước đó; khi ra scope, khôi phục trạng thái đó hoặc remove nếu trước đó không có.
-5. Dùng try-with-resources cho `Observation.Scope` và `ContextSnapshot.Scope`.
-6. Khi submit task, capture snapshot ở thread nguồn và áp dụng trên thread đích.
-7. Bật clear missing values để task không nhận context cũ của worker.
-8. Cấu hình context propagation cho executor và Reactor pipeline thực tế đang dùng.
-9. Kiểm thử nested scope, exception, cancellation và tái sử dụng thread.
-10. Xác nhận trace ID, tenant và correlation ID không xuất hiện ở request tiếp theo nếu request đó không mang các giá trị ấy.
+1. Identify whether the context belongs to a request, observation, trace, tenant, or async task.
+2. Prefer `Observation.Scope`, Reactor Context, or built-in context abstractions instead of creating a new ThreadLocal.
+3. If a custom ThreadLocal is required, define an accessor with a unique key and explicit reset method.
+4. On entering a scope, save the previous state; on exiting, restore that state or remove if none existed.
+5. Use try-with-resources for `Observation.Scope` and `ContextSnapshot.Scope`.
+6. When submitting tasks, capture snapshots on the source thread and apply them on the target thread.
+7. Enable clearing missing values so tasks do not receive stale worker context.
+8. Configure context propagation for the actual executors and Reactor pipelines in use.
+9. Test nested scopes, exceptions, cancellation, and thread reuse.
+10. Verify trace IDs, tenants, and correlation IDs do not appear on the next request if that request does not carry those values.
 
-Context an toàn cần cả hai bước: đưa đúng dữ liệu vào execution context và hoàn trả thread về trạng thái trước đó khi phạm vi kết thúc. `Observation.Scope` tự khôi phục observation cha; `ThreadLocalAccessor` cùng `ContextSnapshot` truyền và reset các giá trị tùy biến; `try/finally` bảo đảm cleanup khi có exception. Khi những quy tắc này được áp dụng nhất quán, thread pool có thể tái sử dụng mà không làm lẫn trace, tenant hoặc correlation data giữa các yêu cầu.
+Safe context management requires both steps: placing the right data into the execution context and returning the thread to its previous state when the scope ends. `Observation.Scope` automatically restores the parent observation; `ThreadLocalAccessor` with `ContextSnapshot` propagates and resets custom values; `try/finally` ensures cleanup when exceptions occur. When these rules are applied consistently, thread pools can be reused without mixing trace, tenant, or correlation data across requests.
 
-## Tài liệu tham khảo
+## References
 
 - [Micrometer Context Propagation](https://docs.micrometer.io/context-propagation/reference/)
 - [Micrometer Context Propagation: Usage](https://docs.micrometer.io/context-propagation/reference/usage.html)

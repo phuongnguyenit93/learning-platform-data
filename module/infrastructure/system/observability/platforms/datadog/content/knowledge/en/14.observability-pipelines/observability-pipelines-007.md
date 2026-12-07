@@ -1,524 +1,524 @@
-# Buffer bộ nhớ, buffer đĩa và áp lực ngược
+# Memory Buffers, Disk Buffers, and Backpressure
 
-Trong Observability Pipelines, log có thể đến nhanh hơn tốc độ xử lý hoặc tốc độ gửi tới destination. Khi đó, dữ liệu cần chờ ở một vùng đệm gọi là **buffer**. Nếu phần chờ không còn chỗ và hệ thống hạn chế nhận thêm từ phía trước, hiện tượng đó là **áp lực ngược**, thường gọi là backpressure.
+In Observability Pipelines, logs can arrive faster than they can be processed or delivered to a destination. When that happens, data must wait in a staging area called a **buffer**. If the waiting area runs out of space and the system restricts accepting more from upstream, that phenomenon is **backpressure**.
 
-Bài này giúp bạn chọn giữa buffer bộ nhớ và buffer đĩa, tính khoảng thời gian dự phòng, hiểu hành vi khi buffer đầy và kiểm chứng luồng phục hồi. Tình huống xuyên suốt là một Worker nhận log ứng dụng rồi gửi tới một destination có lúc chậm hoặc gián đoạn.
+This lesson helps you choose between memory and disk buffers, calculate buffer runway, understand behavior when full, and verify recovery flows. The running scenario is a Worker receiving application logs and sending them to a destination that is occasionally slow or interrupted.
 
-Các dung lượng, tốc độ và ngưỡng trong bài là số minh họa. Chúng không phải cấu hình mặc định, dự báo hiệu năng hay lời hứa về thời gian chịu lỗi của Datadog.
+Capacities, rates, and thresholds in this lesson are illustrative numbers. They are not default configurations, performance forecasts, or guarantees of Datadog fault-tolerance durations.
 
-## 1. Theo dõi luồng dữ liệu khi đầu ra chậm lại
+## 1. Following data flow when output slows down
 
-Mô hình đơn giản:
+Simple model:
 
 ```mermaid
 flowchart LR
-    A["Nguồn phát sinh"] --> B["Source"]
+    A["Originating source"] --> B["Source"]
     B --> C["Processors"]
-    C --> D["Buffer destination"]
+    C --> D["Destination buffer"]
     D --> E["Destination"]
-    E --> F["Hệ thống đích"]
+    E --> F["Target system"]
 ```
 
-Khi đích hoạt động bình thường, các sự kiện đi qua luồng với thời gian chờ thấp. Khi đích gửi chậm hơn đầu vào, lượng tồn đọng tăng. Buffer hấp thụ chênh lệch này trong phạm vi dung lượng của nó.
+When the destination operates normally, events pass through the flow with low wait time. When the destination sends slower than ingress, backlog builds up. The buffer absorbs that difference within its capacity.
 
-Đối với Observability Pipelines, các thành phần có buffer nội bộ; buffer của destination là phần có thể cấu hình để hỗ trợ hấp thụ gián đoạn ở đầu ra. Backpressure có thể lan về source khi các vùng đệm không tiếp nhận thêm được. [Tài liệu Buffering and Backpressure](https://docs.datadoghq.com/observability_pipelines/scaling_and_performance/buffering_and_backpressure/)
+For Observability Pipelines, components have internal buffers; the destination buffer is the configurable part that helps absorb output disruptions. Backpressure can propagate back toward the source when buffers can no longer accept more data. [Buffering and Backpressure Documentation](https://docs.datadoghq.com/observability_pipelines/scaling_and_performance/buffering_and_backpressure/)
 
-Ba câu hỏi vận hành cần tách riêng:
+Three operational questions to separate:
 
-| Câu hỏi | Đại lượng cần xem |
+| Question | Quantity to inspect |
 |---|---|
-| Đang tồn bao nhiêu dữ liệu? | Bytes hoặc số event trong buffer |
-| Còn bao lâu trước khi đầy? | Dung lượng trống chia tốc độ tăng backlog |
-| Sau khi đích phục hồi, bao lâu mới bắt kịp? | Backlog chia năng lực xả dư so với đầu vào |
+| How much data is currently queued? | Bytes or event count in the buffer |
+| How long until it fills up? | Free capacity divided by backlog growth rate |
+| After the destination recovers, how long to catch up? | Backlog divided by net drain capacity over ingress |
 
-Một buffer lớn có thể kéo dài thời gian trước khi đầy nhưng không làm destination nhanh hơn.
+A larger buffer extends time before filling up, but does not make the destination faster.
 
-### Backlog khác mất dữ liệu
+### Backlog vs. data loss
 
-Khi log chưa xuất hiện ở đích, có thể nó đang chờ trong buffer. Khi một số log bị loại, buffer có thể không còn giữ chúng để gửi sau.
+When logs have not appeared at the destination yet, they may be waiting in a buffer. When some logs have been dropped, the buffer may no longer retain them for later delivery.
 
-Vì vậy, cần phân biệt:
+Therefore, distinguish between:
 
 ```text
-Đã phát sinh
-Đã vào source
-Đang chờ xử lý hoặc gửi
-Đã gửi tới destination
-Đã được đích tiếp nhận
-Đã bị loại hoặc không còn khả năng gửi lại
+Generated
+Entered source
+Waiting for processing or sending
+Sent to destination
+Accepted by destination
+Dropped or no longer retryable
 ```
 
-Chỉ nhìn một đồ thị Count ở đích không xác định được toàn bộ các trạng thái này.
+Looking at a single Count graph at the destination cannot distinguish all of these states.
 
-## 2. Hiểu buffer ở từng vị trí
+## 2. Understanding buffers at each stage
 
-Không phải mọi vùng đệm trong pipeline đều là cùng một cấu hình.
+Not every buffer in a pipeline is the same configuration.
 
-| Vị trí | Vai trò chính | Cách tiếp cận |
+| Location | Primary role | How to approach it |
 |---|---|---|
-| Source | Hấp thụ trao đổi dữ liệu ở đầu vào | Theo dõi mức sử dụng và hành vi của nguồn |
-| Processor | Hỗ trợ chuyển giao giữa các bước xử lý | Xem thứ tự, tải xử lý và điểm nghẽn |
-| Destination | Chờ trước khi gửi ra đích | Cấu hình loại, dung lượng và hành vi khi đầy |
-| Hệ thống gửi phía trước | Có thể giữ dữ liệu khi Worker chưa nhận | Kiểm tra riêng theo Agent, queue hoặc ứng dụng |
+| Source | Absorbs data exchange at ingress | Monitor usage and source behavior |
+| Processor | Supports handoff between processing steps | Inspect ordering, processing load, and bottlenecks |
+| Destination | Queues before outbound delivery | Configure type, capacity, and full-buffer behavior |
+| Upstream sender | May retain data when Worker is not accepting | Check separately per Agent, queue, or application |
 
-Không cộng dung lượng ở mọi nơi rồi mặc nhiên gọi đó là một kho chung có thể dùng linh hoạt. Một vùng trống ở Worker khác không tự nhận được backlog đã ghi trên ổ đĩa của Worker đang lỗi.
+Do not sum capacities across everywhere and assume it forms a single flexible pool. Free space on another Worker cannot automatically take over backlog written to the local disk of a failing Worker.
 
-Khi lập kế hoạch, xác định đơn vị chịu trách nhiệm:
-
-```text
-Pipeline nào?
-Worker nào?
-Destination component nào?
-Loại buffer nào?
-Dữ liệu vật lý nằm trên thiết bị hoặc volume nào?
-Nguồn gửi phía trước có giữ lại được dữ liệu không?
-```
-
-Nếu chỉ biết “pipeline có 100 GB buffer” nhưng không biết số Worker và nơi lưu, rất khó dự đoán hậu quả khi một replica bị thay thế.
-
-## 3. Buffer bộ nhớ phù hợp với mục tiêu nào?
-
-Buffer bộ nhớ giữ dữ liệu trong tài nguyên RAM của tiến trình. Điểm đánh đổi cơ bản là hiệu năng và độ bền qua vòng đời Worker: dữ liệu trong memory buffer không được giữ qua restart như một buffer lưu bền trên đĩa. [Tài liệu Buffering and Backpressure](https://docs.datadoghq.com/observability_pipelines/scaling_and_performance/buffering_and_backpressure/#choosing-buffer-types)
-
-Một quyết định dùng memory buffer có thể hợp lý khi:
-
-- Chủ yếu cần làm mượt biến động ngắn.
-- Luồng có thể chấp nhận mất phần đang chờ nếu Worker khởi động lại.
-- Có một nguồn lưu bền phía trước và đã kiểm chứng cách gửi lại.
-- Đội vận hành ưu tiên giới hạn độ trễ và tài nguyên theo một chính sách rõ.
-
-Đây là các tiêu chí thiết kế, không phải mặc định mọi nguồn đều có cơ chế replay.
-
-### Không cấp hết RAM cho buffer
-
-Giả sử container Worker có memory limit 4 GiB. Đặt riêng memory buffer là 4 GiB không có nghĩa tiến trình vừa đủ.
-
-Worker còn cần bộ nhớ cho:
+When planning, identify the accountable unit:
 
 ```text
-Cấu trúc event và metadata
-Processor và các trạng thái xử lý
-Batch đang được gửi
-Kết nối mạng
-Thư viện và tiến trình
-Các buffer hoặc destination khác
+Which pipeline?
+Which Worker?
+Which destination component?
+Which buffer type?
+Which physical device or volume holds the data?
+Can the upstream sender retain data?
 ```
 
-Ví dụ kế hoạch lab có thể dành 1 GiB cho một destination buffer rồi quan sát mức dùng thực tế. Con số 1 GiB chỉ là lựa chọn thử, không phải tỷ lệ khuyến nghị chung cho mọi Worker.
+If you only know "the pipeline has 100 GB of buffer" without knowing Worker count and storage placement, it is very hard to predict what happens when a replica is replaced.
 
-Giới hạn buffer không thay thế việc theo dõi RSS, memory limit, restart và OOM. Khi tiến trình bị dừng do thiếu RAM, bản thân cơ chế buffer chưa chắc là thành phần duy nhất tạo áp lực bộ nhớ.
+## 3. What goals fit a memory buffer?
 
-### Thêm destination có thể tăng nhu cầu tài nguyên
+A memory buffer keeps data in the process's RAM. The core trade-off is performance versus durability across the Worker lifecycle: data in a memory buffer is not preserved across restarts like a durable disk buffer. [Buffering and Backpressure Documentation](https://docs.datadoghq.com/observability_pipelines/scaling_and_performance/buffering_and_backpressure/#choosing-buffer-types)
 
-Một event được gửi tới nhiều đích có thể tạo nhiều phần dữ liệu đang chờ theo từng nhánh. Cần đánh giá bộ nhớ ở toàn Worker thay vì chỉ nhìn một buffer.
+Choosing a memory buffer can make sense when:
 
-Hướng dẫn scaling của Datadog lưu ý nhu cầu bộ nhớ có thể tăng theo số destination và hoạt động batching. [Tài liệu Best Practices for Scaling](https://docs.datadoghq.com/observability_pipelines/scaling_and_performance/best_practices_for_scaling_observability_pipelines/)
+- The main need is smoothing brief bursts.
+- The stream can tolerate losing queued items if the Worker restarts.
+- A durable upstream source exists and replay has been verified.
+- Operations prioritize bounded latency and resources under an explicit policy.
 
-## 4. Buffer đĩa tăng độ bền nhưng cần hạ tầng phù hợp
+These are design criteria; do not assume every source has replay capability by default.
 
-Disk buffer ghi dữ liệu vào trạng thái lưu trên đĩa, giúp giữ backlog qua những vòng đời Worker được hỗ trợ. Độ bền còn phụ thuộc volume và cách triển khai, không chỉ một lựa chọn trên giao diện.
+### Do not allocate all RAM to the buffer
 
-Destination như Datadog Logs có tùy chọn chọn Memory hoặc Disk, đặt kích thước và hành vi khi đầy. Giới hạn dung lượng có thể khác theo phiên bản Worker, nên kiểm tra tài liệu và phiên bản đang chạy trước khi cấu hình. [Tài liệu Datadog Logs Destination](https://docs.datadoghq.com/observability_pipelines/destinations/datadog_logs/#buffering)
+Suppose a Worker container has a 4 GiB memory limit. Setting the memory buffer alone to 4 GiB does not mean the process fits comfortably.
 
-Các câu hỏi cần trả lời:
+The Worker also needs memory for:
 
-| Khía cạnh | Cần xác nhận |
+```text
+Event structures and metadata
+Processors and processing state
+In-flight batches
+Network connections
+Libraries and runtime processes
+Other buffers or destinations
+```
+
+An illustrative lab plan might allocate 1 GiB to a destination buffer and observe actual usage. The 1 GiB figure is just a trial choice, not a universal recommended ratio for every Worker.
+
+Buffer limits do not replace monitoring RSS, memory limits, restarts, and OOMs. When a process is killed for running out of RAM, the buffer itself may not be the only component creating memory pressure.
+
+### Adding destinations can increase resource demand
+
+An event sent to multiple destinations can create multiple queued copies per branch. Evaluate memory across the whole Worker rather than looking at a single buffer.
+
+Datadog's scaling guide notes that memory demand can grow with destination count and batching activity. [Best Practices for Scaling Documentation](https://docs.datadoghq.com/observability_pipelines/scaling_and_performance/best_practices_for_scaling_observability_pipelines/)
+
+## 4. Disk buffers increase durability but require matching infrastructure
+
+A disk buffer writes data to on-disk storage, helping retain backlog across supported Worker lifecycles. Durability also depends on the volume and deployment method, not just a UI dropdown choice.
+
+Destinations such as Datadog Logs offer options to choose Memory or Disk, set size, and configure behavior when full. Capacity limits can vary by Worker version, so check documentation and the running version before configuring. [Datadog Logs Destination Documentation](https://docs.datadoghq.com/observability_pipelines/destinations/datadog_logs/#buffering)
+
+Questions to answer:
+
+| Aspect | What to verify |
 |---|---|
-| Vị trí | Dữ liệu buffer nằm ở thư mục hoặc volume nào? |
-| Dung lượng | Không gian trống thực tế có đủ cho cấu hình không? |
-| Hiệu năng | Ổ đĩa đáp ứng được ghi lúc lỗi và đọc lúc phục hồi không? |
-| Vòng đời | Restart, thay container hoặc thay node có giữ storage không? |
-| Quyền | Worker có thể đọc và ghi đường dẫn cần dùng không? |
-| Khôi phục | Worker mới có gắn lại đúng dữ liệu buffer cũ không? |
-| Dọn dẹp | Quy trình scale down hoặc xóa tài nguyên có xóa backlog không? |
+| Location | Which directory or volume holds the buffer data? |
+| Capacity | Is actual free space sufficient for the configured size? |
+| Performance | Can the disk sustain writes during outages and reads during recovery? |
+| Lifecycle | Do restarts, container replacements, or node changes preserve storage? |
+| Permissions | Can the Worker read and write the required path? |
+| Recovery | Does a new Worker reattach to the exact old buffer data? |
+| Cleanup | Do scale-down or resource deletion procedures wipe backlog? |
 
-Worker có data directory dùng cho trạng thái cục bộ, cấu hình bằng `DD_OP_DATA_DIR` theo hướng dẫn. Xác nhận mount và đường dẫn thực tế thay vì chỉ đặt tên một volume. [Tài liệu Advanced Worker Configurations](https://docs.datadoghq.com/observability_pipelines/configuration/install_the_worker/advanced_worker_configurations/#bootstrap-options)
+The Worker has a data directory for local state, configured via `DD_OP_DATA_DIR` per instructions. Verify actual mounts and paths rather than just naming a volume. [Advanced Worker Configurations Documentation](https://docs.datadoghq.com/observability_pipelines/configuration/install_the_worker/advanced_worker_configurations/#bootstrap-options)
 
-### Disk buffer không phải một archive
+### A disk buffer is not an archive
 
-Buffer phục vụ chuyển tiếp dữ liệu đang chờ. Archive phục vụ lưu và truy cập dữ liệu theo chính sách riêng.
+A buffer serves to forward queued data. An archive serves to store and access historical data under its own policy.
 
-Không nên:
+Do not:
 
-- Dùng thư mục buffer như một nơi lưu lịch sử để người dùng truy vấn.
-- Sao chép tùy ý các file buffer đang hoạt động rồi coi là một bản archive hợp lệ.
-- Xóa file buffer để lấy chỗ mà không đánh giá dữ liệu đang chờ.
-- Coi “đã ghi vào buffer” là “đã có ở destination”.
+- Use the buffer directory as historical storage for users to query.
+- Arbitrarily copy active buffer files and treat them as a valid archive.
+- Delete buffer files to free space without evaluating queued data.
+- Equate "written to buffer" with "present at destination".
 
-Nếu cần giữ dữ liệu lâu dài hoặc có khả năng phát lại độc lập, thiết kế nguồn lưu phù hợp riêng với mục tiêu đó.
+If long-term retention or independent replay is needed, design a dedicated storage source for that goal.
 
-### Độ bền có ranh giới
+### Durability has boundaries
 
-Disk buffer giảm rủi ro mất phần chờ khi tiến trình restart, nhưng không làm ổ đĩa miễn nhiễm với lỗi hoặc xóa nhầm.
+A disk buffer reduces the risk of losing queued items on process restart, but does not make the disk immune to failures or accidental deletion.
 
-Trong kế hoạch vận hành, phân biệt:
+In operational planning, distinguish:
 
 ```text
-Tiến trình restart, storage còn nguyên
-Container thay thế, volume được gắn lại
-Pod chuyển node, volume có thể gắn lại
-Node mất cùng ổ local
-Volume hoặc claim bị xóa
-Thiết bị hỏng
+Process restarts, storage intact
+Container replaced, volume reattached
+Pod moves nodes, volume can reattach
+Node lost along with local disk
+Volume or claim deleted
+Hardware device failed
 ```
 
-Không gọi mọi tình huống trên là “restart” rồi áp dụng một kết quả thử duy nhất cho tất cả.
+Do not lump all of these under "restart" and apply a single test result to all of them.
 
-## 5. Khi đầy: block hay drop newest?
+## 5. When full: block or drop newest?
 
-Hai chính sách giải quyết hai mục tiêu khác nhau:
+Two policies solve two different goals:
 
-| Chính sách | Khi buffer không nhận thêm được | Mục tiêu ưu tiên |
+| Policy | When buffer cannot accept more | Priority goal |
 |---|---|---|
-| Block | Hạn chế nhận thêm từ phía trước | Giữ phần chờ và truyền áp lực về upstream |
-| Drop newest | Loại event mới tới buffer đầy | Cho các phần phía trước tiếp tục hoạt động theo thiết kế |
+| Block | Restricts accepting more from upstream | Preserve queued items and propagate pressure upstream |
+| Drop newest | Drops new events arriving at a full buffer | Allow upstream components to keep operating as designed |
 
-Chọn hành vi khi đầy trong cấu hình destination. Drop newest là chấp nhận bỏ dữ liệu mới của nhánh đầy; nó không phải lấy mẫu đều của toàn bộ sự kiện. [Tài liệu Datadog Logs Destination](https://docs.datadoghq.com/observability_pipelines/destinations/datadog_logs/#buffering)
+Choose full-buffer behavior in the destination configuration. Drop newest accepts discarding new data on the full branch; it is not uniform sampling across all events. [Datadog Logs Destination Documentation](https://docs.datadoghq.com/observability_pipelines/destinations/datadog_logs/#buffering)
 
-### Ví dụ về ý nghĩa thời gian của drop newest
+### Example of the time-skew impact of drop newest
 
-Giả sử buffer đã chứa các sự kiện từ 10:00 đến 10:05. Destination ngừng nhận, buffer đầy tại 10:05.
+Suppose the buffer already holds events from 10:00 to 10:05. The destination stops accepting, and the buffer fills at 10:05.
 
-Nếu dùng drop newest, một phần sự kiện phát sinh sau 10:05 có thể bị loại trong khi dữ liệu cũ vẫn chờ gửi.
+With drop newest, part of the events generated after 10:05 may be dropped while older data remains waiting to be sent.
 
-Hệ quả điều tra:
+Investigative consequences:
 
-- Có thể còn nhiều log cũ của giai đoạn trước sự cố.
-- Có thể thiếu log mới đúng lúc sự cố tiếp tục.
-- Sau khi thông đường, destination có thể nhận lại dữ liệu cũ trước.
-- Số event đang tới đích không đồng nghĩa log vừa mới phát sinh.
+- You may retain plenty of older logs from before the incident.
+- You may miss new logs right as the incident continues.
+- Once the path clears, the destination may receive older data first.
+- Events arriving at the destination do not automatically mean newly generated logs.
 
-Không diễn giải tập còn lại như một mẫu ngẫu nhiên đầy đủ của cả thời kỳ.
+Do not interpret the remaining dataset as a complete random sample of the entire period.
 
-### Block không đồng nghĩa không thể mất log
+### Block does not mean logs cannot be lost
 
-Nếu Worker tạm ngừng nhận, upstream phải có hành vi rõ ràng:
+If the Worker temporarily stops accepting, upstream must have explicit behavior:
 
-- Có thể chờ bao lâu?
-- Có timeout không?
-- Có retry không?
-- Có buffer hoặc queue riêng không?
-- Khi queue upstream đầy thì sao?
-- Ứng dụng có bị chậm theo việc ghi log không?
+- How long can it wait?
+- Are there timeouts?
+- Are there retries?
+- Does it have its own buffer or queue?
+- What happens when the upstream queue fills?
+- Does the application slow down on log writes?
 
-Một nguồn UDP không có cùng khả năng chờ và xác nhận như nguồn có cơ chế nhận biết áp lực. Cần kiểm tra giao thức và connector thực tế trước khi đưa ra cam kết.
+A UDP source does not have the same ability to wait and acknowledge as a backpressure-aware source. Inspect the actual protocol and connector before making guarantees.
 
-Block bảo vệ một phần đường dữ liệu theo chính sách, nhưng toàn hệ thống vẫn có thể mất dữ liệu ở một điểm khác nếu không đủ dung lượng hoặc vượt thời gian chịu lỗi.
+Blocking protects part of the data path per policy, but the overall system can still lose data elsewhere if capacity is insufficient or outage duration exceeds tolerance.
 
-## 6. Áp lực ngược lan truyền như thế nào?
+## 6. How does backpressure propagate?
 
-Một chuỗi minh họa:
+An illustrative chain:
 
 ```text
-Destination gửi chậm
-    → destination buffer tăng
-    → phần phía trước không đẩy thêm được
-    → processor chờ
-    → source nhận chậm lại
-    → nguồn gửi phải chờ hoặc xử lý lỗi
+Destination sends slowly
+    → destination buffer grows
+    → upstream stages cannot push more
+    → processors wait
+    → source slows intake
+    → upstream senders must wait or handle errors
 ```
 
-Các dấu hiệu có thể xuất hiện theo thứ tự khác nhau vì batching, nguồn gửi và topology khác nhau. Điều quan trọng là lần theo chênh lệch giữa nơi nhận và nơi gửi.
+Symptoms can appear in different orders due to batching, sending sources, and topologies. What matters is tracing the gap between intake and egress.
 
-Không chỉ nhìn CPU:
+Do not inspect only CPU:
 
-| Dấu hiệu | Hướng nghi vấn |
+| Symptom | Suspected direction |
 |---|---|
-| Buffer tăng, CPU Worker thấp, destination báo lỗi | Đích hoặc đường mạng có thể là nút thắt |
-| Buffer tăng, CPU cao kéo dài | Cần xem năng lực xử lý và processor |
-| Buffer đĩa tăng, I/O latency tăng | Cần xem storage hoặc tải đọc/ghi |
-| Source chậm, upstream queue tăng | Áp lực đã tới phía trước |
-| Buffer ổn định nhưng drop tăng | Có thể chính sách đang loại dữ liệu để giữ mức tồn |
+| Buffer grows, Worker CPU low, destination reports errors | Destination or network path may be the bottleneck |
+| Buffer grows, sustained high CPU | Inspect processing capacity and processors |
+| Disk buffer grows, I/O latency rises | Inspect storage or read/write load |
+| Source slows, upstream queues grow | Pressure has reached upstream |
+| Buffer flat while drops increase | Policy may be dropping data to hold queue depth |
 
-Một biểu đồ buffer không tăng chưa tự chứng minh hệ thống khỏe. Có thể do không có đầu vào, drop, source không nhận hoặc pipeline đã dừng.
+A flat buffer chart does not prove the system is healthy. It could reflect zero input, drops, a stalled source, or a stopped pipeline.
 
-### Buffer chỉ mua thời gian
+### Buffers only buy time
 
-Nếu đầu vào luôn lớn hơn đầu ra, mọi buffer hữu hạn cuối cùng đều đầy.
+If ingress persistently exceeds egress, every finite buffer will eventually fill.
 
-Cần xử lý một hoặc nhiều nguyên nhân:
-
-```text
-Tăng khả năng xử lý hoặc gửi
-Giảm dữ liệu theo chính sách có chủ đích
-Sửa lỗi destination hoặc xác thực
-Giải quyết giới hạn phía đích
-Phân phối tải phù hợp
-Điều chỉnh nguồn thu thập
-```
-
-Đổi từ memory sang disk có thể tăng thời gian chịu đựng và độ bền, nhưng không tự giải quyết mất cân bằng dài hạn.
-
-## 7. Tính thời gian trước khi đầy
-
-Dùng cùng đơn vị cho các đại lượng:
+Address one or more root causes:
 
 ```text
-B: dung lượng buffer có thể dùng
-Q: lượng đang chờ
-R_in: tốc độ dữ liệu đi vào buffer
-R_out: tốc độ dữ liệu rời buffer
-
-Nếu R_in > R_out:
-T_đầy ≈ (B - Q) / (R_in - R_out)
+Increase processing or sending capacity
+Reduce data under an intentional policy
+Fix destination or authentication errors
+Resolve destination-side limits
+Distribute load appropriately
+Adjust collection sources
 ```
 
-Đây là mô hình gần đúng khi tốc độ ổn định và phép đo cùng cơ sở bytes.
+Switching from memory to disk can extend runway and durability, but does not fix a long-term imbalance on its own.
 
-### Ví dụ destination ngừng hoàn toàn
+## 7. Calculating time until full
 
-Giả sử:
+Use consistent units for all quantities:
 
 ```text
-Dung lượng: 20 GiB
-Đang dùng: 2 GiB
-Đầu vào: 8 MiB/s
-Đầu ra: 0
+B: usable buffer capacity
+Q: current queued amount
+R_in: rate of data entering buffer
+R_out: rate of data leaving buffer
+
+If R_in > R_out:
+T_full ≈ (B - Q) / (R_in - R_out)
 ```
 
-Phần trống:
+This is an approximate model when rates are steady and measurements share the same byte basis.
+
+### Example: destination completely stopped
+
+Suppose:
 
 ```text
-18 GiB = 18 × 1024 MiB = 18.432 MiB
+Capacity: 20 GiB
+Used: 2 GiB
+Ingress: 8 MiB/s
+Egress: 0
 ```
 
-Thời gian dự kiến:
+Free space:
 
 ```text
-18.432 / 8 = 2.304 giây
-             = 38,4 phút
+18 GiB = 18 × 1024 MiB = 18,432 MiB
 ```
 
-Nếu đích lỗi một giờ, buffer này chưa đủ theo các giả định của bài.
-
-### Ví dụ destination chỉ chậm
-
-Giữ cấu hình trên nhưng đầu ra còn 3 MiB/s:
+Expected time:
 
 ```text
-Tốc độ tăng backlog = 8 - 3 = 5 MiB/s
-T_đầy ≈ 18.432 / 5 = 3.686,4 giây
-                      ≈ 61,44 phút
+18,432 / 8 = 2,304 seconds
+           = 38.4 minutes
 ```
 
-Khác biệt lớn giữa mất đích hoàn toàn và đích bị giảm công suất cho thấy cần dùng số đo thực tế.
+If the destination is down for one hour, this buffer is insufficient under the lesson's assumptions.
 
-### Không nhầm bytes trên mạng với bytes trong buffer
+### Example: destination only slowed down
 
-Một log có thể được parse, thêm trường, đổi encoding hoặc nén khi gửi. Tốc độ mạng nén không nhất thiết bằng tốc độ tăng dung lượng buffer.
-
-Để lập kế hoạch, đo ở gần vị trí buffer và xác nhận đơn vị. Nếu chỉ có số event/giây, cần ước lượng kích thước tại vị trí đó:
+Keep the same setup, with egress reduced to 3 MiB/s:
 
 ```text
-R_bytes ≈ R_events × kích_thước_trung_bình_mỗi_event
+Backlog growth rate = 8 - 3 = 5 MiB/s
+T_full ≈ 18,432 / 5 = 3,686.4 seconds
+                    ≈ 61.44 minutes
 ```
 
-Kích thước trung bình không bao phủ mọi đợt log lớn như stack trace. Nên kiểm tra cả biến động thực tế và chừa khoảng dự phòng.
+The large difference between complete destination loss and degraded throughput shows why actual measurements are essential.
 
-## 8. Tính kích thước cho khoảng gián đoạn mục tiêu
+### Do not confuse bytes on the wire with bytes in the buffer
 
-Giả sử muốn hấp thụ 30 phút mất đích với đầu vào 12 MiB/s:
+A log may be parsed, enriched with fields, re-encoded, or compressed on send. Compressed network throughput does not necessarily equal the buffer growth rate.
+
+For planning, measure near the buffer stage and confirm units. If you only have events/second, estimate size at that stage:
 
 ```text
-Dung lượng chờ tối thiểu theo mô hình:
-12 × 30 × 60 = 21.600 MiB
-             ≈ 21,09 GiB
+R_bytes ≈ R_events × average_size_per_event
 ```
 
-Nếu áp dụng hệ số dự phòng minh họa 1,5:
+Average size does not cover large log bursts such as stack traces. Check actual variance and leave headroom.
+
+## 8. Sizing for a target outage window
+
+Suppose you want to absorb 30 minutes of destination outage at 12 MiB/s ingress:
 
 ```text
-21,09 × 1,5 ≈ 31,64 GiB
+Minimum queued capacity per model:
+12 × 30 × 60 = 21,600 MiB
+             ≈ 21.09 GiB
 ```
 
-Không dùng kết quả 31,64 GiB như một cấu hình hoàn chỉnh. Cần cộng khả năng có backlog sẵn, xét dung lượng filesystem, metadata và giới hạn triển khai.
+Applying an illustrative headroom factor of 1.5:
 
-Một bảng kế hoạch:
+```text
+21.09 × 1.5 ≈ 31.64 GiB
+```
 
-| Thành phần ước lượng | Ví dụ cần tính |
+Do not treat `31.64 GiB` as a complete configuration. Account for existing backlog, filesystem capacity, metadata, and deployment limits.
+
+A planning table:
+
+| Estimated component | Example to account for |
 |---|---|
-| Backlog đã có | 2 GiB |
-| Dữ liệu tới trong gián đoạn | Khoảng 21,09 GiB |
-| Dự phòng biến động | Theo số đo và mục tiêu đội vận hành |
-| Dung lượng cho hệ thống khác | File hệ thống, trạng thái Worker, ứng dụng khác |
-| Khoảng trống vận hành | Tránh filesystem chạm hết dung lượng |
+| Existing backlog | 2 GiB |
+| Data arriving during outage | ~21.09 GiB |
+| Burst headroom | Based on measurements and operational target |
+| Space for other systems | Filesystem, Worker state, other apps |
+| Operational margin | Prevent filesystem from hitting 100% full |
 
-Dung lượng cấu hình buffer và dung lượng volume cần cấp không nên bị coi là cùng một giá trị.
+Configured buffer capacity and provisioned volume capacity should not be treated as identical values.
 
-### Phân bố theo Worker
+### Distribution across Workers
 
-Nếu có bốn Worker nhưng một Worker nhận lượng log gấp ba các Worker khác, chia tổng buffer cho bốn có thể che khuất điểm đầy đầu tiên.
+If four Workers exist yet one receives three times the log volume of the others, dividing total buffer by four hides which Worker fills first.
 
-Tính trên từng Worker và từng destination, rồi xem tổng thể. Đặc biệt kiểm tra kết nối dài hoặc nguồn lớn làm phân phối tải không đều.
+Calculate per Worker and per destination, then look at the aggregate. Pay special attention to long-lived connections or large sources causing uneven load distribution.
 
-Các Worker hoạt động độc lập theo kiến trúc scaling của sản phẩm; tăng replica không tự chuyển backlog cục bộ từ replica cũ sang replica mới. [Tài liệu Best Practices for Scaling](https://docs.datadoghq.com/observability_pipelines/scaling_and_performance/best_practices_for_scaling_observability_pipelines/)
+Workers operate independently under the product's scaling architecture; adding replicas does not automatically transfer local backlog from an old replica to a new one. [Best Practices for Scaling Documentation](https://docs.datadoghq.com/observability_pipelines/scaling_and_performance/best_practices_for_scaling_observability_pipelines/)
 
-## 9. Destination phục hồi chưa có nghĩa backlog đã hết
+## 9. Destination recovery does not mean the backlog is gone
 
-Giả sử sau gián đoạn, buffer có 12 GiB. Đầu vào mới vẫn là 8 MiB/s.
+Suppose after an outage the buffer holds 12 GiB. New ingress remains 8 MiB/s.
 
-Nếu tổng khả năng gửi sau phục hồi là 14 MiB/s:
+If total post-recovery egress capacity is 14 MiB/s:
 
 ```text
-Năng lực giảm backlog = 14 - 8 = 6 MiB/s
+Backlog drain rate = 14 - 8 = 6 MiB/s
 
-T_xả ≈ 12 × 1024 / 6
-      = 2.048 giây
-      ≈ 34,13 phút
+T_drain ≈ 12 × 1024 / 6
+        = 2,048 seconds
+        ≈ 34.13 minutes
 ```
 
-Nếu destination chỉ nhận được 8 MiB/s, backlog gần như không giảm theo mô hình. Nếu chỉ nhận 6 MiB/s, backlog còn tăng dù destination đã hoạt động lại.
+If the destination only accepts 8 MiB/s, the backlog barely shrinks under this model. If it only accepts 6 MiB/s, the backlog keeps growing even though the destination is back online.
 
-Các trạng thái cần phân biệt:
+States to distinguish:
 
-| Trạng thái | Diễn giải |
+| State | Interpretation |
 |---|---|
-| Đích kết nối lại | Có thể gửi, chưa biết tốc độ |
-| Đích gửi ổn định | Có lưu lượng ra, chưa chắc bắt kịp |
-| Backlog đang giảm | Có năng lực xả dư |
-| Backlog về mức nền | Phần chờ đã giảm theo mục tiêu |
-| Không có drop mới | Chưa chứng minh dữ liệu trước đó đầy đủ |
+| Destination reconnected | Can send, speed unknown |
+| Destination sending steadily | Outbound flow active, may not be catching up |
+| Backlog shrinking | Surplus drain capacity exists |
+| Backlog back to baseline | Queued backlog reduced to target |
+| No new drops | Does not prove earlier data is complete |
 
-### Theo dõi độ trễ của log
+### Watch log latency
 
-Trong giai đoạn xả backlog, log tới destination có thể có timestamp cũ. Người điều tra chọn “Past 15 minutes” theo thời gian sự kiện có thể bỏ sót phần dữ liệu đang được gửi lại.
+During backlog drain, logs arriving at the destination may carry old timestamps. An investigator filtering "Past 15 minutes" by event time may miss replayed data.
 
-Khi kiểm chứng, dùng ID thử và khoảng thời gian sự kiện đã biết. Đồng thời quan sát thời điểm nhận hoặc dấu hiệu trễ phù hợp với nguồn đích.
+During verification, use test IDs and known event time windows. Also observe intake timestamps or latency indicators matching the source and destination.
 
-Không gán hiện tượng “không thấy log ở cửa sổ hiện tại” ngay cho việc chưa gửi xong nếu chưa kiểm tra time range.
+Do not immediately attribute "logs missing in the current window" to incomplete delivery without checking the time range.
 
-## 10. Nhiều destination có thể chia sẻ rủi ro backpressure
+## 10. Multiple destinations can share backpressure risk
 
-Trong topology fan-out được tài liệu mô tả, backpressure từ một destination có thể chặn việc gửi thêm qua fan-out tới các destination khác. Chọn drop newest cho một nhánh đầy có thể tránh nhánh đó truyền block ngược về fan-out. [Tài liệu Buffering and Backpressure](https://docs.datadoghq.com/observability_pipelines/scaling_and_performance/buffering_and_backpressure/#using-buffers-with-multiple-destinations)
+In fan-out topologies described in the documentation, backpressure from one destination can block further sends through the fan-out to other destinations. Choosing drop newest on a full branch can keep that branch from propagating blocks back into the fan-out. [Buffering and Backpressure Documentation](https://docs.datadoghq.com/observability_pipelines/scaling_and_performance/buffering_and_backpressure/#using-buffers-with-multiple-destinations)
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart LR
-    S["Nguồn và processor"] --> X["Fan-out"]
-    X --> A["Đích A: quan trọng"]
-    X --> B["Đích B: bản sao thử nghiệm"]
+    S["Source and processors"] --> X["Fan-out"]
+    X --> A["Destination A: critical"]
+    X --> B["Destination B: experimental copy"]
 ```
 
-Nếu B lỗi kéo dài, quyết định chính sách B cần tính cả A.
+If B fails for an extended period, policy decisions for B must factor in A.
 
-Một cách đặt câu hỏi:
+A way to frame the question:
 
-| Mục tiêu | Điều cần thiết kế |
+| Goal | What to design |
 |---|---|
-| Cả A và B đều phải giữ dữ liệu | Dung lượng và hành vi upstream đủ cho gián đoạn |
-| A ưu tiên, B được phép thiếu trong lỗi | Đánh giá chính sách drop của B |
-| Hai đường phải có mức cô lập cao | Đánh giá lại topology và nguồn lưu phía trước |
-| Không được chậm ứng dụng | Xác định điểm chấp nhận drop hoặc lưu bền ngoài ứng dụng |
+| Both A and B must retain data | Sufficient capacity and upstream behavior for outages |
+| A has priority, B may drop during failures | Evaluate drop policy on B |
+| Both paths need high isolation | Re-evaluate topology and upstream storage |
+| Application must not slow down | Define drop-acceptance point or durable storage outside the app |
 
-Đây là lựa chọn nghiệp vụ và kiến trúc. Không mặc định một nhánh “phụ” được phép làm mất dữ liệu mà chưa có quyết định tương ứng.
+This is a business and architectural choice. Never assume a "secondary" branch is allowed to drop data without an explicit decision.
 
-Sau khi chọn, kiểm thử đúng topology. Một thử nghiệm chỉ có một destination không đủ chứng minh tác động giữa hai destination khi một nhánh đầy.
+After choosing, test the exact topology. A single-destination test does not prove cross-destination impact when one branch fills up.
 
-## 11. Disk buffer trong Kubernetes cần kiểm tra vòng đời volume
+## 11. Disk buffers in Kubernetes require checking volume lifecycle
 
-Với Kubernetes, chọn Disk trong pipeline chưa đủ. Cần bật persistence và dùng volume phù hợp cho Worker theo hướng dẫn triển khai. Dữ liệu chỉ giữ qua thay thế tiến trình hoặc pod khi storage tương ứng vẫn còn và được gắn lại đúng. [Tài liệu Kubernetes persistent volumes của Worker](https://docs.datadoghq.com/observability_pipelines/scaling_and_performance/buffering_and_backpressure/#kubernetes-persistent-volumes)
+In Kubernetes, selecting Disk in the pipeline is not enough. You must enable persistence and configure an appropriate volume for the Worker per deployment instructions. Data survives process or pod replacement only when the corresponding storage remains intact and reattaches properly. [Worker Kubernetes Persistent Volumes Documentation](https://docs.datadoghq.com/observability_pipelines/scaling_and_performance/buffering_and_backpressure/#kubernetes-persistent-volumes)
 
-Ví dụ ý định trong Helm values:
+Example intent in Helm values:
 
 ```yaml
 persistence:
   enabled: true
 ```
 
-Đây là trích đoạn minh họa một lựa chọn. Nó chưa chỉ định đầy đủ StorageClass, kích thước, mount và chính sách vòng đời.
+This is an illustrative excerpt of one option. It does not specify StorageClass, size, mount, or lifecycle policy.
 
-Trước khi vận hành, xác nhận:
+Before operating, confirm:
 
-- PVC đã Bound, không chỉ được khai báo.
-- Pod đang mount đúng volume tại đường dẫn Worker dùng.
-- Dung lượng thực tế đủ cho buffer cấu hình.
-- StorageClass đáp ứng mô hình gắn lại và hiệu năng.
-- Chính sách scale down hoặc xóa có giữ backlog không.
-- Quy trình nâng cấp không xóa volume ngoài dự kiến.
+- The PVC is Bound, not merely declared.
+- The Pod mounts the right volume at the path the Worker uses.
+- Actual capacity suffices for the configured buffer.
+- The StorageClass supports the required reattachment model and performance.
+- Scale-down or deletion policies preserve backlog.
+- Upgrade procedures do not unexpectedly delete volumes.
 
-PersistentVolume có thể dùng storage mạng hoặc local; tính bền khi node biến mất khác nhau theo loại storage. [Tài liệu Kubernetes Persistent Volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/)
+PersistentVolumes may use network or local storage; durability on node loss differs by storage type. [Kubernetes Persistent Volumes Documentation](https://kubernetes.io/docs/concepts/storage/persistent-volumes/)
 
-### Scale down cần coi backlog là trạng thái cần xử lý
+### Scale-down must treat backlog as state to handle
 
-Một replica sắp dừng có thể còn dữ liệu trên volume riêng. Trước khi giảm replica, cần biết:
+A replica about to terminate may still hold data on its own volume. Before scaling down replicas, check:
 
 ```text
-Replica đó còn backlog không?
-Nó có cơ hội xả hết không?
-Volume có được giữ không?
-Ai hoặc tiến trình nào sẽ tiếp tục đọc backlog?
-Khi nào được phép dọn tài nguyên?
+Does that replica still have backlog?
+Does it have a chance to drain completely?
+Is the volume retained?
+Who or which process will continue reading the backlog?
+When is it safe to clean up resources?
 ```
 
-Không gọi scale down thành công chỉ vì số pod đã giảm đúng mong muốn. Đối với luồng dữ liệu, cần kiểm tra cả các event đang chờ.
+Do not call scale-down successful just because the pod count dropped to the desired number. For data flows, you must also check queued events.
 
-## 12. Quan sát bằng metric, lỗi và event thử
+## 12. Observing via metrics, errors, and test events
 
-Các metric hữu ích của destination buffer gồm:
+Useful destination buffer metrics include:
 
-| Metric | Ý nghĩa quan sát |
+| Metric | What it observes |
 |---|---|
-| `pipelines.buffer_size_bytes` | Bytes đang chờ |
-| `pipelines.buffer_size_events` | Số event đang chờ |
-| `pipelines.buffer_max_size_bytes` | Giới hạn bytes được báo |
-| `pipelines.buffer_discarded_events_total` | Event bị buffer loại |
-| `pipelines.component_received_events_total` | Event vào component |
-| `pipelines.component_sent_events_total` | Event component gửi ra |
+| `pipelines.buffer_size_bytes` | Queued bytes |
+| `pipelines.buffer_size_events` | Queued event count |
+| `pipelines.buffer_max_size_bytes` | Reported byte limit |
+| `pipelines.buffer_discarded_events_total` | Events dropped by buffer |
+| `pipelines.component_received_events_total` | Events entering component |
+| `pipelines.component_sent_events_total` | Events sent by component |
 
-Đối chiếu metadata và tag như pipeline, Worker và component trong tài khoản. Metric `_total` của sản phẩm báo số đếm theo khoảng, không nên tự đọc giá trị thô như counter luôn tăng. [Tài liệu Pipelines Usage Metrics](https://docs.datadoghq.com/observability_pipelines/monitoring_and_troubleshooting/pipeline_usage_metrics/)
+Cross-check metadata and tags such as pipeline, Worker, and component in your account. Product `_total` metrics report interval counts rather than monotonically increasing raw counters. [Pipelines Usage Metrics Documentation](https://docs.datadoghq.com/observability_pipelines/monitoring_and_troubleshooting/pipeline_usage_metrics/)
 
-Một tỷ lệ sử dụng minh họa:
+An illustrative utilization formula:
 
 ```text
 Utilization_percent =
 100 × buffer_size_bytes / buffer_max_size_bytes
 ```
 
-Chỉ tính khi hai metric thuộc cùng buffer, có cùng cơ sở đo và mẫu số hợp lệ. Không cộng dung lượng các Worker trước rồi để một Worker đầy bị che bởi Worker khác trống.
+Compute this only when both metrics belong to the same buffer, share the same measurement basis, and have a valid denominator. Do not sum across Workers first and let an empty Worker mask a full one.
 
-### Cảnh báo theo thời gian còn lại
+### Alerting on remaining time
 
-Mức dùng 70% không có ý nghĩa giống nhau ở mọi tốc độ tăng.
+70% utilization does not mean the same thing at every growth rate.
 
-Ví dụ:
-
-```text
-Buffer A còn 10 GiB, tăng 1 MiB/s:
-Còn khoảng 170,67 phút
-
-Buffer B còn 10 GiB, tăng 20 MiB/s:
-Còn khoảng 8,53 phút
-```
-
-Một cảnh báo hữu ích nên kết hợp mức sử dụng, xu hướng backlog, lỗi destination và độ trễ. Chọn ngưỡng theo thời gian đội vận hành cần để phản ứng, không chỉ vì 80% là một con số quen thuộc.
-
-### Phân biệt drop có chủ đích và lỗi
-
-Metric buffer discard có thể có tag cho biết bỏ theo cấu hình hoặc do lỗi. Cả hai đều cần được hiểu, dù drop newest đã được chọn chủ động. [Tài liệu Pipelines Usage Metrics](https://docs.datadoghq.com/observability_pipelines/monitoring_and_troubleshooting/pipeline_usage_metrics/#buffer)
-
-Khi thấy lỗi gửi source bị ngắt giữa batch, tài liệu troubleshooting nêu có thể có phần event còn lại bị bỏ. Đối chiếu thời điểm với restart, shutdown và backpressure. Không coi có disk buffer ở destination là bảo đảm mọi sự kiện từng được gửi tới source đã lưu bền. [Tài liệu Troubleshooting](https://docs.datadoghq.com/observability_pipelines/monitoring_and_troubleshooting/troubleshooting/#source-send-interrupted-mid-flight)
-
-## 13. Thử nghiệm gián đoạn trong lab
-
-Dùng pipeline và destination thử nghiệm mà bạn kiểm soát. Không cần làm gián đoạn đích production để học hành vi buffer.
-
-### Thiết lập baseline
-
-Ghi:
+Example:
 
 ```text
-Worker và phiên bản cấu hình
-Loại buffer
-Dung lượng
-Block hoặc drop newest
-Storage và vòng đời
-Tốc độ event/giây và bytes/giây
-Marker nhận diện của phiên thử
-Khoảng thời gian thử
+Buffer A has 10 GiB free, growing at 1 MiB/s:
+About 170.67 minutes remaining
+
+Buffer B has 10 GiB free, growing at 20 MiB/s:
+About 8.53 minutes remaining
 ```
 
-Ví dụ log thử:
+An actionable alert should combine utilization, backlog trend, destination errors, and latency. Choose thresholds based on how much reaction time operations needs, not just because 80% is a familiar number.
+
+### Distinguishing intentional drops from errors
+
+Buffer discard metrics may include tags showing configured drops versus error drops. Both must be understood, even when drop newest was chosen intentionally. [Pipelines Usage Metrics Documentation](https://docs.datadoghq.com/observability_pipelines/monitoring_and_troubleshooting/pipeline_usage_metrics/#buffer)
+
+When seeing source-send interrupted mid-flight errors, troubleshooting documentation notes remaining events in the batch may be dropped. Correlate timestamps with restarts, shutdowns, and backpressure. Do not assume a destination disk buffer guarantees every event ever sent to a source is durably stored. [Troubleshooting Documentation](https://docs.datadoghq.com/observability_pipelines/monitoring_and_troubleshooting/troubleshooting/#source-send-interrupted-mid-flight)
+
+## 13. Testing disruptions in a lab
+
+Use a test pipeline and destination under your control. You do not need to disrupt production destinations to learn buffer behavior.
+
+### Baseline setup
+
+Record:
+
+```text
+Worker and configuration version
+Buffer type
+Capacity
+Block or drop newest
+Storage and lifecycle
+Event/sec and bytes/sec rates
+Test run marker
+Test duration
+```
+
+Example test logs:
 
 ```text
 OPWBUFFERLAB42 seq=0001
@@ -526,146 +526,146 @@ OPWBUFFERLAB42 seq=0002
 OPWBUFFERLAB42 seq=0003
 ```
 
-Dùng số thứ tự và nguồn phát sinh đã kiểm đếm để đối chiếu. Message giống nhau không đủ phát hiện các event bị trùng hoặc thiếu.
+Use sequence numbers and a counted generator to reconcile. Identical messages cannot reveal duplicate or missing events.
 
-### Kịch bản A — đầu ra tạm chậm
+### Scenario A — temporarily slow output
 
-1. Gửi một luồng lab ổn định.
-2. Làm destination thử nhận chậm theo cơ chế thử đã chọn.
-3. Theo dõi backlog và tốc độ tăng.
-4. So sánh với công thức chênh lệch đầu vào, đầu ra.
-5. Khôi phục công suất.
-6. Đo tốc độ giảm backlog và thời gian bắt kịp.
+1. Send a steady lab stream.
+2. Slow down the test destination via a controlled test mechanism.
+3. Track backlog and growth rate.
+4. Compare with the ingress-egress difference formula.
+5. Restore capacity.
+6. Measure backlog drain rate and catch-up time.
 
-Kết quả cần ghi là số đo, không chỉ “không thấy lỗi”.
+Record measured figures as results, not just "no errors seen".
 
-### Kịch bản B — buffer đầy
+### Scenario B — buffer full
 
-Thử riêng block và drop newest với dung lượng cùng trong phạm vi hỗ trợ, tải phù hợp lab.
+Test block and drop newest separately using supported capacities and lab-appropriate load.
 
-| Chính sách | Điều cần quan sát |
+| Policy | What to observe |
 |---|---|
-| Block | Khi nào source hoặc upstream bắt đầu chờ, timeout hay queue tăng |
-| Drop newest | Những seq nào bị thiếu, discard metric tăng ở đâu |
-| Cả hai | CPU, RAM, disk, độ trễ và ảnh hưởng tới destination khác |
+| Block | When source or upstream begins waiting, timing out, or queueing |
+| Drop newest | Which `seq` values are missing, where discard metrics rise |
+| Both | CPU, RAM, disk, latency, and impact on other destinations |
 
-Đừng dùng một thử nghiệm quá ngắn chưa từng chạm đầy rồi kết luận chính sách khi đầy đã được kiểm chứng.
+Do not run a test too short to ever hit full capacity and conclude full-buffer behavior is verified.
 
-### Kịch bản C — restart với backlog
+### Scenario C — restart with backlog
 
-Trong lab dùng disk buffer có storage được giữ:
+In a lab using a disk buffer with persistent storage:
 
-1. Tạo backlog có thể nhận diện.
-2. Ghi số liệu và ID trước restart.
-3. Áp dụng restart có kiểm soát.
-4. Xác nhận volume và cấu hình vẫn phù hợp.
-5. Khôi phục destination.
-6. Đối chiếu những seq được gửi sau đó.
+1. Build up an identifiable backlog.
+2. Record counts and IDs before restarting.
+3. Perform a controlled restart.
+4. Confirm volume and configuration still match.
+5. Restore the destination.
+6. Reconcile which `seq` values are delivered afterward.
 
-Kết quả chỉ xác nhận loại vòng đời đã thử. Nó chưa chứng minh dữ liệu chịu được mất node, xóa PVC hoặc lỗi thiết bị.
+Results verify only the tested lifecycle type. They do not prove data survives node loss, PVC deletion, or hardware failure.
 
-## 14. Chọn cấu hình và phản ứng khi backlog tăng
+## 14. Choosing configurations and responding when backlog grows
 
-Một ma trận quyết định mẫu:
+A sample decision matrix:
 
-| Nhu cầu | Hướng đánh giá |
+| Need | Evaluation direction |
 |---|---|
-| Tăng tải vài giây, cho phép mất phần chờ lúc restart | Memory có thể phù hợp |
-| Cần giữ backlog qua Worker restart | Disk với storage được giữ và đã kiểm chứng |
-| Không muốn nhánh phụ chặn nhánh ưu tiên | Đánh giá drop newest và topology |
-| Không chấp nhận drop ở nhánh chính | Block cùng nguồn lưu upstream và dung lượng được thiết kế |
-| Đích không theo kịp lâu dài | Sửa công suất hoặc chính sách dữ liệu, không chỉ tăng buffer |
-| Không rõ nguồn có retry không | Kiểm tra trước khi tuyên bố không mất dữ liệu |
+| Bursts of a few seconds, restart queue loss acceptable | Memory may be appropriate |
+| Must keep backlog across Worker restarts | Disk with retained and verified storage |
+| Secondary branch must not block priority branch | Evaluate drop newest and topology |
+| Drops unacceptable on primary branch | Block with durable upstream source and sized capacity |
+| Destination cannot keep up long-term | Fix capacity or data policy, not just buffer size |
+| Unclear whether source retries | Verify before claiming zero data loss |
 
-Khi backlog tăng, ưu tiên trả lời:
+When backlog grows, prioritize answering:
 
-1. Đích lỗi hay chỉ chậm?
-2. Đầu vào có tăng bất thường không?
-3. Processor có điểm nghẽn không?
-4. Còn bao lâu trước khi đầy?
-5. Upstream chịu ảnh hưởng chưa?
-6. Có drop hoặc lỗi mới không?
-7. Sau khi khắc phục, công suất dư có đủ xả không?
+1. Is the destination failing or just slow?
+2. Did ingress spike unusually?
+3. Is there a processor bottleneck?
+4. How much time until full?
+5. Is upstream impacted yet?
+6. Are there new drops or errors?
+7. After fixing, is surplus capacity enough to drain?
 
-Khởi động lại Worker không phải cách xả backlog. Với memory, có thể làm mất dữ liệu đang chờ; với disk, backlog có thể còn nguyên và trở lại sau restart. Cần xử lý nguyên nhân gửi chậm hoặc đầu vào vượt công suất.
+Restarting the Worker is not a way to drain backlog. With memory, it can lose queued data; with disk, the backlog can remain intact and return after restart. Fix the slow send cause or excess ingress instead.
 
-### Hồ sơ cấu hình cần bàn giao
+### Configuration record for handover
 
 ```text
-Mục tiêu chịu gián đoạn:
-Ví dụ 30 phút theo tải đo được
+Outage tolerance target:
+E.g., 30 minutes at measured load
 
-Phạm vi:
-Pipeline, Worker và destination
+Scope:
+Pipeline, Worker, and destination
 
 Buffer:
-Loại, dung lượng, hành vi khi đầy
+Type, capacity, full behavior
 
 Storage:
-Đường dẫn/volume, dung lượng, vòng đời
+Path/volume, capacity, lifecycle
 
 Upstream:
-Khả năng chờ, retry, lưu bền và điểm drop
+Wait capability, retries, durability, and drop points
 
-Phục hồi:
-Công suất gửi mục tiêu và thời gian xả ước lượng
+Recovery:
+Target send capacity and estimated drain time
 
-Quan sát:
-Metric, ngưỡng, marker thử và người sở hữu
+Observability:
+Metrics, thresholds, test markers, and owners
 
-Kết quả:
-Kịch bản đã thử, số liệu, giới hạn chưa kiểm chứng
+Results:
+Tested scenarios, metrics, unverified limits
 ```
 
-## 15. Bài tập và tự kiểm tra
+## 15. Exercises and self-check
 
-### Bài tập A — thời gian trước khi đầy
+### Exercise A — time until full
 
-Buffer còn trống 6 GiB. Đầu vào 10 MiB/s, đầu ra 4 MiB/s.
+Free buffer space is 6 GiB. Ingress is 10 MiB/s, egress is 4 MiB/s.
 
 ```text
-Tăng backlog = 6 MiB/s
-T_đầy ≈ 6 × 1024 / 6 = 1024 giây
-                         ≈ 17,07 phút
+Backlog growth = 6 MiB/s
+T_full ≈ 6 × 1024 / 6 = 1024 seconds
+                      ≈ 17.07 minutes
 ```
 
-Kết quả này chỉ có giá trị khi tốc độ và đơn vị phù hợp giả định.
+This result is valid only when rates and units match the assumptions.
 
-### Bài tập B — thời gian phục hồi
+### Exercise B — recovery time
 
-Backlog 9 GiB. Đầu vào 6 MiB/s, tổng khả năng gửi là 9 MiB/s.
+Backlog is 9 GiB. Ingress is 6 MiB/s, total send capacity is 9 MiB/s.
 
 ```text
-Giảm backlog = 3 MiB/s
-T_xả ≈ 9 × 1024 / 3 = 3072 giây
-                        = 51,2 phút
+Backlog drain = 3 MiB/s
+T_drain ≈ 9 × 1024 / 3 = 3072 seconds
+                       = 51.2 minutes
 ```
 
-Destination đã hồi phục kết nối nhưng vẫn cần gần một giờ theo mô hình để bắt kịp.
+The destination has regained connectivity, yet still needs nearly an hour under the model to catch up.
 
-### Bài tập C — chọn disk nhưng volume tạm
+### Exercise C — choosing disk on ephemeral volume
 
-Worker dùng disk buffer trong filesystem bị xóa khi container thay thế. Có thể tuyên bố backlog được giữ qua thay container không?
+A Worker uses a disk buffer on a filesystem wiped when the container is replaced. Can you claim backlog survives container replacement?
 
-Không. Cần kiểm tra storage thực tế và vòng đời. Tên Disk không thay thế persistence của triển khai.
+No. Inspect actual storage and lifecycle. Selecting Disk does not replace deployment persistence.
 
-### Bài tập D — hai đích
+### Exercise D — two destinations
 
-Đích A quan trọng, đích B thử nghiệm. B dùng block và bị lỗi đủ lâu để đầy buffer. Vì sao A có thể bị ảnh hưởng?
+Destination A is critical, destination B is experimental. B uses block and fails long enough to fill its buffer. Why can A be affected?
 
-Backpressure có thể lan tới fan-out chung theo topology. Cần kiểm thử các chính sách từng nhánh và chọn mức cô lập phù hợp yêu cầu.
+Backpressure can propagate to the shared fan-out depending on topology. Test per-branch policies and pick isolation matching requirements.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Buffer mua thời gian theo chênh lệch tốc độ nào?
-2. Memory và disk khác nhau ở độ bền và tài nguyên thế nào?
-3. Vì sao dung lượng disk buffer không nên bằng toàn bộ dung lượng volume?
-4. Block truyền trách nhiệm giữ dữ liệu về upstream ra sao?
-5. Drop newest tạo sai lệch thời gian trong tập log còn lại như thế nào?
-6. Khi nào tăng buffer chỉ trì hoãn việc đầy?
-7. Destination nhận lại được dữ liệu nhưng backlog không giảm có thể do đâu?
-8. Cần kiểm tra những gì để disk buffer sống qua thay pod hoặc node?
-9. Vì sao một Worker đầy có thể bị che khi chỉ xem trung bình toàn pipeline?
-10. Thử restart có kiểm soát chứng minh được gì và chưa chứng minh điều gì?
+1. Which rate difference does a buffer buy time against?
+2. How do memory and disk buffers differ in durability and resources?
+3. Why should disk buffer capacity not equal total volume capacity?
+4. How does block push data-retention responsibility upstream?
+5. How does drop newest skew time coverage in remaining logs?
+6. When does increasing buffer size only delay filling up?
+7. Why might a destination resume accepting data while backlog does not shrink?
+8. What must be verified for a disk buffer to survive pod or node replacement?
+9. Why can a full Worker be hidden when looking only at pipeline-wide averages?
+10. What does a controlled restart test prove, and what does it not prove?
 
-Bạn đã nắm được chủ đề khi có thể tính khoảng dự phòng, giải thích lựa chọn khi buffer đầy và kiểm chứng dữ liệu từ lúc chờ tới lúc được gửi ra sau phục hồi.
+You have mastered this topic when you can calculate buffer runway, explain full-buffer choices, and verify data from queuing through post-recovery delivery.

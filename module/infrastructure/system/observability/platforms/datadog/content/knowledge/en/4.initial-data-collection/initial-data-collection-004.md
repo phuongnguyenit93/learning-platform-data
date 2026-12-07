@@ -1,116 +1,116 @@
-# Thu thập JSON log từ một tệp ứng dụng
+# Collecting JSON Logs from an Application File
 
-JSON log giúp tách nội dung sự kiện thành các thuộc tính có thể tìm kiếm: dịch vụ, mức lỗi, loại sự kiện, mã tham chiếu hoặc thời gian xử lý. Tuy nhiên, một tệp chứa JSON chưa tự trở thành dữ liệu trong Datadog. Ứng dụng phải ghi đúng định dạng, Agent phải nhận diện và đọc được nguồn, rồi dữ liệu phải đi qua đường gửi và xử lý phù hợp.
+JSON logs break event content down into searchable attributes: service, error level, event type, reference code, or processing time. However, a file containing JSON does not automatically become data in Datadog. The application must write the right format, the Agent must recognize and read the source, and the data must pass through the appropriate delivery and processing path.
 
-Bài học này thực hiện một tuyến cụ thể: ứng dụng ghi từng sự kiện JSON vào tệp trên host, Datadog Agent đọc tệp và bạn xác minh các thuộc tính trong Logs Explorer. Phần cấu hình chính dùng Linux để minh họa; cuối bài có cách điều chỉnh đường dẫn cho nền tảng khác.
+This lesson implements a concrete pipeline: an application writes each JSON event to a file on the host, the Datadog Agent reads the file, and you verify the attributes in Logs Explorer. The main configuration uses Linux for illustration; the end of the lesson covers adapting paths for other platforms.
 
-## 1. Mô hình dữ liệu và đường thu thập
+## 1. Data Model and Collection Path
 
 ```mermaid
 flowchart LR
-    APP[Ứng dụng tạo sự kiện] --> FILE[Tệp JSON log]
-    FILE --> AG[Agent đọc nguồn]
-    AG --> DD[Datadog tiếp nhận và xử lý]
+    APP[Application generates event] --> FILE[JSON log file]
+    FILE --> AG[Agent reads source]
+    AG --> DD[Datadog ingests and processes]
     DD --> EXP[Logs Explorer]
 ```
 
-Mỗi chặng có trách nhiệm riêng:
+Each stage has a distinct responsibility:
 
-| Chặng | Điều cần đúng |
+| Stage | What Must Be Right |
 |---|---|
-| Ứng dụng | JSON hợp lệ, mã hóa nhất quán, có ranh giới sự kiện |
-| Tệp | Đúng đường dẫn và quyền truy cập |
-| Agent | Thu logs được bật, nguồn được cấu hình và nhận diện |
-| Đường gửi | Đúng site, organization và thông tin xác thực |
-| Xử lý | Thuộc tính được phân tích và ánh xạ đúng |
-| Tìm kiếm | Đúng thời gian, dịch vụ, môi trường và thuộc tính |
+| Application | Valid JSON, consistent encoding, clear event boundaries |
+| File | Correct path and access permissions |
+| Agent | Log collection enabled, source configured and recognized |
+| Delivery path | Correct site, organization, and credentials |
+| Processing | Attributes parsed and mapped accurately |
+| Search | Correct timeframe, service, environment, and attributes |
 
-Nếu một sự kiện chưa xuất hiện, xác định chặng thiếu bằng chứng thay vì thay đồng thời mọi cấu hình.
+If an event does not appear yet, identify the stage lacking evidence instead of changing every configuration at once.
 
-## 2. Điều kiện thực hành
+## 2. Practice Prerequisites
 
-Chuẩn bị:
+Preparation:
 
-- Một host thực hành có Agent hoạt động.
-- Quyền sửa cấu hình thu logs trong phạm vi được giao.
-- Một tệp log dành riêng cho ứng dụng thử.
-- Tài khoản ứng dụng có quyền ghi và tài khoản Agent có quyền đọc.
-- Quyền xem logs ở đúng organization.
-- Python 3 nếu dùng đoạn tạo dữ liệu mẫu trong bài.
+- A practice host with a running Agent.
+- Permission to edit log collection configuration within the assigned scope.
+- A log file dedicated to the test application.
+- Write permission for the application account and read permission for the Agent account.
+- Permission to view logs in the right organization.
+- Python 3 if using the sample data generator in this lesson.
 
-Ví dụ dùng nguồn:
+Example source path:
 
 ```text
 /var/log/learning-platform/application.json.log
 ```
 
-Thư mục cần được chuẩn bị theo quy trình của máy trước khi chạy ứng dụng mẫu. Không giả định một người dùng thông thường luôn có quyền tạo thư mục dưới /var/log.
+The directory must be prepared according to the machine's procedures before running the sample application. Do not assume a regular user always has permission to create directories under /var/log.
 
-Dùng dữ liệu giả trong môi trường thực hành. Không cần ghi nội dung request thật hoặc dữ liệu người dùng để chứng minh tuyến thu hoạt động.
+Use dummy data in the practice environment. There is no need to log real request content or user data to prove the collection path works.
 
-## 3. Thiết kế một sự kiện JSON
+## 3. Designing a JSON Event
 
-Ví dụ trình bày dễ đọc:
+Readable presentation example:
 
 ```json
 {
   "timestamp": "2026-11-29T02:10:00+00:00",
   "status": "info",
-  "message": "Bắt đầu đăng ký khóa học thử",
+  "message": "Starting test course registration",
   "event_type": "course_registration_started",
   "request_id": "demo-request-001",
   "synthetic": true
 }
 ```
 
-Mốc trên chỉ minh họa cấu trúc. Khi tạo sự kiện để kiểm chứng, dùng thời gian hiện tại thay vì sao chép một ngày cố định vào log mới.
+The timestamp above only illustrates structure. When generating events for verification, use the current time rather than copying a fixed date into new logs.
 
-### 3.1. Một dòng vật lý cho một sự kiện
+### 3.1. One Physical Line per Event
 
-Trong bài này, tệp dùng dạng JSON Lines: mỗi dòng là một JSON object hoàn chỉnh và kết thúc bằng ký tự xuống dòng.
+In this lesson, the file uses JSON Lines format: each line is a complete JSON object terminated by a newline character.
 
-Ví dụ trên tệp:
+Example in file:
 
 ```text
-{"status":"info","message":"Bắt đầu xử lý","event_type":"request_started"}
-{"status":"error","message":"Nguồn phụ thuộc không phản hồi","event_type":"request_failed"}
+{"status":"info","message":"Starting processing","event_type":"request_started"}
+{"status":"error","message":"Dependent source did not respond","event_type":"request_failed"}
 ```
 
-Đừng ghi một mảng JSON lớn bao quanh toàn bộ tệp. Đừng dùng pretty print để trải một sự kiện ra nhiều dòng trong tuyến thực hành này.
+Do not write one large JSON array wrapping the entire file. Do not use pretty-printing to spread a single event across multiple lines in this practice pipeline.
 
-Agent cần ký tự kết thúc dòng để gửi dòng log. [Host Agent Log Collection](https://docs.datadoghq.com/agent/logs/)
+The Agent needs a line terminator to send log lines. [Host Agent Log Collection](https://docs.datadoghq.com/agent/logs/)
 
-### 3.2. Dùng thư viện tuần tự hóa
+### 3.2. Using a Serialization Library
 
-Để một chuỗi chứa dấu ngoặc kép hoặc xuống dòng vẫn là JSON hợp lệ, dùng thư viện JSON thay vì nối chuỗi thủ công.
+To ensure strings containing quotes or newlines remain valid JSON, use a JSON library instead of manual string concatenation.
 
-Nếu thông điệp chứa một xuống dòng nội bộ, thư viện sẽ biểu diễn nó bằng escape phù hợp trong chuỗi JSON. Điều đó khác với việc tách một sự kiện thành nhiều dòng vật lý ngoài ý muốn.
+If a message contains an embedded newline, the library represents it with proper escaping inside the JSON string. That differs from accidentally splitting one event across multiple physical lines.
 
-### 3.3. Giữ đúng kiểu dữ liệu
+### 3.3. Preserving Proper Data Types
 
-Một thời gian xử lý nên được ghi bằng số nếu bạn muốn phân tích nó như số:
+A processing duration should be written as a number if you want to analyze it numerically:
 
 ```json
 {"duration_ms": 125.5, "retry_count": 2, "synthetic": true}
 ```
 
-Các giá trị số, chuỗi và boolean có ý nghĩa khác nhau. Tính nhất quán tại nguồn giúp tránh phải sửa nhiều quy tắc xử lý về sau.
+Numbers, strings, and booleans carry different meanings. Consistency at the source helps avoid having to fix many processing rules later.
 
-## 4. Bật thu logs trong Agent
+## 4. Enabling Log Collection in the Agent
 
-Trong cấu hình chính của Agent, đặt:
+In the Agent's main configuration, set:
 
 ```yaml
 logs_enabled: true
 ```
 
-Sau đó khai báo nguồn tệp trong một thư mục nguồn dưới conf.d, chẳng hạn trên Linux:
+Then declare the file source in a source directory under conf.d, for example on Linux:
 
 ```text
 /etc/datadog-agent/conf.d/learning_api.d/conf.yaml
 ```
 
-Nội dung:
+Content:
 
 ```yaml
 logs:
@@ -123,58 +123,58 @@ logs:
       - team:learning-platform
 ```
 
-Áp dụng cấu hình rồi khởi động lại Agent theo nền tảng. Đây là mô hình thu tệp được tài liệu Agent mô tả. [Host Agent Log Collection](https://docs.datadoghq.com/agent/logs/)
+Apply the configuration and restart the Agent according to the platform. This is the file collection model described in the Agent documentation. [Host Agent Log Collection](https://docs.datadoghq.com/agent/logs/)
 
-Không thay toàn bộ datadog.yaml bằng một dòng logs_enabled. Chỉ cập nhật tùy chọn cần thiết trong nguồn cấu hình đang được quản lý, giữ các thiết lập kết nối hiện có.
+Do not replace the entire datadog.yaml with a single logs_enabled line. Update only the necessary option in the managed configuration source, preserving existing connection settings.
 
-### 4.1. Hiểu service và source
+### 4.1. Understanding service and source
 
-- service mô tả ứng dụng tạo sự kiện.
-- source mô tả nguồn hoặc công nghệ của log.
-- tags bổ sung ngữ cảnh như môi trường và chủ sở hữu.
+- service describes the application generating the event.
+- source describes the log's origin or technology.
+- tags add context such as environment and owner.
 
-Datadog dùng source phù hợp với integration để áp dụng nội dung xử lý liên quan. Trong ví dụ, learning-platform là tên nguồn tùy chỉnh; không giả định nó sẽ kích hoạt một pipeline công nghệ có sẵn.
+Datadog uses source matching integrations to apply related processing rules. In the example, learning-platform is a custom source name; do not assume it activates a built-in technology pipeline.
 
-Service nên thống nhất với danh tính ứng dụng trong các tín hiệu khác nếu bạn muốn liên kết dữ liệu. [Attributes and Aliasing](https://docs.datadoghq.com/logs/log_configuration/attributes_naming_convention/)
+Service should stay consistent with the application identity across other signals if you want to correlate data. [Attributes and Aliasing](https://docs.datadoghq.com/logs/log_configuration/attributes_naming_convention/)
 
-### 4.2. Giới hạn đường dẫn ban đầu
+### 4.2. Restricting the Initial Path
 
-Bắt đầu bằng một tệp chính xác. Sau khi tuyến hoạt động, mới đánh giá nhu cầu wildcard và rotation.
+Start with a single exact file. Only after the pipeline works should you evaluate wildcard and rotation needs.
 
-Một mẫu quá rộng có thể thu thêm log của ứng dụng khác, bản sao hoặc tệp đã xoay vòng ngoài mục tiêu. Khi chưa hiểu phạm vi, không dùng một wildcard bao trùm cả cây thư mục để tìm cách làm xuất hiện dữ liệu.
+An overly broad pattern can collect logs from other applications, copies, or rotated files outside your target. Before understanding the scope, do not use a wildcard covering an entire directory tree just to try to make data appear.
 
-## 5. Xác nhận quyền của tài khoản Agent
+## 5. Confirming Agent Account Permissions
 
-Ứng dụng và Agent có nhu cầu khác nhau:
+The application and Agent have different requirements:
 
-| Đối tượng | Nhu cầu |
+| Actor | Requirement |
 |---|---|
-| Ứng dụng mẫu | Ghi thêm sự kiện vào tệp |
-| Agent | Đọc tệp và tiếp cận đường dẫn |
-| Người quản lý cấu hình | Sửa cấu hình thu theo quyền được giao |
+| Sample application | Append events to the file |
+| Agent | Read the file and traverse parent directories |
+| Config manager | Edit collection configuration per assigned permissions |
 
-Đối với một tệp trên Linux, cần kiểm tra quyền đọc cùng quyền đi qua các thư mục cha. Trên Windows, xem ACL và danh tính dịch vụ.
+For a file on Linux, check read permission along with execute/traverse permissions on parent directories. On Windows, check ACLs and the service identity.
 
-Không dùng quyền truy cập của người đang đăng nhập để suy ra Agent đọc được nguồn. Khi dùng log rotation, cần giữ quyền phù hợp cho tệp mới. [Log Collection Troubleshooting Guide](https://docs.datadoghq.com/logs/guide/log-collection-troubleshooting-guide/)
+Do not use the currently logged-in user's access to infer that the Agent can read the source. When using log rotation, preserve appropriate permissions on newly created files. [Log Collection Troubleshooting Guide](https://docs.datadoghq.com/logs/guide/log-collection-troubleshooting-guide/)
 
-Không cần cấp quyền ghi cho Agent vào mọi tệp ứng dụng chỉ để đọc logs. Chọn nhóm hoặc ACL theo phạm vi thực tế thay vì mở quyền toàn hệ thống.
+Do not grant the Agent write permission to all application files just to read logs. Choose groups or ACLs based on actual scope rather than opening permissions system-wide.
 
-## 6. Áp dụng cấu hình rồi tạo dữ liệu mới
+## 6. Applying Configuration and Generating New Data
 
-Trên Linux dùng systemd:
+On Linux using systemd:
 
 ```bash
 sudo systemctl restart datadog-agent
 sudo datadog-agent status
 ```
 
-Kiểm tra nguồn log được nhận diện và không còn lỗi chặn. Dùng lệnh tương ứng nếu nền tảng không dùng systemd. [Datadog Agent on Linux](https://docs.datadoghq.com/agent/supported_platforms/linux/)
+Verify that the log source is recognized and has no blocking errors. Use the appropriate command if the platform does not use systemd. [Datadog Agent on Linux](https://docs.datadoghq.com/agent/supported_platforms/linux/)
 
-Sau khi collector đã sẵn sàng, tạo các sự kiện mới. Đây là cách tránh phụ thuộc vào giả định rằng Agent sẽ đọc lại toàn bộ nội dung lịch sử của một tệp.
+Once the collector is ready, generate new events. This avoids relying on the assumption that the Agent will re-read the entire historical contents of a file.
 
-### 6.1. Chương trình mẫu tạo ba sự kiện
+### 6.1. Sample Program Generating Three Events
 
-Đoạn Python sau là mã ứng dụng minh họa, chạy bằng tài khoản có quyền ghi nguồn đã chuẩn bị:
+The following Python snippet is illustrative application code, run under an account with write permission to the prepared source:
 
 ```python
 import json
@@ -187,9 +187,9 @@ lab_run = uuid.uuid4().hex
 request_id = f"demo-{lab_run}"
 
 samples = [
-    ("info", "course_registration_started", "Bắt đầu yêu cầu thử"),
-    ("error", "course_registration_failed", "Lỗi phụ thuộc giả lập"),
-    ("info", "log_collection_probe_completed", "Kết thúc đợt ghi thử"),
+    ("info", "course_registration_started", "Starting test request"),
+    ("error", "course_registration_failed", "Simulated dependency failure"),
+    ("info", "log_collection_probe_completed", "Finished test write batch"),
 ]
 
 with log_path.open("a", encoding="utf-8") as stream:
@@ -209,135 +209,135 @@ with log_path.open("a", encoding="utf-8") as stream:
 print(f"lab_run={lab_run}")
 ```
 
-Đoạn mã:
+This snippet:
 
-- Ghi thêm vào tệp, không xóa nội dung cũ.
-- Tạo một lab_run mới cho mỗi lần chạy.
-- Dùng thời gian hiện tại có múi giờ.
-- Ghi đúng một JSON object trên mỗi dòng.
-- Đóng tệp sau khi hoàn thành để dữ liệu được chuyển ra luồng tệp.
-- In mã tham chiếu của đợt thử, không in thông tin xác thực.
+- Appends to the file without erasing old content.
+- Generates a new lab_run for each run.
+- Uses the current time with timezone.
+- Writes exactly one JSON object per line.
+- Closes the file on completion so data is flushed to the file stream.
+- Prints the run's reference code without printing credentials.
 
-Ba sự kiện là dữ liệu tổng hợp cho bài học. Thông điệp lỗi không đại diện một lỗi thật của hệ thống nghiệp vụ.
+The three events are synthetic data for the lesson. The error message does not represent a real business system failure.
 
-### 6.2. Kiểm tra tại nguồn
+### 6.2. Checking at the Source
 
-Xác nhận tệp có ba dòng mới mang lab_run vừa in. Không chỉ kiểm tra tệp tồn tại hoặc kích thước khác không.
+Confirm the file contains three new lines carrying the printed lab_run. Do not merely check that the file exists or has a non-zero size.
 
-Nếu chương trình báo lỗi quyền ghi, đó là lỗi phía nguồn phát; chưa thể yêu cầu Agent thu một sự kiện chưa được tạo.
+If the program reports a write permission error, that is an error on the emitting source side; you cannot yet expect the Agent to collect an event that was never written.
 
-## 7. JSON được phân tích ở đâu?
+## 7. Where Is JSON Parsed?
 
-Datadog tự phân tích logs có định dạng JSON. Với dữ liệu đã có cấu trúc hợp lệ, không cần viết Grok chỉ để tách lại các trường cơ bản của JSON. [Parsing](https://docs.datadoghq.com/logs/log_configuration/parsing/)
+Datadog automatically parses JSON-formatted logs. With properly structured data, you do not need to write Grok rules just to re-extract basic JSON fields. [Parsing](https://docs.datadoghq.com/logs/log_configuration/parsing/)
 
-Đồng thời, phân tích JSON và ánh xạ thuộc tính có ý nghĩa chuẩn là hai bước cần phân biệt.
+At the same time, JSON parsing and mapping attributes with standard meanings are two steps to distinguish.
 
-Ví dụ:
+For example:
 
-- message cần xuất hiện như nội dung chính.
-- status cần được hiểu là mức độ sự kiện.
-- timestamp cần được hiểu theo cấu hình thời gian.
-- event_type và lab_run là thuộc tính nghiệp vụ hoặc thực hành.
+- message should appear as the main body.
+- status should be understood as the event severity level.
+- timestamp should be interpreted according to time configuration.
+- event_type and lab_run are business or practice attributes.
 
-Datadog có preprocessing cho JSON logs để ánh xạ các trường như thời gian, message, status và service. timestamp ở dạng thời gian được hỗ trợ là một tên mặc định được nhận diện; cấu hình tổ chức có thể điều chỉnh ánh xạ. [Pipelines](https://docs.datadoghq.com/logs/log_configuration/pipelines/)
+Datadog provides preprocessing for JSON logs to map fields such as time, message, status, and service. timestamp in a supported time format is a default recognized name; organization configuration can adjust mappings. [Pipelines](https://docs.datadoghq.com/logs/log_configuration/pipelines/)
 
-Nếu một trường xuất hiện như thuộc tính nhưng chưa giữ vai trò chuẩn mong muốn, kiểm tra mapping trước khi thêm parser mới.
+If a field appears as an attribute but does not yet hold the expected standard role, check mappings before adding a new parser.
 
-### 7.1. Đừng đặt giá trị mâu thuẫn
+### 7.1. Do Not Set Conflicting Values
 
-Ví dụ đang cấu hình service ở tuyến Agent nên chương trình mẫu không phát thêm một service khác.
+The example configures service in the Agent path, so the sample program does not emit a different service.
 
-Nếu ứng dụng tự ghi host hoặc service trong JSON, cần hiểu quy tắc ưu tiên và ánh xạ của tuyến xử lý. Một giá trị sai trong payload có thể làm log bị gắn sang ngữ cảnh khác.
+If an application writes host or service itself in JSON, understand precedence rules and pipeline mapping. An incorrect value in the payload can cause logs to be attributed to a different context.
 
-Giữ một nguồn quy ước rõ ràng cho các trường nhận diện, rồi kiểm chứng trên sự kiện thực sự nhận được.
+Maintain one clear convention source for identifying fields, then verify on the events actually received.
 
-### 7.2. Phân biệt JSON với chuỗi chứa JSON
+### 7.2. Distinguishing JSON from a String Containing JSON
 
-Hai dòng sau có ý nghĩa khác nhau:
+These two lines have different meanings:
 
 ```text
-{"event_type":"request_started","message":"Bắt đầu"}
-"{\"event_type\":\"request_started\",\"message\":\"Bắt đầu\"}"
+{"event_type":"request_started","message":"Starting"}
+"{\"event_type\":\"request_started\",\"message\":\"Starting\"}"
 ```
 
-Dòng thứ nhất là một object. Dòng thứ hai là một chuỗi JSON chứa nội dung nhìn giống object. Việc tuần tự hóa hai lần có thể làm thuộc tính không xuất hiện như mong đợi.
+The first line is an object. The second line is a JSON string containing content that looks like an object. Double serialization can prevent attributes from appearing as expected.
 
-Tương tự, thêm tiền tố văn bản trước dấu mở object làm toàn dòng không còn là một JSON object thuần theo thiết kế bài thực hành.
+Similarly, adding a text prefix before the opening brace makes the entire line no longer a pure JSON object per the exercise design.
 
-## 8. Tìm sự kiện trong Logs Explorer
+## 8. Finding Events in Logs Explorer
 
-### 8.1. Bắt đầu bằng phạm vi chính
+### 8.1. Starting with the Primary Scope
 
-Chọn khoảng thời gian bao quanh lúc chạy chương trình, rồi tìm:
+Select a timeframe surrounding when the program ran, then search:
 
 ```text
 service:learning-api env:staging
 ```
 
-Sau đó lọc theo mã đợt thử đã in:
+Next, filter by the printed run code:
 
 ```text
-service:learning-api env:staging @lab_run:<MA_DOT_THU>
+service:learning-api env:staging @lab_run:<RUN_ID>
 ```
 
-Thay placeholder bằng giá trị thực. Để tìm sự kiện lỗi trong đợt đó:
+Replace the placeholder with the real value. To find the error event in that run:
 
 ```text
-service:learning-api env:staging @lab_run:<MA_DOT_THU> status:error
+service:learning-api env:staging @lab_run:<RUN_ID> status:error
 ```
 
-Reserved attributes như service và status không cần tiền tố @; thuộc tính riêng như lab_run dùng @. Không bắt buộc tạo facet trước khi tìm theo thuộc tính. [Log Search Syntax](https://docs.datadoghq.com/logs/explorer/search_syntax/)
+Reserved attributes like service and status do not need the @ prefix; custom attributes like lab_run use @. Creating facets is not required before searching by an attribute. [Log Search Syntax](https://docs.datadoghq.com/logs/explorer/search_syntax/)
 
-### 8.2. Mở một sự kiện để kiểm tra
+### 8.2. Opening an Event to Inspect
 
-Xác nhận:
+Verify:
 
-1. Đúng lab_run và sequence.
-2. Đúng service, source và môi trường.
-3. message là nội dung mong đợi.
-4. status phản ánh info hoặc error tương ứng.
-5. timestamp và thời gian hiển thị có ý nghĩa đúng.
-6. event_type là thuộc tính có thể tìm.
-7. Host phù hợp nguồn đã cấu hình.
+1. Correct lab_run and sequence.
+2. Correct service, source, and environment.
+3. message matches the expected content.
+4. status reflects info or error accordingly.
+5. timestamp and displayed time make sense.
+6. event_type is a searchable attribute.
+7. Host matches the configured source.
 
-Nếu một trường không đúng, ghi sự khác biệt cụ thể. Không chỉ kết luận “JSON chưa parse” khi thực tế các thuộc tính đã có nhưng thời gian hoặc status chưa được ánh xạ đúng.
+If a field is wrong, note the specific discrepancy. Do not simply conclude "JSON is not parsed" when attributes are actually present but time or status is not mapped properly.
 
-### 8.3. Đếm theo kỳ vọng
+### 8.3. Counting Against Expectations
 
-Một lần chạy mẫu phát ba sự kiện với cùng lab_run. Kiểm tra phạm vi đó có đủ các sequence dự kiến.
+One sample run emits three events with the same lab_run. Check that the scope contains all expected sequences.
 
-Nếu thiếu hoặc thừa, điều tra theo chặng:
+If missing or duplicated, investigate by stage:
 
-- Chương trình có thực sự ghi đủ không?
-- Có chạy lại nhiều lần nhưng dùng nhầm mã không?
-- Có bộ lọc hoặc chính sách dữ liệu nào làm sự kiện không còn trong kết quả không?
-- Có tuyến thu trùng hoặc cơ chế gửi lại liên quan không?
-- Khoảng thời gian có bao quát đầy đủ không?
+- Did the program actually write all of them?
+- Was it run multiple times with the wrong code used?
+- Are filters or data policies excluding events from results?
+- Is there a duplicate collection path or resend mechanism involved?
+- Does the timeframe cover everything adequately?
 
-Không dùng một truy vấn rộng hơn để che việc chưa tìm được đúng sự kiện thử.
+Do not use a broader query to mask the fact that the exact test events have not been found.
 
-## 9. Chẩn đoán theo dấu hiệu
+## 9. Diagnosing by Symptom
 
-| Hiện tượng | Điều nên kiểm tra |
+| Symptom | What to Check |
 |---|---|
-| Tệp chưa có dòng mới | Quyền ghi và quá trình phát log của ứng dụng |
-| Có dòng mới nhưng nguồn không hiện trong Agent | Cấu hình đã được nạp, đường dẫn và nguồn quản lý |
-| Agent báo lỗi đọc | Tài khoản collector, quyền đường dẫn và chính sách hệ thống |
-| Agent nhận nguồn nhưng không thấy sự kiện | Đường gửi, site, organization, thời gian và bộ lọc |
-| Có log nhưng không có thuộc tính | JSON hợp lệ, tiền tố văn bản, tuần tự hóa hai lần |
-| Có thuộc tính nhưng status sai | Trường mức độ và mapping |
-| Có timestamp nhưng sự kiện ở thời gian lạ | Múi giờ, định dạng và mapping thời gian |
-| Log gắn nhầm service | Giá trị trong cấu hình, payload và pipeline |
-| Sau rotation thì ngừng thu | Đường dẫn tệp mới, quyền tạo tệp và cấu hình rotation |
-| Thấy nhiều bản giống nhau | Nguồn thu trùng, nhiều cấu hình hoặc đặc điểm đường gửi |
+| File has no new lines | Write permissions and application log emission |
+| New lines exist but source absent in Agent | Configuration loaded, path, and managed source |
+| Agent reports read error | Collector account, path permissions, and system policies |
+| Agent recognizes source but no events visible | Delivery path, site, organization, timeframe, and filters |
+| Log appears without attributes | Valid JSON, text prefixes, double serialization |
+| Attributes exist but status is wrong | Level field and mapping |
+| Timestamp exists but events appear at strange times | Timezone, format, and timestamp mapping |
+| Logs assigned to wrong service | Values in config, payload, and pipeline |
+| Collection stops after rotation | New file path, file creation permissions, and rotation config |
+| Multiple identical copies appear | Duplicate collection sources, multiple configs, or delivery path behavior |
 
-Một event không xuất hiện trong kết quả tìm kiếm chưa chứng minh Agent không đọc nó. Cần kiểm tra cả chính sách xử lý và phạm vi dữ liệu mà tài khoản được xem.
+An event not appearing in search results does not prove the Agent failed to read it. Check processing policies and the data scope the account is permitted to view.
 
-## 10. Điều chỉnh cho Windows và macOS
+## 10. Adapting for Windows and macOS
 
 ### Windows
 
-Dùng vị trí cấu hình chính và thư mục conf.d của bản cài Windows. Trong YAML, đường dẫn dùng dấu nháy đơn giúp tránh hiểu nhầm escape:
+Use the main configuration location and conf.d directory of the Windows installation. In YAML, quoting paths with single quotes helps avoid escape misinterpretation:
 
 ```yaml
 logs:
@@ -349,74 +349,74 @@ logs:
       - env:staging
 ```
 
-Sửa log_path của chương trình mẫu theo tệp thực. Xác nhận ACL cho tài khoản dịch vụ và dùng lệnh quản lý Agent phù hợp.
+Update log_path in the sample program to the actual file. Verify ACLs for the service account and use the appropriate Agent management commands.
 
 ### macOS
 
-Dùng đường dẫn nguồn mà tài khoản ứng dụng ghi được và Agent đọc được. Cấu hình integration nằm dưới cây cấu hình Agent của macOS; không sao chép nguyên đường dẫn /etc của Linux.
+Use a source path that the application account can write and the Agent can read. Integration configuration resides under the macOS Agent configuration tree; do not copy Linux /etc paths verbatim.
 
-Các vị trí cấu hình mặc định theo nền tảng được mô tả trong tài liệu. [Agent Configuration Files](https://docs.datadoghq.com/agent/configuration/agent-configuration-files/)
+Default configuration locations by platform are described in the documentation. [Agent Configuration Files](https://docs.datadoghq.com/agent/configuration/agent-configuration-files/)
 
-Bài này chỉ thu một tệp trên host. Logs container cần thiết kế nguồn và cách truy cập riêng theo môi trường, không chỉ đổi một đường dẫn bất kỳ.
+This lesson only collects a single file on the host. Container logs require separate source design and access configuration per environment, not just changing an arbitrary path.
 
-## 11. Duy trì định dạng, dữ liệu và chi phí
+## 11. Maintaining Format, Data, and Cost
 
-Khi tuyến đầu tiên đã hoạt động, cần duy trì một hợp đồng log:
+Once the first pipeline works, maintain a log contract:
 
-- Tên trường ổn định.
-- Kiểu dữ liệu nhất quán.
-- Mức độ phản ánh đúng sự kiện.
-- Không chứa bí mật không cần thiết.
-- Thời gian có định dạng và múi giờ rõ.
-- Quy tắc service và môi trường không mâu thuẫn.
-- Rotation không làm mất quyền đọc.
+- Stable field names.
+- Consistent data types.
+- Severity levels accurately reflecting events.
+- No unnecessary secrets.
+- Clear time formats and timezones.
+- Non-conflicting service and environment rules.
+- Rotation that does not break read permissions.
 
-Mã request hoặc lab_run hữu ích để tìm một sự kiện. Chúng không cần trở thành tag của một metric tổng hợp có số lượng giá trị rất lớn.
+A request ID or lab_run is useful for finding a single event. They do not need to become tags on an aggregated metric with a very high number of values.
 
-Ghi log ở mức debug liên tục hoặc lặp cùng một sự kiện ở nhiều lớp có thể tạo lượng dữ liệu lớn. Hãy xác định câu hỏi vận hành và mức chi tiết cần thiết trước khi mở rộng.
+Continuously logging at debug level or repeating the same event across multiple layers can generate large data volumes. Define operational questions and required detail levels before expanding.
 
-Có JSON hợp lệ không có nghĩa nội dung đã phù hợp để thu. Quyết định dữ liệu nào nên ghi phải bắt đầu từ ứng dụng và mục đích sử dụng.
+Having valid JSON does not mean the content is appropriate to collect. Decisions about what data to log must start with the application and its intended use.
 
-## 12. Bài tập hoàn chỉnh
+## 12. Complete Exercise
 
-Thực hiện trên nguồn và host được giao:
+Execute on the assigned source and host:
 
-1. Chuẩn bị tệp cùng quyền ghi, đọc phù hợp.
-2. Bật thu logs và khai báo một nguồn tệp chính xác.
-3. Áp dụng cấu hình rồi xác nhận nguồn trong Agent.
-4. Chạy chương trình mẫu để phát ba sự kiện mới.
-5. Tìm theo lab_run trong Logs Explorer.
-6. Xác minh số lượng, sequence, thời gian và thuộc tính.
-7. Tìm riêng sự kiện error.
-8. Ghi bằng chứng và những giới hạn còn lại.
+1. Prepare the file with appropriate write and read permissions.
+2. Enable log collection and declare an exact file source.
+3. Apply configuration and confirm the source in the Agent.
+4. Run the sample program to emit three new events.
+5. Search by lab_run in Logs Explorer.
+6. Verify count, sequence, timestamp, and attributes.
+7. Search specifically for the error event.
+8. Record evidence and remaining limitations.
 
-Báo cáo đề xuất:
+Suggested report:
 
 ```text
-Host và môi trường:
-Nguồn tệp:
-Tên nguồn cấu hình:
-Thời điểm phát dữ liệu:
+Host and environment:
+File source:
+Configured source name:
+Data emission timestamp:
 lab_run:
-Số sự kiện dự kiến / tìm thấy:
-Thuộc tính đã xác minh:
-Truy vấn tái hiện:
-Lỗi hoặc giới hạn còn lại:
+Expected / found event count:
+Verified attributes:
+Reproducible query:
+Remaining errors or limitations:
 ```
 
-Không đưa khóa xác thực hoặc dữ liệu nhạy cảm vào báo cáo.
+Do not include authentication keys or sensitive data in the report.
 
-## 13. Tự kiểm tra kiến thức
+## 13. Knowledge Self-Check
 
-1. Vì sao nên dùng một JSON object trên mỗi dòng cho bài thực hành này?
-2. Dòng không có ký tự kết thúc gây vấn đề gì cho việc thu tệp?
-3. Bật logs_enabled và khai báo nguồn tệp phục vụ hai trách nhiệm nào?
-4. Service khác source ở ý nghĩa nào?
-5. Vì sao cần phát sự kiện mới sau khi collector sẵn sàng?
-6. Phân tích JSON khác ánh xạ status hoặc timestamp như thế nào?
-7. JSON object khác chuỗi chứa JSON ở đâu?
-8. Khi nào dùng @ trong truy vấn logs?
-9. Vì sao cần kiểm tra quyền sau log rotation?
-10. Những bằng chứng nào đủ để xác nhận ba sự kiện thử đã đi qua tuyến thu đúng?
+1. Why should you use one JSON object per line for this exercise?
+2. What problem does a line without a terminating newline cause for file collection?
+3. What two responsibilities do enabling logs_enabled and declaring a file source serve?
+4. How does service differ from source in meaning?
+5. Why should new events be emitted after the collector is ready?
+6. How does JSON parsing differ from mapping status or timestamp?
+7. Where does a JSON object differ from a string containing JSON?
+8. When do you use @ in log queries?
+9. Why is it necessary to check permissions after log rotation?
+10. What evidence is sufficient to confirm the three test events went through the right collection path?
 
-Một tuyến JSON log đạt yêu cầu cần giữ được ranh giới sự kiện, cấu trúc và ngữ cảnh từ tệp đến nơi tìm kiếm. Khi bạn có thể tìm lại đúng đợt thử bằng một mã tham chiếu và kiểm tra từng thuộc tính, việc mở rộng sang log ứng dụng thực sẽ có nền tảng rõ ràng.
+A satisfactory JSON log pipeline preserves event boundaries, structure, and context from file to search destination. Once you can retrieve an exact test run using a reference code and inspect each attribute, expanding to real application logs rests on a clear foundation.

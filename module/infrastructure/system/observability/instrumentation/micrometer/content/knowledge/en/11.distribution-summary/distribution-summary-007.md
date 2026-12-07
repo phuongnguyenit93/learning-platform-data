@@ -1,17 +1,17 @@
-# Cửa sổ thống kê và tác động khi không có quan sát mới
+# Statistics Windows and Behavior When There Are No New Observations
 
-## DistributionSummary ghi nhận phân phối của các giá trị
+## DistributionSummary Records Value Distributions
 
-Micrometer cung cấp **DistributionSummary** để ghi nhận phân phối của một đại lượng số không nhất thiết là thời gian. Ví dụ thường gặp là kích thước request hoặc response, dung lượng file, số phần tử trong một lô, số bản ghi xử lý mỗi batch, hoặc giá trị tải được tính cho từng lần thực thi.
+Micrometer provides **DistributionSummary** to record the distribution of numeric quantities that are not necessarily durations. Common examples are request or response size, file size, number of items in a lot, number of records processed per batch, or load value computed per execution.
 
-Mỗi lần gọi **record(value)** tạo một quan sát. Từ các quan sát đó, DistributionSummary cung cấp các thống kê như số lượng mẫu (count), tổng các giá trị (total amount), giá trị lớn nhất (max) và, nếu được cấu hình, percentile hoặc histogram.
+Each call to **record(value)** creates an observation. From those observations, DistributionSummary provides statistics such as sample count, total amount, maximum value (max), and, if configured, percentiles or histograms.
 
-Ví dụ:
+Example:
 
 ~~~java
 DistributionSummary payloadSize = DistributionSummary
     .builder("http.request.payload.size")
-    .description("Kich thuoc request payload")
+    .description("Request payload size")
     .baseUnit("bytes")
     .register(registry);
 
@@ -20,43 +20,43 @@ payloadSize.record(2048);
 payloadSize.record(4096);
 ~~~
 
-Trong ví dụ này có ba quan sát. Count là 3, tổng giá trị là 7.168 byte, trung bình là khoảng 2.389,33 byte và max là 4.096 byte. Các con số này mô tả những gì registry hiện đang lưu hoặc xuất theo mô hình thống kê của nó.
+In this example there are three observations. Count is 3, total amount is 7,168 bytes, average is approximately 2,389.33 bytes, and max is 4,096 bytes. These numbers describe what the registry currently stores or exports under its statistical model.
 
-Một điểm cần chú ý là không phải mọi thống kê đều có cùng phạm vi thời gian. Count và tổng giá trị thường có tính tích lũy trong registry dạng cumulative; max và percentile của Micrometer có thể được tính theo cửa sổ thời gian. Registry dạng step hoặc backend có thể xuất dữ liệu theo khoảng thu thập riêng. Vì vậy, cần hiểu phạm vi của từng phép đo trước khi diễn giải dashboard.
+One important point is that not all statistics share the same time scope. Count and total amount are typically cumulative in a cumulative registry; Micrometer's max and percentiles can be computed over a time window. A step registry or backend may export data over its own collection interval. Therefore, you must understand the scope of each measurement before interpreting dashboards.
 
-## Hai loại phạm vi thống kê
+## Two Types of Statistical Scope
 
-### Thống kê tích lũy
+### Cumulative Statistics
 
-Count và total amount thường phản ánh tổng số quan sát và tổng giá trị đã ghi nhận kể từ khi meter bắt đầu hoạt động trong một registry cumulative.
+Count and total amount typically reflect the total number of observations and total recorded value since the meter became active in a cumulative registry.
 
-Ví dụ, nếu ba lần ghi lần lượt là 10, 20 và 30, count là 3 và total amount là 60. Nếu sau đó không có quan sát mới, các giá trị tích lũy này không tự giảm về 0; chúng giữ nguyên cho đến khi có quan sát tiếp theo hoặc vòng đời registry/tiến trình kết thúc.
+For example, if three recordings are 10, 20, and 30, count is 3 and total amount is 60. If there are no new observations afterward, these cumulative values do not automatically drop to 0; they remain unchanged until the next observation occurs or the registry/process lifecycle ends.
 
-Từ count và total amount có thể tính trung bình:
+From count and total amount, you can calculate the mean:
 
 `mean = totalAmount / count`
 
-Nếu count bằng 0, không có trung bình có ý nghĩa để tính. Không nên coi 0 là một quan sát thực tế trong trường hợp chưa có dữ liệu.
+If count is 0, there is no meaningful mean to calculate. You should not treat 0 as an actual observation when there is no data yet.
 
-### Thống kê theo cửa sổ thời gian
+### Time-Windowed Statistics
 
-Một số thống kê như max và percentile trong Micrometer được thiết kế để phản ánh các quan sát gần đây. Điều này giúp số đo vận hành phản ứng với trạng thái hiện tại thay vì bị chi phối mãi mãi bởi một giá trị cực đại từ rất lâu trước đó.
+Some statistics in Micrometer, such as max and percentiles, are designed to reflect recent observations. This allows operational metrics to react to current state rather than being permanently dominated by an extreme value from long ago.
 
-Micrometer hỗ trợ cấu hình thời gian hết hạn của thống kê phân phối thông qua **distributionStatisticExpiry** và số vùng đệm qua **distributionStatisticBufferLength**. Các cấu hình này ảnh hưởng cửa sổ mà những thống kê theo thời gian giữ lại dữ liệu.
+Micrometer supports configuring the expiration time of distribution statistics via **distributionStatisticExpiry** and the number of buffer segments via **distributionStatisticBufferLength**. These settings affect the window over which time-based statistics retain data.
 
-Nếu expiry là 1 phút và buffer length là 3, cửa sổ lưu trữ xấp xỉ 3 phút. Khi các vùng đệm luân phiên, dữ liệu cũ hết hạn dần và không còn ảnh hưởng đến max hoặc percentile của cửa sổ hiện tại.
+If expiry is 1 minute and buffer length is 3, the retention window is approximately 3 minutes. As buffer segments rotate, old data gradually expires and no longer affects max or percentiles in the current window.
 
-Không nên hiểu expiry là chu kỳ scrape. Expiry điều khiển vòng đời của thống kê trong Micrometer; scrape hoặc push điều khiển thời điểm backend thu thập dữ liệu. Hai khoảng thời gian này có thể khác nhau.
+Do not mistake expiry for the scrape interval. Expiry controls the lifecycle of statistics inside Micrometer; scrape or push controls when the backend collects data. These two intervals can differ.
 
-## Cửa sổ thống kê được cấu hình như thế nào?
+## How Are Statistics Windows Configured?
 
-### Expiry và buffer length
+### Expiry and Buffer Length
 
-**distributionStatisticExpiry** xác định thời gian tồn tại của một vùng thống kê. **distributionStatisticBufferLength** xác định số vùng được giữ trong cấu trúc cửa sổ. Tổng cửa sổ xấp xỉ bằng tích hai giá trị:
+**distributionStatisticExpiry** determines the lifetime of a statistical segment. **distributionStatisticBufferLength** determines how many segments are retained in the window structure. Total window duration is approximately the product of the two values:
 
 `windowDuration = expiry × bufferLength`
 
-Ví dụ:
+Example:
 
 ~~~java
 DistributionSummary payloadSize = DistributionSummary
@@ -67,64 +67,64 @@ DistributionSummary payloadSize = DistributionSummary
     .register(registry);
 ~~~
 
-Cấu hình này giữ các thống kê theo cửa sổ trong khoảng xấp xỉ ba phút. Các quan sát cũ được loại dần khi vùng thống kê tương ứng hết hạn.
+This configuration retains windowed statistics for approximately three minutes. Old observations are phased out as their corresponding statistical segments expire.
 
-Giá trị mặc định của expiry thường dựa trên step của registry nếu registry có step; nếu không có step, Micrometer sử dụng một khoảng mặc định. Buffer length mặc định thường là 3. Cấu hình cụ thể có thể được điều chỉnh bởi registry, cấu hình toàn cục hoặc MeterFilter, nên cần kiểm tra giá trị thực tế của ứng dụng thay vì giả định mọi backend có cùng cửa sổ.
+The default value of expiry is typically based on the registry's step if the registry has one; if there is no step, Micrometer uses a default interval. Default buffer length is typically 3. Specific settings can be adjusted by the registry, global configuration, or `MeterFilter`, so verify the application's actual values instead of assuming every backend shares the same window.
 
-### Tác động của việc chọn cửa sổ
+### Impact of Window Selection
 
-Cửa sổ ngắn giúp max và percentile phản ánh nhanh các thay đổi gần đây. Tuy nhiên, nếu lưu lượng thưa hoặc quan sát đến không đều, cửa sổ có thể nhanh chóng không còn mẫu để tính thống kê.
+Short windows help max and percentiles reflect recent changes quickly. However, if traffic is sparse or observations arrive irregularly, the window can quickly run out of samples for computing statistics.
 
-Cửa sổ dài giữ lại nhiều quan sát hơn và làm số đo ổn định hơn, nhưng một đỉnh bất thường có thể tiếp tục ảnh hưởng đến max hoặc percentile trong thời gian lâu hơn.
+Long windows retain more observations and make metrics steadier, but an unusual spike can continue to affect max or percentiles for longer.
 
-Buffer length lớn hơn giữ nhiều vùng thời gian hơn, đồng thời tăng bộ nhớ và chi phí lưu trữ nội bộ. Không nên tăng buffer chỉ để cố giữ dữ liệu lịch sử dài hạn; DistributionSummary không thay thế hệ thống lưu trữ metrics hoặc dữ liệu sự kiện.
+A larger buffer length retains more time segments, while also increasing memory and internal storage overhead. Do not increase the buffer just to try to retain long-term historical data; DistributionSummary does not replace a metrics storage system or event store.
 
-Hãy chọn expiry và buffer length theo mục tiêu:
+Choose expiry and buffer length according to your goal:
 
-- Muốn phát hiện biến động gần đây nhanh: dùng cửa sổ ngắn, phù hợp với tần suất thu thập.
-- Muốn percentile ổn định hơn khi lưu lượng không đều: cân nhắc cửa sổ dài hơn.
-- Muốn giữ lịch sử trong nhiều giờ hoặc nhiều ngày: dựa vào backend metrics có retention phù hợp, không dựa vào buffer của một meter trong bộ nhớ.
-- Muốn kiểm soát tài nguyên: đo số meter, cardinality và chi phí histogram trước khi mở rộng cửa sổ.
+- Want to detect recent fluctuations quickly: use a short window suited to collection frequency.
+- Want steadier percentiles under uneven traffic: consider a longer window.
+- Want to keep history for hours or days: rely on a metrics backend with suitable retention, not an in-memory meter buffer.
+- Want to control resources: measure meter count, cardinality, and histogram cost before widening the window.
 
-## Điều gì xảy ra khi không có quan sát mới?
+## What Happens When There Are No New Observations?
 
-Đây là điểm dễ gây hiểu nhầm khi đọc DistributionSummary.
+This is a common point of confusion when reading DistributionSummary.
 
-Giả sử ứng dụng ghi nhận một payload lớn 8 MiB, sau đó không có request nào trong vài phút. Count và total amount của một registry cumulative vẫn phản ánh quan sát đã xảy ra. Nhưng max theo cửa sổ có thể trở về 0 khi vùng thống kê chứa giá trị đó hết hạn. Các percentile theo cửa sổ cũng không còn phản ánh mẫu cũ sau khi các vùng tương ứng hết hạn; cách giá trị được biểu diễn hoặc xuất có thể phụ thuộc registry và backend.
+Suppose an application records a large 8 MiB payload, and then receives no requests for several minutes. Count and total amount in a cumulative registry still reflect the observation that occurred. However, the windowed max may return to 0 when the statistical segment containing that value expires. Windowed percentiles also cease to reflect old samples after the corresponding segments expire; how the values are represented or exported can depend on the registry and backend.
 
-Như vậy, dashboard có thể đồng thời hiển thị:
+Thus, a dashboard may simultaneously display:
 
-- Count vẫn giữ tổng số quan sát đã ghi.
-- Total amount vẫn giữ tổng giá trị tích lũy.
-- Max theo cửa sổ trở về 0 sau khi không còn mẫu trong cửa sổ.
-- Percentile theo cửa sổ không còn đại diện cho phân phối cũ khi dữ liệu đã hết hạn.
+- Count still holding the total number of recorded observations.
+- Total amount still holding the cumulative sum of values.
+- Windowed max returning to 0 once no samples remain in the window.
+- Windowed percentiles no longer representing the old distribution once data has expired.
 
-Điều này không nhất thiết là lỗi hoặc dữ liệu bị xóa khỏi backend. Đó là khác biệt giữa thống kê tích lũy và thống kê có thời hạn. Khi đọc biểu đồ, phải biết mỗi series biểu diễn loại thống kê nào và có phạm vi thời gian ra sao.
+This is not necessarily a bug or data being deleted from the backend. It is the difference between cumulative statistics and time-bounded statistics. When reading a chart, you must know which type of statistic each series represents and what time scope it has.
 
-Với registry dạng step, count và total amount có thể được xuất theo từng step thay vì tích lũy toàn bộ vòng đời. Khi không có quan sát trong step mới, giá trị của step đó có thể bằng 0, dù tổng lịch sử ở backend vẫn còn nếu backend lưu các điểm trước đó. Vì vậy, không nên khẳng định count và sum luôn là lifetime cumulative trên mọi registry.
+With a step registry, count and total amount may be exported per step rather than accumulated across the entire lifecycle. When there are no observations in a new step, that step's value may be 0, even though historical totals remain in the backend if the backend stored previous data points. Therefore, do not assert that count and sum are always lifetime cumulative across all registries.
 
-### Không có mẫu không đồng nghĩa giá trị đo bằng 0
+### No Samples Does Not Mean the Measured Value Is 0
 
-Nếu không có request mới, không có nghĩa payload size bằng 0. Nó chỉ có nghĩa không có quan sát payload mới trong khoảng đó.
+Having no new requests does not mean payload size is 0. It only means there were no new payload observations in that interval.
 
-Tương tự, không có batch mới không có nghĩa số bản ghi mỗi batch bằng 0. Nếu ứng dụng ghi một DistributionSummary chỉ khi batch hoàn tất, khoảng không có batch sẽ không tạo thêm mẫu.
+Similarly, having no new batches does not mean the number of records per batch is 0. If an application records a DistributionSummary only when a batch completes, intervals with no batches produce no additional samples.
 
-Dashboard nên phân biệt:
+Dashboards should distinguish:
 
-- **Không có quan sát:** không có mẫu mới trong khoảng thời gian.
-- **Có quan sát bằng 0:** ứng dụng thực sự gọi record(0) và giá trị 0 là hợp lệ.
-- **Series không còn được xuất:** có thể do meter bị gỡ, registry dừng, scrape thất bại hoặc backend áp dụng chính sách xử lý dữ liệu cũ.
+- **No observations:** no new samples during the time interval.
+- **Observation equal to 0:** the application actually called `record(0)` and 0 is a valid value.
+- **Series no longer exported:** possibly because the meter was removed, the registry stopped, scraping failed, or the backend applied a stale-data policy.
 
-Không nên thay dữ liệu thiếu bằng số 0 nếu điều đó làm thay đổi ý nghĩa thống kê. Một hệ thống không nhận request và một hệ thống nhận request có payload rỗng là hai trạng thái khác nhau.
+Do not replace missing data with 0 if doing so alters statistical meaning. A system receiving no requests and a system receiving requests with empty payloads are two different states.
 
-## Ví dụ theo dõi cửa sổ và giá trị max
+## Example Tracking Window and Max Value
 
-Có thể cấu hình DistributionSummary với expiry và buffer length để kiểm soát cửa sổ thống kê:
+You can configure DistributionSummary with expiry and buffer length to control the statistics window:
 
 ~~~java
 DistributionSummary batchSize = DistributionSummary
     .builder("import.batch.records")
-    .description("So ban ghi trong moi batch import")
+    .description("Number of records in each import batch")
     .baseUnit("records")
     .distributionStatisticExpiry(Duration.ofSeconds(30))
     .distributionStatisticBufferLength(2)
@@ -135,17 +135,17 @@ batchSize.record(250);
 batchSize.record(180);
 ~~~
 
-Với cấu hình trên, cửa sổ thống kê xấp xỉ 60 giây. Trong khoảng cửa sổ còn chứa các quan sát này, max là 250. Nếu không có quan sát mới và các vùng thống kê chứa những mẫu này hết hạn, max theo cửa sổ có thể trở về 0.
+With the configuration above, the statistics window is approximately 60 seconds. While the window still holds these observations, max is 250. If there are no new observations and the statistical segments containing these samples expire, the windowed max may return to 0.
 
-Count và total amount của registry cumulative vẫn phản ánh ba quan sát và tổng 530 records. Nếu dùng registry dạng step, cách xuất count và total có thể theo step của registry, nên cần đối chiếu với backend đang sử dụng.
+Count and total amount in a cumulative registry still reflect three observations and a total of 530 records. If using a step registry, how count and total are exported may follow the registry's step, so verify against the backend in use.
 
-Không nên viết kiểm thử bằng cách chờ thời gian thật để xác nhận expiry. Hãy dùng clock có thể điều khiển nếu phiên bản Micrometer và fixture kiểm thử cho phép, hoặc kiểm thử cấu hình và hành vi tại tầng registry phù hợp.
+Do not write tests that wait in real time to verify expiry. Use a controllable clock if the Micrometer version and test fixture allow it, or test configuration and behavior at the appropriate registry layer.
 
-## Percentile và histogram trong cửa sổ thống kê
+## Percentiles and Histograms Within the Statistics Window
 
-### Percentile theo cửa sổ
+### Windowed Percentiles
 
-Có thể yêu cầu Micrometer tính percentile phía ứng dụng:
+You can ask Micrometer to compute application-side percentiles:
 
 ~~~java
 DistributionSummary summary = DistributionSummary
@@ -156,13 +156,13 @@ DistributionSummary summary = DistributionSummary
     .register(registry);
 ~~~
 
-Các percentile p50, p95 và p99 được tính từ phân phối quan sát trong phạm vi thống kê của meter. Khi không có mẫu mới và dữ liệu cũ hết hạn khỏi cửa sổ, percentile không còn mô tả các quan sát trước đó. Giá trị cụ thể mà API hoặc backend xuất cho cửa sổ rỗng có thể phụ thuộc loại registry; không nên diễn giải nó như một percentile bằng 0 nếu không có mẫu.
+The percentiles p50, p95, and p99 are computed from the observation distribution within the meter's statistical scope. When there are no new samples and old data expires from the window, percentiles no longer describe previous observations. The exact value exported by the API or backend for an empty window can depend on registry type; do not interpret it as a 0 percentile if there are no samples.
 
-Percentile phía ứng dụng hữu ích để xem phân phối cục bộ của một instance. Không thể cộng hoặc lấy trung bình p95 của nhiều instance để tạo p95 chính xác toàn hệ thống.
+Application-side percentiles are useful for viewing the local distribution of a single instance. You cannot sum or average p95 across multiple instances to produce an accurate system-wide p95.
 
-### Histogram và ranh giới bucket
+### Histograms and Bucket Boundaries
 
-Có thể xuất histogram để backend tổng hợp các quan sát theo bucket:
+You can export histograms so the backend aggregates observations by bucket:
 
 ~~~java
 DistributionSummary summary = DistributionSummary
@@ -177,30 +177,30 @@ DistributionSummary summary = DistributionSummary
     .register(registry);
 ~~~
 
-Trong ví dụ, các ngưỡng SLO được biểu diễn theo byte: 1 KiB, 4 KiB và 16 KiB. Cần bảo đảm giá trị ghi vào summary cũng được chuẩn hóa về byte.
+In the example, the SLO thresholds are expressed in bytes: 1 KiB, 4 KiB, and 16 KiB. Ensure values recorded into the summary are also normalized to bytes.
 
-Histogram có thể giúp tổng hợp phân phối giữa nhiều instance nếu backend hỗ trợ và các instance dùng cùng cấu hình bucket. Tuy nhiên, cách histogram được xuất và lưu có thể khác theo registry. Một backend có thể cung cấp bucket tích lũy; registry hoặc backend khác có thể áp dụng cửa sổ hoặc step riêng.
+Histograms can help aggregate distributions across multiple instances if the backend supports it and instances share the same bucket configuration. However, how histograms are exported and stored can vary by registry. One backend may provide cumulative buckets; another registry or backend may apply its own window or step.
 
-Không đồng nhất cửa sổ percentile phía client với cửa sổ truy vấn của backend. Một truy vấn trong 5 phút ở Prometheus không tự động làm cho percentile phía client trở thành percentile 5 phút; dữ liệu percentile đã được tính tại ứng dụng theo cửa sổ của meter.
+Do not equate the client-side percentile window with the backend query window. A 5-minute query in Prometheus does not automatically turn client-side percentiles into 5-minute percentiles; percentile data has already been calculated in the application using the meter's window.
 
-## Count, total amount, max và mean
+## Count, Total Amount, Max, and Mean
 
-Bốn đại lượng thường được dùng để diễn giải DistributionSummary:
+Four metrics are commonly used to interpret DistributionSummary:
 
-| Thống kê | Ý nghĩa | Câu hỏi vận hành |
+| Statistic | Meaning | Operational Question |
 |---|---|---|
-| Count | Số quan sát đã ghi nhận | Có bao nhiêu lần ghi nhận? |
-| Total amount | Tổng các giá trị đã ghi nhận | Tổng dung lượng hoặc số lượng đã xử lý là bao nhiêu? |
-| Max | Giá trị lớn nhất trong phạm vi thống kê mà registry áp dụng | Quan sát lớn nhất gần đây là bao nhiêu? |
-| Mean | Total amount chia cho count trong cùng phạm vi | Giá trị trung bình của các quan sát là bao nhiêu? |
+| Count | Number of recorded observations | How many recordings occurred? |
+| Total amount | Sum of recorded values | What is the total volume or quantity processed? |
+| Max | Largest value within the statistical scope applied by the registry | What is the largest recent observation? |
+| Mean | Total amount divided by count within the same scope | What is the average value of observations? |
 
-Phải bảo đảm count và total amount được lấy từ cùng phạm vi thời gian khi tính mean. Nếu count là count của step hiện tại nhưng total amount là tổng tích lũy, phép chia sẽ sai. Nếu max là time-window max còn count là lifetime count, không thể dùng chúng để suy ra một phân phối chung.
+Ensure count and total amount come from the same time scope when computing mean. If count is for the current step while total amount is a cumulative sum, the division will be wrong. If max is a time-window max while count is a lifetime count, you cannot use them to infer a single shared distribution.
 
-Ví dụ, count tích lũy là 1.000 và total amount tích lũy là 5.000.000 byte thì mean tích lũy là 5.000 byte. Max theo cửa sổ là 50.000 byte chỉ cho biết giá trị lớn nhất trong cửa sổ hiện tại, không phải giá trị lớn nhất trong toàn bộ 1.000 quan sát lịch sử.
+For example, if cumulative count is 1,000 and cumulative total amount is 5,000,000 bytes, the cumulative mean is 5,000 bytes. A windowed max of 50,000 bytes only indicates the largest value in the current window, not the largest value across all 1,000 historical observations.
 
-## Tích hợp với Spring Boot
+## Integrating with Spring Boot
 
-Trong Spring Boot, nên inject MeterRegistry và đăng ký DistributionSummary một lần trong component quản lý phép đo:
+In Spring Boot, inject `MeterRegistry` and register `DistributionSummary` once in a component managing measurements:
 
 ~~~java
 @Component
@@ -211,7 +211,7 @@ public class BatchMetrics {
     public BatchMetrics(MeterRegistry registry) {
         this.batchSize = DistributionSummary
             .builder("import.batch.records")
-            .description("So ban ghi trong moi batch import")
+            .description("Number of records in each import batch")
             .baseUnit("records")
             .distributionStatisticExpiry(Duration.ofMinutes(1))
             .distributionStatisticBufferLength(3)
@@ -224,17 +224,17 @@ public class BatchMetrics {
 }
 ~~~
 
-Mỗi lần batch hoàn tất, component ghi một quan sát. Nếu không có batch mới, không có record nào được thêm. Những thống kê tích lũy và thống kê theo cửa sổ sẽ thay đổi theo quy tắc riêng của registry.
+Each time a batch completes, the component records one observation. If there are no new batches, no recordings are added. Cumulative statistics and windowed statistics will change according to the registry's own rules.
 
-Có thể cấu hình chung các thống kê phân phối qua **MeterFilter** nếu muốn áp dụng expiry, buffer length, percentile hoặc histogram cho một nhóm meter. Tuy nhiên, nên tránh áp dụng cấu hình nặng cho mọi meter một cách mặc định. Histogram và nhiều percentile có thể làm tăng số chuỗi dữ liệu, bộ nhớ và chi phí backend.
+Distribution statistics can be configured centrally through a **MeterFilter** if you want to apply expiry, buffer length, percentiles, or histograms to a group of meters. However, avoid applying heavy configurations to every meter by default. Histograms and multiple percentiles can increase series count, memory usage, and backend cost.
 
-Nếu ứng dụng chạy nhiều instance, cần dùng cùng quy ước đơn vị, tag, expiry, buffer length và cấu hình histogram cho các meter có ý nghĩa giống nhau. Sự khác biệt cấu hình có thể khiến dashboard so sánh các thống kê không cùng phạm vi.
+If the application runs multiple instances, use the same conventions for units, tags, expiry, buffer length, and histogram settings on meters with the same meaning. Configuration differences can cause dashboards to compare statistics with mismatched scopes.
 
-## Kiểm thử khi không có quan sát mới
+## Testing When There Are No New Observations
 
-### Kiểm tra count và total amount
+### Checking Count and Total Amount
 
-SimpleMeterRegistry có thể xác nhận count và total amount thay đổi khi record:
+`SimpleMeterRegistry` can confirm that `count` and `totalAmount` change on `record`:
 
 ~~~java
 SimpleMeterRegistry registry = new SimpleMeterRegistry();
@@ -251,72 +251,72 @@ assertThat(summary.count()).isEqualTo(2);
 assertThat(summary.totalAmount()).isEqualTo(400.0);
 ~~~
 
-Nếu không gọi record thêm, count và total amount của registry cumulative vẫn giữ nguyên. Kiểm thử này không chứng minh hành vi của registry dạng step.
+If `record` is not called again, `count` and `totalAmount` in a cumulative registry remain unchanged. This test does not prove the behavior of a step registry.
 
-### Kiểm tra max theo cửa sổ
+### Checking Windowed Max
 
-Với cấu hình expiry và buffer length, max có thể hết hạn khi không còn quan sát mới trong cửa sổ. Để kiểm thử chính xác, cần kiểm soát clock mà registry dùng hoặc dùng fixture hỗ trợ thời gian giả lập. Không nên dùng Thread.sleep với thời lượng thật vì test chậm và dễ không ổn định.
+With expiry and buffer length configured, `max` can expire when there are no new observations in the window. To test accurately, control the clock used by the registry or use a fixture supporting simulated time. Do not use `Thread.sleep` with real durations because tests become slow and flaky.
 
-Cần kiểm tra riêng:
+Verify separately:
 
-1. Sau khi ghi các giá trị, max phản ánh giá trị lớn nhất trong cửa sổ.
-2. Khi thời gian trôi qua và vùng chứa quan sát cũ hết hạn, max không còn bị giữ bởi giá trị cũ.
-3. Khi có quan sát mới, thống kê cửa sổ phản ánh dữ liệu mới.
-4. Count và total amount có hành vi phù hợp với loại registry cumulative hoặc step đang kiểm thử.
-5. Exporter và backend biểu diễn dữ liệu rỗng hoặc series không có mẫu theo cách dự kiến.
+1. After recording values, `max` reflects the largest value in the window.
+2. As time passes and segments holding old observations expire, `max` is no longer held by the old value.
+3. When new observations arrive, windowed statistics reflect the new data.
+4. `count` and `totalAmount` behave consistently with the cumulative or step registry under test.
+5. The exporter and backend represent empty data or sampleless series as expected.
 
-SimpleMeterRegistry hữu ích cho logic meter cơ bản, nhưng không thay thế kiểm thử registry exporter. Với Prometheus, OTLP hoặc backend khác, cần kiểm tra payload và truy vấn thực tế vì naming convention, step, histogram và cách biểu diễn mẫu rỗng có thể khác nhau.
+`SimpleMeterRegistry` is useful for basic meter logic, but does not replace registry exporter tests. For Prometheus, OTLP, or other backends, verify the actual payload and queries because naming conventions, step behavior, histograms, and empty-sample representation can differ.
 
-## Diễn giải dashboard khi lưu lượng ngừng
+## Interpreting Dashboards When Traffic Stops
 
-Khi hệ thống tạm ngừng nhận request hoặc batch, dashboard có thể cho thấy count và total amount giữ nguyên, trong khi max hoặc percentile theo cửa sổ giảm hoặc hết hiệu lực. Điều này phản ánh việc không có quan sát mới và dữ liệu trong cửa sổ đã hết hạn.
+When the system temporarily stops receiving requests or batches, dashboards may show `count` and `totalAmount` staying flat while windowed `max` or percentiles drop or become inactive. This reflects the absence of new observations and the expiration of data in the window.
 
-Một dashboard tốt nên:
+A good dashboard should:
 
-- Hiển thị count hoặc rate để cho biết có quan sát mới hay không.
-- Hiển thị total amount hoặc rate của tổng lượng nếu cần đo throughput.
-- Ghi rõ max và percentile có phạm vi cửa sổ.
-- Tránh hiển thị giá trị 0 như thể đã quan sát một payload rỗng khi thực tế không có mẫu.
-- Phân biệt series không có dữ liệu, scrape thất bại và giá trị đo bằng 0.
-- Đồng bộ khoảng truy vấn với expiry, buffer length và step của registry.
+- Display `count` or its rate to show whether new observations are arriving.
+- Display `totalAmount` or the rate of total amount if measuring throughput.
+- Label clearly that `max` and percentiles are windowed.
+- Avoid displaying 0 as if an empty payload were observed when there are actually no samples.
+- Distinguish series with no data, failed scrapes, and measured values of 0.
+- Align query windows with the registry's expiry, buffer length, and step.
 
-Nếu cần cảnh báo "không có quan sát mới", nên dựa trên count/rate hoặc một tín hiệu heartbeat phù hợp, không suy luận chỉ từ max bằng 0. Max bằng 0 có thể là hệ quả của cửa sổ đã hết hạn, hoặc cũng có thể là giá trị thực nếu ứng dụng ghi nhận các quan sát bằng 0. Phải xem count và ngữ cảnh thu thập cùng lúc.
+If you need an alert for "no new observations", base it on `count`/rate or an appropriate heartbeat signal, rather than inferring solely from `max` being 0. A `max` of 0 can be the result of an expired window, or it can be an actual value if the application records 0 observations. Inspect `count` and collection context together.
 
-## Những sai lầm thường gặp
+## Common Mistakes
 
-**Cho rằng mọi thống kê có cùng phạm vi thời gian.** Count và total amount có thể tích lũy, trong khi max và percentile có thể theo cửa sổ. Đọc từng đại lượng theo đúng semantics của registry.
+**Assuming all statistics share the same time scope.** Count and total amount may be cumulative, while max and percentiles may be windowed. Read each metric according to the registry's exact semantics.
 
-**Coi max trở về 0 là ứng dụng vừa ghi nhận giá trị 0.** Max theo cửa sổ có thể hết hạn khi không có quan sát mới. Kiểm tra count và khoảng thời gian cùng lúc.
+**Treating max returning to 0 as the application just recording 0.** Windowed max can expire when there are no new observations. Check count and time range together.
 
-**Coi không có quan sát là một quan sát bằng 0.** Không có request mới khác với request có payload rỗng. Không tự thay dữ liệu thiếu bằng số 0.
+**Treating no observations as a 0 observation.** Having no new requests is different from receiving a request with an empty payload. Do not replace missing data with 0.
 
-**Đặt expiry bằng chu kỳ scrape mà không xem xét buffer length.** Cửa sổ thống kê xấp xỉ expiry nhân buffer length. Cần tính tổng thời gian giữ mẫu và đối chiếu với mục tiêu vận hành.
+**Setting expiry equal to the scrape interval without considering buffer length.** The statistics window is approximately expiry times buffer length. Calculate total sample retention time and compare against operational goals.
 
-**Dùng buffer dài để thay retention backend.** Buffer của meter phục vụ thống kê gần đây trong ứng dụng, không phải kho lịch sử dài hạn.
+**Using long buffers instead of backend retention.** Meter buffers serve recent in-application statistics, not long-term historical storage.
 
-**So sánh percentile giữa các instance bằng phép trung bình.** Percentile phía client không cộng gộp chính xác. Dùng histogram có bucket tương thích nếu backend hỗ trợ tổng hợp.
+**Comparing percentiles across instances by averaging.** Client-side percentiles do not aggregate accurately. Use histograms with compatible buckets if the backend supports aggregation.
 
-**Không thống nhất đơn vị và cấu hình phân phối giữa các instance.** Dữ liệu cùng tên nhưng khác đơn vị hoặc bucket không thể so sánh đáng tin cậy.
+**Not aligning units and distribution configuration across instances.** Data with the same name but different units or buckets cannot be compared reliably.
 
-**Dùng max để phát hiện không có traffic.** Max bằng 0 có thể do cửa sổ rỗng hoặc quan sát bằng 0. Dùng count/rate và tín hiệu hoạt động phù hợp.
+**Using max to detect missing traffic.** A max of 0 can result from an empty window or 0 observations. Use count/rate and proper liveness signals.
 
-## Checklist thiết kế DistributionSummary
+## DistributionSummary Design Checklist
 
-Trước khi đưa DistributionSummary vào vận hành, hãy xác minh:
+Before putting a DistributionSummary into production, verify:
 
-1. Đại lượng cần đo có phù hợp với DistributionSummary không?
-2. Tên meter, description và base unit có mô tả đúng giá trị record không?
-3. Giá trị đầu vào có được chuẩn hóa về cùng đơn vị không?
-4. Count và total amount đang được backend xuất theo cumulative hay step?
-5. Max và percentile có phạm vi cửa sổ nào?
-6. Expiry và buffer length tạo ra tổng cửa sổ bao lâu?
-7. Khi không có quan sát mới, dashboard phân biệt dữ liệu hết hạn và giá trị 0 như thế nào?
-8. Percentile phía client hay histogram phía backend phù hợp với nhu cầu tổng hợp?
-9. Các instance có dùng cùng đơn vị, tag và cấu hình phân phối không?
-10. Kiểm thử có bao phủ cả trường hợp có mẫu, không có mẫu và dữ liệu hết hạn không?
+1. Is the quantity to measure suitable for DistributionSummary?
+2. Do the meter name, description, and base unit accurately describe recorded values?
+3. Are input values normalized to the same unit?
+4. Are count and total amount exported by the backend as cumulative or step?
+5. What window scope do max and percentiles have?
+6. What total window duration do expiry and buffer length produce?
+7. When there are no new observations, how does the dashboard distinguish expired data from a value of 0?
+8. Are client-side percentiles or backend histograms appropriate for aggregation needs?
+9. Do all instances share the same units, tags, and distribution settings?
+10. Do tests cover having samples, having no samples, and data expiration?
 
-## Kết luận
+## Conclusion
 
-DistributionSummary ghi nhận các quan sát số và cung cấp count, total amount cùng các thống kê phân phối. Cần phân biệt thống kê tích lũy với thống kê theo cửa sổ: count và tổng giá trị thường giữ dữ liệu tích lũy trong registry cumulative, trong khi max và percentile có thể hết hạn khi không còn quan sát mới trong cửa sổ.
+DistributionSummary records numeric observations and provides count, total amount, and distribution statistics. It is essential to distinguish cumulative statistics from windowed statistics: count and total amount typically keep cumulative data in a cumulative registry, while max and percentiles can expire when no new observations remain in the window.
 
-Expiry và buffer length quyết định khoảng thời gian các thống kê theo cửa sổ giữ ảnh hưởng của mẫu cũ. Khi không có quan sát mới, đừng vội diễn giải max bằng 0 hoặc percentile không còn giá trị như một quan sát bằng 0. Hãy kiểm tra count, total, loại registry, step, cấu hình histogram và cách backend xử lý mẫu rỗng. Hiểu đúng phạm vi thống kê giúp dashboard và cảnh báo phản ánh chính xác trạng thái của ứng dụng.
+Expiry and buffer length govern how long windowed statistics retain the influence of old samples. When there are no new observations, do not rush to interpret a max of 0 or unavailable percentiles as a 0 observation. Check count, total, registry type, step, histogram configuration, and how the backend handles empty samples. Understanding statistical scope accurately ensures dashboards and alerts reflect the true state of the application.

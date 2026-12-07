@@ -1,489 +1,489 @@
-# Lộ trình học và kiến thức nền về hệ điều hành, mạng, JVM và cloud
+# Learning Roadmap and Foundations in OS, Networking, JVM, and Cloud
 
-Datadog giúp tập trung dữ liệu hạ tầng và ứng dụng, nhưng việc đọc đúng dữ liệu vẫn cần hiểu hệ thống đang hoạt động như thế nào. Một biểu đồ bộ nhớ cao có thể liên quan đến heap của JVM, bộ nhớ ngoài heap, page cache hoặc giới hạn container. Một request chậm có thể đang dùng CPU, chờ connection pool, phân giải DNS hoặc gọi một dịch vụ ở xa. Cùng một biểu hiện bề ngoài có thể dẫn tới nhiều giả thuyết khác nhau.
+Datadog helps centralize infrastructure and application data, yet reading that data accurately still requires understanding how the system actually works. A high memory chart might relate to JVM heap, off-heap memory, page cache, or container limits. A slow request might be burning CPU, waiting on a connection pool, resolving DNS, or calling a distant service. The same outward symptom can lead to several different hypotheses.
 
-Lộ trình trong bài hướng tới khả năng sử dụng Datadog để quan sát, điều tra và vận hành: biết đặt câu hỏi, kiểm tra chất lượng dữ liệu, nối metrics với logs và traces, rồi xác nhận tác động của một thay đổi. Hệ điều hành, mạng, JVM và cloud là bốn nhóm kiến thức nền giúp làm được việc đó.
+The roadmap in this lesson aims at using Datadog for observability, investigation, and operations: knowing how to ask questions, verify data quality, connect metrics with logs and traces, and confirm the impact of a change. Operating systems, networking, JVM, and cloud are the four foundational knowledge areas that enable doing so.
 
-Người học không cần trở thành chuyên gia của cả bốn nhóm trước khi bắt đầu. Có thể học theo vòng lặp: hiểu một khái niệm, tạo một tình huống nhỏ, xem tín hiệu trong Datadog và giải thích điều vừa quan sát được.
+Learners do not need to become experts in all four areas before starting. You can learn iteratively: understand one concept, create a small scenario, inspect signals in Datadog, and explain what was just observed.
 
-## 1. Xác định đích đến bằng năng lực thực tế
+## 1. Define the destination with practical capabilities
 
-Sau lộ trình cơ bản, người học nên có thể:
+After the foundational roadmap, learners should be able to:
 
-1. Xác định một service, môi trường và các tài nguyên đang phục vụ nó.
-2. Giải thích các chỉ số chính về lưu lượng, lỗi, độ trễ và mức sử dụng tài nguyên.
-3. Kiểm tra một nguồn dữ liệu từ nơi phát sinh đến khi truy vấn được trong Datadog.
-4. Dùng metrics để đo phạm vi ảnh hưởng, traces để định vị thao tác và logs để đọc ngữ cảnh cụ thể.
-5. Đọc tín hiệu JVM đủ để phân biệt vấn đề heap, CPU, GC, thread và các nguồn chờ thường gặp.
-6. Liên hệ dữ liệu ứng dụng với host, container, dịch vụ cloud và thay đổi triển khai.
-7. Tạo dashboard và monitor có đơn vị, phạm vi, người chịu trách nhiệm và cách xử lý dữ liệu thiếu rõ ràng.
-8. Giải thích các lựa chọn về tag, lấy mẫu, khối lượng và lưu giữ dữ liệu dựa trên nhu cầu điều tra cùng chi phí.
+1. Identify a service, environment, and the resources serving it.
+2. Explain key indicators for traffic, errors, latency, and resource usage.
+3. Trace a data source from emission to queryability in Datadog.
+4. Use metrics to measure impact scope, traces to locate operations, and logs to read specific context.
+5. Read JVM signals well enough to distinguish heap, CPU, GC, thread, and common wait issues.
+6. Correlate application data with hosts, containers, cloud services, and deployment changes.
+7. Build dashboards and monitors with clear units, scopes, owners, and missing-data handling.
+8. Explain choices around tags, sampling, volume, and retention based on investigative needs and cost.
 
-Năng lực quan trọng là phân biệt được **điều đã quan sát**, **giả thuyết đang kiểm tra** và **kết luận có đủ bằng chứng**. Ví dụ, “CPU cao cùng lúc với độ trễ” là quan sát; “CPU là nguyên nhân chính gây chậm” là giả thuyết cần kiểm chứng thêm.
+A critical skill is distinguishing **what was observed**, **the hypothesis under test**, and **an evidence-backed conclusion**. For example, "CPU is high at the same time as latency" is an observation; "CPU is the primary cause of slowness" is a hypothesis requiring further verification.
 
-## 2. Chuẩn bị một môi trường học có thể kiểm soát
+## 2. Prepare a controllable learning environment
 
-Một môi trường học nhỏ có thể gồm:
+A small learning environment can include:
 
 ```text
-Máy khách thử nghiệm
-  → một ứng dụng HTTP
-  → một phụ thuộc như database hoặc dịch vụ giả lập
+Test client
+  → an HTTP application
+  → a dependency such as a database or mock service
 
-Datadog Agent hoặc đường thu thập được hỗ trợ
-  → Datadog: metrics, logs, traces và dữ liệu khác đã bật
+Datadog Agent or supported collection path
+  → Datadog: metrics, logs, traces, and other enabled data
 ```
 
-Nếu mục tiêu có JVM, chọn một ứng dụng Java đơn giản làm đối tượng quan sát. Có thể chạy trực tiếp trên máy thử nghiệm hoặc trong container, tùy khả năng của môi trường. Chỉ cần đủ thành phần để thấy quan hệ giữa ứng dụng và tài nguyên; chưa cần xây ngay một cụm phân tán lớn.
+If the target includes the JVM, pick a simple Java application as the subject of observation. It can run directly on a test host or in a container, depending on what the environment supports. You only need enough components to see the relationship between application and resources; you do not need to build a large distributed cluster right away.
 
-Trước khi tạo tình huống lỗi, xác định:
+Before inducing failure scenarios, define:
 
-- Phạm vi thử nghiệm và quyền thao tác.
-- Cách bắt đầu, dừng và khôi phục ứng dụng.
-- Lưu lượng thử có giới hạn và cách ngừng phát lưu lượng.
-- Dữ liệu nào được phép gửi ra hệ thống quan sát.
-- Ngân sách thu thập và các tính năng đang sử dụng.
-- Bộ tag nhất quán, chẳng hạn `service:learning-api`, `env:lab` và một phiên bản có ý nghĩa.
+- Testing scope and operational permissions.
+- How to start, stop, and restore the application.
+- Bounded test traffic and how to stop traffic generation.
+- What data is allowed to be sent to the observability system.
+- Collection budget and active features.
+- Consistent tags, such as `service:learning-api`, `env:lab`, and a meaningful version.
 
-Không dùng định danh request hoặc một giá trị ngẫu nhiên mới ở mỗi lần chạy làm tag của mọi metric. Các thuộc tính chi tiết cần được đặt ở loại tín hiệu phù hợp và theo chính sách dữ liệu của môi trường học.
+Do not use request identifiers or a new random value per run as tags on every metric. Detailed attributes belong in the appropriate signal type and must follow the learning environment's data policy.
 
-### Hồ sơ cho mỗi lần thực hành
+### Record for each lab session
 
-Mỗi bài thử nên để lại một ghi chép ngắn:
+Each test should leave a brief note:
 
-| Mục | Nội dung |
+| Item | Content |
 | --- | --- |
-| Câu hỏi | Muốn biết điều gì về hệ thống? |
-| Điều kiện ban đầu | Phiên bản, giới hạn tài nguyên, loại request và lưu lượng |
-| Thay đổi | Một điều được thay đổi có chủ đích |
-| Kỳ vọng | Tín hiệu nào dự kiến thay đổi, vì sao? |
-| Quan sát | Dữ liệu thực tế và khoảng thời gian |
-| Kết luận | Bằng chứng ủng hộ, bằng chứng còn thiếu và bước tiếp theo |
-| Khôi phục | Cách xác nhận môi trường đã trở lại trạng thái dự kiến |
+| Question | What do you want to learn about the system? |
+| Baseline conditions | Version, resource limits, request type, and traffic |
+| Change | One intentional change |
+| Expectation | Which signals are expected to change, and why? |
+| Observation | Actual data and time range |
+| Conclusion | Supporting evidence, missing evidence, and next steps |
+| Recovery | How to verify the environment returned to the expected state |
 
-Thay đổi từng yếu tố giúp liên hệ nguyên nhân với biểu hiện. Nếu đồng thời tăng tải, giảm CPU và đổi cấu hình mạng, một kết quả chậm hơn sẽ khó giải thích.
+Changing one factor at a time helps link cause to symptom. If you simultaneously raise load, lower CPU, and alter network config, a slower result becomes hard to explain.
 
-## 3. Kiến thức nền về hệ điều hành
+## 3. Operating system foundations
 
-### 3.1. Tiến trình, luồng và bộ lập lịch
+### 3.1. Processes, threads, and the scheduler
 
-Ứng dụng chạy dưới dạng một hoặc nhiều tiến trình. Mỗi tiến trình có thể có nhiều luồng. Bộ lập lịch phân phối thời gian CPU cho các luồng có thể chạy.
+Applications run as one or more processes. Each process can have multiple threads. The scheduler distributes CPU time across runnable threads.
 
-Một luồng tồn tại không có nghĩa là nó luôn sử dụng CPU. Nó có thể đang chờ I/O, chờ khóa, ngủ hoặc chờ công việc mới. Vì vậy, số lượng thread tăng chỉ là một tín hiệu; cần đọc cùng trạng thái và khối lượng công việc.
+A thread existing does not mean it is constantly consuming CPU. It may be waiting on I/O, waiting on locks, sleeping, or waiting for new work. Thus, rising thread count is just one signal; read it alongside thread states and workload volume.
 
-Các khái niệm nên hiểu:
+Concepts to understand:
 
-- PID để nhận diện tiến trình trong phạm vi hệ điều hành đang quan sát.
-- Thread và việc nhiều thread cùng cạnh tranh CPU hoặc tài nguyên dùng chung.
-- Context switch, khi CPU chuyển từ công việc này sang công việc khác.
-- Run queue hoặc mức độ các công việc sẵn sàng chạy đang phải chờ CPU.
-- Giới hạn tài nguyên của tiến trình hoặc container.
+- PID to identify a process within the observed OS scope.
+- Threads and multiple threads competing for CPU or shared resources.
+- Context switches, when CPU switches from one task to another.
+- Run queue or the degree to which runnable tasks must wait for CPU.
+- Process or container resource limits.
 
-Một giá trị CPU “100%” cần được diễn giải theo công cụ và phạm vi. Có công cụ biểu diễn theo một lõi logic, có biểu đồ chuẩn hóa theo tổng số lõi hoặc giới hạn được cấp. Trước khi kết luận “CPU đã đầy”, hãy kiểm tra mẫu số của tỷ lệ đó.
+A CPU value of "100%" must be interpreted according to the tool and scope. Some tools express it relative to one logical core, while some charts normalize across total cores or allocated limits. Before concluding "CPU is saturated," verify the denominator of that percentage.
 
-### 3.2. Load average và CPU utilization khác nhau
+### 3.2. Load average and CPU utilization are different
 
-Trên Linux, load average phản ánh số công việc đang chạy hoặc chờ ở những trạng thái được tính vào load, bao gồm một số loại chờ I/O. Nó không phải phần trăm CPU.
+On Linux, load average reflects the number of tasks running or waiting in states counted toward load, including certain types of I/O wait. It is not CPU percentage.
 
-Load cao với CPU không cao có thể gợi ý công việc đang chờ một tài nguyên khác. Ngược lại, CPU cao có thể hợp lý khi ứng dụng xử lý được nhiều công việc mà độ trễ vẫn đáp ứng mục tiêu.
+High load with low CPU can suggest tasks are waiting on another resource. Conversely, high CPU can be reasonable when an application processes heavy workloads while latency still meets targets.
 
-Khi điều tra, đối chiếu:
+When investigating, cross-check:
 
-- CPU dùng cho ứng dụng và phần hệ thống.
-- Số lõi hoặc giới hạn CPU thực tế.
-- Dấu hiệu throttling nếu chạy với quota CPU.
-- Lưu lượng và độ trễ của ứng dụng.
-- Các nguồn chờ như I/O, khóa hoặc pool nội bộ.
+- CPU used by the application versus system overhead.
+- Actual core count or CPU limits.
+- Signs of throttling if running with CPU quotas.
+- Application throughput and latency.
+- Wait sources such as I/O, locks, or internal pools.
 
-### 3.3. Bộ nhớ có nhiều lớp
+### 3.3. Memory has multiple layers
 
-| Khái niệm | Ý nghĩa khái quát | Cách đọc trong điều tra |
+| Concept | General meaning | How to read in investigations |
 | --- | --- | --- |
-| Bộ nhớ vật lý | RAM của máy hoặc phạm vi tài nguyên đang xét | Đối chiếu khả năng cấp phát thực tế và nhu cầu của các tiến trình |
-| Bộ nhớ ảo | Không gian địa chỉ tiến trình có thể dùng | Không đồng nhất với lượng RAM tiến trình đang chiếm |
-| RSS | Các trang bộ nhớ của tiến trình đang hiện diện trong RAM theo cách công cụ đo | Có thể bao gồm nhiều phần ngoài heap ứng dụng |
-| Page cache | Bộ nhớ hệ điều hành dùng để lưu dữ liệu file phục vụ truy cập | Một phần có thể thu hồi; “free thấp” chưa đủ kết luận thiếu RAM |
-| Swap | Cơ chế chuyển một số trang bộ nhớ ra thiết bị lưu trữ theo cấu hình | Hoạt động swap mạnh có thể liên quan đến áp lực bộ nhớ và độ trễ |
-| Giới hạn container | Ranh giới tài nguyên áp dụng cho nhóm tiến trình | Tiến trình có thể chạm giới hạn dù host vẫn còn RAM |
+| Physical memory | Host RAM or RAM of the resource scope under inspection | Cross-check actual allocation capacity and process demand |
+| Virtual memory | Address space a process can use | Not equivalent to the amount of RAM the process occupies |
+| RSS | Process memory pages resident in RAM as measured by the tool | May include regions outside the application heap |
+| Page cache | OS memory used to cache file data for access | Partially reclaimable; "low free" alone is insufficient to conclude RAM exhaustion |
+| Swap | Mechanism moving certain memory pages to storage per config | Heavy swap activity can correlate with memory pressure and latency |
+| Container limits | Resource boundaries applied to a group of processes | Processes can hit limits even while the host still has free RAM |
 
-Trong Datadog, cần biết metric đang đo host, container hay tiến trình. Ba góc nhìn có thể cùng đúng nhưng có mẫu số và phạm vi khác nhau.
+In Datadog, know whether a metric measures the host, container, or process. All three perspectives can be accurate yet have different denominators and scopes.
 
-Ví dụ, container có giới hạn bộ nhớ thấp hơn nhiều so với RAM của host. Host còn nhiều bộ nhớ không chứng minh ứng dụng trong container còn khả năng cấp phát. Một lần tiến trình bị kết thúc do áp lực hoặc giới hạn bộ nhớ cũng cần được phân biệt với một lỗi cấp phát được ứng dụng ghi lại.
+For example, a container may have a memory limit far below host RAM. Plenty of free host memory does not prove the containerized app still has room to allocate. A process terminated due to memory pressure or limits must also be distinguished from an allocation error logged by the application.
 
-### 3.4. Đĩa, filesystem và I/O
+### 3.4. Disk, filesystem, and I/O
 
-Cần phân biệt:
+Distinguish between:
 
-- Dung lượng còn trống với hiệu năng đọc ghi.
-- Số byte đọc ghi với số thao tác I/O.
-- Thông lượng với độ trễ thao tác.
-- Dung lượng dữ liệu với số inode còn khả dụng trên filesystem có cơ chế inode.
-- Chờ I/O ở ứng dụng với tình trạng tài nguyên lưu trữ mà ứng dụng thực sự sử dụng.
+- Free capacity vs. read/write performance.
+- Bytes read/written vs. I/O operation counts.
+- Throughput vs. operation latency.
+- Data capacity vs. available inodes on filesystems using inodes.
+- Application I/O wait vs. the state of storage resources the application actually uses.
 
-Đĩa còn trống không có nghĩa truy vấn database sẽ nhanh. Một ứng dụng có thể chờ lưu trữ do giới hạn thông lượng, độ trễ thiết bị, thao tác đồng bộ hoặc tranh chấp với công việc khác.
+Free disk space does not guarantee fast database queries. An application can wait on storage due to throughput limits, device latency, synchronous flushes, or contention with other workloads.
 
-Log cũng sử dụng I/O. Ghi log quá nhiều có thể làm tăng tài nguyên tiêu thụ và gây sức ép lên cả đường thu thập. Cần đọc khối lượng log cùng lưu lượng và thay đổi cấu hình logging.
+Logs also use I/O. Excessive logging can raise resource usage and put pressure on the collection pipeline itself. Read log volume alongside traffic and logging config changes.
 
-### 3.5. Những công cụ cần biết đọc ở mức cơ bản
+### 3.5. Basic tools worth knowing how to read
 
-Trong môi trường Linux phù hợp, các lệnh sau có thể hỗ trợ đối chiếu dữ liệu tại chỗ:
+In a suitable Linux environment, the following commands can support local cross-checking:
 
 ```bash
-# Xem tiến trình và một số thông tin tài nguyên
+# View processes and selected resource info
 ps -eo pid,comm,%cpu,%mem,rss
 
-# Xem bộ nhớ ở phạm vi mà môi trường lệnh nhìn thấy
+# View memory within the scope visible to the command environment
 free -h
 
-# Xem dung lượng filesystem
+# View filesystem capacity
 df -h
 
-# Xem các socket TCP đang lắng nghe
+# View listening TCP sockets
 ss -lnt
 ```
 
-Cú pháp và khả năng hiển thị phụ thuộc hệ điều hành, công cụ được cài và quyền truy cập. Khi chạy trong container, dữ liệu nhìn thấy có thể khác với khi chạy trên host. Kết quả tại một thời điểm cũng không nhất thiết khớp hoàn toàn một biểu đồ đã được tổng hợp theo khoảng thời gian.
+Syntax and visibility depend on OS, installed tools, and permissions. Inside a container, visible data may differ from running directly on the host. Point-in-time results also do not necessarily match a chart aggregated over a time window.
 
-**Bài thực hành nền:** giữ lưu lượng ổn định, quan sát tiến trình ứng dụng, dữ liệu host/container và độ trễ trong Datadog. Sau đó thay đổi một giới hạn tài nguyên trong môi trường thử nghiệm, ghi lại metric nào phản ánh thay đổi và phạm vi đo của nó.
+**Foundational lab:** hold traffic steady, inspect the application process, host/container data, and latency in Datadog. Then change a resource limit in the test environment, and record which metrics reflect the change and their measurement scope.
 
-## 4. Kiến thức nền về mạng
+## 4. Networking foundations
 
-### 4.1. Tách request thành các chặng
+### 4.1. Breaking a request into stages
 
-Một request đến dịch vụ bên ngoài có thể đi qua:
+A request to an external service may pass through:
 
 ```text
-Tên dịch vụ
-  → phân giải DNS
-  → chọn địa chỉ và tuyến mạng
-  → thiết lập kết nối TCP nếu cần
-  → thương lượng TLS nếu dùng HTTPS
-  → gửi yêu cầu HTTP
-  → chờ ứng dụng phía nhận xử lý
-  → nhận dữ liệu trả về
+Service name
+  → DNS resolution
+  → address and network route selection
+  → TCP connection setup if needed
+  → TLS negotiation if using HTTPS
+  → sending HTTP request
+  → waiting for receiving application processing
+  → receiving response payload
 ```
 
-Kết nối có thể được tái sử dụng, nên không phải request nào cũng trả lại chi phí DNS, TCP và TLS giống nhau. Một connection pool khỏe có thể làm các chi phí khởi tạo xuất hiện ít hơn sau giai đoạn đầu.
+Connections can be reused, so not every request pays DNS, TCP, and TLS costs identically. A healthy connection pool can make setup costs appear less frequently after startup.
 
-Một span gọi HTTP dài chỉ ra phạm vi lời gọi, nhưng mức chi tiết về từng chặng phụ thuộc instrumentation. Không mặc định mọi trace đều tách sẵn DNS, kết nối và xử lý phía server.
+A long HTTP call span indicates the scope of the call, yet granularity on each sub-stage depends on instrumentation. Do not assume every trace automatically separates DNS, connection setup, and server-side processing.
 
-### 4.2. DNS, địa chỉ, port và giao thức
+### 4.2. DNS, addresses, ports, and protocols
 
-Người học cần hiểu:
+Learners should understand:
 
-- DNS ánh xạ tên sang thông tin địa chỉ theo cơ chế phân giải và cache.
-- IP và port xác định đầu kết nối trong ngữ cảnh mạng tương ứng.
-- TCP cung cấp một luồng byte có cơ chế tin cậy ở tầng truyền tải; ứng dụng vẫn phải xử lý timeout và lỗi kết nối.
-- UDP gửi datagram với mức bảo đảm khác TCP; việc gửi không tự chứng minh nơi nhận cuối cùng đã xử lý.
-- TLS xác thực và bảo vệ kết nối theo cấu hình chứng thư cùng các bên tham gia.
-- HTTP status phản ánh kết quả ở tầng HTTP, không tự mô tả mọi nguyên nhân bên dưới.
+- DNS maps names to address info according to resolution and caching mechanisms.
+- IP and port identify connection endpoints within the corresponding network context.
+- TCP provides a reliable byte stream at the transport layer; applications still must handle timeouts and connection errors.
+- UDP sends datagrams with different guarantees than TCP; sending does not prove the final receiver processed it.
+- TLS authenticates and secures connections per certificate config and participating parties.
+- HTTP status reflects outcomes at the HTTP layer, without describing every underlying cause on its own.
 
-Một lỗi DNS, lỗi TLS và HTTP 503 có thể đều khiến người dùng không hoàn thành thao tác nhưng cần hướng điều tra khác nhau. Log và span nên giữ đủ loại lỗi để phân biệt chúng.
+A DNS error, a TLS error, and an HTTP 503 can all prevent users from completing an operation yet require different investigative paths. Logs and spans should retain error types cleanly enough to distinguish them.
 
-### 4.3. Timeout, retry và connection pool
+### 4.3. Timeouts, retries, and connection pools
 
-Một ứng dụng có thể có timeout cho kết nối, thời gian đọc hoặc tổng thời gian thao tác. Tên và ngữ nghĩa cụ thể phụ thuộc thư viện. Khi đọc lỗi timeout, hãy xác định timeout của chặng nào và ai là bên quyết định kết thúc chờ.
+An application can have timeouts for connection setup, read duration, or total operation duration. Exact names and semantics depend on libraries. When reading timeout errors, identify which stage timed out and which side decided to abort waiting.
 
-Retry có thể tăng khả năng phục hồi trước lỗi tạm thời nhưng cũng có thể:
+Retries can improve resilience against transient failures, yet they can also:
 
-- Kéo dài thời gian người dùng phải chờ.
-- Nhân số lần gọi đến một phụ thuộc đang quá tải.
-- Tạo nhiều bản ghi lỗi cho một request cuối cùng đã thành công.
-- Lặp một thao tác có tác dụng phụ nếu thiếu thiết kế an toàn phù hợp.
+- Lengthen how long users wait.
+- Multiply calls hitting an already overloaded dependency.
+- Produce multiple error records for a request that ultimately succeeded.
+- Repeat an operation with side effects if proper safety mechanisms are missing.
 
-Connection pool hữu hạn cũng tạo ra thời gian chờ. Một request có thể chậm trước khi thực sự được gửi ra mạng. Nếu chỉ nhìn thời gian xử lý của server nhận, có thể bỏ sót phần chờ pool ở phía gọi.
+Finite connection pools also introduce wait time. A request can stall before ever being sent over the network. Looking only at the receiving server's processing time can miss pool-wait time on the caller side.
 
-### 4.4. Proxy, NAT và load balancer làm thay đổi góc nhìn
+### 4.4. Proxies, NAT, and load balancers change the view
 
-Client có thể đi qua nhiều thành phần trung gian trước khi đến ứng dụng. Địa chỉ nhìn thấy tại server có thể là proxy hoặc load balancer, không phải địa chỉ gốc của người dùng. Header chuyển tiếp cần được xử lý theo quy tắc tin cậy của hệ thống, vì dữ liệu do client tự gửi không mặc nhiên đáng tin.
+Clients may traverse multiple intermediaries before reaching the application. The address seen at the server may be a proxy or load balancer rather than the user's origin address. Forwarding headers must be handled according to the system's trust rules, as client-supplied data is not inherently trustworthy.
 
-Load balancer có timeout và health check riêng. Một server có thể đang chạy nhưng chưa đạt điều kiện để nhận traffic. Một phản hồi lỗi từ proxy cũng có thể xảy ra trước khi request đến ứng dụng.
+Load balancers have their own timeouts and health checks. A server may be running yet fail criteria to receive traffic. An error response from a proxy can also occur before a request ever reaches the application.
 
-Khi điều tra trong Datadog, so sánh dữ liệu theo từng lớp: máy khách, load balancer, service và phụ thuộc. Thời lượng giữa các lớp khác nhau có thể giúp xác định phần chưa được quan sát.
+When investigating in Datadog, compare data across layers: client, load balancer, service, and dependency. Timing discrepancies between layers can help locate unobserved segments.
 
-### 4.5. Đọc các loại dữ liệu mạng
+### 4.5. Reading network data types
 
-| Tín hiệu | Câu hỏi có thể hỗ trợ |
+| Signal | Questions it can support |
 | --- | --- |
-| Lưu lượng mạng theo byte | Có thay đổi lớn về lượng dữ liệu truyền không? |
-| Số kết nối | Ứng dụng có mở quá nhiều hoặc tích tụ kết nối không? |
-| Lỗi kết nối và timeout | Giao tiếp thất bại ở điều kiện nào? |
-| Độ trễ lời gọi trong trace | Request đang chờ phụ thuộc nào và trong bao lâu? |
-| Metrics của load balancer | Lớp trung gian có lỗi hoặc thiếu backend khỏe không? |
-| Logs của ứng dụng và proxy | Bên nào ghi nhận lỗi, mã lỗi và thời điểm nào? |
+| Network traffic in bytes | Was there a major shift in transferred data volume? |
+| Connection counts | Is the app opening too many or accumulating connections? |
+| Connection errors and timeouts | Under what conditions did communication fail? |
+| Call latency in traces | Which dependency is the request waiting on and for how long? |
+| Load balancer metrics | Is the intermediate layer reporting errors or lacking healthy backends? |
+| Application and proxy logs | Which side recorded the error, with what code, and when? |
 
-Các khả năng quan sát mạng trong Datadog phụ thuộc tích hợp, dữ liệu đã bật và phạm vi truy cập. Không nên chờ một biểu đồ có thể trả lời mọi câu hỏi về mạng mà chưa kiểm tra nguồn dữ liệu của nó.
+Network observability capabilities in Datadog depend on integrations, enabled data, and access scope. Do not expect a single chart to answer every networking question without checking its underlying data source.
 
-**Bài thực hành nền:** tạo một lời gọi đến phụ thuộc thử nghiệm, đo trường hợp bình thường và trường hợp phụ thuộc trả lời chậm. So sánh độ trễ phía gọi, thời gian xử lý phía nhận và log timeout nếu có. Giải thích phần thời gian nào đã được đo trực tiếp, phần nào còn thiếu.
+**Foundational lab:** make a call to a test dependency, measuring normal behavior and when the dependency responds slowly. Compare caller latency, receiver processing time, and timeout logs if any. Explain which timing segments were measured directly and which remain unmeasured.
 
-## 5. Kiến thức nền về JVM
+## 5. JVM foundations
 
-JVM là một môi trường thực thi bên trong tiến trình hệ điều hành. Quan sát JVM cần kết hợp góc nhìn runtime với góc nhìn tiến trình, container và service.
+The JVM is a runtime environment inside an OS process. Observing the JVM requires combining the runtime view with process, container, and service views.
 
-### 5.1. Các lớp bộ nhớ của ứng dụng Java
+### 5.1. Memory layers of a Java application
 
-Một cách hình dung khái quát:
+A high-level visualization:
 
 ```text
-Giới hạn bộ nhớ host hoặc container
-└─ Tiến trình Java
+Host or container memory limit
+└─ Java process
    ├─ Java heap
-   ├─ Metadata lớp và các cấu trúc runtime
+   ├─ Class metadata and runtime structures
    ├─ Thread stacks
-   ├─ Code đã được biên dịch và các vùng nội bộ
-   ├─ Direct/native buffers và thư viện native
-   └─ Những phần bộ nhớ khác theo runtime và ứng dụng
+   ├─ Compiled code and internal regions
+   ├─ Direct/native buffers and native libraries
+   └─ Other memory regions per runtime and application
 ```
 
-Danh sách nhằm nhấn mạnh rằng heap chỉ là một phần. Giới hạn heap không phải giới hạn toàn bộ bộ nhớ tiến trình. Đặt heap sát giới hạn container có thể để quá ít khoảng trống cho các phần khác.
+This list emphasizes that heap is only one part. The heap limit is not the total process memory limit. Setting heap close to the container limit can leave too little headroom for other regions.
 
-Các câu hỏi quan trọng:
+Key questions:
 
-- Heap đang dùng, heap đã cấp và giới hạn heap khác nhau như thế nào?
-- RSS tăng có đi cùng heap sau GC tăng không?
-- Số thread hoặc direct buffer có tăng không?
-- Tiến trình có chạm giới hạn container hoặc bị hệ điều hành kết thúc không?
-- Có log lỗi cấp phát từ JVM hay chỉ có dấu hiệu tiến trình biến mất?
+- How do used heap, committed heap, and max heap limit differ?
+- Does rising RSS accompany rising post-GC heap usage?
+- Are thread counts or direct buffers increasing?
+- Is the process hitting container limits or being terminated by the OS?
+- Are there JVM allocation error logs, or only signs that the process vanished?
 
-Không lấy một biểu đồ heap thấp để kết luận chắc chắn tiến trình không có áp lực bộ nhớ.
+Do not take a low-heap chart as definitive proof that the process has no memory pressure.
 
-### 5.2. Cấp phát và garbage collection
+### 5.2. Allocation and garbage collection
 
-Ứng dụng tạo object, và garbage collector thu hồi bộ nhớ của các object không còn truy cập được theo cơ chế của collector. Các collector có thiết kế và metric khác nhau, nên không nên áp một mô hình chi tiết duy nhất cho mọi JVM.
+The application creates objects, and the garbage collector reclaims memory from unreachable objects per collector mechanics. Different collectors have different designs and metrics, so a single detailed model should not be forced onto every JVM.
 
-Ở mức nền tảng, cần hiểu:
+At a foundational level, understand:
 
-- Tốc độ cấp phát: ứng dụng tạo object nhanh đến đâu.
-- Lượng bộ nhớ còn sống: dữ liệu vẫn cần giữ sau các đợt thu gom phù hợp.
-- Tần suất và thời lượng GC.
-- Các khoảng pause có thể ảnh hưởng đến tiến độ xử lý request.
-- Chi phí CPU của hoạt động quản lý bộ nhớ.
+- Allocation rate: how fast the application creates objects.
+- Live data set: memory still retained after appropriate collection cycles.
+- GC frequency and duration.
+- Pause intervals that can affect request progress.
+- CPU overhead of memory management activity.
 
-Một biểu đồ heap tăng rồi giảm có thể là hoạt động bình thường. Một xu hướng tăng của bộ nhớ còn sống trong điều kiện tải tương đương có thể là dấu hiệu cần kiểm tra thêm, nhưng chưa đủ để khẳng định memory leak. Cache, loại request, dữ liệu làm nóng hoặc thay đổi tải cũng có thể tác động.
+A sawtooth heap chart rising and falling can be normal activity. An upward trend in live memory under comparable load can warrant further inspection, though it is not yet proof of a memory leak. Caches, request mix, warm-up data, or traffic shifts can also contribute.
 
-Khi xem GC trong Datadog, đối chiếu pause, CPU, allocation và độ trễ ứng dụng trong cùng khoảng. Tổng thời gian GC theo một phút không tự cho biết request nào bị ảnh hưởng hoặc các pause phân bố ra sao.
+When viewing GC in Datadog, cross-check pauses, CPU, allocation, and application latency over the same interval. Total GC time over one minute does not indicate which requests were affected or how pauses were distributed.
 
-### 5.3. Threads, khóa và pool
+### 5.3. Threads, locks, and pools
 
-Ứng dụng Java thường có các pool xử lý request, công việc nền và kết nối. Những giới hạn này có thể gây chờ ngay cả khi CPU và heap chưa cao.
+Java applications typically maintain pools for request handling, background jobs, and connections. These limits can cause waiting even when CPU and heap remain low.
 
-Các trạng thái thread là dữ liệu chẩn đoán cần đọc trong ngữ cảnh. Chẳng hạn, thread ở trạng thái `RUNNABLE` không luôn chứng minh nó đang tiêu thụ CPU tại thời điểm lấy mẫu. `BLOCKED` trong mô hình trạng thái Java gắn với việc chờ vào monitor lock; các loại chờ khác có thể biểu hiện bằng trạng thái khác.
+Thread states are diagnostic data that must be read in context. For instance, a thread in `RUNNABLE` state does not always prove it is actively consuming CPU at the sampling instant. `BLOCKED` in Java's thread model relates to waiting on a monitor lock; other kinds of waiting may manifest under other states.
 
-Những câu hỏi nên đặt:
+Questions to ask:
 
-- Pool có hết worker hoặc hết connection không?
-- Queue có tăng và thời gian chờ có kéo dài không?
-- Có nhiều thread cùng đợi một khóa hoặc một phụ thuộc không?
-- Tăng thread có tăng throughput hay chỉ tăng tranh chấp?
-- Dữ liệu trạng thái lấy ở một thời điểm có phù hợp với xu hướng nhiều phút không?
+- Are pools running out of workers or connections?
+- Are queues growing and wait times lengthening?
+- Are many threads waiting on the same lock or dependency?
+- Does adding threads raise throughput or merely raise contention?
+- Does point-in-time state match multi-minute trends?
 
-Thread dump có thể giúp nhìn các stack và trạng thái ở một thời điểm; profile có thể giúp thấy hoạt động được tổng hợp qua thời gian. Mỗi công cụ có phạm vi bằng chứng khác nhau.
+Thread dumps show stacks and states at a single instant; profiles show aggregated activity over time. Each tool has a different scope of evidence.
 
-### 5.4. JIT, warm-up và trạng thái ổn định
+### 5.4. JIT, warm-up, and steady state
 
-JVM có thể nạp lớp và biên dịch mã trong quá trình chạy. Hiệu năng ngay sau khởi động có thể khác khi ứng dụng đã làm nóng, cache đã có dữ liệu và kết nối đã được thiết lập.
+The JVM loads classes and compiles code during execution. Performance right after startup can differ from when the application has warmed up, caches are populated, and connections are established.
 
-So sánh hai phiên bản cần lưu ý tuổi của tiến trình, phân phối traffic và điều kiện tài nguyên. Nếu phiên bản mới vừa khởi động còn phiên bản cũ đã chạy lâu, một phần khác biệt có thể đến từ warm-up.
+Comparing two versions requires noting process age, traffic distribution, and resource conditions. If the new version just started while the old version has been running long, part of the difference may stem from warm-up.
 
-Sự kiện deploy, thời điểm khởi động và tag `version` giúp đặt số liệu runtime vào bối cảnh đó.
+Deploy events, startup times, and the `version` tag help place runtime figures into that context.
 
-### 5.5. Nối dữ liệu JVM với APM và profiler
+### 5.5. Connecting JVM data with APM and profilers
 
-| Dữ liệu | Vai trò trong điều tra |
+| Data | Role in investigation |
 | --- | --- |
-| JVM metrics | Quan sát xu hướng heap, GC, thread và runtime theo dữ liệu được thu thập |
-| Metrics tiến trình/container | Kiểm tra CPU, tổng bộ nhớ và các giới hạn bên ngoài JVM |
-| APM traces | Xác định thao tác hoặc phụ thuộc chiếm thời gian của request |
-| Application logs | Đọc lỗi, trạng thái và ngữ cảnh nghiệp vụ |
-| Profiles | Tìm stack hoặc hàm gắn với tài nguyên và loại profile được hỗ trợ |
+| JVM metrics | Observe heap, GC, thread, and runtime trends per collected data |
+| Process/container metrics | Check CPU, total memory, and limits outside the JVM |
+| APM traces | Identify operations or dependencies consuming request time |
+| Application logs | Read errors, states, and business context |
+| Profiles | Find stacks or functions tied to supported resources and profile types |
 
-Traces trả lời “request đi đâu và chậm ở thao tác nào”; profile có thể trả lời sâu hơn về mã thực thi trong tiến trình. Nếu request chủ yếu chờ một dịch vụ ngoài, profile CPU có thể không cho thấy nguồn chính của độ trễ.
+Traces answer "where did the request go and which operation was slow"; profiles can answer more deeply about execution code inside the process. If requests mostly wait on an external service, a CPU profile may not expose the main source of latency.
 
-**Bài thực hành nền:** chạy một endpoint có xử lý dữ liệu vừa phải, ghi lại baseline heap, GC, CPU và độ trễ. Sau đó thay đổi một hành vi như lượng cấp phát hoặc thời gian chờ ở phụ thuộc thử nghiệm. Giải thích vì sao hai tình huống có thể cùng làm request chậm nhưng tạo dấu vết runtime khác nhau.
+**Foundational lab:** run an endpoint performing moderate data processing, recording baseline heap, GC, CPU, and latency. Then alter one behavior such as allocation rate or wait time in a test dependency. Explain why two situations can both slow requests yet leave different runtime footprints.
 
-## 6. Kiến thức nền về cloud và container
+## 6. Cloud and container foundations
 
-### 6.1. Nhận diện ranh giới tài nguyên
+### 6.1. Identifying resource boundaries
 
-Các khái niệm cần biết gồm:
+Concepts to know include:
 
-- Account, project hoặc subscription là ranh giới quản trị và tài nguyên theo nhà cung cấp.
-- Region và availability zone mô tả vị trí cùng miền lỗi ở cấp phù hợp.
-- VM là một đơn vị tính toán có hệ điều hành; container là cách đóng gói và cô lập tiến trình trên nền tảng đang chạy nó.
-- Dịch vụ managed có một phần vận hành do nhà cung cấp chịu trách nhiệm.
-- Load balancer, database, cache, queue và storage có metric, giới hạn và điểm lỗi riêng.
+- Account, project, or subscription as administrative and resource boundaries per provider.
+- Region and availability zone describing location and failure domains at appropriate levels.
+- VMs as compute units with an OS; containers as a way to package and isolate processes on the underlying platform.
+- Managed services where part of operations is handled by the provider.
+- Load balancers, databases, caches, queues, and storage with distinct metrics, limits, and failure modes.
 
-Một service có thể chạy trên nhiều instance, pod hoặc VM. Tài nguyên vật lý biến đổi không nên làm mất khả năng tìm theo danh tính logic của service.
+A service can run across many instances, pods, or VMs. Ephemeral physical resources must not break the ability to search by the logical identity of the service.
 
-### 6.2. Tài nguyên ngắn hạn và autoscaling
+### 6.2. Short-lived resources and autoscaling
 
-Autoscaling thay đổi số lượng tài nguyên theo chính sách. Khi xem metrics, cần phân biệt:
+Autoscaling changes resource counts per policy. When reading metrics, distinguish:
 
-- Tổng tải trên toàn service.
-- Tải trung bình hoặc phân bố trên mỗi instance.
-- Số lượng instance đang sẵn sàng phục vụ.
-- Công suất được cấp và mức sử dụng công suất đó.
+- Total load across the entire service.
+- Average or distribution of load per instance.
+- Number of ready serving instances.
+- Provisioned capacity and utilization of that capacity.
 
-Ví dụ, CPU trung bình mỗi instance giảm sau khi scale out không nhất thiết có nghĩa công việc mỗi request đã rẻ hơn. Tổng lượng CPU có thể tăng hoặc giữ nguyên trong khi tải được chia cho nhiều instance.
+For example, average CPU per instance dropping after scaling out does not necessarily mean each request became cheaper. Total CPU may increase or stay constant while load spreads across more instances.
 
-Một container thay thế có ID mới nhưng vẫn thuộc cùng service. Tag ổn định như service, environment, cluster hoặc region giúp theo dõi qua vòng đời tài nguyên. Định danh tài nguyên chi tiết vẫn có ích để điều tra một instance cụ thể.
+A replacement container gets a new ID while still belonging to the same service. Stable tags like service, environment, cluster, or region enable tracking across resource lifecycles. Granular resource identifiers remain useful when investigating a specific instance.
 
-### 6.3. IAM và quyền tích hợp
+### 6.3. IAM and integration permissions
 
-Tích hợp cloud cần đúng quyền để đọc hoặc nhận các dữ liệu được chọn. Người học nên hiểu vai trò, chính sách và phạm vi quyền ở mức đủ để phân biệt:
+Cloud integrations need proper permissions to read or receive selected data. Learners should understand roles, policies, and permission scope well enough to distinguish:
 
-- Không có tài nguyên.
-- Có tài nguyên nhưng tích hợp chưa được phép đọc.
-- Có quyền đọc metadata nhưng chưa có quyền với loại dữ liệu cần dùng.
-- Dữ liệu nằm ở account hoặc region khác phạm vi đang xem.
+- No resource exists.
+- The resource exists, yet the integration lacks read permission.
+- Metadata read permission exists, yet permission for the required data type is missing.
+- Data resides in a different account or region from the viewed scope.
 
-Quyền nên phù hợp công việc cần làm. Tránh dùng quyền quá rộng để che đi việc chưa hiểu tích hợp thực sự cần gì. Khóa, token và thông tin xác thực phải được quản lý theo cơ chế bí mật của môi trường.
+Permissions should match the required job. Avoid granting overly broad permissions to mask a lack of understanding of what the integration actually needs. Keys, tokens, and credentials must be managed via the environment's secret mechanisms.
 
-### 6.4. Độ trễ và ngữ nghĩa của metrics cloud
+### 6.4. Latency and semantics of cloud metrics
 
-Metrics từ nhà cung cấp có thể được công bố theo khoảng và đến sau thời điểm đo. Kiểu tổng hợp, đơn vị và nhịp cập nhật của mỗi metric cần được đọc đúng.
+Provider metrics may be published at intervals and arrive after measurement time. Aggregation type, units, and update cadence of each metric must be read accurately.
 
-Một tỷ lệ trung bình của nhà cung cấp không nhất thiết tương đương tỷ lệ tính từ dữ liệu request tại ứng dụng. Một metric ở load balancer có thể bao gồm hoặc loại trừ những trường hợp khác với metric của service.
+A provider-reported average rate does not necessarily equal a rate calculated from request data inside the application. A load balancer metric may include or exclude cases differently from a service metric.
 
-Khi nối dữ liệu cloud với Datadog, kiểm tra định danh tài nguyên, region, đơn vị, cửa sổ và độ trễ. Monitor đánh giá quá sát hiện tại có thể gặp cửa sổ chưa có dữ liệu đầy đủ.
+When connecting cloud data with Datadog, verify resource identifiers, regions, units, windows, and latency. Monitors evaluating too close to real time may encounter windows with incomplete data.
 
-### 6.5. Trách nhiệm vận hành vẫn cần được phân định
+### 6.5. Operational responsibility still needs clear assignment
 
-Với database managed, nhóm ứng dụng vẫn cần hiểu pool kết nối, truy vấn, timeout và mức tải. Nhà cung cấp quản lý một phần hạ tầng không có nghĩa mọi vấn đề hiệu năng đều được giải quyết tự động.
+With managed databases, application teams still need to understand connection pools, queries, timeouts, and load levels. A provider managing part of the infrastructure does not mean all performance issues are resolved automatically.
 
-Đối với một sự cố, hãy xác định nhóm nào có thể kiểm tra hoặc thay đổi từng lớp: ứng dụng, cluster, network, dịch vụ managed và tài khoản cloud. Dashboard cùng thông báo cần giúp đưa vấn đề đến đúng nơi chịu trách nhiệm.
+For any incident, identify which team can inspect or change each layer: application, cluster, network, managed service, and cloud account. Dashboards and notifications should route issues to the right accountable owners.
 
-**Bài thực hành nền:** chọn một tài nguyên cloud hoặc container đang được phép quan sát. Nối nó với service, xác định region hoặc cluster, xem sự kiện thay thế/scale nếu có và giải thích ảnh hưởng lên biểu đồ tổng so với biểu đồ theo instance.
+**Foundational lab:** pick a cloud or container resource you are permitted to observe. Link it to a service, identify its region or cluster, inspect replacement/scaling events if available, and explain the impact on aggregate charts versus per-instance charts.
 
-## 7. Lộ trình học Datadog theo các chặng có đầu ra
+## 7. Phased Datadog learning roadmap with outputs
 
-Các chặng dưới đây có thể lặp lại theo độ phức tạp tăng dần. Người đã có nền tảng có thể dùng đầu ra để tự kiểm tra và đi nhanh qua những phần đã nắm.
+The stages below can be iterated in increasing complexity. Learners who already have foundational knowledge can use the outputs for self-assessment and move quickly through familiar parts.
 
-| Chặng | Trọng tâm | Kiến thức nền đi kèm | Đầu ra cần có |
+| Stage | Focus | Accompanying foundation | Required output |
 | --- | --- | --- | --- |
-| 1 | Nhận diện hệ thống và tín hiệu | Service, tiến trình, request, đơn vị thời gian | Sơ đồ service, phụ thuộc và các tín hiệu hiện có |
-| 2 | Thu thập hạ tầng | CPU, bộ nhớ, đĩa, container | Dữ liệu host/container có thể truy vấn, biết phạm vi đo |
-| 3 | Logs có cấu trúc | Timestamp, mức độ, định danh, dữ liệu nhạy cảm | Tìm được một thao tác theo thuộc tính và giải thích parser |
-| 4 | APM và tương quan | HTTP, tracing context, timeout, retry | Một trace có ý nghĩa và đường nối sang log khi đã cấu hình |
-| 5 | JVM và profiles | Heap, GC, threads, JIT, tài nguyên tiến trình | Phân tích một tình huống CPU, bộ nhớ hoặc chờ có bằng chứng |
-| 6 | Cloud và hệ thống nhiều tài nguyên | IAM, region, managed service, autoscaling | Nối tài nguyên động với service và hiểu độ trễ dữ liệu |
-| 7 | Dashboard và monitor | Tổng hợp, cửa sổ thời gian, ngưỡng, dữ liệu thiếu | Dashboard đọc được, monitor có người nhận và được kiểm chứng |
-| 8 | Vận hành và tối ưu thu thập | Điều tra, cardinality, sampling, lưu giữ | Một báo cáo điều tra và một đề xuất cải thiện dữ liệu/chi phí |
+| 1 | Identify system and signals | Services, processes, requests, time units | Diagram of services, dependencies, and existing signals |
+| 2 | Infrastructure collection | CPU, memory, disk, containers | Queryable host/container data with known measurement scope |
+| 3 | Structured logs | Timestamps, levels, identifiers, sensitive data | Finding an operation by attributes and explaining parsers |
+| 4 | APM and correlation | HTTP, tracing context, timeouts, retries | A meaningful trace and link to logs when configured |
+| 5 | JVM and profiles | Heap, GC, threads, JIT, process resources | Evidence-backed analysis of a CPU, memory, or wait scenario |
+| 6 | Cloud and multi-resource systems | IAM, regions, managed services, autoscaling | Connecting dynamic resources to services and understanding data lag |
+| 7 | Dashboards and monitors | Aggregations, time windows, thresholds, missing data | Readable dashboard; monitor with owner and verified behavior |
+| 8 | Operations and collection optimization | Investigation, cardinality, sampling, retention | An investigation report and a data/cost improvement proposal |
 
-### Chặng 1: đặt câu hỏi trước khi mở công cụ
+### Stage 1: ask questions before opening tools
 
-Chọn một hành trình như “người dùng gọi endpoint và nhận kết quả”. Xác định service nào tham gia, phụ thuộc nào có thể làm chậm và thế nào là kết quả thành công.
+Pick a journey like "user calls endpoint and receives result." Identify which services participate, which dependencies can cause slowness, and what counts as a successful outcome.
 
-Phân loại câu hỏi:
+Categorize questions:
 
-- Sức khỏe: có đang lỗi hoặc chậm không?
-- Phạm vi: bao nhiêu request, service hoặc khu vực bị ảnh hưởng?
-- Cơ chế: thời gian hoặc lỗi xuất hiện ở đâu?
-- Thay đổi: điều gì vừa được triển khai hoặc cấu hình lại?
+- Health: is it failing or slow?
+- Scope: how many requests, services, or regions are affected?
+- Mechanism: where does time or error occur?
+- Change: what was recently deployed or reconfigured?
 
-Đầu ra là bản đồ quan sát ban đầu. Có thể ghi rõ những khoảng chưa có dữ liệu; không cần giả định hệ thống đã đủ instrumentation.
+The output is an initial observability map. Explicitly note parts lacking data; do not assume the system is already adequately instrumented.
 
-### Chặng 2: chứng minh dữ liệu hạ tầng đang đi đúng đường
+### Stage 2: prove infrastructure data follows the right path
 
-Kiểm tra nguồn, thành phần thu thập và nơi dữ liệu xuất hiện. Dùng một vài metrics cơ bản rồi giải thích đơn vị, host/container liên quan và nhịp cập nhật.
+Verify sources, collectors, and where data appears. Pick a few basic metrics and explain their units, associated hosts/containers, and update cadence.
 
-Chưa cần xây dashboard lớn. Một biểu đồ được hiểu đúng có giá trị hơn nhiều widget không rõ phạm vi.
+You do not need a large dashboard yet. One properly understood chart is worth more than many widgets with unclear scope.
 
-### Chặng 3: làm cho log có thể tìm và hiểu
+### Stage 3: make logs searchable and understandable
 
-Thống nhất timestamp, service, môi trường, mức độ và trường cần điều tra. Tìm một thao tác cụ thể rồi xác nhận dữ liệu đã được phân tích đúng.
+Standardize timestamp, service, environment, level, and investigative fields. Find a concrete operation and confirm data was parsed properly.
 
-Thực hành phân biệt “không có log” với “bộ lọc chưa khớp”. Kiểm tra quyền đọc nguồn, thời gian, pipeline và chính sách dữ liệu trước khi kết luận ứng dụng không chạy nhánh đó.
+Practice distinguishing "no logs" from "mismatched filter." Check source read permissions, time range, pipelines, and data policies before concluding the application did not execute that branch.
 
-### Chặng 4: theo dõi request qua các phụ thuộc
+### Stage 4: trace requests across dependencies
 
-Bắt đầu từ một request bình thường rồi xem một request chậm. Đọc span cha, span con, thời gian chồng lấp và thao tác chờ.
+Start with a normal request, then inspect a slow request. Read parent spans, child spans, overlapping durations, and waiting operations.
 
-Thử nối log với trace bằng cơ chế tương quan phù hợp. Xác nhận ngữ cảnh truyền qua ranh giới service, thay vì chỉ kiểm tra rằng mỗi service có trace riêng.
+Practice linking logs to traces using the appropriate correlation mechanism. Verify context propagates across service boundaries, rather than only checking that each service has isolated traces.
 
-### Chặng 5: giải thích điều xảy ra trong JVM
+### Stage 5: explain what happens inside the JVM
 
-Đối chiếu JVM metrics với tổng tài nguyên của tiến trình và container. Chọn một câu hỏi cụ thể, chẳng hạn “độ trễ tăng có đi cùng GC pause không?” hoặc “CPU chủ yếu nằm ở stack nào?”.
+Compare JVM metrics against total process and container resources. Pick a concrete question, such as "does rising latency coincide with GC pauses?" or "which stack concentrates CPU usage?".
 
-Dùng profiler khi môi trường hỗ trợ loại profile cần thiết. Ghi rõ phạm vi thời gian và service/version; không biến profile của cả tiến trình thành bằng chứng chỉ của một request nếu chưa có liên kết tương ứng.
+Use the profiler when the environment supports the required profile type. Specify time range and service/version; do not turn a whole-process profile into proof for a single request without corresponding linkage.
 
-### Chặng 6: giữ ngữ cảnh khi tài nguyên thay đổi
+### Stage 6: preserve context when resources change
 
-Quan sát việc scale, thay thế instance hoặc triển khai phiên bản mới. So sánh tag logic ổn định với định danh tài nguyên ngắn hạn.
+Observe scaling, instance replacement, or new version deployments. Compare stable logical tags against short-lived resource identifiers.
 
-Kiểm tra dữ liệu từ dịch vụ cloud đến theo nhịp nào và có độ trễ bao nhiêu trong quan sát thực tế. Sử dụng kết quả này khi thiết kế monitor.
+Check at what cadence and lag cloud service data actually arrives in observation. Use those findings when designing monitors.
 
-### Chặng 7: chuyển dữ liệu thành tín hiệu hành động
+### Stage 7: turn data into actionable signals
 
-Dashboard cần trả lời những câu hỏi đã chọn: lưu lượng, lỗi, độ trễ và tài nguyên hoặc phụ thuộc liên quan. Đặt đơn vị và phạm vi rõ ràng.
+Dashboards must answer the chosen questions: throughput, errors, latency, and related resources or dependencies. Set clear units and scopes.
 
-Monitor cần có ý nghĩa vận hành, truy vấn phù hợp, cửa sổ, ngưỡng, chính sách dữ liệu thiếu và nơi nhận. Kiểm chứng cả phát hiện, thông báo và phục hồi trong môi trường thử nghiệm được phép.
+Monitors need operational meaning, accurate queries, windows, thresholds, missing-data policies, and targets. Test detection, notification, and recovery in an authorized test environment.
 
-### Chặng 8: điều tra và cải tiến
+### Stage 8: investigate and improve
 
-Tạo một tình huống thử có kiểm soát rồi lập báo cáo ngắn:
+Create a controlled test scenario and write a short report:
 
-1. Biểu hiện và phạm vi ảnh hưởng.
-2. Dòng thời gian có mốc thay đổi.
-3. Các giả thuyết đã kiểm tra.
-4. Metrics, logs, traces hoặc profiles hỗ trợ kết luận.
-5. Hành động giảm ảnh hưởng và bằng chứng phục hồi.
-6. Khoảng mù dữ liệu và một thay đổi ưu tiên tiếp theo.
+1. Symptoms and impact scope.
+2. Timeline with change markers.
+3. Tested hypotheses.
+4. Metrics, logs, traces, or profiles supporting conclusions.
+5. Mitigation actions and recovery evidence.
+6. Data blind spots and one prioritized next improvement.
 
-Sau đó xem dữ liệu nào hữu ích, dữ liệu nào lặp hoặc không có người dùng, tag nào tăng quá nhiều giá trị và chính sách thu thập nào cần điều chỉnh.
+Then review which data was useful, which data was repetitive or unused, which tags grew too many values, and which collection policies need adjustment.
 
-## 8. Chọn nhánh học sâu theo công việc
+## 8. Choosing deeper tracks by role
 
-| Vai trò hoặc nhu cầu | Phần nên học sâu hơn | Kết quả mong muốn |
+| Role or need | Areas to study more deeply | Desired outcome |
 | --- | --- | --- |
-| Backend Java | JVM, instrumentation, truy vấn, pool và phụ thuộc | Giải thích độ trễ và tài nguyên đến mức mã hoặc thao tác |
-| Hạ tầng/SRE | Hệ điều hành, container, network, cloud, cảnh báo | Định vị miền lỗi và phản ứng ổn định khi tài nguyên thay đổi |
-| Nhóm nền tảng | Thu thập, tag, tương quan, quyền và chi phí | Tạo chuẩn dùng chung và giảm các khoảng mù giữa nhiều service |
-| Chủ service | Hành trình người dùng, lỗi, độ trễ, dashboard, vận hành | Biết sức khỏe service và có hướng xử lý khi bị ảnh hưởng |
+| Java Backend | JVM, instrumentation, queries, pools, and dependencies | Explain latency and resource usage down to code or operation level |
+| Infrastructure / SRE | OS, containers, networking, cloud, alerting | Isolate failure domains and respond reliably as resources shift |
+| Platform team | Collection, tags, correlation, permissions, and cost | Establish shared standards and reduce blind spots across services |
+| Service owner | User journeys, errors, latency, dashboards, operations | Know service health and have clear response paths when impacted |
 
-Các nhánh vẫn cần nền chung. Người làm ứng dụng cần hiểu giới hạn container; người làm hạ tầng cần hiểu một request có thể đang chờ pool hoặc retry trong ứng dụng.
+All tracks still need a shared foundation. Application engineers need to understand container limits; infrastructure engineers need to understand that a request may be waiting on pools or retries inside the application.
 
-## 9. Những lối học dễ gây hiểu sai
+## 9. Learning approaches that easily mislead
 
-### Học theo tên màn hình
+### Learning by screen names
 
-Biết mở một trang là kỹ năng thao tác. Để điều tra được, cần biết dữ liệu trong trang đó được tạo, lấy mẫu, tổng hợp và lọc như thế nào. Với mỗi màn hình mới, hãy hỏi nó giúp kiểm tra giả thuyết nào.
+Knowing how to open a page is a UI skill. To investigate, you must know how data on that page is generated, sampled, aggregated, and filtered. For every new screen, ask which hypothesis it helps test.
 
-### Cố nhớ mọi metric
+### Trying to memorize every metric
 
-Số lượng metric có thể rất lớn và thay đổi theo tích hợp. Cách bền vững hơn là hiểu đại lượng, đơn vị, nguồn và phạm vi, rồi tìm metric phù hợp với câu hỏi.
+Metric counts can be huge and vary by integration. A more sustainable approach is understanding quantities, units, sources, and scopes, then finding the metric matching your question.
 
-### Coi dữ liệu tương quan là nguyên nhân
+### Treating correlated data as causation
 
-Deployment, CPU và độ trễ cùng tăng tạo ra hướng điều tra. Kết luận cần thêm cơ chế, phạm vi và kiểm chứng. Giữ nguyên sự khác biệt giữa quan sát và giả thuyết trong ghi chép.
+Deployment, CPU, and latency rising together create an investigative lead. Conclusions require mechanism, scope, and verification. Maintain the separation between observation and hypothesis in notes.
 
-### Bỏ qua dữ liệu thiếu
+### Ignoring missing data
 
-Một biểu đồ trống có thể phản ánh mất telemetry. Học cách kiểm tra đường thu thập, timestamp và bộ lọc là một phần của năng lực quan sát, không chỉ là công việc cài đặt ban đầu.
+An empty chart can reflect lost telemetry. Learning how to check collection pipelines, timestamps, and filters is part of observability capability, not merely initial setup work.
 
-### Bật mọi dữ liệu ngay từ đầu
+### Turning on all data from the start
 
-Khối lượng lớn có thể làm khó tìm thông tin và tăng chi phí. Mở rộng thu thập theo những câu hỏi chưa trả lời được, giữ các tín hiệu cần cho sự cố quan trọng và xem lại lựa chọn sau mỗi bài thực hành.
+High volume can make finding information harder and raise costs. Expand collection around unanswered questions, keep signals essential for critical incidents, and review choices after each lab session.
 
-### So sánh trong điều kiện không tương đương
+### Comparing under non-equivalent conditions
 
-Hai phiên bản cần được đối chiếu với traffic, tài nguyên, tuổi tiến trình và loại request phù hợp. Một thay đổi về cache hoặc autoscaling có thể làm lệch cách hiểu nếu chỉ xem một giá trị trung bình.
+Two versions must be compared with matching traffic, resources, process age, and request mix. A change in caching or autoscaling can skew interpretation if you look only at a single average.
 
-## 10. Tự đánh giá trước khi chuyển sang bài thực hành lớn
+## 10. Self-assessment before moving to major labs
 
-Có thể dùng các câu hỏi sau để kiểm tra mức sẵn sàng:
+You can use the following questions to check readiness:
 
-1. Nếu CPU hiển thị 100%, tôi xác định mẫu số và giới hạn tài nguyên ở đâu?
-2. Nếu RSS cao nhưng heap thấp, tôi sẽ kiểm tra những phần nào khác?
-3. Nếu request chậm nhưng CPU thấp, những nguồn chờ nào đáng xem?
-4. Tôi phân biệt được DNS, kết nối, TLS, HTTP error và timeout bằng dữ liệu nào?
-5. Retry làm thay đổi số lần gọi, độ trễ và số log lỗi như thế nào?
-6. Tôi biết service đang chạy trên host/container hoặc tài nguyên cloud nào không?
-7. Khi một instance bị thay thế, tôi còn tìm được lịch sử theo service và version không?
-8. Nếu không thấy dữ liệu, tôi biết kiểm tra nguồn, collector, pipeline và truy vấn theo thứ tự nào?
-9. Tôi giải thích được sự khác nhau giữa một trace được giữ để điều tra và metric về toàn bộ lưu lượng không?
-10. Tôi biết monitor đánh giá phạm vi nào, xử lý dữ liệu thiếu ra sao và gửi thông báo đến đâu không?
-11. Tôi có thể nêu một tag hữu ích và một tag có nguy cơ cardinality cao không?
-12. Sau một thay đổi, tôi có đủ dữ liệu để xác nhận phục hồi hay chỉ thấy một biểu đồ giảm?
+1. If CPU shows 100%, where do I check the denominator and resource limit?
+2. If RSS is high while heap is low, which other regions will I inspect?
+3. If requests are slow while CPU is low, which wait sources are worth checking?
+4. Using which data do I distinguish DNS, connection, TLS, HTTP errors, and timeouts?
+5. How do retries alter call counts, latency, and error log counts?
+6. Do I know which host/container or cloud resource the service is running on?
+7. When an instance is replaced, can I still find history by service and version?
+8. If data is missing, in what order do I know how to inspect source, collector, pipeline, and query?
+9. Can I explain the difference between a trace retained for investigation and a metric covering all traffic?
+10. Do I know what scope a monitor evaluates, how it handles missing data, and where it sends notifications?
+11. Can I name one useful tag and one tag carrying high-cardinality risk?
+12. After a change, do I have enough data to confirm recovery or am I only seeing a dropping chart?
 
-Không cần trả lời mọi câu ngay trong lần học đầu tiên. Những câu chưa trả lời được chính là đầu vào cho vòng thực hành tiếp theo. Khi mỗi lần học tạo ra một sơ đồ rõ hơn, một phép đo hiểu đúng hơn hoặc một cuộc điều tra có bằng chứng tốt hơn, người học đang tiến tới khả năng vận hành hệ thống bằng Datadog một cách chủ động.
+You do not need to answer every question on the first pass. Unanswered questions become inputs for the next practice cycle. As each session yields a clearer diagram, a better-understood measurement, or an investigation backed by stronger evidence, learners move toward proactively operating systems with Datadog.

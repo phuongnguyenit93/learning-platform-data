@@ -1,209 +1,209 @@
-# Chọn chỉ số theo hành trình người dùng
+# Choosing Indicators Based on User Journeys
 
-Một dịch vụ có thể trả phần lớn request thành công, CPU ổn định và không có cảnh báo hạ tầng, trong khi người dùng vẫn không đặt được hàng. Request tạo đơn đã nhận được phản hồi, nhưng bước xác nhận ở phía sau thất bại; hoặc backend hoàn tất nhanh nhưng giao diện không hiển thị kết quả. Nếu SLO chỉ đo một đoạn thuận tiện, error budget sẽ mô tả chất lượng của đoạn đó.
+A service can return mostly successful requests, keep CPU steady, and trigger no infrastructure alerts while users still cannot place orders. The order-creation request received a response, but the downstream confirmation step failed; or the backend completed quickly, yet the UI failed to display the result. If an SLO only measures a convenient segment, the error budget only describes the quality of that segment.
 
-Chọn SLI theo hành trình người dùng bắt đầu bằng một câu cụ thể: **người dùng nào đang cố hoàn thành việc gì, và kết quả nào chứng minh hệ thống đã phục vụ họ đạt yêu cầu?** Sau đó mới chọn metrics, logs, traces hoặc dữ liệu phía trình duyệt để đo câu trả lời trong Datadog. Datadog cũng đặt các câu hỏi về tương tác, hành trình và kỳ vọng của người dùng ở bước đầu của quy trình thiết kế SLO. [SLO Checklist](https://docs.datadoghq.com/service_level_objectives/guide/slo-checklist/)
+Choosing an SLI based on a user journey starts with one specific question: **which user is trying to accomplish what task, and what outcome proves the system served them satisfactorily?** Only then do you choose metrics, logs, traces, or browser data to measure the answer in Datadog. Datadog likewise places questions about user interactions, journeys, and expectations at the beginning of its SLO design workflow. [SLO Checklist](https://docs.datadoghq.com/service_level_objectives/guide/slo-checklist/)
 
-Bài này hướng tới một đầu ra thực hành: bản đặc tả SLI có tử số, mẫu số, điểm đo và giới hạn rõ ràng. Các tên metric, ngưỡng thời gian, số liệu và hợp đồng đo bên dưới đều là ví dụ thiết kế; chúng không phải metric tích hợp sẵn hoặc mức mục tiêu mặc định của Datadog.
+This lesson aims for a practical output: an SLI specification with a clear numerator, denominator, measurement point, and limitations. The metric names, time thresholds, numbers, and measurement contracts below are design examples; they are not built-in Datadog metrics or default target levels.
 
-## 1. Bắt đầu bằng việc người dùng cần hoàn thành
+## 1. Start with What the User Needs to Accomplish
 
-Hành trình là một chuỗi tương tác nhằm đạt kết quả. Một hành trình có thể đi qua nhiều ứng dụng và dịch vụ; một dịch vụ cũng có thể tham gia nhiều hành trình. Cách chia team hoặc danh sách microservice chưa đủ để xác định ranh giới trải nghiệm.
+A journey is a sequence of interactions aimed at achieving an outcome. One journey may traverse multiple applications and services; one service may also participate in multiple journeys. Team boundaries or a list of microservices are not enough to define the boundary of an experience.
 
-Ví dụ, trong hệ thống bán hàng:
+For example, in an e-commerce system:
 
-| Cách gọi ban đầu | Cách mô tả đủ rõ để bắt đầu chọn SLI |
+| Initial Phrasing | Description Clear Enough to Start Choosing an SLI |
 |---|---|
-| Hệ thống tìm kiếm hoạt động | Người mua gửi truy vấn hợp lệ và nhận được kết quả đúng cấu trúc trong thời gian chấp nhận được |
-| API giỏ hàng khỏe | Người mua thêm một mặt hàng có thể bán và thấy trạng thái giỏ hàng đã cập nhật |
-| Thanh toán thành công | Người mua gửi yêu cầu thanh toán hợp lệ và nhận được kết luận chính xác, rõ ràng về yêu cầu đó |
-| Job xuất báo cáo chạy | Người vận hành yêu cầu xuất báo cáo hợp lệ và tải được tệp đúng nội dung trước hạn công bố |
-| Pipeline không bị nghẽn | Người xem báo cáo nhận được số liệu đủ mới cho quyết định họ đang đưa ra |
+| Search system works | Buyer submits a valid query and receives properly structured results within an acceptable time |
+| Cart API is healthy | Buyer adds an available item and sees the updated cart state |
+| Checkout succeeds | Buyer submits a valid payment request and receives an accurate, clear conclusion for that request |
+| Report export job runs | Operator requests a valid report export and can download a file with accurate contents before the publication deadline |
+| Pipeline is not stalled | Report consumer receives data fresh enough for the decision they are making |
 
-Các câu ở cột phải vẫn cần chi tiết, nhưng đã chỉ ra đối tượng, hành động và kết quả. “Máy chủ còn sống” chưa trả lời được các câu đó.
+The statements in the right column still need details, but they already identify the actor, action, and outcome. "Servers are alive" does not answer those questions.
 
-Google SRE phân biệt **đặc tả SLI** — kết quả dịch vụ muốn đánh giá — với **cách triển khai SLI** — cơ chế thực tế dùng để đo kết quả. Một đặc tả có thể có nhiều cách đo với độ bao phủ khác nhau. Đây là cách hữu ích để tránh chọn chỉ số chỉ vì nó đang có sẵn trên dashboard. [Implementing SLOs](https://sre.google/workbook/implementing-slos/)
+Google SRE distinguishes an **SLI specification**—the service outcome to evaluate—from an **SLI implementation**—the actual mechanism used to measure that outcome. One specification can have multiple implementations with different coverage. This is a useful way to avoid picking an indicator merely because it already exists on a dashboard. [Implementing SLOs](https://sre.google/workbook/implementing-slos/)
 
-Chẳng hạn, đặc tả “người dùng thấy giỏ hàng cập nhật trong hai giây” khác với cách triển khai “đếm request POST giỏ hàng trả 2xx trong hai giây”. Cách đo backend chỉ có thể được dùng như đại diện khi team chấp nhận phần trải nghiệm chưa được quan sát, như lỗi JavaScript sau khi API trả kết quả.
+For instance, the specification "user sees the cart update within two seconds" differs from the implementation "count cart POST requests returning 2xx within two seconds." A backend measurement can only serve as a proxy when the team accepts the unobserved part of the experience, such as JavaScript errors after the API responds.
 
-### Phân biệt mục tiêu sản phẩm với độ tin cậy kỹ thuật
+### Distinguishing Product Goals from Technical Reliability
 
-Tỷ lệ mua hàng thấp có thể đến từ lỗi kỹ thuật, giá bán, hết nhu cầu, thao tác nhầm hoặc người dùng chủ động đổi ý. Nếu lấy mọi lượt ghé trang làm mẫu số và mọi giao dịch hoàn tất làm tử số, ta đang đo chuyển đổi của cả hành vi lẫn hệ thống.
+A low purchase rate can stem from technical errors, pricing, lack of demand, user input mistakes, or users changing their minds. Using every page visit as the denominator and every completed transaction as the numerator measures conversion across both user behavior and system performance.
 
-Một SLI kỹ thuật cần kết quả mà hệ thống có trách nhiệm cung cấp. Với thanh toán, “trả một kết luận hợp lệ và hiển thị được cho người dùng” khác với “ngân hàng chấp thuận giao dịch”. Một kết luận từ chối chính xác theo nghiệp vụ có thể là kết quả kỹ thuật đạt yêu cầu. Ngược lại, hiện thông báo thành công khi thực tế chưa tạo đơn là lỗi dù HTTP status là 200.
+A technical SLI needs an outcome the system is responsible for delivering. For payment, "returning a valid conclusion and displaying it to the user" differs from "the bank approves the transaction." An accurate business rejection can be a satisfactory technical outcome. Conversely, showing a success message when no order was actually created is a failure even if the HTTP status is 200.
 
-Có thể đặt chỉ số chuyển đổi cạnh SLI để điều tra tác động. Không nên tự coi mọi lượt bỏ dở là lỗi hoặc tự loại mọi lượt bỏ dở khỏi phép đo: trước hết cần xác định người dùng đổi ý, gặp lỗi hay chờ quá lâu.
+Conversion metrics can be placed alongside SLIs to investigate impact. You should not automatically treat every abandonment as a system error or automatically exclude every abandonment from measurement: first determine whether the user changed their mind, encountered an error, or waited too long.
 
-## 2. Chọn những hành trình cần được bảo vệ trước
+## 2. Choose Which Journeys to Protect First
 
-Bắt đầu từ một số hành trình có ảnh hưởng rõ và có người chịu trách nhiệm. Với mỗi hành trình, ghi lại:
+Start with a few journeys that have clear impact and clear ownership. For each journey, document:
 
-- Người dùng bị ảnh hưởng: khách mua hàng, nhân viên vận hành hay một hệ thống khác gọi API.
-- Hậu quả nếu không hoàn thành: không truy cập được dịch vụ, không xác nhận được giao dịch, hoặc ra quyết định dựa trên dữ liệu cũ.
-- Tần suất và thời điểm sử dụng: liên tục, theo đợt hoặc tập trung ở một khoảng thời gian.
-- Khả năng nhận biết kết quả: có tín hiệu thành công, lỗi, hết hạn và cách liên kết các bước hay chưa.
+- Affected users: shoppers, operations staff, or another system calling an API.
+- Consequence of failure: unable to access the service, unable to confirm a transaction, or making decisions based on stale data.
+- Frequency and timing: continuous, batched, or concentrated in a specific period.
+- Observability of outcome: whether success, error, expiration signals, and step correlation exist.
 
-Không chỉ xếp theo lưu lượng. Một hành trình khôi phục tài khoản ít được dùng vẫn có thể quan trọng khi người dùng cần quay lại dịch vụ. Ngược lại, endpoint phục vụ polling với lưu lượng rất lớn có thể che khuất hành trình xác nhận đơn có lưu lượng nhỏ hơn.
+Do not prioritize solely by traffic volume. A rarely used account-recovery journey can still be critical when users need to regain access. Conversely, a high-volume polling endpoint can overshadow a lower-volume order-confirmation journey.
 
-Với hành trình “gửi đơn và nhận xác nhận”, bản đồ ban đầu có thể là:
+For the "submit order and receive confirmation" journey, an initial map might look like:
 
 ```mermaid
 flowchart LR
-    A[Người dùng gửi đơn] --> B[Giao diện kiểm tra và gửi yêu cầu]
-    B --> C[API tiếp nhận]
-    C --> D[Xử lý và lưu đơn]
-    D --> E[Trả hoặc cập nhật kết quả]
-    E --> F[Người dùng thấy xác nhận]
-    D --> G[Gửi thông báo bổ sung]
+    A[User submits order] --> B[UI validates and sends request]
+    B --> C[API receives]
+    C --> D[Process and store order]
+    D --> E[Return or update result]
+    E --> F[User sees confirmation]
+    D --> G[Send supplementary notification]
 ```
 
-Trước khi đo, quyết định xác nhận trên giao diện hay cả thông báo bổ sung mới là kết thúc bắt buộc. Nếu email chỉ hỗ trợ tra cứu, lỗi email không nhất thiết làm hỏng hành trình xác nhận trên web. Nếu sản phẩm cam kết giao mã xác nhận qua email để người dùng tiếp tục, email lại nằm trong ranh giới cần bảo vệ. Ranh giới này phải theo chức năng sản phẩm, không theo việc team nào sở hữu dịch vụ gửi mail.
+Before measuring, decide whether UI confirmation alone or also the supplementary notification marks the required completion. If email only supports later lookup, an email failure does not necessarily break the web confirmation journey. If the product promises to deliver a confirmation code by email for the user to continue, then email falls inside the boundary to protect. This boundary must follow product functionality, not which team owns the mail service.
 
-## 3. Chọn đặc tính chất lượng phù hợp với kết quả
+## 3. Choose Quality Characteristics Matching the Outcome
 
-Một hành trình thường cần hơn một góc nhìn, nhưng không cần biến mọi metric thành SLO. Hãy chọn đặc tính có thể làm thay đổi đánh giá của người dùng về kết quả.
+A journey often needs more than one perspective, but there is no need to turn every metric into an SLO. Choose characteristics that can change how a user evaluates the outcome.
 
-| Đặc tính | Câu hỏi thiết kế | Ví dụ SLI cho hành trình |
+| Characteristic | Design Question | Example Journey SLI |
 |---|---|---|
-| Khả dụng | Hệ thống có cung cấp được kết quả hợp lệ không? | Số lần gửi đơn có kết luận hợp lệ chia số lần gửi đủ điều kiện |
-| Độ trễ | Kết quả đến trong khoảng thời gian chấp nhận được không? | Số lần xác nhận đạt hạn ba giây chia số lần thử theo hợp đồng đã chọn |
-| Tính đúng đắn | Kết quả có đúng với yêu cầu và dữ liệu nghiệp vụ không? | Số tệp xuất vượt qua kiểm tra nội dung chia số yêu cầu xuất đủ điều kiện |
-| Độ mới | Dữ liệu mới đã xuất hiện kịp cho người sử dụng chưa? | Số lần đọc có dữ liệu mới không quá hai phút chia số lần đọc đủ điều kiện |
-| Độ bền dữ liệu | Dữ liệu đã xác nhận lưu có còn lấy lại được khi cần không? | Tỷ lệ đối tượng được kiểm tra vẫn truy xuất và xác thực đúng theo phạm vi đã định |
+| Availability | Can the system deliver a valid result? | Order submissions with a valid conclusion divided by eligible submissions |
+| Latency | Does the result arrive within an acceptable time? | Confirmations meeting the three-second limit divided by attempts under the chosen contract |
+| Correctness | Does the result match the request and business data? | Exported files passing content validation divided by eligible export requests |
+| Freshness | Has new data appeared in time for consumers? | Reads with data no older than two minutes divided by eligible reads |
+| Durability | Can data confirmed as stored still be retrieved when needed? | Ratio of checked objects that remain retrievable and accurately verified within the defined scope |
 
-Datadog phân nhóm các gợi ý SLI theo dịch vụ request/response, lưu trữ và pipeline; trong đó correctness và freshness đặc biệt phù hợp khi giá trị sử dụng phụ thuộc vào dữ liệu được xử lý. [SLO Checklist](https://docs.datadoghq.com/service_level_objectives/guide/slo-checklist/)
+Datadog groups SLI suggestions into request/response, storage, and pipeline services; correctness and freshness are especially relevant when usability depends on processed data. [SLO Checklist](https://docs.datadoghq.com/service_level_objectives/guide/slo-checklist/)
 
-Các ví dụ trong bảng là điểm xuất phát, chưa phải công thức dùng chung. “Đúng” cần một quy tắc kiểm tra; “mới” cần timestamp gốc đáng tin cậy và ranh giới dữ liệu cần tính; “đã lưu” cần biết hệ thống đã xác nhận ở bước nào. Nếu chưa có cơ chế đánh giá tính đúng đắn, nên ghi đó là khoảng trống đo lường, thay vì thay thế bằng HTTP 200 rồi gọi là correctness.
+The examples in the table are starting points, not universal formulas. "Correct" needs a validation rule; "fresh" needs a reliable origin timestamp and data scope boundary; "stored" needs clarity on which step confirmed persistence. If no mechanism exists to evaluate correctness, document that as a measurement gap rather than substituting HTTP 200 and calling it correctness.
 
-Lưu lượng và mức sử dụng tài nguyên vẫn hữu ích. Số request giúp biết mẫu số có đủ lớn hay không; queue depth, CPU, connection pool và độ trễ database giúp tìm nguyên nhân. Tuy nhiên, một ngưỡng CPU vượt mức không tự chứng minh rằng hành trình đã thất bại. Mối liên hệ giữa tài nguyên và kết quả cần được quan sát qua dữ liệu của hệ thống cụ thể.
+Traffic volume and resource utilization remain useful. Request counts show whether the denominator is large enough; queue depth, CPU, connection pools, and database latency help find root causes. However, an elevated CPU threshold does not by itself prove the journey failed. The relationship between resources and outcomes must be observed through data from the specific system.
 
-## 4. Viết hợp đồng đo trước khi chọn truy vấn
+## 4. Write a Measurement Contract Before Choosing Queries
 
-Một tỷ lệ có ý nghĩa khi người đọc biết một đơn vị trong mẫu số đại diện cho điều gì. Có thể dùng tám câu hỏi để chuyển tên hành trình thành đặc tả:
+A ratio is meaningful when readers know what one unit in the denominator represents. Eight questions can turn a journey name into a specification:
 
-| Thành phần | Điều cần quyết định |
+| Component | Decision Required |
 |---|---|
-| Phạm vi | Ứng dụng, môi trường, kênh truy cập và nhóm người dùng nào được tính? |
-| Bắt đầu | Tín hiệu nào cho biết một lần thử đã bắt đầu và đủ điều kiện? |
-| Kết thúc | Tín hiệu nào chứng minh kết quả đã đến đúng điểm quan sát? |
-| Đạt yêu cầu | Điều kiện về kết quả, nội dung và thời gian là gì? |
-| Không đạt | Lỗi rõ ràng, kết quả sai và hết hạn được phân loại thế nào? |
-| Loại trừ | Trường hợp nào không thuộc cam kết, với lý do cụ thể nào? |
-| Đơn vị đếm | Một request, một lần thử logic, một job hay một khoảng thời gian? |
-| Khoảng trống | Người dùng hoặc lỗi nào cơ chế hiện tại chưa nhìn thấy? |
+| Scope | Which application, environment, access channel, and user group are counted? |
+| Start | What signal shows an attempt started and is eligible? |
+| End | What signal proves the result reached the right observation point? |
+| Pass condition | What are the requirements for outcome, content, and time? |
+| Fail condition | How are explicit errors, wrong results, and expirations classified? |
+| Exclusions | Which cases fall outside the commitment, and for what specific reason? |
+| Counting unit | One request, one logical attempt, one job, or one time interval? |
+| Gaps | Which users or errors can the current mechanism not see? |
 
-### Một lần thử và nhiều request là hai đơn vị khác nhau
+### One Attempt and Multiple Requests Are Two Different Units
 
-Giả sử giao diện gửi một lệnh, request đầu timeout và thư viện thử lại. Người dùng cuối cùng nhận được kết quả sau bốn giây. Có thể quan sát hai request nhưng chỉ một lần thử của người dùng.
+Suppose the UI sends an action, the first request times out, and a library retries. The user finally receives a result after four seconds. You may observe two requests but only one user attempt.
 
-- SLI theo request phản ánh hai lần gọi mạng theo quy tắc phân loại request.
-- SLI theo lần thử logic phản ánh một kết quả cuối cùng, với thời gian tính từ lần bắt đầu ban đầu.
-- Số lần retry là tín hiệu giải thích vì sao hành trình chậm hoặc tốn tài nguyên hơn.
+- A per-request SLI reflects two network calls according to the request classification rule.
+- A per-logical-attempt SLI reflects one final outcome, with duration measured from the initial start.
+- The retry count is a signal explaining why the journey was slower or consumed more resources.
 
-Nếu SLO bảo vệ thời gian chờ của người dùng, việc khởi động lại đồng hồ khi retry làm mất phần chờ đã xảy ra. Nếu SLO bảo vệ một API cho khách tích hợp, việc đo từng request có thể hợp lý. Lựa chọn cần được ghi trong hợp đồng, vì hai tỷ lệ có thể cùng đúng về số học nhưng trả lời hai câu hỏi khác nhau.
+If the SLO protects user wait time, resetting the clock on retry loses the waiting that already occurred. If the SLO protects an API for integrators, measuring per request may be reasonable. The choice must be written in the contract, because both ratios can be arithmetically valid while answering two different questions.
 
-Để đếm theo lần thử logic, hệ thống cần nhận diện lần thử và chống ghi nhận trùng tại nơi tổng hợp kết quả. Mã tương quan có thể nằm trong log hoặc sự kiện phục vụ điều tra. Khi xuất metric, dùng các nhóm ổn định như tên hành trình và loại kết quả; không cần biến mỗi mã lần thử thành một tag của chuỗi metric.
+To count by logical attempt, the system must identify attempts and deduplicate at the aggregation point. Correlation IDs can live in logs or investigation events. When emitting metrics, use stable groups such as journey name and outcome type; do not turn every attempt ID into a tag on a metric series.
 
-### Hết hạn cũng là một kết quả cần được ghi nhận
+### Expiration Is Also an Outcome That Must Be Recorded
 
-Nếu chỉ phát metric khi có phản hồi thành công, request treo hoặc tiến trình chết có thể không xuất hiện trong mẫu số. Tỷ lệ tốt lên chỉ vì các trường hợp tệ nhất không gửi được sự kiện kết thúc.
+If metrics are emitted only on successful responses, hung requests or crashed processes may never appear in the denominator. The ratio improves solely because the worst cases failed to emit a completion event.
 
-Một cách thiết kế cho ví dụ là đăng ký lần thử ở điểm bắt đầu, rồi kết thúc đúng một lần khi nhận kết quả, nhận lỗi hoặc chạm deadline. Cần có cơ chế đối chiếu lần thử đã bắt đầu nhưng chưa đóng; một callback thành công ở ứng dụng đơn lẻ chưa giải quyết được trường hợp ứng dụng chết giữa chừng. Nếu kết quả đến sau deadline, nó có thể phục vụ điều tra hoặc cập nhật trạng thái nghiệp vụ, nhưng không biến lần thử đã hết hạn thành lần thử đạt hạn.
+One design option for the example is registering the attempt at the start point, then closing it exactly once when a result arrives, an error occurs, or the deadline is hit. There needs to be a mechanism to reconcile attempts that started but never closed; a success callback inside a single process does not solve the case where the process dies mid-flight. If a result arrives after the deadline, it may aid investigation or update business state, but it must not turn an expired attempt into an on-time attempt.
 
-Khi tính theo cửa sổ thời gian, không ghép tùy ý “số bắt đầu trong cửa sổ” với “số kết thúc trong cửa sổ”. Một lần thử bắt đầu trước cửa sổ nhưng kết thúc trong cửa sổ sẽ làm hai tập không còn khớp. Có thể chọn đếm toàn bộ kết quả đã được phân loại ở thời điểm đóng, hoặc phân tích một nhóm lần thử bắt đầu trong cùng khoảng và chờ đủ deadline. Dù chọn cách nào, phải ghi rõ quy tắc thời gian và độ trễ của phép đo.
+When computing over a time window, do not arbitrarily pair "starts in the window" with "completions in the window." An attempt that started before the window and finished inside it causes the two sets to mismatch. You can choose to count all outcomes classified at close time, or analyze a cohort of attempts started in the same interval and wait out the deadline. Whichever method you pick, specify the timing rule and measurement delay.
 
-### Loại trừ phải dựa vào ý nghĩa của cam kết
+### Exclusions Must Be Based on the Meaning of the Commitment
 
-Không nên lấy nguyên một dải HTTP status làm định nghĩa “lỗi của người dùng”. Lỗi xác thực do token bị hỏng trong bản phát hành mới có thể trả 4xx nhưng vẫn là sự cố của hệ thống. Một request nhập sai dữ liệu được giải thích đúng, rõ ràng lại có thể hoàn thành chức năng kiểm tra dữ liệu như thiết kế.
+Do not take an entire HTTP status range as the definition of "user error." Authentication failures from a broken token in a new release can return 4xx while still being a system incident. A request with bad input that is explained clearly and accurately may be fulfilling validation as designed.
 
-Với hủy thao tác và bỏ dở, cần phân biệt:
+For cancellations and abandonments, distinguish:
 
-1. Người dùng chủ động rút yêu cầu trước khi hệ thống có trách nhiệm hoàn tất.
-2. Người dùng rời đi sau khi chờ quá lâu hoặc gặp lỗi.
-3. Không đủ tín hiệu để xác định nguyên nhân kết thúc.
+1. Users proactively withdrawing a request before the system is responsible for completing it.
+2. Users leaving after waiting too long or hitting an error.
+3. Insufficient signals to determine why it ended.
 
-Nhóm thứ ba là sự không chắc chắn của phép đo. Không nên mặc định chuyển nó thành thành công hoặc loại trừ. Hợp đồng cần một chính sách nhất quán và một chỉ số theo dõi phần chưa phân loại, để team biết tỷ lệ SLI đang bao phủ bao nhiêu hoạt động thực tế.
+The third group is measurement uncertainty. It should not automatically be converted into success or excluded. The contract needs a consistent policy and a metric tracking unclassified attempts so the team knows how much actual activity the SLI covers.
 
-## 5. Chọn tử số và mẫu số để trả lời đúng câu hỏi
+## 5. Choose Numerator and Denominator to Answer the Right Question
 
-Với SLI theo sự kiện, gọi:
+For an event-based SLI, let:
 
 ```text
-E = số lần thử đủ điều kiện đã được phân loại trong tập quan sát
-G = số lần thử đạt điều kiện tốt
-B = số lần thử không đạt điều kiện tốt
+E = number of classified eligible attempts in the observed set
+G = number of attempts meeting the good condition
+B = number of attempts not meeting the good condition
 
 E = G + B
 SLI = G / E = G / (G + B)
 ```
 
-Một lần thử không được đồng thời nằm trong G và B. Đồng thời, các lần thử đủ điều kiện phải có đường đi đến một trong hai nhóm theo quy tắc đo. Phần chưa phân loại cần được theo dõi riêng và xử lý theo chính sách đã công bố; không được biến mất âm thầm khỏi báo cáo.
+One attempt cannot simultaneously belong to both G and B. At the same time, eligible attempts must have a path to one of the two groups under the measurement rules. Unclassified attempts must be tracked separately and handled per a published policy; they must not silently disappear from reports.
 
-### Ví dụ: cùng dữ liệu, ba cách đánh giá
+### Example: Same Data, Three Ways to Evaluate
 
-Xét một tập 100.000 lần thử gửi đơn đã có kết quả cuối hoặc đã hết deadline. “Thành công” ở đây nghĩa là hệ thống cung cấp kết luận hợp lệ theo hợp đồng; ngưỡng nhanh là ba giây. Không có lần thử đang chờ phân loại trong tập minh họa.
+Consider a set of 100,000 order-submission attempts that have reached a final outcome or passed the deadline. "Success" here means the system delivered a valid conclusion per contract; the fast threshold is three seconds. There are no pending attempts in this illustrative set.
 
-| Kết quả cuối | Số lần thử |
+| Final Outcome | Number of Attempts |
 |---|---:|
-| Thành công trong ba giây | 98.000 |
-| Thành công nhưng quá ba giây | 1.000 |
-| Lỗi, sai kết quả hoặc hết deadline | 1.000 |
-| Tổng đủ điều kiện | 100.000 |
+| Successful within three seconds | 98,000 |
+| Successful but over three seconds | 1,000 |
+| Error, wrong outcome, or missed deadline | 1,000 |
+| Total eligible | 100,000 |
 
-Từ đó có ba tỷ lệ:
+From this come three ratios:
 
 ```text
-Khả dụng:
-    99.000 / 100.000 = 99%
+Availability:
+    99,000 / 100,000 = 99%
 
-Nhanh, với điều kiện đã thành công:
-    98.000 / 99.000 ≈ 98,99%
+Fast, given success:
+    98,000 / 99,000 ≈ 98.99%
 
-Vừa thành công vừa nhanh, trên mọi lần thử đủ điều kiện:
-    98.000 / 100.000 = 98%
+Both successful and fast, across all eligible attempts:
+    98,000 / 100,000 = 98%
 ```
 
-Tỷ lệ thứ hai giúp đánh giá tốc độ trong các lần đã thành công. Nó không trả lời đầy đủ “bao nhiêu lần thử của người dùng vừa thành công vừa nhanh”, vì 1.000 lần lỗi không nằm trong mẫu số. Tỷ lệ thứ ba trả lời trực tiếp câu hỏi đó. Không có quy tắc buộc mọi SLI latency phải dùng chung một mẫu số; điều quan trọng là tên, mô tả và phép tính phải đồng nhất.
+The second ratio helps evaluate speed among successful attempts. It does not fully answer "how many user attempts were both successful and fast", because the 1,000 failures are excluded from the denominator. The third ratio answers that question directly. There is no rule forcing every latency SLI to use the same denominator; what matters is that the name, description, and calculation remain consistent.
 
-Cũng không thể thay tỷ lệ số lần đạt hạn bằng độ trễ trung bình. Chín lần hoàn tất trong một giây và một lần mất 21 giây có trung bình ba giây, nhưng chỉ 90% đạt ngưỡng ba giây. Percentile giúp mô tả phân bố; muốn đếm tỷ lệ đạt ngưỡng thì cần cơ chế đếm các quan sát ở hai phía ngưỡng, hoặc phân loại sự kiện tương ứng.
+Nor can you replace the ratio of attempts meeting the limit with average latency. Nine completions in one second and one taking 21 seconds average three seconds, yet only 90% met the three-second threshold. Percentiles help describe distributions; to count the ratio meeting a threshold, you need a mechanism to count observations on either side of the threshold, or classify events accordingly.
 
-### Tổng hợp theo lưu lượng hay theo thời gian
+### Aggregating by Volume vs. Over Time
 
-Giả sử một phút có 10 lần thử và 1 lỗi; phút tiếp theo có 990 lần thử và không lỗi. Tỷ lệ tốt của hai phút là 90% và 100%.
+Suppose one minute has 10 attempts and 1 error; the next minute has 990 attempts and no errors. The good ratios of the two minutes are 90% and 100%.
 
 ```text
-Trung bình hai tỷ lệ phút:
+Average of two per-minute ratios:
     (90% + 100%) / 2 = 95%
 
-Tỷ lệ trên tổng số lần thử:
-    (9 + 990) / (10 + 990) = 99,9%
+Ratio over total attempts:
+    (9 + 990) / (10 + 990) = 99.9%
 ```
 
-Nếu hợp đồng đo theo lần thử, giá trị cần dùng cho cả tập là 99,9%. Trung bình các tỷ lệ phút trao trọng số ngang nhau cho phút ít và nhiều người dùng. Ngược lại, nếu hợp đồng cố ý đánh giá mỗi khoảng thời gian đạt hay không đạt một điều kiện, đó là một định nghĩa theo thời gian và cần được gọi, tính toán theo định nghĩa ấy.
+If the contract measures by attempt, the value to use for the whole set is 99.9%. Averaging per-minute ratios gives equal weight to minutes with few users and minutes with many users. Conversely, if the contract intentionally evaluates whether each time interval passes or fails a condition, that is a time-based definition and must be named and calculated according to that definition.
 
-## 6. Chọn điểm quan sát và ghi rõ phần chưa nhìn thấy
+## 6. Choose Observation Points and Document What Is Unseen
 
-Cùng một hành trình, dữ liệu từ những vị trí khác nhau có thể trả lời những câu hỏi khác nhau:
+For the same journey, data from different locations can answer different questions:
 
-| Điểm đo | Câu hỏi có thể trả lời | Giới hạn cần ghi trong đặc tả |
+| Measurement Point | Question It Can Answer | Limitation to Record in Specification |
 |---|---|---|
-| Metric ở API hoặc gateway | Lần gọi đã đến điểm này có trả kết quả đúng quy tắc và đủ nhanh không? | Không tự biết lỗi trước khi request đến đây hoặc giao diện có hiển thị kết quả không |
-| Sự kiện kết thúc nghiệp vụ | Lệnh hoặc job có đạt trạng thái cuối đúng không? | Cần liên kết với lần bắt đầu, xử lý trùng và thiếu kết thúc |
-| RUM hoặc tín hiệu từ ứng dụng khách | Người dùng trong phần được quan sát có hoàn tất thao tác và thấy kết quả không? | Phụ thuộc vào instrumentation và khả năng gửi telemetry của ứng dụng khách |
-| Synthetic test | Kịch bản đã định có chạy được từ điểm kiểm tra tại những lần được thực thi không? | Không đại diện tự động cho mọi thiết bị, dữ liệu và đường đi của người dùng thật |
-| Trace và log chi tiết | Bước nào chậm hoặc lỗi, và dữ liệu liên quan là gì? | Cần hiểu phạm vi thu thập trước khi dùng các bản ghi tìm được làm mẫu số |
+| Metric at API or gateway | Did calls reaching this point return valid results quickly enough? | Cannot inherently know errors before the request arrived or whether the UI rendered the outcome |
+| Business completion event | Did the command or job reach the right final state? | Needs correlation to start, handling of duplicates, and missing completions |
+| RUM or client-side signals | Did users in the observed portion complete the action and see the result? | Depends on client instrumentation and ability to send telemetry |
+| Synthetic test | Did the defined script succeed from test locations during scheduled runs? | Does not automatically represent all real-user devices, data, and paths |
+| Detailed traces and logs | Which step was slow or failed, and what was the associated data? | Must understand collection scope before using found records as a denominator |
 
-Bảng này là cách phân tích phạm vi đo. Ví dụ, có thể chọn SLI chính ở ứng dụng khách và dùng API metrics để phân rã nguyên nhân; hoặc bắt đầu bằng API SLI khi chưa có phép đo cuối hành trình, đồng thời đặt tên thể hiện đúng ranh giới “gửi đơn tại API”.
+This table is a way to analyze measurement coverage. For example, you can pick the primary SLI on the client and use API metrics to break down causes; or start with an API SLI when end-of-journey measurement is not yet available, while naming it to reflect the "order submission at API" boundary.
 
-Không cộng các mẫu số từ RUM, API và Synthetic vào một tổng chung. Một thao tác có thể xuất hiện ở cả RUM lẫn API, còn một lượt Synthetic là hoạt động kiểm tra theo lịch. Chúng có đơn vị, quần thể và tần suất khác nhau. Đặt cạnh nhau để bổ sung bằng chứng thường rõ hơn một tỷ lệ tổng hợp không có ý nghĩa nhất quán.
+Do not add denominators from RUM, API, and Synthetic into one combined total. One user action may appear in both RUM and API, while a Synthetic run is a scheduled check. They have different units, populations, and frequencies. Placing them side by side as complementary evidence is clearer than an aggregate ratio without consistent meaning.
 
-## 7. Chuyển đặc tả thành phép đo trong Datadog
+## 7. Translating the Specification into Datadog Measurements
 
-### SLO theo số sự kiện
+### Event-Based SLOs
 
-Metric-based SLO phù hợp khi hợp đồng đếm lần thử đạt và không đạt. Giao diện hiện tại của Datadog dùng lựa chọn **By Count**, với truy vấn good events và bad events; SLI là good chia good cộng bad. Truy vấn total events vẫn tồn tại cho định nghĩa cũ, nhưng việc tạo định nghĩa mới với total query dùng API. Vì vậy cần đọc đúng loại trường đang xuất hiện thay vì dán công thức total vào ô bad. [Metric-based SLOs](https://docs.datadoghq.com/service_level_objectives/metric/)
+A metric-based SLO fits when the contract counts passing and failing attempts. Datadog's current UI uses the **By Count** option, with good-events and bad-events queries; the SLI is good divided by good plus bad. Total-events queries still exist for legacy definitions, while creating a new definition with a total query uses the API. Therefore, read the exact field types shown rather than pasting a total formula into the bad box. [Metric-based SLOs](https://docs.datadoghq.com/service_level_objectives/metric/)
 
-Ví dụ team thiết kế một metric COUNT riêng:
+Suppose the team designs a dedicated COUNT metric:
 
 ```text
 learning.journey.attempts
@@ -214,85 +214,85 @@ channel:web
 result:fast_success | slow_success | failure
 ```
 
-Mỗi lần thử chỉ tăng một nhóm kết quả, sau khi đã phân loại cuối. Ba giá trị `result` là quy ước của ví dụ; ứng dụng hoặc bộ tổng hợp phải thực sự phát dữ liệu theo quy ước này. Datadog không suy ra trạng thái nghiệp vụ từ tên metric.
+Each attempt increments only one outcome group, after final classification. The three `result` values are this example's convention; the application or aggregator must actually emit data following this convention. Datadog does not infer business state from metric names.
 
-| SLI muốn đo | Good events | Bad events |
+| SLI to Measure | Good Events | Bad Events |
 |---|---|---|
-| Có kết luận hợp lệ | `fast_success` và `slow_success` | `failure` |
-| Có kết luận hợp lệ trong ba giây | `fast_success` | `slow_success` và `failure` |
-| Nhanh trong số lần thành công | `fast_success` | `slow_success` |
+| Has a valid conclusion | `fast_success` and `slow_success` | `failure` |
+| Has a valid conclusion within three seconds | `fast_success` | `slow_success` and `failure` |
+| Fast among successful attempts | `fast_success` | `slow_success` |
 
-Trong hàng cuối, các lần thất bại cố ý không thuộc quần thể của chỉ số. Mô tả phải nói rõ điều đó, và nên có SLI khả dụng riêng để nhìn được phần thất bại. Với hai hàng đầu, cả ba nhóm đều đóng góp vào good hoặc bad.
+In the last row, failures are intentionally outside the indicator's population. The description must state that clearly, and there should be a separate availability SLI to see failures. In the first two rows, all three groups contribute to either good or bad.
 
-Giữ cùng filter `env`, `journey`, `channel` và cùng cách nhóm ở các truy vấn. Nếu tử số lấy toàn bộ production nhưng phần bad chỉ lấy một vùng, phép tính không còn mô tả cùng quần thể. Kiểm tra tên tag và giá trị đang có trong metric thực tế trước khi cấu hình.
+Keep the same `env`, `journey`, `channel` filters and the same grouping across queries. If the numerator covers all of production while the bad part only covers one region, the calculation no longer describes the same population. Verify the actual tag names and values present in the metric before configuring.
 
-Datadog yêu cầu các truy vấn loại này dùng COUNT, RATE hoặc DISTRIBUTION đã bật percentile. Với distribution, threshold query có thể đếm các giá trị thỏa điều kiện số, thay vì dùng trực tiếp một giá trị p95 làm số sự kiện tốt. Cần xác minh đơn vị của duration trước khi đặt ngưỡng. [Metric-based SLOs](https://docs.datadoghq.com/service_level_objectives/metric/)
+Datadog requires queries of this kind to use COUNT, RATE, or percentile-enabled DISTRIBUTION metrics. With distributions, threshold queries can count values meeting a numeric condition, rather than using a p95 value directly as a good-event count. Verify the duration unit before setting the threshold. [Metric-based SLOs](https://docs.datadoghq.com/service_level_objectives/metric/)
 
-### SLO theo thời gian
+### Time-Based SLOs
 
-Nếu câu hỏi là “bao nhiêu phần thời gian hành trình ở trạng thái tốt”, có thể cần SLO theo thời gian. Time Slice SLO xác định trạng thái tốt của khoảng thời gian bằng điều kiện trên metric; monitor-based SLO sử dụng trạng thái monitor. Time Slice không đòi hỏi một monitor nền. Đây là hai cách triển khai khác với phép đếm mọi lần thử của người dùng. [SLO Type Comparison](https://docs.datadoghq.com/service_level_objectives/guide/slo_types_comparison/)
+If the question is "what fraction of time is the journey in a good state", a time-based SLO may be needed. A Time Slice SLO determines an interval's good status via a condition on a metric; a monitor-based SLO uses monitor status. Time Slice does not require an underlying monitor. These are two implementations distinct from counting every user attempt. [SLO Type Comparison](https://docs.datadoghq.com/service_level_objectives/guide/slo_types_comparison/)
 
-Ví dụ “tỷ lệ phút mà kịch bản đăng nhập đạt điều kiện đã định” có mẫu số là thời gian theo cấu hình. Nó không đồng nghĩa với “tỷ lệ lần đăng nhập thật thành công”. Khi chọn loại SLO, cần quyết định đơn vị cam kết trước, rồi mới chọn cách thể hiện tương ứng trên giao diện.
+For example, "percentage of minutes where the login script meets the defined condition" has a time denominator per configuration. It is not synonymous with "percentage of real login attempts that succeed." When choosing an SLO type, decide the commitment unit first, then select the corresponding UI representation.
 
-### Nếu dùng RUM Operations hoặc Journey Monitoring
+### When Using RUM Operations or Journey Monitoring
 
-RUM Operations cung cấp metric số lượng operation và thời gian operation để xây dựng SLO. Chúng đo vòng đời operation đã instrument, nên điểm bắt đầu, thành công và thất bại vẫn phải tương ứng với thao tác kỹ thuật cần bảo vệ. Không nên suy luận rằng mọi bước trong một funnel đã có hợp đồng operation hoàn chỉnh. [Operations Monitoring](https://docs.datadoghq.com/real_user_monitoring/operations_monitoring/)
+RUM Operations provides operation count and operation duration metrics for building SLOs. They measure the instrumented operation lifecycle, so start, success, and failure still have to match the technical action to protect. Do not assume every step in a funnel already has a complete operation contract. [Operations Monitoring](https://docs.datadoghq.com/real_user_monitoring/operations_monitoring/)
 
-Khi dùng các công thức SLO được Datadog hướng dẫn cho RUM Operations, đọc riêng quy tắc abandonment. Hướng dẫn hiện tại loại abandonment khỏi bad của availability, còn latency xét các lần thành công và các lần abandoned chậm theo công thức riêng. Vì vậy, tên “latency SLO” không bảo đảm mẫu số giống ví dụ tự thiết kế trong bài. Các bộ lọc và đơn vị nanosecond của metric duration cũng cần đúng theo hướng dẫn đó. [Best Practices for Creating SLOs for RUM Operations](https://docs.datadoghq.com/real_user_monitoring/guide/best-practices-for-creating-slos-on-operations/)
+When using Datadog's guided SLO formulas for RUM Operations, read the abandonment rules separately. Current guidance excludes abandonments from availability's bad events, whereas latency evaluates successful attempts and slow abandoned attempts under specific formulas. Thus, the name "latency SLO" does not guarantee the denominator matches the self-designed example in this lesson. Filters and the nanosecond unit of the duration metric must also follow that guidance. [Best Practices for Creating SLOs for RUM Operations](https://docs.datadoghq.com/real_user_monitoring/guide/best-practices-for-creating-slos-on-operations/)
 
-Nếu tổ chức đã sử dụng Journey Monitoring, trạng thái hành trình có thể kết hợp SLO trên RUM operation được liên kết với SLO uptime của Synthetic test suite. Trạng thái tổng hợp đó không tạo ra một tỷ lệ thành công mới trên mọi lần thử người dùng. Vẫn cần xem SLI và phạm vi của từng đầu vào. Khả năng sử dụng sản phẩm phụ thuộc Datadog site và quyền truy cập sản phẩm của tổ chức. [Journey Status](https://docs.datadoghq.com/journey_monitoring/status/)
+If the organization uses Journey Monitoring, journey status can combine an SLO on a linked RUM operation with a Synthetic test suite uptime SLO. That composite status does not create a new success ratio over all user attempts. You still need to review the SLI and scope of each input. Product availability depends on the Datadog site and the organization's product entitlements. [Journey Status](https://docs.datadoghq.com/journey_monitoring/status/)
 
-## 8. Nhóm dữ liệu để nhìn thấy ảnh hưởng thực tế
+## 8. Grouping Data to See Real Impact
 
-Một tỷ lệ toàn cục có thể che một nhóm nhỏ bị hỏng hoàn toàn. Giả sử 99.000 lần thử của vùng A đều thành công, còn 1.000 lần thử của vùng B đều thất bại. Tỷ lệ chung là 99%, nhưng người dùng vùng B không hoàn thành được thao tác nào trong tập quan sát.
+A global ratio can hide a small group that is completely broken. Suppose 99,000 attempts in region A all succeed, while 1,000 attempts in region B all fail. The overall ratio is 99%, yet region B users could not complete any action in the observed set.
 
-Chọn một vài chiều phân tách gắn với cách người dùng sử dụng dịch vụ và khả năng xử lý sự cố, chẳng hạn:
+Choose a few breakdown dimensions tied to how users use the service and how incidents are handled, such as:
 
-- Môi trường để tách production khỏi hoạt động thử nghiệm.
-- Hành trình hoặc loại thao tác để không trộn tìm kiếm với xác nhận đơn.
-- Kênh web/mobile nếu cơ chế triển khai và trải nghiệm khác nhau.
-- Vùng phục vụ nếu sự cố thường có ranh giới vùng.
+- Environment, to separate production from testing activity.
+- Journey or operation type, to avoid mixing search with order confirmation.
+- Web/mobile channel, if deployment mechanisms and experiences differ.
+- Serving region, if incidents often follow regional boundaries.
 
-Không nhất thiết tạo SLO riêng cho mọi tổ hợp. Có thể bắt đầu bằng SLO chính và phân tích nhóm trên dashboard, rồi quyết định nhóm nào cần cam kết riêng. Nhóm ít lưu lượng cần xem cả số lượng và tỷ lệ: một lỗi trên một lần thử có ý nghĩa khác về quy mô ảnh hưởng so với mười nghìn lỗi trên mười nghìn lần thử, dù cả hai cùng có tỷ lệ thất bại 100%.
+You do not need to create separate SLOs for every combination. You can start with a primary SLO and break down groups on a dashboard, then decide which groups need separate commitments. Low-volume groups need both count and ratio: one failure out of one attempt differs in impact scale from ten thousand failures out of ten thousand attempts, even though both have a 100% failure rate.
 
-Giữ tập giá trị tag có giới hạn và có ý nghĩa vận hành. Gắn `attempt_id` hoặc mã đơn vào metric làm số chuỗi tăng theo từng lần thử; dùng chúng trong tín hiệu chi tiết để nối log và trace sẽ phù hợp hơn. Với metric phục vụ SLO, mục đích chính là đếm theo các nhóm cần quyết định, không lưu lại danh tính của mọi sự kiện.
+Keep tag value sets bounded and operationally meaningful. Putting `attempt_id` or order ID on a metric causes series cardinality to grow per attempt; keeping those in detailed signals to join logs and traces is more appropriate. For SLO metrics, the primary goal is counting by decision-making groups, not storing the identity of every event.
 
-Đồng thời quan sát sức khỏe của phép đo:
+Also observe the health of the measurement itself:
 
 ```text
-Số lần bắt đầu đã ghi nhận
-Số lần đã có phân loại cuối
-Số lần đang chờ nhưng chưa quá deadline
-Số lần quá deadline chưa có phân loại
-Số kết quả trùng hoặc không nối được về lần bắt đầu
+Recorded starts
+Final classifications recorded
+Pending attempts still within deadline
+Attempts past deadline without classification
+Duplicate results or results that cannot be linked to a start
 ```
 
-Các số này không mặc nhiên là tử số/mẫu số của SLO. Chúng giúp phát hiện lỗi instrumentation. Nếu số lần thử giảm về không trong khi sản phẩm vẫn có giao dịch, cần điều tra đường thu thập trước khi kết luận dịch vụ hoàn toàn ổn định. Với một tập không có sự kiện, không tự gán tỷ lệ thành công 100% chỉ để lấp ô trống trên dashboard.
+These numbers are not by default the numerator/denominator of the SLO. They help detect instrumentation bugs. If attempt counts drop to zero while the product still has transactions, investigate the ingestion pipeline before concluding the service is completely stable. For a set with zero events, do not assign a 100% success rate just to fill an empty dashboard tile.
 
-## 9. Mẫu đặc tả hoàn chỉnh cho một hành trình
+## 9. Complete Specification Template for a Journey
 
-Dưới đây là hợp đồng minh họa cho “xác nhận kết quả gửi đơn trên web”. Khối này là tài liệu thiết kế, không phải file cấu hình Agent, payload API hay cú pháp tạo SLO có thể áp dụng trực tiếp.
+Below is an illustrative contract for "confirming order submission outcome on web." This block is a design document, not an Agent configuration file, API payload, or directly applicable SLO creation syntax.
 
 ```yaml
 journey: submit_order
-user: nguoi_mua_tren_web
+user: web_buyer
 scope:
   env: prod
   channel: web
 unit: logical_attempt
-start: ung_dung_khach_tiep_nhan_lenh_gui_don_hop_le
-end: ung_dung_khach_ghi_nhan_hoan_tat_hien_thi_ket_luan
-retry: cung_lan_thu_khong_khoi_dong_lai_dong_ho
+start: client_app_accepts_valid_submit_command
+end: client_app_records_completion_of_conclusion_display
+retry: same_attempt_does_not_restart_clock
 fast_threshold_seconds: 3
 classification_deadline_seconds: 30
 valid_conclusion:
-  - don_duoc_xac_nhan_voi_trang_thai_nhat_quan
-  - tu_choi_nghiep_vu_co_ma_ly_do_theo_hop_dong
+  - order_confirmed_with_consistent_state
+  - business_rejection_with_contract_reason_code
 result_classes:
-  fast_success: ket_luan_hop_le_trong_3_giay
-  slow_success: ket_luan_hop_le_sau_3_giay_nhung_khong_qua_deadline
-  failure: loi_ky_thuat_hoac_ket_luan_sai_hoac_qua_deadline
-counting_time: thoi_diem_phan_loai_cuoi
+  fast_success: valid_conclusion_within_3_seconds
+  slow_success: valid_conclusion_after_3_seconds_not_exceeding_deadline
+  failure: technical_error_or_wrong_conclusion_or_past_deadline
+counting_time: final_classification_time
 primary_sli: fast_success / (fast_success + slow_success + failure)
 secondary_sli: (fast_success + slow_success) / all_classified_attempts
 metric_dimensions:
@@ -300,53 +300,53 @@ metric_dimensions:
   - journey
   - channel
   - serving_region
-owner: nhom_phu_trach_hanh_trinh_dat_hang
+owner: team_owning_order_journey
 ```
 
-Một số quyết định cần đi kèm khối trên:
+Several decisions should accompany the block above:
 
-**Ranh giới trách nhiệm.** Đặc tả bắt đầu khi ứng dụng khách nhận lệnh gửi hợp lệ, kết thúc khi ghi nhận cập nhật kết luận trên giao diện. Nếu chỉ triển khai metric tại API, phép đo chưa đạt ranh giới này; cần ghi là SLI đại diện ở API hoặc bổ sung tín hiệu ứng dụng khách. Sự kiện cập nhật giao diện cũng chưa chứng minh người dùng đã đọc hay hiểu thông báo.
+**Responsibility boundaries.** The specification starts when the client app receives a valid submit command and ends when it records updating the conclusion in the UI. If metrics are only implemented at the API, the measurement does not reach this boundary; label it as an API proxy SLI or add client-side signals. Nor does a UI update event prove the user read or understood the message.
 
-**Từ chối nghiệp vụ.** Tập mã kết luận hợp lệ phải được thống nhất. Đưa một lỗi hệ thống vào danh sách từ chối nghiệp vụ chỉ để tăng SLI sẽ làm sai câu hỏi đang đo. Việc đơn có được chấp nhận về mặt kinh doanh nên được theo dõi riêng nếu cần phân tích chuyển đổi.
+**Business rejections.** The set of valid conclusion codes must be agreed upon. Putting a system error into the business rejection list just to raise the SLI distorts the question being measured. Whether orders are accepted from a business standpoint should be tracked separately if conversion analysis is needed.
 
-**Chính sách đóng lần thử.** Mỗi lần thử cần đúng một phân loại cuối. Sự kiện đến muộn sau deadline không được tăng thêm một lần thành công cho cùng lần thử. Nơi đếm cần xử lý retry của chính đường gửi telemetry, vì gửi lại bản ghi cũng có thể gây đếm trùng.
+**Attempt closure policy.** Each attempt needs exactly one final classification. An event arriving late after the deadline must not add a success count for the same attempt. The counting component must handle retries of the telemetry delivery path itself, because re-sent records can also cause double counting.
 
-**Khoảng trống quan sát.** Có thể còn lỗi trước khi SDK khởi tạo, mất kết nối làm không gửi được sự kiện hoặc thiếu end event ở một nhánh giao diện. Ghi rõ cách phát hiện từng khoảng trống, thay vì tuyên bố mọi lần thử đều đã được bao phủ chỉ vì đã có metric.
+**Observation gaps.** Errors may still occur before SDK initialization, network loss may prevent sending events, or a UI branch may omit an end event. Document how each gap is detected instead of claiming all attempts are covered simply because a metric exists.
 
-**Bằng chứng điều tra.** Metric cho biết nhóm nào suy giảm; log, trace và sự kiện chi tiết giúp giải thích nguyên nhân. Các tín hiệu nên có khóa tương quan phù hợp để người vận hành đi từ khoảng thời gian và nhóm bị ảnh hưởng đến một số lần thử đại diện. Không cần biến mọi khóa tương quan thành dimension của SLO.
+**Investigation evidence.** Metrics show which group degraded; logs, traces, and detailed events help explain why. Signals should carry appropriate correlation keys so operators can go from an affected time range and group to representative attempts. There is no need to make every correlation key an SLO dimension.
 
-## 10. Gắn ngưỡng và mục tiêu với điều người dùng cần
+## 10. Tying Thresholds and Targets to User Needs
 
-Ngưỡng “ba giây” phân loại một lần thử nhanh hay chậm. Mục tiêu “99,5% trong một cửa sổ” đánh giá bao nhiêu phần của tập quan sát cần đạt. Đây là hai quyết định khác nhau:
+The "three-second" threshold classifies an attempt as fast or slow. The "99.5% over a window" target evaluates what fraction of the observed set must pass. These are two distinct decisions:
 
 ```text
-Điều kiện tốt của từng lần thử:
-    Có kết luận hợp lệ trong không quá 3 giây.
+Good condition per attempt:
+    Valid conclusion within at most 3 seconds.
 
-Mục tiêu trên tập quan sát:
-    Ít nhất 99,5% lần thử đủ điều kiện đạt điều kiện tốt.
+Target over observed set:
+    At least 99.5% of eligible attempts meet the good condition.
 ```
 
-Cả hai con số trên chỉ để minh họa. Khi chọn giá trị thực tế, trao đổi với người chịu trách nhiệm sản phẩm về thời gian chờ chấp nhận được, xem phân bố đã đo và xác định hậu quả của các lần vượt hạn. Một ngưỡng vừa đủ để dashboard có màu xanh nhưng người dùng vẫn phải thử lại nhiều lần sẽ không phục vụ mục đích của SLO.
+Both numbers above are illustrative. When choosing real values, discuss acceptable wait times with product owners, inspect measured distributions, and determine the consequences of exceeding the limit. A threshold relaxed just enough to keep the dashboard green while users still retry repeatedly defeats the purpose of an SLO.
 
-Error budget cũng mang đơn vị của SLI đã chọn. Trên một tập cố định 100.000 lần thử, mục tiêu 99,5% cho phép 500 lần không tốt. Nếu SLI chính trong ví dụ chỉ đạt 98%, số lần không tốt là 2.000; phép so sánh đó dùng sự kiện, không phải số phút downtime. Muốn nói về ngân sách thời gian phải có định nghĩa SLI theo thời gian tương ứng. Khi báo cáo SLO theo cửa sổ cuốn, cần để công cụ tính lại trên dữ liệu thực sự thuộc cửa sổ, thay vì giữ nguyên mẫu số của ví dụ cố định.
+The error budget also carries the unit of the chosen SLI. Over a fixed set of 100,000 attempts, a 99.5% target allows 500 non-good attempts. If the primary SLI in the example is 98%, non-good attempts equal 2,000; that comparison uses events, not minutes of downtime. To speak in terms of a time budget, you need a corresponding time-based SLI definition. When reporting an SLO over a rolling window, let the tool recalculate over the data actually in the window rather than keeping the denominator from a fixed example.
 
-Tên SLO nên thể hiện đủ để người khác đọc đúng: “Web production: xác nhận kết quả gửi đơn hợp lệ trong 3 giây” rõ hơn “Checkout health”. Mô tả bổ sung đơn vị đếm, loại trừ, chủ sở hữu và liên kết đến bằng chứng. Không cần nhét tất cả chi tiết của hợp đồng vào tên.
+The SLO name should provide enough clarity for others to read it accurately: "Production web: confirm valid order submission within 3s" is clearer than "Checkout health." The description adds the counting unit, exclusions, owner, and links to evidence. Do not cram every contract detail into the name.
 
-## 11. Quy trình áp dụng cho một hành trình mới
+## 11. Workflow for Applying to a New Journey
 
-**Bước 1 — Viết một câu về kết quả.** Chọn một hành trình, chỉ rõ người dùng và kết quả. Chuyển “job đã chạy” thành “người yêu cầu lấy được báo cáo đúng trước hạn”; chuyển “trả 200” thành “giao diện nhận được một kết luận hợp lệ”.
+**Step 1 — Write one sentence about the outcome.** Pick one journey, specifying the user and the outcome. Turn "job ran" into "requester obtains accurate report before the deadline"; turn "returns 200" into "UI receives a valid conclusion."
 
-**Bước 2 — Vẽ ranh giới và các nhánh kết thúc.** Ghi điểm bắt đầu, kết thúc, lỗi, timeout và hủy. Với tác vụ bất đồng bộ, tách “đã tiếp nhận” khỏi “đã hoàn tất”. Một HTTP 202 xác nhận tiếp nhận không chứng minh báo cáo đã sẵn sàng để tải.
+**Step 2 — Draw boundaries and end branches.** Record the start point, end point, errors, timeouts, and cancellations. For asynchronous jobs, separate "accepted" from "completed." An HTTP 202 confirming acceptance does not prove the report is ready to download.
 
-**Bước 3 — Chốt đơn vị và phép phân loại.** Quyết định đếm request hay lần thử logic, good và bad là gì, retry có dùng chung đồng hồ không. Lấy vài tình huống cụ thể như thành công nhanh, thành công chậm, timeout và lỗi kết quả để giải thích mỗi tình huống tăng nhóm nào. Nếu hai người phân loại khác nhau, hợp đồng còn thiếu quyết định.
+**Step 3 — Lock in the unit and classification.** Decide whether to count requests or logical attempts, what good and bad mean, and whether retries share the same clock. Take concrete cases such as fast success, slow success, timeout, and wrong-outcome error and trace which bucket each increments. If two people classify differently, the contract is missing a decision.
 
-**Bước 4 — Chọn nguồn thực thi phép đo.** Kiểm tra metric có đúng loại, tag và đơn vị; điểm đo có bao phủ ranh giới đã viết không. Nếu dùng log hoặc trace để tạo metric, cần biết dữ liệu nào đi vào nguồn đếm, nguồn nào chỉ còn phục vụ điều tra và những lần thiếu telemetry được phát hiện bằng cách nào.
+**Step 4 — Choose the measurement source.** Check that the metric has the right type, tags, and units; check whether the measurement point covers the written boundary. If deriving metrics from logs or traces, know what data enters the counting source, what remains solely for investigation, and how missing telemetry is detected.
 
-**Bước 5 — Đối chiếu số đếm trước khi dùng để quyết định.** Trong phạm vi được phép của hệ thống thực tế, dùng các lần thử có kết quả đã biết để đối chiếu đường ghi nhận. Một lần thử thành công không được tăng hai lần vì retry; một lần hết hạn phải được phân loại theo chính sách. Đồng thời xem số bắt đầu, số đóng và phần chưa phân loại để tìm sai lệch về bao phủ.
+**Step 5 — Reconcile counts before using them for decisions.** Within permitted scope on a real system, use attempts with known outcomes to verify the recording pipeline. A successful attempt must not increment twice due to retries; an expired attempt must be classified per policy. Also inspect starts, closes, and unclassified counts to spot coverage discrepancies.
 
-**Bước 6 — Tạo SLO và đường điều tra tương ứng.** Chọn loại theo sự kiện hay theo thời gian, đặt mục tiêu và cửa sổ sau khi định nghĩa SLI đã rõ. Chuẩn bị dashboard thể hiện SLI, lưu lượng, các nhóm quan trọng và tín hiệu chất lượng thu thập. Từ một điểm suy giảm, người vận hành cần đi được đến log hoặc trace liên quan để giải thích điều đã xảy ra.
+**Step 6 — Create the SLO and corresponding investigation path.** Choose event-based or time-based, set the target and window once the SLI definition is clear. Prepare a dashboard showing the SLI, volume, key groups, and ingestion quality signals. From a point of degradation, an operator must be able to navigate to relevant logs or traces to explain what happened.
 
-**Bước 7 — Xem lại khi hành trình thay đổi.** Thêm bước xác thực, chuyển sang xử lý bất đồng bộ, thay chính sách retry hoặc thay điểm kết thúc đều có thể đổi ý nghĩa SLI. Ghi phiên bản và thời điểm thay đổi định nghĩa, để việc so sánh trước và sau không nhầm một thay đổi phép đo với cải thiện độ tin cậy.
+**Step 7 — Review when the journey changes.** Adding an authentication step, switching to async processing, changing retry policies, or altering the end point can all change what the SLI means. Record the version and effective time of definition changes so before-and-after comparisons do not mistake a measurement change for a reliability improvement.
 
-Đầu ra của quy trình là một hợp đồng mà team sản phẩm, vận hành và phát triển cùng đọc được: kết quả nào được bảo vệ, những ai nằm trong mẫu số, mỗi trường hợp được tính ra sao, dữ liệu nằm ở đâu và ai xử lý khi chỉ số suy giảm. Khi hợp đồng ấy rõ ràng, Datadog mới có thể thể hiện một tỷ lệ gắn với quyết định vận hành và trải nghiệm cần bảo vệ.
+The output of this workflow is a contract that product, operations, and engineering teams can all read: what outcome is protected, who is in the denominator, how each case is counted, where the data lives, and who acts when the indicator degrades. Once that contract is clear, Datadog can display a ratio tied directly to operational decisions and the experience to protect.

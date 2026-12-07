@@ -1,37 +1,37 @@
-# Ghi nhận count, totalAmount, mean và max
+# Recording count, totalAmount, mean, and max
 
-## Mục tiêu
+## Objectives
 
-Khi cần biết kích thước payload, số phần tử trong một batch hoặc số item trong một đơn hàng, ta thường quan tâm đến cả số mẫu và phân bố giá trị. Micrometer cung cấp DistributionSummary để ghi nhận những đại lượng số không biểu diễn thời gian. Mỗi lần gọi record(amount) tạo một observation; từ các observation đó, meter cung cấp bốn số liệu thường dùng:
+When you need to know payload size, item count in a batch, or items in an order, you usually care about both the sample count and the distribution of values. Micrometer provides `DistributionSummary` to record numeric quantities that do not represent time. Each call to `record(amount)` creates an observation; from those observations, the meter provides four commonly used metrics:
 
-- count: số mẫu đã được ghi nhận.
-- totalAmount: tổng các giá trị đã ghi nhận.
-- mean: giá trị trung bình của các mẫu.
-- max: giá trị lớn nhất trong cửa sổ thống kê mà implementation đang duy trì.
+- count: number of samples recorded.
+- totalAmount: sum of the values recorded.
+- mean: average value of the samples.
+- max: largest value in the statistics window maintained by the implementation.
 
-Các số liệu này trả lời những câu hỏi khác nhau. Ví dụ, count = 3 và totalAmount = 660 có nghĩa là đã ghi nhận ba mẫu có tổng giá trị 660 đơn vị. mean cho biết trung bình mỗi mẫu là bao nhiêu; max cho biết mẫu lớn nhất gần đây theo cửa sổ thống kê.
+These metrics answer different questions. For example, count = 3 and totalAmount = 660 means three samples were recorded with a total value of 660 units. `mean` tells you the average per sample; `max` tells you the largest recent sample according to the statistics window.
 
-Sau bài này, bạn có thể tạo DistributionSummary, ghi mẫu đúng cách, đọc và diễn giải bốn số liệu, hiểu giới hạn của max, chọn đơn vị và kiểm thử kết quả.
+After this lesson, you will be able to create a DistributionSummary, record samples properly, read and interpret the four metrics, understand the limits of `max`, choose units, and test the results.
 
-## DistributionSummary dùng để đo điều gì?
+## What Does DistributionSummary Measure?
 
-DistributionSummary theo dõi phân bố của các giá trị số không phải thời lượng. Một số trường hợp phù hợp:
+DistributionSummary tracks the distribution of non-duration numeric values. Some suitable cases:
 
-| Đại lượng | Ví dụ metric | Đơn vị |
+| Quantity | Metric Example | Unit |
 |---|---|---|
-| Kích thước response | http.response.size | bytes |
-| Số item mỗi đơn hàng | business.order.items | items |
-| Số bản ghi trong batch | worker.batch.records | records |
-| Kích thước message | messaging.message.size | bytes |
-| Số phần tử trong một trang kết quả | search.page.results | items |
+| Response size | http.response.size | bytes |
+| Items per order | business.order.items | items |
+| Records in a batch | worker.batch.records | records |
+| Message size | messaging.message.size | bytes |
+| Items on a result page | search.page.results | items |
 
-Nếu đại lượng là thời gian, hãy dùng Timer để Micrometer và backend hiểu đúng đơn vị cũng như các phép thống kê latency. Nếu cần quan sát giá trị hiện tại có thể tăng hoặc giảm, chẳng hạn độ dài hàng đợi tại thời điểm lấy mẫu, hãy cân nhắc Gauge.
+If the quantity is time, use `Timer` so Micrometer and the backend understand the unit and latency statistics properly. If you need to observe a current value that can rise or fall, such as queue length at sample time, consider `Gauge`.
 
-## Tạo DistributionSummary và ghi dữ liệu
+## Creating DistributionSummary and Recording Data
 
-### Ví dụ ghi kích thước response
+### Example Recording Response Size
 
-DistributionSummary có thể được đăng ký trực tiếp từ MeterRegistry:
+A DistributionSummary can be registered directly from a `MeterRegistry`:
 
 ~~~java
 import io.micrometer.core.instrument.DistributionSummary;
@@ -45,7 +45,7 @@ public class ResponseMetrics {
     public ResponseMetrics(MeterRegistry registry) {
         this.responseSize = DistributionSummary
                 .builder("http.response.size")
-                .description("Kích thước nội dung response")
+                .description("Response body size")
                 .baseUnit("bytes")
                 .register(registry);
     }
@@ -56,22 +56,22 @@ public class ResponseMetrics {
 }
 ~~~
 
-Mỗi lần recordResponse(...) được gọi, kích thước response được ghi thành một mẫu. Nếu ba response có kích thước 120, 240 và 300 bytes, summary sẽ có:
+Each time `recordResponse(...)` is called, the response size is recorded as one sample. If three responses have sizes of 120, 240, and 300 bytes, the summary will have:
 
-| Số liệu | Giá trị | Ý nghĩa |
+| Metric | Value | Meaning |
 |---|---:|---|
-| count() | 3 | Đã ghi nhận ba response |
-| totalAmount() | 660 | Tổng kích thước là 660 bytes |
-| mean() | 220 | Kích thước trung bình là 220 bytes |
-| max() | 300 | Mẫu lớn nhất trong cửa sổ thống kê hiện tại là 300 bytes |
+| count() | 3 | Three responses were recorded |
+| totalAmount() | 660 | Total size is 660 bytes |
+| mean() | 220 | Average size is 220 bytes |
+| max() | 300 | Largest sample in the current statistics window is 300 bytes |
 
-Để ghi nhận, giá trị phải không âm. record() bỏ qua giá trị âm; giá trị 0 vẫn là một observation hợp lệ. Vì vậy, count() phản ánh số mẫu hợp lệ được ghi nhận, không nên dùng nó để suy ra số lần gọi record() nếu đầu vào có thể âm.
+To be recorded, the value must be non-negative. `record()` ignores negative values; a value of 0 is still a valid observation. Therefore, `count()` reflects the number of valid recorded samples and should not be used to infer the number of `record()` calls if inputs can be negative.
 
-### Đăng ký meter một lần, ghi nhiều lần
+### Register the Meter Once, Record Many Times
 
-Nên đăng ký DistributionSummary trong constructor hoặc trong cấu hình instrumentation, rồi giữ lại tham chiếu để ghi dữ liệu. Tránh tạo một meter mới theo từng request. Registry quản lý meter theo tên và tag; tạo tag động theo ID hoặc dữ liệu người dùng có thể làm cardinality tăng không giới hạn.
+Register `DistributionSummary` in the constructor or instrumentation configuration, then retain the reference to record data. Avoid creating a new meter per request. The registry manages meters by name and tags; creating dynamic tags from IDs or user data can cause unbounded cardinality growth.
 
-Ví dụ ghi số item cho từng đơn hàng:
+Example recording item counts per order:
 
 ~~~java
 import io.micrometer.core.instrument.DistributionSummary;
@@ -83,7 +83,7 @@ public class OrderMetrics {
     public OrderMetrics(MeterRegistry registry) {
         this.itemsPerOrder = DistributionSummary
                 .builder("business.order.items")
-                .description("Số mặt hàng trong mỗi đơn hàng")
+                .description("Number of items in each order")
                 .baseUnit("items")
                 .register(registry);
     }
@@ -94,11 +94,11 @@ public class OrderMetrics {
 }
 ~~~
 
-Ở đây, mỗi đơn hàng tạo một observation. Không gắn orderId làm tag vì mỗi đơn hàng có thể có một ID riêng. Nếu cần phân tích theo kênh bán hàng, có thể dùng tag có tập giá trị nhỏ như channel=web hoặc channel=store.
+Here, each order produces one observation. Do not attach `orderId` as a tag because every order can have a distinct ID. If you need to analyze by sales channel, you can use a tag with a small value set such as `channel=web` or `channel=store`.
 
-## Đọc count, totalAmount, mean và max
+## Reading count, totalAmount, mean, and max
 
-Các phương thức của DistributionSummary trả về bốn đại lượng:
+Methods on `DistributionSummary` return four metrics:
 
 ~~~java
 long count = summary.count();
@@ -107,70 +107,70 @@ double average = summary.mean();
 double maximum = summary.max();
 ~~~
 
-### count: số mẫu đã ghi nhận
+### count: Number of Recorded Samples
 
-count() trả về số lần ghi nhận hợp lệ kể từ khi meter được tạo. Mỗi lần record(300) làm count tăng một, không tăng 300. Count là số observation, không phải tổng số đơn vị nằm trong các observation.
+`count()` returns the number of valid recordings since the meter was created. Calling `record(300)` increments count by one, not by 300. Count is the number of observations, not the total units inside the observations.
 
-Ví dụ, nếu ghi ba batch có lần lượt 10, 20 và 30 bản ghi:
+For example, if you record three batches with 10, 20, and 30 records respectively:
 
-- count = 3: có ba batch được quan sát.
-- totalAmount = 60: tổng cộng 60 bản ghi nằm trong các batch.
+- count = 3: three batches were observed.
+- totalAmount = 60: a total of 60 records across the batches.
 
-Nếu câu hỏi vận hành là “đã xử lý bao nhiêu batch?”, hãy đọc count. Nếu câu hỏi là “đã xử lý bao nhiêu bản ghi?”, hãy đọc tổng amount hoặc đo riêng số bản ghi theo đúng định nghĩa nghiệp vụ.
+If the operational question is "how many batches were processed?", read `count`. If the question is "how many records were processed?", read total amount or measure record count separately according to the business definition.
 
-### totalAmount: tổng các giá trị
+### totalAmount: Sum of Values
 
-totalAmount() trả về tổng tất cả giá trị đã được ghi nhận. Đây là số liệu hữu ích khi cần biết tổng byte, tổng item hoặc tổng đơn vị công việc trong phạm vi meter.
+`totalAmount()` returns the sum of all recorded values. This metric is useful when you need total bytes, total items, or total work units within the scope of the meter.
 
-Với các mẫu 120, 240 và 300 bytes:
+With samples of 120, 240, and 300 bytes:
 
 \[
 \text{totalAmount} = 120 + 240 + 300 = 660
 \]
 
-Total amount có thể tăng rất nhanh nếu đơn vị lớn hoặc lưu lượng cao. Hãy chọn kiểu dữ liệu và đơn vị phù hợp, đồng thời tránh diễn giải tổng amount thành số observation.
+Total amount can grow very quickly if units are large or traffic is high. Choose an appropriate data type and unit, and avoid interpreting total amount as the number of observations.
 
-### mean: giá trị trung bình
+### mean: Average Value
 
-mean() trả về giá trị trung bình của các mẫu đã ghi nhận. Có thể hiểu theo công thức:
+`mean()` returns the average value of recorded samples. It can be understood with the formula:
 
 \[
 \text{mean} =
 \begin{cases}
-0 & \text{khi count = 0}\\
-\dfrac{\text{totalAmount}}{\text{count}} & \text{khi count > 0}
+0 & \text{when count = 0}\\
+\dfrac{\text{totalAmount}}{\text{count}} & \text{when count > 0}
 \end{cases}
 \]
 
-Với các mẫu 120, 240 và 300 bytes:
+With samples of 120, 240, and 300 bytes:
 
 \[
 \text{mean} = \frac{660}{3} = 220 \text{ bytes}
 \]
 
-Micrometer cung cấp mean() trực tiếp trên DistributionSummary. Khi tự tính, phải xử lý trường hợp count = 0 để tránh chia cho 0.
+Micrometer provides `mean()` directly on `DistributionSummary`. When computing it manually, handle the `count = 0` case to avoid division by zero.
 
-Mean hữu ích để theo dõi xu hướng chung, nhưng có thể che khuất một số mẫu rất lớn. Ví dụ, nhiều response nhỏ và một response cực lớn có thể tạo ra mean tăng mạnh dù phần lớn response vẫn nhỏ. Khi cần hiểu phần đuôi của phân bố, hãy xem thêm max, percentile hoặc histogram.
+Mean is useful for tracking overall trends, but it can hide a few very large samples. For example, many small responses and one huge response can produce a sharp increase in mean even though most responses remain small. When you need to understand the tail of the distribution, also look at `max`, percentiles, or histograms.
 
-### max: giá trị lớn nhất trong cửa sổ thống kê
+### max: Largest Value in the Statistics Window
 
-max() trả về giá trị lớn nhất được quan sát trong cửa sổ thống kê mà implementation của summary đang duy trì. Với các implementation phổ biến như CumulativeDistributionSummary và StepDistributionSummary, max sử dụng cơ chế TimeWindowMax.
+`max()` returns the largest value observed within the statistics window maintained by the summary's implementation. In common implementations such as `CumulativeDistributionSummary` and `StepDistributionSummary`, `max` uses a `TimeWindowMax` mechanism.
 
-Điều này có một hệ quả quan trọng: max() không nhất thiết là giá trị lớn nhất trong toàn bộ vòng đời ứng dụng. Khi không có mẫu mới và các cửa sổ cũ hết hạn, max có thể trở về 0. Thời gian giữ mẫu cũ phụ thuộc expiry nhân với bufferLength trong DistributionStatisticConfig; bufferLength mặc định thường là 3, còn expiry mặc định phụ thuộc step của registry hoặc cấu hình cụ thể.
+This has an important consequence: `max()` is not necessarily the largest value across the entire application lifecycle. When there are no new samples and old windows expire, `max` can return to 0. How long old samples are retained depends on `expiry` multiplied by `bufferLength` in `DistributionStatisticConfig`; the default `bufferLength` is typically 3, while the default `expiry` depends on the registry's step or specific configuration.
 
-Ví dụ:
+Example:
 
-- Trong một cửa sổ, các giá trị được ghi là 100, 200 và 900; max là 900.
-- Sau khi cửa sổ chứa mẫu 900 hết hạn, nếu các mẫu mới chỉ là 100 và 150, max hiện tại có thể là 150.
-- Nếu không có mẫu mới và cửa sổ cũ hết hạn hoàn toàn, max có thể trở về 0.
+- Within a window, recorded values are 100, 200, and 900; max is 900.
+- After the window containing sample 900 expires, if new samples are only 100 and 150, current max may be 150.
+- If there are no new samples and old windows expire completely, max may return to 0.
 
-Vì vậy, khi đọc max trên dashboard, hãy xem nó như cực đại gần đây theo cửa sổ thống kê. Không dùng nó như một bản ghi lịch sử vĩnh viễn. Giá trị max bằng 0 cũng không đủ để kết luận chưa từng có mẫu, vì record(0) hợp lệ và max cũ có thể đã hết hạn; hãy đọc count cùng các số liệu liên quan. Nếu cần lưu giá trị lớn nhất từ khi ứng dụng khởi động hoặc qua nhiều lần khởi động, cần thiết kế cơ chế lưu trữ riêng với semantics rõ ràng.
+Therefore, when reading `max` on a dashboard, treat it as a recent maximum within the statistics window. Do not use it as a permanent historical record. A `max` value of 0 is also insufficient to conclude that no samples ever occurred, because `record(0)` is valid and an older `max` may have expired; read `count` alongside related metrics. If you need to store the largest value since application startup or across restarts, design a dedicated storage mechanism with explicit semantics.
 
-## Phân biệt bốn số liệu qua một ví dụ
+## Distinguishing the Four Metrics Through an Example
 
-Giả sử một API ghi kích thước năm response theo bytes:
+Suppose an API records the sizes of five responses in bytes:
 
-| Response | Kích thước |
+| Response | Size |
 |---|---:|
 | A | 100 |
 | B | 150 |
@@ -178,22 +178,22 @@ Giả sử một API ghi kích thước năm response theo bytes:
 | D | 250 |
 | E | 800 |
 
-Kết quả tổng hợp:
+Aggregated results:
 
-| Số liệu | Kết quả | Câu hỏi được trả lời |
+| Metric | Result | Question Answered |
 |---|---:|---|
-| Count | 5 | Có bao nhiêu response được ghi nhận? |
-| Total amount | 1.500 bytes | Tổng kích thước response là bao nhiêu? |
-| Mean | 300 bytes | Kích thước trung bình là bao nhiêu? |
-| Max | 800 bytes | Response lớn nhất trong cửa sổ thống kê là bao nhiêu? |
+| Count | 5 | How many responses were recorded? |
+| Total amount | 1,500 bytes | What is the total response size? |
+| Mean | 300 bytes | What is the average size? |
+| Max | 800 bytes | What is the largest response in the statistics window? |
 
-Mean bằng 300 bytes nhưng bốn trong năm response có kích thước không quá 250 bytes. Max giúp nhận ra mẫu lớn bất thường mà mean không mô tả đầy đủ. Nếu cần biết bao nhiêu response vượt 500 bytes, có thể dùng histogram/SLO bucket hoặc một Counter riêng cho sự kiện “response vượt ngưỡng”; không thể suy ra chính xác số lượng đó chỉ từ count, totalAmount, mean và max.
+Mean is 300 bytes, yet four out of five responses are at most 250 bytes. Max helps spot the unusually large sample that mean does not fully convey. If you need to know how many responses exceeded 500 bytes, use a histogram/SLO bucket or a dedicated Counter for the "response exceeded threshold" event; you cannot deduce that exact count from `count`, `totalAmount`, `mean`, and `max` alone.
 
-## Chọn đơn vị và scale
+## Choosing Units and Scale
 
-### Đặt base unit
+### Setting the Base Unit
 
-Khi tạo summary, nên đặt baseUnit nếu đại lượng có đơn vị tự nhiên:
+When creating a summary, set `baseUnit` if the quantity has a natural unit:
 
 ~~~java
 DistributionSummary.builder("http.response.size")
@@ -201,39 +201,39 @@ DistributionSummary.builder("http.response.size")
         .register(registry);
 ~~~
 
-Đơn vị giúp người đọc dashboard hiểu giá trị đang biểu diễn điều gì. Hãy thống nhất một đơn vị trong toàn bộ metric. Ví dụ, không ghi một số mẫu theo bytes và mẫu khác theo kilobytes vào cùng một summary.
+The unit helps dashboard readers understand what the value represents. Keep one consistent unit across the entire metric. For example, do not record some samples in bytes and others in kilobytes into the same summary.
 
-### Dùng scale khi miền giá trị cần chuyển đổi
+### Using scale When the Value Range Needs Conversion
 
-Builder có scale(...) để nhân mỗi giá trị được ghi với một hệ số. Ví dụ, tỷ lệ từ 0 đến 1 có thể được scale lên miền 0 đến 100:
+The builder provides `scale(...)` to multiply each recorded value by a factor. For example, a ratio from 0 to 1 can be scaled to a 0 to 100 range:
 
 ~~~java
 DistributionSummary ratio = DistributionSummary
         .builder("business.checkout.completion.ratio")
-        .description("Tỷ lệ hoàn tất checkout theo phần trăm")
+        .description("Checkout completion rate in percent")
         .baseUnit("percent")
         .scale(100)
         .register(registry);
 
-ratio.record(0.85); // ghi nhận giá trị 85
+ratio.record(0.85); // records value 85
 ~~~
 
-Khi dùng scale, các số liệu tổng hợp cũng phản ánh giá trị sau scale. Hãy ghi rõ điều này trong mô tả metric để người truy vấn không nhầm giữa tỷ lệ 0.85 và 85 phần trăm.
+When using `scale`, aggregated metrics also reflect the scaled values. Document this clearly in the metric description so query authors do not confuse a 0.85 ratio with 85 percent.
 
-## Đọc số liệu ở hệ thống giám sát
+## Reading Metrics in Monitoring Systems
 
-Với registry dạng time series như Prometheus, DistributionSummary thường được export thành count và sum; khi bật histogram, có thêm các bucket. Tên metric và hậu tố phụ thuộc quy tắc chuẩn hóa tên, base unit và phiên bản registry.
+In time-series registries such as Prometheus, `DistributionSummary` is typically exported as `count` and `sum`; when histograms are enabled, buckets are added. Metric names and suffixes depend on name normalization rules, base unit, and registry version.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 http_response_size_bytes_count 5
 http_response_size_bytes_sum 1500
 ~~~
 
-Count là số mẫu; sum là tổng amount. Mean thường được tính từ sum chia count thay vì được export như một chuỗi riêng. Max có thể được export dưới dạng metric riêng tùy registry và phiên bản; hãy kiểm tra endpoint /actuator/prometheus hoặc dữ liệu scrape thực tế trước khi viết truy vấn.
+`count` is the sample count; `sum` is the total amount. Mean is usually calculated as `sum` divided by `count` rather than exported as a separate series. Max may be exported as a separate metric depending on registry and version; check the `/actuator/prometheus` endpoint or actual scrape data before writing queries.
 
-Với Prometheus, có thể tính mean của các mẫu mới trong cửa sổ năm phút bằng tỷ lệ giữa tốc độ tăng của sum và count:
+In Prometheus, you can compute the mean of recent samples over a five-minute window using the ratio of the rate of `sum` to `count`:
 
 ~~~promql
 sum by (uri) (
@@ -245,7 +245,7 @@ sum by (uri) (
 )
 ~~~
 
-Đây là trung bình có trọng số trên các observation trong cửa sổ, phù hợp hơn với việc lấy trung bình các mean riêng lẻ của từng instance. Để đếm số mẫu tăng thêm trong một giờ:
+This is a weighted average over the observations in the window, which is more accurate than averaging individual per-instance means. To count the increase in samples over one hour:
 
 ~~~promql
 sum by (uri) (
@@ -253,11 +253,11 @@ sum by (uri) (
 )
 ~~~
 
-Thay tên metric và label bằng tên thực tế được registry export. Với cumulative registry, count và totalAmount thường tích lũy kể từ khi meter được tạo; với step registry, các giá trị export có thể phản ánh step hiện tại. Max của implementation phổ biến lại được tính theo cửa sổ thống kê riêng. Hãy hiểu semantics của backend trước khi so sánh trực tiếp count, mean và max.
+Replace the metric and label names with the actual names exported by the registry. With a cumulative registry, `count` and `totalAmount` typically accumulate since the meter was created; with a step registry, exported values may reflect the current step. `max` in common implementations is computed over its own statistics window. Understand the backend's semantics before comparing `count`, `mean`, and `max` directly.
 
-## Kiểm thử DistributionSummary
+## Testing DistributionSummary
 
-SimpleMeterRegistry phù hợp cho unit test vì giữ dữ liệu trong bộ nhớ và không cần kết nối backend:
+`SimpleMeterRegistry` is well suited for unit tests because it keeps data in memory and requires no backend connection:
 
 ~~~java
 import io.micrometer.core.instrument.DistributionSummary;
@@ -307,45 +307,45 @@ class DistributionSummaryTest {
 }
 ~~~
 
-Test đầu xác minh bốn số liệu từ ba mẫu đã biết. Test thứ hai xác minh giá trị âm bị bỏ qua và không làm count hoặc total amount tăng. Không nên dùng test với thời gian chờ để kiểm tra max hết hạn; nếu cần kiểm thử vòng đời cửa sổ, hãy cấu hình clock có thể điều khiển và expiry phù hợp với test.
+The first test verifies the four metrics from three known samples. The second test verifies that negative values are ignored and do not increment `count` or `totalAmount`. Avoid tests that wait in real time to verify `max` expiration; if you need to test window lifecycle, configure a controllable clock and test-appropriate expiry.
 
-Ngoài unit test, kiểm thử tích hợp nên xác minh metric xuất hiện ở endpoint của ứng dụng, tên và đơn vị được chuẩn hóa như dự kiến, tag có cardinality hữu hạn và histogram chỉ được bật khi cần thiết.
+Beyond unit tests, integration tests should verify that the metric appears at the application endpoint, names and units are normalized as expected, tags have finite cardinality, and histograms are enabled only when needed.
 
-## Những lỗi thường gặp
+## Common Pitfalls
 
-**Nhầm count với tổng số đơn vị.** Một lần record(500) tăng count một và total amount 500. Hãy xác định đang đếm mẫu hay đếm đơn vị bên trong mẫu.
+**Confusing count with total units.** One call to `record(500)` increments count by one and total amount by 500. Clarify whether you are counting samples or units inside samples.
 
-**Coi mean là trung bình của các mean instance.** Khi tổng hợp nhiều instance, dùng tổng sum chia tổng count để có trung bình có trọng số.
+**Treating mean as the average of instance means.** When aggregating across multiple instances, divide total sum by total count to obtain a weighted average.
 
-**Coi max là giá trị lớn nhất vĩnh viễn.** Max của implementation phổ biến là max theo cửa sổ thời gian và có thể trở về 0 sau khi mẫu cũ hết hạn.
+**Treating max as a permanent maximum.** Max in common implementations is a time-window max and can drop back to 0 after old samples expire.
 
-**Ghi giá trị âm.** DistributionSummary.record() bỏ qua giá trị âm. Nếu đại lượng cần đo có miền âm/dương, hãy chọn cách biểu diễn khác hoặc tách thành các đại lượng không âm theo yêu cầu phân tích.
+**Recording negative values.** `DistributionSummary.record()` ignores negative values. If the measured quantity can have positive and negative values, choose a different representation or split into non-negative quantities according to analysis requirements.
 
-**Trộn đơn vị.** Không ghi bytes và kilobytes vào cùng một summary. Dùng baseUnit và quy đổi dữ liệu trước khi ghi.
+**Mixing units.** Do not record bytes and kilobytes into the same summary. Use `baseUnit` and convert data before recording.
 
-**Dùng tag có giá trị không giới hạn.** Không gắn user ID, order ID hoặc full URL làm tag. Dùng các chiều hữu hạn như channel hoặc route template.
+**Using unbounded tag values.** Do not attach user IDs, order IDs, or full URLs as tags. Use bounded dimensions such as channel or route template.
 
-**Bật histogram mà không giới hạn miền giá trị.** Histogram có thể tạo thêm nhiều chuỗi dữ liệu. Khi bật percentile histogram, hãy đặt giới hạn giá trị kỳ vọng phù hợp và cân nhắc chi phí bộ nhớ, cardinality.
+**Enabling histograms without bounding the value range.** Histograms can generate many additional data series. When enabling percentile histograms, set appropriate expected value bounds and consider memory and cardinality costs.
 
-## Checklist đưa DistributionSummary vào ứng dụng
+## Checklist for Adding DistributionSummary to an Application
 
-1. Đại lượng cần đo là số học, không phải thời gian.
-2. Mỗi lần record() tương ứng với một observation có định nghĩa rõ.
-3. Chỉ ghi giá trị không âm; kiểm tra dữ liệu đầu vào trước khi ghi.
-4. Chọn đơn vị thống nhất và khai báo baseUnit.
-5. Dùng count() để đếm mẫu, totalAmount() để tính tổng, mean() để xem trung bình.
-6. Diễn giải max() theo cửa sổ thống kê của registry.
-7. Khi tổng hợp nhiều instance, tính mean từ tổng amount chia tổng count.
-8. Giữ tag có tập giá trị hữu hạn.
-9. Chỉ bật histogram/percentile khi dashboard hoặc cảnh báo cần phân bố chi tiết.
-10. Kiểm thử count, totalAmount, mean, max và hành vi với dữ liệu âm.
+1. The quantity to measure is numeric, not time.
+2. Each `record()` call corresponds to a clearly defined observation.
+3. Only record non-negative values; validate input data before recording.
+4. Choose a consistent unit and declare `baseUnit`.
+5. Use `count()` to count samples, `totalAmount()` to sum values, and `mean()` to inspect the average.
+6. Interpret `max()` according to the registry's statistics window.
+7. When aggregating across multiple instances, compute mean as total amount divided by total count.
+8. Keep tags within a finite value set.
+9. Enable histograms/percentiles only when dashboards or alerts need detailed distributions.
+10. Test `count`, `totalAmount`, `mean`, `max`, and behavior with negative inputs.
 
-## Kết luận
+## Conclusion
 
-DistributionSummary cung cấp một cách thống nhất để ghi nhận phân bố các đại lượng số. count() cho biết số mẫu, totalAmount() cho biết tổng giá trị, mean() cho biết trung bình và max() cho biết cực đại trong cửa sổ thống kê mà implementation duy trì. Hiểu rõ sự khác nhau giữa bốn số liệu, chọn đơn vị nhất quán và kiểm thử dữ liệu đầu vào sẽ giúp metrics phản ánh đúng hành vi ứng dụng.
+DistributionSummary provides a consistent way to record distributions of numeric quantities. `count()` reports the number of samples, `totalAmount()` reports the sum of values, `mean()` reports the average, and `max()` reports the maximum within the statistics window maintained by the implementation. Understanding the differences among these four metrics, choosing consistent units, and testing input data will ensure metrics accurately reflect application behavior.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer - Distribution Summaries](https://docs.micrometer.io/micrometer/reference/concepts/distribution-summaries.html): cách tạo summary, scale, max theo cửa sổ thời gian, histogram và chi phí lưu trữ.
-- [Micrometer - DistributionSummary API](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/DistributionSummary.html): hợp đồng của record, count, totalAmount, mean và max.
-- [Micrometer - Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html): cấu hình histogram và percentile.
+- [Micrometer - Distribution Summaries](https://docs.micrometer.io/micrometer/reference/concepts/distribution-summaries.html): creating summaries, scaling, time-windowed max, histograms, and memory cost.
+- [Micrometer - DistributionSummary API](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/DistributionSummary.html): contract for `record`, `count`, `totalAmount`, `mean`, and `max`.
+- [Micrometer - Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html): configuring histograms and percentiles.

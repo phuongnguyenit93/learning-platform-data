@@ -1,41 +1,41 @@
-# Cài Datadog Agent bằng Docker
+# Installing the Datadog Agent with Docker
 
-Datadog Agent có thể chạy trong một container để thu thập dữ liệu của host Docker và các container trên host đó. Image chạy được mới là bước đầu: Agent còn cần nhìn đúng Docker daemon, đọc thông tin hệ điều hành, nhận diện host và gửi dữ liệu tới đúng Datadog site.
+The Datadog Agent can run inside a container to collect data from a Docker host and the containers on that host. Getting the image running is only the first step: the Agent must also see the right Docker daemon, read OS information, identify the host, and send data to the right Datadog site.
 
-Bài này thực hành trên một máy Linux chạy Docker Engine theo cấu hình thông thường, với quyền sử dụng Docker đã được cấp. Ta cài một Agent cho host, xác minh dữ liệu hạ tầng rồi mới xem cách mở rộng sang logs, APM và custom metrics. Những ví dụ lệnh Bash không được áp dụng nguyên xi cho Windows containers, rootless Docker hoặc mọi cấu hình Docker Desktop.
+This lesson practices on a Linux machine running Docker Engine in a standard configuration, with Docker permissions granted. We install one Agent for the host, verify infrastructure data, and only then look at extending to logs, APM, and custom metrics. These Bash command examples do not apply verbatim to Windows containers, rootless Docker, or every Docker Desktop setup.
 
-## 1. Mô hình triển khai cần hiểu trước
+## 1. Deployment model to understand first
 
-Một mô hình cơ bản:
+A basic model:
 
 ```mermaid
 flowchart LR
-    H[Linux host: proc và cgroup] --> A[Datadog Agent container]
-    D[Docker daemon và metadata container] --> A
-    C[Container ứng dụng] --> D
-    A -->|Kết nối outbound| S[Datadog site của tổ chức]
+    H[Linux host: proc and cgroup] --> A[Datadog Agent container]
+    D[Docker daemon and container metadata] --> A
+    C[Application containers] --> D
+    A -->|Outbound connection| S[Organization Datadog site]
 ```
 
-Agent không cần nằm trong image của từng ứng dụng để đọc dữ liệu container của host. Cách thông thường là một Agent trên mỗi Docker host, có quyền truy cập các nguồn cần thiết. Một máy chạy mười container không có nghĩa phải khởi động mười Agent giống nhau.
+The Agent does not need to be baked into each application image to read container data on the host. The standard approach is one Agent per Docker host with access to the required sources. A machine running ten containers does not mean you must start ten identical Agents.
 
-Nếu đã có Agent cài trực tiếp trên host, kiểm tra cấu hình hiện hữu trước khi bổ sung container Agent. Hai bộ thu cùng thực hiện một vai trò có thể tạo dữ liệu trùng hoặc làm việc nhận diện host khó giải thích. Chọn một phương án triển khai rõ và xác minh độ phủ sau thay đổi.
+If an Agent is already installed directly on the host, check the existing configuration before adding a containerized Agent. Two collectors performing the same role can create duplicate data or make host identification hard to interpret. Choose one clear deployment method and verify coverage after changes.
 
-Phạm vi của bài:
+Lesson scope:
 
-| Thành phần | Kỳ vọng ban đầu |
+| Component | Initial expectation |
 | --- | --- |
-| Host metrics | Có dữ liệu hệ thống phù hợp với môi trường và check đang chạy |
-| Container visibility | Agent tiếp cận đúng Docker daemon trên host |
-| Logs ứng dụng | Chưa bật trong cấu hình cơ sở |
-| Application traces | Chưa bật trong cấu hình cơ sở |
-| DogStatsD từ container khác | Chưa cấu hình đường gửi trong cấu hình cơ sở |
-| Integrations như Redis, NGINX | Cần cấu hình/discovery phù hợp riêng |
+| Host metrics | System data matching the environment and running checks |
+| Container visibility | Agent reaches the right Docker daemon on the host |
+| Application logs | Disabled in the baseline configuration |
+| Application traces | Disabled in the baseline configuration |
+| DogStatsD from other containers | Submission path not configured in the baseline configuration |
+| Integrations like Redis, NGINX | Require separate appropriate configuration/discovery |
 
-Không gọi cài đặt hoàn thành cho một nhu cầu APM chỉ vì CPU host đã xuất hiện. Tiêu chí hoàn thành phải tương ứng tín hiệu bạn muốn dùng.
+Do not declare installation complete for an APM requirement just because host CPU appears. Completion criteria must match the signals you intend to use.
 
-## 2. Xác định đúng môi trường và Docker context
+## 2. Identify the right environment and Docker context
 
-Lệnh `docker` là client; daemon có thể ở máy khác hoặc trong một VM. Kiểm tra trước:
+The `docker` command is a client; the daemon may live on another machine or inside a VM. Check first:
 
 ```bash
 docker context show
@@ -44,24 +44,24 @@ docker info --format 'Name={{.Name}} OS={{.OSType}} Arch={{.Architecture}}'
 docker ps -a --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}'
 ```
 
-Đọc kết quả để xác nhận:
+Read the output to confirm:
 
-- Đang tác động đúng host lab.
-- Docker daemon hoạt động và client có quyền kết nối.
-- OS/architecture phù hợp image cùng tùy chọn dự định dùng.
-- Chưa có Agent thực hiện cùng vai trò hoặc container trùng tên `dd-agent`.
+- You are targeting the right lab host.
+- The Docker daemon is running and the client has permission to connect.
+- OS/architecture matches the image and options you plan to use.
+- No Agent performing the same role or container named `dd-agent` already exists.
 
-Docker context và các biến như `DOCKER_HOST`/`DOCKER_CONTEXT` có thể thay đổi daemon đích. Kiểm tra context hiện hành trước những lệnh tạo, dừng hoặc xóa container. [Tài liệu Docker contexts](https://docs.docker.com/engine/manage-resources/contexts/).
+Docker contexts and variables such as `DOCKER_HOST`/`DOCKER_CONTEXT` can change the target daemon. Verify the active context before creating, stopping, or removing containers. [Docker contexts documentation](https://docs.docker.com/engine/manage-resources/contexts/).
 
-Bind mount lấy nguồn trên máy chạy daemon, không phải tùy ý trên máy đang gõ lệnh. Nếu client nối một Linux server từ laptop, `/proc` và Docker socket trong lệnh mount thuộc server đó. Với Docker Desktop, cần hiểu daemon Linux thường chạy trong VM; dữ liệu nhìn thấy không mặc nhiên là tài nguyên hệ điều hành vật lý của laptop. [Tài liệu Docker bind mounts](https://docs.docker.com/engine/storage/bind-mounts/).
+Bind mounts take their source from the machine running the daemon, not arbitrarily from the machine where you type commands. If a client connects to a Linux server from a laptop, `/proc` and the Docker socket in the mount flags belong to that server. With Docker Desktop, understand that the Linux daemon typically runs inside a VM; visible data is not automatically the physical OS resources of the laptop. [Docker bind mounts documentation](https://docs.docker.com/engine/storage/bind-mounts/).
 
-Nếu cần một lab có kết quả dễ đối chiếu, dùng VM Linux riêng với Docker Engine và ghi lại tên máy. Sau khi hoàn thành luồng này mới điều chỉnh cho môi trường khác.
+If you want a lab with straightforward results to compare, use a dedicated Linux VM with Docker Engine and record the machine name. Only after completing this flow should you adapt it to other environments.
 
-## 3. Chuẩn bị API key, site và tag
+## 3. Prepare API key, site, and tags
 
-Agent cần API key của tổ chức Datadog và site đúng. API key dùng cho đường gửi dữ liệu; không đặt application key vào biến này chỉ vì nó cũng là một loại key trong tài khoản.
+The Agent needs your Datadog organization's API key and the correct site. The API key is for the ingestion path; do not put an application key into this variable just because it is also a key in the account.
 
-Tạo tệp `datadog-agent.env` trong thư mục lab được kiểm soát, bằng editor hoặc cơ chế cấp secret của môi trường. Nội dung minh họa:
+Create `datadog-agent.env` in a controlled lab directory using an editor or your environment's secret provisioning mechanism. Illustrative content:
 
 ```dotenv
 DD_API_KEY=REPLACE_WITH_DATADOG_API_KEY
@@ -73,52 +73,52 @@ DD_LOGS_ENABLED=false
 DD_PROCESS_CONFIG_PROCESS_COLLECTION_ENABLED=false
 ```
 
-Thay placeholder và site bằng giá trị thật của tổ chức. `datadoghq.com` chỉ là ví dụ; không suy ra site từ vị trí địa lý của máy. `DD_TAGS` dùng các tag phân tách bằng khoảng trắng trong giá trị của biến, không phải một danh sách YAML.
+Replace the placeholder and site with your organization's real values. `datadoghq.com` is only an example; do not infer the site from the machine's geographic location. `DD_TAGS` uses space-separated tags inside the variable value, not a YAML list.
 
-Trên Linux, giới hạn quyền tệp theo tài khoản vận hành, ví dụ:
+On Linux, restrict file permissions to the operational account, for example:
 
 ```bash
 chmod 600 datadog-agent.env
 ```
 
-Tệp này vẫn chứa secret dạng văn bản. Giữ ngoài Git, bản chụp màn hình, tài liệu chia sẻ và output chẩn đoán công khai. `--env-file` giúp không phải gõ key trực tiếp trong câu lệnh; nó không biến biến môi trường container thành một secret mà người có quyền Docker không thể đọc.
+This file still contains a plaintext secret. Keep it out of Git, screenshots, shared documentation, and public diagnostic output. `--env-file` avoids typing the key directly in the command line; it does not turn a container environment variable into a secret unreadable by users with Docker access.
 
-Docker hỗ trợ truyền biến qua env file; Compose có cơ chế `env_file` tương ứng. Một tệp `.env` dùng cho nội suy Compose không tự có nghĩa mọi biến đã được truyền vào container. [Tài liệu Docker về environment variables](https://docs.docker.com/compose/how-tos/environment-variables/set-environment-variables/).
+Docker supports passing variables via env files; Compose has a corresponding `env_file` mechanism. A `.env` file used for Compose interpolation does not automatically mean every variable has been passed into the container. [Docker environment variables documentation](https://docs.docker.com/compose/how-tos/environment-variables/set-environment-variables/).
 
-Trong bài, ta chủ động tắt các tính năng chưa cần ở luồng cơ sở để kết quả dễ giải thích. Bật chúng sau theo mục tiêu cùng bước xác minh riêng.
+In this lesson, we intentionally disable unneeded features in the baseline flow so results are easy to explain. Enable them later according to your goals with separate verification steps.
 
-## 4. Chọn image và quản lý phiên bản
+## 4. Choose image and manage versions
 
-Image trong ví dụ là:
+The image in this example is:
 
 ```text
 registry.datadoghq.com/agent:7
 ```
 
-Đây là tham chiếu major version dùng cho luồng học. Tag có thể trỏ tới bản image mới theo thời gian. Với một triển khai cần tái lập, chọn tag phiên bản cụ thể hoặc digest đã được nhóm kiểm tra và lưu trong cấu hình quản lý.
+This is a major-version reference used for the learning flow. The tag can point to newer image builds over time. For a reproducible deployment, choose a specific version tag or digest tested by your team and stored in managed configuration.
 
-Docker cho phép tham chiếu image bằng tag hoặc digest. Một container đang chạy không tự đổi image chỉ vì registry có bản mới mang cùng tag. [Tài liệu Docker về chạy container và image reference](https://docs.docker.com/engine/containers/run/).
+Docker allows referencing images by tag or digest. A running container does not automatically switch images just because the registry gets a new build under the same tag. [Docker run and image reference documentation](https://docs.docker.com/engine/containers/run/).
 
-Tải image cho lab:
+Pull the image for the lab:
 
 ```bash
 docker pull registry.datadoghq.com/agent:7
 ```
 
-Nếu pull lỗi, xử lý đường tới registry, authentication nếu có, proxy của Docker daemon và tương thích architecture. Đây là một đường mạng khác với Agent gửi telemetry tới Datadog sau khi container đã chạy.
+If pulling fails, troubleshoot network path to the registry, authentication if required, Docker daemon proxy settings, and architecture compatibility. That is a different network path from the Agent sending telemetry to Datadog after the container starts.
 
-Sau pull, có thể ghi lại digest của image local:
+After pulling, you can record the local image digest:
 
 ```bash
 docker image inspect registry.datadoghq.com/agent:7 \
   --format '{{json .RepoDigests}}'
 ```
 
-Không ghi “đã chạy bản mới” nếu chưa kiểm tra image/version thực sự của container đang vận hành. Tag trong một file cấu hình và binary đang chạy là hai thứ cần đối chiếu khi điều tra nâng cấp.
+Do not claim "running the latest build" without checking the actual image/version of the running container. The tag in a config file and the running binary are two things to compare during upgrade investigations.
 
-## 5. Chạy Agent container trên Linux
+## 5. Run the Agent container on Linux
 
-Với Docker Engine Linux trong phạm vi đã nêu, dùng lệnh sau từ thư mục chứa env file:
+On Linux Docker Engine within the stated scope, run the following command from the directory containing the env file:
 
 ```bash
 docker run -d \
@@ -133,36 +133,36 @@ docker run -d \
   registry.datadoghq.com/agent:7
 ```
 
-Các nguồn mount và host namespaces ở đây bám theo luồng Linux Docker Agent hiện hành của Datadog. Hướng dẫn cài đặt trong ứng dụng cũng có thể tạo lệnh theo site và tính năng bạn chọn. [Tài liệu Docker Agent](https://docs.datadoghq.com/containers/docker/).
+The mount sources and host namespaces here follow Datadog's current Linux Docker Agent flow. The in-app installation instructions can also generate a command matching your chosen site and features. [Docker Agent documentation](https://docs.datadoghq.com/containers/docker/).
 
-Lệnh trả container ID chỉ chứng minh Docker đã tạo và khởi động container theo yêu cầu ban đầu. Tiếp tục đọc logs, Agent status và dữ liệu ở backend trước khi đánh dấu cài đặt đạt yêu cầu.
+The command returning a container ID only proves Docker created and started the container as initially requested. Continue reading logs, Agent status, and backend data before marking the installation satisfactory.
 
-Mẫu dùng `--mount` để một đường dẫn nguồn không tồn tại báo lỗi rõ thay vì vô tình tạo một thư mục không đúng loại. Nếu Docker socket nằm ở vị trí khác, phải xác minh daemon và cơ chế được hỗ trợ rồi sửa nguồn mount phù hợp; không tạo một thư mục mang tên `docker.sock` để cho lệnh hết lỗi.
+The snippet uses `--mount` so a missing source path fails clearly instead of accidentally creating a directory of the wrong type. If the Docker socket lives at a different path, verify the supported daemon and mechanism, then fix the mount source accordingly; do not create a directory named `docker.sock` just to silence the error.
 
-Không thêm `--privileged`, mount toàn bộ filesystem hoặc mở port chỉ để thử sửa một lỗi chưa được chẩn đoán. Cấu hình cần xuất phát từ tính năng và môi trường cụ thể.
+Do not add `--privileged`, mount the entire filesystem, or open ports merely to try fixing an undiagnosed error. Configuration must derive from specific features and environments.
 
-## 6. Từng tùy chọn đang làm gì?
+## 6. What is each option doing?
 
-| Tùy chọn | Vai trò | Điểm cần kiểm tra |
+| Option | Role | What to verify |
 | --- | --- | --- |
-| `--name dd-agent` | Tạo tên ổn định cho thao tác quản lý trong lab | Tên chưa được dùng bởi container khác |
-| `--restart unless-stopped` | Cho phép Docker khởi động lại theo restart policy | Đây là policy của container, không phải kiểm tra dữ liệu đã gửi thành công |
-| `--cgroupns host` | Dùng cgroup namespace của host trong mô hình Linux này | Engine và môi trường hỗ trợ tùy chọn |
-| `--pid host` | Chia sẻ PID namespace của host | Hiểu phạm vi quan sát tiến trình được cấp |
-| Docker socket | Agent truy cập runtime API để nhận diện container | Đúng socket, đủ quyền, đúng daemon |
-| `/proc` → `/host/proc` | Cung cấp dữ liệu proc của host | Đúng nguồn host, đúng đường đích Agent dùng |
-| cgroup → `/host/sys/fs/cgroup` | Cung cấp thông tin tài nguyên/cgroup của host | Layout và quyền phù hợp môi trường |
-| Env file | Truyền cấu hình cùng API key | Giá trị đã thay, site đúng, không có nội suy sai |
+| `--name dd-agent` | Creates a stable name for lab management operations | Name is not already used by another container |
+| `--restart unless-stopped` | Lets Docker restart according to the restart policy | This is a container policy, not a check that data was sent successfully |
+| `--cgroupns host` | Uses the host's cgroup namespace in this Linux model | Engine and environment support the option |
+| `--pid host` | Shares the host's PID namespace | Understand the scope of process visibility granted |
+| Docker socket | Agent accesses the runtime API to identify containers | Right socket, sufficient permissions, right daemon |
+| `/proc` → `/host/proc` | Provides host proc data | Right host source, right target path used by Agent |
+| cgroup → `/host/sys/fs/cgroup` | Provides host resource/cgroup info | Layout and permissions match environment |
+| Env file | Passes configuration along with API key | Values replaced, site correct, no faulty interpolation |
 
-Docker mô tả `unless-stopped` là policy có giữ ý định dừng thủ công qua lần khởi động lại daemon. Nó khác `always`; chọn policy theo cách quản lý host. [Tài liệu Docker restart policies](https://docs.docker.com/engine/containers/start-containers-automatically/).
+Docker describes `unless-stopped` as a policy that preserves a manual stop intent across daemon restarts. It differs from `always`; pick a policy suited to how the host is managed. [Docker restart policies documentation](https://docs.docker.com/engine/containers/start-containers-automatically/).
 
-Cờ `readonly` của bind mount hạn chế ghi qua filesystem mount. Với Docker socket, điều đó không phải bộ lọc chỉ cho phép các HTTP API đọc. Socket là lối tới daemon có quyền đáng kể, vì vậy chỉ cấp cho image và người vận hành đáng tin cậy. [Tài liệu Docker Engine security](https://docs.docker.com/engine/security/).
+The `readonly` flag on a bind mount restricts writes through the filesystem mount. For the Docker socket, that is not a filter allowing only read-only HTTP API calls. The socket is an entry point to a daemon with significant privileges, so grant it only to trusted images and operators. [Docker Engine security documentation](https://docs.docker.com/engine/security/).
 
-Trong một môi trường có rootless, user namespace remapping, SELinux/AppArmor hoặc quy định hardening riêng, cần đối chiếu hỗ trợ trước khi áp mẫu. Đừng biến việc “container khởi động được” thành lý do bỏ qua các sai khác về dữ liệu host mà nó thực sự đọc được.
+In an environment with rootless mode, user namespace remapping, SELinux/AppArmor, or specific hardening rules, verify support before applying the template. Do not turn "the container started" into an excuse to ignore discrepancies in the host data it actually reads.
 
-## 7. Xác minh lớp Docker trước
+## 7. Verify the Docker layer first
 
-Kiểm tra container:
+Check the container:
 
 ```bash
 docker ps -a --filter name=dd-agent \
@@ -171,16 +171,16 @@ docker ps -a --filter name=dd-agent \
 docker logs --tail 100 dd-agent
 ```
 
-Đọc trạng thái để phân biệt:
+Read the status to distinguish:
 
-| Quan sát | Hướng kiểm tra |
+| Observation | Where to check |
 | --- | --- |
-| Không có container | Lệnh tạo chưa thành công hoặc đang xem sai daemon/context |
-| `Exited` | Đọc startup logs và exit code |
-| Restart liên tục | Tìm lỗi cấu hình, hostname, quyền hoặc tài nguyên |
-| `Up` | Chuyển sang Agent status và dữ liệu backend |
+| No container | Creation command failed or viewing wrong daemon/context |
+| `Exited` | Read startup logs and exit code |
+| Restarting continuously | Look for configuration, hostname, permission, or resource errors |
+| `Up` | Proceed to Agent status and backend data |
 
-Xem một số trường cấu hình đã chọn mà không dump toàn bộ env chứa API key:
+Inspect selected configuration fields without dumping the entire env containing the API key:
 
 ```bash
 docker inspect dd-agent \
@@ -189,93 +189,93 @@ docker inspect dd-agent \
 docker inspect dd-agent --format '{{json .Mounts}}'
 ```
 
-Mục tiêu là xác nhận mount đúng source/destination và readonly như dự định. Không chia sẻ nguyên output `docker inspect` không chọn trường, vì cấu hình container có thể chứa secret cùng thông tin nội bộ.
+The goal is to confirm mounts have the intended source/destination and readonly settings. Do not share unfiltered `docker inspect` output, as container configuration may contain secrets and internal details.
 
-Logs cũng là dữ liệu chẩn đoán cần xem trong ngữ cảnh. Chỉ trích dòng liên quan sau khi đã loại thông tin nhạy cảm. Một dòng warning của tính năng không dùng chưa chắc làm toàn bộ cài đặt thất bại; ngược lại, `Up` chưa xóa được lỗi authentication hoặc check không đọc được dữ liệu.
+Logs are also diagnostic data to read in context. Excerpt only relevant lines after removing sensitive information. A warning line for an unused feature does not necessarily fail the whole installation; conversely, `Up` does not clear authentication errors or checks failing to read data.
 
-## 8. Xác minh Agent bên trong container
+## 8. Verify the Agent inside the container
 
-Chạy:
+Run:
 
 ```bash
 docker exec dd-agent agent version
 docker exec dd-agent agent status
 ```
 
-`agent status` là nơi xem thông tin Agent và các integrations/check đang hoạt động. Với một integration được cấu hình đúng, cần đọc phần check tương ứng và các lỗi/warnings liên quan, không chỉ đọc dòng version. [Tài liệu Agent Commands](https://docs.datadoghq.com/agent/configuration/agent-commands/).
+`agent status` is where you view Agent information and active integrations/checks. For a properly configured integration, read its corresponding check section and related errors/warnings rather than just the version line. [Agent Commands documentation](https://docs.datadoghq.com/agent/configuration/agent-commands/).
 
-Trong bài cơ sở, kiểm tra:
+In the baseline lesson, check:
 
 ```text
-Version thực sự đang chạy
-Hostname Agent nhận diện
-Các check hệ thống/runtime mong đợi
-Lỗi truy cập Docker socket hoặc nguồn hệ thống
-Thông tin forwarding/submission nếu được trình bày
-Tình trạng các chức năng đã chủ động bật/tắt
+Actual running version
+Hostname detected by the Agent
+Expected system/runtime checks
+Errors accessing Docker socket or system sources
+Forwarding/submission details if presented
+Status of features intentionally enabled/disabled
 ```
 
-Tên mục chi tiết có thể thay đổi theo Agent version. Đọc thông tin thực tế của bản đang dùng thay vì tìm một ảnh output phải giống từng dòng.
+Exact section names may vary by Agent version. Read the actual output of your running version instead of expecting an exact line-by-line screenshot match.
 
-Nếu cần xem các lệnh khả dụng:
+If you need to see available commands:
 
 ```bash
 docker exec dd-agent agent --help
 ```
 
-`configcheck` và các diagnostics có thể giúp kiểm tra cấu hình khi triển khai integration, nhưng cần xem kỹ dữ liệu đầu ra trước khi chia sẻ. Không đưa API key vào ticket để chứng minh cấu hình; mô tả lỗi cùng phiên bản/site và log đã được che là phù hợp hơn.
+`configcheck` and diagnostics can help verify configuration when deploying integrations, though you must review output carefully before sharing. Do not put API keys into tickets to prove configuration; describing the error alongside version/site and redacted logs is better.
 
-Sau một lần thay cấu hình, kiểm tra lại chính tín hiệu chịu ảnh hưởng. Ví dụ sửa nguồn mount runtime cần xác nhận check đọc được container; sửa API key cần xác nhận đường gửi được chấp nhận.
+After a configuration change, re-verify the affected signal directly. For instance, fixing a runtime mount source requires confirming the check reads containers; fixing an API key requires confirming submissions are accepted.
 
-## 9. Xác minh dữ liệu ở Datadog
+## 9. Verify data in Datadog
 
-Mở đúng organization/site, rồi tìm host trong Infrastructure Hosts/Host List. Dùng `env:lab` cùng các tag đã đặt để thu hẹp phạm vi, nhưng bỏ filter nếu chưa chắc tag đã được nhận đúng.
+Open the right organization/site, then find the host in Infrastructure Hosts/Host List. Use `env:lab` and your configured tags to narrow scope, though remove filters if you are not yet sure tags were ingested properly.
 
-Một chuỗi bằng chứng đạt yêu cầu:
+A satisfactory evidence chain:
 
-1. Agent status có hostname hợp lý và check mong đợi.
-2. Host tương ứng xuất hiện trong phạm vi thời gian phù hợp.
-3. Có metric hệ thống mới từ host, với timestamp gần thời gian lab.
-4. Có dữ liệu container phù hợp với Docker daemon đang kiểm tra.
-5. Tags khớp môi trường và nhóm vận hành.
+1. Agent status shows a sensible hostname and expected checks.
+2. The corresponding host appears in the appropriate time window.
+3. Fresh system metrics from the host exist, with timestamps close to lab time.
+4. Container data matches the Docker daemon being inspected.
+5. Tags match the environment and operations team.
 
-Đừng dùng riêng việc host xuất hiện để kết luận Agent vừa cài thành công. Host có thể đã tồn tại nhờ cloud integration hoặc nguồn khác. Mở metadata và đối chiếu dữ liệu Agent, version hoặc tín hiệu cụ thể của đường triển khai này.
+Do not rely solely on the host appearing to conclude the newly installed Agent succeeded. The host might already exist from a cloud integration or another source. Open metadata and verify Agent data, version, or signals specific to this deployment path.
 
-Ví dụ query minh họa trong Metrics Explorer:
+Illustrative query in Metrics Explorer:
 
 ```text
 avg:system.cpu.user{env:lab} by {host}
 ```
 
-Chọn hostname đúng từ kết quả, xem đơn vị và thời gian. Metric này nói về CPU user, không tự chứng minh memory, disk, container logs và traces đã đầy đủ.
+Select the right hostname from the results, check units and timestamps. This metric tells you about user CPU; it does not by itself prove memory, disk, container logs, and traces are complete.
 
-Cho phép dữ liệu đi qua các chu kỳ thu/gửi cần thiết, rồi kiểm tra freshness. Nếu chỉ thấy dữ liệu từ trước lần triển khai hiện tại, chưa thể dùng nó làm bằng chứng mới. Không tạo tải lớn hoặc thay đổi workload production chỉ để làm biểu đồ nhúc nhích; lab có thể dùng workload thử nhỏ có thời gian rõ ràng.
+Allow data to pass through the necessary collection/submission cycles, then verify freshness. If you only see data from before the current deployment, you cannot use it as fresh evidence. Do not generate heavy load or modify production workloads just to make charts wiggle; the lab can use a small test workload with clear timestamps.
 
-## 10. Nhận diện host và xử lý hostname
+## 10. Host identification and hostname handling
 
-Agent container cần nhận diện máy bên dưới. Tên container `dd-agent` là tên để Docker quản lý container; nó không phải yêu cầu mọi host trong Datadog đều mang hostname đó.
+The Agent container needs to identify the underlying machine. The container name `dd-agent` is for Docker container management; it is not a requirement that every host in Datadog carry that hostname.
 
-Khi hostname không được phát hiện đúng, kiểm tra:
+When the hostname is not detected properly, check:
 
-| Câu hỏi | Bằng chứng |
+| Question | Evidence |
 | --- | --- |
-| Agent có tiếp cận Docker runtime API? | Socket mount và diagnostics tương ứng |
-| Máy cloud có metadata cần thiết? | Quyền/đường tới metadata theo môi trường |
-| Hostname trong status là gì? | Output của Agent |
-| Cloud instance ID và aliases có ghép đúng? | Metadata host ở Datadog |
-| Có override hostname từ cấu hình khác? | Cấu hình triển khai do nhóm quản lý |
+| Can the Agent reach the Docker runtime API? | Socket mount and corresponding diagnostics |
+| Does a cloud machine have required metadata? | Permissions/path to metadata per environment |
+| What is the hostname in status? | Agent output |
+| Do cloud instance ID and aliases match properly? | Host metadata in Datadog |
+| Is a hostname override coming from other config? | Team-managed deployment configuration |
 
-Datadog mô tả lỗi hostname trong Docker VM thường liên quan truy cập runtime API hoặc metadata cloud. Các môi trường CI/sidecar thiếu ngữ cảnh host có hướng cấu hình riêng; không áp chúng như cách mặc định cho mọi host. [Tài liệu Hostname Detection in Containers](https://docs.datadoghq.com/agent/troubleshooting/hostname_containers/).
+Datadog notes that hostname errors in Docker VMs often relate to runtime API access or cloud metadata. CI/sidecar environments lacking host context have their own configuration paths; do not apply them as defaults across all hosts. [Hostname Detection in Containers documentation](https://docs.datadoghq.com/agent/troubleshooting/hostname_containers/).
 
-Chỉ đặt `DD_HOSTNAME` khi đã có kế hoạch identity rõ. Không đặt cùng một giá trị cho Agent trên nhiều máy để giảm số dòng trong inventory. Cũng không lấy tên container ngắn hạn làm host identity bền vững chỉ vì nó dễ tìm.
+Only set `DD_HOSTNAME` when you have a clear identity plan. Do not set the same value for Agents across multiple machines to shrink inventory row counts. Nor should you use an ephemeral container name as a durable host identity merely because it is easy to find.
 
-Nếu thấy hai host có vẻ cùng máy, đối chiếu aliases và nguồn trước khi xóa/đổi cấu hình. Mục tiêu là liên kết đúng Agent metrics với dữ liệu cloud, không che một lỗi nhận diện bằng cách sửa tên tùy ý.
+If two hosts appear to be the same machine, compare aliases and sources before deleting or changing config. The goal is to properly link Agent metrics with cloud data, not to mask an identification error by renaming arbitrarily.
 
-## 11. Dùng Docker Compose làm phương án thay thế
+## 11. Using Docker Compose as an alternative
 
-Compose hữu ích khi muốn khai báo cấu hình triển khai trong một file và lặp lại nó. Đây là lựa chọn thay thế cho `docker run` ở trên, không phải bước chạy thêm một Agent thứ hai trên cùng host.
+Compose is useful when you want to declare deployment configuration in a file and repeat it. This is an alternative to `docker run` above, not a step to run a second Agent on the same host.
 
-Ví dụ `compose.yaml`, dùng cùng env file:
+Example `compose.yaml`, using the same env file:
 
 ```yaml
 services:
@@ -308,9 +308,9 @@ services:
           create_host_path: false
 ```
 
-Dùng Compose plugin hiện hành có hỗ trợ các thuộc tính này; nếu CLI báo không hỗ trợ, kiểm tra version và specification thay vì xóa các trường cho tới khi file được chấp nhận. [Tham chiếu Docker Compose services](https://docs.docker.com/reference/compose-file/services/).
+Use a current Compose plugin that supports these attributes; if the CLI reports unsupported fields, check the version and specification instead of deleting fields until the file is accepted. [Docker Compose services reference](https://docs.docker.com/reference/compose-file/services/).
 
-Trong thư mục/project lab đã xác định:
+In the designated lab directory/project:
 
 ```bash
 docker compose config --quiet
@@ -319,154 +319,154 @@ docker compose ps
 docker compose exec datadog-agent agent status
 ```
 
-`config --quiet` dùng để kiểm tra mà không in toàn bộ cấu hình đã resolve ra màn hình. Thành công ở bước parse chỉ chứng minh Compose đọc được file; vẫn cần kiểm tra mounts, Agent và dữ liệu sau `up`.
+`config --quiet` validates without printing the entire resolved configuration to the screen. Success at the parse step only proves Compose read the file; you still need to check mounts, the Agent, and data after `up`.
 
-Nếu đã chạy container cùng tên bằng `docker run`, hãy quyết định phương án sẽ quản lý Agent, dừng và loại bỏ đúng container lab cũ trước khi chuyển. Không dùng lỗi “name already in use” làm lý do tạo thêm Agent với tên khác mà chưa xem hệ thống đang có gì.
+If you already ran a container with the same name via `docker run`, decide how the Agent will be managed, stop and remove the old lab container properly before switching. Do not use a "name already in use" error as a reason to spin up another Agent under a different name without checking what is already on the system.
 
-## 12. Mạng outbound khác cổng nhận dữ liệu từ ứng dụng
+## 12. Outbound network differs from application ingestion ports
 
-Luồng cơ sở không cần publish một cổng inbound ra host để Agent gửi metrics đi. Cần đường mạng outbound tới các endpoint Datadog phù hợp site và tính năng, bao gồm DNS, TLS và proxy nếu môi trường yêu cầu.
+The baseline flow does not need an inbound port published to the host for the Agent to send metrics out. It requires an outbound network path to Datadog endpoints matching your site and features, including DNS, TLS, and proxy if the environment requires one.
 
-Phân biệt ba đường:
+Distinguish three paths:
 
-| Đường | Ví dụ lỗi | Nơi kiểm tra |
+| Path | Example error | Where to check |
 | --- | --- | --- |
-| Docker daemon → registry | Pull image timeout | Proxy/egress của Docker daemon, registry |
-| Agent → Datadog | Authentication, TLS, DNS, submission errors | Site/key, Agent network/proxy và endpoint |
-| Ứng dụng → Agent | Traces/custom metrics không tới | Listener, network, protocol và địa chỉ receiver |
+| Docker daemon → registry | Pull image timeout | Docker daemon proxy/egress, registry |
+| Agent → Datadog | Authentication, TLS, DNS, submission errors | Site/key, Agent network/proxy, and endpoint |
+| Application → Agent | Traces/custom metrics do not arrive | Listener, network, protocol, and receiver address |
 
-Proxy đã cấu hình cho Docker pull chưa chắc được truyền vào Agent. Tương tự, mở port 8126 không sửa được API key sai của Agent.
+A proxy configured for Docker pulls is not automatically passed into the Agent. Likewise, opening port 8126 will not fix a wrong Datadog API key on the Agent.
 
-Nếu mạng yêu cầu proxy, dùng cấu hình Agent phù hợp và kiểm tra chứng thư theo hướng dẫn tổ chức. Không bỏ kiểm tra TLS như một cấu hình cố định để che lỗi certificate; hãy xác định CA/trust chain hoặc proxy interception đang áp dụng.
+If the network requires a proxy, use the appropriate Agent configuration and verify certificates per organization guidelines. Do not disable TLS verification as a permanent configuration to hide certificate errors; identify the CA/trust chain or proxy interception in effect.
 
-Đừng mở tất cả receiver trên public interface. Chọn đường ứng dụng cần dùng, giới hạn phạm vi network và xác nhận kết nối từ đúng nơi phát dữ liệu.
+Do not expose all receivers on public interfaces. Choose the path your application needs, limit network scope, and verify connectivity from the exact source emitting data.
 
-## 13. Mở rộng APM có ba phần riêng
+## 13. Extending to APM has three separate parts
 
-Để có traces từ một ứng dụng container, cần:
+To get traces from a containerized application, you need:
 
-1. Ứng dụng được instrument bằng SDK/auto-instrumentation phù hợp.
-2. Agent có receiver nhận được dữ liệu theo protocol/address đã chọn.
-3. SDK gửi tới đúng Agent và có service/env/version thích hợp.
+1. The application instrumented with the appropriate SDK/auto-instrumentation.
+2. The Agent having a receiver able to accept data over the chosen protocol/address.
+3. The SDK sending to the right Agent with appropriate service/env/version.
 
-Cấu hình cơ sở đã đặt `DD_APM_ENABLED=false`. Khi chuyển sang bài thử APM qua TCP giữa hai container, cần bật APM và cho phép non-local traffic theo cấu hình Docker APM đang áp dụng. Ở phía ứng dụng, `localhost` thường là chính container ứng dụng, không phải Agent container.
+The baseline config set `DD_APM_ENABLED=false`. When moving to an APM test over TCP between two containers, you must enable APM and allow non-local traffic per current Docker APM configuration. From the application's side, `localhost` is typically the application container itself, not the Agent container.
 
-Nếu cùng một user-defined network, có thể dùng tên service/alias DNS của Agent mà ứng dụng thực sự phân giải được. Trong một Compose project, tên service ở ví dụ là `datadog-agent`; `DD_AGENT_HOST=datadog-agent` đặt ở ứng dụng phải tương ứng network đó.
+If on the same user-defined network, you can use the Agent's service name/DNS alias that the application can actually resolve. In a Compose project, the service name in the example is `datadog-agent`; `DD_AGENT_HOST=datadog-agent` set on the application must match that network.
 
-Nếu ứng dụng chạy trên host và muốn dùng TCP qua host loopback, tài liệu Datadog minh họa publish port `127.0.0.1:8126:8126/tcp`. Chỉ thêm mapping phù hợp với đường gửi đã chọn. [Tài liệu Tracing Docker Applications](https://docs.datadoghq.com/containers/docker/apm/).
+If the application runs on the host and wants to use TCP over host loopback, Datadog documentation illustrates publishing port `127.0.0.1:8126:8126/tcp`. Only add mappings matching the chosen ingestion path. [Tracing Docker Applications documentation](https://docs.datadoghq.com/containers/docker/apm/).
 
-Sau thay đổi, tạo một request thử đã biết, tìm trace đúng service và thời gian, kiểm tra lỗi kết nối ở SDK/Trace Agent. Không lấy việc port đã mở làm bằng chứng trace đã được instrument đúng.
+After changes, generate a known test request, locate the trace with the right service and time, and check connection errors in the SDK/Trace Agent. Do not treat an open port as proof that traces are properly instrumented.
 
-Đây là phần mở rộng có mục tiêu riêng; không cần bật để hoàn thành cài Agent thu hạ tầng cơ sở.
+This is an extension with its own objective; you do not need to enable it to complete installing the Agent for baseline infrastructure collection.
 
-## 14. Logs và DogStatsD cần cấu hình thêm
+## 14. Logs and DogStatsD require additional configuration
 
-### Logs container
+### Container logs
 
-Bật `DD_LOGS_ENABLED=true` chỉ là một phần. Cần chọn container/source sẽ thu, đường đọc logs, mounts và trạng thái lưu offset phù hợp với cách triển khai. Thu tất cả logs bằng `DD_LOGS_CONFIG_CONTAINER_COLLECT_ALL=true` có phạm vi lớn hơn chọn một container qua Autodiscovery labels.
+Setting `DD_LOGS_ENABLED=true` is only part of it. You need to select which containers/sources to collect, log reading paths, mounts, and offset state storage matching your deployment method. Collecting all logs with `DD_LOGS_CONFIG_CONTAINER_COLLECT_ALL=true` has a much broader scope than selecting a single container via Autodiscovery labels.
 
-Tài liệu Docker log collection mô tả mounts bổ sung cho log files và runtime state, cùng các cách chọn nguồn. Không mặc định chỉ đổi hai biến là mọi log driver và log file trong mọi ứng dụng sẽ được đọc. [Tài liệu Docker Log Collection](https://docs.datadoghq.com/containers/docker/log/).
+Docker log collection documentation describes additional mounts for log files and runtime state, along with ways to select sources. Do not assume changing two variables is enough for every log driver and log file in every application to be read. [Docker Log Collection documentation](https://docs.datadoghq.com/containers/docker/log/).
 
-Một bài thử logs tốt dùng đúng một container lab phát marker đã biết, chẳng hạn `agent-lab-check-001`, rồi tìm marker theo service/source và thời gian. Kiểm tra duplicate, parsing và độ mới trước khi mở rộng. Tránh bật thu toàn bộ logs production chỉ để xác nhận Agent vừa chạy.
+A good logs test uses a single lab container emitting a known marker, such as `agent-lab-check-001`, then searches for the marker by service/source and timestamp. Verify duplicates, parsing, and freshness before expanding. Avoid enabling full production log collection just to prove the Agent started.
 
 ### DogStatsD
 
-DogStatsD thường nhận custom metrics qua UDP hoặc Unix socket tùy cấu hình. Với UDP từ container khác, cần listener cho non-local traffic, network/địa chỉ receiver và protocol đúng. `8125/udp` khác `8126/tcp` của APM.
+DogStatsD typically receives custom metrics over UDP or Unix socket depending on configuration. With UDP from other containers, you need the listener for non-local traffic, proper network/receiver address, and protocol. `8125/udp` differs from APM's `8126/tcp`.
 
-Nếu dùng cùng network Docker, cần thiết kế đường gửi trong network đó; nếu gửi từ host, mapping port có thể là phần cần bổ sung. Đặt `DD_DOGSTATSD_NON_LOCAL_TRAFFIC=true` không tự instrument ứng dụng hoặc làm packet vượt mọi giới hạn network.
+If using the same Docker network, design the submission path within that network; if sending from the host, port mapping may need to be added. Setting `DD_DOGSTATSD_NON_LOCAL_TRAFFIC=true` does not automatically instrument applications or let packets bypass network restrictions.
 
-Giữ tag của custom metrics có giá trị phân tích thực sự. Một metric thử có user ID hoặc request ID thay đổi liên tục có thể tạo nhiều series không cần thiết. Xác minh metric thử nhận được rồi mới đưa client vào luồng ứng dụng rộng hơn.
+Keep custom metric tags operationally meaningful. A test metric carrying continuously changing user IDs or request IDs can create many unnecessary series. Verify the test metric is received before bringing the client into broader application paths.
 
-## 15. Integration và Autodiscovery không đồng nghĩa đã đọc mọi service
+## 15. Integrations and Autodiscovery do not mean every service is read
 
-Agent thấy một container đang chạy không có nghĩa đã thu metrics nội bộ của phần mềm trong container đó. Ví dụ Redis hoặc một web server có thể cần check cấu hình đúng endpoint, cổng, credential và điều kiện kết nối.
+The Agent seeing a running container does not mean it is collecting internal metrics from the software inside that container. For instance, Redis or a web server may need check configuration with the right endpoint, port, credentials, and connectivity conditions.
 
-Autodiscovery giúp ghép cấu hình với container động theo cơ chế được hỗ trợ. Cấu hình integration vẫn phải hợp lệ và có đường tới service. Chạy check hoặc đọc Agent status để biết nó có thành công, không chỉ tìm thấy container name trong UI.
+Autodiscovery helps pair configuration with dynamic containers via supported mechanisms. Integration configuration still must be valid and have a path to the service. Run checks or read Agent status to verify success, rather than just finding the container name in the UI.
 
-Khi thêm integration:
+When adding an integration:
 
 ```text
-Chọn service/container cụ thể
-Xác định dữ liệu cần thu
-Chọn cấu hình/label/template phù hợp
-Cấp credential và network tối thiểu cần thiết
-Đọc trạng thái check
-Tìm metric mới của đúng service trong Datadog
-Ghi giới hạn và nhịp thu
+Choose specific service/container
+Identify data to collect
+Select appropriate config/labels/template
+Provide minimal required credentials and network access
+Read check status
+Locate new metrics of that exact service in Datadog
+Document limitations and collection interval
 ```
 
-Đừng ghi credential database trực tiếp vào image rồi đẩy lên registry để tiện cài Agent. Tách cấu hình và secret theo cơ chế triển khai. Bản image Agent chung không nên mang bí mật của từng host hoặc từng database.
+Do not bake database credentials directly into an image and push it to a registry for convenience when deploying the Agent. Separate configuration and secrets according to your deployment mechanism. A shared Agent image should not carry secrets for individual hosts or databases.
 
-## 16. Thay cấu hình, nâng cấp và khởi động lại
+## 16. Changing configuration, upgrading, and restarting
 
-Có hai thao tác dễ nhầm:
+Two easily confused operations:
 
-| Thao tác | Tác dụng |
+| Operation | Effect |
 | --- | --- |
-| Restart container đang có | Chạy lại container với cấu hình đã gắn khi tạo |
-| Recreate container | Tạo container theo cấu hình/image mới |
+| Restart existing container | Runs the container again with the configuration attached when it was created |
+| Recreate container | Creates a container using the new configuration/image |
 
-Sửa env file trên máy không tự sửa environment của container đang chạy. `docker restart dd-agent` không phải cách nạp các giá trị env mới từ file đã dùng cho `docker run` lần trước. Cần recreate bằng cấu hình quản lý.
+Editing the env file on the machine does not automatically update the environment of a running container. `docker restart dd-agent` is not how you reload new env values from the file used in the previous `docker run`. You need to recreate using your management configuration.
 
-Với Compose, sau khi sửa env file hoặc image trong project đúng, dùng lệnh thích hợp để cập nhật/recreate service rồi xác minh. Khi cần buộc recreate trong lab:
+With Compose, after editing the env file or image in the right project, run the appropriate command to update/recreate the service and verify. When forcing a recreate in the lab:
 
 ```bash
 docker compose up -d --force-recreate datadog-agent
 ```
 
-Nếu nâng image theo tag có thể thay đổi, pull đúng service/image theo quy trình trước khi recreate. Ghi lại version/digest cũ, cấu hình cũ và cách quay lại nếu dữ liệu thu bị ảnh hưởng.
+If upgrading an image by a mutable tag, pull the right service/image per procedure before recreating. Record the old version/digest, old configuration, and rollback path in case collection is impacted.
 
-Sau nâng cấp, kiểm tra ít nhất hostname, check quan trọng, dữ liệu hệ thống mới, container visibility và những chức năng đã bật thêm. Không triển khai Agent thứ hai cạnh Agent cũ để “test nhanh” trên cùng host mà chưa xác định dữ liệu nào sẽ bị thu trùng.
+After upgrading, check at least hostname, critical checks, fresh system data, container visibility, and any additionally enabled features. Do not deploy a second Agent alongside the old one on the same host for a "quick test" without identifying which data will be duplicated.
 
-Với file/config được mount, hành vi nạp lại còn phụ thuộc từng thành phần Agent; không suy từ env handling sang mọi loại config. Dùng hướng dẫn của cấu hình cụ thể và xác minh hiệu lực thực tế.
+For mounted config files, reload behavior also depends on individual Agent components; do not generalize env handling to every config type. Follow the specific configuration's guide and verify effective behavior.
 
-## 17. Chẩn đoán theo triệu chứng
+## 17. Symptom-based troubleshooting
 
-| Triệu chứng | Kiểm tra đầu tiên | Tránh làm ngay |
+| Symptom | First check | Avoid doing immediately |
 | --- | --- | --- |
-| Permission denied khi chạy Docker | Quyền client với daemon, đúng context | Đổi quyền socket rộng cho mọi người |
-| Không pull được image | Registry, DNS, proxy của daemon, architecture | Chỉnh API key Datadog không liên quan pull |
-| Container thoát ngay | Startup logs, placeholder env, hostname | Thêm `--privileged` không có bằng chứng |
-| Docker socket path không tồn tại | Đúng host/daemon và rootless/runtime layout | Tạo thư mục giả thay socket |
-| Agent chạy nhưng không có metrics mới | API key/site, submission, check, thời gian ở UI | Chỉ restart liên tục |
-| Host xuất hiện nhưng container data thiếu | Runtime API, mounts và check tương ứng | Cài Agent vào từng app container |
-| Hai host có vẻ cùng máy | Hostname, aliases, cloud metadata | Đặt hostname giống nhau trên cả fleet |
-| Không có application traces | Instrumentation, APM receiver và SDK endpoint | Chỉ mở thêm port ra public |
-| Không có container logs | Source selection, log driver, mounts và Logs Agent | Thu toàn bộ logs không giới hạn để thử |
-| Sửa env file mà hành vi không đổi | Container đã được recreate chưa? | Cho rằng restart luôn đọc lại env file |
-| Lệnh chạy trên laptop nhưng dữ liệu lạ | Docker context và VM của daemon | Quy dữ liệu đó cho host vật lý ngay |
-| Check lỗi sau nâng cấp | Version, release/config compatibility, quyền | Xóa mọi cấu hình cũ mà không giữ bản quay lại |
+| Permission denied running Docker | Client permissions with daemon, right context | Opening socket permissions to everyone |
+| Cannot pull image | Registry, DNS, daemon proxy, architecture | Changing unrelated Datadog API key |
+| Container exits immediately | Startup logs, placeholder env, hostname | Adding `--privileged` without evidence |
+| Docker socket path does not exist | Right host/daemon and rootless/runtime layout | Creating a dummy folder in place of socket |
+| Agent runs but no new metrics | API key/site, submission, checks, UI time range | Simply restarting repeatedly |
+| Host appears but container data missing | Runtime API, mounts, and corresponding checks | Installing Agent into every app container |
+| Two hosts look like the same machine | Hostname, aliases, cloud metadata | Setting identical hostname across the whole fleet |
+| No application traces | Instrumentation, APM receiver, and SDK endpoint | Opening more ports publicly |
+| No container logs | Source selection, log driver, mounts, and Logs Agent | Collecting all logs unbounded as a test |
+| Edited env file but behavior unchanged | Was the container recreated? | Assuming restart always re-reads env files |
+| Command ran on laptop but data looks odd | Docker context and daemon VM | Attributing that data to the physical host immediately |
+| Check fails after upgrade | Version, release/config compatibility, permissions | Deleting all old configs without keeping rollback |
 
-Nếu cần hỗ trợ, cung cấp thông tin đã loại secret: OS/runtime, version Agent, image digest nếu có, tính năng mong đợi, symptom, timestamp/timezone và lỗi liên quan. Chỉ chia sẻ diagnostics qua kênh đúng phạm vi; không gửi toàn bộ env file làm mô tả cài đặt.
+If support is needed, provide details stripped of secrets: OS/runtime, Agent version, image digest if available, expected features, symptom, timestamp/timezone, and relevant errors. Share diagnostics only through properly scoped channels; never send the whole env file as an installation description.
 
-## 18. Dừng lab và tiêu chí hoàn thành
+## 18. Stopping the lab and completion criteria
 
-Nếu dùng `docker run`, sau khi xác minh đúng context cùng container lab:
+If using `docker run`, after confirming the right context and lab container:
 
 ```bash
 docker stop dd-agent
 docker rm dd-agent
 ```
 
-Nếu dùng Compose, thao tác trên đúng service trong project lab:
+If using Compose, operate on the specific service in the lab project:
 
 ```bash
 docker compose stop datadog-agent
 docker compose rm -f datadog-agent
 ```
 
-Không dùng `docker system prune`, xóa mọi container hoặc `compose down` trên một project ứng dụng chung chỉ để dọn Agent lab. Các lệnh dừng/xóa ví dụ cần trỏ đúng container đã tạo cho bài học.
+Do not run `docker system prune`, delete all containers, or `compose down` on a shared application project just to clean up the lab Agent. Stop/remove commands should target only the container created for this lesson.
 
-Xử lý env file/API key thử theo chính sách môi trường, giữ phần cấu hình không chứa secret nếu cần làm tài liệu. Dừng Agent nghĩa telemetry từ Agent đó sẽ ngừng; lịch sử dữ liệu hoặc dữ liệu từ cloud integration có thể vẫn xuất hiện ở Datadog.
+Handle the test env file/API key per environment policy, keeping non-secret configuration if needed for documentation. Stopping the Agent means telemetry from that Agent stops; historical data or data from cloud integrations may still appear in Datadog.
 
-Hoàn thành bài khi bạn có thể chứng minh:
+You complete this lesson when you can demonstrate:
 
-- Agent chạy trên đúng Docker host với image/version đã biết.
-- Mounts và host identity đúng mục tiêu.
-- Các check cần thiết hoạt động và dữ liệu mới tới đúng Datadog organization/site.
-- Một host metric cùng dữ liệu container được đối chiếu với thời gian lab.
-- Tags đủ để tìm lại host.
-- Bạn phân biệt được tính năng cơ sở với logs, APM, DogStatsD và integrations phải cấu hình thêm.
-- Bạn biết cập nhật cấu hình bằng recreate và dừng/xóa đúng tài nguyên lab.
+- The Agent runs on the right Docker host with a known image/version.
+- Mounts and host identity match the objective.
+- Required checks work and fresh data reaches the right Datadog organization/site.
+- One host metric and container data are reconciled with lab timing.
+- Tags are sufficient to locate the host again.
+- You distinguish baseline features from logs, APM, DogStatsD, and integrations requiring extra setup.
+- You know how to update configuration by recreating and cleanly stop/remove lab resources.
 
-Một Agent container có ý nghĩa khi dữ liệu nó gửi giúp trả lời câu hỏi vận hành cụ thể. Thực hành cuối: cài bằng một trong hai phương án, ghi lại hostname/version cùng một metric mới, giải thích từng mount và chỉ rõ tín hiệu nào chưa được bật trong cấu hình của bạn.
+A containerized Agent is meaningful when the data it sends helps answer specific operational questions. Final practice: install using one of the two options, record hostname/version along with a fresh metric, explain each mount, and explicitly note which signals are not yet enabled in your configuration.

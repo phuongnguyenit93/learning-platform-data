@@ -1,75 +1,75 @@
-# Công thức, đơn vị, trục và ngưỡng hiển thị
+# Formulas, Units, Axes, and Display Thresholds
 
-Một dashboard Datadog có thể hiện đúng dữ liệu nhưng vẫn dẫn người xem tới kết luận sai nếu công thức, đơn vị, trục hoặc ngưỡng màu không khớp. Một giá trị duration hiển thị `500 ms` có thể vẫn được so ngưỡng bằng nanoseconds; một đường tăng mạnh có thể do trục bị thu hẹp; một tỷ lệ xanh có thể đang lấy trung bình những tập request có kích thước rất khác nhau.
+A Datadog dashboard can display accurate data yet still lead viewers to the wrong conclusion if formulas, units, axes, or color thresholds do not match. A duration value displayed as `500 ms` might still be threshold-evaluated in nanoseconds; a steeply rising line might come from a tightly cropped axis; a green ratio might average request sets of vastly different sizes.
 
-Bài học thuộc chương **Dashboard và Notebook**, hướng dẫn kết nối query với cách trình bày để các chỉ số hạ tầng và ứng dụng có thể được diễn giải rõ ràng. Metric, số liệu, ngưỡng và tình huống `lab.*` trong bài đều tự dựng. Chúng phục vụ học cấu hình; bài viết không tạo dashboard, sửa metadata toàn tổ chức, thay monitor hoặc gửi dữ liệu vào Datadog.
+This lesson belongs to the **Dashboards and Notebooks** chapter and guides connecting queries with presentation so infrastructure and application metrics can be interpreted clearly. All `lab.*` metrics, numbers, thresholds, and scenarios in this article are fabricated. They serve configuration learning; this article does not create dashboards, modify organization-wide metadata, alter monitors, or submit data to Datadog.
 
-## 1. Đi từ câu hỏi đến giá trị đang được hiển thị
+## 1. Go from Question to Displayed Value
 
-Xác định một widget bằng cả phép tính và cách đọc nó. Câu “latency dưới 500” chưa đủ nếu chưa biết latency nào, đơn vị gì, tổng hợp ra sao và trong khoảng nào.
+Define a widget by both its calculation and how it is read. Saying "latency under 500" is incomplete unless you know which latency, which unit, how it is aggregated, and over what interval.
 
 ```mermaid
 flowchart TD
-    A[Nguồn dữ liệu và ý nghĩa phép đo] --> B[Filter và grouping]
-    B --> C[Tổng hợp theo thời gian và đối tượng]
-    C --> D[Công thức trên kết quả query]
-    D --> E[Giá trị số của kết quả]
-    E --> F[Định dạng đơn vị và độ chính xác]
-    E --> G[Trục, vùng nhìn và marker]
-    E --> H[Rule ngưỡng hiển thị]
-    F --> I[Người vận hành diễn giải]
+    A[Data source and measurement meaning] --> B[Filters and grouping]
+    B --> C[Time and space aggregation]
+    C --> D[Formula on query results]
+    D --> E[Numeric value of result]
+    E --> F[Unit formatting and precision]
+    E --> G[Axes, bounds, and markers]
+    E --> H[Display threshold rules]
+    F --> I[Operator interpretation]
     G --> I
     H --> I
 ```
 
-Sơ đồ là mô hình tư duy, không khẳng định mọi widget và data source thực thi các bước theo đúng một pipeline kỹ thuật. Điểm cần giữ là phép tính, định dạng và rule phải cùng mô tả một đại lượng.
+This diagram is a mental model, not a claim that every widget and data source executes steps in an identical technical pipeline. The point to preserve is that calculation, formatting, and rules must all describe the same quantity.
 
-Trước khi chỉnh giao diện, trả lời:
+Before tweaking the UI, answer:
 
-| Quyết định | Ví dụ câu trả lời rõ |
+| Decision | Example clear answer |
 |---|---|
-| Đang đo gì? | Duration của thao tác cuối tại một worker lab |
-| Tập dữ liệu nào? | `env:lab`, `service:checkout`, `host:worker-a` |
-| Tổng hợp thế nào? | Query giữ một host; query value dùng `last` trong 30 phút |
-| Kết quả số dùng đơn vị nào? | Nanoseconds nếu chưa có phép đổi số |
-| Người xem đọc đơn vị nào? | Milliseconds qua formatter phù hợp |
-| Ngưỡng có ý nghĩa gì? | Mốc tham khảo lab 300 ms và 500 ms |
-| Đã kiểm tra điều gì? | Giá trị giả ở dưới, bằng và trên mốc |
+| What is being measured? | Duration of the last operation on a lab worker |
+| Which dataset? | `env:lab`, `service:checkout`, `host:worker-a` |
+| How is it aggregated? | Query isolates one host; query value uses `last` over 30 minutes |
+| Which unit does the numeric result use? | Nanoseconds if no numeric conversion formula is applied |
+| Which unit does the viewer read? | Milliseconds via appropriate formatter |
+| What do thresholds mean? | Lab reference marks of 300 ms and 500 ms |
+| What was verified? | Hypothetical values below, at, and above the mark |
 
-Các bước cấu hình query và arithmetic trong graph editor được mô tả tại [Querying](https://docs.datadoghq.com/dashboards/querying/). Sau khi thêm formula hoặc đổi reducer, đọc lại câu mô tả widget; một alias cũ có thể không còn đúng.
+Steps to configure queries and arithmetic in the graph editor are described in [Querying](https://docs.datadoghq.com/dashboards/querying/). After adding a formula or changing a reducer, re-read the widget description; an old alias may no longer hold true.
 
-## 2. Data contract lab giúp kiểm tra đơn vị bằng tính tay
+## 2. Lab Data Contract Enables Hand-Checking Units
 
-Giả sử có các metric sau:
+Suppose the following metrics exist:
 
-| Metric tự dựng | Kiểu và đơn vị giả định | Ý nghĩa |
+| Fabricated metric | Assumed type and unit | Meaning |
 |---|---|---|
-| `lab.checkout.requests` | COUNT | Request hoàn tất trong từng khoảng gửi |
-| `lab.checkout.errors` | COUNT | Request lỗi trong tập request tương ứng |
-| `lab.worker.last_duration_ns` | GAUGE, nanoseconds | Duration của thao tác cuối mà một worker báo |
-| `lab.worker.memory.used_bytes` | GAUGE, bytes | Bộ nhớ sử dụng tại worker |
-| `lab.worker.memory.capacity_bytes` | GAUGE, bytes | Giới hạn bộ nhớ cùng worker |
-| `lab.worker.cpu_pct` | GAUGE, 0–100 percent | CPU phần trăm của worker |
+| `lab.checkout.requests` | COUNT | Completed requests per submission interval |
+| `lab.checkout.errors` | COUNT | Failed requests within the matching request set |
+| `lab.worker.last_duration_ns` | GAUGE, nanoseconds | Duration of the last operation reported by a worker |
+| `lab.worker.memory.used_bytes` | GAUGE, bytes | Memory used on the worker |
+| `lab.worker.memory.capacity_bytes` | GAUGE, bytes | Memory limit on the same worker |
+| `lab.worker.cpu_pct` | GAUGE, 0–100 percent | CPU percentage of the worker |
 
-Các metric có `env`, `service`, `host` và các tag cần thiết đã được thiết kế. Không mặc định hai metric có cùng tên tag nghĩa là chúng đo cùng tập đối tượng; phải xác định scope thực tế của từng metric.
+Metrics have `env`, `service`, `host`, and needed tags designed in. Do not assume two metrics sharing tag names measure the exact same set of entities; verify each metric's actual scope.
 
-COUNT trong bài là lượng phát sinh theo khoảng, không phải bộ đếm tích lũy từ lúc process khởi động. Gauge duration là giá trị của thao tác cuối được báo, không phải phân bố mọi request và không dùng để suy ra p95.
+COUNT in this lesson is interval generation, not a cumulative counter since process startup. Gauge duration is the value of the last reported operation, not a distribution of all requests, and cannot be used to derive p95.
 
-Một mẫu duration giả:
+A hypothetical duration sample:
 
 ```text
-250000000 ns = 250 ms = 0,25 s
-500000000 ns = 500 ms = 0,50 s
-750000000 ns = 750 ms = 0,75 s
+250000000 ns = 250 ms = 0.25 s
+500000000 ns = 500 ms = 0.50 s
+750000000 ns = 750 ms = 0.75 s
 ```
 
-Các biểu thức trong ô formula dùng cú pháp số của editor, chẳng hạn `a / 1000000`, không dùng dấu phân nhóm số theo thói quen trình bày tiếng Việt. Những mẫu số biết trước này giúp phát hiện lỗi một nghìn lần hoặc một triệu lần trước khi người trực dựa vào widget.
+Expressions in formula inputs use editor numeric syntax, such as `a / 1000000`, without digit grouping separators common in prose formatting. These known sample numbers help catch off-by-a-thousand or off-by-a-million bugs before on-call engineers rely on a widget.
 
-## 3. Viết formula từ query có ý nghĩa rõ
+## 3. Write Formulas from Clear Queries
 
-Trong graph editor, query được đặt ký hiệu như `a`, `b`. Có thể thêm arithmetic với `+`, `-`, `*`, `/`; `minimum()` và `maximum()` so hai query theo từng điểm. Tài liệu hiện hành dùng hai tên hàm này cho arithmetic comparison, phân biệt với aggregation `min`/`max`. Xem [Advanced graphing](https://docs.datadoghq.com/dashboards/querying/#advanced-graphing).
+In the graph editor, queries are assigned letters like `a`, `b`. You can add arithmetic with `+`, `-`, `*`, `/`; `minimum()` and `maximum()` compare two queries point by point. Current docs use those two function names for arithmetic comparison, distinct from `min`/`max` aggregations. See [Advanced graphing](https://docs.datadoghq.com/dashboards/querying/#advanced-graphing).
 
-Ví dụ cho một worker:
+Example for one worker:
 
 ```text
 a = avg:lab.worker.memory.used_bytes{env:lab,service:checkout,host:worker-a}
@@ -78,248 +78,248 @@ b = avg:lab.worker.memory.capacity_bytes{env:lab,service:checkout,host:worker-a}
 Formula: 100 * a / b
 ```
 
-`a =` và `b =` là ký hiệu giải thích cách cấu hình hai query, không phải nội dung cần dán nguyên vào một ô metric query. Nhập từng query rồi nhập formula vào nơi dành cho formula.
+`a =` and `b =` are notation explaining how to set up two queries, not literal text to paste together into one metric query box. Enter each query separately, then enter the formula in the formula field.
 
-Nếu `a = 800000000` và `b = 1000000000`, kết quả số là `80`. Đại lượng này được thiết kế để đọc là 80%, với formatter không nhân thêm 100. Nếu dùng `a / b`, kết quả số là `0.8`; lúc đó cần một quy ước định dạng và ngưỡng phù hợp với fraction.
+If `a = 800000000` and `b = 1000000000`, the numeric result is `80`. This quantity is designed to be read as 80%, with a formatter that does not multiply by 100 again. If using `a / b`, the numeric result is `0.8`; you then need formatting and threshold conventions suited to fractions.
 
-Có thể ẩn các query nền khỏi hình để chỉ hiện kết quả formula; query ẩn vẫn tham gia phép tính. Không xóa query đang được formula tham chiếu chỉ vì không muốn thấy đường của nó. Tài liệu cũng nêu formula không được gán chữ như query để tiếp tục tham chiếu arithmetic giữa các formula; viết biểu thức dựa trên các query cần dùng.
+You can hide underlying queries from the chart to display only the formula output; hidden queries still participate in calculations. Do not delete a query referenced by a formula simply because you do not want its line shown. Docs also note that formulas are not assigned letters like queries for further arithmetic chaining between formulas; write expressions based on the needed queries.
 
-Ví dụ muốn tăng kết quả memory percent thêm một mốc giả 5 điểm phần trăm:
+For example, to add a hypothetical 5 percentage-point offset to memory percent:
 
 ```text
 100 * a / b + 5
 ```
 
-Không giả định một formula đặt alias `Memory percent` sẽ trở thành tên biến có thể dùng ở formula khác. Alias giúp người đọc; nó không thay thế cú pháp query của editor.
+Do not assume a formula aliased as `Memory percent` becomes a variable name usable in another formula. Aliases help readers; they do not replace editor query syntax.
 
-Đặt dấu ngoặc để biểu thức thể hiện chủ đích:
+Use parentheses so expressions state intent clearly:
 
 ```text
 100 * (a - b) / b
 ```
 
-Đây là mức thay đổi tương đối so với `b`, khác với `100 * a - b / b`. Không dùng một biểu thức ngắn chỉ vì nó chạy được; cần đọc được phép tính bằng lời.
+This is the relative change against `b`, different from `100 * a - b / b`. Do not keep a short expression merely because it runs; the calculation must read cleanly in words.
 
-## 4. Kiểm tra thứ nguyên trước khi đặt đơn vị
+## 4. Check Dimensionality Before Setting Units
 
-Thứ nguyên cho biết phép toán đang kết hợp đại lượng nào. Nó giúp phát hiện những công thức tạo ra số có vẻ hợp lý nhưng không có ý nghĩa vận hành.
+Dimensionality shows which quantities an operation combines. It helps catch formulas that produce plausible-looking numbers with no operational meaning.
 
-| Biểu thức | Ý nghĩa có thể có khi input đúng | Điều phải xác nhận |
+| Expression | Possible meaning with valid inputs | What must be confirmed |
 |---|---|---|
-| `used_bytes / capacity_bytes` | Fraction bộ nhớ đã dùng | Cùng đối tượng, thời gian, đơn vị và mẫu số dương |
-| `errors / requests` | Tỷ lệ request lỗi | Errors thuộc tập requests được đếm |
-| `bytes / seconds` | Lượng byte trên một giây | Tử số là lượng byte của đúng khoảng thời gian |
-| `current - baseline` | Chênh lệch tuyệt đối | Hai phía cùng đơn vị và phạm vi so sánh |
-| `100 * (current - baseline) / baseline` | Phần trăm thay đổi tương đối | Baseline có ý nghĩa và khác 0 |
+| `used_bytes / capacity_bytes` | Fraction of memory used | Same entity, time, unit, and positive denominator |
+| `errors / requests` | Failed request ratio | Errors belong to counted requests |
+| `bytes / seconds` | Bytes per second | Numerator is byte volume for that exact duration |
+| `current - baseline` | Absolute difference | Both sides share unit and comparison scope |
+| `100 * (current - baseline) / baseline` | Relative percentage change | Baseline is meaningful and non-zero |
 
-Cộng CPU percent với request/giây không tạo ra một “điểm sức khỏe” có thể tự diễn giải. Nếu tổ chức cần một chỉ số tổng hợp, phải định nghĩa rõ chuẩn hóa, trọng số và ý nghĩa; một công thức tùy ý trên dashboard không tự có những thuộc tính đó.
+Adding CPU percent to requests/sec does not create a self-explanatory "health score." If an organization needs a composite index, it must define normalization, weights, and meaning explicitly; an ad-hoc dashboard formula does not acquire those properties automatically.
 
-Byte và bit đều mô tả dữ liệu nhưng khác nhau tám lần. Duration và Unix timestamp đều có thể biểu diễn bằng seconds nhưng là hai đại lượng khác nhau: thời điểm xảy ra sự kiện không phải thời lượng của sự kiện. Chỉ đổi nhãn không làm chúng tương đương.
+Bytes and bits both describe data but differ by a factor of eight. Duration and Unix timestamps can both be expressed in seconds yet are different quantities: when an event occurred is not how long the event took. Renaming a label does not make them equivalent.
 
-Đối với CPU, một hệ thống có thể báo fraction 0–1, percent 0–100 hoặc đại lượng sử dụng theo core. Kiểm tra data contract thực của metric trước khi áp trục 0–100 hay mốc 80. Tên có chữ `cpu` không đủ xác định thang giá trị.
+For CPU, a system may report a 0–1 fraction, 0–100 percentage, or core-based utilization. Verify the metric's real data contract before applying a 0–100 axis or an 80 threshold. Having `cpu` in the name is not enough to determine the value scale.
 
-## 5. Phạm vi và thứ tự tổng hợp quyết định tỷ lệ
+## 5. Scope and Aggregation Order Determine Ratios
 
-Hai query có thể cùng đơn vị nhưng khác scope. Chia errors của production cho requests của mọi môi trường là một tỷ lệ sai mục đích dù cả hai query đều trả dữ liệu.
+Two queries can share a unit yet differ in scope. Dividing production errors by all-environment requests yields a purposeless ratio even though both queries return data.
 
-Một ví dụ request lỗi theo hai khoảng tự dựng:
+A fabricated error example across two intervals:
 
-| Khoảng | Request | Errors | Tỷ lệ lỗi |
+| Interval | Requests | Errors | Error rate |
 |---|---:|---:|---:|
-| A | 1.000 | 10 | 1% |
+| A | 1,000 | 10 | 1% |
 | B | 10 | 5 | 50% |
 
-Average của hai tỷ lệ là 25,5%. Tỷ lệ lỗi của tổng request trong cả hai khoảng là:
+The average of the two rates is 25.5%. The error rate of total requests across both intervals is:
 
 ```text
-100 * (10 + 5) / (1000 + 10) ≈ 1,485%
+100 * (10 + 5) / (1000 + 10) ≈ 1.485%
 ```
 
-Nếu câu hỏi là tỷ lệ lỗi toàn cửa sổ, cần tổng errors chia tổng requests. Nếu câu hỏi là diễn biến tỷ lệ từng khoảng, giữ chuỗi tỷ lệ theo khoảng và ghi rõ cách tổng hợp. Đổi widget hoặc alias không làm hai phép tính trở nên bằng nhau.
+If the question is the window-wide error rate, divide total errors by total requests. If the question is the per-interval rate progression, keep the per-interval rate series and note the aggregation method. Changing widgets or aliases does not make the two calculations equal.
 
-Với metric COUNT, có thể cần biểu diễn count hoặc rate tùy mục đích. Datadog có `as_count()` và `as_rate()` với tác động đến tổng hợp theo thời gian; xem [Metric Type Modifiers](https://docs.datadoghq.com/metrics/custom_metrics/type_modifiers/). Không cộng một chuỗi request/giây rồi gọi kết quả là tổng request mà bỏ qua độ dài khoảng.
+For COUNT metrics, you may need counts or rates depending on purpose. Datadog provides `as_count()` and `as_rate()` which affect time aggregation; see [Metric Type Modifiers](https://docs.datadoghq.com/metrics/custom_metrics/type_modifiers/). Do not sum a requests/sec series and call the result total requests while ignoring interval length.
 
-Khi group theo host hoặc region, giữ tập nhóm của tử số và mẫu số tương thích. Đừng suy rằng một formula tự hiểu phải ghép service ở tử số với host nào ở mẫu số. Kiểm tra các group thực trả về và kết quả trên trường hợp biết trước.
+When grouping by host or region, keep numerator and denominator group sets compatible. Do not assume a formula automatically knows how to pair a service in the numerator with a host in the denominator. Inspect returned groups and test on cases with known answers.
 
-Với query value, reducer cả timeframe là một lựa chọn thêm. `avg`, `max`, `sum` và `last` trên chuỗi formula trả lời những câu hỏi khác nhau; ghi reducer trong mô tả nếu người đọc có thể hiểu nhầm nó thành tỷ lệ tổng kỳ.
+For query values, the window-wide reducer is an additional choice. `avg`, `max`, `sum`, and `last` over a formula series answer different questions; note the reducer in the description if readers might mistake it for the period-wide total ratio.
 
-## 6. Mẫu số 0, thiếu dữ liệu và làm tròn cần quyết định riêng
+## 6. Zero Denominators, Missing Data, and Rounding Require Explicit Decisions
 
-Một phép chia phải phân biệt ít nhất ba trường hợp:
+A division must distinguish at least three cases:
 
-| Input | Ý nghĩa có thể có | Cách trình bày cần cân nhắc |
+| Input | Possible meaning | Presentation to consider |
 |---|---|---|
-| Errors = 0, requests > 0 | Có request được đếm và chưa có request lỗi trong tập đó | Tỷ lệ 0% có cơ sở từ dữ liệu |
-| Errors = 0, requests = 0 | Chưa có traffic trong khoảng | Không tự diễn giải là mọi request thành công |
-| Một query không có điểm | Thiếu telemetry, filter không khớp hoặc dữ liệu chưa đến | Ghi nhận chưa có dữ liệu phù hợp |
+| Errors = 0, requests > 0 | Requests were counted and none failed in that set | 0% rate grounded in data |
+| Errors = 0, requests = 0 | No traffic in interval | Do not automatically interpret as all requests succeeded |
+| One query has no points | Missing telemetry, unmatched filter, or delayed data | Indicate lack of matching data |
 
-Không chèn một giá trị 0 hoặc mẫu số 1 chỉ để graph liên tục mà chưa chấp nhận ý nghĩa mới. Ví dụ chia errors cho một mẫu số đã bị ép tối thiểu thành 1 sẽ thay đổi phép tính tại các điểm mẫu số nhỏ; đó không phải cách sửa dữ liệu thiếu mang tính trung lập.
+Do not inject a 0 or force a minimum denominator of 1 just to keep graphs continuous without accepting the new meaning. For example, dividing errors by a denominator clamped to at least 1 alters calculations at low-denominator points; that is not a neutral fix for missing data.
 
-Lựa chọn xử lý missing/zero còn tùy nguồn và hàm được editor hỗ trợ. Kiểm tra hành vi thực trong lab thay vì giả định mọi trường hợp đều tự hiện `0`, `N/A` hay một loại lỗi giống nhau.
+Options for handling missing/zero values also depend on sources and editor functions. Test real behavior in a lab instead of assuming every case displays `0`, `N/A`, or the same error.
 
-Độ chính xác hiển thị cũng tạo khác biệt. Một giá trị 0,049% nếu làm tròn một chữ số sau dấu phẩy có thể đọc thành 0,0%. Nó vẫn khác 0. Chọn precision theo mức cần phân biệt và dùng tooltip/giá trị chi tiết khi kiểm tra sát mốc.
+Display precision makes a difference too. A value of 0.049% rounded to one decimal place can read as 0.0%. It is still non-zero. Pick precision to match needed distinctions and inspect tooltips/detailed values when checking near a threshold.
 
-Công thức nên giữ precision cần thiết cho tính toán; việc làm tròn chỉ để đọc dễ nên nằm ở phần định dạng nếu widget hỗ trợ. Không làm tròn sớm rồi dùng kết quả đó để kết luận một ngưỡng kỹ thuật đã đạt.
+Formulas should preserve needed calculation precision; rounding for readability belongs in formatting where supported. Do not round early and use that rounded result to conclude a technical threshold was met.
 
-## 7. Phân biệt đơn vị gốc, kết quả formula và đơn vị hiển thị
+## 7. Distinguish Base Unit, Formula Result, and Display Unit
 
-Có ba lớp cần ghi riêng:
+Record three layers separately:
 
-1. **Đơn vị của dữ liệu gốc:** một số `250000000` đo nanoseconds, bytes hay count?
-2. **Đơn vị của kết quả formula:** nếu chia nanoseconds cho một triệu để đổi sang milliseconds, kết quả số mới là `250` ms.
-3. **Định dạng để người xem đọc:** formatter có thể hiển thị một lượng thời gian bằng ms hoặc s tùy cấu hình mà không sửa các mẫu nguồn.
+1. **Base data unit:** does `250000000` measure nanoseconds, bytes, or count?
+2. **Formula result unit:** if dividing nanoseconds by one million to convert to milliseconds, the new numeric result is `250` ms.
+3. **Display formatting for viewers:** formatters can display a duration in ms or s by configuration without altering source samples.
 
-Datadog tự chọn dạng hiển thị đọc được khi biết đơn vị metric; khi không có đơn vị, một số lớn có thể được viết theo k/M/G. Vì vậy `3G` không tự chứng minh đại lượng đó là 3 gigabytes. Xem [Metrics Units](https://docs.datadoghq.com/metrics/units/).
+Datadog automatically picks readable formatting when a metric unit is known; without a unit, large numbers may format with k/M/G prefixes. Thus `3G` does not automatically prove the quantity is 3 gigabytes. See [Metrics Units](https://docs.datadoghq.com/metrics/units/).
 
-Trong ví dụ duration lab, cùng một lượng thời gian có thể được trình bày theo hai thiết kế:
+In the lab duration example, the same duration can be presented in two designs:
 
-| Thiết kế | Giá trị số trước định dạng | Đơn vị của kết quả | Người xem đọc |
+| Design | Numeric value before formatting | Result unit | Viewer reads |
 |---|---:|---|---|
-| Giữ query gốc và cấu hình formatter đúng | 250000000 | ns | 250 ms |
-| Formula đổi số rồi cấu hình đơn vị kết quả đúng | 250 | ms | 250 ms |
+| Keep base query and configure formatter properly | 250000000 | ns | 250 ms |
+| Formula converts number then configure result unit properly | 250 | ms | 250 ms |
 
-Hai thiết kế có thể cùng hiển thị `250 ms`, nhưng giá trị số để cấu hình rule tương ứng không mặc định giống nhau. Ghi lại lựa chọn để người chỉnh widget sau không thêm một phép chia lần nữa.
+Both designs can display `250 ms`, yet the numeric values used to configure matching rules are not the same by default. Document the choice so later editors do not divide a second time.
 
-Đổi alias thành `Duration (ms)` chỉ đổi cách gọi. Nó không chứng minh đã đổi nanoseconds thành milliseconds. Ngược lại, đã chia số sang ms mà vẫn cấu hình kết quả là ns sẽ khiến formatter đọc một lượng thời gian khác.
+Changing an alias to `Duration (ms)` only renames the label. It does not prove nanoseconds were converted to milliseconds. Conversely, dividing numbers to ms while leaving the result configured as ns causes the formatter to read a completely different duration.
 
-## 8. Unit override: chọn nhãn và scale theo kết quả thực
+## 8. Unit Override: Choose Labels and Scale Based on Actual Output
 
-Unit override cho phép tùy chỉnh đơn vị của widget và chọn fixed scale thay vì autoscale. Custom unit giúp đặt ngữ cảnh cho số không có đơn vị chuẩn; custom unit không có autoscaling theo một unit family được nhận diện. Xem [Customize your visualizations with unit override](https://docs.datadoghq.com/dashboards/guide/unit-override/).
+Unit override lets you customize a widget's unit and pick a fixed scale instead of autoscaling. Custom units provide context for unitless numbers; custom units do not autoscale along a recognized unit family. See [Customize your visualizations with unit override](https://docs.datadoghq.com/dashboards/guide/unit-override/).
 
-Với bảng duration, autoscale có thể tạo những ô đọc là ms, s hoặc min. Điều này hữu ích khi giá trị trải nhiều bậc độ lớn. Nếu mục tiêu là so nhanh các con số trong cùng một cột, fixed scale như milliseconds có thể thuận tiện hơn, miễn các giá trị vẫn đọc được.
+In a duration table, autoscaling might produce cells reading ms, s, or min. This helps when values span orders of magnitude. If the goal is rapid comparison down a column, a fixed scale like milliseconds can be more convenient as long as numbers stay readable.
 
-Ví dụ tự dựng:
+Fabricated example:
 
-| Lượng thời gian | Cách đọc tự động có thể được chọn | Nếu thống nhất scale ms |
+| Duration | Autoscale reading likely chosen | If standardized to ms scale |
 |---|---|---:|
-| 0,25 s | 250 ms | 250 ms |
-| 1,5 s | 1,5 s | 1500 ms |
-| 90 s | Một dạng phút/giây phù hợp | 90000 ms |
+| 0.25 s | 250 ms | 250 ms |
+| 1.5 s | 1.5 s | 1500 ms |
+| 90 s | Appropriate minute/second format | 90000 ms |
 
-Bảng minh họa lý do chọn scale, không cam kết chuỗi formatter chính xác của mọi widget. Kiểm tra preview của widget đang cấu hình.
+This table illustrates scale selection reasoning, not exact formatter strings for every widget. Check the preview of the widget you are configuring.
 
-Nếu kết quả là count nghiệp vụ, custom unit như `đơn hàng` hoặc `lần thử` có thể rõ hơn một con số vô danh. Nhưng chỉ gắn nhãn khi query thực đếm đối tượng đó. Một log event có chữ “order” không tự tương đương một đơn hàng, vì một đơn hàng có thể tạo nhiều log.
+If a result is a business count, custom units like `orders` or `attempts` can be clearer than an unlabeled number. Apply the label only when the query actually counts that entity. A log event containing the word "order" does not automatically equal one order, because a single order can emit multiple logs.
 
-Phân biệt phạm vi sửa:
+Distinguish edit scopes:
 
-- Chỉnh unit override của một widget phục vụ cách trình bày của widget đó.
-- Chỉnh metadata đơn vị của metric có thể ảnh hưởng cách nhiều nơi diễn giải cùng metric.
-- Chỉnh pipeline/code phát metric thay đổi cách dữ liệu được gửi hoặc ý nghĩa đo lường.
+- Changing unit override on one widget affects only that widget's presentation.
+- Changing a metric's unit metadata can affect how many places interpret the same metric.
+- Changing emission pipelines/code alters how data is sent or its measurement meaning.
 
-Đối với bài lab này, ưu tiên cấu hình cục bộ cần thiết để hiểu widget. Nếu metadata nguồn thực sai, ghi nhận nguyên nhân và người sở hữu; không sửa toàn tổ chức chỉ để một ô nhìn thuận mắt.
+For this lab, prefer local configuration needed to understand the widget. If real source metadata is wrong, record the cause and owner; do not change org-wide settings just to make one tile look neat.
 
-## 9. Percent, fraction và hệ số chuyển đổi phải nhất quán
+## 9. Percent, Fraction, and Conversion Factors Must Be Consistent
 
-Một tỷ lệ có thể được lưu dưới dạng fraction hoặc phần trăm. Cả hai hợp lệ nếu thống nhất formula, formatter và ngưỡng.
+A ratio can be stored as a fraction or a percentage. Both are valid if formula, formatter, and thresholds agree.
 
-Ví dụ errors = 2, requests = 100:
+Example with errors = 2, requests = 100:
 
 ```text
 Fraction:  2 / 100       = 0.02
 Percent:   100 * 2 / 100 = 2
 ```
 
-Nếu muốn đọc 2%, chọn một cách định dạng phù hợp với dạng số đã tạo. Không nhân 100 trong formula rồi lại dùng cấu hình làm tăng scale thêm 100 lần mà không kiểm tra. Cũng không đổi label của `0.02` thành `%` rồi mặc định người xem đang thấy 2%.
+To read 2%, choose formatting suited to the numeric representation produced. Do not multiply by 100 in a formula and also apply settings that scale by 100x again without checking. Nor label `0.02` as `%` and assume viewers are reading 2%.
 
-Dùng fixture 1/100, 50/100 và 100/100 để xác nhận lần lượt lượng mong đợi là 1%, 50% và 100%. Ghi cả kết quả số trước định dạng, vì một ký hiệu `%` trên màn hình không đủ giải thích phép tính.
+Use fixtures 1/100, 50/100, and 100/100 to verify expected outputs of 1%, 50%, and 100% respectively. Record the pre-formatted numeric result too, since a `%` symbol on screen does not fully explain the math.
 
-Nếu target là phần trăm thay đổi, phân biệt với điểm phần trăm:
+When targeting percentage change, distinguish it from percentage points:
 
 ```text
-Tỷ lệ lỗi từ 2% lên 3%:
-  Chênh lệch tuyệt đối: +1 điểm phần trăm
-  Thay đổi tương đối:  (3 - 2) / 2 * 100 = +50%
+Error rate from 2% to 3%:
+  Absolute difference: +1 percentage point
+  Relative change:     (3 - 2) / 2 * 100 = +50%
 ```
 
-Đặt tên **Tăng 1 điểm phần trăm** khác với **Tăng 50% so với baseline**. Không dùng nhãn “tăng 1%” cho cả hai vì người đọc có thể hiểu khác nhau.
+Label **Increased by 1 percentage point** differently from **Increased by 50% vs. baseline**. Do not use "increased by 1%" for both because readers can interpret them differently.
 
-Một bảng quy đổi cơ bản giúp đối chiếu các formula:
+A basic conversion table helps verify formulas:
 
-| Đổi lượng | Phép đổi số nếu thực hiện bằng arithmetic |
+| Conversion | Numeric operation if done via arithmetic |
 |---|---|
-| ns sang ms | Chia 1000000 |
-| ms sang s | Chia 1000 |
-| bytes sang bits | Nhân 8 |
-| bytes sang MiB | Chia 1048576 |
-| fraction sang số percent | Nhân 100 |
+| ns to ms | Divide by 1000000 |
+| ms to s | Divide by 1000 |
+| bytes to bits | Multiply by 8 |
+| bytes to MiB | Divide by 1048576 |
+| fraction to percent number | Multiply by 100 |
 
-MB theo hệ thập phân và MiB theo hệ nhị phân không cùng hệ số. Chọn ký hiệu đúng với hệ số đã dùng; không chia 1048576 rồi đặt đơn vị MB nếu chủ đích là MiB.
+Decimal MB and binary MiB do not share the same factor. Pick the symbol matching the factor used; do not divide by 1048576 and label the unit MB if MiB was intended.
 
-Đối với count/rate, một suffix không làm phép tích phân theo thời gian. Số request/giây phải được xử lý với interval phù hợp nếu muốn tính lượng request; thêm chữ `request` thay cho `request/s` không thực hiện phép tính đó.
+For counts/rates, a suffix does not perform time integration. Requests/sec must be processed with the appropriate interval if calculating request volume; changing the text `requests/s` to `requests` does not perform that calculation.
 
-## 10. Trục tuyến tính, mốc 0 và vùng nhìn
+## 10. Linear Axes, Zero Baselines, and Viewports
 
-Timeseries Datadog có thể chỉnh min/max, scale và tùy chọn include zero. Xem [Timeseries Widget — Y-axis controls](https://docs.datadoghq.com/dashboards/widgets/timeseries/#y-axis-controls).
+Datadog timeseries allow configuring min/max, scale, and include-zero options. See [Timeseries Widget — Y-axis controls](https://docs.datadoghq.com/dashboards/widgets/timeseries/#y-axis-controls).
 
-Trên trục tuyến tính, khoảng cách bằng nhau biểu diễn chênh lệch giá trị bằng nhau. Chọn vùng nhìn phải phù hợp câu hỏi chứ không chỉ nhằm làm đường dữ liệu trông rõ.
+On a linear axis, equal distances represent equal value differences. Choose bounds to fit the question rather than just making lines look dramatic.
 
-Ví dụ CPU lab tăng từ 70% lên 75%:
+Example of lab CPU rising from 70% to 75%:
 
-| Vùng trục | Điều người xem dễ cảm nhận |
+| Axis bounds | What viewers tend to perceive |
 |---|---|
-| 0–100 | Thấy mức thay đổi trong toàn thang percent |
-| 69–76 | Thấy dao động nhỏ rõ hơn nhưng đường có thể trông tăng rất mạnh |
+| 0–100 | Extent of change across the full percentage scale |
+| 69–76 | Small fluctuations stand out, though the line may appear to surge steeply |
 
-Không có vùng nào tự động đúng cho mọi mục đích. Vùng hẹp hữu ích để phân tích biến động nhỏ nếu nhãn trục rõ; vùng 0–100 hữu ích để đọc mức sử dụng trong thang lab. Khi so hai panel, tránh dùng vùng khác nhau mà không cho người xem biết.
+No single range is automatically right for every purpose. Tight bounds help analyze small variations if axis labels are clear; 0–100 bounds help read utilization within the lab scale. When comparing two panels, avoid using different bounds without alerting viewers.
 
-Đối với bar thể hiện độ lớn, mốc gốc thường cần được giữ để chiều dài thanh có ý nghĩa trực quan. Nếu cắt đáy, phải cân nhắc liệu người đọc có tưởng tỷ lệ chiều cao chính là tỷ lệ giá trị hay không.
+For bars showing magnitude, a zero baseline usually needs preserving so bar lengths remain visually proportional. If cropping the bottom, consider whether readers will assume height ratios equal value ratios.
 
-Một max trục cố định có thể làm phần dữ liệu vượt vùng nhìn bị che khỏi graph. Nó không biến số đo lớn thành số nhỏ, không xóa mẫu và không sửa formula. Nếu đặt vùng 0–100 cho một metric thực không phải percent 0–100, những giá trị ngoài vùng có thể mang thông tin quan trọng.
+A fixed axis max can clip data exceeding the viewport out of view. It does not shrink large measurements, delete samples, or fix formulas. Setting 0–100 bounds on a metric that is not actually a 0–100 percentage can hide critical out-of-range values.
 
-Một mốc lab 500 ms cần nằm trong vùng nhìn có thể đọc được nếu nó là điểm tham chiếu chính. Không đặt marker ngoài vùng rồi kỳ vọng người trực thấy nó.
+A lab mark of 500 ms must sit inside a readable viewport if it is a primary reference point. Do not place a marker outside the bounds and expect on-call engineers to see it.
 
-## 11. Hai trục Y giúp so thời gian nhưng dễ tạo ấn tượng tương quan
+## 11. Dual Y-Axes Aid Time Comparison but Create Illusion of Correlation
 
-Datadog hỗ trợ gán các graph request sang trục Y bên trái hoặc bên phải. Điều này giúp hiển thị các đại lượng khác scale trong một timeline; xem [Dual y-axis](https://docs.datadoghq.com/dashboards/widgets/timeseries/#dual-y-axis).
+Datadog supports assigning graph requests to the left or right Y-axis. This allows displaying quantities of different scales on one timeline; see [Dual y-axis](https://docs.datadoghq.com/dashboards/widgets/timeseries/#dual-y-axis).
 
-Ví dụ đặt request/giây ở bên trái, duration ở bên phải. Hai đường có thể cùng tăng, nhưng độ dốc và vị trí giao nhau còn phụ thuộc cách chọn vùng cho từng trục. Thay max trục bên phải có thể làm chúng trông gần nhau hoặc xa nhau mà không thay dữ liệu.
+For instance, placing requests/sec on the left and duration on the right. Both lines may rise together, yet their slopes and intersection points also depend on the bounds chosen for each axis. Changing the right axis max can pull them visually closer or farther apart without changing any data.
 
-Nếu dùng hai trục:
+If using dual axes:
 
-1. Đặt đơn vị và alias đủ rõ để gắn từng đường với đúng bên.
-2. Ghi nhận các fixed bounds hoặc scale khác mặc định.
-3. Diễn giải thời điểm và pattern; không suy ra tỷ lệ số từ chiều cao hai đường.
-4. Dùng panel riêng khi việc so hai thang trên một hình làm người đọc phải đoán.
+1. Set clear units and aliases to bind each line to the right side.
+2. Note non-default fixed bounds or scales.
+3. Interpret timing and patterns; do not infer numeric ratios from visual line heights.
+4. Use separate panels when comparing two scales on one chart forces readers to guess.
 
-Một marker duration cần được diễn giải theo trục duration mà người xem đang dùng. Không xem một đường ngang là ngưỡng chung cho cả request/giây và milliseconds. Kiểm tra tùy chọn marker của widget để biết nó gắn với hệ tọa độ nào; nếu không thể biểu đạt rõ, tách các graph.
+A duration marker must be interpreted against the duration axis viewers are reading. Do not treat a horizontal line as a shared threshold for both requests/sec and milliseconds. Check widget marker options to see which coordinate system it attaches to; if it cannot be expressed clearly, split the graphs.
 
-Tương quan thời gian là manh mối điều tra. Traffic và latency cùng tăng chưa đủ chứng minh traffic là nguyên nhân; cần xem dependency, version, resource và phạm vi request phù hợp.
+Temporal correlation is an investigative clue. Traffic and latency rising together is not enough to prove traffic is the cause; check dependencies, versions, resources, and the matching request scope.
 
-## 12. Trục logarithmic thay đổi cách đọc khoảng cách
+## 12. Logarithmic Axes Change How Distances Read
 
-Khi duration trải từ vài ms tới nhiều giây, log scale có thể giúp thấy nhiều bậc độ lớn trong cùng hình. Trên một trục log phù hợp, các khoảng có cùng tỷ số có thể có khoảng cách bằng nhau; khác với trục tuyến tính vốn giữ chênh lệch tuyệt đối.
+When duration spans from a few ms to many seconds, a log scale can reveal multiple orders of magnitude in one chart. On an appropriate log axis, intervals with the same ratio have equal spacing, unlike linear axes which preserve absolute differences.
 
-Ví dụ dãy dương tự dựng:
+Fabricated positive sequence example:
 
 ```text
 10 ms → 100 ms → 1000 ms
 ```
 
-Mỗi bước gấp 10 lần, không phải tăng thêm cùng một lượng milliseconds. Khi đổi scale, ghi rõ để người đọc không so độ dốc như trước.
+Each step is 10x larger, not an addition of equal milliseconds. When changing scale, state it clearly so readers do not judge slopes as before.
 
-Dùng log chỉ sau khi xem miền giá trị. Không mặc định nó xử lý được mốc 0 hoặc dữ liệu trộn hai dấu. Tài liệu Datadog nêu hạn chế về dấu của giá trị và graph rỗng trong những trường hợp không phù hợp; xem [Y-axis controls](https://docs.datadoghq.com/dashboards/widgets/timeseries/#y-axis-controls). Lab duration ở đây dùng các giá trị dương.
+Use log scales only after inspecting the value domain. Do not assume they handle zero or mixed-sign data. Datadog documentation notes value-sign constraints and empty graphs in unsupported cases; see [Y-axis controls](https://docs.datadoghq.com/dashboards/widgets/timeseries/#y-axis-controls). Lab durations here use positive values.
 
-Không cộng thêm một hằng số tùy ý để ép mọi điểm lên dương chỉ nhằm vẽ được log mà vẫn giữ tên metric cũ. Phép cộng đó thay đổi lượng đang biểu diễn, nhất là gần 0.
+Do not add an arbitrary constant to force all points positive just to plot a log scale while keeping the old metric name. That addition changes the quantity represented, especially near 0.
 
-Tương tự, chỉnh trục hoặc giới hạn vùng chỉ thay cách nhìn; nó không thay phép tổng hợp thời gian. Khi zoom từ một giờ ra một tuần, rollup có thể khác và đỉnh ngắn có thể khó thấy hơn. Muốn giải thích một thay đổi trên graph, kiểm tra đồng thời timeframe, interval và scale.
+Similarly, adjusting axes or bounds only changes visibility; it does not alter time aggregation. Zooming from one hour out to one week can change rollups and obscure short peaks. To explain a graph change, check timeframe, interval, and scale together.
 
-## 13. Ngưỡng màu phải theo giá trị trước định dạng
+## 13. Color Thresholds Must Match the Pre-Formatted Value
 
-Query value có visual formatting rules. Datadog nêu rõ rule dựa trên giá trị thô: nếu metric có base unit nanoseconds nhưng widget autoformat thành seconds, ngưỡng rule vẫn dùng nanoseconds. Xem [Query Value — Visual formatting rules](https://docs.datadoghq.com/dashboards/widgets/query_value/#visual-formatting-rules).
+Query value has visual formatting rules. Datadog explicitly states rules evaluate against the raw value: if a metric has base unit nanoseconds while the widget autoformats to seconds, rule thresholds still use nanoseconds. See [Query Value — Visual formatting rules](https://docs.datadoghq.com/dashboards/widgets/query_value/#visual-formatting-rules).
 
-Giả sử muốn một rule lab làm nổi bật từ 500 ms trở lên:
+Suppose you want a lab rule highlighting 500 ms and above:
 
-| Thiết kế query/formula | Giá trị số tương đương 500 ms | Mốc so sánh phù hợp với kết quả đó |
+| Query/formula design | Numeric value equal to 500 ms | Matching comparison threshold |
 |---|---:|---:|
-| Giữ kết quả ns, chỉ format để đọc ms | 500000000 | 500000000 |
-| Formula chia ns cho 1000000, kết quả là ms | 500 | 500 |
-| Formula chia ns cho 1000000000, kết quả là s | 0.5 | 0.5 |
+| Keep ns result, format only to read ms | 500000000 | 500000000 |
+| Formula divides ns by 1000000, result is ms | 500 | 500 |
+| Formula divides ns by 1000000000, result is s | 0.5 | 0.5 |
 
-Nếu đã đổi số bằng formula, xác nhận rule đang áp dụng đúng query hoặc kết quả formula cần xét. “Giá trị thô” trong ngữ cảnh này là lượng số rule đang nhận trước khi định dạng để đọc, không phải yêu cầu luôn quay về đơn vị của metric đầu vào bất kể formula đã làm gì.
+If you already converted numbers with a formula, confirm the rule targets the right query or formula result. "Raw value" in this context means the numeric value the rule receives before display formatting, not a requirement to revert to the input metric unit regardless of what the formula did.
 
-Đừng suy mốc từ chuỗi đã autoformat trên màn hình. Lưu cả đơn vị kết quả, phép đổi và giá trị rule trong mô tả bàn giao.
+Do not infer thresholds from autoformatted strings on screen. Record result unit, conversion, and rule values in the handoff description.
 
-Ví dụ fragment JSON cho **một rule đỏ** khi kết quả đang giữ nanoseconds:
+Example JSON fragment for **one red rule** when results remain in nanoseconds:
 
 ```json
 {
@@ -333,174 +333,174 @@ Ví dụ fragment JSON cho **một rule đỏ** khi kết quả đang giữ nano
 }
 ```
 
-Đây là fragment minh họa conditional formatting theo schema của widget, không phải một định nghĩa dashboard đầy đủ. Đặt nó tại phần phù hợp của query/request hoặc formula mà editor đang cấu hình. Nếu dùng kết quả milliseconds, mốc ví dụ tương ứng là `500`; không chép nguyên mốc nanoseconds.
+This is a fragment illustrating conditional formatting per widget schema, not a full dashboard definition. Place it in the appropriate query/request or formula section the editor configures. If using millisecond results, the matching example threshold is `500`; do not copy the nanosecond threshold verbatim.
 
-Ngưỡng 500 ms trong bài là mốc lab. Một ngưỡng production cần gắn với yêu cầu, dữ liệu lịch sử và hành động của nhóm phụ trách; màu đỏ không tự tạo cơ sở cho một mục tiêu vận hành.
+The 500 ms threshold here is a lab mark. A production threshold must tie to requirements, historical data, and owning team actions; red color alone does not justify an operational target.
 
-## 14. Biên của rule cần được viết rõ
+## 14. Rule Boundaries Must Be Written Explicitly
 
-Với một kế hoạch màu lab, có thể định nghĩa:
+For a lab color plan, you can define:
 
 ```text
-Dưới 300 ms:       vùng tham khảo thấp
-Từ 300 đến <500:   vùng cần chú ý
-Từ 500 ms trở lên: vùng cần điều tra
-Không có dữ liệu:  trạng thái thiếu dữ liệu, không gán là tốt
+Under 300 ms:        low reference zone
+300 to <500 ms:      attention zone
+500 ms and above:    investigation zone
+No data:             missing-data state, not marked good
 ```
 
-Kế hoạch này có các khoảng không chồng lặp và chỉ định rõ điểm đúng bằng mốc. Cách biểu đạt bằng các tùy chọn rule cụ thể còn tùy widget/editor. Nếu phải dùng các rule một phía có thể cùng khớp, kiểm tra hành vi áp dụng/thứ tự bằng fixture; không giả định mọi widget có cùng độ ưu tiên màu.
+This plan has non-overlapping intervals and explicitly assigns exact boundary points. How this is expressed via specific rule options depends on the widget/editor. If you must use one-sided rules that can overlap, test evaluation/order behavior with fixtures; do not assume every widget shares the same color precedence.
 
-Bộ số cần đối chiếu cho kết quả milliseconds:
+Reference values to check for millisecond results:
 
-| Giá trị giả | Vùng kỳ vọng |
+| Hypothetical value | Expected zone |
 |---:|---|
-| 299.9 | Dưới mốc chú ý |
-| 300 | Chú ý |
-| 499.9 | Chú ý |
-| 500 | Điều tra |
-| 500.1 | Điều tra |
+| 299.9 | Below attention mark |
+| 300 | Attention |
+| 499.9 | Attention |
+| 500 | Investigate |
+| 500.1 | Investigate |
 
-Nếu rule dùng `>` thay cho `>=`, trường hợp đúng 500 sẽ khác. Chọn có chủ đích và kiểm tra bằng giá trị số thực, không chỉ bằng chuỗi đã làm tròn.
+If a rule uses `>` instead of `>=`, the exact 500 case behaves differently. Choose deliberately and test with actual numeric values, not just rounded strings.
 
-Một giá trị 499,96 ms có thể được hiển thị là 500,0 ms tùy precision nhưng vẫn nhỏ hơn 500. Khi màu và chữ nhìn có vẻ mâu thuẫn gần mốc, xem giá trị chi tiết trước khi đổi rule. Giảm precision làm biểu diễn ngắn hơn, không làm miền giá trị mất liên tục.
+A value of 499.96 ms may display as 500.0 ms depending on precision while still being under 500. When color and text appear contradictory near a boundary, inspect the detailed value before editing the rule. Lowering precision shortens display; it does not discretize the underlying value domain.
 
-Ngưỡng cũng có chiều: tăng latency thường là điều cần chú ý; giảm dung lượng trống lại có thể đáng lo hơn. Đặt màu theo ý nghĩa của đại lượng thay vì áp dụng “cao là đỏ” cho mọi cột.
+Thresholds also have direction: rising latency usually warrants attention; falling free space may be more concerning. Set colors by the quantity's meaning instead of applying "higher is red" to every column.
 
-## 15. Marker, vùng trục và rule màu là ba quyết định riêng
+## 15. Markers, Axis Bounds, and Color Rules Are Three Separate Decisions
 
-Một marker ngang giúp người xem so đường dữ liệu với mốc tham chiếu. Timeseries có hỗ trợ marker và các định dạng đường tương ứng; xem [Timeseries Widget](https://docs.datadoghq.com/dashboards/widgets/timeseries/).
+A horizontal marker helps viewers compare data lines against a reference mark. Timeseries supports markers and line styles; see [Timeseries Widget](https://docs.datadoghq.com/dashboards/widgets/timeseries/).
 
-Đối với lab duration, có thể cần cả ba:
+For lab duration, you may need all three:
 
-| Thành phần | Mục đích | Ví dụ thiết kế khi kết quả số là ms |
+| Component | Purpose | Design example when numeric result is ms |
 |---|---|---|
-| Trục Y | Xác định vùng và cách đọc độ lớn | Tuyến tính, vùng đủ thấy giá trị và mốc cần so |
-| Marker | Cho thấy mốc tham chiếu trên timeline | 500 ms, label “Mốc tham khảo lab” |
-| Conditional format | Làm nổi bật giá trị của widget phù hợp | Rule cho kết quả từ 500 ms trở lên |
+| Y-axis | Defines viewport and magnitude reading | Linear, range showing values and reference mark clearly |
+| Marker | Shows reference mark on timeline | 500 ms, label "Lab reference mark" |
+| Conditional format | Highlights applicable widget values | Rule for results 500 ms and above |
 
-Một marker không tự cắt dữ liệu trên nó. Một max trục không tự giới hạn giá trị nguồn. Một rule đỏ không tự đưa đường dữ liệu sang một trục khác. Đọc riêng từng cấu hình giúp tránh xem chúng như cùng một “threshold”.
+A marker does not truncate data above it. An axis max does not cap source values. A red rule does not move a data line to another axis. Reading each setting separately avoids lumping them together as one "threshold."
 
-Nếu query giữ ns nhưng formatter đọc ms, kiểm tra tọa độ số của marker và bounds trong editor thay vì dán mốc `500` chỉ vì label có ms. Nếu dùng formula ra ms, kiểm tra lại các mốc đã được thiết kế theo đơn vị cũ.
+If a query keeps ns while the formatter reads ms, verify the numeric coordinates of markers and bounds in the editor rather than pasting `500` simply because the label says ms. If using a formula producing ms, recheck marks originally designed under the old unit.
 
-Với hai trục, mô tả mốc thuộc đại lượng nào. Nếu cách biểu diễn hiện có không làm điều đó rõ ràng, đặt duration và traffic ở hai widget. Một mốc kỹ thuật chỉ có ích nếu người đọc gắn nó với đúng dữ liệu.
+With dual axes, describe which quantity a marker belongs to. If the current layout does not make that clear, place duration and traffic in two widgets. A technical mark helps only if readers attach it to the right data.
 
-## 16. Table cần format riêng cho từng cột
+## 16. Tables Need Column-Specific Formatting
 
-Trong một table, các cột có thể là count, duration và percent. Datadog hỗ trợ threshold/range/text formatting và trend thông tin theo cột; xem [Table Widget — Column formatting](https://docs.datadoghq.com/dashboards/widgets/table/#column-formatting).
+In a table, columns may include counts, durations, and percentages. Datadog supports per-column threshold/range/text formatting and trend info; see [Table Widget — Column formatting](https://docs.datadoghq.com/dashboards/widgets/table/#column-formatting).
 
-Ví dụ kế hoạch cho bảng worker lab:
+Example plan for a lab worker table:
 
-| Cột | Giá trị/kết quả | Định dạng cần ghi rõ | Chiều cần chú ý |
+| Column | Value/result | Formatting to specify | Direction of concern |
 |---|---|---|---|
-| Request count | Tổng count trong cửa sổ | Request, số chữ số phù hợp | Tùy mục đích traffic |
-| Duration thao tác cuối | Ns hoặc ms theo thiết kế | Thời gian, fixed scale nếu cần so | Cao hơn mốc lab |
-| Memory used | `100 * used / capacity` | Percent theo số 0–100 đã tính | Cao hơn mốc lab |
-| Available bytes | Lượng byte còn trống được đo/tính đúng | Byte family | Thấp hơn mốc lab |
+| Request count | Total count in window | Requests, appropriate digits | Depends on traffic purpose |
+| Last operation duration | Ns or ms per design | Time, fixed scale if comparing | Above lab mark |
+| Memory used | `100 * used / capacity` | Percent on computed 0–100 number | Above lab mark |
+| Available bytes | Measured/calculated free bytes | Byte family | Below lab mark |
 
-Không dùng một ngưỡng số 80 chung cho cả memory percent và available bytes. Đừng tô màu một cột count như trạng thái thành công nếu chưa có mục đích rõ: số request thấp có thể do ít người dùng, producer ngừng gửi hoặc filter đã thu hẹp.
+Do not apply a blanket threshold of 80 to both memory percent and available bytes. Do not color a count column as success/failure without clear purpose: low request counts could reflect low user activity, a stopped producer, or a narrowed filter.
 
-Các query của table được thực hiện độc lập và ghép nhóm khớp để tạo hàng; vì vậy có thể có ô `N/A` do tập nhóm không trùng đủ. Đối chiếu grouping, filter và query limits trước khi thay ô thiếu bằng 0. Cách ghép này được mô tả trong [Table Widget — N/A values](https://docs.datadoghq.com/dashboards/widgets/table/#na-values).
+Table queries execute independently and join matching groups into rows; thus `N/A` cells can appear when group sets do not overlap sufficiently. Cross-check grouping, filters, and query limits before replacing missing cells with 0. This matching behavior is described in [Table Widget — N/A values](https://docs.datadoghq.com/dashboards/widgets/table/#na-values).
 
-Nếu dùng text formatting để thay số bằng một nhãn ngắn, bảo đảm người xem vẫn biết đại lượng, mốc và cách xem chi tiết. Nhãn “Ổn” trên một ô thiếu dữ liệu sẽ che mất thông tin quan trọng nếu quy tắc của nhóm chưa hề chấp nhận cách diễn giải đó.
+If using text formatting to replace numbers with a short label, make sure viewers still know the quantity, threshold, and how to inspect details. An "OK" label on a cell missing data hides critical information if the team's rules never agreed to that interpretation.
 
-## 17. Ngưỡng hiển thị và monitor có các phạm vi khác nhau
+## 17. Display Thresholds and Monitors Have Different Scopes
 
-Một rule màu thuộc widget giúp đọc dữ liệu trong phạm vi widget. Metric monitor được cấu hình để đánh giá query theo cửa sổ và điều kiện riêng; tài liệu mô tả threshold monitor tại [Metric Monitor](https://docs.datadoghq.com/monitors/types/metric/).
+A widget color rule aids reading data within the widget's scope. Metric monitors are configured to evaluate queries under their own windows and conditions; docs describe threshold monitors in [Metric Monitor](https://docs.datadoghq.com/monitors/types/metric/).
 
-Giả sử query value dùng `last` trong 30 phút và có màu đỏ từ 500 ms. Một monitor khác dùng average trong 5 phút với cùng con số mốc có thể có trạng thái khác mà không có mâu thuẫn. Hai phía không cùng phép đánh giá.
+Suppose a query value uses `last` over 30 minutes and turns red at 500 ms. A separate monitor using average over 5 minutes with the same numeric mark can be in a different state with no contradiction. The two do not perform the same evaluation.
 
-Khi đặt dashboard cạnh monitor, đối chiếu:
+When placing a dashboard alongside a monitor, compare:
 
-- Metric/query và formula thực được dùng.
-- Filter môi trường, service, host và grouping.
-- Đơn vị số của mốc, phép so sánh và chiều vượt ngưỡng.
-- Timeframe/reducer của widget với evaluation window/aggregation của monitor.
-- Cấu hình thiếu dữ liệu và các lựa chọn đánh giá liên quan của monitor.
+- Actual metrics/queries and formulas used.
+- Environment, service, host filters, and grouping.
+- Numeric unit of the mark, comparator, and breach direction.
+- Widget timeframe/reducer vs. monitor evaluation window/aggregation.
+- Missing-data configuration and related monitor evaluation options.
 
-Mục tiêu không phải ép mọi ô có cùng màu. Mục tiêu là giải thích được chúng đang đo hoặc đánh giá điều gì. Nếu muốn thể hiện trạng thái monitor, chọn cách hiển thị trạng thái đó phù hợp thay vì tự tái tạo bằng một màu của query khác rồi đặt tên như trạng thái thật.
+The goal is not forcing every tile to match colors. The goal is being able to explain what each measures or evaluates. If you want to show monitor status, choose an appropriate status widget rather than mimicking it with another query's color and labeling it as real monitor status.
 
-Không coi việc đổi ngưỡng màu là đã thay chính sách cảnh báo. Việc thiết kế, thay đổi và kiểm chứng monitor cần phạm vi công việc riêng; bài học này chỉ giải thích ranh giới để người đọc không bỏ sót.
+Do not treat changing a color threshold as changing an alerting policy. Designing, modifying, and verifying monitors requires its own work scope; this lesson explains the boundary so readers do not miss it.
 
-## 18. Ví dụ hoàn chỉnh: cùng duration, hai thiết kế nhất quán
+## 18. Complete Example: Same Duration, Two Consistent Designs
 
-Câu hỏi lab: **Duration của thao tác cuối được worker-a báo trong cửa sổ 30 phút là bao nhiêu, và có đạt mốc tham khảo 500 ms không?**
+Lab question: **What is the duration of the last operation reported by worker-a in the 30-minute window, and does it meet the 500 ms reference mark?**
 
-Query nền:
+Base query:
 
 ```text
 avg:lab.worker.last_duration_ns{env:lab,service:checkout,host:worker-a}
 ```
 
-Giả định chỉ có một series phù hợp cho worker này và query value dùng `last`. Nếu có nhiều nguồn cùng khớp, kiểm tra cách aggregate trước; không giả định filter đã bảo đảm chỉ còn một series.
+Assume only one matching series exists for this worker and the query value uses `last`. If multiple sources match, inspect aggregation first; do not assume the filter guarantees a single series.
 
-**Thiết kế A — Giữ đơn vị ns.** Query value lấy kết quả query, cấu hình base unit ns và scale hiển thị phù hợp để đọc ms. Với mẫu `750000000`, người xem cần đọc đúng lượng tương đương 750 ms. Rule tham khảo `>= 500000000` gắn với kết quả số ns.
+**Design A — Keep ns unit.** Query value takes the query result, configures base unit ns and display scale to read ms. With sample `750000000`, viewers should read the equivalent of 750 ms. Reference rule `>= 500000000` attaches to the ns numeric result.
 
-**Thiết kế B — Chuyển số bằng formula.** Gán query nền là `a`, formula là:
+**Design B — Convert numbers via formula.** Assign base query as `a`, formula is:
 
 ```text
 a / 1000000
 ```
 
-Kết quả số là `750`, được định nghĩa là ms. Cấu hình đơn vị kết quả/scale để đọc đúng 750 ms; rule tham khảo `>= 500` gắn với kết quả formula này. Ẩn query nền khỏi phần hiển thị nếu muốn chỉ thấy formula.
+Numeric result is `750`, defined as ms. Configure result unit/scale to read 750 ms properly; reference rule `>= 500` attaches to this formula result. Hide the base query from display if you only want the formula visible.
 
-Hai thiết kế cần được thử với cùng lượng dữ liệu giả:
+Both designs must be tested against the same fabricated data:
 
-| Mẫu nguồn ns | Kết quả số A | Kết quả số B | Lượng thời gian đọc được |
+| Source sample ns | Numeric result A | Numeric result B | Readable duration |
 |---:|---:|---:|---|
 | 250000000 | 250000000 | 250 | 250 ms |
 | 500000000 | 500000000 | 500 | 500 ms |
 | 750000000 | 750000000 | 750 | 750 ms |
 
-Với phép so `>=`, hai hàng cuối đạt mốc lab. Nếu hai widget có khác biệt, kiểm tra reducer/timeframe, số series, formula, unit attribution và rule target trước khi kết luận nguồn sai.
+With `>=`, the last two rows hit the lab mark. If two widgets differ, check reducer/timeframe, series count, formula, unit attribution, and rule target before blaming the source.
 
-Không triển khai đồng thời hai cách chỉ để có hai ô cùng thông tin. Mục đích ví dụ là chọn một cách nhất quán và hiểu vì sao kết quả số trước định dạng có thể khác nhau dù lượng thời gian giống nhau.
+Do not deploy both methods side by side just to have two tiles with the same info. The point of the example is choosing one consistent approach and understanding why pre-formatted numeric results can differ for identical durations.
 
-## 19. Bài thực hành cấu hình bằng dữ liệu giả
+## 19. Hands-On Exercise: Configuring with Fabricated Data
 
-Bài thực hành dành cho môi trường đã được cấp phép, không ghi nhận thao tác trên Datadog đã được chạy khi soạn tài liệu.
+This exercise is meant for authorized environments and does not record actions executed in Datadog during lesson authoring.
 
-**Bước 1 — Mô tả đầu vào.** Chọn metric lab có unit/type rõ. Ghi filter, group key và tập đối tượng mà mỗi điểm đại diện. Nếu dùng dữ liệu nguồn khác như log/span, xác nhận đơn vị trường số ở nguồn đó.
+**Step 1 — Describe inputs.** Pick a lab metric with clear unit/type. Record filters, group keys, and what each point represents. If using another source like logs/spans, confirm the numeric field's unit there.
 
-**Bước 2 — Tính kết quả mong đợi.** Dùng ít nhất một mẫu duration và một cặp used/capacity biết trước. Ghi kết quả số, đơn vị kết quả và chuỗi lượng mà người xem cần đọc.
+**Step 2 — Calculate expected results.** Use at least one duration sample and one known used/capacity pair. Record numeric result, result unit, and the formatted string viewers should read.
 
-**Bước 3 — Chọn chiến lược đơn vị.** Với duration, chọn giữ ns và format hoặc formula đổi sang ms. Không vừa đổi số vừa cấu hình kết quả theo đơn vị nguồn cũ.
+**Step 3 — Pick a unit strategy.** For duration, choose either keeping ns + formatting or converting to ms via formula. Do not both convert the number and configure result units as the old source unit.
 
-**Bước 4 — Cấu hình trục.** Trên timeseries phù hợp, thử tuyến tính với vùng có mốc 0 và vùng hẹp được ghi rõ. Nếu dùng log, chọn dữ liệu dương và giải thích tỷ số giữa các mốc. Không đổi công thức để ép graph có hình đẹp.
+**Step 4 — Configure axes.** On a matching timeseries, try linear with a zero-inclusive range and a clearly labeled narrow range. If using log scale, pick positive data and explain the ratio between ticks. Do not alter formulas to force a prettier graph shape.
 
-**Bước 5 — Cấu hình mốc hiển thị.** Đặt một rule hoặc marker theo đơn vị số đúng. Thử các giá trị dưới, bằng và trên mốc. Nếu dùng nhiều màu, kiểm tra miền khớp và hành vi tại các điểm biên.
+**Step 5 — Configure display marks.** Set a rule or marker using the right numeric unit. Test values below, equal to, and above the mark. If using multiple colors, inspect matched intervals and boundary behavior.
 
-**Bước 6 — Thử dữ liệu thiếu.** Quan sát khi filter không có điểm, query đến trễ hoặc mẫu số 0. Ghi kết quả thực thay vì mặc định nó giống số 0 hoặc trạng thái tốt.
+**Step 6 — Test missing data.** Observe when filters yield no points, queries arrive late, or denominators are 0. Record actual behavior instead of assuming it acts like 0 or healthy.
 
-**Bước 7 — Ghi giới hạn.** Nếu chưa kiểm tra được một nguồn, widget hoặc loại rule, nêu phần chưa thử. Kết quả đọc đúng của một metric không chứng minh tất cả unit khác trong dashboard đều đúng.
+**Step 7 — Record limitations.** If a source, widget, or rule type was not tested, state what remains untested. Correct reading on one metric does not prove every other unit on the dashboard is right.
 
-Ví dụ ghi nhận đủ cụ thể: “Trong lab, query giữ ns dùng rule 500000000 và formula ms dùng rule 500; ba mẫu giả biểu diễn cùng lượng thời gian và cùng kết quả so `>=`. Chưa kiểm tra dual axis hoặc dữ liệu từ logs.”
+A sufficiently concrete note looks like: "In lab, the ns-preserving query uses rule 500000000 and the ms formula uses rule 500; three fabricated samples render the same duration and same `>=` evaluation. Dual axes and log-based sources were not tested."
 
-## 20. Mẫu bàn giao công thức và cấu hình hiển thị
+## 20. Handoff Template for Formulas and Display Settings
 
 ```text
-Câu hỏi vận hành / người đọc:
-Nguồn dữ liệu và ý nghĩa phép đo:
-Metric hoặc trường số:
-Type và đơn vị đầu vào:
-Filter / grouping:
+Operational question / reader:
+Data source and measurement meaning:
+Metric or numeric field:
+Input type and unit:
+Filters / grouping:
 
-Query a, b và các query nền:
-Formula đầy đủ:
-Đơn vị và miền giá trị của kết quả số:
+Queries a, b, and base queries:
+Full formula:
+Unit and value range of numeric result:
 Reducer / timeframe / rollup:
-Cách xử lý thiếu dữ liệu và mẫu số 0:
+Missing data and zero-denominator handling:
 
-Đơn vị hiển thị / fixed scale hoặc autoscale:
+Display unit / fixed scale or autoscale:
 Precision / alias / title:
-Trục trái-phải / min-max / include zero / scale:
-Marker và đơn vị tọa độ của mốc:
-Rule màu / query hoặc formula được áp dụng:
-Phép so và biên của từng khoảng:
+Left-right axis / min-max / include zero / scale:
+Marker and coordinate unit of the mark:
+Color rules / targeted query or formula:
+Comparator and interval boundaries:
 
-Fixture giả và kết quả mong đợi:
-Kết quả đã thực hiện / phần chưa kiểm chứng:
-Monitor liên quan nếu có và khác biệt phép đánh giá:
-Người sở hữu cấu hình:
+Fabricated fixtures and expected outputs:
+Executed checks / unverified parts:
+Related monitor (if any) and evaluation differences:
+Configuration owner:
 ```
 
-Công thức xác định lượng số; đơn vị giúp diễn giải lượng đó; trục quyết định cách thấy độ lớn; ngưỡng làm nổi bật miền cần chú ý. Khi bốn phần cùng dựa trên một data contract và ví dụ kiểm chứng rõ, dashboard và Notebook giúp nhóm vận hành đọc dữ liệu nhất quán và đi tiếp tới việc điều tra phù hợp.
+Formulas determine numeric quantities; units interpret those quantities; axes govern how magnitude is perceived; thresholds highlight intervals needing attention. When all four rest on a shared data contract and clear test examples, dashboards and Notebooks help operations teams read data consistently and move forward to the right investigation.

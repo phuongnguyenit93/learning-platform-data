@@ -1,225 +1,225 @@
-# Khi nào cần xử lý telemetry trong hạ tầng của mình
+# When to Process Telemetry in Your Own Infrastructure
 
-Một số yêu cầu không thể chờ tới lúc dữ liệu đã vào nền tảng quan sát: thông tin nhạy cảm phải được loại trước khi ra ngoài một ranh giới, logs khối lượng lớn cần được chọn lọc sớm, hoặc cùng nguồn phải được chuẩn hóa trước khi gửi tới nhiều đích.
+Some requirements cannot wait until data has already entered the observability platform: sensitive information must be removed before crossing a boundary, high-volume logs need early filtering, or the same source must be normalized before being sent to multiple destinations.
 
-Xử lý telemetry trong hạ tầng của mình đưa một phần trách nhiệm đó tới nơi tổ chức kiểm soát đường dữ liệu. Với Datadog Observability Pipelines, một thành phần Worker có thể được triển khai trong môi trường của tổ chức để nhận, xử lý và chuyển dữ liệu theo những nguồn, processor cùng đích được hỗ trợ.
+Processing telemetry in your own infrastructure moves part of that responsibility to where the organization controls the data path. With Datadog Observability Pipelines, a Worker component can be deployed in the organization's environment to receive, process, and route data according to supported sources, processors, and destinations.
 
-Đổi lại, bạn phải vận hành thêm một chặng có tài nguyên, queue, secret, khả năng lỗi và trách nhiệm dữ liệu riêng. Bài học giúp xác định khi nào lợi ích đủ rõ để nhận trách nhiệm đó, thay vì triển khai chỉ vì có thêm một sản phẩm trong danh mục.
+In return, you have to operate an additional hop with its own resources, queues, secrets, failure modes, and data responsibilities. This lesson helps determine when the benefit is clear enough to take on that responsibility, rather than deploying it simply because another product is in the catalog.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định yêu cầu phải xử lý trước ranh giới gửi dữ liệu.
-- Phân biệt xử lý ở ứng dụng, Agent, Worker và pipeline phía Datadog.
-- Mô tả vai trò dữ liệu cùng trách nhiệm vận hành của Worker.
-- Đánh giá các bài toán chọn lọc, chuẩn hóa và nhiều đích.
-- Tính đến buffer, backpressure, lỗi đích và dữ liệu nhạy cảm trong quá trình xử lý.
-- Lập một thử nghiệm có tiêu chí về dữ liệu, tài nguyên và mức sử dụng.
-- Ghi rõ khả năng nào cần xác nhận theo sản phẩm cùng phiên bản.
+- Identify requirements that must be processed before the data egress boundary.
+- Distinguish between processing at the application, the Agent, the Worker, and Datadog-side pipelines.
+- Describe the data role and operational responsibilities of the Worker.
+- Evaluate filtering, normalization, and multi-destination use cases.
+- Account for buffers, backpressure, destination failures, and sensitive data during processing.
+- Design a pilot with criteria covering data, resources, and usage.
+- Specify which capabilities must be verified by product and version.
 
-Telemetry là khái niệm rộng gồm metrics, logs và traces. Bài này dùng logs để minh họa. Không suy ra một pipeline logs hoặc một phiên bản Worker tự xử lý được mọi loại telemetry theo cùng schema.
+Telemetry is a broad concept covering metrics, logs, and traces. This lesson uses logs for illustration. Do not assume a single logs pipeline or a single Worker version automatically handles every telemetry type under the same schema.
 
-## 2. Một mô hình đường dữ liệu
+## 2. A data path model
 
 ```mermaid
 flowchart LR
-    A[Nguồn hoặc collector] --> B[Worker trong hạ tầng tổ chức]
-    B --> C[Chọn lọc / chuẩn hóa / xử lý được hỗ trợ]
-    C --> D[Đích Datadog]
-    C --> E[Đích khác nếu được hỗ trợ và cấu hình]
+    A[Source or collector] --> B[Worker in organization infrastructure]
+    B --> C[Supported filtering / normalization / processing]
+    C --> D[Datadog destination]
+    C --> E[Other destinations if supported and configured]
 ```
 
-Cấu hình, quản lý và quan sát Worker là những trách nhiệm khác với nơi payload đi qua. Kiểm tra cả dữ liệu nghiệp vụ, metadata quản lý và telemetry của chính Worker khi đánh giá ranh giới.
+Configuring, managing, and observing the Worker are separate responsibilities from where the payload passes through. Examine business data, management metadata, and the Worker's own telemetry when evaluating boundaries.
 
-Không chỉ nhìn vị trí Worker rồi kết luận mọi loại dữ liệu đều ở lại nội bộ. Cần vẽ đầy đủ các kết nối và đích thật sự.
+Do not look only at the Worker's placement and conclude that every kind of data stays internal. You need to map out all actual connections and destinations.
 
-### Bản thân Worker không tạo khả năng quan sát từ dữ liệu chưa có
+### The Worker itself does not create observability from missing data
 
-Nếu ứng dụng chưa instrument thao tác cần theo dõi hoặc không ghi một sự kiện, một chặng xử lý phía sau không tự tạo lại bằng chứng gốc.
+If an application has not instrumented the operation to be tracked or does not emit an event, a downstream processing hop cannot reconstruct the original evidence on its own.
 
-Worker có thể xử lý những dữ liệu đã nhận theo khả năng hỗ trợ. Định nghĩa telemetry ở nguồn vẫn là nền tảng.
+The Worker can process the data it receives within its supported capabilities. Defining telemetry at the source remains the foundation.
 
-## 3. Bốn vị trí xử lý có trách nhiệm khác nhau
+## 3. Four processing locations with different responsibilities
 
-| Vị trí | Điểm mạnh theo mục đích | Điều cần cân nhắc |
+| Location | Strength by purpose | Considerations |
 | --- | --- | --- |
-| Ứng dụng | Biết ngữ nghĩa và có thể không ghi dữ liệu không cần thiết ngay từ đầu | Cần thay mã hoặc cấu hình logging/instrumentation |
-| Agent hoặc collector gần nguồn | Chọn nguồn, multiline và những xử lý được hỗ trợ tại điểm thu | Cấu hình có thể phân tán trên nhiều nơi |
-| Worker trong hạ tầng tổ chức | Áp chính sách trên luồng tập trung hoặc nhiều nguồn trước đích | Thêm năng lực vận hành và điểm nghẽn cần thiết kế |
-| Pipeline phía Datadog | Chuẩn hóa để dùng trong nền tảng sau tiếp nhận | Dữ liệu đã đi qua ranh giới gửi tới chặng đó |
+| Application | Knows semantics and can avoid logging unnecessary data from the start | Requires code changes or logging/instrumentation configuration changes |
+| Agent or collector near the source | Source selection, multiline handling, and supported processing at collection time | Configuration may be distributed across many hosts |
+| Worker in organization infrastructure | Enforces policy on centralized streams or across multiple sources before destinations | Adds operational overhead and potential bottlenecks to design for |
+| Datadog-side pipeline | Normalizes data for platform use after ingestion | Data has already crossed the egress boundary to reach that hop |
 
-Không phải mọi quy tắc đều cần một Worker. Nếu một thay đổi nhỏ ở ứng dụng hoặc Agent đã đáp ứng yêu cầu, đó có thể là phương án đủ rõ và ít thành phần hơn.
+Not every rule needs a Worker. If a small change at the application or Agent already meets the requirement, that may be a clearer option with fewer components.
 
-Nếu yêu cầu cần một điểm áp dụng chính sách chung cho nhiều nguồn, một lớp xử lý riêng có thể có giá trị. Chọn theo yêu cầu và bằng chứng vận hành.
+If the requirement calls for a single policy enforcement point across multiple sources, a dedicated processing layer can add value. Choose based on requirements and operational evidence.
 
-## 4. Trường hợp 1: dữ liệu phải được xử lý trước khi ra ngoài
+## 4. Case 1: data must be processed before leaving
 
-Giả sử tổ chức yêu cầu một loại token không được đi tới các đích quan sát ngoài một phạm vi đã xác định. Xử lý chỉ sau ingestion ở đích không đáp ứng điều kiện “trước khi rời phạm vi”.
+Suppose an organization requires that a type of token must not reach observability destinations outside a defined boundary. Processing only after ingestion at the destination does not satisfy the "before leaving the boundary" condition.
 
-Cần xác định:
-
-```text
-Ranh giới là gì?
-Dữ liệu nào không được vượt qua?
-Nguồn có thể loại ngay trước khi ghi không?
-Những đường nào có thể đi vòng qua Worker?
-Khi quy tắc xử lý lỗi, dữ liệu được giữ, chặn hay loại thế nào?
-```
-
-Ưu tiên không ghi secret ở nguồn. Nếu vẫn có nhu cầu xử lý tập trung, Worker cần nằm trước đúng điểm chuyển dữ liệu theo thiết kế và mọi đường liên quan phải được kiểm tra.
-
-### Không chỉ che một field hiển thị
-
-Token có thể nằm trong thuộc tính đã parse, raw message, URL hoặc chuỗi payload lồng. Che một field chưa chứng minh các bản sao khác đã được xử lý.
-
-Các buffer, file tạm, debug output hoặc mẫu chẩn đoán ở chặng trước xử lý cũng cần được xem xét. Quy tắc “đã che trước đích” không tự có nghĩa raw data chưa từng tồn tại trong hạ tầng.
-
-### Hành vi lỗi phải phù hợp chính sách
-
-Nếu masking không thực hiện được, tự gửi raw như fallback có thể vi phạm yêu cầu ban đầu. Nếu chọn chặn hoặc loại, phải biết tác động tới độ bao phủ và cách phát hiện.
-
-Không để một quyết định quan trọng phụ thuộc vào hành vi mặc định chưa được thử.
-
-## 5. Trường hợp 2: khối lượng cần được giảm trước ingestion đích
-
-Một nguồn access logs rất lớn có thể chứa nhiều record lặp hoặc ít giá trị cho câu hỏi vận hành. Chọn lọc sớm có thể giảm lưu lượng đi ra cùng mức dữ liệu ở đích, tùy mô hình sản phẩm.
-
-Những lựa chọn cần đánh giá theo khả năng hỗ trợ:
-
-- Loại một lớp record không cần thiết.
-- Giảm debug chỉ trong phạm vi đã xác định.
-- Chọn mẫu một nhóm dữ liệu phù hợp với mục tiêu.
-- Giảm trường không cần gửi.
-- Tạo thống kê hoặc biến đổi khác nếu phiên bản có khả năng phù hợp.
-
-Mỗi lựa chọn thay đổi bằng chứng còn giữ. Không dùng sampling logs như một cách duy trì sổ ghi đầy đủ của mọi giao dịch nếu yêu cầu đó chưa được đáp ứng.
-
-### Giảm record không đồng nghĩa giảm byte cùng tỷ lệ
-
-Nếu loại nhiều record nhỏ nhưng giữ ít record rất lớn, phần byte giảm có thể khác phần số lượng. Chuẩn hóa thêm field hoặc đổi format cũng ảnh hưởng kích thước.
-
-Đo cả số record, byte và dữ liệu đầu ra thực tế. Không lấy một tỷ lệ lọc nhân thẳng vào toàn hóa đơn rồi coi đó là mức tiết kiệm đã được xác nhận.
-
-### Index exclusion ở đích là một quyết định khác
-
-Loại khỏi index có thể giảm phần dữ liệu được giữ để tìm, nhưng dữ liệu có thể đã đi qua ingestion và các bước trước đó. Nếu mục tiêu là trước khi gửi hoặc trước ingestion, phải đặt xử lý đúng chặng.
-
-## 6. Trường hợp 3: chuẩn hóa nhiều nguồn trước nhiều đích
-
-Nhiều nhóm có thể dùng tên field, severity hoặc đơn vị khác nhau. Nếu cùng dữ liệu cần đi tới nhiều đích, xử lý tập trung có thể giúp tránh viết nhiều bộ quy tắc không nhất quán.
-
-Ví dụ hợp đồng chung:
+You need to determine:
 
 ```text
-Service chuẩn.
-Environment chuẩn.
-Timestamp có timezone rõ.
-HTTP status riêng với log severity.
-Thời lượng số cùng đơn vị.
-ID giữ đúng biểu diễn.
+What is the boundary?
+What data must not cross it?
+Can the source omit it before writing?
+Which paths can bypass the Worker?
+When a processing rule fails, how is data kept, blocked, or dropped?
 ```
 
-Giá trị nằm ở hợp đồng dữ liệu có người quản lý, không chỉ ở việc đổi mọi field về cùng tên.
+Prefer not writing secrets at the source. If centralized processing is still needed, the Worker must sit before the exact data transfer point by design, and every relevant path must be checked.
 
-### Giới hạn khi nguồn đã mất thông tin
+### Do not mask only a single display field
 
-Một ID đã bị cắt hoặc một P95 cục bộ đã thay cho mọi quan sát không thể tự được Worker khôi phục đầy đủ.
+A token may appear in parsed attributes, the raw message, URLs, or nested payload strings. Masking one field does not prove other copies have been handled.
 
-Chuẩn hóa phải tôn trọng ngữ nghĩa nguồn. Đổi tên duration sang `_ms` không tự đổi giây thành mili giây, và gộp mọi status vào một field có thể trộn severity với HTTP code.
+Buffers, temporary files, debug outputs, or diagnostic samples at hops prior to processing must also be reviewed. A "masked before destination" rule does not automatically mean raw data never existed inside the infrastructure.
 
-## 7. Trường hợp 4: định tuyến tới nhiều đích
+### Failure behavior must match policy
 
-Một tổ chức có thể cần gửi những tập dữ liệu khác nhau tới nền tảng quan sát, lưu trữ hoặc một hệ thống phân tích được hỗ trợ. Worker có thể là một điểm áp dụng routing theo điều kiện phù hợp.
+If masking fails, falling back to sending raw data may violate the original requirement. If you choose to block or drop, you must understand the impact on coverage and how to detect it.
 
-Trước khi dùng, xác nhận:
+Do not let a critical decision depend on untested default behavior.
 
-- Nguồn và đích cụ thể có được phiên bản hỗ trợ không?
-- Protocol và xác thực nào được dùng?
-- Record nào đi tới một đích, record nào đi nhiều đích?
-- Những bước xử lý phải chạy trước mọi nhánh là gì?
-- Nếu một đích chậm hoặc lỗi, các nhánh còn lại bị ảnh hưởng ra sao?
+## 5. Case 2: volume needs to be reduced before destination ingestion
 
-Không suy từ sơ đồ có hai mũi tên rằng hai đích nhận cùng lúc hoặc có bảo đảm ghi đồng thời.
+A very large access logs source may contain many repetitive records or records with little value for operational questions. Early filtering can reduce outbound traffic and data volume at the destination, depending on the product model.
 
-### Fan-out có thể tăng tổng lưu lượng
+Options to evaluate based on supported capabilities:
 
-Nếu cùng record được gửi đầy đủ tới hai đích, tổng dữ liệu đầu ra có thể tăng so với một đích. Những phép lọc hoặc giảm field trước nhánh ảnh hưởng cả khối lượng lẫn nội dung.
+- Drop an unnecessary class of records.
+- Reduce debug logs only within a defined scope.
+- Sample a subset of data aligned with the objective.
+- Drop fields that do not need to be sent.
+- Generate statistics or other transformations if the version has suitable capabilities.
 
-Cần biết mục đích từng bản sao và vòng đời dữ liệu. Đừng gọi multi-destination là một biện pháp giảm chi phí nếu chưa đo tổng hệ thống.
+Every choice changes the evidence retained. Do not use log sampling as a way to maintain a complete ledger of every transaction if that requirement has not been met.
 
-## 8. Khi nhu cầu còn đơn giản
+### Reducing record count does not mean reducing bytes at the same ratio
 
-Một ứng dụng xuất JSON đúng schema, chỉ cần một nguồn logs và một đích có thể đã đáp ứng mục tiêu với cấu hình nguồn cùng pipeline sẵn có.
+If you drop many small records while keeping a few very large records, the byte reduction may differ from the count reduction. Adding normalized fields or changing formats also affects size.
 
-Những dấu hiệu chưa cần thêm lớp vận hành riêng:
+Measure record count, bytes, and actual output data. Do not multiply a filter ratio directly across an entire bill and treat it as verified savings.
 
-- Quy tắc cần sửa tốt nhất ở nguồn vì liên quan ngữ nghĩa nghiệp vụ.
-- Cấu hình Agent hiện có đã đủ phạm vi xử lý được yêu cầu.
-- Dữ liệu nhỏ và không có yêu cầu trước ranh giới mà hệ hiện tại chưa đáp ứng.
-- Không có người chịu trách nhiệm cho Worker, nâng cấp và ứng phó lỗi.
-- Chưa xác định câu hỏi hoặc số liệu để đánh giá lợi ích.
+### Index exclusion at the destination is a different decision
 
-Điều này không ngăn việc thử có phạm vi. Nó giúp tránh biến một giả định chưa được đo thành phụ thuộc mới trên đường telemetry.
+Excluding from an index can reduce the data retained for search, but the data may have already passed through ingestion and earlier steps. If the goal is before sending or before ingestion, processing must be placed at the right hop.
 
-## 9. Trách nhiệm vận hành mà Worker mang thêm
+## 6. Case 3: normalizing multiple sources before multiple destinations
 
-| Nhóm trách nhiệm | Câu hỏi cần có câu trả lời |
+Multiple teams may use different field names, severities, or units. If the same data must go to multiple destinations, centralized processing can help avoid maintaining multiple inconsistent rule sets.
+
+Example common contract:
+
+```text
+Standard service.
+Standard environment.
+Timestamp with explicit timezone.
+HTTP status separate from log severity.
+Numeric duration in a consistent unit.
+IDs preserving exact representation.
+```
+
+The value lies in a governed data contract, not simply in renaming every field to the same name.
+
+### Limits when the source has already lost information
+
+A truncated ID or a local P95 that replaced all observations cannot be fully recovered by the Worker on its own.
+
+Normalization must respect source semantics. Renaming duration to `_ms` does not convert seconds into milliseconds, and merging all statuses into a single field can mix severity with HTTP codes.
+
+## 7. Case 4: routing to multiple destinations
+
+An organization may need to send different datasets to an observability platform, archival storage, or another supported analytics system. The Worker can serve as an appropriate conditional routing point.
+
+Before using it, verify:
+
+- Are the specific sources and destinations supported by the version?
+- Which protocols and authentication mechanisms are used?
+- Which records go to one destination, and which go to multiple destinations?
+- Which processing steps must run before every branch?
+- If one destination is slow or fails, how are the remaining branches affected?
+
+Do not infer from a diagram with two arrows that two destinations receive data at the same time or have simultaneous write guarantees.
+
+### Fan-out can increase total traffic
+
+If the same full record is sent to two destinations, total outbound data can increase compared to a single destination. Filters or field removals before branching affect both volume and content.
+
+You must know the purpose of each copy and the data lifecycle. Do not call multi-destination a cost-reduction measure without measuring the whole system.
+
+## 8. When needs are still simple
+
+An application emitting schema-compliant JSON that only needs one logs source and one destination may already meet its goal with existing source configuration and built-in pipelines.
+
+Signs that a separate operational layer is not yet needed:
+
+- The rule is best fixed at the source because it involves business semantics.
+- Existing Agent configuration already covers the required processing scope.
+- Data volume is small and there is no pre-boundary requirement that the current system fails to meet.
+- No one owns the Worker, upgrades, and incident response.
+- No questions or metrics have been defined to evaluate the benefit.
+
+This does not prevent a scoped pilot. It helps avoid turning an unmeasured assumption into a new dependency on the telemetry path.
+
+## 9. Operational responsibilities the Worker adds
+
+| Responsibility group | Questions that need answers |
 | --- | --- |
-| Năng lực | CPU, bộ nhớ, đĩa và mạng cần bao nhiêu theo dữ liệu đại diện? |
-| Khả dụng | Worker lỗi hoặc bảo trì thì nguồn làm gì? |
-| Buffer | Dữ liệu chờ ở đâu, giới hạn và khi đầy ra sao? |
-| Backpressure | Nguồn có thể chờ hoặc retry theo protocol không? |
-| Secret | Ai quản lý credential nguồn, đích và việc thay thế? |
-| Cấu hình | Quy tắc được kiểm thử, triển khai và trả lại như thế nào? |
-| Quan sát | Làm sao biết pipeline đang mất hoặc làm sai dữ liệu? |
-| Dữ liệu | Raw, bản xử lý và những bản sao có vòng đời gì? |
+| Capacity | How much CPU, memory, disk, and network are needed for representative data? |
+| Availability | If the Worker fails or is under maintenance, what do sources do? |
+| Buffer | Where does queued data live, what are its limits, and what happens when full? |
+| Backpressure | Can sources wait or retry according to the protocol? |
+| Secrets | Who manages source and destination credentials and rotation? |
+| Configuration | How are rules tested, deployed, and rolled back? |
+| Observability | How do you know if the pipeline is dropping or corrupting data? |
+| Data | What is the lifecycle of raw data, processed outputs, and copies? |
 
-Không chỉ tính tài nguyên khi hoạt động bình thường. Đích ngừng nhận hoặc một burst lớn có thể thay đổi queue cùng mức sử dụng rõ rệt.
+Do not size resources only for steady-state operation. A destination stopping intake or a large burst can significantly change queue depth and usage.
 
-## 10. Buffer, backpressure và bảo đảm dữ liệu
+## 10. Buffers, backpressure, and data guarantees
 
-Một nguồn dùng protocol có xác nhận cùng retry có đặc tính khác một nguồn gửi UDP. Worker không thể khôi phục datagram chưa từng nhận.
+A source using a protocol with acknowledgements and retries behaves differently from a source sending UDP. The Worker cannot recover datagrams it never received.
 
-Khi có buffer, cần biết:
+When a buffer exists, you need to know:
 
 ```text
-Đơn vị và dung lượng giới hạn.
-Lưu trong bộ nhớ hay trên đĩa theo cấu hình.
-Dữ liệu nào còn raw tại thời điểm đệm.
-Điều gì xảy ra khi đầy.
-Hành vi sau restart hoặc mất đĩa.
-Chính sách retry và nguy cơ trùng.
+Unit and capacity limit.
+Whether it is stored in memory or on disk per configuration.
+What data remains raw while buffered.
+What happens when full.
+Behavior after a restart or disk loss.
+Retry policy and duplication risk.
 ```
 
-Không từ tên sản phẩm suy ra bảo đảm exactly-once hoặc giữ vô hạn. Khả năng giao nhận phụ thuộc source, destination, cấu hình cùng những điều kiện lỗi.
+Do not infer exactly-once delivery or infinite retention from a product name. Delivery behavior depends on the source, destination, configuration, and failure conditions.
 
-### Một đích lỗi có thể ảnh hưởng nguồn
+### One failing destination can affect the source
 
-Theo topology và cơ chế buffer, một nhánh chậm có thể tạo backlog hoặc ảnh hưởng các nhánh khác. Cần thử những tình huống đó bằng dữ liệu lab.
+Depending on the topology and buffering mechanism, a slow branch can build up backlog or affect other branches. Those scenarios must be tested with lab data.
 
-Nếu giải pháp là drop theo chính sách, ghi rõ dữ liệu nào mất và tín hiệu nào báo. Nếu là chờ, đánh giá tác động lên collector hoặc ứng dụng phía trước.
+If the design is to drop by policy, document which data is lost and which signal reports it. If it is to block, evaluate the impact on upstream collectors or applications.
 
-## 11. Vị trí triển khai quyết định ranh giới thật
+## 11. Deployment placement determines the real boundary
 
-Worker có thể ở một vùng mạng hoặc môi trường do tổ chức quản lý. Vị trí hợp lý phụ thuộc nguồn, đích và điều kiện dữ liệu.
+The Worker can live in a network zone or environment managed by the organization. Proper placement depends on sources, destinations, and data requirements.
 
-Cần vẽ:
+You need to map:
 
-- Những nguồn nào kết nối tới Worker.
-- Có đường gửi trực tiếp nào bỏ qua xử lý không.
-- Dữ liệu hoặc metadata nào đi tới hệ quản lý cấu hình.
-- Những kết nối giám sát và debug của Worker.
-- Nơi buffer hoặc bản sao nằm.
-- Các nhánh dữ liệu sau processor.
+- Which sources connect to the Worker.
+- Whether any direct paths bypass processing.
+- What data or metadata goes to the configuration management system.
+- The Worker's monitoring and debug connections.
+- Where buffers or copies reside.
+- Data branches after processors.
 
-Một quy tắc áp dụng cho nhánh A không tự bảo vệ nhánh B nếu nhánh B được tách trước đó. Đặt những xử lý bắt buộc ở đúng vị trí trong topology.
+A rule applied to branch A does not protect branch B if branch B splits off earlier. Place mandatory processing at the right position in the topology.
 
-Không chỉ đánh giá đường chính trên dashboard; kiểm tra cả đường lỗi và chẩn đoán có thể mang payload.
+Do not evaluate only the primary path on a dashboard; also check error and diagnostic paths that may carry payloads.
 
-## 12. Ví dụ một luồng trước ranh giới gửi
+## 12. Example of a pre-egress boundary flow
 
-Giả sử nguồn lab có record với:
+Suppose a lab source produces a record with:
 
 ```json
 {
@@ -232,167 +232,167 @@ Giả sử nguồn lab có record với:
 }
 ```
 
-Yêu cầu của bài toán:
+Problem requirements:
 
-- Token giả phải được loại ở mọi nhánh đầu ra của luồng thử.
-- Route cần được chuẩn hóa theo hợp đồng công việc nếu dùng để phân nhóm.
-- Service cùng env phải còn đúng.
-- Record giữ được nội dung cần điều tra.
-- Chỉ những đích được xác nhận mới nhận bản xử lý.
+- The fake token must be removed in every output branch of the test flow.
+- Route needs to be normalized per the working contract if used for grouping.
+- Service and env must remain accurate.
+- The record retains the content needed for investigation.
+- Only verified destinations receive the processed record.
 
-Một thứ tự logic có thể là:
+A logical order could be:
 
 ```text
-Nhận record
-→ parse theo schema nguồn
-→ áp xử lý dữ liệu bắt buộc
-→ chuẩn hóa các field theo hợp đồng
-→ lựa chọn hoặc routing theo chính sách
-→ gửi tới những đích đã cấu hình.
+Receive record
+→ parse per source schema
+→ apply mandatory data processing
+→ normalize fields per contract
+→ select or route per policy
+→ send to configured destinations.
 ```
 
-Đây là mô hình thiết kế, không phải cấu hình Worker có thể nạp trực tiếp. Không dùng schema của một phiên bản hoặc một công cụ pipeline khác để mặc định cho sản phẩm hiện tại.
+This is a design model, not a Worker configuration that can be loaded directly. Do not assume the schema of another version or another pipeline tool applies to the current product.
 
-### Kiểm tra quan trọng
+### Critical checks
 
-Nếu processor lỗi với payload không hợp lệ, điều gì xảy ra? Nếu raw message còn chứa token giả trong một bản sao khác, yêu cầu đã đạt chưa? Nếu route thật không theo mẫu, có âm thầm tạo nhiều giá trị động không?
+What happens if the processor fails on an invalid payload? If the raw message still contains the fake token in another copy, has the requirement been met? If real routes do not match the pattern, do they silently create high-cardinality dynamic values?
 
-Những câu hỏi này cần fixture cùng đầu ra mong đợi trước khi thử dữ liệu thật.
+These questions need fixtures and expected outputs before testing with real data.
 
-## 13. Đánh giá tổng chi phí và giá trị
+## 13. Evaluating total cost and value
 
-Lợi ích có thể gồm giảm dữ liệu gửi đi, giảm một phần mức sử dụng đích hoặc giảm số bộ quy tắc phải bảo trì. Phía tăng thêm có thể gồm:
+Benefits may include reducing outbound data, reducing part of destination usage, or reducing the number of rule sets to maintain. Added costs may include:
 
-- Tài nguyên Worker.
-- Đĩa đệm và mạng.
-- Triển khai khả dụng theo nhu cầu.
-- Công việc quản lý, nâng cấp và trực xử lý.
-- Mức sử dụng sản phẩm liên quan.
-- Khối lượng ở những đích bổ sung.
+- Worker compute resources.
+- Buffer disk and network.
+- High-availability deployment as required.
+- Management, upgrade, and on-call operational work.
+- Related product usage.
+- Volume at additional destinations.
 
-So sánh trên cùng workload, cùng độ bao phủ và cùng câu hỏi vận hành. Giảm chi phí nhờ vô tình bỏ logs quan trọng không phải một kết quả tốt.
+Compare across the same workload, coverage, and operational questions. Cutting cost by accidentally dropping important logs is not a good outcome.
 
-Mức giá và cơ chế tính phụ thuộc phiên bản, sản phẩm cùng điều khoản. Dùng dữ liệu đại diện và thông tin hiện hành khi ra quyết định thực tế; bài không đưa tỷ lệ tiết kiệm chung.
+Pricing and metering mechanics depend on version, product, and terms. Use representative data and current product information when making real decisions; this lesson does not cite a generic savings percentage.
 
-## 14. Thử nghiệm có tiêu chí trước khi mở rộng
+## 14. Pilot with criteria before expanding
 
-Chọn một nguồn lab hoặc một tập dữ liệu đã được phép, có cả record bình thường và những trường hợp lỗi format.
+Choose a lab source or an approved dataset containing both normal records and malformed cases.
 
-Đặt tiêu chí:
+Set criteria:
 
-| Nhóm | Ví dụ tiêu chí cần xác nhận |
+| Group | Example criteria to verify |
 | --- | --- |
-| Dữ liệu | Field quan trọng đúng, unit đúng, ID không bị mất |
-| Chính sách | Dữ liệu giả cần che không còn ở những nhánh trong phạm vi |
-| Routing | Đúng record tới đúng đích, không gửi trùng ngoài thiết kế |
-| Hiệu năng | Tài nguyên và độ trễ nằm trong ngân sách đã chọn |
-| Lỗi | Đích dừng, queue đầy hoặc Worker restart có hành vi đã hiểu |
-| Quan sát | Có thể thấy drop, lỗi và backlog theo khả năng triển khai |
-| Mức sử dụng | Đo được đầu vào, đầu ra và tác động tổng thể |
+| Data | Key fields accurate, units correct, IDs preserved |
+| Policy | Synthetic values requiring masking no longer appear on in-scope branches |
+| Routing | Right records reach right destinations, no unintended duplicate delivery |
+| Performance | Resources and latency stay within the chosen budget |
+| Failure | Destination stop, full queue, or Worker restart behaves as understood |
+| Observability | Drops, errors, and backlog are visible per deployment capabilities |
+| Usage | Input, output, and overall impact are measurable |
 
-Không cần bắt đầu bằng tải lớn. Trước hết xác nhận logic với một số record có dấu mốc, sau đó mới đo tải đại diện theo phạm vi thử.
+You do not need to start at high load. First verify logic with a small set of marked records, then measure representative load within the pilot scope.
 
-## 15. Phân biệt khả năng cần xác nhận với yêu cầu tự đặt
+## 15. Distinguish verifiable capabilities from self-defined requirements
 
-Những tên như source, processor, destination hoặc pipeline có thể xuất hiện trong nhiều sản phẩm. Chúng không bảo đảm cùng cú pháp và hành vi.
+Names like source, processor, destination, or pipeline may appear across many products. They do not guarantee the same syntax or behavior.
 
-Trước khi triển khai Datadog Observability Pipelines, xác nhận:
+Before deploying Datadog Observability Pipelines, verify:
 
-- Phiên bản Worker cùng cơ chế cấu hình.
-- Loại telemetry thực sự được hỗ trợ.
-- Nguồn, đích và protocol cụ thể.
-- Processor cần dùng cùng giới hạn của nó.
-- Quản lý secret, buffer và khả dụng.
-- Site, quyền sử dụng cùng mức sử dụng sản phẩm.
+- Worker version and configuration mechanism.
+- Telemetry types actually supported.
+- Specific sources, destinations, and protocols.
+- Required processors and their limits.
+- Secrets management, buffering, and availability.
+- Site, permissions, and product usage.
 
-Đừng lấy một file cấu hình của công cụ khác hoặc một thế hệ triển khai cũ rồi chỉ đổi tên dịch vụ. Bài học này thiết kế quyết định kiến trúc; phần triển khai phải theo đúng hợp đồng phiên bản.
+Do not take a configuration file from another tool or an older deployment generation and just rename the service. This lesson designs the architectural decision; implementation must follow the exact version contract.
 
-## 16. Một cách ra quyết định
+## 16. A decision-making approach
 
-Có thể lần theo các câu hỏi:
+You can walk through these questions:
 
-1. Có yêu cầu xử lý trước một ranh giới mà hệ hiện tại chưa đáp ứng không?
-2. Có thể giải quyết đúng và bền ở ứng dụng hoặc Agent hiện có không?
-3. Có cần chính sách chung cho nhiều nguồn hoặc nhiều đích không?
-4. Khối lượng cùng lợi ích đã được đo đủ để đánh giá chưa?
-5. Tổ chức có thể vận hành thêm đường dữ liệu này không?
-6. Sản phẩm cùng phiên bản hỗ trợ những thao tác cần thiết không?
-7. Thử nghiệm chứng minh dữ liệu và hành vi lỗi đáp ứng thiết kế chưa?
+1. Is there a pre-boundary processing requirement that the current system does not meet?
+2. Can it be solved cleanly and durably at the application or existing Agent?
+3. Is a shared policy needed across multiple sources or multiple destinations?
+4. Have volume and benefits been measured well enough to evaluate?
+5. Can the organization operate this additional data path?
+6. Do the product and version support the required operations?
+7. Do tests prove data and failure behavior match the design?
 
-Một câu trả lời “có cần giảm logs” chưa đủ. Cần biết giảm loại nào, trước điểm nào và dữ liệu nào phải còn để điều tra.
+Answering "yes, we need to reduce logs" is not enough. You need to know which types to reduce, before which point, and which data must remain for investigation.
 
-Một câu trả lời “cần kiểm soát dữ liệu” cũng chưa đủ nếu vẫn có đường gửi trực tiếp bỏ qua Worker.
+Answering "we need to control data" is also not enough if a direct send path still bypasses the Worker.
 
-## 17. Trường hợp tổng hợp
+## 17. Synthesis scenario
 
-Một hệ thống có nhiều nhóm phát logs với schema khác nhau. Tổ chức muốn loại một trường không được phép trước các đích ngoài mạng đã định nghĩa, giảm health-check logs ít giá trị, và gửi một tập đã xử lý tới hai hệ thống được hỗ trợ.
+A system has multiple teams emitting logs with different schemas. The organization wants to remove a disallowed field before destinations outside a defined network, reduce low-value health-check logs, and send a processed subset to two supported systems.
 
-Worker có thể đáng xem xét vì có yêu cầu trước ranh giới và chính sách chung nhiều nguồn. Nhưng thiết kế cần chứng minh:
+A Worker may be worth considering because there is a pre-boundary requirement and a shared multi-source policy. However, the design must prove:
 
-- Mọi nguồn thuộc phạm vi đi qua đúng đường.
-- Trường bị loại ở cả hai nhánh cùng những bản sao liên quan.
-- Health-check errors quan trọng không bị loại do quy tắc quá rộng.
-- Dữ liệu còn đủ để tạo chỉ số hoặc điều tra theo mục tiêu.
-- Một đích bị chậm có hành vi đã hiểu với nguồn và đích còn lại.
-- Tài nguyên, mức sử dụng và người phụ trách đã rõ.
+- Every in-scope source passes through the right path.
+- The field is removed across both branches and related copies.
+- Critical health-check errors are not dropped by an overly broad rule.
+- Remaining data is sufficient to derive indicators or investigate as intended.
+- A slow destination behaves in an understood way toward sources and the remaining destination.
+- Resources, usage, and owners are clearly defined.
 
-Nếu những điều kiện đó chưa được xác nhận, một sơ đồ nhiều mũi tên chưa phải giải pháp sẵn sàng vận hành.
+If those conditions are not yet verified, a diagram with multiple arrows is not an operationally ready solution.
 
-## 18. Mẫu ghi quyết định
+## 18. Decision record template
 
 ```text
-Vấn đề vận hành và dữ liệu:
-Nguồn / loại telemetry:
-Ranh giới phải xử lý trước:
-Những khả năng hệ hiện tại đã có:
+Operational and data problem:
+Sources / telemetry types:
+Boundary requiring prior processing:
+Capabilities the current system already has:
 
-Lý do cần Worker hoặc lý do chưa cần:
-Phiên bản cùng source / processor / destination cần xác nhận:
-Hợp đồng field và dữ liệu phải giữ:
-Dữ liệu phải loại cùng phạm vi bản sao:
+Reason a Worker is or is not needed:
+Version and source / processor / destination to verify:
+Field contract and data to retain:
+Data to remove and copy scope:
 
-Topology và các đường đi vòng:
+Topology and bypass paths:
 Buffer / retry / drop / backpressure:
-Khả dụng cùng người phụ trách:
-Secret và quyền:
-Quan sát chính pipeline:
+Availability and owners:
+Secrets and permissions:
+Observability of the pipeline itself:
 
-Workload thử:
-Tiêu chí dữ liệu và hành vi lỗi:
-Đầu vào / đầu ra cùng mức sử dụng:
-Giới hạn còn tồn tại:
-Điều kiện mở rộng hoặc đánh giá lại:
+Test workload:
+Data and failure-behavior criteria:
+Input / output and usage:
+Remaining limitations:
+Criteria to expand or re-evaluate:
 ```
 
-Mẫu không phải cấu hình sản phẩm. Không đưa credential hoặc payload nhạy cảm vào ghi chú.
+This template is not a product configuration. Do not put credentials or sensitive payloads in notes.
 
-## 19. Bài tập thực hành tư duy
+## 19. Thinking exercise
 
-Một nhóm đã loại debug logs khỏi index Datadog nhưng muốn giảm dữ liệu trước khi ra khỏi hạ tầng. Họ đề xuất thêm Worker, vẫn giữ một đường Agent gửi trực tiếp làm fallback. Khi masking lỗi, fallback gửi raw để không mất log. Chưa có thử nghiệm khi đích thứ hai ngừng nhận.
+A team already excludes debug logs from a Datadog index, but wants to reduce data before it leaves their infrastructure. They propose adding a Worker while keeping a direct Agent send path as a fallback. When masking fails, the fallback sends raw data to avoid losing logs. No test has been run for when the second destination stops receiving.
 
-Hãy trả lời:
+Answer the following:
 
-1. Index exclusion có đáp ứng yêu cầu trước ranh giới không?
-2. Đường gửi trực tiếp có ảnh hưởng chính sách bắt buộc thế nào?
-3. Hành vi fallback raw có nhất quán với yêu cầu masking không?
-4. Những field và bản sao nào cần được thử?
-5. Cần hiểu buffer, backpressure và hành vi nhiều đích ra sao?
-6. Chi phí nào ngoài lượng logs ở index phải được đo?
-7. Khi nào có thể giải quyết một phần nhu cầu ngay ở ứng dụng hoặc Agent?
-8. Những khả năng nào cần xác nhận theo phiên bản trước khi triển khai?
+1. Does index exclusion satisfy the pre-boundary requirement?
+2. How does the direct send path affect mandatory policy?
+3. Is the raw fallback behavior consistent with the masking requirement?
+4. Which fields and copies need to be tested?
+5. What must be understood about buffers, backpressure, and multi-destination behavior?
+6. What costs beyond indexed log volume must be measured?
+7. When can part of the need be solved directly at the application or Agent?
+8. Which capabilities must be verified by version before deployment?
 
-Bài làm đạt yêu cầu khi giữ đúng ranh giới, không giả định Worker bảo đảm mọi đường dữ liệu và nêu được tiêu chí thử có thể kiểm chứng.
+A complete answer preserves the right boundary, does not assume the Worker guarantees every data path, and states verifiable test criteria.
 
-## 20. Tự kiểm tra
+## 20. Self-check
 
-1. Khi nào xử lý sau ingestion không đáp ứng vị trí chính sách cần áp dụng?
-2. Worker khác xử lý ở ứng dụng, Agent hoặc pipeline phía Datadog ở trách nhiệm nào?
-3. Vì sao telemetry rộng hơn một pipeline logs cụ thể?
-4. Giảm số record khác giảm byte và tổng chi phí như thế nào?
-5. Multi-destination cần được thử những hành vi lỗi nào?
-6. Buffer cùng retry có thể mang những giới hạn và rủi ro trùng nào?
-7. Vì sao vị trí Worker chưa đủ để kết luận mọi dữ liệu ở lại nội bộ?
-8. Khi nào một lớp xử lý riêng chưa tạo giá trị rõ?
-9. Bằng chứng nào giúp quyết định mở rộng một thử nghiệm thành đường vận hành?
+1. When does post-ingestion processing fail to meet the required policy enforcement point?
+2. How does a Worker differ in responsibility from processing at the application, Agent, or Datadog-side pipeline?
+3. Why is telemetry broader than a specific logs pipeline?
+4. How does reducing record count differ from reducing bytes and total cost?
+5. Which failure behaviors must be tested for multi-destination setups?
+6. What limits and duplication risks can buffers and retries introduce?
+7. Why is Worker placement alone not enough to conclude all data stays internal?
+8. When does a dedicated processing layer not yet create clear value?
+9. What evidence helps decide whether to expand a pilot into a production path?
 
-Hãy trả lời bằng yêu cầu, vị trí, topology và dữ liệu đo được. Xử lý telemetry trong hạ tầng của mình có giá trị khi nó đáp ứng một điều kiện rõ ràng và đi cùng khả năng vận hành đường dữ liệu đó một cách có kiểm chứng.
+Answer in terms of requirements, placement, topology, and measured data. Processing telemetry in your own infrastructure is valuable when it meets a clear requirement and is paired with the ability to operate that data path verifiably.

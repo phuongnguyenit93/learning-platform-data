@@ -1,307 +1,307 @@
-# Tiếp nhận log từ AWS, Azure và Google Cloud
+# Ingesting Logs from AWS, Azure, and Google Cloud
 
-Logs của dịch vụ cloud thường xuất hiện trước trong hệ thống logging hoặc lưu trữ của nhà cung cấp. Để đưa chúng vào Datadog, cần chọn nguồn, thiết lập tuyến chuyển tiếp, cấp quyền cho từng chặng và xác nhận dữ liệu mới đi hết đường.
+Logs from cloud services typically land first in the provider's own logging or storage systems. Getting them into Datadog requires selecting sources, configuring a forwarding route, granting permissions at each hop, and confirming new records flow end-to-end.
 
-Kết nối cloud account để lấy metrics hoặc metadata không tự bảo đảm mọi logs đã được thu. Logs có thể cần bật tại dịch vụ nguồn, chọn category, tạo subscription/sink hoặc chạy một thành phần forwarder riêng.
+Connecting a cloud account for metrics or metadata does not guarantee logs are collected. Logs may need to be enabled on each source service, selected by category, routed via subscriptions/sinks, or shipped through a dedicated forwarder component.
 
-Bài học mô tả các tuyến tiêu biểu của AWS, Azure và Google Cloud. Đây là các mẫu kiến trúc, cần đối chiếu khả năng của nguồn, site Datadog, template và phiên bản thành phần thực tế trước khi triển khai.
+This lesson outlines common routes for AWS, Azure, and Google Cloud. These are architectural patterns; always verify exact source capabilities, Datadog site support, templates, and component versions before deploying.
 
-## 1. Mô hình chung cho cloud logs
+## 1. General model for cloud logs
 
 ```mermaid
 flowchart LR
-    S[Dịch vụ cloud tạo logs] --> P[Nơi tiếp nhận hoặc lưu logs của cloud]
-    P --> R[Rule chọn và định tuyến]
-    R --> B[Luồng, queue hoặc trigger]
-    B --> F[Forwarder/processor được hỗ trợ]
+    S[Cloud service emits logs] --> P[Cloud log sink or storage]
+    P --> R[Selection and routing rules]
+    R --> B[Stream, queue, or trigger]
+    B --> F[Supported forwarder/processor]
     F --> D[Datadog]
 ```
 
-Một tuyến có thể gộp hoặc thay một số chặng. Các câu hỏi vẫn giữ nguyên:
+Specific routes may combine or swap hops. The core questions remain constant:
 
-1. Nguồn có phát loại log cần thiết không?
-2. Rule chọn đúng phạm vi nào?
-3. Dữ liệu được giữ ở đâu khi đầu ra chậm?
-4. Ai có quyền đọc, publish, subscribe và gửi ra ngoài?
-5. Forwarder giữ timestamp và nguồn gốc thế nào?
-6. Organization/site nào nhận dữ liệu?
-7. Có thể chứng minh bằng một bản ghi mới không?
+1. Does the source emit the required log types?
+2. What exact scope do routing rules select?
+3. Where is data buffered if downstream delivery slows?
+4. Who has permissions to read, publish, subscribe, and send outbound?
+5. How does the forwarder preserve timestamps and origin metadata?
+6. Which Datadog organization and site receive the data?
+7. Can delivery be proven with a fresh record?
 
-### 1.1. Ba ranh giới tài khoản
+### 1.1. Three account boundaries
 
-Cần phân biệt:
+Distinguish:
 
-| Ranh giới | Mục đích |
+| Boundary | Purpose |
 | --- | --- |
-| Cloud account/project/subscription | Nơi tài nguyên và quyền cloud được quản lý |
-| Phạm vi chuyển tiếp | Topic, hub, stream, function/job và danh tính của tuyến logs |
-| Datadog organization/site | Nơi dữ liệu quan sát được tiếp nhận và sử dụng |
+| Cloud account/project/subscription | Where cloud resources and IAM policies are managed |
+| Forwarding scope | Topic, hub, stream, function/job, and identity of the log pipeline |
+| Datadog organization/site | Where observability telemetry is ingested and queried |
 
-Một người có quyền xem log nguồn chưa chắc có quyền tạo route. Một API key Datadog không tự cấp quyền đọc logs cloud. Cần xác định từng quan hệ xác thực.
+Permission to view source logs does not imply permission to create forwarding routes. A Datadog API key does not grant permission to read cloud logs. Verify every authentication relationship independently.
 
-## 2. AWS: CloudWatch Logs và nguồn từ S3
+## 2. AWS: CloudWatch Logs and S3 sources
 
-### 2.1. Tuyến CloudWatch Logs qua forwarder
+### 2.1. CloudWatch Logs via forwarder
 
-Một mẫu phổ biến:
+A common pattern:
 
 ```text
-Dịch vụ AWS hoặc ứng dụng
+AWS service or application
   → CloudWatch Logs log group
-  → subscription/filter được cấu hình
-  → Datadog Forwarder chạy theo cách triển khai được hỗ trợ
+  → configured subscription/filter
+  → Datadog Forwarder deployed via supported method
   → Datadog
 ```
 
-Forwarder thường được triển khai dưới dạng hàm Lambda theo cơ chế tương ứng. Nó nhận dữ liệu từ nguồn được cấu hình, xử lý lớp bao của sự kiện và chuyển tiếp đến Datadog.
+The forwarder is typically deployed as a Lambda function using the corresponding integration mechanism. It receives batches from configured sources, unwraps event envelopes, and forwards logs to Datadog.
 
-Không phải log group nào cũng tự được kết nối chỉ vì forwarder đã tồn tại. Cần kiểm tra subscription, phạm vi log group, quyền gọi và cấu hình đích.
+Not every log group automatically connects simply because a forwarder exists. Confirm subscriptions, log group scope, invoke permissions, and destination settings.
 
-### 2.2. Tuyến từ S3
+### 2.2. Sources from S3
 
-Một số dịch vụ có thể xuất logs vào S3 theo khả năng riêng. Một mẫu chuyển tiếp là:
+Several services export logs directly to S3. A typical forwarding pattern:
 
 ```text
-Dịch vụ hỗ trợ xuất logs
+Service supporting log export
   → S3 object
-  → cơ chế thông báo/kích hoạt được hỗ trợ
+  → supported notification/trigger mechanism
   → forwarder
   → Datadog
 ```
 
-Cần xác nhận loại log và định dạng được thành phần chuyển tiếp hỗ trợ. Không mặc định mọi object bất kỳ trong bucket đều là log hợp lệ hoặc cần được chuyển.
+Verify which log types and formats the forwarding component supports. Never assume every arbitrary object in a bucket is a valid log or should be forwarded.
 
-Phạm vi có thể được chọn bằng bucket/prefix, sự kiện hoặc cấu hình nguồn tương ứng. Chọn đủ cụ thể để không đọc nhầm dữ liệu không thuộc quan sát.
+Scope can be narrowed by bucket/prefix, event notifications, or source config. Keep selection specific enough to avoid reading unrelated data outside observability scope.
 
-### 2.3. Những điều cần chuẩn bị ở AWS
+### 2.3. AWS checklist
 
-| Chặng | Cần xác nhận |
+| Hop | What to confirm |
 | --- | --- |
-| Nguồn | Loại logs đã bật và xuất đến đúng nơi |
-| CloudWatch/S3 | Đúng account, region, log group/bucket/prefix |
-| Trigger/subscription | Có liên kết thực tới forwarder và chọn đúng bản ghi |
-| Quyền nguồn | Thành phần liên quan có quyền đọc/nhận dữ liệu cần thiết |
-| Quyền kích hoạt | Nguồn được phép gọi hoặc chuyển sự kiện tới thành phần đích |
-| Bí mật | Forwarder lấy được thông tin xác thực Datadog bằng cơ chế được chọn |
-| Egress | DNS, TLS, proxy/mạng nếu liên quan và endpoint đúng site |
-| Kết quả | Bản ghi mới xuất hiện đúng metadata trong Datadog |
+| Source | Desired log types enabled and routed to target destination |
+| CloudWatch/S3 | Right account, region, log group/bucket/prefix |
+| Trigger/subscription | Active link to forwarder matching intended records |
+| Source permissions | Component can read/receive required data |
+| Invoke permissions | Source is permitted to trigger or push events to target component |
+| Secrets | Forwarder retrieves Datadog credentials via chosen secret mechanism |
+| Egress | DNS, TLS, proxy/network if applicable, and site-matching endpoint |
+| Result | New records appear with accurate metadata in Datadog |
 
-Một log group có dữ liệu chưa chứng minh subscription hoạt động. Một Lambda invocation thành công cũng cần được đối chiếu với số bản ghi và phản hồi gửi, không chỉ trạng thái hàm.
+Data sitting in a log group does not prove the subscription works. A successful Lambda invocation likewise must be checked against processed record counts and outbound responses, not function status alone.
 
-### 2.4. Ứng dụng trên EC2 hoặc container có thể có nhiều tuyến
+### 2.4. EC2 or container apps may have multiple paths
 
-Một ứng dụng có thể gửi cùng logs qua Agent và qua CloudWatch rồi forwarder. Nếu cả hai tuyến đều hoạt động, có nguy cơ bản ghi lặp.
+An application might emit the same logs via the Agent and through CloudWatch plus a forwarder. Running both simultaneously risks duplicate records.
 
-Chọn tuyến chính theo nguồn và mục đích. Nếu chạy chồng để kiểm tra chuyển đổi, giới hạn thời gian/phạm vi và ghi rõ kết quả có thể lặp.
+Pick one primary route per source and goal. If overlapping intentionally to test a migration, bound duration and scope and document expected duplicates.
 
-Với workload serverless hoặc managed, chọn cơ chế được nguồn hỗ trợ. Không giả định có thể cài Agent bên trong mọi dịch vụ managed.
+For serverless or managed workloads, use a route supported by the service. Never assume you can install an Agent inside every managed cloud offering.
 
-## 3. Azure: Diagnostic settings và Event Hubs
+## 3. Azure: Diagnostic settings and Event Hubs
 
-### 3.1. Tuyến tiêu biểu
+### 3.1. Typical route
 
-Một mẫu thu logs Azure:
+An Azure log collection pattern:
 
 ```text
-Azure resource hoặc phạm vi Activity Log
-  → diagnostic/export settings phù hợp
+Azure resource or Activity Log scope
+  → appropriate diagnostic/export settings
   → Event Hubs
-  → thành phần log forwarding được hỗ trợ, ví dụ Azure Function tương ứng
+  → supported log forwarding component, e.g., corresponding Azure Function
   → Datadog
 ```
 
-Tùy tài khoản và sản phẩm, có thể có cách quản lý kết nối native hoặc đường triển khai khác được hỗ trợ. Cần xác định tuyến thực tế thay vì gộp mọi khả năng dưới tên Azure integration.
+Depending on account and product offerings, native integration options or other supported deployment paths may apply. Identify your actual pipeline instead of lumping everything under "Azure integration".
 
-### 3.2. Bật đúng loại dữ liệu
+### 3.2. Enable the right data types
 
-Resource logs, Activity Log và metrics có phạm vi khác nhau. Chọn metric export không tự tương đương đã bật mọi resource log.
+Resource logs, Activity Logs, and metrics cover different scopes. Enabling metric export does not turn on all resource logs.
 
-Category được hỗ trợ phụ thuộc loại tài nguyên. Trước khi cấu hình, ghi loại sự kiện cần quan sát và nơi nó được phát. Một resource đang chạy không bảo đảm đã xuất log chi tiết theo yêu cầu.
+Supported log categories depend on the resource type. Before configuring, list the event types needed for observability and where they originate. A running resource does not guarantee detailed logs are enabled.
 
-### 3.3. Event Hubs là một chặng vận hành
+### 3.3. Event Hubs is an operational hop
 
-Cần biết dữ liệu đi vào hub nào, thành phần nào tiêu thụ và cách quản lý tiến độ đọc/checkpoint theo triển khai.
+Know which hub receives data, which consumer reads it, and how read progress/checkpoints are managed in your deployment.
 
-| Nội dung | Câu hỏi |
+| Item | Question |
 | --- | --- |
-| Phạm vi hub | Namespace/hub nào nhận logs của nguồn? |
-| Quyền gửi | Nguồn diagnostic/export có quyền phù hợp không? |
-| Quyền đọc | Forwarder được phép nhận dữ liệu từ hub nào? |
-| Tiến độ tiêu thụ | Có backlog hoặc lỗi xử lý lặp không? |
-| Khả năng giữ | Dữ liệu còn trong phạm vi lưu giữ đủ cho lỗi tạm thời không? |
-| Forwarder | Có công suất và cấu hình đầu ra đúng không? |
+| Hub scope | Which namespace/hub receives logs from the source? |
+| Send permissions | Do diagnostic/export settings have send rights? |
+| Read permissions | Is the forwarder authorized to consume from that hub? |
+| Consumer progress | Is there a backlog or repeated processing errors? |
+| Retention | Does hub retention outlast temporary downstream outages? |
+| Forwarder | Does it have adequate capacity and correct output settings? |
 
-Tên Event Hubs namespace là một khái niệm của Azure, không phải Kubernetes namespace hay namespace tên metric.
+An Event Hubs namespace is an Azure resource grouping, distinct from a Kubernetes namespace or a metric namespace.
 
-### 3.4. Cấu hình ở đúng phạm vi
+### 3.4. Configure at the right scope
 
-Diagnostic settings của tài nguyên và cấu hình ở cấp subscription có thể phục vụ những nguồn khác nhau. Không cấu hình một nơi rồi giả định đã bao phủ mọi loại logs của subscription.
+Resource diagnostic settings and subscription-level configs can govern different log streams. Configuring one location does not automatically cover every log type across a subscription.
 
-Khi nhân rộng, cần theo dõi tài nguyên mới có được cấu hình theo chính sách tổ chức không. Danh sách tài nguyên thấy trong metrics không tự chứng minh danh sách nguồn logs đã đầy đủ.
+As environments grow, monitor whether newly created resources receive required diagnostic settings per org policy. Seeing a resource in metrics does not guarantee its logs are enabled and routed.
 
-### 3.5. Tránh chuyển tiếp chồng nhau
+### 3.5. Avoid overlapping forwarding
 
-Một nguồn có thể có nhiều diagnostic/export settings hoặc tuyến khác nhau. Nếu cùng bản ghi đến nhiều hub rồi cùng gửi Datadog, số log có thể tăng ngoài ý định.
+One resource can hold multiple diagnostic/export settings or overlapping routes. Sending identical records to multiple hubs that all ship to Datadog inflates log counts unexpectedly.
 
-Đối chiếu rule nguồn, hub/consumer và nơi nhận, đặc biệt sau một lần thay forwarder hoặc chuyển từ cấu hình thủ công sang quản lý tập trung.
+Audit source rules, hubs/consumers, and destinations—especially after changing forwarders or migrating from manual config to centralized automation.
 
-## 4. Google Cloud: Cloud Logging, Pub/Sub và Dataflow
+## 4. Google Cloud: Cloud Logging, Pub/Sub, and Dataflow
 
-### 4.1. Tuyến tiêu biểu
+### 4.1. Typical route
 
-Một mẫu được dùng cho logs Google Cloud:
+A common Google Cloud log pattern:
 
 ```text
-Dịch vụ hoặc ứng dụng
+Service or application
   → Cloud Logging
-  → log sink có filter
-  → Pub/Sub topic và subscription
-  → Dataflow/template hoặc thành phần chuyển tiếp Datadog được hỗ trợ
+  → log sink with filter
+  → Pub/Sub topic and subscription
+  → Dataflow template or supported Datadog forwarding component
   → Datadog
 ```
 
-Template hoặc phương thức cụ thể cần phù hợp với môi trường và khả năng đang được hỗ trợ. Không tự dựng một payload API từ message cloud mà bỏ qua lớp bao/định dạng nguồn nếu đã có đường chuyển tiếp phù hợp.
+Choose a template or mechanism compatible with your environment and current support matrix. Do not build a custom raw API payload from cloud messages while skipping standard envelope handling if a supported forwarding path already exists.
 
-### 4.2. Sink xác định tập đầu vào
+### 4.2. Sinks define the input set
 
-Filter của sink quyết định log nào được định tuyến. Cần kiểm tra project/phạm vi, loại resource, log name, mức độ hoặc thuộc tính theo câu hỏi quan sát.
+Sink inclusion filters decide which logs are routed. Verify project/org/folder scope, resource types, log names, severities, and attributes against observability needs.
 
-Một filter quá hẹp có thể bỏ sự kiện quan trọng. Một filter quá rộng có thể đưa dữ liệu ngoài nhu cầu và tăng khối lượng.
+Too narrow a filter drops critical events. Too broad a filter ingests noisy data and increases volume.
 
-Tạo sink không nên được hiểu là tự động replay toàn bộ lịch sử Cloud Logging. Khả năng xử lý dữ liệu cũ phải được xác nhận riêng.
+Creating a sink should not be assumed to backfill historical Cloud Logging records automatically. Historical processing capabilities must be verified separately.
 
-### 4.3. Danh tính ghi và danh tính xử lý
+### 4.3. Writer identity vs. processor identity
 
-Sink cần quyền publish tới đích theo cơ chế của nền tảng. Thành phần xử lý cần quyền đọc subscription, truy cập bí mật và những tài nguyên liên quan của tuyến.
+The sink needs permissions to publish to the destination per platform rules. The processing component needs permissions to read the subscription, access secrets, and manage pipeline resources.
 
-Danh tính của sink và danh tính chạy job không nhất thiết là cùng một chủ thể. Phân biệt chúng giúp xử lý lỗi publish khác với lỗi consume.
+The sink writer identity and the job runtime identity do not have to be the same principal. Separating them helps distinguish publish failures from consume failures.
 
-### 4.4. Pub/Sub backlog là bằng chứng quan trọng
+### 4.4. Pub/Sub backlog is key evidence
 
-Nếu nguồn tiếp tục publish nhưng subscriber/forwarder không xử lý kịp, backlog và tuổi message có thể tăng. Khả năng phục hồi phụ thuộc cấu hình lưu giữ, retry và tiến độ xử lý.
+If sources continue publishing while the subscriber/forwarder falls behind, subscription backlog and oldest unacked message age rise. Recovery depends on retention configuration, retries, and processing throughput.
 
-Không chỉ kiểm tra job Dataflow đang có trạng thái chạy. Cần xem nó đọc, xử lý và gửi thành công theo nhịp dữ liệu thực tế.
+Do not check only that a Dataflow job state says "running". Verify it actively pulls, parses, and ships records at the incoming data rate.
 
-### 4.5. Ba loại vị trí khác nhau
+### 4.5. Three distinct locations
 
-Một log có thể liên quan đến:
+A single log can involve:
 
-- Vị trí tài nguyên phát log.
-- Region của thành phần xử lý như job chuyển tiếp.
-- Datadog site nhận dữ liệu.
+- The region of the log-producing resource.
+- The region where the forwarding job runs.
+- The Datadog site receiving the telemetry.
 
-Không gán region của forwarder làm region ứng dụng nếu điều đó làm sai ngữ cảnh. Tag nguồn và cấu hình điểm đến phải được xác định riêng.
+Never stamp the forwarder's region as the application's region if doing so misleads investigations. Source tags and destination endpoints must be governed separately.
 
-## 5. So sánh các tuyến tiêu biểu
+## 5. Comparing typical routes
 
-| Khía cạnh | AWS | Azure | Google Cloud |
+| Aspect | AWS | Azure | Google Cloud |
 | --- | --- | --- | --- |
-| Nguồn trung gian thường gặp | CloudWatch Logs hoặc S3 theo dịch vụ | Diagnostic/export settings tới Event Hubs | Cloud Logging sink tới Pub/Sub |
-| Chuyển tiếp tiêu biểu | Datadog Forwarder theo nguồn hỗ trợ | Function hoặc cơ chế forwarding tương ứng | Dataflow/template hoặc thành phần được hỗ trợ |
-| Điểm chọn dữ liệu | Log group/filter, bucket/prefix hoặc phạm vi nguồn | Resource/category/settings | Sink scope/filter |
-| Tiến độ cần theo dõi | Trigger, xử lý sự kiện, lỗi/retry | Ingress, consumer/checkpoint, backlog | Publish, subscription, backlog, job output |
-| Lỗi quyền dễ phân biệt | Đọc nguồn/gọi forwarder/lấy bí mật | Xuất nguồn/đọc hub/lấy bí mật | Sink publish/job subscribe/lấy bí mật |
+| Common intermediate store | CloudWatch Logs or S3 per service | Diagnostic/export settings to Event Hubs | Cloud Logging sink to Pub/Sub |
+| Typical forwarder | Datadog Forwarder for supported sources | Function or equivalent forwarding mechanism | Dataflow template or supported component |
+| Selection point | Log group/filter, bucket/prefix, or source scope | Resource/category/settings | Sink scope/filter |
+| Progress to monitor | Triggers, event handling, errors/retries | Ingress, consumer/checkpoint, backlog | Publish, subscription, backlog, job output |
+| Permission boundaries | Read source / invoke forwarder / fetch secret | Export source / read hub / fetch secret | Sink publish / job subscribe / fetch secret |
 
-Bảng là bản đồ khái niệm. Không dùng nó thay cho chi tiết triển khai của một nguồn cụ thể hoặc giả định đây là các tuyến duy nhất.
+This table is a conceptual map. Do not treat it as complete implementation specs for any single source or assume these are the only supported paths.
 
-## 6. Giữ hợp đồng log qua các lớp bao cloud
+## 6. Preserve the log contract across cloud envelopes
 
-Nguồn cloud thường có envelope chứa bản ghi hoặc một batch. Forwarder cần xử lý đúng lớp đó rồi giữ nội dung và metadata cần thiết.
+Cloud sources typically wrap individual logs or batches inside an envelope. The forwarder must unwrap that envelope cleanly while preserving payload contents and key metadata.
 
-### 6.1. Số message không tự bằng số log
+### 6.1. Message count does not equal log count
 
-Một sự kiện gọi function có thể chứa nhiều bản ghi. Một message có thể mang một tập record. Số lần job/hàm chạy không nên được dùng trực tiếp làm số application logs.
+One function invocation can carry many log records. One queue message can hold a batch of records. Invocation or job execution counts must not be equated directly to application log counts.
 
-Khi kiểm chứng, đếm đơn vị bản ghi theo định dạng nguồn, không chỉ số invocation hoặc request đầu ra.
+When verifying delivery, count individual records per source format rather than invocations or outbound HTTP requests.
 
-### 6.2. Timestamp
+### 6.2. Timestamps
 
-Có thể có nhiều mốc:
+Multiple timestamps may exist:
 
 ```text
-Sự kiện tại ứng dụng
-  → ghi vào hệ thống cloud
-  → được chuyển tiếp
-  → Datadog tiếp nhận
+Event occurs at application
+  → written to cloud logging system
+  → forwarded
+  → ingested by Datadog
 ```
 
-Cần biết timestamp nào được pipeline nhận làm thời điểm log. Độ trễ xử lý hoặc backlog không nên bị che bằng cách tự đổi mọi timestamp thành giờ forwarder gửi.
+Confirm which timestamp pipelines select as the official log timestamp. Processing lag or backlog delays should not be masked by overwriting every timestamp with forwarding time.
 
-### 6.3. Service, source và tài nguyên
+### 6.3. Service, source, and resource context
 
-Giữ được ngữ cảnh như service/env/version khi phù hợp, account/project/subscription, region và định danh nguồn giúp tìm log đúng nơi.
+Preserving `service`/`env`/`version` where applicable alongside account/project/subscription, region, and resource identifiers makes logs easy to locate.
 
-`source` cần phù hợp với tích hợp/pipeline đang dùng. Một lớp bao cloud được parse không có nghĩa nội dung ứng dụng bên trong đã được nhận diện đầy đủ.
+`source` must match the intended integration/pipeline. Unwrapping a cloud envelope does not automatically mean inner application messages were parsed completely.
 
-Không đổi service của mọi log thành tên forwarder. Forwarder là thành phần vận chuyển; bản ghi cần giữ danh tính của ứng dụng hoặc dịch vụ nguồn theo hợp đồng.
+Never replace every log's `service` with the forwarder's name. The forwarder is transport infrastructure; records must retain the originating application or service identity per contract.
 
-## 7. Quyền, bí mật và ranh giới dữ liệu
+## 7. Permissions, secrets, and data boundaries
 
-### 7.1. Cấp quyền theo từng chặng
+### 7.1. Grant permissions per hop
 
-Một tuyến có thể cần các nhóm quyền khác nhau:
+A route typically requires distinct permission sets:
 
-- Bật/xuất logs tại nguồn.
-- Định tuyến hoặc publish sự kiện.
-- Đọc nguồn/stream/subscription.
-- Chạy function/job và dùng tài nguyên phụ trợ.
-- Đọc bí mật cần cho kết nối đầu ra.
-- Gửi dữ liệu tới organization Datadog.
+- Enabling/exporting logs at the source.
+- Routing or publishing events.
+- Reading sources/streams/subscriptions.
+- Running functions/jobs and auxiliary pipeline resources.
+- Reading credentials needed for outbound delivery.
+- Sending data to the Datadog organization.
 
-Cấp đúng phạm vi account, resource hoặc loại dữ liệu theo thiết kế. Khi lỗi, xác định chủ thể và hành động thất bại thay vì tăng mọi quyền cùng lúc.
+Scope permissions to the intended accounts, resources, and log types by design. When failures occur, isolate the failing principal and action rather than widening all permissions at once.
 
-### 7.2. Thông tin xác thực Datadog
+### 7.2. Datadog credentials
 
-Forwarder cần cơ chế lấy khóa/credential theo phương thức triển khai. Không đặt giá trị thật trong tài liệu hoặc log chẩn đoán.
+The forwarder needs a supported mechanism to fetch keys/credentials. Never store real keys in documentation or diagnostic logs.
 
-Khi luân chuyển khóa, cần biết thành phần đọc lại bí mật lúc nào và có cần áp dụng lại workload hay cấu hình không. Một tham chiếu bí mật trong template không tự chứng minh tiến trình đang dùng giá trị mới.
+When rotating keys, know when the component refreshes secrets and whether workloads or configs must be redeployed. Updating a secret reference in a template does not guarantee running processes switched to the new key.
 
-### 7.3. Chọn dữ liệu trước khi chuyển
+### 7.3. Filter data before forwarding
 
-Logs cloud có thể chứa nội dung ứng dụng hoặc dữ liệu quản trị nhạy cảm. Chọn category/filter và các bước xử lý theo nhu cầu.
+Cloud logs can include application payloads or sensitive administrative audit details. Select categories, filters, and processing rules deliberately.
 
-Nếu một trường không nên rời một ranh giới, đặt xử lý ở vị trí đáp ứng yêu cầu đó. Chính sách không lập chỉ mục ở phía nhận không đồng nghĩa trường chưa từng được gửi.
+If a field must never cross a boundary, scrub it before that boundary. Non-indexing policies on the receiving side do not mean the field was never transmitted.
 
-Không dùng khóa hoặc dữ liệu thật của khách hàng làm fixture. Một chuỗi thử có schema rõ đủ để kiểm tra tuyến.
+Never use real keys or customer records as test fixtures. Schema-accurate synthetic strings are enough to verify the route.
 
-## 8. Buffer, retry và dữ liệu đến muộn
+## 8. Buffering, retries, and late-arriving data
 
-Các dịch vụ trung gian có thể giữ hoặc thử lại dữ liệu trong giới hạn cấu hình. Những khả năng đó không tạo bộ đệm vô hạn hoặc bảo đảm đúng một lần cho mọi tuyến.
+Intermediate cloud services buffer and retry within configured limits. Those capabilities do not provide infinite buffering or universal exactly-once guarantees.
 
-Cần xác định:
+Determine:
 
-| Câu hỏi | Tác động |
+| Question | Impact |
 | --- | --- |
-| Dữ liệu được giữ ở chặng nào? | Biết phạm vi phục hồi khi đích lỗi |
-| Thời gian/giới hạn giữ là gì? | Backlog kéo dài có thể vượt khả năng đọc lại |
-| Retry ở nguồn hay forwarder? | Có thể có nhiều lớp thử lại |
-| Kết quả không rõ được xử lý thế nào? | Có nguy cơ gửi lại một bản ghi đã nhận |
-| Dữ liệu lỗi parse đi đâu? | Không nên bị mất âm thầm |
-| Có tín hiệu dữ liệu bị bỏ không? | Giúp đánh giá tính đầy đủ |
+| At which hop is data retained? | Defines recovery window when downstream fails |
+| What are retention time/size limits? | Extended backlogs may exceed replay limits |
+| Do retries happen at source or forwarder? | Multiple retry layers may interact |
+| How are ambiguous outcomes handled? | Risk of resending an already-received record |
+| Where do unparseable records go? | Must not vanish silently |
+| Are dropped-data signals emitted? | Helps assess completeness |
 
-Sau khi output phục hồi, logs cũ có thể đến cùng dữ liệu mới. Dashboard, truy vấn và monitor cần đọc theo timestamp cùng độ trễ thực tế.
+Once outputs recover, older backlogged logs can arrive mixed with new logs. Dashboards, searches, and monitors must account for event timestamps and real ingestion lag.
 
-Một trạng thái “running” của function/job không chứng minh backlog đang giảm. Xem tốc độ vào/ra, lỗi và tuổi dữ liệu khi thông tin được hỗ trợ.
+A function/job reporting "running" does not prove backlogs are shrinking. Check input/output rates, errors, and oldest data age where telemetry exists.
 
-## 9. Tránh thu trùng giữa nhiều tuyến
+## 9. Prevent duplicate collection across multiple routes
 
-Các tình huống điển hình:
+Typical overlap scenarios:
 
-| Tình huống | Nguy cơ |
+| Scenario | Risk |
 | --- | --- |
-| Agent thu app logs, đồng thời cloud log stream gửi cùng nội dung | Hai bản sao của cùng sự kiện |
-| Nhiều subscription/rule chuyển cùng log group | Forwarding lặp |
-| Diagnostic settings chồng nhau | Cùng log đến nhiều tuyến rồi cùng Datadog |
-| Nhiều sink khớp cùng tập logs | Cùng bản ghi được publish/forward nhiều lần |
-| Giữ tuyến cũ sau khi chuyển sang tuyến mới | Khối lượng và count tăng ngoài dự kiến |
+| Agent collects app logs while cloud log stream ships identical content | Duplicate copies of every event |
+| Multiple subscriptions/rules forward the same log group | Duplicate forwarding |
+| Overlapping diagnostic settings | Same logs enter multiple hubs all shipping to Datadog |
+| Multiple sinks match the same logs | Records published/forwarded multiple times |
+| Keeping the old route active after migrating to a new one | Unexpected spikes in volume and counts |
 
-Metadata hơi khác nhau không làm hai bản sao trở thành hai sự kiện nghiệp vụ riêng. Cần xác định nguồn và một tuyến chính cho mỗi tập bản ghi.
+Slightly different metadata does not turn two copies into distinct business events. Define one primary route per source and record set.
 
-Nếu có chạy chồng để đối chiếu, ghi thời gian, nguồn cùng cách đánh dấu phép thử. Không giả định Datadog tự dedup mọi log giống message.
+When running parallel routes briefly to validate a cutover, document timeframe, scope, and test markers. Never assume Datadog automatically deduplicates logs with matching messages.
 
-## 10. Kiểm chứng đầu cuối bằng bản ghi tổng hợp
+## 10. End-to-end verification with a synthetic record
 
-Chuẩn bị một sự kiện mới ở nguồn được phép, ví dụ:
+Emit a new synthetic event in an authorized source, for example:
 
 ```json
 {
@@ -313,113 +313,113 @@ Chuẩn bị một sự kiện mới ở nguồn được phép, ví dụ:
 }
 ```
 
-Đây là nội dung ứng dụng minh họa, không phải payload trigger hay schema API của mọi nhà cung cấp.
+This is an illustrative application payload, not a trigger envelope or provider API schema.
 
-### Bước 1: xác nhận ở hệ thống cloud nguồn
+### Step 1: verify in the source cloud system
 
-Tìm bản ghi mới tại log group, resource log hoặc Cloud Logging tương ứng. Ghi timestamp, tài nguyên và phạm vi account/project/subscription.
+Locate the new record in the corresponding log group, resource log, or Cloud Logging view. Record timestamp, resource, and account/project/subscription scope.
 
-Nếu chưa có ở nguồn, kiểm tra việc bật log/category hoặc cách ứng dụng gửi, chưa cần sửa Datadog pipeline.
+If missing at the source, verify log/category enablement or application emission before touching Datadog pipelines.
 
-### Bước 2: xác nhận rule định tuyến
+### Step 2: verify routing rules
 
-- AWS: đúng log group/subscription hoặc object/prefix và trigger.
-- Azure: đúng diagnostic/export settings cùng hub nhận.
-- Google Cloud: đúng sink scope/filter và đích topic.
+- AWS: right log group/subscription or bucket/prefix and trigger.
+- Azure: right diagnostic/export settings and target hub.
+- Google Cloud: right sink scope/filter and target topic.
 
-Dùng một bản ghi có thể khớp điều kiện một cách rõ ràng. Không sửa filter rộng toàn tài khoản chỉ vì một fixture chưa được chọn.
+Use a test record that clearly satisfies filter conditions. Never widen account-wide filters just because a test fixture failed to match.
 
-### Bước 3: xác nhận thành phần chuyển tiếp
+### Step 3: check the forwarding component
 
-Kiểm tra lỗi quyền, parse, bí mật, mạng và phản hồi output. Nếu có backlog hoặc dữ liệu lỗi, xác định vị trí cùng tuổi dữ liệu.
+Inspect permission errors, parsing failures, secrets access, network egress, and output responses. If a backlog or dead-letter queue exists, check item locations and ages.
 
-Một lần chạy thành công chỉ là một bằng chứng. Cần biết nó có chứa và xử lý bản ghi thử không theo khả năng chẩn đoán của thành phần.
+One successful function run is only partial evidence; confirm via component diagnostics that it actually processed your test record.
 
-### Bước 4: tìm trong Datadog
+### Step 4: search in Datadog
 
-Chọn đúng organization/site, khoảng thời gian và service/env. Nếu trường đã parse phù hợp, một truy vấn logs minh họa:
+Select the right organization/site, timeframe, and `service`/`env`. Once parsed appropriately, an illustrative query is:
 
 ```text
 service:learning-checkout-api env:lab @event_name:cloud_log_route_test
 ```
 
-Cú pháp giả định `event_name` là thuộc tính tùy chỉnh được nhận diện. Nếu nội dung còn ở một lớp message chưa parse, kiểm tra pipeline tương ứng.
+This syntax assumes `event_name` is parsed as a custom attribute. If content remains inside an unparsed message, check the pipeline before assuming the log never arrived.
 
-### Bước 5: kiểm tra nội dung và metadata
+### Step 5: inspect content and metadata
 
-Xác nhận:
+Confirm:
 
-- Đúng sự kiện mới, không chỉ dữ liệu cũ.
-- Timestamp hợp lý.
-- Service/env và resource nguồn đúng.
-- Source/pipeline nhận diện phù hợp.
-- Không có bản sao ngoài kế hoạch.
-- Không có nội dung thật hoặc bí mật trong dữ liệu thử.
+- The exact newly emitted event appears, not old historical entries.
+- Timestamp is reasonable.
+- `service`/`env` and source resource identifiers match.
+- `source`/pipeline identified the format properly.
+- No unintended duplicates exist.
+- No real customer data or secrets appear in test telemetry.
 
-Nếu không tìm thấy, kiểm tra cả chính sách tìm kiếm/lưu giữ và quyền ở phía Datadog. Sự vắng mặt trong Explorer không đủ để kết luận chặng cloud forwarding chắc chắn chưa gửi.
+If absent, check Datadog search/retention policies and permissions as well. Absence in Explorer alone does not prove cloud forwarding failed to transmit.
 
-## 11. Theo dõi chất lượng và khối lượng khi vận hành
+## 11. Monitoring quality and volume in operations
 
-Một danh mục tuyến nên có:
+Maintain a route inventory containing:
 
-| Mục | Nội dung |
+| Item | Details |
 | --- | --- |
-| Nguồn | Dịch vụ, loại logs và phạm vi tài nguyên |
-| Rule chọn | Subscription/filter/category/sink tương ứng |
-| Thành phần chuyển tiếp | Tên logic, nơi chạy và phiên bản/template được quản lý |
-| Chủ sở hữu | Nhóm nguồn và nhóm vận hành tuyến |
-| Điểm đến | Organization/site Datadog |
-| Bí mật | Tham chiếu cùng quy trình luân chuyển, không chứa giá trị |
-| Kiểm chứng | Fixture và query dữ liệu mới |
-| Giới hạn | Độ trễ, lưu giữ trung gian, retry và khả năng đọc lại |
+| Source | Service, log types, and resource scope |
+| Selection rule | Matching subscription/filter/category/sink |
+| Forwarding component | Logical name, runtime location, and managed version/template |
+| Owners | Source owners and pipeline operators |
+| Destination | Target Datadog organization/site |
+| Secrets | Secret reference and rotation procedure, never the value |
+| Verification | Fixture and query for new records |
+| Limits | Latency, intermediate retention, retries, and replayability |
 
-Theo dõi khối lượng theo service/tài khoản/tuyến phù hợp, lỗi gửi, backlog, tuổi dữ liệu và nguồn im lặng ngoài dự kiến.
+Monitor volume by service/account/route, shipping errors, backlogs, data age, and unexpectedly silent sources.
 
-Một nguồn không có log mới có thể vì không có hoạt động, bị tắt xuất logs, mất quyền hoặc tuyến lỗi. Cần dữ liệu sức khỏe để phân biệt thay vì tự xem bằng 0.
+A silent source might reflect zero activity, disabled logging, revoked permissions, or a broken pipeline. Health telemetry distinguishes idle systems from broken ones instead of assuming zero means healthy.
 
-## 12. Chi phí cần nhìn trên toàn tuyến
+## 12. View cost across the entire route
 
-Có thể có sử dụng ở logging nguồn, lưu trữ, luồng/hàng đợi, function/job chuyển tiếp, mạng và Datadog. Cách tính cụ thể phụ thuộc nhà cung cấp, sản phẩm và cấu hình thực tế.
+Usage costs can accrue at source logging, storage, streams/queues, forwarding functions/jobs, networking, and Datadog. Exact billing depends on providers, products, and active configurations.
 
-Các quyết định có ý nghĩa:
+Meaningful cost controls:
 
-- Chọn loại logs cần cho câu hỏi vận hành.
-- Tránh rule chuyển tiếp chồng nhau.
-- Loại log lặp hoặc trường không cần ở vị trí phù hợp.
-- Giữ khả năng điều tra cho những sự kiện quan trọng.
-- Theo dõi thay đổi khối lượng khi thêm category/tài nguyên mới.
-- Hiểu lọc trước một chặng khác với giảm indexing/lưu giữ sau intake.
+- Select only log categories needed for operational questions.
+- Eliminate overlapping forwarding rules.
+- Drop noisy logs or redundant fields at the right boundary.
+- Preserve diagnostic visibility for critical errors.
+- Watch volume changes when onboarding new categories or resources.
+- Understand pre-forwarding filtering vs. post-intake indexing/retention limits.
 
-Không giảm dữ liệu chỉ bằng cách làm mất mọi bằng chứng của lỗi hiếm. Cần cân bằng khối lượng với khả năng phát hiện và giải thích sự cố.
+Do not cut volume blindly by erasing evidence of rare failures. Balance volume against detection and investigation needs.
 
-## 13. Những lỗi thường gặp
+## 13. Common mistakes
 
-| Triệu chứng | Hướng kiểm tra |
+| Symptom | What to check |
 | --- | --- |
-| Metrics cloud có nhưng logs không có | Nguồn logs, category và tuyến forwarding riêng |
-| Log có ở cloud nhưng không được chuyển | Subscription/sink/filter, trigger và quyền theo chặng |
-| Function/job chạy nhưng không có dữ liệu mới | Tập sự kiện, lỗi parse/output, backlog và đích |
-| Có backlog tăng | Công suất, lỗi downstream, retry hoặc giới hạn |
-| Logs đến sai service | Mapping nguồn, envelope và cấu hình pipeline |
-| Region hiển thị là nơi forwarder chạy | Metadata nguồn bị thay bằng metadata vận chuyển |
-| Số log cao hơn kỳ vọng | Nhiều tuyến chồng, batch nhiều records hoặc retry tạo bản sao |
-| Logs cũ chưa xuất hiện sau tạo route | Không có khả năng backfill tự động như giả định |
-| Dữ liệu ngoài cửa sổ | Timestamp nguồn, độ trễ và cách parse thời gian |
-| Đổi khóa xong tuyến lỗi | Cách đọc bí mật và cấu hình tiến trình thực tế |
+| Cloud metrics arrive, logs do not | Separate log sources, categories, and forwarding route |
+| Logs exist in cloud, never forwarded | Subscriptions/sinks/filters, triggers, and per-hop permissions |
+| Function/job runs, no new logs appear | Event selection, parse/output errors, backlog, and destination |
+| Growing backlog | Capacity, downstream errors, retries, or limits |
+| Logs arrive under wrong service | Source mapping, envelope unwrapping, and pipeline config |
+| Region shows forwarder's location | Origin metadata overwritten by transport metadata |
+| Higher log count than expected | Overlapping routes, multi-record batches, or retry duplicates |
+| Old logs missing after creating route | No automatic historical backfill as assumed |
+| Data outside search window | Source timestamp, lag, and date parsing |
+| Route breaks right after key rotation | Secret refresh behavior and active process configuration |
 
-## 14. Bài thực hành thiết kế một tuyến cloud logs
+## 14. Practice exercise: design a cloud log route
 
-Chọn một trong ba nền tảng hoặc một tình huống được giao:
+Choose one of the three cloud platforms or an assigned scenario:
 
-1. Xác định nguồn và loại logs cần lấy.
-2. Vẽ từng chặng từ nguồn tới Datadog.
-3. Ghi phạm vi account/project/subscription và region liên quan.
-4. Liệt kê rule chọn cùng danh tính/quyền ở từng chặng.
-5. Mô tả cách cấp bí mật và chọn site đúng.
-6. Xác định buffer, retry, dữ liệu lỗi và khả năng đọc lại.
-7. Tạo hoặc thiết kế một bản ghi tổng hợp mới.
-8. Đối chiếu nguồn, route, forwarder và dữ liệu nhận được.
-9. Kiểm tra một nguy cơ thu trùng và một nguy cơ bỏ sót.
-10. Ghi chủ sở hữu, tín hiệu sức khỏe và cách dừng/chuyển tuyến.
+1. Identify the source and log types to collect.
+2. Diagram every hop from source to Datadog.
+3. Document account/project/subscription scope and relevant regions.
+4. List selection rules and identities/permissions at each hop.
+5. Describe secret provisioning and target site selection.
+6. Define buffering, retries, failed-record handling, and replayability.
+7. Emit or design a new synthetic record.
+8. Verify source, route, forwarder, and ingested record.
+9. Identify one duplicate-collection risk and one data-loss risk.
+10. Document owners, health signals, and decommissioning/migration steps.
 
-Kết quả đạt yêu cầu khi người học giải thích được bản ghi đi qua những ranh giới nào và chặng nào đã có bằng chứng. AWS, Azure và Google Cloud có các thành phần khác nhau, nhưng việc thu logs vào Datadog đều cần nguồn đúng, tuyến đúng, quyền đúng cùng kiểm chứng dữ liệu mới đầu cuối.
+The exercise is complete when you can trace which boundaries each record crosses and cite concrete evidence at each verified hop. While AWS, Azure, and Google Cloud use different primitives, collecting logs into Datadog consistently depends on right sources, right routes, right permissions, and end-to-end verification with new records.

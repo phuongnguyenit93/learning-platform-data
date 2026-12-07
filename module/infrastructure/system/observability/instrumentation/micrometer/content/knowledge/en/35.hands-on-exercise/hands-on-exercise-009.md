@@ -1,68 +1,68 @@
-# Đo thao tác bất đồng bộ với đường lỗi, hủy và retry được kiểm chứng
+# Measure Asynchronous Operations with Verified Error, Cancellation, and Retry Paths
 
-Trong bài thực hành này, bạn sẽ instrument một job bất đồng bộ được triển khai bằng CompletableFuture. Job có thể hoàn tất thành công, thất bại do lỗi tạm thời, thất bại vĩnh viễn hoặc bị caller hủy. Với lỗi tạm thời, runner được phép retry một số lần có giới hạn.
+In this hands-on exercise, you will instrument an asynchronous job implemented with `CompletableFuture`. The job can complete successfully, fail due to a transient error, fail permanently, or be cancelled by the caller. For transient errors, the runner is allowed a bounded number of retries.
 
-Mục tiêu là đo đúng thời lượng của một attempt và toàn bộ job, đồng thời chứng minh bằng test rằng lỗi, cancellation và retry được xử lý đúng. Bài dùng Timer.Sample và MeterRegistry để đo thời gian, Counter để đếm attempt/retry/kết quả, MockClock để điều khiển thời gian và một retry scheduler giả lập để test không phụ thuộc vào sleep.
+The goal is to accurately measure the duration of a single attempt and the whole job, while proving through tests that errors, cancellation, and retries are handled properly. The exercise uses `Timer.Sample` and `MeterRegistry` to measure duration, `Counter` to count attempts/retries/outcomes, `MockClock` to control time, and a simulated retry scheduler so tests do not depend on `sleep`.
 
-## Kết quả cần đạt
+## Expected Outcomes
 
-Sau khi hoàn thành, bạn có thể:
+After completing this exercise, you will be able to:
 
-- Đo một CompletableFuture từ lúc bắt đầu công việc đến khi future hoàn tất.
-- Phân biệt thời lượng một attempt với thời lượng toàn job.
-- Ghi nhận success, failure và cancelled bằng tập tag outcome hữu hạn.
-- Chỉ retry lỗi được phân loại là tạm thời và giới hạn số lần retry.
-- Không retry khi operation bị hủy.
-- Chuyển cancellation từ future kết quả đến future của attempt đang chạy.
-- Kiểm tra count, totalTime, retry count và exception bằng test xác định.
-- Giải thích giới hạn của CompletableFuture.cancel(true) đối với công việc đang chạy.
+- Measure a `CompletableFuture` from when work starts until the future completes.
+- Distinguish the duration of a single attempt from the duration of the whole job.
+- Record `success`, `failure`, and `cancelled` using a bounded `outcome` tag set.
+- Retry only errors classified as transient and bound the retry count.
+- Never retry when an operation is cancelled.
+- Propagate cancellation from the result future to the currently running attempt future.
+- Verify count, totalTime, retry count, and exceptions using deterministic tests.
+- Explain the limitations of `CompletableFuture.cancel(true)` on running work.
 
-## Bối cảnh bài toán
+## Problem Context
 
-Một dịch vụ tạo báo cáo gọi một dependency bất đồng bộ. Dependency có thể trả kết quả sau một khoảng thời gian, ném lỗi hoặc bị hủy. Một số lỗi mạng có thể thử lại; lỗi dữ liệu không hợp lệ không nên retry.
+A report generation service calls an asynchronous dependency. The dependency may return a result after some time, throw an error, or be cancelled. Some network errors can be retried; invalid data errors should not be retried.
 
-Runner nhận một operation trả về CompletableFuture và điều phối tối đa N lần retry sau attempt đầu tiên. Ví dụ maxRetries bằng 2 có nghĩa tối đa 3 attempt:
+The runner accepts an operation returning a `CompletableFuture` and coordinates up to N retries after the initial attempt. For example, `maxRetries` equal to 2 means at most 3 attempts:
 
 ~~~text
 Attempt 1
-  ├─ success  → hoàn tất job
-  ├─ failure không retry được → hoàn tất lỗi
-  ├─ cancelled → hủy job, không retry
-  └─ lỗi tạm thời → chờ retry
+  ├─ success  → complete job
+  ├─ non-retryable failure → complete with error
+  ├─ cancelled → cancel job, do not retry
+  └─ transient error → wait for retry
                     Attempt 2
-                      ├─ success → hoàn tất job
-                      ├─ failure cuối cùng → hoàn tất lỗi
-                      └─ lỗi tạm thời → có thể chạy Attempt 3
+                      ├─ success → complete job
+                      ├─ final failure → complete with error
+                      └─ transient error → may run Attempt 3
 ~~~
 
-Job có hai cấp thời gian:
+The job has two timing levels:
 
-| Timer | Bắt đầu | Kết thúc | Ý nghĩa |
+| Timer | Starts | Ends | Meaning |
 |---|---|---|---|
-| job.attempt.duration | Khi một attempt bắt đầu | Khi attempt success, failure hoặc cancelled | Độ trễ của từng lần gọi dependency |
-| job.duration | Khi caller bắt đầu job | Khi job có kết quả cuối cùng hoặc bị hủy | Thời gian end-to-end, bao gồm cả khoảng chờ retry |
+| job.attempt.duration | When an attempt starts | When the attempt succeeds, fails, or is cancelled | Latency of each dependency call |
+| job.duration | When the caller starts the job | When the job reaches a final state or is cancelled | End-to-end duration, including retry wait intervals |
 
-Các Counter:
+The Counters:
 
-| Meter | Khi tăng | Tag |
+| Meter | When incremented | Tags |
 |---|---|---|
-| job.attempts | Trước mỗi lần gọi operation | Không cần tag |
-| job.retries | Khi một retry được lên lịch thành công | Không cần tag |
-| job.completed | Khi job có trạng thái cuối cùng | outcome=success, failure hoặc cancelled |
+| job.attempts | Before each operation invocation | No tags needed |
+| job.retries | When a retry is successfully scheduled | No tags needed |
+| job.completed | When the job reaches a final state | `outcome=success`, `failure`, or `cancelled` |
 
-Không thêm attempt number, request ID, exception message hoặc trace ID làm metric tag. Attempt number đã được phản ánh bằng Counter; outcome chỉ có ba giá trị hữu hạn.
+Do not add attempt number, request ID, exception message, or trace ID as metric tags. Attempt count is already reflected by the Counter; `outcome` has only three bounded values.
 
-## Vì sao không đo bằng Timer.record quanh lời gọi async?
+## Why Not Measure with Timer.record Around the Async Call?
 
-Đoạn code sau không đo thời gian xử lý thực tế:
+The code below does not measure actual processing time:
 
 ~~~java
 timer.record(() -> client.fetchAsync());
 ~~~
 
-Lệnh fetchAsync thường trả về CompletableFuture ngay sau khi submit công việc. Timer.record dừng khi phương thức trả future, nên số đo chủ yếu là thời gian khởi tạo hoặc submit, không phải thời gian chờ dependency hoàn tất.
+`fetchAsync` usually returns a `CompletableFuture` immediately after submitting work. `Timer.record` stops when the method returns the future, so the measurement mostly captures initialization or submission time, not the time waiting for the dependency to finish.
 
-Với công việc bất đồng bộ, tạo Timer.Sample trước khi bắt đầu và dừng sample trong callback hoàn tất:
+For asynchronous work, create a `Timer.Sample` before starting and stop the sample inside the completion callback:
 
 ~~~java
 Timer.Sample sample = Timer.start(registry);
@@ -76,11 +76,11 @@ source.whenComplete((value, error) -> {
 });
 ~~~
 
-Đây mới là điểm kết thúc phù hợp cho thời lượng attempt. Bài thực hành sẽ mở rộng ví dụ để xử lý cả cancellation, lỗi đồng bộ lúc tạo future và retry.
+That is the proper endpoint for attempt duration. This exercise expands the example to handle cancellation, synchronous errors when creating the future, and retries.
 
-## Thiết kế API điều phối retry
+## Design the Retry Coordination API
 
-Tạo một abstraction cho lịch retry. Ứng dụng thật dùng ScheduledExecutorService; test dùng scheduler thủ công để quyết định chính xác khi nào retry chạy.
+Create an abstraction for retry scheduling. The real application uses `ScheduledExecutorService`; tests use a manual scheduler to decide precisely when retries run.
 
 ~~~java
 import java.time.Duration;
@@ -95,9 +95,9 @@ public interface Cancellable {
 }
 ~~~
 
-Đặt RetryScheduler và Cancellable trong hai file Java riêng vì cả hai là public top-level type. Các ví dụ tiếp theo giả định chúng nằm cùng package với runner.
+Place `RetryScheduler` and `Cancellable` in two separate Java files since both are public top-level types. The following examples assume they are in the same package as the runner.
 
-Adapter dùng scheduler thật:
+Adapter using a real scheduler:
 
 ~~~java
 import java.time.Duration;
@@ -121,7 +121,7 @@ public final class ExecutorRetryScheduler implements RetryScheduler {
 }
 ~~~
 
-Runner nhận operation, số retry tối đa, độ trễ retry và predicate phân loại lỗi. maxRetries không bao gồm attempt đầu tiên.
+The runner accepts the operation, maximum retries, retry delay, and error-classification predicate. `maxRetries` excludes the initial attempt.
 
 ~~~java
 import java.time.Duration;
@@ -389,30 +389,30 @@ public final class AsyncJobRunner<T> {
 }
 ~~~
 
-Điểm cần chú ý trong runner:
+Key points in the runner:
 
-- Timer.Sample tổng được tạo một lần khi caller gọi execute; nó dừng khi result có trạng thái cuối.
-- Mỗi attempt có Timer.Sample riêng; sample dừng khi future của attempt hoàn tất.
-- Lỗi đồng bộ khi operation.apply ném exception cũng được ghi vào attempt timer.
-- Retry chỉ chạy khi attempt thất bại, số retry chưa vượt maxRetries và predicate trả true.
-- Cancellation không đi qua nhánh retry.
-- Future trả về theo dõi active attempt và hủy future đó khi caller hủy result.
-- Retry đang chờ cũng được hủy khi result bị hủy.
-- Tag outcome chỉ có success, failure và cancelled.
+- The overall `Timer.Sample` is created once when the caller invokes `execute`; it stops when `result` reaches a final state.
+- Each attempt has its own `Timer.Sample`; the sample stops when the attempt's future completes.
+- Synchronous errors when `operation.apply` throws an exception are also recorded into the attempt timer.
+- Retries run only when an attempt fails, the retry count has not exceeded `maxRetries`, and the predicate returns `true`.
+- Cancellation does not enter the retry branch.
+- The returned future tracks the active attempt and cancels that future when the caller cancels `result`.
+- A pending retry is also cancelled when `result` is cancelled.
+- The `outcome` tag has only `success`, `failure`, and `cancelled`.
 
-Trong ứng dụng thật, operation.apply nên khởi chạy công việc và trả future nhanh chóng. Không thực hiện I/O blocking bên trong lời gọi này trên thread xử lý request.
+In a real application, `operation.apply` should initiate work and return a future quickly. Do not perform blocking I/O inside this call on the request-handling thread.
 
-## Giới hạn quan trọng của cancellation
+## Important Limitation of Cancellation
 
-CompletableFuture.cancel(true) đánh dấu future là cancelled và chuyển yêu cầu hủy đến source future trong ví dụ. Tuy nhiên, CompletableFuture không bảo đảm interrupt công việc đang chạy trong mọi trường hợp. Chẳng hạn, future được tạo từ supplyAsync không nhất thiết dừng được computation chỉ vì caller gọi cancel(true).
+`CompletableFuture.cancel(true)` marks the future as cancelled and forwards the cancel request to the source future in the example. However, `CompletableFuture` does not guarantee interrupting running work in all cases. For instance, a future created with `supplyAsync` does not necessarily stop the computation merely because the caller called `cancel(true)`.
 
-Muốn dừng công việc thực sự, adapter của dependency phải hỗ trợ cancellation: hủy HTTP request, đóng stream, cancel database query hoặc kiểm tra cancellation token trong vòng lặp. Runner có thể bảo đảm trạng thái logical job là cancelled, không retry và ghi metric cancelled; khả năng dừng tài nguyên bên dưới phụ thuộc API của dependency.
+To truly stop the work, the dependency's adapter must support cancellation: aborting HTTP requests, closing streams, cancelling database queries, or checking a cancellation token inside loops. The runner can guarantee the logical job state is cancelled, skip retries, and record the `cancelled` metric; the ability to stop underlying resources depends on the dependency's API.
 
-Không retry CancellationException. Nếu một client dùng exception riêng để biểu diễn cancellation, hãy ánh xạ nó thành cancellation trước khi đưa vào retry classifier.
+Do not retry `CancellationException`. If a client uses its own exception to represent cancellation, map it to cancellation before passing it to the retry classifier.
 
-## Scheduler thủ công cho test xác định
+## Manual Scheduler for Deterministic Tests
 
-Test không nên chờ một khoảng thời gian thật để retry chạy. Scheduler giả lập lưu task vào queue và chỉ chạy khi test gọi runNext:
+Tests should not wait for real time to pass for retries to run. A simulated scheduler stores tasks in a queue and runs them only when the test calls `runNext`:
 
 ~~~java
 import java.time.Duration;
@@ -438,11 +438,11 @@ public final class ManualRetryScheduler implements RetryScheduler {
 }
 ~~~
 
-Scheduler này bỏ qua thời gian delay nhưng giữ nguyên quyết định có schedule retry hay không. Test tự advance MockClock để mô phỏng thời gian attempt và thời gian chờ. Khi chạy ứng dụng thật, thay scheduler này bằng ExecutorRetryScheduler.
+This scheduler ignores the delay duration while preserving the decision of whether a retry was scheduled. The test advances `MockClock` itself to simulate attempt duration and wait time. When running the real application, replace this scheduler with `ExecutorRetryScheduler`.
 
-## Chuẩn bị registry và helper trong test
+## Prepare Registry and Helpers in Tests
 
-SimpleMeterRegistry lưu meter trong bộ nhớ; MockClock giúp test đặt elapsed time chính xác:
+`SimpleMeterRegistry` stores meters in memory; `MockClock` lets tests set elapsed time precisely:
 
 ~~~java
 import io.micrometer.core.instrument.MockClock;
@@ -455,7 +455,7 @@ SimpleMeterRegistry registry =
 ManualRetryScheduler scheduler = new ManualRetryScheduler();
 ~~~
 
-Tạo runner chỉ retry lỗi transient:
+Create a runner that only retries transient errors:
 
 ~~~java
 AsyncJobRunner<String> runner = new AsyncJobRunner<>(
@@ -466,7 +466,7 @@ AsyncJobRunner<String> runner = new AsyncJobRunner<>(
         error -> error instanceof TransientGatewayException);
 ~~~
 
-Với maxRetries bằng 1, tổng số attempt tối đa là 2. Định nghĩa exception dùng trong test:
+With `maxRetries` equal to 1, the maximum total number of attempts is 2. Define the exceptions used in tests:
 
 ~~~java
 public class TransientGatewayException extends RuntimeException {
@@ -482,13 +482,13 @@ public class PermanentJobException extends RuntimeException {
 }
 ~~~
 
-Đặt mỗi exception class trong file riêng nếu khai báo là public. Các lớp test bên dưới cũng là các file test riêng và dùng chung package với những helper trong bài.
+Put each exception class in its own file if declared `public`. The test classes below are also separate test files sharing the same package as the helpers in this exercise.
 
-Trong mỗi test, tạo registry mới và đóng registry sau khi assertion hoàn tất. Không dùng registry static chung cho nhiều test vì meter count và totalTime sẽ tích lũy giữa các lần chạy.
+In each test, create a fresh registry and close it after assertions finish. Do not share a static registry across multiple tests because meter counts and `totalTime` will accumulate across runs.
 
-## Test 1: attempt thành công
+## Test 1: Successful Attempt
 
-Future được test giữ lại để điều khiển thời điểm hoàn tất:
+The future is held by the test to control completion timing:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -541,11 +541,11 @@ class AsyncJobRunnerSuccessTest {
 }
 ~~~
 
-Test chứng minh Timer không dừng khi execute trả future. Nó chỉ ghi nhận sau khi source hoàn tất. Cả attempt timer và job timer bằng 120 ms vì job chỉ có một attempt và không có thời gian chờ retry.
+The test proves that the Timer does not stop when `execute` returns the future. It only records after `source` completes. Both `attemptTimer` and `jobTimer` equal 120 ms because the job has only one attempt and no retry wait time.
 
-## Test 2: lỗi tạm thời rồi retry thành công
+## Test 2: Transient Failure Then Successful Retry
 
-Attempt đầu thất bại sau 40 ms. Test advance thêm 20 ms để mô phỏng thời gian chờ, chạy retry thủ công, rồi hoàn tất attempt thứ hai sau 70 ms:
+The first attempt fails after 40 ms. The test advances another 20 ms to simulate wait time, runs the retry manually, and completes the second attempt after 70 ms:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -616,11 +616,11 @@ class AsyncJobRunnerRetryTest {
 }
 ~~~
 
-Tổng thời lượng job là 130 ms: 40 ms attempt đầu, 20 ms chờ retry và 70 ms attempt thứ hai. Tổng thời lượng các attempt chỉ là 110 ms. Hai số đo trả lời hai câu hỏi vận hành khác nhau.
+Total job duration is 130 ms: 40 ms for the first attempt, 20 ms waiting for retry, and 70 ms for the second attempt. The total duration across attempts is only 110 ms. The two measurements answer two different operational questions.
 
-## Test 3: lỗi vĩnh viễn không được retry
+## Test 3: Permanent Failures Are Not Retried
 
-Lỗi validation hoặc dữ liệu không hợp lệ không nên tiêu tốn thêm request:
+Validation or invalid-data errors should not consume additional requests:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -668,11 +668,11 @@ class AsyncJobRunnerPermanentFailureTest {
 }
 ~~~
 
-Test xác nhận retry classifier quyết định lỗi nào có thể thử lại. Không dùng exception class hoặc message tùy ý làm metric tag; classifier chỉ dùng chúng trong logic ứng dụng.
+The test verifies that the retry classifier decides which errors can be retried. Do not use arbitrary exception classes or messages as metric tags; the classifier uses them strictly inside application logic.
 
-## Test 4: caller hủy khi attempt đang chạy
+## Test 4: Caller Cancels While an Attempt Is Running
 
-Khi caller hủy job, runner phải hủy future đang hoạt động, ghi outcome cancelled và không schedule retry:
+When the caller cancels the job, the runner must cancel the active future, record outcome `cancelled`, and schedule no retry:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -726,11 +726,11 @@ class AsyncJobRunnerCancellationTest {
 }
 ~~~
 
-Test này xác nhận cancellation được chuyển từ future kết quả đến source future trong ví dụ. Với HTTP client hoặc database client thật, cần test thêm adapter của client để xác nhận request hoặc query bên dưới được hủy.
+This test verifies that cancellation propagates from the result future to the source future in the example. With a real HTTP client or database client, also test the client adapter to ensure the underlying request or query is aborted.
 
-## Test 5: hủy trong lúc đang chờ retry
+## Test 5: Cancelling While Waiting for Retry
 
-Cancellation cũng phải loại bỏ retry đã được schedule nhưng chưa chạy:
+Cancellation must also remove a retry that was scheduled but has not yet run:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -769,7 +769,7 @@ class AsyncJobRunnerCancelPendingRetryTest {
         assertThat(result.cancel(false)).isTrue();
         assertThat(scheduler.pendingTasks()).isZero();
 
-        // Không gọi scheduler.runNext(): attempt tiếp theo không được chạy.
+        // Do not call scheduler.runNext(): the next attempt must not run.
         assertThat(calls.get()).isEqualTo(1);
         assertThat(registry.get("job.attempts").counter().count()).isEqualTo(1.0);
         assertThat(registry.get("job.retries").counter().count()).isEqualTo(1.0);
@@ -781,84 +781,84 @@ class AsyncJobRunnerCancelPendingRetryTest {
 }
 ~~~
 
-Test này dùng registry và runner mới. Nó chứng minh runner hủy task retry đang chờ và không tạo attempt mới sau khi job đã bị hủy.
+This test uses a fresh registry and runner. It proves the runner cancels the pending retry task and does not create a new attempt after the job has been cancelled.
 
-## Kiểm tra đồng hồ và meter identity
+## Verify Clock and Meter Identity
 
-MockClock phải được truyền vào chính SimpleMeterRegistry dùng để tạo Timer.Sample. Nếu sample dùng system clock trong khi test chỉ advance một MockClock khác, duration không thể bằng giá trị mong đợi.
+`MockClock` must be passed into the very same `SimpleMeterRegistry` used to create `Timer.Sample`. If samples use the system clock while the test advances a different `MockClock`, durations will not match expected values.
 
-Mỗi test nên kiểm tra ít nhất:
+Each test should assert at least:
 
-| Assertion | Điều được bảo vệ |
+| Assertion | What is protected |
 |---|---|
-| job.attempts.count | Mỗi lần gọi operation được đếm một lần |
-| job.retries.count | Chỉ retry được schedule mới được đếm |
-| attempt timer count | Mỗi attempt kết thúc tạo đúng một observation |
-| attempt timer totalTime | Đo đúng khoảng thời gian của attempt |
-| job timer totalTime | Bao gồm cả thời gian chờ retry |
-| job.completed outcome | Chỉ ghi một trạng thái cuối cùng cho job |
-| result.isCancelled hoặc exception cause | Hành vi trả về vẫn đúng với caller |
+| `job.attempts.count` | Each operation invocation is counted once |
+| `job.retries.count` | Only scheduled retries are counted |
+| attempt timer count | Each finished attempt produces one observation |
+| attempt timer totalTime | Measures the exact duration of attempts |
+| job timer totalTime | Includes retry wait time |
+| `job.completed` outcome | Records only one final state per job |
+| `result.isCancelled` or exception cause | Return behavior remains accurate for the caller |
 
-Timer được chọn theo name và tag. Khi test tìm meter, dùng đúng tag outcome. Một meter tồn tại nhưng count bằng 0 không chứng minh phép đo đã hoàn tất.
+Timers are selected by name and tags. When a test looks up a meter, specify the exact `outcome` tag. A meter existing with count equal to 0 does not prove the measurement completed.
 
-## Những tình huống bổ sung cần tự thử
+## Additional Scenarios to Try Yourself
 
-Sau khi các test chính chạy đúng, mở rộng bài thực hành với các tình huống:
+After the main tests pass, extend the exercise with these scenarios:
 
-1. Attempt đầu ném RuntimeException đồng bộ trước khi trả CompletableFuture. Attempt timer vẫn phải được ghi là failure.
-2. Operation trả về null. Runner phải hoàn tất job bằng lỗi cấu hình và không để future treo.
-3. Hai lỗi transient liên tiếp với maxRetries bằng 1. Chỉ có hai attempt; lỗi thứ hai là lỗi cuối cùng.
-4. Dependency tự hủy source future. Job kết quả cũng phải thành cancelled và không retry.
-5. Retry scheduler từ chối task. Job phải kết thúc bằng lỗi schedule thay vì treo vô hạn.
-6. Caller hủy sau khi job đã hoàn tất. cancel phải trả false và không tạo thêm meter observation.
-7. Hai job chạy đồng thời. Timer.Sample và state retry phải độc lập giữa hai job.
+1. The first attempt throws a `RuntimeException` synchronously before returning a `CompletableFuture`. The attempt timer must still record `failure`.
+2. The operation returns `null`. The runner must complete the job with a configuration error rather than leaving the future hanging.
+3. Two consecutive transient errors with `maxRetries` equal to 1. There are only two attempts; the second error is the final error.
+4. The dependency cancels the source future itself. The result job must also become `cancelled` with no retry.
+5. The retry scheduler rejects the task. The job must finish with a scheduling error instead of hanging indefinitely.
+6. The caller cancels after the job has already completed. `cancel` must return `false` and create no extra meter observations.
+7. Two jobs run concurrently. `Timer.Sample` and retry state must be independent between the two jobs.
 
-Các trường hợp này giúp phát hiện race condition quanh active future, retry task và trạng thái hoàn tất cuối cùng. Không lưu Timer.Sample hoặc future đang chạy trong field dùng chung của singleton service.
+These cases help uncover race conditions around active futures, retry tasks, and final completion state. Do not store `Timer.Sample` or an active future in a shared field of a singleton service.
 
-## Mở rộng: thêm Observation hoặc tracing
+## Extension: Adding Observation or Tracing
 
-Bài thực hành dùng Timer.Sample để đo duration bất đồng bộ. Nếu cần tạo span cho job, có thể thêm Observation quanh logical job, nhưng không giữ Observation.Scope mở xuyên qua thời gian chờ hoặc chuyển thread. Scope gắn với execution context của thread hiện tại; mở ở một thread và đóng ở thread khác có thể làm sai việc khôi phục context.
+This exercise uses `Timer.Sample` to measure asynchronous duration. If you need to create a span for the job, you can add an `Observation` around the logical job, but do not keep `Observation.Scope` open across waiting periods or thread switches. A Scope is bound to the current thread's execution context; opening on one thread and closing on another can corrupt context restoration.
 
-Một hướng triển khai là giữ Observation trong state của logical job, mở và đóng scope ngắn trong từng callback cần đặt Observation hiện tại, đồng thời dùng Micrometer Context Propagation khi context phải đi qua executor hoặc reactive scheduler. Gọi observation.error(exception) cho lỗi cuối cùng và observation.stop() đúng một lần khi job kết thúc. Retry attempt có thể có Observation riêng nếu cần phân tích từng lần gọi dependency.
+One implementation approach is to store the `Observation` in the logical job's state, open and close short scopes inside each callback where the current Observation is needed, and use Micrometer Context Propagation when context must cross executors or reactive schedulers. Call `observation.error(exception)` for the final error and `observation.stop()` exactly once when the job ends. Retry attempts can have their own child Observations if you need to analyze each dependency call.
 
-Không tạo span cho mọi retry chỉ vì có Counter retry. Chọn ranh giới theo câu hỏi điều tra: một span cho toàn job giúp nhìn end-to-end; span con cho từng attempt giúp thấy dependency call và thời gian chờ retry.
+Do not create a span for every retry simply because a retry Counter exists. Choose boundaries based on diagnostic questions: one span for the whole job provides an end-to-end view; child spans per attempt show dependency calls and retry wait gaps.
 
-## Tiêu chí hoàn thành
+## Completion Criteria
 
-- [ ] Timer tổng chỉ dừng khi job có kết quả cuối cùng hoặc bị hủy.
-- [ ] Timer attempt dừng khi từng future attempt hoàn tất.
-- [ ] Lỗi đồng bộ khi khởi chạy operation vẫn được đo.
-- [ ] Lỗi transient được retry đúng giới hạn.
-- [ ] Lỗi permanent không được retry.
-- [ ] Cancellation không kích hoạt retry.
-- [ ] Hủy job đang chạy chuyển cancellation đến future attempt.
-- [ ] Hủy job đang chờ retry loại bỏ task retry.
-- [ ] Exception cuối cùng vẫn được truyền về caller.
-- [ ] Tag outcome chỉ có success, failure và cancelled.
-- [ ] Test dùng MockClock và scheduler giả lập, không dùng Thread.sleep().
-- [ ] Test chứng minh job duration bao gồm thời gian chờ retry.
-- [ ] State của từng job độc lập khi có nhiều operation đồng thời.
+- [ ] Overall timer stops only when the job reaches a final result or is cancelled.
+- [ ] Attempt timer stops when each attempt future completes.
+- [ ] Synchronous errors when starting an operation are still measured.
+- [ ] Transient errors are retried within limits.
+- [ ] Permanent errors are not retried.
+- [ ] Cancellation does not trigger retries.
+- [ ] Cancelling a running job propagates cancellation to the attempt future.
+- [ ] Cancelling a job waiting for retry removes the retry task.
+- [ ] Final exceptions propagate back to the caller.
+- [ ] The `outcome` tag has only `success`, `failure`, and `cancelled`.
+- [ ] Tests use `MockClock` and a simulated scheduler, without `Thread.sleep()`.
+- [ ] Tests prove job duration includes retry wait time.
+- [ ] Per-job state is independent when multiple operations run concurrently.
 
-## Kết quả mong đợi
+## Expected Results
 
-Với kịch bản một attempt lỗi sau 40 ms, chờ retry 20 ms rồi thành công sau 70 ms, các số đo phải là:
+For a scenario where one attempt fails after 40 ms, waits 20 ms for retry, and succeeds after 70 ms, the measurements must be:
 
 | Meter | Tag | Count | Total |
 |---|---|---:|---:|
 | job.attempt.duration | outcome=failure | 1 | 40 ms |
 | job.attempt.duration | outcome=success | 1 | 70 ms |
 | job.duration | outcome=success | 1 | 130 ms |
-| job.attempts | Không có | 1 series | 2 |
-| job.retries | Không có | 1 series | 1 |
+| job.attempts | None | 1 series | 2 |
+| job.retries | None | 1 series | 1 |
 | job.completed | outcome=success | 1 | 1 |
 
-Kết quả này thể hiện sự khác nhau giữa thời lượng dependency attempt và thời lượng người gọi phải chờ toàn bộ job. Với cancellation, outcome phải là cancelled và retry không tăng. Với lỗi permanent, outcome cuối là failure và không có retry được schedule.
+These results demonstrate the difference between dependency attempt duration and the duration the caller waits for the entire job. For cancellation, the outcome must be `cancelled` and retries must not increment. For permanent errors, the final outcome is `failure` and no retry is scheduled.
 
-## Tài liệu tham khảo
+## References
 
 - [Micrometer Timers and Timer.Sample](https://docs.micrometer.io/micrometer/reference/concepts/timers.html)
 - [Micrometer Observation](https://docs.micrometer.io/micrometer/reference/observation.html)
 - [Micrometer Context Propagation](https://docs.micrometer.io/context-propagation/reference/)
 - [Java CompletableFuture](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/CompletableFuture.html)
 
-Bài thực hành hoàn tất khi metrics phản ánh đúng cả từng attempt và toàn bộ job, đồng thời các test chứng minh success, failure, cancellation và retry. Dùng Timer.Sample để dừng phép đo tại callback hoàn tất, giữ outcome có cardinality thấp, giới hạn retry theo loại lỗi và kiểm tra cancellation ở cả attempt đang chạy lẫn retry đang chờ. Khi tích hợp dependency thật, xác minh thêm khả năng hủy I/O bên dưới vì trạng thái cancelled của CompletableFuture không tự bảo đảm computation đã dừng.
+This exercise is complete when metrics accurately reflect both individual attempts and the whole job, and tests prove success, failure, cancellation, and retry behavior. Use `Timer.Sample` to stop measurement in completion callbacks, keep outcome cardinality low, bound retries by error type, and test cancellation on both active attempts and pending retries. When integrating a real dependency, also verify cancellation of underlying I/O because a cancelled `CompletableFuture` state alone does not guarantee the computation has stopped.

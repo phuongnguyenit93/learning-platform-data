@@ -1,270 +1,270 @@
-# Đánh giá Standard Indexing và Flex Logs theo workload
+# Evaluating Standard Indexing and Flex Logs by workload
 
-Không phải mọi nhóm logs được đọc với cùng tần suất. Logs cần cho phản ứng sự cố tức thời có cách sử dụng khác những bản ghi chi tiết chỉ được tra khi điều tra một tình huống cũ. Chọn lớp lưu và truy vấn cần bắt đầu từ workload sử dụng dữ liệu, không chỉ từ khối lượng logs.
+Not all log groups are read with the same frequency. Logs needed for immediate incident response are used differently from detailed records looked up only when investigating an older situation. Choosing storage and query tiers must start from the workload using the data, not solely from log volume.
 
-Trong Datadog, Standard Indexing và Flex Logs phục vụ các mô hình sử dụng có trọng tâm khác nhau. Standard Indexing là lựa chọn cần đánh giá cho dữ liệu thường xuyên được tìm kiếm và dùng trong quy trình vận hành nhanh. Flex Logs tách cách quản lý lưu trữ và năng lực truy vấn, giúp đánh giá những tập dữ liệu cần giữ và phân tích theo một mô hình sử dụng khác.
+In Datadog, Standard Indexing and Flex Logs serve usage models with different focuses. Standard Indexing is the option to evaluate for data frequently searched and used in fast operational workflows. Flex Logs separates storage management from query compute capacity, allowing evaluation of datasets that need to be retained and analyzed under a different usage pattern.
 
-Lựa chọn cụ thể phụ thuộc tính năng tài khoản, cấu hình, dữ liệu và yêu cầu. Bài học đưa ra cách đánh giá có bằng chứng, tránh giả định Flex là archive hoặc hai lớp hỗ trợ mọi phép phân tích và cảnh báo như nhau.
+The specific choice depends on account features, configuration, data, and requirements. This lesson provides an evidence-based evaluation approach, avoiding assumptions that Flex is an archive or that both tiers support all analyses and alerts identically.
 
-## 1. Workload ở đây là gì?
+## 1. What is a workload here?
 
-Workload không chỉ là service phát log. Nó là cách con người và hệ thống sử dụng một tập dữ liệu:
+A workload is not just the service emitting logs. It is how people and systems use a dataset:
 
 ```text
-Tập logs nào
-  + được hỏi câu gì
-  + bao lâu một lần
-  + trong cửa sổ bao rộng
-  + phải có kết quả nhanh đến đâu
-  + dùng tính năng nào
+Which log set
+  + is asked what questions
+  + how often
+  + over how wide a window
+  + how quickly results are needed
+  + using which features
 ```
 
-Cùng logs checkout có thể phục vụ:
+The same checkout logs may serve:
 
-- Người trực xem lỗi trong vài phút gần nhất.
-- Kỹ sư tìm một request cụ thể của hôm trước.
-- Nhóm phân tích xem nhóm lỗi trên một khoảng dài hơn.
-- Một monitor đánh giá điều kiện định kỳ.
-- Một cuộc điều tra thưa nhưng có nhiều query cùng lúc.
+- On-call responders checking errors in the last few minutes.
+- Engineers looking up a specific request from the previous day.
+- Analysts reviewing error groups over a longer span.
+- A monitor evaluating a condition periodically.
+- An infrequent investigation involving many concurrent queries.
 
-Một cấu hình phù hợp cho câu hỏi đầu chưa chắc tối ưu cho mọi câu hỏi còn lại.
+A configuration suited for the first question is not necessarily optimal for all remaining questions.
 
-## 2. Hai mô hình cần được hiểu đúng
+## 2. Two models to understand accurately
 
 ### 2.1. Standard Indexing
 
-Standard Indexing phục vụ tập logs được chọn vào lớp indexing tương ứng để tìm kiếm và sử dụng theo các khả năng sản phẩm hỗ trợ. Cần hiểu rule chọn, retention, quyền và những đối tượng đang phụ thuộc vào tập đó.
+Standard Indexing serves logs selected into the corresponding indexing tier for search and use via supported product capabilities. Understand selection rules, retention, permissions, and objects depending on that set.
 
-Khi dữ liệu được dùng thường xuyên, yêu cầu phản ứng nhanh và tích hợp chặt với quy trình vận hành, đây là một phương án cần đánh giá trực tiếp bằng các query thực tế.
+When data is used frequently, requires fast response, and integrates tightly with operational workflows, this is an option to evaluate directly with realistic queries.
 
-Không suy mọi log được intake đều tự vào Standard Indexing. Bộ lọc, exclusion, giới hạn và cách routing có thể làm tập dữ liệu khác nhau.
+Do not assume every ingested log enters Standard Indexing automatically. Filters, exclusions, limits, and routing can make datasets differ.
 
 ### 2.2. Flex Logs
 
-Flex Logs cung cấp mô hình lưu dữ liệu và sử dụng năng lực tính cho truy vấn theo khả năng được hỗ trợ. Việc đánh giá cần xem cả lượng giữ và cách người dùng phát query, thay vì chỉ số logs tiếp nhận.
+Flex Logs provides a model for storing data and consuming compute capacity for queries according to supported capabilities. Evaluation must examine both retained volume and how users issue queries, rather than ingested log counts alone.
 
-Một tập dữ liệu giữ lâu nhưng truy vấn theo từng đợt có thể có hồ sơ sử dụng khác tập được dashboard và nhiều người mở liên tục.
+A dataset kept long-term but queried in bursts can have a different usage profile from one opened continuously by dashboards and many users.
 
-Cần kiểm tra loại truy vấn, phạm vi dữ liệu, tài nguyên truy vấn, tính đồng thời và các khả năng được tài khoản cung cấp. Không mặc định mọi thao tác chạy trên Standard đều có cùng semantics hoặc mức đáp ứng trên Flex.
+Verify query types, data scope, query resources, concurrency, and capabilities provided by the account. Do not assume every operation running on Standard has the same semantics or responsiveness on Flex.
 
-### 2.3. Flex Logs khác archive
+### 2.3. Flex Logs differs from archives
 
-Archive thường là đường ghi logs vào nơi lưu trữ và có thể cần quy trình khôi phục/phân tích riêng trước khi sử dụng theo mục đích.
+An archive is typically a path writing logs to storage and may require a separate restoration/analysis workflow before intended use.
 
-Flex Logs là một lớp dữ liệu có khả năng truy vấn theo cơ chế Flex được cấu hình. Không gọi nó là một bucket archive hay mặc định mọi truy vấn đều phải qua cùng quy trình rehydration.
+Flex Logs is a data tier queryable through the configured Flex mechanism. Do not call it an archive bucket or assume all queries must go through the same rehydration workflow.
 
-Ngược lại, có archive không tự làm dữ liệu trở thành Flex Logs. Hai khả năng cần được thiết kế và kiểm chứng riêng.
+Conversely, having an archive does not automatically make data into Flex Logs. The two capabilities must be designed and verified separately.
 
-## 3. So sánh theo tiêu chí sử dụng
+## 3. Comparing by usage criteria
 
-| Tiêu chí | Standard Indexing cần được đánh giá thế nào? | Flex Logs cần được đánh giá thế nào? |
+| Criterion | How should Standard Indexing be evaluated? | How should Flex Logs be evaluated? |
 | --- | --- | --- |
-| Tần suất query | Phù hợp quy trình đọc thường xuyên đến mức nào? | Mô hình query theo đợt hoặc thưa ảnh hưởng sử dụng ra sao? |
-| Độ gấp | Query vận hành có đạt thời gian cần phản ứng không? | Có đáp ứng thời gian điều tra chấp nhận được không? |
-| Retention | Tập logs cần tìm thường xuyên phải giữ bao lâu? | Có lợi ích khi giữ dữ liệu cho những câu hỏi xa hơn không? |
-| Phạm vi query | Filter, group và phép tính đại diện chạy thế nào? | Cửa sổ rộng, nhiều nhóm và compute truy vấn hoạt động thế nào? |
-| Đồng thời | Nhiều người/đối tượng đọc có ổn định không? | Tài nguyên và chính sách query đáp ứng lúc nhiều người điều tra không? |
-| Tính năng bắt buộc | Monitor, dashboard, phân tích và liên kết nào đang dùng? | Những khả năng đó có được hỗ trợ trên đúng dataset/tài khoản không? |
-| Quản lý sử dụng | Lượng dữ liệu theo chính sách index/retention | Lượng giữ cùng hồ sơ query/compute và các khoản sử dụng liên quan |
-| Vận hành | Routing, quyền, retention và phụ thuộc | Thêm cách quản lý lớp dữ liệu và năng lực query tương ứng |
+| Query frequency | How well does it fit frequent read workflows? | How does a bursty or infrequent query pattern affect usage? |
+| Urgency | Do operational queries meet required response times? | Does it meet acceptable investigation times? |
+| Retention | How long must frequently searched logs be kept? | Is there value in keeping data for older questions? |
+| Query scope | How do representative filters, groups, and aggregations run? | How do wide windows, high cardinality groups, and query compute behave? |
+| Concurrency | Are multiple concurrent readers/objects stable? | Do query resources and policies handle multiple simultaneous investigators? |
+| Mandatory features | Which monitors, dashboards, analytics, and links are used? | Are those capabilities supported on that exact dataset/account? |
+| Usage management | Data volume per index/retention policy | Retained volume plus query/compute profile and related usage |
+| Operations | Routing, permissions, retention, and dependencies | Additional management of data tier and corresponding query capacity |
 
-Bảng không phải bảng giá hay cam kết thời gian phản hồi. Các kết luận cần được xác nhận bằng cấu hình và dữ liệu thực tế.
+This table is not a pricing sheet or response-time SLA. Conclusions must be verified against actual configurations and data.
 
-## 4. Những điều kiện bắt buộc phải kiểm tra trước chi phí
+## 4. Mandatory conditions to check before cost
 
-Một phương án không đạt nhu cầu chức năng thì không thể được chọn chỉ vì ước lượng sử dụng thấp hơn.
+An option that fails functional requirements cannot be chosen simply because estimated usage is lower.
 
-### 4.1. Có thể tìm dữ liệu cần thiết không?
+### 4.1. Can the required data be found?
 
-Kiểm tra đầy đủ query đại diện: tìm ID, full-text khi cần, filter thuộc tính, group theo facet, phép measure hoặc khả năng phân tích liên quan.
+Test full representative queries: ID lookups, full-text where needed, attribute filters, facet grouping, measures, or relevant analytics capabilities.
 
-Không lấy việc tìm được một message đơn giản làm bằng chứng mọi query phức tạp đều được hỗ trợ với cùng kết quả.
+Do not take finding a simple message as evidence that all complex queries are supported with the same results.
 
-### 4.2. Đối tượng vận hành có dùng được đúng lớp dữ liệu không?
+### 4.2. Can operational objects use the right data tier?
 
-Những khả năng như monitor, dashboard, notebook, API hoặc liên kết điều tra có yêu cầu riêng. Cần xác nhận đúng nguồn dữ liệu mà mỗi đối tượng có thể sử dụng trong tài khoản.
+Capabilities such as monitors, dashboards, notebooks, APIs, or investigation links have their own requirements. Confirm the exact data sources each object can use in your account.
 
-Một dataset tìm được trong một giao diện không tự chứng minh monitor hiện tại sẽ tiếp tục đọc nó. Nếu tính năng bắt buộc không được đáp ứng, thiết kế phải giữ hoặc bổ sung đường dữ liệu phù hợp.
+Finding a dataset in one UI view does not prove existing monitors will continue reading it. If a mandatory feature is unsupported, the design must preserve or add an appropriate data path.
 
-### 4.3. Thời gian phản ứng có đạt không?
+### 4.3. Are response times met?
 
-Ghi thời gian tối đa mà quy trình có thể chấp nhận để lấy được câu trả lời. Một query chạy tốt khi chỉ có một người chưa chắc phù hợp lúc nhiều người cùng xử lý sự cố.
+Record the maximum time a workflow can accept to obtain an answer. A query running well for a single user may not suit an incident with many simultaneous responders.
 
-Không thay một yêu cầu phản ứng bằng một con số trung bình của các query dễ. Kiểm tra những query và điều kiện đại diện cho tình huống cần dùng.
+Do not replace a response requirement with an average across easy queries. Test queries and conditions representative of the intended scenario.
 
-### 4.4. Quyền và retention có đúng không?
+### 4.4. Are permissions and retention correct?
 
-Dữ liệu phải còn khả dụng và người chịu trách nhiệm có quyền dùng đúng phạm vi. Một filter `env:prod` không tự là giới hạn truy cập.
+Data must still be available, and accountable people must have permission to use the proper scope. A filter like `env:prod` is not automatically an access restriction.
 
-Thời gian giữ và các lựa chọn sản phẩm phụ thuộc tài khoản. Cần xác nhận khả năng thật trước khi viết một chính sách hứa giữ hoặc tìm dữ liệu trong một khoảng nhất định.
+Retention periods and product options depend on the account. Confirm actual capabilities before writing a policy promising to keep or search data over a given span.
 
-## 5. Lập hồ sơ cho từng nhóm logs
+## 5. Profile each log group
 
-Một bảng đầu vào có thể gồm:
+An input table can include:
 
-| Thuộc tính | Nội dung cần đo/ghi |
+| Attribute | Details to measure/record |
 | --- | --- |
-| Nguồn | Service/source/env và chủ sở hữu |
-| Khối lượng | Bản ghi hoặc byte theo định nghĩa được dùng, cùng biến động |
-| Mục đích | Câu hỏi điều tra và quyết định cần hỗ trợ |
-| Tần suất query | Thường xuyên, theo ca trực, theo đợt hay hiếm |
-| Cửa sổ query | Ngắn/gần hiện tại hay rộng/xa hơn |
-| Kiểu query | Tìm chính xác, full-text, nhóm, measure hoặc phân tích khác |
-| Đồng thời | Số người/đối tượng có thể đọc cùng lúc theo thực tế |
-| Độ gấp | Thời gian chấp nhận được của quy trình |
-| Retention | Khoảng cần giữ có lý do |
-| Phụ thuộc | Monitor, dashboard, metric từ logs và quy trình liên quan |
-| Chính sách dữ liệu | Lọc, che, quyền và giới hạn nguồn |
+| Source | Service/source/env and owner |
+| Volume | Records or bytes per used definition, plus variability |
+| Purpose | Investigation questions and decisions to support |
+| Query frequency | Frequent, per shift, bursty, or rare |
+| Query window | Short/near-present or wide/older |
+| Query pattern | Exact match, full-text, grouping, measure, or other analytics |
+| Concurrency | Number of people/objects realistically reading simultaneously |
+| Urgency | Acceptable turnaround time for the workflow |
+| Retention | Justified retention span |
+| Dependencies | Monitors, dashboards, log-based metrics, and related workflows |
+| Data policy | Filtering, scrubbing, permissions, and source limits |
 
-Khối lượng cao không tự quyết định Flex. Một tập lớn có thể được query liên tục và yêu cầu phản ứng khác với tập lớn chỉ được đọc đôi khi.
+High volume does not automatically dictate Flex. A large set queried continuously with strict responsiveness needs differs from a large set read only occasionally.
 
-## 6. Ví dụ chia workload
+## 6. Examples of splitting workloads
 
-### 6.1. Logs lỗi phục vụ trực vận hành
+### 6.1. Error logs for on-call response
 
-Người trực thường tìm các lỗi mới, mở chi tiết và kết hợp traces trong lúc có ảnh hưởng. Có thể có monitor hoặc dashboard phụ thuộc.
+Responders regularly inspect recent errors, open details, and correlate with traces during impact. Monitors or dashboards may depend on them.
 
-Tiêu chí ưu tiên:
+Priority criteria:
 
-- Tính năng của quy trình phải được hỗ trợ.
-- Query quan trọng đáp ứng thời gian phản ứng.
-- Dữ liệu mới, timestamp và ngữ cảnh đúng.
-- Người trực không cần các bước thủ công ngoài quy trình dự kiến.
+- Workflow features must be supported.
+- Critical queries meet response times.
+- Data is fresh with accurate timestamps and context.
+- Responders do not need manual steps outside the intended workflow.
 
-Standard Indexing là phương án cần đánh giá cho nhóm này. Nếu muốn dùng một lớp khác, phải kiểm chứng toàn quy trình thay vì chỉ một query.
+Standard Indexing is the option to evaluate for this group. If using another tier is desired, verify the entire workflow rather than a single query.
 
-### 6.2. Logs request thành công rất nhiều, dùng để truy vết từng đợt
+### 6.2. High-volume successful request logs for burst tracing
 
-Một nhóm muốn giữ chi tiết lâu hơn nhưng chỉ đọc khi có một yêu cầu điều tra cụ thể. Query có thể bắt đầu từ service, khoảng thời gian và request ID.
+A team wants to keep details longer but only reads them when a specific investigation is requested. Queries may start from service, time range, and request ID.
 
-Flex Logs là phương án cần đánh giá theo lượng lưu cùng chi phí/độ trễ query thực tế. Cần thử cả tình huống tìm hẹp và tình huống điều tra phải mở rộng nhiều giờ hoặc nhiều ngày.
+Flex Logs is an option to evaluate based on retained volume and actual query cost/latency. Test both narrow lookups and investigations that must widen across many hours or days.
 
-### 6.3. Logs debug không còn mục đích
+### 6.3. Debug logs with no remaining purpose
 
-Không nên giữ mọi log debug lâu hơn chỉ vì một lớp có mô hình lưu trữ khác. Trước hết hỏi dữ liệu có giá trị sử dụng gì và có nội dung không cần thiết không.
+Do not keep all debug logs longer just because a tier has a different storage model. First ask what usable value the data holds and whether unnecessary content is present.
 
-Giảm log lặp, phạm vi debug hoặc trường dư từ nguồn có thể là cải tiến đúng hơn việc chỉ chuyển lớp lưu.
+Reducing repetitive logs, debug scope, or redundant fields at the source may be a better improvement than merely moving storage tiers.
 
-### 6.4. Workload hỗn hợp
+### 6.4. Mixed workloads
 
-Một service có thể có nhiều nhóm dữ liệu với nhu cầu khác nhau. Thiết kế theo loại sự kiện và quy trình sử dụng, giữ quy tắc rõ để người điều tra biết tìm ở đâu.
+A single service can have multiple data groups with different needs. Design by event type and usage workflow, keeping rules clear so investigators know where to look.
 
-Khả năng routing và mức chồng lấn được phép cần theo sản phẩm thực tế. Không tự nhân đôi logs từ nguồn vào hai tuyến để giả lập so sánh mà chưa hiểu khối lượng và bản ghi trùng.
+Routing capabilities and permitted overlap must follow the actual product. Do not duplicate logs from the source into two paths to simulate comparisons without understanding volume and duplicate records.
 
-## 7. Đánh giá query bằng một tập đại diện
+## 7. Evaluate queries with a representative set
 
 ```mermaid
 flowchart LR
-    W[Hồ sơ workload] --> Q[Bộ query đại diện]
-    Q --> F[Kiểm tra tính năng và kết quả]
-    F --> P[Đo thời gian và đồng thời]
-    P --> U[Đối chiếu sử dụng/chi phí thực tế]
-    U --> D[Chọn thiết kế và phạm vi]
-    D --> V[Thử triển khai nhỏ rồi xác nhận]
+    W[Workload profile] --> Q[Representative query suite]
+    Q --> F[Check features and results]
+    F --> P[Measure time and concurrency]
+    P --> U[Reconcile actual usage/cost]
+    U --> D[Choose design and scope]
+    D --> V[Small-scale rollout then verify]
 ```
 
-### 7.1. Chọn nhiều kiểu query
+### 7.1. Choose multiple query types
 
-| Kiểu | Ví dụ mục tiêu |
+| Type | Example goal |
 | --- | --- |
-| Tìm một sự kiện | Request hoặc event có ID đã biết |
-| Lọc nhóm lỗi | Service/env/outcome trong một cửa sổ |
-| Tìm nội dung | Thông điệp hoặc dấu hiệu trong message theo cú pháp hỗ trợ |
-| Group theo chiều ổn định | Region, route hoặc error type |
-| Phân tích measure | Duration/payload với đơn vị đúng |
-| Query rộng khi chưa biết nguyên nhân | Phạm vi lớn hơn trong dữ liệu được giữ |
+| Single event lookup | Request or event with a known ID |
+| Error group filtering | Service/env/outcome in a window |
+| Content search | Message text or signal using supported syntax |
+| Group by stable dimension | Region, route, or error type |
+| Measure analysis | Duration/payload with correct units |
+| Broad exploratory query | Larger scope in retained data when cause is unknown |
 
-Dùng những query thật sự cần, không chọn toàn query dễ để một phương án trông tốt hơn.
+Use queries truly needed; do not pick only easy queries to make an option look better.
 
-### 7.2. Giữ cùng tập đầu vào khi so kết quả
+### 7.2. Keep the same input set when comparing results
 
-Kiểm tra các phương án đang xem cùng quần thể hay hai tập đã có filter/sampling khác nhau. Khác count có thể do dữ liệu, không phải engine query.
+Verify whether options view the same population or two sets with different filters/sampling. Count differences may come from data differences, not the query engine.
 
-Nếu so trên các fixture hoặc bản sao được kiểm soát, ghi rõ phạm vi và thời gian. Tránh cộng các bản sao vào báo cáo traffic thật.
+If comparing on fixtures or controlled copies, record scope and duration clearly. Avoid adding copies into real traffic reports.
 
-### 7.3. Đọc cả giới hạn của kết quả
+### 7.3. Read result limits as well
 
-Xem số nhóm hiển thị, giới hạn query hoặc thông tin lựa chọn dữ liệu nếu được cung cấp. Một danh sách ít dòng không chứng minh tập nguồn ít bản ghi.
+Check displayed group limits, query limits, or data selection notices if provided. A short list does not prove the source set has few records.
 
-Với phép numeric, xác nhận kiểu và đơn vị. Với tỷ lệ, giữ đúng tử số/mẫu số. Lựa chọn lớp lưu không sửa một công thức sai.
+For numeric calculations, confirm type and unit. For ratios, preserve accurate numerators and denominators. Storage tier choice does not fix a wrong formula.
 
-## 8. Đo hiệu năng theo điều kiện sử dụng
+## 8. Measure performance under usage conditions
 
-Một phép đo hữu ích nên ghi:
+A useful measurement should record:
 
-- Query và cửa sổ.
-- Dữ liệu/phạm vi nhóm.
-- Thời điểm chạy và điều kiện tải liên quan.
-- Số query đồng thời.
-- Tài nguyên query/cấu hình được sử dụng nếu có.
-- Thời gian để có câu trả lời đủ dùng.
-- Lỗi, timeout hoặc kết quả không hoàn tất.
+- Query and window.
+- Data/group scope.
+- Execution time and relevant load conditions.
+- Concurrent query count.
+- Query resources/configuration used, if applicable.
+- Time until a usable answer is obtained.
+- Errors, timeouts, or incomplete results.
 
-Không coi một lần chạy nhanh là kết luận. Có thể cần lặp hữu hạn theo những điều kiện quan trọng và xem mức dao động, nhất là những query nặng.
+Do not treat a single fast run as conclusive. Bounded repetitions under key conditions may be necessary to observe variance, especially for heavy queries.
 
-### 8.1. Query lặp và query mới có thể khác
+### 8.1. Repeated and new queries can differ
 
-Cache, cách dữ liệu được tổ chức và tài nguyên sẵn có có thể ảnh hưởng kết quả. Ghi điều kiện thay vì chọn riêng lượt nhanh nhất.
+Caching, data organization, and available resources can affect results. Record conditions rather than cherry-picking only the fastest run.
 
-### 8.2. Sự cố có thể tạo một đợt query đồng thời
+### 8.2. Incidents can create query concurrency spikes
 
-Trong thời gian bình thường, chỉ một người đọc dữ liệu. Khi có sự cố, nhiều người và đối tượng có thể cùng query. Thiết kế cần kiểm tra tình huống đó ở phạm vi được phép.
+During normal times, only one person reads the data. During an incident, many people and objects may query simultaneously. The design must test that scenario within authorized scope.
 
-Một mô hình đáp ứng truy vấn thưa có thể cần cấu hình khác khi dùng như một lớp phân tích liên tục.
+A model suited for sparse queries may need different configuration when used as a continuous analytics layer.
 
-## 9. Hiểu chi phí trên toàn workload
+## 9. Understand cost across the entire workload
 
-Có thể dùng mô hình khái niệm:
+Use a conceptual model:
 
 ```text
-Tổng sử dụng liên quan =
-  tiếp nhận và xử lý
-  + giữ dữ liệu theo lớp đã chọn
-  + hoạt động/năng lực truy vấn
-  + chuyển tiếp/lưu trữ/khôi phục bổ sung nếu có
+Relevant total usage =
+  intake and processing
+  + data retention per selected tier
+  + query activity/capacity
+  + additional forwarding/archiving/restoration if any
 ```
 
-Đây là cách phân tích, không phải công thức hóa đơn hoặc cam kết mỗi mục luôn được tính riêng. Cách ghi nhận cụ thể cần xem tài khoản và dịch vụ thực tế.
+This is an analytical breakdown, not a billing formula or a guarantee that every item is billed separately. Specific accounting must be checked against your actual account and services.
 
-### 9.1. Lưu nhiều nhưng đọc ít
+### 9.1. Store much, read rarely
 
-Một lớp tách lưu và compute có thể có hồ sơ phù hợp hơn cho một số tập này. Phải xác nhận nhu cầu query và retention đáp ứng được, rồi đối chiếu thông tin sử dụng thực tế.
+A tier separating storage and compute may have a better-suited profile for some of these sets. Confirm query and retention needs are met, then reconcile against actual usage information.
 
-### 9.2. Đọc thường xuyên hoặc query rất rộng
+### 9.2. Read frequently or query very broadly
 
-Chi phí và tài nguyên query có thể trở thành phần quan trọng. Không chỉ lấy lượng lưu nhân một đơn giá giả định rồi kết luận đã tối ưu.
+Query cost and resources can become a significant part. Do not simply multiply stored volume by an assumed unit price and conclude optimization is achieved.
 
-### 9.3. Dữ liệu không cần thiết vẫn có chi phí
+### 9.3. Unnecessary data still carries cost
 
-Chuyển một nguồn lặp sang lớp khác không làm nó tự có giá trị. Giảm thu trùng, log không dùng và trường dư có thể cải thiện cả độ rõ lẫn lượng dữ liệu.
+Moving a repetitive source to another tier does not automatically make it valuable. Reducing duplicate collection, unused logs, and redundant fields can improve both clarity and data volume.
 
-### 9.4. Dùng cùng đơn vị khi ước lượng
+### 9.4. Use consistent units when estimating
 
-Byte nguồn, byte sau xử lý, dung lượng nén và lượng được báo cáo sử dụng có thể khác. Số request query cũng không tự mô tả cùng lượng công việc ở mọi query.
+Source bytes, post-processing bytes, compressed size, and reported usage volume can differ. Query request counts also do not describe the same amount of work across all queries.
 
-Ghi giả định và đối chiếu với số đo tài khoản để tránh một ước lượng có vẻ chính xác nhưng sai cơ sở.
+Record assumptions and reconcile with account metrics to avoid an estimate that looks precise but rests on the wrong basis.
 
-## 10. Giữ rõ quan hệ với ingestion, metrics và archive
+## 10. Keep relationships clear with ingestion, metrics, and archives
 
 ### Ingestion
 
-Standard/Flex là lựa chọn ở lớp dữ liệu và khả năng sử dụng tương ứng. Nếu log đã bị loại trước intake, chuyển lớp phía sau không tạo lại được nó.
+Standard/Flex are choices at the data tier and corresponding usability level. If a log was dropped before intake, switching downstream tiers cannot recreate it.
 
-### Metrics tạo từ logs
+### Log-based metrics
 
-Một metric suy ra có thể sử dụng tập đầu vào ở một giai đoạn khác với tập logs đang query. Cần xác định điểm tạo metric và ảnh hưởng của thay routing/lưu giữ theo khả năng sản phẩm.
+A derived metric can use an input set at a different stage than the queried log set. Determine the metric generation point and the impact of routing/retention changes per product capability.
 
-Không mặc định mọi monitor dùng metric từ logs sẽ đọc chính lớp logs mới hoặc bị ảnh hưởng theo cùng cách một log monitor.
+Do not assume every monitor using log-based metrics reads the new log tier or is affected the same way as a log monitor.
 
 ### Archive
 
-Archive có filter, đích, lifecycle và quy trình tìm lại riêng. Nếu thiết kế có cả Flex và archive, phải biết mỗi lớp giữ tập nào và vì sao.
+Archives have their own filters, destinations, lifecycles, and retrieval workflows. If a design includes both Flex and archives, know which set each tier holds and why.
 
-Đừng duy trì nhiều bản sao không có mục đích, nhưng cũng không bỏ một lớp dữ liệu cần thiết chỉ vì tên hai tính năng đều gợi ý giữ lâu.
+Do not maintain multiple copies without purpose, nor drop a necessary data tier just because two feature names both imply long-term storage.
 
-## 11. Thiết kế chính sách theo nhu cầu
+## 11. Design policies by requirement
 
-Một tài liệu ý định có thể như:
+An intent document might look like:
 
 ```yaml
 workload_policy_intent:
@@ -284,78 +284,78 @@ workload_policy_intent:
     action: review_source_collection_need
 ```
 
-Đây không phải cấu hình Datadog có thể nạp trực tiếp. Các candidate cần được kiểm chứng, và requirement phải chuyển thành các query/tính năng/thời gian cụ thể của tổ chức.
+This is not a directly loadable Datadog configuration. Candidates must be verified, and requirements must translate into your organization's specific queries, features, and durations.
 
-### Điều kiện không thương lượng
+### Non-negotiable conditions
 
-Nếu một tập dữ liệu là đầu vào của quy trình phản ứng quan trọng, phải xác nhận khả năng đó trước khi chuyển. Nếu một lớp không đáp ứng, giữ thiết kế phù hợp hoặc thay quy trình có chủ đích cùng bằng chứng.
+If a dataset feeds a critical response workflow, verify that capability before switching. If a tier fails to satisfy it, keep the suitable design or intentionally change the workflow with evidence.
 
-## 12. Triển khai thử và chuyển đổi
+## 12. Pilot rollout and transition
 
-1. Lập danh mục nguồn, query, monitor/dashboard và chủ sở hữu.
-2. Xác nhận những lớp dữ liệu cùng lựa chọn có trong tài khoản.
-3. Chọn một phạm vi nhỏ, không nhạy cảm để thử.
-4. Giữ fixture và query đại diện để so kết quả.
-5. Kiểm tra chức năng, thời gian, đồng thời và sử dụng.
-6. Xác định routing cùng nơi người dùng tìm dữ liệu mới.
-7. Cập nhật các đối tượng phụ thuộc theo khả năng hỗ trợ.
-8. Theo dõi lỗi, dữ liệu thiếu và khối lượng sau thay đổi.
-9. Ghi cách quay về cấu hình phù hợp nếu không đạt.
-10. Mở rộng khi tiêu chí đã được chứng minh.
+1. Inventory sources, queries, monitors/dashboards, and owners.
+2. Confirm available data tiers and options in the account.
+3. Choose a small, non-sensitive scope to test.
+4. Keep fixtures and representative queries to compare results.
+5. Check functionality, latency, concurrency, and usage.
+6. Define routing and where users find new data.
+7. Update dependent objects per supported capabilities.
+8. Monitor errors, missing data, and volume after changes.
+9. Document how to roll back to the appropriate configuration if criteria fail.
+10. Expand once criteria are proven.
 
-### Lịch sử không tự đổi lớp
+### History does not automatically change tiers
 
-Thay một rule từ thời điểm hiện tại không nên được hiểu là tự di chuyển hoặc viết lại mọi logs cũ. Khả năng di chuyển/lịch sử phải được xác nhận riêng.
+Changing a rule from the present moment forward should not be assumed to automatically migrate or rewrite all old logs. Migration/historical capabilities must be verified separately.
 
-Ghi khoảng nào được tìm ở đâu để người trực không nghĩ logs đã mất chỉ vì đang mở sai dataset.
+Document which period is searched where so on-call responders do not assume logs were lost merely because they opened the wrong dataset.
 
-## 13. Quyền, dữ liệu nhạy cảm và thời gian giữ
+## 13. Permissions, sensitive data, and retention period
 
-Mô hình lưu trữ khác không làm dữ liệu tự ít nhạy cảm hơn. Giữ lâu hơn có thể làm nhiều lịch sử cùng tồn tại, nên phải có mục đích và phạm vi truy cập phù hợp.
+A different storage model does not automatically make data less sensitive. Retaining longer can keep more history coexisting, requiring clear purpose and appropriate access scope.
 
-Các bước cần xác nhận gồm dữ liệu tối thiểu từ nguồn, che/lọc ở đúng ranh giới và quyền sử dụng trong từng lớp. Một filter dashboard không tự là chính sách hạn chế truy cập.
+Steps to verify include minimizing data at the source, scrubbing/filtering at proper boundaries, and enforcing usage permissions in each tier. A dashboard filter is not automatically an access-control policy.
 
-Dùng dữ liệu tổng hợp cho phép thử. Không cần đưa token hoặc thông tin thật vào hai lớp để so thời gian query.
+Use synthetic data for test runs. Do not push real tokens or user data into both tiers just to compare query times.
 
-## 14. Những dấu hiệu cần xem lại lựa chọn
+## 14. Signs a choice needs review
 
-| Dấu hiệu | Câu hỏi cần kiểm tra |
+| Sign | Question to check |
 | --- | --- |
-| Dữ liệu được query thường xuyên hơn dự kiến | Hồ sơ workload có đổi và mô hình sử dụng còn phù hợp không? |
-| Query khi sự cố không đủ nhanh | Bộ query đại diện, đồng thời và cấu hình tài nguyên có đúng không? |
-| Monitor/dashboard mất dữ liệu sau chuyển | Khả năng nguồn dữ liệu và đối tượng phụ thuộc đã được xác nhận chưa? |
-| Người dùng không biết tìm lịch sử ở đâu | Tài liệu thời gian/lớp dữ liệu có rõ không? |
-| Chi phí không giảm như ước lượng | Lượng giữ, query/compute và các chặng khác có được tính đủ không? |
-| Nhiều logs không có người dùng | Có nên giảm từ nguồn hoặc thay retention không? |
-| Query khác kết quả giữa hai lớp | Tập dữ liệu, filter, sampling, timestamp và giới hạn có tương đương không? |
-| Tăng thời gian giữ nhưng ít giá trị điều tra | Câu hỏi cần dữ liệu dài hạn còn đúng không? |
+| Data is queried more frequently than expected | Has the workload profile changed and does the usage model still fit? |
+| Queries during incidents are not fast enough | Are representative queries, concurrency, and resource settings right? |
+| Monitors/dashboards lose data after transition | Were data source capabilities and dependent objects verified? |
+| Users do not know where to search history | Is documentation on periods/data tiers clear? |
+| Cost did not drop as estimated | Were retention, query/compute, and other stages fully counted? |
+| Many logs have no consumers | Should they be reduced at the source or have retention changed? |
+| Queries give different results between tiers | Are datasets, filters, sampling, timestamps, and limits equivalent? |
+| Retention increased with little investigative value | Is the question requiring long-term data still valid? |
 
-## 15. Những hiểu nhầm thường gặp
+## 15. Common misconceptions
 
-| Hiểu nhầm | Cách đánh giá phù hợp |
+| Misconception | Appropriate evaluation |
 | --- | --- |
-| Khối lượng lớn thì luôn chọn Flex | Cần xem tần suất/độ rộng query và chức năng bắt buộc |
-| Standard/Flex có mọi tính năng như nhau | Xác nhận từng quy trình trên đúng dataset/tài khoản |
-| Flex chỉ là archive đổi tên | Mô hình query và archive là các khả năng khác nhau |
-| Chỉ cần so giá lưu | Cần cả query/compute cùng các chặng liên quan |
-| Một query chạy nhanh là đủ | Cần tập đại diện và điều kiện đồng thời |
-| Chuyển lớp tự di chuyển lịch sử | Kiểm tra khả năng và phạm vi dữ liệu cũ |
-| Dữ liệu rẻ hơn nên giữ mọi thứ | Dữ liệu vẫn cần mục đích, chủ sở hữu và chính sách |
-| Có thể tìm trong Explorer nên monitor chắc chắn đọc được | Kiểm tra khả năng của từng loại đối tượng |
+| High volume always means Flex | Must check query frequency/width and mandatory features |
+| Standard/Flex share all identical features | Verify each workflow on the exact dataset/account |
+| Flex is just a renamed archive | Query models and archives are distinct capabilities |
+| Only storage price needs comparison | Must include query/compute and related stages |
+| One fast query is enough | Need a representative suite and concurrency conditions |
+| Switching tiers automatically migrates history | Check capabilities and scope for older data |
+| Cheaper data means keep everything | Data still needs purpose, owner, and policy |
+| Searchable in Explorer means monitors can definitely read it | Verify capabilities of each object type |
 
-## 16. Bài thực hành đánh giá theo workload
+## 16. Lab exercise: workload-based evaluation
 
-Chọn hai nhóm logs được phép quan sát: một nhóm dùng thường xuyên và một nhóm điều tra theo đợt.
+Pick two log groups authorized for observation: one used frequently and one investigated in bursts.
 
-1. Lập hồ sơ khối lượng, query, thời gian giữ và người dùng.
-2. Ghi những tính năng bắt buộc cùng thời gian chấp nhận được.
-3. Chọn các query tìm hẹp, phân nhóm, measure và query rộng đại diện.
-4. Xác nhận các phương án có cùng phạm vi dữ liệu khi so sánh.
-5. Đo kết quả, thời gian và điều kiện đồng thời ở phạm vi thử phù hợp.
-6. Kiểm tra đối tượng monitor/dashboard/API cần dùng.
-7. Đối chiếu sử dụng thực tế với ước lượng có ghi giả định.
-8. Nêu khi nào mỗi nhóm nên được xem lại lựa chọn.
-9. Viết kế hoạch chuyển đổi gồm dữ liệu mới, lịch sử và phục hồi.
-10. Kết luận bằng những tiêu chí đã đạt, chưa đạt và bằng chứng còn thiếu.
+1. Profile volume, queries, retention duration, and users.
+2. Record mandatory features and acceptable turnaround times.
+3. Select representative narrow lookup, grouping, measure, and broad queries.
+4. Confirm options cover the same data scope when comparing.
+5. Measure results, latency, and concurrency in an appropriate test scope.
+6. Check required monitor/dashboard/API objects.
+7. Reconcile actual usage against estimates with documented assumptions.
+8. State when each group's choice should be reviewed.
+9. Write a transition plan covering new data, history, and rollback.
+10. Conclude with criteria met, unmet, and missing evidence.
 
-Bài học hoàn tất khi người học chọn lớp dữ liệu theo cách logs được dùng và chứng minh được quy trình vận hành vẫn đáp ứng yêu cầu. Standard Indexing và Flex Logs được đánh giá đúng khi chức năng, thời gian phản ứng, retention cùng tổng hồ sơ sử dụng được xem như một workload thống nhất trong Datadog.
+This lesson is complete when you choose data tiers based on how logs are used and prove operational workflows still meet requirements. Standard Indexing and Flex Logs are evaluated accurately when features, response times, retention, and total usage profile are viewed as a unified workload in Datadog.

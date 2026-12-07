@@ -1,72 +1,72 @@
-# Quản lý tài nguyên bằng Datadog Terraform provider
+# Managing Resources with the Datadog Terraform Provider
 
-Datadog Terraform provider cho phép mô tả các tài nguyên quan sát bằng cấu hình có thể lưu trong Git, xem diff và áp dụng lặp lại. Một monitor hoặc dashboard vì thế có thể được duy trì cùng owner, query, tags và lịch sử thay đổi rõ ràng.
+The Datadog Terraform provider lets you describe observability resources using configuration that can be stored in Git, diffed, and applied repeatably. A monitor or dashboard can thus be maintained alongside clear ownership, queries, tags, and change history.
 
-Để sử dụng đúng, cần hiểu cả cấu hình mong muốn lẫn cách Terraform theo dõi tài nguyên thật bằng state. Chép một resource block rồi chạy apply chưa đủ để quản lý vòng đời của tài nguyên đã có.
+To use it properly, you need to understand both desired configuration and how Terraform tracks real resources through state. Copying a resource block and running apply is not enough to manage the lifecycle of existing resources.
 
-Bài này dùng hai tài nguyên học tập: một metric monitor và một dashboard cho service `checkout`, environment `learning`. Mọi lệnh tạo, sửa, import hoặc xóa trong ví dụ chỉ thực hiện ở đích đã được cấp quyền và khi công việc tương ứng được cho phép.
+This lesson uses two learning resources: a metric monitor and a dashboard for service `checkout`, environment `learning`. Any create, edit, import, or delete commands in examples are executed only against authorized targets and when the corresponding work is permitted.
 
-## 1. Provider quản lý cấu hình quan sát
+## 1. The Provider Manages Observability Configuration
 
-Datadog provider làm việc với Datadog API để quản lý các tài nguyên được hỗ trợ, chẳng hạn dashboards, monitors và cấu hình logs. [Datadog Terraform Integration](https://docs.datadoghq.com/integrations/terraform/).
+The Datadog provider works with the Datadog API to manage supported resources, such as dashboards, monitors, and log configurations. [Datadog Terraform Integration](https://docs.datadoghq.com/integrations/terraform/).
 
-Phân biệt hai dòng công việc:
+Distinguish two tracks of work:
 
-| Công việc | Ví dụ |
+| Track | Example |
 | --- | --- |
-| Thu thập telemetry | Agent hoặc ứng dụng gửi metrics, logs, traces |
-| Quản lý tài nguyên quan sát | Terraform tạo monitor, dashboard hoặc cấu hình liên quan |
+| Telemetry collection | Agent or application sends metrics, logs, traces |
+| Observability resource management | Terraform creates monitors, dashboards, or related configs |
 
-Tạo một dashboard bằng Terraform không tự khiến application bắt đầu gửi dữ liệu. Tạo một monitor hợp lệ cũng không bảo đảm query của nó có dữ liệu thực tế.
+Creating a dashboard with Terraform does not make an application start sending data. Creating a valid monitor also does not guarantee its query has live data.
 
-Trong ví dụ, metric `learning.checkout.queue_depth` phải được một nguồn học tập gửi nếu muốn graph và monitor có dữ liệu. Terraform chỉ mô tả các tài nguyên sử dụng metric đó.
+In this example, the metric `learning.checkout.queue_depth` must be emitted by a learning source if you want the graph and monitor to have data. Terraform only describes the resources that consume that metric.
 
-Lợi ích chính là quản lý thay đổi có thể xem lại, tái sử dụng và đối chiếu. Chất lượng query, ngưỡng và cách điều tra vẫn cần người vận hành quyết định.
+The main benefit is managing changes in a reviewable, reusable, and reconcilable way. Query quality, thresholds, and investigation workflows still require operator judgment.
 
-## 2. Năm thành phần cần phân biệt
+## 2. Five Components to Distinguish
 
 ```text
-Cấu hình Terraform
-→ Terraform CLI và Datadog provider
+Terraform configuration
+→ Terraform CLI and Datadog provider
 → Datadog API
-→ tài nguyên thật trong organization
+→ real resources in the organization
 
 State:
-Ánh xạ địa chỉ trong cấu hình tới tài nguyên thật.
+Maps addresses in configuration to real resources.
 ```
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| Configuration | Mô tả trạng thái mong muốn |
-| Provider | Triển khai cách đọc và thay đổi qua API |
-| Remote resource | Monitor/dashboard thật trong Datadog |
-| State | Giữ ánh xạ và thông tin Terraform cần để quản lý |
-| Plan | Đề xuất thay đổi cho một lần chạy |
+| Configuration | Describes desired state |
+| Provider | Implements reading and changing via API |
+| Remote resource | Real monitor/dashboard inside Datadog |
+| State | Holds mappings and info Terraform needs to manage |
+| Plan | Proposes changes for a single run |
 
-Terraform dùng state để ánh xạ tài nguyên thực với cấu hình và quyết định các thay đổi liên quan. [Terraform State](https://developer.hashicorp.com/terraform/language/state).
+Terraform uses state to map real resources to configuration and determine relevant changes. [Terraform State](https://developer.hashicorp.com/terraform/language/state).
 
-Ví dụ:
+Example:
 
 ```text
 Terraform address:
 datadog_monitor.queue_depth
 
 Datadog ID:
-ID của monitor thật được theo dõi trong state.
+ID of the real monitor tracked in state.
 
 Datadog display name:
 [learning] checkout queue depth
 ```
 
-Ba giá trị này không đồng nhất. Đổi tên hiển thị không phải đổi địa chỉ Terraform. Một monitor ngoài UI trùng tên cũng không tự được nhận làm tài nguyên của resource block.
+These three values are not interchangeable. Changing the display name is not changing the Terraform address. A UI monitor with the same name is also not automatically adopted as the resource block's target.
 
-Giữ đúng ánh xạ là nền tảng để tránh tạo trùng hoặc thay đổi nhầm.
+Maintaining exact mappings is fundamental to avoiding duplicate creation or unintended edits.
 
-## 3. Khai báo provider khác với cấu hình kết nối
+## 3. Provider Declaration Is Different from Connection Configuration
 
-`required_providers` xác định provider cần cài, source và version constraint. Block `provider` cung cấp cấu hình dùng khi làm việc với hệ thống đích. [Provider Requirements](https://developer.hashicorp.com/terraform/language/providers/requirements).
+`required_providers` specifies providers to install, their sources, and version constraints. The `provider` block supplies configuration used when interacting with the target system. [Provider Requirements](https://developer.hashicorp.com/terraform/language/providers/requirements).
 
-Ví dụ `versions.tf`:
+Example `versions.tf`:
 
 ```hcl
 terraform {
@@ -81,11 +81,11 @@ terraform {
 }
 ```
 
-Ví dụ cố định provider 4.31.0 để khớp tài liệu resource dùng trong bài; không coi đây là một cam kết rằng phiên bản đó luôn mới nhất. Chọn toolchain được dự án duy trì và đối chiếu tài liệu của phiên bản sử dụng. [Provider 4.31.0](https://github.com/DataDog/terraform-provider-datadog/blob/v4.31.0/docs/index.md).
+The example pins provider 4.31.0 to match the resource documentation referenced in this lesson; do not treat this as a promise that it is always the latest version. Choose a toolchain maintained by the project and consult the documentation for the version in use. [Provider 4.31.0](https://github.com/DataDog/terraform-provider-datadog/blob/v4.31.0/docs/index.md).
 
-Ràng buộc CLI ở trên là mức cú pháp của ví dụ, gồm phần import block ở phía sau. Nó không thay thế quyết định cập nhật CLI trong dự án.
+The CLI constraint above covers the syntax level of the examples, including the import block later. It does not replace project decisions on updating the CLI.
 
-Ví dụ `providers.tf`:
+Example `providers.tf`:
 
 ```hcl
 provider "datadog" {
@@ -93,7 +93,7 @@ provider "datadog" {
 }
 ```
 
-Đối với EU1:
+For EU1:
 
 ```hcl
 variable "datadog_api_url" {
@@ -103,39 +103,39 @@ variable "datadog_api_url" {
 }
 ```
 
-Dùng API base của đúng Datadog site, không dùng URL trang đăng nhập và không nối `/api/v2` vào `api_url`. Provider chọn các operation mà nó hỗ trợ. [Provider Configuration](https://docs.datadoghq.com/integrations/terraform/#configuration).
+Use the API base of the right Datadog site, not the login page URL, and do not append `/api/v2` to `api_url`. The provider chooses the operations it supports. [Provider Configuration](https://docs.datadoghq.com/integrations/terraform/#configuration).
 
-Một biến `DD_SITE` dùng cho Agent hoặc SDK khác không nên được mặc định sẽ cấu hình đúng provider. Kiểm tra cấu hình hiệu lực của Terraform.
+A `DD_SITE` variable used for the Agent or another SDK should not be assumed to configure the provider properly. Verify Terraform's effective configuration.
 
-## 4. Xác thực theo phương thức dự án sử dụng
+## 4. Authenticate According to the Project's Chosen Method
 
-Đối với phương thức cặp key, provider có thể đọc `DD_API_KEY` và `DD_APP_KEY` từ môi trường để tránh chép secret vào provider block. [Datadog Terraform Setup](https://docs.datadoghq.com/integrations/terraform/#configuration).
+For the key-pair method, the provider can read `DD_API_KEY` and `DD_APP_KEY` from the environment to avoid copying secrets into the provider block. [Datadog Terraform Setup](https://docs.datadoghq.com/integrations/terraform/#configuration).
 
-Nguồn secret cần được chuẩn bị cho phiên làm việc hoặc runner theo cơ chế của tổ chức. Không ghi giá trị thật vào `.tf`, file ví dụ, command được chia sẻ hoặc log.
+Secret sources must be provisioned for the session or runner through the organization's mechanism. Never write real values into `.tf` files, example files, shared commands, or logs.
 
-Provider 4.31.0 còn mô tả các phương thức như bearer token, Workload Identity Federation và tích hợp phiên đăng nhập pup, với điều kiện cấu hình riêng. Không phải mọi organization hay phiên bản provider đều có cùng khả năng. [Datadog Provider Authentication](https://github.com/DataDog/terraform-provider-datadog/blob/v4.31.0/docs/index.md).
+Provider 4.31.0 also documents methods such as bearer token, Workload Identity Federation, and pup login integration, each with its own configuration conditions. Not every organization or provider version has the same capabilities. [Datadog Provider Authentication](https://github.com/DataDog/terraform-provider-datadog/blob/v4.31.0/docs/index.md).
 
-Một phiếu cấu hình có thể ghi:
+A configuration sheet can record:
 
 ```text
-Organization đích:
-Datadog site và API base:
-Phương thức xác thực:
-Danh tính thực thi:
-Quyền đọc/ghi cần cho các resource:
-Nguồn secret hoặc identity:
-Backend/state sử dụng:
+Target organization:
+Datadog site and API base:
+Authentication method:
+Execution identity:
+Read/write permissions needed for resources:
+Secret or identity source:
+Backend/state used:
 ```
 
-Không ghi giá trị credential vào phiếu.
+Never write credential values into the sheet.
 
-Credentials dùng cho organization A không được thay bằng credentials B chỉ vì cả hai cùng site. Tương tự, thay biến environment trong query không tự thay organization mà provider đang quản lý.
+Credentials for organization A must not be swapped with credentials for organization B just because both share a site. Similarly, changing an environment variable in a query does not change which organization the provider manages.
 
-Giữ quyền của automation phù hợp tài nguyên được giao. Không dùng lỗi query hoặc sai site làm lý do cấp quyền rộng mà chưa xác định nguyên nhân.
+Keep automation permissions aligned with assigned resources. Do not use a query error or wrong site as an excuse to grant broad permissions without identifying the root cause.
 
-## 5. Tổ chức ví dụ thành một root configuration nhỏ
+## 5. Organizing the Example into a Small Root Configuration
 
-Một cấu trúc minh họa:
+An illustrative structure:
 
 ```text
 observability-learning/
@@ -149,27 +149,27 @@ observability-learning/
 └── .terraform.lock.hcl
 ```
 
-Các file `.tf` trong root configuration cùng tham gia cấu hình; chia file để dễ đọc, không phải để tạo các lần chạy độc lập.
+All `.tf` files in a root configuration participate together; splitting files aids readability, not creating independent runs.
 
-`.terraform.lock.hcl` ghi lựa chọn dependency provider và nên được đưa vào version control để review thay đổi dependency. `terraform init` tạo/cập nhật file theo constraints và lựa chọn đã khóa. [Dependency Lock File](https://developer.hashicorp.com/terraform/language/files/dependency-lock).
+`.terraform.lock.hcl` records provider dependency selections and should be placed in version control to review dependency changes. `terraform init` creates/updates this file according to constraints and locked selections. [Dependency Lock File](https://developer.hashicorp.com/terraform/language/files/dependency-lock).
 
-Phân biệt:
+Distinguish:
 
-| Đưa vào Git theo quy trình dự án | Quản lý ngoài Git như dữ liệu vận hành |
+| Committed to Git per project workflow | Managed outside Git as operational data |
 | --- | --- |
-| Resource definitions | State và bản sao state |
-| Variables không chứa secret | File plan đã lưu |
+| Resource definitions | State and state backups |
+| Variables without secrets | Saved plan files |
 | Module code | Credential values |
-| Dependency lock file | Cache/provider binaries trong `.terraform` |
-| Tài liệu cách sử dụng | Các đầu ra chứa dữ liệu nhạy cảm |
+| Dependency lock file | Caches/provider binaries in `.terraform` |
+| Usage documentation | Outputs containing sensitive data |
 
-Một file tên `terraform.tfvars` không tự an toàn hoặc không an toàn; nội dung quyết định. Nếu dùng file này, chỉ đưa cấu hình phù hợp vào repository và giữ secret ở cơ chế được chọn.
+A file named `terraform.tfvars` is not inherently safe or unsafe; its contents determine that. If used, put only appropriate non-secret configuration into the repository and keep secrets in the chosen mechanism.
 
-Không xóa lock file chỉ để làm lỗi dependency biến mất. Trước hết hiểu version constraints, nền tảng chạy và thay đổi đang được đề xuất.
+Do not delete the lock file just to make a dependency error disappear. First understand version constraints, execution platforms, and proposed changes.
 
-## 6. Khai báo biến và tags dùng chung
+## 6. Declaring Shared Variables and Tags
 
-Ví dụ `variables.tf` bổ sung:
+Additional `variables.tf` example:
 
 ```hcl
 variable "environment" {
@@ -201,9 +201,9 @@ variable "queue_depth_critical" {
 }
 ```
 
-Validation environment là ràng buộc của ví dụ để tránh đổi nhầm nhãn khi thực hành. Nó không phải cơ chế kiểm soát credentials hoặc quyền ở Datadog.
+The environment validation is an example guard to avoid accidentally changing labels during practice. It is not a credential or permission boundary in Datadog.
 
-Ví dụ `locals.tf`:
+Example `locals.tf`:
 
 ```hcl
 locals {
@@ -219,15 +219,15 @@ locals {
 }
 ```
 
-Tags cho biết phạm vi và owner, nhưng tag `managed_by:terraform` không khóa tài nguyên khỏi sửa bằng UI.
+Tags show scope and ownership, yet a `managed_by:terraform` tag does not lock a resource against UI edits.
 
-Đặt quy ước sao cho người vận hành có thể tìm nguồn quản lý và liên hệ đúng đội. Đừng thêm customer ID hoặc secret vào tags để làm định danh tài nguyên.
+Choose conventions so operators can trace the management source and contact the right team. Never put customer IDs or secrets into tags as resource identifiers.
 
-## 7. Tạo một monitor học tập
+## 7. Creating a Learning Monitor
 
-Resource `datadog_monitor` quản lý monitor với các trường như name, type, query, message và thresholds. Tài liệu provider 4.31.0 có `draft_status`; giá trị `draft` tạo monitor dạng draft và không gửi notifications theo cơ chế này. [Monitor Resource](https://github.com/DataDog/terraform-provider-datadog/blob/v4.31.0/docs/resources/monitor.md).
+The `datadog_monitor` resource manages monitors with fields such as name, type, query, message, and thresholds. Provider 4.31.0 docs include `draft_status`; a value of `draft` creates a draft monitor and does not send notifications under that mechanism. [Monitor Resource](https://github.com/DataDog/terraform-provider-datadog/blob/v4.31.0/docs/resources/monitor.md).
 
-Ví dụ `monitors.tf`:
+Example `monitors.tf`:
 
 ```hcl
 resource "datadog_monitor" "queue_depth" {
@@ -257,28 +257,28 @@ resource "datadog_monitor" "queue_depth" {
 }
 ```
 
-Cùng một biến tạo phần so sánh trong query và `critical`, giúp tránh sửa ngưỡng một nơi mà bỏ sót nơi còn lại.
+The same variable drives both the comparison in `query` and `critical`, preventing editing a threshold in one place while missing the other.
 
-Các lựa chọn là ví dụ học tập:
+These choices are learning examples:
 
-| Lựa chọn | Ý nghĩa cần review |
+| Choice | What to review |
 | --- | --- |
-| `last_5m` | Cửa sổ đánh giá được chọn |
-| Hai `avg` | Cách tổng hợp theo thời gian và series |
-| Filter env/service | Phạm vi dữ liệu |
-| Critical 20 | Ngưỡng minh họa, không phải khuyến nghị sản xuất |
-| Không notify no data | Không dùng bài này để phát hiện mất telemetry |
-| Draft | Bước học quản lý tài nguyên trước khi vận hành notifications |
+| `last_5m` | Selected evaluation window |
+| Two `avg`s | Time and series aggregation |
+| Env/service filter | Data scope |
+| Critical 20 | Illustrative threshold, not a production recommendation |
+| Do not notify on no data | Not used here to detect telemetry loss |
+| Draft | Step for learning resource management before live notifications |
 
-Tạo monitor không thay thế việc xác minh metric tồn tại và query có ý nghĩa.
+Creating a monitor does not replace verifying the metric exists and the query is meaningful.
 
-Muốn chuyển monitor thành hoạt động thực tế, cần quyết định riêng cách đánh giá, no-data, thông báo, owner và dữ liệu kiểm chứng. Không chỉ đổi `draft_status` để coi bài học thành một cấu hình trực production.
+To move a monitor into live operation, separately decide evaluation rules, no-data handling, notifications, owner, and verification data. Do not merely toggle `draft_status` and treat a lesson snippet as production-ready alerting.
 
-## 8. Tạo dashboard JSON và tham chiếu monitor bằng ID
+## 8. Creating a JSON Dashboard and Referencing the Monitor by ID
 
-Provider có `datadog_dashboard_json` để quản lý dashboard từ một JSON definition. [Dashboard JSON Resource](https://github.com/DataDog/terraform-provider-datadog/blob/v4.31.0/docs/resources/dashboard_json.md).
+The provider includes `datadog_dashboard_json` to manage a dashboard from a JSON definition. [Dashboard JSON Resource](https://github.com/DataDog/terraform-provider-datadog/blob/v4.31.0/docs/resources/dashboard_json.md).
 
-Dùng `jsonencode` để biểu diễn JSON từ HCL thay vì nối chuỗi thủ công:
+Use `jsonencode` to generate JSON from HCL instead of manual string concatenation:
 
 ```hcl
 resource "datadog_dashboard_json" "checkout" {
@@ -332,23 +332,23 @@ resource "datadog_dashboard_json" "checkout" {
 }
 ```
 
-Điểm quan trọng là:
+The key point is:
 
 ```hcl
 alert_id = tostring(datadog_monitor.queue_depth.id)
 ```
 
-Tham chiếu này nối dashboard với monitor do cấu hình quản lý. Không copy một monitor ID cố định từ UI rồi hy vọng nó đúng ở mọi môi trường.
+This reference links the dashboard to the monitor managed by this configuration. Never copy a hardcoded monitor ID from the UI and hope it works across every environment.
 
-Terraform nhận biết quan hệ qua tham chiếu dữ liệu. Nếu monitor ID chưa biết trước apply, plan có thể hiển thị giá trị chưa xác định; đó khác với một lỗi thiếu ID.
+Terraform tracks relationships through data references. If the monitor ID is not known before apply, the plan may display an unknown value; that is different from a missing-ID error.
 
-Không tạo chiều tham chiếu ngược từ monitor sang dashboard nếu nó làm hình thành dependency cycle. Đặt quan hệ theo nhu cầu dữ liệu thật.
+Do not add a reverse reference from monitor back to dashboard if it creates a dependency cycle. Structure references according to real data needs.
 
-`jsonencode` giúp tạo JSON đúng hình thức, nhưng không chứng minh mọi widget/query đều đúng schema hoặc ngữ nghĩa Datadog. Vẫn cần plan và kiểm chứng tài nguyên được tạo.
+`jsonencode` produces syntactically valid JSON, but does not prove every widget/query matches Datadog schemas or semantics. Plan inspection and post-creation verification are still required.
 
-## 9. Xuất định danh để bàn giao
+## 9. Outputting Identifiers for Handover
 
-Ví dụ `outputs.tf`:
+Example `outputs.tf`:
 
 ```hcl
 output "queue_depth_monitor_id" {
@@ -362,26 +362,26 @@ output "checkout_dashboard_id" {
 }
 ```
 
-Định danh giúp đối chiếu tài nguyên thật, ticket và tài liệu vận hành. Không dùng output làm nơi phát hành secret.
+Identifiers help correlate real resources, tickets, and operational docs. Never use outputs to distribute secrets.
 
-Một bàn giao nên có thêm:
+A handover should also include:
 
 ```text
-Đường dẫn cấu hình:
+Configuration path:
 Organization/site:
 Backend/state:
 Resource addresses:
 Datadog IDs:
 Owner:
-Mục đích và giới hạn:
-Cách thay đổi:
+Purpose and limits:
+How to make changes:
 ```
 
-Không chỉ gửi tên monitor. Tên có thể thay đổi hoặc trùng với tài nguyên khác, còn việc quản lý cần biết đúng address và remote ID.
+Do not send only the monitor name. Names can change or collide with other resources, whereas management requires the exact address and remote ID.
 
-## 10. Khởi tạo, định dạng và kiểm tra cấu hình
+## 10. Initializing, Formatting, and Validating Configuration
 
-Trong thư mục ví dụ đã chuẩn bị, trình tự thường dùng:
+In the prepared example directory, a typical sequence is:
 
 ```shell
 terraform init
@@ -391,148 +391,148 @@ terraform plan -out=learning.tfplan
 terraform show learning.tfplan
 ```
 
-Đây là các lệnh minh họa quy trình, chưa phải kết quả chạy của bài.
+These commands illustrate a workflow, not executed outputs of this lesson.
 
-`init` chuẩn bị working directory và provider. `fmt -check` kiểm tra định dạng; khi muốn sửa định dạng có thể dùng `terraform fmt` theo công việc.
+`init` prepares the working directory and providers. `fmt -check` checks formatting; when formatting needs fixing, `terraform fmt` can be used per workflow.
 
-`validate` kiểm tra cấu hình có hợp lệ và nhất quán về cú pháp/kiểu, không xác minh remote services hay dữ liệu thật. `plan` xem cấu hình trong ngữ cảnh đích. [Terraform Validate](https://developer.hashicorp.com/terraform/cli/commands/validate).
+`validate` checks syntactic validity and internal consistency, without verifying remote services or real data. `plan` evaluates configuration against the target context. [Terraform Validate](https://developer.hashicorp.com/terraform/cli/commands/validate).
 
-Với monitor, provider có thể kiểm tra query qua API trong quá trình plan theo cấu hình mặc định được tài liệu mô tả. Vì vậy, plan có thể cần kết nối và quyền phù hợp; validate thành công chưa chứng minh query được Datadog chấp nhận. [Monitor Query Validation](https://github.com/DataDog/terraform-provider-datadog/blob/v4.31.0/docs/resources/monitor.md).
+For monitors, the provider can validate queries via the API during plan under its documented default settings. Thus, plan may require connectivity and appropriate permissions; passing validate does not prove Datadog accepts the query. [Monitor Query Validation](https://github.com/DataDog/terraform-provider-datadog/blob/v4.31.0/docs/resources/monitor.md).
 
-Không tắt validation chỉ để bỏ qua một query chưa hiểu. Xác định lỗi syntax, metric/query type hoặc quyền truy cập trước.
+Do not disable validation just to bypass an unexplained query error. Diagnose syntax, metric/query type, or access permissions first.
 
-Cũng không mặc định plan là một thao tác hoàn toàn offline. Nó đọc thông tin remote theo cơ chế của Terraform/provider, dù không thực hiện các thay đổi tài nguyên được đề xuất.
+Nor should you assume plan is a purely offline operation. It reads remote information per Terraform/provider mechanisms, even though it does not apply proposed resource changes.
 
 
-## 11. Đọc plan theo tác động vận hành
+## 11. Reading a Plan by Operational Impact
 
-`terraform plan` đọc trạng thái remote liên quan, so sánh với cấu hình và đề xuất các actions. Bản thân plan không thực hiện các thay đổi tài nguyên được đề xuất. [Terraform Plan](https://developer.hashicorp.com/terraform/cli/commands/plan).
+By default, `terraform plan` reads relevant remote state, compares with configuration, and proposes actions. Plan itself does not apply those proposed changes. [Terraform Plan](https://developer.hashicorp.com/terraform/cli/commands/plan).
 
-Nếu root configuration mới chỉ có hai resource mẫu và state chưa quản lý chúng, ta mong đợi tạo monitor và dashboard. Đừng biến con số “2 to add” thành điều kiện đủ để apply: cần xem đúng hai tài nguyên và nội dung của chúng.
+If the new root configuration only defines the two sample resources and state does not yet manage them, we expect creation of the monitor and dashboard. Never treat "2 to add" as sufficient permission to apply: inspect the exact two resources and their contents.
 
-Đọc theo thứ tự:
+Read in order:
 
-1. Đúng organization/site và state chưa?
-2. Resource addresses có đúng phạm vi công việc không?
-3. Có delete hoặc replace ngoài dự kiến không?
-4. Query và tags có mở rộng phạm vi không?
-5. Monitor có thay đổi trạng thái draft/published hay thông báo không?
-6. Dashboard có tham chiếu đúng monitor không?
-7. Những giá trị chưa biết trước apply có hợp lý không?
+1. Right organization/site and state?
+2. Do resource addresses match the task scope?
+3. Are there unintended deletes or replacements?
+4. Do queries and tags widen scope?
+5. Does the monitor change draft/published status or notifications?
+6. Does the dashboard reference the right monitor?
+7. Are values unknown before apply reasonable?
 
-Các ký hiệu thường gặp:
+Common symbols:
 
-| Ký hiệu | Điều cần hiểu |
+| Symbol | What to understand |
 | --- | --- |
-| `+` | Tạo mới |
-| `~` | Sửa tài nguyên hiện có |
-| `-` | Xóa |
-| Các dấu kết hợp tạo/xóa | Replace, cần đọc thứ tự và lý do |
-| `known after apply` | Giá trị sẽ có sau khi thực thi, chẳng hạn ID mới |
+| `+` | Create new |
+| `~` | Update existing resource |
+| `-` | Delete |
+| Combined create/delete symbols | Replace; inspect order and reason |
+| `known after apply` | Value available only after execution, such as a new ID |
 
-Ví dụ: query thu hẹp learning nhưng message bất ngờ thêm một notification handle vẫn là thay đổi đáng xem xét. Chỉ đọc phần thresholds sẽ bỏ sót tác động thông báo.
+For example, a query narrowing to learning while the message unexpectedly adds a notification handle is still a significant change. Reading only thresholds would miss the notification impact.
 
-Một plan hợp lệ về kỹ thuật không chứng minh ngưỡng 20 là đúng cho hệ thống thật.
+A technically valid plan does not prove a threshold of 20 is right for a live system.
 
-## 12. Apply đúng plan và kiểm chứng sau thay đổi
+## 12. Applying the Right Plan and Verifying After Changes
 
-Sau khi nội dung plan đã được xem và công việc áp dụng được cho phép, có thể thực thi saved plan:
+Once plan contents have been reviewed and applying is authorized, you can execute the saved plan:
 
 ```shell
 terraform apply learning.tfplan
 ```
 
-Khi truyền saved plan, Terraform áp dụng các operations trong file đó và không hỏi lại xác nhận tương tác. Nếu không truyền saved plan, `terraform apply` tạo một plan mới theo cách chạy tương ứng. [Terraform Apply](https://developer.hashicorp.com/terraform/cli/commands/apply).
+When passed a saved plan, Terraform applies the operations in that file without prompting interactively. Without a saved plan, `terraform apply` creates a new plan per its standard flow. [Terraform Apply](https://developer.hashicorp.com/terraform/cli/commands/apply).
 
-Vì vậy, việc kiểm soát file plan và đúng lần chạy là một phần của workflow. Không đưa file plan cũ vào một target khác hoặc mặc định một file bất kỳ cùng tên đã được review.
+Therefore, controlling plan files and matching them to the exact run is part of the workflow. Never pass an old plan file to another target or assume an arbitrary file with the same name was reviewed.
 
-Sau apply:
+After apply:
 
-| Kiểm chứng | Ý nghĩa |
+| Verification | Meaning |
 | --- | --- |
-| Monitor ID | Đúng tài nguyên vừa quản lý |
-| Dashboard ID | Đúng tài sản và organization |
-| Query/tags | Phạm vi đúng theo cấu hình |
-| Draft status | Vẫn đúng trạng thái học tập dự kiến |
-| Dashboard widget | Trỏ tới đúng ID và có query phù hợp |
-| Dữ liệu | Có thể đọc nếu nguồn telemetry được thiết lập |
-| Plan tiếp theo | Không có thay đổi ngoài ý muốn |
+| Monitor ID | Exact newly managed resource |
+| Dashboard ID | Exact asset and organization |
+| Query/tags | Scope matches configuration |
+| Draft status | Still matches expected learning status |
+| Dashboard widget | Points to right ID and has right query |
+| Data | Readable if telemetry source is set up |
+| Subsequent plan | No unintended changes |
 
-Có thể chạy lại plan sau khi hoàn tất để đối chiếu. No changes là một tín hiệu về sự khớp của cấu hình và dữ liệu provider theo dõi; nó không phải kiểm chứng toàn bộ nghiệp vụ quan sát.
+Re-running plan after completion checks configuration alignment within provider-tracked fields. "No changes" is a signal of alignment between config and provider data; it does not verify the full observability outcome.
 
-Nếu graph trống, kiểm tra metric, tags, cửa sổ và quyền. Không kết luận Terraform thất bại chỉ vì chưa có nguồn dữ liệu.
+If the graph is empty, check metric, tags, window, and permissions. Do not conclude Terraform failed simply because no data source is emitting yet.
 
-Trong bài, monitor là draft; đây chưa phải một lần kiểm thử notifications hay một cấu hình cảnh báo sản xuất.
+In this lesson, the monitor is a draft; this is not a live notification test or a production alerting setup.
 
-## 13. Bảo vệ state, plan và backend
+## 13. Protecting State, Plans, and Backends
 
-Backend xác định nơi Terraform lưu state. [Backend Configuration](https://developer.hashicorp.com/terraform/language/backend).
+The backend determines where Terraform stores state. [Backend Configuration](https://developer.hashicorp.com/terraform/language/backend).
 
-Local state có thể phù hợp với một bài học cá nhân trong phạm vi được kiểm soát. Khi nhiều người hoặc runner cùng quản lý, cần backend và quyền truy cập phù hợp, cùng cách xử lý versioning/khôi phục theo khả năng của nơi lưu.
+Local state may fit an individual learning exercise in a controlled scope. When multiple people or runners manage resources, use an appropriate backend and access controls, plus versioning/recovery per storage capabilities.
 
-Đừng xem state như một file tạm có thể xóa để “làm sạch Terraform”. Mất ánh xạ có thể khiến lần chạy tiếp theo đề xuất tạo mới thay vì nhận ra các tài nguyên đang tồn tại.
+Never treat state as a temp file you can delete to "reset Terraform". Losing the mapping can cause the next run to propose creating duplicates instead of recognizing existing resources.
 
-State và plan có thể chứa dữ liệu nhạy cảm. `sensitive = true` che giá trị ở một số output nhưng không tự loại giá trị khỏi state/plan. [Manage Sensitive Data](https://developer.hashicorp.com/terraform/language/manage-sensitive-data).
+State and plans can contain sensitive data. `sensitive = true` hides values in some CLI outputs, yet does not remove values from state/plan. [Manage Sensitive Data](https://developer.hashicorp.com/terraform/language/manage-sensitive-data).
 
-Phân biệt:
+Distinguish:
 
 ```text
-Secret dùng để xác thực provider:
-Phải được cung cấp và quản lý theo phương thức đã chọn.
+Secrets used to authenticate the provider:
+Must be supplied and managed via the chosen mechanism.
 
 Resource attributes:
-Có thể chứa dữ liệu nhạy cảm nếu tài nguyên quản lý chúng.
+Can contain sensitive data if managed resources hold them.
 
 State/plan:
-Cần bảo vệ theo nội dung, không chỉ theo phần được CLI che.
+Must be protected by content, not only by what CLI redacts.
 ```
 
-Không khẳng định mọi credential provider đều được lưu giống nhau. Việc không ghi key vào `.tf` cũng không làm mọi resource attribute trong state tự an toàn để chia sẻ.
+Do not assume every provider credential is handled identically. Keeping keys out of `.tf` files also does not automatically make all resource attributes in state safe to share.
 
-Các quyết định vận hành cần có:
+Operational decisions required:
 
-- Ai được đọc/ghi state và plan?
-- Backend có các cơ chế bảo vệ nào?
-- Ai thực hiện khôi phục khi state hoặc một lần chạy gặp lỗi?
-- File plan được giữ bao lâu và ai được lấy để apply?
-- Runner nào được dùng đúng state đích?
+- Who can read/write state and plans?
+- What protections does the backend provide?
+- Who performs recovery when state or a run fails?
+- How long are plan files retained, and who may fetch them to apply?
+- Which runner is bound to the right target state?
 
-Không gửi toàn bộ state vào ticket rộng để hỏi một lỗi nhỏ. Chọn metadata và nội dung đã chuẩn bị đúng phạm vi.
+Do not attach full state to broad tickets to ask about a small error. Extract appropriately scoped metadata and sanitized content.
 
-## 14. State locking khác dependency lock file
+## 14. State Locking Differs from the Dependency Lock File
 
-Hai từ “lock” thường gây nhầm:
+The two uses of "lock" often cause confusion:
 
-| Cơ chế | Bảo vệ điều gì? |
+| Mechanism | What does it protect? |
 | --- | --- |
-| `.terraform.lock.hcl` | Lựa chọn dependency provider và các thông tin kiểm chứng package |
-| State locking | Ngăn các thao tác ghi state đồng thời khi backend hỗ trợ |
+| `.terraform.lock.hcl` | Provider dependency selections and package verification hashes |
+| State locking | Prevents concurrent state writes when supported by the backend |
 
-Terraform tự dùng state locking theo khả năng backend cho operations có thể ghi state; không phải backend nào cũng hỗ trợ. [State Locking](https://developer.hashicorp.com/terraform/language/state/locking).
+Terraform automatically uses state locking per backend capabilities on state-writing operations; not every backend supports it. [State Locking](https://developer.hashicorp.com/terraform/language/state/locking).
 
-Nếu có lỗi lock, kiểm tra một lần chạy khác có còn hoạt động không. Không coi `-lock=false` là cách sửa mặc định.
+If a lock error occurs, check whether another run is still active. Do not treat `-lock=false` as a default fix.
 
-State locking cũng không giải quyết mọi kiểu tranh chấp. Hai root configurations dùng hai state khác nhau vẫn có thể cùng quản lý một monitor nếu con người tạo ánh xạ sai.
+State locking also does not solve every contention type. Two root configurations using two different states can still manage the same monitor if someone created overlapping mappings.
 
-Giữ một tài nguyên có một nơi chịu trách nhiệm quản lý rõ ràng. Khi phải bàn giao giữa states hoặc công cụ, đó là công việc riêng cần biết đúng ID và trình tự.
+Keep one clear management owner per resource. When handing over between states or tools, treat that as a dedicated task requiring exact IDs and sequence.
 
-## 15. Nhận quản lý tài nguyên đã có bằng import
+## 15. Adopting Existing Resources via Import
 
-Datadog hướng dẫn có thể import tài nguyên hiện có để quản lý bằng Terraform hoặc dùng data sources để tham chiếu chúng. [Manage Datadog with Terraform](https://docs.datadoghq.com/account_management/guide/manage-datadog-with-terraform/).
+Datadog documents importing existing resources to manage them with Terraform or using data sources to reference them. [Manage Datadog with Terraform](https://docs.datadoghq.com/account_management/guide/manage-datadog-with-terraform/).
 
-Có hai nhánh khác nhau:
+There are two distinct paths:
 
 ```text
-Nhánh tạo mới:
-Chưa có remote object phù hợp → resource mới được tạo.
+Create path:
+No matching remote object → new resource created.
 
-Nhánh import:
-Remote object đã có → đưa đúng ID vào quản lý của đúng address.
+Import path:
+Remote object already exists → attach right ID to right address.
 ```
 
-Không import lại monitor mà ví dụ vừa tạo và đã có trong cùng state. Cũng không khai báo một resource mới chỉ dựa vào tên giống tài nguyên ngoài UI rồi mong Terraform tự nhận.
+Do not re-import the monitor the example just created and already tracks in the same state. Likewise, never declare a new resource simply matching a UI name and expect Terraform to adopt it automatically.
 
-Với Terraform hỗ trợ import block, một ví dụ cấu trúc:
+With Terraform versions supporting import blocks, a structural example:
 
 ```hcl
 import {
@@ -541,120 +541,120 @@ import {
 }
 ```
 
-ID trên là giá trị minh họa, phải thay bằng ID thật của tài nguyên đã xác định đúng organization và phạm vi. Monitor resource hỗ trợ import bằng monitor ID theo tài liệu provider. [Monitor Import](https://github.com/DataDog/terraform-provider-datadog/blob/v4.31.0/docs/resources/monitor.md#import).
+The ID above is illustrative and must be replaced with the real ID verified in the target organization and scope. The monitor resource supports importing by monitor ID per provider docs. [Monitor Import](https://github.com/DataDog/terraform-provider-datadog/blob/v4.31.0/docs/resources/monitor.md#import).
 
-Import workflow cần có resource block đích và ánh xạ phù hợp. [Terraform Import](https://developer.hashicorp.com/terraform/language/import).
+The import workflow requires a destination resource block and matching mapping. [Terraform Import](https://developer.hashicorp.com/terraform/language/import).
 
-Trình tự thực dụng:
+Practical sequence:
 
-1. Xác định tài nguyên và owner hiện tại.
-2. Xác nhận nó chưa được state/công cụ khác quản lý.
-3. Đọc cấu hình đang hoạt động.
-4. Chuẩn bị resource definition phản ánh cấu hình cần giữ.
-5. Chọn đúng backend, credentials và address.
-6. Plan việc import và đọc mọi diff.
-7. Áp dụng công việc import theo quy trình.
-8. Kiểm tra ID và plan sau đó.
+1. Identify the resource and current owner.
+2. Confirm it is not already managed by another state or tool.
+3. Read the active configuration.
+4. Prepare a resource definition reflecting the config to keep.
+5. Select the right backend, credentials, and address.
+6. Plan the import and inspect every diff.
+7. Apply the import per workflow.
+8. Verify IDs and run a subsequent plan.
 
-Không copy nguyên monitor draft học tập lên một monitor production đang cảnh báo. Nếu resource block khác remote object, plan có thể bao gồm thay đổi sau import.
+Do not paste the learning draft monitor over an active alerting production monitor. If the resource block differs from the remote object, the plan may include changes after import.
 
-“Import thành công” không có nghĩa mọi field mong muốn đã khớp hoặc query đã tốt. Xem các diff còn lại trước khi tiếp tục.
+"Import succeeded" does not mean all desired fields already match or that the query is sound. Review any remaining diffs before proceeding.
 
-## 16. Resource và data source phục vụ quyền sở hữu khác nhau
+## 16. Resources and Data Sources Serve Different Ownership Roles
 
-| Trường hợp | Cách tiếp cận |
+| Case | Approach |
 | --- | --- |
-| Đội chịu trách nhiệm tạo và duy trì | Resource có ownership rõ |
-| Cần đọc thông tin của tài nguyên do nơi khác quản lý | Data source phù hợp nếu provider hỗ trợ |
-| Tài nguyên có sẵn, đội sẽ tiếp quản | Import rồi duy trì resource definition |
-| Hai đội muốn cùng ghi một object | Cần làm rõ ownership trước |
+| Team responsible for creating and maintaining | Resource with clear ownership |
+| Need to read info about a resource managed elsewhere | Appropriate data source if supported by provider |
+| Existing resource the team will take over | Import and maintain resource definition |
+| Two teams want to write the same object | Clarify ownership first |
 
-Data source giúp đọc/tham chiếu, không phải cách nhận toàn bộ vòng đời quản lý của tài nguyên.
+Data sources are for reading/referencing, not for taking over a resource's entire management lifecycle.
 
-Ví dụ, một team đã được nền tảng quản lý có thể được tra cứu để tham chiếu trong cấu hình khác. Không cần tạo thêm một team trùng tên chỉ vì cấu hình monitor muốn biết team đó. Các data sources được tài liệu Datadog mô tả theo từng loại. [Resources and Data Sources](https://docs.datadoghq.com/account_management/guide/manage-datadog-with-terraform/).
+For example, a team managed by a platform group can be looked up for reference in another configuration. There is no need to create a duplicate team just because a monitor config wants that team reference. Data sources are documented by type in Datadog docs. [Resources and Data Sources](https://docs.datadoghq.com/account_management/guide/manage-datadog-with-terraform/).
 
-Đọc schema của đúng data source. Không giả định mọi loại tài nguyên đều có một data source cùng tên hoặc cùng bộ filters.
+Read the schema of the specific data source. Do not assume every resource type has an identically named data source or identical filters.
 
-Nếu đang dùng remote ID trực tiếp, ghi rõ ai quản lý ID đó và khi nào nó có thể thay đổi. Tham chiếu có chủ đích khác với copy ID không biết nguồn.
+When referencing a remote ID directly, record who owns that ID and when it can change. Intentional referencing is different from copying an ID of unknown origin.
 
-## 17. Xử lý thay đổi trực tiếp từ UI
+## 17. Handling Direct UI Changes
 
-Khi một tài nguyên Terraform quản lý được sửa bằng UI hoặc API khác, cấu hình mong muốn và remote state có thể không còn khớp.
+When a Terraform-managed resource is edited via the UI or another API, desired configuration and remote state may no longer align.
 
-Ví dụ:
+Example:
 
 ```text
 Git:
 critical queue depth = 20
 
-UI sau một thao tác khẩn:
+UI after an emergency action:
 critical queue depth = 30
 
-Lần plan tiếp theo:
-Cần xem Terraform đề xuất xử lý khác biệt như thế nào.
+Next plan:
+Inspect how Terraform proposes to handle the difference.
 ```
 
-Không mặc định bên nào đúng chỉ vì nó mới hơn.
+Do not assume either side is right purely because it is newer.
 
-Một thay đổi khẩn có thể cần giữ; cũng có thể là thử nghiệm cần hoàn nguyên. Trình tự nên làm rõ:
+An emergency edit may need to be kept; or it may have been a temporary test to revert. The sequence should clarify:
 
-1. Ai thay đổi và vì sao?
-2. Trạng thái nào được chọn làm mong muốn?
-3. Có cần cập nhật code không?
-4. Plan tiếp theo tác động tới fields nào?
-5. Có bên quản lý thứ hai đang tiếp tục ghi không?
+1. Who changed it and why?
+2. Which state is chosen as desired?
+3. Does code need updating?
+4. Which fields does the next plan affect?
+5. Is a second writer still modifying it?
 
-Nếu quyết định giữ thay đổi UI, đưa cấu hình phù hợp vào code và review như một thay đổi có ý nghĩa. Nếu quyết định quay lại code, đọc plan rồi áp dụng theo phạm vi.
+If keeping the UI change, bring the matching configuration into code and review it as a meaningful change. If reverting to code, read the plan and apply within scope.
 
-Đừng thêm ignore cho mọi field chỉ để plan không còn báo diff. Một plan im lặng trong khi hai nguồn cùng sửa không tạo ra ownership rõ hơn.
+Do not add ignore rules for every field just to silence plan diffs. A quiet plan while two sources edit the same resource does not create clearer ownership.
 
-Với fields được phép quản lý ngoài Terraform, cần quy ước cụ thể và dùng khả năng resource hỗ trợ. Không dùng ngoại lệ rộng để che một sự khác biệt chưa hiểu.
+For fields intentionally managed outside Terraform, establish explicit conventions and use supported resource features. Never use broad exclusions to mask an unexplained difference.
 
-## 18. Thay đổi một ngưỡng mà vẫn giữ tính nhất quán
+## 18. Changing a Threshold While Preserving Consistency
 
-Giả sử bài học muốn đổi ngưỡng minh họa từ 20 thành 25.
+Suppose the lesson changes the illustrative threshold from 20 to 25.
 
-Đổi biến:
+Update the variable:
 
 ```hcl
 queue_depth_critical = 25
 ```
 
-ở nguồn giá trị phù hợp của lần chạy. Ví dụ này là một gán trong file values tương ứng, không phải một dòng đặt tùy ý vào mọi file `.tf`.
+in the appropriate value source for that run. This example is an assignment in a corresponding values file, not a line dropped arbitrarily into any `.tf` file.
 
-Vì query và `monitor_thresholds.critical` cùng tham chiếu biến, cả hai được tạo nhất quán.
+Because both `query` and `monitor_thresholds.critical` reference the variable, both update consistently.
 
-Review plan vẫn cần kiểm tra:
+Plan review still needs to check:
 
-| Mặt | Mong đợi |
+| Aspect | Expectation |
 | --- | --- |
-| Tài nguyên | Đúng monitor học tập |
-| Query | Ngưỡng mới, giữ scope đã định |
-| Thresholds | Cùng giá trị |
-| Message/notifications | Không có thay đổi bất ngờ |
-| ID | Xem plan có update hay replace |
-| Dashboard reference | Tiếp tục phù hợp với monitor quản lý |
+| Resource | Right learning monitor |
+| Query | New threshold, preserved scope |
+| Thresholds | Matching value |
+| Message/notifications | No unexpected changes |
+| ID | Check whether plan updates or replaces |
+| Dashboard reference | Remains aligned with managed monitor |
 
-Không giả định mọi thay đổi field đều update tại chỗ. Tài liệu resource và plan thực tế cho biết ràng buộc.
+Do not assume every field change updates in place. Resource documentation and the actual plan show constraints.
 
-Nếu thấy replace ngoài dự kiến, dừng để hiểu nguyên nhân như đổi type, address hoặc một ràng buộc khác. Không chỉ đọc dòng cuối tổng số thay đổi.
+If an unexpected replacement appears, stop to understand the cause—such as changing type, address, or another constraint. Do not read only the final summary count of changes.
 
-Sau apply, kiểm tra query/threshold thực tế cùng mục đích. Không chọn ngưỡng chỉ vì số 25 khiến cảnh báo im.
+After apply, verify the live query/threshold alongside its purpose. Never pick a threshold simply because 25 makes the alert stay quiet.
 
-## 19. Đổi địa chỉ Terraform bằng refactor có chủ đích
+## 19. Refactoring Terraform Addresses Intentionally
 
-Đổi label:
+Changing the label:
 
 ```text
 datadog_monitor.queue_depth
 → datadog_monitor.queue_depth_learning
 ```
 
-là thay đổi địa chỉ Terraform. Nếu không có chỉ dẫn phù hợp, Terraform có thể xem resource cũ đã bỏ và resource mới cần tạo.
+changes the Terraform address. Without explicit instructions, Terraform may treat the old resource as removed and the new resource as needing creation.
 
-Terraform có `moved` block để mô tả đổi địa chỉ mà không phá hủy tài nguyên vì riêng việc đổi địa chỉ. [Refactor Modules](https://developer.hashicorp.com/terraform/language/modules/develop/refactoring).
+Terraform provides `moved` blocks to express an address change without destroying the resource merely due to renaming the address. [Refactor Modules](https://developer.hashicorp.com/terraform/language/modules/develop/refactoring).
 
-Ví dụ:
+Example:
 
 ```hcl
 moved {
@@ -663,44 +663,44 @@ moved {
 }
 ```
 
-Đồng thời đổi label resource và cập nhật các tham chiếu trong dashboard/outputs. Chỉ thêm moved block mà giữ code không nhất quán chưa hoàn thành refactor.
+At the same time, rename the resource block and update references in dashboards and outputs. Adding a `moved` block while leaving inconsistent code does not complete the refactor.
 
-Plan cần phản ánh ý định giữ remote object. Kiểm tra đúng ID và các thay đổi field đi kèm, nếu có.
+The plan must reflect preserving the remote object. Verify the ID is kept and check any accompanying field changes.
 
-Không tái sử dụng một địa chỉ cũ cho một tài nguyên có nghĩa khác mà không xem state. Địa chỉ ổn định giúp review và bàn giao đáng tin cậy hơn.
+Do not reuse an old address for a resource with a different meaning without checking state. Stable addresses make reviews and handovers more reliable.
 
-Đối với việc chuyển giữa states, không coi một moved block trong root bất kỳ là giải pháp tự động cho mọi tình huống. Cần quy trình bàn giao riêng theo phiên bản và công cụ dùng.
+For moving between states, do not assume a `moved` block in an arbitrary root automatically handles every scenario. That needs a dedicated handover procedure tailored to the versions and tooling in use.
 
-## 20. Xóa tài nguyên và ngừng quản lý là hai công việc khác nhau
+## 20. Deleting Resources and Unmanaging Are Two Different Tasks
 
-| Ý định | Kết quả cần đạt |
+| Intent | Desired outcome |
 | --- | --- |
-| Tài nguyên không còn cần | Xóa đúng remote object theo kế hoạch |
-| Tài nguyên tiếp tục tồn tại nhưng đổi bên quản lý | Bàn giao ownership/state đúng cách |
-| Đổi tên/address trong cấu hình | Giữ đúng object và cập nhật ánh xạ |
-| Chỉ bỏ file local để thử lại | Chưa phải một quy trình quản lý vòng đời |
+| Resource no longer needed | Delete the remote object cleanly per plan |
+| Resource remains active under new management | Hand over ownership/state properly |
+| Rename/move address in config | Keep exact object and update mapping |
+| Delete local files to retry | Not a lifecycle management workflow |
 
-Bỏ một managed resource khỏi configuration có thể dẫn tới đề xuất xóa remote object ở plan tiếp theo. Đọc plan trước khi áp dụng.
+Removing a managed resource from configuration can propose deleting the remote object on the next plan. Read the plan before applying.
 
-Với monitor/dashboard, xem các quan hệ trước khi kết thúc:
+For monitors/dashboards, check relationships before retiring:
 
-- Monitor có đang phục vụ trực hệ thống không?
-- Có SLO, composite monitor hoặc tài nguyên khác tham chiếu không?
-- Dashboard còn được dùng trong runbook hoặc investigation không?
-- Có người quản lý mới nhận đúng ID chưa?
-- Các outputs và tài liệu liên quan đã được cập nhật chưa?
+- Is the monitor serving live on-call operations?
+- Do SLOs, composite monitors, or other resources reference it?
+- Is the dashboard still used in runbooks or investigations?
+- Has a new owner received the exact ID?
+- Have related outputs and docs been updated?
 
-Đừng dùng destroy toàn bộ root configuration để xử lý một tài nguyên nhỏ nếu trong đó có tài nguyên khác cần giữ.
+Never destroy an entire root configuration to clean up one small resource if other resources in it must stay.
 
-Ngừng theo dõi state không tự xóa remote object. Ngược lại, xóa object ngoài UI mà giữ resource trong code có thể khiến Terraform đề xuất tạo lại khi đối chiếu.
+Untracking from state does not delete the remote object. Conversely, deleting an object in the UI while leaving the resource in code can cause Terraform to propose recreating it on reconciliation.
 
-Ghi rõ kết quả mong muốn trước khi chọn thao tác. Trong bài thực hành, chỉ kết thúc các tài nguyên học tập được tạo cho bài và đã xác định ownership.
+State the desired outcome clearly before picking an action. In this exercise, only retire learning resources created for the exercise with confirmed ownership.
 
-## 21. Nhiều môi trường cần đích và state rõ ràng
+## 21. Multiple Environments Need Explicit Targets and State
 
-Một biến `environment` thường ảnh hưởng tên, tags và query. Nó không tự chọn Datadog organization, credentials hoặc backend.
+An `environment` variable typically affects names, tags, and queries. It does not by itself select the Datadog organization, credentials, or backend.
 
-Một target đầy đủ:
+A complete target definition:
 
 ```text
 Target name:
@@ -712,142 +712,142 @@ Input values:
 Managed resource scope:
 ```
 
-Có thể tổ chức nhiều root configurations hoặc một cấu trúc modules phù hợp dự án. Chọn cách giúp reviewer nhìn thấy đích trước khi thực thi, không chỉ giảm số dòng code.
+You can organize multiple root configurations or a module layout fitting the project. Pick an organization that lets reviewers see the target before execution, not just minimize lines of code.
 
-Không chạy cùng code với credentials production rồi cho rằng tag `env:learning` tạo ra một organization sandbox.
+Never run the same code with production credentials assuming `env:learning` creates a sandbox organization.
 
-Khi dùng nhiều provider configurations hoặc aliases, cần truyền đúng provider cho tài nguyên/module tương ứng theo schema Terraform. Không dựa vào tên module để tự suy ra credentials.
+When using multiple provider configurations or aliases, pass the exact provider to each resource/module per Terraform schema. Do not rely on module names to infer credentials.
 
-Đối với bài học này, giữ một đích học tập rõ ràng là đủ. Chỉ mở rộng cấu trúc khi nhu cầu và ownership đã xác định.
+For this lesson, keeping one clear learning target is enough. Expand structure only when requirements and ownership are defined.
 
-## 22. CI cần giữ quan hệ giữa code, plan và lần apply
+## 22. CI Must Preserve the Link Between Code, Plan, and Apply
 
-Một workflow có thể gồm:
+A workflow can look like:
 
 ```text
-Thay đổi cấu hình
-→ kiểm tra định dạng và validate
-→ plan cho đúng target
-→ xem thay đổi đề xuất
-→ apply đúng plan trong công việc được phép
-→ kiểm chứng và lưu kết quả cần thiết
+Configuration change
+→ format check and validate
+→ plan for right target
+→ review proposed changes
+→ apply exact plan in authorized task
+→ verify and store required evidence
 ```
 
-Không để một phần code không được tin cậy tự thay backend hoặc provider host rồi nhận credentials có quyền ghi.
+Do not let untrusted code alter the backend or provider host and receive write-capable credentials.
 
-Giữ metadata:
+Retain metadata:
 
-| Dữ liệu | Mục đích |
+| Data | Purpose |
 | --- | --- |
-| Commit/configuration revision | Biết code nào tạo plan |
-| Provider lock selection | Biết dependency đã dùng |
-| Target/site/state | Biết đích thực thi |
-| Run identifier | Nối plan và apply |
-| Plan summary và diff phù hợp | Hiểu tác động |
-| IDs và kết quả kiểm chứng | Đối chiếu tài nguyên sau thay đổi |
+| Commit/configuration revision | Know which code generated the plan |
+| Provider lock selection | Know which dependency was used |
+| Target/site/state | Know the execution destination |
+| Run identifier | Link plan and apply |
+| Plan summary and appropriate diff | Understand impact |
+| IDs and verification results | Reconcile resources after change |
 
-Không đặt toàn bộ plan binary hoặc state vào artifact có người đọc rộng chỉ vì pipeline cần chia sẻ summary.
+Do not publish full binary plans or state in broadly readable artifacts just because a pipeline wants to share a summary.
 
-Khi dùng `terraform plan -detailed-exitcode`, các mã 0, 1 và 2 lần lượt biểu thị không có thay đổi, lỗi và có thay đổi. Mã 2 không phải lỗi plan. [Plan Exit Codes](https://developer.hashicorp.com/terraform/cli/commands/plan#other-options).
+When using `terraform plan -detailed-exitcode`, codes 0, 1, and 2 represent no changes, error, and changes present, respectively. Code 2 is not a plan error. [Plan Exit Codes](https://developer.hashicorp.com/terraform/cli/commands/plan#other-options).
 
-Một pipeline cần xử lý đúng ý nghĩa đó, đồng thời vẫn chặn apply khi có lỗi thật hoặc đích không khớp.
+A pipeline must handle that meaning properly while still blocking apply on real errors or target mismatches.
 
-## 23. Apply lỗi không đồng nghĩa chưa thay đổi gì
+## 23. A Failed Apply Does Not Mean Nothing Changed
 
-Terraform không tự rollback toàn bộ một apply đã thực hiện một phần. Sau lỗi, một số tài nguyên có thể đã được tạo/sửa và state được cập nhật cho các thay đổi đã biết. [Apply Errors](https://developer.hashicorp.com/terraform/cli/commands/apply#errors-during-an-apply-operation).
+Terraform does not automatically roll back an entire partially executed apply. After an error, some resources may have been created/modified and state updated for known changes. [Apply Errors](https://developer.hashicorp.com/terraform/cli/commands/apply#errors-during-an-apply-operation).
 
-Ví dụ giả định:
+Hypothetical example:
 
 ```text
-Monitor được tạo.
-Dashboard gặp lỗi cấu hình.
-Apply kết thúc với lỗi.
+Monitor is created.
+Dashboard hits a configuration error.
+Apply exits with an error.
 ```
 
-Không xóa state rồi chạy lại từ đầu. Điều đó làm mất thông tin vừa giúp nhận diện monitor đã tạo.
+Do not delete state and rerun from scratch. That destroys the record that helps identify the monitor already created.
 
-Thay vào đó:
+Instead:
 
-1. Đọc lỗi và tài nguyên liên quan.
-2. Kiểm tra state cùng remote objects phù hợp.
-3. Xác định phần đã thành công và phần chưa hoàn tất.
-4. Sửa nguyên nhân, chẳng hạn widget schema hoặc quyền.
-5. Tạo plan mới cho trạng thái hiện tại.
-6. Áp dụng phần còn cần theo kết quả review.
+1. Read the error and involved resources.
+2. Inspect state alongside matching remote objects.
+3. Identify what succeeded and what remains incomplete.
+4. Fix the root cause, such as widget schema or permissions.
+5. Generate a new plan for the current state.
+6. Apply remaining changes per review results.
 
-Nếu có một request timeout và không rõ object đã được tạo chưa, đối chiếu định danh và tài nguyên thực. Không tạo lại thủ công chỉ để làm pipeline xanh.
+If a request timed out and it is unclear whether an object was created, reconcile identifiers and live resources. Do not recreate manually just to turn a pipeline green.
 
-Giữ log lỗi đã loại secret để người tiếp theo có đủ bằng chứng.
+Keep sanitized error logs so the next person has sufficient evidence.
 
-## 24. Nâng provider là một thay đổi dependency
+## 24. Upgrading the Provider Is a Dependency Change
 
-Provider mới có thể bổ sung resource/field, sửa hành vi hoặc thay đổi cách đọc dữ liệu remote. Không gộp nâng version với nhiều thay đổi tài nguyên lớn nếu điều đó làm diff khó giải thích.
+A new provider can add resources/fields, fix behavior, or change how remote data is read. Do not bundle a version upgrade with major resource changes if that makes diffs hard to explain.
 
-Một trình tự:
+A sequence:
 
-1. Chọn version và đọc release notes/tài liệu liên quan.
-2. Sửa version constraint có chủ đích.
-3. Chạy init theo cách cập nhật dependency phù hợp.
-4. Review lock file.
-5. Validate và plan trên phạm vi đã chọn.
-6. Giải thích các diff phát sinh.
-7. Áp dụng khi công việc và tác động đã rõ.
+1. Pick a version and read relevant release notes/docs.
+2. Update the version constraint intentionally.
+3. Run init per appropriate dependency update steps.
+4. Review the lock file.
+5. Validate and plan across the chosen scope.
+6. Explain resulting diffs.
+7. Apply once scope and impact are clear.
 
-`terraform init -upgrade` cho phép chọn lại provider trong constraints; nó không vượt qua một constraint exact version còn giữ nguyên. [Dependency Installation Behavior](https://developer.hashicorp.com/terraform/language/files/dependency-lock#dependency-installation-behavior).
+`terraform init -upgrade` allows re-selecting providers within constraints; it does not override a still-present exact version constraint. [Dependency Installation Behavior](https://developer.hashicorp.com/terraform/language/files/dependency-lock#dependency-installation-behavior).
 
-Nâng provider không có nghĩa mọi Datadog HTTP operation tự đổi thành v2. Provider sử dụng các API phù hợp các resources nó hỗ trợ.
+Upgrading the provider does not automatically switch every Datadog HTTP operation to v2. The provider uses whichever APIs fit the resources it supports.
 
-Đừng xóa lock file, bỏ version constraint hoặc tắt validation cùng lúc chỉ để vượt qua lỗi. Những thao tác đó có thể đổi nhiều giả định trước khi nguyên nhân được hiểu.
+Never delete the lock file, drop version constraints, or disable validation all at once just to bypass an error. Those actions alter multiple assumptions before the root cause is understood.
 
-## 25. Bài thực hành quản lý hai tài nguyên học tập
+## 25. Exercise Managing Two Learning Resources
 
-### Chuẩn bị
+### Preparation
 
-Chọn một đích được phép và ghi đầy đủ organization, site, credentials method, state và owner.
+Select an authorized target and document organization, site, credentials method, state, and owner completely.
 
-Dùng provider/version cùng schema đã đối chiếu. Giữ hai resource mẫu trong phạm vi học tập; metric cần nguồn dữ liệu nếu muốn kiểm chứng graph.
+Use the cross-checked provider/version and schema. Keep both sample resources inside the learning scope; the metric needs a data source if you want to verify the graph.
 
-### Tạo mới
+### Create New
 
-1. Chuẩn bị các file cấu hình.
-2. Init và kiểm tra định dạng/validate.
-3. Tạo saved plan.
-4. Đọc từng resource action.
-5. Áp dụng theo công việc được phép.
-6. Ghi monitor ID và dashboard ID.
-7. Xác minh scope, trạng thái draft và liên kết widget.
-8. Chạy plan đối chiếu khi cần.
+1. Prepare configuration files.
+2. Init and check formatting/validation.
+3. Create a saved plan.
+4. Read each resource action.
+5. Apply per authorized workflow.
+6. Record the monitor ID and dashboard ID.
+7. Verify scope, draft status, and widget link.
+8. Run a reconciliation plan when needed.
 
-Không ghi kết quả “đã kiểm thử cảnh báo hoạt động” nếu chỉ tạo một monitor draft.
+Never record "tested live alerting" if you only created a draft monitor.
 
-### Thay đổi
+### Modify
 
-Đổi ngưỡng minh họa ở một nguồn giá trị. Kiểm tra query và thresholds cùng thay đổi, giữ scope và đọc action update/replace thực tế.
+Change the illustrative threshold in one value source. Verify both query and thresholds update together, keep scope intact, and inspect actual update/replace actions.
 
-Sau khi áp dụng, ghi giá trị remote và kết quả đối chiếu.
+After applying, record remote values and reconciliation results.
 
-### Tài nguyên có sẵn
+### Existing Resources
 
-Đây là một nhánh thực hành khác: chọn một tài nguyên học tập có sẵn chưa được state khác quản lý. Chuẩn bị definition phù hợp rồi lập plan import.
+This is an alternate practice path: pick an existing learning resource not yet managed by another state. Prepare a matching definition and build an import plan.
 
-Không dùng ID production hoặc nhập tài nguyên vào hai nơi để làm bài.
+Never use production IDs or import a resource into two places for an exercise.
 
-### Kết thúc và bàn giao
+### Finish and Handover
 
-Lập hồ sơ:
+Prepare a record:
 
 ```text
 Configuration:
 Provider version:
 Organization/site:
 State/backend:
-Resource addresses và IDs:
+Resource addresses and IDs:
 Owner:
-Kết quả plan/apply:
-Kiểm chứng sau apply:
-Thay đổi thủ công đã biết:
-Kế hoạch giữ hoặc kết thúc tài nguyên:
-Phần chưa kiểm chứng:
+Plan/apply results:
+Post-apply verification:
+Known manual changes:
+Plan to retain or retire resources:
+Unverified items:
 ```
 
-Bài thực hành đạt mục tiêu khi tài nguyên có ownership rõ, được quản lý bằng đúng state và mọi thay đổi đề xuất được hiểu trước khi thực thi.
+The exercise succeeds when resources have clear ownership, are managed by the right state, and every proposed change is understood before execution.

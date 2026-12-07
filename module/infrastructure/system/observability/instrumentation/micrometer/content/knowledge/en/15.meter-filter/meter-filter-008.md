@@ -1,40 +1,40 @@
-# Cấu hình thống kê phân phối theo nhóm meter
+# Configuring Distribution Statistics by Meter Group
 
-Trong module `OBSERVABILITY_INSTRUMENTATION_MICROMETER`, `Timer` và `DistributionSummary` có thể ghi nhận phân phối của các giá trị quan sát. Tùy backend, ứng dụng có thể cần histogram, percentile hoặc các ngưỡng SLO để trả lời câu hỏi vận hành. Nếu cấu hình riêng từng meter bằng builder, nhiều thành phần có thể lặp lại cùng một thiết lập và dễ lệch nhau.
+In the `OBSERVABILITY_INSTRUMENTATION_MICROMETER` module, `Timer` and `DistributionSummary` can record the distribution of observed values. Depending on the backend, an application may need histograms, percentiles, or SLO thresholds to answer operational questions. If each meter is configured individually via its builder, multiple components may repeat the same setup and easily drift apart.
 
-`MeterFilter` cho phép áp dụng cấu hình thống kê theo nhóm meter ngay tại `MeterRegistry`. Dựa vào tên, loại meter và tag trong `Meter.Id`, filter có thể bật percentile histogram, đặt SLO và giới hạn miền giá trị cho một nhóm `Timer` hoặc `DistributionSummary`. Bài này trình bày cách thiết kế các nhóm, cách chọn đơn vị đúng cho từng loại meter và cách xác minh cấu hình ở endpoint export.
+`MeterFilter` lets you apply statistics configuration by meter group directly at the `MeterRegistry`. Based on name, meter type, and tags in `Meter.Id`, a filter can enable percentile histograms, set SLOs, and constrain value bounds for a group of `Timer` or `DistributionSummary` meters. This lesson explains how to design those groups, choose the right units for each meter type, and verify configuration at the export endpoint.
 
-## 1. Thống kê phân phối được cấu hình ở đâu?
+## 1. Where Are Distribution Statistics Configured?
 
-Khi ứng dụng ghi nhận một `Timer` hoặc `DistributionSummary`, meter lưu thống kê cơ bản như số lần ghi nhận và tổng giá trị. Nếu cần xem phân phối chi tiết, Micrometer có thể bổ sung percentile phía client hoặc histogram bucket tùy cấu hình và registry.
+When an application records into a `Timer` or `DistributionSummary`, the meter stores basic statistics such as count and total value. If detailed distribution visibility is needed, Micrometer can add client-side percentiles or histogram buckets depending on configuration and registry.
 
-Các cấu hình thường gặp gồm:
+Common configuration options include:
 
-- `percentilesHistogram`: yêu cầu tạo histogram bucket phù hợp với registry hỗ trợ.
-- `percentiles`: chọn các percentile được tính ở phía client, chẳng hạn p50, p95 và p99.
-- `serviceLevelObjectives`: khai báo các ngưỡng cần quan sát, ví dụ request dưới 100 ms hoặc payload dưới 4 KiB.
-- `minimumExpectedValue` và `maximumExpectedValue`: giới hạn miền giá trị cho histogram, giúp kiểm soát số bucket và chi phí bộ nhớ.
-- `expiry` và `bufferLength`: điều chỉnh cửa sổ lưu trữ thống kê phân phối trong các implementation hỗ trợ.
+- `percentilesHistogram`: requests creating histogram buckets appropriate for registries that support them.
+- `percentiles`: selects percentiles computed on the client side, such as p50, p95, and p99.
+- `serviceLevelObjectives`: declares thresholds to observe, e.g., requests under 100 ms or payloads under 4 KiB.
+- `minimumExpectedValue` and `maximumExpectedValue`: constrains the value domain for histograms, helping control bucket counts and memory cost.
+- `expiry` and `bufferLength`: adjusts the retention window for distribution statistics in supported implementations.
 
-Builder của từng meter có thể khai báo trực tiếp các giá trị này. `MeterFilter.configure(...)` cho phép đặt chính sách chung cho mọi meter phù hợp với điều kiện lọc, nhờ đó các nhóm endpoint hoặc nhóm nghiệp vụ dùng cấu hình nhất quán.
+Each meter's builder can declare these values directly. `MeterFilter.configure(...)` lets you set a shared policy for every meter matching filter criteria, ensuring endpoint groups or business domains use consistent settings.
 
-## 2. MeterFilter.configure hoạt động như thế nào?
+## 2. How Does MeterFilter.configure Work?
 
-`MeterFilter` là một bộ lọc được áp dụng khi meter được đăng ký vào registry. Phương thức `configure(Meter.Id, DistributionStatisticConfig)` nhận định danh meter cùng cấu hình phân phối hiện có và trả về cấu hình cần dùng cho meter đó.
+`MeterFilter` is a filter applied when a meter is registered into the registry. The `configure(Meter.Id, DistributionStatisticConfig)` method receives the meter identifier along with its existing distribution configuration and returns the configuration to use for that meter.
 
-`Meter.Id` cung cấp các thông tin có thể dùng để phân nhóm:
+`Meter.Id` provides information that can be used for grouping:
 
-- `getName()`: tên meter, ví dụ `http.server.requests` hoặc `orders.payload.size`.
-- `getType()`: loại meter, ví dụ `TIMER` hoặc `DISTRIBUTION_SUMMARY`.
-- `getTag(key)`: giá trị tag, ví dụ `uri`, `method`, `result` hoặc `format` nếu meter có tag đó.
+- `getName()`: meter name, e.g., `http.server.requests` or `orders.payload.size`.
+- `getType()`: meter type, e.g., `TIMER` or `DISTRIBUTION_SUMMARY`.
+- `getTag(key)`: tag value, e.g., `uri`, `method`, `result`, or `format` if the meter carries that tag.
 
-Một filter có thể chỉ áp dụng cho meter tên bắt đầu bằng `http.server.requests` và có loại `TIMER`, trong khi một quy tắc khác áp dụng cho meter `orders.payload.size` có loại `DISTRIBUTION_SUMMARY`. Điều kiện theo loại giúp tránh vô tình áp dụng cấu hình thời gian cho một meter đo kích thước.
+One filter can apply only to meters whose names start with `http.server.requests` and whose type is `TIMER`, while another rule applies to `orders.payload.size` of type `DISTRIBUTION_SUMMARY`. Filtering by type avoids accidentally applying duration settings to a size-measuring meter.
 
-Filter chỉ cấu hình thống kê phân phối. Nó không tự tạo meter, không ghi thêm quan sát và không biến `Counter` hoặc `Gauge` thành meter phân phối.
+Filters only configure distribution statistics. They do not create meters, record extra observations, or turn a `Counter` or `Gauge` into a distribution meter.
 
-## 3. Cấu hình histogram cho nhóm Timer HTTP
+## 3. Configuring Histograms for an HTTP Timer Group
 
-Ví dụ sau bật histogram và SLO cho các timer HTTP do Spring Boot tạo. Với `Timer`, các giá trị trong `DistributionStatisticConfig` dùng đơn vị nội bộ nanosecond, vì vậy phải chuyển `Duration` sang nanosecond trước khi truyền vào cấu hình.
+The following example enables histograms and SLOs for HTTP timers created by Spring Boot. For `Timer`, values in `DistributionStatisticConfig` use internal nanosecond units, so `Duration` values must be converted to nanoseconds before passing them into the configuration.
 
 ```java
 import io.micrometer.core.instrument.Meter;
@@ -77,19 +77,19 @@ public class MetricsConfiguration {
 }
 ```
 
-Trong cấu hình này:
+In this configuration:
 
-- Chỉ meter có tên bắt đầu bằng `http.server.requests` được chọn.
-- Điều kiện `Meter.Type.TIMER` giới hạn filter vào timer.
-- Histogram được bật để backend có thể nhận bucket.
-- SLO 100 ms, 300 ms và 1 giây tạo các ngưỡng có ý nghĩa vận hành.
-- Miền 1 ms đến 10 giây giới hạn phạm vi histogram cho request HTTP.
+- Only meters whose names start with `http.server.requests` are selected.
+- The `Meter.Type.TIMER` condition restricts the filter to timers.
+- Histograms are enabled so the backend can receive buckets.
+- SLOs at 100 ms, 300 ms, and 1 second create operationally meaningful thresholds.
+- The 1 ms to 10 second range bounds histogram coverage for HTTP requests.
 
-Các giá trị trên là ví dụ. Hãy chọn SLO và miền min/max theo đặc tính endpoint của ứng dụng. Nếu hệ thống có request hợp lệ kéo dài hơn 10 giây, cần tăng giới hạn trên để không làm mất độ phân giải cần thiết ở vùng giá trị đó.
+The values above are examples. Choose SLOs and min/max bounds based on the characteristics of the application's endpoints. If the system has valid requests taking longer than 10 seconds, raise the upper bound so necessary resolution in that value range is not lost.
 
-## 4. Cấu hình nhóm DistributionSummary theo đại lượng nghiệp vụ
+## 4. Configuring a DistributionSummary Group by Business Quantity
 
-`DistributionSummary` đo giá trị số không phải thời gian. Ví dụ, payload được ghi nhận theo byte. Vì vậy, các giá trị SLO, min và max truyền vào filter phải dùng cùng đơn vị mà ứng dụng ghi vào summary.
+`DistributionSummary` measures non-time numeric values. For example, payloads recorded in bytes. Therefore, SLO, min, and max values passed into the filter must use the same unit the application records into the summary.
 
 ```java
 @Bean
@@ -117,7 +117,7 @@ MeterFilter payloadDistributionConfig() {
 }
 ```
 
-Meter được đăng ký trong ứng dụng:
+Meter registered in the application:
 
 ```java
 DistributionSummary payloadSize =
@@ -129,11 +129,11 @@ DistributionSummary payloadSize =
 payloadSize.record(requestBody.length);
 ```
 
-Builder của meter không cần lặp lại histogram và SLO; filter sẽ bổ sung cấu hình cho mọi meter thuộc nhóm tên và loại đã chọn. Tuy nhiên, `baseUnit("bytes")` vẫn có ích để mô tả đơn vị metric, còn code ghi nhận phải nhất quán với byte.
+The meter's builder does not need to repeat histograms and SLOs; the filter adds the configuration for every meter belonging to the selected name and type group. However, `baseUnit("bytes")` remains helpful for describing the metric's unit, and recording code must stay consistent with bytes.
 
-## 5. Gộp nhiều nhóm trong một filter
+## 5. Grouping Multiple Categories in One Filter
 
-Khi có một số nhóm meter rõ ràng, có thể quản lý chúng trong cùng một `MeterFilter`. Cách này giúp đọc được toàn bộ chính sách thống kê tại một vị trí:
+When there are several clear meter groups, you can manage them in a single `MeterFilter`. This makes it possible to read the entire statistics policy in one place:
 
 ```java
 @Bean
@@ -178,21 +178,21 @@ MeterFilter distributionConfigByGroup() {
 }
 ```
 
-Các nhóm có đơn vị khác nhau nên dùng cấu hình riêng. Không dùng chung một mảng SLO cho HTTP timer và payload summary: 100 ms có ý nghĩa với thời lượng, còn 100 byte là một ngưỡng kích thước hoàn toàn khác.
+Groups with different units should use separate configurations. Do not share a single SLO array between an HTTP timer and a payload summary: 100 ms makes sense for duration, whereas 100 bytes is an entirely different size threshold.
 
-## 6. Merge cấu hình để giữ phần mặc định
+## 6. Merging Configurations to Preserve Defaults
 
-Trong ví dụ, filter trả về `customConfig.merge(config)`. Cách merge này đặt các trường đã khai báo trong `customConfig` làm chính sách cho nhóm meter, đồng thời giữ lại các giá trị chưa được chỉ định từ cấu hình hiện có.
+In the examples, the filter returns `customConfig.merge(config)`. This merge sets fields declared in `customConfig` as the policy for the meter group while retaining unspecified values from the existing configuration.
 
-Không nên thay toàn bộ cấu hình hiện có bằng một object chỉ chứa một trường nếu điều đó vô tình làm mất các thiết lập khác như expiry, buffer length hoặc percentile precision. Dùng `merge` giúp filter chỉ ghi đè những thuộc tính mà nó chủ động cấu hình.
+Do not replace the entire existing configuration with an object containing only one field if doing so accidentally drops other settings like expiry, buffer length, or percentile precision. Using `merge` lets the filter override only the properties it actively configures.
 
-Nếu nhiều filter cùng cấu hình một meter, thứ tự áp dụng và các trường được merge có thể ảnh hưởng kết quả cuối. Hãy tránh nhiều filter cùng sở hữu một chính sách histogram cho một nhóm meter. Tập trung cấu hình ở một nơi hoặc thiết lập thứ tự rõ ràng và kiểm tra kết quả sau khi tất cả filter đã được áp dụng.
+If multiple filters configure the same meter, application order and merged fields can affect the final outcome. Avoid having multiple filters co-own a histogram policy for the same meter group. Centralize configuration in one place or establish an explicit order and check the result after all filters have been applied.
 
-## 7. Phân nhóm bằng tên, loại meter và tag
+## 7. Grouping by Name, Meter Type, and Tags
 
-Tên meter là cách phổ biến để xác định nhóm. Có thể dùng prefix khi một nhóm gồm nhiều meter liên quan, hoặc dùng tên chính xác nếu chỉ muốn cấu hình một meter.
+Meter name is a common way to identify a group. You can use a prefix when a group spans multiple related meters, or an exact name when configuring only one meter.
 
-Tag có thể giúp chia nhỏ một nhóm. Ví dụ, nếu chỉ muốn áp dụng histogram cho route API có tag `uri`, có thể thêm điều kiện:
+Tags can help subdivide a group. For example, if you only want to apply histograms to API routes with the `uri` tag, you can add a condition:
 
 ```java
 if (id.getType() == Meter.Type.TIMER
@@ -203,46 +203,46 @@ if (id.getType() == Meter.Type.TIMER
 }
 ```
 
-Chỉ dùng điều kiện này nếu instrumentation thực tế có tag `uri` chứa route pattern. Với Spring Boot, tag URI thường nên là route template như `/api/orders/{id}` thay vì URL có ID thực tế. Tránh dùng tag chứa dữ liệu tùy ý hoặc giá trị duy nhất cho mỗi request để phân nhóm filter.
+Only use this condition if actual instrumentation carries a `uri` tag containing route patterns. With Spring Boot, the URI tag should normally be a route template such as `/api/orders/{id}` rather than a URL with live IDs. Avoid using tags with arbitrary data or per-request unique values for filter grouping.
 
-Khi cần áp dụng cùng một chính sách cho nhiều tên meter, có thể dùng `startsWith` hoặc tập tên đã định nghĩa. Không nên dùng prefix quá rộng như `http` nếu trong registry có những meter HTTP khác với mục đích, đơn vị hoặc yêu cầu SLO khác nhau.
+When applying the same policy to multiple meter names, you can use `startsWith` or a defined set of names. Do not use an overly broad prefix like `http` if the registry contains other HTTP meters with different purposes, units, or SLO requirements.
 
-## 8. Filter phải được đăng ký trước khi meter hình thành
+## 8. Filters Must Be Registered Before Meters Are Formed
 
-`MeterFilter` tham gia vào quá trình đăng ký meter. Khi meter đã tồn tại với cùng định danh trong registry, gọi đăng ký lại thường trả về meter hiện có; filter mới không phải cơ chế cập nhật cấu hình thống kê của meter đó.
+`MeterFilter` participates during meter registration. When a meter already exists with the same identifier in the registry, calling registration again usually returns the existing meter; a new filter is not a mechanism for updating that meter's statistics configuration.
 
-Trong Spring Boot, khai báo `MeterFilter` dưới dạng bean cấu hình để registry nhận filter trong quá trình khởi tạo. Tránh tạo meter quá sớm trong static initializer hoặc trước khi cấu hình registry được áp dụng.
+In Spring Boot, declare `MeterFilter` as a configuration bean so the registry receives the filter during initialization. Avoid creating meters too early in static initializers or before registry configuration is applied.
 
-Nếu histogram không xuất hiện dù filter đã được thêm, hãy kiểm tra:
+If histograms do not appear even though the filter is declared, check:
 
-1. Filter bean có được Spring tạo và gắn vào registry cần dùng không.
-2. Meter được đăng ký sau khi filter đã được áp dụng không.
-3. Điều kiện tên, loại và tag có khớp `Meter.Id` thực tế không.
-4. Meter có bị một filter khác từ chối hoặc cấu hình lại không.
-5. Registry/exporter đang dùng có hỗ trợ kiểu thống kê được yêu cầu không.
+1. Was the filter bean created by Spring and attached to the target registry?
+2. Was the meter registered after the filter was applied?
+3. Do the name, type, and tag conditions match the actual `Meter.Id`?
+4. Was the meter denied or reconfigured by another filter?
+5. Does the registry/exporter in use support the requested statistic type?
 
-## 9. Ảnh hưởng của histogram và percentile đến cardinality
+## 9. Impact of Histograms and Percentiles on Cardinality
 
-Histogram tạo nhiều time series cho mỗi meter và mỗi tổ hợp tag. Khi áp dụng filter cho một prefix rộng, số lượng series có thể tăng nhanh vì nhiều meter được bật histogram cùng lúc.
+Histograms generate multiple time series per meter and per tag combination. When applying a filter to a broad prefix, series counts can spike quickly because histograms are enabled for many meters simultaneously.
 
-Ví dụ, một timer có 20 route pattern, 4 method và 5 nhóm status đã có thể tạo nhiều tổ hợp tag. Nếu mỗi meter còn có hàng chục bucket, số series sẽ tăng theo tích của các chiều này và số bucket.
+For example, a timer with 20 route patterns, 4 methods, and 5 status groups already produces many tag combinations. If each meter also has dozens of buckets, series counts grow by the product of those dimensions and bucket count.
 
-Để kiểm soát chi phí:
+To control cost:
 
-- Chọn nhóm meter cụ thể bằng tên và loại.
-- Chỉ bật histogram cho các phép đo cần percentile tổng hợp hoặc SLO.
-- Giới hạn `minimumExpectedValue` và `maximumExpectedValue` theo miền dữ liệu thực tế.
-- Chọn số ngưỡng SLO vừa đủ để phân tích.
-- Giữ tag có cardinality thấp; không dùng ID, email, URL thô hoặc trace ID.
-- Tránh vừa bật client-side percentiles vừa bật histogram nếu backend không cần cả hai hoặc không hỗ trợ kết hợp.
+- Select specific meter groups by name and type.
+- Enable histograms only for measurements needing aggregated percentiles or SLOs.
+- Bound `minimumExpectedValue` and `maximumExpectedValue` to the real data domain.
+- Choose just enough SLO thresholds for analysis.
+- Keep tags low-cardinality; never use IDs, emails, raw URLs, or trace IDs.
+- Avoid enabling both client-side percentiles and histograms if the backend does not need both or does not support combining them.
 
-Filter giúp tập trung cấu hình, nhưng không tự giảm cardinality. Quy mô dữ liệu vẫn phụ thuộc số meter khớp điều kiện, số tổ hợp tag và số bucket của từng meter.
+Filters centralize configuration, but they do not automatically reduce cardinality. Data scale still depends on the number of matching meters, tag combinations, and bucket counts per meter.
 
-## 10. Xác minh cấu hình qua Prometheus exposition
+## 10. Verifying Configuration via Prometheus Exposition
 
-Sau khi cấu hình filter, hãy kiểm tra dữ liệu xuất thay vì chỉ nhìn code. Với Spring Boot Actuator và Prometheus registry, endpoint thường dùng là `/actuator/prometheus` nếu đã được expose và bảo vệ phù hợp.
+After configuring filters, inspect exported data rather than just looking at code. With Spring Boot Actuator and the Prometheus registry, the usual endpoint is `/actuator/prometheus` when appropriately exposed and secured.
 
-Với classic histogram, có thể tìm các series dạng:
+With classic histograms, look for series like:
 
 ```text
 # TYPE http_server_requests_seconds histogram
@@ -254,9 +254,9 @@ http_server_requests_seconds_count{...} ...
 http_server_requests_seconds_sum{...} ...
 ```
 
-Đây là ví dụ minh họa tên đã chuẩn hóa; tên chính xác tùy phiên bản Micrometer và Prometheus registry. Đối với payload summary, tìm series có tên tương ứng và hậu tố `_bucket`, `_count`, `_sum`. Nếu chỉ có `_count` và `_sum`, histogram có thể chưa được bật hoặc registry không xuất bucket.
+This illustrates normalized names; exact names depend on the Micrometer and Prometheus registry versions. For the payload summary, look for series with the corresponding name and `_bucket`, `_count`, `_sum` suffixes. If only `_count` and `_sum` exist, histograms may not be enabled or the registry may not be exporting buckets.
 
-Có thể dùng PromQL để tính p95 cho HTTP request từ classic histogram:
+You can use PromQL to compute p95 for HTTP requests from classic histograms:
 
 ```promql
 histogram_quantile(
@@ -267,41 +267,41 @@ histogram_quantile(
 )
 ```
 
-Để giữ phân tách theo method hoặc route, thêm các label đó vào `sum by`, nhưng chỉ khi chúng có tập giá trị hữu hạn và hữu ích cho vận hành. Với SLO, có thể theo dõi tỷ lệ request nằm dưới một bucket cụ thể bằng cách chia rate của bucket tương ứng cho rate của `_count`.
+To preserve breakdowns by method or route, add those labels to `sum by`, but only if they have finite value sets and operational value. For SLOs, you can track the ratio of requests falling below a specific bucket by dividing the corresponding bucket's rate by the `_count` rate.
 
-## 11. Kiểm thử chính sách MeterFilter
+## 11. Testing MeterFilter Policies
 
-Nên kiểm tra cả meter thuộc nhóm và meter ngoài nhóm. Một kịch bản tích hợp có thể đăng ký timer HTTP, timer nghiệp vụ và distribution summary, sau đó kiểm tra exposition:
+You should test both in-group meters and out-of-group meters. An integration scenario can register an HTTP timer, a business timer, and a distribution summary, then inspect exposition:
 
-| Meter được đăng ký | Kết quả mong đợi |
+| Registered meter | Expected outcome |
 | --- | --- |
-| `http.server.requests` loại `TIMER` | Có histogram và các SLO HTTP |
-| `orders.create.duration` loại `TIMER` | Không nhận cấu hình HTTP nếu không khớp nhóm |
-| `orders.payload.size` loại `DISTRIBUTION_SUMMARY` | Có histogram và SLO theo byte |
-| `orders.payload.size` nếu không phải `DISTRIBUTION_SUMMARY` | Không nhận cấu hình payload |
-| `orders.created` loại `COUNTER` | Không bị thay đổi bởi cấu hình phân phối |
+| `http.server.requests` of type `TIMER` | Has HTTP histograms and SLOs |
+| `orders.create.duration` of type `TIMER` | Does not receive HTTP configuration if not in the group |
+| `orders.payload.size` of type `DISTRIBUTION_SUMMARY` | Has byte-based histograms and SLOs |
+| `orders.payload.size` if not `DISTRIBUTION_SUMMARY` | Does not receive payload configuration |
+| `orders.created` of type `COUNTER` | Unchanged by distribution configuration |
 
-Unit test với `SimpleMeterRegistry` hữu ích để kiểm tra meter vẫn ghi nhận count và giá trị cơ bản, nhưng không đủ để chứng minh Prometheus exporter đã tạo bucket đúng. Để xác minh histogram, hãy dùng registry Prometheus của phiên bản dự án trong test tích hợp hoặc kiểm tra endpoint exposition khi ứng dụng chạy.
+Unit tests with `SimpleMeterRegistry` are useful for verifying that meters still record counts and basic values, but insufficient to prove the Prometheus exporter created the right buckets. To verify histograms, use the project version's Prometheus registry in an integration test or inspect the exposition endpoint while the application runs.
 
-Khi kiểm thử filter, nên tạo registry mới cho mỗi test để tránh meter đã đăng ký từ test trước làm sai kết quả. Đăng ký filter trước khi tạo meter và dùng đúng tên/tag/loại như instrumentation trong ứng dụng.
+When testing filters, create a fresh registry per test so meters registered in previous tests do not skew results. Register filters before creating meters and use the exact names/tags/types from application instrumentation.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-| Hiện tượng | Nguyên nhân nên kiểm tra |
+| Symptom | Causes to check |
 | --- | --- |
-| Không thấy bucket dù filter đã khai báo | Điều kiện `Meter.Id` không khớp, filter đăng ký quá muộn hoặc registry không xuất histogram |
-| SLO HTTP sai theo hệ số lớn | Truyền millisecond trực tiếp thay vì nanosecond cho cấu hình Timer |
-| SLO payload sai đơn vị | Ghi payload theo byte nhưng cấu hình ngưỡng theo KiB hoặc ngược lại |
-| Meter ngoài nhóm cũng có histogram | Prefix hoặc điều kiện loại meter quá rộng |
-| Meter cùng tên vẫn dùng cấu hình cũ | Meter đã được đăng ký trước filter; đăng ký lặp không cập nhật cấu hình cũ |
-| Số time series tăng mạnh | Histogram bật cho quá nhiều meter, quá nhiều bucket hoặc tag có cardinality cao |
-| Cấu hình filter bị ghi đè | Nhiều filter cùng thay đổi các trường phân phối; cần thống nhất thứ tự và chính sách |
-| Có `_count` và `_sum` nhưng thiếu `_bucket` | Histogram chưa được bật hoặc backend/exporter không hỗ trợ cấu hình yêu cầu |
+| No buckets seen despite declared filter | `Meter.Id` condition mismatch, filter registered too late, or registry does not export histograms |
+| HTTP SLOs off by a large factor | Passing milliseconds directly instead of nanoseconds into Timer config |
+| Payload SLOs have wrong units | Recording payload in bytes but configuring thresholds in KiB or vice versa |
+| Out-of-group meters also get histograms | Prefix or meter type condition is too broad |
+| Meter with same name still uses old config | Meter was registered before the filter; repeated registration does not update old config |
+| Time series count spikes sharply | Histograms enabled for too many meters, too many buckets, or high-cardinality tags |
+| Filter configuration gets overwritten | Multiple filters modify distribution fields; unify ordering and policy |
+| `_count` and `_sum` exist but `_bucket` is missing | Histograms not enabled or backend/exporter does not support requested configuration |
 
-Khi điều tra, hãy in hoặc kiểm tra `Meter.Id` thực tế của meter, xác minh filter có chạy cho ID đó, kiểm tra đơn vị của SLO, rồi đọc exposition. Truy vấn PromQL chỉ nên được chỉnh sau khi tên metric và label trong dữ liệu xuất đã được xác nhận.
+When investigating, print or inspect the meter's actual `Meter.Id`, verify the filter runs for that ID, check SLO units, and then read exposition. PromQL queries should only be adjusted after metric names and labels in exported data are confirmed.
 
-## 13. Nguyên tắc áp dụng
+## 13. Principles for Application
 
-Dùng `MeterFilter.configure(...)` để áp dụng chính sách thống kê phân phối nhất quán cho nhóm `Timer` hoặc `DistributionSummary`. Chọn nhóm dựa trên tên, loại meter và khi cần thì tag. Mỗi nhóm phải có cấu hình riêng phù hợp với đại lượng đo: Timer dùng đơn vị thời gian nội bộ nanosecond trong `DistributionStatisticConfig`, còn DistributionSummary dùng đơn vị số mà ứng dụng ghi nhận.
+Use `MeterFilter.configure(...)` to apply consistent distribution statistics policies to groups of `Timer` or `DistributionSummary` meters. Select groups based on name, meter type, and tags when needed. Each group must have its own configuration suited to the measured quantity: `Timer` uses internal nanosecond time units in `DistributionStatisticConfig`, while `DistributionSummary` uses the numeric unit recorded by the application.
 
-Đăng ký filter sớm, dùng `merge` để giữ các cấu hình hiện có chưa bị thay thế, tránh nhiều filter cùng sở hữu một chính sách và xác minh histogram ở endpoint export. Cuối cùng, chỉ bật bucket, percentile và SLO thực sự phục vụ câu hỏi vận hành; số lượng meter, tag và bucket quyết định chi phí quan sát mà hệ thống phải gánh.
+Register filters early, use `merge` to preserve existing unreplaced settings, avoid having multiple filters co-own one policy, and verify histograms at the export endpoint. Finally, enable only buckets, percentiles, and SLOs that actually answer operational questions; the number of meters, tags, and buckets determines the observability cost the system bears.

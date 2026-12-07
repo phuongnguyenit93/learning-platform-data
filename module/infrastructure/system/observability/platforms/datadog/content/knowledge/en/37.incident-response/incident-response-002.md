@@ -1,540 +1,542 @@
-# Khai báo incident, severity và phạm vi tác động
+# Declaring incidents, severity, and impact scope
 
-Khi hệ thống xuất hiện lỗi, việc đầu tiên không chỉ là tìm biểu đồ bất thường. Nhóm vận hành còn cần một bản ghi chung: đang xảy ra điều gì, ảnh hưởng tới ai, mức khẩn cấp nào phù hợp và ai điều phối việc xác minh. Nếu mỗi người mô tả sự cố bằng một con số hoặc một ảnh chụp khác nhau, hoạt động điều tra dễ bị chia nhỏ ngay từ đầu.
+When a system throws errors, the first task is not just finding an anomalous chart. The operations team also needs a shared record: what is happening, who is affected, what urgency level applies, and who is coordinating verification. If everyone describes the outage with a different number or screenshot, investigation fragments right from the start.
 
-Bài học thuộc chương **Ứng phó sự cố**, hướng dẫn khai báo một incident trong Datadog bằng dữ liệu từ metrics, logs, APM traces và các nguồn quan sát liên quan. Trọng tâm là khai báo đúng mức thông tin đang biết, chọn severity theo chính sách và mô tả phạm vi tác động có bằng chứng. Tất cả tên service, số liệu và thời điểm minh họa đều tự dựng cho lab. Bài viết không tạo incident, chỉnh thiết lập hoặc gửi thông báo thật.
+This lesson belongs to the **Incident Response** chapter, guiding how to declare an incident in Datadog using data from metrics, logs, APM traces, and related observability sources. The focus is declaring at the right level of currently known info, choosing severity by policy, and describing impact scope with evidence. All service names, figures, and timestamps shown are fabricated for the lab. This article does not create real incidents, edit settings, or send real notifications.
 
-## 1. Incident là đơn vị phối hợp ứng phó
+## 1. An incident is the unit of response coordination
 
-Một monitor có thể phát hiện tín hiệu vượt ngưỡng. Một incident tập hợp bối cảnh để nhiều người cùng ứng phó: tác động, bằng chứng, người điều phối, quyết định và diễn biến. Không cần mỗi monitor báo đỏ tạo ra một incident riêng.
+A monitor can detect a threshold-crossing signal. An incident gathers context so multiple people can respond together: impact, evidence, coordinator, decisions, and timeline. You do not need every red monitor to create a separate incident.
 
-Datadog xem các vấn đề đã hoặc có thể ảnh hưởng khách hàng, cũng như tình huống nội bộ cần xử lý khẩn cấp, là các trường hợp phù hợp để khai báo incident. Vì vậy, không phải đợi xác nhận đủ mọi tác động hoặc tìm được nguyên nhân gốc mới bắt đầu phối hợp. [Tài liệu Declare an Incident](https://docs.datadoghq.com/incident_response/incident_management/investigate/declare/)
+Datadog considers issues with actual or potential customer impact, as well as internal situations needing urgent handling, as appropriate cases to declare an incident. Therefore, you should not wait until every impact is confirmed or root cause is found before starting coordination. [Declare an Incident docs](https://docs.datadoghq.com/incident_response/incident_management/investigate/declare/)
 
-Ví dụ tự dựng:
+Fabricated examples:
 
-- Một pod khởi động lại nhưng service vẫn phục vụ bình thường có thể chỉ cần người trực điều tra theo quy trình.
-- Checkout timeout ở nhiều người dùng cần phối hợp ứng dụng, hạ tầng và hỗ trợ khách hàng có thể cần incident.
-- Hệ thống nội bộ phục vụ khôi phục đang hỏng trong thời điểm cần dùng có thể là tình huống khẩn cấp dù chưa có khách hàng bên ngoài báo lỗi.
+- A pod restarts while the service continues serving normally may only need on-call investigation per workflow.
+- Checkout timeouts for many users requiring coordination across application, infrastructure, and customer support may need an incident.
+- An internal recovery system breaking right when needed can be an urgent situation even without external customer error reports.
 
-Các ví dụ là gợi ý tư duy, không thay chính sách của tổ chức. Cần có tiêu chí kích hoạt rõ để người trực có thể hành động khi thông tin còn chưa đầy đủ.
+These examples are thinking prompts, not replacements for organizational policy. Clear trigger criteria are needed so on-call responders can act while information is still incomplete.
 
 ```mermaid
 flowchart LR
-    A["Tín hiệu hoặc báo cáo"] --> B["Xác minh nhanh và tìm incident liên quan"]
-    B --> C["Khai báo nếu cần phối hợp khẩn cấp"]
-    C --> D["Severity tạm thời và phạm vi đã biết"]
-    D --> E["Điều tra bằng metrics, logs, traces"]
-    E --> F["Cập nhật tác động và quyết định"]
+    A["Signal or report"] --> B["Quick verify and find related incidents"]
+    B --> C["Declare if urgent coordination needed"]
+    C --> D["Temporary severity and known scope"]
+    D --> E["Investigate via metrics, logs, traces"]
+    E --> F["Update impact and decisions"]
     F --> E
 ```
 
-Xác minh nhanh giúp tránh nhầm môi trường hoặc sự cố trùng lặp; không có nghĩa phải hoàn thành điều tra trước khi khai báo.
+Quick verification helps avoid mixing up environments or duplicating incidents; it does not mean completing the investigation before declaring.
 
-## 2. Phân biệt bốn thông tin dễ bị trộn lẫn
+## 2. Distinguish four easily mixed pieces of information
 
-| Thông tin | Câu hỏi nó trả lời | Ví dụ lab |
+| Information | Question it answers | Lab example |
 |---|---|---|
-| Severity | Tác động hiện tại hoặc nguy cơ đã biết cần mức ứng phó nào? | Mức cao theo chính sách vì chức năng mua hàng bị gián đoạn |
-| Status | Ứng phó đang ở giai đoạn nào? | Đang Active |
-| Impact scope | Ai, chức năng nào, môi trường nào bị ảnh hưởng? | Một phần checkout trên production ở một region |
-| Confidence | Bằng chứng cho nhận định mạnh tới đâu? | Timeout đã xác nhận; ảnh hưởng thanh toán chưa xác minh |
+| Severity | What response level does current impact or known risk require? | High level per policy because purchasing functionality is disrupted |
+| Status | What stage is the response in? | Currently Active |
+| Impact scope | Who, which feature, and which environment is affected? | Portion of checkout in production in one region |
+| Confidence | How strong is the evidence for the claim? | Timeouts confirmed; payment impact unverified |
 
-Confidence trong bảng là cách ghi nhận của bài học, không phải lời khẳng định mọi tổ chức có sẵn một field mang tên đó. Có thể thể hiện qua phần mô tả hoặc custom field được quản lý.
+Confidence in the table is this lesson's way of recording certainty, not a claim that every organization has a built-in field with that name. It can be expressed in the description or a managed custom field.
 
-Severity cao không chứng minh đã biết root cause. Ngược lại, biết chính xác nguyên nhân của một lỗi nhỏ không làm sự cố trở nên nghiêm trọng hơn. Một incident có thể giữ nguyên severity trong khi giả thuyết nguyên nhân thay đổi nhiều lần.
+High severity does not prove root cause is known. Conversely, knowing the exact cause of a minor bug does not make the outage more severe. An incident can keep the same severity while cause hypotheses change multiple times.
 
-Status cũng không phải thang severity thứ hai. Đổi từ Active sang Stable thể hiện một thay đổi trong tiến trình ứng phó; không đồng nghĩa tự giảm tác động lịch sử xuống mức nhỏ hơn.
+Status is also not a second severity scale. Moving from Active to Stable reflects a change in response progress; it does not automatically downgrade historical impact to a smaller level.
 
-## 3. Viết bản khai báo ban đầu đủ để người khác tham gia
+## 3. Write an initial declaration complete enough for others to join
 
-Một bản khai báo tốt cho người vừa nhận nhiệm vụ biết nơi bắt đầu. Tránh tiêu đề chung như “production có vấn đề” hoặc kết luận sớm như “database chết” khi mới thấy request timeout.
+A good declaration tells someone just joining where to start. Avoid generic titles like "production has a problem" or premature conclusions like "database is dead" when only seeing request timeouts.
 
-Mẫu cấu trúc tiêu đề tự dựng:
-
-```text
-[TEST] Checkout timeout tăng trên production ở region lab-a
-```
-
-Trong bài này, chữ production mô tả bối cảnh mô phỏng, không phải hệ thống thật đang được kiểm tra. Nhãn `[TEST]` chỉ giúp người đọc nhận ra tình huống luyện tập; phần sau sẽ phân biệt nó với tính năng Test Incident.
-
-Phần mô tả ban đầu có thể trả lời sáu câu hỏi:
-
-1. **Triệu chứng:** người dùng hoặc hệ thống quan sát thấy điều gì?
-2. **Nơi xảy ra:** service, environment, region hoặc luồng nghiệp vụ nào?
-3. **Thời gian:** bắt đầu thấy dấu hiệu từ lúc nào, theo múi giờ nào?
-4. **Tác động:** phần nào đã xác nhận, phần nào chưa biết?
-5. **Bằng chứng:** monitor, dashboard, truy vấn hoặc trace nào giúp xác minh?
-6. **Điều phối:** ai đang dẫn dắt và khi nào cập nhật tiếp?
-
-Ví dụ bản nháp:
+Fabricated title structure example:
 
 ```text
-Quan sát lúc 09:10 +07:00:
-Tỷ lệ timeout của request checkout trên env:prod, region:lab-a tăng.
-Trong cửa sổ 09:05–09:10 có 90 timeout / 600 request checkout đã ghi nhận.
-Đã xác nhận luồng đặt hàng bị lỗi trong nhóm request này.
-
-Chưa xác nhận:
-Tỷ lệ người dùng duy nhất bị ảnh hưởng, region khác và trạng thái giao dịch thanh toán.
-Độ bao phủ telemetry của các đường đi checkout ngoài bộ lọc đang dùng.
-
-Bằng chứng:
-Liên kết monitor và truy vấn theo cùng cửa sổ, environment, region.
-
-Điều phối dự kiến:
-Đầu mối trực checkout; cập nhật tiếp trong 10 phút hoặc sớm hơn nếu tác động tăng.
+[TEST] Checkout timeouts increasing in production in region lab-a
 ```
 
-Đây là nội dung để đọc và điền, không phải payload API hoặc thông báo đã gửi. Không đưa token, thông tin thanh toán hoặc dữ liệu người dùng vào phần mô tả để minh họa.
+In this lesson, the word production describes a simulated scenario, not a real system under test. The `[TEST]` label merely helps readers recognize a practice scenario; a later section distinguishes it from the Test Incident feature.
 
-## 4. Kiểm tra bối cảnh trước khi tạo bản ghi mới
+The initial description can answer six questions:
 
-Trước thao tác khai báo, người ứng phó nên kiểm tra nhanh:
+1. **Symptom:** what are users or systems observing?
+2. **Location:** which service, environment, region, or business flow?
+3. **Time:** when did signs start appearing, and in what timezone?
+4. **Impact:** what is confirmed, and what is unknown?
+5. **Evidence:** which monitors, dashboards, queries, or traces support verification?
+6. **Coordination:** who is leading, and when is the next update?
 
-- Đúng Datadog organization/site, environment và service cần điều tra.
-- Có incident đang mở liên quan tới cùng triệu chứng, khoảng thời gian và luồng nghiệp vụ hay không.
-- Người điều phối hoặc đầu mối tiếp nhận ban đầu đã rõ chưa.
-- Trường severity, visibility và các trường bắt buộc trong loại incident đang dùng.
-- Việc khai báo có kích hoạt kênh trao đổi, notification hoặc automation nào không.
+Draft example:
 
-Đây là bước chuẩn bị vận hành, không phải lý do trì hoãn ứng phó trong tình huống khẩn cấp. Nếu chưa tìm thấy mọi thông tin, ghi rõ điều còn thiếu và giao người bổ sung.
+```text
+Observed at 09:10 +07:00:
+Timeout rate on checkout requests in env:prod, region:lab-a increased.
+In window 09:05–09:10 there were 90 timeouts / 600 recorded checkout requests.
+Confirmed order placement flow is failing within this request group.
 
-Nếu một incident đang xử lý cùng tác động, có thể bổ sung tín hiệu vào bản ghi đó theo quy trình của nhóm. Nếu là hai vấn đề độc lập, giữ bản ghi riêng có thể giúp phân công và theo dõi đúng hơn. Đừng gom chỉ vì hai monitor có cùng tag `team`, cũng đừng tách chỉ vì tên monitor khác nhau.
+Unconfirmed:
+Unique affected user percentage, other regions, and payment transaction state.
+Telemetry coverage for checkout paths outside the current filter.
 
-Một dependency chung là giả thuyết đáng điều tra, chưa đủ để khẳng định mọi triệu chứng đều cùng nguyên nhân. Nên ghi liên hệ nghi ngờ cùng bằng chứng trước khi quyết định gộp cách điều phối.
+Evidence:
+Links to monitors and queries using the same window, environment, and region.
 
-## 5. Các đường khai báo trong Datadog
+Planned coordination:
+Checkout on-call lead; next update in 10 minutes or sooner if impact grows.
+```
 
-Datadog hỗ trợ khai báo từ trang Incidents, monitor hoặc graph. Khi khai báo từ monitor, monitor được gắn làm signal của incident; từ graph cũng có thể đưa graph vào ngữ cảnh điều tra. Trong cửa sổ khai báo, title và severity là các thành phần bắt buộc; Incident Commander là người dẫn dắt ứng phó. Các trường bổ sung phụ thuộc cấu hình tổ chức. [Tài liệu cửa sổ khai báo và các điểm truy cập](https://docs.datadoghq.com/incident_response/incident_management/investigate/declare/)
+This is content to read and fill in, not an API payload or sent notification. Do not put tokens, payment info, or user data into descriptions for illustration.
 
-Trong môi trường đã cho phép thực hành, trình tự thao tác có thể là:
+## 4. Check context before creating a new record
 
-1. Mở khu vực Incidents trên Datadog site đang dùng.
-2. Chọn loại thao tác khai báo phù hợp với bài luyện tập.
-3. Đọc helper text và mô tả severity của tổ chức.
-4. Điền title, severity ban đầu, người điều phối và các trường được yêu cầu.
-5. Kiểm tra lại visibility, tác động và tùy chọn tích hợp trước khi xác nhận.
-6. Sau khi tạo, đọc lại bản ghi và signal để chắc nội dung đúng như dự định.
+Before declaring, the responder should do a quick check:
 
-Tên nút và trường hiển thị có thể khác theo site, quyền hoặc cấu hình. Bài học không yêu cầu bật một tích hợp mới để thực hiện các bước trên.
+- Correct Datadog organization/site, environment, and service under investigation.
+- Whether an open incident already exists for the same symptom, timeframe, and business flow.
+- Whether the coordinator or initial intake lead is clear.
+- Severity, visibility, and required fields for the incident type in use.
+- Whether declaring triggers any communication channels, notifications, or automations.
 
-Khai báo từ một monitor không khiến mọi service liên quan monitor đó trở thành đã xác nhận bị ảnh hưởng. Signal giải thích vì sao bắt đầu điều tra; mô tả impact cần bằng chứng riêng về tác động.
+This is an operational prep step, not an excuse to delay response during an emergency. If not all info is found yet, note what is missing and assign someone to fill it in.
 
-Nếu khai báo tự động đã được cấu hình, kiểm tra các giá trị được điền từ nguồn trước khi dùng chúng để kết luận. Một tag sai hoặc thiếu có thể làm bối cảnh sai ngay cả khi tín hiệu cảnh báo là thật.
+If an active incident is already handling the same impact, signals can be added to that record per team workflow. If they are two independent issues, keeping separate records can improve assignment and tracking. Do not merge solely because two monitors share a `team` tag, and do not split solely because monitor names differ.
 
-## 6. Severity phải có định nghĩa chung
+A shared dependency is a hypothesis worth investigating, not enough to assert all symptoms share a cause. Record suspected links alongside evidence before deciding to merge coordination.
 
-Severity giúp nhóm chọn mức huy động và nhịp phối hợp phù hợp. Nó có ích khi các nhóm cùng hiểu tiêu chí, không chỉ cùng dùng một chuỗi ký tự.
+## 5. Declaration paths in Datadog
 
-Mặc định Datadog dùng SEV-1 tới SEV-5, với số thấp hơn nghiêm trọng hơn. Tổ chức có thể đổi cấu hình, bắt đầu mức cao nhất ở SEV-0 hoặc SEV-1, thay mô tả và bật mức Unknown. Vì vậy cần đọc định nghĩa đang áp dụng; không mặc định SEV-1 luôn mang cùng ý nghĩa ở mọi organization. [Tài liệu cấu hình severity](https://docs.datadoghq.com/incident_response/incident_management/setup_and_configuration/information/)
+Datadog supports declaring from the Incidents page, a monitor, or a graph. When declaring from a monitor, the monitor is attached as an incident signal; from a graph, the graph can also be brought into investigation context. In the declaration modal, title and severity are required components; Incident Commander is the person leading response. Additional fields depend on organization config. [Declaration modal and entry points docs](https://docs.datadoghq.com/incident_response/incident_management/investigate/declare/)
 
-Bảng sau là **chính sách tự dựng cho lab**, không phải ngưỡng mặc định Datadog:
+In an environment permitted for practice, the sequence can be:
 
-| Mức lab | Ý nghĩa minh họa | Câu hỏi để quyết định |
+1. Open the Incidents area on the Datadog site in use.
+2. Choose the declaration action appropriate for the exercise.
+3. Read helper text and your organization's severity descriptions.
+4. Fill in title, initial severity, coordinator, and required fields.
+5. Review visibility, impact, and integration options before confirming.
+6. After creating, inspect the record and signals to ensure content matches intent.
+
+Button names and displayed fields may vary by site, permissions, or configuration. This lesson does not require enabling a new integration to follow these steps.
+
+Declaring from a monitor does not make every service related to that monitor confirmed as impacted. The signal explains why investigation started; the impact description needs separate evidence of effect.
+
+If automatic declaration is configured, verify values populated from the source before using them for conclusions. A wrong or missing tag can distort context even when the alert signal is real.
+
+## 6. Severity must have a shared definition
+
+Severity helps teams pick appropriate mobilization and coordination cadence. It is useful when teams share the criteria, not just the same character string.
+
+By default Datadog uses SEV-1 through SEV-5, with lower numbers being more severe. Organizations can change config, start the highest level at SEV-0 or SEV-1, replace descriptions, and enable an Unknown level. Therefore read the active definitions; do not assume SEV-1 always carries the same meaning in every organization. [Severity configuration docs](https://docs.datadoghq.com/incident_response/incident_management/setup_and_configuration/information/)
+
+The table below is a **fabricated lab policy**, not Datadog defaults:
+
+| Lab level | Illustrative meaning | Question to decide |
 |---|---|---|
-| SEV-1 | Chức năng nghiệp vụ cốt lõi gián đoạn rộng hoặc hậu quả nghiêm trọng đang diễn ra | Có cần huy động ngay nhiều đội và đầu mối quyết định không? |
-| SEV-2 | Chức năng quan trọng suy giảm đáng kể ở phạm vi đã xác định | Nhóm người dùng nào không hoàn thành được công việc chính? |
-| SEV-3 | Ảnh hưởng hạn chế, có cách làm thay thế đã kiểm chứng | Giới hạn phạm vi và hiệu quả cách thay thế đã được xác nhận chưa? |
-| SEV-4 | Tác động nhỏ, cần phối hợp nhưng chưa cản trở luồng chính | Có bằng chứng mức ảnh hưởng thực sự nhỏ không? |
-| SEV-5 | Vấn đề nhẹ theo quy trình lab | Có còn lý do cần incident thay vì công việc vận hành thông thường không? |
+| SEV-1 | Core business function broadly disrupted or severe consequences ongoing | Do multiple teams and decision leads need immediate mobilization? |
+| SEV-2 | Important function significantly degraded within a defined scope | Which user group cannot complete primary work? |
+| SEV-3 | Limited impact, with a verified workaround | Are scope limits and workaround effectiveness confirmed? |
+| SEV-4 | Minor impact, needs coordination without blocking main flow | Is there evidence the impact is genuinely minor? |
+| SEV-5 | Trivial issue per lab workflow | Is there still a reason for an incident over normal operational work? |
 
-Không dùng bảng lab để thay tiêu chí đang có của tổ chức. Trong thực tế, dữ liệu, tính toàn vẹn giao dịch, thời điểm kinh doanh, đối tượng quan trọng hoặc mất khả năng khôi phục có thể làm mức khẩn cấp tăng dù lượng request bị ảnh hưởng nhỏ.
+Do not use the lab table to replace your organization's existing criteria. In practice, data, transaction integrity, business timing, key accounts, or loss of recovery capability can raise urgency even when affected request volume is small.
 
-Mức severity không nhất thiết là một công thức lấy phần trăm lỗi lớn nhất. Cần xem mức độ mất chức năng, phạm vi, thời gian kéo dài, khả năng phục hồi và điều chưa chắc chắn có thể tạo hậu quả gì.
-## 7. Dùng Unknown như thông tin chưa được xác định
+Severity is not necessarily a formula taking the maximum error percentage. Consider level of functional loss, scope, duration, recoverability, and what consequences uncertainties might create.
 
-Nếu tổ chức bật Unknown, mức này có thể biểu đạt rằng severity chưa được xác định. Unknown không phải “nhẹ hơn SEV-5”, cũng không có nghĩa không có tác động khách hàng.
+## 7. Use Unknown to mean undetermined
 
-Giả sử người trực mới nhận một cảnh báo checkout nhưng chưa biết phạm vi. Một bản ghi ghi rõ “severity chưa xác định; đang kiểm tra production và số request không hoàn tất” hữu ích hơn việc chọn mức thấp chỉ để điền đủ form.
+If the organization enables Unknown, this level can express that severity has not yet been determined. Unknown does not mean "lighter than SEV-5," nor does it mean zero customer impact.
 
-Cần đi kèm:
+Suppose on-call just received a checkout alert without knowing scope yet. A record stating "severity undetermined; checking production and incomplete request count" is more useful than picking a low level just to complete the form.
 
-- Dữ kiện đã quan sát, nguồn và thời điểm.
-- Phần còn chưa biết có thể thay đổi mức huy động.
-- Người chịu trách nhiệm phân loại lại.
-- Mốc cập nhật tiếp hoặc điều kiện cần xem lại ngay.
+It must be accompanied by:
 
-Mốc 5 hay 10 phút nếu dùng trong lab là lựa chọn huấn luyện, không phải cam kết sản phẩm Datadog. Khi dấu hiệu cho thấy hậu quả nghiêm trọng, không giữ Unknown để chờ đủ mọi con số; áp dụng quy trình tăng mức ứng phó của tổ chức.
+- Observed facts, source, and timestamp.
+- Unknowns that could change mobilization level.
+- Person responsible for re-triaging.
+- Next update time or condition requiring immediate review.
 
-Nếu Unknown không có trong cấu hình, chọn mức tạm thời theo chính sách đang áp dụng và ghi rõ lý do, độ chắc chắn. Không tự sửa danh sách severity trong lúc khai báo để làm cho form khớp với ví dụ học tập.
+A 5- or 10-minute mark used in a lab is a training choice, not a Datadog product SLA. When signs suggest severe consequences, do not hold Unknown waiting for every number; apply the organization's escalation workflow.
 
-Mức nghiêm trọng có thể thay đổi khi hiểu rõ hơn. Việc phân loại lại có căn cứ là một phần bình thường của ứng phó; cần giữ lịch sử để mọi người biết quyết định trước dựa trên thông tin nào.
+If Unknown is not in the config, pick a temporary level per active policy and note the reason and confidence. Do not edit the severity list during declaration just to make the form match study examples.
 
-## 8. Mô tả phạm vi theo các chiều có ích
+Severity can change as understanding improves. Well-grounded reclassification is a normal part of response; keep history so everyone knows what info prior decisions relied on.
 
-“Ảnh hưởng checkout” vẫn quá rộng để người khác điều tra. Mô tả scope nên cho thấy ranh giới của tác động và ranh giới của bằng chứng.
+## 8. Describe scope along useful dimensions
 
-| Chiều | Điều nên ghi | Điều cần tránh |
+"Checkout impacted" is still too broad for others to investigate. A scope description should show the boundaries of impact and the boundaries of evidence.
+
+| Dimension | What to record | What to avoid |
 |---|---|---|
-| Chức năng | Đặt hàng, xác nhận thanh toán, xem giỏ hàng | Chỉ ghi tên máy hoặc pod |
-| Service | Service quan sát triệu chứng và service đã xác nhận liên quan | Gọi mọi dependency là đã bị ảnh hưởng |
-| Environment | Production, staging hoặc môi trường lab | Nhầm dữ liệu staging thành tác động production |
-| Vị trí | Region, zone hoặc điểm truy cập đã kiểm tra | Suy rộng từ một region ra toàn cầu |
-| Đối tượng | Nhóm tenant, loại tài khoản, thiết bị hoặc tuyến request | Công bố danh tính người dùng không cần thiết |
-| Thời gian | Cửa sổ quan sát, lúc bắt đầu đã biết hoặc ước lượng | Dùng “từ nãy” mà không có mốc |
-| Mức độ | Lỗi hoàn toàn, timeout, chậm, dữ liệu không nhất quán | Gộp mọi suy giảm thành “down” |
-| Độ chắc chắn | Xác nhận, nghi ngờ, chưa kiểm tra | Biến việc thiếu tín hiệu thành bằng chứng không bị ảnh hưởng |
+| Function | Place order, confirm payment, view cart | Writing only machine or pod names |
+| Service | Service showing symptoms and services confirmed involved | Calling every dependency impacted |
+| Environment | Production, staging, or lab environment | Mistaking staging data for production impact |
+| Location | Regions, zones, or entry points checked | Extrapolating one region to global |
+| Audience | Tenant group, account type, device, or request route | Exposing unnecessary user identities |
+| Time | Observation window, known or estimated start | Saying "since earlier" without a timestamp |
+| Degree | Total failure, timeout, slow, inconsistent data | Lumping every degradation as "down" |
+| Certainty | Confirmed, suspected, unchecked | Turning missing signal into proof of no impact |
 
-Các chiều trên là khung mô tả, không phải tất cả đều có sẵn thành field native. Chọn thông tin phù hợp với hệ thống; ghi chi tiết trong summary hoặc field được tổ chức quản lý.
+These dimensions are a descriptive framework; not all exist as native fields. Choose info relevant to the system; record details in the summary or organization-managed fields.
 
-Ví dụ:
-
-```text
-Đã xác nhận:
-Luồng tạo đơn trên env:prod, region:lab-a có timeout trong cửa sổ 09:05–09:10.
-90/600 request checkout được nguồn lab ghi nhận là timeout.
-
-Đang kiểm tra:
-Người dùng trên mobile, region:lab-b và đơn đã bị trừ tiền nhưng chưa xác nhận.
-
-Chưa có bằng chứng để kết luận:
-Toàn bộ nền tảng bị gián đoạn; database là nguyên nhân; dữ liệu đã bị mất.
-```
-
-Một scope tốt có thể mở rộng sau khi có bằng chứng mới. Không cần viết câu bao quát nhất ngay từ đầu để biểu đạt tính khẩn cấp.
-
-## 9. Tách tác động đã xác nhận khỏi giả thuyết kỹ thuật
-
-Metrics cho thấy mức độ và diễn biến. Logs và traces có thể cho biết request lỗi đi qua đâu. Những nguồn này cần được ghép trong cùng bối cảnh để tránh nhầm tương quan thành nguyên nhân.
-
-Trong tình huống lab:
-
-- Metrics xác nhận timeout tăng ở `checkout-lab`.
-- Một nhóm trace có span gọi `payment-lab` kéo dài.
-- Logs ở một worker có thông báo hết thời gian chờ connection.
-
-Ba dữ kiện đó giúp hình thành giả thuyết về đường gọi hoặc tài nguyên chờ. Chúng chưa tự chứng minh dịch vụ thanh toán, database hay mạng là nguyên nhân gốc. Một request có thể dành nhiều thời gian chờ ở tầng trước khi đến dependency.
-
-Nên chia nội dung mô tả thành ba phần:
+Example:
 
 ```text
-Quan sát:
-Request checkout timeout tăng; các trace được kiểm tra có thời gian chờ cao.
+Confirmed:
+Order creation flow in env:prod, region:lab-a has timeouts in window 09:05–09:10.
+90/600 checkout requests recorded by lab source timed out.
 
-Giả thuyết:
-Có thể nghẽn kết nối ở đường gọi thanh toán.
+Checking:
+Mobile users, region:lab-b, and orders charged without confirmation.
 
-Việc xác minh:
-So sánh tập request lỗi và thành công; kiểm tra pool kết nối, dependency
-và thay đổi gần đây theo cùng environment, region, version, cửa sổ thời gian.
+Insufficient evidence to conclude:
+Entire platform is disrupted; database is the cause; data was lost.
 ```
 
-Đây là cách ghi chú vận hành, không phải ba field bắt buộc của Datadog. Nếu ghi một giả thuyết vào Root Cause để theo dõi, nêu rõ nó chưa được xác nhận và cập nhật khi bị bác bỏ.
+A good scope can expand once new evidence arrives. You do not need the broadest sentence right away to convey urgency.
 
-Một thông báo “chưa xác định nguyên nhân” vẫn có thể đi cùng mô tả tác động rất cụ thể. Ngược lại, biết một host hết memory không đủ để biết bao nhiêu khách hàng bị ảnh hưởng.
+## 9. Separate confirmed impact from technical hypotheses
 
-## 10. Ghi số lượng và tỷ lệ với mẫu số rõ ràng
+Metrics show degree and trend. Logs and traces can show where failed requests go. These sources must be combined in the same context to avoid confusing correlation with causation.
 
-Tác động định lượng cần có đơn vị, bộ lọc và cửa sổ thời gian. Con số 15% không tự nói đó là phần trăm request, phiên truy cập, người dùng hay giá trị giao dịch.
+In the lab scenario:
 
-Với dữ liệu lab:
+- Metrics confirm timeouts rose in `checkout-lab`.
+- A group of traces show prolonged spans calling `payment-lab`.
+- Logs on a worker report connection wait timeouts.
+
+Those three facts help form a hypothesis about the call path or waiting resources. They do not themselves prove the payment service, database, or network is the root cause. A request can spend significant wait time in an earlier layer before reaching the dependency.
+
+Structure descriptions into three parts:
 
 ```text
-Cửa sổ: 09:05–09:10 +07:00
-Tập quan sát: request checkout, env:prod, region:lab-a
-Timeout: 90 request
-Tổng request trong tập: 600 request
+Observation:
+Checkout request timeouts increased; inspected traces show high wait time.
 
-Tỷ lệ timeout trong tập quan sát = 90 / 600 × 100% = 15%
+Hypothesis:
+Possible connection bottleneck on the payment call path.
+
+Verification:
+Compare failed and successful request sets; check connection pool, dependency,
+and recent changes for the same environment, region, version, and time window.
 ```
 
-Cách viết phù hợp: “15% request checkout được ghi nhận trong tập quan sát này bị timeout”. Không tự đổi thành “15% khách hàng toàn hệ thống không mua được hàng”.
+This is an operational note style, not three mandatory Datadog fields. If placing a hypothesis into Root Cause for tracking, state clearly that it is unconfirmed and update it if disproven.
 
-Những câu hỏi cần đặt trước khi suy rộng:
+A statement of "cause undetermined" can still accompany a very specific impact description. Conversely, knowing a host ran out of memory is not enough to know how many customers were affected.
 
-- Nguồn có ghi nhận đầy đủ hay chỉ lấy mẫu?
-- Retry có làm một thao tác người dùng tạo nhiều request không?
-- Request timeout có thể đã hoàn tất tác vụ ở backend sau khi client bỏ chờ không?
-- Bộ lọc có bỏ sót một đường đi hoặc nhóm người dùng nào không?
-- Tổng request thuộc đúng cùng tập với số request lỗi không?
+## 10. Record counts and rates with explicit denominators
 
-Số request thành công cũng chưa chắc bằng số đơn hàng thành công. Nếu quyết định liên quan tác động giao dịch, cần nguồn nghiệp vụ phù hợp và cách đối chiếu đã được thống nhất.
+Quantified impact requires units, filters, and a time window. The figure 15% does not itself say whether it is percent of requests, sessions, users, or transaction value.
 
-Giả sử toàn nền tảng có một triệu request trong cùng kỳ nhưng chỉ 600 request là checkout trong tập đang xem. Lấy 90 chia một triệu có thể làm mức lỗi trông nhỏ đi trong khi chức năng mua hàng của nhóm liên quan suy giảm đáng kể. Chọn mẫu số theo câu hỏi nghiệp vụ cần trả lời.
+With lab data:
 
-Nếu chưa có số đáng tin cậy, ghi “chưa định lượng được” cùng bằng chứng định tính. Không điền 0 chỉ để hoàn thành bảng.
+```text
+Window: 09:05–09:10 +07:00
+Observed set: checkout requests, env:prod, region:lab-a
+Timeouts: 90 requests
+Total requests in set: 600 requests
 
-## 11. Phân biệt các mốc thời gian
+Timeout rate in observed set = 90 / 600 × 100% = 15%
+```
 
-Một incident thường được khai báo sau khi ảnh hưởng đã bắt đầu. Cần giữ riêng thời điểm khách hàng bắt đầu bị ảnh hưởng, thời điểm phát hiện, thời điểm khai báo và thời điểm kết thúc tác động.
+Appropriate phrasing: "15% of recorded checkout requests in this observed set timed out." Do not convert it into "15% of global customers cannot buy anything."
 
-Datadog phân biệt `declared`, `detected` và `resolved`. Theo tài liệu, `detected` có thể lấy từ tài nguyên nguồn khi khai báo từ một tín hiệu Datadog; nếu không khai báo từ nguồn đó, nó bằng `declared`. Vì vậy không mặc định timestamp tự điền là lúc con người thực sự nhận ra mọi tác động. [Tài liệu incident timestamps](https://docs.datadoghq.com/incident_response/incident_management/analytics_and_reporting/)
+Questions to ask before generalizing:
 
-Bảng lab dùng ngày 2026-11-29, múi giờ +07:00:
+- Does the source capture completely or only sample?
+- Do retries cause one user action to generate multiple requests?
+- Could timed-out requests have completed backend work after the client gave up?
+- Does the filter omit a path or user group?
+- Does total requests belong to the exact same set as failed requests?
 
-| Mốc | Thời điểm tự dựng | Ý nghĩa |
+Successful request count also may not equal successful order count. If decisions depend on transaction impact, use the appropriate business source and agreed reconciliation method.
+
+Suppose the whole platform has one million requests in the same period, but only 600 requests are checkout in the viewed set. Dividing 90 by one million can make the error level look tiny while the relevant group's purchasing function is severely degraded. Pick the denominator matching the business question to answer.
+
+If reliable numbers do not exist yet, note "not yet quantified" alongside qualitative evidence. Do not fill in 0 just to complete a table.
+
+## 11. Distinguish the timestamps
+
+An incident is often declared after impact has begun. Keep separate when customers first experienced impact, when it was detected, when it was declared, and when impact ended.
+
+Datadog distinguishes `declared`, `detected`, and `resolved`. Per docs, `detected` can be pulled from the source resource when declared from a Datadog signal; if not declared from such a source, it equals `declared`. Therefore do not assume the auto-filled timestamp is when humans actually recognized all impact. [Incident timestamps docs](https://docs.datadoghq.com/incident_response/incident_management/analytics_and_reporting/)
+
+Lab table using date 2026-11-29, timezone +07:00:
+
+| Milestone | Fabricated time | Meaning |
 |---|---|---|
-| Bắt đầu tác động | 09:02 | Sau điều tra, xác nhận request đầu tiên bị ảnh hưởng |
-| Monitor phát tín hiệu | 09:07 | Dấu hiệu được phát hiện qua monitor |
-| Khai báo incident | 09:12 | Bắt đầu có bản ghi phối hợp |
-| Kết thúc tác động | 09:25 | Luồng nghiệp vụ trở lại mức chấp nhận đã kiểm tra |
-| Chuyển Resolved | 09:40 | Hoàn thành phần ứng phó theo định nghĩa đang dùng |
+| Impact started | 09:02 | After investigation, first affected request confirmed |
+| Monitor signaled | 09:07 | Sign detected via monitor |
+| Incident declared | 09:12 | Coordination record started |
+| Impact ended | 09:25 | Business flow returned to verified acceptable level |
+| Moved to Resolved | 09:40 | Response portion completed per active definition |
 
-Trong ví dụ, khoảng ảnh hưởng 09:02–09:25 là 23 phút, còn khoảng từ khai báo tới Resolved là 28 phút. Không lấy một khoảng thay cho khoảng kia.
+In the example, the impact window 09:02–09:25 is 23 minutes, while declaration to Resolved is 28 minutes. Do not substitute one duration for the other.
 
-Lúc khai báo 09:12, có thể mới biết tác động xuất hiện từ 09:05. Sau khi xác minh có bằng chứng từ 09:02, cập nhật mốc và ghi căn cứ; không dựng độ chính xác mà nguồn không hỗ trợ.
+At declaration at 09:12, impact might only be known since 09:05. After verifying evidence back to 09:02, update the milestone and record the basis; do not fabricate precision the source does not support.
 
-Ghi múi giờ rõ ràng. `2026-11-29T09:02:00+07:00` và `2026-11-29T02:02:00Z` chỉ cùng một thời điểm. Khi chia sẻ với nhóm khác, tránh gửi một timestamp không có ngày hoặc offset rồi để mỗi người tự hiểu.
+State timezones clearly. `2026-11-29T09:02:00+07:00` and `2026-11-29T02:02:00Z` denote the same instant. When sharing across teams, avoid sending a timestamp without date or offset and letting everyone guess.
 
-Timestamp override trong Datadog cần được bật và có quyền phù hợp. Override có thể thay đổi kết quả analytics nhưng không viết lại lịch sử tự ghi trên timeline; cần giữ lý do và bằng chứng khi hiệu chỉnh. [Tài liệu timestamp overrides](https://docs.datadoghq.com/incident_response/incident_management/analytics_and_reporting/#timestamp-overrides)
+Timestamp overrides in Datadog must be enabled and require appropriate permissions. Overrides can change analytics calculations without rewriting auto-recorded timeline history; retain reasons and evidence when adjusting. [Timestamp overrides docs](https://docs.datadoghq.com/incident_response/incident_management/analytics_and_reporting/#timestamp-overrides)
 
-Không sửa thời gian chỉ để chỉ số đẹp hơn. Nếu mốc chưa chắc chắn, mô tả nguồn và khoảng ước lượng để người đọc đánh giá được độ tin cậy.
+Do not edit times just to make metrics look better. If a milestone is uncertain, describe the source and estimated range so readers can judge reliability.
 
-## 12. Ghi customer impact trong bản ghi Datadog
+## 12. Record customer impact in the Datadog record
 
-Trong Overview, Datadog cho phép cập nhật thông tin incident và ghi tác động khách hàng với thời điểm bắt đầu, kết thúc. Các dữ liệu impact này tham gia phân tích sự cố. [Tài liệu Describe an Incident](https://docs.datadoghq.com/incident_response/incident_management/investigate/describe/)
+In Overview, Datadog lets you update incident details and record customer impact with start and end timestamps. These impact data feed into incident analytics. [Describe an Incident docs](https://docs.datadoghq.com/incident_response/incident_management/investigate/describe/)
 
-Khi nhập thông tin impact, mô tả trải nghiệm hoặc kết quả công việc bị ảnh hưởng. “Một pod restart” là hiện tượng kỹ thuật; “người dùng không nhận được xác nhận đặt hàng” gần với tác động cần phối hợp hơn.
+When entering impact info, describe the affected experience or workflow outcome. "A pod restarted" is a technical phenomenon; "users did not receive order placement confirmation" is closer to the impact needing coordination.
 
-Bản ghi mẫu:
+Sample record:
 
 ```text
-Tác động đã xác nhận:
-Một phần thao tác tạo đơn tại region lab-a nhận timeout hoặc không có xác nhận.
-Phạm vi đã định lượng: 90/600 request checkout trong cửa sổ 09:05–09:10.
-Mức ảnh hưởng tới người dùng duy nhất và trạng thái thanh toán đang xác minh.
+Confirmed impact:
+Part of order creation actions in region lab-a received timeouts or no confirmation.
+Quantified scope: 90/600 checkout requests in window 09:05–09:10.
+Impact on unique users and payment status under verification.
 
-Bắt đầu:
-09:02 +07:00, xác định lại từ bằng chứng request sau điều tra.
+Start:
+09:02 +07:00, re-determined from request evidence after investigation.
 
-Kết thúc:
-Chưa xác nhận khi khai báo; cập nhật sau khi kiểm tra phục hồi.
+End:
+Unconfirmed at declaration; update after recovery checks.
 ```
 
-Không chọn thời điểm kết thúc ngay khi bắt đầu rollback hoặc khi monitor vừa recovery. Cần tiêu chí phục hồi phù hợp: request hoặc hành trình quan trọng đã thành công, mức lỗi/độ trễ ổn định trong cửa sổ được nhóm chấp nhận và không còn tác động đang xác nhận.
+Do not pick the end time right when rollback starts or right when a monitor recovers. Require proper recovery criteria: critical requests or journeys succeed, error/latency rates stay stable over a team-accepted window, and no confirmed impact remains.
 
-Nếu có nhiều nhóm người dùng hoặc nhiều đợt tác động, giữ mô tả và thời gian đủ rõ để phân biệt. Không tự cộng các cửa sổ chồng nhau thành tổng thời gian hoặc tổng người dùng độc nhất nếu chưa có cách tính tương ứng.
+If multiple user groups or multiple impact waves exist, keep descriptions and times clear enough to tell apart. Do not sum overlapping windows into total duration or total unique users without a corresponding calculation method.
 
-Một incident nội bộ khẩn cấp có thể chưa có tác động khách hàng bên ngoài. Ghi đúng sự khác biệt giữa “đã xác nhận không có tác động trong phạm vi kiểm tra” và “chưa biết có tác động hay không”.
+An urgent internal incident may have no external customer impact. Record accurately the difference between "confirmed no impact within checked scope" and "unknown whether there is impact."
 
-Ở API tạo incident, `customer_impacted` là boolean bắt buộc; khi giá trị true cần mô tả `customer_impact_scope`. Boolean này không có trạng thái thứ ba biểu đạt Unknown. Tích hợp phải có quy ước rõ cho trường hợp chưa biết, kèm mô tả và quy trình cập nhật; không coi false là bằng chứng đã xác minh không ảnh hưởng. [Tài liệu API Create an incident](https://docs.datadoghq.com/api/latest/incidents/create-an-incident/)
+In the create-incident API, `customer_impacted` is a required boolean; when true, `customer_impact_scope` description is needed. This boolean has no third state expressing Unknown. Integrations must have a clear convention for unknown cases, with description and update workflow; do not treat false as proof of verified non-impact. [Create an incident API docs](https://docs.datadoghq.com/api/latest/incidents/create-an-incident/)
 
-## 13. Cập nhật severity khi hiểu rõ tác động hơn
+## 13. Update severity as impact becomes clearer
 
-Một quyết định phân loại lại nên ghi thời điểm, dữ kiện mới, mức trước/sau và lý do. Tránh chỉ đổi nhãn mà không giải thích, vì người đang tham gia cần biết điều gì đã thay đổi.
+A reclassification decision should note timestamp, new facts, before/after levels, and reason. Avoid changing the label without explanation, since participants need to know what changed.
 
-Diễn biến lab:
+Lab progression:
 
-| Thời điểm | Dữ kiện mới | Quyết định minh họa |
+| Timestamp | New facts | Illustrative decision |
 |---|---|---|
-| 09:12 | Xác nhận timeout, chưa biết phạm vi ngoài region lab-a | Mức tạm thời theo chính sách; ghi phần đang điều tra |
-| 09:16 | Xác nhận luồng mua hàng của nhóm liên quan suy giảm đáng kể | Đặt SEV-2 theo chính sách lab |
-| 09:20 | Phát hiện tác động mở rộng và giao dịch cần đối chiếu | Xem lại mức huy động ngay; có thể tăng severity nếu đúng tiêu chí |
-| 09:25 | Một phần chức năng phục hồi, còn giao dịch chưa xác minh | Giữ mô tả phần còn ảnh hưởng; chưa kết luận mọi tác động đã hết |
+| 09:12 | Timeouts confirmed, scope outside region lab-a unknown | Temporary level per policy; note ongoing investigation |
+| 09:16 | Confirmed relevant group's purchase flow significantly degraded | Set SEV-2 per lab policy |
+| 09:20 | Discovered expanding impact and transactions needing reconciliation | Review mobilization immediately; may raise severity if criteria met |
+| 09:25 | Part of functionality recovered, transactions still unverified | Keep description of remaining impact; do not conclude all impact is gone |
 
-Các mức và quyết định trên chỉ thuộc tình huống tự dựng. Không dùng thời lượng đã trôi qua hoặc số lượng người trong cuộc gọi làm điều kiện duy nhất để đổi severity.
+Levels and decisions above belong only to the fabricated scenario. Do not use elapsed time or number of people on the call as the sole condition to change severity.
 
-Giảm severity khi thông tin mới chứng minh tác động nhỏ hơn có thể phù hợp. Tuy nhiên, sự cố bớt nóng sau giảm thiểu không xóa mức ảnh hưởng đã xảy ra. Cần giữ lịch sử và làm rõ severity đang thể hiện đánh giá hiện tại theo chính sách nào.
+Lowering severity when new info proves smaller impact can be appropriate. However, an outage cooling down after mitigation does not erase historical impact. Retain history and clarify what current policy basis severity reflects.
 
-Khi sửa severity, service hoặc team, kiểm tra hệ quả thông báo. Datadog notification rules có thể chạy khi khai báo hoặc khi thuộc tính cập nhật làm incident khớp điều kiện; không phải mọi lần sửa đều có cùng cách gửi. [Tài liệu Incident Notification Rules](https://docs.datadoghq.com/incident_response/incident_management/setup_and_configuration/notification_rules/)
+When editing severity, services, or teams, check notification consequences. Datadog notification rules can trigger on declaration or when updated attributes match rule conditions; not every edit sends the same way. [Incident Notification Rules docs](https://docs.datadoghq.com/incident_response/incident_management/setup_and_configuration/notification_rules/)
 
-Chỉ định một người điều phối quyết định phân loại giúp giảm tình trạng nhiều người đổi qua lại. Người khác vẫn cần cung cấp dữ kiện và chất vấn phạm vi khi có bằng chứng mới.
-## 14. Status theo dõi tiến trình, severity mô tả mức nghiêm trọng
+Designating one coordinator to decide classification reduces flip-flopping by multiple people. Others should still supply facts and challenge scope when new evidence emerges.
 
-Mặc định Datadog có Active, Stable và Resolved; có thể bật thêm Completed. Tài liệu mô tả Stable là không còn ảnh hưởng nhưng việc điều tra chưa hoàn tất; Resolved là không còn ảnh hưởng và điều tra hoàn tất; Completed là đã hoàn tất toàn bộ remediation. Cần đọc mô tả tổ chức đang cấu hình trước khi chuyển trạng thái. [Tài liệu status levels](https://docs.datadoghq.com/incident_response/incident_management/investigate/describe/#status-levels)
+## 14. Status tracks progress, severity describes seriousness
 
-Không nhầm “đã có người tiếp nhận” với “đã hết ảnh hưởng”. Một page được acknowledge, một người được thêm vào incident hoặc một kế hoạch rollback được chấp thuận đều chưa tự chứng minh tác động kết thúc.
+By default Datadog has Active, Stable, and Resolved; Completed can also be enabled. Docs describe Stable as no longer impacting others while investigation is incomplete; Resolved as no longer impacting and investigation complete; Completed as all remediation completed. Read your organization's configured descriptions before transitioning status. [Status levels docs](https://docs.datadoghq.com/incident_response/incident_management/investigate/describe/#status-levels)
 
-Tương tự, monitor recovery là một bằng chứng cần xem xét. Nó có thể recovery vì tín hiệu thực sự tốt lên, vì đường đi được theo dõi đã thay đổi hoặc vì bộ lọc không còn nhận dữ liệu như trước. Việc chuyển trạng thái incident cần dựa trên điều kiện phục hồi của sự cố, cùng bằng chứng phù hợp.
+Do not confuse "acknowledged" with "impact ended." An acknowledged page, a person added to an incident, or an approved rollback plan do not themselves prove impact is over.
 
-Nếu luồng checkout đã phục hồi nhưng đang xác minh các giao dịch trước đó, ghi rõ phần tác động còn chưa kết luận. Chọn trạng thái theo định nghĩa của tổ chức; không dùng một nhãn để che việc còn công việc ảnh hưởng khách hàng chưa được làm rõ.
+Similarly, monitor recovery is one piece of evidence to review. It might recover because the signal genuinely improved, because tracked routing changed, or because the filter stopped receiving the same data. Incident status changes should rely on the outage's recovery criteria with supporting evidence.
 
-Giữ riêng các thông tin: mức nghiêm trọng đã đánh giá, giai đoạn ứng phó, thời gian tác động và các việc khắc phục tiếp theo. Nhờ vậy người đọc không phải suy ra mọi thứ từ một màu trạng thái.
+If checkout flow recovered while prior transactions are being verified, state the inconclusive portion explicitly. Pick status per organizational definitions; do not use a label to hide customer-impacting work that remains unclear.
 
-## 15. Chọn services, teams và các thuộc tính có ý nghĩa
+Keep these facts separate: assessed seriousness, response phase, impact duration, and remaining remediation items. Readers then do not have to infer everything from one status color.
 
-Một mô tả rõ giúp con người hiểu; thuộc tính có cấu trúc giúp lọc, báo cáo và định tuyến theo các quy tắc đã cấu hình. Cần duy trì sự thống nhất giữa hai phần.
+## 15. Pick meaningful services, teams, and properties
 
-Datadog có các property fields mặc định như Detection Method, Summary, Root Cause, Services và Teams. Services có thể dùng tên APM service khi APM được cấu hình; Teams lấy từ các team trong organization. Các field tùy chỉnh có thể bổ sung những chiều phân loại tổ chức cần. [Tài liệu Property Fields](https://docs.datadoghq.com/incident_response/incident_management/setup_and_configuration/property_fields/)
+A clear description helps humans understand; structured properties help filtering, reporting, and routing per configured rules. Maintain alignment between the two.
 
-Trong lab, cần phân biệt:
+Datadog provides default property fields like Detection Method, Summary, Root Cause, Services, and Teams. Services can use APM service names when APM is configured; Teams pull from teams in the organization. Custom fields can add classification dimensions the organization needs. [Property Fields docs](https://docs.datadoghq.com/incident_response/incident_management/setup_and_configuration/property_fields/)
 
-| Thông tin | Cách dùng |
+In the lab, distinguish:
+
+| Information | Usage |
 |---|---|
-| Service có triệu chứng | Nơi xác nhận request lỗi, ví dụ `checkout-lab` |
-| Dependency đang điều tra | Có liên hệ kỹ thuật cần kiểm tra, chưa khẳng định bị ảnh hưởng |
-| Đội điều phối | Đầu mối tập hợp hoạt động ứng phó |
-| Đội tham gia | Cung cấp chuyên môn hoặc quyền thao tác cần thiết |
-| Environment/region | Bối cảnh giúp tránh ghép nhầm tín hiệu |
-| Detection method | Nguồn phát hiện ban đầu, không phải root cause |
+| Service with symptoms | Where failed requests are confirmed, e.g. `checkout-lab` |
+| Dependency under check | Technical link needing inspection, not yet asserted as impacted |
+| Coordinating team | Lead hub assembling response activities |
+| Participating team | Supplies needed expertise or operational permissions |
+| Environment/region | Context preventing mismatched signal pairing |
+| Detection method | Initial detection source, not root cause |
 
-Bảng là cách phân tích của bài học, không quy định mỗi hàng đều có field native riêng. Nếu chỉ có một danh sách Services, dùng summary để làm rõ vai trò của từng service thay vì để người đọc hiểu rằng mọi tên trong danh sách đều chịu cùng mức tác động.
+The table is the lesson's breakdown, not a rule that every row has its own native field. If there is only one Services list, use the summary to clarify each service's role instead of letting readers assume every listed name suffered equal impact.
 
-Đặt tên service nhất quán với telemetry để người ứng phó mở đúng APM, logs và dashboard. Khi hai environment dùng cùng tên service, ghi environment cùng truy vấn hoặc liên kết; danh sách service một mình có thể chưa diễn đạt đủ phạm vi.
+Name services consistently with telemetry so responders open the right APM, logs, and dashboards. When two environments share a service name, record environment with queries or links; a service list alone may not express full scope.
 
-Một trường được đánh dấu “Required at Declaration” trong giao diện không tự bảo đảm yêu cầu đó được áp dụng cho Workflow automations hoặc API requests. Khi tổ chức dùng nhiều đường khai báo, cần xác minh dữ liệu thực tế do từng đường tạo ra. [Tài liệu Required at declaration](https://docs.datadoghq.com/incident_response/incident_management/setup_and_configuration/property_fields/#required-at-declaration)
+A field marked "Required at Declaration" in the UI does not automatically enforce that requirement on Workflow automations or API requests. When an organization uses multiple declaration paths, verify actual data produced by each path. [Required at declaration docs](https://docs.datadoghq.com/incident_response/incident_management/setup_and_configuration/property_fields/#required-at-declaration)
 
-Không điền giá trị suy đoán chỉ để vượt qua trường bắt buộc. Nếu tổ chức cho phép giá trị “chưa xác định”, dùng đúng quy ước và giao người cập nhật sau.
+Do not enter speculative values just to pass a required field. If the organization allows an "undetermined" value, follow that convention and assign someone to update later.
 
-## 16. Visibility và loại incident là hai vấn đề riêng
+## 16. Visibility and incident type are two separate concerns
 
-Chọn loại incident có thể giúp áp dụng quy trình, trường và automation phù hợp. Nó không tự tạo một ranh giới quyền truy cập.
+Picking an incident type can apply appropriate workflows, fields, and automations. It does not automatically create an access control boundary.
 
-Theo Datadog, incident có visibility organization có thể được người có quyền Incidents Read xem; private giới hạn vào responders hoặc người có Private Incidents Global Access. Incident type không có bộ kiểm soát truy cập riêng. Vì thế chỉ đổi type thành “Security” chưa làm incident trở thành riêng tư. [Tài liệu incident visibility](https://docs.datadoghq.com/incident_response/incident_management/setup_and_configuration/information/#private-incidents-incident-visibility)
+Per Datadog, an incident with organization visibility can be viewed by anyone with Incidents Read permission; private limits access to responders or those with Private Incidents Global Access. Incident type has no separate access control. Thus simply changing type to "Security" does not make an incident private. [Incident visibility docs](https://docs.datadoghq.com/incident_response/incident_management/setup_and_configuration/information/#private-incidents-incident-visibility)
 
-Trước khi ghi thông tin nhạy cảm, kiểm tra người có thể xem bản ghi và các nơi nội dung sẽ được sao chép qua tích hợp. Quyền trên incident không tự chứng minh mọi chat, ticket hoặc tài liệu liên kết có cùng phạm vi người xem.
+Before recording sensitive information, verify who can view the record and where content will be copied via integrations. Incident permissions do not guarantee every linked chat, ticket, or document shares the same viewer scope.
 
-Bài tập chỉ cần dữ liệu tự dựng. Trong ứng phó thật, dùng định danh hoặc liên kết phù hợp với quy trình tổ chức thay cho việc chép raw log chứa bí mật hoặc thông tin cá nhân vào title. Title thường xuất hiện ở nhiều nơi hơn phần điều tra chi tiết.
+Exercises only need fabricated data. In real response, use identifiers or links matching organizational process instead of pasting raw logs with secrets or personal data into titles. Titles typically appear in more places than detailed investigation notes.
 
-Không trì hoãn một cảnh báo khẩn cấp vì chưa soạn xong mô tả dài. Có thể khai báo nội dung tối thiểu phù hợp, giới hạn thông tin nhạy cảm và bổ sung bằng chứng theo kênh được phép.
+Do not delay an urgent alert because a long description isn't finished yet. You can declare with appropriate minimal content, limit sensitive info, and add evidence via permitted channels.
 
-## 17. Thực hành bằng Test Incident có cấu hình rõ
+## 17. Practice with properly configured Test Incidents
 
-Đặt `[TEST]` trong title của incident thông thường chỉ thay đổi chữ trong tiêu đề. Nó không tự chuyển incident sang chế độ test hoặc vô hiệu hóa quy tắc thông báo.
+Putting `[TEST]` in a normal incident's title only changes text in the title. It does not automatically switch the incident to test mode or disable notification rules.
 
-Datadog có tính năng Test Incident riêng, cần được bật trước khi sử dụng. Mặc định, test incident không xuất hiện trong search hoặc analytics và không chạy integrations hay notification rules; người khai báo có thể bật lại các hành vi này trong tùy chọn. Test incident có banner màu tím để phân biệt. [Tài liệu Using Test Incidents](https://docs.datadoghq.com/incident_response/incident_management/guides/test_incidents/)
+Datadog has a dedicated Test Incident feature, which must be enabled before use. By default, test incidents do not appear in search or analytics and do not run integrations or notification rules; declarers can re-enable these behaviors in options. Test incidents show a purple banner to stand out. [Using Test Incidents docs](https://docs.datadoghq.com/incident_response/incident_management/guides/test_incidents/)
 
-Nếu môi trường thực hành đã được chuẩn bị và người học có quyền phù hợp:
+If the practice environment is prepared and learners have suitable permissions:
 
-1. Mở trang Incidents.
-2. Trong menu cạnh Declare Incident, chọn **Declare Test Incident**.
-3. Điền nội dung tình huống tự dựng.
-4. Kiểm tra các tùy chọn test trước khi xác nhận, đặc biệt việc chạy tích hợp và gửi thông báo.
-5. Sau khi tạo, đọc lại banner và nội dung để xác nhận đúng loại bản ghi.
+1. Open the Incidents page.
+2. In the menu next to Declare Incident, choose **Declare Test Incident**.
+3. Fill in the fabricated scenario content.
+4. Check test options before confirming, especially running integrations and sending notifications.
+5. After creation, inspect the banner and content to confirm the right record type.
 
-Thao tác này là hướng dẫn cho môi trường lab được tổ chức cho phép. Nếu chưa có tính năng test hoặc chưa rõ quyền, người học vẫn có thể hoàn thành bài bằng bản nháp trên giấy; không cần tạo một incident thường để thay thế.
+This procedure guides lab environments permitted by the organization. If the test feature is unavailable or permissions are unclear, learners can still complete the lesson on paper drafts; there is no need to create a regular incident as a substitute.
 
-Tùy chọn test chỉ mô tả hành vi đã cấu hình. Nếu chủ động bật chạy tích hợp hoặc notification để luyện tập, cần xác định trước nơi nhận và người tham gia; không suy ra rằng chữ “test” khiến mọi hành động chỉ là mô phỏng.
+Test options only describe configured behavior. If you actively enable integrations or notifications to practice, determine recipients and participants beforehand; do not assume the word "test" makes every action purely simulated.
 
-Để đánh giá kết quả bài học, kiểm tra khả năng mô tả và phân loại sự cố. Số lượng incident đã tạo không phải thước đo người học đã hiểu tác động.
+To evaluate lesson outcomes, check the ability to describe and classify incidents. The number of incidents created is not a measure of understanding impact.
 
-## 18. Bài thực hành: khai báo checkout timeout
+## 18. Exercise: declaring a checkout timeout
 
-Tình huống độc lập dưới đây dùng mốc 10 giờ, múi giờ +07:00. Các dữ kiện được cung cấp theo từng bước để người học luyện cập nhật nhận định.
+The standalone scenario below uses 10:00 in timezone +07:00. Facts are supplied step by step so learners practice updating assessments.
 
-### 18.1. Vòng đầu: biết triệu chứng, chưa biết toàn bộ tác động
+### 18.1. Round one: symptom known, full impact unknown
 
-Dữ liệu lab:
-
-```text
-10:04: Monitor báo tỷ lệ timeout checkout tăng.
-Tập quan sát: env:prod, region:lab-a, cửa sổ 10:00–10:04.
-Có 60 timeout / 400 request checkout được ghi nhận.
-Một thao tác Synthetic đặt hàng không hoàn thành.
-Chưa có số người dùng duy nhất hoặc xác nhận từ hệ thống giao dịch.
-Chưa kiểm tra region:lab-b.
-```
-
-Soạn title và summary. Giữ rõ “15% request trong tập đã ghi nhận” và “một thao tác Synthetic không hoàn thành”; không viết “15% người dùng toàn cầu mất đơn hàng”.
-
-Quyết định có cần incident theo chính sách lab: luồng mua hàng có dấu hiệu ảnh hưởng và cần phối hợp nhiều nguồn xác minh. Ghi severity tạm thời hoặc Unknown nếu được bật và phù hợp quy trình; nêu đầu mối đánh giá lại.
-
-Bản khai báo cần có:
-
-- Triệu chứng và phạm vi ban đầu.
-- Khoảng thời gian, múi giờ và nguồn phát hiện.
-- Mức severity cùng lý do tạm thời.
-- Người điều phối dự kiến.
-- Phần chưa xác minh và mốc cập nhật tiếp.
-
-### 18.2. Vòng hai: xác nhận phạm vi cụ thể hơn
-
-Dữ liệu thêm lúc 10:08:
+Lab data:
 
 ```text
-Nguồn nghiệp vụ lab xác nhận một nhóm thao tác tạo đơn không nhận được xác nhận.
-Các request thành công ở region:lab-b chưa cho thấy cùng triệu chứng
-trong cửa sổ đã kiểm tra; độ bao phủ một số client vẫn chưa rõ.
-Một số trace lỗi có thời gian chờ ở đường gọi payment-lab.
+10:04: Monitor alerts checkout timeout rate increased.
+Observed set: env:prod, region:lab-a, window 10:00–10:04.
+60 timeouts / 400 recorded checkout requests.
+One Synthetic order-placement run did not complete.
+No unique user count or confirmation from transaction system yet.
+region:lab-b not checked yet.
 ```
 
-Cập nhật impact scope: tác động đặt hàng ở lab-a đã có thêm bằng chứng. Với lab-b, chỉ ghi kết quả kiểm tra và giới hạn bao phủ; không tuyên bố “chắc chắn không ảnh hưởng mọi người dùng”.
+Draft title and summary. Keep explicit "15% of requests in recorded set" and "one Synthetic run did not complete"; do not write "15% of global users lost orders."
 
-Đặt severity theo bảng chính sách lab. Nếu chọn SEV-2 vì một chức năng quan trọng suy giảm đáng kể trong phạm vi xác nhận, ghi lý do đó. Không dùng tên dependency trong trace làm lý do tự động tăng hoặc giảm severity.
+Decide if an incident is needed per lab policy: purchasing flow shows signs of impact and needs multi-source coordination to verify. Record temporary severity or Unknown if enabled and aligned with workflow; state who will re-evaluate.
 
-Giao việc xác minh giả thuyết về đường gọi thanh toán. Root cause vẫn chưa được kết luận chỉ từ những trace đã xem.
+The declaration must include:
 
-### 18.3. Vòng ba: thay đổi phạm vi và giữ lịch sử
+- Initial symptom and scope.
+- Time range, timezone, and detection source.
+- Severity level and temporary rationale.
+- Planned coordinator.
+- Unverified parts and next update time.
 
-Dữ liệu thêm lúc 10:12:
+### 18.2. Round two: confirming a more specific scope
+
+Additional data at 10:08:
 
 ```text
-Phát hiện một nhóm mobile client đi qua đường khác chưa được truy vấn vòng đầu.
-Một số thao tác timeout có kết quả backend cần đối chiếu.
-Đã bắt đầu biện pháp giảm thiểu được nhóm phê duyệt trong tình huống mô phỏng.
+Lab business source confirms a group of order creation actions received no confirmation.
+Successful requests in region:lab-b have not shown the same symptom
+in the checked window; coverage of some clients remains unclear.
+Several error traces show wait time on the payment-lab call path.
 ```
 
-Mở rộng phần đang điều tra và xem lại severity theo nguy cơ đã biết. Nêu rằng mẫu số vòng đầu chỉ phản ánh đường đi đã quan sát, không phải toàn bộ checkout.
+Update impact scope: order impact in lab-a now has stronger evidence. For lab-b, record only the checked result and coverage limit; do not claim "definitely no impact to any users."
 
-Ghi thời điểm dữ kiện mới được biết. Nếu sau đó xác nhận tác động thực tế đã bắt đầu trước 10:00, lưu mốc bắt đầu với bằng chứng; không thay thời điểm nhận biết dữ kiện thành mốc sớm hơn để tạo cảm giác đã biết từ đầu.
+Set severity per the lab policy table. If selecting SEV-2 because an important function degraded significantly in confirmed scope, record that reasoning. Do not use a dependency name in a trace to automatically raise or lower severity.
 
-Không viết “đã khôi phục” chỉ vì biện pháp giảm thiểu đã bắt đầu.
+Assign verification of the payment call path hypothesis. Root cause is still not concluded from the inspected traces alone.
 
-### 18.4. Vòng bốn: kiểm tra phục hồi
+### 18.3. Round three: scope shifts and preserving history
 
-Dữ liệu cuối:
+Additional data at 10:12:
 
 ```text
-10:20: Monitor checkout recovery.
-10:20–10:24: Các đường đi lab đã chọn được kiểm tra lại, request thành công;
-chỉ số lỗi và độ trễ trở về mức chấp nhận của bài tập.
-10:24: Hoàn tất đối chiếu các thao tác giao dịch cần kiểm tra trong tập lab.
+Discovered a mobile client group taking a different path not queried in round one.
+Some timed-out actions have backend results needing reconciliation.
+Team-approved mitigation started in the simulated scenario.
 ```
 
-Người học cần giải thích vì sao 10:20 chưa tự là mốc kết thúc tác động được xác nhận cho mọi vấn đề. Với dữ kiện lab này, có thể ghi điều kiện và bằng chứng dẫn tới việc xác nhận phục hồi ở 10:24, rồi chọn status theo định nghĩa đang dùng.
+Expand the under-investigation section and review severity per known risk. Note that round one's denominator reflected only the observed path, not all of checkout.
 
-Nếu còn một tập giao dịch chưa đối chiếu, phải nêu rõ phần còn tồn tại. Không kết luận mọi khách hàng đã hết ảnh hưởng chỉ vì các request mới thành công.
+Record when the new fact became known. If later confirmed that actual impact began before 10:00, save the start time with evidence; do not change when the fact was learned to an earlier time to create the impression it was known from the start.
 
-### 18.5. Sản phẩm của bài thực hành
+Do not write "restored" just because mitigation has begun.
 
-Nộp một bản nháp gồm title, severity có lý do, scope đã xác nhận, scope đang điều tra, bằng chứng, các mốc thời gian và nội dung cập nhật. Không cần tạo bản ghi thật.
+### 18.4. Round four: verifying recovery
 
-Người đọc mới phải có thể xác định: chức năng nào lỗi, dữ liệu bao phủ tới đâu, cần huy động ai, điều gì khiến severity thay đổi và cần bằng chứng gì để kết luận tác động kết thúc.
+Final data:
 
-## 19. Những lỗi khai báo thường gặp
+```text
+10:20: Checkout monitor recovers.
+10:20–10:24: Selected lab paths rechecked, requests succeed;
+error and latency metrics return to exercise acceptance levels.
+10:24: Completed reconciliation of transaction actions needing check in lab set.
+```
 
-| Lỗi | Hệ quả | Cách sửa |
+Learners should explain why 10:20 is not automatically the confirmed impact end time for all issues. With these lab facts, you can record the conditions and evidence leading to recovery confirmation at 10:24, then pick status per active definitions.
+
+If a subset of transactions remains unreconciled, state the remaining part clearly. Do not conclude all customers are impact-free just because new requests succeed.
+
+### 18.5. Exercise deliverable
+
+Submit a draft containing title, severity with rationale, confirmed scope, investigating scope, evidence, timestamps, and update notes. No need to create a real record.
+
+A new reader must be able to determine: which feature failed, how far data covers, who needs mobilizing, what would change severity, and what evidence is required to conclude impact ended.
+
+## 19. Common declaration mistakes
+
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chờ biết root cause rồi mới khai báo | Phối hợp và ghi nhận bị chậm | Khai báo theo triệu chứng và tác động đã biết, đánh dấu phần chưa xác nhận |
-| Mọi monitor đỏ tạo một incident | Tác động bị phân mảnh | Kiểm tra bản ghi đang xử lý và liên hệ giữa các tín hiệu |
-| Severity lấy nguyên từ độ ưu tiên monitor | Có thể sai mức huy động | Dùng tiêu chí incident của tổ chức và impact thực tế |
-| Unknown bị hiểu thành không nghiêm trọng | Trì hoãn đánh giá lại | Ghi người phân loại, mốc xem lại và nguy cơ còn chưa rõ |
-| Một region lỗi được ghi thành toàn cầu | Huy động và thông tin sai phạm vi | Ghi ranh giới quan sát, kiểm tra phần còn lại |
-| Không có telemetry được coi là không ảnh hưởng | Bỏ sót tác động | Kiểm tra độ bao phủ và nguồn thay thế |
-| Tỷ lệ request đổi thành tỷ lệ người dùng | Sai đối tượng và mẫu số | Giữ đơn vị, cửa sổ và cách đếm |
-| Dependency xuất hiện trong trace bị gọi là root cause | Điều tra bị khóa vào giả thuyết sớm | Tách quan sát, giả thuyết và việc xác minh |
-| Khai báo lúc nào thì ghi impact bắt đầu lúc đó | Sai thời gian tác động | Giữ riêng declared, detected và impact start |
-| Monitor recovery là incident hết ảnh hưởng | Bỏ sót hậu quả còn tồn tại | Kiểm tra phục hồi theo chức năng và dữ liệu liên quan |
-| Chữ `[TEST]` được coi là chế độ test | Có thể chạy thông báo hoặc tích hợp thật | Dùng cơ chế Test Incident và kiểm tra tùy chọn |
-| Đổi incident type để hạn chế người xem | Quyền xem chưa chắc thay đổi | Kiểm tra visibility và quyền thực tế |
+| Waiting to know root cause before declaring | Delayed coordination and recording | Declare based on symptoms and known impact; mark unconfirmed parts |
+| Every red monitor creates an incident | Impact becomes fragmented | Check active records and relationships between signals |
+| Taking severity directly from monitor priority | Can mis-size mobilization | Use organizational incident criteria and actual impact |
+| Interpreting Unknown as non-severe | Delays re-evaluation | Record classifier, review time, and remaining unknown risks |
+| One broken region written as global | Wrong mobilization and communications | State observation bounds; check the rest |
+| Treating missing telemetry as no impact | Missed impact | Check coverage and alternative sources |
+| Converting request rate into user rate | Wrong subject and denominator | Keep unit, window, and counting method |
+| Calling a dependency seen in trace root cause | Investigation locks onto early hypothesis | Separate observations, hypotheses, and verification |
+| Recording impact start as declaration time | Inaccurate impact duration | Keep declared, detected, and impact start separate |
+| Monitor recovery equals incident impact ended | Missed lingering consequences | Verify recovery by functionality and related data |
+| Treating `[TEST]` text as test mode | May fire real notifications or integrations | Use Test Incident mechanism and inspect options |
+| Changing incident type to restrict viewers | View permissions may not change | Verify actual visibility and permissions |
 
-Một bản khai báo không cần dài để đúng. Nó cần phân biệt được dữ kiện, giới hạn và hành động tiếp theo.
+A declaration does not need to be long to be right. It needs to separate facts, limits, and next actions.
 
-## 20. Mẫu bàn giao một bản khai báo có thể tiếp tục điều tra
+## 20. Handoff template so a declaration can be investigated further
 
-Mẫu dưới đây là hồ sơ đọc và điền, không phải schema API:
+The template below is a readable/fillable record, not an API schema:
 
 ```text
 Title:
-Loại incident / chế độ test nếu dùng:
-Datadog organization/site và visibility:
+Incident type / test mode if used:
+Datadog organization/site and visibility:
 
-Triệu chứng:
-Chức năng nghiệp vụ:
+Symptom:
+Business function:
 Service / environment / region:
-Đối tượng đã xác nhận bị ảnh hưởng:
-Tác động định lượng, đơn vị và mẫu số:
-Cửa sổ dữ liệu, múi giờ và giới hạn bao phủ:
+Confirmed affected audience:
+Quantified impact, unit, and denominator:
+Data window, timezone, and coverage limits:
 
-Severity hiện tại:
-Định nghĩa chính sách được áp dụng:
-Lý do và mức chắc chắn:
-Thời điểm / lý do thay đổi severity:
+Current severity:
+Applied policy definition:
+Reason and confidence level:
+Severity change timestamp / reason:
 
-Impact bắt đầu:
-Căn cứ hoặc khoảng ước lượng:
-Detection time và nguồn phát hiện:
+Impact start:
+Basis or estimated range:
+Detection time and detection source:
 Declaration time:
-Impact kết thúc và bằng chứng xác nhận, nếu đã có:
+Impact end and confirming evidence, if available:
 
-Signal / dashboard / logs / traces liên quan:
-Giả thuyết đang kiểm tra:
-Phạm vi chưa xác minh:
-Người điều phối và đầu mối điều tra:
-Thời điểm cập nhật tiếp:
-Tiêu chí kiểm tra phục hồi:
+Related signals / dashboards / logs / traces:
+Hypotheses under test:
+Unverified scope:
+Coordinator and investigation leads:
+Next update time:
+Recovery verification criteria:
 ```
 
-Người học hoàn thành bài khi có thể khai báo từ thông tin chưa đầy đủ mà vẫn biểu đạt trung thực, chọn severity theo định nghĩa đang dùng và mô tả scope với bằng chứng cùng mẫu số rõ ràng. Cần giải thích được vì sao một signal không thay cho impact, Unknown không đồng nghĩa không ảnh hưởng và mốc khai báo không đồng nghĩa mốc bắt đầu tác động.
+Learners complete the lesson when they can declare from incomplete info while staying accurate, pick severity by active definitions, and describe scope with clear evidence and denominators. They should be able to explain why a signal does not replace impact, Unknown does not mean no impact, and declaration time does not mean impact start time.
 
-Một bản ghi incident có ích giúp người mới tham gia hiểu tình huống đủ nhanh để tiếp tục công việc. Cập nhật tác động, phạm vi và lý do phân loại theo dữ kiện mới sẽ giữ hoạt động ứng phó thống nhất trong khi điều tra còn đang diễn ra.
+A useful incident record helps newcomers understand the situation fast enough to continue work. Updating impact, scope, and classification rationale with new facts keeps response aligned while investigation continues.

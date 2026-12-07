@@ -1,148 +1,148 @@
-# Luồng dữ liệu từ nguồn phát sinh đến truy vấn và cảnh báo
+# Data Flow from Emission Source to Querying and Alerting
 
-Một ứng dụng đã ghi log không có nghĩa là log đó đã có thể tìm kiếm. Agent đang chạy không có nghĩa là mọi metric đều đến được Datadog. Một dashboard hiển thị dữ liệu cũng chưa chứng minh rằng monitor đã đánh giá đúng phạm vi và gửi thông báo đến đúng người.
+An application writing a log does not mean that log is searchable yet. A running Agent does not mean every metric reaches Datadog. A dashboard displaying data does not prove that a monitor evaluates the right scope and sends notifications to the right responder.
 
-Để vận hành hệ thống bằng dữ liệu, cần hiểu toàn bộ đường đi: dữ liệu được tạo ở đâu, ai thu thập, điều gì bị biến đổi hoặc loại bỏ, dữ liệu xuất hiện trong truy vấn khi nào và điều kiện nào dẫn đến cảnh báo. Mỗi chặng có trách nhiệm, độ trễ và cách kiểm chứng riêng.
+To operate a system with data, you must understand the entire path: where data is created, who collects it, what gets transformed or dropped, when data becomes queryable, and what conditions trigger an alert. Each stage has its own responsibilities, latency, and verification methods.
 
-Bài học này xây dựng mô hình để đọc luồng dữ liệu trong Datadog, áp dụng cho hạ tầng và ứng dụng có metrics, logs, traces cùng những tín hiệu liên quan. Mục tiêu là có thể lần theo một điểm dữ liệu từ nguồn đến kết quả vận hành, thay vì chỉ kiểm tra một thành phần đơn lẻ.
+This lesson builds a mental model for reading data flows in Datadog, applicable to infrastructure and applications with metrics, logs, traces, and related signals. The goal is to trace a data point from source to operational outcome rather than checking only a single component in isolation.
 
-## 1. Bức tranh tổng thể của đường dữ liệu
+## 1. Big picture of the data path
 
-Một luồng tổng quát có thể được biểu diễn như sau:
+A generalized flow can be represented as follows:
 
 ```mermaid
 flowchart LR
-    S[Nguồn phát sinh] --> C[Thu thập hoặc tiếp nhận cục bộ]
-    C --> P[Xử lý và bổ sung ngữ cảnh]
-    P --> T[Vận chuyển]
-    T --> I[Tiếp nhận tại nền tảng]
-    I --> R[Xử lý theo loại tín hiệu]
-    R --> D[Lưu giữ và phục vụ truy vấn]
-    D --> Q[Truy vấn và dashboard]
-    D --> M[Đánh giá monitor]
-    M --> N[Định tuyến thông báo]
-    N --> A[Con người hoặc quy trình phản ứng]
+    S[Emission source] --> C[Local collection or ingestion]
+    C --> P[Processing and context enrichment]
+    P --> T[Transport]
+    T --> I[Platform ingestion]
+    I --> R[Signal-specific processing]
+    R --> D[Retention and query serving]
+    D --> Q[Queries and dashboards]
+    D --> M[Monitor evaluation]
+    M --> N[Notification routing]
+    N --> A[Human or response workflow]
 ```
 
-Đây là mô hình chức năng. Một hệ thống thực tế có thể gộp nhiều bước vào một thành phần, có thêm collector trung gian hoặc đi thẳng từ nguồn đến một API tiếp nhận. Thứ tự của một số phép xử lý cũng phụ thuộc loại dữ liệu và đường tích hợp.
+This is a functional model. A real system may combine multiple steps into one component, include intermediate collectors, or go directly from source to an ingestion API. The order of certain processing steps also depends on the data type and integration path.
 
-Ví dụ:
+For example:
 
-- Metrics của host có thể được Datadog Agent thu thập rồi gửi đến Datadog.
-- Ứng dụng có thể gửi metrics tùy chỉnh qua DogStatsD đến Agent trước khi được chuyển tiếp.
-- Thư viện tracing có thể gửi dữ liệu APM qua Agent theo cấu hình hỗ trợ.
-- Logs có thể đi từ file, stdout hoặc một nguồn được tích hợp qua bộ thu thập và pipeline xử lý.
-- Dữ liệu của dịch vụ cloud có thể đến từ tích hợp với nhà cung cấp, theo cơ chế truy cập hoặc chuyển tiếp được cấu hình.
-- Hệ thống dùng OpenTelemetry có thể có SDK hoặc collector trong đường đi, rồi xuất dữ liệu qua phương thức Datadog hỗ trợ.
+- Host metrics may be collected by the Datadog Agent and sent to Datadog.
+- Applications may send custom metrics via DogStatsD to the Agent before forwarding.
+- Tracing libraries may send APM data via the Agent per supported configuration.
+- Logs may flow from files, stdout, or an integrated source through collectors and processing pipelines.
+- Cloud service data may arrive from provider integrations via configured access or forwarding mechanisms.
+- Systems using OpenTelemetry may have an SDK or collector in the path, then export data via Datadog-supported methods.
 
-Không phải tín hiệu nào cũng đi qua Agent trên host. Khi chẩn đoán, phải vẽ đúng tuyến của tín hiệu đang xét, bao gồm từng thành phần trung gian.
+Not every signal passes through a host Agent. When diagnosing, sketch the exact route of the signal under inspection, including every intermediate component.
 
-## 2. Chặng 1: nguồn tạo ra dữ liệu
+## 2. Stage 1: data emission sources
 
-### 2.1. Nguồn có thể là gì?
+### 2.1. What can a source be?
 
-| Nguồn | Dữ liệu thường phát sinh | Câu hỏi cần làm rõ |
+| Source | Typical emitted data | Questions to clarify |
 | --- | --- | --- |
-| Hệ điều hành, host, container | CPU, bộ nhớ, filesystem, mạng, trạng thái tiến trình | Đo trên tài nguyên nào và trong phạm vi nào? |
-| Ứng dụng | Metrics nghiệp vụ, logs, spans, profiles | Đo sự kiện nào, tại thời điểm nào và có đủ ngữ cảnh không? |
-| Cơ sở dữ liệu, cache, hàng đợi | Kết nối, truy vấn, độ trễ, backlog, lỗi | Có quyền truy cập và bật khả năng quan sát cần thiết chưa? |
-| Dịch vụ cloud | Metrics, logs, sự kiện và metadata tài nguyên | Dữ liệu cập nhật theo nhịp nào, thuộc account và region nào? |
-| Hệ thống triển khai | Deploy, thay đổi cấu hình, phiên bản | Mốc thay đổi có gắn với đúng service và môi trường không? |
+| OS, host, container | CPU, memory, filesystem, network, process state | On which resource and within which scope is it measured? |
+| Application | Business metrics, logs, spans, profiles | Which event is measured, at what moment, and with enough context? |
+| Database, cache, queue | Connections, queries, latency, backlog, errors | Is access granted and necessary observability enabled? |
+| Cloud services | Metrics, logs, events, and resource metadata | At what cadence does data update, and under which account and region? |
+| Deployment systems | Deploys, config changes, versions | Are change markers tied to the right service and environment? |
 
-Dữ liệu chỉ tồn tại nếu nguồn thực sự phát nó hoặc một bộ thu thập thực sự đo được nó. Việc cài Agent không tự tạo ra mọi span nghiệp vụ, mọi log lỗi hoặc mọi metric doanh thu mà người dùng muốn xem.
+Data exists only if the source actually emits it or a collector actually measures it. Installing the Agent does not automatically create every business span, error log, or revenue metric a user might want to view.
 
-### 2.2. Định nghĩa dữ liệu trước khi gửi
+### 2.2. Defining data before sending
 
-Giả sử một ứng dụng phát metric `shop.checkout.completed`. Cần định nghĩa “completed” là gì:
+Suppose an application emits the metric `shop.checkout.completed`. You must define what "completed" means:
 
-- Đã bắt đầu xử lý checkout?
-- Đã nhận được kết quả thanh toán thành công?
-- Đã ghi đơn hàng thành công?
-- Đã trả response thành công cho phía khách?
+- Started checkout processing?
+- Received successful payment result?
+- Wrote the order successfully?
+- Returned a success response to the client?
 
-Các định nghĩa khác nhau tạo ra số liệu khác nhau khi có retry, timeout hoặc xử lý bất đồng bộ. Nếu một thao tác có thể được thử lại, cần quyết định mỗi lần thử hay mỗi kết quả nghiệp vụ được tính là một lần.
+Different definitions produce different numbers when retries, timeouts, or asynchronous processing occur. If an operation can be retried, decide whether each attempt or each business outcome is counted once.
 
-Đơn vị cũng phải rõ. Một giá trị thời lượng `250` có thể là mili giây hoặc micro giây. Nếu nguồn và dashboard hiểu khác nhau, pipeline vẫn có thể hoạt động hoàn toàn về mặt truyền tải nhưng kết luận vận hành sẽ sai.
+Units must also be explicit. A duration value of `250` could mean milliseconds or microseconds. If the source and dashboard interpret it differently, the transport pipeline may work flawlessly yet operational conclusions will be wrong.
 
-### 2.3. Gắn thời gian và định danh từ nguồn
+### 2.3. Attaching time and identity at the source
 
-Nguồn nên cung cấp hoặc cho phép xác định:
+The source should provide or allow determining:
 
-- Thời điểm sự kiện hoặc phép đo xảy ra.
-- Service, môi trường và phiên bản khi thích hợp.
-- Tài nguyên liên quan như host, container, cluster hoặc region.
-- Định danh tương quan cho một thao tác, nếu cần nối logs và traces.
-- Thuộc tính nghiệp vụ đủ để giải thích dữ liệu mà không thu thập thông tin nhạy cảm không cần thiết.
+- When the event or measurement occurred.
+- Service, environment, and version where appropriate.
+- Related resources such as host, container, cluster, or region.
+- A correlation identifier for an operation, if logs and traces need linking.
+- Business attributes sufficient to explain data without collecting unnecessary sensitive info.
 
-Một định danh được gắn sai từ đầu có thể lan qua mọi dashboard và cảnh báo. Ngược lại, một thuộc tính không được tạo tại nguồn có thể không còn cách khôi phục chính xác ở cuối đường đi.
+An identifier attached inaccurately at the start can propagate across all dashboards and alerts. Conversely, an attribute not created at the source may be impossible to recover accurately at the end of the path.
 
-## 3. Chặng 2: thu thập và tiếp nhận cục bộ
+## 3. Stage 2: collection and local ingestion
 
-### 3.1. Vai trò của Agent và các bộ thu thập
+### 3.1. Role of the Agent and collectors
 
-Datadog Agent là một thành phần thường gặp trong việc thu thập dữ liệu hạ tầng và kết nối dữ liệu ứng dụng đến nền tảng. Tùy cấu hình, các chức năng liên quan có thể gồm chạy integration check, tiếp nhận metrics qua DogStatsD, thu thập logs hoặc tiếp nhận dữ liệu tracing.
+The Datadog Agent is a common component for collecting infrastructure data and connecting application data to the platform. Depending on configuration, related functions can include running integration checks, receiving metrics via DogStatsD, collecting logs, or receiving tracing data.
 
-Bên cạnh Agent có thể có thư viện trong ứng dụng, collector OpenTelemetry, bộ chuyển tiếp cloud hoặc thành phần khác. Mỗi thành phần cần được xác định bằng vai trò cụ thể:
+Alongside the Agent there may be in-app libraries, OpenTelemetry collectors, cloud forwarders, or other components. Each component should be defined by its specific role:
 
 ```text
-Ứng dụng tạo span
-  → thư viện tracing giữ ngữ cảnh và hoàn tất span
-  → đầu nhận tracing được cấu hình
-  → vận chuyển đến Datadog
+Application creates span
+  → tracing library holds context and finishes span
+  → configured tracing receiver
+  → transport to Datadog
 ```
 
-Một thư viện tracing hoạt động trong tiến trình không đồng nghĩa đầu nhận đã sẵn sàng. Một Agent khỏe cũng không chứng minh thư viện đã được khởi tạo hoặc request thực tế đã được instrument.
+An active tracing library inside a process does not mean the receiver is ready. A healthy Agent also does not prove the library was initialized or that real requests are instrumented.
 
-### 3.2. Kiểm tra ba điều riêng biệt
+### 3.2. Check three things independently
 
-Đối với một bộ thu thập, ba câu hỏi cần kiểm tra độc lập là:
+For a collector, three questions to check independently are:
 
-1. **Có chạy không?** Tiến trình hoặc dịch vụ đang hoạt động và không liên tục khởi động lại.
-2. **Có đọc được nguồn không?** Đường dẫn, quyền truy cập, socket, endpoint hoặc quyền cloud đúng.
-3. **Có phát hiện và gửi đúng dữ liệu không?** Check, cấu hình nguồn, bộ lọc và đầu ra thực sự khớp tín hiệu cần lấy.
+1. **Is it running?** The process or service is active and not crash-looping.
+2. **Can it read the source?** Paths, permissions, sockets, endpoints, or cloud permissions are correct.
+3. **Is it discovering and sending the right data?** Checks, source settings, filters, and outputs actually match the target signals.
 
-Ví dụ, log collector đang chạy nhưng không có quyền đọc file mới sẽ không gửi log của ứng dụng. Agent kết nối được Datadog nhưng không khám phá đúng container sẽ vẫn thiếu dữ liệu từ container đó.
+For example, a running log collector without read permission on new files will not ship application logs. An Agent connected to Datadog that fails to discover containers properly will still miss data from those containers.
 
-### 3.3. Mô hình kéo và đẩy
+### 3.3. Pull and push models
 
-Ở mô hình kéo, bộ thu thập chủ động đọc một nguồn hoặc truy vấn một endpoint. Ở mô hình đẩy, nguồn hoặc thành phần trung gian gửi dữ liệu đến nơi tiếp nhận. Một pipeline có thể kết hợp cả hai.
+In a pull model, the collector actively reads a source or queries an endpoint. In a push model, the source or an intermediary sends data to a receiver. A pipeline can combine both.
 
-| Mô hình | Điều cần chú ý |
+| Model | Things to watch |
 | --- | --- |
-| Kéo | Tần suất thu thập, quyền truy cập, timeout của nguồn, trạng thái lần kiểm tra gần nhất |
-| Đẩy | Địa chỉ đầu nhận, xác thực, khả năng kết nối, tốc độ gửi và hành vi khi đầu nhận bận |
-| Chuyển tiếp qua trung gian | Cấu hình tại từng bước, độ trễ tích lũy, bộ đệm và chính sách thử lại |
+| Pull | Collection frequency, access permissions, source timeouts, last check status |
+| Push | Receiver address, authentication, reachability, send rate, and behavior when receiver is busy |
+| Intermediate forwarding | Configuration at each hop, cumulative lag, buffers, and retry policies |
 
-Dữ liệu cloud có thể có nhịp công bố riêng. Một tích hợp vừa được bật chưa có dữ liệu ngay không nhất thiết là hỏng; cần phân biệt thời gian khởi tạo hợp lý với lỗi quyền hoặc sai tài nguyên.
+Cloud data may have its own publication cadence. An integration newly enabled without immediate data is not necessarily broken; distinguish reasonable initialization time from permission errors or wrong resources.
 
-### 3.4. Vòng đời tài nguyên ngắn làm việc thu thập khó hơn
+### 3.4. Short-lived resources make collection harder
 
-Container hoặc job có thể kết thúc trước lần thu thập tiếp theo. File log có thể được xoay vòng hoặc xóa; dữ liệu trong bộ nhớ đệm có thể mất khi tiến trình dừng đột ngột. Cách phát dữ liệu và flush khi kết thúc cần phù hợp với tuổi thọ công việc.
+Containers or jobs can terminate before the next collection cycle. Log files may be rotated or deleted; buffered data in memory can be lost when a process stops abruptly. Emission and flush-on-exit behavior must match the job's lifespan.
 
-Không giả định mọi tín hiệu đều có thể đọc lại từ nguồn sau khi nguồn đã biến mất. Nếu dữ liệu cần cho điều tra sự cố ở các job ngắn, hãy kiểm chứng riêng trường hợp job hoàn thành bình thường và trường hợp bị dừng bất ngờ.
+Do not assume every signal can be re-read from the source after the source disappears. If data is required to investigate incidents on short-lived jobs, verify both normal completion and abrupt termination cases separately.
 
-## 4. Chặng 3: xử lý và làm giàu dữ liệu
+## 4. Stage 3: processing and data enrichment
 
-Dữ liệu có thể được xử lý tại nguồn, Agent, collector trung gian hoặc trong nền tảng. Cần biết phép biến đổi nào diễn ra ở đâu, vì một thuộc tính đã bị xóa sớm thường không thể dùng để lọc ở chặng sau.
+Data can be processed at the source, Agent, intermediate collector, or within the platform. Know which transformations happen where, because an attribute stripped early usually cannot be used for filtering downstream.
 
-### 4.1. Các phép xử lý thường gặp
+### 4.1. Common processing operations
 
-| Phép xử lý | Mục đích | Rủi ro khi cấu hình sai |
+| Operation | Purpose | Risk when misconfigured |
 | --- | --- | --- |
-| Parse | Tách trường từ JSON hoặc văn bản | Trường nằm trong message, không được nhận diện như mong muốn |
-| Chuẩn hóa thời gian | Xác định timestamp và múi giờ | Dữ liệu xuất hiện ngoài cửa sổ truy vấn |
-| Chuẩn hóa service, env, version | Tạo ngữ cảnh nhất quán | Một service bị tách thành nhiều nhóm hoặc gộp sai môi trường |
-| Làm giàu metadata | Bổ sung host, container, cloud, team | Tag sai có thể dẫn điều tra đến sai tài nguyên |
-| Lọc | Loại dữ liệu không cần thiết | Mất bằng chứng nếu điều kiện quá rộng |
-| Lấy mẫu | Giảm khối lượng theo chính sách | Tập được giữ không đại diện cho tổng thể nếu diễn giải sai |
-| Che hoặc loại bỏ dữ liệu nhạy cảm | Giảm thông tin không cần thu thập | Có thể còn rò rỉ ở trường khác hoặc làm mất ngữ cảnh cần dùng |
-| Tổng hợp | Gom nhiều quan sát thành dữ liệu gọn hơn | Chi tiết bị mất, phép tổng hợp có thể không phù hợp đại lượng |
+| Parse | Extract fields from JSON or text | Fields remain inside the message and are not recognized as expected |
+| Time normalization | Determine timestamp and time zone | Data appears outside the query window |
+| Normalize service, env, version | Create consistent context | One service splits into multiple groups or mixes environments |
+| Metadata enrichment | Add host, container, cloud, team | Wrong tags can mislead investigations to the wrong resource |
+| Filter | Drop unneeded data | Lose evidence if conditions are overly broad |
+| Sample | Reduce volume per policy | Retained subset misrepresents the whole if misinterpreted |
+| Mask or scrub sensitive data | Reduce unnecessary data collection | Leaks may remain in other fields or needed context may be lost |
+| Aggregate | Combine multiple observations into compact data | Details are lost; aggregation may not suit the quantity |
 
-Không phải đường dữ liệu nào cũng hỗ trợ mọi phép xử lý ở mọi vị trí. Thiết kế thực tế cần dựa trên khả năng của tích hợp và sản phẩm đang sử dụng.
+Not every data path supports every operation at every location. Actual design must rely on the capabilities of the integrations and products in use.
 
-### 4.2. Ví dụ một log qua xử lý
+### 4.2. Example of a log through processing
 
-Ứng dụng phát bản ghi minh họa sau:
+The application emits the following illustrative record:
 
 ```json
 {
@@ -157,328 +157,328 @@ Không phải đường dữ liệu nào cũng hỗ trợ mọi phép xử lý �
 }
 ```
 
-Quy tắc xử lý có thể diễn giải `time` làm thời điểm sự kiện, `severity` làm mức độ, đồng thời ánh xạ các trường nguồn vào ngữ cảnh service, environment và version phù hợp. Cách ánh xạ này phải được cấu hình hoặc hỗ trợ bởi tích hợp; việc đặt một khóa JSON bất kỳ không bảo đảm nó trở thành thuộc tính chuẩn của Datadog.
+Processing rules can interpret `time` as the event timestamp and `severity` as the log level, while mapping source fields into the appropriate service, environment, and version context. This mapping must be configured or supported by the integration; picking an arbitrary JSON key does not guarantee it becomes a standard Datadog attribute.
 
-Sau xử lý, người vận hành kỳ vọng có thể tìm bản ghi theo service, môi trường, khoảng thời gian và thuộc tính lỗi đã xác định. Nếu log vẫn có mặt nhưng `service` bị gán sai, việc tìm kiếm theo service đúng có thể trả về rỗng.
+After processing, operators expect to search records by service, environment, time range, and defined error attributes. If the log is present yet `service` was mapped wrongly, searching by the correct service may return empty results.
 
-### 4.3. Tác động của thứ tự xử lý
+### 4.3. Impact of processing order
 
-Giả sử pipeline cần xóa dữ liệu nhạy cảm khỏi một trường, rồi tạo thêm một trường từ bản gốc. Nếu thứ tự hoặc điều kiện không đúng, bản sao mới có thể vẫn chứa thông tin nhạy cảm. Tương tự, bộ lọc dựa trên `env` chỉ có tác dụng đúng nếu `env` đã được nhận diện tại thời điểm áp dụng.
+Suppose a pipeline needs to scrub sensitive data from one field, then derive another field from the original. If ordering or conditions are wrong, the new copy may still contain sensitive info. Similarly, filters based on `env` only work as intended if `env` has already been extracted by the time the filter applies.
 
-Khi sửa pipeline, cần nghĩ đến cả dữ liệu mới và khả năng dùng dữ liệu cũ. Một thay đổi trong quy tắc tiếp nhận không nên được mặc định là sẽ viết lại toàn bộ lịch sử đã lưu.
+When modifying pipelines, think about both new data and usability of historical data. Changing an ingestion rule should not be assumed to rewrite all previously stored history.
 
-### 4.4. Tag có giá trị vận hành và có chi phí
+### 4.4. Tags have operational value and cost
 
-Các khóa như `service`, `env`, `version`, region hoặc cluster giúp phân tách đúng phạm vi truy vấn. Tuy nhiên, thêm định danh riêng của từng request vào tag metric có thể tạo rất nhiều chuỗi thời gian.
+Keys like `service`, `env`, `version`, region, or cluster help slice query scope accurately. However, adding per-request identifiers as metric tags can create vast numbers of time series.
 
-Quy tắc hợp lý là chọn thuộc tính theo câu hỏi cần trả lời và loại tín hiệu. Trường chi tiết dùng để tìm một log hoặc một trace không nhất thiết phù hợp để phân nhóm mọi metric. Tên endpoint có tham số riêng cũng nên được chuẩn hóa thành route khi có thể, thay vì tạo tên mới cho từng tài nguyên.
+A sensible rule is to select attributes based on the question to answer and the signal type. Detailed fields used to locate a single log or trace are not necessarily suitable for grouping every metric. Endpoint names with unique parameters should also be normalized into routes where possible, rather than generating a new name for each resource.
 
-## 5. Chặng 4: vận chuyển đến Datadog
+## 5. Stage 4: transport to Datadog
 
-### 5.1. Điểm đến, xác thực và kết nối
+### 5.1. Destination, authentication, and connectivity
 
-Đường vận chuyển cần đúng site hoặc khu vực Datadog của tổ chức, đúng loại đầu nhận và phương thức xác thực tương ứng. Một cấu hình gửi dữ liệu đến nhầm site có thể khiến người dùng không thấy dữ liệu trong tổ chức đang mở dù thành phần gửi có vẻ đã hoạt động.
+The transport path must target the organization's right Datadog site or region, using the right receiver type and matching authentication method. Configuring submission to the wrong site can prevent users from seeing data in the open organization even when the sender appears active.
 
-Các nhóm lỗi phổ biến gồm:
+Common failure categories include:
 
-- DNS hoặc kết nối mạng không hoạt động.
-- Firewall, proxy hoặc chính sách mạng chặn đường gửi.
-- Thông tin xác thực thiếu, sai hoặc bị thu hồi.
-- Endpoint, site hoặc cấu hình TLS không phù hợp.
-- Giới hạn hoặc khả năng xử lý khiến dữ liệu bị từ chối hay chậm lại.
-- Hàng đợi nội bộ đầy hoặc tiến trình kết thúc trước khi gửi xong.
+- Non-functional DNS or network connectivity.
+- Firewalls, proxies, or network policies blocking egress.
+- Missing, invalid, or revoked credentials.
+- Mismatched endpoint, site, or TLS configuration.
+- Rate limits or capacity constraints causing data rejection or throttling.
+- Full internal queues or processes terminating before flushing finishes.
 
-Thông tin xác thực cần được quản lý bằng cơ chế bí mật thích hợp. Tránh đưa khóa vào ví dụ công khai, log chẩn đoán hoặc kho mã nguồn.
+Credentials must be managed via appropriate secret mechanisms. Avoid placing keys in public examples, diagnostic logs, or source repositories.
 
-### 5.2. Bộ đệm và retry có giới hạn
+### 5.2. Bounded buffering and retries
 
-Bộ đệm giúp hấp thụ dao động ngắn giữa tốc độ tạo dữ liệu và tốc độ gửi. Retry có thể khắc phục lỗi tạm thời. Tuy nhiên, cả hai đều phụ thuộc giới hạn bộ nhớ, dung lượng, thời gian và cách triển khai của từng thành phần.
+Buffers help absorb brief fluctuations between data creation rate and send rate. Retries can overcome transient errors. However, both depend on memory limits, disk capacity, time bounds, and the implementation of each component.
 
-Không giả định Agent, thư viện hay collector luôn lưu bền vững mọi dữ liệu cho đến khi mạng phục hồi. Cần biết:
+Do not assume the Agent, library, or collector always durably persists all data until the network recovers. You need to know:
 
-1. Dữ liệu được giữ trong bộ nhớ hay trên đĩa?
-2. Hàng đợi tối đa bao nhiêu và khi đầy thì bỏ dữ liệu nào?
-3. Retry kéo dài đến lúc nào và có backoff không?
-4. Khi khởi động lại, dữ liệu chờ gửi có còn không?
-5. Thành phần có metric hoặc log về dữ liệu bị bỏ, gửi lỗi và hàng đợi không?
+1. Is data held in memory or on disk?
+2. What is the maximum queue size and what gets dropped when full?
+3. How long do retries continue and is backoff used?
+4. On restart, does queued data survive?
+5. Does the component expose metrics or logs on dropped data, send failures, and queue depth?
 
-Với đường gửi dùng datagram, việc gửi thành công ở ứng dụng có thể chỉ có nghĩa dữ liệu đã được đưa vào ngăn xếp mạng cục bộ. Nó không bảo đảm nền tảng cuối cùng đã nhận và lưu dữ liệu. Mức bảo đảm phải được đánh giá theo toàn bộ tuyến truyền.
+For datagram-based submission paths, a successful send call in the application may mean only that data entered the local network stack. It does not guarantee the destination platform ultimately received and stored the data. Reliability guarantees must be evaluated end-to-end across the full transport path.
 
-### 5.3. Retry có thể tạo bản sao
+### 5.3. Retries can create duplicates
 
-Nếu nơi gửi không nhận được phản hồi sau khi nơi nhận đã xử lý dữ liệu, lần gửi lại có thể tạo dữ liệu lặp tùy cơ chế của đường truyền và đầu nhận. Không mặc định rằng mọi dữ liệu telemetry đều có bảo đảm xử lý đúng một lần.
+If the sender receives no acknowledgment after the receiver has already processed the payload, retrying can produce duplicate data depending on transport and receiver mechanisms. Do not assume all telemetry data carries exactly-once processing guarantees.
 
-Với chỉ số nghiệp vụ quan trọng, phải hiểu tác động của bản sao, retry và cách đếm. Dữ liệu quan sát hỗ trợ vận hành; việc dùng nó làm sổ cái tài chính hoặc nguồn sự thật giao dịch cần một thiết kế riêng đáp ứng yêu cầu tương ứng.
+For critical business figures, understand the impact of duplicates, retries, and counting methods. Observability data supports operations; using it as a financial ledger or transaction source of truth requires a dedicated design meeting those requirements.
 
-### 5.4. Độ trễ là tổng của nhiều chặng
+### 5.4. Latency is the sum of stages
 
 ```text
-Độ trễ thấy được dữ liệu ≈
-  thời gian chờ thu thập
-  + thời gian chờ gom lô hoặc flush
-  + thời gian chờ hàng đợi
-  + thời gian mạng và retry
-  + thời gian xử lý phía tiếp nhận
-  + thời gian để truy vấn nhìn thấy dữ liệu
+Visible data latency ≈
+  collection wait time
+  + batching or flush wait time
+  + queue wait time
+  + network and retry time
+  + ingestion processing time
+  + time until query visibility
 ```
 
-Công thức là mô hình tư duy, không phải cam kết thời gian của Datadog. Các chặng có thể chạy chồng lên nhau, và đặc điểm cụ thể thay đổi theo loại tín hiệu.
+This formula is a mental model, not a Datadog timing commitment. Stages can overlap, and specific characteristics vary by signal type.
 
-Một biểu đồ luôn chậm hơn thời gian thực một khoảng ổn định khác với một đường gửi có độ trễ tăng dần. Trường hợp thứ hai có thể phản ánh backlog hoặc tốc độ xử lý không theo kịp nguồn.
+A chart lagging behind real time by a constant offset differs from a delivery pipeline whose lag keeps growing. The second case can reflect a backlog or processing throughput failing to keep pace with the source.
 
-## 6. Chặng 5: tiếp nhận, lưu giữ và khả năng truy vấn
+## 6. Stage 5: ingestion, retention, and queryability
 
-### 6.1. Phân biệt các trạng thái của dữ liệu
+### 6.1. Distinguishing data states
 
-Các trạng thái dưới đây giúp tránh những kết luận quá sớm:
+The states below help avoid premature conclusions:
 
-| Trạng thái | Điều đã biết | Điều chưa được bảo đảm |
+| State | What is known | What is NOT yet guaranteed |
 | --- | --- | --- |
-| Được tạo | Nguồn đã phát hoặc ghi dữ liệu | Bộ thu thập đã đọc được |
-| Được thu thập | Một thành phần đã nhận dữ liệu nguồn | Đã gửi thành công đến Datadog |
-| Được gửi | Đã có hành động vận chuyển | Đầu nhận đã chấp nhận và xử lý đầy đủ |
-| Được tiếp nhận | Nền tảng nhận dữ liệu theo đường đã cấu hình | Mọi trường đều đúng và mọi truy vấn đều thấy được |
-| Được xử lý, lưu giữ | Đã đi qua các chính sách tương ứng | Người dùng hiện tại có quyền và đang truy vấn đúng phạm vi |
-| Có thể truy vấn | Dữ liệu xuất hiện trong một truy vấn phù hợp | Dashboard và monitor đang dùng cùng điều kiện |
-| Được đánh giá | Monitor đã thực hiện đánh giá theo cấu hình | Thông báo đã được định tuyến và nhận thành công |
+| Generated | Source emitted or wrote the data | Collector successfully read it |
+| Collected | A component received source data | Successfully sent to Datadog |
+| Sent | A transport action occurred | Receiver accepted and fully processed it |
+| Ingested | Platform received data along configured path | All fields are accurate and every query sees it |
+| Processed, retained | Passed through corresponding policies | Current user has permissions and is querying the right scope |
+| Queryable | Data appears in a matching query | Dashboards and monitors use the exact same conditions |
+| Evaluated | Monitor ran evaluation per configuration | Notifications were routed and received successfully |
 
-Đối với logs, khái niệm tiếp nhận, lập chỉ mục, lưu trữ dài hạn hoặc khả năng tìm kiếm phụ thuộc cấu hình và sản phẩm đang sử dụng. Đối với traces, dữ liệu được thu thập và tập trace được giữ để tìm kiếm cũng có thể khác nhau. Không dùng một trạng thái làm tên gọi chung cho tất cả các trạng thái còn lại.
+For logs, concepts of ingestion, indexing, long-term archiving, or searchability depend on configuration and products in use. For traces, collected data and the subset of traces retained for search can also differ. Do not use one state as an umbrella term for all the others.
 
-### 6.2. Loại tín hiệu quyết định hình thức lưu và truy vấn
+### 6.2. Signal type determines storage and query form
 
-Metrics thường được phục vụ dưới dạng chuỗi thời gian, với các phép tổng hợp theo thời gian và theo nhóm tag. Logs giữ bản ghi cùng thuộc tính để tìm kiếm và phân tích theo khả năng được cấu hình. Traces giữ thông tin về span và quan hệ thực thi theo chính sách thu thập, xử lý và lưu giữ. Profiles giữ thông tin thực thi được tổng hợp theo loại profile và ngữ cảnh.
+Metrics are typically served as time series, with aggregations over time and by tag groups. Logs retain records with attributes for searching and analysis per configured capabilities. Traces retain span details and execution relationships per collection, processing, and retention policies. Profiles retain aggregated execution information by profile type and context.
 
-Vì vậy, không thể giả định “đã lưu telemetry” đồng nghĩa mọi truy vấn đều có cùng độ phân giải, thời gian lưu giữ và mức chi tiết.
+Therefore, you cannot assume "telemetry stored" means every query has identical resolution, retention duration, and granularity.
 
-Một biểu đồ dài ngày có thể dùng mức tổng hợp khác với biểu đồ vài phút. Một tập trace được lựa chọn để điều tra có thể ưu tiên trường hợp lỗi hoặc chậm. Cần hiểu nguồn dữ liệu của kết quả trước khi dùng nó để tính tỷ lệ trên toàn bộ request.
+A multi-day chart may use different aggregation granularity than a few-minute chart. A subset of traces selected for investigation may prioritize errors or slow requests. Understand the data source behind results before using them to compute ratios across all requests.
 
-### 6.3. Chính sách chi phí đặt ở nhiều vị trí
+### 6.3. Cost policies live at multiple points
 
-Quyết định lọc ở nguồn có thể giảm khối lượng tạo ra và vận chuyển. Lọc sau một chặng tiếp nhận chỉ tác động từ chặng đó trở đi. Lựa chọn lập chỉ mục hoặc lưu giữ có thể thay đổi khả năng tìm kiếm và chi phí liên quan, nhưng không nên mặc định sẽ giảm mọi thành phần chi phí trước đó.
+Filtering decisions at the source can reduce generated and transported volume. Filtering after an ingestion stage impacts only from that stage onward. Indexing or retention choices can alter searchability and associated costs, yet should not be assumed to reduce every upstream cost component.
 
-Khi đặt mục tiêu giảm chi phí, hãy ghi rõ đang giảm đại lượng nào: số chuỗi metric, khối lượng log được gửi, lượng dữ liệu được xử lý, tập dữ liệu có thể tìm kiếm hay thời gian lưu giữ. Cách tính cụ thể cần đối chiếu cấu hình và điều khoản dịch vụ đang dùng.
+When setting cost-reduction goals, state explicitly which quantity is being reduced: metric series count, log volume shipped, data processed, searchable dataset, or retention duration. Specific billing mechanics must be cross-checked against configurations and service terms in use.
 
-## 7. Chặng 6: từ dữ liệu đến truy vấn và dashboard
+## 7. Stage 6: from data to queries and dashboards
 
-### 7.1. Truy vấn có thể làm dữ liệu đúng trông như dữ liệu thiếu
+### 7.1. Queries can make valid data look missing
 
-Một truy vấn phụ thuộc vào:
+A query depends on:
 
-- Tên metric hoặc loại dữ liệu đúng.
-- Khoảng thời gian và múi giờ.
-- Bộ lọc service, môi trường, phiên bản, region hoặc tài nguyên.
-- Phạm vi quyền truy cập.
-- Phép phân nhóm, tổng hợp và biến đổi.
-- Đặc điểm của việc lấy mẫu, lưu giữ hoặc dữ liệu đến muộn.
+- Correct metric name or data type.
+- Time range and time zone.
+- Filters for service, environment, version, region, or resource.
+- Access permission scope.
+- Grouping, aggregation, and transformation functions.
+- Sampling, retention, or late-arriving data characteristics.
 
-Giả sử nguồn ghi timestamp sai sang ngày hôm trước. Log vẫn có thể được nhận nhưng không xuất hiện khi người dùng tìm trong “15 phút gần nhất”. Nếu log bị gắn `env:production` trong khi truy vấn dùng `env:prod`, tăng cửa sổ thời gian cũng không sửa được vấn đề.
+Suppose a source records a wrong timestamp from the previous day. Logs can still be ingested yet fail to appear when a user searches "last 15 minutes." If logs are tagged `env:production` while the query filters `env:prod`, widening the time window will not fix the mismatch.
 
-Bắt đầu chẩn đoán bằng bộ lọc đủ rộng có kiểm soát, rồi thu hẹp từng điều kiện. Tránh thay đổi ngẫu nhiên nhiều điều kiện cùng lúc vì sẽ khó biết điều gì thực sự làm dữ liệu xuất hiện.
+Start troubleshooting with a controlled, sufficiently broad filter, then narrow down one condition at a time. Avoid changing multiple conditions randomly at once, as it becomes hard to tell what actually made the data appear.
 
-### 7.2. Phép tổng hợp ảnh hưởng kết luận
+### 7.2. Aggregations affect conclusions
 
-Một tổng lưu lượng và trung bình lưu lượng trên từng instance trả lời hai câu hỏi khác nhau. Tỷ lệ lỗi toàn service cần tính từ tổng số lỗi và tổng số request trong cùng phạm vi; trung bình các tỷ lệ ở các nhóm có tải khác nhau có thể gây lệch.
+Total traffic sum and average traffic per instance answer two different questions. Service-wide error rate must be computed from total errors and total requests in the same scope; averaging rates across groups carrying different loads causes bias.
 
-Tương tự, không lấy trung bình các percentile của các instance để suy ra percentile toàn hệ thống. Cần dùng dữ liệu phân bố và phép tổng hợp hỗ trợ ý nghĩa đó.
+Similarly, do not average instance percentiles to infer a system-wide percentile. Use distribution data and aggregations that preserve that mathematical meaning.
 
-Dashboard nên thể hiện rõ đơn vị, khoảng quan sát và phạm vi tag. Một widget mang tên “Latency” nhưng không cho biết đó là trung bình, p95 hay p99 dễ dẫn đến quyết định sai khi xảy ra sự cố.
+Dashboards should clearly display units, observation windows, and tag scope. A widget titled "Latency" without stating whether it shows average, p95, or p99 easily leads to wrong decisions during an incident.
 
-### 7.3. Dashboard không tự định nghĩa monitor
+### 7.3. Dashboards do not define monitors
 
-Dashboard có thể đang dùng bộ lọc hoặc biến số do người xem lựa chọn. Monitor có truy vấn, cửa sổ và phạm vi riêng. Nếu dashboard đang xem `prod` nhưng monitor gồm cả môi trường thử nghiệm, hai kết quả có thể khác dù cùng một metric.
+A dashboard may use viewer-selected filters or template variables. A monitor has its own query, evaluation window, and scope. If a dashboard views `prod` while a monitor includes test environments, the two results can differ despite using the same metric.
 
-Khi đối chiếu, cần so sánh các thành phần thực tế: truy vấn, phạm vi tag, phép tổng hợp, thời gian đánh giá, cách xử lý dữ liệu thiếu và dữ liệu đến muộn. Tên hiển thị giống nhau không đủ để bảo đảm hai đối tượng tương đương.
+When reconciling, compare actual components: query, tag scope, aggregation, evaluation window, missing-data handling, and evaluation delay. Identical display names do not guarantee two objects are equivalent.
 
-## 8. Chặng 7: đánh giá monitor
+## 8. Stage 7: monitor evaluation
 
-Monitor biến dữ liệu thành trạng thái theo điều kiện và lịch đánh giá đã cấu hình. Trạng thái có thể phản ánh bình thường, cảnh báo, vi phạm điều kiện hoặc thiếu dữ liệu tùy loại monitor và thiết lập.
+A monitor turns data into states according to configured conditions and evaluation schedules. States can reflect normal, warning, alert, or no-data depending on monitor type and settings.
 
-### 8.1. Một monitor cần nhiều hơn một ngưỡng
+### 8.1. A monitor needs more than a threshold
 
-Ví dụ ý định vận hành là: “Phát hiện khi tỷ lệ request checkout thất bại tăng cao trong production.” Để biến ý định này thành cấu hình có ý nghĩa, cần xác định:
+For example, an operational intent is: "Detect when the checkout request failure rate spikes in production." To turn this intent into a meaningful configuration, specify:
 
-1. Request và thất bại được định nghĩa như thế nào.
-2. Nguồn dữ liệu và metric nào được dùng.
-3. Service, môi trường và các nhóm cần tách riêng.
-4. Cửa sổ đánh giá và tần suất dữ liệu về.
-5. Ngưỡng cảnh báo, ngưỡng vi phạm và điều kiện phục hồi nếu có.
-6. Hành vi khi không có traffic hoặc thiếu dữ liệu.
-7. Độ trễ dữ liệu cần tính đến.
-8. Người nhận và thông tin điều tra cần có.
+1. How requests and failures are defined.
+2. Which data source and metric are used.
+3. Which service, environment, and groups to isolate.
+4. Evaluation window and data arrival cadence.
+5. Warning threshold, alert threshold, and recovery conditions if applicable.
+6. Behavior when there is zero traffic or missing data.
+7. Data arrival delay to account for.
+8. Recipients and required investigative information.
 
-Nếu service chỉ có một request trong vài phút, một lỗi có thể tạo tỷ lệ 100% nhưng chưa đủ bối cảnh để hiểu quy mô. Có thể cần xem thêm lưu lượng tối thiểu hoặc một điều kiện phù hợp với mức độ ảnh hưởng thực tế.
+If a service receives only one request in several minutes, one error creates a 100% rate yet lacks context about scale. You may need a minimum-traffic condition or logic aligned with real impact severity.
 
-### 8.2. Dữ liệu đến muộn và cửa sổ đánh giá
+### 8.2. Late-arriving data and evaluation windows
 
-Giả sử sự kiện xảy ra lúc 10:00:00, được gửi lúc 10:00:15 và chỉ có thể truy vấn lúc 10:00:30. Một monitor đánh giá quá sát hiện tại có thể chưa nhìn thấy dữ liệu đó.
+Suppose an event occurs at 10:00:00, is sent at 10:00:15, and becomes queryable only at 10:00:30. A monitor evaluating too close to the current moment might not see that data yet.
 
-Các loại monitor và nguồn dữ liệu có thể hỗ trợ những lựa chọn về cửa sổ hoặc độ trễ đánh giá. Mục tiêu là cân bằng tốc độ phát hiện với tính đầy đủ của dữ liệu. Chờ quá ít có thể tạo kết quả dao động; chờ quá lâu làm chậm phản ứng.
+Monitor types and data sources may support options for evaluation windows or evaluation delays. The goal is balancing detection speed against data completeness. Waiting too little can cause flapping; waiting too long slows response.
 
-Độ trễ đánh giá không sửa được dữ liệu mất hẳn. Nó chỉ hữu ích khi dữ liệu thực sự đến sau một khoảng thời gian có thể dự kiến.
+Evaluation delay cannot fix permanently lost data. It helps only when data genuinely arrives after a predictable lag.
 
-### 8.3. Dữ liệu thiếu cần một chính sách rõ
+### 8.3. Missing data needs a clear policy
 
-Không có dữ liệu có thể có nghĩa:
+No data can mean:
 
-- Dịch vụ đã dừng.
-- Đường thu thập bị lỗi.
-- Không có traffic trong khoảng đó.
-- Nhóm tag chưa từng tồn tại hoặc đã biến mất.
-- Metric chỉ được phát khi có một loại sự kiện cụ thể.
+- The service has stopped.
+- The collection path has failed.
+- There was zero traffic in that interval.
+- A tag group never existed or disappeared.
+- The metric is emitted only when a specific event type occurs.
 
-Cần chọn hành vi phù hợp với ý nghĩa metric. Với heartbeat của một thành phần phải hoạt động liên tục, mất dữ liệu có thể là vấn đề cần điều tra. Với bộ đếm chỉ xuất hiện khi có một nghiệp vụ hiếm, không có điểm mới có thể là bình thường.
+Choose behavior aligned with the metric's meaning. For a heartbeat from a component expected to run continuously, missing data may be an issue requiring investigation. For a counter emitted only on rare business events, zero new points can be normal.
 
-Nếu cần phân biệt service không có traffic và telemetry bị mất, thường phải có thêm tín hiệu về tình trạng thu thập hoặc hoạt động của thành phần. Một metric đơn lẻ không phải lúc nào cũng đủ.
+If you need to distinguish a zero-traffic service from lost telemetry, you typically need additional signals about collection health or component liveness. A single metric alone is not always sufficient.
 
-### 8.4. Nhóm cảnh báo và vòng đời phục hồi
+### 8.4. Alert grouping and recovery lifecycle
 
-Một monitor có thể đánh giá toàn bộ phạm vi hoặc theo từng nhóm như service, host, region. Quá nhiều nhóm có thể tạo nhiều thông báo; gộp quá rộng có thể che khuất một nhóm nhỏ nhưng quan trọng.
+A monitor can evaluate the whole scope or evaluate per group such as service, host, or region. Too many groups can generate alert floods; grouping too broadly can mask a small but critical cohort.
 
-Điều kiện phục hồi cần phản ánh việc hệ thống đã trở lại trạng thái chấp nhận được. Nếu dữ liệu mới không còn đến, không nên tự suy ra “đã hết lỗi” mà chưa hiểu chính sách dữ liệu thiếu. Khi kiểm chứng monitor, cần xem cả đường đi từ bình thường sang vi phạm và từ vi phạm về bình thường.
+Recovery conditions must reflect that the system has returned to an acceptable state. If new data stops arriving, do not assume "errors are gone" without understanding the missing-data policy. When testing a monitor, verify both the transition from normal to alerting and from alerting back to normal.
 
-## 9. Chặng 8: định tuyến thông báo và phản ứng
+## 9. Stage 8: notification routing and response
 
-### 9.1. Cảnh báo và thông báo là hai kết quả khác nhau
+### 9.1. Alerting and notifying are two different outcomes
 
-Monitor có thể chuyển trạng thái đúng nhưng thông báo chưa đến được người chịu trách nhiệm. Các nguyên nhân gồm định tuyến sai, tích hợp chưa hoàn tất, cấu hình im lặng, thời gian bảo trì, chính sách nhóm hoặc lỗi ở hệ thống nhận.
+A monitor can transition state correctly yet notifications never reach the responsible person. Causes include misrouting, incomplete integrations, mutes, maintenance windows, grouping policies, or failures at the receiving system.
 
-Một phép thử đầu cuối cần xác nhận:
+An end-to-end test must confirm:
 
 ```text
-Dữ liệu đúng
-  → truy vấn đúng
-  → trạng thái monitor đúng
-  → hành động thông báo được tạo
-  → đúng nơi nhận nhận được
-  → người xử lý hiểu phải làm gì
+Valid data
+  → accurate query
+  → accurate monitor state
+  → notification action generated
+  → received by the right target
+  → responder understands what to do
 ```
 
-Gửi thử một thông báo kiểm tra có thể xác nhận một phần đường định tuyến, nhưng chưa chứng minh truy vấn và điều kiện monitor sẽ phát hiện đúng sự cố thực tế. Kiểm thử trạng thái bằng dữ liệu thử có kiểm soát mới giúp kiểm tra phần đó.
+Sending a test notification can verify part of the routing path, yet does not prove the monitor's query and conditions will accurately detect a real incident. Testing state transitions with controlled synthetic data is needed to verify that part.
 
-### 9.2. Thông báo cần đủ ngữ cảnh để hành động
+### 9.2. Notifications need enough context to act
 
-Một thông báo hữu ích thường nêu:
+A useful notification typically states:
 
-- Service và môi trường bị ảnh hưởng.
-- Điều kiện nào đã vi phạm và phạm vi thời gian.
-- Nhóm tài nguyên hoặc phiên bản liên quan, nếu có.
-- Liên kết đến monitor, dashboard hoặc truy vấn điều tra.
-- Hướng kiểm tra đầu tiên và tài liệu vận hành phù hợp.
-- Trách nhiệm xử lý hoặc đường liên hệ được quy định.
+- Affected service and environment.
+- Which condition was violated and over what time scope.
+- Related resource group or version, if available.
+- Links to the monitor, dashboard, or investigative query.
+- Initial check steps and relevant operational runbook.
+- Designated owner or escalation path.
 
-Thông báo chỉ có “CPU high” chưa cho biết đó là host nào, service nào hay người dùng có bị ảnh hưởng không. Ngược lại, chèn quá nhiều log và dữ liệu nhạy cảm vào thông báo có thể làm khó đọc và mở rộng phạm vi truy cập không cần thiết.
+A notification saying only "CPU high" fails to indicate which host, which service, or whether users are impacted. Conversely, stuffing too many logs and sensitive data into notifications makes them hard to read and unnecessarily expands access scope.
 
-### 9.3. Phản ứng tạo thành vòng lặp
+### 9.3. Response forms a feedback loop
 
-Người vận hành dùng dữ liệu để điều tra, giảm ảnh hưởng, kiểm chứng phục hồi và cải thiện hệ thống. Sau sự cố, những khoảng mù cần được chuyển thành thay đổi cụ thể: thêm thuộc tính còn thiếu, sửa parser, điều chỉnh monitor hoặc ghi nhận deployment đầy đủ hơn.
+Operators use data to investigate, mitigate impact, verify recovery, and improve the system. After an incident, blind spots should be converted into concrete changes: adding missing attributes, fixing parsers, tuning monitors, or recording deployments more completely.
 
-Điều này làm observability trở thành một vòng lặp học hỏi. Chất lượng pipeline được đánh giá bằng khả năng hỗ trợ quyết định, không chỉ bằng số lượng dữ liệu đã nhận.
+This turns observability into a learning loop. Pipeline quality is judged by its ability to support decisions, not solely by the volume of data ingested.
 
-## 10. Ví dụ lần theo một điểm dữ liệu từ đầu đến cuối
+## 10. Example: tracing a single data point end-to-end
 
-Giả sử nhóm muốn kiểm tra khả năng phát hiện checkout lỗi trong môi trường thử nghiệm.
+Suppose a team wants to verify detection of checkout failures in a test environment.
 
-### 10.1. Xác định một dấu vết thử có thể nhận diện
+### 10.1. Define an identifiable test marker
 
-Tạo một thao tác được kiểm soát với định danh thử trong log hoặc trace theo chính sách dữ liệu. Với metric, sử dụng tên và các tag có tập giá trị ổn định, tránh tạo tag mới cho từng lần thử.
+Trigger a controlled operation carrying a test identifier in logs or traces per data policy. For metrics, use names and tags with stable value sets, avoiding creating a new tag per test run.
 
-Kịch bản đặt kỳ vọng rõ ràng:
+Set explicit expectations:
 
-| Bước | Kỳ vọng |
+| Step | Expectation |
 | --- | --- |
-| Nguồn | Một thao tác thử phát sinh đúng một kết quả thất bại theo định nghĩa |
-| Instrumentation | Metric, log và trace liên quan được tạo nếu đã cấu hình |
-| Thu thập | Bộ thu thập nhận đúng nguồn và không báo lỗi liên quan |
-| Vận chuyển | Không có dấu hiệu gửi bị từ chối hoặc backlog tăng bất thường |
-| Xử lý | Timestamp, service và môi trường được nhận diện đúng |
-| Truy vấn | Tìm được dữ liệu trong khoảng thời gian và bộ lọc dự kiến |
-| Monitor | Điều kiện thử đưa monitor sang trạng thái dự kiến |
-| Thông báo | Nơi nhận dành cho thử nghiệm nhận được nội dung đúng |
-| Phục hồi | Khi thao tác trở lại bình thường, trạng thái thay đổi đúng thiết kế |
+| Source | One test operation produces exactly one failure per definition |
+| Instrumentation | Related metric, log, and trace are created if configured |
+| Collection | Collector reads the right source and reports no related errors |
+| Transport | No signs of rejected submissions or abnormal backlog growth |
+| Processing | Timestamp, service, and environment are recognized accurately |
+| Querying | Data is found within expected time range and filters |
+| Monitor | Test condition transitions monitor to expected state |
+| Notification | Test-designated target receives accurate content |
+| Recovery | When the operation returns to normal, state transitions as designed |
 
-Thực hiện trong phạm vi thử nghiệm được phép, dùng nơi nhận phù hợp để tránh tạo báo động vận hành ngoài ý muốn.
+Execute within authorized test boundaries, using appropriate destinations to avoid triggering unintended operational alarms.
 
-### 10.2. Ghi lại các mốc thời gian
+### 10.2. Record timestamps
 
-Ví dụ một quan sát có thể có dạng:
+An example observation might look like:
 
 ```text
-10:00:00  Thao tác thử xảy ra tại ứng dụng
-10:00:01  Ứng dụng ghi log và hoàn tất span
-10:00:12  Dữ liệu bắt đầu xuất hiện trong truy vấn phù hợp
-10:01:00  Monitor đánh giá cửa sổ có chứa thao tác thử
-10:01:05  Nơi nhận thử nghiệm nhận được thông báo
+10:00:00  Test operation occurs in application
+10:00:01  Application writes log and completes span
+10:00:12  Data begins appearing in matching query
+10:01:00  Monitor evaluates window containing test operation
+10:01:05  Test target receives notification
 ```
 
-Các mốc là minh họa, không phải kỳ vọng thời gian cố định của sản phẩm. Với dữ liệu tổng hợp, có thể không quan sát được từng thời điểm trung gian của một request. Khi đó ghi rõ mốc nào đo trực tiếp được, mốc nào chỉ suy ra từ cửa sổ dữ liệu.
+Timestamps are illustrative, not fixed product latency expectations. For aggregated data, intermediate timestamps of an individual request may not be observable. When so, note explicitly which timestamps were measured directly and which were inferred from data windows.
 
-### 10.3. Khi kết quả không xuất hiện, dừng ở ranh giới cuối cùng đã có bằng chứng
+### 10.3. When results do not appear, stop at the last boundary with evidence
 
-Nếu log đã có trong Datadog nhưng metric chưa có, không cần kết luận toàn bộ đường mạng hỏng. Hai loại dữ liệu có thể đi qua cấu hình và đầu nhận khác nhau.
+If logs appear in Datadog while metrics do not, do not assume the entire network path is broken. The two data types may traverse different configurations and endpoints.
 
-Nếu metric có thể truy vấn nhưng monitor chưa đổi trạng thái, kiểm tra truy vấn và lịch đánh giá trước. Nếu monitor đã đổi trạng thái nhưng không có thông báo, chuyển sang kiểm tra định tuyến, im lặng và hệ thống nhận.
+If metrics are queryable yet the monitor has not changed state, check the query and evaluation schedule first. If the monitor changed state yet no notification arrived, move on to check routing, mutes, and the receiving system.
 
-Cách làm này thu hẹp vùng lỗi theo bằng chứng. Mỗi bước cần một câu trả lời cụ thể về dữ liệu đang kiểm tra, thay vì chỉ nhìn trạng thái “running” của một thành phần.
+This approach narrows failure zones by evidence. Every step demands a concrete answer about the data under test, rather than merely checking the "running" status of a component.
 
-## 11. Bảng chẩn đoán theo triệu chứng
+## 11. Troubleshooting table by symptom
 
-| Triệu chứng | Chặng cần ưu tiên kiểm tra | Bằng chứng nên tìm |
+| Symptom | Priority stage to inspect | Evidence to look for |
 | --- | --- | --- |
-| Không có dữ liệu nào từ một host | Nguồn, Agent, kết nối và xác thực | Tình trạng Agent, lỗi check, lỗi gửi, đúng site và tổ chức |
-| Có metrics nhưng không có logs | Cấu hình và quyền đọc logs, tuyến gửi logs | Nguồn log đã bật, đường dẫn đúng, file có dữ liệu, bộ lọc không loại hết |
-| Có log thô nhưng không lọc được theo trường mong muốn | Parse và chuẩn hóa | Trường đã được phân tích, kiểu dữ liệu và tên thuộc tính đúng |
-| Dữ liệu nằm ngoài khoảng thời gian dự kiến | Timestamp và độ trễ | Đồng hồ nguồn, múi giờ, parser timestamp, thời gian tiếp nhận |
-| Mất liên kết log với trace | Ngữ cảnh và xử lý trường tương quan | ID được chèn đúng, ngữ cảnh truyền qua tiến trình, service/env nhất quán |
-| Số liệu tăng đột ngột sau sửa pipeline | Quy tắc xử lý, bản sao, phạm vi nhóm | Bản ghi trùng, bộ lọc thay đổi, tag mới, định nghĩa đếm có thay đổi không |
-| Dữ liệu xuất hiện chậm dần | Thu thập, hàng đợi và vận chuyển | Backlog, tốc độ đầu vào/đầu ra, retry và tài nguyên bộ thu thập |
-| Dashboard bình thường nhưng monitor báo lỗi | Truy vấn và đánh giá | Phạm vi tag, cửa sổ, phép tổng hợp, ngưỡng và xử lý dữ liệu thiếu |
-| Monitor đúng trạng thái nhưng không có thông báo | Định tuyến | Người nhận, tích hợp, im lặng, bảo trì và kết quả gửi |
-| Chi phí tăng dù số host ổn định | Khối lượng và cardinality | Metric mới, tổ hợp tag, log lặp, thay đổi sampling hoặc lưu giữ |
+| No data at all from a host | Source, Agent, connectivity, and auth | Agent status, check errors, submission errors, right site and org |
+| Metrics present but no logs | Log config and permissions, log shipping path | Log source enabled, right path, file has data, filters not dropping all |
+| Raw logs exist but cannot filter by desired fields | Parsing and normalization | Parsed fields, data types, and accurate attribute names |
+| Data appears outside expected time range | Timestamps and lag | Source clock, time zone, timestamp parser, ingestion time |
+| Log-to-trace correlation broken | Context and correlation field processing | IDs injected properly, context propagated across processes, consistent service/env |
+| Figures jump suddenly after pipeline edit | Processing rules, duplicates, group scope | Duplicate records, changed filters, new tags, whether count definition changed |
+| Data appears progressively more delayed | Collection, queues, and transport | Backlog, ingress/egress rates, retries, and collector resources |
+| Dashboard normal while monitor alerts | Query and evaluation | Tag scope, windows, aggregation, thresholds, and missing-data handling |
+| Monitor in right state yet no notification | Routing | Recipients, integrations, mutes, maintenance, and delivery results |
+| Cost increases while host count stays flat | Volume and cardinality | New metrics, tag combinations, repetitive logs, sampling or retention changes |
 
-Bảng chỉ gợi ý điểm bắt đầu. Cần xác nhận tuyến dữ liệu thực tế trước khi suy ra thành phần nào chịu trách nhiệm.
+This table only suggests starting points. Confirm the actual data route before inferring which component is responsible.
 
-## 12. Theo dõi chính pipeline quan sát
+## 12. Monitoring the observability pipeline itself
 
-Đường quan sát cũng là một hệ thống cần được vận hành. Tùy thành phần và khả năng hỗ trợ, các thông tin hữu ích gồm:
+The observability path is itself a system that must be operated. Depending on components and supported capabilities, useful information includes:
 
-- Thành phần thu thập có hoạt động và chạy đúng cấu hình không.
-- Số lỗi đọc nguồn, lỗi parse và dữ liệu bị loại.
-- Độ đầy hàng đợi, số lần retry và dữ liệu bị bỏ.
-- Lỗi xác thực hoặc phản hồi từ đầu nhận.
-- Độ trễ từ thời điểm phát sinh đến khi có thể sử dụng.
-- Những nguồn đã im lặng ngoài dự kiến.
-- Khối lượng dữ liệu và số chuỗi metric theo service hoặc nhóm chịu trách nhiệm.
+- Whether collection components are running and using the intended configuration.
+- Source read errors, parse errors, and dropped data counts.
+- Queue fill levels, retry counts, and dropped payloads.
+- Authentication errors or receiver responses.
+- Latency from emission time to usability.
+- Sources that went unexpectedly silent.
+- Data volume and metric series counts by service or responsible team.
 
-Cần tránh chỉ dùng một nguồn quan sát duy nhất để xác nhận chính nguồn đó luôn khỏe. Nếu toàn bộ đường gửi bị mất, dữ liệu sức khỏe đi qua cùng đường cũng có thể biến mất. Sự kết hợp giữa kiểm tra tại chỗ, trạng thái nguồn và khả năng nhìn thấy dữ liệu từ phía nhận giúp tăng độ tin cậy.
+Avoid relying solely on a single observability source to confirm that very source is always healthy. If the entire export path breaks, health data traveling the same path can disappear too. Combining local checks, source status, and visibility at the receiving end increases reliability.
 
-Một tín hiệu thử định kỳ hoặc một phép kiểm tra đầu cuối có kiểm soát có thể chứng minh rằng dữ liệu vẫn đi qua các chặng quan trọng. Thiết kế phép kiểm tra sao cho không tạo cardinality tăng mãi, không làm nhiễu chỉ số nghiệp vụ và có tiêu chí thành công rõ ràng.
+A periodic heartbeat signal or a controlled end-to-end canary check can prove data continues flowing through critical stages. Design checks so they do not create unbounded cardinality, do not distort business metrics, and have clear success criteria.
 
-## 13. Bài thực hành: lập bản đồ đường đi của một service
+## 13. Practice exercise: map a service's data path
 
-Chọn một service mà người học có quyền quan sát. Dùng một bảng làm bản đồ dữ liệu:
+Choose a service you have permission to observe. Use a table to map the data path:
 
-| Cột | Nội dung cần ghi |
+| Column | Content to record |
 | --- | --- |
-| Tín hiệu | Một metric, một nguồn log hoặc một đường tracing cụ thể |
-| Nguồn tạo | Tiến trình, thư viện, hệ điều hành hoặc dịch vụ cloud |
-| Thành phần thu thập | Agent, SDK, collector, forwarder hoặc tích hợp |
-| Phép xử lý | Parse, bổ sung tag, lọc, sampling, che dữ liệu hoặc tổng hợp |
-| Đường vận chuyển | Các bước trung gian và điểm đến theo site |
-| Chính sách dữ liệu | Những lựa chọn ảnh hưởng đến khả năng tìm kiếm và lưu giữ |
-| Truy vấn kiểm chứng | Bộ lọc, thời gian và kết quả dự kiến |
-| Monitor liên quan | Cửa sổ, điều kiện, nhóm và hành vi dữ liệu thiếu |
-| Nơi nhận | Đích thông báo và cách kiểm chứng nhận thành công |
-| Điểm chưa biết | Chặng chưa có bằng chứng hoặc chưa xác nhận cấu hình |
+| Signal | A specific metric, log source, or tracing path |
+| Emission source | Process, library, OS, or cloud service |
+| Collection component | Agent, SDK, collector, forwarder, or integration |
+| Processing operations | Parsing, tag enrichment, filtering, sampling, masking, or aggregation |
+| Transport path | Intermediate hops and destination site |
+| Data policies | Choices affecting searchability and retention |
+| Verification query | Filters, time range, and expected results |
+| Related monitor | Window, conditions, grouping, and missing-data behavior |
+| Notification target | Destination and how delivery success is verified |
+| Unknowns | Stages lacking evidence or unverified configurations |
 
-Sau đó thực hiện các nhiệm vụ:
+Then complete these tasks:
 
-1. Chọn một thao tác thử an toàn và mô tả dữ liệu dự kiến tại nguồn.
-2. Xác định nơi nào gắn `service`, `env` và `version`, nếu các trường này phù hợp.
-3. Tìm bằng chứng dữ liệu đã đi qua từng ranh giới có thể quan sát.
-4. So sánh thời điểm sự kiện với thời điểm dữ liệu xuất hiện trong truy vấn.
-5. Giải thích một trường hợp dữ liệu có thể mất, đến muộn hoặc xuất hiện trùng.
-6. Đối chiếu truy vấn dashboard và monitor liên quan, chỉ ra khác biệt có ý nghĩa.
-7. Kiểm tra cách monitor xử lý dữ liệu thiếu và cách thông báo được định tuyến.
-8. Đề xuất một cải tiến cụ thể về độ tin cậy, chất lượng ngữ cảnh hoặc chi phí thu thập.
+1. Pick a safe test operation and describe expected data at the source.
+2. Identify where `service`, `env`, and `version` are attached, if those fields apply.
+3. Find evidence that data crossed each observable boundary.
+4. Compare the event timestamp with when data appeared in queries.
+5. Explain one scenario where data could be lost, delayed, or duplicated.
+6. Compare the dashboard query and related monitor, pointing out meaningful differences.
+7. Inspect how the monitor handles missing data and how notifications are routed.
+8. Propose one concrete improvement to reliability, context quality, or collection cost.
 
-Người học hoàn thành bài khi có thể giải thích một kết quả truy vấn hoặc cảnh báo dựa trên đường đi thực tế của dữ liệu. Khi dữ liệu thiếu, họ biết ranh giới nào đã được chứng minh và ranh giới nào cần kiểm tra tiếp; khi dữ liệu xuất hiện, họ biết điều kiện nào khiến nó đủ tin cậy để hỗ trợ quyết định vận hành.
+Learners complete the exercise when they can explain a query result or alert based on the actual data path. When data is missing, they know which boundaries have been proven and which need inspection next; when data appears, they know what conditions make it reliable enough to support operational decisions.

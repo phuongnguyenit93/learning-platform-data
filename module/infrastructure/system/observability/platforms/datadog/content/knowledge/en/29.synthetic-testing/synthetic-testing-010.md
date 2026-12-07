@@ -1,288 +1,288 @@
-# Tích hợp Continuous Testing vào CI/CD
+# Integrating Continuous Testing into CI/CD
 
-Một bản build thành công mới chứng minh mã nguồn đã đi qua những kiểm tra của quá trình build. Nó chưa chứng minh phiên bản được triển khai có thể đăng nhập, đọc dữ liệu hoặc hoàn thành hành trình quan trọng từ góc nhìn bên ngoài ứng dụng.
+A passing build only proves source code passed build-time checks. It does not prove the deployed version can log in, read data, or complete critical journeys from outside the application.
 
-Continuous Testing đưa Synthetic tests vào quá trình phát hành. Pipeline triển khai một phiên bản, chờ môi trường sẵn sàng, chạy tập kiểm tra phù hợp rồi dùng kết quả để quyết định có tiếp tục hay không. Giá trị của bước này nằm ở mối liên hệ giữa **đúng phiên bản, đúng môi trường, đúng bài kiểm tra và quyết định phát hành**.
+Continuous Testing brings Synthetic tests into the release process. A pipeline deploys a version, waits for environment readiness, runs an appropriate test suite, and uses the outcome to decide whether to proceed. The value of this step lies in binding **the exact version, the exact environment, the exact tests, and the release decision**.
 
-Bài học dùng một release gate cho Catalog trên staging, với ví dụ GitHub Actions và CLI có thể chuyển sang nền tảng CI khác. Tên miền, test ID, thời gian và chính sách trong ví dụ đều là dữ liệu học tập. Những đoạn cấu hình có placeholder phải được thay bằng thông tin của môi trường được phép sử dụng.
+This lesson uses a staging release gate for Catalog, with GitHub Actions and CLI examples adaptable to other CI platforms. Domains, test IDs, timings, and policies in the examples are learning data. Snippets containing placeholders must be updated with details for your authorized environment.
 
-## 1. Continuous Testing bổ sung điều gì cho pipeline?
+## 1. What does Continuous Testing add to a pipeline?
 
-Datadog cho phép chạy lại Synthetic tests theo yêu cầu qua CLI hoặc API trong CI/CD. Có thể dùng kết quả trước khi phát hành rộng hoặc kiểm tra ngay sau triển khai. Việc thu thập số liệu pipeline bằng CI Visibility là một phạm vi khác. [Continuous Testing and CI/CD](https://docs.datadoghq.com/continuous_testing/cicd_integrations/).
+Datadog allows re-running Synthetic tests on demand via CLI or API inside CI/CD. Results can gate broad rollouts or verify deployments right after rollout. Collecting pipeline metrics via CI Visibility is a separate scope. [Continuous Testing and CI/CD](https://docs.datadoghq.com/continuous_testing/cicd_integrations/).
 
-Ba lớp kiểm tra có thể cùng tồn tại:
+Three testing layers can coexist:
 
-| Lớp | Thời điểm thường dùng | Điều được kiểm tra |
+| Layer | Typical timing | What is verified |
 | --- | --- | --- |
-| Unit/integration tests của ứng dụng | Trước hoặc trong build | Logic, thành phần và hợp đồng trong môi trường kiểm thử |
-| Continuous Testing với Synthetic tests | Sau khi có môi trường chạy được | Endpoint hoặc hành trình của phiên bản vừa triển khai |
-| Synthetic Monitoring theo lịch | Khi môi trường đang vận hành | Khả năng hoạt động liên tục từ các vị trí đã chọn |
+| App unit/integration tests | Before or during build | Logic, components, and contracts inside test environments |
+| Continuous Testing with Synthetic tests | Once a runnable environment exists | Endpoints or journeys of the newly deployed version |
+| Scheduled Synthetic Monitoring | While the environment operates | Ongoing availability from selected locations |
 
-Không cần biến mọi Synthetic test thành điều kiện chặn mọi commit. Một bộ kiểm tra nhỏ, rõ mục tiêu và có thể giải thích thường thích hợp cho release gate hơn một tập hành trình dài chưa ổn định.
+You do not need to make every Synthetic test block every commit. A small, focused, explainable suite usually fits a release gate better than a long, unstable set of journeys.
 
-Một mô hình phát hành:
+A release model:
 
 ```mermaid
 flowchart TD
-    B["Build và kiểm tra mã"]
-    D["Triển khai candidate hoặc staging"]
-    R["Chờ readiness"]
-    V["Kiểm tra đúng phiên bản"]
-    T["Chạy các Synthetic tests bắt buộc"]
-    E{"Có đủ kết quả đạt?"}
-    P["Cho phép bước phát hành tiếp theo"]
-    H["Dừng và phân loại lỗi"]
-    A["Lưu batch URL và báo cáo"]
+    B["Build and check code"]
+    D["Deploy candidate or staging"]
+    R["Wait for readiness"]
+    V["Verify exact version"]
+    T["Run mandatory Synthetic tests"]
+    E{"Sufficient passing results?"}
+    P["Allow next release step"]
+    H["Halt and classify failure"]
+    A["Save batch URL and reports"]
 
     B --> D --> R --> V --> T --> E
-    E -->|"Có"| P
-    E -->|"Không hoặc chưa biết"| H
+    E -->|"Yes"| P
+    E -->|"No or unknown"| H
     T --> A
     H --> A
 ```
 
-Sơ đồ mô tả một chính sách. CLI hoặc action chạy test không tự tạo quy trình triển khai, rollback hay quyền phê duyệt của tổ chức. Pipeline phải nối các bước đó bằng quan hệ phụ thuộc rõ ràng.
+This diagram describes a policy. The CLI or action running tests does not create your organization's deployment workflow, rollbacks, or approval rights. The pipeline must connect those steps with explicit dependencies.
 
-## 2. Xác định hợp đồng của release gate
+## 2. Define the release gate contract
 
-Trong ví dụ, đội Catalog muốn bảo vệ hai điều kiện:
+In this example, the Catalog team wants to protect two conditions:
 
-1. Endpoint phiên bản của staging trả đúng commit vừa triển khai.
-2. Hành trình tìm sản phẩm mẫu hiển thị đúng kết quả.
+1. Staging's version endpoint returns the exact commit just deployed.
+2. The fixture-product lookup journey renders the right result.
 
-Bản thiết kế ngắn:
+Short design plan:
 
 ```text
-Môi trường:          staging
+Environment:        staging
 Base URL:           https://staging.shop.example.com
-Candidate version:  commit SHA đầy đủ của artifact vừa triển khai
-Test bắt buộc:      API version + browser catalog lookup
-Vị trí thực thi:    các location đã được cấu hình phù hợp
-Kết quả đạt:        đủ test bắt buộc có kết quả hợp lệ và đạt
-Kết quả chưa biết:  dừng gate, điều tra hạ tầng thực thi
-Bằng chứng:         batch URL, JUnit, commit và deployment identity
-Owner:              đội Catalog cùng đội nền tảng CI
+Candidate version:  full commit SHA of the deployed artifact
+Mandatory tests:    version API + browser catalog lookup
+Execution venues:   properly configured locations
+Passing outcome:    all mandatory tests yield valid passing results
+Unknown outcome:    halt gate, investigate execution infrastructure
+Evidence:           batch URL, JUnit, commit, and deployment identity
+Owners:             Catalog team and CI platform team
 ```
 
-Một release gate cần trả lời được:
+A release gate must be able to answer:
 
-| Câu hỏi | Ví dụ bằng chứng |
+| Question | Example evidence |
 | --- | --- |
-| Đã kiểm tra artifact nào? | Commit/build ID và image digest từ bước triển khai |
-| Đã kiểm tra ở đâu? | Base URL, môi trường, location |
-| Đã kiểm tra những gì? | Test ID, tên test, quy tắc blocking |
-| Kết quả có mới không? | Batch ID, thời điểm thực thi, CI run/attempt |
-| Có thực sự được chạy không? | Số test được chọn, skipped, missing, kết quả từng run |
-| Ai xử lý khi thất bại? | Owner ứng dụng, owner test và runbook |
+| Which artifact was tested? | Commit/build ID and image digest from deploy step |
+| Where was it tested? | Base URL, environment, locations |
+| What was tested? | Test IDs, test names, blocking rules |
+| Are results fresh? | Batch ID, execution timestamp, CI run/attempt |
+| Did tests actually run? | Selected test count, skipped, missing, per-run outcomes |
+| Who acts on failure? | App owner, test owner, and runbook |
 
-Tên job “E2E passed” không thay thế những bằng chứng này. Đặc biệt, một job chạy thành công nhưng không chọn được test nào chưa chứng minh hành trình hoạt động.
+A job named "E2E passed" does not replace this evidence. In particular, a job succeeding while selecting zero tests proves nothing about the journey.
 
-## 3. Chọn tập test theo mục tiêu phát hành
+## 3. Select tests around release goals
 
-### 3.1. Chọn ít nhưng bảo vệ đúng đường quan trọng
+### 3.1. Pick few tests that protect critical paths
 
-Một phân lớp gợi ý:
+A suggested tiering:
 
-| Tập kiểm tra | Vai trò trong pipeline | Ví dụ |
+| Suite | Role in pipeline | Examples |
 | --- | --- | --- |
-| Smoke bắt buộc | Chặn bước tiếp theo khi thất bại | Đúng phiên bản, đăng nhập, đọc sản phẩm mẫu |
-| Regression mở rộng | Chạy sau smoke hoặc theo thay đổi | Nhiều trình duyệt, nhiều thao tác nghiệp vụ |
-| Quan sát thử nghiệm | Tạo bằng chứng khi test còn được hiệu chỉnh | Journey mới hoặc đang điều tra tính chập chờn |
-| Theo lịch vận hành | Quan sát môi trường lâu dài | Kiểm tra từ nhiều vùng, đường người dùng thực |
+| Mandatory smoke | Blocks next step on failure | Exact version, login, read fixture product |
+| Extended regression | Runs after smoke or on matching changes | Multiple browsers, broader business flows |
+| Experimental observation | Collects evidence while tests stabilize | New journeys or flakiness investigations |
+| Operational schedule | Ongoing environment monitoring | Checks across regions and real user paths |
 
-Một phép kiểm tra nội dung có thể nhanh nhưng rất có giá trị: xác nhận SKU, trạng thái và tiền tệ đúng phát hiện lỗi mà một health endpoint luôn trả `200` không phát hiện được.
+A fast content check can be high value: verifying SKU, status, and currency catches failures a `/health` endpoint returning `200` misses.
 
-Các test bắt buộc cần có dữ liệu ổn định, owner và thời gian chạy phù hợp. Đừng đưa một test thường xuyên phụ thuộc dữ liệu ngẫu nhiên vào gate rồi xử lý bằng cách cho pipeline bỏ qua mọi thất bại.
+Mandatory tests need stable data, owners, and reasonable runtimes. Do not put a test relying on random data into a gate and then handle it by having the pipeline ignore all failures.
 
-### 3.2. Public ID, test file và truy vấn tìm kiếm
+### 3.2. Public IDs, test files, and search queries
 
-Có thể lựa chọn bằng danh sách ID, file cấu hình hoặc truy vấn. Lựa chọn nào cũng cần biết tập kết quả dự kiến.
+Selection can use explicit ID lists, config files, or queries. Whichever you choose, know the expected result set.
 
-| Cách chọn | Phù hợp khi | Điều cần quản lý |
+| Selection method | Fits when | What to manage |
 | --- | --- | --- |
-| Public ID cụ thể | Gate có ít test quan trọng | ID bị xóa, thay test hoặc thay quyền truy cập |
-| Test file trong repository | Muốn review danh sách và override cùng mã | Đúng đường dẫn file, đúng cấu hình, tránh override cũ |
-| Search query/tag | Muốn tập test được quản lý bằng metadata | Tag thiếu/sai, tập kết quả thay đổi ngoài dự kiến |
+| Specific Public IDs | Gate has a small critical test set | Deleted IDs, replaced tests, or access permission changes |
+| Test files in repository | Want list and overrides reviewed with code | Accurate file paths, configs, avoiding stale overrides |
+| Search query/tags | Want test sets managed via metadata | Missing/wrong tags, selection shifting unexpectedly |
 
-Ví dụ truy vấn học tập:
+Learning query example:
 
 ```text
 tag:"gate:release" tag:"service:catalog-api" tag:"env:staging"
 ```
 
-Hãy dựng và kiểm tra truy vấn trên danh sách test của tổ chức trước khi đưa vào CI. Với gate quan trọng, lưu lại tập ID được chọn hoặc có cách đối chiếu với tập bắt buộc.
+Build and test queries against your org's test inventory before putting them into CI. For critical gates, record selected IDs or verify against the mandatory list.
 
-Không nên chọn “tất cả test trong tổ chức” chỉ vì CLI hỗ trợ tìm kiếm. Điều đó có thể làm pipeline chạy test của dịch vụ khác, thêm tải, tốn thời gian và tạo kết quả không liên quan.
+Never select "all tests in the org" simply because the CLI supports search. That can make pipelines run other services' tests, add load, waste time, and emit unrelated results.
 
-### 3.3. Số test không luôn bằng số kết quả
+### 3.3. Test count does not always equal result count
 
-Một test có thể chạy ở nhiều location hoặc thiết bị. Vì vậy, `passed-count` của các kết quả không nhất thiết bằng số public ID.
+A single test can run across multiple locations or devices. Thus, `passed-count` of results does not necessarily equal the count of public IDs.
 
-Đừng viết điều kiện “có hai kết quả passed là đủ” khi một test duy nhất có thể tạo hai kết quả ở hai location. Cần bảo vệ đủ **tập test bắt buộc và cấu hình thực thi của từng test**.
+Never write a condition like "two passing results is enough" when one test alone can yield two results across two locations. Protect the **full mandatory test set and each test's execution configuration**.
 
-Trong ví dụ, danh sách hai test được quản lý tường minh, cả hai có quy tắc blocking và không dùng lại kết quả cũ cho gate. Nếu chọn bằng tag, cần thêm cơ chế đối chiếu phạm vi phù hợp.
+In the example, the two-test list is managed explicitly, both carry blocking rules, and old results are never reused for the gate. If selecting by tags, add matching scope verification.
 
-## 4. Kiểm tra đúng phiên bản và đúng môi trường
+## 4. Verify the exact version and environment
 
-### 4.1. Readiness và version là hai điều kiện riêng
+### 4.1. Readiness and version are two separate conditions
 
-Giả sử pipeline vừa triển khai commit `A`, nhưng load balancer vẫn trả phiên bản `B`. Một health endpoint trả `200` có thể làm readiness đạt, trong khi phép kiểm tra nghiệp vụ lại đang chạy trên bản cũ.
+Suppose the pipeline just deployed commit `A`, while a load balancer still serves version `B`. A health endpoint returning `200` can pass readiness while business checks run against the old build.
 
-Thiết kế endpoint phiên bản cho bài mẫu:
+Version endpoint design for the sample exercise:
 
 ```json
 {
   "service": "catalog-api",
-  "version": "<COMMIT_SHA_CUA_ARTIFACT>",
+  "version": "<ARTIFACT_COMMIT_SHA>",
   "environment": "staging"
 }
 ```
 
-Test API cần kiểm tra status phù hợp và trường version bằng `EXPECTED_VERSION` do pipeline truyền. Có thể dùng assertion JSONPath tới `$.version` với giá trị mong đợi từ biến `{{EXPECTED_VERSION}}`, theo cách cấu hình được tính năng hỗ trợ.
+The API test must check proper status and confirm the version field equals `EXPECTED_VERSION` passed by the pipeline. You can use a JSONPath assertion on `$.version` against `{{EXPECTED_VERSION}}` as supported by the feature's config.
 
-Không chỉ kiểm tra body có chứa một chuỗi SHA ở bất kỳ đâu. Một thông báo lỗi hoặc metadata không phải phiên bản đang phục vụ cũng có thể chứa chuỗi đó.
+Do not merely check whether the body contains a SHA string anywhere. An error message or non-serving metadata could also contain that string.
 
-Readiness có mục tiêu khác: môi trường đã đủ sẵn sàng để bắt đầu kiểm tra hay chưa. Chờ readiness bằng retry có giới hạn giúp tách thời gian khởi động bình thường khỏi lỗi nghiệp vụ.
+Readiness serves a different purpose: confirming the environment is ready to begin testing. Waiting for readiness with bounded retries separates normal startup time from business errors.
 
-### 4.2. Lấy version từ artifact đã triển khai
+### 4.2. Source the version from the deployed artifact
 
-Trong pipeline thực, `EXPECTED_VERSION` nên xuất phát từ metadata của artifact/deployment đã thành công. Không tự lấy commit mới nhất của nhánh tại thời điểm chạy rồi mặc định đó là artifact đang được phục vụ.
+In real pipelines, `EXPECTED_VERSION` should come from metadata of the succeeded artifact/deployment. Never automatically grab the branch's latest commit at runtime and assume that is the deployed artifact.
 
-Cần phân biệt:
-
-```text
-Commit của workflow hoặc repository
-Commit dùng để build artifact
-Artifact/image thực sự được triển khai
-Phiên bản endpoint đang trả về
-```
-
-Các giá trị thường trùng nhau trong một luồng đơn giản, nhưng có thể khác khi rerun, promote artifact cũ, dùng monorepo hoặc triển khai từ một pipeline khác.
-
-Với rollout nhiều replica, một request version thành công chưa chứng minh mọi replica đều cùng version. Nếu điều đó quan trọng cho quyết định phát hành, cần kết hợp bằng chứng rollout và kiểm tra phù hợp với cách định tuyến. Không dùng một endpoint đơn lẻ làm bằng chứng vượt quá phạm vi của nó.
-
-### 4.3. Đổi start URL chưa đổi mọi request
-
-Một browser test bắt đầu ở staging vẫn có thể tải JavaScript hoặc gọi API production nếu ứng dụng hardcode URL. Một multistep test cũng có thể giữ URL tuyệt đối ở bước sau.
-
-Do đó, khi tham số hóa:
-
-- Kiểm tra URL khởi đầu.
-- Kiểm tra request API ở các bước tiếp theo.
-- Kiểm tra redirect, SSO và tài nguyên giao diện.
-- Xác minh dữ liệu và credential thuộc đúng môi trường.
-
-Nếu mục tiêu là kiểm tra artifact staging nhưng backend vẫn gọi production, phải ghi rõ đó là một phép kiểm tra pha trộn. Đừng gọi kết quả là kiểm tra độc lập của toàn bộ staging.
-
-### 4.4. Giữ candidate ổn định trong lúc gate chạy
-
-Một môi trường staging dùng chung có thể bị pipeline khác triển khai đè giữa chừng:
+Distinguish:
 
 ```text
-Pipeline A triển khai commit A
-Pipeline A bắt đầu test
-Pipeline B triển khai commit B lên cùng URL
-Pipeline A nhận kết quả từ môi trường đã thay đổi
+Workflow or repository commit
+Commit used to build the artifact
+Artifact/image actually deployed
+Version returned by the endpoint
 ```
 
-Có thể xử lý bằng môi trường preview riêng theo deployment, khóa truy cập triển khai hoặc quy trình tuần tự phù hợp. Dùng version assertion giúp phát hiện một phần tình huống này, nhưng việc quản lý vòng đời môi trường vẫn cần được thiết kế.
+These often match in simple flows, yet diverge during reruns, promoting older artifacts, monorepos, or cross-pipeline deployments.
 
-Không teardown preview ngay khi đã gửi yêu cầu trigger. Môi trường phải còn tồn tại trong suốt quá trình test thực thi và nhận kết quả.
+With multi-replica rollouts, a single version request succeeding does not prove every replica serves that version. When that matters for release decisions, combine rollout evidence with routing-aware checks rather than stretching a single endpoint beyond its scope.
 
-## 5. Credential, quyền và nơi thực thi
+### 4.3. Changing start URL does not change every request
 
-### 5.1. Chuẩn bị quyền cho CI
+A browser test starting on staging can still load JavaScript or call production APIs if the app hard-codes URLs. A multistep test can likewise keep absolute URLs in later steps.
 
-Ví dụ GitHub Actions dùng API key và application key lưu trong secret của môi trường CI. Danh tính CI cần quyền đọc test/kết quả và quyền kích hoạt test phù hợp. Endpoint trigger CI của Datadog yêu cầu `synthetics_write`; quyền truy cập từng test cũng cần được kiểm tra. [Trigger tests from CI/CD pipelines](https://docs.datadoghq.com/api/latest/synthetics/trigger-tests-from-cicd-pipelines/).
+Therefore, when parameterizing:
 
-Tách ba nhóm credential:
+- Check starting URLs.
+- Check API requests in subsequent steps.
+- Check redirects, SSO, and UI assets.
+- Confirm data and credentials belong to the right environment.
 
-| Credential | Mục đích |
+If the goal is testing a staging artifact whose backend still calls production, document it explicitly as a mixed check. Never report the outcome as an isolated full-staging validation.
+
+### 4.4. Keep the candidate stable while the gate runs
+
+A shared staging environment can be overwritten mid-run by another pipeline:
+
+```text
+Pipeline A deploys commit A
+Pipeline A starts tests
+Pipeline B deploys commit B to the same URL
+Pipeline A receives results from the altered environment
+```
+
+You can mitigate this with per-deployment preview environments, deploy locks, or appropriate serialization. Version assertions catch part of this scenario, yet environment lifecycle management still must be designed.
+
+Never tear down a preview the instant the trigger call completes. The environment must remain up throughout test execution and result collection.
+
+## 5. Credentials, permissions, and execution venues
+
+### 5.1. Prepare CI permissions
+
+The GitHub Actions example uses an API key and application key stored in CI environment secrets. The CI identity needs permission to read tests/results and trigger tests appropriately. Datadog's CI trigger endpoint requires `synthetics_write`; per-test access rights must also be verified. [Trigger tests from CI/CD pipelines](https://docs.datadoghq.com/api/latest/synthetics/trigger-tests-from-cicd-pipelines/).
+
+Separate three credential groups:
+
+| Credential | Purpose |
 | --- | --- |
-| Datadog API/application key | CLI/action liên lạc với Datadog |
-| Tài khoản test của ứng dụng | Journey đăng nhập hoặc gọi API |
-| Credential triển khai | Tạo môi trường, triển khai hoặc rollback |
+| Datadog API/application keys | CLI/action communicating with Datadog |
+| App test accounts | Journeys logging in or calling APIs |
+| Deployment credentials | Provisioning environments, deploying, or rolling back |
 
-Không dùng một tài khoản quản trị ứng dụng chỉ vì bài kiểm tra cần đăng nhập. Tài khoản test nên đủ thực hiện hành trình được chọn và có dữ liệu được quản lý.
+Never use an application admin account merely because a test needs to log in. Test accounts should have just enough rights for the chosen journey with managed data.
 
-Nếu tổ chức dùng phương thức xác thực ngắn hạn hoặc federation được phiên bản công cụ hỗ trợ, triển khai theo hướng dẫn tương ứng. Ví dụ dưới đây giữ cách API/application key để làm rõ luồng cơ bản; không mặc định mọi integration đều nhận cùng một loại token.
+If your organization uses short-lived auth or federation supported by your tool versions, follow those corresponding guides. Examples below retain API/application keys to keep the basic flow clear; do not assume every integration accepts the same token type.
 
-### 5.2. Chạy code không tin cậy và secret
+### 5.2. Untrusted code and secrets
 
-GitHub không mặc định truyền secret cho workflow đến từ fork; một secret chưa được thiết lập có thể được tham chiếu thành chuỗi rỗng. Cần thiết kế nơi chạy gate có credential và dùng secret qua input/env phù hợp. [Using secrets in GitHub Actions](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets).
+GitHub does not pass secrets to workflows from forks by default; an unset secret can resolve to an empty string. Design where the gate runs with credentials and pass secrets through appropriate inputs/envs. [Using secrets in GitHub Actions](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets).
 
-Không giải quyết việc PR từ fork thiếu secret bằng cách cho code chưa được tin cậy chạy tùy ý với credential của môi trường triển khai.
+Never work around fork PRs lacking secrets by letting untrusted code run arbitrarily with deployment environment credentials.
 
-Một luồng hợp lý có thể là:
+A sensible flow can be:
 
 ```text
-PR chưa được tin cậy:
-  kiểm tra mã và các bước không cần secret nhạy cảm
+Untrusted PR:
+  code checks and steps needing no sensitive secrets
 
-Sau khi có ngữ cảnh được phép:
-  triển khai môi trường kiểm thử
-  chạy Continuous Testing bằng danh tính CI được quản lý
+Once in an authorized context:
+  deploy test environment
+  run Continuous Testing using managed CI identity
 ```
 
-Ghi rõ ranh giới này trong workflow và chính sách environment. Việc chọn event, branch và quyền truy cập là một phần của tích hợp, không chỉ là thêm một action.
+Document this boundary clearly in workflows and environment policies. Choosing events, branches, and permissions is part of the integration, not just adding an action.
 
-### 5.3. CI runner không nhất thiết là nơi phát request tới ứng dụng
+### 5.3. The CI runner is not necessarily where test requests originate
 
-Với managed location, CI runner kích hoạt và chờ kết quả; worker Datadog mới là nơi thực thi request/hành trình. Vì vậy, `curl` thành công từ runner chưa chứng minh managed location tới được staging.
+With managed locations, the CI runner triggers and waits for results; Datadog workers actually execute requests/journeys. Thus, `curl` succeeding from the runner does not prove managed locations can reach staging.
 
-Chọn đường thực thi:
+Choose the execution path:
 
-| Môi trường đích | Cách tiếp cận |
+| Target environment | Approach |
 | --- | --- |
-| Staging công khai được kiểm soát | Managed location có thể truy cập |
-| Staging lâu dài trong mạng riêng | Private location có route và quyền phù hợp |
-| App local hoặc preview ngắn hạn phía CI | Testing tunnel nếu phù hợp loại test và môi trường |
+| Controlled public staging | Reachable managed locations |
+| Long-lived private-network staging | Private locations with proper routing and permissions |
+| Local app or short-lived CI preview | Testing tunnel if suitable for test type and environment |
 
-Testing tunnel mở đường kết nối ngắn hạn tới môi trường của client; hỗ trợ HTTP và browser tests, và thay location thực thi theo vùng tài khoản. DNS/request qua tunnel có thể tới cả localhost của máy chạy client. [Testing with proxies, firewalls, or VPNs](https://docs.datadoghq.com/continuous_testing/environments/proxy_firewall_vpn/).
+The testing tunnel opens a short-lived connection to the client environment; it supports HTTP and browser tests and adjusts execution location by account region. DNS/requests through the tunnel can even reach the client machine's `localhost`. [Testing with proxies, firewalls, or VPNs](https://docs.datadoghq.com/continuous_testing/environments/proxy_firewall_vpn/).
 
-`localhost` phải được hiểu theo namespace mạng của tiến trình liên quan. Ứng dụng chạy trong container khác với client có thể cần port mapping hoặc tên service đúng; không phải mọi `localhost:3000` trong CI đều trỏ tới ứng dụng cần kiểm tra.
+`localhost` must be understood relative to the relevant process's network namespace. Apps running in another container from the client may need port mapping or exact service names; not every `localhost:3000` in CI points to the target app.
 
-Khi dùng tunnel hoặc private location, xác minh các đích phụ như SSO, API và tài nguyên giao diện. Giữ runner/client và môi trường sống đủ lâu để batch hoàn tất.
+When using tunnels or private locations, verify secondary targets like SSO, APIs, and UI assets. Keep the runner/client and environment alive long enough for the batch to finish.
 
-## 6. Chuẩn bị hai test trong Datadog
+## 6. Prepare two tests in Datadog
 
-Ví dụ giả định đã có hai test:
+The example assumes two tests exist:
 
-### Test 1: API xác nhận phiên bản
-
-```text
-Tên:          Catalog - candidate version
-Kiểu:         HTTP test
-Đường dẫn:    /api/version
-Điều kiện:    status đúng, JSON hợp lệ,
-              service đúng, version = EXPECTED_VERSION
-Quy tắc CI:   blocking
-```
-
-Test này kiểm tra phiên bản đang được truy cập, không thay thế mọi kiểm tra nghiệp vụ.
-
-### Test 2: Browser tìm sản phẩm mẫu
+### Test 1: Version confirmation API
 
 ```text
-Tên:          Catalog - lookup synthetic fixture
-Đường dẫn:    /catalog
-Hành trình:   tương tác tìm kiếm -> chọn SKU mẫu -> đọc kết quả
-Điều kiện:    đúng SKU, trạng thái và thông tin hiển thị
-Dữ liệu:      fixture riêng của môi trường staging
-Quy tắc CI:   blocking
+Name:        Catalog - candidate version
+Type:        HTTP test
+Path:        /api/version
+Conditions:  right status, valid JSON,
+             right service, version = EXPECTED_VERSION
+CI rule:     blocking
 ```
 
-Hành trình nên kết thúc bằng assertion trạng thái nghiệp vụ. Không kết thúc ở bước “đã click tìm kiếm” hoặc “trang có một phần tử”.
+This test verifies which version is being hit; it does not replace all business checks.
 
-Trước khi dùng làm gate, xác nhận mỗi test đạt với môi trường đúng và thất bại với một đối chứng có chủ đích. Ví dụ trả sai version hoặc sai SKU. Việc tích hợp đúng CLI nhưng assertion quá rộng vẫn tạo một gate yếu.
+### Test 2: Browser lookup of fixture product
 
-Các test ghi dữ liệu cần namespace hoặc fixture theo CI run để tránh xung đột. Nếu có cleanup, thiết kế để cleanup vẫn được thực hiện khi bước giữa thất bại. Ưu tiên đường đọc cho smoke nếu nó bảo vệ đủ mục tiêu.
+```text
+Name:        Catalog - lookup synthetic fixture
+Path:        /catalog
+Journey:     interact with search -> select fixture SKU -> read result
+Conditions:  exact SKU, state, and displayed details
+Data:        staging-dedicated fixture
+CI rule:     blocking
+```
 
-## 7. File cấu hình dùng chung cho action và CLI
+The journey should end with business-state assertions. Do not end at "clicked search" or "page has an element."
 
-Các file dưới đây là ví dụ để đặt trong **repository ứng dụng khi áp dụng bài học**. Chúng không yêu cầu thay cấu trúc của module tài liệu.
+Before using them as a gate, verify each test passes against the right environment and fails on intentional negative controls—for example, returning a wrong version or wrong SKU. A clean CLI integration with overly broad assertions still produces a weak gate.
 
-### 7.1. Chính sách chung trong datadog-ci.json
+Tests writing data need per-CI-run namespaces or fixtures to avoid collisions. If cleanup exists, design it to still run when middle steps fail. Prefer read-only paths for smoke checks when they protect the goal sufficiently.
+
+## 7. Shared configuration files for the action and CLI
+
+The files below are examples to place in the **application repository when applying this lesson**. They do not require changing this documentation module's structure.
+
+### 7.1. General policy in `datadog-ci.json`
 
 ```json
 {
@@ -297,13 +297,13 @@ Các file dưới đây là ví dụ để đặt trong **repository ứng dụn
 }
 ```
 
-Ví dụ đặt ngân sách batch mười phút. Không đưa key vào file được commit; site và credential được truyền qua CI.
+This example sets a ten-minute batch budget. Never commit keys into checked-in files; site and credentials pass through CI.
 
-Ba tùy chọn thất bại cần được chọn có chủ đích: critical errors có thể là lỗi xác thực/rate limit/hạ tầng; missing tests là không chọn được hoặc thiếu test; timeout là batch không hoàn tất trong giới hạn. `blocking`, `non_blocking`, `skipped` quyết định cách lỗi của test ảnh hưởng batch. [Continuous Testing configuration](https://docs.datadoghq.com/continuous_testing/cicd_integrations/configuration/).
+Three failure options must be chosen intentionally: critical errors cover auth/rate-limit/infrastructure errors; missing tests cover unselectable or missing tests; timeout covers batches not finishing within budget. `blocking`, `non_blocking`, and `skipped` govern how test failures impact batches. [Continuous Testing configuration](https://docs.datadoghq.com/continuous_testing/cicd_integrations/configuration/).
 
-Trong gate mẫu, cả ba trường hợp thiếu bằng chứng đều không được cho qua. Điều này không khẳng định ứng dụng có lỗi; nó khẳng định pipeline chưa có đủ kết quả để phát hành theo chính sách đã chọn.
+In the sample gate, all three missing-evidence scenarios are rejected. This does not assert the app is buggy; it asserts the pipeline lacks sufficient results to release under the chosen policy.
 
-### 7.2. Danh sách test trong tests/release-gate.synthetics.json
+### 7.2. Test list in `tests/release-gate.synthetics.json`
 
 ```json
 {
@@ -326,39 +326,39 @@ Trong gate mẫu, cả ba trường hợp thiếu bằng chứng đều không �
 }
 ```
 
-Thay hai placeholder bằng ID thật của test đã chuẩn bị. Đây là file chọn và override các test tồn tại trong Datadog, không chứa toàn bộ định nghĩa hành trình.
+Replace both placeholders with real IDs of prepared tests. This file selects and overrides existing tests in Datadog; it does not contain full journey definitions.
 
-Không thêm `variables.BASE_URL` cố định ở từng test rồi mong biến CI ghi đè được. Test Config có mức ưu tiên cao hơn Global Config, env và CLI đối với các override liên quan. Khi một giá trị không thay đổi như mong đợi, kiểm tra toàn bộ các lớp cấu hình. [Test files và thứ tự ưu tiên](https://docs.datadoghq.com/continuous_testing/cicd_integrations/configuration/#test-files).
+Do not set a static `variables.BASE_URL` per test and expect CI variables to override it. Test Config takes precedence over Global Config, env, and CLI for relevant overrides. When a value fails to update as expected, check all configuration layers. [Test files and precedence](https://docs.datadoghq.com/continuous_testing/cicd_integrations/configuration/#test-files).
 
-Trong ví dụ, file test chỉ khai báo URL bằng biến và quy tắc blocking; giá trị biến do CI cung cấp.
+In this example, the test file declares URLs using variables and blocking rules; variable values are supplied by CI.
 
-### 7.3. Các giá trị CI cần cung cấp
+### 7.3. Values CI must supply
 
 ```text
-DD_API_KEY        secret Datadog
-DD_APP_KEY        secret Datadog
-DD_SITE           site Datadog của tổ chức
-BASE_URL          địa chỉ staging/candidate đã được xác nhận
-EXPECTED_VERSION  commit của artifact đã triển khai
+DD_API_KEY        Datadog secret
+DD_APP_KEY        Datadog secret
+DD_SITE           Organization's Datadog site
+BASE_URL          Confirmed staging/candidate address
+EXPECTED_VERSION  Commit of the deployed artifact
 ```
 
-Đối với CLI, biến site được công cụ dùng là `DATADOG_SITE`. Với GitHub Action, ví dụ truyền giá trị qua input `datadog-site`. Tên biến `DD_SITE` trong workflow bên dưới là biến cấu hình do đội tự chọn để quản lý site trong GitHub.
+For the CLI, the site variable used by the tool is `DATADOG_SITE`. For GitHub Actions, the example passes it via the `datadog-site` input. The `DD_SITE` variable in the workflow below is a team-chosen config variable managing the site in GitHub.
 
-Giữ rõ sự khác nhau giữa tên biến của CI và tên input của công cụ. Một tên biến nhìn quen không có nghĩa mọi SDK/CLI đều tự đọc nó.
+Keep the difference clear between CI variable names and tool input names. A familiar-looking variable name does not mean every SDK/CLI reads it automatically.
 
-## 8. Workflow GitHub Actions mẫu
+## 8. Sample GitHub Actions workflow
 
-Workflow dưới đây chạy bằng `workflow_dispatch` để học cách gắn gate với một staging đã được triển khai. Người chạy nhập SHA của artifact cần kiểm tra. Trong pipeline triển khai thực, lấy giá trị từ output deployment thay cho nhập tay.
+The workflow below runs on `workflow_dispatch` to practice gating a pre-deployed staging environment. The triggerer enters the deployed artifact's SHA. In real deployment pipelines, take this value from deployment outputs instead of manual input.
 
-Chuẩn bị:
+Prerequisites:
 
-- Environment `staging` và chính sách truy cập phù hợp.
+- Environment `staging` with appropriate access policies.
 - Secrets `DD_API_KEY`, `DD_APP_KEY`.
-- Variable `DD_SITE` chứa đúng site.
-- Hai file cấu hình ở mục trước.
-- Hai test thực trong Datadog với location và dữ liệu đúng.
+- Variable `DD_SITE` holding the right site.
+- Both config files from the previous section.
+- Both real tests in Datadog with matching locations and data.
 
-Datadog có integration `DataDog/synthetics-ci-github-action`; ví dụ dùng bản `v4.1.1` được tài liệu hướng dẫn. Khi áp dụng, khóa phiên bản/SHA theo quy trình dependency của tổ chức. [Continuous Testing and GitHub Actions](https://docs.datadoghq.com/continuous_testing/cicd_integrations/github_actions/).
+Datadog provides the `DataDog/synthetics-ci-github-action` integration; the example uses `v4.1.1` as documented. In production use, pin versions/SHAs per organizational dependency policy. [Continuous Testing and GitHub Actions](https://docs.datadoghq.com/continuous_testing/cicd_integrations/github_actions/).
 
 ```yaml
 name: Catalog staging Continuous Testing
@@ -458,65 +458,65 @@ jobs:
           fi
 ```
 
-### 8.1. Đọc workflow theo mục đích
+### 8.1. Read the workflow by intent
 
-Bước readiness có retry giới hạn. Nó chỉ xác nhận endpoint sẵn sàng từ runner. Test API version trong Datadog tiếp tục kiểm tra đúng candidate từ nơi thực thi Synthetic.
+The readiness step uses bounded retries. It only confirms the endpoint is ready from the runner. Datadog's version API test continues verifying the exact candidate from Synthetic execution venues.
 
-Định dạng SHA được kiểm tra trước khi đưa vào danh sách biến của action. Đây là hợp đồng metadata của ví dụ: artifact dùng full lowercase commit SHA. Nếu hệ thống dùng định danh khác, đổi quy tắc theo hợp đồng đó.
+SHA format is validated before passing into action variables. That is this example's metadata contract: artifacts use full lowercase commit SHAs. If your system uses another identifier, adapt the rule to that contract.
 
-Action không có `continue-on-error: true`. Thất bại của bước kiểm tra phải được giữ để job thất bại.
+The action does not set `continue-on-error: true`. Failures in the test step must propagate so the job fails.
 
-Các bước lưu báo cáo dùng `if: always()` để cố lấy bằng chứng khi test thất bại. Điều kiện này không được dùng để cho bước promote chạy sau gate thất bại.
+Report-saving steps use `if: always()` to try gathering evidence when tests fail. Never use that condition to let a promote step run after a failed gate.
 
-Output `batch-url` và các input về test selection, timeout, failure policy được action công bố trong hợp đồng của phiên bản này. [Action definition v4.1.1](https://raw.githubusercontent.com/DataDog/synthetics-ci-github-action/v4.1.1/action.yml).
+The `batch-url` output and inputs for test selection, timeout, and failure policy are published in this version's action contract. [Action definition v4.1.1](https://raw.githubusercontent.com/DataDog/synthetics-ci-github-action/v4.1.1/action.yml).
 
-### 8.2. Vì sao bước upload cho phép không có file?
+### 8.2. Why does the upload step allow a missing file?
 
-Nếu job dừng ngay ở readiness hoặc action chưa khởi tạo được batch, có thể chưa sinh JUnit. `if-no-files-found: warn` giúp bước thu thập bằng chứng không che mất lỗi gốc bằng một lỗi upload thứ cấp.
+If the job stops at readiness or the action fails before initializing a batch, no JUnit file may exist. `if-no-files-found: warn` keeps the evidence-gathering step from masking the root error with a secondary upload error.
 
-Điều đó không làm gate thành công: lỗi readiness/action vẫn được giữ. Nếu chính sách yêu cầu report là bằng chứng bắt buộc khi action đã hoàn tất, thêm điều kiện kiểm tra artifact/report tương ứng.
+That does not make the gate pass: the readiness/action failure remains intact. If policy requires a report as mandatory evidence once the action completes, add an explicit check for the artifact/report.
 
-Các input `path`, `if-no-files-found` và `retention-days` thuộc action upload artifact của GitHub. [Upload Artifact v4](https://raw.githubusercontent.com/actions/upload-artifact/v4/action.yml).
+Inputs `path`, `if-no-files-found`, and `retention-days` belong to GitHub's upload artifact action. [Upload Artifact v4](https://raw.githubusercontent.com/actions/upload-artifact/v4/action.yml).
 
-### 8.3. Workflow mẫu chưa phải bước triển khai
+### 8.3. Sample workflow is not yet a deployment step
 
-Workflow này xác minh một staging có sẵn. Để nối vào pipeline thực:
+This workflow checks an existing staging site. To wire it into a real pipeline:
 
 ```text
 build
   -> deploy candidate
-  -> truyền deployment URL và candidate version
+  -> pass deployment URL and candidate version
   -> synthetic_gate
-  -> promote hoặc bước quyết định tiếp theo
+  -> promote or next decision step
 ```
 
-Trên GitHub Actions, job phụ thuộc dùng `needs` để yêu cầu các job trước thành công; conditional có thể làm thay đổi hành vi đó. [Using jobs in a workflow](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-jobs).
+In GitHub Actions, dependent jobs use `needs` to require earlier jobs to succeed; conditionals can alter that behavior. [Using jobs in a workflow](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-jobs).
 
-Một đoạn mô tả quan hệ, không phải job triển khai hoàn chỉnh:
+A snippet illustrating relationship, not a complete deploy job:
 
 ```yaml
 promote:
   needs: [deploy_candidate, synthetic_gate]
 ```
 
-Phần triển khai thật phải truyền đúng output, dùng đúng artifact và có chính sách environment tương ứng. Không đặt một job tên “promote” chỉ in ra thông báo rồi coi như đã nối gate với hệ thống phát hành.
+Real deployment logic must pass exact outputs, use exact artifacts, and enforce matching environment policies. Never add a job named "promote" that merely echoes a message and claim the gate is wired into releases.
 
-Nếu dùng branch protection hoặc ruleset, cấu hình kiểm tra bắt buộc đúng tên/ngữ cảnh và kiểm chứng các trường hợp job không chạy, bị skipped hoặc bị hủy. Một required check được đặt sai không bảo vệ đường phát hành mong muốn.
+If using branch protection or rulesets, configure required checks with exact names/contexts and test cases where jobs do not run, are skipped, or are canceled. A misconfigured required check fails to guard the intended release path.
 
-## 9. Dùng CLI trên GitLab, Jenkins hoặc CI khác
+## 9. Use the CLI on GitLab, Jenkins, or other CI platforms
 
-Cùng hợp đồng có thể triển khai bằng `datadog-ci synthetics run-tests`. Chuẩn bị CLI và Synthetics plugin tương thích, cùng Node/runtime được phiên bản đó hỗ trợ.
+The same contract can be implemented with `datadog-ci synthetics run-tests`. Prepare a compatible CLI and Synthetics plugin alongside a supported Node/runtime version.
 
-Luồng cài theo tài liệu bắt đầu từ package `@datadog/datadog-ci` rồi cài plugin Synthetics. [CLI setup](https://docs.datadoghq.com/continuous_testing/cicd_integrations/configuration/#install-the-package).
+The documented setup flow starts from `@datadog/datadog-ci` and installs the Synthetics plugin. [CLI setup](https://docs.datadoghq.com/continuous_testing/cicd_integrations/configuration/#install-the-package).
 
 ```bash
 npm install --save-dev @datadog/datadog-ci
 npx --no-install datadog-ci plugin install synthetics
 ```
 
-Đây là bước thiết lập ban đầu cho repository/môi trường học tập. Trong CI vận hành, quản lý version CLI, plugin và dependency theo quy trình có thể lặp lại. Không mặc định khóa package CLI cơ sở đã khóa mọi thành phần được tải động.
+This is initial setup for a learning repo/environment. In operational CI, manage CLI, plugin, and dependency versions via repeatable processes. Never assume pinning the base CLI package automatically pins dynamically fetched components.
 
-Sau khi dependency sẵn sàng, một script Bash có thể là:
+Once dependencies are ready, a Bash script can read:
 
 ```bash
 set -euo pipefail
@@ -537,333 +537,333 @@ npx --no-install datadog-ci synthetics run-tests \
   --jUnitReport reports/synthetics-junit.xml
 ```
 
-CI inject secret vào môi trường của job; script không ghi key vào file cấu hình hoặc in chúng ra log. Trước script, vẫn cần bước triển khai/readiness và xác nhận metadata giống luồng GitHub.
+CI injects secrets into the job environment; the script never writes keys into config files or prints them to logs. Before running the script, you still need deploy/readiness and metadata validation steps like the GitHub flow.
 
-Giữ exit code của lệnh test. Các cách sau có thể vô hiệu hóa gate:
+Preserve the test command's exit code. Patterns like the following neutralize the gate:
 
 ```bash
-# Bỏ qua toàn bộ thất bại:
+# Ignores all failures:
 datadog-ci synthetics run-tests || true
 ```
 
-Nếu pipe qua `tee` để lưu log, shell cần giữ lỗi của lệnh test, chẳng hạn qua `pipefail`. Trên shell khác, dùng cơ chế tương ứng; không sao chép quy tắc Bash sang PowerShell mà mặc định hành vi exit code giống nhau.
+If piping through `tee` to save logs, the shell must preserve the test command's error, such as via `pipefail`. On other shells, use the equivalent mechanism; never copy Bash rules into PowerShell assuming identical exit-code behavior.
 
-Thu thập artifact trong bước sau/finally của nền tảng CI, nhưng không chuyển trạng thái thất bại thành thành công chỉ vì report đã được lưu.
+Collect artifacts in a post/finally stage of your CI platform, without turning a failure status into success merely because the report saved.
 
-### Khi dùng API trực tiếp
+### When calling the API directly
 
-Một yêu cầu trigger thành công mới chứng minh Datadog nhận yêu cầu, chưa chứng minh test đã đạt. Client API cần giữ batch ID, chờ trạng thái cuối và đọc kết quả trước khi trả exit code cho pipeline.
+A successful trigger request only proves Datadog accepted the request, not that tests passed. An API client must store the batch ID, poll until final status, and read results before returning an exit code to the pipeline.
 
-Thiết kế phải có timeout, xử lý lỗi API và quy tắc khi không đủ dữ liệu. Nếu chỉ gọi trigger rồi cho bước deploy tiếp tục, đó là kích hoạt kiểm tra bất đồng bộ chứ chưa phải một release gate.
+The design needs timeouts, API error handling, and rules for missing data. Merely calling trigger and letting deploy continue is asynchronous test triggering, not a release gate.
 
-## 10. Phân loại kết quả trước khi quyết định phát hành
+## 10. Classify results before making release decisions
 
-Một cách phân loại nội bộ:
+An internal classification model:
 
-| Trạng thái logic | Ý nghĩa | Chính sách mẫu |
+| Logical state | Meaning | Sample policy |
 | --- | --- | --- |
-| Đạt | Đủ bài bắt buộc có kết quả đúng và mới | Cho bước tiếp theo được xét |
-| Lỗi ứng dụng/hành trình | Assertion hoặc hành vi bắt buộc không đạt | Chặn và điều tra candidate |
-| Lỗi thực thi | Không đủ bằng chứng vì key, mạng, worker, hạ tầng | Chặn và điều tra đường kiểm thử |
-| Không chạy đủ | Missing, skipped hoặc chọn sai tập test | Chặn và sửa cấu hình |
-| Hủy/hết thời gian | Chưa hoàn tất đánh giá | Không coi là đạt |
+| Passed | All mandatory tests have valid fresh passing results | Next step may be considered |
+| App/journey failure | Mandatory assertion or behavior failed | Block and investigate candidate |
+| Execution failure | Insufficient evidence due to keys, network, workers, infra | Block and investigate testing pipeline |
+| Incomplete run | Missing, skipped, or mis-selected test suite | Block and fix config |
+| Canceled/timed out | Evaluation incomplete | Do not treat as passed |
 
-Các trạng thái logic trong bảng dùng để thiết kế chính sách của đội, không phải danh sách enum API Datadog.
+Logical states in this table are for designing team policies, not an official Datadog API enum list.
 
-### 10.1. Non-blocking và skipped phải có mục đích
+### 10.1. Non-blocking and skipped must be intentional
 
-Một test đang được hiệu chỉnh có thể được để non-blocking nhằm thu thập bằng chứng mà chưa chặn pipeline. Tuy nhiên, không gọi nó là điều kiện đã bảo vệ release.
+A test still being calibrated can be set to non-blocking to gather evidence without blocking pipelines. However, do not label it a condition protecting the release.
 
-Skipped có nghĩa bài kiểm tra không được chạy. Nó không đồng nghĩa đạt, cũng không đồng nghĩa ứng dụng an toàn. Danh sách test bắt buộc cần được quản lý sao cho không vô tình chuyển sang skipped hoặc non-blocking.
+Skipped means the test did not run. It does not mean passed, nor does it mean the app is safe. Maintain the mandatory test list so items cannot accidentally flip to skipped or non-blocking.
 
-Nếu phải tạm bỏ một test khỏi gate, ghi rõ owner, lý do, giới hạn thời gian và cách quan sát thay thế. Không để một ngoại lệ âm thầm trở thành cấu hình mặc định.
+If a test must be temporarily removed from a gate, record owner, reason, expiration date, and alternative observation. Never let an undocumented exception become the permanent default.
 
-### 10.2. Critical error không nhất thiết là lỗi ứng dụng
+### 10.2. Critical errors are not necessarily application bugs
 
-Ví dụ application key không đủ quyền, rate limit hoặc đường tới Datadog có vấn đề. Gate có thể dừng đúng chính sách nhưng chưa có bằng chứng candidate sai.
+Examples include an application key lacking permissions, rate limits, or connectivity issues to Datadog. The gate stops properly per policy without yet proving the candidate is faulty.
 
-Tách kết quả kỹ thuật khỏi quy trách nhiệm:
+Separate technical outcomes from ownership:
 
 ```text
-Quyết định: chưa phát hành vì thiếu bằng chứng bắt buộc
-Chẩn đoán:  lỗi xác thực của integration, chưa phải lỗi Catalog
-Owner:     đội quản lý CI credential
+Decision:   hold release due to missing mandatory evidence
+Diagnosis:  integration auth failure, not yet a Catalog bug
+Owner:      CI credential management team
 ```
 
-Nếu có quy trình ngoại lệ phát hành khi hệ thống kiểm thử gặp sự cố, dùng đúng quy trình đã được tổ chức xác định. Không tự động thay mọi critical error thành passed để giữ tốc độ triển khai.
+If an organization has a release-exception workflow when testing infrastructure breaks, follow that defined process. Never turn all critical errors into passed automatically just to preserve deploy speed.
 
-### 10.3. Batch timeout không chứng minh mọi test đã dừng
+### 10.3. Batch timeout does not prove every test stopped
 
-`batchTimeout` là ngân sách batch. Những run đã bắt đầu có thể tiếp tục hoàn tất; đây không phải lệnh bảo đảm hủy mọi thực thi đang diễn ra. [Synthetics CLI reference](https://raw.githubusercontent.com/DataDog/datadog-ci/master/packages/plugin-synthetics/README.md).
+`batchTimeout` is a batch budget. Runs already started may finish executing; it is not a guarantee canceling every active execution. [Synthetics CLI reference](https://raw.githubusercontent.com/DataDog/datadog-ci/master/packages/plugin-synthetics/README.md).
 
-Do đó, khi pipeline hết thời gian hoặc bị hủy, cần xử lý vòng đời môi trường và dữ liệu test có chủ đích. Không teardown một dependency đang được những công việc khác dùng chung chỉ vì một job CI kết thúc.
+Therefore, when pipelines time out or cancel, handle environment and test-data lifecycles intentionally. Never tear down a dependency shared with other jobs simply because one CI job ended.
 
-Với môi trường preview riêng, đặt thời gian tồn tại và cleanup phù hợp với khả năng có công việc đang chạy, đồng thời có giới hạn để không giữ tài nguyên vô hạn.
+For dedicated preview environments, set lifetimes and cleanup accommodating active runs, alongside upper limits so resources do not linger forever.
 
-## 11. Timeout, retry và selective rerun
+## 11. Timeouts, retries, and selective rerun
 
-### 11.1. Có nhiều đồng hồ khác nhau
+### 11.1. Multiple clocks exist
 
-| Giới hạn | Mục đích |
+| Limit | Purpose |
 | --- | --- |
-| Readiness budget | Thời gian cho candidate khởi động trước kiểm tra |
-| Request/step timeout | Giới hạn từng yêu cầu hoặc bước |
-| Test duration/timeout | Giới hạn hành trình theo loại test |
-| Batch timeout | Ngân sách cho batch CI |
-| Job timeout | Giới hạn của job trên nền tảng CI |
-| Preview lifetime | Thời gian môi trường còn tồn tại |
+| Readiness budget | Time for candidate startup before testing |
+| Request/step timeout | Limit per request or step |
+| Test duration/timeout | Journey limit per test type |
+| Batch timeout | Budget for the CI batch |
+| Job timeout | Job limit on the CI platform |
+| Preview lifetime | How long the environment stays alive |
 
-Trong workflow mẫu:
-
-```text
-Readiness:      có retry giới hạn quanh khoảng khởi động
-Batch:         10 phút
-Job:           15 phút
-Report/cleanup: phải còn khoảng thời gian phù hợp
-```
-
-Các con số là ví dụ. Chọn job timeout ngắn hơn batch timeout có thể khiến client bị dừng trước khi nhận kết quả. Ngược lại, batch quá dài có thể làm feedback chậm và giữ preview không cần thiết.
-
-Thời gian batch còn chịu ảnh hưởng chờ năng lực, số test, location, device, retry và duration từng test. Không chỉ lấy duration nhanh nhất của một test rồi nhân số lượng.
-
-### 11.2. Retry cần giữ bằng chứng lần đầu
-
-Retry có thể giúp phân biệt lỗi thoáng qua, nhưng cũng có thể làm dữ liệu nghiệp vụ xung đột nếu mỗi attempt tạo cùng một đơn hoặc dùng cùng tài khoản theo cách không tương thích.
-
-Khi rerun, ghi nhận:
-
-- Test/candidate nào đã thất bại.
-- Đã chạy lại bao nhiêu lần.
-- Điều kiện dữ liệu và môi trường có thay đổi không.
-- Có kết quả chập chờn cần xử lý riêng không.
-
-Không chạy lại đến khi xanh rồi chỉ giữ lần cuối. Một đường thanh toán lỗi một phần số lần thực thi vẫn có thể là lỗi thật dù có một lần đạt.
-
-### 11.3. Selective rerun và yêu cầu bằng chứng mới
-
-Selective rerun có thể không chạy lại test đã đạt cho cùng commit trong batch trước. Action có các count cho kết quả đã đạt trước và test bị bỏ qua. [Synthetics GitHub Action outputs](https://raw.githubusercontent.com/DataDog/synthetics-ci-github-action/v4.1.1/action.yml).
-
-Điều này hữu ích để giảm công việc lặp, nhưng cần xem định nghĩa “cùng điều kiện”. Cùng commit có thể được triển khai sang URL khác, dùng config khác, fixture khác hoặc feature flag khác.
-
-Gate mẫu đặt `selective-rerun: false` để yêu cầu chạy lại toàn bộ tập đã chọn. Đây là quyết định của ví dụ nhằm có bằng chứng mới cho candidate, không phải quy tắc mọi pipeline đều phải dùng.
-
-Nếu dùng selective rerun, cần giải thích tại sao kết quả cũ vẫn áp dụng được cho quyết định phát hành hiện tại. Commit giống nhau chưa đủ để tự suy ra mọi phụ thuộc giống nhau.
-
-## 12. Parallelization, private worker và chi phí
-
-Datadog có cấu hình parallelization cho Continuous Testing; việc thay đổi có yêu cầu quyền tương ứng. Tăng số job CI không tự làm tăng giới hạn thực thi trong Datadog. [Continuous Testing Settings](https://docs.datadoghq.com/continuous_testing/settings/).
-
-Nếu chạy qua private location, còn cần đủ slot và tài nguyên worker. Một batch bị chậm vì worker nhận việc muộn khác với ứng dụng trả lời chậm.
-
-Một xấp xỉ để lập kế hoạch:
+In the sample workflow:
 
 ```text
-Thời gian phục vụ lý tưởng
-    ≈ tổng thời gian chiếm năng lực của các run
-      / số run có thể thực thi song song
+Readiness:       bounded retries around startup window
+Batch:           10 minutes
+Job:             15 minutes
+Report/cleanup:  must retain adequate remaining margin
 ```
 
-Ví dụ có 12 browser runs, mỗi run khoảng 40 giây:
+These numbers are examples. Picking a job timeout shorter than batch timeout can kill the client before receiving results. Conversely, an overly long batch delays feedback and holds previews unnecessarily.
+
+Batch time is also affected by capacity queuing, test counts, locations, devices, retries, and per-test durations. Do not just take one test's fastest duration and multiply by test count.
+
+### 11.2. Retries must preserve initial failure evidence
+
+Retries help filter transient errors, yet can collide on business data if every attempt creates the same order or uses the same account incompatibly.
+
+When rerunning, record:
+
+- Which test/candidate failed.
+- How many times it was rerun.
+- Whether data or environment conditions changed.
+- Whether intermittent results require separate tracking.
+
+Never keep rerunning until green and retain only the final attempt. A checkout path failing part of the time can still be a real bug despite one passing run.
+
+### 11.3. Selective rerun and fresh-evidence requirements
+
+Selective rerun can skip re-running tests that already passed for the same commit in a prior batch. The action exposes counts for previously passed and skipped tests. [Synthetics GitHub Action outputs](https://raw.githubusercontent.com/DataDog/synthetics-ci-github-action/v4.1.1/action.yml).
+
+This helps cut duplicate work, yet you must examine what "same conditions" means. The same commit can deploy to a different URL, use different config, different fixtures, or different feature flags.
+
+The sample gate sets `selective-rerun: false` to require re-running the entire selected set. This is the example's choice for fresh candidate evidence, not a rule every pipeline must copy.
+
+If using selective rerun, explain why old results still apply to the current release decision. An identical commit alone does not guarantee all dependencies match.
+
+## 12. Parallelization, private workers, and cost
+
+Datadog provides parallelization settings for Continuous Testing; modifying them requires appropriate permissions. Raising the number of CI jobs does not automatically raise Datadog execution concurrency limits. [Continuous Testing Settings](https://docs.datadoghq.com/continuous_testing/settings/).
+
+If running via private locations, you also need enough worker slots and resources. A batch delayed because workers picked up jobs late differs from a slow application response.
+
+A planning approximation:
 
 ```text
-Tổng công việc:          12 × 40 = 480 run-giây
-Với 4 mức song song:     tối thiểu xấp xỉ 120 giây
+Ideal service time
+    ≈ sum of run capacity times
+      / parallel executable runs
 ```
 
-Đây chỉ là mô hình sơ bộ. Test không dài bằng nhau, công việc có thể tới cùng lúc, có retry và còn overhead. Không dùng phép chia này làm cam kết thời gian chính xác.
+Example with 12 browser runs at roughly 40 seconds each:
 
-Số thực thi có thể tăng theo:
+```text
+Total work:             12 × 40 = 480 run-seconds
+At parallelism of 4:    minimum roughly 120 seconds
+```
 
-- Số lần pipeline chạy hoặc rerun.
-- Số test được chọn.
-- Số location và thiết bị.
-- Retry.
-- Nhiều pipeline chạy đồng thời trên cùng nguồn lực.
+This is a rough model. Tests have unequal durations, jobs may burst together, retries happen, and overhead exists. Never treat this division as a strict timing guarantee.
 
-Ước lượng này giúp hiểu tải, không thay bảng giá hoặc hóa đơn của gói sử dụng. Theo dõi dữ liệu usage và thời gian feedback thực tế khi quyết định lịch, tập smoke và mức song song.
+Execution counts can scale with:
 
-Tách một bộ smoke ngắn cho thay đổi thường xuyên, bộ mở rộng cho mốc thích hợp và kiểm tra theo lịch cho vận hành có thể giúp cân bằng tốc độ và độ bao phủ. Việc tách phải theo rủi ro của ứng dụng, không chỉ để giảm số lần chạy.
+- Pipeline run and rerun counts.
+- Selected test counts.
+- Location and device counts.
+- Retries.
+- Multiple pipelines running concurrently against shared capacity.
 
-## 13. Lưu bằng chứng và liên kết với điều tra vận hành
+This estimate helps understand load; it does not replace pricing or billing for your plan. Track actual usage and feedback times when choosing schedules, smoke suites, and parallelism.
 
-Một báo cáo CI hữu ích nên nối được:
+Splitting a short smoke suite for frequent changes, an expanded suite at key milestones, and scheduled checks for operations balances speed and coverage. Partitioning must match app risk, not merely reduce run counts.
+
+## 13. Save evidence and link to operational investigation
+
+A useful CI report should link:
 
 ```text
 Repository + commit
   -> CI run + attempt
   -> artifact/deployment identity
-  -> base URL + môi trường
+  -> base URL + environment
   -> Datadog batch
-  -> test/result cụ thể
-  -> lỗi/assertion và bằng chứng liên quan
+  -> specific test/result
+  -> failure/assertion and related evidence
 ```
 
-Giữ batch URL trong summary của CI. JUnit giúp nền tảng CI hiển thị kiểm tra; kết quả Datadog thường cung cấp ngữ cảnh sâu hơn về bước, location, timing hoặc tài nguyên liên quan.
+Place the batch URL in the CI summary. JUnit lets the CI platform display checks; Datadog results generally provide deeper context on steps, locations, timings, or resources.
 
-Không coi JUnit là bản sao đầy đủ mọi bằng chứng. Khi lỗi cần ảnh chụp bước, request hoặc trace, mở result tương ứng theo quyền truy cập.
+Do not treat JUnit as a full copy of all evidence. When errors need step screenshots, requests, or traces, open the corresponding result per access permissions.
 
-Lưu report/artifact với thời gian đủ phục vụ điều tra và theo chính sách dữ liệu. Không in nguyên raw result, body hoặc biến nhạy cảm vào summary chỉ để thuận tiện.
+Retain reports/artifacts long enough for investigation per data policies. Never dump raw results, bodies, or sensitive variables into summaries just for convenience.
 
-Nếu có log hoặc APM trace của candidate, tương quan theo thời điểm, môi trường, request ID và version. Không mặc định mọi request của test đều có trace được lưu, hoặc một trace gần thời điểm chính là trace của lần thất bại.
+If logs or APM traces exist for the candidate, correlate by timestamp, environment, request ID, and version. Never assume every test request retains a trace, or that a nearby trace belongs to the failed run.
 
-### Chạy trong CI khác với trạng thái monitor theo lịch
+### CI runs differ from scheduled monitor state
 
-CI/CD-triggered runs không tham gia đánh giá cảnh báo Synthetic monitor như scheduled runs. Vì vậy, không dùng monitor hiện đang xanh làm bằng chứng rằng batch của candidate đạt; cũng không chờ monitor phát thông báo mới chặn pipeline. [Understanding Synthetic Monitor Alerting](https://docs.datadoghq.com/synthetics/guide/how-synthetics-monitors-trigger-alerts/).
+CI/CD-triggered runs do not evaluate Synthetic monitor alerts the same way scheduled runs do. Therefore, never use a currently green monitor as proof a candidate batch passed; nor wait for a monitor alert to block a pipeline. [Understanding Synthetic Monitor Alerting](https://docs.datadoghq.com/synthetics/guide/how-synthetics-monitors-trigger-alerts/).
 
-Batch CI trả lời câu hỏi về lần kiểm tra cho candidate. Monitor theo lịch trả lời câu hỏi vận hành liên tục theo chính sách riêng. Hai nguồn bổ sung nhau nhưng không thay thế nhau.
+CI batches answer questions about that candidate check. Scheduled monitors answer ongoing operational questions under their own policy. The two complement each other without replacing each other.
 
-## 14. Đặt gate trước promote và thiết kế rollback có điều kiện
+## 14. Gate before promotion and design conditional rollbacks
 
-### 14.1. Trước phát hành rộng
+### 14.1. Before broad rollout
 
-Một mô hình:
+A model:
 
 ```text
-Build artifact một lần
+Build artifact once
   -> deploy staging/candidate
-  -> kiểm tra đúng artifact
-  -> smoke bắt buộc đạt
-  -> promote cùng artifact
+  -> verify exact artifact
+  -> mandatory smoke passes
+  -> promote that exact artifact
 ```
 
-Nếu sau gate lại build một artifact khác, bằng chứng của candidate cũ không trực tiếp bảo vệ artifact mới. Khi có thể, promote chính artifact đã được kiểm tra và giữ định danh bất biến.
+If another artifact is built after the gate, evidence from the old candidate does not directly protect the new artifact. Whenever possible, promote the exact verified artifact and preserve immutable identifiers.
 
-Cũng cần quản lý thời gian giữa gate và promote. Một kết quả từ nhiều giờ trước có thể không còn phản ánh trạng thái các dependency đã thay đổi.
+Also manage elapsed time between gate and promotion. Results from hours earlier may no longer reflect current dependency states.
 
-### 14.2. Sau canary hoặc triển khai production
+### 14.2. After canary or production deployment
 
-Có thể chạy Synthetic tests ngay sau canary để kiểm tra đường mới. Khi quyết định rollback, cần biết:
+Synthetic tests can run immediately after canary to verify the new path. When deciding on rollback, confirm:
 
-- Test có thực sự đi vào canary không?
-- Kết quả có thuộc phiên bản vừa triển khai không?
-- Lỗi nằm ở ứng dụng hay hệ thống thực thi test?
-- Rollback có được hỗ trợ với thay đổi dữ liệu/schema hiện tại không?
-- Rollback ảnh hưởng những thành phần nào?
+- Did tests actually hit the canary?
+- Do results belong to the newly deployed version?
+- Is the error in the application or in the test execution system?
+- Is rollback supported given current data/schema changes?
+- Which components does rollback affect?
 
-Không tự động rollback production chỉ vì một lỗi authentication của CLI. Dừng bước tăng traffic, giữ bằng chứng và phân loại lỗi có thể phù hợp hơn tùy chính sách.
+Never automatically roll back production solely due to a CLI auth error. Halting traffic ramps, preserving evidence, and triaging the error may be safer depending on policy.
 
-Rollback tự động là một hành động được thiết kế riêng. Nó cần giới hạn, điều kiện, owner và kiểm chứng; việc bật Continuous Testing không tự cung cấp đầy đủ các điều kiện đó.
+Automated rollback is a separately engineered action. It needs bounds, conditions, owners, and verification; enabling Continuous Testing does not supply those conditions on its own.
 
-### 14.3. Cleanup không được làm mất bằng chứng
+### 14.3. Cleanup must not destroy evidence
 
-Preview và dữ liệu test cần được thu hồi, nhưng cleanup nên diễn ra theo thứ tự giữ được thông tin cần điều tra.
+Previews and test data need sweeping, yet cleanup should happen in an order that preserves troubleshooting info.
 
-Một luồng có thể là:
+A flow can be:
 
 ```text
-Test hoàn tất hoặc vượt giới hạn
-  -> ghi trạng thái và link kết quả
-  -> lưu report/bằng chứng được phép
-  -> cleanup dữ liệu riêng của run
-  -> thu hồi preview theo chính sách vòng đời
+Test completes or exceeds limit
+  -> record status and result links
+  -> save permitted reports/evidence
+  -> clean up run-specific data
+  -> tear down preview per lifecycle policy
 ```
 
-Nếu bước giữa thất bại, cơ chế finally/always của CI nên giúp thực hiện cleanup cần thiết. Không dùng cleanup để đổi kết quả test, và không để nó xóa dữ liệu của run khác.
+If middle steps fail, CI `finally`/`always` hooks should run needed cleanup. Never let cleanup alter test pass/fail status, and never let it delete another run's data.
 
-## 15. Các lỗi tích hợp thường gặp
+## 15. Common integration failures
 
-| Biểu hiện | Khả năng cần kiểm tra | Cách xử lý theo mục tiêu |
+| Symptom | Possibilities to check | Goal-oriented remediation |
 | --- | --- | --- |
-| Job xanh nhưng không có batch | Không chọn test, bước bị bỏ qua hoặc lỗi bị nuốt | Kiểm tra selection và exit code |
-| Test đạt nhưng version cũ | URL hoặc deployment metadata sai | Kiểm tra candidate identity |
-| Chỉ trigger rồi deploy tiếp | Chưa chờ kết quả batch | Thêm bước chờ và đánh giá trạng thái cuối |
-| API key có nhưng lỗi quyền | App key/scope/test access không đúng | Sửa danh tính và quyền cần thiết |
-| Runner curl được, Synthetic không tới | Góc nhìn mạng khác | Chọn location/tunnel và route đúng |
-| Đổi BASE_URL không có tác dụng | Override ở lớp ưu tiên cao hơn | Kiểm tra Test Config và biến của test |
-| Browser bắt đầu staging nhưng API tới production | URL phụ hardcode hoặc redirect | Tham số hóa và xác minh toàn bộ journey |
-| Pipeline lâu hơn dự kiến | Chờ slot, nhiều location/device, retry | Xem năng lực và phạm vi chọn |
-| Bỏ qua nhiều test khi rerun | Selective rerun hoặc execution rule | Kiểm tra bằng chứng cũ và phạm vi bắt buộc |
-| Report không tồn tại | Lỗi trước khi sinh report | Giữ lỗi gốc, xem log/batch có hay không |
-| Gate thất bại nhưng promote vẫn chạy | Dependency/conditional sai | Sửa quan hệ job, kiểm chứng đường lỗi |
-| Nhiều run làm dữ liệu xung đột | Fixture chung hoặc thao tác ghi không an toàn khi song song | Tách dữ liệu theo run và cleanup |
+| Green job yet no batch | No tests selected, skipped step, or swallowed error | Check selection and exit codes |
+| Tests pass yet old version | Wrong URL or deployment metadata | Verify candidate identity |
+| Only triggered then kept deploying | Did not wait for batch result | Add wait and final status evaluation |
+| API key present yet permission error | Wrong app key/scope/test access | Fix identity and required permissions |
+| Runner curls fine, Synthetic cannot reach | Different network perspective | Pick right location/tunnel and routing |
+| Changing `BASE_URL` has no effect | Higher-precedence override | Check Test Config and test variables |
+| Browser starts on staging yet API hits prod | Hard-coded secondary URL or redirect | Parameterize and verify full journey |
+| Pipeline slower than expected | Slot queue, many locations/devices, retries | Review capacity and selection scope |
+| Many tests skipped on rerun | Selective rerun or execution rules | Verify old evidence and mandatory scope |
+| Report missing | Failed before generating report | Keep original error; inspect logs/batch |
+| Gate fails yet promote runs | Wrong job dependencies/conditionals | Fix job relationships, test failure path |
+| Parallel runs collide on data | Shared fixtures or unsafe concurrent writes | Isolate data per run and clean up |
 
-Mỗi hàng là giả thuyết điều tra, không phải chẩn đoán tự động. Cần đọc log, batch và metadata của lần thực thi cụ thể.
+Each row is an investigation hypothesis, not an automatic diagnosis. Inspect logs, batches, and metadata of the specific execution.
 
-Khi một hành trình thất bại, xem assertion nào sai trước khi tăng timeout. Khi pipeline thiếu bằng chứng, xem integration trước khi quy lỗi cho candidate.
+When a journey fails, check which assertion failed before raising timeouts. When a pipeline lacks evidence, inspect the integration before blaming the candidate.
 
-## 16. Kiểm chứng gate bằng ma trận đối chứng
+## 16. Verify the gate with a control matrix
 
-Một gate chỉ được kiểm tra bằng happy path có thể vẫn bị cấu hình sai ở đường thất bại.
+A gate tested only on happy paths can still be misconfigured on failure paths.
 
-Trong môi trường học tập, chuẩn bị các tình huống:
+In a learning environment, prepare these scenarios:
 
-| Đối chứng | Điều mong đợi ở test/job | Quyết định phát hành |
+| Control | Expected test/job behavior | Release decision |
 | --- | --- | --- |
-| Candidate đúng, hai test đạt | Có batch mới và đủ kết quả | Được xét bước tiếp theo |
-| Endpoint version trả commit cũ | Test version thất bại | Chặn |
-| Catalog trả sai SKU | Test nghiệp vụ thất bại | Chặn |
-| Test ID không tồn tại | Báo missing/lỗi chọn test | Chặn |
-| Truy vấn chọn rỗng | Không được xem là đã kiểm tra | Chặn theo chính sách |
-| App key sai hoặc thiếu quyền | Integration lỗi | Chặn, phân loại hạ tầng/quyền |
-| Batch vượt ngân sách | Job không được coi là đạt | Chặn |
-| Một test bắt buộc bị skipped | Phát hiện phạm vi không đủ | Không coi là đủ bằng chứng |
-| Chỉ upload report thành công sau lỗi test | Gate vẫn thất bại | Chặn |
-| Preview bị triển khai đè | Version/metadata cho thấy không đúng candidate | Chặn hoặc chạy lại trên môi trường ổn định |
-| Lần rerun cùng commit, đổi cấu hình | Kiểm tra lại theo chính sách bằng chứng mới | Không tự dựa vào kết quả cũ |
+| Right candidate, both tests pass | Fresh batch with complete results | Eligible for next step |
+| Version endpoint returns old commit | Version test fails | Block |
+| Catalog returns wrong SKU | Business test fails | Block |
+| Nonexistent Test ID | Reports missing/selection error | Block |
+| Query selects zero tests | Must not count as verified | Block per policy |
+| Wrong or under-privileged app key | Integration errors | Block, classify infra/permissions |
+| Batch exceeds budget | Job must not count as passed | Block |
+| Mandatory test marked skipped | Incomplete scope detected | Insufficient evidence |
+| Report upload succeeds after test failure | Gate still fails | Block |
+| Preview overwritten mid-run | Version/metadata reveals wrong candidate | Block or rerun on stable env |
+| Rerun same commit, changed config | Re-check per fresh-evidence policy | Do not rely blindly on old result |
 
-Đối chứng có thể dùng mock hoặc fixture kiểm soát, không cần làm hỏng production.
+Controls can use mocks or controlled fixtures without breaking production.
 
-Với đường “test thất bại”, kiểm tra tận nơi quyết định cuối: job promote có thật sự không chạy hay chỉ bước Datadog chuyển đỏ? Với đường “không tìm thấy test”, kiểm tra job có trở thành xanh vì một default không mong muốn hay không?
+For the "test fails" path, verify all the way to the final decision: did the promote job actually stay blocked, or did only the Datadog step turn red? For "no tests found," verify the job did not turn green due to an unexpected default.
 
-Các đối chứng này xác nhận cơ chế tích hợp. Chúng không chứng minh toàn bộ ứng dụng không có lỗi ngoài những hành trình được chọn.
+These controls verify integration mechanics. They do not prove the rest of the application outside the selected journeys is bug-free.
 
-## 17. Bài thực hành từ cấu hình tới quyết định có bằng chứng
+## 17. Practice from configuration to evidence-backed decision
 
-### Bước 1: Chọn một hành trình phát hành
+### Step 1: Pick a release journey
 
-Dùng Catalog hoặc dịch vụ học tập tương đương. Ghi môi trường, candidate identity, hai test bắt buộc, location và owner.
+Use Catalog or an equivalent learning service. Record environment, candidate identity, two mandatory tests, locations, and owners.
 
-Sản phẩm cần có: hợp đồng gate ngắn mà người khác có thể đọc và giải thích.
+Deliverable: a short gate contract others can read and explain.
 
-### Bước 2: Chuẩn bị test và biến
+### Step 2: Prepare tests and variables
 
-Tạo hoặc chọn test version cùng một hành trình nghiệp vụ. Kiểm tra cả thành công lẫn một lỗi nội dung có chủ đích. Xác nhận URL phụ và dữ liệu đúng môi trường.
+Create or select a version test and a business journey. Verify both success and an intentional content failure. Confirm secondary URLs and data match the environment.
 
-Sản phẩm cần có: test ID thật, tên rõ và dữ liệu mẫu được quản lý.
+Deliverable: real test IDs, clear names, and managed fixture data.
 
-### Bước 3: Tạo cấu hình CI
+### Step 3: Build CI configuration
 
-Thay placeholder trong các file mẫu. Đưa credential vào secret; truyền site, base URL và version qua đúng input/env. Giữ exit code và chính sách khi thiếu kết quả.
+Replace placeholders in sample files. Place credentials in secrets; pass site, base URL, and version through exact inputs/envs. Preserve exit codes and missing-result policies.
 
-Sản phẩm cần có: một CI run nhận được batch URL và báo cáo.
+Deliverable: a CI run receiving a batch URL and report.
 
-### Bước 4: Chứng minh đang kiểm tra candidate
+### Step 4: Prove the candidate is being tested
 
-Triển khai artifact có định danh rõ. Chạy gate với expected version đúng, sau đó thử một expected version sai trên môi trường học tập.
+Deploy an artifact with a clear identifier. Run the gate with the right expected version, then test a wrong expected version in the learning environment.
 
-Sản phẩm cần có: lần đúng đạt và lần sai bị chặn bởi assertion phiên bản.
+Deliverable: matching run passes and mismatched run is blocked by the version assertion.
 
-### Bước 5: Kiểm tra đường lỗi integration
+### Step 5: Test integration failure paths
 
-Thử một ID không hợp lệ hoặc selection rỗng trong cấu hình học tập. Xác nhận pipeline không chuyển thành “đã kiểm tra thành công”.
+Try an invalid ID or empty selection in the learning config. Confirm the pipeline does not report "tested successfully."
 
-Sản phẩm cần có: lỗi được phân loại là thiếu bằng chứng/cấu hình, có owner xử lý.
+Deliverable: failure classified as missing evidence/config with an assigned owner.
 
-### Bước 6: Nối với bước phát hành
+### Step 6: Wire into the release step
 
-Tích hợp quan hệ phụ thuộc giữa deployment, gate và bước tiếp theo theo nền tảng CI. Kiểm tra đường test thất bại không cho promote chạy.
+Connect dependencies across deploy, gate, and next step per your CI platform. Verify the failing-test path keeps promotion from running.
 
-Sản phẩm cần có: bằng chứng từ hành vi pipeline, không chỉ từ tên job.
+Deliverable: evidence from pipeline behavior, not merely job names.
 
-### Bước 7: Đánh giá tốc độ và phạm vi
+### Step 7: Evaluate speed and scope
 
-Đo thời gian readiness, chờ thực thi, duration test và tổng job. Xem tải khi nhiều pipeline đồng thời. Điều chỉnh tập test hoặc năng lực theo dữ liệu.
+Measure readiness, execution wait, test duration, and total job time. Consider load under concurrent pipelines. Tune suite or capacity using data.
 
-Giữ lại các thông tin cần review: bộ test, candidate, kết quả, thời gian, giới hạn bằng chứng và các quyết định về blocking/retry.
+Keep review notes: test suite, candidate, results, timings, evidence boundaries, and blocking/retry choices.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-- Vì sao build thành công chưa chứng minh hành trình người dùng hoạt động?
-- Một trigger API trả thành công khác gì một batch đã hoàn tất và đạt?
-- Vì sao cần xác nhận version bên cạnh readiness?
-- Tại sao hai kết quả passed chưa chắc chứng minh hai test bắt buộc đều chạy?
-- Những lớp cấu hình nào có thể làm BASE_URL từ CI không được dùng như mong đợi?
-- Khi critical error xảy ra, điều gì có thể kết luận về candidate và điều gì chưa thể kết luận?
-- Vì sao không dùng monitor theo lịch làm kết quả của batch CI?
-- Khi nào selective rerun có thể dùng lại bằng chứng không còn phù hợp với deployment hiện tại?
-- Tại sao runner truy cập được staging chưa chứng minh worker Synthetic cũng truy cập được?
-- Một bước upload artifact thành công có thể làm mất trạng thái thất bại của gate nếu workflow bị viết sai như thế nào?
-- Khi dùng staging chung, pipeline khác có thể làm sai lệch bằng chứng ra sao?
-- Bằng chứng nào cho thấy gate thật sự ngăn được bước phát hành tiếp theo?
+- Why does a passing build not prove a user journey works?
+- How does a successful trigger API call differ from a completed passing batch?
+- Why verify version alongside readiness?
+- Why do two passing results not guarantee both mandatory tests ran?
+- Which config layers can keep `BASE_URL` from CI from taking effect as expected?
+- When a critical error occurs, what can be concluded about the candidate and what cannot?
+- Why should a scheduled monitor not be used as the result of a CI batch?
+- When can selective rerun reuse evidence that no longer fits the current deployment?
+- Why does runner reachability to staging not prove Synthetic workers can reach it?
+- How can a passing artifact-upload step erase gate failure status in a poorly written workflow?
+- On shared staging, how can another pipeline skew your evidence?
+- What evidence shows the gate genuinely stops the next release step?
 
-Một tích hợp Continuous Testing có thể tin cậy phải giữ được chuỗi từ artifact đến kết quả và quyết định phát hành. Khi tập test được chọn đúng, candidate được xác nhận, lỗi được giữ nguyên và bằng chứng được lưu, pipeline tạo ra một điều kiện phát hành có thể giải thích và điều tra.
+A trustworthy Continuous Testing integration preserves the chain from artifact to result and release decision. When the right tests are selected, candidates are confirmed, failures are preserved, and evidence is stored, pipelines produce release conditions that can be explained and investigated.

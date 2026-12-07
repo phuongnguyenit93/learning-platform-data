@@ -1,14 +1,14 @@
-# Tag từ đối số bằng @MeterTag và cơ chế phân giải được hỗ trợ
+# Argument Tags with `@MeterTag` and Supported Resolution Mechanisms
 
-`@MeterTag` cho phép lấy tag value từ đối số của một phương thức được instrument bằng annotation như `@Timed` hoặc `@Counted`. Thay vì gắn một tag value cố định, aspect đọc tham số lúc phương thức được gọi, chuyển tham số thành chuỗi qua cơ chế phân giải đã cấu hình rồi thêm cặp key-value đó vào meter.
+`@MeterTag` lets you extract tag values from the arguments of a method instrumented with annotations such as `@Timed` or `@Counted`. Instead of attaching a fixed tag value, the aspect reads the parameter when the method is called, converts the parameter into a string via the configured resolution mechanism, and adds that key-value pair to the meter.
 
-Để cơ chế này hoạt động, annotation cần được xử lý bởi aspect tương ứng và aspect phải được đăng ký trong Spring context. `@MeterTag` tự nó không tạo meter và cũng không tự kích hoạt AOP. Khi dùng tag động, hãy ánh xạ đối số về một tập giá trị nhỏ, ổn định; không đưa ID người dùng, email, request ID hoặc dữ liệu tự do vào tag vì cardinality có thể tăng theo từng lần gọi.
+For this mechanism to work, the annotation must be processed by the corresponding aspect and the aspect must be registered in the Spring context. `@MeterTag` by itself neither creates a meter nor triggers AOP. When using dynamic tags, map arguments to a small, stable set of values; do not put user IDs, emails, request IDs, or free-form data into tags because cardinality can grow with every invocation.
 
-## 1. @MeterTag giải quyết nhu cầu nào?
+## 1. What Need Does `@MeterTag` Address?
 
-Một metric có thể cần phân loại theo một thuộc tính của tham số đầu vào. Ví dụ, phương thức tra cứu khách hàng nhận một đối tượng `Customer`; ta muốn đo thời gian xử lý riêng theo loại khách hàng như `retail`, `business` hoặc `partner`.
+A metric may need to be broken down by an attribute of an input parameter. For example, a customer lookup method receives a `Customer` object; you want to measure processing time separately by customer type such as `retail`, `business`, or `partner`.
 
-Nếu dùng `@Timed` với tag cố định, mọi lần gọi cùng phương thức sẽ mang cùng tag. `@MeterTag` cho phép lấy giá trị từ tham số:
+If you use `@Timed` with fixed tags, every call to the same method carries the same tags. `@MeterTag` lets you derive a value from a parameter:
 
 ```java
 import io.micrometer.core.annotation.MeterTag;
@@ -20,23 +20,23 @@ public class CustomerService {
     @Timed(value = "shop.customer.lookup", description = "Customer lookup duration")
     public Customer findCustomer(
             @MeterTag("customerType") Customer customer) {
-        // Thực hiện tra cứu theo thông tin khách hàng.
+        // Perform lookup using customer information.
         return customer;
     }
 }
 ```
 
-Trong ví dụ, `customerType` là tag key. Giá trị của tag được lấy từ tham số `customer` qua resolver đang áp dụng. Với resolver mặc định, giá trị thường được chuyển từ đối tượng tham số thành chuỗi; nếu đối tượng có `toString()` chứa dữ liệu không phù hợp hoặc quá chi tiết, hãy cung cấp resolver riêng.
+In this example, `customerType` is the tag key. The tag value is extracted from the `customer` parameter via the active resolver. With the default resolver, the value is typically converted from the parameter object to a string; if the object's `toString()` contains unsuitable or overly detailed data, supply a custom resolver.
 
-## 2. @MeterTag cần aspect xử lý annotation
+## 2. `@MeterTag` Requires an Aspect to Process Annotations
 
-Micrometer cung cấp các aspect để xử lý annotation ở tầng method:
+Micrometer provides aspects to process method-level annotations:
 
-- `TimedAspect` xử lý `@Timed` và tạo timer cho lần thực thi phương thức.
-- `CountedAspect` xử lý `@Counted` và tạo counter cho số lần gọi.
-- `MeterTagAnnotationHandler` đọc `@MeterTag` trên tham số và phân giải tag value.
+- `TimedAspect` processes `@Timed` and creates a timer for method execution.
+- `CountedAspect` processes `@Counted` and creates a counter for invocation counts.
+- `MeterTagAnnotationHandler` reads `@MeterTag` on parameters and resolves tag values.
 
-Trong Spring Boot, cần có AOP support và đăng ký aspect bean. Ví dụ với `@Timed`:
+In Spring Boot, you need AOP support and an aspect bean registration. Example with `@Timed`:
 
 ```xml
 <dependency>
@@ -60,7 +60,7 @@ public class MetricsAopConfiguration {
 }
 ```
 
-Nếu dùng `@Counted`, đăng ký `CountedAspect` tương ứng:
+If using `@Counted`, register `CountedAspect` accordingly:
 
 ```java
 import io.micrometer.core.aop.CountedAspect;
@@ -71,27 +71,27 @@ CountedAspect countedAspect(MeterRegistry registry) {
 }
 ```
 
-Tên package và API aspect cần khớp phiên bản Micrometer đang được Spring Boot quản lý. Chỉ thêm `spring-boot-starter-actuator` không có nghĩa mọi method gắn `@Timed` hoặc `@Counted` đều tự động được aspect xử lý; hãy xác minh aspect bean và AOP proxy thực sự được tạo.
+Package names and aspect APIs must match the Micrometer version managed by Spring Boot. Simply adding `spring-boot-starter-actuator` does not mean every method annotated with `@Timed` or `@Counted` is automatically processed by an aspect; verify that the aspect bean and AOP proxy are actually created.
 
-## 3. @MeterTag hoạt động theo tham số được đánh dấu
+## 3. `@MeterTag` Operates on Annotated Parameters
 
-`@MeterTag` đặt trên tham số mà bạn muốn chuyển thành tag. Ví dụ:
+`@MeterTag` is placed on the parameter you want to turn into a tag. For example:
 
 ```java
 @Timed("shop.payment.authorize")
 public PaymentResult authorize(
         PaymentCommand command,
         @MeterTag("paymentChannel") PaymentChannel channel) {
-    // Gọi cổng thanh toán.
+    // Call payment gateway.
     return paymentGateway.authorize(command, channel);
 }
 ```
 
-Chỉ tham số có `@MeterTag` được xử lý thành tag động. Các tham số khác vẫn được truyền cho phương thức bình thường và không tự động trở thành tag.
+Only parameters annotated with `@MeterTag` are processed as dynamic tags. Other parameters are passed to the method normally and do not automatically become tags.
 
-Khi phương thức có nhiều tham số được đánh dấu, mỗi tham số có thể tạo một tag riêng. Hãy giới hạn số tham số được dùng làm tag và bảo đảm các key khác nhau, có ý nghĩa rõ ràng.
+When a method has multiple annotated parameters, each parameter can produce a separate tag. Limit the number of parameters used as tags and ensure keys are distinct with clear meanings.
 
-Ví dụ:
+Example:
 
 ```java
 @Timed("shop.payment.authorize")
@@ -102,15 +102,15 @@ public PaymentResult authorize(
 }
 ```
 
-Meter có thể được phân loại theo `channel` và `region`. Nếu mỗi tag có 3 và 5 giá trị hợp lệ, tổ hợp tối đa là 3 × 5 = 15 series cho metric này, chưa tính các tag khác do aspect hoặc registry bổ sung.
+The meter can be broken down by `channel` and `region`. If each tag has 3 and 5 valid values respectively, the maximum combination is 3 × 5 = 15 series for this metric, excluding other tags added by the aspect or registry.
 
-## 4. Resolver mặc định và giới hạn của toString()
+## 4. Default Resolver and the Limitations of `toString()`
 
-Resolver là thành phần chuyển một đối tượng tham số thành tag value dạng chuỗi. Cơ chế mặc định có thể dựa trên biểu diễn chuỗi của tham số. Điều này tiện cho kiểu đơn giản như enum hoặc chuỗi đã chuẩn hóa, nhưng không phù hợp với mọi object.
+A resolver is the component that converts a parameter object into a string tag value. The default mechanism may rely on the parameter's string representation. This is convenient for simple types like enums or normalized strings, but unsuitable for arbitrary objects.
 
-Không nên để `toString()` của một domain object trả về toàn bộ nội dung đối tượng rồi dùng kết quả đó làm tag. Ví dụ `Customer.toString()` có thể chứa tên, email hoặc ID. Ngoài nguy cơ lộ dữ liệu, mỗi khách hàng có thể tạo một tag value mới.
+Do not let a domain object's `toString()` return the entire object contents and use that output as a tag. For example, `Customer.toString()` might contain names, emails, or IDs. Beyond the risk of exposing sensitive data, every customer could create a new tag value.
 
-Với kiểu dữ liệu có tập giá trị hữu hạn như enum, giá trị chuỗi có thể ổn định:
+For types with a finite set of values such as enums, string values can remain stable:
 
 ```java
 public enum PaymentChannel {
@@ -120,11 +120,11 @@ public enum PaymentChannel {
 }
 ```
 
-Nếu cần chuyển object thành nhóm nghiệp vụ, hãy dùng `ValueResolver` để chỉ trả về thuộc tính được phép và đã chuẩn hóa.
+When you need to map an object to a business category, use a `ValueResolver` to return only permitted, normalized attributes.
 
-## 5. Viết ValueResolver để ánh xạ đối tượng thành tag value
+## 5. Writing a `ValueResolver` to Map Objects to Tag Values
 
-`ValueResolver` là extension point để định nghĩa cách chuyển đối số thành chuỗi. Ví dụ sau chỉ lấy loại khách hàng và ánh xạ về một tập value cố định:
+`ValueResolver` is an extension point for defining how to convert an argument into a string. The following example extracts only the customer type and maps it to a fixed set of values:
 
 ```java
 import io.micrometer.core.aop.ValueResolver;
@@ -147,7 +147,7 @@ public final class CustomerTypeTagResolver implements ValueResolver {
 }
 ```
 
-Gắn resolver vào tham số:
+Attach the resolver to the parameter:
 
 ```java
 @Timed("shop.customer.lookup")
@@ -158,54 +158,54 @@ public Customer findCustomer(
 }
 ```
 
-Resolver có thể được dùng lại ở nhiều method. Hãy giữ nó stateless, nhanh và không thực hiện I/O. Không truy vấn database hoặc gọi dịch vụ bên ngoài trong quá trình phân giải tag vì resolver chạy trên đường gọi method và có thể làm tăng latency của chính thao tác được đo.
+A resolver can be reused across many methods. Keep it stateless, fast, and free of I/O. Do not query a database or call external services during tag resolution, because the resolver runs on the method call path and can increase the latency of the very operation being measured.
 
-### 5.1. Resolver cần có đầu ra ổn định
+### 5.1. Resolvers Need Stable Outputs
 
-Một resolver tốt có các đặc điểm:
+A well-designed resolver has the following characteristics:
 
-- Trả về chuỗi không null theo quy ước rõ ràng.
-- Ánh xạ input không hợp lệ về giá trị dự phòng như `unknown` hoặc `other`.
-- Không trả về ID hoặc dữ liệu cá nhân.
-- Không tạo giá trị ngẫu nhiên hoặc chứa timestamp.
-- Không phụ thuộc trạng thái thay đổi ngoài ý nghĩa của tham số.
-- Có chi phí tính toán thấp và không có tác dụng phụ.
+- Returns a non-null string following a clear convention.
+- Maps invalid inputs to a fallback value such as `unknown` or `other`.
+- Never returns IDs or personal data.
+- Never generates random values or includes timestamps.
+- Does not depend on mutable state unrelated to the parameter's meaning.
+- Has low computational cost and no side effects.
 
-Nếu resolver trả về `null`, chuỗi rỗng hoặc giá trị không nhất quán, kết quả meter có thể khó phân tích và tạo thêm series ngoài dự kiến. Hãy quy định rõ cách xử lý null và dữ liệu không nhận diện được.
+If a resolver returns `null`, an empty string, or inconsistent values, meter results can become difficult to analyze and create unexpected extra series. Explicitly define how `null` and unrecognized inputs are handled.
 
-## 6. ValueExpressionResolver và phân giải theo biểu thức
+## 6. `ValueExpressionResolver` and Expression-Based Resolution
 
-Ngoài resolver ánh xạ trực tiếp object, Micrometer hỗ trợ extension point `ValueExpressionResolver` để tính tag value từ biểu thức được cấu hình. Cơ chế này hữu ích khi muốn lấy một thuộc tính lồng nhau hoặc kết hợp một số trường của tham số mà không phải viết một resolver riêng cho từng kiểu.
+Beyond resolvers that map objects directly, Micrometer supports the `ValueExpressionResolver` extension point to compute tag values from a configured expression. This mechanism is useful when you want to extract a nested property or combine several fields of a parameter without writing a separate resolver for each type.
 
-`MeterTagAnnotationHandler` là thành phần kết nối annotation với cơ chế phân giải. Handler có thể được cấu hình với resolver thông thường và expression resolver; aspect dùng handler đó khi xử lý các tham số được đánh dấu. Cú pháp biểu thức, cách truy cập tham số và cách khởi tạo resolver phụ thuộc implementation mà ứng dụng cấu hình, ví dụ bộ phân giải dựa trên SpEL hoặc một expression engine nội bộ.
+`MeterTagAnnotationHandler` is the component that connects the annotation to the resolution mechanism. The handler can be configured with a regular resolver and an expression resolver; the aspect uses that handler when processing annotated parameters. Expression syntax, parameter access, and resolver instantiation depend on the implementation configured by the application, such as a SpEL-based resolver or an internal expression engine.
 
-Khi dùng biểu thức, cần lưu ý:
+When using expressions, keep in mind:
 
-- Biểu thức phải do đội phát triển kiểm soát, không lấy từ request hoặc người dùng.
-- Chỉ truy cập thuộc tính cần thiết để tạo tag.
-- Không thực thi lời gọi method có I/O hoặc logic nghiệp vụ nặng.
-- Chuẩn hóa kết quả về tập value hữu hạn.
-- Kiểm thử trường hợp null, object thiếu trường và biểu thức không hợp lệ.
+- Expressions must be controlled by the development team, never taken from requests or users.
+- Access only the properties needed to build the tag.
+- Do not invoke methods that perform I/O or heavy business logic.
+- Normalize the result to a finite set of values.
+- Test `null` cases, objects missing fields, and invalid expressions.
 
-Không có một expression language duy nhất bắt buộc cho mọi ứng dụng Micrometer. Nếu chọn expression resolver, hãy cấu hình rõ handler mà `TimedAspect` hoặc `CountedAspect` sử dụng và kiểm tra cú pháp theo implementation được tích hợp. Khi logic chỉ là ánh xạ một enum hoặc một trường đơn giản, `ValueResolver` thường dễ đọc và dễ kiểm soát hơn.
+There is no single mandatory expression language across all Micrometer applications. If you choose an expression resolver, explicitly configure the handler used by `TimedAspect` or `CountedAspect` and verify syntax according to the integrated implementation. When the logic is simply mapping an enum or a single simple field, `ValueResolver` is usually easier to read and control.
 
-## 7. Cấu hình MeterTagAnnotationHandler cho aspect
+## 7. Configuring `MeterTagAnnotationHandler` for Aspects
 
-`MeterTagAnnotationHandler` là điểm cấu hình tập trung cho việc phân giải các annotation trên tham số. Khi cần cơ chế phân giải tùy chỉnh cho nhiều loại annotation hoặc expression, hãy tạo handler phù hợp rồi truyền handler đó vào aspect theo constructor/API của phiên bản Micrometer đang dùng.
+`MeterTagAnnotationHandler` is the central configuration point for resolving annotations on parameters. When you need custom resolution across multiple annotation types or expressions, create an appropriate handler and pass it to the aspect using the constructor/API of your Micrometer version.
 
-Về mặt trách nhiệm, cấu hình gồm ba phần:
+In terms of responsibilities, configuration consists of three parts:
 
-1. **Annotation metadata**: xác định tag key và loại resolver cần áp dụng.
-2. **ValueResolver**: chuyển đối tượng tham số thành chuỗi tag value.
-3. **ValueExpressionResolver**: đánh giá biểu thức để tạo tag value khi cách phân giải dựa trên biểu thức được chọn.
+1. **Annotation metadata**: identifies the tag key and the type of resolver to apply.
+2. **ValueResolver**: converts a parameter object into a tag value string.
+3. **ValueExpressionResolver**: evaluates expressions to produce tag values when expression-based resolution is chosen.
 
-Sau đó aspect gọi handler khi method được thực thi và gắn các tag đã phân giải vào meter. Không nên tự tạo meter trong resolver; resolver chỉ trả về giá trị tag.
+The aspect then invokes the handler during method execution and attaches the resolved tags to the meter. Do not create meters inside a resolver; a resolver should only return the tag value.
 
-Nếu dự án dùng cấu hình mặc định, hãy xác minh default handler có đáp ứng kiểu tham số đang dùng hay không. Nếu dùng resolver tùy chỉnh, hãy xác minh aspect thực sự nhận handler đó; tạo một bean handler riêng nhưng không nối nó vào aspect sẽ không thay đổi hành vi.
+If the project uses the default configuration, verify whether the default handler supports your parameter types. If using a custom resolver, confirm that the aspect actually receives that handler; creating a separate handler bean without wiring it into the aspect will not change behavior.
 
-## 8. Kết hợp @MeterTag với @Counted
+## 8. Combining `@MeterTag` with `@Counted`
 
-`@MeterTag` cũng có thể được dùng với phương thức được đếm bằng `@Counted`, nếu aspect hỗ trợ parameter tag trong phiên bản đang sử dụng:
+`@MeterTag` can also be used with methods counted by `@Counted`, provided the aspect supports parameter tags in your version:
 
 ```java
 import io.micrometer.core.annotation.Counted;
@@ -217,72 +217,72 @@ public class MessageHandler {
     @Counted(value = "shop.messages.processed")
     public void process(
             @MeterTag("messageType") MessageType messageType) {
-        // Xử lý message.
+        // Process message.
     }
 }
 ```
 
-Mỗi lần method được aspect intercept, counter tương ứng với tag value được tăng. `@Counted` đo số lần method được gọi theo semantics của aspect; nó không tự động cho biết số message xử lý thành công nếu method có thể thất bại.
+Each time the method is intercepted by the aspect, the counter corresponding to the tag value is incremented. `@Counted` measures method invocation counts according to the aspect's semantics; it does not automatically indicate the number of successfully processed messages if the method can fail.
 
-Nếu cần đếm riêng success và failure, hãy chọn điểm instrument phù hợp hoặc dùng các counter tường minh với tag `result` có giá trị hữu hạn. Đừng gắn nhãn `success` cho toàn bộ method chỉ vì nó có `@Counted`.
+If you need to count successes and failures separately, choose an appropriate instrumentation point or use explicit counters with a bounded `result` tag. Do not label an entire method `success` merely because it carries `@Counted`.
 
-## 9. AOP proxy và những lời gọi không được intercept
+## 9. AOP Proxies and Unintercepted Calls
 
-Annotation-based metrics dựa trên AOP aspect. Với Spring proxy-based AOP, method phải được gọi qua proxy do Spring quản lý. Một lời gọi nội bộ từ method này sang method khác trong cùng object (self-invocation) thường không đi qua proxy, nên aspect không chạy.
+Annotation-based metrics rely on AOP aspects. With Spring proxy-based AOP, methods must be called through a Spring-managed proxy. An internal call from one method to another within the same object (self-invocation) generally bypasses the proxy, so the aspect does not run.
 
-Ví dụ:
+Example:
 
 ```java
 @Service
 public class ReportService {
     public void generate() {
-        measuredOperation("daily"); // self-invocation: thường không qua proxy.
+        measuredOperation("daily"); // self-invocation: usually bypasses the proxy.
     }
 
     @Timed("shop.report.operation")
     public void measuredOperation(
             @MeterTag("reportType") String reportType) {
-        // Tạo báo cáo.
+        // Generate report.
     }
 }
 ```
 
-Nếu `generate()` gọi trực tiếp `measuredOperation()` trên cùng instance, Spring AOP proxy thường không intercept lời gọi nội bộ đó. Có thể tách method được instrument sang một bean khác và inject bean đó, hoặc gọi method qua proxy theo thiết kế rõ ràng.
+If `generate()` calls `measuredOperation()` directly on the same instance, the Spring AOP proxy usually will not intercept that internal call. You can move the instrumented method into another bean and inject that bean, or call the method through a proxy by explicit design.
 
-Ngoài ra, hãy kiểm tra giới hạn proxy và method của framework/phiên bản đang dùng. Method private, final hoặc class final có thể không được proxy theo cơ chế CGLIB/JDK tương ứng. Không nên kết luận annotation không hoạt động trước khi xác minh method có được intercept hay không.
+Additionally, check the proxy and method limitations of your framework/version. `private`, `final` methods, or `final` classes may not be proxied under CGLIB/JDK mechanisms respectively. Do not conclude that an annotation is broken before verifying whether the method is actually intercepted.
 
-## 10. Kiểm soát cardinality và bảo vệ dữ liệu
+## 10. Controlling Cardinality and Protecting Data
 
-Tag từ tham số là tag động. Mỗi giá trị khác nhau có thể tạo một meter identity riêng. Nếu method nhận `customerId` và đưa thẳng vào `@MeterTag`, số series có thể tăng theo số khách hàng từng được gọi.
+Tags derived from parameters are dynamic tags. Each distinct value can create a separate meter identity. If a method receives `customerId` and passes it straight into `@MeterTag`, the number of series can grow with every customer ever called.
 
-Không dùng trực tiếp các giá trị sau làm tag:
+Do not use the following values directly as tags:
 
-- User ID, customer ID, order ID hoặc session ID.
-- Email, số điện thoại, địa chỉ hoặc tên người dùng.
-- Request ID, trace ID hoặc correlation ID.
-- URL đầy đủ, query string hoặc nội dung tự do.
-- Exception message hoặc dữ liệu do bên ngoài gửi tùy ý.
+- User ID, customer ID, order ID, or session ID.
+- Email, phone number, address, or username.
+- Request ID, trace ID, or correlation ID.
+- Full URL, query string, or free-form text.
+- Exception messages or arbitrary external input data.
 
-Hãy ánh xạ về nhóm hữu hạn:
+Map values to bounded categories instead:
 
-| Giá trị đầu vào | Tag value nên dùng |
+| Input Value | Recommended Tag Value |
 | --- | --- |
-| Customer có ID bất kỳ, loại `RETAIL` | `customerType=retail` |
-| Customer có ID bất kỳ, loại `BUSINESS` | `customerType=business` |
-| Channel không nhận diện được | `channel=other` |
-| Region thuộc danh sách hỗ trợ | `region=apac`, `region=emea` hoặc giá trị hợp lệ khác |
+| Customer with any ID, type `RETAIL` | `customerType=retail` |
+| Customer with any ID, type `BUSINESS` | `customerType=business` |
+| Unrecognized channel | `channel=other` |
+| Region from supported list | `region=apac`, `region=emea`, or another valid value |
 
-Giới hạn cardinality trước khi đăng ký meter tốt hơn việc dựa vào backend để loại bỏ series sau khi chúng đã được tạo. Resolver nên là nơi chuẩn hóa dữ liệu theo domain nhưng không được biến thành nơi chứa logic nghiệp vụ phức tạp.
+Bounding cardinality before registering meters is far better than relying on the backend to drop series after they have already been created. A resolver should normalize domain data without turning into a home for complex business logic.
 
-## 11. Kiểm thử @MeterTag
+## 11. Testing `@MeterTag`
 
-Nên kiểm tra ba phần riêng biệt:
+You should verify three separate things:
 
-1. Resolver ánh xạ đúng object sang tag value.
-2. Aspect intercept method và tạo meter có tag mong đợi.
-3. Meter được cập nhật đúng khi method thành công hoặc phát sinh exception theo semantics của annotation.
+1. The resolver maps objects to the expected tag values.
+2. The aspect intercepts the method and creates a meter with the expected tags.
+3. The meter updates properly when the method succeeds or throws an exception according to the annotation's semantics.
 
-Có thể kiểm thử resolver như một unit test đơn giản:
+A resolver can be tested as a simple unit test:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -303,7 +303,7 @@ class CustomerTypeTagResolverTest {
 }
 ```
 
-Với integration test, tạo Spring context có `MeterRegistry`, `TimedAspect` và bean service được proxy. Gọi method qua bean inject từ context, sau đó tìm timer với tag đã phân giải:
+For integration tests, create a Spring context containing `MeterRegistry`, `TimedAspect`, and the proxied service bean. Invoke the method via the context-injected bean, then look up the timer with the resolved tag:
 
 ```java
 Timer timer = registry.find("shop.customer.lookup")
@@ -314,34 +314,34 @@ assertThat(timer).isNotNull();
 assertThat(timer.count()).isEqualTo(1);
 ```
 
-Đây là đoạn assertion minh họa; cần bảo đảm method đã được gọi qua proxy và timer name đúng với annotation. Không khởi tạo service bằng `new` trong test nếu mục tiêu là kiểm tra AOP, vì object đó không được Spring proxy.
+This is an illustrative assertion snippet; ensure the method was invoked through the proxy and the timer name matches the annotation. Do not instantiate the service with `new` in tests aimed at verifying AOP, as that object is not proxied by Spring.
 
-## 12. Những nguyên nhân khiến tag không xuất hiện
+## 12. Reasons Tags Fail to Appear
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Method chạy nhưng không có timer | `TimedAspect` chưa được đăng ký hoặc AOP chưa hoạt động | Kiểm tra aspect bean và dependency AOP. |
-| Có timer nhưng thiếu tag | Tham số chưa có `@MeterTag` hoặc handler không được nối vào aspect | Kiểm tra annotation và `MeterTagAnnotationHandler`. |
-| Tag value không đúng | Resolver mặc định không phù hợp với domain object | Viết `ValueResolver` và kiểm thử mapping. |
-| Self-invocation không tạo meter | Lời gọi nội bộ không đi qua Spring proxy | Tách method sang bean khác hoặc gọi qua proxy. |
-| Meter name khác dự kiến | `@Timed`/`@Counted` dùng tên khác hoặc naming convention export thay đổi | Kiểm tra `/actuator/metrics` và registry output. |
-| Cardinality tăng nhanh | Resolver trả ID hoặc chuỗi động | Chuẩn hóa về enum/nhóm hữu hạn. |
-| Expression không được áp dụng | Chưa cấu hình `ValueExpressionResolver` trong handler | Kiểm tra handler mà aspect đang sử dụng. |
-| Tag bị từ chối | `MeterFilter` hoặc quy tắc registry loại bỏ meter/tag | Kiểm tra filter và log cấu hình. |
+| Method runs but no timer exists | `TimedAspect` not registered or AOP inactive | Check aspect bean and AOP dependency. |
+| Timer exists but tag is missing | Parameter lacks `@MeterTag` or handler not wired into aspect | Check annotation and `MeterTagAnnotationHandler`. |
+| Incorrect tag value | Default resolver unsuitable for domain object | Write a `ValueResolver` and unit-test mapping. |
+| Self-invocation creates no meter | Internal call bypasses Spring proxy | Extract method to another bean or call via proxy. |
+| Metric name differs from expected | `@Timed`/`@Counted` uses another name or export naming convention changes it | Check `/actuator/metrics` and registry output. |
+| Cardinality grows rapidly | Resolver returns IDs or dynamic strings | Normalize to enums/bounded categories. |
+| Expression not applied | `ValueExpressionResolver` not configured in handler | Check the handler used by the aspect. |
+| Tag rejected | `MeterFilter` or registry rule drops meter/tag | Check filters and configuration logs. |
 
-## 13. Checklist thiết kế @MeterTag
+## 13. `@MeterTag` Design Checklist
 
-- [ ] Dùng `@MeterTag` trên đúng tham số của method được `@Timed` hoặc `@Counted` xử lý.
-- [ ] Đăng ký aspect bean và bật AOP support.
-- [ ] Gọi method qua Spring proxy, tránh self-invocation nếu cần intercept.
-- [ ] Dùng resolver mặc định chỉ khi biểu diễn chuỗi của tham số đã an toàn và ổn định.
-- [ ] Dùng `ValueResolver` để ánh xạ domain object về tag value có ý nghĩa.
-- [ ] Dùng `ValueExpressionResolver` khi thực sự cần phân giải theo biểu thức và đã cấu hình handler tương ứng.
-- [ ] Giữ resolver stateless, nhanh và không có I/O.
-- [ ] Chuẩn hóa null và giá trị không hợp lệ về nhóm dự phòng.
-- [ ] Không đưa ID, thông tin cá nhân hoặc dữ liệu tự do vào tag.
-- [ ] Tính trước cardinality của các tag động và tổ hợp tag.
-- [ ] Unit test resolver và integration test aspect cùng meter registry.
-- [ ] Kiểm tra tag thực tế qua `/actuator/metrics` hoặc backend export.
+- [ ] Use `@MeterTag` on the exact parameter of a method handled by `@Timed` or `@Counted`.
+- [ ] Register the aspect bean and enable AOP support.
+- [ ] Call the method through a Spring proxy; avoid self-invocation when interception is required.
+- [ ] Use the default resolver only when the parameter's string representation is already safe and stable.
+- [ ] Use `ValueResolver` to map domain objects to meaningful tag values.
+- [ ] Use `ValueExpressionResolver` only when expression resolution is truly needed and the corresponding handler is configured.
+- [ ] Keep resolvers stateless, fast, and free of I/O.
+- [ ] Normalize `null` and invalid values to fallback groups.
+- [ ] Never put IDs, personal data, or free-form strings into tags.
+- [ ] Calculate the cardinality of dynamic tags and tag combinations in advance.
+- [ ] Unit-test the resolver and integration-test the aspect with a meter registry.
+- [ ] Verify actual tags via `/actuator/metrics` or the export backend.
 
-`@MeterTag` giúp gắn chiều phân loại lấy từ đối số method vào metric được tạo bởi aspect. Để số liệu đáng tin cậy, hãy bảo đảm aspect thực sự intercept method, chọn đúng resolver cho kiểu tham số và giới hạn kết quả về một tập tag value ổn định. Resolver chỉ nên chuyển đổi dữ liệu đã có; việc kiểm soát cardinality và bảo vệ thông tin phải được thực hiện ngay tại ranh giới instrumentation.
+`@MeterTag` attaches classification dimensions derived from method arguments to meters created by aspects. To keep metrics reliable, ensure the aspect actually intercepts the method, pick the right resolver for the parameter type, and constrain outputs to a stable set of tag values. Resolvers should only transform existing data; cardinality control and data protection must be enforced right at the instrumentation boundary.

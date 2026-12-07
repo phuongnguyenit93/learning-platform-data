@@ -1,26 +1,26 @@
-# Quan sát consumer lag và độ trễ xử lý message đầu cuối
+# Observing Consumer Lag and End-to-End Message Processing Latency
 
-Trong bài thực hành này, bạn dùng Kafka lab và Datadog để quan sát message từ producer tới khi consumer hoàn tất nghiệp vụ. Bạn tạo tải có giới hạn, làm consumer chậm trong một khoảng, rồi kiểm tra backlog và thời gian phục hồi.
+In this hands-on lab, you use a lab Kafka cluster and Datadog to observe messages from producer creation to business completion in the consumer. You generate bounded load, intentionally slow down the consumer for a period, and then inspect backlog growth and recovery time.
 
-Mục tiêu là phân biệt ba câu hỏi: consumer cách broker bao xa theo offset, mỗi lần xử lý mất bao lâu và message mất bao lâu từ mốc nguồn tới kết quả. Lag bằng zero chưa đủ chứng minh nghiệp vụ được hoàn tất đúng hạn.
+The goal is separating three questions: how far behind the broker is the consumer in offsets, how long each individual processing takes, and how long a message takes from its origin timestamp to business completion. Zero lag alone does not prove business work finished on time.
 
-Bài dùng Kafka Consumer integration cùng metrics, logs và traces của ứng dụng. Data Streams Monitoring là nhánh bổ sung khi môi trường có sản phẩm và instrumentation hỗ trợ.
+This lab uses the Kafka Consumer integration alongside application metrics, logs, and traces. Data Streams Monitoring is an optional extension when your environment has supported products and instrumentation.
 
-## 1. Kết quả và kiến trúc lab
+## 1. Lab outcomes and architecture
 
-Luồng tham chiếu:
+Reference flow:
 
 ~~~text
 order-producer
   → Kafka topic lab.orders, 3 partitions
     → group fulfillment-lab
       → order-consumer
-        → completion store lab
+        → lab completion store
 ~~~
 
-Danh tính:
+Identities:
 
-| Đối tượng | Giá trị |
+| Entity | Value |
 | --- | --- |
 | env | lab |
 | Producer service | order-producer |
@@ -28,36 +28,36 @@ Danh tính:
 | Topic | lab.orders |
 | Consumer group | fulfillment-lab |
 | Team | commerce |
-| Cluster tag do lab quy định | kafka_cluster:lab-kafka |
+| Lab-defined cluster tag | kafka_cluster:lab-kafka |
 
-Version theo bản code thực của mỗi service. Bắt đầu bằng một consumer xử lý tuần tự; sau đó mới thử tăng số consumer trong cùng group.
+`version` follows each service's actual code release. Start with a single consumer processing sequentially; only later test scaling consumer count within the same group.
 
-Bạn cần hoàn thành dashboard, định nghĩa các phép đo, bằng chứng ở từng lượt thử và báo cáo về dữ liệu hoàn tất/mất/trùng. Không chỉ chụp một đường lag tăng.
+You must deliver a dashboard, metric definitions, per-run evidence, and a report covering completed/missing/duplicate outcomes. Do not just capture a single screenshot of rising lag.
 
-Completion store phải cho phép đối chiếu message ID và ghi kết quả idempotent. Một log “done” ghi trước khi side effect hoàn tất không được dùng thay kết quả nghiệp vụ.
+The completion store must support reconciling message IDs and recording idempotent outcomes. A "done" log written before side effects complete must not substitute for actual business outcomes.
 
-## 2. Điều kiện chuẩn bị
+## 2. Prerequisites
 
-Cần Kafka lab, quyền tạo topic/group thử, producer/consumer tương thích broker, Agent và đường gửi Datadog hoạt động. Xác minh Kafka Consumer check hoặc nguồn lag tương đương, cùng APM/log collection và custom metrics cần dùng.
+You need a lab Kafka cluster, permissions to create test topics/groups, broker-compatible producer/consumer clients, a working Agent, and a Datadog ingestion path. Verify the Kafka Consumer check or an equivalent lag source, along with APM/log collection and required custom metrics.
 
-Ghi phiên bản broker, client, SDK, Agent; số partitions/consumers; commit policy; isolation level; cách phân phối key; giới hạn tải và thời gian.
+Record broker, client, SDK, and Agent versions; partition/consumer counts; commit policy; isolation level; key distribution strategy; and load/time limits.
 
-Nếu lab chỉ có một broker với replication factor 1, kết quả không chứng minh khả năng chịu lỗi production. Không dùng topic/group thật, reset offset nghiệp vụ hoặc xóa dữ liệu để tạo trạng thái lab.
+If the lab runs a single broker with replication factor `1`, results do not prove production fault tolerance. Never use real topics/groups, reset business offsets, or delete data to manufacture lab states.
 
-Giữ manifest message tại nguồn hoặc store thử để đối chiếu. Không đặt bí mật trong payload và báo cáo.
+Keep a message manifest at the source or test store for reconciliation. Do not put secrets into payloads or reports.
 
-## 3. Chọn mốc thời gian đúng nghĩa
+## 3. Choosing meaningful timestamps
 
 ~~~text
-t_event: mốc nghiệp vụ nguồn được chọn làm đầu SLA
-t_send: bắt đầu gửi
-t_ack: producer nhận xác nhận theo cấu hình
-t_start: consumer bắt đầu xử lý nghiệp vụ
-t_done: kết quả nghiệp vụ đã hoàn tất theo hợp đồng
-t_commit: commit offset thành công
+t_event: source business timestamp chosen as SLA start
+t_send: send call begins
+t_ack: producer receives acknowledgment per config
+t_start: consumer begins business processing
+t_done: business outcome completed per contract
+t_commit: offset commit succeeds
 ~~~
 
-Các phép đo:
+Measurements:
 
 ~~~text
 Processing = t_done - t_start
@@ -66,21 +66,21 @@ End-to-end = t_done - t_event
 Commit delay = t_commit - t_done
 ~~~
 
-Pre-processing age có thể gồm producer, network, broker và chờ consumer. Không tự gọi toàn bộ phần ấy là thời gian nằm trong broker.
+Pre-processing age can include producer work, network, broker time, and waiting for a consumer. Do not call all of it "time spent inside the broker."
 
-Định nghĩa t_done cụ thể, chẳng hạn kết quả đã ghi thành công vào store. Nếu chỉ enqueue vào thread pool khác thì công việc chưa hoàn tất.
+Define `t_done` concretely—for example, when the outcome is successfully persisted in the store. Simply enqueuing onto another thread pool does not mean the work is done.
 
-Timestamp của Kafka record và timestamp nghiệp vụ có thể có semantics khác nhau. Trong lab, dùng trường event_created_at rõ nghĩa, đơn vị và nguồn tạo; không coi mọi timestamp đều là thời điểm publish.
+Kafka record timestamps and business timestamps can have different semantics. In the lab, use an explicit `event_created_at` field with clear units and source; do not treat every timestamp as publish time.
 
-## 4. Hợp đồng message và đồng hồ
+## 4. Message contract and clocks
 
-Template dữ liệu:
+Data template:
 
 ~~~json
 {
-  "message_id": "<ID-của-message-lab>",
+  "message_id": "<lab-message-ID>",
   "event_type": "order.created",
-  "event_created_at": "<UTC-thực-tế-tại-nguồn>",
+  "event_created_at": "<actual-source-UTC>",
   "test_case": "baseline",
   "payload": {
     "work_class": "normal"
@@ -88,51 +88,51 @@ Template dữ liệu:
 }
 ~~~
 
-Thay placeholder bằng dữ liệu thực. Message ID phục vụ logs/store đối chứng, không trở thành metric tag.
+Replace placeholders with real data. Message ID serves logs and reconciliation stores—do not turn it into a metric tag.
 
-Đo duration trong cùng process bằng clock đơn điệu phù hợp runtime. Với end-to-end qua máy khác nhau, kiểm tra lệch đồng hồ, timezone, đơn vị và parsing.
+Measure duration within the same process using a monotonic clock appropriate for the runtime. For end-to-end times across hosts, check clock skew, timezones, units, and parsing.
 
-Nếu end-to-end âm, điều tra clock hoặc dữ liệu; không ép về zero để làm biểu đồ hợp lý.
+If end-to-end latency is negative, investigate clock skew or data issues; never clamp negatives to zero just to make charts look reasonable.
 
-Khi retry, giữ event_created_at gốc nếu mục tiêu là tổng thời gian nghiệp vụ phải chờ. Timestamp mới cho mỗi lần thử sẽ làm công việc cũ trông mới.
+On retries, keep the original `event_created_at` if the goal is measuring total business wait time. Generating a fresh timestamp per retry makes old work look brand new.
 
-## 5. Hiểu nguồn lag trước khi tạo monitor
+## 5. Understanding lag sources before creating monitors
 
-Kafka phân biệt position đã poll với committed position dùng khi khôi phục. Offset không luôn liên tiếp, nên khoảng cách offset không phải lúc nào cũng là số record nghiệp vụ chính xác. [KafkaConsumer API](https://kafka.apache.org/42/javadoc/org/apache/kafka/clients/consumer/KafkaConsumer.html)
+Kafka distinguishes polled position from committed position used on recovery. Offsets are not always contiguous, so an offset gap is not always an exact business record count. [KafkaConsumer API](https://kafka.apache.org/42/javadoc/org/apache/kafka/clients/consumer/KafkaConsumer.html)
 
-Mô hình đơn giản của lab:
+Simplified lab model:
 
 ~~~text
-E_p = mốc offset cuối mà nguồn đo sử dụng cho partition p
-C_p = committed next offset của group
+E_p = end offset used by the measurement source for partition p
+C_p = committed next offset of the group
 Lag_p = E_p - C_p
 ~~~
 
-Nếu E=1.000 và C=900 thì khoảng cách là 100. Phải giữ cùng quy ước “next offset”; không trộn với last-record offset.
+If `E=1,000` and `C=900`, the gap is `100`. Maintain a consistent "next offset" convention; do not mix it with last-record offset.
 
-Với transactional/read_committed, mốc nhìn thấy được có thể khác high watermark. Ghi isolation và semantics nguồn đo thay vì dùng một công thức cho mọi pipeline.
+With transactional/`read_committed` settings, visible offsets can differ from the high watermark. Document isolation level and measurement semantics rather than forcing one formula across all pipelines.
 
-Datadog Kafka Consumer check tính lag từ broker và consumer offsets; cần xác minh kafka.consumer_lag của đúng consumer_group và tránh nhiều check thu trùng. [Kafka Consumer Integration](https://docs.datadoghq.com/integrations/kafka-consumer/)
+Datadog's Kafka Consumer check calculates lag from broker and consumer offsets; verify `kafka.consumer_lag` for the exact `consumer_group` and avoid duplicate checks running on the same targets. [Kafka Consumer Integration](https://docs.datadoghq.com/integrations/kafka-consumer/)
 
-Client records-lag-max dựa trên current offset, không phải committed offset. Vì vậy nó có thể khác lag theo commit. [Kafka Monitoring](https://kafka.apache.org/41/operations/monitoring/)
+Client-side `records-lag-max` is based on current fetched offset rather than committed offset, so it can differ from committed lag. [Kafka Monitoring](https://kafka.apache.org/41/operations/monitoring/)
 
-Ba lớp cần đối chiếu:
+Three layers to reconcile:
 
-| Lớp | Điều nó cho biết |
+| Layer | What it tells you |
 | --- | --- |
-| Fetch/poll | Client đã nhận tới đâu |
-| Commit | Group đã lưu tiến độ tới đâu |
-| Completion | Nghiệp vụ thực hoàn tất tới đâu |
+| Fetch/poll | How far the client has read |
+| Commit | How far the group has saved progress |
+| Completion | How far actual business work has finished |
 
-## 6. Thu lag theo scope lab
+## 6. Collecting lag within lab scope
 
-Mảnh cấu hình minh họa, cần ghép vào deployment Agent phù hợp phiên bản:
+Illustrative configuration snippet to merge into an Agent deployment matching your version:
 
 ~~~yaml
 init_config: {}
 
 instances:
-  - kafka_connect_str: "<broker-lab>:9092"
+  - kafka_connect_str: "<lab-broker>:9092"
     consumer_groups:
       fulfillment-lab: {}
     tags:
@@ -140,9 +140,9 @@ instances:
       - kafka_cluster:lab-kafka
 ~~~
 
-Bổ sung TLS/SASL/ACL theo môi trường và sample của integration đang cài. Không chép credential vào bài nộp.
+Add TLS/SASL/ACLs according to your environment and the installed integration sample. Never copy credentials into submissions.
 
-Kiểm tra status và tags thực nhận trước khi tạo query:
+Check status and actual received tags before building queries:
 
 ~~~text
 sum:kafka.consumer_lag{env:lab,kafka_cluster:lab-kafka,consumer_group:fulfillment-lab} by {topic}
@@ -150,317 +150,317 @@ sum:kafka.consumer_lag{env:lab,kafka_cluster:lab-kafka,consumer_group:fulfillmen
 max:kafka.consumer_lag{env:lab,kafka_cluster:lab-kafka,consumer_group:fulfillment-lab} by {topic,partition}
 ~~~
 
-Query tổng chỉ có nghĩa khi mỗi partition trong scope được thu một lần. Max không sửa việc thu trùng tại nguồn.
+A sum query is only valid when each partition in scope is collected once. `max` does not fix duplicate collection at the source.
 
-Lag là gauge tại thời điểm/cửa sổ, không cộng qua thời gian rồi gọi là backlog hiện tại. Kiểm tra freshness; metric không xuất hiện không có nghĩa lag bằng zero.
+Lag is a point-in-time/window gauge—do not sum it over time and call it current backlog. Check freshness; a missing metric does not mean lag is zero.
 
-## 7. Instrument producer và consumer
+## 7. Instrumenting producer and consumer
 
-Producer phải phân biệt tạo event, gọi send và nhận ack. Không tăng published_success ngay khi enqueue vào client buffer nếu thành công được định nghĩa là đã có ack.
+The producer must distinguish creating an event, calling send, and receiving ack. Do not increment `published_success` right upon enqueuing to the client buffer if success means broker acknowledgment.
 
 ~~~text
-Tạo message_id và t_event
-Inject context bằng SDK hỗ trợ
-Gửi message
-Khi có kết quả:
-  ghi ack hoặc lỗi
-  ghi topic/partition/offset nếu có
-  tăng counter theo kết quả
-Đợi kết quả trong giới hạn và đóng producer đúng cách
+Create message_id and t_event
+Inject context with supported SDK
+Send message
+On result:
+  record ack or error
+  record topic/partition/offset if available
+  increment counter by outcome
+Wait for results within limits and close producer cleanly
 ~~~
 
-Consumer tham chiếu xử lý tuần tự, auto commit tắt:
+Reference consumer processing sequentially with auto-commit disabled:
 
 ~~~text
 poll batch
-cho từng record:
+for each record:
   extract/activate context
-  ghi t_start
-  xử lý công việc lab hữu hạn
-  ghi kết quả idempotent vào completion store
-  ghi t_done
-  phát metrics/logs theo hợp đồng
-  đóng scope
+  record t_start
+  execute bounded lab work
+  write idempotent outcome to completion store
+  record t_done
+  emit metrics/logs per contract
+  close scope
 
-chỉ commit phần đã hoàn tất
-ghi kết quả commit
+commit only completed progress
+record commit outcome
 ~~~
 
-Nếu xử lý lỗi, không commit vượt phần chưa hoàn tất. Mã giả không thay implementation đầy đủ về rebalance, ordering và failure.
+If processing fails, do not commit past incomplete records. Pseudocode does not replace full production handling of rebalances, ordering, and failures.
 
-Failure giữa side effect và commit có thể dẫn tới xử lý lại; thiết kế phải tính đến idempotency và bản lặp. [Kafka Design](https://kafka.apache.org/41/design/design/)
+Failures between side effects and commits can trigger reprocessing; design for idempotency and duplicates. [Kafka Design](https://kafka.apache.org/41/design/design/)
 
-Nếu dùng framework, kiểm tra ack mode có hiệu lực. Không đưa công việc sang thread pool rồi commit ngay chỉ để lag nhìn nhỏ hơn.
+If using a framework, verify the effective ack mode. Do not offload work onto a thread pool and commit immediately just to make lag look smaller.
 
-## 8. Phát custom metrics đúng boundary
+## 8. Emitting custom metrics at the right boundaries
 
-| Metric lab | Loại đại lượng | Ý nghĩa |
+| Lab metric | Quantity type | Meaning |
 | --- | --- | --- |
-| lab.orders.publish_success | Count | Gửi thành công theo hợp đồng ack |
-| lab.orders.completed | Count | Kết quả nghiệp vụ hoàn tất |
-| lab.orders.processing_seconds | Distribution | t_done - t_start |
-| lab.orders.end_to_end_seconds | Distribution | t_done - t_event |
-| lab.orders.in_flight | Gauge | Công việc đang xử lý |
-| lab.orders.internal_queue_depth | Gauge | Queue nội bộ nếu có |
-| lab.orders.failed_attempts | Count | Lần thử lỗi, khác message cuối cùng lỗi |
+| lab.orders.publish_success | Count | Successful sends per ack contract |
+| lab.orders.completed | Count | Completed business outcomes |
+| lab.orders.processing_seconds | Distribution | `t_done - t_start` |
+| lab.orders.end_to_end_seconds | Distribution | `t_done - t_event` |
+| lab.orders.in_flight | Gauge | Work currently in progress |
+| lab.orders.internal_queue_depth | Gauge | Internal queue depth if present |
+| lab.orders.failed_attempts | Count | Failed attempts, distinct from permanently failed messages |
 
-Tags gồm env, service, version, topic, consumer_group và outcome hữu hạn. Chỉ thêm partition khi có nhu cầu và hiểu số tổ hợp. Không thêm message_id, trace_id, offset hay key nghiệp vụ vào metric tags.
+Tags include `env`, `service`, `version`, `topic`, `consumer_group`, and bounded `outcome`. Add `partition` only when needed and when tag combination counts are understood. Never put `message_id`, `trace_id`, `offset`, or business keys into metric tags.
 
-Ví dụ dùng seconds: nguồn phải chuyển đúng đơn vị trước khi gửi. Không gửi milliseconds dưới tên seconds.
+Since the examples use seconds, the emitter must convert units properly before sending. Never send milliseconds under a metric named `seconds`.
 
-Xác minh type/aggregation của counter và khả năng percentile của distribution trên đường gửi. Không mặc định mỗi điểm count là một event hoặc mọi percentile đã có sẵn.
+Verify counter type/aggregation and distribution percentile support on the ingestion path. Do not assume every counter point is a single event or that percentiles are automatically enabled.
 
-## 9. Message chưa xong không có trong completed percentile
+## 9. Unfinished messages are absent from completed percentiles
 
-Distribution ghi tại t_done chỉ chứa message đã hoàn tất. Message đang chờ chưa đóng góp vào percentile.
+Distributions recorded at `t_done` contain only finished messages. Messages still waiting do not contribute to those percentiles yet.
 
-Đặt cạnh latency:
+Place alongside latency:
 
-- Publish success và completed unique.
-- Offset lag cùng tiến độ.
-- In-flight/queue nội bộ.
-- Tuổi công việc chưa xong nếu có nguồn đối chứng.
-- Failed attempts, retry và kết quả cuối.
+- Publish successes vs. unique completions.
+- Offset lag and commit progress.
+- In-flight / internal queue depth.
+- Age of unfinished work if a reconciliation source exists.
+- Failed attempts, retries, and final outcomes.
 
-Nếu consumer ngừng hoàn toàn, không có completion sample mới. Biểu đồ cũ hoặc trống không chứng minh độ trễ thấp.
+If the consumer stops completely, no new completion samples arrive. Stale or empty charts do not prove low latency.
 
-Manifest nguồn và completion store lab giúp tìm message chưa xong, rồi tính tuổi tại thời điểm quan sát. Chỉ làm khi timestamps đủ tin cậy.
+A source manifest and lab completion store let you spot unfinished messages and compute their current age at observation time—do this only when timestamps are trustworthy.
 
-Monitor cần missing-data policy phù hợp. Không thay thiếu dữ liệu bằng zero cho một phép đo đáng lẽ phải tiếp tục báo.
+Monitors need an appropriate missing-data policy. Never replace missing data with zero on a measurement that should keep reporting.
 
-## 10. Nối logs, traces và message
+## 10. Correlating logs, traces, and messages
 
-Với message mẫu, ghi message ID, topic/partition/offset, t_event/t_start/t_done, attempt/outcome và correlation IDs nếu có.
+For sample messages, record `message_id`, `topic`/`partition`/`offset`, `t_event`/`t_start`/`t_done`, `attempt`/`outcome`, and correlation IDs if present.
 
-Kiểm tra producer span và consumer span có đúng danh tính, carrier được truyền và context active trong phần công việc. Quan hệ có thể là parent hoặc span link theo instrumentation, không chỉ dựa trên cùng message ID.
+Verify producer and consumer spans carry proper identities, context carriers are propagated, and context is active during processing. Relationships can be parent-child or span links depending on instrumentation—not merely sharing the same message ID.
 
-Log xử lý cần dùng ID từ context hiện tại. Một consumer span chỉ bao quanh poll chưa chắc đo phần handler/downstream.
+Processing logs must draw IDs from the active context. A consumer span wrapping only `poll` may fail to cover the handler and downstream work.
 
-Không mặc định một trace luôn chứa mọi batch/retry hoặc mọi chặng pipeline dài. Ghi mô hình hỗ trợ, thời gian và sampling/indexing.
+Do not assume a single trace always holds every batch, retry, or long pipeline hop. Document supported linkage models, timestamps, and sampling/indexing.
 
-Nếu message xử lý được nhưng trace tách, xem propagation trước. Nếu span mới thấy nhưng không tìm lại được, kiểm tra chế độ tìm kiếm và retention.
+If messages process properly while traces split apart, check propagation first. If fresh spans appear briefly and vanish later, check search modes and retention.
 
-## 11. Data Streams Monitoring nếu môi trường hỗ trợ
+## 11. Data Streams Monitoring when supported
 
-DSM quan sát pipeline qua client instrumentation, gồm đường đi, throughput và latency. Nó có yêu cầu SDK/công nghệ; không mặc định upstream OpenTelemetry SDK tạo cùng dữ liệu DSM. [Data Streams Monitoring](https://docs.datadoghq.com/data_streams/)
+DSM observes pipelines through client instrumentation, tracking paths, throughput, and latency. It has specific SDK/technology requirements; do not assume an upstream OpenTelemetry SDK produces identical DSM data. [Data Streams Monitoring](https://docs.datadoghq.com/data_streams/)
 
-Với đường Java được hỗ trợ, tài liệu hướng dẫn:
+For a supported Java path, documentation specifies:
 
 ~~~text
 DD_DATA_STREAMS_ENABLED=true
 DD_TRACE_REMOVE_INTEGRATION_SERVICE_NAMES_ENABLED=true
 ~~~
 
-Xác minh phiên bản library/SDK, đặc biệt giới hạn lag generation, rồi kiểm tra dữ liệu thực. [Setup DSM for Java](https://docs.datadoghq.com/data_streams/setup/language/java/)
+Verify library/SDK versions—especially lag generation limits—and validate with live data. [Setup DSM for Java](https://docs.datadoghq.com/data_streams/setup/language/java/)
 
-Chọn đúng env/time, xem producer-topic-consumer và đối chiếu edge latency với phép đo lab. Khả năng Kafka phụ thuộc integration/phiên bản đang dùng. [DSM for Kafka](https://docs.datadoghq.com/data_streams/setup/technologies/kafka/)
+Select the right `env`/time range, inspect producer-topic-consumer edges, and compare edge latency with lab measurements. Kafka capabilities depend on integration and version in use. [DSM for Kafka](https://docs.datadoghq.com/data_streams/setup/technologies/kafka/)
 
-Không ép số DSM bằng custom end-to-end nếu boundary khác. Một phép đo tới receive khác phép đo tới side effect nghiệp vụ hoàn tất. Nếu chưa có DSM, vẫn hoàn thành lab bằng lag, timestamps, metrics, logs và traces; ghi giới hạn.
+Do not force DSM numbers to match custom end-to-end metrics if boundaries differ. Measuring up to message receipt differs from measuring up to completed business side effects. Without DSM, you can still complete the lab using lag, timestamps, metrics, logs, and traces while noting the limit.
 
-## 12. Dashboard phục vụ điều tra
+## 12. Investigation dashboard
 
-| Nhóm | Nội dung |
+| Group | Content |
 | --- | --- |
 | Input | Publish success/error rate, message size |
-| Offsets | Tổng lag, max lag, lag theo partition |
-| Progress | Commit và completed progress |
+| Offsets | Total lag, max lag, lag per partition |
+| Progress | Commit and completed progress |
 | Processing | Duration, failed attempts, dependency latency |
 | End-to-end | Distribution, pending age, completeness |
 | Internal | Queue, in-flight, pool |
 | Runtime | CPU, GC, memory, network |
 | Events | Deploy, slow mode, restart, rebalance |
 
-Kafka Broker integration cung cấp góc nhìn broker/JMX, khác check đọc consumer offsets; chọn integration phù hợp hosting. [Kafka Broker Integration](https://docs.datadoghq.com/integrations/kafka/)
+The Kafka Broker integration provides broker/JMX visibility, separate from the check reading consumer offsets; choose the integration matching your hosting setup. [Kafka Broker Integration](https://docs.datadoghq.com/integrations/kafka/)
 
-Giữ panel tổng và panel phân rã. Không cộng lag của các group độc lập rồi gọi đó là backlog duy nhất của nghiệp vụ.
+Keep both summary panels and breakdown panels. Never sum lag across independent consumer groups and call it one single business backlog.
 
-Mọi panel cần scope, đơn vị, cách tổng hợp và freshness. Bắt đầu từ tên/tag thực nhận, không dựng query theo tên đoán trước.
+Every panel needs scope, unit, aggregation, and freshness. Build queries from verified received names/tags rather than guessing names in advance.
 
-## 13. Lượt A: baseline
+## 13. Run A: baseline
 
-Chọn input thấp hơn năng lực consumer đã quan sát. Giữ message size cố định và phân phối key qua nhiều partition.
+Choose an input rate well below observed consumer capacity. Hold message size constant and distribute keys across partitions.
 
-Ví dụ kế hoạch hữu hạn: 1.200 message ở khoảng 20 message/giây, nếu lab đủ tài nguyên. Ghi số ack thực thành công, không chỉ số vòng lặp producer.
+Example bounded plan: 1,200 messages at ~20 messages/second if lab resources allow. Record actual successful acks, not just producer loop iterations.
 
-Thu:
+Collect:
 
 ~~~text
-Cửa sổ UTC và tập message
-Số partitions/consumers, assignment và commit policy
+UTC window and message set
+Partition/consumer counts, assignment, and commit policy
 Input/ack/completed/attempts
-Lag tổng/max/partition
+Total/max/per-partition lag
 Processing/E2E/pending age
 Missing/duplicate outcomes
 ~~~
 
-Kỳ vọng lag dao động theo poll/commit rồi về mức nền. Không yêu cầu zero ở mọi điểm. Completion store cần khớp tập message được kỳ vọng sau đủ thời gian.
+Expect lag to oscillate slightly with poll/commit cycles and return to baseline. Do not demand exact zero at every point. The completion store should match the expected message set after sufficient settle time.
 
-Kiểm tra clock và metric boundaries trước khi gây chậm. Nếu baseline chưa đúng, sửa quan sát trước.
+Verify clocks and metric boundaries before injecting slowdown. If baseline observations are broken, fix observability first.
 
-## 14. Lượt B: consumer chậm
+## 14. Run B: slow consumer
 
-Thêm delay hữu hạn hoặc dependency thử chậm trong handler lab. Giữ producer theo kế hoạch và ghi đây là lỗi mô phỏng.
+Add a bounded delay or slow test dependency in the lab handler. Keep the producer on schedule and mark this as a simulated fault.
 
-Chọn thời hạn, ví dụ 60 giây, cùng điều kiện dừng về lag, tài nguyên và ảnh hưởng ngoài scope.
+Set a duration—say 60 seconds—along with stop conditions for lag, resources, and out-of-scope impact.
 
-Quan sát: processing tăng, completion có thể thấp hơn input, lag tăng, message chờ lâu và end-to-end tăng. Broker có thể vẫn khỏe nếu bottleneck ở handler.
+Observations: processing time climbs, completion rate may drop below input rate, lag grows, pending messages age, and end-to-end latency climbs. The broker may remain healthy if the bottleneck sits in the handler.
 
-Batch quá lâu có thể ảnh hưởng nhịp poll; đọc max.poll.interval.ms/max.poll.records theo client/group protocol thực tế thay vì tăng timeout để che không tiến triển. [Kafka Consumer Configs](https://kafka.apache.org/41/configuration/consumer-configs/)
+Overly slow batches can violate poll cadences; read `max.poll.interval.ms` and `max.poll.records` per actual client/group protocol instead of blindly raising timeouts to hide lack of progress. [Kafka Consumer Configs](https://kafka.apache.org/41/configuration/consumer-configs/)
 
-Nếu gây rebalance ngoài mục tiêu, ghi hiệu ứng đó riêng. Đừng quy mọi thay đổi lag cho duration handler.
+If unintended rebalances occur, document that effect separately. Do not attribute every lag shift solely to handler duration.
 
-## 15. Ước lượng và kiểm tra thời gian bắt kịp
+## 15. Estimating and checking catch-up time
 
-Mô hình giản lược:
+Simplified model:
 
 ~~~text
-λ = tốc độ message mới
-μ = tốc độ hoàn tất bền vững
+λ = arrival rate of new messages
+μ = sustainable completion rate
 dBacklog/dt ≈ λ - μ
 
 Drain time ≈ Backlog / (μ_recovery - λ)
 ~~~
 
-Cần μ_recovery > λ và tốc độ đủ ổn định. Chỉ dùng offset lag như số công việc khi tập dữ liệu/quy ước cho phép đối chiếu.
+Requires `μ_recovery > λ` and reasonably steady rates. Use offset lag as work count only when dataset and conventions justify that equivalence.
 
-Ví dụ giả định:
-
-~~~text
-Input 20 message/giây
-Completion lúc chậm 10 message/giây trong 60 giây
-Backlog tăng ≈ (20 - 10) × 60 = 600 message
-
-Sau khôi phục completion 50 message/giây, input vẫn 20
-Xả ròng 30 message/giây
-Thời gian lý tưởng ≈ 600 / 30 = 20 giây
-~~~
-
-Báo số thực. Batch, retry, partition skew và dependency có thể làm khác ước lượng.
-
-Không lấy lag chia một input rate bất kỳ rồi gọi là latency chính xác. Đó là ước lượng có giả định; end-to-end cần boundary timestamp rõ.
-
-## 16. Lượt C: phục hồi và đối chiếu dữ liệu
-
-Bỏ slow mode. Ghi producer tiếp tục hay dừng ở mốc nào vì hai trường hợp xả khác nhau.
-
-Kiểm tra ba mốc:
-
-1. Xử lý message mới về thời gian bình thường.
-2. Backlog và pending age về mức nền.
-3. Tập message thử được đối chiếu.
-
-Processing có thể bình thường trước khi E2E bình thường: message cũ đã chờ lâu vẫn ghi E2E lớn khi hoàn tất.
-
-Đếm unique completion và attempts riêng. Xác minh side effect idempotent khi có retry. Không reset offsets lên cuối để làm lag zero; đó là bỏ qua công việc, không phải bắt kịp.
-
-Nếu lag về zero nhưng completion store thiếu, xem commit policy, filter, lỗi và nguồn đo. Không đóng lab chỉ vì một panel xanh.
-
-## 17. Lượt D: partition lệch tải
-
-Giữ tổng input nhưng đổi keys trong phạm vi lab để phần lớn message về một partition. Xác minh phân bố thực, không chỉ giả định từ key.
-
-So lag/rate theo partition, assignment, tải consumer và completion. Một partition nóng có thể chậm trong khi toàn nhóm còn CPU rảnh.
-
-Trong group thông thường, một partition được giao một consumer tại một thời điểm; thêm consumer không tự chia việc của partition nóng. [KafkaConsumer API](https://kafka.apache.org/42/javadoc/org/apache/kafka/clients/consumer/KafkaConsumer.html)
-
-Không đổi partitions/key của topic thật trong bài. Những thay đổi ấy liên quan ordering và phân phối cần kế hoạch riêng.
-
-Kết luận phải chỉ rõ bottleneck là phân bố, năng lực xử lý partition hay dependency chung, không chỉ nói thiếu consumer.
-
-## 18. Lượt E: lag thấp nhưng nghiệp vụ trễ
-
-Mô phỏng trên giấy hoặc bằng biến thể lab riêng: consumer poll nhanh, enqueue vào queue nội bộ rồi commit trước khi task hoàn tất.
-
-Có thể thấy:
+Hypothetical example:
 
 ~~~text
-Fetch/commit lag thấp
-Internal queue tăng
-Completed rate thấp hơn input
-Pending age và E2E tăng
+Input 20 messages/second
+Slow completion 10 messages/second for 60 seconds
+Backlog growth ≈ (20 - 10) × 60 = 600 messages
+
+Post-recovery completion 50 messages/second, input still 20
+Net drain 30 messages/second
+Ideal drain time ≈ 600 / 30 = 20 seconds
 ~~~
 
-Nếu crash sau commit trước side effect, tiến độ lưu không còn phản ánh kết quả nghiệp vụ theo thiết kế cần có.
+Report actual measured numbers. Batching, retries, partition skew, and dependencies can shift results away from simple estimates.
 
-Đây không phải cách tối ưu. Khôi phục policy đúng và kiểm soát queue/backpressure. Với xử lý song song, không commit vượt khoảng chưa hoàn tất chỉ vì record phía sau đã xong.
+Do not divide lag by an arbitrary input rate and call it exact latency. That is a rough model with assumptions; true end-to-end latency requires explicit boundary timestamps.
 
-Thay commit interval có thể làm đường lag khác nhưng không tự làm người dùng nhận kết quả sớm hơn. So cả completed progress và E2E.
+## 16. Run C: recovery and data reconciliation
 
-## 19. Retry, poison message và kết quả cuối
+Disable slow mode. Record whether the producer stayed running or stopped at a specific timestamp, because those two drain cases behave differently.
 
-Tách message unique khỏi processing attempts. Ghi failed attempts, số retry, backoff, tuổi event gốc và outcome cuối.
+Check three milestones:
 
-Một message vào dead-letter không tự được tính là nghiệp vụ thành công. Nó là kết quả khác, cần owner và cách xử lý.
+1. New messages return to normal processing times.
+2. Backlog and pending age return to baseline.
+3. The test message set is fully reconciled.
 
-Không cập nhật event timestamp để giấu tuổi retry. Không dùng attempt ID vô hạn trong metric tags. Giữ thông tin chi tiết ở log/trace/store.
+Processing time can normalize before E2E normalizes: older messages that waited in backlog still record high E2E when they finally complete.
 
-Trong lab, giới hạn retry và thời gian. Một poison message có thể giữ partition hoặc làm tải retry lớn hơn input; cần quan sát phần này trước khi thêm consumer.
+Count unique completions separately from attempts. Verify side effects remained idempotent under retries. Never reset offsets to `latest` to force lag to zero—that skips work rather than catching up.
 
-## 20. Cảnh báo và runbook
+If lag reaches zero while the completion store shows missing items, inspect commit policy, filters, errors, and measurement sources. Never close a lab simply because a panel turned green.
 
-| Tín hiệu | Hành động đầu |
+## 17. Run D: skewed partition load
+
+Keep total input constant while altering keys within lab scope so most messages route to a single partition. Verify the actual partition distribution rather than assuming from key logic alone.
+
+Compare per-partition lag/rate, consumer assignments, consumer load, and completions. One hot partition can lag heavily while the rest of the consumer group has idle CPU.
+
+In a standard group, each partition is assigned to only one consumer at a time; adding more consumers does not automatically split work on a hot partition. [KafkaConsumer API](https://kafka.apache.org/42/javadoc/org/apache/kafka/clients/consumer/KafkaConsumer.html)
+
+Do not alter partitions or keys on real topics in this exercise. Changes affecting ordering and distribution require separate planning.
+
+Conclusions must state clearly whether the bottleneck is distribution, single-partition throughput, or a shared dependency—not just "not enough consumers."
+
+## 18. Run E: low lag yet delayed business completion
+
+Simulate on paper or in a separate lab variant: the consumer polls rapidly, enqueues onto an internal queue, and commits before tasks finish.
+
+Observed pattern:
+
+~~~text
+Fetch/commit lag low
+Internal queue climbs
+Completed rate falls behind input
+Pending age and E2E climb
+~~~
+
+If a crash happens after commit and before side effects finish, saved offsets no longer reflect true business progress as designed.
+
+This is not an optimization. Restore proper commit policies and manage queues/backpressure. With parallel processing, never commit past incomplete records just because a later record finished first.
+
+Changing commit intervals can change lag chart shapes without delivering outcomes to users any faster. Always compare both completed progress and E2E.
+
+## 19. Retries, poison messages, and final outcomes
+
+Separate unique messages from processing attempts. Track failed attempts, retry counts, backoff, original event age, and final outcome.
+
+A message routed to a dead-letter topic is not automatically counted as a business success. It is a distinct outcome requiring an owner and remediation process.
+
+Never overwrite event timestamps to hide retry age. Never put unbounded attempt IDs into metric tags. Keep detailed per-attempt info in logs, traces, or stores.
+
+In the lab, bound retries and runtime. A single poison message can stall a partition or generate retry load exceeding fresh input; observe this before adding more consumers.
+
+## 20. Alerting and runbook
+
+| Signal | First action |
 | --- | --- |
-| Lag cao kéo dài/không giảm | So input-completion và phân rã partition |
-| E2E vượt mục tiêu | Chọn message/trace, tách chờ và xử lý |
-| Publish còn nhưng không completed | Kiểm tra consumer/dependency/telemetry |
-| Partition lệch | Xem key, assignment và handler |
-| Retry/error tăng | Xác định failure class và policy |
+| Sustained high or non-draining lag | Compare input vs. completion and break down by partition |
+| E2E exceeds target | Pick sample message/trace and separate wait vs. processing |
+| Publishing continues while completions stop | Check consumer, dependencies, and telemetry |
+| Partition skew | Inspect keys, partition assignments, and handler |
+| Retries/errors spike | Identify failure class and retry policy |
 
-Ngưỡng/cửa sổ theo workload lab, nhịp check và commit. Dùng tuyến notification thử đã thống nhất nếu kiểm tra cảnh báo.
+Set thresholds and windows based on lab workload, check intervals, and commit cadence. Use an agreed test notification channel when testing alerts.
 
 Runbook:
 
-1. Xác minh freshness, cluster/topic/group và semantics nguồn lag.
-2. Xem input, message size/mix và deployment.
-3. Tách theo partition, assignment/rebalance.
-4. So fetched, committed, completed.
-5. Xem queue, processing, dependency và retry.
-6. Chọn message/trace mẫu.
-7. Kiểm tra resource consumer/broker.
-8. Thử thay đổi có phạm vi, giữ correctness.
-9. Xác minh xả backlog, E2E và completeness.
-10. Ghi nguyên nhân, timeline và việc tiếp tục.
+1. Verify freshness, cluster/topic/group, and lag source semantics.
+2. Check input rate, message size/mix, and recent deployments.
+3. Break down by partition and inspect assignments/rebalances.
+4. Compare fetched, committed, and completed counts.
+5. Inspect queues, processing time, dependencies, and retries.
+6. Pick a sample message and trace.
+7. Check consumer and broker resources.
+8. Test a scoped change while preserving correctness.
+9. Verify backlog drain, E2E recovery, and completeness.
+10. Document root cause, timeline, and follow-ups.
 
-Không restart tất cả hoặc tăng concurrency trước khi lưu bằng chứng và hiểu bottleneck.
+Do not restart everything or bump concurrency before saving evidence and understanding the bottleneck.
 
-## 21. Báo cáo nghiệm thu
+## 21. Verification report
 
 ~~~text
-Kiến trúc và phiên bản broker/client/SDK/Agent
+Architecture and broker/client/SDK/Agent versions
 Topic/group/partitions/consumers
 Tags, assignment, commit policy, isolation level
-Định nghĩa t_event/t_start/t_done/t_commit
-Nguồn lag và quy ước offset
-Clock/đơn vị, workload, keys, message size
-Cửa sổ UTC của từng lượt
+Definitions of t_event/t_start/t_done/t_commit
+Lag source and offset convention
+Clocks/units, workload, keys, message size
+UTC windows for each run
 
-Baseline / slow / recovery / skew / commit mô phỏng
+Baseline / slow / recovery / skew / simulated commit
 Input/ack/completed/attempts
-Lag tổng/max/partition
+Total/max/per-partition lag
 Processing/E2E/pending age
-Trace/log mẫu
-DSM nếu có và boundary
+Sample traces/logs
+DSM if available and boundaries
 Missing/duplicate outcomes
-Ước lượng và thời gian xả thực
-Nguyên nhân, biện pháp và giới hạn
-Cấu hình tạm đã kết thúc
+Estimated vs. actual drain time
+Root cause, mitigation, and limits
+Temporary configurations ended
 ~~~
 
-Không biến số dự báo thành kết quả đo. Nếu thiếu DSM hoặc metric không hỗ trợ, ghi nguồn đối chứng và giới hạn.
+Never present forecasted estimates as measured results. If DSM or a metric is unavailable, document the alternative verification source and limitations.
 
-Bài đạt khi bạn giải thích được nguồn lag, đo đúng thời gian, chứng minh đợt backlog và phục hồi mà không bỏ qua công việc. Topic/group và tags phải đúng; retry/unique outcomes được phân biệt; tải thử và slow mode đã kết thúc.
+The lab succeeds when you can explain the lag source, measure timestamps accurately, demonstrate backlog growth and clean recovery without skipping work, confirm topic/group/tags, distinguish retries from unique outcomes, and shut down test traffic and slow mode.
 
-## 22. Tự kiểm tra
+## 22. Self-check
 
-1. Vì sao fetch lag và committed lag khác nhau?
-2. Vì sao offset lag không luôn bằng số record nghiệp vụ?
-3. Processing bình thường nhưng E2E cao xảy ra thế nào?
-4. Lag zero nhưng queue lớn cho biết điều gì?
-5. Completed percentile bỏ sót message chưa xong ra sao?
-6. Khi nào thêm consumer không giúp partition nóng?
-7. Vì sao reset offset không chứng minh phục hồi?
-8. Dead-letter có được tính success không?
-9. Tăng commit frequency có bảo đảm giảm E2E không?
-10. Cần giả định gì để ước lượng thời gian xả?
+1. Why do fetch lag and committed lag differ?
+2. Why does offset lag not always equal the exact number of business records?
+3. How can processing time look normal while E2E stays high?
+4. What does zero lag alongside a growing internal queue tell you?
+5. How do completed percentiles miss unfinished messages?
+6. When does adding more consumers fail to help a hot partition?
+7. Why does resetting offsets not prove recovery?
+8. Should a dead-letter outcome count as a success?
+9. Does increasing commit frequency guarantee lower E2E?
+10. Which assumptions are required to estimate drain time?
 
-Quan sát một luồng message cần cả tiến độ broker, trạng thái xử lý và kết quả đầu cuối. Đặt ba lớp này cạnh logs/traces và tài nguyên giúp tìm bottleneck, chọn biện pháp đúng và kiểm chứng kết quả nghiệp vụ thực sự đến sớm hơn.
+Observing a message pipeline requires broker progress, processing state, and end-to-end business outcomes. Putting these three layers alongside logs/traces and resource metrics pinpoints bottlenecks, guides safe fixes, and verifies that users actually receive results sooner.

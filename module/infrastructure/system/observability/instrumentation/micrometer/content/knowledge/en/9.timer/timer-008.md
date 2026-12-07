@@ -1,56 +1,56 @@
-# Đồng hồ đơn điệu và đồng hồ thời gian thực trong việc đo thời lượng
+# Monotonic Clock vs. Wall Clock in Measuring Duration
 
-Đo thời lượng là xác định khoảng thời gian trôi qua giữa hai thời điểm. Trong Java, cần phân biệt **đồng hồ đơn điệu (monotonic clock)** với **đồng hồ thời gian thực (wall clock)**. Hai loại đồng hồ trả về giá trị thời gian với mục đích khác nhau: đồng hồ đơn điệu phù hợp để đo elapsed time; đồng hồ thời gian thực phù hợp để ghi timestamp có thể đối chiếu với lịch và các hệ thống khác.
+Measuring duration means determining the time elapsed between two points. In Java, you must distinguish a **monotonic clock** from a **wall clock**. The two clock types return time values for different purposes: a monotonic clock is suited for measuring elapsed time; a wall clock is suited for recording timestamps that can be correlated with a calendar and other systems.
 
-Sự phân biệt này đặc biệt quan trọng khi dùng Micrometer Timer. Nếu đo một thao tác bằng cách lấy timestamp bắt đầu và kết thúc từ wall clock, việc đồng bộ thời gian hệ thống, chỉnh giờ thủ công hoặc các điều chỉnh của máy chủ có thể làm kết quả bị âm hoặc sai lệch. Timer cần đo khoảng thời gian bằng nguồn thời gian đơn điệu để số liệu latency đáng tin cậy.
+This distinction is especially important when using Micrometer `Timer`. If you measure an operation by taking start and end timestamps from a wall clock, system time synchronization, manual clock adjustments, or host adjustments can produce negative or inaccurate results. A Timer needs to measure intervals using a monotonic time source so latency metrics remain reliable.
 
-## 1. Hai loại đồng hồ giải quyết hai bài toán khác nhau
+## 1. Two Clock Types Solve Two Different Problems
 
-### Đồng hồ đơn điệu: đo khoảng thời gian đã trôi qua
+### Monotonic Clock: Measuring Elapsed Time
 
-Đồng hồ đơn điệu là nguồn thời gian chỉ tiến về phía trước theo cách phù hợp để đo elapsed time. Trong Java, API tiêu chuẩn là System.nanoTime().
+A monotonic clock is a time source that only moves forward in a way suited for measuring elapsed time. In Java, the standard API is `System.nanoTime()`.
 
 ~~~java
 long startedAt = System.nanoTime();
 
-// Thực hiện công việc cần đo.
+// Perform the work to measure.
 performOperation();
 
 long elapsedNanos = System.nanoTime() - startedAt;
 ~~~
 
-Giá trị trả về của nanoTime không phải timestamp tính từ epoch. Điểm bắt đầu của nó là tùy ý và có thể khác giữa các lần chạy JVM. Vì vậy:
+The return value of `nanoTime` is not a timestamp measured from an epoch. Its origin is arbitrary and can vary across JVM runs. Therefore:
 
-- Chỉ dùng hiệu giữa hai lần đọc để tính thời lượng.
-- Không chuyển trực tiếp giá trị nanoTime thành ngày giờ.
-- Không so sánh giá trị nanoTime giữa hai tiến trình hoặc hai máy.
-- Không lưu nanoTime như timestamp nghiệp vụ để tra cứu về sau.
+- Only use the difference between two readings to calculate duration.
+- Do not convert a `nanoTime` value directly into a date and time.
+- Do not compare `nanoTime` values across two processes or two machines.
+- Do not store `nanoTime` as a business timestamp for later lookup.
 
-Đơn vị trả về là nanosecond. Độ phân giải của nguồn đo phụ thuộc hệ điều hành và phần cứng; việc API trả số nanosecond không có nghĩa phép đo luôn chính xác đến từng nanosecond.
+The returned unit is nanoseconds. The resolution of the measurement source depends on the operating system and hardware; the API returning nanoseconds does not mean measurements are always accurate to the single nanosecond.
 
-### Đồng hồ thời gian thực: ghi nhận một thời điểm trên lịch
+### Wall Clock: Recording a Point on the Calendar
 
-System.currentTimeMillis() trả về số mili giây từ epoch Unix (1970-01-01T00:00:00Z). Java cũng cung cấp Instant.now() để biểu diễn một thời điểm theo UTC:
+`System.currentTimeMillis()` returns milliseconds since the Unix epoch (`1970-01-01T00:00:00Z`). Java also provides `Instant.now()` to represent a point in time in UTC:
 
 ~~~java
 long epochMillis = System.currentTimeMillis();
 Instant occurredAt = Instant.now();
 ~~~
 
-Wall clock phù hợp cho các mục đích như:
+A wall clock is suited for purposes such as:
 
-- Ghi thời điểm đơn hàng được tạo.
-- Gắn timestamp cho log hoặc audit event.
-- Đối chiếu thời điểm xảy ra sự cố giữa nhiều dịch vụ.
-- Hiển thị ngày giờ cho người dùng theo múi giờ tương ứng.
+- Recording when an order was created.
+- Attaching timestamps to logs or audit events.
+- Correlating when an incident occurred across multiple services.
+- Displaying date and time to users in their local time zone.
 
-Wall clock có thể được điều chỉnh bởi NTP, quản trị viên, hypervisor hoặc môi trường chạy. Thời gian có thể nhảy tiến hoặc lùi. Vì vậy, lấy hiệu giữa hai lần đọc currentTimeMillis() không phải cách đáng tin cậy để đo latency.
+A wall clock can be adjusted by NTP, administrators, a hypervisor, or the runtime environment. Time can jump forward or backward. Therefore, taking the difference between two `currentTimeMillis()` readings is not a reliable way to measure latency.
 
-Múi giờ chỉ ảnh hưởng cách hiển thị và chuyển đổi timestamp sang giờ địa phương; bản thân việc đổi múi giờ không làm thay đổi epoch timestamp. Điều có thể làm phép đo wall clock sai là đồng hồ hệ thống thực sự bị điều chỉnh.
+Time zones only affect how timestamps are formatted and converted to local time; changing a time zone itself does not alter the epoch timestamp. What can break wall-clock duration measurements is the system clock actually being adjusted.
 
-## 2. Vì sao không nên đo duration bằng currentTimeMillis()?
+## 2. Why Shouldn't You Measure Duration with currentTimeMillis()?
 
-Một cách đo dễ viết nhưng không an toàn:
+An easy-to-write but unsafe way to measure:
 
 ~~~java
 long startedAt = System.currentTimeMillis();
@@ -60,11 +60,11 @@ performOperation();
 long elapsedMillis = System.currentTimeMillis() - startedAt;
 ~~~
 
-Giả sử thao tác bắt đầu lúc wall clock chỉ 10:00:05.000. Trong lúc chạy, đồng hồ hệ thống được điều chỉnh lùi 2 giây. Khi thao tác kết thúc, wall clock chỉ 10:00:04.500. Phép trừ cho kết quả -500 ms dù thao tác thực tế đã mất 1,5 giây.
+Suppose an operation starts when the wall clock reads 10:00:05.000. While it is running, the system clock is adjusted backward by 2 seconds. When the operation finishes, the wall clock reads 10:00:04.500. Subtraction yields -500 ms even though the operation actually took 1.5 seconds.
 
-Nếu đồng hồ nhảy tiến, duration có thể lớn hơn thực tế. Nếu đồng hồ được đồng bộ bằng cách điều chỉnh từ từ (slew), tốc độ trôi của wall clock trong khoảng đo cũng có thể khác tốc độ thời gian thực. Những sai lệch này ảnh hưởng trực tiếp đến latency, timeout, percentile và cảnh báo.
+If the clock jumps forward, the duration can appear larger than reality. If the clock is synchronized by gradually slewing, the wall clock's rate of change during the measurement interval can also differ from real time. These discrepancies directly impact latency, timeouts, percentiles, and alerts.
 
-Dùng System.nanoTime() cho elapsed duration:
+Use `System.nanoTime()` for elapsed duration:
 
 ~~~java
 long startedAt = System.nanoTime();
@@ -75,15 +75,15 @@ long elapsedNanos = System.nanoTime() - startedAt;
 long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(elapsedNanos);
 ~~~
 
-Phép trừ hai giá trị nanoTime là cách sử dụng được Java khuyến nghị. Không cần đổi từng timestamp sang mili giây trước khi trừ; giữ hiệu ở nanosecond rồi đổi đơn vị ở bước cuối để tránh mất độ chính xác do làm tròn sớm.
+Subtracting two `nanoTime` values is Java's recommended usage. You do not need to convert each timestamp to milliseconds before subtracting; keep the difference in nanoseconds and convert units at the final step to avoid precision loss from premature rounding.
 
-## 3. Micrometer Timer đo thời lượng bằng clock đơn điệu
+## 3. Micrometer Timer Measures Duration Using a Monotonic Clock
 
-Timer là meter dành cho các thao tác có thời lượng. Ngoài tổng thời gian và số lần ghi nhận, tùy registry và cấu hình, Timer còn có thể cung cấp histogram, percentile hoặc giá trị max. Đây là cơ sở để phân tích latency và phân phối thời gian xử lý.
+`Timer` is a meter for operations that have a duration. Beyond total time and recording count, depending on the registry and configuration, a Timer can also provide histograms, percentiles, or a max value. This forms the basis for analyzing latency and processing-time distributions.
 
-Micrometer cung cấp Clock abstraction với cả wall time và monotonic time. Khi đo thời lượng, Timer và Timer.Sample sử dụng monotonic time của clock thuộc registry để tính khoảng thời gian. Người dùng không cần tự lấy timestamp wall clock rồi trừ chúng.
+Micrometer provides a `Clock` abstraction with both wall time and monotonic time. When measuring durations, `Timer` and `Timer.Sample` use the registry clock's monotonic time to compute the interval. Users do not need to manually capture wall-clock timestamps and subtract them.
 
-Ví dụ dùng Timer.record:
+Example using `Timer.record`:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -106,11 +106,11 @@ public class InventoryService {
 }
 ~~~
 
-Timer.record(Supplier) đo thời gian thực thi của hàm và trả về kết quả. Nếu hàm ném exception, thời lượng thực thi vẫn được ghi nhận trước khi exception được truyền tiếp. Điều này hữu ích khi muốn latency phản ánh cả những lần xử lý thất bại; nếu cần phân tích kết quả, có thể thêm tag outcome có tập giá trị hữu hạn.
+`Timer.record(Supplier)` measures the execution time of the function and returns the result. If the function throws an exception, the execution duration is still recorded before the exception is propagated. This is useful when latency should reflect failed executions as well; if outcome analysis is needed, you can add an `outcome` tag with a bounded value set.
 
-### Dùng Timer.Sample khi chỉ biết tag sau khi thao tác kết thúc
+### Using Timer.Sample When Tags Are Only Known After the Operation Finishes
 
-Có trường hợp chỉ xác định được outcome sau khi gọi dịch vụ bên ngoài. Timer.Sample cho phép bắt đầu đo trước, rồi chọn Timer đích khi dừng:
+Sometimes the outcome is only determined after calling an external service. `Timer.Sample` lets you start measuring upfront and then select the target Timer when stopping:
 
 ~~~java
 Timer.Sample sample = Timer.start(registry);
@@ -129,26 +129,26 @@ try {
 }
 ~~~
 
-Timer.Sample ghi lại thời điểm bắt đầu bằng monotonic clock của registry. Khi gọi stop(), Micrometer tính thời gian đã trôi qua và ghi vào Timer được chọn. Ví dụ trên phân loại latency theo outcome. Trong ứng dụng thật, hãy bảo đảm các giá trị tag như success và failure là hữu hạn; không đưa exception message hoặc request ID vào tag.
+`Timer.Sample` records the start point using the registry's monotonic clock. When `stop()` is called, Micrometer computes elapsed time and records it into the selected Timer. The example above classifies latency by `outcome`. In real applications, ensure tag values like `success` and `failure` are bounded; do not put exception messages or request IDs into tags.
 
-Với tác vụ bất đồng bộ, có thể tạo Sample trước khi gửi công việc và gọi stop ở callback hoàn tất. Sample phải được giữ cho đến khi thao tác kết thúc; không đo bằng cách lấy wall-clock timestamp ở thread gửi rồi trừ timestamp ở thread nhận.
+For asynchronous tasks, you can create a `Sample` before dispatching work and call `stop` in the completion callback. The `Sample` must be retained until the operation ends; do not measure by taking a wall-clock timestamp on the submitting thread and subtracting a timestamp on the receiving thread.
 
-## 4. Clock của Micrometer và vai trò của registry
+## 4. Micrometer's Clock and the Role of the Registry
 
-Micrometer định nghĩa Clock để tách việc đọc thời gian khỏi logic meter. Clock cung cấp hai khái niệm:
+Micrometer defines `Clock` to decouple time reading from meter logic. `Clock` provides two concepts:
 
-| Khái niệm | Mục đích | Ví dụ Java tương ứng |
+| Concept | Purpose | Corresponding Java Example |
 |---|---|---|
-| wallTime | Timestamp theo epoch để xác định thời điểm | System.currentTimeMillis() |
-| monotonicTime | Đo thời gian đã trôi qua | System.nanoTime() |
+| `wallTime` | Epoch-based timestamp to identify a point in time | `System.currentTimeMillis()` |
+| `monotonicTime` | Measuring elapsed time | `System.nanoTime()` |
 
-Timer cần monotonicTime để tính duration. Các thành phần cần timestamp hoặc ranh giới thời gian theo lịch có thể dùng wallTime. Nhờ abstraction này, registry và môi trường kiểm thử có thể cung cấp clock phù hợp.
+`Timer` needs `monotonicTime` to calculate duration. Components needing calendar timestamps or time boundaries can use `wallTime`. Through this abstraction, registries and test environments can supply appropriate clocks.
 
-Không nên tự thay Clock của registry trong production chỉ để khắc phục một phép đo sai. Trước hết, kiểm tra code có đang dùng Timer hoặc Timer.Sample đúng cách không. Nếu ứng dụng tự đo thủ công, dùng System.nanoTime() cho elapsed time hoặc chuyển sang Timer API để Micrometer quản lý phép đo.
+Do not swap a registry's `Clock` in production just to work around a faulty measurement. First, check whether code is using `Timer` or `Timer.Sample` properly. If the application measures manually, use `System.nanoTime()` for elapsed time or switch to the `Timer` API so Micrometer manages the measurement.
 
-## 5. Dùng timestamp và duration đúng mục đích
+## 5. Using Timestamps and Durations for Their Intended Purposes
 
-Một thao tác có thể cần cả timestamp và duration. Ví dụ, khi xử lý yêu cầu thanh toán:
+An operation may need both a timestamp and a duration. For example, when processing a payment request:
 
 ~~~java
 Instant receivedAt = Instant.now();
@@ -163,19 +163,19 @@ try {
 }
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- receivedAt là timestamp wall clock, hữu ích cho log hoặc audit.
-- Timer.Sample đo duration bằng monotonic clock.
-- Hai giá trị phục vụ hai câu hỏi khác nhau: sự kiện xảy ra lúc nào và thao tác mất bao lâu.
+- `receivedAt` is a wall-clock timestamp, useful for logs or audits.
+- `Timer.Sample` measures duration using a monotonic clock.
+- The two values answer two different questions: when the event happened and how long the operation took.
 
-Nếu cần ghi thời điểm bắt đầu và kết thúc cho audit, hãy dùng Instant. Nếu cần đo latency cho metrics, hãy dùng Timer. Không suy ra timestamp lịch từ nanoTime vì nguồn gốc của nanoTime không gắn với epoch.
+If you need to record start and end points for auditing, use `Instant`. If you need to measure latency for metrics, use `Timer`. Do not derive a calendar timestamp from `nanoTime` because `nanoTime`'s origin is not tied to any epoch.
 
-Cũng không nên tính timeout bằng currentTimeMillis() nếu yêu cầu là đo thời gian chờ đã trôi qua. Với timeout, deadline nội bộ nên dựa trên monotonic time hoặc cơ chế timeout của thư viện. Timestamp wall clock có thể dùng để hiển thị deadline cho con người, nhưng không nên là cơ sở duy nhất để quyết định một khoảng chờ đã hết hay chưa.
+Also avoid computing timeouts with `currentTimeMillis()` if the requirement is to measure elapsed wait time. For timeouts, internal deadlines should rely on monotonic time or the library's timeout mechanisms. Wall-clock timestamps can be used to display deadlines to humans, but should not be the sole basis for deciding whether a wait interval has expired.
 
-## 6. Đơn vị thời lượng và cách đọc số liệu
+## 6. Duration Units and Reading Metrics
 
-Timer của Micrometer chuẩn hóa thời lượng khi ghi nhận và cho phép truy vấn theo đơn vị cần thiết. Ví dụ:
+Micrometer's `Timer` normalizes durations when recording and lets you query them in the desired unit. For example:
 
 ~~~java
 Timer timer = registry.timer("checkout.processing");
@@ -186,15 +186,15 @@ double seconds = timer.totalTime(TimeUnit.SECONDS);
 long count = timer.count();
 ~~~
 
-Ở đây, record nhận giá trị 250 với đơn vị milliseconds. Khi truy vấn totalTime, có thể yêu cầu seconds, milliseconds hoặc nanoseconds. Luôn truyền TimeUnit chính xác để tránh nhầm lẫn giữa con số và đơn vị.
+Here, `record` takes a value of `250` with the unit `MILLISECONDS`. When querying `totalTime`, you can request seconds, milliseconds, or nanoseconds. Always pass the exact `TimeUnit` to avoid mismatching the number and its unit.
 
-Với Prometheus registry, Timer thường được biểu diễn bằng các series liên quan đến count và sum; nếu histogram được bật, còn có các bucket. Tên metric cụ thể phụ thuộc quy tắc chuẩn hóa của registry. Một truy vấn thường dùng để tính tốc độ request:
+With the Prometheus registry, a Timer is typically represented by series related to `count` and `sum`; if histograms are enabled, buckets are also included. Exact metric names depend on the registry's normalization rules. A common query to calculate request rate:
 
 ~~~promql
 sum(rate(checkout_processing_seconds_count[5m]))
 ~~~
 
-Nếu có histogram bucket, có thể ước lượng p95:
+If histogram buckets are available, p95 can be estimated:
 
 ~~~promql
 histogram_quantile(
@@ -205,13 +205,13 @@ histogram_quantile(
 )
 ~~~
 
-Các truy vấn này phân tích dữ liệu Timer đã được thu thập. Chúng không sửa được sai lệch nếu ứng dụng tự ghi duration từ wall clock. Nguồn đo thời lượng phải đúng ngay từ lúc instrumentation.
+These queries analyze Timer data that has already been collected. They cannot fix distortions if the application manually records durations computed from a wall clock. The duration measurement source must be right at instrumentation time.
 
-## 7. Kiểm thử phép đo thời lượng
+## 7. Testing Duration Measurements
 
-Unit test nên xác minh Timer được ghi nhận và số lần ghi đúng. Không nên khẳng định một thời lượng thực cụ thể trong test chạy với đồng hồ hệ thống vì scheduling của JVM và máy chạy có thể làm thời gian dao động.
+Unit tests should verify that the Timer is recorded and the recording count is accurate. Do not assert a specific real duration in tests running against the system clock because JVM scheduling and the test machine can make execution time fluctuate.
 
-Ví dụ kiểm thử cơ bản:
+Basic test example:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -228,7 +228,7 @@ class TimerRecordingTest {
         Timer timer = registry.timer("operation.duration");
 
         timer.record(() -> {
-            // Thực hiện thao tác đồng bộ cần đo.
+            // Perform synchronous operation to measure.
         });
 
         assertThat(timer.count()).isEqualTo(1);
@@ -240,36 +240,36 @@ class TimerRecordingTest {
 }
 ~~~
 
-Để kiểm thử duration chính xác và có tính lặp lại, có thể dùng clock giả (mock clock) được hỗ trợ bởi phiên bản Micrometer đang sử dụng, rồi chủ động tiến monotonic time trong test. Cách này giúp kiểm thử logic mà không phải chờ thời gian thực. API cụ thể của mock clock và constructor registry có thể khác giữa các phiên bản; hãy dùng đúng API của dependency trong dự án.
+To test exact, repeatable durations, you can use a mock clock supported by your Micrometer version and explicitly advance monotonic time in the test. This lets you test logic without waiting for real wall time. Exact mock clock APIs and registry constructors may differ across versions; use the exact API provided by your project's dependency.
 
-Các tình huống nên kiểm thử:
+Scenarios worth testing:
 
-- Timer ghi nhận đúng một lần khi thao tác hoàn tất.
-- Thời lượng vẫn được ghi khi thao tác ném exception, nếu đó là ngữ nghĩa mong muốn.
-- Timer.Sample được dừng đúng một lần trên mọi nhánh kết quả.
-- Tag outcome nhận giá trị đúng và không phát sinh tag có cardinality cao.
-- Các code path đo duration không dùng currentTimeMillis() để tính hiệu.
+- The Timer records exactly once when the operation finishes.
+- Duration is still recorded when the operation throws an exception, if that is the desired semantics.
+- `Timer.Sample` is stopped exactly once on every outcome branch.
+- The `outcome` tag receives valid values and does not introduce high-cardinality tags.
+- Duration-measuring code paths do not use `currentTimeMillis()` to compute differences.
 
-## 8. Những lỗi thường gặp khi chọn clock
+## 8. Common Mistakes When Choosing a Clock
 
-| Cách làm | Vấn đề | Cách phù hợp |
+| Practice | Problem | Proper Approach |
 |---|---|---|
-| Lấy hiệu hai lần System.currentTimeMillis() | Wall clock có thể nhảy tiến hoặc lùi | Dùng System.nanoTime() hoặc Micrometer Timer |
-| Dùng Instant.now() để tính latency | Instant là timestamp wall clock | Dùng Timer.Sample hoặc monotonic clock |
-| Ghi System.nanoTime() vào log như epoch | Giá trị không có mốc epoch và không so sánh được giữa tiến trình | Ghi Instant hoặc epoch timestamp |
-| So sánh nanoTime giữa hai máy | Mốc gốc của mỗi JVM không tương ứng | Gửi timestamp wall clock nếu cần đối chiếu; dùng trace context để liên kết hoạt động |
-| Đổi nanoTime sang milliseconds trước khi trừ | Có thể mất phần lẻ do làm tròn sớm | Trừ ở nanosecond rồi mới đổi đơn vị |
-| Tự ghi Timer bằng duration lấy từ wall clock | Metrics latency có thể âm hoặc sai lệch | Để Timer.record hoặc Timer.Sample đo duration |
-| Nhầm đổi múi giờ với đồng hồ bị chỉnh | Múi giờ chỉ đổi cách hiển thị timestamp | Phân biệt timezone formatting với thay đổi giá trị clock hệ thống |
+| Subtracting two `System.currentTimeMillis()` calls | Wall clock can jump forward or backward | Use `System.nanoTime()` or Micrometer `Timer` |
+| Using `Instant.now()` to compute latency | `Instant` is a wall-clock timestamp | Use `Timer.Sample` or a monotonic clock |
+| Logging `System.nanoTime()` as an epoch timestamp | Value has no epoch origin and cannot be compared across processes | Log `Instant` or an epoch timestamp |
+| Comparing `nanoTime` between two machines | Each JVM's origin does not align | Send wall-clock timestamps for correlation; use trace context to link activities |
+| Converting `nanoTime` to milliseconds before subtracting | Can lose fractional precision from early rounding | Subtract in nanoseconds, then convert units |
+| Recording a Timer manually with wall-clock duration | Latency metrics can become negative or skewed | Let `Timer.record` or `Timer.Sample` measure duration |
+| Confusing time zone changes with clock adjustments | Time zones only change timestamp formatting | Distinguish timezone formatting from system clock changes |
 
-## 9. Quy tắc chọn clock khi instrument ứng dụng
+## 9. Rules for Choosing a Clock When Instrumenting an Application
 
-Khi thiết kế metrics hoặc log cho một thao tác, hãy trả lời ba câu hỏi:
+When designing metrics or logs for an operation, answer three questions:
 
-1. **Cần biết sự kiện xảy ra lúc nào?** Dùng Instant hoặc timestamp epoch từ wall clock.
-2. **Cần biết thao tác mất bao lâu?** Dùng Micrometer Timer/Timer.Sample hoặc System.nanoTime() nếu thật sự cần đo thủ công.
-3. **Cần quyết định timeout đã hết chưa?** Dựa trên monotonic elapsed time hoặc cơ chế timeout chuyên dụng, không dựa vào phép trừ wall-clock timestamp.
+1. **Need to know when an event occurred?** Use `Instant` or an epoch timestamp from the wall clock.
+2. **Need to know how long an operation took?** Use Micrometer `Timer`/`Timer.Sample`, or `System.nanoTime()` if manual measurement is truly required.
+3. **Need to decide if a timeout has expired?** Rely on monotonic elapsed time or dedicated timeout mechanisms, not wall-clock timestamp subtraction.
 
-Đối với Micrometer, ưu tiên Timer.record hoặc Timer.Sample thay vì tự đo rồi truyền một duration không rõ nguồn gốc. Nếu cần truyền duration vào Timer.record(long, TimeUnit), hãy bảo đảm giá trị đó được tính từ monotonic clock và đơn vị được khai báo chính xác.
+For Micrometer, prefer `Timer.record` or `Timer.Sample` over measuring manually and passing a duration of unclear origin. If you need to pass a duration to `Timer.record(long, TimeUnit)`, make sure that value comes from a monotonic clock and the unit is declared accurately.
 
-Đồng hồ đơn điệu và đồng hồ thời gian thực không cạnh tranh nhau; chúng bổ sung cho hai nhu cầu khác nhau. Dùng wall clock để biết sự kiện xảy ra khi nào, dùng monotonic clock để biết đã mất bao lâu. Khi Timer sử dụng đúng nguồn thời gian, latency, histogram và percentile mới phản ánh đáng tin cậy hiệu năng của ứng dụng Java.
+Monotonic clocks and wall clocks do not compete with each other; they complement two different needs. Use a wall clock to know when an event happened, and use a monotonic clock to know how long it took. When `Timer` uses the right time source, latency, histograms, and percentiles reliably reflect Java application performance.

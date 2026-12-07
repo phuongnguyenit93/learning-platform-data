@@ -1,12 +1,12 @@
-# Đảm bảo gọi gắn phép đo lặp lại không tạo số liệu sai
+# Ensuring Repeated Binding Does Not Produce Incorrect Metrics
 
-MeterBinder đóng gói việc đăng ký các meter cho một thành phần của ứng dụng. Một binder có thể được Spring Boot tự động áp dụng vào registry, được gọi thủ công trong Java hoặc được gắn vào nhiều registry khác nhau. Vì vậy, phương thức bindTo(MeterRegistry) cần được thiết kế để có thể gọi lại an toàn.
+MeterBinder encapsulates the registration of meters for an application component. A binder can be automatically applied to a registry by Spring Boot, invoked manually in Java, or attached to multiple different registries. Therefore, the `bindTo(MeterRegistry)` method must be designed so that it can be called repeatedly and safely.
 
-Gọi bindTo nhiều lần với cùng registry không nên tạo thêm time series ngoài ý muốn, làm tăng Counter chỉ vì binder chạy lại hoặc thay nguồn dữ liệu của Gauge bằng một đối tượng tạm. Muốn đạt được điều đó, cần hiểu cách registry nhận diện meter, giữ ổn định đối tượng được Gauge quan sát và tách đăng ký meter khỏi việc ghi nhận sự kiện nghiệp vụ.
+Calling `bindTo` multiple times with the same registry should not create unintended extra time series, increment a Counter merely because the binder ran again, or replace a Gauge's data source with a temporary object. Achieving this requires understanding how a registry identifies meters, keeping objects observed by Gauges stable, and separating meter registration from business event recording.
 
-## 1. bindTo có thể được gọi nhiều lần trong những trường hợp nào?
+## 1. When Can bindTo Be Called Multiple Times?
 
-MeterBinder có một phương thức chính:
+MeterBinder has one primary method:
 
 ~~~java
 public interface MeterBinder {
@@ -14,38 +14,38 @@ public interface MeterBinder {
 }
 ~~~
 
-Phương thức này nhận registry và đăng ký các meter mà thành phần cần công bố. Trong ứng dụng thực tế, một binder có thể được gọi:
+This method receives a registry and registers the meters that the component needs to expose. In real applications, a binder may be invoked:
 
-- Khi Spring Boot khởi tạo MeterRegistry và áp dụng các bean MeterBinder.
-- Khi ứng dụng Java tự gọi binder.bindTo(registry) lúc khởi động.
-- Khi một registry mới được tạo để xuất metrics đến một backend khác.
-- Trong kiểm thử, khi test cố ý gọi binder nhiều lần để xác minh tính lặp lại.
-- Khi cấu hình ứng dụng vô tình vừa tự đăng ký binder vừa để Spring Boot tự động đăng ký.
+- When Spring Boot initializes `MeterRegistry` and applies `MeterBinder` beans.
+- When a Java application explicitly calls `binder.bindTo(registry)` at startup.
+- When a new registry is created to export metrics to another backend.
+- In tests, when a test intentionally invokes the binder multiple times to verify repeatability.
+- When application configuration accidentally both binds the binder manually and lets Spring Boot bind it automatically.
 
-Một binder tốt cần phân biệt hai tình huống: gọi lại trên cùng registry và bind sang registry khác. Trên cùng registry, việc đăng ký cùng meter identity cần ổn định. Trên registry khác, meter cần được đăng ký độc lập vào registry mới.
+A good binder must distinguish two scenarios: repeated calls on the same registry versus binding to a different registry. On the same registry, registering the same meter identity should be stable. On another registry, the meters must be registered independently into the new registry.
 
-## 2. Registry nhận diện meter như thế nào?
+## 2. How Does the Registry Identify Meters?
 
-Trong Micrometer, tên meter và tập tag tạo nên định danh dùng để tìm meter trong registry. Loại meter cũng phải nhất quán. Ví dụ:
+In Micrometer, the meter name and tag set form the identity used to look up a meter in the registry. The meter type must also be consistent. For example:
 
 ~~~java
 registry.counter("queue.messages.received", "queue", "orders");
 ~~~
 
-Mỗi lần gọi đoạn mã này trên cùng registry, ứng dụng nhận lại Counter có cùng tên và tag. Registry không tạo một Counter mới chỉ vì phương thức được gọi thêm lần nữa.
+Every time this code runs on the same registry, the application gets back the Counter with the same name and tags. The registry does not create a new Counter simply because the method was called again.
 
-Điều này giúp đăng ký meter có tính lặp lại, nhưng không có nghĩa mọi lần đăng ký trùng ID đều vô hại:
+This makes meter registration repeatable, though it does not mean all duplicate ID registrations are harmless:
 
-- Nếu cùng tên và tag được dùng cho cùng loại meter, registry thường trả lại meter đã tồn tại.
-- Nếu hai thành phần dùng cùng tên và tag nhưng khác loại meter, registry có thể báo lỗi xung đột kiểu.
-- Nếu hai binder cùng sở hữu một meter ID, chúng có thể vô tình dùng chung số liệu hoặc tranh chấp định nghĩa.
-- Với Gauge, đăng ký trùng ID không bảo đảm nguồn đối tượng mới sẽ thay thế nguồn đã đăng ký trước đó.
+- If the same name and tags are used for the same meter type, the registry typically returns the existing meter.
+- If two components use the same name and tags but different meter types, the registry may report a type conflict error.
+- If two binders share ownership of one meter ID, they may accidentally share numbers or contend over definitions.
+- For a Gauge, duplicate ID registration does not guarantee that a new source object will replace the previously registered source.
 
-Vì vậy, hãy quản lý tên và tag như hợp đồng của instrumentation. Mỗi meter ID cần có một ý nghĩa và một nơi sở hữu rõ ràng.
+Therefore, treat names and tags as an instrumentation contract. Each meter ID must have a single meaning and a clear owner.
 
-## 3. Ví dụ binder có thể gọi lặp lại an toàn
+## 3. Example of a Binder That Can Be Called Repeatedly and Safely
 
-Giả sử ứng dụng cần theo dõi độ sâu của queue orders. Trạng thái queue được quản lý bởi một đối tượng có vòng đời dài:
+Suppose an application needs to track the depth of the `orders` queue. Queue state is managed by a long-lived object:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -68,7 +68,7 @@ public class QueueState {
 }
 ~~~
 
-Binder giữ tham chiếu đến QueueState và chỉ đăng ký Gauge:
+The binder holds a reference to `QueueState` and only registers the Gauge:
 
 ~~~java
 import io.micrometer.core.instrument.Gauge;
@@ -93,11 +93,11 @@ public final class QueueMetricsBinder implements MeterBinder {
 }
 ~~~
 
-Nếu bindTo được gọi hai lần trên cùng registry, tên và tag của Gauge vẫn giống nhau, còn đối tượng QueueState được giữ ổn định. Registry có thể tái sử dụng Gauge đã đăng ký. Binder không tạo thêm một queue state mới và không làm thay đổi giá trị queue chỉ vì đăng ký meter.
+If `bindTo` is called twice on the same registry, the Gauge's name and tags remain identical, and the `QueueState` object stays stable. The registry can reuse the registered Gauge. The binder does not create an additional queue state and does not alter queue values merely because meters were registered.
 
-## 4. Không tạo đối tượng Gauge tạm bên trong bindTo
+## 4. Do Not Create Temporary Gauge Objects Inside bindTo
 
-Một lỗi phổ biến là tạo đối tượng mới mỗi lần binder chạy:
+A common mistake is creating a new object every time the binder runs:
 
 ~~~java
 @Override
@@ -110,18 +110,18 @@ public void bindTo(MeterRegistry registry) {
 }
 ~~~
 
-Đoạn mã này có hai vấn đề:
+This snippet has two problems:
 
-1. Gauge thường giữ weak reference đến đối tượng được quan sát. Khi bindTo kết thúc, biến depth không còn tham chiếu mạnh bên ngoài; đối tượng có thể bị garbage collector thu hồi.
-2. Nếu bindTo được gọi lại với cùng tên và tag, registry đã có Gauge cùng ID. Đăng ký mới không bảo đảm thay nguồn quan sát cũ bằng AtomicInteger mới; registry thường giữ meter đã tồn tại và có thể ghi cảnh báo về đăng ký Gauge trùng.
+1. A Gauge usually holds a weak reference to the observed object. When `bindTo` finishes, the `depth` variable has no external strong reference; the object can be reclaimed by the garbage collector.
+2. If `bindTo` is called again with the same name and tags, the registry already has a Gauge with the same ID. The new registration is not guaranteed to replace the old observed source with the new `AtomicInteger`; the registry usually keeps the existing meter and may log a warning about duplicate Gauge registration.
 
-Kết quả có thể là Gauge trả về NaN hoặc không phản ánh trạng thái mà lần bind mới tạo ra, tùy vòng đời và registry. Cách sửa là tạo state holder ở constructor hoặc trong bean sở hữu tài nguyên, giữ nó bằng field và truyền cùng đối tượng đó vào Gauge.builder.
+The result can be a Gauge returning `NaN` or failing to reflect state created by the new bind call, depending on lifecycle and registry. The fix is to create the state holder in the constructor or in the resource-owning bean, keep it in a field, and pass that same object into `Gauge.builder`.
 
-Không chỉ Gauge mới cần chú ý vòng đời. Các object, callback hoặc function được dùng để đọc trạng thái cũng cần tham chiếu đến dữ liệu có vòng đời phù hợp. Không tạo nguồn dữ liệu tạm chỉ để đăng ký một meter tồn tại lâu hơn nguồn đó.
+Gauges are not the only ones requiring lifecycle attention. Any object, callback, or function used to read state must reference data with an appropriate lifetime. Never create a temporary data source just to register a meter that outlives that source.
 
-## 5. Không ghi nhận sự kiện trong bindTo
+## 5. Do Not Record Events Inside bindTo
 
-bindTo là nơi đăng ký meter, không phải nơi mô phỏng sự kiện nghiệp vụ. Ví dụ sau làm sai số liệu:
+`bindTo` is where meters are registered, not where business events are simulated. The following example produces wrong metrics:
 
 ~~~java
 @Override
@@ -131,9 +131,9 @@ public void bindTo(MeterRegistry registry) {
 }
 ~~~
 
-Mỗi lần binder được áp dụng, Counter lại tăng một lần. Nếu Spring Boot và mã ứng dụng cùng gọi binder, hoặc binder được áp dụng lại khi tạo registry, số liệu sẽ tăng dù ứng dụng không thực sự khởi động thêm lần nào.
+Each time the binder is applied, the Counter increments by one. If both Spring Boot and application code invoke the binder, or the binder is re-applied when creating a registry, the metric increases even though the application did not actually start again.
 
-Hãy chỉ đăng ký Counter trong binder:
+Only register the Counter inside the binder:
 
 ~~~java
 @Override
@@ -142,7 +142,7 @@ public void bindTo(MeterRegistry registry) {
 }
 ~~~
 
-Sau đó, tăng Counter tại nơi sự kiện thực sự xảy ra:
+Then, increment the Counter where the event actually occurs:
 
 ~~~java
 import io.micrometer.core.instrument.Counter;
@@ -164,29 +164,29 @@ public final class QueueMessageRecorder {
 }
 ~~~
 
-Hai đoạn mã dùng cùng tên và tag trên cùng registry nên lấy cùng meter. Tuy nhiên, chỉ messageReceived mới tăng Counter. Số lần binder chạy không ảnh hưởng đến số message được ghi nhận.
+Both snippets use the same name and tags on the same registry, so they retrieve the same meter. However, only `messageReceived` increments the Counter. The number of times the binder runs has no effect on the number of recorded messages.
 
-Nguyên tắc tương tự áp dụng cho Timer và DistributionSummary: bindTo có thể đăng ký meter, còn record hoặc record(duration) phải được gọi tại thời điểm thao tác thực tế xảy ra.
+The same principle applies to `Timer` and `DistributionSummary`: `bindTo` can register the meter, while `record` or `record(duration)` must be called at the time the actual operation happens.
 
-## 6. Phân biệt idempotent registration và idempotent business event
+## 6. Distinguishing Idempotent Registration from Idempotent Business Events
 
-Hai khái niệm này không giống nhau:
+These two concepts are not the same:
 
-| Hoạt động | Có thể lặp lại an toàn? | Lý do |
+| Action | Safe to repeat? | Reason |
 | --- | --- | --- |
-| Đăng ký Counter cùng tên và tag trên cùng registry | Có, nếu loại và ý nghĩa meter nhất quán | Registry tìm meter theo identity và trả lại meter đã có. |
-| Đăng ký Timer cùng tên và tag trên cùng registry | Có, nếu cấu hình và loại meter tương thích | Không tạo thêm meter chỉ vì builder được gọi lại. |
-| Đăng ký Gauge cùng ID với cùng nguồn quan sát ổn định | Có thể, nhưng nên tránh đăng ký trùng không cần thiết | Registry giữ meter hiện có; nguồn Gauge phải có vòng đời đúng. |
-| Tạo Gauge với một object mới nhưng cùng ID | Không nên dựa vào hành vi này | Đăng ký sau có thể bị bỏ qua; object mới có thể bị thu hồi. |
-| Gọi Counter.increment() trong bindTo | Không | Mỗi lần bind tạo thêm một lần tăng giả. |
-| Ghi Timer.record() trong bindTo | Không | Mỗi lần bind tạo thêm một quan sát không đại diện thao tác nghiệp vụ. |
-| Bind cùng binder sang registry khác | Có, nếu binder hỗ trợ nhiều registry | Mỗi registry có không gian meter riêng và cần nhận meter của nó. |
+| Registering a Counter with the same name and tags on the same registry | Yes, if meter type and meaning are consistent | The registry looks up the meter by identity and returns the existing meter. |
+| Registering a Timer with the same name and tags on the same registry | Yes, if configuration and meter type are compatible | Does not create extra meters merely because the builder is called again. |
+| Registering a Gauge with the same ID and the same stable observed source | Possible, though unnecessary duplicate registration should be avoided | The registry keeps the existing meter; the Gauge source must have the proper lifecycle. |
+| Creating a Gauge with a new object but the same ID | Should not rely on this behavior | Subsequent registration may be ignored; the new object may be reclaimed. |
+| Calling `Counter.increment()` inside `bindTo` | No | Each bind produces a spurious increment. |
+| Recording `Timer.record()` inside `bindTo` | No | Each bind produces an observation that does not represent a business operation. |
+| Binding the same binder to a different registry | Yes, if the binder supports multiple registries | Each registry has its own meter space and needs to receive its own meters. |
 
-Tính lặp lại của đăng ký không làm cho một sự kiện nghiệp vụ trở thành idempotent. Nếu một message được giao lại hai lần, logic xử lý message cần quyết định có tính hai lần nhận hay chỉ một lần xử lý thành công. MeterBinder không giải quyết vấn đề trùng sự kiện ở tầng nghiệp vụ.
+Repeatability of registration does not make a business event idempotent. If a message is redelivered twice, message-handling logic must decide whether to count two deliveries or only one successful processing attempt. `MeterBinder` does not solve duplicate events at the business layer.
 
-## 7. Không dùng registry.find như khóa chống đăng ký trùng
+## 7. Do Not Use registry.find as a Lock Against Duplicate Registration
 
-Có thể thấy một số mã kiểm tra trước khi đăng ký:
+You may see code that checks before registering:
 
 ~~~java
 if (registry.find("queue.depth").gauge() == null) {
@@ -195,18 +195,18 @@ if (registry.find("queue.depth").gauge() == null) {
 }
 ~~~
 
-Đây không phải cơ chế bảo đảm idempotence đáng tin cậy:
+This is not a reliable idempotency mechanism:
 
-- Kiểm tra và đăng ký là hai thao tác riêng; hai thread có thể cùng thấy meter chưa tồn tại rồi cùng đăng ký.
-- Việc tìm theo tên nhưng bỏ qua tag có thể kiểm tra nhầm meter khác.
-- Điều kiện này có thể che giấu xung đột loại meter hoặc sai cấu hình.
-- Registry đã có cơ chế quản lý meter theo identity khi đăng ký.
+- Checking and registering are two separate operations; two threads can both see the meter as absent and both register it.
+- Searching by name while omitting tags can accidentally check a different meter.
+- This condition can hide meter type conflicts or misconfiguration.
+- The registry already has an identity-based meter management mechanism upon registration.
 
-Hãy gọi builder/register với tên và tag ổn định. Nếu có hai binder cạnh tranh cùng một meter ID, giải quyết quyền sở hữu và naming convention thay vì thêm một lớp check-then-register.
+Call `builder`/`register` directly with stable names and tags. If two binders compete for the same meter ID, resolve ownership and naming conventions rather than adding a check-then-register layer.
 
-## 8. Spring Boot: chỉ chọn một đường đăng ký binder
+## 8. Spring Boot: Choose Only One Binder Registration Path
 
-Spring Boot có thể tự động áp dụng các bean triển khai MeterBinder vào MeterRegistry. Ví dụ:
+Spring Boot can automatically apply beans implementing `MeterBinder` to `MeterRegistry`. For example:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -227,11 +227,11 @@ public class MetricsConfiguration {
 }
 ~~~
 
-Khi QueueMetricsBinder là bean, Spring Boot sẽ phát hiện và áp dụng nó vào registry theo cơ chế auto-configuration. Trong trường hợp này, không cần gọi thủ công queueMetricsBinder.bindTo(meterRegistry) trong ApplicationRunner hoặc một bean khởi tạo khác.
+When `QueueMetricsBinder` is a bean, Spring Boot discovers it and applies it to the registry via auto-configuration. In this case, there is no need to manually call `queueMetricsBinder.bindTo(meterRegistry)` in an `ApplicationRunner` or another initialization bean.
 
-Nếu vừa khai báo binder bean vừa gọi bindTo thủ công, binder có thể bị áp dụng lặp lại trên cùng registry. Registry thường ngăn tạo meter trùng ID, nhưng cách đăng ký kép vẫn không cần thiết và có thể gây lỗi nếu binder chứa side effect hoặc tạo nguồn Gauge mới.
+If you both declare a binder bean and call `bindTo` manually, the binder may be applied repeatedly to the same registry. The registry usually prevents creating meters with duplicate IDs, yet dual registration is still unnecessary and can cause bugs if the binder has side effects or creates new Gauge sources.
 
-Với ứng dụng không dùng Spring Boot, gọi bindTo một lần cho mỗi registry trong giai đoạn khởi tạo:
+In applications not using Spring Boot, call `bindTo` once per registry during initialization:
 
 ~~~java
 SimpleMeterRegistry registry = new SimpleMeterRegistry();
@@ -241,11 +241,11 @@ QueueMetricsBinder binder = new QueueMetricsBinder(state);
 binder.bindTo(registry);
 ~~~
 
-Giữ quy tắc đăng ký tập trung: hoặc framework tự quản lý binder, hoặc ứng dụng tự gọi binder. Không để cả hai cùng làm một việc.
+Keep registration centralized: either the framework manages the binder automatically, or the application invokes the binder explicitly. Never have both do the same job.
 
-## 9. Một binder có thể được gắn vào nhiều registry
+## 9. A Binder Can Be Attached to Multiple Registries
 
-Một MeterBinder không nên mặc định chỉ được sử dụng với một registry. Ví dụ ứng dụng có thể xuất metrics sang hai backend:
+A `MeterBinder` should not assume it is used with only one registry. For example, an application may export metrics to two backends:
 
 ~~~java
 QueueState state = new QueueState();
@@ -258,9 +258,9 @@ binder.bindTo(prometheusRegistry);
 binder.bindTo(testRegistry);
 ~~~
 
-Hai registry có hai tập meter riêng. Cùng một state holder có thể được quan sát bởi cả hai registry, nhưng meter object của từng registry là độc lập.
+The two registries have two separate sets of meters. The same state holder can be observed by both registries, while each registry's meter objects remain independent.
 
-Tránh lưu một Counter hoặc Gauge được tạo trong bindTo vào field đơn của binder nếu cùng binder có thể được gọi với nhiều registry:
+Avoid storing a Counter or Gauge created inside `bindTo` in a single binder field if the same binder can be invoked with multiple registries:
 
 ~~~java
 public final class IncorrectBinder implements MeterBinder {
@@ -274,47 +274,47 @@ public final class IncorrectBinder implements MeterBinder {
 }
 ~~~
 
-Khi binder được gắn vào registry thứ hai, field received bị thay bằng Counter của registry thứ hai. Nếu code nghiệp vụ sau đó gọi field này, chỉ registry cuối cùng nhận được cập nhật. Với nhiều registry, hãy để từng thành phần ghi nhận sự kiện lấy meter từ registry tương ứng, hoặc quản lý rõ ràng một bộ meter theo registry thay vì một field đơn.
+When the binder is attached to the second registry, the `received` field is overwritten by the Counter from the second registry. If business code later calls this field, only the last registry receives updates. With multiple registries, have each event-recording component obtain its meter from the corresponding registry, or explicitly manage a set of meters per registry instead of a single field.
 
-Nếu dùng CompositeMeterRegistry, hãy thống nhất bind vào composite hay vào các registry con theo kiến trúc đã chọn. Tránh đăng ký cùng binder qua nhiều đường không cần thiết; điều đó làm luồng cấu hình khó hiểu dù registry có thể hợp nhất các meter cùng identity.
+If you use `CompositeMeterRegistry`, standardize on binding either to the composite or to the child registries according to your chosen architecture. Avoid registering the same binder through multiple paths unnecessarily; that makes the configuration flow hard to understand even though the registry may merge meters with the same identity.
 
-## 10. Tên và tag ổn định giúp tránh chia tách số liệu
+## 10. Stable Names and Tags Prevent Metric Splitting
 
-Đăng ký lặp lại không tạo meter mới khi identity giống nhau. Ngược lại, chỉ cần thay tag-value hoặc tag-key là có thể tạo một meter identity khác:
+Repeated registration does not create a new meter when the identity matches. Conversely, changing just a tag value or tag key creates a different meter identity:
 
 ~~~java
 registry.counter("queue.messages.received", "queue", "orders");
 registry.counter("queue.messages.received", "queue", "orders-v2");
 ~~~
 
-Hai Counter trên là hai chuỗi thời gian khác nhau. Nếu binder vô tình tạo tag-value từ UUID, timestamp hoặc object.toString(), mỗi lần bind có thể tạo một series mới và làm cardinality tăng.
+The two Counters above are two different time series. If a binder accidentally builds tag values from a UUID, timestamp, or `object.toString()`, each bind can create a new series and increase cardinality.
 
-Hãy dùng tag có tập giá trị hữu hạn, được chuẩn hóa:
+Use tags with a finite, normalized set of values:
 
-- queue: orders, emails, images.
-- pool: primary, reporting.
-- result: success, failure, timeout.
-- region: mã khu vực triển khai đã được quản lý.
+- `queue`: `orders`, `emails`, `images`.
+- `pool`: `primary`, `reporting`.
+- `result`: `success`, `failure`, `timeout`.
+- `region`: managed deployment region codes.
 
-Không dùng request ID, user ID, order ID, tên file hoặc nội dung lỗi làm tag. Không dùng giá trị hiện tại của Gauge làm tag; giá trị phải là số đo, còn tag chỉ mô tả chiều phân nhóm.
+Do not use request IDs, user IDs, order IDs, file names, or error messages as tags. Do not use the current value of a Gauge as a tag; values belong in the measurement, while tags only describe grouping dimensions.
 
-## 11. Khi binder thực sự cần thay đổi cấu hình meter
+## 11. When a Binder Genuinely Needs to Change Meter Configuration
 
-Nếu binder được gọi lại với cùng meter ID nhưng description, base unit hoặc tag convention khác, registry không nên bị xem như nơi tự động hòa giải mọi khác biệt. Một meter ID cần có một hợp đồng ổn định. Cấu hình không đồng nhất giữa các binder có thể tạo cảnh báo hoặc khiến cấu hình đầu tiên được giữ lại.
+If a binder is called again with the same meter ID but a different description, base unit, or tag convention, the registry should not be treated as a place that automatically reconciles every difference. A meter ID must have a stable contract. Inconsistent configurations across binders can produce warnings or cause the first configuration to be kept.
 
-Nếu muốn thay đổi ý nghĩa metric:
+If you want to change a metric's meaning:
 
-1. Xác định liệu đây là thay đổi mô tả hay thay đổi ngữ nghĩa đo lường.
-2. Nếu ngữ nghĩa thay đổi, cân nhắc tên metric mới để không trộn dữ liệu lịch sử khác ý nghĩa.
-3. Cập nhật dashboard, alert và recording rule liên quan.
-4. Loại bỏ đăng ký cũ qua quy trình cấu hình/vòng đời rõ ràng.
-5. Không đổi tag-value chỉ để ép meter mới xuất hiện nếu điều đó không phải chiều phân tích thực.
+1. Determine whether it is a description change or a measurement semantics change.
+2. If the semantics change, consider a new metric name so historical data with different meanings is not mixed.
+3. Update related dashboards, alerts, and recording rules.
+4. Remove the old registration through an explicit configuration/lifecycle process.
+5. Do not change a tag value just to force a new meter to appear if it is not a real analytical dimension.
 
-Không nên dùng MeterFilter để âm thầm đổi tag của hai binder thành cùng một identity. Filter có thể làm mất khác biệt giữa meter vốn được thiết kế riêng; hãy kiểm tra ID cuối cùng sau filter.
+Do not use `MeterFilter` to silently rewrite tags of two binders into the same identity. Filters can erase distinctions between meters that were designed to be separate; always inspect the final IDs after filtering.
 
-## 12. Kiểm thử binder được gọi nhiều lần
+## 12. Testing a Binder Invoked Multiple Times
 
-Kiểm thử với SimpleMeterRegistry có thể xác nhận binder không tạo thêm meter và Gauge tiếp tục đọc cùng nguồn trạng thái:
+Testing with `SimpleMeterRegistry` can confirm that the binder does not create extra meters and that the Gauge continues reading the same state source:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -348,13 +348,13 @@ class QueueMetricsBinderTest {
 }
 ~~~
 
-Kiểm thử này xác minh:
+This test verifies:
 
-- Gọi bindTo hai lần không tạo hai Gauge cùng meter ID.
-- Gauge vẫn đọc QueueState được binder giữ.
-- Việc bind không tự tăng hoặc giảm độ sâu queue.
+- Calling `bindTo` twice does not create two Gauges with the same meter ID.
+- The Gauge still reads the `QueueState` held by the binder.
+- Binding itself does not increment or decrement queue depth.
 
-Có thể bổ sung kiểm thử cho nhiều registry:
+You can add a test for multiple registries:
 
 ~~~java
 @Test
@@ -371,26 +371,26 @@ void sameBinderCanBindToTwoIndependentRegistries() {
 }
 ~~~
 
-Ngoài ra, nên kiểm thử rằng Counter chỉ tăng khi phương thức ghi nhận sự kiện được gọi, không tăng sau khi bindTo chạy lại. Kiểm thử xung đột meter type cũng hữu ích nếu nhiều binder cùng sở hữu một nhóm tên metric.
+Additionally, test that Counters only increment when the event-recording method is called, not after `bindTo` runs again. Meter type conflict tests are also helpful if multiple binders own a group of metric names.
 
-## 13. Checklist trước khi phát hành MeterBinder
+## 13. Pre-Release Checklist for MeterBinder
 
-- [ ] bindTo chỉ đăng ký meter, không mô phỏng sự kiện nghiệp vụ.
-- [ ] Tên meter và tag ổn định qua các lần gọi.
-- [ ] Mỗi meter ID có một loại meter và một ý nghĩa thống nhất.
-- [ ] Không có hai binder vô tình sở hữu cùng meter ID.
-- [ ] Gauge dùng nguồn quan sát có vòng đời đủ dài và được giữ bằng tham chiếu mạnh.
-- [ ] Không tạo Gauge source object tạm bên trong bindTo.
-- [ ] Không dùng registry.find như khóa check-then-register.
-- [ ] Spring Boot chỉ có một đường áp dụng binder; không vừa auto-bind vừa gọi thủ công.
-- [ ] Binder hoạt động đúng khi được gắn vào nhiều registry.
-- [ ] Không lưu meter của registry cuối cùng vào một field đơn dùng chung cho nhiều registry.
-- [ ] Đã kiểm thử gọi bindTo lặp lại trên cùng registry.
-- [ ] Đã kiểm thử meter được tạo trên registry thứ hai nếu ứng dụng có nhiều backend.
+- [ ] `bindTo` only registers meters and does not simulate business events.
+- [ ] Meter names and tags remain stable across calls.
+- [ ] Each meter ID has a single meter type and a consistent meaning.
+- [ ] No two binders accidentally own the same meter ID.
+- [ ] Gauges use observed sources with sufficient lifetime and strong references.
+- [ ] No temporary Gauge source objects are created inside `bindTo`.
+- [ ] `registry.find` is not used as a check-then-register lock.
+- [ ] Spring Boot has only one path applying the binder; do not both auto-bind and call manually.
+- [ ] The binder works properly when attached to multiple registries.
+- [ ] Meters from the last registry are not stored in a single field shared across registries.
+- [ ] Repeated `bindTo` calls on the same registry have been tested.
+- [ ] Meter creation on a second registry has been tested if the application has multiple backends.
 
-Một MeterBinder đáng tin cậy có thể được áp dụng lại mà không làm thay đổi số liệu nghiệp vụ. Registry quản lý meter theo identity; binder giữ nguồn Gauge ổn định và chỉ đăng ký meter; còn Counter, Timer hoặc DistributionSummary chỉ được cập nhật tại điểm sự kiện hoặc thao tác thực sự xảy ra.
+A reliable `MeterBinder` can be applied repeatedly without altering business metrics. The registry manages meters by identity; the binder keeps Gauge sources stable and only registers meters; and Counters, Timers, or DistributionSummaries are updated only when the actual event or operation occurs.
 
-## Tài liệu tham khảo
+## References
 
 - [Micrometer MeterBinder API](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/binder/MeterBinder.html)
 - [Micrometer MeterRegistry API](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/MeterRegistry.html)

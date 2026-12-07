@@ -1,52 +1,52 @@
-# Thu thập endpoint OpenMetrics của ứng dụng
+# Scraping Application OpenMetrics Endpoints
 
-Một ứng dụng có thể công bố metrics qua HTTP để bộ thu thập chủ động đọc theo chu kỳ. Trong mô hình này, ứng dụng không gửi từng metric tới Agent. Datadog Agent sử dụng integration OpenMetrics để đọc endpoint, diễn giải metric family và chuyển dữ liệu tới Datadog.
+An application can expose metrics over HTTP so a collector periodically pulls them. In this model, the application does not push individual metrics to the Agent. The Datadog Agent uses the OpenMetrics integration to scrape the endpoint, parse metric families, and forward data to Datadog.
 
-Bài học dựng một endpoint nhỏ, chọn rõ những metric cần lấy và kiểm tra đường thu thập đầu cuối. Trọng tâm là phân biệt endpoint có phản hồi với dữ liệu được parse đúng, đồng thời giữ đúng ngữ nghĩa gauge, counter và label.
+This lesson sets up a small endpoint, explicitly selects which metrics to collect, and verifies the end-to-end collection pipeline. The focus is on distinguishing an endpoint that responds from data that parses accurately, while keeping gauge, counter, and label semantics intact.
 
-Các ví dụ cấu hình dùng đường integration với `openmetrics_endpoint`. Schema, cách đặt tên đầu ra và tùy chọn có thể khác theo phiên bản; hãy xác nhận phiên bản Agent cùng integration trước khi áp dụng cho hệ thống thực tế.
+Configuration examples use the integration path with `openmetrics_endpoint`. Schemas, output naming, and options can vary by version; confirm your Agent and integration versions before applying to real systems.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả mô hình pull từ Agent tới ứng dụng.
-- Đọc các phần HELP, TYPE, sample và label trong exposition.
-- Dựng endpoint lab bằng thư viện chuẩn Python.
-- Cấu hình instance OpenMetrics với namespace và danh sách metric được chọn.
-- Phân biệt counter tích lũy tại endpoint với số liệu được biểu diễn ở Datadog.
-- Kiểm tra kết nối từ môi trường Agent, parse và dữ liệu mới.
-- Nhận diện rủi ro wildcard, labels động và thu trùng.
+- Describe the pull model from Agent to application.
+- Read `HELP`, `TYPE`, sample, and label elements in exposition output.
+- Build a lab endpoint using Python's standard library.
+- Configure an OpenMetrics instance with a namespace and an explicit metric list.
+- Distinguish a cumulative endpoint counter from how metrics are represented in Datadog.
+- Verify connectivity from the Agent environment, parsing, and new data.
+- Identify risks from wildcards, dynamic labels, and duplicate scraping.
 
-Chuẩn bị môi trường lab riêng có Docker Compose, organization và site đã xác định, API key được cấp cùng quyền xem metrics. Lab có thể phát sinh mức sử dụng theo sản phẩm và phạm vi tổ chức.
+Prepare an isolated lab environment with Docker Compose, a designated organization and site, a provisioned API key, and permissions to view metrics. The lab may incur usage depending on product and organization scope.
 
-Không cần cài Python trên host nếu chạy ứng dụng bằng container trong ví dụ.
+You do not need Python installed on the host if running the application in a container as shown in the example.
 
-## 2. Mô hình pull khác gửi DogStatsD
+## 2. How the Pull Model Differs from DogStatsD Submission
 
 ```mermaid
 flowchart LR
-    A[Ứng dụng: endpoint /metrics] -->|Phản hồi exposition khi được đọc| B[OpenMetrics check trong Agent]
-    B --> C[Diễn giải family, kiểu và labels]
-    C --> D[Pipeline metrics của Agent]
-    D --> E[Datadog site và organization]
+    A[Application: /metrics endpoint] -->|Returns exposition when scraped| B[OpenMetrics check in Agent]
+    B --> C[Parse family, type, and labels]
+    C --> D[Agent metrics pipeline]
+    D --> E[Datadog site and organization]
 ```
 
-Agent cần truy cập được endpoint ứng dụng. API key Datadog được cấp cho Agent để gửi tiếp, không cần đặt vào payload exposition của ứng dụng.
+The Agent must be able to reach the application endpoint. The Datadog API key is given to the Agent for forwarding and does not belong in the application's exposition payload.
 
-Hai câu hỏi cần kiểm tra riêng:
+Two questions to verify separately:
 
 ```text
-Agent có đọc được endpoint và tạo metrics không?
+Can the Agent scrape the endpoint and generate metrics?
 
-Agent có gửi dữ liệu tới đúng organization không?
+Does the Agent forward data to the right organization?
 ```
 
-Một HTTP request từ laptop thành công chưa chứng minh Agent trong container hoặc trên node khác đọc được cùng endpoint.
+A successful HTTP request from your laptop does not prove an Agent in a container or on another node can reach the same endpoint.
 
-## 3. Endpoint công bố gì?
+## 3. What Does the Endpoint Expose?
 
-Một phần dữ liệu lab có thể như sau:
+Sample lab exposition output:
 
 ```text
 # HELP app_queue_depth Current number of queued lab items.
@@ -58,37 +58,37 @@ app_http_requests_total{method="GET",route="/work",status_class="2xx"} 0
 # EOF
 ```
 
-### Thành phần của exposition
+### Exposition Components
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `HELP` | Mô tả metric family |
-| `TYPE` | Loại dữ liệu nguồn, như gauge hoặc counter |
-| Tên sample | Tên giá trị được công bố theo quy tắc kiểu và định dạng |
-| Labels | Các chiều của sample |
-| Giá trị số | Đại lượng đo hoặc bộ đếm tại nguồn |
-| Dấu kết thúc | Thành phần của định dạng OpenMetrics trong ví dụ |
+| `HELP` | Describes the metric family |
+| `TYPE` | Source data type, such as gauge or counter |
+| Sample name | Published value name per type and format rules |
+| Labels | Dimensions of the sample |
+| Numeric value | Measured quantity or source counter |
+| End marker | Part of the OpenMetrics format in the example |
 
-Counter family và tên sample có thể khác nhau bởi hậu tố như `_total`. Khi cấu hình selector, cần theo cách parser và integration nhận diện family của phiên bản đang dùng.
+A counter family name and sample name can differ by a suffix such as `_total`. When configuring selectors, follow how your version's parser and integration identify families.
 
-### OpenMetrics và exposition Prometheus
+### OpenMetrics vs. Prometheus Exposition
 
-Hai hệ sinh thái có nhiều phần tương thích, nhưng cần đọc đúng content type, phiên bản định dạng và metadata của nguồn. Không coi mọi trang text chứa con số là một endpoint metrics hợp lệ.
+The two ecosystems share much compatibility, yet you must check content type, format version, and source metadata. Do not treat any plain-text page containing numbers as a valid metrics endpoint.
 
-Một HTTP 200 trả HTML đăng nhập hoặc thông báo lỗi không chứng minh integration có thể parse metrics.
+An HTTP 200 returning an HTML login page or error message does not prove the integration can parse metrics.
 
-## 4. Chọn bộ metric nhỏ cho lần đầu
+## 4. Pick a Small Metric Set for the First Run
 
-Lab chỉ công bố:
+The lab exposes only:
 
-- `app_queue_depth`: gauge số phần tử đang chờ theo mô hình ứng dụng.
-- `app_http_requests`: counter số request đã xử lý ở route `/work`.
+- `app_queue_depth`: gauge of items currently waiting in the app's model.
+- `app_http_requests`: counter of requests handled on route `/work`.
 
-Queue depth bắt đầu từ 8. Mỗi lần gọi `/work`, bộ đếm tăng một và queue depth giảm tối đa tới 0. Việc Agent đọc `/metrics` không làm tăng bộ đếm request nghiệp vụ này.
+Queue depth starts at 8. Each call to `/work` increments the counter by one and decreases queue depth down to a floor of 0. Agent scrapes of `/metrics` do not increment this business request counter.
 
-Định nghĩa đó giúp phân biệt lưu lượng scrape với hành vi cần quan sát. Một endpoint metrics khỏe không đồng nghĩa route nghiệp vụ đang hoạt động đúng trong mọi tình huống.
+That definition separates scrape traffic from the behavior being observed. A healthy metrics endpoint does not mean the business route works properly in all scenarios.
 
-## 5. Cấu trúc thư mục lab
+## 5. Lab Directory Structure
 
 ```text
 openmetrics-learning/
@@ -101,7 +101,7 @@ openmetrics-learning/
       └─ conf.yaml
 ```
 
-Tất cả đường dẫn trong bài tính từ thư mục lab. Dùng một thư mục cùng tên project riêng để tránh thao tác nhầm workload khác.
+All paths in this lesson are relative to the lab directory. Use a dedicated directory and project name to avoid touching unrelated workloads.
 
 `.gitignore`:
 
@@ -110,7 +110,7 @@ Tất cả đường dẫn trong bài tính từ thư mục lab. Dùng một th�
 .env.*
 ```
 
-`.env` mẫu:
+Sample `.env`:
 
 ```dotenv
 DD_API_KEY=<api-key-cua-organization-lab>
@@ -120,13 +120,13 @@ DATADOG_AGENT_IMAGE=datadog/agent:7
 PYTHON_IMAGE=python:3.12-slim
 ```
 
-Site EU là ví dụ. Thay bằng giá trị đúng cho organization nếu khác. `DD_SITE` nhận tên site, không phải URL giao diện.
+The EU site is an example. Replace with the right value for your organization if different. `DD_SITE` takes the site name, not the web UI URL.
 
-Các image tag là ví dụ để dựng lab; ghi phiên bản hoặc digest đã kiểm tra khi cần tái hiện. Cấp API key qua cơ chế quản lý secret phù hợp, bảo vệ file cục bộ và không đưa secret vào Git hoặc output chia sẻ.
+Image tags are examples for setting up the lab; record verified versions or digests when reproducibility is needed. Provision the API key via an appropriate secret manager, protect local files, and never commit or share secrets in Git or output.
 
-## 6. Viết ứng dụng công bố OpenMetrics
+## 6. Write the Application Exposing OpenMetrics
 
-Tạo `app.py`:
+Create `app.py`:
 
 ```python
 import json
@@ -196,13 +196,13 @@ if __name__ == "__main__":
     ThreadingHTTPServer(("0.0.0.0", 9000), Handler).serve_forever()
 ```
 
-Mã tự tạo exposition chỉ nhằm làm rõ đường dữ liệu trong lab. Với ứng dụng lớn, sử dụng client hoặc exporter phù hợp giúp quản lý kiểu, escaping labels, tính đồng thời và các family phức tạp.
+Hand-building exposition text here is solely to clarify the data path in the lab. In larger applications, use an appropriate client or exporter to handle types, label escaping, concurrency, and complex families.
 
-Các labels trong ví dụ có tập giá trị nhỏ. Không ghi query string, user ID, request ID hoặc thông tin xác thực vào label.
+Labels in the example have small value sets. Do not place query strings, user IDs, request IDs, or credentials into labels.
 
-## 7. Cấu hình integration OpenMetrics
+## 7. Configure the OpenMetrics Integration
 
-Tạo `agent-conf/openmetrics.d/conf.yaml`:
+Create `agent-conf/openmetrics.d/conf.yaml`:
 
 ```yaml
 init_config: {}
@@ -219,32 +219,32 @@ instances:
       - project:openmetrics-learning
 ```
 
-### Ý nghĩa từng phần
+### Role of Each Field
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| `openmetrics_endpoint` | URL mà check đọc từ môi trường Agent |
-| `namespace` | Tiền tố để nhận diện metrics theo cấu hình integration |
-| `metrics` | Danh sách chọn những family hoặc metric cần thu thập theo schema |
-| `tags` | Ngữ cảnh chung của instance |
+| `openmetrics_endpoint` | URL scraped by the check from the Agent's environment |
+| `namespace` | Prefix used to identify metrics per integration config |
+| `metrics` | Selection list of families or metrics to collect per schema |
+| `tags` | Common context for the instance |
 
-`app` là tên service trong mạng Compose của lab. Nó không phải hostname có ý nghĩa trên mọi máy bên ngoài project.
+`app` is the service name on the lab's Compose network. It is not a valid hostname on machines outside the project.
 
-### Counter family và hậu tố _total
+### Counter Family and the _total Suffix
 
-Trong endpoint OpenMetrics của ví dụ, family được khai báo là `app_http_requests`, còn sample counter là `app_http_requests_total`. Cấu hình chọn family phù hợp với đường integration đang minh họa.
+In the example OpenMetrics endpoint, the family is declared as `app_http_requests`, while the counter sample is `app_http_requests_total`. The config selects the family matching the integration path illustrated.
 
-Một nguồn Prometheus hoặc một phiên bản integration khác có thể yêu cầu chú ý quy tắc chọn tên và hậu tố đầu ra. Nếu counter không xuất hiện, kiểm tra family thực tế và hành vi parser của phiên bản; đừng tự đổi counter thành gauge để làm hết lỗi.
+A Prometheus source or another integration version may require attention to selection rules and output suffixes. If the counter is missing, check the actual family and your version's parser behavior; do not convert a counter into a gauge just to silence errors.
 
-### Chọn rõ thay vì wildcard ngay từ đầu
+### Select Explicitly Instead of Starting with Wildcards
 
-Một ứng dụng có thể công bố nhiều metric mặc định từ runtime và thư viện. Thu toàn bộ bằng một biểu thức rộng có thể làm tăng số series, labels và mức sử dụng.
+An application may expose many default runtime and library metrics. Collecting everything with a broad pattern can multiply series, labels, and usage.
 
-Bắt đầu với một danh sách nhỏ gắn với câu hỏi vận hành. Mở rộng sau khi biết số metric thực tế và tag được tạo.
+Start with a small list tied to operational questions. Expand only after checking actual metric counts and generated tags.
 
-## 8. Khai báo Compose
+## 8. Compose Definition
 
-Tạo `compose.yaml`:
+Create `compose.yaml`:
 
 ```yaml
 services:
@@ -272,15 +272,15 @@ services:
       - app
 ```
 
-Compose tạo mạng project để Agent truy cập `http://app:9000/metrics`. Port 18082 chỉ giúp người học kiểm tra từ loopback host; Agent không cần đi vòng qua port host đó.
+Compose creates a project network so the Agent can reach `http://app:9000/metrics`. Port 18082 is solely for inspecting from host loopback; the Agent does not route through that host port.
 
-`depends_on` thiết lập thứ tự khởi động cơ bản, không tự kiểm tra endpoint đã sẵn sàng. Một lỗi ban đầu khi ứng dụng còn khởi tạo cần được đối chiếu với lần thu thập sau đó.
+`depends_on` sets basic startup ordering and does not wait for the endpoint to become ready. Any early error while the app initializes should be compared against subsequent scrape cycles.
 
-Không cần publish cổng nhận DogStatsD cho đường pull này. Cũng không cần Docker socket hoặc quyền đặc biệt để Agent đọc endpoint HTTP trong mạng lab.
+No published DogStatsD receiver port is required for this pull path. Nor are Docker socket mounts or special privileges needed for the Agent to read an HTTP endpoint on the lab network.
 
-## 9. Khởi động và kiểm tra exposition trực tiếp
+## 9. Start Up and Inspect Exposition Directly
 
-Chạy từ thư mục lab:
+Run from the lab directory:
 
 ```powershell
 docker compose -p openmetrics-learning config --quiet
@@ -288,60 +288,60 @@ docker compose -p openmetrics-learning up -d
 docker compose -p openmetrics-learning ps
 ```
 
-Dùng `--quiet` khi kiểm tra cấu hình để tránh in API key đã được nội suy.
+Use `--quiet` during config validation to avoid printing the interpolated API key.
 
-Xem endpoint từ host:
+Inspect the endpoint from the host:
 
 ```powershell
 (Invoke-WebRequest 'http://127.0.0.1:18082/metrics').Content
 ```
 
-Kết quả nên có hai family, gauge ban đầu bằng 8 và counter ban đầu bằng 0 nếu chưa gọi `/work`.
+The output should contain two families, with the gauge initially at 8 and the counter initially at 0 if `/work` has not been called.
 
-HTTP 200 mới là điều kiện đầu. Kiểm tra nội dung, TYPE, nhãn và giá trị. Nếu phản hồi là HTML hoặc lỗi parse, cần sửa exposition hoặc đường kết nối trước.
+HTTP 200 is only the first check. Inspect body content, `TYPE`, labels, and values. If the response is HTML or causes parse errors, fix the exposition or connection path first.
 
-Kiểm tra log ứng dụng khi cần:
+Check app logs when needed:
 
 ```powershell
 docker compose -p openmetrics-learning logs --tail=30 app
 ```
 
-Lệnh từ host không chứng minh đường mạng của Agent. Vì vậy, tiếp tục kiểm tra instance integration ở bước sau.
+Commands from the host do not prove the Agent's network path. Therefore, continue checking the integration instance in the next step.
 
-## 10. Xác nhận Agent nhận cấu hình và scrape thành công
+## 10. Confirm the Agent Loads the Config and Scrapes Successfully
 
 ```powershell
 docker compose -p openmetrics-learning exec agent agent configcheck
 docker compose -p openmetrics-learning exec agent agent status
 ```
 
-Tìm integration OpenMetrics và đúng instance URL trong cấu hình. Sau đó đọc trạng thái thực thi: lần chạy, lần thành công, lỗi hoặc warning và dữ liệu được tạo theo output phiên bản.
+Look for the OpenMetrics integration and exact instance URL in the config output. Then inspect execution status: runs, successes, errors or warnings, and emitted metrics according to your version's output.
 
-Nếu cần một lần thu thập chẩn đoán được phép:
+If an authorized diagnostic check run is needed:
 
 ```powershell
 docker compose -p openmetrics-learning exec agent agent check openmetrics
 ```
 
-Lệnh check thực thi hoạt động đọc endpoint, không chỉ xem trạng thái cục bộ. Với lab nhỏ, một lần đọc giúp xác nhận parse và tên metric; tránh lặp liên tục không cần thiết.
+The `check` command executes an endpoint scrape rather than merely reading local status. In a small lab, a single run helps confirm parsing and metric names; avoid unnecessary continuous polling.
 
-Kiểm tra output trước khi chia sẻ vì cấu hình hoặc log có thể chứa thông tin nội bộ. Không in toàn bộ môi trường Agent.
+Review output before sharing because configuration or logs may contain internal details. Do not print the Agent's full environment.
 
-### Các điều cần phân biệt
+### Things to Keep Separate
 
 ```text
-Cấu hình được nhận diện
-≠ endpoint truy cập được
-≠ exposition parse đúng
-≠ mọi metric được chọn đều khớp
-≠ dữ liệu đã tới Datadog.
+Config recognized
+≠ endpoint reachable
+≠ exposition parses cleanly
+≠ all selected metrics match
+≠ data reached Datadog.
 ```
 
-Giữ từng bước có bằng chứng riêng để sửa đúng chặng.
+Keep separate evidence for each step so fixes target the right hop.
 
-## 11. Tạo thay đổi sau khi có baseline
+## 11. Generate Changes After Establishing a Baseline
 
-Chờ xác nhận ít nhất một lần scrape thành công rồi tạo vài request:
+Wait to confirm at least one successful scrape, then send a few requests:
 
 ```powershell
 Get-Date -Format o
@@ -353,31 +353,31 @@ Get-Date -Format o
 (Invoke-WebRequest 'http://127.0.0.1:18082/metrics').Content
 ```
 
-Nếu nguồn chưa restart và trước đó chưa có request khác, endpoint sẽ thể hiện counter bằng 3 và queue depth bằng 5.
+If the source has not restarted and received no prior requests, the endpoint will report a counter of 3 and queue depth of 5.
 
-Counter tại nguồn là tổng tích lũy từ lúc ứng dụng khởi động. Datadog có thể biểu diễn dữ liệu đã được integration chuyển đổi thành số tăng hoặc rate theo cơ chế của phiên bản.
+The source counter is a cumulative total since application startup. Datadog may display data converted by the integration into increments or rates depending on your version's mechanism.
 
-Tạo baseline trước giúp bạn hiểu chênh lệch giữa các lần scrape. Không mặc định giá trị counter đầu tiên mà collector nhìn thấy là số sự kiện mới trong một cửa sổ đã biết.
+Establishing a baseline first helps you understand deltas between scrapes. Never assume the very first counter value a collector sees represents new events during a known window.
 
-Nếu ứng dụng restart, counter nguồn trở về giá trị ban đầu theo mã lab. Integration cần xử lý reset theo cơ chế hỗ trợ; không tự cộng các snapshot tích lũy để tính tổng sự kiện.
+If the application restarts, the source counter resets per the lab code. The integration must handle resets via its supported mechanism; do not manually sum cumulative snapshots to compute event totals.
 
-## 12. Tìm dữ liệu tại Datadog
+## 12. Locate Data in Datadog
 
-Mở đúng site, organization và khoảng thời gian. Tìm metrics theo namespace:
+Open the right site, organization, and time range. Search metrics by namespace:
 
 ```text
 lab.openmetrics
 ```
 
-Với gauge trong ví dụ, tìm tên tương ứng như:
+For the gauge in the example, look for a corresponding name such as:
 
 ```text
 lab.openmetrics.app_queue_depth
 ```
 
-Tên counter và hậu tố đầu ra cần được xác nhận từ dữ liệu của phiên bản integration. Đối chiếu metric phát ra từ family `app_http_requests` thay vì suy đoán chỉ từ tên sample `_total` tại endpoint.
+The actual counter name and output suffix should be confirmed from your integration version's emitted data. Verify the metric produced from the `app_http_requests` family rather than guessing purely from the `_total` sample name at the endpoint.
 
-Dùng các tag:
+Filter with tags:
 
 ```text
 env:lab
@@ -385,123 +385,123 @@ service:openmetrics-lab
 project:openmetrics-learning
 ```
 
-Kiểm tra labels hữu ích của counter, như route và lớp trạng thái, đã được chuyển thành ngữ cảnh mong muốn theo cấu hình. Không giả định mọi label đều giữ nguyên tên hoặc tự xuất hiện trong mọi loại dữ liệu.
+Verify that useful counter labels, such as route and status class, were mapped into the expected context per config. Do not assume every label keeps its exact name or automatically appears on every metric type.
 
-### Tiêu chí dữ liệu đúng
+### Criteria for Accurate Data
 
-- Gauge phản ánh trạng thái mới của queue trong cửa sổ phù hợp.
-- Counter được đọc theo ngữ nghĩa tăng thêm hoặc rate của pipeline, không phải gauge tổng tích lũy do tự ép kiểu.
-- Tag và đơn vị phù hợp với nguồn.
-- Có mẫu mới của đúng instance, không chỉ giá trị cũ còn trên biểu đồ.
+- The gauge reflects the updated queue state in the matching window.
+- The counter is read under pipeline increment or rate semantics, not forced into a cumulative gauge.
+- Tags and units match the source.
+- Fresh samples from the exact instance are present, not stale prior points on the chart.
 
-Cửa sổ thu thập, chuyển tiếp và rollup khiến dữ liệu không nhất thiết xuất hiện ngay sau request. Ghi thời gian và chờ theo nhịp đã cấu hình, đồng thời kiểm tra lỗi nếu vượt kỳ vọng.
+Collection intervals, forwarding, and rollups mean data may not appear immediately after a request. Record timestamps, wait per the configured cadence, and check for errors if expectations are exceeded.
 
-## 13. Labels và cardinality
+## 13. Labels and Cardinality
 
-Labels nguồn thường có thể trở thành các chiều của metrics theo cơ chế integration. Vì vậy, chúng ảnh hưởng trực tiếp đến số tổ hợp.
+Source labels can typically become metric dimensions depending on the integration mechanism. Therefore, they directly affect combination counts.
 
-Các label có giá trị hữu hạn như method, route template hoặc lớp kết quả thường dễ kiểm soát hơn URL đầy đủ, request ID hoặc user ID.
+Labels with finite values such as `method`, `route` template, or status class are far easier to control than full URLs, request IDs, or user IDs.
 
-Ví dụ nên tránh:
+Examples to avoid:
 
 ```text
 route="/orders/123456"
 request_id="request-unique-001"
 ```
 
-Một hướng biểu diễn công việc:
+A workable representation:
 
 ```text
 route="/orders/{order_id}"
 ```
 
-Cú pháp route template chỉ minh họa ý nghĩa chuẩn hóa. Ứng dụng hoặc exporter cần công bố giá trị phù hợp; Agent không tự biết mọi đoạn đường dẫn nào là ID.
+Route template syntax merely illustrates normalization. The application or exporter must expose normalized values; the Agent cannot automatically infer which path segments are IDs.
 
-Không thu mọi labels chỉ vì endpoint có sẵn. Kiểm tra những chiều cần giữ, cách loại hoặc đổi nhãn được phiên bản hỗ trợ và tác động tới các truy vấn.
+Do not collect every label just because the endpoint exposes it. Check which dimensions are needed, how your version supports dropping or renaming labels, and the impact on queries.
 
-Namespace giúp đặt tên, không giảm cardinality của tập labels.
+A namespace organizes names; it does not reduce the cardinality of label sets.
 
-## 14. Histogram và summary cần được đọc theo mô hình nguồn
+## 14. Histograms and Summaries Must Be Read Under the Source Model
 
-Khi mở rộng ngoài gauge và counter, endpoint có thể công bố histogram hoặc summary.
+When expanding beyond gauges and counters, an endpoint may expose histograms or summaries.
 
-Histogram có thể gồm bucket, sum và count. Bucket có tính chất và biên riêng; không cộng tùy ý mọi bucket như những nhóm rời nhau nếu chúng biểu diễn số tích lũy theo ngưỡng.
+A histogram may include buckets, sum, and count. Buckets have specific semantics and boundaries; do not arbitrarily sum buckets as disjoint groups if they represent cumulative counts under thresholds.
 
-Summary có thể công bố các quantile cục bộ. Trung bình các quantile qua nhiều instance không tự thành quantile toàn dịch vụ.
+A summary may expose local quantiles. Averaging quantiles across multiple instances does not produce a service-wide quantile.
 
-Integration có những khả năng chuyển đổi hoặc tổng hợp tùy cấu hình và phiên bản. Trước khi thu các family này, xác định:
+Integrations have conversion or aggregation options depending on config and version. Before collecting these families, check:
 
-- Nguồn công bố theo mô hình nào?
-- Các bucket hoặc quantile có cùng cấu trúc giữa nguồn không?
-- Datadog tạo loại metric và tên nào?
-- Phép truy vấn toàn dịch vụ có được dữ liệu đó hỗ trợ không?
-- Số metric cùng mức sử dụng tăng ra sao?
+- Which model does the source expose?
+- Do buckets or quantiles share the same structure across sources?
+- Which metric types and names does Datadog create?
+- Do service-wide queries work with that data?
+- How do metric counts and usage grow?
 
-Không ép mọi thành phần của histogram thành gauge chỉ để thấy chúng xuất hiện. Giữ đúng ngữ nghĩa để còn phân tích được độ trễ và tỷ lệ theo ngưỡng.
+Do not coerce every histogram component into gauges just to make them show up. Preserve proper semantics so latency and threshold ratios remain analyzable.
 
-## 15. Thu trùng, tải scrape và bảo vệ endpoint
+## 15. Duplicate Scraping, Scrape Load, and Endpoint Protection
 
-### Thu trùng
+### Duplicate Scraping
 
-Nếu cùng endpoint toàn cục được khai báo ở nhiều Agent, có thể tăng tải và làm dữ liệu trùng theo pipeline. Nếu mỗi endpoint mô tả một instance ứng dụng riêng, việc thu từng nguồn lại có thể cần thiết.
+If the same global endpoint is declared across multiple Agents, scrape load increases and data can be duplicated in the pipeline. If each endpoint represents an individual app instance, scraping each source may be required.
 
-Xác định đối tượng được đo và nơi được giao scrape. Kiểm tra cả cấu hình tĩnh lẫn discovery để tránh khai báo chồng nhau.
+Identify what is being measured and who is assigned to scrape it. Check both static configs and service discovery to prevent overlapping declarations.
 
-### Tải đọc
+### Scrape Load
 
-Endpoint có thể tính toán nhiều dữ liệu mỗi lần scrape. Tần suất ngắn cùng nhiều collector có thể tăng tải ứng dụng. Chọn khoảng đọc, timeout và phạm vi metrics theo nhu cầu freshness cùng khả năng nguồn.
+An endpoint may compute substantial data on each scrape. Short intervals combined with multiple collectors can add load to the app. Choose scrape intervals, timeouts, and metric scope according to freshness needs and source capacity.
 
-### Quyền và dữ liệu
+### Access and Data Exposure
 
-Endpoint có thể công bố thông tin hạ tầng hoặc ứng dụng nhạy cảm. Trong lab, chỉ publish loopback host và dùng mạng project. Trong hệ thống thật, thiết kế xác thực, TLS và chính sách mạng phù hợp với cơ chế integration hỗ trợ.
+An endpoint may expose sensitive infrastructure or application details. In the lab, bind only to host loopback and use the project network. In real systems, design authentication, TLS, and network policies supported by the integration.
 
-Không đưa secret vào labels hoặc dùng việc bỏ xác minh TLS để vượt một lỗi chưa được hiểu.
+Do not put secrets into labels or disable TLS verification to bypass an unexplained error.
 
-## 16. Bảng khoanh vùng lỗi
+## 16. Troubleshooting Table
 
-| Hiện tượng | Kiểm tra tiếp |
+| Symptom | Check next |
 | --- | --- |
-| Host đọc được, Agent không đọc được | DNS và mạng của chính container Agent, hostname instance |
-| HTTP 200 nhưng check parse lỗi | Content type, exposition, TYPE, syntax và nội dung có phải metrics không |
-| Gauge có nhưng counter không có | Family, `_total`, selector và cách parser của phiên bản xử lý |
-| Cấu hình đúng trong file nhưng instance không xuất hiện | Mount, nguồn cấu hình, schema và Agent thực sự đọc file nào |
-| Counter đầu ra khác số tích lũy nguồn | Chuyển đổi monotonic, delta/rate, reset và cửa sổ |
-| Endpoint có dữ liệu mới nhưng Datadog trống | Chuyển tiếp, site, API key, organization, thời gian và tag |
-| Số metric tăng ngoài dự kiến | Wildcard, runtime metrics, labels động và metric dẫn xuất |
-| Số tổng có vẻ bị nhân lên | Nhiều collector đọc cùng đối tượng hoặc truy vấn cộng nguồn trùng |
+| Reachable from host, unreachable from Agent | DNS and networking of the Agent container itself, instance hostname |
+| HTTP 200 yet check fails to parse | Content type, exposition format, `TYPE`, syntax, and whether body is actually metrics |
+| Gauge appears but counter is missing | Family, `_total`, selector, and how your version's parser handles it |
+| Config file looks right but instance does not appear | Mounts, config source, schema, and which file the Agent actually reads |
+| Output counter differs from source cumulative value | Monotonic conversion, delta/rate, resets, and window |
+| Endpoint updates yet Datadog is empty | Forwarding, site, API key, organization, time range, and tags |
+| Metric count grows unexpectedly | Wildcards, runtime metrics, dynamic labels, and derived metrics |
+| Totals look multiplied | Multiple collectors scraping the same target or queries summing overlapping sources |
 
-Không thay nhiều lớp cấu hình cùng lúc. Ghi chặng cuối đã có bằng chứng và kiểm tra chặng kế tiếp.
+Do not change multiple config layers at once. Note the last hop with confirmed evidence and inspect the next hop.
 
-## 17. Hoàn thành và dọn lab
+## 17. Completion and Lab Cleanup
 
-Hoàn thành khi bạn có bằng chứng:
+Complete when you have evidence that:
 
-- Endpoint trả exposition đúng với trạng thái lab.
-- Agent nhận diện đúng instance và scrape thành công.
-- Gauge cùng counter được thu thập với ngữ nghĩa đã xác nhận.
-- Dữ liệu mới xuất hiện trong organization đích với tag lab.
-- Giải thích được sự khác nhau giữa counter nguồn và cách biểu diễn đầu ra.
+- The endpoint returns exposition matching lab state.
+- The Agent recognizes the exact instance and scrapes cleanly.
+- Both gauge and counter are collected with verified semantics.
+- New data appears in the target organization with lab tags.
+- You can explain the difference between the source counter and output representation.
 
-Ghi phiên bản image, khoảng thời gian, tên metric thực tế cùng truy vấn; không ghi API key.
+Record image versions, time range, actual metric names, and queries; do not record the API key.
 
-Dừng project từ thư mục lab:
+Stop the project from the lab directory:
 
 ```powershell
 docker compose -p openmetrics-learning down
 ```
 
-File nguồn và secret cục bộ vẫn cần được quản lý. Dữ liệu đã gửi lên Datadog tiếp tục chịu chính sách lưu giữ của organization. Xử lý key lab theo quy trình khi không dùng nữa.
+Local source files and secrets still require proper management. Data already sent to Datadog remains under the organization's retention policy. Rotate or revoke lab keys per procedure when no longer needed.
 
-## 18. Tự kiểm tra
+## 18. Self-Check
 
-1. Pull OpenMetrics khác gửi metric qua DogStatsD như thế nào?
-2. Vì sao đọc endpoint từ host chưa chứng minh Agent đọc được?
-3. HELP, TYPE, sample và labels có vai trò gì?
-4. Counter family khác sample `_total` ra sao trong ví dụ?
-5. Vì sao cần baseline trước khi dùng một counter tích lũy để đối chiếu sự kiện mới?
-6. Namespace có giải quyết labels cardinality cao không?
-7. Vì sao HTTP 200 không đủ để xác nhận parse thành công?
-8. Histogram bucket và summary quantile cần lưu ý gì khi tổng hợp nhiều nguồn?
-9. Thu trùng endpoint có thể ảnh hưởng tải và kết quả như thế nào?
+1. How does pulling OpenMetrics differ from pushing metrics via DogStatsD?
+2. Why does reading the endpoint from the host not prove the Agent can read it?
+3. What roles do `HELP`, `TYPE`, samples, and labels serve?
+4. How does a counter family differ from the `_total` sample in the example?
+5. Why is a baseline needed before using a cumulative counter to verify new events?
+6. Does a namespace solve high-cardinality labels?
+7. Why is HTTP 200 insufficient to confirm successful parsing?
+8. What must be noted when aggregating histogram buckets and summary quantiles across sources?
+9. How can duplicate scraping affect load and results?
 
-Hãy trả lời theo nguồn công bố, instance đọc, kiểu được diễn giải và dữ liệu mới tại Datadog. Cách tiếp cận này giúp endpoint OpenMetrics trở thành một hợp đồng dữ liệu có thể kiểm tra và vận hành lâu dài.
+Answer in terms of exposed source, scraping instance, interpreted type, and fresh data in Datadog. This approach turns an OpenMetrics endpoint into a verifiable, sustainably operable data contract.

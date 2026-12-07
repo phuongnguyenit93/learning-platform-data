@@ -1,266 +1,266 @@
-# Đơn vị cơ sở cho thời gian, kích thước và các đại lượng nghiệp vụ
+# Base Units for Time, Size, and Business Quantities
 
-## Định danh meter và đơn vị đo
+## Meter Identification and Units of Measurement
 
-Trong module **OBSERVABILITY_INSTRUMENTATION_MICROMETER**, ứng dụng Java dùng Micrometer để đo lường bằng counter, gauge, timer, distribution summary và các nhãn có kiểm soát. Khi định danh một meter, tên và tag cho biết đang đo đối tượng hay sự kiện nào; đơn vị cho biết giá trị được biểu diễn theo thang đo nào.
+In the **OBSERVABILITY_INSTRUMENTATION_MICROMETER** module, Java applications use Micrometer to instrument metrics with counters, gauges, timers, distribution summaries, and controlled labels. When identifying a meter, its name and tags tell what object or event is being measured; its unit tells what scale the value is expressed on.
 
-Một meter có tên rõ ràng nhưng không có quy ước đơn vị nhất quán vẫn có thể tạo ra dashboard sai. Ví dụ, một instance ghi độ trễ theo mili giây trong khi instance khác ghi theo giây. Backend có thể tổng hợp các giá trị đó thành một chuỗi dữ liệu hợp lệ về mặt kỹ thuật nhưng vô nghĩa về mặt vận hành. Tương tự, cộng kích thước theo byte với kích thước theo kilobyte hoặc cộng giá trị tiền tệ của nhiều loại tiền sẽ tạo ra kết quả sai nếu không có quy tắc quy đổi.
+A meter with a clear name but without a consistent unit convention can still produce misleading dashboards. For example, one instance records latency in milliseconds while another records in seconds. The backend can aggregate those values into a technically valid yet operationally meaningless data series. Similarly, adding sizes in bytes with sizes in kilobytes, or summing monetary amounts in different currencies, yields wrong results without conversion rules.
 
-Vì vậy, mỗi meter cần có một hợp đồng đo lường tối thiểu:
+Therefore, every meter needs a minimal measurement contract:
 
-- **Đại lượng:** thời gian, kích thước, số lượng, tỷ lệ hay giá trị nghiệp vụ nào đang được quan sát.
-- **Đơn vị:** giây, byte, đơn hàng, sản phẩm, đồng tiền cụ thể hoặc một đại lượng không thứ nguyên.
-- **Quy ước ghi nhận:** giá trị được chuẩn hóa trước khi ghi như thế nào.
-- **Phạm vi tổng hợp:** các giá trị có thể được cộng, lấy trung bình hoặc so sánh trong cùng một nhóm hay không.
-- **Cách hiển thị:** dashboard và truy vấn phải diễn giải đúng đơn vị và chuyển đổi sang cách hiển thị phù hợp.
+- **Quantity:** time, size, count, ratio, or specific business quantity being observed.
+- **Unit:** seconds, bytes, orders, items, a specific currency, or a dimensionless quantity.
+- **Recording convention:** how values are normalized before recording.
+- **Aggregation scope:** whether values can be summed, averaged, or compared within the same group.
+- **Display convention:** dashboards and queries must interpret the unit accurately and convert to an appropriate display format.
 
-Đơn vị không phải phần trang trí của tên metric. Nó là một phần ngữ nghĩa của số đo, cần được giữ nhất quán từ mã Java qua registry đến backend, truy vấn và dashboard.
+A unit is not decoration on a metric name. It is part of the measurement's semantics and must stay consistent from Java code through the registry to the backend, queries, and dashboards.
 
-## baseUnit trong Micrometer có ý nghĩa gì?
+## What Does baseUnit Mean in Micrometer?
 
-Micrometer cho phép mô tả đơn vị cơ sở của meter bằng metadata **baseUnit**. Metadata này giúp registry và hệ thống nhận dữ liệu hiểu đại lượng mà meter biểu diễn. Với các meter có giá trị do ứng dụng cung cấp như **Counter** hoặc **DistributionSummary**, có thể khai báo đơn vị khi xây dựng meter.
+Micrometer lets you describe a meter's base unit using **baseUnit** metadata. This metadata helps the registry and receiving systems understand the quantity represented by the meter. For meters whose values are supplied by the application, such as **Counter** or **DistributionSummary**, you can declare the unit when building the meter.
 
-Ví dụ:
+Example:
 
 ~~~java
 Counter completedOrders = Counter.builder("commerce.orders.completed")
-    .description("So don hang da hoan tat")
+    .description("Number of completed orders")
     .baseUnit("orders")
     .register(registry);
 ~~~
 
-Tên meter mô tả sự kiện hoàn tất đơn hàng; đơn vị **orders** cho biết số đếm tương ứng với số đơn hàng. Mỗi lần một đơn hàng hoàn tất, ứng dụng gọi **increment()**.
+The meter name describes the order completion event; the **orders** unit indicates that the count corresponds to orders. Each time an order completes, the application calls **increment()**.
 
-Cần phân biệt hai khái niệm:
+You must distinguish between two concepts:
 
-1. **Metadata đơn vị:** mô tả giá trị đang có đơn vị gì. **baseUnit("bytes")** khai báo rằng số được ghi nhận biểu diễn byte.
-2. **Chuyển đổi giá trị:** thực hiện phép tính để đưa giá trị về đơn vị đã thống nhất. Khai báo **baseUnit("bytes")** tự nó không biến kilobyte thành byte, cũng không đổi mili giây thành giây.
+1. **Unit metadata:** describes what unit the value is in. **baseUnit("bytes")** declares that the recorded numbers represent bytes.
+2. **Value conversion:** performs the arithmetic to bring values to the agreed unit. Declaring **baseUnit("bytes")** by itself does not turn kilobytes into bytes, nor does it convert milliseconds into seconds.
 
-Nếu ứng dụng ghi số 12 với metadata là **bytes**, backend hiểu số đo là 12 byte. Nếu ý định ban đầu là 12 KiB thì ứng dụng phải quy đổi thành 12 × 1024 byte trước khi ghi, hoặc dùng một cơ chế scale có chủ đích. Metadata không thể tự đoán đơn vị đầu vào.
+If the application records the number 12 with metadata **bytes**, the backend interprets the measurement as 12 bytes. If the original intent was 12 KiB, the application must convert it to 12 × 1024 bytes before recording, or use an intentional scaling mechanism. Metadata cannot guess the input unit.
 
-Micrometer không bắt buộc mọi meter phải khai báo base unit. Tuy nhiên, với các đại lượng có đơn vị rõ ràng, nên cung cấp metadata nhất quán. Quy ước thông dụng là dùng tên đơn vị viết thường, dạng số nhiều và ưu tiên đơn vị SI khi phù hợp, chẳng hạn **seconds**, **bytes**, **requests** hoặc **items**. Với đại lượng nghiệp vụ, chọn từ ngữ ngắn gọn nhưng không mơ hồ.
+Micrometer does not require every meter to declare a base unit. However, for quantities with clear units, you should provide consistent metadata. The common convention is to use lowercase, plural unit names and prefer SI units where appropriate, such as **seconds**, **bytes**, **requests**, or **items**. For business quantities, choose concise, unambiguous words.
 
-## Đơn vị thời gian: dùng Timer cho thời lượng
+## Time Units: Using Timer for Duration
 
-### Timer và đơn vị thời gian của registry
+### Timer and Registry Time Units
 
-**Timer** được thiết kế để đo thời lượng của một thao tác và số lần thao tác đó được ghi nhận. Đây là lựa chọn phù hợp cho thời gian xử lý HTTP request, truy vấn cơ sở dữ liệu, gọi dịch vụ bên ngoài, xử lý message hoặc chạy một bước nghiệp vụ.
+**Timer** is designed to measure the duration of an operation and the number of times that operation is recorded. It is the right choice for HTTP request processing time, database queries, external service calls, message processing, or running a business step.
 
-Timer nhận thời lượng thông qua **java.time.Duration** hoặc một giá trị số đi kèm **TimeUnit**. Registry quyết định đơn vị thời gian cơ sở thích hợp khi xuất dữ liệu. Ví dụ, registry Prometheus thường biểu diễn thời gian theo giây; các registry khác cũng có thể chọn đơn vị xuất riêng theo backend.
+Timer accepts durations via **java.time.Duration** or a numeric value paired with a **TimeUnit**. The registry decides the appropriate base time unit when exporting data. For example, the Prometheus registry normally represents time in seconds; other registries may choose their own export unit according to their backend.
 
-Ví dụ:
+Example:
 
 ~~~java
 Timer paymentTimer = Timer.builder("checkout.payment.processing")
-    .description("Thoi gian xu ly thanh toan")
+    .description("Payment processing time")
     .publishPercentileHistogram()
     .register(registry);
 
 paymentTimer.record(() -> paymentService.charge(command));
 ~~~
 
-Cách ghi bằng lambda giúp Timer tự đo thời gian thực thi, kể cả khi thao tác ném exception. Nếu đã có một giá trị thời lượng, có thể ghi trực tiếp:
+Recording with a lambda lets the Timer measure execution duration automatically, even if the operation throws an exception. If you already have a duration value, you can record it directly:
 
 ~~~java
 paymentTimer.record(Duration.ofMillis(250));
 paymentTimer.record(150, TimeUnit.MILLISECONDS);
 ~~~
 
-Cả hai cách đều biểu diễn cùng một đại lượng thời gian. Timer xử lý việc chuyển đổi sang đơn vị mà registry sử dụng khi xuất dữ liệu.
+Both approaches represent the same time quantity. Timer handles converting to the unit used by the registry during export.
 
-Khi đọc các phép đo Timer qua API, cần truyền đơn vị mong muốn cho những phương thức trả về giá trị thời gian, chẳng hạn **totalTime(TimeUnit.SECONDS)** hoặc **mean(TimeUnit.MILLISECONDS)**. Không nên so sánh các giá trị lấy từ những đơn vị khác nhau mà không chuyển chúng về cùng một thang đo.
+When reading Timer measurements via the API, you must pass the desired unit to methods that return time values, such as **totalTime(TimeUnit.SECONDS)** or **mean(TimeUnit.MILLISECONDS)**. Do not compare values obtained in different units without converting them to the same scale.
 
-### Không tự trộn giây, mili giây và nano giây
+### Do Not Mix Seconds, Milliseconds, and Nanoseconds Manually
 
-Một lỗi thường gặp là ghi trực tiếp số thời gian mà không xác định đơn vị:
+A common mistake is recording a raw time number without specifying a unit:
 
 ~~~java
-// Gia tri nay la 250 mili giay, khong phai 250 giay.
+// This value is 250 milliseconds, not 250 seconds.
 paymentTimer.record(250, TimeUnit.MILLISECONDS);
 ~~~
 
-Nếu bỏ qua **TimeUnit** và coi số 250 là giây, độ trễ sẽ bị phóng đại 1.000 lần so với ý định. Tương tự, nhầm nano giây với mili giây có thể tạo ra sai lệch rất lớn.
+If **TimeUnit** is omitted or 250 is treated as seconds, latency is overstated by 1,000x compared to intent. Similarly, confusing nanoseconds with milliseconds creates huge discrepancies.
 
-Nên ưu tiên **Duration** khi dữ liệu thời lượng đã có kiểu dữ liệu này, vì đơn vị được gắn ngay trong giá trị. Khi dùng overload nhận số, luôn truyền **TimeUnit** tường minh. Không tự chuyển đổi thời lượng sang một số thực rồi ghi bằng Timer nếu không có lý do cụ thể.
+Prefer **Duration** when duration data already has that type, since the unit is attached directly to the value. When using numeric overloads, always pass **TimeUnit** explicitly. Do not manually convert duration to a floating-point number and record it with a Timer without a concrete reason.
 
-Không cần đặt tên meter thành **checkout.payment.processing.milliseconds** chỉ để nhắc rằng đây là thời gian. Timer vốn đã mang ngữ nghĩa thời lượng và registry sẽ chọn đơn vị xuất. Đơn vị trong tên có thể khiến người đọc hiểu nhầm rằng mọi backend đều xuất cùng đơn vị hoặc gây trùng lặp khi quy ước đặt tên tự thêm hậu tố.
+There is no need to name the meter **checkout.payment.processing.milliseconds** just as a reminder that it is time. Timer already carries duration semantics, and the registry chooses the export unit. Putting a unit in the name can mislead readers into thinking every backend exports the same unit, or cause duplication when the naming convention automatically appends a suffix.
 
-### Timer, percentile và SLO
+### Timer, Percentiles, and SLOs
 
-Các ngưỡng phân phối của Timer cũng phải dùng cùng ngữ nghĩa thời gian. Ví dụ, **serviceLevelObjectives(Duration.ofMillis(100), Duration.ofMillis(300))** thể hiện ngưỡng 100 ms và 300 ms. Micrometer chuyển các giá trị Duration theo cách phù hợp với registry.
+Timer distribution thresholds must also use the same time semantics. For example, **serviceLevelObjectives(Duration.ofMillis(100), Duration.ofMillis(300))** expresses thresholds of 100 ms and 300 ms. Micrometer converts Duration values in a manner appropriate for the registry.
 
-Nếu cấu hình percentile histogram, hãy kiểm tra dashboard và truy vấn hiểu đúng đơn vị thời gian backend xuất. Một biểu đồ hiển thị 0.25 giây và một biểu đồ hiển thị 250 mili giây có thể mô tả cùng độ trễ, nhưng phép so sánh hoặc ngưỡng cảnh báo phải được viết theo đúng đơn vị của dữ liệu tương ứng.
+If percentile histograms are configured, verify that dashboards and queries understand the time unit exported by the backend. A chart showing 0.25 seconds and a chart showing 250 milliseconds can describe the same latency, but comparisons or alert thresholds must be written in the exact unit of the corresponding data.
 
-Timer phù hợp với thời lượng đã trôi qua. Nếu muốn theo dõi một đại lượng thời gian tức thời, chẳng hạn thời điểm hoặc tuổi của một trạng thái, cần chọn meter phù hợp với ngữ nghĩa đó; không dùng Counter để lưu thời gian xử lý.
+Timer is suited for elapsed duration. If you want to track an instantaneous time quantity, such as a timestamp or the age of a state, choose a meter suited for that semantics; do not use a Counter to store processing time.
 
-## Đơn vị kích thước: chuẩn hóa về byte
+## Size Units: Normalizing to Bytes
 
-### Byte là đơn vị cơ sở thực tế cho kích thước
+### Bytes as the Practical Base Unit for Size
 
-Kích thước request, response, file, payload, bộ đệm và dữ liệu truyền qua mạng thường được biểu diễn bằng byte. Đối với các đại lượng này, nên thống nhất ghi nhận bằng **bytes** để các giá trị có thể so sánh và tổng hợp nhất quán.
+Request, response, file, payload, buffer, and network transfer sizes are typically expressed in bytes. For these quantities, standardize on recording in **bytes** so values can be compared and aggregated consistently.
 
-**DistributionSummary** phù hợp để ghi nhận phân phối kích thước, chẳng hạn kích thước request body. Ví dụ:
+**DistributionSummary** is suitable for recording size distributions, such as request body size. Example:
 
 ~~~java
 DistributionSummary requestPayloadSize = DistributionSummary
     .builder("http.request.payload.size")
-    .description("Kich thuoc request payload")
+    .description("Request payload size")
     .baseUnit("bytes")
     .register(registry);
 
 requestPayloadSize.record(requestBody.length);
 ~~~
 
-Với mảng byte, **length** đã là số byte. Nếu kích thước được lấy từ thư viện khác, hãy kiểm tra API trả về byte, kilobyte hay một đơn vị khác trước khi ghi.
+For a byte array, **length** is already the byte count. If size comes from another library, check whether the API returns bytes, kilobytes, or another unit before recording.
 
-DistributionSummary có thể cung cấp count, tổng giá trị và thống kê phân phối. Do đó, ngoài kích thước trung bình, hệ thống còn có thể phân tích kích thước lớn, phân vị hoặc số quan sát vượt các ngưỡng đã cấu hình nếu backend hỗ trợ histogram tương ứng.
+DistributionSummary can provide count, total amount, and distribution statistics. Consequently, beyond average size, the system can analyze large sizes, percentiles, or observation counts exceeding configured thresholds if the backend supports the corresponding histograms.
 
-### Phân biệt kB và KiB
+### Distinguishing kB and KiB
 
-Hai cách ghi kích thước thường bị nhầm lẫn:
+Two ways of expressing size are frequently confused:
 
-| Đơn vị | Hệ số quy đổi | Ví dụ |
+| Unit | Conversion Factor | Example |
 |---|---:|---:|
 | byte (B) | 1 | 1 B = 1 byte |
-| kilobyte (kB) | 1.000 byte | 1 kB = 1.000 B |
-| kibibyte (KiB) | 1.024 byte | 1 KiB = 1.024 B |
-| megabyte (MB) | 1.000.000 byte | 1 MB = 1.000.000 B |
-| mebibyte (MiB) | 1.048.576 byte | 1 MiB = 1.048.576 B |
+| kilobyte (kB) | 1,000 bytes | 1 kB = 1,000 B |
+| kibibyte (KiB) | 1,024 bytes | 1 KiB = 1,024 B |
+| megabyte (MB) | 1,000,000 bytes | 1 MB = 1,000,000 B |
+| mebibyte (MiB) | 1,048,576 bytes | 1 MiB = 1,048,576 B |
 
-Nếu một thư viện trả về 4 KiB, giá trị chuẩn hóa phải là 4.096 byte. Nếu một hệ thống trả về 4 kB theo hệ thập phân, giá trị chuẩn hóa là 4.000 byte. Chênh lệch có thể nhỏ ở dữ liệu đơn lẻ nhưng sẽ tích lũy trong báo cáo lưu lượng hoặc dung lượng.
+If a library returns 4 KiB, the normalized value must be 4,096 bytes. If a system returns 4 decimal kB, the normalized value is 4,000 bytes. The difference may be small on individual data points, but it accumulates in traffic or capacity reports.
 
-Ví dụ chuyển đổi rõ ràng trước khi ghi:
+Example of explicit conversion before recording:
 
 ~~~java
 long payloadSizeInBytes = payloadSizeInKiB * 1024L;
 requestPayloadSize.record(payloadSizeInBytes);
 ~~~
 
-Cần đặt tên biến thể hiện đơn vị của dữ liệu đầu vào để tránh nhân hoặc chia nhầm hệ số. Không ghi số KiB vào meter có base unit là **bytes** rồi kỳ vọng backend tự quy đổi.
+Name variables to reflect the input data's unit to avoid multiplying or dividing by the wrong factor. Do not record KiB counts into a meter with base unit **bytes** and expect the backend to convert them automatically.
 
-### Histogram kích thước cũng dùng byte
+### Size Histograms Also Use Bytes
 
-Nếu muốn theo dõi ngưỡng kích thước request, các ngưỡng cần dùng cùng đơn vị với giá trị ghi nhận. Ví dụ, nếu dữ liệu được ghi theo byte, các ranh giới 1 KiB, 4 KiB và 16 KiB tương ứng 1.024, 4.096 và 16.384 byte.
+If you want to track request size thresholds, the thresholds must use the same unit as the recorded values. For example, if data is recorded in bytes, boundaries of 1 KiB, 4 KiB, and 16 KiB correspond to 1,024, 4,096, and 16,384 bytes.
 
-Khi so sánh các instance hoặc dịch vụ, cần giữ cấu hình ngưỡng thống nhất. Histogram được tổng hợp từ các bucket khác nhau có thể không cho kết quả tương đương. Ngoài ra, số lượng bucket và số chuỗi dữ liệu tăng sẽ ảnh hưởng cardinality, dung lượng lưu trữ và chi phí truy vấn.
+When comparing instances or services, keep threshold configurations uniform. Histograms aggregated from different buckets may not yield equivalent results. Moreover, increasing bucket counts and data series affects cardinality, storage capacity, and query cost.
 
-## Đơn vị cho các đại lượng nghiệp vụ
+## Units for Business Quantities
 
-Không phải số đo nào cũng là thời gian hoặc kích thước. Các chỉ số vận hành thường biểu diễn số lượng, tiền tệ, tỷ lệ hoặc đại lượng riêng của miền nghiệp vụ. Đơn vị phải mô tả chính xác điều mà con số đại diện.
+Not every measurement is time or size. Operational metrics often represent counts, currency, ratios, or domain-specific quantities. The unit must describe exactly what the number represents.
 
-### Số lượng sự kiện và đối tượng
+### Event and Object Counts
 
-Với số lần một sự kiện xảy ra, dùng **Counter**. Ví dụ, số đơn hàng hoàn tất có đơn vị **orders**; số message được xử lý có đơn vị **messages**. Mỗi sự kiện làm bộ đếm tăng:
+For the number of times an event occurs, use **Counter**. For example, completed orders have unit **orders**; processed messages have unit **messages**. Each event increments the counter:
 
 ~~~java
 Counter completedOrders = Counter.builder("commerce.orders.completed")
-    .description("So don hang da hoan tat")
+    .description("Number of completed orders")
     .baseUnit("orders")
     .register(registry);
 
 completedOrders.increment();
 ~~~
 
-Counter phù hợp với số đếm tích lũy. Nếu cần biết hiện tại có bao nhiêu đơn hàng đang chờ xử lý, đó là trạng thái tức thời và thường phù hợp với **Gauge**. Nếu muốn biết một đơn hàng có bao nhiêu sản phẩm, cần phân phối số lượng sản phẩm trên từng đơn hàng; **DistributionSummary** có thể ghi nhận đại lượng đó với đơn vị **items**.
+Counter is suited for cumulative counts. If you need to know how many orders are currently waiting to be processed, that is an instantaneous state and usually suits **Gauge**. If you want to know how many items each order has, you need the distribution of item counts per order; **DistributionSummary** can record that quantity with unit **items**.
 
-Không nên dùng cùng một meter để biểu diễn cả số sự kiện tích lũy và số đối tượng đang tồn tại. Dù cả hai đều là số nguyên, chúng có ý nghĩa vận hành khác nhau.
+Do not use the same meter to represent both cumulative event counts and currently existing objects. Although both are integers, they have different operational meanings.
 
-Tốc độ như requests/second thường được tính từ Counter theo cửa sổ thời gian ở backend. Counter lưu tổng số request; phép truy vấn rate tạo ra số request mỗi giây. Không ghi giá trị tốc độ vào một Counter vốn được định nghĩa là tổng số sự kiện, rồi tiếp tục tính rate lần nữa.
+Rates such as requests/second are usually calculated from a Counter over a time window in the backend. The Counter stores the total request count; a rate query computes requests per second. Do not record a rate value into a Counter defined as a total event count and then apply rate again.
 
-### Tiền tệ và giá trị giao dịch
+### Currency and Transaction Values
 
-Giá trị giao dịch là một đại lượng có đơn vị tiền tệ. 100.000 VND và 100 USD không thể cộng trực tiếp hoặc so sánh như cùng một thang đo.
+Transaction value is a quantity with a currency unit. 100,000 VND and 100 USD cannot be added directly or compared on the same scale.
 
-Có hai cách thiết kế phổ biến:
+There are two common design approaches:
 
-- Ghi nhận từng loại tiền bằng meter có đơn vị cố định tương ứng, chẳng hạn VND hoặc USD. Chỉ tổng hợp các giá trị cùng loại tiền.
-- Nếu nghiệp vụ yêu cầu báo cáo theo một đồng tiền chuẩn, thực hiện quy đổi theo chính sách tỷ giá được xác định rõ trước khi ghi nhận. Quy tắc cần nêu rõ nguồn tỷ giá, thời điểm áp dụng và cách xử lý giao dịch điều chỉnh.
+- Record each currency using a meter with its corresponding fixed unit, such as VND or USD. Only aggregate values of the same currency.
+- If the business requires reporting in one standard currency, convert according to a clearly defined exchange-rate policy before recording. The rule should specify the rate source, effective time, and how adjustment transactions are handled.
 
-Không nên khai báo một meter có base unit là **USD** rồi ghi cả số tiền VND vào đó. Cũng không nên chỉ thêm tag currency rồi cộng tất cả giá trị thành một tổng duy nhất. Tag có thể phân tách dữ liệu để truy vấn, nhưng không tự thực hiện chuyển đổi tiền tệ.
+Do not declare a meter with base unit **USD** and record VND amounts into it. Likewise, do not merely add a currency tag and sum all values into one grand total. Tags can separate data for querying, but they do not perform currency conversion.
 
-Nếu dùng tag **currency**, tập giá trị cần được kiểm soát và dashboard phải nhóm hoặc lọc theo từng loại tiền. Với các báo cáo có yêu cầu kế toán hoặc đối soát, metrics chỉ nên đóng vai trò giám sát tổng quan; hệ thống giao dịch hoặc dữ liệu tài chính chuyên biệt vẫn là nguồn số liệu chính xác để đối soát.
+If a **currency** tag is used, the value set must be controlled and dashboards must group or filter by each currency. For reports with accounting or reconciliation requirements, metrics should serve only as high-level operational monitoring; the transactional system or dedicated financial data remains the authoritative source for reconciliation.
 
-### Tỷ lệ, phần trăm và đại lượng không thứ nguyên
+### Ratios, Percentages, and Dimensionless Quantities
 
-Tỷ lệ lỗi, tỷ lệ thành công, mức sử dụng tài nguyên hoặc tỷ lệ cache hit là những đại lượng không thứ nguyên. Để tránh nhầm lẫn, nên chọn một quy ước cố định:
+Error rate, success rate, resource utilization, or cache hit ratio are dimensionless quantities. To avoid confusion, choose a single fixed convention:
 
-- Ghi tỷ lệ trong khoảng 0 đến 1, ví dụ 0,025 biểu diễn 2,5%.
-- Dashboard định dạng giá trị thành phần trăm khi hiển thị.
-- Nếu hệ thống chọn lưu giá trị 0 đến 100, phải ghi rõ quy ước và giữ nhất quán ở tất cả instance.
+- Record ratios in the range 0 to 1—for example, 0.025 represents 2.5%.
+- Let the dashboard format the value as a percentage when displaying.
+- If the system chooses to store values from 0 to 100, document the convention explicitly and keep it consistent across all instances.
 
-Không trộn 0,025 và 2,5 trong cùng một meter. Một backend hoặc dashboard có thể tự định dạng tỷ lệ thành phần trăm; việc ứng dụng nhân thêm 100 mà không thống nhất sẽ làm kết quả hiển thị lớn gấp 100 lần.
+Do not mix 0.025 and 2.5 in the same meter. A backend or dashboard may automatically format ratios as percentages; having the application multiply by 100 inconsistently will make displayed results 100 times too large.
 
-Đối với tỷ lệ được tính từ hai bộ đếm, thường nên giữ các số đếm gốc và tính tỷ lệ ở truy vấn. Ví dụ, tỷ lệ lỗi có thể được tính bằng số request thất bại chia cho tổng số request trong cùng cửa sổ thời gian. Cách này giúp người vận hành xem được cả tử số, mẫu số và tỷ lệ, đồng thời tránh mất thông tin khi chỉ ghi một giá trị phần trăm đã tính sẵn.
+For ratios computed from two counters, it is usually best to keep the raw counts and compute the ratio at query time. For example, error rate can be computed by dividing failed requests by total requests over the same time window. This allows operators to inspect the numerator, denominator, and ratio, while avoiding the loss of information that occurs when recording only a precomputed percentage.
 
-## Chọn meter và đơn vị theo ý nghĩa số đo
+## Choosing Meters and Units by Measurement Meaning
 
-Bảng sau gợi ý cách kết hợp đại lượng, meter và đơn vị:
+The following table suggests how to pair quantity, meter, and unit:
 
-| Nhu cầu quan sát | Meter phù hợp | Đơn vị cơ sở gợi ý | Cách diễn giải |
+| Observation Need | Appropriate Meter | Suggested Base Unit | Interpretation |
 |---|---|---|---|
-| Thời gian xử lý request | Timer | Do registry chọn đơn vị thời gian, thường là seconds khi xuất Prometheus | Tổng thời gian, số lần, phân phối và phân vị |
-| Kích thước payload | DistributionSummary | bytes | Phân phối kích thước và tổng byte đã ghi nhận |
-| Số đơn hàng hoàn tất | Counter | orders | Tổng số sự kiện hoàn tất |
-| Số message đang chờ | Gauge | messages | Trạng thái hiện tại tại thời điểm thu thập |
-| Số sản phẩm trong mỗi đơn hàng | DistributionSummary | items | Phân phối số sản phẩm trên mỗi đơn hàng |
-| Giá trị đơn hàng | DistributionSummary | Đơn vị tiền tệ cụ thể | Phân phối giá trị giao dịch cùng loại tiền |
-| Tỷ lệ request thất bại | Giá trị tính từ Counter hoặc Gauge phù hợp | ratio | Tỷ lệ giữa số lỗi và tổng số request |
+| Request processing time | Timer | Time unit chosen by registry, typically seconds when exporting to Prometheus | Total time, count, distribution, and percentiles |
+| Payload size | DistributionSummary | bytes | Size distribution and total recorded bytes |
+| Completed orders count | Counter | orders | Total count of completion events |
+| Pending messages count | Gauge | messages | Current state at collection time |
+| Items per order | DistributionSummary | items | Distribution of item counts per order |
+| Order value | DistributionSummary | Specific currency unit | Distribution of transaction values in the same currency |
+| Failed request rate | Derived from Counter or appropriate Gauge | ratio | Ratio of errors to total requests |
 
-Chọn meter theo hành vi của đại lượng trước, rồi mới xác định đơn vị. Counter là số đếm tích lũy, Gauge là giá trị trạng thái, Timer là thời lượng, DistributionSummary là phân phối các giá trị số. Không nên chọn meter chỉ vì nó nhận được kiểu dữ liệu số mà bỏ qua ngữ nghĩa.
+Choose the meter based on the quantity's behavior first, then determine the unit. Counter is a cumulative count, Gauge is a state value, Timer is duration, and DistributionSummary is a distribution of numeric values. Do not choose a meter just because it accepts a numeric type while ignoring semantics.
 
-## Đặt đơn vị trong mã Micrometer
+## Setting Units in Micrometer Code
 
-### Khai báo metadata tại nơi tạo meter
+### Declaring Metadata Where the Meter Is Created
 
-Đơn vị nên được khai báo ở nơi meter được xây dựng, để người đọc có thể hiểu ý nghĩa của phép đo ngay tại instrumentation:
+Units should be declared where the meter is constructed so readers can understand the measurement's meaning right at the instrumentation site:
 
 ~~~java
 DistributionSummary responseSize = DistributionSummary
     .builder("http.response.size")
-    .description("Kich thuoc response")
+    .description("Response size")
     .baseUnit("bytes")
     .register(registry);
 ~~~
 
-Đơn vị phải khớp với giá trị truyền vào **record()**. Nếu nguồn dữ liệu dùng KiB, chuyển đổi về byte trước khi ghi hoặc xây dựng một meter riêng với đơn vị được xác định rõ. Không thay đổi ý nghĩa của cùng một meter theo từng request.
+The unit must match the values passed to **record()**. If the data source uses KiB, convert to bytes before recording or build a separate meter with a clearly defined unit. Do not change the meaning of the same meter per request.
 
-Đối với Timer, đơn vị thời gian được xử lý theo API Timer và registry. Không cần khai báo một base unit tùy ý cho Timer. Hãy ghi Duration hoặc số kèm TimeUnit, sau đó xác minh đơn vị mà backend xuất.
+For Timer, time units are handled according to Timer and registry APIs. You do not need to declare an arbitrary base unit for a Timer. Record Duration or numbers with TimeUnit, then verify the unit exported by the backend.
 
-### Dùng scale khi thực sự cần
+### Using Scale Only When Truly Needed
 
-Một số builder của meter phân phối hỗ trợ scale để nhân giá trị trước khi ghi nhận. Đây là công cụ chuyển thang đo, nhưng phải được dùng có chủ đích và tài liệu hóa rõ ràng.
+Some distribution meter builders support scale to multiply values before recording. This is a scale conversion tool, but it must be used intentionally and documented clearly.
 
-Ví dụ, nếu nguồn dữ liệu luôn trả về KiB và muốn lưu giá trị theo byte, có thể chuẩn hóa trực tiếp trước khi gọi **record()**. Cách chuyển đổi tường minh này thường dễ đọc và dễ kiểm thử. Nếu dùng scale, hãy kiểm tra API của meter và registry đang dùng, đồng thời xác nhận histogram, SLO và giá trị truy vấn đều được hiểu theo đơn vị sau scale.
+For example, if a data source always returns KiB and you want to store values in bytes, you can normalize directly before calling **record()**. This explicit conversion is usually easier to read and test. If you use scale, check the API of the meter and registry in use, and verify that histograms, SLOs, and query values are interpreted in the post-scale unit.
 
-Không dùng scale để che giấu việc nguồn dữ liệu không thống nhất. Nếu một phần request trả byte và phần khác trả KiB, cần chuẩn hóa từng nguồn trước khi ghi; một hệ số cố định không thể sửa dữ liệu đầu vào có đơn vị thay đổi.
+Do not use scale to hide inconsistent data sources. If some requests return bytes and others return KiB, normalize each source before recording; a constant multiplier cannot fix input data whose unit varies.
 
-### Tên meter và base unit cần bổ trợ cho nhau
+### Meter Name and Base Unit Should Complement Each Other
 
-Tên meter nên mô tả sự kiện hoặc đại lượng; base unit mô tả thang đo. Ví dụ **http.request.payload.size** cùng base unit **bytes** dễ hiểu hơn một tên mơ hồ như **http.request.value**. Tuy nhiên, không nên lặp đơn vị trong tên nếu naming convention của registry đã thêm hậu tố đơn vị khi xuất.
+The meter name should describe the event or quantity; base unit describes the scale. For example, **http.request.payload.size** paired with base unit **bytes** is clearer than a vague name like **http.request.value**. However, avoid repeating the unit in the name if the registry's naming convention already appends a unit suffix during export.
 
-Micrometer registry có thể chuyển tên meter theo quy ước của backend. Với Prometheus, tên Timer thường được biểu diễn theo giây và có hậu tố tương ứng. Các registry khác có thể dùng metadata hoặc quy ước tên khác. Vì vậy:
+Micrometer registries can transform meter names according to backend conventions. With Prometheus, Timer names are usually expressed in seconds with a corresponding suffix. Other registries may use different metadata or naming conventions. Therefore:
 
-- Không giả định tên metric được xuất giống hệt tên trong Java.
-- Kiểm tra quy tắc chuẩn hóa tên và hậu tố đơn vị của registry.
-- Xác nhận backend có giữ metadata đơn vị hay không.
-- Viết truy vấn theo đơn vị và tên thực tế ở backend.
-- Khi chuyển backend, kiểm tra lại dashboard và alert thay vì chỉ thay endpoint xuất dữ liệu.
+- Do not assume the exported metric name is identical to the name in Java.
+- Check the registry's name normalization rules and unit suffixes.
+- Verify whether the backend preserves unit metadata.
+- Write queries according to the actual unit and name in the backend.
+- When switching backends, recheck dashboards and alerts rather than merely changing the export endpoint.
 
-## Giữ đơn vị nhất quán qua tag và các instance
+## Keeping Units Consistent Across Tags and Instances
 
-Một meter thường có nhiều time series do các tag như service, environment, region hoặc outcome. Các giá trị thuộc cùng một meter cần dùng chung đơn vị. Không đưa đơn vị vào tag để một số series ghi giây và số khác ghi mili giây. Làm như vậy sẽ biến một lỗi hợp đồng đo lường thành nhiều series khó tổng hợp.
+A meter often has multiple time series due to tags such as service, environment, region, or outcome. Values belonging to the same meter must share the same unit. Do not put the unit in a tag so some series record seconds and others record milliseconds. Doing so turns a measurement contract bug into multiple series that are hard to aggregate.
 
-Nếu hai nguồn có đơn vị đầu vào khác nhau nhưng cùng đại lượng, hãy chuyển đổi về đơn vị chung trước khi ghi. Ví dụ, một client cung cấp thời gian theo Duration, client khác cung cấp số mili giây; cả hai phải được chuyển thành thời lượng hợp lệ trước khi ghi vào cùng Timer.
+If two sources have different input units for the same quantity, convert them to a common unit before recording. For example, one client provides time as a Duration while another provides milliseconds; both must be converted into valid durations before recording into the same Timer.
 
-Tag cũng cần có cardinality được kiểm soát. Các giá trị như **currency**, **region** hoặc **payment_method** chỉ nên dùng khi tập giá trị hữu hạn và có ý nghĩa truy vấn. Không dùng customer ID, order ID hay giá trị định danh duy nhất làm tag chỉ để phân biệt số đo. Nếu cần tra cứu một giao dịch cụ thể, log hoặc trace phù hợp hơn.
+Tags also need controlled cardinality. Values such as **currency**, **region**, or **payment_method** should only be used when the value set is finite and meaningful for queries. Do not use customer ID, order ID, or unique identifiers as tags merely to separate measurements. When you need to look up a specific transaction, logs or traces are more appropriate.
 
-Trong môi trường nhiều instance, cấu hình meter, đơn vị, tên và bucket phải đồng nhất. Nếu một instance ghi bytes còn instance khác ghi KiB, backend vẫn có thể nhóm chúng dưới cùng tên và tag; kết quả tổng hợp sẽ sai mà không nhất thiết phát sinh lỗi kỹ thuật.
+In a multi-instance environment, meter configurations, units, names, and buckets must be uniform. If one instance records bytes and another records KiB, the backend can still group them under the same name and tags; aggregated results will be wrong without necessarily producing a technical error.
 
-## Kiểm thử hợp đồng đơn vị
+## Testing the Unit Contract
 
-Kiểm thử instrumentation nên xác nhận cả meter được tạo đúng lẫn giá trị ghi nhận có đúng đơn vị.
+Instrumentation tests should verify both that the meter is created properly and that recorded values use the right unit.
 
-Ví dụ với DistributionSummary:
+Example with DistributionSummary:
 
 ~~~java
 SimpleMeterRegistry registry = new SimpleMeterRegistry();
@@ -277,9 +277,9 @@ assertThat(registry.get("http.request.payload.size")
     .totalAmount()).isEqualTo(4096.0);
 ~~~
 
-Kiểm thử trên xác nhận ứng dụng ghi nhận 4.096 đơn vị theo quy ước byte của meter. Nó không chứng minh exporter sẽ đặt tên hoặc hiển thị đơn vị giống nhau trên mọi backend.
+The test above verifies that the application records 4,096 units under the meter's byte convention. It does not prove that the exporter will name or display the unit identically across all backends.
 
-Với Timer, nên kiểm tra giá trị bằng cách yêu cầu một TimeUnit cụ thể khi đọc:
+For Timer, test values by requesting a specific TimeUnit when reading:
 
 ~~~java
 Timer timer = registry.timer("checkout.payment.processing");
@@ -289,41 +289,41 @@ assertThat(timer.totalTime(TimeUnit.MILLISECONDS))
     .isEqualTo(250.0);
 ~~~
 
-Trong kiểm thử tích hợp exporter, hãy kiểm tra payload thực tế để xác nhận tên sau NamingConvention, đơn vị xuất, metadata và cách biểu diễn histogram. Một bộ kiểm thử tốt nên có các trường hợp chuyển đổi từ đơn vị đầu vào, ví dụ 250 ms, 2 KiB, 4 kB, cũng như các đại lượng nghiệp vụ như 3 items hoặc 125.000 VND. Các trường hợp này giúp phát hiện nhầm hệ số và nhầm đơn vị trước khi dữ liệu đến dashboard.
+In exporter integration tests, inspect the actual payload to confirm names after NamingConvention, exported units, metadata, and histogram representation. A good test suite should include input unit conversion cases—such as 250 ms, 2 KiB, and 4 kB—as well as business quantities like 3 items or 125,000 VND. These cases catch wrong multipliers and wrong units before data reaches dashboards.
 
-## Checklist khi thiết kế meter mới
+## Checklist When Designing a New Meter
 
-Trước khi đưa meter vào vận hành, hãy xác minh:
+Before putting a meter into production, verify:
 
-1. Đại lượng đang đo có được mô tả rõ trong tên và description không?
-2. Đơn vị cơ sở đã được chọn và khai báo khi phù hợp chưa?
-3. Giá trị đầu vào đang ở đơn vị nào? Có cần quy đổi trước khi ghi không?
-4. Các instance và các nhánh xử lý có dùng cùng một quy ước không?
-5. Histogram, percentile và SLO có dùng cùng đơn vị với giá trị đã ghi không?
-6. Backend có chuyển đổi tên hoặc đơn vị khi xuất không?
-7. Dashboard và alert có diễn giải đúng đơn vị không?
-8. Các đại lượng có thể tổng hợp với nhau thực sự cùng đơn vị và cùng ý nghĩa không?
-9. Đối với tiền tệ hoặc tỷ lệ, chính sách quy đổi và định dạng đã được xác định chưa?
-10. Kiểm thử có xác nhận cả giá trị ở Micrometer lẫn dữ liệu sau khi xuất không?
+1. Is the quantity being measured clearly described in the name and description?
+2. Has the base unit been chosen and declared where appropriate?
+3. What unit are input values in? Do they need conversion before recording?
+4. Do all instances and code paths use the same convention?
+5. Do histograms, percentiles, and SLOs use the same unit as recorded values?
+6. Does the backend transform names or units upon export?
+7. Do dashboards and alerts interpret the unit correctly?
+8. Do quantities that can be aggregated together truly share the same unit and meaning?
+9. For currencies or ratios, have conversion and formatting policies been defined?
+10. Do tests verify both Micrometer values and exported data?
 
-## Những sai lầm thường gặp
+## Common Pitfalls
 
-**Khai báo baseUnit nhưng không quy đổi dữ liệu.** Metadata chỉ mô tả đơn vị. Nếu đầu vào là KiB, cần chuyển đổi sang byte trước khi ghi vào meter có base unit là bytes.
+**Declaring baseUnit without converting data.** Metadata only describes the unit. If input is in KiB, convert to bytes before recording into a meter with base unit bytes.
 
-**Ghi thời lượng bằng số không có TimeUnit.** Một số 250 không thể hiện rõ là giây hay mili giây. Dùng Duration hoặc truyền TimeUnit tường minh cho Timer.
+**Recording durations as raw numbers without TimeUnit.** A bare 250 does not indicate seconds or milliseconds. Use Duration or pass TimeUnit explicitly to Timer.
 
-**Trộn byte, kB và KiB.** Các hệ số thập phân và nhị phân khác nhau. Chuẩn hóa về byte và đặt tên biến thể hiện đơn vị đầu vào.
+**Mixing bytes, kB, and KiB.** Decimal and binary factors differ. Normalize to bytes and name variables to show the input unit.
 
-**Cộng giá trị tiền tệ khác nhau.** Cần giữ từng loại tiền riêng hoặc quy đổi theo chính sách tỷ giá đã xác định.
+**Summing different currencies.** Keep each currency separate or convert according to a defined exchange-rate policy.
 
-**Lưu phần trăm không nhất quán.** Không trộn tỷ lệ 0 đến 1 với giá trị 0 đến 100 trong cùng một meter. Nên giữ ratio và định dạng phần trăm ở lớp hiển thị.
+**Storing percentages inconsistently.** Do not mix ratios from 0 to 1 with values from 0 to 100 in the same meter. Keep ratios and format percentages at the display layer.
 
-**Dùng Counter cho trạng thái hiện tại.** Counter là số đếm tích lũy; Gauge phù hợp hơn với số lượng đang chờ hoặc đang hoạt động tại thời điểm quan sát.
+**Using Counter for current state.** Counter is a cumulative count; Gauge is better suited for pending or active counts at observation time.
 
-**Chỉ kiểm tra ở SimpleMeterRegistry.** Kiểm thử cục bộ không xác nhận naming convention, metadata hoặc đơn vị thực tế của backend. Cần kiểm tra thêm đầu ra exporter.
+**Testing only with SimpleMeterRegistry.** Local tests do not verify the backend's actual naming convention, metadata, or units. Also verify exporter output.
 
-## Kết luận
+## Conclusion
 
-Đơn vị cơ sở giúp số đo Micrometer giữ được ý nghĩa khi đi qua registry, backend, truy vấn và dashboard. Timer cần được ghi bằng Duration hoặc TimeUnit tường minh; kích thước nên được chuẩn hóa về byte; các đại lượng nghiệp vụ cần đơn vị riêng, rõ ràng và có thể tổng hợp đúng.
+Base units preserve the meaning of Micrometer measurements as they pass through registries, backends, queries, and dashboards. Timers should be recorded using Duration or an explicit TimeUnit; sizes should be normalized to bytes; business quantities need distinct, clear units that aggregate properly.
 
-Hãy coi đơn vị là một phần của hợp đồng instrumentation. Khai báo metadata phù hợp, chuyển đổi giá trị đầu vào một cách tường minh, giữ cấu hình thống nhất giữa các instance và kiểm thử dữ liệu sau khi xuất. Khi tên, đơn vị và ý nghĩa được giữ ổn định, metrics mới có thể hỗ trợ so sánh, cảnh báo và phân tích vận hành đáng tin cậy.
+Treat units as part of the instrumentation contract. Declare appropriate metadata, convert input values explicitly, keep configuration uniform across instances, and test data after export. Only when names, units, and meanings stay stable can metrics reliably support comparisons, alerting, and operational analysis.

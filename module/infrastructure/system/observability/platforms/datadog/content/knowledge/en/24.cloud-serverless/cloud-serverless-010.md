@@ -1,215 +1,215 @@
-# Tính đến độ trễ cloud metrics trong truy vấn và monitor
+# Accounting for Cloud Metric Latency in Queries and Monitors
 
-Một function có thể lỗi lúc 10:00 nhưng metric của nền tảng chỉ xuất hiện trong Datadog nhiều phút sau. Nếu monitor luôn đánh giá phần dữ liệu sát hiện tại, nó có thể nhìn một cửa sổ chưa đủ điểm, tính sai tỷ lệ hoặc báo thiếu dữ liệu. Khi mở lại biểu đồ sau đó, các điểm đã được bổ sung vào quá khứ khiến đường biểu đồ trông bình thường, còn cảnh báo trước đó khó giải thích.
+A function may error at 10:00 while the platform metric only appears in Datadog several minutes later. If a monitor always evaluates data right up to the present moment, it can inspect a window with incomplete points, miscalculate rates, or trigger missing-data alerts. Reopening the chart later shows those past points backfilled so the line looks normal, making the earlier alert confusing.
 
-Bài học thuộc chương **Cloud và serverless**, hướng dẫn dùng Datadog để xây truy vấn và monitor có tính đến thời gian dữ liệu đến. Trọng tâm là cloud metrics qua integration, kết hợp metrics từ Agent, ứng dụng hoặc serverless instrumentation khi cần phát hiện nhanh. Ví dụ dùng AWS, nhưng cách lập dòng thời gian và kiểm chứng áp dụng được cho các nhà cung cấp khác sau khi xác nhận cơ chế thu thập tương ứng.
+This lesson belongs to the **Cloud and Serverless** chapter, guiding how to build Datadog queries and monitors that account for data arrival times. The focus is cloud metrics from integrations, paired with metrics from the Agent, applications, or serverless instrumentation when fast detection is required. Examples use AWS, though timeline construction and verification apply to other providers after confirming their collection mechanisms.
 
-Mục tiêu là biết monitor đang đánh giá **giai đoạn nào của hệ thống**, với **phần dữ liệu nào đã đến**, và độ trễ đó có phù hợp thời gian phản ứng nghiệp vụ hay không.
+The goal is knowing **which time period** the monitor evaluates, **what data has arrived**, and whether that latency fits business response targets.
 
-## 1. Phân biệt thời điểm xảy ra và thời điểm nhìn thấy
+## 1. Distinguish Occurrence Time from Visibility Time
 
-Với một điểm metric, cần phân biệt các mốc sau:
+For any metric point, distinguish these milestones:
 
-| Mốc | Ý nghĩa | Điểm dễ nhầm |
-| --- | --- | --- |
-| Thời gian hoạt động thực tế | Request, lỗi hoặc mức sử dụng tài nguyên xảy ra | Có thể nằm trong một khoảng tổng hợp |
-| Timestamp của điểm metric | Mốc mà nguồn gắn cho giá trị | Có thể đại diện đầu hoặc cuối khoảng |
-| Thời điểm nguồn cho phép đọc | Cloud API/stream đã công bố điểm | Chưa chắc Datadog đã nhận |
-| Thời điểm Datadog có thể truy vấn | Dữ liệu đã qua tuyến thu thập | Thường không được trả về như một field arrival time riêng |
-| Thời điểm monitor đánh giá | Engine lấy dữ liệu và so ngưỡng | Có thể chủ động lùi cửa sổ |
-| Thời điểm người trực nhận thông báo | Thông báo tới nơi xử lý | Còn phụ thuộc chính sách và tuyến gửi |
+| Milestone | Meaning | Common Pitfall |
+|---|---|---|
+| Actual activity time | Request, error, or resource usage happens | May sit inside an aggregation interval |
+| Metric point timestamp | Timestamp attached by the source | Can represent start or end of the interval |
+| Source readable time | Cloud API/stream published the point | Datadog may not have ingested it yet |
+| Datadog queryable time | Data passed through the collection pipeline | Usually not returned as a separate arrival-time field |
+| Monitor evaluation time | Engine fetches data and compares threshold | Can intentionally shift the window backward |
+| On-call notification time | Alert reaches the responder channel | Also depends on notification rules and delivery paths |
 
-Timestamp trên trục X thường dùng để đặt điểm vào giai đoạn quan sát, không phải đồng hồ đếm thời gian dữ liệu đến Datadog. Một điểm mới xuất hiện ở vị trí mười phút trước có thể là dữ liệu đến trễ, không phải lỗi hiển thị.
+X-axis timestamps place points in the observed time interval, not a clock measuring when data reached Datadog. A point newly appearing ten minutes in the past is likely late-arriving data, not a rendering glitch.
 
-Đối với metric theo khoảng, trước khi tính “độ trễ”, xác nhận timestamp biểu diễn khoảng nào. Lấy thời gian hiện tại trừ timestamp chỉ cho tuổi của mốc dữ liệu; không tự động đo được toàn bộ độ trễ truyền tải.
+For interval-based metrics, confirm which interval the timestamp represents before calculating “latency.” Subtracting the timestamp from current time only measures age of that timestamp, not necessarily full transport delay.
 
-## 2. Độ phân giải, chu kỳ thu thập và độ trễ là ba đại lượng khác nhau
+## 2. Resolution, Collection Cadence, and Availability Latency Are Three Different Quantities
 
-**Độ phân giải nguồn** là khoảng thời gian mà một giá trị đại diện, chẳng hạn một phút. **Chu kỳ thu thập** là tần suất collector đọc API. **Độ trễ khả dụng** là thời gian dữ liệu của giai đoạn ấy chưa thể được truy vấn ở nơi cần sử dụng.
+**Source resolution** is the interval one value represents, such as one minute. **Collection cadence** is how often the collector polls APIs. **Availability latency** is how long data for that interval remains unqueryable where you need it.
 
-Một metric có độ phân giải một phút không bảo đảm đến trong một phút. Nó có thể đợi nhà cung cấp tổng hợp, đợi lượt crawler, rồi đợi hàng đợi hoặc giới hạn API. Đổi giao diện từ đường sang cột không thay đổi những bước đó.
+A one-minute resolution metric is not guaranteed to arrive within one minute. It may wait for provider aggregation, crawler turns, then queues or API rate limits. Switching charts from lines to bars does not alter any of those steps.
 
-Datadog mô tả cloud integration qua API có crawler và độ trễ phụ thuộc nhà cung cấp. Tài liệu hiện hành nêu crawler AWS mặc định khoảng mười phút, có ngoại lệ theo dịch vụ; Metric Streams có thể giảm thời gian đến nhưng vẫn có độ trễ. Những con số công bố là tham khảo, không phải cam kết cho mọi account và metric. [Datadog: Cloud Metric Delay](https://docs.datadoghq.com/integrations/guide/cloud-metric-delay/).
+Datadog documents that API-based cloud integrations use crawlers whose latency depends on the provider. Current docs cite a default AWS crawler interval of roughly 10 minutes, with service-specific exceptions; Metric Streams can reduce arrival time while still retaining some latency. Published figures are guidelines, not guarantees for every account and metric. [Datadog: Cloud Metric Delay](https://docs.datadoghq.com/integrations/guide/cloud-metric-delay/).
 
-Ghi nhận cơ chế thu thập của từng namespace. Metric từ stream, API polling, Agent và thư viện trong function có thể nằm trên cùng dashboard nhưng mang đặc điểm thời gian khác nhau.
+Document the collection mechanism per namespace. Metrics from streams, API polling, the Agent, and in-function libraries can share one dashboard while carrying very different timing traits.
 
-## 3. Vẽ đường đi của dữ liệu
+## 3. Map the Data Path
 
 ```mermaid
 flowchart LR
-    A[Hoạt động của tài nguyên] --> B[Cloud tổng hợp metric]
-    B --> C[API hoặc stream khả dụng]
-    C --> D[Collector và tuyến truyền]
-    D --> E[Datadog truy vấn được]
-    E --> F[Monitor đánh giá cửa sổ đã chọn]
-    F --> G[Thông báo]
+    A[Resource activity] --> B[Cloud aggregates metric]
+    B --> C[API or stream becomes available]
+    C --> D[Collector and delivery path]
+    D --> E[Queryable in Datadog]
+    E --> F[Monitor evaluates chosen window]
+    F --> G[Notification]
 ```
 
-Khi biểu đồ thiếu phần đuôi, đặt giả thuyết vào đúng bước: nguồn chưa công bố, crawler chưa đọc, API bị giới hạn, collector lỗi, cấu hình loại namespace, hay query lọc sai tag. Tăng delay chỉ có ích với dữ liệu sẽ đến muộn; nó không sửa quyền đọc bị thiếu hoặc tài nguyên nằm ngoài phạm vi integration.
+When a chart is missing its trailing edge, hypothesize at the exact hop: source has not published, crawler has not run, API throttled, collector error, namespace excluded, or query filtering wrong tags. Increasing delay only helps data that arrives late; it will not fix missing read permissions or resources outside integration scope.
 
-Cần có hai góc nhìn độc lập: **sức khỏe dịch vụ** và **sức khỏe tuyến thu thập**. Không có điểm CPU mới có thể do thu thập hỏng trong khi dịch vụ vẫn chạy. Có điểm CPU thấp cũ cũng không chứng minh dịch vụ hiện tại đang khỏe.
+Maintain two independent views: **service health** and **pipeline health**. Missing fresh CPU points may reflect broken collection while the service runs normally. Old low CPU points do not prove the service is healthy right now either.
 
-Trong báo cáo, ghi rõ đang nói đến “độ trễ API metric AWS”, “độ trễ metric stream” hay “độ trễ thông báo”. Chỉ dùng một nhãn “Datadog trễ” sẽ che mất nơi cần xử lý.
+In reports, specify whether you mean “AWS API metric latency,” “metric stream latency,” or “notification latency.” Simply writing “Datadog is slow” obscures where to act.
 
-## 4. Vì sao biểu đồ lịch sử có thể khác lúc monitor chạy
+## 4. Why Historical Charts Differ from Monitor Runtime
 
-Giả sử một điểm thuộc bucket 10:00 chỉ được nhìn thấy lúc 10:11. Monitor chạy lúc 10:06 với cửa sổ năm phút sát hiện tại chưa thể sử dụng điểm đó. Đến 10:20, khi xem lại giai đoạn 10:00–10:10, biểu đồ đã có dữ liệu bổ sung.
+Suppose a point in the 10:00 bucket only becomes visible at 10:11. A monitor running at 10:06 with a five-minute window right up to now cannot use that point. By 10:20, looking back at 10:00–10:10 shows the backfilled data.
 
-Cần phân biệt hai câu hỏi:
+Separate two questions:
 
-1. Với dữ liệu đã đến hiện nay, query của giai đoạn cũ cho giá trị bao nhiêu?
-2. Tại lần đánh giá 10:06, engine đã nhìn thấy dữ liệu nào và ghi nhận trạng thái gì?
+1. Given data arrived by now, what value does querying the historical period return?
+2. During the 10:06 evaluation, which points did the engine see and what state did it record?
 
-Một truy vấn lịch sử chạy bây giờ trả lời câu đầu. Nó không tự dựng lại chính xác trạng thái dữ liệu từng có tại 10:06. Khi điều tra cảnh báo, lưu lịch sử trạng thái/evaluation của monitor và query cấu hình, không chỉ chụp lại đường biểu đồ đã được bổ sung.
+A historical query run now answers the first question. It does not automatically reconstruct the exact data state visible at 10:06. When investigating alerts, inspect monitor state/evaluation history and configured query rather than relying solely on a post-incident backfilled chart screenshot.
 
-Không mặc định dữ liệu backfill sẽ tạo lại mọi thông báo cũ theo cách mong muốn. Kiểm chứng hành vi của monitor đang dùng bằng lịch sử thực tế và tài liệu loại monitor, thay vì dựa vào hình dạng biểu đồ sau sự cố.
+Never assume backfilled data automatically regenerates past alerts as expected. Verify active monitor behavior via actual evaluation history and monitor-type documentation rather than post-incident graph shapes.
 
-## 5. Evaluation window xác định lượng thời gian được gom lại
+## 5. Evaluation Window Defines How Much Time Is Aggregated
 
-Gọi `W` là độ dài cửa sổ đánh giá. Monitor có thể lấy trung bình, giá trị lớn nhất hoặc tổng dữ liệu trong cửa sổ rồi so ngưỡng. Ý nghĩa phụ thuộc phép tổng hợp:
+Let `W` be the evaluation window length. A monitor can take the average, maximum, or sum across the window before comparing to a threshold. Meaning depends on the aggregation:
 
-- Trung bình CPU trong mười phút phản ánh mức duy trì, có thể làm nhẹ một đỉnh ngắn.
-- Maximum trong mười phút giữ lại đỉnh, có thể nhạy với một điểm bất thường.
-- Tổng số lỗi trong mười phút cộng lỗi trong giai đoạn đó, cần loại metric phù hợp.
+- Ten-minute CPU average reflects sustained load, potentially smoothing out a brief spike.
+- Ten-minute maximum preserves spikes, making it sensitive to single outliers.
+- Ten-minute error sum totals errors in that period, requiring an appropriate metric type.
 
-Tăng `W` giúp có nhiều dữ liệu hơn và có thể giảm tác động của dao động ngắn. Tuy nhiên, cửa sổ vẫn có thể chứa phần cuối chưa được nguồn gửi tới. Một cửa sổ rộng có thể làm giá trị “có vẻ đủ” nhờ điểm cũ, trong khi vẫn thiếu phần gần hiện tại quan trọng nhất.
+Increasing `W` captures more data and dampens short jitter. However, the trailing edge may still lack points from the source. A wide window can look “full enough” using older points while missing the most critical recent minutes.
 
-Vì vậy, chọn `W` theo câu hỏi nghiệp vụ và đặc tính metric. Không tăng cửa sổ chỉ để làm biến mất trạng thái thiếu dữ liệu mà không xác nhận các điểm đang đại diện thời gian nào.
+Thus, choose `W` based on the business question and metric behavior. Never widen a window merely to suppress missing-data states without checking which timestamps the points represent.
 
-## 6. Evaluation delay lùi thời gian được đánh giá
+## 6. Evaluation Delay Shifts the Evaluated Time Backward
 
-Gọi `D` là evaluation delay và `T` là thời điểm monitor chạy. Mô hình thời gian đơn giản là:
+Let `D` be evaluation delay and `T` be the monitor run timestamp. A simple timing model is:
 
 ```text
-Cửa sổ đánh giá: từ T - D - W đến T - D
+Evaluation window: from T - D - W to T - D
 ```
 
-Ví dụ lúc 10:30, với `W = 5 phút` và `D = 15 phút`, monitor đánh giá giai đoạn khoảng 10:10–10:15. Nó không gom 20 phút dữ liệu và không chỉ đợi một lần sau khi tạo monitor. Độ dài cửa sổ vẫn là năm phút; mỗi lần đánh giá đều nhìn về giai đoạn cũ hơn.
+For example, at 10:30 with `W = 5 minutes` and `D = 15 minutes`, the monitor evaluates roughly 10:10–10:15. It does not aggregate 20 minutes of data, nor does it wait only once after monitor creation. Window length stays five minutes; every evaluation looks at an older slice of time.
 
-Datadog khuyến nghị delay khoảng 15 phút cho cloud metrics bị backfill. Đây là điểm bắt đầu tham khảo; chọn giá trị thực tế theo tuyến thu thập và mục tiêu phản ứng. [Datadog: Evaluation delay](https://docs.datadoghq.com/monitors/configuration/#evaluation-delay).
+Datadog recommends roughly a 15-minute delay for backfilled cloud metrics. This is a reference starting point; choose actual values based on your collection path and response target. [Datadog: Evaluation delay](https://docs.datadoghq.com/monitors/configuration/#evaluation-delay).
 
-Các biên trong ví dụ là mô hình để hiểu cửa sổ; việc đặt bucket và xử lý điểm ở ranh giới còn theo engine truy vấn. Khi kiểm chứng, dùng mốc thời gian cụ thể cùng kết quả evaluation thay vì suy luận chỉ từ nhãn `last_5m`.
+Boundaries in this example are a conceptual model; exact bucketing and edge points depend on the query engine. When verifying, inspect concrete timestamps and evaluation outcomes rather than reasoning purely from a `last_5m` label.
 
-## 7. Hiểu chi phí phát hiện khi lùi cửa sổ
+## 7. Understand the Detection Cost of Shifting Backward
 
-Delay làm tăng cơ hội dữ liệu đã tới đủ, đồng thời làm monitor quan sát quá khứ xa hơn. Một sự cố mới có thể chưa đi vào vùng được đánh giá. Thời gian phát hiện thực tế còn phụ thuộc chu kỳ đánh giá, phép tổng hợp, thời gian duy trì vi phạm và tuyến thông báo.
+Delay increases the chance data has arrived completely, while pushing the monitor's gaze further into the past. A brand-new incident may not yet sit inside the evaluated range. Actual detection time also depends on evaluation cadence, aggregation, breach duration, and notification routing.
 
-Ví dụ một lỗi xuất hiện lúc 10:16. Một monitor lùi 15 phút sẽ không lập tức dùng dữ liệu của 10:16 trong lần chạy 10:17. Nếu monitor lấy trung bình cửa sổ dài, còn cần đủ ảnh hưởng để trung bình vượt ngưỡng. Không thể suy thời gian báo chính xác chỉ bằng `W + D` cho mọi loại điều kiện.
+For example, an error begins at 10:16. A monitor delayed by 15 minutes will not use 10:16 data during its 10:17 run. If the monitor averages a long window, the breach must also persist long enough to push the average over threshold. You cannot infer exact alert time purely as `W + D` for every condition.
 
-Đặt câu hỏi thiết kế cụ thể: nếu dịch vụ mất khả năng phục vụ lúc này, người trực cần biết sau bao lâu? Nếu câu trả lời là vài phút mà metric cloud thường đến sau nhiều phút hơn, phải bổ sung nguồn phù hợp thay vì ép monitor cloud chạy sát hiện tại.
+Ask a concrete design question: if the service becomes unavailable right now, how soon must on-call know? If the answer is a few minutes while cloud metrics routinely arrive much later, add a faster signal rather than forcing the cloud monitor close to present.
 
-Giữ cloud metrics để xác nhận trạng thái tài nguyên và đối chiếu nền tảng; dùng tín hiệu trực tiếp hơn cho phản ứng nhanh khi đã xác nhận độ đầy đủ và phạm vi của chúng.
+Keep cloud metrics for confirming resource state and platform cross-checks; use more direct signals for fast response once their completeness and scope are verified.
 
-## 8. Đo độ trễ khả dụng bằng quan sát lặp lại
+## 8. Measure Availability Latency Through Repeated Observation
 
-Không cần giả định một giá trị delay cho toàn bộ cloud account. Chọn một số metric đại diện cho dịch vụ, account, region và cách thu thập đang dùng. Với metric báo liên tục, ghi lại các snapshot đọc cùng query ở các thời điểm liên tiếp.
+You do not need to guess a single delay across an entire cloud account. Pick representative metrics for the service, account, region, and collection method in use. For continuously reporting metrics, record snapshots of the exact same query at consecutive times.
 
-| Bucket nguồn giả định | Lần đầu nhìn thấy trong lần quan sát | Độ tuổi tại lúc thấy |
-| --- | --- | --- |
-| 10:00 | 10:09 | 9 phút |
-| 10:01 | 10:13 | 12 phút |
-| 10:02 | 10:14 | 12 phút |
+| Hypothetical Source Bucket | First Seen During Observation | Age When Seen |
+|---|---|---|
+| 10:00 | 10:09 | 9 minutes |
+| 10:01 | 10:13 | 12 minutes |
+| 10:02 | 10:14 | 12 minutes |
 
-Bảng chỉ là ví dụ. “Lần đầu nhìn thấy” được giới hạn bởi khoảng cách giữa hai lần kiểm tra, nên đây là phép đo có sai số. Nếu nguồn điều chỉnh giá trị sau lần xuất hiện đầu, cần ghi thêm thời điểm giá trị ổn định theo tiêu chí đã chọn.
+The table is illustrative only. “First seen” is bounded by the spacing between checks, so measurement has quantization error. If the source revises values after initial appearance, also note when values stabilize under your chosen criteria.
 
-Metric lỗi chỉ phát khi có lỗi không phù hợp làm đồng hồ đo độ tươi liên tục. Không thấy điểm lỗi mới có thể là điều bình thường. Chọn metric có hợp đồng báo liên tục hoặc một tín hiệu kiểm tra được thiết kế rõ ràng.
+Error metrics emitted only on failure are unsuitable as continuous freshness clocks. Seeing no new error points may be completely normal. Pick metrics with a continuous reporting contract or an explicitly designed test probe.
 
-Đo ở tải bình thường, sau deploy và khi account có nhiều tài nguyên. Ghi phân bố độ trễ cùng các đợt trễ bất thường; không dùng duy nhất trung bình để chọn delay cho monitor quan trọng.
+Measure during normal load, after deployments, and as account resource counts grow. Record latency distributions and tail delays; never rely on average alone to pick delay for a critical monitor.
 
-## 9. Chọn delay và khoảng dự phòng có lý do
+## 9. Choose Delay and Margin with Rationale
 
-Một quy trình chọn giá trị thử nghiệm:
+A trial selection process:
 
-1. Xác định độ phân giải, cơ chế timestamp và tuyến thu thập của metric.
-2. Quan sát thời gian khả dụng trong những điều kiện đại diện.
-3. Chọn delay bao phủ phần độ trễ thông thường phù hợp độ tin cậy mong muốn.
-4. Thêm khoảng dự phòng có giải thích, rồi tính lại tác động tới thời gian phát hiện.
-5. Theo dõi dữ liệu trễ vượt dự kiến như vấn đề thu thập cần điều tra.
+1. Identify metric resolution, timestamp semantics, and collection path.
+2. Observe availability timing under representative conditions.
+3. Choose delay covering typical latency at your desired reliability level.
+4. Add a justified safety margin, then recalculate detection-time impact.
+5. Watch tail latency exceeding expectations as a collection issue to investigate.
 
-Không có delay hữu hạn nào bảo đảm dữ liệu sẽ luôn đến khi tuyến thu thập hỏng. Nếu phần đuôi độ trễ tăng mạnh do API throttle, cứ tăng delay mãi sẽ làm monitor quá chậm và che nguyên nhân.
+No finite delay guarantees data arrives when the collection pipeline breaks. If tail latency spikes from API throttling, endlessly increasing delay slows alerts and hides the root cause.
 
-Với công thức có nhiều metric, mức ổn định phụ thuộc các thành phần cần thiết, không chỉ metric đến sớm nhất. Trước khi dùng chung một delay, xác nhận tử số và mẫu số cùng giai đoạn, cùng nhóm tài nguyên và cùng ý nghĩa thống kê.
+For multi-metric formulas, stability depends on all required terms arriving, not just the fastest metric. Before sharing one delay, confirm numerator and denominator share the same period, resource group, and statistical meaning.
 
-Ghi lý do chọn `D` trong cấu hình hoặc runbook để người sửa sau hiểu đó là bù độ trễ nào. Kiểm tra lại khi chuyển từ polling sang streaming hoặc thay đổi phạm vi account.
+Document why `D` was chosen in config or runbooks so future maintainers know which latency it offsets. Re-verify when switching from polling to streaming or changing account scope.
 
-## 10. Full window không xác nhận mọi dữ liệu đã hoàn tất
+## 10. Full Window Does Not Confirm All Data Is Complete
 
-`require_full_window` là điều kiện cho phép engine đánh giá dựa trên cách dữ liệu lấp các bucket. Nó không có thông tin để chứng minh nhà cung cấp đã gửi đủ mọi quan sát. Nếu không đạt điều kiện, lần đánh giá có thể bị bỏ qua và trạng thái được giữ lại. [Datadog: Data window của metric monitor](https://docs.datadoghq.com/monitors/types/metric/#data-window).
+`require_full_window` controls whether the engine evaluates based on how buckets are populated. It has no way to prove the provider sent every observation. When the condition is not met, that evaluation may be skipped while keeping prior state. [Datadog: Metric monitor data window](https://docs.datadoghq.com/monitors/types/metric/#data-window).
 
-Điều này tạo hai bẫy. Thứ nhất, bật full window cho metric thưa có thể làm monitor hiếm khi đánh giá. Thứ hai, một cửa sổ có điểm ở các bucket vẫn có thể chứa giá trị chưa hoàn chỉnh hoặc thiếu một số nhóm tài nguyên.
+This creates two traps. First, enabling full window on sparse metrics can cause the monitor to rarely evaluate. Second, a window with populated buckets can still contain partial counts or omit certain resource groups.
 
-Chọn full window dựa trên hợp đồng metric và ý nghĩa cảnh báo. Với một job chỉ chạy vài lần mỗi giờ, yêu cầu dữ liệu liên tục thường không phù hợp. Với metric liên tục, việc cần full window hay không phải được kiểm chứng cùng cơ chế no data và delay.
+Choose full window based on metric contracts and alert intent. For a job running a few times an hour, requiring continuous bucket coverage rarely fits. For continuous metrics, verify full window alongside no-data behavior and delay.
 
-Đừng xem full window là nút “đợi metric cloud tới”. Delay lùi giai đoạn được đọc; full window quyết định một giai đoạn có đủ điều kiện để đánh giá hay không. Hai tùy chọn giải quyết các vấn đề khác nhau.
+Never treat full window as a “wait for cloud metrics” button. Delay shifts the evaluated period backward; full window decides whether a period meets evaluation criteria. The two options solve different problems.
 
-## 11. Phân biệt các tùy chọn thường bị dùng thay nhau
+## 11. Distinguish Options Often Used Interchangeably
 
-| Tùy chọn hoặc khái niệm | Câu hỏi nó giải quyết | Điều cần tránh |
-| --- | --- | --- |
-| Evaluation window | Gom bao lâu để tính giá trị? | Dùng cửa sổ lớn để che dữ liệu chưa tới |
-| Evaluation delay | Nhìn lùi bao xa để dữ liệu kịp đến? | Đặt quá lớn làm phản ứng chậm |
-| Require full window | Có đánh giá khi cửa sổ chưa đạt điều kiện dữ liệu? | Tưởng nó chứng minh nguồn đã gửi xong |
-| New group delay | Có chờ nhóm mới trước khi cảnh báo? | Dùng nó để bù trễ lặp lại của nhóm cũ |
-| Missing data behavior | Query không trả dữ liệu thì trạng thái ra sao? | Đồng nhất thiếu dữ liệu với số 0 |
-| Recovery/auto resolve | Khi nào trạng thái cảnh báo kết thúc? | Coi kết thúc thông báo là hệ thống đã hồi phục |
+| Option or Concept | Question It Solves | What to Avoid |
+|---|---|---|
+| Evaluation window | How long to aggregate for a value? | Using a huge window to mask unarrived data |
+| Evaluation delay | How far back to look so data arrives? | Setting too large and slowing incident response |
+| Require full window | Evaluate when buckets lack coverage? | Thinking it proves the source finished sending |
+| New group delay | Wait on new groups before alerting? | Using it to offset recurring lag of existing groups |
+| Missing data behavior | What state applies when query returns nothing? | Equating missing data with zero |
+| Recovery/auto resolve | When does an alert state end? | Assuming resolved notification proves system recovery |
 
-New group delay liên quan vòng đời nhóm mới trong multi alert; nó không thay thế evaluation delay cho mọi lần đánh giá của các nhóm đã tồn tại. Tên và khả năng cấu hình còn phụ thuộc loại monitor. [Datadog: New group delay](https://docs.datadoghq.com/monitors/configuration/#new-group-delay).
+New group delay governs newly appearing groups in multi-alerts; it does not substitute for evaluation delay across ongoing evaluations of existing groups. Option names and support also vary by monitor type. [Datadog: New group delay](https://docs.datadoghq.com/monitors/configuration/#new-group-delay).
 
-Khi nhận một monitor cũ, đọc query và toàn bộ các tùy chọn liên quan trước khi chỉnh ngưỡng. Ngưỡng đúng vẫn có thể tạo hành vi sai nếu engine đang đọc sai giai đoạn hoặc xử lý dữ liệu thiếu không đúng mục đích.
+When inheriting an existing monitor, read its query and all timing/missing-data options before adjusting thresholds. A right threshold still misbehaves if the engine reads the wrong window or handles missing data improperly.
 
-## 12. Dữ liệu thiếu không có cùng ý nghĩa với số 0
+## 12. Missing Data Does Not Mean Zero
 
-Một query rỗng có thể do nguồn chưa gửi, integration hỏng, tag thay đổi, không có tài nguyên phù hợp hoặc workload không phát điểm. Số 0 là một giá trị đo; nó chỉ có ý nghĩa khi hợp đồng metric xác định rõ.
+An empty query can stem from source non-emission, broken integration, tag changes, zero matching resources, or idle workloads. Zero is a measured value; it only applies when the metric contract explicitly defines it.
 
-Ví dụ “không thấy metric lỗi” có thể nghĩa không có lỗi được báo hoặc tuyến thu thập lỗi. Với metric backlog, không có điểm không tự chứng minh hàng đợi rỗng. Với CPU, giá trị bị giữ từ trước không cho biết CPU hiện tại.
+For example, “no error metric seen” can mean zero errors reported or a broken collection path. For queue backlog, missing points do not prove an empty queue. For CPU, holding a stale value tells nothing about current CPU.
 
-Kiểm tra lựa chọn khi thiếu dữ liệu của đúng monitor. Một số cấu hình cho phép hiện NO DATA, giữ trạng thái cũ, đánh giá như zero hoặc chuyển OK. Đừng suy trạng thái màu xanh luôn đi kèm một phép đo mới. [Datadog: xử lý thiếu dữ liệu](https://docs.datadoghq.com/monitors/guide/troubleshooting-no-data/).
+Check the exact missing-data setting on the monitor. Configurations may allow showing NO DATA, keeping prior state, evaluating as zero, or resolving OK. Never assume green status always reflects a fresh measurement. [Datadog: Troubleshooting No Data](https://docs.datadoghq.com/monitors/guide/troubleshooting-no-data/).
 
-Cần kiểm chứng cả nhóm đã từng có dữ liệu lẫn nhóm chưa từng xuất hiện. Một monitor group theo tag không tự biết danh sách tài nguyên đáng lẽ phải tồn tại nếu chúng chưa từng gửi điểm. Với yêu cầu giám sát tài nguyên bắt buộc, bổ sung kiểm tra inventory hoặc tín hiệu hiện diện phù hợp.
+Test both groups that previously reported and groups that have never appeared. A tag-grouped monitor cannot know which resources ought to exist if they have never emitted a point. For mandatory resource monitoring, add inventory checks or an appropriate heartbeat signal.
 
-## 13. Đừng lấp khoảng trống chỉ để đường biểu đồ đẹp
+## 13. Do Not Fill Gaps Just to Smooth Charts
 
-Nội suy hoặc giữ giá trị cũ có thể hợp lý với một số gauge báo đều, nhưng không tạo thêm phép đo thực tế. Giữ một giá trị CPU cũ trong giai đoạn không có dữ liệu có thể làm người xem tưởng trạng thái vẫn hiện hành.
+Interpolation or carrying forward prior values can suit certain steady gauges, yet it invents no real measurements. Holding an old CPU number across a silent gap can mislead viewers into thinking status is current.
 
-Điền zero vào count cũng cần hiểu hợp đồng nguồn. Với một metric được phép không phát điểm khi không có sự kiện, zero có thể có ý nghĩa trong điều kiện thu thập đang khỏe. Nếu không có cách phân biệt nguồn im lặng với collector hỏng, việc điền zero có thể che sự cố.
+Zero-filling counts also requires understanding the source contract. For a metric allowed to omit zero-event intervals, filling zero can make sense when collection is healthy. Without a way to tell a quiet source from a dead collector, zero-filling masks outages.
 
-Công thức chia nhạy với thời điểm hai chuỗi tới. Datadog lưu ý dữ liệu thưa và cửa sổ ngắn có thể gây kết quả số học không mong muốn; delay ngắn có thể giúp đồng bộ thời điểm dữ liệu khả dụng trong một số tình huống. [Datadog: monitor arithmetic và sparse metrics](https://docs.datadoghq.com/monitors/guide/monitor-arithmetic-and-sparse-metrics/).
+Division formulas are sensitive to when two series arrive. Datadog notes sparse data and short windows can yield unexpected arithmetic results; a short delay can help align data availability in some scenarios. [Datadog: Monitor arithmetic and sparse metrics](https://docs.datadoghq.com/monitors/guide/monitor-arithmetic-and-sparse-metrics/).
 
-Khi dùng hàm fill/default zero, ghi rõ nó áp dụng sau bước nào và làm thay đổi ý nghĩa query ra sao. Thử trường hợp thiếu cả tử số, thiếu mẫu số và mẫu số bằng zero. Không chọn một hàm fill làm biện pháp chung cho mọi cloud metric.
+When using fill/default-zero functions, document where in the query they apply and how they alter semantics. Test missing numerator, missing denominator, and zero denominator cases. Never pick one fill function as a universal fix for all cloud metrics.
 
-## 14. Cẩn trọng với rollup và bucket chưa đóng
+## 14. Be Careful with Rollups and Unclosed Buckets
 
-Rollup là cách gom dữ liệu theo thời gian. Một bucket đang mở có thể mới nhận một phần dữ liệu, dù một số điểm đã xuất hiện. Chọn interval ngắn hơn độ phân giải nguồn cũng không tạo thêm thông tin mà nguồn chưa từng đo.
+Rollup aggregates data across time buckets. An open bucket may hold only partial data even though some points appeared. Picking an interval shorter than source resolution cannot create granularity the source never measured.
 
-Datadog khuyên thường tránh rollup tùy chỉnh trong monitor do nguy cơ lệch cửa sổ. Nếu dùng, cần tính tới căn chỉnh bucket và delay ít nhất tương ứng interval đã đặt, rồi kiểm chứng cùng độ trễ nguồn. [Datadog: Rollups in monitors](https://docs.datadoghq.com/dashboards/functions/rollup/#rollups-in-monitors).
+Datadog generally advises avoiding custom rollups in monitors due to window-alignment risks. If used, account for bucket alignment and delay at least equal to the rollup interval, then verify against source latency. [Datadog: Rollups in monitors](https://docs.datadoghq.com/dashboards/functions/rollup/#rollups-in-monitors).
 
-Không suy ra một công thức chung rằng chỉ cần lấy maximum của delay nguồn và interval là luôn an toàn. Tình huống thực tế còn phụ thuộc timestamp, khoảng cuối chưa đóng và thời điểm dữ liệu được công bố. Kiểm tra các lần đánh giá gần ranh giới bucket.
+Never invent a blanket formula claiming taking the maximum of source delay and interval is always safe. Real behavior depends on timestamps, unclosed trailing intervals, and publication times. Test evaluations near bucket boundaries.
 
-Khi dashboard và monitor cho giá trị khác nhau, đối chiếu cả thời gian tuyệt đối, rollup, aggregation, nội suy và bộ lọc. Dashboard xem một ngày có thể tự gom điểm khác với monitor năm phút; cùng tên metric chưa đủ để bảo đảm hai phép tính giống nhau.
+When a dashboard and monitor disagree, compare exact timestamps, rollups, aggregations, interpolation, and filters. A one-day dashboard can auto-bucket differently from a five-minute monitor; identical metric names do not guarantee identical calculations.
 
-## 15. Thiết kế tỷ lệ với dữ liệu đã cùng phạm vi
+## 15. Design Ratios Over Aligned Scopes
 
-Giả sử cần tỷ lệ lỗi trong một cửa sổ. Nếu errors đã đến mà total chưa tới, kết quả có thể tăng giả. Nếu total đến trước errors, tỷ lệ có thể thấp giả. Thêm delay chỉ hữu ích khi hai nguồn cuối cùng sẽ tới đủ và cùng mô tả một tập yêu cầu.
+Suppose you need an error rate over a window. If errors arrive before totals, the ratio spikes falsely. If totals arrive before errors, the ratio dips falsely. Adding delay only helps if both sources eventually arrive completely and describe the exact same request set.
 
-Với hai metric count phù hợp, cần phân biệt tỷ lệ tổng và trung bình tỷ lệ từng bucket:
+With two matching count metrics, distinguish total ratio from average of per-bucket ratios:
 
 ```text
-Bucket 1: 1 lỗi / 10 yêu cầu
-Bucket 2: 9 lỗi / 990 yêu cầu
+Bucket 1: 1 error / 10 requests
+Bucket 2: 9 errors / 990 requests
 
-Tỷ lệ trên toàn cửa sổ = (1 + 9) / (10 + 990) = 1%
-Trung bình hai tỷ lệ bucket không cho cùng kết quả.
+Window-wide ratio = (1 + 9) / (10 + 990) = 1%
+Averaging the two bucket ratios gives a different result.
 ```
 
-Trong metric monitor Datadog, `.as_count()` có đường đánh giá riêng, thực hiện tổng hợp thời gian trước phép chia khi dùng đúng dạng query; lựa chọn này cần phù hợp loại metric. [Datadog: as_count() in Monitor Evaluations](https://docs.datadoghq.com/monitors/guide/as-count-in-monitor-evaluations/).
+In Datadog metric monitors, `.as_count()` follows a dedicated evaluation path performing time aggregation before division when used properly; this option must match the metric type. [Datadog: as_count() in Monitor Evaluations](https://docs.datadoghq.com/monitors/guide/as-count-in-monitor-evaluations/).
 
-Không gắn `.as_count()` vào mọi gauge cloud để “sửa độ trễ”. Xác minh metadata, đơn vị và statistic mà integration nhập. Với tỷ lệ, hai vế phải cùng bộ lọc và group by. Không trộn error count từ trace được sampling với tổng request toàn nền tảng rồi coi là tỷ lệ đầy đủ.
+Do not slap `.as_count()` onto every cloud gauge to “fix latency.” Check ingested metadata, units, and statistics. In ratios, both sides need matching filters and `group by`. Never divide sampled trace error counts by total platform requests and call it a complete rate.
 
-Nếu muốn yêu cầu đủ lưu lượng trước khi đánh giá tỷ lệ, thiết kế điều kiện rõ và kiểm chứng bằng cấu hình monitor được hỗ trợ. Không biến mẫu số zero thành một số dương giả chỉ để phép chia có kết quả.
+If you want minimum traffic before evaluating a ratio, write an explicit condition and verify via supported monitor configuration. Never turn a zero denominator into a fake positive number just to force division to yield a value.
 
-## 16. Ví dụ cấu hình để đọc đúng cơ chế
+## 16. Configuration Example for Reading Mechanics Accurately
 
-Ví dụ sau minh họa một metric monitor trên **custom count metric giả định** `demo.cloud.errors`. Nó không phải tên metric AWS bắt buộc và không phải cấu hình có thể áp dụng nguyên trạng cho mọi namespace.
+The example below shows a metric monitor on a **hypothetical custom count metric** `demo.cloud.errors`. It is not a mandatory AWS metric name or a drop-in configuration for every namespace.
 
 ```json
 {
@@ -226,137 +226,137 @@ Ví dụ sau minh họa một metric monitor trên **custom count metric giả �
 }
 ```
 
-Điều kiện đọc là tổng lỗi vượt năm trong một cửa sổ năm phút đã lùi 900 giây. `require_full_window: false` cho phép đánh giá khi cửa sổ không đạt điều kiện full window; nó không bù dữ liệu còn thiếu. Ví dụ chưa xác định nhóm cảnh báo, xử lý thiếu dữ liệu hoặc tuyến thông báo, nên cần hoàn thiện trước khi vận hành.
+The condition reads as total errors exceeding five over a five-minute window shifted back 900 seconds. `require_full_window: false` allows evaluating even when the window does not satisfy full-window checks; it does not backfill missing data. The example leaves alert grouping, missing-data handling, and notification routing undefined, so complete those before operating.
 
-Tên option và phạm vi áp dụng phải được đối chiếu với API loại monitor đang sử dụng. Kiểm tra hợp lệ cú pháp không chứng minh query trả đúng metric, dữ liệu tới đủ hoặc thời gian phát hiện đáp ứng nghiệp vụ. [Datadog: Monitor API Options](https://docs.datadoghq.com/monitors/guide/monitor_api_options/).
+Option names and applicability must be checked against the API for the exact monitor type used. Valid syntax does not prove the query hits the right metric, data arrives completely, or detection speed meets business targets. [Datadog: Monitor API Options](https://docs.datadoghq.com/monitors/guide/monitor_api_options/).
 
-Đọc cả giá trị hiệu lực sau khi lưu, đặc biệt khi monitor được quản lý bằng Terraform hoặc một công cụ khác có giá trị mặc định riêng. Thay đổi qua UI có thể bị ghi đè ở lần áp dụng cấu hình kế tiếp.
+Also inspect effective saved values, especially when monitors are managed via Terraform or tools with their own defaults. UI edits may be overwritten on the next config apply.
 
-## 17. Phối hợp tín hiệu nhanh và cloud metrics
+## 17. Combine Fast Signals with Cloud Metrics
 
-| Nhu cầu | Tín hiệu có thể phù hợp | Phần cần xác nhận |
-| --- | --- | --- |
-| Người dùng không truy cập được | Synthetic hoặc tín hiệu từ edge/client | Phạm vi vị trí, endpoint và chu kỳ kiểm tra |
-| Request ứng dụng tăng lỗi | Metric ứng dụng hoặc APM stats phù hợp | Độ bao phủ, sampling và ngữ nghĩa lỗi |
-| Function có timeout/lỗi runtime | Tín hiệu nền tảng và enhanced metrics nếu có | Runtime, đường thu thập, độ trễ thực |
-| Tài nguyên cloud quá tải | Cloud metrics và dữ liệu Agent khi phù hợp | Hai nguồn đang đo cùng tài nguyên hay không |
-| Collector/integration ngừng thu thập | Tín hiệu tình trạng integration và độ tươi dự kiến | Nhóm nào phải báo liên tục |
+| Need | Potentially Suitable Signal | What to Confirm |
+|---|---|---|
+| Users cannot reach endpoint | Synthetics or edge/client signals | Locations, endpoints, and check cadence |
+| App request errors rising | App metrics or appropriate APM stats | Coverage, sampling, and error semantics |
+| Function timeouts/runtime errors | Platform signals and enhanced metrics if available | Runtime, collection path, actual latency |
+| Cloud resource overload | Cloud metrics and Agent data where fitting | Whether both sources measure the same resource |
+| Collector/integration stopped collecting | Integration health signals and expected freshness | Which groups should report continuously |
 
-Đây là cách phân chia câu hỏi quan sát, không phải yêu cầu cài mọi nguồn. Một nguồn trực tiếp cũng có thể trễ, thiếu hoặc bị giới hạn. Chỉ dùng nó cho cảnh báo nhanh sau khi kiểm chứng hợp đồng báo và tác động khi mất dữ liệu.
+This splits observation questions rather than requiring every source everywhere. A direct source can also lag, drop, or hit limits. Use it for fast alerting only after confirming its reporting contract and failure behavior.
 
-Nếu hai monitor dùng hai nguồn phát hiện cùng tác động, điều phối thông báo và runbook để người trực hiểu chúng bổ sung nhau. Không cộng metric hai nguồn như thể chúng là hai tập request độc lập. Cloud metrics trễ có thể xác nhận bối cảnh sau cảnh báo nhanh, thay vì cạnh tranh làm tín hiệu đầu tiên.
+If two monitors on two sources detect the same impact, coordinate notifications and runbooks so responders know they complement each other. Never sum metrics across two sources as independent request sets. Delayed cloud metrics can corroborate platform context after a fast alert rather than racing to be the first signal.
 
-## 18. Không trộn dữ liệu “hiện tại” khác tuổi
+## 18. Do Not Mix “Current” Data of Different Ages
 
-Một dashboard có latency APM sát hiện tại và CPU cloud chậm mười phút có thể khiến người xem quy sai quan hệ nguyên nhân. Hai đỉnh đặt cạnh nhau chỉ có ý nghĩa khi timestamp, nguồn và giai đoạn so sánh được hiểu đúng.
+A dashboard showing near-real-time APM latency beside 10-minute-delayed cloud CPU can mislead viewers into false causality. Side-by-side peaks only make sense when timestamps, sources, and comparison windows are properly understood.
 
-Bố trí dashboard với nhãn rõ: nguồn, đơn vị, cách tổng hợp và độ trễ dự kiến. Khi điều tra sự cố 10:00, chọn khoảng tuyệt đối bao gồm giai đoạn ấy rồi chờ dữ liệu cloud cần thiết tới; không chỉ nhìn `last_5m` của từng widget.
+Label dashboards clearly with source, unit, aggregation, and expected delay. When investigating a 10:00 incident, select an absolute range spanning that period and wait for needed cloud data to arrive rather than looking only at `last_5m` per widget.
 
-Có thể tạo nhóm widget phục vụ “phản ứng nhanh” và nhóm “xác nhận từ nền tảng”, nhưng vẫn giải thích phạm vi dữ liệu của chúng. Đường trống ở phần đuôi nên được nhận diện là chưa có dữ liệu thay vì mặc nhiên vẽ về zero.
+You can organize widgets into “fast response” and “platform confirmation” groups while explaining their data scopes. Trailing gaps should be recognized as unarrived data rather than drawn down to zero by default.
 
-Với báo cáo tổng hợp hoặc SLO dùng metric cloud, xác định thời điểm chốt số và cơ chế cập nhật khi dữ liệu đến trễ. Một báo cáo chốt quá sớm có thể có mẫu số chưa đủ. Không dùng trạng thái monitor ở thời điểm hiện tại thay cho số liệu hoàn tất của cả kỳ báo cáo.
+For summary reports or SLOs using cloud metrics, define a freeze/cutoff time and update rules for late arrivals. Closing a report too early risks an incomplete denominator. Never substitute current monitor state for complete figures across an entire reporting period.
 
-## 19. Kiểm chứng monitor bằng hai loại bằng chứng
+## 19. Verify Monitors with Two Forms of Evidence
 
-**Preview với dữ liệu lịch sử:** kiểm tra query, threshold, aggregation và các lần chuyển trạng thái giả lập trên dữ liệu đang có. Đây là cách hữu ích để phát hiện ngưỡng không phù hợp hoặc phép tính sai.
+**Historical preview:** tests query, thresholds, aggregations, and simulated state transitions against existing data. This helps catch bad thresholds or wrong math.
 
-**Quan sát monitor theo thời gian thực:** trong giai đoạn thử có kiểm soát, lưu thời điểm nguồn phát dữ liệu, lúc dữ liệu nhìn thấy và lúc monitor ghi trạng thái. Cách này kiểm tra được tác động của việc dữ liệu đến trễ mà một biểu đồ đã backfill có thể che mất.
+**Real-time monitor observation:** during a controlled test window, log when the source emitted data, when Datadog showed it, and when the monitor recorded states. This tests late-arrival behavior that backfilled charts hide.
 
-Datadog cung cấp Source Data và Evaluated Data trong preview để phân biệt chuỗi đầu vào với kết quả điều kiện cảnh báo. Dùng chúng cùng lịch sử monitor khi xác minh cấu hình. [Datadog: Preview graphs](https://docs.datadoghq.com/monitors/configuration/#preview-graphs).
+Datadog provides Source Data and Evaluated Data in previews to separate input series from alert evaluation results. Use them alongside monitor history when verifying configs. [Datadog: Preview graphs](https://docs.datadoghq.com/monitors/configuration/#preview-graphs).
 
-Các trường hợp cần thử gồm: hoạt động bình thường, vượt ngưỡng đủ dài, một đỉnh ngắn, dữ liệu đến trễ, nguồn dừng gửi, nhóm mới, workload không có request và một thành phần của tỷ lệ vắng mặt. Ghi trạng thái dự kiến trước khi thử để kết quả không bị diễn giải theo điều đã xảy ra.
+Test cases should include: normal operation, sustained breach, brief spike, delayed arrival, stopped source, new group, zero-traffic workload, and one missing side of a ratio. Record expected state before testing so results are not rationalized after the fact.
 
-## 20. Tình huống: cảnh báo no data nhưng lịch sử có đủ điểm
+## 20. Scenario: No-Data Alert While History Shows Full Points
 
-Một nhóm nhận NO DATA lúc 14:07 trên metric cloud. Lúc 14:25 họ mở lại biểu đồ và thấy dữ liệu 14:00–14:10 đầy đủ. Monitor dùng `last_5m`, không có evaluation delay, và metric được thu qua API polling.
+A team gets NO DATA at 14:07 on a cloud metric. At 14:25 they reopen the chart and see complete 14:00–14:10 data. The monitor uses `last_5m`, zero evaluation delay, and API polling.
 
-Trình tự điều tra hợp lý:
+A sound investigation sequence:
 
-1. Xác nhận đúng monitor, group, account, region, query và múi giờ.
-2. Đọc trạng thái/evaluation tại 14:07, không suy từ biểu đồ được mở lúc 14:25.
-3. Kiểm tra nguồn thu và quan sát thời điểm điểm mới xuất hiện.
-4. Xác nhận không có lỗi quyền, tag đổi hay namespace bị loại.
-5. Thử delay phù hợp trong phạm vi thử nghiệm, giữ ngưỡng nghiệp vụ để so sánh.
-6. Đo lại số lần báo thiếu giả và thời gian phát hiện vi phạm thật.
+1. Confirm exact monitor, group, account, region, query, and time zone.
+2. Read the 14:07 state/evaluation rather than inferring from the chart opened at 14:25.
+3. Inspect the collection source and observe when new points appear.
+4. Rule out permission errors, tag edits, or excluded namespaces.
+5. Test an appropriate delay in a test scope while holding the business threshold fixed.
+6. Re-measure false no-data alerts and true breach detection time.
 
-Nếu delay làm giảm cảnh báo giả nhưng khiến sự cố thật báo quá chậm, giữ kết luận giới hạn: cấu hình đã xử lý một phần vấn đề dữ liệu đến trễ nhưng nguồn này chưa phù hợp yêu cầu phản ứng. Bổ sung tín hiệu nhanh có kiểm chứng, không giảm delay trở lại chỉ để người trực thấy một thông báo sớm hơn.
+If delay eliminates false alerts yet detects real outages too slowly, keep the conclusion scoped: configuration addressed late data, yet this metric source does not meet response targets. Add a verified fast signal rather than cutting delay back down just to make responders see an earlier notification.
 
-## 21. Thực hành trong môi trường thử nghiệm
+## 21. Hands-On Practice in a Test Environment
 
-Chuẩn bị metric hoặc tài nguyên thử có hợp đồng báo rõ, monitor thử không gửi tới kênh vận hành và bảng ghi thời gian. Bài học này không yêu cầu tác động vào cloud production hoặc gây gián đoạn tuyến thu thập thật.
+Prepare a test metric or resource with a clear reporting contract, a test monitor routed away from operational channels, and a timing log. This lesson does not require touching production clouds or disrupting live collection pipelines.
 
-### Bước 1: Lập hồ sơ nguồn
+### Step 1: Profile the Source
 
-Ghi metric, loại, đơn vị, statistic, nguồn API/stream/Agent, độ phân giải, tag và timestamp semantics. Chọn một query cố định có thể lặp lại; không thay bộ lọc giữa các lần đo mà không ghi nhận.
+Record metric, type, unit, statistic, API/stream/Agent source, resolution, tags, and timestamp semantics. Fix a repeatable query; never alter filters mid-measurement without recording it.
 
-### Bước 2: Quan sát phần đuôi dữ liệu
+### Step 2: Observe the Trailing Edge
 
-Đọc lặp cùng khoảng thời gian gần hiện tại với nhịp hợp lý. Ghi lúc một bucket lần đầu xuất hiện và lúc giá trị thay đổi nếu có. Không chạy query dày đến mức tự tạo vấn đề rate limit.
+Re-read the same near-present window at a reasonable cadence. Note when a bucket first appears and when its value changes if applicable. Do not poll so aggressively you trigger rate limits yourself.
 
-### Bước 3: So sánh cửa sổ và delay
+### Step 3: Compare Windows and Delays
 
-Dùng các monitor thử có cùng ngưỡng, cùng query nhưng cách nhìn thời gian khác nhau. Một cấu hình đọc sát hiện tại, một cấu hình lùi cửa sổ theo giả thuyết độ trễ. Không kết luận chỉ từ preview lịch sử; quan sát các lần chạy thực tế trong giai đoạn thử.
+Run test monitors with identical thresholds and queries but different timing views: one near present, one shifted back per your latency hypothesis. Do not conclude from historical previews alone; watch real evaluations over the test window.
 
-### Bước 4: Thử dữ liệu thiếu có kiểm soát
+### Step 4: Controlled Missing-Data Test
 
-Trên nguồn thử được quyền điều khiển, tạo trường hợp không có dữ liệu rồi quan sát missing data behavior. Phân biệt không gửi điểm với gửi một điểm zero thật. Nếu không kiểm soát được nguồn, dùng dữ liệu mẫu/pseudocode và ghi giới hạn, không tắt integration thật.
+On a test source you control, induce an absence of data and watch missing-data behavior. Distinguish emitting no point from emitting a real zero point. If you cannot control the source, use sample data/pseudocode and note the limit rather than disabling live integrations.
 
-### Bước 5: Kiểm tra một công thức tỷ lệ
+### Step 5: Verify a Ratio Formula
 
-Dùng hai count metric thử có cùng phạm vi. Cho hai vế đến khác nhịp trong giới hạn được phép, kiểm tra kết quả trước/sau delay và trường hợp mẫu số zero. Xác nhận monitor đang tính tỷ lệ tổng hay tổng/trung bình các tỷ lệ.
+Use two scoped test count metrics. Stagger arrival between numerator and denominator within permitted limits, checking results before/after delay and with zero denominators. Confirm whether the monitor computes ratio of sums or sum/average of ratios.
 
-### Bước 6: Đóng thử nghiệm
+### Step 6: Close the Test
 
-Ghi delay đã chọn, lý do, thời gian phát hiện đo được và hành vi khi mất dữ liệu. Xóa hoặc dừng monitor thử theo quy trình môi trường, dừng nguồn phát test và giữ cấu hình dự kiến để review. Không coi bài thử đã thành công chỉ vì không còn thông báo.
+Document chosen delay, rationale, measured detection time, and missing-data behavior. Delete or mute test monitors per environment procedures, stop test generators, and keep proposed configs for review. Never declare a test successful just because notifications stopped firing.
 
-## 22. Mẫu bàn giao một monitor dùng cloud metrics
+## 22. Handoff Template for a Cloud-Metric Monitor
 
 ```text
-Mục tiêu nghiệp vụ:
-  Điều kiện cần phát hiện và thời gian phản ứng chấp nhận được:
+Business objective:
+  Condition to detect and acceptable response time:
 
-Phạm vi dữ liệu:
-  Provider / account / region / tài nguyên / tag nhóm:
-  Metric / loại / đơn vị / statistic / cơ chế thu thập:
-  Timestamp đại diện giai đoạn nào:
+Data scope:
+  Provider / account / region / resource / grouping tags:
+  Metric / type / unit / statistic / collection mechanism:
+  Which interval the timestamp represents:
 
-Thiết kế thời gian:
+Timing design:
   Evaluation window W:
-  Evaluation delay D và bằng chứng chọn:
-  Rollup nếu có, căn chỉnh và lý do:
-  Nhịp đánh giá hiệu lực:
+  Evaluation delay D and selection evidence:
+  Rollup if any, alignment, and rationale:
+  Effective evaluation cadence:
 
-Dữ liệu không đầy đủ:
+Incomplete data:
   Require full window:
   Missing data behavior:
-  Hành vi nhóm mới, nhóm chưa từng báo và nhóm ngừng báo:
+  Behavior for new, never-reported, and stopped groups:
 
-Kiểm chứng:
-  Kết quả preview và quan sát thực tế:
-  Cảnh báo thật / cảnh báo do trễ / thời gian phát hiện:
-  Tín hiệu nhanh bổ sung và người phụ trách tuyến thu thập:
+Verification:
+  Preview results and real-time observations:
+  True alerts / lag-induced alerts / detection time:
+  Complementary fast signals and pipeline owner:
 
-Vận hành:
-  Runbook, ngưỡng hồi phục và điều kiện xem lại delay:
+Operations:
+  Runbook, recovery threshold, and delay review triggers:
 ```
 
-Một cấu hình có thể giải thích được bằng bảng này sẽ dễ bảo trì hơn một monitor chỉ ghi “delay 900 vì cloud thường chậm”. Khi thay đổi nguồn, số account hoặc cadence, có cơ sở để quyết định phần nào cần đo lại.
+A configuration explainable via this table is far easier to maintain than a monitor noted simply as “delay 900 because cloud is slow.” When sources, account counts, or cadences change, you have a clear basis for deciding what to re-measure.
 
-## 23. Những bẫy cần nhận ra khi vận hành
+## 23. Operational Pitfalls to Watch For
 
-- **Đồng nhất resolution với độ tươi:** điểm một phút có thể đến nhiều phút sau.
-- **Tăng cửa sổ thay delay:** có thêm điểm cũ nhưng phần cuối vẫn chưa đủ.
-- **Bật full window rồi tưởng dữ liệu hoàn tất:** điều kiện bucket không xác nhận mọi điểm nguồn đã tới.
-- **Dùng zero cho mọi khoảng trống:** có thể biến collector hỏng thành hệ thống khỏe.
-- **Dùng new group delay để chữa trễ định kỳ:** nhóm cũ vẫn gặp cùng vấn đề ở các lần đọc sau.
-- **So monitor lúc trước với biểu đồ đã backfill:** hai thời điểm nhìn thấy dữ liệu khác nhau.
-- **Tính tỷ lệ từ hai nguồn lệch phạm vi:** delay không sửa được sai lệch ngữ nghĩa hoặc sampling.
-- **Lùi quá xa để loại mọi cảnh báo giả:** có thể đánh đổi mất mục tiêu phản ứng.
-- **Xem màu OK là bằng chứng dữ liệu mới:** trạng thái còn phụ thuộc missing data, giữ trạng thái và lần đánh giá bị bỏ qua.
-- **Giữ delay cũ sau khi đổi tuyến thu:** không tận dụng tốc độ mới hoặc bỏ sót độ trễ phát sinh.
+- **Equating resolution with freshness:** one-minute points can arrive many minutes later.
+- **Widening windows instead of adding delay:** pulls in older points while the trailing edge stays incomplete.
+- **Enabling full window and assuming data is complete:** bucket checks do not prove all source points arrived.
+- **Zero-filling every gap:** can make a dead collector look like a healthy system.
+- **Using new group delay to fix recurring lag:** existing groups face the exact same lag on later reads.
+- **Comparing an earlier monitor evaluation to a backfilled chart:** two different observation moments saw different data.
+- **Computing ratios across misaligned scopes:** delay cannot fix semantic mismatches or sampling differences.
+- **Shifting too far back to eliminate every false alert:** trades away response-time targets.
+- **Treating green OK as fresh-data proof:** status also depends on missing-data rules, held states, and skipped evaluations.
+- **Keeping old delays after switching collection paths:** misses faster detection or overlooks new latency.
 
-## 24. Tiêu chí hoàn tất thiết kế
+## 24. Design Completion Criteria
 
-Một truy vấn và monitor có tính đến độ trễ cần chỉ rõ giai đoạn đang đánh giá, mức đầy đủ dự kiến của dữ liệu và hành vi khi kỳ vọng ấy không được đáp ứng. Có bằng chứng cho delay, window, phép tổng hợp và missing data; đồng thời đo được thời gian phát hiện tình huống có ý nghĩa nghiệp vụ.
+A latency-aware query and monitor must clearly state which interval is evaluated, expected data completeness, and behavior when that expectation fails. There must be evidence backing delay, window, aggregation, and missing-data choices, plus measured detection time for business-meaningful events.
 
-Khi cloud metrics chưa thể đáp ứng tốc độ phản ứng cần thiết, bổ sung nguồn quan sát thích hợp và giữ cloud metrics để kiểm chứng trạng thái nền tảng. Duy trì việc xem lại độ trễ sau thay đổi integration, streaming, phạm vi account hoặc cách nhóm tài nguyên, vì đó là một phần của hợp đồng vận hành monitor.
+When cloud metrics cannot meet required response speeds, add suitable direct sources while retaining cloud metrics to verify platform state. Review latency whenever integrations, streaming, account scopes, or resource groupings change, as that forms part of the monitor's operational contract.

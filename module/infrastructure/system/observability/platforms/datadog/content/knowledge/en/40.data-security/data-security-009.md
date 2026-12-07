@@ -1,746 +1,745 @@
-# Kiểm soát việc chia sẻ dashboard, notebook và ảnh chụp
+# Controlling Sharing of Dashboards, Notebooks, and Screenshots
 
-Một graph có thể chứa tên service, tenant, hostname hoặc số liệu kinh doanh. Một notebook có thể chứa cả truy vấn, nhận định điều tra và log đã trích. Một ảnh chụp có thể mang các thông tin đó ra khỏi nơi quyền truy cập ban đầu được kiểm soát.
+A graph can reveal service names, tenants, hostnames, or business metrics. A notebook can hold queries, investigative notes, and excerpted logs. A screenshot can carry that information outside where initial access permissions were controlled.
 
-Vì vậy, chia sẻ dữ liệu quan sát cần được xem như tạo một đường truy cập hoặc một bản sao có người nhận và vòng đời riêng. Chọn đúng cơ chế giúp người nhận có đủ thông tin để quyết định mà không mở rộng nội dung ngoài nhu cầu.
+Therefore, sharing observability data must be treated as creating an access path or a copy with its own recipients and lifecycle. Choosing the right mechanism gives recipients enough information to make decisions without expanding content beyond the need.
 
-Bài học sử dụng Datadog dashboard, notebook và các hình thức xuất ảnh/PDF. Tình huống xuyên suốt là đội checkout cần phối hợp với một đối tác về độ trễ API. Tất cả tên, số liệu và nội dung mẫu đều là dữ liệu học tập.
+This lesson uses Datadog dashboards, notebooks, and image/PDF exports. The running scenario is the checkout team coordinating with a partner on API latency. All names, figures, and sample content are learning data.
 
-## 1. Bắt đầu từ câu hỏi người nhận cần trả lời
+## 1. Start from the Question the Recipient Needs to Answer
 
-Trước khi chọn Share, viết rõ:
+Before clicking Share, write clearly:
 
 ```text
-Người nhận:
-Nhóm kỹ thuật của đối tác đang điều tra API liên quan.
+Recipient:
+Partner engineering team investigating the relevant API.
 
-Câu hỏi:
-Trong khoảng đã xác định, API có tăng lỗi hoặc độ trễ không?
-Nhóm request nào phù hợp với cuộc điều tra?
+Question:
+During the specified window, did the API show increased errors or latency?
+Which request group aligns with the investigation?
 
-Thông tin cần:
-Time range, endpoint đã chuẩn hóa, request count, error rate,
-độ trễ và mô tả ngắn về phạm vi.
+Information needed:
+Time range, normalized endpoint, request count, error rate,
+latency, and a short scope description.
 
-Thông tin không cần:
-Raw payload, customer identifiers, credentials,
-tên hệ thống nội bộ không phục vụ câu hỏi.
+Information not needed:
+Raw payloads, customer identifiers, credentials,
+internal system names not serving the question.
 ```
 
-Đây là nhu cầu của ví dụ, không phải chính sách chung cho mọi đối tác.
+This reflects the example's need, not a universal policy for all partners.
 
-Một người nhận nội bộ có thể cần graph sống để tiếp tục điều tra. Một người nhận bên ngoài có thể chỉ cần kết quả tổng hợp của một cửa sổ. Hai công việc không nhất thiết cần cùng loại link.
+An internal recipient might need live graphs to keep investigating. An external recipient might need only aggregated results for one window. The two tasks do not necessarily require the same kind of link.
 
-Không chia sẻ cả dashboard vận hành chỉ vì graph cần thiết nằm trong đó. Có thể chuẩn bị một nội dung riêng đủ phục vụ câu hỏi.
+Do not share an entire operational dashboard just because the needed graph sits inside it. You can prepare separate content sufficient to answer the question.
 
-## 2. Phân biệt bốn thứ thường cùng được gọi là “link”
+## 2. Distinguish Four Things Often Called a "Link"
 
-| Hình thức | Người nhận có thể nhận được | Cần kiểm tra |
+| Form | What Recipients Can Receive | What Must Be Checked |
 | --- | --- | --- |
-| URL nội bộ Datadog | Tài sản hoặc truy vấn trong ngữ cảnh đăng nhập | Quyền tài sản và dữ liệu của người mở |
-| Shared Dashboard | Một đường xem ngoài trải nghiệm nội bộ thông thường | Share type, đối tượng và ngữ nghĩa quyền |
-| Widget Share URL/embed | Hình ảnh hoặc nội dung nhúng theo cơ chế | Chế độ public/private và phạm vi |
-| File hoặc ảnh được gửi | Bản sao của nội dung tại lúc tạo | Người nhận, nơi lưu và khả năng thu hồi bản sao |
+| Internal Datadog URL | Asset or query within login context | Opener's asset and data permissions |
+| Shared Dashboard | A view path outside normal internal experience | Share type, audience, and permission semantics |
+| Widget Share URL/embed | Image or embedded content per mechanism | Public/private mode and scope |
+| Sent file or image | Copy of content at creation time | Recipients, storage location, and revocation capability |
 
-Datadog có các nhóm tính năng Shared Dashboards, graph embeds, Widget Share URLs và scheduled reports. Chúng có cơ chế khác nhau. [Dashboard Sharing](https://docs.datadoghq.com/dashboards/sharing/).
+Datadog provides feature groups for Shared Dashboards, graph embeds, Widget Share URLs, and scheduled reports. They operate under different mechanisms. [Dashboard Sharing](https://docs.datadoghq.com/dashboards/sharing/).
 
-Không suy ra quyền của một hình thức từ hình thức khác. Một URL cùng mang tên dashboard có thể là URL nội bộ hoặc share URL; hai trường hợp cần được nhận diện rõ.
+Do not infer one form's permissions from another. A URL carrying a dashboard's name could be an internal URL or a share URL; the two cases must be clearly identified.
 
-Một ảnh thumbnail trong chat cũng là nội dung đã hiển thị. Đừng chỉ kiểm tra trang nguồn mà bỏ qua preview.
+A thumbnail image in chat is also displayed content. Do not inspect only the source page while overlooking previews.
 
-## 3. Quyền sửa tài sản khác quyền đọc dữ liệu
+## 3. Asset Edit Permissions Differ from Data Read Permissions
 
-Một dashboard có thể có nhiều người xem nhưng chỉ một nhóm được sửa. Việc giới hạn người sửa không tự giới hạn tập dữ liệu mà người xem có thể đọc.
+A dashboard can have many viewers yet only one group allowed to edit. Restricting editors does not automatically restrict the dataset viewers can read.
 
-Datadog hỗ trợ cấu hình permissions trên dashboard và dùng template variables để chọn góc nhìn theo tags/facets. [Dashboard Configuration](https://docs.datadoghq.com/dashboards/configure/).
+Datadog supports configuring permissions on dashboards and using template variables to select views by tags/facets. [Dashboard Configuration](https://docs.datadoghq.com/dashboards/configure/).
 
-Phân biệt:
+Distinguish:
 
 ```text
 Asset control:
-Ai được mở/sửa tài sản theo khả năng của sản phẩm?
+Who can open/edit this asset under product capabilities?
 
 Data control:
-Dữ liệu nào được trả về cho danh tính hoặc cơ chế thực thi?
+Which data is returned for the identity or execution mechanism?
 
 Content control:
-Text, hình ảnh và bản trích nào đã nằm trong tài sản?
+Which text, images, and excerpts already reside inside the asset?
 ```
 
-Với Data Access Control, người dùng nội bộ có quyền dữ liệu khác nhau có thể xem cùng dashboard/notebook nhưng nhận query results khác nhau. [Data Access Control — Dashboards and Notebooks](https://docs.datadoghq.com/account_management/rbac/data_access/#dashboards-and-notebooks).
+With Data Access Control, internal users with different data permissions can view the same dashboard/notebook yet receive different query results. [Data Access Control — Dashboards and Notebooks](https://docs.datadoghq.com/account_management/rbac/data_access/#dashboards-and-notebooks).
 
-Điều đó không khiến mọi nội dung tĩnh tự được phân loại theo từng người xem. Khi dán một đoạn log hoặc viết nhận định có dữ liệu nhạy cảm vào text, phải quản lý nội dung đó theo chính tài sản.
+That does not make static content automatically filtered per viewer. When pasting a log snippet or writing a note containing sensitive data into text, that content must be governed at the asset itself.
 
-Không dùng template variable có giá trị mặc định hẹp như một cam kết quyền đọc. Nó là một lựa chọn hiển thị; policy và cơ chế chia sẻ phải được xem riêng.
+Do not treat a template variable with a narrow default value as a read-permission guarantee. It is a display choice; policies and sharing mechanisms must be evaluated separately.
 
-## 4. Shared Dashboard có ngữ nghĩa quyền riêng
+## 4. Shared Dashboards Have Distinct Permission Semantics
 
-Datadog Shared Dashboards hỗ trợ các dạng public và invite-only; invite-only có thể giới hạn theo email/domain và cấu hình hạn truy cập. [Shared Dashboards](https://docs.datadoghq.com/dashboards/sharing/shared_dashboards/).
+Datadog Shared Dashboards support public and invite-only modes; invite-only can restrict by email/domain and configure access expiration. [Shared Dashboards](https://docs.datadoghq.com/dashboards/sharing/shared_dashboards/).
 
-Người xem thấy telemetry hiển thị theo quyền người tạo shared dashboard. [Data Access Control — Shared Dashboards](https://docs.datadoghq.com/account_management/rbac/data_access/#dashboards-and-notebooks).
+Viewers see telemetry displayed under the creator's permissions who shared the dashboard. [Data Access Control — Shared Dashboards](https://docs.datadoghq.com/account_management/rbac/data_access/#dashboards-and-notebooks).
 
-Điểm cần giữ:
+Key point to retain:
 
-> Người nhận Shared Dashboard không nên được giả định sẽ nhận đúng tập dữ liệu bị giới hạn như khi họ mở URL nội bộ bằng tài khoản riêng.
+> Recipients of a Shared Dashboard should not be assumed to receive the exact restricted dataset they would see when opening an internal URL with their own account.
 
-Nếu người tạo có quyền rộng, dashboard được chia sẻ có thể hiển thị nhiều dữ liệu hơn phạm vi người nhận thường thấy trong organization.
+If the creator holds broad permissions, a shared dashboard can display more data than the recipient normally sees in the organization.
 
-Vì vậy, trước khi tạo share:
+Therefore, before creating a share:
 
-1. Xác định đúng dashboard và mục đích.
-2. Đọc từng widget và nội dung tĩnh.
-3. Kiểm tra query, groups, variables và time range.
-4. Loại nội dung ngoài nhu cầu bằng thiết kế bản chia sẻ.
-5. Chọn share type phù hợp chính sách.
-6. Xác minh kết quả bằng ngữ cảnh người nhận được phép thử.
-7. Ghi owner và cách kết thúc chia sẻ.
+1. Identify the exact dashboard and purpose.
+2. Read every widget and static text block.
+3. Check queries, groups, variables, and time range.
+4. Remove out-of-need content by designing the shared version.
+5. Choose a share type matching policy.
+6. Verify results in an authorized recipient test context.
+7. Record the owner and how sharing ends.
 
-Không cần cấp người nhận quyền đọc mọi logs để họ xem một kết quả tổng hợp. Chọn đường chia sẻ đúng với nội dung đã được cho phép.
+You do not need to grant recipients permission to read all logs just so they can see an aggregated result. Choose a sharing path aligned with approved content.
 
-## 5. Public link và invite-only phục vụ các phạm vi khác nhau
+## 5. Public Links and Invite-Only Serve Different Scopes
 
-| Cách chia sẻ | Cần quyết định |
+| Sharing Method | Decision Needed |
 | --- | --- |
-| Public | Nội dung có phù hợp cho bất kỳ ai có link không? |
-| Invite-only theo email | Danh sách người nhận cụ thể có đúng không? |
-| Theo domain | Mọi người thuộc domain đó có cùng nhu cầu không? |
-| Nội bộ có đăng nhập | Người dùng và quyền dữ liệu thực tế là gì? |
-| Bản sao tĩnh | Người nhận có cần dữ liệu cập nhật không? |
+| Public | Is content appropriate for anyone with the link? |
+| Invite-only by email | Is the specific recipient list accurate? |
+| By domain | Does everyone in that domain share the same need? |
+| Internal with login | Who are the users and what are their real data permissions? |
+| Static copy | Do recipients need live-updating data? |
 
-Một domain có thể gồm nhân viên, nhà thầu, tài khoản dùng chung và nhiều nhóm. Không coi chọn domain là tương đương chọn vài người trong cuộc điều tra.
+A domain can include employees, contractors, shared accounts, and many teams. Do not treat selecting a domain as equivalent to selecting a few people in an investigation.
 
-Một link khó đoán không phải danh sách người nhận. Nếu cơ chế là public, cần đánh giá theo phạm vi public thực sự.
+A hard-to-guess link is not a recipient list. If the mechanism is public, assess it against true public reach.
 
-Nếu chỉ cần vài người đọc trong một sự cố, chọn phạm vi đó theo cơ chế và quyền hiện có. Không chuyển public chỉ vì một người gặp khó khăn đăng nhập mà chưa tìm đúng nguyên nhân.
+If only a few readers need access during an incident, choose that scope under existing mechanisms and permissions. Do not switch to public merely because someone hit a login issue without diagnosing the root cause.
 
-Bài này hướng dẫn quyết định kỹ thuật. Việc gửi lời mời hoặc xuất dữ liệu thật cần nằm trong công việc đã được tổ chức cho phép.
+This lesson guides technical decisions. Sending real invitations or exporting real data must fall within organizationally authorized work.
 
-## 6. Chuẩn bị một dashboard dành riêng cho nội dung cần chia sẻ
+## 6. Prepare a Dedicated Dashboard for Content Needing Sharing
 
-Ví dụ dashboard nội bộ đang có:
+Example existing internal dashboard:
 
 ```text
-1. Request rate theo endpoint.
-2. Error rate theo region.
+1. Request rate by endpoint.
+2. Error rate by region.
 3. p95 latency.
-4. Log stream có customer ID.
-5. Top tenants theo doanh thu.
-6. Hostnames và cluster names.
-7. Ghi chú chứa link tới cấu hình nội bộ.
+4. Log stream with customer IDs.
+5. Top tenants by revenue.
+6. Hostnames and cluster names.
+7. Notes containing links to internal configs.
 ```
 
-Đối tác trong ví dụ chỉ cần ba nhóm tín hiệu đầu với phạm vi phù hợp.
+The partner in the example needs only the first three signal groups with an appropriate scope.
 
-Thiết kế bản phục vụ phối hợp:
+Design a coordination-specific version:
 
-| Nội dung | Quyết định minh họa |
+| Content | Illustrative Decision |
 | --- | --- |
-| Request count | Giữ để hiểu mẫu số |
-| Error rate | Giữ định nghĩa lỗi và cửa sổ |
-| p95 | Giữ đơn vị và phạm vi |
-| Endpoint | Dùng route được chuẩn hóa |
-| Region | Dùng mức chi tiết cần cho điều tra |
-| Raw log stream | Không đưa vào bản này |
-| Tenant/customer list | Không thuộc nhu cầu |
-| Ghi chú | Viết lại thành thông tin kỹ thuật cần thiết |
+| Request count | Keep to understand the denominator |
+| Error rate | Keep error definition and window |
+| p95 | Keep units and scope |
+| Endpoint | Use normalized routes |
+| Region | Use granularity needed for investigation |
+| Raw log stream | Omit from this version |
+| Tenant/customer list | Outside the need |
+| Notes | Rewrite into necessary technical details |
 
-Đây là bản nội dung được chuẩn bị, không phải chỉ giấu widget trên màn hình trước khi chụp.
+This is deliberately prepared content, not merely hiding a widget on screen before taking a screenshot.
 
-Nếu tạo bản sao từ dashboard, kiểm tra lại query và text vì bản sao có thể mang theo nội dung không cần thiết. Không mặc định thao tác clone đã loại thông tin.
+When cloning from a dashboard, re-check queries and text because clones can carry unnecessary content along. Do not assume cloning strips information.
 
-## 7. Kiểm tra variables và khả năng mở rộng góc nhìn
+## 7. Check Variables and View-Expansion Capabilities
 
-Một dashboard hiển thị đúng lúc đầu có thể cho phép người xem thay:
+A dashboard that looks right initially might allow viewers to change:
 
 - Service.
 - Environment.
 - Region.
 - Endpoint.
-- Khoảng thời gian.
-- Nhóm dữ liệu hoặc giá trị bộ lọc.
+- Time range.
+- Data groups or filter values.
 
-Vì vậy, đánh giá cả tập góc nhìn mà cơ chế chia sẻ cho phép, không chỉ giá trị mặc định.
+Therefore, evaluate the entire set of views the sharing mechanism permits, not only default values.
 
-Một phiếu kiểm tra:
+A check sheet:
 
 ```text
 Variable:
-Giá trị đang hiển thị:
-Giá trị người nhận có thể chọn:
-Widget nào dùng variable:
-Widget nào có query riêng:
-Phạm vi lớn nhất có thể được hiển thị:
-Kết quả thử:
+Currently displayed value:
+Values recipients can select:
+Which widgets use the variable:
+Which widgets have independent queries:
+Broadest scope displayable:
+Test result:
 ```
 
-Nếu một widget không sử dụng variable chung, nó có thể vẫn hiển thị phạm vi rộng hơn các widget cạnh bên. Đọc query của từng widget.
+If a widget does not use the shared variable, it can still show a broader scope than neighboring widgets. Read every widget's query.
 
-Đừng giả định một filter trên tiêu đề dashboard đã áp vào mọi thành phần. Cũng không coi một input trong giao diện là policy dữ liệu độc lập.
+Do not assume a header filter on the dashboard applies to every component. Nor treat a UI input as an independent data policy.
 
-Khi không thể hạn chế góc nhìn theo nhu cầu bằng cơ chế hiện tại, dùng một nội dung khác có scope cố định phù hợp. Không cần mở rộng quyền để giữ nguyên dashboard ban đầu.
+When current mechanisms cannot restrict views to match needs, use another asset with an appropriate fixed scope. Do not expand permissions just to keep the original dashboard unchanged.
 
-## 8. Kiểm tra thông tin ngoài giá trị biểu đồ
+## 8. Check Information Outside Chart Values
 
-Dữ liệu có thể xuất hiện ở:
+Data can appear in:
 
-| Vị trí | Ví dụ |
+| Location | Example |
 | --- | --- |
-| Title | Tên khách hàng hoặc service nội bộ |
-| Legend | Tenant, hostname, endpoint có định danh |
-| Tooltip | Giá trị chi tiết hoặc nhóm ít mẫu |
-| Table | Dòng dữ liệu có ID hoặc nội dung log |
-| Query label | Tên hệ thống hoặc pattern nghiệp vụ |
-| Markdown/text | Giả thuyết, credentials vô tình dán, link nội bộ |
-| Custom link | URL có token hoặc tham số nhạy cảm |
-| Variable values | Danh sách tên tài nguyên |
-| Hình ảnh | Console, tab trình duyệt, ảnh chụp cũ |
+| Title | Customer name or internal service |
+| Legend | Tenant, hostname, endpoint with identifiers |
+| Tooltip | Granular values or low-sample groups |
+| Table | Data rows with IDs or log content |
+| Query label | System name or business pattern |
+| Markdown/text | Hypotheses, accidentally pasted credentials, internal links |
+| Custom link | URLs with tokens or sensitive parameters |
+| Variable values | Lists of resource names |
+| Images | Console, browser tabs, old screenshots |
 
-Ẩn một cột không luôn tương đương loại dữ liệu khỏi nội dung có thể mở bằng những tương tác khác. Kiểm tra trạng thái render và đường tương tác được cơ chế hỗ trợ.
+Hiding a column does not always remove that data from what can be opened through other interactions. Inspect rendered state and supported interactive paths.
 
-Không chỉ tìm các từ “password” hoặc “token”. Một danh sách khách hàng, doanh thu theo nhóm hoặc kiến trúc hạ tầng có thể là nội dung ngoài nhu cầu dù không có secret.
+Do not search only for words like "password" or "token." A customer list, group revenue, or infrastructure topology can be out-of-need content even without secrets.
 
-Đặt câu hỏi thực dụng: người nhận cần biết giá trị này để giải quyết vấn đề gì?
+Ask the pragmatic question: what does the recipient need this value for to solve the problem?
 
-## 9. Widget Share URLs và preview cần được nhận diện
+## 9. Identify Widget Share URLs and Previews
 
-Widget Share URLs tạo ảnh widget để dùng ngoài Datadog. Các chế độ hiện có gồm:
+Widget Share URLs generate widget images for external use outside Datadog. Available modes include:
 
-| Mode | Hành vi chính |
+| Mode | Key Behavior |
 | --- | --- |
-| Public | Ai có URL có thể xem ảnh, ứng dụng có thể render public preview |
-| Private | Yêu cầu xác thực cùng organization; private unfurl hỗ trợ theo điều kiện Slack |
-| Disabled | Không tạo/đọc share URLs theo cơ chế này trong khi disabled |
+| Public | Anyone with the URL can view the image; apps may render public previews |
+| Private | Requires authentication in the same organization; private unfurling supported under Slack conditions |
+| Disabled | Cannot create/read share URLs via this mechanism while disabled |
 
-Tính năng này khác Clipboard nội bộ và Snapshots API. [Widget Share URLs](https://docs.datadoghq.com/dashboards/sharing/widget_public_urls/).
+This feature differs from internal Clipboards and the Snapshots API. [Widget Share URLs](https://docs.datadoghq.com/dashboards/sharing/widget_public_urls/).
 
-Do đó, trước khi copy/paste một widget vào chat, biết organization đang dùng mode nào và ứng dụng đích có tạo preview không.
+Therefore, before pasting a widget into chat, know which mode your organization uses and whether the target app generates previews.
 
-Một link nguồn có thể yêu cầu đăng nhập nhưng ảnh preview lại theo mode chia sẻ ảnh. Không suy ra “trang nguồn bị khóa” là “thumbnail không thể được xem”.
+A source link may require login while the preview image follows image-sharing mode. Do not infer "the source page is locked" means "the thumbnail cannot be viewed."
 
-Khi dùng dữ liệu thật, không dán thử vào một kênh rộng chỉ để xem preview. Chọn nội dung tổng hợp và đích thử được phép.
+When working with real data, do not paste into a broad channel just to test previews. Choose aggregated content and an authorized test destination.
 
-## 10. Graph embed là một đường chia sẻ riêng
+## 10. Graph Embeds Are a Separate Sharing Path
 
-Datadog cho tạo embed code từ graph và quản lý các shared graphs trong Public Sharing settings; có thao tác Revoke cho từng graph. [Share Graphs](https://docs.datadoghq.com/dashboards/sharing/graphs/).
+Datadog lets you generate embed codes from graphs and manage shared graphs in Public Sharing settings, with a Revoke action per graph. [Share Graphs](https://docs.datadoghq.com/dashboards/sharing/graphs/).
 
-Một embed đặt trong wiki nội bộ không tự được bảo vệ bởi cùng mô hình của wiki nếu nội dung được phục vụ qua một URL chia sẻ khác. Cần kiểm tra cơ chế thật của cả trang chứa và nội dung nhúng.
+An embed placed inside an internal wiki is not automatically protected by the wiki's access model if the content is served through a separate share URL. Inspect actual mechanisms of both the host page and embedded content.
 
-Một hồ sơ embed nên có:
+An embed record should contain:
 
 ```text
 Graph:
-Nội dung và scope:
-Trang hoặc hệ thống đặt embed:
-Người có thể xem trang:
-Cơ chế truy cập embed:
+Content and scope:
+Page or system hosting embed:
+Who can view the page:
+Embed access mechanism:
 Owner:
-Thời điểm xem lại:
-Cách revoke:
+Review timestamp:
+How to revoke:
 ```
 
-Không ghi share URL hoặc embed key vào nơi công khai để tiện quản lý nếu nó mở đường đọc nội dung ngoài ý định.
+Do not write share URLs or embed keys in public places for convenience if doing so opens unintended read access.
 
-Tắt trang wiki không nhất thiết thu hồi URL embed đã được sao chép. Kết thúc chia sẻ cần tác động đúng đường đã tạo.
+Turning off a wiki page does not necessarily revoke an embed URL that was already copied. Ending sharing must act on the exact path created.
 
-## 11. Notebook cần được đọc như một tài liệu, không chỉ một graph
+## 11. Notebooks Must Be Read as Documents, Not Just Graphs
 
-Notebook có thể chứa:
+A notebook can contain:
 
-- Live graph.
-- Text giải thích.
-- Logs được lưu hoặc trích.
-- Query và code block.
-- Ảnh chụp.
-- Nhận định về nguyên nhân.
-- Link tới ticket, repository hoặc cấu hình.
+- Live graphs.
+- Explanatory text.
+- Saved or excerpted logs.
+- Queries and code blocks.
+- Screenshots.
+- Hypotheses on root causes.
+- Links to tickets, repositories, or configurations.
 
-Mỗi thành phần có tính chất khác nhau. Query result có thể chịu giới hạn theo người đọc; một đoạn text đã dán không tự biến đổi theo policy của nguồn.
+Each element behaves differently. Query results may follow reader restrictions; pasted text blocks do not automatically adapt to source policies.
 
-Trong Datadog, notebook có Share options như Private to me và Custom để điều chỉnh quyền theo khả năng được hỗ trợ. Đặt Organization access thành Viewer chỉ thu hồi edit access của phần còn lại; không nên đọc nó như “chỉ team này được xem”. [Notebooks — Permissions](https://docs.datadoghq.com/notebooks/#permissions).
+In Datadog, notebooks have Share options such as Private to me and Custom to adjust permissions within supported capabilities. Setting Organization access to Viewer only removes edit access from everyone else; it should not be read as "only this team can view." [Notebooks — Permissions](https://docs.datadoghq.com/notebooks/#permissions).
 
-Khi chọn cơ chế, đọc chính thao tác đang thay đổi: view, edit hoặc privacy mode. Nếu giao diện chỉ giới hạn người sửa, đừng hứa với data owner rằng nội dung đã được giới hạn người xem tương ứng.
+When picking a mechanism, read the exact operation being changed: view, edit, or privacy mode. If the UI only restricts editors, do not promise data owners that viewers were restricted accordingly.
 
-Đặt notebook trong folder có tên team cũng không thay thế việc kiểm tra quyền của notebook.
+Placing a notebook inside a team-named folder also does not substitute for checking the notebook's actual permissions.
 
-## 12. Chuẩn bị notebook để bàn giao đúng phạm vi
+## 12. Prepare Notebooks for Properly Scoped Handover
 
-Một cách tổ chức nội dung:
+One way to structure content:
 
-| Phần | Nội dung |
+| Section | Content |
 | --- | --- |
-| Tóm tắt | Điều đã xảy ra, phạm vi và mức xác nhận |
-| Bằng chứng tổng hợp | Graph có time range và định nghĩa rõ |
-| Phát hiện | Quan sát tách khỏi giả thuyết |
-| Chi tiết hạn chế | Chỉ ở nơi phù hợp nếu thật sự cần |
-| Liên kết nguồn | Đúng quyền và không chứa credentials |
-| Giới hạn | Dữ liệu thiếu hoặc chưa kiểm chứng |
-| Owner | Người duy trì và quyết định cập nhật |
+| Summary | What happened, scope, and confirmation level |
+| Aggregate evidence | Graphs with clear time range and definitions |
+| Findings | Observations separated from hypotheses |
+| Restricted details | Only in appropriate places if truly needed |
+| Source links | Right permissions and free of credentials |
+| Limitations | Missing or unverified data |
+| Owner | Who maintains and decides updates |
 
-Nếu bản nội bộ có raw log phục vụ điều tra, bản phục vụ đối tác có thể chỉ cần mô tả loại lỗi và biểu đồ tương ứng. Tách nội dung theo nhiệm vụ, không chỉ đổi tiêu đề thành “external”.
+If an internal version has raw logs for debugging, a partner-facing version may need only error-category descriptions and matching charts. Split content by task rather than merely renaming the title "external."
 
-Khi viết nhận định, giữ mức chắc chắn. Một đoạn “nghi ngờ đối tác gây lỗi” chưa được kiểm chứng có thể bị hiểu như kết luận nếu gửi ngoài bối cảnh cuộc điều tra.
+When writing conclusions, calibrate certainty. An unverified "suspected partner caused error" can be misread as a final verdict if sent outside the investigation context.
 
-Thêm scope, cửa sổ và điều chưa biết giúp người nhận hiểu dữ liệu mà không phải tiếp cận toàn bộ nguồn nhạy cảm.
+Adding scope, time windows, and unknowns helps recipients understand data without accessing entire sensitive sources.
 
-## 13. PDF, ảnh chụp và snapshot là bản sao có vòng đời riêng
+## 13. PDFs, Screenshots, and Snapshots Are Copies with Independent Lifecycles
 
-Datadog cho tải notebook thành PDF qua giao diện. Notebook cũng có graph snapshots ở time range cố định để giữ hình ảnh khi dữ liệu đã vượt retention theo cơ chế sản phẩm. [Notebook Download và Snapshots](https://docs.datadoghq.com/notebooks/).
+Datadog lets you download notebooks as PDFs via the UI. Notebooks also support fixed-time-range graph snapshots to preserve visuals after data passes retention per product mechanisms. [Notebook Download and Snapshots](https://docs.datadoghq.com/notebooks/).
 
-Phân biệt:
+Distinguish:
 
-| Hình thức | Đặc tính cần quản lý |
+| Form | Characteristic to Manage |
 | --- | --- |
-| Live graph | Có thể thay dữ liệu theo thời gian và query |
-| Snapshot | Hình ảnh của một góc nhìn cụ thể |
-| PDF | Nội dung đã xuất thành file |
-| Screenshot | Pixels người tạo đã chụp |
-| Link | Đường mở lại nội dung theo cơ chế riêng |
+| Live graph | Data can change with time and queries |
+| Snapshot | Image of a specific view |
+| PDF | Content exported into a file |
+| Screenshot | Pixels captured by the creator |
+| Link | Path to reopen content under its own mechanism |
 
-Đổi quyền tài sản gốc không tự thu hồi một file đã được tải hoặc ảnh đã gửi. Người nhận có thể còn bản sao trong thiết bị, chat hoặc kho tài liệu.
+Changing permissions on the source asset does not automatically revoke a downloaded file or sent image. Recipients may retain copies on devices, in chat, or in document stores.
 
-Vì vậy, quyết định nội dung và người nhận trước khi xuất. Không dùng việc “sẽ xóa dashboard sau” làm phương án duy nhất cho một ảnh chụp chứa dữ liệu ngoài phạm vi.
+Therefore, decide content and recipients before exporting. Do not rely on "we'll delete the dashboard later" as the sole plan for a screenshot containing out-of-scope data.
 
+## 14. Take Screenshots with Enough Context to Be Useful
 
-## 14. Tạo ảnh chụp có đủ ngữ cảnh để dùng được
+Screenshots lock in an observation, yet can simultaneously leak unneeded content and lack context to interpret accurately.
 
-Ảnh chụp giúp chốt một quan sát, nhưng có thể vừa lộ nội dung ngoài nhu cầu vừa thiếu thông tin để diễn giải.
+Before capturing:
 
-Trước khi chụp:
+1. Select the exact graph or region needed.
+2. Set a clear time range, preferring fixed ranges when describing a past event.
+3. Keep units, needed legends, and group definitions.
+4. Check query scope and displayed values.
+5. Remove content outside the question.
+6. Inspect surrounding screen areas before exporting.
 
-1. Chọn đúng graph hoặc vùng nội dung cần thiết.
-2. Đặt time range rõ ràng, ưu tiên khoảng cố định khi mô tả một sự kiện đã xảy ra.
-3. Giữ đơn vị, legend cần thiết và định nghĩa nhóm.
-4. Kiểm tra query scope và các giá trị được hiển thị.
-5. Loại bỏ nội dung không thuộc câu hỏi.
-6. Kiểm tra vùng xung quanh trước khi xuất.
+Details commonly caught by accident in screenshots:
 
-Các chi tiết thường bị lọt vào ảnh:
-
-| Vùng | Thông tin có thể xuất hiện |
+| Area | Information That Might Appear |
 | --- | --- |
-| Thanh địa chỉ | URL, query string hoặc tên tài sản |
-| Tab trình duyệt | Tên khách hàng, ticket hoặc hệ thống khác |
-| Sidebar | Tên organization, team hoặc tài nguyên |
-| Notification | Nội dung chat, email hoặc cảnh báo khác |
-| Tooltip đang mở | ID, hostname hoặc nhóm dữ liệu cụ thể |
-| Phần dưới graph | Raw logs hoặc bảng chi tiết ngoài mục đích |
+| Address bar | URL, query string, or asset name |
+| Browser tabs | Customer names, tickets, or other systems |
+| Sidebar | Organization name, team, or resources |
+| Notifications | Chat messages, emails, or other alerts |
+| Open tooltip | IDs, hostnames, or specific data groups |
+| Below graph | Raw logs or detailed tables outside purpose |
 
-Không nhất thiết chụp toàn màn hình để chứng minh graph đến từ Datadog. Có thể bổ sung nguồn và phạm vi bằng chú thích phù hợp.
+You do not need full-screen captures to prove a graph came from Datadog. You can add source and scope via an appropriate caption.
 
-Đồng thời, đừng cắt bỏ trục tung hay mẫu số chỉ để ảnh trông ít thông tin hơn. Ví dụ một error rate 50% trên hai request khác đáng kể với 50% trên hàng trăm nghìn request.
+At the same time, do not crop off the Y-axis or denominators just to look less informative. For example, a 50% error rate across two requests differs substantially from 50% across hundreds of thousands of requests.
 
-Một chú thích dùng được:
+A useful caption:
 
 ```text
-Nguồn: graph tổng hợp của service mẫu checkout.
-Phạm vi: route /v1/payments, môi trường học tập.
-Khoảng: 10:00–10:15 UTC.
-Chỉ số: tỷ lệ request có HTTP 5xx / tổng request.
-Giới hạn: chưa xác định nguyên nhân từ graph này.
+Source: aggregate graph of sample checkout service.
+Scope: /v1/payments route, learning environment.
+Window: 10:00–10:15 UTC.
+Metric: ratio of HTTP 5xx requests / total requests.
+Limitation: root cause not yet determined from this graph.
 ```
 
-Nguồn ảnh và cách diễn giải là hai việc khác nhau. Một graph thật vẫn có thể bị hiểu sai nếu chú thích thiếu phạm vi.
+Image provenance and interpretation are two distinct things. A genuine graph can still be misunderstood if its caption lacks scope.
 
-## 15. Che dữ liệu phải được kiểm tra trên bản thực sự sẽ gửi
+## 15. Redaction Must Be Checked on the Exact File Being Sent
 
-Cách tốt nhất trong nhiều tình huống là chuẩn bị dữ liệu phù hợp trước khi tạo bản xuất. Nếu cần che trên ảnh hoặc tài liệu, thao tác che phải tạo ra một đầu ra không còn hiển thị nội dung cần loại.
+The best approach in many situations is preparing suitable data before creating an export. If redacting on images or documents is needed, the redaction method must produce output where removed content no longer exists visually or structurally.
 
-Không dùng một hình chữ nhật có thể di chuyển trong tài liệu chỉnh sửa như bằng chứng rằng dữ liệu bên dưới đã biến mất khỏi mọi dạng xuất.
+Do not rely on a movable rectangle in an editing document as proof that underlying data disappeared across all export formats.
 
-Quy trình thực dụng:
+Pragmatic workflow:
 
 ```text
-Chuẩn bị nội dung phù hợp
-→ tạo bản xuất
-→ mở chính file đầu ra
-→ kiểm tra mọi trang/vùng nhìn thấy
-→ xác nhận tên file và đích nhận
-→ gửi theo công việc đã được phép
+Prepare suitable content
+→ create export
+→ open the exact output file
+→ inspect all visible pages/regions
+→ confirm filename and destination
+→ send per authorized task
 ```
 
-Với PDF hoặc tài liệu có text, chỉ nhìn một trang chưa đủ. Kiểm tra xem nội dung cần loại có còn trong text có thể chọn/tìm, trang khác, annotation hoặc thành phần khác của bản xuất hay không, tùy định dạng và công cụ.
+For PDFs or text-bearing documents, glancing at one page is insufficient. Check whether removed content remains in selectable/searchable text, other pages, annotations, or other export components depending on format and tools.
 
-Với ảnh, kiểm tra ở kích thước đủ lớn để đọc chữ nhỏ. Nếu dùng công cụ chỉnh sửa có layers hoặc giữ bản gốc, chọn loại đầu ra phù hợp và kiểm tra file nhận cuối cùng. Không gửi nhầm tài liệu làm việc còn chứa phiên bản trước.
+For images, inspect at a zoom level large enough to read fine text. If using layered editors or retaining originals, choose the right export format and inspect the final received file. Do not accidentally send working files still holding previous versions.
 
-Một phương pháp che không đạt yêu cầu nếu phải giải thích với người nhận rằng “hãy đừng bỏ lớp phủ này ra”.
+A redaction method is unacceptable if it requires telling recipients "please do not remove this overlay."
 
-Không giả định mọi thao tác crop hoặc export đều xử lý giống nhau. Kiểm tra đầu ra thật; tránh hứa rằng một công cụ đã xóa metadata hoặc nội dung ẩn khi chưa xác minh.
+Do not assume all crop or export operations behave identically. Inspect real output; avoid promising a tool stripped metadata or hidden content without verifying.
 
-Nếu phần cần che quá nhiều, tạo graph tổng hợp mới thường rõ ràng và ít sai sót hơn việc chỉnh từng vùng ảnh.
+If too much needs redacting, creating a fresh aggregate graph is usually clearer and less error-prone than patching image regions.
 
-## 16. Báo cáo định kỳ là một đường phân phối lặp lại
+## 16. Scheduled Reports Are a Recurring Distribution Path
 
-Scheduled Reports có thể gửi dashboard dưới dạng PDF định kỳ tới email, Slack hoặc Microsoft Teams. Time frame của report có thể khác dashboard; các giá trị trong Edit Variables cũng được cấu hình riêng. Một dashboard có thể có nhiều report. [Scheduled Reports](https://docs.datadoghq.com/dashboards/sharing/scheduled_reports/).
+Scheduled Reports can send dashboards as recurring PDFs to email, Slack, or Microsoft Teams. A report's time frame can differ from the dashboard; values in Edit Variables are also configured independently. One dashboard can have multiple reports. [Scheduled Reports](https://docs.datadoghq.com/dashboards/sharing/scheduled_reports/).
 
-Vì vậy, việc thu hẹp dashboard đang mở không chứng minh report tiếp theo đã thu hẹp tương ứng.
+Consequently, narrowing the open dashboard does not prove the next report was narrowed accordingly.
 
-Kiểm tra một lịch báo cáo như một cấu hình độc lập:
+Inspect a report schedule as an independent configuration:
 
-| Thành phần | Câu hỏi |
+| Component | Question |
 | --- | --- |
-| Nguồn | Đúng dashboard phục vụ đối tượng này chưa? |
-| Phạm vi | Variables và time frame thực tế của report là gì? |
-| Đích | Đúng email, workspace, team và channel chưa? |
-| Thành viên | Ai có thể đọc tại đích hiện nay? |
-| Chu kỳ | Lịch còn phục vụ một nhu cầu đang tồn tại không? |
-| Owner | Ai xử lý khi nguồn hoặc người nhận thay đổi? |
-| Kết thúc | Khi nào cần pause, sửa hoặc xóa lịch? |
+| Source | Is this the right dashboard for this audience? |
+| Scope | What are the report's actual variables and time frame? |
+| Destination | Exact email, workspace, team, and channel? |
+| Members | Who can currently read at that destination? |
+| Cadence | Does the schedule still serve an active need? |
+| Owner | Who updates when source or recipients change? |
+| Termination | When should the schedule be paused, edited, or deleted? |
 
-Một channel riêng trong lúc điều tra có thể thay đổi thành viên sau đó. Một email nhóm có thể được chuyển tiếp hoặc mở rộng. Cần theo dõi đích thật, không chỉ tên hiển thị quen thuộc.
+A private channel during an investigation can gain new members later. A group email can be forwarded or expanded. Track real destinations, not merely familiar display names.
 
-Các nút Send Test Email hoặc Send Test Message thực hiện gửi thử; không xem đó là preview không có tác động. Datadog cho quản lý report qua Configure Reports, gồm pause, edit và delete. [Managing Reports](https://docs.datadoghq.com/dashboards/sharing/scheduled_reports/#managing-reports).
+The Send Test Email or Send Test Message buttons actually send tests; do not treat them as no-impact previews. Datadog manages reports via Configure Reports, including pause, edit, and delete. [Managing Reports](https://docs.datadoghq.com/dashboards/sharing/scheduled_reports/#managing-reports).
 
-Chỉ thực hiện gửi thử tới người nhận và đích đã được phép. Có thể dùng dữ liệu học tập để kiểm tra hình thức trước khi thiết lập phân phối dữ liệu thật.
+Only run test sends to authorized recipients and destinations. You can use learning data to verify formatting before setting up real data distribution.
 
-Kết thúc sự cố không tự có nghĩa lịch báo cáo đã dừng. Đưa lịch vào hồ sơ bàn giao nếu nó được tạo cho một nhiệm vụ tạm thời.
+Ending an incident does not automatically stop a report schedule. Include schedules in handover records if created for temporary tasks.
 
-## 17. Tạm dừng và thu hồi có kết quả khác nhau
+## 17. Pausing and Revoking Have Different Effects
 
-Với Shared Dashboard, Paused chặn truy cập nhưng giữ URL và có thể khôi phục quyền cũ khi chuyển Active. Unshare xóa URL cùng cấu hình chia sẻ; chia sẻ lại tạo URL và cấu hình mới. [Shared Dashboard States](https://docs.datadoghq.com/dashboards/sharing/shared_dashboards/#share-states).
+For Shared Dashboards, Paused blocks access while preserving the URL and allowing prior access to resume when switched back to Active. Unshare deletes the URL and share configuration; re-sharing creates a new URL and configuration. [Shared Dashboard States](https://docs.datadoghq.com/dashboards/sharing/shared_dashboards/#share-states).
 
-Do đó:
+Therefore:
 
-| Mục đích | Điều cần xác nhận |
+| Goal | What to Confirm |
 | --- | --- |
-| Tạm ngưng trong khi xem lại | Trạng thái đang chặn người xem; điều kiện để mở lại |
-| Kết thúc đường chia sẻ cũ | Đã dùng thao tác thu hồi phù hợp và kiểm tra link cũ |
-| Thay danh sách người nhận | Phạm vi mới khớp nhu cầu; đường khác còn tồn tại không |
-| Ngừng phát tán bản mới | Các lịch và cơ chế tạo bản xuất đã được xử lý |
-| Xử lý bản sao đã gửi | Có danh sách nơi nhận; không hứa thu hồi tự động |
+| Pause temporarily during review | Status blocks viewers; conditions to re-enable |
+| End an old share path | Appropriate revoke action executed and old link tested |
+| Change recipient list | New scope matches need; check if other paths still exist |
+| Stop new distribution | Schedules and export mechanisms handled |
+| Handle already-sent copies | List of destinations tracked; do not promise auto-revocation |
 
-Widget Share URLs cũng có tính chất cần chú ý: khi bật lại Public hoặc Private sau Disabled, URL cũ có thể hoạt động lại theo mode được chọn. [Disable Widget Share URLs](https://docs.datadoghq.com/dashboards/sharing/widget_public_urls/#disable-widget-share-urls).
+Widget Share URLs also deserve attention: re-enabling Public or Private after Disabled can cause old URLs to work again under the chosen mode. [Disable Widget Share URLs](https://docs.datadoghq.com/dashboards/sharing/widget_public_urls/#disable-widget-share-urls).
 
-Đừng ghi “đã thu hồi vĩnh viễn” chỉ vì một cấu hình đang Disabled. Ghi đúng thao tác và kết quả đã kiểm tra.
+Do not write "permanently revoked" just because a setting is Disabled. Record the exact action taken and verified result.
 
-Một phiếu kết thúc có thể ghi:
-
-```text
-Đường chia sẻ:
-Thao tác đã thực hiện:
-Thời điểm:
-Kết quả mở link cũ:
-Điều kiện có thể làm link hoạt động lại:
-Đường phân phối khác đã kiểm tra:
-Bản sao ngoài hệ thống còn biết:
-Owner theo dõi:
-```
-
-Phiếu này giúp người trực sau không vô tình bật lại một cấu hình cũ mà không biết nó từng phục vụ ai.
-
-## 18. Thay đổi nguồn có thể thay đổi nội dung đang chia sẻ
-
-Shared Dashboard phản ánh thay đổi nội dung và layout của dashboard nguồn. Vì vậy, thêm một widget nội bộ sau khi chia sẻ có thể đưa nội dung đó vào phiên bản đang được chia sẻ. [Edit Shared Dashboards](https://docs.datadoghq.com/dashboards/sharing/shared_dashboards/#edit-shared-dashboards).
-
-Một dashboard riêng cho mục đích chia sẻ giúp giảm việc trộn hai nhóm nhu cầu:
+A closure slip can record:
 
 ```text
-Dashboard vận hành nội bộ:
-Có thể cần điều tra chi tiết, nhiều góc nhìn và liên kết nội bộ.
-
-Dashboard phục vụ phối hợp:
-Chỉ chứa nội dung được chọn cho đúng đối tượng và nhiệm vụ.
+Share path:
+Action taken:
+Timestamp:
+Result opening old link:
+Conditions that could reactivate link:
+Other distribution paths checked:
+Known off-platform copies:
+Tracking owner:
 ```
 
-Đây vẫn là hai tài sản phải duy trì. Không để bản phục vụ phối hợp bị bỏ quên, sai định nghĩa hoặc mất owner.
+This slip keeps future responders from accidentally re-enabling an old config without knowing whom it once served.
 
-Khi sửa nguồn đang được chia sẻ, xem thay đổi như một lần thay đổi đầu ra:
+## 18. Source Edits Can Alter Currently Shared Content
 
-- Widget mới có đưa thêm trường hoặc nhóm dữ liệu không?
-- Query mới có mở rộng environment, service hoặc tenant không?
-- Nội dung text mới có chứa nhận định chưa kiểm chứng không?
-- Hình ảnh mới có phải bản đã chuẩn bị cho đối tượng này không?
-- Các lịch báo cáo từ nguồn này có tiếp tục phù hợp không?
+Shared Dashboards reflect content and layout edits on the source dashboard. Thus, adding an internal widget after sharing can expose that content in the active shared version. [Edit Shared Dashboards](https://docs.datadoghq.com/dashboards/sharing/shared_dashboards/#edit-shared-dashboards).
 
-Đừng chỉ kiểm tra thay đổi có làm graph render thành công. Một widget render đúng nhưng sai phạm vi chia sẻ vẫn cần được xử lý.
-
-Nếu phát hiện nội dung ngoài phạm vi trong lúc sửa, dùng cơ chế tạm dừng phù hợp để kiểm soát truy cập trong khi chỉnh. Sau đó kiểm tra lại đường người nhận sẽ mở.
-
-## 19. Giữ một danh mục đường chia sẻ thay vì chỉ danh sách dashboard
-
-Datadog cung cấp các danh sách quản lý Shared Dashboards và Shared Graphs trong phần chia sẻ tương ứng. [Dashboard Sharing](https://docs.datadoghq.com/dashboards/sharing/).
-
-Một dashboard trong danh mục nội bộ có thể liên quan đến nhiều đầu ra:
+A dedicated dashboard for sharing reduces mixing two sets of needs:
 
 ```text
-Dashboard nguồn
-├── URL nội bộ
-├── Shared Dashboard cho nhóm A
-├── Shared Dashboard cho nhóm B
-├── graph embed trong wiki
-├── Widget Share URL đã dán
-├── report định kỳ
-└── PDF/ảnh đã xuất
+Internal ops dashboard:
+May need granular debugging, multiple views, and internal links.
+
+Coordination dashboard:
+Contains only content selected for the exact audience and task.
 ```
 
-Đây là mô hình kiểm kê, không có nghĩa mọi tổ chức đều sử dụng tất cả các nhánh.
+These remain two assets to maintain. Do not let the coordination version fall stale, lose alignment on definitions, or lose an owner.
 
-Ghi đủ để tìm và xử lý đường chia sẻ, nhưng không tạo thêm một nơi phát tán share URL ngoài quyền:
+When editing a shared source, treat the edit as an output change:
 
-| Trường | Ví dụ học tập |
+- Does the new widget add extra fields or data groups?
+- Does the new query widen environment, service, or tenant?
+- Does new text contain unverified hypotheses?
+- Are new images prepared specifically for this audience?
+- Do scheduled reports from this source remain appropriate?
+
+Do not check only whether the edit renders the graph successfully. A widget that renders cleanly yet breaks sharing scope still needs fixing.
+
+If out-of-scope content appears during editing, use appropriate pause mechanisms to control access while fixing. Then re-test the path recipients open.
+
+## 19. Maintain an Inventory of Share Paths, Not Just Dashboards
+
+Datadog provides management lists for Shared Dashboards and Shared Graphs in their respective sharing sections. [Dashboard Sharing](https://docs.datadoghq.com/dashboards/sharing/).
+
+One internal dashboard in the inventory can tie to multiple outputs:
+
+```text
+Source dashboard
+├── Internal URL
+├── Shared Dashboard for Team A
+├── Shared Dashboard for Team B
+├── Graph embed in wiki
+├── Pasted Widget Share URL
+├── Scheduled report
+└── Exported PDF/images
+```
+
+This is an inventory model; not every organization uses every branch.
+
+Record enough to locate and govern share paths without creating another unauthorized place spreading share URLs:
+
+| Field | Learning Example |
 | --- | --- |
-| Tài sản nguồn | Checkout — Partner Investigation |
-| Loại đầu ra | Invite-only Shared Dashboard |
-| Mục đích | Điều tra lỗi API trong đợt mẫu |
-| Đối tượng | Nhóm kỹ thuật đã xác định |
-| Scope | Một service và route đã chuẩn hóa |
-| Chủ sở hữu nội dung | Team checkout |
-| Người quản lý chia sẻ | Người được phân công |
-| Mốc xem lại | Khi cuộc điều tra kết thúc |
-| Cách kết thúc | Thu hồi đúng share đã tạo |
-| Đầu ra liên quan | PDF tổng hợp đã bàn giao |
+| Source asset | Checkout — Partner Investigation |
+| Output type | Invite-only Shared Dashboard |
+| Purpose | Investigate API errors during sample wave |
+| Audience | Identified engineering team |
+| Scope | One service and normalized route |
+| Content owner | Checkout team |
+| Share manager | Assigned person |
+| Review milestone | When investigation ends |
+| Termination method | Revoke the exact created share |
+| Related outputs | Delivered summary PDF |
 
-Nếu có nhiều share cho cùng nguồn, đặt tên và ghi mục đích để phân biệt. Không thu hồi nhầm một share phục vụ công việc khác, cũng không bỏ sót share phụ vì chỉ nhớ link đầu tiên.
+If multiple shares exist for the same source, name and document purposes to distinguish them. Do not accidentally revoke a share serving another task, nor miss secondary shares by remembering only the first link.
 
-Danh mục phải được lưu ở nơi phù hợp với thông tin nó chứa. Nếu bản ghi có URL mang quyền đọc, quản lý nó như một phần của đường truy cập.
+The inventory must be stored appropriately for the sensitivity of what it holds. If a record contains read-granting URLs, manage it as part of the access path.
 
-## 20. Kiểm chứng bằng ngữ cảnh người nhận phù hợp
+## 20. Verify Using an Appropriate Recipient Context
 
-Người tạo có quyền cao mở được một link chưa chứng minh người nhận có trải nghiệm đúng.
+A highly privileged creator opening a link does not prove recipients get the right experience.
 
-Một lần kiểm chứng nên xác định cả hai mặt:
+A verification check should test both sides:
 
 ```text
-Người được phép:
-Có xem được phần cần thiết không?
+Authorized person:
+Can they see the necessary parts?
 
-Người ngoài phạm vi:
-Có bị chặn theo cơ chế đã chọn không?
+Out-of-scope person:
+Are they blocked under the chosen mechanism?
 
-Nội dung:
-Có trường hoặc góc nhìn ngoài mục đích không?
+Content:
+Are there out-of-purpose fields or views?
 
-Vòng đời:
-Sau khi kết thúc chia sẻ, đường cũ có hành vi đúng không?
+Lifecycle:
+After ending sharing, does the old path behave properly?
 ```
 
-Chỉ thử bằng tài khoản, dữ liệu và ngữ cảnh mà tổ chức cho phép. Không dùng người nhận thật ngoài phạm vi như một cách kiểm tra ngẫu nhiên.
+Test only with accounts, data, and contexts permitted by the organization. Do not use real out-of-scope recipients as ad-hoc guinea pigs.
 
-Đối với bài thực hành, có thể tạo dữ liệu giả với hai dấu hiệu dễ nhận:
+For the practice exercise, create mock data with two easy-to-spot markers:
 
 ```text
 APPROVED_DEMO:
-Nội dung được phép xuất hiện trong đầu ra.
+Content permitted to appear in output.
 
 INTERNAL_DEMO:
-Nội dung chỉ được dùng để phát hiện scope sai.
-Không chứa secret hay dữ liệu khách hàng thật.
+Content used strictly to detect wrong scope.
+Contains no secrets or real customer data.
 ```
 
-Sau đó kiểm tra đúng đường đã tạo: URL nội bộ, shared URL, ảnh preview, embed hoặc file đầu ra.
+Then inspect the exact created path: internal URL, shared URL, preview image, embed, or output file.
 
-Nếu không thấy INTERNAL_DEMO, vẫn cần biết dấu hiệu đó có tồn tại trong nguồn và trong cửa sổ đang kiểm tra. Không thể kết luận “đã chặn thành công” từ một truy vấn không có dữ liệu.
+If `INTERNAL_DEMO` does not appear, you still must know whether that marker existed in the source and within the tested window. You cannot conclude "blocked successfully" from a query with no data.
 
-Tương tự, nếu mọi graph đều trống, kết quả chưa chứng minh phạm vi đúng. Nó có thể là lỗi query, time range, widget hoặc cấu hình. Trước hết xác minh APPROVED_DEMO xuất hiện như dự kiến.
+Similarly, if every graph is blank, that does not prove right scoping. It could be a query, time range, widget, or config bug. First confirm `APPROVED_DEMO` appears as expected.
 
-Ghi giới hạn của lần thử. Một kết quả trên một giá trị variable chưa xác minh mọi giá trị khác có thể chọn.
+Record test limitations. A test result under one variable value does not verify every other selectable value.
 
-## 21. Xử lý khi đã chia sẻ nhầm
+## 21. Respond When Something Was Shared by Mistake
 
-Giả sử một ảnh có tên tenant đã được gửi vào đích rộng hơn dự kiến. Xóa graph nguồn không xử lý toàn bộ tình huống.
+Suppose an image containing tenant names was sent to a broader destination than intended. Deleting the source graph does not resolve the entire situation.
 
-Trình tự cần dựa trên loại đường và quy trình của tổ chức:
+Sequence depends on path type and organizational procedures:
 
-1. Xác định nội dung đã xuất hiện và khoảng thời gian.
-2. Ngừng các đường đang tiếp tục cho phép đọc hoặc tạo bản mới.
-3. Xác định đúng share, embed, lịch báo cáo và file liên quan.
-4. Ghi nơi đã biết nhận nội dung và preview.
-5. Phối hợp với người phụ trách để xử lý bản đã phân phối.
-6. Xác minh trạng thái sau xử lý.
-7. Sửa cách chuẩn bị nội dung để tránh lặp lại.
+1. Identify exposed content and time range.
+2. Halt paths continuing to permit reads or generate new copies.
+3. Locate the exact shares, embeds, report schedules, and related files.
+4. Record known locations that received content and previews.
+5. Coordinate with owners to handle distributed copies.
+6. Verify post-remediation state.
+7. Fix content preparation to prevent recurrence.
 
-Không sao chép lại nội dung nhạy cảm vào một kênh rộng hơn để báo rằng nó đã bị chia sẻ. Mô tả sự việc và chỉ dẫn tới nơi xử lý có phạm vi phù hợp.
+Do not copy sensitive content into a broader channel to report that it was shared. Describe the event and point to an appropriately scoped remediation location.
 
-Một báo cáo tình huống ngắn:
+A short situation report:
 
 ```text
-Tài sản/đầu ra liên quan:
-Loại đường chia sẻ:
-Nội dung ngoài phạm vi:
-Đối tượng có thể đã nhận:
-Thời gian bắt đầu và phát hiện:
-Biện pháp chặn truy cập mới:
-Bản sao/preview còn cần xử lý:
-Kết quả kiểm tra:
-Owner và bước tiếp theo:
+Related asset/output:
+Share path type:
+Out-of-scope content:
+Potential recipients:
+Start and detection times:
+Measures blocking new access:
+Copies/previews still needing handling:
+Verification results:
+Owner and next steps:
 ```
 
-Không hứa rằng đã xóa được mọi bản sao nếu chỉ xác minh link nguồn bị chặn. Ghi đúng mức đã biết.
+Do not promise every copy was deleted if you only verified the source link is blocked. State accurately what is known.
 
-Nếu ảnh chứa credentials hoặc secret, xử lý secret theo quy trình liên quan; việc gỡ ảnh không tự làm giá trị đã lộ hết hiệu lực.
+If an image held credentials or secrets, handle secrets via relevant procedures; removing the image does not invalidate exposed values.
 
-## 22. Phân công quyền theo công việc thực tế
+## 22. Assign Permissions According to Real Job Duties
 
-Một người có thể cần đọc dashboard để trực hệ thống nhưng không cần tạo mọi loại chia sẻ ra ngoài.
+Someone may need to read dashboards for on-call duty without needing to create every type of external share.
 
-Tách các trách nhiệm khi phù hợp với quy mô đội:
+Separate responsibilities as appropriate for team size:
 
-| Vai trò công việc | Trách nhiệm |
+| Job Role | Responsibility |
 | --- | --- |
-| Chủ sở hữu dữ liệu | Xác định nội dung được dùng cho mục đích nào |
-| Chủ sở hữu tài sản | Duy trì queries, text và phạm vi |
-| Người quản lý chia sẻ | Cấu hình đúng người nhận và vòng đời |
-| Người nhận | Sử dụng đầu ra theo mục đích đã xác định |
-| Người quản trị | Quản lý khả năng chia sẻ và quyền được cấp |
+| Data owner | Determines which content serves which purpose |
+| Asset owner | Maintains queries, text, and scope |
+| Share manager | Configures exact recipients and lifecycle |
+| Recipient | Uses output per defined purpose |
+| Administrator | Manages sharing capabilities and granted permissions |
 
-Không nhất thiết mỗi hàng là một người hoặc một role kỹ thuật riêng. Một đội nhỏ có thể kiêm nhiệm nhưng vẫn cần biết ai chịu trách nhiệm.
+Every row does not require a distinct person or technical role. A small team may wear multiple hats while keeping accountability clear.
 
-Dùng các khả năng quyền mà sản phẩm và organization thực sự có. Không biến một quy ước “chỉ team này được gửi” thành lời khẳng định rằng giao diện đã cưỡng chế quy ước đó.
+Use permission capabilities that the product and organization actually provide. Do not turn a convention like "only this team sends" into a claim that the UI enforces that convention.
 
-Nếu công việc chia sẻ lặp lại thường xuyên, chuẩn bị sẵn cấu trúc nội dung và đích phù hợp. Điều này giúp đội phối hợp nhanh mà vẫn kiểm soát scope.
+If sharing tasks recur frequently, prepare standard content structures and destinations upfront. This helps teams coordinate fast while maintaining scope control.
 
-Ví dụ, một dashboard phục vụ đối tác chỉ có request count, error rate, latency và ghi chú chuẩn có thể giảm công sức đọc lại một dashboard nội bộ rất lớn mỗi lần cần trao đổi.
+For example, a partner-facing dashboard holding only request count, error rate, latency, and standard notes avoids re-reading a massive internal dashboard every time communication is needed.
 
-Mẫu sẵn vẫn phải được xem lại khi loại dữ liệu, người nhận hoặc nhu cầu thay đổi.
+Standard templates must still be reviewed when data types, recipients, or needs change.
 
-## 23. Tình huống hoàn chỉnh: phối hợp điều tra độ trễ API
+## 23. End-to-End Scenario: Coordinating an API Latency Investigation
 
-Đội checkout thấy p95 của route mẫu tăng. Một đối tác cần biết thời điểm và nhóm lỗi liên quan để đối chiếu dữ liệu của họ.
+The checkout team sees p95 rising on a sample route. A partner needs timestamps and related error groups to correlate with their data.
 
-### Xác định đầu ra
+### Define Output
 
-Nhu cầu được mô tả:
-
-```text
-Đối tượng:
-Những người được xác định cho cuộc điều tra.
-
-Câu hỏi:
-Độ trễ và tỷ lệ lỗi thay đổi thế nào trong cửa sổ mẫu?
-
-Mức chi tiết:
-Tổng hợp theo route và region phù hợp.
-
-Thời hạn:
-Trong thời gian phối hợp; xem lại khi kết thúc.
-
-Không cần:
-Customer IDs, payload, doanh thu hoặc kiến trúc nội bộ.
-```
-
-Đội chọn một dashboard phục vụ phối hợp và một bản tổng hợp cố định để ghi lại phát hiện cuối cùng. Đó là lựa chọn của tình huống, không phải yêu cầu dùng đồng thời hai cơ chế cho mọi lần chia sẻ.
-
-### Chuẩn bị dữ liệu và nội dung
-
-Ba graph gồm request count, error rate và p95 dùng cùng phạm vi. Text ghi rõ lỗi được tính như thế nào và đơn vị latency là milliseconds.
-
-Route đã chuẩn hóa được sử dụng thay vì path chứa định danh. Tên widget không dùng tên tenant. Không đưa raw logs từ dashboard nội bộ sang chỉ để người nhận có thêm chi tiết.
-
-Đội kiểm tra tất cả giá trị variable có thể dùng. Nếu chỉ một region được phép chia sẻ, cấu hình và queries phải phản ánh phạm vi đó; không chỉ dựa vào region đang được chọn trên màn hình.
-
-### Chọn và kiểm tra cơ chế
-
-Nếu dùng Shared Dashboard, người quản lý kiểm tra người tạo và phạm vi dữ liệu theo cơ chế này, chọn loại chia sẻ phù hợp, cấu hình người nhận và mốc kết thúc.
-
-Kết quả được thử trong ngữ cảnh người nhận đã được phép. Một ảnh preview, nếu có, cũng được kiểm tra. Không dùng quyền rộng của người tạo làm lần thử duy nhất.
-
-Nếu người nhận chỉ cần thông tin cố định, đội có thể chuẩn bị một file tổng hợp phù hợp thay cho việc duy trì đường live. File được mở kiểm tra sau khi xuất, gồm graph, chú thích và mọi trang.
-
-### Duy trì trong lúc điều tra
-
-Người bổ sung bằng chứng dùng bản nội bộ cho raw logs và ghi chú chưa được kiểm chứng. Bản phục vụ phối hợp chỉ bổ sung nội dung cần thiết và đã xác định phạm vi.
-
-Không thêm widget “top tenants” vào nguồn đang chia sẻ để tiện điều tra nội bộ. Nếu có thay đổi nguồn, người sửa kiểm tra đầu ra chia sẻ tương ứng.
-
-Mỗi lần ghi nhận phát hiện đều phân biệt:
+Requirements described:
 
 ```text
-Quan sát:
-p95 tăng trong cửa sổ đã xác định.
+Audience:
+Individuals identified for the investigation.
 
-Giả thuyết:
-Một dependency có thể liên quan.
+Question:
+How did latency and error rate change during the sample window?
 
-Chưa kết luận:
-Nguyên nhân gốc và trách nhiệm của bên nào.
+Detail level:
+Aggregated by route and appropriate region.
+
+Duration:
+During coordination; review upon closure.
+
+Not needed:
+Customer IDs, payloads, revenue, or internal architecture.
 ```
 
-### Kết thúc
+The team picks one coordination dashboard and one fixed summary to record final findings. That is this scenario's choice, not a requirement to use two mechanisms simultaneously for every share.
 
-Khi việc phối hợp hoàn tất, người được phân công xử lý đường live và lịch báo cáo liên quan. Nếu mục đích là kết thúc link cũ, chọn thao tác có hiệu quả phù hợp và kiểm tra lại.
+### Prepare Data and Content
 
-Bản tổng hợp cuối lưu tại nơi đã xác định. Hồ sơ bàn giao ghi bản nào vẫn tồn tại, ai quản lý và giới hạn thu hồi các bản đã gửi.
+Three graphs—request count, error rate, and p95—share the exact same scope. Text clarifies how errors are calculated and notes latency units are milliseconds.
 
-Kết quả mong muốn là người nhận hiểu và kiểm chứng được vấn đề cần phối hợp, trong khi dữ liệu ngoài nhiệm vụ không bị kéo theo.
+Normalized routes replace paths containing identifiers. Widget names avoid tenant names. Do not copy raw logs from internal dashboards just to give recipients extra detail.
 
-## 24. Những nhầm lẫn thường gặp
+The team checks all usable variable values. If only one region may be shared, settings and queries must reflect that scope rather than relying merely on whichever region happens to be selected on screen.
 
-| Nhầm lẫn | Cách kiểm tra đúng |
+### Choose and Test the Mechanism
+
+If using a Shared Dashboard, the manager checks creator and data scope under that mechanism, selects the right share type, configures recipients, and sets an end milestone.
+
+Results are tested in an authorized recipient context. Any preview image, if present, is also inspected. Do not rely on the creator's broad permissions as the sole check.
+
+If recipients need only fixed info, the team can prepare an appropriate summary file instead of maintaining a live link. The file is opened and checked after export, including graphs, captions, and all pages.
+
+### Maintain During Investigation
+
+Responders adding evidence use the internal version for raw logs and unverified notes. The coordination version adds only needed, scoped content.
+
+Do not add a "top tenants" widget to the shared source just for convenient internal debugging. If edits are made to the source, the editor re-checks the corresponding shared output.
+
+Every recorded finding distinguishes:
+
+```text
+Observation:
+p95 rose in the identified window.
+
+Hypothesis:
+One dependency may be involved.
+
+Unconcluded:
+Root cause and which party is responsible.
+```
+
+### Closure
+
+Once coordination completes, the assigned person handles live paths and related report schedules. If the goal is terminating old links, choose the action with the right effect and re-test.
+
+The final summary is saved in an agreed location. Handover records note which copies still exist, who manages them, and revocation limits on sent copies.
+
+The desired outcome is recipients understanding and verifying the coordinated issue while out-of-task data stays excluded.
+
+## 24. Common Misconceptions
+
+| Misconception | Correct Verification |
 | --- | --- |
-| “Read-only nghĩa là dữ liệu đã giới hạn” | Phân biệt quyền sửa với quyền đọc và nội dung tĩnh |
-| “Cùng dashboard thì mọi link cùng quyền” | Nhận diện từng loại URL và cơ chế thực thi |
-| “Default variable đã là một tenant” | Kiểm tra values được chọn và scope từng widget |
-| “Link nguồn cần login nên thumbnail cũng vậy” | Kiểm tra mode của cơ chế preview |
-| “Folder mang tên team là notebook riêng” | Kiểm tra quyền thật của notebook |
-| “Đã pause nên không thể mở lại link cũ” | Xem điều kiện khôi phục và thao tác thu hồi tương ứng |
-| “Đã đổi dashboard nên report đúng theo” | Kiểm tra cấu hình report riêng |
-| “Xóa link sẽ xóa PDF đã gửi” | Quản lý bản sao như đầu ra riêng |
-| “Ẩn bảng là không còn dữ liệu đó” | Kiểm tra tương tác và đầu ra thật |
-| “Ảnh trông sạch trong editor là đủ” | Mở file cuối cùng sẽ gửi |
-| “Không thấy nội dung hạn chế tức là quyền đúng” | Xác minh dữ liệu kiểm chứng tồn tại và phần được phép vẫn hiện |
-| “Cần phối hợp nhanh nên gửi toàn bộ” | Chuẩn bị nội dung hẹp đủ trả lời câu hỏi |
+| "Read-only means data is restricted" | Separate edit permissions from read permissions and static text |
+| "Same dashboard means every link has the same permissions" | Identify each URL type and enforcing mechanism |
+| "Default variable already locks to one tenant" | Check selectable values and every widget's scope |
+| "Source link requires login so thumbnail does too" | Check preview mechanism mode |
+| "Folder named after a team makes a notebook private" | Check the notebook's actual permissions |
+| "Paused means old link can never reopen" | Check recovery conditions and corresponding revoke action |
+| "Edited dashboard so reports updated too" | Check separate report configuration |
+| "Deleting link deletes already-sent PDFs" | Manage copies as separate outputs |
+| "Hiding a table removes that data" | Check interactive views and real outputs |
+| "Image looks clean in editor so it's fine" | Open the final file being sent |
+| "No restricted content visible means permissions work" | Confirm test data exists and permitted portions still appear |
+| "Need fast coordination so send everything" | Prepare narrow content sufficient to answer the question |
 
-Những kiểm tra này phục vụ một mục tiêu cụ thể: trao đúng thông tin cho đúng nhiệm vụ và biết cách kết thúc việc chia sẻ.
+These checks serve one concrete goal: delivering the right information for the right task and knowing how to end sharing cleanly.
 
-## 25. Bài thực hành với dữ liệu giả
+## 25. Practice Exercise with Mock Data
 
-Thực hiện trong môi trường học tập hoặc phạm vi đã được phép. Không cần công khai dữ liệu thật để hoàn thành bài này.
+Execute in a learning environment or authorized scope. There is no need to publish real data to complete this lesson.
 
-### Phần A — Chuẩn bị hai mức nội dung
+### Part A — Prepare Two Content Levels
 
-Tạo hoặc mô tả một dashboard mẫu có:
+Create or describe a sample dashboard containing:
 
 - Request count.
 - Error rate.
 - p95 latency.
-- Một bảng chứa INTERNAL_DEMO.
-- Ghi chú nội bộ có dữ liệu giả.
+- A table containing `INTERNAL_DEMO`.
+- Internal notes with mock data.
 
-Xác định người nhận chỉ cần ba tín hiệu tổng hợp. Chuẩn bị nội dung phục vụ đối tượng đó, ghi rõ scope, đơn vị và time range.
+Define recipients needing only the three aggregate signals. Prepare content serving that audience, specifying scope, units, and time range.
 
-### Phần B — Chọn cơ chế
+### Part B — Choose Mechanism
 
-So sánh ba lựa chọn cho cùng nhiệm vụ:
+Compare three options for the same task:
 
-| Lựa chọn | Cần giải thích |
+| Option | What Must Be Explained |
 | --- | --- |
-| URL nội bộ | Danh tính người mở và tập dữ liệu có thể xem |
-| Shared Dashboard | Quyền theo cơ chế chia sẻ, người nhận và vòng đời |
-| PDF/ảnh | Nội dung cố định, nơi nhận và giới hạn thu hồi |
+| Internal URL | Opener's identity and viewable dataset |
+| Shared Dashboard | Mechanism permissions, recipients, and lifecycle |
+| PDF/image | Fixed content, destination, and revocation limits |
 
-Không cần tạo mọi loại share. Chọn một loại phù hợp khả năng của môi trường; nếu chưa được phép tạo, ghi cấu hình dự kiến và các bước sẽ kiểm chứng.
+You do not need to create every share type. Pick one matching environment capabilities; if unauthorized to create, document proposed config and verification steps.
 
-### Phần C — Kiểm tra đầu ra
+### Part C — Check Output
 
-Lập kết quả:
-
-```text
-APPROVED_DEMO có xuất hiện đúng không?
-INTERNAL_DEMO có còn ở đâu không?
-Title/legend/text/link có vượt phạm vi không?
-Time range và variables có đúng không?
-Đầu ra thực tế có đủ ngữ cảnh để đọc không?
-Có preview hoặc bản sao nào khác cần tính đến không?
-```
-
-Chỉ kết luận các mặt đã thử. Nếu môi trường không hỗ trợ thử ngữ cảnh người nhận, ghi đó là phần chưa kiểm chứng.
-
-### Phần D — Kết thúc và bàn giao
-
-Mô tả thao tác để chặn truy cập mới, điều kiện có thể khôi phục, cách xử lý lịch gửi nếu có và nơi giữ bản tổng hợp.
-
-Một hồ sơ đạt yêu cầu có thể ngắn:
+Record outcomes:
 
 ```text
-Tài sản:
-Loại chia sẻ:
-Mục đích/người nhận:
-Scope và nội dung:
-Người tạo/owner:
-Kết quả kiểm tra:
-Mốc kết thúc:
-Thao tác kết thúc:
-Đầu ra đã sao chép:
-Giới hạn và phần chưa kiểm chứng:
+Does APPROVED_DEMO appear properly?
+Does INTERNAL_DEMO remain anywhere?
+Do titles/legends/text/links exceed scope?
+Are time range and variables right?
+Does actual output carry enough context to read?
+Are there previews or other copies to account for?
 ```
 
-Bài thực hành hoàn thành khi có đầu ra đúng phạm vi, kết quả kiểm tra rõ và cách quản lý vòng đời tương ứng với loại chia sẻ đã chọn.
+Conclude only on tested aspects. If the environment does not support testing recipient context, mark that as unverified.
+
+### Part D — Close and Hand Over
+
+Describe actions to block new access, reactivation conditions, schedule handling if any, and where the summary is stored.
+
+A compliant record can be brief:
+
+```text
+Asset:
+Share type:
+Purpose/recipients:
+Scope and content:
+Creator/owner:
+Test results:
+End milestone:
+Termination action:
+Copied outputs:
+Limitations and unverified portions:
+```
+
+The exercise is complete when outputs match scope, test results are clear, and lifecycle management matches the chosen sharing type.

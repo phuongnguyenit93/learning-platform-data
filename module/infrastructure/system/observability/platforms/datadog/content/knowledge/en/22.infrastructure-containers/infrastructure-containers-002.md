@@ -1,331 +1,331 @@
-# Theo dõi CPU, memory, disk I/O, network và filesystem
+# Monitoring CPU, Memory, Disk I/O, Network, and Filesystems
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Một dịch vụ chậm có thể do CPU thiếu, container bị giới hạn, bộ nhớ chịu áp lực, thiết bị lưu trữ có độ trễ cao hoặc kết nối mạng gặp vấn đề. Nhưng “CPU cao”, “RAM đầy” hay “disk gần hết” mới là triệu chứng ở một phạm vi, chưa phải kết luận nguyên nhân.
+A slow service may be caused by insufficient CPU, a throttled container, memory pressure, high storage latency, or network connectivity problems. However, "high CPU", "full RAM", or "disk nearly full" are only symptoms at a given scope, not root-cause conclusions.
 
-Theo dõi hạ tầng trong Datadog cần nối số đo với thực thể đúng, đơn vị đúng và tác động lên workload. Host còn nhiều CPU không có nghĩa một container còn quota. Filesystem còn nhiều bytes không có nghĩa còn inode. Network throughput thấp không chứng minh kết nối downstream nhanh.
+Monitoring infrastructure in Datadog requires connecting measurements to the right entity, the right unit, and the impact on workloads. Available CPU on a host does not mean a container still has quota. Free bytes on a filesystem do not mean inodes remain. Low network throughput does not prove downstream connections are fast.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn đúng phạm vi host, process, container, filesystem, device và interface.
-- Phân biệt CPU utilization với dấu hiệu saturation hoặc throttling.
-- Đọc memory available, cache, RSS, giới hạn container và OOM theo ngữ cảnh.
-- Tách hiệu năng disk I/O khỏi dung lượng và trạng thái filesystem.
-- Đọc throughput, errors, drops và kết nối network mà không đếm trùng.
-- Thiết kế dashboard, cảnh báo và một vòng điều tra kết nối metrics với APM/logs.
+- Select the right scope across host, process, container, filesystem, device, and interface.
+- Distinguish CPU utilization from signs of saturation or throttling.
+- Read available memory, cache, RSS, container limits, and OOM in context.
+- Separate disk I/O performance from filesystem capacity and state.
+- Read network throughput, errors, drops, and connections without double counting.
+- Design dashboards, alerts, and an investigation loop connecting metrics with APM/logs.
 
-Ví dụ khái niệm chủ yếu theo Linux và container. Windows, runtime, cgroup version cùng storage/network stack có thể cung cấp số đo khác. Tên metric cụ thể cần được xác nhận theo integration, Agent và dữ liệu thực tế đang thu.
+Conceptual examples focus primarily on Linux and containers. Windows, runtimes, cgroup versions, and storage/network stacks may provide different measurements. Specific metric names must be verified against your integration, Agent, and actual collected data.
 
-## 2. Bắt đầu từ đúng thực thể
+## 2. Start from the right entity
 
 ```mermaid
 flowchart TD
-    A[Service và request] --> B[Process hoặc container]
-    B --> C[Host hoặc node]
-    C --> D[CPU và memory]
-    C --> E[Block device và storage backend]
-    C --> F[Network interface và đường kết nối]
-    B --> G[Filesystem mount hoặc volume]
+    A[Service and requests] --> B[Process or container]
+    B --> C[Host or node]
+    C --> D[CPU and memory]
+    C --> E[Block device and storage backend]
+    C --> F[Network interface and connection path]
+    B --> G[Filesystem mount or volume]
     G --> E
 ```
 
-Một service có thể chạy trên nhiều host; một host có nhiều container. Một filesystem có thể nằm trên logical volume hoặc storage từ xa. Một interface có thể là vật lý, virtual hoặc loopback.
+One service can run across multiple hosts; one host can run multiple containers. A filesystem can reside on a logical volume or remote storage. An interface can be physical, virtual, or loopback.
 
-Trước khi đọc biểu đồ, ghi:
+Before reading a chart, note:
 
 ```text
-Tài nguyên đang xem:
-Host/node/container/process nào:
-Service/env/version liên quan:
-Metric lấy từ integration hoặc nguồn nào:
-Đơn vị và kiểu metric:
-Giới hạn hoặc mẫu số:
-Khoảng thời gian và cách tổng hợp:
+Resource being viewed:
+Which host/node/container/process:
+Related service/env/version:
+Which integration or source provides the metric:
+Unit and metric type:
+Limit or denominator:
+Time window and aggregation method:
 ```
 
-Nếu CPU metric là toàn node nhưng latency chỉ thuộc một container có limit nhỏ, hai số liệu không có cùng mẫu số. Nếu disk metric là block device nhưng lỗi ghi ở một volume từ xa, cần xác định quan hệ storage trước.
+If a CPU metric is node-wide while latency belongs to a single container with a small limit, the two numbers do not share the same denominator. If a disk metric is for a block device while write errors happen on a remote volume, determine the storage relationship first.
 
-## 3. Mức dùng, nghẽn và lỗi
+## 3. Usage, saturation, and errors
 
-Có thể đọc mỗi tài nguyên theo ba nhóm:
+Each resource can be read across three categories:
 
-| Nhóm | Ý nghĩa | Ví dụ |
+| Category | Meaning | Examples |
 |---|---|---|
-| Mức dùng | Bao nhiêu tài nguyên đang được sử dụng? | CPU time, bytes memory, I/O bytes/giây |
-| Nghẽn hoặc áp lực | Công việc có phải chờ tài nguyên không? | Queue, throttling, memory pressure, I/O latency |
-| Lỗi và tác động | Công việc có thất bại hoặc chậm đi không? | OOM, write error, packet drops, timeout, P95 latency |
+| Usage | How much of the resource is being used? | CPU time, memory bytes, I/O bytes/second |
+| Saturation or pressure | Is work waiting for the resource? | Queues, throttling, memory pressure, I/O latency |
+| Errors and impact | Is work failing or slowing down? | OOM, write errors, packet drops, timeouts, P95 latency |
 
-Một tài nguyên được dùng cao có thể đang hoạt động hiệu quả mà chưa gây nghẽn. Ngược lại, mức dùng trung bình thấp có thể che một core, một container hoặc một thời điểm ngắn bị giới hạn.
+A heavily utilized resource may be working efficiently without causing saturation. Conversely, low average utilization can hide a single core, a single container, or a brief window hitting a limit.
 
-Không chọn một ngưỡng chung cho cả năm nhóm tài nguyên. Cảnh báo cần theo năng lực, workload, thời gian phản ứng và mức ảnh hưởng có thể chấp nhận.
+Do not pick one universal threshold across all five resource groups. Alerts should match capacity, workload, response time, and acceptable impact.
 
-## 4. Nguồn số đo trong Datadog
+## 4. Measurement sources in Datadog
 
-Datadog Agent có các checks hệ thống; container integrations bổ sung góc nhìn theo container/runtime. Một số metric chỉ có trên hệ điều hành hoặc cấu hình nhất định.
+The Datadog Agent provides system checks; container integrations add container/runtime perspectives. Some metrics are only available on certain operating systems or configurations.
 
-Ví dụ tên metric từ System check:
+Examples of metric names from the System check:
 
-| Metric | Ý nghĩa cần đọc |
+| Metric | Meaning to read |
 |---|---|
-| `system.cpu.user` | Tỷ lệ thời gian CPU ở user space |
-| `system.cpu.system` | Tỷ lệ thời gian CPU ở kernel |
-| `system.cpu.idle` | Tỷ lệ thời gian CPU idle |
-| `system.mem.pct_usable` | Phần RAM usable trên tổng, dạng fraction |
-| `system.io.await` | Thời gian I/O trung bình gồm chờ và phục vụ, với nền tảng hỗ trợ |
+| `system.cpu.user` | Percentage of CPU time in user space |
+| `system.cpu.system` | Percentage of CPU time in kernel space |
+| `system.cpu.idle` | Percentage of CPU time idle |
+| `system.mem.pct_usable` | Usable RAM over total, as a fraction |
+| `system.io.await` | Average I/O time including wait and service, on supported platforms |
 
-Kiểm tra đơn vị và điều kiện của metric tại [System Check](https://docs.datadoghq.com/integrations/system/). Một metric đã là tỷ lệ hoặc tốc độ không nên bị áp dụng thêm phép rate một cách máy móc.
+Verify units and conditions at [System Check](https://docs.datadoghq.com/integrations/system/). A metric that is already a percentage or rate should not have an extra rate function mechanically applied to it.
 
-Nếu dùng host metrics qua OpenTelemetry hoặc nguồn cloud, tên, đơn vị và kỳ thu có thể khác. Không coi hai metric cùng chứa chữ CPU hay memory là hoán đổi được trước khi đối chiếu semantics.
+If you use host metrics via OpenTelemetry or cloud sources, names, units, and collection intervals may differ. Do not treat two metrics both containing the words CPU or memory as interchangeable before checking their semantics.
 
-## 5. CPU: đang chạy gì và có phải chờ không?
+## 5. CPU: what is running and is anything waiting?
 
-CPU metrics theo trạng thái giúp phân biệt công việc ứng dụng, kernel và các trạng thái khác. Nhưng phải hiểu cách chuẩn hóa theo core, host hoặc quota.
+CPU metrics by state help distinguish application work, kernel work, and other states. However, you must understand how they are normalized per core, host, or quota.
 
-Câu hỏi điều tra:
+Investigation questions:
 
-- CPU tăng vì traffic tăng hay vì mỗi request tốn thêm xử lý?
-- User time hay system time tăng?
-- Một core bận trong khi các core khác rảnh không?
-- Có run queue, scheduler delay hoặc throttling phù hợp với triệu chứng không?
-- Có job nền cạnh tranh cùng tài nguyên không?
-- VM có dấu hiệu chờ tài nguyên hypervisor theo số đo được hỗ trợ không?
+- Did CPU rise because traffic increased or because each request costs more processing?
+- Did user time or system time rise?
+- Is one core busy while other cores are idle?
+- Are there run queues, scheduler delays, or throttling matching the symptoms?
+- Is a background job competing for the same resource?
+- Does the VM show signs of waiting for hypervisor resources according to supported metrics?
 
-`100 - idle` không luôn đồng nghĩa phần CPU thực sự chạy code ứng dụng; các trạng thái như iowait có ngữ nghĩa riêng. Cũng không cộng mọi trạng thái từ mọi nguồn rồi mặc định tổng phải đúng 100%, vì cách phân loại và khả năng chồng lấn phụ thuộc hệ điều hành.
+`100 - idle` does not always equate to CPU actually running application code; states like iowait have distinct semantics. Likewise, do not add every state from any source and assume the sum must be exactly 100%, as categorization and potential overlap depend on the OS.
 
-Trên Linux, load average không phải phần trăm CPU. Nó liên quan tới các tác vụ runnable cùng một số trạng thái chờ theo định nghĩa hệ thống. Load cao cần được đọc cùng core count, task state và I/O, không tự kết luận chỉ cần thêm CPU.
+On Linux, load average is not a CPU percentage. It relates to runnable tasks along with certain waiting states as defined by the system. High load must be read alongside core count, task states, and I/O—do not automatically conclude you simply need more CPU.
 
-## 6. CPU container và quota
+## 6. Container CPU and quotas
 
-Một host 16 core có thể chạy container chỉ được giới hạn tương đương 2 core. Nếu container dùng 1,2 core:
-
-```text
-So với host 16 core: 1,2 / 16 = 7,5%
-So với limit 2 core: 1,2 / 2 = 60%
-```
-
-Cùng lượng CPU nhưng hai tỷ lệ khác nhau. Nếu ứng dụng bị limit, biểu đồ host thấp không loại trừ vấn đề của container.
-
-Trong dữ liệu container Datadog, ví dụ `container.cpu.usage` và `container.cpu.limit` có thể được biểu diễn bằng nanocore; cần đưa về cùng đơn vị trước khi chia. Các metric throttling có đơn vị và semantics riêng. [Container data collected](https://docs.datadoghq.com/containers/docker/data_collected/).
-
-Về quy đổi đơn vị:
+A 16-core host may run a container limited to the equivalent of 2 cores. If the container uses 1.2 cores:
 
 ```text
-1 core = 1.000.000.000 nanocore
+Relative to 16-core host: 1.2 / 16 = 7.5%
+Relative to 2-core limit: 1.2 / 2 = 60%
 ```
 
-Trong Kubernetes, CPU request và CPU limit có vai trò khác nhau. Request được dùng trong quyết định bố trí/phân bổ theo cơ chế nền tảng, không tự là trần sử dụng. Limit và cơ chế quota có thể làm workload bị hạn chế.
+Same CPU amount, two different ratios. If the application hits its limit, a low host chart does not rule out a container problem.
 
-Đọc throttled time/periods theo nguồn và dạng dữ liệu. Không chia tùy tiện để gọi là “phần trăm request bị chậm”; request và thời gian throttling không có quan hệ một đối một.
+In Datadog container data, for example `container.cpu.usage` and `container.cpu.limit` may be expressed in nanocores; convert them to the same unit before dividing. Throttling metrics have their own units and semantics. [Container data collected](https://docs.datadoghq.com/containers/docker/data_collected/).
 
-## 7. Kết nối CPU với ứng dụng
-
-Nếu CPU cùng latency tăng, dùng APM để xác định endpoint hoặc công đoạn. Continuous Profiler có thể giúp tìm stack tiêu thụ CPU khi cấu hình/runtime hỗ trợ.
-
-Ví dụ giả thuyết:
+For unit conversion:
 
 ```text
-Sau deploy, throughput tương đương nhưng CPU/request tăng.
-APM cho thấy phần xử lý trong ứng dụng dài hơn.
-CPU profile có đường parse dữ liệu nổi bật.
+1 core = 1,000,000,000 nanocores
 ```
 
-Đây là chuỗi bằng chứng đáng kiểm tra, chưa phải chứng minh mọi latency tăng do parse. Cần so request mix, payload, cache và background work.
+In Kubernetes, CPU request and CPU limit serve different roles. Request is used in placement/allocation decisions per platform mechanics and is not itself a usage ceiling. Limits and quota mechanisms can throttle the workload.
 
-Nếu CPU thấp nhưng latency cao, chuyển sang queue, I/O, locks, pool và giới hạn cục bộ. Một thread chờ network có thể gần như không tiêu thụ CPU nhưng vẫn làm người dùng chờ.
+Read throttled time/periods according to the source and data type. Do not arbitrarily divide to call it "percentage of slowed requests"; requests and throttling time do not have a one-to-one relationship.
 
-Không tăng worker chỉ vì muốn dùng hết core. Với công việc I/O, thêm worker có thể làm downstream quá tải; với công việc CPU, thêm thread vượt năng lực có thể tăng scheduling và contention.
+## 7. Connecting CPU to the application
 
-## 8. Memory: free thấp khác với thiếu RAM
+If CPU rises alongside latency, use APM to identify the endpoint or stage. Continuous Profiler can help pinpoint CPU-consuming stacks when configuration/runtime supports it.
 
-Hệ điều hành có thể dùng RAM cho cache và thu hồi một phần khi cần. Vì vậy, chỉ nhìn free memory thấp thường chưa đủ kết luận thiếu bộ nhớ.
+Example hypothesis:
 
-Trên Linux, `MemAvailable` là ước lượng bộ nhớ có thể dùng cho ứng dụng mới mà không cần swap theo mô hình hệ thống. Nó khác `MemFree`, chỉ biểu diễn phần đang rảnh. Xem [Linux proc_meminfo](https://www.kernel.org/pub/linux/docs/man-pages/book/man-pages-6.16.pdf) khi cần đối chiếu định nghĩa nền tảng.
+```text
+After deploy, throughput is similar but CPU/request increased.
+APM shows in-app processing takes longer.
+CPU profile has a prominent data-parsing path.
+```
 
-Các góc nhìn cần có:
+This is a chain of evidence worth checking, not yet proof that all latency increases come from parsing. Compare request mix, payloads, caches, and background work.
 
-| Góc nhìn | Câu hỏi |
+If CPU is low while latency is high, pivot to queues, I/O, locks, pools, and local limits. A thread waiting on the network may consume almost no CPU while still keeping users waiting.
+
+Do not increase worker counts just because you want to saturate cores. For I/O-bound work, adding workers can overload downstream services; for CPU-bound work, adding threads beyond capacity can increase scheduling overhead and contention.
+
+## 8. Memory: low free memory differs from running out of RAM
+
+The operating system can use RAM for caches and reclaim part of it when needed. Therefore, seeing low free memory alone is usually not enough to conclude memory exhaustion.
+
+On Linux, `MemAvailable` is an estimate of memory available for starting new applications without swapping according to the system model. It differs from `MemFree`, which only represents completely unused memory. See [Linux proc_meminfo](https://www.kernel.org/pub/linux/docs/man-pages/book/man-pages-6.16.pdf) when you need to check platform definitions.
+
+Perspectives to include:
+
+| Perspective | Question |
 |---|---|
-| Available/usable | Còn bao nhiêu headroom theo định nghĩa hệ thống? |
-| Anonymous/process memory | Ứng dụng đang giữ bao nhiêu dữ liệu? |
-| File cache/buffers | Phần nào liên quan cache và có khả năng thu hồi? |
-| Swap/page activity | Có áp lực và hoạt động chuyển trang đáng chú ý không? |
-| Reclaim/pressure nếu có | Tác vụ có bị trì hoãn vì bộ nhớ không? |
-| OOM/restart | Hệ thống có kết thúc process hoặc container không? |
+| Available/usable | How much headroom remains per system definition? |
+| Anonymous/process memory | How much data is the application holding? |
+| File cache/buffers | Which portion relates to cache and is reclaimable? |
+| Swap/page activity | Is there notable memory pressure and paging activity? |
+| Reclaim/pressure if available | Are tasks delayed due to memory? |
+| OOM/restart | Did the system terminate a process or container? |
 
-Không cộng các metric memory nếu chúng có quan hệ bao hàm. RSS, working set, cache và usage có thể có cách tính khác; tên tương tự giữa runtime không bảo đảm cùng công thức.
+Do not sum memory metrics if one encompasses another. RSS, working set, cache, and usage may be calculated differently; similar names across runtimes do not guarantee identical formulas.
 
-## 9. Memory container và giới hạn
+## 9. Container memory and limits
 
-Một container có thể chạm giới hạn bộ nhớ khi host vẫn còn RAM. Cần xem usage theo cơ chế cgroup/runtime, limit, sự kiện OOM và vòng đời container.
+A container can hit its memory limit while the host still has RAM available. Check usage under cgroup/runtime mechanics, limits, OOM events, and container lifecycle.
 
-Với ứng dụng JVM, heap không đại diện toàn bộ memory process. Còn có thread stacks, metaspace, code cache, direct/native buffers và các vùng khác. Tăng heap đến sát container limit có thể làm thiếu headroom cho phần ngoài heap.
+For JVM applications, heap does not represent all process memory. There are also thread stacks, metaspace, code cache, direct/native buffers, and other regions. Raising heap close to the container limit can starve off-heap headroom.
 
-Cần phân biệt:
+Distinguish between:
 
 ```text
-Giới hạn bộ nhớ container.
-Bộ nhớ đang được tính vào phạm vi đó.
-Heap runtime và live objects.
+Container memory limit.
+Memory accounted to that scope.
+Runtime heap and live objects.
 RSS/process memory.
-File cache hoặc shared pages theo semantics nguồn.
+File cache or shared pages per source semantics.
 ```
 
-Working set không tự là “bộ nhớ tối thiểu tuyệt đối không thể thu hồi”. OOM cũng không tự chứng minh memory leak; một workload lớn hoặc limit không phù hợp có thể gây OOM mà không có retention bất thường.
+Working set is not automatically "absolute minimum non-reclaimable memory". Nor does an OOM automatically prove a memory leak; a large workload or an undersized limit can cause OOM without abnormal retention.
 
-Ngược lại, nếu live memory tăng qua nhiều chu kỳ xử lý tương đương, cần điều tra cache, vòng đời object và công cụ memory phù hợp. Không gọi allocation cao là leak nếu chưa có bằng chứng đối tượng bị giữ lâu bất thường.
+Conversely, if live memory climbs across multiple comparable processing cycles, investigate caches, object lifecycles, and appropriate memory tools. Do not call high allocation a leak without evidence that objects are retained abnormally long.
 
-## 10. Đọc restart và counter reset
+## 10. Reading restarts and counter resets
 
-Một container restart có thể làm memory usage giảm mạnh. Nếu chỉ nhìn biểu đồ sau restart, bạn có thể tưởng tối ưu đã thành công trong khi process vừa bị OOM.
+A container restart can cause memory usage to drop sharply. Looking only at the chart after the restart might make you think an optimization succeeded when the process was actually OOM-killed.
 
-Đối chiếu:
+Cross-check:
 
-- Lifecycle/restart count và lý do kết thúc nếu nguồn cung cấp.
-- Logs ứng dụng, runtime và nền tảng.
-- Usage/limit ngay trước thời điểm biến mất.
-- Traffic và tác vụ đã bị ảnh hưởng.
-- Định danh instance cũ/mới.
+- Lifecycle/restart count and termination reason if provided by the source.
+- Application, runtime, and platform logs.
+- Usage/limit right before disappearance.
+- Traffic and tasks that were affected.
+- Old/new instance identifiers.
 
-Counter CPU, bytes I/O hoặc network có thể reset khi process, container hoặc interface thay đổi. Query rate cần xử lý reset theo đúng kiểu dữ liệu và integration; không coi một bước nhảy xuống là throughput âm thật.
+CPU, I/O bytes, or network counters can reset when a process, container, or interface changes. Rate queries need to handle resets according to the data type and integration; do not treat a downward jump as real negative throughput.
 
-Metric được hiển thị dưới dạng gauge cũng có thể mang giá trị tích lũy từ nguồn. Đọc metadata và hướng dẫn sử dụng, không chỉ đoán từ tên có chữ total.
+A metric displayed as a gauge may also carry cumulative values from the source. Read metadata and usage documentation rather than guessing solely from a name containing "total".
 
-## 11. Disk I/O khác dung lượng filesystem
+## 11. Disk I/O differs from filesystem capacity
 
-Hai câu hỏi hoàn toàn khác nhau:
+Two completely different questions:
 
 ```text
-I/O performance: đọc/ghi có đang chậm hoặc bị giới hạn không?
-Filesystem capacity: còn chỗ, inode và quyền ghi để lưu dữ liệu không?
+I/O performance: are reads/writes slow or throttled?
+Filesystem capacity: are there space, inodes, and write permissions to store data?
 ```
 
-Một volume còn 80% dung lượng trống vẫn có thể có I/O latency cao. Một filesystem gần hết chỗ có thể ghi nhanh trong phần còn lại nhưng sắp thất bại vì không đủ capacity.
+A volume with 80% free capacity can still suffer high I/O latency. A nearly full filesystem may write fast into its remaining space yet be about to fail due to insufficient capacity.
 
-Block device, partition, logical volume, RAID, filesystem và network volume không có quan hệ một đối một trong mọi hệ thống. Xác định mapping từ đường dẫn ứng dụng tới mount/volume và storage backend trước khi chọn biểu đồ.
+Block devices, partitions, logical volumes, RAID, filesystems, and network volumes do not have a one-to-one mapping in every system. Determine the mapping from the application path to the mount/volume and storage backend before picking charts.
 
-Trong container, writable layer, bind mount, persistent volume và tmpfs có semantics khác. Một volume đặt trên tmpfs còn liên quan bộ nhớ. Một lớp overlay có thể dùng chung backing storage với nhiều container, nên cộng dung lượng theo từng container có thể gây đếm trùng.
+In containers, the writable layer, bind mounts, persistent volumes, and tmpfs have different semantics. A volume on tmpfs also consumes memory. An overlay layer may share backing storage across multiple containers, so summing capacity per container can double count.
 
-## 12. Các chiều của disk I/O
+## 12. Dimensions of disk I/O
 
-| Số đo | Nó giúp hỏi | Giới hạn diễn giải |
+| Measurement | What it helps ask | Interpretation limitation |
 |---|---|---|
-| Read/write throughput | Bao nhiêu bytes được chuyển trong một giây? | Cao không tự nghĩa nghẽn; thấp không tự nghĩa khỏe |
-| Read/write IOPS | Bao nhiêu yêu cầu I/O mỗi giây? | Không đồng nghĩa số request nghiệp vụ |
-| I/O latency/await | Mỗi yêu cầu mất bao lâu theo phạm vi đo? | Trung bình có thể che tail; cần biết gồm queue hay không |
-| Queue/in-flight | Bao nhiêu công việc chờ hoặc đang xử lý? | Phải đọc cùng concurrency và năng lực device |
-| Busy/utilization | Device có hoạt động trong bao nhiêu thời gian theo định nghĩa nguồn? | Không tự là phần trăm bandwidth hoặc công suất còn lại |
-| Errors/timeouts | Storage có lỗi hoặc không đáp ứng đúng hạn không? | Cần đối chiếu lớp ứng dụng và backend |
+| Read/write throughput | How many bytes are transferred per second? | High does not mean saturated; low does not mean healthy |
+| Read/write IOPS | How many I/O requests per second? | Not equivalent to business request count |
+| I/O latency/await | How long does each request take in the measured scope? | Averages can hide tail latency; know whether queueing is included |
+| Queue/in-flight | How much work is queued or in progress? | Must be read with concurrency and device capability |
+| Busy/utilization | How much time is the device active per source definition? | Not automatically percent of remaining bandwidth or capacity |
+| Errors/timeouts | Is storage returning errors or failing to respond in time? | Needs comparison across application layer and backend |
 
-Một yêu cầu lớn tuần tự và nhiều yêu cầu nhỏ ngẫu nhiên tạo áp lực khác nhau. Hai workload cùng 100 MiB/giây có thể khác rất nhiều IOPS và latency.
+One large sequential request and many small random requests create different pressure. Two workloads both at 100 MiB/sec can differ dramatically in IOPS and latency.
 
-Với storage cloud, giới hạn IOPS, throughput hoặc credit có thể cần dữ liệu provider riêng. Host I/O metrics không tự mô tả đầy đủ giới hạn backend.
+With cloud storage, IOPS, throughput, or burst credit limits may require provider-specific data. Host I/O metrics alone do not fully describe backend limits.
 
-Đừng đọc device utilization gần 100% như một kết luận phổ quát rằng mọi thiết bị đã hết khả năng. Thiết bị có concurrency và queue khác nhau; cần latency, backlog và cấu hình năng lực để đánh giá.
+Do not read device utilization near 100% as a universal conclusion that every device has exhausted capacity. Devices have varying concurrency and queue depths; you need latency, backlog, and capacity configuration to evaluate them.
 
-## 13. Cache, fsync và ranh giới phép đo
+## 13. Cache, fsync, and measurement boundaries
 
-Một lệnh ghi của ứng dụng có thể hoàn tất ở cache trước khi dữ liệu được đẩy xuống thiết bị, tùy API và yêu cầu durability. Một thao tác cần đồng bộ bền vững có thể chờ lâu hơn. Vì vậy, bytes ứng dụng ghi, bytes device ghi và thời gian request không nhất thiết trùng nhau từng cửa sổ.
+An application write may complete in cache before data is flushed to the device, depending on the API and durability requirements. An operation requiring durable synchronization may wait longer. Consequently, bytes written by the application, bytes written by the device, and request duration do not necessarily align in every window.
 
-Các câu hỏi cần kiểm tra:
-
-```text
-Ứng dụng đo ở API nào?
-Có yêu cầu flush/fsync hoặc transaction commit không?
-Dữ liệu đi qua cache, compression hoặc batching nào?
-Storage là local hay remote?
-Có retry hoặc write amplification không?
-```
-
-Một database span chậm có thể chứa chờ storage, locks hoặc công việc server khác. Host của ứng dụng có I/O thấp không loại trừ database server bị chậm ở storage của nó.
-
-Không tự cộng I/O của cả logical device và physical device backing cùng công việc rồi gọi là tổng bytes nghiệp vụ. Chọn lớp đo phục vụ câu hỏi và ghi rõ phạm vi.
-
-## 14. Filesystem: bytes, inodes và trạng thái ghi
-
-Theo dõi tối thiểu dung lượng còn lại, tốc độ tăng và inode nếu filesystem dùng khái niệm đó. Hết inode có thể làm không tạo được file mới dù còn nhiều bytes.
-
-Ví dụ metric của Disk integration gồm `system.disk.free`, `system.disk.in_use`, `system.fs.inodes.free` và `system.fs.inodes.in_use`. `in_use` được mô tả ở dạng fraction; không nhầm 0,9 với 0,9%. Các metric và service check còn phụ thuộc cấu hình/platform. [Disk integration](https://docs.datadoghq.com/integrations/disk/).
-
-Ngoài capacity, kiểm tra:
-
-- Filesystem có chuyển read-only không?
-- Mount hoặc volume cần thiết có còn tồn tại không?
-- Quota của user/project/container có nhỏ hơn dung lượng toàn filesystem không?
-- Process có quyền ghi và còn file descriptors không?
-- Logs, cache, temporary files hoặc spool nào đang tăng?
-
-Không mặc định filesystem có nhiều free bytes là ứng dụng chắc chắn ghi được. Permission, quota, read-only state và lỗi backend là các điều kiện riêng.
-
-## 15. Dự báo headroom thay vì chỉ một phần trăm
-
-Một volume 500 GiB đang dùng 95% còn khoảng 25 GiB theo phép tính đơn giản. Có nguy cấp hay không còn phụ thuộc tốc độ tăng và thời gian phản ứng.
-
-Giả sử headroom có thể dùng là 120 GiB và tăng đều 2 GiB/giờ:
+Questions to verify:
 
 ```text
-Thời gian tới khi hết headroom ≈ 120 / 2 = 60 giờ
+At which API is the application measuring?
+Is flush/fsync or transaction commit required?
+What caching, compression, or batching does data pass through?
+Is storage local or remote?
+Are there retries or write amplification?
 ```
 
-Đây là dự báo tuyến tính theo giả định. Burst, retention jobs, reserved space, quota và tăng trưởng workload có thể làm kết quả khác.
+A slow database span can include storage waits, locks, or other server work. Low I/O on the application host does not rule out the database server being slow on its own storage.
 
-Dùng cả ngưỡng tuyệt đối, phần trăm và xu hướng khi phù hợp. Với inode cũng có thể cần tốc độ tăng số file. Một host nhiều dung lượng có thể cần cảnh báo khác một volume nhỏ chứa dữ liệu quan trọng.
+Do not automatically add I/O of both a logical device and a physical device backing the same work and call it total business bytes. Pick the measurement layer that answers your question and document the scope.
 
-Đừng xóa dữ liệu tự động chỉ vì metric vượt ngưỡng nếu chưa có chính sách. Đặc biệt, xóa file đang được process mở có thể chưa giải phóng dung lượng cho tới khi handle được đóng; cần kiểm tra trạng thái hệ thống và cách ứng dụng quản lý file.
+## 14. Filesystems: bytes, inodes, and write state
 
-## 16. Network: throughput không phải latency
+Track at minimum remaining space, growth rate, and inodes if the filesystem uses that concept. Running out of inodes can prevent creating new files even when plenty of bytes remain.
 
-Network metrics có thể gồm bytes/packets gửi nhận, errors, drops và trạng thái kết nối theo nguồn. Chúng không tự cho biết toàn bộ thời gian DNS, connect, TLS hoặc xử lý phía server.
+Example Disk integration metrics include `system.disk.free`, `system.disk.in_use`, `system.fs.inodes.free`, and `system.fs.inodes.in_use`. `in_use` is described as a fraction; do not confuse 0.9 with 0.9%. Available metrics and service checks also depend on configuration/platform. [Disk integration](https://docs.datadoghq.com/integrations/disk/).
 
-Ví dụ `system.net.bytes_sent` và `system.net.bytes_rcvd` của Network check biểu diễn bytes theo giây trên device. Không áp dụng thêm rate chỉ vì tên có chữ bytes; kiểm tra metadata nguồn. [Network integration](https://docs.datadoghq.com/integrations/network/).
+Beyond capacity, check:
 
-Nếu cần đổi bytes/giây sang bits/giây:
+- Did the filesystem switch to read-only?
+- Does the required mount or volume still exist?
+- Is a user/project/container quota smaller than the total filesystem capacity?
+- Does the process have write permissions and available file descriptors?
+- Which logs, caches, temporary files, or spools are growing?
+
+Do not assume that a filesystem with plenty of free bytes guarantees the application can write. Permissions, quotas, read-only state, and backend errors are separate conditions.
+
+## 15. Forecasting headroom instead of just a percentage
+
+A 500 GiB volume at 95% usage has roughly 25 GiB left by simple arithmetic. Whether that is critical also depends on growth rate and response time.
+
+Suppose usable headroom is 120 GiB and it grows steadily at 2 GiB/hour:
 
 ```text
-bits/giây = bytes/giây × 8
+Time until headroom runs out ≈ 120 / 2 = 60 hours
 ```
 
-Giữ đơn vị thập phân và nhị phân rõ ràng khi so bandwidth. Một biểu đồ MiB/giây và một limit Gbit/giây cần quy đổi nhất quán.
+This is a linear forecast based on assumptions. Bursts, retention jobs, reserved space, quotas, and workload growth can change the outcome.
 
-Throughput thấp vẫn có thể đi cùng DNS lỗi, mất gói, retransmission hoặc downstream chậm. Throughput cao có thể chỉ phản ánh một batch hợp lệ. Đọc cùng latency, errors và quota nền tảng nếu có.
+Use absolute thresholds, percentages, and trends together where appropriate. For inodes, file count growth rate may also be needed. A large-capacity host may need different alerting from a small volume holding critical data.
 
-## 17. Interface, virtual network và đếm trùng
+Do not automatically delete data just because a metric crosses a threshold without a policy. In particular, deleting a file still held open by a process may not free disk space until the file handle is closed; check system state and how the application manages files.
 
-Một packet có thể đi qua nhiều interface trong một host/container topology. Cộng host NIC, bridge, veth và container interface có thể đếm cùng lưu lượng ở nhiều lớp.
+## 16. Network: throughput is not latency
 
-Trước khi tính tổng:
+Network metrics can include bytes/packets sent and received, errors, drops, and connection states per source. They do not by themselves show full DNS, connect, TLS, or server-side processing time.
+
+For example, Network check metrics `system.net.bytes_sent` and `system.net.bytes_rcvd` represent bytes per second on a device. Do not apply an extra rate function just because the name contains "bytes"; check source metadata. [Network integration](https://docs.datadoghq.com/integrations/network/).
+
+If you need to convert bytes/second to bits/second:
 
 ```text
-Interface nào là ranh giới cần đo?
-Có loopback hoặc tunnel không?
-Metric theo host hay namespace/container?
-Có interface cũ/mới do restart không?
-Có bonding hoặc nhiều đường mạng không?
+bits/second = bytes/second × 8
 ```
 
-So sánh với capacity cũng phải đúng lớp. Một virtual interface không nhất thiết có line rate hữu hạn có ý nghĩa giống NIC vật lý. Cloud instance còn có giới hạn bandwidth hoặc packets/giây riêng.
+Keep decimal and binary units clear when comparing bandwidth. A chart in MiB/sec and a limit in Gbit/sec require consistent conversion.
 
-Drops, errors và TCP retransmissions là các tín hiệu khác nhau. Một counter drop ở một lớp không tự chứng minh packet loss end-to-end của mọi request. Cần xem vị trí, nguyên nhân và tương quan với kết nối liên quan.
+Low throughput can still accompany DNS failures, packet loss, retransmissions, or a slow downstream service. High throughput may simply reflect a legitimate batch transfer. Read it alongside latency, errors, and platform quotas if available.
 
-Số connection cao cũng chưa đủ kết luận leak. Đọc trạng thái, churn, workload và giới hạn như conntrack hoặc file descriptors khi phù hợp.
+## 17. Interfaces, virtual networks, and double counting
 
-## 18. Thiết kế dashboard theo câu hỏi
+A packet can traverse multiple interfaces in a host/container topology. Summing host NIC, bridge, veth, and container interfaces can count the same traffic across multiple layers.
 
-Một dashboard điều tra nên cho phép chọn service/env, host/node, workload/container và time range, trong phạm vi tags thực sự có.
+Before summing:
 
-Có thể bố trí:
+```text
+Which interface is the boundary to measure?
+Are loopback or tunnels present?
+Is the metric per host or per namespace/container?
+Are there old/new interfaces due to restarts?
+Is there bonding or multiple network paths?
+```
 
-| Khu vực | Nội dung |
+Comparing against capacity must also use the right layer. A virtual interface does not necessarily have a meaningful finite line rate like a physical NIC. Cloud instances also have their own bandwidth or packets/second limits.
+
+Drops, errors, and TCP retransmissions are distinct signals. A drop counter at one layer does not prove end-to-end packet loss for every request. Inspect the location, cause, and correlation with relevant connections.
+
+High connection counts are also insufficient to conclude a leak. Read connection states, churn, workload, and limits such as conntrack or file descriptors where relevant.
+
+## 18. Designing dashboards around questions
+
+An investigation dashboard should allow filtering by service/env, host/node, workload/container, and time range within the scope of tags that actually exist.
+
+You can structure it as:
+
+| Section | Content |
 |---|---|
-| Tác động | Request rate, errors, P95/P99 latency hoặc kết quả nghiệp vụ |
-| CPU | Host states, container usage/limit, throttling/queue phù hợp |
+| Impact | Request rate, errors, P95/P99 latency, or business outcomes |
+| CPU | Host states, container usage/limit, relevant throttling/queues |
 | Memory | Usable, process/container usage/limit, GC, OOM/restarts |
-| Storage I/O | Read/write throughput, IOPS, latency, queue/errors |
+| Storage I/O | Read/write throughput, IOPS, latency, queues/errors |
 | Filesystem | Free bytes, fraction used, inodes, mount/volume |
-| Network | Throughput theo interface, errors/drops, kết nối và dữ liệu app |
-| Thay đổi | Deploy, scale, restart và tác vụ định kỳ có bằng chứng |
+| Network | Throughput by interface, errors/drops, connections, and app data |
+| Changes | Deploys, scaling, restarts, and scheduled jobs with evidence |
 
-Một số truy vấn metric để bắt đầu kiểm tra host trong Metrics Explorer:
+Some metric queries to start checking hosts in Metrics Explorer:
 
 ```text
 avg:system.cpu.user{*} by {host}
@@ -333,102 +333,102 @@ min:system.mem.pct_usable{*} by {host}
 max:system.disk.in_use{*} by {host,device}
 ```
 
-Xác nhận tags như `device` có trên metric đang dùng, rồi thay scope `*` bằng phạm vi phù hợp. Đây là điểm bắt đầu đọc dữ liệu, không phải cấu hình cảnh báo hoàn chỉnh.
+Confirm that tags like `device` exist on the metric you use, then replace `*` with an appropriate scope. This is a starting point for reading data, not a complete alerting configuration.
 
-Đừng gán tag service cho mọi host metric nếu host chạy nhiều service rồi coi tài nguyên đó thuộc riêng một ứng dụng. Host tags và service identity có phạm vi khác nhau.
+Do not attach a service tag to every host metric if the host runs multiple services and then treat that resource as belonging exclusively to one application. Host tags and service identity have different scopes.
 
-## 19. Tránh trung bình che vấn đề cục bộ
+## 19. Avoid averages hiding local problems
 
-Giả sử một host CPU 100%, chín host khác 10%. Trung bình đơn giản là 19%. Dashboard chỉ có fleet average có thể che host đang bận.
+Suppose one host is at 100% CPU and nine others are at 10%. The simple average is 19%. A dashboard showing only the fleet average can hide the busy host.
 
-Tương tự, trung bình filesystem usage của nhiều mount có thể che volume nhỏ quan trọng đã đầy. Tổng memory của fleet còn headroom cũng không giúp container bị memory limit riêng.
+Similarly, averaging filesystem usage across multiple mounts can hide a small critical volume that is full. Total fleet memory headroom also does not help a container hitting its own memory limit.
 
-Dùng group-by đúng thực thể cùng top/bottom, max/min hoặc phân bố theo câu hỏi. Không dùng max cho mọi metric theo thói quen; nó cũng có thể chỉ phản ánh spike ngắn hoặc dữ liệu nhiễu.
+Use group-by on the right entity together with top/bottom, max/min, or distributions depending on the question. Do not use max for every metric out of habit; it can also reflect just a brief spike or noisy data.
 
-Khi tính tỷ lệ tổng hợp, phân biệt:
+When computing aggregate ratios, distinguish:
 
 ```text
-Trung bình của các tỷ lệ.
-Tỷ lệ của tổng usage trên tổng capacity.
-Tỷ lệ của một tài nguyên riêng.
+Average of ratios.
+Ratio of total usage to total capacity.
+Ratio of a single resource.
 ```
 
-Chúng có thể cho kết quả khác khi capacity không bằng nhau. Ghi rõ mục tiêu trước khi chọn phép tổng hợp.
+They can yield different results when capacities are unequal. State your objective before choosing the aggregation.
 
-## 20. Cảnh báo có ý nghĩa vận hành
+## 20. Operationally meaningful alerts
 
-Cảnh báo nên gắn với tình huống có hành động, chẳng hạn:
+Alerts should tie to actionable situations, such as:
 
-- CPU pressure/throttling kéo dài cùng ảnh hưởng hoặc giảm headroom đáng kể.
-- Memory headroom thấp, áp lực tăng hoặc OOM/restarts có liên quan.
-- I/O latency/backlog vượt baseline và workload bị chậm.
-- Filesystem/inode gần ngưỡng cần phản ứng, hoặc tốc độ tăng làm thời gian còn lại quá ngắn.
-- Network errors/drops hoặc giới hạn nền tảng trùng với ảnh hưởng kết nối.
+- Sustained CPU pressure/throttling accompanied by impact or significantly reduced headroom.
+- Low memory headroom, rising pressure, or relevant OOM/restarts.
+- I/O latency/backlog exceeding baseline while workloads slow down.
+- Filesystem/inodes approaching an actionable threshold, or growth rate leaving too little time remaining.
+- Network errors/drops or platform limits coinciding with connection impact.
 
-Ngưỡng và duration phải theo hệ thống. Một cửa sổ vài phút có thể giảm nhiễu cho tài nguyên ổn định nhưng bỏ lỡ burst ngắn gây lỗi; cần đọc độ phân giải thu thập và mục tiêu phát hiện.
+Thresholds and durations must match the system. A multi-minute window can reduce noise for steady resources yet miss brief bursts that cause errors; check collection resolution and detection goals.
 
-Thiết kế no-data theo vòng đời tài nguyên. Container cũ biến mất do rollout khác host quan trọng mất Agent. Không đổi missing data thành zero mặc định vì zero có thể bị đọc là tài nguyên khỏe.
+Design no-data behavior around resource lifecycles. An old container disappearing during a rollout differs from a critical host losing its Agent. Do not convert missing data to zero by default because zero can be misread as a healthy resource.
 
-Tách cảnh báo triệu chứng và cảnh báo khả năng sắp cạn khi có ích. Cảnh báo cần nêu đúng host/container/device/mount cùng thông tin điều tra, tránh chỉ báo “disk cao” cho cả fleet.
+Separate symptom alerts from impending exhaustion alerts when helpful. Alerts should name the exact host/container/device/mount along with investigation details, avoiding generic "high disk" alerts across the whole fleet.
 
-## 21. Vòng điều tra kết nối các tín hiệu
+## 21. Investigation loop connecting signals
 
-Một quy trình thực hành:
+A practical workflow:
 
-1. Xác định tác động và khoảng thời gian bằng APM hoặc metrics ứng dụng.
-2. Chọn service/env/version cùng instance liên quan.
-3. Đi tới host/container đúng metadata, kiểm tra CPU, memory, I/O, network và filesystem.
-4. Tìm thay đổi cùng thời điểm: deploy, scale, restart, job, tăng dữ liệu hoặc downstream.
-5. Nêu một giả thuyết cụ thể và chọn bằng chứng phân biệt nó với giả thuyết khác.
-6. Thực hiện thay đổi có phạm vi phù hợp, rồi đánh giá lại workload và kết quả.
+1. Identify impact and time range using APM or application metrics.
+2. Select the relevant service/env/version and instances.
+3. Navigate to the host/container using matching metadata; check CPU, memory, I/O, network, and filesystems.
+4. Look for concurrent changes: deploys, scaling, restarts, jobs, data growth, or downstream changes.
+5. State a concrete hypothesis and pick evidence that distinguishes it from alternative hypotheses.
+6. Apply a properly scoped change, then re-measure workload and outcomes.
 
-Ví dụ API latency tăng, host CPU thấp nhưng container throttling tăng: kiểm tra quota và CPU demand của container. Ví dụ write errors tăng, disk I/O không bận nhưng inode gần hết: kiểm tra số file và chính sách giữ file. Ví dụ network bytes thấp nhưng HTTP client timeout: xem DNS/connect/TLS/downstream thay vì chỉ tăng bandwidth.
+For example, API latency rises, host CPU is low, but container throttling increases: check container quota and CPU demand. Write errors increase, disk I/O is not busy, yet inodes are nearly exhausted: check file counts and retention policies. Network bytes are low while HTTP clients time out: inspect DNS/connect/TLS/downstream rather than merely increasing bandwidth.
 
-Tương quan thời gian chưa đủ chứng minh nguyên nhân. Nếu nhiều tài nguyên đổi cùng lúc, xác định thứ tự, đường phụ thuộc và phép kiểm chứng có thể bác bỏ giả thuyết.
+Time correlation alone does not prove causation. If multiple resources change at the same time, determine order, dependency paths, and a verification check that can falsify the hypothesis.
 
-## 22. Bài thực hành có giới hạn
+## 22. Bounded lab practice
 
-Dùng môi trường lab, dữ liệu giả và tài nguyên tách biệt. Không lấp đầy filesystem dùng chung, cố tạo OOM hoặc gây nghẽn network để thử bài này.
+Use a lab environment, synthetic data, and isolated resources. Do not fill up a shared filesystem, intentionally trigger OOM, or saturate a shared network for this exercise.
 
-Chuẩn bị các kịch bản nhỏ:
+Prepare small scenarios:
 
-| Kịch bản | Điều muốn quan sát |
+| Scenario | What to observe |
 |---|---|
-| Tính toán có giới hạn | CPU theo host/container và latency |
-| Cấp phát nhỏ, có kiểm soát | Memory/GC khác với kết luận leak |
-| Đọc/ghi một tập file lab có giới hạn | Throughput, IOPS và ranh giới cache |
-| Tạo số file nhỏ hữu hạn | Bytes và inode là hai chiều khác nhau |
-| Gửi payload giả có kích thước biết trước | Bytes/giây, đơn vị và interface được chọn |
-| Restart lab đã có kế hoạch | Lifecycle, counter reset và dữ liệu cũ/mới |
+| Bounded computation | Host/container CPU and latency |
+| Small, controlled allocation | Memory/GC compared with a leak conclusion |
+| Reading/writing a bounded set of lab files | Throughput, IOPS, and cache boundaries |
+| Creating a finite number of small files | Bytes and inodes as two distinct dimensions |
+| Sending a synthetic payload of known size | Bytes/sec, units, and selected interface |
+| Planned lab restart | Lifecycle, counter resets, and old/new data |
 
-Với mỗi case, ghi:
+For each case, record:
 
 ```text
-Host/container/process và nguồn metric:
-Giới hạn tài nguyên:
-Workload và thời gian:
+Host/container/process and metric source:
+Resource limits:
+Workload and timing:
 Metric/unit/query/grouping:
-Kết quả ứng dụng:
-Thay đổi tài nguyên quan sát được:
-Điều chưa thể suy ra:
-Tài nguyên/file lab đã được dọn theo phạm vi:
+Application outcome:
+Observed resource changes:
+What cannot yet be inferred:
+Lab resources/files cleaned up within scope:
 ```
 
-Nếu metric không có do OS/runtime/configuration, ghi giới hạn thay vì tự thay một metric khác có tên gần giống mà chưa hiểu semantics.
+If a metric is missing due to OS/runtime/configuration, document the limitation rather than substituting a similarly named metric whose semantics you have not verified.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-check questions
 
-1. Host CPU thấp có loại trừ container thiếu CPU quota không?
-2. CPU request và limit trong môi trường container có cùng vai trò không?
-3. Vì sao load average không phải phần trăm CPU?
-4. RAM free thấp khác với memory pressure thế nào?
-5. Heap JVM có bằng toàn bộ memory process/container không?
-6. Vì sao một restart làm memory giảm chưa chứng minh ứng dụng đã được sửa?
-7. I/O throughput khác filesystem capacity ở đâu?
-8. Còn bytes nhưng hết inode có thể gây lỗi gì?
-9. Device utilization cao có tự chứng minh mọi storage đã hết năng lực không?
-10. Tại sao không cộng tùy ý bytes của NIC, bridge và container interface?
-11. Một network metric đã là bytes/giây có cần rate thêm chỉ vì tên có bytes không?
-12. Fleet average có thể che những tài nguyên cục bộ nào?
+1. Does low host CPU rule out a container running out of CPU quota?
+2. Do CPU request and limit play the same role in container environments?
+3. Why is load average not a CPU percentage?
+4. How does low free RAM differ from memory pressure?
+5. Does JVM heap equal total process/container memory?
+6. Why does a restart dropping memory not prove the application has been fixed?
+7. How does I/O throughput differ from filesystem capacity?
+8. What error can happen when bytes remain but inodes are exhausted?
+9. Does high device utilization automatically prove all storage is out of capacity?
+10. Why should you not arbitrarily sum bytes across NIC, bridge, and container interfaces?
+11. If a network metric is already in bytes/second, do you need to apply rate just because the name contains "bytes"?
+12. Which local resources can a fleet average hide?
 
-Hãy đọc mỗi số đo cùng thực thể, đơn vị, giới hạn và tác động lên workload. Khi nối đúng CPU, memory, disk I/O, network và filesystem với traces cùng logs, bạn có thể chuyển từ một biểu đồ bất thường tới giả thuyết vận hành có thể kiểm chứng.
+Read every measurement together with its entity, unit, limits, and workload impact. When you accurately connect CPU, memory, disk I/O, network, and filesystems with traces and logs, you can move from an anomalous chart to a testable operational hypothesis.

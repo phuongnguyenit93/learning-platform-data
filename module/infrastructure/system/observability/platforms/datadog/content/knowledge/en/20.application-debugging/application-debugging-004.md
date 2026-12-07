@@ -1,130 +1,130 @@
-# Dynamic Instrumentation và điều kiện bật tính năng
+# Dynamic Instrumentation and Enablement Prerequisites
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Có những lỗi chỉ xuất hiện trong một nhánh ít gặp, với một tổ hợp trạng thái mà logs hiện tại chưa ghi lại. Thêm log vào code rồi build và deploy có thể mất thời gian. Dynamic Instrumentation giúp đặt điểm quan sát vào ứng dụng đang chạy, theo khả năng của runtime và công cụ, để bổ sung dữ liệu phục vụ một câu hỏi điều tra cụ thể.
+Some bugs appear only on a rare branch with a specific combination of states that existing logs do not record. Adding log statements to code, building, and deploying can take considerable time. Dynamic Instrumentation lets you place observation points into a running application, according to runtime and tool capabilities, to capture additional data for a specific investigative question.
 
-Điều kiện quan trọng là ứng dụng đã có các thành phần và cấu hình cần thiết. Một biến bật tính năng chưa chứng minh probe đã hoạt động; một probe được tạo trong giao diện cũng chưa chứng minh code đã đi qua vị trí đó hoặc dữ liệu đã tới nơi xem.
+A critical prerequisite is that the application already has the required components and configuration in place. Setting an enablement flag does not prove a probe is active; creating a probe in the UI does not prove execution reached that location or that data reached the viewer.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích Dynamic Instrumentation bổ sung gì cho logs, APM và profiling.
-- Phân biệt bật capability, nhận cấu hình, cài probe, kích hoạt probe và nhận dữ liệu.
-- Kiểm tra điều kiện runtime, tracer, Remote Configuration, định danh và đường truyền.
-- Chọn vị trí, điều kiện và phạm vi capture phù hợp với giả thuyết điều tra.
-- Quản lý dữ liệu được thu cùng overhead và vòng đời của probe.
-- Nhận ra các nguyên nhân probe không có dữ liệu mà không thay đổi cấu hình một cách mù quáng.
+- Explain what Dynamic Instrumentation adds alongside logs, APM, and profiling.
+- Distinguish enabling the capability, receiving configuration, installing a probe, triggering a probe, and receiving data.
+- Verify runtime, tracer, Remote Configuration, identity, and transport prerequisites.
+- Choose target locations, conditions, and capture scopes suited to an investigation hypothesis.
+- Manage captured data alongside probe overhead and lifecycle.
+- Identify why a probe produces no data without blindly changing configurations.
 
-Khả năng của Dynamic Instrumentation thay đổi theo ngôn ngữ, runtime, phiên bản tracer/Agent và loại probe. Cần đối chiếu yêu cầu tương thích cùng quyền sử dụng của môi trường thực tế; không dùng một số phiên bản tối thiểu cố định cho mọi trường hợp.
+Dynamic Instrumentation capabilities vary by language, runtime, tracer/Agent version, and probe type. Check compatibility requirements and permissions in your actual environment rather than assuming one fixed minimum version across all cases.
 
-## 2. Dynamic Instrumentation giải quyết câu hỏi nào?
+## 2. What Questions Does Dynamic Instrumentation Solve?
 
-Giả sử một API đôi khi trả fallback dù dependency không có lỗi rõ trong trace. Bạn muốn biết ở một phương thức cụ thể:
+Suppose an API occasionally returns a fallback even though the dependency shows no obvious error in traces. At a specific method, you want to know:
 
 ```text
-Nhánh xử lý nào đã được chọn?
-Số lần thử hiện tại là bao nhiêu?
-Ngân sách thời gian còn lại có giá trị nào?
-Exception hoặc trạng thái tại điểm quan sát là gì?
+Which execution branch was selected?
+What is the current retry attempt count?
+What is the remaining time budget?
+What exception or state exists at the observation point?
 ```
 
-Một điểm quan sát động có thể bổ sung dữ liệu tại vị trí cần xem, với loại thu thập được runtime hỗ trợ. Tùy khả năng sản phẩm, probe có thể phục vụ ghi thông tin, đo hoặc bổ sung quan sát khác. Không mặc định mọi kiểu probe có cùng dữ liệu và vòng đời.
+A dynamic observation point can add data at the target location using collection types supported by the runtime. Depending on product capabilities, probes can log info, measure values, or add other observations. Do not assume every probe type shares the same data shape and lifecycle.
 
-Điểm khác biệt với sửa code là bạn có thể điều chỉnh quan sát trên tiến trình đã chuẩn bị sẵn, không cần phát hành lại ứng dụng chỉ để thêm điểm đó. Nhưng việc cài hoặc nâng tracer, bật cấu hình khởi động và đáp ứng điều kiện ban đầu vẫn có thể cần restart hoặc deploy.
+Unlike modifying code, you can adjust observations on an already prepared process without re-releasing the application just to add that point. However, installing or upgrading the tracer, enabling startup flags, and meeting baseline requirements may still require a restart or deployment.
 
-Dynamic Instrumentation không phải cơ chế tùy ý thay đổi logic nghiệp vụ. Nó cũng không nên được hiểu là debugger truyền thống dừng toàn bộ ứng dụng ở breakpoint. Tuy không chủ đích dừng luồng xử lý để người dùng thao tác từng bước, việc quan sát vẫn có chi phí và giới hạn.
+Dynamic Instrumentation is not a mechanism for arbitrarily altering business logic. Nor should it be treated like a traditional debugger that pauses the entire application at a breakpoint. Even without intentionally pausing threads for interactive stepping, observation still carries cost and limits.
 
-## 3. Đặt Dynamic Instrumentation cạnh các tín hiệu khác
+## 3. Placing Dynamic Instrumentation Alongside Other Signals
 
-| Công cụ hoặc tín hiệu | Câu hỏi chính | Khi nào cần thêm điểm quan sát động? |
+| Tool or Signal | Primary Question | When Do You Need Dynamic Observation? |
 |---|---|---|
-| Metrics | Tải, lỗi, latency và tài nguyên thay đổi thế nào? | Khi cần hiểu trạng thái code phía sau một thay đổi |
-| APM traces | Luồng xử lý và dependency nào liên quan? | Khi một span còn thiếu bối cảnh của một nhánh cụ thể |
-| Logs có sẵn | Ứng dụng đã ghi sự kiện gì? | Khi thông tin cần thiết chưa được ghi tại đúng điểm |
-| Continuous Profiler | Stack nào gắn với tài nguyên theo loại profile? | Khi cần giá trị hoặc trạng thái cụ thể mà profile không đo |
-| Dynamic Instrumentation | Điều gì được quan sát tại điểm code đã chọn? | Khi có giả thuyết rõ và có thể thu dữ liệu phạm vi hẹp |
+| Metrics | How do load, errors, latency, and resources change? | When you need the code state behind a shift |
+| APM traces | Which execution flow and dependencies are involved? | When a span lacks context from a specific branch |
+| Existing logs | What events did the application already emit? | When needed details were not logged at the right point |
+| Continuous Profiler | Which stacks correlate with resource usage per profile type? | When you need concrete values or states not measured by profiles |
+| Dynamic Instrumentation | What is observed at the selected code location? | When you have a clear hypothesis and can collect narrowly |
 
-Không dùng probe để thay thế mọi logs lâu dài. Nếu một thông tin cần cho vận hành thường xuyên, có thể cần đưa nó vào instrumentation hoặc code chính thức sau khi hiểu vấn đề.
+Do not use probes to replace all long-term logging. If certain data is needed for ongoing operations, consider moving it into formal instrumentation or code after understanding the issue.
 
-Cũng không đặt probe khắp nơi để tìm nguyên nhân một cách ngẫu nhiên. Dùng metrics và traces để thu hẹp service, version, thời điểm và công đoạn trước.
+Likewise, do not scatter probes everywhere to hunt randomly for causes. Use metrics and traces first to narrow down the `service`, `version`, timeframe, and processing stage.
 
-## 4. Các lớp điều kiện cần kiểm tra
+## 4. Layers of Prerequisites to Check
 
-Có thể chia điều kiện bật và sử dụng thành bốn lớp:
+Enablement and usage prerequisites can be divided into four layers:
 
-1. **Tổ chức và quyền:** tính năng khả dụng, người dùng có quyền phù hợp, phạm vi dữ liệu được quản lý.
-2. **Nền tảng thu thập:** tracer/Agent, đường mạng, cấu hình từ xa và gửi dữ liệu đáp ứng yêu cầu.
-3. **Tiến trình ứng dụng:** runtime tương thích, thành phần cần thiết được nạp, cấu hình bật có hiệu lực và metadata đúng.
-4. **Probe cùng workload:** mục tiêu tồn tại trong artifact, probe được cài, code đi qua và điều kiện capture được đáp ứng.
+1. **Organization and permissions:** feature availability, appropriate user permissions, and managed data scope.
+2. **Collection platform:** tracer/Agent, network paths, Remote Configuration, and data ingestion meeting requirements.
+3. **Application process:** compatible runtime, required components loaded, enablement configuration active, and accurate metadata.
+4. **Probe and workload:** target exists in the artifact, probe is installed, code executes past it, and capture conditions are met.
 
-Một lớp đúng không tự làm các lớp còn lại đúng. Ví dụ APM hoạt động chứng minh một phần đường telemetry, nhưng chưa đủ bảo đảm Remote Configuration hoặc Dynamic Instrumentation của process đó đã sẵn sàng.
+One layer working does not automatically make the others work. For example, functioning APM proves part of the telemetry path, but does not guarantee Remote Configuration or Dynamic Instrumentation is ready on that process.
 
-Trước khi sửa, xác định mình đang kiểm tra lớp nào. Điều này giúp tránh đổi version hoặc metadata khi nguyên nhân thật là code chưa chạy tới vị trí probe.
+Before making changes, identify which layer you are inspecting. This avoids tweaking `version` or metadata when the real reason is that execution never reached the probe location.
 
-## 5. Điều kiện runtime và tracer
+## 5. Runtime and Tracer Prerequisites
 
-Ghi lại tối thiểu:
+Record at minimum:
 
-| Thành phần | Câu hỏi cần trả lời |
+| Component | Questions to Answer |
 |---|---|
-| Ngôn ngữ và runtime | Có được hỗ trợ cho tính năng và loại probe cần dùng không? |
-| Phiên bản runtime | Có nằm trong phạm vi tương thích của triển khai không? |
-| Tracer hoặc thư viện liên quan | Phiên bản nào thực sự được nạp vào process? |
-| Cách khởi động | Thành phần instrumentation được nạp đúng lúc và đúng process chưa? |
-| Agent hoặc đường kết nối | Có đáp ứng yêu cầu của cấu hình đang sử dụng không? |
-| Framework và đóng gói | Có ảnh hưởng tới việc tìm class, method hoặc source location không? |
-| Artifact | Có đúng code/version mà bạn đang nhìn không? |
+| Language and runtime | Is it supported for the feature and probe type you need? |
+| Runtime version | Does it fall within the deployment's compatibility range? |
+| Tracer or related library | Which version is actually loaded in the process? |
+| Startup mechanism | Is instrumentation loaded at the right time and in the right process? |
+| Agent or connection path | Does it meet requirements for the configuration in use? |
+| Framework and packaging | Does it affect locating classes, methods, or source locations? |
+| Artifact | Does it match the exact code/version you are looking at? |
 
-Với Java, cần quan tâm JVM đang chạy artifact nào và Java tracer được nạp thực tế ra sao. Có file tracer trong container không chứng minh JVM đã dùng file đó. Một lệnh khởi động hoặc script wrapper khác có thể làm cấu hình mong muốn không tới process.
+For Java, pay attention to which artifact the JVM runs and how the Java tracer is actually attached. Having a tracer JAR inside a container does not prove the JVM used it. A different startup command or wrapper script can prevent the intended configuration from reaching the process.
 
-Không mặc định một integration tracing hỗ trợ framework đồng nghĩa mọi vị trí trong framework đều có thể đặt mọi loại probe. Class loading, runtime-generated code, tối ưu hóa hoặc giới hạn của loại probe có thể làm mục tiêu không phù hợp.
+Do not assume tracing support for a framework means every location in that framework supports every probe type. Class loading, runtime-generated code, optimizations, or probe-type limits can make a target unsuitable.
 
-Khi có nhiều process trong một workload, xác nhận đúng process phục vụ request cần điều tra. Một sidecar hoặc process quản trị hoạt động bình thường không chứng minh process ứng dụng đã có capability.
+When a workload runs multiple processes, verify the exact process serving the target requests. A healthy sidecar or admin process does not prove the application process has the capability enabled.
 
-## 6. Remote Configuration là đường điều khiển
+## 6. Remote Configuration Is the Control Plane
 
-Dynamic Instrumentation cần một cơ chế chuyển cấu hình điểm quan sát tới ứng dụng đang chạy theo thiết kế triển khai. Với cấu hình sử dụng Remote Configuration, phải kiểm tra toàn bộ đường nhận và áp dụng cấu hình, không chỉ đường gửi APM spans.
+Dynamic Instrumentation requires a mechanism to deliver probe configurations to the running application per deployment design. For setups using Remote Configuration, check the entire config delivery and application path, not just APM span shipping.
 
 ```mermaid
 flowchart LR
-    U[Người vận hành tạo cấu hình probe] --> C[Hệ thống cấu hình]
-    C --> R[Đường Remote Configuration được hỗ trợ]
-    R --> A[Thành phần instrumentation trong ứng dụng]
-    A --> P[Probe được áp dụng tại mục tiêu]
-    P --> T[Dữ liệu quan sát]
-    T --> V[Nơi xem và điều tra]
+    U[Operator creates probe config] --> C[Configuration system]
+    C --> R[Supported Remote Configuration path]
+    R --> A[Instrumentation component in application]
+    A --> P[Probe applied at target]
+    P --> T[Observation data]
+    T --> V[Viewer and investigation UI]
 ```
 
-Sơ đồ ở mức khái niệm; Agent, endpoint và đường vận chuyển cụ thể phụ thuộc môi trường. Không suy ra tất cả dữ liệu đều dùng cùng một endpoint hoặc một cơ chế gửi giống spans.
+This diagram is conceptual; exact Agents, endpoints, and transport mechanisms depend on the environment. Do not infer that all telemetry shares one endpoint or the same shipping path as spans.
 
-Các câu hỏi thực tế gồm:
+Practical questions include:
 
-- Cấu hình từ xa có được bật ở những thành phần cần thiết không?
-- Có đúng organization, site và môi trường không?
-- Proxy, TLS, firewall và routing có cho phép các kết nối cần thiết không?
-- Thành phần trung gian có đủ phiên bản và cấu hình không?
-- Process có nhận và báo trạng thái áp dụng probe không?
+- Is Remote Configuration enabled on all required components?
+- Are organization, Datadog site, and environment correct?
+- Do proxies, TLS, firewalls, and routing allow the required connections?
+- Are intermediate components at sufficient versions and properly configured?
+- Does the process receive and report probe application status?
 
-Không đưa API key hoặc token vào logs để kiểm tra kết nối. Dùng trạng thái và thông tin chẩn đoán được phép, chỉ chia sẻ các trường cần cho vấn đề.
+Do not place API keys or tokens into logs to test connectivity. Use permitted status and diagnostic information, sharing only fields needed for troubleshooting.
 
-## 7. Đường dữ liệu quan sát là một điều kiện riêng
+## 7. The Observation Data Path Is a Separate Prerequisite
 
-Nhận probe thành công chưa chứng minh dữ liệu capture đã tới backend. Sau khi code chạy, dữ liệu có thể còn qua buffer, giới hạn, bước xử lý hoặc đường vận chuyển riêng.
+Successful probe delivery does not prove captured data reached the backend. Once code runs, data still passes through buffers, limits, processing steps, or a dedicated transport path.
 
-Vì vậy hãy tách:
+Therefore separate:
 
 ```text
-Đường điều khiển: cấu hình probe tới ứng dụng.
-Đường dữ liệu: thông tin quan sát từ ứng dụng tới nơi truy vấn.
+Control path: probe configuration to the application.
+Data path: observation output from the application to the query UI.
 ```
 
-Nếu đường điều khiển hỏng, probe có thể không được áp dụng. Nếu đường dữ liệu hỏng, probe có thể đã hit nhưng bạn chưa nhìn thấy dữ liệu. Hai tình huống cần bằng chứng và hướng xử lý khác nhau.
+If the control path fails, the probe may never be applied. If the data path fails, the probe may hit without visible data. Both scenarios require different evidence and remediation.
 
-Cũng cần kiểm tra độ trễ thu/gửi, khoảng thời gian tìm kiếm và quyền xem dữ liệu. Mở rộng time range có thể giúp tìm dữ liệu đến trễ, nhưng không nên dùng nó thay cho kiểm tra lỗi vận chuyển.
+Also check collection/shipping latency, search time range, and data read permissions. Widening the time range can reveal delayed data, but should not substitute for investigating transport errors.
 
-## 8. Định danh phải trỏ đúng workload
+## 8. Identity Tags Must Point to the Right Workload
 
-Dùng `service`, `env`, `version` nhất quán để chọn ứng dụng và đối chiếu với traces/logs. Ví dụ cấu hình định danh cho một triển khai Java hỗ trợ các biến tương ứng:
+Use `service`, `env`, and `version` consistently to select the application and correlate with traces/logs. Example identity settings for a Java deployment supporting these variables:
 
 ```text
 DD_SERVICE=checkout-api
@@ -133,319 +133,319 @@ DD_VERSION=checkout-42
 DD_DYNAMIC_INSTRUMENTATION_ENABLED=true
 ```
 
-Đây là ví dụ một phần cấu hình, không phải lệnh bật hoàn chỉnh cho mọi môi trường. Cần xác nhận runtime/tracer hỗ trợ biến, thứ tự ưu tiên cấu hình và các điều kiện còn lại. Một số thay đổi cấu hình ban đầu có thể cần restart theo cách triển khai.
+This is a partial configuration example, not a complete enablement command for all environments. Verify that the runtime/tracer supports the variables, configuration precedence, and remaining prerequisites. Some startup changes may require a restart depending on deployment method.
 
-Không có API key trong ví dụ ứng dụng. Vị trí quản lý thông tin xác thực và cấu hình Agent phải theo kiến trúc đang dùng, không sao chép secret vào code hoặc thông điệp probe.
+There is no API key in the application example. Credential management and Agent configuration must follow your architecture—never copy secrets into code or probe messages.
 
-Trong rollout, cùng service có thể có nhiều version. Nếu vị trí code chỉ tồn tại ở checkout-42 nhưng probe nhắm cả checkout-41, trạng thái và dữ liệu giữa các instance có thể khác. Chọn phạm vi hẹp trước khi mở rộng.
+During a rollout, the same service may run multiple versions. If a code location exists only in `checkout-42` while a probe targets `checkout-41` as well, status and output across instances will differ. Scope narrowly before expanding.
 
-Version phải khớp artifact thật. Một tag version mới trên process chạy code cũ có thể khiến bạn đặt probe theo source không tồn tại.
+`version` must match the actual artifact. Putting a new `version` tag on a process running old code can cause you to target nonexistent source locations.
 
-## 9. Quyền sử dụng và quyền xem dữ liệu
+## 9. Usage Permissions and Data Read Permissions
 
-Tạo điểm quan sát và đọc dữ liệu mà điểm đó thu là hai năng lực có thể cần quản lý riêng. Người dùng cần quyền phù hợp với thao tác và phạm vi service mà họ phụ trách.
+Creating observation points and reading the captured data are two capabilities that may require separate governance. Users need permissions matching both their actions and the services they own.
 
-Các việc cần xác nhận trong tổ chức:
+Confirm within your organization:
 
-- Ai được tạo, sửa, bật và vô hiệu hóa probe?
-- Ai được đọc dữ liệu quan sát?
-- Môi trường hoặc service nào được phép sử dụng?
-- Dữ liệu được lưu và truy cập theo chính sách nào?
-- Có theo dõi thay đổi cấu hình và người chịu trách nhiệm không?
+- Who is allowed to create, edit, enable, and disable probes?
+- Who is allowed to read captured observation data?
+- Which environments or services are permitted for use?
+- Under what policies is captured data stored and accessed?
+- Are configuration changes audited with clear ownership?
 
-Tên role, permission và gói sản phẩm phải theo cấu hình Datadog đang áp dụng. Không nên dựa vào tên một role ở tổ chức khác để kết luận người dùng hiện tại có quyền.
+Exact role names, permissions, and product tiers depend on your active Datadog setup. Do not rely on a role name from another organization to conclude the current user has access.
 
-Một probe có thể làm lộ trạng thái mà logs thông thường chưa ghi. Vì vậy, quyền xem log hiện tại không tự giải thích toàn bộ phạm vi dữ liệu mới sẽ được thu. Xác định dữ liệu cần thiết trước khi chọn capture rộng.
+A probe can expose runtime state not written by normal logs. Hence, current log-read permissions do not automatically cover the full scope of newly captured data. Define required data before choosing broad captures.
 
-## 10. Source, symbol và vị trí code
+## 10. Source, Symbols, and Code Locations
 
-Một probe theo method hoặc theo vị trí source cần ánh xạ được tới code thực sự chạy. Điều cần kiểm tra phụ thuộc runtime và loại probe:
-
-```text
-Tên class/module có đúng không?
-Method có overload hoặc chữ ký cần phân biệt không?
-Line number có thuộc đúng artifact/version không?
-Class đã được load hoặc mục tiêu có sẵn theo cơ chế hỗ trợ chưa?
-Thông tin debug/symbol cần thiết có được giữ không?
-Code có được sinh, đổi tên, tối ưu hoặc đóng gói khác không?
-```
-
-Source trong nhánh hiện tại của repository có thể khác code production. Một số dòng ở version mới có thể không tồn tại ở version cũ. Dùng artifact và thông tin build để chọn đúng vị trí.
-
-Có symbol hoặc line mapping không bảo đảm mọi biến cục bộ đều có thể đọc ở mọi điểm. Tối ưu hóa, phạm vi biến và giới hạn capture có thể ảnh hưởng dữ liệu sẵn có. Nếu thiếu một biến, đừng lập tức suy ra probe không chạy.
-
-Nếu dùng probe theo method, kiểm tra method được gọi ở đường xử lý mong muốn. Một wrapper hoặc proxy có thể làm bạn nhìn nhầm lớp ngoài trong khi logic thật nằm ở chỗ khác.
-
-## 11. Chọn probe từ một giả thuyết
-
-Ví dụ câu hỏi tốt:
-
-> Trong version checkout-42, nhánh fallback có được chọn vì ngân sách thời gian còn lại đã hết trước khi gọi inventory không?
-
-Câu hỏi này gợi ý dữ liệu tối thiểu:
-
-- Version và thao tác.
-- Mã nhánh xử lý ổn định.
-- Ngân sách thời gian hoặc trạng thái quyết định nếu biến đó sẵn có.
-- Số lần thử nếu cần.
-
-Không cần thu toàn bộ request body, đối tượng người dùng hoặc mọi field của đơn hàng để trả lời câu hỏi đó.
-
-Một kế hoạch probe nên nêu:
+A method or source-location probe must map accurately to actually executing code. Checks depend on runtime and probe type:
 
 ```text
-Vị trí:
-Phạm vi service/env/version:
-Điều kiện quan sát:
-Dữ liệu cần thu:
-Giới hạn tần suất hoặc lượng dữ liệu:
-Thời gian dự kiến sử dụng:
-Dấu hiệu đủ để trả lời câu hỏi:
-Cách vô hiệu hóa và người chịu trách nhiệm:
+Are the class/module names exact?
+Does the method have overloads or a signature to disambiguate?
+Does the line number belong to the exact artifact/version?
+Has the class loaded or is the target available via supported mechanisms?
+Is required debug/symbol information preserved?
+Was the code generated, renamed, optimized, or packaged differently?
 ```
 
-Nếu chưa nêu được điều gì sẽ xác nhận hoặc bác bỏ giả thuyết, hãy tiếp tục thu hẹp bằng traces và metrics trước khi tạo probe.
+Source on the repository's current branch may differ from production code. Lines in a newer version may not exist in an older version. Use the artifact and build metadata to pick the exact location.
 
-## 12. Điều kiện, giới hạn thu và chi phí không phải một thứ
+Having symbol or line mappings does not guarantee every local variable is readable at every point. Optimizations, variable scoping, and capture limits affect available data. If a variable is missing, do not immediately assume the probe did not run.
 
-Một probe có thể có điều kiện chỉ thu khi trạng thái phù hợp và có giới hạn tần suất hoặc lượng dữ liệu theo khả năng sản phẩm. Cần hiểu các cơ chế này áp dụng ở bước nào.
+If using a method probe, verify the method is invoked on the expected execution path. Wrappers or proxies can mislead you into targeting an outer layer while the real logic sits elsewhere.
 
-Phân biệt:
+## 11. Selecting a Probe From a Hypothesis
 
-- Code đi qua điểm probe bao nhiêu lần.
-- Điều kiện được đánh giá bao nhiêu lần.
-- Bao nhiêu lần được phép capture.
-- Bao nhiêu bản ghi được xếp hàng và gửi.
-- Bao nhiêu bản ghi cuối cùng truy vấn được.
+Example of a well-formed question:
 
-Giới hạn số bản ghi không có nghĩa overhead bằng không ở những lần không ghi. Probe có thể vẫn phải kiểm tra điều kiện hoặc làm công việc khác trước khi quyết định bỏ capture, tùy implementation.
+> In version `checkout-42`, was the fallback branch chosen because remaining time budget ran out before calling inventory?
 
-Đừng dùng một biểu thức phức tạp trên đường nóng chỉ vì kết quả chỉ ghi ít lần. Dùng ngôn ngữ biểu thức và thao tác được hỗ trợ, tránh giả định có thể gọi tùy ý mọi phương thức hoặc thực thi mã nghiệp vụ trong probe.
+This question suggests minimal data:
 
-Nếu môi trường có TTL hoặc cơ chế tự hết hạn, xác nhận nó thực sự áp dụng cho loại probe đó. Không mặc định mọi probe sẽ tự biến mất sau một thời gian cố định.
+- `version` and operation.
+- Stable branch code.
+- Remaining time budget or decision state if available.
+- Retry attempt count if needed.
 
-## 13. Capture tối thiểu và giới hạn đối tượng
+You do not need to capture the entire request body, user object, or every order field to answer that question.
 
-Dữ liệu tại runtime có thể rất lớn hoặc nhạy cảm. Một object graph có thể dẫn tới request, session, token, payload hoặc nhiều collection. Chọn giới hạn capture phù hợp với câu hỏi và khả năng công cụ.
+A probe plan should specify:
 
-Các chiều cần kiểm soát nếu được hỗ trợ:
+```text
+Location:
+Service/env/version scope:
+Observation condition:
+Data to capture:
+Rate or volume limit:
+Expected active duration:
+Signal sufficient to answer the question:
+Disable method and responsible owner:
+```
 
-| Chiều | Vì sao cần giới hạn |
+If you cannot yet state what would confirm or refute the hypothesis, narrow down further with traces and metrics before creating a probe.
+
+## 12. Conditions, Capture Limits, and Cost Are Distinct
+
+A probe may have a condition to capture only when state matches and a rate or data limit per product capabilities. Understand at which step each mechanism applies.
+
+Distinguish:
+
+- How many times code passes the probe point.
+- How many times the condition is evaluated.
+- How many times capture is permitted.
+- How many records are queued and shipped.
+- How many records are ultimately queryable.
+
+Limiting record count does not mean zero overhead on skipped evaluations. The probe may still evaluate conditions or perform checks before deciding not to capture, depending on implementation.
+
+Do not place complex expressions on a hot path merely because output is emitted infrequently. Use the supported expression language and operations, avoiding assumptions that arbitrary methods or business logic can run inside a probe.
+
+If your environment has TTLs or auto-expiration, verify it actually applies to that probe type. Do not assume every probe disappears automatically after a fixed interval.
+
+## 13. Minimal Capture and Object Limits
+
+Runtime data can be huge or sensitive. An object graph can traverse into requests, sessions, tokens, payloads, or large collections. Pick capture limits matching your question and tool capabilities.
+
+Dimensions to control when supported:
+
+| Dimension | Why Limit It |
 |---|---|
-| Độ sâu đối tượng | Tránh đi quá xa khỏi trạng thái cần điều tra |
-| Số phần tử collection | Tránh thu toàn bộ danh sách lớn |
-| Độ dài chuỗi | Giảm payload và rủi ro ghi dữ liệu không cần thiết |
-| Trường/biến thu thập | Chỉ lấy giá trị cần trả lời giả thuyết |
-| Tần suất | Tránh tạo lượng dữ liệu lớn trên đường nóng |
-| Thời gian hoạt động | Giữ probe đúng vòng đời điều tra |
+| Object depth | Avoid traversing too far beyond relevant state |
+| Collection item count | Avoid capturing huge lists in full |
+| String length | Reduce payload size and risk of capturing unwanted data |
+| Fields/variables captured | Capture only values needed to test the hypothesis |
+| Frequency | Prevent high data volume on hot paths |
+| Active duration | Keep probe aligned with investigation lifecycle |
 
-Tên và phạm vi các thiết lập cụ thể cần theo runtime. Không coi mọi giới hạn là luôn có sẵn hoặc là bảo đảm tuyệt đối rằng không dữ liệu nhạy cảm nào có thể đi ra.
+Exact setting names and ranges depend on the runtime. Do not treat limits as universally available or as an absolute guarantee that no sensitive data can escape.
 
-Trước hết dùng dữ liệu giả trong staging để xem một bản ghi thực tế gồm những gì. Kiểm tra cả message, metadata, stack và object được thu, không chỉ các biến đã chọn trong giao diện.
+First test with synthetic data in staging to inspect what an actual record contains. Check the message, metadata, stack, and captured objects—not just the variable names selected in the UI.
 
-## 14. Từ probe được tạo tới dữ liệu nhìn thấy
+## 14. From Probe Creation to Visible Data
 
-Một mô hình trạng thái hữu ích để chẩn đoán là:
-
-```text
-Đã khai báo
-    → cấu hình hợp lệ
-    → được phân phối
-    → process nhận
-    → mục tiêu được cài instrumentation
-    → code đi qua
-    → điều kiện và giới hạn cho phép capture
-    → dữ liệu được gửi
-    → dữ liệu hiển thị trong phạm vi truy vấn
-```
-
-Đây là mô hình tư duy, không phải danh sách nhãn trạng thái chính xác trên mọi giao diện Datadog.
-
-Nếu probe đang chờ mục tiêu hoặc class được load theo cơ chế hỗ trợ, chưa chắc là lỗi vĩnh viễn. Nếu code không đi qua vị trí đó trong workload thử nghiệm, việc không có bản ghi có thể đúng.
-
-Ngược lại, trạng thái “đã tạo” chỉ chứng minh cấu hình tồn tại ở phía điều khiển. Cần trạng thái process và dữ liệu thực tế để xác nhận điều tra đã có bằng chứng.
-
-Không sửa nhiều lớp cùng lúc. Xác định bước cuối đã có bằng chứng rồi kiểm tra bước kế tiếp; cách này thường rõ hơn việc liên tục tắt/bật toàn bộ tính năng.
-
-## 15. Liên kết với trace và bối cảnh bất đồng bộ
-
-Dữ liệu quan sát động có thể được liên kết với APM hoặc logs theo khả năng runtime và cấu hình. Nếu điểm quan sát chạy khi context tracing phù hợp đang active, integration có thể cung cấp liên hệ hữu ích để đi tới lần xử lý liên quan.
-
-Nhưng không nên giả định mọi capture đều có trace ID:
-
-- Code có thể là công việc nền không có entry span.
-- Context có thể chưa được tiếp nối qua Executor hoặc reactive boundary.
-- Loại probe hoặc integration có thể không cung cấp liên kết như kỳ vọng.
-- Trace có thể không còn tìm được theo chính sách thu thập hoặc lưu giữ.
-
-Không có trace liên kết không tự chứng minh probe sai. Trước hết kiểm tra code path và trạng thái capture. Ngược lại, cùng service và cùng thời gian không đủ để gán một snapshot cho một request cụ thể.
-
-Không gắn trace ID thủ công từ request trước vào biến toàn cục để “sửa” correlation. Context phải theo đúng lần thực thi và được cleanup khi worker tái sử dụng.
-
-## 16. Đánh giá overhead theo workload
-
-Ngay cả khi không deploy lại code, instrumentation vẫn tác động vào tiến trình. Mức ảnh hưởng phụ thuộc vị trí probe, tần suất hit, điều kiện, dữ liệu capture, serialization, buffering và môi trường.
-
-Theo dõi trước và sau:
-
-- Latency cùng tail latency của đường xử lý liên quan.
-- Lỗi, timeout và kết quả nghiệp vụ.
-- CPU, bộ nhớ, allocation và GC.
-- Throughput cùng queue/pool nếu workload dùng chúng.
-- Lượng dữ liệu quan sát, độ trễ gửi và các lỗi thu thập.
-
-Dùng cùng nhóm workload để so sánh. CPU tăng đồng thời traffic tăng không đủ quy cho probe; nhưng cũng không nên bỏ qua dấu hiệu hồi quy chỉ vì công cụ được thiết kế để sử dụng trong vận hành.
-
-Bắt đầu với một mục tiêu hẹp và lượng dữ liệu nhỏ. Nếu cần mở rộng, làm theo câu hỏi mới và đo tác động. Không dùng một tỷ lệ overhead được thấy ở ứng dụng khác làm bảo đảm cho ứng dụng hiện tại.
-
-## 17. Vòng đời vô hiệu hóa và dọn probe
-
-Một probe nên có người chịu trách nhiệm và điều kiện kết thúc. Sau khi trả lời câu hỏi, vô hiệu hóa hoặc xóa theo cơ chế được hỗ trợ và kiểm tra trạng thái áp dụng tới các process liên quan.
-
-Phân biệt:
+A helpful diagnostic state model is:
 
 ```text
-Đã yêu cầu vô hiệu hóa.
-Process đã nhận và áp dụng thay đổi.
-Không còn capture mới theo điều kiện kiểm chứng.
-Dữ liệu đã gửi trước đó vẫn theo chính sách lưu giữ.
+Declared
+    → valid configuration
+    → distributed
+    → received by process
+    → target instrumented
+    → code executed through target
+    → condition and limits allow capture
+    → data transmitted
+    → data visible in query scope
 ```
 
-Có thể có độ trễ truyền cấu hình hoặc dữ liệu đang nằm trong buffer. Vì vậy, một bản ghi xuất hiện sau thao tác tắt cần được đọc timestamp và nguồn, không lập tức kết luận probe vẫn đang thu tại thời điểm hiện tại.
+This is a mental model, not an exact list of status labels across every Datadog UI.
 
-Xóa probe không tự xóa toàn bộ dữ liệu đã được lưu. Quản lý dữ liệu lịch sử là việc riêng theo khả năng sản phẩm và chính sách tổ chức.
+If a probe is waiting for a target or class to load via supported mechanisms, it is not necessarily a permanent failure. If test traffic does not pass through that location, having zero records can be expected.
 
-Nếu thông tin cần giữ lâu dài, chuyển phát hiện thành thay đổi code hoặc instrumentation chính thức có kiểm soát. Probe tạm thời không nên trở thành một dependency âm thầm của quy trình vận hành.
+Conversely, a "created" status proves only that configuration exists on the control plane. You need process status and actual output to verify the investigation has evidence.
 
-## 18. Bảng điều tra khi chưa có dữ liệu
+Do not change multiple layers at once. Find the last step with solid evidence and inspect the next step; this is usually clearer than repeatedly toggling the entire feature off and on.
 
-| Hiện tượng | Lớp cần kiểm tra trước |
+## 15. Correlating With Traces and Asynchronous Context
+
+Dynamic observation data can correlate with APM or logs depending on runtime and configuration. When an observation point executes inside an active tracing context, integration can link directly to the associated execution.
+
+However, do not assume every capture carries a Trace ID:
+
+- Code may run in background jobs without an entry span.
+- Context might not propagate across `Executor` or reactive boundaries.
+- The probe type or integration may not provide expected linking.
+- The trace might not be retained under collection or retention policies.
+
+Lacking a linked trace does not prove the probe is broken. First inspect the code path and capture status. Conversely, matching `service` and timestamp is not enough to assign a snapshot to a specific request.
+
+Never manually copy a previous request's Trace ID into a global variable to "fix" correlation. Context must belong to the actual execution and be cleaned up when workers are reused.
+
+## 16. Evaluating Overhead by Workload
+
+Even without redeploying code, instrumentation affects the process. Impact depends on probe placement, hit frequency, conditions, captured data, serialization, buffering, and environment.
+
+Monitor before and after:
+
+- Latency and tail latency of the relevant execution path.
+- Errors, timeouts, and business outcomes.
+- CPU, memory, allocations, and GC.
+- Throughput plus queues/pools if the workload uses them.
+- Observation data volume, shipping delay, and collection errors.
+
+Compare against the same workload cohort. Rising CPU during rising traffic cannot be blamed solely on the probe; yet regressions should never be ignored simply because the tool is built for production use.
+
+Start with a narrow target and small data volume. When expanding, follow new questions and measure impact. Never cite an overhead percentage observed on another application as a guarantee for the current one.
+
+## 17. Disabling and Cleaning Up Probes
+
+A probe should have a responsible owner and termination criteria. Once the question is answered, disable or delete it via supported mechanisms and verify application status across relevant processes.
+
+Distinguish:
+
+```text
+Disable requested.
+Process received and applied the change.
+No new captures occur under verification checks.
+Previously shipped data remains subject to retention policy.
+```
+
+Configuration propagation latency or buffered records may remain. Therefore, inspect the timestamp and source of a record appearing after disabling rather than immediately concluding the probe is still capturing now.
+
+Deleting a probe does not delete already stored historical data. Managing historical data is separate under product features and organizational policies.
+
+If the information is needed long-term, convert findings into controlled code changes or formal instrumentation. Temporary probes must not become silent dependencies in operational workflows.
+
+## 18. Troubleshooting Matrix When Data Is Missing
+
+| Symptom | Layer to Check First |
 |---|---|
-| Không thấy tính năng hoặc không tạo được probe | Khả dụng sản phẩm, quyền và phạm vi tổ chức |
-| Có APM nhưng process không nhận probe | Capability của runtime/tracer, cấu hình từ xa và đường điều khiển |
-| Probe nhắm sai ứng dụng | Service/env/version và process thật |
-| Không tìm thấy class/method/line | Artifact, source mapping, tên mục tiêu và giới hạn runtime |
-| Probe được cài nhưng không có capture | Workload có đi qua không, điều kiện và giới hạn thu |
-| Có capture nhưng thiếu biến | Phạm vi biến, tối ưu hóa, symbol và cấu hình capture |
-| Có dấu hiệu hit nhưng chưa thấy dữ liệu | Đường gửi, buffer, giới hạn, thời gian truy vấn và quyền xem |
-| Chỉ một số instance hoạt động | Rollout, version tracer, cấu hình hoặc artifact không đồng nhất |
-| Dữ liệu không nối trace | Context tại vị trí chạy và khả năng association |
-| Latency hoặc GC tăng sau probe | Tần suất hit, biểu thức, lượng capture và tải thực tế |
+| Feature missing or unable to create probe | Product availability, permissions, and org scope |
+| APM works but process does not receive probe | Runtime/tracer capability, Remote Configuration, and control path |
+| Probe targets wrong application | `service`/`env`/`version` and actual process |
+| Class/method/line not found | Artifact, source mapping, target name, and runtime limits |
+| Probe installed but zero captures | Whether workload executes path, conditions, and capture limits |
+| Captures occur but variables missing | Variable scope, optimizations, symbols, and capture settings |
+| Hit signs present but no visible data | Transport path, buffers, limits, query timeframe, and read permissions |
+| Only some instances work | Rollout, tracer versions, config, or inconsistent artifacts |
+| Data does not link to traces | Active context at execution point and association capability |
+| Latency or GC spikes after probe | Hit frequency, expressions, capture size, and actual load |
 
-Không dùng một trạng thái chung như “Agent healthy” để thay thế mọi kiểm tra. Agent khỏe là bằng chứng có ích nhưng không mô tả đầy đủ vị trí code, điều kiện capture hoặc quyền truy vấn của người dùng.
+Do not let a generic status like "Agent healthy" replace targeted checks. A healthy Agent is useful evidence, yet says nothing about code locations, capture conditions, or user query permissions.
 
-## 19. Tình huống: biến bật đúng nhưng probe chưa active
+## 19. Scenario: Flag Enabled Correctly Yet Probe Stays Inactive
 
-Một service Java ở staging có cấu hình bật Dynamic Instrumentation. APM spans vẫn gửi bình thường. Người vận hành tạo probe ở một method mới nhưng không nhận dữ liệu.
+A Java service in staging has Dynamic Instrumentation enabled. APM spans arrive normally. An operator creates a probe on a new method, yet sees no data.
 
-Kiểm tra có thứ tự cho thấy:
+Ordered checks show:
 
-1. Metadata service/env đúng nhưng version trên một số instance vẫn là checkout-41.
-2. Method chỉ tồn tại ở checkout-42.
-3. Các request thử chủ yếu đi vào instance cũ.
-4. Một instance mới có mục tiêu đúng nhưng chưa nhận được cấu hình từ xa do cấu hình kết nối khác.
+1. `service`/`env` metadata matches, but some instances still run `checkout-41`.
+2. The method exists only in `checkout-42`.
+3. Test requests mostly hit the older instances.
+4. One new instance has the right target, yet did not receive Remote Configuration due to differing connection settings.
 
-Có hai điều kiện chưa đáp ứng: workload chưa tới code phù hợp và đường điều khiển chưa đồng nhất. Chỉ đổi biến bật tính năng thêm lần nữa không giải quyết được.
+Two prerequisites failed: workload never reached the right code, and the control plane was inconsistent. Toggling the enablement variable again will not fix this.
 
-Sau khi chọn đúng version, xác nhận phân phối cấu hình và gửi request có kiểm soát tới đường xử lý, dữ liệu mới bắt đầu có ý nghĩa. Kết luận phải ghi rõ instance và phạm vi đã kiểm chứng, tránh suy ra toàn bộ fleet đều sẵn sàng từ một bản ghi.
+Only after targeting the right version, verifying config distribution, and sending controlled requests along the path does meaningful data appear. Conclusions must state the verified instances and scope rather than claiming the whole fleet is ready from one record.
 
-## 20. Tình huống: probe có dữ liệu nhưng chưa trả lời câu hỏi
+## 20. Scenario: Probe Produces Data Yet Fails to Answer the Question
 
-Một probe thu toàn bộ object ở đầu phương thức xác nhận đơn hàng. Dữ liệu rất lớn, khó đọc, nhưng vẫn không cho biết vì sao nhánh fallback được chọn vì quyết định xảy ra ở một đoạn sau.
+A probe captures the entire order object at the entry of the confirmation method. Output is massive and hard to read, yet still does not show why the fallback branch was taken because that decision happens later.
 
-Cách cải thiện:
+Improvements:
 
-- Chuyển điểm quan sát tới ranh giới quyết định phù hợp.
-- Chỉ thu mã nhánh, số lần thử và trạng thái ngân sách thời gian nếu có sẵn.
-- Giới hạn phạm vi version và điều kiện để tập trung trường hợp cần xem.
-- Đối chiếu với trace của dependency cùng kết quả request.
-- Kiểm tra overhead và dừng probe khi đã có đủ bằng chứng.
+- Move the observation point to the appropriate decision boundary.
+- Capture only branch code, attempt count, and remaining time budget if available.
+- Narrow `version` and conditions to focus on target cases.
+- Correlate with dependency traces and request outcomes.
+- Check overhead and disable the probe once evidence suffices.
 
-Thu nhiều dữ liệu hơn không tự làm chẩn đoán tốt hơn. Một capture nhỏ đúng vị trí thường dễ kiểm chứng hơn một object graph lớn thiếu quan hệ với giả thuyết.
+Capturing more data does not automatically improve diagnostics. A small capture in the right place is usually far easier to verify than a huge object graph unrelated to the hypothesis.
 
-## 21. Bài thực hành bật capability và kiểm chứng probe
+## 21. Hands-On Exercise: Enabling Capability and Verifying Probes
 
-Dùng môi trường lab, dữ liệu giả và một phương thức đơn giản đã biết đường gọi. Giữ giới hạn tải nhỏ để mục tiêu là kiểm tra cơ chế, không phải thử sức chịu tải.
+Use a lab environment, synthetic data, and a simple method with a known call path. Keep load low so the exercise tests mechanics rather than load capacity.
 
-Thực hiện:
+Steps:
 
-1. Ghi runtime, tracer, Agent hoặc đường kết nối, artifact và metadata.
-2. Xác nhận tính năng cùng loại probe được hỗ trợ trong tổ hợp đó.
-3. Áp dụng cấu hình bật theo cơ chế triển khai và kiểm chứng ở process.
-4. Xác nhận đường cấu hình từ xa cùng đường dữ liệu.
-5. Tạo một probe hẹp tại method hoặc vị trí hợp lệ, chỉ thu giá trị giả cần thiết.
-6. Gửi một số lần gọi bình thường và một trường hợp thỏa điều kiện capture.
-7. Kiểm tra trạng thái áp dụng, bản ghi nhận được và các trường thực tế.
-8. So sánh một số chỉ số ứng dụng trước/sau trong cùng workload nhỏ.
-9. Vô hiệu hóa probe, xác nhận thay đổi tới process và không còn capture mới theo cách kiểm tra phù hợp.
+1. Record runtime, tracer, Agent or connection path, artifact, and metadata.
+2. Confirm the feature and probe type are supported in that combination.
+3. Apply enablement config per deployment workflow and verify at the process level.
+4. Verify both the Remote Configuration path and the data path.
+5. Create a narrow probe at a valid method or location, capturing only necessary synthetic values.
+6. Send normal calls alongside one case matching the capture condition.
+7. Inspect applied status, received records, and actual fields.
+8. Compare key application metrics before/after under the same small workload.
+9. Disable the probe, confirm the change reached the process, and verify no new captures occur under appropriate checks.
 
-Ghi riêng từng kết quả:
+Record each result separately:
 
 ```text
-Capability có hiệu lực:
-Cấu hình probe được process nhận:
-Mục tiêu được cài:
-Code đã đi qua:
-Điều kiện/giới hạn cho phép thu:
-Dữ liệu tới nơi xem:
-Dữ liệu đủ trả lời câu hỏi:
-Probe đã được dọn:
+Capability active:
+Probe config received by process:
+Target instrumented:
+Code executed past point:
+Conditions/limits allowed capture:
+Data reached viewer:
+Data sufficient to answer question:
+Probe cleaned up:
 ```
 
-Nếu dừng ở một bước, ghi bằng chứng và điều kiện còn thiếu. Không đánh dấu mọi bước thành công chỉ vì giao diện cho tạo probe.
+If stopped at any step, document the evidence and missing prerequisite. Never mark all steps passed simply because the UI allowed creating the probe.
 
-## 22. Mẫu kế hoạch quan sát động
+## 22. Dynamic Observation Plan Template
 
 ```text
-Câu hỏi và giả thuyết:
+Question and hypothesis:
 Service / env / version:
-Artifact và source tương ứng:
-Runtime / tracer / Agent hoặc đường kết nối:
-Khả năng tương thích đã xác nhận:
+Matching artifact and source:
+Runtime / tracer / Agent or connection path:
+Verified compatibility:
 
-Điều kiện nền:
-Capability có hiệu lực:
-Remote Configuration hoạt động:
-Đường dữ liệu hoạt động:
-Quyền thao tác / quyền đọc:
+Baseline prerequisites:
+Capability active:
+Remote Configuration working:
+Data path working:
+Action / read permissions:
 
 Probe:
-Loại và vị trí:
-Phạm vi instance/version:
-Điều kiện:
-Giá trị cần thu:
-Giới hạn và thời gian sử dụng:
-Dữ liệu cần tránh:
+Type and location:
+Instance/version scope:
+Condition:
+Values to capture:
+Limits and active duration:
+Data to avoid:
 
-Kiểm chứng:
-Cách tạo workload:
-Bằng chứng apply/hit/capture/delivery:
-Metrics đánh giá overhead:
-Association với traces/logs:
+Verification:
+Workload generation method:
+Apply/hit/capture/delivery evidence:
+Overhead evaluation metrics:
+Association with traces/logs:
 
-Kết thúc:
-Kết luận đã có:
-Điều chưa chứng minh:
-Cách vô hiệu hóa:
-Người chịu trách nhiệm:
-Thay đổi code chính thức có cần không:
+Wrap-up:
+Conclusions reached:
+Unproven aspects:
+Disablement method:
+Responsible owner:
+Is a formal code change required?:
 ```
 
-Mẫu này gắn từng probe với một mục đích và vòng đời. Nó cũng giúp người khác tiếp tục điều tra mà không cần đoán vì sao điểm quan sát đang tồn tại.
+This template binds every probe to a purpose and lifecycle. It also helps teammates continue investigations without guessing why an observation point exists.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-1. Vì sao bật một biến cấu hình chưa đủ chứng minh Dynamic Instrumentation đang hoạt động?
-2. APM gửi spans thành công có chứng minh Remote Configuration hoạt động không?
-3. Đường điều khiển và đường dữ liệu khác nhau thế nào?
-4. Trước khi đặt probe theo line, bạn cần xác nhận source và artifact ra sao?
-5. Vì sao thiếu một biến trong capture chưa đủ kết luận probe không được hit?
-6. Giới hạn số bản ghi có làm overhead ở mọi lần đi qua probe bằng không không?
-7. Bạn sẽ chọn dữ liệu gì để kiểm tra một nhánh fallback mà không thu toàn bộ request?
-8. Trong rollout nhiều version, những điều kiện nào có thể làm các instance báo trạng thái khác nhau?
-9. Không có trace liên kết có những cách giải thích nào ngoài việc probe sai?
-10. Cần đo gì để đánh giá ảnh hưởng của probe lên ứng dụng?
-11. Vô hiệu hóa probe có đồng nghĩa xóa dữ liệu đã thu không?
-12. Khi nào nên chuyển một phát hiện từ probe tạm thời thành instrumentation chính thức?
+1. Why is setting an enablement configuration variable insufficient to prove Dynamic Instrumentation is active?
+2. Does successful APM span shipping prove Remote Configuration works?
+3. How do the control plane and data plane differ?
+4. Before placing a line probe, how should you verify source and artifact alignment?
+5. Why is a missing variable in a capture insufficient to conclude the probe was not hit?
+6. Does capping captured record count reduce overhead on every probe hit to zero?
+7. What data would you pick to check a fallback branch without capturing the whole request?
+8. During a multi-version rollout, what conditions can cause instances to report different statuses?
+9. Besides a broken probe, what explains missing trace links?
+10. What should you measure to evaluate a probe's impact on the application?
+11. Does disabling a probe automatically delete already captured data?
+12. When should a finding from a temporary probe be converted into formal instrumentation?
 
-Hãy xem việc bật Dynamic Instrumentation là một chuỗi điều kiện có thể kiểm chứng: runtime sẵn sàng, cấu hình tới đúng process, mục tiêu được áp dụng, code thật sự chạy và dữ liệu hữu ích được nhận. Một probe tốt trả lời một câu hỏi rõ, thu vừa đủ thông tin và kết thúc khi đã hoàn thành mục đích.
+Treat enabling Dynamic Instrumentation as a verifiable chain of prerequisites: runtime ready, config delivered to the right process, target instrumented, code genuinely executed, and useful data received. A good probe answers one clear question, collects just enough detail, and terminates once its purpose is complete.

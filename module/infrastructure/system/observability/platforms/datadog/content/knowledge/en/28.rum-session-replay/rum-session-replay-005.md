@@ -1,90 +1,90 @@
-# Thu thập lỗi frontend và source maps
+# Frontend Error Collection and Source Maps
 
-Một stack trace như `at n (app.a1b2.js:1:18204)` xác nhận lỗi đã xảy ra, nhưng khó cho biết cần sửa file nào. Để điều tra hiệu quả, ứng dụng cần thu được lỗi có stack, gắn đúng bối cảnh phiên và release, rồi dùng source map tương ứng với bundle đang chạy để trả vị trí đã biến đổi về mã nguồn.
+A stack trace such as `at n (app.a1b2.js:1:18204)` confirms an error occurred, yet offers little clue as to which file needs fixing. To investigate effectively, an application must capture errors with stacks, attach accurate session and release context, and then use source maps matching the running bundle to map transformed positions back to original source code.
 
-Trong chương RUM và Session Replay của module Datadog, bài học này xây dựng luồng từ lỗi JavaScript đến vị trí mã nguồn có thể sử dụng. Nội dung gồm lỗi tự động, lỗi đã được xử lý, quan hệ với RUM/Error Tracking, hai cách ghép source map và cách xác minh sau build. Các tên dịch vụ, domain và phiên bản dưới đây là ví dụ cho môi trường lab.
+Within the RUM and Session Replay chapter of the Datadog module, this lesson builds the flow from a JavaScript error to a usable source location. It covers automatic errors, handled errors, relationships with RUM and Error Tracking, two source map matching methods, and post-build verification. Service names, domains, and versions below are lab examples.
 
-## 1. Hai công việc độc lập nhưng phải nối đúng
+## 1. Two Independent Pipelines That Must Connect
 
 ```mermaid
 flowchart LR
-    C[Mã nguồn ứng dụng] --> B[Build và minify]
-    B --> J[JavaScript được triển khai]
+    C[Application source code] --> B[Build and minify]
+    B --> J[Deployed JavaScript]
     B --> M[Source maps]
-    J --> E[Lỗi trong trình duyệt]
-    E --> R[Browser SDK thu lỗi và bối cảnh]
+    J --> E[Error in browser]
+    E --> R[Browser SDK captures error and context]
     R --> D[Datadog RUM / Error Tracking]
-    M --> U[Upload artifact đúng build]
+    M --> U[Upload artifacts for exact build]
     U --> D
-    D --> S[Stack có vị trí nguồn để điều tra]
+    D --> S[Stack with source locations for investigation]
 ```
 
-Có hai đường cần hoạt động:
+Two paths must both work:
 
-1. **Đường telemetry:** trình duyệt → Browser SDK → Datadog.
-2. **Đường artifact:** hệ thống build → source maps và metadata/Debug ID → Datadog.
+1. **Telemetry path:** browser → Browser SDK → Datadog.
+2. **Artifact path:** build system → source maps and metadata/Debug ID → Datadog.
 
-Upload source map thành công không chứng minh trình duyệt đã gửi lỗi. Nhìn thấy error event cũng chưa chứng minh bản đồ nguồn khớp với file JavaScript gây lỗi.
+Successfully uploading source maps does not prove the browser is sending errors. Nor does seeing an error event prove the source map matches the failing JavaScript file.
 
-Ví dụ:
+Example:
 
 ```text
-Đã có error event
-+ có stack minified
-+ source map đúng bundle và phương thức ghép
-→ có cơ sở để giải mã vị trí stack
+Error event received
++ has minified stack
++ matching source map for bundle and pairing method
+→ basis exists to unminify stack locations
 
-Chưa có error event
-+ upload rất nhiều source maps
-→ vẫn chưa có lỗi để điều tra
+No error event yet
++ many source maps uploaded
+→ still no errors to investigate
 ```
 
-Khi kiểm tra hệ thống, xác minh từng đường trước rồi kiểm tra điểm nối giữa chúng.
+When troubleshooting the pipeline, verify each path independently before checking where they join.
 
-## 2. Xác định loại lỗi cần quan sát
+## 2. Identify the Error Types to Observe
 
-### 2.1. Nguồn lỗi Browser SDK
+### 2.1. Browser SDK Error Sources
 
-Datadog phân biệt nguồn như `source` cho exception/promise rejection chưa xử lý, `custom` cho `addError()`, `console` cho `console.error()`, `report` cho ReportingObserver và `agent` cho lỗi SDK. [Collecting Browser Errors](https://docs.datadoghq.com/error_tracking/frontend/collecting_browser_errors/).
+Datadog distinguishes sources such as `source` for unhandled exceptions/promise rejections, `custom` for `addError()`, `console` for `console.error()`, `report` for ReportingObserver, and `agent` for SDK errors. [Collecting Browser Errors](https://docs.datadoghq.com/error_tracking/frontend/collecting_browser_errors/).
 
-| Trường hợp | Ví dụ | Cách tiếp cận |
+| Case | Example | Approach |
 | --- | --- | --- |
-| Exception chưa xử lý | Handler truy cập thuộc tính của `undefined` | Kiểm tra khả năng thu tự động của SDK |
-| Promise rejection chưa xử lý | Promise bị reject mà không có handler | Đối chiếu event source và stack |
-| Exception đã bắt | `catch` chuyển sang giao diện fallback | Báo thủ công nếu cần quan sát |
-| Lỗi render được framework bắt | Error boundary giữ ứng dụng không sập toàn bộ | Instrument điểm framework xử lý |
-| HTTP thất bại | Request trả 503 | Xem resource và quyết định có tạo lỗi ứng dụng không |
-| Thất bại nghiệp vụ dự kiến | Người dùng nhập thiếu trường bắt buộc | Không mặc định coi mọi trường hợp là exception hệ thống |
+| Unhandled exception | Handler accesses a property of `undefined` | Verify automatic SDK collection |
+| Unhandled promise rejection | Promise rejects with no rejection handler | Inspect event source and stack |
+| Caught exception | `catch` switches to fallback UI | Report manually if observability is needed |
+| Framework-caught render error | Error boundary prevents full app crash | Instrument the framework handler |
+| HTTP failure | Request returns 503 | Inspect resource and decide whether to emit an app error |
+| Expected business failure | User omits a required field | Avoid treating every case as a system exception |
 
-Cần thống nhất điều gì đáng được coi là lỗi cần xử lý. Nếu mọi validation dự kiến đều phát cùng một exception nghiêm trọng, dữ liệu dễ ngập nhiễu và che lỗi thực sự.
+Agree on what constitutes an actionable error. If every expected validation check throws the same severe exception, telemetry floods with noise and masks real bugs.
 
-### 2.2. Exception và promise rejection không phải một cơ chế browser duy nhất
+### 2.2. Exceptions and Promise Rejections Are Not One Browser Mechanism
 
-JavaScript đồng bộ có thể phát `error` event; một promise không có rejection handler dùng `unhandledrejection`. Việc bắt lỗi trong code làm thay đổi khả năng nó đi tới cơ chế global. [MDN: Window error](https://developer.mozilla.org/en-US/docs/Web/API/Window/error_event), [MDN: unhandledrejection](https://developer.mozilla.org/en-US/docs/Web/API/Window/unhandledrejection_event).
+Synchronous JavaScript fires `error` events; an unhandled promise rejection triggers `unhandledrejection`. Catching an error in code changes whether it reaches global listeners. [MDN: Window error](https://developer.mozilla.org/en-US/docs/Web/API/Window/error_event), [MDN: unhandledrejection](https://developer.mozilla.org/en-US/docs/Web/API/Window/unhandledrejection_event).
 
-Không cần tự thêm một bộ listener global chỉ để sao chép mọi lỗi nếu SDK đã quan sát nguồn đó. Làm vậy có thể khiến một sự cố được báo nhiều lần. Chỉ bổ sung instrumentation khi đã xác định khoảng trống cụ thể.
+Do not add your own global listener just to duplicate errors the SDK already observes. Doing so can record a single fault multiple times. Only add instrumentation where a concrete gap has been identified.
 
-### 2.3. RUM error event khác với issue trong Error Tracking
+### 2.3. RUM Error Events Differ from Error Tracking Issues
 
-RUM giữ bối cảnh lỗi trong hành trình. Error Tracking xử lý và nhóm các lỗi đủ điều kiện thành issue. Theo tài liệu hiện hành, các nguồn `source`, `custom`, `report` và `console` có stack có thể được Error Tracking xử lý; không phải mọi loại event hay lỗi từ extension đều trở thành issue. [Browser Error Tracking](https://docs.datadoghq.com/error_tracking/frontend/browser/).
+RUM preserves error context within a user journey. Error Tracking processes and groups eligible errors into issues. Under current documentation, `source`, `custom`, `report`, and `console` errors with stacks can be processed by Error Tracking; not every event type or browser extension error becomes an issue. [Browser Error Tracking](https://docs.datadoghq.com/error_tracking/frontend/browser/).
 
-Vì vậy:
+Therefore:
 
 ```text
-Không thấy issue
-≠ chắc chắn SDK không gửi event
+No issue visible
+≠ SDK definitely failed to send an event
 
-Thấy error event
-≠ chắc chắn mọi điều kiện nhóm issue đều đã có
+Error event visible
+≠ all issue-grouping conditions are satisfied
 ```
 
-Khi điều tra, kiểm tra error source, stack, scope, chính sách dữ liệu và sản phẩm đang xem. Đừng sửa source map khi lỗi thực tế là thiếu stack hoặc chưa có event.
+When investigating, check the error source, stack, scope, data policies, and product view. Do not tweak source maps when the actual problem is a missing stack or an uncollected event.
 
-## 3. Thu lỗi với danh tính ứng dụng và release rõ ràng
+## 3. Collect Errors with Clear Application and Release Identity
 
-### 3.1. Khởi tạo Browser SDK sớm trong phạm vi thích hợp
+### 3.1. Initialize the Browser SDK Early in the Right Scope
 
-Ví dụ một ứng dụng Vite trong lab đã cài và quản lý phiên bản `@datadog/browser-rum`:
+Example of a Vite lab app with a version-pinned `@datadog/browser-rum` dependency:
 
 ```javascript
 import { datadogRum } from '@datadog/browser-rum';
@@ -116,15 +116,15 @@ export function applyObservabilityPreference(allowed) {
 }
 ```
 
-Thay application/site/client token bằng cấu hình lab đúng. Hàm preference cần nối với luồng lựa chọn thực tế của ứng dụng. Sự kiện trước khi SDK khởi tạo hoặc khi chưa được phép thu có thể không xuất hiện. [Browser client-side setup](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/setup/client/), [Browser advanced configuration](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/advanced_configuration/).
+Substitute the correct lab application, site, and client token. Wire the preference helper to the app's real consent flow. Events occurring before SDK initialization or before consent is granted may not be captured. [Browser Client-Side Setup](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/setup/client/), [Browser Advanced Configuration](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/advanced_configuration/).
 
-Đặt `sessionReplaySampleRate: 0` không tắt việc thu lỗi RUM. Source map cũng không đòi hỏi phải có Session Replay để giải mã một stack phù hợp.
+Setting `sessionReplaySampleRate: 0` does not disable RUM error collection. Source maps also do not require Session Replay to unminify a valid stack.
 
-Giá trị 100% ở đây phục vụ xác minh trong lab. Khi áp dụng thực tế, cần chọn sampling theo lưu lượng và mục tiêu, đồng thời biết phiên nào có thể không được thu.
+The 100% rate here supports lab verification. For production use, choose sampling based on traffic and goals while understanding which sessions may be omitted.
 
-### 3.2. Dùng một release ID được quản lý từ build
+### 3.2. Use a Build-Managed Release ID
 
-Ví dụ:
+Example:
 
 ```text
 service = storefront-web
@@ -132,25 +132,25 @@ env     = lab
 version = web-2026.11.29-build1042
 ```
 
-Dùng cùng release ID trong các bước cần tham chiếu bản build. Không lấy “latest” làm định danh chung cho nhiều bundle khác nhau nếu cần phân biệt mã nguồn.
+Use the same release ID across every step referencing that build. Never use `"latest"` as a shared identifier across distinct bundles when source code attribution matters.
 
-Vite thay các biến `import.meta.env` theo cơ chế build; biến có tiền tố `VITE_` được đưa vào mã phía client. Vì vậy, `VITE_APP_VERSION` có thể dùng cho metadata công khai của build, nhưng không đặt API key upload vào một biến `VITE_`. [Vite: Env Variables and Modes](https://vite.dev/guide/env-and-mode).
+Vite substitutes `import.meta.env` variables at build time; variables prefixed with `VITE_` are embedded into client code. Thus `VITE_APP_VERSION` works well for public build metadata, but never place an upload API key inside a `VITE_` variable. [Vite: Env Variables and Modes](https://vite.dev/guide/env-and-mode).
 
-Đối với lab, pipeline cần kiểm tra release ID không rỗng trước build. Đừng để code fallback âm thầm thành `unknown`, rồi dùng một version khác để upload source maps.
+For the lab, verify the release ID is non-empty before building. Never let code fall back silently to `unknown` while uploading source maps under a different version string.
 
-### 3.3. Tách client token và khóa upload
+### 3.3. Separate Client Tokens from Upload Credentials
 
-Browser sử dụng client token cho SDK. CI dùng thông tin xác thực dành cho upload artifact, lưu trong cơ chế secret của CI. Không nhúng API key hoặc application key quản trị vào frontend.
+The browser uses a client token for the SDK. CI uses artifact upload credentials stored in the CI secret manager. Never embed an API key or administrative application key in frontend code.
 
-Nếu có thêm Browser Logs SDK, cấu hình của nó là một đường thu riêng; nó có thể chạy độc lập với RUM. Không suy rằng bật RUM đồng nghĩa đã thu mọi log trình duyệt. [Browser Log Collection](https://docs.datadoghq.com/logs/log_collection/javascript/).
+If you also use the Browser Logs SDK, its setup is a separate collection path that can operate independently from RUM. Do not assume enabling RUM automatically collects all browser logs. [Browser Log Collection](https://docs.datadoghq.com/logs/log_collection/javascript/).
 
-Cần nhất quán `service` và `version` giữa các nguồn mà bạn muốn đối chiếu. Mỗi nguồn vẫn có sampling, routing và giới hạn riêng.
+Keep `service` and `version` consistent across telemetry sources you intend to correlate. Each source still carries its own sampling, routing, and limits.
 
-## 4. Báo lỗi đã được xử lý mà không làm mất stack gốc
+## 4. Report Handled Errors Without Losing the Original Stack
 
-### 4.1. Ưu tiên truyền đối tượng Error
+### 4.1. Prefer Passing the Error Object
 
-Ví dụ tính giỏ hàng trong ứng dụng:
+Example cart calculation in application code:
 
 ```javascript
 import { datadogRum } from '@datadog/browser-rum';
@@ -191,69 +191,69 @@ export function calculateCartForDisplay(items) {
 }
 ```
 
-`addError(error, context)` cho phép báo lỗi đã bắt cùng bối cảnh. Trong ví dụ, fallback tiếp tục được trả cho UI; telemetry bổ sung không thay thế logic phục hồi. [Thu lỗi thủ công](https://docs.datadoghq.com/error_tracking/frontend/collecting_browser_errors/).
+`addError(error, context)` reports caught errors with structured context. In the example, fallback UI state is still returned; telemetry does not replace recovery logic. [Manual Error Collection](https://docs.datadoghq.com/error_tracking/frontend/collecting_browser_errors/).
 
-Đối tượng Error chứa các thông tin như tên, message và stack khi môi trường cung cấp. Chỉ gửi một chuỗi có thể làm mất bằng chứng về nơi lỗi gốc được tạo. [MDN: Error](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Error).
+An `Error` instance preserves name, message, and stack when available in the runtime. Passing only a string can drop evidence of where the original error was thrown. [MDN: Error](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Global_Objects/Error).
 
-So sánh:
+Compare:
 
 ```javascript
-// Giữ đối tượng gốc và stack khi đã có Error.
+// Preserves original object and stack when an Error is available.
 datadogRum.addError(caughtError, {
   operation: 'calculate_total',
 });
 
-// Chỉ có thông điệp tổng quát; có thể thiếu stack nguồn hữu ích.
+// Generic message only; may lack a useful origin stack.
 datadogRum.addError('Cart failed');
 ```
 
-Nếu giá trị bị throw không phải Error, việc tạo Error tại điểm bắt chỉ cho vị trí mới ở điểm báo. Không giả vờ nó chứa stack của vị trí throw trước đó. Tốt hơn là chuẩn hóa cách tạo exception trong phần mã mình kiểm soát.
+If a thrown value is not an `Error`, wrapping it at the `catch` site yields a stack pointing only to the reporting line. Do not pretend it preserves the original throw site's stack. Standardize throwing real `Error` instances across code you control.
 
-### 4.2. Context nên hữu hạn và có mục đích
+### 4.2. Keep Context Bounded and Purposeful
 
-Thông tin phù hợp trong ví dụ:
+Appropriate attributes in this example:
 
-| Thuộc tính | Giá trị minh họa | Lợi ích |
+| Attribute | Illustrative value | Benefit |
 | --- | --- | --- |
-| `feature` | `cart` | Khoanh vùng chức năng |
-| `operation` | `calculate_total` | Biết công việc đang thực hiện |
-| `recovery` | `fallback` | Biết có phục hồi hay không |
-| `payment_provider` | Một tên provider đã chuẩn hóa | Điều tra nhánh tích hợp nếu liên quan |
-| `http_status` | 503 | Bối cảnh trạng thái phản hồi khi có |
+| `feature` | `cart` | Scope the functional area |
+| `operation` | `calculate_total` | Identify the work in progress |
+| `recovery` | `fallback` | Show whether recovery ran |
+| `payment_provider` | A normalized provider name | Investigate integration branch if relevant |
+| `http_status` | 503 | Response status context when available |
 
-Không đưa toàn bộ giỏ, email, token hoặc response body vào context chỉ vì dễ làm. Error message có ID hoặc giá trị biến đổi liên tục cũng gây khó đọc và khó so sánh.
+Avoid dumping entire carts, emails, tokens, or response bodies into context simply for convenience. Error messages containing IDs or constantly changing values also degrade readability and grouping.
 
-Một message ổn định như `Cart summary request failed` và các trường được kiểm soát thường hữu ích hơn chuỗi ghép đầy đủ URL, người dùng và payload.
+A stable message like `Cart summary request failed` paired with bounded fields is far more useful than a concatenated string holding full URLs, user names, and payloads.
 
-### 4.3. Đặt một điểm sở hữu việc báo lỗi
+### 4.3. Designate a Single Owner for Error Reporting
 
-Một lỗi có thể đi qua nhiều lớp:
+An error can travel through several layers:
 
 ```text
 HTTP client
-→ service frontend
+→ frontend service
 → component
 → global handler
 ```
 
-Nếu mỗi lớp đều báo rồi rethrow, dữ liệu có thể tăng nhiều lần cho cùng một thất bại. Tổ chức quy ước:
+If every layer reports and rethrows, event counts multiply for a single failure. Establish a clear convention:
 
-- Lớp nào thực sự xử lý thì quyết định có báo hay không.
-- Lớp chỉ truyền lỗi lên không mặc định báo thêm.
-- Bối cảnh nghiệp vụ được gắn ở nơi hiểu hoạt động.
-- Hạn chế đồng thời `console.error`, `addError` và rethrow cho cùng mục đích thu thập.
+- Whichever layer handles the error decides whether to report it.
+- Layers that simply propagate errors do not emit extra reports by default.
+- Business context is attached where the operation is understood.
+- Avoid combining `console.error`, `addError`, and rethrow for the same collection purpose.
 
-Không dùng dedup chỉ dựa vào message để gộp mọi sự kiện, vì hai lỗi cùng message có thể xảy ra ở hai vị trí khác nhau.
+Do not rely purely on message deduplication to merge events, because two distinct code locations can share the same error message.
 
-## 5. HTTP lỗi và lỗi JavaScript cần được phân biệt
+## 5. Distinguish HTTP Failures from JavaScript Errors
 
-### 5.1. Fetch không tự reject vì mọi status lỗi
+### 5.1. Fetch Does Not Reject on Every Error Status
 
-`fetch()` có thể trả Response cho HTTP 404 hoặc 503; cần kiểm tra `response.ok` hoặc status nếu ứng dụng muốn biến chúng thành thất bại. Rejection còn có các nguyên nhân khác như lỗi mạng. [MDN: Using Fetch](https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API/Using_Fetch).
+`fetch()` resolves normally with a `Response` for HTTP 404 or 503; check `response.ok` or `response.status` if the app should treat those as failures. Rejections cover conditions like network failures. [MDN: Using Fetch](https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API/Using_Fetch).
 
-Browser RUM từ các phiên bản hiện đại không tự biến mọi Fetch/XHR thất bại thành RUM error; request vẫn có thể được thu dưới dạng resource với trạng thái. Nếu cần error event ứng dụng, báo có chủ đích. [Browser SDK upgrade: RUM errors](https://docs.datadoghq.com/real_user_monitoring/guide/browser-sdk-upgrade/).
+Modern Browser RUM SDK versions do not automatically turn every failed Fetch/XHR into a RUM error; the request is still captured as a resource with its status code. If an application-level error event is needed, report it intentionally. [Browser SDK Upgrade: RUM Errors](https://docs.datadoghq.com/real_user_monitoring/guide/browser-sdk-upgrade/).
 
-Ví dụ:
+Example:
 
 ```javascript
 import { datadogRum } from '@datadog/browser-rum';
@@ -294,23 +294,23 @@ export async function loadCartSummary() {
 }
 ```
 
-Ví dụ chủ động báo thất bại của một tác vụ quan trọng. Nó không yêu cầu tạo error cho mọi status của mọi endpoint; cần chính sách theo ngữ nghĩa ứng dụng, chẳng hạn một response 404 có thể là tình huống dự kiến.
+This intentionally reports failures of a critical task. It does not dictate throwing errors for every status on every endpoint; align with app semantics—for instance, a 404 might be an expected state.
 
-Stack của `CartSummaryHttpError` xác định điểm frontend phát hiện thất bại. Nó không tự chứa stack của backend gây 503. Muốn điều tra backend, cần request correlation/APM hoặc logs phù hợp.
+The stack of `CartSummaryHttpError` pinpoints where the frontend detected the failure. It does not contain the backend stack behind the 503. To investigate the backend, use request correlation/APM or server logs.
 
-### 5.2. Đừng biến nguồn lỗi thành một thùng chung
+### 5.2. Do Not Collapse Distinct Signals into One Bucket
 
-Một error event custom và resource event của cùng request phục vụ hai góc nhìn khác nhau. Chúng không nhất thiết là “thu trùng sai”; điều quan trọng là không cộng chúng như hai người dùng hoặc hai nghiệp vụ thất bại.
+A custom error event and the resource event for the same request offer two views of the failure. They are not necessarily "duplicate collection"; simply avoid adding them together as two failed users or two broken transactions.
 
-Tương tự, một console error dạng chuỗi có thể thiếu stack đủ hữu ích. Source map không thể tạo lại vị trí chương trình gốc nếu telemetry không cung cấp frame để ánh xạ.
+Similarly, a string-based `console.error` may lack a useful stack. Source maps cannot reconstruct original source locations if telemetry provides no stack frames to map.
 
-## 6. Framework có thể bắt lỗi trước global handler
+## 6. Frameworks Can Catch Errors Before Global Handlers
 
-### 6.1. React Error Boundary là một điểm instrument
+### 6.1. React Error Boundaries Are an Instrumentation Point
 
-React Error Boundary có thể bắt lỗi render trong cây con và hiển thị fallback. Nó không bắt mọi loại lỗi, chẳng hạn mọi event handler, mọi tác vụ bất đồng bộ hoặc lỗi trong chính boundary. [React: Catching rendering errors](https://react.dev/reference/react/Component#catching-rendering-errors-with-an-error-boundary).
+A React Error Boundary catches render errors in its subtree and displays a fallback. It does not catch every error class, such as all event handlers, asynchronous callbacks, or errors inside the boundary itself. [React: Catching Rendering Errors](https://react.dev/reference/react/Component#catching-rendering-errors-with-an-error-boundary).
 
-Nếu ứng dụng đã có boundary, có thể thêm báo lỗi ở hook tương ứng:
+If the app already uses a boundary, add error reporting in its lifecycle hook:
 
 ```javascript
 componentDidCatch(error, info) {
@@ -322,67 +322,67 @@ componentDidCatch(error, info) {
 }
 ```
 
-Đây là phần bổ sung vào boundary hiện có, chưa phải toàn bộ component. Nó giữ Error gốc cho JavaScript stack và đưa component stack vào context để điều tra. Không mặc định mọi chuỗi trong context đều được giải mã như `error.stack`.
+This adds reporting to an existing boundary rather than showing a full component. It keeps the original `Error` for the JavaScript stack and includes the component stack in context for triage. Do not assume arbitrary strings inside context are unminified identically to `error.stack`.
 
-Datadog có hướng dẫn riêng cho việc instrument boundary, gồm cách biểu diễn component stack và cause. Chọn cách phù hợp với SDK/framework đang dùng thay vì chồng thêm nhiều handler cùng báo một lỗi. [React error boundaries trong Datadog](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/collecting_browser_errors/).
+Datadog documents specific guidance for instrumenting boundaries, including component stacks and causes. Pick the pattern suited to your SDK and framework rather than layering multiple redundant handlers. [React Error Boundaries in Datadog](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/collecting_browser_errors/).
 
-### 6.2. Môi trường phát triển có thể khác production
+### 6.2. Development Environments Differ from Production
 
-Trong dev, framework hoặc công cụ có thể hiển thị thêm lỗi, dùng source map trực tiếp và chạy các đường kiểm tra riêng. Một lỗi đã đọc được khi chạy dev server không chứng minh pipeline source maps cho bundle production đã đúng.
+In dev mode, frameworks and bundlers may surface extra overlays, serve inline source maps directly, and run separate diagnostic paths. Readable stacks against a dev server do not prove your production bundle source map pipeline works.
 
-Bài xác minh phải dùng bản build đã minify, đúng đường phân phối và phiên bản SDK dự định dùng. Nếu không, người học có thể tưởng source map upload hoạt động trong khi trình duyệt chỉ đang chạy mã nguồn dev dễ đọc sẵn.
+Verification must run against a minified build delivered via the intended pipeline and SDK version. Otherwise, learners may believe source map uploads work while the browser is merely executing readable dev code.
 
-## 7. Source map làm gì và không làm gì?
+## 7. What Source Maps Do and Do Not Do
 
-### 7.1. Ánh xạ vị trí mã đã biến đổi về vị trí nguồn
+### 7.1. Mapping Transformed Positions Back to Source Locations
 
-Trong quá trình build, TypeScript/JSX có thể được chuyển sang JavaScript, bundle và minify. Một dòng nguồn không còn tương ứng trực tiếp với một dòng trong file triển khai.
+During builds, TypeScript/JSX is transpiled to JavaScript, bundled, and minified. A line in source code no longer maps 1:1 to a line in the deployed file.
 
-Source map ghi quan hệ giữa vị trí sinh ra và vị trí nguồn; các trường phổ biến gồm `sources`, `names`, `mappings` và `sourcesContent`. [Đặc tả source map ECMA-426](https://tc39.es/ecma426/).
+A source map records relationships between generated positions and original sources; common fields include `sources`, `names`, `mappings`, and `sourcesContent`. [Source Map Specification ECMA-426](https://tc39.es/ecma426/).
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
-Stack được thu:
+Captured stack:
   n (https://static.lab.example.com/assets/cart.a1b2.js:1:18204)
 
-Sau khi ghép đúng source map:
+After matching source map:
   calculateCartTotal (src/cart/calculateTotal.ts:42:11)
 ```
 
-Tên hàm và dòng trên chỉ minh họa kết quả mong muốn, không phải một map có thật. Khi thực hành, đối chiếu vị trí hiện ra với mã nguồn của chính build đã dùng.
+The function name and line number above illustrate the goal, not a real map. During practice, verify the resolved location against the source code of that exact build.
 
-### 7.2. Source map không chứa trạng thái runtime đầy đủ
+### 7.2. Source Maps Do Not Contain Full Runtime State
 
-Map không khôi phục:
+Maps do not recover:
 
-- Giá trị mọi biến tại thời điểm lỗi.
-- Request/response chưa được thu.
-- Một session chưa được gửi.
-- Mã nguồn chính xác nếu map thuộc build khác.
-- Nguyên nhân backend chỉ từ stack frontend.
-- Lịch sử thao tác trước lỗi nếu chưa có dữ liệu tương ứng.
+- Variable values at the moment of failure.
+- Uncaptured requests or responses.
+- Unsent sessions.
+- Exact source code if the map came from a different build.
+- Backend root causes from a frontend stack alone.
+- Pre-error interaction history if no matching telemetry exists.
 
-Nếu muốn biết đối số khiến hàm thất bại, cần bối cảnh ứng dụng thích hợp hoặc tái hiện với dữ liệu thử. Không đưa mọi dữ liệu runtime vào telemetry để bù cho việc thiếu quy trình điều tra.
+To know which arguments broke a function, rely on controlled application context or reproduce with test data. Never dump all runtime state into telemetry to compensate for missing investigation workflows.
 
-### 7.3. Mã nguồn và bundle phải thuộc cùng artifact
+### 7.3. Source and Bundle Must Come from the Exact Same Artifact
 
-Build hai lần từ cùng commit có thể cho kết quả khác nếu dependency, biến môi trường, plugin hoặc cấu hình khác. Do đó, lấy source map từ một build “gần giống” không đủ.
+Building twice from the same commit can emit different outputs if dependencies, environment variables, plugins, or settings differ. Grabbing a source map from a "nearly identical" build is insufficient.
 
-Một nguyên tắc vận hành:
+Operational principle:
 
 ```text
-Build một lần
-→ giữ bundle và source map đi cùng nhau
-→ thực hiện các biến đổi cần thiết theo thứ tự đã định
-→ upload và triển khai đúng bộ artifact đó
+Build once
+→ keep bundle and source map together
+→ apply required transformations in fixed order
+→ upload and deploy that exact artifact set
 ```
 
-Nếu build lại sau khi upload, cần đối xử như một artifact mới và xác minh lại. Không dùng việc hash tên file trông giống nhau làm bằng chứng duy nhất.
+If you rebuild after uploading, treat the result as a brand-new artifact and re-verify. Do not rely on similar-looking filename hashes as sole proof of identity.
 
-## 8. Sinh source maps trong build
+## 8. Generating Source Maps During the Build
 
-### 8.1. Ví dụ Vite với source map tách file
+### 8.1. Vite Example with Separate Source Maps
 
 ```javascript
 // vite.config.js
@@ -395,15 +395,15 @@ export default defineConfig({
 });
 ```
 
-Vite có các lựa chọn `true`, `inline` và `hidden`. `hidden` tạo map tách file nhưng không thêm comment tham chiếu map vào bundle như chế độ thông thường. [Vite build.sourcemap](https://vite.dev/config/build-options#build-sourcemap).
+Vite supports `true`, `inline`, and `hidden`. `hidden` emits separate `.map` files without appending the sourceMappingURL comment to the bundle as standard mode does. [Vite build.sourcemap](https://vite.dev/config/build-options#build-sourcemap).
 
-Điều này không tự ngăn server phục vụ file `.map`. Nếu đóng gói toàn bộ `dist` lên public CDN, map vẫn có thể hiện diện. Muốn giữ map ngoài phạm vi public, tổ chức bước đóng gói/triển khai phù hợp sau khi đã giữ artifact cần thiết cho upload.
+This does not by itself stop a web server from serving `.map` files. Deploying the entire `dist` folder to a public CDN still exposes maps publicly. To keep maps off public origins, structure packaging/deployment steps after retaining the artifacts needed for upload.
 
-Không đưa API key vào cấu hình thay thế biến frontend. Một secret dùng khi build chỉ nên đi tới công cụ upload, không đi vào `define`, context RUM hay file JavaScript được phục vụ.
+Never inject upload API keys into frontend variable replacements. Build secrets belong strictly to the upload step—never inside `define`, RUM context, or served JavaScript files.
 
-### 8.2. Kiểm tra đầu ra trước upload
+### 8.2. Inspect Build Output Before Uploading
 
-Ví dụ bố cục:
+Example layout:
 
 ```text
 dist/
@@ -415,37 +415,37 @@ dist/
     cart.c3d4.js.map
 ```
 
-Cần xác nhận:
+Confirm that:
 
-1. Có map cho các chunk có thể gây lỗi.
-2. Map có thông tin ánh xạ có ích.
-3. Mã nguồn cần thiết được đưa vào theo yêu cầu công cụ.
-4. Bundle và map thuộc cùng lượt build.
-5. Không bỏ quên lazy chunk chỉ tải ở một route.
-6. Đường dẫn output khớp cách sẽ triển khai.
+1. Maps exist for chunks capable of throwing errors.
+2. Maps hold meaningful mapping data.
+3. Required source content is included per tooling requirements.
+4. Bundles and maps belong to the same build pass.
+5. Route-level lazy chunks are not omitted.
+6. Output paths match the deployment layout.
 
-Datadog yêu cầu source maps có `sourcesContent` trong hướng dẫn upload JavaScript và có giới hạn kích thước artifact. Kiểm tra giới hạn hiện hành khi bundle lớn; không đợi đến production mới phát hiện upload bị từ chối. [Upload JavaScript Source Maps](https://docs.datadoghq.com/real_user_monitoring/guide/upload-javascript-source-maps/).
+Datadog's JavaScript source map guide requires `sourcesContent` inside source maps and enforces artifact size limits. Check current limits for large bundles rather than discovering upload rejections in production. [Upload JavaScript Source Maps](https://docs.datadoghq.com/real_user_monitoring/guide/upload-javascript-source-maps/).
 
-Với TypeScript hoặc nhiều tầng biến đổi, phải duy trì chuỗi source map qua các công cụ. Chỉ bật một tùy chọn trong compiler đầu tiên chưa chứng minh map cuối cùng vẫn trỏ về file TypeScript gốc.
+With TypeScript or multi-stage transforms, preserve source map chaining across every tool. Enabling maps only in the initial compiler does not guarantee the final map traces back to original TypeScript files.
 
-## 9. Chọn một phương thức ghép source map
+## 9. Choose One Source Map Matching Method
 
-Datadog hiện hỗ trợ Debug ID và cách dựa trên service/version/path. Chọn theo khả năng SDK, build và hệ thống hiện có; không trộn các tham số của hai cách trong cùng lượt upload.
+Datadog supports Debug ID matching and service/version/path matching. Choose according to SDK, build tooling, and existing setup; never mix parameters from both methods in the same upload invocation.
 
-| Cách | Khóa liên kết chính | Điểm cần giữ đúng |
+| Method | Primary linking key | What must remain aligned |
 | --- | --- | --- |
-| Debug ID | Định danh gắn vào bundle tương ứng | SDK gửi được ID; ID/artifact upload khớp bundle triển khai |
-| Service/version/path | Danh tính event và URL/path bundle | Service, release version và đường phân phối khớp |
+| Debug ID | Identifier injected into the matching bundle | SDK transmits ID; uploaded ID/artifact matches deployed bundle |
+| Service/version/path | Event identity and bundle URL/path | Service, release version, and delivery path align |
 
-Debug ID được Datadog khuyến nghị cho cấu hình mới. Tài liệu hiện yêu cầu RUM Browser SDK 7.6.0+ hoặc Browser Logs SDK 7.10.0+ cho đường tương ứng; build plugin có yêu cầu phiên bản riêng. [Source Maps build plugin](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/build_plugins/source_maps/).
+Datadog recommends Debug ID for new setups. Current documentation requires RUM Browser SDK 7.6.0+ or Browser Logs SDK 7.10.0+ for the respective path; build plugins carry their own version requirements. [Source Maps Build Plugin](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/build_plugins/source_maps/).
 
-Metadata service/version vẫn có ích để tìm release và đội sở hữu dù dùng Debug ID. Debug ID giải quyết liên kết artifact, không thay thế mọi bối cảnh vận hành.
+Service and version metadata remain useful for finding releases and owners even when using Debug IDs. Debug IDs solve artifact linking, not overall operational context.
 
-## 10. Phương án A: Debug ID trong CI
+## 10. Option A: Debug ID in CI
 
-### 10.1. Chuỗi bước
+### 10.1. Sequence of Steps
 
-Giả sử CI đã cài phiên bản `datadog-ci` được cố định và phù hợp; các lệnh dưới được thực hiện trong project lab, không phải ở máy người dùng production.
+Assuming CI has a pinned, compatible version of `datadog-ci`; the commands below run inside a lab project, not on production user machines.
 
 ```bash
 export VITE_APP_VERSION=web-2026.11.29-build1042
@@ -455,23 +455,23 @@ npm run build
 
 datadog-ci sourcemaps inject ./dist/assets
 
-# Tao lai SRI/compression/signature neu quy trinh co su dung.
-# Khong thay doi noi dung JavaScript sau buoc inject.
+# Regenerate SRI/compression/signatures if your pipeline uses them.
+# Do not alter JavaScript contents after the inject step.
 
 datadog-ci sourcemaps upload ./dist/assets --debug-id
 ```
 
-Công cụ upload lấy khóa từ môi trường CI, chẳng hạn `DD_API_KEY`; cấu hình `DD_SITE` theo site đích. Giá trị secret được hệ thống CI cấp, không ghi trực tiếp trong script hoặc in ra log. [Datadog CI authentication](https://github.com/DataDog/datadog-ci), [Sourcemaps command](https://raw.githubusercontent.com/DataDog/datadog-ci/master/packages/base/src/commands/sourcemaps/README.md).
+The upload CLI reads credentials from the CI environment, such as `DD_API_KEY`, with `DD_SITE` targeting the destination site. Secrets are supplied by the CI system—never hard-coded in scripts or printed to logs. [Datadog CI Authentication](https://github.com/DataDog/datadog-ci), [Sourcemaps Command](https://raw.githubusercontent.com/DataDog/datadog-ci/master/packages/base/src/commands/sourcemaps/README.md).
 
-Đường CLI Debug ID hiện yêu cầu `datadog-ci` 5.24.0+ theo tài liệu. Không truyền `--service`, `--release-version` hoặc `--minified-path-prefix` cùng `--debug-id`. [Upload source maps bằng Debug ID](https://docs.datadoghq.com/real_user_monitoring/guide/upload-javascript-source-maps/).
+Documentation currently requires `datadog-ci` 5.24.0+ for the Debug ID CLI workflow. Do not pass `--service`, `--release-version`, or `--minified-path-prefix` alongside `--debug-id`. [Upload Source Maps with Debug ID](https://docs.datadoghq.com/real_user_monitoring/guide/upload-javascript-source-maps/).
 
-`inject` thay đổi bundle/map tại chỗ. Việc inject phải diễn ra trước các artifact phụ thuộc byte như SRI, file nén, chữ ký hoặc checksum; bộ JavaScript đã inject dùng để upload cũng phải là bộ được triển khai. [Sourcemaps command reference](https://raw.githubusercontent.com/DataDog/datadog-ci/master/packages/base/src/commands/sourcemaps/README.md).
+`inject` modifies bundles and maps in place. Injection must occur before byte-dependent steps like SRI hashes, pre-compression, signing, or checksums; the exact injected JavaScript files used during upload must also be the ones deployed. [Sourcemaps Command Reference](https://raw.githubusercontent.com/DataDog/datadog-ci/master/packages/base/src/commands/sourcemaps/README.md).
 
-Đừng chạy inject sau khi đã phát hành bundle lên CDN, rồi chỉ upload map mới trong CI. Trình duyệt lúc đó vẫn có thể chạy file không chứa ID cần thiết.
+Never run `inject` after already publishing bundles to a CDN and only upload the newly injected maps from CI. Browsers would continue running files lacking the required ID.
 
-### 10.2. Plugin build là lựa chọn thay cho lệnh inject/upload riêng
+### 10.2. Build Plugins Are an Alternative to Separate Inject/Upload Commands
 
-Với bundler được hỗ trợ, Datadog build plugin có thể inject Debug ID và upload trong build. Ví dụ phần cấu hình cho Vite:
+For supported bundlers, Datadog build plugins can inject Debug IDs and upload during the build. Example Vite plugin snippet:
 
 ```javascript
 import { defineConfig } from 'vite';
@@ -497,19 +497,19 @@ export default defineConfig({
 });
 ```
 
-Mẫu này dùng đường plugin, không đồng thời yêu cầu pipeline phía trên. Thay site đúng tổ chức và quản lý phiên bản plugin phù hợp; hỗ trợ Debug ID của build plugin được tài liệu ghi từ 3.3.0+. [Datadog build plugins](https://github.com/DataDog/build-plugins).
+This sample uses the plugin path and does not require the separate CLI pipeline above. Set `site` for your organization and pin a compatible plugin version; Debug ID support in build plugins is documented from 3.3.0+. [Datadog Build Plugins](https://github.com/DataDog/build-plugins).
 
-`bailOnError: true` minh họa chính sách coi lỗi upload là lỗi build trong lab. Tổ chức có thể chọn chính sách phát hành khác, nhưng phải làm lỗi upload hiển thị và có người xử lý; không để việc “build thành công” che mất artifact quan sát bị thiếu.
+`bailOnError: true` illustrates a lab policy that fails builds when uploads fail. Organizations may pick a different release policy, provided upload failures remain visible and owned rather than letting "build succeeded" hide missing observability artifacts.
 
-Plugin upload không thay thế việc cấu hình bundler sinh map. Kiểm tra cả hai đầu thay vì chỉ thấy plugin trong file cấu hình rồi cho rằng đã hoàn tất.
+An upload plugin does not replace configuring the bundler to emit source maps. Verify both sides rather than assuming adding the plugin completes everything.
 
-## 11. Phương án B: ghép theo service, release version và path
+## 11. Option B: Matching by Service, Release Version, and Path
 
-Phù hợp khi hệ thống đang dùng đường ghép này hoặc chưa đáp ứng yêu cầu Debug ID. Bộ artifact của phương án này cần được build theo cấu hình phù hợp, không phải bundle đã inject Debug ID rồi chuyển tùy tiện sang cách khác.
+Suitable when a system already uses this pairing path or does not yet meet Debug ID requirements. Artifacts for this option must be built cleanly for this workflow rather than taking Debug-ID-injected bundles and switching paths casually.
 
-### 11.1. Service và version phải khớp event
+### 11.1. Service and Version Must Match Runtime Events
 
-Ví dụ event từ runtime:
+Example runtime event:
 
 ```text
 service: storefront-web
@@ -518,7 +518,7 @@ bundle URL:
   https://static.lab.example.com/assets/cart.c3d4.js
 ```
 
-Nếu upload từ thư mục `dist/assets`:
+When uploading from `dist/assets`:
 
 ```bash
 datadog-ci sourcemaps upload ./dist/assets \
@@ -527,55 +527,55 @@ datadog-ci sourcemaps upload ./dist/assets \
   --minified-path-prefix https://static.lab.example.com/assets
 ```
 
-CLI ghép đường tương đối của file trong thư mục được quét với prefix đã chỉ định. Service và release version phải khớp dữ liệu event tương ứng. [Sourcemaps upload reference](https://raw.githubusercontent.com/DataDog/datadog-ci/master/packages/base/src/commands/sourcemaps/README.md).
+The CLI joins each file's relative path inside the scanned directory with the specified prefix. `service` and `release-version` must match the corresponding runtime events. [Sourcemaps Upload Reference](https://raw.githubusercontent.com/DataDog/datadog-ci/master/packages/base/src/commands/sourcemaps/README.md).
 
-Đây là ví dụ khác với phương án Debug ID. Không copy cả hai đoạn vào một job rồi upload cùng bộ artifact hai cách mà không xác định cơ chế đang dùng.
+This is an alternative to Debug ID. Never copy both workflows into one job and upload the same artifact set twice without deciding which mechanism you are using.
 
-### 11.2. Thư mục gốc và prefix phải được chọn cùng nhau
+### 11.2. Root Directory and Prefix Must Be Chosen Together
 
-| Thư mục upload | File tương đối | Prefix | URL được kỳ vọng |
+| Upload directory | Relative file | Prefix | Expected URL |
 | --- | --- | --- | --- |
 | `dist/assets` | `cart.c3d4.js` | `https://static.lab.example.com/assets` | `https://static.lab.example.com/assets/cart.c3d4.js` |
-| `dist` | `assets/cart.c3d4.js` | `https://static.lab.example.com` | Cùng URL trên |
-| `dist` | `assets/cart.c3d4.js` | `https://static.lab.example.com/assets` | Có nguy cơ dư đoạn `assets/assets` |
+| `dist` | `assets/cart.c3d4.js` | `https://static.lab.example.com` | Same URL as above |
+| `dist` | `assets/cart.c3d4.js` | `https://static.lab.example.com/assets` | Risk of duplicate `assets/assets` segment |
 
-Bảng minh họa cách lập đường dẫn, không phải mọi rewrite CDN đều được suy ra từ filesystem. Lấy URL từ stack hoặc request thực tế của trình duyệt để đối chiếu.
+The table illustrates path construction; not every CDN rewrite is obvious from the filesystem. Compare against actual bundle URLs observed in browser stacks or network requests.
 
-Nếu CDN đổi domain hoặc asset có base path khác, mở lại quy tắc mapping. Một prefix đúng ở localhost có thể sai khi đi qua CDN.
+If a CDN changes domains or assets use a different base path, revisit prefix rules. A prefix that works on localhost often breaks behind a CDN.
 
-### 11.3. Release không phải nhãn để tái sử dụng tùy ý
+### 11.3. Release Is Not a Reusable Label
 
-Giả sử upload version `build1042` cho một bundle, sau đó rebuild mã khác nhưng vẫn dùng cùng version. Bạn đã làm mất tính phân biệt của khóa ghép.
+Suppose you upload version `build1042` for a bundle, then rebuild altered code under the same version string. You destroy the uniqueness of the matching key.
 
-Datadog lưu ý upload lại source map cùng version không đơn giản ghi đè bản cũ. Cần quản lý release artifact bất biến và thay định danh khi nội dung build thay đổi. [Lưu ý upload lại source maps](https://docs.datadoghq.com/real_user_monitoring/guide/upload-javascript-source-maps/).
+Datadog notes that re-uploading source maps under the same version does not simply overwrite older uploads cleanly. Maintain immutable release artifacts and bump identifiers whenever build contents change. [Source Map Re-upload Notes](https://docs.datadoghq.com/real_user_monitoring/guide/upload-javascript-source-maps/).
 
-Với rollback, triển khai lại artifact đã lưu cùng metadata của artifact đó. Không đổi `version` thành tên release mới chỉ vì job rollback vừa chạy, trong khi nội dung JavaScript vẫn là build cũ.
+For rollbacks, redeploy the previously saved artifact along with its original metadata. Never stamp a new release version onto a rollback job while serving the older JavaScript binary.
 
-### 11.4. Source code context và repository links là lớp bổ sung
+### 11.4. Source Code Context and Repository Links Are a Separate Layer
 
-Giải mã file/line, hiển thị đoạn source và mở repository là các trải nghiệm có điều kiện cấu hình khác nhau. Datadog có Source Code Context plugin để gắn metadata phục vụ hiển thị source trong Error Tracking; source maps vẫn cung cấp phần ánh xạ. [Source Code Context](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/build_plugins/source_code_context/).
+Resolving file/line numbers, displaying source snippets, and linking into repositories depend on separate configuration conditions. Datadog offers a Source Code Context plugin to attach metadata for inline source display in Error Tracking, while source maps handle position mapping. [Source Code Context](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/build_plugins/source_code_context/).
 
-Nếu stack đã ra file nguồn nhưng thiếu liên kết repository, hãy kiểm tra metadata Git và tích hợp code thay vì kết luận toàn bộ source map sai.
+If a stack already resolves to source files but lacks repository links, inspect Git metadata and code integration rather than concluding the source maps are broken.
 
-## 12. Xác minh bằng một lỗi trong bundle minified
+## 12. Verify with an Error Inside the Minified Bundle
 
-### 12.1. Không chỉ kiểm tra log upload
+### 12.1. Do Not Rely Only on Upload Logs
 
-Cần ba bằng chứng độc lập:
+Collect three independent pieces of evidence:
 
-| Bằng chứng | Điều nó chứng minh |
+| Evidence | What it proves |
 | --- | --- |
-| Job upload thành công, có artifact đúng | Đường artifact đã gửi dữ liệu theo cấu hình |
-| Error event từ build triển khai | Đường telemetry hoạt động và có stack |
-| Frame giải mã trỏ đúng file/vị trí | Hai đường đã nối đúng cho lỗi kiểm chứng |
+| Successful upload job with right artifacts | Artifact pipeline delivered data as configured |
+| Error event from the deployed build | Telemetry pipeline works and carries a stack |
+| Unminified frame pointing to exact file/location | Both pipelines connected for the test error |
 
-Trang RUM Debug Symbols cho phép xem các debug symbols đã upload và hỗ trợ điều tra stack chưa giải mã. Đó là nơi kiểm tra phía Datadog, bổ sung cho log CI. [RUM Debug Symbols](https://docs.datadoghq.com/real_user_monitoring/guide/debug-symbols/).
+The RUM Debug Symbols page lets you inspect uploaded debug symbols and troubleshoot unmapped stacks. Check it on the Datadog side alongside CI logs. [RUM Debug Symbols](https://docs.datadoghq.com/real_user_monitoring/guide/debug-symbols/).
 
-Một lệnh `find` kiểm tra file local không chứng minh Datadog đã nhận artifact. Ngược lại, có một map trên UI chưa chứng minh map đó thuộc bundle browser đang chạy.
+Running local `find` checks does not prove Datadog received the artifacts. Conversely, seeing a map listed in the UI does not prove it matches the bundle currently executing in the browser.
 
-### 12.2. Tạo lỗi lab từ code ứng dụng
+### 12.2. Trigger a Lab Error from Application Code
 
-Ví dụ thêm một nút kiểm chứng trong môi trường lab:
+Example verification button in a lab environment:
 
 ```javascript
 import { datadogRum } from '@datadog/browser-rum';
@@ -592,41 +592,41 @@ export function triggerLabSourceMapError() {
 }
 ```
 
-Gắn hàm vào nút thử trong ứng dụng lab và build theo pipeline đã chọn. Lỗi được tạo trong code của bundle, giúp có frame thuộc artifact cần xác minh.
+Bind this function to a test button in the lab app and build via the chosen pipeline. Because the error originates inside bundled application code, its stack contains frames belonging to the artifact being verified.
 
-Nếu chỉ gõ `throw new Error()` trong DevTools Console, stack có thể trỏ tới đoạn code nhập tay, không nằm trong bundle được map. Trường hợp đó không kiểm chứng đúng đường source map của ứng dụng.
+Typing `throw new Error()` directly in DevTools Console yields frames from manual console evaluation, outside the mapped bundle. That does not verify the application's source map pipeline.
 
-Thông điệp lỗi thử không chứa dữ liệu người dùng. Sau xác minh, bỏ cơ chế kích hoạt khỏi bản phát hành không cần nó theo quy trình ứng dụng.
+Keep test error messages free of user data. After verification, remove the trigger from non-lab releases per application workflow.
 
-### 12.3. Kiểm tra trong RUM/Error Tracking
+### 12.3. Inspect in RUM / Error Tracking
 
-Trong ứng dụng đúng:
+In the matching application:
 
-1. Chọn môi trường, version và time range của lần thử.
-2. Chọn loại Error event trong RUM Explorer.
-3. Tìm thông điệp lỗi lab.
-4. Xem source, type, message và stack gốc.
-5. Kiểm tra frame thuộc bundle đã triển khai.
-6. Xem kết quả giải mã và đối chiếu mã nguồn của artifact.
-7. Kiểm tra issue nếu đủ điều kiện Error Tracking.
-8. Mở session/view, resource hoặc replay khả dụng để có thêm bối cảnh.
+1. Select the environment, version, and test time range.
+2. Select the Error event type in RUM Explorer.
+3. Search for the lab error message.
+4. Inspect source, type, message, and original stack.
+5. Confirm frames belong to the deployed bundle.
+6. Check the unminified result and compare against that artifact's source code.
+7. Check the issue in Error Tracking if eligible.
+8. Open the linked session/view, resources, or replay if available for additional context.
 
-Ví dụ query khi các attribute tương ứng có sẵn:
+Example query when corresponding attributes exist:
 
 ```text
 service:storefront-web env:lab version:web-2026.11.29-build1042
 @error.message:"Lab frontend source-map verification"
 ```
 
-Chọn Error trong bộ chọn loại sự kiện thay vì tìm trên toàn bộ session rồi nhầm message không có trong phạm vi đó. [Search RUM Events](https://docs.datadoghq.com/real_user_monitoring/explorer/search/).
+Pick Error in the event type selector rather than searching at Session level and assuming the message is missing. [Search RUM Events](https://docs.datadoghq.com/real_user_monitoring/explorer/search/).
 
-Với Debug ID, kiểm tra bundle và artifact đúng ID theo công cụ đang dùng. Với service/version/path, so chính xác ba thành phần; không chỉ nhìn một tên release tương tự.
+With Debug IDs, confirm matching IDs across the bundle and uploaded artifact using your tooling. With service/version/path, verify exact matches on all three fields rather than relying on similar release names.
 
-## 13. Khi chỉ thấy “Script error.”
+## 13. When You Only See "Script error."
 
-Một script tải khác origin có thể bị trình duyệt hạn chế chi tiết lỗi. `crossorigin` và response CORS của nơi phục vụ script ảnh hưởng khả năng nhìn lỗi, khác với việc đã có source maps trên Datadog. [MDN: crossorigin](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Attributes/crossorigin).
+A script loaded from a different origin may have error details redacted by the browser. The `crossorigin` attribute and CORS headers on the script host control error visibility, separate from having source maps in Datadog. [MDN: crossorigin](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Attributes/crossorigin).
 
-Ví dụ cho một classic script trong lab:
+Lab example for a classic script:
 
 ```html
 <script
@@ -635,31 +635,31 @@ Ví dụ cho một classic script trong lab:
 </script>
 ```
 
-Phía server/CDN phục vụ file phải trả chính sách CORS thích hợp, ví dụ cho origin ứng dụng được phép:
+The server or CDN serving the script must return compatible CORS headers, such as allowing the application origin:
 
 ```http
 Access-Control-Allow-Origin: https://shop.lab.example.com
 ```
 
-Đây là ví dụ để giải thích hai phía cần tương thích, không phải chỉ dẫn thêm header tùy tiện cho mọi API. CORS là cơ chế browser dựa trên header và origin. [MDN: CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS).
+This illustrates two-sided compatibility, not an instruction to add permissive headers to APIs blindly. CORS is a browser enforcement mechanism driven by headers and origin. [MDN: CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS).
 
-Trình tự điều tra:
+Investigation sequence:
 
-1. Xác định script và origin thực tế.
-2. Kiểm tra cách script được tải.
-3. Kiểm tra response header trên file đang được browser nhận.
-4. Xác nhận browser có cung cấp filename/line/stack sau khi cấu hình đúng.
-5. Sau đó mới tiếp tục kiểm tra source map.
+1. Identify the script and its actual origin.
+2. Check how the script tag loads it.
+3. Inspect response headers actually received by the browser.
+4. Verify the browser supplies filename, line, and stack once configured properly.
+5. Only then continue debugging source maps.
 
-Nếu telemetry chỉ có thông điệp mơ hồ và thiếu frame, upload thêm map không tự bổ sung những chi tiết bị browser chặn.
+If telemetry contains only a generic message with no frames, uploading more maps cannot restore details withheld by the browser.
 
-## 14. Lọc nhiễu và giữ dữ liệu chẩn đoán cần thiết
+## 14. Filter Noise While Keeping Diagnostic Value
 
-### 14.1. beforeSend hoạt động trước khi gửi event
+### 14.1. `beforeSend` Runs Before Events Are Transmitted
 
-Datadog cho phép chỉnh một số thuộc tính, bổ sung context hoặc bỏ một số event trong `beforeSend`. Chỉ sửa các field được hỗ trợ và kiểm tra hành vi với phiên bản SDK thực tế. [Enrich and Control RUM Data](https://docs.datadoghq.com/real_user_monitoring/guide/enrich-and-control-rum-data/).
+Datadog allows editing supported attributes, adding context, or dropping certain events inside `beforeSend`. Modify only supported fields and verify behavior against your installed SDK version. [Enrich and Control RUM Data](https://docs.datadoghq.com/real_user_monitoring/guide/enrich-and-control-rum-data/).
 
-Ví dụ chọn bỏ một lỗi lab đã biết, sau khi đã thống nhất chính sách:
+Example dropping a known lab-only error under an agreed policy:
 
 ```javascript
 beforeSend(event) {
@@ -675,182 +675,182 @@ beforeSend(event) {
 }
 ```
 
-Đây là ví dụ khớp hẹp. Không lọc mọi lỗi có chữ `TypeError`, mọi lỗi mạng hoặc mọi message chứa “cancel” nếu chưa biết ý nghĩa. Một filter quá rộng có thể làm dashboard đẹp hơn bằng cách mất bằng chứng.
+This is a narrow match. Do not filter out every error containing `TypeError`, every network error, or every message containing "cancel" without understanding its impact. Overly broad filters clean up dashboards by deleting real evidence.
 
-Không thay đổi tùy tiện stack/URL/metadata dùng ghép artifact chỉ để xóa một chuỗi; cần giữ khả năng map và kiểm tra lại kết quả sau redaction.
+Never mutate stack frames, URLs, or artifact-matching metadata arbitrarily just to strip a substring; preserve map compatibility and re-verify unminification after redaction.
 
-### 14.2. Ignore issue khác với ngừng thu RUM error
+### 14.2. Ignoring an Issue Differs from Stopping RUM Error Collection
 
-Đưa một issue vào trạng thái bỏ qua hoặc áp rule trong Error Tracking không tự tương đương việc không gửi RUM error event. Hai luồng có ý nghĩa quản lý khác nhau; muốn loại ở nguồn cần cơ chế phù hợp như `beforeSend` theo phạm vi. [Collecting Browser Errors](https://docs.datadoghq.com/error_tracking/frontend/collecting_browser_errors/).
+Marking an issue as ignored or setting rules in Error Tracking does not stop the browser from sending RUM error events. They are distinct management layers; suppressing collection at the source requires mechanisms like `beforeSend` within supported limits. [Collecting Browser Errors](https://docs.datadoghq.com/error_tracking/frontend/collecting_browser_errors/).
 
-Vì vậy, hãy ghi rõ mục tiêu:
+State your goal explicitly:
 
 ```text
-Không muốn thông báo về issue này
-≠ không muốn nhóm issue
-≠ không muốn giữ session
-≠ không muốn thu event ở browser
+Do not alert on this issue
+≠ do not group into an issue
+≠ do not retain the session
+≠ do not collect the event in the browser
 ```
 
-Chọn cơ chế theo điều cần đạt, tránh thay đổi nhiều lớp cùng lúc rồi không biết dữ liệu biến mất ở đâu.
+Pick the mechanism that matches your intent rather than changing multiple layers at once and losing track of where telemetry disappeared.
 
-### 14.3. Đếm tác động theo phiên, không chỉ theo event
+### 14.3. Count Impact by Session, Not Only by Event
 
-Một session có thể phát 1.000 lỗi do vòng lặp. Một nghìn error events không tự có nghĩa 1.000 khách hàng bị ảnh hưởng.
+One session can emit 1,000 errors inside a tight loop. One thousand error events do not mean 1,000 customers are affected.
 
-Khi triage, đặt các thông tin cạnh nhau:
+During triage, review these factors side by side:
 
-- Số lần lỗi và số session/view liên quan.
-- Version và thời điểm bắt đầu tăng.
-- Phân bố browser/device.
-- Hành động hoặc chức năng bị ảnh hưởng.
-- Khả năng phục hồi và kết quả nghiệp vụ.
-- Mức độ tin cậy của dữ liệu thu/giữ.
+- Error event count and affected session/view count.
+- Version and when the spike began.
+- Browser and device distribution.
+- Affected action or feature.
+- Recovery capability and business outcome.
+- Trustworthiness of collection and retention data.
 
-Source map giúp xác định vị trí mã, còn quyết định ưu tiên cần cả tác động người dùng và ngữ cảnh vận hành.
+Source maps locate code lines, whereas prioritization requires user impact and operational context.
 
-## 15. Chẩn đoán source map theo từng lớp
+## 15. Layered Source Map Troubleshooting
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Bằng chứng nên lấy |
+| Symptom | Cause to check | Evidence to gather |
 | --- | --- | --- |
-| Không có error event | SDK chưa chạy, chưa cho phép thu, sampling hoặc đường gửi lỗi | Cấu hình, intake request và phiên lab |
-| Có event nhưng không có stack | Gửi chuỗi, browser hạn chế hoặc giá trị lỗi không có frame | Đối tượng lỗi và nguồn tạo |
-| Lỗi thủ công không xuất hiện | Điểm catch không chạy hoặc cấu hình collection | Thao tác lab và đường code |
-| Chỉ thấy Script error. | Hạn chế cross-origin | Script tag và response CORS |
-| Có map nhưng vẫn minified | Sai artifact hoặc khóa ghép | Bundle browser, Debug ID hoặc service/version/path |
-| Chỉ một lazy route không giải mã | Thiếu chunk/map của route | Danh sách artifact của build |
-| Debug ID không xuất hiện | SDK chưa hỗ trợ hoặc bundle chưa inject | Phiên bản SDK và file triển khai |
-| Upload thành công nhưng không tìm đúng map | Sai site/application/định danh hoặc tìm sai phạm vi | Cấu hình upload và Debug Symbols |
-| Tên file nguồn sai dòng | Map khác build hoặc biến đổi sau build | Chuỗi artifact và checksum nội bộ |
-| Chỉ thiếu code context/repo link | Thiếu metadata bổ sung | Source Code Context/Git integration |
-| Có quá nhiều bản sao lỗi | Nhiều lớp cùng báo | Đường catch, console, addError và rethrow |
-| Sau release lỗi giảm về 0 đột ngột | Hết lỗi hoặc mất thu thập | Lượng session/view và tín hiệu health |
+| No error event | SDK not initialized, consent denied, sampling, or transport failure | Config, intake requests, and lab session |
+| Event exists without stack | String passed, browser restriction, or error lacks frames | Thrown value and error source |
+| Manual error missing | Catch block never ran or collection config issue | Lab interaction and code path |
+| Only "Script error." appears | Cross-origin restriction | Script tag and CORS headers |
+| Map uploaded but stack stays minified | Wrong artifact or mismatched linking key | Browser bundle, Debug ID, or service/version/path |
+| Only one lazy route fails to unminify | Missing chunk or map for that route | Build artifact inventory |
+| Debug ID missing | Unsupported SDK version or bundle not injected | SDK version and deployed file |
+| Upload succeeded yet map not found | Wrong site/application/identifier or wrong search scope | Upload config and Debug Symbols UI |
+| Source file resolves to wrong line | Map from another build or post-build mutation | Artifact chain and internal checksums |
+| Only code context or repo link missing | Missing supplementary metadata | Source Code Context / Git integration |
+| Too many duplicate errors | Multiple layers reporting | Catch blocks, console, `addError`, and rethrows |
+| Errors drop to 0 abruptly after release | Bug fixed or collection broke | Session/view volume and health signals |
 
-Một thứ tự kiểm tra hữu ích:
+A useful check order:
 
 ```text
-1. Có event không?
-2. Event có frame hữu ích không?
-3. Frame thuộc bundle nào?
-4. Bundle đang dùng cách ghép nào?
-5. Artifact có ở đúng site không?
-6. Khóa ghép và nội dung có khớp không?
-7. Frame giải mã có đúng nguồn của build không?
+1. Does the event exist?
+2. Does the event have useful frames?
+3. Which bundle do the frames belong to?
+4. Which matching method does that bundle use?
+5. Is the artifact in the matching Datadog site?
+6. Do the matching keys and contents align?
+7. Do unminified frames match that build's source code?
 ```
 
-Đừng bắt đầu bằng cách rebuild và upload lại mọi map. Nếu browser vẫn giữ bundle cũ trong cache, rebuild mới có thể làm tình hình khó đối chiếu hơn. Trước hết xác định file đang chạy.
+Do not start by rebuilding and re-uploading every map. If browsers still execute a cached older bundle, a fresh rebuild makes correlation even harder. Identify the running file first.
 
-## 16. Bài thực hành có thể lặp lại
+## 16. Repeatable Hands-On Lab
 
-### 16.1. Phạm vi và chuẩn bị
+### 16.1. Scope and Preparation
 
-Dùng một ứng dụng web lab, chọn một đường build được hỗ trợ và một phương thức ghép source map.
+Use a lab web app, a supported build pipeline, and one source map matching method.
 
-Ghi lại:
+Record:
 
-| Mục | Ví dụ |
+| Item | Example |
 | --- | --- |
 | Service | `storefront-web` |
-| Môi trường | `lab` |
+| Environment | `lab` |
 | Release | `web-2026.11.29-build1042` |
-| Bundler | Vite với cấu hình map phù hợp |
-| SDK | Phiên bản đã kiểm tra hỗ trợ |
-| Phương thức ghép | Debug ID hoặc service/version/path |
-| Vị trí triển khai | Domain/path lab cụ thể |
-| Lỗi thử | `Lab frontend source-map verification` |
+| Bundler | Vite with appropriate map config |
+| SDK | Verified compatible version |
+| Matching method | Debug ID or service/version/path |
+| Deployment target | Specific lab domain/path |
+| Test error | `Lab frontend source-map verification` |
 
-Không dùng lỗi có dữ liệu cá nhân để làm mẫu. Chuẩn bị đủ quyền xem application và artifact upload trong môi trường lab.
+Never use errors containing personal data as test samples. Ensure permissions for both viewing the application and uploading artifacts in the lab environment.
 
-### 16.2. Lần A: lỗi chưa xử lý
+### 16.2. Run A: Unhandled Error
 
-Tạo một thao tác lab gây exception chưa xử lý từ code bundle sau khi SDK đã hoạt động. Xác nhận error event và stack. Quan sát nó có trở thành issue tương ứng hay không.
+Trigger a lab interaction that throws an unhandled exception from bundled code once the SDK is active. Verify the error event and stack, and observe whether it forms a corresponding issue.
 
-Mục tiêu là thấy đường tự động, không thêm handler global mới cùng lúc. Ghi lại source và vị trí frame.
+Goal: observe automatic collection without adding new global handlers simultaneously. Record the source and frame locations.
 
-### 16.3. Lần B: lỗi được catch
+### 16.3. Run B: Caught Error
 
-Cho cùng tác vụ được catch và trả fallback. So sánh khi không báo thủ công với khi `addError` được gọi ở điểm xử lý.
+Catch the same failure and render a fallback. Compare behavior without manual reporting against calling `addError` at the handling site.
 
-Mục tiêu là nhận ra “ứng dụng không crash” không đồng nghĩa không có thất bại đáng quan sát. Đồng thời xác nhận không báo cùng lỗi nhiều lần từ các lớp khác.
+Goal: verify that "app did not crash" does not mean there are no failures worth observing, and ensure no duplicate reporting occurs across layers.
 
-### 16.4. Lần C: source map đúng artifact
+### 16.4. Run C: Source Map for Exact Artifact
 
-Build bản minified với map, upload theo cách đã chọn và triển khai đúng artifact. Kích hoạt lỗi thử trong ứng dụng, rồi xem frame giải mã.
+Produce a minified build with source maps, upload using your chosen method, and deploy the matching artifact set. Trigger the test error in the app and inspect the unminified frames.
 
-Kết quả cần ghi:
-
-```text
-Event đã nhận: có
-Stack thuộc bundle lab: có
-Artifact đã upload: có
-Khóa ghép khớp: có
-Frame nguồn trỏ đúng file của build: có
-```
-
-Một thông báo “upload completed” chưa đủ thay cho các dòng còn lại.
-
-### 16.5. Lần D: tạo một mismatch có kiểm soát
-
-Trong một build lab riêng, cố ý dùng metadata/path không khớp ở phương án service/version, hoặc dùng bundle không cùng bộ Debug ID theo thiết kế thực hành. Đừng sửa artifact production.
-
-Dự đoán triệu chứng trước khi chạy:
+Checklist to record:
 
 ```text
-Error event vẫn có thể xuất hiện
-nhưng source map không được chọn đúng
-hoặc stack chưa giải mã như kỳ vọng
+Event received: yes
+Stack belongs to lab bundle: yes
+Artifact uploaded: yes
+Matching key aligned: yes
+Source frame points to exact build file: yes
 ```
 
-Dùng quy trình chẩn đoán để xác định đúng lớp. Sau đó tạo một build/định danh lab hợp lệ mới theo chính sách artifact, không ghi đè mù bản phát hành cũ.
+An `"upload completed"` log line never substitutes for the remaining checks.
 
-### 16.6. Kết thúc
+### 16.5. Run D: Create a Controlled Mismatch
 
-Khôi phục cấu hình lab, bỏ nút tạo lỗi nếu không còn dùng, dừng các tác vụ thử và lưu ghi chép về artifact/metadata. Một người khác cần có thể tái hiện xác minh chỉ từ build ID, đường triển khai và kịch bản thử.
+In a separate lab build, intentionally mismatch metadata/path under service/version matching, or pair a bundle lacking the matching Debug ID per lab design. Never alter production artifacts.
 
-Không tuyên bố hoàn tất vì không còn thấy lỗi. Hoàn tất bài thực hành khi đã chứng minh được một error event từ bundle minified đi đến đúng vị trí mã nguồn.
+Predict symptoms before running:
 
-## 17. Những quy ước nên đưa vào quy trình phát hành
+```text
+The error event may still appear
+but the matching source map will not be selected
+or the stack will not unminify as expected
+```
 
-1. Mỗi build có định danh rõ và giữ bundle/map đi cùng nhau.
-2. Chọn một phương thức ghép được SDK/build hỗ trợ.
-3. Dùng phiên bản công cụ được quản lý thay vì thay đổi ngẫu nhiên giữa các job.
-4. Upload trước khi cần điều tra lỗi của release mới.
-5. Thực hiện inject trước SRI/compression/chữ ký nếu dùng Debug ID.
-6. Không sửa JavaScript sau khi đã chốt artifact quan sát và triển khai.
-7. Có một phép kiểm chứng lab/canary dùng lỗi từ code thực.
-8. Gắn owner cho bước upload và xử lý lỗi pipeline.
-9. Giữ chính sách map/source phù hợp với phạm vi truy cập.
-10. Xác nhận collection vẫn hoạt động sau thay đổi filter, SDK hoặc release.
+Walk through the troubleshooting order to pinpoint the failing layer. Then produce a valid new lab build/identifier per artifact policy rather than blindly overwriting an older release.
 
-Đây là đề xuất vận hành cho bài học. Có thể điều chỉnh theo quy trình của tổ chức, nhưng phải giữ được quan hệ kiểm chứng giữa sự kiện, bundle và source map.
+### 16.6. Wrap Up
 
-## 18. Tự kiểm tra cách hiểu
+Restore lab settings, remove the test error trigger if no longer needed, stop test jobs, and save artifact/metadata notes. Another engineer should be able to reproduce verification from just the build ID, deployment path, and test script.
 
-1. **Có source map upload rồi thì mọi lỗi sẽ có stack đầy đủ không?**  
-   Không. Cần event có frame phù hợp và artifact khớp; map không tạo dữ liệu runtime chưa được thu.
+Do not declare completion merely because errors stopped appearing. The lab is complete when you prove an error event from a minified bundle resolves to the exact original source location.
 
-2. **Tại sao nên gửi Error gốc vào addError?**  
-   Để giữ stack và thông tin của lỗi khi đã có, thay vì chỉ còn message tổng quát.
+## 17. Conventions to Build into Release Pipelines
 
-3. **Fetch trả HTTP 503 có tự reject promise không?**  
-   Không chỉ vì status đó. Ứng dụng cần kiểm tra phản hồi và xác định cách báo thất bại.
+1. Every build carries a clear identifier, keeping bundles and maps paired.
+2. Pick one matching method supported by both SDK and build tooling.
+3. Pin tool versions rather than letting CI jobs drift unpredictably.
+4. Upload maps before investigating errors from a new release.
+5. Run `inject` before SRI/compression/signing when using Debug IDs.
+6. Never modify JavaScript after finalizing observability and deployment artifacts.
+7. Maintain a lab or canary verification step using an error from real bundled code.
+8. Assign an owner for upload steps and pipeline failures.
+9. Align map and source visibility policies with access controls.
+10. Verify collection remains intact after filter, SDK, or release changes.
 
-4. **Debug ID có thay thế service/version trong mọi việc không?**  
-   Nó phục vụ ghép artifact; service/version vẫn cần cho lọc, release và điều tra.
+These are operational guidelines from the lesson. Adapt them to your organization's workflow while preserving the verifiable link among events, bundles, and source maps.
 
-5. **Có thể inject sau khi đã sinh SRI rồi deploy nguyên mọi file không?**  
-   Không nên. Inject đổi byte JavaScript nên phải tổ chức lại các artifact phụ thuộc byte.
+## 18. Self-Check
 
-6. **Tại sao upload từ dist với prefix /assets có thể sai?**  
-   Nếu file tương đối đã có đoạn assets, đường ghép có thể bị lặp. Cần đối chiếu URL runtime.
+1. **Once source maps are uploaded, will every error have a complete stack?**  
+   No. Events need usable frames and matching artifacts; maps cannot conjure uncaptured runtime data.
 
-7. **hidden source map có bảo đảm file map không public không?**  
-   Không. Nó không thêm comment map vào bundle; phạm vi file được server phục vụ là việc khác.
+2. **Why pass the original `Error` object to `addError`?**  
+   To preserve stack and error metadata when present, rather than sending only a generic message string.
 
-8. **Lỗi trong DevTools Console có kiểm chứng source map bundle không?**  
-   Thường không, nếu frame chỉ thuộc đoạn code nhập tay. Hãy tạo lỗi từ mã của bản build lab.
+3. **Does `fetch` returning HTTP 503 automatically reject the promise?**  
+   No, not solely from that status. App code must inspect the response and decide how to report failures.
 
-9. **Ignore issue có tự loại toàn bộ RUM error không?**  
-   Không. Quản lý issue và thu event ở browser là các lớp khác nhau.
+4. **Does Debug ID replace `service` and `version` everywhere?**  
+   It links artifacts; `service` and `version` remain vital for filtering, release tracking, and investigation.
 
-Thu thập lỗi frontend có ích khi lỗi giữ được stack và bối cảnh cần thiết; source map có ích khi nó khớp chính artifact đang chạy. Kiểm chứng cả hai đường và điểm nối sẽ giúp chuyển một dòng minified khó đọc thành vị trí mã nguồn mà đội ứng dụng có thể điều tra.
+5. **Can you run `inject` after generating SRI hashes and deploy everything as-is?**  
+   No. `inject` changes JavaScript bytes, so byte-dependent artifacts must be regenerated afterward.
+
+6. **Why might uploading from `dist` with prefix `/assets` fail?**  
+   If relative paths already begin with `assets/`, the joined URL can double the segment. Verify against runtime URLs.
+
+7. **Does `hidden` source map generation guarantee `.map` files are not public?**  
+   No. It omits the map reference comment from the bundle; controlling which files the server serves is separate.
+
+8. **Does throwing an error in DevTools Console test bundle source maps?**  
+   Usually not, since its stack frame points to console-evaluated code. Trigger errors from bundled lab code instead.
+
+9. **Does ignoring an issue stop all RUM error events?**  
+   No. Issue triage and browser event collection operate at different layers.
+
+Frontend error collection works when errors keep useful stacks and context; source maps work when they match the exact deployed artifact. Verifying both pipelines and their join turns cryptic minified lines into actionable source locations.

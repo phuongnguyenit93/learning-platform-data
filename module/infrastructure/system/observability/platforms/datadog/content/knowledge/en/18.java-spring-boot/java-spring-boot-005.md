@@ -1,558 +1,558 @@
-# Quan sát JDBC, connection pool, Redis và Kafka
+# Observing JDBC, Connection Pools, Redis, and Kafka
 
-Một request Spring Boot có thể đọc Redis, lấy kết nối JDBC, chạy truy vấn rồi gửi sự kiện Kafka. Nếu chỉ xem duration của handler, bạn biết request chậm nhưng chưa biết nó chờ pool, chờ database, chờ cache hay chờ producer hoàn tất gửi.
+A Spring Boot request may read Redis, acquire a JDBC connection, run queries, and then publish a Kafka event. Looking only at the handler duration tells you the request was slow, not whether it waited on the pool, database, cache, or producer send completion.
 
-Datadog Java tracer có thể tạo spans cho những thư viện được hỗ trợ, còn integrations và metrics ứng dụng bổ sung trạng thái pool, database, Redis hoặc Kafka. Hai nguồn này cần được kết hợp: **span client mô tả thao tác từ ứng dụng; nó không tự cung cấp toàn bộ sức khỏe của hệ phụ thuộc**.
+The Datadog Java tracer can generate spans for supported libraries, while integrations and application metrics add pool, database, Redis, or Kafka health. These two sources must be combined: **a client span describes an operation from the application's side; it does not automatically supply the full health of the backing system**.
 
-Bài học xây dựng cách quan sát bốn nhóm thành phần và một quy trình điều tra xuyên suốt. Tên operation, số lượng span và ranh giới đo phụ thuộc driver, client, framework cùng phiên bản tracer; phải xác nhận trên tổ hợp thực tế.
+This lesson builds a way to observe these four component groups and an end-to-end investigation flow. Operation names, span counts, and measured boundaries depend on the driver, client, framework, and tracer version; they must be verified on your actual combination.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Tách JDBC API, driver, data access framework và connection pool.
-- Phân biệt thời gian acquire connection với thời gian query.
-- Đọc Redis spans cùng trạng thái client và Redis server.
-- Phân biệt Kafka send, broker acknowledgement, poll, xử lý và commit offset.
-- Giải thích lag khác thời gian chờ hoặc thời gian xử lý.
-- Kiểm tra context qua đồng bộ, async và messaging.
-- Kết hợp traces, metrics cùng logs để kiểm chứng giả thuyết.
-- Giữ dữ liệu truy vấn, key và message trong phạm vi được phép.
+- Separate the JDBC API, driver, data access framework, and connection pool.
+- Distinguish connection acquisition time from query execution time.
+- Read Redis spans alongside client and Redis server state.
+- Distinguish Kafka send, broker acknowledgement, poll, processing, and offset commit.
+- Explain how consumer lag differs from wait time or processing time.
+- Verify context across synchronous, async, and messaging boundaries.
+- Combine traces, metrics, and logs to test hypotheses.
+- Keep query data, keys, and messages within permitted scope.
 
-Chuẩn bị ứng dụng Java/Spring Boot lab có tracer tương thích cùng các nguồn phụ thuộc riêng. Bài không yêu cầu kết nối dữ liệu production hoặc bật mọi tính năng database/messaging bổ sung.
+Prepare a Java/Spring Boot lab application with a compatible tracer and isolated dependencies. The lesson does not require connecting to production data or enabling every database/messaging add-on feature.
 
-## 2. Một workflow mẫu và các ranh giới
+## 2. A Sample Workflow and Its Boundaries
 
 ```mermaid
 flowchart LR
-    H[HTTP handler tạo đơn] --> R[Đọc Redis]
-    R --> P[Lấy connection từ pool]
-    P --> Q[Thao tác JDBC]
-    Q --> K[Kafka producer gửi sự kiện]
+    H[HTTP handler creates order] --> R[Read Redis]
+    R --> P[Acquire connection from pool]
+    P --> Q[JDBC operation]
+    Q --> K[Kafka producer sends event]
     K --> B[Broker]
-    B --> C[Consumer nhận và xử lý]
-    C --> D[Thao tác phụ thuộc của worker]
+    B --> C[Consumer receives and processes]
+    C --> D[Worker downstream operation]
 ```
 
-Sơ đồ là luồng logic giả định. Ứng dụng thật có thể dùng cache miss, transaction, batch, xử lý song song hoặc outbox thay vì thứ tự này.
+This diagram is a hypothetical logical flow. Real applications may use cache misses, transactions, batching, parallel execution, or an outbox instead of this sequence.
 
-Cần ghi mốc hoàn tất của handler. Nếu handler kết thúc khi Kafka chấp nhận yêu cầu gửi bất đồng bộ, duration đó không tự bao gồm broker acknowledgement hoặc consumer xử lý xong.
+Record the handler's completion milestone. If the handler returns as soon as Kafka accepts an asynchronous send request, that duration does not automatically include broker acknowledgement or consumer completion.
 
-### Ba lớp dữ liệu bổ sung nhau
+### Three Complementary Data Layers
 
-| Lớp | Ví dụ | Câu hỏi |
+| Layer | Examples | Question |
 | --- | --- | --- |
-| Tracing client | JDBC, Redis, Kafka spans được hỗ trợ | Ứng dụng đã làm thao tác gì, mất bao lâu, có lỗi nào được ghi? |
-| Metrics ứng dụng/client | Pool active/pending, producer buffer, consumer processing | Tài nguyên hoặc năng lực phía ứng dụng có bị giới hạn không? |
-| Telemetry phía hệ phụ thuộc | Database, Redis server, Kafka broker/consumer group | Hệ phía sau đang ở trạng thái nào? |
+| Client tracing | Supported JDBC, Redis, Kafka spans | What operation did the app run, how long did it take, and were errors recorded? |
+| Application/client metrics | Active/pending pool, producer buffer, consumer processing | Are resources or capacity on the application side constrained? |
+| Backing-system telemetry | Database, Redis server, Kafka broker/consumer group | What state is the backend system in? |
 
-Có một span không bảo đảm hai lớp còn lại đã được thu thập. Có metrics server cũng chưa chứng minh trace của request đang điều tra đã nối đúng.
+Having a span does not guarantee the other two layers are being collected. Having server metrics also does not prove the trace for the request under investigation is linked properly.
 
-## 3. Kiểm tra hỗ trợ theo thư viện thực chạy
+## 3. Check Support Against Actually Running Libraries
 
-Lập inventory:
+Build an inventory:
 
 ```text
-JDK, Spring Boot và Java tracer.
-Spring JDBC/JPA hoặc framework truy cập dữ liệu.
-JDBC driver cùng phiên bản.
-Connection pool, chẳng hạn HikariCP nếu thực tế dùng.
-Redis client, ví dụ Lettuce hoặc Jedis, cùng cách dùng sync/async/reactive.
-Kafka client và Spring Kafka nếu có.
-Executor, reactive framework và những Java agents/SDK khác.
+JDK, Spring Boot, and Java tracer.
+Spring JDBC/JPA or data access framework.
+JDBC driver and version.
+Connection pool, such as HikariCP if used in practice.
+Redis client, e.g., Lettuce or Jedis, plus sync/async/reactive usage.
+Kafka client and Spring Kafka if present.
+Executors, reactive framework, and any other Java agents/SDKs.
 ```
 
-Đối chiếu những integration cùng giới hạn chính thức cho đúng phiên bản. Một thư viện có trong ứng dụng không đồng nghĩa tracer đã instrument mọi cách gọi của nó.
+Cross-check official integrations and limitations for the exact versions. A library existing in the application does not mean the tracer instruments every invocation pattern of it.
 
-Một wrapper, driver đặc thù, batch API hoặc kiểu reactive có thể có ranh giới khác. Tạo kịch bản lab đi qua đúng đường production cần quan sát, dùng dữ liệu giả và những tài nguyên riêng.
+A wrapper, specialized driver, batch API, or reactive style can have different boundaries. Create a lab scenario exercising the exact production path to observe, using synthetic data and isolated resources.
 
-### Cấu hình nền trước khi thử
+### Baseline Setup Before Testing
 
-Xác nhận tracer đã nạp vào đúng JVM, bộ `env`, `service`, `version` đúng và đường Java→Agent→Datadog hoạt động.
+Confirm the tracer is loaded into the right JVM, `env`/`service`/`version` are correct, and the Java→Agent→Datadog path works.
 
-Không đổi driver hoặc tăng pool chỉ vì query tìm trace đang lọc sai môi trường. Phân biệt lỗi dữ liệu quan sát với vấn đề thực thi ứng dụng.
+Do not swap drivers or enlarge the pool just because a trace search query filtered on the wrong environment. Separate observability data issues from application execution issues.
 
-## 4. JDBC: biết lớp nào đang được đo
+## 4. JDBC: Know Which Layer Is Measured
 
-Một đường gọi có thể là:
+A call path can look like:
 
 ```text
-Repository hoặc service method.
+Repository or service method.
 → ORM/Spring JDBC.
-→ lấy connection từ pool.
-→ JDBC statement hoặc prepared statement.
-→ driver truyền tới database.
-→ nhận và xử lý kết quả.
-→ trả connection theo lifecycle.
+→ acquire connection from pool.
+→ JDBC statement or prepared statement.
+→ driver sends to database.
+→ receive and process results.
+→ return connection per lifecycle.
 ```
 
-Instrumentation JDBC thường tập trung vào những thao tác được hỗ trợ trên đường đó. Ranh giới thực tế cần xác nhận theo driver cùng tracer.
+JDBC instrumentation typically focuses on supported operations along that path. Exact boundaries must be confirmed for your driver and tracer.
 
-Một span có thể giúp thấy:
+A span can help show:
 
-- Loại thao tác dữ liệu.
-- Tài nguyên hoặc mẫu truy vấn theo cơ chế chuẩn hóa.
-- Duration cùng lỗi được ghi nhận.
-- Thông tin nhận diện dependency được phép.
+- Data operation type.
+- Normalized resource or query pattern.
+- Duration and recorded errors.
+- Permitted dependency identification info.
 
-Không mặc định nó có thời gian CPU database, execution plan hoặc toàn bộ server wait events. Những nhu cầu đó cần telemetry phía database hoặc khả năng quan sát sâu hơn được cấu hình riêng.
+Do not assume it contains database CPU time, execution plans, or all server wait events. Those needs require database-side telemetry or deeper observability features configured separately.
 
-### Query time nhìn từ client không tự là server execution time
+### Client-Observed Query Time Is Not Automatically Server Execution Time
 
-Nó có thể bao gồm những phần kết nối, mạng hoặc đọc kết quả theo ranh giới integration. Kết quả trả chậm cũng có thể liên quan kích thước dữ liệu hay cách ứng dụng tiêu thụ.
+It may include connection setup, network, or result-reading segments depending on integration boundaries. Slow result return can also relate to payload size or how the application consumes rows.
 
-Không lấy một duration client span rồi khẳng định truy vấn chạy trên database đúng bằng con số đó nếu chưa có bằng chứng server tương ứng.
+Do not take a single client span duration and assert the query ran on the database for that exact amount of time without matching server evidence.
 
-## 5. Connection pool: acquire wait có thể ở ngoài query span
+## 5. Connection Pool: Acquire Wait Can Sit Outside the Query Span
 
-Pool giữ số connection hữu hạn để tái sử dụng. Khi mọi connection đang bận, một request có thể chờ acquire trước khi statement được thực thi.
+A pool holds a finite set of connections for reuse. When all connections are busy, a request may wait to acquire one before any statement executes.
 
-Ví dụ:
+Example:
 
 ```text
-0–600 ms: chờ lấy connection.
-600–680 ms: thao tác JDBC được span đo.
-680–700 ms: xử lý và trả kết quả.
+0–600 ms: waiting to acquire connection.
+600–680 ms: JDBC operation measured by span.
+680–700 ms: processing and returning result.
 ```
 
-Nếu JDBC span chỉ bao quanh phần 600–680 ms, bạn thấy query khoảng 80 ms trong handler 700 ms. Khoảng 600 ms chờ không tự biến thành thời gian CPU của handler.
+If the JDBC span only wraps the 600–680 ms segment, you see an ~80 ms query inside a 700 ms handler. That 600 ms wait does not magically become handler CPU time.
 
-### Những metrics cần xem theo khả năng pool
+### Metrics to Watch per Pool Capabilities
 
-| Nhóm chỉ số | Câu hỏi |
+| Metric group | Question |
 | --- | --- |
-| Active/in-use | Có bao nhiêu connection đang được sử dụng? |
-| Idle/available | Còn connection sẵn để cấp không? |
-| Pending/waiting | Có bao nhiêu yêu cầu đang chờ acquire? |
-| Max/configured limit | Giới hạn pool là gì trong tiến trình đó? |
-| Acquire duration | Mất bao lâu để lấy connection? |
-| Acquire timeout | Có lần chờ vượt ngân sách không? |
-| Usage/hold duration nếu có | Connection bị giữ bao lâu? |
+| Active/in-use | How many connections are currently in use? |
+| Idle/available | Are idle connections available to hand out? |
+| Pending/waiting | How many requests are waiting to acquire? |
+| Max/configured limit | What is the pool limit in that process? |
+| Acquire duration | How long does it take to get a connection? |
+| Acquire timeout | Are waits exceeding the budget? |
+| Usage/hold duration if available | How long is a connection held? |
 
-Tên metric, đơn vị và cách xuất phụ thuộc pool cùng pipeline. Một pool có metric trong Micrometer hoặc một registry chưa tự có nghĩa chúng đã được đưa tới Datadog.
+Metric names, units, and export paths depend on the pool and pipeline. A pool having metrics inside Micrometer or a registry does not automatically mean they reach Datadog.
 
-Cần cấu hình bridge, exporter, integration hoặc đường metrics được hỗ trợ rồi kiểm tra dữ liệu thực tế. Không mặc định Java tracer tự tạo mọi metric pool.
+You must configure a supported bridge, exporter, integration, or metrics path and verify actual data. Do not assume the Java tracer automatically emits all pool metrics.
 
-## 6. Pool đầy chưa chứng minh pool cần tăng
+## 6. A Full Pool Does Not Prove the Pool Needs to Be Enlarged
 
-Các giả thuyết có thể gồm:
+Possible hypotheses include:
 
-- Query hoặc transaction giữ connection lâu.
-- Lưu lượng tăng vượt khả năng hiện tại.
-- Mã giữ connection trong lúc chờ HTTP/Redis hoặc công việc không cần thiết.
-- Connection không được trả theo lifecycle đúng.
-- Database chỉ xử lý được một mức song song giới hạn.
-- Nhiều instance ứng dụng cùng tạo tổng connection quá lớn.
+- Queries or transactions hold connections too long.
+- Traffic exceeded current capacity.
+- Code holds a connection while waiting on HTTP/Redis or unrelated work.
+- Connections are not returned cleanly per lifecycle.
+- The database can only sustain limited concurrency.
+- Multiple application instances collectively open too many total connections.
 
-Tăng max pool có thể giảm chờ trong một số điều kiện, nhưng cũng có thể tăng áp lực database và làm mọi query chậm hơn.
+Raising max pool size can reduce waiting under some conditions, yet can also increase database pressure and make every query slower.
 
-### Cần nhìn tổng qua instance
+### Look at the Total Across Instances
 
-Giả sử có 10 instance và max pool mỗi instance là 20. Năng lực cấu hình có thể cho phép tới khoảng 200 connection theo mô hình đơn giản, chưa kể những nguồn khác.
+Suppose there are 10 instances with max pool 20 each. Configured capacity could allow up to roughly 200 connections under a simple model, excluding other callers.
 
-Nếu tăng lên 40 và scale thành 20 instance:
+If raised to 40 and scaled to 20 instances:
 
 ```text
-20 × 40 = 800 connection tiềm năng.
+20 × 40 = 800 potential connections.
 ```
 
-Đây là giới hạn cấu hình giả định, không phải số connection chắc chắn được mở hoặc sử dụng. Vẫn cho thấy một thay đổi cục bộ có thể ảnh hưởng tổng hệ phụ thuộc.
+This is a hypothetical configuration ceiling, not a guaranteed number of open or active connections. Still, it shows how a local change can impact the shared backing system.
 
-Đối chiếu nhu cầu, mức concurrency cùng khả năng nguồn trước khi chọn hành động.
+Evaluate demand, concurrency, and backend capacity before choosing an action.
 
-## 7. Đọc SQL và số lần gọi theo công việc
+## 7. Read SQL and Call Counts in Context of Work
 
-Một request có nhiều JDBC spans có thể phản ánh:
+Multiple JDBC spans in one request can reflect:
 
-- Nhiều truy vấn được thiết kế.
-- N+1 calls hoặc vòng lặp.
-- Retry.
-- Batch được instrument theo cách riêng.
-- Spans trùng do nhiều lớp instrumentation.
+- Multiple intentional queries.
+- N+1 calls or loops.
+- Retries.
+- Batches instrumented in a specific way.
+- Duplicate spans from multiple instrumentation layers.
 
-Đừng chỉ cộng duration mọi query để suy request time nếu có lồng hoặc song song. Đọc timeline cùng quan hệ.
+Do not simply sum every query duration to estimate request time when nesting or parallelism exists. Read the timeline and relationships.
 
-### Resource truy vấn cần chuẩn hóa
+### Query Resources Should Be Normalized
 
-Mẫu SQL ổn định có ích để nhóm các lần thực hiện. Literal theo từng người dùng hoặc đơn hàng có thể tăng cardinality và mang dữ liệu nhạy cảm.
+Stable SQL patterns help group executions. Per-user or per-order literals can inflate cardinality and leak sensitive data.
 
-Cơ chế obfuscation hoặc chuẩn hóa phụ thuộc integration. Không mặc định mọi password, comment SQL, giá trị tham số hoặc JDBC URL đã được loại khỏi tất cả bản sao.
+Obfuscation or normalization depends on the integration. Do not assume all passwords, SQL comments, parameter values, or JDBC URLs are stripped from every copy automatically.
 
-Dùng query cùng dữ liệu giả để kiểm tra output trước khi mở rộng. Không bật thu toàn bộ bind values chỉ vì muốn một trace dễ đọc hơn.
+Test queries with synthetic data to verify output before broad rollout. Do not turn on full bind-value capture just to make a trace easier to read.
 
-## 8. Redis: client, command và kết quả có ý nghĩa khác nhau
+## 8. Redis: Client, Command, and Result Have Different Meanings
 
-Redis có thể được dùng làm cache, kho trạng thái hoặc một cấu trúc khác. Client Java như Lettuce và Jedis có mô hình kết nối cùng API khác nhau.
+Redis may serve as a cache, state store, or another data structure. Java clients like Lettuce and Jedis have different connection models and APIs.
 
-Một command span có thể cho biết thao tác cùng duration từ phía client theo integration. Nó không tự nói:
+A command span can show the operation and duration from the client side per the integration. It does not automatically tell you:
 
-- Cache hit hay miss theo ngữ nghĩa nghiệp vụ đã được xác định.
-- Redis server có thiếu CPU hay memory không.
-- Mọi command trong pipeline có span riêng không.
-- Thời gian chờ pool hoặc async được bao quanh theo cách nào.
+- Cache hit vs. miss in your defined business semantics.
+- Whether the Redis server is constrained on CPU or memory.
+- Whether every command in a pipeline gets its own span.
+- How pool waiting or async execution is bracketed.
 
-Cần đọc đúng client version và cách sử dụng sync, async, reactive, pipeline hoặc transaction.
+Inspect the exact client version and sync, async, reactive, pipeline, or transaction usage.
 
-### Cache miss không tự là lỗi Redis
+### A Cache Miss Is Not Automatically a Redis Error
 
-Một lệnh GET trả không có giá trị có thể là miss hợp lệ. Ứng dụng đọc database sau miss là một nhánh nghiệp vụ, không phải mặc định exception hệ thống.
+A `GET` returning no value can be a valid miss. The application reading the database after a miss is a business branch, not by default a system exception.
 
-Nếu muốn theo dõi hit/miss, cần một tín hiệu có định nghĩa rõ. Không dùng error count APM thay cho cache miss rate.
+If you want to track hit/miss, emit a clearly defined signal. Do not use APM error count as a stand-in for cache miss rate.
 
-### Số command không tự bằng số request
+### Command Count Does Not Equal Request Count
 
-Một HTTP request có thể đọc nhiều key, dùng multi-get hoặc pipeline. Count command theo tracer không tự là count khách hàng hay tác vụ logic.
+One HTTP request can read multiple keys, use multi-get, or pipeline commands. Tracer command count is not automatically customer count or logical task count.
 
-Đặt tên metric theo đơn vị thật khi sinh metrics từ spans.
+Name metrics according to real units when generating metrics from spans.
 
-## 9. Kết hợp Redis spans với metrics phía client và server
+## 9. Combine Redis Spans with Client-Side and Server-Side Metrics
 
-| Lớp | Ví dụ cần xem xét |
+| Layer | Examples to inspect |
 | --- | --- |
-| Client | Queue lệnh, pool nếu có, timeout, reconnect và event-loop theo khả năng hỗ trợ |
-| Redis server | Command rate, kết nối, bộ nhớ, eviction và độ trễ theo cơ chế nguồn |
-| Ứng dụng | Hit/miss nghiệp vụ, fallback, số lần gọi Redis mỗi request |
-| Tracing | Resource, duration, lỗi cùng quan hệ với database hoặc HTTP handler |
+| Client | Command queue, pool if applicable, timeouts, reconnects, and event-loop per supported features |
+| Redis server | Command rate, connections, memory, evictions, and latency via source mechanism |
+| Application | Business hit/miss, fallbacks, Redis calls per request |
+| Tracing | Resource, duration, errors, and relationship to database or HTTP handlers |
 
-Không mặc định Lettuce và Jedis có cùng pool hoặc cùng ý nghĩa metric. Chỉ chọn những tín hiệu đúng mô hình đang dùng.
+Do not assume Lettuce and Jedis share the same pooling model or metric semantics. Pick only signals matching the model actually in use.
 
-### Một vòng tác động có thể xảy ra
-
-```text
-Cache hit giảm
-→ nhiều request đọc database hơn
-→ pool JDBC chịu áp lực
-→ handler chờ connection
-→ duration toàn request tăng.
-```
-
-Đây là một giả thuyết để kiểm tra. Cần bằng chứng hit/miss, lưu lượng database, pool wait cùng timeline; việc Redis xuất hiện cạnh database trên trace chưa đủ chứng minh vòng đó.
-
-Redis memory cao cũng cần bối cảnh cấu hình, eviction cùng workload. Không kết luận có leak chỉ từ một giá trị cao.
-
-## 10. Kafka có nhiều mốc thành công
-
-Một luồng sự kiện có thể có:
+### A Feedback Loop That Can Occur
 
 ```text
-t0: ứng dụng gọi producer send.
-t1: client chấp nhận vào buffer theo cơ chế của nó.
-t2: broker xác nhận theo cấu hình producer.
-t3: consumer nhận hoặc poll được record.
-t4: xử lý nghiệp vụ hoàn tất.
-t5: offset được commit theo chiến lược.
+Cache hit rate drops
+→ more requests read the database
+→ JDBC pool comes under pressure
+→ handlers wait for connections
+→ total request duration rises.
 ```
 
-Những mốc có thể có thứ tự cùng tương tác khác tùy thiết kế; ví dụ commit trước xử lý là một lựa chọn khác với commit sau xử lý.
+This is a hypothesis to test. You need hit/miss evidence, database load, pool wait, and timelines; seeing Redis next to database spans on a trace does not prove that loop on its own.
 
-Một producer span có thể đo tới một mốc theo integration. Không đọc duration mà chưa biết nó kết thúc khi enqueue, callback hay trạng thái gửi nào.
+High Redis memory also needs configuration, eviction, and workload context. Do not conclude there is a leak from one elevated number alone.
 
-### Broker acknowledgement chưa là nghiệp vụ hoàn tất
+## 10. Kafka Has Multiple Success Milestones
 
-Producer nhận kết quả phù hợp không chứng minh email đã gửi, đơn hàng đã xử lý hoặc consumer đã commit.
-
-Ngược lại, HTTP handler có thể đã trả thành công trước `t2`. Nếu mục tiêu người dùng cần `t4`, cần dữ liệu kết quả cùng thời gian toàn hành trình riêng.
-
-### Kafka guarantee khác telemetry guarantee
-
-Một chế độ idempotence hoặc transaction của Kafka không tự làm mọi span, log và metric của đường quan sát có exactly-once delivery. Mỗi hệ có phạm vi đảm bảo riêng cần được xác nhận.
-
-## 11. Producer: phân biệt buffer, gửi và phản hồi
-
-Khi producer chậm hoặc lỗi, xem những dữ liệu được client hỗ trợ:
-
-- Thời gian chờ đưa dữ liệu vào buffer hoặc lấy metadata.
-- Mức sử dụng buffer.
-- Tốc độ record/request gửi.
-- Retry, lỗi và request latency.
-- Trạng thái kết nối hoặc giới hạn phía broker.
-- Callback/future hoàn tất cùng lỗi mà ứng dụng đã xử lý.
-
-Tên cùng đơn vị metrics cần theo client và phiên bản. Không dựng một tên metric Datadog bằng cách đoán từ bảng khái niệm.
-
-### Không block handler chỉ để span nhìn đồng bộ
-
-Gọi chờ future có thể đổi latency cùng hành vi của ứng dụng. Nếu sản phẩm thiết kế gửi bất đồng bộ, instrumentation phải phản ánh mốc đó đúng, không ép `get()` hoặc `join()` để có một cây trace dễ đọc.
-
-Khi cần đo thời gian đến broker acknowledgement, dùng cơ chế hỗ trợ cùng lifecycle callback/future phù hợp và thử lỗi.
-
-### Payload và key không nên được ghi mặc định
-
-Message value hoặc key có thể chứa dữ liệu nghiệp vụ, token hoặc định danh nhạy cảm. Header cũng cần chính sách riêng.
-
-Context tracing nên dùng cơ chế propagation được hỗ trợ, không cần đưa toàn payload vào span. Kiểm tra cấu hình thực tế trước khi cho phép thu field chi tiết.
-
-## 12. Consumer: poll không đồng nghĩa xử lý xong
-
-Một client có thể poll một batch, xử lý từng record, chuyển sang executor rồi commit theo nhiều chiến lược.
-
-Cần biết spans đang biểu diễn:
+An event flow can have:
 
 ```text
-Hoạt động poll.
-Một batch được nhận.
-Một message được xử lý.
-Một listener invocation.
-Công việc nền sau khi listener đã trả về.
+t0: application calls producer send.
+t1: client accepts into buffer per its mechanism.
+t2: broker acknowledges per producer configuration.
+t3: consumer receives or polls the record.
+t4: business processing completes.
+t5: offset is committed per strategy.
 ```
 
-Không mặc định mỗi span luôn tương đương một message hoàn tất.
+Milestones can have different ordering and interactions depending on design; for example, committing before processing differs from committing after processing.
 
-### Ranh giới commit cần được ghi
+A producer span may measure up to a milestone defined by the integration. Do not interpret its duration without knowing whether it ends at enqueue, callback, or a specific send state.
 
-Một offset commit giúp consumer group quản lý tiến độ theo cơ chế Kafka. Nó không tự chứng minh mọi side effect nghiệp vụ đã hoàn tất đúng trong mọi chiến lược.
+### Broker Acknowledgement Is Not Business Completion
 
-Nếu listener trả trước khi công việc async xong, span kết thúc lúc trả có thể không bao phủ phần xử lý thực. Nếu exception bị xử lý bởi retry hoặc error handler, trạng thái cuối cũng cần được đọc theo framework.
+A producer receiving an appropriate result does not prove an email was sent, an order was fulfilled, or the consumer committed.
 
-### Rebalance và redelivery
+Conversely, the HTTP handler may already return success before `t2`. If the user goal requires `t4`, you need separate outcome data and end-to-end timing.
 
-Một công việc có thể được xử lý lại sau lỗi hoặc thay đổi group theo thiết kế. Hai span tương tự chưa tự là duplicate instrumentation.
+### Kafka Guarantees Differ from Telemetry Guarantees
 
-Dùng metadata topic/partition/offset phù hợp khi có quyền, cùng hợp đồng xử lý để phân biệt. Không đặt offset từng record thành tag của mọi metric.
+Kafka idempotence or transactions do not automatically give every span, log, and metric in the observability pipeline exactly-once delivery. Each system has its own guarantee scope that must be verified.
 
-## 13. Consumer lag không phải thời gian chờ tính bằng giây
+## 11. Producer: Distinguish Buffer, Send, and Response
 
-Lag thường liên quan chênh lệch offset theo cách công cụ đo cho một consumer group và partition. Nó là một đại lượng tiến độ, không tự là elapsed duration của một message.
+When a producer is slow or failing, inspect client-supported telemetry:
 
-Phải xác định:
+- Time spent waiting to append to the buffer or fetch metadata.
+- Buffer utilization.
+- Record/request send rate.
+- Retries, errors, and request latency.
+- Connection state or broker-side throttling.
+- Callback/future completion and application-handled errors.
 
-- Group nào?
-- Topic và partition nào?
-- Offset nguồn nào được dùng làm mốc?
-- Offset committed hay vị trí khác của consumer?
-- Dữ liệu được thu lúc nào?
+Metric names and units must follow your client and version. Do not invent a Datadog metric name by guessing from a conceptual table.
 
-Một aggregate sum nói về tổng đơn vị tồn theo mô hình. Max giúp tìm partition chậm. Avg có thể che một partition bị kẹt.
+### Do Not Block Handlers Just to Make Spans Look Synchronous
 
-### Cùng lag, thời gian có thể khác
+Blocking on a future changes application latency and behavior. If the product is designed for async sending, instrumentation should reflect that milestone accurately rather than forcing `get()` or `join()` to get a prettier trace tree.
 
-Lag 10.000 với tốc độ xử lý cao có ý nghĩa khác lag 10.000 ở partition gần như không tiến.
+When you need to measure time until broker acknowledgement, use supported mechanisms and appropriate callback/future lifecycles, and test error paths.
 
-Mô hình xả backlog đơn giản:
+### Payloads and Keys Should Not Be Recorded by Default
+
+Message values or keys can carry business data, tokens, or sensitive identifiers. Headers also require their own policy.
+
+Tracing context should use supported propagation mechanisms rather than dumping full payloads onto spans. Check actual configuration before enabling detailed field capture.
+
+## 12. Consumer: Poll Does Not Equal Processing Complete
+
+A client can poll a batch, process records one by one, hand off to an executor, and commit under various strategies.
+
+Determine what spans represent:
 
 ```text
-Backlog: 10.000 đơn vị theo định nghĩa đã chọn.
-Dữ liệu mới đến: 400 đơn vị/giây.
-Hoàn thành: 500 đơn vị/giây.
-
-Thời gian xả gần đúng = 10.000 / (500 - 400) = 100 giây.
+A poll operation.
+A received batch.
+A single processed message.
+A listener invocation.
+Background work after the listener returns.
 ```
 
-Mô hình cần cùng đơn vị, năng lực ổn định và phạm vi phù hợp. Partition skew, batch, retry cùng những điều kiện khác có thể làm thực tế khác.
+Do not assume every span always corresponds to one completed message.
 
-Không lấy lag chia throughput một cách tùy ý rồi gọi đó là thời gian chờ chính xác của từng message.
+### Commit Boundaries Must Be Documented
 
-### Có thể cần tuổi message hoặc kết quả nghiệp vụ
+An offset commit lets a consumer group track progress per Kafka semantics. It does not prove all business side effects succeeded under every commit strategy.
 
-Nếu cần thời gian từ phát sinh tới hoàn tất, dùng những timestamp cùng ranh giới đã được thiết kế, hiểu đồng hồ và cơ chế Kafka timestamp liên quan.
+If a listener returns before async work finishes, a span ending on return may miss the actual processing. If exceptions are caught by retry or error handlers, final status must also be read per framework behavior.
 
-Consumer lag thấp không đủ chứng minh side effect ngoài Kafka đã hoàn tất hoặc người dùng đã thấy kết quả.
+### Rebalances and Redeliveries
 
-## 14. Context qua Kafka cần được kiểm chứng riêng
+Work can be reprocessed after errors or consumer group changes by design. Two similar spans are not automatically duplicate instrumentation.
 
-Instrumentation producer/consumer được hỗ trợ có thể truyền và nhận context qua metadata message theo cơ chế của tracer.
+Use appropriate topic/partition/offset metadata where permitted, alongside the processing contract, to distinguish them. Do not make per-record offsets a tag on every metric.
 
-Cần xác nhận:
+## 13. Consumer Lag Is Not Wait Time in Seconds
 
-- Producer thực sự inject context ở đường gửi đang dùng.
-- Những lớp serialize, middleware hoặc forwarding có giữ metadata cần thiết không.
-- Consumer extract theo format tương thích.
-- Batch, retry và async có quan hệ đúng.
-- Các service vẫn giữ riêng `env`, `service`, `version` của chúng.
+Lag typically relates to an offset delta as measured by tooling for a consumer group and partition. It is a progress metric, not automatically the elapsed duration of a message.
 
-Một mô hình producer→consumer có thể dùng parent hoặc những liên kết được hỗ trợ theo integration. Không ép một cách biểu diễn duy nhất lên mọi consumer batch và workflow.
+Identify:
 
-Nếu producer trace hết trước khi consumer bắt đầu, điều đó không tự là lỗi: xử lý nền có thời gian cùng vòng đời khác request đồng bộ.
+- Which group?
+- Which topic and partition?
+- Which high-water/source offset is used as the reference?
+- Committed offset or another consumer position?
+- When was the data collected?
 
-Không tự sửa trace ID để nối hai cây. Kiểm context cùng API propagation được hỗ trợ.
+An aggregate sum speaks to total backlog units per the model. Max helps find a slow partition. Avg can hide a stuck partition.
 
-## 15. Cùng một dấu hiệu chậm có thể đến từ những chặng khác nhau
+### Same Lag Can Mean Different Wait Times
 
-| Quan sát | Giả thuyết cần kiểm tra |
+A lag of 10,000 at high processing rate means something different from a lag of 10,000 on a nearly stalled partition.
+
+Simple backlog drain model:
+
+```text
+Backlog: 10,000 units per chosen definition.
+Incoming rate: 400 units/sec.
+Completion rate: 500 units/sec.
+
+Approximate drain time = 10,000 / (500 - 400) = 100 seconds.
+```
+
+The model requires consistent units, steady capacity, and matching scope. Partition skew, batching, retries, and other conditions can alter reality.
+
+Do not arbitrarily divide lag by throughput and call it the exact wait time of each message.
+
+### You May Need Message Age or Business Outcome
+
+If you need time from creation to completion, use designed timestamps and boundaries while understanding clock skew and relevant Kafka timestamps.
+
+Low consumer lag alone does not prove external side effects completed or users saw the outcome.
+
+## 14. Context Across Kafka Must Be Verified Separately
+
+Supported producer/consumer instrumentation can inject and extract context via message metadata using tracer mechanisms.
+
+Verify:
+
+- The producer actually injects context on the send path in use.
+- Serialization layers, middleware, or forwarding keep the needed metadata.
+- The consumer extracts using a compatible format.
+- Batching, retries, and async preserve proper relationships.
+- Services still maintain their own `env`, `service`, and `version`.
+
+A producer→consumer pattern may use parent relationships or links supported by the integration. Do not force one single representation onto every batch consumer and workflow.
+
+If the producer trace finishes before the consumer starts, that is not automatically an error: background processing has different timing and lifecycles from synchronous requests.
+
+Do not manually overwrite trace IDs to stitch two trees together. Check context and supported propagation APIs instead.
+
+## 15. The Same Slowness Symptom Can Come from Different Hops
+
+| Observation | Hypothesis to test |
 | --- | --- |
-| Handler dài, query span ngắn | Pool wait, xử lý chưa instrument, async hoặc tài nguyên khác |
-| Query client span dài | Database, mạng, đọc kết quả hoặc ranh giới driver |
-| Redis span dài nhưng server load bình thường | Client queue/pool, đường mạng, event-loop hoặc thiếu telemetry nguồn |
-| Producer send chậm | Buffer, metadata, broker, kết nối hoặc cách chờ future |
-| Consumer lag tăng, processing spans chậm | Năng lực xử lý, phụ thuộc downstream hoặc retry |
-| Lag tăng nhưng spans xử lý nhanh | Chưa đủ consumer, partition skew, poll/commit hoặc gaps coverage |
-| Mọi client latency tăng cùng lúc | Tài nguyên JVM, mạng chung, runtime pause hoặc yếu tố chung |
+| Handler long, query span short | Pool wait, uninstrumented work, async, or other resources |
+| Query client span long | Database, network, result reading, or driver boundary |
+| Redis span long while server load looks normal | Client queue/pool, network path, event loop, or missing source telemetry |
+| Producer send slow | Buffer, metadata, broker, connectivity, or waiting on futures |
+| Consumer lag rising, processing spans slow | Processing capacity, downstream dependencies, or retries |
+| Lag rising yet processing spans fast | Too few consumers, partition skew, poll/commit, or coverage gaps |
+| All client latencies rise together | JVM resources, shared network, runtime pauses, or common factor |
 
-Bảng không ánh xạ chắc chắn hình dạng thành một nguyên nhân. Chọn dữ liệu có thể phân biệt giữa những giả thuyết đang cạnh tranh.
+This table does not map shapes deterministically to single root causes. Select data that distinguishes competing hypotheses.
 
-Đừng chỉ mở bản đồ dependency rồi dừng ở node đầu tiên có màu lỗi. Node đó có thể là nơi chịu tác động từ phía sau.
+Do not open a dependency map and stop at the first red/errored node. That node may simply be experiencing downstream effects from behind it.
 
-## 16. Một tình huống điều tra xuyên suốt
+## 16. An End-to-End Investigation Scenario
 
-Giả sử sau rollout, checkout P95 tăng. Redis calls nhiều hơn, database spans trong những trace mẫu vẫn tương đối ngắn, pool pending tăng và Kafka consumer phía sau tích lag.
+Suppose after a rollout, checkout P95 rises. Redis calls increase, database spans in sample traces stay relatively short, pool pending rises, and the downstream Kafka consumer accumulates lag.
 
-Một trình tự có căn cứ:
+A grounded sequence:
 
-1. Xác nhận cùng production, service, resource và cửa sổ.
-2. Kiểm tra version mới có traffic cùng loại với bản cũ không.
-3. Đối chiếu hit/miss cùng số calls Redis trên mỗi loại request.
-4. Kiểm tra pool acquire và thời gian giữ connection, không chỉ query duration.
-5. Xem transaction có giữ connection trong lúc chờ một thao tác khác không.
-6. Đọc producer result để biết sự kiện được gửi ở mốc nào.
-7. Phân tích consumer lag theo group/partition cùng tốc độ xử lý và commit.
-8. Mở traces/logs mẫu để nối những nhận định có context thật.
+1. Confirm production, service, resource, and time window.
+2. Check whether the new version receives the same traffic mix as the old version.
+3. Compare hit/miss and Redis call counts per request type.
+4. Check pool acquire and connection hold times, not only query duration.
+5. Check whether transactions hold connections while waiting on another operation.
+6. Inspect producer results to see at which milestone events are sent.
+7. Analyze consumer lag by group/partition alongside processing rate and commits.
+8. Open sample traces/logs to tie findings together with real context.
 
-Có thể tồn tại nhiều vấn đề cùng lúc hoặc một yếu tố chung. Kafka lag không tự là hậu quả trực tiếp của pool nếu chưa có bằng chứng workflow cùng thời gian.
+Multiple problems or a shared factor may exist simultaneously. Kafka lag is not automatically a direct consequence of pool pressure without workflow and timing evidence.
 
-### Sau hành động
+### After Mitigation
 
-Xác nhận:
+Verify:
 
-- Request, error và duration của checkout phù hợp.
-- Pool pending và acquire wait giảm theo điều kiện đã xác định.
-- Redis hoặc database không nhận tải bất thường mới.
-- Producer cùng consumer tiếp tục xử lý đúng.
-- Backlog được xả và kết quả nghiệp vụ hoàn tất.
+- Checkout request rate, errors, and duration look right.
+- Pool pending and acquire wait drop per defined criteria.
+- Redis or the database is not taking unexpected new load.
+- Producer and consumer continue processing properly.
+- Backlog drains and business outcomes finish.
 
-Một handler nhanh trở lại nhưng consumer vẫn tồn việc cũ chưa đủ để kết luận toàn hành trình đã phục hồi.
+A handler returning to normal speed while the consumer still holds old backlog is not enough to conclude the entire journey recovered.
 
-## 17. Thiết kế lab có câu trả lời biết trước
+## 17. Design a Lab with Known Answers
 
-Dùng dependency riêng, dữ liệu giả và tập thao tác nhỏ:
+Use isolated dependencies, synthetic data, and small operation sets:
 
-| Kịch bản | Điều muốn quan sát |
+| Scenario | What to observe |
 | --- | --- |
-| Cache hit | Redis thao tác cùng nhánh không cần database theo thiết kế |
-| Cache miss | Redis cùng bước đọc database tương ứng |
-| Query thành công | Span và thuộc tính phù hợp, không lộ dữ liệu |
-| Pool chờ trong lab | Acquire wait khác query time, trạng thái pool rõ |
-| Redis lỗi được kiểm soát | Client error cùng fallback theo ứng dụng |
-| Kafka gửi và broker phản hồi | Mốc hoàn tất theo callback/future và producer spans |
-| Consumer xử lý chậm | Processing time, lag cùng thời gian hoàn tất khác nhau |
-| Consumer retry | Attempt, exception và kết quả cuối có thể phân biệt |
-| Async song song | Context không rò giữa những request độc lập |
+| Cache hit | Redis operation and branch skipping database by design |
+| Cache miss | Redis followed by corresponding database read |
+| Successful query | Appropriate span and attributes without leaking data |
+| Pool wait in lab | Acquire wait distinct from query time, clear pool state |
+| Controlled Redis failure | Client error and application fallback |
+| Kafka send and broker response | Completion milestone via callback/future and producer spans |
+| Slow consumer processing | Processing time, lag, and completion time differ |
+| Consumer retry | Attempts, exceptions, and final outcome distinguishable |
+| Concurrent async | No context leakage across independent requests |
 
-Không làm đầy database hay dừng broker dùng chung để thử. Chọn lỗi có kiểm soát trên tài nguyên lab, giới hạn số record cùng điều kiện kết thúc.
+Do not fill a shared database or stop a shared broker to test. Induce controlled failures on lab resources with bounded record counts and stop conditions.
 
-Nếu cần gây chờ pool, thiết kế một tình huống nhỏ có thể giải thích. Không giữ connection vô hạn hoặc tạo tải không giới hạn chỉ để làm biểu đồ nổi bật.
+If you need to induce pool contention, design a small explainable scenario. Do not hold connections indefinitely or generate unbounded load just to make charts spike.
 
-## 18. Kiểm chứng từ code tới Datadog
+## 18. Verify from Code to Datadog
 
-Với mỗi kịch bản:
+For each scenario:
 
-1. Ghi request/message lab cùng mốc UTC.
-2. Xác nhận code thật đi qua nhánh dự kiến.
-3. Kiểm tracer và integration trên đúng JVM.
-4. Xem lỗi export, Agent cùng đường ingestion nếu dữ liệu chưa tới.
-5. Tìm trace đúng env/service/version/time.
-6. Đọc operation, resource, parent cùng duration từng span liên quan.
-7. Đối chiếu metrics client/pool/server trong cùng scope.
-8. Kiểm log có context phù hợp nếu đã cấu hình.
-9. Ghi những phần chưa được instrument hoặc không còn do sampling/retention.
+1. Record the lab request/message and UTC timestamp.
+2. Confirm the code actually took the expected branch.
+3. Verify the tracer and integrations on the exact JVM.
+4. Check export errors, the Agent, and the ingestion path if data is missing.
+5. Search traces with matching `env`/`service`/`version`/time.
+6. Read operation, resource, parent, and duration of each relevant span.
+7. Cross-check client/pool/server metrics in the same scope.
+8. Check logs carrying matching context if configured.
+9. Note uninstrumented segments or items absent due to sampling/retention.
 
-Một span mẫu có ích cho cơ chế cụ thể, không tự đại diện tỷ lệ toàn lưu lượng. Metrics tổng hợp cũng cần được xác nhận nguồn cùng độ bao phủ, không suy từ số trace được tìm.
+A sample trace helps verify specific mechanics; it does not automatically represent traffic-wide proportions. Aggregated metrics must also have their source and coverage confirmed rather than inferred from searchable trace counts.
 
-Nếu integration không hỗ trợ ranh giới cần thiết, cân nhắc bổ sung instrumentation hoặc metric theo mục tiêu và đo overhead. Tránh span trùng cùng những tự động đã có.
+If an integration lacks a needed boundary, consider targeted supplemental instrumentation or metrics and measure overhead. Avoid duplicating spans already provided automatically.
 
-## 19. Quản lý tags, tên và dữ liệu nhạy cảm
+## 19. Manage Tags, Naming, and Sensitive Data
 
-Giữ ổn định:
+Keep stable:
 
 ```text
-Service, env và version theo từng ứng dụng.
-Resource HTTP theo route template.
-Danh tính dependency theo cơ chế hỗ trợ.
-Tên operation hoặc loại công việc hữu hạn.
-Nhóm kết quả có định nghĩa rõ.
+Service, env, and version per application.
+HTTP resources by route template.
+Dependency identity via supported mechanisms.
+Finite operation names or work types.
+Well-defined outcome groups.
 ```
 
-Cần chọn lọc:
+Filter carefully:
 
-- SQL literal, parameter và JDBC URL.
-- Redis key/value và command arguments.
-- Kafka message value, key và headers.
-- Request hoặc user IDs trong các thuộc tính.
+- SQL literals, parameters, and JDBC URLs.
+- Redis keys/values and command arguments.
+- Kafka message values, keys, and headers.
+- Request or user IDs inside attributes.
 
-Một field chi tiết được phép trong trace không tự phù hợp làm tag custom metrics. Topic, group, partition cũng cần đánh giá cardinality và phạm vi khi dùng để nhóm số liệu.
+A detailed field allowed in traces is not automatically suitable as a custom metric tag. Topic, group, and partition also require cardinality and scope review before using them to group metrics.
 
-Không tự xóa mọi danh tính đích để giảm số node, vì có thể mất khả năng phân biệt database, cache hoặc cluster đang lỗi. Chọn mapping có hợp đồng và kiểm chứng những đối tượng cần khác vẫn khác.
+Do not strip all target identities just to shrink node counts, or you can lose the ability to tell which database, cache, or cluster is failing. Choose a contracted mapping and verify objects that must stay distinct remain distinct.
 
-## 20. Mức sử dụng và overhead của nhiều integration
+## 20. Usage and Overhead of Multiple Integrations
 
-Một request có nhiều thao tác tạo nhiều spans. Số calls có thể tăng theo vòng lặp, retry, batch hoặc thay đổi cache hit.
+A request performing many operations produces many spans. Call counts can multiply via loops, retries, batches, or cache hit shifts.
 
-Đánh giá:
+Evaluate:
 
 ```text
-Span mỗi loại công việc.
-Kích thước thuộc tính và lỗi.
-CPU/RAM ứng dụng cùng Agent.
-Queue/export và dữ liệu bị bỏ ngoài dự kiến.
-Ingestion, index cùng custom metrics bổ sung.
-Các integrations server hoặc tính năng sâu hơn được bật.
+Spans per unit of work.
+Attribute and error sizes.
+Application and Agent CPU/RAM.
+Queue/export behavior and unexpected drops.
+Additional ingestion, indexing, and custom metrics.
+Enabled server integrations or deeper features.
 ```
 
-Bật tracing JDBC không tự bật mọi sản phẩm quan sát database. Thu Kafka client spans không tự có mọi broker metrics. Mỗi phần cần phạm vi sử dụng cùng trách nhiệm rõ.
+Enabling JDBC tracing does not automatically enable all database observability products. Collecting Kafka client spans does not automatically yield all broker metrics. Each piece requires clear usage scope and ownership.
 
-Không đưa tỷ lệ overhead hoặc công thức hóa đơn chung cho mọi tổ hợp. Đo workload đại diện và xác nhận các lựa chọn sản phẩm trong organization.
+Do not quote a universal overhead percentage or billing formula for all combinations. Measure representative workloads and confirm product choices in your organization.
 
-## 21. Mẫu hồ sơ phụ thuộc Java
+## 21. Java Dependency Profile Template
 
 ```text
-Ứng dụng / env / version:
-JDK, Spring Boot và Java tracer:
-Workload hoặc resource cần bảo vệ:
+Application / env / version:
+JDK, Spring Boot, and Java tracer:
+Workload or resource to protect:
 
 JDBC:
-- Framework, driver, database và phiên bản
-- Pool, max, acquire wait cùng nguồn metrics
-- Ranh giới query span đã xác nhận
+- Framework, driver, database, and version
+- Pool, max size, acquire wait, and metrics source
+- Verified query span boundaries
 
 Redis:
-- Client, phiên bản, sync/async/reactive
-- Pool/queue theo mô hình thật
-- Cache hit/miss cùng telemetry server nếu có
+- Client, version, sync/async/reactive
+- Pool/queue per actual model
+- Cache hit/miss and server telemetry if available
 
 Kafka:
-- Client/framework, group, topic phạm vi lab
-- Mốc producer hoàn tất
-- Đơn vị consumer span và chiến lược xử lý/commit
-- Lag cùng thời gian hoàn tất cần phân biệt
-- Context propagation đã thử
+- Client/framework, group, lab-scoped topic
+- Producer completion milestone
+- Consumer span unit and processing/commit strategy
+- Lag vs. completion time to distinguish
+- Tested context propagation
 
-Kịch bản thử cùng mốc UTC:
-Trace / logs / metrics đã đối chiếu:
-Dữ liệu nhạy cảm cần loại:
-Tag và cardinality:
-Giới hạn coverage hoặc sampling:
-Tài nguyên cùng mức sử dụng:
-Bước kiểm tra tiếp theo:
+Test scenarios and UTC timestamps:
+Cross-checked traces / logs / metrics:
+Sensitive data to exclude:
+Tags and cardinality:
+Coverage or sampling limits:
+Resources and utilization:
+Next verification steps:
 ```
 
-Mẫu là ghi chú vận hành, không phải schema cấu hình tracer. Không điền credential nguồn hoặc payload thật vào hồ sơ.
+This template is an operational note, not a tracer configuration schema. Do not place source credentials or real payloads into the record.
 
-## 22. Bài tập thực hành tư duy
+## 22. Critical-Thinking Exercise
 
-Một request có handler duration 900 ms nhưng JDBC span 80 ms. Pool pending tăng. Redis miss cao hơn và số query mỗi request tăng. Handler gửi Kafka bất đồng bộ rồi trả 200; phía consumer lag tiếp tục tăng. Người vận hành chỉ tăng max pool và nói rằng Kafka chắc chắn đã xử lý xong vì producer không ném exception.
+A request has a 900 ms handler duration yet an 80 ms JDBC span. Pool pending rises. Redis misses increase and queries per request rise. The handler sends to Kafka asynchronously and returns 200; downstream consumer lag continues rising. An operator only increases max pool size and states Kafka definitely finished processing because the producer threw no exception.
 
-Hãy trả lời:
+Answer the following:
 
-1. Những thời gian nào có thể nằm ngoài JDBC span?
-2. Vì sao Redis miss có thể liên quan tải database nhưng vẫn cần bằng chứng?
-3. Cần kiểm tra gì trước khi tăng max pool?
-4. Nếu tăng replica cùng max pool, tổng connection tiềm năng thay đổi ra sao?
-5. Producer call không ném exception xác nhận mốc nào theo API và chưa xác nhận những mốc nào?
-6. Consumer lag cần được đọc theo group/partition cùng offset nào?
-7. Dữ liệu nào xác nhận công việc nghiệp vụ thực sự hoàn tất?
-8. Sau hành động, những hệ quả nào cần được theo dõi ngoài latency HTTP?
+1. Which durations can sit outside the JDBC span?
+2. Why might Redis misses relate to database load while still requiring evidence?
+3. What must be checked before increasing max pool size?
+4. If both replicas and max pool size increase, how do potential total connections change?
+5. Which milestone does a producer call returning without an exception confirm per the API, and which milestones does it leave unconfirmed?
+6. By which group/partition and offsets should consumer lag be read?
+7. What data confirms that the business work actually completed?
+8. After an action, what effects must be monitored beyond HTTP latency?
 
-Bài làm đạt yêu cầu khi tách pool, query, cache và các mốc Kafka; không dùng một span hoặc HTTP 200 để kết luận toàn hành trình khỏe.
+A satisfactory answer separates pool, query, cache, and Kafka milestones, and does not use a single span or HTTP 200 to conclude the entire journey is healthy.
 
-## 23. Tự kiểm tra
+## 23. Self-Check
 
-1. JDBC framework, driver và connection pool có những trách nhiệm nào khác nhau?
-2. Vì sao acquire wait có thể dài trong khi query span ngắn?
-3. Client duration có tự là server execution time không?
-4. Redis cache miss khác lỗi command như thế nào?
-5. Lettuce, Jedis, pipeline và reactive usage cần được kiểm riêng ở những ranh giới nào?
-6. Kafka enqueue, broker acknowledgement, processing và offset commit khác nhau về kết quả ra sao?
-7. Vì sao lag không tự là số giây người dùng chờ?
-8. Context qua messaging và async cần những bằng chứng nào để nối đúng?
-9. Những dữ liệu nào cần kết hợp để xác nhận tác động cùng phục hồi mà vẫn kiểm soát dữ liệu nhạy cảm và mức sử dụng?
+1. How do the responsibilities of the JDBC framework, driver, and connection pool differ?
+2. Why can acquire wait be long while the query span is short?
+3. Is client duration automatically equal to server execution time?
+4. How does a Redis cache miss differ from a command error?
+5. At which boundaries must Lettuce, Jedis, pipelining, and reactive usage be checked separately?
+6. How do Kafka enqueue, broker acknowledgement, processing, and offset commit differ in outcome?
+7. Why is lag not automatically the number of seconds a user waits?
+8. What evidence is needed to verify context links properly across messaging and async?
+9. What data must be combined to verify impact and recovery while controlling sensitive data and usage?
 
-Hãy trả lời bằng một workflow cụ thể và mốc bắt đầu/kết thúc của từng phép đo. Quan sát phụ thuộc có giá trị khi traces chỉ rõ công việc, metrics giải thích trạng thái tài nguyên và kết quả nghiệp vụ xác nhận điều người dùng thực sự nhận được.
+Answer using a concrete workflow and the start/end milestones of each measurement. Dependency observability is valuable when traces pinpoint work, metrics explain resource state, and business outcomes confirm what users actually receive.

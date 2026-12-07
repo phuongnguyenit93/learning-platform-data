@@ -1,52 +1,52 @@
-# Xác minh dữ liệu thực tế ở đích trước khi dùng dashboard hoặc cảnh báo
+# Verifying Actual Data at the Destination Before Using Dashboards or Alerts
 
-Một meter đã được đăng ký trong ứng dụng chưa có nghĩa là hệ thống giám sát đã nhận được dữ liệu đúng. Dữ liệu có thể bị mất ở nhiều chặng: registry không xuất meter, endpoint chưa được mở, Prometheus không scrape được, OTLP exporter gửi sai endpoint, Collector loại bỏ hoặc chuyển đổi thuộc tính, backend từ chối payload, hoặc tên metric và label ở đích khác với điều dashboard đang truy vấn.
+A meter registered in an application does not mean the monitoring system has received the right data. Data can be lost at many stages: the registry does not export the meter, the endpoint is not exposed, Prometheus fails to scrape, the OTLP exporter sends to the wrong endpoint, the Collector drops or transforms attributes, the backend rejects the payload, or metric names and labels at the destination differ from what dashboards query.
 
-Vì vậy, trước khi xây dashboard hoặc alert, hãy xác minh dữ liệu ở chính đích nhận. Quy trình này cần trả lời bốn câu hỏi: metric có xuất hiện không, giá trị có thay đổi đúng không, tên và label có đúng không, và dữ liệu có đủ mới để dùng cho vận hành không. Bài học này đi qua các điểm kiểm tra từ ứng dụng đến backend, với ví dụ Prometheus và OTLP.
+Therefore, before building dashboards or alerts, verify data at the destination itself. This process must answer four questions: does the metric appear, do values change as expected, are names and labels accurate, and is the data fresh enough for operations? This lesson walks through checkpoints from the application to the backend, using Prometheus and OTLP examples.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Lần theo một metric qua các chặng từ code đến backend.
-- Kiểm tra endpoint export hoặc trạng thái gửi OTLP.
-- Xác minh target scrape, Collector pipeline và backend đã nhận dữ liệu.
-- Đối chiếu tên metric, đơn vị, loại dữ liệu và label thực tế.
-- Kiểm tra sample có mới, có tăng và có đúng phạm vi thời gian.
-- Phát hiện thiếu metric, sai tag, trùng series, cardinality cao và dữ liệu stale.
-- Chỉ tạo dashboard hoặc alert sau khi có bằng chứng dữ liệu ở đích.
+- Trace a metric across stages from code to backend.
+- Inspect export endpoints or OTLP submission status.
+- Verify scrape targets, Collector pipelines, and backend ingestion.
+- Cross-check actual metric names, units, data types, and labels.
+- Verify samples are fresh, incrementing, and cover the right time range.
+- Detect missing metrics, wrong tags, duplicate series, high cardinality, and stale data.
+- Build dashboards or alerts only after confirming evidence of data at the destination.
 
-## Đường đi của metrics và điểm cần xác minh
+## Metrics Path and Verification Checkpoints
 
-Micrometer cung cấp API instrumentation và registry. Registry chuyển meter sang định dạng hoặc giao thức mà hệ thống nhận hỗ trợ. Với Prometheus, Prometheus thường chủ động scrape endpoint của ứng dụng. Với OTLP, ứng dụng gửi metrics đến OpenTelemetry Collector hoặc một endpoint tương thích; Collector có thể xử lý rồi chuyển tiếp đến backend.
+Micrometer provides the instrumentation API and registries. The registry converts meters into formats or protocols supported by the receiving system. With Prometheus, Prometheus typically scrapes the application's endpoint actively. With OTLP, the application sends metrics to an OpenTelemetry Collector or a compatible endpoint; the Collector can process and forward them to a backend.
 
 ~~~mermaid
 flowchart LR
-    A[Code và Meter] --> B[MeterRegistry]
-    B --> C[Endpoint hoặc Exporter]
-    C --> D[Scrape target hoặc OTLP Receiver]
+    A[Code and Meters] --> B[MeterRegistry]
+    B --> C[Endpoint or Exporter]
+    C --> D[Scrape target or OTLP Receiver]
     D --> E[Collector / Processor]
-    E --> F[Backend lưu metrics]
+    E --> F[Metrics storage backend]
     F --> G[Query]
-    G --> H[Dashboard và Alert]
+    G --> H[Dashboards and Alerts]
 ~~~
 
-Mỗi chặng cần một phép xác minh tương ứng:
+Each stage requires a corresponding verification:
 
-| Chặng | Điều cần xác minh | Bằng chứng thường dùng |
+| Stage | What to verify | Common evidence |
 |---|---|---|
-| Instrumentation | Meter được tạo và cập nhật đúng | Unit test, kiểm tra registry trong ứng dụng |
-| Registry/export | Meter được chuyển thành dữ liệu export | Endpoint Prometheus hoặc exporter diagnostics |
-| Thu nhận | Prometheus scrape hoặc Collector nhận OTLP thành công | Target health, receiver/exporter logs, telemetry debug |
-| Xử lý | Processor không loại bỏ hoặc làm sai dữ liệu | Collector logs, processor metrics, cấu hình pipeline |
-| Backend | Metric và label đã được lưu | Query trực tiếp trong backend |
-| Dashboard/alert | Truy vấn phản ánh đúng dữ liệu đã lưu | Query preview, alert evaluation và test rule |
+| Instrumentation | Meter is created and updated properly | Unit tests, in-app registry inspection |
+| Registry/export | Meter is converted into exported data | Prometheus endpoint or exporter diagnostics |
+| Ingestion | Prometheus scrape or Collector OTLP receipt succeeds | Target health, receiver/exporter logs, debug telemetry |
+| Processing | Processors do not drop or corrupt data | Collector logs, processor metrics, pipeline configuration |
+| Backend | Metrics and labels are persisted | Direct queries in the backend |
+| Dashboard/alert | Queries accurately reflect stored data | Query previews, alert evaluations, and rule tests |
 
-Không bỏ qua bước xác minh ở backend. Endpoint ứng dụng có thể trả dữ liệu đúng trong khi Prometheus chưa scrape hoặc Collector chưa chuyển tiếp. Tương tự, Collector có thể nhận payload thành công nhưng backend vẫn từ chối hoặc ánh xạ metric theo tên khác.
+Do not skip backend verification. The application endpoint may return valid data while Prometheus has not scraped or the Collector has not forwarded it. Similarly, the Collector may receive payloads successfully yet the backend rejects or maps metrics under a different name.
 
-## 1. Tạo một phép thử có thể dự đoán
+## 1. Create a Predictable Test
 
-Trước khi điều tra metric trong hệ thống đang có lưu lượng, chọn một meter có thể tạo ra thay đổi xác định. Ví dụ, ứng dụng có counter đếm đơn hàng được tạo:
+Before investigating metrics in a live traffic system, pick a meter that produces deterministic changes. For example, an application has a counter tracking created orders:
 
 ~~~java
 Counter ordersCreated = registry.counter(
@@ -60,27 +60,27 @@ public void createOrder(CreateOrderCommand command) {
 }
 ~~~
 
-Ghi lại tên metric canonical và các tag dự kiến:
+Record the canonical metric name and expected tags:
 
-| Thuộc tính | Giá trị dự kiến |
+| Property | Expected value |
 |---|---|
-| Tên trong Micrometer | checkout.orders.created |
+| Name in Micrometer | checkout.orders.created |
 | Tag | channel=web |
-| Loại meter | Counter |
-| Thay đổi thử nghiệm | Tăng 3 lần |
-| Kết quả mong đợi | Counter tăng thêm 3 |
+| Meter type | Counter |
+| Test change | Increment 3 times |
+| Expected outcome | Counter increases by 3 |
 
-Nếu có thể, dùng một môi trường kiểm thử hoặc một thao tác nghiệp vụ an toàn để phát sinh đúng ba sự kiện. Ghi lại thời điểm thực hiện và instance xử lý. Khi kiểm tra backend, có thể so sánh mức tăng trước và sau phép thử.
+If possible, use a test environment or a safe business operation to trigger exactly three events. Note the timestamp and handling instance. When checking the backend, you can compare the increase before and after the test.
 
-Với timer hoặc summary, cũng nên dùng một lượng sample xác định. Ví dụ ghi hai thời lượng 100 ms và 300 ms sẽ làm count tăng 2 và tổng thời gian tăng 400 ms. Đối với histogram, hãy kiểm tra cả count, sum và bucket.
+For a timer or summary, also use a deterministic number of samples. For instance, recording two durations of 100 ms and 300 ms should increase count by 2 and total time by 400 ms. For histograms, inspect count, sum, and buckets.
 
-Không dùng request ID hoặc user ID làm tag chỉ để tìm phép thử. Ghi correlation ID trong log nếu cần xác định request cụ thể; metrics cần giữ label có miền giá trị nhỏ và ổn định.
+Do not use request IDs or user IDs as tags just to locate a test run. Log correlation IDs if you need to identify a specific request; metrics must keep labels with small, stable value domains.
 
-## 2. Xác minh dữ liệu ngay tại registry và endpoint ứng dụng
+## 2. Verify Data Directly at the Application Registry and Endpoint
 
-### Kiểm tra registry trong bộ nhớ
+### Inspecting the In-Memory Registry
 
-Với unit test, SimpleMeterRegistry giúp xác nhận instrumentation tạo đúng meter và cập nhật đúng giá trị:
+In unit tests, SimpleMeterRegistry confirms instrumentation creates the right meters and updates values properly:
 
 ~~~java
 SimpleMeterRegistry registry = new SimpleMeterRegistry();
@@ -104,11 +104,11 @@ assertEquals(
 registry.close();
 ~~~
 
-Kiểm tra này chỉ chứng minh code đã ghi vào registry. Nó chưa chứng minh endpoint hoặc exporter đã gửi dữ liệu đi.
+This check only proves code recorded into the registry. It does not prove the endpoint or exporter sent data out.
 
-### Kiểm tra endpoint Prometheus
+### Inspecting the Prometheus Endpoint
 
-Với Spring Boot Actuator và Prometheus registry, cần có dependency phù hợp và endpoint Prometheus được expose. Cấu hình web exposure có thể dùng:
+With Spring Boot Actuator and the Prometheus registry, the appropriate dependency is needed and the Prometheus endpoint must be exposed. Web exposure configuration can use:
 
 ~~~yaml
 management:
@@ -118,40 +118,40 @@ management:
         include: health,prometheus
 ~~~
 
-Sau khi ứng dụng khởi động, gọi endpoint:
+Once the application starts, call the endpoint:
 
 ~~~bash
 curl -s http://localhost:8080/actuator/prometheus
 ~~~
 
-Tìm metric tương ứng. Ví dụ tên export có thể được chuyển từ tên canonical Micrometer sang quy ước Prometheus:
+Locate the corresponding metric. For instance, exported names may be converted from canonical Micrometer names to Prometheus conventions:
 
 ~~~text
 # TYPE checkout_orders_created_total counter
 checkout_orders_created_total{channel="web",application="checkout"} 42
 ~~~
 
-Tên và tag trong ví dụ chỉ minh họa. Tên thực tế phụ thuộc naming convention, registry, common tags và phiên bản thư viện. Hãy đọc output thực tế thay vì suy luận rằng tên canonical trong Java sẽ xuất hiện nguyên dạng.
+Names and tags in this example are illustrative. Actual names depend on naming conventions, registry, common tags, and library version. Read the actual output instead of assuming canonical Java names will appear verbatim.
 
-Khi endpoint trả 404, kiểm tra endpoint có được expose và đúng port/path không. Khi endpoint trả 401 hoặc 403, kiểm tra security rules và quyền truy cập. Khi endpoint trả 200 nhưng không có metric cần tìm, kiểm tra meter đã được đăng ký, filter có từ chối meter không và tên/tag thực tế là gì.
+If the endpoint returns 404, verify the endpoint is exposed on the right port and path. If it returns 401 or 403, check security rules and access permissions. If it returns 200 without the metric you are looking for, check whether the meter has been registered, whether filters deny it, and what its actual name/tags are.
 
-### Kiểm tra loại meter và đơn vị
+### Checking Meter Types and Units
 
-Đối với Prometheus export, kiểm tra các dấu hiệu sau:
+For Prometheus exports, check the following indicators:
 
-- Counter thường có hậu tố phù hợp như _total.
-- Timer thường tạo các chuỗi count và sum với đơn vị thời gian trong tên; histogram có thể có thêm bucket.
-- DistributionSummary có count, sum và bucket nếu histogram được bật.
-- Gauge biểu diễn giá trị hiện tại và có thể tăng hoặc giảm.
-- Label names và values phản ánh đúng các tag đã cấu hình.
+- Counters typically have an appropriate suffix such as _total.
+- Timers typically produce count and sum series with a time unit in the name; histograms may include buckets as well.
+- DistributionSummary has count, sum, and buckets if histograms are enabled.
+- Gauges represent a current value and can increase or decrease.
+- Label names and values accurately reflect configured tags.
 
-Đừng chỉ kiểm tra metric có tồn tại. Một timer có thể xuất count và sum nhưng thiếu bucket vì histogram chưa bật. Dashboard p95 sẽ không thể tính từ dữ liệu chỉ có count và sum.
+Do not check only whether the metric exists. A timer might export count and sum while lacking buckets because histograms are not enabled. A p95 dashboard cannot be computed from data containing only count and sum.
 
-## 3. Xác minh Prometheus scrape target
+## 3. Verify Prometheus Scrape Targets
 
-Khi dùng Prometheus pull model, endpoint ứng dụng có dữ liệu chưa đủ. Prometheus phải scrape đúng địa chỉ và scrape thành công.
+When using the Prometheus pull model, having data on the application endpoint is not enough. Prometheus must scrape the right address and succeed.
 
-Ví dụ cấu hình scrape:
+Example scrape configuration:
 
 ~~~yaml
 scrape_configs:
@@ -163,45 +163,45 @@ scrape_configs:
           - checkout:8080
 ~~~
 
-Mở trang Targets của Prometheus hoặc truy vấn:
+Open Prometheus's Targets page or query:
 
 ~~~promql
 up{job="checkout"}
 ~~~
 
-Giá trị 1 cho biết lần scrape gần nhất của target thành công; giá trị 0 cho biết scrape thất bại. Kiểm tra thêm last scrape, scrape duration và scrape error trong trang Targets để xác định lỗi kết nối, timeout, HTTP status hoặc parse exposition format.
+A value of 1 indicates the target's latest scrape succeeded; 0 indicates scrape failure. Also check last scrape, scrape duration, and scrape error on the Targets page to diagnose connection errors, timeouts, HTTP status codes, or exposition format parsing errors.
 
-Một target khỏe không chứng minh mọi metric đều có mặt. Nó chỉ cho biết Prometheus scrape endpoint thành công. Vẫn cần truy vấn metric cụ thể:
+A healthy target does not prove every metric is present. It only tells you Prometheus scraped the endpoint successfully. You still need to query the specific metric:
 
 ~~~promql
 checkout_orders_created_total{job="checkout"}
 ~~~
 
-Nếu up bằng 1 nhưng metric không tồn tại, hãy so sánh endpoint output với query, kiểm tra relabeling, metric relabeling và filter ở phía ứng dụng. Metric có thể bị đổi tên hoặc loại bỏ trên đường đi.
+If up equals 1 yet the metric does not exist, compare endpoint output against the query, and check relabeling, metric relabeling, and application-side filters. The metric may have been renamed or dropped along the way.
 
-### Kiểm tra sample có mới
+### Checking Sample Freshness
 
-Có thể dùng timestamp của sample để xem dữ liệu có được cập nhật gần đây:
+You can use sample timestamps to see if data has been updated recently:
 
 ~~~promql
 time() - timestamp(checkout_orders_created_total{job="checkout"})
 ~~~
 
-Kết quả biểu thị tuổi của sample theo giây tại thời điểm truy vấn. Giá trị lớn có thể do scrape không chạy, metric không được cập nhật, hoặc metric là gauge chỉ thay đổi khi trạng thái nguồn thay đổi. Với counter, sample vẫn được scrape định kỳ ngay cả khi giá trị không tăng; đừng nhầm giá trị không tăng với sample stale.
+The result shows sample age in seconds at query time. A large value may mean scrapes are not running, the metric is not being updated, or the metric is a gauge that only updates when its underlying state changes. For counters, samples are still scraped periodically even when the value does not increment; do not confuse an unchanged value with a stale sample.
 
-Prometheus có thể giữ sample cuối cùng trong một khoảng thời gian sau khi target biến mất hoặc series không còn được xuất. Vì vậy hãy kiểm tra cả target health và timestamp, không chỉ nhìn thấy một giá trị trong biểu đồ.
+Prometheus may retain the last sample for a period after a target disappears or a series stops being exported. Therefore, check both target health and timestamps rather than merely seeing a value in a chart.
 
-## 4. Xác minh OTLP exporter và Collector
+## 4. Verify the OTLP Exporter and Collector
 
-Với OTLP, ứng dụng chủ động gửi metrics đến receiver. Endpoint HTTP thường có dạng:
+With OTLP, the application actively sends metrics to a receiver. An HTTP endpoint typically looks like:
 
 ~~~text
 http://otel-collector:4318/v1/metrics
 ~~~
 
-Nếu dùng OTLP/gRPC, ứng dụng gửi đến endpoint gRPC của Collector, thường dùng cổng 4317. Hãy xác nhận protocol, port, TLS và endpoint path khớp giữa exporter và receiver. Không dùng URL HTTP /v1/metrics cho một exporter đang cấu hình gRPC.
+If using OTLP/gRPC, the application sends to the Collector's gRPC endpoint, typically port 4317. Confirm protocol, port, TLS, and endpoint path match between exporter and receiver. Do not use an HTTP /v1/metrics URL for an exporter configured for gRPC.
 
-Ví dụ cấu hình OTLP trong Spring Boot:
+Example OTLP configuration in Spring Boot:
 
 ~~~yaml
 management:
@@ -216,11 +216,11 @@ management:
           deployment.environment: staging
 ~~~
 
-Tên property và khả năng cấu hình có thể khác theo phiên bản Spring Boot/Micrometer. Hãy đối chiếu dependency và metadata cấu hình của phiên bản dự án đang chạy.
+Property names and configuration capabilities may vary by Spring Boot/Micrometer version. Cross-check dependencies and configuration metadata for your running project version.
 
-### Kiểm tra Collector pipeline
+### Checking the Collector Pipeline
 
-Collector cần có receiver OTLP, processor và exporter tương ứng. Ví dụ pipeline tối giản dùng debug exporter để quan sát payload và Prometheus exporter để cung cấp endpoint cho Prometheus scrape:
+The Collector needs a matching OTLP receiver, processors, and exporters. Example minimal pipeline using a debug exporter to inspect payloads and a Prometheus exporter to serve a scrape endpoint for Prometheus:
 
 ~~~yaml
 receivers:
@@ -248,49 +248,49 @@ service:
       exporters: [debug, prometheus]
 ~~~
 
-Cấu hình này minh họa đường nhận OTLP và hai đích export. Trong production, cần thêm processor giới hạn bộ nhớ, bảo mật endpoint, cấu hình TLS/authentication khi cần và exporter tới backend thật. Không mở receiver hoặc debug output công khai nếu payload có thể chứa dữ liệu nội bộ.
+This configuration illustrates OTLP ingestion and two export destinations. In production, add memory limiter processors, endpoint security, TLS/authentication as needed, and an exporter to a real backend. Do not expose receivers or debug output publicly if payloads may contain internal data.
 
-Kiểm tra log Collector để tìm các dấu hiệu:
+Check Collector logs for signs such as:
 
-- Receiver đã nhận request metrics.
-- Batch processor đã flush dữ liệu.
-- Exporter gửi thành công hoặc báo lỗi.
-- Có telemetry bị từ chối, dropped hoặc retry.
-- Backend trả lỗi xác thực, quota, schema hoặc giới hạn kích thước payload.
+- Receiver accepted metrics requests.
+- Batch processor flushed data.
+- Exporter succeeded or reported errors.
+- Any telemetry was rejected, dropped, or retried.
+- Backend returned authentication, quota, schema, or payload-size errors.
 
-Collector có thể nhận dữ liệu thành công nhưng processor vẫn loại bỏ metric hoặc exporter không gửi được tới backend. Vì vậy hãy kiểm tra cả receiver, processor và exporter.
+The Collector may receive data successfully while a processor drops metrics or an exporter fails to reach the backend. Always inspect receiver, processor, and exporter alike.
 
-### Kiểm tra resource attributes
+### Checking Resource Attributes
 
-Resource attributes mô tả nguồn phát telemetry, thường gồm:
+Resource attributes describe the source emitting telemetry, typically including:
 
 - service.name
 - service.version
 - deployment.environment
 - service.namespace
-- cloud.region hoặc các thuộc tính hạ tầng phù hợp
+- cloud.region or appropriate infrastructure attributes
 
-Các thuộc tính này giúp phân biệt service và deployment ở backend. Kiểm tra giá trị thực tế tại đích, không chỉ cấu hình trong application.yml. Nếu service.name bị thiếu hoặc khác nhau giữa các replica cùng một service, dashboard có thể chia dữ liệu thành nhiều nhóm ngoài ý muốn.
+These attributes distinguish services and deployments in the backend. Verify actual values at the destination, not just application.yml configuration. If service.name is missing or differs across replicas of the same service, dashboards may split data into unintended groups.
 
-Resource attributes khác với metric attributes/tags. Resource mô tả nguồn phát; metric attributes mô tả chiều của một metric cụ thể. Đừng đưa request ID hoặc user ID vào resource chỉ để liên kết một request.
+Resource attributes differ from metric attributes/tags. Resource describes the source; metric attributes describe dimensions of a specific metric. Do not place request IDs or user IDs into resource attributes just to correlate a single request.
 
-## 5. Đối chiếu tên, đơn vị và loại dữ liệu ở đích
+## 5. Cross-Check Names, Units, and Data Types at the Destination
 
-Registry và backend có thể chuyển đổi tên metric, đơn vị hoặc kiểu dữ liệu. Một số ví dụ:
+Registries and backends may transform metric names, units, or data types. Some examples:
 
-| Micrometer | Dữ liệu export có thể gặp | Điều cần xác minh |
+| Micrometer | Exported data you may see | What to verify |
 |---|---|---|
-| Counter orders.created | orders_created_total hoặc Sum monotonic qua OTLP | Counter có đúng tính tích lũy không |
-| Timer request.duration | count/sum/bucket với đơn vị thời gian | Tên và đơn vị là seconds, milliseconds hay đơn vị khác |
-| DistributionSummary payload.size | count/sum/bucket theo base unit | Giá trị sum có cùng đơn vị với ứng dụng không |
-| Gauge queue.depth | Gauge data point | Giá trị có phản ánh trạng thái hiện tại không |
-| FunctionTimer | Count và total time tích lũy | TimeUnit đầu vào và đơn vị export có đúng không |
+| Counter orders.created | orders_created_total or monotonic Sum over OTLP | Whether the counter has proper cumulative semantics |
+| Timer request.duration | count/sum/buckets with time unit | Whether name and unit are seconds, milliseconds, or another unit |
+| DistributionSummary payload.size | count/sum/buckets per base unit | Whether sum shares the same unit as the application |
+| Gauge queue.depth | Gauge data point | Whether the value reflects current state |
+| FunctionTimer | Cumulative count and total time | Whether input TimeUnit and exported unit are correct |
 
-Với OTLP, backend có thể hiển thị metric theo tên canonical, tên đã chuẩn hóa hoặc tên do hệ thống chuyển đổi. Với Prometheus, Micrometer thường áp dụng quy tắc tên Prometheus, gồm dấu gạch dưới và hậu tố type/unit. Hãy dùng tên ở backend làm căn cứ khi viết query.
+With OTLP, the backend may display metrics using canonical names, normalized names, or system-transformed names. With Prometheus, Micrometer typically applies Prometheus naming conventions, including underscores and type/unit suffixes. Use the backend's actual name as your reference when writing queries.
 
-### Kiểm tra histogram
+### Checking Histograms
 
-Nếu cần p95/p99, kiểm tra histogram thực tế có bucket hay không. Với Prometheus classic histogram, thường thấy:
+If p95/p99 is needed, verify whether actual histograms contain buckets. With Prometheus classic histograms, you typically see:
 
 ~~~text
 http_server_requests_seconds_bucket{le="0.1",route="/orders"} 120
@@ -300,23 +300,23 @@ http_server_requests_seconds_count{route="/orders"} 200
 http_server_requests_seconds_sum{route="/orders"} 32.4
 ~~~
 
-Bucket classic là bộ đếm tích lũy: bucket có ngưỡng lớn hơn hoặc bằng một ngưỡng nhỏ hơn sẽ chứa ít nhất số quan sát của bucket nhỏ. Bucket +Inf phải bằng count nếu histogram được xuất đầy đủ.
+Classic buckets are cumulative counters: a bucket with a larger threshold must contain at least as many observations as any smaller-threshold bucket. The +Inf bucket must equal count if the histogram is exported completely.
 
-Nếu chỉ thấy _count và _sum mà không thấy bucket, dữ liệu hiện tại không đủ để tính histogram percentile bằng histogram_quantile. Kiểm tra publishPercentileHistogram hoặc SLO configuration, filter và registry mapping.
+If only _count and _sum appear without buckets, current data is insufficient to compute histogram percentiles via histogram_quantile. Check publishPercentileHistogram or SLO configuration, filters, and registry mapping.
 
-Với OTLP Histogram hoặc Exponential Histogram, cấu trúc bucket khác classic Prometheus histogram. Hãy xem data model và query function của backend; không áp dụng truy vấn PromQL classic vào một metric OTLP chưa được chuyển đổi sang dạng tương ứng.
+With OTLP Histograms or Exponential Histograms, bucket structures differ from classic Prometheus histograms. Consult the backend's data model and query functions; do not apply classic PromQL queries to an OTLP metric that has not been converted into the matching format.
 
-## 6. Kiểm tra label và cardinality thực tế
+## 6. Check Actual Labels and Cardinality
 
-Tên metric đúng nhưng label sai vẫn có thể làm dashboard trống hoặc tạo quá nhiều series. Kiểm tra:
+Having the right metric name with wrong labels can still leave dashboards blank or create excessive series. Check:
 
-- Tag key có bị đổi tên bởi MeterFilter hoặc naming convention không.
-- Giá trị tag có được chuẩn hóa về đúng tập dự kiến không.
-- Có tag nào bị thêm từ common tags hoặc resource attributes không.
-- Có label động như request_id, user_id, order_id hoặc raw URL không.
-- Các replica có dùng cùng tên và cùng quy ước label không.
+- Whether tag keys were renamed by MeterFilter or naming conventions.
+- Whether tag values are normalized to the expected set.
+- Whether extra tags were added from common tags or resource attributes.
+- Whether dynamic labels like request_id, user_id, order_id, or raw URLs are present.
+- Whether all replicas use the same metric name and label conventions.
 
-Với Prometheus, có thể dùng truy vấn để xem các tổ hợp series:
+With Prometheus, you can run queries to inspect series combinations:
 
 ~~~promql
 count by (route, method, status) (
@@ -324,69 +324,69 @@ count by (route, method, status) (
 )
 ~~~
 
-Để xem số series theo metric:
+To check series count for a metric:
 
 ~~~promql
 count(http_server_requests_seconds_count)
 ~~~
 
-Số series cao bất thường có thể xuất phát từ tag có miền giá trị lớn, nhiều instance, histogram bucket hoặc nhiều phiên bản metric name cùng tồn tại. Hãy kiểm tra từng yếu tố thay vì chỉ giảm scrape interval hoặc xóa label trong dashboard.
+Abnormally high series counts can stem from tags with large value domains, many instances, histogram buckets, or multiple versions of metric names coexisting. Inspect each factor rather than merely increasing scrape intervals or stripping labels in dashboards.
 
-Không dùng label_replace hoặc aggregation để che giấu cardinality ở dashboard. Cần xử lý nguồn tag ở instrumentation hoặc MeterFilter, rồi xác minh dữ liệu export mới.
+Do not use label_replace or aggregations to mask cardinality issues in dashboards. Fix tag sources in instrumentation or MeterFilter, then verify the newly exported data.
 
-## 7. Kiểm tra giá trị tăng đúng bằng phép thử có kiểm soát
+## 7. Verify Values Increment Correctly with Controlled Tests
 
-Đối với counter, chụp giá trị trước, phát sinh số sự kiện đã biết, đợi scrape/export tiếp theo rồi đọc lại. Ví dụ nếu phát sinh thêm ba đơn hàng:
+For counters, snapshot the value beforehand, trigger a known number of events, wait for the next scrape/export, and read again. For example, if three more orders are created:
 
 ~~~promql
 increase(checkout_orders_created_total{channel="web"}[5m])
 ~~~
 
-Kết quả có thể không đúng tuyệt đối bằng ba nếu cửa sổ truy vấn chứa các sự kiện khác hoặc scrape boundary không trùng thời điểm thử. Trong môi trường thử nghiệm yên tĩnh, hãy ghi lại giá trị trước/sau và so sánh mức tăng.
+The result might not equal exactly three if the query window includes other events or scrape boundaries do not align with the test timing. In a quiet test environment, record before/after values and compare the delta.
 
-Với timer, kiểm tra count và sum tăng theo số lần đo cùng tổng thời lượng. Với gauge, thay đổi trạng thái nguồn rồi xác minh sample phản ánh giá trị mới ở lần scrape/export tiếp theo. Với function-tracking meter, bảo đảm hàm nguồn là tích lũy và không giảm.
+For timers, verify count and sum increase by the number of recordings and total duration. For gauges, change the underlying state and verify samples reflect the new value on the next scrape/export. For function-tracking meters, ensure the source function is cumulative and non-decreasing.
 
-Đừng kỳ vọng một gauge chỉ thay đổi khi có event sẽ tạo sample mới ngay khi giá trị không đổi. Hãy phân biệt sample được scrape định kỳ với giá trị đo thay đổi.
+Do not expect a gauge that only changes on events to emit a new sample solely because its value remained constant. Distinguish periodic sample scraping from changes in the measured value.
 
-## 8. Phân biệt dữ liệu thiếu, dữ liệu bằng 0 và dữ liệu stale
+## 8. Distinguish Missing Data, Zero Values, and Stale Data
 
-Ba trạng thái này có ý nghĩa khác nhau:
+These three states have different meanings:
 
-| Trạng thái | Ý nghĩa | Cách kiểm tra |
+| State | Meaning | How to check |
 |---|---|---|
-| Không có series | Metric chưa được tạo, bị lọc, không export hoặc backend không nhận | Kiểm tra endpoint, target, Collector và query |
-| Series có giá trị 0 | Metric tồn tại và hiện có giá trị bằng 0 | Xác minh meter đã đăng ký và semantics của meter |
-| Series stale | Dữ liệu cuối cùng đã cũ hoặc nguồn không còn gửi | Kiểm tra timestamp, target health và exporter errors |
+| No series | Metric not created yet, filtered out, not exported, or backend not receiving | Check endpoint, target, Collector, and query |
+| Series with value 0 | Metric exists and currently has a value of 0 | Verify meter is registered and check meter semantics |
+| Stale series | Latest data is old or source stopped sending | Check timestamp, target health, and exporter errors |
 
-Counter bằng 0 có thể là hợp lệ khi chưa có sự kiện. Gauge bằng 0 có thể phản ánh queue rỗng. Không có series thường là một vấn đề khác và không nên tự động thay bằng 0 trong dashboard nếu điều đó che mất lỗi thu thập.
+A Counter at 0 can be valid when no events have occurred yet. A Gauge at 0 may reflect an empty queue. Missing series usually indicates a different issue and should not be automatically coerced to 0 on dashboards if doing so hides collection failures.
 
-Một số query có thể dùng absent(metric_name) để phát hiện metric hoàn toàn không tồn tại:
+Some queries can use absent(metric_name) to detect when a metric is completely missing:
 
 ~~~promql
 absent(checkout_orders_created_total)
 ~~~
 
-Đối với một target, kiểm tra up riêng. Đối với metric quan trọng, có thể dùng alert khi series không xuất hiện trong khoảng thời gian mong đợi, nhưng cần tính đến việc meter chỉ được tạo khi có event. Nếu metric không được tạo cho đến khi sự kiện đầu tiên xảy ra, alert absent ngay sau startup có thể báo sai.
+For a target, monitor up separately. For critical metrics, you can alert when a series fails to appear within an expected period, bearing in mind that some meters are only created upon first event. If a metric is not created until the first event happens, an absent alert immediately after startup can trigger false positives.
 
-## 9. Viết truy vấn dashboard sau khi xác minh
+## 9. Write Dashboard Queries After Verification
 
-Khi metric đã có ở backend, xác định câu hỏi trước khi viết query. Ví dụ:
+Once the metric is present in the backend, define the question before writing the query. Examples:
 
-| Câu hỏi | Truy vấn minh họa |
+| Question | Illustrative query |
 |---|---|
-| Tốc độ tạo đơn hàng | sum(rate(checkout_orders_created_total[5m])) |
-| Tốc độ theo channel | sum by (channel) (rate(checkout_orders_created_total[5m])) |
-| Số request đang quan sát theo route | sum by (route) (rate(http_server_requests_seconds_count[5m])) |
-| Thời lượng trung bình | rate(http_server_requests_seconds_sum[5m]) / rate(http_server_requests_seconds_count[5m]) |
-| p95 toàn service từ histogram | histogram_quantile(0.95, sum by (le) (rate(http_server_requests_seconds_bucket[5m]))) |
+| Order creation rate | sum(rate(checkout_orders_created_total[5m])) |
+| Rate by channel | sum by (channel) (rate(checkout_orders_created_total[5m])) |
+| Observed requests by route | sum by (route) (rate(http_server_requests_seconds_count[5m])) |
+| Average duration | rate(http_server_requests_seconds_sum[5m]) / rate(http_server_requests_seconds_count[5m]) |
+| Service-wide p95 from histogram | histogram_quantile(0.95, sum by (le) (rate(http_server_requests_seconds_bucket[5m]))) |
 
-Đây là truy vấn Prometheus minh họa. Tên metric và label phải thay bằng tên đã xác minh ở backend. Với OTLP, backend có thể dùng ngôn ngữ truy vấn hoặc tên khác; giữ nguyên logic tổng hợp nhưng điều chỉnh cú pháp theo hệ thống nhận.
+These are illustrative Prometheus queries. Replace metric names and labels with names verified in the backend. With OTLP, the backend may use a different query language or naming; preserve aggregation logic while adapting syntax to the receiving system.
 
-Khi tạo panel, kiểm tra đơn vị hiển thị. Một metric thời gian được export bằng seconds nhưng panel gắn đơn vị milliseconds sẽ hiển thị sai 1.000 lần. Tương tự, tỷ lệ từ 0 đến 1 cần định dạng phần trăm đúng cách, tránh nhân 100 hai lần.
+When building panels, verify display units. A duration metric exported in seconds with a panel unit set to milliseconds will display values off by a factor of 1,000. Similarly, ratios from 0 to 1 need proper percentage formatting to avoid multiplying by 100 twice.
 
-## 10. Xây alert từ dữ liệu đã xác minh
+## 10. Build Alerts from Verified Data
 
-Alert cần kiểm tra cả điều kiện metric và độ tin cậy của nguồn dữ liệu. Ví dụ cảnh báo tỷ lệ lỗi HTTP 5xx trong năm phút:
+Alerts must validate both metric conditions and data source reliability. Example alert for HTTP 5xx error ratio over five minutes:
 
 ~~~promql
 sum(rate(http_server_requests_seconds_count{status=~"5.."}[5m]))
@@ -395,69 +395,68 @@ sum(rate(http_server_requests_seconds_count[5m]))
 > 0.05
 ~~~
 
-Biểu thức trên chỉ hợp lệ nếu metric thực tế có label status và count được export như ví dụ. Nếu tên label là status_class hoặc status_code, phải sửa truy vấn theo dữ liệu đã kiểm tra.
+The expression above is only valid if the actual metric has a status label and count exported as shown. If the label is named status_class or status_code, adjust the query according to verified data.
 
-Trước khi bật alert:
+Before enabling an alert:
 
-1. Mở query trong backend và xác nhận có dữ liệu trong khoảng thời gian dài hơn cửa sổ alert.
-2. Kiểm tra denominator khác 0 và xử lý trường hợp không có traffic.
-3. Kiểm tra alert evaluation khi service không có series.
-4. Chọn thời gian for phù hợp để tránh cảnh báo do dao động ngắn.
-5. Phân biệt alert về ứng dụng với alert về pipeline thu thập metrics.
-6. Kiểm tra labels và annotations để người trực vận hành hiểu service, environment và hành động tiếp theo.
+1. Run the query in the backend and confirm data exists over a period longer than the alert window.
+2. Check for non-zero denominators and handle zero-traffic cases.
+3. Test alert evaluation when a service has no series.
+4. Choose an appropriate `for` duration to avoid flapping from brief spikes.
+5. Separate application alerts from metrics pipeline alerts.
+6. Verify labels and annotations so on-call responders understand the service, environment, and next actions.
 
-Một alert về tỷ lệ lỗi không thể thay thế alert về scrape failure hoặc OTLP export failure. Nếu telemetry ngừng đến, query lỗi có thể không có dữ liệu để đánh giá. Cần có cảnh báo độc lập cho target down, Collector exporter failures hoặc backend ingestion errors.
+An error-rate alert cannot replace alerts for scrape failures or OTLP export failures. If telemetry stops arriving, error queries may have no data to evaluate. Maintain independent alerts for target down, Collector exporter failures, or backend ingestion errors.
 
-## Checklist xác minh trước dashboard và alert
+## Pre-Dashboard and Pre-Alert Verification Checklist
 
-- [ ] Meter được đăng ký đúng tên và loại trong ứng dụng.
-- [ ] Tag có miền giá trị hữu hạn, không chứa ID cá thể.
-- [ ] Endpoint export trả dữ liệu hoặc exporter gửi thành công.
-- [ ] Prometheus target đang UP hoặc OTLP receiver xác nhận đã nhận.
-- [ ] Collector processor/exporter không drop hoặc reject dữ liệu.
-- [ ] Backend có metric với tên và resource attributes dự kiến.
-- [ ] Label keys/values khớp với truy vấn.
-- [ ] Đơn vị và loại dữ liệu đúng.
-- [ ] Count/sum/bucket hoặc gauge value thay đổi theo phép thử.
-- [ ] Sample có độ mới phù hợp với scrape interval hoặc export step.
-- [ ] Cardinality nằm trong ngân sách dự kiến.
-- [ ] Query dashboard trả dữ liệu đúng và có đơn vị hiển thị chính xác.
-- [ ] Alert xử lý đúng trường hợp no traffic, missing series và telemetry unavailable.
-- [ ] Có alert độc lập cho lỗi pipeline thu thập.
+- [ ] Meter is registered with the right name and type in the application.
+- [ ] Tags have bounded value domains and do not contain individual IDs.
+- [ ] Export endpoint returns data or exporter sends successfully.
+- [ ] Prometheus target is UP or OTLP receiver confirms receipt.
+- [ ] Collector processors/exporters do not drop or reject data.
+- [ ] Backend contains the metric with expected name and resource attributes.
+- [ ] Label keys/values match queries.
+- [ ] Units and data types are accurate.
+- [ ] Count/sum/buckets or gauge values change as expected under test.
+- [ ] Sample freshness aligns with scrape interval or export step.
+- [ ] Cardinality is within expected budget.
+- [ ] Dashboard queries return accurate data with correct display units.
+- [ ] Alerts handle no-traffic, missing-series, and telemetry-unavailable cases properly.
+- [ ] Independent alerts exist for collection pipeline failures.
 
-## Những lỗi thường gặp
+## Common Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Cách điều tra |
+| Symptom | Possible cause | How to investigate |
 |---|---|---|
-| Endpoint có metric nhưng dashboard trống | Prometheus chưa scrape, query dùng sai tên hoặc label | Kiểm tra Targets và query trực tiếp |
-| Target UP nhưng metric không có | Meter chưa được tạo, filter từ chối hoặc metric bị relabel/drop | So sánh endpoint với dữ liệu backend |
-| OTLP exporter báo gửi thành công nhưng backend không thấy | Collector processor/exporter hoặc backend mapping | Kiểm tra Collector pipeline và backend ingestion |
-| Metric xuất hiện dưới tên khác | NamingConvention hoặc chuyển đổi của backend | Đọc endpoint/export payload thực tế |
-| p95 không có dữ liệu | Chỉ có count/sum, chưa có histogram bucket | Kiểm tra histogram/SLO configuration |
-| Giá trị sai 1.000 lần | Nhầm seconds và milliseconds | Xác minh base unit và panel unit |
-| Dashboard có nhiều đường không mong muốn | Tag cardinality cao hoặc resource attributes không đồng nhất | Kiểm tra label set và nguồn tag |
-| Dữ liệu đứng yên | Không có event, scrape/export dừng hoặc nguồn gauge không cập nhật | Kiểm tra timestamp, target và nguồn meter |
-| Alert không kích hoạt khi metrics mất | Query không có series hoặc thiếu alert pipeline riêng | Thêm alert absent/target/export failure phù hợp |
+| Endpoint has metrics but dashboard is blank | Prometheus has not scraped, or query uses wrong name or labels | Check Targets and query directly |
+| Target UP but metric missing | Meter not created yet, filter denied it, or metric relabeled/dropped | Compare endpoint against backend data |
+| OTLP exporter reports success but backend shows nothing | Collector processor/exporter or backend mapping | Check Collector pipeline and backend ingestion |
+| Metric appears under a different name | NamingConvention or backend transformation | Read actual endpoint/export payload |
+| p95 has no data | Only count/sum present, missing histogram buckets | Check histogram/SLO configuration |
+| Values off by 1,000x | Confusing seconds and milliseconds | Verify base unit and panel unit |
+| Dashboard shows many unexpected lines | High tag cardinality or inconsistent resource attributes | Inspect label sets and tag sources |
+| Data stays flat | No events, scrape/export stopped, or gauge source not updating | Check timestamps, targets, and meter sources |
+| Alert does not fire when metrics disappear | Query has no series or lacks a separate pipeline alert | Add appropriate absent/target/export failure alerts |
 
-## Ghi nhớ
+## Key Takeaways
 
-- Meter được ghi trong ứng dụng chưa chứng minh backend đã nhận dữ liệu.
-- Xác minh lần lượt instrumentation, registry/export, receiver/scrape, processor, exporter và backend.
-- Dùng phép thử có thể dự đoán để đối chiếu count, sum, bucket hoặc gauge value.
-- Đọc tên metric, label, resource attributes và đơn vị ở đích; không suy luận từ tên trong Java.
-- Percentile tổng hợp cần histogram phù hợp; count và sum không đủ để tính p95.
-- Phân biệt không có series, giá trị 0 và dữ liệu stale.
-- Kiểm tra scrape/export freshness và lỗi pipeline riêng với lỗi ứng dụng.
-- Chỉ xây dashboard và alert sau khi query trực tiếp ở backend trả dữ liệu đúng.
-- Alert phải xử lý no traffic và telemetry unavailable, không chỉ điều kiện lỗi nghiệp vụ.
+- A meter recorded in the application does not prove the backend received the data.
+- Verify in order: instrumentation, registry/export, receiver/scrape, processor, exporter, and backend.
+- Use predictable tests to cross-check count, sum, buckets, or gauge values.
+- Read metric names, labels, resource attributes, and units at the destination; do not infer from Java names.
+- Aggregated percentiles require appropriate histograms; count and sum are insufficient to compute p95.
+- Distinguish missing series, zero values, and stale data.
+- Monitor scrape/export freshness and pipeline errors separately from application errors.
+- Build dashboards and alerts only after direct backend queries return accurate data.
+- Alerts must handle no-traffic and telemetry-unavailable conditions, not just business error thresholds.
 
-Một dashboard đáng tin cậy bắt đầu từ dữ liệu đã được xác minh ở nơi lưu trữ. Khi tên, tag, đơn vị, thời điểm và loại data point đều đúng, truy vấn mới có ý nghĩa; khi đó alert mới có cơ sở để hướng dẫn người vận hành hành động.
+A reliable dashboard starts from verified data in storage. Once names, tags, units, timing, and data point types are all verified, queries carry real meaning, giving alerts a solid basis to guide operators toward action.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer: Prometheus Registry](https://docs.micrometer.io/micrometer/reference/implementations/prometheus.html) — endpoint scrape, naming convention và cấu hình Prometheus.
-- [Micrometer: OTLP Registry](https://docs.micrometer.io/micrometer/reference/implementations/otlp.html) — export OTLP, step, resource attributes và data point mapping.
-- [Spring Boot Actuator: Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html) — cấu hình registry và endpoint metrics trong Spring Boot.
-- [Prometheus: Querying basics](https://prometheus.io/docs/prometheus/latest/querying/basics/) — truy vấn vector, series và timestamp.
-- [OpenTelemetry Collector configuration](https://opentelemetry.io/docs/collector/configuration/) — receiver, processor, exporter và pipeline.
-
+- [Micrometer: Prometheus Registry](https://docs.micrometer.io/micrometer/reference/implementations/prometheus.html) — scrape endpoint, naming conventions, and Prometheus configuration.
+- [Micrometer: OTLP Registry](https://docs.micrometer.io/micrometer/reference/implementations/otlp.html) — OTLP export, step, resource attributes, and data point mapping.
+- [Spring Boot Actuator: Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html) — configuring registries and metrics endpoints in Spring Boot.
+- [Prometheus: Querying basics](https://prometheus.io/docs/prometheus/latest/querying/basics/) — vector, series, and timestamp queries.
+- [OpenTelemetry Collector configuration](https://opentelemetry.io/docs/collector/configuration/) — receivers, processors, exporters, and pipelines.

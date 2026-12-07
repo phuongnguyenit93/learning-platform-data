@@ -1,14 +1,14 @@
-# Giới hạn hỗ trợ kiểu bất đồng bộ hoặc reactive của từng aspect
+# Asynchronous and Reactive Support Limits of Each Aspect
 
-Micrometer có các aspect cho annotation **@Timed**, **@Counted** và **@Observed** để tự động ghi nhận thời lượng, số lần thực thi hoặc Observation quanh một phương thức. Với phương thức đồng bộ, aspect có thể bắt đầu đo trước khi gọi phương thức và kết thúc khi phương thức trả về hoặc ném exception. Với phương thức bất đồng bộ, thời điểm phương thức trả về chưa chắc là lúc công việc hoàn tất. Vì vậy, cần hiểu kiểu dữ liệu trả về mà từng aspect nhận diện.
+Micrometer provides aspects for the **@Timed**, **@Counted**, and **@Observed** annotations to automatically record durations, execution counts, or Observations around a method. For synchronous methods, an aspect can start measuring before invoking the method and finish when the method returns or throws an exception. For asynchronous methods, the moment the method returns is not necessarily when the work finishes. Therefore, you must understand which return types each aspect recognizes.
 
-Trong các aspect chuẩn của Micrometer, **CompletionStage** là kiểu bất đồng bộ được hỗ trợ rõ ràng: Timer, Counter hoặc Observation được hoàn tất khi stage hoàn tất bình thường hoặc exceptional. **Future** thuần, Reactor **Mono**/**Flux** và Kotlin **suspend** không tự động có cùng semantics. Nếu aspect chỉ đo lúc phương thức tạo publisher hoặc trả về một future chưa được nhận diện, số liệu sẽ mô tả thời gian gọi phương thức thay vì thời gian xử lý thực tế.
+Among Micrometer's standard aspects, **CompletionStage** is the explicitly supported asynchronous type: the `Timer`, `Counter`, or `Observation` finishes when the stage completes normally or exceptionally. Plain **Future**, Reactor **Mono**/**Flux**, and Kotlin **suspend** do not automatically share those same semantics. If an aspect only measures when a method creates a publisher or returns an unrecognized future, the numbers will reflect method invocation time rather than actual processing time.
 
-Bài này thuộc module **OBSERVABILITY_INSTRUMENTATION_MICROMETER**, tập trung vào giới hạn bất đồng bộ và reactive của **TimedAspect**, **CountedAspect** và **ObservedAspect**. Nội dung cũng hướng dẫn chọn cách instrument đúng lifecycle, tránh đo thiếu hoặc đếm sai, và kiểm thử hành vi hoàn tất, lỗi, hủy tác vụ.
+This lesson belongs to the **OBSERVABILITY_INSTRUMENTATION_MICROMETER** module and focuses on the asynchronous and reactive limitations of **TimedAspect**, **CountedAspect**, and **ObservedAspect**. It also guides you on instrumenting the right lifecycle, avoiding under-measurement or miscounting, and testing completion, error, and cancellation behavior.
 
-## 1. Vì sao kiểu trả về quyết định thời điểm kết thúc đo?
+## 1. Why Does the Return Type Determine When Measurement Ends?
 
-Xét một phương thức trả về ngay một đối tượng đại diện cho công việc sẽ chạy sau đó:
+Consider a method that immediately returns an object representing work that will run later:
 
 ~~~java
 public CompletableFuture<Order> loadOrder(String id) {
@@ -16,30 +16,30 @@ public CompletableFuture<Order> loadOrder(String id) {
 }
 ~~~
 
-Thời điểm phương thức loadOrder() trả về có thể chỉ cách thời điểm bắt đầu vài mili giây, trong khi truy vấn repository mất hàng trăm mili giây. Nếu aspect dừng Timer ngay khi phương thức trả về, metrics sẽ chỉ phản ánh thời gian tạo và trả future, không phải thời gian tải đơn hàng.
+`loadOrder()` may return just a few milliseconds after starting, while the repository query takes hundreds of milliseconds. If the aspect stops the `Timer` as soon as the method returns, metrics will only reflect creating and returning the future, not loading the order.
 
-Để đo đúng, aspect cần biết rằng đối tượng trả về còn một lifecycle chưa kết thúc và có cách đăng ký callback khi lifecycle đó hoàn tất. **CompletionStage** cung cấp callback whenComplete(), nên Micrometer có thể dừng phép đo ở thời điểm completion. Các aspect chuẩn kiểm tra kiểu trả về khai báo của phương thức để quyết định có chờ stage hay không.
+To measure accurately, the aspect needs to know that the returned object has an unfinished lifecycle and a way to register a callback when that lifecycle completes. **CompletionStage** provides the `whenComplete()` callback, allowing Micrometer to stop the measurement at completion time. Standard aspects inspect the method's declared return type to decide whether to wait for the stage.
 
-Đây là khác biệt giữa hai mốc:
+This is the difference between two milestones:
 
-- **Method return**: mã phương thức đã trả về đối tượng đại diện cho công việc.
-- **Async completion**: công việc đã hoàn tất, thất bại hoặc kết thúc theo lifecycle được hỗ trợ.
+- **Method return**: method code has returned the object representing the work.
+- **Async completion**: the work has succeeded, failed, or terminated according to a supported lifecycle.
 
-Không phải mọi kiểu đại diện cho công việc bất đồng bộ đều có API completion tương thích với aspect của Micrometer.
+Not every type representing asynchronous work provides a completion API compatible with Micrometer's aspects.
 
-## 2. CompletionStage được hỗ trợ bởi ba aspect
+## 2. `CompletionStage` Is Supported by All Three Aspects
 
-Các aspect chuẩn hiện hành xử lý CompletionStage theo cách sau:
+Current standard aspects handle `CompletionStage` as follows:
 
-| Aspect | Mục đích | Khi phương thức trả CompletionStage |
+| Aspect | Purpose | When Method Returns `CompletionStage` |
 |---|---|---|
-| TimedAspect | Ghi thời lượng bằng Timer hoặc LongTaskTimer | Dừng Timer khi stage hoàn tất; lỗi bất đồng bộ được ghi nhận cùng tag exception |
-| CountedAspect | Đếm lần thực thi và kết quả | Tăng Counter khi stage hoàn tất; stage thất bại được phân loại là failure |
-| ObservedAspect | Tạo Observation để nối metrics, tracing hoặc handler khác | Dừng Observation khi stage hoàn tất; lỗi được đưa vào Observation |
+| `TimedAspect` | Records duration with `Timer` or `LongTaskTimer` | Stops `Timer` when stage completes; async errors recorded with `exception` tag |
+| `CountedAspect` | Counts executions and outcomes | Increments `Counter` when stage completes; failed stages classified as failure |
+| `ObservedAspect` | Creates `Observation` connecting metrics, tracing, or other handlers | Stops `Observation` when stage completes; errors recorded on `Observation` |
 
-CompletableFuture triển khai CompletionStage nên được hỗ trợ. Kiểu khai báo trả về cũng quan trọng: nên khai báo CompletionStage<T> hoặc CompletableFuture<T> trực tiếp. Nếu phương thức khai báo trả về Future<T> nhưng lúc chạy lại trả một CompletableFuture, aspect không nhất thiết nhận ra vì nó kiểm tra kiểu trả về của method.
+`CompletableFuture` implements `CompletionStage`, so it is supported. The declared return type also matters: declare `CompletionStage<T>` or `CompletableFuture<T>` directly. If a method declares `Future<T>` yet returns a `CompletableFuture` at runtime, the aspect will not necessarily recognize it because it checks the method's return type.
 
-### Ví dụ @Timed với @Async
+### Example of `@Timed` with `@Async`
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -59,19 +59,19 @@ public class InvoiceService {
     }
 
     private Invoice createInvoice(String orderId) {
-        // Tạo hóa đơn hoặc gọi dịch vụ bên ngoài.
+        // Generate invoice or call external service.
         return new Invoice(orderId);
     }
 }
 ~~~
 
-Với kiểu trả về được hỗ trợ, Timer được ghi khi CompletableFuture hoàn tất, kể cả khi hoàn tất exceptional. Thời lượng bao gồm khoảng chờ từ lúc bắt đầu đến lúc stage hoàn tất, không chỉ thời gian chạy đoạn mã tạo future.
+With a supported return type, the `Timer` is recorded when the `CompletableFuture` completes, including exceptional completions. Duration covers the wait from start until stage completion, not just the time to run the future-creation code.
 
-Trong ứng dụng Spring, @Async cần được bật và phương thức phải được gọi qua Spring proxy. Nếu phương thức trả về void, caller không nhận được một CompletionStage để aspect chờ. Khi đó, không nên mặc định Timer bên ngoài sẽ đo đến lúc tác vụ nền hoàn tất; hãy trả về CompletableFuture/CompletionStage hoặc instrument trực tiếp bên trong tác vụ.
+In a Spring application, `@Async` must be enabled and the method must be called through a Spring proxy. If the method returns `void`, the caller receives no `CompletionStage` for the aspect to await. In that case, do not assume an outer `Timer` will measure until background work finishes; return a `CompletableFuture`/`CompletionStage` or instrument directly inside the task.
 
-## 3. Cấu hình các aspect trong Spring
+## 3. Configuring Aspects in Spring
 
-Nếu tự cấu hình aspect của Micrometer, có thể đăng ký bean như sau:
+When configuring Micrometer aspects manually, register the beans as follows:
 
 ~~~java
 import io.micrometer.core.aop.CountedAspect;
@@ -102,26 +102,26 @@ public class MetricsAspectConfiguration {
 }
 ~~~
 
-Các aspect này cần AOP được kích hoạt và đối tượng mục tiêu phải được gọi qua proxy hoặc cơ chế weaving tương ứng. Chỉ thêm annotation vào method không đảm bảo aspect sẽ chạy. Micrometer Spring Boot không tự áp dụng @Timed cho mọi method service tùy ý; có thể đăng ký TimedAspect/CountedAspect rõ ràng như ví dụ. Các phiên bản Spring Boot có hỗ trợ annotation scanning cũng có thể bật thuộc tính management.observations.annotations.enabled=true cùng dependency AOP phù hợp; hãy kiểm tra tài liệu đúng phiên bản để tránh cấu hình cả hai đường instrument.
+These aspects require AOP to be enabled and target objects to be called through proxies or an appropriate weaving mechanism. Merely putting an annotation on a method does not guarantee the aspect runs. Micrometer Spring Boot does not automatically apply `@Timed` to arbitrary service methods; you can register `TimedAspect`/`CountedAspect` explicitly as shown. Spring Boot versions supporting annotation scanning can also enable `management.observations.annotations.enabled=true` along with the appropriate AOP dependency; check documentation for your exact version to avoid configuring both instrumentation paths.
 
-Không bật đồng thời nhiều cơ chế instrument cùng một method nếu không có chủ đích. Ví dụ, một HTTP controller có thể đã được Spring Boot instrument tự động; thêm @Observed hoặc @Timed và một aspect riêng có thể tạo Observation hoặc Timer trùng lặp. Chọn một nơi chịu trách nhiệm đo cho mỗi ranh giới nghiệp vụ.
+Do not unintentionally enable multiple instrumentation mechanisms on the same method. For instance, an HTTP controller may already be auto-instrumented by Spring Boot; adding `@Observed` or `@Timed` plus a separate aspect can produce duplicate Observations or `Timer` metrics. Choose one owner responsible for measuring each business boundary.
 
-## 4. Giới hạn riêng của @Timed và TimedAspect
+## 4. Specific Limitations of `@Timed` and `TimedAspect`
 
-TimedAspect đo phương thức đồng bộ từ lúc bắt đầu intercept đến lúc method kết thúc. Với method trả về CompletionStage, aspect gắn callback để dừng Timer khi stage hoàn tất. Nó không tự theo dõi mọi loại async handle.
+`TimedAspect` measures synchronous methods from initial interception until method exit. For methods returning `CompletionStage`, the aspect attaches a callback to stop the `Timer` when the stage completes. It does not automatically track every kind of async handle.
 
-Các trường hợp cần lưu ý:
+Cases to watch out for:
 
-- Method trả CompletableFuture<T> hoặc CompletionStage<T>: aspect có thể chờ completion.
-- Method trả Future<T> thuần: không có callback whenComplete() trong contract của CompletionStage; aspect không có semantics chờ completion tương tự.
-- Method trả Mono<T> hoặc Flux<T>: publisher thường lazy; method trả về publisher trước khi subscription và xử lý dữ liệu bắt đầu. TimedAspect sẽ đo lời gọi tạo publisher, không phải toàn bộ stream.
-- Method trả void nhưng gửi công việc sang executor: aspect chỉ có thể đo phạm vi method mà nó intercept; không thể suy ra khi nào tác vụ nền hoàn tất.
+- Methods returning `CompletableFuture<T>` or `CompletionStage<T>`: the aspect can wait for completion.
+- Methods returning plain `Future<T>`: no `whenComplete()` callback exists in the `CompletionStage` contract; the aspect has no equivalent completion-waiting semantics.
+- Methods returning `Mono<T>` or `Flux<T>`: publishers are typically lazy; the method returns the publisher before subscription and data processing begin. `TimedAspect` measures publisher creation, not the entire stream.
+- Methods returning `void` while submitting work to an executor: the aspect can only measure the scope of the method it intercepts; it cannot infer when the background task finishes.
 
-Với @Timed(longTask = true), aspect dùng LongTaskTimer nhưng vẫn cần biết lifecycle nào đánh dấu kết thúc. LongTaskTimer không tự giải quyết giới hạn của kiểu trả về; với CompletionStage, nó được dừng khi stage hoàn tất, còn Publisher vẫn cần instrumentation reactive riêng.
+With `@Timed(longTask = true)`, the aspect uses a `LongTaskTimer` yet still needs to know which lifecycle marks completion. `LongTaskTimer` does not resolve return-type limitations by itself; for `CompletionStage`, it stops when the stage completes, while `Publisher` still needs dedicated reactive instrumentation.
 
-## 5. Giới hạn riêng của @Counted và CountedAspect
+## 5. Specific Limitations of `@Counted` and `CountedAspect`
 
-CountedAspect đếm kết quả thực thi. Mặc định, aspect ghi nhận cả thành công và thất bại. Có thể cấu hình recordFailuresOnly = true nếu chỉ quan tâm số lần lỗi.
+`CountedAspect` counts execution outcomes. By default, the aspect records both successes and failures. You can configure `recordFailuresOnly = true` if you only care about error counts.
 
 ~~~java
 import io.micrometer.core.annotation.Counted;
@@ -145,19 +145,19 @@ public class PaymentService {
 }
 ~~~
 
-Với phương thức đồng bộ, aspect ghi nhận khi method trả về hoặc ném exception. Với CompletionStage, nó chờ stage hoàn tất rồi mới tăng Counter; kết quả exceptional được phân loại failure. Điều này giúp số đếm phản ánh kết quả cuối của tác vụ bất đồng bộ.
+For synchronous methods, the aspect records when the method returns or throws an exception. For `CompletionStage`, it waits until the stage completes before incrementing the `Counter`; exceptional results are classified as failures. This makes counts reflect the final outcome of asynchronous work.
 
-Với Mono hoặc Flux, method có thể trả publisher thành công trước khi có subscription. CountedAspect không tự đợi publisher complete/error. Counter khi đó có thể đếm số lần tạo pipeline thay vì số lần pipeline được subscribe, hoàn tất hoặc thất bại. Hai câu hỏi này khác nhau và cần meter riêng nếu đều có ý nghĩa.
+For `Mono` or `Flux`, the method may return a publisher successfully before any subscription happens. `CountedAspect` does not wait for the publisher to complete or error. In that case, the `Counter` may count how many times the pipeline was constructed rather than how many times it was subscribed to, completed, or failed. These are different questions and require separate meters if both matter.
 
-Nếu muốn đếm số lần subscription hoặc kết quả của stream, hãy đặt Counter trong reactive pipeline bằng các operator tương ứng, hoặc dùng reactor-core-micrometer để instrument stream.
+If you want to count subscriptions or stream outcomes, place a `Counter` inside the reactive pipeline using appropriate operators, or use `reactor-core-micrometer` to instrument the stream.
 
-## 6. Giới hạn riêng của @Observed và ObservedAspect
+## 6. Specific Limitations of `@Observed` and `ObservedAspect`
 
-@Observed tạo Observation. Tùy các ObservationHandler được đăng ký, Observation có thể tạo Timer, span, log hoặc nhiều loại tín hiệu cùng lúc.
+`@Observed` creates an `Observation`. Depending on registered `ObservationHandler` instances, an `Observation` can produce a `Timer`, spans, logs, or multiple signals simultaneously.
 
-Với method trả CompletionStage, ObservedAspect giữ Observation đến khi stage hoàn tất và đánh dấu lỗi nếu stage hoàn tất exceptional. Tuy nhiên, scope hiện hành của Observation chỉ được mở quanh lời gọi method ban đầu; việc giữ Observation chưa đồng nghĩa ThreadLocal context tự động được mở trên mọi thread hoàn tất stage.
+For methods returning `CompletionStage`, `ObservedAspect` keeps the `Observation` open until the stage completes and marks an error if it completes exceptionally. However, the current `Observation` scope is only opened around the initial method call; keeping the `Observation` alive does not mean a `ThreadLocal` context is automatically opened on whichever thread completes the stage.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -184,27 +184,27 @@ public class RiskService {
 }
 ~~~
 
-Observation có thể được dừng khi future hoàn tất. Nếu code bên trong supplyAsync() cần truy cập trace hoặc Observation context, phải cấu hình context propagation phù hợp với executor/tracing stack. Không nên giả định scope của thread gọi ban đầu tự động tồn tại trong thread worker.
+The `Observation` can be stopped when the future completes. If code inside `supplyAsync()` needs access to trace or `Observation` context, you must configure context propagation suited to your executor/tracing stack. Do not assume the calling thread's scope automatically exists inside worker threads.
 
-Với Publisher, ObservedAspect cũng không tự giữ Observation cho đến onComplete(), onError() hoặc cancellation. Phương thức trả Mono/Flux ngay khi dựng pipeline; aspect kết thúc Observation quanh lời gọi đó. Dùng cơ chế Observation dành cho Reactor hoặc đặt lifecycle Observation trong pipeline nếu muốn đo toàn bộ thời gian reactive.
+With `Publisher`, `ObservedAspect` likewise does not keep the `Observation` open until `onComplete()`, `onError()`, or cancellation. The method returns `Mono`/`Flux` as soon as the pipeline is assembled; the aspect closes the `Observation` around that call. Use Reactor-specific `Observation` support or place the `Observation` lifecycle inside the pipeline if you want to measure full reactive duration.
 
-## 7. Future, CompletionStage và Publisher không tương đương
+## 7. `Future`, `CompletionStage`, and `Publisher` Are Not Equivalent
 
-| Kiểu trả về | Có callback completion chuẩn? | Aspect chuẩn tự chờ? | Hướng xử lý |
+| Return Type | Standard Completion Callback? | Standard Aspect Waits Automatically? | Recommended Approach |
 |---|---|---|---|
-| Kiểu đồng bộ (T, void) | Không cần | Có, đến khi method return/throw | Dùng aspect thông thường |
-| CompletionStage<T> | Có whenComplete() | Có | Phù hợp cho @Timed, @Counted, @Observed |
-| CompletableFuture<T> | Có, triển khai CompletionStage | Có | Được hỗ trợ như CompletionStage |
-| Future<T> thuần | Không có callback trong interface | Không | Tự gắn callback ở implementation cụ thể hoặc instrument trong task |
-| Reactor Mono<T> / Flux<T> | Có signal lifecycle của Publisher | Không | Dùng Reactor Micrometer hoặc operator |
-| RxJava Single / Observable | Có callback riêng của thư viện | Không | Dùng integration/operator của RxJava |
-| Kotlin suspend | Không được khai báo là CompletionStage | Không thể mặc định | Dùng hỗ trợ coroutine/framework hoặc instrument trong coroutine |
+| Synchronous types (`T`, `void`) | Not needed | Yes, until method returns/throws | Use standard aspect |
+| `CompletionStage<T>` | Has `whenComplete()` | Yes | Well suited for `@Timed`, `@Counted`, `@Observed` |
+| `CompletableFuture<T>` | Yes, implements `CompletionStage` | Yes | Supported as `CompletionStage` |
+| Plain `Future<T>` | No callback in interface | No | Attach callback on concrete implementation or instrument inside task |
+| Reactor `Mono<T>` / `Flux<T>` | Has `Publisher` lifecycle signals | No | Use Reactor Micrometer or operators |
+| RxJava `Single` / `Observable` | Has library-specific callbacks | No | Use RxJava integration/operators |
+| Kotlin `suspend` | Not declared as `CompletionStage` | Cannot assume | Use framework coroutine support or instrument inside coroutine |
 
-Điểm quan trọng là aspect kiểm tra kiểu trả về mà nó hiểu, không thể tự suy luận semantics của mọi thư viện bất đồng bộ. Việc một kiểu có thể hoàn tất trong tương lai không có nghĩa nó tương thích với CompletionStage.
+The key point is that aspects inspect the return types they understand; they cannot infer lifecycle semantics across arbitrary asynchronous libraries. Just because a type completes in the future does not make it compatible with `CompletionStage`.
 
-## 8. Vì sao Mono và Flux cần đo ở subscription lifecycle?
+## 8. Why Do `Mono` and `Flux` Need Measurement on the Subscription Lifecycle?
 
-Reactor sử dụng mô hình lazy. Khi gọi một service method trả Mono, thường chỉ có một pipeline được tạo. Công việc thực tế bắt đầu khi có subscriber và kết thúc khi stream phát terminal signal: complete, error hoặc cancel.
+Reactor uses a lazy model. Calling a service method returning `Mono` usually just constructs a pipeline. Actual work starts when a subscriber subscribes and ends when the stream emits a terminal signal: complete, error, or cancel.
 
 ~~~java
 public Mono<Order> findOrder(String id) {
@@ -213,34 +213,34 @@ public Mono<Order> findOrder(String id) {
 }
 ~~~
 
-Nếu đặt @Timed ở method trên và dùng TimedAspect, thời gian có thể chỉ bao gồm việc dựng pipeline. Nó không bao gồm thời gian database query và các operator chạy sau subscription.
+If you place `@Timed` on the method above and use `TimedAspect`, the measured duration may only cover pipeline construction. It excludes the database query and operators executing after subscription.
 
-Lifecycle cần quan sát:
+Lifecycle to observe:
 
 ~~~text
-Gọi method
+Method call
    |
    v
-Tạo Mono/Flux ----------------------> trả Publisher
+Build Mono/Flux -------------------> return Publisher
                                          |
                                       subscribe
                                          |
-                                   xử lý các operator
+                                   execute operators
                                          |
                        +-----------------+-----------------+
                        |                 |                 |
                     complete           error             cancel
                        |                 |                 |
-                       +-------- kết thúc lifecycle -------+
+                       +--------- end of lifecycle --------+
 ~~~
 
-Instrumentation reactive cần gắn với subscription để đo đúng thời gian xử lý, đồng thời xử lý đủ cả complete, error và cancel.
+Reactive instrumentation must hook into subscription to measure actual processing duration while properly handling complete, error, and cancel.
 
-## 9. Dùng reactor-core-micrometer cho reactive pipeline
+## 9. Using `reactor-core-micrometer` for Reactive Pipelines
 
-Reactor cung cấp module reactor-core-micrometer với các operator Micrometer.metrics() và Micrometer.observation(). Cần thêm dependency tương thích với phiên bản Reactor đang sử dụng và truyền registry phù hợp.
+Reactor provides the `reactor-core-micrometer` module with the `Micrometer.metrics()` and `Micrometer.observation()` operators. Add the dependency compatible with your Reactor version and supply the appropriate registry.
 
-Ví dụ ghi metrics cho một Flux:
+Example recording metrics for a `Flux`:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -264,9 +264,9 @@ public class EventStreamMetrics {
 }
 ~~~
 
-name() đặt tiền tố metric của pipeline; tag() bổ sung chiều phân loại có cardinality thấp; tap(Micrometer.metrics(registry)) gắn listener thu thập metrics vào lifecycle của stream.
+`name()` sets the pipeline's metric prefix; `tag()` adds low-cardinality classification dimensions; `tap(Micrometer.metrics(registry))` attaches a metrics collection listener to the stream's lifecycle.
 
-Nếu cần Observation thay vì chỉ metrics:
+If you need an `Observation` instead of only metrics:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -289,11 +289,11 @@ public class EventStreamObservation {
 }
 ~~~
 
-Observation có thể được chuyển thành metrics, trace hoặc handler khác tùy cấu hình registry. Đây là cách tích hợp ở tầng reactive thay vì mong ObservedAspect hiểu Publisher.
+The `Observation` can be turned into metrics, traces, or other handlers depending on registry configuration. This is the reactive-layer integration rather than expecting `ObservedAspect` to understand `Publisher`.
 
-## 10. Tự đo Mono hoặc Flux bằng Timer.Sample và doFinally
+## 10. Measuring `Mono` or `Flux` Manually with `Timer.Sample` and `doFinally`
 
-Khi cần metric riêng hoặc tag phụ thuộc terminal signal, có thể đặt Timer trực tiếp trong pipeline. Dùng Mono.defer() để tạo sample cho mỗi subscription; nếu tạo sample khi dựng pipeline, thời gian chờ trước subscription cũng có thể bị tính nhầm.
+When you need custom metrics or tags depending on the terminal signal, place the `Timer` directly inside the pipeline. Use `Mono.defer()` to start a sample per subscription; starting a sample during pipeline assembly can mistakenly include pre-subscription wait time.
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -343,58 +343,58 @@ public class CatalogMetrics {
 }
 ~~~
 
-Ví dụ dùng doFinally() để dừng sample cho complete, error và cancel. Trong code thực tế, có thể đơn giản hóa các terminal signal hoặc dùng tag có tập giá trị cố định. Không dùng message exception, request ID hoặc user ID làm tag.
+This example uses `doFinally()` to stop the sample for complete, error, and cancel. In production code, you can simplify terminal signals or use tags with a fixed set of values. Do not use exception messages, request IDs, or user IDs as tags.
 
-Với Flux, cách này đo toàn bộ subscription. Nếu cần đo từng phần tử hoặc từng lần gọi downstream, đặt Timer ở đúng operator tương ứng. Đặt instrumentation trước hay sau retry() cũng làm thay đổi ý nghĩa:
+With `Flux`, this approach measures the entire subscription. If you need to measure per item or per downstream call, place the `Timer` on the corresponding operator. Placing instrumentation before or after `retry()` also changes the meaning:
 
-- Instrument bên trong vùng được retry: mỗi attempt có một phép đo.
-- Instrument bên ngoài toàn bộ vùng retry: một phép đo bao gồm tổng thời gian của các attempt và khoảng chờ retry.
+- Instrumenting inside the retried region: each attempt gets its own measurement.
+- Instrumenting outside the entire retry region: a single measurement covers the total duration across attempts and retry backoff delays.
 
-Chọn vị trí theo câu hỏi vận hành cần trả lời.
+Choose the placement based on the operational question you need to answer.
 
-## 11. Cancellation và lỗi cần được tính riêng
+## 11. Cancellation and Errors Must Be Accounted for Separately
 
-Một reactive stream có thể kết thúc theo nhiều cách:
+A reactive stream can end in several ways:
 
-- Complete: stream kết thúc bình thường.
-- Error: stream kết thúc do exception.
-- Cancel: subscriber hủy việc tiêu thụ trước khi stream hoàn tất.
+- Complete: stream finishes normally.
+- Error: stream ends due to an exception.
+- Cancel: subscriber cancels consumption before the stream completes.
 
-Nếu chỉ ghi nhận doOnSuccess hoặc doOnComplete, có thể bỏ sót lỗi hoặc cancellation. doFinally() nhận được terminal signal cho cả ba trường hợp và thường phù hợp để kết thúc Timer tổng thể.
+If you only hook `doOnSuccess` or `doOnComplete`, you can miss errors or cancellations. `doFinally()` receives the terminal signal for all three cases and is generally suitable for ending the overall `Timer`.
 
-Cancellation không nhất thiết là lỗi ứng dụng. Ví dụ client đóng kết nối hoặc người dùng rời trang có thể làm stream bị hủy. Hãy giữ outcome riêng để dashboard không gộp cancellation vào success hoặc error nếu hai trường hợp có ý nghĩa vận hành khác nhau.
+Cancellation is not necessarily an application error. For example, a client closing a connection or a user leaving a page can cancel the stream. Keep a separate `outcome` so dashboards do not lump cancellations into `success` or `error` when the two have different operational meanings.
 
-Với CompletionStage, cancellation thường biểu hiện qua trạng thái exceptional/cancelled của stage và được callback completion nhận diện như một completion có lỗi. Nếu cần phân biệt cancellation với exception thông thường, kiểm tra exception và thiết kế tag outcome phù hợp.
+With `CompletionStage`, cancellation typically surfaces as an exceptional/cancelled stage state and is handled by the completion callback as a completion with an error. If you need to distinguish cancellation from ordinary exceptions, inspect the exception and design an appropriate `outcome` tag.
 
-## 12. Kotlin coroutine và các kiểu async khác
+## 12. Kotlin Coroutines and Other Async Types
 
-Kotlin suspend function không khai báo trả về CompletionStage. Ở bytecode JVM, coroutine sử dụng Continuation và cơ chế state machine; phương thức có thể trả về trước khi coroutine hoàn tất. Vì vậy, không nên mặc định TimedAspect, CountedAspect hoặc ObservedAspect sẽ giữ phép đo đến lúc coroutine kết thúc.
+Kotlin `suspend` functions are not declared to return `CompletionStage`. In JVM bytecode, coroutines use `Continuation` and a state machine; the underlying method may return before the coroutine finishes. Therefore, do not assume `TimedAspect`, `CountedAspect`, or `ObservedAspect` will keep measuring until the coroutine completes.
 
-Với coroutine, chọn một integration hỗ trợ coroutine/context propagation của framework đang dùng hoặc instrument trực tiếp trong coroutine bằng API phù hợp. Cần bảo đảm phép đo kết thúc trong finally để bao gồm cả lỗi và cancellation.
+For coroutines, choose a framework integration that supports coroutines and context propagation, or instrument directly inside the coroutine using an appropriate API. Ensure measurements end inside `finally` so errors and cancellations are included.
 
-Tương tự, RxJava Single, Maybe, Observable và các reactive type khác có lifecycle riêng. Chọn operator hoặc bridge của thư viện để đo subscribe, completion, error và cancellation/disposal. Không ép các kiểu này qua một cast sang CompletionStage chỉ để aspect nhận diện.
+Similarly, RxJava `Single`, `Maybe`, `Observable`, and other reactive types have their own lifecycles. Choose library operators or bridges to measure subscribe, completion, error, and cancellation/disposal. Do not force these types through a `CompletionStage` adapter just to make an aspect recognize them.
 
-## 13. AOP proxy cũng là một giới hạn độc lập
+## 13. AOP Proxying Is Also an Independent Limitation
 
-Ngay cả khi kiểu trả về được hỗ trợ, aspect chỉ chạy nếu lời gọi đi qua proxy hoặc được AspectJ weaving.
+Even when the return type is supported, an aspect only runs if the call passes through a proxy or is woven with AspectJ.
 
-Các trường hợp thường làm annotation không có tác dụng:
+Common cases where annotations have no effect:
 
-- Một method trong cùng object gọi trực tiếp method khác của chính object đó (self-invocation), bỏ qua Spring proxy.
-- Object được tạo bằng new thay vì được Spring quản lý.
-- AOP dependency hoặc aspect bean chưa được cấu hình.
-- Kiểu proxy không thể intercept method/class theo visibility hoặc final modifier đang dùng.
-- Method đã được framework instrument tự động, đồng thời lại bị aspect instrument lần nữa.
+- One method in an object calls another method on the same object directly (self-invocation), bypassing the Spring proxy.
+- Objects are instantiated with `new` instead of being managed by Spring.
+- AOP dependencies or aspect beans are not configured.
+- The proxy type cannot intercept the method/class due to visibility or `final` modifiers.
+- The method is already auto-instrumented by the framework and is instrumented a second time by the aspect.
 
-Vì vậy, khi metrics không xuất hiện, kiểm tra cả hai lớp: aspect có intercept method không và aspect có hiểu lifecycle của kiểu trả về không. Hai vấn đề này khác nhau và cần cách xử lý khác nhau.
+Therefore, when metrics are missing, check both layers: whether the aspect intercepts the method and whether the aspect understands the return type's lifecycle. These are distinct issues requiring different fixes.
 
-## 14. Kiểm thử async và reactive đúng lifecycle
+## 14. Testing Async and Reactive Lifecycles Properly
 
-Không nên chỉ kiểm tra rằng phương thức trả về future hoặc publisher mà kết luận Timer đã đo đúng. Test cần kiểm tra trước và sau completion.
+Do not merely check that a method returns a future or publisher and assume the `Timer` measured accurately. Tests must check before and after completion.
 
-### Kiểm thử CompletionStage
+### Testing `CompletionStage`
 
-Tạo một future chưa hoàn tất để kiểm tra Timer/Counter/Observation chưa được ghi kết quả cuối trước khi stage complete:
+Create an incomplete future to verify that the `Timer`/`Counter`/`Observation` has not recorded a final result before the stage completes:
 
 ~~~java
 CompletableFuture<String> pending = new CompletableFuture<>();
@@ -409,11 +409,11 @@ assertThat(result.join()).isEqualTo("done");
 assertThat(timer.count()).isEqualTo(1);
 ~~~
 
-Đây là ý tưởng kiểm thử; service phải được gọi qua proxy có TimedAspect và Timer phải là meter tương ứng. Bổ sung một test hoàn tất exceptional để xác nhận exception tag hoặc failure counter được ghi đúng.
+This illustrates the testing idea; `service` must be invoked through a proxy with `TimedAspect`, and `timer` must be the corresponding meter. Add an exceptional completion test to confirm the `exception` tag or failure counter is recorded properly.
 
-### Kiểm thử Reactor
+### Testing Reactor
 
-Dùng StepVerifier để điều khiển subscription và terminal signal:
+Use `StepVerifier` to control subscription and terminal signals:
 
 ~~~java
 StepVerifier.create(service.lookup("P-100"))
@@ -426,54 +426,54 @@ assertThat(registry.get("catalog.lookup")
         .count()).isEqualTo(1);
 ~~~
 
-Bổ sung các test:
+Additional tests to include:
 
-- Publisher phát error: Timer ghi outcome error.
-- Subscriber cancel: Timer ghi outcome cancelled.
-- Publisher chưa subscribe: chưa tạo sample nếu dùng Mono.defer().
-- Publisher được subscribe hai lần: có hai phép đo nếu mỗi subscription là một lần thực thi.
-- Retry: xác nhận phép đo nằm trong hay ngoài vùng retry đúng với semantics mong muốn.
+- Publisher emits error: `Timer` records `outcome=error`.
+- Subscriber cancels: `Timer` records `outcome=cancelled`.
+- Publisher not yet subscribed: no sample created when using `Mono.defer()`.
+- Publisher subscribed twice: two measurements recorded if each subscription represents an execution.
+- Retry: verify whether measurement sits inside or outside the retry boundary as intended.
 
-### Kiểm thử AOP proxy
+### Testing AOP Proxies
 
-Dùng Spring context test hoặc AspectJProxyFactory để xác nhận method thực sự được intercept. Một unit test gọi trực tiếp object chưa proxy không kiểm tra được AOP.
+Use a Spring context test or `AspectJProxyFactory` to verify that the method is actually intercepted. A unit test calling an unproxied object directly does not test AOP.
 
-## 15. Chọn cách instrument theo loại công việc
+## 15. Choosing Instrumentation by Workload Type
 
-| Công việc | Cách phù hợp |
+| Workload | Suitable Approach |
 |---|---|
-| Phương thức đồng bộ | @Timed, @Counted, @Observed qua aspect hoặc API thủ công |
-| CompletableFuture/CompletionStage | Aspect chuẩn có thể chờ completion |
-| Future thuần | Instrument trong task hoặc nối callback qua implementation cụ thể |
-| Reactor Mono/Flux | reactor-core-micrometer hoặc doFinally/Observation trong pipeline |
-| Kotlin coroutine | Coroutine-aware instrumentation và context propagation |
-| @Async void | Instrument trong worker task hoặc đổi sang trả CompletionStage để theo dõi completion |
-| WebFlux server request | Ưu tiên Observation tự động của framework cho lifecycle HTTP; tránh tạo instrumentation trùng |
+| Synchronous method | `@Timed`, `@Counted`, `@Observed` via aspect, or manual API |
+| `CompletableFuture`/`CompletionStage` | Standard aspect can wait for completion |
+| Plain `Future` | Instrument inside task or attach callback via concrete implementation |
+| Reactor `Mono`/`Flux` | `reactor-core-micrometer` or `doFinally`/`Observation` in pipeline |
+| Kotlin coroutine | Coroutine-aware instrumentation and context propagation |
+| `@Async void` | Instrument inside worker task or switch to returning `CompletionStage` to track completion |
+| WebFlux server request | Prefer framework automatic Observation for HTTP lifecycle; avoid duplicate instrumentation |
 
-## 16. Checklist trước khi dùng annotation trên async/reactive method
+## 16. Checklist Before Using Annotations on Async/Reactive Methods
 
-Trước khi áp dụng aspect, hãy xác nhận:
+Before applying aspects, verify:
 
-- Method được gọi qua Spring proxy hoặc AspectJ weaving.
-- Aspect tương ứng đã được đăng ký và dùng đúng registry.
-- Kiểu trả về được khai báo là CompletionStage nếu muốn aspect chờ completion.
-- Không nhầm Future thuần hoặc Publisher với CompletionStage.
-- Mono/Flux được instrument ở subscription lifecycle.
-- Completion, error và cancellation được xử lý theo semantics mong muốn.
-- Context propagation được cấu hình nếu async task cần trace/Observation context.
-- Không instrument trùng với HTTP, database hoặc framework observation đã có.
-- Tag có cardinality thấp và không chứa ID duy nhất.
-- Test xác nhận thời điểm ghi metric trước/sau completion, error và cancel.
+- The method is invoked through a Spring proxy or AspectJ weaving.
+- The corresponding aspect is registered and uses the right registry.
+- The return type is declared as `CompletionStage` if the aspect must await completion.
+- Plain `Future` or `Publisher` is not confused with `CompletionStage`.
+- `Mono`/`Flux` is instrumented on the subscription lifecycle.
+- Completion, error, and cancellation are handled per desired semantics.
+- Context propagation is configured if async tasks require trace/`Observation` context.
+- No duplicate instrumentation with existing HTTP, database, or framework observations.
+- Tags have low cardinality and contain no unique IDs.
+- Tests verify metric recording before/after completion, error, and cancellation.
 
-Các aspect của Micrometer giúp instrument phương thức đồng bộ và CompletionStage thuận tiện. Chúng không tự hiểu lifecycle của mọi abstraction bất đồng bộ. Với reactive Publisher và coroutine, phép đo phải gắn vào lifecycle thực thi của thư viện đó. Khi chọn đúng ranh giới bắt đầu/kết thúc, xử lý cả lỗi và cancellation, đồng thời kiểm tra proxy và context propagation, metrics mới phản ánh thời gian và kết quả công việc thực sự.
+Micrometer aspects make instrumenting synchronous methods and `CompletionStage` convenient. They do not automatically understand the lifecycle of every asynchronous abstraction. For reactive `Publisher` types and coroutines, measurements must attach to that library's execution lifecycle. Only by choosing accurate start/end boundaries, handling both errors and cancellations, and verifying proxying and context propagation will metrics reflect true work duration and outcomes.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer Timers và TimedAspect](https://docs.micrometer.io/micrometer/reference/concepts/timers.html)
-- [Micrometer Counters và CountedAspect](https://docs.micrometer.io/micrometer/reference/concepts/counters.html)
-- [Micrometer Observation Components và ObservedAspect](https://docs.micrometer.io/micrometer/reference/observation/components.html)
-- [Spring Boot Observability và annotation scanning](https://docs.spring.io/spring-boot/reference/actuator/observability.html)
-- [Project Reactor - Publisher metrics và Observation](https://projectreactor.io/docs/core/release/reference/metrics.html)
+- [Micrometer Timers and TimedAspect](https://docs.micrometer.io/micrometer/reference/concepts/timers.html)
+- [Micrometer Counters and CountedAspect](https://docs.micrometer.io/micrometer/reference/concepts/counters.html)
+- [Micrometer Observation Components and ObservedAspect](https://docs.micrometer.io/micrometer/reference/observation/components.html)
+- [Spring Boot Observability and annotation scanning](https://docs.spring.io/spring-boot/reference/actuator/observability.html)
+- [Project Reactor - Publisher metrics and Observation](https://projectreactor.io/docs/core/release/reference/metrics.html)
 - [Micrometer TimedAspect source](https://github.com/micrometer-metrics/micrometer/blob/main/micrometer-core/src/main/java/io/micrometer/core/aop/TimedAspect.java)
 - [Micrometer CountedAspect source](https://github.com/micrometer-metrics/micrometer/blob/main/micrometer-core/src/main/java/io/micrometer/core/aop/CountedAspect.java)
 - [Micrometer ObservedAspect source](https://github.com/micrometer-metrics/micrometer/blob/main/micrometer-observation/src/main/java/io/micrometer/observation/aop/ObservedAspect.java)

@@ -1,265 +1,265 @@
-# Lịch chạy, retry và điều kiện phát cảnh báo
+# Schedules, retries, and alert trigger conditions
 
-Một Synthetic run thất bại chưa đủ để kết luận người trực phải nhận cảnh báo ngay. Run có thể được thử lại, chỉ một location đang lỗi, hoặc điều kiện thời gian chưa đạt. Ngược lại, một test chạy thưa có thể bỏ lỡ lỗi ngắn dù dashboard không có kết quả fail.
+A failed Synthetic run is not enough by itself to conclude on-call must be paged immediately. The run may be retried, only one location may be failing, or the duration threshold may not yet be met. Conversely, an infrequent test can miss brief outages even if the dashboard shows no failures.
 
-Trong Datadog, cấu hình lịch chạy quyết định khi nào lấy mẫu; retry kiểm tra lại một thất bại; alert conditions quyết định khi nào monitor đổi trạng thái; notification quyết định thông tin được gửi tới ai. Thiết kế đúng cần xem cả chuỗi này cùng mục tiêu phát hiện sự cố của dịch vụ.
+In Datadog, schedule configuration controls when sampling occurs; retries re-check a failure; alert conditions determine when the monitor changes state; notifications determine what information goes to whom. Proper design considers this entire chain alongside the service's incident detection goals.
 
-## 1. Tách các lớp trước khi chỉnh thông số
+## 1. Separate layers before tuning parameters
 
 ```mermaid
 flowchart LR
-    S[Lịch chạy và cửa sổ hoạt động] --> R[Thực thi test tại locations]
-    R --> A[Assertions và kết quả attempt]
-    A --> F[Fast retries nếu cấu hình]
-    F --> L[Kết quả và trạng thái locations]
-    L --> M[Đánh giá điều kiện thời gian và locations]
-    M --> N[Alert, recovery và notification]
+    S[Schedule and active window] --> R[Execute test at locations]
+    R --> A[Assertions and attempt result]
+    A --> F[Fast retries if configured]
+    F --> L[Location results and statuses]
+    L --> M[Evaluate duration and location rules]
+    M --> N[Alert, recovery, and notification]
 ```
 
-Một Synthetic test có monitor liên kết được tạo từ cấu hình của test. Các điều kiện cảnh báo và nội dung thông báo cần được quản lý trong ngữ cảnh đó; không cần tạo một metric monitor khác chỉ để có cảnh báo cơ bản của test. [Synthetic monitors](https://docs.datadoghq.com/monitors/types/synthetic_monitoring/).
+A Synthetic test has an associated monitor created from the test configuration. Alert conditions and notification content should be managed in that context; you do not need a separate metric monitor just for basic test alerting. [Synthetic monitors](https://docs.datadoghq.com/monitors/types/synthetic_monitoring/).
 
-| Khái niệm | Câu hỏi cần trả lời |
+| Concept | Question to answer |
 |---|---|
-| Assertion | Điều gì làm một attempt pass hoặc fail? |
-| Frequency | Có cơ hội lấy mẫu thường xuyên đến mức nào? |
-| Schedule window | Thời gian nào test được phép chạy? |
-| Timeout | Attempt hoặc bước chờ tối đa bao lâu trước khi kết thúc thất bại? |
-| Fast retry | Sau failure, có kiểm tra lại trước khi chốt đánh giá không? |
-| Minimum failure duration | Trạng thái lỗi phải tồn tại bao lâu theo rule trước khi alert? |
-| Location condition | Cần phạm vi locations lỗi như thế nào? |
-| Renotification | Nếu vấn đề còn tồn tại, nhắc lại thông báo ra sao? |
+| Assertion | What makes an attempt pass or fail? |
+| Frequency | How often do we get a sampling opportunity? |
+| Schedule window | During which hours/days is the test allowed to run? |
+| Timeout | How long can an attempt or step wait at most before failing? |
+| Fast retry | After a failure, should it re-check before finalizing evaluation? |
+| Minimum failure duration | How long must the failure condition persist per rule before alerting? |
+| Location condition | What scope of failing locations is required? |
+| Renotification | If the issue persists, how should reminders be sent? |
 
-Nên ghi expected result trước. Một endpoint `/health` luôn trả 200 nhưng phần checkout đã hỏng vẫn có thể làm test xanh nếu assertion không đo chức năng cần quan sát. Chỉnh lịch nhanh hơn không sửa được một assertion sai phạm vi.
+Write the expected result first. A `/health` endpoint always returning 200 while checkout is broken keeps the test green if assertions do not measure the target functionality. Speeding up the schedule cannot fix an improperly scoped assertion.
 
-## 2. Bắt đầu từ mục tiêu phát hiện và phản ứng
+## 2. Start from detection and response goals
 
-Mỗi test nên có một mục tiêu như:
+Every test should state a goal such as:
 
 ```text
-Luồng cần quan sát: checkout sandbox
-Tác động cần phát hiện: người dùng không nhận xác nhận checkout
-Phạm vi: môi trường và nhóm locations đã chọn
-Thời gian phát hiện mong muốn: do nhóm dịch vụ xác định
-Nhiễu chấp nhận được: lỗi mạng ngắn có cần đánh thức trực không?
-Owner và kênh phản ứng: nhóm chịu trách nhiệm luồng
-Side effects: dữ liệu sandbox và cleanup
+Observed flow: sandbox checkout
+Impact to detect: users do not receive checkout confirmation
+Scope: selected environment and location group
+Desired detection time: defined by service team
+Acceptable noise: should brief network blips wake on-call?
+Owner and response channel: team responsible for the flow
+Side effects: sandbox data and cleanup
 ```
 
-Các số trong bài là ví dụ thiết kế, không phải mặc định tốt cho mọi ứng dụng. Một luồng có tác động lớn và cần phản ứng ngoài giờ sẽ có policy khác test kiểm tra báo cáo nội bộ theo giờ làm việc.
+Numbers in this article are design examples, not universal defaults for every application. A high-impact flow needing after-hours response will have a different policy from an internal reporting check during business hours.
 
-Có ba đánh đổi cần diễn đạt rõ:
+Three trade-offs must be stated clearly:
 
-- Chạy thường xuyên hơn giúp có thêm cơ hội phát hiện nhưng tạo nhiều runs, tải thử và dữ liệu hơn.
-- Retry hoặc đợi lỗi bền hơn giúp giảm một số cảnh báo thoáng qua nhưng có thể làm chậm thông báo hoặc che một lớp lỗi ngắn.
-- Yêu cầu nhiều locations cùng lỗi có thể giảm báo động theo một điểm đo nhưng bỏ qua sự cố chỉ ảnh hưởng một vùng.
+- Running more frequently provides more detection opportunities but creates more runs, test load, and data.
+- Retrying or waiting for persistent failures reduces some transient alerts but can delay notifications or mask a class of brief errors.
+- Requiring many locations to fail reduces single-point noise but misses outages affecting only one region.
 
-Không dùng “giảm số trang báo động” làm mục tiêu duy nhất. Nếu policy làm lỗi thực tế biến mất khỏi báo cáo trong khi người dùng còn gặp vấn đề, cần giữ cách quan sát những lần fail ban đầu và đánh giá lại mục tiêu.
+Do not use "reduce page count" as the sole objective. If a policy makes real errors vanish from reports while users still experience issues, preserve visibility into initial failures and re-evaluate goals.
 
-## 3. Lịch chạy là cơ hội lấy mẫu
+## 3. Schedule is a sampling opportunity
 
-Synthetic tests có thể chạy theo lịch, on-demand hoặc trong CI/CD. Với scheduled monitoring, frequency xác định nhịp lấy mẫu; advanced scheduling có thể giới hạn nhịp đó trong các timeframes và timezone. [HTTP test execution modes](https://docs.datadoghq.com/synthetics/api_tests/http_tests/#specify-test-frequency), [Synthetic scheduling fields](https://docs.datadoghq.com/api/latest/synthetics/get-a-test-configuration/).
+Synthetic tests can run on a schedule, on-demand, or in CI/CD. For scheduled monitoring, frequency sets the sampling cadence; advanced scheduling can restrict that cadence to specific timeframes and timezones. [HTTP test execution modes](https://docs.datadoghq.com/synthetics/api_tests/http_tests/#specify-test-frequency), [Synthetic scheduling fields](https://docs.datadoghq.com/api/latest/synthetics/get-a-test-configuration/).
 
-Ví dụ:
+Examples:
 
-| Test | Lịch minh họa | Câu hỏi vận hành |
+| Test | Illustrative schedule | Operational question |
 |---|---|---|
-| API cốt lõi | Mỗi phút, cả ngày | Có mất khả dụng trên đường kiểm tra không? |
-| Browser checkout | Mỗi 5 phút, cả ngày | Hành trình sandbox còn đạt contract không? |
-| Báo cáo nội bộ | Trong khung giờ phục vụ đã định nghĩa | Luồng có dùng được trong giờ cần hỗ trợ không? |
+| Core API | Every minute, 24/7 | Is availability lost on the checked path? |
+| Browser checkout | Every 5 minutes, 24/7 | Does the sandbox journey still meet contract? |
+| Internal reporting | During defined service hours | Is the flow usable during supported hours? |
 
-Nhịp được hỗ trợ còn phụ thuộc loại test và cấu hình sản phẩm. Chọn giá trị từ UI/schema hiện hành; không giả định mọi test type dùng cùng giới hạn frequency.
+Supported cadences also depend on test type and product configuration. Choose values from current UI/schemas; do not assume every test type shares the same frequency limits.
 
-### Khoảng trống giữa hai lần chạy
+### Gaps between two runs
 
-Giả sử test chạy lúc 10:00 và 10:05. Nếu sự cố chỉ xảy ra từ 10:01 đến 10:02, cả hai runs có thể pass. Kết quả đó chỉ nói các mẫu đã đo đạt contract, không chứng minh mọi request thật trong 5 phút đều thành công.
+Suppose a test runs at 10:00 and 10:05. If an incident occurs only from 10:01 to 10:02, both runs can pass. That result only says the measured samples met the contract, not that every real user request during those 5 minutes succeeded.
 
-Với lịch đều và hạ tầng chạy đúng nhịp, sự cố kéo dài có thể phải chờ gần một chu kỳ trước cơ hội đo kế tiếp. Nếu worker đang quá tải hoặc test nằm ngoài cửa sổ hoạt động, chờ còn có thể dài hơn. Đừng biến “frequency 5 phút” thành cam kết “notification luôn tới trong 5 phút”.
+With an even schedule and healthy runner cadence, an ongoing incident may still wait nearly one cycle before the next measurement opportunity. If workers are overloaded or the test is outside its active window, waiting can be longer. Do not turn "5-minute frequency" into a promise that "notifications always arrive within 5 minutes."
 
-Một cách phân tích độ trễ tổng thể là:
-
-```text
-Thời gian tới thông báo ≈
-  chờ lần chạy có cơ hội phát hiện
-  + thời gian attempt/retries cần hoàn tất
-  + thời gian đáp ứng rule cảnh báo
-  + xử lý kết quả và chuyển thông báo
-```
-
-Đây là mô hình suy luận để thiết kế policy, không phải SLA thực thi của Datadog. Các thành phần có thể chịu lịch đánh giá, timestamps và điều kiện dữ liệu thực tế.
-
-### Timezone và thời gian ngoài lịch
-
-Nếu luồng chỉ được giám sát trong giờ làm việc, ghi timezone cụ thể, chẳng hạn `Asia/Ho_Chi_Minh`, cùng ngày/khung giờ. Khi có vùng dùng daylight saving, kiểm tra tác động của timezone tới lịch; một giờ hiển thị trên laptop không tự là giờ dùng trong test.
-
-Ngoài lịch không có kết quả mới là một phần thiết kế, không phải bằng chứng luồng đang khỏe. Nếu sản phẩm phục vụ 24/7 nhưng test chỉ chạy giờ hành chính, phải ghi rõ khoảng chưa được quan sát và ai chịu trách nhiệm ngoài giờ.
-
-## 4. Retry kiểm tra lại failure, không thay đổi contract
-
-Fast retry chạy lại test sau một attempt thất bại trước khi chốt kết quả dùng cho đánh giá toàn test. Tài liệu mô tả final retry result là kết quả được đưa vào total group evaluation; các attempts trước vẫn có thể xuất hiện để điều tra. [How retries affect monitor status](https://docs.datadoghq.com/synthetics/guide/synthetic-test-retries-monitor-status/).
-
-Đếm đúng:
+One way to break down total latency is:
 
 ```text
-retry count = 0 → tối đa 1 attempt gồm lần đầu
-retry count = 1 → tối đa 2 attempts gồm lần đầu và một retry
-retry count = 2 → tối đa 3 attempts gồm lần đầu và hai retries
+Time to notification ≈
+  wait for a run with a detection opportunity
+  + time for attempt/retries to complete
+  + time to satisfy alert rule
+  + result processing and notification delivery
 ```
 
-Retry không nhất thiết chạy đủ số lần tối đa khi một lần thử lại đã pass. Khi xem run history, phân biệt attempt gốc, fast retries và scheduled run tiếp theo thay vì coi mọi dòng là một chu kỳ độc lập.
+This is a reasoning model for policy design, not a Datadog execution SLA. Components are subject to evaluation schedules, timestamps, and actual data conditions.
 
-### Đơn vị thời gian cần được kiểm tra
+### Timezones and off-schedule periods
 
-Trong API Synthetic, `tick_every` dùng giây, còn `retry.interval` dùng milliseconds. Các cấu hình monitor về `min_failure_duration` và renotification có đơn vị riêng. Đừng nhập cùng một số rồi suy ra các trường có cùng nghĩa. [Synthetic retry schema](https://docs.datadoghq.com/api/latest/synthetics/create-an-api-test/).
+If a flow is monitored only during business hours, record an explicit timezone, such as `Asia/Ho_Chi_Minh`, alongside days/hours. Where regions observe daylight saving time, check timezone impacts on schedules; a clock displayed on a laptop is not automatically the clock used by the test.
 
-Một retry interval 5.000 ms là 5 giây. Nó không có nghĩa test được lên lịch mỗi 5 giây và cũng không phải timeout của request.
+No new results outside active windows are by design, not evidence that the flow is healthy. If the product serves 24/7 while the test only runs during office hours, document the unobserved gap and who holds responsibility after hours.
 
-### Phân biệt ba lớp chờ
+## 4. Retries re-check failures; they do not alter the contract
 
-| Lớp | Ví dụ | Khi chỉnh cần xem |
+Fast retry re-runs a test after a failed attempt before finalizing the result used for overall test evaluation. Documentation notes that the final retry result feeds into total group evaluation; earlier attempts can still appear for investigation. [How retries affect monitor status](https://docs.datadoghq.com/synthetics/guide/synthetic-test-retries-monitor-status/).
+
+Count accurately:
+
+```text
+retry count = 0 → up to 1 attempt (initial run only)
+retry count = 1 → up to 2 attempts (initial run plus one retry)
+retry count = 2 → up to 3 attempts (initial run plus two retries)
+```
+
+Retries do not necessarily run to the maximum count once a retry passes. When reading run history, distinguish the initial attempt, fast retries, and the next scheduled run instead of treating every row as an independent cycle.
+
+### Time units must be checked
+
+In the Synthetic API, `tick_every` uses seconds, whereas `retry.interval` uses milliseconds. Monitor settings for `min_failure_duration` and renotification have their own units. Never enter the same number across fields assuming identical meanings. [Synthetic retry schema](https://docs.datadoghq.com/api/latest/synthetics/create-an-api-test/).
+
+A retry interval of 5,000 ms is 5 seconds. It does not mean the test is scheduled every 5 seconds, nor is it the request timeout.
+
+### Distinguish three waiting layers
+
+| Layer | Example | What to review when tuning |
 |---|---|---|
-| Chờ trong bước/attempt | Đợi phần tử hoặc response tới timeout | Trạng thái thực của app và thời gian attempt |
-| Fast retry toàn test | Chạy lại luồng khi failure | Nhiễu thoáng qua, side effects và thời gian đánh giá |
-| Lịch scheduled kế tiếp | Lần đo tiếp theo theo frequency | Độ bao phủ theo thời gian và tài nguyên |
+| Step/attempt wait | Waiting for element or response up to timeout | Actual app state and attempt duration |
+| Test-wide fast retry | Re-running flow on failure | Transient noise, side effects, and evaluation delay |
+| Next scheduled run | Next measurement per frequency | Time coverage and resource load |
 
-Với browser test, timeout chờ phần tử hoặc optional-step behavior không đồng nghĩa fast retry toàn hành trình. Một bước đang chờ lâu có thể khiến kết quả fail đến muộn trước khi retry bắt đầu. [Browser step advanced options](https://docs.datadoghq.com/synthetics/browser_tests/advanced_options/).
+For browser tests, step element-wait timeouts or optional-step behavior are not equivalent to test-wide fast retries. A step waiting a long time can delay the failed result before retries even begin. [Browser step advanced options](https://docs.datadoghq.com/synthetics/browser_tests/advanced_options/).
 
-Nếu test đang lỗi do selector nhắm sai, thêm retry chỉ lặp lại cùng lỗi. Nếu tài khoản hết hạn, retry cũng không tự sửa credentials. Chỉ dùng retry sau khi contract và điều kiện chạy đã có ý nghĩa.
+If a test fails due to a mistargeted selector, adding retries just repeats the same error. If an account expired, retries do not fix credentials either. Only apply retries after the contract and execution conditions are sound.
 
-## 5. Kết hợp độ bền lỗi với phạm vi locations
+## 5. Combine failure persistence with location scope
 
-Hai trường cần phân biệt trong cấu hình monitor:
+Two fields to distinguish in monitor configuration:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `min_failure_duration` | Thời gian lỗi tối thiểu trước khi alert, đơn vị giây |
-| `min_location_failed` | Số locations tối thiểu ở trạng thái lỗi đồng thời trong cửa sổ đánh giá |
+| `min_failure_duration` | Minimum duration of failure before alerting, in seconds |
+| `min_location_failed` | Minimum number of locations simultaneously in failure state within the evaluation window |
 
-Đây là điều kiện thời gian và phạm vi, không phải bộ đếm số dòng fail. [Synthetic monitor API options](https://docs.datadoghq.com/monitors/guide/monitor_api_options/#synthetic-test-monitor-options).
+These are duration and scope conditions, not a counter of failed rows. [Synthetic monitor API options](https://docs.datadoghq.com/monitors/guide/monitor_api_options/#synthetic-test-monitor-options).
 
-Với rule giao diện dạng lỗi trong `X` phút từ any `n` of `N` locations, cần xem cả trạng thái lỗi trong cửa sổ và sự đồng thời của các locations. Hai failures ở hai thời điểm rời nhau không tự là bằng chứng hai locations đang cùng lỗi. [HTTP test alerting rule](https://docs.datadoghq.com/synthetics/api_tests/http_tests/#alerting-rule).
+For UI rules like failing for `X` minutes from any `n` of `N` locations, consider both error state over the window and location concurrency. Two failures at separate non-overlapping times do not prove two locations are failing simultaneously. [HTTP test alerting rule](https://docs.datadoghq.com/synthetics/api_tests/http_tests/#alerting-rule).
 
-Ví dụ một test có ba locations A, B, C:
+Example test with three locations A, B, C:
 
-| Lựa chọn | Giá trị thiết kế | Điều cần chấp nhận |
+| Choice | Design intent | Trade-off to accept |
 |---|---|---|
-| Any 1 of 3 | Quan tâm sự cố ở bất kỳ vùng được giám sát | Một điểm đo có vấn đề cũng có thể làm policy thỏa |
-| Any 2 of 3 | Muốn có thêm bằng chứng phạm vi rộng hơn | Lỗi riêng vùng A có thể không đạt điều kiện toàn cục |
-| All 3 | Chỉ báo khi phạm vi đáp ứng rule toàn bộ locations | Một vùng còn hoạt động có thể làm rule không thỏa |
+| Any 1 of 3 | Care about outages in any monitored region | An issue at one measurement point can trigger the policy |
+| Any 2 of 3 | Require broader scope evidence | Region-A-only errors may not satisfy global condition |
+| All 3 | Alert only when scope covers all locations | One healthy region can keep the rule untriggered |
 
-Các dòng trên mô tả mục đích chọn phạm vi; rule thời gian vẫn phải được đánh giá cùng. Không coi chỉ trạng thái tại một ảnh chụp màn hình là đủ để dựng lại toàn bộ evaluation window.
+These rows describe scope-selection intent; the duration rule must still be evaluated alongside it. Do not treat a snapshot of a single screen as enough to reconstruct the full evaluation window.
 
-### Số lượng locations không bảo đảm độc lập
+### Location count does not guarantee independence
 
-Hai private workers phục vụ cùng một location ID không tự trở thành hai locations để tính `n`. Hai locations khác tên nhưng cùng proxy, DNS hoặc failure domain cũng có thể chịu một nguyên nhân chung.
+Two private workers serving the same location ID do not become two locations when counting `n`. Two differently named locations sharing a proxy, DNS, or failure domain can also suffer a single common cause.
 
-Nếu mục tiêu là cảnh báo riêng mạng văn phòng, đừng để một location văn phòng bị lấn át trong policy yêu cầu nhiều managed regions cùng fail. Khi các phạm vi có owner và mức tác động khác nhau, tách tests/monitors để mỗi policy dễ hiểu hơn.
+If the goal is alerting specifically on an office network, do not let a single office location get drowned out by a policy requiring multiple managed regions to fail simultaneously. When scopes have different owners and impacts, split tests/monitors so each policy stays clear.
 
-### Minimum duration không phải số lần fail liên tiếp
+### Minimum duration is not consecutive failed runs
 
-Ví dụ test chạy mỗi 10 phút, còn minimum failure duration là 3 phút. Một trạng thái fail được giữ trong lúc chưa có mẫu mới có thể đạt điều kiện thời gian trước scheduled run kế tiếp; không được suy ra hệ thống bắt buộc phải thấy ba failed runs.
+Suppose a test runs every 10 minutes with a 3-minute minimum failure duration. A failing state held while awaiting the next sample can satisfy the duration condition before the next scheduled run; never infer the system must observe three failed runs.
 
-Tài liệu alerting có ví dụ cho thấy alert có thể phát sinh giữa hai lịch chạy. Nếu muốn có thêm phép đo xác nhận, cần thiết kế frequency/retries thích hợp và kiểm chứng timeline, thay vì tăng minimum duration rồi giả định đã yêu cầu thêm số lần thất bại. [Frequency and minimum duration](https://docs.datadoghq.com/synthetics/guide/how-synthetics-monitors-trigger-alerts/#test-frequency-and-minimum-duration).
+Alerting documentation includes examples showing alerts can trigger between two scheduled runs. To require additional confirmation checks, design appropriate frequency/retries and verify the timeline rather than raising minimum duration and assuming you required more failure counts. [Frequency and minimum duration](https://docs.datadoghq.com/synthetics/guide/how-synthetics-monitors-trigger-alerts/#test-frequency-and-minimum-duration).
 
-## 6. Đọc timeline có retry trước khi ước lượng lúc alert
+## 6. Read timelines with retries before estimating alert time
 
-Tài liệu mô tả minimum-duration timer bắt đầu sau final fast retry failure khi retries được bật. Vì vậy, tính từ failure của attempt đầu tiên thường cho kỳ vọng cảnh báo quá sớm. [Fast retries and alert timing](https://docs.datadoghq.com/synthetics/guide/how-synthetics-monitors-trigger-alerts/#fast-retries).
+Documentation notes that the minimum-duration timer starts after the final fast retry failure when retries are enabled. Therefore, counting from the initial attempt failure usually produces overly optimistic (too early) alert estimates. [Fast retries and alert timing](https://docs.datadoghq.com/synthetics/guide/how-synthetics-monitors-trigger-alerts/#fast-retries).
 
-Mô hình dưới đây dùng một location để bỏ bớt yếu tố tổng hợp đa vùng:
+The model below uses one location to remove multi-region aggregation factors:
 
-| Mốc logic | Sự kiện | Cách hiểu |
+| Logical milestone | Event | Interpretation |
 |---|---|---|
-| `t0` | Attempt định kỳ đầu tiên fail | Retry có thể vẫn đang xử lý; chưa suy ra đã alert |
-| `t1` | Attempt retry cuối fail | Có final failure để đánh giá tiếp |
-| Sau `t1`, trước đủ `X` | Chưa đạt minimum-duration rule | Test có failure nhưng monitor có thể vẫn chưa Alert |
-| Khi độ bền lỗi đạt `X` | Điều kiện khác vẫn thỏa | Monitor đủ điều kiện chuyển Alert theo evaluation |
-| Về sau | Rule lỗi không còn thỏa | Có thể recovery theo trạng thái monitor |
+| `t0` | First scheduled attempt fails | Retries may still be running; do not assume alerted |
+| `t1` | Final retry attempt fails | Final failure enters further evaluation |
+| After `t1`, before `X` elapses | Minimum-duration rule not yet met | Test has failures, yet monitor may remain non-Alert |
+| Once failure persistence reaches `X` | Other conditions still met | Monitor qualifies to transition to Alert on evaluation |
+| Later | Failure rule no longer met | May recover per monitor state |
 
-Bảng là sơ đồ logic, không phải log chính xác của một run thật. Khi điều tra, phân biệt thời điểm attempt được lên lịch, bắt đầu, kết thúc và lúc result sẵn sàng cho đánh giá. Tài liệu retry lưu ý final-result timestamp gắn với retry, không phải luôn là scheduled timestamp ban đầu. [Retry timestamps](https://docs.datadoghq.com/synthetics/guide/synthetic-test-retries-monitor-status/#timestamps).
+This table is a logical diagram, not an exact log of a live run. When investigating, separate scheduled time, start time, finish time, and when the result becomes ready for evaluation. Retry docs note the final-result timestamp aligns with the retry, not always the original scheduled timestamp. [Retry timestamps](https://docs.datadoghq.com/synthetics/guide/synthetic-test-retries-monitor-status/#timestamps).
 
-### Một failure ngắn có thể biến mất khỏi kết quả tổng hợp
+### Brief failures can disappear from aggregated outcomes
 
-Ví dụ attempt đầu fail, retry pass. Kết quả dùng để đánh giá toàn test có thể không còn failure cuối của chu kỳ đó. Điều này có thể phù hợp với mục tiêu giảm nhiễu, nhưng failure ban đầu vẫn là dữ liệu đáng điều tra nếu người dùng cũng gặp lỗi ngắn.
+Suppose the first attempt fails and the retry passes. The outcome used for overall test evaluation may no longer show a final failure for that cycle. This may fit a noise-reduction goal, yet the initial failure remains valuable diagnostic data if users also hit brief glitches.
 
-Giữ hai câu hỏi riêng:
+Keep two questions separate:
 
-1. Policy có cần đánh thức người trực với lớp lỗi này không?
-2. Hệ thống có cần lưu và theo dõi tần suất lớp lỗi này không?
+1. Should the policy page on-call for this class of error?
+2. Should the team store and track the frequency of this error class?
 
-Câu trả lời có thể khác nhau. Dùng lịch sử runs và các tín hiệu ứng dụng để đánh giá lỗi chập chờn, thay vì nhìn mỗi số lần notification.
+The answers can differ. Use run history and application signals to assess intermittent issues instead of looking solely at notification counts.
 
-### Tránh retries chồng lên lịch mới mà không hiểu tác động
+### Avoid retries overlapping the next schedule unawares
 
-Nếu test chạy mỗi phút nhưng mỗi attempt có thể mất một phút và còn nhiều retry intervals dài, các chuỗi thực thi có thể chồng nhau. Điều đó làm khó việc gắn retry với run gốc và tăng tải, đặc biệt với browser journey hoặc private worker ít capacity.
+If a test runs every minute while each attempt can take one minute plus long retry intervals, execution chains can overlap. That makes tying retries back to original runs difficult and spikes load, especially for browser journeys or low-capacity private workers.
 
-Tính một giới hạn thiết kế gần đúng:
+Calculate a rough design upper bound:
 
 ```text
-Độ dài chuỗi retry xấu nhất ≈
-  tổng thời gian các attempts cần chạy
-  + tổng khoảng đợi giữa retries
+Worst-case retry chain length ≈
+  sum of attempt runtimes
+  + sum of wait intervals between retries
 ```
 
-Sau đó so với frequency và burst thực tế. Đây không phải công thức mô phỏng scheduler; nó giúp phát hiện cấu hình rõ ràng không phù hợp trước khi triển khai.
+Compare against frequency and real bursts. This is not a scheduler simulator; it catches obviously incompatible configurations before rollout.
 
-## 7. Run result, monitor state và thông báo là ba bằng chứng khác nhau
+## 7. Run result, monitor state, and notification are three separate pieces of evidence
 
-Một bảng điều tra nên ghi cả ba lớp:
+An investigation table should record all three layers:
 
 ```text
-Attempt/run: pass hoặc fail, lỗi assertion và metadata
-Monitor: trạng thái và thời điểm chuyển trạng thái
-Notification: routing, thời điểm gửi/nhận và kênh
+Attempt/run: pass or fail, assertion error, and metadata
+Monitor: state and transition timestamp
+Notification: routing, sent/received time, and channel
 ```
 
-Không có tin nhắn trong chat chưa đủ để nói test không fail. Có thể monitor chưa đạt rule, bị mute, chưa có recipients, hoặc không có transition mới để gửi thông báo.
+No chat message does not prove the test did not fail. The monitor may not have met the rule, may be muted, may lack recipients, or may have had no new state transition to trigger a message.
 
-### Run type ảnh hưởng việc đánh giá alert
+### Run type affects alert evaluation
 
-Theo hướng dẫn hiện hành:
+Per current guidance:
 
-| Loại run | Được dùng cho cảnh báo monitor? |
+| Run type | Evaluated for monitor alerting? |
 |---|---|
-| Scheduled | Có |
-| CI/CD-triggered | Không |
-| Manual khi test chưa paused | Có thể, nếu làm thay đổi trạng thái |
-| Manual khi test paused | Không |
+| Scheduled | Yes |
+| CI/CD-triggered | No |
+| Manual while test is unpaused | Possibly, if it causes a state change |
+| Manual while test is paused | No |
 
-Kiểm tra run type trước khi dùng manual/CI run để chứng minh đã kiểm thử notification của scheduled monitor. [Run types evaluated for alerting](https://docs.datadoghq.com/synthetics/guide/how-synthetics-monitors-trigger-alerts/#test-runs-that-generate-alerts).
+Verify run type before using a manual or CI run to prove scheduled monitor notifications were tested. [Run types evaluated for alerting](https://docs.datadoghq.com/synthetics/guide/how-synthetics-monitors-trigger-alerts/#test-runs-that-generate-alerts).
 
-### Recovery nói về rule của monitor
+### Recovery reflects the monitor rule
 
-Recovery không yêu cầu mọi dòng fail cũ biến mất khỏi lịch sử hoặc mọi location đều pass. Nó phản ánh điều kiện alert không còn thỏa trong đánh giá tương ứng. Vì vậy, cần đọc timeline và policy khi thấy monitor hồi phục nhưng bảng results vẫn có failures. [Alert and recovery behavior](https://docs.datadoghq.com/synthetics/guide/how-synthetics-monitors-trigger-alerts/#alert-and-recovery-behavior).
+Recovery does not require all historical failed rows to vanish or all locations to pass. It reflects that the alert condition is no longer satisfied in the corresponding evaluation. Therefore, inspect the timeline and policy when seeing a monitor recover while the results table still shows failures. [Alert and recovery behavior](https://docs.datadoghq.com/synthetics/guide/how-synthetics-monitors-trigger-alerts/#alert-and-recovery-behavior).
 
-Trong báo cáo, tách run pass rate khỏi uptime của monitor. Browser results hiển thị global uptime theo alert conditions và location uptime chịu tác động của kết quả sau retries; đếm số rows pass rồi chia tổng rows không tái tạo được mọi đồ thị đó. [Browser result uptime](https://docs.datadoghq.com/synthetics/browser_tests/test_results/#test-activity).
+In reports, separate run pass rate from monitor uptime. Browser results show global uptime based on alert conditions and location uptime affected by post-retry outcomes; dividing passing rows by total rows will not reproduce all those graphs. [Browser result uptime](https://docs.datadoghq.com/synthetics/browser_tests/test_results/#test-activity).
 
-### Không có dữ liệu cần một nhánh điều tra riêng
+### Missing data requires its own investigation branch
 
-`NO DATA` không phải response code của target. Trước hết xem test có live, trong schedule window và có kết quả mới chưa; tiếp theo kiểm tra nơi chạy và đường gửi dữ liệu.
+`NO DATA` is not a target response code. First verify whether the test is live, inside its schedule window, and has recent results; next check the execution venue and telemetry submission path.
 
-Với private locations, dùng worker health, `synthetics.pl.time_to_poll`, slots và tests đang chờ để xác định chậm thực thi. Monitor health của runner giúp phát hiện nơi đo có vấn đề trước khi gọi đó là downtime của ứng dụng. [Private location monitoring](https://docs.datadoghq.com/synthetics/platform/private_locations/monitoring/), [Private location metrics](https://docs.datadoghq.com/synthetics/platform/metrics/#private-locations).
+For private locations, use worker health, `synthetics.pl.time_to_poll`, slots, and awaiting tests to detect execution delays. Monitoring runner health catches measurement-system problems before mislabeling them as application downtime. [Private location monitoring](https://docs.datadoghq.com/synthetics/platform/private_locations/monitoring/), [Private location metrics](https://docs.datadoghq.com/synthetics/platform/metrics/#private-locations).
 
-## 8. Lịch hoạt động, pause và downtime không cùng tác dụng
+## 8. Active schedules, pausing, and downtime have different effects
 
-Khi bảo trì, quyết định rõ cần dừng phép đo hay chỉ dừng thông báo.
+During maintenance, decide clearly whether to halt measurements or merely silence notifications.
 
-| Cơ chế | Ý định sử dụng | Hệ quả cần ghi |
+| Mechanism | Intended use | Side effect to document |
 |---|---|---|
-| Advanced scheduling | Chỉ chạy trong các khung thời gian xác định | Có khoảng không lấy mẫu theo thiết kế |
-| Pause test | Dừng scheduled execution của test | Không có kết quả scheduled mới trong thời gian dừng |
-| Monitor downtime/mute | Tắt thông báo theo phạm vi áp dụng | Phép đo vẫn có thể tiếp tục và ghi kết quả |
-| Synthetic Monitoring Scheduled Downtime | Tạm dừng thực thi tests theo cửa sổ bảo trì | Giảm runs trong thời gian dừng, tạo khoảng không đo |
+| Advanced scheduling | Run only during defined time windows | Intentional sampling gaps by design |
+| Pause test | Stop scheduled test executions | No new scheduled results while paused |
+| Monitor downtime/mute | Silence notifications for scope | Measurements may continue and record results |
+| Synthetic Monitoring Scheduled Downtime | Temporarily halt test execution for maintenance | Reduces runs during pause, creating measurement gap |
 
-Datadog phân biệt Synthetic Scheduled Downtime với downtime cấp monitor: loại dành cho Synthetics dừng test execution, còn downtime monitor chỉ mute alerts. Chọn đúng tính năng và test scope khi lên lịch bảo trì. [Synthetic Scheduled Downtime](https://docs.datadoghq.com/synthetics/platform/downtime/).
+Datadog distinguishes Synthetic Scheduled Downtime from monitor-level downtime: the Synthetics-specific feature halts test execution, whereas monitor downtime only mutes alerts. Pick the right feature and test scope when scheduling maintenance. [Synthetic Scheduled Downtime](https://docs.datadoghq.com/synthetics/platform/downtime/).
 
-Nếu muốn giữ bằng chứng app trong khi deploy nhưng tránh báo động dự kiến, có thể phù hợp với cách chỉ mute thông báo. Nếu hành trình thử tạo side effects không được phép trong lúc bảo trì, có thể cần dừng thực thi. Quyết định theo mục tiêu hệ thống, không chỉ theo tên nút “downtime”.
+If you want to keep app evidence during deploys without expected paging, muting notifications may fit. If test journeys create disallowed side effects during maintenance, halting execution may be needed. Decide based on system goals rather than just the word "downtime" on a button.
 
-Ghi thời gian bắt đầu/kết thúc, timezone, owner và cách xác nhận test đã chạy lại. Một test quên resume sau bảo trì có thể để lại khoảng trống dài dù đội vận hành tưởng vẫn được giám sát.
+Record start/end times, timezone, owner, and how to confirm tests resumed. A test forgotten in a paused state leaves a long blind spot while operations assumes it is still monitored.
 
-Đừng pause hoặc mute để làm đẹp uptime mà không giải thích phạm vi thời gian. Ngoài thời gian có phép đo, không được suy ra ứng dụng đã phục vụ tốt toàn bộ người dùng.
+Never pause or mute to inflate uptime figures without documenting time scope. Outside measured intervals, you cannot infer the app served all users well.
 
-## 9. Cấu hình minh họa và cách kiểm tra đơn vị
+## 9. Illustrative configuration and unit verification
 
-Fragment dưới đây thể hiện một phần `options` của Synthetic test, không phải payload tạo test hoàn chỉnh:
+The fragment below shows part of a Synthetic test's `options`, not a complete test creation payload:
 
 ```json
 {
@@ -279,185 +279,185 @@ Fragment dưới đây thể hiện một phần `options` của Synthetic test,
 }
 ```
 
-Đọc thành bảng trước khi áp dụng:
+Translate into a table before applying:
 
-| Giá trị | Diễn giải |
+| Value | Interpretation |
 |---|---|
-| `tick_every: 60` | Lịch một phút, trong cửa sổ hoạt động của test |
-| `retry.count: 1` | Tối đa một retry ngoài attempt đầu |
-| `retry.interval: 5000` | Khoảng retry 5 giây |
-| `min_failure_duration: 120` | Điều kiện độ bền lỗi 120 giây |
-| `min_location_failed: 1` | Phạm vi tối thiểu một location lỗi theo rule |
-| `renotify_interval: 15` | Nhắc lại theo khoảng 15 phút nếu điều kiện renotify áp dụng |
-| `renotify_occurrences: 2` | Giới hạn số renotifications được cấu hình |
+| `tick_every: 60` | One-minute cadence within the test's active window |
+| `retry.count: 1` | At most one retry beyond initial attempt |
+| `retry.interval: 5000` | 5-second retry interval |
+| `min_failure_duration: 120` | 120-second failure persistence condition |
+| `min_location_failed: 1` | Minimum one failing location per rule |
+| `renotify_interval: 15` | Remind every 15 minutes if renotify condition applies |
+| `renotify_occurrences: 2` | Cap on configured renotifications |
 
-Schema và các giá trị hỗ trợ cần được đối chiếu cho test type đang dùng. `min_failure_duration` là giây; renotify interval trong Synthetic monitor options là phút. [Monitor duration options](https://docs.datadoghq.com/monitors/guide/monitor_api_options/#synthetic-test-monitor-options), [Synthetic monitor options schema](https://docs.datadoghq.com/api/latest/synthetics/get-a-browser-test/).
+Verify schemas and supported values for your test type. `min_failure_duration` is in seconds; renotify interval in Synthetic monitor options is in minutes. [Monitor duration options](https://docs.datadoghq.com/monitors/guide/monitor_api_options/#synthetic-test-monitor-options), [Synthetic monitor options schema](https://docs.datadoghq.com/api/latest/synthetics/get-a-browser-test/).
 
-Không suy từ fragment rằng có thể gửi ngay một request tạo test: còn thiếu target, assertions, locations và các field bắt buộc khác. Khi quản lý bằng code, đọc lại cấu hình thực tế sau thay đổi để biết test đang chạy đúng policy nào; đừng coi một file mẫu là bằng chứng đã áp dụng thành công.
+Do not assume this fragment can be sent directly to create a test: targets, assertions, locations, and other required fields are missing. When managing via code, read back the live config after changes to confirm which policy the test runs; never treat a sample file as proof of successful application.
 
-## 10. Notification và renotification cần owner rõ
+## 10. Notifications and renotifications need clear owners
 
-Một alert hữu ích cho biết contract nào không đạt, ở môi trường/phạm vi nào và người nhận nên bắt đầu từ đâu. Đặt tên monitor theo hành trình và tác động, giữ tags như `env`, `service`, `team`, `journey` nhất quán để tìm đúng test khi trực vận hành.
+A useful alert tells recipients which contract failed, in which environment/scope, and where to start investigating. Name monitors by journey and impact, and keep tags like `env`, `service`, `team`, `journey` consistent to locate the right test on call.
 
-Ví dụ nội dung thông báo cho checkout lab:
+Example notification text for lab checkout:
 
 ```text
-Checkout sandbox không đạt điều kiện giám sát đã cấu hình.
-Mở run liên quan, xem assertion và location thất bại đầu tiên.
-Đối chiếu resource lỗi/chậm và backend trace nếu có.
-Owner: nhóm storefront.
-Runbook: liên kết nội bộ của luồng checkout.
+Sandbox checkout is failing configured monitoring conditions.
+Open the relevant run and check the first failing assertion and location.
+Review failed/slow resources and backend traces if available.
+Owner: storefront team.
+Runbook: internal link for checkout flow.
 ```
 
-Đây là nội dung đề xuất, chưa có notification handle. Chọn recipients/integrations đã cấu hình ở monitor và kiểm tra routing thực tế; ghi tên owner trong văn bản không tự gửi tin tới owner đó.
+This is proposed content, lacking notification handles yet. Pick configured recipients/integrations on the monitor and test real routing; writing an owner's name in text does not notify that owner.
 
-Có thể dùng conditional variables để đổi nội dung khi alert, recovery hoặc renotify, chẳng hạn:
+You can use conditional variables to tailor messages for alert, recovery, or renotify, such as:
 
 ```text
 {{#is_alert}}
-Hành trình chưa đạt contract. Kiểm tra run và phạm vi locations.
+Journey is failing contract. Inspect run and location scope.
 {{/is_alert}}
 
 {{#is_recovery}}
-Rule cảnh báo không còn thỏa. Xem kết quả mới và phạm vi đã hồi phục.
+Alert rule is no longer met. Check recent results and recovered scope.
 {{/is_recovery}}
 
 {{#is_renotify}}
-Vấn đề vẫn đang thuộc trạng thái cần nhắc lại. Cập nhật tiến độ xử lý.
+Issue remains in reminder state. Update investigation progress.
 {{/is_renotify}}
 ```
 
-Preview các nhánh với cấu hình hiện hành và giữ routing nhất quán cho alert/recovery, nhất là khi tích hợp hệ thống paging. Template này chỉ minh họa nội dung; không thay cho việc đặt recipients. [Synthetic monitor notifications](https://docs.datadoghq.com/monitors/types/synthetic_monitoring/#tailor-monitor-notifications), [HTTP monitor message conditions](https://docs.datadoghq.com/synthetics/api_tests/http_tests/#configure-the-test-monitor).
+Preview branches against current configuration and maintain consistent routing for alert/recovery, especially with paging integrations. This template illustrates content only; it does not replace setting recipients. [Synthetic monitor notifications](https://docs.datadoghq.com/monitors/types/synthetic_monitoring/#tailor-monitor-notifications), [HTTP monitor message conditions](https://docs.datadoghq.com/synthetics/api_tests/http_tests/#configure-the-test-monitor).
 
-### Renotify không chạy lại test
+### Renotify does not re-run the test
 
-Renotification nhắc rằng monitor còn ở trạng thái được chọn sau khoảng thời gian đã cấu hình. Nó không phải fast retry và không tăng cơ hội lấy mẫu của test. Có thể đặt giới hạn số lần nhắc để phù hợp escalation, rồi kiểm chứng nội dung người nhận thực sự thấy. [Monitor renotification](https://docs.datadoghq.com/monitors/notify/#renotify).
+Renotification reminds that the monitor remains in the chosen state after the configured interval. It is not a fast retry and adds no test sampling opportunities. You can cap reminder counts to fit escalation, then verify what recipients actually see. [Monitor renotification](https://docs.datadoghq.com/monitors/notify/#renotify).
 
-Một policy mẫu có thể báo nhóm trực khi Alert và nhắc lại sau 15 phút nếu chưa hết điều kiện. Giá trị cần phù hợp quy trình phản ứng; không chọn khoảng ngắn hơn thời gian đội có thể xử lý chỉ để tăng số thông báo.
+A sample policy might page on-call on Alert and remind after 15 minutes if unresolved. Intervals must match response workflows; never pick an interval shorter than the team can act on just to increase alert volume.
 
-Synthetic tests không renotify mặc định theo hướng dẫn troubleshooting. Nếu thêm handle sau khi monitor đã chuyển trạng thái, thông báo của transition cũ không tự được gửi lại; cần kiểm chứng ở transition hoặc cơ chế notification phù hợp tiếp theo. [Missing notifications](https://docs.datadoghq.com/synthetics/troubleshooting/#missing-notifications).
+Synthetic tests do not renotify by default per troubleshooting guides. If you add handles after a monitor has already transitioned state, the old transition's notification is not sent retroactively; verify on the next transition or suitable notification check. [Missing notifications](https://docs.datadoghq.com/synthetics/troubleshooting/#missing-notifications).
 
-Với template variables thêm test/run/step metadata, chọn fields của đúng loại test và không đưa secrets hay extracted payload nhạy cảm vào message. Một assertion fail có thể chứa actual value mà nhiều người nhận không cần được xem.
+With template variables adding test/run/step metadata, pick fields for the right test type and avoid placing secrets or sensitive extracted payloads into messages. A failed assertion may include an actual value many recipients should not view.
 
-## 11. Frequency và retries tác động tới tải, chi phí và dữ liệu
+## 11. Frequency and retries impact load, cost, and data
 
-Ước lượng attempts trước khi bật ma trận lớn. Với một browser test chạy mỗi 5 phút ở 3 locations và 2 tổ hợp browser/device:
+Estimate attempts before enabling large matrices. For a browser test running every 5 minutes across 3 locations and 2 browser/device combinations:
 
 ```text
-Lịch mỗi ngày = 24 × 60 / 5 = 288
-Attempts cơ bản ≈ 288 × 3 × 2 = 1.728 mỗi ngày
+Daily schedule = 24 × 60 / 5 = 288
+Baseline attempts ≈ 288 × 3 × 2 = 1,728 per day
 ```
 
-Nếu cho phép một retry và mọi attempt đầu đều fail, mô hình tối đa của ví dụ tăng tới khoảng 3.456 attempts. Thực tế còn phụ thuộc cửa sổ hoạt động, khả năng chạy, attempts pass trước khi hết retries, manual/CI runs và cấu trúc tests.
+Allowing one retry where every initial attempt fails raises the example ceiling to roughly 3,456 attempts. Actuals depend on active windows, execution health, attempts passing before exhausting retries, manual/CI runs, and test structure.
 
-Đây là mô hình nhu cầu thực thi, không phải cách tính hóa đơn. Đối chiếu Synthetic usage/gói sản phẩm và chi phí runner, mạng, hạ tầng của tổ chức khi chọn policy.
+This is an execution demand model, not a billing calculator. Check Synthetic usage/plans and your runner, network, and infrastructure costs when picking policies.
 
-### Hệ thống lỗi có thể làm workload tăng đúng lúc khó nhất
+### System outages can spike workload at the worst moment
 
-Khi backend gặp sự cố, nhiều tests fail cùng lúc và dùng hết retries. Nếu private workers vốn gần hết slots, workload tăng có thể làm polling trễ, test chạy muộn và thêm khoảng trống quan sát. Cần capacity cho tình huống lỗi, không chỉ baseline pass nhanh.
+When the backend fails, many tests fail simultaneously and exhaust all retries. If private workers already run near slot capacity, increased load can delay polling, run tests late, and widen blind spots. Plan capacity for failure scenarios, not just fast happy-path baselines.
 
-Theo dõi worker slots, tests đang chờ, time-to-poll, CPU/memory và duration thực tế. Tăng concurrency mà không đủ tài nguyên có thể làm nhiều browser tranh chấp tài nguyên hơn, chưa chắc rút ngắn thời gian phát hiện.
+Monitor worker slots, awaiting tests, time-to-poll, CPU/memory, and actual durations. Raising concurrency without adequate resources can cause browsers to thrash for compute without shortening detection time.
 
-### Retry có thể lặp lại side effects
+### Retries can repeat side effects
 
-Hành trình tạo đơn thử, gửi email hoặc thay dữ liệu có thể đã hoàn thành ở backend nhưng fail khi kiểm tra UI. Retry toàn test sau đó có thể tạo thêm một giao dịch nữa.
+A journey placing test orders, sending emails, or mutating data may succeed on the backend yet fail a UI check. A full-test retry then triggers a second transaction.
 
-Thiết kế dữ liệu lab để chịu được lặp và chạy song song:
+Design lab data to tolerate repeats and parallel runs:
 
-- Tài khoản và dữ liệu thử có phạm vi rõ, tách khỏi người dùng thật.
-- Correlation/idempotency do ứng dụng hỗ trợ được dùng đúng contract.
-- Một run không xóa dữ liệu của run khác trong cleanup.
-- Có cách dọn dữ liệu cũ khi test dừng trước teardown.
+- Test accounts and data have clear scopes isolated from real users.
+- App-supported correlation/idempotency is used per exact contract.
+- One run's cleanup does not delete another run's data.
+- Stale data gets swept when tests halt before teardown.
 
-Không giải quyết cảnh báo bằng cách retry một hành động thật không được phép lặp. Nếu side effects không kiểm soát được, đổi phạm vi hành trình hoặc bố trí sandbox phù hợp trước khi bật lịch thường xuyên.
+Do not resolve alerts by retrying real actions that must not repeat. If side effects cannot be controlled, narrow the journey scope or provision a proper sandbox before enabling frequent schedules.
 
-## 12. Khoanh vùng khi hành vi cảnh báo khác kỳ vọng
+## 12. Isolate when alert behavior differs from expectations
 
-| Triệu chứng | Kiểm tra trước |
+| Symptom | Check first |
 |---|---|
-| Có failed run nhưng chưa Alert | Retry cuối, minimum duration, location rule, run type và trạng thái test |
-| Alert muộn hơn dự tính | Lúc lỗi xuất hiện so với lịch, attempt/step timeout, retries và evaluation |
-| Lỗi một vùng nhưng không Alert | Policy có yêu cầu nhiều locations không, vùng đó có test riêng cần thiết không |
-| Có nhiều dòng fail nhưng monitor chưa đạt điều kiện | Các dòng thuộc cùng chuỗi retry hay locations/timestamps rời nhau |
-| Monitor đã recovery nhưng vẫn thấy failures | Rule toàn cục hiện tại, timeframe và rows lịch sử đang xem |
-| Test xanh nhưng người dùng báo lỗi ngắn | Khoảng lấy mẫu, final retry result và phạm vi contract |
-| Monitor Alert nhưng không có tin | Recipients, mute/downtime, transition, kênh tích hợp và renotify |
-| Không có kết quả mới | Live/paused, schedule/timezone, worker health và độ trễ nhận kết quả |
-| Sau đổi cấu hình kết quả khó so sánh | Test version, thời điểm thay đổi, ma trận và dữ liệu được thử |
+| Failed run exists but no Alert | Final retry, minimum duration, location rule, run type, and test state |
+| Alert arrives later than expected | When error started vs schedule, attempt/step timeouts, retries, and evaluation |
+| Single region fails without Alert | Does policy require multiple locations; does that region need its own test? |
+| Many failed rows yet monitor does not trigger | Are rows from one retry chain or disjoint locations/timestamps? |
+| Monitor recovered while failures still appear | Current global rule, timeframe, and historical rows viewed |
+| Test stays green while users report brief glitches | Sampling interval, final retry result, and contract scope |
+| Monitor Alerts with no message | Recipients, mute/downtime, transition, integration channel, and renotify |
+| No new results | Live/paused, schedule/timezone, worker health, and result ingestion lag |
+| Results hard to compare after config edits | Test version, edit timestamp, matrix, and test data |
 
-Một quy trình điều tra theo lớp:
+A layered investigation workflow:
 
-1. Chọn test và khoảng thời gian, lưu test version đang áp dụng.
-2. Đọc frequency, schedule window, retries và alert conditions thực tế.
-3. Xác định chuỗi attempt gốc/retries, locations và run type liên quan.
-4. Đối chiếu timeline monitor với timestamps của final results.
-5. Kiểm tra notification routing và trạng thái mute/renotify độc lập với run result.
-6. Nếu nơi chạy có vấn đề, xem health/capacity trước khi sửa thresholds của ứng dụng.
+1. Select the test and timeframe, noting the active test version.
+2. Read actual frequency, schedule window, retries, and alert conditions.
+3. Identify initial/retry attempt chains, locations, and relevant run types.
+4. Align monitor timeline with final-result timestamps.
+5. Check notification routing and mute/renotify state independently of run results.
+6. If the execution venue has issues, inspect runner health/capacity before editing app thresholds.
 
-Với browser test, screenshots, resources và errors giúp biết assertion thất bại vì UI/state hay network. Nếu có APM integration, trace của request liên quan giúp điều tra backend. Một lỗi backend được chứng minh bằng trace không có nghĩa policy notification đã được thiết kế đúng; hai phần cần bằng chứng riêng.
+For browser tests, screenshots, resources, and errors clarify whether assertions failed due to UI/state or network. With APM integration, the linked request trace helps investigate the backend. A backend error proven by trace does not mean notification policy is properly configured; both need separate evidence.
 
-Không tăng mọi timeout, retry count và minimum duration cùng lúc. Đổi một yếu tố có lý do, ghi thời điểm/version và quan sát tác động; nếu không, rất khó biết cấu hình nào đã che hoặc làm chậm failure.
+Do not raise timeouts, retry counts, and minimum duration all at once. Adjust one factor with rationale, record timestamp/version, and observe impact; otherwise, it becomes hard to tell which setting masked or delayed failures.
 
-## 13. Thực hành kiểm chứng policy trong lab
+## 13. Lab practice to verify policies
 
-Dùng một endpoint hoặc hành trình sandbox được phép thử, credentials giả và kênh notification dành cho lab. Không cần gây lỗi trên dịch vụ đang phục vụ người dùng thật.
+Use an authorized sandbox endpoint or journey, dummy credentials, and a lab notification channel. Never induce errors on services serving real users.
 
-### A. Chốt contract và baseline
+### A. Lock contract and baseline
 
-Ví dụ API lab có expected status/body ổn định; browser lab có assertion kết quả checkout. Chọn một location đầu tiên để dễ đọc timeline, sau đó mới thêm locations.
+For example, a lab API with stable expected status/body; a lab browser test with checkout outcome assertions. Start with one location to read timelines easily, then add locations later.
 
-Ghi các giá trị frequency, timeout, retry count/interval, minimum duration và location rule. Dùng một bộ giá trị được hỗ trợ, chẳng hạn fragment một phút, một retry, khoảng retry 5 giây và độ bền lỗi 120 giây ở trên, nếu phù hợp lab.
+Record frequency, timeout, retry count/interval, minimum duration, and location rule. Use a supported set of values—such as the 1-minute, 1-retry, 5-second retry interval, and 120-second failure persistence fragment above—if appropriate for the lab.
 
-Chạy positive control để biết test pass khi contract đúng. Ghi result ID và test version; nếu dùng manual run, nêu rõ nó đang chứng minh assertion hay cả behavior cảnh báo theo run type.
+Run a positive control to confirm the test passes when the contract holds. Record result ID and test version; if using manual runs, state clearly whether it verifies assertions only or also alert behavior per run type.
 
-### B. Tạo failure có kiểm soát
+### B. Induce a controlled failure
 
-Một cách đơn giản trong bản test lab là đổi một expected value sang giá trị cố ý sai. Ứng dụng có thể vẫn hoạt động đúng, nhưng assertion fail giúp kiểm tra đường đánh giá monitor. Ghi rõ đây là failure do cấu hình thử, không phải incident thật.
+A simple approach in an isolated lab test is setting an expected value to an intentionally wrong one. The app keeps working properly, while assertion failures verify monitor evaluation. Note explicitly that this is a test-config failure, not a real incident.
 
-Để kiểm chứng scheduled alert, test cần có scheduled runs trong cửa sổ đang hoạt động, policy và notification lab đã sẵn sàng. Quan sát attempt đầu, retry cuối và monitor timeline; không coi một manual run của paused test là phép thử thay thế tương đương.
+To verify scheduled alerts, the test needs scheduled runs inside an active window with lab policy and notifications ready. Observe initial attempt, final retry, and monitor timeline; never treat a manual run on a paused test as an equivalent check.
 
-Nếu môi trường có khả năng mô phỏng lỗi API/latency cô lập cho tài khoản lab, có thể dùng thêm tình huống đó để nối tới traces. Đừng tạo tải hoặc sửa hệ thống ngoài phạm vi lab chỉ để làm monitor đỏ.
+If the environment supports isolated API/latency fault simulation for lab accounts, you can also exercise that scenario to follow traces. Never generate load or modify shared systems outside lab scope just to turn monitors red.
 
-### C. So sánh failure ngắn và failure bền
+### C. Compare brief and persistent failures
 
-| Tình huống cần kiểm chứng | Cần ghi lại |
+| Scenario to verify | What to record |
 |---|---|
-| Attempt đầu fail, retry pass | Chuỗi attempts và kết quả cuối được dùng |
-| Mọi attempts đều fail nhưng chưa đủ rule thời gian | Monitor state trong khoảng chờ |
-| Failure tiếp tục và đủ mọi điều kiện | Alert transition và notification lab |
-| Khôi phục expected value/app lab | Recovery theo rule và kết quả mới |
-| Một location fail, các nơi khác pass | Hành vi của location rule đang chọn |
+| First attempt fails, retry passes | Attempt chain and final result used |
+| All attempts fail but duration rule not yet met | Monitor state during wait window |
+| Failure continues and satisfies all rules | Alert transition and lab notification |
+| Restore expected value/lab app | Recovery per rule and fresh results |
+| One location fails, others pass | Behavior of chosen location rule |
 
-Không đánh dấu đã quan sát một tình huống chỉ vì cấu hình cho phép nó. Nếu lab chưa tạo được transient failure hay chưa có thêm location, ghi rõ giới hạn bằng chứng và giữ tình huống đó cho lần kiểm chứng sau.
+Never mark a scenario observed solely because the configuration permits it. If the lab cannot simulate transient failures or lacks extra locations, note the evidence gap and defer that scenario to later verification.
 
-### D. Kiểm tra bảo trì và khôi phục giám sát
+### D. Verify maintenance and monitoring restoration
 
-Trên test lab riêng, đối chiếu tác dụng của monitor mute và cơ chế dừng execution đã chọn. Ghi có/không có scheduled results trong cửa sổ, có/không có notification và thời điểm phép đo hoạt động lại.
+On an isolated lab test, compare monitor mute against your chosen execution-halting mechanism. Record presence/absence of scheduled results during the window, notifications, and when measurement resumes.
 
-Khi kết thúc, khôi phục expected values, schedule và trạng thái mong muốn; dọn dữ liệu thử. Không để một cấu hình cố ý sai hoặc một pause tạm thời tồn tại sau bài thực hành.
+When finished, restore expected values, schedules, and desired states; clean up test data. Never leave intentionally wrong settings or temporary pauses behind after the lab.
 
-### E. Lưu biên bản bằng chứng
+### E. Save an evidence record
 
 ```text
 Test / environment / owner:
-Contract và assertions:
-Test version / khoảng thời gian / timezone:
-Locations và browser/device matrix:
-Frequency, windows và paused/live state:
-Timeout / retry count / retry interval và đơn vị:
+Contract and assertions:
+Test version / timeframe / timezone:
+Locations and browser/device matrix:
+Frequency, windows, and paused/live state:
+Timeout / retry count / retry interval and units:
 Minimum failure duration / location rule:
-Attempt gốc và final result IDs:
-Alert/recovery transitions đã quan sát:
-Notification recipients và bằng chứng nhận:
-Mute/downtime/renotify liên quan:
-Tình huống chưa kiểm chứng và lý do:
-Trạng thái cuối sau cleanup:
+Initial attempt and final result IDs:
+Observed alert/recovery transitions:
+Notification recipients and delivery evidence:
+Related mute/downtime/renotify settings:
+Unverified scenarios and reasons:
+Final state after cleanup:
 ```
 
-## 14. Xem lại policy khi mục tiêu hoặc workload thay đổi
+## 14. Revisit policies when goals or workloads shift
 
-Một policy có thể hợp lý lúc mới triển khai nhưng không còn phù hợp sau khi hành trình dài hơn, mở thêm locations hoặc chuyển sang private workers khác. Xem lại khi có cảnh báo chậm, lỗi ngắn bị che, số retries tăng, notification không tới đúng owner hoặc khoảng trống scheduled results.
+A policy that made sense at launch may no longer fit after journeys lengthen, locations expand, or workloads move to different private workers. Revisit when alerts lag, brief errors are masked, retries climb, notifications miss owners, or scheduled results show gaps.
 
-Giữ quyết định có thể giải thích: test đo contract nào, lấy mẫu khi nào, failure nào cần phản ứng và ai sẽ phản ứng. Kết hợp lịch sử Synthetic runs với RUM, logs, metrics và traces để đánh giá điều đang xảy ra, thay vì chỉnh thông số chỉ nhằm làm ít alert hơn.
+Keep decisions explainable: which contract the test measures, when it samples, which failures require action, and who acts. Combine Synthetic run history with RUM, logs, metrics, and traces to evaluate what is happening rather than tuning knobs just to cut alert counts.
 
-Bài thực hành đạt mục tiêu khi người học phân biệt được từng lớp thời gian, dự đoán được hướng tác động khi đổi frequency/retry/rule locations, và dùng timeline thực tế giải thích vì sao có hoặc chưa có alert. Chính khả năng giải thích bằng bằng chứng giúp policy cảnh báo phục vụ vận hành ổn định và quản lý được tải thu thập.
+This practice succeeds when learners separate each timing layer, predict directional impacts of changing frequency/retries/location rules, and use real timelines to explain why an alert did or did not fire. That evidence-backed explainability keeps alert policies reliable for operations while controlling collection load.

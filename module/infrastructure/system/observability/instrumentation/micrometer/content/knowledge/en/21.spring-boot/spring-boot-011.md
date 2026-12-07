@@ -1,61 +1,61 @@
-# Tự động cấu hình ObservationRegistry và cách bổ sung thành phần tùy biến
+# Auto-configuring ObservationRegistry and Adding Custom Components
 
-Spring Boot tích hợp Micrometer Observation để một đoạn code chỉ cần tạo một `Observation`, còn các thành phần đã đăng ký sẽ quyết định cách xử lý vòng đời của nó. Tùy cấu hình ứng dụng, cùng một observation có thể tạo timer và counter, tạo span cho distributed tracing hoặc kích hoạt xử lý tùy biến.
+Spring Boot integrates Micrometer Observation so a piece of code only needs to create one `Observation`, while registered components decide how to handle its lifecycle. Depending on application configuration, the same observation can produce timers and counters, create spans for distributed tracing, or trigger custom processing.
 
-Khi Actuator auto-configuration hoạt động và Micrometer Observation có trên classpath, Spring Boot tự tạo bean `ObservationRegistry` nếu ứng dụng chưa cung cấp registry riêng. Spring Boot cũng tự đăng ký các bean `ObservationHandler`, `ObservationPredicate`, `GlobalObservationConvention` và `ObservationFilter` vào registry. Nếu cần cấu hình trực tiếp, có thể khai báo một hoặc nhiều bean `ObservationRegistryCustomizer`.
+When Actuator auto-configuration is active and Micrometer Observation is on the classpath, Spring Boot automatically creates an `ObservationRegistry` bean if the application does not provide its own registry. Spring Boot also automatically registers `ObservationHandler`, `ObservationPredicate`, `GlobalObservationConvention`, and `ObservationFilter` beans into the registry. If direct configuration is needed, you can declare one or more `ObservationRegistryCustomizer` beans.
 
-Trong module `OBSERVABILITY_INSTRUMENTATION_MICROMETER`, `ObservationRegistry` kết nối instrumentation với metrics và tracing. Nó khác `MeterRegistry`: registry thứ nhất điều phối observation và handler; registry thứ hai quản lý meter và xuất số liệu đến backend. Bài này trình bày cách Spring Boot lắp ráp hai lớp đó và cách mở rộng mà không phải tự xây dựng lại toàn bộ hạ tầng quan sát.
+In the `OBSERVABILITY_INSTRUMENTATION_MICROMETER` module, `ObservationRegistry` bridges instrumentation with metrics and tracing. It differs from `MeterRegistry`: the former coordinates observations and handlers; the latter manages meters and exports measurements to backends. This lesson explains how Spring Boot assembles those two layers and how to extend them without rebuilding the entire observability infrastructure.
 
-## 1. ObservationRegistry nằm ở đâu trong kiến trúc?
+## 1. Where Does ObservationRegistry Fit in the Architecture?
 
-`ObservationRegistry` là điểm đăng ký và điều phối các observation. Mỗi observation có một `Observation.Context` để giữ dữ liệu trong suốt vòng đời. Các handler lắng nghe sự kiện như start, stop, error hoặc event để tạo ra tác dụng tương ứng.
+`ObservationRegistry` is the registration and coordination point for observations. Each observation has an `Observation.Context` holding data throughout its lifecycle. Handlers listen to events such as start, stop, error, or event to produce corresponding effects.
 
 ```mermaid
 flowchart TD
     A[Business code] --> B[Observation API]
     B --> C[ObservationRegistry]
     C --> D[ObservationPredicate]
-    D -->|Cho phép| E[Observation.Context]
+    D -->|Allowed| E[Observation.Context]
     E --> F[ObservationHandler]
-    E --> G[ObservationFilter khi stop]
+    E --> G[ObservationFilter on stop]
     F --> H[Metrics handler]
     F --> I[Tracing handler]
-    F --> J[Handler tùy biến]
+    F --> J[Custom handler]
     H --> K[MeterRegistry]
     K --> L[Prometheus / Datadog / Influx]
     I --> M[Trace exporter]
 ```
 
-Các thành phần có trách nhiệm khác nhau:
+Components have distinct responsibilities:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| `ObservationRegistry` | Giữ cấu hình và cung cấp điểm tạo observation |
-| `Observation.Context` | Mang dữ liệu giữa code instrumentation và các handler |
-| `ObservationPredicate` | Quyết định có tạo observation hay dùng observation no-op |
-| `ObservationConvention` | Quy định tên và key-value mặc định cho observation |
-| `ObservationFilter` | Bổ sung hoặc biến đổi context trước khi observation dừng |
-| `ObservationHandler` | Phản ứng với vòng đời observation để tạo metrics, spans, log hoặc tác dụng khác |
-| `ObservationRegistryCustomizer` | Cấu hình trực tiếp registry trong Spring Boot |
+| `ObservationRegistry` | Holds configuration and provides the entry point to create observations |
+| `Observation.Context` | Carries data between instrumentation code and handlers |
+| `ObservationPredicate` | Decides whether to create an observation or use a no-op observation |
+| `ObservationConvention` | Defines default names and key-values for an observation |
+| `ObservationFilter` | Adds to or transforms context before the observation stops |
+| `ObservationHandler` | Reacts to the observation lifecycle to produce metrics, spans, logs, or other effects |
+| `ObservationRegistryCustomizer` | Directly configures the registry in Spring Boot |
 
-`ObservationRegistry` không tự gửi metrics đến backend. Khi có `MeterRegistry` và metrics handler phù hợp, observation mới được chuyển thành meter; registry adapter như Prometheus, Datadog hoặc Influx đảm nhiệm bước export.
+`ObservationRegistry` does not send metrics to a backend by itself. Only when `MeterRegistry` and an appropriate metrics handler are present is an observation converted into meters; registry adapters such as Prometheus, Datadog, or Influx handle the export step.
 
-## 2. Spring Boot tự động cấu hình những gì?
+## 2. What Does Spring Boot Auto-configure?
 
-Với Spring Boot 3.x trở lên, Micrometer Observation API được tích hợp trong Actuator. Khi các dependency phù hợp có mặt, Spring Boot thực hiện các việc chính sau:
+Starting with Spring Boot 3.x, the Micrometer Observation API is integrated into Actuator. When matching dependencies are present, Spring Boot performs the following main tasks:
 
-Auto-configuration này được giới thiệu trong Spring Boot 3.0 cùng với Micrometer Observation API. Dự án Spring Boot 2.x không có cùng cơ chế auto-configuration chuẩn; hãy kiểm tra phiên bản Micrometer đang dùng và cấu hình registry/handler thủ công hoặc nâng cấp framework trước khi áp dụng các ví dụ bên dưới.
+This auto-configuration was introduced in Spring Boot 3.0 alongside the Micrometer Observation API. Spring Boot 2.x projects do not have the same standard auto-configuration mechanism; check the Micrometer version in use and configure registries/handlers manually or upgrade the framework before applying the examples below.
 
-1. Tạo `ObservationRegistry` bean nếu chưa có bean tương ứng.
-2. Đăng ký các bean `ObservationHandler` để xử lý lifecycle.
-3. Đăng ký các bean `ObservationPredicate` để kiểm soát observation nào được tạo.
-4. Đăng ký các bean `GlobalObservationConvention` để cung cấp quy ước mặc định theo loại context.
-5. Đăng ký các bean `ObservationFilter` để bổ sung hoặc biến đổi context.
-6. Áp dụng các bean `ObservationRegistryCustomizer` để tùy biến registry.
+1. Creates an `ObservationRegistry` bean if no matching bean exists.
+2. Registers `ObservationHandler` beans to handle the lifecycle.
+3. Registers `ObservationPredicate` beans to control which observations are created.
+4. Registers `GlobalObservationConvention` beans to provide default conventions per context type.
+5. Registers `ObservationFilter` beans to enrich or transform context.
+6. Applies `ObservationRegistryCustomizer` beans to customize the registry.
 
-Khi có `MeterRegistry`, Spring Boot cấu hình handler metrics để observation có thể tạo timer và counter. Khi Micrometer Tracing được cấu hình cùng tracer/exporter phù hợp, handler tracing có thể tạo và kết thúc span từ cùng observation. Một observation vì thế có thể phục vụ nhiều mục tiêu mà code nghiệp vụ không phải gọi riêng API metrics và tracing.
+When `MeterRegistry` is present, Spring Boot configures the metrics handler so observations can produce timers and counters. When Micrometer Tracing is configured with an appropriate tracer/exporter, the tracing handler can create and finish spans from the same observation. One observation can therefore serve multiple goals without business code having to call separate metrics and tracing APIs.
 
-Để sử dụng tích hợp này, ứng dụng Spring Boot thường thêm Actuator:
+To use this integration, a Spring Boot application typically adds Actuator:
 
 ```groovy
 dependencies {
@@ -63,11 +63,11 @@ dependencies {
 }
 ```
 
-Sau đó thêm registry export hoặc Micrometer Tracing tùy hệ thống nhận. Để Spring Boot BOM quản lý phiên bản Micrometer tương thích; tránh tự nâng riêng `micrometer-observation` hoặc registry adapter vượt khỏi bộ phiên bản mà framework hỗ trợ.
+Then add export registries or Micrometer Tracing depending on target systems. Let the Spring Boot BOM manage compatible Micrometer versions; avoid independently upgrading `micrometer-observation` or registry adapters beyond the version set supported by the framework.
 
-### Inject registry vào component
+### Injecting the Registry into Components
 
-Ứng dụng không cần tự tạo registry trong mỗi service. Hãy inject bean do Spring quản lý:
+Applications do not need to manually instantiate a registry in every service. Inject the Spring-managed bean:
 
 ```java
 import io.micrometer.observation.Observation;
@@ -87,36 +87,36 @@ public class OrderService {
                 .lowCardinalityKeyValue("channel", channel)
                 .highCardinalityKeyValue("order.id", orderId)
                 .observe(() -> {
-                    // Thực hiện xử lý đơn hàng.
+                    // Execute order processing.
                 });
     }
 }
 ```
 
-`observe(...)` quản lý start, scope, error và stop cho đoạn công việc được truyền vào. Nếu cần tự điều khiển lifecycle, có thể gọi `start()`, mở `Observation.Scope`, báo lỗi bằng `error(exception)` và kết thúc bằng `stop()` trong `finally`.
+`observe(...)` manages start, scope, error, and stop for the passed-in unit of work. If manual lifecycle control is needed, call `start()`, open `Observation.Scope`, report errors with `error(exception)`, and finish with `stop()` inside `finally`.
 
-Low-cardinality key-value được đưa vào metrics và traces; high-cardinality key-value chỉ được đưa vào traces. Vì vậy, `order.id` phù hợp hơn với trace, còn `channel` cần có tập giá trị nhỏ và ổn định nếu muốn dùng làm metric tag.
+Low-cardinality key-values are included in metrics and traces; high-cardinality key-values are included only in traces. Therefore, `order.id` fits traces better, while `channel` must come from a small, stable set of values if used as a metric tag.
 
-## 3. Phân biệt ObservationRegistry với MeterRegistry
+## 3. Distinguishing ObservationRegistry from MeterRegistry
 
-Hai registry thường cùng xuất hiện trong ứng dụng Micrometer nhưng không thay thế nhau:
+Both registries frequently appear together in a Micrometer application, yet they do not replace each other:
 
-| Registry | Quản lý | Ví dụ API |
+| Registry | Manages | API example |
 | --- | --- | --- |
-| `ObservationRegistry` | Vòng đời observation, context, handler, predicate, filter và convention | `Observation.createNotStarted(..., observationRegistry)` |
-| `MeterRegistry` | Counter, gauge, timer, summary và việc xuất meter | `Counter.builder(...).register(meterRegistry)` |
+| `ObservationRegistry` | Observation lifecycle, context, handlers, predicates, filters, and conventions | `Observation.createNotStarted(..., observationRegistry)` |
+| `MeterRegistry` | Counters, gauges, timers, summaries, and meter exporting | `Counter.builder(...).register(meterRegistry)` |
 
-`DefaultMeterObservationHandler` là cầu nối từ Observation sang metrics. Khi observation dừng, handler có thể tạo timer mang tên observation và các low-cardinality key-value. Khi observation phát event, handler có thể tăng counter tương ứng. Các high-cardinality key-value không trở thành tag của meter để tránh bùng nổ số time series.
+`DefaultMeterObservationHandler` bridges Observation to metrics. When an observation stops, the handler can create a timer carrying the observation name and low-cardinality key-values. When an observation emits an event, the handler can increment a corresponding counter. High-cardinality key-values do not become meter tags, preventing time-series explosion.
 
-Ví dụ một observation có tên `orders.process`, tag `channel=web` và hoàn tất một lần có thể tạo timer `orders.process` với tag `channel=web` cùng tag lỗi do handler quản lý. Khi code gửi event `created`, handler metrics có thể tạo counter `orders.process.created`.
+For example, an observation named `orders.process` with tag `channel=web` completing once can produce an `orders.process` timer with tag `channel=web` plus an error tag managed by the handler. When code emits a `created` event, the metrics handler can create an `orders.process.created` counter.
 
-Nếu chỉ có `ObservationRegistry` mà không có metrics handler hoặc `MeterRegistry`, không nên kỳ vọng sẽ có timer trong backend metrics. Tương tự, thêm Prometheus registry chỉ cung cấp đường export cho meter; code vẫn cần tạo meter trực tiếp hoặc tạo observation được handler metrics xử lý.
+If only `ObservationRegistry` is present without a metrics handler or `MeterRegistry`, do not expect timers in the metrics backend. Likewise, adding the Prometheus registry only provides an export path for meters; code still needs to create meters directly or create observations handled by the metrics handler.
 
-## 4. Bổ sung cấu hình bằng ObservationRegistryCustomizer
+## 4. Adding Configuration with ObservationRegistryCustomizer
 
-`ObservationRegistryCustomizer<T>` là callback Spring Boot dùng để tùy biến registry đã được auto-configure. Đây là nơi phù hợp khi cần đăng ký một thành phần trực tiếp vào `observationConfig()` hoặc áp dụng cấu hình riêng cho registry.
+`ObservationRegistryCustomizer<T>` is a Spring Boot callback used to customize the auto-configured registry. This is the right place when you need to register a component directly on `observationConfig()` or apply registry-specific configuration.
 
-Ví dụ dưới đây thêm một filter để gắn chiều `component=checkout` vào mọi observation:
+The example below adds a filter to attach the `component=checkout` dimension to every observation:
 
 ```java
 import io.micrometer.common.KeyValue;
@@ -136,19 +136,19 @@ public class ObservationConfiguration {
 }
 ```
 
-Filter được gọi trước khi observation dừng và handler xử lý `onStop`. Trong ví dụ, mọi observation đi qua registry đều nhận low-cardinality key `component=checkout`. Chỉ dùng cách này khi mọi observation trong ứng dụng thực sự thuộc cùng component. Nếu ứng dụng có nhiều miền nghiệp vụ, nên dùng filter hoặc convention có điều kiện theo context.
+The filter runs before the observation stops and before handlers receive `onStop`. In this example, every observation passing through the registry receives the low-cardinality key `component=checkout`. Use this approach only when every observation in the application genuinely belongs to the same component. If the application spans multiple business domains, use filters or conventions conditioned on context.
 
-Có thể khai báo nhiều `ObservationRegistryCustomizer` bean. Spring Boot áp dụng chúng theo thứ tự được Spring sắp xếp; khi thứ tự có ý nghĩa, dùng `@Order` hoặc triển khai `Ordered` và kiểm thử kết quả cuối cùng.
+Multiple `ObservationRegistryCustomizer` beans can be declared. Spring Boot applies them in Spring-sorted order; when ordering matters, use `@Order` or implement `Ordered` and test the final outcome.
 
-Ví dụ import ở trên dành cho Spring Boot 3.x, nơi interface nằm trong package `org.springframework.boot.actuate.autoconfigure.observation`. Từ Spring Boot 4.0, package được chuyển thành `org.springframework.boot.micrometer.observation.autoconfigure`; hãy dùng package tương ứng với phiên bản framework đang chạy.
+The import example above is for Spring Boot 3.x, where the interface lives in `org.springframework.boot.actuate.autoconfigure.observation`. From Spring Boot 4.0 onward, the package moves to `org.springframework.boot.micrometer.observation.autoconfigure`; use the package matching your running framework version.
 
-Không đăng ký cùng một handler hai lần, ví dụ vừa khai báo `ObservationHandler` bean để Spring tự phát hiện, vừa thêm chính instance đó trong customizer. Đăng ký trùng có thể khiến callback được gọi lặp và tạo log, span hoặc side effect trùng.
+Do not register the same handler twice—for example, both declaring an `ObservationHandler` bean for Spring auto-discovery and adding that same instance inside a customizer. Duplicate registration can invoke callbacks twice and produce duplicate logs, spans, or side effects.
 
-## 5. Bổ sung ObservationHandler bằng bean
+## 5. Adding ObservationHandler as a Bean
 
-`ObservationHandler` nhận các sự kiện lifecycle. Một handler cần khai báo context mà nó hỗ trợ qua `supportsContext(...)`; các method lifecycle chỉ được gọi cho context phù hợp.
+`ObservationHandler` receives lifecycle events. A handler must declare the contexts it supports via `supportsContext(...)`; lifecycle methods are invoked only for matching contexts.
 
-Ví dụ ghi nhận thời điểm bắt đầu/kết thúc một loại observation thanh toán để phục vụ audit kỹ thuật:
+Example logging the start/end of a payment observation for technical auditing:
 
 ```java
 import io.micrometer.observation.Observation;
@@ -188,7 +188,7 @@ public class PaymentObservationHandler
 }
 ```
 
-Context tùy biến có thể mang dữ liệu nghiệp vụ cần handler sử dụng:
+A custom context can carry business data needed by the handler:
 
 ```java
 import io.micrometer.observation.Observation;
@@ -206,7 +206,7 @@ public class PaymentObservationContext extends Observation.Context {
 }
 ```
 
-Instrumentation có thể tạo observation với context này bằng supplier:
+Instrumentation can create an observation with this context using a supplier:
 
 ```java
 Observation.createNotStarted(
@@ -216,13 +216,13 @@ Observation.createNotStarted(
     .observe(() -> paymentGateway.charge(command));
 ```
 
-Spring Boot tự đăng ký handler bean vào `ObservationRegistry`; không cần gọi `registry.observationConfig().observationHandler(...)` lần nữa. Handler cần nhẹ, không chặn luồng nghiệp vụ và không ghi thông tin nhạy cảm như số thẻ, token hoặc dữ liệu định danh vào log.
+Spring Boot automatically registers handler beans with `ObservationRegistry`; there is no need to call `registry.observationConfig().observationHandler(...)` again. Handlers must be lightweight, non-blocking to business flows, and must not log sensitive information such as card numbers, tokens, or personally identifiable data.
 
-## 6. Dùng ObservationPredicate để bỏ qua observation
+## 6. Using ObservationPredicate to Skip Observations
 
-`ObservationPredicate` quyết định có tạo observation hay không. Nếu predicate trả về `false`, Micrometer tạo một observation no-op; handler sẽ không ghi nhận lifecycle như với observation thông thường.
+`ObservationPredicate` decides whether an observation should be created. If a predicate returns `false`, Micrometer creates a no-op observation; handlers will not record lifecycle events as they do for normal observations.
 
-Ví dụ bỏ qua observation có tên bắt đầu bằng `internal.cache.debug`:
+Example skipping observations whose names start with `internal.cache.debug`:
 
 ```java
 import io.micrometer.observation.Observation;
@@ -238,9 +238,9 @@ public class InternalObservationPredicate implements ObservationPredicate {
 }
 ```
 
-Spring Boot tự đăng ký predicate bean. Nếu có nhiều predicate, tất cả phải trả về `true` để observation được tạo. Một predicate trả `false` là đủ để loại observation.
+Spring Boot automatically registers predicate beans. If multiple predicates exist, all must return `true` for the observation to be created. A single predicate returning `false` suffices to discard the observation.
 
-Với các trường hợp đơn giản theo prefix tên, có thể dùng cấu hình properties:
+For simple cases by name prefix, properties configuration can be used:
 
 ```yaml
 management:
@@ -251,13 +251,13 @@ management:
           debug: false
 ```
 
-Tên property phân cấp tương ứng với prefix observation cần tắt. Nếu cần điều kiện theo context, dùng `ObservationPredicate`. Không lạm dụng predicate để che giấu một instrumentation sai hoặc loại bỏ các metrics quan trọng mà dashboard/alert đang phụ thuộc.
+The hierarchical property name corresponds to the observation prefix to disable. When context-based conditions are needed, use `ObservationPredicate`. Do not abuse predicates to hide broken instrumentation or strip out important metrics that dashboards/alerts depend on.
 
-## 7. Dùng GlobalObservationConvention để thống nhất tên và key-value
+## 7. Using GlobalObservationConvention to Standardize Names and Key-Values
 
-`ObservationConvention` tách phần mô tả observation khỏi lifecycle. Convention quyết định tên, contextual name và các key-value. Trong Spring Boot, bean `GlobalObservationConvention` được đăng ký toàn cục và chỉ áp dụng cho context mà `supportsContext(...)` chấp nhận.
+`ObservationConvention` separates observation description from lifecycle. A convention determines the name, contextual name, and key-values. In Spring Boot, `GlobalObservationConvention` beans are registered globally and apply only to contexts accepted by `supportsContext(...)`.
 
-Ví dụ convention toàn cục cho thanh toán:
+Example global convention for payments:
 
 ```java
 import io.micrometer.common.KeyValue;
@@ -287,17 +287,17 @@ public class PaymentObservationConvention
 }
 ```
 
-Instrumentation cần dùng overload `Observation.createNotStarted(customConvention, defaultConvention, contextSupplier, registry)` để registry chọn convention theo context. Khi `customConvention` là `null`, convention toàn cục phù hợp sẽ được chọn trước convention mặc định. Thứ tự ưu tiên là convention được truyền trực tiếp cho instrumentation, sau đó đến global convention khớp context, cuối cùng là convention mặc định.
+Instrumentation must use the `Observation.createNotStarted(customConvention, defaultConvention, contextSupplier, registry)` overload for the registry to select the convention by context. When `customConvention` is `null`, a matching global convention is chosen before the default convention. The precedence order is: the convention passed directly to instrumentation, then a global convention matching the context, and finally the default convention.
 
-Hãy giữ `supportsContext` đủ hẹp để convention chỉ áp dụng đúng loại observation. Nếu nhiều global convention cùng hỗ trợ một context, kết quả phụ thuộc thứ tự đăng ký; nên tránh thiết kế chồng lấn hoặc đặt thứ tự rõ ràng.
+Keep `supportsContext` narrow enough so the convention applies only to the intended observation type. If multiple global conventions support the same context, the outcome depends on registration order; avoid overlapping designs or specify explicit ordering.
 
-Convention quyết định metadata theo loại observation. Nếu cần thêm một key-value chung bất kể convention nào được chọn, hãy dùng `ObservationFilter` thay vì cố đưa logic đó vào mọi convention.
+Conventions determine metadata per observation type. When adding a shared key-value regardless of which convention is selected, use `ObservationFilter` instead of duplicating that logic in every convention.
 
-## 8. Dùng ObservationFilter để bổ sung hoặc chuẩn hóa context
+## 8. Using ObservationFilter to Enrich or Normalize Context
 
-`ObservationFilter` nhận context và trả về context đã được biến đổi. Filter chạy khi observation dừng, trước khi handler nhận callback `onStop`. Nó hữu ích để bổ sung metadata môi trường, chuẩn hóa outcome hoặc loại bỏ một key-value không được phép phát ra.
+`ObservationFilter` receives a context and returns a transformed context. Filters run when the observation stops, before handlers receive the `onStop` callback. This is useful for adding environment metadata, normalizing outcomes, or stripping disallowed key-values.
 
-Ví dụ thêm region lấy từ cấu hình ứng dụng:
+Example adding `region` from application configuration:
 
 ```java
 import io.micrometer.common.KeyValue;
@@ -321,11 +321,11 @@ public class RegionObservationFilter implements ObservationFilter {
 }
 ```
 
-Filter được tự động đăng ký vì là bean. Region là low-cardinality nếu số vùng được giới hạn. Không thêm hostname động, request ID hoặc user ID vào low-cardinality key-value. Nếu cần dữ liệu định danh cho trace, hãy cân nhắc high-cardinality key-value và chính sách bảo vệ dữ liệu.
+The filter is automatically registered because it is a bean. `region` is low-cardinality if the number of regions is bounded. Do not add dynamic hostnames, request IDs, or user IDs as low-cardinality key-values. If identifying data is needed for traces, consider high-cardinality key-values and data protection policies.
 
-## 9. Cấu hình common key-value bằng properties
+## 9. Configuring Common Key-Values via Properties
 
-Nếu cần thêm cùng một số chiều môi trường vào tất cả observation, Spring Boot hỗ trợ cấu hình `management.observations.key-values`:
+When adding the same environment dimensions to all observations, Spring Boot supports `management.observations.key-values`:
 
 ```yaml
 management:
@@ -336,15 +336,15 @@ management:
       region: ap-southeast
 ```
 
-Các giá trị này được thêm dưới dạng low-cardinality key-value vào mọi observation. Chỉ dùng những chiều có tập giá trị nhỏ, ổn định. Không đưa ID của request, người dùng hoặc đơn hàng vào common key-value.
+These values are added as low-cardinality key-values to every observation. Use only dimensions with small, stable value sets. Do not put request, user, or order IDs into common key-values.
 
-Đây là cấu hình cho Observation. Nó khác `management.metrics.tags`, vốn cấu hình common tags trực tiếp trên meter registry. Khi một ứng dụng dùng cả meter được tạo trực tiếp và metrics từ Observation, cần hiểu hai lớp cấu hình để tránh thêm cùng tag hai lần hoặc tạo tên key không nhất quán.
+This is configuration for Observation. It differs from `management.metrics.tags`, which configures common tags directly on the meter registry. When an application uses both directly created meters and metrics derived from Observation, understand both configuration layers to avoid adding the same tag twice or creating inconsistent key names.
 
-## 10. Truyền observation qua thread và reactive pipeline
+## 10. Propagating Observations Across Threads and Reactive Pipelines
 
-Observation có thể mở scope để các thành phần khác đọc observation hiện tại. Scope thường dựa trên context gắn với thread. Khi chuyển sang thread khác hoặc reactive operator, context cần được truyền đúng cách; nếu không, trace/span hoặc correlation context có thể bị mất.
+An observation can open a scope so other components can read the current observation. Scopes typically rely on thread-bound context. When switching threads or reactive operators, context must be propagated properly; otherwise, traces/spans or correlation context can be lost.
 
-Với Reactor, Spring Boot cung cấp thuộc tính:
+For Reactor, Spring Boot provides the property:
 
 ```yaml
 spring:
@@ -352,7 +352,7 @@ spring:
     context-propagation: auto
 ```
 
-Giá trị `auto` bật tự động khôi phục ThreadLocal từ Reactor Context khi chạy operator. Với `@Async` hoặc `AsyncTaskExecutor`, đăng ký `ContextPropagatingTaskDecorator` cho executor:
+Setting `auto` enables automatic restoration of ThreadLocals from Reactor Context when executing operators. For `@Async` or `AsyncTaskExecutor`, register a `ContextPropagatingTaskDecorator` for the executor:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -368,11 +368,11 @@ public class AsyncContextConfiguration {
 }
 ```
 
-Nếu tự tạo executor, bảo đảm decorator được gắn vào executor thực tế. Chỉ khai báo bean không có nghĩa mọi executor do ứng dụng tự tạo đều tự động sử dụng decorator. Khi tự quản lý scope, luôn đóng `Observation.Scope` bằng try-with-resources để tránh rò rỉ context sang tác vụ tiếp theo trên cùng thread.
+If creating executors manually, ensure the decorator is attached to the actual executor. Simply declaring the bean does not mean every application-created executor automatically uses the decorator. When managing scopes manually, always close `Observation.Scope` with try-with-resources to avoid leaking context to the next task on the same thread.
 
-## 11. Bật hỗ trợ annotation @Observed
+## 11. Enabling `@Observed` Annotation Support
 
-Micrometer hỗ trợ tạo observation từ annotation như `@Observed`. Trong Spring Boot, bật tính năng này bằng:
+Micrometer supports creating observations from annotations such as `@Observed`. In Spring Boot, enable this feature with:
 
 ```yaml
 management:
@@ -381,7 +381,7 @@ management:
       enabled: true
 ```
 
-Ứng dụng cần có `org.aspectj:aspectjweaver`, thường được cung cấp bởi `spring-boot-starter-aop`. Ví dụ:
+The application needs `org.aspectj:aspectjweaver`, typically provided by `spring-boot-starter-aop`. Example:
 
 ```java
 import io.micrometer.observation.annotation.Observed;
@@ -391,16 +391,16 @@ import org.springframework.stereotype.Service;
 public class InventoryService {
     @Observed(name = "inventory.reserve", contextualName = "inventory reserve")
     public void reserve(String sku) {
-        // Thực hiện giữ hàng.
+        // Execute inventory reservation.
     }
 }
 ```
 
-Không gắn `@Observed` lên method đã được Spring MVC, Spring Data hoặc instrumentation khác tự động quan sát nếu không có chủ đích. Điều đó có thể tạo observation trùng, timer trùng hoặc span lồng nhau không cần thiết. Có thể tắt instrumentation tự động bằng properties hoặc `ObservationPredicate`, hoặc bỏ annotation khỏi method đã được instrument.
+Do not place `@Observed` on methods already automatically observed by Spring MVC, Spring Data, or other instrumentation unless intentional. Doing so can create duplicate observations, duplicate timers, or unnecessary nested spans. Disable auto-instrumentation via properties or `ObservationPredicate`, or remove the annotation from already-instrumented methods.
 
-## 12. Kiểm thử cấu hình ObservationRegistry
+## 12. Testing ObservationRegistry Configuration
 
-Nên kiểm tra cả việc registry được tạo và các thành phần tùy biến thực sự được áp dụng. Với Spring Boot test, inject registry và meter registry để xác nhận một observation tạo timer:
+Verify both that the registry is created and that custom components are actually applied. In a Spring Boot test, inject the registry and meter registry to confirm an observation creates a timer:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -434,49 +434,49 @@ class ObservationRegistryIntegrationTest {
 }
 ```
 
-Test này cần ứng dụng test có `MeterRegistry` và metrics observation handler được cấu hình. Nếu dự án tắt metrics hoặc không có registry, hãy cấu hình test registry phù hợp thay vì giả định timer luôn tồn tại.
+This test requires the test application to have `MeterRegistry` and a configured metrics observation handler. If the project disables metrics or lacks a registry, configure an appropriate test registry instead of assuming the timer always exists.
 
-Để kiểm tra từng extension point:
+To test each extension point:
 
-- **Handler:** tạo observation với context được handler hỗ trợ và xác nhận callback start/stop/error được gọi đúng.
-- **Predicate:** tạo observation khớp và không khớp điều kiện; xác nhận trường hợp bị từ chối là no-op.
-- **Global convention:** dùng context đúng loại và xác nhận name/key-value được chọn; thử cả convention tùy biến truyền trực tiếp để kiểm tra thứ tự ưu tiên.
-- **Filter:** dừng observation và xác nhận context có key-value đã được bổ sung hoặc chuẩn hóa.
-- **Customizer:** kiểm tra registry trong Spring context đã nhận cấu hình được thêm.
+- **Handler:** create an observation with a context supported by the handler and verify start/stop/error callbacks are invoked properly.
+- **Predicate:** create matching and non-matching observations; verify denied cases become no-ops.
+- **Global convention:** use the matching context type and verify the selected name/key-values; also test a directly passed custom convention to check precedence.
+- **Filter:** stop an observation and verify the context has added or normalized key-values.
+- **Customizer:** verify the registry in the Spring context received the added configuration.
 
-Không chỉ kiểm tra bean tồn tại. Một bean handler có thể không được gọi nếu `supportsContext` trả về false; một predicate có thể vô tình loại tất cả observation; một filter có thể thêm tag trùng. Kiểm thử hành vi qua lifecycle giúp phát hiện các lỗi đó.
+Do not merely check that a bean exists. A handler bean will not be called if `supportsContext` returns false; a predicate may accidentally drop all observations; a filter may add duplicate tags. Testing behavior through the lifecycle catches these bugs.
 
-## 13. Các lỗi thường gặp
+## 13. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 | --- | --- | --- |
-| Nhầm `ObservationRegistry` với `MeterRegistry` | Tạo observation nhưng không có metrics export | Kiểm tra metrics handler và MeterRegistry |
-| Tự tạo registry mới trong mỗi service | Các observation không đi qua registry Spring Boot đã cấu hình | Inject một `ObservationRegistry` dùng chung |
-| Đăng ký handler bean và đăng ký lại trong customizer | Callback handler chạy hai lần | Chọn một cơ chế đăng ký |
-| Dùng `ObservationConvention` thay cho filter chung | Metadata chung bị lặp ở nhiều convention | Dùng `ObservationFilter` cho key-value áp dụng toàn cục |
-| Global convention hỗ trợ quá nhiều context | Đổi tên hoặc tag của observation không liên quan | Giới hạn `supportsContext` theo loại context |
-| Predicate trả false ngoài ý muốn | Observation biến thành no-op, không có timer/span | Kiểm thử mọi nhánh và nhớ tất cả predicate phải cho phép |
-| Đưa ID vào low-cardinality key-value | Cardinality metrics tăng mạnh | Chuyển ID sang high-cardinality nếu phù hợp với trace |
-| Mất context khi chạy async | Trace hoặc observation hiện tại không được truyền tiếp | Cấu hình context propagation cho Reactor/executor |
-| Dùng `@Observed` trùng instrumentation tự động | Tạo observation hoặc timer trùng | Tắt một phía hoặc bỏ annotation trùng |
+| Confusing `ObservationRegistry` with `MeterRegistry` | Creates observations without exporting metrics | Check the metrics handler and `MeterRegistry` |
+| Creating a new registry in every service | Observations bypass the Spring Boot-configured registry | Inject a shared `ObservationRegistry` |
+| Registering a handler bean and re-registering it in a customizer | Handler callbacks run twice | Choose a single registration mechanism |
+| Using `ObservationConvention` instead of a global filter | Shared metadata duplicated across multiple conventions | Use `ObservationFilter` for globally applied key-values |
+| Global convention supporting too many contexts | Renames or retags unrelated observations | Restrict `supportsContext` to the target context type |
+| Predicate unexpectedly returning false | Observation turns into a no-op with no timer/span | Test all branches and remember all predicates must allow |
+| Putting IDs into low-cardinality key-values | Metrics cardinality surges | Move IDs to high-cardinality if appropriate for traces |
+| Losing context during async execution | Current trace or observation is not propagated | Configure context propagation for Reactor/executors |
+| Using `@Observed` alongside automatic instrumentation | Creates duplicate observations or timers | Disable one side or remove the duplicate annotation |
 
-## 14. Quy trình tùy biến trong ứng dụng
+## 14. Application Customization Workflow
 
-Khi cần bổ sung thành phần cho ObservationRegistry, hãy thực hiện theo trình tự:
+When adding components to `ObservationRegistry`, follow this sequence:
 
-1. Thêm Spring Boot Actuator và các registry/tracing dependency cần thiết.
-2. Inject `ObservationRegistry` do Spring Boot quản lý vào component instrumentation.
-3. Xác định yêu cầu là xử lý lifecycle, chặn observation, chuẩn hóa tên/tag hay bổ sung metadata chung.
-4. Chọn đúng extension point: `ObservationHandler`, `ObservationPredicate`, `GlobalObservationConvention`, `ObservationFilter` hoặc `ObservationRegistryCustomizer`.
-5. Đăng ký component dưới dạng bean để Spring Boot tự lắp vào registry.
-6. Dùng low-cardinality key-value cho metrics; chỉ dùng high-cardinality key-value cho trace khi thực sự cần.
-7. Cấu hình context propagation nếu observation đi qua thread hoặc reactive pipeline.
-8. Kiểm thử lifecycle và xác nhận timer/span xuất hiện đúng một lần.
-9. Kiểm tra endpoint metrics hoặc trace backend để xác minh dữ liệu thực sự được export.
+1. Add Spring Boot Actuator and required registry/tracing dependencies.
+2. Inject the Spring Boot-managed `ObservationRegistry` into instrumentation components.
+3. Determine whether the requirement is lifecycle handling, observation blocking, name/tag standardization, or global metadata enrichment.
+4. Choose the right extension point: `ObservationHandler`, `ObservationPredicate`, `GlobalObservationConvention`, `ObservationFilter`, or `ObservationRegistryCustomizer`.
+5. Register the component as a bean so Spring Boot automatically wires it into the registry.
+6. Use low-cardinality key-values for metrics; use high-cardinality key-values only for traces when genuinely needed.
+7. Configure context propagation if observations cross threads or reactive pipelines.
+8. Test the lifecycle and verify timers/spans appear exactly once.
+9. Check metrics endpoints or the trace backend to confirm data is actually exported.
 
-Spring Boot cung cấp sẵn `ObservationRegistry` và cơ chế tự đăng ký các thành phần Micrometer Observation. Hãy dùng `ObservationRegistryCustomizer` khi cần cấu hình trực tiếp, còn handler, predicate, global convention và filter có thể được khai báo như bean. Tách đúng trách nhiệm của từng extension point giúp instrumentation nhất quán, tránh trùng lặp và giữ cardinality ở mức kiểm soát trong toàn ứng dụng.
+Spring Boot provides `ObservationRegistry` out of the box along with automatic registration for Micrometer Observation components. Use `ObservationRegistryCustomizer` when direct configuration is needed, while handlers, predicates, global conventions, and filters can be declared as beans. Separating the responsibilities of each extension point keeps instrumentation consistent, avoids duplication, and keeps cardinality controlled across the entire application.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Boot 3.5: Observability](https://docs.spring.io/spring-boot/3.5/reference/actuator/observability.html)
 - [Spring Boot 3.5: ObservationRegistryCustomizer Javadoc](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/actuate/autoconfigure/observation/ObservationRegistryCustomizer.html)

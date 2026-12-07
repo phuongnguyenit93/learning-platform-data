@@ -1,129 +1,129 @@
-# Sensitive Data Scanner và vị trí xử lý dữ liệu
+# Sensitive Data Scanner and Data Processing Locations
 
-Một log chứa định danh khách hàng đã được che trong Log Explorer không chứng minh giá trị gốc chưa từng rời hệ thống của bạn. Để hiểu dữ liệu đã đi đâu, cần biết thành phần nào xử lý nó, xử lý trước hay sau ranh giới gửi ra ngoài, và bản sao nào được tạo trước thời điểm đó.
+A log containing a customer identifier that appears masked in Log Explorer does not prove the original value never left your system. To understand where data traveled, you need to know which component processed it, whether processing happened before or after the outbound boundary, and which copies were created prior to that point.
 
-Sensitive Data Scanner, gọi tắt là SDS, giúp phát hiện các mẫu dữ liệu nhạy cảm và áp dụng hành động được cấu hình. Bài học tập trung vào telemetry trong Datadog, đặc biệt là logs: chọn vị trí xử lý, thiết kế rule có phạm vi rõ ràng và kiểm chứng bằng dữ liệu giả lập. Mục tiêu là giữ các tín hiệu cần cho điều tra lỗi, độ trễ và vận hành, đồng thời giảm dữ liệu không cần thu thập.
+Sensitive Data Scanner, abbreviated SDS, helps detect sensitive data patterns and apply configured actions. This lesson focuses on telemetry in Datadog, especially logs: choosing processing locations, designing clearly scoped rules, and verifying with mock data. The goal is preserving signals needed to investigate errors, latency, and operations while reducing unneeded collection.
 
-Ví dụ xuyên suốt là dịch vụ `checkout-api`. Các giá trị bắt đầu bằng `DEMO-CUSTOMER-` trong bài hoàn toàn giả lập và chỉ để kiểm tra rule; chúng không phải dữ liệu khách hàng hoặc credential thật.
+The running example is the `checkout-api` service. Values starting with `DEMO-CUSTOMER-` in this lesson are completely synthetic and solely for testing rules; they are not real customer data or credentials.
 
-## 1. Trước hết, xác định ranh giới cần bảo vệ
+## 1. First, Identify the Boundary to Protect
 
-Hai yêu cầu sau khác nhau:
+These two requirements differ:
 
-- Giá trị nhạy cảm không được gửi ra khỏi một môi trường đã xác định.
-- Giá trị nhạy cảm không được hiển thị hoặc lưu dưới dạng gốc trong một đích xử lý cụ thể.
+- Sensitive values must not be sent out of a defined environment.
+- Sensitive values must not be displayed or stored in raw form in a specific processing destination.
 
-Yêu cầu thứ nhất đòi hỏi xử lý trước điểm gửi ra ngoài môi trường đó. Yêu cầu thứ hai còn cần xác định đích nào, loại lưu trữ nào và ai được phép truy cập. Một bộ lọc ở giao diện xem dữ liệu không trả lời đầy đủ cho cả hai.
+The first requirement demands processing before the exit point of that environment. The second also requires identifying which destination, which storage type, and who can access it. A UI filter at the viewing layer does not fully answer either requirement.
 
-### 1.1. SDS trên cloud nằm ở đâu?
+### 1.1. Where Does Cloud SDS Sit?
 
-Với SDS trên cloud, telemetry được gửi tới Datadog backend rồi mới được quét/xử lý; dữ liệu đã rời môi trường nguồn. Với logs, xử lý diễn ra trước indexing. Vì vậy, chọn SDS trên cloud không tự đáp ứng yêu cầu “giá trị gốc không rời môi trường nguồn”. [Sensitive Data Scanner](https://docs.datadoghq.com/security/sensitive_data_scanner/).
+With cloud SDS, telemetry is sent to the Datadog backend before being scanned/processed; data has already left the source environment. For logs, processing happens before indexing. Therefore, choosing cloud SDS alone does not satisfy "raw values never leave the source environment." [Sensitive Data Scanner](https://docs.datadoghq.com/security/sensitive_data_scanner/).
 
-Đây là câu hỏi về đường đi của dữ liệu. Mã hóa đường truyền bảo vệ dữ liệu trong lúc truyền nhưng không làm phía nhận trở thành nơi chưa từng nhận giá trị gốc.
+This is a question of data flow. Transport encryption protects data in transit but does not make the receiving side a place that never received the original value.
 
-### 1.2. Một sơ đồ để đọc đúng kiến trúc
+### 1.2. A Diagram to Read the Architecture Accurately
 
 ```mermaid
 flowchart LR
-    subgraph E["Môi trường do nhóm vận hành xác định"]
-        A["Ứng dụng tạo sự kiện"] --> B["stdout / file / collector"]
-        B --> C["Xử lý trước egress nếu có"]
+    subgraph E["Environment defined by operations team"]
+        A["Application creates event"] --> B["stdout / file / collector"]
+        B --> C["Pre-egress processing if present"]
     end
-    C -->|"Ranh giới gửi dữ liệu"| D["Datadog intake"]
-    D --> F["SDS trên cloud nếu cấu hình"]
-    F --> G["Lưu trữ / truy vấn / sử dụng tiếp"]
-    B -. "Một nhánh xuất khác có thể tồn tại" .-> H["Đích khác trong kiến trúc"]
+    C -->|"Data transmission boundary"| D["Datadog intake"]
+    D --> F["Cloud SDS if configured"]
+    F --> G["Storage / query / further use"]
+    B -. "Another export branch may exist" .-> H["Other destination in architecture"]
 ```
 
-Sơ đồ là mô hình giản lược để kiểm kê. Nó không khẳng định mọi hệ thống đều đi qua đúng một Agent hoặc một Worker. Cần thay từng ô bằng thành phần thật, ghi rõ nhánh nào có xử lý và nhánh nào có thể bỏ qua nó.
+This diagram is a simplified model for inventorying. It does not claim every system passes through a single Agent or a single Worker. Substitute each box with actual components, explicitly marking which branches have processing and which might bypass it.
 
-Ví dụ, ứng dụng gửi trực tiếp APM spans tới một đường khác, còn logs đi qua Worker. Xử lý logs ở Worker không chứng minh trường tương tự trong span đã được xử lý. Tương tự, một bản sao log được ship sang đích thứ hai trước bước che dữ liệu không được bảo vệ bởi thay đổi ở nhánh thứ nhất.
+For example, an application sends APM spans directly along another path while logs traverse a Worker. Processing logs in the Worker does not prove similar fields in spans were processed. Similarly, a log copy shipped to a second destination before data masking is unprotected by changes on the first branch.
 
-## 2. So sánh các vị trí xử lý
+## 2. Compare Processing Locations
 
-| Vị trí lựa chọn | Câu hỏi thiết kế cần trả lời | Bằng chứng nên thu thập |
+| Chosen Location | Design Question to Answer | Evidence to Collect |
 | --- | --- | --- |
-| Trong ứng dụng hoặc SDK trước khi phát | Có thể bỏ hẳn trường nào hoặc chỉ ghi thông tin cần cho vận hành? | Event được tạo ra đã đáp ứng thiết kế |
-| Agent/collector tại nguồn | Nguồn nào đi qua cấu hình này, nguồn nào gửi theo đường khác? | Cấu hình được nạp và output của nguồn thử |
-| Observability Pipelines trong hạ tầng | Worker có nằm trước mọi nhánh egress cần bảo vệ không? | Đường route, phiên bản pipeline, output của từng destination |
-| SDS tại Datadog backend | Phạm vi telemetry/rule nào được bật và hành động gì được lưu? | Cấu hình scanner và event thử sau xử lý |
+| Inside application or SDK before emission | Which fields can be omitted entirely or logged solely with operational detail? | Generated events satisfy design |
+| Agent/collector at source | Which sources traverse this config, and which send via other paths? | Loaded config and output of test source |
+| Observability Pipelines in infrastructure | Does the Worker sit upstream of every egress branch needing protection? | Routing path, pipeline version, output of each destination |
+| SDS at Datadog backend | Which telemetry scopes/rules are enabled and what actions are saved? | Scanner config and post-processing test events |
 
-Các hàng là lựa chọn trong kiến trúc; không cần triển khai cả bốn chỉ để hoàn tất một checklist. Chọn theo yêu cầu dữ liệu, khả năng thay ứng dụng, phạm vi nguồn và năng lực vận hành đường thu thập.
+These rows are architectural options; you do not need to deploy all four just to complete a checklist. Choose based on data requirements, ability to modify applications, source scope, and collection pipeline operational capacity.
 
-Observability Pipelines Worker chạy trong hạ tầng của bạn để thu thập, xử lý và route dữ liệu tới các đích. Nếu dùng vị trí này cho kiểm soát trước egress, topology triển khai phải thực sự đặt nó trên đường dữ liệu cần kiểm soát. [Observability Pipelines](https://docs.datadoghq.com/observability_pipelines/).
+Observability Pipelines Worker runs inside your infrastructure to collect, process, and route data to destinations. When using this location for pre-egress control, deployment topology must genuinely place it on the data paths needing control. [Observability Pipelines](https://docs.datadoghq.com/observability_pipelines/).
 
-### 2.1. Ưu tiên giảm dữ liệu từ nơi tạo
+### 2.1. Prioritize Data Reduction Where Data Is Created
 
-Với `checkout-api`, trước khi thiết kế regex, nhóm ứng dụng nên trả lời vì sao event cần một định danh trực tiếp. Để điều tra lỗi thanh toán, có thể chỉ cần mã request kỹ thuật, kết quả và loại lỗi. Một trường không được tạo ra sẽ không xuất hiện trong file tạm hoặc một exporter vô tình chưa cấu hình scanner.
+For `checkout-api`, before designing regexes, the application team should answer why an event needs a direct identifier. To investigate payment errors, a technical request ID, outcome, and error type may suffice. A field never created will not appear in temporary files or an exporter accidentally lacking scanner config.
 
-Đây là quyết định về schema log của ứng dụng, không phải một tùy chọn SDS. Giữ thông tin có mục đích vận hành cụ thể và thống nhất tên trường để người điều tra biết còn dùng được gì sau xử lý.
+This is a decision about application log schemas, not an SDS setting. Keep information with clear operational purposes and standardize field names so investigators know what remains usable after processing.
 
-### 2.2. Kiểm tra cả bản sao trước scanner
+### 2.2. Inspect Copies Upstream of Scanner
 
-Nếu ứng dụng đã ghi raw event vào file rồi Agent mới thay chuỗi khi gửi, file nguồn vẫn là một vị trí cần quản lý. Nếu Worker có buffer hoặc hệ thống có debug dump, hãy xác định nội dung có thể tồn tại ở đó và cơ chế truy cập tương ứng. Không suy ra đặc tính của buffer từ một event đã che trong Datadog.
+If the application writes raw events to a file and the Agent replaces strings when sending, the source file remains a location requiring governance. If a Worker buffers data or the system produces debug dumps, determine what content may exist there and corresponding access controls. Do not infer buffer characteristics from a masked event in Datadog.
 
-Hồ sơ nên nêu rõ điểm kiểm chứng: “output của collector đã thay chuỗi” khác với “không có thành phần nào trong máy nguồn từng giữ raw event”. Chỉ ghi kết luận đúng với bằng chứng đang có.
+Records should state the exact verification point: "collector output replaced the string" differs from "no component on the source host ever held the raw event." Record only conclusions supported by available evidence.
 
-## 3. Phân biệt phát hiện, biến đổi và kiểm soát truy cập
+## 3. Distinguish Detection, Transformation, and Access Control
 
-Ba hoạt động này giải quyết những câu hỏi khác nhau:
+These three activities answer different questions:
 
-| Hoạt động | Câu hỏi được trả lời | Không tự chứng minh |
+| Activity | Question Answered | Does Not Prove by Itself |
 | --- | --- | --- |
-| Phát hiện hoặc gắn nhãn | Có mẫu nào khớp rule trong phạm vi đã quét? | Giá trị gốc đã bị thay thế |
-| Thay thế dữ liệu | Giá trị sau xử lý còn gì? | Mọi nhánh xuất và bản sao cũ đã được xử lý |
-| Giới hạn truy cập | Danh tính nào xem được dữ liệu ở đích? | Dữ liệu gốc chưa từng được gửi tới đích |
+| Detection or tagging | Did any pattern match a rule within scanned scope? | Raw value was replaced |
+| Data replacement | What remains after processing? | All export branches and old copies were processed |
+| Access restriction | Which identities can view data at destination? | Raw data was never sent to destination |
 
-Một event có tag `sensitive_data` vẫn cần đọc cấu hình hành động. Không kết luận dữ liệu đã được redact chỉ vì thấy finding hoặc nhãn cảnh báo.
+An event carrying a `sensitive_data` tag still requires reading the action configuration. Do not conclude data was redacted simply upon seeing a finding or alert label.
 
-### 3.1. Hành động khi khớp rule
+### 3.1. Actions on Rule Match
 
-SDS processor của Observability Pipelines hỗ trợ redact, partially redact và hash. Redact thay toàn bộ phần khớp; partial redact thay một phần; hash thay bằng một định danh. Những thao tác này không thể đảo ngược bằng hành động unmask. [Sensitive Data Scanner Processor](https://docs.datadoghq.com/observability_pipelines/processors/sensitive_data_scanner/).
+Observability Pipelines' SDS processor supports redact, partially redact, and hash. Redact replaces the entire match; partial redact replaces a portion; hash replaces with an identifier. These operations cannot be reversed via an unmask action. [Sensitive Data Scanner Processor](https://docs.datadoghq.com/observability_pipelines/processors/sensitive_data_scanner/).
 
-| Lựa chọn thiết kế | Kết quả minh họa | Đánh đổi trong điều tra |
+| Design Option | Illustrative Result | Investigation Trade-off |
 | --- | --- | --- |
-| Redact toàn bộ | `DEMO-CUSTOMER-0042` thành `[customer_removed]` | Không còn phân biệt hai giá trị gốc từ trường đó |
-| Partial redact | Giữ lại một phần đã được quyết định trước | Vẫn lộ phần được giữ, cần có lý do sử dụng |
-| Hash | Dùng một giá trị thay thế do cơ chế hash tạo ra | Có thể giữ khả năng liên kết; cần đánh giá có cần điều đó không |
-| Chỉ phát hiện | Event không bị thay theo thiết kế quan sát | Phải xử lý quyền truy cập và dữ liệu gốc phù hợp |
+| Full redact | `DEMO-CUSTOMER-0042` becomes `[customer_removed]` | Can no longer distinguish two raw values from that field |
+| Partial redact | Keep a predetermined portion | Still exposes retained portion, needs usage justification |
+| Hash | Use a replacement value generated by hash mechanism | May preserve linkability; evaluate whether needed |
+| Detection only | Event unchanged per observation design | Must manage access permissions and source data appropriately |
 
-Các đầu ra trong bảng là mục tiêu thiết kế, không mô phỏng thuật toán hash của Datadog. Không tự điền một digest giả rồi coi đó là kết quả kiểm thử sản phẩm.
+Outputs in the table are design targets, not simulations of Datadog's hashing algorithm. Do not invent a mock digest and treat it as a product test result.
 
-Hash không đồng nghĩa dữ liệu đã trở nên vô danh trong mọi ngữ cảnh. Nếu cùng giá trị tạo được cùng định danh trong phạm vi đang dùng, người nhận có thể tiếp tục liên kết hoạt động. Dữ liệu có ít giá trị có thể đoán cũng cần được đánh giá riêng. Chọn hash vì có nhu cầu phân tích đã xác định, không vì muốn giữ toàn bộ khả năng nối dữ liệu mà bỏ qua câu hỏi quyền truy cập.
+Hashing does not mean data becomes anonymous in every context. If identical values generate identical identifiers within the active scope, recipients can continue correlating activity. Data with small guessable value spaces also needs separate assessment. Choose hashing for a defined analytical need, not to keep full linkability while skipping access control questions.
 
-### 3.2. Mask có thể unmask khác với redact
+### 3.2. Reversible Masking Differs from Redaction
 
-Với hành động Mask của SDS, người có quyền `Data Scanner Unmask` có thể xem lại dữ liệu qua khả năng unmask được hỗ trợ trong Datadog. Tài liệu hiện mô tả việc này cho indexed logs, APM spans và RUM events; không suy rộng sang mọi sản phẩm hoặc mọi đường truy cập. [Manage Sensitive Logs Data Access — Mask action](https://docs.datadoghq.com/logs/guide/manage-sensitive-logs-data-access/#mask-action).
+With SDS's Mask action, users holding `Data Scanner Unmask` permission can view data back through supported unmasking in Datadog. Current documentation describes this for indexed logs, APM spans, and RUM events; do not extrapolate to every product or access path. [Manage Sensitive Logs Data Access — Mask action](https://docs.datadoghq.com/logs/guide/manage-sensitive-logs-data-access/#mask-action).
 
-Vì thế, “nhìn như bị che” là bằng chứng không đủ để khẳng định giá trị không còn khả năng được xem lại. Với credential thật đã lọt vào telemetry, cần xử lý vòng đời credential và phạm vi lộ; che cách hiển thị không làm khóa mất hiệu lực.
+Therefore, "looks masked" is insufficient evidence to assert the value can never be viewed again. For real credentials leaked into telemetry, address credential lifecycle and exposure scope; masking display does not invalidate the key.
 
-Tên `mask_sequences` của Agent được dùng cho quy tắc thay chuỗi khi thu thập logs. Không đồng nhất tên đó với hành động Mask có quyền unmask của SDS trên cloud. Đọc cơ chế và output thực tế, không chỉ đọc chữ “mask”.
+The Agent's `mask_sequences` name is used for string-replacement rules during log collection. Do not equate that name with cloud SDS's unmaskable Mask action. Read the actual mechanism and output, not just the word "mask."
 
-## 4. Thiết kế phạm vi quét trước khi chọn regex
+## 4. Design Scanning Scope Before Choosing Regexes
 
-Một rule có thể đúng với mẫu thử nhưng không bảo vệ được đường dữ liệu vì group không chọn đúng event, sản phẩm chưa bật hoặc trường nhạy cảm nằm ngoài tập attributes được quét.
+A rule may work on test samples yet fail to protect a data path because the group selects the wrong events, the product is not enabled, or sensitive fields sit outside scanned attributes.
 
-Với SDS cho telemetry trên cloud, scanning group chọn dữ liệu bằng query và sản phẩm; scanning rule xác định mẫu cùng hành động. Group mới tạo mặc định chưa được bật. Khi dùng chế độ sampling dữ liệu, không thể chọn các hành động obfuscate; để biến đổi các mẫu khớp, phải quét toàn bộ dữ liệu khớp query của group. [Set Up Sensitive Data Scanner for Telemetry Data](https://docs.datadoghq.com/security/sensitive_data_scanner/setup/telemetry_data/).
+With cloud SDS for telemetry, scanning groups select data via query and product; scanning rules define patterns and actions. Newly created groups are disabled by default. When using data sampling mode, obfuscation actions cannot be selected; to transform matches, you must scan all data matching the group's query. [Set Up Sensitive Data Scanner for Telemetry Data](https://docs.datadoghq.com/security/sensitive_data_scanner/setup/telemetry_data/).
 
-### 4.1. Hồ sơ rule minh họa
+### 4.1. Illustrative Rule Record
 
 ```text
-Tên thiết kế: redact-demo-customer-ref
-Môi trường thử: lab
-Service thử: checkout-api
-Đường dữ liệu: logs của nguồn được liệt kê trong bài thực hành
-Loại mẫu: định danh giả lập DEMO-CUSTOMER- và bốn chữ số
-Hành động dự kiến: thay toàn bộ phần khớp bằng [customer_removed]
-Điểm áp dụng: phải ghi rõ cloud hoặc trước egress
-Owner: nhóm quản lý đường thu thập thử nghiệm
-Bằng chứng: input/output có case ID, phạm vi đã quét, kết quả
+Design name: redact-demo-customer-ref
+Test environment: lab
+Test service: checkout-api
+Data path: logs from sources listed in exercise
+Pattern type: mock identifier DEMO-CUSTOMER- and four digits
+Expected action: replace entire match with [customer_removed]
+Enforcement point: must explicitly state cloud or pre-egress
+Owner: team managing test collection path
+Evidence: input/output with case ID, scanned scope, result
 ```
 
-Không đưa chuỗi nhạy cảm thật vào tên rule, replacement text hoặc tag. Một nhãn dùng để thống kê chỉ cần mô tả loại dữ liệu, không cần mang giá trị đã phát hiện.
+Do not put real sensitive strings into rule names, replacement text, or tags. A label used for statistics only needs to describe the data category, not carry the detected value.
 
-### 4.2. Một event có thể chứa nhiều bản sao
+### 4.2. One Event Can Hold Multiple Copies
 
-Ví dụ giả lập trước xử lý:
+Mock example before processing:
 
 ```json
 {
@@ -140,65 +140,65 @@ Ví dụ giả lập trước xử lý:
 }
 ```
 
-Nếu chỉ thay `message`, trường `customer.ref` và `request_path` vẫn có bản sao. Nếu chỉ scan trường structured, chuỗi trong message có thể còn nguyên. Lập danh sách vị trí thay vì xem một ô đã che trong Explorer là kết quả cho cả event.
+If you replace only `message`, `customer.ref` and `request_path` still carry copies. If you scan only structured fields, the string in `message` may remain intact. List all locations instead of treating one masked cell in Explorer as the result for the entire event.
 
-Ở môi trường thử, mục tiêu có thể là xóa cả ba lần xuất hiện của định danh giả lập, giữ `request_id`, `error_type` và `service` để điều tra. Đây là một tiêu chí kiểm chứng cụ thể: có thể đối chiếu input/output và ghi trường nào được giữ có chủ đích.
+In the test environment, the goal may be removing all three occurrences of the mock identifier while keeping `request_id`, `error_type`, and `service` for investigation. This gives a concrete verification criterion: you can compare input/output and record which fields were intentionally preserved.
 
-### 4.3. Kiểu dữ liệu cũng nằm trong phạm vi
+### 4.3. Data Types Are Also Part of Scope
 
-Tài liệu cloud SDS nêu không scan giá trị kiểu integer, float hoặc double; chuỗi số dưới dạng string được scan. Với APM, đối tượng được quét là các giá trị span attributes; với RUM/events là event attribute values. Cần đối chiếu đúng loại dữ liệu của sản phẩm, không coi cấu hình quét logs là bảo vệ mọi payload. [Telemetry data overview](https://docs.datadoghq.com/security/sensitive_data_scanner/setup/telemetry_data/#overview).
+Cloud SDS documentation notes it does not scan integer, float, or double values; numeric strings are scanned. For APM, scanned targets are span attribute values; for RUM/events, they are event attribute values. Cross-check each product's exact data types rather than treating log scanning config as protection for all payloads. [Telemetry data overview](https://docs.datadoghq.com/security/sensitive_data_scanner/setup/telemetry_data/#overview).
 
-Vì vậy, một phép thử chỉ dùng string không đủ để kết luận về trường cùng tên đang được ứng dụng khác ghi dưới dạng số. Với trường không cần thu thập, loại bỏ từ schema ứng dụng là một phương án cần xem xét thay vì chỉ đổi kiểu để một scanner có thể đọc được.
+Thus, a test using only strings cannot establish conclusions about a similarly named field logged numerically by another application. For fields not needing collection, removing them from the application schema should be considered instead of merely changing types so a scanner can read them.
 
-### 4.4. Đừng làm phạm vi hẹp thành khoảng trống không ai biết
+### 4.4. Do Not Turn a Narrow Scope into an Unnoticed Gap
 
-Query minh họa `env:lab service:checkout-api` giúp thử nghiệm trên luồng xác định. Khi áp dụng cho phạm vi khác, phải liệt kê service/env/nguồn cần được bảo vệ và kiểm tra event thiếu tag, tag sai hoặc service mới.
+The illustrative query `env:lab service:checkout-api` helps test on a defined flow. When applying to other scopes, list every service/env/source needing protection and check events with missing tags, wrong tags, or new services.
 
-Một rule không khớp event ngoài query là đúng theo cấu hình; đó vẫn có thể là thiếu sót của thiết kế. Phân biệt “scanner không tìm thấy mẫu” với “event chưa được scan”.
+A rule ignoring events outside its query behaves as configured; that can still represent a design gap. Distinguish "scanner found no pattern" from "event was not scanned."
 
-## 5. Chọn library rule và xây custom rule có giới hạn rõ ràng
+## 5. Choose Library Rules and Build Custom Rules with Clear Limits
 
-Library của Datadog có các rule phát hiện những mẫu phổ biến và các keywords đề xuất. Cần xem cột nguồn dữ liệu được hỗ trợ của từng rule, không mặc định một rule có mặt ở một sản phẩm sẽ dùng được ở mọi sản phẩm khác. [Sensitive Data Scanner Library Rules](https://docs.datadoghq.com/security/sensitive_data_scanner/scanning_rules/library_rules/).
+Datadog's library includes rules detecting common patterns and suggested keywords. Check the supported data sources column for each rule rather than assuming a rule present in one product works across all others. [Sensitive Data Scanner Library Rules](https://docs.datadoghq.com/security/sensitive_data_scanner/scanning_rules/library_rules/).
 
-Bắt đầu từ nhu cầu dữ liệu: loại định danh nào có thể xuất hiện, có những cách biểu diễn nào và cần giữ lại thông tin gì. Sau đó chọn library rule phù hợp hoặc viết rule cho định dạng riêng.
+Start from data requirements: which identifier types may appear, what representations exist, and what information must remain. Then choose matching library rules or write custom rules for proprietary formats.
 
-### 5.1. Một regex chỉ phục vụ ví dụ giả lập
+### 5.1. A Regex Serving Only the Mock Example
 
-Mẫu:
+Pattern:
 
 ```regex
 \bDEMO-CUSTOMER-[0-9]{4}\b
 ```
 
-Nó nhằm khớp prefix cố định cùng đúng bốn chữ số trong bộ dữ liệu thử của bài. Nó không phải một bộ phát hiện định danh khách hàng tổng quát.
+It aims to match a fixed prefix with exactly four digits in the lesson's test dataset. It is not a general-purpose customer identifier detector.
 
-Custom rule của SDS hỗ trợ một tập con cú pháp PCRE2. Kiểm tra regex trong công cụ test của đúng nơi sẽ chạy, thay vì suy từ kết quả của một thư viện regex khác. [Sensitive Data Scanner Custom Rules](https://docs.datadoghq.com/security/sensitive_data_scanner/scanning_rules/custom_rules/).
+SDS custom rules support a subset of PCRE2 syntax. Test regexes in the testing tool of the exact runtime environment rather than inferring from another regex library's results. [Sensitive Data Scanner Custom Rules](https://docs.datadoghq.com/security/sensitive_data_scanner/scanning_rules/custom_rules/).
 
-| Case thử | Input giả lập | Kỳ vọng của rule ví dụ |
+| Test Case | Mock Input | Expectation for Example Rule |
 | --- | --- | --- |
-| Giá trị ở dạng standalone | `DEMO-CUSTOMER-0042` | Khớp và thay toàn bộ |
-| Giá trị trong message | `failed: DEMO-CUSTOMER-0042` | Khớp phần định danh |
-| Hai lần xuất hiện | `DEMO-CUSTOMER-0042 DEMO-CUSTOMER-0101` | Cả hai lần được xử lý |
-| Số chưa đủ độ dài | `DEMO-CUSTOMER-042` | Không khớp theo định dạng ví dụ |
-| Khác chữ hoa/thường | `demo-customer-0042` | Không khớp với rule đang viết |
-| Prefix khác | `DEMO-ORDER-0042` | Không khớp |
-| Trường không chứa định danh | `payment_timeout` | Không bị thay |
+| Standalone value | `DEMO-CUSTOMER-0042` | Matches and replaces whole string |
+| Value inside message | `failed: DEMO-CUSTOMER-0042` | Matches identifier portion |
+| Two occurrences | `DEMO-CUSTOMER-0042 DEMO-CUSTOMER-0101` | Both occurrences processed |
+| Too few digits | `DEMO-CUSTOMER-042` | Does not match example format |
+| Different casing | `demo-customer-0042` | Does not match rule as written |
+| Different prefix | `DEMO-ORDER-0042` | Does not match |
+| Field without identifier | `payment_timeout` | Untouched |
 
-Nếu hệ thống thật dùng chữ thường, số dài hơn hoặc ký tự Unicode, không xem các case “không khớp” trên là thành công về bảo vệ dữ liệu. Chúng cho biết giới hạn của rule, là đầu vào để sửa yêu cầu hoặc xử lý từ nguồn.
+If real systems use lowercase, longer numbers, or Unicode characters, do not treat those "no match" cases above as data protection success. They indicate rule limitations—inputs to revise requirements or fix at the source.
 
-### 5.2. False positive và false negative
+### 5.2. False Positives and False Negatives
 
-False positive là match mà mục tiêu của bạn không muốn xử lý; false negative là dữ liệu cần xử lý nhưng bị bỏ sót. Một regex quá rộng có thể làm mất mã lỗi hoặc thông tin phục vụ điều tra. Một regex quá hẹp có thể bỏ qua cách viết mới của cùng loại dữ liệu.
+A false positive is a match your goal did not want processed; a false negative is data needing processing that was missed. An overly broad regex can erase error codes or investigation details. An overly narrow regex can miss new representations of the same data type.
 
-Thêm keywords hoặc exclusions là một thay đổi về điều kiện nhận diện. Sau mỗi thay đổi, chạy lại cả case cần khớp và case cần giữ nguyên. Không giảm số finding rồi kết luận chất lượng tăng nếu chưa biết dữ liệu cần bảo vệ có bị bỏ sót không.
+Adding keywords or exclusions changes detection conditions. After every change, re-run both must-match and must-preserve cases. Do not reduce finding counts and conclude quality improved without knowing whether protected data is being missed.
 
-Đừng dùng credential thật đang hoạt động để “test detector”. Dùng bộ dữ liệu tổng hợp đã biết kỳ vọng, hoặc mẫu đã được xử lý theo quy trình của tổ chức; tránh tạo thêm đường lộ qua màn hình test, screenshot và ticket.
+Do not use live active credentials to "test detectors." Use a synthetic dataset with known expectations, or sanitized samples handled per organizational procedure; avoid creating additional exposure via test screens, screenshots, and tickets.
 
-## 6. Ví dụ che chuỗi tại Agent trước khi gửi logs
+## 6. Example Masking Strings at the Agent Before Sending Logs
 
-Agent hỗ trợ `log_processing_rules` với loại `mask_sequences` để thay các chuỗi khớp bằng `replace_placeholder`. Cú pháp regex ở Agent theo Go regexp; nó khác với việc chọn action trong cloud SDS. Nhiều processing rules của Agent được áp dụng tuần tự trên kết quả trước đó. [Advanced Log Collection Configurations](https://docs.datadoghq.com/agent/logs/advanced_log_collection/).
+The Agent supports `log_processing_rules` of type `mask_sequences` to replace matching strings with `replace_placeholder`. Agent regex syntax follows Go regexp; it differs from choosing actions in cloud SDS. Multiple Agent processing rules apply sequentially to prior results. [Advanced Log Collection Configurations](https://docs.datadoghq.com/agent/logs/advanced_log_collection/).
 
-Trích đoạn YAML minh họa cho một nguồn file trong môi trường thử Linux, sau khi đã thiết lập log collection:
+Illustrative YAML snippet for a file source in a Linux test environment after log collection is set up:
 
 ```yaml
 logs:
@@ -213,68 +213,68 @@ logs:
         replace_placeholder: '[customer_removed]'
 ```
 
-Đây là cấu hình ví dụ cho nguồn chỉ định, không phải chỉ thị ghi vào máy đang vận hành. Cần đặt đúng file cấu hình integration/collection, xác nhận Agent hỗ trợ và kiểm tra nó đã nạp cấu hình trong môi trường thử.
+This is an example config for a specified source, not an instruction to paste onto live operational machines. Place it in the exact integration/collection config file, confirm Agent support, and verify it loaded in a test environment.
 
-Input giả lập trong file:
+Mock input in file:
 
 ```text
 level=error request_id=demo-req-017 customer_ref=DEMO-CUSTOMER-0042 error_type=payment_timeout
 ```
 
-Output mong đợi ở đường gửi sau rule:
+Expected output along the outbound path after the rule:
 
 ```text
 level=error request_id=demo-req-017 customer_ref=[customer_removed] error_type=payment_timeout
 ```
 
-Kết quả đó chưa chứng minh file nguồn được sửa. Ứng dụng tạo file trước bước collection; nếu mục tiêu không cho raw event tồn tại trong file, phải đổi cách ứng dụng tạo log hoặc đặt kiểm soát trước vị trí đó.
+That result does not prove the source file was modified. The application creates the file before collection; if the goal forbids raw events from existing in the file, you must change how the application logs or place controls upstream of that point.
 
-Nếu đóng gói cấu hình vào JSON annotation/label, cần escape theo lớp định dạng của JSON; không copy nguyên chuỗi YAML rồi giả định hai định dạng giống nhau. Đồng thời kiểm tra nguồn container/file thật có dùng rule này, tránh sửa một cấu hình mà Agent không đọc.
+When packaging config into JSON annotations/labels, escape according to the JSON formatting layer; do not copy raw YAML strings assuming both formats match. Also confirm the actual container/file source uses this rule to avoid editing a config the Agent does not read.
 
-## 7. Ví dụ đặt SDS trong Observability Pipelines
+## 7. Example Placing SDS in Observability Pipelines
 
-Dùng Worker trước điểm gửi dữ liệu khi cần xử lý logs tại hạ tầng. Vẽ đường thực tế của từng source và destination, sau đó đặt processor ở phần mà các luồng cần bảo vệ đều đi qua.
+Use a Worker upstream of the outbound boundary when logs must be processed in infrastructure. Map actual paths of each source and destination, then place the processor where all flows needing protection traverse.
 
 ```mermaid
 flowchart LR
-    A["Log sources đã kiểm kê"] --> B["Parse cần thiết"]
-    B --> C["SDS: xử lý trường đã xác định"]
-    C --> D["Route ra các đích"]
+    A["Inventoried log sources"] --> B["Required parsing"]
+    B --> C["SDS: process defined fields"]
+    C --> D["Route to destinations"]
     D --> E["Datadog"]
-    D --> F["Đích lưu trữ khác"]
+    D --> F["Other storage destination"]
 ```
 
-Đây là topology thiết kế cho ví dụ, không phải khẳng định thứ tự mặc định của mọi pipeline. Nếu có nhánh rẽ trước C, nhánh đó cần kiểm soát riêng.
+This is a design topology for the example, not a statement about default ordering in every pipeline. If any branch splits before C, that branch needs separate control.
 
-Các processor groups được thực thi từ trên xuống và filter quyết định event nào được processor xử lý. Thứ tự quan trọng vì các bước sau nhìn thấy kết quả của bước trước. [Observability Pipelines Processors](https://docs.datadoghq.com/observability_pipelines/processors/).
+Processor groups execute top-to-bottom, and filters decide which events a processor handles. Ordering matters because later steps see earlier results. [Observability Pipelines Processors](https://docs.datadoghq.com/observability_pipelines/processors/).
 
-Với SDS processor, event không khớp filter vẫn đi tới bước tiếp theo; filter của processor không tự drop những event đó. Khi chọn excluded attributes, còn có hành vi đặc biệt: nếu giá trị khớp ở attribute được loại trừ cũng có ở attribute đang scan trong cùng event, match có thể bị bỏ theo cơ chế false-positive. Cần thử đúng trường hợp hoặc dùng Specific Attributes khi phù hợp. [Sensitive Data Scanner Processor](https://docs.datadoghq.com/observability_pipelines/processors/sensitive_data_scanner/).
+With the SDS processor, events not matching the filter still pass to the next step; the processor filter does not automatically drop those events. When selecting excluded attributes, there is also specific behavior: if a matching value in an excluded attribute also appears in a scanned attribute within the same event, the match may be ignored by false-positive logic. Test the exact case or use Specific Attributes when appropriate. [Sensitive Data Scanner Processor](https://docs.datadoghq.com/observability_pipelines/processors/sensitive_data_scanner/).
 
-Trong ví dụ ba bản sao `DEMO-CUSTOMER-0042`, không được tự loại `customer.ref` rồi chỉ nhìn vào `message`. Đặt một case kiểm thử tái hiện đúng cấu hình fields đã chọn, đọc output cả event và xác nhận từng bản sao đã đạt kỳ vọng.
+In the three-copy `DEMO-CUSTOMER-0042` example, do not exclude `customer.ref` and look only at `message`. Build a test case reproducing the exact selected fields config, read full event output, and confirm every copy meets expectations.
 
-Một pipeline có biểu tượng SDS chưa đủ để kết luận toàn bộ output sạch. Bằng chứng phải gắn với source, filter, trường, rule, action, thứ tự và destination.
+A pipeline showing an SDS icon is not sufficient to conclude all output is clean. Evidence must tie to source, filter, fields, rule, action, order, and destination.
 
-## 8. Kiểm chứng kết quả trên đường dữ liệu thật
+## 8. Verify Results on the Real Data Path
 
-Một bộ test regex trong giao diện giúp kiểm tra điều kiện match. Một lần gửi event giả lập qua source thật giúp kiểm tra thêm cấu hình được nạp, route, vị trí scan và output. Hai phép thử bổ sung cho nhau.
+A regex tester in the UI checks match conditions. Sending mock events through a real source additionally checks loaded config, routing, scan location, and output. The two tests complement each other.
 
-### 8.1. Tách kiểm thử rule và kiểm thử đường đi
+### 8.1. Separate Rule Testing from Path Testing
 
-Quy trình đề xuất cho môi trường riêng:
+Suggested procedure for an isolated environment:
 
-1. Lập sơ đồ source, collector/Worker, điểm egress và mọi destination.
-2. Chọn vị trí xử lý phù hợp với yêu cầu đã ghi.
-3. Kiểm tra rule bằng các case giả lập cần khớp và cần giữ nguyên.
-4. Đưa cấu hình vào consumer thử và xác nhận bản cấu hình đang có hiệu lực.
-5. Gửi các event có case ID riêng qua đúng source đó.
-6. Đọc event sau bước xử lý và ở từng destination trong phạm vi cần kiểm chứng.
-7. Đối chiếu cả trường bị thay, trường được giữ và event ngoài phạm vi.
+1. Map sources, collectors/Workers, egress points, and all destinations.
+2. Select processing location matching documented requirements.
+3. Test rules using mock must-match and must-preserve cases.
+4. Deploy config to a test consumer and confirm active effective config.
+5. Send events with distinct case IDs through that exact source.
+6. Read events post-processing and at every destination in verification scope.
+7. Cross-check replaced fields, preserved fields, and out-of-scope events.
 
-Không dùng kết quả của event cũ để đánh giá rule mới. Ghi thời điểm gửi và case ID để phân biệt dữ liệu trước/sau thay đổi, đồng thời kiểm tra đúng time range và filter khi truy vấn.
+Do not use old event results to evaluate a new rule. Record send timestamps and case IDs to separate pre/post-change data, and check exact time ranges and filters when querying.
 
-### 8.2. Output mong đợi cho ví dụ nhiều bản sao
+### 8.2. Expected Output for the Multi-Copy Example
 
-Với mục tiêu thay cả ba lần xuất hiện ở ví dụ trước, event sau xử lý cần có dạng tương đương:
+With the goal of replacing all three occurrences in the earlier example, post-processing events should resemble:
 
 ```json
 {
@@ -291,126 +291,126 @@ Với mục tiêu thay cả ba lần xuất hiện ở ví dụ trước, event 
 }
 ```
 
-Đây là kết quả kỳ vọng của bài thực hành, chưa phải bằng chứng hệ thống nào đã chạy. Người thực hành phải tự đối chiếu event nhận được với tiêu chí.
+This is an expected outcome for the exercise, not proof any system has already executed it. Practitioners must compare received events against criteria themselves.
 
-Giữ `request_id` giúp nối log với các tín hiệu điều tra theo thiết kế ứng dụng. Nó cũng cần được chọn sao cho không mang định danh nhạy cảm mà bạn vừa bỏ ở trường khác. Nếu một mã request được xây từ email hoặc số tài khoản, thay tên trường không loại bỏ vấn đề dữ liệu.
+Preserving `request_id` helps correlate logs with investigation signals per application design. It must also be chosen not to carry sensitive identifiers just removed from other fields. If a request ID is built from an email or account number, renaming the field does not eliminate the data issue.
 
-### 8.3. Ma trận tối thiểu để tránh kết luận quá rộng
+### 8.3. Minimal Matrix to Avoid Overly Broad Conclusions
 
-| Chiều kiểm tra | Case giả lập cần có | Điều cần xác nhận |
+| Check Dimension | Required Mock Case | What to Confirm |
 | --- | --- | --- |
-| Scope event | Đúng env/service và một event ngoài scope | Event nào thực sự đi vào scanner |
-| Scope trường | Message, nested attribute, URL/path | Từng bản sao được xử lý đúng |
-| Kiểu dữ liệu | Chuỗi, số, null hoặc trường không tồn tại | Không suy từ một kiểu sang kiểu khác |
-| Biểu diễn | Chữ hoa/thường, nhiều lần xuất hiện, độ dài khác | Giới hạn regex được ghi rõ |
-| Route | Mỗi source/destination trong phạm vi | Không có nhánh bỏ qua bước kiểm soát |
-| Thời điểm | Event trước và sau cấu hình có hiệu lực | Không nhầm dữ liệu lịch sử với rule mới |
-| Quyền truy cập | Người xem thường và người có quyền đặc biệt nếu dùng Mask | Đúng hành vi xem lại được chấp nhận |
-| Giá trị điều tra | Mã request, loại lỗi, service và thông tin cần giữ | Không làm mất khả năng chẩn đoán đã yêu cầu |
+| Event scope | Exact env/service and one out-of-scope event | Which events actually enter scanner |
+| Field scope | Message, nested attribute, URL/path | Each copy processed properly |
+| Data type | String, number, null, or missing field | Do not infer from one type to another |
+| Representation | Casing, multiple occurrences, varying lengths | Regex limits documented clearly |
+| Routing | Each in-scope source/destination | No branch bypassing control step |
+| Timing | Events before and after config takes effect | Do not mistake historical data for new rule |
+| Access permissions | Normal viewer and special-role viewer if using Mask | Review behavior accepted |
+| Investigation value | Request ID, error type, service, and needed details | Required diagnostic ability preserved |
 
-Không cần ghi dữ liệu nhạy cảm thật để xây ma trận. Mỗi case có thể dùng mẫu giả lập kèm mô tả kỳ vọng. Lưu bằng chứng theo case ID và output đã được kiểm soát; tránh đưa raw event thật vào tài liệu test.
+You do not need real sensitive data to build the matrix. Each case can use synthetic samples paired with expected descriptions. Save evidence by case ID and controlled output; avoid putting raw real events into test docs.
 
-## 9. Quản lý quyền và vận hành cảnh báo
+## 9. Manage Permissions and Alert Operations
 
-Quyền xem kết quả, chỉnh cấu hình scanner và unmask là những quyền khác nhau: `data_scanner_read`, `data_scanner_write`, `data_scanner_unmask`. Người điều tra finding không vì thế cần quyền thay rule hoặc xem lại mọi giá trị bị mask. [Recommended Secure Configuration](https://docs.datadoghq.com/account_management/guide/secure-configuration/).
+Permissions to view results, edit scanner config, and unmask are distinct: `data_scanner_read`, `data_scanner_write`, `data_scanner_unmask`. Someone triaging findings does not thereby need permission to alter rules or unmask all masked values. [Recommended Secure Configuration](https://docs.datadoghq.com/account_management/guide/secure-configuration/).
 
-Hồ sơ vận hành nên nêu ai chịu trách nhiệm cho nguồn phát, ai sửa đường thu thập và ai nhận finding. Một nhóm sở hữu schema log cần biết vì sao rule xuất hiện, để có thể sửa nguồn thay vì để scanner gánh một lỗi logging lâu dài.
+Operational records should note who is accountable for the emitting source, who fixes collection paths, and who receives findings. Teams owning log schemas need to know why a rule fired so they can fix the source rather than letting the scanner carry a permanent logging bug.
 
-### 9.1. Cảnh báo gắn với hành động xử lý
+### 9.1. Alerts Tied to Remediation Actions
 
-Đối với log findings, Datadog hiện khuyến nghị security notification rules từ Findings explorer hoặc finding panel. Với APM/RUM, tài liệu hướng dẫn monitor theo tags SDS thêm vào. Notifications cho log findings chứa ngữ cảnh và liên kết tới finding, không có log samples. [Create Alerts for Sensitive Data](https://docs.datadoghq.com/security/sensitive_data_scanner/guide/create-alerts-for-sensitive-data/).
+For log findings, Datadog currently recommends security notification rules from Findings explorer or the finding panel. For APM/RUM, documentation guides monitoring on SDS-added tags. Notifications for log findings include context and a link to the finding, without log samples. [Create Alerts for Sensitive Data](https://docs.datadoghq.com/security/sensitive_data_scanner/guide/create-alerts-for-sensitive-data/).
 
-Một thông báo thiết kế cho nhóm vận hành có thể gồm:
+An operations team notification design could include:
 
 ```text
-Có finding dữ liệu cần xử lý trong phạm vi đã đăng ký.
-Service / environment / rule / khoảng thời gian: lấy từ ngữ cảnh finding.
-Owner: nhóm chịu trách nhiệm source và đường thu thập tương ứng.
-Thao tác đầu: xác nhận đây là dữ liệu thật hay mẫu thử, tìm nguồn phát,
-kiểm tra hành động scanner và đánh giá những nơi đã nhận dữ liệu.
-Bằng chứng trao đổi: liên kết finding và ID; không sao chép giá trị nhạy cảm.
+Data finding requiring action within registered scope.
+Service / environment / rule / time range: taken from finding context.
+Owner: team accountable for the corresponding source and collection path.
+First action: confirm real data vs. test sample, locate source,
+check scanner action, and assess places that already received data.
+Communication evidence: finding link and ID; do not copy sensitive values.
 ```
 
-Không tự thêm raw sample vào một kênh có nhiều người đọc chỉ để làm thông báo dễ thấy hơn. Khả năng điều tra nên đến từ liên kết và quyền truy cập phù hợp.
+Do not manually add raw samples into broadly readable channels just to make notifications more prominent. Investigation access should come through links and appropriate permissions.
 
-### 9.2. Số finding bằng không chưa chứng minh độ bao phủ
+### 9.2. Zero Findings Does Not Prove Coverage
 
-Không có match có thể do nguồn không phát mẫu, rule không phù hợp, query chọn sai, group bị tắt, đường dữ liệu bỏ qua scanner hoặc bộ lọc tìm kiếm đang loại finding. Để phân biệt, cần biết có bao nhiêu dữ liệu đi vào phạm vi và case giả lập đã qua bước kiểm soát chưa.
+Zero matches may result from sources not emitting patterns, ill-fitting rules, wrong queries, disabled groups, data paths bypassing scanner, or search filters excluding findings. To distinguish these, know how much data enters scope and whether mock cases passed through the control step.
 
-Theo dõi thay đổi schema, service/env, nguồn gửi mới và phiên bản cấu hình. Một rule từng đúng vẫn có thể bỏ sót khi một phiên bản ứng dụng chuyển định danh từ message sang một attribute mới.
+Track schema changes, service/env changes, new sending sources, and config versions. A once-working rule can still miss data when an app version moves an identifier from `message` into a new attribute.
 
-Nếu có yêu cầu giám sát tính hoạt động của đường quét, thiết kế event kiểm tra giả lập theo lịch được quản lý và một dấu hiệu nhận được ở đích. Nó chỉ xác minh những đường/case đã chọn, không chứng minh mọi dữ liệu thực tế đã được phân loại đầy đủ.
+If monitoring scan path liveness is required, design synthetic check events on a managed schedule with a signal received at destination. That verifies only chosen paths/cases, not that all real data is fully classified.
 
-## 10. Dữ liệu đã gửi trước khi thêm rule cần xử lý riêng
+## 10. Data Sent Before Adding Rules Needs Separate Handling
 
-Thêm một rule cho luồng mới không phải bằng chứng dữ liệu đã có trong các hệ thống khác được thay thế. Hướng dẫn của Datadog yêu cầu xác định phạm vi, sửa nguồn phía trước và xử lý dữ liệu đã gửi; những vị trí cần kiểm tra có thể gồm indexes, archives và notification có log samples. [Manage Sensitive Logs Data Access](https://docs.datadoghq.com/logs/guide/manage-sensitive-logs-data-access/).
+Adding a rule for new streams does not prove existing data in other systems was replaced. Datadog guidance requires identifying scope, fixing upstream sources, and handling already-sent data; places to check can include indexes, archives, and notifications containing log samples. [Manage Sensitive Logs Data Access](https://docs.datadoghq.com/logs/guide/manage-sensitive-logs-data-access/).
 
-Một hồ sơ xử lý nên ghi:
+A handling record should capture:
 
-- Khoảng thời gian sự kiện và phiên bản ứng dụng bắt đầu phát dữ liệu.
-- Service/env/source cùng query dùng xác định phạm vi, không chứa secret trong query được chia sẻ.
-- Đường thu thập, nhánh xuất và các nơi có thể có bản sao.
-- Thay đổi ngăn dữ liệu mới và bằng chứng đã có hiệu lực.
-- Biện pháp với từng vị trí dữ liệu cũ, owner và trạng thái xử lý.
+- Event time range and app version that began emitting the data.
+- Service/env/source and query defining scope, without secrets in shared queries.
+- Collection paths, export branches, and likely copy locations.
+- Changes preventing new data and evidence they took effect.
+- Measures for each historical data location, owner, and handling status.
 
-Không coi “không còn thấy trong Explorer bằng tài khoản này” là bằng chứng đã xóa ở mọi nơi. Hạn chế truy cập, thay dữ liệu đang streaming, xóa dữ liệu và chấm dứt hiệu lực của credential là các kết quả khác nhau; phải xác nhận đúng kết quả được yêu cầu.
+Do not treat "no longer visible in Explorer with this account" as proof of deletion everywhere. Restricting access, modifying streaming data, deleting data, and revoking credential validity are distinct outcomes; verify the exact required outcome.
 
-Nếu dữ liệu cũ chứa API key hoặc token đang hoạt động, xử lý credential theo quy trình sự cố. Đồng thời sửa nguồn đã log giá trị đó, nếu không khóa mới có thể lại xuất hiện trong cùng luồng.
+If old data holds active API keys or tokens, handle credentials via incident response. Simultaneously fix the source logging that value, otherwise new keys may reappear in the same stream.
 
-### Không nhầm telemetry scanner với quét kho lưu trữ
+### Do Not Confuse Telemetry Scanner with Storage Repository Scanning
 
-SDS có các quy trình thiết lập riêng cho telemetry, cloud storage, code repositories và những nguồn được hỗ trợ khác. Cấu hình một nguồn không có nghĩa những nguồn còn lại tự được bật. [Sensitive Data Scanner Setup](https://docs.datadoghq.com/security/sensitive_data_scanner/setup/).
+SDS has separate setup procedures for telemetry, cloud storage, code repositories, and other supported sources. Configuring one source does not automatically enable the rest. [Sensitive Data Scanner Setup](https://docs.datadoghq.com/security/sensitive_data_scanner/setup/).
 
-Vì vậy, bật scanner cho logs mới không phải một phép quét toàn bộ bucket archive lịch sử. Nếu có nhu cầu kiểm tra dữ liệu trong kho lưu trữ, xác minh riêng chế độ triển khai, vị trí đọc dữ liệu và loại kết quả sản phẩm cung cấp.
+Therefore, enabling scanner for new logs is not a full scan of historical archive buckets. If inspecting archived data is needed, verify deployment mode, data read location, and result types provided by the product separately.
 
-## 11. Theo dõi khối lượng, hiệu năng và thay đổi
+## 11. Track Volume, Performance, and Changes
 
-Phạm vi quét phải là một quyết định được ghi nhận. Mở rộng sang mọi service có thể làm tăng lượng dữ liệu xử lý; thu hẹp trường có thể bỏ sót bản sao. Mỗi thay đổi cần đi cùng lý do và bộ case kiểm chứng phù hợp.
+Scan scope must be a documented decision. Expanding to all services can raise processed volume; narrowing fields can miss copies. Every change must carry rationale and an appropriate verification suite.
 
-Datadog cung cấp metric ước lượng `datadog.estimated_usage.sds.scanned_bytes` để theo dõi số bytes SDS quét cho Logs, APM, RUM và Events. Dùng nó như tín hiệu usage theo mô tả sản phẩm, không dùng số finding thay cho số bytes hoặc tự suy ra hóa đơn từ một metric. [Estimated Usage Metrics](https://docs.datadoghq.com/account_management/billing/usage_metrics/estimated_usage_metrics/).
+Datadog provides the estimated metric `datadog.estimated_usage.sds.scanned_bytes` to track bytes scanned by SDS for Logs, APM, RUM, and Events. Use it as a usage signal per product description, rather than substituting finding counts for byte counts or calculating bills from one metric alone. [Estimated Usage Metrics](https://docs.datadoghq.com/account_management/billing/usage_metrics/estimated_usage_metrics/).
 
-Một cách quan sát trước/sau thay đổi:
+A before/after observation approach:
 
-| Nhóm tín hiệu | Câu hỏi cần trả lời |
+| Signal Group | Question to Answer |
 | --- | --- |
-| Khối lượng vào phạm vi | Có nguồn mới, thay query hay event lớn hơn không? |
-| Match theo rule/service | Có loại dữ liệu mới hoặc một nguồn đang phát sai schema không? |
-| Output và độ trễ đường thu thập | Có backlog, mất dữ liệu hoặc thay đổi thời gian nhận ở đích không? |
-| Tài nguyên Worker/collector khi tự vận hành | Cấu hình mới có làm thành phần xử lý quá tải không? |
-| Giá trị điều tra sau thay đổi | Các trường cần thiết cho xử lý lỗi còn hoạt động không? |
+| Volume entering scope | Are there new sources, query changes, or larger events? |
+| Matches by rule/service | Is there a new data type or a source emitting bad schemas? |
+| Output and collection latency | Is there backlog, data loss, or changed arrival time at destinations? |
+| Worker/collector resources if self-operated | Does new config overload processing components? |
+| Investigation value post-change | Do fields required for debugging still work? |
 
-Với usage và chi phí thực tế, đối chiếu màn hình usage/billing cùng điều khoản của organization. Không chọn một tỷ lệ sampling chỉ để giảm usage rồi tiếp tục mô tả thiết kế như một lớp redact toàn bộ dữ liệu cần bảo vệ.
+For actual usage and billing, check usage/billing screens alongside organization terms. Do not pick a sampling rate just to reduce usage and continue describing the design as a full redaction layer for protected data.
 
-### Kế hoạch khi thành phần xử lý không hoạt động
+### Plan for When Processing Components Fail
 
-Với kiểm soát trước egress, diễn tập trong môi trường riêng các tình huống Worker dừng, cấu hình rule không hợp lệ, queue tăng và nguồn được chuyển sang đường dự phòng. Xác minh output thực tế: bị giữ lại, bị drop, retry hay đi theo một route khác phụ thuộc thiết kế và thành phần đang dùng.
+For pre-egress controls, drill scenarios in an isolated environment: Worker down, invalid rule config, queue growth, and sources failing over to fallback paths. Verify actual output: queued, dropped, retried, or routed elsewhere depending on design and components used.
 
-Không mặc định một failure sẽ chặn raw data. Cũng không tự tạo đường bypass để khôi phục lưu lượng mà chưa đối chiếu yêu cầu dữ liệu. Chọn hành vi khi lỗi trước khi triển khai và quan sát được nó bằng dữ liệu giả lập.
+Do not assume a failure blocks raw data. Nor should you build bypass paths to restore traffic without checking data requirements. Choose failure behavior before deploying and observe it using mock data.
 
-Khi rollback rule để khôi phục thông tin chẩn đoán, kiểm tra liệu raw data có được phát lại hay không. Một rollback kỹ thuật có thể thay đổi kết quả bảo vệ dữ liệu; hồ sơ thay đổi cần thể hiện cả hai.
+When rolling back a rule to restore diagnostic information, verify whether raw data is replayed. A technical rollback can change data protection outcomes; change records must reflect both.
 
-## 12. Bài thực hành: chọn đúng điểm xử lý cho checkout-api
+## 12. Practice Exercise: Pick the Right Processing Point for checkout-api
 
-### Tình huống A — Chỉ xử lý tại cloud
+### Scenario A — Cloud Processing Only
 
-Dùng dữ liệu giả lập và một nguồn thử đã biết. Tạo thiết kế scanning group/rule cho phạm vi thử, chọn hành động redact và xác minh event mới sau cấu hình có hiệu lực. Ghi rõ kết luận chỉ về các event/case đã kiểm chứng.
+Use mock data and a known test source. Design a scanning group/rule for test scope, choose redact action, and verify new events after config takes effect. State clearly that conclusions apply only to verified events/cases.
 
-Sau đó trả lời: tại thời điểm scanner xử lý, dữ liệu đã qua ranh giới nào? Có thể chứng minh gì về output ở Datadog và chưa thể chứng minh gì về đường trước intake? Câu trả lời phải đi kèm sơ đồ, không chỉ một screenshot có placeholder.
+Then answer: at the moment scanner processed, which boundary had data already crossed? What can be proven about output in Datadog, and what remains unproven about paths prior to intake? Answers must include a diagram, not only a screenshot showing a placeholder.
 
-### Tình huống B — Yêu cầu xử lý trước egress
+### Scenario B — Pre-Egress Processing Requirement
 
-Chọn Agent hoặc Worker phù hợp với kiến trúc thử. Đặt bước xử lý trước điểm gửi ra ngoài và kiểm tra không có nhánh đã liệt kê nào bỏ qua nó. Gửi cùng bộ case giả lập, xác nhận output ở từng đích.
+Choose an Agent or Worker fitting the test architecture. Place the processing step upstream of outbound transmission and verify no listed branch bypasses it. Send the same mock case suite and confirm output at each destination.
 
-Ghi thêm vị trí raw event có thể tồn tại trước scanner. Nếu mục tiêu còn bao gồm không ghi giá trị vào file nguồn, đề xuất thay schema ở ứng dụng và thử lại từ nơi tạo event.
+Also record where raw events may exist prior to scanner. If goals include not writing values to source files, propose an application schema change and re-test from event creation.
 
-### Tình huống C — Xuất hiện một nhánh gửi mới
+### Scenario C — A New Sending Branch Appears
 
-Giả sử một phiên bản ứng dụng thêm exporter hoặc một nguồn gửi trực tiếp, không đi qua Worker đang dùng. Cập nhật sơ đồ và chỉ ra khoảng trống. Chọn thay đổi cần làm, owner và phép thử để chứng minh đường mới đáp ứng cùng yêu cầu.
+Suppose an application version adds an exporter or a source sends directly, bypassing the active Worker. Update the diagram and pinpoint the gap. Choose needed changes, owner, and verification tests to prove the new path meets the same requirement.
 
-Không đánh dấu đường mới đạt chỉ vì dashboard tổng của Worker vẫn có matches từ nguồn cũ. Bằng chứng cần gắn với nguồn và destination mới.
+Do not mark the new path passing merely because the Worker's overall dashboard still shows matches from old sources. Evidence must tie to the new source and destination.
 
-### Hồ sơ hoàn tất bài thực hành
+### Exercise Completion Record
 
-Hồ sơ gồm yêu cầu dữ liệu, sơ đồ ranh giới, danh sách source/destination, vị trí xử lý, rule/filter/action, bộ case và kết quả từng case. Kèm owner, phiên bản cấu hình, thời điểm kiểm chứng và phạm vi chưa được kiểm chứng.
+Records include data requirements, boundary diagram, source/destination list, processing location, rule/filter/action, test suite, and per-case results. Include owner, config version, verification timestamp, and unverified scope.
 
-Khi có finding, nhóm vận hành cần biết nguồn nào phát dữ liệu, tại đâu giá trị được xử lý và nơi nào có thể vẫn còn bản sao. Đó là cơ sở để vừa điều tra lỗi hiệu quả, vừa chọn đúng thay đổi cho đường thu thập thay vì chỉ che một trường đang nhìn thấy.
+When a finding arises, operations teams need to know which source emitted the data, where values are processed, and where copies may still exist. That provides the basis to both investigate errors effectively and apply the right fix to the collection path rather than merely masking one visible field.

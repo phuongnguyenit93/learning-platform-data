@@ -1,195 +1,195 @@
-# Phân biệt Datadog Profiler và JFR theo nền tảng
+# Distinguishing Datadog Profiler and JFR by Platform
 
-Một ứng dụng Java có thể bật cùng `DD_PROFILING_ENABLED=true` trên hai máy nhưng nhận được các loại profile hoặc khả năng liên kết trace khác nhau. Nguyên nhân không nhất thiết là cấu hình bị sai: Java SDK có nhiều cơ chế thu, còn lựa chọn và tính năng phụ thuộc hệ điều hành, JDK, phiên bản SDK cùng điều kiện runtime.
+A Java application can enable the exact same `DD_PROFILING_ENABLED=true` on two machines yet receive different profile types or trace-correlation capabilities. The cause is not necessarily misconfiguration: the Java SDK has multiple collection mechanisms, and the selection and features depend on operating system, JDK, SDK version, and runtime conditions.
 
-Bài học này phân biệt Datadog Profiler engine với Java Flight Recorder, đặt chúng trong sản phẩm Continuous Profiler và hướng dẫn kiểm tra theo nền tảng. Phạm vi chính là ứng dụng chạy trên JVM với `dd-java-agent.jar`; native image cần quy trình tương thích riêng.
+This lesson distinguishes the Datadog Profiler engine from Java Flight Recorder, places them within the Continuous Profiler product, and guides platform-specific verification. The primary scope is JVM applications using `dd-java-agent.jar`; native images require a separate compatibility workflow.
 
-## 1. Ba tên gọi nằm ở ba mức khác nhau
+## 1. Three Names at Three Different Levels
 
-| Tên | Đang nói về gì? | Câu hỏi điển hình |
+| Name | What does it refer to? | Typical question |
 | --- | --- | --- |
-| Datadog Continuous Profiler | Sản phẩm và luồng thu, gửi, tìm, phân tích profile | Profile có xuất hiện đúng service và thời gian không? |
-| Datadog Profiler engine, thường gặp tên `ddprof` | Một engine thu dữ liệu bên trong Java SDK | Engine có nạp được và thu loại mẫu cần dùng không? |
-| Java Flight Recorder, JFR | Cơ chế recording/events của JVM; cũng được SDK dùng làm đường thu | JVM có sự kiện và recording phù hợp không? |
-| JDK Mission Control, JMC | Công cụ đọc và phân tích dữ liệu JVM/recording | Những event nào có trong recording và chúng nói gì? |
+| Datadog Continuous Profiler | The product and end-to-end profile collect, upload, search, and analysis flow | Do profiles appear under the right service and time range? |
+| Datadog Profiler engine, often seen as `ddprof` | A collection engine inside the Java SDK | Did the engine load and collect the needed sample types? |
+| Java Flight Recorder, JFR | JVM recording/events framework; also used by the SDK as a collection path | Does the JVM have suitable events and recording support? |
+| JDK Mission Control, JMC | Tool for reading and analyzing JVM/recording data | Which events are in the recording and what do they show? |
 
-Trong giao tiếp, từ “profiler” có thể chỉ sản phẩm hoặc engine. Khi báo lỗi, nên ghi rõ “Continuous Profiler không có dữ liệu” hay “Datadog native engine không khởi tạo, đang kiểm tra fallback”. Hai phát biểu dẫn tới hai hướng điều tra khác nhau.
+In conversation, the word “profiler” can mean either the product or the engine. When reporting issues, specify “Continuous Profiler has no data” versus “Datadog native engine failed to initialize, checking fallback.” Those two statements lead to different investigations.
 
-JFR là framework ghi dữ liệu chẩn đoán/profiling trong JVM; JMC và công cụ JDK có thể đọc dữ liệu đó. Một recording JFR tự tạo tại máy không tự trở thành profile đã upload lên Datadog. [Tài liệu công cụ chẩn đoán Java của Oracle](https://docs.oracle.com/en/java/javase/21/troubleshoot/diagnostic-tools.html).
+JFR is a diagnostic/profiling recording framework built into the JVM; JMC and JDK tools can read its data. A standalone JFR recording generated locally does not automatically become a profile uploaded to Datadog. [Oracle Java Diagnostic Tools documentation](https://docs.oracle.com/en/java/javase/21/troubleshoot/diagnostic-tools.html).
 
-## 2. Đường dữ liệu chung và vị trí engine
+## 2. Overall Data Path and Where Engines Fit
 
-Mô hình qua Datadog Agent:
+Datadog Agent model:
 
 ```text
-Ứng dụng Java chạy trên JVM
+Java application running on JVM
     ↓
 Datadog Java SDK
-    ├─ Engine thu phù hợp với nền tảng/runtime
-    │    ├─ Datadog Profiler engine khi được hỗ trợ
-    │    └─ JFR cho đường thu tương ứng/fallback
-    ├─ Metadata service, env, version và context phù hợp
-    └─ Uploader theo cấu hình
+    ├─ Collection engine suitable for platform/runtime
+    │    ├─ Datadog Profiler engine when supported
+    │    └─ JFR for corresponding/fallback collection path
+    ├─ Appropriate service, env, version, and context metadata
+    └─ Uploader per configuration
              ↓
         Datadog Agent
              ↓
-        Continuous Profiler trên Datadog
+        Continuous Profiler in Datadog
 ```
 
-Lựa chọn engine và lựa chọn nơi gửi dữ liệu là hai quyết định khác nhau. Đổi từ native CPU sampling sang JFR CPU sampling không tự chuyển ứng dụng sang agentless hoặc OTLP.
+Engine choice and delivery destination are two separate decisions. Switching from native CPU sampling to JFR CPU sampling does not automatically switch the application to agentless or OTLP.
 
-Cũng không nên hình dung mỗi JVM luôn dùng duy nhất một nguồn sự kiện cho tất cả loại dữ liệu. SDK có thể dùng cơ chế khác nhau theo profile type và runtime. Cần xác minh từng loại profile quan trọng, thay vì chỉ ghi một nhãn engine cho toàn bộ mọi dữ liệu.
+Nor should you imagine every JVM always uses a single event source for every data type. The SDK can use different mechanisms depending on profile type and runtime. Verify each important profile type rather than assigning one engine label to all telemetry.
 
-Trong quy trình vận hành, giữ riêng:
+In operations, track separately:
 
 ```text
-Cờ bật profiling
-Engine/nguồn thu từng profile type
-Cấu hình event hoặc threshold
+Profiling enable toggle
+Engine/collection source per profile type
+Event or threshold settings
 Transport/upload
-Khả năng phân tích và liên kết trên giao diện
+UI analysis and correlation capabilities
 ```
 
-## 3. Ma trận engine theo hệ điều hành
+## 3. Engine Matrix by Operating System
 
-Theo tài liệu Java profiler hiện tại của Datadog:
+Per current Datadog Java profiler documentation:
 
-| Hệ điều hành của JVM | Đường engine cần hiểu | Cách tiếp cận khi kiểm tra |
+| JVM Operating System | Engine path to understand | Verification approach |
 | --- | --- | --- |
-| Linux | Datadog Profiler là engine mặc định trong môi trường phù hợp; JFR là đường fallback | Xác nhận engine đã dùng và lý do fallback nếu có |
-| Windows | JFR là đường thu được liệt kê cho Java profiler | Kiểm tra profile types hỗ trợ thay vì ép bật native engine Linux |
-| macOS | JFR là đường thu được liệt kê | Đối chiếu khả năng của đúng JDK/SDK, không suy toàn bộ từ Linux |
+| Linux | Datadog Profiler is the default engine in supported environments; JFR is the fallback path | Confirm which engine was used and why fallback occurred if any |
+| Windows | JFR is the listed collection path for the Java profiler | Verify supported profile types rather than forcing the Linux native engine |
+| macOS | JFR is the listed collection path | Check exact JDK/SDK capabilities rather than assuming full Linux parity |
 
-Datadog mô tả engine riêng trên Linux và JFR trên Windows, macOS cùng Linux fallback. Đây là ma trận sản phẩm cần kiểm tra lại khi nâng cấp, không phải quy luật bất biến của mọi profiler Java. [Tài liệu Profiler engines của Datadog](https://docs.datadoghq.com/profiler/profiler_troubleshooting/java/).
+Datadog documents its dedicated engine on Linux and JFR on Windows, macOS, and Linux fallback. This is a product matrix to re-verify on upgrades, not an immutable rule for all Java profilers. [Datadog Profiler engines documentation](https://docs.datadoghq.com/profiler/profiler_troubleshooting/java/).
 
-“Nền tảng” ở đây là môi trường của JVM đang được profile. Laptop Windows hoặc macOS chạy Docker với Linux containers không làm JVM trong container trở thành JVM Windows/macOS. Cần ghi OS, kernel/kiến trúc và runtime của container/VM thực tế.
+“Platform” here means the environment of the JVM being profiled. A Windows or macOS laptop running Docker with Linux containers does not make the JVM inside the container a Windows/macOS JVM. Record the OS, kernel/architecture, and runtime of the actual container/VM.
 
-Ngược lại, một JVM chạy trực tiếp trên Windows không có tính năng Linux chỉ vì ứng dụng cũng được deploy lên Linux ở production. Cùng source code không đồng nghĩa cùng khả năng profiling.
+Conversely, a JVM running directly on Windows does not gain Linux features simply because the app also deploys to Linux in production. Identical source code does not mean identical profiling capabilities.
 
-## 4. Đừng rút gọn compatibility thành một số Java major
+## 4. Do Not Reduce Compatibility to a Java Major Number
 
-Những chiều cần biết:
+Dimensions to know:
 
-| Chiều | Vì sao cần ghi |
+| Dimension | Why it matters |
 | --- | --- |
-| OS và kiến trúc | Native components và cơ chế sampling có điều kiện riêng |
-| JDK distribution | Các bản JVM có thể khác khả năng và mức support |
-| JDK major cùng patch | Một profile type có thể yêu cầu patch cụ thể |
-| Datadog Java SDK version | Engine, mặc định và tính năng thay đổi theo release |
-| GC/runtime configuration | Một số loại dữ liệu có giới hạn theo collector/cấu hình |
-| Image/module set | Custom runtime có thể thiếu thành phần JVM cần thiết |
-| Container/host policy | Cơ chế kernel, native library và thư mục runtime có thể bị giới hạn |
+| OS and architecture | Native components and sampling mechanisms have specific conditions |
+| JDK distribution | Different JVM builds can vary in capabilities and support level |
+| JDK major plus patch | A profile type may require a specific patch |
+| Datadog Java SDK version | Engines, defaults, and features evolve across releases |
+| GC/runtime configuration | Some data types have collector/configuration limitations |
+| Image/module set | Custom runtimes may lack required JVM modules |
+| Container/host policies | Kernel mechanisms, native libraries, and runtime directories may be restricted |
 
-Datadog phân biệt mức runtime tối thiểu với các yêu cầu profile types và tính năng. Có CPU profile không chứng minh allocation, live heap hoặc tích hợp trace đều sẵn sàng. [Tài liệu Supported Language and Tracer Versions](https://docs.datadoghq.com/profiler/enabling/supported_versions/).
+Datadog distinguishes minimum runtime versions from profile-type and feature requirements. Having CPU profiles does not prove allocations, live heap, or trace integration are ready. [Supported Language and Tracer Versions](https://docs.datadoghq.com/profiler/enabling/supported_versions/).
 
-Một bản ghi hữu ích:
+A useful record:
 
 ```text
-Java: đầy đủ distribution + major.minor.patch/build
-SDK: phiên bản dd-trace-java thực sự nạp
-Platform: OS + architecture của process
-Runtime image: base image hoặc nguồn runtime đã chốt
-Engine evidence: log/runtime metadata và event/profile quan sát được
+Java: full distribution + major.minor.patch/build
+SDK: dd-trace-java version actually loaded
+Platform: OS + architecture of the process
+Runtime image: pinned base image or runtime source
+Engine evidence: logs/runtime metadata and observed events/profiles
 ```
 
-Nếu chỉ lưu “Java 17, profiling true”, nhóm sẽ khó giải thích vì sao cùng cấu hình danh nghĩa lại cho kết quả khác.
+Saving only “Java 17, profiling true” makes it hard to explain why nominally identical configs yield different results.
 
-## 5. So sánh theo câu hỏi điều tra
+## 5. Compare by Investigation Question
 
-Thay vì hỏi “engine nào tốt hơn trong mọi trường hợp”, hãy hỏi engine hiện có có đáp ứng câu hỏi vận hành không:
+Instead of asking “which engine is better in every scenario,” ask whether the available engine answers your operational question:
 
-| Nhu cầu | Điều phải xác minh |
+| Need | What must be verified |
 | --- | --- |
-| Tìm code dùng nhiều CPU | CPU source, chất lượng stack và workload đại diện |
-| Tìm phần chậm do chạy/chờ | Wallclock/timeline và loại sự kiện hỗ trợ |
-| Tìm nơi tạo nhiều đối tượng | Allocation support, đơn vị và kiểu lấy mẫu |
-| Tìm đối tượng sống lâu | Live heap/retained-data support cùng giới hạn |
-| Phân tích theo endpoint | Cơ chế endpoint context và engine có hỗ trợ không |
-| Đi từ span tới code | Trace-to-profile prerequisites và scope thực tế |
-| Phân tích JVM events chi tiết | Recording chứa những event nào và công cụ đọc tương ứng |
+| Find CPU-heavy code | CPU source, stack quality, and representative workload |
+| Find slowdowns from running/waiting | Wallclock/timeline and supported event types |
+| Find where many objects are created | Allocation support, units, and sampling style |
+| Find long-lived objects | Live heap/retained-data support and limits |
+| Analyze by endpoint | Endpoint context mechanism and engine support |
+| Go from span to code | Trace-to-profile prerequisites and actual scope |
+| Analyze detailed JVM events | Which events are in recordings and suitable reading tools |
 
-Trong Java, tài liệu setup liệt kê các profile types khả dụng theo nền tảng và JDK. Ví dụ danh sách Windows không nên được xem là bản sao của danh sách Linux; các yêu cầu cụ thể cần đối chiếu trước khi đặt tiêu chí nghiệm thu. [Tài liệu bật profiler theo nền tảng](https://docs.datadoghq.com/profiler/enabling/).
+For Java, setup documentation lists available profile types by platform and JDK. For instance, the Windows list should not be treated as a copy of the Linux list; specific requirements must be checked before setting acceptance criteria. [Enabling the Profiler by platform](https://docs.datadoghq.com/profiler/enabling/).
 
-Điều này giúp tránh một lỗi phổ biến: coi thiếu wallclock hoặc live heap trên một môi trường không hỗ trợ là lỗi upload toàn bộ profiling.
+This avoids a common mistake: treating missing wallclock or live heap on an unsupported environment as a complete profiling upload failure.
 
-## 6. CPU profiling: cùng câu hỏi, khác nguồn mẫu
+## 6. CPU Profiling: Same Question, Different Sample Sources
 
-Cả hai đường thu có thể cung cấp thông tin giúp tìm code sử dụng CPU, nhưng cơ chế sampling và event có thể khác. Với engine Linux, điều kiện của cơ chế kernel và fallback ảnh hưởng chất lượng dữ liệu; với JFR, kết quả gắn với khả năng/events của JVM cùng cấu hình recording.
+Both collection paths can provide data to identify CPU-consuming code, though sampling and event mechanisms can differ. With the Linux engine, kernel mechanism prerequisites and fallback affect data quality; with JFR, results depend on JVM capabilities/events and recording config.
 
-Khi so sánh:
+When comparing:
 
-- Giữ cùng profile type và phạm vi process/workload.
-- Kiểm tra sample weight/đơn vị mà giao diện biểu diễn.
-- Phân biệt self với inclusive cost.
-- Đối chiếu CPU process/container để biết tổng mức sử dụng.
-- Ghi việc đổi engine như một thay đổi của phép đo.
+- Keep the same profile type and process/workload scope.
+- Check the sample weight/unit shown in the UI.
+- Distinguish self from inclusive cost.
+- Cross-check process/container CPU for total utilization.
+- Record an engine change as a change in measurement methodology.
 
-Ví dụ một stack giảm từ 40% xuống 25% sau khi đổi engine chưa đủ chứng minh code đã nhanh hơn. Có thể thay đổi nguồn mẫu, coverage hoặc cách phân bố stack. Cần so sánh giá trị tuyệt đối và request performance trong điều kiện tương đương.
+For example, a stack dropping from 40% to 25% after switching engines does not prove code became faster. Sample sources, coverage, or stack attribution may have changed. Compare absolute figures and request performance under equivalent conditions.
 
-Không coi profile là một bộ đếm chính xác số lần gọi mọi method. Một đường gọi ngắn có thể có ít mẫu; thiếu frame cần được xem cùng lượng dữ liệu và điều kiện thu.
+Do not treat profiles as exact invocation counters for every method. A short call path may get few samples; missing frames must be evaluated alongside data volume and collection conditions.
 
-## 7. Wallclock và JFR duration events không phải một phép đo duy nhất
+## 7. Wallclock and JFR Duration Events Are Not One Single Metric
 
-Wallclock profile giúp xem đường gọi trong thời gian thực thi/chờ theo cơ chế được hỗ trợ. JFR cũng có nhiều duration events cho hoạt động JVM hoặc thư viện. Sự tồn tại của duration events không tự làm chúng tương đương một wallclock profile có cùng coverage và context.
+Wallclock profiles let you inspect call paths across execution/waiting time per supported mechanisms. JFR also provides many duration events for JVM or library operations. The existence of duration events does not automatically make them equivalent to a wallclock profile with identical coverage and context.
 
-Ví dụ:
+Example:
 
 ```text
 Request 900 ms
-├─ CPU thực thi logic
-├─ Chờ connection
-├─ Chờ network/database
-└─ Hoạt động runtime khác
+├─ Logic execution CPU
+├─ Connection wait
+├─ Network/database wait
+└─ Other runtime activity
 ```
 
-Muốn điều tra 900 ms, cần biết nguồn hiện tại quan sát được phần nào và có liên kết tới request nào. Một CPU profile có thể không nổi bật ở phần chờ; một event chờ có threshold có thể bỏ qua những đoạn ngắn; một profile toàn process có thể chứa công việc của request khác.
+To investigate 900 ms, you must know which portions the current source observes and which requests they link to. A CPU profile may not highlight waits; a thresholded wait event may omit short waits; a process-wide profile may include work from other requests.
 
-Không thấy một loại event không có nghĩa thời gian tương ứng bằng 0. Ghi giới hạn nguồn dữ liệu trước khi dùng nó để loại trừ giả thuyết.
+Not seeing a type of event does not mean the corresponding time is zero. Document data source limits before using absence of data to rule out a hypothesis.
 
-## 8. Allocation, live heap và GC phải được phân biệt
+## 8. Allocation, Live Heap, and GC Must Be Distinguished
 
-Ba khái niệm:
+Three concepts:
 
-| Loại dữ liệu | Câu hỏi |
+| Data type | Question |
 | --- | --- |
-| Allocation/allocated memory | Code đã tạo bao nhiêu đối tượng hoặc bytes trong khoảng quan sát? |
-| Live heap theo cơ chế profiling | Đối tượng được theo dõi nào vẫn còn sống theo phép đo? |
-| GC/runtime metrics/events | JVM thu gom bộ nhớ như thế nào và có áp lực gì? |
+| Allocation/allocated memory | How many objects or bytes did code create during the observation window? |
+| Live heap via profiling | Which tracked objects remain alive per the measurement? |
+| GC/runtime metrics/events | How is the JVM reclaiming memory and what pressure exists? |
 
-Một đường allocation dựa trên native events và một đường dựa trên JFR events có thể khác về support, mặc định, weighting và metadata. Không dùng cùng tên biểu đồ để suy rằng số raw events của hai bên có ý nghĩa tương đương.
+A native-event allocation path and a JFR-event path can differ in support, defaults, weighting, and metadata. Do not assume the same chart title means raw event counts on both sides carry identical semantics.
 
-Định nghĩa allocated memory bao gồm đối tượng có thể đã được thu hồi. Live heap không phải tổng allocation, và một profile heap sampling không phải heap dump đầy đủ. [Tài liệu Profile Types](https://docs.datadoghq.com/profiler/profile_types/).
+Allocated memory by definition includes objects that may already have been collected. Live heap is not total allocations, and a sampled heap profile is not a full heap dump. [Profile Types documentation](https://docs.datadoghq.com/profiler/profile_types/).
 
-Khi thiếu một loại memory profile:
+When a memory profile type is missing:
 
-1. Xác nhận JDK patch và SDK support.
-2. Xác nhận profile type có được bật hoặc tự vô hiệu hóa do giới hạn runtime không.
-3. Kiểm tra engine/fallback của riêng loại đó.
-4. Đối chiếu runtime metrics để tránh nhầm “không có profile” với “không có áp lực memory”.
+1. Verify JDK patch and SDK support.
+2. Confirm whether the profile type is enabled or auto-disabled due to runtime limits.
+3. Check engine/fallback specifically for that type.
+4. Cross-check runtime metrics to avoid confusing “no profile” with “no memory pressure.”
 
-Không ép bật những sự kiện đã bị vô hiệu hóa vì giới hạn tương thích chỉ để làm bảng tính năng giống máy khác. Nâng cấp hoặc chọn đường thu phù hợp phải đi cùng kiểm chứng vận hành.
+Do not force-enable events disabled for compatibility limits solely to make a feature table match another host. Upgrading or picking a suitable collection path must go hand in hand with operational verification.
 
-## 9. Tách endpoint profiling và trace correlation khỏi profile cơ bản
+## 9. Separate Endpoint Profiling and Trace Correlation from Basic Profiles
 
-Có CPU/allocations trên giao diện là một mức khả năng. Phân nhóm theo endpoint hoặc đi từ một span cụ thể tới code là mức khác, cần context cùng support của engine.
+Having CPU/allocations in the UI is one level of capability. Grouping by endpoint or navigating from a specific span to code is another level, requiring context and engine support.
 
-Datadog có prerequisites riêng cho tích hợp tracing/profiling. Endpoint profiling của Java được tài liệu mô tả là cần Datadog profiler engine, không hỗ trợ bằng JFR theo cùng cách đó. Kiểm tra mục tính năng cụ thể thay vì suy từ việc dữ liệu đã upload. [Tài liệu Investigate Slow Traces or Endpoints](https://docs.datadoghq.com/profiler/connect_traces_and_profiles/).
+Datadog lists specific prerequisites for tracing/profiling integration. Java endpoint profiling is documented as requiring the Datadog profiler engine and is not supported by JFR in the same way. Check the specific feature section rather than assuming it works just because data uploads. [Investigate Slow Traces or Endpoints](https://docs.datadoghq.com/profiler/connect_traces_and_profiles/).
 
-Vì vậy, ba tiêu chí nên được ghi riêng:
+Therefore, record three criteria separately:
 
 ```text
-Profile cơ bản có về đúng process không?
-Có phân tích theo endpoint được không?
-Có liên kết từ span/trace theo phạm vi cần dùng không?
+Do basic profiles arrive for the right process?
+Is endpoint-level breakdown supported?
+Does span/trace correlation work at the needed scope?
 ```
 
-Một profile toàn process đúng thời gian có thể chứa nhiều request và background tasks. Khi mở từ trace, xác nhận đang xem dữ liệu giới hạn cho span, span cùng children hay toàn khoảng thời gian/process; đừng mặc định mọi frame đều do request đó tạo ra.
+A process-wide profile in the right time window can contain many requests and background tasks. When opening from a trace, verify whether you are viewing data scoped to the span, span with children, or the entire time window/process; do not assume every frame came from that single request.
 
-Với custom spans, quản lý scope/context đúng vẫn cần thiết. Đổi engine không sửa được lỗi propagation khiến công việc thực tế không gắn với span mong muốn.
+With custom spans, proper scope/context management remains necessary. Changing engines will not fix propagation bugs where actual work is never attached to the intended span.
 
-## 10. Bật profiling chung trước, chỉ override engine khi có lý do
+## 10. Enable General Profiling First; Override Engines Only with Reason
 
-Cấu hình khởi đầu trong mô hình qua Agent:
+Starting configuration in the Agent-based model:
 
 ```bash
 DD_SERVICE=orders-api \
@@ -201,25 +201,25 @@ java -javaagent:/opt/datadog/dd-java-agent.jar \
   -jar /opt/orders/orders-api.jar
 ```
 
-Endpoint loopback giả định JVM truy cập được Agent tại đó. Trong container hoặc môi trường từ xa, dùng topology thực tế. Lệnh vẫn cần được đối chiếu compatibility trước khi chạy.
+The loopback endpoint assumes the JVM can reach the Agent there. In containers or remote setups, use your actual topology. Commands still require compatibility verification before running.
 
-Cờ tổng `DD_PROFILING_ENABLED` và các cờ `DD_PROFILING_DDPROF_*` không cùng cấp ý nghĩa:
+The overall `DD_PROFILING_ENABLED` toggle and `DD_PROFILING_DDPROF_*` flags operate at different levels:
 
-| Nhóm cấu hình | Ý định |
+| Configuration group | Intent |
 | --- | --- |
-| Bật profiler tổng | Cho phép luồng Continuous Profiling hoạt động |
-| Bật/tắt native engine | Điều khiển đường thu Datadog engine trong môi trường hỗ trợ |
-| Bật/tắt CPU/wall/allocation của native engine | Điều khiển một loại thu cụ thể |
-| Event/template JFR | Điều chỉnh các sự kiện ở đường JFR tương ứng |
-| Upload URL/transport | Điều khiển nơi gửi dữ liệu, không phải loại mẫu |
+| Overall profiler toggle | Allows the Continuous Profiling pipeline to run |
+| Enable/disable native engine | Controls the Datadog engine collection path in supported environments |
+| Enable/disable native CPU/wall/allocation | Controls a specific collection type |
+| JFR events/templates | Adjusts events on the corresponding JFR path |
+| Upload URL/transport | Controls where data goes, not which samples are captured |
 
-Một cờ engine không thể tạo support native engine trên OS chưa được hỗ trợ. Một cờ tắt native implementation cũng không đồng nghĩa đã tắt mọi nguồn dữ liệu cùng chủ đề nếu còn fallback.
+An engine flag cannot create native engine support on an unsupported OS. A flag disabling a native implementation also does not mean every data source for that topic is off if a fallback exists.
 
-Chọn cấu hình theo tài liệu của phiên bản SDK đang triển khai. Không sao chép tất cả các cờ engine từ một bài troubleshooting rồi coi đó là cấu hình tối thiểu.
+Choose settings from the documentation for your deployed SDK version. Do not copy every engine flag from a troubleshooting article and treat it as a minimal config.
 
-## 11. Ví dụ đổi riêng nguồn CPU để chẩn đoán trên Linux
+## 11. Example: Switching Only the CPU Source for Diagnostics on Linux
 
-Trong một môi trường Linux/SDK hỗ trợ tùy chọn, có thể thử đường CPU JFR bằng system property được Datadog mô tả:
+In a Linux/SDK environment supporting the option, you can test the JFR CPU path using the system property documented by Datadog:
 
 ```bash
 java \
@@ -232,142 +232,142 @@ java \
   -jar /opt/orders/orders-api.jar
 ```
 
-Đây là phép thử có mục đích, không phải khuyến nghị cấu hình cho mọi Linux JVM. Ý định là thay đường CPU native trong cấu hình được hỗ trợ; không tuyên bố toàn bộ profiler đã tắt hoặc tất cả profile types đều chuyển nguồn giống nhau.
+This is a targeted diagnostic test, not a recommended config for every Linux JVM. The intent is replacing the native CPU path in a supported setup; do not claim the entire profiler is disabled or that all profile types switch sources identically.
 
-Trước và sau thử, ghi:
+Before and after the test, record:
 
 ```text
-SDK/JDK không đổi
-Workload cùng loại và cùng mức
-Thời điểm restart/hiệu lực cấu hình
-Bằng chứng nguồn CPU đang sử dụng
-Profile types còn lại
-CPU/memory/latency và lỗi ứng dụng
+Unchanged SDK/JDK
+Same workload type and rate
+Restart/config-effective timestamp
+Evidence of active CPU source
+Remaining profile types
+CPU/memory/latency and application errors
 ```
 
-Nếu chỉ đổi cờ rồi xem profile tổng hợp gộp cả trước/sau, sẽ khó xác nhận dữ liệu nào thuộc lần chạy nào. Chọn cửa sổ hoặc process identity của từng lần chạy rõ ràng.
+If you flip a flag and inspect an aggregated profile spanning both before and after, separating which data came from which run is hard. Use clear time windows or process identities for each run.
 
-Các tên cờ và phạm vi engine được mô tả trong phần cấu hình/troubleshooting Java profiler; kiểm tra support trước khi dùng chúng để thử nghiệm. [Tham chiếu cấu hình Java SDK](https://docs.datadoghq.com/tracing/trace_collection/library_config/java/).
+Flag names and engine scope are documented in Java profiler configuration/troubleshooting docs; verify support before using them in tests. [Java SDK Configuration Reference](https://docs.datadoghq.com/tracing/trace_collection/library_config/java/).
 
-## 12. Phân biệt JFR engine với file recording và JMC
+## 12. Distinguish JFR Engine from Recording Files and JMC
 
-Một file `.jfr` là artifact recording; nó không tự chứng minh mọi dữ liệu trong đó đều do engine JFR CPU sampling tạo ra. Trong hệ sinh thái profiler, recording có thể chứa các loại event khác nhau, bao gồm event có namespace của Datadog khi được ghi bằng đường tương ứng.
+A `.jfr` file is a recording artifact; by itself it does not prove all data inside came from the JFR CPU sampling engine. Within the profiler ecosystem, a recording can contain different event types, including Datadog-namespaced events when recorded via the corresponding path.
 
-Ví dụ các tên event cần phân biệt khi kiểm tra nguồn:
+Example event names to distinguish when inspecting sources:
 
 ```text
 jdk.ExecutionSample
-Datadog-specific events trong recording khi được hỗ trợ
-Các sự kiện JVM khác được bật bởi cấu hình recording
+Datadog-specific events in the recording when supported
+Other JVM events enabled by the recording configuration
 ```
 
-Không chỉ nhìn phần mở rộng file rồi kết luận engine. Dùng metadata, event types và cấu hình runtime cùng nhau.
+Do not judge the engine solely by file extension. Use metadata, event types, and runtime config together.
 
-JFR standalone cũng có thể ghi bằng công cụ JDK hoặc API, rồi được phân tích trong JMC. Nó có lifecycle và settings riêng. Cấu hình recording của JDK như `default.jfc` và `profile.jfc` kiểm soát event thu; tên “profile” ở đây không phải cờ bật Continuous Profiler của Datadog. [Tài liệu Flight Recorder Configurations](https://docs.oracle.com/en/java/javase/21/jfapi/flight-recorder-configurations.html).
+Standalone JFR can also be recorded via JDK tools or APIs and analyzed in JMC. It has its own lifecycle and settings. JDK recording configurations such as `default.jfc` and `profile.jfc` control captured events; the word “profile” here is not Datadog's Continuous Profiler toggle. [Flight Recorder Configurations documentation](https://docs.oracle.com/en/java/javase/21/jfapi/flight-recorder-configurations.html).
 
-Không mở thêm nhiều recording với event settings nặng trong lúc Continuous Profiler đang chạy mà không đánh giá tác động. Mục tiêu chẩn đoán có thể cần một recording bổ sung, nhưng phải biết nó thêm gì, chạy bao lâu và lưu ở đâu.
+Do not start extra recordings with heavy event settings while Continuous Profiler is running without assessing impact. A diagnostic goal might warrant an extra recording, but know what it adds, how long it runs, and where it is stored.
 
-## 13. Xác minh engine bằng một chuỗi bằng chứng
+## 13. Verify the Engine Through a Chain of Evidence
 
-Đừng dựa vào một dấu hiệu duy nhất như biến env, tên file hoặc việc thấy flame graph.
+Do not rely on a single indicator such as an env var, filename, or seeing a flame graph.
 
-| Bằng chứng | Chứng minh được gì? | Chưa chứng minh được gì? |
+| Evidence | What does it prove? | What does it not prove? |
 | --- | --- | --- |
-| Cấu hình mong muốn | Nhóm định bật hoặc chọn đường nào | JVM đã nhận đúng và khởi tạo thành công |
-| Runtime/startup log | SDK thấy cấu hình và báo trạng thái tương ứng | Upload và mọi profile type đều hoạt động |
-| Profile metadata | Dữ liệu đến từ process/version/time nào | Nguồn của mọi event nếu metadata không chứa thông tin đó |
-| Event/profile types | Có các tín hiệu tương ứng trong dữ liệu | Mọi tính năng chuyên sâu đều khả dụng |
-| Kiểm thử workload | Có stack/code mong đợi và loại dữ liệu hữu ích | Đại diện cho mọi traffic production |
+| Intended configuration | What the team intended to enable or select | That the JVM received it and initialized successfully |
+| Runtime/startup logs | SDK saw the config and reported matching status | That upload and all profile types work |
+| Profile metadata | Which process/version/time produced the data | Source of every event if metadata omits it |
+| Event/profile types | Matching signals exist in the data | That all advanced features are available |
+| Workload test | Expected code stacks and useful data appear | Representation of all production traffic |
 
-Một bản ghi kiểm chứng tốt gồm cấu hình đã áp dụng, thông tin runtime, thời gian chạy và profile cụ thể. Nếu phải báo fallback, ghi loại profile chịu ảnh hưởng và thay đổi coverage/chất lượng đã thấy.
+A strong verification record includes applied config, runtime details, run timestamps, and specific profiles. When reporting a fallback, note which profile types were affected and any observed changes in coverage or quality.
 
-Trong môi trường có nhiều instance, kiểm tra theo nhóm OS/JDK/SDK. Một profile thành công của instance Linux không thay cho xác minh một instance Windows cùng service.
+In multi-instance environments, verify per OS/JDK/SDK group. A successful profile on a Linux instance does not substitute for verifying a Windows instance of the same service.
 
-## 14. Các khác biệt triển khai dễ bị bỏ sót
+## 14. Deployment Differences Easy to Overlook
 
-### Linux container trên máy phát triển khác OS
+### Linux Containers on a Different Host OS
 
-Xác định JVM chạy trong Linux VM/container nào, CPU/memory limit và filesystem/runtime policy của nó. Không dùng OS của giao diện desktop để chọn ma trận engine.
+Identify the Linux VM/container where the JVM runs, its CPU/memory limits, and its filesystem/runtime policies. Do not use the desktop UI's OS to look up the engine matrix.
 
-### Native library và thư mục runtime
+### Native Libraries and Runtime Directories
 
-Cơ chế engine có thể cần tạo/đọc native library hoặc file runtime ở nơi phù hợp. Nếu bị chặn, xác định đường dẫn, user và policy cụ thể. Không cấp quyền rộng toàn máy hoặc tắt chính sách host chỉ để bỏ một cảnh báo chưa được hiểu.
+Engine mechanisms may need to create or read native libraries or runtime files in appropriate locations. If blocked, identify the exact path, user, and policy. Do not grant machine-wide privileges or disable host security policies just to silence an unexamined warning.
 
-### Kernel sampling và fallback
+### Kernel Sampling and Fallback
 
-Một hạn chế của cơ chế CPU sampling có thể làm đổi chất lượng hoặc cơ chế thu. Phải đọc ảnh hưởng cụ thể, không gộp mọi cảnh báo thành “không có profiling”.
+A restriction on CPU sampling mechanisms can alter collection quality or method. Read the exact impact rather than lumping every warning under “profiling broken.”
 
-### Runtime image bị cắt module
+### Trimmed Runtime Images
 
-Ứng dụng có thể chạy bình thường nhưng thiếu thành phần cần cho đường JFR hoặc SDK. So sánh image/JDK thực tế thay vì chỉ so application JAR.
+An application can run normally yet miss components needed for JFR or SDK paths. Compare actual images/JDKs rather than comparing only the application JAR.
 
-### Nâng cấp JDK hoặc SDK
+### Upgrading JDK or SDK
 
-Mặc định và đường engine có thể thay đổi. Ghi upgrade như một thay đổi đo lường, tái xác nhận profile types và thiết lập baseline mới nếu cần.
+Defaults and engine paths can change. Log upgrades as measurement changes, re-verify profile types, and establish new baselines if needed.
 
-## 15. So sánh dữ liệu giữa các nền tảng có giới hạn rõ
+## 15. Cross-Platform Data Comparisons Have Clear Limits
 
-Không nên đánh giá một bản code nhanh hơn chỉ vì profile từ laptop có ít allocation samples hơn production. Các khác biệt có thể gồm:
+Do not judge code faster simply because a laptop profile shows fewer allocation samples than production. Differences can stem from:
 
-- Workload và kích thước dữ liệu.
-- Engine và kiểu sampling.
-- CPU architecture, core/limit và scheduler.
-- JDK patch, GC, warmup/JIT.
-- Event settings, threshold và thời gian recording.
+- Workload and payload sizes.
+- Engine and sampling style.
+- CPU architecture, cores/limits, and scheduler.
+- JDK patch, GC, and warm-up/JIT.
+- Event settings, thresholds, and recording duration.
 
-Khi có thể, kiểm chứng performance trên môi trường gần nơi triển khai với cùng loại profile. Nếu cần so sánh chéo engine, dùng kết quả như bằng chứng định hướng và bổ sung metrics ứng dụng/host đã chuẩn hóa.
+Whenever possible, verify performance in an environment close to deployment using the same profile type. If cross-engine comparison is necessary, treat results as directional clues and pair them with normalized app/host metrics.
 
-Ví dụ cùng một thao tác tính giá có thể hiện stack tương tự ở hai nền tảng. Điều đó giúp khoanh vùng code để đọc. Nhưng tỷ trọng 30% và 45% không tự là bằng chứng thao tác đã tốn thêm 50% CPU, vì mẫu số và phép đo có thể khác.
+For example, the same pricing operation may show similar stacks on two platforms. That helps narrow down code to read. Yet shares of 30% and 45% do not prove the operation cost 50% more CPU, because denominators and measurements may differ.
 
-Báo cáo nên viết: “Cả hai môi trường đều chỉ ra đường tính giá đáng điều tra; mức chênh tài nguyên cần được xác nhận bằng workload và nguồn đo tương đương.”
+Reports should state: “Both environments point to the pricing calculation path as worth investigating; resource differences must be confirmed under equivalent workloads and measurement sources.”
 
-## 16. Chọn đường thu từ yêu cầu vận hành
+## 16. Choose Collection Paths from Operational Needs
 
-| Bối cảnh | Quyết định cần xem xét |
+| Context | Decision to consider |
 | --- | --- |
-| Linux service cần phân tích endpoint/latency sâu | Xác minh Datadog engine và prerequisites cho tính năng mục tiêu |
-| Windows hoặc macOS development | Dùng đường được hỗ trợ, chấp nhận ma trận profile types tương ứng |
-| Linux có native-engine issue | Kiểm tra fallback và thử có kiểm soát để cô lập vấn đề |
-| Điều tra một JVM event cụ thể | Xem recording/event settings và công cụ JDK phù hợp |
-| Quy định yêu cầu dữ liệu cục bộ | Thiết kế workflow recording riêng; không mặc định đã upload |
-| Di chuyển production sang platform khác | Đánh giá lại khả năng profiling như một phần migration |
+| Linux service needing deep endpoint/latency analysis | Verify Datadog engine and prerequisites for target features |
+| Windows or macOS development | Use supported path, accepting its corresponding profile-type matrix |
+| Linux with native-engine issue | Inspect fallback and run controlled tests to isolate the issue |
+| Investigating a specific JVM event | Review recording/event settings and appropriate JDK tools |
+| Policy requires local-only data | Design a separate recording workflow; do not assume automatic upload |
+| Migrating production to another platform | Re-evaluate profiling capabilities as part of migration |
 
-Không thay cả pipeline chỉ vì thiếu một chức năng trên máy phát triển nếu chức năng đó đã có đường hợp lệ ở môi trường triển khai. Ngược lại, không xem một giới hạn nền tảng là chuyện nhỏ nếu quy trình trực sự cố đang phụ thuộc trực tiếp vào tính năng đó.
+Do not redesign an entire pipeline just because a feature is missing on a developer laptop when a valid path exists in deployment. Conversely, do not treat a platform limitation as minor if on-call incident response depends directly on that feature.
 
-Phân biệt “đủ để phát triển”, “đủ để điều tra sự cố” và “đạt yêu cầu vận hành production” bằng các ca kiểm chứng, thay vì bằng tên engine.
+Distinguish “good enough for development,” “good enough for incident investigation,” and “meets production operational requirements” using verification tests rather than engine names.
 
-## 17. Những nhầm lẫn thường gặp
+## 17. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| Continuous Profiler và JFR luôn là hai sản phẩm loại trừ nhau | SDK có thể dùng JFR trong luồng profiling của Datadog |
-| Có `.jfr` nghĩa chắc chắn chỉ dùng JFR CPU engine | File format và nguồn event là hai góc khác nhau |
-| Profiling true nghĩa native engine đã chạy | Cờ tổng cần được đối chiếu runtime/engine evidence |
-| Linux, Windows và macOS có cùng profile types | Kiểm tra ma trận theo OS/JDK/SDK |
-| Laptop Windows chạy container thì JVM luôn là Windows | Xem OS của môi trường JVM thực tế |
-| Bật cờ native engine sẽ tạo support trên mọi OS | Cấu hình không thay được giới hạn nền tảng |
-| Đổi CPU engine là tắt mọi profiling | Cần xem từng loại thu và fallback |
-| Tắt một native live-heap implementation là tắt mọi live heap | Phân biệt cờ loại dữ liệu tổng với cờ engine riêng |
-| JFR event chờ giống hoàn toàn wallclock profile | Coverage, threshold và context có thể khác |
-| CPU profile có nghĩa endpoint profiling cũng dùng được | Tính năng có prerequisites riêng |
-| Không có profile chuyên biệt là upload hỏng | Có thể chỉ thiếu support của loại đó |
-| So sánh phần trăm giữa hai engine là đo tốc độ code | Cần cùng workload và nguồn đo tương đương |
+| Continuous Profiler and JFR are always mutually exclusive | SDK can use JFR within Datadog's profiling pipeline |
+| Having `.jfr` definitely means only JFR CPU engine is used | File format and event sources are two different aspects |
+| Profiling true means the native engine is running | Overall toggle must be cross-checked with runtime/engine evidence |
+| Linux, Windows, and macOS share identical profile types | Check matrix by OS/JDK/SDK |
+| Windows laptop running containers means JVM is Windows | Check the OS of the actual JVM environment |
+| Enabling a native engine flag creates support on any OS | Configuration cannot override platform limitations |
+| Switching CPU engine turns off all profiling | Inspect each collection type and fallback |
+| Disabling a native live-heap implementation disables all live heap | Distinguish overall data-type flags from engine-specific flags |
+| JFR wait events are identical to wallclock profiles | Coverage, thresholds, and context can differ |
+| Having CPU profiles means endpoint profiling works too | Features have separate prerequisites |
+| Missing specialized profile means upload is broken | That profile type may simply be unsupported |
+| Comparing percentages across two engines measures code speed | Requires equivalent workloads and measurement sources |
 
-## 18. Bài thực hành
+## 18. Lab Exercise
 
-Chọn một Java service thử nghiệm có thể chạy trên một nền tảng thực tế. Nếu có hai nền tảng, dùng cùng một luồng nghiệp vụ để so sánh; nếu chỉ có một, tập trung chứng minh đường thu của môi trường đó.
+Pick a test Java service that can run on a real platform. If two platforms are available, use the same business flow to compare; if only one is available, focus on verifying that environment's collection path.
 
-Thực hiện:
+Execute:
 
-1. Ghi OS/architecture của JVM, JDK đầy đủ, SDK và Agent version.
-2. Tra ma trận engine cùng profile types cho tổ hợp này.
-3. Bật profiling bằng cấu hình chung và chạy workload có giới hạn.
-4. Thu runtime/log evidence rồi tìm profile đúng process và cửa sổ thử.
-5. Ghi profile types thực sự có và những tính năng chưa được chứng minh.
-6. Thử đi từ một span tới profile hoặc phân tích endpoint nếu môi trường hỗ trợ.
-7. Nếu có lý do chẩn đoán trên Linux, đổi riêng đường CPU theo tùy chọn được hỗ trợ, restart và xác minh lại.
-8. So sánh profile cùng metrics ứng dụng, ghi mọi khác biệt về nguồn đo.
-9. Giải thích một trường hợp fallback và một trường hợp thiếu tính năng theo platform.
-10. Viết tiêu chí chọn đường thu cho môi trường triển khai của nhóm.
+1. Record the JVM's OS/architecture, full JDK version, SDK, and Agent version.
+2. Look up the engine matrix and profile types for this combination.
+3. Enable profiling with general settings and run a bounded workload.
+4. Collect runtime/log evidence, then locate profiles for the right process and test window.
+5. Record which profile types actually exist and which capabilities remain unproven.
+6. Try navigating from a span to a profile or inspecting endpoint breakdown if supported.
+7. If there is a diagnostic reason on Linux, switch only the CPU path via supported options, restart, and re-verify.
+8. Compare profiles alongside application metrics, noting any measurement-source differences.
+9. Explain one fallback case and one platform-dependent missing-feature case.
+10. Write selection criteria for collection paths in your team's deployment environment.
 
-Bài thực hành đạt mục tiêu khi có thể nói rõ sản phẩm nào nhận dữ liệu, engine/nguồn nào tạo tín hiệu đang xem, nền tảng đặt giới hạn gì và những kết luận nào có thể rút ra từ profile đó.
+The exercise is complete when you can state clearly which product receives the data, which engine/source produced the signal being viewed, what limits the platform imposes, and which conclusions can safely be drawn from that profile.

@@ -1,111 +1,111 @@
-# Kiểm tra dữ liệu nhạy cảm trong headers, tags và payload
+# Inspecting Sensitive Data in Headers, Tags, and Payloads
 
-Một trace cần đủ ngữ cảnh để giải thích lỗi hoặc độ trễ, nhưng không cần mang toàn bộ request của người dùng. Authorization header, cookie, query string, nội dung body hoặc exception message có thể chứa dữ liệu ngoài mục đích quan sát. Khi custom instrumentation thêm chúng thành tags hay events, thông tin có thể đi qua nhiều lớp trước khi người vận hành nhận ra.
+A trace needs enough context to explain errors or latency, yet does not need to carry the user's entire request. Authorization headers, cookies, query strings, request bodies, or exception messages can contain data outside observability goals. When custom instrumentation turns them into tags or events, information can travel across multiple layers before operators notice.
 
-Kiểm tra dữ liệu tracing cần bắt đầu từ nguồn tạo spans, tiếp tục qua tracer/Agent/collector và kết thúc ở dữ liệu thực sự có thể sử dụng trong Datadog. Một cấu hình có tên “obfuscation” hoặc một trường không xuất hiện trên màn hình đầu tiên chưa đủ chứng minh toàn tuyến đã xử lý đúng.
+Inspecting tracing data must start where spans are created, continue through the tracer/Agent/collector, and end at the data actually usable in Datadog. A setting named "obfuscation" or a field absent from the initial screen is not enough to prove the entire pipeline handled it properly.
 
-Bài học xây dựng quy trình kiểm tra với fixture tổng hợp, không cần bí mật hoặc dữ liệu khách hàng thật. Khả năng capture, obfuscation, scrubbing, lọc và hiển thị phụ thuộc ngôn ngữ, phiên bản tracer, Agent cùng đường thu thực tế; cần kiểm chứng từng cơ chế đang dùng.
+This lesson builds a verification workflow using synthetic fixtures, requiring no real secrets or customer data. Capture, obfuscation, scrubbing, filtering, and display behaviors depend on language, tracer version, Agent, and actual ingestion path; verify each mechanism in use.
 
-## 1. Phân biệt payload ứng dụng và payload telemetry
+## 1. Distinguishing Application Payloads From Telemetry Payloads
 
-| Khái niệm | Ví dụ | Câu hỏi cần kiểm tra |
+| Concept | Example | Question to Verify |
 | --- | --- | --- |
-| Payload ứng dụng | HTTP body, message queue, tham số nghiệp vụ | Instrumentation có đọc/copy phần nào vào trace không? |
-| Ngữ cảnh giao tiếp | Headers, cookie, URL, baggage | Giá trị nào được truyền hoặc ghi lại? |
-| Payload telemetry | Spans, attributes/tags, events và error details được gửi | Dữ liệu cuối cùng nào rời từng chặng? |
+| Application payload | HTTP body, queue message, business parameters | Does instrumentation read/copy any part into traces? |
+| Communication context | Headers, cookies, URL, baggage | Which values are forwarded or recorded? |
+| Telemetry payload | Spans, attributes/tags, events, and error details sent | What final data leaves each hop? |
 
-Ứng dụng xử lý một body chứa dữ liệu không có nghĩa tracer nhất thiết thu toàn bộ body. Ngược lại, không bật capture body không có nghĩa dữ liệu trong body không thể xuất hiện ở exception hoặc custom tag.
+An application processing a body with sensitive fields does not necessarily mean the tracer captures the full body. Conversely, disabling body capture does not mean body contents cannot appear inside exceptions or custom tags.
 
-Phải kiểm tra cấu hình và hành vi thực tế, tránh cả hai giả định “tracer lấy mọi thứ” hoặc “tracer mặc định không thể có thông tin nhạy cảm”.
+Verify actual configuration and runtime behavior, avoiding both assumptions: "the tracer captures everything" or "the tracer cannot contain sensitive info by default."
 
-## 2. Những đường đưa thông tin vào span
+## 2. Paths That Put Information Into Spans
 
 ```mermaid
 flowchart TD
-    R[Request, message và dữ liệu xử lý] --> A[Instrumentation tự động]
-    R --> C[Custom spans, tags và events]
-    R --> E[Exception và stack trace]
-    R --> L[Logs có tương quan]
-    A --> T[Tracer/SDK và đường xuất]
+    R[Request, message, and processing data] --> A[Automatic instrumentation]
+    R --> C[Custom spans, tags, and events]
+    R --> E[Exceptions and stack traces]
+    R --> L[Correlated logs]
+    A --> T[Tracer/SDK and export path]
     C --> T
     E --> T
-    T --> G[Agent/collector theo tuyến]
+    T --> G[Agent/collector along route]
     G --> D[Datadog]
     L --> D
 ```
 
-Mỗi mũi tên có thể tạo thêm một vị trí dữ liệu. Một rule xử lý tag HTTP không tự bao phủ custom event, exception message hoặc logs cùng request.
+Each arrow can create another data location. A rule handling HTTP tags does not automatically cover custom events, exception messages, or logs on the same request.
 
 ### 2.1. Header capture
 
-Một cấu hình có thể lấy một số headers làm span attributes/tags. Những giá trị như authorization, cookies hoặc khóa dịch vụ không cần cho phần lớn phân tích hiệu năng.
+A configuration may capture selected headers as span attributes/tags. Values such as authorization, cookies, or service keys are unnecessary for most performance analysis.
 
-Tên header được chọn ít chưa đủ: một header tùy chỉnh được phép thu cũng có thể chứa giá trị tự do do máy khách gửi. Cần kiểm tra cả key và miền giá trị.
+Selecting a short list of header names is not enough: an allowlisted custom header can still carry arbitrary free-form values sent by clients. Check both keys and value domains.
 
-### 2.2. URL và query string
+### 2.2. URLs and query strings
 
-URL đầy đủ có thể chứa mã riêng, email hoặc token. Route chuẩn hóa như `POST /orders/{order_id}` thường phù hợp hơn để nhóm endpoint.
+Full URLs can contain private codes, emails, or tokens. Normalized routes like `POST /orders/{order_id}` are generally better suited for grouping endpoints.
 
-Resource/operation ổn định không bảo đảm mọi thuộc tính URL khác đã bỏ tham số. Kiểm tra cả resource, HTTP attributes và error details có liên quan.
+A stable resource/operation does not guarantee other URL attributes stripped parameters. Inspect resource, HTTP attributes, and related error details.
 
-### 2.3. Tags và events do ứng dụng tự thêm
+### 2.3. Application-added tags and events
 
-Một lệnh gắn toàn bộ request object lên span có thể đưa nhiều field vào telemetry. Một event `request.received` có thể kèm một bản sao body dù span tags chính đã sạch.
+A call attaching an entire request object onto a span can push numerous fields into telemetry. A `request.received` event might carry a copy of the body even when primary span tags are clean.
 
-Chọn thuộc tính có mục đích, kiểu và tập giá trị rõ thay vì serialize object tùy ý.
+Select attributes with clear purpose, type, and value sets rather than serializing arbitrary objects.
 
-### 2.4. Exception và dữ liệu từ phụ thuộc
+### 2.4. Exceptions and data from dependencies
 
-Message lỗi có thể chứa URL, câu truy vấn, tham số hoặc nội dung response. Stack trace cũng có thể mang thông tin nguồn hoặc đường dẫn cần được quản lý.
+Error messages can include URLs, queries, parameters, or response bodies. Stack traces can also reveal source details or paths needing management.
 
-Không coi mọi thông tin exception tự động là không nhạy cảm chỉ vì nó do thư viện tạo.
+Do not assume automatic exception details are non-sensitive merely because a library generated them.
 
-## 3. Viết chính sách thu theo trường và mục đích
+## 3. Writing a Collection Policy by Field and Purpose
 
-Một bảng khái niệm:
+A conceptual table:
 
-| Dữ liệu | Nhu cầu quan sát | Quyết định minh họa |
+| Data | Observability Need | Illustrative Decision |
 | --- | --- | --- |
-| HTTP method và route chuẩn hóa | Phân nhóm loại thao tác | Giữ theo schema |
-| Service/env/version | Tương quan và phân tích triển khai | Giữ đúng danh tính nguồn |
-| Nhóm kết quả | Phân biệt success/declined/technical error | Giữ danh mục hữu hạn |
-| Authorization/cookie | Thường không cần để đo lỗi hoặc độ trễ | Không capture giá trị |
-| Body đầy đủ | Rộng hơn phần lớn câu hỏi tracing | Không copy mặc định; chọn trường cụ thể khi có mục đích |
-| Nhóm phương thức thanh toán | Có thể giải thích hành vi | Chỉ giữ giá trị phân loại đã được phép |
-| Token thanh toán hoặc khóa truy cập | Không cần cho phân tích thông thường | Không đưa vào span |
-| Request/order ID | Có thể cần cho tìm một tình huống | Đánh giá mục đích, phạm vi và nơi lưu phù hợp |
+| HTTP method and normalized route | Group operation types | Keep per schema |
+| Service/env/version | Correlation and deployment analysis | Keep accurate source identity |
+| Outcome category | Separate success/declined/technical error | Keep bounded categories |
+| Authorization/cookie | Usually unneeded for measuring errors or latency | Do not capture values |
+| Full body | Broader than most tracing questions | Do not copy by default; pick specific fields when purposeful |
+| Payment method group | May explain behavior | Keep only authorized category values |
+| Payment tokens or access keys | Unneeded for routine analysis | Never place in spans |
+| Request/order ID | May help locate a single incident | Evaluate purpose, scope, and appropriate storage |
 
-Đây là chính sách ví dụ cho bài học. Tổ chức cần quyết định theo loại dữ liệu và nhu cầu thực tế, tránh một danh sách chung không có chủ sở hữu.
+This is an example policy for this lesson. Organizations must decide based on data classes and actual needs rather than an unowned generic list.
 
-### Định danh và bí mật có vai trò khác nhau
+### Identifiers and secrets play different roles
 
-Trace ID hỗ trợ liên hệ telemetry; token xác thực có thể trao khả năng truy cập. Không dùng một loại thay cho loại kia.
+Trace IDs support telemetry correlation; authentication tokens grant access. Do not treat one as interchangeable with the other.
 
-Một ID nghiệp vụ không phải bí mật hoạt động nhưng vẫn có thể cho phép liên kết thông tin. Không tự gọi mọi ID là vô danh hoặc không nhạy cảm.
+A business ID is not an operational secret, yet can still allow linking information. Do not automatically label all IDs anonymous or non-sensitive.
 
-## 4. Ưu tiên kiểm soát tại nguồn
+## 4. Prioritize Controls at the Source
 
-Các lớp xử lý có vai trò khác nhau:
+Processing layers serve different roles:
 
-| Vị trí | Lợi ích | Giới hạn |
+| Layer | Benefit | Limitation |
 | --- | --- | --- |
-| Logic logging/tracing trong ứng dụng | Không tạo bản sao không cần thiết | Cần kiểm soát mọi điểm instrumentation liên quan |
-| Tùy chọn capture/scrub của tracer | Điều chỉnh thu thập theo khả năng thư viện | Không phải mọi loại field đều dùng chung một cơ chế |
-| Agent/collector trước destination | Xử lý dữ liệu từ chặng đó trở đi | Bản gốc trước chặng có thể đã tồn tại |
-| Xử lý phía nền tảng | Chuẩn hóa/che theo khả năng tương ứng | Dữ liệu có thể đã qua intake trước đó |
-| Quyền và hiển thị | Hạn chế ai sử dụng dữ liệu theo cơ chế hỗ trợ | Không tự ngăn việc thu hoặc gửi ban đầu |
+| Application logging/tracing logic | Avoids creating unnecessary copies | Must control every relevant instrumentation point |
+| Tracer capture/scrub options | Tunes collection per library capabilities | Not every field type shares the same mechanism |
+| Agent/collector before destination | Processes data from that hop onward | Original data before that hop already existed |
+| Platform-side processing | Normalizes/masks per supported capabilities | Data already crossed intake beforehand |
+| Permissions and display | Restricts who accesses data per supported controls | Does not prevent initial collection or sending |
 
-Không dùng filter hiển thị làm bằng chứng dữ liệu chưa rời ứng dụng. Không dùng một điều kiện indexing của logs như giả định nó cũng tác động mọi APM span.
+Do not treat display filters as proof that data never left the application. Do not assume a log indexing rule affects APM spans.
 
-### Tương thích của rule rất quan trọng
+### Rule compatibility matters
 
-Rule Agent logs, processor Observability Pipelines và cơ chế APM obfuscation không cùng schema hoặc phạm vi mặc định. Một regex đang chạy đúng trên file logs chưa chứng minh nó đọc hoặc sửa payload tracing.
+Agent log rules, Observability Pipelines processors, and APM obfuscation mechanisms do not share identical schemas or default scopes. A regex working on log files does not prove it inspects or modifies tracing payloads.
 
-Chọn cơ chế được đường thu hỗ trợ và kiểm tra loại dữ liệu mà nó thực sự nhìn thấy.
+Choose mechanisms supported by your ingestion pipeline and verify which data types they actually inspect.
 
-## 5. Chuẩn bị fixture tổng hợp có thể nhận diện
+## 5. Preparing Identifiable Synthetic Fixtures
 
-Một request thử khái niệm:
+A conceptual test request:
 
 ```json
 {
@@ -126,291 +126,291 @@ Một request thử khái niệm:
 }
 ```
 
-Đây là mô tả dữ liệu fixture, không phải payload để gửi nguyên vào một endpoint Datadog. Ứng dụng lab phải được phép nhận request thử và có cách phản ánh các nhánh cần kiểm tra.
+This describes fixture data, not a payload to send directly to a Datadog endpoint. The lab application must be authorized to receive test requests and expose the branches under test.
 
-Các chuỗi `DEMO_ONLY_...` được tạo để không phải bí mật thật. Email dùng miền dành cho ví dụ không hợp lệ. Không cần số thẻ, token có thể sử dụng hay dữ liệu khách hàng để thử cơ chế.
+The `DEMO_ONLY_...` strings are crafted so they are not real secrets. Emails use an invalid example domain. Real card numbers, usable tokens, or customer data are never needed to test mechanisms.
 
-### 5.1. Mỗi vị trí dùng một marker
+### 5.1. Use a distinct marker per location
 
-Marker khác nhau giúp biết dữ liệu lọt vào từ header, cookie, body hay query. Nếu dùng cùng một chuỗi ở mọi nơi, khó tìm nguồn sao chép.
+Distinct markers show whether leaked data entered from headers, cookies, body, or query. Using the same string everywhere makes tracing the copying source harder.
 
-### 5.2. Giữ một dấu tương quan được phép
+### 5.2. Keep one permitted correlation marker
 
-Một thuộc tính lab như `test_case=header_capture` hoặc dấu nhận diện trong log thử có thể giúp tìm trace. Tập giá trị nên hữu hạn và không cần gắn một marker mới vào mọi metric tạo downstream.
+A lab attribute like `test_case=header_capture` or a test log marker helps locate the trace. Keep values bounded and avoid turning test markers into tags on every downstream metric.
 
-Cũng có thể ghi thời gian/service/env và giữ trace ID do tracer cung cấp khi đường kiểm chứng hỗ trợ.
+You can also record timestamp/service/env and keep the tracer-assigned trace ID when verification paths support it.
 
-## 6. Kiểm tra headers theo cả tên và giá trị
+## 6. Checking Headers by Both Name and Value
 
-### 6.1. Xem cấu hình capture thực tế
+### 6.1. Inspect actual capture configuration
 
-Kiểm tra tracer đang nhận danh sách header nào, từ cấu hình nào và theo phiên bản nào. Biến trong repository không tự chứng minh tiến trình đang dùng nó.
+Check which header list the tracer receives, from which configuration source, and under which version. Variables in a repository do not prove the live process uses them.
 
-Có thể có cấu hình cấp ứng dụng, startup, auto-injection hoặc cơ chế quản lý khác. Xác định nguồn chuẩn và giá trị hiệu lực.
+Settings may live at application, startup, auto-injection, or another management layer. Identify the canonical source and effective values.
 
-### 6.2. Chọn allowlist có nghĩa
+### 6.2. Pick meaningful allowlists
 
-Giữ một số headers phân loại ổn định có thể hữu ích, nhưng tên được phép thu không làm giá trị tự an toàn.
+Capturing a few stable classification headers can be useful, yet allowing a header name does not make its value safe.
 
-Ví dụ ý định chuẩn hóa trong ứng dụng:
+Illustrative normalization intent inside the application:
 
 ```text
-Nếu x-lab-flow là standard hoặc expedited:
-    gắn checkout.flow bằng giá trị đó
-Nếu không:
-    gắn checkout.flow = unknown theo chính sách
-Không gắn raw x-lab-flow vào field khác
+If x-lab-flow is standard or expedited:
+    set checkout.flow to that value
+Else:
+    set checkout.flow = unknown per policy
+Do not attach raw x-lab-flow to another field
 ```
 
-Đây là mã giả. Cần thực hiện bằng API/processor hỗ trợ và kiểm tra không có một cấu hình capture tự động khác vẫn giữ raw header.
+This is pseudocode. Implement via supported APIs/processors and check that no automatic capture setting still retains the raw header.
 
-### 6.3. Phân biệt request và response headers
+### 6.3. Distinguish request and response headers
 
-Một phía có thể chứa cookie/token khác phía còn lại. Kiểm tra những đường capture cần thiết ở cả hai hướng, theo khả năng tracer và những headers ứng dụng thực sự tạo.
+One side may carry cookies/tokens the other lacks. Check required capture rules in both directions per tracer capabilities and headers actually emitted by the app.
 
-### 6.4. Header propagation không phải dữ liệu nghiệp vụ tùy ý
+### 6.4. Header propagation is not arbitrary business data
 
-Tracing context và baggage có mục đích khác nhau. Baggage hoặc metadata tùy chỉnh có thể được truyền qua nhiều service, nên không dùng làm nơi chứa payload hoặc bí mật.
+Tracing context and baggage serve distinct purposes. Baggage or custom metadata can cross multiple services, so do not use them to hold payloads or secrets.
 
-Việc một header được truyền để nối trace không tự có nghĩa nó cần được chép nguyên vào mọi span tag hoặc log.
+Just because a header is propagated to link traces does not mean it needs to be copied verbatim into every span tag or log.
 
-## 7. Kiểm tra tags, resource và operation
+## 7. Checking Tags, Resources, and Operations
 
-Mở spans ở nhiều vị trí của trace, không chỉ span request đầu:
+Inspect spans across multiple positions in the trace, not only the entry request span:
 
 - HTTP server span.
 - HTTP client/dependency span.
 - Custom business span.
-- Database hoặc messaging span khi có.
+- Database or messaging spans when present.
 
-Một dependency span có thể chứa URL hoặc lỗi khác với span cha. Kiểm tra danh tính operation/resource cùng những attributes được thu.
+A dependency span can contain URLs or errors different from its parent span. Check operation/resource identities as well as captured attributes.
 
-### 7.1. Không dùng message tự do làm tên
+### 7.1. Do not use free-form messages as names
 
-Operation như `checkout.submit` có thể ổn định. Operation hoặc resource chứa token/query đầy đủ vừa mang nội dung không cần thiết vừa tạo cardinality cao.
+An operation like `checkout.submit` stays stable. Operations or resources containing tokens/full queries both leak unwanted content and create high cardinality.
 
-### 7.2. Không sao chép mọi input thành tags
+### 7.2. Do not copy all inputs into tags
 
-Dùng một schema nhỏ theo câu hỏi: loại flow, nhóm outcome, số lượng item hoặc nhóm lỗi khi phù hợp. Kiểu và miền giá trị phải được xác định.
+Use a small question-driven schema: flow type, outcome group, item count, or error class when appropriate. Types and value domains must be defined.
 
-### 7.3. Kiểm tra tên trường thực tế
+### 7.3. Check actual field names
 
-Tracer có thể chuẩn hóa tên, prefix hoặc mapping thuộc tính theo schema. Không chỉ tìm một field tên `authorization` rồi kết luận đã sạch nếu giá trị đã được chép sang tên khác.
+Tracers may normalize names, add prefixes, or map attributes per schema. Searching only for an `authorization` field and concluding the trace is clean is insufficient if the value was copied under another key.
 
-Dùng marker tổng hợp và xem toàn bộ phần metadata có thể truy cập của spans đại diện, cùng những giới hạn về hiển thị/xuất dữ liệu.
+Use synthetic markers and inspect all accessible metadata of representative spans, accounting for display/export limits.
 
-## 8. Kiểm tra body, message và lỗi
+## 8. Checking Bodies, Messages, and Errors
 
-### 8.1. Capture body không phải nguồn duy nhất
+### 8.1. Body capture is not the only source
 
-Ngay cả khi không có body field, giá trị có thể xuất hiện trong:
+Even without a body field, values can appear in:
 
 ```text
 error.message
 exception event attributes
-custom event chứa request object
-URL của lời gọi downstream
-SQL/message được ghép từ input
-raw payload do custom instrumentation giữ lại
+custom events containing request objects
+downstream call URLs
+SQL/messages interpolated from inputs
+raw payloads retained by custom instrumentation
 ```
 
-Tên field cụ thể phụ thuộc implementation. Bảng là nơi cần tìm theo ý nghĩa, không phải danh sách khóa đủ cho mọi runtime.
+Exact field names depend on implementation. This list maps where to look by meaning, not an exhaustive key list for every runtime.
 
-### 8.2. Thử nhánh thành công và nhánh thất bại
+### 8.2. Test both success and failure branches
 
-Một ứng dụng có thể không log body khi thành công nhưng đưa body vào exception khi validation lỗi. Vì vậy, một trace success sạch chưa kiểm chứng đường error.
+An application may omit body logging on success yet embed the body inside validation error exceptions. Therefore, a clean success trace does not verify the error path.
 
-Tạo lỗi tổng hợp có kiểm soát, biết trước nơi marker có thể bị nội suy, rồi kiểm tra đầu ra.
+Trigger controlled synthetic errors where markers are expected to interpolate, then inspect the output.
 
-### 8.3. Giá trị có thể đổi biểu diễn
+### 8.3. Values may change representation
 
-URL encoding, JSON escaping hoặc cách exception format có thể làm marker không còn nguyên chuỗi như lúc vào. Regex chỉ khớp một biểu diễn có thể bỏ qua bản sao khác.
+URL encoding, JSON escaping, or exception formatting can transform a marker from its input form. Regexes matching only one form can miss other copies.
 
-Dùng fixture biến thể và schema thực tế. Không biến kiểm tra thành việc thu toàn bộ payload thật ở nhiều chặng để tìm một trường cần che.
+Use variant fixtures and actual schemas. Do not turn testing into capturing full real payloads at multiple hops just to hunt for a field to mask.
 
-### 8.4. Chỉ che phần cần che
+### 8.4. Mask only what needs masking
 
-Một rule quá rộng có thể làm mất error type hoặc loại thao tác cần điều tra. Giữ thông tin phân loại hữu ích, thay bỏ giá trị chi tiết không cần thiết theo hợp đồng.
+An overly broad rule can erase error types or operation kinds needed for investigation. Keep useful classification info while removing/replacing unneeded granular values per contract.
 
-Không che bằng cách đổi số duration hoặc gán outcome success; đó là sửa nghĩa dữ liệu chứ không bảo vệ nội dung.
+Do not "mask" by altering durations or forcing outcomes to success; that corrupts data meaning rather than protecting content.
 
-## 9. Ma trận kiểm chứng nên bao gồm gì?
+## 9. What Should the Verification Matrix Include?
 
-| Ca thử | Marker/biến thể | Kỳ vọng |
+| Test Case | Marker/Variant | Expectation |
 | --- | --- | --- |
-| Request header auth | Token giả riêng | Không xuất hiện ở telemetry ngoài chính sách |
-| Cookie | Session giả riêng | Không được copy giá trị vào span/event/log ngoài ý định |
-| Query string | Email tổng hợp | URL/resource được xử lý theo hợp đồng |
-| Body success | Payment token giả | Không được custom tag/event giữ lại |
-| Body validation error | Marker xuất hiện trong input lỗi | Nhánh exception cũng được kiểm tra |
-| Response header | Giá trị tổng hợp phù hợp lab | Không vô tình thu dữ liệu chiều ngược |
-| Header được phép nhưng giá trị lạ | Chuỗi tự do thay flow hợp lệ | Chuẩn hóa hoặc không capture theo chính sách |
-| Payload lồng/escaped | Marker ở một lớp khác | Phát hiện giới hạn parser/rule |
-| Custom span/event | Field do code tự thêm | Tuân cùng hợp đồng dữ liệu |
-| Dependency call | Marker bị đưa vào đích gọi thử | Kiểm tra client span và lỗi phía gọi |
+| Auth request header | Dedicated synthetic token | Absent from telemetry per policy |
+| Cookie | Dedicated synthetic session | Not unintentionally copied to spans/events/logs |
+| Query string | Synthetic email | URL/resource handled per contract |
+| Success body | Synthetic payment token | Not retained by custom tags/events |
+| Body validation error | Marker inside invalid input | Exception branch also checked |
+| Response header | Lab-safe synthetic value | No unintended capture in reverse direction |
+| Allowed header with unexpected value | Free-form string instead of valid flow | Normalized or dropped per policy |
+| Nested/escaped payload | Marker in another encoding layer | Reveals parser/rule limits |
+| Custom span/event | Code-added fields | Follows the same data contract |
+| Dependency call | Marker passed to test target | Inspect client span and caller errors |
 
-Không phải mọi ứng dụng cần tất cả ca trên, nhưng bỏ ca nào cần có lý do gắn với nguồn và cơ chế capture thật.
+Not every application needs all cases above, though omitting any case should be justified against actual sources and capture mechanisms.
 
-## 10. Kiểm chứng theo các ranh giới
+## 10. Verifying Across Boundaries
 
 ```text
-Input fixture của ứng dụng
-  → các điểm tạo span/tag/event/error
-  → tracer/export theo đường hỗ trợ
-  → Agent/collector nếu có
-  → dữ liệu span khả dụng trong Datadog
-  → logs hoặc bản xuất liên quan theo phạm vi kiểm tra
+Application input fixture
+  → span/tag/event/error creation points
+  → tracer/export via supported path
+  → Agent/collector if present
+  → span data available in Datadog
+  → related logs or exports within test scope
 ```
 
-### Bước 1: kiểm kê đường và phiên bản
+### Step 1: inventory paths and versions
 
-Ghi runtime, tracer, Agent/collector, cấu hình capture và nơi quản lý. Một thay đổi phiên bản có thể đổi tên thuộc tính hoặc hành vi xử lý.
+Record runtime, tracer, Agent/collector, capture config, and where configuration is managed. A version change can rename attributes or alter handling.
 
-### Bước 2: đặt kỳ vọng trước khi gửi
+### Step 2: state expectations before sending
 
-Với mỗi marker, ghi nó được phép nằm ở đâu và không được nằm ở đâu. Nếu chính sách là không capture, đầu ra không nên giữ raw value ở một field khác.
+For each marker, note where it is allowed and where it is prohibited. If policy forbids capture, output must not retain raw values under a different field.
 
-### Bước 3: tạo lượt thử nhỏ
+### Step 3: run a small test batch
 
-Ghi service/env/version và thời gian. Dùng một số request hữu hạn, bao gồm nhánh lỗi có mục đích.
+Note `service`/`env`/`version` and timestamps. Send a finite set of requests, including purposeful error branches.
 
-### Bước 4: xác nhận trace tương ứng thực sự được quan sát
+### Step 4: confirm the test trace is actually observed
 
-Nếu trace không được giữ hoặc query sai, không thể dùng sự vắng mặt marker để kết luận cơ chế che đã hoạt động. Cần chứng minh span của lượt thử hiện có bằng những thuộc tính được phép.
+If the trace was not retained or the query missed it, absence of a marker cannot prove masking worked. Prove the test run's span exists using permitted attributes.
 
-Sampling, quyền và retention có thể làm thiếu kết quả. Không gửi vô hạn để hy vọng thấy một trace; kiểm tra đường dữ liệu và chính sách thử phù hợp.
+Sampling, permissions, and retention can hide results. Do not flood traffic infinitely hoping to catch a trace; check pipeline paths and lab test policies.
 
-### Bước 5: kiểm tra toàn ngữ cảnh của trace đại diện
+### Step 5: inspect full context of representative traces
 
-Xem span cha/con, tags, resource, events, lỗi và những phần output được công cụ hỗ trợ. Nếu một góc nhìn rút gọn không hiển thị field, kiểm tra khả năng xem chi tiết được phép.
+Examine parent/child spans, tags, resources, events, errors, and tool-supported detail views. If a summary view omits fields, check permitted detail views.
 
-Không tự xuất dữ liệu thật vượt phạm vi chỉ để kiểm chứng. Fixture tổng hợp đủ cho bước này.
+Do not export real data outside authorized scope just to verify. Synthetic fixtures suffice for this step.
 
-### Bước 6: kiểm tra tín hiệu liên quan
+### Step 6: check related signals
 
-Một log có trace ID có thể vẫn chứa raw header dù trace đã được xử lý. Phân biệt chính sách logs và tracing; cùng tương quan không có nghĩa dùng chung mọi rule.
+A correlated log may still hold a raw header even when the trace was scrubbed. Distinguish log policies from tracing policies; correlation does not imply shared rules.
 
-### Bước 7: ghi kết quả có giới hạn
+### Step 7: record scoped results
 
-Nêu rõ ca thử, phiên bản, đường dữ liệu, vị trí đã xem và phần chưa có bằng chứng. Tránh ghi “không thể rò rỉ” từ một lượt success đơn giản.
+State tested cases, versions, data paths, inspected locations, and areas lacking evidence. Avoid claiming "cannot leak" from a single happy-path run.
 
-## 11. Không thấy marker chưa đủ là PASS
+## 11. Not Seeing a Marker Is Not Automatically a PASS
 
-Các tình huống có thể làm tìm kiếm rỗng:
+Reasons a search may return empty:
 
-- Trace không được tiếp nhận hoặc không được giữ.
-- Đang xem sai organization/env/version/thời gian.
-- Người xem không có quyền dữ liệu cần thiết.
-- Thuộc tính có mặt nhưng không có khả năng tìm theo query đang dùng.
-- Giá trị đổi tên, encoding hoặc bị rút gọn ở giao diện.
-- Đã mở một trace khác với lượt thử.
+- Trace was never ingested or not retained.
+- Viewing the wrong organization/env/version/time window.
+- Viewer lacks required data permissions.
+- Attribute exists yet is not searchable under the query used.
+- Value was renamed, encoded, or truncated in the UI.
+- Opened a different trace than the test run.
 
-Bằng chứng tốt hơn là tìm đúng trace của lượt thử và thấy ngữ cảnh mong muốn, trong khi raw marker không còn ở các vị trí thuộc phạm vi kiểm tra hoặc đã được thay đúng.
+Stronger evidence is locating the exact test trace and seeing expected context while raw markers are absent from inspected locations or properly replaced.
 
-Nếu mục tiêu là chứng minh dữ liệu không đi qua một ranh giới trước intake, chỉ nhìn kết quả sau intake chưa đủ để xác nhận vị trí xử lý. Dùng khả năng kiểm tra được phép tại đúng chặng với fixture tổng hợp.
+If the goal is proving data never crossed a boundary prior to intake, checking post-intake results alone cannot prove which hop processed it. Use authorized checks at the specific hop with synthetic fixtures.
 
-## 12. Xử lý khi phát hiện dữ liệu ngoài ý định
+## 12. Responding When Unintended Data Is Found
 
-### Phân loại nguồn
+### Classify the source
 
-Xác định raw value được tạo bởi automatic capture, custom code, exception, propagation hay một processor sao chép. Tìm bước sớm nhất đã tạo bản sao không cần thiết.
+Determine whether the raw value came from automatic capture, custom code, exceptions, propagation, or a copying processor. Find the earliest step that created the unnecessary copy.
 
-### Sửa đúng ranh giới
+### Fix at the right boundary
 
-Ưu tiên không tạo/capture phần không cần. Nếu cần xử lý ở tracer/Agent/collector, chọn cơ chế tương thích và áp dụng cho mọi vị trí/nhánh liên quan.
+Prefer not generating/capturing the unneeded part. If processing at the tracer/Agent/collector is needed, choose a compatible mechanism and apply it across all related locations/branches.
 
-Không chỉ đổi filter hiển thị để marker biến mất khỏi một query. Điều đó không sửa dữ liệu đã thu.
+Do not merely tweak display filters to hide the marker from one query. That does not fix collected data.
 
-### Kiểm tra lại bằng cùng fixture
+### Re-test with the same fixture
 
-Chạy cả trường hợp đã phát hiện lỗi cùng những trường hợp quan trọng khác. Đảm bảo message/error classification vẫn đủ dùng và không làm field numeric sai nghĩa.
+Run both the failing case and other key cases. Confirm message/error classifications remain useful and numeric fields keep valid meaning.
 
-### Quản lý dữ liệu đã có
+### Manage existing data
 
-Thay cấu hình ảnh hưởng dữ liệu mới theo phạm vi hỗ trợ. Nó không tự viết lại hoặc xóa mọi bản đã gửi, archive, log liên quan hay bản xuất trước đó.
+Configuration changes affect new data per supported scope. They do not automatically rewrite or delete previously sent records, archives, correlated logs, or prior exports.
 
-Nếu một bí mật thật bị phát hiện, xử lý theo quy trình sự cố của tổ chức, bao gồm phạm vi truy cập và quản lý bí mật liên quan. Không sao chép giá trị đó vào báo cáo để mô tả vấn đề; ghi loại/vị trí cùng bằng chứng đã được kiểm soát.
+If a real secret is discovered, follow your organization's incident process, including access scoping and secret rotation/management. Do not copy the secret value into reports to describe the bug; record its type/location and controlled evidence.
 
-## 13. Quyền, retention và dữ liệu được suy ra
+## 13. Permissions, Retention, and Derived Data
 
-Hạn chế quyền và thời gian giữ là các lớp quản lý bổ sung. Chúng không thay mục tiêu chỉ thu dữ liệu cần thiết.
+Access restrictions and retention limits are supplemental controls. They do not replace the goal of collecting only necessary data.
 
-Một attribute dùng làm tag cho metric từ spans có thể xuất hiện trong một dạng dữ liệu khác. Không thêm dữ liệu chi tiết hoặc nhạy cảm vào chiều metric để tìm kiếm dễ hơn.
+An attribute used as a tag for span-generated metrics can appear in another data store. Do not add detailed or sensitive data into metric dimensions just to make searching easier.
 
-Retention của traces, logs và các bản lưu có thể khác nhau. Ghi đúng phạm vi khi quản lý dữ liệu đã thu, không coi một trace hết khả dụng là mọi bản sao liên quan đã biến mất.
+Retention for traces, logs, and archives may differ. State exact scope when managing collected data; do not assume one trace expiring means all related copies vanished.
 
-Hashing hoặc encoding không tự bảo đảm mọi định danh mất tính nhạy cảm. Nếu không cần quan hệ với dữ liệu thật cho mục tiêu học hoặc quan sát, không thu field đó thường dễ kiểm soát hơn.
+Hashing or encoding does not automatically make every identifier non-sensitive. If linking back to real data is unnecessary for learning or observation, omitting the field entirely is usually easier to govern.
 
-## 14. Giữ việc điều tra hữu ích sau khi giảm dữ liệu
+## 14. Preserving Investigative Utility After Data Reduction
 
-Có thể giữ những bối cảnh có giá trị mà không giữ raw request:
+Valuable context can be kept without keeping raw requests:
 
-| Câu hỏi | Thông tin thay thế có thể phù hợp |
+| Question | Potentially Suitable Replacement |
 | --- | --- |
-| Lỗi thuộc loại nào? | Error type/reason class hữu hạn |
-| Flow nào bị chậm? | Nhóm flow đã chuẩn hóa |
-| Phiên bản nào bị ảnh hưởng? | Service/env/version đúng triển khai |
-| Endpoint nào? | Method và route chuẩn hóa |
-| Payload lớn có liên quan không? | Kích thước hoặc nhóm kích thước theo chính sách |
-| Liên hệ cùng request? | Ngữ cảnh tracing và định danh được phép |
+| What kind of error occurred? | Bounded error type/reason class |
+| Which flow was slow? | Normalized flow group |
+| Which release was affected? | Accurate deployment `service`/`env`/`version` |
+| Which endpoint? | Normalized method and route |
+| Was a large payload involved? | Size or size bucket per policy |
+| Correlate within same request? | Tracing context and permitted identifiers |
 
-Không tự coi mọi thông tin thay thế đều an toàn trong mọi hệ thống. Chọn theo mục đích và dữ liệu thực tế, kiểm chứng giá trị chứ không chỉ tên field.
+Do not assume every replacement is safe in every system. Select based on purpose and real data, verifying actual values rather than field names alone.
 
-Một trace đã được giảm dữ liệu nhưng mất mọi ngữ cảnh lỗi cũng có thể không đạt mục tiêu. Thiết kế theo câu hỏi cần trả lời rồi chọn tập tối thiểu đủ bằng chứng.
+A scrubbed trace stripped of all error context can also fail its purpose. Design from the questions to answer and keep the minimal sufficient evidence set.
 
-## 15. Quản lý thay đổi và kiểm tra lặp lại
+## 15. Change Management and Repeat Checks
 
-Chạy lại fixture khi:
+Re-run fixtures when:
 
-- Nâng tracer/Agent hoặc đổi SDK/exporter.
-- Đổi framework HTTP, thư viện logging hoặc error handler.
-- Thêm custom spans/events.
-- Thay cấu hình header/body capture.
-- Đổi proxy/gateway hoặc metadata propagation.
-- Thêm collector/processor hoặc destination mới.
+- Upgrading tracers/Agents or switching SDKs/exporters.
+- Changing HTTP frameworks, logging libraries, or error handlers.
+- Adding custom spans/events.
+- Updating header/body capture settings.
+- Changing proxies/gateways or metadata propagation.
+- Adding new collectors/processors or destinations.
 
-Giữ một hồ sơ:
+Maintain a record:
 
 ```text
-Chủ sở hữu và nguồn cấu hình
-Runtime/tracer/Agent hoặc collector version
-Field được phép và mục đích
-Field không capture hoặc phải xử lý
-Các ranh giới cùng rule áp dụng
-Fixture tổng hợp và kỳ vọng
-Bằng chứng trace mới, vị trí đã kiểm tra
-Giới hạn chưa xác nhận và bước tiếp theo
+Owner and configuration source
+Runtime/tracer/Agent or collector versions
+Permitted fields and purpose
+Fields excluded from capture or requiring processing
+Boundaries and applied rules
+Synthetic fixtures and expectations
+Fresh trace evidence and inspected locations
+Unverified limits and next steps
 ```
 
-Không ghi khóa thật vào hồ sơ. Cần có cách khôi phục cấu hình đã được kiểm chứng mà vẫn giữ chính sách dữ liệu, tránh bỏ xử lý bắt buộc chỉ để một lỗi tạm biến mất.
+Never record real keys in the record. Maintain a way to roll back verified configs while preserving data policies, avoiding disabling required scrubbing just to make an error go away temporarily.
 
-## 16. Những lỗi thường gặp
+## 16. Common Mistakes
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Chỉ kiểm tra authorization header | Body, URL, events hoặc error vẫn chứa bản sao | Ma trận theo mọi điểm tạo dữ liệu |
-| Header allowlist được coi là đủ | Giá trị tự do vẫn có thể mang nội dung ngoài ý định | Kiểm tra miền giá trị và chuẩn hóa |
-| Không bật body capture được coi là không có input trong trace | Exception/custom code có thể copy input | Thử cả nhánh lỗi |
-| Một rule logs được coi là xử lý APM | Dữ liệu tracing không được tác động | Đúng cơ chế, tín hiệu và phiên bản |
-| Giao diện không hiện field được coi là chưa thu | Field có thể nằm ở phần khác hoặc bị hạn chế hiển thị | Xác nhận đúng trace và chi tiết được phép |
-| Không có trace nên marker không thấy được đánh PASS | Chưa có bằng chứng đầu ra | Chứng minh lượt thử đã đi qua |
-| Che field chính nhưng giữ raw copy | Nội dung vẫn gửi trong payload | Kiểm tra toàn record, events và nhánh |
-| Dùng dữ liệu thật để thử scrub | Tạo thêm bản sao không cần thiết | Fixture vô hiệu, có dấu nhận diện |
-| Đổi rule rồi kỳ vọng lịch sử tự được sửa | Dữ liệu cũ còn theo vòng đời riêng | Phân biệt sửa nguồn tương lai và quản lý dữ liệu đã có |
+| Checking only the authorization header | Bodies, URLs, events, or errors still hold copies | Matrix covering all data-creation points |
+| Treating header allowlists as sufficient | Free-form values can still hold unwanted data | Check value domains and normalize |
+| Assuming disabled body capture means no inputs in traces | Exceptions/custom code can copy inputs | Test error branches too |
+| Assuming a log rule processes APM | Tracing data remains unaffected | Match mechanism, signal, and version |
+| Treating UI omission as uncollected | Field may sit elsewhere or have restricted display | Verify exact trace and permitted details |
+| Marking missing trace / unseen marker as PASS | No output evidence | Prove test request went through |
+| Masking primary field while keeping raw copy | Content still sent in payload | Inspect full record, events, and branches |
+| Testing scrubbing with real data | Creates extra unnecessary copies | Invalidated synthetic fixtures with markers |
+| Expecting rule changes to rewrite history | Old data persists per its own lifecycle | Separate future source fixes from existing data management |
 
-## 17. Bài thực hành kiểm tra dữ liệu tracing
+## 17. Practice Exercise: Auditing Tracing Data
 
-Trong môi trường lab được phép:
+In an authorized lab environment:
 
-1. Vẽ đường ứng dụng→tracer→Agent/collector→Datadog.
-2. Kiểm kê nơi headers, URL, body, tags, events và lỗi có thể được capture.
-3. Viết chính sách field theo mục đích, không chỉ danh sách từ khóa.
-4. Chuẩn bị marker tổng hợp riêng cho từng vị trí.
-5. Tạo một lượt success và một lượt lỗi theo kịch bản biết trước.
-6. Chứng minh đúng trace của lượt thử được quan sát.
-7. Kiểm tra spans liên quan và tín hiệu logs trong phạm vi cần thiết.
-8. Ghi vị trí raw value còn xuất hiện và sửa ở ranh giới phù hợp nếu có.
-9. Chạy lại fixture, đối chiếu dữ liệu hữu ích vẫn còn.
-10. Ghi phiên bản, bằng chứng, giới hạn và các thay đổi buộc phải kiểm tra lại.
+1. Diagram application → tracer → Agent/collector → Datadog.
+2. Inventory where headers, URLs, bodies, tags, events, and errors can be captured.
+3. Write a field policy by purpose rather than a keyword list alone.
+4. Prepare distinct synthetic markers for each input location.
+5. Trigger one success run and one error run with known scenarios.
+6. Prove the exact trace from your test run is observed.
+7. Inspect related spans and correlated logs within required scope.
+8. Record locations where raw values still appear and fix at the right boundary if any.
+9. Re-run the fixture and verify useful investigative data remains.
+10. Record versions, evidence, limits, and changes requiring re-verification.
 
-Bài học hoàn tất khi người học chứng minh được dữ liệu nào được đưa vào trace, được xử lý ở đâu và còn sử dụng dưới dạng nào. Kiểm tra headers, tags và payload theo đường đi thực tế giúp Datadog giữ đủ bằng chứng điều tra mà không biến tracing thành nơi sao chép request ngoài mục đích.
+This lesson is complete when you can demonstrate what data enters traces, where it is processed, and in what form it remains usable. Auditing headers, tags, and payloads along the real path helps Datadog preserve solid investigative evidence without turning tracing into unintended request duplication.

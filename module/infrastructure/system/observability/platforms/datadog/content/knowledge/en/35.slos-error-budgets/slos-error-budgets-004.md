@@ -1,81 +1,81 @@
-# Monitor-based SLO và thời gian monitor đạt yêu cầu
+# Monitor-Based SLOs and Satisfactory Monitor Time
 
-Một monitor có thể đang ở trạng thái OK sau khi nhóm khắc phục sự cố. Tuy vậy, SLO 30 ngày vẫn có thể chưa đạt vì khoảng thời gian ALERT trước đó còn nằm trong cửa sổ đánh giá. Ngược lại, monitor vừa chuyển ALERT nhưng SLO dài hạn vẫn có thể đang đạt mục tiêu.
+A monitor may be back in the OK state after the team resolves an incident. Even so, the 30-day SLO may still miss its target because the earlier ALERT period remains inside the evaluation window. Conversely, a monitor may have just transitioned to ALERT while the long-term SLO is still meeting its target.
 
-Monitor-based SLO trong Datadog giúp trả lời câu hỏi: **trong cửa sổ đã chọn, phần thời gian được đánh giá là tốt theo monitor chiếm bao nhiêu?** Để hiểu con số này, cần biết monitor đã đánh giá điều kiện nào, cho đối tượng nào và xử lý khoảng thiếu dữ liệu ra sao.
+A monitor-based SLO in Datadog helps answer: **within the chosen window, how much time was evaluated as good according to the monitor?** To understand this number, you need to know what condition the monitor evaluates, for which subjects, and how missing-data intervals are handled.
 
-Bài học thuộc nội dung SLO và error budget, tập trung vào cách chọn monitor nguồn, đọc thời gian trạng thái và diễn giải kết quả vận hành. Metrics, logs và APM traces vẫn cần thiết để xác định nguyên nhân khi monitor phản ánh chất lượng suy giảm.
+This lesson belongs to the SLO and error budget curriculum, focusing on choosing source monitors, reading status durations, and interpreting operational results. Metrics, logs, and APM traces remain necessary to pinpoint root causes when the monitor reflects quality degradation.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích phép đo thời gian của monitor-based SLO.
-- Phân biệt threshold monitor với target SLO.
-- Tính uptime từ một bảng thời gian đơn giản.
-- Hiểu ảnh hưởng của WARN, NO DATA, nhiều monitor và nhiều group.
-- Phân biệt mute thông báo với điều chỉnh phép tính bằng SLO correction.
-- Tạo một bản đặc tả và quy trình kiểm tra trước khi dùng SLO để ra quyết định.
+- Explain the time-based measurement of a monitor-based SLO.
+- Distinguish a monitor threshold from an SLO target.
+- Calculate uptime from a simple timeline table.
+- Understand the effect of WARN, NO DATA, multiple monitors, and multiple groups.
+- Distinguish notification muting from adjusting calculations via SLO corrections.
+- Create a specification and verification workflow before using an SLO for decisions.
 
-Mọi tên dịch vụ, monitor ID, metric và con số trong ví dụ đều do bài học xây dựng để thực hành.
+All service names, monitor IDs, metrics, and figures in examples are constructed by the lesson for practice.
 
-## 1. SLO đang đo trạng thái của một phép đánh giá
+## 1. The SLO Measures the State of an Evaluation
 
-### 1.1. Định nghĩa cơ bản
+### 1.1. Basic Definition
 
-Monitor-based SLO lấy thời gian thể hiện hành vi tốt của monitor làm SLI. Datadog hỗ trợ monitor thuộc nhóm Metric Monitor Types, Synthetic và Service Checks. [Datadog Monitor-based SLOs](https://docs.datadoghq.com/service_level_objectives/monitor/).
+A monitor-based SLO uses the time a monitor exhibits good behavior as its SLI. Datadog supports monitors from Metric Monitor Types, Synthetic, and Service Checks. [Datadog Monitor-based SLOs](https://docs.datadoghq.com/service_level_objectives/monitor/).
 
-Có thể mô tả:
+It can be expressed as:
 
 ```text
-SLI thời gian
-  = thời gian được tính là tốt
-    / tổng thời gian được tính trong cửa sổ
+Time-based SLI
+  = time counted as good
+    / total counted time in the window
 ```
 
-Nếu không có khoảng bị loại hoặc quy tắc đặc biệt và đã phân loại đầy đủ thời gian:
+If there are no excluded periods or special rules and time is completely classified:
 
 ```text
 Uptime %
-  = 100 × (Tổng thời gian - Thời gian xấu)
-          / Tổng thời gian
+  = 100 × (Total time - Bad time)
+          / Total time
 ```
 
-Cần giữ cụm “được tính” trong định nghĩa. Với dữ liệu thiếu, Synthetic bị pause hoặc SLO correction, không thể mặc định mẫu số luôn bằng toàn bộ khoảng lịch đang nhìn.
+Keep the phrase "counted" in the definition. With missing data, paused Synthetics, or SLO corrections, you cannot assume the denominator always equals the entire calendar interval you are viewing.
 
-### 1.2. Từ dữ liệu đến kết quả SLO có nhiều lớp
+### 1.2. From Data to SLO Result Involves Multiple Layers
 
 ```mermaid
 flowchart LR
-    A[Metric hoặc kết quả kiểm tra] --> B[Query và phạm vi monitor]
-    B --> C[Threshold, cửa sổ và quy tắc đánh giá]
-    C --> D[Chuỗi trạng thái monitor]
-    D --> E[Phân loại thời gian cho SLO]
-    E --> F[So sánh với target của cửa sổ SLO]
+    A[Metric or check result] --> B[Monitor query and scope]
+    B --> C[Threshold, window, and evaluation rules]
+    C --> D[Monitor state history]
+    D --> E[Time classification for SLO]
+    E --> F[Comparison against SLO window target]
 ```
 
-Một thay đổi ở lớp đầu có thể đi đến kết quả cuối. Một thay đổi cấu hình ở giữa cũng có thể làm ý nghĩa phép đo khác đi dù hệ thống thực tế không thay đổi.
+A change in the first layer can propagate to the final result. A configuration change in the middle layers can also alter the measurement's meaning even when the actual system did not change.
 
-Ví dụ:
+Example:
 
 ```text
-Dữ liệu nguồn:
-  latency của Checkout theo từng region.
+Source data:
+  Checkout latency by region.
 
 Monitor:
-  đánh giá latency theo cửa sổ và threshold đã chọn.
+  evaluates latency using the selected window and threshold.
 
 SLO:
-  tính phần thời gian monitor đạt yêu cầu trong 30 ngày.
+  calculates the fraction of time the monitor met the requirement over 30 days.
 ```
 
-Con số SLO này mô tả kết quả của cả chuỗi đánh giá, không trực tiếp đếm từng request nhanh hay chậm.
+This SLO figure describes the outcome of the entire evaluation chain; it does not directly count individual fast or slow requests.
 
-### 1.3. Uptime của monitor cần được đặt tên đúng
+### 1.3. Monitor Uptime Needs an Accurate Name
 
-Giả sử monitor kiểm tra CPU cao. SLO xây trên monitor đó phản ánh thời gian điều kiện CPU không ở mức ALERT theo cấu hình. Nó chưa tự chứng minh toàn bộ luồng mua hàng đã hoạt động tốt.
+Suppose a monitor checks for high CPU. An SLO built on that monitor reflects the time the CPU condition was not in ALERT per configuration. It does not by itself prove the entire checkout flow worked well.
 
-Đối với một monitor kiểm tra luồng mua hàng qua Synthetic, con số gần với trải nghiệm hành trình hơn, nhưng vẫn bị giới hạn bởi dữ liệu kiểm thử, vị trí chạy và điều kiện alert của test.
+For a monitor checking the checkout flow via Synthetic, the number is closer to journey experience, yet still constrained by test data, run locations, and the test's alert conditions.
 
-Một tên đủ rõ có thể là:
+Clear enough names could be:
 
 ```text
 Checkout gateway latency — monitor uptime
@@ -83,246 +83,246 @@ Checkout synthetic journey — monitor uptime
 Checkout worker capacity — internal operational objective
 ```
 
-Không dùng một tên quá rộng như “Toàn bộ ứng dụng sẵn sàng” nếu monitor nguồn chỉ đánh giá một điều kiện hẹp.
+Do not use an overly broad name like "Entire application availability" if the source monitor only evaluates one narrow condition.
 
-## 2. Phân biệt ba ngưỡng thường bị nhầm
+## 2. Distinguishing Three Commonly Confused Thresholds
 
-### 2.1. Threshold monitor quyết định trạng thái
+### 2.1. The Monitor Threshold Determines Status
 
-Giả sử monitor minh họa có query:
+Suppose an illustrative monitor has the query:
 
 ```text
 avg(last_5m):avg:lab.checkout.latency_ms{env:prod,service:checkout-api} by {region} > 800
 ```
 
-Metric `lab.checkout.latency_ms` là metric tự tạo trong ví dụ, có đơn vị mili giây.
+The metric `lab.checkout.latency_ms` is a custom metric created for the example, measured in milliseconds.
 
-Query này minh họa việc so sánh giá trị trung bình được đánh giá với `800 ms`. Nó không khẳng định mọi request trong năm phút đều vượt 800 ms.
+This query illustrates comparing the evaluated average against `800 ms`. It does not claim every request in five minutes exceeded 800 ms.
 
-Cấu hình monitor gồm query, threshold, cửa sổ và các lựa chọn đánh giá. Source Data thể hiện dữ liệu nguồn; Evaluated Data giúp xem kết quả theo cấu hình đánh giá. [Datadog Configure Monitors](https://docs.datadoghq.com/monitors/configuration/).
+Monitor configuration includes query, threshold, window, and evaluation options. Source Data displays raw input data; Evaluated Data shows results under the evaluation configuration. [Datadog Configure Monitors](https://docs.datadoghq.com/monitors/configuration/).
 
-### 2.2. Target SLO quyết định mức thời gian cần đạt
+### 2.2. The SLO Target Determines Required Good Time
 
-Một target minh họa:
+An illustrative target:
 
 ```text
-Ít nhất 99,9% thời gian được tính trong 30 ngày gần nhất
-phải đạt yêu cầu theo monitor nguồn.
+At least 99.9% of counted time in the past 30 days
+must meet requirements according to the source monitor.
 ```
 
-Ở đây:
+Here:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| 800 ms | Ngưỡng trong ví dụ monitor để xác định trạng thái |
-| Năm phút | Cửa sổ dữ liệu của monitor tại mỗi lần đánh giá |
-| 99,9% | Mức thời gian tốt cần đạt cho SLO |
-| 30 ngày | Cửa sổ tổng hợp trạng thái của SLO |
+| 800 ms | Threshold in the example monitor to determine state |
+| Five minutes | Monitor data window at each evaluation |
+| 99.9% | Good-time level to achieve for the SLO |
+| 30 days | Status aggregation window of the SLO |
 
-Sửa target SLO từ 99,9% thành 99% không làm monitor đổi threshold. Sửa threshold monitor từ 800 ms thành 1.200 ms lại thay đổi điều kiện tạo trạng thái mà SLO phụ thuộc.
+Changing the SLO target from 99.9% to 99% does not change the monitor's threshold. Changing the monitor threshold from 800 ms to 1,200 ms alters the condition producing the states that the SLO depends on.
 
-### 2.3. Warning của monitor và warning của SLO thuộc hai lớp
+### 2.3. Monitor Warning and SLO Warning Belong to Two Layers
 
-WARN của monitor phản ánh một mức cảnh báo trước ALERT. Trong monitor-based SLO, WARN được tính như OK. [Datadog Monitor-based SLOs](https://docs.datadoghq.com/service_level_objectives/monitor/).
+Monitor WARN reflects a warning level before ALERT. In a monitor-based SLO, WARN is counted as OK. [Datadog Monitor-based SLOs](https://docs.datadoghq.com/service_level_objectives/monitor/).
 
-Một mức warning của SLO, nếu có, lại liên quan đến tỷ lệ chất lượng tích lũy so với mục tiêu. Hai mức này không nên được dùng thay tên cho nhau.
+An SLO warning level, if configured, relates to the cumulative quality ratio against the objective. These two levels should not be used interchangeably by name.
 
-Ví dụ:
+Example:
 
 ```text
-Monitor đang WARN:
-  có thể là dấu hiệu cần chú ý,
-  nhưng thời gian đó vẫn được tính tốt theo quy tắc SLO này.
+Monitor is WARN:
+  may be a sign requiring attention,
+  but that time is still counted as good under this SLO rule.
 
-SLO đang cảnh báo:
-  tỷ lệ thời gian trong cửa sổ đã tiến gần hoặc chạm
-  mức chất lượng mà nhóm muốn theo dõi.
+SLO is warning:
+  the time ratio in the window has approached or reached
+  the quality level the team wants to watch.
 ```
 
-Nếu WARN đã biểu thị một trải nghiệm mà người dùng không chấp nhận, hãy xem lại thiết kế monitor và mô hình SLI. Không giả định mọi màu vàng đều bị tính là thời gian xấu.
+If WARN already represents an experience users find unacceptable, revisit the monitor design and SLI model. Do not assume every yellow state counts as bad time.
 
-## 3. Tính thời gian đạt yêu cầu từ một monitor
+## 3. Calculating Satisfactory Time from a Monitor
 
-### 3.1. Dùng một bảng thời gian có giả định rõ ràng
+### 3.1. Using a Timeline Table with Explicit Assumptions
 
-Xét một ngày đủ 1.440 phút, không có dữ liệu thiếu hoặc correction. Giả sử monitor có lịch sử:
+Consider a full 1,440-minute day with no missing data or corrections. Suppose the monitor has this history:
 
-| Khoảng | Thời lượng | Trạng thái | Phân loại trong ví dụ |
+| Interval | Duration | Status | Classification in Example |
 | --- | --- | --- | --- |
-| 00:00–09:00 | 540 phút | OK | Tốt |
-| 09:00–09:20 | 20 phút | WARN | Tốt |
-| 09:20–09:35 | 15 phút | ALERT | Xấu |
-| 09:35–24:00 | 865 phút | OK | Tốt |
-| Tổng | 1.440 phút |  |  |
+| 00:00–09:00 | 540 minutes | OK | Good |
+| 09:00–09:20 | 20 minutes | WARN | Good |
+| 09:20–09:35 | 15 minutes | ALERT | Bad |
+| 09:35–24:00 | 865 minutes | OK | Good |
+| Total | 1,440 minutes |  |  |
 
-Từ bảng:
-
-```text
-Thời gian tốt = 540 + 20 + 865 = 1.425 phút
-Thời gian xấu = 15 phút
-
-SLI = 1.425 / 1.440 × 100
-    ≈ 98,9583%
-```
-
-Một khoảng WARN dài 20 phút không làm giảm SLI trong mô hình này. Khoảng ALERT 15 phút mới là phần xấu của ví dụ.
-
-Khoảng một ngày ở đây chỉ phục vụ tính tay. Nó không có nghĩa bạn cấu hình target SLO một ngày nếu loại target đó không có trong công cụ.
-
-### 3.2. Đếm thời lượng, không đếm số lần thông báo
-
-Giả sử monitor ALERT một lần trong 15 phút và gửi nhiều renotify. Số thông báo không quyết định số phút xấu.
-
-Tương tự, ba lần ALERT ngắn có thể có tổng thời lượng nhỏ hơn một lần ALERT dài. Muốn hiểu SLO, hãy xem thời điểm chuyển trạng thái và độ dài từng khoảng.
-
-Ví dụ:
+From the table:
 
 ```text
-Tình huống A:
-  một lần ALERT kéo dài 20 phút.
+Good time = 540 + 20 + 865 = 1,425 minutes
+Bad time = 15 minutes
 
-Tình huống B:
-  bốn lần ALERT, mỗi lần 2 phút.
-  tổng 8 phút.
-
-Nếu các điều kiện tính khác giống nhau:
-  A có thời gian xấu nhiều hơn B.
+SLI = 1,425 / 1,440 × 100
+    ≈ 98.9583%
 ```
 
-Số incident, số page và thời gian trạng thái là các đại lượng có liên hệ nhưng không đồng nhất.
+A 20-minute WARN interval does not lower the SLI in this model. Only the 15-minute ALERT interval is the bad portion in the example.
 
-### 3.3. Giữ quy ước ranh giới thời gian
+The one-day period here is only for manual math. It does not imply configuring a one-day SLO target if that target type is not offered in the tool.
 
-Khi lập bảng để đối chiếu, có thể dùng khoảng bắt đầu có hiệu lực và kết thúc trước mốc kế tiếp:
+### 3.2. Count Duration, Not Notification Count
+
+Suppose a monitor stays in ALERT once for 15 minutes and sends multiple renotifications. The notification count does not determine the number of bad minutes.
+
+Similarly, three brief ALERTs can have a smaller total duration than one long ALERT. To understand an SLO, examine state transition times and the length of each interval.
+
+Example:
+
+```text
+Scenario A:
+  one ALERT lasting 20 minutes.
+
+Scenario B:
+  four ALERTs, each 2 minutes long.
+  total 8 minutes.
+
+If other calculation conditions are identical:
+  A has more bad time than B.
+```
+
+Incident counts, page counts, and state durations are related quantities, not identical ones.
+
+### 3.3. Maintain Time Boundary Conventions
+
+When building a reconciliation table, use half-open intervals starting at effective time and ending before the next boundary:
 
 ```text
 [09:20, 09:35): ALERT
 [09:35, ...):  OK
 ```
 
-Quy ước này tránh đếm trùng đúng mốc 09:35. Khi so với Datadog, xem cùng múi giờ và cùng khoảng dữ liệu để tránh lệch ranh giới.
+This convention avoids double-counting the exact 09:35 boundary. When comparing with Datadog, inspect the same timezone and the same data range to avoid boundary drift.
 
-Không lấy một ảnh chụp trạng thái OK lúc 09:40 rồi suy ra cả giờ trước đó đều tốt.
+Do not take a single OK status snapshot at 09:40 and assume the entire preceding hour was good.
 
-### 3.4. Giới hạn độ chi tiết cần phù hợp mục tiêu
+### 3.4. Precision Limits Must Fit the Objective
 
-Datadog giới hạn độ chính xác target monitor-based: cửa sổ 7 và 30 ngày cho hai chữ số thập phân; 90 ngày cho ba chữ số. [Datadog Service Level Objectives](https://docs.datadoghq.com/service_level_objectives/#setting-slo-targets).
+Datadog limits monitor-based target precision: 7- and 30-day windows allow two decimal places; 90-day windows allow three decimal places. [Datadog Service Level Objectives](https://docs.datadoghq.com/service_level_objectives/#setting-slo-targets).
 
-Một mục tiêu rất sát 100% có phần thời gian xấu cho phép rất nhỏ. Cần so mức đó với độ chi tiết và cách đánh giá monitor thực tế.
+A target very close to 100% leaves a tiny allowed bad-time margin. Compare that margin against actual monitor granularity and evaluation mechanics.
 
-Ví dụ, nếu phần dung sai chỉ vài giây nhưng monitor không phân biệt chính xác những biến động ở độ dài đó, số chữ số đẹp không tạo ra một phép đo có ý nghĩa.
+For instance, if the tolerance is only a few seconds while the monitor cannot reliably distinguish fluctuations of that length, extra decimal places do not produce a meaningful measurement.
 
-## 4. Cấu hình monitor nguồn là một phần của định nghĩa SLI
+## 4. Source Monitor Configuration Is Part of the SLI Definition
 
-### 4.1. Cửa sổ đánh giá có thể làm trạng thái khác dữ liệu thô
+### 4.1. Evaluation Windows Can Make Status Differ from Raw Data
 
-Giả sử có một đỉnh latency ngắn. Monitor dùng average trong năm phút có thể xử lý khác monitor dùng maximum trên cùng dữ liệu.
+Suppose there is a brief latency spike. A monitor using a five-minute average can behave differently from a monitor using maximum on the same data.
 
-Điều đó dẫn đến hai câu hỏi riêng:
+That leads to two distinct questions:
 
 ```text
-Dữ liệu:
-  có request hoặc điểm đo chậm không?
+Data:
+  were there slow requests or datapoints?
 
-Trạng thái:
-  tổng hợp và ngưỡng của monitor có tạo ALERT không?
+Status:
+  did the monitor's aggregation and threshold produce an ALERT?
 ```
 
-SLO phụ thuộc câu hỏi thứ hai. Vì vậy, không dùng monitor-based SLO để khẳng định một tỷ lệ request cụ thể nếu chưa có phép đo sự kiện tương ứng.
+The SLO depends on the second question. Therefore, do not use a monitor-based SLO to claim a specific request ratio without a corresponding event measurement.
 
-### 4.2. Thời điểm hồi phục cũng phụ thuộc cấu hình
+### 4.2. Recovery Time Also Depends on Configuration
 
-Threshold hồi phục hoặc cách tổng hợp có thể khiến monitor còn ALERT sau khi một số điểm dữ liệu đã trở lại bình thường. Evaluation delay còn làm monitor đánh giá một đoạn dữ liệu quá khứ thay vì đoạn vừa kết thúc. [Datadog Configure Monitors](https://docs.datadoghq.com/monitors/configuration/).
+Recovery thresholds or aggregation methods can keep a monitor in ALERT even after some datapoints return to normal. Evaluation delay also causes the monitor to evaluate a past data segment rather than the one that just ended. [Datadog Configure Monitors](https://docs.datadoghq.com/monitors/configuration/).
 
-Ví dụ tự xây dựng:
+Self-constructed example:
 
 ```text
 10:00:
-  ứng dụng bắt đầu phản hồi bình thường trở lại.
+  the application begins responding normally again.
 
 10:00–10:05:
-  cửa sổ mà monitor dùng vẫn có thể chứa dữ liệu lỗi trước đó.
+  the window used by the monitor may still contain earlier error data.
 
-Sau các lần đánh giá:
-  monitor mới chuyển về OK khi điều kiện hồi phục đạt.
+After subsequent evaluations:
+  the monitor returns to OK once the recovery condition is met.
 ```
 
-Không gán những mốc trong ví dụ thành độ trễ cố định cho mọi monitor. Khi điều tra, đọc query và lựa chọn đánh giá thực tế.
+Do not treat these example timestamps as fixed delays for every monitor. When investigating, read the actual query and evaluation options.
 
-### 4.3. Thay monitor không chỉ thay “độ nhiễu”
+### 4.3. Changing a Monitor Changes More Than "Noise"
 
-Trước khi sửa threshold hoặc cửa sổ để giảm cảnh báo, hãy ghi lại:
+Before modifying a threshold or window to reduce alerts, document:
 
-- Monitor có đang làm nguồn cho SLO nào không?
-- Sửa đổi có thay đổi điều kiện thời gian tốt không?
-- Người dùng báo cáo SLO có cần biết định nghĩa mới không?
-- Có cần xem lại các khoảng lỗi đại diện theo cả hai cấu hình không?
+- Is the monitor serving as a source for any SLO?
+- Does the change alter the good-time condition?
+- Do consumers of the SLO report need to know the new definition?
+- Should representative error intervals be reviewed under both configurations?
 
-Ví dụ, nâng ngưỡng latency có thể giảm thời gian ALERT nhưng chưa làm dịch vụ nhanh hơn. Kết quả SLO tốt lên sau thay đổi cần được diễn giải với lịch sử cấu hình.
+For example, raising a latency threshold can cut ALERT duration without making the service faster. Improved SLO results after a change must be interpreted alongside configuration history.
 
-### 4.4. Resolve thủ công không sửa dữ liệu
+### 4.4. Manual Resolve Does Not Fix the Data
 
-Resolve ở trang monitor tạm đưa trạng thái về OK; lần đánh giá kế tiếp vẫn theo dữ liệu và có thể đưa monitor trở lại trạng thái lỗi. [Datadog Monitor Status Page](https://docs.datadoghq.com/monitors/status/).
+Clicking Resolve on a monitor status page temporarily sets status to OK; the next evaluation still follows incoming data and may return the monitor to a failing state. [Datadog Monitor Status Page](https://docs.datadoghq.com/monitors/status/).
 
-Trong quy trình vận hành, hãy ghi rõ một trạng thái là hồi phục từ dữ liệu hay vừa được thao tác thủ công. Không coi nút resolve là bằng chứng chất lượng đã ổn định hoặc là cách sửa SLO.
+In operational workflows, note whether a status represents recovery from data or a manual action. Do not treat the resolve button as proof that quality stabilized or as a way to fix an SLO.
 
-## 5. NO DATA phải được đọc theo cấu hình
+## 5. NO DATA Must Be Read According to Configuration
 
-### 5.1. Nhãn giống nhau có thể có cách tính khác nhau
+### 5.1. Identical Labels Can Have Different Calculations
 
-Datadog ánh xạ On Missing Data sang SLO theo lựa chọn của monitor. `Show NO DATA` được tính uptime, còn `Show NO DATA and notify` được tính downtime. [Migrating to On Missing Data Configuration](https://docs.datadoghq.com/monitors/guide/on_missing_data/).
+Datadog maps On Missing Data to SLOs based on monitor options. `Show NO DATA` counts as uptime, whereas `Show NO DATA and notify` counts as downtime. [Migrating to On Missing Data Configuration](https://docs.datadoghq.com/monitors/guide/on_missing_data/).
 
-Các trường hợp chính:
+Primary cases:
 
-| Lựa chọn monitor | Tác động trong SLO |
+| Monitor Option | Impact in SLO |
 | --- | --- |
-| Evaluate as zero | So zero với threshold; kết quả quyết định tốt/xấu |
-| Show last known status | Giữ trạng thái được biết trước đó |
+| Evaluate as zero | Compares zero with threshold; outcome determines good/bad |
+| Show last known status | Retains previously known status |
 | Show NO DATA | Uptime |
 | Show NO DATA and notify | Downtime |
 | Show OK | Uptime |
 
-Đừng rút gọn quy tắc thành “mọi NO DATA đều xấu” hoặc “mọi trạng thái khác ALERT đều tốt” mà bỏ qua lựa chọn xử lý dữ liệu thiếu.
+Do not oversimplify the rule to "all NO DATA is bad" or "every state other than ALERT is good" while ignoring the missing-data setting.
 
-### 5.2. Evaluate as zero cần đọc cùng hướng so sánh
+### 5.2. Evaluate as Zero Must Be Read with Comparison Direction
 
-Ví dụ tự xây dựng:
+Self-constructed example:
 
 ```text
 Monitor A:
-  cảnh báo khi số lỗi > 10.
-  Kết quả rỗng được đánh giá như 0:
-  0 không vượt 10, nên không đạt điều kiện ALERT đó.
+  alerts when error count > 10.
+  Empty result is evaluated as 0:
+  0 does not exceed 10, so it does not meet that ALERT condition.
 
 Monitor B:
-  cảnh báo khi số heartbeat < 1.
-  Kết quả rỗng được đánh giá như 0:
-  0 nhỏ hơn 1, nên đạt điều kiện ALERT.
+  alerts when heartbeat count < 1.
+  Empty result is evaluated as 0:
+  0 is less than 1, so it meets the ALERT condition.
 ```
 
-Cùng giá trị thay thế zero nhưng ý nghĩa khác nhau. Số lỗi không xuất hiện và heartbeat không xuất hiện là hai tình huống vận hành khác nhau.
+Same zero substitution, yet opposite meanings. Missing error counts and missing heartbeats are two distinct operational situations.
 
-### 5.3. Giữ trạng thái cũ có thể kéo dài phần tốt hoặc xấu
+### 5.3. Keeping Last Known Status Can Extend Good or Bad Portions
 
-Giả sử dữ liệu dừng lúc 12:00:
+Suppose data stops at 12:00:
 
 ```text
-Nếu trạng thái trước đó là OK:
-  lựa chọn giữ trạng thái cũ có thể tiếp tục biểu thị tốt.
+If previous status was OK:
+  keeping last known status can continue showing good.
 
-Nếu trạng thái trước đó là ALERT:
-  lựa chọn đó có thể tiếp tục biểu thị xấu.
+If previous status was ALERT:
+  that option can continue showing bad.
 ```
 
-Khi thấy một dải trạng thái kéo dài, kiểm tra thời điểm dữ liệu cuối cùng. Dải đó có thể phản ánh lựa chọn giữ trạng thái, chưa phải quan sát liên tục về dịch vụ.
+When seeing a long flat stretch of status, check the timestamp of the last datapoint. That stretch may reflect status retention rather than continuous observation of the service.
 
-### 5.4. Cấu hình cũ và mới cần được đọc đúng
+### 5.4. Legacy and Current Configurations Must Be Read Correctly
 
-Monitor được quản lý qua API có thể vẫn dùng các trường No Data cũ; chúng không tự động được nâng cấp thành `on_missing_data`. [Migrating to On Missing Data Configuration](https://docs.datadoghq.com/monitors/guide/on_missing_data/).
+Monitors managed via API may still use legacy No Data fields; they are not automatically upgraded to `on_missing_data`. [Migrating to On Missing Data Configuration](https://docs.datadoghq.com/monitors/guide/on_missing_data/).
 
-Trong bài thực hành, chỉ cần ghi đúng cấu hình đang có. Không thay trường cấu hình hàng loạt khi chưa xác định tác động lên monitor và SLO liên quan.
+In practice exercises, simply record the existing configuration accurately. Do not bulk-change configuration fields before determining their impact on monitors and associated SLOs.
 
-Ví dụ phần cấu hình cần nhận biết:
+Example configuration snippet to recognize:
 
 ```json
 {
@@ -330,310 +330,310 @@ Ví dụ phần cấu hình cần nhận biết:
 }
 ```
 
-Đây là một lựa chọn minh họa, không phải mặc định nên áp dụng cho mọi metric.
+This is an illustrative option, not a default to apply to every metric.
 
-### 5.5. SLO cao vẫn cần bằng chứng dữ liệu đầy đủ
+### 5.5. A High SLO Still Requires Complete Data Evidence
 
-Nếu một nguồn telemetry ngừng gửi mà lựa chọn của monitor tính khoảng đó là uptime, SLO có thể vẫn cao. Nhóm cần thêm kiểm tra khả năng quan sát của chính nguồn dữ liệu.
+If a telemetry source stops sending while the monitor's option counts that interval as uptime, the SLO can remain high. The team needs additional checks on the observability of the data source itself.
 
-Trong hồ sơ, ghi:
+In documentation, note:
 
 ```text
-Có kỳ vọng dữ liệu liên tục không?
-Nguồn nào xác nhận dịch vụ còn hoạt động?
-Khoảng không có dữ liệu được tính thế nào?
-Ai kiểm tra khi nguồn telemetry gián đoạn?
+Is continuous data expected?
+Which source confirms the service is still running?
+How are intervals without data counted?
+Who investigates when telemetry is interrupted?
 ```
 
-Các câu hỏi này giúp phân biệt chất lượng dịch vụ với mức độ đầy đủ của phép đo.
+These questions separate service quality from measurement completeness.
 
-## 6. Nhiều monitor và nhiều group làm thay đổi cách đọc overall
+## 6. Multiple Monitors and Multiple Groups Change Overall Reading
 
-### 6.1. Overall cần mọi đối tượng trong phạm vi cùng đạt
+### 6.1. Overall Requires Every Subject in Scope to Pass Together
 
-Với monitor-based SLO có groups, overall uptime yêu cầu các group trong phạm vi đều uptime. Nó không phải trung bình các phần trăm riêng lẻ. [Datadog SLO Type Comparison](https://docs.datadoghq.com/service_level_objectives/guide/slo_types_comparison/).
+For a monitor-based SLO with groups, overall uptime requires the groups in scope to all be up. It is not the average of individual percentages. [Datadog SLO Type Comparison](https://docs.datadoghq.com/service_level_objectives/guide/slo_types_comparison/).
 
-Xét hai group A và B trong 10 khoảng dài bằng nhau, không có dữ liệu thiếu hay correction:
+Consider two groups A and B across 10 equal intervals with no missing data or corrections:
 
-| Khoảng | A | B | Overall tốt? |
+| Interval | A | B | Overall Good? |
 | --- | --- | --- | --- |
-| 1 | OK | OK | Có |
-| 2 | OK | OK | Có |
-| 3 | ALERT | OK | Không |
-| 4 | ALERT | ALERT | Không |
-| 5 | OK | ALERT | Không |
-| 6 | OK | OK | Có |
-| 7 | OK | OK | Có |
-| 8 | OK | OK | Có |
-| 9 | OK | OK | Có |
-| 10 | OK | OK | Có |
+| 1 | OK | OK | Yes |
+| 2 | OK | OK | Yes |
+| 3 | ALERT | OK | No |
+| 4 | ALERT | ALERT | No |
+| 5 | OK | ALERT | No |
+| 6 | OK | OK | Yes |
+| 7 | OK | OK | Yes |
+| 8 | OK | OK | Yes |
+| 9 | OK | OK | Yes |
+| 10 | OK | OK | Yes |
 
-Kết quả:
-
-```text
-A tốt 8/10 khoảng = 80%.
-B tốt 8/10 khoảng = 80%.
-
-Overall tốt ở 1, 2, 6, 7, 8, 9, 10:
-  7/10 khoảng = 70%.
-```
-
-Không cộng thời gian xấu thành bốn khoảng vì khoảng 4 bị trùng giữa hai group. Cũng không lấy trung bình 80% và 80% để kết luận overall là 80%.
-
-### 6.2. Có thể nghĩ về hợp của các khoảng xấu
-
-Với ví dụ đơn giản đã phân loại đầy đủ:
+Results:
 
 ```text
-Khoảng xấu của overall
-  = hợp các khoảng xấu của đối tượng được tính.
+A good 8/10 intervals = 80%.
+B good 8/10 intervals = 80%.
 
-Khoảng tốt của overall
-  = các khoảng mà tất cả đối tượng được tính đều tốt.
+Overall good at 1, 2, 6, 7, 8, 9, 10:
+  7/10 intervals = 70%.
 ```
 
-Mô hình này hữu ích khi đối chiếu nhiều monitor. Nó không thay thế các quy tắc đặc biệt của Synthetic hoặc dữ liệu thiếu.
+Do not sum bad time to four intervals because interval 4 overlaps between both groups. Nor should you average 80% and 80% to conclude overall is 80%.
 
-Nếu thêm một monitor không phục vụ cùng mục tiêu chất lượng, bạn có thể làm SLO phản ánh thêm một điều kiện mà người đọc chưa biết. Hãy giải thích vì sao mỗi monitor phải tham gia.
+### 6.2. Thinking in Terms of the Union of Bad Intervals
 
-### 6.3. Một multi alert monitor và nhiều monitor là hai cấu hình khác
-
-Khi nguồn là một multi alert monitor, Datadog có lựa chọn tính trên các group được chọn. Khi nguồn gồm nhiều monitor, lựa chọn group đó không được hỗ trợ. [Datadog Monitor-based SLOs](https://docs.datadoghq.com/service_level_objectives/monitor/).
-
-Ví dụ:
+For simple, fully classified examples:
 
 ```text
-Phương án A:
-  một monitor latency, nhóm theo region.
-  Có thể xác định nhóm region trong phạm vi SLO.
+Overall bad intervals
+  = union of bad intervals of counted subjects.
 
-Phương án B:
-  monitor latency + monitor lỗi kết nối.
-  SLO phản ánh kết hợp các monitor đã chọn.
+Overall good intervals
+  = intervals where all counted subjects are good.
 ```
 
-Hai phương án có ý nghĩa khác nhau. Nếu mục tiêu chỉ dành cho region production cụ thể, hãy xác nhận cách chọn nguồn có diễn đạt đúng phạm vi trước khi tạo.
+This model helps when reconciling multiple monitors. It does not replace special rules for Synthetics or missing data.
 
-### 6.4. SLO tags không tự lọc dữ liệu của monitor
+If you add a monitor that does not serve the same quality objective, you can make the SLO reflect an extra condition readers are unaware of. Explain why each monitor must participate.
 
-Giả sử SLO được gắn `env:prod` nhưng monitor nguồn còn theo dõi cả production và staging. Tag trên đối tượng SLO dùng để tổ chức không tự viết lại query hoặc tập group của monitor.
+### 6.3. One Multi-Alert Monitor vs. Multiple Monitors Are Different Configurations
 
-Hồ sơ nên có ba dòng riêng:
+When the source is a single multi-alert monitor, Datadog provides an option to calculate over selected groups. When the source consists of multiple monitors, that group selection is not supported. [Datadog Monitor-based SLOs](https://docs.datadoghq.com/service_level_objectives/monitor/).
+
+Example:
+
+```text
+Option A:
+  one latency monitor, grouped by region.
+  Can specify region groups in the SLO scope.
+
+Option B:
+  latency monitor + connection error monitor.
+  SLO reflects the combination of selected monitors.
+```
+
+The two options have different meanings. If the objective applies only to specific production regions, confirm that the source selection expresses the intended scope before creating it.
+
+### 6.4. SLO Tags Do Not Filter Monitor Data
+
+Suppose an SLO is tagged `env:prod`, but the source monitor tracks both production and staging. Tags on the SLO object organize resources; they do not rewrite the monitor's query or group set.
+
+Documentation should have three distinct lines:
 
 ```text
 SLO metadata:
-  tên, team, service, environment dùng để quản lý.
+  name, team, service, environment used for management.
 
-Monitor nguồn:
-  ID và query thật đang đánh giá dữ liệu.
+Source monitor:
+  actual ID and query evaluating data.
 
-Groups được tính:
-  tất cả hoặc danh sách chọn rõ ràng.
+Counted groups:
+  all or an explicit selection list.
 ```
 
-Khi một SLO production bị ảnh hưởng bởi staging, kiểm tra nguồn và groups trước khi chỉ sửa nhãn hiển thị.
+When a production SLO is dragged down by staging, inspect the source and groups instead of only editing display labels.
 
-### 6.5. Group thay đổi cần được theo dõi
+### 6.5. Changing Groups Must Be Tracked
 
-Một monitor nhóm theo host hoặc container có thể có tập đối tượng biến động nhiều. Một monitor nhóm theo region hoặc service có thể ổn định hơn, nhưng vẫn cần xem lại khi kiến trúc đổi.
+A monitor grouped by host or container can have a highly dynamic set of subjects. A monitor grouped by region or service may be steadier, yet still needs review when architecture changes.
 
-Trước khi chọn “tất cả groups”, hãy hỏi:
+Before picking "all groups", ask:
 
-- Có group thử nghiệm hoặc ngoài phạm vi mục tiêu không?
-- Group mới xuất hiện có nên tác động overall không?
-- Group không còn báo cáo được xử lý ra sao?
-- Danh sách group đã chọn có bỏ quên đối tượng mới không?
+- Are there experimental or out-of-scope groups?
+- Should a newly appearing group affect overall?
+- How is a group that stops reporting handled?
+- Does a manual list of selected groups miss new subjects?
 
-Câu trả lời phụ thuộc mục tiêu chất lượng, không chỉ số lượng group mà giao diện có thể hiển thị.
+The answers depend on the quality objective, not merely how many groups the UI can display.
 
-## 7. Synthetic và Service Check cần được đọc theo ngữ nghĩa riêng
+## 7. Synthetics and Service Checks Have Their Own Semantics
 
-### 7.1. Tỷ lệ test pass không đồng nhất với thời gian monitor tốt
+### 7.1. Test Pass Rate Is Not Identical to Monitor Good Time
 
-Synthetic monitor đánh giá kết quả theo thời gian, retry và điều kiện vị trí. Nó có thể chưa ALERT dù một lần chạy thất bại, hoặc hồi phục khi một số vị trí còn lỗi nếu điều kiện alert không còn thỏa. [Understanding Synthetic Monitor Alerting](https://docs.datadoghq.com/synthetics/guide/how-synthetics-monitors-trigger-alerts/).
+Synthetic monitors evaluate results across time, retries, and location conditions. A monitor may not ALERT even when one run fails, or may recover while some locations still fail if alert criteria are no longer met. [Understanding Synthetic Monitor Alerting](https://docs.datadoghq.com/synthetics/guide/how-synthetics-monitors-trigger-alerts/).
 
-Ví dụ tự xây dựng:
+Self-constructed example:
 
 ```text
-Test chạy tại ba vị trí.
+Test runs from three locations.
 
-Một lần chạy tại vị trí A thất bại,
-nhưng điều kiện cảnh báo yêu cầu một mức lỗi duy trì lâu hơn
-hoặc phạm vi vị trí khác.
+One run at location A fails,
+but the alert condition requires a longer sustained failure
+or a different location scope.
 
-Kết quả từng run:
-  có failure.
+Per-run results:
+  contains failure.
 
-Trạng thái monitor:
-  chưa nhất thiết là ALERT.
+Monitor status:
+  not necessarily ALERT.
 ```
 
-SLO lấy trạng thái monitor nên không thể được tính lại đơn giản bằng “số lần pass / tổng số lần chạy” mà bỏ qua cấu hình alert.
+Because the SLO reads monitor status, it cannot be recalculated simply as "passes / total runs" while ignoring alert settings.
 
-### 7.2. Overall của Synthetic có thể có ngoại lệ so với nhóm thông thường
+### 7.2. Synthetic Overall Can Have Exceptions Compared to Regular Groups
 
-Một grouped Synthetic có điều kiện chờ, số group phải thất bại hoặc retry tùy chỉnh có thể tạo overall uptime khác cách gộp trạng thái từng group thông thường. [Datadog Monitor-based SLOs](https://docs.datadoghq.com/service_level_objectives/monitor/).
+A grouped Synthetic with waiting conditions, required failing group counts, or custom retries can yield overall uptime different from standard group-status aggregation. [Datadog Monitor-based SLOs](https://docs.datadoghq.com/service_level_objectives/monitor/).
 
-Do đó, khi dùng Synthetic làm nguồn, ghi lại:
+Therefore, when using Synthetics as a source, record:
 
 ```text
-Tần suất chạy.
-Các vị trí được chọn.
+Run frequency.
+Selected locations.
 Fast retries.
-Thời gian thất bại phải duy trì.
-Số vị trí hoặc điều kiện vị trí để ALERT.
+Duration failure must persist.
+Number of locations or location condition to ALERT.
 ```
 
-Hãy mở một giai đoạn có lỗi thật và giải thích được từ run đến trạng thái monitor rồi đến SLO. Nếu chưa nối được ba lớp đó, chưa nên gắn tên “uptime toàn cầu” với một ý nghĩa rộng hơn điều kiện test đang bảo vệ.
+Open a period with real failures and trace it from run to monitor status to SLO. If you cannot connect those three layers, do not label it "global uptime" with a broader meaning than the test condition actually protects.
 
-### 7.3. Pause và mute có hậu quả khác nhau
+### 7.3. Pause and Mute Have Different Consequences
 
-Mute Synthetic monitor vẫn cho test chạy; pause dừng thực thi. [Understanding Synthetic Monitor Alerting](https://docs.datadoghq.com/synthetics/guide/how-synthetics-monitors-trigger-alerts/). Khi pause Synthetic, monitor-based SLO loại khoảng thiếu dữ liệu đó khỏi phép tính. [Datadog Monitor-based SLOs](https://docs.datadoghq.com/service_level_objectives/monitor/).
+Muting a Synthetic monitor still lets tests run; pausing stops execution. [Understanding Synthetic Monitor Alerting](https://docs.datadoghq.com/synthetics/guide/how-synthetics-monitors-trigger-alerts/). When a Synthetic is paused, a monitor-based SLO excludes that missing-data interval from calculation. [Datadog Monitor-based SLOs](https://docs.datadoghq.com/service_level_objectives/monitor/).
 
-Đây là một lý do phải ghi lại khoảng pause trong hồ sơ vận hành. SLO sau đó có thể không còn đang tính cùng toàn bộ khoảng thời gian lịch mà người đọc nghĩ đến.
+This is one reason to record pause intervals in operational logs. Afterward, the SLO may no longer calculate over the entire calendar period the reader assumes.
 
-Không dùng pause để làm đẹp chỉ số. Quyết định dừng test cần dựa trên mục đích thực thi và tác động lên khả năng quan sát.
+Do not use pause to make metrics look better. Decisions to stop tests must rest on execution purpose and visibility impact.
 
-### 7.4. Service Check cũng cần xem lựa chọn thiếu dữ liệu
+### 7.4. Service Checks Also Require Checking Missing-Data Options
 
-Với service check monitor, bỏ qua dữ liệu thiếu được tính như uptime; cấu hình cảnh báo khi thiếu dữ liệu được tính như downtime. [Datadog Monitor-based SLOs](https://docs.datadoghq.com/service_level_objectives/monitor/).
+For a service check monitor, ignoring missing data counts as uptime; configuring an alert on missing data counts as downtime. [Datadog Monitor-based SLOs](https://docs.datadoghq.com/service_level_objectives/monitor/).
 
-Ví dụ, một check database báo OK lúc cuối cùng rồi ngừng gửi cần được diễn giải theo lựa chọn của monitor. Không suy ra database vẫn hoạt động chỉ từ lịch sử SLO nếu bản thân nguồn kiểm tra đã ngừng.
+For instance, a database check that last reported OK and then stopped sending must be interpreted per the monitor's option. Do not infer the database is still running solely from SLO history if the check emitter itself stopped.
 
-## 8. Mute, downtime và SLO correction là những quyết định khác nhau
+## 8. Muting, Downtimes, and SLO Corrections Are Different Decisions
 
-### 8.1. Tạm ngưng thông báo không loại thời gian ALERT
+### 8.1. Silencing Notifications Does Not Exclude ALERT Time
 
-Mute monitor không làm thay đổi phép tính monitor-based SLO. [Datadog Monitor-based SLOs](https://docs.datadoghq.com/service_level_objectives/monitor/).
+Muting a monitor does not change monitor-based SLO calculations. [Datadog Monitor-based SLOs](https://docs.datadoghq.com/service_level_objectives/monitor/).
 
-Tình huống mẫu:
+Sample scenario:
 
 ```text
 22:00:
-  nhóm bắt đầu bảo trì và mute thông báo.
+  team starts maintenance and mutes notifications.
 
 22:05–22:15:
-  monitor vẫn phản ánh ALERT.
+  monitor still reflects ALERT.
 
 22:15:
-  monitor hồi phục.
+  monitor recovers.
 
 22:30:
-  cửa sổ bảo trì kết thúc.
+  maintenance window ends.
 ```
 
-Nếu không có điều chỉnh phép tính và không có quy tắc loại trừ khác, thời gian xấu của tình huống vẫn cần được xét. Việc nhóm đã biết trước tác động không tự biến tác động thành thời gian tốt.
+Without a calculation adjustment or another exclusion rule, the bad time in this scenario still counts. The team knowing about the impact ahead of time does not turn impact into good time.
 
-### 8.2. Correction thay đổi tập thời gian được tính
+### 8.2. Corrections Change the Counted Time Set
 
-SLO status correction cho phép điều chỉnh cửa sổ theo chính sách. Với monitor-based SLO, khoảng correction bị loại khỏi phép tính. [Datadog Service Level Objectives](https://docs.datadoghq.com/service_level_objectives/#slo-status-corrections).
+SLO status corrections allow adjusting windows by policy. For monitor-based SLOs, the corrected interval is excluded from calculation. [Datadog Service Level Objectives](https://docs.datadoghq.com/service_level_objectives/#slo-status-corrections).
 
-Ví dụ đơn giản, không có các ngoại lệ khác:
+Simple example with no other exceptions:
 
 ```text
-Khoảng quan sát: 1.440 phút.
-Có 15 phút ALERT.
-Trong đó 10 phút nằm trong một correction được áp dụng.
+Observation interval: 1,440 minutes.
+There are 15 minutes of ALERT.
+Of which 10 minutes fall within an applied correction.
 
-Tổng thời gian còn được tính:
-  1.440 - 10 = 1.430 phút.
+Remaining counted total time:
+  1,440 - 10 = 1,430 minutes.
 
-Thời gian xấu còn được tính:
-  15 - 10 = 5 phút.
+Remaining counted bad time:
+  15 - 10 = 5 minutes.
 
-Thời gian tốt:
-  1.425 phút.
+Good time:
+  1,425 minutes.
 
-SLI sau correction:
-  1.425 / 1.430 × 100
-  ≈ 99,6503%.
+SLI after correction:
+  1,425 / 1,430 × 100
+  ≈ 99.6503%.
 ```
 
-Không tính bằng cách đổi mười phút đó thành uptime trong mẫu số 1.440. Cách loại khỏi mẫu số có ý nghĩa khác việc coi khoảng đó là thời gian tốt.
+Do not calculate by converting those ten minutes into uptime inside the 1,440 denominator. Excluding from the denominator means something different from treating the interval as good time.
 
-### 8.3. Cần giữ cả phép đo và lý do điều chỉnh
+### 8.3. Preserve Both the Measurement and the Adjustment Reason
 
-Một hồ sơ rõ ràng có thể ghi:
+A clear record might note:
 
 ```text
-Tác động thực tế:
-  có 15 phút ALERT.
+Actual impact:
+  15 minutes of ALERT occurred.
 
-Điều chỉnh SLO:
-  loại 10 phút theo phạm vi bảo trì đã thống nhất.
+SLO adjustment:
+  excluded 10 minutes per agreed maintenance scope.
 
-Nguồn bằng chứng:
-  lịch sử monitor, thời điểm bảo trì và hồ sơ correction.
+Evidence sources:
+  monitor history, maintenance timestamps, and correction record.
 
 Owner:
-  nhóm chịu trách nhiệm duyệt cách diễn giải SLO.
+  team responsible for approving SLO interpretation.
 ```
 
-Correction không sửa metrics, logs hoặc traces thể hiện sự cố. Nó thay đổi cách tính chỉ số theo phạm vi được áp dụng.
+A correction does not alter metrics, logs, or traces showing the incident. It alters how the indicator is calculated over the applied scope.
 
-Khi so sánh hai báo cáo, kiểm tra chúng có dùng cùng correction hay không. Nếu không, phần trăm khác nhau có thể do cách tính thay đổi thay vì chất lượng dịch vụ khác đi.
+When comparing two reports, check whether they use the same corrections. If not, different percentages may stem from calculation changes rather than differing service quality.
 
-## 9. Tạo monitor-based SLO theo một bản đặc tả
+## 9. Creating a Monitor-Based SLO from a Specification
 
-### 9.1. Chọn monitor có ý nghĩa với dịch vụ
+### 9.1. Pick a Monitor Meaningful to the Service
 
-Giả sử nhóm muốn theo dõi latency của Checkout tại production. Trước khi tạo SLO, lập hồ sơ:
+Suppose the team wants to track Checkout latency in production. Before creating the SLO, document:
 
 ```text
-Tên SLO:
+SLO name:
   Checkout gateway latency — monitor uptime.
 
-Mục đích:
-  theo dõi thời gian điều kiện latency được monitor đánh giá đạt yêu cầu.
+Purpose:
+  track time when the latency condition is evaluated as satisfactory by the monitor.
 
-Monitor nguồn:
-  ID cụ thể của monitor production.
+Source monitor:
+  specific ID of the production monitor.
 
-Phạm vi:
-  xác nhận query và region được tính.
+Scope:
+  verify query and counted regions.
 
 Target:
-  99,9% trong 30 ngày gần nhất, chỉ là ví dụ.
+  99.9% over the past 30 days, as an example only.
 
-Thiếu dữ liệu:
-  ghi lựa chọn thực tế và ý nghĩa trong SLO.
+Missing data:
+  record actual option and meaning in the SLO.
 
-Giới hạn:
-  không trực tiếp đo tỷ lệ request nhanh;
-  chưa bao phủ lỗi phía client trước gateway.
+Limitations:
+  does not directly measure the ratio of fast requests;
+  does not cover client-side errors before the gateway.
 
 Owner:
-  nhóm Checkout.
+  Checkout team.
 ```
 
-Nếu bạn cần biết bao nhiêu request thành công hoặc nhanh, hãy cân nhắc metric-based SLO. Nếu chỉ muốn điều kiện metric theo từng lát thời gian mà không duy trì monitor nền, cân nhắc Time Slice SLO. [Datadog SLO Type Comparison](https://docs.datadoghq.com/service_level_objectives/guide/slo_types_comparison/).
+If you need to know how many requests succeeded or were fast, consider a metric-based SLO. If you only want a metric condition per time slice without maintaining an underlying monitor, consider a Time Slice SLO. [Datadog SLO Type Comparison](https://docs.datadoghq.com/service_level_objectives/guide/slo_types_comparison/).
 
-### 9.2. Thao tác qua giao diện
+### 9.2. UI Workflow
 
-Luồng thực hành:
+Practical steps:
 
-1. Mở Service Level Objectives và chọn tạo mới.
-2. Chọn **By Monitor Uptime**.
-3. Tìm monitor nguồn theo tên và xác nhận ID.
-4. Nếu dùng một multi alert monitor, xác định tính tất cả hay một số group.
-5. Chọn target cùng cửa sổ.
-6. Viết tên, mô tả, owner và các tag quản lý.
-7. Xem lại nguồn và phạm vi trước khi lưu.
-8. Sau khi tạo trong môi trường được phép, mở phần chi tiết và đối chiếu lịch sử.
+1. Open Service Level Objectives and select Create New.
+2. Select **By Monitor Uptime**.
+3. Find the source monitor by name and verify its ID.
+4. If using a multi-alert monitor, decide whether to count all or specific groups.
+5. Select the target and window.
+6. Write the name, description, owner, and management tags.
+7. Review source and scope before saving.
+8. Once created in an authorized environment, open the details and reconcile history.
 
-Hãy kiểm tra các tên monitor giống nhau ở môi trường khác. Chọn đúng chuỗi tên nhưng sai ID vẫn có thể khiến SLO phản ánh dịch vụ khác.
+Watch out for identical monitor names in other environments. Picking the right name string with the wrong ID can make the SLO reflect another service.
 
-Không cần chọn nhiều monitor để SLO trông đầy đủ. Mỗi nguồn thêm vào phải có lý do liên quan mục tiêu.
+You do not need to select multiple monitors just to make the SLO look thorough. Every added source must have a reason tied to the objective.
 
-### 9.3. Payload API giúp đọc rõ quan hệ tham chiếu
+### 9.3. API Payload Clarifies Reference Relationships
 
-Ví dụ minh họa, với ID giả định:
+Illustrative example with a hypothetical ID:
 
 ```json
 {
   "name": "Checkout gateway latency - monitor uptime",
   "type": "monitor",
-  "description": "Theo doi thoi gian monitor latency Checkout dat yeu cau. Xem query, groups va missing data cua monitor nguon.",
+  "description": "Track time Checkout latency monitor meets requirement. Check source monitor query, groups, and missing data.",
   "monitor_ids": [
     123456789
   ],
@@ -651,159 +651,159 @@ Ví dụ minh họa, với ID giả định:
 }
 ```
 
-Với `type: monitor`, `monitor_ids` xác định nguồn; `thresholds` chứa cửa sổ và mục tiêu. API có `groups` để thu hẹp một SLO nguồn từ một monitor. [Create an SLO object](https://docs.datadoghq.com/api/latest/service-level-objectives/create-an-slo-object.md).
+With `type: monitor`, `monitor_ids` identifies the source; `thresholds` holds the window and target. The API includes `groups` to narrow a single-monitor SLO. [Create an SLO object](https://docs.datadoghq.com/api/latest/service-level-objectives/create-an-slo-object.md).
 
-Trong payload mẫu không có `groups`. Trước khi áp dụng, cần hiểu phạm vi group của monitor thay vì mặc định tag `env:prod` ở SLO đã lọc dữ liệu.
+The sample payload omits `groups`. Before applying, understand the monitor's group scope rather than assuming `env:prod` on the SLO already filters the data.
 
-Nếu cần khai báo groups, lấy giá trị nhóm thật từ monitor hoặc cấu hình được xuất. Không tự đoán chuỗi định danh group.
+If `groups` must be specified, pull actual group values from the monitor or exported configuration. Do not guess group identifier strings.
 
-Bài học chỉ đưa payload để đọc cấu trúc, không gửi yêu cầu tạo tài nguyên.
+This lesson provides the payload to read the structure, not to submit resource creation requests.
 
-### 9.4. Giữ ID và mô tả nguồn để kiểm tra về sau
+### 9.4. Keep IDs and Source Descriptions for Future Audits
 
-Một bản ghi quản lý nên có:
+A governance record should contain:
 
 ```text
 SLO ID.
-Monitor ID hoặc các Monitor ID.
-Những group được tính.
-Mục tiêu và cửa sổ.
-Ngày áp dụng định nghĩa.
-Owner và đường dẫn runbook.
-Các giới hạn đã biết.
+Monitor ID or Monitor IDs.
+Counted groups.
+Target and window.
+Definition effective date.
+Owner and runbook path.
+Known limitations.
 ```
 
-API có thao tác đọc chi tiết SLO và lịch sử của SLO để hỗ trợ tra cứu. [Datadog Service Level Objectives API](https://docs.datadoghq.com/api/latest/service-level-objectives/).
+The API provides operations to read SLO details and SLO history to aid lookups. [Datadog Service Level Objectives API](https://docs.datadoghq.com/api/latest/service-level-objectives/).
 
-## 10. Đọc error budget theo đơn vị thời gian
+## 10. Reading Error Budget in Time Units
 
-### 10.1. Ví dụ trên 30 ngày đầy đủ
+### 10.1. Example over a Full 30 Days
 
-Giả sử một cửa sổ đủ 30 ngày, không có khoảng bị loại:
+Suppose a full 30-day window with no excluded intervals:
 
 ```text
-Tổng thời gian:
-  30 × 24 × 60 = 43.200 phút.
+Total time:
+  30 × 24 × 60 = 43,200 minutes.
 
 Target:
-  99,9%.
+  99.9%.
 
-Phần xấu cho phép:
-  100% - 99,9% = 0,1%.
+Allowed bad portion:
+  100% - 99.9% = 0.1%.
 
 Error budget:
-  43.200 × 0,001 = 43,2 phút.
+  43,200 × 0.001 = 43.2 minutes.
 ```
 
-Nếu có 20 phút xấu trong cửa sổ:
+If there are 20 bad minutes in the window:
 
 ```text
 SLI:
-  (43.200 - 20) / 43.200 × 100
-  ≈ 99,9537%.
+  (43,200 - 20) / 43,200 × 100
+  ≈ 99.9537%.
 
-Budget đã dùng:
-  20 / 43,2 × 100
-  ≈ 46,30%.
+Budget used:
+  20 / 43.2 × 100
+  ≈ 46.30%.
 
-Budget còn lại:
-  ≈ 53,70%.
+Budget remaining:
+  ≈ 53.70%.
 ```
 
-“Còn 53,70% budget” không có nghĩa hơn một nửa thời gian có thể lỗi. Nó là phần còn lại của 43,2 phút dung sai trong ví dụ.
+"53.70% budget remaining" does not mean over half the time can fail. It is the remaining share of the 43.2-minute tolerance in the example.
 
-### 10.2. Cửa sổ trượt làm kết quả tiếp tục thay đổi
+### 10.2. Rolling Windows Keep Changing Results
 
-Sự cố cũ có thể rời khỏi cửa sổ trong khi thời gian mới đi vào. Một SLO phục hồi theo cửa sổ không nhất thiết có nghĩa nhóm vừa sửa thêm một lỗi.
+Old incidents leave the window while new time enters. An SLO recovering via window roll does not necessarily mean the team just fixed another bug.
 
-Khi ghi nhận một kết quả, giữ:
+When recording a result, retain:
 
 ```text
-Thời điểm quan sát.
-Múi giờ.
-Cửa sổ được dùng.
-Tổng thời gian được tính.
-Khoảng dữ liệu thiếu hoặc correction liên quan.
-Các monitor/group gây thời gian xấu.
+Observation timestamp.
+Timezone.
+Window used.
+Total counted time.
+Relevant missing-data or correction intervals.
+Monitors/groups causing bad time.
 ```
 
-Nếu có correction hoặc khoảng bị loại, đừng mặc định budget tuyệt đối vẫn bằng 43,2 phút chỉ vì nhãn cửa sổ là 30 ngày. Hãy đối chiếu mẫu số thực tế của phép tính.
+If there are corrections or excluded periods, do not assume the absolute budget still equals 43.2 minutes merely because the window label says 30 days. Check the calculation's actual denominator.
 
-### 10.3. Khả năng tạo SLO và khả năng cảnh báo SLO khác nhau
+### 10.3. SLO Creation Support vs. SLO Alert Support Differ
 
-Error budget alerts hỗ trợ monitor-based SLO chỉ khi nguồn hoàn toàn thuộc Metric Monitor Types; SLO nguồn Synthetic hoặc Service Check không thuộc phần hỗ trợ đó. Với monitor-based SLO có groups, error budget alert dựa trên overall. [Datadog Error Budget Alerts](https://docs.datadoghq.com/service_level_objectives/error_budget/).
+Error budget alerts support monitor-based SLOs only when all sources belong to Metric Monitor Types; SLOs sourced from Synthetics or Service Checks are not covered by that support. For monitor-based SLOs with groups, error budget alerts rely on overall. [Datadog Error Budget Alerts](https://docs.datadoghq.com/service_level_objectives/error_budget/).
 
-Vì vậy, trước khi thiết kế luồng thông báo, kiểm tra loại nguồn thay vì giả định mọi SLO đều có cùng khả năng cảnh báo.
+Therefore, before designing notification flows, verify the source type rather than assuming every SLO has identical alerting capabilities.
 
-Trong bài này, nhiệm vụ chính là hiểu phép đo và phạm vi. Cấu hình cảnh báo tiêu thụ budget cần có người nhận, ngưỡng và quy trình xử lý riêng.
+In this lesson, the primary task is understanding the measurement and scope. Configuring budget-burn alerts requires dedicated recipients, thresholds, and response workflows.
 
-## 11. Đối chiếu kết quả bằng dữ liệu điều tra
+## 11. Reconciling Results with Investigation Data
 
-### 11.1. Bắt đầu từ khoảng thời gian bị tính xấu
+### 11.1. Start from the Interval Counted as Bad
 
-Monitor Status Page cho xem Source Data, Evaluated Data và Transitions để đối chiếu dữ liệu với trạng thái. [Datadog Monitor Status Page](https://docs.datadoghq.com/monitors/status/).
+The Monitor Status Page displays Source Data, Evaluated Data, and Transitions to reconcile data with status. [Datadog Monitor Status Page](https://docs.datadoghq.com/monitors/status/).
 
-Quy trình điều tra ví dụ:
+Example investigation workflow:
 
-1. Chọn khoảng SLO giảm.
-2. Xác định monitor hoặc group liên quan.
-3. Xem thời điểm chuyển ALERT và hồi phục.
-4. Đọc dữ liệu nguồn cùng cấu hình đánh giá.
-5. Mở logs hoặc traces ở đúng dịch vụ và khoảng thời gian.
-6. Ghi nguyên nhân đã có bằng chứng hoặc phần còn chưa rõ.
+1. Select the interval where the SLO dropped.
+2. Identify the relevant monitor or group.
+3. Inspect ALERT transition and recovery timestamps.
+4. Read source data alongside evaluation settings.
+5. Open logs or traces for the exact service and time range.
+6. Document the evidenced cause or what remains unclear.
 
-Giữ cùng time range và tag khi chuyển giữa các sản phẩm. Nếu xem trace của region khác, bạn có thể tìm được dữ liệu bình thường nhưng chưa giải thích được khoảng xấu của SLO.
+Keep the same time range and tags when switching across products. If you inspect traces from another region, you may find normal data that fails to explain the SLO's bad interval.
 
-### 11.2. Logs và traces giải thích tác động
+### 11.2. Logs and Traces Explain the Impact
 
-Ví dụ:
+Example:
 
 ```text
 SLO:
-  có 12 phút xấu liên quan region ap-southeast-1.
+  12 bad minutes associated with region ap-southeast-1.
 
 Monitor:
-  latency vượt điều kiện, ALERT ở khoảng tương ứng.
+  latency exceeded condition, ALERT in the corresponding interval.
 
 Logs:
-  nhiều timeout đến database trong khoảng đó.
+  numerous database timeouts during that interval.
 
 Traces:
-  span truy cập database chiếm phần lớn thời lượng.
+  database access spans dominated total duration.
 
-Thay đổi:
-  một cấu hình connection pool vừa được triển khai.
+Change:
+  a connection pool configuration was just deployed.
 ```
 
-Chuỗi trên là giả thuyết điều tra có dữ liệu liên quan. Để kết luận thay đổi là nguyên nhân, cần thêm bằng chứng phù hợp, chẳng hạn kiểm tra cấu hình và diễn biến sau khắc phục.
+This chain is an investigative hypothesis supported by correlated data. To conclude the change was the root cause, gather further corroborating evidence, such as verifying the config and post-remediation behavior.
 
-SLO giúp tìm phần thời gian cần chú ý; nó không tự chỉ ra nguyên nhân gốc.
+SLOs point to the time interval requiring attention; they do not by themselves identify the root cause.
 
-### 11.3. Đừng so lịch sử trạng thái với một đồ thị khác phép tổng hợp
+### 11.3. Do Not Compare Status History with a Differently Aggregated Graph
 
-Một dashboard có thể đang dùng average trên khoảng rộng hơn, bỏ group hoặc hiển thị một percentile khác. Đồ thị trông bình thường không đủ để phủ nhận trạng thái ALERT đã thấy.
+A dashboard might use an average over a wider window, omit groups, or display a different percentile. A normal-looking graph is insufficient to refute an observed ALERT state.
 
-Đối chiếu:
+Check:
 
 ```text
-Cùng metric hoặc nguồn?
-Cùng filter?
-Cùng group?
-Cùng đơn vị?
-Cùng cửa sổ và phép tổng hợp?
-Có evaluation delay không?
-Có thay đổi cấu hình ở thời điểm đó không?
+Same metric or source?
+Same filters?
+Same groups?
+Same units?
+Same window and aggregation?
+Any evaluation delay?
+Any configuration changes at that time?
 ```
 
-Khi mọi điều kiện đã khớp, bạn mới có cơ sở giải thích chênh lệch giữa dữ liệu đang xem và phép tính SLO.
+Once every condition aligns, you have a basis to explain discrepancies between the data you are viewing and the SLO calculation.
 
-## 12. Bài thực hành với lịch sử trạng thái mẫu
+## 12. Practice Exercise with a Sample Status History
 
-Bài thực hành có thể làm bằng bảng thời gian mà không cần tạo lỗi trên hệ thống thật.
+This exercise can be done using timeline tables without inducing faults on a real system.
 
-### 12.1. Phần A: một monitor có WARN và ALERT
+### 12.1. Part A: One Monitor with WARN and ALERT
 
-Giả sử có 60 phút đầy đủ:
+Suppose there are 60 full minutes:
 
 ```text
 00–20: OK
@@ -812,92 +812,92 @@ Giả sử có 60 phút đầy đủ:
 35–60: OK
 ```
 
-Tính:
+Calculate:
 
 ```text
-Tốt = 20 + 10 + 25 = 55 phút.
-Xấu = 5 phút.
-SLI = 55 / 60 × 100 ≈ 91,67%.
+Good = 20 + 10 + 25 = 55 minutes.
+Bad = 5 minutes.
+SLI = 55 / 60 × 100 ≈ 91.67%.
 ```
 
-Giải thích vì sao không lấy 45/60: mười phút WARN vẫn được tính tốt theo mô hình này.
+Explain why 45/60 is not used: the ten minutes of WARN still count as good in this model.
 
-### 12.2. Phần B: thêm một group khác
+### 12.2. Part B: Adding Another Group
 
-Giả sử A là lịch sử ở phần A; group B chỉ ALERT từ phút 33 đến 40, các thời gian khác OK.
+Suppose A has the history in Part A; group B only ALERTs from minute 33 to 40, and is OK otherwise.
 
 ```text
-A xấu: [30,35)
-B xấu: [33,40)
+A bad: [30,35)
+B bad: [33,40)
 
-Hợp thời gian xấu:
-  [30,40) = 10 phút.
+Union of bad time:
+  [30,40) = 10 minutes.
 
-Overall tốt:
-  50 / 60 × 100 ≈ 83,33%.
+Overall good:
+  50 / 60 × 100 ≈ 83.33%.
 ```
 
-Không cộng 5 + 7 = 12 phút vì có hai phút trùng. Không trung bình SLI của A và B để thay cho phép gộp trạng thái.
+Do not add 5 + 7 = 12 minutes because two minutes overlap. Do not average A's and B's SLIs instead of combining states.
 
-### 12.3. Phần C: thêm một khoảng thiếu dữ liệu
+### 12.3. Part C: Adding a Missing-Data Interval
 
-Giả sử dữ liệu mất từ phút 45 đến 50. Viết hai diễn biến:
+Suppose data is lost from minute 45 to 50. Write two outcomes:
 
 ```text
-Cấu hình 1:
+Configuration 1:
   Show NO DATA.
 
-Cấu hình 2:
+Configuration 2:
   Show NO DATA and notify.
 ```
 
-Giải thích cách năm phút đó được tính theo bảng On Missing Data. Sau đó ghi giới hạn: dù cấu hình 1 tính tốt, bạn chưa có bằng chứng nguồn telemetry quan sát đầy đủ dịch vụ trong năm phút đó.
+Explain how those five minutes are counted per the On Missing Data table. Then note the limitation: even though Configuration 1 counts them as good, you lack evidence that the telemetry source fully observed the service during those five minutes.
 
-### 12.4. Phần D: xem tác động của correction
+### 12.4. Part D: Observing the Effect of a Correction
 
-Áp dụng một correction từ phút 30 đến 33 trong ví dụ một monitor của phần A:
+Apply a correction from minute 30 to 33 in the single-monitor example of Part A:
 
 ```text
-Tổng còn được tính:
-  60 - 3 = 57 phút.
+Remaining counted total:
+  60 - 3 = 57 minutes.
 
-Thời gian xấu còn được tính:
-  5 - 3 = 2 phút.
+Remaining counted bad:
+  5 - 3 = 2 minutes.
 
-Thời gian tốt:
-  55 phút.
+Good time:
+  55 minutes.
 
 SLI:
-  55 / 57 × 100 ≈ 96,49%.
+  55 / 57 × 100 ≈ 96.49%.
 ```
 
-Giải thích vì sao mẫu số là 57, không phải 60. Ghi rõ đây là ví dụ monitor-based, không mang cách tính correction của loại khác sang.
+Explain why the denominator is 57, not 60. Note clearly that this is a monitor-based example; do not carry over correction calculations from another SLO type.
 
-### 12.5. Bằng chứng hoàn tất bài thực hành
+### 12.5. Evidence of Completing the Exercise
 
-Một kết quả thực hành đủ rõ gồm:
+A sufficiently clear exercise result includes:
 
-- Monitor hoặc bảng trạng thái được sử dụng.
-- Cửa sổ và đơn vị thời gian.
-- Quy tắc WARN và NO DATA áp dụng.
-- Tập group được tính.
-- Các khoảng xấu đã gộp, có xử lý phần trùng.
-- Phép tính SLI và tác động của correction nếu có.
-- Một giới hạn của phép đo so với trải nghiệm người dùng.
+- The monitor or status table used.
+- Window and time unit.
+- Applied WARN and NO DATA rules.
+- Set of counted groups.
+- Combined bad intervals with overlap handled.
+- SLI calculation and correction impact if any.
+- One limitation of the measurement compared to user experience.
 
-## 13. Những lỗi thiết kế và diễn giải thường gặp
+## 13. Common Design and Interpretation Pitfalls
 
-| Biểu hiện | Điều cần xem lại |
+| Symptom | What to Review |
 | --- | --- |
-| SLO cao nhưng người dùng vẫn phàn nàn | Monitor nguồn có bảo vệ đúng hành trình và phạm vi không? |
-| SLO không giảm khi dữ liệu biến mất | Lựa chọn On Missing Data và sức khỏe nguồn telemetry |
-| Overall thấp hơn từng group | Quy tắc mọi group cùng tốt và các khoảng lỗi không trùng |
-| SLO đổi sau khi giảm nhiễu monitor | Threshold, cửa sổ hoặc quy tắc hồi phục đã thay ý nghĩa phép đo |
-| Mute nhưng SLO vẫn giảm | Mute tác động thông báo, không phải phép tính chất lượng |
-| Correction làm khác dự kiến | Khoảng bị loại có làm thay đổi mẫu số không? |
-| Synthetic pass ratio khác SLO | Retry, điều kiện vị trí và thời gian trạng thái |
-| SLO production bị staging kéo xuống | Query và groups của monitor, không chỉ tag của SLO |
-| Monitor đang OK nhưng SLO còn thấp | Thời gian xấu cũ vẫn nằm trong cửa sổ |
-| Không tạo được loại SLO alert mong muốn | Kiểm tra loại monitor nguồn và khả năng hỗ trợ |
+| SLO is high yet users still complain | Does the source monitor protect the right journey and scope? |
+| SLO does not drop when data disappears | On Missing Data option and telemetry source health |
+| Overall is lower than each individual group | All-groups-good rule and non-overlapping error intervals |
+| SLO shifts after reducing monitor noise | Threshold, window, or recovery rule changed measurement meaning |
+| Muted yet SLO still drops | Muting affects notifications, not quality calculations |
+| Correction behaves differently than expected | Did the excluded interval change the denominator? |
+| Synthetic pass ratio differs from SLO | Retries, location conditions, and state duration |
+| Production SLO dragged down by staging | Monitor query and groups, not just SLO tags |
+| Monitor is OK yet SLO remains low | Past bad time still lies within the window |
+| Cannot create the desired SLO alert type | Check source monitor type and support matrix |
 
-Trước khi sử dụng một monitor-based SLO để báo cáo, người sở hữu nên giải thích được một khoảng tốt, một khoảng ALERT và một khoảng thiếu dữ liệu từ nguồn đến kết quả. Khi mối liên hệ đó rõ ràng, SLO mới trở thành bằng chứng có thể kiểm tra về thời gian dịch vụ đạt điều kiện đã thống nhất.
+Before using a monitor-based SLO for reporting, its owner should be able to trace one good interval, one ALERT interval, and one missing-data interval from source to result. Once that link is clear, the SLO becomes verifiable evidence of how long the service met the agreed condition.

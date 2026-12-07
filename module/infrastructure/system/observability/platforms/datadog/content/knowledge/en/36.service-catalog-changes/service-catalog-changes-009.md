@@ -1,591 +1,591 @@
-# Change Tracking và đối chiếu thay đổi với tín hiệu bất thường
+# Change Tracking and correlating changes with anomaly signals
 
-Một biểu đồ bắt đầu tăng ngay sau lần triển khai mới là điểm khởi đầu tốt để điều tra. Nó chưa đủ để kết luận bản triển khai gây sự cố. Trong cùng khoảng thời gian có thể xuất hiện thay đổi cấu hình, tăng lưu lượng, bật feature flag hoặc vấn đề ở một dịch vụ phụ thuộc.
+A chart beginning to climb right after a new deployment is a good starting point for investigation. It is not enough to conclude the deployment caused the incident. Within the same window, there may have been configuration changes, traffic increases, feature flag toggles, or issues in a downstream dependency.
 
-Change Tracking giúp đặt thay đổi của service và dependency vào cùng ngữ cảnh quan sát. Giá trị của nó nằm ở việc rút ngắn danh sách giả thuyết cần kiểm tra. [Tài liệu Change Tracking](https://docs.datadoghq.com/change_tracking/).
+Change Tracking brings service and dependency changes into the same observability context. Its value lies in narrowing down the list of hypotheses to test. [Change Tracking documentation](https://docs.datadoghq.com/change_tracking/).
 
-Bài học này trình bày cách nối timeline thay đổi với metrics, logs và APM traces trong Datadog; cách chọn phạm vi so sánh; và cách ghi nhận kết luận phù hợp với bằng chứng. Tình huống xuyên suốt là một hệ thống thanh toán có hai phiên bản chạy đồng thời, một feature flag và một cơ sở dữ liệu dùng chung.
+This lesson shows how to connect a change timeline with metrics, logs, and APM traces in Datadog; how to choose comparison scopes; and how to document conclusions proportional to evidence. The running scenario is a checkout system with two concurrently running versions, a feature flag, and a shared database.
 
-## 1. Xác định câu hỏi điều tra trước khi mở timeline
+## 1. Define the investigation question before opening the timeline
 
-Câu hỏi “Có thay đổi gì gần đây?” thường trả về quá nhiều kết quả. Hãy bắt đầu bằng một phát biểu có phạm vi rõ:
+The question “What changed recently?” usually returns too many results. Start with a clearly scoped statement:
 
-> Từ khoảng 14:03 UTC, tỷ lệ lỗi của yêu cầu tạo đơn hàng trên checkout-api ở production tăng. Cần xác định nhóm yêu cầu chịu ảnh hưởng và những thay đổi có thể giải thích cơ chế lỗi.
+> Starting around 14:03 UTC, the error rate of order creation requests on checkout-api in production increased. We need to identify the affected request cohort and the changes that could explain the failure mechanism.
 
-Phát biểu này chứa đối tượng, triệu chứng và khoảng thời gian. Người điều tra có thể kiểm chứng từng phần thay vì duyệt mọi thay đổi của tổ chức.
+This statement includes target, symptom, and timeframe. Investigators can verify each piece instead of browsing every change across the organization.
 
-Một hồ sơ điều tra tối thiểu nên có:
+A minimal investigation record should contain:
 
-| Thành phần | Ví dụ | Mục đích |
+| Element | Example | Purpose |
 | --- | --- | --- |
-| Service | `checkout-api` | Xác định luồng xử lý chính |
-| Môi trường | `prod` | Tránh trộn với thử nghiệm |
-| Khu vực | `region-a` | Phân biệt phạm vi ảnh hưởng |
-| Endpoint hoặc thao tác | `POST /orders` | Giữ nguyên loại công việc khi so sánh |
-| Triệu chứng | Tăng lỗi timeout và p95 | Xác định tín hiệu cần giải thích |
-| Thời gian ban đầu | 13:45–14:30 UTC | Có dữ liệu trước và sau biến động |
-| Người chịu trách nhiệm | Team Commerce | Xác định đầu mối điều tra tiếp |
+| Service | `checkout-api` | Identifies the primary processing flow |
+| Environment | `prod` | Avoids mixing with test environments |
+| Region | `region-a` | Isolates impact scope |
+| Endpoint or operation | `POST /orders` | Holds workload type constant when comparing |
+| Symptom | Increased timeout errors and p95 | Defines the signal needing explanation |
+| Initial window | 13:45–14:30 UTC | Captures data before and after the shift |
+| Responsible party | Team Commerce | Identifies investigation owner |
 
-Các giá trị trên là dữ liệu giả định của bài học. Tên thuộc tính khu vực, endpoint hay feature flag thực tế phải lấy từ telemetry đang có; không mặc định mọi tổ chức đều dùng cùng một schema.
+The values above are hypothetical lesson data. Actual attribute names for region, endpoint, or feature flag must come from existing telemetry; do not assume every organization uses the same schema.
 
-Khi triệu chứng chưa rõ, hãy mô tả điều đã quan sát được. “Monitor chuyển ALERT” chính xác hơn “dịch vụ chết”, nếu bằng chứng duy nhất hiện có là trạng thái monitor.
+When symptoms are unclear, describe only what has been observed. “Monitor transitioned to ALERT” is more accurate than “service is down” if the only available evidence is monitor state.
 
-## 2. Phân biệt thay đổi, dấu hiệu và hậu quả
+## 2. Distinguish changes, signals, and consequences
 
-Không phải mọi dấu mốc trên timeline đều đại diện cho một hành động chủ động. Phân biệt vai trò của chúng giúp tránh suy luận ngược.
+Not every marker on a timeline represents a proactive change action. Separating their roles prevents backward reasoning.
 
-| Loại dấu mốc | Ví dụ | Cách sử dụng trong điều tra |
+| Marker type | Examples | Use in investigation |
 | --- | --- | --- |
-| Hành động thay đổi hệ thống | Triển khai mã, chỉnh timeout, đổi flag | Đặt giả thuyết về cơ chế tác động |
-| Thay đổi điều kiện vận hành | Lưu lượng tăng, phân bố khách hàng đổi | Kiểm tra tải và cơ cấu công việc |
-| Quan sát bất thường | Cảnh báo phân tích tự động | Dùng làm tín hiệu hỗ trợ |
-| Hậu quả có thể phát sinh | Pod crash, retry tăng, queue dài | Xác định chuỗi diễn biến |
+| System change action | Code deploy, timeout tweak, flag change | Formulates hypotheses about impact mechanism |
+| Operational condition shift | Traffic spike, client mix shift | Checks load and workload composition |
+| Anomaly observation | Automated analytics alert | Serves as supporting signal |
+| Potential downstream consequence | Pod crash, retry surge, queue buildup | Maps sequence of progression |
 
-Một pod khởi động lại có thể gây gián đoạn. Nó cũng có thể là hậu quả của thiếu bộ nhớ sau khi lưu lượng tăng. Chỉ sắp xếp các điểm theo thời gian chưa giải quyết được hướng tác động.
+A pod restart can cause disruption. It can also be a consequence of out-of-memory errors after traffic increased. Simply ordering points chronologically does not establish direction of impact.
 
-Tương tự, một feature flag đổi lúc 14:02 có thể mở đường thực thi mới; nhưng lỗi lúc 14:04 vẫn có thể xuất phát từ dependency bị quá tải. Giả thuyết hữu ích cần nối được hành động với một cơ chế:
+Similarly, a feature flag change at 14:02 may enable a new execution path; yet errors at 14:04 could still stem from an overloaded dependency. A useful hypothesis must connect an action with a mechanism:
 
 ```text
-Bật luồng tính ưu đãi mới
-→ mỗi yêu cầu tạo đơn phát thêm truy vấn khóa bản ghi
-→ thời gian chờ khóa tăng
-→ span cơ sở dữ liệu kéo dài
-→ yêu cầu vượt timeout
+Enable new promotion calculation flow
+→ each order creation request emits an extra row-locking query
+→ lock wait time rises
+→ database spans stretch
+→ requests exceed timeout
 ```
 
-Mỗi mũi tên là một việc cần tìm bằng chứng. Timeline gợi ý chỗ bắt đầu; telemetry giúp kiểm tra chuỗi đó.
+Every arrow is something requiring evidence. The timeline suggests where to start; telemetry tests that chain.
 
-## 3. Hiểu độ bao phủ của nguồn thay đổi
+## 3. Understand change-source coverage
 
-Trước khi diễn giải “không thấy thay đổi”, cần biết hệ thống đang thu thập những loại nào.
+Before interpreting “no changes seen”, know which change types the system actually collects.
 
-Một số nguồn Datadog sử dụng gồm:
+Some sources Datadog uses include:
 
-| Loại thay đổi | Nguồn hoặc điều kiện tiêu biểu |
+| Change type | Typical source or condition |
 | --- | --- |
-| Backend deployment | APM và tag `version` |
-| Feature flag | Nguồn flag được hỗ trợ hoặc custom event |
-| Kubernetes manifest | Thu thập qua Agent |
-| Database schema | Database Monitoring cho hệ quản trị được hỗ trợ |
+| Backend deployment | APM and `version` tag |
+| Feature flag | Supported flag source or custom event |
+| Kubernetes manifest | Collected via Agent |
+| Database schema | Database Monitoring for supported engines |
 | Traffic spike | APM |
-| Thay đổi tự định nghĩa | Events API |
+| Custom changes | Events API |
 
-Điều kiện cụ thể khác nhau theo loại thay đổi và integration. Đối chiếu nguồn đang dùng với [Tracked Change Types](https://docs.datadoghq.com/change_tracking/change_types/).
+Specific prerequisites vary by change type and integration. Check active sources against [Tracked Change Types](https://docs.datadoghq.com/change_tracking/change_types/).
 
-Từ đó, lập một ghi chú ngắn cho ca điều tra:
+From there, write a short coverage note for the investigation:
 
 ```text
-Đã có:
-- APM của checkout-api, nhận diện được hai version.
-- Sự kiện rollout của feature flag.
-- Telemetry database cho cơ sở dữ liệu orders.
-Chưa xác nhận:
-- Thay đổi cấu hình do công cụ nội bộ thực hiện.
-- Thay đổi ở dependency của bên thứ ba.
+Available:
+- APM for checkout-api, identifying two versions.
+- Feature flag rollout events.
+- Database telemetry for the orders database.
+Unconfirmed:
+- Configuration changes made by internal tools.
+- Changes in third-party dependencies.
 ```
 
-Ghi chú này giới hạn ý nghĩa của kết quả tìm kiếm. “Không có deployment được ghi nhận trong cửa sổ” khác với “hệ thống không thay đổi”. Câu thứ hai đòi hỏi độ bao phủ mà nhiều hệ thống chưa có.
+This note bounds what search results mean. “No deployment recorded in the window” differs from “nothing in the system changed”. The second statement requires coverage many systems lack.
 
-Nếu vừa thiết lập nguồn thu thập sau khi sự cố xảy ra, không suy luận rằng dữ liệu lịch sử đã tự xuất hiện đầy đủ. Hãy xác nhận thời điểm nguồn bắt đầu hoạt động và phạm vi dữ liệu thực sự tìm được.
+If you just set up a collection source after an incident occurred, do not assume historical data fills in completely. Confirm when the source started operating and what data scope is actually searchable.
 
-## 4. Ghép đúng danh tính trước khi ghép thời gian
+## 4. Match identity before matching timestamps
 
-Một thay đổi chỉ hữu ích khi liên kết được với đối tượng đang bất thường. Tên gần giống nhau chưa bảo đảm đó là cùng một service.
+A change is only useful when linked to the anomalous object. Similar names do not guarantee it is the same service.
 
-Trong ví dụ này, thống nhất ngữ cảnh điều tra:
+In this example, standardize the investigation context:
 
 ```text
 service = checkout-api
 env = prod
 region = region-a
-version = v41 hoặc v42
-operation = tạo đơn hàng
+version = v41 or v42
+operation = order creation
 dependency = orders-db
 ```
 
-Các giá trị phải có cùng ý nghĩa trên dữ liệu đang đối chiếu. Nếu pipeline phát event với `service:checkout` còn APM dùng `service:checkout-api`, người trực có thể phải tìm hai tên khác nhau mới thấy toàn bộ câu chuyện.
+Values must carry the same meaning across compared datasets. If pipelines emit events with `service:checkout` while APM uses `service:checkout-api`, responders may have to search two different names to see the full picture.
 
-Một số sai lệch thường làm kết quả khó hiểu:
+Common mismatches that obscure results:
 
-- Sự kiện triển khai không có môi trường, nên bản staging xuất hiện trong tìm kiếm rộng.
-- Version thể hiện tên nhánh có thể thay đổi, trong khi nhiều artifact khác nhau cùng dùng tên đó.
-- Service đổi tên nhưng dashboard vẫn lọc theo tên cũ.
-- Thay đổi hạ tầng chỉ gắn tên cluster, chưa xác định workload chịu tác động.
-- Team tag tồn tại nhưng không còn phản ánh chủ sở hữu hiện tại.
+- Deployment events lacking environment, causing staging builds to appear in broad searches.
+- Version set to a mutable branch name while multiple different artifacts share that name.
+- Service renamed while dashboards still filter by the old name.
+- Infrastructure change tagged only with cluster name, missing impacted workloads.
+- Team tag exists yet no longer reflects current ownership.
 
-Cách xử lý trong ca điều tra là ghi rõ ánh xạ và nguồn bằng chứng. Ví dụ: “Event dùng tên checkout; pipeline xác nhận artifact này thuộc checkout-api/prod”. Sau ca điều tra, chủ sở hữu nguồn dữ liệu có thể sửa chuẩn định danh. Không nên âm thầm coi hai tên là một vì chúng có vẻ tương đồng.
+During an investigation, document the mapping and evidence source. For example: “Event uses name checkout; pipeline confirms this artifact belongs to checkout-api/prod”. Afterward, data source owners can fix naming standards. Do not silently treat two names as one merely because they look similar.
 
-Catalog có ích ở đây như điểm tập hợp ngữ cảnh sở hữu và quan hệ. Tuy nhiên, tên team trong catalog không chứng minh team đó thực hiện mọi thay đổi; thông tin người thực hiện phải lấy từ nguồn thay đổi tương ứng.
+Catalog helps here as the place gathering ownership and relationship context. However, a team name in Catalog does not prove that team performed every change; actor info must come from the corresponding change source.
 
-## 5. Mở Change Tracking từ điểm có triệu chứng
+## 5. Open Change Tracking from where symptoms appear
 
-### 5.1. Bắt đầu từ monitor
+### 5.1. Starting from a monitor
 
-Trên monitor status page, chọn đúng group đang điều tra rồi xem timeline; bấm một dấu mốc để mở chi tiết. Service cần được liên kết qua query, group hoặc service tag của monitor. [Cách dùng trên monitor](https://docs.datadoghq.com/change_tracking/).
+On the monitor status page, choose the exact group under investigation and view the timeline; click a marker to inspect details. The service must be linked via the monitor's query, grouping, or service tag. [Usage on monitors](https://docs.datadoghq.com/change_tracking/).
 
-Đừng dùng trạng thái tổng hợp của nhiều khu vực để diễn giải một thay đổi chỉ xảy ra ở một khu vực. Trước khi đọc timeline, ghi lại group đã chọn, query và time range.
+Do not use an aggregated multi-region status to explain a change occurring in only one region. Before reading the timeline, note the selected group, query, and time range.
 
-Các biểu đồ trên trang trạng thái có vai trò khác nhau: Evaluated Data thể hiện kết quả đánh giá theo cấu hình monitor; Source Data thể hiện dữ liệu của truy vấn nền; Transitions thể hiện chuyển trạng thái theo group. Khả năng hiển thị phụ thuộc loại monitor và phiên bản trang trạng thái. [Status Graphs](https://docs.datadoghq.com/monitors/status/graphs/).
+Graphs on the status page serve distinct roles: Evaluated Data shows evaluation results per monitor configuration; Source Data shows underlying query data; Transitions shows state changes per group. Visibility depends on monitor type and status page version. [Status Graphs](https://docs.datadoghq.com/monitors/status/graphs/).
 
-Trong thực hành, điều đó dẫn đến ba câu hỏi riêng:
+In practice, that leads to three separate questions:
 
-1. Dữ liệu bắt đầu biến động lúc nào?
-2. Cấu hình đánh giá chuyển biến động đó thành trạng thái cảnh báo như thế nào?
-3. Thông báo được gửi lúc nào?
+1. When did the underlying data start shifting?
+2. How did evaluation configuration turn that shift into an alert state?
+3. When were notifications sent?
 
-Nếu lỗi tăng từ 14:03 nhưng monitor cảnh báo lúc 14:06, hãy dùng 14:03 để tìm điểm bắt đầu triệu chứng. Mốc 14:06 vẫn quan trọng khi đánh giá tốc độ phát hiện.
+If errors rose at 14:03 while the monitor alerted at 14:06, use 14:03 to pinpoint symptom onset. The 14:06 mark remains important when assessing detection speed.
 
-### 5.2. Bắt đầu từ service
+### 5.2. Starting from a service
 
-Ở service page, xem Recent Changes trong phần tổng quan. Hai góc nhìn Changes by Service và Changes by Service + Dependencies giúp mở rộng phạm vi từ service sang dependency. [Cách dùng trên service page](https://docs.datadoghq.com/change_tracking/).
+On the service page, check Recent Changes in the overview. The two views Changes by Service and Changes by Service + Dependencies expand scope from the service to its dependencies. [Usage on service pages](https://docs.datadoghq.com/change_tracking/).
 
-Với checkout-api, trước tiên xem thay đổi của chính nó; sau đó mở phạm vi dependency khi trace cho thấy thời gian chờ ở orders-db hoặc một API khác. Cách mở rộng này giữ cuộc điều tra có hướng, thay vì xem mọi dấu mốc như những nghi phạm có trọng lượng ngang nhau.
+For checkout-api, inspect its own changes first; then expand to dependencies if traces show wait time in orders-db or another API. This scoped expansion keeps investigation directed rather than treating every marker as an equally likely suspect.
 
-### 5.3. Bắt đầu từ dashboard
+### 5.3. Starting from a dashboard
 
-Dashboard có ít nhất một timeseries widget có thể bật Show Overlays để xem timeline và lớp phủ thay đổi trên các widget được hỗ trợ. [Change Tracking trên dashboard](https://docs.datadoghq.com/change_tracking/).
+Dashboards with at least one timeseries widget can enable Show Overlays to view timelines and change overlays on supported widgets. [Change Tracking on dashboards](https://docs.datadoghq.com/change_tracking/).
 
-Đối với dashboard điều tra, hãy đặt cạnh nhau lượng yêu cầu, tỷ lệ lỗi và độ trễ trong cùng phạm vi. Một đường tỷ lệ lỗi đứng riêng dễ gây hiểu nhầm nếu lượng yêu cầu gần bằng không.
+For investigation dashboards, place request rate, error rate, and latency side by side within the same scope. An isolated error-rate line can mislead if request volume is near zero.
 
-## 6. Tách các loại thời gian đang nhìn thấy
+## 6. Separate the types of timestamps you see
 
-Một thay đổi có thể mang nhiều mốc thời gian hợp lệ:
+One change can carry multiple valid timestamps:
 
-| Mốc thời gian | Câu hỏi được trả lời | Ví dụ |
-| --- | --- | --- |
-| Bắt đầu thao tác | Người hoặc hệ thống bắt đầu làm gì? | Pipeline bắt đầu 14:00 |
-| Có hiệu lực | Hệ thống bắt đầu chạy hành vi mới khi nào? | Pod mới nhận traffic từ 14:01 |
-| Được quan sát | Telemetry đầu tiên ghi nhận khi nào? | Trace v42 đầu tiên lúc 14:01:12 |
-| Được phát hiện qua thu thập | Bộ thu phát hiện khác biệt khi nào? | Schema khác ở lần thu 14:07 |
-| Được tiếp nhận | Nền tảng nhận dữ liệu khi nào? | Event đến muộn vì hàng đợi |
-| Chuyển trạng thái monitor | Điều kiện đánh giá được thỏa khi nào? | ALERT lúc 14:06 |
+| Timestamp | Question answered | Example |
+|---|---|---|
+| Operation started | When did a human or system begin doing something? | Pipeline started 14:00 |
+| Took effect | When did the system begin running the new behavior? | New pod began serving traffic at 14:01 |
+| Observed | When did telemetry first record it? | First v42 trace at 14:01:12 |
+| Detected via polling | When did the collector spot a difference? | Schema differed on 14:07 poll |
+| Ingested | When did the platform receive the data? | Event arrived late due to queue |
+| Monitor state transition | When was the evaluation condition satisfied? | ALERT at 14:06 |
 
-Không thay thế các mốc này cho nhau.
+Do not substitute these timestamps for one another.
 
-Trong Deployment Tracking, thời gian first seen và last seen của version dựa trên trace quan sát được. Chúng không mặc nhiên là thời điểm pipeline bắt đầu hay hoàn tất triển khai. [Deployment Tracking](https://docs.datadoghq.com/tracing/services/deployment_tracking/).
+In Deployment Tracking, first-seen and last-seen times of a version are based on observed traces. They are not automatically when the pipeline started or finished deploying. [Deployment Tracking](https://docs.datadoghq.com/tracing/services/deployment_tracking/).
 
-Vì vậy, nếu v42 được triển khai nhưng chưa nhận yêu cầu, trace đầu tiên có thể xuất hiện sau. Ngược lại, một version cũ còn xử lý tác vụ dài cũng có thể tiếp tục xuất hiện sau khi rollout gần hoàn tất.
+Thus, if v42 is deployed yet receives no requests yet, the first trace may appear later. Conversely, an old version still finishing long-running tasks can continue appearing after rollout nearly completes.
 
-Với schema collection, Datadog có cấu hình thu thập định kỳ cho các hệ quản trị được hỗ trợ. Từ cơ chế đó có thể suy ra: mốc phát hiện khác biệt qua lần thu không đủ để khẳng định thời điểm câu DDL thực thi. Muốn biết chính xác hơn, cần đối chiếu nhật ký migration hoặc nguồn audit phù hợp. [Schema Explorer](https://docs.datadoghq.com/database_monitoring/schema_explorer/).
+For schema collection, Datadog configures periodic polling for supported database engines. From that mechanism it follows: the poll timestamp detecting a schema difference is not enough to establish when the DDL statement executed. For greater precision, check migration logs or appropriate audit sources. [Schema Explorer](https://docs.datadoghq.com/database_monitoring/schema_explorer/).
 
-Khi thời điểm chưa chắc chắn, dùng khoảng:
+When exact timing is uncertain, use an interval:
 
 ```text
-Schema đã khác giữa hai lần quan sát 13:57 và 14:07.
-Chưa có bằng chứng xác định chính xác thời điểm có hiệu lực.
+Schema differed between observations at 13:57 and 14:07.
+No evidence pinpoints the exact time it took effect.
 ```
 
-Cách ghi này giữ nguyên mức độ chắc chắn của dữ liệu, hữu ích hơn việc tự gán toàn bộ thay đổi vào 14:07.
+This phrasing preserves data certainty and is more useful than assigning the entire change to 14:07.
 
-## 7. Giữ đồng nhất thời gian khi chuyển giữa các trang
+## 7. Keep time consistent when switching across pages
 
-Một quy trình điều tra có thể đi qua monitor, service, trace và log. Mỗi lần chuyển trang là một cơ hội vô tình đổi phạm vi.
+An investigation workflow can cross monitors, services, traces, and logs. Every page switch is an opportunity to accidentally change scope.
 
-Trước khi ghi nhận bằng chứng, kiểm tra:
+Before recording evidence, check:
 
-- Múi giờ đang dùng.
-- Khoảng thời gian cố định.
-- Service và môi trường.
-- Khu vực hoặc group.
-- Bộ lọc version, endpoint, loại lỗi.
-- Khoảng dữ liệu trước và sau thay đổi.
+- Active timezone.
+- Fixed time range.
+- Service and environment.
+- Region or group.
+- Filters for version, endpoint, and error type.
+- Pre-change and post-change baseline windows.
 
-Ưu tiên ghi một khoảng cố định như `2026-11-29 13:45–14:30 UTC` cho hồ sơ. Khoảng tương đối “last 15 minutes” sẽ dịch chuyển trong lúc điều tra và có thể không tái tạo được kết quả sau đó.
+Prefer recording a fixed window such as `2026-11-29 13:45–14:30 UTC` in notes. Relative windows like “last 15 minutes” drift during investigation and may not be reproducible later.
 
-Nếu hệ thống dùng giờ Việt Nam, có thể ghi song song giờ địa phương và UTC trong ghi chú. Chọn một chuẩn làm trục chính cho toàn bộ timeline; tránh để bảng chứa cả hai loại giờ mà không có nhãn.
+If your team uses local time (e.g., Vietnam time), you can note local time and UTC side by side. Pick one standard as the primary axis for the whole timeline; avoid mixing both in one table without labels.
 
-Độ rộng cửa sổ phải phù hợp với cơ chế. Đổi timeout có thể tác động ngay khi cấu hình được nạp. Bộ nhớ tăng do cache có thể cần thời gian tích lũy. Một migration có thể chỉ gây ảnh hưởng khi tác vụ nền chạm đến bảng liên quan.
+Window width must fit the mechanism. Changing a timeout can take effect as soon as config loads. Memory growth from caching may take time to accumulate. A migration might only trigger impact when a background job touches the relevant table.
 
-Bởi vậy, hãy bắt đầu với cửa sổ vừa đủ có baseline rồi mở rộng có lý do. Việc mở rộng cần trả lời câu hỏi cụ thể, chẳng hạn “có dấu hiệu lock contention trước deployment hay không?”.
+Therefore, start with a window just wide enough to include a baseline, then expand for a reason. Expansion should answer a concrete question, such as “were there signs of lock contention before the deployment?”.
 
-## 8. Tình huống: nhiều thay đổi gần cùng một cảnh báo
+## 8. Scenario: multiple changes near the same alert
 
-Giả sử hệ thống có các thành phần sau:
+Suppose the system has these components:
 
 ```mermaid
 flowchart LR
-    Client[Khách hàng] --> Checkout[checkout-api]
+    Client[Client] --> Checkout[checkout-api]
     Checkout --> Orders[(orders-db)]
     Checkout --> Payment[payment-api]
-    Flag[Flag new-order-flow] -. Chọn đường xử lý .-> Checkout
-    Pipeline[Pipeline triển khai] -. Version .-> Checkout
+    Flag[Flag new-order-flow] -. Selects processing path .-> Checkout
+    Pipeline[Deployment pipeline] -. Version .-> Checkout
 ```
 
-Các mốc thu được trong cùng một buổi:
+Milestones gathered during the same session:
 
-| Thời gian UTC | Quan sát | Điều biết được lúc này |
+| Time UTC | Observation | What is known right now |
 | --- | --- | --- |
-| 14:00 | Pipeline bắt đầu rollout v42 | Có hoạt động triển khai |
-| 14:01 | Trace đầu tiên của v42 | Version mới đã xử lý ít nhất một yêu cầu được quan sát |
-| 14:02 | Rollout flag new-order-flow được tăng | Phạm vi áp dụng flag đã thay đổi |
-| 14:03 | Lỗi tạo đơn và p95 bắt đầu tăng | Triệu chứng đã xuất hiện trong dữ liệu |
-| 14:06 | Monitor chuyển ALERT | Cấu hình đánh giá đã phát hiện vấn đề |
-| 14:07 | Nguồn schema ghi nhận khác biệt | Có thay đổi giữa các lần quan sát schema |
+| 14:00 | Pipeline starts v42 rollout | Deployment activity occurred |
+| 14:01 | First trace of v42 | New version processed at least one observed request |
+| 14:02 | Flag new-order-flow rollout increased | Flag application scope changed |
+| 14:03 | Order creation errors and p95 start rising | Symptoms appeared in data |
+| 14:06 | Monitor transitions to ALERT | Evaluation config detected the issue |
+| 14:07 | Schema source records a difference | Change occurred between schema observations |
 
-Bảng này cố ý chứa các mốc có độ chính xác khác nhau. Chưa có cơ sở để chọn v42 chỉ vì nó là version mới, hoặc chọn schema chỉ vì nó gần cảnh báo hơn.
+This table intentionally includes milestones of varying precision. There is no basis yet to pick v42 simply because it is a new version, or schema simply because it sits closer to the alert.
 
-Tại thời điểm ban đầu, có ít nhất bốn giả thuyết hợp lý:
+At the outset, at least four plausible hypotheses exist:
 
-1. V42 gây lỗi trong mã tạo đơn.
-2. Flag đưa nhiều yêu cầu vào một đường xử lý có vấn đề.
-3. Thay đổi database làm tăng thời gian chờ.
-4. Lưu lượng hoặc cơ cấu yêu cầu đổi, gây quá tải cho tài nguyên dùng chung.
+1. V42 introduced a bug in order creation code.
+2. The flag sends more requests down a problematic execution path.
+3. Database changes increased wait time.
+4. Traffic or request mix shifted, overloading shared resources.
 
-Danh sách ngắn này giúp tổ chức bước tiếp theo. Không cần phát biểu cả bốn đều có xác suất như nhau; chỉ cần chỉ rõ bằng chứng nào sẽ làm từng giả thuyết mạnh lên hoặc yếu đi.
+This short list organizes next steps. You do not need to claim all four are equally probable; simply specify which evidence will strengthen or weaken each hypothesis.
 
-## 9. Chọn nhóm so sánh có khả năng phân biệt giả thuyết
+## 9. Choose comparison cohorts that distinguish hypotheses
 
-So sánh toàn hệ thống trước và sau 14:00 cho biết có biến động, nhưng khó tách deployment khỏi flag vì cả hai cùng xảy ra.
+Comparing the whole system before and after 14:00 shows a shift, yet struggles to separate deployment from flag because both happened together.
 
-Trong ví dụ, có thể phân nhóm theo hai chiều:
+In this example, you can slice along two dimensions:
 
-- Version cũ và mới.
-- Đường xử lý có và không áp dụng flag.
+- Old and new version.
+- Processing paths with and without the flag applied.
 
-Giả sử telemetry ứng dụng đã ghi nhận được trạng thái flag thực sự của từng yêu cầu. Trong cùng một cửa sổ, cùng endpoint, môi trường và khu vực, ta có dữ liệu minh họa sau:
+Suppose application telemetry recorded the actual flag state applied to each request. Within the same window, endpoint, environment, and region, we have these illustrative figures:
 
-| Version | Flag thực sự được áp dụng | Yêu cầu | Yêu cầu lỗi | Tỷ lệ lỗi |
+| Version | Flag actually applied | Requests | Failed requests | Error rate |
 | --- | --- | ---: | ---: | ---: |
-| v41 | Tắt | 8.000 | 8 | 0,100% |
-| v41 | Bật | 2.000 | 100 | 5,000% |
-| v42 | Tắt | 1.600 | 2 | 0,125% |
-| v42 | Bật | 400 | 20 | 5,000% |
+| v41 | Off | 8,000 | 8 | 0.100% |
+| v41 | On | 2,000 | 100 | 5.000% |
+| v42 | Off | 1,600 | 2 | 0.125% |
+| v42 | On | 400 | 20 | 5.000% |
 
-Các số liệu do bài học giả định để minh họa phương pháp, không phải kết quả đo của Datadog.
+Figures are assumed by the lesson to illustrate the method, not real Datadog measurements.
 
-Trong mỗi version, nhóm bật flag có tỷ lệ lỗi cao hơn nhóm tắt. Ngược lại, cùng trạng thái flag thì hai version có tỷ lệ khá gần nhau trong mẫu này. Điều đó làm giả thuyết liên quan đến đường xử lý của flag đáng ưu tiên hơn giả thuyết “chỉ v42 gây lỗi”.
+Within each version, the flag-on cohort has a higher error rate than the flag-off cohort. Conversely, for the same flag state, both versions show fairly close rates in this sample. That prioritizes hypotheses about the flag's execution path over “only v42 caused errors”.
 
-Tuy nhiên, chưa thể kết luận flag là nguyên nhân gốc. Flag có thể được bật cho một loại khách hàng vốn tạo yêu cầu phức tạp hơn. Đường xử lý đó cũng có thể chỉ bộc lộ một vấn đề database đã tồn tại.
+However, you cannot yet conclude the flag is the root cause. The flag might be enabled for a customer tier that generates more complex requests. Or that path might simply expose a pre-existing database issue.
 
-Điểm quan trọng là nhóm so sánh phải có khả năng phân biệt các giải thích cạnh tranh. Bảng chỉ chia theo version sẽ không đạt mục đích này nếu cơ cấu flag giữa các version khác nhau.
+The key point is that comparison cohorts must be able to separate competing explanations. A table sliced only by version fails that purpose if flag composition differs across versions.
 
-## 10. Diễn giải đúng số lượng, tỷ lệ và độ trễ
+## 10. Interpreting counts, rates, and latency properly
 
-### 10.1. Luôn đi kèm mẫu số
+### 10.1. Always include the denominator
 
-Công thức tỷ lệ lỗi:
-
-```text
-Tỷ lệ lỗi = Số yêu cầu lỗi / Tổng yêu cầu × 100%
-```
-
-Version v41 có 108 lỗi, v42 có 22 lỗi trong bảng. Dùng tổng lỗi để nói v41 kém hơn sẽ bỏ qua việc v41 nhận nhiều yêu cầu hơn.
-
-Nếu gộp các hàng:
+Error rate formula:
 
 ```text
-v41: 108 / 10.000 = 1,08%
-v42:  22 /  2.000 = 1,10%
+Error rate = Failed requests / Total requests × 100%
 ```
 
-Sự khác biệt nhỏ này chưa phải bằng chứng thuyết phục rằng version mới tệ hơn. Với nhóm nhỏ hơn, kết quả cũng dễ biến động hơn khi chỉ thêm vài yêu cầu lỗi.
+Version v41 has 108 errors and v42 has 22 errors in the table. Using raw error counts to call v41 worse ignores that v41 handled far more requests.
 
-Khi tổng hợp nhiều nhóm, tính lại từ tổng tử số và tổng mẫu số. Không lấy trung bình đơn giản các tỷ lệ khi số yêu cầu của các nhóm khác nhau.
-
-### 10.2. Kiểm tra cơ cấu yêu cầu
-
-Hai nhóm cùng endpoint vẫn có thể khác nhau về:
-
-- Kích thước giỏ hàng.
-- Loại khách hàng hoặc tenant.
-- Phương thức thanh toán.
-- Cache hit hoặc miss.
-- Số lần retry.
-- Khu vực dữ liệu được truy cập.
-
-Không nhất thiết thêm tất cả các chiều thành tag metric. Trước hết dùng những thuộc tính quan sát đã có và phù hợp với câu hỏi; bổ sung instrumentation có chọn lọc khi phát hiện khoảng trống.
-
-Tỷ lệ rollout được cấu hình cũng không bảo đảm đúng tỷ lệ request thực tế. Ví dụ, chọn theo người dùng có thể tạo số yêu cầu rất khác nhau giữa nhóm vì mỗi người dùng có mức hoạt động khác nhau. Hãy đo số request thực sự thuộc nhóm.
-
-### 10.3. Dùng độ trễ cùng phân bố công việc
-
-Nếu p95 tăng sau deployment, kiểm tra lượng yêu cầu và cơ cấu công việc trước khi quy cho mã mới. Nhóm mới có thể nhận nhiều thao tác nặng hơn.
-
-Không cộng hoặc lấy trung bình các p95 để tạo p95 tổng thể. Khi cần so sánh phân vị cho một phạm vi, tính từ nguồn phân bố phù hợp của chính phạm vi đó.
-
-Một bảng so sánh hữu ích có thể ghi riêng số yêu cầu, tỷ lệ lỗi, p50, p95 và loại tác vụ cho từng cohort. Những cột này giúp người đọc biết “chậm hơn” đang nói về nhóm nào.
-
-## 11. Dùng Deployment Tracking để kiểm tra giả thuyết về version
-
-Khi có `version`, trang service có thể trình bày requests, errors và error rate theo version. Deployment comparison hỗ trợ đối chiếu hai version, gồm khác biệt về lỗi và endpoint. Chỉ báo loại lỗi mới phản ánh lỗi chưa được thấy ở version trước; nó không chứng minh version mới đã tạo ra lỗi đó. [Deployment Tracking](https://docs.datadoghq.com/tracing/services/deployment_tracking/).
-
-Áp dụng vào tình huống:
-
-1. Chọn hai version thực sự cùng xử lý endpoint đang có vấn đề.
-2. Giữ cùng khoảng thời gian để giảm tác động của thay đổi tải theo giờ.
-3. So sánh tỷ lệ lỗi cùng số request.
-4. Mở rộng theo khu vực hoặc nhóm flag nếu dữ liệu cho phép.
-5. Xem trace đại diện để tìm khác biệt đường thực thi.
-
-Nếu v42 chỉ nhận traffic sau 14:01, không so sánh số lỗi của nó trong 30 phút với v41 chạy đủ cả 30 phút mà bỏ qua thời gian hoạt động.
-
-Nếu một loại lỗi chưa xuất hiện ở v41 trong mẫu, cách ghi phù hợp là “chưa quan sát thấy lỗi này ở v41 trong phạm vi đang xét”. Để nói v41 không thể gặp lỗi cần thêm bằng chứng về mã, đường xử lý hoặc điều kiện tái hiện.
-
-Tương tự, sau bản sửa, không thấy lỗi trong vài trace đầu tiên chưa chứng minh đã hết lỗi. Cần đủ lưu lượng đại diện và đủ thời gian quan sát cho cơ chế đang kiểm tra.
-
-## 12. Nối giả thuyết với APM traces và logs
-
-Sau bảng cohort, cần tìm bằng chứng về cơ chế. Trong ví dụ, chọn một số yêu cầu lỗi của từng version thuộc nhóm bật flag, rồi đối chiếu với yêu cầu thành công phù hợp.
-
-Một chuỗi quan sát giả định:
+If rows are combined:
 
 ```text
-Yêu cầu lỗi:
-- Endpoint tạo đơn.
-- Flag new-order-flow được áp dụng.
-- Span truy vấn orders kéo dài.
-- Phần lớn thời gian chờ nằm ở thao tác khóa bản ghi.
-- Ứng dụng kết thúc bằng timeout.
-
-Yêu cầu thành công để đối chiếu:
-- Cùng endpoint và khoảng thời gian.
-- Flag không được áp dụng.
-- Không đi qua truy vấn khóa bổ sung.
-- Thời gian database thấp hơn rõ rệt.
+v41: 108 / 10,000 = 1.08%
+v42:  22 /  2,000 = 1.10%
 ```
 
-Những thông tin này hỗ trợ giả thuyết rằng đường xử lý mới tạo điều kiện cho lock contention. Chúng vẫn cần được đối chiếu với dữ liệu database và cách chọn mẫu.
+This tiny difference is not compelling proof the new version is worse. With smaller cohorts, results also fluctuate more with just a few extra failed requests.
 
-Với log, sử dụng các định danh thực sự tồn tại trên bản ghi để nối về request hoặc trace. Không coi việc cùng timestamp đến mức giây là liên kết duy nhất giữa hai bản ghi.
+When aggregating across multiple groups, recompute from summed numerators and summed denominators. Never take a simple average of rates when group request counts differ.
 
-Tách rõ hai cấp bằng chứng:
+### 10.2. Check request composition
 
-| Bằng chứng | Có thể hỗ trợ | Chưa đủ để khẳng định |
+Two cohorts on the same endpoint can still differ in:
+
+- Cart size.
+- Customer tier or tenant.
+- Payment method.
+- Cache hit or miss.
+- Retry counts.
+- Accessed data shard or region.
+
+You do not have to turn all dimensions into metric tags. First use existing observational attributes suited to the question; add selective instrumentation when gaps appear.
+
+Configured rollout percentages also do not guarantee exact real request ratios. For example, bucketing by user can yield very different request counts per cohort because individual users vary in activity. Measure actual requests belonging to each cohort.
+
+### 10.3. Pair latency with workload distribution
+
+If p95 rises after deployment, inspect request volume and workload mix before blaming new code. The new cohort might receive heavier operations.
+
+Do not sum or average p95 values to produce an overall p95. When comparing percentiles for a scope, compute from the appropriate distribution source for that scope itself.
+
+A useful comparison table can list request count, error rate, p50, p95, and task types separately for each cohort. Those columns show readers which group “slower” refers to.
+
+## 11. Using Deployment Tracking to test version hypotheses
+
+When `version` exists, the service page can show requests, errors, and error rate by version. Deployment comparison helps contrast two versions, including differences in errors and endpoints. The new error type indicator reflects errors not observed in the previous version; it does not prove the new version created that error. [Deployment Tracking](https://docs.datadoghq.com/tracing/services/deployment_tracking/).
+
+Applying this to the scenario:
+
+1. Pick two versions actually handling the problematic endpoint.
+2. Keep the same timeframe to reduce time-of-day load effects.
+3. Compare error rates alongside request counts.
+4. Break down further by region or flag cohort if data allows.
+5. Inspect representative traces to find execution-path differences.
+
+If v42 only started receiving traffic after 14:01, do not compare its error count over 30 minutes against v41 running the full 30 minutes while ignoring active duration.
+
+If an error type did not appear in v41 in the sample, accurate phrasing is “this error was not observed on v41 within the examined scope”. Claiming v41 cannot encounter it requires further evidence about code, paths, or reproduction conditions.
+
+Similarly, after a fix, seeing zero errors in the first few traces does not prove the bug is gone. Sufficient representative traffic and observation time for the tested mechanism are needed.
+
+## 12. Connecting hypotheses to APM traces and logs
+
+After the cohort table, gather evidence of the mechanism. In the example, pick several failed requests from each version within the flag-on cohort, then compare against matching successful requests.
+
+A hypothetical observation sequence:
+
+```text
+Failed request:
+- Order creation endpoint.
+- Flag new-order-flow applied.
+- Span querying orders stretches.
+- Most wait time sits in row-locking operations.
+- Application finishes with timeout.
+
+Successful comparison request:
+- Same endpoint and timeframe.
+- Flag not applied.
+- Does not traverse the extra locking query.
+- Database time is markedly lower.
+```
+
+These details support the hypothesis that the new execution path promotes lock contention. They still need cross-checking against database data and sampling choices.
+
+With logs, use identifiers actually present on log records to link back to requests or traces. Do not treat matching timestamps to the second as the sole link between two records.
+
+Separate two levels of evidence:
+
+| Evidence | Can support | Insufficient to assert |
 | --- | --- | --- |
-| Một trace timeout ở database | Request cụ thể chờ database | Mọi request đều có cùng nguyên nhân |
-| Nhiều trace lỗi cùng đường xử lý | Mẫu lỗi lặp lại trong phạm vi quan sát | Tỷ lệ lỗi của toàn bộ traffic |
-| Log có request hoặc trace ID trùng | Liên hệ các bản ghi của cùng tác vụ | Hai tác vụ khác nhau có cùng nguyên nhân |
-| Log xuất hiện sau thay đổi | Trình tự quan sát | Quan hệ nhân quả |
+| One trace timing out at database | That specific request waited on database | That all requests share the same cause |
+| Multiple error traces on same path | Repeated error pattern in observed scope | Error rate of all traffic |
+| Logs sharing request or trace ID | Records belong to the same execution | Two different tasks share the same cause |
+| Log appears after change | Observed sequence | Causality |
 
-Nếu dữ liệu trace chỉ đại diện cho một phần yêu cầu, không dùng số trace tìm thấy thay cho tổng số request của service mà chưa hiểu cơ chế lấy mẫu và phạm vi truy vấn.
+If trace data represents only a sampled subset of requests, do not substitute found trace counts for total service requests without understanding sampling mechanics and query scope.
 
-Trong ghi chú điều tra, ghi rõ nguồn cho từng số liệu: request metric, log count, trace được lưu hay counter nghiệp vụ. Chúng có thể đếm các đơn vị khác nhau.
+In investigation notes, state the source for each figure: request metric, log count, retained trace, or business counter. They may count different units.
 
-## 13. Mở rộng sang dependency theo đường thực thi
+## 13. Expanding to dependencies along the execution path
 
-Một service có thể biểu hiện lỗi dù chính nó không có thay đổi gần đây. Nguyên nhân cần điều tra có thể nằm ở thành phần nó gọi đến.
+A service can show errors even when it had no recent changes itself. The cause to investigate may sit in a component it calls.
 
-Với checkout-api:
+For checkout-api:
 
-- Nếu trace chậm chủ yếu ở orders-db, ưu tiên kiểm tra database và đường truy vấn.
-- Nếu lỗi tập trung ở payment-api, kiểm tra phản hồi và thay đổi của dịch vụ thanh toán.
-- Nếu thời gian chờ nằm trước khi tạo span xử lý, xem lại hàng đợi hoặc giới hạn tài nguyên của ứng dụng.
-- Nếu mọi dependency đều bình thường nhưng thời gian CPU tăng, giả thuyết về mã thực thi cần được xem xét thêm.
+- If traces are slow primarily in orders-db, prioritize inspecting the database and query paths.
+- If errors cluster in payment-api, check payment service responses and changes.
+- If wait time occurs before processing spans start, review application queues or resource limits.
+- If all dependencies look normal while CPU time rises, examine execution code hypotheses further.
 
-Không phải mọi dependency xuất hiện trong catalog hoặc sơ đồ đều liên quan trực tiếp đến một ca lỗi. Hãy ưu tiên dependency trên đường request bị ảnh hưởng.
+Not every dependency shown in Catalog or diagrams directly participates in a given failure. Prioritize dependencies on the affected request path.
 
-Ngược lại, thiếu một cạnh quan hệ không chứng minh dependency không tồn tại. Một số đường gọi có thể chưa được instrument hoặc chỉ chạy ở tác vụ hiếm. Khi trace không có đủ thông tin, ghi rõ khoảng trống và dùng kiến thức hệ thống đã được xác nhận để bổ sung giả thuyết.
+Conversely, a missing edge does not prove a dependency does not exist. Some call paths may lack instrumentation or run only on rare jobs. When traces lack sufficient info, note the gap and supplement hypotheses with confirmed system knowledge.
 
-Với tài nguyên dùng chung, cần giữ ý thức về chiều tác động:
-
-```text
-Tăng retry của checkout-api
-→ tăng tải orders-db
-→ làm chậm một service khác
-```
-
-Service khác bị chậm cùng lúc không tự động trở thành nguyên nhân của checkout-api. Đối chiếu thời điểm bắt đầu, loại tải và đường gọi giúp phân biệt tác nhân ban đầu với ảnh hưởng lan truyền.
-
-## 14. Đọc thay đổi cấu hình và snapshot với đúng giới hạn
-
-Một config diff có thể rất hữu ích: timeout đổi từ 2 giây thành 500 mili giây giải thích vì sao một thao tác vốn chậm nhưng thành công lại bắt đầu bị cắt sớm.
-
-Tuy vậy, cần xác định ứng dụng đã nạp cấu hình đó hay chưa. Giá trị được lưu ở control plane và giá trị tiến trình đang sử dụng có thể khác nhau trong giai đoạn rollout.
-
-Với Resource Changes, Datadog mô tả chế độ snapshot so sánh cấu hình theo chu kỳ 5–15 phút, thể hiện khác biệt ròng và có thể bỏ qua trạng thái trung gian. Tính năng này đang ở Preview. [Resource Changes](https://docs.datadoghq.com/infrastructure/resource_catalog/resource_changes/).
-
-Hệ quả khi lập timeline:
-
-- Không dùng mốc snapshot như một bằng chứng chính xác đến giây về lúc cấu hình có hiệu lực.
-- Một thay đổi rồi hoàn nguyên giữa hai snapshot có thể không hiện thành khác biệt.
-- Cần nguồn bổ sung nếu câu hỏi đòi hỏi biết ai thực hiện và chuỗi thao tác chi tiết.
-
-Đây là suy luận từ cơ chế snapshot, không phải lý do loại bỏ dữ liệu. Hãy dùng diff để xác định trường nào cần kiểm tra, rồi tìm timestamp và quá trình áp dụng từ nguồn phù hợp.
-
-Tương tự, khi schema mới được phát hiện lúc 14:07, hãy hỏi migration tác động đến bảng nào và đường request lỗi có sử dụng bảng đó không. Một diff không nằm trên đường thực thi cần bằng chứng bổ sung trước khi được ưu tiên.
-
-## 15. Đối chiếu feature flag theo hành vi thực tế
-
-Datadog có thể ghi nhận thay đổi flag và liên kết dữ liệu flag với service khi đã có nguồn, cấu hình và instrumentation tương ứng. Thông tin thay đổi có thể gồm giá trị trước/sau, rollout, môi trường và người thực hiện. [Feature Flag Changes](https://docs.datadoghq.com/change_tracking/change_types/feature_flags/).
-
-Trong điều tra, phân biệt:
+For shared resources, stay aware of impact direction:
 
 ```text
-Cấu hình flag:
-Tại thời điểm T, chính sách rollout được điều chỉnh.
-
-Hành vi của request:
-Tại thời điểm T', request R thực sự nhận giá trị bật.
+Increased retries from checkout-api
+→ increases load on orders-db
+→ slows down another service
 ```
 
-Một event về chính sách rollout không thay thế bằng chứng về giá trị đã áp dụng cho từng request. Cache cục bộ, cách phân nhóm hoặc thời điểm refresh có thể làm hai mốc không trùng nhau.
+Another service slowing down simultaneously does not automatically make it the cause of checkout-api's issue. Comparing onset timestamps, load types, and call paths helps separate the initial trigger from cascading effects.
 
-Nếu chưa có thuộc tính flag trên telemetry, vẫn có thể điều tra bằng cách đối chiếu đường thực thi hoặc cohort đã được nguồn ứng dụng xác nhận. Hãy nói rõ đây là phép suy ra, nêu giới hạn của nó và tránh gán nhãn chắc chắn cho từng request.
+## 14. Reading configuration changes and snapshots within proper limits
 
-Trong ví dụ, bảng hai chiều chỉ hợp lệ khi cột “flag được áp dụng” phản ánh một quan sát đáng tin cậy. Nếu cột đó được đoán từ thời gian sau 14:02 thì bảng không còn tách được nhóm bật và tắt như mong muốn.
+A config diff can be very helpful: timeout changing from 2 seconds to 500 milliseconds explains why an operation that used to be slow yet successful starts failing early.
 
-## 16. Ghi ma trận bằng chứng thay cho danh sách phỏng đoán
+Even so, verify whether the application has loaded that configuration. Values stored in the control plane and values active in processes can differ during rollouts.
 
-Một bảng ngắn giúp cả nhóm nhìn thấy vì sao một giả thuyết được ưu tiên.
+For Resource Changes, Datadog describes a snapshot mode comparing configurations on a 5–15 minute cadence, showing net diffs and potentially missing intermediate states. This feature is in Preview. [Resource Changes](https://docs.datadoghq.com/infrastructure/resource_catalog/resource_changes/).
 
-| Giả thuyết | Bằng chứng hỗ trợ trong ví dụ | Bằng chứng làm yếu đi hoặc còn thiếu | Bước phân biệt tiếp |
+Implications for timeline building:
+
+- Do not treat snapshot timestamps as second-accurate proof of when configuration took effect.
+- A change made and reverted between two snapshots may not appear as a diff.
+- Additional sources are needed if questions require knowing who acted and the detailed step sequence.
+
+This is a logical implication of snapshot mechanics, not a reason to discard the data. Use diffs to identify which fields to inspect, then find exact timestamps and rollout progress from appropriate sources.
+
+Similarly, when a new schema is detected at 14:07, ask which tables the migration touched and whether the failing request path uses those tables. A diff off the execution path needs extra evidence before getting priority.
+
+## 15. Reconciling feature flags by actual runtime behavior
+
+Datadog can record flag changes and link flag data to services when corresponding sources, configs, and instrumentation are in place. Change info may include before/after values, rollout, environment, and actor. [Feature Flag Changes](https://docs.datadoghq.com/change_tracking/change_types/feature_flags/).
+
+During investigation, distinguish:
+
+```text
+Flag configuration:
+At time T, the rollout policy was adjusted.
+
+Request behavior:
+At time T', request R actually evaluated to enabled.
+```
+
+An event about rollout policy does not replace evidence of what value applied to individual requests. Local caches, bucketing rules, or refresh intervals can separate those two moments.
+
+If telemetry lacks flag attributes yet, you can still investigate by comparing execution paths or cohorts confirmed by application sources. State explicitly that this is an inference, note its limits, and avoid labeling individual requests with false certainty.
+
+In the example, the two-dimensional table is valid only when the “flag applied” column reflects a reliable observation. If that column was guessed merely from time after 14:02, the table no longer cleanly separates on and off cohorts.
+
+## 16. Writing an evidence matrix instead of a list of guesses
+
+A short table lets the whole team see why one hypothesis takes priority.
+
+| Hypothesis | Supporting evidence in example | Weakening or missing evidence | Next discriminating step |
 | --- | --- | --- | --- |
-| V42 tự gây lỗi | Version mới xuất hiện gần triệu chứng | Cả v41 và v42 đều lỗi cao ở nhóm bật flag | So cùng loại request và trạng thái flag |
-| Đường xử lý do flag mở ra có vấn đề | Lỗi tập trung ở nhóm bật; có span khóa bổ sung | Chưa loại hết khác biệt khách hàng | Kiểm tra cohort phù hợp và dữ liệu chờ khóa |
-| Schema gây lỗi | Có diff schema trong cửa sổ rộng | Chưa rõ giờ hiệu lực và bảng bị tác động | Đối chiếu migration cùng đường truy vấn |
-| Tăng tải gây quá tải | Có thể phù hợp nếu retry hoặc traffic tăng | Chưa chứng minh thứ tự diễn biến | So tổng request, retry và tài nguyên theo thời gian |
+| V42 itself introduced bug | New version appeared near symptom | Both v41 and v42 fail heavily in flag-on cohort | Compare same request types and flag states |
+| Path opened by flag has issue | Errors cluster in flag-on; extra locking spans appear | Customer-mix differences not yet ruled out | Check matching cohorts and lock wait data |
+| Schema caused errors | Schema diff occurred in broad window | Exact effective time and affected tables unclear | Check migration against query path |
+| Load surge caused overload | Plausible if retries or traffic rose | Sequence of events not yet proven | Compare total requests, retries, and resources over time |
 
-Mỗi ô cần chỉ ra dữ liệu đang có, không chỉ ghi “có thể”. Nếu chưa có dữ liệu, dùng “chưa xác nhận” và nêu cách xác nhận.
+Every cell should cite actual available data rather than writing “maybe”. Where data is absent, write “unconfirmed” and state how to confirm it.
 
-Có thể ghi mức độ kết luận theo ba cấp:
+Conclusions can be recorded across three confidence tiers:
 
-- **Quan sát:** lỗi tập trung ở nhóm bật flag trong cửa sổ và phạm vi đã nêu.
-- **Giả thuyết được ưu tiên:** đường xử lý do flag mở ra có liên quan đến lock contention.
-- **Kết luận đã được củng cố:** sau khi đối chiếu cơ chế, nhóm đối chứng và kết quả can thiệp, bằng chứng nhất quán với chuỗi tác động được mô tả.
+- **Observed:** errors cluster in the flag-on cohort within the stated window and scope.
+- **Prioritized hypothesis:** the execution path opened by the flag relates to lock contention.
+- **Corroborated conclusion:** after verifying mechanism, control cohorts, and intervention outcomes, evidence aligns consistently with the described causal chain.
 
-Các cấp này giúp người đọc phân biệt dữ liệu với cách giải thích. Không cần gán phần trăm độ tin cậy nếu không có phương pháp để tính nó.
+These tiers help readers separate raw data from interpretation. There is no need to invent confidence percentages without a method to compute them.
 
-## 17. Chọn hành động giảm tác động và đo kết quả
+## 17. Choosing mitigation actions and measuring results
 
-Khi tác động đang tiếp diễn, đội vận hành có thể cần giảm thiểu trước khi hoàn tất phân tích nguyên nhân gốc. Hành động nên phù hợp phạm vi ảnh hưởng, khả năng hoàn tác và quyền vận hành đã được xác định của đội.
+When impact is ongoing, operations teams may need to mitigate before finishing full root-cause analysis. Actions should match impact scope, reversibility, and the team's established operational authority.
 
-Với tình huống giả định, nếu runbook và quyền vận hành cho phép giảm rollout của flag, đó là một phương án cần cân nhắc dựa trên bằng chứng hiện có. Ghi lại thời điểm, phạm vi, người thực hiện và trạng thái trước/sau để kết quả có thể được đối chiếu.
+In the hypothetical scenario, if runbooks and operational permissions allow dialing back the flag rollout, that is an option worth considering based on current evidence. Record timestamp, scope, actor, and before/after state so outcomes can be compared.
 
-Không nên gọi mọi hành động hoàn tác là tương đương:
+Do not treat all rollback actions as equivalent:
 
-| Hành động | Câu hỏi phải giải quyết trong ca này |
+| Action | Question to resolve in this case |
 | --- | --- |
-| Giảm rollout flag | Có loại bỏ đúng đường xử lý đang lỗi không? |
-| Rollback ứng dụng | Phiên bản trước còn tương thích với schema và dữ liệu hiện tại không? |
-| Hoàn nguyên cấu hình | Giá trị nào đã thực sự được nạp, cần bao lâu để áp dụng? |
-| Điều chỉnh database | Có xử lý cơ chế chờ khóa đã xác nhận không? |
+| Dial back flag rollout | Does it cleanly stop routing through the failing path? |
+| Roll back application | Is the prior version still compatible with current schema and data? |
+| Revert configuration | Which values actually loaded, and how long to take effect? |
+| Tune database | Does it address the confirmed lock-wait mechanism? |
 
-Sau can thiệp, quan sát các tín hiệu đã dùng để xác định triệu chứng:
+After intervening, monitor the exact signals used to define the symptom:
 
-1. Lượng yêu cầu vẫn đủ để đánh giá.
-2. Tỷ lệ lỗi của endpoint và cohort liên quan giảm.
-3. Độ trễ cải thiện trong cùng phạm vi.
-4. Thời gian chờ ở dependency phù hợp với giả thuyết.
-5. Không xuất hiện tác động mới ở luồng nghiệp vụ liên quan.
+1. Request volume remains sufficient to evaluate.
+2. Error rates on the affected endpoint and cohort drop.
+3. Latency improves within the same scope.
+4. Wait times at dependencies align with the hypothesis.
+5. No new side effects appear in related business flows.
 
-Nếu lỗi giảm vì traffic rơi về gần không, chưa thể gọi đó là khôi phục. Nếu ứng dụng hết timeout nhưng số đơn hàng thành công giảm mạnh, cần tiếp tục xem ảnh hưởng nghiệp vụ.
+If errors drop because traffic fell near zero, that is not recovery. If application timeouts vanish while completed orders plunge, keep examining business impact.
 
-Kết quả sau can thiệp là bằng chứng mạnh hơn sự gần nhau trên timeline, nhưng vẫn cần xem có thay đổi đồng thời khác hay không. Đừng quy toàn bộ cải thiện cho một hành động nếu nhiều hành động được thực hiện cùng lúc và chưa thể phân tách.
+Post-intervention results are stronger evidence than timeline proximity, yet still check for concurrent changes. Do not credit all improvement to one action if several actions happened together and cannot be separated.
 
-## 18. Mẫu ghi nhận một kết quả điều tra có thể kiểm tra lại
+## 18. Template for recording a verifiable investigation outcome
 
-Mẫu dưới đây ghi nhận kết quả giả định của tình huống, không mô tả một sự cố có thật:
+The template below records the hypothetical outcome of this scenario; it does not describe a real incident:
 
 ```text
-Phạm vi
-- checkout-api / prod / region-a / tạo đơn hàng.
-- Cửa sổ điều tra: 13:45–14:30 UTC.
-- Triệu chứng bắt đầu trong dữ liệu khoảng 14:03.
-- Monitor chuyển ALERT lúc 14:06.
+Scope
+- checkout-api / prod / region-a / order creation.
+- Investigation window: 13:45–14:30 UTC.
+- Symptoms began in data around 14:03.
+- Monitor transitioned to ALERT at 14:06.
 
-Thay đổi được đối chiếu
-- Rollout v42 bắt đầu 14:00; trace đầu tiên 14:01.
-- Chính sách flag thay đổi 14:02.
-- Schema diff được phát hiện 14:07; chưa xác định giờ DDL.
+Reconciled changes
+- Rollout of v42 started 14:00; first trace 14:01.
+- Flag policy changed 14:02.
+- Schema diff detected 14:07; DDL execution time undetermined.
 
-Bằng chứng chính
-- Cả v41 và v42 đều có lỗi cao ở nhóm thực sự bật flag.
-- Nhóm tắt flag có tỷ lệ lỗi thấp hơn trong cùng phạm vi.
-- Trace lỗi có thao tác khóa bổ sung và thời gian chờ database dài.
-- Chưa xác nhận schema diff tác động đến truy vấn này.
+Key evidence
+- Both v41 and v42 show elevated errors in the flag-actually-on cohort.
+- Flag-off cohort has lower error rate within the same scope.
+- Error traces show extra locking operations and long database waits.
+- Have not confirmed whether schema diff touches this query.
 
-Giả thuyết được ưu tiên
-- Đường xử lý mới mở qua flag làm tăng tranh chấp khóa.
+Prioritized hypothesis
+- New execution path opened via flag increases lock contention.
 
-Hành động và kết quả
-- Ghi rõ hành động đã được phép, thời điểm và phạm vi thực hiện.
-- Ghi lượng request, tỷ lệ lỗi, độ trễ và thời gian chờ sau hành động.
-- Ghi các thay đổi khác diễn ra đồng thời nếu có.
+Actions and outcomes
+- Record permitted action, timestamp, and execution scope.
+- Record request rate, error rate, latency, and wait times post-action.
+- Note any concurrent changes if present.
 
-Còn cần xác nhận
-- Cơ chế tạo tranh chấp khóa ở mức truy vấn.
-- Ảnh hưởng của loại khách hàng và kích thước giỏ hàng.
-- Thời điểm thực thi và liên quan thực tế của schema diff.
+Still needs confirmation
+- Query-level mechanism causing lock contention.
+- Effect of customer tier and cart size.
+- Actual execution time and relevance of schema diff.
 
-Bằng chứng đính kèm
-- Liên kết monitor đã chọn group và time range.
-- Liên kết thay đổi và nguồn triển khai/flag.
-- Liên kết biểu đồ cohort cùng mẫu số.
-- Trace đại diện, log liên quan và dữ liệu database phù hợp.
+Attached evidence
+- Monitor link with group and time range selected.
+- Links to changes and deploy/flag sources.
+- Links to cohort charts with denominators.
+- Representative traces, related logs, and relevant database data.
 ```
 
-Khi lưu liên kết, bảo đảm bộ lọc và thời gian trong liên kết tương ứng với nội dung ghi nhận. Người đọc sau đó cần tái hiện được phạm vi, kể cả khi dữ liệu chi tiết đã có giới hạn lưu giữ.
+When saving links, ensure filters and time ranges match what is written. Later readers must be able to reproduce the scope, even when detailed data hits retention limits.
 
-Không đưa payload khách hàng hoặc bí mật cấu hình vào ghi chú chỉ để tăng độ chi tiết. Chỉ chọn thuộc tính và định danh phục vụ câu hỏi điều tra.
+Do not paste customer payloads or configuration secrets into notes merely for extra detail. Select only attributes and identifiers serving investigation questions.
 
-## 19. Các bẫy suy luận và cách sửa
+## 19. Reasoning traps and how to fix them
 
-| Cách diễn giải dễ sai | Vì sao chưa đủ | Cách diễn đạt hoặc kiểm tra phù hợp |
+| Easy-to-make misinterpretation | Why it is insufficient | Appropriate phrasing or check |
 | --- | --- | --- |
-| “Deployment nằm ngay trước lỗi, vậy deployment gây lỗi” | Có thể có thay đổi đồng thời | So version và kiểm tra cơ chế trong trace |
-| “Version cũ có nhiều lỗi hơn” | Khác lượng request | So tỷ lệ cùng mẫu số và cơ cấu công việc |
-| “Không thấy event nên không có thay đổi” | Nguồn thu có thể chưa bao phủ | Xác nhận nguồn, thời gian hoạt động và định danh |
-| “Schema đổi lúc mốc phát hiện” | Có thể là kết quả thu định kỳ | Ghi khoảng thời gian và đối chiếu migration |
-| “Monitor ALERT là lúc lỗi bắt đầu” | Có cửa sổ và điều kiện đánh giá | Tìm điểm bắt đầu ở dữ liệu triệu chứng |
-| “Flag rollout 20% nghĩa là 20% request” | Đơn vị chọn nhóm có thể khác request | Đo phân bố traffic thực tế |
-| “Một trace đủ đại diện cho toàn service” | Trace là một quan sát cụ thể | Kết hợp số liệu tổng hợp và nhiều mẫu phù hợp |
-| “Biểu đồ xanh sau rollback là đã khôi phục” | Có thể traffic giảm hoặc đổi phạm vi | Kiểm tra request, nghiệp vụ và cohort sau can thiệp |
+| “Deployment sits right before errors, so deployment caused errors” | Concurrent changes may exist | Compare versions and check mechanism in traces |
+| “Old version has more errors” | Request volumes differ | Compare rates with denominators and workload mix |
+| “No events seen so nothing changed” | Collection sources may lack coverage | Verify sources, active periods, and identities |
+| “Schema changed at detection timestamp” | May be periodic polling result | Record interval and inspect migration logs |
+| “Monitor ALERT is when errors began” | Evaluation windows and conditions exist | Locate onset in symptom data |
+| “Flag rollout 20% means 20% of requests” | Bucketing unit may differ from requests | Measure actual traffic distribution |
+| “One trace represents the whole service” | A trace is one specific observation | Combine aggregate metrics with multiple matching samples |
+| “Green chart after rollback means recovered” | Traffic may have dropped or scope shifted | Check requests, business metrics, and cohorts post-action |
 
-Các bẫy này có cùng một điểm chung: bỏ mất điều kiện mà bằng chứng phụ thuộc vào. Cách sửa là giữ phạm vi và nguồn dữ liệu đi cùng mọi kết luận.
+These traps share one flaw: dropping the conditions the evidence depends on. The fix is carrying scope and data source alongside every conclusion.
 
-## 20. Thực hành trên một môi trường học tập
+## 20. Practicing in a learning environment
 
-Chọn một service thử nghiệm có telemetry và một cơ chế thay đổi mà bạn có quyền sử dụng. Mục tiêu là xây dựng một hồ sơ đối chiếu có thể tái hiện.
+Pick a test service with telemetry and a change mechanism you are authorized to use. The goal is building a reproducible comparison record.
 
-### Bước 1: Ghi phạm vi
+### Step 1: Record scope
 
-Chọn service, môi trường, endpoint và cửa sổ thời gian. Ghi những nguồn thay đổi đã được thu thập. Nếu chưa có nguồn thay đổi, dùng dữ liệu có sẵn để mô tả khoảng trống trước khi kỳ vọng timeline đầy đủ.
+Pick service, environment, endpoint, and time window. Note which change sources are collected. If no change source exists yet, use available data to describe the gap before expecting a complete timeline.
 
-### Bước 2: Chọn một triệu chứng cụ thể
+### Step 2: Pick a concrete symptom
 
-Dùng một biến động đã biết hoặc một tình huống mô phỏng có kiểm soát trong môi trường học tập. Ghi lượng request, tỷ lệ lỗi và độ trễ trước khi đối chiếu với thay đổi.
+Use a known fluctuation or a controlled simulation in a learning environment. Record request rate, error rate, and latency before comparing against changes.
 
-### Bước 3: Lập timeline có nhãn thời gian
+### Step 3: Build a time-labeled timeline
 
-Đưa vào timeline thời điểm thao tác, thời điểm có hiệu lực nếu biết, dấu mốc quan sát đầu tiên, điểm bắt đầu triệu chứng và chuyển trạng thái monitor. Chỗ nào chưa rõ thì ghi khoảng hoặc “chưa xác nhận”.
+Put operation timestamp, effective timestamp if known, first observed marker, symptom onset, and monitor state transitions onto the timeline. Where unclear, record an interval or “unconfirmed”.
 
-### Bước 4: Đặt ít nhất hai giả thuyết cạnh tranh
+### Step 4: Formulate at least two competing hypotheses
 
-Ví dụ, “version mới làm tăng thời gian xử lý” và “cơ cấu request đổi sau rollout”. Với mỗi giả thuyết, ghi một quan sát có thể phân biệt nó với giả thuyết còn lại.
+For example, “the new version increases processing time” and “request mix changed after rollout”. For each hypothesis, note an observation capable of distinguishing it from the alternative.
 
-### Bước 5: Tạo một so sánh có mẫu số
+### Step 5: Build a comparison with denominators
 
-So hai cohort hoặc hai khoảng thời gian phù hợp. Ghi số request, số lỗi, tỷ lệ lỗi và giới hạn của phép so sánh. Nếu dùng trace được lưu, ghi rõ phạm vi đó thay cho toàn bộ traffic.
+Compare two appropriate cohorts or two time windows. Record request count, error count, error rate, and limits of the comparison. If using retained traces, state that exact scope instead of all traffic.
 
-### Bước 6: Nối đến cơ chế
+### Step 6: Connect to mechanism
 
-Chọn trace hoặc log liên quan để kiểm tra đường thực thi. Nếu không có bằng chứng đủ chi tiết, kết quả hợp lệ là chỉ ra instrumentation còn thiếu và câu hỏi chưa thể trả lời.
+Pick related traces or logs to inspect the execution path. If sufficiently detailed evidence is absent, a valid outcome is identifying missing instrumentation and questions that cannot yet be answered.
 
-### Bước 7: Ghi kết quả theo mức độ chắc chắn
+### Step 7: Record conclusions by certainty tier
 
-Tách quan sát, giả thuyết ưu tiên và điều còn chưa xác nhận. Nếu có hành động đã được phép trong môi trường học tập, ghi kết quả sau hành động với cùng phạm vi đo.
+Separate observations, prioritized hypothesis, and unconfirmed items. If a permitted action was taken in the learning environment, record post-action results using the exact same measurement scope.
 
-Sản phẩm của bài thực hành là một hồ sơ gồm timeline, bảng so sánh, bằng chứng và giới hạn kết luận. Một timeline nhiều dấu mốc nhưng không giải thích được vì sao ưu tiên một giả thuyết vẫn chưa giúp giảm thời gian điều tra.
+The practice deliverable is a record containing timeline, comparison table, evidence, and conclusion limits. A timeline packed with markers that fails to explain why one hypothesis takes priority does not yet shorten investigation time.
 
-## 21. Quy trình áp dụng khi trực vận hành
+## 21. Operational workflow during on-call response
 
-Có thể dùng trình tự sau cho một ca điều tra thực tế:
+The following sequence can guide an actual investigation:
 
 ```mermaid
 flowchart TD
-    A[Xác định triệu chứng và phạm vi] --> B[Kiểm tra danh tính và thời gian]
-    B --> C[Xem thay đổi của service]
-    C --> D[Đối chiếu dependency có liên quan]
-    D --> E[Lập giả thuyết cạnh tranh]
-    E --> F[So cohort và kiểm tra trace hoặc log]
-    F --> G{Đủ bằng chứng cho bước tiếp?}
-    G -->|Chưa| H[Ghi khoảng trống và tìm dữ liệu phân biệt]
+    A[Identify symptom and scope] --> B[Verify identity and timestamps]
+    B --> C[Inspect service changes]
+    C --> D[Check related dependencies]
+    D --> E[Formulate competing hypotheses]
+    E --> F[Compare cohorts and inspect traces or logs]
+    F --> G{Enough evidence for next step?}
+    G -->|Not yet| H[Note gaps and seek discriminating data]
     H --> E
-    G -->|Đủ| I[Thực hiện hành động theo quyền và runbook]
-    I --> J[Đo lại tác động trong cùng phạm vi]
-    J --> K[Ghi kết luận cùng giới hạn]
+    G -->|Enough| I[Execute action per permissions and runbook]
+    I --> J[Re-measure impact in the same scope]
+    J --> K[Record conclusion with limits]
 ```
 
-Thứ tự này giữ Change Tracking gắn với câu hỏi vận hành: thay đổi nào có thể giải thích triệu chứng, bằng cơ chế nào, và phép kiểm tra nào giúp chọn bước tiếp theo.
+This sequence keeps Change Tracking anchored to operational questions: which change could explain the symptom, through what mechanism, and which check guides the next step.
 
-Khi làm tốt, người điều tra có thể trả lời rõ ba điều: điều gì đã thay đổi, điều gì đã bất thường và bằng chứng nào nối hai việc đó. Phần chưa biết cũng được ghi rõ để người tiếp nhận tiếp tục công việc mà không phải dựng lại toàn bộ ngữ cảnh.
+Done well, investigators can answer three things clearly: what changed, what behaved abnormally, and what evidence connects them. Unknowns are also documented clearly so the next responder can continue work without rebuilding all context from scratch.

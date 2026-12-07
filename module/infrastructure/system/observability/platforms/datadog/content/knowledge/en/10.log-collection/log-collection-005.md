@@ -1,28 +1,28 @@
-# Ghép nhiều dòng và stack trace Java tại nguồn thu thập
+# Aggregating Multiline Logs and Java Stack Traces at the Collection Source
 
-Một exception Java thường bắt đầu bằng một dòng log có timestamp và mức độ, tiếp theo là tên exception, các frame `at`, `Caused by`, `Suppressed` hoặc `... more`. Nếu mỗi dòng được gửi như một sự kiện riêng, người điều tra khó đọc đầy đủ ngữ cảnh và số lượng log có thể không còn phản ánh số sự kiện logic.
+A Java exception typically starts with a log line containing a timestamp and severity level, followed by the exception class name, `at` stack frames, `Caused by`, `Suppressed`, or `... more` lines. If each line is shipped as a separate event, investigators lose full context and log counts no longer reflect logical events.
 
-Multiline tại nguồn thu thập giúp Agent nhận diện ranh giới record trước khi chuyển tiếp. Mục tiêu là một sự kiện lỗi cùng stack trace tương ứng, đồng thời giữ những sự kiện kế tiếp tách biệt.
+Multiline processing at the collection source enables the Agent to recognize record boundaries before forwarding. The goal is one error event holding its full stack trace while keeping subsequent events separate.
 
-Bài học dùng quy tắc bắt đầu record dựa trên một định dạng Java cụ thể. Không có một regex duy nhất đúng cho mọi framework, timestamp hoặc kiểu output. Cần kiểm tra bằng dữ liệu đại diện của chính nguồn.
+This lesson uses a record-start rule tailored to a specific Java format. No single regex fits every framework, timestamp format, or output layout. Always test against representative samples from the actual source.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt dòng vật lý với sự kiện log logic.
-- Viết quy tắc multiline dựa trên dòng mở đầu record.
-- Giữ các frame, `Caused by` và `Suppressed` trong cùng sự kiện.
-- Nhận diện lỗi ghép nhầm khi timestamp hoặc mức log không khớp pattern.
-- Phân biệt ghép multiline với parsing timestamp, severity và thuộc tính.
-- Kiểm chứng số sự kiện và ranh giới bằng một fixture nhỏ.
-- Đánh giá ảnh hưởng tới độ trễ, giới hạn record, chi phí và các phép đếm logs.
+- Distinguish physical lines from logical log events.
+- Write a multiline rule based on the record's opening line.
+- Keep stack frames, `Caused by`, and `Suppressed` lines in the same event.
+- Spot mis-aggregation when timestamps or log levels fail to match the pattern.
+- Separate multiline aggregation from parsing timestamps, severity, and attributes.
+- Verify event counts and boundaries using a small fixture.
+- Assess impacts on latency, record limits, cost, and log-based counts.
 
-Chuẩn bị Agent đã bật log collection, nguồn file hoặc stream được xác định rõ, quyền đọc cùng organization và site phù hợp. Bài học không yêu cầu chạy một ứng dụng Java production hoặc gửi dữ liệu nhạy cảm.
+Prepare an Agent with log collection enabled, a clearly defined file or stream source, read permissions, and the target organization and site. This lesson does not require running a production Java app or sending sensitive data.
 
-## 2. Dòng vật lý khác sự kiện logic
+## 2. Physical lines vs. logical events
 
-Ví dụ một sự kiện lỗi:
+Example error event:
 
 ```text
 2026-02-10T09:00:00.123Z ERROR [http-worker-3] com.example.PaymentService - Payment failed
@@ -34,89 +34,89 @@ Caused by: java.net.SocketTimeoutException: Read timed out
     ... 2 more
 ```
 
-Có nhiều dòng vật lý nhưng cùng một sự kiện logic. Dòng đầu cung cấp thời gian, severity và nội dung. Những dòng sau bổ sung cấu trúc exception.
+There are multiple physical lines belonging to one logical event. The first line supplies time, severity, and message. Following lines add exception structure.
 
-Khi Agent chỉ tách theo newline, từng frame có thể thành record riêng. Khi ghép quá rộng, nhiều sự kiện độc lập có thể bị nhập vào cùng record. Cả hai đều làm việc tìm kiếm và đếm sự kiện khó diễn giải.
+When the Agent splits only on newlines, each frame becomes its own record. When aggregation is too greedy, multiple independent events merge into a single record. Both make search and event counting hard to interpret.
 
-### Multiline khác parsing
+### Multiline vs. parsing
 
 ```text
 Multiline:
-Dòng nào thuộc cùng một record?
+Which lines belong to the same record?
 
 Parsing:
-Trong record đó, trường nào là timestamp, level, logger hoặc exception?
+Within that record, which fields are timestamp, level, logger, or exception?
 ```
 
-Ghép đúng stack trace chưa tự bảo đảm status đã được ánh xạ thành error hoặc trace ID đã được nhận diện. Các bước xử lý nội dung cần được kiểm tra riêng.
+Correctly joining a stack trace does not guarantee status is mapped to error or trace IDs are extracted. Content-processing steps must be verified separately.
 
-## 3. Chọn ranh giới theo dòng bắt đầu record
+## 3. Define boundaries by the record-start line
 
-Với định dạng trong bài, một record mới bắt đầu bằng:
+For the format in this lesson, a new record begins with:
 
 ```text
-Timestamp UTC có ba chữ số mili giây
-→ khoảng trắng
-→ mức log
-→ khoảng trắng
-→ phần thông điệp còn lại.
+UTC timestamp with three millisecond digits
+→ whitespace
+→ log level
+→ whitespace
+→ remainder of the message.
 ```
 
-Các dòng stack trace không bắt đầu theo cấu trúc này nên được xem là phần tiếp tục của record trước theo quy tắc.
+Stack trace lines that do not start with this structure are treated as continuations of the preceding record per the rule.
 
-Một pattern minh họa:
+An illustrative pattern:
 
 ```regex
 ^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z[ \t]+(TRACE|DEBUG|INFO|WARN|ERROR|FATAL)[ \t]+
 ```
 
-### Đọc pattern
+### Reading the pattern
 
-| Phần | Vai trò |
+| Part | Role |
 | --- | --- |
-| `^` | Chỉ khớp ở đầu dòng |
-| Ngày và giờ có `T` | Khớp định dạng được chọn cho nguồn |
-| `\.\d{3}Z` | Dấu chấm, đúng ba số mili giây và UTC `Z` |
-| `[ \t]+` | Khoảng cách hoặc tab theo vị trí quy định |
-| Danh sách mức log | Nhận diện cả sự kiện thành công lẫn lỗi |
+| `^` | Matches only at the start of a line |
+| Date and time with `T` | Matches the chosen source format |
+| `\.\d{3}Z` | Literal dot, exactly three millisecond digits, and UTC `Z` |
+| `[ \t]+` | Spaces or tabs at the expected positions |
+| List of log levels | Recognizes both informational and error events |
 
-Pattern cố ý cụ thể với định dạng lab. Nếu ứng dụng dùng dấu phẩy cho mili giây, offset `+07:00`, thiếu mili giây hoặc có prefix khác, cần đổi quy tắc theo dữ liệu đó.
+This pattern is intentionally specific to the lab format. If an application uses commas for milliseconds, `+07:00` offsets, omits milliseconds, or adds another prefix, adjust the rule to match that data.
 
-Không chỉ khớp `ERROR`. Nếu INFO và WARN không được nhận là dòng mới, chúng có thể bị ghép vào lỗi trước đó.
+Do not match only `ERROR`. If INFO and WARN lines are not recognized as new records, they will get swallowed into a preceding error.
 
-## 4. Đồng bộ định dạng tại ứng dụng
+## 4. Standardize formatting at the application
 
-Nếu kiểm soát được logging, một định dạng nhất quán làm multiline đáng tin cậy hơn.
+If you control logging configuration, a consistent format makes multiline aggregation far more reliable.
 
-Ví dụ một pattern Logback minh họa:
+Illustrative Logback pattern:
 
 ```text
 %d{yyyy-MM-dd'T'HH:mm:ss.SSS'Z',UTC} %-5level [%thread] %logger{36} - %msg%n%ex
 ```
 
-Đây là ví dụ cho hệ logging hỗ trợ cú pháp tương ứng, không phải cấu hình chung của mọi logger Java.
+This is an example for a logging system supporting that syntax, not a universal config for every Java logger.
 
-Điều cần bảo đảm:
+Ensure that:
 
-- Timestamp và severity nằm trên dòng mở đầu sự kiện.
-- Stack trace được xuất đầy đủ sau thông điệp.
-- Không tự thêm cùng prefix timestamp vào từng frame nếu quy tắc dựa vào prefix đó.
-- Những mức log được ứng dụng dùng đều nằm trong tập nhận diện.
-- Encoding và ký tự kết thúc dòng nhất quán.
+- Timestamp and severity appear on the event's opening line.
+- Full stack traces follow the message.
+- No intermediate layer prepends the same timestamp prefix onto each stack frame if the rule relies on that prefix.
+- All log levels used by the application are included in the recognition set.
+- Encoding and line endings remain consistent.
 
-Nếu mỗi dòng stack trace đã bị một lớp khác thêm timestamp giống dòng mở đầu, quy tắc trên có thể tách chúng thành những record mới. Cần thiết kế theo định dạng thực tế tại điểm Agent đọc, không chỉ định dạng trong mã ứng dụng.
+If another layer prepends a matching timestamp to every stack frame line, the rule above will split them into separate records. Design against the actual format at the point the Agent reads, not just what application source code prints.
 
-## 5. Cấu hình multiline tại nguồn file Agent
+## 5. Configure multiline on an Agent file source
 
-Bật pipeline logs theo cơ chế triển khai, ví dụ:
+Enable the logs pipeline per your deployment method, for example:
 
 ```yaml
 logs_enabled: true
 ```
 
-Hoặc cung cấp `DD_LOGS_ENABLED=true` cho đúng tiến trình Agent nếu triển khai dùng biến môi trường hỗ trợ.
+Or supply `DD_LOGS_ENABLED=true` to the Agent process if your deployment uses supported environment variables.
 
-Một nguồn file có quy tắc multiline:
+A file source with a multiline rule:
 
 ```yaml
 logs:
@@ -133,26 +133,26 @@ logs:
         pattern: '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z[ \t]+(TRACE|DEBUG|INFO|WARN|ERROR|FATAL)[ \t]+'
 ```
 
-Trong triển khai host, cấu hình nằm ở nguồn dưới `conf.d` phù hợp. Trong container, path phải là đường Agent nhìn thấy qua mount, không phải một đường host chưa được cung cấp.
+On host deployments, configuration lives in the appropriate file under `conf.d`. In containers, `path` must reflect what the Agent sees via mounts, not an unmounted host path.
 
-YAML dùng dấu nháy đơn để giữ backslash của regex. Không sao chép nguyên cách escape của JSON hoặc shell vào YAML rồi mặc định chúng tương đương.
+YAML uses single quotes to preserve regex backslashes. Do not copy JSON or shell escaping verbatim into YAML and assume they behave identically.
 
-### Phạm vi quy tắc
+### Rule scope
 
-Quy tắc áp dụng cho nguồn được khai báo. Không nên dùng một pattern Java cho cả file chứa JSON, access log và thông báo ứng dụng với nhiều format khác nhau.
+Rules apply to the declared source. Avoid applying a Java pattern to files mixing JSON, access logs, and varied application messages.
 
-Bắt đầu bằng một quy tắc ranh giới rõ ràng. Nếu có cơ chế tự động nhận multiline hoặc xử lý khác đã được bật, kiểm tra tương tác theo phiên bản thay vì chồng nhiều lựa chọn mà chưa hiểu.
+Start with one explicit boundary rule. If automatic multiline detection or other processing is already enabled, check version-specific interactions instead of stacking options without understanding how they interact.
 
-## 6. Caused by, Suppressed và các frame được giữ như thế nào?
+## 6. How Caused by, Suppressed, and frames are preserved
 
-Với quy tắc bắt đầu record, không cần liệt kê mọi dạng continuation để ghép từng loại frame.
+With a record-start rule, there is no need to enumerate every continuation line shape.
 
 ```text
-Dòng khớp pattern → bắt đầu record mới.
-Dòng tiếp tục không khớp → thuộc record đang được ghép theo cơ chế nguồn.
+Line matches pattern → starts a new record.
+Subsequent line does not match → appended to the active record per source rules.
 ```
 
-Vì vậy, các dòng sau có thể được giữ cùng exception:
+As a result, lines like the following stay together with the exception:
 
 ```text
 java.lang.IllegalStateException: ...
@@ -163,32 +163,32 @@ Caused by: ...
     ... 2 more
 ```
 
-Cách này có ích hơn việc chỉ chọn những dòng bắt đầu bằng `at`, vì stack trace còn có tên exception, chuỗi cause, suppressed exception hoặc dòng bổ sung.
+This works better than matching only lines starting with `at`, since stack traces also include exception names, cause chains, suppressed exceptions, and summary lines.
 
-### Giới hạn của nhận diện theo pattern
+### Limits of pattern-based detection
 
-Nếu một thông điệp nhiều dòng chứa một dòng tình cờ giống hệt header mới, Agent có thể tách sai. Nếu một header thực không khớp, Agent có thể ghép sai.
+If a multiline message happens to embed a line looking identical to a new header, the Agent may split prematurely. If a real header fails to match, the Agent may merge distinct events.
 
-Regex chỉ có thể sử dụng những dấu hiệu trong stream. Nó không tự biết quan hệ exception khi dữ liệu nguồn đã mơ hồ.
+Regex can only inspect tokens present in the stream. It cannot infer logical exception relationships once the source stream itself is ambiguous.
 
-## 7. Ghép multiline có thể cần thời gian chờ
+## 7. Multiline aggregation may introduce flush delays
 
-Để biết record kết thúc, bộ thu nhận thường cần thấy dòng bắt đầu record tiếp theo hoặc sử dụng cơ chế xả buffer theo điều kiện được hỗ trợ.
+To determine that a record has ended, the collector typically waits for the next record's opening line or relies on a supported buffer-flush timeout.
 
-Record cuối của một file hoặc stream ít hoạt động có thể chưa xuất hiện ngay. Hành vi timeout, giới hạn và flush phụ thuộc nguồn cùng phiên bản Agent.
+The last record in an idle file or quiet stream may not appear immediately. Timeout behavior, limits, and flushing depend on the source and Agent version.
 
-Khi kiểm tra:
+When testing:
 
-- Bảo đảm dòng cuối đã có newline theo thiết kế.
-- Chờ theo hành vi flush phù hợp.
-- Kiểm tra trạng thái nguồn và lỗi liên quan.
-- Không kết luận mất log chỉ vì record cuối xuất hiện chậm hơn các record trước.
+- Ensure the final line ends with a newline as designed.
+- Wait according to the source's flush behavior.
+- Check source status and related errors.
+- Do not conclude logs are lost solely because the trailing record arrives slightly later than earlier ones.
 
-Không thêm vô số dòng giả để ép flush trong vận hành. Điều đó làm nhiễu dữ liệu và thay đổi số sự kiện. Nếu độ trễ không phù hợp, kiểm tra cơ chế và cấu hình được hỗ trợ.
+Do not inject dummy lines in production just to force flushes. That pollutes data and distorts event counts. If latency is unacceptable, investigate supported mechanisms and configuration.
 
-## 8. Tạo fixture nhỏ với thời gian hiện tại
+## 8. Create a small fixture with current timestamps
 
-Chọn một file lab mà Agent đã có quyền đọc và cấu hình. Ví dụ dưới đây append tại một đường host dành riêng cho lab; thay đường đó cho đúng môi trường và ánh xạ vào path Agent đã khai báo.
+Choose a lab file the Agent is already configured and permitted to read. The example below appends to a dedicated lab host path; adapt the path for your environment and ensure it maps to the Agent's configured path.
 
 ```powershell
 $labLogPath = 'C:\lab\java-multiline\app.log'
@@ -218,219 +218,219 @@ $lines = @(
 )
 ```
 
-Thư mục cùng file cần được chuẩn bị riêng cho lab; không ghi vào log của ứng dụng thật. Trong môi trường Linux hoặc container, có thể dùng cách tạo fixture tương ứng nhưng giữ nguyên format và newline.
+Prepare the directory and file strictly for the lab; never write into real application logs. On Linux or inside containers, use an equivalent command while keeping the exact format and newlines.
 
-Dấu mốc là dữ liệu giả và hữu hạn. Không gửi credential, JDBC URL có password, token hoặc dữ liệu cá nhân trong exception thử.
+Markers use finite synthetic values. Never include credentials, JDBC URLs with passwords, tokens, or personal data in test exceptions.
 
-### Kết quả logic mong đợi
+### Expected logical output
 
-| Record | Nội dung |
+| Record | Contents |
 | --- | --- |
-| 1 | Dòng ERROR cùng tên exception, frame, Suppressed, Caused by và phần tiếp tục |
-| 2 | Dòng INFO độc lập |
-| 3 | Dòng WARN độc lập |
+| 1 | ERROR line with exception name, stack frames, Suppressed, Caused by, and continuation lines |
+| 2 | Standalone INFO line |
+| 3 | Standalone WARN line |
 
-Fixture có mười dòng vật lý và ba sự kiện logic. Record cuối có thể cần thời gian flush theo cơ chế nguồn.
+The fixture has ten physical lines and three logical events. The final record may require flush time depending on the source mechanism.
 
-## 9. Kiểm tra ở nguồn, Agent và Datadog
+## 9. Check at source, Agent, and Datadog
 
-### Nguồn
+### Source
 
-Xác nhận file có đầy đủ dòng theo thứ tự, encoding phù hợp và newline cuối. Kiểm tra timestamp khớp pattern thực tế.
+Confirm the file has all lines in order, proper encoding, and a trailing newline. Verify timestamps match the expected pattern.
 
-Nếu một dòng có prefix khác hoặc có khoảng trắng trước timestamp, đó là thay đổi cần được xử lý có chủ đích. Đừng sửa regex bằng một wildcard quá rộng trước khi biết dữ liệu.
+If a line carries a different prefix or leading whitespace before the timestamp, treat that as a format variation to handle deliberately. Avoid patching regexes with overly broad wildcards before inspecting the actual data.
 
 ### Agent
 
-Trên triển khai phù hợp:
+On supported deployments:
 
 ```bash
 sudo datadog-agent status
 ```
 
-Hoặc gọi lệnh tương ứng trong container. Đọc phần logs, nguồn file, lỗi cấu hình regex, quyền đọc và chuyển tiếp theo output phiên bản.
+Or run the equivalent command inside the container. Inspect the logs section, file source, regex config errors, read permissions, and forwarding stats per your version's output.
 
-Kiểm tra pattern bằng Agent thực tế hoặc môi trường có cùng cơ chế regex. Một regex chạy được trong công cụ dùng dialect khác chưa chắc được thành phần thu thập chấp nhận. Tránh những cấu trúc regex không được engine nguồn hỗ trợ.
+Test the pattern against the real Agent or an environment sharing its regex engine. A regex that works in another dialect may not be accepted by the collection component. Avoid regex features unsupported by the source engine.
 
 ### Datadog
 
-Mở đúng organization, site và khoảng thời gian. Bắt đầu với:
+Open the right organization, site, and time range. Start with:
 
 ```text
 service:java-multiline-lab env:lab
 ```
 
-Tìm ba dấu mốc và mở nội dung đầy đủ:
+Locate all three markers and inspect full event contents:
 
-- `ml-error-001` phải chứa toàn bộ stack trace tương ứng.
-- `ml-info-001` phải là record độc lập.
-- `ml-warn-001` phải là record độc lập.
+- `ml-error-001` must contain the entire corresponding stack trace.
+- `ml-info-001` must be an independent record.
+- `ml-warn-001` must be an independent record.
 
-Nếu một dấu mốc tìm được trong cùng record lỗi không mong muốn, đó là dấu hiệu ghép quá rộng, không phải thành công chỉ vì mọi chuỗi đều xuất hiện.
+If one marker appears embedded inside an unintended error record, that signals over-aggregation rather than success simply because all strings exist.
 
-## 10. Các lỗi pattern điển hình
+## 10. Typical pattern mistakes
 
-| Hiện tượng | Nguyên nhân cần xem xét | Hướng sửa |
+| Symptom | Cause to check | Fix direction |
 | --- | --- | --- |
-| INFO bị ghép vào ERROR | Pattern chỉ nhận ERROR hoặc thiếu mức khác | Nhận diện mọi header hợp lệ của nguồn |
-| Nhiều ERROR bị ghép thành một | Timestamp thực không khớp format | So raw header, offset, dấu chấm/phẩy và prefix |
-| Mỗi frame thành một record | Pattern khớp quá rộng hoặc lớp khác thêm header mỗi dòng | Xác định format tại điểm đọc và ranh giới thật |
-| Caused by tách riêng | Quy tắc chỉ gom một số dòng continuation | Dùng ranh giới đầu record phù hợp |
-| Record cuối chưa xuất hiện | Buffer chờ, newline hoặc flush | Kiểm tra cơ chế nguồn trước khi gọi là mất log |
-| Agent không nhận cấu hình | YAML escape, regex không hợp lệ, mount hoặc vị trí file | Xác nhận cấu hình có hiệu lực và lỗi Agent |
-| Log tới nhưng severity sai | Parsing/remapping chưa phù hợp | Kiểm tra pipeline nội dung riêng với multiline |
-| Kết quả thay đổi sau đổi logging format | Pattern cũ không còn đúng hợp đồng | Kiểm tra và triển khai thay đổi cùng ứng dụng |
+| INFO merged into ERROR | Pattern only matches ERROR or omits other levels | Recognize all valid source headers |
+| Multiple ERRORs merged into one | Actual timestamp mismatches format | Compare raw headers, offsets, dots/commas, and prefixes |
+| Each frame becomes a record | Pattern too broad or another layer prefixes every line | Check format at the read point and true boundaries |
+| `Caused by` splits off | Rule only captures certain continuation lines | Use an appropriate record-start boundary |
+| Final record missing temporarily | Buffer wait, missing newline, or flush timing | Check source flush behavior before calling it data loss |
+| Agent rejects config | YAML escaping, invalid regex, mount, or file location | Check effective config and Agent errors |
+| Log arrives with wrong severity | Unsuitable parsing/remapping | Inspect content pipeline independently of multiline |
+| Behavior breaks after log format update | Old pattern no longer matches contract | Test and roll out updates alongside application changes |
 
-Không thay API key để sửa ranh giới record. Cũng không ép mọi thứ thành một thông điệp lớn để tránh frame bị tách.
+Never rotate an API key to fix record boundaries. Likewise, do not mash everything into a massive unformatted blob just to stop frames from splitting.
 
-## 11. Khi không thể ghép đúng chỉ bằng timestamp
+## 11. When timestamp headers alone cannot reassemble records
 
-### Dòng bị đan xen
+### Interleaved lines
 
-Nếu nhiều tiến trình hoặc một lớp gom stream làm các dòng exception đan xen, không có một thứ tự liên tục đơn giản cho từng sự kiện. Pattern timestamp không tự khôi phục quan hệ đã mất.
+If multiple processes or a stream multiplexer interleave exception lines, there is no contiguous sequence per event. A timestamp pattern cannot reconstruct lost relationships.
 
-Cần xem cách ứng dụng hoặc appender ghi record, nguồn bị trộn ở đâu và có thể giữ một sự kiện thành đơn vị xuất nguyên vẹn hay không.
+Inspect how the application or appender writes records, where streams mix, and whether each event can be emitted as an atomic unit.
 
-### Nhiều định dạng trong cùng nguồn
+### Mixed formats in one source
 
-Nếu cùng file có log Java dạng text, JSON một dòng và thông báo không timestamp, một rule đơn có thể không phân biệt đầy đủ. Tách nguồn hoặc chuẩn hóa output có thể bền vững hơn một regex ngày càng phức tạp.
+If one file mixes plain-text Java logs, single-line JSON, and timestamp-less messages, a single rule may fall short. Splitting sources or standardizing output is more sustainable than an increasingly complex regex.
 
-### Header nằm trong nội dung
+### Headers embedded inside payload content
 
-Một thông điệp có thể chứa bản sao log khác hoặc nội dung do bên ngoài cung cấp. Nếu dòng đó giống header, nó có thể bị coi là record mới.
+A message might quote another log entry or external input. If an embedded line resembles a header, it can falsely trigger a new record.
 
-Khi yêu cầu ranh giới chặt chẽ, ưu tiên định dạng nguồn có cấu trúc và quy ước rõ ràng. Không coi regex là khả năng hiểu ngữ nghĩa của mọi payload.
+When strict boundaries are required, favor structured source formats with explicit framing. Do not expect regex to understand arbitrary payload semantics.
 
-## 12. JSON một dòng là một lựa chọn cấu trúc khác
+## 12. Single-line JSON is an alternative structural option
 
-Một ứng dụng có thể ghi một JSON record trên một dòng vật lý, với stack trace chứa ký tự newline đã escape bên trong chuỗi.
+An application can write one JSON record per physical line, holding stack traces with escaped newlines inside a string field.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```json
 {"timestamp":"2026-02-10T09:00:00.123Z","level":"error","message":"Lab payment failed","error":{"stack":"java.lang.IllegalStateException: Lab failure\n\tat com.example.PaymentService.charge(PaymentService.java:42)"}}
 ```
 
-Record có một dòng vật lý. Những `\n` và `\t` trong JSON là dữ liệu escape của chuỗi, không phải những dòng độc lập trong file nguồn.
+The record spans one physical line. The `\n` and `\t` sequences inside JSON are escaped string content, not separate lines in the source file.
 
-Nếu JSON được pretty-print ra nhiều dòng, ranh giới lại khác. Không áp rule timestamp text trong bài vào JSON nhiều dòng mà không thiết kế lại.
+If JSON is pretty-printed across multiple lines, boundary rules change again. Do not apply this lesson's text-timestamp rule to multiline pretty-printed JSON without redesigning it.
 
-Parsing thuộc tính stack và ánh xạ severity vẫn cần được kiểm tra. Một dòng JSON hợp lệ giúp ranh giới rõ hơn, nhưng không tự bảo đảm mọi trường đã có ngữ nghĩa Datadog mong muốn.
+Stack attribute parsing and severity mapping still require verification. Valid single-line JSON clarifies boundaries, though it does not guarantee every field carries the intended Datadog semantics.
 
-## 13. Container logs có thể có thêm lớp ranh giới
+## 13. Container logs may introduce another boundary layer
 
-Ứng dụng có thể viết text hoặc JSON ra stdout, còn runtime container lưu theo định dạng riêng và có thể chia dữ liệu thành phần theo cơ chế của nó.
+Applications may write text or JSON to stdout, while the container runtime stores records in its own format and may chunk long lines per its limits.
 
-Cần phân biệt:
+Distinguish the layers:
 
 ```text
-Sự kiện ứng dụng
-→ các dòng hoặc payload ứng dụng xuất
-→ cách runtime ghi và chia dữ liệu
-→ nguồn mà Agent thực sự đọc
-→ quy tắc multiline áp dụng tại đó.
+Application event
+→ lines or payload emitted by the application
+→ how the runtime writes and splits data
+→ source the Agent actually reads
+→ multiline rules applied at that layer.
 ```
 
-Một lớp ghép phần của runtime và một quy tắc ghép stack trace ứng dụng có thể là hai nhiệm vụ khác nhau. Kiểm tra cơ chế được triển khai hỗ trợ, tránh cấu hình chồng mà không biết thứ tự xử lý.
+Runtime partial-line reassembly and application stack-trace aggregation can be two distinct stages. Verify supported mechanisms for your deployment and avoid stacking overlapping rules without knowing execution order.
 
-Cũng cần biết stdout và stderr hoặc nhiều nguồn có bị gom chung không. Khi thứ tự đã bị trộn, timestamp của một dòng không đủ để suy ra mọi dòng tiếp theo thuộc cùng exception.
+Also verify whether stdout and stderr—or multiple sources—are merged together. Once lines are interleaved, a header timestamp on one line cannot guarantee subsequent lines belong to the same exception.
 
-## 14. Kích thước, độ trễ và an toàn dữ liệu
+## 14. Size, latency, and data safety
 
-Một exception có thể rất dài. Ghép nhiều dòng làm record logic lớn hơn và có thể chạm giới hạn buffer hoặc kích thước theo pipeline.
+Exceptions can grow very long. Multiline aggregation produces larger logical records that can hit pipeline buffer or size limits.
 
-Trước khi mở rộng, kiểm tra:
+Before scaling out, check:
 
-- Stack trace dài có đầy đủ hay bị cắt/chia theo cơ chế nguồn?
-- Record cuối bị chờ bao lâu trong điều kiện ít log?
-- Có ghép nhầm nhiều sự kiện thành record lớn không?
-- Bộ nhớ và CPU của collector có chịu được phạm vi dữ liệu không?
-- Có bí mật hoặc dữ liệu cá nhân trong message, cause hoặc frame bổ sung không?
+- Do long stack traces stay complete or get truncated/split by source limits?
+- How long does the final record wait during low-traffic periods?
+- Could mis-aggregation merge multiple events into oversized records?
+- Can collector memory and CPU handle the payload range?
+- Are secrets or personal data present in messages, causes, or extra frames?
 
-Không tăng mọi giới hạn chỉ để một regex sai có thể chứa thêm dữ liệu. Sửa ranh giới trước, rồi đánh giá giới hạn đúng nhu cầu.
+Do not simply raise every size limit so a broken regex can swallow more data. Fix boundaries first, then size limits to real requirements.
 
-Exception có thể chứa URL, tham số kết nối hoặc payload nghiệp vụ. Ưu tiên hạn chế dữ liệu nhạy cảm ngay tại nguồn và kiểm tra các bước xử lý theo chính sách của tổ chức.
+Exceptions can expose URLs, connection strings, or business payloads. Prioritize limiting sensitive data at the source and check downstream processing against organizational policy.
 
-## 15. Ghép dòng ảnh hưởng các phép đếm và cảnh báo
+## 15. Line aggregation changes counts and alerts
 
-Trước khi ghép, một exception có thể thành nhiều log events. Sau khi ghép đúng, nó có thể thành một event. Số bản ghi tìm kiếm hoặc metric được sinh từ logs có thể đổi dù số exception nghiệp vụ không đổi.
+Before aggregation, one exception may count as multiple log events. After proper aggregation, it becomes one event. Search counts and log-based metrics can drop even when the actual number of application exceptions has not changed.
 
-Vì vậy, kiểm tra:
+Therefore, verify:
 
-- Monitor đang đếm record hay đếm một loại sự kiện logic?
-- Bộ lọc severity có áp dụng đúng cho record ghép không?
-- Metric từ logs có cần cập nhật cách diễn giải không?
-- Mốc thay đổi có được ghi để đọc lịch sử không?
+- Does a monitor count raw records or a specific logical event type?
+- Do severity filters still match the aggregated record?
+- Do log-based metrics require updated interpretation?
+- Is the rollout date recorded for reading historical charts?
 
-Số dòng giảm không tự chứng minh lỗi ứng dụng giảm. Nó có thể là kết quả ranh giới record đã thay đổi.
+A drop in log count does not prove application errors decreased; it may simply reflect corrected record boundaries.
 
-Chi phí logs cũng không được suy ra đơn giản từ số dòng trước và sau. Khối lượng, lưu giữ, index và mô hình sản phẩm đều cần được xem xét theo dữ liệu thực tế.
+Log costs also cannot be inferred strictly from raw line counts before and after. Volume, retention, indexing, and billing models all depend on actual data characteristics.
 
-## 16. Quy trình triển khai thay đổi multiline
+## 16. Rollout workflow for multiline changes
 
-1. Thu một fixture đã che dữ liệu nhạy cảm gồm nhiều loại header và exception.
-2. Xác định format tại đúng điểm Agent đọc.
-3. Chọn pattern đầu record và kiểm tra dialect regex.
-4. Thử nguồn lab với record đơn, stack trace, Caused by, Suppressed và record cuối.
-5. Kiểm tra cả không tách thiếu lẫn không ghép thừa.
-6. Triển khai phạm vi nhỏ và xác nhận cấu hình có hiệu lực.
-7. Theo dõi record mới, độ trễ, lỗi collector và kích thước.
-8. Kiểm tra dashboard, log-based metric và monitor phụ thuộc.
-9. Ghi mốc thay đổi và phối hợp khi ứng dụng đổi logging format.
+1. Gather a sanitized fixture covering all header types and exception variants.
+2. Identify the exact format at the point the Agent reads.
+3. Choose a record-start pattern and check regex dialect compatibility.
+4. Test in the lab with single records, stack traces, `Caused by`, `Suppressed`, and trailing records.
+5. Verify neither under-splitting nor over-merging occurs.
+6. Deploy to a small scope and confirm the configuration is active.
+7. Watch new records, latency, collector errors, and record sizes.
+8. Check dependent dashboards, log-based metrics, and monitors.
+9. Document the change milestone and coordinate whenever the application alters its logging format.
 
-Dữ liệu đã gửi với ranh giới cũ không tự được viết lại bằng một rule mới. Đánh giá lịch sử theo mốc cấu hình, không xem mọi record trong cùng cửa sổ dài là cùng hợp đồng.
+Data already shipped under old boundaries is not retroactively rewritten by a new rule. Evaluate historical windows against configuration milestones rather than assuming uniform contracts across long time ranges.
 
-## 17. Mẫu ghi nhận nguồn multiline
+## 17. Multiline source documentation template
 
 ```text
-Dịch vụ / môi trường:
-Nguồn file hoặc stream:
-Path từ phía Agent:
-Encoding và kết thúc dòng:
+Service / environment:
+File or stream source:
+Path from Agent perspective:
+Encoding and line endings:
 Logging framework / format:
 
-Quy tắc đầu record:
-Các mức log được hỗ trợ:
-Các biến thể timestamp:
-Caused by / Suppressed / dòng trống đã thử:
-Record cuối và hành vi flush:
-Giới hạn kích thước đã kiểm tra:
+Record-start rule:
+Supported log levels:
+Timestamp variants:
+Tested Caused by / Suppressed / blank lines:
+Trailing record and flush behavior:
+Tested size limits:
 
-Số dòng fixture và số event mong đợi:
-Bằng chứng tại Agent:
-Bằng chứng tại Datadog:
-Monitor hoặc phép đếm cần cập nhật:
-Giới hạn còn tồn tại:
+Fixture line count and expected event count:
+Evidence at Agent:
+Evidence in Datadog:
+Monitors or counts needing updates:
+Known limitations:
 ```
 
-Không đưa secret hoặc stack trace thật chưa được kiểm tra vào ghi chú. Dùng fixture và dấu mốc đủ để người có quyền tái hiện.
+Never place unverified real stack traces or secrets in documentation. Use sanitized fixtures and markers sufficient for authorized engineers to reproduce.
 
-## 18. Bài tập thực hành tư duy
+## 18. Thought exercise
 
-Một pattern chỉ khớp `ERROR` được áp cho file có cả INFO, WARN và ERROR. Sau triển khai, một log lỗi chứa thêm hai thông báo thành công và record cuối xuất hiện chậm.
+A pattern matching only `ERROR` is applied to a file containing INFO, WARN, and ERROR logs. After rollout, an error log swallows two subsequent success messages, and the last record appears slowly.
 
-Hãy trả lời:
+Answer:
 
-1. Vì sao các thông báo thành công bị ghép vào lỗi?
-2. Cần xác định những biến thể header nào trước khi sửa pattern?
-3. Làm sao chứng minh đã sửa cả ranh giới tách và ghép?
-4. Chậm ở record cuối có những nguyên nhân nào ngoài mất dữ liệu?
-5. Nếu ứng dụng bắt đầu ghi JSON một dòng, rule text cần được đánh giá lại ra sao?
-6. Monitor đếm error records trước và sau có thể thay đổi thế nào?
-7. Nếu stack trace bị đan xen giữa hai nguồn, regex đầu dòng có khôi phục đầy đủ không?
+1. Why were the success messages merged into the error?
+2. Which header variations must be identified before fixing the pattern?
+3. How do you prove both splitting and merging boundaries are fixed?
+4. What causes trailing-record delay besides data loss?
+5. If the app switches to single-line JSON, how should the text rule be re-evaluated?
+6. How might monitors counting error records behave before and after?
+7. If stack traces interleave between two sources, can a line-start regex fully recover them?
 
-Bài làm đạt yêu cầu khi phân biệt ranh giới record, flush và parsing, đồng thời không dùng số event giảm làm bằng chứng lỗi ứng dụng giảm.
+An answer is satisfactory when it separates record boundaries, flushing, and parsing, and avoids treating a drop in event counts as proof of fewer application errors.
 
-## 19. Tự kiểm tra
+## 19. Self-check
 
-1. Dòng vật lý khác sự kiện logic như thế nào?
-2. Vì sao pattern đầu record thường phù hợp hơn chỉ nhận diện frame `at`?
-3. Tại sao phải nhận diện các mức log khác ERROR?
-4. Multiline và parsing timestamp hoặc severity khác vai trò ra sao?
-5. Những thay đổi format nào có thể làm pattern timestamp không còn khớp?
-6. Vì sao record cuối có thể cần thời gian chờ?
-7. JSON một dòng với newline escape khác JSON pretty-print ra nhiều dòng thế nào?
-8. Những trường hợp nào regex không thể khôi phục quan hệ đã mất trong stream?
-9. Ghép dòng cần được đánh giá cùng những phép đếm, giới hạn và chi phí nào?
+1. How do physical lines differ from logical events?
+2. Why is a record-start pattern usually better than matching only `at` frames?
+3. Why must log levels other than ERROR be recognized?
+4. How do multiline aggregation and timestamp/severity parsing differ in role?
+5. What format changes can break a timestamp pattern?
+6. Why might the final record require a wait time?
+7. How does single-line JSON with escaped newlines differ from multiline pretty-printed JSON?
+8. In what situations can regex fail to recover lost stream relationships?
+9. What counts, limits, and costs must be evaluated alongside multiline aggregation?
 
-Hãy trả lời bằng một fixture có nhiều loại sự kiện và kiểm tra nội dung đầy đủ của từng record. Ranh giới đúng giúp stack trace Java trở thành bằng chứng điều tra có ngữ cảnh, thay vì những dòng rời hoặc một khối log bị ghép lẫn.
+Answer using a fixture containing varied event types and inspect full contents of every resulting record. Clean boundaries turn Java stack traces into contextual diagnostic evidence rather than scattered fragments or tangled blocks.

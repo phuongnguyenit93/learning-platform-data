@@ -1,186 +1,186 @@
-# Gauge, count và rate trong dữ liệu đo lường
+# Gauge, count, and rate in measurement data
 
-Một metric có giá trị 120 chưa cho biết nó đang mô tả điều gì. Đó có thể là 120 kết nối đang mở, 120 yêu cầu trong một khoảng, hoặc 120 yêu cầu mỗi giây. Nếu chọn sai loại dữ liệu hoặc phép tổng hợp, biểu đồ vẫn có thể hiển thị nhưng kết luận vận hành sẽ sai.
+A metric with a value of 120 does not yet tell you what it describes. It could be 120 open connections, 120 requests in an interval, or 120 requests per second. If you pick the wrong data type or aggregation, the graph may still render, yet operational conclusions will be wrong.
 
-Bài học phân biệt gauge, count và rate theo ý nghĩa đo lường, sau đó giải thích cách Datadog xử lý chúng theo đường gửi và cách truy vấn. Điểm cần giữ rõ là **loại gửi**, **loại được lưu hoặc hiển thị** và **phép tính trong truy vấn** không phải lúc nào cũng cùng một tên.
+This lesson distinguishes gauge, count, and rate by measurement meaning, and then explains how Datadog processes them by submission path and query method. The key point to keep clear is that **submission type**, **stored or displayed type**, and **query calculation** do not always share the same name.
 
-## 1. Ba câu hỏi quyết định loại đo
+## 1. Three questions that determine measurement type
 
-| Loại | Câu hỏi | Ví dụ |
+| Type | Question | Examples |
 |---|---|---|
-| Gauge | Trạng thái hoặc đại lượng đang là bao nhiêu? | Số kết nối đang mở, lượng RAM đang dùng |
-| Count | Có bao nhiêu sự kiện trong một khoảng? | Số yêu cầu hoàn tất trong 10 giây |
-| Rate | Mỗi giây có bao nhiêu sự kiện hoặc biến thiên? | Yêu cầu mỗi giây, byte mỗi giây |
+| Gauge | What is the current state or quantity? | Number of open connections, RAM in use |
+| Count | How many events occurred in an interval? | Number of requests completed in 10 seconds |
+| Rate | How many events or change per second? | Requests per second, bytes per second |
 
-Datadog phân biệt COUNT theo lượng trong khoảng, RATE theo lượng chuẩn hóa mỗi giây, còn GAUGE là một giá trị chụp trạng thái. Loại metric ảnh hưởng cách truy vấn và hiển thị. [Metrics Types](https://docs.datadoghq.com/metrics/types/)
+Datadog distinguishes COUNT as the quantity in an interval, RATE as the quantity normalized per second, and GAUGE as a state snapshot value. The metric type affects how it is queried and displayed. [Metrics Types](https://docs.datadoghq.com/metrics/types/)
 
-### Cùng từ “số lượng” nhưng khác loại
+### Same word "number of" but different types
 
-- “Số công việc đang chờ” thường là gauge: hàng đợi hiện có bao nhiêu việc.
-- “Số công việc hoàn tất trong khoảng” là count.
-- “Số công việc hoàn tất mỗi giây” là rate.
+- "Number of waiting jobs" is usually a gauge: how many jobs are currently in the queue.
+- "Number of jobs completed in the interval" is a count.
+- "Number of jobs completed per second" is a rate.
 
-Không chọn count chỉ vì giá trị là số nguyên. Hãy chọn theo câu hỏi và cách nguồn phát giá trị.
+Do not choose count solely because the value is an integer. Choose based on the question and how the source emits the value.
 
-## 2. Gauge: một trạng thái tại thời điểm đo
+## 2. Gauge: a state at the time of measurement
 
-Gauge phù hợp với đại lượng có thể tăng hoặc giảm theo trạng thái:
+Gauge fits quantities that can go up or down with state:
 
-- RAM đang dùng.
-- Kết nối đang mở.
-- Độ dài hàng đợi.
-- Nhiệt độ.
-- Dung lượng còn trống.
+- RAM in use.
+- Open connections.
+- Queue length.
+- Temperature.
+- Free space.
 
-Nếu hàng đợi có các phép đo:
+If a queue has measurements:
 
 ```text
-09:00:00 -> 32 việc
-09:00:10 -> 28 việc
-09:00:20 -> 25 việc
+09:00:00 -> 32 jobs
+09:00:10 -> 28 jobs
+09:00:20 -> 25 jobs
 ```
 
-Giá trị 25 mô tả trạng thái tại lần đo cuối. Không thể cộng 32 + 28 + 25 rồi kết luận đã có 85 công việc đi qua hàng đợi. Một công việc có thể xuất hiện trong nhiều lần đo.
+The value 25 describes the state at the last measurement. You cannot add 32 + 28 + 25 and conclude 85 jobs passed through the queue. One job may appear across multiple measurements.
 
-### 2.1. Giá trị trong khoảng gửi
+### 2.1. Values within a submission interval
 
-Với cách gửi qua Agent được mô tả trong tài liệu, gauge giữ mẫu cuối trong một khoảng thu hoặc lần check tương ứng. Nếu nhiều giá trị được gửi trong cùng khoảng, không mặc định tất cả sẽ trở thành các điểm riêng. [Metrics Types](https://docs.datadoghq.com/metrics/types/)
+With Agent-based submission described in the documentation, a gauge keeps the last sample within the corresponding collection interval or check run. If multiple values are sent in the same interval, do not assume all of them become separate points. [Metrics Types](https://docs.datadoghq.com/metrics/types/)
 
-Điều đó khác với việc dashboard lấy trung bình nhiều điểm gauge theo thời gian để vẽ một khoảng dài.
+That differs from a dashboard averaging multiple gauge points over time to plot a long range.
 
-### 2.2. Gauge có thể được cộng theo nguồn không?
+### 2.2. Can gauges be summed across sources?
 
-Có thể, nếu ý nghĩa nguồn cho phép.
+Yes, if source semantics permit.
 
-Ví dụ, mỗi worker sở hữu một hàng đợi riêng và các công việc không trùng. Tổng độ dài ba hàng đợi có thể là tổng backlog.
+For example, each worker owns its own queue and jobs do not overlap. The sum of three queue lengths can represent total backlog.
 
-Nhưng nếu ba Agent cùng đọc một hàng đợi dùng chung, cộng ba gauge sẽ đếm cùng trạng thái nhiều lần. Phép toán đúng phụ thuộc mô hình nguồn, không chỉ loại GAUGE.
+But if three Agents all read the same shared queue, summing three gauges counts the same state multiple times. The right operation depends on the source model, not just the GAUGE type.
 
-## 3. Count: lượng sự kiện trong một khoảng
+## 3. Count: event volume in an interval
 
-Giả sử hai khoảng liên tiếp có:
+Suppose two consecutive intervals have:
 
-| Khoảng | Thời lượng | Yêu cầu hoàn tất |
+| Interval | Duration | Completed requests |
 |---|---:|---:|
-| A | 10 giây | 120 |
-| B | 10 giây | 90 |
+| A | 10 seconds | 120 |
+| B | 10 seconds | 90 |
 
-Count là 120 và 90. Giá trị giảm giữa hai khoảng không có nghĩa bộ đếm bị reset; mỗi điểm đang mô tả lượng sự kiện của một khoảng riêng.
+The counts are 120 and 90. A lower value between two intervals does not mean a counter reset; each point describes the event volume of its own interval.
 
-Tổng hai khoảng không trùng là:
+The total across two non-overlapping intervals is:
 
 ```text
-120 + 90 = 210 yêu cầu
+120 + 90 = 210 requests
 ```
 
-Để phép cộng có nghĩa, cần biết các khoảng được bao phủ, có thiếu dữ liệu không và nguồn có đếm trùng không.
+For addition to be meaningful, you must know which intervals are covered, whether data is missing, and whether sources double-count.
 
-### 3.1. Count khác bộ đếm tích lũy
+### 3.1. Count differs from a cumulative counter
 
-Một nguồn có thể trả:
+A source may return:
 
 ```text
-Tổng từ lúc khởi động:
+Total since startup:
 1000 -> 1120 -> 1210
 ```
 
-Đây là bộ đếm tích lũy. Các lượng tăng tương ứng là:
+This is a cumulative counter. The corresponding increments are:
 
 ```text
 1120 - 1000 = 120
 1210 - 1120 = 90
 ```
 
-Không gửi nguyên 1000, 1120 và 1210 như thể mỗi số là lượng mới phát sinh trong từng khoảng.
+Do not send the raw 1000, 1120, and 1210 as if each number were the new volume generated in each interval.
 
-### 3.2. Lần đo đầu và reset
+### 3.2. First measurement and resets
 
-Với bộ đếm tích lũy, cần cơ chế xác định baseline và xử lý reset. Nếu nguồn khởi động lại và trả giá trị nhỏ, không nên coi hiệu âm là số sự kiện âm.
+For cumulative counters, a mechanism is needed to establish a baseline and handle resets. If the source restarts and returns a smaller value, a negative difference should not be treated as a negative number of events.
 
-Mỗi collector có cơ chế riêng cho tình huống này. Hãy dùng chức năng phù hợp với bộ đếm tích lũy và kiểm chứng hành vi khi nguồn restart, thay vì tự áp dụng phép trừ đơn giản cho mọi mẫu.
+Each collector has its own mechanism for this situation. Use the capability suited for cumulative counters and verify behavior when the source restarts, instead of naively subtracting every sample yourself.
 
-## 4. Rate: chuẩn hóa theo thời gian
+## 4. Rate: normalized by time
 
-Nếu có N sự kiện trong khoảng dài Δt giây:
+If there are N events in an interval of length Δt seconds:
 
 ```text
 rate = N / Δt
 ```
 
-Ví dụ:
+For example:
 
 ```text
-120 yêu cầu trong 10 giây -> 12 yêu cầu/giây
-90 yêu cầu trong 10 giây  -> 9 yêu cầu/giây
+120 requests in 10 seconds -> 12 requests/second
+90 requests in 10 seconds  -> 9 requests/second
 ```
 
-Rate giúp so sánh khi thời lượng khoảng khác nhau.
+Rate helps compare when interval durations differ.
 
-| Khoảng | Thời lượng | Count | Rate |
+| Interval | Duration | Count | Rate |
 |---|---:|---:|---:|
-| A | 10 giây | 120 | 12/giây |
-| B | 30 giây | 90 | 3/giây |
+| A | 10 seconds | 120 | 12/second |
+| B | 30 seconds | 90 | 3/second |
 
-Hai count chỉ nói lượng sự kiện. Rate cho thấy cường độ ở khoảng A lớn hơn.
+The two counts only state event volume. Rate shows the intensity in interval A is higher.
 
-### 4.1. Trung bình rate phải xét thời lượng
+### 4.1. Averaging rates must consider duration
 
-Với bảng trên:
-
-```text
-Tổng = 120 + 90 = 210 yêu cầu
-Tổng thời gian = 10 + 30 = 40 giây
-Rate chung = 210 / 40 = 5,25 yêu cầu/giây
-```
-
-Trung bình đơn giản:
+For the table above:
 
 ```text
-(12 + 3) / 2 = 7,5 yêu cầu/giây
+Total = 120 + 90 = 210 requests
+Total time = 10 + 30 = 40 seconds
+Overall rate = 210 / 40 = 5.25 requests/second
 ```
 
-không đúng cho toàn 40 giây vì hai khoảng có độ dài khác nhau.
-
-Đây là ví dụ tính toán khái niệm, không mô phỏng đầy đủ mọi cơ chế rollup của Datadog.
-
-### 4.2. Từ rate về lượng
-
-Nếu một rate đại diện đầy đủ cho khoảng tương ứng:
+A simple average:
 
 ```text
-count của khoảng = rate × thời lượng khoảng
+(12 + 3) / 2 = 7.5 requests/second
 ```
 
-Với nhiều khoảng, cộng các lượng sau khi nhân đúng thời lượng.
+is incorrect for the full 40 seconds because the two intervals have different lengths.
 
-Không cộng trực tiếp các giá trị mỗi giây rồi gọi kết quả là tổng sự kiện mà không xét khoảng lấy mẫu.
+This is a conceptual calculation example, not a complete simulation of every Datadog rollup mechanism.
 
-## 5. Loại gửi và loại trong Datadog
+### 4.2. From rate back to volume
 
-Datadog hỗ trợ nhiều đường gửi như Agent check, DogStatsD hoặc API. Cùng một ý định đo có thể đi qua những phép xử lý khác nhau.
-
-Cần ghi ba lớp:
+If a rate fully represents the corresponding interval:
 
 ```text
-Nguồn đang phát gì?
-  -> hàm hoặc giao thức gửi xử lý thế nào?
-  -> dữ liệu vào Datadog có type và ý nghĩa gì?
+interval count = rate × interval duration
 ```
 
-### 5.1. Ví dụ với Agent check
+Across multiple intervals, sum the volumes after multiplying by their respective durations.
 
-Một số hàm có ý nghĩa khác nhau:
+Do not directly add per-second values and call the result total events without accounting for the sampling interval.
 
-| Hàm AgentCheck | Giá trị đầu vào | Kết quả khái quát |
+## 5. Submission type and type in Datadog
+
+Datadog supports multiple submission paths such as Agent checks, DogStatsD, or APIs. The same measurement intent can pass through different processing operations.
+
+Track three layers:
+
+```text
+What is the source emitting?
+  -> how does the submission function or protocol process it?
+  -> what type and meaning does the data have when entering Datadog?
+```
+
+### 5.1. Example with Agent checks
+
+Several functions have different meanings:
+
+| AgentCheck method | Input value | General outcome |
 |---|---|---|
-| gauge() | Trạng thái hiện tại | Gauge |
-| count() | Lượng trong khoảng check | Count |
-| monotonic_count() | Bộ đếm tích lũy | Delta dạng Count |
-| rate() | Mẫu bộ đếm nguồn | Delta chia thời gian, được lưu dạng Gauge |
+| gauge() | Current state | Gauge |
+| count() | Volume in the check interval | Count |
+| monotonic_count() | Cumulative counter | Delta as Count |
+| rate() | Source counter sample | Delta divided by time, stored as Gauge |
 
-Đặc biệt, rate() của Agent check không có nghĩa bạn luôn truyền vào một rate đã chia sẵn. Tài liệu mô tả Agent tính delta rồi chuẩn hóa theo thời gian. [Metric Submission: Custom Agent Check](https://docs.datadoghq.com/metrics/custom_metrics/agent_metrics_submission/)
+In particular, an Agent check's `rate()` does not mean you always pass an already-divided rate. The documentation describes the Agent computing the delta and normalizing by time. [Metric Submission: Custom Agent Check](https://docs.datadoghq.com/metrics/custom_metrics/agent_metrics_submission/)
 
-Ví dụ đọc hiểu trong ngữ cảnh một custom check:
+Illustrative reading example in the context of a custom check:
 
 ```python
 self.gauge("learning.queue.depth", current_queue_depth, tags=tags)
@@ -194,27 +194,27 @@ self.monotonic_count(
 )
 ```
 
-Đây là các lựa chọn cho những hợp đồng đo khác nhau, không phải yêu cầu gửi cả ba cho cùng một dữ liệu.
+These are options for different measurement contracts, not a requirement to send all three for the same data.
 
-### 5.2. DogStatsD Count có thể xuất hiện dạng Rate
+### 5.2. DogStatsD Count can appear as Rate
 
-Với DogStatsD, COUNT được tổng hợp theo khoảng flush rồi chuẩn hóa theo thời gian; metric tương ứng được lưu dạng RATE trong Datadog. Vì vậy, một số thập phân trên biểu đồ không tự chứng minh ứng dụng đã đếm “một phần yêu cầu”. [Metric Submission: DogStatsD](https://docs.datadoghq.com/metrics/custom_metrics/dogstatsd_metrics_submission/)
+With DogStatsD, COUNT is aggregated over the flush interval and normalized by time; the corresponding metric is stored as RATE in Datadog. Therefore, a decimal number on a graph does not automatically prove the application counted "a fraction of a request". [Metric Submission: DogStatsD](https://docs.datadoghq.com/metrics/custom_metrics/dogstatsd_metrics_submission/)
 
-Ví dụ, nếu lượng của một khoảng là 5 và khoảng dài 10 giây, dạng chuẩn hóa là 0,5/giây.
+For example, if an interval's volume is 5 and the interval is 10 seconds long, the normalized form is 0.5/second.
 
-Điều cần làm là xác nhận đường gửi và cách truy vấn, không đổi metric sang gauge chỉ để biểu đồ hết số thập phân.
+The right action is to verify the submission path and query method, not switch the metric to a gauge just to remove decimals from the graph.
 
-### 5.3. Tên hậu tố không quyết định type
+### 5.3. Name suffixes do not determine type
 
-Một metric tên requests.count không tự là COUNT. Một metric tên requests.rate cũng có thể đang được lưu dưới type khác tùy cách gửi.
+A metric named `requests.count` is not automatically a COUNT. A metric named `requests.rate` may also be stored under a different type depending on how it is submitted.
 
-Xem type cùng tài liệu nguồn và mã phát. Đừng chỉ đoán từ tên.
+Inspect the type along with source documentation and emission code. Do not guess solely from the name.
 
-## 6. Hai phép tổng hợp khác nhau
+## 6. Two different aggregations
 
-### 6.1. Tổng hợp theo nguồn
+### 6.1. Aggregation across sources
 
-Ví dụ, ba worker có số công việc hoàn tất trong cùng khoảng:
+For example, three workers have completed job counts in the same interval:
 
 ```text
 worker A: 10
@@ -222,227 +222,227 @@ worker B: 20
 worker C: 30
 ```
 
-Nếu các sự kiện không trùng, tổng toàn nhóm là 60.
+If events do not overlap, the group total is 60.
 
-Nếu lấy trung bình, kết quả 20 mô tả trung bình mỗi worker, không phải lượng toàn nhóm.
+If you take the average, the result 20 describes the average per worker, not the group total.
 
-### 6.2. Tổng hợp theo thời gian
+### 6.2. Aggregation over time
 
-Ví dụ, một worker có counts 10, 20, 30 ở ba khoảng không trùng. Tổng theo thời gian là 60.
+For example, one worker has counts 10, 20, 30 across three non-overlapping intervals. The sum over time is 60.
 
-Đối với gauge backlog 10, 20, 30, tổng 60 không mang cùng ý nghĩa. Có thể cần giá trị trung bình, lớn nhất hoặc cuối tùy câu hỏi.
+For a backlog gauge of 10, 20, 30, a sum of 60 does not carry the same meaning. You may need the average, maximum, or last value depending on the question.
 
-### 6.3. Đọc truy vấn có ý thức
+### 6.3. Read queries intentionally
 
-Một truy vấn có thể đồng thời tổng hợp qua nhiều nguồn và nhiều khoảng. Cần biết:
+A query can simultaneously aggregate across multiple sources and multiple intervals. You need to know:
 
-- Nguồn nào được lọc.
-- Chiều nào được nhóm.
-- Phép tổng hợp theo nguồn.
-- Cách tổng hợp theo thời gian.
-- Loại metric và modifier.
+- Which sources are filtered.
+- Which dimensions are grouped.
+- Aggregation across sources.
+- Aggregation over time.
+- Metric type and modifiers.
 
-Không chỉ nhìn từ sum hoặc avg xuất hiện ở một chỗ rồi suy ra toàn bộ phép tính.
+Do not just spot `sum` or `avg` in one place and infer the entire calculation.
 
-## 7. as_count() và as_rate()
+## 7. as_count() and as_rate()
 
-Datadog cung cấp các modifier để xem COUNT và RATE dưới dạng lượng trong khoảng hoặc chuẩn hóa mỗi giây. as_count() phụ thuộc khoảng rollup; as_rate() thể hiện dạng mỗi giây theo hành vi của type và metadata. [Metric Type Modifiers](https://docs.datadoghq.com/metrics/custom_metrics/type_modifiers/)
+Datadog provides modifiers to view COUNT and RATE as in-interval volume or per-second normalized values. `as_count()` depends on the rollup interval; `as_rate()` shows the per-second form according to type behavior and metadata. [Metric Type Modifiers](https://docs.datadoghq.com/metrics/custom_metrics/type_modifiers/)
 
-Với metric thử đã được gửi đúng dạng count/rate:
+For a test metric properly submitted as count/rate:
 
 ```text
 sum:learning.requests.completed{env:staging}.as_count()
 ```
 
-và:
+and:
 
 ```text
 sum:learning.requests.completed{env:staging}.as_rate()
 ```
 
-trả lời hai câu hỏi khác nhau.
+answer two different questions.
 
-### 7.1. Dạng count không tự là tổng của toàn trang
+### 7.1. Count form is not automatically the total of the whole page
 
-Một điểm ở dạng as_count có thể biểu diễn lượng trong một bucket hiển thị. Muốn tổng của cả cửa sổ, cần chọn phép tổng hợp của toàn cửa sổ phù hợp.
+A point in `as_count` form can represent the volume within one display bucket. To get the total of the entire window, select an aggregation suited for the entire window.
 
-Nếu bạn nhìn một cột và cho rằng đó là tổng 24 giờ chỉ vì trang đang xem 24 giờ, có thể đang nhầm bucket với toàn phạm vi.
+If you look at one bar and assume it is the 24-hour total just because the page is viewing 24 hours, you may be confusing a bucket with the entire range.
 
-### 7.2. Dạng rate cần ghi đơn vị
+### 7.2. Rate form requires specifying units
 
-Một ngưỡng “lớn hơn 100” chưa đủ rõ. Hãy ghi 100 yêu cầu/giây hoặc 100 yêu cầu trong cửa sổ đã chọn.
+A threshold of "greater than 100" is not clear enough. Write 100 requests/second or 100 requests in the selected window.
 
-Hai ngưỡng có thể khác nhau rất lớn về hành vi cảnh báo.
+The two thresholds can differ drastically in alerting behavior.
 
-### 7.3. Modifier không sửa được nguồn bị đo sai
+### 7.3. Modifiers cannot fix an improperly measured source
 
-Nếu ứng dụng gửi gauge bằng bộ đếm tích lũy, thêm as_count không tự suy ra đầy đủ delta đúng của nguồn.
+If an application sends a gauge using a cumulative counter, adding `as_count` does not automatically deduce the full accurate source delta.
 
-Sửa hợp đồng đo ở nơi phát hoặc collector phù hợp. Đừng dùng một modifier để che việc chưa biết số liệu đầu vào là snapshot, delta hay cumulative.
+Fix the measurement contract at the emitter or appropriate collector. Do not use a modifier to mask not knowing whether the input number is a snapshot, delta, or cumulative.
 
-## 8. Rollup làm thay đổi cách nhìn
+## 8. Rollup changes the view
 
-Khi xem khoảng dài, biểu đồ cần gom điểm theo các bucket. Rollup quyết định khoảng và cách tổng hợp theo thời gian. [Rollup](https://docs.datadoghq.com/dashboards/functions/rollup/)
+When viewing a long range, a graph needs to group points into buckets. Rollup determines the interval and time aggregation method. [Rollup](https://docs.datadoghq.com/dashboards/functions/rollup/)
 
-Ví dụ, một rate ổn định 2 yêu cầu/giây có thể tương ứng:
+For example, a steady rate of 2 requests/second can correspond to:
 
 ```text
-Bucket 10 giây -> 20 yêu cầu
-Bucket 60 giây -> 120 yêu cầu
+10-second bucket -> 20 requests
+60-second bucket -> 120 requests
 ```
 
-Dạng count thay theo độ dài bucket, trong khi cường độ mỗi giây không đổi.
+The count form changes with bucket length, while per-second intensity remains unchanged.
 
-Vì vậy, khi zoom ra rồi thấy cột count cao hơn, chưa thể kết luận lưu lượng tăng. Hãy kiểm tra bucket, modifier và đơn vị.
+Therefore, when zooming out and seeing higher count bars, you cannot conclude traffic increased. Check the bucket, modifiers, and units.
 
-### Đừng nhầm count số điểm với lượng sự kiện
+### Do not confuse point count with event volume
 
-Nếu mỗi điểm chứa số sự kiện trong một khoảng, việc đếm có bao nhiêu điểm là một phép đo khác với cộng lượng sự kiện trong các điểm đó.
+If each point holds the event count of an interval, counting how many points exist is a different measurement from summing the event volumes in those points.
 
-Tương tự, có 10 mẫu gauge không có nghĩa có 10 công việc nghiệp vụ.
+Similarly, having 10 gauge samples does not mean there are 10 business jobs.
 
-## 9. Tỷ lệ lỗi cần cùng phạm vi và cùng cách hiểu
+## 9. Error ratios require matching scope and interpretation
 
-Giả sử hai khoảng có:
+Suppose two intervals have:
 
-| Khoảng | Lỗi | Tổng yêu cầu |
+| Interval | Errors | Total requests |
 |---|---:|---:|
 | A | 1 | 2 |
 | B | 0 | 998 |
 
-Tỷ lệ của toàn 1000 yêu cầu:
+The ratio across all 1000 requests:
 
 ```text
-(1 + 0) / (2 + 998) = 0,1%
+(1 + 0) / (2 + 998) = 0.1%
 ```
 
-Trung bình đơn giản của tỷ lệ từng khoảng:
+A simple average of the per-interval ratios:
 
 ```text
 (50% + 0%) / 2 = 25%
 ```
 
-Hai phép tính trả lời câu hỏi khác nhau. Nếu mục tiêu là tỷ lệ lỗi trên toàn lượng yêu cầu, cần cộng lượng lỗi và tổng yêu cầu trước khi chia.
+The two calculations answer different questions. If the goal is the error rate across total request volume, you must sum the error counts and total requests before dividing.
 
-Trong monitor Datadog, as_count có thể làm thay đổi thứ tự tổng hợp và phép toán so với đường đánh giá khác. Cần đọc preview và chọn cách tính đúng mục tiêu. [as_count() in Monitor Evaluations](https://docs.datadoghq.com/monitors/guide/as-count-in-monitor-evaluations/)
+In Datadog monitors, `as_count` can alter the order of aggregation and arithmetic compared to other evaluation paths. Read the preview and pick the calculation that matches your goal. [as_count() in Monitor Evaluations](https://docs.datadoghq.com/monitors/guide/as-count-in-monitor-evaluations/)
 
-Ngoài type, tử số và mẫu số còn phải khớp dịch vụ, môi trường, thời gian và phạm vi nguồn. Một bộ lọc thiếu tag có thể làm tỷ lệ sai dù phép toán đúng.
+Beyond type, the numerator and denominator must match in service, environment, time, and source scope. A missing tag filter can make a ratio wrong even when the arithmetic is right.
 
-## 10. Mất dữ liệu không đồng nghĩa giá trị bằng 0
+## 10. Missing data does not equal a value of zero
 
-### Với gauge
+### For gauge
 
-Không có mẫu mới chưa chứng minh backlog bằng 0 hay CPU nhàn rỗi.
+Having no new samples does not prove the backlog is 0 or CPU is idle.
 
-### Với count
+### For count
 
-Không nhận được sự kiện có thể nghĩa là không phát sinh, hoặc tuyến gửi đã gián đoạn. Cần biết hợp đồng của nguồn có gửi 0 đều hay chỉ phát khi có sự kiện.
+Receiving no events could mean none occurred, or the submission pipeline was interrupted. You must know whether the source contract sends 0 regularly or emits only when events occur.
 
-### Với rate
+### For rate
 
-Không có điểm rate mới không đồng nghĩa lưu lượng bằng 0. Việc điền hoặc giữ giá trị trên biểu đồ có thể là hành vi trình bày, không phải phép đo mới.
+Having no new rate points does not mean traffic is 0. Filling or holding values on a graph may be display behavior, not a new measurement.
 
-Khi thiết kế monitor, cần xác định riêng hành vi dữ liệu thiếu. Không dùng phép tính số học để thay thế kiểm tra sức khỏe tuyến telemetry.
+When designing monitors, explicitly define missing-data behavior separately. Do not use arithmetic operations as a substitute for checking telemetry pipeline health.
 
-## 11. Những lỗi thường gặp
+## 11. Common mistakes
 
-| Lỗi | Vì sao sai | Cách sửa mô hình |
+| Mistake | Why it is wrong | How to fix the model |
 |---|---|---|
-| Dùng count cho số kết nối đang mở | Trạng thái bị hiểu như sự kiện mới | Dùng gauge theo câu hỏi |
-| Gửi tổng tích lũy như delta mỗi khoảng | Cộng lặp lượng đã đếm | Dùng cơ chế cumulative phù hợp |
-| Chia một rate đã chuẩn hóa thêm lần nữa | Làm sai đơn vị và giá trị | Xác nhận đường gửi trước khi biến đổi |
-| Cộng các gauge theo thời gian để đếm công việc | Một đối tượng có thể được quan sát nhiều lần | Phát count sự kiện riêng |
-| Trung bình rate của các khoảng không bằng nhau | Bỏ qua trọng số thời lượng | Dùng tổng lượng trên tổng thời gian |
-| Dùng tên metric để đoán type | Tên không quyết định cách lưu | Xem metadata và nguồn |
-| Đổi type để làm biểu đồ đẹp hơn | Có thể làm sai lịch sử và monitor | Sửa hợp đồng, đánh giá chuyển đổi |
-| Đổi zoom rồi so count không xem bucket | Khoảng tổng hợp đã khác | So cùng ý nghĩa thời gian |
-| Dùng 0 cho mọi lỗi thu thập | Che sự cố nguồn | Phân biệt dữ liệu thiếu và phép đo 0 |
+| Using count for open connections | State is interpreted as new events | Use gauge matching the question |
+| Sending cumulative totals as per-interval deltas | Double-counts already-counted volume | Use an appropriate cumulative mechanism |
+| Dividing an already-normalized rate again | Corrupts units and values | Verify the submission path before transforming |
+| Summing gauges over time to count jobs | One item may be observed multiple times | Emit separate event counts |
+| Averaging rates of unequal intervals | Ignores duration weighting | Use total volume over total time |
+| Guessing type from metric name | Name does not determine storage type | Inspect metadata and source |
+| Changing type just to make a graph look nicer | Can break history and monitors | Fix contract, evaluate migration |
+| Changing zoom and comparing counts without checking buckets | Aggregation interval changed | Compare using the same time meaning |
+| Using 0 for all collection errors | Hides source incidents | Distinguish missing data from 0 measurements |
 
-Thay type của metric hiện có có thể ảnh hưởng những biểu đồ và monitor đang dùng. Không thực hiện chỉ như một thao tác trình bày cục bộ.
+Changing the type of an existing metric can affect charts and monitors already in use. Do not perform it as a purely local presentation tweak.
 
-## 12. Hợp đồng metric nên ghi gì?
+## 12. What should a metric contract document?
 
-Một mẫu đề xuất:
+A proposed template:
 
 ```text
-Tên:
-Câu hỏi vận hành:
-Đại lượng và đơn vị:
-Nguồn phát:
+Name:
+Operational question:
+Quantity and unit:
+Emission source:
 Snapshot / delta / cumulative:
-Hàm hoặc giao thức gửi:
-Khoảng gửi:
-Type trong Datadog:
-Phạm vi tag:
-Cách xử lý reset:
-Hành vi khi không có hoạt động:
-Hành vi khi mất nguồn:
-Cách truy vấn lượng và tốc độ:
+Submission method or protocol:
+Submission interval:
+Type in Datadog:
+Tag scope:
+Reset handling:
+Behavior during inactivity:
+Behavior when source is lost:
+How to query volume and rate:
 ```
 
-Ví dụ cho số công việc hoàn tất:
+Example for completed jobs:
 
 ```text
-Đại lượng: số công việc hoàn tất.
-Nguồn: worker sau khi xác nhận hoàn tất.
-Giá trị gửi: số phát sinh, không phải tổng từ lúc khởi động.
-Phạm vi: env và service ổn định.
-Đơn vị xem tốc độ: công việc/giây.
-Đơn vị xem lượng: công việc trong cửa sổ.
+Quantity: number of completed jobs.
+Source: worker after confirming completion.
+Submitted value: newly occurred count, not total since startup.
+Scope: stable env and service.
+Rate viewing unit: jobs/second.
+Volume viewing unit: jobs in window.
 ```
 
-Thông tin này giúp người viết dashboard không phải đoán ý nghĩa từ tên.
+This information prevents dashboard authors from having to guess meaning from the name.
 
-## 13. Bài tập tính và lựa chọn type
+## 13. Calculation and type-selection exercises
 
-### Bài 1: phân loại
+### Exercise 1: classification
 
-Chọn gauge, count, rate hoặc cumulative counter cho:
+Choose gauge, count, rate, or cumulative counter for:
 
-1. Số người dùng đang có phiên hoạt động.
-2. Số email gửi trong khoảng.
-3. Tổng email gửi từ lúc tiến trình khởi động.
-4. Số byte mỗi giây qua một đường truyền.
-5. Số công việc còn trong hàng đợi.
+1. Number of users with active sessions.
+2. Number of emails sent in an interval.
+3. Total emails sent since process startup.
+4. Bytes per second across a link.
+5. Number of jobs remaining in a queue.
 
-Giải thích dựa trên đại lượng, không dựa trên việc số có nguyên hay không.
+Explain based on the quantity, not on whether the number is an integer.
 
-### Bài 2: chuẩn hóa
+### Exercise 2: normalization
 
-Một khoảng 20 giây có 80 yêu cầu. Khoảng kế tiếp 40 giây có 120 yêu cầu.
+A 20-second interval has 80 requests. The next 40-second interval has 120 requests.
 
-Tính count chung, rate của từng khoảng và rate chung. Chỉ ra vì sao trung bình đơn giản hai rate có thể khác kết quả mong muốn.
+Calculate the overall count, each interval's rate, and the overall rate. Show why a simple average of the two rates can differ from the desired result.
 
-### Bài 3: bộ đếm reset
+### Exercise 3: counter reset
 
-Nguồn trả các giá trị 500, 560 rồi 15 sau một lần restart.
+A source returns values 500, 560, and then 15 after a restart.
 
-Mô tả vì sao không dùng hiệu âm làm lượng sự kiện và cần kiểm chứng gì trong collector.
+Describe why a negative difference must not be used as event volume and what needs to be verified in the collector.
 
-### Bài 4: kiểm chứng Datadog
+### Exercise 4: Datadog verification
 
-Trong môi trường thực hành được giao:
+In an assigned lab environment:
 
-1. Chọn một gauge có ý nghĩa rõ.
-2. Chọn một metric đếm sự kiện qua đường gửi đã biết.
-3. Ghi type thực trong Datadog.
-4. Xem dạng count và rate khi phù hợp.
-5. Thay khoảng xem, ghi cách bucket ảnh hưởng kết quả.
-6. Đối chiếu với một lượng sự kiện thử đã biết.
+1. Pick a gauge with a clear meaning.
+2. Pick a metric counting events over a known submission path.
+3. Record its actual type in Datadog.
+4. View it in count and rate forms when appropriate.
+5. Change the viewing range and record how buckets affect the result.
+6. Cross-check against a known test event volume.
 
-Không đổi type của metric production để hoàn thành bài tập.
+Do not change the type of production metrics to complete the exercise.
 
-## 14. Tự kiểm tra kiến thức
+## 14. Knowledge self-check
 
-1. Gauge, count và rate trả lời ba câu hỏi nào?
-2. Vì sao số kết nối hiện tại thường là gauge?
-3. Count giảm giữa hai khoảng có nhất thiết là reset không?
-4. Count theo khoảng khác cumulative counter ra sao?
-5. Vì sao cần xét thời lượng khi gộp nhiều rate?
-6. Loại gửi qua DogStatsD có thể khác loại xuất hiện trong Datadog như thế nào?
-7. rate() của Agent check cần được hiểu khác việc truyền một số mỗi giây ra sao?
-8. as_count có làm một gauge tích lũy tự thành count đúng không?
-9. Vì sao count theo bucket thay đổi khi zoom?
-10. Khi nào “không có sự kiện” khác “không có dữ liệu”?
+1. What three questions do gauge, count, and rate answer?
+2. Why is current connection count usually a gauge?
+3. Does a count decreasing between two intervals necessarily indicate a reset?
+4. How does an interval count differ from a cumulative counter?
+5. Why must duration be considered when combining multiple rates?
+6. How can the submission type via DogStatsD differ from the type appearing in Datadog?
+7. How should an Agent check's `rate()` be understood differently from passing a per-second number?
+8. Does `as_count` automatically turn a cumulative gauge into a valid count?
+9. Why does a per-bucket count change when zooming?
+10. When does "no events" differ from "no data"?
 
-Đọc metric đúng bắt đầu từ ý nghĩa vật lý của số liệu: trạng thái, lượng trong khoảng hay lượng mỗi giây. Khi ý nghĩa đó được giữ qua đường gửi, type và truy vấn, dashboard cùng monitor mới có thể trả lời đúng câu hỏi vận hành.
+Reading metrics accurately starts with the physical meaning of the number: state, volume in an interval, or volume per second. When that meaning is preserved across the submission path, type, and query, dashboards and monitors can answer operational questions accurately.

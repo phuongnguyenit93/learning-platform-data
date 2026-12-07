@@ -1,110 +1,110 @@
-# Source Code Integration và điều hướng từ telemetry đến mã
+# Source Code Integration and Navigating from Telemetry to Code
 
-Một lỗi ở `CouponPolicy.java:84` có thể rất dễ hiểu khi mở đúng phiên bản file, nhưng lại gây nhầm lẫn nếu người điều tra mở nhánh `main` vừa thay đổi. Trong lúc triển khai cuốn chiếu, hai phiên bản ứng dụng còn có thể cùng tạo lỗi với số dòng khác nhau. Đường dẫn đến mã chỉ có giá trị khi nó đưa người đọc về đúng repository, commit và vị trí liên quan đến telemetry đang xem.
+An error at `CouponPolicy.java:84` can be easy to understand when viewing the right file version, yet confusing if the investigator opens a `main` branch that has since changed. During a rolling deployment, two application versions can even produce errors at different line numbers simultaneously. A link to code is only valuable when it takes readers to the exact repository, commit, and location corresponding to the telemetry under review.
 
-Source Code Integration của Datadog kết nối dữ liệu quan sát với repository để hỗ trợ xem mã liên quan khi điều tra lỗi, profile chậm và các vấn đề khác. Mục tiêu là rút ngắn thao tác tìm đúng mã từ bằng chứng vận hành. [Tổng quan Source Code Integration](https://docs.datadoghq.com/source_code/).
+Datadog Source Code Integration connects observability data to repositories to support viewing related code when investigating errors, slow profiles, and other issues. The goal is shortening the step from operational evidence to the right code. [Source Code Integration Overview](https://docs.datadoghq.com/source_code/).
 
-Bài học sử dụng dịch vụ Java `checkout-api` trong một repository minh họa `example-shop/commerce`. Những tên, lỗi và đường dẫn dưới đây phục vụ giải thích; không yêu cầu kết nối tài khoản hay triển khai ứng dụng thật để đọc bài.
+This lesson uses the Java service `checkout-api` in an illustrative repository `example-shop/commerce`. The names, errors, and paths below serve explanatory purposes; reading the lesson does not require connecting an account or deploying a real application.
 
-## 1. Hiểu ba phần tạo nên một liên kết đúng
+## 1. Understand the Three Parts That Make a Correct Link
 
-Một đường điều hướng từ telemetry đến mã cần nối được ba nhóm thông tin:
+Navigating from telemetry to code requires connecting three groups of information:
 
-| Nhóm thông tin | Vai trò | Câu hỏi cần xác nhận |
+| Information Group | Role | Question to Confirm |
 | --- | --- | --- |
-| Repository | Xác định nơi lưu mã | Có đúng dự án và đúng SCM instance không? |
-| Commit của artifact | Xác định phiên bản mã đã tạo dữ liệu | Hash này có thuộc artifact đang chạy không? |
-| File và dòng hoặc vị trí hàm | Xác định phần mã liên quan | Vị trí này có tồn tại tại commit đó không? |
+| Repository | Identifies where code lives | Is it the right project and right SCM instance? |
+| Artifact commit | Identifies the code version that produced data | Does this hash belong to the running artifact? |
+| File and line or function location | Identifies the relevant code section | Does this location exist at that commit? |
 
-Ngoài ra còn cần khả năng truy cập repository. Một hash đúng không làm người dùng có quyền đọc repository riêng tư, và một integration đã cài không tự tạo ra commit metadata cho mọi ứng dụng.
+Repository access is also needed. A right hash does not grant a user read access to a private repository, and an installed integration does not automatically attach commit metadata to every application.
 
-Có thể hình dung luồng liên kết như sau:
+The linking flow can be pictured as:
 
 ```mermaid
 flowchart LR
-    A["Trace, lỗi, profile hoặc test"] --> B["Repository + commit"]
-    A --> C["Stack frame hoặc vị trí mã"]
-    B --> D["File đúng phiên bản"]
+    A["Trace, error, profile, or test"] --> B["Repository + commit"]
+    A --> C["Stack frame or code location"]
+    B --> D["File at exact version"]
     C --> D
-    E["Kết nối SCM và quyền đọc"] --> D
-    D --> F["Đọc mã và tiếp tục điều tra"]
+    E["SCM connection and read access"] --> D
+    D --> F["Read code and continue investigation"]
 ```
 
-Sơ đồ mô tả các điều kiện cần kiểm chứng, không có nghĩa mọi loại telemetry đều chứa stack frame. Một metric CPU chỉ cho biết tài nguyên đang bận; để chuyển tới một hàm cụ thể thường cần thêm profile hoặc bằng chứng ở cấp mã.
+The diagram illustrates conditions to verify, not a claim that every telemetry type contains stack frames. A CPU metric only shows resource usage; navigating to a specific function typically requires a profile or code-level evidence.
 
-### Liên kết và đoạn mã xem trước
+### Links and Code Previews
 
-Datadog phân biệt code snippets, hiển thị đoạn mã ngay trong giao diện, với context links đưa người dùng tới file, Git blame hoặc commit trong SCM. Khả năng này có mặt ở các sản phẩm liên quan, với yêu cầu dữ liệu đầu vào riêng. [Code Snippets and Context Links](https://docs.datadoghq.com/source_code/snippets-and-links/).
+Datadog distinguishes code snippets—which display code directly inside the UI—from context links, which send users to the file, Git blame, or commit in the SCM. These capabilities appear across related products with their own input data requirements. [Code Snippets and Context Links](https://docs.datadoghq.com/source_code/snippets-and-links/).
 
-Cần nghiệm thu hai thao tác riêng: liên kết có mở đúng vị trí không, và đoạn xem trước có thể được hiển thị trong Datadog không. Chỉ thấy một nút dẫn về repository chưa chứng minh stack frame đã được ánh xạ chính xác đến một dòng mã.
+Verify two operations separately: whether the link opens the right location, and whether the inline preview can render in Datadog. Seeing a button leading to the repository does not prove a stack frame mapped accurately to a line of code.
 
-## 2. Bảo toàn quan hệ giữa artifact và commit
+## 2. Preserve the Relationship Between Artifact and Commit
 
-Trong ví dụ, nhóm build artifact từ commit A, gắn phiên bản phát hành `2026.11.29.1` và triển khai lên production. Sau đó repository đã có commit B. Khi lỗi do artifact A phát sinh, liên kết cần dẫn tới mã ở A dù `main` đang trỏ sang B.
+In the example, the team builds an artifact from commit A, tags release `2026.11.29.1`, and deploys to production. Afterward, the repository receives commit B. When an error arises from artifact A, the link must point to code at A even though `main` now points to B.
 
 ```text
-Commit A → artifact A → instance A → lỗi A
-Commit B → artifact B → instance B → lỗi B
+Commit A → artifact A → instance A → error A
+Commit B → artifact B → instance B → error B
 ```
 
-`A` và `B` là ký hiệu trong bài. Khi cấu hình thực tế phải dùng hash Git đầy đủ của commit tương ứng.
+`A` and `B` are symbols in this lesson. In real configurations, use the full Git hash of the corresponding commit.
 
-| Tình huống | Metadata cần phản ánh | Cách làm dễ sai |
+| Scenario | Metadata Should Reflect | Common Mistake |
 | --- | --- | --- |
-| Triển khai artifact A sau khi nhánh đã tiến tới B | Commit dùng để build A | Lấy HEAD mới nhất lúc deploy |
-| Rollback về artifact cũ | Commit của artifact được rollback | Giữ biến commit từ lần deploy mới nhất |
-| Hai phiên bản cùng hoạt động | Mỗi instance mang metadata của artifact riêng | Gán chung SHA cho mọi instance theo service |
-| Build lại cùng mã nhưng cấu hình build khác | Commit đúng cùng thông tin artifact để phân biệt | Giả định SHA đủ giải thích mọi khác biệt binary |
-| Đổi tên hoặc di chuyển file sau lần phát hành | Đường dẫn ở commit của lần phát hành | Mở vị trí mới ở nhánh hiện tại |
+| Deploying artifact A after branch advances to B | Commit used to build A | Grabbing latest HEAD at deploy time |
+| Rolling back to an older artifact | Commit of the rolled-back artifact | Keeping the commit variable from the newest deploy |
+| Two versions active simultaneously | Each instance carries its own artifact metadata | Assigning one shared SHA to all instances of a service |
+| Rebuilding same code with different build config | Right commit plus artifact info to distinguish | Assuming SHA alone explains all binary differences |
+| File renamed or moved after release | Path at the release's commit | Opening the new location on the current branch |
 
-Service, env và version vẫn hữu ích để khoanh vùng, nhưng tên version do nhóm chọn không tự trở thành Git SHA. Một bản phát hành có thể dùng tên nghiệp vụ; cần duy trì quan hệ rõ ràng từ bản phát hành đến artifact và commit.
+Service, env, and version remain useful for scoping, yet a team-chosen version name does not automatically become a Git SHA. A release may carry a business name; maintain a clear link from release to artifact and commit.
 
-Thông tin Git nên được lấy ở bước build rồi đi cùng artifact sang các môi trường. Cách làm này giúp staging và production dùng cùng nguồn mã đã kiểm tra, thay vì mỗi môi trường tự đoán từ repository tại thời điểm deploy.
+Git info should be captured at build time and travel with the artifact across environments. This ensures staging and production reference the same tested code source rather than each environment guessing from the repository at deploy time.
 
-Datadog hỗ trợ đưa dữ liệu repository và commit vào build artifact để SDK đọc và gắn `git.repository_url`, `git.commit.sha` vào span; cách nhúng phụ thuộc SDK. [Service Mapping for Source Code Integration](https://docs.datadoghq.com/source_code/service-mapping/).
+Datadog supports embedding repository and commit data into build artifacts so SDKs read and attach `git.repository_url` and `git.commit.sha` to spans; embedding depends on the SDK. [Service Mapping for Source Code Integration](https://docs.datadoghq.com/source_code/service-mapping/).
 
-## 3. Kết nối repository qua SCM integration
+## 3. Connect the Repository via SCM Integration
 
-Bước kết nối SCM giải quyết việc Datadog nhận diện và truy cập repository phục vụ tính năng nguồn mã. Nó khác với bước gắn Git metadata vào telemetry. Thực hiện một bước không thay thế bước còn lại.
+Connecting the SCM enables Datadog to recognize and access repositories for source code features. It differs from attaching Git metadata to telemetry. Completing one step does not replace the other.
 
-Datadog có các integration SCM cho GitHub, GitLab, Azure DevOps và Bitbucket với phạm vi SaaS/on-premises khác nhau. Cần kiểm tra provider, loại instance và Datadog site thực tế theo bảng hỗ trợ hiện hành trước khi chọn phương án. [SCM Providers](https://docs.datadoghq.com/source_code/source-code-management/).
+Datadog offers SCM integrations for GitHub, GitLab, Azure DevOps, and Bitbucket across varying SaaS/on-premises scopes. Check provider, instance type, and actual Datadog site against current support tables before choosing an option. [SCM Providers](https://docs.datadoghq.com/source_code/source-code-management/).
 
-Với repository minh họa trên GitHub, lộ trình thiết lập nên bắt đầu từ GitHub integration trong Datadog, chọn tài khoản hoặc organization, xác định tính năng nguồn mã cần dùng, rồi cài hoặc cập nhật GitHub App cho đúng repository. Integration GitHub có nhiều nhóm tính năng; chỉ nhận được repository events chưa chứng minh phần truy cập mã đã được thiết lập. [GitHub integration](https://docs.datadoghq.com/integrations/github/).
+For the illustrative GitHub repository, setup starts from the GitHub integration in Datadog: select account or organization, pick source-code features needed, and install or update the GitHub App for the right repositories. The GitHub integration covers multiple feature groups; merely receiving repository events does not prove code access is configured. [GitHub Integration](https://docs.datadoghq.com/integrations/github/).
 
-Trước khi kiểm tra trên telemetry, ghi rõ các giá trị:
+Before testing against telemetry, document these values clearly:
 
 ```text
-Datadog organization: organization sẽ điều tra checkout-api
+Datadog organization: organization investigating checkout-api
 SCM provider: GitHub
 SCM instance: github.com
 Repository: example-shop/commerce
-Phạm vi triển khai thử: checkout-api / staging
-Kết quả mong đợi: mở file tại commit của artifact đang chạy
+Pilot scope: checkout-api / staging
+Expected outcome: open file at the running artifact's commit
 ```
 
-Đây là bản mô tả phạm vi do nhóm lập, không phải file cấu hình được Datadog tự đọc. Khi dùng GitHub Enterprise hoặc SCM self-hosted, URL instance và khả năng kết nối phải được xác nhận thêm theo hướng dẫn của provider.
+This is a team scope description, not a config file automatically read by Datadog. With GitHub Enterprise or self-hosted SCM, instance URL and connectivity must also be verified per provider instructions.
 
-### Tách ba loại quyền và dữ liệu
+### Separate Three Layers of Permissions and Data
 
-| Lớp | Cần xác nhận | Không nên dùng làm bằng chứng thay thế |
+| Layer | What to Confirm | What Not to Use as Substitute Evidence |
 | --- | --- | --- |
-| Kết nối của integration/App | App được cài đúng nơi và cho phép tính năng nguồn mã cần thiết | Một repository khác trong cùng organization đã hoạt động |
-| Metadata trên dữ liệu quan sát | Repository và commit của event khớp artifact | App đã kết nối thành công |
-| Truy cập khi người dùng mở mã | Người điều tra có thể truy cập repository và hoàn thành kết nối xem trước nếu được yêu cầu | Người quản trị khác mở được file |
+| Integration/App connection | App installed in right place with needed source-code features enabled | Another repository in the same organization works |
+| Metadata on observability data | Event's repository and commit match artifact | App connected successfully |
+| Access when user opens code | Investigator can access repository and complete preview auth if prompted | Another admin can open the file |
 
-Chọn phạm vi repository và quyền theo chức năng đang thiết lập, theo các yêu cầu được integration hiển thị. Không bật các tính năng tự động nhận xét pull request hoặc hành động trên mã chỉ để kiểm tra một liên kết đọc file.
+Select repository scope and permissions matching the feature being set up, per requirements shown by the integration. Do not enable automated pull request commenting or write actions on code just to test a file-read link.
 
-Đối với code snippets, hướng dẫn Datadog mô tả bước **Connect to preview** và có thể yêu cầu người dùng ủy quyền với SCM trong lần đầu cho repository. Nếu liên kết hoạt động nhưng preview chưa hiện, hãy kiểm tra lớp này trước khi đổi commit metadata. [Cách mở code snippets và context links](https://docs.datadoghq.com/source_code/snippets-and-links/).
+For code snippets, Datadog docs describe a **Connect to preview** step that may require users to authorize with the SCM the first time for a repository. If links work yet previews do not appear, check this layer before changing commit metadata. [How to Open Code Snippets and Context Links](https://docs.datadoghq.com/source_code/snippets-and-links/).
 
-## 4. Đưa metadata của bản build vào ứng dụng
+## 4. Embed Build Metadata into the Application
 
-Bắt đầu từ một service có APM hoạt động và đang nhận span. Nếu chưa có dữ liệu ứng dụng, một kết nối SCM không tự tạo ra trace để điều tra.
+Start from a service with working APM that is actively receiving spans. Without application data, an SCM connection cannot generate traces to investigate on its own.
 
-Với ứng dụng Java, Datadog hỗ trợ các cách như nhúng Git properties trong artifact hoặc cung cấp biến môi trường `DD_GIT_*`. Với Spring Boot, tracer có thể đọc `git.properties` được tạo trong quá trình build theo cấu hình phù hợp. Cần kiểm tra điều kiện phiên bản và mô hình triển khai trong hướng dẫn Java. [Nhúng Git information vào Java build artifacts](https://docs.datadoghq.com/source_code/service-mapping/java/).
+For Java applications, Datadog supports embedding Git properties in artifacts or supplying `DD_GIT_*` environment variables. With Spring Boot, the tracer can read `git.properties` generated during build under compatible config. Check version and deployment model requirements in the Java guide. [Embedding Git Information in Java Build Artifacts](https://docs.datadoghq.com/source_code/service-mapping/java/).
 
-### 4.1. Ví dụ cấp metadata tại runtime
+### 4.1. Example Supplying Metadata at Runtime
 
-Giả sử hệ thống phát hành đã lưu `ARTIFACT_COMMIT_SHA` và `ARTIFACT_REPOSITORY_URL` cùng artifact. Đoạn Bash sau minh họa việc chuyển chúng vào môi trường ứng dụng đã được instrument:
+Suppose the release system stored `ARTIFACT_COMMIT_SHA` and `ARTIFACT_REPOSITORY_URL` with the artifact. The Bash snippet below illustrates passing them into an instrumented application environment:
 
 ```bash
 : "${ARTIFACT_COMMIT_SHA:?Missing commit recorded for this artifact}"
@@ -113,50 +113,50 @@ Giả sử hệ thống phát hành đã lưu `ARTIFACT_COMMIT_SHA` và `ARTIFAC
 export DD_GIT_COMMIT_SHA="$ARTIFACT_COMMIT_SHA"
 export DD_GIT_REPOSITORY_URL="$ARTIFACT_REPOSITORY_URL"
 
-# Khởi chạy ứng dụng bằng entrypoint đã được cấu hình APM của dự án.
+# Launch the application using the project's APM-configured entrypoint.
 ```
 
-Hai biến `ARTIFACT_*` là quy ước của ví dụ, không phải biến mà Datadog tự phát hiện. CI hoặc hệ thống phát hành phải cung cấp chúng từ bản build đang triển khai. Cũng không đặt API key của công cụ CI vào hai biến này; chúng chỉ mang thông tin nguồn mã.
+The two `ARTIFACT_*` variables are conventions of this example, not variables Datadog detects automatically. CI or the release system must supply them from the artifact being deployed. Also do not place a CI tool API key in these two variables; they carry only source code information.
 
-Datadog mô tả `DD_GIT_COMMIT_SHA` và `DD_GIT_REPOSITORY_URL` là cách gắn thông tin tương ứng lên APM spans khi dùng cấu hình hỗ trợ. Phải đưa giá trị build sang môi trường runtime, nơi SDK của ứng dụng đọc được. [Tag telemetry bằng Git environment variables](https://docs.datadoghq.com/source_code/service-mapping/other/).
+Datadog documents `DD_GIT_COMMIT_SHA` and `DD_GIT_REPOSITORY_URL` as ways to attach corresponding info onto APM spans under supported configs. Build values must reach the runtime environment where the application SDK reads them. [Tagging Telemetry with Git Environment Variables](https://docs.datadoghq.com/source_code/service-mapping/other/).
 
-Sau khi triển khai thử, chọn một span mới để kiểm tra thuộc tính thực tế. Chỉ thấy biến trong cấu hình deployment chưa chứng minh tracer đã đọc hoặc metadata đã đi tới Datadog.
+After a pilot deploy, inspect a fresh span to verify actual attributes. Seeing variables in a deployment manifest does not prove the tracer read them or that metadata reached Datadog.
 
-### 4.2. Nhúng metadata vào artifact thay vì suy ra lúc khởi động
+### 4.2. Embed Metadata in the Artifact Instead of Inferring at Startup
 
-Một bản triển khai có thể không chứa Git executable hoặc thư mục `.git`, và điều đó không ngăn nhóm truyền metadata đã ghi ở build. Artifact chỉ cần mang đúng thông tin để cơ chế instrument tương ứng đọc hoặc được hệ thống phát hành cấp lại thông tin đó một cách nhất quán.
+A deployment image may lack the `git` executable or `.git` directory, which does not stop teams from passing build-recorded metadata. The artifact only needs to carry the right info for the instrumentation mechanism to read, or have the release system supply that info consistently.
 
-Có thể thiết kế hợp đồng build như sau:
+A build contract can be designed as:
 
 ```text
-artifact: checkout-api / bản phát hành 2026.11.29.1
+artifact: checkout-api / release 2026.11.29.1
 repository: https://github.com/example-shop/commerce
-commit: hash đầy đủ của commit được build
+commit: full hash of the built commit
 source-subdirectory: services/checkout
-build-identity: định danh build hoặc digest của artifact
+build-identity: build identifier or artifact digest
 ```
 
-Đây là thông tin minh họa trong hồ sơ phát hành, không phải cấu trúc file chung mà mọi SDK Datadog tự đọc. Cách chuyển sang `git.properties`, biến môi trường hoặc cơ chế khác phải theo ngôn ngữ và SDK đã chọn.
+This is illustrative release record info, not a universal file format read automatically by all Datadog SDKs. Mapping into `git.properties`, environment variables, or other mechanisms must follow your chosen language and SDK.
 
-Ưu điểm của hợp đồng này là có thể đối chiếu từ instance → artifact → commit. Nếu image được retag nhưng không được build lại, Git metadata vẫn theo artifact. Nếu mã được build lại từ commit khác nhưng tên image không đổi, hồ sơ phải làm lộ khác biệt đó thay vì dựa vào một tên tag có thể thay đổi.
+The benefit of this contract is tracing instance → artifact → commit. If an image is retagged without rebuilding, Git metadata stays tied to the artifact. If code is rebuilt from a different commit under the same image tag, the record exposes that difference instead of relying on a mutable tag name.
 
-### 4.3. Khi dùng OpenTelemetry SDK
+### 4.3. When Using OpenTelemetry SDKs
 
-Với OpenTelemetry SDK, hướng dẫn Datadog dùng resource attributes `vcs.repository.url.full` và `vcs.ref.head.revision`. Cần xác nhận dữ liệu OpenTelemetry đã tới Datadog và SDK đọc cấu hình resource tương ứng; không giả định biến dành cho Datadog SDK sẽ tự áp dụng cho mọi OpenTelemetry SDK. [Git information với OpenTelemetry SDKs](https://docs.datadoghq.com/source_code/service-mapping/opentelemetry/).
+For OpenTelemetry SDKs, Datadog guides using resource attributes `vcs.repository.url.full` and `vcs.ref.head.revision`. Confirm OpenTelemetry data arrives at Datadog and that the SDK reads the resource configuration; do not assume Datadog SDK variables automatically apply to all OpenTelemetry SDKs. [Git Information with OpenTelemetry SDKs](https://docs.datadoghq.com/source_code/service-mapping/opentelemetry/).
 
-| Cơ chế instrument thực tế | Điểm kiểm tra khi thêm metadata |
+| Actual Instrumentation Mechanism | Checkpoints When Adding Metadata |
 | --- | --- |
-| Datadog SDK | Chọn hướng dẫn của ngôn ngữ và mô hình triển khai |
-| OpenTelemetry SDK | Resource attributes được đưa vào resource thật và đi qua pipeline export |
-| Datadog SDK có sử dụng OpenTelemetry API | Xác định SDK đang thực hiện instrument/export trước khi chọn cấu hình |
+| Datadog SDK | Follow guide for exact language and deployment model |
+| OpenTelemetry SDK | Resource attributes appear in actual resource and pass through export pipeline |
+| Datadog SDK using OpenTelemetry API | Identify which SDK handles instrumentation/export before choosing config |
 
-Ở bước nghiệm thu, nhìn vào telemetry đã nhận và kết quả điều hướng. Việc manifest có một khóa cấu hình là đầu vào, còn span có metadata đúng và liên kết hoạt động mới là bằng chứng của luồng dữ liệu.
+At acceptance, inspect received telemetry and navigation results. Having a config key in a manifest is an input; a span carrying right metadata and a working link is proof of the data flow.
 
-## 5. Đồng bộ Git metadata trong CI khi cần
+## 5. Sync Git Metadata in CI When Needed
 
-Ngoài gắn metadata lên span, một số luồng thiết lập cần đồng bộ thông tin repository và file để tạo liên kết. Datadog mô tả `datadog-ci git-metadata upload` như một lựa chọn cho đường tích hợp thủ công; dữ liệu gồm URL repository, SHA và danh sách đường dẫn file được Git theo dõi. Cần thực hiện cho commit cần đồng bộ. [Đường tích hợp metadata thủ công](https://docs.datadoghq.com/source_code/source-code-management/).
+Besides tagging spans, some setups require syncing repository and file metadata to build links. Datadog describes `datadog-ci git-metadata upload` as an option for manual integration paths; uploaded data includes repository URL, SHA, and Git-tracked file paths. Run this for the commit needing synchronization. [Manual Metadata Integration Path](https://docs.datadoghq.com/source_code/source-code-management/).
 
-Ví dụ dưới dùng CLI đã được cài trong môi trường CI, Git có trong PATH và lệnh chạy tại checkout cần báo cáo. `DD_API_KEY` phải được CI cấp từ secret; site minh họa cần đổi theo organization đích.
+The example below assumes the CLI is installed in CI, Git is on `PATH`, and the command runs in the checkout to report. `DD_API_KEY` must be injected by CI from secrets; change the illustrative site to match your target organization.
 
 ```bash
 export DD_SITE=datadoghq.com
@@ -167,30 +167,30 @@ datadog-ci git-metadata upload \
   --repository-url https://github.com/example-shop/commerce
 ```
 
-Theo tài liệu CLI, `--repository-url` cho phép thay URL suy ra từ remote. Công cụ cần chạy trong repository Git và dùng `DD_API_KEY` cùng cấu hình site phù hợp. [Lệnh git-metadata của datadog-ci](https://github.com/DataDog/datadog-ci/blob/master/packages/base/src/commands/git-metadata/README.md).
+Per CLI docs, `--repository-url` overrides the URL inferred from the remote. The tool must run inside a Git repository using `DD_API_KEY` and proper site config. [datadog-ci git-metadata Command](https://github.com/DataDog/datadog-ci/blob/master/packages/base/src/commands/git-metadata/README.md).
 
-Dùng URL chuẩn, không kèm thông tin xác thực. Trong monorepo, URL này vẫn là repository `commerce`, không phải đường dẫn trình duyệt tới riêng `services/checkout`. Thư mục service là phần đường dẫn mã bên trong repository.
+Use the canonical URL without embedded credentials. In a monorepo, this URL remains the `commerce` repository, not a browser path pointing specifically to `services/checkout`. The service directory is part of the code path inside the repository.
 
-Cần phân biệt các kết quả của bước CI:
+Distinguish outcomes of the CI step:
 
-| Kết quả đã xác nhận | Điều chưa tự được xác nhận |
+| Confirmed Outcome | What Is Not Automatically Confirmed |
 | --- | --- |
-| CLI đã đồng bộ metadata của checkout | Artifact triển khai có cùng commit |
-| Runtime có Git tags đúng | Người dùng có quyền mở repository riêng tư |
-| Kết nối SCM đọc được repository | Stack frame chứa đủ vị trí file/dòng |
-| Liên kết mở được file | File được mở đúng revision và dòng tương ứng |
+| CLI synced checkout metadata | Deployed artifact has the same commit |
+| Runtime has accurate Git tags | User has permission to open private repository |
+| SCM connection reads repository | Stack frame includes full file/line location |
+| Link opens a file | File opens at the exact revision and matching line |
 
-Không biến upload metadata thành bước thay thế cấu hình APM. Nếu ứng dụng vẫn gửi SHA sai, đồng bộ đúng commit ở CI cũng không sửa được danh tính trên telemetry mới.
+Do not turn metadata upload into a substitute for APM configuration. If the application still emits the wrong SHA, syncing the right commit in CI will not fix identities on fresh telemetry.
 
-### Giữ đúng ngữ cảnh checkout
+### Keep the Right Checkout Context
 
-Trước bước đồng bộ, xác nhận checkout là commit của artifact sẽ build hoặc đã build. Tránh chạy lệnh từ một repository công cụ ở job phát hành rồi báo metadata đó cho ứng dụng khác.
+Before syncing, confirm the checkout matches the commit of the artifact to be built or already built. Avoid running the command from a tooling repository in a release job and attributing that metadata to a different application.
 
-Với shallow clone, checkout đặc biệt hoặc provider chưa được hỗ trợ đầy đủ, hãy kiểm tra giới hạn công cụ và dữ liệu nó báo cáo. Không coi việc lệnh kết thúc không lỗi là bằng chứng mọi commit lịch sử đều đã có trong Datadog. Chọn một commit và file cụ thể để đối chiếu với telemetry của bản tương ứng.
+With shallow clones, special checkouts, or partially supported providers, check tool limitations and reported data. Do not treat a zero exit code as proof every historical commit is present in Datadog. Pick a specific commit and file to cross-check against telemetry of the corresponding build.
 
-## 6. Ánh xạ vị trí mã, đặc biệt trong monorepo
+## 6. Map Code Locations, Especially in Monorepos
 
-Ngay cả khi repository và commit đều đúng, đường dẫn vẫn có thể không khớp. Ví dụ repository minh họa có cấu trúc:
+Even when repository and commit are right, paths can still mismatch. Suppose the illustrative repository has this layout:
 
 ```text
 commerce/
@@ -203,35 +203,35 @@ commerce/
     src/checkout/CouponPanel.tsx
 ```
 
-Tên `CouponPolicy.java` xuất hiện ở hai service. Một stack frame chỉ có tên file mà không đủ ngữ cảnh không cho phép người điều tra tự chọn ngẫu nhiên. Cần đối chiếu package, service, đường dẫn trong repository và commit của bản build.
+`CouponPolicy.java` appears in two services. A stack frame containing only a filename without sufficient context does not let investigators pick randomly. Cross-check package, service, repository path, and the build's commit.
 
-Trong môi trường build, đường dẫn có thể là:
+In the build environment, the path might be:
 
 ```text
 /work/agent/job-42/commerce/services/checkout/src/main/java/...
 ```
 
-Trong repository, đường dẫn cần tìm bắt đầu từ thư mục được Git theo dõi:
+In the repository, the path to resolve starts from the Git-tracked root:
 
 ```text
 services/checkout/src/main/java/com/example/shop/CouponPolicy.java
 ```
 
-Đường dẫn workspace của runner không phải URL SCM. Tương tự, vị trí file bên trong image không nhất thiết giống cấu trúc nguồn ở repository. Đây là lý do cần kiểm tra liên kết thực tế thay vì chỉ so sánh tên file.
+A runner workspace path is not an SCM URL. Similarly, file placement inside an image does not necessarily match repository source layout. That is why actual links must be tested rather than comparing filenames alone.
 
-Một lần nghiệm thu nên có file đã đổi tên giữa hai commit. Ví dụ ở A file là `CouponPolicy.java`, ở B chuyển thành `CouponValidator.java`. Nếu lỗi từ A mở được file cũ tại A, liên kết đang phản ánh lịch sử đúng. Nếu nó cố mở tên mới ở B, cần xem lại revision được chọn.
+One acceptance check should include a file renamed between two commits. For instance, at A the file is `CouponPolicy.java`, and at B it becomes `CouponValidator.java`. If an error from A opens the old file at A, the link accurately reflects history. If it tries to open the new name at B, recheck which revision was selected.
 
-### Mã được sinh hoặc biến đổi
+### Generated or Transformed Code
 
-Không phải mọi frame đều trỏ thẳng về một file nguồn do nhóm viết. Code generation, transpilation và minification tạo thêm một lớp ánh xạ. Cần nhận diện loại artifact và dữ liệu hỗ trợ tương ứng trước khi quy lỗi cho SCM integration.
+Not every frame points straight to a hand-written source file. Code generation, transpilation, and minification add a mapping layer. Identify artifact type and supporting data before blaming the SCM integration.
 
-Với Node.js được transpile, hướng dẫn Datadog yêu cầu tạo và phát hành source maps cùng ứng dụng, đồng thời dùng `--enable-source-maps` khi chạy Node.js để code links và snippets hoạt động. [Source mapping cho Node.js](https://docs.datadoghq.com/source_code/service-mapping/nodejs/).
+For transpiled Node.js, Datadog docs require generating and shipping source maps with the app and running Node.js with `--enable-source-maps` for code links and snippets to work. [Source Mapping for Node.js](https://docs.datadoghq.com/source_code/service-mapping/nodejs/).
 
-Với mã thư viện bên ngoài, repository và commit của ứng dụng có thể không chứa file ở frame đó. Hãy bắt đầu từ một frame thuộc mã ứng dụng mà nhóm kiểm soát; việc frame của dependency không mở trong repository ứng dụng chưa chứng minh kết nối toàn bộ bị hỏng.
+For third-party library code, the application's repository and commit will not contain files from those frames. Start from a frame belonging to application code controlled by your team; a dependency frame failing to open in the app repository does not prove the whole integration is broken.
 
-## 7. Điều tra một lỗi từ telemetry đến dòng mã
+## 7. Investigate an Error from Telemetry to Line of Code
 
-Giả sử ở staging xuất hiện lỗi minh họa:
+Suppose staging exhibits this illustrative error:
 
 ```text
 IllegalArgumentException: Coupon rule is incomplete
@@ -239,187 +239,187 @@ IllegalArgumentException: Coupon rule is incomplete
   at com.example.shop.CheckoutService.create(CheckoutService.java:132)
 ```
 
-Trước khi đọc dòng 84, khoanh vùng dữ liệu: `service=checkout-api`, môi trường staging, khoảng thời gian sau phát hành và phiên bản đang kiểm tra. Mở một lỗi hoặc trace cụ thể; không suy ra mọi event trong một nhóm đều cùng artifact khi đang có nhiều phiên bản.
+Before reading line 84, scope the data: `service=checkout-api`, staging environment, post-release time window, and the version under review. Open a specific error or trace; do not assume all events in a group come from the same artifact when multiple versions are live.
 
-Error Tracking nhóm các lỗi tương tự thành issue dựa trên fingerprint từ những thuộc tính như loại lỗi, thông điệp hoặc stack trace. Vì vậy, khi kiểm tra revision, chọn event đại diện cần điều tra trong issue thay vì chỉ đọc tiêu đề tổng hợp. [Error Tracking Explorer](https://docs.datadoghq.com/error_tracking/explorer/).
+Error Tracking groups similar errors into issues using fingerprints derived from attributes such as error type, message, or stack trace. Therefore, when checking revisions, pick a representative event inside the issue rather than reading only the aggregate title. [Error Tracking Explorer](https://docs.datadoghq.com/error_tracking/explorer/).
 
-Quy trình cho ví dụ:
+Workflow for this example:
 
-1. Chọn một event có lỗi từ instance đang chạy artifact A.
-2. Kiểm tra Git metadata trên dữ liệu liên quan, đối chiếu với hồ sơ phát hành A.
-3. Chọn frame `CouponPolicy.evaluate` thuộc service cần điều tra.
-4. Dùng liên kết file hoặc preview mà giao diện cung cấp.
-5. Khi mở SCM, xác nhận URL hoặc trình chọn revision đang ở commit A.
-6. Đọc điều kiện ở dòng liên quan và các dòng xung quanh, rồi quay lại telemetry để kiểm tra giả thuyết.
+1. Pick an error event from an instance running artifact A.
+2. Inspect Git metadata on that data, cross-checking against release record A.
+3. Select the `CouponPolicy.evaluate` frame belonging to the service under investigation.
+4. Use the file link or inline preview offered by the UI.
+5. When opening the SCM, verify the URL or revision picker sits on commit A.
+6. Read conditions at the target line and surrounding lines, then return to telemetry to test hypotheses.
 
-Ở bước cuối, liên kết đến mã giúp định hướng nhưng không tự chứng minh nguyên nhân. Ví dụ dòng ném exception có thể là nơi phát hiện dữ liệu thiếu, trong khi nguồn dữ liệu sai đến từ dependency hoặc cấu hình. Cần kết hợp trace, log và ngữ cảnh request phù hợp để phân biệt.
+In the last step, the code link orients you but does not prove root cause on its own. For instance, the line throwing an exception might merely detect missing data, while bad data originates from a dependency or config. Combine traces, logs, and request context to distinguish them.
 
-### Dùng file, commit và blame đúng mục đích
+### Use Files, Commits, and Blame Appropriately
 
-| Thao tác | Dùng để làm gì | Giới hạn suy luận |
+| Action | Used For | Inference Boundary |
 | --- | --- | --- |
-| Xem file tại revision | Đọc logic thực tế của bản phát hành | Không cho biết dữ liệu đầu vào trong request lỗi |
-| Xem commit | Hiểu thay đổi trong một lần sửa | Thay đổi gần thời điểm lỗi chưa đủ chứng minh quan hệ nhân quả |
-| Xem Git blame | Xem lịch sử dòng mã | Người sửa dòng gần nhất chưa chắc là người tạo nguyên nhân lỗi |
-| Xem đoạn mã trong Datadog | Đọc nhanh ngữ cảnh mà không chuyển trang | Khi cần hiểu luồng rộng hơn, vẫn phải đọc thêm mã liên quan |
+| View file at revision | Reading actual release logic | Does not show input data in the failing request |
+| View commit | Understanding changes in a fix | A change near the error timestamp does not prove causation |
+| View Git blame | Viewing line history | Last person to touch a line is not necessarily the bug author |
+| View code snippet in Datadog | Quickly reading context without switching tabs | For broader flow comprehension, still read surrounding code |
 
-Giữ đường điều tra dựa trên bằng chứng: event nào, artifact nào, commit nào, frame nào và giả thuyết nào đã được kiểm tra. Điều này giúp người khác tiếp tục mà không phải bắt đầu lại từ một ảnh chụp lỗi thiếu revision.
+Keep the investigation trail evidence-based: which event, which artifact, which commit, which frame, and which hypotheses were checked. This lets others pick up without restarting from a revision-less error screenshot.
 
-## 8. Áp dụng cho profile, test và lỗi frontend
+## 8. Apply to Profiles, Tests, and Frontend Errors
 
-Các sản phẩm có thể dùng cùng thông tin nguồn mã nhưng vẫn cần dữ liệu riêng để xác định vị trí. Không lấy việc một link trong APM hoạt động làm bằng chứng mọi loại dữ liệu đã được cấu hình đầy đủ.
+Different products can share source code info while still requiring their own data to locate positions. Do not treat a working APM link as proof all data types are configured.
 
-### 8.1. Từ profile đến hàm cần đọc
+### 8.1. From Profile to Target Function
 
-Trong Continuous Profiler, chọn service, env, version và khoảng thời gian phù hợp trước khi đọc flame graph. Flame graph cho biết phân bố công việc theo các frame; cách đọc phụ thuộc loại profile đang xét. [Tìm và xem profile](https://docs.datadoghq.com/profiler/profile_visualizations/).
+In Continuous Profiler, pick the right service, env, version, and time range before reading a flame graph. A flame graph shows work distribution across frames; reading it depends on the profile type. [Find and View Profiles](https://docs.datadoghq.com/profiler/profile_visualizations/).
 
-Ví dụ CPU profile cho thấy `CouponPolicy.evaluate` chiếm phần đáng chú ý sau phát hành A. Khi mở mã, kiểm tra revision A và vòng lặp liên quan trước khi so sánh với B. Nếu production còn hai phiên bản, một profile của instance A không đại diện cho mã ở B.
+Suppose a CPU profile shows `CouponPolicy.evaluate` taking a notable share after release A. When opening code, inspect revision A and the relevant loop before comparing with B. If production still runs two versions, a profile from instance A does not represent code in B.
 
-Việc frame rộng trên profile không tự chứng minh cần sửa ngay hàm đó. Có thể số request đã tăng hoặc phân bố đầu vào khác trước. Liên kết mã giúp tìm đúng chỗ để đặt giả thuyết; metrics về lưu lượng, latency và dữ liệu profile cung cấp bằng chứng để đánh giá giả thuyết.
+A wide frame on a profile does not automatically prove that function needs immediate rewriting. Request volume may have risen or input distribution shifted. The code link finds the right place to form hypotheses; throughput, latency metrics, and profile data provide evidence to evaluate them.
 
-### 8.2. Từ test thất bại đến mã đã kiểm thử
+### 8.2. From Failed Test to Tested Code
 
-Datadog hỗ trợ điều hướng từ failed test run sang repository thông qua thông tin và vị trí có trong dữ liệu kiểm thử. Trong Test Optimization, bắt đầu từ **Test Runs**, chọn một thực thi lỗi rồi dùng preview hoặc context link trên frame phù hợp. [Context links cho Test Optimization](https://docs.datadoghq.com/source_code/snippets-and-links/).
+Datadog supports navigating from failed test runs to the repository using info and locations present in test data. In Test Optimization, start from **Test Runs**, pick a failed execution, and use the preview or context link on a matching frame. [Context Links for Test Optimization](https://docs.datadoghq.com/source_code/snippets-and-links/).
 
-Commit của test run có thể khác commit đang chạy ở production. Ví dụ pull request B đang được kiểm thử trong khi production vẫn là A. Người điều tra phải giữ rõ câu hỏi: “test ở B lỗi do đâu?” hay “request ở A lỗi do đâu?”. Mở cùng tên file nhưng ở hai revision là hành vi đúng với hai câu hỏi đó.
+A test run's commit can differ from production's running commit. For example, pull request B is under test while production remains on A. Investigators must keep the question clear: "why is test on B failing?" vs. "why is request on A failing?". Opening the same filename at two different revisions is right for those two questions.
 
-Nếu chỉ có tên test và kết quả pass/fail mà không có frame hoặc vị trí nguồn tương ứng, không tự suy ra Datadog có thể mở đúng dòng của test. Cần kiểm tra dữ liệu do test framework và đường thu thập thực tế cung cấp.
+If only test names and pass/fail statuses exist without frames or source locations, do not assume Datadog can jump to the exact test line. Check what data the test framework and actual collection path supply.
 
-### 8.3. Với lỗi frontend đã minify
+### 8.3. For Minified Frontend Errors
 
-Source maps giúp chuyển vị trí trong bundle JavaScript đã minify về mã gốc. Hướng dẫn Datadog phân biệt cách ghép bằng Debug ID với cách ghép bằng service/version; repository metadata được thu thập khi uploader chạy trong Git working directory phù hợp. Cần dùng source map của đúng artifact phát hành. [Tải JavaScript source maps](https://docs.datadoghq.com/real_user_monitoring/guide/upload-javascript-source-maps/).
+Source maps translate locations in a minified JavaScript bundle back to original source code. Datadog docs distinguish matching via Debug ID from matching via service/version; repository metadata is collected when the uploader runs inside the right Git working directory. Always use source maps from the exact release artifact. [Uploading JavaScript Source Maps](https://docs.datadoghq.com/real_user_monitoring/guide/upload-javascript-source-maps/).
 
-Trong ví dụ, browser báo lỗi ở `checkout.abc123.min.js`. Repository có `web/src/checkout/CouponPanel.tsx`. Chỉ thêm URL repository chưa đủ biến một vị trí trong bundle thành dòng TypeScript tương ứng; cần có lớp ánh xạ của bản build đó.
+In the example, the browser reports an error in `checkout.abc123.min.js`. The repository holds `web/src/checkout/CouponPanel.tsx`. Adding a repository URL alone cannot map a bundle offset to a TypeScript line; the mapping layer from that exact build is needed.
 
-Khi nghiệm thu frontend, tách hai câu hỏi:
+When validating frontend, split two questions:
 
-1. Stack trace đã được đưa về file nguồn và dòng đọc được chưa?
-2. Link của file nguồn đó có mở đúng repository và revision chưa?
+1. Did the stack trace resolve back to a readable source file and line?
+2. Does that source file's link open the right repository and revision?
 
-Câu thứ nhất thất bại thì kiểm tra source map và cách ghép artifact. Câu thứ hai thất bại thì kiểm tra Git metadata, đường dẫn và quyền SCM. Đổi quyền repository không sửa được source map của một bundle khác.
+If the first fails, inspect source maps and artifact matching. If the second fails, inspect Git metadata, paths, and SCM permissions. Changing repository permissions will not fix a mismatched bundle source map.
 
-### 8.4. Với log và metric
+### 8.4. For Logs and Metrics
 
-Một log có stack trace có thể là bằng chứng để bắt đầu điều tra, nhưng không nên giả định mọi chuỗi có `File.java:84` đều tự có liên kết nguồn mã. Hãy kiểm tra khả năng của sản phẩm đang dùng và dữ liệu đi kèm. Nếu log liên kết tới trace đã có metadata đúng, có thể theo đường đó để tiếp tục.
+A log containing a stack trace can start an investigation, yet do not assume every string containing `File.java:84` automatically gets source links. Check your product's capabilities and attached data. If a log links to a trace that already has accurate metadata, follow that path to continue.
 
-Một metric tổng hợp như tỷ lệ lỗi theo service thường giúp phát hiện vấn đề, còn dữ liệu chi tiết giúp định vị mã. Không cần thêm hash Git vào mọi metric chỉ để có thể mở repository. Nên giữ Git metadata ở nơi phục vụ điều tra và cân nhắc nhu cầu gom nhóm khi thiết kế các chiều dữ liệu.
+An aggregate metric like service error rate helps detect issues, while detailed data locates code. You do not need to add Git hashes to every metric just to open the repository. Keep Git metadata where it serves investigation and weigh cardinality needs when designing data dimensions.
 
-## 9. Tình huống: liên kết mở được nhưng đưa tới sai bản mã
+## 9. Scenario: Links Open, Yet Lead to the Wrong Code Version
 
-Nhóm triển khai `checkout-api` theo hai giai đoạn:
+The team deploys `checkout-api` in two stages:
 
-| Thời điểm | Hoạt động | Trạng thái nguồn và runtime |
+| Time | Activity | Source and Runtime State |
 | --- | --- | --- |
-| 09:00 | Build artifact A | Tạo từ commit A |
-| 09:10 | Deploy một phần artifact A | Các instance mới chạy A |
-| 09:12 | Merge thêm thay đổi B | `main` chuyển sang B |
-| 09:15 | Có lỗi coupon | Event đến từ một instance A |
-| 09:20 | Người điều tra mở file trên `main` | File hiện tại đã là mã B |
+| 09:00 | Build artifact A | Built from commit A |
+| 09:10 | Partial deploy of artifact A | New instances run A |
+| 09:12 | Additional change B merged | `main` advances to B |
+| 09:15 | Coupon error occurs | Event comes from an A instance |
+| 09:20 | Investigator opens file on `main` | Current file is already code B |
 
-Tại 09:20, dòng 84 ở B có thể khác dòng gây lỗi ở A. Nếu người điều tra chỉ nhìn tên file và kết luận “dòng này không thể ném lỗi”, họ đang kiểm tra sai phiên bản.
+At 09:20, line 84 in B may differ from the failing line in A. If the investigator looks only at the filename and concludes "this line cannot throw", they are inspecting the wrong version.
 
-Cách xác minh có thể thực hiện theo chuỗi:
+Verification can follow this sequence:
 
-1. Lấy một event ở 09:15 và xác định instance, version cùng phạm vi triển khai.
-2. Đối chiếu artifact của instance đó với hồ sơ phát hành A.
-3. Kiểm tra event/spans có `git.commit.sha` là A hay không.
-4. Mở context link và kiểm tra revision ở SCM.
-5. So sánh dòng mã tại A với stack frame; chỉ sau đó đọc thay đổi ở B nếu cần đánh giá khả năng khắc phục.
+1. Take an event from 09:15 and identify instance, version, and rollout scope.
+2. Cross-check that instance's artifact against release record A.
+3. Verify whether the event/spans carry `git.commit.sha` equal to A.
+4. Open the context link and verify the revision in the SCM.
+5. Compare code lines at A with the stack frame; only afterward read changes in B if evaluating fixes.
 
-Có hai kết quả điều tra khác nhau:
+There are two distinct investigation outcomes:
 
-- **Metadata trên event là B:** lỗi nằm trước bước điều hướng, thường cần xem lại cách runtime nhận thông tin build hoặc việc gán metadata dùng chung cho service.
-- **Metadata trên event là A nhưng link mở B:** cần kiểm tra cách liên kết được tạo, revision và hành vi khi mở SCM; không đổi event thành B để làm nó khớp trang đang mở.
+- **Metadata on the event is B:** the bug sits before navigation, usually requiring a look at how runtime receives build info or shared metadata assignment on the service.
+- **Metadata on the event is A, yet link opens B:** inspect how the link is constructed, revision handling, and SCM opening behavior; do not rewrite the event to B to make it match the open page.
 
-Tiếp theo, nhóm rollback về một artifact trước A. Một lần kiểm tra mới cần cho thấy telemetry của artifact rollback dẫn về commit tương ứng. Nếu metadata vẫn là A, hệ thống đang gắn commit theo lần deploy gần nhất chứ chưa theo artifact thực tế.
+Next, the team rolls back to an artifact prior to A. A fresh check must show telemetry from the rolled-back artifact points to its corresponding commit. If metadata still says A, the system is tagging commits from the latest deploy rather than the actual artifact.
 
-Bài học vận hành ở đây là bảo toàn lịch sử. Dữ liệu cũ tiếp tục nói về mã cũ; một thay đổi mới trong repository không được làm các event trước đó trông như phát sinh từ mã mới.
+The operational lesson here is preserving history. Old data continues to describe old code; a new change in the repository must not make earlier events appear to originate from new code.
 
-## 10. Khoanh vùng khi link hoặc preview chưa hoạt động
+## 10. Isolate Issues When Links or Previews Do Not Work Yet
 
-Thay vì cài lại integration từ đầu, hãy xác định phần nào trong chuỗi đã có bằng chứng đúng.
+Instead of reinstalling the integration from scratch, check which link in the chain already has valid evidence.
 
-| Hiện tượng | Kiểm tra đầu tiên | Hướng điều tra tiếp |
+| Symptom | First Check | Next Investigation Step |
 | --- | --- | --- |
-| Không có telemetry để mở | Service, env, thời gian và instrument ứng dụng | Giải quyết đường nhận dữ liệu trước phần source code |
-| Telemetry có nhưng thiếu Git metadata | Cấu hình build/runtime và SDK thực tế | Xác nhận giá trị theo artifact được đưa tới process |
-| Có repository nhưng SHA sai | Hồ sơ build và lần deploy/rollback | Tìm nơi lấy SHA mới nhất thay cho SHA artifact |
-| Git metadata đúng nhưng không mở được repository | Provider, instance, repository được integration bao phủ | Kiểm tra truy cập người dùng và kết nối SCM |
-| Link mở repository nhưng không đúng file | Đường dẫn tại commit đã chọn | Xem monorepo, workspace prefix, rename hoặc mã được sinh |
-| Link mở file đúng nhưng dòng không khớp | Revision của file và dữ liệu vị trí | Kiểm tra artifact, source map/debug information nếu cần |
-| Context link hoạt động nhưng preview chưa hiện | Kết nối xem trước và khả năng truy cập | Không tự đổi Git metadata đang đúng |
-| Một service hoạt động, service khác không | Cấu hình riêng của từng artifact/SDK | Không suy rộng từ cùng organization hoặc cùng repository |
-| Lỗi frontend vẫn chỉ hiện bundle minify | Cách ghép source map với artifact | Kiểm tra lớp ánh xạ trước lớp SCM |
-| Chỉ lỗi ở frame thư viện ngoài | Frame thuộc ứng dụng hay dependency | Chọn đúng repository và phạm vi mã có thể đối chiếu |
+| No telemetry to open | Service, env, time range, and app instrumentation | Fix data ingestion before source code integration |
+| Telemetry exists without Git metadata | Actual build/runtime config and SDK | Confirm values per artifact reach the process |
+| Repository exists but SHA is wrong | Build record and deploy/rollback job | Find where latest SHA replaced artifact SHA |
+| Git metadata right yet cannot open repository | Provider, instance, repositories covered by integration | Check user access and SCM connection |
+| Link opens repository but wrong file | Path at selected commit | Check monorepo, workspace prefix, renames, or generated code |
+| Link opens right file but line mismatches | File revision and location data | Check artifact, source maps/debug info if needed |
+| Context link works but preview fails to show | Preview connection and access | Do not alter accurate Git metadata |
+| One service works, another fails | Per-artifact/SDK configuration | Do not generalize from same org or same repository |
+| Frontend errors still show minified bundle | Source map matching against artifact | Check mapping layer before SCM layer |
+| Errors only in third-party library frames | Application vs. dependency frame | Pick right repository and inspectable code scope |
 
-Một cách kiểm tra hữu ích là mở file thủ công tại chính hash mà telemetry báo, bằng tài khoản có quyền đọc. Nếu tại commit đó file không tồn tại, cần tìm hiểu metadata hoặc đường dẫn trước khi nghi ngờ preview. Nếu file tồn tại và mở thủ công được, tiếp tục kiểm tra kết nối SCM và điều hướng trong Datadog.
+A practical check is opening the file manually at the exact hash reported by telemetry using an account with read access. If the file does not exist at that commit, investigate metadata or paths before suspecting previews. If the file exists and opens manually, proceed to check SCM connection and Datadog navigation.
 
-Đừng sửa triệu chứng bằng cách thay mọi link về nhánh `main`. Cách đó có thể làm đường dẫn hết báo lỗi khi file mới xuất hiện, nhưng đánh mất ý nghĩa phiên bản của event lịch sử.
+Do not treat the symptom by pointing all links to `main`. That might silence path errors when a new file exists, while destroying historical version meaning.
 
-Khi cần phối hợp xử lý, chuẩn bị một bộ bằng chứng nhỏ:
+When coordinating troubleshooting, prepare a small evidence bundle:
 
 ```text
-Datadog: organization, service, env, event hoặc trace cần kiểm tra
-Artifact: định danh và commit được hồ sơ phát hành ghi nhận
-Metadata: repository và SHA thực tế trên telemetry
-Vị trí: frame, file và dòng đang được mở
-Kết quả: URL đích/revision, link hoạt động hay lỗi truy cập
-Phạm vi: một instance, một service hay nhiều repository
+Datadog: organization, service, env, event or trace to check
+Artifact: identifier and commit recorded in release ledger
+Metadata: actual repository and SHA on telemetry
+Location: frame, file, and line being opened
+Outcome: destination URL/revision, working link or access error
+Scope: one instance, one service, or multiple repositories
 ```
 
-Không đưa API key, token SCM hoặc dữ liệu request không cần thiết vào ghi chép. Dữ liệu nhận diện phiên bản và vị trí thường đủ để khoanh vùng lỗi liên kết.
+Do not include API keys, SCM tokens, or unnecessary request data in notes. Version and location identifiers are usually enough to isolate link errors.
 
-## 11. Bài thực hành: kiểm tra hai revision và một lần rollback
+## 11. Exercise: Test Two Revisions and One Rollback
 
-Dùng một ứng dụng thực hành đã có APM, repository do bạn quản lý và một môi trường riêng để thử. Chọn một hàm nhỏ có thể tạo lỗi kiểm soát được, chẳng hạn kiểm tra coupon thiếu trường bắt buộc.
+Use a practice application with APM, a repository you control, and an isolated test environment. Pick a small function capable of producing a controlled error, such as checking a coupon missing a required field.
 
-### Chuẩn bị
+### Preparation
 
-1. Chọn commit A có file và dòng dễ xác định; ghi hash đầy đủ vào hồ sơ artifact A.
-2. Tạo commit B có thay đổi vị trí hoặc tên hàm nhưng vẫn giữ một tình huống kiểm tra tương đương; tạo artifact B.
-3. Kết nối repository và cấu hình metadata theo cơ chế SDK đang dùng.
-4. Xác định đường kiểm tra bằng event cụ thể, không bằng tổng số lỗi trên dashboard.
+1. Pick commit A with an easily identifiable file and line; record full hash in artifact A's record.
+2. Create commit B changing the function's line or name while keeping an equivalent test case; build artifact B.
+3. Connect the repository and configure metadata per your SDK mechanism.
+4. Define verification via concrete events, not dashboard aggregate error counts.
 
-### Thực hiện và đối chiếu
+### Execution and Reconciliation
 
-| Bước | Thao tác trong môi trường thực hành | Kết quả cần xác nhận |
+| Step | Action in Practice Environment | Result to Confirm |
 | --- | --- | --- |
-| 1 | Chạy A và tạo lỗi mẫu | Event chứa metadata của A |
-| 2 | Mở mã từ frame của event A | Đúng repository, file và commit A |
-| 3 | Chạy B và tạo lỗi mẫu | Event mới chứa metadata của B |
-| 4 | Mở lại event A | Vẫn dẫn về A dù repository đã có B |
-| 5 | Mở event B | Dẫn về vị trí tương ứng ở B |
-| 6 | Rollback về A và tạo event mới | Metadata mới phản ánh artifact A đã rollback |
-| 7 | Kiểm tra bằng người dùng phù hợp | Phân biệt truy cập SCM với độ đúng của metadata |
+| 1 | Run A and trigger sample error | Event carries metadata of A |
+| 2 | Open code from event A's frame | Exact repository, file, and commit A |
+| 3 | Run B and trigger sample error | New event carries metadata of B |
+| 4 | Reopen event A | Still leads to A even though repo has B |
+| 5 | Open event B | Leads to matching location in B |
+| 6 | Rollback to A and trigger new event | New metadata reflects rolled-back artifact A |
+| 7 | Check with appropriate user account | Separate SCM access from metadata accuracy |
 
-Trong mỗi bước, lưu hash từ hồ sơ artifact, Git tags thực tế và revision ở trang đích. Nếu ba giá trị không khớp, ghi lại điểm bắt đầu sai trong chuỗi; không thay đổi nhiều lớp cùng lúc.
+At each step, save the hash from the artifact record, actual Git tags, and revision at the destination page. If the three values diverge, record where in the chain the mismatch begins; do not change multiple layers at once.
 
-Có thể mở rộng với một file đổi tên hoặc service khác trong monorepo để kiểm tra đường dẫn. Với frontend, bổ sung một bài đối chiếu bundle/source map riêng trước khi kết luận liên kết TypeScript hoạt động.
+You can extend with a renamed file or another service in a monorepo to check paths. For frontend, add a separate bundle/source map check before concluding TypeScript links work.
 
-Thực hành đạt yêu cầu khi người khác có thể chọn một event bất kỳ trong tập mẫu và xác định đúng mã của artifact đã tạo ra nó. Một liên kết mở được repository nhưng luôn đưa về bản mới nhất chưa đáp ứng mục tiêu này.
+The exercise succeeds when someone else can pick any event in the sample set and locate the exact code of the artifact that produced it. A link that opens the repository but always lands on the latest build does not meet this goal.
 
-## 12. Duy trì liên kết trong quy trình phát hành
+## 12. Maintain Links Throughout the Release Process
 
-Source Code Integration cần được giữ cùng quy trình build và deploy. Khi đổi image nền, plugin build, SDK, đường dẫn repository hoặc cơ chế phát hành, hãy kiểm tra metadata của một bản thử trước khi mở rộng.
+Source Code Integration must be maintained alongside build and deploy pipelines. When changing base images, build plugins, SDKs, repository paths, or release tooling, verify metadata on a test build before expanding.
 
-Có thể phân công trách nhiệm như sau:
+Responsibilities can be divided as:
 
-| Phần việc | Người hoặc nhóm cần sở hữu |
+| Task | Person or Team Who Should Own It |
 | --- | --- |
-| Ghi repository và commit của artifact | Nhóm xây quy trình build |
-| Bảo toàn metadata qua deploy/rollback | Nhóm quản lý phát hành hoặc nền tảng |
-| Kết nối SCM và phạm vi repository | Người quản lý integration tương ứng |
-| Kiểm tra frame, source maps hoặc vị trí mã | Nhóm sở hữu ứng dụng |
-| Đối chiếu từ telemetry tới mã khi điều tra | Nhóm vận hành và phát triển service |
+| Recording artifact repository and commit | Build pipeline team |
+| Preserving metadata across deploy/rollback | Release engineering or platform team |
+| SCM connection and repository scope | Integration administrator |
+| Checking frames, source maps, or code locations | Application owning team |
+| Navigating from telemetry to code in investigations | Service operations and development teams |
 
-Khi bàn giao, xác nhận các điều kiện:
+At handover, confirm these criteria:
 
-- Một telemetry mẫu đã được tìm thấy trong đúng service, env và version.
-- Repository và commit trên dữ liệu khớp artifact thực tế.
-- File/dòng tại revision đó giải thích được vị trí của frame.
-- Context link mở đúng revision; preview được kiểm tra riêng nếu sử dụng.
-- Hai phiên bản và rollback không dùng nhầm metadata chung.
-- Monorepo hoặc mã biến đổi có đường ánh xạ đã được kiểm chứng trong phạm vi áp dụng.
-- Các lớp quyền truy cập và người sở hữu cấu hình đã rõ ràng.
+- Sample telemetry was found under the right service, env, and version.
+- Repository and commit on data match the actual artifact.
+- File/line at that revision explains the frame location.
+- Context link opens the right revision; preview checked separately if used.
+- Two versions and a rollback do not accidentally share metadata.
+- Monorepo or transformed code has verified mapping paths within scope.
+- Access permission layers and config owners are clear.
 
-Khi các điều kiện này được giữ, trace, lỗi, profile hoặc test trở thành điểm bắt đầu có ngữ cảnh để đọc mã. Người điều tra có thể tập trung vào giả thuyết nguyên nhân và bằng chứng runtime, thay vì mất thời gian tìm xem dữ liệu đang nói về bản mã nào.
+Once these criteria hold, traces, errors, profiles, or tests become contextual starting points to read code. Investigators can focus on root-cause hypotheses and runtime evidence rather than spending time figuring out which code version the data describes.

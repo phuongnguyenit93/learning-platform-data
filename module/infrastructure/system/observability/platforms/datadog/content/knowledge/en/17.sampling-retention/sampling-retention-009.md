@@ -1,14 +1,14 @@
-# Ảnh hưởng của sampling đến liên kết logs, RUM và traces
+# Impact of Sampling on Correlation Across Logs, RUM, and Traces
 
-Trong chương **Sampling và retention** của module Datadog, bài này xem xét một hệ quả dễ bị bỏ sót khi giảm lượng dữ liệu thu thập: mỗi tín hiệu vẫn có thể hoạt động riêng, nhưng đường điều tra xuyên từ trải nghiệm người dùng tới backend và logs trở nên ít đầy đủ hơn.
+In the **Sampling and Retention** chapter of the Datadog module, this lesson examines a consequence easily overlooked when reducing collected data volume: each signal may still function individually, yet the cross-signal investigation path from user experience to backend and logs becomes less complete.
 
-Ví dụ, một người dùng gặp lỗi khi thanh toán. RUM cho biết thao tác nào thất bại; trace cho biết service nào chậm hoặc lỗi; logs cung cấp thông điệp nghiệp vụ và chi tiết xử lý. Để đi xuyên ba tín hiệu, dữ liệu cần được tạo, truyền đúng ngữ cảnh, thu thập và còn sẵn để tìm kiếm tại thời điểm điều tra.
+For example, a user encounters an error during payment. RUM shows which interaction failed; the trace shows which service was slow or errored; logs provide business messages and processing details. To traverse all three signals, data must be generated, carry proper context, be collected, and remain searchable at investigation time.
 
-Bài học tập trung vào **Browser RUM, backend APM và logs**. Các tham số cụ thể của mobile SDK có thể khác. Sau bài học, bạn có thể giải thích một liên kết bị thiếu, chọn phép kiểm chứng phù hợp và điều chỉnh sampling với mục tiêu điều tra rõ ràng.
+This lesson focuses on **Browser RUM, backend APM, and logs**. Specific parameters of mobile SDKs may differ. After this lesson, you can explain a missing link, choose an appropriate verification check, and tune sampling with clear investigative goals.
 
-## 1. Liên kết là phép nối dữ liệu có điều kiện
+## 1. Correlation is conditional data joining
 
-Hãy hình dung một giao dịch checkout:
+Picture a checkout transaction:
 
 ```text
 RUM session
@@ -24,124 +24,124 @@ RUM session
                       |
                       +--> payment span
                       |
-                      +--> backend log mang trace context
+                      +--> backend log carrying trace context
 ```
 
-Có ít nhất ba cạnh cần đánh giá riêng:
+There are at least three edges to evaluate separately:
 
-| Cạnh liên kết | Ngữ cảnh giúp nối | Câu hỏi điều tra |
+| Correlation edge | Context enabling join | Investigation question |
 | --- | --- | --- |
-| RUM resource → backend trace | Distributed tracing context | Request trên trình duyệt đã chạy qua đâu? |
-| Backend trace → server logs | Trace ID, có thể kèm Span ID | Service đã ghi gì trong lúc xử lý? |
-| RUM view/session → browser logs | Ngữ cảnh phiên và view | Trình duyệt đã ghi nhận điều gì? |
+| RUM resource → backend trace | Distributed tracing context | Where did the browser request travel? |
+| Backend trace → server logs | Trace ID, possibly with Span ID | What did the service log while processing? |
+| RUM view/session → browser logs | Session and view context | What did the browser record? |
 
-Datadog dùng trace ID, span ID cùng các trường `env`, `service`, `version` trong logs để hỗ trợ tương quan với APM. Các trường service và environment giúp khoanh phạm vi; định danh trace mới giúp nối vào một lần thực thi cụ thể. [Nguồn: Connect Logs and Traces](https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/).
+Datadog uses trace ID, span ID, and `env`, `service`, `version` fields in logs to support correlation with APM. Service and environment fields narrow scope; trace identifiers link into a specific execution. [Source: Connect Logs and Traces](https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/).
 
-Một trace ID trong log là bằng chứng về ngữ cảnh tại lúc ghi log. Nó chưa chứng minh rằng trace tương ứng đã được ingest, được giữ lại, hoặc vẫn còn tìm được nhiều ngày sau.
+A trace ID in a log is evidence of context at log write time. It does not prove the corresponding trace was ingested, retained, or remains searchable days later.
 
-Tương tự, một trang RUM có lỗi không bảo đảm request backend của trang đó có trace khả dụng. Liên kết chỉ sử dụng dữ liệu thực sự tồn tại ở cả hai đầu và được nhận diện đúng.
+Similarly, an errored RUM page does not guarantee its backend request has an available trace. Correlation only uses data that actually exists on both ends and is recognized properly.
 
-## 2. Những lớp sampling tác động khác nhau
+## 2. Different sampling layers act differently
 
-Trước khi đọc tỷ lệ, hãy xác định **đơn vị được lấy mẫu** và **vị trí quyết định**:
+Before reading rates, identify the **sampled unit** and **decision location**:
 
-| Lớp | Đơn vị cần kiểm tra | Ảnh hưởng quan sát được |
+| Layer | Unit to inspect | Observable impact |
 | --- | --- | --- |
-| RUM session sampling | Phiên người dùng | Có hay thiếu bối cảnh frontend của phiên |
-| Browser trace sampling | Request/nhóm request theo cơ chế SDK | Có khả năng nối resource tới backend trace hay không |
-| Backend ingestion sampling | Trace hoặc spans theo cơ chế thu thập | Dữ liệu APM nào tới Datadog |
-| APM retention/indexing | Dữ liệu APM đã ingest | Có thể tìm lại dữ liệu nào sau đó |
-| Browser Logs sampling | Phiên/logs theo cấu hình SDK | Có hay thiếu logs phía trình duyệt |
-| Backend log filtering/indexing | Log hoặc nhóm log | Có thể tìm lại chi tiết xử lý nào |
+| RUM session sampling | User session | Presence or absence of frontend session context |
+| Browser trace sampling | Request/request group per SDK mechanics | Whether resource can link to backend trace |
+| Backend ingestion sampling | Trace or spans per collection mechanics | Which APM data reaches Datadog |
+| APM retention/indexing | Ingested APM data | Which data can be retrieved later |
+| Browser Logs sampling | Session/logs per SDK config | Presence or absence of browser-side logs |
+| Backend log filtering/indexing | Log or log group | Which processing details remain searchable |
 
-Các lớp này không phải một nút sampling chung. Giảm log index không đồng nghĩa giảm lượng trace ingest; tăng tỷ lệ RUM không tự bảo đảm backend lưu thêm traces.
+These layers are not a single global sampling knob. Reducing log indexing does not equate to reducing trace ingestion; raising RUM rates does not automatically ensure the backend stores more traces.
 
-Để nói chính xác về một thay đổi, hãy viết thành câu cụ thể: “Giảm tỷ lệ phiên được Browser RUM thu thập từ X xuống Y” hoặc “Giảm tỷ lệ index logs thành công trong index lab”. Câu “giảm sampling xuống 10%” chưa đủ để người trực biết điều gì sẽ thiếu khi điều tra.
+To speak precisely about a change, phrase it specifically: "Reduced Browser RUM collected session rate from X to Y" or "Reduced indexing rate of success logs in the lab index." Saying "lowered sampling to 10%" is insufficient for an on-call engineer to know what will be missing during an investigation.
 
-Với mỗi lớp, cần ghi cả cấu hình, phiên bản SDK, thời điểm áp dụng, phạm vi service và trạng thái lưu/index. Các yếu tố đó giúp phân biệt hành vi dự kiến với lỗi cấu hình.
+For each layer, record configuration, SDK version, activation timestamp, service scope, and storage/indexing status. Those factors separate intended behavior from misconfiguration.
 
-## 3. Session sampling của RUM làm mất phần nào của bức tranh?
+## 3. Which part of the picture does RUM session sampling remove?
 
-Trong Browser RUM, `sessionSampleRate` điều khiển tỷ lệ phiên được thu thập. Khi một phiên bị loại ở bước này, pageviews và telemetry gắn với phiên không được thu thập. [Nguồn: Browser RUM Advanced Configuration](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/advanced_configuration/#sampling).
+In Browser RUM, `sessionSampleRate` controls the percentage of sessions collected. When a session is dropped at this step, pageviews and telemetry tied to that session are not collected. [Source: Browser RUM Advanced Configuration](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/advanced_configuration/#sampling).
 
-Giả sử trong một bài tập có 1.000 phiên, mỗi phiên thực hiện đúng một lần checkout. Nếu 300 phiên được thu thập, những câu hỏi như “người dùng đã đi qua trang nào trước lỗi?” chỉ có thể được trả lời từ phần dữ liệu RUM còn lại, trừ khi có nguồn bằng chứng khác.
+Suppose an exercise has 1,000 sessions, each performing strictly one checkout. If 300 sessions are collected, questions like "which pages did the user visit before the error?" can only be answered from the remaining RUM data, unless another evidence source exists.
 
-Điều đó không có nghĩa backend ngừng xử lý 700 request còn lại. Backend có thể tiếp tục tạo logs và traces theo cấu hình riêng. Người trực có thể tìm thấy trace nhưng không có chuỗi hành động RUM để giải thích trải nghiệm trước request đó.
+That does not mean the backend stops processing the other 700 requests. The backend may continue generating logs and traces per its own config. An on-call engineer may find the trace yet lack the RUM action sequence explaining the experience leading up to that request.
 
-Cũng cần phân biệt RUM và Session Replay. `sessionReplaySampleRate` điều khiển tỷ lệ ghi replay trong các phiên RUM được chọn; thiếu bản replay không tự chứng minh thiếu phiên RUM hoặc thiếu backend trace. [Nguồn: Browser RUM and Session Replay Sampling](https://docs.datadoghq.com/real_user_monitoring/guide/sampling-browser-plans/).
+Also distinguish RUM from Session Replay. `sessionReplaySampleRate` controls the recording rate of replays within selected RUM sessions; missing a replay does not automatically prove a missing RUM session or missing backend trace. [Source: Browser RUM and Session Replay Sampling](https://docs.datadoghq.com/real_user_monitoring/guide/sampling-browser-plans/).
 
-Vì thế, khi nhận thông báo “không có session”, hãy làm rõ đang nói đến session event, các view/resource của phiên, hay bản replay. Ba cách diễn đạt đó dẫn đến những phép kiểm tra khác nhau.
+Therefore, when receiving a report of "no session," clarify whether it refers to the session event, the session's views/resources, or the replay recording. Those three phrasings lead to different checks.
 
-## 4. Browser trace sampling khác với RUM session sampling
+## 4. Browser trace sampling differs from RUM session sampling
 
-Browser SDK có `traceSampleRate` cho tracing; tham số này không thay thế `sessionSampleRate`. Việc kết nối RUM với APM còn cần URL được phép tracing, backend có instrumentation và khả năng tiếp nhận distributed context. [Nguồn: Connect RUM and Traces](https://docs.datadoghq.com/tracing/other_telemetry/rum/).
+The Browser SDK has `traceSampleRate` for tracing; this parameter does not replace `sessionSampleRate`. Linking RUM to APM also requires allowed tracing URLs, backend instrumentation, and the ability to accept distributed context. [Source: Connect RUM and Traces](https://docs.datadoghq.com/tracing/other_telemetry/rum/).
 
-Có hai câu hỏi độc lập về ý nghĩa:
+There are two semantically independent questions:
 
-- Có thu thập phiên người dùng để quan sát frontend không?
-- Có chọn request đó để nối với backend tracing không?
+- Should the user session be collected for frontend observability?
+- Should this request be selected to link with backend tracing?
 
-“Độc lập về ý nghĩa” không có nghĩa thuật toán sampling của SDK luôn là những phép tung đồng xu độc lập. Chẳng hạn, hướng dẫn nâng cấp Browser SDK v7 mô tả quyết định tracing xác định dựa trên RUM session ID, nhằm tăng tính nhất quán của dữ liệu tương quan. [Nguồn: Upgrade the RUM Browser SDK](https://docs.datadoghq.com/real_user_monitoring/guide/browser-sdk-upgrade/).
+"Semantically independent" does not mean the SDK's sampling algorithm is always independent coin flips. For instance, the Browser SDK v7 upgrade guide describes deterministic tracing decisions based on the RUM session ID to improve consistency of correlated data. [Source: Upgrade the RUM Browser SDK](https://docs.datadoghq.com/real_user_monitoring/guide/browser-sdk-upgrade/).
 
-Do đó, 100 request trong cùng một phiên không nên được coi là 100 lần thử độc lập để suy ra chắc chắn sẽ có 20 trace khi rate là 20%. Hãy kiểm tra nhiều phiên và cơ chế của phiên bản SDK đang chạy.
+Consequently, 100 requests in the same session should not be treated as 100 independent trials expecting strictly 20 traces at a 20% rate. Inspect multiple sessions and the mechanism of the running SDK version.
 
-Khi thay đổi SDK, cần ghi lại phiên bản cùng cấu hình sampling. Một thay đổi về độ phủ liên kết hoặc lượng index có thể đến từ thuật toán mới, ngay cả khi con số cấu hình vẫn giữ nguyên.
+When changing the SDK, record version alongside sampling configuration. A shift in link coverage or indexed volume can stem from a new algorithm even when configuration numbers stay identical.
 
-## 5. Hiểu đúng traceContextInjection
+## 5. Understanding traceContextInjection accurately
 
-Tài liệu Browser SDK hiện tại có `traceContextInjection` với giá trị mặc định `sampled`. Khi muốn backend tiếp tục quyết định sampling cho phần request không được browser chọn, dùng chế độ này. `traceSampleRate` được biểu diễn theo phần trăm từ 0 đến 100. [Nguồn: RumInitConfiguration](https://datadoghq.dev/browser-sdk/interfaces/_datadog_browser-rum.RumInitConfiguration.html).
+Current Browser SDK documentation has `traceContextInjection` defaulting to `sampled`. When you want the backend to continue deciding sampling for requests unselected by the browser, use this mode. `traceSampleRate` is expressed as a percentage from 0 to 100. [Source: RumInitConfiguration](https://datadoghq.dev/browser-sdk/interfaces/_datadog_browser-rum.RumInitConfiguration.html).
 
-Ví dụ tài liệu của Datadog phân biệt:
+Datadog documentation examples distinguish:
 
-- `all`: browser truyền quyết định sampling cho cả phần được chọn và phần không được chọn.
-- `sampled`: browser truyền quyết định cho phần được chọn; phần còn lại được quyết định ở server theo cấu hình backend. [Nguồn: Browser sampling và context injection](https://docs.datadoghq.com/tracing/other_telemetry/rum/#setup-rum).
+- `all`: the browser propagates sampling decisions for both selected and unselected portions.
+- `sampled`: the browser propagates decisions for the selected portion; the remainder is decided server-side per backend config. [Source: Browser sampling and context injection](https://docs.datadoghq.com/tracing/other_telemetry/rum/#setup-rum).
 
-Xét mô hình minh họa do bài học đặt ra:
+Consider the illustrative model posed by this lesson:
 
 ```text
-100 request đủ điều kiện, mỗi request thuộc một phiên khác nhau
-Browser chọn 20 request để giữ
-Trong 80 request còn lại, backend chọn 25% theo cấu hình của nó
+100 eligible requests, each belonging to a different session
+Browser selects 20 requests to keep
+Of the remaining 80 requests, backend selects 25% per its config
 
-Với cơ chế sampled và các giả định trên:
-20 + 80 × 25% = 40 request có quyết định giữ
+With the sampled mechanism and above assumptions:
+20 + 80 × 25% = 40 requests have a keep decision
 
-Phép tính 100 × 20% × 25% = 5
-không mô tả đúng chuỗi quyết định này
+The calculation 100 × 20% × 25% = 5
+does not accurately describe this decision chain
 ```
 
-Đây là mô hình giải thích quyết định, không phải cam kết rằng hệ thống thật luôn ingest đủ 40 trace hoàn chỉnh. Truyền context, instrumentation, cơ chế thu thập bổ sung và khả năng vận chuyển dữ liệu vẫn phải được xác nhận.
+This is a decision-explaining model, not a guarantee that a real system always ingests 40 complete traces. Context propagation, instrumentation, supplementary collection mechanisms, and data transport still must be confirmed.
 
-Đặc biệt, đừng kết luận rằng `traceSampleRate: 0` cùng chế độ `sampled` là cách tắt mọi backend tracing. Phần request không được browser chọn còn phụ thuộc backend. Nếu mục tiêu là giới hạn lượng APM, hãy theo dõi kết quả ingest thực tế và cấu hình ở đúng tầng.
+In particular, do not conclude that `traceSampleRate: 0` with `sampled` mode is a way to turn off all backend tracing. Requests unselected by the browser still depend on the backend. If the goal is limiting APM volume, monitor actual ingestion outcomes and configure at the right layer.
 
-## 6. Context propagation là điều kiện nối, sampling là điều kiện có dữ liệu
+## 6. Context propagation enables linking; sampling enables data presence
 
-Một request có thể chạy thành công nhưng mất liên kết vì header tracing không tới backend. Những nguyên nhân cần kiểm tra gồm URL không khớp allowlist, CORS không chấp nhận header, proxy loại header hoặc tracer backend không tiếp nhận định dạng tương ứng.
+A request can succeed yet lose correlation because tracing headers do not reach the backend. Causes to check include URLs missing the allowlist, CORS rejecting headers, proxies stripping headers, or the backend tracer not accepting the corresponding format.
 
-Với cấu hình sử dụng Datadog và W3C propagators, có thể gặp các nhóm header `x-datadog-*`, `traceparent` và `tracestate`. Header cụ thể phụ thuộc propagator đang bật. Kiểm tra request thật trong Network panel và đối chiếu cấu hình backend; đừng tự thêm một trace ID ngẫu nhiên để chữa liên kết. [Nguồn: cách RUM resources được nối với traces](https://docs.datadoghq.com/tracing/other_telemetry/rum/#how-rum-resources-are-linked-to-traces).
+With configs using Datadog and W3C propagators, you may encounter `x-datadog-*`, `traceparent`, and `tracestate` header groups. Specific headers depend on enabled propagators. Inspect real requests in the Network panel and compare backend config; do not manually add a random trace ID to fix correlation. [Source: how RUM resources are linked to traces](https://docs.datadoghq.com/tracing/other_telemetry/rum/#how-rum-resources-are-linked-to-traces).
 
-Hai trường hợp sau cần cách xử lý khác nhau:
+Two scenarios require different treatments:
 
-| Trường hợp | Điều đã xảy ra | Hướng điều tra |
+| Scenario | What happened | Investigation direction |
 | --- | --- | --- |
-| Mất propagation | Hai phía không chia sẻ đúng ngữ cảnh | Header, proxy, CORS, propagator, extraction |
-| Dữ liệu bị sampling | Có thể đã có context nhưng một đầu không được giữ/thu thập | Sampling decision, ingestion, retention, thời gian |
+| Lost propagation | Both sides do not share the right context | Headers, proxy, CORS, propagators, extraction |
+| Data was sampled | Context may have existed, yet one end was not kept/collected | Sampling decisions, ingestion, retention, timing |
 
-Một bài kiểm tra tốt dùng một request đã biết: ghi mốc thời gian, nhận diện request trên browser, mở span backend và so sánh bằng cơ chế correlation được SDK hỗ trợ. Các biểu diễn trace ID ở những định dạng khác nhau có thể không giống nhau về chuỗi ký tự; không ép chúng sang số JavaScript để so sánh.
+A good check uses a known request: record timestamps, identify the request in the browser, open the backend span, and compare via SDK-supported correlation mechanisms. Trace ID representations across different formats may not look identical as strings; do not coerce them into JavaScript numbers for comparison.
 
-Đừng tăng mọi tỷ lệ lên 100% rồi coi kết quả thành công là bằng chứng duy nhất. Bước đó có thể hữu ích trong lab, nhưng vẫn cần xác nhận đường truyền context trước khi đánh giá sampling.
+Do not raise all rates to 100% and treat a successful result as the sole proof. That step can help in the lab, yet you still must confirm the context delivery path before evaluating sampling.
 
-## 7. Logs có trace ID nhưng trace không tìm thấy
+## 7. Logs have trace IDs yet the trace is not found
 
-Một log backend minh họa có thể mang cấu trúc sau:
+An illustrative backend log may carry this structure:
 
 ```json
 {
   "level": "error",
   "message": "Payment provider timed out",
   "dd": {
-    "trace_id": "<TRACE_ID_DO_SDK_TAO>",
-    "span_id": "<SPAN_ID_DO_SDK_TAO>",
+    "trace_id": "<SDK_GENERATED_TRACE_ID>",
+    "span_id": "<SDK_GENERATED_SPAN_ID>",
     "service": "checkout-api",
     "env": "lab",
     "version": "retention-009"
@@ -151,25 +151,25 @@ Một log backend minh họa có thể mang cấu trúc sau:
 }
 ```
 
-Các định danh là placeholder để giải thích cấu trúc, không phải dữ liệu có thể dùng để mở trace. Khi triển khai, ưu tiên chức năng injection của tracer và logger được hỗ trợ.
+Identifiers are placeholders explaining structure, not usable data to open a trace. When implementing, prefer supported tracer and logger injection features.
 
-Ví dụ với Node.js, Datadog hỗ trợ automatic injection cho các structured logger như Winston, Pino và Bunyan; logs phải ở dạng JSON. Tracer cần được khởi tạo đúng thời điểm so với logger. [Nguồn: Correlating Node.js Logs and Traces](https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/nodejs/).
+For example, in Node.js, Datadog supports automatic injection for structured loggers like Winston, Pino, and Bunyan; logs must be JSON. The tracer must be initialized at the proper time relative to the logger. [Source: Correlating Node.js Logs and Traces](https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/nodejs/).
 
-Nếu log có ID nhưng trace không tìm thấy, có thể kiểm tra lần lượt:
+If a log has an ID yet the trace is not found, check sequentially:
 
-1. ID đã được parse thành trường correlation mà Datadog nhận diện chưa?
-2. Log được ghi trong đúng active context hay đã ra ngoài request context?
-3. Trace có tới Datadog và có trong nguồn tìm kiếm đang chọn không?
-4. Trace có được giữ để tìm lại tại thời điểm điều tra không?
-5. Organization, environment, khoảng thời gian và quyền xem có đúng không?
+1. Were the IDs parsed into correlation fields recognized by Datadog?
+2. Was the log written within the right active context or outside request context?
+3. Did the trace reach Datadog and appear in the selected search source?
+4. Was the trace kept to remain retrievable at investigation time?
+5. Are organization, environment, time range, and viewing permissions correct?
 
-Tăng APM retention không sửa được log đã mất ID khi parse. Ngược lại, sửa pipeline logs không khôi phục được trace chưa từng ingest. Cần xác định đầu dữ liệu bị thiếu trước khi chọn thay đổi.
+Increasing APM retention does not fix logs that lost IDs during parsing. Conversely, fixing the logs pipeline does not recover traces that were never ingested. Identify which end of the data is missing before picking a change.
 
-## 8. Trace còn, logs thiếu: đánh giá chính sách logs riêng
+## 8. Trace remains, logs missing: evaluate log policies separately
 
-Log indexing có bộ lọc, sampling và thời hạn lưu riêng. Log bị exclusion khỏi index vẫn có thể đi qua Live Tail, và có thể được archive nếu đã cấu hình; điều đó không có nghĩa log sẽ hiện trong truy vấn index thông thường. [Nguồn: Log Indexes](https://docs.datadoghq.com/logs/log_configuration/indexes/).
+Log indexing has its own filters, sampling, and retention periods. Logs excluded from an index can still pass through Live Tail and be archived if configured; that does not mean the logs will appear in regular index queries. [Source: Log Indexes](https://docs.datadoghq.com/logs/log_configuration/indexes/).
 
-Giả sử một request tạo năm log:
+Suppose one request produces five logs:
 
 ```text
 request received
@@ -179,115 +179,115 @@ payment timed out
 response returned
 ```
 
-Nếu phần lớn log thành công bị lọc nhưng log lỗi được giữ, người trực có thể thấy lỗi cuối cùng và thiếu các bước dẫn tới nó. Đây có thể là hành vi đúng chính sách, dù trace vẫn hiển thị đầy đủ các spans đã thu thập.
+If most success logs are filtered out while error logs are kept, the on-call engineer may see the final error yet miss the steps leading to it. This can be expected policy behavior, even while the trace still shows all collected spans.
 
-Datadog hỗ trợ sampling logs theo một thuộc tính đại diện cho thực thể, chẳng hạn Trace ID, và hướng dẫn phối hợp cùng thuộc tính, tỷ lệ, thứ tự giữa các index để duy trì tính nhất quán. Việc nhận diện Trace ID trong pipeline phải đúng. [Nguồn: sampling logs theo thực thể](https://docs.datadoghq.com/logs/log_configuration/indexes/#sampling-consistently-with-higher-level-entities).
+Datadog supports sampling logs by an attribute representing an entity, such as Trace ID, and documents coordinating the same attribute, rate, and order across indexes to maintain consistency. Trace ID recognition in the pipeline must be accurate. [Source: sampling logs by entity](https://docs.datadoghq.com/logs/log_configuration/indexes/#sampling-consistently-with-higher-level-entities).
 
-Chọn theo nhóm giúp giữ một phần chuỗi log có ý nghĩa hơn cho một số lần thực thi. Tuy nhiên, dùng chung tên khóa hoặc cùng tỷ lệ ở nhiều sản phẩm không tự bảo đảm tất cả sản phẩm chọn cùng một tập dữ liệu.
+Selecting by group helps preserve more meaningful log sequences for some executions. However, sharing a key name or the same rate across products does not automatically guarantee all products select the exact same dataset.
 
-Hãy đo trực tiếp: trong những trace điều tra được, bao nhiêu trace có log lỗi cần thiết và bao nhiêu trace có đủ các bước quan trọng? Một tổng số log lớn không trả lời được hai câu hỏi này.
+Measure directly: among investigable traces, how many have the required error logs and how many have enough critical steps? A large total log volume does not answer these two questions.
 
-## 9. Browser logs và server logs có những đường nối khác nhau
+## 9. Browser logs and server logs have different linking paths
 
-Browser logs có thể tương quan với RUM session và view. Datadog yêu cầu các cấu hình liên quan giữa Browser RUM SDK và Browser Logs SDK được khớp nhau để correlation hoạt động đúng. [Nguồn: Connect RUM and Logs](https://docs.datadoghq.com/real_user_monitoring/correlate_with_other_telemetry/logs/).
+Browser logs can correlate with RUM sessions and views. Datadog requires related configurations between the Browser RUM SDK and Browser Logs SDK to match for correlation to work properly. [Source: Connect RUM and Logs](https://docs.datadoghq.com/real_user_monitoring/correlate_with_other_telemetry/logs/).
 
-Browser Logs SDK cũng có thể hoạt động mà không có RUM SDK; vì vậy, nhìn thấy một browser log chưa chứng minh phiên RUM tương ứng được thu thập. [Nguồn: Browser Log Collection](https://docs.datadoghq.com/logs/log_collection/javascript/).
+The Browser Logs SDK can also operate without the RUM SDK; therefore, seeing a browser log does not prove the corresponding RUM session was collected. [Source: Browser Log Collection](https://docs.datadoghq.com/logs/log_collection/javascript/).
 
-Trong bài kiểm tra, hãy tách:
+In tests, separate:
 
-| Dữ liệu đang thiếu | Đường nối cần kiểm tra |
+| Missing data | Link path to check |
 | --- | --- |
-| Browser log không xuất hiện trong view | RUM/Logs SDK, session và view context, cấu hình phiên |
-| Server log không xuất hiện từ trace | Injection, parse/remap ID, log index và retention |
-| RUM resource không mở được trace | Tracing URL, propagation, backend sampling và APM retention |
+| Browser log does not appear in view | RUM/Logs SDKs, session and view context, session config |
+| Server log does not appear from trace | Injection, ID parsing/remapping, log index, and retention |
+| RUM resource cannot open trace | Tracing URLs, propagation, backend sampling, and APM retention |
 
-Tài liệu cross-product correlation cũng phân biệt việc nối browser logs với RUM và việc dùng APM để đi từ frontend tới server logs; không có liên kết trực tiếp mặc định giữa RUM views và server logs. [Nguồn: Ease Troubleshooting with Cross-Product Correlation](https://docs.datadoghq.com/logs/guide/ease-troubleshooting-with-cross-product-correlation/).
+Cross-product correlation documentation also distinguishes linking browser logs with RUM from using APM to go from frontend to server logs; there is no default direct link between RUM views and server logs. [Source: Ease Troubleshooting with Cross-Product Correlation](https://docs.datadoghq.com/logs/guide/ease-troubleshooting-with-cross-product-correlation/).
 
-Nếu ứng dụng cần dùng một mã lần thử nghiệm để khoanh dữ liệu ở nhiều phía, có thể thêm mã đó theo cơ chế của ứng dụng. Mã nghiệp vụ hoặc request ID chỉ hỗ trợ tìm kiếm; nó không thay thế distributed trace context và không tái tạo một trace đã thiếu spans.
+If the application needs a test run ID to scope data across multiple sides, add that ID via application mechanisms. A business ID or request ID only aids search; it does not replace distributed trace context and does not reconstruct a trace missing spans.
 
-## 10. Retention làm thay đổi liên kết theo thời gian
+## 10. Retention changes links over time
 
-Một đường nối có thể hoạt động lúc sự cố vừa xảy ra nhưng không hoạt động trong cuộc điều tra vài ngày sau. Vì vậy, cần ghi **thời điểm kiểm tra** bên cạnh kết quả correlation.
+A link might work right when an incident occurs yet fail during an investigation several days later. Therefore, record the **inspection timestamp** alongside correlation results.
 
-Với APM, Live Search cho dữ liệu ingest trong cửa sổ cuộn 15 phút. Tài liệu hiện tại mô tả custom retention giữ 15 ngày và intelligent retention giữ 30 ngày. [Nguồn: Trace Explorer](https://docs.datadoghq.com/tracing/trace_explorer/).
+For APM, Live Search shows ingested data in a 15-minute rolling window. Current documentation describes custom retention keeping 15 days and intelligent retention keeping 30 days. [Source: Trace Explorer](https://docs.datadoghq.com/tracing/trace_explorer/).
 
-Intelligent retention có nhánh giữ traces tương quan với 1% phiên RUM đã ingest và có traces ingest, theo quyết định nhất quán dựa trên session ID. Đây là một tập mẫu hỗ trợ điều tra; nó không bảo đảm mọi phiên RUM đều có trace lịch sử. [Nguồn: APM one percent flat sampling](https://docs.datadoghq.com/tracing/trace_pipeline/trace_retention/#one-percent-flat-sampling).
+Intelligent retention includes a branch keeping traces correlated with 1% of ingested RUM sessions that have ingested traces, via a consistent decision based on session ID. This is an investigative sample set; it does not guarantee every RUM session has a historical trace. [Source: APM one percent flat sampling](https://docs.datadoghq.com/tracing/trace_pipeline/trace_retention/#one-percent-flat-sampling).
 
-Xét một tình huống giả định:
+Consider a hypothetical scenario:
 
-- Log lỗi được giữ 30 ngày trong index của đội.
-- Trace của request chỉ sẵn trong tập dữ liệu ngắn hơn.
-- Khi điều tra muộn, log vẫn mang trace ID nhưng đích trace không còn khả dụng.
+- Error logs are retained for 30 days in the team's index.
+- The request's trace is only available in a shorter dataset.
+- During a late investigation, the log still carries the trace ID, yet the target trace is no longer available.
 
-Đây là chênh lệch thời hạn dữ liệu, không nhất thiết là lỗi injection.
+This is a data retention duration mismatch, not necessarily an injection bug.
 
-Ngoài thời hạn, còn có khác biệt giữa span được lập chỉ mục để tìm kiếm và span chỉ thấy khi mở ngữ cảnh trace. Nếu bài toán cần tìm quan hệ nhiều spans, phải kiểm tra loại index và tập dữ liệu tương ứng, thay vì chỉ kiểm tra rằng flame graph mở được.
+Beyond duration, there is also a difference between spans indexed for search and spans visible only when opening trace context. If the problem requires searching multi-span relationships, check the index type and corresponding dataset rather than just checking that the flame graph opens.
 
-## 11. RUM without Limits và cross-product retention
+## 11. RUM without Limits and cross-product retention
 
-Nếu tổ chức dùng RUM without Limits, cần kiểm tra thêm RUM retention sau ingestion. Một phiên đã được SDK gửi đi còn phụ thuộc chính sách giữ dữ liệu phía dịch vụ.
+If an organization uses RUM without Limits, also check RUM retention after ingestion. A session sent by the SDK still depends on service-side data retention policies.
 
-Cross-product retention filter có thể index APM traces cho một tỷ lệ phiên được parent RUM filter giữ và **có traces khả dụng**. Tính năng yêu cầu phiên bản SDK phù hợp; tài liệu hiện tại có điều kiện Browser SDK từ 6.5.0. Việc bật nó có thể tăng lượng APM indexed spans. [Nguồn: RUM cross-product retention filters](https://docs.datadoghq.com/real_user_monitoring/rum_without_limits/retention_filters/#cross-product-retention-filters).
+Cross-product retention filters can index APM traces for a percentage of sessions retained by the parent RUM filter that **have traces available**. The feature requires compatible SDK versions; current docs specify Browser SDK 6.5.0 or higher. Enabling it can increase APM indexed spans volume. [Source: RUM cross-product retention filters](https://docs.datadoghq.com/real_user_monitoring/rum_without_limits/retention_filters/#cross-product-retention-filters).
 
-Điều kiện “có traces khả dụng” rất quan trọng. Chính sách giữ đồng bộ không thể lấy lại một trace chưa tới APM do thiếu instrumentation, hỏng vận chuyển hoặc đã bị loại trước ingestion.
+The condition "have traces available" is critical. Synchronized retention policies cannot fetch back a trace that never reached APM due to missing instrumentation, transport failure, or pre-ingestion drops.
 
-Ví dụ đội checkout muốn giữ các phiên có lỗi thanh toán và trace liên quan. Đặc tả cần nêu:
+For example, the checkout team wants to keep sessions with payment errors and related traces. The spec must state:
 
-- Phiên nào được RUM thu thập và giữ?
-- Request nào đủ điều kiện nối trace?
-- Traces liên quan đã tới Datadog chưa?
-- Tỷ lệ cross-product retention áp dụng trên nhóm nào?
-- Logs cần cho điều tra còn sẵn trong bao lâu?
+- Which sessions are collected and retained by RUM?
+- Which requests are eligible for trace linking?
+- Did related traces reach Datadog?
+- To which group does the cross-product retention rate apply?
+- How long do logs needed for investigation remain available?
 
-Tăng một tỷ lệ ở cuối đường đi chỉ giúp phần dữ liệu đã vượt qua các điều kiện trước đó. Cách đánh giá phù hợp là kiểm tra cả chuỗi bằng những trường hợp đã biết.
+Raising a rate at the end of the pipeline only helps data that cleared earlier conditions. Proper evaluation tests the entire chain with known cases.
 
-## 12. Đo độ phủ liên kết bằng mẫu số rõ ràng
+## 12. Measure link coverage with clear denominators
 
-Một chỉ số chung như “70% correlation” rất khó sử dụng nếu thiếu định nghĩa. Hãy viết chỉ số theo câu hỏi vận hành:
+A vague indicator like "70% correlation" is hard to use without a definition. Write indicators by operational question:
 
-| Chỉ số đề xuất | Tử số | Mẫu số |
+| Proposed indicator | Numerator | Denominator |
 | --- | --- | --- |
-| Resource mở được trace | Resource mục tiêu mở được trace hiện còn khả dụng | RUM resource mục tiêu đã quan sát |
-| Trace có log lỗi | Trace lỗi mục tiêu tìm được log lỗi tương ứng | Trace lỗi mục tiêu đã quan sát |
-| Chuỗi điều tra đầy đủ | Lần thử có RUM, trace và log cần thiết nối đúng | Các lần thử đủ điều kiện của bài lab |
+| Resource opens trace | Target resources able to open an available trace | Observed target RUM resources |
+| Trace has error log | Target errored traces finding corresponding error logs | Observed target errored traces |
+| Complete investigation chain | Trials having RUM, trace, and required logs properly linked | Eligible trials of the lab |
 
-Đây là định nghĩa do bài học đề xuất; không phải tên metric mặc định của Datadog.
+These are lesson-proposed definitions, not default Datadog metric names.
 
-Mô hình xác suất tổng quát có thể viết:
+A general probability model can be written:
 
 ```text
-R: dữ liệu RUM mục tiêu sẵn để điều tra
-T: trace cần thiết sẵn để điều tra
-L: log cần thiết sẵn để điều tra
-C: các ID/context được nhận diện và nối đúng
+R: target RUM data available for investigation
+T: needed trace available for investigation
+L: needed logs available for investigation
+C: IDs/context recognized and linked properly
 
-P(chuỗi đầy đủ)
+P(complete chain)
 = P(R) × P(T | R) × P(L | R, T) × P(C | R, T, L)
 ```
 
-Công thức dùng các xác suất có điều kiện, nên không giả định sampling giữa sản phẩm độc lập. Muốn thay các số cấu hình vào đó, bạn phải chứng minh chúng đại diện cho đúng các xác suất tương ứng.
+The formula uses conditional probabilities, so it does not assume sampling across products is independent. To plug config numbers into it, you must prove they represent the exact corresponding probabilities.
 
-Ví dụ một tập kiểm chứng giả định gồm 1.000 lần checkout, mỗi lần thuộc một phiên riêng:
+Example of a hypothetical verification set of 1,000 checkouts, each in a separate session:
 
 ```text
-400 lần có RUM mục tiêu sẵn
-Trong 400 lần đó, 150 lần có trace sẵn
-Trong 150 lần đó, 100 lần có log cần thiết và nối đúng
+400 times target RUM is available
+Of those 400, 150 times trace is available
+Of those 150, 100 times required logs are available and linked properly
 
-Độ phủ chuỗi theo tập kiểm chứng:
-100 / 1.000 = 10%
+Chain coverage over verification set:
+100 / 1,000 = 10%
 
-Độ phủ trace trong tập RUM đã có:
-150 / 400 = 37,5%
+Trace coverage within available RUM set:
+150 / 400 = 37.5%
 ```
 
-Hai tỷ lệ đều đúng nhưng trả lời hai câu hỏi khác nhau. Không gọi 37,5% là tỷ lệ toàn bộ request ứng dụng có trace.
+Both percentages are accurate yet answer two different questions. Do not call 37.5% the rate of all application requests having traces.
 
-Nếu chưa biết số request thực tế, dùng một nguồn đếm phù hợp hoặc tập lab đã kiểm soát. Không lấy số dòng log làm số request khi một request ghi nhiều log.
+If real request counts are unknown, use an appropriate counting source or controlled lab set. Do not use log line count as request count when one request writes multiple logs.
 
-## 13. Cấu hình Browser RUM cho một phép thử có giới hạn
+## 13. Browser RUM configuration for a bounded test
 
-Đoạn dưới là mẫu cấu hình dự kiến cho lab đã cài Browser RUM SDK. Thay placeholder và origin bằng giá trị của môi trường thực hành:
+Below is a planned config snippet for a lab with the Browser RUM SDK installed. Replace placeholders and origins with values from your practice environment:
 
 ```javascript
 import { datadogRum } from '@datadog/browser-rum';
@@ -314,99 +314,99 @@ datadogRum.init({
 });
 ```
 
-Mẫu này giới hạn origin chính xác để người học xác định request nào nằm trong phép thử. Nó không thay cấu hình CORS, instrumentation backend, log collection hoặc retention.
+This snippet restricts the exact origin so learners know which requests are inside the test. It does not replace CORS configuration, backend instrumentation, log collection, or retention.
 
-Các trường tracing được mô tả trong API Browser SDK; hãy đối chiếu với phiên bản package thực tế của dự án trước khi dùng. [Nguồn: Browser RUM configuration API](https://datadoghq.dev/browser-sdk/interfaces/_datadog_browser-rum.RumInitConfiguration.html).
+Tracing fields are documented in the Browser SDK API; verify against the project's actual package version before use. [Source: Browser RUM configuration API](https://datadoghq.dev/browser-sdk/interfaces/_datadog_browser-rum.RumInitConfiguration.html).
 
-Nếu dùng Browser Logs SDK, chọn cấu hình session tương thích với RUM trong baseline lab và kiểm tra session/view context thực tế. Không dùng việc đặt cả hai `sessionSampleRate` bằng 100 làm bằng chứng duy nhất rằng browser logs đã được nối.
+If using the Browser Logs SDK, pick a session config compatible with RUM in the lab baseline and inspect actual session/view context. Do not use setting both `sessionSampleRate` values to 100 as the sole proof that browser logs are correlated.
 
-Các giá trị 100% ở đây phục vụ một lượng dữ liệu lab nhỏ để kiểm tra nền tảng liên kết. Khi chuyển sang chính sách vận hành, chọn lại tỷ lệ dựa trên độ phủ điều tra cần đạt và lượng dữ liệu quan sát được.
+The 100% values here serve a small lab data volume to validate the correlation foundation. When moving to an operational policy, re-select rates based on required investigative coverage and observed data volume.
 
-## 14. Bài thực hành: thay một quyết định, theo dõi cả chuỗi
+## 14. Lab exercise: change one decision, trace the whole chain
 
-Chuẩn bị một môi trường lab được phép thay đổi, có trang web gọi một API đã instrument và có log JSON trong request context. Dùng một endpoint checkout thử nghiệm, kết quả thành công hoặc lỗi có thể chủ động tái hiện.
+Prepare a lab environment authorized for changes, with a web page calling an instrumented API and JSON logging in request context. Use a test checkout endpoint whose success or error outcomes can be triggered intentionally.
 
-### Bước 1 — Gắn nhãn cho tập kiểm chứng
+### Step 1 — Tag the verification set
 
-Chọn `lab_case=sampling-correlation-009` và `lab_run_id` cho mỗi đợt. Đưa nhãn vào RUM context, span và log bằng cơ chế của ứng dụng, rồi kiểm tra thuộc tính thực tế ở từng phía.
+Pick `lab_case=sampling-correlation-009` and `lab_run_id` per batch. Put the tags into RUM context, spans, and logs using application mechanisms, then verify actual attributes on each side.
 
-Không giả định một nhãn tự động đi từ RUM sang mọi backend span. Nếu ứng dụng truyền mã lần chạy qua request thử nghiệm, backend cần tiếp nhận và gắn nó theo cách đã thiết kế.
+Do not assume a tag automatically travels from RUM to every backend span. If the application passes the run ID via test requests, the backend must receive and attach it as designed.
 
-### Bước 2 — Xác nhận baseline
+### Step 2 — Verify baseline
 
-Trong một đợt nhỏ:
+In a small batch:
 
-1. Mở trang sau khi SDK đã khởi tạo.
-2. Gửi request mục tiêu và ghi thời gian.
-3. Kiểm tra request có context tracing trong Network panel.
-4. Tìm RUM resource tương ứng.
-5. Mở trace và xác nhận service, resource, ID.
-6. Từ trace, tìm log backend của chính request đó.
+1. Open the page after the SDK has initialized.
+2. Send the target request and record the timestamp.
+3. Verify the request carries tracing context in the Network panel.
+4. Find the corresponding RUM resource.
+5. Open the trace and verify service, resource, and ID.
+6. From the trace, find the backend logs of that exact request.
 
-Lưu một ví dụ đầy đủ với session/view, trace ID và log. Nếu bước này chưa thành công, xử lý propagation hoặc collection trước khi thử tỷ lệ.
+Save one complete example with session/view, trace ID, and logs. If this step has not succeeded yet, resolve propagation or collection before testing rates.
 
-### Bước 3 — Thử thay Browser trace sampling
+### Step 3 — Test changing Browser trace sampling
 
-Tạo run-b, giữ nguyên các yếu tố khác và giảm `traceSampleRate` trong lab. Ghi rõ chế độ `traceContextInjection`, phiên bản SDK, số phiên và request thực tế.
+Create `run-b`, hold other factors constant, and lower `traceSampleRate` in the lab. Explicitly record `traceContextInjection` mode, SDK version, session count, and actual requests.
 
-Nếu dùng `sampled`, ghi nhận cả cấu hình backend cho phần request còn lại. Đừng coi mọi trace tìm được là do browser chọn; dùng bằng chứng sampling/ingestion phù hợp để giải thích.
+If using `sampled`, record backend config for the remaining requests too. Do not assume every found trace was browser-selected; use appropriate sampling/ingestion evidence to explain.
 
-Nếu dùng `all`, kiểm tra quyết định truyền đi trên request và đối chiếu dữ liệu nhận được. Một trace hoặc span vẫn xuất hiện có thể cần xem thêm các cơ chế thu thập đang bật.
+If using `all`, inspect propagated decisions on requests and compare received data. Traces or spans still appearing may require checking other active collection mechanisms.
 
-### Bước 4 — Thử thay log indexing
+### Step 4 — Test changing log indexing
 
-Trong một run riêng, áp dụng quy tắc sampling/exclusion chỉ cho dữ liệu lab thuộc quyền của bạn. Xác định quy tắc chọn từng log hay nhóm theo định danh.
+In a separate run, apply sampling/exclusion rules only to lab data within your authority. Verify whether the rule selects individual logs or groups by identifier.
 
-So sánh những trace có log cần thiết trước và sau thay đổi. Ghi rõ log vắng trong nguồn index nào; nếu dùng Live Tail hoặc archive làm bằng chứng bổ sung, ghi riêng nguồn đó.
+Compare traces having required logs before and after the change. Record which index source logs are absent from; if using Live Tail or archives as supplementary evidence, note that source separately.
 
-### Bước 5 — Kiểm tra sau cửa sổ Live
+### Step 5 — Check after the Live window
 
-Tìm lại cùng một tập ở thời điểm dữ liệu APM đã ra ngoài cửa sổ Live. Giữ nguyên mốc thời gian của request, rồi xác nhận dữ liệu nào còn trong nguồn index tương ứng.
+Search the same set again once APM data is outside the Live window. Keep the exact request timestamps, then verify which data remains in the corresponding index sources.
 
-Nếu đường nối chỉ hoạt động ngay sau request, kiểm tra retention APM, RUM và logs. Không quy ngay cho sampling ở SDK khi chưa xác định dữ liệu mất ở giai đoạn nào.
+If links only work right after requests, check APM, RUM, and log retention. Do not immediately blame SDK sampling without identifying at which stage data disappeared.
 
-### Bước 6 — Ghi bảng kết quả và kết thúc
+### Step 6 — Record results table and wrap up
 
-| Run | RUM có | Trace có | Log cần thiết có | Nối đúng | Giải thích bằng chứng |
+| Run | RUM present | Trace present | Required logs present | Properly linked | Evidence explanation |
 | --- | --- | --- | --- | --- | --- |
-| run-a | Điền thực tế | Điền thực tế | Điền thực tế | Điền thực tế | Baseline |
-| run-b | Điền thực tế | Điền thực tế | Điền thực tế | Điền thực tế | Thay Browser trace sampling |
-| run-c | Điền thực tế | Điền thực tế | Điền thực tế | Điền thực tế | Thay log indexing |
-| Kiểm tra muộn | Điền thực tế | Điền thực tế | Điền thực tế | Điền thực tế | Xác nhận retention |
+| run-a | Fill actual | Fill actual | Fill actual | Fill actual | Baseline |
+| run-b | Fill actual | Fill actual | Fill actual | Fill actual | Changed Browser trace sampling |
+| run-c | Fill actual | Fill actual | Fill actual | Fill actual | Changed log indexing |
+| Late check | Fill actual | Fill actual | Fill actual | Fill actual | Verified retention |
 
-Khôi phục cấu hình lab sau thử nghiệm và ghi trạng thái cuối. Các tỷ lệ quan sát từ ít phiên không phải dự báo chắc chắn cho production.
+Restore lab configuration after testing and record final state. Rates observed from few sessions are not reliable forecasts for production.
 
-## 15. Phân loại những liên kết bị thiếu
+## 15. Triaging missing links
 
-| Triệu chứng | Bằng chứng cần lấy trước | Nhóm nguyên nhân ưu tiên |
+| Symptom | Evidence to gather first | Priority cause group |
 | --- | --- | --- |
-| RUM có resource, không có trace | Header request, URL allowlist, backend instrumentation | Propagation hoặc sampling/ingestion APM |
-| Trace có, không có RUM session | RUM session context và quyết định thu thập | RUM sampling/collection/retention |
-| Log có trace ID, mở trace không được | ID đã parse, APM Live/index, thời điểm | Nhận diện ID hoặc dữ liệu đích không còn sẵn |
-| Trace có, không thấy log | Log gốc, pipeline, index, exclusion và thời gian | Log collection/indexing |
-| Browser log không gắn view | Cấu hình RUM/Logs, session/view context | Liên kết phía browser |
-| Chỉ một service rời khỏi trace | Header qua hop đó và active context | Propagation/instrumentation giữa services |
-| Hôm nay nối được, tuần sau không | Thời hạn dữ liệu ở từng sản phẩm | Retention không đồng nhất |
-| Tỷ lệ thay đổi sau nâng SDK | Phiên bản, thuật toán sampling và volume trước/sau | Thay đổi hành vi SDK |
+| RUM has resource, no trace | Request headers, URL allowlist, backend instrumentation | Propagation or APM sampling/ingestion |
+| Trace present, no RUM session | RUM session context and collection decision | RUM sampling/collection/retention |
+| Log has trace ID, trace won't open | Parsed ID, APM Live/index, timestamp | ID recognition or target data no longer available |
+| Trace present, logs missing | Raw log, pipeline, index, exclusions, and timing | Log collection/indexing |
+| Browser log not attached to view | RUM/Logs config, session/view context | Browser-side correlation |
+| Only one service missing from trace | Headers across that hop and active context | Inter-service propagation/instrumentation |
+| Linked today, broken next week | Data retention durations per product | Mismatched retention |
+| Rates changed after SDK upgrade | Version, sampling algorithm, before/after volume | SDK behavior change |
 
-Không có một phép chữa chung cho mọi hàng. Chẳng hạn, tăng `sessionSampleRate` không sửa được header bị proxy loại; bật injection không sửa được log exclusion; tăng retention không tạo spans cho bước chưa instrument.
+There is no single fix-all across rows. For instance, raising `sessionSampleRate` does not fix headers stripped by a proxy; enabling injection does not fix log exclusions; raising retention does not create spans for uninstrumented steps.
 
-Một báo cáo điều tra hữu ích nên ghi rõ điều đã xác nhận và điều còn chưa biết. Câu “log có ID hợp lệ nhưng chưa xác nhận trace từng ingest” giúp người tiếp theo chọn bước kiểm tra hơn câu “correlation bị lỗi”.
+A useful investigation report clearly states what was confirmed and what remains unknown. Saying "log has valid ID yet we haven't confirmed the trace was ever ingested" helps the next person pick the check better than saying "correlation is broken."
 
-## 16. Chọn chính sách theo khả năng điều tra cần giữ
+## 16. Choose policy around investigative capabilities to preserve
 
-Đội checkout có thể đặt mục tiêu: “Với các ca lỗi thuộc đợt phát hành mới, người trực cần nối được RUM resource, trace backend và log lỗi trong thời gian hỗ trợ đã quy định”.
+The checkout team might set a goal: "For errors belonging to the new release, on-call responders must be able to link RUM resource, backend trace, and error logs within the specified support window."
 
-Từ mục tiêu đó, đánh giá các lựa chọn:
+From that goal, evaluate choices:
 
-| Nhu cầu | Cách thiết kế cần cân nhắc |
+| Need | Design approach to consider |
 | --- | --- |
-| Hiểu trải nghiệm trước lỗi | Giữ đủ phiên/view/resource RUM của nhóm mục tiêu |
-| Điều tra đường xử lý backend | Bảo đảm tracing và ingestion của request mục tiêu |
-| Tìm lại sau nhiều ngày | Phối hợp retention ở từng sản phẩm |
-| Đọc chuỗi sự kiện xử lý | Giữ logs quan trọng với context hợp lệ |
-| Giảm dữ liệu ít giá trị | Thu hẹp theo nhóm và đo độ phủ liên kết sau thay đổi |
+| Understand experience before error | Keep enough RUM sessions/views/resources of the target group |
+| Investigate backend processing path | Ensure tracing and ingestion of target requests |
+| Retrieve after several days | Coordinate retention across each product |
+| Read processing event sequence | Retain critical logs with valid context |
+| Reduce low-value data | Narrow by group and measure link coverage after changes |
 
-Cần theo dõi đồng thời lượng dữ liệu và khả năng tìm lại các ca điều tra đã biết. Chính sách tốt phải giải thích được dữ liệu nào được ưu tiên, dữ liệu nào có thể thiếu, người trực còn trả lời được câu hỏi gì và trong khoảng thời gian nào.
+Monitor both data volume and retrievability of known investigation cases simultaneously. A good policy must explain which data is prioritized, which data may be missing, which questions responders can still answer, and for what duration.
 
-Để tự đánh giá, hãy giải thích ba trường hợp bằng bằng chứng cụ thể: log còn nhưng trace mất; trace còn nhưng phiên RUM không có; mọi dữ liệu đều có nhưng không nối được. Nếu xác định đúng tầng sampling, retention hoặc propagation trong từng trường hợp, bạn đã nắm được tác động thực tế của sampling lên quá trình điều tra xuyên logs, RUM và traces.
+To self-assess, explain three cases with concrete evidence: logs remain yet trace is lost; trace remains yet RUM session is missing; all data exists yet fails to link. If you identify the right sampling, retention, or propagation layer in each case, you have grasped the practical impact of sampling on cross-signal investigation across logs, RUM, and traces.

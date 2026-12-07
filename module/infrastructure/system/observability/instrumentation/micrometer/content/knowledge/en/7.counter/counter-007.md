@@ -1,14 +1,14 @@
-# Đặt lại khi ứng dụng khởi động và cách đọc dữ liệu phía hệ thống nhận
+# Resetting on Application Startup and Reading Data on the Receiving System
 
-Counter của Micrometer là phép đo tích lũy chỉ tăng trong vòng đời của meter. Khi một ứng dụng Java khởi động lại và tạo registry mới, counter trong tiến trình mới bắt đầu từ 0. Việc này là hành vi bình thường: counter mô tả số sự kiện mà tiến trình đã ghi nhận kể từ khi meter được tạo, không phải một bộ đếm bền vững của toàn bộ hệ thống.
+A Micrometer Counter is a monotonically increasing cumulative measurement over the meter's lifecycle. When a Java application restarts and creates a new registry, the counter in the new process starts at 0. This is normal behavior: a counter describes the number of events that the process has recorded since the meter was created, not a durable counter for the entire system.
 
-Khi dùng Prometheus hoặc một backend metrics khác, hệ thống nhận thường lưu các mẫu đã thu thập theo thời gian. Vì vậy, counter ở ứng dụng có thể bắt đầu lại sau restart trong khi lịch sử đã lưu ở backend vẫn còn. Người đọc dữ liệu cần hiểu reset này để chọn truy vấn phù hợp, thường là `rate()` hoặc `increase()` với Prometheus, thay vì coi giá trị thô là tổng số sự kiện vĩnh viễn.
+When using Prometheus or another metrics backend, the receiving system usually stores collected samples over time. Thus, an in-application counter can start over after a restart while history stored in the backend remains intact. Data consumers must understand this reset to choose appropriate queries—typically `rate()` or `increase()` in Prometheus—rather than treating the raw value as a permanent event total.
 
-Trong module `OBSERVABILITY_INSTRUMENTATION_MICROMETER`, counter thường dùng để đếm sự kiện như đơn hàng được tạo, request thất bại hoặc tác vụ hoàn tất. Bài này tập trung vào vòng đời của giá trị counter, quá trình thu thập và cách diễn giải dữ liệu ở hệ thống nhận.
+In the `OBSERVABILITY_INSTRUMENTATION_MICROMETER` module, counters are commonly used to count events such as created orders, failed requests, or completed tasks. This lesson focuses on the lifecycle of a counter's value, the collection process, and how data is interpreted on the receiving system.
 
-## 1. Counter tích lũy trong vòng đời của tiến trình
+## 1. Counters Accumulate Within a Process Lifecycle
 
-Counter biểu diễn một giá trị tăng dần. Ứng dụng tăng counter khi sự kiện cần quan sát xảy ra:
+A counter represents an increasing value. The application increments the counter when the observed event occurs:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -32,7 +32,7 @@ public class OrderMetrics {
 }
 ```
 
-Service nghiệp vụ gọi phương thức sau khi đơn hàng đã được tạo thành công:
+The business service calls the method after the order has been created successfully:
 
 ```java
 public Order createOrder(CreateOrderCommand command) {
@@ -42,65 +42,65 @@ public Order createOrder(CreateOrderCommand command) {
 }
 ```
 
-Ví dụ giả định `save` hoàn tất thành công trước khi counter tăng. Nếu ứng dụng ghi nhận sự kiện ở thời điểm khác, chẳng hạn lúc tiếp nhận yêu cầu hoặc lúc thanh toán hoàn tất, tên meter và vị trí tăng phải phản ánh đúng ý nghĩa đó.
+The example assumes `save` completes successfully before the counter increments. If the application records the event at a different moment, such as upon request intake or payment completion, the meter name and increment location must accurately reflect that meaning.
 
-Counter không phải biến số tùy ý có thể gán về 0 hoặc giảm xuống. API `Counter` tập trung vào thao tác tăng. Nếu cần biểu diễn số lượng hiện tại có thể tăng và giảm, chẳng hạn số kết nối đang mở, hãy dùng gauge. Nếu cần một tổng nghiệp vụ bền vững qua nhiều lần khởi động, hãy đọc dữ liệu từ nguồn lưu trữ nghiệp vụ phù hợp thay vì dùng counter metrics làm cơ sở dữ liệu.
+A counter is not an arbitrary variable that can be set to 0 or decremented. The `Counter` API focuses on incrementing. If you need to represent a current quantity that can rise and fall, such as open connections, use a gauge. If you need a durable business total across restarts, read the data from an appropriate business storage source instead of using counter metrics as a database.
 
-## 2. Điều gì xảy ra khi ứng dụng khởi động lại?
+## 2. What Happens When the Application Restarts?
 
-Trong một tiến trình Java, Spring Boot tạo registry và các meter được đăng ký vào registry đó. Counter tăng dần khi luồng nghiệp vụ gọi `increment()`. Khi tiến trình kết thúc, các đối tượng registry và giá trị counter trong bộ nhớ của tiến trình đó cũng kết thúc.
+Inside a Java process, Spring Boot creates a registry and meters are registered to it. Counters increase as business flows call `increment()`. When the process terminates, the registry objects and in-memory counter values of that process terminate as well.
 
-Ở lần khởi động tiếp theo, ứng dụng tạo registry mới và đăng ký meter mới. Giá trị counter mới bắt đầu từ 0 rồi tăng theo những sự kiện phát sinh trong tiến trình mới. Ứng dụng không cần gọi một lệnh reset riêng trong quá trình khởi động.
+On the next startup, the application creates a new registry and registers new meters. New counter values start from 0 and increase as events occur in the new process. The application does not need to call a separate reset command during startup.
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng khởi động] --> B[Tạo MeterRegistry]
-    B --> C[Đăng ký Counter]
-    C --> D[Counter bắt đầu từ 0]
-    D --> E[Event xảy ra]
-    E --> F[Counter tăng]
-    F --> G{Tiến trình còn chạy?}
-    G -->|Có| E
-    G -->|Không / restart| H[Registry cũ kết thúc]
+    A[Application starts] --> B[Create MeterRegistry]
+    B --> C[Register Counter]
+    C --> D[Counter starts at 0]
+    D --> E[Event occurs]
+    E --> F[Counter increments]
+    F --> G{Process still running?}
+    G -->|Yes| E
+    G -->|No / restart| H[Old registry terminates]
     H --> A
 ```
 
-Ví dụ một tiến trình ghi nhận 120 đơn hàng, sau đó ứng dụng restart. Tiến trình mới không kế thừa giá trị 120 từ đối tượng counter cũ:
+For example, a process records 120 orders, then the application restarts. The new process does not inherit the value 120 from the old counter object:
 
-| Thời điểm | Sự kiện | Giá trị counter trong tiến trình |
+| Time | Event | In-process counter value |
 | --- | --- | ---: |
-| 10:00 | Ứng dụng khởi động lần 1 | 0 |
-| 10:05 | Ghi nhận 120 đơn hàng | 120 |
-| 10:06 | Tiến trình dừng | Registry cũ kết thúc |
-| 10:07 | Ứng dụng khởi động lần 2 | 0 |
-| 10:10 | Ghi nhận thêm 8 đơn hàng | 8 |
+| 10:00 | Application starts (1st run) | 0 |
+| 10:05 | 120 orders recorded | 120 |
+| 10:06 | Process stops | Old registry terminates |
+| 10:07 | Application starts (2nd run) | 0 |
+| 10:10 | 8 more orders recorded | 8 |
 
-Đây là reset theo vòng đời tiến trình. Nó không có nghĩa lịch sử đã thu thập ở Prometheus bị xóa. Nếu Prometheus đã scrape được giá trị 120 trước khi tiến trình dừng, mẫu đó vẫn nằm trong lịch sử time series theo chính sách lưu trữ của Prometheus. Sau khi ứng dụng khởi động lại, lần scrape tiếp theo có thể ghi nhận giá trị thấp hơn, ví dụ 2 hoặc 8; Prometheus xử lý sự giảm này như một lần counter reset khi tính các hàm phù hợp.
+This is a process-lifecycle reset. It does not mean history already collected in Prometheus is deleted. If Prometheus already scraped the value 120 before the process stopped, that sample remains in the time-series history according to Prometheus's retention policy. After the application restarts, the next scrape may record a lower value, such as 2 or 8; Prometheus treats this drop as a counter reset when evaluating appropriate functions.
 
-Không nên tự khởi tạo lại counter theo lịch, theo ngày hoặc theo mỗi request bằng cách tạo registry mới. Việc đó làm mất tính tích lũy liên tục mà backend cần để tính tốc độ và số lượng sự kiện trong một khoảng thời gian.
+Do not manually reinitialize counters on a schedule, daily, or per request by creating new registries. Doing so breaks the continuous accumulation that the backend relies on to compute rates and event counts over a time interval.
 
-## 3. Phân biệt giá trị counter và lịch sử ở backend
+## 3. Distinguishing Counter Value and Backend History
 
-Có hai nơi cần phân biệt:
+There are two places to distinguish:
 
-| Nơi lưu | Dữ liệu biểu diễn | Vòng đời |
+| Storage location | Data represented | Lifecycle |
 | --- | --- | --- |
-| Counter trong ứng dụng | Số sự kiện tiến trình hiện tại đã ghi nhận kể từ khi meter được tạo | Mất khi tiến trình/registry kết thúc; bắt đầu lại ở tiến trình mới |
-| Time series ở backend | Các mẫu counter mà hệ thống nhận đã thu thập theo thời gian | Được giữ theo chính sách lưu trữ và vận hành của backend |
+| In-application counter | Number of events the current process has recorded since the meter was created | Lost when process/registry terminates; starts over in a new process |
+| Backend time series | Counter samples collected by the receiving system over time | Retained according to the backend's retention and operational policies |
 
-Ví dụ Prometheus scrape một counter mỗi 15 giây. Các mẫu có thể lần lượt là `110`, `116`, `123`, sau đó ứng dụng restart và các mẫu mới là `2`, `5`, `9`. Dãy số quan sát được có dạng:
+For example, Prometheus scrapes a counter every 15 seconds. Samples might be `110`, `116`, `123`, then the application restarts and new samples are `2`, `5`, `9`. The observed sequence looks like:
 
 ```text
 110 -> 116 -> 123 -> 2 -> 5 -> 9
 ```
 
-Đường biểu diễn giá trị thô sẽ giảm từ 123 xuống 2 tại thời điểm reset. Đây là điều có thể dự đoán với counter theo tiến trình. Lịch sử ở backend vẫn có các mẫu trước và sau restart, do đó có thể tính tốc độ hoặc lượng tăng trong cửa sổ thời gian nếu có đủ mẫu scrape.
+A plot of raw values drops from 123 to 2 at the reset point. This is expected for a process-scoped counter. History in the backend still contains samples before and after the restart, so rate or increase over a time window can still be calculated if enough scrape samples exist.
 
-Với mô hình pull như Prometheus, ứng dụng không gửi từng lần `increment()` thành một bản tin riêng. Prometheus định kỳ đọc giá trị hiện tại của endpoint metrics. Nếu tiến trình dừng trước khi lần scrape tiếp theo xảy ra, những lần tăng chưa từng được scrape có thể không xuất hiện trong time series. Scrape interval, độ ổn định của target và vòng đời instance ảnh hưởng đến độ đầy đủ của dữ liệu thu thập.
+With a pull model like Prometheus, the application does not send every `increment()` call as an individual message. Prometheus periodically reads the current value from the metrics endpoint. If the process stops before the next scrape occurs, increments that were never scraped may not appear in the time series. Scrape interval, target stability, and instance lifecycle affect collection completeness.
 
-## 4. Expose counter cho Prometheus qua Spring Boot
+## 4. Exposing Counters to Prometheus via Spring Boot
 
-Khi ứng dụng dùng Spring Boot Actuator và Prometheus registry, có thể expose endpoint Prometheus:
+When an application uses Spring Boot Actuator and the Prometheus registry, you can expose the Prometheus endpoint:
 
 ```yaml
 management:
@@ -113,15 +113,15 @@ management:
       application: order-service
 ```
 
-Counter Micrometer có tên canonical `orders.created` thường được Prometheus registry công bố thành `orders_created_total`. Tên chính xác phụ thuộc naming convention và phiên bản registry; hãy kiểm tra output endpoint của ứng dụng.
+A Micrometer Counter with canonical name `orders.created` is typically published by the Prometheus registry as `orders_created_total`. The exact name depends on the naming convention and registry version; inspect the application's endpoint output.
 
-Mở endpoint:
+Open the endpoint:
 
 ```bash
 curl http://localhost:8080/actuator/prometheus
 ```
 
-Một phần output có thể có dạng:
+Part of the output may look like:
 
 ```text
 # HELP orders_created_total Number of successfully created orders
@@ -129,9 +129,9 @@ Một phần output có thể có dạng:
 orders_created_total{application="order-service",event="created"} 123.0
 ```
 
-Giá trị `123.0` là số tích lũy mà tiến trình đang chạy đã ghi nhận tại thời điểm endpoint được đọc. Đây là một mẫu hiện tại, không phải số sự kiện mới phát sinh kể từ lần scrape gần nhất.
+The value `123.0` is the cumulative count recorded by the running process at the moment the endpoint is read. It is a current sample, not the number of new events since the last scrape.
 
-Trong Prometheus, cấu hình scrape target trỏ đến endpoint Actuator của ứng dụng. Ví dụ tối giản:
+In Prometheus, configure a scrape target pointing to the application's Actuator endpoint. Minimal example:
 
 ```yaml
 scrape_configs:
@@ -141,19 +141,19 @@ scrape_configs:
       - targets: ["localhost:8080"]
 ```
 
-Trong môi trường thật, target thường được phát hiện từ hạ tầng triển khai thay vì khai báo tĩnh. Cần bảo đảm Prometheus truy cập được management endpoint và endpoint được bảo vệ theo chính sách mạng, authentication của hệ thống.
+In real environments, targets are usually discovered from deployment infrastructure rather than statically declared. Ensure Prometheus can reach the management endpoint and that the endpoint is protected according to system network and authentication policies.
 
-## 5. Dùng rate() để đọc tốc độ sự kiện
+## 5. Using rate() to Read Event Rates
 
-Không nên diễn giải trực tiếp giá trị counter thô như tốc độ xử lý. Để biết ứng dụng đang tạo bao nhiêu đơn hàng mỗi giây, dùng `rate()` trên cửa sổ thời gian:
+Do not directly interpret raw counter values as processing speed. To know how many orders per second the application is creating, use `rate()` over a time window:
 
 ```promql
 rate(orders_created_total[5m])
 ```
 
-`rate()` ước tính tốc độ tăng trung bình mỗi giây trong 5 phút gần nhất. Với counter, Prometheus xử lý các lần giá trị giảm như reset và tính toán tốc độ từ các mẫu còn lại trong cửa sổ. Vì vậy, truy vấn vẫn có thể cho kết quả có ý nghĩa khi ứng dụng restart trong khoảng thời gian đang xét, miễn là có đủ mẫu để tính toán.
+`rate()` estimates the average rate of increase per second over the last 5 minutes. For counters, Prometheus treats value drops as resets and computes the rate from the remaining samples in the window. Therefore, the query can still yield meaningful results when the application restarts during the evaluation window, provided enough samples exist to calculate.
 
-Để tổng hợp tốc độ trên các instance của cùng ứng dụng:
+To aggregate the rate across instances of the same application:
 
 ```promql
 sum by (application) (
@@ -161,9 +161,9 @@ sum by (application) (
 )
 ```
 
-Prometheus tính `rate` trên từng time series trước, sau đó mới cộng các tốc độ. Đây là thứ tự quan trọng khi có nhiều replica hoặc counter reset. Không cộng các giá trị counter thô từ nhiều instance trước rồi mới tính rate, vì một instance reset có thể làm che khuất hoặc bóp méo thay đổi của instance khác.
+Prometheus computes `rate` on each time series first, then sums the rates. This order matters when there are multiple replicas or counter resets. Do not sum raw counter values from multiple instances first and then compute the rate, because one instance resetting can mask or distort changes from other instances.
 
-Đơn vị kết quả của truy vấn trên là số đơn hàng mỗi giây. Có thể nhân với 60 để hiển thị số đơn hàng mỗi phút:
+The result unit of the query above is orders per second. You can multiply by 60 to display orders per minute:
 
 ```promql
 60 * sum by (application) (
@@ -171,11 +171,11 @@ Prometheus tính `rate` trên từng time series trước, sau đó mới cộng
 )
 ```
 
-Chọn cửa sổ đủ dài so với scrape interval để có đủ mẫu. Cửa sổ ngắn phản ứng nhanh hơn nhưng dễ dao động hoặc không có đủ dữ liệu khi scrape thưa; cửa sổ dài ổn định hơn nhưng phản ánh thay đổi chậm hơn.
+Choose a window long enough relative to the scrape interval to have sufficient samples. Short windows react faster but fluctuate easily or lack enough data when scrapes are sparse; long windows are smoother but reflect changes more slowly.
 
-## 6. Dùng increase() để đọc số sự kiện trong một khoảng
+## 6. Using increase() to Read Event Counts Over an Interval
 
-Nếu câu hỏi là “Trong một giờ vừa qua có khoảng bao nhiêu đơn hàng được tạo?”, dùng `increase()`:
+If the question is "Roughly how many orders were created in the past hour?", use `increase()`:
 
 ```promql
 sum by (application) (
@@ -183,25 +183,25 @@ sum by (application) (
 )
 ```
 
-`increase()` ước tính lượng counter tăng trong cửa sổ thời gian và xử lý reset của counter. Giá trị trả về có thể là số thập phân vì Prometheus ngoại suy dựa trên thời điểm các mẫu ở hai đầu cửa sổ; nó không phải bản ghi kiểm toán chính xác từng sự kiện.
+`increase()` estimates how much the counter increased over the time window and handles counter resets. The returned value can be fractional because Prometheus extrapolates based on sample timestamps at both ends of the window; it is not an exact per-event audit record.
 
-Sử dụng:
+Use:
 
-- `rate(counter[window])` khi cần tốc độ trung bình, thường dùng cho biểu đồ throughput và alert.
-- `increase(counter[window])` khi cần ước tính số lượng sự kiện phát sinh trong một cửa sổ, chẳng hạn 5 phút hoặc 1 giờ.
-- Giá trị thô của counter khi cần quan sát tiến trình đang chạy đã ghi nhận bao nhiêu sự kiện kể từ lần khởi động hiện tại.
+- `rate(counter[window])` when you need the average rate, commonly used for throughput charts and alerts.
+- `increase(counter[window])` when you need an estimate of the number of events occurring in a window, such as 5 minutes or 1 hour.
+- Raw counter value when you need to inspect how many events a running process has recorded since its current startup.
 
-Nếu cần tổng số đơn hàng chính xác theo ngày, tháng hoặc toàn bộ lịch sử nghiệp vụ, hãy truy vấn cơ sở dữ liệu hoặc event store có tính bền vững. Metrics được tối ưu cho quan sát và phân tích xu hướng; scrape interval, restart, mất kết nối hoặc retention có thể khiến dữ liệu không phù hợp làm sổ cái nghiệp vụ.
+If you need exact daily, monthly, or lifetime business order totals, query a durable database or event store. Metrics are optimized for observation and trend analysis; scrape intervals, restarts, connection drops, or retention can make them unsuitable as a business ledger.
 
-## 7. Phát hiện reset bằng PromQL
+## 7. Detecting Resets with PromQL
 
-Prometheus cung cấp `resets()` để đếm số lần counter giảm trong một cửa sổ thời gian:
+Prometheus provides `resets()` to count how many times a counter decreased within a time window:
 
 ```promql
 resets(orders_created_total[24h])
 ```
 
-Để xem số lần reset theo ứng dụng:
+To see the number of resets by application:
 
 ```promql
 sum by (application) (
@@ -209,21 +209,21 @@ sum by (application) (
 )
 ```
 
-Kết quả giúp nhận biết time series đã quan sát thấy bao nhiêu lần reset trong cửa sổ. Nó có thể hữu ích khi đối chiếu với lịch sử deploy hoặc sự cố. `resets()` chỉ nhận biết sự giảm giữa các mẫu của cùng time series; nếu instance thay đổi label nhận diện và tạo series mới, chuỗi mới bắt đầu độc lập và không nhất thiết được tính là reset của chuỗi cũ.
+The result shows how many resets a time series observed within the window. It can be useful when correlating with deployment history or incidents. `resets()` only detects drops between samples of the same time series; if an instance changes its identifying labels and creates a new series, the new series starts independently and is not necessarily counted as a reset of the old series.
 
-Với môi trường có pod hoặc instance thay đổi thường xuyên, hãy giữ label nhận diện instance phù hợp. Prometheus thường thêm label `instance` cho target; hệ thống khám phá dịch vụ có thể bổ sung `pod`, `namespace` hoặc label tương tự. Khi một pod mới xuất hiện, nó thường tạo một time series mới. Khi một tiến trình trong cùng target restart mà label không đổi, counter có thể giảm trong cùng series và được nhận diện là reset.
+In environments where pods or instances change frequently, maintain appropriate instance-identifying labels. Prometheus usually adds an `instance` label to targets; service discovery systems may add `pod`, `namespace`, or similar labels. When a new pod appears, it typically creates a new time series. When a process within the same target restarts with unchanged labels, the counter may drop within the same series and be detected as a reset.
 
-## 8. Nhiều replica và cách tổng hợp đúng
+## 8. Multiple Replicas and Proper Aggregation
 
-Giả sử ứng dụng `order-service` chạy ba replica. Mỗi replica có registry và counter riêng:
+Suppose the `order-service` application runs three replicas. Each replica has its own registry and counter:
 
-| Instance | Giá trị counter tại thời điểm scrape | Ý nghĩa |
+| Instance | Counter value at scrape time | Meaning |
 | --- | ---: | --- |
-| `order-1` | 120 | 120 đơn kể từ khi tiến trình này khởi động |
-| `order-2` | 85 | 85 đơn kể từ khi tiến trình này khởi động |
-| `order-3` | 42 | 42 đơn kể từ khi tiến trình này khởi động |
+| `order-1` | 120 | 120 orders since this process started |
+| `order-2` | 85 | 85 orders since this process started |
+| `order-3` | 42 | 42 orders since this process started |
 
-Các giá trị này không phải một counter toàn cục được chia sẻ giữa các replica. Backend lưu mỗi time series theo bộ nhãn nhận diện target và các tag của meter. Khi tổng hợp throughput, tính rate riêng cho từng series rồi cộng:
+These values are not a global counter shared across replicas. The backend stores each time series by its target-identifying label set and meter tags. When aggregating throughput, compute the rate separately per series and then sum:
 
 ```promql
 sum by (application) (
@@ -231,7 +231,7 @@ sum by (application) (
 )
 ```
 
-Khi dùng label `instance` hoặc `pod`, có thể giữ chiều đó để xem từng replica:
+When `instance` or `pod` labels exist, you can keep that dimension to inspect individual replicas:
 
 ```promql
 sum by (instance) (
@@ -239,40 +239,40 @@ sum by (instance) (
 )
 ```
 
-Tránh đưa ID request hoặc ID đơn hàng vào label chỉ để ghép sự kiện giữa các replica. Những giá trị có cardinality rất cao làm tăng số time series và chi phí backend. Dùng label có tập giá trị hữu hạn như application, environment, region hoặc outcome khi chúng có ích cho phân tích.
+Avoid putting request IDs or order IDs into labels just to stitch events across replicas. Very high-cardinality values inflate time-series counts and backend costs. Use labels with bounded value sets such as application, environment, region, or outcome when useful for analysis.
 
-## 9. Các tình huống dễ đọc sai dữ liệu
+## 9. Scenarios Where Data Is Easily Misread
 
-| Tình huống | Biểu hiện | Cách diễn giải |
+| Scenario | Symptom | Interpretation |
 | --- | --- | --- |
-| Ứng dụng restart | Giá trị counter thô giảm về một số nhỏ | Reset theo vòng đời tiến trình; lịch sử scrape trước đó vẫn được backend giữ theo retention |
-| Một replica restart | Một time series giảm, các replica khác vẫn tăng | Tính rate từng series rồi tổng hợp |
-| Pod mới có label instance mới | Xuất hiện một time series mới với counter thấp | Đây là instance mới; không nhất thiết là reset của series cũ |
-| Prometheus không scrape được trong một khoảng | Có khoảng trống giữa các mẫu | Kiểm tra target, mạng, endpoint và scrape interval; không suy diễn số sự kiện đã mất từ khoảng trống |
-| Process chết trước lần scrape tiếp theo | Các lần increment chưa scrape có thể không được backend nhìn thấy | Metrics pull không phải hàng đợi sự kiện bền vững |
-| Dashboard vẽ counter thô | Đường tăng rồi đột ngột giảm ở thời điểm restart | Dùng rate hoặc increase để đọc tốc độ/lượng tăng trong cửa sổ |
-| Dùng counter làm tổng nghiệp vụ chính xác | Kết quả có thể lệch khi có scrape gap, restart hoặc retention | Dùng nguồn dữ liệu nghiệp vụ có lưu bền vững |
+| Application restarts | Raw counter drops to a small number | Process-lifecycle reset; prior scrape history is still kept by the backend per retention |
+| One replica restarts | One time series drops while other replicas keep rising | Compute rate per series, then aggregate |
+| New pod gets a new instance label | A new time series appears with a low counter | This is a new instance; not necessarily a reset of an old series |
+| Prometheus fails to scrape for a period | Gaps appear between samples | Check target, network, endpoint, and scrape interval; do not extrapolate lost events from gaps |
+| Process dies before the next scrape | Unscraped increments may never be seen by the backend | Pull metrics are not a durable event queue |
+| Dashboard plots raw counter | Line climbs then suddenly drops at restart times | Use rate or increase to read rate/increase over a window |
+| Counter used as an exact business total | Numbers may diverge on scrape gaps, restarts, or retention | Use a durable business data source |
 
-## 10. Có nên lưu giá trị counter qua lần khởi động?
+## 10. Should Counter Values Be Persisted Across Restarts?
 
-Thông thường không nên cố khôi phục counter metrics từ cơ sở dữ liệu mỗi khi ứng dụng khởi động. Counter trong Micrometer mô tả sự kiện được ghi nhận bởi một tiến trình và registry cụ thể. Việc khôi phục giá trị cũ có thể làm cho backend nhìn thấy một giá trị tích lũy không còn phản ánh đúng vòng đời tiến trình, đặc biệt khi có nhiều replica hoặc khi cùng dữ liệu được nạp vào nhiều instance.
+Usually, you should not try to restore counter metrics from a database every time the application starts. A Micrometer counter describes events recorded by a specific process and registry. Restoring old values can cause the backend to see cumulative values that no longer reflect the process lifecycle, especially with multiple replicas or when the same data is loaded into multiple instances.
 
-Nếu có yêu cầu nghiệp vụ về tổng đơn hàng đã tạo, hãy dùng truy vấn có thẩm quyền trên cơ sở dữ liệu hoặc event store. Có thể đăng ký thêm một gauge để hiển thị giá trị tổng hợp lấy từ nguồn đó, nhưng cần cân nhắc chi phí truy vấn, tính nhất quán và tần suất cập nhật. Không biến một counter metrics thành cơ chế lưu trữ trạng thái nghiệp vụ.
+If there is a business requirement for total created orders, use an authoritative query against the database or event store. You can register a gauge to display an aggregated value fetched from that source, while considering query cost, consistency, and update frequency. Do not turn counter metrics into a business state storage mechanism.
 
-Nếu muốn theo dõi số sự kiện phát sinh kể từ khi tiến trình bắt đầu, counter theo tiến trình là đúng lựa chọn. Nếu muốn theo dõi tốc độ theo phút hoặc giờ, để backend tính `rate` hoặc `increase` từ các mẫu counter. Nếu muốn số liệu bền vững chính xác, lấy từ kho dữ liệu nghiệp vụ.
+If you want to track events occurring since a process started, a process-scoped counter is the right choice. If you want to track rates per minute or hour, let the backend compute `rate` or `increase` from counter samples. If you want exact durable figures, fetch them from the business data store.
 
-## 11. Quy trình kiểm tra từ ứng dụng đến backend
+## 11. End-to-End Verification Flow from Application to Backend
 
-Khi thiết lập một counter và cần xác minh dữ liệu phía hệ thống nhận, hãy đi theo các bước:
+When setting up a counter and verifying data on the receiving system, follow these steps:
 
-1. Đăng ký counter bằng tên ổn định và tag có cardinality kiểm soát.
-2. Tăng counter đúng tại thời điểm sự kiện nghiệp vụ đã xảy ra.
-3. Khởi động ứng dụng và xác nhận counter xuất hiện trong `/actuator/prometheus`.
-4. Gọi thao tác nghiệp vụ vài lần và kiểm tra giá trị counter tăng.
-5. Cấu hình Prometheus scrape đúng target và metrics path.
-6. Xác nhận target ở trạng thái scrape thành công và time series đã xuất hiện.
-7. Dùng `rate()` để xem tốc độ, `increase()` để ước tính số sự kiện trong cửa sổ và `resets()` để quan sát lần reset.
-8. Restart ứng dụng, quan sát giá trị counter trong tiến trình mới bắt đầu lại và xác minh truy vấn rate/increase vẫn xử lý được reset.
-9. Nếu chạy nhiều replica, tính rate trên từng series trước khi cộng tổng.
+1. Register the counter with a stable name and cardinality-controlled tags.
+2. Increment the counter at the exact moment the business event has occurred.
+3. Start the application and confirm the counter appears in `/actuator/prometheus`.
+4. Invoke the business operation a few times and verify the counter value increases.
+5. Configure Prometheus to scrape the right target and metrics path.
+6. Confirm the target scrape status is healthy and the time series has appeared.
+7. Use `rate()` to inspect rate, `increase()` to estimate windowed event counts, and `resets()` to observe resets.
+8. Restart the application, observe the counter value starting over in the new process, and verify that rate/increase queries still handle the reset.
+9. When running multiple replicas, compute rate per series before summing.
 
-Counter trong Micrometer bắt đầu lại theo vòng đời của registry và tiến trình; backend nhận các mẫu theo thời gian và có thể xử lý reset khi tính toán. Khi phân biệt đúng hai vòng đời này, biểu đồ throughput vẫn có ý nghĩa sau deploy hoặc restart, đồng thời số liệu metrics không bị nhầm với tổng nghiệp vụ cần lưu trữ bền vững.
+A counter in Micrometer resets with the lifecycle of the registry and process; the backend receives samples over time and can handle resets during calculations. When these two lifecycles are properly distinguished, throughput charts remain meaningful across deployments or restarts, and metrics data is not mistaken for durable business totals.

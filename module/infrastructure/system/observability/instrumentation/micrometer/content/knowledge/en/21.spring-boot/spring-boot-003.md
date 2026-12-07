@@ -1,27 +1,27 @@
-# MeterRegistryCustomizer cho tag dùng chung và cấu hình registry
+# MeterRegistryCustomizer for Shared Tags and Registry Configuration
 
-## Mục tiêu
+## Objectives
 
-Trong một ứng dụng Spring Boot, metrics thường được tạo từ nhiều nơi: HTTP server, JVM, database client, cache, message broker và instrumentation nghiệp vụ. Nếu mỗi nơi tự thêm tag application, environment hoặc region, cấu hình dễ bị lặp và không nhất quán.
+In a Spring Boot application, metrics are typically produced from many places: HTTP server, JVM, database client, cache, message broker, and business instrumentation. If each place adds the application, environment, or region tag on its own, configuration easily becomes duplicated and inconsistent.
 
-Spring Boot cung cấp MeterRegistryCustomizer để áp dụng cấu hình chung lên MeterRegistry do ứng dụng quản lý. Customizer có thể thêm common tags, đăng ký MeterFilter hoặc điều chỉnh cấu hình registry trước khi các meter được sử dụng.
+Spring Boot provides MeterRegistryCustomizer to apply shared configuration to the MeterRegistry managed by the application. A customizer can add common tags, register a MeterFilter, or adjust registry configuration before meters are used.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Tạo bean MeterRegistryCustomizer để thêm tag dùng chung.
-- Phân biệt common tags với tag riêng của từng meter và resource attributes của OTLP.
-- Chọn giá trị tag ổn định, có cardinality thấp.
-- Dùng customizer để cấu hình MeterFilter và thống kê phân bố.
-- Chọn customizer chung cho mọi registry hoặc customizer theo loại registry.
-- Kiểm thử cấu hình bằng SimpleMeterRegistry và Spring application context.
+- Create a MeterRegistryCustomizer bean to add shared tags.
+- Distinguish common tags from meter-specific tags and OTLP resource attributes.
+- Choose stable, low-cardinality tag values.
+- Use a customizer to configure MeterFilter and distribution statistics.
+- Choose between a generic customizer for all registries or a customizer per registry type.
+- Test configuration with SimpleMeterRegistry and the Spring application context.
 
-## MeterRegistryCustomizer hoạt động ở đâu?
+## Where Does MeterRegistryCustomizer Operate?
 
-MeterRegistry là nơi đăng ký và quản lý các meter như Counter, Gauge, Timer và DistributionSummary. Spring Boot auto-configuration tạo registry dựa trên registry implementation có trong classpath và cấu hình ứng dụng.
+MeterRegistry is where meters such as Counter, Gauge, Timer, and DistributionSummary are registered and managed. Spring Boot auto-configuration creates registries based on the registry implementations on the classpath and application configuration.
 
-MeterRegistryCustomizer là một callback được Spring Boot áp dụng cho registry. Interface có một phương thức customize(registry). Khi khai báo bean, Spring Boot gọi customizer trong quá trình cấu hình registry, trước khi các binder và instrumentation sử dụng registry đó.
+MeterRegistryCustomizer is a callback applied by Spring Boot to a registry. The interface has a single `customize(registry)` method. When declared as a bean, Spring Boot invokes the customizer during registry configuration, before binders and instrumentation use that registry.
 
-Sơ đồ khái quát:
+Conceptual diagram:
 
 ~~~text
 Spring Application Context
@@ -39,32 +39,32 @@ MeterRegistryCustomizer beans
         +--> distribution configuration
         |
         v
-MeterBinder và instrumentation đăng ký meter
+MeterBinder and instrumentation register meters
         |
         v
-Registry export metrics đến backend
+Registry exports metrics to backend
 ~~~
 
-Điểm quan trọng là customizer cấu hình registry, còn meter được đăng ký sau đó sẽ nhận cấu hình phù hợp. Đây là nơi tập trung các chính sách áp dụng cho nhiều meter, thay vì lặp lại cùng một tag hoặc filter trong từng component.
+The key point is that the customizer configures the registry, and meters registered afterward receive the appropriate configuration. This is the central place for policies applied across many meters, rather than repeating the same tag or filter in every component.
 
-## Thêm common tags bằng MeterRegistryCustomizer
+## Adding Common Tags with MeterRegistryCustomizer
 
-### Chọn tag dùng chung
+### Choosing Shared Tags
 
-Common tags là những chiều có ý nghĩa với hầu hết hoặc toàn bộ metrics của một registry. Ví dụ:
+Common tags are dimensions meaningful to most or all metrics in a registry. For example:
 
-| Tag | Ví dụ | Đặc điểm |
+| Tag | Example | Characteristics |
 |---|---|---|
-| application | orders-api | Tên ứng dụng ổn định |
-| environment | production | Tập giá trị nhỏ như local, staging, production |
-| region | ap-southeast-1 | Khu vực triển khai có tập giá trị giới hạn |
-| cluster | payments-prod | Tên cluster được quản lý |
+| application | orders-api | Stable application name |
+| environment | production | Small set of values such as local, staging, production |
+| region | ap-southeast-1 | Deployment region from a bounded value set |
+| cluster | payments-prod | Managed cluster name |
 
-Các tag này giúp lọc hoặc nhóm metrics theo môi trường triển khai. Chúng không nên chứa dữ liệu thay đổi theo từng request như request ID, trace ID, user ID, session ID, email, timestamp hoặc URL đầy đủ. Những giá trị đó làm số chuỗi time series tăng nhanh và có thể đưa dữ liệu nhạy cảm vào hệ thống metrics.
+These tags help filter or group metrics by deployment environment. They should not contain per-request values such as request ID, trace ID, user ID, session ID, email, timestamp, or full URL. Those values rapidly multiply time series counts and can introduce sensitive data into the metrics system.
 
-### Khai báo customizer trong Spring Boot
+### Declaring a Customizer in Spring Boot
 
-Ví dụ cấu hình ba common tags trong application properties:
+Example configuring three common tags in application properties:
 
 ~~~yaml
 spring:
@@ -77,7 +77,7 @@ app:
     region: ap-southeast-1
 ~~~
 
-Bean customizer:
+Customizer bean:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -107,7 +107,7 @@ public class MetricsConfiguration {
 }
 ~~~
 
-Customizer này áp dụng cùng bộ tag cho các meter trên những registry mà Spring Boot quản lý. Ví dụ, một Counter nghiệp vụ được đăng ký sau đó:
+This customizer applies the same tag set to meters on the registries managed by Spring Boot. For example, a business Counter registered afterward:
 
 ~~~java
 Counter.builder("business.orders.created")
@@ -115,33 +115,33 @@ Counter.builder("business.orders.created")
         .register(registry);
 ~~~
 
-sẽ có cả ba common tags và tag riêng channel=web. Không cần lặp application, environment và region ở mọi builder.
+will have all three common tags plus the specific tag channel=web. There is no need to repeat application, environment, and region in every builder.
 
-### Đặt common tags trước khi đăng ký meter
+### Set Common Tags Before Registering Meters
 
-Common tags thuộc cấu hình registry. Hãy áp dụng chúng trong customizer trước khi các meter được tạo. Không nên đợi đến khi ứng dụng đã đăng ký hàng loạt meter rồi mới thay đổi common tags và kỳ vọng những meter cũ được cập nhật ngược.
+Common tags belong to registry configuration. Apply them in a customizer before meters are created. Do not wait until the application has already registered numerous meters and then change common tags expecting old meters to be retroactively updated.
 
-Trong Spring Boot, customizer bean là extension point phù hợp cho cấu hình này vì Boot gọi chúng trong quá trình chuẩn bị registry. Với registry được tự tạo bên ngoài Spring hoặc đăng ký thủ công, ứng dụng phải tự gọi customizer hoặc áp dụng cùng cấu hình trước khi đăng ký meter.
+In Spring Boot, a customizer bean is the right extension point for this configuration because Boot invokes them while preparing the registry. For registries created manually outside Spring or registered manually, the application must invoke the customizer itself or apply the same configuration before registering meters.
 
-## Common tags, meter tags và OTLP resource attributes
+## Common Tags, Meter Tags, and OTLP Resource Attributes
 
-Ba loại thông tin này có mục đích khác nhau:
+These three types of information serve different purposes:
 
-| Loại | Gắn ở đâu | Ví dụ | Dùng để |
+| Type | Attached where | Example | Used to |
 |---|---|---|---|
-| Common tags | Trên mọi meter của registry | environment=production | Lọc hoặc nhóm các metric trong registry |
-| Meter-specific tags | Trên một meter cụ thể | method=GET, status=2xx | Phân tích dimension của metric đó |
-| Resource attributes | Trên resource của telemetry | service.name=orders-api | Nhận diện service/process tạo telemetry |
+| Common tags | On every meter of a registry | environment=production | Filter or group metrics in the registry |
+| Meter-specific tags | On a specific meter | method=GET, status=2xx | Analyze dimensions of that metric |
+| Resource attributes | On telemetry resource | service.name=orders-api | Identify the service/process producing telemetry |
 
-Không nên coi common tag application là thay thế cho resource attribute service.name của OTLP. Một backend có thể dùng resource attributes để tách service và dùng metric attributes để phân tích từng meter. Khi xuất OTLP, hãy cấu hình resource attributes qua cấu hình exporter tương ứng của Spring Boot/Micrometer.
+Do not treat the common tag `application` as a replacement for OTLP's `service.name` resource attribute. A backend may use resource attributes to separate services and metric attributes to analyze individual meters. When exporting OTLP, configure resource attributes via the corresponding Spring Boot/Micrometer exporter configuration.
 
-Ví dụ, environment và region có thể vừa cần xuất dưới dạng resource attributes vừa cần xuất thành metric tags tùy mô hình truy vấn. Nếu dùng cả hai, hãy thống nhất tên và giá trị để tránh hai nguồn metadata mâu thuẫn.
+For example, `environment` and `region` may need to be exported both as resource attributes and as metric tags depending on the query model. If using both, align names and values to avoid two conflicting sources of metadata.
 
-## Kết hợp common tags với MeterFilter
+## Combining Common Tags with MeterFilter
 
-MeterRegistryCustomizer không chỉ dùng để thêm tag. Nó có thể cấu hình MeterFilter nhằm kiểm soát meter trước khi được đăng ký.
+MeterRegistryCustomizer is not only for adding tags. It can configure a MeterFilter to control meters before they are registered.
 
-Ví dụ, cùng một cấu hình có thể thêm common tags và giới hạn số giá trị URI của HTTP metrics:
+For example, the same configuration can add common tags and limit the number of URI values on HTTP metrics:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -174,13 +174,13 @@ public class MetricsConfiguration {
 }
 ~~~
 
-Filter giới hạn tối đa 100 giá trị tag uri cho meter có tên bắt đầu bằng http.server.requests. Khi xuất hiện giá trị mới vượt giới hạn, meter mới bị từ chối. Filter không tự chuẩn hóa URI lạ thành một nhóm fallback; route template vẫn cần được chuẩn hóa ở instrumentation.
+The filter limits up to 100 distinct values for the `uri` tag on meters whose names start with `http.server.requests`. Once new values exceed the limit, new meters are denied. The filter does not automatically normalize unusual URIs into a fallback group; route templates still must be normalized in instrumentation.
 
-Hãy cấu hình filter trước khi meter đầu tiên được đăng ký. Cũng cần chú ý thứ tự giữa nhiều MeterFilter: filter trả ACCEPT có thể kết thúc sớm vòng xét accept và khiến filter accept phía sau không được gọi. Đặt các điều kiện DENY và giới hạn cardinality trước filter cho phép rộng.
+Configure filters before the first meter is registered. Also pay attention to ordering across multiple MeterFilters: a filter returning ACCEPT can short-circuit the accept check and prevent subsequent accept filters from being called. Place DENY conditions and cardinality limits before broad allow filters.
 
-## Cấu hình histogram hoặc percentile theo loại meter
+## Configuring Histograms or Percentiles by Meter Type
 
-Có thể dùng MeterRegistryCustomizer để đăng ký một MeterFilter tùy chỉnh, rồi cấu hình phân bố cho những meter cần histogram. Ví dụ:
+You can use MeterRegistryCustomizer to register a custom MeterFilter, and then configure distributions for meters that need histograms. Example:
 
 ~~~java
 import io.micrometer.core.instrument.Meter;
@@ -204,7 +204,7 @@ MeterFilter httpLatencyHistogram = new MeterFilter() {
 };
 ~~~
 
-Đăng ký filter trong customizer:
+Register the filter inside a customizer:
 
 ~~~java
 @Bean
@@ -214,15 +214,15 @@ MeterRegistryCustomizer<MeterRegistry> httpMetricsConfiguration() {
 }
 ~~~
 
-Đây là cấu hình minh họa. Trong ứng dụng thực tế, chỉ bật histogram cho metric mà dashboard hoặc alert cần phân tích phân vị. Histogram tạo thêm chuỗi bucket và làm tăng chi phí lưu trữ, vì vậy cần cân nhắc số route, method, status và các tag kết hợp.
+This is an illustrative configuration. In a real application, enable histograms only for metrics where dashboards or alerts require percentile analysis. Histograms create additional bucket series and increase storage cost, so consider the number of routes, methods, statuses, and combined tags.
 
-Nếu muốn đặt cấu hình phân bố qua application properties, Spring Boot cũng cung cấp nhóm cấu hình management.metrics.distribution.* cho percentile histogram, percentiles, SLA và giới hạn thống kê. Hãy chọn properties cho chính sách cấu hình tĩnh; dùng customizer/filter khi cần logic theo tên meter hoặc loại registry.
+If you want to configure distributions via application properties, Spring Boot also provides the `management.metrics.distribution.*` property group for percentile histograms, percentiles, SLAs, and statistic bounds. Choose properties for static configuration policies; use customizers/filters when logic by meter name or registry type is needed.
 
-## Customizer áp dụng cho mọi registry hay một registry cụ thể?
+## Customizer for All Registries or a Specific Registry?
 
-### Customizer chung
+### Generic Customizer
 
-Khai báo generic là MeterRegistry:
+Declare the generic type as MeterRegistry:
 
 ~~~java
 @Bean
@@ -232,32 +232,32 @@ MeterRegistryCustomizer<MeterRegistry> commonTags() {
 }
 ~~~
 
-Cách này phù hợp với common tags, filter và chính sách cần áp dụng đồng nhất cho mọi registry mà Spring Boot quản lý.
+This is suitable for common tags, filters, and policies that should apply uniformly to all registries managed by Spring Boot.
 
-### Customizer theo loại registry
+### Registry-Type-Specific Customizer
 
-Nếu cấu hình chỉ dành cho một implementation, dùng generic type cụ thể:
+If the configuration is meant only for one implementation, use a concrete generic type:
 
 ~~~java
 @Bean
 MeterRegistryCustomizer<PrometheusMeterRegistry> prometheusNamingPolicy() {
     return registry -> {
-        // Cấu hình chỉ dành cho PrometheusMeterRegistry.
+        // Configuration specific to PrometheusMeterRegistry only.
     };
 }
 ~~~
 
-Ví dụ này yêu cầu dependency Prometheus registry và import PrometheusMeterRegistry tương ứng. Không dùng kiểu cụ thể nếu ứng dụng cần hỗ trợ nhiều backend và chính sách phải giống nhau.
+This example requires the Prometheus registry dependency and the corresponding PrometheusMeterRegistry import. Do not use a concrete type if the application must support multiple backends and the policy should be identical.
 
-### Nhiều customizer và thứ tự
+### Multiple Customizers and Ordering
 
-Spring Boot có thể áp dụng nhiều MeterRegistryCustomizer bean. Khi thứ tự quan trọng, khai báo @Order trên bean hoặc phương thức tạo bean để thể hiện thứ tự mong muốn. Ví dụ, common tags và filter giới hạn nên được cấu hình trước các customizer có quyết định ACCEPT rộng.
+Spring Boot can apply multiple MeterRegistryCustomizer beans. When order matters, declare `@Order` on the bean or bean factory method to express the desired order. For example, common tags and limiting filters should be configured before customizers with broad ACCEPT decisions.
 
-Để dễ bảo trì, nên gom các chính sách có liên quan vào một cấu hình rõ ràng hoặc tách thành các customizer có tên và thứ tự được kiểm thử. Tránh tạo nhiều customizer cùng thay đổi một tag key hoặc cùng sửa cấu hình histogram mà không có quy ước.
+For maintainability, group related policies into a clear configuration or split them into named, tested customizers with explicit ordering. Avoid creating multiple customizers that modify the same tag key or alter histogram configuration without a convention.
 
-## Properties hay MeterRegistryCustomizer?
+## Properties or MeterRegistryCustomizer?
 
-Spring Boot cung cấp properties cho nhiều cấu hình metrics phổ biến:
+Spring Boot provides properties for many common metrics configurations:
 
 ~~~yaml
 management:
@@ -270,44 +270,44 @@ management:
         http.server.requests: true
 ~~~
 
-Properties thường phù hợp khi cấu hình có thể biểu diễn trực tiếp trong YAML và thay đổi theo profile hoặc môi trường triển khai. MeterRegistryCustomizer phù hợp khi cần:
+Properties are usually suitable when configuration can be expressed directly in YAML and varies by profile or deployment environment. MeterRegistryCustomizer is suitable when you need to:
 
-- Dùng giá trị từ bean hoặc logic Java.
-- Áp dụng cấu hình theo loại MeterRegistry.
-- Kết hợp common tags với MeterFilter.
-- Viết quy tắc configure theo tên meter.
-- Tái sử dụng một chính sách cấu hình trong nhiều ứng dụng.
+- Use values from beans or Java logic.
+- Apply configuration by MeterRegistry type.
+- Combine common tags with MeterFilter.
+- Write `configure` rules based on meter name.
+- Reuse a configuration policy across multiple applications.
 
-Không cấu hình cùng một chính sách ở nhiều nơi nếu không cần thiết. Nếu common tag environment được khai báo cả trong management.metrics.tags và customizer với giá trị khác nhau, kết quả có thể chứa tag trùng key hoặc gây lỗi khi tạo meter. Hãy chọn một nguồn cấu hình có thẩm quyền.
+Do not configure the same policy in multiple places unnecessarily. If the common tag `environment` is declared in both `management.metrics.tags` and a customizer with different values, the result may contain duplicate tag keys or fail during meter creation. Choose a single authoritative configuration source.
 
-## Kiểm soát cardinality của common tags
+## Controlling Cardinality of Common Tags
 
-Common tags được gắn vào mọi meter, vì vậy mỗi giá trị mới của common tag có thể nhân số chuỗi metrics trên toàn registry.
+Common tags are attached to every meter, so every new value of a common tag can multiply the number of metric series across the entire registry.
 
-Giả sử ứng dụng có:
+Suppose an application has:
 
-- 30 tên meter.
-- 4 environment.
-- 3 region.
-- 5 giá trị method cho một số meter HTTP.
+- 30 meter names.
+- 4 environments.
+- 3 regions.
+- 5 method values for some HTTP meters.
 
-Chỉ riêng các chiều common tag đã có thể nhân số chuỗi theo 4 x 3 = 12 cho mỗi meter. Các tag riêng tiếp tục làm số tổ hợp tăng thêm.
+Common tag dimensions alone can multiply the series count by 4 x 3 = 12 per meter. Meter-specific tags continue increasing the number of combinations.
 
-Chọn common tag theo các nguyên tắc:
+Choose common tags following these principles:
 
-1. Giá trị có tập hữu hạn và được quản lý.
-2. Giá trị ổn định trong vòng đời một instance.
-3. Cùng một ý nghĩa có cùng key và format ở mọi meter.
-4. Không chứa dữ liệu cá nhân hoặc ID của request.
-5. Không tạo tag chỉ để phân biệt từng pod nếu backend đã có resource attribute hoặc target label tương ứng.
+1. Values come from a finite, managed set.
+2. Values remain stable over an instance's lifetime.
+3. The same concept uses the same key and format across all meters.
+4. No personal data or per-request IDs are included.
+5. Do not create tags solely to distinguish individual pods if the backend already has corresponding resource attributes or target labels.
 
-Không nên dùng hostname ngẫu nhiên, container ID hoặc deployment timestamp làm common tag nếu chúng khiến số series tăng theo mỗi lần rollout. Nếu cần nhận diện instance, ưu tiên resource attribute hoặc metadata scrape do backend quản lý.
+Avoid using random hostnames, container IDs, or deployment timestamps as common tags if they cause series counts to grow on every rollout. If instance identification is needed, prefer resource attributes or backend-managed scrape metadata.
 
-## Kiểm thử MeterRegistryCustomizer
+## Testing MeterRegistryCustomizer
 
-### Unit test với SimpleMeterRegistry
+### Unit Testing with SimpleMeterRegistry
 
-Có thể gọi customizer trực tiếp với SimpleMeterRegistry để xác minh common tags được áp dụng:
+You can invoke the customizer directly with SimpleMeterRegistry to verify common tags are applied:
 
 ~~~java
 import io.micrometer.core.instrument.Counter;
@@ -348,62 +348,62 @@ class MetricsConfigurationTest {
 }
 ~~~
 
-Test xác minh common tags và tag riêng cùng xuất hiện trên Meter.Id sau khi đăng ký.
+The test verifies that both common tags and meter-specific tags appear on `Meter.Id` after registration.
 
-### Kiểm thử filter trong customizer
+### Testing Filters Inside a Customizer
 
-Khi customizer cài MeterFilter, hãy đăng ký meter sau khi gọi customize(), rồi xác minh:
+When a customizer installs a MeterFilter, register meters after calling `customize()`, then verify:
 
-- Meter trong nhóm được phép có thể được đăng ký.
-- Meter thuộc nhóm bị từ chối không xuất hiện.
-- Meter vượt maximum allowable tags bị từ chối.
-- Common tags vẫn được gắn vào các meter được đăng ký.
+- Allowed meters can be registered.
+- Denied meters do not appear.
+- Meters exceeding maximum allowable tags are denied.
+- Common tags are still attached to registered meters.
 
-### Kiểm thử Spring application context
+### Testing the Spring Application Context
 
-Một test với SpringBootTest có thể inject MeterRegistry do Spring Boot auto-configure, tạo một meter và kiểm tra các tag chung. Cách này xác minh customizer bean thực sự được Spring phát hiện và áp dụng trong context, thay vì chỉ kiểm tra lambda độc lập.
+A test with `@SpringBootTest` can inject the Spring Boot auto-configured MeterRegistry, create a meter, and inspect the common tags. This verifies that the customizer bean is actually discovered and applied by Spring in the context, rather than only testing a standalone lambda.
 
-Nếu ứng dụng có nhiều registry, hãy kiểm tra từng registry mong đợi. Với customizer dùng generic type cụ thể, xác nhận nó chỉ tác động đến registry tương ứng.
+If the application has multiple registries, verify each expected registry. For a customizer using a concrete generic type, confirm it only affects the corresponding registry.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-**Thêm common tag trong mọi meter builder.** Cách này lặp cấu hình và dễ thiếu tag ở một component. Hãy dùng customizer cho chiều dùng chung.
+**Adding common tags in every meter builder.** This duplicates configuration and makes it easy to miss a tag in one component. Use a customizer for shared dimensions.
 
-**Dùng tag có cardinality cao.** Request ID, user ID, session ID và timestamp không phù hợp làm common tags.
+**Using high-cardinality tags.** Request ID, user ID, session ID, and timestamp are unsuitable as common tags.
 
-**Nhầm common tags với resource attributes.** Common tags là meter dimensions; resource attributes nhận diện nguồn telemetry. Cấu hình OTLP resource riêng khi cần.
+**Confusing common tags with resource attributes.** Common tags are meter dimensions; resource attributes identify the telemetry source. Configure OTLP resources separately when needed.
 
-**Đăng ký customizer quá muộn.** Meter đã tạo trước khi common tags hoặc filter được cấu hình có thể không nhận chính sách như mong đợi.
+**Registering the customizer too late.** Meters created before common tags or filters are configured may not receive the expected policies.
 
-**Đặt ACCEPT rộng trước filter giới hạn.** Quyết định ACCEPT sớm có thể ngăn filter accept phía sau được gọi. Đặt deny và cardinality guard trước allow rộng.
+**Placing broad ACCEPT before limiting filters.** An early ACCEPT decision can prevent later accept filters from being called. Put deny and cardinality guards before broad allows.
 
-**Cấu hình cùng tag ở nhiều nơi.** Tránh khai báo trùng key trong properties, customizer và builder của từng meter.
+**Configuring the same tag in multiple places.** Avoid declaring duplicate keys in properties, customizers, and individual meter builders.
 
-**Bật histogram cho mọi meter.** Histogram làm tăng số chuỗi. Chỉ bật cho các metric có nhu cầu phân tích phân vị rõ ràng.
+**Enabling histograms for all meters.** Histograms increase series counts. Enable them only for metrics with a clear need for percentile analysis.
 
-**Giả định customizer tự áp dụng cho registry tự tạo bên ngoài Spring.** Nếu registry được tạo thủ công ngoài cơ chế auto-configuration, hãy tự gọi customizer hoặc cấu hình registry trước khi đăng ký meter.
+**Assuming customizers automatically apply to registries created manually outside Spring.** If a registry is manually created outside auto-configuration, invoke the customizer manually or configure the registry before registering meters.
 
-## Checklist triển khai
+## Deployment Checklist
 
-1. Chọn các common tags có ý nghĩa và cardinality thấp.
-2. Lấy giá trị từ application properties hoặc cấu hình triển khai có thẩm quyền.
-3. Khai báo MeterRegistryCustomizer<MeterRegistry> cho chính sách chung.
-4. Dùng generic type cụ thể chỉ khi cấu hình dành riêng cho một registry.
-5. Cấu hình common tags và MeterFilter trước khi meter đầu tiên được đăng ký.
-6. Đặt deny và giới hạn cardinality trước filter ACCEPT rộng.
-7. Phân biệt meter tags với OTLP resource attributes.
-8. Chọn properties cho cấu hình tĩnh và customizer cho logic Java hoặc cấu hình theo registry.
-9. Kiểm tra xung đột key giữa common tags và tag riêng.
-10. Kiểm thử Meter.Id, filter decision và Spring application context.
-11. Xác minh endpoint export có các tag và histogram như mong đợi.
+1. Choose meaningful, low-cardinality common tags.
+2. Source values from application properties or an authoritative deployment configuration.
+3. Declare `MeterRegistryCustomizer<MeterRegistry>` for shared policies.
+4. Use a concrete generic type only when configuration applies exclusively to one registry.
+5. Configure common tags and MeterFilter before the first meter is registered.
+6. Place deny and cardinality limiters before broad ACCEPT filters.
+7. Distinguish meter tags from OTLP resource attributes.
+8. Choose properties for static configuration and customizers for Java logic or per-registry configuration.
+9. Check for key conflicts between common tags and meter-specific tags.
+10. Test `Meter.Id`, filter decisions, and the Spring application context.
+11. Verify the export endpoint has the expected tags and histograms.
 
-## Kết luận
+## Conclusion
 
-MeterRegistryCustomizer là extension point của Spring Boot để cấu hình MeterRegistry tập trung. Dùng commonTags() cho những chiều ổn định như application, environment và region; dùng MeterFilter để giới hạn hoặc biến đổi meter; và dùng configure() khi cần điều chỉnh histogram theo loại meter. Hãy giữ common tags có cardinality thấp, phân biệt chúng với resource attributes của OTLP và áp dụng customizer trước khi meter được đăng ký. Kiểm thử cả Meter.Id lẫn registry được Spring auto-configure giúp bảo đảm chính sách chung được áp dụng nhất quán.
+MeterRegistryCustomizer is Spring Boot's extension point for configuring MeterRegistry centrally. Use `commonTags()` for stable dimensions such as application, environment, and region; use `MeterFilter` to limit or transform meters; and use `configure()` when adjusting histograms by meter type. Keep common tags low-cardinality, distinguish them from OTLP resource attributes, and apply customizers before meters are registered. Testing both `Meter.Id` and Spring auto-configured registries ensures shared policies are applied consistently.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot - Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): MeterRegistryCustomizer, common tags và cấu hình metrics qua properties.
-- [Micrometer - MeterRegistry](https://docs.micrometer.io/micrometer/reference/concepts/registry.html): registry, common tags và cách quản lý meter.
-- [Micrometer - Meter Filters](https://docs.micrometer.io/micrometer/reference/concepts/meter-filters.html): accept, map, configure và giới hạn cardinality.
-- [Spring Boot - Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/index.html): các thuộc tính management.metrics.tags và management.metrics.distribution.
+- [Spring Boot - Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): MeterRegistryCustomizer, common tags, and configuring metrics via properties.
+- [Micrometer - MeterRegistry](https://docs.micrometer.io/micrometer/reference/concepts/registry.html): registries, common tags, and meter management.
+- [Micrometer - Meter Filters](https://docs.micrometer.io/micrometer/reference/concepts/meter-filters.html): accept, map, configure, and cardinality limiting.
+- [Spring Boot - Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/index.html): `management.metrics.tags` and `management.metrics.distribution` properties.

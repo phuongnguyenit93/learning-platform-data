@@ -1,20 +1,20 @@
-# Unified Service Tagging với env, service và version
+# Unified Service Tagging with env, service, and version
 
-Một yêu cầu có thể tạo ra trace trong ứng dụng, log trong tệp và metrics ở lớp container. Nếu ba nguồn dùng ba tên dịch vụ khác nhau, người điều tra phải đoán cách nối chúng. Unified Service Tagging tạo một bộ danh tính chung để dữ liệu của cùng workload được mô tả nhất quán.
+A request can generate a trace in the application, a log in a file, and metrics at the container layer. If the three sources use three different service names, an investigator has to guess how to connect them. Unified Service Tagging creates a shared identity set so data from the same workload is described consistently.
 
-Bộ danh tính này gồm **env**, **service** và **version**. Chúng giúp trả lời ba câu hỏi: workload đang chạy ở môi trường nào, thuộc dịch vụ nào và đang dùng phiên bản nào. Giá trị của bộ tag nằm ở tính nhất quán trên dữ liệu thực tế, không chỉ ở việc một tệp cấu hình đã khai báo đủ ba dòng.
+This identity set consists of **env**, **service**, and **version**. They help answer three questions: which environment is the workload running in, which service does it belong to, and which version is it running? The value of this tag set lies in consistency across actual data, not merely in having a configuration file declare all three lines.
 
-## 1. Ý nghĩa của ba tag
+## 1. Meaning of the three tags
 
-Unified Service Tagging dùng ba reserved tags để hỗ trợ liên kết telemetry và xem dữ liệu theo môi trường, dịch vụ hoặc phiên bản. [Unified Service Tagging](https://docs.datadoghq.com/getting_started/tagging/unified_service_tagging/)
+Unified Service Tagging uses three reserved tags to support telemetry correlation and viewing data by environment, service, or version. [Unified Service Tagging](https://docs.datadoghq.com/getting_started/tagging/unified_service_tagging/)
 
-| Tag | Câu hỏi | Ví dụ |
+| Tag | Question | Example |
 |---|---|---|
-| env | Workload chạy trong bối cảnh triển khai nào? | production, staging |
-| service | Dịch vụ hoặc thành phần ứng dụng nào tạo tín hiệu? | learning-api, notification-worker |
-| version | Bản phát hành nào đang tạo tín hiệu? | 2026.11.29.1, git-a1b2c3d |
+| env | Which deployment context is the workload running in? | production, staging |
+| service | Which service or application component produces the signal? | learning-api, notification-worker |
+| version | Which release is producing the signal? | 2026.11.29.1, git-a1b2c3d |
 
-Ví dụ một bộ giá trị:
+Example of a value set:
 
 ```text
 env:production
@@ -22,141 +22,141 @@ service:learning-api
 version:2026.11.29.1
 ```
 
-Đó là danh tính của một phiên bản dịch vụ trong một môi trường. Host, pod, container và request ID có thể giúp điều tra chi tiết hơn nhưng không thay ba ý nghĩa trên.
+That is the identity of a service version in an environment. Host, pod, container, and request ID can aid deeper investigation, but they do not replace the three meanings above.
 
-### 1.1. env không phải quyền truy cập
+### 1.1. env is not access control
 
-Tag môi trường phục vụ phân loại và truy vấn. Sự tồn tại của env:production không tự tạo một chính sách hạn chế ai được xem dữ liệu.
+The environment tag serves classification and querying. The existence of env:production does not automatically create a policy restricting who can view data.
 
-Nếu cần tách quyền, phải xác định cơ chế kiểm soát thực tế trong organization. Một bộ lọc dashboard đặt sẵn theo môi trường không thay thế phân quyền.
+If permission separation is needed, you must identify the actual control mechanism in the organization. A pre-set dashboard filter by environment does not replace access control.
 
-### 1.2. service không phải tên máy
+### 1.2. service is not a machine name
 
-Một dịch vụ có thể chạy trên nhiều host hoặc pod. Host cũng có thể chạy nhiều dịch vụ.
+A service can run across multiple hosts or pods. A host can also run multiple services.
 
-Ví dụ, learning-api vẫn là cùng dịch vụ khi được nhân bản từ hai pod lên sáu pod. Nếu dùng tên pod làm service, lịch sử vận hành sẽ bị chia theo vòng đời tài nguyên.
+For example, learning-api remains the same service when scaled from two pods to six pods. If pod names are used as service, operational history is split by resource lifecycle.
 
-### 1.3. version không phải mã request
+### 1.3. version is not a request ID
 
-Một phiên bản phục vụ nhiều yêu cầu. Không dùng timestamp từng request, UUID từng tác vụ hoặc ID người dùng làm version.
+One version serves many requests. Do not use per-request timestamps, per-task UUIDs, or user IDs as version.
 
-Giá trị version cần liên hệ được với một bản phát hành hoặc artifact có thể xác định. Hai bản mã khác nhau cần có cách phân biệt phiên bản rõ ràng.
+The version value needs to link back to an identifiable release or artifact. Two different code builds need a clear way to distinguish versions.
 
-## 2. Vấn đề mà bộ tag giải quyết
+## 2. The problem this tag set solves
 
-Giả sử cùng một ứng dụng được mô tả như sau:
+Suppose the same application is described as follows:
 
-| Tín hiệu | env | service | version |
+| Signal | env | service | version |
 |---|---|---|---|
 | Traces | prod | learning-api | 2.8.0 |
 | Logs | production | course-backend | latest |
-| Metrics container | production | learning | Không có |
+| Container metrics | production | learning | None |
 
-Mỗi nguồn có thể gửi dữ liệu thành công, nhưng khi lọc service:learning-api thì người điều tra không tìm được toàn bộ dữ liệu mong muốn.
+Each source may send data successfully, yet when filtering by service:learning-api, the investigator cannot find all the expected data.
 
-Sau khi thống nhất:
+After unifying:
 
-| Tín hiệu của workload | env | service | version |
+| Workload signal | env | service | version |
 |---|---|---|---|
-| Traces ứng dụng | production | learning-api | 2.8.0 |
-| Logs ứng dụng | production | learning-api | 2.8.0 |
-| Metrics container có ngữ cảnh tương ứng | production | learning-api | 2.8.0 |
+| Application traces | production | learning-api | 2.8.0 |
+| Application logs | production | learning-api | 2.8.0 |
+| Container metrics with matching context | production | learning-api | 2.8.0 |
 
-Bảng thứ hai là mục tiêu kiểm chứng cho những tín hiệu phù hợp, không phải lời khẳng định mọi metric hạ tầng hoặc mọi span phụ thuộc đều luôn có đủ ba tag.
+The second table is a verification target for applicable signals, not a claim that every infrastructure metric or every dependency span will always carry all three tags.
 
-Một metric CPU của host chạy nhiều ứng dụng cần được hiểu theo phạm vi host. Gắn nó vào một phiên bản ứng dụng duy nhất có thể làm sai ngữ nghĩa.
+A CPU metric on a host running multiple applications must be understood at host scope. Assigning it to a single application version can distort its semantics.
 
-## 3. Chọn giá trị ổn định và có thể quản trị
+## 3. Choosing stable, governable values
 
-### 3.1. Quy ước env
+### 3.1. env convention
 
-Chọn một tập giá trị thống nhất. Ví dụ, nếu đã dùng production thì không tự tạo thêm prod, Production và live cho cùng một bối cảnh.
+Choose a consistent value set. For example, if production is already used, do not also invent prod, Production, and live for the same context.
 
-Cần phân biệt những thuộc tính có ý nghĩa riêng:
+Distinguish attributes that have separate meanings:
 
-| Thông tin | Tag phù hợp về ý nghĩa |
+| Information | Semantically appropriate tag |
 |---|---|
-| Môi trường ứng dụng | env |
-| Vùng triển khai | region hoặc quy ước tương ứng |
-| Cụm chạy | cluster hoặc thuộc tính nền tảng |
-| Nhóm sở hữu | team hoặc quy ước trách nhiệm |
+| Application environment | env |
+| Deployment region | region or matching convention |
+| Execution cluster | cluster or platform attribute |
+| Owning team | team or ownership convention |
 
-Không nhồi mọi thông tin vào một env rất dài nếu có thể mô tả bằng các thuộc tính độc lập. Truy vấn theo môi trường sẽ khó hơn khi mỗi vùng dùng một tên không có quy tắc.
+Do not stuff everything into a very long env string if it can be described by independent attributes. Environment queries become harder when each region uses an unstandardized name.
 
-### 3.2. Quy ước service
+### 3.2. service convention
 
-Đặt service theo ranh giới mà nhóm muốn vận hành và điều tra.
+Name service along the boundaries the team wants to operate and investigate.
 
-Ví dụ:
+For example:
 
-- learning-api tiếp nhận yêu cầu học tập.
-- enrollment-worker xử lý đăng ký bất đồng bộ.
-- notification-worker gửi thông báo.
+- learning-api handles learning requests.
+- enrollment-worker processes enrollments asynchronously.
+- notification-worker sends notifications.
 
-Các thành phần có thể dùng chung repository hoặc artifact nhưng vẫn có trách nhiệm vận hành khác nhau. Ngược lại, việc mỗi replica có một tên runtime khác nhau không có nghĩa nên tạo service khác nhau.
+Components may share a repository or artifact yet still have different operational responsibilities. Conversely, each replica having a different runtime name does not mean separate services should be created.
 
-Không đưa môi trường vào tên service nếu môi trường đã có tag riêng, trừ khi có lý do thiết kế rõ. Tên learning-api dùng trong production và staging thường thuận tiện cho so sánh hơn hai tên không có quan hệ thống nhất.
+Do not include the environment in the service name when environment already has its own tag, unless there is a clear design reason. Using learning-api across production and staging is usually more convenient for comparisons than two unrelated names.
 
-### 3.3. Quy ước version
+### 3.3. version convention
 
-Một số lựa chọn có thể dùng:
+Some options you can use:
 
-| Lựa chọn | Điểm cần bảo đảm |
+| Option | Point to ensure |
 |---|---|
-| Phiên bản phát hành | Không dùng lại cho hai artifact khác nhau ngoài ý muốn |
-| Mã build | Truy ngược được pipeline và artifact |
-| Git revision | Xác định được mã đã phát hành |
-| Dạng kết hợp | Có quy ước ổn định và không tăng theo từng request |
+| Release version | Not unintentionally reused for two different artifacts |
+| Build number | Traceable back to pipeline and artifact |
+| Git revision | Identifies the released code |
+| Combined format | Stable convention that does not increment per request |
 
-Nhãn latest không phân biệt được các bản mã nối tiếp nếu luôn được dùng lại. Một số hiệu có vẻ chi tiết nhưng không tra được artifact cũng ít giúp điều tra.
+The label latest cannot distinguish successive code builds if it is always reused. An identifier that looks detailed yet cannot be traced back to an artifact is also of little help during investigation.
 
-Version nên thay theo bản ứng dụng được triển khai, phục vụ việc đối chiếu ảnh hưởng giữa các bản phát hành. [Tags: Set Once, Access Everywhere](https://www.datadoghq.com/blog/unified-service-tagging/)
+Version should change with the deployed application build, supporting impact comparison across releases. [Tags: Set Once, Access Everywhere](https://www.datadoghq.com/blog/unified-service-tagging/)
 
-## 4. Xác định nguồn sự thật cho danh tính
+## 4. Establishing a source of truth for identity
 
-Cùng ba giá trị có thể cần xuất hiện ở nhiều cơ chế cấu hình, nhưng không nên được nhập tay độc lập ở mọi nơi.
+The same three values may need to appear in multiple configuration mechanisms, but they should not be entered manually and independently everywhere.
 
-Một mô hình đề xuất:
+A recommended model:
 
 ```mermaid
 flowchart TB
-    RELEASE[Thông tin phát hành và môi trường] --> DEPLOY[Cấu hình triển khai]
-    DEPLOY --> SDK[Cấu hình SDK của ứng dụng]
-    DEPLOY --> META[Metadata workload hoặc container]
-    DEPLOY --> LOGCFG[Cấu hình và ngữ cảnh logs]
+    RELEASE[Release and environment info] --> DEPLOY[Deployment configuration]
+    DEPLOY --> SDK[Application SDK configuration]
+    DEPLOY --> META[Workload or container metadata]
+    DEPLOY --> LOGCFG[Logs configuration and context]
     SDK --> TR[Traces]
-    META --> CM[Metrics workload]
+    META --> CM[Workload metrics]
     LOGCFG --> LG[Logs]
     TR --> DD[Datadog]
     CM --> DD
     LG --> DD
 ```
 
-Pipeline có thể biết version từ artifact và env từ đích triển khai. Từ đó, cùng một giá trị được đưa vào SDK, metadata và tuyến log theo cơ chế phù hợp.
+The pipeline can obtain version from the artifact and env from the deployment target. From there, the same values are passed into the SDK, metadata, and log pipeline via the appropriate mechanisms.
 
-Đây là cách tổ chức cấu hình, không có nghĩa một biến ở pipeline tự đi qua mọi tuyến nếu chưa có ánh xạ hoặc cơ chế nhận.
+This is a way to organize configuration; it does not mean a pipeline variable automatically flows through every path without mapping or an ingestion mechanism.
 
-## 5. Cấu hình trong ứng dụng và container
+## 5. Configuration in applications and containers
 
-### 5.1. Cấu hình SDK Datadog
+### 5.1. Datadog SDK configuration
 
-Với SDK hỗ trợ các biến tương ứng:
+With an SDK that supports the corresponding variables:
 
 ```bash
 export DD_ENV="staging"
 export DD_SERVICE="learning-api"
 export DD_VERSION="2026.11.29.1"
 
-# Khởi động ứng dụng đã được instrument theo hướng dẫn ngôn ngữ.
+# Start the application already instrumented per language instructions.
 ```
 
-Biến phải đến đúng tiến trình ứng dụng. Export trong một terminal không tự sửa môi trường của một dịch vụ đã chạy từ trước.
+The variables must reach the right application process. Exporting in a terminal does not automatically modify the environment of an already-running service.
 
-Cài SDK và khởi tạo instrumentation vẫn là công việc riêng. Ba biến không tự tạo traces nếu ứng dụng chưa có cơ chế ghi nhận.
+Installing the SDK and initializing instrumentation remain separate tasks. The three variables do not create traces if the application does not yet have a recording mechanism.
 
-### 5.2. Ví dụ metadata Docker
+### 5.2. Docker metadata example
 
-Đoạn Compose minh họa:
+Illustrative Compose snippet:
 
 ```yaml
 services:
@@ -172,15 +172,15 @@ services:
       com.datadoghq.tags.version: "2026.11.29.1"
 ```
 
-Trong mô hình đầy đủ, Docker dùng biến cho tracer và labels tương ứng cho metadata. Agent cần khả năng khám phá workload phù hợp. [Unified Service Tagging](https://docs.datadoghq.com/getting_started/tagging/unified_service_tagging/)
+In a complete setup, Docker uses the variables for the tracer and the corresponding labels for metadata. The Agent needs appropriate workload discovery capability. [Unified Service Tagging](https://docs.datadoghq.com/getting_started/tagging/unified_service_tagging/)
 
-Đây chỉ là phần danh tính của workload; image là ví dụ. Nó chưa thiết lập Agent, instrumentation, mạng nhận traces hoặc thu logs.
+This is only the workload identity part; the image is an example. It does not yet configure the Agent, instrumentation, trace-receiving network, or log collection.
 
-Đặt tag của ứng dụng lên đúng container ứng dụng. Tag trên container Agent không tự mô tả mọi dịch vụ mà Agent quan sát.
+Place the application's tags on the actual application container. Tags on the Agent container do not automatically describe every service the Agent observes.
 
 ### 5.3. Kubernetes
 
-Các nhãn chuẩn gồm:
+The standard labels include:
 
 ```yaml
 tags.datadoghq.com/env: staging
@@ -188,222 +188,222 @@ tags.datadoghq.com/service: learning-api
 tags.datadoghq.com/version: "2026.11.29.1"
 ```
 
-Với cấu hình Kubernetes đầy đủ, áp dụng nhãn vào workload và pod template, đồng thời cung cấp biến tương ứng cho tracer bằng cơ chế triển khai phù hợp. Kiểm chứng pod thực tế sau triển khai, thay vì chỉ nhìn template nguồn.
+In a complete Kubernetes setup, apply the labels to the workload and pod template, and supply the corresponding variables to the tracer via an appropriate deployment mechanism. Verify the actual pod after deployment, rather than looking only at the source template.
 
-Không sửa các nhãn chọn pod tùy ý chỉ để đổi version. Cấu hình định danh quan sát phải được đặt đúng nơi mà không làm sai quan hệ điều khiển workload.
+Do not arbitrarily modify pod selector labels just to change version. Observability identity configuration must be placed in the right location without breaking workload control relationships.
 
-## 6. Logs cần giữ cùng danh tính
+## 6. Logs must preserve the same identity
 
-Một tracer đã có env, service và version chưa bảo đảm mọi log đã có chúng.
+A tracer having env, service, and version does not guarantee that every log has them.
 
-Cần xác định logs được đưa ra theo cách nào:
+Check how logs are emitted:
 
-- Logger có nhận ngữ cảnh từ instrumentation không?
-- Tuyến thu tệp có gắn đúng service và tag không?
-- Container metadata có được phát hiện đúng không?
-- Payload JSON có ghi một service khác không?
-- Pipeline có thay đổi hoặc ánh xạ thuộc tính không?
+- Does the logger receive context from instrumentation?
+- Does the file collection pipeline attach the right service and tags?
+- Is container metadata discovered properly?
+- Does the JSON payload record a different service?
+- Does the pipeline alter or map attributes?
 
-Datadog hỗ trợ tăng khả năng liên kết logs và traces bằng cách đưa trace IDs, span IDs cùng env, service và version vào thuộc tính logs. Dữ liệu phải được phân tích thành thuộc tính phù hợp. [Correlate Logs and Traces](https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/)
+Datadog helps improve log-and-trace correlation by injecting trace IDs, span IDs, along with env, service, and version into log attributes. Data must be parsed into the appropriate attributes. [Correlate Logs and Traces](https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/)
 
-### 6.1. Hai cấp liên kết khác nhau
+### 6.1. Two different levels of correlation
 
-| Cấp liên kết | Cần gì? | Có thể làm gì? |
+| Correlation level | What is needed? | What can it do? |
 |---|---|---|
-| Theo dịch vụ và bản triển khai | env, service, version nhất quán | Tìm logs của cùng dịch vụ và phiên bản |
-| Theo một lần xử lý cụ thể | Ngữ cảnh trace và span phù hợp | Tìm logs gắn với một trace hoặc span |
+| By service and deployment | Consistent env, service, version | Find logs for the same service and version |
+| By a specific execution | Proper trace and span context | Find logs tied to a trace or span |
 
-Ba tag không đủ để phân biệt hàng nghìn yêu cầu của cùng phiên bản. Không đặt mã request vào version để bù cho thiếu tương quan.
+The three tags are not enough to distinguish thousands of requests from the same version. Do not put request IDs into version to compensate for missing correlation.
 
-### 6.2. Không bịa trace ID
+### 6.2. Do not fabricate trace IDs
 
-Nếu một log không có trace liên quan, đừng tự tạo một trace ID ngẫu nhiên rồi kỳ vọng nó nối với APM.
+If a log has no associated trace, do not generate a random trace ID and expect it to link with APM.
 
-Ngữ cảnh tương quan phải đến từ quá trình tracing thực sự. Đồng thời, log có trace ID vẫn có thể trỏ tới một trace không còn khả dụng do cách thu hoặc giữ dữ liệu. Logs và traces có chính sách lấy mẫu độc lập. [Correlate Logs and Traces](https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/)
+Correlation context must come from actual tracing. At the same time, a log with a trace ID may still point to a trace that is no longer available due to collection or retention behavior. Logs and traces have independent sampling policies. [Correlate Logs and Traces](https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/)
 
-## 7. Metrics có phạm vi khác nhau
+## 7. Metrics have different scopes
 
-Cần phân biệt:
+Distinguish between:
 
-| Loại tín hiệu | Cách hiểu danh tính |
+| Signal type | How to interpret identity |
 |---|---|
-| Trace của ứng dụng | Gắn với dịch vụ và phiên bản đang thực thi theo instrumentation |
-| Metric ứng dụng | Cần thư viện hoặc tuyến phát giữ ngữ cảnh phù hợp |
-| Metric container | Có thể dùng metadata của workload khi tuyến thu hỗ trợ |
-| Metric host | Mô tả host, có thể chứa nhiều dịch vụ |
-| Metric integration | Cần xem instance và nguồn tài nguyên mà metric đo |
+| Application trace | Tied to the executing service and version per instrumentation |
+| Application metric | Requires library or emission path to preserve proper context |
+| Container metric | Can use workload metadata when supported by the collection path |
+| Host metric | Describes the host, which may run multiple services |
+| Integration metric | Must check the instance and resource being measured |
 
-Tags có thể được cấu hình ở Agent hoặc từng integration; phạm vi cấu hình ảnh hưởng dữ liệu nhận tag. [Assigning Tags](https://docs.datadoghq.com/getting_started/tagging/assigning_tags/)
+Tags can be configured at the Agent or per integration; the configuration scope affects which data receives the tags. [Assigning Tags](https://docs.datadoghq.com/getting_started/tagging/assigning_tags/)
 
-Không gắn service:learning-api toàn cục lên một host chạy thêm worker rồi xem mọi CPU của host là CPU riêng của API.
+Do not assign service:learning-api globally to a host that also runs workers and then treat all host CPU as CPU belonging solely to the API.
 
-Tương tự, version của một ứng dụng có thể thay nhiều lần trong khi host không thay. Một tag version ở lớp host không luôn mô tả đúng từng tiến trình.
+Similarly, an application's version may change many times while the host does not. A version tag at the host layer does not always accurately describe individual processes.
 
-Đối với custom metrics, xác nhận thư viện và cơ chế phát thực tế có giữ ba giá trị hay không. Không mặc định mọi thư viện đều tự đọc mọi biến DD_ theo cùng một cách.
+For custom metrics, confirm whether the library and actual emission mechanism preserve all three values. Do not assume every library reads all DD_ variables in the exact same way.
 
-## 8. Tránh ngữ cảnh mâu thuẫn
+## 8. Avoiding conflicting context
 
-### 8.1. Một môi trường có nhiều cách viết
+### 8.1. One environment spelled multiple ways
 
-Nếu traces là production và logs là prod, một bộ lọc theo một giá trị sẽ thiếu phần còn lại. Chuẩn hóa tại nguồn cấu hình thay vì yêu cầu mọi truy vấn nhớ hai tên mãi mãi.
+If traces say production and logs say prod, filtering by one value misses the other. Normalize at the configuration source instead of forcing every query to remember two names forever.
 
-### 8.2. Gắn cùng key ở nhiều lớp
+### 8.2. Setting the same key at multiple layers
 
-Nếu Agent có một env toàn cục nhưng workload lại thuộc env khác, cần kiểm tra dữ liệu thực nhận. Không mặc định giá trị ở lớp sau luôn ghi đè giá trị trước.
+If the Agent has a global env while a workload belongs to another env, check the actual received data. Do not assume a later layer always overrides an earlier one.
 
-Nhiều cơ chế tag có thể bổ sung giá trị. Xung đột cần được loại bỏ ở thiết kế, không xử lý bằng một giả định về thứ tự.
+Multiple tagging mechanisms can be additive. Conflicts must be eliminated by design, not handled through assumptions about precedence.
 
-### 8.3. Version ở biến và label khác nhau
+### 8.3. Differing version in variable and label
 
-Ví dụ:
+Example:
 
 ```text
 SDK: version=2.8.0
 Container label: version=2.7.9
 ```
 
-Khi đó, traces và metrics container có thể bị phân loại thành hai bản khác nhau dù phát từ cùng workload.
+In that case, traces and container metrics may be classified as two different releases even though they come from the same workload.
 
-Cách sửa là đồng bộ từ thông tin phát hành rồi kiểm chứng dữ liệu mới. Chỉnh một widget để gộp cả hai không sửa được danh tính sai tại nguồn.
+The fix is to synchronize from release metadata and then verify new data. Editing a widget to merge both does not fix wrong identity at the source.
 
-### 8.4. Một giá trị được gắn nhầm cho toàn bộ phụ thuộc
+### 8.4. One value mistakenly applied to all dependencies
 
-Ứng dụng gọi cơ sở dữ liệu không có nghĩa cơ sở dữ liệu dùng cùng phiên bản ứng dụng. Khi đọc spans hoặc metrics của phụ thuộc, phải giữ đúng phạm vi mà từng tín hiệu mô tả.
+An application calling a database does not mean the database runs the same application version. When reading dependency spans or metrics, preserve the exact scope each signal describes.
 
-Không yêu cầu mọi thành phần trong trace mang cùng một version chỉ để bảng trông đồng nhất.
+Do not demand that every component in a trace carry the same version just to make a table look uniform.
 
-## 9. Dùng version để điều tra triển khai
+## 9. Using version to investigate deployments
 
-Giả sử production đang chạy song song hai phiên bản của learning-api:
+Suppose production is running two versions of learning-api in parallel:
 
-| Phiên bản | Tỷ lệ lưu lượng minh họa | Dấu hiệu |
+| Version | Illustrative traffic share | Symptom |
 |---|---|---|
-| 2.7.9 | Phần lớn lưu lượng | Hành vi nền trước thay đổi |
-| 2.8.0 | Một phần lưu lượng | Có phản ánh độ trễ tăng |
+| 2.7.9 | Majority of traffic | Baseline behavior before change |
+| 2.8.0 | Portion of traffic | Shows increased latency |
 
-Một truy vấn chỉ theo service và env có thể trộn hai nhóm. Lọc hoặc nhóm theo version giúp thấy khác biệt.
+A query using only service and env can mix both groups. Filtering or grouping by version reveals the difference.
 
-Quy trình điều tra:
+Investigation workflow:
 
-1. Xác định môi trường và dịch vụ bị ảnh hưởng.
-2. Xem phiên bản nào đang phát dữ liệu trong khoảng đó.
-3. So sánh lỗi và độ trễ theo phiên bản.
-4. Mở traces và logs của nhóm bất thường.
-5. Đối chiếu thay đổi mã, cấu hình và phụ thuộc.
-6. Xác nhận giả thuyết trước khi kết luận bản phát hành là nguyên nhân.
+1. Identify the affected environment and service.
+2. Check which versions are emitting data in that window.
+3. Compare errors and latency by version.
+4. Open traces and logs for the anomalous group.
+5. Cross-check code, configuration, and dependency changes.
+6. Confirm the hypothesis before concluding the release is the cause.
 
-Cần so sánh cả loại yêu cầu, lưu lượng và vị trí triển khai. Hai phiên bản có thể phục vụ những nhóm request khác nhau.
+You must also compare request types, traffic volume, and deployment locations. Two versions may be serving different groups of requests.
 
-Không lấy trung bình các percentile của từng nhóm như thể đó là percentile chung của mọi yêu cầu. Nếu cần đánh giá phân bố toàn bộ, dùng cách tính phù hợp với dữ liệu nguồn.
+Do not average per-group percentiles as if that were the overall percentile for all requests. When evaluating overall distribution, use a calculation compatible with the source data.
 
-### Version giúp đặt câu hỏi, không tự chứng minh nguyên nhân
+### Version helps ask questions, not prove causation on its own
 
-Một lỗi xuất hiện cùng thời điểm version mới là đầu mối. Cần bằng chứng về đường xử lý và điều kiện liên quan để xác nhận nguyên nhân.
+An error appearing at the same time as a new version is a lead. You still need evidence of the execution path and related conditions to confirm the cause.
 
-Nếu version thiếu hoặc dùng lại nhãn latest, bước khoanh vùng này trở nên khó hơn.
+If version is missing or reuses the latest label, this isolation step becomes much harder.
 
-## 10. Kiểm chứng bằng truy vấn và dữ liệu thực
+## 10. Verifying with queries and live data
 
 ### 10.1. Traces
 
-Trong khu vực tìm traces, chọn thời gian phù hợp và lọc:
+In trace search, choose the appropriate time range and filter:
 
 ```text
 env:staging service:learning-api version:2026.11.29.1
 ```
 
-Mở một kết quả để kiểm tra ngữ cảnh của chính dịch vụ. Không suy ra chỉ từ việc tên giá trị có trong danh sách gợi ý.
+Open a result to inspect the service's own context. Do not conclude solely from a value appearing in autocomplete suggestions.
 
-Cú pháp tìm traces có quy tắc riêng theo thuộc tính và loại tìm. [Trace Explorer Query Syntax](https://docs.datadoghq.com/tracing/trace_explorer/query_syntax/)
+Trace search syntax has its own rules by attribute and search type. [Trace Explorer Query Syntax](https://docs.datadoghq.com/tracing/trace_explorer/query_syntax/)
 
 ### 10.2. Logs
 
-Tìm logs của cùng phạm vi:
+Search logs for the same scope:
 
 ```text
 env:staging service:learning-api version:2026.11.29.1
 ```
 
-Mở một sự kiện mới và xác nhận giá trị sau pipeline. Nếu logs không có version, điều tra tuyến gắn ngữ cảnh thay vì chỉ bỏ điều kiện version rồi kết luận đã thống nhất.
+Open a new event and confirm the values after the pipeline. If logs lack version, investigate the context-attachment path instead of merely dropping the version filter and concluding everything is unified.
 
 ### 10.3. Metrics
 
-Chọn một metric mà tuyến thu được thiết kế để có danh tính workload. Xem các tag thực có, lọc env và service rồi nhóm theo version khi thích hợp.
+Pick a metric whose collection path is designed to carry workload identity. Inspect the actual tags present, filter by env and service, and group by version when appropriate.
 
-Không dùng một metric host không có version làm bằng chứng rằng tracer cấu hình sai. Kiểm chứng phải phù hợp loại dữ liệu.
+Do not use a host metric without version as evidence that the tracer is misconfigured. Verification must fit the data type.
 
-### 10.4. Ma trận kiểm chứng
+### 10.4. Verification matrix
 
-| Tín hiệu | env | service | version | Bằng chứng mới |
+| Signal | env | service | version | New evidence |
 |---|---|---|---|---|
-| Trace ứng dụng | Đúng | Đúng | Đúng | Một yêu cầu sau triển khai |
-| Log ứng dụng | Đúng | Đúng | Đúng | Một sự kiện sau triển khai |
-| Metric workload phù hợp | Đúng | Đúng | Theo thiết kế | Điểm dữ liệu mới |
-| Host metric | Theo phạm vi host | Theo thiết kế | Không tự ép theo ứng dụng | Điểm dữ liệu mới |
+| Application trace | Correct | Correct | Correct | A post-deployment request |
+| Application log | Correct | Correct | Correct | A post-deployment event |
+| Applicable workload metric | Correct | Correct | By design | New data points |
+| Host metric | Host-scoped | By design | Do not force per-application | New data points |
 
-Mỗi ô phải được xác nhận hoặc giải thích theo thiết kế. Không điền “đúng” chỉ vì tệp nguồn có chứa giá trị mong muốn.
+Every cell must be confirmed or explained by design. Do not mark "correct" merely because the source file contains the desired value.
 
-## 11. Thay đổi quy ước và dữ liệu lịch sử
+## 11. Changing conventions and historical data
 
-Đổi tag tại nguồn chủ yếu tác động đến dữ liệu được phát theo cấu hình mới. Không mặc định mọi lịch sử sẽ được viết lại.
+Changing tags at the source primarily affects data emitted under the new configuration. Do not assume all history will be rewritten.
 
-Nếu đổi tên service, cần xem:
+If renaming a service, review:
 
-- Dashboard và monitor đang lọc tên cũ.
-- Catalog hoặc thông tin sở hữu liên quan.
-- Logs và traces của các phiên bản đang chạy.
-- Giai đoạn chuyển tiếp có hai tên.
-- Tài liệu và công cụ tự động.
+- Dashboards and monitors filtering the old name.
+- Related catalogs or ownership records.
+- Logs and traces from still-running versions.
+- The transition period with two names.
+- Documentation and automation tools.
 
-Một đổi tên tưởng nhỏ có thể làm đứt cách tìm dữ liệu. Cần kế hoạch chuyển tiếp theo phạm vi được giao, cùng bằng chứng dữ liệu mới đã dùng quy ước mới.
+A seemingly small rename can break how data is found. You need a transition plan within the assigned scope, along with evidence that new data already uses the new convention.
 
-Đồng thời, không dùng cùng một version cho hai nội dung mã khác nhau chỉ để giảm số giá trị. Việc kiểm soát dữ liệu cần giữ được ý nghĩa điều tra.
+At the same time, do not reuse the same version for two different code contents just to reduce the number of values. Data governance must preserve investigative meaning.
 
-## 12. Bài tập thiết kế và kiểm chứng
+## 12. Design and verification exercise
 
-### Bối cảnh
+### Context
 
-Một API và một worker chạy ở staging và production. Nhóm chuẩn bị phát phiên bản mới, cần so sánh trước và sau triển khai.
+An API and a worker run in staging and production. The team is preparing to release a new version and needs to compare before and after deployment.
 
-### Yêu cầu 1: Lập bảng danh tính
+### Requirement 1: Build an identity table
 
-Ghi env, service và version cho từng workload. Giải thích vì sao API và worker dùng cùng hoặc khác service dựa trên trách nhiệm vận hành.
+Record env, service, and version for each workload. Explain why the API and worker use the same or different service names based on operational responsibility.
 
-### Yêu cầu 2: Chọn nguồn cấu hình
+### Requirement 2: Choose configuration sources
 
-Chỉ ra nơi pipeline lấy version, nơi xác định env và cách đưa cùng giá trị vào SDK, metadata và logs.
+Specify where the pipeline obtains version, where env is determined, and how the same values are delivered into the SDK, metadata, and logs.
 
-Không mô tả “tự động” mà không nêu thành phần thực hiện ánh xạ.
+Do not describe something as "automatic" without naming the component performing the mapping.
 
-### Yêu cầu 3: Triển khai trong môi trường thực hành
+### Requirement 3: Implement in a practice environment
 
-Áp dụng phần cấu hình phù hợp với nền tảng được giao. Nếu dùng container, phân biệt container ứng dụng và Agent.
+Apply the configuration appropriate for the assigned platform. If using containers, distinguish the application container from the Agent.
 
-### Yêu cầu 4: Phát dữ liệu mới
+### Requirement 4: Emit new data
 
-Tạo một yêu cầu hoặc công việc tổng hợp được phép. Xác minh trace, log và metric phù hợp theo ma trận ở trên.
+Generate an allowed synthetic request or job. Verify the trace, log, and applicable metric against the matrix above.
 
-### Yêu cầu 5: So sánh hai phiên bản
+### Requirement 5: Compare two versions
 
-Dùng hai version khác nhau trong dữ liệu thử, lọc hoặc nhóm để phân biệt. Ghi những điều có thể kết luận và những khác biệt về lưu lượng cần cân nhắc.
+Use two different versions in test data, filtering or grouping to distinguish them. Note what can be concluded and which traffic differences must be considered.
 
-### Yêu cầu 6: Tìm một lỗi định danh
+### Requirement 6: Diagnose an identity fault
 
-Chọn một tình huống giả định như service trong logs khác SDK, hoặc env bị gắn ở hai lớp. Mô tả bằng chứng cần lấy và nơi cần sửa.
+Pick a hypothetical scenario such as service in logs differing from the SDK, or env set at two layers. Describe what evidence to collect and where to fix it.
 
-Không sửa production để tạo lỗi cho bài tập.
+Do not modify production to create faults for the exercise.
 
-## 13. Tự kiểm tra kiến thức
+## 13. Knowledge self-check
 
-1. env, service và version trả lời ba câu hỏi nào?
-2. Vì sao tên pod hoặc mã request không phù hợp thay service hoặc version?
-3. Một host chạy nhiều dịch vụ gây vấn đề gì nếu gắn service toàn cục?
-4. Vì sao khai báo DD_ENV trong một terminal chưa bảo đảm dịch vụ đã chạy nhận được nó?
-5. Metadata container và cấu hình tracer có thể cần cùng giá trị qua hai cơ chế khác nhau như thế nào?
-6. Ba tag giúp liên kết theo dịch vụ nhưng còn thiếu gì để nối tới một trace cụ thể?
-7. Vì sao cần kiểm chứng dữ liệu sau pipeline?
-8. Khi SDK và label có version khác nhau, nên sửa ở đâu?
-9. Version mới trùng thời điểm lỗi có đủ chứng minh quan hệ nhân quả không?
-10. Đổi tên service cần xem lại những tài nguyên vận hành nào?
+1. What three questions do env, service, and version answer?
+2. Why are pod names or request IDs unsuitable replacements for service or version?
+3. What problem does a host running multiple services cause if service is set globally?
+4. Why does exporting DD_ENV in a terminal not guarantee an already-running service receives it?
+5. How might container metadata and tracer configuration require the same values through two different mechanisms?
+6. The three tags help correlate by service, but what is still missing to link to a specific trace?
+7. Why must data be verified after the pipeline?
+8. When the SDK and label have different versions, where should the fix be made?
+9. Does a new version coinciding with the time of an error prove causation?
+10. What operational resources need to be reviewed when renaming a service?
 
-Unified Service Tagging tạo một hợp đồng danh tính giữa các nguồn telemetry. Khi hợp đồng được duy trì từ phát hành đến dữ liệu thực, bạn có thể tìm đúng môi trường, dịch vụ và phiên bản mà không phải đoán cách nối từng tín hiệu.
+Unified Service Tagging creates an identity contract across telemetry sources. When that contract is maintained from release through to live data, you can locate the right environment, service, and version without guessing how to stitch each signal together.

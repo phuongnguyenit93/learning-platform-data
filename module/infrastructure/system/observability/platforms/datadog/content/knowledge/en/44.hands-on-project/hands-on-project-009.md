@@ -1,26 +1,26 @@
-# Xây SLO, burn-rate alert và diễn tập incident
+# Building SLOs, Burn-Rate Alerts, and Incident Drills
 
-Bài thực hành xây SLO cho một API lab, tạo cảnh báo theo tốc độ tiêu thụ ngân sách lỗi và diễn tập từ phát hiện tới phục hồi. Mục tiêu là nối trải nghiệm người dùng với phép đo, cảnh báo có hành động và bằng chứng điều tra.
+This hands-on lab builds an SLO for a lab API, creates alerts based on error-budget burn rate, and runs an incident drill from detection through recovery. The goal is linking user experience to measurements, actionable alerts, and investigation evidence.
 
-Một monitor chuyển ALERT chưa chứng minh SLO đúng. Monitor trở lại OK cũng không xóa lỗi đã xảy ra. Bạn cần hiểu tập request được đo, ý nghĩa burn rate và các mốc phản ứng.
+A monitor turning `ALERT` does not prove an SLO is well-defined. A monitor returning to `OK` does not erase errors that already happened either. You must understand the measured request population, burn-rate semantics, and response milestones.
 
-Bài dùng SLO theo số request. Không quy đổi tỷ lệ request lỗi thành phút downtime khi chưa có giả định và mô hình phù hợp.
+This lab uses a request-based SLO. Do not convert failed-request ratios into downtime minutes without explicit assumptions and an appropriate model.
 
-## 1. Kết quả và phạm vi lab
+## 1. Lab outcomes and scope
 
-Bạn cần hoàn thành hợp đồng SLI, SLO có owner, metrics đã đối chiếu, burn-rate alert dài–ngắn, runbook, kịch bản lỗi hữu hạn và báo cáo diễn tập.
+You must deliver an SLI contract, an owned SLO, reconciled metrics, long–short burn-rate alerts, a runbook, a bounded fault scenario, and an exercise report.
 
-Kiến trúc:
+Architecture:
 
-    Load generator lab
-      → điểm quan sát request
+    Lab load generator
+      → request observation point
         → checkout-api
-          → dependency thử có công tắc lỗi
+          → test dependency with fault switch
 
     Telemetry → Datadog metrics/SLO/monitor
-    Logs và traces → bằng chứng điều tra
+    Logs and traces → investigation evidence
 
-Danh tính:
+Identities:
 
     env:lab
     service:checkout-api
@@ -28,81 +28,81 @@ Danh tính:
     Route: GET /checkout
     SLO: checkout-availability-lab
 
-Chỉ traffic lab được phép chịu lỗi. Không dùng endpoint production hoặc tuyến page thật để kiểm tra cấu hình mới.
+Only lab traffic may experience faults. Never use production endpoints or real paging routes to test new configurations.
 
-Ghi phiên bản ứng dụng, Agent/SDK, nguồn metrics và dependency. Cách tắt lỗi phải hoạt động độc lập với endpoint đang thử, có người chịu trách nhiệm và điều kiện dừng.
+Record application, Agent/SDK, metric source, and dependency versions. The fault kill switch must operate independently of the tested endpoint, with a clear owner and stop conditions.
 
-Nếu có Datadog Incident Management, dùng incident lab theo routing đã thống nhất. Nếu không, dùng hồ sơ tương đương và ghi rõ giới hạn.
+If Datadog Incident Management is available, use a lab incident under agreed routing. If not, use an equivalent incident record and document the limit.
 
-## 2. Viết hợp đồng SLI trước khi tạo SLO
+## 2. Writing the SLI contract before creating the SLO
 
-| Thành phần | Quy định lab |
+| Component | Lab specification |
 | --- | --- |
-| Eligible request | Request hợp lệ tới /checkout trong scope lab |
-| Good | Kết quả thành công theo hợp đồng API |
-| Bad | Eligible request kết thúc lỗi dịch vụ hoặc timeout được nguồn đo ghi nhận |
-| Excluded | Health check và request ngoài hợp đồng, định nghĩa trước |
-| Boundary | Góc nhìn điểm quan sát request đã chọn |
-| Đơn vị | Một outcome cuối cho mỗi eligible request attempt |
-| Owner | commerce |
+| Eligible request | Valid request to `/checkout` within lab scope |
+| Good | Successful outcome per API contract |
+| Bad | Eligible request ending in service error or timeout recorded by measurement source |
+| Excluded | Health checks and out-of-contract requests, defined upfront |
+| Boundary | Perspective of the chosen request observation point |
+| Unit | One final outcome per eligible request attempt |
+| Owner | `commerce` |
 
-Trong lab, thành công có thể là HTTP 200. Không áp một quy tắc phân loại 4xx/3xx cho mọi API; phải căn cứ hợp đồng nghiệp vụ.
+In this lab, success can be HTTP 200. Do not apply one blanket 4xx/3xx rule to every API; base it on the business contract.
 
-Không loại request lỗi khỏi mẫu số sau khi thấy sự cố. Nếu một attempt thuộc eligible, thất bại của nó là phần cần đo.
+Never exclude failed requests from the denominator after an incident occurs. If an attempt was eligible, its failure is part of what must be measured.
 
-Retry nội bộ khác attempt người dùng thấy. Ghi boundary để không đếm nhiều lần một trải nghiệm hoặc bỏ mất các lần thử thất bại có ảnh hưởng.
+Internal retries differ from user-visible attempts. Document the boundary so you neither double-count a single experience nor drop failing attempts that affected users.
 
-Availability và latency là hai mục tiêu khác nhau. Bài chính đo availability; nhánh mở rộng ở cuối xử lý latency.
+Availability and latency are two distinct goals. The main lab measures availability; the extension at the end addresses latency.
 
-## 3. Chọn nguồn nhìn được thất bại
+## 3. Choosing a source that sees failures
 
-Nếu chỉ đếm sau khi handler trả thành công, crash hoặc timeout trước đó có thể biến mất. Nguồn đo cần quan sát outcome cuối của tập request.
+If you count only after the handler returns success, crashes or prior timeouts can vanish. The measurement source must observe the final outcome of the request set.
 
-Có thể dùng gateway/access telemetry hoặc nguồn phù hợp. Trong lab, load generator cung cấp đối chứng cho lỗi và timeout.
+You can use gateway/access telemetry or another suitable source. In the lab, the load generator provides ground truth for errors and timeouts.
 
-Mã giả:
+Pseudocode:
 
-    Khi eligible request có outcome cuối:
-        nếu success theo hợp đồng:
-            phát count với sli_outcome:good
-        ngược lại:
-            phát count với sli_outcome:bad
+    When an eligible request reaches its final outcome:
+        if success per contract:
+            emit count with sli_outcome:good
+        else:
+            emit count with sli_outcome:bad
 
-    Mỗi attempt chỉ phân loại một lần.
+    Each attempt is classified exactly once.
 
-Metric minh họa:
+Illustrative metric:
 
     lab.checkout.sli
     Tags: env, service, sli_outcome
-    Count: 1 cho mỗi outcome
-    sli_outcome: good hoặc bad
+    Count: 1 per outcome
+    sli_outcome: good or bad
 
-Không thêm request ID hoặc Trace ID vào metric tags. Chi tiết nằm trong logs/traces; SLI giữ dimension tổng hợp.
+Never add request ID or Trace ID to metric tags. Details belong in logs/traces; the SLI uses bounded aggregate dimensions.
 
-Nguồn đo cũng có thể lỗi. Cần theo dõi freshness và traffic; không nhận metric không đồng nghĩa mọi request tốt.
+Measurement sources can fail too. Monitor freshness and traffic volume; missing metrics do not mean every request succeeded.
 
-## 4. Đối chiếu good/bad bằng tập nhỏ
+## 4. Reconciling good/bad with a small dataset
 
-Tạo một tập outcome biết trước, ví dụ 100 eligible requests: 98 success, một lỗi dịch vụ và một timeout.
+Generate a known outcome set, such as 100 eligible requests: 98 successes, one service error, and one timeout.
 
     Good = 98
     Bad = 2
     Total = 100
     SLI = 98 / 100 = 98%
 
-Xác minh health checks không đi nhầm vào tập và timeout không bị bỏ khỏi mẫu số.
+Verify health checks do not leak into the set and timeouts are not dropped from the denominator.
 
-Tìm metric không filter rồi thêm env/service/outcome. Kiểm tra type và cách chuẩn hóa của đường gửi. Rate tại một điểm không phải tổng event của cả cửa sổ.
+Search the metric unfiltered, then add `env`/`service`/`outcome`. Check the metric type and submission normalization. A rate at one point is not the total event count over a window.
 
-Dùng cửa sổ hoàn chỉnh và chờ đủ độ trễ. Nếu counts không khớp, sửa nguồn đo trước khi xây SLO.
+Use a complete window and allow for ingestion latency. If counts fail to reconcile, fix the measurement source before building the SLO.
 
-Ghi riêng lỗi ứng dụng và lỗi telemetry. Chúng có thể cùng ảnh hưởng khả năng đánh giá nhưng cần được chẩn đoán khác nhau.
+Separate application failures from telemetry failures. Both affect visibility, yet require different troubleshooting.
 
-## 5. Tạo metric-based SLO trong Datadog
+## 5. Creating a metric-based SLO in Datadog
 
-Metric-based SLO dùng counts good/bad để tính good chia tổng eligible. Tài liệu tạo mới hiện hành dùng good và bad queries; định nghĩa total-query cũ là legacy. Metric cần type phù hợp như COUNT hoặc RATE. [Metric-based SLOs](https://docs.datadoghq.com/service_level_objectives/metric/)
+Metric-based SLOs use `good` and `bad` counts to compute `good / total eligible`. Current creation docs use `good` and `bad` queries; the old total-query definition is legacy. Metrics must use an appropriate type such as `COUNT` or `RATE`. [Metric-based SLOs](https://docs.datadoghq.com/service_level_objectives/metric/)
 
-Query nguồn minh họa:
+Illustrative source queries:
 
     Good:
     sum:lab.checkout.sli{env:lab,service:checkout-api,sli_outcome:good}
@@ -110,328 +110,328 @@ Query nguồn minh họa:
     Bad:
     sum:lab.checkout.sli{env:lab,service:checkout-api,sli_outcome:bad}
 
-Kiểm tra preview và dữ liệu thực nhận. Hai tập phải không chồng lấp và phủ hết outcomes eligible.
+Inspect the preview and actual ingested data. Both sets must be mutually exclusive and cover all eligible outcomes.
 
-Cấu hình mục tiêu:
+Target configuration:
 
-    Tên: Checkout availability — lab
-    Target: 99,9%
-    Rolling window: 30 ngày
+    Name: Checkout availability — lab
+    Target: 99.9%
+    Rolling window: 30 days
     Owner: commerce
     Scope: env lab, service checkout-api
-    Mô tả: boundary, eligible/good/bad/exclusions
+    Description: boundary, eligible/good/bad/exclusions
     Tags: env:lab, service:checkout-api, team:commerce
 
-Datadog hỗ trợ target và rolling window cùng trạng thái/error budget. Giữ đúng scope và kỳ khi xem kết quả. [Service Level Objectives](https://docs.datadoghq.com/service_level_objectives/)
+Datadog supports targets and rolling windows alongside status and error budget tracking. Keep scope and window consistent when reading results. [Service Level Objectives](https://docs.datadoghq.com/service_level_objectives/)
 
-99,9% là mục tiêu minh họa để luyện phép tính, không phải khuyến nghị cho mọi service hoặc cam kết SLA.
+99.9% is an illustrative target to practice calculations, not a universal recommendation for every service or SLA commitment.
 
-## 6. Tính ngân sách lỗi theo cùng đơn vị
+## 6. Calculating the error budget in matching units
 
-    S = 0,999
-    Allowed bad fraction = 1 - S = 0,001
+    S = 0.999
+    Allowed bad fraction = 1 - S = 0.001
     SLI = Good / (Good + Bad)
     Observed bad fraction = Bad / (Good + Bad)
 
-Với 100.000 eligible requests:
+With 100,000 eligible requests:
 
-    Allowed bad = 100.000 × 0,001 = 100 requests
+    Allowed bad = 100,000 × 0.001 = 100 requests
 
-    Nếu Bad = 40:
+    If Bad = 40:
         Used budget = 40 / 100 = 40%
         Remaining = 60%
 
-Đây là phép tính theo counts của cửa sổ đang xét. Trong rolling window, tổng request và lỗi thay đổi khi dữ liệu mới vào và cũ rời đi.
+This calculates over counts in the evaluated window. In a rolling window, total requests and errors shift as new data enters and old data ages out.
 
-Nếu Bad=150 với tổng 100.000, ngân sách dùng là 150%, còn lại -50%. Không ép số âm thành zero để che phần vượt.
+If `Bad = 150` out of 100,000, budget consumed is 150% and remaining is -50%. Never clamp negatives to zero to hide an overrun.
 
-SLO request không tự cho biết số phút downtime. Traffic không đều và đơn vị đo khác nhau; chỉ dùng phép tính thời gian khi hợp đồng SLI thực sự dựa trên thời gian.
+A request-based SLO does not automatically tell you downtime minutes. Traffic fluctuates and units differ; only use time-based calculations when the SLI contract is genuinely time-based.
 
-## 7. Burn rate đo tốc độ, không phải tổng đã tiêu
+## 7. Burn rate measures speed, not total budget spent
 
     B_w = Bad_fraction_in_window_w / (1 - S)
 
-Với target 99,9%:
+For a 99.9% target:
 
-| Bad fraction trong cửa sổ | Burn rate |
+| Bad fraction in window | Burn rate |
 | --- | ---: |
-| 0,05% | 0,5 |
-| 0,1% | 1 |
+| 0.05% | 0.5 |
+| 0.1% | 1 |
 | 1% | 10 |
-| 1,44% | 14,4 |
+| 1.44% | 14.4 |
 | 20% | 200 |
 
-B=200 không có nghĩa đã dùng 200% ngân sách tháng ngay lúc ấy. Nó mô tả tốc độ tương đối trong cửa sổ.
+`B = 200` does not mean 200% of the monthly budget was already spent right then. It describes relative burn speed within that window.
 
-Với các giả định về traffic và tốc độ tiếp diễn, T/B giúp hình dung thời gian tiêu ngân sách của kỳ T. Không dùng nó như dự báo chắc chắn cho budget còn lại thực tế.
+Under steady traffic and constant burn assumptions, `T / B` helps visualize how fast a period `T`'s budget would exhaust. Never treat it as an exact forecast of actual remaining budget.
 
-Đọc burn cùng request counts và window. Service ít traffic có thể có burn rất cao từ một số ít failures.
+Read burn rate alongside request counts and windows. A low-traffic service can show a massive burn rate from just a handful of failures.
 
-## 8. Dùng cặp cửa sổ dài và ngắn
+## 8. Using long and short window pairs
 
-Logic một cặp:
+Logic for one pair:
 
     B_long > threshold AND B_short > threshold
 
-Long window giúp xác nhận ảnh hưởng đủ đáng kể; short window kiểm tra lỗi còn đang diễn ra. Không thay AND bằng OR trong cùng cặp rồi kỳ vọng cùng hành vi.
+The long window confirms meaningful sustained impact; the short window checks whether errors are still ongoing. Never swap `AND` for `OR` within the same pair and expect equivalent behavior.
 
-Cách nhiều cửa sổ/nhiều burn rate cân bằng phát hiện, nhiễu và thời gian phục hồi cảnh báo; tham số cần phù hợp traffic và cách đội phản ứng. [Google SRE: Alerting on SLOs](https://sre.google/workbook/alerting-on-slos/)
+Multi-window, multi-burn-rate alerting balances detection speed, noise, and alert recovery time; parameters must match your traffic and team response model. [Google SRE: Alerting on SLOs](https://sre.google/workbook/alerting-on-slos/)
 
-Cặp tham chiếu cho target 30 ngày:
+Reference pairs for a 30-day target:
 
-| Phản ứng lab | Long | Short | Threshold |
+| Lab response | Long | Short | Threshold |
 | --- | --- | --- | ---: |
-| Nhanh | 1 giờ | 5 phút | 14,4 |
-| Chậm kéo dài | 6 giờ | 30 phút | 6 |
+| Fast | 1 hour | 5 minutes | 14.4 |
+| Slow sustained | 6 hours | 30 minutes | 6 |
 
-Bài yêu cầu kiểm chứng cặp nhanh. Cặp 6 giờ chỉ được đánh dấu kiểm chứng thực khi có cửa sổ và dữ liệu đủ dài.
+This lab requires verifying the fast pair. Mark the 6-hour pair as verified only when you have a sufficiently long window and dataset.
 
-Hai monitor có thể cùng mô tả một nguyên nhân. Routing/runbook cần giữ ngữ cảnh chung để tránh hai cuộc xử lý độc lập.
+Two monitors may fire for the same underlying cause. Routing and runbooks must share context to avoid duplicate, uncoordinated investigations.
 
-## 9. Đọc phần ngân sách lý thuyết của ngưỡng
+## 9. Understanding the theoretical budget share of thresholds
 
-Với traffic đều và giả định phù hợp:
+Assuming uniform traffic and suitable conditions:
 
     Theoretical budget fraction ≈ B × Long_window / SLO_window
 
-    14,4 × 1 giờ / 720 giờ = 2%
-    6 × 6 giờ / 720 giờ = 5%
+    14.4 × 1 hour / 720 hours = 2%
+    6 × 6 hours / 720 hours = 5%
 
-Với request-based SLO và traffic biến động, budget thực dùng phải đối chiếu counts. Không coi tỷ lệ theo thời gian này chính xác với mọi phân bố request.
+With request-based SLOs and uneven traffic, actual consumed budget must be verified against counts. Do not treat this time-based ratio as exact for arbitrary request distributions.
 
-Ngưỡng kỳ 30 ngày không được giữ nguyên rồi giải thích theo budget kỳ 7 ngày. Target, horizon và tham số alert phải đọc cùng nhau.
+Thresholds sized for a 30-day horizon cannot be kept unchanged and interpreted against a 7-day budget. Target, horizon, and alert parameters must always be read together.
 
-Budget consumed trả lời đã dùng bao nhiêu; burn rate trả lời đang dùng nhanh thế nào.
+Budget consumed tells you how much was spent; burn rate tells you how fast you are spending it right now.
 
-## 10. Tạo burn-rate alert
+## 10. Creating a burn-rate alert
 
-Datadog có burn-rate alert theo long/short windows. Query minh họa dưới đây dùng SLO ID lab thật và target phù hợp. [Burn Rate Alerts](https://docs.datadoghq.com/service_level_objectives/burn_rate/)
+Datadog supports burn-rate alerts using long/short windows. The illustrative query below uses your real lab SLO ID and matching target. [Burn Rate Alerts](https://docs.datadoghq.com/service_level_objectives/burn_rate/)
 
     burn_rate("<LAB_SLO_ID>").over("30d").long_window("1h").short_window("5m") > 14.4
 
-Kiểm tra preview/configuration:
+Verify preview/configuration:
 
-    Đúng SLO ID và target 30d
-    Scope tổng hoặc group đã chọn
-    Long 1h, short 5m, threshold 14,4
-    Dữ liệu lịch sử hợp lệ
-    Owner và runbook
-    Tuyến notification thử
-    Missing-data/evaluation theo loại monitor
+    Correct SLO ID and 30d target
+    Overall or chosen grouped scope
+    Long 1h, short 5m, threshold 14.4
+    Valid historical data
+    Owner and runbook
+    Test notification channel
+    Missing-data/evaluation settings matching monitor type
 
-Tên giống nhau không đủ xác minh SLO. Không cấu hình nhầm tài nguyên production.
+Matching display names do not identify an SLO uniquely. Never accidentally wire alerts to production assets.
 
-Error-budget alert theo phần trăm đã tiêu khác burn-rate alert theo tốc độ. Có thể thêm một mức review budget nhưng nó không thay phần diễn tập burn windows. [Error Budget Alerts](https://docs.datadoghq.com/service_level_objectives/error_budget/)
+Error-budget alerts fire on percentage consumed rather than burn-rate speed. You can add a budget-review alert as well, though it does not replace practicing burn windows. [Error Budget Alerts](https://docs.datadoghq.com/service_level_objectives/error_budget/)
 
-## 11. Thông báo cần chứa bước tiếp theo
+## 11. Notifications must include next steps
 
-Mẫu:
+Template:
 
     [LAB] Checkout SLO fast burn
-    SLO: <link>, 99,9%/30d
+    SLO: <link>, 99.9%/30d
     Scope: env lab, service checkout-api
     Long/short: 1h/5m
-    Burn values: giá trị được monitor hỗ trợ
+    Burn values: monitor-supported template variables
     Owner: commerce
 
-    1. Xác minh counts, freshness và scope.
-    2. So traffic/errors/latency với deploy.
-    3. Chọn trace/log lỗi mẫu.
-    4. Kiểm tra dependency và fault lab.
-    5. Giảm tác động theo runbook.
-    6. Xác minh request mới và lỗi đã dừng.
+    1. Verify counts, freshness, and scope.
+    2. Compare traffic/errors/latency against recent deploys.
+    3. Pick sample error traces and logs.
+    4. Check dependencies and lab fault switches.
+    5. Mitigate impact per runbook.
+    6. Verify fresh requests and stopped errors.
 
-    Runbook: <link lab>
+    Runbook: <lab link>
 
-SLO alert có notification variables cho short/long window burn rate. Dùng đúng biến được hỗ trợ, không để placeholder tự nghĩ ra trong thông báo thật. [SLO Alerts](https://docs.datadoghq.com/monitors/types/slo/)
+SLO alerts provide notification variables for short/long window burn rates. Use exact supported variables rather than leaving invented placeholders in real notifications. [SLO Alerts](https://docs.datadoghq.com/monitors/types/slo/)
 
-Không đưa token hoặc payload vào thông báo. Kiểm tra tuyến thử và automation có thể phát sinh trước khi diễn tập.
+Never put tokens or payloads into notifications. Verify test routing and any automations that might trigger before starting the drill.
 
-## 12. Chuẩn bị vai trò và kịch bản
+## 12. Preparing roles and scenario
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| Điều phối | Scope, thời gian, điều kiện dừng |
-| Người trực | Nhận cảnh báo, triage, giảm tác động |
-| Người tạo lỗi | Bật/tắt fault theo kế hoạch |
-| Người ghi nhận | Timeline và bằng chứng |
+| Coordinator | Scope, timing, stop conditions |
+| On-call responder | Receives alert, triages, mitigates impact |
+| Fault injector | Enables/disables the fault per plan |
+| Scribe | Records timeline and evidence |
 
-Có thể kiêm vai trong lab nhỏ nhưng phải rõ ai tắt lỗi khi người trực đang điều tra.
+In a small lab, one person can cover multiple roles, provided it is always clear who turns off the fault while the responder investigates.
 
-Kịch bản:
+Scenario:
 
-    Dependency lab lỗi cho 20% eligible requests.
-    Chỉ checkout-api env lab chịu ảnh hưởng.
-    Traffic ổn định, hữu hạn và đã kiểm tra tài nguyên.
-    Fault tối đa 10 phút hoặc ngắn hơn theo điều kiện dừng.
-    Công tắc độc lập đưa dependency về baseline.
-    Load generator và telemetry cùng làm bằng chứng.
+    Lab dependency fails for 20% of eligible requests.
+    Only checkout-api in env lab is affected.
+    Traffic is steady, bounded, and resource-checked.
+    Fault runs at most 10 minutes or less per stop conditions.
+    An independent switch restores the dependency to baseline.
+    Load generator and telemetry serve together as evidence.
 
-Dừng nếu phạm vi lan rộng, tài nguyên vượt ngưỡng, không thể tắt fault hoặc ảnh hưởng hệ thống ngoài lab.
+Abort immediately if scope widens, resources breach limits, the fault switch fails to turn off, or anything outside the lab is affected.
 
-20% là lỗi mạnh dùng cho phép thử nhanh, không phải mức được phép tạo trên người dùng thật.
+20% is an aggressive fault rate used for rapid drill testing—never permissible on real users.
 
-## 13. Dự đoán alert trước khi chạy
+## 13. Predicting the alert before running
 
-Chuẩn bị baseline hợp lệ đủ long window, ví dụ ít nhất một giờ traffic ổn định trước phép thử 1h/5m. Không cần chờ hết 30 ngày để bắt đầu quan sát, nhưng SLO mới không tự có lịch sử cho mọi kết luận.
+Establish a valid baseline covering the full long window—for example, at least one hour of steady traffic before testing a `1h`/`5m` pair. You do not need to wait 30 days to start observing, though a brand-new SLO lacks history for long-term conclusions.
 
-Với traffic đều, baseline gần không lỗi và fault 20%, sau d phút:
+With steady traffic, near-zero baseline errors, and a 20% fault rate, after `d` minutes:
 
-    Long bad fraction ≈ 0,20 × d / 60
-    Long burn ≈ (0,20 × d / 60) / 0,001
+    Long bad fraction ≈ 0.20 × d / 60
+    Long burn ≈ (0.20 × d / 60) / 0.001
 
-    Vượt 14,4 khi:
-    d > 14,4 × 0,001 × 60 / 0,20
-    d > 4,32 phút
+    Crosses 14.4 when:
+    d > 14.4 × 0.001 × 60 / 0.20
+    d > 4.32 minutes
 
-Short window cũng phải vượt threshold. Đây là mô hình trước khi cộng nhịp metrics, flush, evaluation, dữ liệu trễ và phân bố lỗi thực.
+The short window must also cross the threshold. This model excludes metric cadence, flushing, evaluation intervals, data lag, and actual failure distribution.
 
-Một đợt 2% lỗi vài phút có thể làm short burn cao nhưng long burn chưa đủ. Nếu không trigger, giải thích theo counts/windows; không hạ threshold sau thử chỉ để chụp ALERT.
+A 2% burst lasting a few minutes may push short burn high while long burn stays below threshold. If the alert doesn't trigger, explain why using counts/windows rather than lowering thresholds afterward just to capture an `ALERT` screenshot.
 
-## 14. Chạy baseline rồi diễn tập
+## 14. Running the baseline and executing the drill
 
-Trước fault:
+Before injecting the fault:
 
-1. Load generator xác nhận outcomes.
-2. Good+bad khớp eligible requests.
-3. Scope/freshness đúng.
-4. Monitor đã có dữ liệu đánh giá.
-5. Logs/traces mẫu dùng được.
-6. Cách tắt lỗi và tuyến thông báo đã rõ.
+1. Load generator confirms outcomes.
+2. `Good + Bad` matches eligible requests.
+3. Scope and freshness are accurate.
+4. Monitor has evaluation data.
+5. Sample logs and traces are accessible.
+6. Fault kill switch and notification path are verified.
 
-Trong fault, ghi thời điểm bắt đầu, counts, traffic và hai burn windows. Ghi monitor detect, notification nhận và người trực nhận việc riêng.
+During the fault, record start time, counts, traffic rate, and both burn windows. Record monitor detection, notification receipt, and responder acknowledgment separately.
 
-Không coi thấy ALERT là đã nhận notification. Không dừng traffic ngay khi có alert nếu mục tiêu là kiểm tra recovery với good events mới.
+Do not equate seeing `ALERT` in the UI with receiving the notification. Do not stop traffic right when the alert fires if your goal is verifying recovery with fresh good events.
 
-Nếu telemetry mất, dùng đối chứng và đánh dấu kết quả chưa chắc chắn; không kéo dài fault vô hạn.
+If telemetry drops out, fall back to ground-truth counters and mark results uncertain; never leave the fault running indefinitely.
 
-## 15. Triage và giảm tác động
+## 15. Triage and mitigation
 
 Runbook:
 
-1. Xác nhận scope lab, SLO và counts.
-2. Xem errors, latency, traffic và freshness.
-3. So route/version/deploy/dependency.
-4. Chọn trace lỗi hoặc chậm.
-5. Mở logs có correlation IDs.
-6. Kiểm tra hypothesis với bằng chứng.
-7. Thực hiện biện pháp có thể khôi phục.
-8. Theo dõi request mới và burn ngắn.
+1. Confirm lab scope, SLO, and counts.
+2. Inspect errors, latency, traffic, and freshness.
+3. Compare by route, version, deploy, and dependency.
+4. Pick a failing or slow trace.
+5. Open logs using correlation IDs.
+6. Test hypotheses against evidence.
+7. Apply a reversible mitigation.
+8. Monitor fresh requests and short burn rate.
 
-Không cần chờ root cause đầy đủ để tắt fault lab đã biết. Giảm tác động và điều tra có thể diễn ra song song theo phân công.
+You do not need complete root-cause proof before turning off a known lab fault. Mitigation and deeper investigation can run in parallel per role assignment.
 
-Một trace mẫu đặt giả thuyết, chưa chứng minh toàn bộ bad requests cùng nguyên nhân. Dùng counts và thêm bằng chứng phù hợp để xác định phạm vi.
+One sample trace forms a hypothesis; it does not prove all bad requests share that exact cause. Use aggregate counts and supporting evidence to confirm scope.
 
-Nếu availability tốt nhưng latency cao, ghi giới hạn SLO hiện tại. Không sửa định nghĩa giữa buổi để hợp thức hóa kết quả.
+If availability looks fine while latency spikes, note the current SLO's limitation. Never rewrite the SLO definition mid-drill to legitimize a result.
 
-## 16. Ghi incident hoặc hồ sơ tương đương
+## 16. Recording an incident or equivalent log
 
-Datadog cho phép khai báo incident từ monitor/giao diện, có tiêu đề, severity và commander; tổ chức có thể cấu hình thêm routing/automation. [Declare an Incident](https://docs.datadoghq.com/incident_response/incident_management/investigate/declare/)
+Datadog lets you declare incidents from monitors or the UI with title, severity, and commander; organizations may also attach routing/automations. [Declare an Incident](https://docs.datadoghq.com/incident_response/incident_management/investigate/declare/)
 
-Mẫu lab:
+Lab template:
 
     [DRILL][LAB] Checkout SLO fast burn
     Scope: env lab
-    Ảnh hưởng: theo fault plan
-    Commander/owner: người được phân công
-    Signals: monitor, counts, trace/log mẫu
+    Impact: per fault plan
+    Commander/owner: assigned person
+    Signals: monitor, counts, sample trace/log
 
-Nếu automation chưa có phạm vi thử phù hợp, dùng hồ sơ diễn tập đã thống nhất thay thao tác có thể thông báo ngoài dự kiến. Ghi rõ giới hạn này.
+If automation lacks a safe test scope, use an agreed drill record instead of actions that could page unintended teams. Document that limitation.
 
-Severity theo thang của tổ chức hoặc lab, không có một số severity mang cùng nghĩa ở mọi nơi.
+Severity follows your organization's or lab's scale—there is no universal meaning for a severity number across all companies.
 
-Tách các sự kiện: monitor ALERT, notification nhận, người trực nhận việc, fault tắt và request mới tốt.
+Separate timestamps for: monitor `ALERT`, notification received, responder engaged, fault disabled, and fresh requests healthy.
 
-## 17. Xác minh phục hồi
+## 17. Verifying recovery
 
-    t_fault_end: bỏ lỗi mô phỏng
-    t_user_recovery: request mới đạt lại baseline
-    t_alert_recovery: monitor về trạng thái phù hợp
-    t_verified: hoàn tất kiểm chứng
+    t_fault_end: simulated fault disabled
+    t_user_recovery: fresh requests return to baseline
+    t_alert_recovery: monitor returns to appropriate state
+    t_verified: verification completed
 
-Sau fault, short burn giảm khi lỗi cũ rời cửa sổ; long burn có thể còn cao. Vì cặp dùng AND, alert có thể phục hồi dù budget đã tiêu vẫn lớn.
+After the fault ends, short burn drops as old errors leave the short window; long burn can remain elevated. Because the pair uses `AND`, the alert can recover even while consumed error budget remains high.
 
-Không hứa recovery đúng 5 phút. Thời điểm phụ thuộc lỗi thực, evaluation, data delay và cấu hình.
+Never promise recovery in exactly 5 minutes. Exact timing depends on real errors, evaluation cycles, data delay, and monitor config.
 
-Kiểm tra traffic còn chạy, good outcomes mới tới, lỗi do fault dừng và telemetry khỏe. Monitor OK do không có dữ liệu chưa phải phục hồi.
+Verify traffic is still flowing, fresh good outcomes arrive, fault-induced errors stopped, and telemetry is healthy. A monitor returning `OK` due to missing data is not recovery.
 
-Rolling SLO vẫn chứa lỗi đã xảy ra. Không xóa/reset hoặc dùng correction để làm buổi thử trông thành công. Đây là SLO lab, cần giữ bằng chứng.
+The rolling SLO still retains the errors that occurred. Never delete, reset, or apply status corrections to make the drill look clean. It is a lab SLO—preserve the evidence.
 
-## 18. Low traffic và mẫu số
+## 18. Low traffic and denominators
 
-Một failure trong rất ít requests có thể tạo burn lớn. Xem counts và tác động thực, không chỉ ratio.
+One failure among very few requests can spike burn rate dramatically. Inspect raw counts and real impact, not ratios alone.
 
-Không có eligible request làm tỷ lệ không xác định theo cách thông thường, không tự là 100% success. Cần traffic/telemetry health và policy rõ.
+Zero eligible requests makes the ratio undefined—not 100% success. You need traffic/telemetry health monitoring and explicit missing-data policies.
 
-Nếu thêm điều kiện tối thiểu traffic để giảm nhiễu, ghi đánh đổi: có thể bỏ qua ảnh hưởng nhóm nhỏ. Không âm thầm loại nhóm ít traffic khỏi mục tiêu.
+If adding a minimum-traffic threshold to curb noise, document the trade-off: small affected cohorts may be missed. Never silently drop low-traffic groups from the target.
 
-Tổng service cũng có thể che một route/region lỗi. Dùng grouped view hoặc SLO riêng khi cần, nhưng tránh group ngắn hạn vô hạn và quá ít dữ liệu.
+Service-wide totals can also hide a broken route or region. Use grouped views or dedicated SLOs when needed, while avoiding unbounded or overly sparse short-term groups.
 
-## 19. Nhánh mở rộng: SLO latency
+## 19. Extension branch: latency SLO
 
-Có thể định nghĩa request tốt khi vừa success vừa đáp ứng ngưỡng duration:
+You can define a good request as both succeeding and meeting a latency threshold:
 
-    Good = success AND duration đạt ngưỡng
+    Good = success AND duration meets threshold
     Bad = eligible - good
 
-Không cộng lỗi HTTP với request chậm nếu hai tập có thể trùng. Chọn classification không chồng lấp hoặc phép đếm threshold phù hợp.
+Do not add HTTP error counts to slow request counts if those two sets overlap. Choose mutually exclusive classifications or proper threshold counting.
 
-Không dùng p99 của cửa sổ làm tử số requests tốt. SLI request-based cần số events đạt điều kiện, khác việc theo dõi percentile.
+Never use a window's p99 as the good-request numerator. Request-based SLIs require counts of individual events meeting criteria, which differs from tracking percentiles.
 
-Giữ SLO availability và latency có tên/hợp đồng riêng nếu chúng phục vụ hai mục tiêu khác nhau.
+Keep availability and latency SLOs under distinct names and contracts if they serve two different goals.
 
-## 20. Timeline, postmortem và budget policy
+## 20. Timeline, postmortem, and budget policy
 
-Ghi các mốc:
+Record timestamps for:
 
-    Baseline hợp lệ
-    Fault bắt đầu
-    Monitor phát hiện
-    Notification nhận
-    Người trực nhận việc
-    Incident/hồ sơ mở
-    Giả thuyết và hành động giảm tác động
-    Request mới phục hồi
-    Alert phục hồi
-    Kiểm chứng hoàn tất
+    Valid baseline established
+    Fault started
+    Monitor detected
+    Notification received
+    Responder engaged
+    Incident/record opened
+    Hypothesis and mitigation action
+    Fresh requests recovered
+    Alert recovered
+    Verification completed
 
-Tính các khoảng theo boundary rõ; không gom thành một số MTTR không có định nghĩa.
+Compute intervals with explicit boundary definitions; never lump them into an undefined "MTTR" number.
 
-Đối chiếu burn thực với dự đoán. Chênh lệch có thể do traffic, tỷ lệ lỗi, scope hoặc data delay. Giải thích thay vì sửa số báo cáo.
+Compare actual burn against your prediction. Gaps can come from traffic shifts, actual fault rate, scope differences, or data delay. Explain discrepancies instead of doctoring report numbers.
 
-Báo cáo gồm hợp đồng SLI, good/bad queries, đối chiếu counts, SLO/monitor IDs, fault plan, timeline, bad events, budget used, trace/log, recovery, giới hạn và việc theo sau có owner.
+The report includes SLI contract, good/bad queries, count reconciliation, SLO/monitor IDs, fault plan, timeline, bad events, budget used, traces/logs, recovery, limits, and owned follow-up items.
 
-Policy budget nên nói đội làm gì khi burn cao/budget thấp: ưu tiên sửa, kiểm tra rollout hoặc điều chỉnh kế hoạch theo thỏa thuận. Không mặc định tự động dừng mọi deploy khi chưa có chính sách.
+Budget policies should specify what the team does when burn spikes or budget runs low: prioritize reliability fixes, review rollouts, or adjust plans by agreement. Never assume every deployment freezes automatically unless a policy exists.
 
-Không đổi target chỉ để đạt sau thử. Nếu mục tiêu/hợp đồng cần thay, ghi lý do, người quyết định và ảnh hưởng lịch sử.
+Do not change the target afterward just to pass after a drill. If a target or contract must change, record the rationale, decision-maker, and historical impact.
 
-## 21. Nghiệm thu và tự kiểm tra
+## 21. Verification and self-check
 
-| Tiêu chí | Bằng chứng |
+| Criterion | Evidence |
 | --- | --- |
-| SLI | Good/bad đúng tập, không trùng |
-| Nguồn | Có timeout/lỗi cần tính, counts đối chứng |
-| SLO | Target/window/scope/owner rõ |
-| Toán | Không nhầm fraction, phần trăm và budget used |
-| Alert | Đúng SLO, AND dài–ngắn, dữ liệu hợp lệ |
-| Routing | Tuyến thử xác minh hoặc giới hạn được ghi |
-| Drill | Hữu hạn, có điều kiện dừng và tắt lỗi |
-| Recovery | Request mới khỏe, monitor được giải thích |
-| Bàn giao | Budget/ảnh hưởng, owner/việc theo sau rõ |
+| SLI | Good/bad cover the exact set without overlap |
+| Source | Captures timeouts/errors; counts reconciled |
+| SLO | Clear target/window/scope/owner |
+| Math | No confusion between fraction, percent, and budget used |
+| Alert | Right SLO, long–short `AND`, valid baseline data |
+| Routing | Test channel verified or limit documented |
+| Drill | Bounded, stop conditions enforced, fault disabled |
+| Recovery | Fresh requests healthy, monitor state explained |
+| Handoff | Budget/impact, owners, and follow-ups clear |
 
-Không đánh dấu alert đạt nếu chỉ lưu cấu hình, hoặc notification đạt nếu chỉ nhìn state. Kết thúc load generator, fault/debug và cấu hình tạm theo kế hoạch.
+Do not mark alerting verified just because a config saved, or notification verified just by viewing monitor state. Stop load generators, faults/debug flags, and temporary configs per plan.
 
-Trả lời:
+Answer:
 
-1. Vì sao good/bad phải loại trừ nhau?
-2. Vì sao timeout dễ mất nếu đếm sau handler success?
-3. Request SLO có tự cho biết phút downtime không?
-4. Burn 200 khác 200% budget used thế nào?
-5. Vì sao dùng AND trong một cặp?
-6. Khi nào short cao nhưng long chưa cao?
-7. Alert recovery có trả lại budget không?
-8. No traffic có nghĩa success không?
-9. Tổng service có thể che nhóm nhỏ ra sao?
-10. Monitor state khác notification thực nhận thế nào?
+1. Why must `good` and `bad` be mutually exclusive?
+2. Why are timeouts easily lost if you count only after handler success?
+3. Does a request-based SLO automatically report downtime minutes?
+4. How does a burn rate of 200 differ from 200% budget used?
+5. Why use `AND` inside a long/short window pair?
+6. When does short burn spike while long burn stays low?
+7. Does alert recovery refund spent error budget?
+8. Does no traffic mean 100% success?
+9. How can a service-wide total hide a small broken cohort?
+10. How does monitor state differ from an actually delivered notification?
 
-Bài hoàn tất khi bạn nối được trải nghiệm với counts, counts với burn rate và cảnh báo với phản ứng có kiểm chứng. SLO và incident drill khi đó giúp quyết định vận hành dựa trên bằng chứng.
+The lab is complete when you connect user experience to counts, counts to burn rate, and alerts to verified operational responses. SLOs and incident drills then support evidence-based engineering decisions.

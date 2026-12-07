@@ -1,51 +1,51 @@
-# Chọn Datadog API v1/v2 và endpoint đúng site
+# Choosing Datadog API v1/v2 and the Right Site Endpoint
 
-Một lời gọi API có thể dùng đúng JSON nhưng vẫn thất bại vì gửi tới nhầm site, nhầm host hoặc nhầm thao tác. Ngược lại, nhận được HTTP 200 chưa đủ chứng minh đang làm việc với đúng organization và đúng tập dữ liệu.
+An API call can use valid JSON and still fail because it was sent to the wrong site, wrong host, or wrong operation. Conversely, receiving HTTP 200 is not enough to prove you are working with the right organization and the right dataset.
 
-Trong Datadog, cần quyết định riêng hai việc:
+In Datadog, two decisions must be made separately:
 
-- Chọn **operation và phiên bản API** theo công việc cần thực hiện.
-- Chọn **endpoint của site đích** theo organization và sản phẩm liên quan.
+- Choose the **operation and API version** according to the task to perform.
+- Choose the **target site endpoint** according to the organization and product involved.
 
-Bài này hướng dẫn cách đọc tài liệu, ghép một request đúng và xác minh kết quả trước khi đưa vào script, SDK hoặc Terraform. Các tên service, organization và số liệu trong ví dụ là dữ liệu học tập; các đoạn mã chỉ minh họa lời gọi đọc hoặc kiểm tra khi người dùng đã có quyền phù hợp.
+This lesson shows how to read the documentation, assemble a valid request, and verify the result before putting it into a script, SDK, or Terraform. Service names, organization names, and numbers in the examples are learning data; code snippets only illustrate read or validation calls when the user already has appropriate permissions.
 
-## 1. Phiên bản API và site trả lời hai câu hỏi khác nhau
+## 1. API Version and Site Answer Two Different Questions
 
-| Thành phần | Câu hỏi được giải quyết | Ví dụ |
+| Component | Question answered | Example |
 | --- | --- | --- |
-| API operation | Muốn làm gì? | Kiểm tra key, tìm logs, liệt kê monitors |
-| API version | Hợp đồng nào cho thao tác đó? | `/api/v1/...` hoặc `/api/v2/...` |
-| Datadog site | Organization và dữ liệu ở đâu? | EU1, US3, AP1 |
-| Host | Loại dịch vụ HTTP nào nhận request? | API host hoặc logs intake |
-| Credentials | Danh tính và quyền nào được dùng? | Phương thức được endpoint hỗ trợ |
-| Request schema | Tham số có cấu trúc gì? | Query string, JSON body, thời gian |
+| API operation | What do you want to do? | Validate a key, search logs, list monitors |
+| API version | Which contract applies to that operation? | `/api/v1/...` or `/api/v2/...` |
+| Datadog site | Where do the organization and data reside? | EU1, US3, AP1 |
+| Host | Which HTTP service type receives the request? | API host or logs intake |
+| Credentials | Which identity and permissions are used? | Method supported by the endpoint |
+| Request schema | What structure do the parameters have? | Query string, JSON body, time |
 
-Không dùng số phiên bản để suy ra site. `v2` không có nghĩa là một vùng mới; EU1 cũng không phải một phiên bản API.
+Do not use the version number to infer the site. `v2` does not mean a new region; EU1 is not an API version either.
 
-Một tích hợp có thể gọi operation v1 và v2 trên cùng site. Một operation v2 cũng có thể có endpoint ở nhiều site. Từng lựa chọn phải dựa trên tài liệu operation và môi trường đích.
+An integration can call both v1 and v2 operations on the same site. A v2 operation can also have endpoints on multiple sites. Each choice must be based on the operation documentation and the target environment.
 
-Ví dụ:
+Example:
 
 ```text
-Mục đích: Kiểm tra API key
+Purpose: Validate API key
 Site: EU1
 Method: GET
 Host: api.datadoghq.eu
 Path: /api/v1/validate
 ```
 
-Thay `v1` thành `v2` không phải cách chuyển tích hợp từ US1 sang EU1. Đổi site là thay đúng endpoint và dùng đúng ngữ cảnh organization, trong khi hợp đồng operation vẫn phải giữ đúng.
+Changing `v1` to `v2` is not how you move an integration from US1 to EU1. Changing sites means replacing with the right endpoint and using the right organization context, while the operation contract must still be preserved.
 
-## 2. Đọc một URL theo từng thành phần
+## 2. Reading a URL Component by Component
 
-Xét URL minh họa:
+Consider this illustrative URL:
 
 ```text
 https://api.datadoghq.eu/api/v2/logs/events/search
 └─ TLS ─┘└── API host ──┘└──── operation path ────┘
 ```
 
-Một request còn có method, headers và body:
+A request also has a method, headers, and body:
 
 ```text
 POST /api/v2/logs/events/search
@@ -57,26 +57,26 @@ Content-Type: application/json
 <request body according to this operation>
 ```
 
-Datadog API sử dụng HTTP, các resource URLs, JSON và status codes. API Reference mô tả phương thức xác thực bằng `DD-API-KEY` và, đối với những endpoint yêu cầu, `DD-APPLICATION-KEY`. [Datadog API Reference](https://docs.datadoghq.com/api/latest/).
+The Datadog API uses HTTP, resource URLs, JSON, and status codes. The API Reference describes authentication using `DD-API-KEY` and, for endpoints that require it, `DD-APPLICATION-KEY`. [Datadog API Reference](https://docs.datadoghq.com/api/latest/).
 
-Bốn lỗi cấu trúc thường gặp:
+Four common structural mistakes:
 
-| Sai sót | Ví dụ không nên tự suy ra |
+| Mistake | Example not to guess |
 | --- | --- |
-| Dùng host giao diện | Gửi API tới `app.datadoghq.eu` chỉ vì đó là nơi đăng nhập |
-| Lặp đường dẫn | Base URL đã có `/api` rồi lại nối thêm `/api/v1/...` |
-| Đổi version đơn thuần | Sửa `/api/v1/query` thành `/api/v2/query` |
-| Dùng sai dịch vụ | Gửi logs vào API search host/path |
+| Using the UI host | Sending API calls to `app.datadoghq.eu` just because that is where you log in |
+| Duplicating the path | Base URL already includes `/api` and then appending `/api/v1/...` |
+| Changing version blindly | Changing `/api/v1/query` to `/api/v2/query` |
+| Using the wrong service | Sending logs to the API search host/path |
 
-Đừng xử lý một URL như chuỗi có thể thay từng từ để đoán endpoint. Method và path là một phần của hợp đồng đã được công bố.
+Do not treat a URL as a string whose words can be swapped one by one to guess an endpoint. Method and path are part of the published contract.
 
-## 3. Nhận diện site trước khi cấu hình công cụ
+## 3. Identifying the Site Before Configuring Tools
 
-Datadog có các site độc lập. Không xem việc đổi host là cách truy cập cùng dữ liệu ở một site khác. Với custom domain, có thể xác định site tại My Preferences; tài liệu cũng có site selector để xem thông tin phù hợp. [Getting Started with Datadog Sites](https://docs.datadoghq.com/getting_started/site/).
+Datadog has independent sites. Do not treat changing the host as a way to access the same data on another site. With a custom domain, you can check your site under My Preferences; the documentation also has a site selector to view matching information. [Getting Started with Datadog Sites](https://docs.datadoghq.com/getting_started/site/).
 
-Bảng đối chiếu dưới đây dùng các site và API base được tài liệu hiện hành liệt kê:
+The comparison table below uses the sites and API bases listed in the current documentation:
 
-| Site | URL giao diện | Site parameter | API base cho các operation API thông thường |
+| Site | UI URL | Site parameter | API base for general API operations |
 | --- | --- | --- | --- |
 | US1 | `https://app.datadoghq.com` | `datadoghq.com` | `https://api.datadoghq.com` |
 | US3 | `https://us3.datadoghq.com` | `us3.datadoghq.com` | `https://api.us3.datadoghq.com` |
@@ -88,209 +88,209 @@ Bảng đối chiếu dưới đây dùng các site và API base được tài l
 | US1-FED | `https://app.ddog-gov.com` | `ddog-gov.com` | `https://api.ddog-gov.com` |
 | US2-FED | `https://us2.ddog-gov.com` | `us2.ddog-gov.com` | `https://api.us2.ddog-gov.com` |
 
-Site parameter lấy từ [Datadog Sites](https://docs.datadoghq.com/getting_started/site/#access-the-datadog-site); API base được đối chiếu với bảng endpoint của [Authentication API](https://docs.datadoghq.com/api/latest/authentication/).
+Site parameters are taken from [Datadog Sites](https://docs.datadoghq.com/getting_started/site/#access-the-datadog-site); API bases are cross-checked against the endpoint table of [Authentication API](https://docs.datadoghq.com/api/latest/authentication/).
 
-Bảng này giúp định hướng; khi triển khai, kiểm tra endpoint của chính operation. Intake endpoints hoặc API chuyên biệt có thể dùng host khác.
+This table helps with orientation; when implementing, check the endpoint of the specific operation itself. Intake endpoints or specialized APIs may use different hosts.
 
-Không chọn site theo nơi laptop đang đặt, múi giờ cá nhân hoặc cloud region của runner. Câu hỏi cần trả lời là organization đích đang sử dụng Datadog site nào.
+Do not choose a site based on where your laptop is located, your personal timezone, or the runner's cloud region. The question to answer is which Datadog site the target organization uses.
 
-## 4. Organization đúng vẫn cần được xác minh
+## 4. The Right Organization Still Needs Verification
 
-Site là một phần của ngữ cảnh, không phải toàn bộ danh tính đích.
+The site is part of the context, not the entire target identity.
 
-Ví dụ giả định một công ty có:
+Consider a hypothetical company with:
 
 ```text
 Organization A:
-EU1, phục vụ hệ thống thanh toán.
+EU1, serving the payment system.
 
 Organization B:
-EU1, phục vụ môi trường học tập.
+EU1, serving the learning environment.
 
 Organization C:
-US3, phục vụ một đơn vị khác.
+US3, serving another unit.
 ```
 
-Cả A và B có thể dùng cùng API base EU1. Một response hợp lệ ở EU1 không tự chứng minh đang truy vấn A.
+Both A and B can use the same EU1 API base. A valid response in EU1 does not by itself prove you are querying A.
 
-Trước khi gắn credentials vào một công việc, ghi rõ:
+Before attaching credentials to a task, write down:
 
 ```text
-Tên/định danh organization đích:
+Target organization name/identifier:
 Datadog site:
-Mục đích automation:
-Danh tính thực thi:
-Nguồn credentials đã được cấu hình:
-Phạm vi tài nguyên mong đợi:
+Automation purpose:
+Execution identity:
+Configured credential source:
+Expected resource scope:
 ```
 
-Không ghi giá trị secret vào phiếu này.
+Do not record secret values in this sheet.
 
-Khi có nhiều organization, giữ cấu hình đích và credentials thành một bộ rõ ràng. Tránh chọn site ở một biến còn chọn credentials từ một nguồn không có quan hệ với đích.
+When there are multiple organizations, keep the target configuration and credentials as one explicit bundle. Avoid picking the site from one variable while picking credentials from a source unrelated to the target.
 
-Đối với thao tác đọc, có thể đối chiếu một tài nguyên hoặc dữ liệu học tập đã biết thuộc organization đích. Không dùng việc “API có trả một danh sách” làm kiểm chứng duy nhất.
+For read operations, you can cross-check a known resource or learning dataset belonging to the target organization. Do not use "the API returned a list" as the sole verification.
 
-## 5. Chọn v1/v2 theo operation, không theo cảm giác mới hơn
+## 5. Choosing v1/v2 by Operation, Not by What Feels Newer
 
-API Reference được tổ chức theo nhóm tài nguyên và từng thao tác. Một số operation hiện vẫn được tài liệu đánh dấu v1 latest; một số khác là v2 latest.
+The API Reference is organized by resource group and individual operation. Some operations are still marked v1 latest in the documentation; others are v2 latest.
 
-Ví dụ tại thời điểm tra cứu:
+Examples at the time of lookup:
 
-| Nhu cầu | Method và path được tài liệu liệt kê |
+| Need | Method and path listed in documentation |
 | --- | --- |
-| Kiểm tra API key | `GET /api/v1/validate` |
-| Liệt kê monitors | `GET /api/v1/monitor` |
-| Tìm logs bằng POST v2 | `POST /api/v2/logs/events/search` |
-| Truy vấn timeseries v2 | `POST /api/v2/query/timeseries` |
+| Validate API key | `GET /api/v1/validate` |
+| List monitors | `GET /api/v1/monitor` |
+| Search logs with POST v2 | `POST /api/v2/logs/events/search` |
+| Query timeseries v2 | `POST /api/v2/query/timeseries` |
 
-Nguồn operation: [Validate API Key](https://docs.datadoghq.com/api/latest/authentication/validate-api-key/), [Get All Monitors](https://docs.datadoghq.com/api/latest/monitors/get-all-monitors/), [Search Logs](https://docs.datadoghq.com/api/latest/logs/search-logs-post/) và [Timeseries Query](https://docs.datadoghq.com/api/latest/metrics/query-timeseries-data-across-multiple-products/).
+Operation sources: [Validate API Key](https://docs.datadoghq.com/api/latest/authentication/validate-api-key/), [Get All Monitors](https://docs.datadoghq.com/api/latest/monitors/get-all-monitors/), [Search Logs](https://docs.datadoghq.com/api/latest/logs/search-logs-post/), and [Timeseries Query](https://docs.datadoghq.com/api/latest/metrics/query-timeseries-data-across-multiple-products/).
 
-Từ bảng này không thể kết luận:
+From this table you cannot conclude:
 
-- Mọi API v1 đã bị ngừng.
-- Mọi resource đều có một API v2 tương đương.
-- Cùng tên resource thì request/response giống nhau.
-- Chỉ thay số version là migration hoàn tất.
-- Một endpoint có trên một site thì chắc chắn khả dụng giống hệt ở mọi site.
+- All v1 APIs have been retired.
+- Every resource has an equivalent v2 API.
+- The same resource name means identical request/response schemas.
+- Simply changing the version number completes a migration.
+- An endpoint available on one site is guaranteed to be identically available on every site.
 
-Chọn operation giải quyết đúng công việc và đọc trạng thái, yêu cầu cùng khuyến nghị hiện hành của operation đó.
+Choose the operation that solves the exact task and read that operation's current status, requirements, and recommendations.
 
-Nếu tài liệu khuyến nghị endpoint mới cho một nhu cầu cụ thể, xem đó là tín hiệu để đánh giá migration. Không mở rộng thành quy tắc thay toàn bộ URL trong repository.
+If the documentation recommends a new endpoint for a specific need, treat that as a signal to evaluate a migration. Do not turn it into a rule to replace every URL across the repository.
 
-## 6. Quy trình chọn endpoint có thể lặp lại
+## 6. A Repeatable Endpoint Selection Process
 
-Một quy trình ngắn:
+A short process:
 
 ```text
-Mô tả công việc
-→ tìm nhóm API
-→ chọn đúng operation
-→ chọn site đích trong tài liệu
-→ đọc method, URL và schema
-→ đọc yêu cầu quyền/xác thực
-→ gửi request nhỏ phù hợp
-→ xác minh nội dung và ngữ cảnh
+Describe the task
+→ find the API group
+→ choose the right operation
+→ select the target site in documentation
+→ read method, URL, and schema
+→ read permission/authentication requirements
+→ send an appropriately small request
+→ verify content and context
 ```
 
-Ví dụ công việc:
+Example task:
 
-> Lấy một trang logs của service mẫu checkout trong 15 phút gần đây để kiểm tra việc thu thập.
+> Fetch one page of logs for sample service `checkout` over the last 15 minutes to verify collection.
 
-Không bắt đầu bằng câu “dùng API v2”. Bắt đầu bằng thao tác tìm logs, rồi tìm operation tương ứng.
+Do not start with "use API v2". Start with the operation of searching logs, then find the corresponding operation.
 
-Phiếu operation:
+Operation sheet:
 
-| Trường | Giá trị ví dụ |
+| Field | Example value |
 | --- | --- |
-| Nhu cầu | Tìm logs |
-| Tài liệu | Search logs (POST) |
+| Need | Search logs |
+| Documentation | Search logs (POST) |
 | Version | v2 |
 | Method | POST |
 | Site | EU1 |
 | Host | `api.datadoghq.eu` |
 | Path | `/api/v2/logs/events/search` |
-| Request | JSON body của operation |
-| Quyền | Đối chiếu yêu cầu đọc logs |
-| Đầu ra | Một trang kết quả và thông tin liên quan |
+| Request | Operation's JSON body |
+| Permission | Cross-check logs read permission requirement |
+| Output | One page of results and related metadata |
 
-Phiếu giúp người review thấy cùng lúc cả site và hợp đồng request. Một ảnh chụp màn hình chỉ có path thường chưa đủ để phát hiện sai đích.
+The sheet lets reviewers see both the site and the request contract at the same time. A screenshot showing only the path is usually not enough to catch a wrong target.
 
-## 7. API host và intake host không thay thế cho nhau
+## 7. API Host and Intake Host Are Not Interchangeable
 
-Với logs, tài liệu phân biệt:
+For logs, the documentation distinguishes:
 
-| Công việc ở EU1 | Endpoint |
+| Task in EU1 | Endpoint |
 | --- | --- |
-| Gửi logs | `POST https://http-intake.logs.datadoghq.eu/api/v2/logs` |
-| Tìm logs | `POST https://api.datadoghq.eu/api/v2/logs/events/search` |
+| Send logs | `POST https://http-intake.logs.datadoghq.eu/api/v2/logs` |
+| Search logs | `POST https://api.datadoghq.eu/api/v2/logs/events/search` |
 
-Đó là hai operation khác nhau dù đều có `v2` và từ `logs`. [Logs API](https://docs.datadoghq.com/api/latest/logs/).
+Those are two different operations even though both contain `v2` and the word `logs`. [Logs API](https://docs.datadoghq.com/api/latest/logs/).
 
-Gửi telemetry, tìm telemetry và quản lý cấu hình là ba loại nhu cầu cần nhận diện:
+Sending telemetry, querying telemetry, and managing configuration are three types of needs to identify:
 
 ```text
 Ingest:
-Đưa dữ liệu mới vào hệ thống.
+Bring new data into the system.
 
 Query:
-Đọc hoặc tổng hợp dữ liệu đã có.
+Read or aggregate existing data.
 
 Manage:
-Tạo/sửa/xóa cấu hình hoặc tài nguyên.
+Create/edit/delete configuration or resources.
 ```
 
-Cùng HTTP POST không có nghĩa cùng loại tác động. POST có thể là thao tác tìm kiếm vì query phức tạp nằm trong body; một POST intake lại đưa dữ liệu mới vào hệ thống.
+Using the same HTTP POST does not mean the same kind of effect. POST can be a search operation because complex queries live in the body; an intake POST brings new data into the system.
 
-Khi copy một ví dụ, đọc cả tên operation. Một URL hợp lệ về hình thức nhưng thuộc công việc khác vẫn là lựa chọn sai.
+When copying an example, read the operation name as well. A syntactically valid URL that belongs to a different task is still the wrong choice.
 
-Tương tự, không lấy địa chỉ Agent nhận traces trên máy nội bộ để thay cho API host của Datadog. Cần theo đúng đường dữ liệu hoặc API đang được thiết lập.
+Similarly, do not take the local Agent trace receiver address to substitute for Datadog's API host. Follow the exact data path or API being configured.
 
-## 8. Đọc trang tài liệu theo một danh sách cố định
+## 8. Reading a Documentation Page with a Fixed Checklist
 
-Trước khi viết mã, lấy các thông tin sau từ trang operation:
+Before writing code, gather the following from the operation page:
 
-| Mục cần đọc | Tác dụng |
+| Item to read | Purpose |
 | --- | --- |
-| Tên và mô tả | Phân biệt các thao tác gần giống nhau |
-| Version/trạng thái | Chọn hợp đồng được hỗ trợ cho nhu cầu |
-| Endpoint theo site | Chọn đúng host và path |
-| Method | Tránh suy ra từ tên resource |
-| Permissions/scopes | Chuẩn bị đúng danh tính và quyền |
-| Request fields | Biết bắt buộc/tùy chọn và vị trí tham số |
-| Response | Viết parser và kiểm chứng kết quả |
-| Pagination | Biết một response có phải toàn bộ kết quả không |
-| Error responses | Lập hướng chẩn đoán |
-| Notes/deprecation | Không giữ một giả định đã lỗi thời |
+| Name and description | Distinguish similar-looking operations |
+| Version/status | Pick a supported contract for the need |
+| Endpoint by site | Pick the right host and path |
+| Method | Avoid inferring from the resource name |
+| Permissions/scopes | Prepare the right identity and permissions |
+| Request fields | Know required/optional fields and parameter placement |
+| Response | Write the parser and verify results |
+| Pagination | Know whether a response is the full result set |
+| Error responses | Formulate diagnostic steps |
+| Notes/deprecation | Avoid keeping an outdated assumption |
 
-Đường dẫn tài liệu `/api/latest/...` là nơi tra cứu tài liệu hiện hành. Nó không có nghĩa HTTP request phải gọi `/api/latest/...`.
+The documentation URL path `/api/latest/...` is where you look up current documentation. It does not mean HTTP requests should call `/api/latest/...`.
 
-Ví dụ, trang tài liệu có `latest` vẫn có thể mô tả operation `/api/v1/validate`.
+For example, a documentation page with `latest` can still describe the operation `/api/v1/validate`.
 
-Cũng không dùng một đoạn mã cũ trong ticket làm nguồn duy nhất. Nó có thể được viết cho site khác, dùng schema cũ hoặc chỉ phù hợp với quyền của người tạo.
+Likewise, do not use an old snippet in a ticket as the sole source of truth. It may have been written for another site, use an old schema, or only match the author's permissions.
 
-Khi chuẩn bị một tích hợp duy trì lâu dài, ghi nguồn operation và ngày đối chiếu trong tài liệu vận hành hoặc mô tả thay đổi. Không cần chép toàn bộ API Reference vào mã nguồn.
+When preparing a long-lived integration, record the operation source and lookup date in operational docs or the change description. There is no need to copy the entire API Reference into source code.
 
-## 9. Credentials phải khớp đích và phương thức
+## 9. Credentials Must Match the Target and Method
 
-API key và application key gắn với organization; application key còn gắn với người tạo và có thể được giới hạn scopes. Một người thuộc nhiều organization cần credentials tương ứng theo cơ chế này. [API and Application Keys](https://docs.datadoghq.com/account_management/api-app-keys/).
+API keys and application keys belong to an organization; application keys also belong to their creator and can be restricted by scopes. A person belonging to multiple organizations needs matching credentials under this mechanism. [API and Application Keys](https://docs.datadoghq.com/account_management/api-app-keys/).
 
-Vì vậy, có ba câu hỏi riêng:
+Therefore, there are three separate questions:
 
 ```text
 Authentication:
-Credentials có hợp lệ cho đích không?
+Are the credentials valid for the target?
 
 Authorization:
-Danh tính có quyền thực hiện operation không?
+Does the identity have permission to perform the operation?
 
 Data scope:
-Kết quả được phép đọc gồm những dữ liệu nào?
+Which data is the identity allowed to read?
 ```
 
-Không sửa lỗi quyền bằng cách thử ngẫu nhiên mọi key hoặc mọi site. Xác định đúng organization, site và yêu cầu endpoint trước.
+Do not fix permission errors by randomly trying every key or every site. Identify the target organization, site, and endpoint requirements first.
 
-Tài liệu Datadog hiện khuyến nghị Personal Access Token hoặc Service Access Token cho tích hợp mới thay cho application key; các token này dùng scopes và không cần API key đi kèm. Việc chọn phải phù hợp endpoint và công cụ đang dùng. [Hướng dẫn về credentials](https://docs.datadoghq.com/account_management/api-app-keys/#application-keys).
+Datadog documentation currently recommends a Personal Access Token or Service Access Token for new integrations instead of an application key; these tokens use scopes and do not require an accompanying API key. The choice must fit the endpoint and tooling in use. [Credentials guidance](https://docs.datadoghq.com/account_management/api-app-keys/#application-keys).
 
-Các ví dụ key-based dưới đây giúp nhận diện request và phân biệt loại kiểm tra; chúng không có nghĩa mọi tích hợp mới bắt buộc dùng cặp key.
+The key-based examples below help identify requests and distinguish check types; they do not mean every new integration must use a key pair.
 
-Một số nguyên tắc thực dụng:
+Practical principles:
 
-- Nhận credentials từ cơ chế secret đã được cấp cho công việc.
-- Không đưa giá trị thật vào URL, mã ví dụ, commit hoặc ảnh chụp.
-- Không in toàn bộ request headers để debug.
-- Giữ đích site rõ ràng trước khi gắn secret.
-- Đọc yêu cầu quyền của operation thay vì suy ra từ việc dùng GET hay POST.
+- Retrieve credentials from the secret mechanism provisioned for the task.
+- Never put real values in URLs, example code, commits, or screenshots.
+- Never print full request headers for debugging.
+- Keep the target site explicit before attaching secrets.
+- Read the operation's permission requirements instead of inferring from GET vs. POST.
 
-Một API key dùng được cho gửi telemetry không tự chứng minh một thao tác đọc logs hoặc sửa monitor đã được cấp quyền.
+An API key that works for sending telemetry does not prove a log-reading or monitor-editing operation is authorized.
 
-## 10. Lời gọi nhỏ đầu tiên: kiểm tra API key đúng site
+## 10. First Small Call: Validating the API Key on the Right Site
 
-Endpoint `GET /api/v1/validate` kiểm tra **API key**, không kiểm tra application key. Kết quả thành công có trường `valid`; key không hợp lệ có thể nhận 403 theo hợp đồng operation. [Validate API Key](https://docs.datadoghq.com/api/latest/authentication/validate-api-key/).
+The `GET /api/v1/validate` endpoint validates the **API key**, not the application key. A successful result includes the `valid` field; an invalid key may return 403 per the operation contract. [Validate API Key](https://docs.datadoghq.com/api/latest/authentication/validate-api-key/).
 
-Ví dụ Bash/cURL, giả định `DD_API_KEY` đã có trong môi trường của phiên làm việc được phép:
+Bash/cURL example, assuming `DD_API_KEY` is present in an authorized session environment:
 
 ```bash
-# Chọn theo organization đích; EU1 chỉ là ví dụ.
+# Choose according to the target organization; EU1 is only an example.
 DD_API_BASE="https://api.datadoghq.eu"
 
 if [ -z "${DD_API_KEY:-}" ]; then
@@ -306,11 +306,11 @@ curl --silent --show-error \
   --write-out '\nHTTP_STATUS=%{http_code}\n'
 ```
 
-Trong ví dụ này, HTTP status được hiển thị riêng để không chỉ nhìn body. Script sản xuất cần kiểm tra status và xử lý lỗi theo công cụ sử dụng; đoạn minh họa chưa triển khai retry hoặc parser.
+In this example, the HTTP status is printed separately so you do not only look at the body. Production scripts must check status and handle errors according to the tooling used; the snippet does not implement retries or a parser yet.
 
-Không thêm `-v` vào một log CI có thể làm lộ headers. Khi cần chẩn đoán, ghi metadata đã loại secret như host, method, path, status và thời gian gọi.
+Do not add `-v` to a CI log where it can expose headers. When diagnostics are needed, record secret-redacted metadata such as host, method, path, status, and call time.
 
-Một response như:
+A response such as:
 
 ```json
 {
@@ -318,23 +318,23 @@ Một response như:
 }
 ```
 
-chỉ xác nhận API key trong phép kiểm tra đó. Nó chưa xác nhận:
+only confirms the API key in that check. It does not confirm:
 
-| Chưa được xác nhận | Vì sao |
+| Not yet confirmed | Why |
 | --- | --- |
-| Application key/token cho thao tác khác | Chưa được operation này kiểm tra |
-| Quyền đọc logs | Là yêu cầu authorization riêng |
-| Đúng organization nghiệp vụ | Cần đối chiếu ngữ cảnh credentials |
-| Query có dữ liệu | Chưa thực hiện query |
-| SDK/Terraform cùng cấu hình host | Mỗi công cụ có cấu hình riêng |
+| Application key/token for other operations | Not checked by this operation |
+| Permission to read logs | Separate authorization requirement |
+| Right business organization | Needs credential context cross-check |
+| Query has data | No query has been run |
+| SDK/Terraform share the same host config | Each tool has its own configuration |
 
-Nếu dùng phương thức xác thực khác, chọn phép kiểm tra được tài liệu của phương thức/công cụ hỗ trợ. Không gửi access token vào header API key để ép dùng ví dụ này.
+If using another authentication method, pick a check supported by that method/tool's documentation. Do not pass an access token into the API key header just to force this example to run.
 
-## 11. Ví dụ tìm logs bằng v2 mà không in raw logs
+## 11. Searching Logs with v2 Without Printing Raw Logs
 
-Operation Search logs (POST) dùng JSON body, yêu cầu quyền `logs_read_data` và có phân trang. Các trường như `filter`, `sort` và `page` phải theo schema của operation. [Search Logs (POST)](https://docs.datadoghq.com/api/latest/logs/search-logs-post/).
+The Search logs (POST) operation uses a JSON body, requires the `logs_read_data` permission, and is paginated. Fields such as `filter`, `sort`, and `page` must follow the operation schema. [Search Logs (POST)](https://docs.datadoghq.com/api/latest/logs/search-logs-post/).
 
-Ví dụ PowerShell cho phương thức cặp key. Giả định `DD_API_KEY` và `DD_APP_KEY` đã được cung cấp qua cơ chế secret của môi trường:
+PowerShell example for the key-pair method. Assumes `DD_API_KEY` and `DD_APP_KEY` are supplied via the environment's secret mechanism:
 
 ```powershell
 $ddApiBase = 'https://api.datadoghq.eu'
@@ -379,61 +379,61 @@ $ddResult = Invoke-RestMethod @ddInvoke
 }
 ```
 
-Kết quả ví dụ chỉ in metadata và số phần tử trang hiện tại. Không tự động in toàn bộ log message vào console CI.
+The example output only prints metadata and the count of items on the current page. Do not automatically print full log messages into the CI console.
 
-Nếu không có service hoặc environment mẫu này, response rỗng có thể hoàn toàn hợp lệ. Chọn phạm vi học tập đã biết có dữ liệu để kiểm chứng, thay vì mở query thành `*` chỉ để làm số đếm tăng.
+If this sample service or environment does not exist, an empty response can be completely valid. Choose a learning scope known to have data to verify, instead of widening the query to `*` just to make the count go up.
 
-POST ở đây thực hiện tìm kiếm. Nó không có cùng ý nghĩa với POST gửi logs vào intake.
+POST here performs a search. It does not have the same meaning as a POST sending logs to intake.
 
 
-## 12. Request và response phải theo đúng schema
+## 12. Requests and Responses Must Follow the Schema
 
-Hai operation đều trả JSON không có nghĩa JSON có cùng hình dạng.
+Two operations both returning JSON does not mean the JSON has the same shape.
 
-Parser cần biết:
+A parser needs to know:
 
 ```text
-Kết quả nằm ở field nào?
-Là object, array hay cấu trúc có data/attributes?
-Thông tin phân trang nằm ở đâu?
-Có giá trị null hoặc dữ liệu thiếu không?
-Thời gian được biểu diễn thế nào?
-Lỗi được báo bằng HTTP status và body nào?
+Which field holds the results?
+Is it an object, an array, or a structure with data/attributes?
+Where is pagination information located?
+Are there null values or missing data?
+How is time represented?
+Which HTTP status and body report errors?
 ```
 
-Đừng dùng một parser chung với giả định mọi endpoint v2 đều có cùng dữ liệu con, hoặc mọi response v1 đều là array.
+Do not use a generic parser assuming every v2 endpoint has the same nested data, or every v1 response is an array.
 
-Đối với logs search trong ví dụ, số phần tử của một trang không phải tổng số logs phù hợp trong cửa sổ. Tài liệu operation mô tả kết quả có phân trang; muốn tiếp tục cần dùng thông tin phân trang mà endpoint trả về. [Search Logs (POST)](https://docs.datadoghq.com/api/latest/logs/search-logs-post/).
+For logs search in the example, the item count of one page is not the total matching logs in the window. The operation documentation describes paginated results; to continue, you must use the pagination information returned by the endpoint. [Search Logs (POST)](https://docs.datadoghq.com/api/latest/logs/search-logs-post/).
 
-Phân biệt:
+Distinguish:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| Số phần tử trang hiện tại | Lượng dữ liệu request vừa nhận |
-| Tổng số khớp | Chỉ có nếu operation cung cấp theo hợp đồng |
-| Số trang đã đọc | Trạng thái của vòng lặp client |
-| Điều kiện dừng | Theo cơ chế phân trang và giới hạn công việc |
+| Items in current page | Amount of data the request just received |
+| Total matching count | Available only if the operation provides it by contract |
+| Pages read | Client loop state |
+| Stop condition | Per pagination mechanism and task limits |
 
-Không mặc định “nhận ít hơn limit” hoặc “không có field total” là bằng chứng đủ cho mọi API. Dùng cơ chế được operation mô tả.
+Do not assume "received fewer than limit" or "no total field" is sufficient proof for every API. Follow the mechanism described by the operation.
 
-Một công việc chỉ cần kiểm tra kết nối có thể cố ý đọc một trang nhỏ. Một công việc xuất toàn bộ dữ liệu cần thiết kế phân trang, phạm vi, giới hạn tài nguyên và nơi lưu riêng.
+A task that only needs a connectivity check can intentionally read one small page. A task exporting full data needs separate design for pagination, scope, resource limits, and storage destination.
 
-## 13. Thời gian là một phần của hợp đồng API
+## 13. Time Is Part of the API Contract
 
-Tên field `from` hoặc `to` xuất hiện ở nhiều API, nhưng không bảo đảm cùng kiểu hoặc đơn vị.
+Field names `from` or `to` appear in many APIs, with no guarantee of the same type or unit.
 
-Ví dụ metrics timeseries:
+Metrics timeseries example:
 
-| Operation | Vị trí và đơn vị đầu vào được tài liệu mô tả |
+| Operation | Input placement and unit described in docs |
 | --- | --- |
 | `GET /api/v1/query` | Query parameters `from`, `to`: Unix epoch seconds |
 | `POST /api/v2/query/timeseries` | Body attributes `from`, `to`: Unix epoch milliseconds |
 
-Datadog khuyến nghị endpoint timeseries v2 cho nhu cầu truy vấn timeseries thay cho endpoint v1 tương ứng. Đây là khuyến nghị cụ thể của nhóm operation đó. [Query Timeseries Points v1](https://docs.datadoghq.com/api/latest/metrics/query-timeseries-points/), [Query Timeseries v2](https://docs.datadoghq.com/api/latest/metrics/query-timeseries-data-across-multiple-products/).
+Datadog recommends the v2 timeseries endpoint for timeseries queries instead of the corresponding v1 endpoint. This is a recommendation specific to that operation group. [Query Timeseries Points v1](https://docs.datadoghq.com/api/latest/metrics/query-timeseries-points/), [Query Timeseries v2](https://docs.datadoghq.com/api/latest/metrics/query-timeseries-data-across-multiple-products/).
 
-Đừng biến bảng thành quy tắc “mọi v1 dùng seconds, mọi v2 dùng milliseconds”. Đọc field của từng operation.
+Do not turn this table into a rule that "all v1 uses seconds, all v2 uses milliseconds". Read the fields of each operation.
 
-Một cách đặt tên trong mã giúp giảm nhầm:
+A naming convention in code helps reduce mix-ups:
 
 ```text
 from_epoch_seconds
@@ -446,67 +446,67 @@ from_iso8601
 to_iso8601
 ```
 
-Khi chuyển operation, kiểm tra cả input và output. Một endpoint có thể nhận đơn vị này nhưng trả timestamps ở đơn vị khác theo response schema.
+When switching operations, check both input and output. An endpoint may accept one unit while returning timestamps in another unit per the response schema.
 
-Nếu query rỗng, đối chiếu:
+If a query is empty, check:
 
-1. Khoảng bắt đầu/kết thúc có đúng không?
-2. Múi giờ được thể hiện rõ chưa?
-3. Có truyền nhầm milliseconds vào field seconds không?
-4. Cửa sổ có nằm trong dữ liệu khả dụng không?
-5. Filter và scope của danh tính có phù hợp không?
+1. Are the start/end bounds right?
+2. Is the timezone expressed explicitly?
+3. Were milliseconds accidentally passed into a seconds field?
+4. Does the window overlap available data?
+5. Do the filter and identity scope fit?
 
-Một lỗi đơn vị thời gian không được giải quyết bằng đổi site hoặc tăng quyền.
+A time-unit mistake is not solved by switching sites or raising permissions.
 
-Đối với điều tra cần tái hiện, ghi lại cửa sổ cố định đã dùng. `now-15m` thuận tiện để kiểm tra gần hiện tại nhưng mỗi lần gọi có thể nhìn một khoảng khác.
+For investigations requiring reproducibility, record the fixed window used. `now-15m` is convenient for checking near-present data, but each call may look at a different interval.
 
-## 14. Phân biệt phiên bản HTTP API, SDK và provider
+## 14. Distinguishing HTTP API, SDK, and Provider Versions
 
-Có ít nhất ba lớp version:
+There are at least three version layers:
 
-| Lớp | Ví dụ khái niệm | Điều nó không tự quyết định |
+| Layer | Conceptual example | What it does not decide automatically |
 | --- | --- | --- |
-| HTTP API | `/api/v1/...`, `/api/v2/...` | Phiên bản package được cài |
-| SDK | Phiên bản phát hành của API client | Mọi operation đều cùng HTTP version |
-| Terraform provider | Phiên bản provider Datadog | Đường dẫn API do người dùng tự thay số |
+| HTTP API | `/api/v1/...`, `/api/v2/...` | Installed package version |
+| SDK | Release version of the API client | That every operation shares the same HTTP version |
+| Terraform provider | Datadog provider version | API paths whose numbers users manually rewrite |
 
-API Reference có các ví dụ client chọn namespace v1 hoặc v2 theo endpoint. Chẳng hạn thư viện Go có module path chứa `datadog-api-client-go/v2` nhưng ví dụ Validate API key vẫn sử dụng package `datadogV1`. [Client Libraries](https://docs.datadoghq.com/api/latest/), [Validate API Key — Go](https://docs.datadoghq.com/api/latest/authentication/validate-api-key/).
+The API Reference has client examples selecting the v1 or v2 namespace by endpoint. For instance, the Go library has a module path containing `datadog-api-client-go/v2`, yet the Validate API key example still uses the `datadogV1` package. [Client Libraries](https://docs.datadoghq.com/api/latest/), [Validate API Key — Go](https://docs.datadoghq.com/api/latest/authentication/validate-api-key/).
 
-Vì vậy, ký tự `/v2` trong tên module Go không đủ để kết luận request sẽ đi tới `/api/v2/...`.
+Therefore, `/v2` in a Go module name is not enough to conclude requests will go to `/api/v2/...`.
 
-Khi dùng SDK, kiểm tra:
+When using an SDK, verify:
 
 ```text
-Package và phiên bản đang dùng:
+Package and version in use:
 API class/method:
-Model request:
-Model response:
-Cấu hình server/site:
-Phương thức xác thực:
-Operation HTTP tương ứng:
+Request model:
+Response model:
+Server/site configuration:
+Authentication method:
+Corresponding HTTP operation:
 ```
 
-Nếu SDK chưa cung cấp operation cần dùng, tìm hiểu hỗ trợ của phiên bản SDK hoặc khả năng gọi HTTP có kiểm soát. Không đổi tên class/model bằng cách suy đoán.
+If an SDK does not yet expose the needed operation, check SDK version support or a controlled HTTP call option. Do not guess class/model names.
 
-Nâng SDK có thể thay đổi model hoặc hành vi cấu hình. Chọn phiên bản theo dự án và xem tài liệu/changelog liên quan; không dùng một con số “latest” cố định trong bài học làm cam kết cho mọi lần triển khai sau.
+Upgrading an SDK can change models or configuration behavior. Choose a version for the project and consult the relevant docs/changelog; do not treat a fixed "latest" in a lesson as a guarantee for every future deployment.
 
-## 15. Mỗi công cụ có cách cấu hình site riêng
+## 15. Each Tool Has Its Own Way to Configure Site
 
-Một biến tên `DD_SITE` trong shell không bảo đảm mọi công cụ trên máy đều dùng nó.
+A variable named `DD_SITE` in a shell does not guarantee every tool on the machine uses it.
 
-| Công cụ/lớp | Cần xác định |
+| Tool/layer | What to verify |
 | --- | --- |
-| cURL trực tiếp | URL thực tế được truyền cho lệnh |
-| HTTP client tự viết | Base URL và cách nối path |
-| SDK Datadog | Cấu hình site/server của đúng thư viện và phiên bản |
-| Terraform provider | `api_url` và cấu hình tương ứng |
-| Agent hoặc collector | Intake/site theo cơ chế thu thập, khác công việc API quản lý |
+| Direct cURL | Actual URL passed to the command |
+| Custom HTTP client | Base URL and how paths are joined |
+| Datadog SDK | Site/server configuration of that exact library and version |
+| Terraform provider | `api_url` and corresponding configuration |
+| Agent or collector | Intake/site per collection mechanism, distinct from management API tasks |
 
-Đừng sao chép tên biến giữa các lớp chỉ vì cùng mang thương hiệu Datadog.
+Do not copy variable names across layers just because they share the Datadog brand.
 
-Ví dụ đối với Terraform, provider có thuộc tính `api_url`; tài liệu provider mô tả base API URL và không đưa `/api/` vào cuối giá trị này. Mặc định được tài liệu nêu là US1. [Datadog Terraform Provider](https://registry.terraform.io/providers/DataDog/datadog/latest/docs).
+For Terraform, for example, the provider has an `api_url` attribute; the provider docs describe it as the base API URL and omit `/api/` at the end of this value. The documented default is US1. [Datadog Terraform Provider](https://registry.terraform.io/providers/DataDog/datadog/latest/docs).
 
-Đoạn cấu hình chỉ minh họa lựa chọn host EU1:
+This configuration snippet only illustrates selecting the EU1 host:
 
 ```hcl
 provider "datadog" {
@@ -514,39 +514,39 @@ provider "datadog" {
 }
 ```
 
-Đây là phần cấu hình site; phương thức xác thực và các phần Terraform khác phải được thiết lập theo dự án cùng phiên bản provider.
+This is only the site configuration part; authentication and other Terraform sections must be configured according to the project and provider version.
 
-Không viết:
+Do not write:
 
 ```text
 api_url = https://api.datadoghq.eu/api/v2
 ```
 
-để cố buộc mọi resource Terraform dùng API v2. Provider tự sử dụng các operation mà nó hỗ trợ; `api_url` phục vụ lựa chọn base endpoint.
+to try to force every Terraform resource to use API v2. The provider uses whichever operations it supports; `api_url` selects the base endpoint.
 
-Khi một SDK hoặc provider có nhiều nguồn cấu hình, đọc quy tắc của chính công cụ đó. Một giá trị ghi trực tiếp có thể làm bạn tưởng biến môi trường không có tác dụng; một biến CI khác cũng có thể khiến runtime khác máy cá nhân.
+When an SDK or provider has multiple configuration sources, read that tool's own precedence rules. A hardcoded value may make it seem like environment variables have no effect; a different CI variable can also make runtime behave differently from a personal machine.
 
-Cần kiểm tra cấu hình hiệu lực, không chỉ file mà người vận hành vừa sửa.
+Always check the effective configuration, not just the file the operator just edited.
 
-## 16. Ghép site và credentials rõ ràng trong automation
+## 16. Pairing Site and Credentials Explicitly in Automation
 
-Một mẫu cấu hình tốt giúp người review đọc được đích trước khi chạy.
+A good configuration pattern lets a reviewer read the target before running.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
 Target: learning-eu
-Organization: tổ chức học tập được xác định
+Organization: identified learning organization
 Site: EU1
 API base: https://api.datadoghq.eu
-Credential source: secret được cấp cho target này
+Credential source: secret provisioned for this target
 Operation: POST /api/v2/logs/events/search
-Scope: service mẫu và cửa sổ nhỏ
+Scope: sample service and small window
 ```
 
-Không đưa secret vào tên target hoặc cấu hình công khai.
+Do not put secrets into target names or public configuration.
 
-Nếu script nhận site từ đầu vào, có thể ánh xạ qua danh sách đích được cho phép thay vì nhận một URL bất kỳ. Đây là ví dụ PowerShell chỉ chọn host, chưa gọi API:
+If a script takes the site as input, it can map through an allowlist of targets rather than accepting an arbitrary URL. Here is a PowerShell example that only selects the host without calling the API yet:
 
 ```powershell
 $ddApiBases = @{
@@ -570,69 +570,69 @@ $ddApiBase = $ddApiBases[$ddSiteId]
 }
 ```
 
-Danh sách chỉ gồm các đích minh họa; dự án chọn đúng các site nó được phép dùng.
+The list only shows illustrative targets; a project chooses the exact sites it is authorized to use.
 
-Nguồn cấu hình target và quyền lấy credentials cũng cần được kiểm soát theo công việc. Một danh sách host đúng không tự giải quyết việc chọn nhầm organization hoặc nhầm môi trường.
+Target configuration sources and permission to fetch credentials also need to be controlled by task. A valid host list does not by itself fix picking the wrong organization or wrong environment.
 
-Tránh cho một thay đổi không được tin cậy tùy ý thay URL nhận request có secret. Xác định đích trước, rồi mới gắn phương thức xác thực vào request.
+Avoid letting an untrusted change arbitrarily alter the URL receiving requests with secrets. Determine the target first, and only then attach authentication to the request.
 
-Đặc biệt, không viết vòng lặp gửi cùng credentials tới mọi site “đến khi có host trả 200”. Cách đó vừa che nguyên nhân cấu hình vừa tạo các lần gửi không cần thiết.
+In particular, never write a loop sending the same credentials to every site "until a host returns 200". That hides configuration root causes and creates unnecessary submissions.
 
-## 17. Chẩn đoán theo lớp thay vì đổi nhiều thứ cùng lúc
+## 17. Diagnosing Layer by Layer Instead of Changing Many Things at Once
 
-Khi request thất bại, tách các lớp:
+When a request fails, separate the layers:
 
 ```text
-Cấu hình đích
-→ DNS/kết nối/TLS
-→ HTTP host, method và path
+Target configuration
+→ DNS/connectivity/TLS
+→ HTTP host, method, and path
 → authentication
 → authorization
 → schema/query
-→ dữ liệu và phân trang
+→ data and pagination
 ```
 
-Bảng định hướng:
+Guidance table:
 
-| Dấu hiệu | Nên kiểm tra | Không nên kết luận ngay |
+| Symptom | What to check | What not to conclude right away |
 | --- | --- | --- |
-| Không có HTTP response | DNS, proxy, egress, TLS, timeout | API version không được hỗ trợ |
-| 400 hoặc lỗi validation | Body, field, kiểu dữ liệu, thời gian | Key chắc chắn sai |
-| 401/403 theo endpoint | Phương thức xác thực, key/token, quyền, đích | Chỉ cần cấp admin |
-| 404 | Method/path, ID, site/org và khả năng hiển thị tài nguyên | Tài nguyên đã bị xóa |
-| 405 | Method có đúng operation không | Site bị lỗi |
-| 429 | Rate limit và lịch gọi | Cần chuyển request sang site khác |
-| 5xx | Lỗi dịch vụ hoặc đường trung gian, khả năng retry | Request chưa bao giờ tới server |
-| 2xx nhưng rỗng | Scope, time range, quyền dữ liệu, dữ liệu có tồn tại không | Site chắc chắn sai |
-| 2xx nhưng HTML | Host, redirect, proxy hoặc trang đăng nhập | JSON parser là vấn đề duy nhất |
+| No HTTP response | DNS, proxy, egress, TLS, timeout | API version is unsupported |
+| 400 or validation error | Body, fields, data types, time | Key is definitely wrong |
+| 401/403 per endpoint | Auth method, key/token, permissions, target | Just grant admin |
+| 404 | Method/path, ID, site/org, resource visibility | Resource was deleted |
+| 405 | Does method match the operation? | Site is broken |
+| 429 | Rate limits and call schedule | Need to move request to another site |
+| 5xx | Service or intermediary error, retryability | Request never reached server |
+| 2xx but empty | Scope, time range, data permissions, whether data exists | Site is definitely wrong |
+| 2xx but HTML | Host, redirect, proxy, or login page | JSON parser is the only problem |
 
-Không phải mọi operation đều trả mọi status trên. Đối chiếu phần response/error của operation đang gọi.
+Not every operation returns all of the statuses above. Check the response/error section of the operation being called.
 
-Nếu key validation thành công nhưng logs search trả 403, đó là bằng chứng để tiếp tục kiểm tra quyền và phương thức của logs search. Không thể suy ra cả hệ thống xác thực đã hỏng.
+If key validation succeeds but logs search returns 403, that is evidence to investigate permissions and auth method for logs search next. You cannot conclude the entire authentication system is broken.
 
-Nếu server trả lỗi field bắt buộc, giữ nguyên host đã kiểm chứng rồi sửa body theo schema. Đổi host, key, method và body trong cùng một lần khiến khó biết điều gì đã sửa lỗi.
+If the server returns a required-field error, keep the verified host unchanged and fix the body according to the schema. Changing host, key, method, and body all at once makes it hard to tell what fixed the issue.
 
-## 18. Rate limit không phải lý do đổi site
+## 18. Rate Limits Are Not a Reason to Switch Sites
 
-Datadog mô tả 429 cho rate limiting và các headers như `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset`; hạn mức thay đổi theo API. [API Rate Limits](https://docs.datadoghq.com/api/latest/rate-limits/).
+Datadog describes 429 for rate limiting and headers such as `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset`; limits vary by API. [API Rate Limits](https://docs.datadoghq.com/api/latest/rate-limits/).
 
-Một request đúng đích vẫn có thể bị giới hạn tần suất. Cách xử lý cần theo endpoint:
+A request to the right target can still be rate-limited. Handling must fit the endpoint:
 
-- Đọc headers và lỗi thực tế.
-- Giảm tần suất hoặc concurrency.
-- Dùng phân trang và phạm vi hợp lý.
-- Đợi theo thông tin reset khi thích hợp.
-- Giới hạn số lần retry và tổng thời gian.
+- Read the actual headers and error.
+- Reduce frequency or concurrency.
+- Use sensible pagination and scope.
+- Wait per reset information when appropriate.
+- Cap retry count and total duration.
 
-Đổi sang site khác không phải biện pháp mở rộng quota cho cùng organization. Nó thay đích của lời gọi.
+Switching to another site is not a way to expand quota for the same organization. It changes the destination of the call.
 
-Với timeout hoặc 5xx, cân nhắc ngữ nghĩa operation trước khi retry. Tìm kiếm đọc dữ liệu và tạo tài nguyên có rủi ro lặp khác nhau. Không coi “POST nào cũng không được retry” hoặc “lỗi nào cũng retry được” là quy tắc đủ dùng.
+For timeouts or 5xx, consider operation semantics before retrying. Read searches and resource creations have different duplication risks. Do not treat "never retry any POST" or "retry every error" as sufficient rules.
 
-Bài này không xây một thư viện retry hoàn chỉnh. Khi đưa vào automation, cơ chế retry phải phù hợp tác động của chính operation, có giới hạn và có thông tin quan sát được.
+This lesson does not build a full retry library. When implemented in automation, retry logic must fit the operation's effect, be bounded, and emit observable metadata.
 
-## 19. Ghi đủ metadata để điều tra mà không ghi secret
+## 19. Logging Enough Metadata to Investigate Without Logging Secrets
 
-Một log vận hành hữu ích:
+A useful operational log:
 
 ```text
 target=learning-eu
@@ -646,9 +646,9 @@ returned_in_page=<measured>
 time_window=<non-sensitive description>
 ```
 
-Đây là cấu trúc minh họa, không phải kết quả đo thật.
+This is an illustrative structure, not a real measurement.
 
-Không ghi:
+Do not log:
 
 ```text
 DD-API-KEY: <actual secret>
@@ -657,49 +657,49 @@ Authorization: Bearer <actual token>
 Full raw log response copied into public CI output
 ```
 
-Một response đọc logs có thể chứa payload, customer identifiers hoặc thông tin hạ tầng. Gọi API để quan sát hệ thống không có nghĩa mọi output được phép đưa vào mọi nơi lưu log.
+A log-reading response can contain payloads, customer identifiers, or infrastructure details. Calling an API to observe the system does not mean all output is allowed into every log store.
 
-Trong lỗi hỗ trợ kỹ thuật, ưu tiên metadata đã chọn và loại secret. Nếu cần body mẫu, chuẩn bị một bản phù hợp với người nhận và mục đích.
+In technical support issues, prefer selected secret-free metadata. If a sample body is needed, prepare one appropriate for the audience and purpose.
 
-Ghi cả tên operation giúp phân biệt hai request cùng POST nhưng có tác động khác nhau. Ghi host giúp phát hiện cấu hình runtime vẫn dùng default site.
+Logging the operation name helps distinguish two POST requests with different effects. Logging the host helps detect when runtime config is still using the default site.
 
-## 20. Chuyển từ operation v1 sang v2 là thay hợp đồng
+## 20. Moving from a v1 to a v2 Operation Is Changing the Contract
 
-Một ví dụ cụ thể là timeseries query: endpoint v1 và v2 có method, request structure cùng đơn vị đầu vào khác nhau như đã trình bày. Vì vậy, không thay một chuỗi `v1` bằng `v2` trên toàn bộ mã.
+A concrete example is timeseries query: the v1 and v2 endpoints have different methods, request structures, and input units as shown. Therefore, do not replace the string `v1` with `v2` across the entire codebase.
 
-Một phiếu chuyển đổi:
+A migration checklist:
 
-| Mặt cần đối chiếu | Câu hỏi |
+| Aspect to compare | Question |
 | --- | --- |
-| Nhu cầu | Operation mới có đáp ứng đúng kết quả cần không? |
-| Site | Có endpoint phù hợp site đích không? |
-| Method/path | Thay đổi chính xác thế nào? |
-| Credentials/quyền | Có yêu cầu hoặc scope khác không? |
-| Request | Query parameters hay JSON body? |
-| Thời gian | Kiểu, đơn vị, biên cửa sổ là gì? |
-| Query semantics | Aggregation, grouping và formulas có tương đương không? |
-| Response | Parser cần đọc fields nào? |
-| Pagination | Cách tiếp tục và dừng có thay đổi không? |
-| Errors/limits | Có cần đổi xử lý lỗi hoặc tần suất không? |
-| Công cụ | SDK/provider đang dùng có hỗ trợ không? |
+| Need | Does the new operation deliver the required result? |
+| Site | Is there an endpoint matching the target site? |
+| Method/path | How exactly do they change? |
+| Credentials/permissions | Are there different requirements or scopes? |
+| Request | Query parameters or JSON body? |
+| Time | What are the type, unit, and window bounds? |
+| Query semantics | Are aggregation, grouping, and formulas equivalent? |
+| Response | Which fields does the parser need to read? |
+| Pagination | Does continuation and stopping change? |
+| Errors/limits | Do error handling or call rates need changes? |
+| Tooling | Does the SDK/provider in use support it? |
 
-Đánh giá kết quả theo ngữ nghĩa, không chỉ HTTP status.
+Evaluate results by semantics, not just HTTP status.
 
-Với dữ liệu quan sát, hai response đều 200 vẫn có thể khác vì:
+For observability data, two responses both returning 200 can still differ because:
 
-- Dùng cửa sổ khác.
-- Grouping hoặc aggregation khác.
-- Một request chỉ lấy một trang.
-- Khoảng trống dữ liệu được biểu diễn khác.
-- Đầu ra mới được parser đọc sai.
+- Different windows were used.
+- Grouping or aggregation differed.
+- One request only fetched one page.
+- Data gaps are represented differently.
+- The new output was misparsed.
 
-Nếu thử đối chiếu, chọn cửa sổ cố định và một bộ dữ liệu được phép. Ghi rõ phần nào phải tương đương và phần nào chủ động thay đổi.
+If running a comparison, pick a fixed window and an authorized dataset. Document what must be equivalent and what is intentionally changed.
 
-Chỉ giữ các request cần cho công việc; không cần gọi song song vô hạn để chứng minh cả hai “vẫn chạy”.
+Keep only the requests needed for the task; there is no need to run both in parallel indefinitely just to prove both "still work".
 
-## 21. Tình huống: script ở EU1 nhưng đang gọi default US1
+## 21. Scenario: Script Intended for EU1 Is Calling Default US1
 
-Một đội muốn đọc logs của service mẫu checkout. Organization đích ở EU1, nhưng script cũ có:
+A team wants to read logs for sample service `checkout`. The target organization is in EU1, but the old script has:
 
 ```text
 API base:
@@ -709,130 +709,130 @@ Path:
  /api/v2/logs/events/search
 
 Credentials:
-Được cấp cho target EU1
+Provisioned for the EU1 target
 ```
 
-Dấu hiệu đầu tiên là lỗi xác thực hoặc quyền theo response thực tế. Không thể chỉ từ một status xác định chắc chắn sai site.
+The first symptom is an authentication or permission error depending on the actual response. A single status code alone cannot definitively identify a wrong site.
 
-### Bước 1 — Xác định đích bằng thông tin có thẩm quyền
+### Step 1 — Identify the Target Using Authoritative Information
 
-Đội đối chiếu organization đang dùng và site trong Datadog, rồi đọc endpoint EU1 của operation. Ghi rõ target thay vì suy từ vị trí runner.
+The team checks the organization in use and its site in Datadog, then reads the operation's EU1 endpoint. Record the target explicitly instead of inferring from runner location.
 
-Kết quả cần có:
+Required result:
 
 ```text
-Organization đích: tổ chức đã xác định
+Target organization: identified organization
 Site: EU1
 API base: https://api.datadoghq.eu
 Operation: POST /api/v2/logs/events/search
 ```
 
-### Bước 2 — Sửa đúng lớp cấu hình
+### Step 2 — Fix the Right Configuration Layer
 
-Đội đổi API base của HTTP client; không thay path sang v1 vì lỗi đang được điều tra là đích.
+The team changes the HTTP client's API base; they do not change the path to v1 because the issue under investigation is the target.
 
-Nếu script dùng SDK, họ kiểm tra cấu hình server/site của SDK. Nếu một Terraform workflow cũng có mặt, họ kiểm tra `api_url` riêng; không giả định biến của script đã cấu hình provider.
+If the script uses an SDK, they check the SDK's server/site configuration. If a Terraform workflow is also present, they check `api_url` separately; do not assume the script's variables configured the provider.
 
-### Bước 3 — Kiểm tra theo phương thức credentials
+### Step 3 — Check According to the Credential Method
 
-Trong tình huống key-based, phép validate API key ở EU1 giúp kiểm tra một phần authentication. Nó chưa xác nhận application key hoặc quyền đọc logs.
+In a key-based scenario, validating the API key on EU1 checks part of authentication. It does not confirm the application key or permission to read logs.
 
-Nếu request logs tiếp tục trả 403, đội đối chiếu quyền yêu cầu và scope của danh tính, thay vì đổi sang public endpoint hoặc tìm một key quyền rộng bất kỳ.
+If the logs request still returns 403, the team checks the required permissions and the identity's scopes, rather than switching to a public endpoint or hunting for an arbitrary broad-privilege key.
 
-### Bước 4 — Kiểm chứng dữ liệu
+### Step 4 — Verify the Data
 
-Khi request thành công, đội dùng service/environment mẫu và cửa sổ đã biết có dữ liệu.
+Once the request succeeds, the team uses the sample service/environment and a window known to have data.
 
-Kết quả rỗng được kiểm tra theo query và thời gian. Họ không coi 200 rỗng là hoàn tất nếu nhiệm vụ cần chứng minh dữ liệu mẫu đã thu thập đúng.
+Empty results are checked by query and time. They do not treat an empty 200 as complete if the task requires proving sample data was collected properly.
 
-### Bước 5 — Giữ cấu hình hiệu lực có thể đọc được
+### Step 5 — Keep Effective Configuration Readable
 
-Thông tin runtime được ghi dưới dạng metadata không có secret: target, host, method, path và status. Cấu hình mẫu bỏ các giá trị key thật.
+Runtime info is logged as secret-free metadata: target, host, method, path, and status. Sample configs omit real key values.
 
-Đội không đổi tất cả operation thành v2. Mỗi operation giữ phiên bản phù hợp tài liệu, cùng site đích đã được xác định.
+The team does not convert every operation to v2. Each operation keeps the version matching the documentation, paired with the identified target site.
 
-## 22. Các lựa chọn sai thường gặp
+## 22. Common Wrong Choices
 
-| Lựa chọn sai | Cách quyết định phù hợp |
+| Wrong choice | Appropriate decision |
 | --- | --- |
-| Dùng v2 cho mọi resource vì số lớn hơn | Chọn operation theo tài liệu hiện hành |
-| Dùng URL trang đăng nhập làm API base | Đối chiếu API endpoint của site |
-| Sửa host theo quốc gia của người chạy | Xác định site của organization đích |
-| Xem mọi API host là cùng một tổ chức | Ghép đích và credentials rõ ràng |
-| Dùng logs intake để tìm logs | Phân biệt ingest và query |
-| Xem POST là luôn tạo mới | Đọc ngữ nghĩa operation |
-| Validate API key thành công là đủ quyền | Kiểm tra yêu cầu authorization riêng |
-| Đưa `/api/v2` vào Terraform `api_url` | Dùng base URL theo schema provider |
-| Có `DD_SITE` là mọi công cụ đã đúng | Kiểm tra cấu hình hiệu lực từng công cụ |
-| Package SDK v2 nghĩa là HTTP API v2 | Đọc API class và operation tương ứng |
-| Thấy 403 là đổi key ngẫu nhiên | Kiểm tra site, phương thức và quyền bằng bằng chứng |
-| Nhận một trang là đã đọc toàn bộ | Theo phân trang của operation |
-| Dùng số thời gian mà không ghi đơn vị | Đối chiếu field và đặt tên biến rõ |
-| Gặp 429 thì chuyển site | Điều chỉnh tần suất theo endpoint |
-| Debug bằng in toàn bộ headers/response | Chọn metadata và bảo vệ nội dung |
+| Use v2 for every resource because the number is higher | Choose the operation per current documentation |
+| Use the login page URL as API base | Check the site's API endpoint |
+| Change host based on the operator's country | Identify the target organization's site |
+| Treat every API host as the same organization | Pair target and credentials explicitly |
+| Use logs intake to search logs | Distinguish ingest from query |
+| Assume POST always creates something new | Read the operation semantics |
+| Assume API key validation success means enough permissions | Check authorization requirements separately |
+| Put `/api/v2` into Terraform `api_url` | Use the base URL per provider schema |
+| Assume having `DD_SITE` fixes every tool | Check each tool's effective configuration |
+| Assume SDK package v2 means HTTP API v2 | Read the corresponding API class and operation |
+| See 403 and swap keys randomly | Check site, method, and permissions with evidence |
+| Assume one page is the entire result set | Follow the operation's pagination |
+| Use time numbers without noting units | Check fields and name variables clearly |
+| Hit 429 and switch sites | Adjust call rate per endpoint |
+| Debug by printing full headers/responses | Select metadata and protect content |
 
-Một quyết định đúng cần có bằng chứng về cả đích và hợp đồng. “Lệnh chạy không báo lỗi” mới là một phần của kiểm chứng.
+A sound decision needs evidence of both the target and the contract. "The command ran without errors" is only part of verification.
 
-## 23. Bài thực hành: lập bản đồ operation và xác minh đúng đích
+## 23. Exercise: Mapping Operations and Verifying the Right Target
 
-Thực hiện trong môi trường học tập hoặc phạm vi đã được cấp. Không cần tạo tài nguyên hay gửi telemetry mới để hoàn thành phần cốt lõi.
+Perform in a learning environment or authorized scope. You do not need to create resources or send new telemetry to complete the core portion.
 
-### Phần A — Xác định site
+### Part A — Identify the Site
 
-Ghi:
+Record:
 
 ```text
-Organization đích:
+Target organization:
 Site:
-URL giao diện:
+UI URL:
 Site parameter:
 API base:
-Nguồn xác nhận:
+Verification source:
 ```
 
-Nếu dùng custom domain, xác định site bằng thông tin của tài khoản thay vì tự cắt domain.
+If using a custom domain, determine the site from account details rather than manually trimming the domain.
 
-### Phần B — Chọn hai operation
+### Part B — Select Two Operations
 
-Chọn một operation v1 và một operation v2 từ tài liệu phù hợp với nhu cầu học tập.
+Pick one v1 operation and one v2 operation from the documentation that fit a learning need.
 
-Với mỗi operation, điền:
+For each operation, fill in:
 
 ```text
-Nhu cầu:
-Tên operation:
-Trang tài liệu:
+Need:
+Operation name:
+Documentation page:
 API version:
 Method:
-Endpoint cho site:
+Endpoint for site:
 Request schema:
-Quyền/phương thức xác thực:
-Response và phân trang:
+Permissions/authentication method:
+Response and pagination:
 ```
 
-Không cần tạo một operation v2 giả cho resource chỉ vì muốn hai URL trông giống nhau.
+Do not invent a fake v2 operation for a resource just to make two URLs look alike.
 
-### Phần C — Kiểm tra nhỏ
+### Part C — Small Check
 
-Nếu đã có credentials phù hợp:
+If appropriate credentials are available:
 
-1. Kiểm tra host trước khi gửi request.
-2. Thực hiện lời gọi nhỏ đúng nhu cầu.
-3. Ghi status và metadata không có secret.
-4. Xác minh nội dung mong đợi theo phạm vi học tập.
-5. Ghi phần chưa được kiểm chứng.
+1. Verify the host before sending the request.
+2. Make a small call matching the need.
+3. Record status and secret-free metadata.
+4. Verify expected content within the learning scope.
+5. Note what has not yet been verified.
 
-Nếu chưa được cấp credentials, hoàn thành phần lập bản đồ và mô tả phép kiểm tra dự kiến. Không dùng credentials của organization khác để lấp chỗ trống.
+If credentials have not been provisioned, complete the mapping and describe the planned check. Do not use another organization's credentials to fill the gap.
 
-### Phần D — Giải thích kết quả
+### Part D — Explain the Results
 
-Trả lời các câu hỏi bằng bằng chứng của bài thực hành:
+Answer these questions using evidence from the exercise:
 
-- Vì sao operation này dùng v1 hoặc v2?
-- Site được xác định từ đâu?
-- Host này là API hay intake?
-- Kiểm tra key đã xác nhận và chưa xác nhận điều gì?
-- Response có phải toàn bộ kết quả không?
-- Nếu chuyển sang SDK hoặc Terraform, cấu hình đích nào cần xem lại?
+- Why does this operation use v1 or v2?
+- Where was the site determined from?
+- Is this host API or intake?
+- What did the key check confirm and not confirm?
+- Is the response the complete result set?
+- If moving to an SDK or Terraform, which target configuration needs review?
 
-Bài thực hành đạt mục tiêu khi có operation đúng, endpoint đúng site và kết quả được diễn giải theo hợp đồng của chính API đã gọi.
+The exercise succeeds when you have the right operation, the right site endpoint, and results interpreted according to the contract of the exact API called.

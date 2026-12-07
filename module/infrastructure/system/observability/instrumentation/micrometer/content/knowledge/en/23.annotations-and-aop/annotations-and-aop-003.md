@@ -1,36 +1,36 @@
-# @Counted và cấu hình CountedAspect cho số lần thực thi
+# `@Counted` and Configuring `CountedAspect` for Execution Counts
 
-`@Counted` cho phép ghi nhận số lần một phương thức được gọi mà không phải tự viết `Counter.increment()` trong thân phương thức. Micrometer cung cấp `CountedAspect` để chặn lời gọi được đánh dấu, chạy logic nghiệp vụ rồi tăng counter tương ứng khi phương thức hoàn tất hoặc ném exception.
+`@Counted` lets you record how many times a method is invoked without manually writing `Counter.increment()` inside the method body. Micrometer provides `CountedAspect` to intercept annotated calls, run the business logic, and increment the corresponding counter when the method completes or throws an exception.
 
-Annotation chỉ khai báo ý định đo lường; nó không tự hoạt động nếu không có AOP aspect xử lý. Trong ứng dụng Spring, cần thêm hỗ trợ Spring AOP, khai báo bean `CountedAspect` và bảo đảm lời gọi đi qua proxy của Spring. Khi cấu hình đúng, một counter có thể phân biệt lần gọi thành công và thất bại bằng các tag `result` và `exception`.
+The annotation only declares measurement intent; it does nothing without an AOP aspect handling it. In a Spring application, you need Spring AOP support, a `CountedAspect` bean declaration, and calls passing through a Spring proxy. When configured properly, a single counter can distinguish successful and failed calls using the `result` and `exception` tags.
 
-Trong module `OBSERVABILITY_INSTRUMENTATION_MICROMETER`, `@Counted` phù hợp để đếm số lần thực thi nghiệp vụ như kiểm tra đơn hàng, xử lý thanh toán hoặc nhận thông điệp. Nó chỉ đo số lần gọi; nếu cần đo thời lượng, hãy dùng `@Timed`, `Timer` hoặc Observation.
+In the `OBSERVABILITY_INSTRUMENTATION_MICROMETER` module, `@Counted` is suitable for counting business executions such as order validation, payment processing, or message handling. It only measures invocation counts; if you need to measure duration, use `@Timed`, `Timer`, or Observation.
 
-## 1. @Counted giải quyết vấn đề gì?
+## 1. What Problem Does `@Counted` Solve?
 
-Nếu ghi counter thủ công, mỗi phương thức cần tự gọi `increment()` ở đúng vị trí. Khi có nhiều nhánh return hoặc exception, code dễ quên ghi nhận một số trường hợp:
+When recording a counter manually, each method must call `increment()` in the right places. With multiple return branches or exceptions, code can easily miss recording certain paths:
 
 ```java
 public void validateOrder(Order order) {
     validationCounter.increment();
-    // Kiểm tra dữ liệu và có thể ném exception.
+    // Validate data and possibly throw an exception.
 }
 ```
 
-Nếu cần phân biệt thành công và thất bại, code thủ công còn phải quản lý thêm tag và đảm bảo không ghi hai lần. `@Counted` chuyển phần việc này cho aspect:
+If you need to separate success and failure, manual code also has to manage tags and ensure it does not record twice. `@Counted` delegates this work to the aspect:
 
 ```java
 @Counted("orders.validation.calls")
 public void validateOrder(Order order) {
-    // Logic nghiệp vụ.
+    // Business logic.
 }
 ```
 
-`CountedAspect` tạo counter cho lời gọi được intercept. Theo mặc định, cả lần gọi thành công và thất bại đều được ghi nhận. Nếu phương thức ném exception, aspect ghi nhận trạng thái thất bại rồi ném lại exception để hành vi nghiệp vụ vẫn được giữ nguyên.
+`CountedAspect` creates a counter for intercepted calls. By default, both successful and failed invocations are recorded. If the method throws an exception, the aspect records the failure status and rethrows the exception so business behavior is preserved.
 
-## 2. Thêm Spring AOP và đăng ký CountedAspect
+## 2. Adding Spring AOP and Registering `CountedAspect`
 
-`@Counted` và `CountedAspect` nằm trong module `micrometer-core`. Spring Boot Actuator thường đã đưa Micrometer Core vào dependency graph. Để Spring AOP nhận diện và áp dụng aspect, thêm starter AOP:
+`@Counted` and `CountedAspect` live in the `micrometer-core` module. Spring Boot Actuator typically already brings Micrometer Core into the dependency graph. To allow Spring AOP to detect and apply the aspect, add the AOP starter:
 
 ```groovy
 dependencies {
@@ -39,7 +39,7 @@ dependencies {
 }
 ```
 
-Với Maven:
+With Maven:
 
 ```xml
 <dependency>
@@ -52,9 +52,9 @@ Với Maven:
 </dependency>
 ```
 
-`spring-boot-starter-aop` cung cấp Spring AOP và AspectJ Weaver cần thiết để xử lý aspect. Khi dùng Spring Boot, auto-configuration AOP sẽ bật proxy khi các dependency phù hợp có mặt. Nếu dùng Spring Framework độc lập, cần cấu hình AOP bằng `@EnableAspectJAutoProxy` hoặc XML tương ứng và bảo đảm AspectJ Weaver nằm trên classpath.
+`spring-boot-starter-aop` provides Spring AOP and the AspectJ Weaver needed to process the aspect. With Spring Boot, AOP auto-configuration enables proxies when the appropriate dependencies are present. When using standalone Spring Framework, configure AOP with `@EnableAspectJAutoProxy` or corresponding XML and ensure AspectJ Weaver is on the classpath.
 
-Khai báo `CountedAspect` thành bean và inject `MeterRegistry`:
+Declare `CountedAspect` as a bean and inject `MeterRegistry`:
 
 ```java
 import io.micrometer.core.aop.CountedAspect;
@@ -71,11 +71,11 @@ public class CountedConfiguration {
 }
 ```
 
-Đây là bước bắt buộc để `@Counted` được xử lý bởi Spring AOP. Chỉ thêm annotation vào method mà không đăng ký aspect sẽ không tạo counter. Hãy dùng `MeterRegistry` do Spring Boot quản lý để counter đi vào cùng registry với các metrics khác.
+This step is mandatory for `@Counted` to be handled by Spring AOP. Simply adding the annotation to a method without registering the aspect will not create a counter. Use the Spring Boot-managed `MeterRegistry` so the counter goes into the same registry as other metrics.
 
-## 3. Đánh dấu method bằng @Counted
+## 3. Marking Methods with `@Counted`
 
-Ví dụ một service đếm số lần kiểm tra đơn hàng:
+Example of a service counting order validation attempts:
 
 ```java
 import io.micrometer.core.annotation.Counted;
@@ -91,38 +91,38 @@ public class OrderValidationService {
         if (order.items().isEmpty()) {
             throw new IllegalArgumentException("Order must contain an item");
         }
-        // Các bước kiểm tra khác.
+        // Other validation steps.
     }
 }
 ```
 
-Các thuộc tính chính của `@Counted`:
+Main attributes of `@Counted`:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 | --- | --- |
-| `value` | Tên counter; mặc định là `method.counted` |
-| `description` | Mô tả ý nghĩa của counter |
-| `extraTags` | Mảng key/value bổ sung, các phần tử phải đi theo cặp |
-| `recordFailuresOnly` | Nếu `true`, chỉ ghi nhận lời gọi thất bại |
+| `value` | Counter name; defaults to `method.counted` |
+| `description` | Description of the counter's meaning |
+| `extraTags` | Array of additional key/value pairs; elements must be paired |
+| `recordFailuresOnly` | If `true`, only failed invocations are recorded |
 
-Nên đặt `value` tường minh để tên metric mô tả nghiệp vụ. Nếu nhiều method cùng dùng tên mặc định `method.counted`, chúng có thể được phân biệt bằng tag class/method mặc định, nhưng dashboard khó hiểu hơn và dễ tạo schema không mong muốn.
+Set `value` explicitly so the metric name describes the business operation. If multiple methods share the default name `method.counted`, they may be distinguished by default class/method tags, but dashboards become harder to understand and can end up with an undesirable schema.
 
-`extraTags` là các cặp chuỗi cố định trong annotation. Ví dụ `{"operation", "validate"}` thêm tag `operation=validate` cho mọi lần gọi method đó. Không đặt dữ liệu request, user ID hoặc order ID vào `extraTags`; annotation không phải nơi tạo tag động theo từng request.
+`extraTags` are fixed string pairs in the annotation. For example, `{"operation", "validate"}` adds the tag `operation=validate` to every call of that method. Do not put request data, user IDs, or order IDs into `extraTags`; the annotation is not the place for per-request dynamic tags.
 
-## 4. Counter được gắn tag như thế nào?
+## 4. How Is the Counter Tagged?
 
-`CountedAspect` tự thêm các tag mô tả kết quả thực thi:
+`CountedAspect` automatically adds tags describing the execution outcome:
 
-| Tag | Giá trị | Ý nghĩa |
+| Tag | Value | Meaning |
 | --- | --- | --- |
-| `result` | `success` | Phương thức hoàn tất bình thường |
-| `result` | `failure` | Phương thức ném exception hoặc hoàn tất bất đồng bộ với lỗi |
-| `exception` | `none` | Lần gọi thành công, không có exception |
-| `exception` | Tên class exception đơn giản | Loại exception gây thất bại |
+| `result` | `success` | Method completed normally |
+| `result` | `failure` | Method threw an exception or completed asynchronously with an error |
+| `exception` | `none` | Successful invocation, no exception |
+| `exception` | Simple exception class name | Exception type causing failure |
 
-Với constructor `new CountedAspect(registry)` thông dụng, aspect còn thêm tag `class` và `method` để phân biệt nơi gọi. Các `extraTags` trong annotation được ghép cùng các tag này.
+With the common `new CountedAspect(registry)` constructor, the aspect also adds `class` and `method` tags to identify the invocation site. Any `extraTags` in the annotation are merged with these tags.
 
-Ví dụ metric logic có thể được biểu diễn trong Prometheus gần như sau:
+An example logical metric might be represented in Prometheus roughly as:
 
 ```text
 orders_validation_calls_total{
@@ -142,25 +142,25 @@ orders_validation_calls_total{
 } 2
 ```
 
-Đây là dạng minh họa; tên export và hậu tố phụ thuộc registry cùng naming convention. Hai series có cùng metric name nhưng khác giá trị tag `result` và `exception`.
+This is an illustrative format; the exported name and suffix depend on the registry and naming convention. The two series share the same metric name but differ in `result` and `exception` tag values.
 
-Khi phương thức ném exception, aspect ghi nhận `result=failure` và exception class đơn giản, sau đó ném lại exception. Nếu code bên trong tự bắt exception và trả về bình thường, aspect xem đó là thành công vì nó chỉ quan sát kết quả của lời gọi bên ngoài.
+When the method throws an exception, the aspect records `result=failure` and the simple exception class name, then rethrows the exception. If internal code catches the exception and returns normally, the aspect treats it as a success because it only observes the outcome of the outer invocation.
 
-## 5. Ghi tất cả lần gọi hay chỉ ghi lần thất bại?
+## 5. Recording All Invocations or Only Failures?
 
-Mặc định, `recordFailuresOnly` là `false`; aspect ghi nhận cả success và failure. Đây thường là lựa chọn phù hợp khi muốn tính tổng số lần gọi và tỷ lệ lỗi:
+By default, `recordFailuresOnly` is `false`; the aspect records both successes and failures. This is usually the right choice when you want to calculate total calls and error rates:
 
 ```java
 @Counted(
         value = "payment.authorization.calls",
         extraTags = {"operation", "authorize"})
 public AuthorizationResult authorize(Payment payment) {
-    // Xử lý ủy quyền thanh toán.
+    // Process payment authorization.
     return gateway.authorize(payment);
 }
 ```
 
-Nếu chỉ quan tâm lỗi và không cần counter cho thành công, có thể đặt `recordFailuresOnly = true`:
+If you only care about errors and do not need a counter for successes, you can set `recordFailuresOnly = true`:
 
 ```java
 @Counted(
@@ -172,11 +172,11 @@ public AuthorizationResult authorize(Payment payment) {
 }
 ```
 
-Trong chế độ này, lời gọi thành công không tạo lần tăng counter; lời gọi thất bại vẫn được ghi nhận với `result=failure` và tag `exception` tương ứng. Nếu cần tỷ lệ lỗi, hãy giữ counter tổng có cả success/failure hoặc dùng một mẫu số độc lập. Không thể tính chính xác tỷ lệ lỗi chỉ từ counter `recordFailuresOnly=true` vì nó không chứa số lần thành công.
+In this mode, successful invocations do not increment the counter; failed invocations are still recorded with `result=failure` and the corresponding `exception` tag. If you need an error rate, keep a total counter covering both success and failure or use an independent denominator. You cannot accurately compute an error rate from a `recordFailuresOnly=true` counter alone because it contains no success count.
 
-## 6. @Counted ở cấp class
+## 6. Class-Level `@Counted`
 
-`@Counted` có thể đặt trên class để áp dụng cho các method trong class:
+`@Counted` can be placed on a class to apply to methods within that class:
 
 ```java
 import io.micrometer.core.annotation.Counted;
@@ -188,54 +188,54 @@ import org.springframework.stereotype.Service;
         extraTags = {"component", "inventory"})
 public class InventoryService {
     public void reserve(String sku) {
-        // Giữ hàng.
+        // Reserve inventory.
     }
 
     public void release(String sku) {
-        // Hoàn trả hàng.
+        // Release inventory.
     }
 }
 ```
 
-Các method được aspect intercept sẽ dùng counter theo tên đã khai báo và được phân biệt bằng tag `method` mặc định. Nếu method cần tên hoặc tag riêng, có thể đặt `@Counted` trực tiếp trên method đó. Pointcut của aspect tránh áp dụng advice class-level lần nữa cho method đã có annotation `@Counted`, nhằm tránh đếm hai lần.
+Methods intercepted by the aspect use the declared counter name and are differentiated by the default `method` tag. If an individual method needs its own name or tags, you can place `@Counted` directly on that method. The aspect's pointcut avoids applying class-level advice again to a method that already has `@Counted`, preventing double counting.
 
-Class-level annotation tiện khi mọi method trong class đều cần đếm. Nếu chỉ một số method có ý nghĩa vận hành, đặt annotation trực tiếp lên từng method giúp tránh tạo metrics cho các hàm phụ trợ hoặc getter không cần thiết.
+Class-level annotations are convenient when every method in the class needs counting. If only certain methods are operationally meaningful, placing the annotation directly on specific methods avoids creating metrics for helper functions or unnecessary getters.
 
-## 7. AOP proxy ảnh hưởng đến vị trí đặt annotation
+## 7. AOP Proxies Affect Where Annotations Can Be Placed
 
-Spring AOP hoạt động thông qua proxy. Lời gọi từ bean khác đi vào bean Spring qua proxy sẽ được aspect intercept. Lời gọi nội bộ trong cùng object không đi qua proxy nên không kích hoạt `CountedAspect`.
+Spring AOP operates through proxies. Calls from another bean entering a Spring bean through its proxy are intercepted by the aspect. Internal calls within the same object do not go through the proxy and thus do not trigger `CountedAspect`.
 
-Ví dụ dễ gây nhầm:
+A common pitfall:
 
 ```java
 @Service
 public class InvoiceService {
     public void createInvoice() {
-        validateInvoice(); // Self-invocation: không đi qua proxy.
+        validateInvoice(); // Self-invocation: bypasses the proxy.
     }
 
     @Counted("invoice.validation.calls")
     public void validateInvoice() {
-        // Kiểm tra hóa đơn.
+        // Validate invoice.
     }
 }
 ```
 
-Nếu `createInvoice()` gọi `validateInvoice()` bằng `this` ngầm định, lời gọi đó không được Spring AOP intercept. Có thể tách phần validate thành bean riêng rồi inject vào `InvoiceService`, hoặc tổ chức luồng gọi qua proxy một cách rõ ràng.
+If `createInvoice()` calls `validateInvoice()` via implicit `this`, that call is not intercepted by Spring AOP. You can extract the validation logic into a separate bean and inject it into `InvoiceService`, or structure the call flow explicitly through a proxy.
 
-Các lưu ý khác:
+Other considerations:
 
-- Đặt annotation trên method của Spring-managed bean; đối tượng được tạo bằng `new` bên ngoài container không có proxy.
-- Với JDK dynamic proxy, lời gọi cần đi qua method được khai báo trên interface proxy.
-- Private method không được Spring AOP proxy intercept; final method hoặc final class cũng không thể được CGLIB subclass proxy ghi đè.
-- Dùng public method qua bean proxy là cách dễ dự đoán nhất giữa các kiểu proxy.
-- Không đặt `@Counted` lên method static hoặc constructor và kỳ vọng Spring AOP xử lý như method instance thông thường.
+- Place the annotation on methods of a Spring-managed bean; objects created with `new` outside the container do not have proxies.
+- With JDK dynamic proxies, calls must go through methods declared on the proxy interface.
+- `private` methods are not intercepted by Spring AOP proxies; `final` methods or `final` classes cannot be overridden by CGLIB subclass proxies either.
+- Using `public` methods through bean proxies is the most predictable approach across proxy types.
+- Do not put `@Counted` on `static` methods or constructors expecting Spring AOP to handle them like ordinary instance methods.
 
-Nếu metric không xuất hiện, hãy xác nhận method được gọi qua bean proxy trước khi kiểm tra registry hoặc backend.
+If metrics do not appear, verify that the method is invoked through a bean proxy before checking the registry or backend.
 
-## 8. Xử lý method trả về CompletionStage
+## 8. Handling Methods Returning `CompletionStage`
 
-`CountedAspect` hỗ trợ method trả về `CompletionStage` như `CompletableFuture`. Với loại return này, counter chỉ được tăng khi stage hoàn tất:
+`CountedAspect` supports methods returning a `CompletionStage` such as `CompletableFuture`. For this return type, the counter is only incremented when the stage completes:
 
 ```java
 import io.micrometer.core.annotation.Counted;
@@ -254,15 +254,15 @@ public class ReportService {
 }
 ```
 
-Nếu stage hoàn tất bình thường, aspect ghi `result=success` (trừ khi `recordFailuresOnly=true`). Nếu stage hoàn tất exceptional, aspect ghi `result=failure` và exception class rồi giữ nguyên trạng thái exceptional của stage. Điều này giúp counter phản ánh kết quả cuối cùng thay vì chỉ phản ánh thời điểm method trả về future.
+If the stage completes normally, the aspect records `result=success` (unless `recordFailuresOnly=true`). If the stage completes exceptionally, the aspect records `result=failure` and the exception class while preserving the exceptional state of the stage. This ensures the counter reflects the final outcome rather than merely the moment the method returned the future.
 
-Hỗ trợ này dành cho `CompletionStage`. Không giả định `Mono`, `Flux`, `Publisher` hoặc mọi kiểu asynchronous khác cũng được đếm tại thời điểm hoàn tất. Với reactive pipeline, hãy dùng Observation/reactive instrumentation hoặc đặt phép đo ở operator hoàn tất phù hợp.
+This support is specific to `CompletionStage`. Do not assume `Mono`, `Flux`, `Publisher`, or all other asynchronous types are also counted at completion time. For reactive pipelines, use Observation/reactive instrumentation or place measurements at the appropriate completion operator.
 
-## 9. Thêm tag từ tham số với @MeterTag
+## 9. Adding Tags from Parameters with `@MeterTag`
 
-`extraTags` phù hợp với tag cố định. Nếu cần lấy tag từ tham số hoặc giá trị trả về, Micrometer có `@MeterTag`, nhưng cần cấu hình `CountedMeterTagAnnotationHandler` trên `CountedAspect` cùng resolver tương ứng.
+`extraTags` works for fixed tags. If you need to derive tags from parameters or return values, Micrometer provides `@MeterTag`, though you must configure `CountedMeterTagAnnotationHandler` on `CountedAspect` with an appropriate resolver.
 
-Ví dụ annotation trên tham số:
+Example parameter annotation:
 
 ```java
 import io.micrometer.core.annotation.Counted;
@@ -274,15 +274,15 @@ public Product findProduct(@MeterTag("category") String category) {
 }
 ```
 
-Để hỗ trợ `@MeterTag`, cần gọi `countedAspect.setMeterTagAnnotationHandler(...)` khi cấu hình aspect. Handler nhận các `ValueResolver` hoặc `ValueExpressionResolver` do ứng dụng cung cấp để chuyển tham số thành tag value. Micrometer không tự bật xử lý này chỉ vì annotation xuất hiện.
+To support `@MeterTag`, call `countedAspect.setMeterTagAnnotationHandler(...)` when configuring the aspect. The handler accepts `ValueResolver` or `ValueExpressionResolver` implementations provided by the application to convert parameters into tag values. Micrometer does not enable this processing automatically just because the annotation is present.
 
-Chỉ chuyển giá trị đã chuẩn hóa về tập hữu hạn thành tag. Ví dụ `category=book` hoặc `category=electronics` có thể phù hợp nếu danh mục được kiểm soát. Không đưa email, user ID, SKU tùy ý, query string hoặc dữ liệu tự do vào metric tag. Tag động có cardinality cao sẽ tạo nhiều time series và tăng chi phí lưu trữ.
+Only convert values normalized to a bounded set into tags. For example, `category=book` or `category=electronics` may be appropriate if categories are controlled. Do not put emails, user IDs, arbitrary SKUs, query strings, or free-form data into metric tags. High-cardinality dynamic tags create many time series and increase storage costs.
 
-Nếu chưa có nhu cầu cụ thể, hãy dùng `extraTags` cố định để cấu hình đơn giản và dễ kiểm soát.
+If you do not have a specific need for dynamic tags, stick to fixed `extraTags` for simpler configuration and control.
 
-## 10. Kiểm tra metric trong Prometheus
+## 10. Checking the Metric in Prometheus
 
-Với Prometheus registry, counter thường được công bố dưới dạng tên metric có hậu tố `_total`. Có thể tính tốc độ gọi thành công và thất bại theo cửa sổ 5 phút:
+With a Prometheus registry, counters are usually published with a `_total` suffix. You can compute the rate of successful and failed calls over a 5-minute window:
 
 ```promql
 sum by (result) (
@@ -290,7 +290,7 @@ sum by (result) (
 )
 ```
 
-Tỷ lệ thất bại trong cùng metric family:
+Failure ratio within the same metric family:
 
 ```promql
 sum(rate(orders_validation_calls_total{result="failure"}[5m]))
@@ -298,13 +298,13 @@ sum(rate(orders_validation_calls_total{result="failure"}[5m]))
 sum(rate(orders_validation_calls_total[5m]))
 ```
 
-Nếu mẫu số không có dữ liệu hoặc bằng 0, biểu thức không tạo ra tỷ lệ hữu ích; dashboard cần xử lý trạng thái no-data. Với counter `recordFailuresOnly=true`, không dùng chính counter đó làm mẫu số vì nó chỉ đếm thất bại.
+If the denominator has no data or equals 0, the expression produces no useful ratio; dashboards should handle no-data states. For a `recordFailuresOnly=true` counter, do not use that counter itself as the denominator because it only counts failures.
 
-Không nhất thiết phải tạo thêm một `Counter` riêng chỉ để đếm số lần của một method đã được `@Counted`. Tuy nhiên, nếu cần một chỉ số nghiệp vụ khác với ý nghĩa lời gọi method, hãy tạo meter riêng với tên và semantics rõ ràng.
+You do not necessarily have to create an extra `Counter` just to count invocations of a method that already has `@Timed`. However, if you need a business metric whose meaning differs from method invocation count, create a separate meter with clear naming and semantics.
 
-## 11. Kiểm thử CountedAspect bằng Spring context
+## 11. Testing `CountedAspect` with a Spring Context
 
-Kiểm thử nên xác minh cả lời gọi thành công, lời gọi thất bại và việc exception vẫn được ném lại. Ví dụ dưới đây giả định ứng dụng test đã cấu hình bean `CountedAspect` như phần trước và dùng `SimpleMeterRegistry`:
+Tests should verify successful calls, failed calls, and that exceptions are still rethrown. The example below assumes the test application has configured the `CountedAspect` bean as shown earlier and uses `SimpleMeterRegistry`:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -353,50 +353,50 @@ class OrderValidationCountedTest {
 }
 ```
 
-`Order`, `OrderItem` và `OrderValidationService` là kiểu miền nghiệp vụ minh họa; thay bằng kiểu của ứng dụng. Test phải gọi service được Spring inject, không tự tạo service bằng `new`, nếu không AOP proxy sẽ không chạy. Nếu dùng `SimpleMeterRegistry` trong test, có thể cung cấp registry đó qua test configuration để kiểm tra mà không cần backend ngoài.
+`Order`, `OrderItem`, and `OrderValidationService` are illustrative domain types; substitute your application's types. Tests must invoke the Spring-injected service rather than instantiating the service with `new`, otherwise the AOP proxy will not run. When using `SimpleMeterRegistry` in tests, provide it via test configuration so you can assert without an external backend.
 
-Các kiểm tra nên bổ sung:
+Additional checks to include:
 
-- Method không có `@Counted` không tạo counter ngoài ý muốn.
-- `recordFailuresOnly=true` không tăng counter khi thành công nhưng có tăng khi thất bại.
-- Lời gọi nội bộ trong cùng bean không được giả định là đã intercept.
-- Với `CompletableFuture`, counter chỉ tăng sau khi stage hoàn tất.
-- Tập tag key luôn nhất quán và giá trị tag không làm cardinality tăng ngoài dự kiến.
+- Methods without `@Counted` do not unintentionally create counters.
+- `recordFailuresOnly=true` does not increment on success but does increment on failure.
+- Internal calls within the same bean are not assumed to be intercepted.
+- With `CompletableFuture`, the counter only increments after the stage completes.
+- The set of tag keys stays consistent and tag values do not grow cardinality unexpectedly.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | Fix |
 | --- | --- | --- |
-| Thêm `@Counted` nhưng không thấy counter | Chưa đăng ký `CountedAspect` hoặc thiếu AOP proxy | Thêm starter AOP và khai báo bean aspect |
-| Tạo aspect nhưng annotation vẫn không chạy | Method không được gọi qua Spring proxy | Gọi qua bean được inject hoặc tách service |
-| Counter chỉ ghi thành công | Code bắt exception bên trong và không ném ra ngoài | Đặt ranh giới đếm ở method phản ánh đúng kết quả cần đo |
-| Chỉ thấy failure, không có success | `recordFailuresOnly=true` | Đổi về `false` nếu cần tổng số lần gọi và tỷ lệ lỗi |
-| Đếm một lần nhưng tăng hai counter | Aspect được đăng ký trùng hoặc nhiều tầng proxy cùng xử lý | Kiểm tra cấu hình bean và AOP advisor |
-| Không có tag theo tham số | Chưa cấu hình `CountedMeterTagAnnotationHandler` | Cấu hình handler và resolver cho `@MeterTag` |
-| Metric tạo quá nhiều series | Dùng giá trị tự do làm tag | Chuẩn hóa tag value về vocabulary hữu hạn |
-| Kỳ vọng đếm khi CompletableFuture được tạo | Nhầm thời điểm trả future với thời điểm hoàn tất | Để aspect xử lý CompletionStage hoặc đo reactive bằng công cụ tương ứng |
-| Dùng `@Counted` để đo latency | Counter chỉ đếm số lần thực thi | Dùng `@Timed` hoặc Observation cho thời lượng |
-| Dùng meta-annotation chứa `@Counted` | `CountedAspect` không hỗ trợ meta-annotation | Đặt `@Counted` trực tiếp hoặc tự triển khai aspect riêng |
+| Adding `@Counted` but seeing no counter | `CountedAspect` not registered or missing AOP proxy | Add AOP starter and declare the aspect bean |
+| Aspect created but annotation still does not run | Method not called through Spring proxy | Call via injected bean or extract a service |
+| Counter only records success | Code catches exceptions internally and does not throw | Place the counting boundary on a method reflecting the true outcome |
+| Only failures appear, no successes | `recordFailuresOnly=true` | Switch back to `false` if total calls and error rates are needed |
+| One call increments two counters | Duplicate aspect registration or multiple proxy layers handling it | Inspect bean configuration and AOP advisors |
+| Missing parameter tags | `CountedMeterTagAnnotationHandler` not configured | Configure handler and resolver for `@MeterTag` |
+| Metric generates too many series | Free-form values used as tags | Normalize tag values to a bounded vocabulary |
+| Expecting count when `CompletableFuture` is created | Confusing future return time with completion time | Let the aspect handle `CompletionStage` or instrument reactive with appropriate tools |
+| Using `@Counted` to measure latency | Counters only count executions | Use `@Timed` or Observation for duration |
+| Using a meta-annotation containing `@Counted` | `CountedAspect` does not support meta-annotations | Apply `@Counted` directly or implement a custom aspect |
 
-## 13. Quy trình áp dụng
+## 13. Adoption Workflow
 
-Khi thêm `@Counted` vào một service, hãy thực hiện theo trình tự:
+When adding `@Counted` to a service, follow these steps:
 
-1. Xác định method hoặc class có ý nghĩa cần đếm.
-2. Thêm `spring-boot-starter-aop` và kiểm tra `micrometer-core` có trong runtime classpath.
-3. Đăng ký một bean `CountedAspect` nhận `MeterRegistry` do Spring quản lý.
-4. Đặt `@Counted` trực tiếp trên method hoặc class; khai báo tên metric rõ ràng.
-5. Chọn `recordFailuresOnly` theo mục tiêu dashboard và alert.
-6. Chỉ dùng `extraTags` hoặc `@MeterTag` với vocabulary có cardinality thấp.
-7. Bảo đảm lời gọi đi qua Spring proxy; tránh self-invocation và object tự tạo.
-8. Kiểm thử success, failure, async completion và schema tag.
-9. Kiểm tra endpoint metrics hoặc backend để xác nhận counter được export và truy vấn đúng.
+1. Identify the method or class that meaningfully needs counting.
+2. Add `spring-boot-starter-aop` and verify `micrometer-core` is on the runtime classpath.
+3. Register a `CountedAspect` bean receiving the Spring-managed `MeterRegistry`.
+4. Place `@Counted` directly on the method or class; declare a clear metric name.
+5. Choose `recordFailuresOnly` according to dashboard and alert goals.
+6. Use `extraTags` or `@MeterTag` only with low-cardinality vocabularies.
+7. Ensure calls pass through the Spring proxy; avoid self-invocation and manually constructed objects.
+8. Test success, failure, async completion, and tag schema.
+9. Check the metrics endpoint or backend to confirm the counter is exported and queried properly.
 
-`@Counted` giúp tách việc đếm lời gọi khỏi code nghiệp vụ, còn `CountedAspect` kết nối annotation với `MeterRegistry` thông qua AOP. Khi aspect được cấu hình đúng, method được gọi qua proxy và tag được kiểm soát, ứng dụng có thể theo dõi số lần thành công/thất bại một cách nhất quán. Hãy dùng `Timer` hoặc Observation khi mục tiêu là đo thời gian, vì counter không chứa thông tin độ trễ.
+`@Counted` separates invocation counting from business code, and `CountedAspect` connects the annotation to `MeterRegistry` via AOP. When the aspect is configured properly, methods are called through proxies, and tags are controlled, the application can consistently track success and failure counts. Use `Timer` or Observation when the goal is measuring latency, as counters do not carry duration information.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer 1.18: Counters và @Counted](https://docs.micrometer.io/micrometer/reference/concepts/counters.html)
+- [Micrometer 1.18: Counters and @Counted](https://docs.micrometer.io/micrometer/reference/concepts/counters.html)
 - [Counted Javadoc](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/annotation/Counted.html)
 - [CountedAspect Javadoc](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/aop/CountedAspect.html)
 - [Spring Boot: AOP auto-configuration](https://docs.spring.io/spring-boot/reference/features/aop.html)

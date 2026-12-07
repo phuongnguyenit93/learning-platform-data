@@ -1,104 +1,104 @@
-# Quyền RBAC, security context và giới hạn tài nguyên Agent
+# RBAC Permissions, Security Context, and Agent Resource Limits
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Datadog Agent cần đủ quyền để đọc nguồn dữ liệu được giao và đủ tài nguyên để xử lý workload quan sát. Thiếu quyền có thể làm mất metadata, checks hoặc logs. Thiếu tài nguyên có thể làm check trễ, telemetry bị từ chối hoặc container restart. Nhưng mở rộng mọi quyền và tăng mọi limit không phải một cách chẩn đoán tốt.
+The Datadog Agent needs sufficient permissions to read its assigned data sources and sufficient resources to handle its observation workload. Insufficient permissions can cause missing metadata, checks, or logs. Insufficient resources can delay checks, cause telemetry rejections, or restart containers. Yet granting every permission and raising every limit is poor troubleshooting.
 
-Ba lớp cần được tách rõ: quyền gọi Kubernetes API, quyền thực thi/đọc tài nguyên host và ngân sách CPU/memory/storage. Mỗi lớp có cấu hình, bằng chứng lỗi và cách kiểm chứng riêng.
+Three layers must be separated cleanly: permissions to call the Kubernetes API, permissions to execute/read host resources, and CPU/memory/storage budgets. Each layer has its own configuration, failure evidence, and verification method.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Đọc RBAC theo principal, resource, verb và scope.
-- Phân biệt quyền của node Agent, Cluster Agent và Cluster Check Runner.
-- Giải thích security context cấp Pod/container, host access và writable paths.
-- Chọn requests/limits dựa trên workload cùng vai trò từng container Agent.
-- Nhận ra CPU throttling, OOM, eviction, rate limiting và dữ liệu đến trễ.
-- Thay đổi cấu hình có phạm vi rồi kiểm chứng cả dữ liệu cần có lẫn quyền không cần cấp.
+- Read RBAC by principal, resource, verb, and scope.
+- Distinguish permissions of the node Agent, Cluster Agent, and Cluster Check Runner.
+- Explain Pod/container security contexts, host access, and writable paths.
+- Choose requests/limits based on workload and each Agent container's role.
+- Recognize CPU throttling, OOM, eviction, rate limiting, and delayed data.
+- Make scoped configuration changes, then verify both required data and ungranted excess permissions.
 
-Các ví dụ là mô hình lab hoặc fragments để đọc cấu hình. Quyền, paths và sizing phải theo features, Agent/chart/Operator version, OS cùng nền tảng thực tế. Không dùng một manifest rút gọn như bản RBAC hoàn chỉnh cho mọi Datadog deployment.
+Examples are lab models or fragments for reading config. Permissions, paths, and sizing must match features, Agent/chart/Operator versions, OS, and actual platforms. Do not treat a condensed manifest as a complete RBAC spec for every Datadog deployment.
 
-## 2. Ba lớp độc lập nhưng cùng ảnh hưởng dữ liệu
+## 2. Three Independent Layers That All Affect Data
 
 ```mermaid
 flowchart LR
-    A[Tính năng cần dùng] --> B[Thao tác API cần thiết]
-    A --> C[Nguồn host runtime file socket]
-    A --> D[Khối lượng dữ liệu xử lý]
-    B --> R[RBAC và identity API]
-    C --> S[Mount namespace security context và policy]
-    D --> L[Requests limits và điều khiển nội bộ]
-    R --> V[Kiểm chứng dữ liệu và phạm vi]
+    A[Required features] --> B[Necessary API operations]
+    A --> C[Host runtime file socket sources]
+    A --> D[Data processing volume]
+    B --> R[RBAC and API identity]
+    C --> S[Mounts namespaces security context and policy]
+    D --> L[Requests limits and internal throttling]
+    R --> V[Verify data and scope]
     S --> V
     L --> V
 ```
 
-Ví dụ:
+Examples:
 
-| Lỗi | Lớp cần kiểm tra trước |
+| Error | Layer to Check First |
 |---|---|
-| API trả Forbidden khi list Pods | Identity/RBAC của component gọi |
-| Permission denied khi mở log file | Mount, UID/GID và filesystem policy |
-| Không kết nối được runtime socket | Path, listener, quyền socket và endpoint |
-| Check trễ khi CPU bị throttling | Limit, workload và scheduling thực thi |
-| Container OOMKilled | Memory usage/limit và lý do kết thúc |
-| Dữ liệu bị limiter từ chối | Cơ chế bảo vệ nội bộ cùng đường pipeline |
+| API returns `Forbidden` listing Pods | Caller's identity/RBAC |
+| `Permission denied` opening log file | Mount, UID/GID, and filesystem policy |
+| Cannot connect to runtime socket | Path, listener, socket permissions, and endpoint |
+| Checks delayed when CPU throttled | Limits, workload, and execution scheduling |
+| Container `OOMKilled` | Memory usage/limit and termination reason |
+| Data rejected by internal limiter | Internal protection mechanisms and pipeline path |
 
-Không cấp cluster-admin để sửa lỗi đọc file. Không đặt privileged để sửa một token Cluster Agent sai. Không tăng memory chỉ vì network tới intake bị chặn.
+Do not grant `cluster-admin` to fix a file-read error. Do not set `privileged` to fix a wrong Cluster Agent token. Do not raise memory just because network traffic to intake is blocked.
 
-## 3. Định nghĩa phạm vi theo component
+## 3. Defining Scope by Component
 
-| Component | Nhu cầu cần đánh giá | Không nên mặc định |
+| Component | Needs to Evaluate | Should Not Assume |
 |---|---|---|
-| Node Agent | Kubelet/runtime/node data, logs và integrations theo features | Cần mọi quyền API cấp cluster |
-| Cluster Agent | Metadata, điều phối và chức năng cấp cluster được bật | Cần mọi quyền host của node Agent |
-| Cluster Check Runner | Config nhận được, integration code, network/credentials target | Cần mount toàn host cho check remote |
-| Trace/process/system-probe hoặc component phụ | Nguồn và khả năng riêng của chức năng | Dùng chung một security context và resource budget là đủ |
+| Node Agent | Kubelet/runtime/node data, logs, and feature integrations | Needs every cluster-wide API permission |
+| Cluster Agent | Metadata, coordination, and enabled cluster-level features | Needs every node Agent host permission |
+| Cluster Check Runner | Received configs, integration code, target network/credentials | Needs full host mounts for remote checks |
+| Trace/process/system-probe or auxiliary components | Feature-specific sources and capabilities | One shared security context and resource budget suffices |
 
-Một Pod Agent có thể chứa nhiều containers với nhiệm vụ khác nhau. Cấu hình đúng container quan trọng hơn việc thấy từ “Agent” trong tên Pod.
+One Agent Pod can hold multiple containers with different roles. Configuring the right container matters more than seeing "Agent" in the Pod name.
 
-Cluster Agent có thể giảm nhu cầu các node Agents trực tiếp tương tác với một số API cấp cluster theo kiến trúc được cấu hình. Điều này không tự loại bỏ mọi yêu cầu truy cập cục bộ của node.
+The Cluster Agent can reduce the need for node Agents to interact directly with certain cluster-level APIs under the configured architecture. That does not eliminate every local node access requirement.
 
-Bắt đầu từ manifest của bản cài được hỗ trợ, ghi các features đang bật rồi review thay đổi. Không cắt quyền theo cảm tính trước khi biết dữ liệu nào sẽ bị ảnh hưởng.
+Start from supported installation manifests, list enabled features, and review diffs. Do not strip permissions by guesswork before knowing which data will be impacted.
 
-## 4. RBAC gồm identity, rules và bindings
+## 4. RBAC Consists of Identity, Rules, and Bindings
 
-Các thành phần cơ bản:
+Core elements:
 
-- ServiceAccount xác định identity của workload khi dùng cơ chế Kubernetes tương ứng.
-- Role mô tả quyền trong một namespace.
-- ClusterRole mô tả bộ quyền có thể dùng cho resources/phạm vi phù hợp ở cấp cluster hoặc được bind trong namespace.
-- RoleBinding/ClusterRoleBinding gắn rules tới subjects theo phạm vi của binding.
+- `ServiceAccount` defines workload identity under Kubernetes mechanisms.
+- `Role` describes permissions within a single namespace.
+- `ClusterRole` describes permission sets usable cluster-wide or bound within a namespace as appropriate.
+- `RoleBinding`/`ClusterRoleBinding` attach rules to subjects within the binding's scope.
 
-RBAC kiểm tra API group, resource/subresource, verb và scope. Quyền có tính cộng dồn; một binding hẹp không tự thu hồi quyền rộng mà principal đã nhận từ binding khác. [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+RBAC evaluates API group, resource/subresource, verb, and scope. Permissions are additive; a narrow binding never revokes a broader permission a principal already receives from another binding. [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-Vì vậy, review chỉ một Role chưa đủ kết luận ServiceAccount có quyền tối thiểu. Cần xem các bindings áp dụng, kể cả qua groups hoặc nguồn quản lý khác.
+Thus, reviewing a single Role is not enough to prove a ServiceAccount holds least privilege. Inspect all applicable bindings, including via groups or other management sources.
 
-Quyền thao tác Kubernetes API cũng không tự cấp quyền đọc file host hoặc kết nối database. Đó là các lớp riêng.
+Kubernetes API permissions also do not grant host file access or database connections. Those are separate layers.
 
-## 5. Chọn verbs theo thao tác thật
+## 5. Choosing Verbs by Actual Operations
 
-Metadata discovery thường liên quan đọc, list hoặc watch các resources được feature sử dụng. Nhưng không nên gọi mọi component quan sát là “chỉ đọc” rồi bỏ qua chức năng cần ghi trạng thái hoặc điều phối.
+Metadata discovery typically involves `get`, `list`, or `watch` on resources used by features. However, do not label every observability component "read-only" and overlook functions that write state or coordinate.
 
-Ví dụ một chức năng có thể cần quản lý leader-election object hoặc cập nhật status của custom resource theo cơ chế hỗ trợ. Những quyền đó phải gắn với resource/verb cụ thể, không chuyển thành wildcard ghi mọi thứ.
+For instance, a feature may manage leader-election objects or update custom resource status per supported mechanics. Those permissions must tie to specific resources/verbs rather than wildcard write permissions.
 
-Một hợp đồng RBAC nên có:
+An RBAC contract should include:
 
 ```text
-Component và ServiceAccount:
+Component and ServiceAccount:
 Feature:
 API group:
 Resource/subresource:
 Verb:
-Namespace hay cluster scope:
-Lý do cần:
-Bằng chứng chức năng:
+Namespace or cluster scope:
+Reason needed:
+Functional evidence:
 ```
 
-Tránh cấp `*` hoặc cluster-admin để làm mọi lỗi biến mất. Quyền đọc Secrets cũng cần xem xét riêng vì nội dung nhạy cảm; không coi nó tương đương đọc tên Pod. Tham khảo nguyên tắc giới hạn quyền tại [Kubernetes RBAC Good Practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/).
+Avoid granting `*` or `cluster-admin` just to make errors disappear. Read access to Secrets warrants separate scrutiny due to sensitive contents; never treat it as equivalent to reading Pod names. Review least-privilege principles in [Kubernetes RBAC Good Practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/).
 
-## 6. Ví dụ Role metadata trong một namespace
+## 6. Example Metadata Role in a Single Namespace
 
-Ví dụ này chỉ minh họa quyền đọc metadata lab, không phải bộ quyền đủ cho Agent:
+This example illustrates reading lab metadata only, not a complete permission set for the Agent:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -115,22 +115,22 @@ rules:
     verbs: ["get", "list", "watch"]
 ```
 
-Role chưa có binding thì chưa cấp quyền cho workload. Subject phải trỏ đúng ServiceAccount cùng namespace của account đó. Namespace chứa Role và namespace chứa ServiceAccount cần được đọc đúng, không suy từ tên giống nhau.
+A Role without a binding grants no permissions to any workload. The subject must reference the exact ServiceAccount and that account's namespace. Both the Role's namespace and the ServiceAccount's namespace must be checked accurately rather than assumed from matching names.
 
-Nếu component cần quan sát resources ở nhiều namespaces hoặc nodes, một Role lab hẹp không đủ. Chọn scope theo feature và kiến trúc, thay vì nhân bản hoặc mở rộng thiếu kế hoạch.
+If a component observes resources across multiple namespaces or nodes, a narrow lab Role does not suffice. Pick scope per feature and architecture instead of duplicating or expanding haphazardly.
 
-Không thay RBAC do chart/Operator quản lý bằng Role này để thử trên production. Dùng ví dụ để hiểu cách review rules và kiểm tra quyền của bản triển khai thực tế.
+Do not replace chart/Operator-managed RBAC with this Role in production. Use the example to understand rule review and permission verification for your real deployment.
 
-## 7. Xác nhận quyền của đúng ServiceAccount
+## 7. Verifying Permissions of the Exact ServiceAccount
 
-Một lệnh đọc identity của Pod:
+Read command for a Pod's identity:
 
 ```sh
 kubectl -n <AGENT_NS> get pod <POD> \
   -o jsonpath='{.spec.serviceAccountName}'
 ```
 
-Ví dụ phép kiểm tra quyền, dùng account thật thay tên minh họa:
+Permission check example, replacing the illustrative name with the real account:
 
 ```sh
 kubectl auth can-i list pods \
@@ -138,110 +138,110 @@ kubectl auth can-i list pods \
   --as=system:serviceaccount:observability:dd-cluster-agent-lab
 ```
 
-Người thực hiện cần quyền impersonation phù hợp cho phép thử `--as`. Nếu chính việc impersonate bị từ chối, kết quả đó không tự chứng minh ServiceAccount mục tiêu thiếu quyền list Pods. Nếu môi trường dùng bindings theo groups, cần kiểm tra identity/groups trong cách thử.
+The operator running `--as` needs appropriate impersonation permissions. If impersonation itself is denied, that result does not prove the target ServiceAccount lacks `list pods`. If the environment uses group bindings, account for identity/groups in the test.
 
-Kiểm tra đúng verb/resource/scope trong lỗi thực tế. Một kết quả yes cho list Pods không chứng minh watch namespaces, đọc kubelet endpoint hay cập nhật status CR cũng được phép.
+Test the exact verb/resource/scope from the actual error. A `yes` for listing Pods does not prove watching namespaces, reading kubelet endpoints, or updating CR status is allowed too.
 
-Đồng thời thử các quyền không cần có trong phạm vi lab để phát hiện cấp quá rộng. Không tạo/sửa/xóa resources chỉ để chứng minh quyền nếu một phép kiểm tra authorization đã trả lời được câu hỏi.
+Also test permissions that should not exist in lab scope to spot over-granting. Do not create/edit/delete resources solely to test permissions when an authorization query answers the question.
 
-## 8. ServiceAccount token không phải mọi credential
+## 8. ServiceAccount Tokens Are Not Every Credential
 
-Phân biệt:
+Distinguish:
 
-| Credential | Dùng cho |
+| Credential | Used For |
 |---|---|
-| ServiceAccount token | Authentication tới Kubernetes API theo cấu hình |
-| Token Agent ↔ Cluster Agent | Giao tiếp nội bộ thành phần |
-| API key Datadog | Gửi telemetry tới tổ chức/site theo đường triển khai |
-| Integration password/certificate | Kết nối target như database hoặc HTTPS endpoint |
+| ServiceAccount token | Authenticating to the Kubernetes API per config |
+| Agent ↔ Cluster Agent token | Internal component communication |
+| Datadog API key | Sending telemetry to organization/site per deployment path |
+| Integration password/certificate | Connecting to targets like databases or HTTPS endpoints |
 
-Tắt tự động mount ServiceAccount token có thể phù hợp với workload không cần API, nhưng không áp dụng mù quáng cho component cần client Kubernetes nếu chưa có cơ chế token thay thế đúng.
+Disabling automount of ServiceAccount tokens fits workloads needing no API access, yet should not be applied blindly to components needing a Kubernetes client without an alternative token mechanism.
 
-Một Secret được tham chiếu để cấp cấu hình cho Pod không có nghĩa ServiceAccount của Pod cần quyền đọc mọi Secret qua API. Xác định cơ chế cấp và component thực sự thực hiện thao tác.
+A Secret referenced for Pod config does not mean the Pod's ServiceAccount needs API permissions to read all Secrets. Identify the injection mechanism and the component actually reading it.
 
-Không dump token, Secret hoặc environment để điều tra một lỗi quyền. Ghi nguồn tham chiếu, thời hạn/rotation khi cần và thông báo lỗi đã xử lý phù hợp.
+Do not dump tokens, Secrets, or environments while troubleshooting a permission error. Record the reference source, expiration/rotation when relevant, and redacted error messages.
 
-## 9. Security context ở cấp Pod và container
+## 9. Pod-Level and Container-Level Security Contexts
 
-Security context mô tả điều kiện thực thi như UID/GID, một số nhóm, khả năng tăng quyền, capabilities, seccomp hoặc quyền filesystem theo fields được nền tảng hỗ trợ.
+Security contexts describe execution settings such as UID/GID, supplementary groups, privilege escalation, capabilities, seccomp, or filesystem permissions via platform-supported fields.
 
-Pod-level và container-level có phạm vi khác. Khi một setting hợp lệ xuất hiện ở cả hai và có quan hệ override, giá trị container áp dụng cho container đó; không phải mọi field đều có ở cả hai cấp. [Configure a Security Context](https://kubernetes.io/docs/tasks/configure-pod-container/security-context/).
+Pod-level and container-level scopes differ. When a valid setting exists at both levels with override semantics, the container value governs that container; not every field exists at both levels. [Configure a Security Context](https://kubernetes.io/docs/tasks/configure-pod-container/security-context/).
 
-| Field hoặc nhóm | Câu hỏi review |
+| Field or Group | Review Question |
 |---|---|
-| `runAsUser`, `runAsGroup` | Process thật chạy với identity nào? |
-| `supplementalGroups`, `fsGroup` | Group/volume behavior có đáp ứng nguồn cần đọc không? |
-| `runAsNonRoot` | Image và chức năng có thực sự chạy được theo yêu cầu không? |
-| `allowPrivilegeEscalation` | Điều kiện tăng quyền có phù hợp tính năng không? |
-| `capabilities` | Container nào cần khả năng nào, có lý do rõ không? |
-| `readOnlyRootFilesystem` | Những paths nào vẫn cần ghi? |
-| `seccompProfile` và policy khác | Các syscalls/thao tác cần dùng có được hỗ trợ không? |
+| `runAsUser`, `runAsGroup` | Which identity does the real process run under? |
+| `supplementalGroups`, `fsGroup` | Do group/volume behaviors satisfy readable sources? |
+| `runAsNonRoot` | Can the image and features actually run under it? |
+| `allowPrivilegeEscalation` | Are privilege escalation settings compatible with features? |
+| `capabilities` | Which container needs which capability, and why? |
+| `readOnlyRootFilesystem` | Which paths still require writes? |
+| `seccompProfile` and other policies | Are required syscalls/operations permitted? |
 
-Đừng lấy một security context cho application web thông thường áp nguyên vào mọi container Agent. Component đọc host hoặc dùng kernel feature cần thiết kế tương ứng, không phải mọi container cùng nhận một ngoại lệ rộng.
+Do not copy a typical web-app security context verbatim onto every Agent container. Components reading host sources or using kernel features need tailored design rather than giving every container one broad exception.
 
-## 10. Host access là lớp khác RBAC
+## 10. Host Access Is a Separate Layer from RBAC
 
-Node Agent có thể cần hostPath, runtime socket hoặc proc/cgroup view theo feature. Những nguồn đó chịu filesystem permissions, namespaces và chính sách host/runtime.
+The Node Agent may need `hostPath`, runtime sockets, or `proc`/cgroup views depending on features. Those sources are governed by filesystem permissions, namespaces, and host/runtime policies.
 
-Các điểm cần phân biệt:
+Distinguish:
 
 ```text
-Có mount không?
-Source/target có đúng không?
-Mount read-only hay read-write?
-Process có UID/GID phù hợp không?
-Có listener ở socket không?
-Có policy nền tảng chặn thao tác không?
+Does the mount exist?
+Are source and target paths accurate?
+Is the mount read-only or read-write?
+Does the process have the right UID/GID?
+Is a listener active on the socket?
+Is a platform policy blocking the operation?
 ```
 
-`fsGroup` không phải công cụ tự sửa mọi quyền hostPath/socket trên mọi runtime. Kiểm tra loại volume và cơ chế thực thi; không giả định thêm một GID sẽ làm mọi file host đọc được.
+`fsGroup` does not magically fix every `hostPath`/socket permission on every runtime. Verify volume type and enforcement mechanics; do not assume adding a GID makes every host file readable.
 
-Read-only runtime socket mount cũng không biến giao thức runtime API thành API chỉ đọc. Bên có quyền kết nối vẫn chịu khả năng API được cho phép theo kiến trúc đó.
+A read-only runtime socket mount also does not turn the runtime API protocol into a read-only API. Anyone permitted to connect remains bound by whatever API capabilities that architecture exposes.
 
-Nếu chỉ thiếu một file log, đừng mount cả host root hoặc thêm privileged trước khi xác định nguồn và quyền cần thiết.
+If only one log file is missing, do not mount the entire host root or add `privileged` before identifying the actual source and required permissions.
 
-## 11. Read-only root filesystem cần writable paths
+## 11. Read-Only Root Filesystem Needs Writable Paths
 
-Agent có runtime state, sockets và một số nhu cầu cấu hình/chẩn đoán. Bật read-only root filesystem mà không cấp đúng paths ghi có thể làm thành phần không khởi động hoặc không tạo được receiver.
+The Agent uses runtime state, sockets, and certain config/diagnostic paths. Enabling `readOnlyRootFilesystem` without providing required writable paths can prevent components from starting or creating receivers.
 
-Datadog có hướng dẫn ROFS với các vùng như `/etc/datadog-agent`, `/opt/datadog-agent/run`, `/var/run/datadog` cùng paths bổ sung theo nhu cầu. Dùng phương án tương thích thay vì mở ghi toàn host. [Agent with Read-Only Root Filesystem](https://docs.datadoghq.com/containers/guide/readonly-root-filesystem/).
+Datadog documents ROFS using paths such as `/etc/datadog-agent`, `/opt/datadog-agent/run`, `/var/run/datadog`, plus additional paths as needed. Use a compatible layout instead of opening full host writes. [Agent with Read-Only Root Filesystem](https://docs.datadoghq.com/containers/guide/readonly-root-filesystem/).
 
-Tránh bind một thư mục cấu hình rỗng che nội dung image. Kiểm tra checks mặc định, files được khởi tạo và state cần giữ.
+Avoid mounting an empty directory over config paths that masks image contents. Check default checks, initialized files, and retained state.
 
-Nếu dùng memory-backed temporary volume, phần dữ liệu có thể liên quan memory accounting theo nền tảng. Writable storage cũng cần giới hạn và vòng đời; một đường tmp cho phép ghi không có nghĩa được phép tích lũy vô hạn.
+If using memory-backed temporary volumes, stored data may count toward memory accounting depending on platform. Writable storage also needs bounds and lifecycle; a writable tmp path must not accumulate unbounded data.
 
-## 12. Admission policy, privileged và nền tảng managed
+## 12. Admission Policy, Privileged, and Managed Platforms
 
-Pod Security Admission hoặc policy khác có thể từ chối manifest trước khi container chạy. Một cấu hình hợp lệ theo API schema vẫn có thể không được nền tảng cho phép.
+Pod Security Admission or other policies can reject manifests before containers start. A configuration valid under the API schema can still be blocked by platform policy.
 
-Điều tra sự từ chối theo field và lý do cụ thể. Không tắt policy trên toàn cluster chỉ để một bản cài Agent được chấp nhận. Chọn cấu hình được hỗ trợ cho distribution và features cần dùng.
+Investigate rejections by specific field and reason. Do not disable cluster-wide policies just to get an Agent install accepted. Pick configurations supported for your distribution and enabled features.
 
-Datadog có hướng dẫn theo các Kubernetes distributions, gồm những môi trường managed có yêu cầu hoặc hạn chế riêng. [Kubernetes Distributions](https://docs.datadoghq.com/containers/kubernetes/distributions/).
+Datadog provides guidance across Kubernetes distributions, including managed environments with specific requirements or limits. [Kubernetes Distributions](https://docs.datadoghq.com/containers/kubernetes/distributions/).
 
-`privileged: true` không phải cách sửa mọi lỗi thu thập. Nó không tự sửa sai endpoint, API token, package integration hoặc network route. Nếu một feature thật sự cần quyền đặc biệt, ghi component, lý do, phạm vi và bằng chứng thay vì cấp cho toàn Pod hoặc mọi workloads.
+`privileged: true` is not a universal fix for collection failures. It will not repair a wrong endpoint, API token, integration package, or network route. If a feature genuinely needs special privileges, document component, reason, scope, and evidence instead of granting them to the entire Pod or all workloads.
 
-Có thể phải chấp nhận coverage khác ở nền tảng hạn chế host access. Ghi giới hạn đó rõ, không giả lập dữ liệu bằng metadata không đúng.
+Platforms restricting host access may impose different coverage boundaries. Document those limits explicitly instead of faking data with inaccurate metadata.
 
-## 13. Requests và limits là hai quyết định
+## 13. Requests and Limits Are Two Decisions
 
-Requests giúp scheduler đánh giá nhu cầu bố trí tài nguyên; container có thể dùng nhiều hơn request khi điều kiện cho phép. Limits đặt giới hạn theo cơ chế tài nguyên/runtime. CPU có thể bị throttling khi bị giới hạn, còn vượt memory limit có thể dẫn tới OOM kill. [Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/).
+Requests help the scheduler evaluate placement capacity; containers can use more than requests when permitted. Limits enforce ceilings via resource/runtime mechanisms. CPU can be throttled when hitting limits, while exceeding memory limits can trigger OOM kills. [Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/).
 
-Vì vậy:
+Therefore:
 
 ```text
-Request không phải trần sử dụng.
-Limit không phải lượng đã được sử dụng thật.
-Usage thấp hơn request không tự chứng minh request vô ích.
-Usage gần limit cần đọc cùng burst và chất lượng dữ liệu.
+Requests are not usage ceilings.
+Limits are not actual consumption.
+Usage below requests does not prove requests are wasted.
+Usage near limits must be read alongside bursts and data quality.
 ```
 
-Không có một cặp CPU/memory phù hợp mọi Agent. Workload thay đổi theo số containers, checks, logs, traces, tag contexts và các tính năng đang bật.
+No single CPU/memory pair fits every Agent. Workloads vary with container count, checks, logs, traces, tag contexts, and enabled features.
 
-CPU limit cần theo khuyến nghị của từng component và chính sách nền tảng. Một trần quá sát mức trung bình có thể làm burst telemetry bị chậm hoặc mất; không dùng nguyên tắc “mọi component cùng một limit nhỏ” để thay việc đo.
+CPU limits should follow per-component recommendations and platform policy. A ceiling set too close to the average can delay or drop telemetry bursts; do not replace measurement with a "same small limit for every component" rule.
 
-## 14. Đặt tài nguyên đúng container
+## 14. Setting Resources on the Right Container
 
-Ví dụ fragment Helm cho core Agent trên một lab, chỉ để minh họa vị trí cấu hình:
+Lab Helm fragment for the core Agent, illustrating placement only:
 
 ```yaml
 agents:
@@ -256,195 +256,195 @@ agents:
           memory: 768Mi
 ```
 
-Các con số không phải sizing khuyến nghị cho production. Cần thử với workload của bạn, schema chart tương thích và baseline có bằng chứng.
+These numbers are not production sizing recommendations. Test against your workload, matching chart schema, and an evidence-backed baseline.
 
-Operator có vị trí cấu hình khác theo version, chẳng hạn override của `nodeAgent` và container `agent`. Không dán key Helm vào CRD rồi coi đã được nạp.
+The Operator uses different configuration paths per version, such as overrides under `nodeAgent` and container `agent`. Do not paste Helm keys into the CRD and assume they take effect.
 
-Trace Agent, process agent, system-probe hoặc thành phần data plane nếu được triển khai có resource settings riêng. Tăng core Agent memory không tự tăng memory của container đang OOM ở vai trò khác.
+Trace Agent, process agent, system-probe, or data plane components when deployed each carry separate resource settings. Raising core Agent memory does not raise memory for an OOMing container in another role.
 
-Kiểm tra manifest render và Pod spec hiệu lực. LimitRange hoặc cơ chế mutation của nền tảng có thể thêm defaults khác với fragment bạn viết.
+Inspect rendered manifests and effective Pod specs. `LimitRange` or platform mutating webhooks may inject defaults differing from the fragment you wrote.
 
-## 15. Tính ngân sách ở cấp node và cluster
+## 15. Budgeting at Node and Cluster Scale
 
-Giả sử chỉ core Agent có request 200m CPU và 256Mi memory trên 80 node đủ điều kiện:
+Suppose only the core Agent requests 200m CPU and 256Mi memory across 80 eligible nodes:
 
 ```text
-CPU requests: 80 × 0,2 = 16 core
+CPU requests: 80 × 0.2 = 16 cores
 Memory requests: 80 × 256Mi = 20Gi
 ```
 
-Đây là tổng requests của phần được giả định, không phải CPU/RAM đang dùng thật và chưa gồm containers khác, Cluster Agent, runners, init/Pod overhead hoặc cơ chế Pod-level resources nếu có.
+This sums only the assumed component's requests, not real CPU/RAM usage, and excludes sibling containers, Cluster Agent, runners, init/Pod overhead, or Pod-level resource settings if any.
 
-Một node nhỏ có thể chịu tỷ lệ overhead khác node lớn. Nếu fleet có nhiều loại node, cần policy hoặc cấu hình theo nhóm được hệ thống triển khai hỗ trợ.
+Small nodes experience different overhead ratios than large nodes. In heterogeneous fleets, use policies or per-node-group configs supported by your deployment system.
 
-Requests quá lớn có thể làm Agent Pending trên node cần quan sát. Requests quá thấp có thể làm việc bố trí và cạnh tranh tài nguyên không phản ánh nhu cầu thực. Cả hai đều cần dữ liệu cùng mục tiêu coverage.
+Oversized requests can leave Agents Pending on nodes needing observation. Undersized requests can cause poor placement and resource contention misaligned with real needs. Both require data alongside coverage goals.
 
-Không chỉ tối ưu tổng cluster rồi bỏ qua node bị thiếu Agent. Quan sát node-local cần đúng phạm vi node đủ điều kiện, kể cả khi workload quan trọng chuyển tới đó.
+Do not optimize cluster totals while ignoring nodes missing an Agent. Node-local observation needs full coverage across eligible nodes, especially when critical workloads land on them.
 
-## 16. CPU throttling và độ trễ telemetry
+## 16. CPU Throttling and Telemetry Latency
 
-Agent có thể tiếp tục Running khi bị CPU throttling, nhưng xử lý chậm hơn. Các dấu hiệu cần đối chiếu:
+The Agent can remain `Running` while CPU-throttled, yet process work more slowly. Cross-check:
 
-- CPU usage cùng quota/limit và throttling theo metric phù hợp.
-- Check duration, check chạy trễ hoặc lỗi timeout.
-- Queue/backlog, độ trễ logs/traces và export errors.
-- Tốc độ dữ liệu vào cùng số tag contexts.
-- Node có contention với workload khác không.
+- CPU usage against quota/limit and throttling metrics.
+- Check duration, delayed checks, or timeout errors.
+- Queues/backlogs, log/trace latency, and export errors.
+- Inbound data rate and active tag contexts.
+- Node contention with co-located workloads.
 
-Không đổi throttled time trực tiếp thành phần trăm request người dùng bị ảnh hưởng. Nó là số đo ở phạm vi CPU/cgroup, cần đọc đơn vị và dạng dữ liệu.
+Do not convert throttled time directly into a percentage of affected user requests. It is a CPU/cgroup measurement; inspect its units and metric type.
 
-Nếu tăng CPU limit có tác động tốt, vẫn cần xác nhận không chỉ vì traffic giảm hoặc check bị loại. Đánh giá throughput telemetry, độ đầy đủ dữ liệu và tài nguyên node.
+If raising CPU limits improves things, still confirm it wasn't merely lower traffic or dropped checks. Evaluate telemetry throughput, completeness, and node resources.
 
-Có thể giảm công việc dư bằng sửa nguồn thu trùng, interval không cần thiết hoặc dimensions quá rộng. Giảm dữ liệu phải đi cùng việc nêu khả năng quan sát bị thay đổi, không chỉ làm biểu đồ CPU thấp hơn.
+Redundant work can be reduced by fixing duplicate collection, unnecessary intervals, or overly broad dimensions. Cutting data must explicitly note changes to observability coverage rather than simply making CPU graphs look lower.
 
-## 17. Memory, OOM và eviction
+## 17. Memory, OOM, and Eviction
 
-OOMKilled, eviction và lỗi nội bộ do thiếu bộ nhớ không phải cùng một sự kiện. Cần xem lý do termination, node pressure và metric phạm vi container/process.
+`OOMKilled`, eviction, and internal out-of-memory errors are not the same event. Inspect termination reasons, node pressure, and container/process-scoped metrics.
 
-Một container restart làm memory giảm không chứng minh đã hết vấn đề. Dữ liệu có thể thiếu trong khoảng restart và một số counters reset.
+A container restart dropping memory back down does not prove the problem is gone. Data can be lost across the restart gap and counters reset.
 
-Khi memory tăng, hỏi:
+When memory climbs, ask:
 
 ```text
-Traffic/log volume hoặc cardinality có tăng không?
-Queue đang giữ dữ liệu do backend/network chậm không?
-Có checks/contexts tăng theo rollout hoặc endpoints không?
-Component nào thực sự dùng memory?
-Usage/working set/RSS/heap có cùng định nghĩa không?
-Có version hoặc feature mới không?
+Did traffic/log volume or cardinality increase?
+Are queues holding data because backend/network slowed down?
+Did checks/contexts grow with rollouts or endpoints?
+Which component is actually consuming memory?
+Do usage/working set/RSS/heap share the same definition?
+Was a new version or feature introduced?
 ```
 
-Không mặc định mọi tăng memory là leak. Buffer và contexts có vòng đời, runtime cũng có thể giữ vùng nhớ. Nhưng xu hướng không ổn định dưới cùng workload cần được điều tra, không chỉ nâng limit mãi.
+Do not assume every memory increase is a leak. Buffers and contexts have lifecycles, and runtimes retain arenas. Still, unstable trends under constant load require investigation rather than endlessly raising limits.
 
-CPU/memory còn cần headroom cho burst và startup. Đọc peak cùng thời gian, tránh sizing chỉ theo average trong một khoảng vắng tải.
+CPU/memory also need headroom for bursts and startup. Inspect peaks over time; avoid sizing solely from quiet-period averages.
 
-## 18. Giới hạn Kubernetes và limiter nội bộ
+## 18. Kubernetes Limits and Internal Limiters
 
-Agent có thể có cơ chế bảo vệ hoặc rate limiting ở component, ngoài cgroup limits của Kubernetes. Traces hoặc dữ liệu có thể bị từ chối trước khi container chạm limit, tùy cấu hình.
+The Agent may enforce internal component protection or rate limiting beyond Kubernetes cgroup limits. Traces or payloads can be rejected before the container touches its limit, depending on config.
 
-Datadog có hướng dẫn riêng cho giới hạn tài nguyên của Trace Agent và hành vi nhận payload. Cần biết cơ chế nào đang có hiệu lực thay vì chỉ tăng Kubernetes limit. [Agent Rate Limits](https://docs.datadoghq.com/tracing/troubleshooting/agent_rate_limits/).
+Datadog documents Trace Agent resource limits and payload intake behavior separately. Know which mechanism is active instead of only raising Kubernetes limits. [Agent Rate Limits](https://docs.datadoghq.com/tracing/troubleshooting/agent_rate_limits/).
 
-Không vô hiệu hóa limiter nội bộ hàng loạt chỉ vì có một ví dụ cho phép orchestrator quản lý giới hạn. Chọn theo kiến trúc, component/version và cách xử lý khi tải vượt năng lực.
+Do not blindly disable internal limiters just because an example lets the orchestrator manage limits. Decide based on architecture, component/version, and overload behavior.
 
-Nếu bật Agent Data Plane hoặc chuyển một chức năng sang component riêng, CPU/memory có thể chuyển nơi sử dụng. Sizing core Agent cũ không tự đại diện tổng mới. [Agent Data Plane](https://docs.datadoghq.com/agent/configuration/agent-data-plane/).
+Enabling Agent Data Plane or offloading functions to separate components shifts where CPU/memory is consumed. Old core Agent sizing does not automatically represent the new total. [Agent Data Plane](https://docs.datadoghq.com/agent/configuration/agent-data-plane/).
 
-Đọc chất lượng dữ liệu: container chưa OOM không có nghĩa không drop; payload được chấp nhận cũng chưa bảo đảm toàn bộ đã tới nơi truy vấn.
+Check data quality: a container that has not OOMed may still drop payloads; accepted payloads still must be verified at query time.
 
-## 19. Coverage và sức khỏe bộ thu
+## 19. Collector Coverage and Health
 
-Theo dõi Agent như một workload cần vận hành:
+Monitor the Agent as an operational workload:
 
-| Góc nhìn | Bằng chứng cần có |
+| Perspective | Required Evidence |
 |---|---|
-| Coverage | Các node/workloads dự kiến có bộ thu đúng vai trò |
-| Kubernetes lifecycle | Ready, restarts, Pending, termination và scheduling events |
-| Component health | API connectivity, checks, receiver và exporter |
-| Resource | CPU, memory, ephemeral storage nếu liên quan, limits và pressure |
-| Data freshness | Khoảng trễ và tín hiệu missing ở backend |
-| Data completeness | Samples/requests/logs biết trước có được nhận theo phạm vi không |
+| Coverage | Expected nodes/workloads have collectors in the right roles |
+| Kubernetes lifecycle | Ready, restarts, Pending, terminations, and scheduling events |
+| Component health | API connectivity, checks, receivers, and exporters |
+| Resources | CPU, memory, ephemeral storage if relevant, limits, and pressure |
+| Data freshness | Latency and missing-data signals at backend |
+| Data completeness | Known test samples/requests/logs arrive within scope |
 
-Agent bị sự cố gửi có thể không tự báo đầy đủ tình trạng qua chính đường bị hỏng. Kết hợp dữ liệu Kubernetes và kiểm tra no-data/freshness từ phía nhận.
+An Agent suffering submission failures may be unable to report full health across the broken path. Combine Kubernetes status with receiver-side no-data/freshness checks.
 
-Không xem missing data như zero theo mặc định. Một node mất metrics khác node có usage bằng zero. Pod Agent biến mất do rollout cũng cần phân biệt với coverage gap ngoài dự kiến.
+Do not treat missing data as zero by default. A node missing metrics differs from a node at zero usage. Agent Pods vanishing during rollouts must also be distinguished from unintended coverage gaps.
 
-## 20. Quy trình thay đổi có phạm vi
+## 20. Scoped Change Workflow
 
-Một thay đổi quyền hoặc resources nên có một câu hỏi rõ:
+A permission or resource change should start with a clear question:
 
-1. Ghi component, error hoặc dấu hiệu tài nguyên cụ thể.
-2. Đối chiếu feature/version và nguồn quản lý chart/Operator.
-3. Xem manifest render cùng sự khác biệt dự kiến.
-4. Kiểm tra trên lab hoặc nhóm phù hợp theo quy trình vận hành.
-5. Xác nhận chức năng cần có hoạt động và quyền không cần chưa được mở.
-6. Theo dõi dữ liệu, tài nguyên và lifecycle qua cửa sổ đại diện.
-7. Mở rộng theo bằng chứng hoặc quay lại nếu không đạt.
+1. Record the specific component, error, or resource symptom.
+2. Check feature/version and chart/Operator management source.
+3. Inspect rendered manifests and expected diffs.
+4. Test in a lab or suitable canary group per operational process.
+5. Confirm required functions work and unneeded permissions remain closed.
+6. Monitor data, resources, and lifecycle over a representative window.
+7. Expand based on evidence or revert if criteria fail.
 
-Đừng thay RBAC, UID, mounts, image và limits cùng lúc rồi chỉ ghi “Agent đã chạy”. Cách đó khó xác định điều gì thật sự sửa vấn đề và phần quyền nào còn dư.
+Do not change RBAC, UID, mounts, image, and limits together and only write "Agent is running." That obscures what actually fixed the issue and which extra permissions remain.
 
-Một lần nâng chart/Agent có thể thay component mặc định, permissions hoặc resources. Review bản render mới, không chỉ diff vài values do bạn trực tiếp viết.
+A chart/Agent upgrade can alter default components, permissions, or resources. Review the newly rendered output rather than diffing only the few values you wrote directly.
 
-## 21. Các tình huống chẩn đoán
+## 21. Troubleshooting Scenarios
 
-| Hiện tượng | Lớp cần kiểm tra |
+| Symptom | Layer to Check |
 |---|---|
-| Forbidden khi đọc resource | ServiceAccount thực tế, verb/resource/subresource và binding |
-| Unauthorized hoặc token lỗi | Authentication, token source/rotation và endpoint |
-| Permission denied ở log/socket | Mount, UID/GID, thư mục cha, policy host/runtime |
-| Pod bị admission từ chối | Pod security policy/field và điều kiện nền tảng |
-| Agent Pending | Requests, capacity, selectors, taints/tolerations và policy |
-| Một container OOM, containers khác khỏe | Resources cùng workload của đúng container |
-| CPU không cao nhưng telemetry bị drop | Limiter nội bộ, network/export hoặc backlog |
-| Metadata thiếu nhưng usage có | API/Cluster Agent path có thể khác nguồn usage |
-| Không OOM nhưng dữ liệu trễ | CPU throttling, check load, queues và xuất dữ liệu |
-| Sau hardening thiếu vài checks | Writable paths, capability/volume requirements và config bị che |
-| Nâng resources không cải thiện | Bottleneck có thể là target, credentials hoặc đường mạng |
-| Quyền đã thu hẹp nhưng vẫn quá rộng | Các bindings khác còn cộng dồn quyền |
+| `Forbidden` reading resources | Actual ServiceAccount, verb/resource/subresource, and bindings |
+| `Unauthorized` or token errors | Authentication, token source/rotation, and endpoint |
+| `Permission denied` on logs/sockets | Mounts, UID/GID, parent directories, host/runtime policy |
+| Pod rejected by admission | Pod security policy/fields and platform rules |
+| Agent Pending | Requests, capacity, selectors, taints/tolerations, and policies |
+| One container OOMs while siblings stay healthy | Resources and workload of that exact container |
+| Low CPU yet telemetry dropped | Internal limiters, network/export, or backlogs |
+| Metadata missing while usage arrives | API/Cluster Agent path may differ from usage source |
+| No OOM yet delayed data | CPU throttling, check load, queues, and export |
+| Checks missing after hardening | Writable paths, capability/volume requirements, and masked configs |
+| Raising resources yields no improvement | Bottleneck may be target, credentials, or network path |
+| Narrowed Role yet access stays overly broad | Other bindings still granting additive permissions |
 
-Một lỗi thuộc lớp này không tự cho phép sửa lớp khác bằng quyền lớn hơn. Chọn bằng chứng phân biệt trước khi thay đổi.
+An error in one layer never justifies widening another layer with excessive permissions. Gather discriminating evidence before changing configs.
 
-## 22. Bài thực hành và mẫu ghi nhận
+## 22. Practice Exercise and Recording Template
 
-Dùng cluster lab, dữ liệu giả và bản cài Agent đã có nguồn quản lý rõ:
+Use a lab cluster, mock data, and an Agent install with a clear management source:
 
-1. Ghi node Agent, Cluster Agent, runner/component phụ cùng ServiceAccounts.
-2. Chọn một feature nhỏ và liệt kê API/host access nó cần theo bản cài.
-3. Dùng phép kiểm tra authorization đọc để xác nhận quyền cụ thể; không thực hiện thao tác phá hủy để thử quyền.
-4. Xác nhận mounts/security context hiệu lực cùng nguồn dữ liệu.
-5. Ghi requests/limits của từng container, so với usage và data freshness dưới tải nhỏ.
-6. Nếu điều chỉnh một setting lab, giữ các điều kiện khác rõ ràng và đánh giá kết quả.
-7. Kiểm tra cả case cần hoạt động và quyền không cần cấp.
-8. Ghi giới hạn phép thử, hoàn nguyên phần lab không còn dùng theo quy trình quản lý.
+1. List node Agent, Cluster Agent, runner/auxiliary components, and their ServiceAccounts.
+2. Pick one small feature and list the API/host access it requires per your install.
+3. Use read-only authorization checks to confirm specific permissions; do not run destructive actions to test permissions.
+4. Confirm effective mounts/security context and data sources.
+5. Record per-container requests/limits against usage and data freshness under light load.
+6. If adjusting a lab setting, keep other variables explicit and evaluate outcomes.
+7. Test both what should work and permissions that must stay denied.
+8. Document exercise limits and revert unused lab edits via the management workflow.
 
-Không cần cố gây OOM, cạn node hoặc bật privileged để bài học có ý nghĩa. Mục tiêu là hiểu bằng chứng và phạm vi cấu hình.
+You do not need to trigger OOMs, exhaust nodes, or enable `privileged` to make the exercise meaningful. The goal is understanding evidence and configuration scope.
 
-Mẫu ghi nhận:
+Recording template:
 
 ```text
-Cluster/distribution và versions:
-Feature và tiêu chí dữ liệu:
+Cluster/distribution and versions:
+Feature and data criteria:
 Component/container:
 ServiceAccount:
-Nguồn chart/Operator/config:
+Chart/Operator/config source:
 
 RBAC:
 API group/resource/subresource/verb/scope:
 Binding sources:
-Phép can-i và identity thử:
-Quyền không cần cấp đã kiểm tra:
+can-i test and tested identity:
+Denied excess permissions verified:
 
 Runtime access:
 Pod/container security context:
 UID/GID/groups:
-Mount/namespace/capability cần:
-Writable paths và policy nền tảng:
+Required mounts/namespaces/capabilities:
+Writable paths and platform policies:
 
 Resources:
-Requests/limits từng container:
-Workload và burst đại diện:
+Per-container requests/limits:
+Representative workload and bursts:
 CPU/throttling/memory/restarts:
 Queues/drops/freshness:
-Ngân sách node/cluster:
+Node/cluster budget:
 
-Kết quả:
-Thay đổi và bằng chứng:
-Coverage sau rollout:
-Đánh đổi/giới hạn:
-Cách quay lại và người sở hữu:
+Outcome:
+Change and evidence:
+Coverage after rollout:
+Trade-offs/limitations:
+Rollback path and owner:
 ```
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-1. RBAC khác filesystem/socket permissions ở đâu?
-2. Role hẹp có tự thu hồi quyền từ một ClusterRoleBinding rộng không?
-3. Vì sao cần biết ServiceAccount thực tế thay vì chỉ nhìn tên Deployment Agent?
-4. Lệnh `can-i --as` bị từ chối impersonation có chứng minh account mục tiêu thiếu quyền không?
-5. API key Datadog, ServiceAccount token và token Cluster Agent có cùng vai trò không?
-6. Vì sao không thể áp một security context application thông thường cho mọi container Agent?
-7. `readOnlyRootFilesystem` cần phối hợp writable paths như thế nào?
-8. CPU/memory request có phải trần sử dụng không?
-9. Tăng core Agent memory có tự sửa OOM của Trace Agent container không?
-10. Vì sao container không OOM chưa chứng minh telemetry không bị drop?
-11. Nếu CPU giảm sau rollout nhưng logs bị lọc bớt, có thể kết luận Agent đã hiệu quả hơn không?
-12. Những bằng chứng nào giúp xác nhận thay đổi vừa đủ quyền, đủ tài nguyên và vẫn đủ dữ liệu?
+1. How does RBAC differ from filesystem/socket permissions?
+2. Does a narrow Role revoke permissions granted by a broad ClusterRoleBinding?
+3. Why must you check the actual ServiceAccount instead of assuming from the Agent Deployment name?
+4. Does a `can-i --as` command denied for impersonation prove the target account lacks permissions?
+5. Do the Datadog API key, ServiceAccount token, and Cluster Agent token serve the same role?
+6. Why cannot a standard application security context be copied verbatim onto every Agent container?
+7. How does `readOnlyRootFilesystem` coordinate with writable paths?
+8. Are CPU/memory requests usage ceilings?
+9. Does raising core Agent memory automatically fix OOMs in the Trace Agent container?
+10. Why does a container not OOMing fail to prove telemetry isn't being dropped?
+11. If CPU drops after a rollout while logs are filtered more aggressively, can you conclude the Agent became more efficient?
+12. Which pieces of evidence confirm a change has just enough permissions, sufficient resources, and complete data?
 
-Hãy gắn từng quyền với thao tác, từng security setting với nguồn cần truy cập và từng resource budget với workload đo được. Khi ba lớp được kiểm chứng riêng rồi nối lại, Datadog Agent có thể quan sát Kubernetes ổn định mà cấu hình vẫn có phạm vi rõ và dễ điều tra.
+Tie every permission to an operation, every security setting to a required source, and every resource budget to measurable workload demand. When the three layers are verified independently and then connected, the Datadog Agent can observe Kubernetes reliably with clear scope and straightforward troubleshooting.

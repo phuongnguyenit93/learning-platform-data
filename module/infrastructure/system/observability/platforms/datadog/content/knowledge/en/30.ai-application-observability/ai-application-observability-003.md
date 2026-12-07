@@ -1,24 +1,24 @@
-# Tracing lời gọi model, tool, retrieval và chuỗi xử lý
+# Tracing Model Calls, Tools, Retrieval, and Processing Chains
 
-Một câu trả lời AI chậm có thể đến từ model, vector search, API công cụ, hàng đợi hoặc một vòng retry mà người dùng không nhìn thấy. Nếu chỉ ghi tổng thời gian HTTP request, đội vận hành khó biết phải tối ưu thành phần nào. Nếu chỉ trace model call, những phần còn lại của hành trình vẫn nằm ngoài bằng chứng.
+A slow AI answer can originate from the model, vector search, a tool API, a queue, or a retry loop invisible to the user. Recording only total HTTP request duration leaves operations teams guessing which component to optimize. Tracing only the model call leaves the rest of the journey without evidence.
 
-Tracing ứng dụng AI cần biểu diễn các bước thực thi có quan hệ với nhau: yêu cầu đầu vào, orchestration, retrieval, lời gọi model, quyết định dùng tool, lần chạy tool và câu trả lời cuối. Mỗi span cần có ranh giới, loại thao tác và dữ liệu đủ để giải thích điều đã xảy ra.
+AI application tracing must represent related execution steps: incoming request, orchestration, retrieval, model calls, tool decisions, tool runs, and the final answer. Every span needs clear boundaries, an operation kind, and enough data to explain what occurred.
 
-Tài liệu Datadog hiện dùng tên Agent Observability cho khả năng quan sát các ứng dụng LLM; các SDK và đường tài liệu vẫn có định danh như `llmobs`. Một trace có thể đại diện inference riêng, workflow cố định hoặc hoạt động agent. [Agent Observability overview](https://docs.datadoghq.com/llm_observability/).
+Datadog documentation currently uses the name Agent Observability for observing LLM applications; SDKs and documentation paths still use identifiers such as `llmobs`. A trace can represent standalone inference, a fixed workflow, or agent activity. [Agent Observability overview](https://docs.datadoghq.com/llm_observability/).
 
-## 1. Bắt đầu từ một lượt xử lý có đầu và cuối rõ ràng
+## 1. Start From a Processing Turn with Clear Start and End
 
-Ví dụ ứng dụng hỗ trợ vận hành nhận câu hỏi lab: “Dịch vụ demo có đang bảo trì không?”. Luồng có thể:
+Suppose an operations support app receives a lab question: "Is the demo service under maintenance?". The flow might:
 
-1. Chuẩn hóa input đã được phép xử lý.
-2. Tìm tài liệu chính sách trong kho tri thức.
-3. Gọi model với câu hỏi và context.
-4. Nhận yêu cầu dùng tool kiểm tra trạng thái dịch vụ demo.
-5. Thực thi tool với quyền và tham số đã kiểm tra.
-6. Gọi model lần nữa để tổng hợp câu trả lời.
-7. Trả kết quả về ứng dụng gọi.
+1. Normalize permitted input.
+2. Search policy documents in the knowledge base.
+3. Call the model with the question and context.
+4. Receive a request to use the demo service status tool.
+5. Execute the tool with checked permissions and arguments.
+6. Call the model again to synthesize the answer.
+7. Return the result to the caller.
 
-Trace cho lượt này phải giúp trả lời: bước nào lâu, có bước nào lỗi, model nào được gọi mấy lần và retrieval/tool output nào liên quan tới kết quả. Đây là các thao tác quan sát được của hệ thống, không phải bản ghi mọi suy nghĩ nội bộ của model.
+The trace for this turn should answer: which step was slow, did any step fail, which model was called how many times, and which retrieval/tool outputs shaped the result. These are observable system operations, not a transcript of every internal thought inside the model.
 
 ```text
 answer_request                       workflow
@@ -29,112 +29,112 @@ answer_request                       workflow
 └── compose_answer                  llm
 ```
 
-Cây trên là thiết kế minh họa. Trong ứng dụng agent chọn bước động, root có thể là agent span và có các vòng hoặc workflow con khác. Tên span phải phản ánh thao tác ổn định, không ghép toàn bộ câu hỏi hoặc user ID vào tên.
+The tree above is an illustrative design. In an agent application selecting steps dynamically, the root may be an agent span containing loops or child workflows. Span names should reflect stable operations rather than embedding the full question or user ID.
 
-### Phân biệt lượt xử lý, session và request ID
+### Distinguishing Turn, Session, and Request ID
 
-| Định danh | Vai trò |
+| Identifier | Role |
 |---|---|
-| Trace/span context | Nối các thao tác có quan hệ thực thi |
-| Business request ID | Tra cứu cùng một yêu cầu qua ứng dụng, logs hoặc hệ thống nghiệp vụ |
-| Session ID | Nhóm nhiều lượt trong một phiên hội thoại nếu cần |
-| Application/service/version | Xác định ứng dụng, dịch vụ và bản phát hành tạo dữ liệu |
+| Trace/span context | Links operations with execution relationships |
+| Business request ID | Looks up the same request across app, logs, or business systems |
+| Session ID | Groups multiple turns in a conversation when needed |
+| Application/service/version | Identifies the app, service, and release producing data |
 
-Một session có thể chứa nhiều traces của nhiều lượt. Hai spans có cùng request ID do bạn gắn không tự trở thành cha–con. Không tự tạo trace IDs bằng cách sao chép user/session ID; dùng cơ chế context của tracing SDK.
+One session can contain multiple traces across multiple turns. Two spans sharing an attached request ID do not automatically become parent and child. Do not synthesize trace IDs by copying user/session IDs; use the tracing SDK's context mechanism.
 
-## 2. Chọn span kind theo thao tác thực sự
+## 2. Choose Span Kind Based on Actual Operation
 
-Datadog cung cấp các kinds để mô tả workflow, agent, model và những bước hỗ trợ. [Span kinds](https://docs.datadoghq.com/llm_observability/quickstart/terms/).
+Datadog provides kinds to describe workflows, agents, models, and supporting steps. [Span kinds](https://docs.datadoghq.com/llm_observability/quickstart/terms/).
 
-| Kind | Dùng cho | Thông tin nên quan sát |
+| Kind | Used for | Information worth observing |
 |---|---|---|
-| `workflow` | Một chuỗi bước được orchestration theo cấu trúc xác định | Input/output tổng thể và kết quả luồng |
-| `agent` | Chuỗi thao tác do model/agent quyết định động | Các quyết định, vòng thực thi và bước con quan sát được |
-| `llm` | Một lần gọi inference | Model/provider, messages được phép ghi, usage, latency, error |
-| `retrieval` | Lấy dữ liệu từ nguồn tri thức | Query phù hợp, documents/ranking và nguồn dữ liệu |
-| `embedding` | Tạo vector biểu diễn | Model embedding và thông tin về input/output cần thiết |
-| `tool` | Thực thi chương trình hoặc gọi dịch vụ/công cụ | Tool name, arguments đã kiểm soát, outcome |
-| `task` | Bước xử lý cục bộ hỗ trợ luồng | Chuẩn hóa, định dạng hoặc kiểm tra dữ liệu |
+| `workflow` | A sequence of steps orchestrated in a deterministic structure | Overall input/output and flow outcome |
+| `agent` | Sequence of actions dynamically decided by a model/agent | Decisions, execution loops, and observable child steps |
+| `llm` | One inference call | Model/provider, permitted messages, usage, latency, error |
+| `retrieval` | Fetching data from a knowledge source | Permitted query, documents/ranking, and data source |
+| `embedding` | Generating vector representations | Embedding model and necessary input/output info |
+| `tool` | Executing code or calling a service/tool | Tool name, validated arguments, outcome |
+| `task` | Local processing step supporting the flow | Data normalization, formatting, or validation |
 
-Không tạo một `llm` span cho mọi hàm chỉ vì chúng nằm trong ứng dụng AI. Vector search và model generation là hai hoạt động khác nhau. Một bước format câu trả lời cục bộ cũng không nên được tính như một inference.
+Do not create an `llm` span for every function merely because it sits in an AI application. Vector search and model generation are distinct activities. A local answer-formatting step should not be counted as an inference either.
 
-### Model yêu cầu tool và tool thực thi là hai sự kiện
+### Model Requesting a Tool vs. Tool Execution Are Two Events
 
-Lần model trả về `tool_call` cho biết nó yêu cầu dùng một công cụ. Tool span cần bao quanh phần code thực sự thực thi yêu cầu đó. Có thể model đề xuất tool nhưng dispatcher từ chối, bị hủy hoặc chưa chạy; thiếu tool span trong trường hợp này không luôn là lỗi instrumentation.
+When the model returns a `tool_call`, it indicates a request to use a tool. The tool span should wrap the code that actually executes that request. A model may propose a tool that the dispatcher rejects, cancels, or never runs; a missing tool span in that case is not necessarily an instrumentation bug.
 
-Ví dụ:
+Example:
 
 ```text
-LLM output: yêu cầu read_service_status cho service demo
-Dispatcher: kiểm tra tool name và quyền/tham số
-Tool execution: gọi status API trong phạm vi cho phép
-LLM input tiếp theo: nhận tool result để tổng hợp
+LLM output: requests read_service_status for demo service
+Dispatcher: verifies tool name and permissions/arguments
+Tool execution: calls status API within permitted scope
+Next LLM input: receives tool result for synthesis
 ```
 
-Giữ tool-call identifier nếu ứng dụng/provider cung cấp và chính sách cho phép, để đối chiếu yêu cầu với kết quả. Định danh đó hỗ trợ correlation; parent context vẫn là cơ chế biểu diễn cây thực thi.
+Preserve the tool-call identifier if provided by the app/provider and allowed by policy so requests can be matched to results. That identifier aids correlation; parent context remains the mechanism representing the execution tree.
 
-### Retrieval không chỉ là một HTTP call
+### Retrieval Is More Than an HTTP Call
 
-Ở lớp APM, vector database có thể là một request HTTP/database. Ở lớp AI, cần biết nó là retrieval nào, trả context gì theo chính sách và context đó được dùng ở lượt model nào.
+At the APM layer, a vector database may appear as an HTTP/database request. At the AI layer, you need to know which retrieval it was, what policy-permitted context it returned, and which model turn used that context.
 
-Nên phân biệt query embedding, search, rerank và prompt assembly khi các bước này tồn tại và đủ quan trọng. Không gộp tất cả vào tên `LLM request`, vì điều đó làm mất khả năng giải thích bottleneck trước inference.
+Distinguish query embedding, search, reranking, and prompt assembly when those steps exist and matter. Do not lump them all under `LLM request`, as that hides bottlenecks before inference.
 
-## 3. Xác định ranh giới và hợp đồng dữ liệu của từng span
+## 3. Define Boundaries and Data Contracts for Each Span
 
-Trước khi thêm decorators hoặc wrappers, viết một bản đồ ngắn:
+Before adding decorators or wrappers, write a brief map:
 
-| Operation | Bắt đầu | Kết thúc | Outcome |
+| Operation | Start | End | Outcome |
 |---|---|---|---|
-| Root workflow | Nhận input hợp lệ của lượt | Trả kết quả hoặc kết thúc lỗi/hủy | Success, failure hoặc trạng thái app đã định nghĩa |
-| Retrieval | Trước truy vấn nguồn tri thức | Có kết quả hoặc lỗi truy xuất | Tập context được phép quan sát |
-| LLM inference | Trước gửi request model | Hoàn tất response/stream hoặc lỗi/hủy | Model output và usage thực có |
-| Tool execution | Sau khi yêu cầu được chấp thuận để thực thi | Tool trả kết quả hoặc thất bại | Kết quả và lỗi đã phân loại |
-| Local task | Trước xử lý cục bộ | Có output hoặc exception | Chuyển đổi/kiểm tra tương ứng |
+| Root workflow | Receives valid turn input | Returns result or ends in error/cancel | Success, failure, or app-defined status |
+| Retrieval | Before querying knowledge source | Receives results or retrieval error | Permitted context set |
+| LLM inference | Before sending model request | Completes response/stream or errors/cancels | Model output and actual usage |
+| Tool execution | After request is approved to run | Tool returns result or fails | Classified result and error |
+| Local task | Before local processing | Produces output or exception | Corresponding transformation/check |
 
-Ghi các trường hữu ích theo phạm vi:
+Record useful fields per scope:
 
 ```text
-Ứng dụng: ml_app, service, env, version
-Luồng: operation ổn định, loại hành trình, prompt/index/tool version nếu có
-Model: tên model/provider thực tế, tham số được phép ghi, usage hiện có
-Retrieval: index/version, top-k, số kết quả, document IDs đã được phép
-Tool: tên, attempt, trạng thái, lớp lỗi và thời gian
-Correlation: trace context và request/session IDs được quản lý phù hợp
+Application: ml_app, service, env, version
+Flow: stable operation, journey type, prompt/index/tool versions if applicable
+Model: actual model/provider name, permitted parameters, available usage
+Retrieval: index/version, top-k, result count, permitted document IDs
+Tool: name, attempt, status, error class, and duration
+Correlation: trace context and properly governed request/session IDs
 ```
 
-Đây là gợi ý thiết kế metadata, không phải mọi key đều là field tự động hay tag có sẵn trong Datadog metrics. Tên keys tùy biến cần được quy ước và kiểm tra trên dữ liệu đã gửi.
+These are metadata design suggestions; not every key is an automatic field or built-in Datadog metric tag. Custom key names should be standardized and verified in ingested data.
 
-### Tránh sao chép payload không cần thiết
+### Avoid Unnecessary Payload Duplication
 
-Raw prompts, documents và tool arguments có thể chứa dữ liệu nhạy cảm. Quyết định ghi gì trước khi bật auto instrumentation; metadata và document IDs đôi khi đã đủ cho câu hỏi điều tra.
+Raw prompts, documents, and tool arguments can contain sensitive data. Decide what to record before enabling auto-instrumentation; metadata and document IDs are sometimes enough for investigative questions.
 
-Datadog hỗ trợ span processors để sửa, che hoặc loại bỏ dữ liệu trước khi gửi. Cần kiểm chứng policy ở cả spans manual lẫn tự động và ở cả error messages/tool results. [Agent Observability data governance](https://docs.datadoghq.com/llm_observability/data_governance/).
+Datadog supports span processors to modify, mask, or drop data before sending. Verify policies on both manual and automatic spans as well as error messages/tool results. [Agent Observability data governance](https://docs.datadoghq.com/llm_observability/data_governance/).
 
-Việc che dữ liệu trong telemetry không tự thay đổi payload ứng dụng đã gửi tới model/tool. Đó là các luồng dữ liệu khác nhau và phải được quản lý theo thiết kế của ứng dụng.
+Redacting telemetry data does not alter the application payload sent to models/tools. Those are separate data flows and must be governed according to application design.
 
-## 4. Kết hợp tự động và thủ công có chủ đích
+## 4. Combine Automatic and Manual Tracing Deliberately
 
-Automatic instrumentation giúp thu các providers/frameworks được hỗ trợ; thao tác custom dùng SDK, hoặc đường OpenTelemetry/HTTP API phù hợp. Phạm vi hỗ trợ phụ thuộc ngôn ngữ, library và phiên bản. [Instrumentation approaches](https://docs.datadoghq.com/llm_observability/instrument/).
+Automatic instrumentation captures supported providers/frameworks; custom operations use the SDK or an appropriate OpenTelemetry/HTTP API path. Coverage depends on language, library, and version. [Instrumentation approaches](https://docs.datadoghq.com/llm_observability/instrument/).
 
-Một kế hoạch triển khai thường là:
+A typical rollout plan:
 
-1. Xác định phiên bản SDK, framework, provider client và đường export.
-2. Khởi tạo instrumentation sớm theo hướng dẫn ngôn ngữ, trước các imports cần patch.
-3. Kiểm tra các inference/framework operations đã được tự động trace.
-4. Thêm root workflow/agent và những retrieval/tool/task custom còn thiếu.
-5. Ghi thử dữ liệu lab để kiểm tra cây spans và payload policy.
+1. Identify SDK, framework, provider client versions, and export path.
+2. Initialize instrumentation early per language guidance, before imports requiring patching.
+3. Check which inference/framework operations are already traced automatically.
+4. Add missing root workflow/agent and custom retrieval/tool/task spans.
+5. Emit test lab data to inspect the span tree and payload policy.
 
-Không thêm một manual `llm` wrapper quanh cùng provider call đã được thu tự động rồi cộng cả hai như hai inference. Ngược lại, workflow chứa một LLM span và HTTP span bên dưới có thể là ba lớp quan sát hợp lệ của cùng hành trình; không phải mọi span lồng nhau đều trùng dữ liệu.
+Do not wrap an already auto-instrumented provider call in an extra manual `llm` span and count both as two inferences. Conversely, a workflow containing an LLM span with an underlying HTTP span can represent three valid observability layers of one journey; not every nested span is duplicate data.
 
-Kiểm tra integration list của đúng stack thay vì suy từ việc thư viện “tương tự” một framework được hỗ trợ. [Automatic instrumentation coverage](https://docs.datadoghq.com/llm_observability/instrument/auto_instrumentation/).
+Check the integration list for your exact stack rather than assuming coverage because a library is "similar" to a supported framework. [Automatic instrumentation coverage](https://docs.datadoghq.com/llm_observability/instrument/auto_instrumentation/).
 
-## 5. Ví dụ manual tracing cho luồng lab
+## 5. Manual Tracing Example for a Lab Flow
 
-Ví dụ Python dưới đây minh họa cách đặt spans bằng SDK Datadog. Các fragments cần được ghép vào ứng dụng lab có dependency/version tương thích; chúng không triển khai một provider client, vector database hay status service hoàn chỉnh.
+The Python example below illustrates placing spans with the Datadog SDK. These fragments must be integrated into a lab app with compatible dependencies/versions; they do not implement a full provider client, vector database, or status service.
 
-### Khởi tạo một đường instrumentation
+### Initializing an Instrumentation Path
 
-Một lựa chọn cho lab là manual instrumentation gửi agentless từ backend. API key được cấp qua cơ chế secrets của môi trường, không ghi literal vào code:
+One lab option is manual instrumentation sent agentlessly from the backend. The API key is provided via environment secrets rather than hardcoded:
 
 ```python
 import os
@@ -149,21 +149,21 @@ LLMObs.enable(
 )
 ```
 
-Đường này cố ý tắt integrations tự động để dễ thấy các spans manual của ví dụ. Không kết hợp cách enable trong code với `ddtrace-run` mà không theo hướng dẫn setup. Trong ứng dụng đang có auto instrumentation, giữ cấu hình phù hợp và chỉ bổ sung thao tác thiếu. [SDK setup and manual spans](https://docs.datadoghq.com/llm_observability/instrument/sdk/).
+This path intentionally disables automatic integrations to make the example's manual spans clear. Do not combine in-code enabling with `ddtrace-run` without following setup guidance. In applications already using auto-instrumentation, keep the appropriate config and only add missing operations. [SDK setup and manual spans](https://docs.datadoghq.com/llm_observability/instrument/sdk/).
 
-Đồng thời cấu hình environment/service/version theo quy ước backend, ví dụ `env=lab`, `service=ops-assistant-api`, `version=lab-1`. Chúng là context vận hành, còn `ml_app` nhóm ứng dụng AI; ghi cả hai khi tìm trace. Site, API key, Agent/agentless và khả năng gửi dữ liệu phải phù hợp đường triển khai thực tế.
+Also configure environment/service/version per backend conventions, such as `env=lab`, `service=ops-assistant-api`, `version=lab-1`. These provide operational context while `ml_app` groups the AI application; include both when searching traces. Site, API key, Agent/agentless mode, and export reachability must match the real deployment path.
 
-### Hợp đồng các adapters trong ứng dụng lab
+### Adapter Contract in the Lab Application
 
-Đoạn orchestration tiếp theo giả định có đối tượng `adapters` do ứng dụng cung cấp:
+The orchestration snippet below assumes an application-supplied `adapters` object:
 
-| Adapter | Contract của ví dụ |
+| Adapter | Example contract |
 |---|---|
-| `search(question)` | Trả documents lab đã được phép ghi, mỗi document có `id`, `name`, `text`, `score` |
-| `generate(messages, phase=...)` | Trả `text`, `usage` nếu có và `requested_tool` ở bước plan |
-| `read_demo_status(arguments)` | Chỉ đọc trạng thái service demo được cho phép, trả chuỗi kết quả an toàn |
+| `search(question)` | Returns permitted lab documents, each with `id`, `name`, `text`, `score` |
+| `generate(messages, phase=...)` | Returns `text`, `usage` if available, and `requested_tool` during the plan phase |
+| `read_demo_status(arguments)` | Only reads permitted demo service status, returning a safe result string |
 
-`requested_tool` là cấu trúc nội bộ của adapter lab, không phải field chuẩn chung của mọi model API. Provider-specific response cần được adapter chuyển thành contract này. Dữ liệu trong `messages`, documents và tool result của lab đều phải là dữ liệu giả/được chấp thuận để ghi.
+`requested_tool` is an internal structure of the lab adapter, not a universal standard field across all model APIs. Provider-specific responses must be translated into this contract by the adapter. Data in `messages`, documents, and tool results in the lab must all be synthetic or approved for capture.
 
 ```python
 from ddtrace.llmobs import LLMObs
@@ -230,232 +230,232 @@ def answer_request(question):
     return final["text"]
 ```
 
-`lab-model-v1` và `custom` chỉ định danh model adapter của ví dụ. Với provider thật, ghi tên model/provider thực tế; không giữ nhãn lab để rồi đọc sai breakdown hoặc estimated cost. Token counts phải lấy từ response/adapter có căn cứ. Không bịa usage khi provider không trả dữ liệu đó.
+`lab-model-v1` and `custom` simply identify the example's model adapter. With real providers, record the actual model/provider name; do not keep lab labels that later distort breakdowns or estimated costs. Token counts must come from valid response/adapter data. Do not fabricate usage when a provider omits it.
 
-Trong fragment, model plan được adapter chuyển thành yêu cầu tool rồi dispatcher mới thực thi. Ứng dụng phải kiểm tra cả arguments và quyền bên trong adapter trước khi gọi dịch vụ; tên tool nằm trong allowlist chưa đủ để chấp nhận mọi target/tham số.
+In the snippet, the model plan is translated into a tool request by the adapter before the dispatcher executes it. The application must validate both arguments and permissions inside the adapter prior to calling services; having a tool name in an allowlist is not enough to accept arbitrary targets or arguments.
 
-Ví dụ chỉ annotate output text để trình bày ranh giới calls. Nếu cần xem structured tool calls/results trong LLM messages, ánh xạ dữ liệu theo định dạng SDK/provider tương ứng và giữ tool-call IDs khi phù hợp. Định dạng documents dành cho retrieval cũng khác output messages dành cho `llm`. [Span I/O formats](https://docs.datadoghq.com/llm_observability/instrument/api/#api-standards).
+The example annotates only output text to demonstrate call boundaries. If you need structured tool calls/results in LLM messages, map fields according to the corresponding SDK/provider format and preserve tool-call IDs when appropriate. Document formats for retrieval also differ from output messages for `llm`. [Span I/O formats](https://docs.datadoghq.com/llm_observability/instrument/api/#api-standards).
 
-### Cây mong đợi
+### Expected Tree
 
-Với lượt có yêu cầu tool, root chứa retrieval, inference plan, tool và inference answer. Nếu adapter không yêu cầu tool, không nên tạo một tool span giả chỉ để cây luôn đủ các nút.
+For turns requesting a tool, the root contains retrieval, plan inference, tool, and answer inference. If the adapter does not request a tool, do not create a dummy tool span just to keep the tree looking full.
 
-Các decorators tạo quan hệ lồng nhau khi thao tác con chạy trong active context của cha. Việc gọi một helper ngoài phạm vi workflow, hoặc kết thúc root trước công việc nền, có thể làm cây khác thiết kế. Dùng một lượt lab để kiểm tra parent IDs và thời gian thay vì chỉ kiểm tra “đã có nhiều spans”.
+Decorators create nesting when child operations run within the parent's active context. Calling a helper outside the workflow scope, or closing the root before background work finishes, can alter the tree from its intended design. Use a lab run to inspect parent IDs and timestamps rather than just checking "multiple spans exist".
 
-## 6. Giữ context qua async và nhiều dịch vụ
+## 6. Preserving Context Across Async and Multiple Services
 
-Một workflow thường đi qua HTTP API, queue hoặc worker khác. Trace sẽ bị đứt nếu context không được truyền và kích hoạt đúng ở nơi nhận.
+A workflow often crosses HTTP APIs, queues, or other workers. Traces break if context is not propagated and activated properly on the receiving side.
 
-Mô hình cần giữ:
+Model to maintain:
 
 ```text
-Dịch vụ A có active span
-  → inject context vào carrier của request/message
-  → transport truyền carrier tới B
-  → B extract/activate context trước khi tạo span con
-  → B thực thi và đóng spans theo lifecycle của nó
+Service A has active span
+  → inject context into request/message carrier
+  → transport delivers carrier to B
+  → B extracts/activates context before creating child spans
+  → B executes and closes spans according to its lifecycle
 ```
 
-Các integrations được hỗ trợ có thể làm một phần việc này tự động. Với đường custom, dùng API propagation của đúng SDK/ngôn ngữ; không sao chép trace ID vào một field rồi cho rằng đã có đủ context.
+Supported integrations can handle part of this automatically. For custom paths, use the propagation API of your exact SDK/language; do not copy a trace ID into a field and assume context is complete.
 
-Ví dụ Python SDK có các helpers cho headers. Phía nhận phải kích hoạt context trước khi bắt đầu span cần nối. Các SDK khác có thể dùng cơ chế propagation APM chung; không áp tên API Python sang mọi ngôn ngữ. [Distributed tracing in Agent Observability](https://docs.datadoghq.com/llm_observability/instrument/sdk/#distributed-tracing).
+For example, the Python SDK provides header helpers. The receiver must activate context before starting spans to be linked. Other SDKs may use shared APM propagation mechanisms; do not apply Python API names across all languages. [Distributed tracing in Agent Observability](https://docs.datadoghq.com/llm_observability/instrument/sdk/#distributed-tracing).
 
-Chỉ truyền headers/context trong phạm vi tin cậy và theo policy hệ thống. Không tự gửi toàn bộ headers, auth tokens hoặc baggage tới mọi tool bên thứ ba. Carrier tracing và payload nghiệp vụ có vai trò khác nhau.
+Only propagate headers/context within trusted boundaries and per system policy. Do not forward all headers, auth tokens, or baggage to arbitrary third-party tools. Tracing carriers and business payloads serve different roles.
 
-### Async không đồng nghĩa tự mất context, cũng không tự bảo đảm đúng context
+### Async Neither Automatically Loses Context Nor Guarantees Correct Context
 
-Đối chiếu hỗ trợ của runtime/framework cho coroutine, threads, executors, callbacks và queue workers. Hai vấn đề hay gặp là:
+Check your runtime/framework support for coroutines, threads, executors, callbacks, and queue workers. Two common issues are:
 
-- Công việc con tạo span sau khi root đã kết thúc hoặc không còn active context phù hợp.
-- Task của request này kế thừa nhầm context của request khác do quản lý lifecycle sai.
+- Child work creates spans after the root has already finished or no longer has the right active context.
+- A task for one request accidentally inherits another request's context due to faulty lifecycle management.
 
-Khi chạy song song hai retrievals, mỗi operation cần span riêng dưới cùng phạm vi orchestration đúng. Nếu công việc độc lập được xử lý sau response, ghi rõ lifecycle và dùng quan hệ context/link mà SDK hỗ trợ phù hợp, thay vì kéo dài giả tạo một request cha cho tới khi mọi việc toàn hệ thống kết thúc.
+When running two retrievals in parallel, each operation needs its own span under the right orchestration scope. If independent work happens after returning a response, define its lifecycle clearly and use SDK-supported context/link relationships rather than artificially keeping a parent request open until all system work ends.
 
-Session ID giúp tìm các lượt trong hội thoại nhưng không sửa được context propagation. Kiểm tra bằng parent-child relationships của một lượt được chọn, không chỉ bằng việc search ra cùng session.
+Session IDs help locate turns in a conversation but do not fix broken context propagation. Verify by inspecting parent-child relationships on a chosen turn, not just by searching for the same session.
 
-## 7. Đo latency của model, tool và toàn luồng
+## 7. Measuring Model, Tool, and End-to-End Latency
 
-| Đại lượng | Cách đọc |
+| Quantity | How to read |
 |---|---|
-| Root duration | Thời gian trong ranh giới orchestration đã định nghĩa |
-| LLM duration | Thời gian của inference trong ranh giới client/SDK đang đo |
-| Retrieval duration | Thời gian truy xuất context ở bước đó |
-| Tool duration | Thời gian thực thi công cụ, gồm đường gọi của operation |
-| TTFT khi có dữ liệu | Thời gian tới output đầu tiên theo điểm đo của instrumentation |
-| Queue hoặc app overhead | Phần thời gian cần instrumentation tương ứng để giải thích |
+| Root duration | Time within the defined orchestration boundary |
+| LLM duration | Inference duration within the client/SDK measurement boundary |
+| Retrieval duration | Time to retrieve context in that step |
+| Tool duration | Tool execution time, including the operation's call path |
+| TTFT when available | Time to first output at the instrumentation measurement point |
+| Queue or app overhead | Time interval requiring corresponding instrumentation to explain |
 
-Không cộng duration của parent và tất cả children để ra end-to-end latency. Với parallel calls, cộng duration các nhánh cũng có thể lớn hơn thời gian người dùng chờ. Đọc waterfall, các khoảng chồng lấp và đường quyết định khi nào kết quả sẵn sàng.
+Do not sum parent duration and all child durations to compute end-to-end latency. For parallel calls, summing branch durations can also exceed the time the user waited. Read the waterfall, overlapping intervals, and the path determining when results become ready.
 
-Ví dụ hai retrievals chạy song song mỗi cái 400 ms, sau đó model chạy 900 ms. Chỉ cộng hai retrievals thành 800 ms rồi thêm model sẽ sai với đường đi song song lý tưởng. Cần xem cả overhead, thời điểm bắt đầu và bước đợi nhánh chậm nhất.
+For example, two retrievals run in parallel for 400 ms each, followed by a 900 ms model call. Adding the two retrievals to 800 ms plus the model would misread an ideal parallel path. Look at overhead, start times, and waiting on the slowest branch.
 
-### Streaming phải giữ đúng điểm kết thúc
+### Streaming Must Preserve the True Completion Point
 
-Một API trả iterator/stream object chưa có nghĩa model đã phát xong response. Nếu span kết thúc ngay khi tạo iterator, duration và errors có thể bỏ lỡ phần streaming thực tế.
+An API returning an iterator/stream object does not mean the model finished generating the response. If the span closes as soon as the iterator is created, duration and errors may miss the actual streaming phase.
 
-Xác định first output, stream completion, cancellation và usage được trả ở cuối. Nếu stream bị ngắt, đừng ghi full success hoặc tự suy ra output tokens chỉ từ vài chunks nhận được. Giữ trạng thái app và những trường thực sự biết.
+Identify first output, stream completion, cancellation, and trailing usage. If a stream is interrupted, do not record full success or estimate output tokens merely from a few received chunks. Preserve application status and only fields actually known.
 
-Datadog có metrics TTFT và generation timing khi spans chứa timing hợp lệ; đơn vị và điểm đo cần được đọc theo instrumentation đang dùng. Thiếu timing không tương đương 0, và TTFT ở gateway/client không tự bằng thời gian tới token hiển thị trên màn hình người dùng. [Agent Observability timing metrics](https://docs.datadoghq.com/llm_observability/investigate/metrics/).
+Datadog provides TTFT and generation timing metrics when spans contain valid timing; units and measurement points must be interpreted based on the active instrumentation. Missing timing is not 0, and gateway/client TTFT does not equal time to token display on the user's screen. [Agent Observability timing metrics](https://docs.datadoghq.com/llm_observability/investigate/metrics/).
 
-## 8. Giữ bằng chứng từng attempt, fallback và lỗi
+## 8. Preserving Evidence of Each Attempt, Fallback, and Error
 
-Một workflow có thể thành công sau khi model hoặc tool đã thất bại ở attempt đầu. Root success và child failure cùng tồn tại là dữ liệu hợp lý nếu phản ánh đúng lifecycle.
+A workflow can succeed after a model or tool failed on the first attempt. Coexisting root success and child failure is valid data when it accurately reflects lifecycle.
 
-Ví dụ:
+Example:
 
 ```text
-answer_request                         thành công với fallback
-├── search_knowledge                   thành công
+answer_request                         succeeded with fallback
+├── search_knowledge                   succeeded
 ├── invoke_model attempt 1             provider timeout
-├── invoke_model attempt 2             thành công
-├── read_service_status                tool không truy cập được
-└── compose_answer                     trả câu trả lời giới hạn theo policy
+├── invoke_model attempt 2             succeeded
+├── read_service_status                tool unavailable
+└── compose_answer                     returns policy-limited answer
 ```
 
-Nếu ứng dụng có explicit retries, trace nên cho biết từng lần gọi thực xảy ra và outcome của nó. Ghi attempt/retry reason theo convention khi cần. Không tạo thêm một inference “ảo” chỉ để biểu diễn tổng retries rồi cộng cả span tổng vào token/cost như một call nữa.
+If the application performs explicit retries, the trace should show each actual call and its outcome. Record attempt/retry reasons per convention where needed. Do not create an extra "virtual" inference just to represent total retries and then add that summary span into token/cost totals like another call.
 
-Lỗi trả bằng HTTP 200 hoặc một object có trường lỗi nghiệp vụ vẫn cần được ứng dụng diễn giải đúng. Nếu adapter bắt mọi exception và trả chuỗi “không có thông tin”, span có thể trông thành công dù tool đã gặp sự cố. Giữ lớp lỗi thật và trạng thái fallback của workflow, theo cách ghi error của SDK đang dùng.
+Errors returned via HTTP 200 or an object carrying a business error field still need proper interpretation by the application. If an adapter catches every exception and returns the string "no information", the span may look successful even though the tool failed. Preserve the actual error class and workflow fallback status using your SDK's error-recording mechanism.
 
-Ngược lại, root không nhất thiết phải là error chỉ vì một tool không bắt buộc fail rồi ứng dụng trả kết quả hợp lệ theo contract. Điều quan trọng là người xem biết bước nào fail, fallback nào được dùng và giới hạn của kết quả cuối.
+Conversely, the root does not have to be marked error just because an optional tool failed and the app returned a valid contract result. What matters is that viewers can see which step failed, which fallback ran, and the limitations of the final result.
 
-### Cancellation và giới hạn vòng lặp
+### Cancellation and Loop Limits
 
-Agent có thể gọi lại cùng tool hoặc model nhiều lần. Trace cần giúp đếm vòng, nhận ra timeout budget và điểm dừng. Dùng tên operation ổn định, thêm metadata hữu hạn về bước/vòng nếu cần, không sinh một tên span mới từ toàn bộ output mỗi lần.
+An agent may invoke the same tool or model repeatedly. Traces should help count rounds, identify timeout budgets, and pinpoint stopping conditions. Use stable operation names, add bounded metadata for steps/rounds if needed, and avoid generating a new span name from full outputs each iteration.
 
-Nếu người dùng hủy request, phân biệt cancellation với lỗi provider. Nếu ngân sách thời gian hoặc số vòng bị vượt, ghi outcome đó theo contract app. Không để một response bị cắt được mô tả như đã hoàn tất mọi bước.
+If a user cancels a request, distinguish cancellation from provider errors. If time or loop budgets are exceeded, record that outcome per the app contract. Do not let a truncated response be described as having completed every step.
 
-Error messages và stack traces cũng phải được xử lý theo policy dữ liệu. Đừng ghi nguyên request headers, connection strings hoặc tool arguments chứa secrets chỉ vì chúng nằm trong exception.
+Error messages and stack traces must also follow data policy. Do not log full request headers, connection strings, or tool arguments containing secrets just because they appear inside an exception.
 
-## 9. Token usage và chi phí phải gắn đúng inference
+## 9. Token Usage and Cost Must Attach to the Right Inference
 
-Với mỗi model call, giữ tên model/provider thực tế và usage mà provider hoặc adapter biết chắc. Các trường thường gặp là `input_tokens`, `output_tokens`, `total_tokens`; một số providers còn có cache/reasoning usage với cách tính riêng.
+For every model call, preserve the actual model/provider name and usage known with certainty by the provider or adapter. Common fields are `input_tokens`, `output_tokens`, and `total_tokens`; some providers also report cache/reasoning usage with distinct accounting rules.
 
-Không gán 0 cho trường thiếu chỉ để dashboard không có ô trống. “Không có usage” và “usage bằng 0” là hai kết luận khác nhau. Cũng không cộng cache/reasoning counters vào tổng nếu chưa biết chúng đã được tính trong nhóm nào của provider.
+Do not set missing fields to 0 just to avoid blank cells on dashboards. "Missing usage" and "usage equals 0" are two different conclusions. Also do not add cache/reasoning counters to totals unless you know how the provider already accounts for them.
 
-Một câu hỏi có hai lần gọi model phải có usage cho cả hai nếu được cung cấp. Context retrieval được đưa vào nhiều prompts có thể làm input tokens tăng qua từng call; điều đó không phải tự động là instrumentation trùng.
+A question making two model calls should record usage for both when provided. Retrieved context passed into multiple prompts can increase input tokens across calls; that is not automatically duplicate instrumentation.
 
-Để tổng hợp một lượt xử lý:
+To summarize a processing turn:
 
 ```text
-Token/cost của lượt = tổng các inference thực sự thuộc lượt,
-                     trong phần usage/cost quan sát được
+Turn tokens/cost = sum of actual inferences belonging to the turn,
+                   within observable usage/cost data
 ```
 
-Giữ các điều kiện của phép tính:
+Keep these calculation conditions:
 
-- Không cộng lại cùng một call ở cả framework wrapper và provider wrapper.
-- Không cộng token metrics của parent đã chứa tổng con như thể là call mới.
-- Không bỏ qua attempts thất bại khi chúng có usage/cost thực được cung cấp.
-- Không khẳng định đã có đầy đủ chi phí nếu một phần calls không trả usage hoặc không có pricing phù hợp.
+- Do not double-count the same call across both a framework wrapper and a provider wrapper.
+- Do not add parent token metrics that already aggregate children as if they were a new call.
+- Do not drop failed attempts when they report real usage/cost.
+- Do not claim complete cost if some calls lack usage or matching pricing.
 
-SDK phân biệt số liệu numeric annotate trên span với platform metrics được tạo từ các keys được nhận diện. Estimated cost cần model/provider và dữ liệu phù hợp; custom model có thể cần cost annotation riêng. Đối chiếu hướng dẫn cost của stack đang dùng, không coi estimated trace cost là hóa đơn provider. [Token and cost annotations](https://docs.datadoghq.com/llm_observability/instrument/sdk/#cost-monitoring).
+The SDK distinguishes numeric metrics annotated on spans from platform metrics generated from recognized keys. Estimated cost requires valid model/provider and appropriate data; custom models may require separate cost annotations. Consult your stack's cost guide and do not treat estimated trace cost as the provider invoice. [Token and cost annotations](https://docs.datadoghq.com/llm_observability/instrument/sdk/#cost-monitoring).
 
-Tags tùy biến trên spans không tự trở thành dimensions của mọi Agent Observability metric. Kiểm tra supported tags của metric và cấu hình custom tags cho token/cost khi cần, đồng thời tránh request ID hoặc raw query tạo cardinality lớn. [Agent Observability metrics](https://docs.datadoghq.com/llm_observability/investigate/metrics/).
+Custom tags on spans do not automatically become dimensions of every Agent Observability metric. Check supported metric tags and configure custom tags for tokens/cost when needed, while avoiding high-cardinality request IDs or raw queries. [Agent Observability metrics](https://docs.datadoghq.com/llm_observability/investigate/metrics/).
 
-## 10. Retrieval đúng kỹ thuật chưa chứng minh câu trả lời đúng
+## 10. Technically Successful Retrieval Does Not Prove a Right Answer
 
-Một retrieval span có duration thấp và không error chỉ chứng minh operation đã chạy theo những gì instrumentation thấy. Context có thể sai chủ đề, index lỗi thời hoặc không có quyền phù hợp; model vẫn có thể tạo câu trả lời nghe hợp lý nhưng không dựa trên tài liệu.
+A retrieval span with low duration and no errors only proves the operation ran as seen by instrumentation. Context may be off-topic, from a stale index, or missing proper permissions; the model can still generate a plausible-sounding answer ungrounded in documents.
 
-Khi điều tra chất lượng RAG, theo mạch:
+When investigating RAG quality, follow the chain:
 
 ```text
 Question/query
-  → embedding/search/rerank nếu có
-  → documents được chọn và phiên bản nguồn
-  → context được đưa vào prompt
-  → model output và citations nếu app có
-  → evaluation/feedback phù hợp
+  → embedding/search/rerank if present
+  → selected documents and source versions
+  → context passed into prompt
+  → model output and citations if supported by app
+  → appropriate evaluation/feedback
 ```
 
-Document score là tín hiệu theo thuật toán/index, không mặc định là xác suất câu trả lời đúng. Không so trực tiếp một score từ hệ thống này với score của hệ thống khác khi định nghĩa khác nhau.
+A document score is an index/algorithm signal, not a probability that the answer is right by default. Do not directly compare a score from one system against another when definitions differ.
 
-Nếu ghi documents, giữ định danh và cấu trúc output theo retrieval schema. Nếu policy chỉ cho phép metadata, dùng IDs/version/count và nguồn tham chiếu có kiểm soát; ghi giới hạn rằng người điều tra không xem được toàn văn context từ trace.
+If recording documents, keep identifiers and output structure aligned with the retrieval schema. If policy only permits metadata, use controlled IDs/versions/counts and reference sources; document the limitation that investigators cannot see full context text in traces.
 
-Quality evaluations là lớp bổ sung bên cạnh operational tracing. Datadog có thể gắn evaluation results với spans; lỗi kỹ thuật, độ trễ và đánh giá chất lượng là các loại bằng chứng khác nhau. [Managed evaluations](https://docs.datadoghq.com/llm_observability/investigate/evaluations/managed_evaluations/).
+Quality evaluations are a complementary layer alongside operational tracing. Datadog can attach evaluation results to spans; technical errors, latency, and quality assessments are distinct kinds of evidence. [Managed evaluations](https://docs.datadoghq.com/llm_observability/investigate/evaluations/managed_evaluations/).
 
-Để so sánh prompt/index/model versions, giữ phiên bản rõ và một tập yêu cầu đánh giá phù hợp. Thay prompt rồi thấy một trace nhanh hơn chưa đủ kết luận phiên bản mới tốt hơn về chất lượng hoặc chi phí trên toàn bộ traffic.
+To compare prompt/index/model versions, keep versions clear and use an appropriate evaluation question set. Changing a prompt and seeing one faster trace is not enough to conclude the new version improves quality or cost across all traffic.
 
-## 11. Kiểm tra trace sau khi instrument
+## 11. Verifying Traces After Instrumenting
 
-Chọn một lượt lab đã biết trình tự. Đối chiếu cây thực tế với các bước app đã thực hiện:
+Pick a lab turn with a known sequence. Compare the actual tree against steps executed by the app:
 
-| Điều cần kiểm tra | Dấu hiệu cần điều tra |
+| Item to verify | Signs to investigate |
 |---|---|
-| Có một root đúng lifecycle của lượt | Nhiều roots rời cho cùng chuỗi đồng bộ, hoặc root kết thúc quá sớm |
-| Có inference thực sự được gọi | Thiếu provider call hoặc đếm đôi cùng operation |
-| Có retrieval/tool tùy đường đi | Bước app đã chạy nhưng không có span, hoặc span giả cho bước chưa chạy |
-| Context đúng giữa dịch vụ/tasks | Spans mồ côi, gắn nhầm parent hoặc khác request |
-| Thời gian hợp lý | Child vượt ngoài ranh giới do lifecycle/context sai, hoặc streaming kết thúc sớm |
-| I/O và metadata phù hợp | Raw secrets, payload quá lớn, documents/messages bị map sai |
-| Outcome chính xác | Tool fail nhưng mọi spans đều success, hoặc fallback hợp lệ bị diễn giải sai |
-| Usage có nguồn | Tokens tự điền, thiếu usage bị đổi thành 0 hoặc cost bị cộng lặp |
+| One root matching the turn lifecycle | Multiple disconnected roots for the same sync sequence, or root ending prematurely |
+| Actual inferences captured | Missing provider call or double-counting the same operation |
+| Retrieval/tools match path taken | App step ran without a span, or dummy span emitted for unexecuted step |
+| Context preserved across services/tasks | Orphan spans, wrong parent, or attached to a different request |
+| Reasonable timing | Child exceeds parent boundary due to lifecycle/context bugs, or streaming ended early |
+| Appropriate I/O and metadata | Raw secrets, oversized payloads, mis-mapped documents/messages |
+| Accurate outcome | Tool failed yet all spans show success, or valid fallback misinterpreted |
+| Sourced usage | Fabricated tokens, missing usage turned into 0, or duplicated cost |
 
-Khi trace không có hoặc không đủ, kiểm tra `ml_app`, site, SDK enable, supported integration, exporter/transport và sampling policy. Có APM HTTP spans không tự bảo đảm đã có semantic spans cho model/retrieval/tool trong Agent Observability.
+When traces are missing or incomplete, check `ml_app`, site, SDK initialization, supported integrations, exporter/transport, and sampling policy. Having APM HTTP spans does not guarantee semantic spans for models/retrieval/tools exist in Agent Observability.
 
-Nếu dùng OpenTelemetry, cần mapping/semantic conventions được Datadog hỗ trợ cho đường ingest đó. Một span APM chung chỉ đặt tên chứa chữ `llm` không tự đủ dữ liệu AI có cấu trúc. [OpenTelemetry instrumentation](https://docs.datadoghq.com/llm_observability/instrument/otel_instrumentation/).
+If using OpenTelemetry, Datadog-supported mappings/semantic conventions are required for that ingest path. A generic APM span named `llm` does not automatically supply structured AI data. [OpenTelemetry instrumentation](https://docs.datadoghq.com/llm_observability/instrument/otel_instrumentation/).
 
-### Một trình tự điều tra latency hoặc failure
+### A Sequence for Investigating Latency or Failures
 
-1. Lọc đúng application, environment, version và khoảng thời gian.
-2. Mở root của lượt bị ảnh hưởng, xác nhận input/context được phép xem.
-3. Xem waterfall để tìm nhánh quyết định thời gian hoàn tất.
-4. Đọc retrieval/tool/model span liên quan, kể cả attempts và fallback.
-5. Nối tới APM/logs/metrics của dependency khi đã có instrumentation/correlation phù hợp.
-6. So với lượt có điều kiện tương đương trước khi kết luận nguyên nhân.
+1. Filter by the right application, environment, version, and time range.
+2. Open the affected turn's root and confirm permitted input/context.
+3. Read the waterfall to find the branch governing completion time.
+4. Inspect relevant retrieval/tool/model spans, including attempts and fallbacks.
+5. Pivot to dependency APM/logs/metrics where suitable instrumentation/correlation exists.
+6. Compare against a turn under equivalent conditions before concluding a root cause.
 
-Một tool span chậm có thể do API ngoài chậm, queue hoặc adapter local; cần xem các spans/timings hỗ trợ. Một model call chậm có thể liên quan input dài, output dài, provider latency hoặc retries. Trace chỉ đáng tin khi ranh giới đo và dữ liệu usage được hiểu đúng.
+A slow tool span may reflect a slow external API, queueing, or a local adapter; check supporting spans/timings. A slow model call may reflect long input, long output, provider latency, or retries. Traces are only reliable when measurement boundaries and usage data are properly understood.
 
-## 12. Thực hành trên một workflow lab
+## 12. Practicing on a Lab Workflow
 
-Bố trí một ứng dụng nhỏ theo hợp đồng adapters của ví dụ, dùng tài liệu và trạng thái service giả. Có thể dùng model adapter giả cho phép kiểm tra cây spans mà chưa gọi provider thật; các latency/usage giả chỉ được gắn nhãn lab, không dùng như số liệu vận hành hoặc pricing thật.
+Set up a small application following the example adapter contract using synthetic documents and service statuses. You may use a mock model adapter to inspect span trees before calling a real provider; synthetic latencies/usages must be labeled lab-only and never treated as real operational metrics or pricing.
 
-### A. Baseline một lượt có retrieval và tool
+### A. Baseline a Turn With Retrieval and Tool
 
-Khởi tạo instrumentation theo phiên bản SDK đã chọn, chọn đường auto/manual rõ ràng và policy I/O trước khi gửi dữ liệu. Tạo một lượt mà plan yêu cầu `read_demo_status`, adapter chỉ đọc đúng service demo và synthesis trả câu trả lời cuối.
+Initialize instrumentation according to your chosen SDK version, selecting clear auto/manual paths and I/O policy before emitting data. Trigger a turn where the plan requests `read_demo_status`, the adapter reads only the demo service, and synthesis produces the final answer.
 
-Trong Datadog, tìm trace theo `ml_app`, environment và khoảng thời gian. Ghi root và các spans con quan sát được, số inference, tool name và version của dữ liệu lab. Đối chiếu thứ tự, parent relationships và outcome với log điều khiển đã loại dữ liệu nhạy cảm.
+In Datadog, find the trace by `ml_app`, environment, and time range. Record the observed root and child spans, inference count, tool name, and lab data version. Compare order, parent relationships, and outcome against control logs stripped of sensitive data.
 
-Cây phải phản ánh những gì xảy ra, không phải hình được tạo thêm cho giống sơ đồ. Nếu có task chuẩn hóa hoặc embedding thật trong lab, bổ sung loại span tương ứng; nếu chưa có, không giả lập rằng ứng dụng production luôn có bước đó.
+The tree must reflect what actually happened rather than adding nodes to match a diagram. If real normalization or embedding tasks exist in the lab, add matching span kinds; if not, do not pretend production always includes those steps.
 
-### B. Làm chậm riêng một bước
+### B. Slow Down a Single Step
 
-Nếu adapter lab hỗ trợ chế độ phản hồi chậm có kiểm soát, áp dụng cho retrieval rồi cho tool trong các lượt riêng. Xem duration/critical path thay đổi ở đâu và root tăng thế nào. Không tạo tải lên một dịch vụ bên ngoài chỉ để làm bài thực hành.
+If the lab adapter supports controlled slow-response modes, apply delay to retrieval and then to the tool in separate turns. Observe where durations and the critical path change and how the root increases. Do not generate load against an external service merely for a lab exercise.
 
-Nếu thử nhánh song song, kiểm tra các spans chồng lấp hợp lý và parent context không đổi sang request khác. Lưu khác biệt giữa tổng durations con và thời gian thực của luồng.
+If testing parallel branches, verify spans overlap sensibly and parent context never leaks to another request. Note the difference between summed child durations and actual wall-clock flow time.
 
-### C. Tạo lỗi rồi fallback theo contract
+### C. Trigger an Error and Contract Fallback
 
-Cho tool lab trả lỗi có kiểm soát. Kiểm tra span lỗi, attempt nếu có và outcome của root khi app dùng fallback. Tiếp theo, thử trường hợp lỗi không được phục hồi để so sánh kết thúc workflow.
+Configure the lab tool to return a controlled error. Check the error span, attempt if any, and root outcome when the app falls back. Next, test an unrecoverable failure to compare workflow termination.
 
-Giữ message lỗi an toàn và không để handler xóa bằng chứng. Nếu mọi spans vẫn success khi tool thực sự fail, sửa cách ghi trạng thái trước khi dùng dashboard để đánh giá reliability.
+Keep error messages safe and ensure handlers do not erase evidence. If every span still shows success when the tool actually failed, fix status recording before using dashboards to measure reliability.
 
-### D. Kiểm tra privacy và dữ liệu thiếu
+### D. Verify Privacy and Missing Data
 
-Dùng một chuỗi sentinel giả trong input/tool result của lab để xác nhận policy telemetry đã loại hoặc che đúng nơi cần. Kiểm tra cả spans tự động, manual và error paths. Không dùng secret thật làm sentinel thử nghiệm.
+Use a synthetic sentinel string in lab input and tool results to confirm telemetry policy removes or masks it everywhere needed. Check automatic spans, manual spans, and error paths. Never use real secrets as test sentinels.
 
-Tạo một response mock không có token usage và xác nhận không bị biến thành 0/tổng bịa. Nếu lab có streaming, kiểm tra completion/cancellation và điểm đo first output theo instrumentation được dùng.
+Create a mock response without token usage and verify it does not turn into 0 or fabricated totals. If the lab includes streaming, verify completion/cancellation and first-output measurement points for your instrumentation.
 
-### E. Ghi kết quả và giới hạn
+### E. Record Results and Limitations
 
 ```text
 Application / service / environment / version:
-SDK, framework và đường export:
+SDK, framework, and export path:
 Auto/manual operations:
-Trace/root của lượt baseline:
-Model calls, retrieval và tool thực tế:
-Parent context qua async/dịch vụ nếu đã kiểm chứng:
-Error/retry/fallback đã quan sát:
-Nguồn usage/cost và phần còn thiếu:
-I/O policy và kết quả sentinel lab:
+Baseline turn trace/root:
+Actual model calls, retrieval, and tools:
+Parent context across async/services if verified:
+Observed errors/retries/fallbacks:
+Usage/cost sources and missing parts:
+I/O policy and lab sentinel results:
 Sampling policy:
-Khoảng trống instrumentation và bước tiếp theo:
+Instrumentation gaps and next steps:
 ```
 
-Nếu một tình huống chưa được chạy hoặc chưa có hạ tầng hỗ trợ, ghi là chưa kiểm chứng. Các bước này là kế hoạch thực hành; không lấy bản code mẫu làm bằng chứng đã có telemetry trong tài khoản Datadog.
+If a scenario was not executed or lacks supporting infrastructure, mark it as unverified. These steps form a practice plan; do not treat sample code as proof of telemetry in a Datadog account.
 
-## 13. Mở rộng có kiểm soát
+## 13. Scaling Up Under Control
 
-Sau baseline, mở rộng sang thêm provider/framework, parallel branches hoặc worker phân tán từng phần. Giữ tên operations ổn định, phiên bản prompt/index/tool rõ và quan sát số spans trên mỗi lượt để nhận ra vòng gọi hoặc instrumentation tăng bất thường.
+After establishing a baseline, expand incrementally to additional providers/frameworks, parallel branches, or distributed workers. Keep operation names stable, prompt/index/tool versions explicit, and watch spans-per-turn counts to spot unexpected loops or instrumentation growth.
 
-Chọn sampling và mức I/O theo nhu cầu điều tra, độ nhạy dữ liệu và chi phí thu thập. Không bật toàn bộ payload cho mọi request chỉ để tránh thiết kế metadata. Đồng thời, ghi rõ sampling để người đọc không suy từ số spans nhìn thấy thành toàn bộ số calls của hệ thống.
+Choose sampling and I/O detail based on investigative needs, data sensitivity, and ingestion cost. Do not turn on full payloads for every request just to avoid designing metadata. Also document sampling clearly so readers do not mistake visible span counts for total system call volume.
 
-Bài thực hành đạt mục tiêu khi người học dựng được trace có nghĩa cho một lượt AI, giải thích từng model/retrieval/tool operation và lần theo được bottleneck hoặc failure mà không đếm lặp usage. Từ cây thực thi đúng và dữ liệu được kiểm soát, metrics, logs, APM và evaluations mới bổ sung được các góc nhìn hữu ích cho vận hành ứng dụng AI.
+This lab succeeds when you can build a meaningful trace for an AI turn, explain every model/retrieval/tool operation, and trace bottlenecks or failures without double-counting usage. With an accurate execution tree and governed data, metrics, logs, APM, and evaluations can then provide reliable perspectives for operating AI applications.

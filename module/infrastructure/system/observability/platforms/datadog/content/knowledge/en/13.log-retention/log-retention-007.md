@@ -1,292 +1,292 @@
-# Rehydrate dữ liệu và sử dụng historical view
+# Rehydrating data and using historical views
 
-Một sự cố có thể được phát hiện sau khi logs không còn trong tập tìm kiếm thường xuyên. Nếu những bản ghi đó đã được archive đúng và còn khả dụng, có thể dùng quy trình rehydration được Datadog hỗ trợ để đưa một tập dữ liệu trở lại phạm vi phân tích.
+An incident may be discovered after logs are no longer in the frequent search set. If those records were properly archived and remain available, Datadog's supported rehydration workflow can bring a dataset back into analysis scope.
 
-Historical view là ngữ cảnh để làm việc với dữ liệu lịch sử được phục hồi theo khả năng sản phẩm. Điều cần kiểm soát là archive nào được đọc, khoảng nào được chọn, điều kiện nào giới hạn bản ghi và view tồn tại trong phạm vi nào.
+A historical view is the context for working with historical data restored via product capabilities. What must be controlled is which archive is read, which time range is selected, which conditions filter records, and how long the view remains available.
 
-Rehydrate không tạo lại sự kiện ứng dụng, không khôi phục nội dung đã bị loại trước archive và không tự mở lại mọi logs từng được tạo. Bài học hướng dẫn một quy trình có phạm vi, bằng chứng và giới hạn rõ ràng.
+Rehydration does not recreate application events, does not restore content dropped before archiving, and does not automatically reopen every log ever generated. This lesson guides a workflow with clear scope, evidence, and limits.
 
-## 1. Phân biệt ba cách dùng dữ liệu cũ
+## 1. Distinguish three ways of using older data
 
-| Cách | Nguồn dữ liệu | Điều cần hiểu |
+| Method | Data source | What to understand |
 | --- | --- | --- |
-| Query dữ liệu còn khả dụng | Dataset/index hoặc lớp dữ liệu đang có khả năng truy vấn | Không nhất thiết cần rehydrate |
-| Rehydrate từ archive | Dữ liệu archive hợp lệ còn được giữ | Cần chọn và phục hồi theo cơ chế hỗ trợ |
-| Đọc lại/gửi lại từ nguồn ban đầu | File, cloud stream hoặc hệ thống nguồn | Là một đường xử lý khác với rehydration archive |
+| Query still-available data | Dataset/index or data tier currently queryable | Does not necessarily require rehydration |
+| Rehydrate from archive | Valid archived data still retained | Requires selection and restoration per supported mechanism |
+| Re-read/re-send from original source | Files, cloud streams, or source systems | A different processing path from archive rehydration |
 
-Flex Logs hoặc một lớp truy vấn khác không nên được đồng nhất với archive. Nếu dữ liệu đã query được theo lớp đó, cần dùng khả năng tương ứng thay vì mặc định phải phục hồi từ object storage.
+Flex Logs or another queryable tier should not be equated with an archive. If data is already queryable via that tier, use the corresponding capability rather than assuming restoration from object storage is required.
 
-Một file logs raw từ cloud cũng không tự là một Datadog Archive tương thích. Quy trình rehydration cần đúng nguồn/schema đã được hệ thống hỗ trợ.
+A raw log file from the cloud is also not automatically a compatible Datadog Archive. The rehydration workflow requires the right source/schema supported by the system.
 
-## 2. Mô hình từ archive đến historical view
+## 2. Model from archive to historical view
 
 ```mermaid
 flowchart LR
-    A[Archive còn dữ liệu hợp lệ] --> S[Chọn nguồn, thời gian và điều kiện]
-    S --> J[Quy trình đọc/quét và phục hồi]
-    J --> H[Historical view hoặc phạm vi truy vấn được tạo]
-    H --> Q[Query và điều tra dữ liệu lịch sử]
-    Q --> R[Kết quả, giới hạn và vòng đời view]
+    A[Archive still holding valid data] --> S[Select source, time, and conditions]
+    S --> J[Read/scan and restore workflow]
+    J --> H[Created historical view or query scope]
+    H --> Q[Query and investigate historical data]
+    Q --> R[Results, limits, and view lifecycle]
 ```
 
-Mỗi mũi tên cần điều kiện:
+Each arrow requires conditions:
 
-- Archive phải có đúng bản ghi.
-- Danh tính xử lý phải đọc được dữ liệu.
-- Cấu hình/quy trình phải được hỗ trợ.
-- Công việc phục hồi phải hoàn thành ở mức đủ dùng.
-- Query phải chọn đúng view, thời gian và schema lịch sử.
+- The archive must contain the right records.
+- The processing identity must be able to read the data.
+- The configuration/workflow must be supported.
+- The restoration job must complete to a usable degree.
+- Queries must select the right view, time range, and historical schema.
 
-Tạo yêu cầu phục hồi thành công chưa có nghĩa dữ liệu đã sẵn sàng để phân tích.
+Successfully creating a restore request does not mean data is already ready for analysis.
 
-## 3. Khi nào nên rehydrate?
+## 3. When should you rehydrate?
 
-Các tình huống có thể phù hợp:
+Situations that may fit:
 
-- Điều tra một request hoặc nhóm lỗi ngoài khoảng dữ liệu đang query được.
-- Bổ sung bằng chứng cho một sự cố cũ khi archive còn đúng phạm vi.
-- So sánh một giai đoạn đã qua với thay đổi triển khai được phát hiện sau đó.
-- Kiểm chứng đường lưu/đọc archive bằng một tập lab nhỏ.
+- Investigating a request or error group outside the currently queryable data window.
+- Gathering supplementary evidence for an older incident when the archive still covers the right scope.
+- Comparing a past period against a deployment change discovered later.
+- Verifying the archive write/read path using a small lab dataset.
 
-Trước khi bắt đầu, xác nhận dữ liệu không đã sẵn có trong một dataset khác. Phục hồi toàn bộ một khoảng lớn khi chỉ cần một service có thể tạo công việc và sử dụng không cần thiết.
+Before starting, confirm the data is not already available in another dataset. Restoring an entire large span when only one service is needed can generate unnecessary work and usage.
 
-### Viết câu hỏi trước phạm vi
+### Write the question before the scope
 
-Một yêu cầu rõ:
+A clear request:
 
 ```text
-Cần đọc logs của checkout production trong khoảng liên quan đến
-một deployment đã xác định để kiểm tra timeout và retry.
+Need to read production checkout logs around a specific
+deployment to investigate timeouts and retries.
 ```
 
-Yêu cầu “lấy lại mọi logs tháng trước để xem” chưa giúp chọn phạm vi hoặc tiêu chí hoàn tất.
+A request like “bring back all logs from last month to look around” does not help define scope or completion criteria.
 
-## 4. Điều kiện đầu vào
+## 4. Input prerequisites
 
-### 4.1. Archive có đúng dữ liệu
+### 4.1. The archive has the right data
 
-Cần biết archive filter trước đây đã chọn những logs nào. Nếu success logs bị loại trước archive, rehydrate không tạo được bối cảnh thành công từ nguồn đó.
+Know which logs the archive filter previously selected. If success logs were excluded before archiving, rehydration cannot reconstruct success context from that source.
 
-Nếu một trường đã bị che trước khi ghi archive, không kỳ vọng phục hồi giá trị gốc. Nếu logs bị Agent loại trước intake, archive phía sau không có bản sao theo tuyến này.
+If a field was scrubbed before archive write, do not expect to restore the original value. If logs were dropped by the Agent before intake, the downstream archive has no copy via that path.
 
-### 4.2. Dữ liệu còn tồn tại
+### 4.2. The data still exists
 
-Kiểm tra lifecycle nơi lưu, phạm vi object và các thay đổi storage liên quan. Dữ liệu đã bị xóa hoặc không còn truy cập không tự trở lại vì cấu hình archive vẫn có tên trong Datadog.
+Check storage lifecycles, object scopes, and related storage changes. Data already deleted or inaccessible does not return just because the archive configuration still has a name in Datadog.
 
-Lớp lưu trữ có thể có điều kiện hoặc độ trễ đọc riêng. Cần xem trạng thái thực tế theo nhà cung cấp và cấu hình đang dùng.
+Storage classes may have their own read conditions or latency. Check actual status per provider and active configuration.
 
-### 4.3. Quyền và cơ chế bảo vệ
+### 4.3. Permissions and protection mechanisms
 
-Quyền ghi archive không tự là quyền đọc để phục hồi. Có thể cần quyền liệt kê/đọc đúng phạm vi, quyền liên quan giải mã và quyền sử dụng chức năng historical view.
+Archive write permission does not equal read permission for restoration. You may need list/read permissions on the proper scope, decryption-related permissions, and permission to use the historical view feature.
 
-Danh tính người khởi tạo yêu cầu và danh tính hệ thống đọc archive có thể là hai chủ thể khác nhau. Khi lỗi, xác định chủ thể cùng hành động thất bại thay vì mở rộng mọi quyền.
+The identity initiating the request and the system identity reading the archive can be two different principals. When errors occur, identify the failing principal and action rather than widening all permissions.
 
-### 4.4. Khả năng sản phẩm và tài khoản
+### 4.4. Product and account capabilities
 
-Xác nhận archive, quy trình rehydration, thời gian khả dụng của view và các thao tác query cần thiết được hỗ trợ trong tài khoản. Không lấy ví dụ của một môi trường khác làm giả định về giới hạn hoặc lựa chọn của mình.
+Confirm that archives, the rehydration workflow, view availability durations, and required query operations are supported in your account. Do not treat examples from another environment as assumptions about your own limits or options.
 
-## 5. Chọn đúng archive
+## 5. Choose the right archive
 
-Một tổ chức có thể có nhiều archive theo môi trường, cloud account, nguồn hoặc giai đoạn chuyển đổi.
+An organization can have multiple archives by environment, cloud account, source, or transition period.
 
-Ghi lại:
+Record:
 
-| Mục | Nội dung |
+| Item | Content |
 | --- | --- |
-| Archive | Định danh cấu hình đang dùng |
-| Nguồn lịch sử | Service/source/env và phạm vi tài nguyên |
-| Đích | Bucket/container/prefix hoặc phạm vi tương ứng |
-| Khoảng hiệu lực | Giai đoạn archive đó nhận dữ liệu |
-| Bộ lọc cũ | Những nhóm logs được chọn vào archive |
-| Chủ sở hữu | Nhóm quản lý cấu hình và nơi lưu |
-| Trùng lặp | Có archive khác cùng giữ một tập sự kiện không? |
+| Archive | Identifier of the configuration in use |
+| Historical source | Service/source/env and resource scope |
+| Destination | Bucket/container/prefix or corresponding scope |
+| Effective period | Period during which that archive received data |
+| Past filter | Which log groups were selected into the archive |
+| Owner | Team managing configuration and storage |
+| Overlap | Does another archive also store the same event set? |
 
-Sau khi chuyển tuyến, dữ liệu trước và sau có thể nằm ở những archive khác nhau. Một archive mới hoạt động hôm nay không tự chứa lịch sử của archive cũ.
+After a routing change, before-and-after data can reside in different archives. A new archive active today does not automatically contain the old archive's history.
 
-### Tránh phục hồi trùng
+### Avoid duplicate restoration
 
-Nếu hai archive giữ cùng logs, chọn cả hai có thể tạo bản sao trong tập phân tích tùy quy trình. Cần biết mức chồng lấn, không mặc định hệ thống tự dedup theo message.
+If two archives hold the same logs, selecting both can create duplicates in the analysis set depending on the workflow. Know the overlap rather than assuming the system automatically deduplicates by message.
 
-## 6. Chọn cửa sổ thời gian
+## 6. Choose the time window
 
-### 6.1. Bắt đầu từ mốc có bằng chứng
+### 6.1. Start from an evidenced timestamp
 
-Dùng thời điểm sự cố, deployment, trace hoặc sự kiện liên quan. Thêm bối cảnh trước/sau đủ để giải thích diễn biến và độ trễ có thể có.
+Use incident time, deployment, trace, or related event markers. Add enough before/after context to explain progression and possible delays.
 
-Không chọn một tháng chỉ vì chưa biết chính xác từng giây. Có thể bắt đầu bằng phạm vi hợp lý rồi mở rộng khi câu hỏi yêu cầu.
+Do not pick a whole month simply because exact seconds are unknown. You can start with a reasonable range and expand when the question demands it.
 
-### 6.2. Phân biệt event time và thời điểm archive được ghi
+### 6.2. Distinguish event time from archive write time
 
-Một log xảy ra lúc 10:00 nhưng được forward muộn có thể vào object sau đó. Tên object hoặc thời gian tạo object không luôn là cách trực tiếp để chọn chính xác event time.
+A log occurring at 10:00 but forwarded late may land in a later object. Object names or object creation times are not always a direct way to select exact event time.
 
-Dùng cơ chế chọn thời gian của công cụ và hiểu mốc nó áp dụng. Xác nhận phạm vi được quét/khôi phục, đặc biệt khi có backlog hoặc đồng hồ nguồn lệch.
+Use the tool's time selection mechanism and understand which timestamp it applies. Verify the scanned/restored range, especially when backlogs or source clock skew exist.
 
-### 6.3. Timezone phải được ghi rõ
+### 6.3. Timezone must be stated explicitly
 
-Ghi thời điểm bằng UTC hoặc offset rõ để người khác tái hiện. Múi giờ hiển thị khác không tự là dữ liệu sai; nhưng timestamp đã parse sai từ đầu vẫn có thể tồn tại trong archive.
+Record timestamps in UTC or with an explicit offset so others can reproduce them. A different display timezone does not mean the data is wrong; however, timestamps parsed incorrectly from the start can still persist in the archive.
 
-Rehydrate không tự sửa mọi lỗi thời gian lịch sử. Nếu cần xử lý lại, phải xác định công cụ và semantics thực tế của quy trình.
+Rehydration does not automatically fix all historical timing errors. If reprocessing is needed, determine the actual tools and semantics of the workflow.
 
-## 7. Chọn query phục hồi đủ tập trung
+## 7. Choose a sufficiently focused restore query
 
-Một phạm vi minh họa:
+An illustrative scope:
 
 ```text
 service:checkout-api env:prod
 ```
 
-Nếu một thuộc tính đã có trong dữ liệu archive và được query hỗ trợ, có thể thu hẹp tiếp bằng route, request ID hoặc sự kiện:
+If an attribute is present in archived data and supported by queries, narrow further by route, request ID, or event:
 
 ```text
 service:checkout-api env:prod @request_id:"incident-demo-001"
 ```
 
-Các giá trị là ví dụ. Cần dùng schema lịch sử thực tế, không chỉ schema đang chạy hôm nay.
+Values are examples. Use the actual historical schema, not only the schema running today.
 
-### 7.1. Không lọc quá sớm mất bối cảnh
+### 7.1. Do not filter out context too early
 
-Nếu chỉ phục hồi `status:error`, có thể mất logs thành công, retry hoặc thay đổi trạng thái cần để hiểu kết quả cuối của request.
+Restoring only `status:error` can lose success logs, retries, or state transitions needed to understand the request's final outcome.
 
-Chọn phạm vi theo câu hỏi. Một lượt tìm request cụ thể có thể cần mọi log liên quan của request, không chỉ mức error.
+Scope according to the question. Looking up a specific request may require every related log of that request, not only error-level entries.
 
-### 7.2. Bộ lọc hẹp chưa chắc giảm mọi lượng quét tương ứng
+### 7.2. A narrow filter does not guarantee proportional scan reduction
 
-Tùy cách dữ liệu archive được tổ chức và công cụ hoạt động, hệ thống có thể phải đọc/quét một lượng dữ liệu để tìm tập khớp nhỏ.
+Depending on how archive data is organized and how the tool operates, the system may still need to read/scan a substantial amount of data to find a small matching subset.
 
-Không ước lượng chỉ từ số log cuối cùng muốn lấy. Kiểm tra thông tin phạm vi, ước lượng và sử dụng thực tế nếu được cung cấp.
+Do not estimate solely from the final desired log count. Check scope details, estimates, and actual usage where provided.
 
-### 7.3. Tên service cũ có thể khác hiện tại
+### 7.3. Old service names can differ from today's
 
-Một service đổi tên hoặc pipeline đổi mapping có thể làm query hiện tại không khớp dữ liệu cũ. Xem danh mục thay đổi và ví dụ archive khi có quyền, giữ bằng chứng về tên ở thời kỳ điều tra.
+A renamed service or changed pipeline mapping can cause current queries to miss older data. Review change catalogs and archive examples when authorized, keeping evidence of names used during the investigation period.
 
-Không sửa lịch sử trong cách diễn giải chỉ để mọi thứ khớp tên hiện nay.
+Do not rewrite history in your interpretation just to make everything match current names.
 
-## 8. Khởi tạo historical view
+## 8. Initialize the historical view
 
-Theo khả năng giao diện/API được hỗ trợ, quy trình thường cần xác định archive, khoảng thời gian, điều kiện và phạm vi dữ liệu được tạo để query.
+Per supported UI/API capabilities, the workflow typically specifies archive, time range, conditions, and the scope of data created for querying.
 
-Đặt tên có mục đích, chẳng hạn:
+Name it purposefully, such as:
 
 ```text
 checkout-timeout-investigation-<period>
 ```
 
-Không đưa thông tin nhạy cảm hoặc khóa vào tên view. Tên nên đủ để biết chủ đề và khoảng mà không cần mở mọi cấu hình.
+Do not put sensitive information or keys into the view name. The name should convey the topic and timeframe without opening every configuration.
 
-Cần ghi:
+Record:
 
-- Người/nhóm chịu trách nhiệm.
-- Câu hỏi điều tra.
-- Nguồn, thời gian và query.
-- Thời gian khả dụng/vòng đời được chọn theo khả năng thực tế.
-- Tiêu chí biết công việc đã đủ dữ liệu.
-- Các quyền truy cập cần thiết.
+- Responsible person/team.
+- Investigation question.
+- Source, time range, and query.
+- Availability duration/lifecycle selected per actual capabilities.
+- Criteria to know the job has sufficient data.
+- Required access permissions.
 
-Không hứa một historical view tồn tại vô hạn. Vòng đời của view và vòng đời object archive cần được quản lý riêng.
+Do not promise a historical view lasts indefinitely. The view's lifecycle and archive object lifecycles must be managed separately.
 
-## 9. Theo dõi công việc phục hồi
+## 9. Monitor the restoration job
 
-Một quy trình có thể có giai đoạn chờ, đọc/quét, xử lý và sẵn sàng/thất bại theo trạng thái mà sản phẩm cung cấp.
+A workflow can pass through queued, reading/scanning, processing, and ready/failed stages per statuses provided by the product.
 
-### 9.1. Yêu cầu đã tạo khác dữ liệu đã sẵn sàng
+### 9.1. Request created differs from data ready
 
-Không chạy một query rỗng ngay sau khi khởi tạo rồi kết luận archive không có logs. Kiểm tra trạng thái công việc và lỗi trước.
+Do not run an empty query immediately after initialization and conclude the archive has no logs. Check job status and errors first.
 
-Nếu dữ liệu được cung cấp theo tiến độ hoặc nhiều phần, cần biết khi nào tập đủ cho câu hỏi và khi nào kết quả chỉ tạm thời.
+If data arrives progressively or in parts, know when the set is sufficient for the question and when results are only partial.
 
-### 9.2. Lỗi cần phân loại theo chặng
+### 9.2. Classify errors by stage
 
-| Nhóm lỗi | Cần kiểm tra |
+| Error group | What to check |
 | --- | --- |
-| Chọn sai nguồn/phạm vi | Archive, khoảng hiệu lực và filter |
-| Không đọc được object | Quyền, dữ liệu còn tồn tại, đường truy cập |
-| Không giải mã được | Cơ chế khóa và quyền liên quan |
-| Định dạng/cấu hình không phù hợp | Archive schema, khả năng công cụ và thay đổi nguồn |
-| Tài nguyên hoặc giới hạn công việc | Khả năng/quota/cấu hình theo tài khoản |
-| View sẵn sàng nhưng query rỗng | Dataset, thời gian, query, schema và quyền xem |
+| Wrong source/scope selected | Archive, effective period, and filter |
+| Cannot read objects | Permissions, remaining data existence, access path |
+| Cannot decrypt | Key mechanism and related permissions |
+| Incompatible format/configuration | Archive schema, tool capabilities, and source changes |
+| Resource or job limits | Account capabilities/quotas/configurations |
+| View ready but query empty | Dataset, time range, query, schema, and read permissions |
 
-Không tạo nhiều công việc trùng nhau chỉ vì một công việc chưa hoàn tất. Việc đó có thể tăng dữ liệu/công việc mà không sửa nguyên nhân.
+Do not create multiple duplicate jobs simply because one job has not finished yet. That can increase data/work without fixing the cause.
 
-### 9.3. Ghi phạm vi đã hoàn thành
+### 9.3. Record the completed scope
 
-Một kết quả có thể chỉ bao phủ một phần nếu có lỗi hoặc giới hạn. Báo cáo phải nói dữ liệu nào đã có bằng chứng, thay vì ghi chung “đã khôi phục toàn bộ”.
+Results may cover only part of the range if errors or limits occurred. Reports must state which data has evidence rather than generically claiming “fully restored.”
 
-## 10. Query đúng historical view
+## 10. Query the right historical view
 
-Sau khi dữ liệu sẵn sàng:
+Once data is ready:
 
-1. Chọn historical view/dataset đích trong khả năng query tương ứng.
-2. Chọn cửa sổ chứa event time lịch sử.
-3. Bắt đầu với query đã dùng để phục hồi hoặc phạm vi tương đương.
-4. Mở một log đại diện và xác nhận nguồn/thời gian.
-5. Sau đó thêm filter hoặc group theo câu hỏi điều tra.
+1. Select the target historical view/dataset in the corresponding query interface.
+2. Select a window containing the historical event time.
+3. Start with the query used for restoration or an equivalent scope.
+4. Open a representative log and verify source/timestamp.
+5. Then add filters or groupings per the investigation question.
 
-Một view có dữ liệu cũ không có nghĩa nó sẽ xuất hiện trong cửa sổ “15 phút gần nhất” của hôm nay. Thời điểm phục hồi không nên bị nhầm với thời điểm sự kiện.
+A view containing old data does not mean it will appear in today's “Last 15 minutes” window. Restoration time should not be confused with event time.
 
-### Những đối chiếu cần có
+### Checks to perform
 
-| Thuộc tính | Điều cần xác nhận |
+| Attribute | What to confirm |
 | --- | --- |
-| Service/env | Đúng phạm vi lịch sử |
-| Timestamp | Phản ánh mốc nguồn đã được lưu |
-| Event/request ID | Khớp dấu nhận diện cần tìm |
-| Metadata | Host/container/version của thời kỳ đó, nếu có |
-| Nội dung | Không bị diễn giải như schema mới khi dữ liệu khác |
-| Phạm vi | Tập đã phục hồi có đủ bối cảnh cho câu hỏi không? |
+| Service/env | Matches historical scope |
+| Timestamp | Reflects stored source time |
+| Event/request ID | Matches target identifier |
+| Metadata | Host/container/version of that period, if present |
+| Content | Not interpreted as new schema when data differs |
+| Scope | Does the restored set carry enough context for the question? |
 
-Khả năng dùng view trong monitor, dashboard hoặc API cần được xác nhận riêng. Việc query được trong một giao diện không tự bảo đảm mọi đối tượng khác đều đọc nó theo cùng cách.
+Usability of the view in monitors, dashboards, or APIs must be verified separately. Being queryable in one UI view does not guarantee every other object reads it the same way.
 
-## 11. Đọc kết quả trong giới hạn của tập đã phục hồi
+## 11. Interpret results within the restored set's limits
 
-### 11.1. Count không tự là tổng traffic lịch sử
+### 11.1. Counts are not automatically total historical traffic
 
-Nếu chỉ phục hồi error logs của checkout, count đó không có mẫu số của mọi request. Một request có thể có nhiều log và một số logs có thể chưa từng vào archive.
+If only checkout error logs were restored, that count lacks the denominator of all requests. One request can emit multiple logs, and some logs may never have entered the archive.
 
-Không dùng tập phục hồi có chọn lọc để tính tỷ lệ lỗi toàn hệ thống mà chưa có quần thể phù hợp.
+Do not use a selectively restored set to compute system-wide error rates without an appropriate population.
 
-### 11.2. Sampling hoặc exclusion cũ vẫn là giới hạn
+### 11.2. Past sampling or exclusions remain limitations
 
-Rehydration không khôi phục những bản ghi đã bị loại trước khi ghi archive. Lựa chọn dữ liệu tại thời kỳ đó là một phần của kết luận.
+Rehydration does not recover records dropped before archive writes. Data selection active at that time is part of the conclusion.
 
-### 11.3. Thông tin đã che không tự trở lại
+### 11.3. Scrubbed information does not return automatically
 
-Nếu archive giữ placeholder thay token hoặc nội dung đã được rút gọn, dữ liệu phục hồi phản ánh phiên bản đó. Không suy rằng archive luôn là bản raw trước mọi xử lý.
+If the archive holds placeholders instead of tokens or truncated content, restored data reflects that version. Do not assume archives are always raw pre-processing copies.
 
-### 11.4. Tín hiệu khác có retention khác
+### 11.4. Other signals have different retention
 
-Metrics, traces và logs có thể không còn cùng độ chi tiết ở thời kỳ cũ. Một trace ID trong log không bảo đảm trace vẫn được giữ.
+Metrics, traces, and logs may not retain the same granularity for older periods. A trace ID inside a log does not guarantee the trace itself is still kept.
 
-Ghi rõ bằng chứng hiện có và khoảng trống. Không biến liên kết không mở được thành kết luận sự kiện chưa xảy ra.
+State available evidence and gaps clearly. Do not turn an unopenable link into a conclusion that the event never happened.
 
-## 12. Ví dụ điều tra một deployment cũ
+## 12. Example: investigating an old deployment
 
-Giả sử nhóm phát hiện checkout có bất thường quanh một deployment đã qua khoảng tìm kiếm thường xuyên.
+Suppose a team detects anomalies in checkout around a deployment past the frequent search window.
 
-### Chuẩn bị
+### Preparation
 
-Xác định mốc deploy, service/env, archive có hiệu lực và query lịch sử. Chọn một khoảng gồm trước/sau deploy đủ cho giả thuyết.
+Identify deploy time, service/env, effective archive, and historical query. Pick a range covering before and after deploy suited to the hypothesis.
 
-### Phục hồi
+### Restoration
 
-Khởi tạo công việc có tên/chủ sở hữu rõ, theo dõi quyền, phạm vi đọc và trạng thái. Nếu chỉ lấy lỗi, ghi ngay rằng tập đó không đủ để đo tổng traffic hoặc tỷ lệ hoàn tất.
+Initiate a clearly named/owned job, tracking permissions, read scope, and status. If pulling errors only, note immediately that the set cannot measure total traffic or completion rates.
 
-### Phân tích
+### Analysis
 
-Trong historical view, xem log đại diện về timeout và retry. Group theo version hoặc dependency khi những field đó có trong dữ liệu cũ.
+In the historical view, inspect representative logs for timeouts and retries. Group by version or dependency when those fields exist in older data.
 
-Đối chiếu với metrics/sự kiện còn khả dụng. Một thay đổi message có thể phản ánh logging khác, không tự chứng minh lỗi mới.
+Cross-check against remaining available metrics/events. A message change may reflect changed logging rather than automatically proving a new failure.
 
-### Kết luận
+### Conclusion
 
-Ghi quan sát cùng phạm vi: “Trong tập logs đã archive và phục hồi của service/môi trường này, thông điệp timeout xuất hiện quanh mốc deploy; dữ liệu trace thời kỳ đó không còn khả dụng, nên cơ chế bên trong chưa được xác nhận đầy đủ.”
+Document observations with scope: “Within archived and restored logs for this service/environment, timeout messages appear around the deploy timestamp; trace data from that period is no longer available, so internal mechanics are not fully confirmed.”
 
-Một kết luận có giới hạn rõ có giá trị hơn một nhận định chắc chắn vượt dữ liệu.
+A clearly bounded conclusion is more valuable than a confident claim extending beyond the data.
 
-## 13. Kiểm thử đường archive–rehydrate bằng dữ liệu lab
+## 13. Test the archive–rehydrate path with lab data
 
-Có thể tạo một fixture mới trong môi trường được phép, xác nhận nó đã archive rồi thử phục hồi một phạm vi nhỏ theo khả năng sản phẩm. Không cần đợi nhiều tuần để kiểm tra cơ chế cơ bản.
+You can generate a new fixture in an authorized environment, verify it was archived, and test restoring a small scope per product capabilities. You do not need to wait weeks to test basic mechanics.
 
-Fixture khái niệm:
+Conceptual fixture:
 
 ```json
 {
@@ -298,69 +298,69 @@ Fixture khái niệm:
 }
 ```
 
-Quy trình:
+Workflow:
 
-1. Nguồn tạo timestamp hợp lệ và bản ghi mới.
-2. Xác nhận bản ghi đi vào archive bằng bằng chứng phù hợp.
-3. Chọn archive, thời gian và query của fixture.
-4. Khởi tạo view/công việc nhỏ trong phạm vi được phép.
-5. Theo dõi đến trạng thái có thể query.
-6. Tìm fixture trong đúng view và event time.
-7. So những trường quan trọng với dữ liệu đã archive.
-8. Ghi vòng đời cùng cách kết thúc view theo chính sách.
+1. Source generates a valid timestamp and new record.
+2. Confirm the record entered the archive with appropriate evidence.
+3. Choose the fixture's archive, time range, and query.
+4. Initialize a small view/job in an authorized scope.
+5. Monitor until queryable status.
+6. Find the fixture in the right view and event time.
+7. Compare key fields against archived data.
+8. Record lifecycle and how the view is closed out per policy.
 
-Nếu bản ghi còn ở dataset thường xuyên, chỉ query historical view khi đối chiếu để không đếm lẫn bản sao ở hai phạm vi.
+If the record still exists in the frequent dataset, query only the historical view during comparison so copies across two scopes are not double-counted.
 
-## 14. Sử dụng và chi phí của phục hồi
+## 14. Usage and cost of restoration
 
-Một quy trình có thể liên quan đến lượng dữ liệu đọc/quét, dữ liệu đưa vào view, thời gian giữ và hoạt động lưu trữ/cloud. Cách ghi nhận cụ thể phụ thuộc tài khoản và dịch vụ.
+A workflow can involve read/scanned volume, data brought into the view, retention duration, and storage/cloud operations. Specific accounting depends on account and services.
 
-Những cách kiểm soát có mục đích:
+Purposeful controls:
 
-- Bắt đầu từ khoảng/câu hỏi rõ.
-- Chọn đúng archive, tránh phạm vi chồng ngoài ý định.
-- Dùng query có đủ bối cảnh nhưng không rộng vô ích.
-- Xem ước lượng/trạng thái/sử dụng khi được cung cấp.
-- Giữ view trong thời gian cần cho công việc theo khả năng hỗ trợ.
-- Không tạo lại cùng công việc nhiều lần để chữa lỗi chưa phân loại.
+- Start from a clear range and question.
+- Select the right archive, avoiding unintended overlapping scopes.
+- Use a query with enough context without useless breadth.
+- Review estimates/status/usage when provided.
+- Keep the view only as long as needed for the work per supported capabilities.
+- Do not recreate the same job repeatedly to fix unclassified errors.
 
-Ít logs khớp cuối cùng không tự bảo đảm ít dữ liệu đã được quét. Cần đọc đơn vị và phạm vi thực của công cụ.
+Few final matching logs do not guarantee few bytes were scanned. Read the tool's actual units and scope.
 
-## 15. Vòng đời historical view và archive
+## 15. Lifecycles of historical views and archives
 
-Hoàn thành điều tra cần ghi kết quả, query và giới hạn trước khi view kết thúc khả dụng. Dữ liệu trong view có vòng đời riêng với object archive.
+Upon finishing an investigation, record results, queries, and limits before the view expires. Data in the view has a separate lifecycle from archive objects.
 
-Kết thúc một view không nên được hiểu là đã xóa mọi object nguồn; xóa/lifecycle archive cũng không tự có cùng nghĩa với đóng một tập query. Mỗi thao tác cần được đọc theo phạm vi thực tế của hệ thống.
+Closing a view should not be taken as deleting all source objects; archive deletion/lifecycle also does not automatically mean closing a query set. Each operation must be interpreted within the system's actual scope.
 
-Nếu sau này cần phục hồi lại, vẫn phải có archive, quyền và khả năng xử lý phù hợp. Một báo cáo chỉ ghi “đã rehydrate được lần trước” chưa thay cho quản lý những điều kiện này.
+If restoration is needed again later, the archive, permissions, and processing capabilities must still hold. A report merely stating “rehydration worked last time” does not replace managing these conditions.
 
-## 16. Những lỗi thường gặp
+## 16. Common mistakes
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Chọn archive hiện tại cho giai đoạn trước chuyển đổi | Không có tập cần tìm | Ghi khoảng hiệu lực và nguồn lịch sử |
-| Dùng tên service/schema hôm nay cho log cũ | Query không khớp | Kiểm tra thay đổi metadata và ví dụ lịch sử |
-| Tạo yêu cầu được coi là đã sẵn sàng | Query rỗng hoặc thiếu | Theo dõi trạng thái và phạm vi hoàn tất |
-| Tìm theo giờ phục hồi | Không thấy event time cũ | Chọn đúng cửa sổ lịch sử |
-| Phục hồi toàn bộ rồi mới đặt câu hỏi | Công việc lớn không cần thiết | Chọn phạm vi theo quyết định cần hỗ trợ |
-| Tập error-only được dùng tính tỷ lệ toàn traffic | Mẫu số sai | Ghi quần thể và nguồn bổ sung |
-| Tin archive luôn đầy đủ/raw | Kết luận vượt dữ liệu | Xem filter, pipeline và vòng đời archive |
-| Chạy nhiều job trùng khi có lỗi | Tăng công việc và bản sao | Phân loại lỗi, theo dõi một phạm vi rõ |
-| Chưa thử quyền đọc lại | Lưu được nhưng không điều tra được | Kiểm thử đường ghi–đọc bằng fixture nhỏ |
+| Choosing current archive for pre-migration period | Target set is missing | Document effective periods and historical sources |
+| Using today's service/schema names for old logs | Query matches nothing | Check metadata changes and historical examples |
+| Treating job creation as ready | Empty or incomplete query | Monitor status and completion scope |
+| Searching by restoration time | Misses old event time | Select the right historical window |
+| Restoring everything before asking questions | Unnecessary large job | Scope to the decision being supported |
+| Using error-only set for overall traffic rates | Wrong denominator | Document population and supplementary sources |
+| Assuming archives are always complete/raw | Conclusions exceed data | Inspect filters, pipelines, and archive lifecycle |
+| Running duplicate jobs on error | Increases work and duplicates | Classify errors and track one clear scope |
+| Never testing read-back permissions | Can store but cannot investigate | Test write–read path with small fixtures |
 
-## 17. Bài thực hành rehydrate có phạm vi
+## 17. Lab exercise: scoped rehydration
 
-Trong môi trường được phép hoặc bằng thiết kế khi chưa có quyền thực thi:
+In an authorized environment, or by design if lacking execution permissions:
 
-1. Viết câu hỏi lịch sử và tiêu chí đủ dữ liệu.
-2. Xác định archive, phạm vi nguồn và thời gian hiệu lực.
-3. Kiểm tra dữ liệu còn, quyền đọc/giải mã và khả năng sản phẩm.
-4. Chọn khoảng cùng query, nêu điều gì cố ý nằm ngoài.
-5. Mô tả hoặc khởi tạo công việc/view có tên và chủ sở hữu.
-6. Theo dõi trạng thái, lỗi cùng phần đã hoàn thành.
-7. Query đúng view, event time và schema lịch sử.
-8. Đối chiếu một bản ghi cùng giới hạn của tập phục hồi.
-9. Ghi cách quản lý sử dụng và vòng đời view.
-10. Viết kết luận có bằng chứng, không coi tập đã chọn là mọi logs từng tồn tại.
+1. Write the historical question and sufficiency criteria.
+2. Identify archive, source scope, and effective period.
+3. Verify remaining data, read/decrypt permissions, and product capabilities.
+4. Select range and query, stating what is intentionally excluded.
+5. Describe or initialize a named, owned job/view.
+6. Monitor status, errors, and completed portion.
+7. Query the right view, event time, and historical schema.
+8. Cross-check one record and the limits of the restored set.
+9. Document usage management and view lifecycle.
+10. Write an evidence-based conclusion without treating the chosen subset as every log that ever existed.
 
-Bài học hoàn tất khi người học đưa được một tập archive có mục đích vào khả năng phân tích và giải thích nó bao phủ những gì. Rehydration cùng historical view giúp mở lại bằng chứng lịch sử trong Datadog khi đường archive được chuẩn bị, nhưng độ tin cậy vẫn phụ thuộc phạm vi, quyền, schema và tính đầy đủ của dữ liệu đã lưu.
+This lesson is complete when you can bring a purposeful archive subset into analysis and explain what it covers. Rehydration and historical views help reopen historical evidence in Datadog when the archive path is prepared, though reliability still depends on scope, permissions, schema, and completeness of stored data.

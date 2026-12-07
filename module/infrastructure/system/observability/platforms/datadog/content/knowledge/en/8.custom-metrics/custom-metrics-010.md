@@ -1,273 +1,273 @@
-# Kiểm tra mất gói, queue đầy và chi phí do cardinality
+# Troubleshooting Packet Loss, Full Queues, and Cardinality Cost
 
-Một ứng dụng báo đã gửi metrics nhưng biểu đồ có khoảng trống. Tăng kích thước queue giúp được một lúc rồi lỗi quay lại. Cùng thời điểm, số custom metrics tăng sau khi thêm request ID. Đây có thể là nhiều vấn đề liên quan, nhưng không nên gộp tất cả thành “Datadog mất gói”.
+An application reports it sent metrics, yet charts show gaps. Increasing the queue size helps briefly, then errors return. At the same time, custom metric counts jump after adding a request ID tag. These may be related issues, but they should not all be lumped together as "Datadog lost packets."
 
-Đường custom metrics gồm nhiều chặng: mã phát dữ liệu, buffer client, socket, hệ điều hành, DogStatsD, tổng hợp và chuyển tiếp. Mỗi chặng có thể có giới hạn khác nhau. Cardinality cao còn làm tăng số ngữ cảnh phải xử lý và mức sử dụng dù số request nghiệp vụ không đổi.
+The custom metrics path spans multiple hops: emitting code, client buffer, socket, OS, DogStatsD, aggregation, and forwarding. Each hop can have different limits. High cardinality also multiplies the number of contexts to process and increases usage even when business request volume stays flat.
 
-Bài học hướng dẫn khoanh vùng theo bằng chứng, đối soát đúng đơn vị và chọn biện pháp khắc phục. Các con số về tốc độ, queue và series là mô hình minh họa, không phải giới hạn mặc định hoặc công thức hóa đơn của Datadog.
+This lesson guides evidence-based fault isolation, unit-accurate reconciliation, and choosing the right remediation. Numbers for rates, queues, and series are illustrative models, not default Datadog limits or billing formulas.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt mất ở client, mất trên đường UDP, lỗi parse và lỗi chuyển tiếp.
-- Xác định queue nào đang đầy thay vì tăng mọi buffer.
-- Đọc bộ đếm tích lũy theo khoảng thời gian và nhận diện reset.
-- Đối chiếu số sự kiện, dòng metric, datagram và chuỗi dữ liệu đúng phạm vi.
-- Giải thích vì sao cardinality có thể ảnh hưởng đồng thời CPU, bộ nhớ, queue và chi phí.
-- Thực hiện một phép thử nhỏ có tập tag hữu hạn.
-- Chọn hành động phù hợp với điểm nghẽn đã xác nhận.
+- Distinguish client-side drops, UDP path loss, parse errors, and forwarding failures.
+- Identify which queue is filling up instead of enlarging every buffer.
+- Read cumulative counters over time windows and recognize resets.
+- Reconcile event counts, metric lines, datagrams, and data series in the right scope.
+- Explain why cardinality can simultaneously impact CPU, memory, queues, and cost.
+- Run a small test with a finite tag set.
+- Choose remediation aligned with the confirmed bottleneck.
 
-Bạn nên hiểu UDP DogStatsD không cung cấp ACK cho mỗi metric và counter có thể được chuẩn hóa thành rate ở Datadog.
+You should understand that DogStatsD UDP does not provide per-metric ACKs and that counters can be normalized into rates in Datadog.
 
-## 2. Vẽ toàn bộ đường dữ liệu trước khi đo
+## 2. Diagram the Entire Data Path Before Measuring
 
 ```mermaid
 flowchart LR
-    A[Sự kiện ứng dụng] --> B[Instrumentation tạo metric]
-    B --> C[Buffer hoặc queue client]
-    C --> D[Socket gửi]
-    D --> E[UDP và queue nhận hệ điều hành]
-    E --> F[DogStatsD nhận và parse]
-    F --> G[Tổng hợp theo ngữ cảnh tag]
-    G --> H[Queue và chuyển tiếp]
-    H --> I[Datadog và truy vấn]
+    A[Application event] --> B[Instrumentation creates metric]
+    B --> C[Client buffer or queue]
+    C --> D[Sending socket]
+    D --> E[UDP and OS receive queue]
+    E --> F[DogStatsD receives and parses]
+    F --> G[Aggregation by tag context]
+    G --> H[Queue and forwarder]
+    H --> I[Datadog and queries]
 ```
 
-Không phải client hay phiên bản nào cũng có cùng số queue hoặc cùng tên bộ đếm. Sơ đồ là bản đồ trách nhiệm để xác định cần tìm bằng chứng ở đâu.
+Not every client or version has the same number of queues or identical counter names. The diagram serves as a responsibility map to locate where evidence should be gathered.
 
-### Những điểm có thể làm dữ liệu không tới kết quả
+### Points Where Data Can Fail to Reach Results
 
-| Chặng | Ví dụ cần kiểm tra |
+| Hop | Examples to check |
 | --- | --- |
-| Instrumentation | Không đi qua nhánh phát metric, lỗi trước khi ghi nhận, sampling |
-| Client | Queue đầy, giới hạn batch, chính sách drop hoặc lỗi tạo payload |
-| Socket và mạng | Sai đích, UDP bị chặn, datagram quá lớn hoặc mất trên đường |
-| Hệ điều hành nhận | Buffer nhận không theo kịp tốc độ đến |
-| DogStatsD | Parse lỗi, giới hạn xử lý hoặc dữ liệu bị loại |
-| Tổng hợp | Quá nhiều ngữ cảnh, áp lực tài nguyên hoặc cấu hình không đúng |
-| Chuyển tiếp | Backlog, retry, xác thực, site hoặc kết nối ra ngoài |
-| Truy vấn | Sai organization, thời gian, tag, đơn vị hoặc cách tổng hợp |
+| Instrumentation | Emission branch never reached, error before recording, sampling |
+| Client | Full queue, batch limits, drop policy, or payload formatting error |
+| Socket and network | Wrong destination, UDP blocked, oversized datagram, or path loss |
+| OS receive layer | Receive buffer cannot keep up with arrival rate |
+| DogStatsD | Parse error, processing limit, or dropped data |
+| Aggregation | Too many contexts, resource pressure, or misconfiguration |
+| Forwarding | Backlog, retries, authentication, site, or outbound connectivity |
+| Querying | Wrong organization, time range, tags, unit, or aggregation |
 
-Một điểm trống trên biểu đồ không xác định được dòng nào trong bảng. Cần bằng chứng theo từng chặng.
+A gap on a chart does not identify which row in the table failed. Evidence is needed per hop.
 
-## 3. “Đã gửi” có thể là những mốc khác nhau
+## 3. "Sent" Can Mean Different Milestones
 
-Trong mã ứng dụng, một hàm gọi metrics có thể chỉ mới đưa bản ghi vào queue. Client có thể chưa gọi socket. Socket báo gửi được cũng chưa xác nhận Agent nhận.
+In application code, a metric call might only push a record into a queue. The client may not have touched the socket yet. A socket reporting success also does not confirm the Agent received it.
 
-Hãy dùng thuật ngữ rõ:
+Use precise terminology:
 
 ```text
-Metric đã được tạo trong mã.
-Metric đã được client chấp nhận.
-Datagram đã được chuyển cho thao tác gửi cục bộ.
-Agent đã nhận datagram.
-Payload đã parse thành metric.
-Dữ liệu đã được chuyển tiếp.
-Metric đã xuất hiện trong phép truy vấn đúng phạm vi.
+Metric was created in code.
+Metric was accepted by the client.
+Datagram was handed to a local send operation.
+Agent received the datagram.
+Payload was parsed into a metric.
+Data was forwarded.
+Metric appeared in a properly scoped query.
 ```
 
-Không dùng một bộ đếm ở mốc đầu để khẳng định mọi mốc sau đều thành công.
+Do not cite a counter from an early milestone to claim all downstream milestones succeeded.
 
-### Không nhận ACK nên retry mù có thể gây trùng
+### Without ACKs, Blind Retries Can Cause Duplicates
 
-Với UDP cơ bản, bên gửi thường không biết một datagram cụ thể đã tới hay chưa. Tự gửi lại chỉ vì chưa thấy biểu đồ có thể tạo trùng khi gói trước đã đến nhưng dữ liệu còn đang xử lý.
+With basic UDP, the sender typically does not know whether a specific datagram arrived. Resending simply because a chart looks empty can create duplicates when the earlier packet arrived and is still being processed.
 
-Counter bị gửi lặp có thể tăng số đếm theo pipeline. Nếu cần đảm bảo xử lý từng sự kiện với khử trùng, phải chọn cơ chế phù hợp với yêu cầu đó, không bổ sung retry mù vào telemetry UDP.
+Duplicated counter sends can inflate counts through the pipeline. If guaranteed per-event processing with deduplication is required, choose a mechanism suited to that requirement rather than adding blind retries to UDP telemetry.
 
-## 4. Đối soát đúng đơn vị
+## 4. Reconcile Using Matching Units
 
-Các đại lượng sau không có cùng đơn vị:
+The following quantities do not share the same unit:
 
-| Đại lượng | Ví dụ |
+| Quantity | Example |
 | --- | --- |
-| Sự kiện nghiệp vụ | 100 request hoàn tất |
-| Lần gọi client | 100 lần increment hoặc ít hơn nếu đã batch số lượng |
-| Dòng metric | Một datagram có thể có nhiều dòng |
-| Datagram | Đơn vị gửi UDP |
-| Ngữ cảnh tổng hợp | Tổ hợp tên metric và chiều liên quan |
-| Metric đầu ra | Histogram có thể sinh nhiều kết quả |
-| Giá trị truy vấn | Có thể là rate, count trong cửa sổ hoặc gauge |
+| Business events | 100 completed requests |
+| Client calls | 100 increments, or fewer if quantity is pre-batched |
+| Metric lines | One datagram can hold multiple lines |
+| Datagrams | UDP send unit |
+| Aggregation contexts | Combination of metric name and relevant dimensions |
+| Output metrics | A histogram can emit multiple results |
+| Query value | May be rate, windowed count, or gauge |
 
-Nếu 100 dòng được đóng thành 10 datagram, Agent nhận 9 datagram không có nghĩa chỉ mất một metric. Cần biết nội dung từng gói và việc parse.
+If 100 lines are packed into 10 datagrams, the Agent receiving 9 datagrams does not mean only one metric was lost. You must inspect packet contents and parsing.
 
-Nếu mỗi gói thử có đúng 10 dòng counter increment 1, cùng tag, và giả định một gói mất còn mọi dòng khác hợp lệ, phần nhận được là 90 increment. Nhưng phép đếm gói trong môi trường có lưu lượng khác chưa tự chứng minh giả định đó.
+If each test packet held exactly 10 `counter increment 1` lines with the same tags, and assuming one packet was lost while all other lines were valid, the received total would be 90 increments. Yet packet counting in an environment with background traffic does not by itself prove that assumption.
 
-Số gói nhận bằng số gói gửi cũng không chứng minh từng gói là duy nhất và không thiếu gói cụ thể. UDP có thể có đặc tính lặp hoặc thứ tự khác; phép đối soát tổng chỉ là một loại bằng chứng.
+Received packets equaling sent packets also does not prove every packet was unique and none was missed. UDP can exhibit duplication or reordering; aggregate packet counts are only one form of evidence.
 
-### Đừng so rate trực tiếp với số increment
+### Do Not Compare Rate Directly Against Increment Count
 
-Counter DogStatsD có thể được chuẩn hóa theo giây. Nếu gửi 10 increment trong một khoảng rồi thấy giá trị 1 request/giây, cần đọc cửa sổ và truy vấn trước khi kết luận mất 9 sự kiện.
+DogStatsD counters can be normalized per second. If you send 10 increments in an interval and see `1 request/second`, check the window and query before concluding 9 events were lost.
 
-Sử dụng cách biểu diễn count/rate phù hợp, giữ khoảng đủ bao phủ flush và chuyển tiếp, đồng thời kiểm tra sampling.
+Use appropriate count/rate representations, choose a window spanning flushing and forwarding, and check sampling.
 
-## 5. Xác định queue đang nói tới là queue nào
+## 5. Identify Which Queue Is Under Discussion
 
-| Queue hoặc buffer | Chứa gì theo mô hình tương ứng? | Khi đầy có thể xảy ra gì? |
+| Queue or buffer | What does it hold in its model? | What can happen when full? |
 | --- | --- | --- |
-| Client metrics | Bản ghi hoặc batch chờ gửi | Drop, chặn hoặc xử lý khác theo client |
-| Socket / hệ điều hành | Datagram hoặc dữ liệu chờ nhận | Lỗi hoặc bỏ gói theo hệ điều hành |
-| Agent xử lý đầu vào | Dữ liệu chờ parse hoặc xử lý | Tăng trễ hoặc drop theo giới hạn |
-| Tổng hợp | Trạng thái các ngữ cảnh metric | Tăng bộ nhớ và thời gian xử lý |
-| Forwarder | Payload chờ gửi tới đích | Retry, backlog, giới hạn lưu và có thể mất dữ liệu |
+| Client metrics | Records or batches awaiting send | Drop, block, or other client-specific behavior |
+| Socket / OS | Datagrams or data awaiting receive | Errors or packet drops per OS |
+| Agent intake processing | Data awaiting parse or processing | Increased latency or drops at limits |
+| Aggregation | State of metric contexts | Higher memory usage and processing time |
+| Forwarder | Payloads awaiting outbound send | Retries, backlog, storage limits, and potential data loss |
 
-Kích thước một queue có thể được đo bằng bản ghi, byte, gói hoặc payload. Không chuyển trực tiếp một con số giữa các lớp mà không đọc đơn vị.
+Queue capacity can be measured in records, bytes, packets, or payloads. Never compare a number directly across layers without checking units.
 
-Tên tùy chọn và telemetry tùy client, Agent, hệ điều hành cùng phiên bản. Trước khi sửa, ghi rõ thành phần, giới hạn, chính sách khi đầy và bằng chứng hiện tại.
+Option names and telemetry vary by client, Agent, OS, and version. Before changing settings, document the component, limit, full-queue policy, and current evidence.
 
-## 6. Mô hình queue giúp phân biệt burst và quá tải kéo dài
+## 6. Queue Modeling Separates Bursts from Sustained Overload
 
-Ký hiệu:
+Notation:
 
 ```text
-λ: tốc độ dữ liệu tới queue.
-μ: tốc độ xử lý ra khỏi queue.
-B: dung lượng queue.
-Q0: lượng đã có khi bắt đầu quan sát.
+λ: arrival rate into the queue.
+μ: processing rate out of the queue.
+B: queue capacity.
+Q0: initial items present when observation starts.
 ```
 
-Nếu `λ > μ` kéo dài, queue tăng theo chênh lệch trong mô hình đơn giản. Thời gian xấp xỉ tới khi đầy:
+If `λ > μ` persists, the queue grows at their difference in a simple model. Approximate time until full:
 
 ```text
 (B - Q0) / (λ - μ)
 ```
 
-Ví dụ một queue client được đo bằng bản ghi metric:
+Example of a client queue measured in metric records:
 
 ```text
-Tới: 20.000 bản ghi/giây.
-Xử lý: 18.000 bản ghi/giây.
-Queue trống, dung lượng: 10.000 bản ghi.
+Arrival: 20,000 records/second.
+Processing: 18,000 records/second.
+Queue empty, capacity: 10,000 records.
 
-Thời gian tới đầy ≈ 10.000 / 2.000 = 5 giây.
+Time to full ≈ 10,000 / 2,000 = 5 seconds.
 ```
 
-Tăng queue lên 20.000 chỉ kéo dài thời gian đệm trong cùng mô hình. Nó không giải quyết việc tốc độ xử lý thấp hơn tốc độ đến.
+Doubling the queue to 20,000 only extends buffering time in the same model. It does not solve a processing rate lower than the arrival rate.
 
-### Khi tăng buffer có thể giúp
+### When Increasing a Buffer Can Help
 
-Một burst ngắn vượt mức xử lý nhưng sau đó có thời gian xả hết có thể phù hợp với buffer lớn hơn trong ngân sách tài nguyên.
+A brief burst exceeding processing capacity followed by drain time can fit a larger buffer within your resource budget.
 
-### Khi cần sửa năng lực hoặc dữ liệu
+### When Capacity or Data Volume Must Change
 
-Nếu quá tải kéo dài, cần giảm công việc không cần thiết, tối ưu cardinality, điều chỉnh batching hoặc xử lý điểm nghẽn đã xác nhận. Tăng buffer liên tục có thể chỉ chuyển lỗi sang bộ nhớ hoặc làm dữ liệu trễ hơn.
+Under sustained overload, reduce unnecessary work, cut cardinality, tune batching, or fix the confirmed bottleneck. Continuously enlarging buffers may only shift failures into memory exhaustion or delay data further.
 
-Các công thức không phản ánh mọi chính sách drop, backpressure, độ biến thiên hoặc ưu tiên. Dùng chúng để đặt giả thuyết, rồi đo thực tế.
+Formulas do not capture every drop policy, backpressure rule, variance, or priority mechanism. Use them to form hypotheses, then measure in reality.
 
-## 7. Thu thập bằng chứng ở client và hệ điều hành
+## 7. Gather Evidence at the Client and OS
 
 ### Client
 
-Tùy thư viện, tìm telemetry về:
+Depending on the library, look for telemetry on:
 
-- Bản ghi được chấp nhận hoặc bị bỏ.
-- Batch hoặc packet đã gửi.
-- Queue đạt giới hạn.
-- Lỗi socket và kích thước payload.
-- Sampling và chính sách khi quá tải.
+- Records accepted or dropped.
+- Batches or packets sent.
+- Queue hitting limits.
+- Socket errors and payload sizes.
+- Sampling and overload policies.
 
-Không giả định mọi client phát cùng metric nội bộ hoặc bật telemetry mặc định. Kiểm tra khả năng của client đang dùng.
+Do not assume every client emits the same internal metrics or enables telemetry by default. Check your client's capabilities.
 
-### Hệ điều hành
+### Operating System
 
-Có thể dùng công cụ thống kê UDP phù hợp nền tảng để tìm lỗi nhận, không có listener hoặc thiếu buffer. Ví dụ một số môi trường Linux có công cụ như `ss` hoặc `nstat`; Windows có thống kê UDP qua các công cụ hệ thống tương ứng.
+Use platform-appropriate UDP statistics tools to check for receive errors, missing listeners, or buffer shortages. For example, some Linux environments offer `ss` or `nstat`; Windows exposes UDP statistics through corresponding system tools.
 
-Cần hiểu phạm vi số liệu. Một bộ đếm UDP toàn host có thể bao gồm ứng dụng khác, không riêng DogStatsD. Đối chiếu thời gian, socket và lưu lượng trước khi quy nguyên nhân.
+Understand metric scope. Host-wide UDP counters include other applications besides DogStatsD. Correlate timestamps, sockets, and traffic before assigning root cause.
 
-Không dùng một kiểm tra TCP tới cùng số cổng làm bằng chứng đầu vào UDP hoạt động.
+Do not use a TCP check on the same port as proof that UDP input works.
 
-### Đọc bộ đếm theo khoảng
+### Read Counters Over Intervals
 
-Bộ đếm drop hoặc error tích lũy còn lớn sau khi sự cố kết thúc. Cần xem nó có tiếp tục tăng trong cửa sổ điều tra không.
+Cumulative drop or error counters remain high after an incident ends. Check whether they are still rising during the investigation window.
 
-Nếu tiến trình hoặc host restart, bộ đếm có thể reset. Không diễn giải chênh lệch âm như số gói được “trả lại”; xử lý theo vòng đời bộ đếm.
+If a process or host restarts, counters may reset. Never interpret a negative delta as packets "returned"; handle counter lifecycles properly.
 
-## 8. Thu thập bằng chứng ở Agent
+## 8. Gather Evidence at the Agent
 
-Trên triển khai phù hợp, trạng thái Agent là điểm bắt đầu:
+On applicable deployments, Agent status is the starting point:
 
 ```bash
 sudo datadog-agent status
 ```
 
-Trong container có thể gọi executable tương ứng qua công cụ triển khai. Chọn đúng Agent nhận dữ liệu từ nguồn đang điều tra.
+In containers, invoke the corresponding executable through your deployment tooling. Target the specific Agent receiving data from the investigated source.
 
-Tìm các dấu hiệu có ý nghĩa:
+Look for meaningful indicators:
 
-- Nhận datagram hoặc metric.
-- Parse lỗi hoặc payload không hợp lệ.
-- Drop hay giới hạn có được báo cáo không.
-- Áp lực CPU, bộ nhớ và số ngữ cảnh.
-- Lỗi chuyển tiếp, retry hoặc dữ liệu đang chờ.
+- Datagram or metric reception.
+- Parse errors or malformed payloads.
+- Reported drops or rate/resource limits.
+- CPU, memory pressure, and context count.
+- Forwarding errors, retries, or pending payloads.
 
-Không yêu cầu một tên trường cố định cho mọi phiên bản. Đọc ý nghĩa và phạm vi bộ đếm từ output cùng khả năng telemetry thực tế.
+Do not demand fixed field names across all versions. Read counter meanings and scopes from your version's output and actual telemetry capabilities.
 
-### Nhận gói khác parse thành công
+### Receiving Packets Differs from Parsing Successfully
 
-Một payload sai type hoặc sai dấu phân cách có thể tới Agent nhưng không tạo metric như mong đợi. Đây là lỗi dữ liệu, không phải mất UDP trên mạng.
+A payload with a bad type or delimiter can reach the Agent without creating the expected metric. That is a data formatting error, not UDP network loss.
 
-### Thu thập thành công khác gửi tới Datadog
+### Collecting Successfully Differs from Delivering to Datadog
 
-Agent có thể nhận và tổng hợp bình thường nhưng không gửi được do DNS, proxy, TLS, API key hoặc site. Khi đó, tăng UDP receive buffer không sửa chặng chuyển tiếp.
+The Agent may receive and aggregate normally yet fail to deliver due to DNS, proxy, TLS, API key, or site issues. In that case, enlarging UDP receive buffers will not fix the forwarding hop.
 
-Đệm và retry có giới hạn theo pipeline. Không coi Agent là kho có thể giữ mọi metric qua một sự cố kéo dài bất kỳ.
+Buffering and retries in the pipeline are bounded. Never treat the Agent as infinite storage across an arbitrary prolonged outage.
 
-## 9. Cardinality làm tăng công việc theo một chiều khác
+## 9. Cardinality Increases Work Along Another Dimension
 
-So sánh hai trường hợp cùng 10.000 increment trong một cửa sổ:
+Compare two scenarios with the same 10,000 increments in one window:
 
 ```text
 A:
-Cùng tên metric và cùng tập tag.
+Same metric name and same tag set.
 
 B:
-Mỗi increment có một request_id riêng.
+Each increment carries a unique request_id.
 ```
 
-Ở A, nhiều sự kiện có thể được tổng hợp vào một ngữ cảnh trong mô hình đơn giản. Ở B, có thể có 10.000 ngữ cảnh khác nhau cho cùng metric.
+In A, many events can aggregate into a single context in a simple model. In B, there can be 10,000 distinct contexts for the same metric.
 
-Số packet chưa chắc tăng tương ứng nếu batching khác, nhưng bộ tổng hợp phải quản lý nhiều tổ hợp hơn. Payload cũng có thể dài hơn do tag ID.
+Packet counts might not scale linearly if batching differs, yet the aggregator must track far more combinations. Payloads can also grow longer due to ID tags.
 
-Tác động có thể gồm:
+Effects can include:
 
-- Tăng bộ nhớ trạng thái.
-- Tăng CPU parse và tổng hợp.
-- Tăng dữ liệu đầu ra hoặc công việc chuyển tiếp.
-- Khó sử dụng truy vấn và monitor theo nhóm.
-- Tăng mức sử dụng metrics theo mô hình sản phẩm.
+- Increased state memory.
+- Higher CPU for parsing and aggregation.
+- Larger outbound payloads or forwarding work.
+- Harder-to-use grouped queries and monitors.
+- Higher metric usage under the product model.
 
-Đây là lý do cardinality có thể vừa là vấn đề chi phí vừa góp phần vào áp lực queue. Tuy nhiên, không kết luận cardinality là nguyên nhân chỉ từ việc CPU tăng; cần đối chiếu thời điểm và nguồn tag.
+This is why cardinality can simultaneously be a cost problem and contribute to queue pressure. Still, do not blame cardinality solely from rising CPU; correlate timestamps and tag sources.
 
-## 10. Ước lượng số tổ hợp và chi phí đúng phạm vi
+## 10. Estimate Combinations and Cost in the Right Scope
 
-Giả sử một metric có 5 route, 3 lớp kết quả và 4 nguồn host trong cùng môi trường, dịch vụ. Nếu mọi kết hợp đều xuất hiện, có tối đa 60 tổ hợp theo các chiều đã nêu.
+Suppose a metric has 5 routes, 3 outcome classes, and 4 host sources in one environment and service. If every combination occurs, there are at most 60 combinations across those dimensions.
 
-Nếu mỗi request bổ sung ID riêng, số tổ hợp thực tế phụ thuộc những request đã xảy ra. Không nhân 60 với tổng request nếu mỗi request chỉ thuộc một route, trạng thái và host cụ thể.
+If each request adds a unique ID, actual combinations depend on the requests that occurred. Do not multiply 60 by total requests if each request belongs to just one specific route, outcome, and host.
 
-Cần đo:
+Measure:
 
 ```text
-Tên metric và loại.
-Các tag thực sự có.
-Số tổ hợp trong khoảng sử dụng.
-Nguồn nào phát tag động.
-Metric dẫn xuất hoặc phân vị được tạo thêm.
+Metric name and type.
+Tags actually present.
+Distinct combinations in the usage window.
+Which source emits dynamic tags.
+Additional derived metrics or percentiles created.
 ```
 
-Histogram có thể tạo nhiều metric tổng hợp. Distribution và các khả năng quản lý tag có mô hình riêng. Không xem số ngữ cảnh đơn giản là hóa đơn chính xác.
+Histograms can generate multiple aggregated metrics. Distributions and tag management features have their own models. Do not treat simple context counts as an exact billing invoice.
 
-### Những cách không giải quyết tận gốc
+### Approaches That Do Not Solve the Root Cause
 
-- Bỏ group-by trên dashboard nhưng vẫn gửi ID.
-- Hash request ID mà mỗi ID vẫn tạo giá trị riêng.
-- Giới hạn top nhóm hiển thị.
-- Tăng sample rate hoặc buffer mà không xem số chiều.
+- Removing group-by from a dashboard while still sending the ID.
+- Hashing `request_id` when every ID still produces a unique hash.
+- Limiting top displayed groups in UI charts.
+- Increasing sample rate or buffer size without inspecting dimensionality.
 
-Nếu cần giảm chiều, sửa nguồn phát hoặc cấu hình xử lý có hiệu lực, rồi xác nhận bằng dữ liệu sử dụng thực tế. Các cấu hình cardinality cho metadata tự động không tự loại mọi tag ID do ứng dụng gửi tường minh.
+To reduce dimensions, fix the emitting source or apply effective processing config, then verify via actual usage data. Cardinality settings for automatic metadata do not automatically strip every ID tag sent explicitly by an application.
 
-## 11. Phép thử nhỏ để xác nhận đường counter
+## 11. Small Test to Verify a Counter Path
 
-Giả định bạn có một Agent lab đã bật DogStatsD và biết chính xác host, port. Thay hai giá trị đầu theo môi trường đã được xác nhận; không dùng endpoint production chưa được giao.
+Assume a lab Agent has DogStatsD enabled with a confirmed host and port. Update the first two variables to match your verified environment; never point at an unauthorized production endpoint.
 
 ```powershell
 $dogstatsdHost = '127.0.0.1'
@@ -291,124 +291,124 @@ finally {
 }
 ```
 
-Đây là mười thao tác gửi nhỏ, không phải stress test. Tag `phase` có tập giá trị hữu hạn; không tạo một ID mới cho từng payload.
+This is ten small sends, not a stress test. The `phase` tag uses a finite set of values; do not generate a new ID per payload.
 
-Ghi thời gian, trạng thái Agent trước và sau, lỗi client nếu có và kết quả tại Datadog. Bộ đếm nhận toàn Agent có thể gồm lưu lượng nền, nên không mặc định chênh lệch bộ đếm bằng riêng phép thử.
+Record timestamps, Agent status before and after, client errors if any, and results in Datadog. Agent-wide receive counters may include background traffic, so do not assume the counter delta equals only your test traffic.
 
-Một hình dạng truy vấn count có thể dùng cho metric phù hợp:
+A count query shape usable for a matching metric:
 
 ```text
 sum:lab.pipeline_probe{env:lab,service:metric-probe,phase:baseline}.as_count()
 ```
 
-Chọn khoảng bao phủ đúng flush và chuyển tiếp. Nếu kết quả khác mười, kiểm tra kiểu, sampling, thời gian, tag, parse và pipeline trước khi gọi đó là mất gói.
+Choose a window covering flushing and forwarding. If the result differs from ten, check type, sampling, timing, tags, parsing, and pipeline before calling it packet loss.
 
-Không tiếp tục tăng tốc độ thử chỉ vì chưa thấy dữ liệu. Xác định chặng cuối đã có bằng chứng trước.
+Do not ramp up test speed simply because data has not appeared yet. Identify the last hop with confirmed evidence first.
 
-## 12. Chọn hành động theo điểm nghẽn
+## 12. Choose Action Based on Confirmed Bottleneck
 
-| Bằng chứng | Hành động cần xem xét | Điều cần kiểm tra sau đó |
+| Evidence | Action to consider | What to verify afterward |
 | --- | --- | --- |
-| Client bỏ do queue đầy | Giảm công việc phát không cần thiết, batching hoặc giới hạn phù hợp theo client | Drop mới, tài nguyên và tác động lên ứng dụng |
-| UDP receive buffer bị áp lực | Kiểm tra tốc độ tới, năng lực đọc và cấu hình buffer đúng lớp | Lỗi nhận, CPU và dữ liệu đầu cuối |
-| Parser lỗi | Sửa payload, type, encoding hoặc batching | Payload parse được và metric đúng ngữ nghĩa |
-| Context tăng do tag động | Loại chiều không cần thiết ở nguồn hoặc cơ chế được hỗ trợ | Số tổ hợp, truy vấn cần giữ và mức sử dụng |
-| Forwarder lỗi mạng hoặc xác thực | Sửa chặng ra ngoài, site hoặc thông tin xác thực theo bằng chứng | Backlog, lỗi mới và dữ liệu mới |
-| Quá tải kéo dài | Xác định giới hạn xử lý, tối ưu hoặc phân phối hợp lý | Có đạt tốc độ và freshness mục tiêu không? |
+| Client drops due to full queue | Cut unnecessary emissions, tune batching, or adjust client limits | New drops, resources, and app impact |
+| UDP receive buffer under pressure | Check arrival rate, reader capacity, and buffer config at the right layer | Receive errors, CPU, and end-to-end data |
+| Parser errors | Fix payload, type, encoding, or batching | Payloads parse cleanly and metric semantics match |
+| Context explosion from dynamic tags | Remove unnecessary dimensions at source or via supported config | Combination count, required queries, and usage |
+| Forwarder network or auth errors | Fix egress, site, or credentials based on evidence | Backlog, new errors, and fresh data |
+| Sustained overload | Identify processing limits, optimize, or distribute appropriately | Are target throughput and freshness met? |
 
-Tăng tài nguyên có thể hữu ích khi đã xác định đúng điểm nghẽn. Nếu vấn đề là một tag không giới hạn, chỉ tăng bộ nhớ có thể kéo dài thời gian trước khi gặp lại.
+Adding resources helps when the exact bottleneck is confirmed. If the root cause is an unbounded tag, adding memory merely delays the next failure.
 
-Chuyển sang cơ chế như Unix domain socket khi phù hợp có thể thay đổi đặc tính đường gửi. Nó không tự sửa mọi queue, payload sai hoặc cardinality; cần kiểm tra lại đường dữ liệu cùng giới hạn của cơ chế mới.
+Switching to a transport like Unix domain sockets when appropriate changes transmission characteristics. It does not automatically fix every queue, bad payload, or cardinality issue; re-verify the data path and the new transport's limits.
 
-## 13. Theo dõi phục hồi và phần dữ liệu có thể đã mất
+## 13. Monitor Recovery and Potentially Lost Data
 
-Sau sửa, xác nhận:
+After fixing, verify:
 
-- Bộ đếm lỗi hoặc drop không tiếp tục tăng ngoài mức cần xem xét.
-- Queue giảm theo điều kiện xử lý và không liên tục chạm giới hạn.
-- Dữ liệu mới tới đúng nơi với freshness phù hợp.
-- CPU, bộ nhớ và tải ứng dụng ổn định trong phạm vi đại diện.
-- Tập tag và số tổ hợp đã đạt thiết kế.
+- Error or drop counters stop climbing beyond expected bounds.
+- Queues drain under normal load and do not repeatedly hit limits.
+- Fresh data arrives in the right place with acceptable freshness.
+- CPU, memory, and application load remain stable within representative bounds.
+- Tag sets and combination counts match the design.
 
-Dữ liệu mới tốt không chứng minh mọi dữ liệu cũ đã được gửi bù. Datagram đã mất trước điểm nhận thường không thể tự được Agent khôi phục từ thông tin chưa từng nhận.
+Healthy new data does not prove missing historical data was backfilled. Datagrams dropped before reception typically cannot be reconstructed by the Agent from information it never saw.
 
-Backlog gửi lại thành công cũng chưa chứng minh những phần bị loại khi vượt giới hạn còn tồn tại. Ghi rõ khoảng có thể thiếu thay vì coi biểu đồ liên tục sau phục hồi là lịch sử hoàn chỉnh.
+A backlog draining successfully also does not prove items dropped when limits were exceeded still exist. Document intervals with possible gaps instead of treating a continuous line after recovery as complete history.
 
-### Chi phí giảm chưa đủ chứng minh khỏe
+### Lower Cost Alone Does Not Prove Health
 
-Nếu pipeline đang drop nhiều, mức dữ liệu tới backend có thể thấp đi. Một con số sử dụng thấp không tự là kết quả tối ưu tốt.
+If a pipeline is dropping heavily, backend volume may fall. A lower usage number is not automatically a successful optimization.
 
-Đánh giá chi phí cùng độ bao phủ, tính đúng và câu hỏi vận hành còn được đáp ứng.
+Evaluate cost alongside coverage, accuracy, and whether operational questions are still answered.
 
-## 14. Thiết kế giám sát chính pipeline metrics
+## 14. Design Monitoring for the Metrics Pipeline Itself
 
-Những tín hiệu cần xem xét tùy khả năng hỗ trợ:
+Signals to consider depending on support:
 
-- Lỗi hoặc drop mới theo cửa sổ.
-- Queue, backlog và tuổi dữ liệu chờ.
-- Tốc độ nhận, parse và chuyển tiếp.
-- CPU, bộ nhớ của client hoặc Agent.
-- Số ngữ cảnh và mức sử dụng theo metric hoặc nhóm sở hữu.
-- Tín hiệu freshness hoặc phép thử nhỏ định kỳ nếu có nhu cầu vận hành rõ.
+- New errors or drops per window.
+- Queues, backlogs, and age of pending data.
+- Receive, parse, and forward rates.
+- Client or Agent CPU and memory.
+- Context count and usage by metric or owning team.
+- Freshness signals or periodic small probes if a clear operational need exists.
 
-Ngưỡng cần dựa trên mức nền, tính chất nguồn và tác động. Không dùng một ngưỡng queue chung cho mọi đơn vị hoặc thành phần.
+Thresholds should reflect baselines, source characteristics, and impact. Never apply one generic queue threshold across every unit or component.
 
-Nếu telemetry theo dõi pipeline đi qua chính pipeline đang lỗi, cần hiểu khả năng bị mất cùng lúc. Một góc kiểm tra độc lập có thể giúp phân biệt ứng dụng ngừng hoạt động với đường quan sát suy giảm.
+If pipeline-health telemetry travels through the failing pipeline itself, understand that it can be lost together. An independent check perspective helps distinguish an idle app from a degraded observation path.
 
-## 15. Mẫu báo cáo điều tra
+## 15. Investigation Report Template
 
 ```text
-Nguồn ứng dụng / client / phiên bản:
-Agent và topology:
+Application source / client / version:
+Agent and topology:
 Organization / site:
-Khoảng thời gian và múi giờ:
+Time range and timezone:
 
-Đơn vị đối soát: sự kiện / dòng / datagram / context / giá trị query
-Sampling và batching:
-Tag cùng cardinality đã quan sát:
+Reconciliation units: events / lines / datagrams / contexts / query values
+Sampling and batching:
+Observed tags and cardinality:
 
-Client: accepted / drop / lỗi
-Hệ điều hành: bằng chứng có phạm vi rõ
-Agent: nhận / parse / ngữ cảnh / tài nguyên
-Forwarder: lỗi / backlog / giới hạn
-Datadog: tên metric, tag, kiểu và truy vấn
+Client: accepted / dropped / errors
+OS: explicitly scoped evidence
+Agent: received / parsed / contexts / resources
+Forwarder: errors / backlog / limits
+Datadog: metric name, tags, type, and query
 
-Chặng cuối đã xác nhận:
-Giả thuyết được ủng hộ:
-Hành động và kết quả:
-Khoảng dữ liệu có thể thiếu:
-Mức sử dụng trước và sau theo cùng phạm vi:
+Last confirmed hop:
+Supported hypothesis:
+Actions and outcomes:
+Intervals with potential data gaps:
+Before and after usage in identical scope:
 ```
 
-Không đưa API key, token hoặc toàn bộ cấu hình chứa secret vào báo cáo. Dùng tham chiếu và nội dung lỗi đã che thông tin nhạy cảm.
+Never put API keys, tokens, or full configs containing secrets into the report. Use references and redacted error snippets.
 
-## 16. Bài tập thực hành tư duy
+## 16. Thought Exercise
 
-Một ứng dụng tăng từ 5.000 lên 20.000 bản ghi metric mỗi giây. Client xử lý khoảng 18.000 bản ghi mỗi giây trong điều kiện quan sát. Queue có dung lượng 10.000 bản ghi và ban đầu trống. Cùng lúc, mỗi request được thêm một tag ID riêng.
+An application jumps from 5,000 to 20,000 metric records per second. The client processes roughly 18,000 records per second under observed conditions. Its queue holds 10,000 records and starts empty. At the same time, every request is given a unique ID tag.
 
-Hãy trả lời:
+Answer the following:
 
-1. Theo mô hình đơn giản, queue đầy sau khoảng bao lâu?
-2. Tăng gấp đôi queue có sửa được quá tải kéo dài không?
-3. Cần bằng chứng gì để biết drop ở client, kernel hay Agent?
-4. Vì sao request ID có thể tăng tài nguyên xử lý dù số packet không tăng tương ứng?
-5. Những đơn vị nào không được so trực tiếp với nhau?
-6. Làm sao giữ khả năng tìm request riêng mà bỏ ID khỏi metric tổng hợp?
-7. Sau sửa, cần kiểm tra gì để xác nhận cả chất lượng dữ liệu và mức sử dụng?
-8. Có thể kết luận dữ liệu đã mất sẽ tự được gửi bù không?
+1. Under the simple model, roughly how long until the queue fills?
+2. Does doubling the queue solve sustained overload?
+3. What evidence distinguishes drops at the client, kernel, or Agent?
+4. Why can `request_id` raise processing resource usage even if packet count does not rise proportionally?
+5. Which units must never be compared directly against each other?
+6. How do you preserve per-request lookup while removing the ID from aggregated metrics?
+7. After fixing, what must be verified to confirm both data quality and usage?
+8. Can you conclude lost data will automatically be backfilled?
 
-Bài làm đạt yêu cầu khi tách queue theo lớp, không dùng retry mù làm giải pháp và đánh giá cardinality bằng tổ hợp thực tế.
+Your answer meets the standard when it separates queues by layer, rejects blind retries as a fix, and evaluates cardinality using real combinations.
 
-## 17. Tự kiểm tra
+## 17. Self-Check
 
-1. Vì sao một hàm metrics trả về thành công chưa chứng minh Agent nhận?
-2. Mất UDP khác lỗi parse và forwarder backlog ra sao?
-3. Vì sao số datagram, dòng metric và increment không thể luôn so một-một?
-4. Bộ đếm lỗi tích lũy cần được đọc cùng thời gian và reset như thế nào?
-5. Khi nào tăng buffer có ích và khi nào chỉ trì hoãn lỗi?
-6. Cardinality có thể tác động pipeline ở những chặng nào?
-7. Bỏ group-by hoặc hash ID có tự giảm số tổ hợp đã gửi không?
-8. Bằng chứng nào xác nhận phục hồi, và điều gì vẫn có thể không khôi phục được?
-9. Vì sao chi phí thấp hơn chưa đủ để chứng minh tối ưu thành công?
+1. Why does a metric call returning without error not prove the Agent received it?
+2. How does UDP loss differ from parse errors and forwarder backlogs?
+3. Why can datagrams, metric lines, and increments not always be compared one-to-one?
+4. How should cumulative error counters be read alongside time windows and resets?
+5. When does increasing a buffer help, and when does it only delay failure?
+6. At which hops can cardinality impact the pipeline?
+7. Does removing group-by or hashing an ID automatically reduce emitted combinations?
+8. What evidence confirms recovery, and what might still remain unrecoverable?
+9. Why is lower cost insufficient on its own to prove successful optimization?
 
-Hãy trả lời theo từng chặng và đơn vị đo. Cách kiểm tra này giúp cải thiện custom metrics bằng bằng chứng, giữ đường thu thập có thể vận hành và tránh đánh đổi độ bao phủ chỉ để làm biểu đồ hoặc mức sử dụng trông đẹp hơn.
+Answer by hop and measurement unit. This structured approach helps improve custom metrics with evidence, keeps collection paths operable, and avoids trading away coverage just to make charts or usage numbers look clean.

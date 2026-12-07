@@ -1,29 +1,29 @@
-# Phân biệt DistributionSummary trong Micrometer với kiểu Summary của Prometheus
+# Distinguishing DistributionSummary in Micrometer from Prometheus Summary Type
 
-Trong module `OBSERVABILITY_INSTRUMENTATION_MICROMETER`, `DistributionSummary` là một loại meter của Micrometer dùng để ghi nhận phân phối của các giá trị số không phải thời gian, chẳng hạn kích thước payload, số phần tử trong batch hoặc dung lượng dữ liệu xử lý. Prometheus cũng có một kiểu metric tên là `Summary`. Hai tên gọi gần giống nhau nhưng thuộc hai lớp khái niệm khác nhau.
+In the `OBSERVABILITY_INSTRUMENTATION_MICROMETER` module, `DistributionSummary` is a Micrometer meter type used to record the distribution of non-time numeric values, such as payload size, item count in a batch, or processed data volume. Prometheus also has a metric type named `Summary`. The two names look similar, yet they belong to two different conceptual layers.
 
-`DistributionSummary` mô tả API instrumentation mà ứng dụng Java sử dụng. `Summary` của Prometheus mô tả cấu trúc dữ liệu được xuất trong Prometheus exposition format. Khi kết nối hai hệ thống, không nên suy ra kiểu dữ liệu được xuất chỉ từ tên meter. Cần hiểu cách Prometheus Summary và Histogram biểu diễn số liệu, cấu hình registry Micrometer và kiểm tra kết quả thực tế tại endpoint export.
+`DistributionSummary` describes the instrumentation API used by the Java application. Prometheus `Summary` describes a data structure exported in the Prometheus exposition format. When connecting the two systems, you should not infer the exported data type solely from the meter name. You must understand how Prometheus Summary and Histogram represent metrics, how the Micrometer registry is configured, and verify the actual output at the export endpoint.
 
-## 1. Hai khái niệm nằm ở hai lớp khác nhau
+## 1. Two Concepts at Different Layers
 
-Micrometer cung cấp API thống nhất để ứng dụng ghi nhận số liệu mà không phải phụ thuộc trực tiếp vào một backend. `DistributionSummary` nhận các giá trị số, duy trì thống kê như số lần ghi nhận và tổng các giá trị, đồng thời có thể cấu hình percentile hoặc histogram tùy registry hỗ trợ.
+Micrometer provides a unified API for applications to record metrics without depending directly on a single backend. `DistributionSummary` accepts numeric values, maintains statistics such as recording count and total value, and can configure percentiles or histograms depending on registry support.
 
-Prometheus định nghĩa hai kiểu metric thường được dùng để mô tả phân phối:
+Prometheus defines two metric types commonly used to describe distributions:
 
-- **Summary**: xuất tổng số quan sát, tổng giá trị và có thể có các quantile được tính ở phía client.
-- **Histogram**: chia quan sát vào các bucket theo ngưỡng; Prometheus lưu số đếm bucket để có thể tổng hợp và tính quantile ở phía server.
+- **Summary**: exports total observation count, sum of values, and optionally client-side computed quantiles.
+- **Histogram**: groups observations into thresholded buckets; Prometheus stores bucket counts so quantiles can be aggregated and computed on the server side.
 
-| Thuật ngữ | Thuộc lớp nào? | Vai trò |
+| Term | Which Layer? | Role |
 | --- | --- | --- |
-| Micrometer `DistributionSummary` | API instrumentation | Ghi nhận phân phối của giá trị số không phải thời gian |
-| Prometheus `Summary` | Kiểu metric trong exposition | Xuất `_count`, `_sum` và có thể có quantile samples |
-| Prometheus `Histogram` | Kiểu metric trong exposition | Xuất bucket tích lũy cùng `_count` và `_sum` |
+| Micrometer `DistributionSummary` | Instrumentation API | Records distribution of non-time numeric values |
+| Prometheus `Summary` | Metric type in exposition | Exports `_count`, `_sum`, and optionally quantile samples |
+| Prometheus `Histogram` | Metric type in exposition | Exports cumulative buckets along with `_count` and `_sum` |
 
-Một `DistributionSummary` không đồng nghĩa với một Prometheus Summary. Registry có thể ánh xạ meter sang dạng exposition phù hợp với cấu hình và khả năng của backend. Vì vậy, hãy phân biệt tên API trong code với tên và kiểu metric mà Prometheus thực sự nhận được.
+A `DistributionSummary` is not synonymous with a Prometheus Summary. The registry can map the meter to an exposition form matching configuration and backend capabilities. Therefore, distinguish the API name in code from the metric name and type actually received by Prometheus.
 
-## 2. DistributionSummary đo đại lượng nào?
+## 2. What Does DistributionSummary Measure?
 
-`DistributionSummary` phù hợp với một đại lượng số có thể nhận nhiều giá trị qua các lần ghi nhận. Ví dụ, mỗi request có payload khác nhau và ta muốn biết kích thước payload phân phối ra sao.
+`DistributionSummary` fits a numeric quantity that can take varying values across recordings. For example, each request has a different payload and we want to know how payload sizes are distributed.
 
 ```java
 DistributionSummary payloadSize = registry.summary(
@@ -35,9 +35,9 @@ payloadSize.record(2048);
 payloadSize.record(1024);
 ```
 
-Sau ba lần ghi nhận, summary có `count` bằng 3 và `totalAmount` bằng 3584. Đơn vị của các giá trị do ứng dụng quy ước; trong ví dụ này chúng là byte.
+After three recordings, the summary has `count` equal to 3 and `totalAmount` equal to 3584. The unit of values is determined by the application's convention; in this example they are bytes.
 
-Khi cần mô tả, đơn vị và cấu hình thống kê, dùng builder:
+When description, unit, and statistical configuration are needed, use the builder:
 
 ```java
 DistributionSummary payloadSize =
@@ -50,25 +50,25 @@ DistributionSummary payloadSize =
 payloadSize.record(payload.length);
 ```
 
-Các trường hợp thường gặp:
+Common use cases:
 
-- Kích thước request hoặc response theo byte.
-- Số bản ghi trong một batch.
-- Số item được xử lý trong một lần chạy.
-- Dung lượng file được nhập hoặc xuất.
-- Giá trị số khác cần quan sát phân phối theo thời gian.
+- Request or response size in bytes.
+- Number of records in a batch.
+- Number of items processed in a single run.
+- Size of imported or exported files.
+- Other numeric values whose distribution needs to be observed over time.
 
-Nếu đại lượng cần đo là thời lượng, hãy dùng `Timer`. `DistributionSummary` không tự diễn giải đơn vị số thành thời gian.
+If the quantity to measure is a duration, use `Timer`. `DistributionSummary` does not automatically interpret numeric units as time.
 
-## 3. Prometheus Summary biểu diễn dữ liệu ra sao?
+## 3. How Does Prometheus Summary Represent Data?
 
-Một Prometheus Summary có thể xuất ba nhóm thông tin:
+A Prometheus Summary can export three groups of information:
 
-1. Quantile samples, thường có label `quantile` như `0.5`, `0.9` hoặc `0.99`.
-2. `_sum`: tổng giá trị đã quan sát.
-3. `_count`: tổng số quan sát.
+1. Quantile samples, usually carrying a `quantile` label such as `0.5`, `0.9`, or `0.99`.
+2. `_sum`: sum of observed values.
+3. `_count`: total number of observations.
 
-Ví dụ minh họa một Summary theo kích thước payload:
+Illustrative example of a Summary for payload size:
 
 ```text
 # TYPE request_payload_bytes summary
@@ -79,15 +79,15 @@ request_payload_bytes_sum 245760
 request_payload_bytes_count 100
 ```
 
-Đây là dữ liệu minh họa để giải thích cấu trúc, không phải tên metric cố định do Micrometer tạo ra. Quantile là kết quả tính ở phía client theo cấu hình và cửa sổ thời gian của Summary. `_sum` và `_count` cho phép tính trung bình trong một khoảng thời gian, nhưng không đủ để dựng lại toàn bộ phân phối hoặc tính một quantile mới ở server.
+This is illustrative data to explain the structure, not a fixed metric name produced by Micrometer. Quantiles are computed on the client side according to the Summary's configuration and time window. `_sum` and `_count` allow computing an average over a time range, but are not sufficient to reconstruct the full distribution or compute a new quantile on the server.
 
-Một điểm quan trọng là quantile của Summary thường chỉ có ý nghĩa ở phạm vi instance đã tính nó. Nếu có nhiều instance cùng xuất quantile p95, không thể cộng hoặc lấy trung bình các giá trị p95 đó để có p95 chính xác của toàn service. Quantile không phải đại lượng có tính cộng gộp.
+An important point is that a Summary's quantiles are usually only meaningful within the scope of the instance that computed them. If multiple instances each export a p95 quantile, you cannot sum or average those p95 values to get an accurate p95 for the whole service. Quantiles are not additive quantities.
 
-## 4. Prometheus Histogram biểu diễn dữ liệu ra sao?
+## 4. How Does Prometheus Histogram Represent Data?
 
-Histogram chia giá trị quan sát thành các bucket theo ngưỡng. Mỗi bucket `le` biểu thị số quan sát nhỏ hơn hoặc bằng ngưỡng đó. Các bucket là tích lũy: bucket có ngưỡng 4096 bao gồm cả các quan sát đã nằm trong bucket 1024.
+A Histogram divides observed values into thresholded buckets. Each `le` bucket indicates the number of observations less than or equal to that threshold. Buckets are cumulative: the bucket with threshold 4096 also includes observations that already fell into bucket 1024.
 
-Ví dụ:
+Example:
 
 ```text
 # TYPE orders_payload_size_bytes histogram
@@ -99,9 +99,9 @@ orders_payload_size_bytes_sum 245760
 orders_payload_size_bytes_count 100
 ```
 
-Các bucket cho biết số lượng quan sát đến từng ngưỡng; `_sum` và `_count` vẫn được xuất. Ví dụ `_bucket` và label `le` ở đây mô tả classic histogram. Prometheus cũng hỗ trợ native histogram với cách lưu trữ và truy vấn khác; hãy kiểm tra kiểu dữ liệu mà exporter và cấu hình ingestion đang sử dụng. Với classic histogram, dữ liệu bucket có thể cộng giữa các instance có cùng ranh giới bucket, nhờ đó Prometheus có thể tính quantile tổng hợp bằng `histogram_quantile()`.
+The buckets show observation counts up to each threshold; `_sum` and `_count` are still exported. The `_bucket` and `le` label example here describes classic histograms. Prometheus also supports native histograms with different storage and query behavior; check the data type used by the exporter and ingestion configuration. With classic histograms, bucket data can be summed across instances sharing the same bucket boundaries, allowing Prometheus to compute aggregated quantiles using `histogram_quantile()`.
 
-Ví dụ truy vấn p95 trên toàn bộ instance:
+Example querying p95 across all instances:
 
 ```promql
 histogram_quantile(
@@ -112,11 +112,11 @@ histogram_quantile(
 )
 ```
 
-`rate()` được áp dụng trên từng time series bucket trước khi tổng hợp theo `le`. Nếu cần phân tách theo service hoặc một tag có cardinality thấp, thêm chiều đó vào `sum by`, ví dụ `sum by (service, le)`. Tên metric và label trong truy vấn phải khớp với endpoint exposition thực tế.
+`rate()` is applied to each bucket time series before aggregating by `le`. If you need to break down by service or a low-cardinality tag, add that dimension to `sum by`, for example `sum by (service, le)`. Metric and label names in the query must match the actual exposition endpoint.
 
-## 5. Cấu hình DistributionSummary để xuất histogram
+## 5. Configuring DistributionSummary to Export Histograms
 
-Với Prometheus, histogram thường là lựa chọn phù hợp khi cần tính quantile tổng hợp trên nhiều instance. Có thể bật percentile histogram và khai báo các ngưỡng SLO cho `DistributionSummary`:
+With Prometheus, histograms are usually the right choice when you need aggregated quantiles across multiple instances. You can enable percentile histograms and declare SLO thresholds on `DistributionSummary`:
 
 ```java
 DistributionSummary payloadSize =
@@ -130,19 +130,19 @@ DistributionSummary payloadSize =
         .register(registry);
 ```
 
-Sau đó ghi nhận giá trị theo cùng đơn vị:
+Then record values in the same unit:
 
 ```java
 payloadSize.record(requestBody.length);
 ```
 
-`publishPercentileHistogram()` yêu cầu Micrometer tạo các bucket phù hợp với registry hỗ trợ histogram. `serviceLevelObjectives(...)` thêm các ranh giới bucket cụ thể theo ngưỡng mà ứng dụng quan tâm. `minimumExpectedValue(...)` và `maximumExpectedValue(...)` giới hạn miền bucket được xuất, giúp kiểm soát số bucket và bộ nhớ histogram. Với `DistributionSummary`, mặc định không có miền min/max; nếu bật percentile histogram mà không giới hạn miền, Micrometer có thể chọn toàn bộ 276 bucket định trước. Hãy chọn min/max theo miền dữ liệu thực tế; các giá trị trong ví dụ chỉ là giới hạn minh họa cho payload tối đa 64 KiB.
+`publishPercentileHistogram()` asks Micrometer to create buckets suitable for a histogram-capable registry. `serviceLevelObjectives(...)` adds specific bucket boundaries at thresholds the application cares about. `minimumExpectedValue(...)` and `maximumExpectedValue(...)` bound the exported bucket range, helping control bucket count and histogram memory. For `DistributionSummary`, there is no default min/max range; enabling percentile histograms without bounding the range can cause Micrometer to select all 276 pre-defined buckets. Choose min/max based on the real data range; the values in the example are only illustrative limits for payloads up to 64 KiB.
 
-Không phải mọi registry đều xuất cùng một cấu trúc. Cấu hình builder là yêu cầu đối với Micrometer; registry và phiên bản tích hợp quyết định cách yêu cầu đó được chuyển thành metric của backend. Sau khi cấu hình, kiểm tra `/actuator/prometheus` hoặc endpoint export tương ứng để xác nhận các series `_bucket`, `_sum` và `_count` thực sự có mặt.
+Not every registry exports the exact same structure. Builder configuration is a request to Micrometer; the registry and integration version determine how that request translates into backend metrics. After configuring, check `/actuator/prometheus` or the corresponding export endpoint to verify that `_bucket`, `_sum`, and `_count` series are actually present.
 
-## 6. Percentile phía client và histogram phía server
+## 6. Client-Side Percentiles vs. Server-Side Histograms
 
-Micrometer có thể cấu hình percentile tính ở phía client bằng `publishPercentiles(...)`:
+Micrometer can configure client-side computed percentiles with `publishPercentiles(...)`:
 
 ```java
 DistributionSummary payloadSize =
@@ -152,37 +152,37 @@ DistributionSummary payloadSize =
         .register(registry);
 ```
 
-Các percentile này được tính trong ứng dụng/registry cho từng meter. Chúng hữu ích khi cần một góc nhìn cục bộ, nhưng không thể cộng gộp chính xác thành percentile của toàn bộ các instance. Registry quyết định cách biểu diễn chúng ở backend. Với Prometheus Java Client 1.x, không thể xuất client-side percentile và histogram dưới cùng một tên metric theo cách kết hợp cũ; hãy kiểm tra phiên bản registry và cấu hình thực tế.
+These percentiles are computed inside the application/registry for each meter. They are useful when a local view is needed, but cannot be aggregated accurately into a percentile across all instances. The registry determines how they are represented in the backend. With Prometheus Java Client 1.x, client-side percentiles and histograms cannot be exported under the same metric name in the older combined manner; verify the actual registry version and configuration.
 
-Histogram cung cấp bucket để backend tổng hợp quan sát rồi ước lượng quantile ở server. So sánh:
+Histograms provide buckets for the backend to aggregate observations and estimate quantiles on the server. Comparison:
 
-| Tiêu chí | Percentile phía client | Histogram bucket |
+| Criterion | Client-Side Percentiles | Histogram Buckets |
 | --- | --- | --- |
-| Nơi tính quantile | Trong ứng dụng/registry | Trong hệ giám sát như Prometheus |
-| Phạm vi | Từng meter/instance | Có thể tổng hợp nhiều instance |
-| Có thể cộng gộp quantile? | Không | Cộng bucket trước khi tính quantile |
-| Chi phí dữ liệu | Các percentile được cấu hình | Nhiều bucket cho mỗi tổ hợp tag |
-| Truy vấn Prometheus | Không dùng `histogram_quantile()` trên quantile samples | Dùng `histogram_quantile()` trên bucket rate |
+| Where quantiles are computed | Inside the application/registry | In the monitoring system such as Prometheus |
+| Scope | Individual meter/instance | Aggregatable across multiple instances |
+| Can quantiles be combined? | No | Sum buckets before computing quantiles |
+| Data cost | Configured percentiles | Multiple buckets per tag combination |
+| Prometheus query | Do not use `histogram_quantile()` on quantile samples | Use `histogram_quantile()` on bucket rates |
 
-Nếu mục tiêu là dashboard p95/p99 ở cấp service chạy nhiều replica, hãy ưu tiên histogram bucket được hỗ trợ bởi registry. Nếu chỉ quan sát một instance hoặc cần percentile cục bộ, client-side percentile có thể phù hợp. Với Prometheus Java Client 1.x, client-side percentiles và histogram không thể được xuất đồng thời dưới cùng tên metric; hãy xác nhận giới hạn của phiên bản đang dùng trước khi kết hợp cấu hình.
+If the goal is a p95/p99 dashboard at the service level running multiple replicas, prefer histogram buckets supported by the registry. If observing a single instance or needing local percentiles, client-side percentiles may fit. With Prometheus Java Client 1.x, client-side percentiles and histograms cannot be exported simultaneously under the same metric name; confirm version limits before combining configurations.
 
-## 7. Truy vấn count, sum và trung bình
+## 7. Querying Count, Sum, and Average
 
-Dù dùng Summary hay Histogram, `_count` và `_sum` thường cho phép tính thông lượng quan sát và giá trị trung bình trong một cửa sổ thời gian.
+Whether using Summary or Histogram, `_count` and `_sum` generally allow computing observation throughput and average value over a time window.
 
-Số lần ghi nhận mỗi giây:
+Recordings per second:
 
 ```promql
 sum(rate(orders_payload_size_bytes_count[5m]))
 ```
 
-Tổng số byte được ghi nhận mỗi giây:
+Total bytes recorded per second:
 
 ```promql
 sum(rate(orders_payload_size_bytes_sum[5m]))
 ```
 
-Kích thước payload trung bình trong cửa sổ 5 phút:
+Average payload size over a 5-minute window:
 
 ```promql
 sum(rate(orders_payload_size_bytes_sum[5m]))
@@ -190,37 +190,37 @@ sum(rate(orders_payload_size_bytes_sum[5m]))
 sum(rate(orders_payload_size_bytes_count[5m]))
 ```
 
-Các truy vấn trên giả định exporter đặt tên series như ví dụ. Hãy xác nhận tên thực tế trong endpoint export. Nếu không có quan sát trong cửa sổ, mẫu số có thể bằng 0 hoặc truy vấn không có dữ liệu; dashboard nên thể hiện trạng thái không có mẫu thay vì gán một giá trị trung bình giả.
+These queries assume the exporter names series as in the example. Confirm actual names at the export endpoint. If there are no observations in the window, the denominator may be 0 or the query may return no data; dashboards should reflect a no-samples state rather than assigning a fake average.
 
-## 8. Vì sao không thể dùng quantile Summary để tổng hợp nhiều instance
+## 8. Why Summary Quantiles Cannot Be Used to Aggregate Multiple Instances
 
-Giả sử service có hai instance:
+Suppose a service has two instances:
 
-- Instance A xử lý 100 request, p95 kích thước payload là 2 KB.
-- Instance B xử lý 10.000 request, p95 kích thước payload là 8 KB.
+- Instance A processes 100 requests, with a p95 payload size of 2 KB.
+- Instance B processes 10,000 requests, with a p95 payload size of 8 KB.
 
-Lấy trung bình hai giá trị p95 thành 5 KB không tạo ra p95 chính xác của toàn service. Mỗi p95 đã được tính từ phân phối cục bộ và không mang đủ thông tin về toàn bộ các quan sát. Ngay cả khi số mẫu hai instance bằng nhau, trung bình các quantile vẫn không đảm bảo là quantile của dữ liệu gộp.
+Averaging the two p95 values to 5 KB does not produce an accurate p95 for the entire service. Each p95 was computed from a local distribution and does not carry enough information about all observations. Even if both instances had equal sample counts, averaging quantiles is still not guaranteed to equal the quantile of the combined data.
 
-Histogram giải quyết bài toán tổng hợp bằng cách lưu số lượng quan sát trong các bucket có cùng ranh giới. Ta cộng số đếm bucket giữa các instance rồi tính quantile từ phân phối đã gộp. Kết quả là một ước lượng dựa trên độ phân giải của bucket; độ chính xác phụ thuộc cách chọn bucket.
+Histograms solve the aggregation problem by storing observation counts in buckets with shared boundaries. You sum bucket counts across instances and then compute quantiles from the merged distribution. The result is an estimate based on bucket resolution; accuracy depends on how buckets are chosen.
 
-Vì vậy, đừng viết truy vấn PromQL để lấy `avg()` của các series quantile p95 từ Summary rồi gọi kết quả đó là p95 toàn service. Nếu cần percentile tổng hợp, hãy xuất histogram bucket.
+Therefore, do not write PromQL queries taking `avg()` of p95 quantile series from a Summary and call that result the service-wide p95. If aggregated percentiles are needed, export histogram buckets.
 
-## 9. Kiểm soát cardinality và chi phí bucket
+## 9. Controlling Cardinality and Bucket Cost
 
-Mỗi bucket của histogram được nhân với từng tổ hợp tag. Nếu meter có nhiều giá trị `region`, `channel`, `result` và các tag không giới hạn như `customerId`, số time series có thể tăng rất nhanh. Bật histogram làm số series tăng thêm theo số bucket.
+Each histogram bucket is multiplied by every tag combination. If a meter has many values of `region`, `channel`, `result`, and unbounded tags like `customerId`, time series counts can grow rapidly. Enabling histograms multiplies series count by the number of buckets.
 
-Nên chọn các tag có tập giá trị hữu hạn, ví dụ:
+Choose tags with finite value sets, for example:
 
 - `format`: `json`, `xml`, `protobuf`.
 - `result`: `success`, `failure`.
-- `operation`: một tập thao tác đã định nghĩa.
-- `region`: danh sách vùng triển khai cố định.
+- `operation`: a defined set of operations.
+- `region`: a fixed list of deployment regions.
 
-Không dùng `orderId`, `userId`, URL thô, request ID hoặc nội dung do người dùng nhập làm tag. Cần tránh cấu hình quá nhiều bucket nếu không có câu hỏi vận hành tương ứng. Các ngưỡng SLO nên tập trung quanh vùng giá trị mà hệ thống cần phân loại hoặc cảnh báo.
+Do not use `orderId`, `userId`, raw URLs, request IDs, or user-entered text as tags. Avoid configuring excessive buckets without corresponding operational questions. SLO thresholds should focus around the value region where the system needs classification or alerting.
 
-## 10. Kiểm thử DistributionSummary
+## 10. Testing DistributionSummary
 
-`SimpleMeterRegistry` có thể xác minh ứng dụng ghi nhận đúng số quan sát và tổng giá trị mà không cần backend Prometheus:
+`SimpleMeterRegistry` can verify that the application records the right observation count and total amount without needing a Prometheus backend:
 
 ```java
 import io.micrometer.core.instrument.DistributionSummary;
@@ -248,29 +248,29 @@ class PayloadSizeMetricsTest {
 }
 ```
 
-Unit test này xác minh logic ghi nhận ở tầng Micrometer. Nó không chứng minh Prometheus nhận được Summary hay Histogram. Để kiểm tra ánh xạ backend, cần dùng Prometheus registry tương ứng trong test tích hợp hoặc khởi động ứng dụng rồi kiểm tra endpoint exposition, bao gồm kiểu metric, label và các series bucket/quantile.
+This unit test verifies recording logic at the Micrometer layer. It does not prove whether Prometheus receives a Summary or a Histogram. To test backend mapping, use the corresponding Prometheus registry in an integration test or start the application and inspect the exposition endpoint, including metric type, labels, and bucket/quantile series.
 
-## 11. Những lỗi thường gặp
+## 11. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân nên kiểm tra |
+| Symptom | Cause to Check |
 | --- | --- |
-| Nghĩ `DistributionSummary` luôn xuất Prometheus Summary | Nhầm abstraction Micrometer với kiểu metric trong exposition; kiểm tra cấu hình và registry thực tế |
-| Không tính được p95 toàn service | Chỉ xuất client-side quantile hoặc đang dùng Summary quantile thay vì histogram bucket |
-| `histogram_quantile()` không trả kết quả | Không có series `_bucket`, sai tên metric hoặc sai label `le` |
-| Trung bình không đúng đơn vị | Ghi giá trị theo nhiều đơn vị trong cùng meter hoặc đặt `baseUnit` không khớp |
-| Số series tăng mạnh sau khi bật histogram | Quá nhiều bucket hoặc tổ hợp tag có cardinality cao |
-| Trung bình có dữ liệu nhưng quantile không có | Có `_sum`/`_count` nhưng chưa xuất histogram bucket hoặc quantile samples |
-| Unit test qua nhưng dashboard không thấy metric | `SimpleMeterRegistry` không kiểm tra định dạng export của Prometheus registry |
+| Assuming `DistributionSummary` always exports a Prometheus Summary | Confusing Micrometer abstraction with exposition metric type; check actual config and registry |
+| Unable to compute service-wide p95 | Exporting only client-side quantiles or using Summary quantiles instead of histogram buckets |
+| `histogram_quantile()` returns no result | Missing `_bucket` series, wrong metric name, or wrong `le` label |
+| Average has the wrong unit | Recording values in multiple units into the same meter or mismatched `baseUnit` |
+| Series count spikes after enabling histogram | Too many buckets or high-cardinality tag combinations |
+| Average has data while quantile is missing | `_sum`/`_count` exist but histogram buckets or quantile samples are not exported |
+| Unit tests pass yet metric is missing on dashboard | `SimpleMeterRegistry` does not test the Prometheus registry's export format |
 
-Khi số liệu không như mong đợi, hãy kiểm tra theo thứ tự: giá trị và đơn vị được ghi vào `DistributionSummary`, cấu hình histogram/percentile, registry đang dùng, dữ liệu exposition, rồi mới đến PromQL. Việc nhìn tên meter trong code không đủ để xác định kiểu metric Prometheus đã nhận.
+When numbers are not as expected, check in order: recorded values and units in `DistributionSummary`, histogram/percentile configuration, registry in use, exposition output, and finally PromQL. Looking only at the meter name in code is not enough to determine which Prometheus metric type was received.
 
-## 12. Nguyên tắc áp dụng
+## 12. Application Principles
 
-`DistributionSummary` là meter Micrometer để ghi nhận phân phối giá trị số; Prometheus Summary là một kiểu metric có quantile phía client cùng `_sum` và `_count`; Prometheus Histogram lưu bucket để có thể tổng hợp và tính quantile phía server. Ba khái niệm liên quan nhưng không đồng nhất.
+`DistributionSummary` is a Micrometer meter for recording numeric value distributions; Prometheus Summary is a metric type with client-side quantiles along with `_sum` and `_count`; Prometheus Histogram stores buckets so they can be aggregated and quantiles computed on the server side. The three concepts are related, not identical.
 
-Nếu cần p95/p99 ở cấp toàn service, hãy cấu hình histogram bucket cho `DistributionSummary`, giữ ranh giới bucket nhất quán giữa các instance và truy vấn bằng `histogram_quantile()` sau khi tổng hợp bucket. Dùng client-side percentile khi cần quan sát cục bộ và hiểu rõ giới hạn tổng hợp. Cuối cùng, kiểm tra endpoint export để xác nhận registry thực sự phát ra dữ liệu mà dashboard đang truy vấn.
+If you need p95/p99 at the service-wide level, configure histogram buckets on `DistributionSummary`, keep bucket boundaries consistent across instances, and query with `histogram_quantile()` after summing buckets. Use client-side percentiles when local observation is needed and understand the aggregation limits. Finally, inspect the export endpoint to confirm the registry actually emits the data that dashboards query.
 
-## Tài liệu tham khảo
+## References
 
 - [Micrometer: Distribution Summaries](https://docs.micrometer.io/micrometer/reference/concepts/distribution-summaries.html)
 - [Micrometer: Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html)

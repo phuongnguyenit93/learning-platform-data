@@ -1,152 +1,152 @@
-# Lập danh mục telemetry và dữ liệu nhạy cảm có thể bị thu thập
+# Inventorying Telemetry and Sensitive Data That May Be Collected
 
-Một nhóm có thể đã bỏ mật khẩu khỏi application log nhưng vẫn để địa chỉ email trong URL, mã khách hàng trong metric tag hoặc nội dung hồ sơ trên ảnh chụp Synthetic test. Dữ liệu quan sát không chỉ là message của log. Mỗi SDK, integration, Agent và công cụ CI đều có đường tạo dữ liệu riêng, và metadata cũng là dữ liệu cần xem xét.
+A team may have already removed passwords from application logs, yet still leave email addresses in URLs, customer codes in metric tags, or profile content in Synthetic test screenshots. Observability data is not just log messages. Every SDK, integration, Agent, and CI tool has its own data generation path, and metadata is also data that must be reviewed.
 
-Lập danh mục giúp trả lời: hệ thống đang gửi loại telemetry nào, có những trường gì, chúng phục vụ câu hỏi vận hành nào, có thể chứa thông tin nhạy cảm ở đâu và ai chịu trách nhiệm xác minh. Đây là đầu vào để chọn biện pháp giảm dữ liệu, lọc, che, phân quyền và lưu giữ ở bước sau.
+Building an inventory helps answer: what types of telemetry the system is sending, what fields exist, which operational questions they serve, where sensitive information might appear, and who is responsible for verifying it. This serves as input for selecting data reduction, filtering, masking, access control, and retention measures in subsequent steps.
 
-Datadog nhận dữ liệu qua nhiều đường như Agent, API, integrations và SDK. Tài liệu về giảm rủi ro dữ liệu cũng nhắc tới tags, tên/descriptions của tài nguyên và nội dung do người dùng tạo, ngoài logs hay traces. Vì vậy, danh mục cần theo cả đường tự động và đường cấu hình thủ công. [Reducing Data Related Risks](https://docs.datadoghq.com/data_security/).
+Datadog receives data through many paths such as the Agent, APIs, integrations, and SDKs. Documentation on reducing data-related risks also mentions tags, resource names/descriptions, and user-generated content, in addition to logs or traces. Therefore, the inventory must follow both automated paths and manually configured paths. [Reducing Data Related Risks](https://docs.datadoghq.com/data_security/).
 
-Bài học dùng ứng dụng `shop-web`, service `checkout-api`, database đơn hàng và pipeline CI làm ví dụ. Tất cả giá trị minh họa đều là dữ liệu giả; việc học không yêu cầu sao chép dữ liệu thật hoặc bí mật vào một bảng kiểm kê.
+This lesson uses the `shop-web` application, the `checkout-api` service, the orders database, and a CI pipeline as examples. All illustrative values are mock data; learning does not require copying real data or secrets into an inventory spreadsheet.
 
-## 1. Xác định mục tiêu và ranh giới của danh mục
+## 1. Define the Goal and Boundaries of the Inventory
 
-Danh mục telemetry khác danh sách sản phẩm đang trả phí. “Có APM và Logs” chỉ cho biết nhóm tính năng; để đánh giá dữ liệu cần biết nguồn, trường, đường đi và cách sử dụng cụ thể.
+A telemetry inventory is different from a list of paid products. "Having APM and Logs" only tells you the feature group; to evaluate data, you need to know the specific source, fields, paths, and usage.
 
-| Câu hỏi | Đầu ra cần có |
+| Question | Required Output |
 | --- | --- |
-| Nguồn nào tạo dữ liệu? | Service, ứng dụng web/mobile, hạ tầng, integration hoặc job CI |
-| Dữ liệu đi theo đường nào? | SDK/Agent/forwarder/Collector/API và đích nhận |
-| Trường nào có thể nhạy cảm? | Tên trường hoặc vị trí cụ thể, không chỉ tên sản phẩm |
-| Vì sao cần trường đó? | Câu hỏi điều tra, lọc, nhóm hoặc cảnh báo mà nó hỗ trợ |
-| Đã thu thập hay mới có khả năng? | Trạng thái kèm bằng chứng và cấu hình đã kiểm tra |
-| Ai sở hữu và quyết định? | Owner nguồn, owner pipeline xử lý và người xác nhận yêu cầu dữ liệu |
-| Bản sao khác nằm ở đâu? | Lưu tại nguồn, buffer, backend, archive, export hoặc kênh chia sẻ |
+| Which source generates the data? | Service, web/mobile app, infrastructure, integration, or CI job |
+| Which path does the data take? | SDK/Agent/forwarder/Collector/API and destination |
+| Which fields may be sensitive? | Specific field names or locations, not just the product name |
+| Why is that field needed? | The investigation, filtering, grouping, or alerting question it supports |
+| Is it already collected or only potentially collected? | Status accompanied by evidence and inspected configuration |
+| Who owns and decides? | Source owner, processing pipeline owner, and data requirement approver |
+| Where are other copies located? | Storage at source, buffers, backends, archives, exports, or sharing channels |
 
-Chọn ranh giới đủ cụ thể để hoàn thành được, chẳng hạn “luồng checkout production, gồm browser → API → database và CI phát hành service”. Những ứng dụng ngoài phạm vi được ghi là chưa kiểm kê, không được suy rộng từ một service đã xem.
+Choose a boundary specific enough to be completable, such as "production checkout flow, including browser → API → database and service release CI." Applications outside the scope are recorded as not yet inventoried, rather than extrapolating from a single inspected service.
 
-Danh mục có thể gồm hai tầng:
+An inventory can consist of two layers:
 
-- **Tầng luồng dữ liệu:** mỗi nguồn gửi gì, qua đâu, tới đâu và owner nào.
-- **Tầng trường đáng chú ý:** từng field hoặc loại nội dung có mục đích, độ nhạy, trạng thái thu thập và bằng chứng riêng.
+- **Data flow layer:** what each source sends, through where, to where, and who owns it.
+- **Notable field layer:** each field or content type with its own purpose, sensitivity, collection status, and evidence.
 
-Một mẫu log chứa nhiều field có thể hỗ trợ xác minh nhiều dòng danh mục, nhưng không nên gộp email, trace ID và duration thành một dòng “payload” rồi đánh giá cùng mức.
+A log sample containing multiple fields can help verify multiple inventory rows, but you should not collapse email, trace ID, and duration into a single "payload" row and assess them at the same level.
 
-## 2. Phân loại theo ý nghĩa sử dụng và mức nhạy cảm
+## 2. Classify by Intended Use and Sensitivity Level
 
-Phân loại ở đây là quy ước kỹ thuật để thảo luận trong tổ chức, không phải kết luận pháp lý cho mọi nơi. Một trường có thể thuộc nhiều nhóm và mức xử lý cuối cùng cần theo chính sách dữ liệu của hệ thống.
+The classification here is a technical convention for discussion within the organization, not a legal conclusion for every jurisdiction. A field may belong to multiple groups, and the final handling level must follow the system's data policy.
 
-| Nhóm | Ví dụ có thể gặp trong telemetry | Câu hỏi cần đặt |
+| Group | Examples Possibly Found in Telemetry | Questions to Ask |
 | --- | --- | --- |
-| Bí mật xác thực | Password, access token, session cookie, private key, API/application key có quyền tương ứng | Có cần nội dung này để quan sát không, hay chỉ cần loại lỗi xác thực? |
-| Thông tin nhận diện/liên hệ | Email, số điện thoại, địa chỉ, user/account ID, IP theo ngữ cảnh | Có cần xác định cá nhân hay chỉ cần nối một thực thi? |
-| Nội dung nghiệp vụ hạn chế | Giỏ hàng, giá theo hợp đồng, dữ liệu hồ sơ, ghi chú nội bộ, tài liệu người dùng | Có thể thay bằng loại tác vụ, mã kết quả hoặc số lượng không? |
-| Thông tin kỹ thuật nội bộ | Hostname, path, database/table name, cấu trúc service, tên dự án chưa công bố | Ai cần xem, và nơi chia sẻ có phù hợp không? |
-| Định danh liên kết | Trace ID, span ID, request ID, session ID | Nó liên kết được tới dữ liệu nhạy cảm nào khác? |
-| Số đo và metadata vận hành | Duration, status, env, service, version, region | Giá trị hoặc tag đi kèm có mang dữ liệu ngoài mục tiêu không? |
+| Authentication secrets | Passwords, access tokens, session cookies, private keys, API/application keys with corresponding permissions | Is this content needed for observability, or is only the authentication error type needed? |
+| Identifying/contact information | Email, phone number, address, user/account ID, IP depending on context | Is it necessary to identify an individual, or only to correlate an execution? |
+| Restricted business content | Shopping cart, contract pricing, profile data, internal notes, user documents | Can this be replaced with an operation type, result code, or count? |
+| Internal technical information | Hostname, path, database/table name, service structure, unreleased project name | Who needs to see this, and is the sharing location appropriate? |
+| Correlation identifiers | Trace ID, span ID, request ID, session ID | What other sensitive data can it link to? |
+| Operational measurements and metadata | Duration, status, env, service, version, region | Do attached values or tags carry out-of-scope data? |
 
-Không đánh giá chỉ theo tên field. `message` có thể chứa câu chung hoặc toàn bộ request body. `customer_id` có thể là mã nội bộ nhưng vẫn nối được về khách hàng. `resource.name` có thể là route chuẩn hóa hoặc một đường dẫn chứa dữ liệu người dùng.
+Do not evaluate solely by field name. `message` may contain a generic sentence or the entire request body. `customer_id` may be an internal code yet still resolve back to a customer. `resource.name` may be a normalized route or a path containing user data.
 
-### 2.1. Có thể liên kết gián tiếp vẫn cần ghi nhận
+### 2.1. Indirectly Linkable Data Must Still Be Recorded
 
-Một ID ngẫu nhiên không hiển thị tên người dùng vẫn có thể được tra sang một hệ thống khác. Ghi rõ khả năng liên kết, người có quyền làm việc đó và mục đích cần giữ ID.
+A random ID that does not display a username can still be looked up in another system. Clearly record its linkability, who has permission to perform that lookup, and the purpose for retaining the ID.
 
-Hash hoặc một giá trị đã biến đổi không tự chứng minh dữ liệu đã mất mọi khả năng nhận diện. Chẳng hạn email có tập giá trị dự đoán được và một hash ổn định còn có thể nối nhiều hoạt động. Danh mục nên ghi phép biến đổi, vị trí thực hiện và khả năng liên kết còn lại, thay vì chỉ đánh dấu “đã hash → hết nhạy cảm”.
+A hash or a transformed value does not by itself prove the data has lost all identifiability. For example, emails have a predictable value space, and a stable hash can still correlate multiple activities. The inventory should record the transformation, where it is performed, and the remaining linkability, rather than simply marking "hashed → no longer sensitive."
 
-### 2.2. Phân biệt credential dùng cho thu thập với dữ liệu được quan sát
+### 2.2. Distinguish Collection Credentials from Observed Data
 
-Khóa dùng để Agent hoặc job CI gửi dữ liệu là tài sản cấu hình cần quản lý; nội dung khóa không nên trở thành một field của telemetry ứng dụng. Ghi tham chiếu tới secret store hoặc owner, không chép giá trị khóa vào danh mục.
+Keys used by the Agent or CI jobs to send data are configuration assets that need management; key values should not become a field in application telemetry. Record a reference to the secret store or owner—do not copy the key value into the inventory.
 
-RUM browser client token có vai trò và đặc điểm khác backend API key: tài liệu Datadog mô tả nó hiện diện ở phía client để gửi dữ liệu về application tương ứng. Không dùng tên gọi chung “token” để coi mọi loại có cùng quyền hoặc cùng cách xử lý. [RUM Data Security](https://docs.datadoghq.com/data_security/real_user_monitoring/).
+A RUM browser client token has a different role and characteristics than a backend API key: Datadog documentation describes it as present on the client side to send data to the corresponding application. Do not use the generic name "token" to treat all types as having the same permissions or handling requirements. [RUM Data Security](https://docs.datadoghq.com/data_security/real_user_monitoring/).
 
-## 3. Rà soát theo từng nhóm telemetry
+## 3. Review by Telemetry Group
 
-Bảng sau là danh sách vị trí cần kiểm tra, không khẳng định mọi sản phẩm hoặc cấu hình đều tự thu thập tất cả nội dung đó.
+The following tables are checklists of places to inspect, not assertions that every product or configuration automatically collects all of that content.
 
 ### 3.1. Logs
 
-| Vị trí | Ví dụ cần xem xét |
+| Location | Examples to Review |
 | --- | --- |
-| Message tự do | Exception ghép đầu vào, thông báo validation, chuỗi debug |
-| Structured attributes | Request/response fields, header, user/account context do ứng dụng ghi |
-| URL/path/query | Email, mã hồ sơ, access token trong đường dẫn hoặc query string |
-| Stack trace | Message, path, tên file hoặc thông tin được ghép vào exception |
-| Context hạ tầng | Host, container, filename, service và tags |
+| Free-form message | Exceptions concatenating input, validation messages, debug strings |
+| Structured attributes | Request/response fields, headers, user/account context logged by the application |
+| URL/path/query | Email, record ID, access token in the path or query string |
+| Stack trace | Message, path, filename, or information concatenated into an exception |
+| Infrastructure context | Host, container, filename, service, and tags |
 
-Datadog có thể nhận nhiều định dạng log do nguồn lựa chọn gửi. Các biện pháp ở Agent, Scanner hoặc pipeline nằm ở những điểm khác nhau trên đường dữ liệu; kiểm kê phải xác định nơi nội dung gốc đã xuất hiện trước khi bị xử lý. [Log Management Data Security](https://docs.datadoghq.com/data_security/logs/).
+Datadog can receive many log formats chosen and sent by sources. Measures at the Agent, Scanner, or pipeline sit at different points along the data path; the inventory must identify where the original content appears before being processed. [Log Management Data Security](https://docs.datadoghq.com/data_security/logs/).
 
-Đừng chỉ mở log error. Một dòng info “incoming request” có thể chứa payload, trong khi dòng error chỉ có mã lỗi. Các chế độ debug bật tạm và log của reverse proxy, gateway hoặc thư viện cũng cần nằm trong phạm vi nguồn nếu chúng gửi cùng luồng.
+Do not only open error logs. An info line for "incoming request" may contain the payload, while the error line only has an error code. Temporarily enabled debug modes and logs from reverse proxies, gateways, or libraries must also be included in the source scope if they feed into the same stream.
 
-### 3.2. Traces và span attributes
+### 3.2. Traces and Span Attributes
 
-Kiểm tra URL, resource/span name, error message/stack, user tags, custom attributes và các trường do instrument library hoặc mã ứng dụng bổ sung. Header, query hoặc payload cần được xem theo khả năng và cấu hình thực tế, không giả định mặc định giống nhau giữa ngôn ngữ.
+Check URLs, resource/span names, error messages/stacks, user tags, custom attributes, and fields added by instrumentation libraries or application code. Headers, queries, or payloads need to be reviewed according to actual capabilities and configurations—do not assume defaults are identical across languages.
 
-Datadog mô tả dữ liệu SDK có thể gồm thông tin cá nhân trong URI, IP, login ID hoặc database statement; hành vi thu thập và obfuscation khác theo SDK/cấu hình. Cần đọc đúng phiên bản và kiểm tra dữ liệu nhận. [APM Data Security](https://docs.datadoghq.com/tracing/configure_data_security/).
+Datadog notes that SDK data can include personal information in URIs, IPs, login IDs, or database statements; collection and obfuscation behavior varies by SDK/configuration. Read the documentation for the exact version and inspect the received data. [APM Data Security](https://docs.datadoghq.com/tracing/configure_data_security/).
 
-Ví dụ `GET /customers/{id}` khác `GET /customers/customer-demo-42`. Route chuẩn hóa giúp phân tích endpoint, còn đường dẫn cụ thể có thể làm lộ định danh và tăng số nhóm. Danh mục nên ghi field nào giữ dạng chuẩn hóa và field nào còn URL đầy đủ.
+For example, `GET /customers/{id}` differs from `GET /customers/customer-demo-42`. A normalized route helps analyze endpoints, whereas a concrete path can expose identifiers and increase cardinality. The inventory should record which fields retain normalized form and which fields still retain the full URL.
 
-### 3.3. Metrics và tags
+### 3.3. Metrics and Tags
 
-Metric value thường là số nhưng tên metric và tags có thể mang thông tin. Kiểm tra cả custom metrics, metrics từ integration và những số đo được tạo từ logs/traces.
+Metric values are typically numeric, but metric names and tags can carry information. Check custom metrics, integration metrics, and measurements generated from logs/traces.
 
-Ví dụ cần đánh giá:
+An example to evaluate:
 
 ```text
 checkout.request.duration{env:prod,service:checkout-api,region:region-a}
 ```
 
-so với một thiết kế gắn email vào chiều dữ liệu:
+compared with a design that attaches email to a dimension:
 
 ```text
 checkout.request.duration{customer_email:demo-user@example.test}
 ```
 
-Đây là ký hiệu minh họa metric và tag, không phải lệnh gửi dữ liệu. Trường email không cần thiết cho câu hỏi latency theo service; nó còn tạo nhiều tổ hợp tag khi áp dụng cho nhiều người dùng.
+This is illustrative notation for a metric and tag, not a command to send data. The email field is unnecessary for latency-by-service questions; it also creates many tag combinations when applied across many users.
 
-Tags là chiều dữ liệu phục vụ lọc, tổng hợp và liên kết telemetry. Vì chúng đi cùng nhiều sản phẩm, cần kiểm kê giá trị tag và nguồn gán, không coi metadata là phần vô hại mặc định. [Getting Started with Tags](https://docs.datadoghq.com/getting_started/tagging/).
+Tags are dimensions used for filtering, aggregating, and correlating telemetry. Because they accompany multiple products, tag values and assignment sources must be inventoried—do not assume metadata is harmless by default. [Getting Started with Tags](https://docs.datadoghq.com/getting_started/tagging/).
 
-### 3.4. RUM và Session Replay
+### 3.4. RUM and Session Replay
 
-RUM có session, view, resource, error và action data. Những vị trí cần kiểm tra gồm URL/referrer, query string, custom context, user/account attributes và tên action do ứng dụng đặt. Không giả định frontend telemetry chỉ chứa số đo hiệu năng. [RUM Browser Data Collected](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/data_collected/).
+RUM includes session, view, resource, error, and action data. Places to inspect include URL/referrer, query strings, custom context, user/account attributes, and application-defined action names. Do not assume frontend telemetry contains only performance metrics. [RUM Browser Data Collected](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/data_collected/).
 
-Với Session Replay, rà soát trang hoặc màn hình có dữ liệu hồ sơ, nội dung người dùng và những element được override privacy. Ghi SDK/platform và privacy setting thực tế. Không dùng ảnh một trang đăng nhập để suy ra mọi trang nghiệp vụ đều được bảo vệ giống nhau.
+For Session Replay, review pages or screens with profile data, user content, and elements with privacy overrides. Record the actual SDK/platform and privacy settings. Do not use a screenshot of a login page to conclude that all business pages are protected the same way.
 
-Datadog mô tả Session Replay masking xử lý nội dung ngay trên thiết bị và giá trị bị mask không được gửi ở dạng gốc; đây là cơ chế riêng của replay. Không suy ra cùng nội dung đã được loại khỏi RUM event, browser log hoặc URL chỉ vì phần replay bị che. [Session Replay Privacy Options](https://docs.datadoghq.com/session_replay/privacy_options/).
+Datadog notes that Session Replay masking processes content directly on the device and masked values are not sent in their original form; this is a replay-specific mechanism. Do not infer that the same content has been removed from RUM events, browser logs, or URLs just because the replay portion is masked. [Session Replay Privacy Options](https://docs.datadoghq.com/session_replay/privacy_options/).
 
-Ví dụ trang `/profile` có thể che phần nội dung hiển thị trong replay nhưng một custom action vẫn được mã ứng dụng đặt tên bằng email. Hai đường dữ liệu cần hai dòng kiểm kê hoặc bằng chứng riêng.
+For example, the `/profile` page might mask visible content in replay while a custom action is still named with an email by application code. The two data paths require two separate inventory rows or pieces of evidence.
 
-### 3.5. Database Monitoring và truy vấn
+### 3.5. Database Monitoring and Queries
 
-Kiểm tra query samples, normalized query, explain plan và metadata schema theo database/integration đang dùng. Datadog obfuscate bind parameters trong dữ liệu DBM, nhưng tên table, column, index hoặc database có chứa thông tin nhạy cảm thì không được obfuscate theo cùng cách. [Database Monitoring Data Collected](https://docs.datadoghq.com/database_monitoring/data_collected/).
+Check query samples, normalized queries, explain plans, and schema metadata according to the database/integration in use. Datadog obfuscates bind parameters in DBM data, but table, column, index, or database names containing sensitive information are not obfuscated in the same way. [Database Monitoring Data Collected](https://docs.datadoghq.com/database_monitoring/data_collected/).
 
-Ví dụ query đã thay literal bằng `?` vẫn có thể chứa tên bảng được tạo theo khách hàng. Chỉ nhìn thấy tham số bị thay thế chưa đủ để đánh dấu toàn bộ nội dung query là không nhạy cảm. Cũng cần phân biệt DBM query với SQL string mà ứng dụng tự ghi vào log: hai đường có thể dùng cơ chế xử lý khác nhau.
+For example, a query whose literals have been replaced with `?` can still contain a per-customer generated table name. Seeing that parameters are replaced is not enough to mark the entire query content as non-sensitive. You must also distinguish DBM queries from SQL strings that the application logs itself: the two paths may use different processing mechanisms.
 
-### 3.6. Hạ tầng, container, process và profiling
+### 3.6. Infrastructure, Containers, Processes, and Profiling
 
-Kiểm tra hostname, labels/tags, đường dẫn, process command/arguments và metadata do integration cho phép thu thập. Live Processes cung cấp dữ liệu process; tên và tham số lệnh cần được xem trong cấu hình scrubbing tương ứng. Không mặc định mọi tên tham số tùy chỉnh đều đã được nhận diện là bí mật. [Live Processes](https://docs.datadoghq.com/infrastructure/process/).
+Check hostnames, labels/tags, paths, process commands/arguments, and metadata allowed by integrations. Live Processes provides process data; command names and arguments must be reviewed in the corresponding scrubbing configuration. Do not assume every custom argument name is automatically recognized as a secret. [Live Processes](https://docs.datadoghq.com/infrastructure/process/).
 
-Với profiles, dữ liệu có tên hàm/call stack cùng các chiều như service, version, host hoặc runtime để điều tra hiệu năng. Ghi nhận nguồn profile và tags thật; không coi profiler là cơ chế tự chụp mọi biến hoặc toàn bộ bộ nhớ ứng dụng. [Profile Visualizations](https://docs.datadoghq.com/profiler/profile_visualizations/).
+For profiles, data includes function names/call stacks along with dimensions such as service, version, host, or runtime for performance investigation. Record the actual profile source and tags; do not treat the profiler as a mechanism that automatically captures every variable or all application memory. [Profile Visualizations](https://docs.datadoghq.com/profiler/profile_visualizations/).
 
-Thông tin kỹ thuật nội bộ có thể cần hạn chế theo ngữ cảnh, dù không chứa danh tính cá nhân. Ví dụ một tên project hoặc hostname mô tả sản phẩm chưa công bố vẫn cần owner đánh giá mục đích chia sẻ.
+Internal technical information may need to be restricted based on context, even if it contains no personal identity. For example, a project name or hostname describing an unreleased product still requires an owner to assess sharing intent.
 
-### 3.7. Synthetics và CI/CD
+### 3.7. Synthetics and CI/CD
 
-Synthetic test có cấu hình/biến, dữ liệu request và kết quả tùy loại test; artifacts có thể gồm screenshots, snapshots, errors và resources. Kiểm kê cả đầu vào test lẫn kết quả được giữ, đặc biệt khi dùng tài khoản đăng nhập. [Synthetic Monitoring Data Security](https://docs.datadoghq.com/data_security/synthetics/).
+Synthetic tests have configurations/variables, request data, and results depending on test type; artifacts can include screenshots, snapshots, errors, and resources. Inventory both test inputs and retained results, especially when using logged-in accounts. [Synthetic Monitoring Data Security](https://docs.datadoghq.com/data_security/synthetics/).
 
-Dùng dữ liệu test không đồng nghĩa artifact chắc chắn không chứa dữ liệu thật. Một tài khoản test có thể truy cập môi trường trộn dữ liệu, hoặc màn hình hiển thị nội dung khác ngoài trường mà test đang thao tác.
+Using test data does not mean artifacts are guaranteed free of real data. A test account might access an environment with mixed data, or a screen might display content other than the fields the test interacts with.
 
-Với CI/CD, xem tên branch, pipeline, job/test/suite, Git metadata, error output và job logs theo các tính năng đã bật. JUnit XML có thể chứa tên test, kết quả, duration và error output; uploader còn có thể đưa metadata hoặc nội dung log theo cấu hình. [JUnit XML upload](https://docs.datadoghq.com/tests/setup/junit_xml/).
+For CI/CD, inspect branch names, pipelines, jobs/tests/suites, Git metadata, error output, and job logs according to enabled features. JUnit XML can contain test names, results, duration, and error output; the uploader can also send metadata or log content depending on configuration. [JUnit XML upload](https://docs.datadoghq.com/tests/setup/junit_xml/).
 
-Ví dụ parameterized test dùng email thật làm tên trường hợp sẽ đưa thông tin đó vào report dù test code không gọi logger. Một exception từ test có thể ghép toàn bộ response thực tế. Tên test và output vì thế cần được rà soát như dữ liệu.
+For example, a parameterized test using a real email as the case name puts that information into the report even if test code never calls a logger. A test exception might concatenate the entire actual response. Test names and output therefore must be reviewed as data.
 
-### 3.8. Nội dung do người dùng Datadog tạo và các bản sao
+### 3.8. Datadog User-Generated Content and Copies
 
-Danh mục cũng cần hỏi về tên dashboard/monitor, notebook, incident note, event message, ảnh đính kèm và dữ liệu export theo quy trình đang dùng. Một kỹ sư có thể vô tình chép payload vào mô tả sự cố sau khi đường thu thập tự động đã được giảm dữ liệu.
+The inventory must also ask about dashboard/monitor names, notebooks, incident notes, event messages, attached images, and exported data under current workflows. An engineer might accidentally copy a payload into an incident description after automated collection paths have already reduced the data.
 
-Không cần kiểm kê từng pixel của mọi dashboard. Xác định các loại nội dung, ai có thể tạo/chia sẻ và trường hợp nào dễ mang dữ liệu nhạy cảm. Nếu log được gửi sang một hệ thống lưu trữ hoặc kênh thông báo khác, ghi đó là một đích riêng thay vì chỉ đánh dấu “đã ở Datadog”.
+There is no need to inventory every pixel of every dashboard. Identify the content types, who can create/share them, and which scenarios are likely to carry sensitive data. If logs are forwarded to another storage system or notification channel, record that as a separate destination rather than only marking "already in Datadog."
 
-## 4. Vẽ đường đi để biết dữ liệu gốc đã xuất hiện ở đâu
+## 4. Map the Path to Know Where Original Data Appeared
 
-Một sơ đồ đơn giản cho luồng minh họa:
+A simple diagram for the illustrative flow:
 
 ```mermaid
 flowchart LR
@@ -158,158 +158,158 @@ flowchart LR
     F --> D["Datadog organization/site"]
     R --> D
     C["CI uploader / integration"] --> D
-    D --> X["Archive / export / notification nếu được cấu hình"]
+    D --> X["Archive / export / notification if configured"]
 ```
 
-Đây là sơ đồ mẫu, không phải kiến trúc bắt buộc. Mỗi hệ thống cần thay bằng đường thực tế; một số nguồn đi qua Collector, một số SDK hoặc API gửi trực tiếp và không đi qua cùng Agent.
+This is a sample diagram, not a mandatory architecture. Each system must substitute its actual paths; some sources go through a Collector, while some SDKs or APIs send directly and do not go through the same Agent.
 
-Với mỗi bước, hỏi:
+For each step, ask:
 
-1. Dữ liệu gốc đã được tạo hoặc ghi ra đĩa/stdout chưa?
-2. Có buffer, spool, file log hay artifact ở bước trung gian không?
-3. Biến đổi, loại bỏ hoặc che diễn ra trước hay sau khi rời môi trường nguồn?
-4. Có bao nhiêu đích nhận và mỗi đích giữ phiên bản nào?
-5. Ai xem được dữ liệu ở từng bước, trong khoảng lưu giữ nào?
+1. Was original data already created or written to disk/stdout?
+2. Are there buffers, spools, log files, or artifacts at intermediate steps?
+3. Does transformation, removal, or masking happen before or after leaving the source environment?
+4. How many destinations receive it, and which version does each destination retain?
+5. Who can view the data at each step, and for what retention period?
 
-Điểm quan trọng là vị trí xử lý. Che tại backend sau khi gửi không giống ngăn nội dung gốc rời browser/host. Che ở collector cũng chưa loại dữ liệu khỏi file log nguồn. Danh mục cần mô tả cả nơi trước xử lý, không chỉ giao diện cuối.
+The key point is the processing location. Masking at the backend after sending is not the same as preventing original content from leaving the browser/host. Masking at a collector also does not remove data from the source log file. The inventory must describe pre-processing locations, not only the final UI.
 
-Nếu Scanner được dùng, ghi đúng loại triển khai và scope. Tài liệu Sensitive Data Scanner phân biệt xử lý cloud với xử lý trong môi trường của khách hàng; với cloud scanning, dữ liệu đã rời môi trường trước khi redaction xảy ra. Khả năng và action còn phụ thuộc nguồn dữ liệu. [Sensitive Data Scanner](https://docs.datadoghq.com/security/sensitive_data_scanner/).
+If Scanner is used, record the exact deployment type and scope. Sensitive Data Scanner documentation distinguishes cloud processing from processing within the customer's environment; with cloud scanning, data has already left the environment before redaction occurs. Capabilities and actions also depend on the data source. [Sensitive Data Scanner](https://docs.datadoghq.com/security/sensitive_data_scanner/).
 
-## 5. Thiết kế một dòng danh mục đủ để ra quyết định
+## 5. Design an Inventory Row Sufficient for Decision-Making
 
-Không nhất thiết tạo một dòng cho mọi numeric field ổn định. Có thể nhóm những trường có cùng mục đích, owner và mức xử lý; các trường có độ nhạy hoặc đường đi khác nhau nên tách riêng.
+It is not necessary to create a row for every stable numeric field. You can group fields that share the same purpose, owner, and handling level; fields with different sensitivities or paths should be separated.
 
-| Cột | Nội dung cần ghi |
+| Column | Content to Record |
 | --- | --- |
-| Mã dòng | Định danh để liên kết bằng chứng và công việc tiếp theo |
-| Nguồn và môi trường | Service/app/job, env, phiên bản thành phần thu thập liên quan |
-| Loại telemetry | Log, span, metric/tag, RUM event, replay, DBM, artifact… |
-| Trường/vị trí | Tên attribute, message, URL segment, DOM area hoặc artifact cụ thể |
-| Mục đích vận hành | Câu hỏi mà dữ liệu giúp trả lời |
-| Dạng dữ liệu và nhóm nhạy cảm | Mô tả dạng/loại, ví dụ giả đã được làm sạch |
-| Điều kiện xuất hiện | Mặc định, custom code, opt-in, debug tạm, lỗi hoặc tình huống riêng |
-| Đường đi và đích | Thành phần gửi, xử lý trung gian, organization/site, bản sao đã biết |
-| Trạng thái xác minh | Có khả năng / cấu hình bật / đã thấy / đã kiểm tra không thu thập |
-| Biện pháp hiện tại | Cách xử lý, vị trí, scope và bằng chứng; không chỉ tên công cụ |
-| Truy cập/lưu giữ | Owner chính sách và các giá trị đã xác minh |
-| Hành động/owner | Giữ, bỏ, chuẩn hóa, xác minh thêm hoặc công việc giảm rủi ro |
-| Ngày/bằng chứng | Thời điểm kiểm tra và tham chiếu không chứa bí mật |
+| Row ID | Identifier to link evidence and follow-up work |
+| Source and environment | Service/app/job, env, relevant collector component version |
+| Telemetry type | Log, span, metric/tag, RUM event, replay, DBM, artifact... |
+| Field/location | Specific attribute name, message, URL segment, DOM area, or artifact |
+| Operational purpose | The question the data helps answer |
+| Data form and sensitivity group | Description of form/type, sanitized mock example |
+| Occurrence condition | Default, custom code, opt-in, temporary debug, error, or specific scenario |
+| Path and destination | Sending component, intermediate processing, organization/site, known copies |
+| Verification status | Potential / configured enabled / observed / verified not collected |
+| Current controls | Handling method, location, scope, and evidence; not just a tool name |
+| Access/retention | Policy owner and verified values |
+| Action/owner | Keep, drop, normalize, verify further, or risk-reduction task |
+| Date/evidence | Inspection timestamp and secret-free reference |
 
-### Ví dụ một dòng dạng chi tiết
+### Example of a Detailed Row
 
 ```text
-Mã: INV-LOG-02
-Nguồn: checkout-api / prod
+ID: INV-LOG-02
+Source: checkout-api / prod
 Telemetry: structured application log
-Vị trí: http.url trong event request_received
-Mục đích: nhận diện endpoint lỗi
-Khả năng nhạy cảm: query string có thể chứa email hoặc mã phiên
-Điều kiện: chỉ xuất hiện khi request logging của ứng dụng bật
-Đường đi: stdout → collector của service → backend đích đã xác nhận
-Trạng thái: có khả năng; chưa kiểm tra output sau xử lý
-Biện pháp hiện tại: chưa xác nhận phạm vi URL sanitization
-Đề xuất: dùng route cho câu hỏi endpoint; kiểm tra nhu cầu giữ query values
-Owner: nhóm checkout; phối hợp owner collector
-Bằng chứng: tham chiếu cấu hình/phiên bản và mẫu giả dùng để xác minh
+Location: http.url in request_received event
+Purpose: identify failing endpoint
+Sensitivity potential: query string may contain email or session token
+Condition: only appears when application request logging is enabled
+Path: stdout → service collector → confirmed destination backend
+Status: potential; post-processing output not yet inspected
+Current control: URL sanitization scope unconfirmed
+Proposal: use route for endpoint questions; review need to keep query values
+Owner: checkout team; coordinate with collector owner
+Evidence: configuration/version reference and mock sample used for verification
 ```
 
-Dòng này không nói email đã bị gửi. Nó chỉ ghi một vị trí có khả năng chứa dữ liệu cùng khoảng trống cần xác minh. Nếu kiểm tra sau đó thấy giá trị đã được loại trước egress, cập nhật trạng thái và bằng chứng; không giữ nhãn rủi ro theo phỏng đoán ban đầu.
+This row does not claim emails have been sent. It only records a location that potentially contains data along with the gap needing verification. If subsequent inspection shows the value is stripped before egress, update the status and evidence; do not keep a risk label based on initial guesswork.
 
-### Một dòng không nên trông như thế nào
+### What a Row Should Not Look Like
 
 ```text
-Dữ liệu: logs
-Nhạy cảm: có
-Bảo vệ: đã bật scanner
+Data: logs
+Sensitive: yes
+Protection: scanner enabled
 Owner: DevOps
 ```
 
-Mô tả đó thiếu field, mục đích, vị trí xử lý và bằng chứng. Nó cũng không giúp biết rule có bao phủ URL, message lẫn attributes hay chỉ một phần.
+That description lacks field, purpose, processing location, and evidence. It also does not tell you whether rules cover URLs, messages, and attributes alike, or only a subset.
 
-## 6. Phân biệt trạng thái có thể thu thập với đã xác nhận
+## 6. Distinguish Potentially Collected from Verified Status
 
-Một danh mục đáng tin cậy không đánh dấu mọi trường là “đang thu thập” chỉ vì tài liệu sản phẩm hỗ trợ nó. Ngược lại, không thấy trong vài mẫu không đủ để nói trường chưa bao giờ được gửi.
+A reliable inventory does not mark every field as "currently collected" merely because product documentation supports it. Conversely, not seeing it in a few samples is insufficient to state the field is never sent.
 
-| Trạng thái đề xuất | Ý nghĩa | Bằng chứng phù hợp |
+| Proposed Status | Meaning | Appropriate Evidence |
 | --- | --- | --- |
-| Có khả năng | Nguồn hoặc tính năng có thể tạo nội dung đó | Thiết kế, đường code hoặc tài liệu đúng thành phần |
-| Được cấu hình | Cấu hình liên quan đang bật trong scope cụ thể | Phiên bản và cấu hình hiệu lực đã xác nhận |
-| Đã quan sát | Trường/nội dung đã thấy ở một điểm xác định | Mẫu đã làm sạch, field path, thời gian và vị trí |
-| Đã xử lý trong scope đã kiểm tra | Giá trị gốc được thay/loại tại điểm đã xác minh | So sánh input/output với mẫu giả và cấu hình cụ thể |
-| Không thu thập trong scope đã kiểm tra | Đường đi đã được kiểm tra cho tình huống được mô tả | Cấu hình cùng phép thử phù hợp; không chỉ query rỗng |
-| Chưa xác nhận | Thiếu dữ liệu để kết luận | Câu hỏi còn mở, owner và bước kiểm tra tiếp |
+| Potential | Source or feature can generate that content | Design, code path, or documentation for the exact component |
+| Configured | Relevant setting is enabled within a specific scope | Verified version and effective configuration |
+| Observed | Field/content has been seen at an identified point | Sanitized sample, field path, timestamp, and location |
+| Processed in inspected scope | Original value replaced/removed at a verified point | Input/output comparison with mock sample and specific configuration |
+| Not collected in inspected scope | Path has been tested for the described scenario | Configuration plus appropriate test; not merely an empty query |
+| Unconfirmed | Insufficient data to conclude | Open questions, owner, and next verification step |
 
-Các trạng thái là gợi ý quản lý nội bộ, không phải các giá trị đặc biệt được Datadog tự gán cho bảng của bạn.
+These statuses are internal management suggestions, not special values automatically assigned by Datadog to your table.
 
-### 6.1. Ghi điểm quan sát và phạm vi phiên bản
+### 6.1. Record Observation Point and Version Scope
 
-“Đã che email” cần cụ thể hơn:
-
-```text
-Đã xác minh ở môi trường thực hành, collector cấu hình phiên bản X,
-log event Y: giá trị giả trong field Z bị thay trước khi gửi.
-Chưa xác minh đường gửi trực tiếp từ job CI và browser error context.
-```
-
-Cấu hình của service A không áp dụng tự động cho service B. Một rule trên file log không chắc xử lý stdout hoặc một API uploader khác. Một SDK upgrade có thể thay đổi field hoặc cách instrument, nên bằng chứng cần gắn ngày và phiên bản liên quan.
-
-### 6.2. Dùng hai loại bằng chứng bổ sung nhau
-
-- **Bằng chứng cấu hình/thiết kế:** giúp biết loại dữ liệu và đường đi được dự kiến.
-- **Bằng chứng quan sát:** giúp biết dữ liệu thật sự có mặt sau các bước xử lý trong tình huống đã kiểm tra.
-
-Chỉ xem output có thể bỏ sót đường ít khi chạy, như error path hoặc debug. Chỉ đọc cấu hình có thể bỏ sót override, nguồn gửi khác hoặc field không khớp rule. Kết hợp hai loại để ghi trạng thái và giới hạn.
-
-Nếu đang kiểm kê một hệ thống thật, chỉ xem những nguồn và cấu hình được phép truy cập. Danh mục ghi điểm cần phối hợp với owner; nó không phải lý do mở rộng quyền hoặc xuất hàng loạt dữ liệu ngoài nhiệm vụ.
-
-## 7. Xác minh bằng dữ liệu giả và các tình huống đại diện
-
-Dùng dữ liệu giả có nhận diện rõ, không dùng bí mật thật để “thử scanner”. Một email mẫu dưới domain test, một chuỗi marker không cấp quyền hoặc một mã đơn hàng thực hành có thể giúp kiểm tra luồng mà không tạo thêm dữ liệu thật trong công cụ.
-
-Ví dụ marker:
+"Masked email" needs to be more specific:
 
 ```text
-email giả: inventory-demo@example.test
-marker request: OBS-INVENTORY-DEMO-42
-nội dung trang giả: Hồ sơ kiểm thử danh mục telemetry
+Verified in practice environment, collector config version X,
+log event Y: mock value in field Z replaced before sending.
+Direct sending path from CI jobs and browser error context not yet verified.
 ```
 
-Marker chỉ kiểm tra việc truyền và biến đổi dữ liệu theo điều kiện đã chọn. Nó không tự chứng minh một rule nhận diện mọi định dạng email hoặc secret. Nếu cần đánh giá detector cụ thể, dùng bộ mẫu kiểm thử phù hợp với rule và theo quy trình của nhóm.
+Service A's configuration does not automatically apply to service B. A rule on a log file may not process stdout or another API uploader. An SDK upgrade can change fields or instrumentation behavior, so evidence must be tied to the date and relevant versions.
 
-### 7.1. Chọn tình huống dễ phát sinh dữ liệu ngoài dự kiến
+### 6.2. Use Two Complementary Types of Evidence
 
-| Tình huống | Vị trí cần xem |
+- **Configuration/design evidence:** shows expected data types and paths.
+- **Observation evidence:** shows data actually present after processing steps in the tested scenario.
+
+Looking only at output can miss rarely executed paths, such as error paths or debug mode. Reading only configuration can miss overrides, other sending sources, or fields that do not match rules. Combine both to record status and limitations.
+
+If inventorying a real system, only inspect sources and configurations you are authorized to access. The inventory records spots requiring coordination with owners; it is not a reason to expand permissions or bulk-export data outside the task.
+
+## 7. Verify Using Mock Data and Representative Scenarios
+
+Use clearly identifiable mock data—do not use real secrets to "test the scanner." A sample email under a test domain, a non-privileged marker string, or a practice order ID can help test the flow without creating additional real data in tools.
+
+Example markers:
+
+```text
+mock email: inventory-demo@example.test
+request marker: OBS-INVENTORY-DEMO-42
+mock page content: Telemetry inventory test profile
+```
+
+A marker only tests data transmission and transformation under chosen conditions. It does not by itself prove a rule recognizes every email or secret format. If you need to evaluate a specific detector, use a test sample set suited to the rule and follow the team's process.
+
+### 7.1. Choose Scenarios Likely to Produce Unexpected Data
+
+| Scenario | Locations to Inspect |
 | --- | --- |
-| Request thành công | Log thường, span tags và custom context |
-| Validation lỗi | Error message có ghép đầu vào hay không |
-| Dependency trả lỗi | Client log/exception có đưa response hoặc header vào không |
-| Login/logout hoặc hết phiên | URL, cookie/header handling và event context |
-| Trang hồ sơ hoặc biểu mẫu | RUM fields, action names và Replay privacy trên màn hình đó |
-| Test thất bại trong CI | Report, assertion message, job log và artifact |
-| Debug tạm được bật trong phạm vi thử | Các field mới so với mức logging thông thường |
+| Successful request | Normal logs, span tags, and custom context |
+| Validation error | Whether the error message concatenates input |
+| Dependency returns error | Whether client log/exception includes response or headers |
+| Login/logout or session expiry | URL, cookie/header handling, and event context |
+| Profile or form page | RUM fields, action names, and Replay privacy on that screen |
+| Failing test in CI | Report, assertion message, job log, and artifacts |
+| Temporary debug enabled in test scope | New fields compared with normal logging level |
 
-Không cần kiểm tra mọi tổ hợp ngay lần đầu. Chọn các tình huống theo nguồn đã kiểm kê và khả năng tạo dữ liệu nhạy cảm. Ghi rõ phần chưa bao phủ để người khác không đọc vài mẫu thành một cam kết toàn hệ thống.
+You do not need to test every combination on the first pass. Choose scenarios based on inventoried sources and likelihood of generating sensitive data. Clearly note uncovered parts so others do not read a few samples as a system-wide guarantee.
 
-### 7.2. Quan sát ở nhiều điểm khi cần
+### 7.2. Observe at Multiple Points When Needed
 
-Một phép xác minh mẫu có thể gồm:
+A sample verification run may include:
 
-1. Xác định field, đường đi và mục đích cần kiểm tra.
-2. Gửi thao tác thực hành với marker ở môi trường phù hợp.
-3. Xem nguồn sinh và output sau xử lý trong phạm vi được phép.
-4. Kiểm tra telemetry đã nhận cùng những bản sao được cấu hình liên quan.
-5. Ghi field path, điểm còn marker, điểm bị thay/loại và giới hạn phép thử.
-6. Cập nhật trạng thái danh mục, owner và bước tiếp theo.
+1. Identify the field, path, and purpose to check.
+2. Send a practice action with the marker in an appropriate environment.
+3. Inspect the generating source and post-processing output within authorized scope.
+4. Check received telemetry along with relevant configured copies.
+5. Record the field path, points still containing the marker, points where it was replaced/removed, and test limitations.
+6. Update inventory status, owner, and next steps.
 
-Nếu marker không hiện trong Datadog, kiểm tra dữ liệu đã được tạo và nhận hay chưa. Sampling, filter, quyền, sai khoảng thời gian hoặc sai source cũng có thể làm query rỗng. Chỉ kết luận một biện pháp đã loại dữ liệu khi có bằng chứng thích hợp về đường đó.
+If the marker does not appear in Datadog, verify whether the data was generated and received. Sampling, filters, permissions, wrong time range, or wrong source can also yield an empty query. Only conclude a control removed data when appropriate evidence exists for that path.
 
-Tương tự, thấy marker bị che trong một panel không chứng minh nó không còn trong một attribute khác, một log độc lập hoặc artifact. Cần kiểm tra những vị trí đã được xác định trong danh mục, không dựa vào sự giống nhau về nội dung hiển thị.
+Similarly, seeing the marker masked in one panel does not prove it is absent from another attribute, an independent log, or an artifact. You must check the locations identified in the inventory rather than relying on visual similarity.
 
-## 8. Chọn dữ liệu thay thế vẫn giữ giá trị điều tra
+## 8. Choose Replacement Data That Preserves Investigation Value
 
-Mục tiêu không phải xóa mọi context. Cần giữ thông tin đủ để nối request, xác định service/version và hiểu kết quả, đồng thời tránh gửi nội dung không cần thiết.
+The goal is not to strip all context. You must retain enough information to correlate requests, identify service/version, and understand outcomes, while avoiding sending unnecessary content.
 
-Một log minh họa có thiết kế quá rộng:
+An illustrative log with an overly broad design:
 
 ```json
 {
@@ -317,13 +317,13 @@ Một log minh họa có thiết kế quá rộng:
   "customer_email": "inventory-demo@example.test",
   "request_url": "/checkout?email=inventory-demo@example.test",
   "request_body": {
-    "customer_note": "Nội dung hồ sơ kiểm thử danh mục telemetry"
+    "customer_note": "Telemetry inventory test profile content"
   },
   "message": "Checkout failed for inventory-demo@example.test"
 }
 ```
 
-Cùng câu hỏi “endpoint nào lỗi và nhánh xử lý nào liên quan?” có thể được phục vụ bằng một thiết kế hẹp hơn:
+The same question—"which endpoint failed and which processing branch was involved?"—can be served by a narrower design:
 
 ```json
 {
@@ -338,82 +338,82 @@ Cùng câu hỏi “endpoint nào lỗi và nhánh xử lý nào liên quan?” 
 }
 ```
 
-Hai JSON là ví dụ thiết kế dữ liệu, không phải cấu hình hoặc schema bắt buộc của Datadog. Bản thứ hai vẫn cần đánh giá ID và những thông tin có thể liên kết theo ngữ cảnh. Nó minh họa việc thay nội dung cá nhân bằng operation, route, mã lỗi và dữ liệu số cần thiết.
+Both JSONs are data design examples, not Datadog configurations or mandatory schemas. The second version still needs assessment of IDs and contextually linkable information. It illustrates replacing personal content with operation, route, error code, and necessary numeric data.
 
-| Dữ liệu đang đề xuất giữ | Câu hỏi cần chứng minh nhu cầu | Phương án có thể cân nhắc |
+| Data Proposed to Keep | Question to Prove Need | Options to Consider |
 | --- | --- | --- |
-| Email trong metric tag | Có cần gom latency theo từng email không? | Service, region, nhóm vận hành có số giá trị hữu hạn |
-| URL đầy đủ có query | Cần giá trị query hay chỉ endpoint? | Route và tên parameter cần biết, không giữ value ngoài mục tiêu |
-| Toàn bộ body trong error log | Field nào giải thích lỗi? | Error code, schema/version, số lượng hoặc kết quả validation |
-| Tên khách hàng trong test name | Cần tên thật để nhận diện case không? | Tên hành vi và mã dataset test |
-| Screenshot màn hình hồ sơ | Phần nào cần cho việc kiểm tra? | Dữ liệu test, phạm vi screenshot hoặc privacy phù hợp |
-| Command argument chứa secret | Cần secret hay chỉ chế độ/đích xử lý? | Tham chiếu cấu hình và trạng thái kết nối |
+| Email in metric tag | Is latency needed per individual email? | Service, region, operational groups with bounded values |
+| Full URL with query | Are query values needed or only the endpoint? | Route and needed parameter names, without keeping out-of-scope values |
+| Entire body in error log | Which field explains the error? | Error code, schema/version, count, or validation result |
+| Customer name in test name | Is a real name needed to identify the case? | Behavior name and test dataset ID |
+| Profile screen screenshot | Which part is needed for verification? | Test data, scoped screenshot, or appropriate privacy settings |
+| Command argument containing secret | Is the secret needed or only the mode/target? | Configuration reference and connection status |
 
-Danh mục nên giữ lý do của quyết định. “Bỏ email vì không cần cho latency theo endpoint” có ích hơn “bỏ vì nhạy cảm” khi người phát triển sau đó muốn thêm lại context.
+The inventory should preserve the rationale for decisions. "Dropped email because it is not needed for latency by endpoint" is more useful than "dropped because sensitive" when a developer later wants to add context back.
 
-## 9. Tổng hợp một danh mục mẫu cho luồng checkout
+## 9. Summarize a Sample Inventory for the Checkout Flow
 
-Bảng rút gọn dưới đây cho thấy cách tách các vị trí dù cùng liên quan một dữ liệu. Trạng thái đều là ví dụ thiết kế, không xác nhận cấu hình hiện tại của bất kỳ tài khoản nào.
+The condensed table below shows how to separate locations even when they relate to the same data. All statuses are design examples, not confirmations of any account's current configuration.
 
-| Mã | Nguồn/vị trí | Dữ liệu có thể nhạy cảm | Mục đích | Trạng thái mẫu | Công việc tiếp theo |
+| ID | Source/Location | Potentially Sensitive Data | Purpose | Sample Status | Next Work |
 | --- | --- | --- | --- | --- | --- |
-| INV-01 | Browser, view URL query | Email hoặc mã phiên trong URL | Xác định trang gặp lỗi | Có khả năng | Kiểm tra URL sanitization ở RUM event |
-| INV-02 | Browser, action name tùy chỉnh | Nội dung người dùng được ghép vào tên | Nhận diện thao tác | Chưa xác nhận | Xác minh cách đặt tên action |
-| INV-03 | Replay, khu vực hồ sơ | Nội dung hiển thị trên màn hình | Hiểu diễn biến giao diện | Cấu hình privacy đã ghi nhận, chưa thử màn hình | Thử với dữ liệu giả và override thực tế |
-| INV-04 | API, request log | Body/header do ứng dụng ghi | Điều tra lỗi cụ thể | Có khả năng theo logging design | Chọn các field tối thiểu và kiểm tra output |
-| INV-05 | API, span custom attributes | User/account hoặc nội dung request | Nối và phân nhóm request | Chưa xác nhận | Rà attribute và cơ chế xử lý của SDK |
-| INV-06 | Custom metric tags | Email hoặc ID riêng lẻ | Gom hiệu năng | Đề xuất thiết kế chưa áp dụng | Thay bằng chiều dữ liệu đáp ứng mục tiêu |
-| INV-07 | DBM, schema/query metadata | Tên bảng theo khách hàng | Hiểu truy vấn chậm | Chưa xác nhận tên schema | Phối hợp owner database |
-| INV-08 | CI, test output | Assertion ghép dữ liệu fixture | Điều tra test lỗi | Đã quan sát với dữ liệu giả | Xác nhận fixture không dùng dữ liệu thật |
+| INV-01 | Browser, view URL query | Email or session token in URL | Identify failing page | Potential | Check URL sanitization in RUM events |
+| INV-02 | Browser, custom action name | User content concatenated into name | Identify user action | Unconfirmed | Verify action naming logic |
+| INV-03 | Replay, profile area | Content rendered on screen | Understand UI progression | Privacy config recorded, screen untested | Test with mock data and actual overrides |
+| INV-04 | API, request log | Body/headers logged by application | Investigate specific errors | Potential per logging design | Select minimal fields and inspect output |
+| INV-05 | API, span custom attributes | User/account or request content | Correlate and group requests | Unconfirmed | Review attributes and SDK processing |
+| INV-06 | Custom metric tags | Email or individual ID | Group performance | Proposed design not applied | Replace with goal-aligned dimensions |
+| INV-07 | DBM, schema/query metadata | Per-customer table name | Understand slow queries | Schema naming unconfirmed | Coordinate with database owner |
+| INV-08 | CI, test output | Assertion concatenating fixture data | Investigate failing tests | Observed with mock data | Confirm fixtures do not use real data |
 
-Trong danh mục thực tế, mỗi dòng cần owner, đích, thông tin lưu giữ/truy cập và tham chiếu bằng chứng theo mẫu đầy đủ. Không coi bảng rút gọn là đủ để quyết định cho toàn bộ production.
+In an actual inventory, each row needs an owner, destination, retention/access information, and evidence references per the full template. Do not treat the condensed table as sufficient for production-wide decisions.
 
-Ví dụ INV-01, INV-03 và INV-04 có thể cùng bắt nguồn từ một thao tác người dùng nhưng qua ba đường khác nhau. Biện pháp cho replay chưa tự giải quyết URL event và request log. Điều này là lý do kiểm kê theo trường/đường đi thay vì chỉ đánh dấu theo ứng dụng.
+For instance, INV-01, INV-03, and INV-04 may originate from the same user action yet travel along three different paths. Measures for replay do not automatically resolve URL events and request logs. This is why inventorying is done by field/path rather than merely tagging at the application level.
 
-## 10. Ưu tiên phần cần xử lý hoặc xác minh tiếp
+## 10. Prioritize What Needs Handling or Further Verification
 
-Sau khi lập danh mục, tách vấn đề đã quan sát khỏi rủi ro tiềm năng. Ưu tiên dựa trên loại dữ liệu, phạm vi, khả năng truy cập, số bản sao và mức chắc chắn.
+After building the inventory, separate observed issues from potential risks. Prioritize based on data type, scope, accessibility, number of copies, and level of certainty.
 
-| Tình trạng | Hướng ưu tiên |
+| Condition | Prioritization Direction |
 | --- | --- |
-| Đã thấy secret có quyền sử dụng trong telemetry | Dừng việc nhân bản giá trị; xử lý theo quy trình bí mật/sự cố của tổ chức và sửa nguồn |
-| Đã thấy nội dung không cần thiết trên đường rộng phạm vi | Xác định owner, điểm giảm dữ liệu sớm và bản sao liên quan |
-| Tính năng mới có khả năng thu payload nhưng chưa triển khai | Xác minh và quyết định scope trước khi bật rộng |
-| Trường liên kết có nhu cầu rõ nhưng chính sách chưa rõ | Ghi nhu cầu, khả năng nối dữ liệu, quyền và thời hạn cần thiết |
-| Rủi ro mới ở tài liệu sản phẩm, chưa biết tính năng có bật | Kiểm tra cấu hình trước khi kết luận đã có dữ liệu |
+| Active usable secret observed in telemetry | Stop replicating the value; handle per organization secret/incident process and fix the source |
+| Unnecessary content observed on a broad-scope path | Identify owner, early data-reduction point, and related copies |
+| New feature potentially collecting payload but not yet deployed | Verify and decide scope before broad rollout |
+| Correlation field with clear need but unclear policy | Record need, linkability, permissions, and required retention |
+| New risk noted in product docs, unknown if feature is enabled | Check configuration before concluding data is present |
 
-Nếu phát hiện dữ liệu thật ngoài mục tiêu trong lúc kiểm kê, ghi loại dữ liệu, nguồn, field và tham chiếu kiểm soát phù hợp; không chép giá trị đó sang mọi ticket, ảnh hoặc chat để chứng minh. Một quyết định xử lý cần xét bản sao và credential liên quan, không chỉ che field cho các record mới rồi coi phần cũ đã biến mất.
+If out-of-scope real data is discovered during inventorying, record the data type, source, field, and appropriate control reference; do not copy that value into every ticket, screenshot, or chat to prove it. Remediation decisions must consider copies and related credentials, not merely mask the field for new records and assume old data disappeared.
 
-Danh mục cũng giúp cân bằng giá trị và chi phí. Một tag theo từng người dùng có thể làm tăng tổ hợp metric, còn payload/log dài tạo thêm khối lượng lưu và phạm vi cần bảo vệ. Ghi mục đích vận hành cụ thể giúp chọn bỏ phần không có giá trị, thay vì chỉ giảm sampling ngẫu nhiên rồi vẫn gửi nguyên nội dung nhạy cảm trong các mẫu được giữ.
+The inventory also helps balance value and cost. A per-user tag can increase metric combinations, while long payloads/logs increase storage volume and protection surface. Recording specific operational purposes helps drop valueless parts, rather than merely lowering random sampling while still sending full sensitive content in retained samples.
 
-## 11. Duy trì danh mục khi hệ thống thay đổi
+## 11. Maintain the Inventory as the System Changes
 
-Danh mục cần được cập nhật cùng các thay đổi làm phát sinh dữ liệu mới:
+The inventory must be updated alongside changes that generate new data:
 
-- Thêm SDK, integration, exporter hoặc đường gửi API.
-- Bật request/response capture, debug logging, browser headers hoặc custom context.
-- Thêm trang, field nghiệp vụ, test hoặc artifact có nội dung mới.
-- Đổi phiên bản SDK/Agent hoặc pipeline xử lý làm thay đổi schema.
-- Thêm tags, nguồn tạo metrics hoặc đích archive/export/notification.
-- Thay đổi quyền, thời hạn giữ hoặc phạm vi người dùng có thể truy cập.
+- Adding SDKs, integrations, exporters, or API sending paths.
+- Enabling request/response capture, debug logging, browser headers, or custom context.
+- Adding pages, business fields, tests, or artifacts with new content.
+- Upgrading SDK/Agent versions or modifying processing pipelines in ways that alter schemas.
+- Adding tags, metric-generation sources, or archive/export/notification destinations.
+- Changing permissions, retention periods, or the scope of users who can access data.
 
-Không cần kiểm kê lại mọi hệ thống cho mỗi thay đổi nhỏ. Xác định dòng nào và đường nào bị tác động, cập nhật trạng thái, ngày và bằng chứng tương ứng. Nếu chưa có bằng chứng mới sau thay đổi, đánh dấu cần xác minh thay vì giữ một xác nhận cũ như vẫn còn đúng.
+You do not need to re-inventory every system for every minor change. Identify which rows and paths are affected, and update the corresponding status, date, and evidence. If there is no new evidence after a change, mark it as needing verification rather than keeping an old confirmation as if it were still valid.
 
-Phân công rõ ba vai trò: owner nguồn biết dữ liệu được sinh từ đâu; owner nền tảng biết nó được xử lý và gửi thế nào; owner yêu cầu dữ liệu xác nhận mục đích và phạm vi cần giữ. Một nhãn chung “team observability chịu trách nhiệm” thường không đủ để sửa code log hoặc thay fixture test.
+Clearly assign three roles: the source owner knows where data is generated; the platform owner knows how it is processed and sent; the data requirement owner confirms purpose and required retention scope. A generic label like "observability team is responsible" is usually insufficient to change logging code or swap test fixtures.
 
-## 12. Bài thực hành và tiêu chí hoàn tất
+## 12. Practice Exercise and Completion Criteria
 
-Chọn một luồng nhỏ trong môi trường học hoặc thiết kế minh họa. Bắt đầu từ thao tác browser, theo request tới service và database, rồi xem đường CI/Synthetic nếu chúng thuộc scope đã chọn.
+Choose a small flow in a learning environment or illustrative design. Start from browser interactions, follow the request to the service and database, then review CI/Synthetic paths if they belong to the selected scope.
 
-1. Liệt kê các nguồn telemetry và các đường gửi thực tế hoặc dự kiến.
-2. Chọn ít nhất một vị trí dữ liệu nhạy cảm tiềm năng ở mỗi nguồn có liên quan.
-3. Điền mục đích, nhóm dữ liệu, điều kiện xuất hiện, owner và đích.
-4. Phân biệt “có khả năng”, “cấu hình bật” và “đã quan sát”.
-5. Dùng mẫu giả cho những tình huống đại diện để kiểm tra trong môi trường phù hợp.
-6. Ghi điểm biến đổi trước/sau egress và những đường chưa kiểm tra.
-7. Đề xuất bỏ hoặc thay một field không cần thiết mà vẫn giữ khả năng điều tra.
-8. Chọn công việc tiếp theo theo bằng chứng và mức ưu tiên.
+1. List telemetry sources and actual or expected sending paths.
+2. Select at least one potential sensitive data location in each relevant source.
+3. Fill in purpose, data group, occurrence condition, owner, and destination.
+4. Distinguish "potential," "configured enabled," and "observed."
+5. Use mock samples for representative scenarios to verify in an appropriate environment.
+6. Record pre/post-egress transformation points and untested paths.
+7. Propose dropping or replacing an unnecessary field while preserving investigation capability.
+8. Select follow-up work based on evidence and priority.
 
-Bài thực hành đạt yêu cầu khi người khác có thể đọc một dòng danh mục và biết dữ liệu đó từ đâu, phục vụ điều gì, có khả năng nhạy cảm ở chỗ nào, đã được xác minh đến mức nào và ai cần làm bước tiếp theo. Không cần tuyên bố toàn hệ thống không có dữ liệu nhạy cảm từ một tập mẫu nhỏ.
+The exercise meets requirements when someone else can read an inventory row and know where that data comes from, what it serves, where it might be sensitive, to what extent it has been verified, and who needs to take the next step. There is no need to declare the entire system free of sensitive data based on a small sample set.
 
-Một danh mục tốt biến câu nói chung “chúng tôi đã bật bảo vệ dữ liệu” thành những quyết định cụ thể theo nguồn, trường và đường đi. Nó giữ đủ ngữ cảnh để vận hành bằng metrics, logs và traces, đồng thời làm rõ dữ liệu nào thực sự cần thiết và dữ liệu nào nên được loại khỏi luồng quan sát.
+A good inventory turns a generic statement like "we enabled data protection" into concrete decisions by source, field, and path. It preserves enough context to operate using metrics, logs, and traces while clarifying which data is truly necessary and which data should be excluded from observability streams.

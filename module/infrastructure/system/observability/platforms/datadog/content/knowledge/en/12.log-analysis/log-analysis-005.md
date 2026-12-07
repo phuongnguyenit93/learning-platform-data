@@ -1,116 +1,116 @@
-# Tổng hợp thành timeseries, top list và bảng
+# Aggregating into Timeseries, Top Lists, and Tables
 
-Khi điều tra sự cố trong Datadog, danh sách từng log giúp đọc thông báo lỗi và tìm bằng chứng cụ thể. Để biết lỗi bắt đầu lúc nào, route nào chịu ảnh hưởng lớn và phiên bản nào cần kiểm tra trước, ta cần tổng hợp nhiều bản ghi thành số liệu.
+When investigating an incident in Datadog, individual log lists help read error messages and find specific evidence. To know when errors started, which route suffered the most, and which version to inspect first, we need to aggregate many records into numbers.
 
-Bài này thuộc phần **Phân tích logs** của lộ trình học Datadog. Mục tiêu là xây dựng ba góc nhìn từ cùng một tập sự kiện: timeseries để thấy diễn biến, top list để chọn nhóm ưu tiên và bảng để so sánh nhiều đại lượng. Các ví dụ kết nối số lượng log, độ trễ và thông tin phiên bản để hỗ trợ điều tra; chúng không giả định rằng mọi log đều tương ứng với một yêu cầu ứng dụng.
+This lesson belongs to the **Log Analysis** section of the Datadog learning path. The goal is to build three views from the same set of events: timeseries to see progression, top list to prioritize groups, and table to compare multiple quantities. Examples connect log counts, latency, and version info to support investigation; they do not assume every log corresponds 1-to-1 with an application request.
 
-## 1. Viết rõ câu hỏi trước khi chọn biểu đồ
+## 1. Write a clear question before choosing a chart
 
-Ba người có thể nhìn cùng dữ liệu nhưng cần ba câu trả lời khác nhau:
+Three people can look at the same data yet need three different answers:
 
-| Câu hỏi vận hành | Góc nhìn phù hợp | Đại lượng cần xác định |
+| Operational question | Suitable view | Quantity to define |
 |---|---|---|
-| Lỗi tăng ở thời điểm nào? | Timeseries | Số sự kiện lỗi trong từng khoảng thời gian |
-| Route nào có nhiều lỗi nhất trong cửa sổ điều tra? | Top list | Số lỗi theo route |
-| Route nào vừa chậm vừa có nhiều lỗi? | Bảng | Số yêu cầu, số lỗi, độ trễ và tỷ lệ lỗi |
-| Phiên bản mới có liên quan đến thay đổi hành vi không? | Timeseries và bảng theo phiên bản | Diễn biến và mức độ ảnh hưởng của từng phiên bản |
-| Nhóm đứng đầu có chứa thông báo lỗi nào? | Mở log của nhóm | Bản ghi và ngữ cảnh cụ thể |
+| When did errors spike? | Timeseries | Count of error events per time bucket |
+| Which route had the most errors in the investigation window? | Top list | Error count by route |
+| Which route is both slow and error-prone? | Table | Request count, error count, latency, and error rate |
+| Is the new version associated with behavior change? | Timeseries and table by version | Progression and impact level per version |
+| What error messages appear in the top group? | Open logs for the group | Specific records and context |
 
-Tên biểu đồ chỉ mô tả cách hiển thị. Ý nghĩa của con số còn phụ thuộc vào điều kiện lọc, tập dữ liệu có thể truy vấn, phép tính và cách chia nhóm.
+A chart name only describes how it displays. The meaning of the numbers also depends on filter conditions, the queryable dataset, the calculation, and the grouping.
 
-Trước khi thao tác, hãy viết một câu như:
+Before acting, write a sentence like:
 
-> Trong các log hoàn tất HTTP request của shop-api ở môi trường lab, từ 10:00 đến trước 10:03 UTC, đếm các phản hồi 5xx theo phút và theo route.
+> Among HTTP request completion logs of `shop-api` in the `lab` environment, from 10:00 to before 10:03 UTC, count 5xx responses per minute and by route.
 
-Câu này đã nêu đơn vị quan sát, phạm vi, thời gian, tiêu chí lỗi và chiều phân tích. Nó giúp tránh trường hợp một biểu đồ đếm mọi log ứng dụng nhưng lại được đặt tên “Số request lỗi”.
+This sentence states the observation unit, scope, time, error criterion, and breakdown dimension. It prevents situations where a chart counts all application logs yet is titled "Failed requests".
 
-## 2. Mô hình của một phép tổng hợp
+## 2. Anatomy of an aggregation
 
-Có thể mô tả một góc nhìn bằng bộ thông tin:
+A view can be described by this set of parameters:
 
 ```text
-Phạm vi dữ liệu
-  + khoảng thời gian
-  + truy vấn lọc
-  + phép tổng hợp
-  + trường đo hoặc trường đếm duy nhất
-  + chiều chia nhóm
-  + thứ tự xếp hạng và giới hạn nhóm
-  + cách hiển thị
+Data scope
+  + time range
+  + filter query
+  + aggregation function
+  + measure field or unique-count field
+  + group-by dimensions
+  + sort order and group limit
+  + visualization type
 ```
 
-Trong Log Explorer, tìm kiếm kết hợp truy vấn với khoảng thời gian do người dùng chọn. Vì vậy, sao chép riêng chuỗi truy vấn chưa đủ để tái tạo một kết quả điều tra. [Tài liệu Search Logs](https://docs.datadoghq.com/logs/explorer/search/)
+In Log Explorer, searches combine the query with the user-selected time range. Therefore, copying just the query string is not enough to reproduce an investigation result. [Search Logs documentation](https://docs.datadoghq.com/logs/explorer/search/)
 
-Ví dụ, hai người cùng dùng:
+For example, two people both run:
 
 ```text
 env:lab service:shop-api @event.name:http_request_completed
 ```
 
-nhưng một người chọn ba phút, người kia chọn một giờ. Số lượng, thứ hạng và giá trị trung bình của họ có thể khác nhau mà cả hai truy vấn vẫn hợp lệ.
+but one picks three minutes while the other picks one hour. Their counts, rankings, and averages can differ while both queries remain valid.
 
-Cũng cần xác nhận phạm vi index và quyền truy cập. Một người chỉ thấy dữ liệu của một nhóm dịch vụ sẽ không có cùng mẫu quan sát với người thấy toàn bộ hệ thống.
+You also need to confirm index scope and permissions. Someone seeing only one service group will not observe the same sample as someone seeing the full system.
 
-### Đếm, đếm duy nhất và thống kê trả lời các câu hỏi khác nhau
+### Count, count unique, and statistics answer different questions
 
-Với Fields aggregation, Datadog hỗ trợ đếm log, đếm giá trị duy nhất và thống kê trên trường số. Một log có nhiều giá trị ở chiều chia nhóm có thể xuất hiện trong nhiều nhóm. Phép tổng hợp thông thường trong Log Explorer áp dụng cho indexed logs. [Tài liệu Log Analytics](https://docs.datadoghq.com/logs/explorer/analytics/)
+With Fields aggregation, Datadog supports counting logs, counting unique values, and statistics over numeric fields. A log holding multiple values for a group-by dimension can appear in multiple groups. Standard aggregations in Log Explorer apply to indexed logs. [Log Analytics documentation](https://docs.datadoghq.com/logs/explorer/analytics/)
 
-Diễn giải các phép tính trong bài:
+Interpreting the calculations in this lesson:
 
-| Phép tính | Câu hỏi | Điều kiện diễn giải |
+| Calculation | Question | Interpretation condition |
 |---|---|---|
-| Count | Có bao nhiêu bản ghi phù hợp? | Chưa mặc nhiên là số request hoặc người dùng |
-| Count unique của request ID | Có bao nhiêu ID request khác nhau? | ID phải có mặt và có ý nghĩa thống nhất |
-| Count unique của session ID | Có bao nhiêu session khác nhau? | Một session có thể xuất hiện ở nhiều thời điểm hoặc route |
-| Average của duration | Trung bình các giá trị duration được quan sát là bao nhiêu? | Trường phải là số, cùng đơn vị và cùng loại sự kiện |
-| Max của duration | Giá trị lớn nhất trong mẫu là bao nhiêu? | Dễ chịu ảnh hưởng bởi một sự kiện bất thường |
-| Percentile của duration | Phân bố độ trễ có đuôi dài đến mức nào? | Cần đủ mẫu và phải biết mẫu đại diện cho tập nào |
+| Count | How many matching records exist? | Not automatically the number of requests or users |
+| Count unique of request ID | How many distinct request IDs exist? | ID must be present and consistently defined |
+| Count unique of session ID | How many distinct sessions exist? | One session may appear across multiple times or routes |
+| Average of duration | What is the mean of observed duration values? | Field must be numeric, share units, and cover the same event type |
+| Max of duration | What is the largest value in the sample? | Easily skewed by a single outlier event |
+| Percentile of duration | How long is the latency distribution's tail? | Needs sufficient samples and clarity on which set the sample represents |
 
-Một ứng dụng có thể ghi mười log cho một request. Trong trường hợp đó, Count của mọi log đo mức phát sinh bản ghi, không đo lưu lượng request.
+An application may emit ten logs per request. In that case, Count of all logs measures record generation volume, not request traffic.
 
-## 3. Chuẩn bị trường chia nhóm và trường đo
+## 3. Preparing group-by fields and measure fields
 
-Bài dùng các trường sau:
+This lesson uses the following fields:
 
-| Trường | Vai trò trong bài | Ví dụ |
+| Field | Role in lesson | Example |
 |---|---|---|
-| `service` | Phạm vi dịch vụ | `shop-api` |
-| Tag `env` | Phạm vi môi trường | `lab` |
-| `event.name` | Chọn đúng loại sự kiện | `http_request_completed` |
-| `http.route` | Chiều chia nhóm | `/checkout` |
-| `version` | Chiều điều tra thay đổi | `v2` |
-| `http.status_code` | Xác định phản hồi 5xx | `500` |
-| `duration_ms` | Đại lượng độ trễ | `900` |
-| `request_id` | Nhận diện request | `r05` |
-| `session_id` | Đếm session duy nhất | `c4` |
+| `service` | Service scope | `shop-api` |
+| `env` tag | Environment scope | `lab` |
+| `event.name` | Select the exact event type | `http_request_completed` |
+| `http.route` | Group-by dimension | `/checkout` |
+| `version` | Change investigation dimension | `v2` |
+| `http.status_code` | Identify 5xx responses | `500` |
+| `duration_ms` | Latency quantity | `900` |
+| `request_id` | Request identifier | `r05` |
+| `session_id` | Count unique sessions | `c4` |
 
-Facet định tính phục vụ các chiều phân tích; measure phục vụ đại lượng số. Measure cần dữ liệu số và có thể được gán đơn vị. Đơn vị khai báo không tự sửa các nguồn đang gửi giá trị với quy ước khác nhau. [Tài liệu Log Facets](https://docs.datadoghq.com/logs/explorer/facets/)
+Qualitative facets serve analytical dimensions; measures serve numeric quantities. Measures require numeric data and can be assigned units. A declared unit does not automatically fix sources emitting values under different conventions. [Log Facets documentation](https://docs.datadoghq.com/logs/explorer/facets/)
 
-Trong thực hành, kiểm tra một số log trước khi tổng hợp:
+In practice, inspect a few logs before aggregating:
 
-- `duration_ms` là số `900`, không phải chuỗi `"900 ms"`.
-- Mọi giá trị của trường này đều dùng mili giây.
-- `http.route` là route ổn định, không chứa ID của từng giao dịch.
-- `http.status_code` có kiểu phù hợp để lọc khoảng số.
-- `session_id` không bị nhầm với request ID.
-- Loại sự kiện hoàn tất chỉ được ghi một lần cho mỗi request theo hợp đồng của ứng dụng.
+- `duration_ms` is numeric `900`, not string `"900 ms"`.
+- Every value of this field uses milliseconds.
+- `http.route` is a stable route, without per-transaction IDs.
+- `http.status_code` has an appropriate type for numeric range filtering.
+- `session_id` is not confused with `request_id`.
+- The completion event type is logged exactly once per request per the application contract.
 
-Có thể tìm kiếm một thuộc tính dù chưa tạo facet cho nó; việc thấy truy vấn trả log không chứng minh trường đã sẵn sàng cho mọi thao tác phân tích. Chuẩn bị facet hoặc measure phù hợp cho các trường sẽ dùng trong bài. [Tài liệu Log Facets](https://docs.datadoghq.com/logs/explorer/facets/)
+You can search an attribute without having created a facet for it; seeing a query return logs does not prove the field is ready for every analytical operation. Prepare appropriate facets or measures for fields used in this lesson. [Log Facets documentation](https://docs.datadoghq.com/logs/explorer/facets/)
 
-## 4. Tập dữ liệu mẫu và giả định
+## 4. Sample dataset and assumptions
 
-Đây là dữ liệu minh họa để tính bằng tay, chưa được gửi vào Datadog. Khi thực hành trên tài khoản thật, dùng dữ liệu thử nghiệm và thời gian phù hợp với retention đang có.
+This is illustrative data for hand calculation, not yet sent to Datadog. When practicing on a real account, use test data and times matching active retention.
 
-Giả định:
+Assumptions:
 
-1. Cả 12 bản ghi đều thuộc `env:lab`, `service:shop-api`.
-2. Tất cả có `event.name=http_request_completed`.
-3. Mỗi dòng là đúng một sự kiện hoàn tất của một request.
-4. Các dòng đều có mặt trong phạm vi indexed logs được truy vấn.
-5. Timestamp nằm trong ngày minh họa 2026-11-20 và dùng UTC.
-6. Không có bản ghi bổ sung trong cửa sổ này.
+1. All 12 records belong to `env:lab`, `service:shop-api`.
+2. All have `event.name=http_request_completed`.
+3. Each row is strictly one completion event for one request.
+4. All rows are present in the queried indexed logs scope.
+5. Timestamps fall on illustrative date `2026-11-20` in UTC.
+6. No additional records exist in this window.
 
-| Thời gian UTC | Request | Route | Version | HTTP | duration_ms | Session |
+| Time UTC | Request | Route | Version | HTTP | duration_ms | Session |
 |---|---|---|---|---:|---:|---|
 | 10:00:05 | r01 | /checkout | v1 | 200 | 100 | c1 |
 | 10:00:15 | r02 | /checkout | v1 | 200 | 200 | c2 |
@@ -125,7 +125,7 @@ Giả định:
 | 10:02:25 | r11 | /search | v1 | 200 | 70 | c8 |
 | 10:02:35 | r12 | /search | v1 | 200 | 90 | c1 |
 
-Một bản ghi có thể có cấu trúc:
+A record might be structured as:
 
 ```json
 {
@@ -147,460 +147,460 @@ Một bản ghi có thể có cấu trúc:
 }
 ```
 
-Ở đây `env` được giả định đã xuất hiện dưới dạng tag để dùng `env:lab`. Nếu hệ thống thực tế giữ nó ở thuộc tính khác, thay truy vấn cho đúng cấu trúc đang được lưu. Tương tự, không sao chép tên trường mẫu khi log của tổ chức dùng schema khác.
+Here `env` is assumed to appear as a tag so `env:lab` works. If a real system stores it in another attribute, adjust the query to match stored structure. Likewise, do not copy sample field names if your organization uses a different schema.
 
-### Phạm vi chung cho cả ba góc nhìn
+### Shared scope for all three views
 
 ```text
 env:lab service:shop-api @event.name:http_request_completed
 ```
 
-Khoảng thời gian dự kiến:
+Expected time range:
 
 ```text
 2026-11-20 10:00:00 UTC
-đến trước
+to before
 2026-11-20 10:03:00 UTC
 ```
 
-Để chỉ chọn phản hồi 5xx, bổ sung:
+To select only 5xx responses, add:
 
 ```text
 @http.status_code:[500 TO 599]
 ```
 
-Trong bài, “lỗi” có nghĩa là phản hồi HTTP 5xx. Đây là định nghĩa của bài tập, không phải kết luận rằng mọi vấn đề nghiệp vụ đều dùng mã 5xx hoặc mọi `status:error` đều đại diện cho một request lỗi.
+In this lesson, "error" means an HTTP 5xx response. That is an exercise definition, not a conclusion that all business issues use 5xx codes or all `status:error` logs represent failed requests.
 
-## 5. Timeseries: tìm lúc hành vi thay đổi
+## 5. Timeseries: finding when behavior changed
 
-Timeseries đặt thời gian lên trục ngang và giá trị tổng hợp lên trục dọc. Với log analytics, có thể điều chỉnh rollup và kiểu hiển thị; dạng cột phù hợp để đọc số đếm, dạng đường hữu ích khi theo dõi thống kê. [Tài liệu Log Visualizations](https://docs.datadoghq.com/logs/explorer/visualize/#timeseries)
+Timeseries puts time on the horizontal axis and aggregated values on the vertical axis. With log analytics, you can adjust rollup and display style; bar charts suit reading counts, while line charts help track statistics. [Log Visualizations documentation](https://docs.datadoghq.com/logs/explorer/visualize/#timeseries)
 
-Bắt đầu với cấu hình đơn giản:
+Start with a simple setup:
 
 ```text
 View: Timeseries
-Filter: phạm vi chung + điều kiện HTTP 5xx
+Filter: shared scope + HTTP 5xx condition
 Compute: Count
-Group by: chưa chia nhóm
-Interval: 1 phút, nếu lựa chọn này có trong cửa sổ đang xem
+Group by: ungrouped
+Interval: 1 minute, if available in the active window
 ```
 
-Tên lựa chọn cụ thể có thể khác theo giao diện. Cần kiểm tra cấu hình đang áp dụng, nhất là interval thực tế sau khi đổi khoảng thời gian.
+Exact option names may vary across UI updates. Verify the applied configuration, especially the actual interval after changing the time range.
 
-Kết quả tính tay của tập mẫu:
+Hand-calculated results for the sample set:
 
-| Khoảng một phút | Tất cả request | Request 5xx | Tỷ lệ 5xx |
+| One-minute bucket | All requests | 5xx requests | 5xx rate |
 |---|---:|---:|---:|
-| 10:00 đến trước 10:01 | 4 | 1 | 25% |
-| 10:01 đến trước 10:02 | 4 | 2 | 50% |
-| 10:02 đến trước 10:03 | 4 | 1 | 25% |
+| 10:00 to before 10:01 | 4 | 1 | 25% |
+| 10:01 to before 10:02 | 4 | 2 | 50% |
+| 10:02 to before 10:03 | 4 | 1 | 25% |
 
-Đồ thị số lỗi sẽ nổi bật ở phút 10:01. Tuy nhiên, chỉ từ ba cột này chưa xác định được nguyên nhân. Bước tiếp theo là chia theo `http.route`:
+The error count chart peaks in minute 10:01. However, these three bars alone do not pinpoint the cause. The next step is breaking down by `http.route`:
 
-| Phút | /checkout: số 5xx | /search: số 5xx |
+| Minute | /checkout: 5xx count | /search: 5xx count |
 |---|---:|---:|
 | 10:00 | 0 | 1 |
 | 10:01 | 2 | 0 |
 | 10:02 | 1 | 0 |
 
-Góc nhìn này cho biết phần tăng ở phút 10:01 nằm ở `/checkout`. Sau đó có thể lọc route này rồi chia theo `version` để tìm nhóm log cần đọc.
+This view shows the spike at 10:01 sits in `/checkout`. Next, you can filter this route and break down by `version` to find the log group to read.
 
-### Số đếm theo khoảng chưa phải request mỗi giây
+### Bucket counts are not requests per second
 
-Nếu một cột có giá trị 60 trong khoảng một phút, ý nghĩa tự nhiên của Count là 60 sự kiện trong khoảng đó. Chỉ khi định nghĩa và phép biến đổi đã chuẩn hóa theo thời gian mới nên đặt đơn vị là request/giây.
+If a bar shows 60 in a one-minute bucket, the natural meaning of Count is 60 events in that interval. Only when definitions and transformations normalize by time should the unit be labeled requests/second.
 
-Trong ví dụ:
+In our example:
 
 ```text
-4 request / 60 giây ≈ 0,0667 request/giây
+4 requests / 60 seconds ≈ 0.0667 requests/second
 ```
 
-Không đổi nhãn trục từ “count” thành “rps” mà giữ nguyên giá trị 4.
+Do not relabel the axis from "count" to "rps" while leaving the value at 4.
 
-### Chọn interval theo câu hỏi
+### Choosing interval by question
 
-Khoảng một phút giúp thấy một đợt tăng kéo dài vài phút. Khoảng một giờ có thể làm đợt tăng đó hòa vào phần còn lại. Khoảng quá nhỏ trên dữ liệu ít lại tạo nhiều ô có ít mẫu.
+A one-minute bucket reveals a spike lasting a few minutes. A one-hour bucket can blend that spike into the rest. Intervals that are too narrow on sparse data create many buckets with few samples.
 
-Khi so sánh hai hình, ghi rõ cả cửa sổ thời gian lẫn interval. Cửa sổ ba phút với ba ô một phút khác cửa sổ ba phút được chia thành nhiều ô ngắn hơn, dù cùng tổng số sự kiện.
+When comparing two charts, record both the time window and the interval. A three-minute window with three one-minute buckets differs from a three-minute window split into shorter buckets, even with the same total event count.
 
-Nếu ô cuối chỉ bao gồm một phần khoảng thời gian đang diễn ra, đừng so trực tiếp số đếm của nó với một ô đã đủ độ dài để kết luận lưu lượng giảm.
+If the final bucket only covers a partial ongoing interval, do not compare its count directly to a full-length bucket and conclude traffic dropped.
 
-## 6. Top list: chọn nhóm cần điều tra trước
+## 6. Top list: choosing which group to investigate first
 
-Top list xếp hạng các giá trị của một chiều theo đại lượng được chọn. [Tài liệu Log Visualizations](https://docs.datadoghq.com/logs/explorer/visualize/#top-list)
+A top list ranks values of a dimension by a selected quantity. [Log Visualizations documentation](https://docs.datadoghq.com/logs/explorer/visualize/#top-list)
 
-Câu hỏi của ví dụ là:
+The example question is:
 
-> Trong ba phút, route nào có nhiều sự kiện hoàn tất với HTTP 5xx nhất?
+> Over the three minutes, which route had the most completion events with HTTP 5xx?
 
-Cấu hình đề xuất:
+Suggested setup:
 
 ```text
 View: Top List
-Filter: phạm vi chung + HTTP 5xx
+Filter: shared scope + HTTP 5xx
 Compute: Count
 Group by: http.route
-Order: giảm dần theo Count
-Limit: đủ để thấy cả hai route trong bài tập
+Order: descending by Count
+Limit: large enough to see both routes in the exercise
 ```
 
-Kết quả:
+Results:
 
-| Hạng | Route | Số 5xx |
+| Rank | Route | 5xx count |
 |---:|---|---:|
 | 1 | /checkout | 3 |
 | 2 | /search | 1 |
 
-Top list trả lời nhóm nào cần xem trước theo tiêu chí này. Nó không thể hiện rằng ba lỗi checkout đều xảy ra sau thời điểm 10:01; thông tin ấy cần timeseries.
+Top list answers which group to inspect first under this criterion. It does not show that all three checkout errors happened after 10:01; that information requires a timeseries.
 
-### Xếp hạng theo đại lượng khác sẽ đổi câu hỏi
+### Ranking by a different quantity changes the question
 
-Nếu bỏ điều kiện 5xx và xếp theo số request, cả hai route có 6 request. Nếu xếp theo độ trễ trung bình:
+If you remove the 5xx filter and rank by request count, both routes have 6 requests. If ranked by average latency:
 
 ```text
 /checkout:
 (100 + 200 + 900 + 1100 + 300 + 700) / 6 = 550 ms
 
 /search:
-(50 + 650 + 60 + 80 + 70 + 90) / 6 ≈ 183,33 ms
+(50 + 650 + 60 + 80 + 70 + 90) / 6 ≈ 183.33 ms
 ```
 
-Cả hai kiểu xếp hạng đều có ích, nhưng tên biểu đồ phải nêu đúng đại lượng.
+Both rankings are useful, but chart titles must state the exact quantity.
 
-Tên rõ ràng:
+Clear titles:
 
-- “Route có nhiều phản hồi 5xx nhất — số sự kiện trong 3 phút”.
-- “Độ trễ trung bình theo route — ms, mọi HTTP status”.
+- "Routes with most 5xx responses — event count over 3 minutes".
+- "Average latency by route — ms, all HTTP statuses".
 
-Tên quá mơ hồ:
+Too vague:
 
-- “Top route”.
-- “Route tệ nhất”.
+- "Top routes".
+- "Worst routes".
 
-Một route có 1 lỗi trên 1 request và route khác có 100 lỗi trên 100.000 request đặt ra hai ưu tiên khác nhau. Số lỗi tuyệt đối phản ánh khối lượng ảnh hưởng; tỷ lệ phản ánh xác suất thất bại trong tập quan sát. Khi cần ra quyết định, nên xem cả tử số và mẫu số.
+A route with 1 error out of 1 request and another with 100 errors out of 100,000 requests pose two different priorities. Absolute error count reflects impact volume; rate reflects failure probability in the observed set. When making decisions, look at both numerator and denominator.
 
-### Top N là phần được chọn để hiển thị
+### Top N is only the subset chosen for display
 
-Giả sử hệ thống có 200 route nhưng top list chỉ hiển thị 10 route. Cộng mười dòng không cho biết tổng toàn bộ route, trừ khi có bằng chứng những nhóm còn lại bằng 0.
+Suppose a system has 200 routes but the top list only displays 10. Summing ten rows does not give the total across all routes unless there is evidence the remaining groups are zero.
 
-Đặc biệt, nếu chỉ giữ Top 1 trong tập mẫu, biểu đồ hiển thị 3 lỗi của checkout. Tổng lỗi của tập vẫn là 4. Một bản xuất của góc nhìn đứng đầu cũng cần được hiểu trong phạm vi các nhóm đã chọn.
+Specifically, if you keep only Top 1 in the sample set, the chart shows 3 errors for checkout. Total errors in the set remain 4. An export of a top-ranked view must also be understood within the scope of selected groups.
 
-Khi điều tra một route cụ thể, lọc trực tiếp route đó. Việc nó không còn đứng đầu sau khi đổi cửa sổ thời gian không chứng minh vấn đề đã biến mất.
+When investigating a specific route, filter that route directly. Dropping off the top list after changing the time window does not prove the problem vanished.
 
-## 7. Bảng: đặt nhiều đại lượng cạnh nhau
+## 7. Table: placing multiple quantities side by side
 
-Bảng thích hợp khi muốn đọc tên nhóm, so sánh số liệu và đi sâu vào nhóm bất thường. Bảng tổng hợp khác danh sách log: một hàng tổng hợp đại diện cho nhóm sự kiện, thay vì một bản ghi đơn lẻ.
+Tables fit well when you want to read group names, compare metrics, and drill into anomalous groups. Aggregated tables differ from log lists: one aggregated row represents a group of events rather than a single record.
 
-Với bảng nhiều measure trong Log Explorer, measure đầu tiên chi phối việc chọn nhóm đứng đầu hoặc cuối. Bảng lồng nhau chỉ hiển thị tập con được chọn; subtotal có thể khác tổng các dòng con đang thấy, và giá trị chiều rỗng không được hiển thị như nhóm con. [Tài liệu Log Visualizations](https://docs.datadoghq.com/logs/explorer/visualize/#nested-tables)
+In multi-measure Log Explorer tables, the first measure governs top or bottom group selection. Nested tables only display a selected subset; subtotals can differ from the sum of visible child rows, and empty dimension values are not shown as child groups. [Log Visualizations documentation](https://docs.datadoghq.com/logs/explorer/visualize/#nested-tables)
 
-Một bảng phân tích mong muốn cho dữ liệu mẫu:
+Desired analytical table for the sample data:
 
-| Route | Request | 5xx | Tỷ lệ 5xx | Avg duration | Max duration |
+| Route | Requests | 5xx | 5xx rate | Avg duration | Max duration |
 |---|---:|---:|---:|---:|---:|
 | /checkout | 6 | 3 | 50% | 550 ms | 1100 ms |
-| /search | 6 | 1 | 16,67% | 183,33 ms | 650 ms |
+| /search | 6 | 1 | 16.67% | 183.33 ms | 650 ms |
 
-Đây là thiết kế phân tích và đáp án tính tay. Để dựng nó trong giao diện, cần phân biệt các cột dùng cùng tập log với các cột cần truy vấn riêng:
+This is the analytical design and hand-calculated answer. To build it in the UI, distinguish columns using the shared log set from columns needing a separate query:
 
-- Request, average và max dùng phạm vi chung.
-- 5xx dùng phạm vi chung kèm điều kiện 5xx.
-- Tỷ lệ được tính từ hai số đếm có cùng chiều và cùng thời gian.
+- Requests, average, and max use the shared scope.
+- 5xx uses the shared scope plus the 5xx condition.
+- Rate is computed from two counts sharing the same dimension and time range.
 
-Không dùng một truy vấn đã lọc 5xx để tính “độ trễ trung bình mọi request”. Trong tập mẫu, độ trễ trung bình riêng lỗi checkout là:
+Do not use a 5xx-filtered query to compute "average latency of all requests". In the sample set, average latency for checkout errors alone is:
 
 ```text
 (900 + 1100 + 700) / 3 = 900 ms
 ```
 
-Giá trị 900 ms khác 550 ms vì tập đầu vào khác nhau, không phải do đổi loại biểu đồ.
+900 ms differs from 550 ms because the input set changed, not because the chart type changed.
 
-### Chia thêm theo version để xây dựng giả thuyết
+### Breaking down further by version to build hypotheses
 
-Bảng tính tay theo route và version:
+Hand-calculated table by route and version:
 
-| Route | Version | Request | 5xx | Avg duration |
+| Route | Version | Requests | 5xx | Avg duration |
 |---|---|---:|---:|---:|
 | /checkout | v1 | 2 | 0 | 150 ms |
 | /checkout | v2 | 4 | 3 | 750 ms |
-| /search | v1 | 6 | 1 | 183,33 ms |
+| /search | v1 | 6 | 1 | 183.33 ms |
 
-Ở dữ liệu mẫu, checkout v2 có nhiều lỗi và chậm hơn checkout v1. Đây là bằng chứng để ưu tiên đọc log v2, kiểm tra thay đổi cấu hình hoặc đối chiếu trace liên quan.
+In the sample data, checkout `v2` has more errors and is slower than checkout `v1`. This is evidence to prioritize reading `v2` logs, checking configuration changes, or inspecting related traces.
 
-Chưa nên kết luận “v2 gây lỗi” chỉ từ bảng. Hai nhóm có thể khác thời điểm, tải, loại đầu vào hoặc phụ thuộc bên ngoài. Bảng tạo hướng điều tra; log chi tiết và các tín hiệu khác giúp kiểm tra hướng đó.
+Do not yet conclude "`v2` caused the errors" purely from the table. Two groups can differ in timing, load, input types, or external dependencies. Tables point the investigation; detailed logs and other signals test that direction.
 
-### Thứ tự chiều chia nhóm mang ý nghĩa
+### Group-by dimension order matters
 
-Nếu nhóm trước theo route rồi theo version, ta đọc các version nổi bật bên trong từng route. Nếu nhóm trước theo version rồi theo route, ta đọc các route bên trong từng version.
+If you group first by route and then by version, you read prominent versions inside each route. If you group first by version and then by route, you read routes inside each version.
 
-Với giới hạn nhóm, hai cách này không nhất thiết chọn cùng tập dòng. Hãy ghi rõ thứ tự chiều khi bàn giao kết quả và hạn chế thêm nhiều chiều chỉ để “có đủ thông tin”.
+With group limits, these two orders do not necessarily pick the exact same set of rows. Record dimension order when handing off results, and avoid adding extra dimensions just to "have everything".
 
-## 8. Dùng nhiều truy vấn để tính tỷ lệ có nghĩa
+## 8. Using multiple queries to compute meaningful rates
 
-Timeseries và Table hỗ trợ nhiều truy vấn trong Log Explorer. Khi áp dụng công thức giữa các truy vấn chia nhóm, các truy vấn phải dùng cùng trường chia nhóm. [Tài liệu Log Analytics](https://docs.datadoghq.com/logs/explorer/analytics/#multiple-queries)
+Timeseries and Tables support multiple queries in Log Explorer. When applying a formula across grouped queries, the queries must share the same group-by fields. [Log Analytics documentation](https://docs.datadoghq.com/logs/explorer/analytics/#multiple-queries)
 
-Thiết kế hai truy vấn:
+Two-query design:
 
 ```text
-A — số sự kiện 5xx:
+A — 5xx event count:
 env:lab service:shop-api @event.name:http_request_completed
 @http.status_code:[500 TO 599]
 
-B — mọi sự kiện hoàn tất:
+B — all completion events:
 env:lab service:shop-api @event.name:http_request_completed
 
-Compute của cả A và B: Count
-Group by của cả A và B: http.route
+Compute for both A and B: Count
+Group by for both A and B: http.route
 Formula: 100 * a / b
 ```
 
-Trong khối trên, `A` và `B` là tên mô tả; công thức dùng chữ cái mà trình soạn thảo gán cho truy vấn thực tế.
+In the block above, `A` and `B` are descriptive labels; the formula uses the letter the editor assigns to the actual query.
 
-Điều kiện để đọc kết quả như tỷ lệ request 5xx trong bài:
+Conditions to read the result as the 5xx request rate in this lesson:
 
-1. Một request có một sự kiện hoàn tất.
-2. A là tập con của B.
-3. Hai truy vấn có cùng phạm vi dữ liệu và khoảng thời gian.
-4. Khi chia theo route, hai bên dùng cùng trường route.
-5. Mẫu số thực sự tồn tại và lớn hơn 0.
-6. Các nhóm cần xem không bị bỏ khỏi một bên bởi lựa chọn top N.
+1. One request emits one completion event.
+2. A is a subset of B.
+3. Both queries share the same data scope and time range.
+4. When grouping by route, both sides use the same route field.
+5. The denominator actually exists and is greater than 0.
+6. Groups of interest are not dropped from one side by top-N limits.
 
-Với toàn bộ tập mẫu:
-
-```text
-100 × 4 / 12 ≈ 33,33%
-```
-
-Nếu mẫu số bằng 0 hoặc không có dữ liệu, tỷ lệ không xác định. Tự thay mẫu số bằng 1 hoặc thay mọi kết quả thiếu bằng 0 sẽ tạo một thông điệp khác với quan sát ban đầu.
-
-### Không lấy trung bình đơn giản của mọi tỷ lệ nhóm
-
-Trong tập mẫu, hai route có cùng 6 request nên trung bình hai tỷ lệ tình cờ bằng tỷ lệ chung. Không suy rộng điều này.
-
-Ví dụ khác:
+For the full sample set:
 
 ```text
-Nhóm A: 1 lỗi / 1 request = 100%
-Nhóm B: 9 lỗi / 99 request ≈ 9,09%
-
-Trung bình hai phần trăm ≈ 54,55%
-Tỷ lệ toàn bộ = (1 + 9) / (1 + 99) = 10%
+100 × 4 / 12 ≈ 33.33%
 ```
 
-Tỷ lệ toàn bộ phải dùng tổng tử số chia tổng mẫu số nếu đó là câu hỏi cần trả lời.
+If the denominator is 0 or data is missing, the rate is undefined. Arbitrarily replacing the denominator with 1 or turning missing results into 0 creates a different message than what was observed.
 
-## 9. Những phép cộng dễ làm sai kết luận
+### Do not take a simple average of group rates
 
-### Không cộng unique count để tìm unique count toàn cửa sổ
+In the sample set, both routes have 6 requests so the average of their two rates coincidentally equals the overall rate. Do not generalize this.
 
-Trong ba phút của dữ liệu mẫu:
+Another example:
 
-| Khoảng | Session khác nhau | Số lượng |
+```text
+Group A: 1 error / 1 request = 100%
+Group B: 9 errors / 99 requests ≈ 9.09%
+
+Average of the two percentages ≈ 54.55%
+Overall rate = (1 + 9) / (1 + 99) = 10%
+```
+
+Overall rate must divide total numerator by total denominator if that is the question being answered.
+
+## 9. Additions that easily distort conclusions
+
+### Do not sum unique counts to find window-wide unique counts
+
+Across the three minutes of sample data:
+
+| Bucket | Distinct sessions | Count |
 |---|---|---:|
 | 10:00 | c1, c2, c3 | 3 |
 | 10:01 | c4, c5, c2, c6 | 4 |
 | 10:02 | c7, c4, c8, c1 | 4 |
 
-Cộng ba số được 11, nhưng cả cửa sổ chỉ có 8 session khác nhau: c1 đến c8. Session lặp lại giữa các phút đã bị đếm lại.
+Adding the three numbers gives 11, yet the entire window only has 8 distinct sessions: `c1` through `c8`. Sessions recurring across minutes were double-counted.
 
-Tương tự, checkout có 5 session khác nhau và search có 5. Tổng 10 khác 8 vì c1 và c2 xuất hiện ở cả hai route.
+Similarly, checkout has 5 distinct sessions and search has 5. The sum 10 differs from 8 because `c1` and `c2` appeared on both routes.
 
-Muốn biết số session duy nhất toàn cửa sổ, thực hiện phép đếm duy nhất trên chính cửa sổ đó, không cộng các unique count con.
+To find window-wide unique sessions, run the unique count over that full window directly—do not sum sub-bucket unique counts.
 
-### Không lấy trung bình của trung bình khi kích thước nhóm khác nhau
+### Do not average averages when group sizes differ
 
-Giả sử một nhóm có 1 request với average 1000 ms và nhóm khác có 99 request với average 100 ms:
+Suppose one group has 1 request averaging 1000 ms and another has 99 requests averaging 100 ms:
 
 ```text
-Trung bình hai average = (1000 + 100) / 2 = 550 ms
+Mean of two averages = (1000 + 100) / 2 = 550 ms
 
-Average toàn bộ =
+Overall average =
 (1 × 1000 + 99 × 100) / 100
 = 109 ms
 ```
 
-Cần số lượng mẫu để tính trung bình có trọng số. Nếu một số log không có duration hợp lệ, số log tổng cộng cũng chưa chắc bằng số mẫu tham gia tính average.
+Sample counts are needed to compute a weighted average. If some logs lack valid duration, total log count may not even equal the number of samples contributing to the average.
 
-Percentile lại có tính chất khác: không lấy trung bình các p95 của từng phút để gọi là p95 của toàn cửa sổ. Muốn biết percentile chung cần phép tính trên tập giá trị phù hợp, không chỉ các percentile đã tóm tắt.
+Percentiles behave differently too: do not average per-minute p95 values and call that the window's p95. Obtaining an overall percentile requires computing over the appropriate value set, not just summarized percentiles.
 
-### Nhóm chồng lấn làm tổng nhóm khác tổng sự kiện
+### Overlapping groups make group sums differ from total events
 
-Nếu một log được gán hai nhóm sở hữu, chẳng hạn `team:checkout` và `team:payments`, cùng một sự kiện có thể đóng góp vào cả hai nhóm. Đây là quan hệ nhiều giá trị, không phải mặc nhiên có bản ghi bị gửi trùng.
+If a log carries two ownership tags, such as `team:checkout` and `team:payments`, the same event can contribute to both groups. That is a multi-value relationship, not necessarily duplicate log delivery.
 
-Trước khi dùng phép cộng nhóm để đối chiếu tổng, xác nhận các nhóm tạo thành những phần không chồng lấn của cùng một tập dữ liệu.
+Before summing groups to reconcile totals, confirm the groups form non-overlapping partitions of the same dataset.
 
-## 10. Indexed logs là mẫu quan sát cần hiểu rõ
+## 10. Indexed logs are an observation sample to understand clearly
 
-Exclusion filters có thể loại log khỏi index trong khi các log đó vẫn có thể đi qua Live Tail hoặc những đường xử lý khác đã được cấu hình. Việc tắt exclusion filter tác động đến log mới; nó không tự khôi phục các bản ghi đã bị loại trước đó. [Tài liệu Indexes](https://docs.datadoghq.com/logs/log_configuration/indexes/)
+Exclusion filters can drop logs from an index while those logs may still pass through Live Tail or other configured processing paths. Disabling an exclusion filter affects new logs; it does not retroactively restore previously dropped records. [Indexes documentation](https://docs.datadoghq.com/logs/log_configuration/indexes/)
 
-Ví dụ về sai lệch chọn mẫu:
+Example of sampling bias:
 
 ```text
-Ứng dụng thực tế:
-900 request thành công
-100 request lỗi
+Actual application:
+900 successful requests
+100 failed requests
 
-Được giữ trong index để phân tích:
-90 log thành công
-100 log lỗi
+Retained in index for analysis:
+90 success logs
+100 error logs
 ```
 
-Tỷ lệ lỗi trong ứng dụng là:
+Error rate in the application is:
 
 ```text
 100 / 1000 = 10%
 ```
 
-Tỷ lệ lỗi trong tập indexed logs đang nhìn là:
+Error rate in the visible indexed logs is:
 
 ```text
-100 / 190 ≈ 52,63%
+100 / 190 ≈ 52.63%
 ```
 
-Công thức trên biểu đồ vẫn tính đúng với dữ liệu nó nhận. Sai lầm nằm ở việc gọi kết quả ấy là tỷ lệ lỗi của toàn bộ request.
+The chart formula still computes accurately on the data it receives. The mistake lies in calling that result the error rate of all requests.
 
-Trước khi dùng log analytics như chỉ số vận hành, tìm hiểu:
+Before treating log analytics as operational metrics, check:
 
-- Ứng dụng có ghi đủ loại sự kiện cần đếm không?
-- Có retry hoặc gửi trùng không?
-- Có loại bỏ log ở nguồn thu thập hoặc trên đường truyền không?
-- Chính sách index có giữ các loại phản hồi với tỷ lệ khác nhau không?
-- Khoảng thời gian còn nằm trong retention không?
-- Phạm vi người dùng đang được phép đọc có đủ không?
+- Does the application emit all event types needed for counting?
+- Are there retries or duplicate emissions?
+- Are logs dropped at the collection source or in transit?
+- Does the index policy retain response types at different rates?
+- Is the time range still within retention?
+- Does the user's permission scope cover enough data?
 
-Nếu chưa xác nhận độ bao phủ, đặt tên theo đúng quan sát, chẳng hạn “Tỷ lệ 5xx trong log hoàn tất được index”. Với chỉ số cần theo dõi dài hạn, thiết kế cách thu thập phù hợp cùng metrics và APM thay vì suy rộng từ một mẫu log chưa rõ độ đại diện.
+If coverage is unverified, name it accurately, such as "5xx rate among indexed completion logs". For long-term tracked indicators, design proper collection alongside metrics and APM rather than generalizing from a log sample of unknown representativeness.
 
-## 11. Kiểm tra khoảng trống, trường thiếu và cardinality
+## 11. Checking gaps, missing fields, and cardinality
 
-### Khoảng trống không tự giải thích nguyên nhân
+### Gaps do not explain their own cause
 
-Không thấy điểm dữ liệu có thể đến từ không có sự kiện, thiếu trường đo, giới hạn phạm vi hoặc gián đoạn thu thập. Một ô trống trên đồ thị chưa đủ để khẳng định “không có lỗi”.
+Missing data points can come from zero events, missing measure fields, scope limits, or collection interruptions. An empty bucket on a graph is not enough to assert "no errors".
 
-Cách điều tra có ích:
+Useful troubleshooting steps:
 
-1. Giữ thời gian và phạm vi dịch vụ.
-2. Bỏ điều kiện lỗi để xem sự kiện hoàn tất có còn xuất hiện không.
-3. Xem một vài log và kiểm tra trường cần đo.
-4. Đối chiếu tình trạng thu thập và một tín hiệu độc lập.
-5. Chỉ biểu diễn số 0 khi đã có cơ sở cho cách diễn giải đó.
+1. Keep the time range and service scope fixed.
+2. Remove the error filter to see whether completion events still appear.
+3. Inspect a few logs and check the target measure field.
+4. Check collection health and an independent signal.
+5. Only display zero once you have basis for that interpretation.
 
-### Tìm trường chia nhóm còn thiếu
+### Finding missing group-by fields
 
-Trước khi tin bảng theo route, kiểm tra riêng:
+Before trusting a table by route, check separately:
 
 ```text
 env:lab service:shop-api @event.name:http_request_completed
 -@http.route:*
 ```
 
-Đây là hướng tìm các sự kiện thiếu trường route. Nếu có nhiều log như vậy, bảng route không đại diện đầy đủ cho mọi request hoàn tất. Cần xử lý schema hoặc đặt phạm vi báo cáo rõ ràng.
+This finds completion events missing the `route` field. If many such logs exist, the route table does not fully represent all completed requests. Fix the schema or state report scope clearly.
 
-Đừng tạo route giả như `/unknown` rồi coi đó là một endpoint thật. Nếu dùng nhóm thay thế để quan sát dữ liệu thiếu, ghi rõ ý nghĩa của nhóm.
+Do not invent a fake route like `/unknown` and treat it as a real endpoint. If using a fallback bucket to monitor missing data, document what that bucket means.
 
-### Chọn chiều ổn định để kết quả dễ đọc
+### Choosing stable dimensions for readable results
 
-Route mẫu `/orders/{order_id}` thường hữu ích hơn đường dẫn cụ thể chứa hàng triệu order ID. Request ID thích hợp để tìm một yêu cầu hoặc đếm duy nhất, nhưng thường không phù hợp để tạo một top list phục vụ ưu tiên vận hành.
+A route template `/orders/{order_id}` is usually far more useful than concrete paths containing millions of order IDs. Request IDs fit searching one request or unique counting, but rarely fit building a top list for operational prioritization.
 
-Mỗi chiều bổ sung có thể tạo thêm nhiều tổ hợp. Bắt đầu từ service hoặc route, sau đó mới chia version, region hoặc host theo câu hỏi. Giới hạn số nhóm là một phần cấu hình phân tích cần được ghi lại, không phải chi tiết trang trí.
+Each added dimension can multiply combinations. Start with `service` or `route`, then break down by `version`, `region`, or `host` per the question. Group limits are part of the analytical configuration to document, not decorative details.
 
-## 12. Quy trình thực hành từ biểu đồ đến bằng chứng
+## 12. Hands-on workflow from chart to evidence
 
-Thực hiện trong môi trường thử nghiệm có dữ liệu phù hợp:
+Perform in a test environment with suitable data:
 
-1. **Xác nhận một vài sự kiện.** Đọc log gốc, kiểm tra tên sự kiện, route, mã HTTP, duration và timestamp.
-2. **Cố định phạm vi.** Dùng cùng filter, index và khoảng thời gian tuyệt đối cho các lần so sánh.
-3. **Tạo timeseries tổng số hoàn tất.** Ghi lại Count và interval; kiểm tra mức phát sinh dữ liệu.
-4. **Tạo timeseries 5xx.** Giữ nguyên phạm vi, chỉ thêm điều kiện 5xx.
-5. **Chia theo route.** Xác định route đóng góp vào đợt tăng.
-6. **Tạo top list cho cửa sổ điều tra.** Xếp route theo Count của 5xx, ghi giới hạn nhóm.
-7. **Tạo bảng so sánh.** Bổ sung số request và duration; tính tỷ lệ với tử số, mẫu số cùng phạm vi.
-8. **Lọc nhóm nghi vấn.** Trong ví dụ là checkout v2 ở những phút có lỗi.
-9. **Mở các log cụ thể.** Đọc message, loại lỗi, request ID và trace ID nếu có.
-10. **Đối chiếu tín hiệu.** Kiểm tra trace, metrics hoặc sự kiện triển khai liên quan trước khi kết luận nguyên nhân.
+1. **Verify a few events.** Read raw logs; check event name, route, HTTP code, duration, and timestamp.
+2. **Lock the scope.** Use the same filter, index, and absolute time range across comparisons.
+3. **Build a total completions timeseries.** Record Count and interval; inspect data emission rate.
+4. **Build a 5xx timeseries.** Keep scope unchanged; add only the 5xx condition.
+5. **Group by route.** Identify which route contributes to the spike.
+6. **Build a top list for the investigation window.** Rank routes by 5xx Count; note group limits.
+7. **Build a comparison table.** Add request counts and duration; compute rates with numerator and denominator sharing scope.
+8. **Filter the suspect group.** In our example, checkout `v2` during the error minutes.
+9. **Open specific logs.** Read messages, error types, `request_id`, and `trace_id` if available.
+10. **Cross-check signals.** Inspect related traces, metrics, or deployment events before concluding root cause.
 
-Một ghi nhận điều tra tốt cho tập mẫu:
+A good investigation note for the sample set:
 
-> Trong cửa sổ ba phút, có 4 sự kiện hoàn tất HTTP 5xx trên 12 sự kiện hoàn tất. Checkout chiếm 3 trong 4 lỗi; cả ba nằm ở v2 trong hai phút cuối. Cần xem log và trace của các request đó để kiểm tra giả thuyết về thay đổi ở v2.
+> In the three-minute window, there were 4 HTTP 5xx completion events out of 12 completion events. Checkout accounted for 3 of the 4 errors; all three occurred on `v2` in the final two minutes. Need to inspect logs and traces for those requests to test the `v2` change hypothesis.
 
-Ghi nhận này phân biệt rõ điều đã quan sát với bước cần kiểm chứng.
+This note clearly separates observed facts from the next verification step.
 
-## 13. Lưu góc nhìn để người khác tái tạo
+## 13. Saving views so others can reproduce them
 
-Log Explorer có thể lưu hoặc xuất góc nhìn sang các hình thức như Saved View, widget và CSV, tùy loại tổng hợp. [Tài liệu Export Logs](https://docs.datadoghq.com/logs/explorer/export/)
+Log Explorer can save or export views as Saved Views, widgets, and CSVs depending on the aggregation type. [Export Logs documentation](https://docs.datadoghq.com/logs/explorer/export/)
 
-Khi lưu phục vụ điều tra, kèm ít nhất:
+When saving for investigation, include at least:
 
 ```text
-Mục đích: tìm route đóng góp vào 5xx sau thời điểm thay đổi
-Phạm vi: env:lab, service:shop-api, sự kiện http_request_completed
-Thời gian: 10:00–10:03 UTC, ngày minh họa 2026-11-20
-Phép tính: Count; Avg(duration_ms); Max(duration_ms)
-Tiêu chí lỗi: HTTP status từ 500 đến 599
-Nhóm: http.route, sau đó version
-Timeseries: interval 1 phút
-Xếp hạng: theo số sự kiện 5xx giảm dần
-Giới hạn nhóm: ghi đúng lựa chọn đang áp dụng
-Giả định: một sự kiện hoàn tất cho mỗi request; các log cần đếm đều được index
+Purpose: find routes contributing to 5xx after change time
+Scope: env:lab, service:shop-api, event http_request_completed
+Time: 10:00–10:03 UTC, illustrative date 2026-11-20
+Computes: Count; Avg(duration_ms); Max(duration_ms)
+Error criterion: HTTP status 500 to 599
+Grouping: http.route, then version
+Timeseries: 1-minute interval
+Ranking: descending by 5xx event count
+Group limit: record exact active selection
+Assumptions: one completion event per request; counted logs are all indexed
 ```
 
-Đặt tiêu đề theo đại lượng và phạm vi. Một biểu đồ được chụp hoặc xuất mà mất filter có thể gây hiểu nhầm nhiều hơn một danh sách số liệu ngắn nhưng có ngữ cảnh.
+Title charts by quantity and scope. A screenshotted or exported chart stripped of its filters can mislead worse than a short list of numbers with context.
 
-Khi dùng CSV để đối chiếu, xác nhận file chứa kết quả tổng hợp hay các bản ghi riêng lẻ. Không cộng một cột average hoặc unique count chỉ vì dữ liệu đã nằm trong bảng tính.
+When using CSV for reconciliation, confirm whether the file contains aggregated results or individual records. Do not sum a column of averages or unique counts just because the data sits in a spreadsheet.
 
-## 14. Bài tập và tự kiểm tra
+## 14. Exercises and self-check
 
-### Bài tập A — ba hình, một phạm vi
+### Exercise A — three visuals, one scope
 
-Dùng tập mẫu để thiết kế:
+Use the sample set to design:
 
-- Timeseries số 5xx theo phút.
-- Top list route theo số 5xx trong toàn cửa sổ.
-- Bảng route có Count của mọi hoàn tất, Count của 5xx và average duration của mọi hoàn tất.
+- A timeseries of 5xx count by minute.
+- A top list of routes by 5xx count over the full window.
+- A route table showing Count of all completions, Count of 5xx, and average duration of all completions.
 
-Đáp án tính tay:
+Hand-calculated answers:
 
 ```text
-Timeseries 5xx: 1, 2, 1
+5xx timeseries: 1, 2, 1
 Top list: /checkout = 3; /search = 1
-Bảng:
-  /checkout: 6 request; 3 lỗi; average 550 ms
-  /search: 6 request; 1 lỗi; average khoảng 183,33 ms
+Table:
+  /checkout: 6 requests; 3 errors; average 550 ms
+  /search: 6 requests; 1 error; average ~183.33 ms
 ```
 
-### Bài tập B — đọc đúng giới hạn nhóm
+### Exercise B — reading group limits properly
 
-Chỉ hiển thị route đứng đầu theo số 5xx. Tổng dòng đang thấy là 3.
+Only the top route by 5xx count is shown. The visible row shows 3.
 
-Có thể kết luận toàn bộ hệ thống có 3 lỗi không?
+Can you conclude the entire system had 3 errors?
 
-Không. Dữ liệu mẫu còn 1 lỗi ở search. Giới hạn hiển thị đã loại nhóm đó khỏi góc nhìn hiện tại.
+No. The sample data still has 1 error on `/search`. The display limit hid that group from the current view.
 
-### Bài tập C — thay đổi tập đầu vào
+### Exercise C — changing the input set
 
-Giữ filter 5xx rồi tính average duration theo route. Tại sao checkout cho 900 ms thay vì 550 ms?
+Keep the 5xx filter and compute average duration by route. Why does checkout show 900 ms instead of 550 ms?
 
-Vì phép tính chỉ dùng ba sự kiện 5xx của checkout. Muốn biết average mọi request phải dùng truy vấn không lọc 5xx.
+Because the calculation only uses checkout's three 5xx events. Finding the average across all requests requires a query without the 5xx filter.
 
-### Bài tập D — session duy nhất
+### Exercise D — unique sessions
 
-Vì sao cộng unique session theo phút được 11 trong khi unique toàn cửa sổ là 8?
+Why does summing per-minute unique sessions give 11 while window-wide unique is 8?
 
-Vì c1, c2 và c4 xuất hiện ở nhiều phút. Phép đếm duy nhất phụ thuộc phạm vi thực hiện, không có tính cộng như Count của những tập không chồng lấn.
+Because `c1`, `c2`, and `c4` appeared across multiple minutes. Unique counts depend on the scope where they are evaluated and are not additive like Counts of disjoint sets.
 
-### Bài tập E — thiếu dữ liệu thành công
+### Exercise E — missing success data
 
-Nếu index giữ mọi log lỗi nhưng chỉ một phần log thành công, tỷ lệ 5xx tính từ hai Count có còn là tỷ lệ lỗi của toàn bộ request không?
+If an index keeps all error logs but only a fraction of success logs, is the 5xx rate computed from those two Counts still the error rate of all requests?
 
-Chưa có cơ sở. Cần biết chính sách giữ dữ liệu và cách xây dựng mẫu số; không thể sửa bằng cách đổi từ top list sang bảng.
+No basis for that claim. You need to know the retention policy and how the denominator is constructed; switching from a top list to a table cannot fix it.
 
-### Câu hỏi tự giải thích
+### Self-explanation questions
 
-1. Trước khi gọi Count là số request, bạn cần xác nhận hợp đồng phát sinh log nào?
-2. Cùng một query nhưng khác time range sẽ làm top list thay đổi ra sao?
-3. Vì sao timeseries cần interval và đơn vị rõ ràng?
-4. Tại sao số lỗi lớn nhất và tỷ lệ lỗi cao nhất có thể thuộc hai nhóm khác nhau?
-5. Cần đồng bộ những gì giữa tử số và mẫu số trong công thức tỷ lệ?
-6. Vì sao không cộng unique count hoặc lấy trung bình các p95 để tìm giá trị chung?
-7. Khi bảng theo route thiếu một phần log, bạn sẽ tìm nguyên nhân ở đâu?
-8. Từ một nhóm nổi bật trên biểu đồ, bước nào giúp chuyển sang bằng chứng lỗi cụ thể?
+1. Before calling Count "request count", what log-emission contract must you verify?
+2. How does changing the time range with the same query alter a top list?
+3. Why does a timeseries need explicit intervals and units?
+4. Why can the largest error count and highest error rate belong to two different groups?
+5. What must be aligned between numerator and denominator in a rate formula?
+6. Why should you not sum unique counts or average p95s to find overall values?
+7. When a route table misses a portion of logs, where do you look for the cause?
+8. From a spike group on a chart, what step moves you to concrete error evidence?
 
-Bạn đã nắm được chủ đề khi có thể xây dựng ba góc nhìn từ cùng phạm vi, giải thích từng con số bằng tập log đầu vào và nhận biết khi nào dữ liệu chưa đủ để suy ra hành vi của toàn bộ ứng dụng.
+You have mastered this topic when you can build all three views from the same scope, explain every number from the input log set, and recognize when the data is insufficient to infer behavior of the entire application.

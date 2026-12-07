@@ -1,29 +1,29 @@
-# Độ an toàn luồng của meter và của đối tượng chứa trạng thái nguồn
+# Thread Safety of Meters and Source State Objects
 
-Trong ứng dụng Java nhiều luồng, nhiều request hoặc worker có thể cập nhật cùng một meter Micrometer tại một thời điểm. Các implementation meter chuẩn của Micrometer được thiết kế để nhận bản ghi đồng thời; tuy nhiên, điều đó không tự làm cho đối tượng nguồn mà Gauge hoặc function-tracking meter đọc trở nên an toàn luồng.
+In multithreaded Java applications, many requests or workers can update the same Micrometer meter at the same time. Standard Micrometer meter implementations are designed to accept concurrent recordings; however, that does not automatically make the underlying source object read by a `Gauge` or function-tracking meter thread-safe.
 
-Cần phân biệt hai trách nhiệm: **meter** chịu trách nhiệm ghi nhận hoặc công bố số đo; **source state** là đối tượng chứa trạng thái thực tế mà meter đọc. `Counter.increment()` hay `Timer.record()` có thể được gọi đồng thời an toàn, nhưng nếu Gauge đọc một `int` đang bị nhiều thread cập nhật bằng phép `++`, giá trị vẫn có thể mất cập nhật hoặc không có visibility đúng. Hãy thiết kế source state bằng primitive đồng bộ phù hợp như `AtomicInteger`, `AtomicLong`, `LongAdder`, `volatile` cho trường hợp chỉ cần công bố một giá trị, hoặc immutable snapshot được thay thế nguyên tử.
+Two responsibilities must be distinguished: the **meter** is responsible for recording or publishing measurements; the **source state** is the object holding the actual state read by the meter. `Counter.increment()` or `Timer.record()` can be called concurrently and safely, yet if a `Gauge` reads an `int` updated via `++` across multiple threads, the value can still lose updates or lack proper visibility. Design source state using appropriate concurrency primitives such as `AtomicInteger`, `AtomicLong`, `LongAdder`, `volatile` when publishing a single value, or an immutable snapshot swapped atomically.
 
-Trong module `OBSERVABILITY_INSTRUMENTATION_MICROMETER`, mục tiêu là sử dụng Micrometer để đo lường ứng dụng Java bằng counter, gauge, timer, distribution summary và nhãn có kiểm soát; tích hợp Spring Boot, xuất metrics đến hệ giám sát, kiểm soát cardinality, kiểm thử instrumentation và diễn giải số đo vận hành. Độ an toàn luồng quyết định liệu các phép đo đó còn phản ánh đúng khi nhiều request hoặc worker cùng hoạt động; đặc biệt, source object của Gauge và function meter phải cung cấp trạng thái có thể đọc đồng thời an toàn.
+In the `OBSERVABILITY_INSTRUMENTATION_MICROMETER` module, the goal is to instrument Java applications with Micrometer using counters, gauges, timers, distribution summaries, and controlled tags; integrate Spring Boot; export metrics to monitoring systems; control cardinality; test instrumentation; and interpret operational metrics. Thread safety determines whether those measurements remain accurate when multiple requests or workers run concurrently; in particular, the source object backing `Gauge`s and function meters must expose state that is safe for concurrent reads.
 
-## 1. Hai lớp thread safety cần kiểm tra
+## 1. Two Layers of Thread Safety to Verify
 
-Một meter có thể thread-safe trong khi nguồn dữ liệu của nó không thread-safe. Ví dụ, `Gauge` có thể gọi hàm đọc giá trị từ nhiều thread scrape cùng lúc; nếu hàm đó đọc một `ArrayList` đang bị sửa đồng thời mà không đồng bộ, ứng dụng vẫn có thể gặp race condition.
+A meter can be thread-safe while its data source is not thread-safe. For example, a `Gauge` may invoke its value function from multiple scrape threads simultaneously; if that function reads an `ArrayList` that is being mutated concurrently without synchronization, the application can still hit a race condition.
 
-| Lớp | Đối tượng | Trách nhiệm |
+| Layer | Object | Responsibility |
 | --- | --- | --- |
-| Meter | `Counter`, `Timer`, `DistributionSummary`, `Gauge` và implementation tương ứng | Nhận bản ghi đồng thời hoặc đọc giá trị theo hợp đồng của meter. |
-| Registry | `MeterRegistry` và các meter đã đăng ký | Quản lý danh tính meter và truy cập meter trong ứng dụng nhiều luồng. |
-| Source state | `AtomicInteger`, queue, pool, object nghiệp vụ hoặc state holder được Gauge đọc | Bảo đảm cập nhật, visibility và đọc trạng thái đúng theo semantics nghiệp vụ. |
-| Callback | Hàm đọc Gauge, FunctionCounter hoặc FunctionTimer | An toàn khi được gọi đồng thời, nhanh, không block và không có side effect. |
+| Meter | `Counter`, `Timer`, `DistributionSummary`, `Gauge`, and their implementations | Accept concurrent recordings or read values according to the meter contract. |
+| Registry | `MeterRegistry` and registered meters | Manage meter identities and meter access in multithreaded applications. |
+| Source state | `AtomicInteger`, queues, pools, business objects, or state holders read by `Gauge`s | Guarantee updates, visibility, and state reads consistent with business semantics. |
+| Callback | `Gauge`, `FunctionCounter`, or `FunctionTimer` read functions | Safe for concurrent invocation, fast, non-blocking, and free of side effects. |
 
-Đừng suy luận rằng `Gauge` thread-safe có nghĩa mọi object mà nó quan sát cũng thread-safe. Meter chỉ gọi hàm đọc; đồng bộ hóa trạng thái nguồn là trách nhiệm của ứng dụng hoặc của implementation nguồn.
+Do not infer that because a `Gauge` is thread-safe, every object it observes is also thread-safe. The meter merely invokes the read function; synchronizing source state is the responsibility of the application or the source implementation.
 
-## 2. Các meter chuẩn hỗ trợ ghi nhận đồng thời
+## 2. Standard Meters Support Concurrent Recording
 
-Trong các implementation Micrometer thông dụng, những thao tác ghi nhận như `Counter.increment()`, `Timer.record(...)` và `DistributionSummary.record(...)` được thiết kế để nhiều thread cùng cập nhật. Vì vậy, có thể chia sẻ một meter đã đăng ký cho nhiều request hoặc worker thay vì tạo meter riêng cho từng thread.
+In standard Micrometer implementations, recording operations such as `Counter.increment()`, `Timer.record(...)`, and `DistributionSummary.record(...)` are designed to be updated by multiple threads concurrently. Therefore, a single registered meter can be shared across many requests or workers instead of creating a separate meter per thread.
 
-Ví dụ:
+Example:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -49,17 +49,17 @@ public final class RequestMetrics {
 }
 ```
 
-Một instance `RequestMetrics` có thể được inject vào nhiều service hoặc worker. Mỗi thread gọi `record()` trên cùng meter. Không cần đặt `synchronized` quanh mỗi lần `increment()` hoặc `record()` chỉ để bảo vệ meter chuẩn.
+A single `RequestMetrics` instance can be injected into multiple services or workers. Every thread calls `record()` on the same meters. There is no need to wrap every `increment()` or `record()` call in `synchronized` just to protect standard meters.
 
-### 2.1. An toàn của từng thao tác không tạo thành giao dịch nhiều meter
+### 2.1. Individual Operation Safety Does Not Form a Multi-Meter Transaction
 
-Hai lời gọi riêng biệt như `requests.increment()` và `duration.record(...)` đều an toàn khi gọi đồng thời, nhưng không tạo thành một giao dịch nguyên tử chung. Một scrape có thể xảy ra giữa hai lần cập nhật và quan sát count mới nhưng timer count chưa cập nhật, hoặc ngược lại tùy thứ tự.
+Two separate calls such as `requests.increment()` and `duration.record(...)` are individually thread-safe, yet they do not form a single atomic transaction. A scrape may occur between the two updates and observe the new count before the timer count updates, or vice versa depending on ordering.
 
-Nếu cần duy trì một invariant chặt chẽ giữa nhiều trường trạng thái, hãy quản lý invariant trong source state bằng atomic operation hoặc lock phù hợp. Metrics thường là dữ liệu quan sát gần thời gian thực; không dùng snapshot metrics làm nguồn sự thật cho logic nghiệp vụ hoặc quyết định giao dịch.
+If a strict invariant must be maintained across multiple state fields, manage that invariant in source state with atomic operations or an appropriate lock. Metrics are typically near-real-time observational data; never use metrics snapshots as the source of truth for business logic or transactional decisions.
 
-## 3. Chia sẻ meter thay vì tạo meter theo request
+## 3. Share Meters Rather Than Creating Meters per Request
 
-Meter được nhận diện bằng tên và tập tag. Khi nhiều thread đăng ký cùng một meter identity trên cùng registry, registry trả về meter tương ứng với identity đó; các call site có thể cùng ghi vào một meter. Vì vậy, hãy đăng ký meter một lần trong constructor/bean cấu hình và tái sử dụng.
+Meters are identified by name and tag set. When multiple threads register the same meter identity on the same registry, the registry returns the meter matching that identity; call sites can all record to the same meter. Therefore, register meters once in constructors/configuration beans and reuse them.
 
 ```java
 @Component
@@ -78,13 +78,13 @@ public class PaymentMetrics {
 }
 ```
 
-Không tạo meter mới cho mỗi request, mỗi thread hoặc mỗi task. Việc đó làm tăng chi phí đăng ký, tạo thêm object và dễ dẫn đến cardinality cao nếu tag chứa dữ liệu động. Nếu cần phân loại, dùng tập tag value hữu hạn và ổn định.
+Do not create a new meter per request, per thread, or per task. Doing so increases registration overhead, allocates extra objects, and easily causes high cardinality if tags contain dynamic data. When classification is needed, use a finite, stable set of tag values.
 
-## 4. Gauge đọc trạng thái nguồn chứ không lưu trạng thái thay ứng dụng
+## 4. Gauges Read Source State Rather Than Storing State for the Application
 
-Gauge lấy giá trị từ một object hoặc hàm đọc tại thời điểm registry/backend lấy mẫu. Nó không tự quản lý cập nhật của object nguồn và cũng không lưu lịch sử từng thay đổi.
+A `Gauge` fetches its value from an object or read function when the registry or backend samples it. It does not manage updates to the source object itself, nor does it store a history of individual changes.
 
-Ví dụ đăng ký Gauge đọc số tác vụ đang hoạt động:
+Example registering a `Gauge` to read the number of active tasks:
 
 ```java
 import io.micrometer.core.instrument.Gauge;
@@ -110,14 +110,14 @@ public final class WorkerState {
 }
 ```
 
-`AtomicInteger` đảm bảo phép tăng/giảm được thực hiện nguyên tử. Gauge chỉ đọc giá trị bằng `get()`. Nếu nhiều worker cùng bắt đầu và kết thúc task, không có phép `++` hoặc `--` không an toàn trên biến thường.
+`AtomicInteger` guarantees atomic increments and decrements. The `Gauge` simply reads the value via `get()`. When multiple workers start and finish tasks concurrently, there are no unsafe `++` or `--` operations on plain variables.
 
-## 5. Vì sao int hoặc long thông thường có thể mất cập nhật?
+## 5. Why Can Plain `int` or `long` Lose Updates?
 
-Phép `count++` không phải một thao tác nguyên tử. Nó gồm đọc giá trị, cộng một rồi ghi lại. Hai thread có thể cùng đọc một giá trị và cùng ghi kết quả giống nhau, khiến một lần tăng bị mất.
+The expression `count++` is not an atomic operation. It consists of reading the value, adding one, and writing it back. Two threads can read the same value and write back the same result, causing one increment to be lost.
 
 ```java
-// Không an toàn nếu nhiều thread cùng gọi.
+// Unsafe if called by multiple threads concurrently.
 private int active;
 
 public void started() {
@@ -125,32 +125,32 @@ public void started() {
 }
 ```
 
-Thêm `volatile` không giải quyết được vấn đề này:
+Adding `volatile` does not solve this problem:
 
 ```java
-// Có visibility tốt hơn nhưng active++ vẫn không nguyên tử.
+// Better visibility, yet active++ is still not atomic.
 private volatile int active;
 ```
 
-`volatile` đảm bảo visibility và một số quy tắc ordering cho lần đọc/ghi trường đó; nó không biến chuỗi read-modify-write thành một thao tác nguyên tử. Với bộ đếm tăng/giảm đồng thời, dùng `AtomicInteger`, `AtomicLong`, `LongAdder` hoặc lock tùy semantics.
+`volatile` guarantees visibility and specific ordering rules for reads and writes of that field; it does not turn a read-modify-write sequence into an atomic operation. For concurrently incremented/decremented counters, use `AtomicInteger`, `AtomicLong`, `LongAdder`, or locks depending on semantics.
 
-## 6. Chọn AtomicInteger, AtomicLong, LongAdder hay volatile
+## 6. Choosing Between AtomicInteger, AtomicLong, LongAdder, and volatile
 
-Không có một primitive phù hợp cho mọi loại state. Hãy chọn theo loại thao tác và mức nhất quán cần có.
+No single primitive fits every type of state. Choose based on operation type and required consistency level.
 
-| Cơ chế | Phù hợp khi | Lưu ý |
+| Mechanism | Best When | Notes |
 | --- | --- | --- |
-| `AtomicInteger` / `AtomicLong` | Cần tăng/giảm nguyên tử hoặc cập nhật một giá trị số duy nhất | Các thao tác CAS an toàn luồng; tranh chấp cao có thể gây contention. |
-| `LongAdder` | Nhiều thread cộng dồn một số đếm với contention cao | `sum()` là snapshot gần đúng khi còn cập nhật đồng thời, không dùng làm phép kiểm tra invariant chính xác. |
-| `volatile` | Một thread ghi giá trị, nhiều thread đọc; không cần read-modify-write nguyên tử | Không dùng cho `++`, `--` hoặc invariant nhiều trường. |
-| `synchronized` / `Lock` | Cần cập nhật nhiều trường như một thao tác nhất quán | Giữ critical section ngắn; callback Gauge không nên chờ lock lâu. |
-| `AtomicReference` | Cần thay thế một trạng thái hoặc immutable snapshot như một đơn vị | Dùng `getAndSet`/`updateAndGet` để publish snapshot nguyên tử. |
+| `AtomicInteger` / `AtomicLong` | Need atomic increment/decrement or single-numeric updates | CAS operations are thread-safe; high contention can cause CAS retries. |
+| `LongAdder` | Many threads accumulate a count under high contention | `sum()` is an approximate snapshot while concurrent updates are ongoing; do not use for strict invariant checks. |
+| `volatile` | One thread writes a value, many threads read; no atomic read-modify-write needed | Do not use for `++`, `--`, or multi-field invariants. |
+| `synchronized` / `Lock` | Need to update multiple fields as one consistent operation | Keep critical sections short; `Gauge` callbacks should not wait on long locks. |
+| `AtomicReference` | Need to swap a state or immutable snapshot as a single unit | Use `getAndSet`/`updateAndGet` to publish snapshots atomically. |
 
-Với trạng thái số lượng active task, `AtomicInteger` thường dễ hiểu. Với một bộ đếm sự kiện nội bộ có tần suất cập nhật rất cao và chỉ cần tổng gần nhất quán, `LongAdder` có thể giảm contention. Nếu đã có `Counter` Micrometer cho sự kiện, hãy dùng Counter để đo sự kiện thay vì tạo một Gauge đếm tích lũy không đúng semantics.
+For active task counts, `AtomicInteger` is usually clear and straightforward. For an internal event counter updated at very high frequency where only an approximately consistent total is needed, `LongAdder` can reduce contention. If you already have a Micrometer `Counter` for events, use `Counter` to measure events rather than building an accumulating `Gauge` with mismatched semantics.
 
-## 7. LongAdder phù hợp với phép cộng dồn có contention cao
+## 7. LongAdder Fits High-Contention Accumulation
 
-`LongAdder` phân tán cập nhật qua nhiều cell để giảm tranh chấp giữa thread. Khi cần đọc tổng, gọi `sum()`:
+`LongAdder` stripes updates across multiple cells to reduce thread contention. When reading the total, call `sum()`:
 
 ```java
 import java.util.concurrent.atomic.LongAdder;
@@ -168,7 +168,7 @@ public final class EventState {
 }
 ```
 
-Có thể đăng ký một FunctionCounter đọc tổng tích lũy từ state này nếu cần theo dõi một bộ đếm do ứng dụng quản lý:
+You can register a `FunctionCounter` reading the cumulative total from this state if you need to observe an application-managed counter:
 
 ```java
 FunctionCounter.builder(
@@ -178,11 +178,11 @@ FunctionCounter.builder(
 ).register(registry);
 ```
 
-FunctionCounter đọc giá trị từ đối tượng nguồn; nó không tăng giá trị thay cho ứng dụng. Nguồn phải là một tổng tích lũy không giảm theo semantics counter. Nếu `LongAdder.sum()` được đọc trong lúc các thread vẫn cập nhật, kết quả có thể không đại diện một snapshot nguyên tử tại đúng một thời điểm. Đây thường là đặc tính chấp nhận được cho metrics quan sát, nhưng không dùng giá trị đó làm quyết định đồng bộ hóa hoặc kiểm soát nghiệp vụ chính xác.
+`FunctionCounter` reads a value from the source object; it does not increment the value on the application's behalf. The source must be a non-decreasing cumulative total matching counter semantics. If `LongAdder.sum()` is read while threads are still updating, the result may not represent an exact point-in-time atomic snapshot. This is generally acceptable for observability metrics, but never use that value for synchronization decisions or exact business control.
 
-## 8. Dùng AtomicReference để công bố nhiều trường nhất quán
+## 8. Using AtomicReference to Publish Multiple Consistent Fields
 
-Nếu Gauge cần đọc nhiều trường có quan hệ với nhau, dùng một immutable snapshot và thay thế snapshot qua `AtomicReference`. Cách này giúp reader nhìn thấy một phiên bản state nhất quán thay vì đọc các trường đang thay đổi độc lập.
+If a `Gauge` needs to read multiple interrelated fields, use an immutable snapshot and swap snapshots via `AtomicReference`. This ensures readers see a consistent version of state rather than reading fields changing independently.
 
 ```java
 import java.util.concurrent.atomic.AtomicReference;
@@ -217,7 +217,7 @@ public final class PoolState {
 }
 ```
 
-Gauge có thể đọc một trường từ snapshot:
+A `Gauge` can read a field from the snapshot:
 
 ```java
 Gauge.builder("app.pool.active", poolState,
@@ -225,13 +225,13 @@ Gauge.builder("app.pool.active", poolState,
         .register(registry);
 ```
 
-Producer phải tự tính snapshot mới từ nguồn dữ liệu nhất quán rồi publish. `AtomicReference.set()` công bố một object immutable; reader không thấy object bị sửa từng trường sau khi publish. Nếu nhiều producer cùng tính snapshot, cần đảm bảo phép tính và cập nhật không ghi đè mất thay đổi của nhau; có thể dùng `updateAndGet(...)` hoặc một lock quanh quá trình tổng hợp.
+Producers must compute the new snapshot from a consistent data source and then publish it. `AtomicReference.set()` publishes an immutable object; readers never observe an object mutated field-by-field after publication. If multiple producers compute snapshots concurrently, ensure calculations and updates do not overwrite each other's changes; use `updateAndGet(...)` or a lock around aggregation.
 
-## 9. Giữ source object sống trong suốt vòng đời Gauge
+## 9. Keep Source Objects Alive Across the Gauge Lifecycle
 
-Micrometer Gauge thường giữ weak reference đến object nguồn để meter không ngăn object được garbage-collect. Điều này có nghĩa nếu ứng dụng chỉ truyền một object tạm thời vào `Gauge.builder(...)` mà không giữ strong reference ở nơi khác, object có thể bị thu gom và Gauge không còn đọc được giá trị hữu ích.
+Micrometer `Gauge`s typically hold a weak reference to the source object so the meter does not prevent the object from being garbage-collected. This means if an application passes a temporary object into `Gauge.builder(...)` without retaining a strong reference elsewhere, the object may be collected and the `Gauge` can no longer read useful values.
 
-Ví dụ không an toàn về lifecycle:
+Lifecycle-unsafe example:
 
 ```java
 Gauge.builder("app.queue.depth",
@@ -240,7 +240,7 @@ Gauge.builder("app.queue.depth",
     .register(registry);
 ```
 
-Nếu không có tham chiếu mạnh nào khác giữ `QueueState`, object có thể bị garbage-collect. Hãy giữ state object trong field của bean hoặc trong thành phần sở hữu vòng đời tương ứng:
+Without another strong reference holding `QueueState`, the object may be garbage-collected. Keep the state object in a bean field or in a component owning the corresponding lifecycle:
 
 ```java
 @Component
@@ -258,62 +258,62 @@ public class QueueMetrics {
 }
 ```
 
-Strong reference đảm bảo object còn sống; nó không tự đảm bảo thread safety. `QueueState.depth()` và các thao tác cập nhật bên trong vẫn phải được thiết kế an toàn khi chạy đồng thời.
+A strong reference ensures the object stays alive; it does not automatically make it thread-safe. `QueueState.depth()` and internal update operations must still be designed for concurrent execution.
 
-## 10. Gauge callback phải nhanh và an toàn khi được gọi đồng thời
+## 10. Gauge Callbacks Must Be Fast and Safe Under Concurrent Calls
 
-Gauge callback có thể được gọi từ thread scrape hoặc thread đọc registry. Không nên giả định callback chỉ chạy một lần hoặc chạy trên thread nghiệp vụ. Callback nên đọc một giá trị sẵn có, không làm thay đổi state.
+A `Gauge` callback can be invoked from scrape threads or registry reader threads. Never assume the callback runs only once or executes on a business thread. The callback should read an already-available value without mutating state.
 
-Một callback phù hợp:
+An appropriate callback:
 
 ```java
 Gauge.builder("app.worker.active", activeTasks, AtomicInteger::get)
         .register(registry);
 ```
 
-Một callback không phù hợp:
+An inappropriate callback:
 
 ```java
-// Không gọi database hoặc dịch vụ ngoài trong lúc scrape.
+// Do not call a database or external service during scrapes.
 Gauge.builder("app.inventory.remote", inventoryClient,
         client -> client.fetchCurrentStock())
         .register(registry);
 ```
 
-Callback chậm hoặc block có thể kéo dài scrape, làm nhiều scrape chồng lấn và ảnh hưởng luồng vận hành. Nếu cần lấy dữ liệu từ nguồn ngoài, hãy cập nhật cache/state nền theo chu kỳ riêng rồi để Gauge đọc snapshot trong bộ nhớ.
+A slow or blocking callback can stall scrapes, cause overlapping scrapes, and degrade operational threads. If data must be fetched from an external source, refresh a background cache/state on a separate schedule and have the `Gauge` read the in-memory snapshot.
 
-Không tăng counter, sửa queue hoặc phát event bên trong callback Gauge. Backend có thể đọc Gauge nhiều lần; side effect sẽ khiến kết quả phụ thuộc số lần scrape thay vì sự kiện nghiệp vụ thực tế.
+Never increment counters, mutate queues, or emit events inside a `Gauge` callback. Backends may read a `Gauge` multiple times; side effects would make results depend on scrape count rather than actual business events.
 
-## 11. Source state có thể dùng collection concurrent
+## 11. Source State Can Use Concurrent Collections
 
-Nếu Gauge đọc trạng thái của collection, hãy dùng collection phù hợp với kiểu truy cập đồng thời:
+If a `Gauge` reads collection state, choose a collection suited to the concurrency access pattern:
 
-- `ConcurrentLinkedQueue` cho queue không giới hạn theo mô hình concurrent.
-- `BlockingQueue` như `ArrayBlockingQueue` hoặc `LinkedBlockingQueue` khi cần producer/consumer và capacity.
-- `ConcurrentHashMap` cho map truy cập đồng thời.
-- `CopyOnWriteArrayList` khi đọc rất nhiều và cập nhật ít.
+- `ConcurrentLinkedQueue` for unbounded concurrent queues.
+- `BlockingQueue` such as `ArrayBlockingQueue` or `LinkedBlockingQueue` when producer/consumer coordination and capacity bounds are required.
+- `ConcurrentHashMap` for concurrently accessed maps.
+- `CopyOnWriteArrayList` when reads vastly outnumber writes.
 
-Tuy nhiên, collection concurrent chỉ bảo vệ các thao tác theo hợp đồng của nó. Một chuỗi nhiều thao tác như kiểm tra size rồi thêm phần tử vẫn có thể race nếu không được gộp bằng API nguyên tử phù hợp hoặc lock.
+However, concurrent collections only protect operations within their own contracts. A multi-step sequence such as checking `size()` and then inserting an element can still race unless combined via an appropriate atomic API or lock.
 
-Một số `size()` trên collection concurrent có thể là snapshot tạm thời khi có cập nhật đồng thời. Điều đó thường đủ cho Gauge vận hành, nhưng không dùng giá trị Gauge làm phép kiểm tra chính xác để quyết định có được nhận thêm công việc hay không. Quyết định admission phải dựa trên API queue/executor có semantics đồng bộ rõ ràng.
+Some `size()` calls on concurrent collections may return transient snapshots under concurrent updates. That is usually fine for operational `Gauge`s, yet never use a `Gauge` value as an exact check to decide whether to admit more work. Admission decisions must rely on queue/executor APIs with clear synchronization semantics.
 
-## 12. Không dùng Gauge thay cho Counter hoặc Timer
+## 12. Do Not Use a Gauge Instead of a Counter or Timer
 
-Chọn meter theo semantics của đại lượng:
+Select the meter matching the semantics of the quantity:
 
-| Nhu cầu | Meter phù hợp | Vì sao |
+| Need | Appropriate Meter | Why |
 | --- | --- | --- |
-| Tổng số request đã hoàn tất | `Counter` | Giá trị tích lũy tăng theo sự kiện. |
-| Số task đang chạy tại thời điểm đọc | `Gauge` | Trạng thái có thể tăng và giảm. |
-| Thời gian chạy task | `Timer` | Ghi count, total time và phân phối thời lượng nếu cấu hình. |
-| Kích thước payload | `DistributionSummary` | Ghi phân phối của một đại lượng số. |
-| Tổng tích lũy từ object khác | `FunctionCounter` | Đọc một nguồn counter bên ngoài. |
+| Total completed requests | `Counter` | Cumulative value increasing with events. |
+| Tasks running at read time | `Gauge` | State that can rise and fall. |
+| Task execution duration | `Timer` | Records count, total time, and duration distributions if configured. |
+| Payload size | `DistributionSummary` | Records distribution of a numeric quantity. |
+| Cumulative total from another object | `FunctionCounter` | Reads an external counter source. |
 
-Không dùng Gauge để tăng một biến đếm sự kiện rồi kỳ vọng backend xử lý reset giống Counter. Không dùng Counter cho số lượng active vì giá trị cần tăng khi bắt đầu và giảm khi kết thúc; đó là trạng thái Gauge.
+Do not use a `Gauge` to increment an event counter expecting the backend to handle resets like a `Counter`. Do not use a `Counter` for active counts since the value must increase on start and decrease on finish; that is `Gauge` state.
 
-## 13. Kết hợp Gauge, Counter và Timer trong một state holder
+## 13. Combining Gauge, Counter, and Timer in One State Holder
 
-Ví dụ dưới đây theo dõi tác vụ đang chạy, số tác vụ thành công/thất bại và thời gian thực thi. Meter được đăng ký một lần; `AtomicInteger` bảo vệ trạng thái active; mọi task cập nhật qua một method dùng chung.
+The example below tracks currently executing tasks, succeeded/failed task counts, and execution duration. Meters are registered once; `AtomicInteger` protects active state; all tasks update through a shared method.
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -365,15 +365,15 @@ public class WorkerMetrics {
 }
 ```
 
-`active` luôn được giảm trong `finally`, kể cả khi task ném exception. Timer cũng ghi nhận thời gian của cả task thành công và thất bại. Hai Counter có cùng tên nhưng tag `result` khác nhau nên là hai meter identity khác nhau với cardinality cố định.
+`active` is always decremented in `finally`, even if the task throws an exception. The `Timer` also records durations for both succeeded and failed tasks. The two `Counter`s share the same name with distinct `result` tags, forming two meter identities with fixed cardinality.
 
-Đoạn code này giả định `execute()` được gọi khi task thực sự bắt đầu chạy. Nếu muốn đo queue wait, hãy instrument tại điểm submit và điểm worker bắt đầu riêng. Nếu `task` có thể bị từ chối trước khi `execute()` được gọi, cần đếm rejection ở lớp submitter.
+This code assumes `execute()` is invoked when the task actually begins running. If you want to measure queue wait time, instrument at submission and worker-start points separately. If `task` can be rejected before `execute()` is called, count rejections in the submitter layer.
 
-## 14. Function meter cũng phụ thuộc thread safety của nguồn
+## 14. Function Meters Also Depend on Source Thread Safety
 
-`FunctionCounter`, `FunctionTimer` và các function-tracking meter đọc giá trị từ một object do ứng dụng quản lý. Chúng không sao chép hoặc khóa toàn bộ source state thay ứng dụng.
+`FunctionCounter`, `FunctionTimer`, and other function-tracking meters read values from an application-managed object. They do not copy or lock the entire source state on the application's behalf.
 
-Ví dụ `FunctionCounter`:
+`FunctionCounter` example:
 
 ```java
 FunctionCounter.builder(
@@ -383,28 +383,28 @@ FunctionCounter.builder(
     .register(registry);
 ```
 
-`cacheStats.evictionCount()` phải có semantics đọc đồng thời an toàn theo implementation của cache. Nếu thư viện cache công bố statistic qua atomic/volatile hoặc snapshot thread-safe thì có thể dùng trực tiếp. Nếu statistic lấy từ cấu trúc mutable riêng, cần đồng bộ hóa hoặc publish snapshot trước khi function meter đọc.
+`cacheStats.evictionCount()` must have concurrent read-safe semantics according to the cache implementation. If the cache library publishes statistics via atomic/volatile fields or a thread-safe snapshot, it can be used directly. If statistics come from a separate mutable structure, synchronize or publish a snapshot before the function meter reads it.
 
-Function callback cần trả về giá trị tích lũy đúng semantics và không thực hiện công việc nặng. Đừng cho callback truy cập object đã bị đóng hoặc đã hết lifecycle.
+Function callbacks must return cumulative values matching the intended semantics and avoid heavy work. Never allow callbacks to access objects that have been closed or passed their lifecycle.
 
-## 15. Các lỗi thường gặp về thread safety
+## 15. Common Thread-Safety Pitfalls
 
-- **Cho rằng mọi state an toàn vì Counter/Timer thread-safe:** object nghiệp vụ hoặc Gauge source vẫn có thể race.
-- **Dùng `int++` hoặc `long++` từ nhiều thread:** có thể mất cập nhật.
-- **Cho rằng `volatile` làm phép tăng nguyên tử:** volatile chỉ đảm bảo visibility/ordering phù hợp, không bảo vệ read-modify-write.
-- **Dùng `LongAdder` khi cần snapshot chính xác:** `sum()` trong lúc cập nhật có thể không phải snapshot nguyên tử.
-- **Dùng Gauge để đếm sự kiện:** semantics nên là Counter hoặc FunctionCounter.
-- **Không giữ strong reference cho Gauge source:** object có thể bị garbage-collect.
-- **Gauge callback gọi database/HTTP:** scrape chậm và có thể gây tải phụ lên hệ thống.
-- **Sửa state trong callback:** kết quả phụ thuộc tần suất scrape.
-- **Dùng collection không concurrent:** đọc và ghi đồng thời có thể lỗi hoặc cho kết quả không xác định.
-- **Đọc nhiều trường riêng lẻ khi cần invariant:** snapshot có thể ghép các giá trị từ những thời điểm khác nhau.
-- **Tạo meter theo request/thread:** tăng chi phí và cardinality.
-- **Dùng metrics làm nguồn quyết định nghiệp vụ chính xác:** sample có thể là snapshot gần đúng và không nguyên tử giữa meter.
+- **Assuming all state is safe because `Counter`/`Timer` are thread-safe:** business objects or `Gauge` sources can still race.
+- **Using `int++` or `long++` from multiple threads:** updates can be lost.
+- **Assuming `volatile` makes increments atomic:** `volatile` only guarantees visibility and appropriate ordering, not read-modify-write atomicity.
+- **Using `LongAdder` when exact snapshots are required:** `sum()` during concurrent updates may not be an atomic snapshot.
+- **Using a `Gauge` to count events:** semantics should be `Counter` or `FunctionCounter`.
+- **Not retaining a strong reference to a `Gauge` source:** the object may be garbage-collected.
+- **Calling a database/HTTP endpoint in a `Gauge` callback:** slows scrapes and can add extra system load.
+- **Mutating state inside a callback:** results depend on scrape frequency.
+- **Using non-concurrent collections:** concurrent reads and writes can fail or yield undefined results.
+- **Reading multiple individual fields when an invariant is needed:** a snapshot may combine values from different points in time.
+- **Creating meters per request/thread:** increases overhead and cardinality.
+- **Using metrics as a source for exact business decisions:** samples can be approximate snapshots and are not atomic across meters.
 
-## 16. Kiểm thử cập nhật đồng thời
+## 16. Testing Concurrent Updates
 
-Nên kiểm thử rằng nhiều worker cùng ghi vào meter không làm mất sự kiện, đồng thời Gauge đọc được trạng thái source an toàn. Ví dụ dùng `SimpleMeterRegistry`, `ExecutorService` và `CountDownLatch`:
+Verify that multiple workers recording to meters concurrently do not lose events, and that `Gauge`s read source state safely. Example using `SimpleMeterRegistry`, `ExecutorService`, and `CountDownLatch`:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -453,41 +453,41 @@ class WorkerMetricsConcurrencyTest {
 }
 ```
 
-Test xác minh số lần ghi nhận sau khi tất cả task đã hoàn tất. Nếu test có thể phát sinh exception bên trong task, hãy kiểm tra thêm counter `result=error`. Trong production, cũng cần kiểm tra pool shutdown và task cancellation theo semantics của ứng dụng.
+The test verifies recording counts after all tasks finish. If tasks in the test can throw exceptions, assert the `result=error` counter as well. In production, also verify pool shutdown and task cancellation according to application semantics.
 
-### 16.1. Kiểm thử race condition của source state
+### 16.1. Testing Source State Race Conditions
 
-Để phát hiện việc dùng biến thường không an toàn, có thể so sánh số lần tăng mong đợi với giá trị sau khi nhiều thread cùng cập nhật. Test race condition có thể không tái hiện lỗi trong mọi lần chạy, vì vậy không nên chỉ dựa vào một test đơn lẻ; hãy dùng primitive đồng bộ đúng ngay từ thiết kế và bổ sung stress test khi state có contention cao.
+To catch unsafe plain variables, compare the expected increment count against the value after multiple threads update concurrently. Race-condition tests may not reproduce bugs on every run, so do not rely solely on a single test; use proper synchronization primitives by design and add stress tests when state experiences high contention.
 
-## 17. Hiệu năng và lựa chọn đồng bộ hóa
+## 17. Performance and Choosing Synchronization Primitives
 
-Thread safety có chi phí. Atomic operation thường rẻ hơn một lock lớn nhưng có thể tranh chấp CAS khi nhiều thread cập nhật cùng một biến. `LongAdder` giảm contention cho phép cộng dồn, nhưng đổi lại việc đọc tổng không phải snapshot nguyên tử. Lock giúp cập nhật nhiều trường nhất quán, nhưng có thể làm worker chờ nhau.
+Thread safety has a cost. Atomic operations are generally cheaper than coarse locks, yet can suffer CAS contention when many threads update the same variable. `LongAdder` reduces contention for accumulation at the expense of non-atomic sum reads. Locks keep multi-field updates consistent, yet can cause workers to wait on each other.
 
-Hãy chọn theo nhu cầu:
+Choose according to your needs:
 
-- Một số đếm active chính xác tại thời điểm đọc: `AtomicInteger` thường phù hợp.
-- Một bộ đếm sự kiện có write contention cao và chỉ cần tổng quan sát: `LongAdder` hoặc Counter phù hợp theo semantics.
-- Một trạng thái gồm nhiều trường cần nhất quán: immutable snapshot qua `AtomicReference` hoặc lock ngắn.
-- Một giá trị được cập nhật thưa và đọc thường xuyên: `volatile` có thể đủ nếu không có read-modify-write.
-- Một pool executor chuẩn: ưu tiên binder Micrometer thay vì tự đọc và đồng bộ nhiều field nội bộ.
+- An exact active count at read time: `AtomicInteger` is usually appropriate.
+- An event counter with high write contention where an observed total suffices: `LongAdder` or `Counter` fits the semantics.
+- Multi-field state requiring consistency: an immutable snapshot via `AtomicReference` or a short lock.
+- A value updated rarely and read frequently: `volatile` may suffice if there are no read-modify-write updates.
+- A standard executor pool: prefer Micrometer's built-in binders instead of manually reading and synchronizing internal fields.
 
-Không thêm lock quanh callback Gauge chỉ để làm callback có vẻ an toàn. Hãy làm cho source state an toàn trước, sau đó callback chỉ đọc state qua API đồng bộ phù hợp.
+Do not add locks around a `Gauge` callback just to make the callback look safe. Make source state thread-safe first, then have the callback read state via an appropriate synchronized API.
 
-## 18. Checklist thiết kế meter và source state an toàn luồng
+## 18. Thread-Safe Meter and Source State Checklist
 
-- [ ] Đăng ký meter một lần và chia sẻ meter chuẩn giữa các thread.
-- [ ] Không tạo meter mới cho từng request, thread hoặc task.
-- [ ] Phân biệt thread safety của meter với thread safety của source object.
-- [ ] Dùng AtomicInteger/AtomicLong cho phép tăng giảm cần nguyên tử.
-- [ ] Dùng LongAdder cho phép cộng dồn contention cao khi snapshot gần đúng là đủ.
-- [ ] Dùng volatile chỉ cho visibility của giá trị đơn, không dùng thay atomic increment.
-- [ ] Dùng AtomicReference/immutable snapshot hoặc lock khi nhiều trường cần nhất quán.
-- [ ] Giữ strong reference đến object được Gauge quan sát.
-- [ ] Bảo đảm Gauge/function callback nhanh, thread-safe, không block và không side effect.
-- [ ] Dùng collection concurrent khi state được nhiều thread truy cập.
-- [ ] Chọn Counter, Gauge, Timer và DistributionSummary theo đúng semantics.
-- [ ] Không dùng metrics làm nguồn quyết định nghiệp vụ chính xác.
-- [ ] Kiểm thử với nhiều thread, xác minh count, timer và trạng thái Gauge sau khi hoàn tất.
-- [ ] Đo contention và overhead trong môi trường gần production trước khi tối ưu primitive.
+- [ ] Register meters once and share standard meters across threads.
+- [ ] Do not create new meters per request, thread, or task.
+- [ ] Distinguish meter thread safety from source object thread safety.
+- [ ] Use `AtomicInteger`/`AtomicLong` for atomic increments and decrements.
+- [ ] Use `LongAdder` for high-contention accumulation when approximate snapshots suffice.
+- [ ] Use `volatile` only for single-value visibility, never as a replacement for atomic increments.
+- [ ] Use `AtomicReference`/immutable snapshots or locks when multiple fields require consistency.
+- [ ] Keep strong references to objects observed by `Gauge`s.
+- [ ] Ensure `Gauge`/function callbacks are fast, thread-safe, non-blocking, and side-effect-free.
+- [ ] Use concurrent collections when state is accessed by multiple threads.
+- [ ] Choose `Counter`, `Gauge`, `Timer`, and `DistributionSummary` according to their semantics.
+- [ ] Never use metrics as the source for exact business decisions.
+- [ ] Test with multiple threads, verifying counts, timers, and `Gauge` states after completion.
+- [ ] Measure contention and overhead in a production-like environment before optimizing primitives.
 
-Meter chuẩn của Micrometer hỗ trợ ghi nhận đồng thời, nhưng dữ liệu mà Gauge hoặc function meter đọc vẫn phụ thuộc hoàn toàn vào source state. Hãy đăng ký meter một lần, chia sẻ chúng giữa các worker, bảo vệ state bằng primitive phù hợp và giữ callback chỉ đọc nhanh. Khi nhiều trường cần nhất quán, publish một snapshot nguyên tử hoặc dùng lock có phạm vi ngắn; khi chỉ cần đếm sự kiện, chọn Counter thay vì biến Gauge tích lũy. Sự phân tách rõ ràng giữa meter và source object giúp instrumentation an toàn trong môi trường nhiều luồng mà không biến metrics thành điểm nghẽn của ứng dụng.
+Standard Micrometer meters support concurrent recording, yet data read by a `Gauge` or function meter depends entirely on source state. Register meters once, share them across workers, protect state with appropriate primitives, and keep callbacks fast and read-only. When multiple fields require consistency, publish an atomic snapshot or use a short-scoped lock; when counting events, choose `Counter` instead of an accumulating `Gauge`. Clearly separating meters from source objects keeps instrumentation safe in multithreaded environments without turning metrics into an application bottleneck.

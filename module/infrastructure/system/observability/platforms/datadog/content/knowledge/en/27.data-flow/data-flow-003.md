@@ -1,89 +1,89 @@
-# Instrument producer và consumer Java theo phiên bản hỗ trợ
+# Instrumenting Java Producers and Consumers by Supported Version
 
-Để đưa một luồng Java vào Datadog Data Streams Monitoring (DSM), cần instrument process gửi và nhận message bằng tổ hợp được hỗ trợ. Bật một biến môi trường trên broker không đủ. Có APM spans cũng chưa chứng minh DSM đã nối được pathway hoặc tạo được mọi loại lag metric.
+To bring a Java stream into Datadog Data Streams Monitoring (DSM), you must instrument the sending and receiving processes using a supported combination. Setting an environment variable on the broker alone is not enough. Having APM spans also does not prove DSM has linked the pathway or generated every type of lag metric.
 
-Bài này dùng Kafka làm đường thực hành chính. Mục tiêu là lựa chọn phiên bản có bằng chứng, bật Java agent ở đúng process, giữ context qua message và xác minh producer–topic–consumer trong Datadog. Những điểm khác biệt của RabbitMQ, SQS và wrapper/framework được đặt trong cùng cách đánh giá tương thích.
+This lesson uses Kafka as the primary hands-on path. The goal is to select an evidence-backed version combination, enable the Java agent in the right processes, preserve context across messages, and verify producer–topic–consumer in Datadog. Differences for RabbitMQ, SQS, and wrappers/frameworks follow the same compatibility evaluation approach.
 
-## 1. Xác định rõ những thành phần đang được ghép
+## 1. Clearly Identify the Components Being Combined
 
-Một hệ thống thường có nhiều “Agent” hoặc “version” mang vai trò khác nhau:
+A system often involves multiple "Agents" or "versions" serving different roles:
 
-| Thành phần | Vai trò | Bằng chứng cần lưu |
+| Component | Role | Evidence to record |
 |---|---|---|
-| JVM/JDK | Chạy ứng dụng | Vendor, phiên bản Java, OS/architecture |
-| `dd-java-agent.jar` | Instrument bytecode và tạo telemetry trong JVM | Phiên bản tracer, nguồn artifact, checksum |
-| Datadog Agent | Nhận và chuyển telemetry từ ứng dụng | Phiên bản Agent, endpoint và cấu hình thu |
-| Message client | API gửi/nhận thực tế | Artifact và phiên bản đã resolve |
-| Framework | Bao client, quản lý listeners hoặc threads | Phiên bản cùng dependency management |
-| Broker/queue | Vận chuyển và lưu message | Công nghệ, phiên bản, headers/format và quyền truy cập |
+| JVM/JDK | Runs the application | Vendor, Java version, OS/architecture |
+| `dd-java-agent.jar` | Instruments bytecode and emits telemetry inside the JVM | Tracer version, artifact source, checksum |
+| Datadog Agent | Receives and forwards telemetry from applications | Agent version, endpoint, and collection config |
+| Message client | Actual send/receive API | Resolved artifact and version |
+| Framework | Wraps client, manages listeners or threads | Version and dependency management |
+| Broker/queue | Transports and stores messages | Technology, version, headers/format, and access permissions |
 
-Ví dụ, `dd-trace-java` 1.x, Kafka client 3.x và Datadog Agent 7.x là ba hệ thống đánh số độc lập. Không so sánh số của chúng để kết luận bản nào “mới hơn” hoặc tương thích hơn.
+For example, `dd-trace-java` 1.x, Kafka client 3.x, and Datadog Agent 7.x are three independent numbering schemes. Do not compare their version numbers to infer which is "newer" or more compatible.
 
-Cần ba lớp bằng chứng:
+Three layers of evidence are needed:
 
-1. Tổ hợp có trong tài liệu hỗ trợ đúng sản phẩm DSM.
-2. Artifact và cấu hình hiệu lực ở runtime khớp với tổ hợp đã chọn.
-3. Một đợt message kiểm soát được tạo ra topology và metric mong đợi.
+1. The combination is listed in the official DSM support documentation.
+2. Runtime artifacts and effective configuration match the chosen combination.
+3. A controlled batch of messages produces the expected topology and metrics.
 
-APM compatibility là đầu vào cần kiểm tra, nhưng ma trận DSM quyết định khả năng quan sát luồng dữ liệu. Chẳng hạn tài liệu APM có thể liệt kê một integration được hỗ trợ trong khi DSM còn có giới hạn về latency hoặc lag cho cùng họ công nghệ.
+APM compatibility is a required check, but the DSM matrix determines data-flow observability capabilities. For instance, APM docs may list an integration as supported while DSM still has latency or lag limitations for the same technology family.
 
-## 2. Đọc bảng hỗ trợ theo khả năng cần dùng
+## 2. Read the Support Matrix by Required Capability
 
-Tại thời điểm đối chiếu tài liệu, Java DSM yêu cầu Datadog Agent từ 7.34.0. Một số dòng trong bảng Java:
+At the time of referencing the documentation, Java DSM requires Datadog Agent 7.34.0 or higher. Several entries from the Java table:
 
-| Công nghệ/client Java | Tracer tối thiểu trong bảng | Mốc tracer khuyến nghị trong bảng |
+| Java technology/client | Minimum tracer in table | Recommended tracer baseline in table |
 |---|---|---|
-| Kafka `kafka-clients` | 1.9.0 | 1.43.0 trở lên |
-| RabbitMQ `amqp-client` | 1.9.0 | 1.42.2 trở lên |
-| SQS, AWS SDK v1/v2 | 1.27.0 | 1.42.2 trở lên |
-| Google Cloud Pub/Sub | 1.25.0 | 1.42.2 trở lên |
+| Kafka `kafka-clients` | 1.9.0 | 1.43.0 or higher |
+| RabbitMQ `amqp-client` | 1.9.0 | 1.42.2 or higher |
+| SQS, AWS SDK v1/v2 | 1.27.0 | 1.42.2 or higher |
+| Google Cloud Pub/Sub | 1.25.0 | 1.42.2 or higher |
 
-Đây là các mốc hỗ trợ được công bố, không phải danh sách bản mới nhất hoặc chỉ định giữ một bản cũ trong production. Khi triển khai, mở lại bảng cho công nghệ đang dùng, chọn release đã được tổ chức phê duyệt và kiểm tra runtime tương ứng. [Setup DSM for Java](https://docs.datadoghq.com/data_streams/setup/language/java/).
+These are published support baselines, not a list of latest releases or an instruction to pin an old version in production. When deploying, revisit the table for your technology, pick an organization-approved release, and check the matching runtime. [Setup DSM for Java](https://docs.datadoghq.com/data_streams/setup/language/java/).
 
-Với Kafka cần chú ý hai ngoại lệ được tài liệu DSM nêu:
+For Kafka, note two exceptions called out in DSM documentation:
 
-- `kafka-clients` 3.7.x không hỗ trợ tạo lag metrics theo đường này. Spring Boot 3.3.x và `spring-kafka` 3.2.x là những trường hợp có thể mang client 3.7.x; tài liệu hướng tới client 3.8.0 trở lên để xử lý giới hạn đó.
-- Kafka Streams chỉ được DSM hỗ trợ một phần cho Java, có thể thiếu phép đo latency.
+- `kafka-clients` 3.7.x does not support generating lag metrics via this path. Spring Boot 3.3.x and `spring-kafka` 3.2.x are cases that can pull in client 3.7.x; documentation points to client 3.8.0 or higher to resolve that limitation.
+- Kafka Streams is only partially supported by DSM for Java and may lack latency measurements.
 
-Không diễn giải “không có lag metric” thành “không có message” hoặc “toàn bộ instrumentation hỏng”. Đồng thời, trạng thái hỗ trợ APM của Kafka Streams không tự nâng mức hỗ trợ DSM. [DSM for Kafka](https://docs.datadoghq.com/data_streams/setup/technologies/kafka/).
+Do not interpret "missing lag metric" as "no messages" or "all instrumentation is broken." Likewise, Kafka Streams' APM support status does not upgrade its DSM support level. [DSM for Kafka](https://docs.datadoghq.com/data_streams/setup/technologies/kafka/).
 
-Khi cần nâng client do giới hạn 3.7.x, kiểm tra compatibility của framework, serializer, broker và các thư viện dùng chung. Đổi dependency ngoài BOM có thể khắc phục một metric nhưng gây lỗi runtime nếu làm lệch các thành phần khác.
+When upgrading the client due to the 3.7.x limitation, check compatibility across the framework, serializers, broker, and shared libraries. Overriding a dependency outside the BOM can fix one metric while causing runtime errors if components drift out of sync.
 
-### Hỗ trợ JVM là một điều kiện riêng
+### JVM Support Is a Separate Condition
 
-Đối chiếu JVM thực tế với bảng Java tracer, bao gồm OS/architecture và mức GA/Preview. Một tổ hợp Java được hỗ trợ không có nghĩa mọi client trên JVM đó cũng được DSM hỗ trợ. Không dựa vào phiên bản Java trên máy build để suy ra container đang chạy. [Java compatibility requirements](https://docs.datadoghq.com/tracing/trace_collection/compatibility/java/).
+Check the actual JVM against the Java tracer compatibility matrix, including OS/architecture and GA/Preview status. A supported Java combination does not imply every client on that JVM is also DSM-supported. Never infer container runtime versions from the Java version on a build machine. [Java compatibility requirements](https://docs.datadoghq.com/tracing/trace_collection/compatibility/java/).
 
-## 3. Kiểm tra dependency đã resolve, không chỉ file khai báo
+## 3. Check Resolved Dependencies, Not Just Declared Files
 
-Trong ứng dụng Spring, dòng khai báo `spring-kafka` thường không chứa trực tiếp phiên bản `kafka-clients`. BOM, dependency management hoặc constraint có thể quyết định bản cuối cùng. Với Maven, một bước kiểm tra trong dự án lab có thể là:
+In Spring applications, declaring `spring-kafka` usually does not state the `kafka-clients` version directly. A BOM, dependency management block, or constraint can determine the final version. With Maven, a check step in a lab project can be:
 
 ```sh
 mvn dependency:tree -Dincludes=org.apache.kafka:kafka-clients
 ```
 
-Đọc phiên bản được chọn sau xung đột. Với công cụ build khác, dùng báo cáo dependency tương đương và xem runtime classpath. Bản kê dependency trong source chưa chắc là artifact được đóng trong image đã triển khai.
+Read the version selected after conflict resolution. With other build tools, use the equivalent dependency report and inspect the runtime classpath. Dependency manifests in source are not always the exact artifacts packaged in the deployed image.
 
-Một bản ghi tương thích tối thiểu:
+A minimal compatibility record:
 
 ```text
 JVM runtime:
 Datadog Java tracer artifact/version/checksum:
-Datadog Agent version và endpoint:
+Datadog Agent version and endpoint:
 Framework/version/BOM:
 Message client resolved version:
-Broker/queue và message format:
-DSM capability cần có: topology / latency / throughput / lag:
-Giới hạn đã biết:
-Release ứng dụng/image đã kiểm chứng:
+Broker/queue and message format:
+Required DSM capabilities: topology / latency / throughput / lag:
+Known limitations:
+Verified application/image release:
 ```
 
-Nếu dùng shaded JAR, custom classloader hoặc client do nền tảng cung cấp, kiểm tra lớp thực sự được tải. Không thêm một JAR thứ hai chỉ để “nâng version” trong báo cáo mà không biết classloader sẽ chọn bản nào.
+If using shaded JARs, custom classloaders, or platform-provided clients, verify which class is actually loaded. Do not add a second JAR just to "bump the version" in reports without knowing which one the classloader picks.
 
-Java agent phục vụ auto-instrumentation cũng khác thư viện API compile-time. Chỉ thêm `dd-trace-api` vào dependencies không tương đương gắn `dd-java-agent.jar` vào JVM. Ngược lại, Kafka auto-instrumentation cơ bản không yêu cầu chèn API DSM thủ công vào mỗi lần `send` hay `poll`.
+The Java agent for auto-instrumentation is also distinct from compile-time API libraries. Adding `dd-trace-api` to dependencies alone is not equivalent to attaching `dd-java-agent.jar` to the JVM. Conversely, basic Kafka auto-instrumentation does not require inserting manual DSM API calls around every `send` or `poll`.
 
-## 4. Nạp Java agent và bật DSM ở cả hai phía
+## 4. Load the Java Agent and Enable DSM on Both Sides
 
-Bài thực hành dùng cách gắn agent khi khởi động JVM để dễ tái lập. Giả sử artifact tracer đã được cấp tại `/opt/datadog/dd-java-agent.jar` và application JAR tại `/opt/app/app.jar`:
+The lab uses attaching the agent at JVM startup for reproducibility. Assuming the tracer artifact is provided at `/opt/datadog/dd-java-agent.jar` and the application JAR at `/opt/app/app.jar`:
 
 ```sh
 java -javaagent:/opt/datadog/dd-java-agent.jar \
@@ -95,9 +95,9 @@ java -javaagent:/opt/datadog/dd-java-agent.jar \
   -jar /opt/app/app.jar
 ```
 
-Consumer dùng cùng cách khởi động nhưng đặt `dd.service=orders-consumer`. Tùy cách deploy, các giá trị service/env/version có thể được cấp từ môi trường thay vì command line. `-javaagent` phải trỏ tới file đọc được trong filesystem của chính process. [Instrument Java applications](https://docs.datadoghq.com/tracing/trace_collection/dd_libraries/java/).
+The consumer uses the same launch pattern with `dd.service=orders-consumer`. Depending on deployment, service/env/version values may come from environment variables instead of the command line. `-javaagent` must point to a readable file inside the process's filesystem. [Instrument Java applications](https://docs.datadoghq.com/tracing/trace_collection/dd_libraries/java/).
 
-Các biến tương ứng để bật DSM:
+The corresponding environment variables to enable DSM:
 
 ```text
 DD_DATA_STREAMS_ENABLED=true
@@ -106,46 +106,46 @@ DD_ENV=lab
 DD_VERSION=1.0
 ```
 
-Đặt `DD_SERVICE` riêng cho producer và consumer. Cấu hình được áp dụng lên service gửi/nhận, theo hướng dẫn Java DSM ở trên. Không đặt tên service bằng event ID, pod ID hoặc một giá trị đổi theo mỗi lần chạy.
+Set distinct `DD_SERVICE` values for producer and consumer. Configuration applies to the sending/receiving services, per the Java DSM guide above. Never set service names using event IDs, pod IDs, or values that change on every run.
 
-Các JVM system properties phải nằm trước `-jar`; ở vị trí sau đó chúng có thể trở thành arguments của ứng dụng. Khi cùng khóa được đặt bằng system property và environment variable, Java SDK ưu tiên system property. Kiểm tra command khởi động thật cùng cấu hình hiệu lực thay vì chỉ nhìn manifest. [Configure the Java SDK](https://docs.datadoghq.com/tracing/trace_collection/library_config/java/).
+JVM system properties must appear before `-jar`; placed afterward, they become application arguments. When the same key is set via both a system property and an environment variable, the Java SDK prioritizes the system property. Inspect the real launch command and effective config rather than reading only the manifest. [Configure the Java SDK](https://docs.datadoghq.com/tracing/trace_collection/library_config/java/).
 
-Trong môi trường có cơ chế tự nạp tracer, xác định cơ chế đang sở hữu việc cài agent trước khi thêm `-javaagent`. Tránh cấu hình hai nguồn nạp không kiểm soát. Một release phải xác định được artifact nào đã instrument process, không chỉ biết có một file mang tên `dd-java-agent.jar` trong image.
+In environments with automated tracer injection, identify which mechanism owns agent attachment before adding `-javaagent`. Avoid two uncoordinated injection sources. A release must identify which exact artifact instrumented the process, not merely that a file named `dd-java-agent.jar` exists in the image.
 
-## 5. Tách đường message khỏi đường telemetry
+## 5. Separate the Message Path from the Telemetry Path
 
 ```mermaid
 flowchart LR
-    P[Producer JVM + Java tracer] -->|message và context| K[Kafka topic]
-    K -->|message và context| C[Consumer JVM + Java tracer]
+    P[Producer JVM + Java tracer] -->|messages and context| K[Kafka topic]
+    K -->|messages and context| C[Consumer JVM + Java tracer]
     P -.-> A[Datadog Agent]
     C -.-> A
     A -.-> D[Datadog DSM]
 ```
 
-Đường tới Kafka dùng bootstrap/advertised endpoints, TLS/SASL và ACL của Kafka. Đường tới Datadog Agent dùng cấu hình thu telemetry của môi trường. Một đường hoạt động không chứng minh đường còn lại hoạt động.
+The path to Kafka uses Kafka bootstrap/advertised endpoints, TLS/SASL, and ACLs. The path to the Datadog Agent uses the environment's telemetry collection configuration. One path working does not prove the other works.
 
-Trong container, `localhost` là namespace mạng của container đó. Chỉ dùng nó làm Agent endpoint nếu Agent thật sự nằm ở đó hoặc cấu trúc triển khai bảo đảm cách truy cập ấy. Kiểm tra địa chỉ/URL Agent đã cấu hình và khả năng kết nối từ chính producer, consumer.
+In containers, `localhost` refers to that container's network namespace. Only use it as the Agent endpoint if the Agent actually runs there or the deployment architecture ensures that reachability. Verify the configured Agent address/URL and connectivity from both producer and consumer.
 
-API key dùng để Agent gửi dữ liệu tới Datadog không phải Kafka credential. Không chép key vào message header, payload hoặc log để kiểm tra. Không in toàn bộ environment hay client properties vì có thể chứa thông tin xác thực.
+The API key the Agent uses to send data to Datadog is not a Kafka credential. Never copy keys into message headers, payloads, or logs for debugging. Never dump full environment variables or client properties, as they may contain credentials.
 
-## 6. Bảo toàn context qua Kafka headers
+## 6. Preserve Context Through Kafka Headers
 
-DSM dùng metadata đi cùng message để nối các checkpoint produce và consume. Với Kafka, đường này sử dụng headers; nếu cấu hình `log.message.format.version` còn được đặt thì tài liệu DSM yêu cầu từ `0.11.0.0`. Kiểm tra cả adapter trung gian có giữ headers khi dựng record mới hay không. [Kafka DSM setup](https://docs.datadoghq.com/data_streams/setup/technologies/kafka/).
+DSM uses metadata traveling with each message to connect produce and consume checkpoints. For Kafka, this path uses headers; if `log.message.format.version` is still configured, DSM documentation requires `0.11.0.0` or higher. Also check whether intermediate adapters preserve headers when constructing new records. [Kafka DSM setup](https://docs.datadoghq.com/data_streams/setup/technologies/kafka/).
 
-Ví dụ một bridge đọc record rồi chỉ sao chép `key` và `value` sang topic khác có thể làm đứt context, dù dữ liệu nghiệp vụ vẫn tới đích. Cần đánh giá cả biến đổi message lẫn instrumentation của process bridge.
+For example, a bridge that reads a record and copies only `key` and `value` to another topic can sever context, even though business data arrives intact. Evaluate both message transformations and instrumentation of the bridge process.
 
-Không giả định giữ trace ID trong JSON là đủ cho DSM. Trace context, DSM context và business correlation ID phục vụ mục đích khác nhau. Với Kafka auto-instrumentation được hỗ trợ, để integration quản lý context theo client; không tự sinh giá trị header nội bộ của tracer.
+Do not assume keeping a trace ID inside JSON is sufficient for DSM. Trace context, DSM context, and business correlation IDs serve different purposes. With supported Kafka auto-instrumentation, let the integration manage client-level context; do not manually fabricate internal tracer header values.
 
-Trước khi thêm custom interceptor, serializer hoặc relay, ghi rõ thành phần nào được phép đổi/xóa headers. Việc che dữ liệu nhạy cảm phải có quy tắc cho metadata observability, không dùng phép xóa toàn bộ headers rồi kỳ vọng pathway vẫn nối liền.
+Before adding custom interceptors, serializers, or relays, document which components may modify or strip headers. Sensitive-data redaction must have explicit rules for observability metadata rather than wiping all headers and expecting pathways to stay connected.
 
-## 7. Chuẩn bị một lab có thể đối soát
+## 7. Prepare a Reconcilable Lab
 
-Dùng một Kafka lab đã cấu hình và một topic riêng ban đầu rỗng, ví dụ `dsm-java-lab`, với consumer group riêng `dsm-java-lab-worker`. Topic/group này chỉ có các process của bài thực hành. Không dùng việc reset offsets của một group chung để làm bài thử sạch.
+Use a configured lab Kafka cluster and a dedicated, initially empty topic, e.g., `dsm-java-lab`, with a dedicated consumer group `dsm-java-lab-worker`. This topic/group should contain only processes from this exercise. Do not reset offsets of a shared group to run a clean test.
 
-Ví dụ code sau dùng Java 17 và API `kafka-clients` 3.8.1. Đây là bản pin để minh họa API; khi áp dụng vào hệ thống, chọn bản client được phê duyệt trong tổ hợp của bạn. Chọn Java tracer thỏa ma trận DSM, tương thích JVM và được pin bằng release/checksum trong môi trường lab.
+The code example below uses Java 17 and `kafka-clients` 3.8.1. This version is pinned to illustrate the API; when applying to a real system, choose a client version approved for your stack. Pick a Java tracer satisfying the DSM matrix, compatible with your JVM, and pinned by release/checksum in the lab environment.
 
-Có thể tạo thư mục dự án lab với một `pom.xml` tối thiểu để resolve client và dependencies:
+You can create a lab project directory with a minimal `pom.xml` to resolve the client and dependencies:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -165,24 +165,24 @@ Có thể tạo thư mục dự án lab với một `pom.xml` tối thiểu đ�
 </project>
 ```
 
-Trong dự án lab, chuẩn bị thư mục `lib` từ dependencies đã resolve theo công cụ build đang dùng. Với Maven:
+In the lab project, populate a `lib` directory with resolved dependencies using your build tool. With Maven:
 
 ```sh
 mvn dependency:copy-dependencies -DincludeScope=runtime -DoutputDirectory=lib
 ```
 
-Dùng một file cấu hình Kafka lab do môi trường cấp. Nó cần bootstrap servers thực tế cùng TLS/SASL thích hợp nếu cluster yêu cầu. Dạng phần cấu hình không chứa secret có thể là:
+Use an environment-provided lab Kafka config file. It needs the actual bootstrap servers along with appropriate TLS/SASL settings if the cluster requires them. A secret-free snippet looks like:
 
 ```properties
-bootstrap.servers=<BOOTSTRAP_SERVERS_CUA_KAFKA_LAB>
+bootstrap.servers=<LAB_KAFKA_BOOTSTRAP_SERVERS>
 ```
 
-Thay placeholder bằng giá trị lab trước khi dùng. Trỏ `LAB_KAFKA_CONFIG` tới file được bảo vệ theo cơ chế cấp credentials của môi trường. Hai process cần cùng phạm vi broker/topic; consumer còn cần quyền trên group lab.
+Replace placeholders with lab values before running. Point `LAB_KAFKA_CONFIG` to a file protected by your environment's credential mechanism. Both processes need access to the same broker/topic scope; the consumer also needs permissions for the lab group.
 
-Các biến dùng chung:
+Shared variables:
 
 ```text
-LAB_KAFKA_CONFIG=<DUONG_DAN_FILE_KAFKA_LAB_PROPERTIES>
+LAB_KAFKA_CONFIG=<PATH_TO_LAB_KAFKA_PROPERTIES_FILE>
 LAB_KAFKA_TOPIC=dsm-java-lab
 DD_ENV=lab
 DD_VERSION=1.0
@@ -190,11 +190,11 @@ DD_DATA_STREAMS_ENABLED=true
 DD_TRACE_REMOVE_INTEGRATION_SERVICE_NAMES_ENABLED=true
 ```
 
-Producer dùng `DD_SERVICE=dsm-java-producer`. Consumer dùng `DD_SERVICE=dsm-java-consumer`, `LAB_KAFKA_GROUP=dsm-java-lab-worker`. Đặt các biến vào từng process/terminal theo shell của bạn; các khối `text` trên là danh sách cấu hình, không phải script có thể chạy nguyên văn.
+The producer uses `DD_SERVICE=dsm-java-producer`. The consumer uses `DD_SERVICE=dsm-java-consumer`, `LAB_KAFKA_GROUP=dsm-java-lab-worker`. Export variables in each process/terminal per your shell; the `text` blocks above are configuration lists, not scripts to execute verbatim.
 
-## 8. Producer và consumer Java tối thiểu
+## 8. Minimal Java Producer and Consumer
 
-Lưu class dưới đây thành `DsmKafkaLab.java` trong dự án lab. Nó có hai chế độ, mỗi chế độ chạy trong một JVM riêng. Payload chỉ gồm dữ liệu tổng hợp; lab không tạo side effects bên ngoài Kafka.
+Save the class below as `DsmKafkaLab.java` in the lab project. It has two modes, each run in a separate JVM. Payloads contain only synthetic data; the lab creates no side effects outside Kafka.
 
 ```java
 import java.io.InputStream;
@@ -318,185 +318,185 @@ public class DsmKafkaLab {
 }
 ```
 
-`send` của Kafka producer là bất đồng bộ; ví dụ chờ Future để ghi lại delivery đã được xác nhận theo `acks` và điều kiện cluster. Nếu timeout, kết quả có thể chưa xác định tại thời điểm chờ kết thúc; không tự coi record chắc chắn chưa tới broker rồi gửi lại vô điều kiện. Delivery được xác nhận cũng chưa chứng minh consumer đã xử lý. [KafkaProducer API](https://kafka.apache.org/38/javadoc/org/apache/kafka/clients/producer/KafkaProducer.html).
+Kafka producer `send` is asynchronous; the example waits on the `Future` to log confirmed delivery per `acks` and cluster conditions. If it times out, the outcome may be indeterminate when the wait expires; do not assume the record definitely did not reach the broker and blindly resend. Confirmed delivery also does not prove the consumer processed it. [KafkaProducer API](https://kafka.apache.org/38/javadoc/org/apache/kafka/clients/producer/KafkaProducer.html).
 
-Consumer dùng `max.poll.records=1` và xử lý tuần tự, rồi commit. Trong kiểu xử lý này, `commitSync()` sau record không cố tình commit qua các record chưa xử lý trong cùng batch. Nếu mở rộng nhiều records mỗi poll hoặc đẩy sang worker pool, phải thiết kế lại quản lý offsets. `KafkaConsumer` không an toàn để dùng tùy ý từ nhiều threads. [KafkaConsumer API](https://kafka.apache.org/38/javadoc/org/apache/kafka/clients/consumer/KafkaConsumer.html).
+The consumer uses `max.poll.records=1`, processes sequentially, and then commits. With this pattern, `commitSync()` after each record avoids accidentally committing over unprocessed records in the same batch. If you scale to multiple records per poll or offload to a worker pool, you must redesign offset management. `KafkaConsumer` is not safe for arbitrary concurrent use from multiple threads. [KafkaConsumer API](https://kafka.apache.org/38/javadoc/org/apache/kafka/clients/consumer/KafkaConsumer.html).
 
-Log `completed` chỉ là mốc kết thúc xử lý tổng hợp trong ví dụ. Nó không tạo giao dịch nguyên tử giữa một side effect nghiệp vụ và offset commit. Ứng dụng thực cần idempotency và cơ chế xử lý lại theo yêu cầu riêng.
+The `completed` log is merely a synthetic processing end marker in this example. It does not create an atomic transaction between a business side effect and an offset commit. Real applications require idempotency and retry handling tailored to their requirements.
 
-### Biên dịch và chạy hai process
+### Compile and Run the Two Processes
 
-Sau khi `lib` có đủ runtime dependencies, biên dịch trong thư mục lab:
+Once `lib` holds all runtime dependencies, compile in the lab directory:
 
 ```sh
 javac -cp "lib/*" -d out DsmKafkaLab.java
 ```
 
-Trên Linux/macOS, chạy consumer trước với cấu hình consumer đã cấp:
+On Linux/macOS, start the consumer first with the provided consumer configuration:
 
 ```sh
 java -javaagent:/opt/datadog/dd-java-agent.jar \
   -cp "out:lib/*" DsmKafkaLab consumer
 ```
 
-Sau đó ở terminal/process producer đã có service identity của producer:
+Then in a producer terminal/process with the producer's service identity:
 
 ```sh
 java -javaagent:/opt/datadog/dd-java-agent.jar \
   -cp "out:lib/*" DsmKafkaLab producer
 ```
 
-Trên Windows, dùng đường dẫn tracer thực tế và classpath `"out;lib/*"`; lệnh một dòng sẽ tránh khác biệt về ký tự nối dòng của shell. Không dùng biến môi trường của producer cho consumer nếu nó làm hai bên cùng mang một tên service.
+On Windows, use the actual tracer path and classpath `"out;lib/*"`; a single-line command avoids shell line-continuation differences. Do not reuse the producer's environment variables for the consumer if that gives both sides the same service name.
 
-Đường auto-instrumentation nằm ở Java agent đã nạp. Ví dụ không gọi API DSM thủ công quanh Kafka client. Ghi lại phiên bản artifact, startup diagnostics, số producer acknowledgements và event IDs đã hoàn tất để đối chiếu với Datadog.
+Auto-instrumentation comes from the loaded Java agent. The example makes no manual DSM API calls around the Kafka client. Record the artifact version, startup diagnostics, producer acknowledgment count, and completed event IDs to cross-check in Datadog.
 
-## 9. Xác minh theo thứ tự từ runtime tới pathway
+## 9. Verify in Order from Runtime to Pathway
 
-### Xác nhận agent đã nạp vào đúng JVM
+### Confirm the Agent Loaded in the Right JVMs
 
-Đọc startup diagnostics của hai process và bản ghi cấu hình runtime được sản phẩm hỗ trợ. Ghi phiên bản tracer và cấu hình DSM hiệu lực. Nếu cần log chi tiết cho một lần điều tra giới hạn, có thể dùng `DD_TRACE_DEBUG=true`, rồi tắt lại sau khi lấy đủ bằng chứng. Không thu nguyên môi trường hoặc credentials để đính kèm ticket. [Java SDK diagnostics settings](https://docs.datadoghq.com/tracing/trace_collection/library_config/java/).
+Read startup diagnostics from both processes and the product-supported runtime configuration output. Record the tracer version and effective DSM configuration. If detailed logs are needed for a bounded investigation, `DD_TRACE_DEBUG=true` can be used and then turned off once evidence is gathered. Never attach full environments or credentials to tickets. [Java SDK diagnostics settings](https://docs.datadoghq.com/tracing/trace_collection/library_config/java/).
 
-Một dòng command trong tài liệu deploy không đủ nếu entrypoint đã bỏ qua nó. Đặc biệt kiểm tra biến chứa JVM options có thật sự được launcher sử dụng không. Có file agent trên ổ đĩa cũng chưa chứng minh JVM đã nạp file đó.
+A command line in deployment documentation is not enough if an entrypoint script ignores it. In particular, check whether the variable holding JVM options is actually passed by the launcher. Having the agent file on disk does not prove the JVM loaded it.
 
-### Xác nhận message thực sự đi qua cả hai đầu
+### Confirm Messages Actually Traverse Both Ends
 
-Với topic lab rỗng và group được kiểm soát:
+With an empty lab topic and a controlled group:
 
-- Producer phải có 20 dòng `broker_ack` và một `producer_done` cùng run ID.
-- Consumer phải có 20 dòng `completed` tương ứng event IDs rồi `consumer_done`.
-- Khi lỗi hoặc thiếu records, giữ partition/offset, run ID và trạng thái tiến trình để điều tra.
+- The producer must emit 20 `broker_ack` lines and one `producer_done` with the same run ID.
+- The consumer must emit 20 `completed` lines matching the event IDs, followed by `consumer_done`.
+- On errors or missing records, preserve partition/offset, run ID, and process state for investigation.
 
-Không chỉ đếm 20 dòng bất kỳ nếu topic đã có dữ liệu cũ. `auto.offset.reset=earliest` không tự tua một group đã có committed offsets hợp lệ về đầu topic. Khi lặp bài thực hành, dùng kế hoạch topic/group/offset rõ ràng và không trộn event của các lượt chạy.
+Do not simply count any 20 lines if the topic already held old data. `auto.offset.reset=earliest` does not automatically rewind a group that already has valid committed offsets back to the start of the topic. When repeating the lab, follow a clear topic/group/offset plan and do not mix events across runs.
 
-### Xác nhận topology và scope trong Datadog
+### Confirm Topology and Scope in Datadog
 
-Mở DSM với environment `lab` và cửa sổ bao phủ đợt chạy. Tìm các thành phần theo giá trị thực tế:
+Open DSM with environment `lab` and a window covering the run. Look up components by their actual values:
 
 ```text
 dsm-java-producer -> dsm-java-lab -> dsm-java-consumer
 ```
 
-Kiểm tra topic/cluster không bị nhầm với topic cùng tên ở môi trường khác. Dữ liệu xuất hiện còn phụ thuộc chu kỳ tổng hợp và gửi telemetry; không kết luận lỗi từ một lần refresh ngay khi application vừa thoát.
+Verify that the topic/cluster is not confused with an identically named topic in another environment. Data appearance also depends on aggregation and telemetry submission intervals; do not declare failure from a single UI refresh right as the application exits.
 
-| Điều cần kiểm chứng | Bằng chứng chấp nhận được |
+| Check item | Acceptable evidence |
 |---|---|
-| Producer và consumer có identity đúng | Hai service tương ứng, cùng environment lab |
-| Context nối hai đầu | Pathway đúng topic và các service đã instrument |
-| Đợt message được quan sát | Activity/throughput trong cửa sổ thử, đối chiếu logs |
-| Latency đúng nghĩa | Mốc bắt đầu/kết thúc và loại pathway phù hợp |
-| Lag có khả năng được tạo | Client/tracer tương thích cùng metric/chiều dữ liệu thực tế |
+| Producer and consumer have correct identities | Two distinct matching services in environment `lab` |
+| Context links both ends | Pathway shows the right topic and instrumented services |
+| Message batch is observed | Activity/throughput within test window, correlated with logs |
+| Latency has valid meaning | Matching start/end milestones and pathway type |
+| Lag can be generated | Compatible client/tracer plus actual metric/dimensions |
 
-Một trace riêng lẻ bị sampling hoặc chưa có logs ingest không tự phủ định DSM. Ngược lại, có một trace Kafka không thay cho bằng chứng pathway. Dùng từng tín hiệu để xác minh phần nó thực sự đại diện.
+An individual trace being sampled out or logs not yet ingested do not by themselves invalidate DSM. Conversely, having a Kafka trace does not substitute for pathway evidence. Use each signal to verify what it actually represents.
 
-## 10. Tạo chậm có kiểm soát để kiểm tra cách diễn giải
+## 10. Create Controlled Delay to Test Interpretation
 
-Sau baseline, giữ group/topic đã hiểu offsets, chạy consumer mới với `LAB_DELAY_MS=300` rồi producer phát thêm một đợt 20 records. Đối soát đúng run ID và chờ đợt này hoàn tất.
+After the baseline, keeping the group/topic with known offsets, start a new consumer with `LAB_DELAY_MS=300` and have the producer emit another batch of 20 records. Reconcile the exact run ID and wait for completion.
 
-Delay nằm sau khi record được `poll`. Nó không tự kéo dài thời điểm consume của chính record đó. Các record phía sau có thể phải chờ trước lần poll tiếp theo, làm tăng latency tới consume hoặc lag trong cửa sổ phù hợp.
+The delay happens after a record is retrieved via `poll`. It does not lengthen the consume timestamp of that same record. Subsequent records, however, may wait longer before the next poll, increasing latency to consume or lag within the relevant window.
 
-Thử nghiệm nhỏ có thể quá ngắn để mỗi chart tổng hợp thể hiện rõ một hình dạng. Khi đó ghi nhận giới hạn số mẫu/cửa sổ và dùng logs làm bằng chứng thời gian xử lý; không gán con số không quan sát được cho DSM.
+A small test may be too short for every aggregated chart to show a clean shape. When that happens, note the sample/window limitation and use logs as processing-time evidence; do not attribute unobserved numbers to DSM.
 
-Một contract đo có thể viết:
+A measurement contract can state:
 
 ```text
-Mốc nguồn: producer tạo checkpoint gửi Kafka
-Mốc đích: checkpoint nhận message ở consumer
-Mốc nghiệp vụ bổ sung: log completed sau phần xử lý tổng hợp
-Throughput: thao tác gửi/nhận, không mặc định là số công việc duy nhất
-Lag: đúng group/partition và định nghĩa của metric đang xem
+Origin milestone: producer creates Kafka send checkpoint
+Target milestone: consumer message receive checkpoint
+Additional business milestone: completed log after synthetic processing
+Throughput: send/receive operations, not assumed to be unique jobs
+Lag: matched to group/partition and the definition of the metric viewed
 ```
 
-Không đổi tên latency tới consume thành thời gian hoàn tất giao dịch nếu hệ thống còn gọi HTTP, ghi database hoặc phát event tiếp. Các retry và message nhận lại có thể làm số thao tác khác với số event nghiệp vụ duy nhất.
+Do not rename latency-to-consume as transaction completion time if the system still makes HTTP calls, writes to a database, or emits downstream events. Retries and redelivered messages can also make operation counts differ from unique business events.
 
-## 11. Framework, concurrency và manual instrumentation
+## 11. Frameworks, Concurrency, and Manual Instrumentation
 
 ### Spring Kafka
 
-Kiểm tra ba thứ riêng: phiên bản Spring Boot/BOM, `spring-kafka`, và `kafka-clients` đã resolve. Gắn tracer vào process chứa `KafkaTemplate` hoặc listener container thực tế. Không chỉ instrument một service HTTP phía trước rồi kỳ vọng worker triển khai riêng đã được instrument.
+Check three items separately: Spring Boot/BOM version, `spring-kafka`, and resolved `kafka-clients`. Attach the tracer to the process actually running `KafkaTemplate` or the listener container. Do not instrument only an upstream HTTP service and expect a separately deployed worker to be instrumented.
 
-Listener có thể được gọi theo batch, giao việc cho executor hoặc gọi một producer tiếp theo. Những biến thể này cần thêm đợt kiểm chứng context so với baseline tuần tự. Không sao chép cấu hình commit của class lab sang listener container mà chưa kiểm tra cơ chế acknowledgment của framework.
+Listeners may be invoked in batches, offload work to an executor, or call a downstream producer. These variants require extra context-verification runs compared with the sequential baseline. Do not copy the lab class's commit configuration into a listener container without checking the framework's acknowledgment mechanism.
 
-### Thread pool và fan-out
+### Thread Pools and Fan-Out
 
-Khi một consumer xử lý nhiều record song song, cần duy trì association giữa record và task. Nếu việc phát event tiếp theo diễn ra sau khi context của record gốc đã rời scope, pathway có thể bị thiếu hoặc gán sai nhánh.
+When a consumer processes multiple records concurrently, you must maintain the association between record and task. If emitting a subsequent event runs after the original record's context has left scope, the pathway may break or be attributed to the wrong branch.
 
-Bắt đầu từ một đường tuần tự rồi thêm concurrency từng bước. Kiểm tra event IDs trong logs, nhóm/partition và đường context. Đừng kết luận map đúng chỉ vì tổng throughput tăng theo số replicas.
+Start from a sequential path and add concurrency step by step. Check event IDs in logs, groups/partitions, and context propagation. Never conclude the map is accurate just because total throughput scales with replicas.
 
-### Khi cần gọi API DSM thủ công
+### When Manual DSM API Calls Are Needed
 
-Với message client hoặc queue chưa có auto-instrumentation phù hợp, manual instrumentation ghi produce checkpoint, mang context theo message, rồi extract ở consume checkpoint. API Java được tài liệu đặt trong package `datadog.trace.api.experimental`; phải đối chiếu API có trong artifact đang pin và hành vi runtime của phiên bản đó. [DSM manual instrumentation](https://docs.datadoghq.com/data_streams/manual_instrumentation/).
+For message clients or queues without suitable auto-instrumentation, manual instrumentation records a produce checkpoint, carries context with the message, and extracts it at a consume checkpoint. The documented Java API lives in package `datadog.trace.api.experimental`; verify the exact API present in your pinned artifact and its runtime behavior. [DSM manual instrumentation](https://docs.datadoghq.com/data_streams/manual_instrumentation/).
 
-Phác thảo dưới đây là thiết kế luồng, không phải code có thể biên dịch nguyên văn:
+The sketch below is a flow design, not verbatim compilable code:
 
 ```text
 producer:
-  tạo carrier gắn với message thật
-  ghi produce checkpoint cho queue/topic đích
-  gửi body và carrier cùng message
+  create carrier attached to the actual message
+  record produce checkpoint for target queue/topic
+  send body and carrier together with the message
 
 consumer:
-  đọc carrier từ message nhận được
-  ghi consume checkpoint cho đúng queue/topic
-  xử lý event trong scope/context đã được thiết kế
-  truyền tiếp context nếu phát event kế tiếp
+  read carrier from received message
+  record consume checkpoint for the right queue/topic
+  process event within designed scope/context
+  propagate context forward if emitting a subsequent event
 ```
 
-Không đặt thêm checkpoint cho cùng thao tác Kafka đã được integration tự động ghi chỉ để map trông đầy đủ hơn. Trước khi dùng manual API, xác định chính xác đoạn thiếu, quyền sở hữu instrumentation và đơn vị đếm để tránh double counting.
+Do not add extra checkpoints for Kafka operations already recorded by automatic instrumentation just to make the map look fuller. Before using manual APIs, pinpoint the exact missing segment, instrumentation ownership, and counting units to prevent double counting.
 
-## 12. Chẩn đoán sự cố mà không thay đổi nhiều biến cùng lúc
+## 12. Diagnosing Issues Without Changing Multiple Variables at Once
 
-| Hiện tượng | Cần kiểm tra trước | Bước tiếp theo có bằng chứng |
+| Symptom | Check first | Next evidence-based step |
 |---|---|---|
-| JVM không khởi động sau khi thêm agent | Đường dẫn, quyền đọc, artifact, JVM tương thích | Đọc lỗi startup và khôi phục command đã biết hoạt động |
-| Chỉ thấy một service | Tracer/DSM có ở cả hai JVM không | Kiểm tra startup config cùng message logs của phía thiếu |
-| Có activity hai bên nhưng pathway rời | Headers và adapter trung gian | Theo dõi một event lab qua từng bước biến đổi |
-| Có APM nhưng DSM vắng | Flag, runtime artifact, client hỗ trợ và scope | Đối chiếu ma trận rồi chạy lại đợt lab đã kiểm soát |
-| Topology có nhưng không có lag | Phiên bản `kafka-clients`, đường metric và filter | Đặc biệt phân biệt giới hạn 3.7.x với consumer không hoạt động |
-| Không consumer record nào | Broker access, group/topic, assignment, offsets | Giải quyết delivery/consume trước khi sửa checkpoint |
-| Chỉ lỗi khi deploy image mới | Artifact, entrypoint và options thực tế | So sánh release record của hai image |
-| Latency bất thường khi thêm executor | Context theo task, batch và scope | Trở lại baseline tuần tự để định vị đoạn thay đổi |
+| JVM fails to start after adding agent | File path, read permissions, artifact, JVM compatibility | Read startup error and restore last known working command |
+| Only one service appears | Are tracer and DSM enabled in both JVMs? | Inspect startup config and message logs on the missing side |
+| Activity on both sides, disconnected pathway | Headers and intermediate adapters | Trace one lab event through each transformation step |
+| APM present, DSM missing | Flags, runtime artifact, client support, and scope | Check matrix and rerun a controlled lab batch |
+| Topology present, no lag | `kafka-clients` version, metric path, and filters | Distinguish 3.7.x limitation from an inactive consumer |
+| No consumer records arriving | Broker access, group/topic, assignment, offsets | Resolve delivery/consume before tuning checkpoints |
+| Fails only on new image deploy | Actual artifact, entrypoint, and effective options | Diff the release records of both images |
+| Abnormal latency after adding executor | Per-task context, batching, and scope | Revert to sequential baseline to isolate what changed |
 
-Giữ một positive control: cùng cluster lab, cùng workload nhỏ, một tổ hợp đã có bằng chứng hoạt động. Khi so sánh, chỉ thay một yếu tố như tracer hoặc client. Nếu đổi cùng lúc JVM, BOM, broker config và service name, rất khó biết thay đổi nào tạo kết quả.
+Keep a positive control: the same lab cluster, the same small workload, and a combination already proven to work. When comparing, change only one factor such as tracer or client. Changing JVM, BOM, broker config, and service names all at once makes it very hard to tell which change produced the result.
 
-Debug logs nên có thời hạn và phạm vi nhỏ vì volume cao làm việc đọc bằng chứng khó hơn. Giữ phần cấu hình không nhạy cảm cùng version record; loại bỏ credentials và dữ liệu nghiệp vụ khỏi gói điều tra.
+Debug logs should be time-bounded and narrow in scope because high volume makes reading evidence harder. Keep non-sensitive configuration alongside version records; strip credentials and business data from investigation bundles.
 
-## 13. Nâng phiên bản và triển khai có điểm dừng rõ ràng
+## 13. Upgrading Versions and Rolling Out with Clear Stop Points
 
-Mỗi lần nâng tracer hoặc client nên có một bản ghi thay đổi:
+Every tracer or client upgrade should have a change record:
 
-1. Khả năng đang thiếu hoặc lỗi đang cần sửa là gì?
-2. Release nào được chọn và giới hạn tương thích nào liên quan?
-3. Bản dependency/runtime inventory sau build có đúng dự kiến không?
-4. Producer/consumer vẫn gửi, xử lý và commit theo hành vi ứng dụng yêu cầu không?
-5. Topology, latency, throughput và lag cần thiết có đủ bằng chứng không?
-6. Có thay đổi service naming, overhead hoặc telemetry volume đáng kể không?
+1. What missing capability or bug is being addressed?
+2. Which release was chosen and what compatibility limits apply?
+3. Does the post-build dependency/runtime inventory match expectations?
+4. Do producer and consumer still send, process, and commit per application behavior?
+5. Is there sufficient evidence of required topology, latency, throughput, and lag?
+6. Are there significant changes in service naming, overhead, or telemetry volume?
 
-Bắt đầu ở lab/staging, sau đó một phạm vi triển khai có thể quan sát. Lưu artifact và cấu hình của release trước để có thể quay lại. Nếu rollback consumer/client, xem cả hành vi dữ liệu và cấu hình group; rollback instrumentation không phải lý do reset offsets hoặc replay message chưa đánh giá.
+Start in lab/staging, then move to an observable rollout scope. Preserve artifacts and configs of the previous release so you can roll back. When rolling back a consumer/client, review both data behavior and group settings; an instrumentation rollback is not a reason to reset offsets or replay unassessed messages.
 
-Khi bật DSM cho một process còn các process khác chưa bật, ghi rõ coverage đang chuyển tiếp. Tránh đọc pipeline đang instrument dở như một sơ đồ hoàn chỉnh của toàn hệ thống.
+When enabling DSM on one process while others remain uninstrumented, document transitional coverage clearly. Avoid reading a partially instrumented pipeline as a complete diagram of the entire system.
 
-Giữ `service`, `env`, `version` nhất quán với định danh ứng dụng. Topic/group có danh mục được quản lý giúp lọc và phân quyền; run ID và event ID phục vụ logs đối soát. Không đưa giá trị thay đổi theo từng message vào service name hoặc metric tags để làm map phân mảnh và tăng số tổ hợp dữ liệu.
+Keep `service`, `env`, and `version` consistent with application identity. Managed topic/group catalogs aid filtering and authorization; run IDs and event IDs belong in reconciliation logs. Do not embed per-message varying values in service names or metric tags, which fragments maps and explodes data cardinality.
 
-## 14. Tiêu chí hoàn tất instrumentation
+## 14. Instrumentation Completion Criteria
 
-Một bài lab hoàn tất cần mô tả được cả kết quả và giới hạn:
+A completed lab should document both results and limitations:
 
 ```text
 JVM / Java tracer / Datadog Agent:
-Client và framework đã resolve:
-Release/image cùng checksum tracer:
-Cấu hình DSM hiệu lực trên producer:
-Cấu hình DSM hiệu lực trên consumer:
-Cluster/topic/group lab:
-Run ID, số delivery xác nhận và số completed:
-Topology/pathway và cửa sổ thời gian đã xem:
-Mốc latency và lag metric đã kiểm chứng:
-Tính năng thiếu hoặc giới hạn phiên bản:
-Thử nghiệm delay và kết quả thực tế:
-Overhead/telemetry volume cần theo dõi:
-Cấu hình debug tạm thời đã khôi phục:
+Resolved client and framework:
+Release/image and tracer checksum:
+Effective DSM config on producer:
+Effective DSM config on consumer:
+Lab cluster/topic/group:
+Run ID, confirmed deliveries, and completed count:
+Observed topology/pathway and time window:
+Verified latency milestones and lag metrics:
+Missing features or version limitations:
+Delay test and actual results:
+Overhead/telemetry volume to monitor:
+Temporary debug settings reverted:
 ```
 
-Dừng đúng hai process lab sau khi lấy đủ bằng chứng. Chỉ dọn topic/group và cấu hình do bài lab sở hữu theo quy trình môi trường. Giữ bản ghi phiên bản cùng kết quả để lần nâng tiếp theo có baseline so sánh.
+Cleanly stop both lab processes after gathering sufficient evidence. Clean up only the topics/groups and configs owned by the lab according to environment procedures. Keep version records alongside results so the next upgrade has a baseline for comparison.
 
-Bạn đã instrument được producer và consumer khi xác định được tổ hợp hỗ trợ đang chạy, context nối được đường message và metric được đọc đúng scope. Bằng chứng delivery, completion và trạng thái nghiệp vụ vẫn cần được đối soát riêng; chính sự phân biệt này giúp dùng Datadog để tìm chặng lỗi hoặc chậm mà không đánh đồng một pathway xuất hiện với mọi công việc đã thành công.
+You have successfully instrumented the producer and consumer when you know the exact supported combination running, context connects the message path, and metrics are read with the right scope. Delivery, completion, and business state evidence still require independent verification; keeping this distinction lets you use Datadog to isolate failing or slow hops without equating a visible pathway with all work succeeding.

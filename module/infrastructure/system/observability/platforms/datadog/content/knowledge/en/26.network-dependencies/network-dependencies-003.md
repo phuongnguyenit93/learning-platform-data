@@ -1,141 +1,141 @@
-# Điều kiện system-probe, eBPF và quyền theo hệ điều hành
+# system-probe Prerequisites, eBPF, and OS-Specific Permissions
 
-Một host có Datadog Agent đang chạy, CPU metrics đều đặn và logs gửi thành công vẫn có thể chưa thu được dữ liệu mạng. Cloud Network Monitoring cần thêm những thành phần và điều kiện khác với một integration chỉ đọc số liệu thông thường.
+A host with a running Datadog Agent, steady CPU metrics, and successfully delivered logs can still lack network data. Cloud Network Monitoring requires additional components and prerequisites beyond an ordinary metric-collecting integration.
 
-Trên Linux, đường quan sát có thể phụ thuộc eBPF cùng quyền truy cập kernel. Trên Windows, cơ chế thu dùng driver tương ứng. Trong container, quyền của process, các namespaces, mounts và chính sách triển khai tiếp tục ảnh hưởng khả năng quan sát.
+On Linux, the observation path may depend on eBPF along with kernel access permissions. On Windows, collection uses a corresponding driver. In containers, process privileges, namespaces, mounts, and deployment policies continue to affect observability.
 
-Bài học thuộc phần **Mạng và phụ thuộc** của chương trình học Datadog. Bạn sẽ xác định điều kiện chạy system-probe theo môi trường, phân loại lỗi và kiểm chứng dữ liệu mạng bằng một luồng hoạt động biết trước.
+This lesson belongs to the **Network and Dependencies** section of the Datadog curriculum. You will identify prerequisites for running `system-probe` by environment, classify failures, and verify network data using a known activity flow.
 
-Các chi tiết sản phẩm được đối chiếu tại mốc **29/11/2026**. Trước triển khai, dùng tài liệu tương ứng với phiên bản Agent, OS, kernel, chart hoặc Operator đang chọn.
+Product details are referenced as of **2026-11-29**. Before deployment, consult documentation matching your chosen Agent, OS, kernel, Helm chart, or Operator version.
 
-## 1. Kết quả cần đạt
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vai trò của system-probe trong đường thu dữ liệu mạng.
-- Phân biệt điều kiện của Cloud Network Monitoring với các tính năng khác cùng sử dụng system-probe.
-- Lập bảng kiểm môi trường Linux, Windows và container.
-- Hiểu quan hệ giữa kernel, eBPF loader, BTF, headers và cơ chế tương thích.
-- Phân biệt quyền OS, container capabilities, Kubernetes RBAC và quyền gửi dữ liệu.
-- Xác định lỗi nằm ở admission, startup, probe, truyền dữ liệu nội bộ hay egress.
-- Nghiệm thu bằng một kết nối thực tế và ghi rõ giới hạn quan sát.
+- Explain the role of `system-probe` in the network data collection path.
+- Distinguish Cloud Network Monitoring prerequisites from other features that also use `system-probe`.
+- Build an environment checklist for Linux, Windows, and containers.
+- Understand the relationship between kernel, eBPF loader, BTF, headers, and compatibility mechanisms.
+- Distinguish OS privileges, container capabilities, Kubernetes RBAC, and data-ingestion permissions.
+- Isolate failures at admission, startup, probe attachment, internal IPC, or egress.
+- Validate with a real connection and clearly document observation limits.
 
-Bài không yêu cầu mở toàn bộ quyền của host để thử cho nhanh. Mục tiêu là biết thành phần nào cần quyền gì và xác nhận bằng chứng của đúng đường thu.
+This lesson does not require opening up all host permissions just for quick testing. The goal is knowing which component needs which privileges and confirming evidence along the right collection path.
 
-## 2. system-probe nằm ở đâu trong đường dữ liệu?
+## 2. Where does system-probe sit in the data pipeline?
 
-Một mô hình khái niệm cho quan sát mạng:
+A conceptual model for network observation:
 
 ```mermaid
 flowchart LR
-    A[Hoạt động mạng của workload] --> K[Kernel hoặc driver được hỗ trợ]
-    K --> S[system-probe và module liên quan]
-    S --> C[Thành phần Agent thu nhận dữ liệu]
-    C --> T[Gắn ngữ cảnh tài nguyên và tags]
-    T --> E[Đường gửi tới Datadog]
-    E --> U[Giao diện quan sát mạng]
+    A[Workload network activity] --> K[Supported kernel or driver]
+    K --> S[system-probe and related modules]
+    S --> C[Agent component ingesting data]
+    C --> T[Attach resource context and tags]
+    T --> E[Delivery path to Datadog]
+    E --> U[Network observability UI]
 ```
 
-Đây là mô hình để phân lớp điều tra, không phải sơ đồ process cố định cho mọi phiên bản Agent.
+This is a model for layered investigation, not a fixed process diagram across all Agent versions.
 
-Điều quan trọng là mỗi mũi tên có thể có lỗi riêng:
+Importantly, each arrow can fail independently:
 
-- Workload chưa tạo traffic trong khoảng đang xem.
-- Kernel hoặc nền tảng không hỗ trợ cơ chế cần dùng.
-- Module chưa được bật hoặc probe nạp thất bại.
-- Thành phần Agent không đọc được dữ liệu từ system-probe.
-- Metadata không nhận diện được endpoint.
-- Dữ liệu không tới đúng Datadog site.
-- Truy vấn cuối cùng lọc sai phạm vi.
+- The workload has not generated traffic during the inspected interval.
+- The kernel or platform does not support the required mechanism.
+- The module is not enabled or the probe failed to load.
+- The Agent component cannot read data from `system-probe`.
+- Metadata failed to identify the endpoint.
+- Data is not reaching the right Datadog site.
+- The final query filters the wrong scope.
 
-Một trạng thái tổng thể của Agent không tự chứng minh mọi bước đã thành công.
+An overall healthy Agent status does not by itself prove every step succeeded.
 
-### 2.1. Tách phần cần quyền sâu khỏi các phần khác
+### 2.1. Separating elevated-privilege components from others
 
-Theo mô hình mặc định Datadog mô tả, Agent Linux thường chạy bằng user `dd-agent`, còn system-probe chạy bằng root. Trên Windows, system-probe dùng LOCAL_SYSTEM. Các thành phần có vai trò và quyền khác nhau; không mặc định phải đổi toàn bộ Agent sang tài khoản có quyền cao hơn để giải quyết một lỗi module. [Agent Data Security](https://docs.datadoghq.com/data_security/agent/).
+According to the default model Datadog describes, the Linux Agent typically runs as user `dd-agent`, while `system-probe` runs as `root`. On Windows, `system-probe` uses `LOCAL_SYSTEM`. Components have different roles and privileges; do not default to switching the entire Agent to a higher-privileged account to resolve a single module failure. [Agent Data Security](https://docs.datadoghq.com/data_security/agent/).
 
-Khi triển khai bằng container, xác nhận cách tách thành phần của chart hoặc manifest thực tế. Không suy ra một container có quyền phù hợp sẽ tự cấp quyền cho container khác.
+When deploying via containers, verify how the actual chart or manifest separates components. Do not assume that granting privileges to one container automatically grants them to another.
 
-## 3. Cùng system-probe không có nghĩa cùng điều kiện hỗ trợ
+## 3. Sharing system-probe does not mean sharing support requirements
 
-Các tính năng có thể dùng thành phần quan sát hệ thống nhưng có yêu cầu khác nhau:
+Features may share the system observation component yet carry different requirements:
 
-| Khả năng | Câu hỏi cần xác nhận |
+| Capability | Question to verify |
 |---|---|
-| Cloud Network Monitoring, CNM | Có thu được kết nối và dữ liệu mạng theo nền tảng không? |
-| Universal Service Monitoring, USM | Runtime, protocol và phương án thu có được hỗ trợ không? |
-| TCP Queue Length | Có điều kiện riêng cho check và phần eBPF của nó không? |
-| Các tính năng security | Cơ chế và quyền của sản phẩm đó là gì? |
-| Network Path | Có active tests hoặc cấu hình khác cần xem xét không? |
+| Cloud Network Monitoring, CNM | Are connections and network data collected on this platform? |
+| Universal Service Monitoring, USM | Are the runtime, protocol, and collection method supported? |
+| TCP Queue Length | Are there separate requirements for the check and its eBPF portion? |
+| Security features | What are the mechanism and permissions for that product? |
+| Network Path | Are there active tests or other configs to consider? |
 
-USM có trang yêu cầu riêng về Agent, nền tảng, giao thức và giới hạn. Vì vậy, việc CNM chạy không phải bằng chứng mọi khả năng USM cũng chạy trên cùng môi trường. [Universal Service Monitoring Setup](https://docs.datadoghq.com/universal_service_monitoring/setup/).
+USM has its own requirements page covering Agent, platform, protocols, and limits. Therefore, CNM running is not proof that all USM capabilities run in the same environment. [Universal Service Monitoring Setup](https://docs.datadoghq.com/universal_service_monitoring/setup/).
 
-Bản khai nên ghi chính xác:
+Declarations should be recorded precisely:
 
 ```text
-Mục tiêu đợt này:
-  Cloud Network Monitoring cho nhóm workload thử nghiệm
+Current scope goal:
+  Cloud Network Monitoring for test workload group
 
-Không suy diễn:
-  CNM hoạt động → mọi module system-probe đều hoạt động
+Do not extrapolate:
+  CNM works -> all system-probe modules work
 ```
 
-Đây là cách giữ phạm vi nghiệm thu. Nếu sau đó bật thêm một module, đánh giá điều kiện và kết quả của module đó riêng.
+This keeps validation scoped. If you later enable another module, evaluate that module's prerequisites and results separately.
 
-### 3.1. eBPF không thay thế mọi tín hiệu ứng dụng
+### 3.1. eBPF does not replace all application signals
 
-Dữ liệu kết nối mạng có thể cho thấy endpoint, lưu lượng hoặc các thông tin được hỗ trợ, nhưng không tự thay thế toàn bộ APM traces.
+Network connection data can reveal endpoints, traffic volume, or supported attributes, yet it does not automatically replace full APM traces.
 
-Việc một dịch vụ gọi database không có nghĩa bạn đã có span cho mọi query, context của từng request hoặc thông báo lỗi bên trong ứng dụng.
+Knowing a service calls a database does not mean you have spans for every query, per-request context, or internal application error messages.
 
-Chọn tín hiệu theo câu hỏi:
+Choose signals by the question:
 
-- CNM để điều tra các giao tiếp và phụ thuộc quan sát được.
-- APM để đặt hoạt động trong hành trình request theo instrumentation.
-- Logs để đọc chi tiết lỗi.
-- Metrics để nhìn xu hướng và tài nguyên.
+- CNM to investigate observed communications and dependencies.
+- APM to place operations within a request journey via instrumentation.
+- Logs to read error details.
+- Metrics to view trends and resources.
 
-## 4. Bảng quyết định theo môi trường
+## 4. Environment decision matrix
 
-Tại mốc tra cứu, hướng dẫn CNM mô tả Linux dùng eBPF, với yêu cầu kernel tối thiểu và các ngoại lệ backport; Windows dùng network kernel driver và hỗ trợ host, không phải Windows containers; macOS không thuộc nền tảng CNM được hỗ trợ. [Cloud Network Monitoring Setup](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/setup/).
+At the reference date, CNM documentation describes Linux using eBPF, with minimum kernel requirements and backport exceptions; Windows using a network kernel driver and supporting hosts rather than Windows containers; and macOS not being a supported CNM platform. [Cloud Network Monitoring Setup](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/setup/).
 
-| Môi trường | Điểm bắt đầu kiểm tra |
+| Environment | Starting checkpoint |
 |---|---|
-| Linux host hoặc VM | Distribution, kernel thực đang chạy, Agent và module |
-| Linux container trên node tự quản | Kernel node, runtime, capabilities, mounts và profiles |
-| Kubernetes trên Linux nodes | Node image, chart/Operator, rendered pod và admission policy |
-| Windows host | OS/Agent được hỗ trợ, thành phần driver và dịch vụ |
-| Windows container | Không suy ra hỗ trợ CNM từ việc Windows host được hỗ trợ |
-| Managed/serverless | Tìm phương án được hỗ trợ riêng, không giả định có eBPF host access |
-| macOS development | Có thể chuẩn bị cấu hình, nhưng không dùng làm bằng chứng CNM Linux đã hoạt động |
+| Linux host or VM | Distribution, actual running kernel, Agent, and module |
+| Linux container on self-managed node | Node kernel, runtime, capabilities, mounts, and profiles |
+| Kubernetes on Linux nodes | Node image, chart/Operator, rendered pod, and admission policy |
+| Windows host | Supported OS/Agent, driver component, and services |
+| Windows container | Do not infer CNM support from Windows host support |
+| Managed/serverless | Look for platform-specific supported options; do not assume eBPF host access |
+| macOS development | Can prepare configurations, but do not use as proof Linux CNM works |
 
-### 4.1. Ghi cả sản phẩm và topology
+### 4.1. Record both product and topology
 
-Một kết quả “PASS trên Linux” chưa đủ chi tiết. Hãy ghi:
+A result saying "PASS on Linux" is not detailed enough. Record:
 
 ```text
-Sản phẩm/module:
+Product/module:
 Agent version:
 OS distribution:
-Kernel release và architecture:
+Kernel release and architecture:
 Host/VM/container/Kubernetes/managed:
-Runtime và node image:
-Chart/Operator version nếu có:
-Điểm đặt Agent:
-Workload và luồng mạng kiểm chứng:
+Runtime and node image:
+Chart/Operator version if applicable:
+Agent placement:
+Workload and verified network flow:
 ```
 
-Nếu nhóm nodes dùng nhiều image hoặc kernel khác nhau, coi đó là nhiều nhóm cần kiểm tra. Một node thành công không chứng minh cả cluster có cùng điều kiện.
+If node groups use different images or kernels, treat them as separate groups to check. One successful node does not prove the entire cluster shares the same conditions.
 
-## 5. Linux: kernel thực quan trọng hơn tên image ứng dụng
+## 5. Linux: actual kernel matters more than application image name
 
-### 5.1. Container dùng kernel của môi trường chạy
+### 5.1. Containers use the execution environment's kernel
 
-Một image có tên Ubuntu không tự quyết định kernel mà process đang sử dụng. Khi container chạy trên node, khả năng kernel liên quan tới node hoặc lớp thực thi mà nền tảng cung cấp.
+An image named Ubuntu does not dictate the kernel a process uses. When a container runs on a node, kernel capabilities depend on the node or execution layer provided by the platform.
 
-Vì vậy, trước khi sửa image Agent, cần biết kernel thực đang chạy ở đâu.
+Thus, before modifying the Agent image, find out which kernel is actually running and where.
 
-Các lệnh đọc trong môi trường Linux thông thường:
+Read commands in a standard Linux environment:
 
 ```bash
 uname -r
@@ -143,191 +143,191 @@ uname -m
 cat /etc/os-release
 ```
 
-Diễn giải:
+Interpretation:
 
-- `uname -r`: kernel release đang được nhìn từ môi trường.
-- `uname -m`: kiến trúc CPU.
-- `/etc/os-release`: user space distribution của nơi bạn đọc.
+- `uname -r`: kernel release seen from the environment.
+- `uname -m`: CPU architecture.
+- `/etc/os-release`: userspace distribution where the command ran.
 
-Trong container, file OS release có thể mô tả image, không phải node OS. Đối chiếu thêm inventory node của nền tảng.
+Inside a container, the OS release file may describe the container image, not the node OS. Cross-check against the platform's node inventory.
 
-### 5.2. Phiên bản kernel là chỉ dấu, không phải toàn bộ điều kiện
+### 5.2. Kernel version is an indicator, not the entire requirement
 
-Kernel mới thường có thêm khả năng, nhưng tên version không chứng minh mọi cấu hình, hook và quyền cần thiết đều sẵn sàng.
+Newer kernels generally add capabilities, yet a version string alone does not prove every required configuration, hook, and permission is ready.
 
-Các distribution có thể backport tính năng. Kernel tùy biến hoặc môi trường được quản lý cũng có thể khác với bản phổ biến.
+Distributions may backport features. Custom kernels or managed environments may also differ from common upstream builds.
 
-Một bản kiểm tra cần xét:
+A checklist should examine:
 
-1. OS/kernel có trong phạm vi hỗ trợ của tính năng không?
-2. Agent và artifact có phù hợp architecture không?
-3. Cơ chế loader của phiên bản đó có dữ liệu tương thích cần thiết không?
-4. Quyền và security profile có cho phép thao tác không?
-5. Probe có thực sự load và attach thành công không?
+1. Is the OS/kernel within the feature's support scope?
+2. Do the Agent and artifacts match the architecture?
+3. Does that version's loader mechanism have the required compatibility data?
+4. Do permissions and security profiles allow the operation?
+5. Did the probe actually load and attach successfully?
 
-Đừng nâng kernel chỉ vì thấy một lỗi permission. Cũng đừng cấp thêm quyền khi log cho thấy probe không tương thích.
+Do not upgrade a kernel simply because you saw a permission error. Nor should you grant broader privileges when logs show the probe is incompatible.
 
-## 6. Hiểu eBPF, BTF và các cách nạp probe
+## 6. Understanding eBPF, BTF, and probe loading methods
 
-### 6.1. eBPF cần một chuỗi bước thực tế
+### 6.1. eBPF requires a real sequence of steps
 
-Ở mức khái niệm:
+Conceptually:
 
 ```text
-Chuẩn bị chương trình
-  → tạo tài nguyên cần thiết
-  → kernel kiểm tra và nạp
-  → gắn vào điểm quan sát
-  → nhận sự kiện hoặc dữ liệu
-  → chuyển cho thành phần sử dụng
+Prepare program
+  -> create required resources
+  -> kernel verifies and loads
+  -> attach to observation point
+  -> receive events or data
+  -> pass to consuming component
 ```
 
-Thư viện libbpf mô tả các giai đoạn như open, load và attach; nạp thành công chưa đồng nghĩa chương trình đã được gắn và đang quan sát hoạt động mong muốn. [Linux Kernel: libbpf Overview](https://docs.kernel.org/bpf/libbpf/libbpf_overview.html).
+The `libbpf` library describes stages such as open, load, and attach; loading successfully does not equate to the program being attached and observing the intended activity. [Linux Kernel: libbpf Overview](https://docs.kernel.org/bpf/libbpf/libbpf_overview.html).
 
-Vì thế, một log chỉ nói “bắt đầu system-probe” chưa phải bằng chứng đã thu mạng.
+Therefore, a log line merely saying "starting system-probe" is not proof of network collection.
 
-### 6.2. BTF và CO-RE giải quyết vấn đề tương thích nào?
+### 6.2. Which compatibility problem do BTF and CO-RE solve?
 
-BTF là metadata về kiểu và những thông tin liên quan BPF. CO-RE là cơ chế giúp chương trình BPF đã biên dịch thích ứng với các kernel khác nhau trong phạm vi hỗ trợ.
+BTF provides type metadata and related BPF information. CO-RE is a mechanism enabling compiled BPF programs to adapt across different kernels within a supported range.
 
-Chúng không phải credential và không thay thế quyền nạp/attach probe. [Linux Kernel: BTF](https://docs.kernel.org/bpf/btf.html), [libbpf và CO-RE](https://docs.kernel.org/bpf/libbpf/libbpf_overview.html).
+They are not credentials and do not replace permissions to load/attach probes. [Linux Kernel: BTF](https://docs.kernel.org/bpf/btf.html), [libbpf and CO-RE](https://docs.kernel.org/bpf/libbpf/libbpf_overview.html).
 
-Một kiểm tra đọc đơn giản trên Linux có thể là:
+A simple read check on Linux can be:
 
 ```bash
 ls -l /sys/kernel/btf/vmlinux
 ```
 
-Nếu file có, bạn mới xác nhận một dữ kiện của môi trường. Điều đó không chứng minh toàn bộ tính năng đã hoạt động.
+If the file exists, you have only confirmed one environmental fact. It does not prove the full feature is working.
 
-Nếu file không có, cũng chưa được kết luận “mọi eBPF đều không chạy”. Phải xem loader và những đường tương thích mà Agent/module đó hỗ trợ.
+If the file is absent, you also cannot conclude "all eBPF will not run." You must inspect the loader and compatibility paths supported by that Agent/module.
 
-### 6.3. Kernel headers không phải yêu cầu giống nhau cho mọi module
+### 6.3. Kernel headers are not identical requirements across modules
 
-Một số đường biên dịch tại runtime cần headers khớp kernel đang chạy. Một số đường khác dùng artifact hoặc thông tin tương thích theo cơ chế riêng.
+Some runtime compilation paths require headers matching the running kernel. Other paths use prebuilt artifacts or compatibility info through separate mechanisms.
 
-Ví dụ, tài liệu TCP Queue Length nêu phần eBPF biên dịch tại runtime cần kernel headers thích hợp. Không suy ra yêu cầu này áp dụng nguyên vẹn cho mọi tính năng system-probe. [TCP Queue Length](https://docs.datadoghq.com/integrations/tcp-queue-length/).
+For example, TCP Queue Length documentation notes its runtime-compiled eBPF portion needs appropriate kernel headers. Do not assume this requirement applies identically to every `system-probe` feature. [TCP Queue Length](https://docs.datadoghq.com/integrations/tcp-queue-length/).
 
-Khi gặp lỗi, phân loại:
+When errors occur, classify them:
 
-| Dấu hiệu trong log | Hướng kiểm tra |
+| Sign in logs | Investigation direction |
 |---|---|
-| Thiếu headers hoặc dữ liệu biên dịch | Cơ chế loader, package và đường mount tương ứng |
-| Không đọc được dữ liệu kiểu | BTF hoặc nguồn metadata mà phiên bản đó dùng |
-| Verifier hoặc attach lỗi | Tương thích chương trình, hook và kernel |
-| Permission denied | Quyền, capabilities hoặc policy |
-| Thành phần khởi động nhưng không có traffic | Module, điểm quan sát và hoạt động thực tế |
+| Missing headers or compilation data | Loader mechanism, packages, and corresponding mount paths |
+| Cannot read type data | BTF or metadata source used by that version |
+| Verifier or attach failure | Program, hook, and kernel compatibility |
+| Permission denied | Privileges, capabilities, or policy |
+| Component starts but no traffic appears | Module, observation point, and actual activity |
 
-Không cài toàn bộ bộ công cụ phát triển trên mọi host chỉ vì một môi trường từng thiếu headers. Trước hết xác định module và đường nạp đang được sử dụng.
+Do not install full development toolchains on every host just because one environment once lacked headers. First identify the module and loading path being used.
 
-## 7. Quyền Linux có nhiều lớp
+## 7. Linux privileges have multiple layers
 
-### 7.1. User và capabilities
+### 7.1. Users and capabilities
 
-Một user có UID 0 bên trong container không nhất thiết có mọi khả năng quản trị trên host. Capabilities và môi trường runtime tiếp tục giới hạn những thao tác có thể thực hiện.
+A user with UID 0 inside a container does not necessarily hold all administrative capabilities on the host. Capabilities and runtime environments further restrict allowed operations.
 
-Ngược lại, việc thêm một capability không làm mọi chính sách khác tự biến mất.
+Conversely, adding one capability does not make all other policies disappear.
 
-Những nhóm quyền cần xem trong artifact chính thức gồm:
+Permission groups to inspect in official artifacts include:
 
-| Nhóm thao tác | Điều cần xác nhận |
+| Operation group | What to verify |
 |---|---|
-| Nạp và gắn chương trình quan sát | Quyền cần thiết theo kernel và module |
-| Đọc ngữ cảnh process | Phạm vi PID, proc và quyền đọc |
-| Truy cập metadata container | Runtime integration và mounts tương ứng |
-| Làm việc với tài nguyên mạng | Quyền network theo hướng dẫn |
-| Tạo socket hoặc file trạng thái | User, ownership và volume |
-| Tài nguyên kernel/module | Những giới hạn và đường dẫn mà deployment cần |
+| Load and attach observation programs | Privileges needed per kernel and module |
+| Read process context | PID scope, proc, and read permissions |
+| Access container metadata | Runtime integration and corresponding mounts |
+| Work with network resources | Network permissions per documentation |
+| Create sockets or state files | User, ownership, and volumes |
+| Kernel/module resources | Limits and paths required by the deployment |
 
-Đây là nhóm yêu cầu để đọc cấu hình, không phải danh sách capabilities đủ dùng cho mọi trường hợp.
+This is a checklist for reading configurations, not a sufficient capability list for every case.
 
-### 7.2. Không sao chép một capability đơn lẻ thành công thức chung
+### 7.2. Do not copy a single capability into a universal recipe
 
-Bạn có thể thấy các tên như `SYS_ADMIN`, `NET_ADMIN`, `SYS_PTRACE` hoặc các capabilities liên quan BPF trong những hướng dẫn khác nhau.
+You may encounter names like `SYS_ADMIN`, `NET_ADMIN`, `SYS_PTRACE`, or BPF-related capabilities across different guides.
 
-Cách dùng đúng là đối chiếu artifact cho:
+The right approach is checking official artifacts for:
 
-- Sản phẩm đang bật.
-- Phiên bản Agent.
-- Kernel và OS.
-- Kiểu deployment.
-- Các module cùng được chọn.
+- Enabled product.
+- Agent version.
+- Kernel and OS.
+- Deployment model.
+- Co-selected modules.
 
-Không kết luận rằng “chỉ cần CAP_BPF” hoặc “cứ privileged là đúng” từ một ví dụ thuộc tính năng khác.
+Do not conclude "only `CAP_BPF` is needed" or "just use `privileged`" from an example belonging to another feature.
 
-Nếu muốn thu hẹp quyền so với cấu hình đã được hỗ trợ, cần kiểm chứng đầy đủ phạm vi chức năng sau thay đổi. Việc container vẫn Running chưa chứng minh mọi probe cần thiết còn hoạt động.
+If narrowing privileges relative to the supported config, verify full functional coverage after the change. A container staying `Running` does not prove all required probes still work.
 
-### 7.3. Seccomp, AppArmor và SELinux là các lớp khác nhau
+### 7.3. Seccomp, AppArmor, and SELinux are distinct layers
 
-| Lớp | Câu hỏi |
+| Layer | Question |
 |---|---|
-| Seccomp | System calls cần dùng có bị lọc không? |
-| AppArmor | Profile có cho phép truy cập tài nguyên/thao tác cần thiết không? |
-| SELinux | Domain, label và policy có cho phép không? |
-| Filesystem permissions | Process có đọc/ghi đúng file hoặc socket không? |
-| Capabilities | Process có khả năng OS cần dùng không? |
+| Seccomp | Are required system calls being filtered? |
+| AppArmor | Does the profile allow access to required resources/operations? |
+| SELinux | Do domain, labels, and policy permit it? |
+| Filesystem permissions | Can the process read/write the right files or sockets? |
+| Capabilities | Does the process hold the required OS capabilities? |
 
-Trong Kubernetes, privileged mode có thể vô hiệu hóa hoặc vượt qua nhiều giới hạn của các lớp trên và cấp capabilities rộng. Vì vậy, nó thay đổi nhiều hơn một lỗi cụ thể; không nên dùng thay cho việc xác định nguyên nhân. [Kubernetes: Linux Kernel Security Constraints](https://kubernetes.io/docs/concepts/security/linux-kernel-security-constraints/).
+In Kubernetes, `privileged` mode can disable or bypass many constraints of the layers above and grant broad capabilities. Thus, it changes far more than a specific error; do not use it in place of identifying the root cause. [Kubernetes: Linux Kernel Security Constraints](https://kubernetes.io/docs/concepts/security/linux-kernel-security-constraints/).
 
-Khi profile chính thức cho một phương án yêu cầu cấu hình đặc biệt, ghi rõ nó tác động vào container nào và vì sao. Không áp dụng cùng thay đổi cho tất cả application pods.
+When an official profile for an approach requires special settings, note which container it affects and why. Do not apply the same change to all application pods.
 
-## 8. Mounts và namespaces: quyền có nhưng nhìn sai nơi vẫn thiếu dữ liệu
+## 8. Mounts and namespaces: having permission yet looking in the wrong place still misses data
 
-Trong container, hai câu hỏi phải đi cùng nhau:
+In containers, two questions must go together:
 
-1. Process có được phép đọc không?
-2. Process đang nhìn thấy tài nguyên nào?
+1. Is the process permitted to read?
+2. Which resources is the process actually seeing?
 
-Một mount `/proc` của container không tự đồng nghĩa nhìn được toàn bộ process của host theo cách module cần.
+A container's `/proc` mount does not automatically expose all host processes in the way the module needs.
 
-Bảng kiểm artifact:
+Artifact checklist:
 
-| Thành phần | Điều cần xem |
+| Component | What to check |
 |---|---|
-| Proc/process view | Đường đọc và PID namespace có phù hợp không? |
-| Cgroups | Có metadata đúng node và phiên bản cgroup không? |
-| Tracefs/debugfs | Đường mount có tồn tại và đúng với node OS không? |
-| Runtime socket | Có cần cho metadata và được mount đúng không? |
-| Socket nội bộ system-probe | Các thành phần liên quan có cùng đường truy cập không? |
-| Auth hoặc trạng thái dùng chung | Volume và quyền file có nhất quán không? |
+| Proc/process view | Are the read path and PID namespace suitable? |
+| Cgroups | Is there metadata matching the node and cgroup version? |
+| Tracefs/debugfs | Does the mount path exist and match the node OS? |
+| Runtime socket | Is it needed for metadata and mounted properly? |
+| Internal `system-probe` socket | Do related components share the same access path? |
+| Shared auth or state | Are volumes and file permissions consistent? |
 
-Không tạo một host directory rỗng chỉ để container start rồi coi yêu cầu đã được đáp ứng. Một đường dẫn có tên đúng nhưng không có filesystem hay nội dung cần thiết vẫn không giải quyết việc quan sát.
+Do not create an empty host directory just so a container starts and consider the requirement satisfied. A path with the right name yet lacking the needed filesystem or content still fails observation.
 
-### 8.1. Read-only mount không tự biến mọi thao tác qua socket thành read-only
+### 8.1. Read-only mount does not make socket operations read-only
 
-Khi đọc một cấu hình có runtime socket, phân biệt quyền trên filesystem với API mà socket cung cấp.
+When inspecting a config with a runtime socket, distinguish filesystem permissions from the API exposed by the socket.
 
-Một nhãn `:ro` trên bind mount không phải bằng chứng rằng mọi API gọi qua socket chỉ có khả năng đọc. Cần hiểu tài nguyên đã được đưa vào container và hạn chế theo kiến trúc được hỗ trợ.
+A `:ro` label on a bind mount is not proof that every API call over that socket is read-only. Understand what resources are exposed into the container and restrict per supported architecture.
 
-Mục đích của kiểm tra này là mô tả đúng quyền triển khai, không thêm mounts chỉ vì một ví dụ khác có chúng.
+The purpose of this check is accurately describing deployment privileges, not adding mounts merely because another example has them.
 
-### 8.2. Immutable node OS có thể dùng bố cục khác
+### 8.2. Immutable node OSes may use different layouts
 
-Ví dụ, tài liệu Datadog cho Talos mô tả host paths không tồn tại, tracefs ở đường riêng và runtime compilation không được hỗ trợ. Chart/Operator phù hợp xử lý nhiều khác biệt này; một mount từ ví dụ Linux thông thường có thể khiến Agent không khởi động hoặc probe không attach. [Datadog: Kubernetes Distributions](https://docs.datadoghq.com/containers/kubernetes/distributions/#Talos).
+For example, Datadog documentation for Talos notes host paths do not exist, `tracefs` resides at a separate path, and runtime compilation is unsupported. Appropriate charts/Operators handle many of these differences; a mount copied from a standard Linux example can stop the Agent from starting or prevent probes from attaching. [Datadog: Kubernetes Distributions](https://docs.datadoghq.com/containers/kubernetes/distributions/#Talos).
 
-Bài học là phải ghi node image/distribution vào bản khai. Tên “Kubernetes” chưa đủ để chọn mounts.
+The takeaway is to record node image/distribution in the manifest declaration. The name "Kubernetes" alone is not enough to pick mounts.
 
-Không sao chép toàn bộ các thay đổi riêng của Talos sang Ubuntu, COS hoặc Bottlerocket. Mỗi nhánh có hướng dẫn tương ứng.
+Do not copy Talos-specific changes onto Ubuntu, COS, or Bottlerocket. Each distribution has its own guidance.
 
-## 9. Kubernetes: tách RBAC khỏi quyền trên node
+## 9. Kubernetes: separate RBAC from node-level privileges
 
-Kubernetes RBAC quyết định quyền đối với API resources. Nó không tự cấp quyền Linux để nạp eBPF.
+Kubernetes RBAC governs permissions against API resources. It does not grant Linux privileges to load eBPF.
 
-Ngược lại, một container có OS capabilities chưa chắc đọc được metadata qua Kubernetes API nếu service account không có quyền thích hợp.
+Conversely, a container with OS capabilities may still fail to read metadata via the Kubernetes API if its service account lacks appropriate permissions.
 
-| Loại quyền | Ví dụ tác động |
+| Permission type | Example effect |
 |---|---|
-| Kubernetes RBAC | Đọc metadata pods/nodes theo role |
-| Pod admission policy | Pod có được tạo với security context/mounts đó không? |
-| Container security context | User, capabilities và profiles khi process chạy |
-| Node OS policy | SELinux, AppArmor hoặc môi trường kernel thực tế |
-| Filesystem/mounts | Những tài nguyên nhìn thấy từ container |
+| Kubernetes RBAC | Reading pod/node metadata per role |
+| Pod admission policy | Is the pod allowed to be created with that security context/mounts? |
+| Container security context | User, capabilities, and profiles when the process runs |
+| Node OS policy | SELinux, AppArmor, or actual kernel environment |
+| Filesystem/mounts | Resources visible from inside the container |
 
-Một lỗi `Forbidden` từ API và một lỗi permission khi attach probe cần hai hướng kiểm tra khác nhau.
+An API `Forbidden` error and a permission error when attaching a probe require two different troubleshooting directions.
 
-### 9.1. Feature flag không phải toàn bộ manifest
+### 9.1. Feature flag is not the whole manifest
 
-Với Helm, cấu hình CNM có dạng:
+With Helm, CNM config takes the form:
 
 ```yaml
 datadog:
@@ -335,7 +335,7 @@ datadog:
     enabled: true
 ```
 
-Với Datadog Operator, feature tương ứng có thể được chọn trong phần:
+With the Datadog Operator, the corresponding feature can be selected under:
 
 ```yaml
 spec:
@@ -344,81 +344,81 @@ spec:
       enabled: true
 ```
 
-Đây là các đoạn cấu hình theo hai phương án triển khai khác nhau, không phải hai file cùng cần áp dụng. Phải đối chiếu phiên bản chart/CRD và hoàn thiện cấu hình chung của deployment.
+These are configuration snippets for two different deployment methods, not two files to apply together. Check the chart/CRD version and complete the overall deployment configuration.
 
-Tên `npm` trong cấu hình có thể được giữ vì lịch sử tên sản phẩm, trong khi tài liệu giao diện gọi là CNM. Đọc đúng schema thay vì tự đổi tên field theo tên marketing.
+The name `npm` in configs may be retained for historical product-naming reasons while UI docs refer to CNM. Read the actual schema rather than renaming fields after marketing names.
 
-### 9.2. Kiểm tra artifact thực sự được triển khai
+### 9.2. Inspect the actual deployed artifacts
 
-Trước rollout, xem rendered resources của công cụ đang dùng:
+Before rollout, examine the rendered resources from your tool:
 
-- Container system-probe có được sinh ra không?
-- Module có được bật trong đúng cấu hình không?
-- Capabilities và profiles nằm ở đúng cấp/container không?
-- Volumes và mounts có cùng tên, đúng đường không?
-- Service account và RBAC có phù hợp không?
-- Node selector/tolerations có đưa Agent đến đúng node group không?
-- Resource requests/limits có cho thành phần quan sát đủ chạy không?
+- Is the `system-probe` container generated?
+- Is the module enabled in the right configuration?
+- Are capabilities and profiles placed at the right level/container?
+- Do volumes and mounts share matching names and paths?
+- Are the service account and RBAC appropriate?
+- Do node selectors/tolerations schedule the Agent onto the target node group?
+- Do resource requests/limits allow the observation component to run?
 
-Sau rollout, đọc pod thực tế. Admission hoặc cơ chế mutation có thể tạo kết quả khác file values ban đầu.
+After rollout, read the live pod. Admission or mutation webhooks can yield a result differing from the initial values file.
 
-### 9.3. Pod Running khác module hoạt động
+### 9.3. Pod Running differs from module working
 
-Một pod Running hoặc Ready có thể chỉ phản ánh điều kiện liveness/readiness đã cấu hình.
+A `Running` or `Ready` pod may only reflect configured liveness/readiness probes.
 
-Để nghiệm thu CNM, cần thêm log/status cho module và dữ liệu luồng kiểm chứng. Không dùng trạng thái pod làm bước cuối cùng.
+To validate CNM, you need module logs/status and verified flow data. Do not treat pod status as the final step.
 
-Pod Security Standards có thể hạn chế hostPath, capabilities và cấu hình đặc quyền. Nếu deployment bị từ chối, đọc policy và phạm vi ảnh hưởng thay vì sửa quyền Kubernetes API của application service account. [Kubernetes Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/).
+Pod Security Standards can restrict `hostPath`, capabilities, and privileged settings. If deployment is rejected, inspect the policy and affected scope instead of editing Kubernetes API RBAC of application service accounts. [Kubernetes Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/).
 
-Nếu cần một cấu hình đặc biệt cho hạ tầng quan sát, thiết kế phạm vi phù hợp deployment đó. Không thay đổi mọi namespace workload chỉ để một Agent được admission.
+If special settings are needed for observability infrastructure, scope them appropriately to that deployment. Do not alter every workload namespace just to get one Agent admitted.
 
-## 10. Windows: driver và service theo cơ chế riêng
+## 10. Windows: drivers and services follow a separate mechanism
 
-Windows CNM dùng driver mạng được hỗ trợ; không áp dụng kernel headers, BTF hoặc Linux capabilities như thể đây là Linux.
+Windows CNM uses a supported network driver; do not apply Linux kernel headers, BTF, or capabilities as though it were Linux.
 
-Một bản khai Windows cần:
+A Windows declaration needs:
 
 ```text
 Windows edition/version/build:
-Agent version và architecture:
-Cách cài:
-Thành phần driver được chọn:
-Trạng thái dịch vụ:
-File cấu hình đang được dùng:
-Policy có thể ảnh hưởng driver:
-Luồng traffic kiểm chứng:
+Agent version and architecture:
+Installation method:
+Selected driver component:
+Service status:
+Active configuration file:
+Policies that may affect drivers:
+Verified traffic flow:
 ```
 
-Theo hướng dẫn CNM, phải cài Agent với thành phần network driver phù hợp và bật module. Các tùy chọn installer cũ có thể đã deprecated; lấy lệnh từ luồng cài đặt đúng phiên bản thay vì tái sử dụng một chuỗi MSI nhiều năm trước. [CNM Setup cho Windows](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/setup/#setup).
+Per CNM documentation, install the Agent with the appropriate network driver component and enable the module. Old installer flags may be deprecated; pull commands from the version-matching installation flow rather than reusing an MSI string from years ago. [CNM Setup for Windows](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/setup/#setup).
 
-### 10.1. Phần cấu hình bật module
+### 10.1. Module-enabling configuration snippet
 
-Trong phương án host Agent, nội dung module có dạng:
+In a host Agent setup, module content looks like:
 
 ```yaml
 network_config:
   enabled: true
 ```
 
-Vị trí cấu hình thông thường trên Windows là:
+The typical config location on Windows is:
 
 ```text
 C:\ProgramData\Datadog\system-probe.yaml
 ```
 
-Trên Linux host thông thường, file tương ứng thường ở:
+On a standard Linux host, the corresponding file is typically at:
 
 ```text
 /etc/datadog-agent/system-probe.yaml
 ```
 
-Đây là file/cấu hình module, không phải nội dung thay thế toàn bộ `datadog.yaml`.
+This is a module file/snippet, not a replacement for the entire `datadog.yaml`.
 
-Giữ các phần cấu hình khác đang cần trong cùng file. Đừng ghi đè một file có modules khác bằng ví dụ hai dòng.
+Preserve other needed settings in the same file. Do not overwrite a file containing other modules with a two-line example.
 
-### 10.2. Các lệnh đọc để lập inventory
+### 10.2. Read commands for building an inventory
 
-Ví dụ PowerShell:
+PowerShell example:
 
 ```powershell
 Get-CimInstance Win32_OperatingSystem |
@@ -433,148 +433,154 @@ Get-CimInstance Win32_SystemDriver |
     Select-Object Name, DisplayName, State, StartMode
 ```
 
-Danh sách tìm theo display name là bước inventory, không phải bộ kiểm tra đầy đủ mọi driver. Nếu không có kết quả, đối chiếu tên component từ installer và log thực tế trước khi kết luận.
+Searching by display name is an inventory step, not an exhaustive check of all drivers. If nothing returns, check component names from the installer and actual logs before concluding.
 
-Datadog có hướng dẫn cài và vận hành Windows riêng. Cài đặt, service account và đường binary có thể khác khi chọn vị trí tùy chỉnh. [Datadog Agent trên Windows](https://docs.datadoghq.com/agent/supported_platforms/windows/).
+Datadog provides dedicated Windows installation and operations guides. Settings, service accounts, and binary paths may differ when custom locations are chosen. [Datadog Agent on Windows](https://docs.datadoghq.com/agent/supported_platforms/windows/).
 
-### 10.3. Khi service chạy nhưng không có dữ liệu
+### 10.3. When the service runs yet no data arrives
 
-Kiểm tra lần lượt:
+Check in order:
 
-1. Đúng component driver đã được cài chưa?
-2. Driver có được load theo trạng thái và logs không?
-3. Module thực sự được bật trong cấu hình có hiệu lực chưa?
-4. Có lỗi quyền, policy hoặc tương thích OS/Agent không?
-5. Có traffic biết trước sau khi module sẵn sàng không?
-6. Đường Agent tới Datadog có hoạt động không?
-7. Query trong giao diện có lọc đúng host và thời gian không?
+1. Was the right driver component installed?
+2. Is the driver loaded according to status and logs?
+3. Is the module actually enabled in the effective configuration?
+4. Are there permission, policy, or OS/Agent compatibility errors?
+5. Was there known traffic after the module became ready?
+6. Is the Agent-to-Datadog path working?
+7. Does the UI query filter the right host and time range?
 
-Không tắt cơ chế kiểm soát driver của toàn máy chỉ từ một triệu chứng chung. Xác định thông báo lỗi và phương án cài đặt được hỗ trợ.
+Do not disable system-wide driver enforcement controls from a generic symptom. Identify the error message and supported installation method.
 
-## 11. SELinux, AppArmor và cập nhật OS
+## 11. SELinux, AppArmor, and OS updates
 
-Trên một hệ thống có mandatory access control, quyền user hoặc capabilities chưa phải toàn bộ kết quả.
+On systems with mandatory access control, user privileges or capabilities are not the whole story.
 
-Khi thấy permission denied, ghi:
+When seeing permission denied, record:
 
-- Thao tác bị từ chối.
-- Process/container liên quan.
-- Tài nguyên hoặc hook đang truy cập.
-- Profile/domain đang áp dụng.
-- Thời điểm bắt đầu lỗi.
-- Thay đổi OS/Agent gần nhất.
+- Denied operation.
+- Related process/container.
+- Resource or hook being accessed.
+- Active profile/domain.
+- When the error began.
+- Most recent OS/Agent change.
 
-Một thay đổi label sau nâng cấp OS có thể khác với thiếu capability. Đổi capability không nhất thiết giải quyết được label sai.
+A label change after an OS upgrade differs from a missing capability. Changing capabilities will not necessarily fix a wrong label.
 
-### 11.1. Tránh suy luận từ một host đã tắt policy
+### 11.1. Avoid extrapolating from a host with policies disabled
 
-Nếu môi trường thử đang chạy với policy khác production, ghi điều đó vào kết quả. “PASS ở thử nghiệm” chưa chứng minh deployment sẽ hoạt động trong môi trường enforcing.
+If a test environment runs with policies differing from production, note that in the results. "PASS in test" does not prove the deployment works under enforcing mode.
 
-Cách kiểm tra có giá trị hơn:
+A more valuable verification method:
 
-1. Chuẩn bị node/host thử có policy đại diện.
-2. Dùng artifact đúng phiên bản.
-3. Ghi log denial nếu có.
-4. Điều chỉnh đúng thành phần theo hướng dẫn và quy trình quản lý policy.
-5. Kiểm tra lại module cùng luồng traffic.
+1. Prepare a test node/host with a representative policy.
+2. Use version-matched artifacts.
+3. Capture denial logs if any occur.
+4. Adjust the specific component per guidance and policy management workflow.
+5. Re-test the module with a traffic flow.
 
-Không dùng “tắt SELinux/AppArmor” làm tiêu chí hoàn thành bài.
+Do not use "turn off SELinux/AppArmor" as a completion criterion.
 
-### 11.2. Nâng kernel hoặc Agent là một thay đổi cần kiểm chứng lại
+### 11.2. Upgrading kernel or Agent requires re-verification
 
-Sau nâng cấp, kiểm tra không chỉ version:
+After an upgrade, check more than just version numbers:
 
-- Module nạp lại thành công.
-- Probe attach thành công theo bằng chứng sẵn có.
-- Luồng traffic mẫu có dữ liệu mới.
-- Metadata/tag mapping còn đúng.
-- Resource overhead không thay đổi ngoài kỳ vọng.
-- Các node nhóm khác nhau không bị bỏ sót.
+- Module reloads cleanly.
+- Probe attaches cleanly per available evidence.
+- Sample traffic flow produces fresh data.
+- Metadata/tag mapping remains accurate.
+- Resource overhead stays within expectations.
+- Distinct node groups are not overlooked.
 
-Một lần reboot có thể thay kernel thực đang chạy, trong khi trước đó package mới đã được cài nhưng chưa có hiệu lực.
+A reboot can switch the actually running kernel, whereas previously the new package was installed without taking effect yet.
 
-## 12. Môi trường được quản lý: chọn nhánh hỗ trợ riêng
+## 12. Managed environments: choose a dedicated supported path
 
-Không phải nền tảng mang nhãn Linux/container đều cho quyền quan sát node.
+Not every platform labeled Linux/container grants node-level observation privileges.
 
-Ví dụ ECS Fargate có đường CNM riêng được mô tả với chế độ eBPF-less và trạng thái Preview tại mốc tra cứu. Đây không phải cấu hình eBPF host thông thường. [CNM trên ECS Fargate](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/setup/#setup).
+For example, ECS Fargate has a dedicated CNM path described with an `eBPF-less` mode and Preview status at the reference date. That is not a standard host eBPF configuration. [CNM on ECS Fargate](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/setup/#setup).
 
-Điều cần quyết định:
+Decisions to make:
 
-| Câu hỏi | Kết quả thiết kế |
+| Question | Design outcome |
 |---|---|
-| Có thể triển khai collector trên node không? | Chọn đường host/node nếu được hỗ trợ |
-| Chỉ có quyền trong task hoặc workload? | Xem phương án riêng cho nền tảng |
-| Tính năng đang Preview? | Ghi điều kiện tham gia và giới hạn kiểm chứng |
-| Không có phương án phù hợp? | Chọn các tín hiệu khác và ghi khoảng trống |
+| Can a collector be deployed on the node? | Choose host/node path if supported |
+| Only have privileges inside task or workload? | Check platform-specific option |
+| Feature in Preview? | Record enrollment prerequisites and validation limits |
+| No suitable option? | Choose other signals and document the gap |
 
-Đừng biến tên một option “eBPF-less” của sản phẩm A thành bảo đảm sản phẩm B chạy được. Cơ chế thay thế có thể khác phạm vi và dữ liệu.
+Do not turn an "eBPF-less" option name in product A into a guarantee that product B can run. Alternative mechanisms may differ in scope and data.
 
-Tương tự, khả năng một integration cloud lấy metrics không tạo ra quyền kernel trong workload. Hai đường cần được đánh giá độc lập.
+Similarly, a cloud integration pulling metrics does not create kernel access inside workloads. Both paths must be evaluated independently.
 
-### 12.1. Phương án bổ sung khi không có quyền kernel
+### 12.1. Supplementary options without kernel privileges
 
-Tùy mục tiêu, có thể xem xét:
+Depending on goals, consider:
 
-- Cloud metrics của dịch vụ.
-- APM instrumentation được runtime hỗ trợ.
-- Logs ứng dụng hoặc proxy.
-- Flow logs do nền tảng cung cấp.
-- Kiểm tra network path được hỗ trợ.
+- Cloud metrics for the service.
+- Runtime-supported APM instrumentation.
+- Application or proxy logs.
+- Platform-provided flow logs.
+- Supported network path checks.
 
-Mỗi tín hiệu có giới hạn riêng. Ghi rõ câu hỏi nào trả lời được và câu hỏi nào chưa đủ dữ liệu, thay vì coi đây là những nguồn thay thế hoàn toàn tương đương.
+Each signal has its own limits. Document which questions it answers and which lack sufficient data, rather than treating these as fully equivalent replacements.
 
-## 13. Phân biệt lỗi thu cục bộ và lỗi gửi đi
+## 13. Separating local collection errors from egress delivery errors
 
-Một quy trình phân lớp:
+A layered flow:
 
 ```text
-Deployment được chấp nhận?
-  ↓
-system-probe khởi động?
-  ↓
-module được bật?
-  ↓
-probe/driver thu được dữ liệu?
-  ↓
-thành phần Agent đọc được?
-  ↓
-dữ liệu gửi đến đúng site?
-  ↓
-giao diện có scope đúng?
+Deployment admitted?
+  |
+  v
+system-probe started?
+  |
+  v
+module enabled?
+  |
+  v
+probe/driver collecting data?
+  |
+  v
+Agent component reading it?
+  |
+  v
+data sent to the right site?
+  |
+  v
+UI using the right scope?
 ```
 
-### 13.1. Lỗi socket nội bộ khác lỗi kết nối Internet
+### 13.1. Internal socket errors differ from Internet connectivity errors
 
-Nếu Agent không truy cập được socket system-probe, cần xem đường socket, mount, ownership và thành phần đang chạy.
+If the Agent cannot access the `system-probe` socket, inspect the socket path, mounts, ownership, and running components.
 
-Mở thêm egress ra Internet không giải quyết một socket path sai.
+Opening broader Internet egress will not fix a wrong socket path.
 
-Ngược lại, khi dữ liệu đã thu cục bộ nhưng không gửi được, thay đổi eBPF capabilities thường không phải bước phù hợp.
+Conversely, when data is collected locally yet fails to ship, changing eBPF capabilities is usually not the right step.
 
-### 13.2. API key không phải quyền kernel
+### 13.2. An API key is not a kernel privilege
 
-Datadog API key phục vụ xác thực ở đường dữ liệu cần nó. API key đúng không cấp `system-probe` quyền nạp chương trình trên Linux.
+The Datadog API key authenticates on the data pipeline that requires it. A valid API key does not grant `system-probe` privileges to load programs on Linux.
 
-Tương tự, root trên host không tự bảo đảm credential hoặc site đích đúng.
+Similarly, host root does not guarantee valid credentials or the right destination site.
 
-Ghi riêng trong bản thiết kế:
+Track separately in design notes:
 
-- Quyền và cấu hình thu cục bộ.
-- Credential và kết nối tới Datadog.
-- Quyền người dùng để xem dữ liệu trong giao diện.
+- Local collection privileges and configuration.
+- Credentials and connectivity to Datadog.
+- User permissions to view data in the UI.
 
-### 13.3. Egress theo sản phẩm và site
+### 13.3. Egress by product and site
 
-Datadog mô tả traffic Agent chủ động đi ra tới các đích theo sản phẩm/site. CNM và các khả năng khác có đường gửi tương ứng; không mặc định một lần kiểm tra HTTPS tới một domain bất kỳ đã nghiệm thu mọi intake. [Agent Network Traffic](https://docs.datadoghq.com/agent/configuration/network/).
+Datadog documents outbound Agent traffic to destinations by product/site. CNM and other capabilities have corresponding shipping endpoints; do not assume one HTTPS check to an arbitrary domain validates every intake. [Agent Network Traffic](https://docs.datadoghq.com/agent/configuration/network/).
 
-Xác định proxy, DNS và firewall ở đường thực tế của Agent. Không yêu cầu mở inbound tới system-probe từ Internet để giải quyết việc Agent gửi dữ liệu.
+Identify proxies, DNS, and firewalls on the Agent's actual path. Do not ask to open inbound access from the Internet to `system-probe` to solve Agent data shipping.
 
-## 14. Thu bằng chứng ở đúng môi trường
+## 14. Gathering evidence in the right environment
 
-### 14.1. Linux host có systemd
+### 14.1. Linux host with systemd
 
-Ví dụ lệnh đọc:
+Example read commands:
 
 ```bash
 sudo datadog-agent status
@@ -584,13 +590,13 @@ sudo systemctl status datadog-agent-sysprobe
 sudo journalctl -u datadog-agent-sysprobe   --since "15 minutes ago" --no-pager
 ```
 
-Các tên service và binary phải được đối chiếu với cách cài hiện tại. Trong container hoặc OS không dùng systemd, dùng lệnh/status phù hợp deployment thay vì kết luận lỗi chỉ vì unit này không tồn tại.
+Service and binary names must be verified against the current installation method. In containers or OSes without `systemd`, use deployment-appropriate commands/status rather than concluding an error simply because this unit does not exist.
 
-Datadog có tài liệu lệnh Agent theo nền tảng. [Agent Commands](https://docs.datadoghq.com/agent/configuration/agent-commands/).
+Datadog documents Agent commands by platform. [Agent Commands](https://docs.datadoghq.com/agent/configuration/agent-commands/).
 
 ### 14.2. Kubernetes
 
-Các lệnh đọc minh họa:
+Illustrative read commands:
 
 ```bash
 kubectl get pods -n observability -o wide
@@ -600,191 +606,191 @@ kubectl describe pod AGENT_POD -n observability
 kubectl logs AGENT_POD -n observability -c system-probe --since=15m
 ```
 
-Thay namespace, pod và container bằng tên thực tế. Một chart có thể tách containers khác ví dụ.
+Replace namespace, pod, and container with actual names. A chart may split containers differently from the example.
 
-Khi pod không được tạo, xem events và lỗi admission trước. Khi container đang restart, xem cả trạng thái kết thúc và log instance trước nếu còn khả dụng.
+When a pod is not created, check events and admission errors first. When a container is restarting, check both termination status and previous instance logs if still available.
 
-### 14.3. Logs trên host
+### 14.3. Host logs
 
-Datadog liệt kê `system-probe.log` cùng các logs Agent khác. Thư mục thông thường là `/var/log/datadog/` trên Linux và `C:\ProgramData\Datadog\logs` trên Windows. [Agent Log Files](https://docs.datadoghq.com/agent/configuration/agent-log-files/).
+Datadog lists `system-probe.log` alongside other Agent logs. Default directories are `/var/log/datadog/` on Linux and `C:\ProgramData\Datadog\logs` on Windows. [Agent Log Files](https://docs.datadoghq.com/agent/configuration/agent-log-files/).
 
-Khi chia sẻ bằng chứng, chọn đoạn lỗi và thời gian liên quan. Không cần đính kèm toàn bộ cấu hình có secret chỉ để chứng minh module đang chạy.
+When sharing evidence, excerpt relevant errors and timestamps. There is no need to attach full configurations containing secrets just to prove a module is running.
 
-### 14.4. Kết quả status cần được đọc theo module
+### 14.4. Status output must be read per module
 
-Một dòng “Agent running” là dữ kiện về process/service. Cần tìm thêm trạng thái hoặc lỗi của khả năng đang nghiệm thu.
+A line saying "Agent running" is a fact about the process/service. Look further for the status or errors of the capability under validation.
 
-Nếu log nói module bị tắt, xử lý cấu hình. Nếu log nói attach thất bại, xử lý lớp probe. Nếu module đã thu nhưng UI trống, tiếp tục kiểm tra đường gửi và truy vấn.
+If logs state the module is disabled, troubleshoot config. If logs state attach failed, troubleshoot the probe layer. If the module is collecting yet the UI is blank, continue checking shipping and queries.
 
-Không nhảy ngay tới “không hỗ trợ kernel” khi chưa biết lỗi ở bước nào.
+Do not jump immediately to "kernel unsupported" before knowing which step failed.
 
-## 15. Nghiệm thu bằng một luồng mạng biết trước
+## 15. Validating with a known network flow
 
-### 15.1. Chọn luồng thử có danh tính rõ
+### 15.1. Choose a test flow with clear identity
 
-Ví dụ:
+Example:
 
 ```text
-Nguồn:
+Source:
   workload checkout-staging-A
 
-Đích:
-  dịch vụ nội bộ test-api-B
+Destination:
+  internal service test-api-B
 
-Hoạt động:
-  một request đọc kiểm chứng
+Operation:
+  one verification read request
 
-Thời gian:
-  ghi mốc bắt đầu và kết thúc
+Time:
+  record start and end timestamps
 
-Kỳ vọng:
-  thấy giao tiếp đúng nguồn/đích theo khả năng CNM
+Expectation:
+  observe exact source/destination communication per CNM capability
 ```
 
-Nên có hai endpoints bạn có thể xác nhận. Không dùng một lượt traffic không biết từ process nào làm bằng chứng duy nhất.
+You should have two endpoints you can verify. Do not use a traffic burst from an unknown process as sole proof.
 
-Không yêu cầu phát tải lớn. Mục tiêu đầu tiên là chứng minh đường quan sát với hoạt động biết trước.
+Heavy load generation is unnecessary. The first objective is proving the observation pipeline with a known activity.
 
-### 15.2. Tách ba mức thành công
+### 15.2. Separate three levels of success
 
-| Mức | Bằng chứng |
+| Level | Evidence |
 |---|---|
-| Thành phần chạy | Service/container khởi động ổn định |
-| Thu cục bộ hoạt động | Module không có lỗi quan trọng và có dữ liệu phù hợp |
-| Dữ liệu sử dụng được | Datadog nhận đúng luồng, thời gian và ngữ cảnh |
+| Component running | Service/container starts stably |
+| Local collection working | Module has no critical errors and produces appropriate data |
+| Usable data | Datadog receives the right flow, time, and context |
 
-Nếu chỉ đạt mức đầu, ghi đúng là “khởi động thành công”, không ghi “CNM hoạt động đầy đủ”.
+If only the first level is achieved, record accurately as "started successfully," not "CNM fully operational."
 
-### 15.3. Metadata và collection là hai phần khác nhau
+### 15.3. Metadata and collection are two separate parts
 
-Có thể nhìn thấy một IP/port nhưng chưa gắn được service mong muốn. Đây có thể là vấn đề nhận diện hoặc metadata, không đồng nghĩa không thu kết nối.
+An IP/port may be visible without yet mapping to the desired service. This can be an identification or metadata issue, not a failure to collect connections.
 
-Ngược lại, thấy tên service trong catalog không chứng minh luồng thử đã được CNM quan sát.
+Conversely, seeing a service name in the catalog does not prove the test flow was observed by CNM.
 
-Trong biên bản, ghi:
+In the report, record:
 
-- Điều thực sự quan sát được.
-- Điều mong muốn nhưng chưa có.
-- Lớp cần điều tra tiếp.
-- Giới hạn do điểm đặt collector hoặc nền tảng.
+- What was actually observed.
+- What was expected yet missing.
+- Which layer needs further investigation.
+- Limits due to collector placement or platform.
 
-### 15.4. Kiểm tra sau scale hoặc đổi node
+### 15.4. Re-check after scaling or node changes
 
-Một workload mới có thể được đặt trên node khác kernel hoặc khác cấu hình Agent. Lặp lại một luồng kiểm chứng ở nhóm node mới.
+A new workload may be scheduled onto a node with a different kernel or Agent config. Repeat a verification flow on the new node group.
 
-Đây là lý do cần inventory theo node group thay vì một kết quả PASS duy nhất cho toàn cluster.
+This is why an inventory per node group is needed instead of a single cluster-wide PASS result.
 
-## 16. Bảng chẩn đoán nhanh
+## 16. Quick diagnosis table
 
-| Triệu chứng | Lớp cần kiểm tra trước |
+| Symptom | First layer to inspect |
 |---|---|
-| Pod bị từ chối | Admission, security context và policy của namespace/deployment |
-| Container không khởi động | Image/architecture, mounts, command và filesystem |
-| Agent chạy nhưng module bị tắt | Cấu hình có hiệu lực, feature flag và đúng file |
-| Permission denied khi thao tác kernel | Capabilities, user và kernel security policy |
-| Thiếu headers/BTF hoặc load lỗi | Đường loader và dữ liệu tương thích của module |
-| Driver Windows không hoạt động | Component cài đặt, OS/Agent, driver/service và policy |
-| Thu cục bộ có nhưng UI không có | Đường gửi, site, credential và bộ lọc thời gian |
-| Có IP nhưng thiếu service name | Metadata và cách nhận diện endpoint |
-| Một số nodes có dữ liệu | Kernel/node image, deployment coverage và phiên bản |
-| Sau nâng cấp mất dữ liệu | Kernel thực, artifact, labels/profiles và module logs |
-| Logs và host metrics vẫn tốt | Chưa loại trừ lỗi riêng của system-probe |
-| Không thấy traffic trong mẫu thử | Xác nhận workload có hoạt động tại điểm quan sát |
+| Pod rejected | Admission, security context, and namespace/deployment policy |
+| Container fails to start | Image/architecture, mounts, command, and filesystem |
+| Agent running yet module disabled | Effective configuration, feature flags, and correct file |
+| Permission denied on kernel operation | Capabilities, user, and kernel security policy |
+| Missing headers/BTF or load error | Loader path and module compatibility data |
+| Windows driver not working | Installed component, OS/Agent, driver/service, and policy |
+| Local collection works yet UI blank | Shipping path, site, credentials, and time filter |
+| IP shown without service name | Metadata and endpoint identification method |
+| Only some nodes report data | Kernel/node image, deployment coverage, and version |
+| Data lost after upgrade | Actual kernel, artifacts, labels/profiles, and module logs |
+| Logs and host metrics still fine | Has not ruled out `system-probe`-specific error |
+| No traffic visible in test sample | Verify workload activity occurred at the observation point |
 
-Thay đổi một lớp theo giả thuyết có bằng chứng. Nếu cùng lúc nâng Agent, đổi kernel, thêm privileged và sửa tags, bạn sẽ khó biết điều gì tạo ra kết quả.
+Change one layer at a time based on an evidence-backed hypothesis. If you upgrade the Agent, change the kernel, add `privileged`, and edit tags simultaneously, it becomes hard to tell what produced the result.
 
-## 17. Tình huống: node Agent khỏe nhưng network view trống
+## 17. Scenario: node Agents healthy yet network view empty
 
-Giả sử Kubernetes cluster có hai nhóm nodes:
+Suppose a Kubernetes cluster has two node groups:
 
-- Nhóm A dùng image Linux thông thường.
-- Nhóm B dùng một immutable OS với bố cục filesystem khác.
+- Group A uses a standard Linux image.
+- Group B uses an immutable OS with a different filesystem layout.
 
-Sau rollout, Agent pods đều có trạng thái khỏe theo health checks. Network view chỉ có dữ liệu từ nhóm A.
+After rollout, all Agent pods report healthy under health checks. The network view only shows data from Group A.
 
-### Điều tra
+### Investigation
 
-1. Nhóm giữ một luồng test trên mỗi node group.
-2. Kiểm tra module status và log system-probe.
-3. Thấy nhóm B không attach được phần quan sát cần thiết.
-4. Đối chiếu mounts với node OS.
-5. Chọn cấu hình provider và phiên bản công cụ được hỗ trợ.
-6. Kiểm tra rendered resources rồi rollout trong phạm vi thử.
-7. Lặp lại luồng test trên cả hai nhóm.
+1. The team runs a test flow on each node group.
+2. Checks module status and `system-probe` logs.
+3. Sees Group B cannot attach the required observation component.
+4. Compares mounts against the node OS.
+5. Selects the supported provider configuration and tool version.
+6. Reviews rendered resources, then rolls out within a test scope.
+7. Repeats the test flow on both groups.
 
-Kết luận không phải “Kubernetes không hỗ trợ eBPF”. Nó cụ thể hơn: deployment ban đầu chưa đáp ứng điều kiện của node group B.
+The conclusion is not "Kubernetes does not support eBPF." It is more specific: the initial deployment did not yet satisfy node Group B's requirements.
 
-### Kết quả cần giữ
+### Findings to retain
 
-| Mục | Nội dung |
+| Item | Content |
 |---|---|
-| Phạm vi | Node group A và B |
-| Điều kiện khác biệt | OS/kernel và filesystem |
-| Bằng chứng lỗi | Module log và đường mount liên quan |
-| Thay đổi | Artifact/provider configuration đúng phạm vi |
-| Xác minh | Luồng test có dữ liệu trên từng nhóm |
-| Giới hạn | Các module khác chưa được nghiệm thu |
+| Scope | Node groups A and B |
+| Differing condition | OS/kernel and filesystem |
+| Error evidence | Module logs and related mount paths |
+| Change | Appropriately scoped artifact/provider configuration |
+| Verification | Test flow produces data on each group |
+| Limitation | Other modules not yet validated |
 
-Giữ kết quả đó để lần đổi node image sau có thể chạy lại cùng phép kiểm tra.
+Keep that record so the next node image change can re-run the same verification.
 
-## 18. Bài thực hành và tiêu chí hoàn thành
+## 18. Practice exercise and completion criteria
 
-### Nhiệm vụ
+### Task
 
-Chọn một môi trường Linux hoặc Windows được phép quan sát.
+Select an observable Linux or Windows environment.
 
-1. Ghi tính năng/module cần bật.
-2. Lập inventory OS, kernel hoặc Windows build, architecture và Agent.
-3. Xác định deployment host/container/Kubernetes/managed.
-4. Đối chiếu hướng dẫn hỗ trợ đúng phiên bản.
-5. Liệt kê quyền, policy và mounts cần thiết cho phương án đã chọn.
-6. Phân biệt OS privileges, Kubernetes RBAC và credential Datadog.
-7. Kiểm tra artifact hoặc cấu hình có hiệu lực.
-8. Đọc status/logs của module.
-9. Tạo một luồng mạng đọc kiểm chứng phù hợp.
-10. Đối chiếu dữ liệu tại Datadog.
-11. Kiểm tra một nhóm node hoặc instance khác nếu môi trường có nhiều nhóm.
-12. Ghi giới hạn và bước tiếp theo.
+1. Record the feature/module to enable.
+2. Inventory OS, kernel or Windows build, architecture, and Agent.
+3. Identify host/container/Kubernetes/managed deployment model.
+4. Check version-matching support documentation.
+5. List permissions, policies, and mounts required for the chosen approach.
+6. Distinguish OS privileges, Kubernetes RBAC, and Datadog credentials.
+7. Inspect effective artifacts or configurations.
+8. Read module status/logs.
+9. Generate an appropriate verification read flow.
+10. Reconcile data in Datadog.
+11. Check another node group or instance if the environment has multiple groups.
+12. Document limitations and next steps.
 
-Nếu không có quyền triển khai, hoàn thành inventory và bản thiết kế. Đánh dấu “chưa kiểm chứng” cho những bước chưa có bằng chứng thực tế.
+If you lack deployment permissions, complete the inventory and design plan. Mark steps lacking actual evidence as "unverified."
 
-### Mẫu biên bản
+### Report template
 
 ```text
-Mục tiêu sản phẩm/module:
-Môi trường và phạm vi:
+Target product/module:
+Environment and scope:
 Agent/chart/Operator:
-OS và kernel hoặc Windows build:
+OS and kernel or Windows build:
 Architecture:
 Runtime/node image:
-Cơ chế thu:
+Collection mechanism:
 User/service account:
-Capabilities hoặc driver:
+Capabilities or driver:
 Seccomp/AppArmor/SELinux:
-Mounts và namespaces:
-RBAC nếu có:
-Đường truyền nội bộ:
+Mounts and namespaces:
+RBAC if applicable:
+Internal IPC path:
 Site/egress:
-Trạng thái module:
-Luồng traffic kiểm chứng:
-Kết quả tại Datadog:
-Chi tiết metadata còn thiếu:
-Giới hạn:
-Chủ sở hữu:
-Điều kiện cần chạy lại kiểm tra:
+Module status:
+Verified traffic flow:
+Datadog result:
+Missing metadata details:
+Limitations:
+Owner:
+Conditions requiring re-verification:
 ```
 
-### Tiêu chí hoàn thành
+### Completion criteria
 
-Bài thực hành đạt yêu cầu khi:
+The exercise meets requirements when you:
 
-- Ghi được một cấu hình môi trường cụ thể thay vì chỉ ghi “Linux”.
-- Không lấy trạng thái Agent khỏe làm bằng chứng duy nhất.
-- Không áp dụng yêu cầu eBPF Linux sang Windows driver.
-- Phân biệt capabilities với RBAC và với API key.
-- Biết file, module và container nào thực sự có hiệu lực.
-- Xác định lỗi theo lớp thay vì mở rộng mọi quyền.
-- Có một luồng mạng được kiểm chứng từ hoạt động nguồn tới dữ liệu sử dụng.
-- Ghi đúng phần chưa được hỗ trợ hoặc chưa được nghiệm thu.
+- Document a concrete environment config instead of merely writing "Linux."
+- Do not use healthy Agent status as sole proof.
+- Do not apply Linux eBPF requirements to Windows drivers.
+- Distinguish capabilities from RBAC and from API keys.
+- Know which files, modules, and containers are actually in effect.
+- Isolate errors by layer rather than broadening all privileges.
+- Have a verified network flow from source activity to usable data.
+- Accurately record unsupported or unvalidated portions.
 
-Kết quả là một đường quan sát mạng có điều kiện rõ ràng: biết nơi collector chạy, cơ chế nó dùng, quyền và tài nguyên cần thiết, cùng bằng chứng rằng dữ liệu cần cho vận hành thực sự đã đến.
+The result is a network observation pipeline with explicit prerequisites: knowing where the collector runs, which mechanism it uses, what permissions and resources it requires, along with proof that operationally needed data actually arrived.

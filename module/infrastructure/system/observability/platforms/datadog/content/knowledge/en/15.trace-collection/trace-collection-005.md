@@ -1,85 +1,85 @@
-# Truyền context qua HTTP và W3C Trace Context
+# Propagating Context Over HTTP and W3C Trace Context
 
-Hai dịch vụ đều có traces nhưng một request xuất hiện thành hai cây riêng. HTTP vẫn trả thành công, logs của hai bên vẫn có, nhưng người điều tra không đi được từ thao tác gọi phụ thuộc sang thao tác xử lý bên nhận. Một khả năng cần kiểm tra là context đã không được truyền hoặc được diễn giải không tương thích.
+Two services both emit traces, yet a single request appears as two separate trees. HTTP still returns success and logs exist on both sides, but an investigator cannot navigate from the dependency call operation to the receiving handler operation. One possibility to check is that context was not propagated or was interpreted incompatibly.
 
-Context propagation giúp bên nhận biết quan hệ với công việc phía gửi. Qua HTTP, thông tin đó thường nằm trong các header theo những format được hai bên hỗ trợ. **W3C Trace Context** chuẩn hóa các header `traceparent` và `tracestate` để các hệ thống tương thích trao đổi ngữ cảnh tracing.
+Context propagation tells the receiver how the work relates to the sender's work. Over HTTP, that information typically rides in headers using formats supported by both sides. **W3C Trace Context** standardizes the `traceparent` and `tracestate` headers so compatible systems can exchange tracing context.
 
-Bài học giải thích cấu trúc, vòng đời inject/extract và cách kiểm chứng trong Datadog APM. Các ID trong bài là giá trị giả để học; không dùng chúng làm ID cố định cho mọi request.
+This lesson explains the structure, the inject/extract lifecycle, and how to verify it in Datadog APM. The IDs in this lesson are synthetic values for learning; do not use them as hardcoded IDs for every request.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt trace context với service tags, request ID và thông tin xác thực.
-- Đọc các phần của `traceparent` phiên bản 00.
-- Giải thích vai trò của `tracestate` cùng giới hạn của sampled flag.
-- Mô tả quan hệ giữa span HTTP client và span HTTP server.
-- Tìm ranh giới mất context ở tracer, async, proxy hoặc cấu hình format.
-- Nhận diện điều kiện cross-origin khi truyền từ trình duyệt.
-- Kiểm chứng một request qua nhiều dịch vụ mà không tự sửa ID.
+- Distinguish trace context from service tags, request IDs, and authentication info.
+- Read the fields of `traceparent` version 00.
+- Explain the role of `tracestate` and the limits of the sampled flag.
+- Describe the relationship between an HTTP client span and an HTTP server span.
+- Locate context-loss boundaries in tracers, async code, proxies, or format settings.
+- Identify cross-origin conditions when propagating from a browser.
+- Verify a request across multiple services without manually altering IDs.
 
-Bạn nên hiểu trace gồm nhiều span, instrumentation tạo dữ liệu còn Agent hoặc bộ thu nhận chuyển tiếp. Không cần thay header của request production để làm bài tập.
+You should understand that a trace consists of multiple spans, instrumentation creates the data, and an Agent or receiver forwards it. You do not need to modify headers on production requests for these exercises.
 
-## 2. Context là gì trong một lần xử lý?
+## 2. What Is Context in a Single Execution?
 
-Trace context chứa thông tin cho phép định danh và nối quan hệ tracing theo cơ chế hỗ trợ. Nó không phải toàn bộ trạng thái nghiệp vụ của request.
+Trace context carries information enabling tracing identity and relationship linking via supported mechanisms. It is not the entire business state of the request.
 
-| Thông tin | Mục đích | Không thay thế được |
+| Information | Purpose | Cannot Replace |
 | --- | --- | --- |
-| Trace ID | Nhận diện trace | Danh tính người dùng hoặc quyền truy cập |
-| Span ID | Nhận diện một thao tác trong trace | Tên service hoặc route |
-| Quan hệ parent | Nối thao tác hiện tại với thao tác trước | Suy luận nguyên nhân chỉ từ thời gian |
-| Trace flags và state | Truyền những trạng thái tracing theo format | Quyền bắt buộc giữ mọi span |
-| `env`, `service`, `version` | Mô tả nguồn cùng phiên bản | Context của một lần xử lý cụ thể |
-| Request ID của ứng dụng | Mã tham chiếu theo hợp đồng ứng dụng | W3C context nếu chưa có cơ chế chuyển đổi rõ |
+| Trace ID | Identifies the trace | User identity or access permissions |
+| Span ID | Identifies an operation in the trace | Service name or route |
+| Parent relationship | Links current operation to prior operation | Inferring causality from timing alone |
+| Trace flags and state | Carries tracing state per format | Mandatory permission to retain every span |
+| `env`, `service`, `version` | Describes source and release | Context of one specific execution |
+| Application Request ID | Reference code per application contract | W3C context without explicit conversion |
 
-Cùng `service` và timestamp gần nhau giúp khoanh vùng nhưng không tự tạo quan hệ trace. Cùng request ID trong logs cũng không có nghĩa hai tracer đã dùng cùng trace context.
+Matching `service` and nearby timestamps help narrow scope, yet do not automatically create a trace relationship. Matching request IDs in logs also do not mean two tracers used the same trace context.
 
-## 3. Từ span phía gửi tới span phía nhận
+## 3. From Sender Span to Receiver Span
 
-Một cấu trúc minh họa:
+An illustrative structure:
 
 ```text
 Trace T
-└─ checkout-api: nhận POST /orders
-   └─ checkout-api: HTTP client gọi payment-api
-      └─ payment-api: HTTP server nhận request
-         └─ payment-api: xử lý thanh toán
+└─ checkout-api: receive POST /orders
+   └─ checkout-api: HTTP client calls payment-api
+      └─ payment-api: HTTP server receives request
+         └─ payment-api: process payment
 ```
 
-Khi instrumentation tạo HTTP client span, context được inject vào request cần phản ánh span gửi tương ứng. HTTP server phía nhận extract context và tạo span server mới có quan hệ phù hợp.
+When instrumentation creates an HTTP client span, the injected context on the request should reflect that outgoing span. The receiving HTTP server extracts the context and creates a new server span with the appropriate relationship.
 
 ```mermaid
 sequenceDiagram
     participant A as checkout-api
     participant C as HTTP client instrumentation
-    participant P as Proxy / gateway nếu có
+    participant P as Proxy / gateway if present
     participant B as payment-api instrumentation
-    A->>C: Gọi phụ thuộc trong context hiện tại
-    C->>C: Tạo client span và inject context
+    A->>C: Call dependency in current context
+    C->>C: Create client span and inject context
     C->>P: HTTP request + trace headers
-    P->>B: Chuyển tiếp theo chính sách
-    B->>B: Extract remote context, tạo server span
+    P->>B: Forward per policy
+    B->>B: Extract remote context, create server span
     B-->>A: HTTP response
 ```
 
-### Giữ trace ID, tạo span ID mới
+### Keep trace ID, generate a new span ID
 
-Trong mô hình cùng trace, các thao tác liên quan chia sẻ trace ID. Mỗi span mới có span ID riêng. Server span không dùng lại chính span ID của client như thể hai bên là cùng một thao tác.
+In a single-trace model, related operations share a trace ID. Each new span gets its own span ID. The server span does not reuse the client's span ID as if both sides were the same operation.
 
-`parent-id` trong header là tham chiếu tới span phía gửi được propagate, không phải một giá trị bất biến đại diện root span của toàn trace.
+`parent-id` in the header references the propagated sender span, not an immutable value representing the root span of the entire trace.
 
-Nếu có instrumentation proxy hoặc gateway tạo span riêng, quan hệ và header phía sau có thể phản ánh một chặng mới. Cần kiểm tra topology thực tế.
+If an instrumented proxy or gateway creates its own span, downstream relationships and headers may reflect that intermediate hop. Check the actual topology.
 
-## 4. Cấu trúc traceparent phiên bản 00
+## 4. Structure of traceparent Version 00
 
-Một header giả hợp lệ về hình dạng:
+A syntactically valid synthetic header:
 
 ```http
 traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 ```
 
-Tách thành:
+Split into parts:
 
 ```text
 00
@@ -91,116 +91,116 @@ Tách thành:
 01
 ```
 
-| Phần | Độ dài trong phiên bản 00 | Vai trò |
+| Part | Length in Version 00 | Role |
 | --- | --- | --- |
-| `version` | 2 ký tự hex | Phiên bản format |
-| `trace-id` | 32 ký tự hex | ID trace 16 byte |
-| `parent-id` | 16 ký tự hex | ID span phía gửi 8 byte |
-| `trace-flags` | 2 ký tự hex | Cờ tracing theo định nghĩa format |
+| `version` | 2 hex characters | Format version |
+| `trace-id` | 32 hex characters | 16-byte trace ID |
+| `parent-id` | 16 hex characters | 8-byte sender span ID |
+| `trace-flags` | 2 hex characters | Tracing flags per format definition |
 
-Giá trị header phiên bản 00 có tổng độ dài 55 ký tự theo cấu trúc trên. Tên header HTTP không phân biệt hoa thường; giá trị cần được xử lý theo quy tắc định dạng của chuẩn và propagator.
+A version 00 header value has a total length of 55 characters under this structure. HTTP header names are case-insensitive; values must follow the standard's and propagator's formatting rules.
 
-### Các điều kiện cần chú ý
+### Conditions to note
 
-Với phiên bản 00, các trường hex và dấu phân cách phải đúng cấu trúc; trace ID hoặc parent ID toàn số 0 không hợp lệ. Không dùng `ff` như một phiên bản hợp lệ.
+For version 00, hex fields and delimiters must match the structure; an all-zero trace ID or parent ID is invalid. Do not use `ff` as a valid version.
 
-Một propagator tương thích phải xử lý input hợp lệ và không hợp lệ theo quy tắc tương ứng. Với phiên bản chưa biết, không tự áp một bộ parser tự viết chỉ hiểu 00 rồi đoán phần còn lại.
+A compliant propagator must handle valid and invalid inputs per the corresponding rules. For unknown versions, do not apply a custom parser that only understands 00 and guesses the rest.
 
-Hãy để thư viện propagation được hỗ trợ làm nhiệm vụ parse, validate và tạo ID. Bảng trên phục vụ đọc cùng chẩn đoán, không yêu cầu tự viết implementation của chuẩn.
+Let supported propagation libraries handle parsing, validation, and ID generation. The table above is for reading and diagnostics, not an invitation to reimplement the standard yourself.
 
-## 5. Sampled flag không bảo đảm mọi dữ liệu sẽ xuất hiện
+## 5. The Sampled Flag Does Not Guarantee All Data Appears
 
-Trong ví dụ, `01` có bit sampled được đặt. Ví dụ `00` không đặt bit đó. Trạng thái này truyền một phần quyết định hoặc ý định sampling theo mô hình tracing.
+In the example, `01` has the sampled bit set. An example `00` leaves that bit unset. This flag carries part of a sampling decision or intent per the tracing model.
 
-Không suy ra:
+Do not conclude:
 
 ```text
 sampled = 1
-→ mọi span chắc chắn được index và giữ đủ ở mọi đích.
+→ every span is guaranteed to be indexed and fully kept at every destination.
 ```
 
-Dữ liệu còn phụ thuộc:
+Data availability still depends on:
 
-- Instrumentation có tạo span không.
-- Exporter, Agent và mạng có hoạt động không.
-- Các chính sách thu thập, xử lý hoặc giữ dữ liệu tiếp theo.
-- Thời gian lưu và quyền của người xem.
-- Cấu hình tương tác giữa những hệ tracing.
+- Whether instrumentation actually creates spans.
+- Whether exporters, Agents, and networks are functioning.
+- Downstream collection, processing, or retention policies.
+- Retention windows and viewer permissions.
+- Interoperability configuration between tracing systems.
 
-Tương tự, không đặt hoặc sửa cờ bằng tay để ép một hệ thống bên kia thu toàn bộ mà không hiểu chính sách. Header không phải một cơ chế cấp quyền tài nguyên.
+Similarly, do not manually set or alter the flag to force the other side to collect everything without understanding policy. Headers are not a resource-granting mechanism.
 
-Khi điều tra trace thiếu, sampled flag là một bằng chứng cần đọc, không phải lời giải duy nhất.
+When investigating missing traces, the sampled flag is one piece of evidence to read, not the sole explanation.
 
-## 6. tracestate bổ sung trạng thái riêng của hệ tracing
+## 6. tracestate Adds Tracing-System-Specific State
 
-`tracestate` mang các mục trạng thái theo vendor theo quy tắc của chuẩn. Một ví dụ hình dạng giả:
+`tracestate` carries vendor-specific state entries according to the standard's rules. A synthetic shape example:
 
 ```http
 tracestate: vendor1=opaque-value,vendor2=another-value
 ```
 
-Nội dung có thể phục vụ sự tương tác của các hệ tracing. Nó không phải nơi ứng dụng tùy ý ghi secret hoặc payload nghiệp vụ.
+Its contents support interoperability across tracing systems. It is not a place for applications to arbitrarily write secrets or business payloads.
 
-### Traceparent và tracestate có vai trò khác nhau
+### traceparent and tracestate play different roles
 
-- `traceparent` cung cấp cấu trúc nền tảng để nhận diện trace và span phía gửi.
-- `tracestate` bổ sung trạng thái theo những hệ tracing tham gia.
+- `traceparent` provides the foundational structure to identify the trace and sender span.
+- `tracestate` adds state from participating tracing systems.
 
-Giữ `traceparent` nhưng làm mất `tracestate` có thể vẫn để lại một phần quan hệ nền tảng trong một số trường hợp, nhưng không bảo đảm mọi ngữ nghĩa vendor hoặc sampling còn nguyên.
+Keeping `traceparent` while dropping `tracestate` may leave parts of the basic relationship intact in some cases, yet does not guarantee all vendor or sampling semantics remain intact.
 
-Không tự ghép hoặc sửa một entry Datadog bằng phỏng đoán. Dùng propagator của tracer phù hợp để quản lý state theo cơ chế tương thích.
+Do not assemble or edit a Datadog entry by guesswork. Use the appropriate tracer's propagator to manage state compatibly.
 
-Thứ tự, giới hạn và cú pháp entries có ý nghĩa. Proxy hoặc ứng dụng không nên coi đây là chuỗi tự do để nối vô hạn.
+Entry ordering, limits, and syntax matter. Proxies or applications should not treat it as an unbounded free-form string to append to indefinitely.
 
-## 7. Baggage là một cơ chế khác
+## 7. Baggage Is a Different Mechanism
 
-W3C Trace Context không định nghĩa `traceparent` như một túi thuộc tính nghiệp vụ tùy ý. Bạn có thể gặp header `baggage` trong một cơ chế propagation riêng được SDK hỗ trợ.
+W3C Trace Context does not define `traceparent` as a bag of arbitrary business attributes. You may encounter a `baggage` header in a separate SDK-supported propagation mechanism.
 
-Cần tách:
+Separate:
 
 ```text
 Trace context:
-Nối quan hệ tracing và truyền trạng thái tương ứng.
+Links tracing relationships and carries corresponding state.
 
 Baggage:
-Những cặp thông tin được propagate theo cơ chế riêng.
+Key-value pairs propagated via a separate mechanism.
 
 Span attributes:
-Thông tin được ghi trên một span.
+Information recorded on a single span.
 ```
 
-Gắn một attribute vào span không tự làm nó trở thành baggage. Có baggage cũng không tự chứng minh mọi giá trị được lưu thành attribute trong Datadog.
+Attaching an attribute to a span does not make it baggage. Having baggage also does not automatically prove every value is stored as an attribute in Datadog.
 
-Nếu dùng, chọn dữ liệu hữu hạn, được phép và cần thiết. Không truyền token, password, thông tin thanh toán hoặc dữ liệu cá nhân không cần thiết trong metadata qua nhiều dịch vụ.
+If used, choose bounded, authorized, and necessary data. Do not pass tokens, passwords, payment info, or unnecessary personal data in metadata across multiple services.
 
-Bài học này chỉ cần trace context để nối HTTP request; không yêu cầu bổ sung baggage.
+This lesson needs only trace context to connect HTTP requests; it does not require adding baggage.
 
-## 8. Inject và extract đúng lúc
+## 8. Injecting and Extracting at the Right Time
 
-### Phía gửi
+### Sender side
 
-Khi có một lời gọi HTTP đi ra:
+When an outbound HTTP call occurs:
 
-1. Xác định context của thao tác hiện tại.
-2. Tạo client span nếu đó là mô hình instrumentation.
-3. Inject context của thao tác gửi theo những format được cấu hình.
-4. Gửi HTTP request.
-5. Ghi kết quả và kết thúc client span theo vòng đời đúng.
+1. Determine the current operation's context.
+2. Create a client span if that is the instrumentation model.
+3. Inject the outgoing operation's context in configured formats.
+4. Send the HTTP request.
+5. Record the result and finish the client span per proper lifecycle.
 
-### Phía nhận
+### Receiver side
 
-Khi có request:
+When a request arrives:
 
-1. Đọc context từ những header được hỗ trợ và được phép chấp nhận.
-2. Validate theo propagator.
-3. Tạo server span cùng quan hệ phù hợp, hoặc tạo root mới theo trường hợp.
-4. Kích hoạt context trong phạm vi xử lý.
-5. Kết thúc cùng đóng scope đúng khi công việc hoàn tất.
+1. Read context from supported and accepted headers.
+2. Validate using the propagator.
+3. Create a server span with the proper relationship, or start a new root depending on the case.
+4. Activate context within the processing scope.
+5. End the span and close the scope properly when work finishes.
 
-Một mã giả thể hiện ý định:
+Pseudocode illustrating intent:
 
 ```text
-# Mã giả, không phải API cụ thể.
+# Pseudocode, not a specific API.
 remoteContext = propagator.extract(request.headers)
 serverSpan = tracer.startServerSpan(remoteContext)
 
@@ -214,38 +214,38 @@ with tracer.activate(serverSpan):
         serverSpan.end()
 ```
 
-API thật có thể quản lý một số phần tự động. Không thêm một server span thủ công ngoài instrumentation HTTP đang hoạt động chỉ để làm đúng hình mã giả.
+Real APIs may manage parts of this automatically. Do not add a manual server span on top of working HTTP instrumentation just to match the pseudocode shape.
 
-## 9. Tự động propagation và phần thủ công cần bổ sung
+## 9. Automatic Propagation and Where Manual Additions Are Needed
 
-Instrumentation của HTTP client/server được hỗ trợ có thể thực hiện inject/extract. Trong trường hợp đó, ưu tiên kiểm tra cấu hình và phiên bản trước khi tự gắn header.
+Supported HTTP client/server instrumentation can handle inject/extract automatically. In those cases, check configuration and versions before writing headers manually.
 
-Các trường hợp có thể cần bổ sung:
+Cases that may need manual additions:
 
-- Client HTTP tự viết hoặc thư viện chưa được hỗ trợ.
-- Một wrapper giữ hoặc tạo request theo cách integration chưa bao phủ.
-- Chuyển công việc qua thread hoặc future mà context chưa được nối.
-- Gateway có chính sách truyền hoặc tạo context riêng.
+- Custom HTTP clients or unsupported libraries.
+- Wrappers holding or building requests in ways integrations do not cover.
+- Passing work across threads or futures where context is not linked.
+- Gateways with custom policies for forwarding or starting context.
 
-Cần dùng API propagation được hỗ trợ, không copy nguyên một header từ request trước sang mọi request sau.
+Use supported propagation APIs; do not copy a header from an earlier request into all subsequent requests.
 
-### Khi tạo lại request object
+### When rebuilding request objects
 
-Một middleware có thể inject đúng header rồi một lớp khác dựng request mới và chỉ chép một tập header cho phép. Context bị mất ở lớp sau, dù tracer đầu tiên đã làm đúng.
+One middleware may inject the right headers, after which another layer constructs a new request object copying only an allowlisted set of headers. Context is lost at the later layer even though the first tracer did its job.
 
-Kiểm tra request tại ranh giới gửi thật và bên nhận, không chỉ một object trung gian trước khi những middleware khác xử lý.
+Inspect the request at the actual outbound wire boundary and at the receiver, not only an intermediate object before other middlewares run.
 
-### Async cần context cục bộ đúng trước inject
+### Async needs valid local context before inject
 
-Nếu lời gọi HTTP chạy trên thread khác mà context hiện tại đã mất, client có thể tạo một trace mới. Header vẫn hợp lệ nhưng không nối về request gốc.
+If the HTTP call executes on another thread where current context was lost, the client may start a new trace. The headers remain valid, yet fail to link back to the original request.
 
-Sửa truyền context trong ứng dụng theo cơ chế tracer trước khi kết luận proxy đã bỏ header.
+Fix in-process context passing via tracer mechanisms before concluding a proxy stripped the headers.
 
-## 10. Tương thích giữa Datadog và W3C
+## 10. Interoperability Between Datadog and W3C
 
-Một triển khai có thể dùng W3C `tracecontext`, những header Datadog hoặc nhiều format trong giai đoạn tương tác theo khả năng tracer.
+A deployment may use W3C `tracecontext`, Datadog headers, or multiple formats during migration/interoperability per tracer capabilities.
 
-Các header Datadog mà bạn có thể gặp gồm:
+Datadog headers you may encounter include:
 
 ```text
 x-datadog-trace-id
@@ -253,238 +253,238 @@ x-datadog-parent-id
 x-datadog-sampling-priority
 ```
 
-Chúng không có cùng biểu diễn wire như `traceparent`. Không tự chuyển một phần ID hex thành decimal rồi coi đã thực hiện đầy đủ mọi quy tắc tương tác, nhất là khi có ID dài và vendor state.
+They do not share the exact wire representation of `traceparent`. Do not manually convert part of a hex ID to decimal and assume you satisfied all interoperability rules, especially when long IDs and vendor state are involved.
 
-### Cần thống nhất hai phía
+### Both sides must align
 
-| Phía | Cần xác nhận |
+| Side | What to Confirm |
 | --- | --- |
-| Tracer gửi | Đang inject format nào theo cấu hình có hiệu lực? |
-| HTTP middleware/proxy | Header nào được giữ, đổi hoặc loại? |
-| Tracer nhận | Đang extract format nào và dùng ưu tiên gì? |
-| Mô hình nhiều format | Những context nhận cùng lúc có nhất quán không? |
+| Sending tracer | Which formats are injected under effective configuration? |
+| HTTP middleware/proxy | Which headers are preserved, rewritten, or stripped? |
+| Receiving tracer | Which formats are extracted and in what precedence order? |
+| Multi-format setup | Are simultaneously received contexts consistent? |
 
-Tên biến cấu hình cùng mặc định có thể khác theo ngôn ngữ và phiên bản. Không lấy cấu hình của một tracer rồi mặc định mọi runtime đều dùng cùng lựa chọn.
+Configuration variable names and defaults can vary by language and version. Do not take one tracer's configuration and assume every runtime uses the same choices.
 
-### Nhiều format không tự giải quyết mọi lỗi
+### Multiple formats do not fix every failure automatically
 
-Nếu hai bộ header mang context không nhất quán, bên nhận có thể ưu tiên một format hoặc xử lý theo cơ chế khác. Kết quả cần được kiểm tra trong đúng phiên bản.
+If two header sets carry inconsistent contexts, the receiver may prefer one format or behave differently. Behavior must be verified on the exact version.
 
-Khi chuyển đổi, có kế hoạch cho những dịch vụ cũ và mới, tạo một request lab rồi đối chiếu cây trace. Đừng tắt mọi format đang dùng trên production chỉ để thử một giả định chưa được xác nhận.
+When migrating, plan for old and new services, trigger a lab request, and cross-check the trace tree. Do not disable all existing production formats just to test an unverified assumption.
 
-## 11. Proxy và gateway phải được xem như một ranh giới
+## 11. Proxies and Gateways Must Be Treated as a Boundary
 
-Một proxy không instrument có thể cần chuyển tiếp những header theo chính sách. Một gateway có instrumentation có thể extract, tạo span riêng rồi inject context mới cho chặng tiếp theo.
+An uninstrumented proxy may need to forward headers per policy. An instrumented gateway may extract, create its own span, and then inject new context for the next hop.
 
-Cần hiểu gateway đang ở vai trò nào:
+Understand the gateway's role:
 
 ```text
-Chuyển header gần như nguyên vẹn theo chính sách?
-Hay tham gia tracing bằng một span riêng?
-Hay cố ý bắt đầu lại context ở ranh giới tin cậy?
+Forward headers largely intact per policy?
+Or participate in tracing with its own span?
+Or intentionally restart context at a trust boundary?
 ```
 
-Không kết luận header bị thay đổi là lỗi nếu gateway đang hợp lệ trở thành một chặng trong trace. Parent ID phía sau có thể khác trong khi trace ID vẫn giữ đúng.
+Do not assume modified headers are an error if the gateway legitimately becomes a hop in the trace. Downstream parent IDs may differ while the trace ID stays consistent.
 
-### Những cấu hình dễ làm mất context
+### Configurations that commonly break context
 
-- Allowlist header không có những header propagation cần dùng.
-- Middleware loại các header không nhận diện.
-- Request retry được dựng lại thiếu header.
-- Load balancer hoặc proxy có chính sách khác giữa những route.
-- Một gateway inject context riêng từ active span sai.
+- Header allowlists missing required propagation headers.
+- Middleware stripping unrecognized headers.
+- Retried requests rebuilt without original headers.
+- Load balancers or proxies with differing policies across routes.
+- A gateway injecting its own context from the wrong active span.
 
-Dùng một request lab theo đúng đường mạng thực tế. Gọi thẳng service thành công không chứng minh đường qua gateway cũng giữ context.
+Send a lab request along the real network path. Calling the service directly and succeeding does not prove the path through the gateway preserves context.
 
-## 12. Từ trình duyệt: cross-origin có điều kiện riêng
+## 12. From the Browser: Cross-Origin Has Specific Conditions
 
-Nếu instrumentation phía trình duyệt được cấu hình truyền context tới backend, cần kiểm tra SDK, tập URL được phép và chính sách cross-origin tương ứng.
+If browser-side instrumentation is configured to propagate context to the backend, check the SDK, allowed URL list, and corresponding cross-origin policies.
 
-Các header tracing không nên được mặc định gửi tới mọi hostname mà trang web gọi. Giới hạn đích nhận theo nhu cầu và khả năng cấu hình.
+Tracing headers should not be sent by default to every hostname a web page calls. Restrict allowed targets based on need and configuration options.
 
-### CORS liên quan request, không chỉ việc đọc response
+### CORS affects the request, not just reading the response
 
-Thêm header không thuộc tập đơn giản trong một request cross-origin có thể dẫn tới preflight. Backend hoặc gateway cần cho phép origin, phương thức và những request header phù hợp theo chính sách.
+Adding non-simple headers on a cross-origin request can trigger a preflight. The backend or gateway must allow the origin, method, and corresponding request headers per policy.
 
-`Access-Control-Expose-Headers` liên quan những response header mà script được đọc; nó không thay `Access-Control-Allow-Headers` cho việc cho phép request headers trong preflight.
+`Access-Control-Expose-Headers` governs which response headers scripts can read; it does not replace `Access-Control-Allow-Headers` for permitting request headers in preflight.
 
-Nếu SDK không chọn URL đó để propagate hoặc preflight không được chấp nhận, việc frontend và backend đều có dữ liệu không bảo đảm cùng trace.
+If the SDK does not target that URL for propagation or preflight fails, both frontend and backend having data does not ensure a shared trace.
 
-### Không ép qua ranh giới ngoài ý định
+### Do not force across unintended boundaries
 
-Không dùng CORS cho mọi origin hoặc chuyển trace context tới bên thứ ba chỉ để làm một cây trace trông liền mạch. Chọn đúng đường được phép và kiểm tra theo SDK cùng chính sách của ứng dụng.
+Do not open CORS to all origins or forward trace context to third parties just to make a trace tree look continuous. Choose authorized paths and verify according to the SDK and application policy.
 
-Mô hình RUM liên kết APM còn có điều kiện riêng về cấu hình, dữ liệu được giữ và quyền. Bài này tập trung vào việc truyền context trên HTTP.
+RUM-to-APM correlation also has separate conditions around configuration, retained data, and permissions. This lesson focuses on HTTP context propagation.
 
-## 13. Ranh giới tin cậy và input không hợp lệ
+## 13. Trust Boundaries and Invalid Input
 
-Trace context từ bên ngoài là input. Nó không phải bằng chứng người gọi đáng tin và không thay thông tin xác thực của API.
+External trace context is untrusted input. It does not prove the caller is trusted and does not replace API authentication.
 
-Một tổ chức có thể chọn chấp nhận remote parent, giới hạn đích propagation hoặc bắt đầu context mới tại một ranh giới theo khả năng sản phẩm. Những quyết định đó cần được ghi vì chúng ảnh hưởng cách đọc trace.
+An organization may choose to accept remote parents, restrict propagation targets, or start a new context at a boundary per product capabilities. Document those choices because they affect how traces are read.
 
-### Điều cần kiểm tra
+### What to verify
 
-- Header sai cấu trúc không làm ứng dụng lỗi ngoài thiết kế.
-- ID toàn số 0 hoặc dữ liệu không hợp lệ được propagator xử lý đúng.
-- Header quá lớn hoặc lặp được xử lý theo các giới hạn HTTP và thư viện.
-- Sampled flag từ ngoài không được hiểu thành quyền bắt buộc dùng tài nguyên không giới hạn.
-- Dữ liệu nhạy cảm không bị đưa vào tracestate hoặc metadata khác.
+- Malformed headers do not cause unintended application errors.
+- All-zero IDs or invalid data are handled properly by the propagator.
+- Oversized or repeated headers are handled within HTTP and library limits.
+- External sampled flags are not treated as entitlement to unbounded resources.
+- Sensitive data is not placed into `tracestate` or other metadata.
 
-Không cần tự dựng regex làm lớp propagation thay cho thư viện. Dùng cơ chế được hỗ trợ và thử hành vi ở những tình huống liên quan.
+Do not build custom regex parsers as a replacement for the library's propagation layer. Use supported mechanisms and test behavior on relevant edge cases.
 
-## 14. Kiểm chứng một request từ checkout tới payment
+## 14. Verifying a Request From Checkout to Payment
 
-Dùng môi trường lab có hai dịch vụ cùng HTTP client/server được instrument. Chọn một route ổn định, tạo một request và ghi khoảng thời gian UTC.
+Use a lab environment with two services having instrumented HTTP client/server. Choose a stable route, trigger a request, and note the UTC time window.
 
-Thực hiện theo thứ tự:
+Follow in order:
 
-1. Xác nhận tracer đã được nạp ở cả hai tiến trình.
-2. Xác nhận service, env và version đúng riêng từng dịch vụ.
-3. Xem cấu hình inject/extract có hiệu lực.
-4. Tạo request đi qua đường thật, gồm proxy nếu thuộc mô hình.
-5. Kiểm tra header ở ranh giới được phép, chỉ giữ giá trị giả hoặc ID cần thiết.
-6. Tìm trace phía checkout cùng khoảng thời gian.
-7. Xác nhận có client span và server span payment với quan hệ mong muốn.
-8. Đối chiếu những span bị thiếu với coverage, sampling và đường export.
+1. Confirm tracers are loaded in both processes.
+2. Confirm `service`, `env`, and `version` are set accurately per service.
+3. Inspect effective inject/extract configuration.
+4. Send a request along the real path, including proxies if part of the model.
+5. Inspect headers at authorized boundaries, keeping only synthetic values or needed IDs.
+6. Find the checkout trace in the matching time window.
+7. Confirm the payment client span and server span have the expected relationship.
+8. Cross-check any missing spans against coverage, sampling, and export paths.
 
-Không log toàn bộ HTTP headers vì có thể chứa credential hoặc dữ liệu cá nhân. Chỉ quan sát những header được phép trong lab và dừng cấu hình chẩn đoán tạm khi xong.
+Do not log all HTTP headers because they may contain credentials or personal data. Observe only authorized headers in the lab and disable temporary diagnostics when finished.
 
-### Bằng chứng quan hệ mong muốn
+### Evidence of the expected relationship
 
-Trong một mô hình HTTP client/server đơn giản không có span trung gian:
+In a simple HTTP client/server model with no intermediate spans:
 
 ```text
-Trace ID của hai phía tương thích cùng trace.
-Parent context ở payment tương ứng client span phía checkout.
-Server span payment có span ID mới.
-Service cùng version vẫn thuộc đúng nguồn của chúng.
+Trace IDs on both sides match the same trace.
+Parent context on payment matches the checkout client span.
+Payment server span has a new span ID.
+Service and version still belong to their respective sources.
 ```
 
-Nếu có gateway instrument, cần tính thêm span trung gian. Không dùng mô hình đơn giản để kết luận gateway đã làm sai chỉ vì parent trực tiếp khác dự kiến ban đầu.
+If an instrumented gateway exists, account for the intermediate span. Do not use the simple model to declare the gateway broken just because the direct parent differs from initial assumptions.
 
-## 15. Thử song song và retry để phát hiện context rò
+## 15. Testing Concurrency and Retries to Catch Context Leaks
 
-Một request đơn có thể hoạt động trong khi nhiều request cùng lúc bị lẫn context do mã tự quản lý scope sai.
+A single sequential request may work while concurrent requests mix contexts due to faulty manual scope management.
 
-Tập thử có thể gồm:
+Test cases may include:
 
-| Tình huống | Kỳ vọng cần kiểm tra |
+| Scenario | Expectation to Verify |
 | --- | --- |
-| Hai request độc lập đồng thời | Không cùng trace chỉ vì dùng chung thread pool |
-| Một request gọi hai phụ thuộc | Quan hệ mỗi lời gọi phù hợp, không copy span ID như một thao tác duy nhất |
-| Một lần retry HTTP | Span và parent phản ánh mô hình instrumentation thực tế |
-| Async hoàn tất sau handler | Context không rò sang công việc không liên quan |
-| Header không hợp lệ | Hành vi theo propagator, không phá xử lý request ngoài thiết kế |
-| Không có header | Bên nhận tạo context mới theo mô hình |
-| Qua proxy | Quan hệ vẫn đúng theo vai trò proxy |
+| Two independent concurrent requests | Do not share a trace merely from sharing a thread pool |
+| One request calling two dependencies | Each call has proper relationship, not copied span IDs as a single op |
+| HTTP retry | Spans and parents reflect the actual instrumentation model |
+| Async completing after handler | Context does not leak into unrelated work |
+| Invalid header | Handled per propagator without breaking request processing unexpectedly |
+| Missing header | Receiver creates new context per model |
+| Through proxy | Relationship matches the proxy's role |
 
-Với retry, instrumentation có thể biểu diễn một wrapper và nhiều lần thử hoặc một cách khác theo integration. Đặt hợp đồng và kiểm tra, không dùng một cây cố định cho mọi thư viện.
+For retries, instrumentation may show one wrapper and multiple attempts or another layout depending on integration. Define the contract and test rather than assuming one fixed tree for all libraries.
 
-Không giữ active context trong biến global dùng chung giữa request. Sử dụng phạm vi cùng API được thiết kế cho sự đồng thời của runtime.
+Do not keep active context in a global variable shared across requests. Use scopes and APIs designed for runtime concurrency.
 
-## 16. Khi header đúng nhưng trace vẫn tách hoặc thiếu
+## 16. When Headers Are Valid Yet Traces Still Split or Miss Spans
 
-Header hợp lệ là một điều kiện, chưa phải toàn bộ kết quả.
+Valid headers are one prerequisite, not the entire outcome.
 
-Những hướng kiểm tra tiếp:
+Next checks:
 
-- Header đã tới đúng tiến trình hoặc route được instrument chưa?
-- Bên nhận có bật extraction format đó không?
-- Có middleware tạo root mới hoặc ghi đè context không?
-- Có nhiều bộ header mâu thuẫn không?
-- Context bị mất trước khi công việc async tạo span không?
-- Span có được xuất qua đúng Agent, site và organization không?
-- Sampling hoặc thời gian lưu có khiến chỉ thấy một phần không?
-- Giao diện có đang lọc khác service hoặc môi trường không?
+- Did the headers reach the right instrumented process or route?
+- Does the receiver have that extraction format enabled?
+- Did middleware create a new root or overwrite context?
+- Are multiple conflicting header sets present?
+- Was context lost before async work created a span?
+- Were spans exported through the right Agent, site, and organization?
+- Are sampling or retention causing only partial visibility?
+- Is the UI filtering a different service or environment?
 
-Một phần trace không hiện chưa chứng minh propagation hỏng. Ngược lại, hai trace được tạo đầy đủ nhưng không có quan hệ cũng cần phân biệt với việc bên nhận chưa gửi dữ liệu.
+A partially visible trace does not prove propagation failed. Conversely, two complete yet unlinked traces should be distinguished from the receiver failing to send data at all.
 
-## 17. Bảng khoanh vùng lỗi
+## 17. Troubleshooting Table
 
-| Hiện tượng | Bước kiểm tra phù hợp |
+| Symptom | Appropriate Investigation Step |
 | --- | --- |
-| Không có trace headers ở request gửi | Active context, client instrumentation và cấu hình inject |
-| Có ở request trung gian nhưng không ở bên nhận | Middleware dựng lại request, proxy và allowlist |
-| Header tới nơi nhưng server tạo trace mới | Extraction format, input hợp lệ, ưu tiên hoặc policy ranh giới |
-| Trace ID đúng nhưng parent không như mong đợi | Client/gateway span thực tế, scope và điểm inject |
-| Context lẫn giữa request | Quản lý scope, async và biến dùng chung |
-| Browser không gửi context tới backend | SDK chọn URL, cross-origin, preflight và chính sách header |
-| Chỉ thấy checkout, không thấy payment | Instrumentation, export, sampling và phạm vi dữ liệu payment |
-| Nhiều format header không đồng nhất | Thành phần nào inject, cấu hình ưu tiên và tương tác version |
-| Cây trace trùng nhiều lớp HTTP | Instrumentation tự động, thủ công hoặc nhiều SDK chồng nhau |
+| No trace headers on outbound request | Active context, client instrumentation, and inject configuration |
+| Present mid-flight but missing at receiver | Request-rebuilding middleware, proxy, and allowlists |
+| Header arrives yet server starts new trace | Extraction format, valid input, precedence, or boundary policy |
+| Trace ID matches yet parent differs from expectation | Actual client/gateway span, scope, and injection point |
+| Context mixed across requests | Scope management, async handling, and shared variables |
+| Browser does not send context to backend | SDK URL targeting, cross-origin, preflight, and header policies |
+| Checkout visible, payment missing | Payment instrumentation, export, sampling, and data scope |
+| Inconsistent multiple header formats | Which component injects, precedence config, and version interaction |
+| Trace tree has duplicate HTTP layers | Overlapping automatic, manual, or multi-SDK instrumentation |
 
-Không đổi API key để sửa context mất trong executor. Không chỉnh parent ID bằng tay để che một gateway hoặc scope chưa được hiểu.
+Do not change API keys to fix lost context in an executor. Do not manually overwrite parent IDs to hide an uninvestigated gateway or scope bug.
 
-## 18. Dữ liệu và chi phí đi cùng propagation
+## 18. Data and Cost Accompanying Propagation
 
-Propagation đúng giúp nối dữ liệu đã được tạo. Nó không có nghĩa nên tạo span cho mọi hàm, truyền mọi thuộc tính hoặc giữ mọi trace.
+Proper propagation links data that was already generated. It does not mean creating spans for every function, passing every attribute, or keeping every trace.
 
-Cần kiểm soát:
+Control:
 
-- Tập header và destination được phép truyền.
-- Dữ liệu vendor hoặc baggage theo chính sách.
-- Những thuộc tính có giá trị điều tra.
-- Cardinality khi sinh metrics từ thuộc tính tracing.
-- Độ chi tiết instrumentation cùng chính sách thu thập.
+- Allowed header sets and destinations.
+- Vendor data or baggage per policy.
+- Attributes with investigative value.
+- Cardinality when generating metrics from tracing attributes.
+- Instrumentation granularity along with collection policies.
 
-Trace ID có mục đích nhận diện một lần xử lý; không dùng nó làm tag cho mọi custom metric. Một token hoặc dữ liệu cá nhân không trở nên phù hợp chỉ vì đặt vào metadata tracing.
+Trace ID identifies a single execution; do not use it as a tag for every custom metric. A token or personal data does not become acceptable simply by placing it into tracing metadata.
 
-Khi đánh giá sampling cùng liên kết logs, xác nhận dữ liệu thực sự còn sẵn. Header có ID không tự giữ trace tương ứng mãi.
+When evaluating sampling alongside log correlation, confirm the data is actually still available. A header containing an ID does not keep the corresponding trace alive forever.
 
-## 19. Mẫu hợp đồng propagation
+## 19. Propagation Contract Template
 
 ```text
-Dịch vụ gửi / dịch vụ nhận:
-HTTP client / server / phiên bản tracer:
-Proxy hoặc gateway trên đường:
+Sending service / receiving service:
+HTTP client / server / tracer versions:
+Proxy or gateway in path:
 
-Format inject:
-Format extract và quy tắc ưu tiên:
-Vai trò mỗi ranh giới: chuyển tiếp / tạo span / bắt đầu mới theo chính sách
-Cơ chế async cần kiểm tra:
-Điều kiện trust và URL được phép:
-CORS nếu có browser:
+Inject format:
+Extract format and precedence rules:
+Role of each boundary: forward / create span / restart per policy
+Async mechanisms to verify:
+Trust conditions and allowed URLs:
+CORS if browser involved:
 
-Request lab và khoảng UTC:
-Header được quan sát trong phạm vi được phép:
-Quan hệ client / gateway / server mong đợi:
-Trace và span đã xác nhận:
-Sampling, export và giới hạn dữ liệu:
+Lab request and UTC window:
+Headers observed within permitted scope:
+Expected client / gateway / server relationship:
+Confirmed trace and spans:
+Sampling, export, and data limits:
 
-Các đường invalid / retry / song song đã thử:
-Cấu hình chẩn đoán đã dọn:
-Người phụ trách và mốc kiểm tra lại:
+Invalid / retry / concurrent paths tested:
+Temporary diagnostics cleaned up:
+Owner and re-verification date:
 ```
 
-Mẫu là ghi chú kiểm chứng, không phải schema cấu hình tracer. Không đưa credential, token hoặc toàn bộ request headers vào hồ sơ.
+This template is a verification record, not a tracer configuration schema. Do not include credentials, tokens, or full request headers in the record.
 
-## 20. Bài tập thực hành tư duy
+## 20. Thought Exercise
 
-Checkout tạo client span nhưng dùng một thư viện HTTP tùy chỉnh chưa inject context. Developer copy một `traceparent` cố định vào mọi request. Gateway giữ header đó, payment extract được và tất cả request có vẻ liên quan nhau. Ở một đường khác, frontend gửi cross-origin nhưng preflight không cho phép header tracing.
+Checkout creates a client span, yet uses a custom HTTP library that does not inject context. A developer copies a static `traceparent` into every request. The gateway preserves that header, payment extracts it, and all requests appear connected. On another path, the frontend sends cross-origin, yet preflight does not allow tracing headers.
 
-Hãy trả lời:
+Answer:
 
-1. Vì sao một header hợp lệ nhưng cố định vẫn sai ngữ nghĩa?
-2. Trace ID và parent ID cần đến từ context nào ở thời điểm gửi?
-3. Phần nào nên được bổ sung bằng API propagation thay vì tự tạo ID?
-4. Cần thử hai request đồng thời để xác nhận điều gì?
-5. Vì sao gateway giữ nguyên header chưa đủ chứng minh quan hệ đúng?
-6. Với frontend, cần kiểm tra SDK và những điều kiện CORS nào?
-7. `Access-Control-Expose-Headers` có thay việc cho phép request headers không?
-8. Nếu payment không xuất hiện trong Datadog dù header đúng, còn những chặng nào cần kiểm tra?
+1. Why is a syntactically valid yet static header semantically wrong?
+2. Which context at send time should the trace ID and parent ID come from?
+3. Which part should be added using propagation APIs instead of fabricating IDs?
+4. Why test two concurrent requests to verify?
+5. Why is the gateway keeping the header intact insufficient to prove the relationship is accurate?
+6. For the frontend, which SDK and CORS conditions must be checked?
+7. Does `Access-Control-Expose-Headers` replace allowing request headers?
+8. If payment does not appear in Datadog despite valid headers, which remaining hops must be checked?
 
-Bài làm đạt yêu cầu khi tách cấu trúc header khỏi context thực tế, giữ span ID theo thao tác và phân biệt propagation với export cùng lưu giữ.
+A strong answer separates header syntax from live context, keeps span IDs tied to operations, and distinguishes propagation from export and retention.
 
-## 21. Tự kiểm tra
+## 21. Self-Check
 
-1. Context propagation khác tag service và request ID ứng dụng ở mục đích nào?
-2. Bốn phần của traceparent phiên bản 00 là gì?
-3. Parent ID trong header chỉ tới root span hay thao tác gửi được propagate?
-4. Sampled flag cung cấp trạng thái gì và không bảo đảm điều gì?
-5. Tracestate khác baggage và span attributes ra sao?
-6. HTTP client/server tự động còn cần những điều kiện nào để nối đúng trace?
-7. Gateway instrument có thể đổi parent ID hợp lệ như thế nào?
-8. Async và nhiều format propagation có thể làm context sai ở những điểm nào?
-9. Những bằng chứng nào xác nhận quan hệ HTTP đầu cuối mà không vượt phạm vi dữ liệu được phép?
+1. How does context propagation differ in purpose from service tags and application request IDs?
+2. What are the four parts of `traceparent` version 00?
+3. Does the parent ID in the header point to the root span or the propagated sending operation?
+4. What status does the sampled flag provide and what does it not guarantee?
+5. How does `tracestate` differ from baggage and span attributes?
+6. What else do automatic HTTP clients/servers need to connect traces properly?
+7. How can an instrumented gateway validly change the parent ID?
+8. Where can async and multiple propagation formats corrupt context?
+9. What evidence confirms end-to-end HTTP relationships without exceeding authorized data scope?
 
-Hãy trả lời bằng một request, các span tham gia và header tại từng ranh giới. Truyền context đúng giúp trace thể hiện quan hệ công việc thực tế, đồng thời vẫn giữ rõ những giới hạn của instrumentation, sampling và dữ liệu đang có.
+Answer using one concrete request, participating spans, and headers at each boundary. Accurate context propagation lets traces reflect real work relationships while keeping clear the limits of instrumentation, sampling, and available data.

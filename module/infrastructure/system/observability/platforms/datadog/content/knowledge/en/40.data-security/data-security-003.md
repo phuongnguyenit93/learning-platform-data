@@ -1,166 +1,166 @@
-# Kiểm soát truy cập logs bằng cơ chế phù hợp với tổ chức
+# Controlling Log Access with Mechanisms Fit for the Organization
 
-Logs giúp đội vận hành tìm lỗi, nối request với trace và dựng diễn biến sự cố. Cũng chính vì có nhiều ngữ cảnh, một bản ghi có thể chứa dữ liệu mà không phải mọi người trong tổ chức đều cần đọc.
+Logs help operations teams find errors, correlate requests with traces, and reconstruct incident timelines. Precisely because they carry rich context, a log record may contain data that not everyone in the organization needs to read.
 
-Kiểm soát truy cập logs cần trả lời rõ: ai được đọc tập bản ghi nào, được thực hiện thao tác gì và được đi qua những đường truy cập nào. Một dashboard lọc theo team hoặc một tài khoản không có quyền sửa cấu hình chưa đủ để trả lời các câu hỏi đó.
+Log access control must answer clearly: who may read which set of records, which actions they may perform, and through which access paths. A dashboard filtered by team or an account lacking configuration edit permissions is not enough to answer those questions.
 
-Bài học trình bày cách lựa chọn giữa các cơ chế Datadog, xây phạm vi dữ liệu từ tags đáng tin cậy và kiểm tra quyền thực tế. Các team, roles, nhãn và bản ghi mẫu đều là dữ liệu học tập, không phải cấu hình có sẵn của Datadog.
+This lesson explains how to choose among Datadog mechanisms, build data scopes from trusted tags, and verify effective permissions. Sample teams, roles, labels, and records are learning data, not pre-built Datadog configurations.
 
-## 1. Bắt đầu từ nhu cầu công việc
+## 1. Start from Job Needs
 
-Trước khi tạo role hoặc policy, mô tả công việc cần làm.
+Before creating roles or policies, describe the work that needs to be done.
 
-| Nhóm | Nhu cầu đọc hợp lý trong ví dụ | Điều không tự được suy ra |
+| Group | Reasonable Read Need in Example | What Is Not Automatically Implied |
 | --- | --- | --- |
-| Developer Commerce | Logs phát triển của service mình phụ trách | Mọi logs production |
-| Commerce on-call | Logs production cần cho service đang trực | Logs của mọi domain |
-| Payments on-call | Logs phục vụ thanh toán theo phạm vi đã chọn | Logs kiểm toán của mọi hệ thống |
-| Security investigators | Dữ liệu bảo mật phục vụ nhiệm vụ được giao | Mọi người trong team có quyền vô hạn |
-| Platform configuration | Quản lý đường xử lý log theo trách nhiệm | Tự động cần đọc nội dung mọi log |
-| Automation | Tập dữ liệu cần cho tác vụ cụ thể | Dùng quyền của người quản trị chung |
+| Developer Commerce | Development logs for services they own | All production logs |
+| Commerce on-call | Production logs needed for on-call services | Logs of every domain |
+| Payments on-call | Payment-related logs within selected scope | Audit logs of all systems |
+| Security investigators | Security data serving assigned duties | Everyone on the team having unlimited access |
+| Platform configuration | Manage log processing paths per responsibility | Automatically needing to read all log contents |
+| Automation | Dataset needed for a specific task | Using a general administrator's permissions |
 
-Bảng là chính sách minh họa. Tổ chức thật có thể cần phạm vi khác.
+This table shows illustrative policies. Real organizations may require different scopes.
 
-Một yêu cầu rõ:
+A clear requirement:
 
-> Developer Commerce được đọc logs development của Commerce. Người trực có thể được cấp phạm vi production tương ứng. Người chỉ quản lý pipeline không nhận quyền đọc nội dung rộng hơn vì vai trò cấu hình.
+> Commerce developers can read Commerce development logs. On-call responders can be granted the corresponding production scope. Someone who only manages pipelines does not receive broader content read access because of a configuration role.
 
-Yêu cầu mơ hồ:
+A vague requirement:
 
-> Mọi người chỉ thấy logs của mình.
+> Everyone only sees their own logs.
 
-“Mình” có thể là team, service, environment hoặc tenant. Cần chọn ranh giới dữ liệu có thể thực thi và có owner.
+"Their own" could mean team, service, environment, or tenant. You must choose an enforceable data boundary that has an owner.
 
-## 2. Phân biệt xác thực, quyền thao tác và phạm vi dữ liệu
+## 2. Distinguish Authentication, Action Permissions, and Data Scope
 
-| Lớp | Câu hỏi |
+| Layer | Question |
 | --- | --- |
-| Xác thực | Danh tính nào đang đăng nhập hoặc gọi API? |
-| Quyền tính năng | Danh tính được đọc logs, sửa pipelines hay tạo archive không? |
-| Phạm vi dữ liệu | Trong logs, bản ghi nào được phép đọc? |
-| Quyền tài sản | Ai được sửa dashboard, notebook hoặc cấu hình cụ thể? |
-| Nội dung nhạy cảm | Dữ liệu nào cần được loại bỏ hoặc xử lý trước khi sử dụng? |
-| Vòng đời | Khi nào quyền được cấp, xem lại và thu hồi? |
+| Authentication | Which identity is logging in or calling the API? |
+| Feature permissions | Can the identity read logs, edit pipelines, or create archives? |
+| Data scope | Within logs, which records are permitted to be read? |
+| Asset permissions | Who can edit a specific dashboard, notebook, or configuration? |
+| Sensitive content | Which data must be removed or processed before use? |
+| Lifecycle | When are permissions granted, reviewed, and revoked? |
 
-Datadog dùng roles để cấp permissions; người có nhiều roles nhận các permissions được cấp từ các roles đó. Có custom roles và mapping từ hệ thống danh tính theo cấu hình của tổ chức. [Access Control](https://docs.datadoghq.com/account_management/rbac/).
+Datadog uses roles to grant permissions; users with multiple roles receive the permissions granted by those roles. Custom roles and mappings from identity systems are available according to organization configuration. [Access Control](https://docs.datadoghq.com/account_management/rbac/).
 
-Từ đó, “read-only” phải được đọc đúng nghĩa. Không được sửa không có nghĩa chỉ được xem một tập dữ liệu nhỏ. Quyền đọc và phạm vi đọc là hai điều cần xác định riêng.
+Consequently, "read-only" must be interpreted literally. Not being able to edit does not mean only being able to view a small dataset. Read capability and read scope are two things that must be defined separately.
 
-Tương tự, đăng nhập qua SSO chỉ xác định và cấp quyền theo mapping đã cấu hình. Nó không tự tạo chính sách “chỉ logs của team”.
+Similarly, logging in via SSO only authenticates and grants permissions according to configured mappings. It does not automatically create a "team logs only" policy.
 
-## 3. Tách đọc logs khỏi quản lý hệ thống logs
+## 3. Separate Reading Logs from Managing the Log System
 
-Một mô hình chức năng:
+A functional model:
 
 ```mermaid
 flowchart LR
-    U[Danh tính người hoặc dịch vụ] --> R[Roles và permissions]
-    R --> D[Quyền đọc dữ liệu logs]
-    R --> C[Quyền cấu hình]
-    D --> B[Ranh giới dữ liệu có hiệu lực]
-    B --> L[Bản ghi được trả về]
-    C --> P[Pipelines, indexes, archives và tài sản liên quan]
+    U[User or service identity] --> R[Roles and permissions]
+    R --> D[Log data read permission]
+    R --> C[Configuration permission]
+    D --> B[Effective data boundary]
+    B --> L[Returned records]
+    C --> P[Pipelines, indexes, archives, and related assets]
 ```
 
-Các permissions về pipelines, indexes, archives hoặc generated metrics có mục đích khác quyền đọc dữ liệu. Datadog có danh sách quyền riêng cho các thao tác logs; một số quyền có thể cấp theo tài sản/phạm vi được hỗ trợ. [Logs RBAC Permissions](https://docs.datadoghq.com/logs/guide/logs-rbac-permissions/).
+Permissions for pipelines, indexes, archives, or generated metrics serve different purposes than data read permissions. Datadog maintains a distinct list of permissions for log operations; some permissions can be granted per supported asset/scope. [Logs RBAC Permissions](https://docs.datadoghq.com/logs/guide/logs-rbac-permissions/).
 
-Thiết kế vai trò theo tác vụ:
+Design roles by task:
 
-| Vai trò gợi ý | Quyền cần xem xét | Không cấp mặc định chỉ vì tiện |
+| Suggested Role | Permissions to Consider | Do Not Grant by Default for Convenience |
 | --- | --- | --- |
-| Log reader | Đọc tập dữ liệu phù hợp | Sửa đường ingest |
-| Log configuration maintainer | Thao tác cấu hình được giao | Đọc mọi nội dung |
-| Archive operator | Truy cập archive theo nhiệm vụ | Mọi archive và dữ liệu khác |
-| Access administrator | Quản lý ranh giới và membership | Tác vụ ứng dụng không liên quan |
-| Incident reader tạm thời | Phạm vi phục vụ sự cố | Quyền thường trực toàn tổ chức |
+| Log reader | Read appropriate dataset | Edit ingestion paths |
+| Log configuration maintainer | Perform assigned config actions | Read all content |
+| Archive operator | Access archives per duty | All archives and other data |
+| Access administrator | Manage boundaries and membership | Unrelated application tasks |
+| Temporary incident reader | Scope serving the incident | Permanent org-wide permissions |
 
-Bảng là cách phân tách trách nhiệm, không phải tên built-in role. Đối chiếu permission thực tế trước khi tạo role.
+This table illustrates separation of duties, not built-in role names. Cross-check actual permissions before creating roles.
 
-Nếu một sản phẩm không cho tách một khả năng ở độ chi tiết mong muốn, ghi đó là giới hạn thiết kế. Không mô tả một ranh giới chi tiết hơn điều hệ thống đang thực thi.
+If a product does not allow separating a capability at the desired granularity, record that as a design limitation. Do not describe a boundary as finer-grained than what the system actually enforces.
 
-## 4. Hai cơ chế giới hạn dữ liệu logs cần phân biệt
+## 4. Two Log Data Restriction Mechanisms to Distinguish
 
-Datadog có log restriction queries và Data Access Control với Restricted Datasets. Chúng là các cơ chế khác nhau. Tài liệu khuyến nghị chọn một giải pháp chính cho logs; nếu áp dụng cả hai, cả hai cùng có hiệu lực. [Data Access Control](https://docs.datadoghq.com/account_management/rbac/data_access/).
+Datadog has log restriction queries and Data Access Control with Restricted Datasets. They are different mechanisms. Documentation recommends choosing one primary solution for logs; if both are applied, both take effect. [Data Access Control](https://docs.datadoghq.com/account_management/rbac/data_access/).
 
-Một cách chọn theo mục tiêu:
+A goal-based selection guide:
 
-| Tình huống tổ chức | Cơ chế cần đánh giá |
+| Organizational Situation | Mechanism to Evaluate |
 | --- | --- |
-| Đang vận hành logs RBAC theo role và query | Restriction queries cùng các quyền logs liên quan |
-| Muốn quản lý ranh giới dữ liệu theo nhóm được chỉ định | Restricted Datasets theo khả năng hiện có |
-| Có cấu hình cũ theo index | Kiểm tra legacy permissions trước khi thay |
-| Đang chuyển cơ chế | Kế hoạch migration và thử quyền hiệu lực |
-| Cần che một phần nội dung trong bản ghi | Cơ chế xử lý dữ liệu phù hợp, không chỉ lọc bản ghi |
+| Already operating logs RBAC via roles and queries | Restriction queries with related logs permissions |
+| Want to govern data boundaries by designated groups | Restricted Datasets per current capabilities |
+| Have legacy index-based configuration | Inspect legacy permissions before replacing |
+| Transitioning mechanisms | Migration plan and effective-permission testing |
+| Need to hide part of content inside a record | Appropriate data processing mechanism, not just record filtering |
 
-Không chuyển cơ chế chỉ vì một tên nghe mới hơn. Chọn theo policy, độ bao phủ, khả năng vận hành và tính năng đang có trong organization.
+Do not switch mechanisms just because a name sounds newer. Choose based on policy, coverage, operability, and features available in the organization.
 
-Không cấu hình đồng thời nhiều lớp mà không biết tác động. Khi người dùng thiếu dữ liệu, phải hiểu lớp nào đang chặn và lớp nào đang cho phép.
+Do not configure multiple layers simultaneously without knowing their effects. When a user lacks data, you must know which layer is blocking and which layer is permitting.
 
-## 5. Restriction query giới hạn tập bản ghi như thế nào?
+## 5. How Do Restriction Queries Limit the Record Set?
 
-Restriction query thu hẹp các logs mà quyền `logs_read_data` cho phép đọc. Tài liệu API nêu truy vấn log của người dùng chỉ trả các events khớp một trong các restriction queries của họ, áp dụng trên các bề mặt như Explorer, Live Tail, rehydration và dashboard widget. Cơ chế hỗ trợ reserved attributes, message và tags. [Logs Restriction Queries](https://docs.datadoghq.com/api/latest/logs-restriction-queries/).
+Restriction queries narrow the logs that `logs_read_data` allows reading. API documentation states that a user's log queries return only events matching one of their restriction queries, applying across surfaces such as Explorer, Live Tail, rehydration, and dashboard widgets. The mechanism supports reserved attributes, messages, and tags. [Logs Restriction Queries](https://docs.datadoghq.com/api/latest/logs-restriction-queries/).
 
-Ví dụ policy của bài:
+Example policy in this lesson:
 
 ```text
 team:commerce env:dev
 ```
 
-Ý định là tập logs vừa thuộc Commerce vừa thuộc development theo tags đáng tin cậy. Dùng cú pháp và bộ lọc được cơ chế hỗ trợ, kiểm tra trên dữ liệu mẫu trước khi gắn vào role.
+The intent is the log set belonging to both Commerce and development according to trusted tags. Use syntax and filters supported by the mechanism, and verify on sample data before attaching to a role.
 
-Một quy trình cấu hình gợi ý:
+A suggested configuration workflow:
 
-1. Xác định role cần đọc.
-2. Tạo query mô tả tập dữ liệu được phép.
-3. Gắn role với query.
-4. Xem tất cả roles của tài khoản mục tiêu.
-5. Kiểm tra truy cập được và không được.
-6. Ghi owner và cách xem lại.
+1. Identify the role needing read access.
+2. Create a query describing the permitted dataset.
+3. Attach the query to the role.
+4. Review all roles of the target account.
+5. Test permitted and unpermitted access.
+6. Record the owner and review procedure.
 
-Trong Datadog, một role chỉ gắn tối đa một restriction query; gắn query mới thay thế liên kết cũ. [Logs RBAC Permissions](https://docs.datadoghq.com/logs/guide/logs-rbac-permissions/).
+In Datadog, a role can have at most one restriction query attached; attaching a new query replaces the previous association. [Logs RBAC Permissions](https://docs.datadoghq.com/logs/guide/logs-rbac-permissions/).
 
-Không tách từng điều kiện vào nhiều roles rồi mong chúng tự tạo giao của các điều kiện.
+Do not split individual conditions across multiple roles expecting them to automatically intersect.
 
-## 6. Hiểu cộng quyền với nhiều roles
+## 6. Understand Additive Permissions with Multiple Roles
 
-Giả sử dùng cơ chế restriction queries:
+Suppose the restriction queries mechanism is used:
 
 ```text
-Role A: được đọc team:commerce
-Role B: được đọc env:prod
+Role A: allowed to read team:commerce
+Role B: allowed to read env:prod
 ```
 
-Theo mô hình cộng quyền, tài khoản có cả hai có thể đọc tập được cấp bởi A hoặc B. Nó không tự bị giới hạn thành “Commerce production”.
+Under the additive model, an account with both roles can read the set granted by A or B. It is not automatically restricted to "Commerce production."
 
-Datadog mô tả dữ liệu từ nhiều roles theo hợp của quyền; ví dụ một role theo service và một role theo environment tạo phạm vi hợp. [Logs RBAC Permissions](https://docs.datadoghq.com/logs/guide/logs-rbac-permissions/).
+Datadog describes data from multiple roles as the union of permissions; for example, one role by service and one role by environment create a union scope. [Logs RBAC Permissions](https://docs.datadoghq.com/logs/guide/logs-rbac-permissions/).
 
-Mô hình tập hợp cho ví dụ:
+Set model for the example:
 
 ```text
-A = logs Commerce ở mọi môi trường
-B = logs production của mọi team
+A = Commerce logs in all environments
+B = production logs of all teams
 
 A ∪ B:
 - Commerce development
 - Commerce production
 - Payments production
-- các logs production khác thuộc B
+- other production logs belonging to B
 
 A ∩ B:
-- chỉ Commerce production
+- Commerce production only
 ```
 
-Nếu policy mong A giao B, cần biểu diễn đúng ranh giới đó trong cơ chế được chọn, không dựa vào một role thứ hai để “giảm” role đầu.
+If the policy intends A intersected with B, that exact boundary must be expressed in the chosen mechanism—do not rely on a second role to "narrow" the first role.
 
-Một role không có quyền đọc cũng không thu hồi quyền đọc đã nhận từ role khác.
+A role without read permissions also does not revoke read permissions received from another role.
 
-Đặc biệt, nếu tài khoản còn một role đọc không hạn chế, thêm role hẹp chưa chắc tạo kết quả hạn chế như mong muốn. Xem quyền hiệu lực của toàn bộ danh tính.
+In particular, if an account still holds an unrestricted read role, adding a narrow role may not yield the intended restricted outcome. Inspect the effective permissions of the entire identity.
 
-## 7. Restricted Datasets có mô hình phạm vi khác
+## 7. Restricted Datasets Have a Different Scoping Model
 
-Với Data Access Control, có thể giới hạn Logs trong Restricted Dataset và chỉ định Teams/Roles được truy cập. Ngoài dataset, mặc định Unrestricted cho phép người có quyền phù hợp xem; có chế độ Restricted để ẩn dữ liệu ngoài phạm vi được cấp. Nhóm Unrestricted được cấp theo telemetry. Mỗi telemetry dùng một tag/attribute key nhất quán cho chiến lược dataset. [Data Access Control](https://docs.datadoghq.com/account_management/rbac/data_access/).
+With Data Access Control, you can restrict Logs inside a Restricted Dataset and designate Teams/Roles for access. Outside datasets, the Unrestricted default allows users with appropriate permissions to view; a Restricted mode hides data outside granted scopes. Unrestricted groups are granted per telemetry type. Each telemetry type uses one consistent tag/attribute key for its dataset strategy. [Data Access Control](https://docs.datadoghq.com/account_management/rbac/data_access/).
 
-Để tránh nhầm với query nhiều điều kiện, ví dụ này đề xuất một tag riêng:
+To avoid confusion with multi-condition queries, this example proposes a dedicated tag:
 
 ```text
 access_scope:commerce-dev
@@ -169,613 +169,613 @@ access_scope:payments-prod
 access_scope:security-prod
 ```
 
-Các giá trị là quy ước của bài, không phải tags tự sinh.
+These values are conventions of this lesson, not auto-generated tags.
 
-Ý tưởng là mã hóa ranh giới tổ chức đã chọn vào một chiều dữ liệu ổn định. Tags vận hành khác như `service` và `env` vẫn có thể tồn tại phục vụ điều tra.
+The idea is to encode the chosen organizational boundary into a stable dimension. Other operational tags such as `service` and `env` can still exist for investigation.
 
-Nếu tổ chức đã dùng một key khác cho cùng telemetry, phải xem chiến lược hiện có trước khi thêm dataset mới. Không tự trộn các cách phân chia mâu thuẫn.
+If the organization already uses another key for the same telemetry, review the existing strategy before adding new datasets. Do not mix conflicting partitioning schemes.
 
-## 8. Chọn hành vi cho logs ngoài phạm vi đã phân loại
+## 8. Choose Behavior for Logs Outside Classified Scopes
 
-Policy phải nói rõ điều gì xảy ra khi:
+The policy must state clearly what happens when:
 
-- Log mới chưa có tag ranh giới.
-- Service mới xuất hiện.
-- Một giá trị tag mới chưa được cấu hình.
-- Tag bị viết sai.
-- Dữ liệu có nhiều giá trị ranh giới.
-- Pipeline không xử lý được log như kỳ vọng.
+- A new log lacks the boundary tag.
+- A new service appears.
+- A new tag value has not yet been configured.
+- A tag is misspelled.
+- Data carries multiple boundary values.
+- A pipeline fails to process logs as expected.
 
-Có hai ý định tổ chức thường gặp:
+There are two common organizational intents:
 
-| Ý định | Điều cần bảo đảm |
+| Intent | What Must Be Guaranteed |
 | --- | --- |
-| Chỉ bảo vệ một số tập nhạy cảm đã biết | Tập được bảo vệ có đầy đủ và đúng nhãn |
-| Chỉ cho thấy những tập đã được cấp rõ | Dữ liệu chưa được phân loại không được vô tình mở rộng quyền |
+| Protect only specific known sensitive sets | Protected sets are complete and accurately labeled |
+| Show only explicitly granted sets | Unclassified data does not accidentally expand permissions |
 
-Hai ý định cần cấu hình phù hợp, không chỉ tên dataset giống nhau.
+The two intents require appropriate configurations, not merely identical dataset names.
 
-Trước khi đổi chế độ hiển thị dữ liệu ngoài dataset, kiểm kê nhóm người và automation nào đang phụ thuộc các logs đó. Một thay đổi làm dữ liệu không còn thấy có thể ảnh hưởng điều tra nếu chưa chuẩn bị.
+Before changing visibility mode for data outside datasets, inventory which user groups and automations depend on those logs. A change making data disappear can impact investigations if unprepared.
 
-Kế hoạch của đội nên chỉ ra đường truy cập quản trị đã được phép để khôi phục khi cấu hình sai. Đây là một phần thiết kế thay đổi quyền, không phải lý do giữ quyền đọc rộng cho mọi người.
+The team's plan should identify an authorized administrative access path to recover from misconfiguration. That is part of permission change design, not a reason to keep broad read access for everyone.
 
-## 9. Chất lượng tags là một phần của ranh giới truy cập
+## 9. Tag Quality Is Part of the Access Boundary
 
-Nếu policy dựa vào tag, cần biết ai và thành phần nào quyết định tag đó.
+If a policy relies on tags, you must know who and which component determines those tags.
 
-Một đường phân loại gợi ý:
+A suggested classification path:
 
 ```text
-Nguồn log
-→ metadata của môi trường thu thập đã được quản lý
-→ chuẩn hóa và gắn nhãn ranh giới
-→ kiểm tra giá trị hợp lệ
-→ gửi/lưu theo thiết kế
-→ policy đọc theo nhãn đã xác định
+Log source
+→ managed collection environment metadata
+→ normalize and attach boundary label
+→ validate allowed values
+→ send/store per design
+→ read policy based on defined labels
 ```
 
-Không lấy một trường do client bên ngoài tự gửi rồi coi đó là sự thật về team hoặc mức nhạy cảm.
+Do not take a field sent by an external client and treat it as ground truth about team or sensitivity level.
 
-Ví dụ, request body có `team=commerce` không có nghĩa bản ghi được phép phân loại thành Commerce. Nhãn dùng cho access cần được gắn theo nguồn đáng tin cậy của hệ thống.
+For example, a request body containing `team=commerce` does not mean the record may be classified as Commerce. Labels used for access must be attached from trusted system sources.
 
-Các câu hỏi thiết kế:
+Design questions:
 
-| Câu hỏi | Ví dụ quyết định |
+| Question | Decision Example |
 | --- | --- |
-| Ai sở hữu schema nhãn? | Nhóm observability phối hợp data owner |
-| Ai được đổi mapping? | Vai trò cấu hình đã chỉ định |
-| Giá trị thiếu xử lý ra sao? | Theo policy chưa phân loại |
-| Giá trị lạ có được chấp nhận không? | Có validation và đầu mối xử lý |
-| Có nhiều nhãn trên một log không? | Định nghĩa rõ ý nghĩa và thử quyền |
-| Có giữ nhãn trong archive không? | Kiểm tra đường lưu và đọc lịch sử |
+| Who owns the label schema? | Observability team coordinating with data owners |
+| Who may change mappings? | Designated configuration role |
+| How are missing values handled? | Per unclassified data policy |
+| Are unknown values accepted? | Validation and handling point of contact |
+| Can one log have multiple labels? | Define meaning clearly and test permissions |
+| Are labels preserved in archives? | Inspect storage and historical read paths |
 
-Không dùng wildcard rộng để che một vấn đề phân loại chưa được hiểu. Một query gọn hơn chưa chắc phản ánh ranh giới đúng hơn.
+Do not use broad wildcards to mask a poorly understood classification issue. A shorter query does not necessarily reflect a more accurate boundary.
 
-## 10. Xây ma trận truy cập mong muốn trước khi cấu hình
+## 10. Build a Desired Access Matrix Before Configuring
 
-Ma trận ví dụ:
+Example matrix:
 
-| Danh tính | Commerce dev | Commerce prod | Payments prod | Security prod | Sửa policy |
+| Identity | Commerce dev | Commerce prod | Payments prod | Security prod | Edit Policy |
 | --- | --- | --- | --- | --- | --- |
-| Commerce developer | Có | Không | Không | Không | Không |
-| Commerce on-call | Theo nhiệm vụ | Có | Không | Không | Không |
-| Payments on-call | Không | Không | Có | Không | Không |
-| Security investigator được giao | Theo phạm vi cấp | Theo phạm vi cấp | Theo phạm vi cấp | Có | Không mặc định |
-| Configuration maintainer | Không mặc định | Không mặc định | Không mặc định | Không mặc định | Theo trách nhiệm |
-| Access administrator | Theo policy quản trị | Theo policy quản trị | Theo policy quản trị | Theo policy quản trị | Có theo quyền |
-| Automation đọc Commerce prod | Không | Có | Không | Không | Không |
+| Commerce developer | Yes | No | No | No | No |
+| Commerce on-call | Per duty | Yes | No | No | No |
+| Payments on-call | No | No | Yes | No | No |
+| Assigned security investigator | Per granted scope | Per granted scope | Per granted scope | Yes | No by default |
+| Configuration maintainer | No by default | No by default | No by default | No by default | Per responsibility |
+| Access administrator | Per admin policy | Per admin policy | Per admin policy | Per admin policy | Yes per permissions |
+| Automation reading Commerce prod | No | Yes | No | No | No |
 
-“Có” là ý định chính sách, không phải kết quả đã được xác nhận. Sau cấu hình cần điền kết quả thực tế ở ma trận kiểm tra.
+"Yes" represents policy intent, not a verified result. After configuration, fill in actual outcomes in a test matrix.
 
-Nếu một người cần cả vai trò developer và on-call, xác định phạm vi kết hợp có chủ đích. Không cố dùng role on-call như một “deny role” cho quyền developer.
+If someone needs both developer and on-call roles, determine the combined scope intentionally. Do not attempt to use an on-call role as a "deny role" against developer permissions.
 
-Nếu Security cần một phần logs ứng dụng, cấp đúng phạm vi đó theo nhiệm vụ thay vì tự hiểu quyền trên security logs đồng nghĩa quyền trên mọi logs.
+If Security needs a portion of application logs, grant that exact scope per duty rather than assuming permissions on security logs equate to permissions on all logs.
 
-## 11. Chọn một cơ chế chính cho pilot
+## 11. Choose One Primary Mechanism for a Pilot
 
-Với tổ chức đã dùng restriction queries, pilot có thể là:
-
-```text
-Một role CommerceDevReader.
-Một query team:commerce env:dev.
-Tài khoản thử không có role đọc logs rộng khác.
-Tập marker có cả Commerce dev, Commerce prod và team khác.
-```
-
-Với tổ chức chọn Restricted Datasets, pilot có thể là:
+For an organization already using restriction queries, a pilot could be:
 
 ```text
-Một key access_scope theo chiến lược logs hiện có.
-Một tập dữ liệu thử nghiệm với giá trị commerce-dev.
-Nhóm được cấp đúng theo ma trận.
-Hành vi ngoài phạm vi được quyết định rõ.
-Tài khoản thử và marker cho các giá trị không được cấp.
+One CommerceDevReader role.
+One query team:commerce env:dev.
+Test account without other broad log read roles.
+Marker set including Commerce dev, Commerce prod, and other teams.
 ```
 
-Đây là hai phương án học tập. Không cần triển khai cả hai để hoàn tất một pilot.
+For an organization choosing Restricted Datasets, a pilot could be:
 
-Ghi trạng thái ban đầu: cơ chế nào đã có, legacy index permissions nào còn hiệu lực và ai sở hữu. Nếu không biết hệ thống đang dùng cơ chế gì, tiến hành kiểm kê trước khi áp thêm cấu hình.
+```text
+One access_scope key per current logs strategy.
+One test dataset with value commerce-dev.
+Groups granted strictly per the matrix.
+Behavior outside scope explicitly decided.
+Test account and markers for ungranted values.
+```
 
-Datadog có hướng dẫn logs RBAC theo team, bao gồm tags, roles và quyền trên tài sản logs. Dùng làm điểm bắt đầu cho luồng tương ứng. [How to Set Up RBAC for Logs](https://docs.datadoghq.com/logs/guide/logs-rbac/).
+These are two learning options. You do not need to deploy both to complete a pilot.
 
-## 12. Index, retention và quyền đọc có mục tiêu khác nhau
+Record the baseline state: which mechanisms exist, which legacy index permissions remain in effect, and who owns them. If you do not know which mechanism the system uses, inventory before applying additional configuration.
 
-Index có thể phục vụ routing, lưu giữ và quản lý lượng dữ liệu. Việc tách index tự nó chưa chứng minh đã có policy người dùng chỉ được đọc index tương ứng.
+Datadog provides a guide on team-based logs RBAC, including tags, roles, and log asset permissions. Use it as a starting point for the corresponding flow. [How to Set Up RBAC for Logs](https://docs.datadoghq.com/logs/guide/logs-rbac/).
 
-Nếu organization còn dùng Logs Read Index Data dạng legacy, cần kiểm tra quyền đó cùng các giới hạn đọc khác. [Logs RBAC Permissions](https://docs.datadoghq.com/logs/guide/logs-rbac-permissions/).
+## 12. Indexes, Retention, and Read Permissions Have Different Goals
 
-Phân biệt:
+Indexes can serve routing, retention, and data volume management. Splitting indexes alone does not prove there is a policy restricting users to read only the corresponding index.
 
-| Thay đổi | Câu hỏi được giải quyết |
+If an organization still uses legacy Logs Read Index Data permissions, inspect those alongside other read restrictions. [Logs RBAC Permissions](https://docs.datadoghq.com/logs/guide/logs-rbac-permissions/).
+
+Distinguish:
+
+| Change | Question Addressed |
 | --- | --- |
-| Tách index | Dữ liệu được tổ chức/lưu ở đâu |
-| Đổi retention | Dữ liệu được giữ bao lâu |
-| Exclusion filter | Dữ liệu nào được index theo cấu hình |
-| Read policy | Danh tính được đọc bản ghi nào |
-| Pipeline processing | Nội dung/metadata được biến đổi ra sao |
+| Split index | Where data is organized/stored |
+| Change retention | How long data is kept |
+| Exclusion filter | Which data is indexed per configuration |
+| Read policy | Which identity can read which records |
+| Pipeline processing | How content/metadata is transformed |
 
-Không đổi routing hoặc loại bỏ dữ liệu chỉ để một người không còn tìm thấy nó, khi nhu cầu thực sự là kiểm soát quyền.
+Do not change routing or drop data solely to stop someone from finding it when the real need is access control.
 
-Cũng không kéo dài retention để “giữ quyền” cho người điều tra. Vòng đời dữ liệu và vòng đời quyền cần được quyết định riêng, rồi phối hợp trong ca sử dụng cụ thể.
+Nor should you extend retention to "preserve access" for investigators. Data lifecycle and permission lifecycle must be decided separately, then coordinated for specific use cases.
 
-## 13. Quyền trên dashboard không thay thế quyền dữ liệu
+## 13. Dashboard Permissions Do Not Replace Data Permissions
 
-Datadog có granular access control cho các tài sản được hỗ trợ như dashboards, notebooks và monitors. Phạm vi principal và khả năng kiểm soát phụ thuộc loại tài sản. [Granular Access Control](https://docs.datadoghq.com/account_management/rbac/granular_access/).
+Datadog provides granular access control for supported assets such as dashboards, notebooks, and monitors. Supported principals and controls depend on asset type. [Granular Access Control](https://docs.datadoghq.com/account_management/rbac/granular_access/).
 
-Khi thiết kế, kiểm tra hai câu hỏi:
-
-```text
-Ai được mở hoặc sửa tài sản này theo cơ chế của nó?
-Khi tài sản đọc/hiển thị dữ liệu, dữ liệu nào thực sự được trả về?
-```
-
-Một saved view có filter `team:commerce` chỉ mô tả góc nhìn đã lưu. Người có quyền dữ liệu rộng có thể tìm bằng cách khác; người có quyền hẹp không nên được mở rộng dữ liệu chỉ vì nhận một URL.
-
-Một dashboard dành cho Commerce nên có query phù hợp nhu cầu, nhưng query hiển thị không phải ranh giới truy cập duy nhất.
-
-Khi thử, mở một liên kết trực tiếp tới dữ liệu ngoài phạm vi bằng tài khoản thử được giao. Mục tiêu là kiểm tra policy, không tìm cách vượt quyền. Kết quả mong đợi là không trả nội dung không được cấp theo cơ chế đang dùng.
-
-Không dùng tài khoản admin để kiểm tra trải nghiệm của người đọc hẹp. Kết quả của admin không phản ánh quyền hiệu lực của tài khoản mục tiêu.
-
-## 14. API và automation phải có danh tính được kiểm tra riêng
-
-Một script có thể đọc logs bằng credentials của danh tính khác người vận hành script. Vì vậy, kiểm tra:
-
-- Endpoint và cơ chế xác thực đang dùng.
-- Danh tính hoặc service account đứng sau credentials.
-- Roles/scopes có hiệu lực.
-- Ranh giới dữ liệu của danh tính đó.
-- Nơi output được ghi.
-- Ai có thể chạy hoặc sửa script.
-
-Datadog service accounts là tài khoản không tương tác, có thể sở hữu tài nguyên và credentials dùng chung cho automation. [Service Accounts](https://docs.datadoghq.com/account_management/org_settings/service_accounts/).
-
-Mô hình ví dụ:
+When designing, examine two questions:
 
 ```text
-Automation Commerce:
-Mục tiêu: tổng hợp lỗi Commerce production.
-Danh tính: tài khoản dịch vụ có owner.
-Phạm vi dữ liệu: chỉ tập phục vụ tác vụ.
-Output: nơi đã xác định và có người tiếp nhận phù hợp.
-Quyền sửa access policy: không thuộc nhu cầu tác vụ.
+Who can open or edit this asset under its mechanism?
+When the asset reads/displays data, which data is actually returned?
 ```
 
-Không dùng credentials quản trị trong script rồi đánh giá bảo mật chỉ bằng query hẹp trong code. Người sửa query có thể thay phạm vi yêu cầu; quyền phía hệ thống vẫn cần phù hợp.
+A saved view with a `team:commerce` filter only describes a saved perspective. Users with broad data permissions can search another way; users with narrow permissions should not gain expanded data merely by receiving a URL.
 
-Nếu một workflow chạy dưới Owner hoặc service account, đầu ra phải được xem theo chính danh tính thực thi đó. Không mặc định quyền của người bấm nút là quyền duy nhất có tác dụng.
+A dashboard for Commerce should use queries suited to the need, but display queries are not the sole access boundary.
 
-Bài thực hành không yêu cầu tạo hoặc in credentials. Có thể kiểm tra bằng một integration thử đã được tổ chức cho phép.
+When testing, open a direct link to out-of-scope data using the assigned test account. The goal is to verify policy, not attempt privilege escalation. The expected result is not returning ungranted content under the active mechanism.
 
-## 15. Logs lịch sử cần kiểm tra đường archive và rehydration
+Do not use an admin account to test the experience of a narrow reader. An admin's results do not reflect the target account's effective permissions.
 
-Rehydration đưa logs từ archive của khách hàng trở lại Datadog để phân tích; thao tác này cần archive và xác thực/phân quyền phù hợp với nơi lưu. Archive Search cũng có cơ chế truy cập dữ liệu lịch sử theo cấu hình. [Rehydrating from Archives](https://docs.datadoghq.com/logs/archives/rehydrating/).
+## 14. APIs and Automation Must Have Separately Verified Identities
 
-Một mô hình kiểm tra đầy đủ:
+A script can read logs using credentials of an identity different from the person running the script. Therefore, check:
+
+- The endpoint and authentication mechanism in use.
+- The identity or service account behind the credentials.
+- Effective roles/scopes.
+- Data boundaries of that identity.
+- Where output is written.
+- Who can run or edit the script.
+
+Datadog service accounts are non-interactive accounts that can own resources and shared credentials for automation. [Service Accounts](https://docs.datadoghq.com/account_management/org_settings/service_accounts/).
+
+Example model:
 
 ```text
-Đọc logs đang có trong Datadog.
-Đọc/search archive qua Datadog nếu được hỗ trợ và cấp quyền.
-Tạo historical view hoặc rehydration nếu được phép.
-Đọc storage trực tiếp bằng quyền cloud.
-Đọc bản dữ liệu được xuất ở hệ thống khác.
+Commerce Automation:
+Goal: aggregate Commerce production errors.
+Identity: service account with an owner.
+Data scope: only the set serving the task.
+Output: defined location with appropriate recipients.
+Access policy edit permissions: not part of task needs.
 ```
 
-Không suy từ “không thấy trong Explorer” rằng người dùng không có một đường đọc storage trực tiếp. Policy Datadog và quyền tại kho cloud cần được quản lý theo đúng hệ thống thực thi.
+Do not use administrative credentials in a script and then judge security solely by a narrow query in code. Anyone editing the query can change the requested scope; system-side permissions still must be appropriate.
 
-Với dữ liệu cũ, kiểm tra nhãn ranh giới có còn không. Nếu policy hiện tại cần `access_scope` nhưng archive trước đó chưa có nhãn, cần một kế hoạch phân loại lịch sử hoặc giới hạn truy cập tương ứng.
+If a workflow runs under an Owner or service account, output must be evaluated under that exact execution identity. Do not assume the button-clicker's permissions are the only ones taking effect.
 
-Không gắn nhãn tất cả logs rehydrate thành một team chỉ để người yêu cầu đọc được. Nếu archive chứa nhiều domain, hành động đó có thể làm sai ranh giới dữ liệu.
+The practice exercise does not require creating or printing credentials. You can verify using a test integration approved by the organization.
 
-Nhu cầu rehydrate cũng có thể tạo chi phí và dữ liệu giữ thêm. Cấp quyền theo tác vụ cần thiết và ghi owner của historical view.
+## 15. Historical Logs Require Checking Archive and Rehydration Paths
 
-## 16. Link, CSV và bản ghi lưu trong notebook có vòng đời khác nhau
+Rehydration brings logs from customer archives back into Datadog for analysis; this operation requires appropriate archives and storage authentication/authorization. Archive Search also has mechanisms to access historical data per configuration. [Rehydrating from Archives](https://docs.datadoghq.com/logs/archives/rehydrating/).
 
-Log Explorer có chức năng chia sẻ view, xuất CSV và lưu log riêng vào notebook. Phần hiển thị log lưu trong notebook có thể còn sau khi log gốc hết retention. [Export Logs](https://docs.datadoghq.com/logs/explorer/export/).
+A complete check model:
 
-Vì vậy, phân biệt:
+```text
+Read live logs in Datadog.
+Read/search archives via Datadog if supported and granted.
+Create historical views or rehydration if permitted.
+Read storage directly via cloud permissions.
+Read exported data in other systems.
+```
 
-| Hình thức | Điều cần quản lý |
+Do not infer from "not visible in Explorer" that a user lacks a direct storage read path. Datadog policies and cloud store permissions must be managed on their respective enforcing systems.
+
+For old data, check whether boundary labels are still present. If current policy requires `access_scope` but earlier archives lack that label, you need a historical classification plan or corresponding access limits.
+
+Do not label all rehydrated logs as one team just so a requester can read them. If the archive contains multiple domains, doing so can break data boundaries.
+
+Rehydration needs can also incur costs and additional retained data. Grant permissions per necessary task and record the owner of historical views.
+
+## 16. Links, CSVs, and Records Saved in Notebooks Have Different Lifecycles
+
+Log Explorer supports sharing views, exporting CSVs, and saving individual logs into notebooks. Log displays saved inside notebooks can persist after the original logs expire past retention. [Export Logs](https://docs.datadoghq.com/logs/explorer/export/).
+
+Therefore, distinguish:
+
+| Form | What Must Be Managed |
 | --- | --- |
-| Link tới Log Explorer | Danh tính người mở và policy ở nguồn |
-| CSV đã tải | Bản sao trên thiết bị hoặc hệ thống nhận |
-| Log trong notebook | Nội dung đã lưu và quyền của tài sản đó |
-| Ảnh chụp | Những gì đã hiển thị tại thời điểm chụp |
-| Trích trong incident/chat | Người nhận và vòng đời bản sao |
-| Automation report | Danh tính tạo, tập dữ liệu và đích ghi |
+| Link to Log Explorer | Opener's identity and policy at source |
+| Downloaded CSV | Copy on device or receiving system |
+| Log in notebook | Saved content and permissions on that asset |
+| Screenshot | What was displayed at capture time |
+| Excerpt in incident/chat | Recipients and copy lifecycle |
+| Automation report | Creating identity, dataset, and output destination |
 
-Không mặc định đổi quyền log gốc sẽ thu hồi mọi bản sao đã được tạo. Chọn nơi chia sẻ và lượng dữ liệu cần thiết ngay khi tạo bản sao.
+Do not assume changing permissions on original logs will revoke every copy already created. Choose sharing location and necessary data volume at the moment copies are created.
 
-Nếu một incident cần bằng chứng từ logs nhạy cảm, có thể ghi kết luận kỹ thuật và liên kết nguồn thay vì dán toàn bộ payload. Nếu cần một bản trích, giữ đúng phần có ý nghĩa và kiểm tra quyền nơi lưu.
+If an incident needs evidence from sensitive logs, you can record technical conclusions and link to the source rather than pasting the entire payload. If an excerpt is required, retain only the meaningful portion and verify permissions at the storage location.
 
-Không dùng chat hoặc notebook như một đường vòng cho người không được cấp dữ liệu. Mục tiêu là chia sẻ thông tin cần thiết theo policy, không làm cho mọi người có thể đọc cùng nội dung bằng một hình thức khác.
+Do not use chat or notebooks as a workaround for people not granted the data. The goal is sharing necessary information per policy, not making the same content readable to everyone in another form.
 
-## 17. Quyền đọc bản ghi không đồng nghĩa xử lý từng trường
+## 17. Record Read Permissions Do Not Equal Field-Level Processing
 
-Giới hạn tập logs trả về và xử lý dữ liệu nhạy cảm trong một log là hai vấn đề khác nhau.
+Restricting returned log sets and handling sensitive data inside a log are two distinct problems.
 
-Ví dụ:
+For example:
 
 ```text
-Một bản ghi lỗi chứa:
-- service và thời gian
-- loại timeout
-- định danh kỹ thuật cần điều tra
-- một giá trị nhạy cảm không cần thiết
+An error record contains:
+- service and timestamp
+- timeout type
+- technical identifier needed for investigation
+- an unnecessary sensitive value
 ```
 
-Không nên giải quyết giá trị không cần thiết chỉ bằng cách cho ít người đọc log hơn. Cần xem liệu nguồn có nên gửi giá trị đó hay không.
+You should not solve an unnecessary value solely by letting fewer people read the log. Check whether the source should emit that value at all.
 
-Datadog Sensitive Data Scanner có các khả năng phát hiện/tag và xử lý dữ liệu theo cấu hình. Với mask action, người có quyền Data Scanner Unmask có thể xem lại dữ liệu đã che trên các bề mặt được hỗ trợ. Mask không đồng nghĩa xóa hoặc redaction không thể khôi phục. [Manage Sensitive Logs Data Access](https://docs.datadoghq.com/logs/guide/manage-sensitive-logs-data-access/).
+Datadog Sensitive Data Scanner provides detection/tagging and data processing capabilities per configuration. With the mask action, users with `Data Scanner Unmask` permission can view masked data on supported surfaces. Masking is not equivalent to deletion or irreversible redaction. [Manage Sensitive Logs Data Access](https://docs.datadoghq.com/logs/guide/manage-sensitive-logs-data-access/).
 
-Một chính sách của đội nên tách:
+A team policy should separate:
 
-| Câu hỏi | Loại quyết định |
+| Question | Decision Type |
 | --- | --- |
-| Bản ghi này thuộc nhóm nào? | Ranh giới truy cập |
-| Trường này có cần thu không? | Thiết kế logging |
-| Cần che hoặc loại bỏ thế nào? | Xử lý dữ liệu |
-| Ai cần xem lại nếu cơ chế cho phép? | Quyền đặc biệt |
-| Dữ liệu cũ đã nằm ở đâu? | Xử lý vòng đời và bản sao |
+| Which group does this record belong to? | Access boundary |
+| Does this field need to be collected? | Logging design |
+| How should it be masked or removed? | Data processing |
+| Who needs to view it back if mechanism allows? | Special permission |
+| Where is old data already located? | Lifecycle and copy handling |
 
-Không mô tả một bộ lọc bản ghi như field-level masking. Kiểm tra đúng khả năng trước khi đưa ra cam kết cho người sở hữu dữ liệu.
+Do not describe a record filter as field-level masking. Verify exact capabilities before making commitments to data owners.
 
-## 18. Monitors và đầu ra tổng hợp cần được xét riêng
+## 18. Monitors and Aggregate Outputs Need Separate Review
 
-Trong Data Access Control, tài liệu Datadog nêu monitor chạy như system user có quyền dữ liệu đầy đủ; vì vậy cần xem quyền tạo monitor đọc dữ liệu nhạy cảm cùng cách theo dõi các monitors đó. [Data Access Control](https://docs.datadoghq.com/account_management/rbac/data_access/#monitors).
+Under Data Access Control, Datadog documentation states monitors execute as a system user with full data access; therefore, permissions to create monitors reading sensitive data and monitoring of those monitors must be reviewed. [Data Access Control](https://docs.datadoghq.com/account_management/rbac/data_access/#monitors).
 
-Đối với thiết kế tổ chức, đặt thêm các câu hỏi:
+For organizational design, ask additional questions:
 
-- Ai được tạo hoặc sửa query?
-- Query có đọc tập dữ liệu cần hạn chế không?
-- Thông báo chứa count, mẫu log, thuộc tính hoặc link nào?
-- Người nhận và kênh nhận có phù hợp không?
-- Tài sản nào giữ lại nội dung sau thông báo?
-- Có automation đọc dữ liệu rộng rồi xuất sang nơi hẹp quyền không?
+- Who can create or edit queries?
+- Does the query read a dataset needing restriction?
+- Does the notification contain counts, log samples, attributes, or links?
+- Are recipients and receiving channels appropriate?
+- Which assets retain content after notification?
+- Does any automation read broad data and output to narrow-permission places?
 
-Không suy quyền của mọi background evaluator từ quyền truy vấn tương tác của người tạo. Đọc mô hình thực thi của tính năng được dùng.
+Do not infer the permissions of every background evaluator from the creator's interactive query permissions. Read the execution model of the feature in use.
 
-Một count tổng hợp có thể ít chi tiết hơn raw log, nhưng vẫn cần đánh giá theo nội dung và policy. Một bộ số quá nhỏ hoặc một nhóm quá đặc thù có thể tiết lộ thông tin mà người nhận không cần biết.
+An aggregate count may be less detailed than a raw log, yet still requires assessment against content and policy. Very small counts or overly specific groups can reveal information recipients do not need to know.
 
-Không phải mọi metric hay monitor đều nhạy cảm. Phân loại theo dữ liệu và công việc cụ thể, tránh chặn toàn bộ quan sát vận hành chỉ vì có một tập logs cần bảo vệ.
+Not every metric or monitor is sensitive. Classify by specific data and job function, avoiding blocking all operational observability merely because one set of logs requires protection.
 
-## 19. Tạo dữ liệu marker để thử quyền
+## 19. Create Marker Data to Test Permissions
 
-Dùng bản ghi tổng hợp không có dữ liệu thật nhạy cảm. Ví dụ tập marker:
+Use synthetic records without real sensitive data. Example marker set:
 
-| Marker | team | env | access_scope | Mục đích |
+| Marker | `team` | `env` | `access_scope` | Purpose |
 | --- | --- | --- | --- | --- |
-| M1 | commerce | dev | commerce-dev | Phạm vi được phép của developer |
-| M2 | commerce | prod | commerce-prod | Cùng team, khác môi trường |
-| M3 | payments | prod | payments-prod | Team khác |
-| M4 | security | prod | security-prod | Nhóm bảo mật |
-| M5 | thiếu | thiếu | thiếu | Dữ liệu chưa phân loại |
-| M6 | commerce | dev | giá trị lạ | Sai hoặc mới nhãn ranh giới |
+| M1 | commerce | dev | commerce-dev | Developer's permitted scope |
+| M2 | commerce | prod | commerce-prod | Same team, different environment |
+| M3 | payments | prod | payments-prod | Different team |
+| M4 | security | prod | security-prod | Security team |
+| M5 | missing | missing | missing | Unclassified data |
+| M6 | commerce | dev | unknown value | Wrong or new boundary label |
 
-Mỗi marker nên có định danh thử nghiệm dễ tìm trong cửa sổ cố định. Không dùng token, tên khách hàng hoặc thông tin cá nhân thật.
+Each marker should carry a test identifier easy to locate within a fixed window. Do not use real tokens, customer names, or personal information.
 
-Trước khi kiểm tra tài khoản hẹp, người được phép cần xác nhận markers thực sự đã đến và nằm trong phạm vi dữ liệu khả dụng. Nếu M3 chưa từng được ingest, việc tài khoản hẹp không thấy M3 không chứng minh policy chặn đúng.
+Before testing a narrow account, an authorized person must confirm markers actually arrived and fall within available data scope. If M3 was never ingested, the narrow account not seeing M3 does not prove the policy blocks correctly.
 
-Khi thử dữ liệu thiếu hoặc sai nhãn, ghi kết quả theo cơ chế đã chọn. Không tự điền “bị chặn” chỉ vì đó là điều mong muốn.
+When testing missing or mislabeled data, record results under the chosen mechanism. Do not fill in "blocked" merely because that was desired.
 
-## 20. Kiểm tra cả quyền được phép và quyền bị từ chối
+## 20. Test Both Permitted and Denied Access
 
-Ma trận thử cho Commerce developer:
+Test matrix for Commerce developer:
 
-| Trường hợp | Kỳ vọng minh họa |
+| Case | Illustrative Expectation |
 | --- | --- |
-| Tìm M1 | Có thể đọc |
-| Tìm M2 | Không trả nội dung |
-| Tìm M3 | Không trả nội dung |
-| Tìm M4 | Không trả nội dung |
-| Bỏ filter team khỏi query | Không mở rộng ngoài policy |
-| Mở URL trực tiếp tới M3 | Không nhận nội dung ngoài quyền |
-| Tìm M5/M6 | Theo policy dữ liệu chưa phân loại đã quyết định |
-| Live Tail nếu được cấp tính năng | Phạm vi đúng theo cơ chế đang áp dụng |
-| API với danh tính thử | Không dùng nhầm credentials rộng |
-| Logs lịch sử nếu trong scope | Policy hoạt động theo thiết kế lịch sử |
+| Search M1 | Readable |
+| Search M2 | Returns no content |
+| Search M3 | Returns no content |
+| Search M4 | Returns no content |
+| Remove `team` filter from query | Does not expand beyond policy |
+| Open direct URL to M3 | Does not receive out-of-permission content |
+| Search M5/M6 | Per decided unclassified data policy |
+| Live Tail if feature granted | Scope matches active mechanism |
+| API with test identity | Does not accidentally use broad credentials |
+| Historical logs if in scope | Policy operates per historical design |
 
-Kỳ vọng là ý định của ví dụ. Kết quả phải được kiểm tra thực tế.
+Expectations reflect example intent. Results must be verified in practice.
 
-Một phiếu ghi:
+A log sheet:
 
 ```text
-Danh tính thử:
-Tổng roles/teams hiện có:
-Cơ chế và policy đang áp dụng:
-Marker đã được xác nhận tồn tại:
-Bề mặt truy cập:
-Thời gian:
-Kỳ vọng:
-Kết quả:
-Bằng chứng không chứa nội dung nhạy cảm:
+Test identity:
+Total current roles/teams:
+Active mechanism and policy:
+Markers confirmed present:
+Access surface:
+Timestamp:
+Expectation:
+Result:
+Evidence containing no sensitive content:
 ```
 
-Không chỉ chụp màn hình role configuration. Cấu hình và kết quả hiệu lực cần được đối chiếu.
+Do not take only a screenshot of role configuration. Configuration and effective results must be cross-checked.
 
-Nếu một bề mặt không có trong môi trường học tập, ghi “chưa kiểm tra” và giới hạn kết luận. Không cần bật thêm tính năng ngoài nhu cầu để điền đủ một bảng.
+If a surface does not exist in the learning environment, record "not tested" and scope the conclusion accordingly. Do not enable unnecessary extra features just to fill out a table.
 
-## 21. Thử riêng tài khoản có nhiều roles
+## 21. Separately Test Accounts with Multiple Roles
 
-Tạo hoặc chọn tài khoản thử theo quy trình được phép, rồi kiểm tra các tổ hợp mà người thật sẽ có.
+Create or select test accounts via approved procedures, then test combinations real people will hold.
 
-| Tổ hợp trong ví dụ | Điều cần chứng minh |
+| Combination in Example | What Must Be Proven |
 | --- | --- |
-| Chỉ CommerceDevReader | Không vượt Commerce dev |
-| CommerceDevReader + role không có read | Không nhầm role thứ hai là deny |
-| CommerceDevReader + CommerceProdReader | Phạm vi kết hợp đúng chủ đích |
-| Role hẹp + role đọc rộng | Nhận diện quyền rộng còn lại |
-| Người thuộc hai teams được cấp khác nhau | Quyền hiệu lực phù hợp cơ chế |
-| Role tạm đã thu hồi | Không còn đường cấp khác ngoài dự kiến |
+| CommerceDevReader only | Does not exceed Commerce dev |
+| CommerceDevReader + role without read | Do not mistake the second role for a deny |
+| CommerceDevReader + CommerceProdReader | Combined scope matches intent |
+| Narrow role + broad read role | Identify remaining broad permissions |
+| User belonging to two differently granted teams | Effective permissions match mechanism |
+| Revoked temporary role | No unexpected remaining grant paths |
 
-Đây là phép kiểm tra được quản trị cho tài khoản thử, không phải yêu cầu dò quyền của người khác.
+This is an administrative check for test accounts, not a request to probe other people's permissions.
 
-Đặc biệt, khi role hẹp thử đúng nhưng người thật vẫn thấy rộng, hãy so toàn bộ membership và credentials. Có thể còn mapping hoặc role nền chưa được xem.
+In particular, when a narrow role tests correctly yet real users still see broadly, compare all memberships and credentials. There may be uninspected mappings or baseline roles.
 
-Nếu cần quyền dev và prod của cùng team, định nghĩa đúng tập kết hợp. Nếu mục tiêu là giảm quyền khi đổi nhiệm vụ, phải thu hồi đường cấp cũ; thêm một role mới hẹp không thực hiện việc đó.
+If dev and prod access for the same team are needed, define the combined set properly. If the goal is reducing access upon role change, revoke old grant paths; adding a new narrow role does not achieve that.
 
-## 22. Chẩn đoán “không thấy logs” mà không mở rộng quyền tùy tiện
+## 22. Diagnose "Logs Not Visible" Without Arbitrarily Expanding Permissions
 
-Datadog nêu restriction queries và legacy permissions là những nguyên nhân có thể khiến logs không xuất hiện trong Explorer hoặc Live Tail. [Logs Troubleshooting](https://docs.datadoghq.com/logs/troubleshooting/).
+Datadog cites restriction queries and legacy permissions as reasons logs may not appear in Explorer or Live Tail. [Logs Troubleshooting](https://docs.datadoghq.com/logs/troubleshooting/).
 
-Một quy trình tìm lỗi:
+A troubleshooting procedure:
 
-1. Xác nhận đúng organization/site.
-2. Xác nhận time range và nguồn log.
-3. Xác nhận bản ghi đã được ingest bằng danh tính được phép.
-4. Kiểm tra tags thực tế.
-5. Kiểm tra permission đọc tính năng/dữ liệu cần thiết.
-6. Kiểm tra toàn bộ roles/teams và policy.
-7. Nếu có nhiều cơ chế, đọc tác động của từng lớp.
-8. Sửa đúng nguyên nhân rồi thử lại.
+1. Confirm correct organization/site.
+2. Confirm time range and log source.
+3. Confirm records were ingested using an authorized identity.
+4. Inspect actual tags.
+5. Check required feature/data read permissions.
+6. Check all roles/teams and policies.
+7. If multiple mechanisms exist, review the effect of each layer.
+8. Fix the exact root cause and re-test.
 
-Không cấp Admin chỉ để xem liệu logs có xuất hiện không. Việc đó có thể che nguyên nhân và làm quyền thử không còn đại diện.
+Do not grant Admin just to check whether logs appear. That can hide the root cause and render the test permissions unrepresentative.
 
-Một kết luận có thể là:
+A valid conclusion might be:
 
-> Log đã tồn tại nhưng nhãn access_scope không khớp policy. Quyền đọc của tài khoản thử đang hoạt động đúng với nhãn hiện tại. Cần sửa đường phân loại, không mở toàn bộ logs.
+> Log exists, but `access_scope` label does not match policy. Test account read permissions work correctly with current labels. Fix the classification path rather than opening all logs.
 
-Hoặc:
+Or:
 
-> Policy đúng nhưng nguồn chưa gửi dữ liệu trong cửa sổ. Chưa có bằng chứng về lỗi phân quyền.
+> Policy is correct, but the source has not sent data within the window. No evidence of permission error.
 
-## 23. Quyền phục vụ sự cố cần có vòng đời
+## 23. Incident Access Requires a Lifecycle
 
-Trong sự cố liên team, một người có thể cần thêm logs để điều tra dependency. Quyền tạm phải có:
+During a cross-team incident, someone may need extra logs to investigate a dependency. Temporary access must include:
 
-- Incident hoặc lý do công việc.
-- Tập dữ liệu cần đọc.
-- Danh tính được cấp.
-- Người chịu trách nhiệm quyết định theo policy.
-- Thời gian cần dùng.
-- Cách thu hồi và xác minh sau thu hồi.
-- Cách xử lý bản trích đã tạo.
+- Incident or work justification.
+- Dataset needing to be read.
+- Granted identity.
+- Accountable policy decision-maker.
+- Required duration.
+- Revocation method and post-revocation verification.
+- Handling of created excerpts.
 
-Ví dụ:
+Example:
 
 ```text
-Yêu cầu:
-Commerce on-call cần xem một tập logs Payments để điều tra lỗi liên dịch vụ.
+Request:
+Commerce on-call needs to view a set of Payments logs to investigate cross-service error.
 
-Phạm vi:
-Logs liên quan service và môi trường đã xác định.
+Scope:
+Logs related to identified service and environment.
 
-Thời hạn:
-Theo thời gian của nhiệm vụ; có owner xem lại.
+Duration:
+For the duration of the task; reviewed by an owner.
 
-Kết thúc:
-Thu hồi đường cấp tạm, kiểm tra membership còn lại
-và giữ hồ sơ điều tra theo policy.
+Closure:
+Revoke temporary grant path, inspect remaining memberships,
+and retain investigation records per policy.
 ```
 
-Bài không giả định Datadog tự tạo TTL cho mọi membership hoặc restriction. Nếu tổ chức dùng tự động hóa cấp/thu hồi, phải kiểm tra nó thực sự thực hiện điều kiện thời gian.
+This lesson does not assume Datadog automatically provides TTLs for every membership or restriction. If the organization uses grant/revocation automation, verify it actually enforces time conditions.
 
-Không cấp quyền toàn tổ chức thường trực chỉ vì một lần cần điều tra liên team. Cũng không giữ người trực không có dữ liệu cần thiết mà không có đường cấp quyền theo policy.
+Do not grant permanent org-wide permissions merely because one cross-team investigation was needed. Nor should on-call responders be left without needed data lacking a policy-compliant grant path.
 
-## 24. SSO và mapping phải phản ánh vòng đời người dùng
+## 24. SSO and Mappings Must Reflect User Lifecycle
 
-Datadog có SAML group mapping để ánh xạ thuộc tính IdP sang roles hoặc Teams. Mapping phụ thuộc giá trị thực mà IdP gửi và có tác động đến quyền khi người dùng đăng nhập. [SAML Group Mapping](https://docs.datadoghq.com/account_management/saml/mapping/).
+Datadog provides SAML group mapping to map IdP attributes to roles or Teams. Mappings depend on actual values sent by the IdP and affect permissions when users log in. [SAML Group Mapping](https://docs.datadoghq.com/account_management/saml/mapping/).
 
-Với tổ chức dùng cơ chế này, ghi:
+For organizations using this mechanism, document:
 
-| Tình huống | Điều cần kiểm tra |
+| Scenario | What Must Be Checked |
 | --- | --- |
-| Nhân viên mới | Nhóm IdP nào cấp role/team nào |
-| Chuyển team | Quyền cũ có bị thu hồi đúng không |
-| Bắt đầu/kết thúc trực | Đường cấp tạm hoạt động ra sao |
-| Rời tổ chức | Tài khoản và credentials liên quan được xử lý thế nào |
-| Nhà thầu | Phạm vi và thời gian công việc |
-| Automation thay owner | Service account và người quản lý còn đúng không |
+| New employee | Which IdP groups grant which roles/teams |
+| Team transfer | Are old permissions properly revoked |
+| On-call start/end | How temporary grant paths work |
+| Leaving organization | How accounts and related credentials are handled |
+| Contractor | Work scope and duration |
+| Automation owner change | Are service accounts and maintainers still accurate |
 
-Không suy rằng membership đã đổi tức thời ở mọi session hoặc credentials nếu chưa kiểm tra hành vi thực tế của môi trường.
+Do not assume memberships update instantaneously across all sessions or credentials without checking actual environment behavior.
 
-Trước khi thay mapping dùng chung, xác nhận cả tài khoản quản trị và người dùng điển hình có đường đăng nhập/phân quyền đúng. Một thay đổi mapping sai có thể làm mất khả năng truy cập cần thiết.
+Before altering shared mappings, verify both administrative accounts and typical users have proper login/permission paths. A bad mapping change can remove needed access.
 
-Bài này tập trung vào logs; không cần sửa toàn bộ cấu hình danh tính để hoàn tất một pilot đọc logs hẹp.
+This lesson focuses on logs; you do not need to overhaul the entire identity configuration to complete a narrow log-reading pilot.
 
-## 25. Migration giữa hai cơ chế cần được xem như thay đổi quyền
+## 25. Migration Between Two Mechanisms Must Be Treated as a Permission Change
 
-Nếu tổ chức muốn chuyển từ restriction queries sang Restricted Datasets hoặc điều chỉnh cấu hình legacy:
+If an organization wants to migrate from restriction queries to Restricted Datasets or adjust legacy configurations:
 
-1. Chụp lại ma trận quyền hiện tại theo phạm vi được phép.
-2. Lập ma trận mục tiêu.
-3. Kiểm kê roles/teams, dữ liệu và đường đọc.
-4. Chuẩn hóa nhãn cần dùng.
-5. Tạo pilot với dữ liệu tổng hợp.
-6. Kiểm tra quyền hiệu lực khi các lớp đang cùng tồn tại.
-7. Chọn kế hoạch chuyển đổi có thể kiểm tra.
-8. Thử các tài khoản và automation liên quan.
-9. Thu hồi cấu hình cũ theo quyết định của đội.
-10. Kiểm tra lại trạng thái cuối.
+1. Capture the current permission matrix within authorized scope.
+2. Draft the target matrix.
+3. Inventory roles/teams, data, and read paths.
+4. Standardize required labels.
+5. Run a pilot with synthetic data.
+6. Test effective permissions while layers coexist.
+7. Choose a verifiable transition plan.
+8. Test affected accounts and automations.
+9. Revoke legacy configuration per team decision.
+10. Re-verify final state.
 
-Không xóa policy cũ trước rồi dựa vào hy vọng policy mới đã đúng. Cũng không để hai cơ chế tồn tại lâu mà không có owner giải thích quyền hiệu lực.
+Do not delete the old policy first and hope the new policy is right. Nor leave two mechanisms coexisting indefinitely without an owner able to explain effective permissions.
 
-Nếu người dùng mất quyền giữa migration, chỉ ra lớp đang gây ra và khôi phục theo kế hoạch. Không bỏ toàn bộ giới hạn như một cách sửa chung.
+If users lose access mid-migration, pinpoint the layer causing it and restore per plan. Do not remove all restrictions as a blanket fix.
 
-Hồ sơ hoàn tất cần nêu cơ chế chính hiện tại và các legacy permissions còn tồn tại, thay vì chỉ ghi “RBAC đã cập nhật”.
+Completion records should state the current primary mechanism and any remaining legacy permissions, rather than merely writing "RBAC updated."
 
-## 26. Theo dõi thay đổi quyền và cấu hình liên quan
+## 26. Monitor Permission and Related Configuration Changes
 
-Datadog Audit Trail cung cấp dữ liệu về hoạt động người dùng/API và thay đổi tài nguyên, gồm các trường hợp như role, pipelines hoặc index settings. Khả năng truy cập cần permissions tương ứng. [Datadog Audit Trail](https://docs.datadoghq.com/account_management/audit_trail/).
+Datadog Audit Trail provides data on user/API activity and resource changes, including cases like roles, pipelines, or index settings. Access requires corresponding permissions. [Datadog Audit Trail](https://docs.datadoghq.com/account_management/audit_trail/).
 
-Một chương trình theo dõi của đội có thể tập trung vào:
+A team monitoring program may focus on:
 
-- Cấp hoặc thu hồi role/team liên quan logs.
-- Đổi restriction query hoặc dataset.
-- Thêm nhóm có quyền rộng.
-- Sửa pipeline gắn nhãn ranh giới.
-- Thay credentials của automation đọc dữ liệu.
-- Đổi archive/historical access.
-- Tạo cơ chế xuất hoặc chia sẻ dữ liệu mới.
+- Granting or revoking log-related roles/teams.
+- Changing restriction queries or datasets.
+- Adding groups with broad permissions.
+- Editing pipelines that attach boundary labels.
+- Rotating credentials of data-reading automation.
+- Changing archive/historical access.
+- Creating new data export or sharing mechanisms.
 
-Đây là danh sách yêu cầu giám sát gợi ý. Xác nhận từng loại event có sẵn và được thu thập trước khi cam kết khả năng audit.
+This is a suggested monitoring requirements list. Confirm each event type is available and collected before committing to audit coverage.
 
-Một audit record nên cho biết ai, làm gì, với đối tượng nào và khi nào. Không cần chép nội dung log nhạy cảm vào audit note để chứng minh đã đổi policy.
+An audit record should indicate who, did what, to which object, and when. There is no need to copy sensitive log contents into audit notes to prove a policy changed.
 
-Định kỳ so policy với ma trận nhu cầu hiện tại. Một team đã chuyển service hoặc một script không còn dùng có thể để lại quyền dư nếu chỉ xem cấu hình ban đầu.
+Periodically compare policies against the current needs matrix. A team that migrated a service or a retired script can leave residual permissions if only initial setup is reviewed.
 
-## 27. Bảo đảm quyền cấu hình không làm sai ranh giới dữ liệu
+## 27. Ensure Configuration Permissions Do Not Corrupt Data Boundaries
 
-Nếu một người được sửa pipeline gắn `access_scope`, họ có thể thay đổi cách logs được phân loại. Vì vậy, cần đánh giá đường quản lý metadata cùng quyền đọc.
+If someone can edit the pipeline attaching `access_scope`, they can change how logs are classified. Therefore, metadata management paths must be evaluated alongside read permissions.
 
-Một mô hình phân công:
+An assignment model:
 
 ```text
 Data owner:
-Quyết định tập dữ liệu và nhu cầu.
+Decides datasets and needs.
 
 Observability maintainer:
-Triển khai và vận hành cách gắn nhãn.
+Implements and operates labeling.
 
 Access administrator:
-Quản lý đường cấp quyền.
+Manages permission grant paths.
 
-Người dùng:
-Đọc dữ liệu theo nhiệm vụ và báo nhãn sai.
+Users:
+Read data per duty and report mislabeling.
 
 Automation owner:
-Giữ credentials, output và vòng đời tác vụ.
+Maintains credentials, outputs, and task lifecycle.
 ```
 
-Không phải tổ chức nào cũng cần năm nhóm riêng. Một người có thể giữ nhiều trách nhiệm, nhưng cần biết trách nhiệm nào đang được thực hiện.
+Not every organization needs five distinct teams. One person may hold multiple responsibilities, but it must be clear which responsibility is being exercised.
 
-Nếu team ứng dụng tự gửi nhãn, quy trình triển khai phải có kiểm tra phù hợp để tránh thay nhãn làm dữ liệu đi sang phạm vi khác ngoài ý định. Chất lượng metadata ở đây ảnh hưởng trực tiếp tính đúng của policy.
+If application teams emit labels themselves, deployment workflows must include appropriate checks to avoid label changes routing data into unintended scopes. Metadata quality here directly determines policy correctness.
 
-Khi dữ liệu có nhiều tag cùng key, cần thử kết quả theo cơ chế thật. Không giả định luôn có một giá trị “chính” mà hệ thống sẽ tự chọn đúng.
+When data carries multiple tags for the same key, test results under the actual mechanism. Do not assume there is always a "primary" value that the system will pick correctly.
 
-## 28. Cân bằng khả năng điều tra và phạm vi dữ liệu
+## 28. Balance Investigation Capability and Data Scope
 
-Giới hạn hợp lý cần cho người trực đủ ngữ cảnh để làm việc:
+Reasonable restrictions must still give on-call responders enough context to work:
 
-- Đọc logs của service chịu trách nhiệm.
-- Nối tới trace hoặc lỗi liên quan trong phạm vi được phép.
-- Có đường yêu cầu dữ liệu dependency khi cần.
-- Có thông tin tổng hợp phù hợp để nhìn ảnh hưởng rộng.
-- Có cách biết thiếu dữ liệu do quyền hay do nguồn.
+- Read logs of responsible services.
+- Correlate to related traces or errors within permitted scope.
+- Have a path to request dependency data when needed.
+- Have appropriate aggregated views to see broad impact.
+- Have a way to distinguish missing data due to permissions from missing data at source.
 
-Không giải quyết bằng một trong hai cực: mọi người đọc mọi thứ hoặc mọi người chỉ thấy vài trường không đủ điều tra.
+Do not solve this with either extreme: everyone reads everything, or everyone sees only a few fields insufficient for investigation.
 
-Có thể tách output theo nhu cầu. Ví dụ, dashboard tổng hợp lỗi liên dịch vụ không cần chứa raw payload; người điều tra chi tiết mở nguồn theo quyền phù hợp.
+Outputs can be separated by need. For example, a cross-service error summary dashboard does not need raw payloads; detailed investigators open sources per appropriate permissions.
 
-Việc giảm dữ liệu không cần thiết trước khi gửi giúp bớt nhu cầu giới hạn phức tạp về sau. Datadog mô tả các công cụ hỗ trợ strip/obfuscate dữ liệu không cần thiết trong chiến lược giảm rủi ro dữ liệu. [Reducing Data Related Risks](https://docs.datadoghq.com/data_security/).
+Reducing unnecessary data before sending lowers the need for complex restrictions later. Datadog describes tools supporting stripping/obfuscating unnecessary data within its strategy for reducing data-related risks. [Reducing Data Related Risks](https://docs.datadoghq.com/data_security/).
 
-Cần giữ nguyên thông tin kỹ thuật có giá trị như service, error type và định danh truy vết phù hợp. Mục tiêu là dữ liệu đủ dùng theo nhiệm vụ.
+Preserve valuable technical information such as service, error type, and appropriate tracing identifiers. The goal is data fit for the task.
 
-## 29. Mẫu hồ sơ thiết kế và xác minh
+## 29. Design and Verification Record Template
 
 ```text
-Mục tiêu:
-Ai cần logs để làm việc gì?
+Goal:
+Who needs logs for what work?
 
-Tập dữ liệu:
-Service/domain, environment và mức phân loại.
+Dataset:
+Service/domain, environment, and classification level.
 
-Cơ chế chính:
-Restriction queries hoặc Restricted Datasets theo quyết định.
+Primary mechanism:
+Restriction queries or Restricted Datasets as decided.
 
-Metadata ranh giới:
-Key, giá trị, nguồn gắn và hành vi khi thiếu/sai.
+Boundary metadata:
+Key, values, assignment source, and behavior when missing/wrong.
 
-Danh tính:
-Roles/teams, người dùng điển hình và service accounts.
+Identities:
+Roles/teams, representative users, and service accounts.
 
-Quyền thao tác:
-Đọc, Live Tail, cấu hình, archive hoặc hành động khác trong scope.
+Action permissions:
+Read, Live Tail, configuration, archives, or other actions in scope.
 
-Quyền hiệu lực:
-Các roles/mappings rộng hơn và legacy permissions còn có.
+Effective permissions:
+Broader roles/mappings and remaining legacy permissions.
 
-Đường dữ liệu:
-Explorer, API, lịch sử, tài sản chứa bản sao và output tự động.
+Data paths:
+Explorer, API, historical, assets holding copies, and automated outputs.
 
-Kiểm tra:
-Markers tồn tại; ca được phép và bị từ chối; tài khoản nhiều roles.
+Verification:
+Markers present; permitted and denied cases; multi-role accounts.
 
-Vòng đời:
-Owner, quyền tạm, thu hồi và thời điểm xem lại.
+Lifecycle:
+Owner, temporary permissions, revocation, and review cadence.
 
-Giới hạn:
-Bề mặt chưa kiểm tra, metadata lịch sử hoặc khả năng chưa hỗ trợ.
+Limitations:
+Untested surfaces, historical metadata, or unsupported capabilities.
 ```
 
-Hồ sơ này giúp người quản trị sau hiểu vì sao một policy tồn tại và bằng chứng nào cho thấy nó hoạt động.
+This record helps future administrators understand why a policy exists and what evidence shows it works.
 
-Không ghi nội dung bí mật, tokens hoặc toàn bộ dữ liệu thử thật vào hồ sơ. Định danh marker và kết quả đủ cho phần xác minh.
+Do not record secret values, tokens, or full real test data in the record. Marker identifiers and results are sufficient for verification.
 
-## 30. Bài thực hành trong môi trường được phép
+## 30. Practice Exercise in an Authorized Environment
 
-### Bước 1: Chọn một nhu cầu nhỏ
+### Step 1: Choose a Small Need
 
-Ví dụ Commerce developer chỉ đọc development. Viết ma trận có cả tập được cấp và tập phải bị từ chối.
+For example, Commerce developer reads development only. Write a matrix containing both the granted set and the set that must be denied.
 
-### Bước 2: Xác định cơ chế hiện có
+### Step 2: Identify Existing Mechanisms
 
-Kiểm tra organization đang dùng restriction queries, Restricted Datasets và legacy permissions nào. Không tự áp thêm cơ chế thứ hai.
+Check which restriction queries, Restricted Datasets, and legacy permissions the organization uses. Do not unilaterally add a second mechanism.
 
-### Bước 3: Chuẩn bị markers
+### Step 3: Prepare Markers
 
-Dùng bản ghi tổng hợp cho cùng team khác env, team khác, nhãn thiếu và nhãn lạ. Xác nhận chúng đã tồn tại bằng nguồn được phép.
+Use synthetic records for same team different env, different team, missing label, and unknown label. Confirm they exist via an authorized source.
 
-### Bước 4: Chuẩn bị danh tính thử
+### Step 4: Prepare Test Identities
 
-Danh tính có đúng các roles/teams cần kiểm tra, không dùng tài khoản admin làm đại diện. Ghi mọi quyền nền liên quan.
+Identities carrying exact roles/teams to test, without using an admin account as proxy. Record all relevant baseline permissions.
 
-### Bước 5: Áp dụng policy trong phạm vi pilot
+### Step 5: Apply Policy in Pilot Scope
 
-Thực hiện theo quyền và quy trình quản trị đã được giao. Ghi cấu hình và thời điểm; không mở rộng sang mọi người dùng khi pilot chưa có kết quả.
+Execute per assigned governance permissions and process. Record configuration and timestamp; do not expand to all users before pilot results are ready.
 
-### Bước 6: Thử đọc
+### Step 6: Test Reading
 
-Thử marker được cấp, marker bị từ chối, query rộng và link trực tiếp. Nếu có API hoặc dữ liệu lịch sử trong scope, thử đúng danh tính tương ứng.
+Test granted markers, denied markers, broad queries, and direct links. If APIs or historical data are in scope, test with corresponding identities.
 
-### Bước 7: Thử nhiều roles
+### Step 7: Test Multiple Roles
 
-Xác nhận trường hợp cộng quyền và đường cấp rộng hơn. Nếu kết quả ngoài ý định, sửa mô hình quyền thay vì chỉ sửa saved query.
+Verify additive permission cases and broader grant paths. If results diverge from intent, fix the permission model rather than just editing saved queries.
 
-### Bước 8: Viết hồ sơ kết quả
+### Step 8: Write Result Record
 
-Ghi ma trận mong muốn/thực tế, phần chưa thử và owner. Nếu dùng quyền tạm, thu hồi và xác nhận trạng thái cuối.
+Record desired vs. actual matrix, untested portions, and owners. If temporary permissions were used, revoke them and verify final state.
 
-Sản phẩm là một policy nhỏ có bằng chứng hoạt động và có đường vận hành tiếp. Không cần thay đổi toàn tổ chức để chứng minh một ca sử dụng.
+The deliverable is one small policy with evidence of operation and a path for ongoing operation. There is no need to change the entire organization to demonstrate one use case.
 
-## 31. Những cách hiểu cần điều chỉnh
+## 31. Misconceptions to Correct
 
-| Cách hiểu | Điều cần phân biệt |
+| Misconception | What to Distinguish |
 | --- | --- |
-| “Read-only nghĩa là không thấy dữ liệu nhạy cảm” | Không sửa khác với phạm vi đọc |
-| “Dashboard đã lọc team nên đã cách ly logs” | Góc nhìn khác với policy dữ liệu |
-| “Role hẹp sẽ giảm role rộng” | Kiểm tra cộng quyền và toàn bộ membership |
-| “Một role theo team, một role theo env sẽ tạo giao” | Với restriction-query roles, phạm vi kết hợp là hợp |
-| “Restricted Dataset mới tự bảo vệ mọi log chưa có nhãn” | Hành vi ngoài dataset phụ thuộc chế độ |
-| “Một query có thể dùng ở mọi cơ chế” | Khả năng và chiến lược tag của mỗi cơ chế khác nhau |
-| “Index riêng tự là ranh giới đọc” | Cần quyền có hiệu lực, kể cả legacy nếu có |
-| “Không thấy log nghĩa là policy đúng” | Phải xác nhận log tồn tại và nằm trong cửa sổ |
-| “API dùng query hẹp là đủ” | Danh tính và credentials cần được giới hạn |
-| “Archive tự kế thừa mọi quyền storage” | Kiểm tra từng đường và hệ thống thực thi |
-| “Đổi quyền nguồn sẽ thu hồi CSV đã xuất” | Bản sao có vòng đời riêng |
-| “Mask nghĩa là không ai xem lại được” | Kiểm tra loại xử lý và quyền unmask |
-| “Tài khoản tạo monitor bị hạn chế thì evaluator cũng giống vậy” | Kiểm tra mô hình thực thi của tính năng |
-| “Quyền tạm sẽ tự hết hạn” | Cần cơ chế thu hồi thật và xác minh |
-| “Thêm nhiều lớp luôn tốt hơn” | Cần hiểu quyền hiệu lực và có owner vận hành |
+| "Read-only means unable to see sensitive data" | Not editing differs from read scope |
+| "Dashboard already filtered by team so logs are isolated" | View differs from data policy |
+| "A narrow role reduces a broad role" | Check additive permissions and all memberships |
+| "One role by team and one by env create an intersection" | With restriction-query roles, combined scope is a union |
+| "New Restricted Dataset automatically protects all unlabeled logs" | Behavior outside dataset depends on mode |
+| "One query works in every mechanism" | Capabilities and tag strategies differ by mechanism |
+| "Separate index is itself a read boundary" | Effective permissions are needed, including legacy if present |
+| "Seeing no logs means policy is right" | Must confirm logs exist and fall in the window |
+| "API using a narrow query is enough" | Identity and credentials must be restricted |
+| "Archives automatically inherit all storage permissions" | Check each path and enforcing system |
+| "Changing source permissions revokes exported CSVs" | Copies have their own lifecycle |
+| "Mask means no one can read it back" | Check processing type and unmask permissions |
+| "Monitor creator account is restricted so evaluator is the same" | Check execution model of the feature |
+| "Temporary permissions auto-expire" | Need real revocation mechanism and verification |
+| "Adding more layers is always better" | Must understand effective permissions and have an operational owner |
 
-Kiểm soát truy cập logs đạt mục đích khi người cần dữ liệu làm được công việc của mình, người không có nhiệm vụ không nhận tập bản ghi ngoài phạm vi, và tổ chức có thể giải thích kết quả đó bằng cấu hình cùng phép kiểm tra cụ thể. Ranh giới tags, danh tính, quyền thao tác và các đường chia sẻ cần được quản lý cùng nhau để duy trì trạng thái này.
+Log access control achieves its purpose when people needing data can do their job, people without duty do not receive out-of-scope records, and the organization can explain that outcome through specific configuration and verification checks. Boundary tags, identities, action permissions, and sharing paths must be governed together to maintain this state.

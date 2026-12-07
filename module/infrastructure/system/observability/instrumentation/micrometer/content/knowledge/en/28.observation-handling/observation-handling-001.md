@@ -1,64 +1,64 @@
-# ObservationHandler phản ứng với các sự kiện vòng đời
+# ObservationHandler Reacts to Lifecycle Events
 
-Micrometer Observation tách việc đo một thao tác khỏi hành động cụ thể cần thực hiện khi thao tác bắt đầu, kết thúc, phát sinh lỗi hoặc phát ra sự kiện. Observation mô tả vòng đời của thao tác; ObservationRegistry giữ cấu hình; ObservationHandler nhận các callback để tạo metrics, span, log hoặc xử lý bổ sung.
+Micrometer Observation separates measuring an operation from the specific actions to take when the operation starts, stops, raises an error, or emits an event. Observation describes the operation's lifecycle; ObservationRegistry holds the configuration; ObservationHandler receives callbacks to create metrics, spans, logs, or perform additional processing.
 
-Nhờ cách tách này, cùng một đoạn instrumentation có thể tạo Timer khi có meter handler, tạo span khi có tracing handler và phát log kiểm toán khi có handler riêng. Code nghiệp vụ chỉ cần phát tín hiệu vòng đời một lần. Registry quyết định những handler nào nhận tín hiệu đó.
+Because of this separation, the same instrumentation snippet can create a Timer when a meter handler is present, create a span when a tracing handler is present, and emit audit logs when a dedicated handler is present. Business code only needs to emit lifecycle signals once. The registry decides which handlers receive those signals.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của ObservationHandler và ObservationRegistry.
-- Mô tả các callback onStart, onError, onEvent, onStop, onScopeOpened và onScopeClosed.
-- Phân biệt vòng đời Observation với vòng đời Scope.
-- Dùng Observation.Context để truyền trạng thái giữa các callback.
-- Viết handler chỉ hỗ trợ một loại context.
-- Đăng ký nhiều handler và chọn composite phù hợp.
-- Hiểu cách DefaultMeterObservationHandler tạo Timer, Counter và LongTaskTimer.
-- Báo lỗi, phát event và đóng scope đúng cách.
-- Kiểm thử callback và xử lý các tình huống handler không được gọi.
+- Explain the roles of ObservationHandler and ObservationRegistry.
+- Describe the onStart, onError, onEvent, onStop, onScopeOpened, and onScopeClosed callbacks.
+- Distinguish the Observation lifecycle from the Scope lifecycle.
+- Use Observation.Context to pass state between callbacks.
+- Write a handler that supports only a single context type.
+- Register multiple handlers and choose the appropriate composite.
+- Understand how DefaultMeterObservationHandler creates Timers, Counters, and LongTaskTimers.
+- Report errors, emit events, and close scopes properly.
+- Test callbacks and troubleshoot scenarios where a handler is not invoked.
 
-## Các thành phần tham gia xử lý Observation
+## Participants in Observation Handling
 
-Một luồng Observation thường có bốn thành phần:
+An Observation flow typically has four components:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Observation | Bao quanh một thao tác và phát tín hiệu lifecycle |
-| ObservationRegistry | Lưu handler, predicate, filter và convention |
-| Observation.Context | Chứa dữ liệu dùng chung giữa instrumentation và các handler |
-| ObservationHandler | Phản ứng với callback để tạo telemetry hoặc thực hiện hành động bổ sung |
+| Observation | Wraps an operation and emits lifecycle signals |
+| ObservationRegistry | Stores handlers, predicates, filters, and conventions |
+| Observation.Context | Holds shared data between instrumentation and handlers |
+| ObservationHandler | Reacts to callbacks to produce telemetry or perform additional actions |
 
-Handler không cần biết toàn bộ logic nghiệp vụ. Nó nhận context, đọc dữ liệu cần thiết và thực hiện phần việc của mình. Ví dụ, meter handler đo duration; tracing handler tạo span; handler tùy chỉnh có thể ghi audit event hoặc cập nhật bộ đếm đang chạy.
+A handler does not need to know the entire business logic. It receives the context, reads the necessary data, and performs its part of the work. For example, a meter handler measures duration; a tracing handler creates a span; a custom handler can write audit events or update an in-flight counter.
 
 ~~~mermaid
 flowchart TD
-    A[Code nghiệp vụ] --> B[Observation]
+    A[Business code] --> B[Observation]
     B --> C[ObservationRegistry]
     C --> D{supportsContext?}
-    D -->|Có| E[ObservationHandler]
-    D -->|Không| F[Bỏ qua handler này]
+    D -->|Yes| E[ObservationHandler]
+    D -->|No| F[Skip this handler]
     E --> G[Metrics]
     E --> H[Tracing]
     E --> I[Logging / audit]
 ~~~
 
-Một Observation có thể được nhiều handler xử lý nếu các handler hỗ trợ context hiện tại. Handler chỉ được gọi khi đã đăng ký trên registry và supportsContext trả về true.
+An Observation can be handled by multiple handlers if they support the current context. A handler is only invoked when registered on the registry and `supportsContext` returns true.
 
-## Vòng đời Observation và callback tương ứng
+## Observation Lifecycle and Corresponding Callbacks
 
-Các callback chính phản ánh tín hiệu mà instrumentation gửi ra:
+The main callbacks reflect the signals sent by instrumentation:
 
-| Tín hiệu từ Observation | Callback của handler | Thời điểm |
+| Signal from Observation | Handler callback | Timing |
 |---|---|---|
-| start() | onStart(context) | Khi thao tác bắt đầu |
-| error(exception) | onError(context) | Khi instrumentation báo lỗi |
-| event(event) | onEvent(event, context) | Khi thao tác phát một sự kiện |
-| stop() | onStop(context) | Khi thao tác hoàn tất |
-| openScope() | onScopeOpened(context) | Khi Observation được đưa vào scope hiện tại |
-| Scope.close() | onScopeClosed(context) | Khi scope được đóng |
+| start() | onStart(context) | When the operation starts |
+| error(exception) | onError(context) | When instrumentation reports an error |
+| event(event) | onEvent(event, context) | When the operation emits an event |
+| stop() | onStop(context) | When the operation completes |
+| openScope() | onScopeOpened(context) | When the Observation is placed into the current scope |
+| Scope.close() | onScopeClosed(context) | When the scope is closed |
 
-Các tín hiệu error và event là tùy chọn. Một Observation bình thường có thể chỉ đi qua start và stop. Scope có thể được mở và đóng nhiều lần trong khi Observation vẫn đang chạy.
+The error and event signals are optional. A normal Observation may only go through start and stop. A Scope can be opened and closed multiple times while the Observation is still running.
 
 ~~~mermaid
 sequenceDiagram
@@ -73,7 +73,7 @@ sequenceDiagram
     Obs->>Handler: onEvent(event, context)
     App->>Obs: Scope.close()
     Obs->>Handler: onScopeClosed(context)
-    opt Có lỗi
+    opt On error
         App->>Obs: error(exception)
         Obs->>Handler: onError(context)
     end
@@ -81,77 +81,77 @@ sequenceDiagram
     Obs->>Handler: onStop(context)
 ~~~
 
-Sơ đồ thể hiện một luồng có event, scope và lỗi. Trong thực tế, event có thể xuất hiện nhiều lần; scope cũng có thể được mở/đóng lồng nhau hoặc lặp lại. onStop chỉ phản ánh việc Observation kết thúc, không phải việc một scope riêng lẻ kết thúc.
+The diagram illustrates a flow with an event, a scope, and an error. In practice, events may occur multiple times; scopes may also be nested or opened/closed repeatedly. `onStop` reflects only the completion of the Observation, not the completion of an individual scope.
 
-### onStart: khởi tạo trạng thái cho một lần quan sát
+### onStart: initializing state for an observation
 
-onStart được gọi khi Observation bắt đầu. Handler thường dùng callback này để:
+`onStart` is called when the Observation starts. Handlers typically use this callback to:
 
-- Lưu thời điểm bắt đầu hoặc trạng thái cần dùng về sau.
-- Tạo đối tượng span hoặc bắt đầu một phép đo.
-- Khởi tạo thông tin cần được dọn dẹp ở onStop.
-- Đọc các low-cardinality key-values đã có trong context.
+- Store the start timestamp or state needed later.
+- Create a span object or start a measurement.
+- Initialize information that needs to be cleaned up in `onStop`.
+- Read low-cardinality key-values already present in the context.
 
-Nếu handler cần lưu dữ liệu riêng cho một Observation, hãy đặt dữ liệu đó vào Observation.Context. Handler thường là singleton dùng chung cho nhiều request; lưu thời điểm bắt đầu trong field của handler sẽ làm các request ghi đè trạng thái của nhau.
+If a handler needs to store data specific to a single Observation, place that data in `Observation.Context`. Handlers are typically singletons shared across many requests; storing the start timestamp in a handler field causes concurrent requests to overwrite each other's state.
 
-### onError: tiếp nhận tín hiệu lỗi
+### onError: receiving the error signal
 
-onError được gọi khi code instrumentation gọi observation.error(exception). Handler có thể đọc lỗi qua context.getError() và:
+`onError` is called when instrumentation invokes `observation.error(exception)`. The handler can read the error via `context.getError()` and:
 
-- Ghi nhận loại lỗi đã được phân loại.
-- Đánh dấu span là lỗi.
-- Ghi log hoặc bổ sung thông tin chẩn đoán.
-- Đặt trạng thái lỗi vào context để onStop sử dụng.
+- Record the categorized error type.
+- Mark the span as errored.
+- Log or attach diagnostic information.
+- Set error state in the context for `onStop` to use.
 
-onError không thay thế onStop. Khi thao tác kết thúc do exception, handler vẫn cần hoàn tất việc dọn dẹp hoặc ghi nhận kết quả trong onStop.
+`onError` does not replace `onStop`. When an operation ends due to an exception, the handler still needs to finish cleanup or record the outcome in `onStop`.
 
-Không ghi nguyên văn exception message, payload hoặc dữ liệu nhạy cảm vào metric tag. Nếu cần chi tiết điều tra, dùng log/trace với chính sách redaction phù hợp.
+Do not put raw exception messages, payloads, or sensitive data into metric tags. If details are needed for investigation, use logs/traces with an appropriate redaction policy.
 
-### onEvent: xử lý sự kiện xảy ra trong thao tác
+### onEvent: handling events occurring during the operation
 
-onEvent nhận một Observation.Event cùng context. Event có thể biểu diễn một mốc trong quá trình xử lý, chẳng hạn:
+`onEvent` receives an `Observation.Event` along with the context. An event can represent a milestone during processing, such as:
 
-- retry khi một lần thử lại được lên lịch.
-- cache.refresh khi bắt đầu làm mới cache.
-- message.acknowledged khi message được xác nhận.
-- fallback.used khi hệ thống dùng phương án dự phòng.
+- `retry` when a retry attempt is scheduled.
+- `cache.refresh` when a cache refresh begins.
+- `message.acknowledged` when a message is acknowledged.
+- `fallback.used` when the system uses a fallback option.
 
-Event không kết thúc Observation. Một thao tác có thể phát nhiều event trước khi stop. Handler có thể chuyển event thành span event, tăng Counter hoặc ghi log theo nhu cầu.
+An event does not end the Observation. An operation may emit multiple events before stopping. A handler can turn events into span events, increment a Counter, or write logs as needed.
 
-Tên event cần ổn định và có cardinality thấp. Không dùng event name chứa request ID, order ID hoặc thông điệp động.
+Event names should be stable and low-cardinality. Do not use event names containing request IDs, order IDs, or dynamic messages.
 
-### onStop: hoàn tất xử lý
+### onStop: completing processing
 
-onStop được gọi khi Observation kết thúc. Đây là nơi phù hợp để:
+`onStop` is called when the Observation ends. This is the appropriate place to:
 
-- Ghi duration hoặc tổng hợp trạng thái cuối cùng.
-- Đóng tài nguyên do handler tạo ở onStart.
-- Hoàn tất span hoặc ghi bản ghi kết quả.
-- Đọc context sau khi filter đã áp dụng.
-- Xóa trạng thái riêng của lần quan sát nếu còn cần.
+- Record duration or aggregate the final state.
+- Close resources created by the handler in `onStart`.
+- Finish the span or write the result record.
+- Read the context after filters have been applied.
+- Remove observation-specific state if still necessary.
 
-Với DefaultMeterObservationHandler, Timer được ghi khi Observation dừng. Nếu Observation có lỗi, Timer có tag error; nếu không, giá trị thường là none. Handler tùy chỉnh cũng nên xem onStop là điểm kết thúc của xử lý một Observation.
+With `DefaultMeterObservationHandler`, the Timer is recorded when the Observation stops. If the Observation has an error, the Timer has an `error` tag; otherwise, the value is typically `none`. Custom handlers should also treat `onStop` as the completion point for processing an Observation.
 
-### onScopeOpened và onScopeClosed: quản lý ngữ cảnh hiện hành
+### onScopeOpened and onScopeClosed: managing the current context
 
-Scope biểu diễn khoảng thực thi mà Observation được xem là current. Handler có thể dùng callback scope để cài đặt và khôi phục ngữ cảnh như:
+A Scope represents the execution interval during which the Observation is considered current. Handlers can use scope callbacks to set and restore context such as:
 
-- Current span cho distributed tracing.
-- Observation hiện tại trong ThreadLocal.
-- MDC hoặc context phục vụ log correlation.
-- Context cần thiết để instrumentation con tìm được parent Observation.
+- Current span for distributed tracing.
+- Current Observation in a `ThreadLocal`.
+- MDC or context for log correlation.
+- Context needed for child instrumentation to locate the parent Observation.
 
-onScopeOpened thường cài đặt giá trị hiện tại; onScopeClosed phải khôi phục hoặc xóa giá trị đó. Việc đóng scope là bắt buộc để tránh rò rỉ context sang request tiếp theo trên cùng thread.
+`onScopeOpened` usually sets the current value; `onScopeClosed` must restore or clear that value. Closing the scope is mandatory to avoid leaking context to the next request on the same thread.
 
-Scope không đồng nghĩa với Observation. Một Observation có thể được mở scope trong một đoạn xử lý, đóng scope, rồi được mở lại ở đoạn khác. Đóng scope không tự động gọi onStop.
+Scope is not synonymous with Observation. An Observation can have a scope opened during one execution segment, closed, and then opened again in another segment. Closing a scope does not automatically call `onStop`.
 
-API còn giữ callback onScopeReset để tương thích với các thao tác reset scope cũ. Các thao tác Scope.reset() và makeCurrent() đã deprecated và không còn được Micrometer gọi trong luồng thông thường; handler mới nên tập trung vào onScopeOpened và onScopeClosed.
+The API also retains the `onScopeReset` callback for compatibility with legacy scope reset operations. `Scope.reset()` and `makeCurrent()` are deprecated and are no longer invoked by Micrometer in normal flows; new handlers should focus on `onScopeOpened` and `onScopeClosed`.
 
-## Observation.Context truyền trạng thái giữa các callback
+## Observation.Context Passes State Between Callbacks
 
-Observation.Context là một container dạng map, được chia sẻ giữa instrumentation và handler trong suốt vòng đời Observation. Handler có thể ghi một giá trị ở onStart rồi đọc lại ở onStop.
+`Observation.Context` is a map-like container shared between instrumentation and handlers throughout the Observation lifecycle. A handler can write a value in `onStart` and read it back in `onStop`.
 
-Ví dụ, handler cần thời điểm bắt đầu để phát hiện thao tác chậm. Tạo kiểu dữ liệu nhỏ để giữ timestamp:
+For example, a handler needs the start timestamp to detect slow operations. Create a small data type to hold the timestamp:
 
 ~~~java
 static final class StartedAt {
@@ -163,30 +163,30 @@ static final class StartedAt {
 }
 ~~~
 
-Trong onStart, lưu timestamp vào context:
+In `onStart`, store the timestamp in the context:
 
 ~~~java
 context.put(StartedAt.class, new StartedAt(System.nanoTime()));
 ~~~
 
-Trong onStop, đọc lại:
+In `onStop`, read it back:
 
 ~~~java
 StartedAt startedAt = context.get(StartedAt.class);
 
 if (startedAt != null) {
     long elapsedNanos = System.nanoTime() - startedAt.nanoTime;
-    // Dùng elapsedNanos để ghi nhận hoặc phân loại thời lượng.
+    // Use elapsedNanos to record or classify duration.
 }
 ~~~
 
-Dùng một class key riêng cho từng loại state. Tránh dùng một key chung cho nhiều handler vì chúng có thể ghi đè giá trị của nhau. Không lưu context của request vào field mutable dùng chung trong handler.
+Use a dedicated class key for each type of state. Avoid sharing a generic key across multiple handlers because they may overwrite each other's values. Do not store per-request context in shared mutable fields on the handler.
 
-## Chỉ xử lý context mà handler hỗ trợ
+## Handling Only Supported Contexts
 
-ObservationHandler<T> cho phép khai báo kiểu context mà handler quan tâm. Phương thức supportsContext quyết định handler có tham gia vào Observation hiện tại không.
+`ObservationHandler<T>` allows declaring the context type the handler cares about. The `supportsContext` method determines whether the handler participates in the current Observation.
 
-Ví dụ handler chỉ xử lý PaymentContext:
+Example of a handler that only processes `PaymentContext`:
 
 ~~~java
 import io.micrometer.observation.Observation;
@@ -202,23 +202,23 @@ public final class PaymentAuditHandler
 
     @Override
     public void onStart(PaymentContext context) {
-        // Xử lý khi thao tác thanh toán bắt đầu.
+        // Handle when the payment operation starts.
     }
 
     @Override
     public void onStop(PaymentContext context) {
-        // Hoàn tất audit khi thao tác thanh toán kết thúc.
+        // Complete audit when the payment operation ends.
     }
 }
 ~~~
 
-Nếu handler hỗ trợ mọi context, có thể dùng ObservationHandler<Observation.Context>. Tuy nhiên, handler chuyên biệt nên kiểm tra đúng kiểu context để tránh xử lý nhầm HTTP, database, messaging hoặc các Observation không liên quan.
+If a handler supports all contexts, you can use `ObservationHandler<Observation.Context>`. However, specialized handlers should check the exact context type to avoid accidentally handling HTTP, database, messaging, or unrelated Observations.
 
-Không dùng supportsContext để kiểm tra điều kiện nghiệp vụ phức tạp. Predicate hoặc logic tại instrumentation phù hợp hơn cho việc quyết định có tạo Observation hay không.
+Do not use `supportsContext` to evaluate complex business conditions. Predicates or logic at the instrumentation site are more suitable for deciding whether to create an Observation.
 
-## Ví dụ hoàn chỉnh: handler đo thời gian và ghi nhận lỗi
+## Complete Example: Handler Measuring Duration and Recording Errors
 
-Ví dụ dưới đây tạo context cho thao tác thanh toán. Handler lưu timestamp ở onStart, ghi nhận nhóm lỗi ở onError, nhận event và hoàn tất thời lượng ở onStop.
+The example below creates a context for a payment operation. The handler stores a timestamp in `onStart`, records the error category in `onError`, receives events, and finalizes duration in `onStop`.
 
 ~~~java
 import io.micrometer.observation.Observation;
@@ -297,12 +297,12 @@ public final class PaymentLifecycleHandler
 
     @Override
     public void onScopeOpened(PaymentContext context) {
-        // Có thể cài đặt context phục vụ log hoặc tracing tại đây.
+        // Context for logging or tracing can be set here.
     }
 
     @Override
     public void onScopeClosed(PaymentContext context) {
-        // Khôi phục context đã cài đặt trong onScopeOpened.
+        // Restore the context set in onScopeOpened.
     }
 
     @Override
@@ -324,7 +324,7 @@ public final class PaymentLifecycleHandler
 }
 ~~~
 
-Đăng ký handler và chạy Observation:
+Registering the handler and running the Observation:
 
 ~~~java
 import io.micrometer.observation.Observation;
@@ -344,13 +344,13 @@ Observation.createNotStarted(
 ).observe(() -> paymentGateway.authorize(command));
 ~~~
 
-observe(...) tự quản lý start, mở scope, chạy code, đóng scope, báo lỗi nếu có và stop Observation. Nếu paymentGateway.authorize ném exception, onError nhận tín hiệu trước khi onStop hoàn tất thao tác; exception vẫn được truyền về caller.
+`observe(...)` automatically manages start, opening the scope, running the code, closing the scope, reporting errors if any, and stopping the Observation. If `paymentGateway.authorize` throws an exception, `onError` receives the signal before `onStop` finishes the operation; the exception is still propagated to the caller.
 
-Ví dụ này minh họa callback và context. Trong ứng dụng production, dùng logger có cấu trúc thay cho System.out, phân loại lỗi về tập giá trị ổn định và cân nhắc dùng DefaultMeterObservationHandler cho Timer thay vì tự tạo một hệ thống đo thời gian riêng.
+This example illustrates callbacks and context. In production applications, use a structured logger instead of `System.out`, map errors to a stable set of values, and consider using `DefaultMeterObservationHandler` for Timers instead of building a custom timing system.
 
-## Tự quản lý lifecycle khi cần kiểm soát chi tiết
+## Managing the Lifecycle Manually When Fine-Grained Control Is Needed
 
-observe(...) phù hợp với phần lớn trường hợp. Nếu framework yêu cầu bắt đầu Observation ở một nơi và kết thúc ở nơi khác, có thể điều khiển lifecycle thủ công:
+`observe(...)` fits most cases. If a framework requires starting an Observation in one place and ending it in another, you can control the lifecycle manually:
 
 ~~~java
 Observation observation = Observation.start(
@@ -372,22 +372,22 @@ finally {
 }
 ~~~
 
-Trong ví dụ:
+In the example:
 
-1. start kích hoạt onStart.
-2. openScope kích hoạt onScopeOpened.
-3. event kích hoạt onEvent.
-4. Khi thoát khỏi try, scope đóng và kích hoạt onScopeClosed.
-5. Nếu có exception, error kích hoạt onError.
-6. stop kích hoạt onStop.
+1. `start` triggers `onStart`.
+2. `openScope` triggers `onScopeOpened`.
+3. `event` triggers `onEvent`.
+4. Upon exiting `try`, the scope closes and triggers `onScopeClosed`.
+5. If an exception occurs, `error` triggers `onError`.
+6. `stop` triggers `onStop`.
 
-Khi tự quản lý, luôn gọi stop() trong finally và luôn đóng Scope. Không gọi error() rồi bỏ qua stop(), vì Timer hoặc tài nguyên được handler tạo ở onStart có thể không được hoàn tất.
+When managing manually, always call `stop()` in `finally` and always close the `Scope`. Do not call `error()` and skip `stop()`, because Timers or resources created by handlers in `onStart` may not be finalized.
 
-Với checked exception, dùng observeChecked(...) hoặc API observeChecked tương ứng nếu muốn API tự quản lý việc báo lỗi và truyền exception. Không bọc exception chỉ để tránh gọi observation.error(...); hãy giữ nguyên ngữ nghĩa lỗi của ứng dụng.
+For checked exceptions, use `observeChecked(...)` or the corresponding `observeChecked` API if you want the API to automatically manage error reporting and exception propagation. Do not wrap exceptions just to avoid calling `observation.error(...)`; preserve the application's error semantics.
 
-## Đăng ký nhiều handler trên ObservationRegistry
+## Registering Multiple Handlers on ObservationRegistry
 
-Một registry có thể đăng ký nhiều handler. Ví dụ, cùng một Observation có thể được xử lý bởi meter handler và handler tùy chỉnh:
+A registry can have multiple handlers registered. For example, the same Observation can be processed by a meter handler and a custom handler:
 
 ~~~java
 import io.micrometer.core.instrument.observation.DefaultMeterObservationHandler;
@@ -402,20 +402,20 @@ registry.observationConfig()
     .observationHandler(new PaymentLifecycleHandler());
 ~~~
 
-DefaultMeterObservationHandler tự tạo Timer, Counter event và tùy chọn LongTaskTimer. Handler tùy chỉnh có thể ghi audit hoặc thực hiện logic riêng. Mỗi handler chỉ nhận context mà supportsContext của nó chấp nhận.
+`DefaultMeterObservationHandler` automatically creates Timers, event Counters, and optionally LongTaskTimers. A custom handler can record audits or run custom logic. Each handler receives only the contexts accepted by its `supportsContext`.
 
-Khi Spring Boot đã cấu hình ObservationRegistry và các handler tự động, hãy bổ sung handler tùy chỉnh vào registry do ứng dụng quản lý. Khi tự tạo registry độc lập, phải tự đăng ký mọi handler cần thiết. Có Observation trong code nhưng không có handler tương ứng thì sẽ không có metrics, span hoặc log do handler đó tạo ra.
+When Spring Boot has already auto-configured `ObservationRegistry` and its handlers, add custom handlers to the application-managed registry. When creating a standalone registry, you must register all required handlers yourself. Having an Observation in code without the corresponding handler will produce no metrics, spans, or logs from that handler.
 
-## AllMatchingCompositeObservationHandler và FirstMatchingCompositeObservationHandler
+## AllMatchingCompositeObservationHandler and FirstMatchingCompositeObservationHandler
 
-Composite handler gom nhiều handler thành một nhóm và quyết định cách phân phối callback:
+Composite handlers group multiple handlers together and decide how callbacks are dispatched:
 
-| Composite | Cách hoạt động | Trường hợp phù hợp |
+| Composite | How it works | Suitable use case |
 |---|---|---|
-| AllMatchingCompositeObservationHandler | Gọi tất cả handler con có supportsContext trả về true | Nhóm nhiều handler cần cùng xử lý một context |
-| FirstMatchingCompositeObservationHandler | Chỉ gọi handler đầu tiên phù hợp | Chọn một handler trong nhóm các lựa chọn loại trừ nhau |
+| AllMatchingCompositeObservationHandler | Calls all child handlers whose supportsContext returns true | Grouping multiple handlers that should process the same context together |
+| FirstMatchingCompositeObservationHandler | Calls only the first matching handler | Selecting one handler from a group of mutually exclusive alternatives |
 
-FirstMatchingCompositeObservationHandler thường được dùng trong Micrometer Tracing để chọn handler phù hợp với sender context, receiver context hoặc handler mặc định. Không nên đặt các tracing handler loại trừ nhau vào một nhóm all-matching nếu chúng có thể tạo nhiều span cho cùng một Observation.
+`FirstMatchingCompositeObservationHandler` is commonly used in Micrometer Tracing to pick the appropriate handler for a sender context, receiver context, or default handler. Do not place mutually exclusive tracing handlers in an all-matching group if they could create multiple spans for the same Observation.
 
 ~~~java
 registry.observationConfig()
@@ -427,9 +427,9 @@ registry.observationConfig()
     );
 ~~~
 
-Ví dụ trên gọi cả hai handler nếu cả hai hỗ trợ PaymentContext.
+The example above invokes both handlers if both support `PaymentContext`.
 
-Khi cần chỉ chọn một handler:
+When only one handler should be selected:
 
 ~~~java
 registry.observationConfig()
@@ -442,21 +442,21 @@ registry.observationConfig()
     );
 ~~~
 
-Thứ tự handler trong composite có ý nghĩa với loại first-matching: handler đầu tiên phù hợp sẽ được chọn. Hãy sắp xếp các trường hợp chuyên biệt trước trường hợp mặc định.
+Handler order in the composite matters for first-matching: the first matching handler is selected. Place specialized cases before the default case.
 
-## DefaultMeterObservationHandler xử lý lifecycle ra sao?
+## How Does DefaultMeterObservationHandler Handle the Lifecycle?
 
-Micrometer cung cấp DefaultMeterObservationHandler để chuyển Observation thành metrics:
+Micrometer provides `DefaultMeterObservationHandler` to turn Observations into metrics:
 
-| Sự kiện | Meter được tạo hoặc cập nhật | Ý nghĩa |
+| Event | Meter created or updated | Meaning |
 |---|---|---|
-| onStart | LongTaskTimer nếu bật | Theo dõi Observation đang chạy |
-| onEvent | Counter <observation-name>.<event-name> | Đếm số lần event được phát |
-| onStop | Timer <observation-name> | Đếm số lần hoàn tất và ghi duration |
+| onStart | LongTaskTimer if enabled | Tracks in-flight Observations |
+| onEvent | Counter `<observation-name>.<event-name>` | Counts how many times the event was emitted |
+| onStop | Timer `<observation-name>` | Counts completions and records duration |
 
-Timer có các low-cardinality key-values và tag error. Khi Observation báo lỗi, tag error mang tên class của exception; khi không có lỗi, giá trị thường là none. High-cardinality key-values không được đưa vào meter tags.
+The Timer includes low-cardinality key-values and an `error` tag. When the Observation reports an error, the `error` tag carries the exception's class name; when there is no error, the value is typically `none`. High-cardinality key-values are not included in meter tags.
 
-LongTaskTimer không được bật mặc định. Có thể bật qua builder:
+`LongTaskTimer` is not enabled by default. It can be enabled through the builder:
 
 ~~~java
 registry.observationConfig()
@@ -467,46 +467,46 @@ registry.observationConfig()
     );
 ~~~
 
-LongTaskTimer được tạo tại onStart, vì vậy chỉ nhận low-cardinality key-values đã có ở thời điểm bắt đầu. Nếu thêm tag sau khi Observation đã start, tag đó không xuất hiện trên LongTaskTimer đang chạy.
+`LongTaskTimer` is created during `onStart`, so it receives only low-cardinality key-values already present at start time. If tags are added after the Observation has started, those tags do not appear on the active `LongTaskTimer`.
 
-Nếu chỉ cần đo số lần và thời lượng hoàn tất, Timer thường đủ. LongTaskTimer hữu ích khi cần nhìn thấy số thao tác đang chạy và thời gian của những thao tác chưa kết thúc, ví dụ job dài hoặc request chờ dependency.
+If you only need completion counts and durations, a `Timer` is usually sufficient. `LongTaskTimer` is useful when you need visibility into how many operations are currently running and the elapsed time of unfinished operations, such as long jobs or requests waiting on dependencies.
 
-## Phân biệt Handler, Filter và Predicate
+## Distinguishing Handler, Filter, and Predicate
 
-Ba extension point này có vai trò khác nhau:
+These three extension points serve different roles:
 
-| Thành phần | Câu hỏi nó trả lời | Ví dụ |
+| Component | Question it answers | Example |
 |---|---|---|
-| ObservationHandler | Khi lifecycle xảy ra, cần làm gì? | Tạo Timer, span hoặc log |
-| ObservationFilter | Context cần được bổ sung/chỉnh sửa gì trước khi stop? | Thêm metadata chung trước onStop |
-| ObservationPredicate | Có nên tạo Observation này không? | Bỏ qua một nhóm operation không cần đo |
+| ObservationHandler | When lifecycle events occur, what should be done? | Create a Timer, span, or log |
+| ObservationFilter | What needs to be added/modified in context before stop? | Add common metadata before onStop |
+| ObservationPredicate | Should this Observation be created? | Skip a group of operations that do not need measurement |
 
-ObservationFilter chạy sau khi Observation được thực thi nhưng trước khi các handler nhận onStop. Vì vậy, low/high-cardinality key-values được thêm bởi filter có thể được handler sử dụng khi hoàn tất. Filter không thay thế callback onError và không nên dùng để làm công việc ghi nhận lifecycle.
+`ObservationFilter` runs after the Observation executes but before handlers receive `onStop`. Therefore, low/high-cardinality key-values added by a filter can be used by handlers upon completion. Filters do not replace the `onError` callback and should not be used to perform lifecycle recording work.
 
-ObservationPredicate được đánh giá khi tạo Observation. Nếu predicate từ chối, Micrometer trả về no-op Observation và handler sẽ không nhận lifecycle callbacks cho lần đo đó. Khi điều tra vì sao handler không chạy, hãy kiểm tra supportsContext, predicate và registry đang được dùng.
+`ObservationPredicate` is evaluated when creating an Observation. If the predicate rejects it, Micrometer returns a no-op Observation and handlers do not receive lifecycle callbacks for that measurement. When investigating why a handler is not running, check `supportsContext`, predicates, and the registry being used.
 
-## Những lưu ý khi viết handler production
+## Notes for Writing Production Handlers
 
-Handler thường được gọi đồng bộ trên luồng thực thi đang phát lifecycle event. Vì vậy:
+Handlers are usually called synchronously on the execution thread emitting lifecycle events. Therefore:
 
-- Giữ callback ngắn và tránh I/O mạng hoặc truy vấn database đồng bộ.
-- Không giữ state của từng request trong field mutable dùng chung.
-- Dùng Observation.Context để truyền state giữa onStart, onError, onEvent và onStop.
-- Giới hạn supportsContext vào các loại context thực sự cần xử lý.
-- Đảm bảo mọi context được cài đặt trong onScopeOpened được khôi phục trong onScopeClosed.
-- Không giả định một Observation chỉ có một lần mở scope.
-- Không tạo metric tag từ request ID, user ID hoặc exception message.
-- Không ném exception từ handler để thay đổi kết quả nghiệp vụ; callback nên xử lý lỗi nội bộ an toàn.
-- Tránh ghi log toàn bộ context hoặc payload nếu chứa dữ liệu nhạy cảm.
-- Dùng onStop để hoàn tất tài nguyên và state được tạo ở onStart.
+- Keep callbacks short and avoid synchronous network I/O or database queries.
+- Do not store per-request state in shared mutable fields.
+- Use `Observation.Context` to pass state between `onStart`, `onError`, `onEvent`, and `onStop`.
+- Restrict `supportsContext` to the context types that actually need handling.
+- Ensure any context set in `onScopeOpened` is restored in `onScopeClosed`.
+- Do not assume an Observation opens a scope only once.
+- Do not create metric tags from request IDs, user IDs, or exception messages.
+- Do not throw exceptions from handlers to alter business outcomes; callbacks should handle internal errors safely.
+- Avoid logging full contexts or payloads if they contain sensitive data.
+- Use `onStop` to finalize resources and state created in `onStart`.
 
-Nếu cần xử lý bất đồng bộ, hãy chuyển một bản dữ liệu nhỏ, an toàn và bất biến sang queue có kiểm soát. Không giữ toàn bộ context mutable rồi xử lý sau khi Observation đã kết thúc.
+If asynchronous processing is required, pass a small, safe, immutable data snapshot to a bounded queue. Do not retain the entire mutable context to process after the Observation has ended.
 
-## Kiểm thử handler
+## Testing Handlers
 
-Có thể dùng SimpleMeterRegistry để xác minh handler metrics và một danh sách để kiểm tra thứ tự callback của handler tùy chỉnh.
+You can use `SimpleMeterRegistry` to verify metrics handlers and a list to verify callback ordering of custom handlers.
 
-Ví dụ kiểm thử lifecycle cơ bản:
+Basic lifecycle test example:
 
 ~~~java
 import io.micrometer.observation.Observation;
@@ -588,9 +588,9 @@ class ObservationHandlerTest {
 }
 ~~~
 
-Test trên xác nhận observe(...) tự quản lý scope, báo lỗi và stop. Nếu dùng nhiều handler hoặc composite, bổ sung test xác minh handler nào nhận context nào.
+This test confirms that `observe(...)` automatically manages scope, error reporting, and stopping. If using multiple handlers or composites, add tests verifying which handler receives which context.
 
-Kiểm thử DefaultMeterObservationHandler riêng:
+Testing `DefaultMeterObservationHandler` separately:
 
 ~~~java
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -610,7 +610,7 @@ registry.observationConfig().observationHandler(
 Observation.createNotStarted("test.operation", registry)
     .lowCardinalityKeyValue("region", "ap-southeast-1")
     .observe(() -> {
-        // Công việc cần đo.
+        // Work to measure.
     });
 
 assertEquals(
@@ -622,45 +622,44 @@ assertEquals(
 meterRegistry.close();
 ~~~
 
-Kiểm thử này xác nhận Timer được ghi khi Observation stop. Nếu cần kiểm tra event Counter, phát một Observation.Event bên trong observe rồi kiểm tra meter có tên <observation-name>.<event-name>. Nếu cần kiểm tra LongTaskTimer, bật tùy chọn trước khi start và kiểm tra activeTasks() trong lúc Observation vẫn đang chạy.
+This test verifies that the Timer is recorded when the Observation stops. To test an event Counter, emit an `Observation.Event` inside `observe` and check the meter named `<observation-name>.<event-name>`. To test `LongTaskTimer`, enable the option before starting and inspect `activeTasks()` while the Observation is still running.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to handle |
 |---|---|---|
-| Không đăng ký handler | Observation chạy nhưng không tạo metrics/span/log | Kiểm tra handler trên đúng ObservationRegistry |
-| supportsContext luôn trả false | Handler không nhận callback | Kiểm tra kiểu context thực tế |
-| Quên gọi stop() | Timer không hoàn tất và state có thể bị giữ | Dùng observe hoặc finally |
-| Gọi error() nhưng không stop() | Handler biết có lỗi nhưng lifecycle chưa hoàn tất | Báo lỗi rồi vẫn stop |
-| Chỉ dọn dẹp trong onError | Tài nguyên không được giải phóng khi thành công | Đặt cleanup cuối cùng trong onStop |
-| Quên đóng Scope | ThreadLocal hoặc current span rò sang thao tác tiếp theo | Dùng try-with-resources |
-| Dùng field handler để giữ start time | Request đồng thời ghi đè state | Lưu state trong Observation.Context |
-| Đưa high-cardinality key vào meter tag | Cardinality tăng mạnh | Chỉ dùng low-cardinality values cho metrics |
-| Dùng AllMatching cho các tracing handler loại trừ nhau | Có thể tạo nhiều span cho một Observation | Dùng FirstMatching khi chỉ một handler được chọn |
-| Dùng FirstMatching cho các handler đều cần chạy | Một số handler không nhận callback | Dùng đăng ký riêng hoặc AllMatching |
-| Thực hiện I/O nặng trong callback | Tăng latency của luồng nghiệp vụ | Giữ handler ngắn và chuyển việc nặng sang xử lý bất đồng bộ có kiểm soát |
-| Nghĩ event kết thúc Observation | Timer hoặc span bị kết thúc sai thời điểm | Event chỉ là tín hiệu giữa vòng đời |
+| Not registering a handler | Observation runs but produces no metrics/spans/logs | Verify handler on the right ObservationRegistry |
+| supportsContext always returns false | Handler receives no callbacks | Check the actual context type |
+| Forgetting to call stop() | Timer never completes and state may be retained | Use observe or finally |
+| Calling error() without stop() | Handler knows of error but lifecycle never completes | Report error and still call stop |
+| Cleaning up only in onError | Resources are not released on success | Put final cleanup in onStop |
+| Forgetting to close Scope | ThreadLocal or current span leaks to next operation | Use try-with-resources |
+| Using a handler field to hold start time | Concurrent requests overwrite state | Store state in Observation.Context |
+| Putting high-cardinality keys into meter tags | Cardinality spikes sharply | Use only low-cardinality values for metrics |
+| Using AllMatching for mutually exclusive tracing handlers | May create multiple spans for one Observation | Use FirstMatching when only one handler should be chosen |
+| Using FirstMatching for handlers that all need to run | Some handlers never receive callbacks | Use separate registrations or AllMatching |
+| Performing heavy I/O in callbacks | Increases business flow latency | Keep handlers short and offload heavy work to controlled async processing |
+| Assuming an event ends the Observation | Timer or span ends at the wrong time | Events are just mid-lifecycle signals |
 
-## Ghi nhớ
+## Key Takeaways
 
-- ObservationHandler bổ sung hành vi cho instrumentation bằng các callback lifecycle.
-- supportsContext quyết định handler có xử lý loại context hiện tại không.
-- onStart khởi tạo state; onError nhận lỗi; onEvent nhận sự kiện; onStop hoàn tất xử lý.
-- onScopeOpened và onScopeClosed quản lý context hiện hành; Scope không đồng nghĩa với Observation.
-- Dùng Observation.Context để truyền state giữa callback, tránh field mutable dùng chung.
-- observe(...) tự quản lý start, scope, error và stop; code thủ công phải đóng scope và stop trong mọi nhánh.
-- AllMatchingCompositeObservationHandler chạy tất cả handler phù hợp; FirstMatchingCompositeObservationHandler chọn handler phù hợp đầu tiên.
-- DefaultMeterObservationHandler tạo Timer khi stop, event Counter khi phát event và LongTaskTimer khi bật tùy chọn.
-- Filter chạy trước onStop; predicate có thể biến Observation thành no-op.
-- Handler nên ngắn, an toàn khi chạy đồng thời và không làm thay đổi kết quả nghiệp vụ.
+- `ObservationHandler` adds behavior to instrumentation via lifecycle callbacks.
+- `supportsContext` determines whether a handler processes the current context type.
+- `onStart` initializes state; `onError` receives errors; `onEvent` receives events; `onStop` completes processing.
+- `onScopeOpened` and `onScopeClosed` manage the current context; Scope is not synonymous with Observation.
+- Use `Observation.Context` to pass state between callbacks, avoiding shared mutable fields.
+- `observe(...)` manages start, scope, error, and stop automatically; manual code must close the scope and call stop in every branch.
+- `AllMatchingCompositeObservationHandler` runs all matching handlers; `FirstMatchingCompositeObservationHandler` selects the first matching handler.
+- `DefaultMeterObservationHandler` creates a Timer on stop, event Counters when events are emitted, and a LongTaskTimer when the option is enabled.
+- Filters run before `onStop`; predicates can turn an Observation into a no-op.
+- Handlers should be short, thread-safe under concurrency, and never alter business outcomes.
 
-ObservationHandler là điểm mở rộng để một instrumentation tạo ra nhiều loại telemetry mà không gắn chặt code nghiệp vụ với từng backend. Khi callback được đặt đúng trách nhiệm, context được quản lý an toàn và scope luôn được đóng, metrics, tracing và log có thể cùng mô tả một thao tác với chi phí vận hành dễ kiểm soát.
+`ObservationHandler` is the extension point that lets a single instrumentation produce multiple telemetry types without coupling business code to individual backends. When callbacks have clear responsibilities, contexts are managed safely, and scopes are always closed, metrics, tracing, and logs can describe the same operation together with predictable operational cost.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer: Observation Introduction](https://docs.micrometer.io/micrometer/reference/observation/introduction.html) — lifecycle, ObservationRegistry, context và handler callbacks.
-- [Micrometer: Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html) — ví dụ ObservationHandler, DefaultMeterObservationHandler, errors, events, filters và composites.
-- [Micrometer Tracing: Configuring with Micrometer Observation](https://docs.micrometer.io/tracing/reference/configuring.html) — đăng ký tracing handlers và cách dùng FirstMatchingCompositeObservationHandler.
-- [ObservationHandler API](https://javadoc.io/doc/io.micrometer/micrometer-observation/latest/io/micrometer/observation/ObservationHandler.html) — callback signatures, supportsContext và composite handlers.
-- [Observation API](https://javadoc.io/doc/io.micrometer/micrometer-observation/latest/io/micrometer/observation/Observation.html) — start, stop, error, event, observe và Scope.
-
+- [Micrometer: Observation Introduction](https://docs.micrometer.io/micrometer/reference/observation/introduction.html) — lifecycle, ObservationRegistry, context, and handler callbacks.
+- [Micrometer: Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html) — ObservationHandler examples, DefaultMeterObservationHandler, errors, events, filters, and composites.
+- [Micrometer Tracing: Configuring with Micrometer Observation](https://docs.micrometer.io/tracing/reference/configuring.html) — registering tracing handlers and using FirstMatchingCompositeObservationHandler.
+- [ObservationHandler API](https://javadoc.io/doc/io.micrometer/micrometer-observation/latest/io/micrometer/observation/ObservationHandler.html) — callback signatures, supportsContext, and composite handlers.
+- [Observation API](https://javadoc.io/doc/io.micrometer/micrometer-observation/latest/io/micrometer/observation/Observation.html) — start, stop, error, event, observe, and Scope.

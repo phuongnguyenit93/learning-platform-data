@@ -1,30 +1,30 @@
-# Tiêm registry vào thành phần ứng dụng để quản lý quyền sở hữu
+# Injecting the Registry into Application Components to Manage Ownership
 
-`MeterRegistry` là điểm tập trung để đăng ký, tra cứu và xuất các meter của ứng dụng. Trong ứng dụng Java có dependency injection, registry nên được tạo và quản lý ở cấp ứng dụng, sau đó được tiêm vào những thành phần cần ghi nhận số liệu. Cách tổ chức này giúp các component dùng chung một registry, giữ vòng đời meter ổn định và để Spring quản lý cấu hình cũng như vòng đời của registry.
+`MeterRegistry` is the central place to register, look up, and export an application's meters. In Java applications with dependency injection, the registry should be created and managed at the application level, then injected into components that need to record measurements. This organization allows components to share one registry, keeps meter lifecycles stable, and lets Spring manage the configuration and lifecycle of the registry.
 
-Khi thiết kế instrumentation Micrometer, hãy phân biệt hai trách nhiệm: registry quản lý tập meter đã đăng ký; component ứng dụng sở hữu tham chiếu đến meter mà nó dùng và quyết định thời điểm cập nhật số đo. Component không nên tự tạo một registry riêng cho mỗi lần gọi, cũng không nên đóng registry dùng chung khi hoàn tất một thao tác nghiệp vụ.
+When designing Micrometer instrumentation, distinguish two responsibilities: the registry manages the set of registered meters; the application component owns references to the meters it uses and decides when to update measurements. A component should neither create its own registry on every call nor close the shared registry when finishing a business operation.
 
-## 1. Vai trò và phạm vi sở hữu của MeterRegistry
+## 1. Role and Ownership Scope of MeterRegistry
 
-`MeterRegistry` là abstraction chính của Micrometer. Các loại meter như `Counter`, `Gauge`, `Timer` và `DistributionSummary` được đăng ký vào registry. Registry cung cấp API chung cho mã ứng dụng, còn implementation cụ thể chịu trách nhiệm lưu trữ hoặc xuất dữ liệu theo backend.
+`MeterRegistry` is Micrometer's primary abstraction. Meter types such as `Counter`, `Gauge`, `Timer`, and `DistributionSummary` are registered into a registry. The registry provides a unified API for application code, while concrete implementations handle storing or exporting data according to the backend.
 
-Một ứng dụng thường có một registry chính được quản lý trong application context. Spring Boot có thể tự cấu hình registry phù hợp dựa trên các dependency có mặt, ví dụ Prometheus registry khi ứng dụng có dependency tương ứng. Mã nghiệp vụ chỉ cần phụ thuộc vào kiểu `MeterRegistry`, nhờ đó không phải biết dữ liệu sẽ được xuất đến backend nào.
+An application typically has one primary registry managed in the application context. Spring Boot can auto-configure an appropriate registry based on present dependencies—for example, a Prometheus registry when the corresponding dependency is included. Business code only needs to depend on the `MeterRegistry` type, avoiding any knowledge of which backend data will be exported to.
 
-Có thể hiểu ranh giới trách nhiệm như sau:
+Responsibility boundaries can be understood as follows:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| Spring application context | Tạo, cấu hình, chia sẻ và quản lý vòng đời bean registry. |
-| `MeterRegistry` | Đăng ký và quản lý meter trong phạm vi registry; cung cấp dữ liệu cho backend. |
-| Component instrumentation | Khai báo meter cần dùng, giữ tham chiếu đến meter và cập nhật khi sự kiện xảy ra. |
-| Component nghiệp vụ | Gọi API nghiệp vụ hoặc instrumentation tại đúng điểm cần đo. |
-| Backend giám sát | Thu thập, lưu trữ, truy vấn và hiển thị dữ liệu đã xuất. |
+| Spring application context | Create, configure, share, and manage the lifecycle of the registry bean. |
+| `MeterRegistry` | Register and manage meters within the registry's scope; supply data to the backend. |
+| Instrumentation component | Declare needed meters, retain references to meters, and update them when events occur. |
+| Business component | Invoke business or instrumentation APIs at the exact point to measure. |
+| Monitoring backend | Collect, store, query, and display exported data. |
 
-Registry là tài nguyên dùng chung của ứng dụng. Một component có thể đăng ký meter vào registry và component khác có thể tìm lại meter có cùng danh tính trong registry đó. Danh tính được xác định bởi tên và tập tag; vì vậy, nhiều nơi cùng ghi nhận một đại lượng cần thống nhất tên, tag key và tag value.
+The registry is an application-wide shared resource. One component can register a meter into the registry and another component can look up the meter with the same identity in that registry. Identity is determined by name and tag set; therefore, multiple places recording the same quantity must agree on the name, tag keys, and tag values.
 
-## 2. Tiêm MeterRegistry bằng constructor injection
+## 2. Injecting MeterRegistry via Constructor Injection
 
-Trong Spring, cách rõ ràng nhất là nhận `MeterRegistry` qua constructor. Ví dụ sau tạo một component chuyên quản lý metric đơn hàng:
+In Spring, the clearest approach is receiving `MeterRegistry` through the constructor. The following example creates a dedicated component for managing order metrics:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -48,21 +48,21 @@ public class OrderMetrics {
 }
 ```
 
-Spring tạo `OrderMetrics` và truyền bean `MeterRegistry` đã được cấu hình vào constructor. Component đăng ký counter một lần trong quá trình khởi tạo, giữ tham chiếu bằng field `final`, rồi chỉ tăng counter khi được gọi.
+Spring creates `OrderMetrics` and passes the configured `MeterRegistry` bean into the constructor. The component registers the counter once during initialization, stores the reference in a `final` field, and simply increments the counter when called.
 
-Constructor injection có một số lợi ích:
+Constructor injection offers several benefits:
 
-- Dependency được thể hiện rõ trong chữ ký constructor.
-- Component không thể được tạo hợp lệ nếu thiếu registry.
-- Field có thể là `final`, giúp tham chiếu không bị thay đổi sau khi khởi tạo.
-- Unit test có thể truyền một `SimpleMeterRegistry` trực tiếp mà không cần khởi động toàn bộ Spring context.
-- Component không cần tra cứu bean qua `ApplicationContext` hoặc dùng một biến registry toàn cục.
+- The dependency is explicit in the constructor signature.
+- The component cannot be validly constructed without a registry.
+- Fields can be `final`, ensuring the reference cannot be altered after initialization.
+- Unit tests can pass a `SimpleMeterRegistry` directly without starting the full Spring context.
+- The component does not need to look up beans via `ApplicationContext` or use a global registry variable.
 
-Với một constructor duy nhất, Spring hỗ trợ tự động inject mà không cần đặt `@Autowired` trên constructor.
+With a single constructor, Spring supports automatic injection without placing `@Autowired` on the constructor.
 
-## 3. Tách instrumentation khỏi logic nghiệp vụ
+## 3. Separating Instrumentation from Business Logic
 
-Không phải class nào cũng cần biết về Micrometer. Có thể gom thao tác đo vào một component nhỏ như `OrderMetrics`, sau đó inject component này vào service nghiệp vụ.
+Not every class needs to know about Micrometer. You can group measurement operations into a small component such as `OrderMetrics` and inject that component into the business service.
 
 ```java
 import org.springframework.stereotype.Service;
@@ -85,17 +85,17 @@ public class OrderService {
 }
 ```
 
-Ở ví dụ này, service chỉ gọi một phương thức có ý nghĩa nghiệp vụ. `OrderMetrics` chịu trách nhiệm chi tiết về tên metric, loại meter và tag. Việc tách này giúp thay đổi cách đo mà không làm rối logic tạo đơn hàng.
+In this example, the service only calls a method with business meaning. `OrderMetrics` handles the details of metric name, meter type, and tags. This separation lets you change measurement details without cluttering order-creation logic.
 
-Điểm gọi metric cần khớp với ý nghĩa được mô tả. Nếu `shop.orders.created` có nghĩa là số đơn đã lưu thành công, hãy tăng counter sau khi thao tác lưu thành công. Nếu muốn đếm số lần thử tạo đơn, hãy dùng một metric riêng với tên và mô tả thể hiện đúng ý nghĩa đó.
+The metric call site must match the described semantics. If `shop.orders.created` means the number of orders saved successfully, increment the counter after the save operation succeeds. If you want to count order creation attempts, use a separate metric with a name and description reflecting that meaning.
 
-Không nhất thiết phải tạo một class metrics cho mọi class nghiệp vụ. Hãy nhóm metric theo trách nhiệm hoặc phạm vi nghiệp vụ có liên quan. Một component instrumentation nên dễ đọc, có tên meter rõ ràng và có số lượng phương thức vừa đủ để người gọi không phải biết chi tiết registry.
+You do not need to create a metrics class for every single business class. Group metrics by related responsibility or business domain. An instrumentation component should be readable, have clear meter names, and expose just enough methods so callers do not need to know registry details.
 
-## 4. Đăng ký meter một lần, cập nhật nhiều lần
+## 4. Registering Meters Once, Updating Many Times
 
-Thông thường, meter nên được đăng ký trong constructor hoặc một bước khởi tạo của bean, sau đó được giữ lại để tái sử dụng. Không tạo registry và đăng ký lại toàn bộ meter mỗi lần xử lý request.
+Normally, a meter should be registered in a constructor or bean initialization step, then kept for reuse. Do not create a registry and re-register all meters on every request.
 
-Ví dụ với timer:
+Example with a timer:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -123,13 +123,13 @@ public class PaymentMetrics {
 }
 ```
 
-`Timer` được tạo một lần và dùng lại cho nhiều lần xử lý. API `record(Supplier)` đo thời gian chạy của thao tác và ghi nhận cả khi thao tác kết thúc bằng exception. Nếu thời gian đã được đo ở một nơi khác, `record(duration, unit)` cho phép ghi nhận thời lượng cùng đơn vị rõ ràng.
+`Timer` is created once and reused across many executions. The `record(Supplier)` API measures the operation's execution time and records it even if the operation ends with an exception. If the duration was measured elsewhere, `record(duration, unit)` allows recording the duration with an explicit unit.
 
-Với tag có tập giá trị hữu hạn, có thể đăng ký meter tương ứng theo từng tổ hợp hợp lệ rồi giữ lại tham chiếu. Nếu dùng API tra cứu/đăng ký theo tên và tag tại thời điểm gọi, Micrometer vẫn tra cứu meter theo danh tính trong registry; tuy vậy, phải bảo đảm tập tag không tăng không giới hạn. Tránh gắn ID request, ID người dùng hoặc dữ liệu tự do vào tag.
+For tags with a finite set of values, you can register the corresponding meters for each valid combination and keep references to them. If using lookup/registration APIs by name and tags at call time, Micrometer still looks up the meter by identity in the registry; however, you must ensure the tag set cannot grow unboundedly. Avoid attaching request IDs, user IDs, or free-form data to tags.
 
-## 5. Quyền sở hữu và vòng đời của Gauge
+## 5. Ownership and Lifecycle of a Gauge
 
-Gauge thường đọc một trạng thái hiện tại từ một đối tượng khác. Component đăng ký gauge cần giữ đối tượng trạng thái sống đủ lâu, thường là field của bean cùng vòng đời ứng dụng.
+A Gauge typically reads current state from another object. The component registering the gauge must keep the state object alive long enough—typically as a bean field living for the application's lifecycle.
 
 ```java
 import io.micrometer.core.instrument.Gauge;
@@ -153,24 +153,24 @@ public class QueueMetrics {
 }
 ```
 
-`QueueMetrics` giữ tham chiếu mạnh đến `queueDepth`; gauge đọc giá trị hiện tại từ đối tượng đó khi registry thu thập số liệu. Nếu chỉ truyền một đối tượng tạm thời vào gauge rồi không giữ tham chiếu nào khác, đối tượng có thể bị garbage collector thu hồi và gauge không còn phản ánh trạng thái mong muốn.
+`QueueMetrics` holds a strong reference to `queueDepth`; the gauge reads the current value from that object when the registry collects metrics. If you only pass a temporary object to a gauge without keeping any other reference, the object may be reclaimed by the garbage collector and the gauge will no longer reflect the desired state.
 
-Hãy xác định rõ ai cập nhật trạng thái được gauge quan sát. Nếu hàng đợi có API đọc độ dài hiện tại, có thể dùng API đó làm nguồn trạng thái; nếu nhiều luồng cập nhật, chọn cấu trúc dữ liệu an toàn với concurrency. Không tạo gauge mới cho mỗi request.
+Clearly identify who updates the state observed by the gauge. If a queue has an API returning its current size, you can use that API as the state source; if multiple threads update it, choose a concurrency-safe data structure. Do not create a new gauge per request.
 
-## 6. Không tự tạo registry trong component nghiệp vụ
+## 6. Do Not Manually Create Registries Inside Business Components
 
-Một lỗi thường gặp là component tự tạo `SimpleMeterRegistry` hoặc registry backend riêng:
+A common mistake is a component creating its own `SimpleMeterRegistry` or backend registry:
 
 ```java
-// Không nên làm trong component ứng dụng đang chạy production.
+// Do not do this in a production application component.
 public class OrderService {
     private final MeterRegistry registry = new SimpleMeterRegistry();
 }
 ```
 
-Registry này không tự động trở thành registry mà Spring Boot đang export. Kết quả là metric có thể được ghi vào một registry cục bộ nhưng không xuất hiện ở endpoint giám sát mà nhóm vận hành đang scrape. Nếu mỗi component tạo một registry, ứng dụng còn có nhiều tập meter riêng, khó cấu hình và khó quản lý vòng đời.
+This registry does not automatically become the registry that Spring Boot exports. As a result, metrics may be recorded into a local registry but never appear on the monitoring endpoint that operations scrapes. If each component creates its own registry, the application also ends up with multiple isolated meter sets that are hard to configure and manage over their lifecycles.
 
-Hãy inject registry do application context quản lý:
+Inject the registry managed by the application context instead:
 
 ```java
 @Component
@@ -183,13 +183,13 @@ public class OrderMetrics {
 }
 ```
 
-`SimpleMeterRegistry` vẫn rất hữu ích trong unit test hoặc ví dụ độc lập. Điểm khác biệt là trong test, test sở hữu registry và đóng nó sau khi dùng; trong ứng dụng Spring Boot, registry dùng chung được quản lý ở cấp context.
+`SimpleMeterRegistry` remains very useful in unit tests or standalone examples. The difference is that in tests, the test owns the registry and closes it after use; in a Spring Boot application, the shared registry is managed at the context level.
 
-## 7. Vòng đời của registry trong Spring Boot
+## 7. Registry Lifecycle in Spring Boot
 
-Khi có Actuator và dependency registry tương ứng, Spring Boot có thể tự cấu hình `MeterRegistry` và tích hợp các meter với endpoint hoặc backend. Component chỉ cần inject abstraction.
+With Actuator and the corresponding registry dependency, Spring Boot can auto-configure `MeterRegistry` and integrate meters with endpoints or backends. Components only need to inject the abstraction.
 
-Ví dụ cấu hình dependency Maven cho ứng dụng xuất metrics qua Prometheus:
+Example Maven dependency configuration for an application exporting metrics via Prometheus:
 
 ```xml
 <dependency>
@@ -202,13 +202,13 @@ Ví dụ cấu hình dependency Maven cho ứng dụng xuất metrics qua Promet
 </dependency>
 ```
 
-Phiên bản nên được quản lý theo Spring Boot dependency management. Khi ứng dụng khởi động, Spring tạo application context, cấu hình registry phù hợp với classpath và cung cấp bean để các component inject. Khi context dừng, lifecycle của bean do Spring quản lý.
+Versions should be managed by Spring Boot dependency management. When the application starts, Spring creates the application context, configures a registry matching the classpath, and provides the bean for components to inject. When the context stops, bean lifecycles are managed by Spring.
 
-Không nên gọi `close()` trên registry được inject vào một component nghiệp vụ. Đó là tài nguyên dùng chung; đóng nó từ một service có thể làm ảnh hưởng đến các component khác và luồng export metrics. Nếu ứng dụng tự tạo một registry riêng cho một mục đích rõ ràng, hãy đăng ký nó như bean hoặc quản lý lifecycle một cách tường minh, bao gồm cả việc đóng tài nguyên khi ứng dụng dừng.
+Do not call `close()` on a registry injected into a business component. It is a shared resource; closing it from one service can disrupt other components and the metrics export pipeline. If the application manually creates a separate registry for an explicit purpose, register it as a bean or manage its lifecycle explicitly, including closing resources on shutdown.
 
-### 7.1. Cấu hình chung cho registry
+### 7.1. Global Registry Configuration
 
-Các tag chung như tên ứng dụng hoặc môi trường có thể được cấu hình ở cấp registry thay vì lặp lại ở từng meter. Với Spring Boot, có thể dùng `MeterRegistryCustomizer`:
+Common tags such as application name or environment can be configured at the registry level instead of repeating them on every meter. With Spring Boot, you can use `MeterRegistryCustomizer`:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -228,15 +228,15 @@ public class MetricsCommonConfiguration {
 }
 ```
 
-Common tags được áp dụng ở cấp registry và trở thành chiều phân loại chung trong dữ liệu xuất. Hãy giữ giá trị có cardinality thấp, ổn định và phù hợp với phạm vi registry. Không đặt request ID hoặc user ID làm common tag.
+Common tags are applied at the registry level and become shared categorization dimensions in exported data. Keep values low-cardinality, stable, and appropriate for the registry's scope. Do not set request ID or user ID as a common tag.
 
-Thứ tự khởi tạo giữa customizer và đăng ký meter cần được Spring Boot quản lý theo cơ chế auto-configuration. Nếu tự tạo registry hoặc tự đăng ký meter trước khi customizer được áp dụng, hãy kiểm tra cấu hình thực tế để bảo đảm mọi meter nhận cùng bộ tag chung.
+The initialization order between customizers and meter registration should be managed by Spring Boot's auto-configuration mechanism. If you manually create a registry or register meters before customizers are applied, verify the actual configuration to ensure all meters receive the same common tag set.
 
-## 8. Khi nào cần CompositeMeterRegistry?
+## 8. When Is CompositeMeterRegistry Needed?
 
-`CompositeMeterRegistry` cho phép một meter được ghi nhận qua registry tổng hợp và chuyển tiếp đến một hoặc nhiều registry con. Điều này hữu ích khi cùng một ứng dụng cần xuất metrics đến nhiều backend hoặc kết hợp registry trong một cấu hình có chủ đích.
+`CompositeMeterRegistry` allows a meter to be recorded through a composite registry and forwarded to one or more child registries. This is useful when a single application needs to export metrics to multiple backends or combine registries in an intentional configuration.
 
-Ví dụ minh họa độc lập:
+Standalone illustration:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -252,13 +252,13 @@ Counter counter = composite.counter("shop.orders.created");
 counter.increment();
 ```
 
-Trong ứng dụng Spring Boot, không nên tự tạo thêm composite nếu auto-configuration đã cung cấp một registry phù hợp. Hãy xác định rõ ai tạo composite, ai thêm registry con và ai đóng chúng. Cấu hình nhiều registry không có kế hoạch có thể dẫn đến dữ liệu xuất trùng hoặc lifecycle khó kiểm soát.
+In a Spring Boot application, do not manually create an extra composite if auto-configuration already provides a suitable registry. Clearly define who creates the composite, who adds child registries, and who closes them. Unplanned multi-registry setups can lead to duplicate exports or hard-to-control lifecycles.
 
-Mã nghiệp vụ vẫn nên nhận `MeterRegistry`, không cần phụ thuộc `CompositeMeterRegistry` trừ khi component thực sự quản lý chức năng tổng hợp registry.
+Business code should still accept `MeterRegistry` and does not need to depend on `CompositeMeterRegistry` unless the component specifically manages registry composition.
 
-## 9. Kiểm thử component được tiêm registry
+## 9. Testing Components with an Injected Registry
 
-Vì `OrderMetrics` nhận registry qua constructor, unit test có thể tạo registry nhẹ rồi inject trực tiếp:
+Because `OrderMetrics` accepts the registry via constructor, unit tests can create a lightweight registry and inject it directly:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -282,41 +282,41 @@ class OrderMetricsTest {
 }
 ```
 
-Test kiểm tra đúng registry được truyền vào component nhận số liệu. `try-with-resources` đóng registry sau khi test kết thúc, vì test tạo và sở hữu nó.
+The test verifies that the exact registry passed into the component receives the measurements. `try-with-resources` closes the registry when the test finishes, because the test creates and owns it.
 
-Với Spring integration test, có thể inject registry trong test context và kiểm tra meter sau khi gọi service. Khi làm vậy, không tự đóng registry dùng chung của Spring. Hãy để context quản lý lifecycle và chỉ kiểm tra meter được tạo trong registry đó.
+In Spring integration tests, you can inject the registry within the test context and inspect meters after invoking services. When doing so, do not close Spring's shared registry yourself. Let the context manage its lifecycle and only assert on the meters created in that registry.
 
-Một số kiểm tra nên có:
+Recommended checks to include:
 
-- Component khởi tạo được khi registry được inject.
-- Meter được đăng ký với đúng tên, loại và tag.
-- Gọi phương thức instrumentation làm số đo thay đổi như mong đợi.
-- Hai component dùng cùng registry và cùng danh tính sẽ ghi nhận vào cùng meter.
-- Gauge vẫn đọc được trạng thái vì component giữ đối tượng nguồn sống đủ lâu.
-- Không có registry riêng bị tạo ngoài ý muốn trong đường chạy production.
+- The component initializes cleanly when the registry is injected.
+- Meters are registered with the expected names, types, and tags.
+- Calling instrumentation methods updates measurements as expected.
+- Two components using the same registry and identity record into the same meter.
+- Gauges can still read state because the component keeps the source object alive long enough.
+- No unintended private registries are created along production paths.
 
-## 10. Những lỗi về ownership và lifecycle thường gặp
+## 10. Common Ownership and Lifecycle Mistakes
 
-- **Tạo registry theo request:** mỗi request tạo một registry mới khiến meter bị phân tán và không được backend chính thu thập.
-- **Tạo registry trong từng service:** các component không còn dùng chung tập meter, cấu hình export cũng không nhất quán.
-- **Đóng registry được inject:** một component đóng tài nguyên dùng chung có thể ảnh hưởng toàn ứng dụng.
-- **Dùng static global registry:** dependency bị ẩn, khó kiểm thử và dễ gây rò rỉ trạng thái giữa các application context hoặc test.
-- **Đăng ký meter lặp lại ở nhiều nơi với tên/tag khác nhau:** dữ liệu bị chia thành nhiều chuỗi thời gian dù nhóm phát triển tưởng đang đo cùng đại lượng.
-- **Không giữ đối tượng cho gauge:** gauge có thể không còn tham chiếu đến trạng thái cần đo.
-- **Đưa logic backend vào service nghiệp vụ:** thay đổi registry làm lan rộng thay đổi qua nhiều lớp ứng dụng.
-- **Cấu hình nhiều registry không rõ chủ sở hữu:** có thể xuất trùng, thiếu registry con hoặc đóng sai thời điểm.
+- **Creating a registry per request:** creating a new registry on every request fragments meters and prevents the main backend from collecting them.
+- **Creating a registry inside each service:** components no longer share a meter set, and export configuration becomes inconsistent.
+- **Closing an injected registry:** one component closing a shared resource can affect the entire application.
+- **Using the static global registry:** hides dependencies, complicates testing, and easily leaks state across application contexts or tests.
+- **Registering meters repeatedly in multiple places with different names/tags:** data gets split into multiple time series even though developers think they are measuring the same quantity.
+- **Not retaining the target object for a gauge:** the gauge can lose its reference to the state being measured.
+- **Putting backend logic into business services:** changing the registry ripples changes across multiple application layers.
+- **Configuring multiple registries without clear ownership:** can cause duplicate exports, missing child registries, or premature closing.
 
-## 11. Checklist thiết kế MeterRegistry
+## 11. MeterRegistry Design Checklist
 
-- [ ] Ứng dụng có registry được tạo và quản lý ở cấp application context.
-- [ ] Component nhận `MeterRegistry` qua constructor injection.
-- [ ] Meter được đăng ký một lần khi component khởi tạo và được tái sử dụng.
-- [ ] Component chỉ cập nhật meter mà nó phụ trách; không đóng registry dùng chung.
-- [ ] Logic nghiệp vụ gọi API instrumentation có ý nghĩa, không cần biết backend cụ thể.
-- [ ] Gauge có đối tượng trạng thái được giữ sống và cập nhật an toàn.
-- [ ] Tag có tập giá trị hữu hạn và được chuẩn hóa.
-- [ ] Registry riêng hoặc composite chỉ được tạo khi có mục đích rõ và lifecycle được quản lý.
-- [ ] Unit test inject `SimpleMeterRegistry` và đóng registry do test tạo.
-- [ ] Integration test để Spring quản lý registry trong context.
+- [ ] The application has a registry created and managed at the application context level.
+- [ ] Components receive `MeterRegistry` via constructor injection.
+- [ ] Meters are registered once during component initialization and reused.
+- [ ] Components only update the meters they own; they do not close the shared registry.
+- [ ] Business logic calls meaningful instrumentation APIs without needing to know the concrete backend.
+- [ ] Gauges have state objects kept alive and updated safely.
+- [ ] Tags have finite and normalized value sets.
+- [ ] Separate registries or composites are created only when there is a clear purpose and managed lifecycle.
+- [ ] Unit tests inject `SimpleMeterRegistry` and close the test-owned registry.
+- [ ] Integration tests let Spring manage the registry in the context.
 
-Khi tiêm `MeterRegistry` đúng ranh giới, ứng dụng có một nơi thống nhất để quản lý meter, còn từng component chỉ chịu trách nhiệm về phép đo mà nó tạo ra. Cách tổ chức này làm cho instrumentation dễ kiểm thử, dễ thay backend và dễ duy trì trong suốt vòng đời ứng dụng.
+When `MeterRegistry` is injected at the right boundary, the application has one unified place to manage meters while each component is solely responsible for the measurements it produces. This structure makes instrumentation easy to test, makes backends easy to swap, and keeps the codebase maintainable throughout the application's lifecycle.

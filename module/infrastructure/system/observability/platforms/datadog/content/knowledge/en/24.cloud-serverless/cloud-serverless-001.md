@@ -1,140 +1,140 @@
-# Kết nối AWS, Azure và Google Cloud theo phạm vi cần quan sát
+# Connecting AWS, Azure, and Google Cloud by Observability Scope
 
-Một nền tảng có thể chạy máy ảo trên AWS, cơ sở dữ liệu trên Azure và một dịch vụ xử lý sự kiện trên Google Cloud. Kết nối cả ba cloud vào Datadog giúp đội vận hành xem dữ liệu trong cùng một nơi, nhưng giá trị của kết nối phụ thuộc vào việc chọn đúng tài nguyên và tín hiệu.
+A platform might run virtual machines on AWS, databases on Azure, and an event-processing service on Google Cloud. Connecting all three clouds to Datadog lets operations teams view data in one place, but the value of the connection depends on choosing the right resources and signals.
 
-Ví dụ, câu hỏi “luồng thanh toán chậm vì đâu?” cần dữ liệu của những thành phần tham gia luồng thanh toán. Việc thu thêm toàn bộ môi trường thử nghiệm không tự làm câu trả lời rõ hơn. Ngược lại, nếu bỏ sót cơ sở dữ liệu phụ thuộc hoặc chọn sai subscription, dashboard vẫn có biểu đồ nhưng không đại diện cho hệ thống đang điều tra.
+For example, the question “why is the checkout flow slow?” requires data from the components participating in the checkout flow. Collecting an entire test environment as well does not automatically make the answer clearer. Conversely, if a dependent database is missed or the wrong subscription is selected, the dashboard still has charts, yet it does not represent the system under investigation.
 
-Bài học này thuộc phần **Cloud và serverless** của chương trình học Datadog. Mục tiêu là thiết kế và kiểm chứng một kết nối cloud có phạm vi rõ ràng, làm nền cho việc liên kết metrics, logs, APM traces, dashboard và cảnh báo.
+This lesson belongs to the **Cloud and Serverless** section of the Datadog curriculum. The goal is to design and verify a clearly scoped cloud connection as the foundation for correlating metrics, logs, APM traces, dashboards, and alerts.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Chuyển một nhu cầu vận hành thành danh sách account, subscription, project, vùng và dịch vụ cần quan sát.
-- Phân biệt quyền truy cập cloud, bộ lọc thu thập và bộ lọc truy vấn trong Datadog.
-- Mô tả đường kết nối phù hợp với AWS, Azure và Google Cloud.
-- Tách quyết định lấy cloud metrics khỏi quyết định chuyển logs hoặc cài instrumentation.
-- Kiểm tra tài nguyên cần có, tài nguyên cần loại trừ và độ trễ xuất hiện dữ liệu.
-- Ghi lại người phụ trách, cách thay đổi phạm vi và các thành phần tạo chi phí.
+- Translate an operational requirement into a list of accounts, subscriptions, projects, regions, and services to observe.
+- Distinguish between cloud access permissions, collection filters, and query filters in Datadog.
+- Describe the appropriate connection path for AWS, Azure, and Google Cloud.
+- Separate the decision to collect cloud metrics from decisions to forward logs or install instrumentation.
+- Verify included resources, excluded resources, and data appearance latency.
+- Document ownership, how scope changes are handled, and cost-generating components.
 
-Không cần có cả ba cloud để làm bài thực hành. Bạn có thể chọn một cloud đang sử dụng, sau đó áp dụng cùng phương pháp ra quyết định cho hai cloud còn lại.
+You do not need all three clouds to complete the lab. You can pick one cloud you currently use, then apply the same decision-making approach to the other two.
 
-## 2. Bắt đầu từ câu hỏi vận hành
+## 2. Start from the Operational Question
 
-Trước khi mở trang cấu hình integration, hãy viết một câu mô tả nhu cầu:
+Before opening the integration configuration page, write one sentence describing the need:
 
-> Đội checkout cần phát hiện lỗi và độ trễ ở các thành phần production phục vụ thanh toán tại khu vực đang vận hành, đồng thời xác định được đội sở hữu từng thành phần.
+> The checkout team needs to detect errors and latency across production components serving checkout in the active operating region, while identifying the owning team for each component.
 
-Từ câu này, xây dựng một danh sách cụ thể:
+From this sentence, build a concrete checklist:
 
-| Câu hỏi | Ví dụ trả lời cho bài thực hành |
+| Question | Example Answer for the Lab |
 |---|---|
-| Quan sát hệ thống nào? | API checkout, hàng đợi thanh toán, cơ sở dữ liệu giao dịch |
-| Môi trường nào? | Production |
-| Cloud và phạm vi quản lý nào? | Một AWS account, một Azure subscription và một Google Cloud project |
-| Vùng nào? | Các vùng thực sự chạy tài nguyên của luồng thanh toán |
-| Tín hiệu đầu tiên? | Metrics của dịch vụ cloud và thông tin nhận diện tài nguyên |
-| Tín hiệu bổ sung? | Logs của thành phần cần điều tra; traces khi đã chọn phương án instrumentation |
-| Ai xử lý khi thiếu dữ liệu? | Platform phụ trách integration; đội checkout xác nhận tài nguyên và hành vi ứng dụng |
+| Which system to observe? | Checkout API, payment queue, transaction database |
+| Which environment? | Production |
+| Which clouds and management scopes? | One AWS account, one Azure subscription, and one Google Cloud project |
+| Which regions? | The regions actually running checkout-flow resources |
+| First signal? | Cloud service metrics and resource identity metadata |
+| Additional signals? | Logs of components needing investigation; traces once an instrumentation method is chosen |
+| Who handles missing data? | Platform owns the integration; checkout confirms resources and application behavior |
 
-Danh sách này là đầu vào cho cấu hình, đồng thời là tiêu chuẩn nghiệm thu. “Integration màu xanh” chỉ chứng minh được một phần đường kết nối. Nó chưa chứng minh mọi thành phần của luồng thanh toán đã có dữ liệu.
+This list serves as both configuration input and acceptance criteria. A “green integration” only proves part of the connection path. It does not prove every component in the checkout flow has data.
 
-Một phạm vi tốt cần mô tả cả phần được chọn và phần bị loại. Chẳng hạn, “chọn project production A; loại project thử nghiệm B” có thể kiểm tra được. “Chỉ thu những thứ quan trọng” chưa đủ để cấu hình hoặc đánh giá kết quả.
+A good scope must describe both what is included and what is excluded. For example, “include production project A; exclude test project B” is verifiable. “Only collect important things” is not enough to configure or evaluate results.
 
-## 3. Ba lớp phạm vi phải phân biệt
+## 3. Three Scope Layers That Must Be Distinguished
 
-### 3.1. Phạm vi được phép truy cập
+### 3.1. Accessible Scope
 
-Đây là giới hạn do IAM, role assignment, quan hệ tin cậy và chính sách của cloud quyết định.
+This is the boundary determined by cloud IAM, role assignments, trust relationships, and policies.
 
-Ví dụ, một identity có thể được cấp quyền đọc thông tin giám sát trong một subscription. Nếu sau đó identity được cấp thêm quyền ở cấp quản lý cao hơn, tập tài nguyên có thể truy cập sẽ thay đổi, dù dashboard không được sửa.
+For example, an identity may be granted permission to read monitoring information in one subscription. If that identity is later granted broader permissions at a higher management level, the set of accessible resources changes even though the dashboard is untouched.
 
-Câu hỏi cần trả lời là:
+The question to answer is:
 
-> Identity nào của integration được phép thực hiện thao tác nào, trên phạm vi cloud nào?
+> Which integration identity is allowed to perform which actions, on which cloud scope?
 
-### 3.2. Phạm vi được chọn để thu thập
+### 3.2. Selected Collection Scope
 
-Đây là các lựa chọn trong integration: account hoặc project được kết nối, vùng, nhóm dịch vụ, bộ lọc tài nguyên, loại metrics và các tính năng thu thập đang bật.
+These are the choices inside the integration: connected accounts or projects, regions, service groups, resource filters, metric types, and enabled collection features.
 
-Một identity có quyền rộng hơn tập dữ liệu được chọn không có nghĩa integration đang lấy mọi dữ liệu trong quyền đó. Tuy nhiên, phạm vi quyền rộng vẫn tồn tại. Bộ lọc thu thập không thay thế việc thiết kế quyền truy cập.
+An identity having broader permissions than the selected dataset does not mean the integration fetches all data within those permissions. However, the broader permission scope still exists. Collection filters do not replace access permission design.
 
-Câu hỏi tương ứng là:
+The corresponding question is:
 
-> Trong những gì identity có thể đọc, integration đang được cấu hình thu phần nào?
+> Among what the identity can read, which part is the integration configured to collect?
 
-### 3.3. Phạm vi được hiển thị khi truy vấn
+### 3.3. Displayed Query Scope
 
-Một dashboard có bộ lọc `env:production` chỉ thay đổi dữ liệu được hiển thị theo truy vấn. Nó không tự dừng việc thu thập dữ liệu staging hoặc thu hồi quyền cloud.
+A dashboard with an `env:production` filter only changes the data displayed by that query. It does not automatically stop collecting staging data or revoke cloud permissions.
 
-| Thao tác | Lớp chủ yếu bị thay đổi |
+| Action | Primary Layer Changed |
 |---|---|
-| Sửa role assignment hoặc IAM policy | Quyền truy cập |
-| Chọn lại vùng hoặc dịch vụ trong integration | Thu thập |
-| Sửa bộ lọc log ở pipeline chuyển tiếp | Thu thập logs |
-| Chọn một giá trị biến môi trường trên dashboard | Truy vấn |
-| Thêm một tag vào tài nguyên đang dùng bộ lọc theo tag | Có thể thay đổi kết quả chọn tài nguyên để thu |
+| Modify a role assignment or IAM policy | Access permissions |
+| Reselect regions or services in the integration | Collection |
+| Modify log filters in the forwarding pipeline | Log collection |
+| Select an environment variable value on a dashboard | Query |
+| Add a tag to a resource using tag-based filtering | Can change which resources are selected for collection |
 
-Khi điều tra thiếu dữ liệu, xác định đúng lớp trước khi sửa. Nếu lỗi nằm ở quyền, mở rộng thời gian dashboard không giải quyết được. Nếu lỗi nằm ở truy vấn, cấp thêm quyền cloud có thể tạo thay đổi không cần thiết.
+When investigating missing data, identify the right layer before making changes. If the issue is permissions, extending the dashboard time range will not fix it. If the issue is the query, granting more cloud permissions may introduce unnecessary changes.
 
-## 4. Cloud integration, logs và APM là các quyết định riêng
+## 4. Cloud Integration, Logs, and APM Are Separate Decisions
 
-Cloud integration thường cung cấp dữ liệu do nền tảng cloud công bố qua API và thông tin về tài nguyên. Dữ liệu này hữu ích để xem tình trạng dịch vụ được quản lý, nhưng không thay thế mọi dữ liệu bên trong ứng dụng.
+Cloud integrations typically provide data published by the cloud platform via APIs along with resource metadata. This data is useful for viewing the state of managed services, but it does not replace all data from inside the application.
 
-Trong AWS, chẳng hạn, Datadog có thể lấy CloudWatch metrics mà chưa cài Agent lên EC2. Instrumentation bên trong workload bổ sung mức quan sát mà dữ liệu CloudWatch bên ngoài không cung cấp. Các lựa chọn vùng và dịch vụ cũng được quản lý trong cấu hình AWS integration. [Tài liệu AWS integration của Datadog](https://docs.datadoghq.com/integrations/amazon_web_services/).
+In AWS, for example, Datadog can collect CloudWatch metrics without installing the Agent on EC2. Instrumentation inside the workload adds observability that external CloudWatch data does not provide. Region and service selections are also managed in the AWS integration configuration. [Datadog AWS Integration Documentation](https://docs.datadoghq.com/integrations/amazon_web_services/).
 
-Sử dụng bảng sau để lập kế hoạch:
+Use the following table for planning:
 
-| Nhu cầu | Đường dữ liệu cần xem xét | Bằng chứng mong đợi |
+| Need | Data Path to Consider | Expected Evidence |
 |---|---|---|
-| Theo dõi tài nguyên cloud | Integration lấy metrics và metadata theo cấu hình | Có metric gắn với đúng resource ID |
-| Tìm thông báo lỗi của dịch vụ | Đường chuyển tiếp logs được cấu hình riêng | Có một log kiểm chứng từ đúng nguồn |
-| Xem một request đi qua nhiều dịch vụ | Instrumentation và đường gửi traces phù hợp runtime | Có trace với các span của luồng kiểm chứng |
-| Xem tiến trình hoặc tài nguyên bên trong máy ảo | Agent và các khả năng tương ứng | Có dữ liệu bên trong host cần theo dõi |
-| Xem chi phí cloud | Thiết lập sản phẩm và nguồn billing tương ứng | Có dữ liệu chi phí đúng tài khoản và kỳ |
-| Thu cấu hình tài nguyên phục vụ chức năng khác | Tùy chọn resource collection và quyền tương ứng | Có loại tài nguyên, trường dữ liệu và mục đích đã chọn |
+| Monitor cloud resources | Integration pulls metrics and metadata per configuration | Metrics tagged with the right resource ID |
+| Find service error messages | Separately configured log forwarding path | A verification log from the right source |
+| View a request across multiple services | Runtime-appropriate instrumentation and trace delivery path | A trace containing spans of the verification flow |
+| View processes or resources inside a VM | Agent and corresponding capabilities | Host-internal data needed for monitoring |
+| View cloud costs | Corresponding product setup and billing source | Cost data for the right account and period |
+| Collect resource configuration for other features | Resource collection options and corresponding permissions | Selected resource types, data fields, and purpose |
 
-Bảng là cách phân chia trách nhiệm khi thiết kế. Không phải mọi dòng đều cần bật ngay trong lần kết nối đầu tiên.
+The table is a way to divide responsibilities during design. Not every row needs to be enabled in the initial connection.
 
-Một bài thử hợp lý có thể bắt đầu với metrics của một dịch vụ cloud và một nhóm tài nguyên. Sau khi kiểm chứng, đội vận hành bổ sung logs hoặc instrumentation theo câu hỏi điều tra còn thiếu.
+A reasonable pilot can start with metrics from one cloud service and one resource group. After verification, the operations team adds logs or instrumentation based on remaining investigative questions.
 
-## 5. Nhận diện đúng đơn vị quản lý ở từng cloud
+## 5. Identify the Right Management Unit in Each Cloud
 
-| Nội dung | AWS | Azure | Google Cloud |
+| Item | AWS | Azure | Google Cloud |
 |---|---|---|---|
-| Đơn vị cần định danh rõ | AWS account | Tenant và subscription | Project, có thể nằm trong folder và organization |
-| Phân vùng bổ sung | Region và các dịch vụ có phạm vi toàn cục | Region, resource group và loại tài nguyên | Region, zone và loại tài nguyên |
-| Identity dùng trong phương án tích hợp phổ biến | IAM role có quan hệ tin cậy phù hợp | App registration và service principal | Service account cùng quan hệ cho phép Datadog sử dụng identity |
-| Điểm dễ nhầm | Role ở đúng account nhưng chọn sai vùng | Đăng ký app đúng tenant nhưng thiếu assignment ở subscription cần đọc | Service account nằm ở project A nhưng cần quyền đọc project B |
-| Nguy cơ mở rộng ngoài dự kiến | Kết nối thêm account hoặc bật thêm tính năng | Quyền kế thừa từ management group | Khám phá project theo folder hoặc organization |
+| Unit to identify clearly | AWS account | Tenant and subscription | Project, possibly inside a folder and organization |
+| Additional partitioning | Region and global-scope services | Region, resource group, and resource type | Region, zone, and resource type |
+| Identity in common integration approach | IAM role with an appropriate trust relationship | App registration and service principal | Service account with a binding allowing Datadog to use the identity |
+| Common pitfall | Role in the right account, but wrong region selected | App registered in the right tenant, but missing assignment on target subscription | Service account resides in project A, but needs read permissions in project B |
+| Risk of unintended expansion | Connecting additional accounts or enabling extra features | Permissions inherited from a management group | Project discovery by folder or organization |
 
-Không nên dùng tên hiển thị làm định danh duy nhất. Hai subscription có thể có tên gần giống nhau; một project có cả tên, project ID và project number. Trong biên bản kết nối, ghi định danh ổn định mà bước cấu hình yêu cầu.
+Do not use display names as unique identifiers. Two subscriptions can have similar names; a project has a name, a project ID, and a project number. In the connection record, document the stable identifier required by the configuration step.
 
-Tương tự, Datadog **organization** và Datadog **site** phải được xác định trước. Người triển khai cần chắc chắn mình đang cấu hình vào organization đích, sử dụng các tham số và hướng dẫn dành cho site đó. Sao chép thông tin từ một organization khác có thể làm kết nối thất bại hoặc đưa dữ liệu sang nơi khác với dự định.
+Similarly, the Datadog **organization** and Datadog **site** must be determined upfront. Implementers must make sure they are configuring the target organization using parameters and instructions for that specific site. Copying details from another organization can cause the connection to fail or send data somewhere unintended.
 
-## 6. Chuẩn bị một bản khai phạm vi trước khi kết nối
+## 6. Prepare a Scope Manifest Before Connecting
 
-Ví dụ dưới đây là **tài liệu lập kế hoạch**, không phải cấu hình hợp lệ để đưa trực tiếp vào Datadog, Terraform hay cloud CLI:
+The example below is a **planning document**, not a valid configuration to paste directly into Datadog, Terraform, or a cloud CLI:
 
 ```yaml
-purpose: Theo dõi các phụ thuộc cloud của luồng checkout
+purpose: Monitor cloud dependencies of the checkout flow
 owner_team: platform-observability
 application_team: checkout
 datadog_target:
   organization: production-operations
-  site: site đã xác nhận trong tài khoản Datadog
+  site: site confirmed in the Datadog account
 signals:
   cloud_metrics: enabled
-  log_forwarding: chưa triển khai trong đợt đầu
-  application_traces: kế hoạch riêng
-  installation_management: không chọn trong đợt đầu
+  log_forwarding: not deployed in phase one
+  application_traces: separate plan
+  installation_management: not selected in phase one
 scope:
   aws:
     account_id: "<AWS_ACCOUNT_ID>"
     regions:
       - ap-southeast-1
     services:
-      - dịch vụ được chọn trong bài thử
+      - service selected for the pilot
   azure:
     tenant_id: "<TENANT_ID>"
     subscription_ids:
@@ -143,238 +143,238 @@ scope:
     project_ids:
       - "<CHECKOUT_PRODUCTION_PROJECT_ID>"
 acceptance:
-  included_resource: có metric kiểm chứng đúng định danh
-  excluded_resource: không phát sinh dữ liệu theo đường thu đang kiểm tra
-  identity_owner: có người phụ trách quyền và vòng đời credential
+  included_resource: verification metric present with right identifier
+  excluded_resource: no data emitted on the collection path under test
+  identity_owner: owner assigned for permissions and credential lifecycle
 ```
 
-Các giá trị trong dấu `<...>` là chỗ trống cần thay bằng thông tin của môi trường thực hành. Không đưa secret, private key hay token vào bản khai này.
+Values inside `<...>` are placeholders to replace with lab environment details. Do not put secrets, private keys, or tokens into this manifest.
 
-Bản khai giúp tách quyết định “muốn quan sát gì” khỏi cú pháp của công cụ triển khai. Khi chuyển sang IaC, ánh xạ từng lựa chọn sang thuộc tính được hỗ trợ bởi phiên bản provider hoặc API đang dùng; không giả định tên trường của bản khai chính là tên trường của sản phẩm.
+The manifest separates “what to observe” from deployment tool syntax. When translating to IaC, map each choice to attributes supported by the provider or API version in use; do not assume the manifest's field names are the product's field names.
 
-## 7. Kết nối AWS theo account, vùng và dịch vụ
+## 7. Connect AWS by Account, Region, and Service
 
-### 7.1. Chọn phương án thiết lập
+### 7.1. Choose the Setup Method
 
-Với AWS thương mại, role delegation là một đường thiết lập phổ biến: IAM role và policy được tạo trong account cần quan sát; trust policy dùng principal phù hợp cùng External ID được cấp từ Datadog. External ID không phải Datadog API key. Các partition và site có điều kiện hỗ trợ khác nhau, vì vậy phải chọn đúng đường thiết lập trong hướng dẫn hiện hành. [AWS Manual Setup Guide](https://docs.datadoghq.com/integrations/guide/aws-manual-setup/).
+For commercial AWS, role delegation is a common setup path: an IAM role and policy are created in the account to observe; the trust policy uses the appropriate principal together with the External ID issued by Datadog. The External ID is not a Datadog API key. Partitions and sites have different support conditions, so choose the right setup path from current documentation. [AWS Manual Setup Guide](https://docs.datadoghq.com/integrations/guide/aws-manual-setup/).
 
-Trong bài thử, ghi lại:
+In the pilot, record:
 
-1. Account ID đang kết nối.
-2. Role được sử dụng và ai quản lý role.
-3. Các vùng cần thu.
-4. Những dịch vụ cloud đang được chọn.
-5. Một tài nguyên nằm trong phạm vi và một tài nguyên ngoài phạm vi.
-6. Những tùy chọn bổ sung được bật có chủ đích.
+1. The AWS Account ID being connected.
+2. The role used and who manages it.
+3. The regions to collect.
+4. Which cloud services are selected.
+5. One in-scope resource and one out-of-scope resource.
+6. Any additional options intentionally enabled.
 
-Thông tin này cho phép đối chiếu một biểu đồ với nguồn của nó. Chỉ ghi “đã kết nối AWS” không đủ khi có nhiều account production.
+This information allows correlating a chart back to its source. Simply writing “AWS connected” is insufficient when multiple production accounts exist.
 
-### 7.2. Phân biệt kết nối với quản lý cài đặt
+### 7.2. Distinguish Connection from Installation Management
 
-Luồng CloudFormation hiện hành có tùy chọn cho Datadog quản lý việc cài instrumentation trên tài nguyên AWS. Khi tùy chọn **Grant Datadog permission to manage installations** xuất hiện, nó có thể được bật sẵn và bổ sung quyền ghi. Nếu đợt triển khai chỉ lấy cloud metrics, hãy chủ động bỏ chọn quyền quản lý cài đặt. Không chọn **Install on all resources** khi chưa dự định thay đổi workload. [Getting Started with AWS](https://docs.datadoghq.com/getting_started/integrations/aws/).
+The current CloudFormation flow includes an option letting Datadog manage instrumentation installation on AWS resources. When **Grant Datadog permission to manage installations** appears, it may be pre-selected and add write permissions. If this rollout only collects cloud metrics, actively uncheck installation management permissions. Do not select **Install on all resources** unless you intend to modify workloads. [Getting Started with AWS](https://docs.datadoghq.com/getting_started/integrations/aws/).
 
-Điểm cần hiểu là có hai loại identity hoặc quyền phục vụ hai thời điểm:
+The key point is that two identities or permission sets serve two distinct moments:
 
-- Người hoặc pipeline triển khai cần quyền tạo các thành phần của integration.
-- Identity dùng khi vận hành cần các quyền tương ứng với chức năng đã chọn.
+- The deployer user or pipeline needs permissions to create integration components.
+- The runtime identity needs permissions corresponding to the selected features.
 
-Không suy luận rằng toàn bộ quyền người triển khai sử dụng sẽ cần tồn tại trong identity vận hành. Cũng không mô tả một stack có chức năng cài đặt phần mềm là “chỉ đọc” chỉ vì mục tiêu ban đầu của người dùng là lấy metrics.
+Do not assume every permission used by the deployer needs to exist on the runtime identity. Likewise, do not describe a stack that installs software as “read-only” simply because the initial user goal is collecting metrics.
 
-### 7.3. Kiểm tra phạm vi AWS bằng một cặp tài nguyên
+### 7.3. Verify AWS Scope Using a Resource Pair
 
-Giả sử bài thử chọn một account production và một region. Chuẩn bị:
+Suppose the pilot selects one production account and one region. Prepare:
 
-| Tài nguyên | Trạng thái mong đợi |
+| Resource | Expected State |
 |---|---|
-| Tài nguyên A thuộc dịch vụ đã chọn, ở region đã chọn | Có dữ liệu phù hợp sau thời gian chờ |
-| Tài nguyên B ngoài region đã chọn, cùng account | Bị loại theo phạm vi region của đường thu đang thử |
-| Tài nguyên C ở account chưa kết nối | Không thuộc kết nối này |
+| Resource A of a selected service, in the selected region | Appropriate data appears after the wait period |
+| Resource B outside the selected region, same account | Excluded by the region scope of the collection path under test |
+| Resource C in an unconnected account | Not part of this connection |
 
-Với dịch vụ có phạm vi toàn cục, đừng áp dụng máy móc quy tắc region giống tài nguyên chạy theo region. Hãy xác định cách biểu diễn của dịch vụ đó trong integration trước khi dùng nó làm mẫu đối chứng.
+For global-scope services, do not mechanically apply the same region rules as regional resources. Determine how that service is represented in the integration before using it as a control sample.
 
-Nếu tài nguyên B vẫn xuất hiện, xác định đó là metrics mới, metadata, dữ liệu lịch sử hay dữ liệu từ Agent hoặc một integration khác. Sự hiện diện của tên tài nguyên trên một màn hình chưa đủ chứng minh bộ lọc metrics đang bị bỏ qua.
+If Resource B still appears, determine whether it is new metrics, metadata, historical data, or data from an Agent or another integration. Seeing a resource name on a screen does not prove the metric filter is being ignored.
 
-## 8. Kết nối Azure theo tenant và subscription
+## 8. Connect Azure by Tenant and Subscription
 
-### 8.1. Chọn identity và phạm vi subscription
+### 8.1. Choose Identity and Subscription Scope
 
-Phương án app registration cho phép tích hợp Azure trên các Datadog site. Datadog hiện khuyến nghị Secretless Auth khi môi trường hỗ trợ; một số site và sovereign cloud cần dùng Client Secret. Với Client Secret, phải quản lý thời hạn và giá trị secret; secret ID không thay thế giá trị secret khi bước cấu hình yêu cầu credential. [Getting Started with Azure](https://docs.datadoghq.com/getting_started/integrations/azure/).
+The app registration method enables Azure integration across Datadog sites. Datadog currently recommends Secretless Auth where supported; some sites and sovereign clouds require a Client Secret. With a Client Secret, manage expiration and the secret value; the secret ID does not replace the secret value when the configuration step asks for a credential. [Getting Started with Azure](https://docs.datadoghq.com/getting_started/integrations/azure/).
 
-Trong bản khai của nhóm, phân biệt:
+In the team manifest, distinguish:
 
-| Định danh | Mục đích ghi lại |
+| Identifier | Purpose of Recording |
 |---|---|
-| Tenant ID | Xác định thư mục identity |
-| Application/client ID | Xác định app được cấu hình |
-| Subscription ID | Xác định phạm vi tài nguyên cần quan sát |
-| Service principal và role assignment | Xác định quyền thực tế trong Azure |
-| Người quản lý credential hoặc quan hệ federation | Phụ trách vòng đời xác thực |
+| Tenant ID | Identifies the identity directory |
+| Application/client ID | Identifies the configured app |
+| Subscription ID | Identifies the resource scope to observe |
+| Service principal and role assignment | Defines effective permissions in Azure |
+| Credential or federation relationship owner | Owns authentication lifecycle |
 
-Tên app “datadog-production” tự nó không chứng minh app chỉ có quyền trên production. Phạm vi thực tế phải được xác nhận từ assignment và cấu hình tích hợp.
+An app named “datadog-production” does not by itself prove the app only has production permissions. Actual scope must be confirmed from role assignments and integration configuration.
 
-Với quyền cấp ở management group, cần xét cả subscription được kế thừa trong hiện tại và subscription được bổ sung về sau. Đội quản lý identity và đội sở hữu cloud nên thống nhất rõ việc kế thừa đó có nằm trong thiết kế hay không.
+For permissions granted at a management group, consider both currently inherited subscriptions and subscriptions added later. The identity management team and cloud owners should explicitly agree whether that inheritance is intentional.
 
-### 8.2. Xem quyền và thu thập như hai cấu hình liên quan
+### 8.2. Treat Permissions and Collection as Two Related Configurations
 
-Azure integration khám phá tài nguyên trong phạm vi subscription mà identity được phép truy cập và lấy dữ liệu Azure Monitor cùng metadata tương ứng. Việc triển khai qua phương án chuẩn hay Azure Native không làm thay đổi các Azure API nền tảng được dùng để lấy dữ liệu. [Azure Advanced Configuration](https://docs.datadoghq.com/integrations/guide/azure-advanced-configuration/).
+The Azure integration discovers resources within subscriptions accessible to the identity and collects Azure Monitor data along with corresponding metadata. Deploying via the standard method or Azure Native does not change the underlying Azure APIs used to retrieve data. [Azure Advanced Configuration](https://docs.datadoghq.com/integrations/guide/azure-advanced-configuration/).
 
-Vì vậy, nghiệm thu nên có hai bằng chứng riêng:
+Therefore, acceptance should have two separate pieces of evidence:
 
-- Identity có quyền tại đúng subscription đích.
-- Tài nguyên được chọn thực sự tạo metric nhìn thấy trong Datadog.
+- The identity has permissions on the exact target subscription.
+- Selected resources actually emit metrics visible in Datadog.
 
-Nếu nhóm chỉ muốn quan sát subscription checkout, đừng xem việc đăng nhập thành công vào tenant là bằng chứng đã hoàn tất cả hai điều kiện.
+If the team only wants to observe the checkout subscription, do not treat a successful tenant sign-in as proof that both conditions are met.
 
-### 8.3. Không mặc định mọi bộ lọc theo tag dùng phép AND
+### 8.3. Do Not Assume All Tag Filters Use AND Logic
 
-Một chuỗi nhiều tag có thể được một sản phẩm hiểu theo OR, theo AND hoặc theo quy tắc riêng cho phần loại trừ. Khi cấu hình, đọc đúng mô tả của ô nhập đang sử dụng.
+A multi-tag string can be interpreted by a product using OR, AND, or a specific exclusion rule. When configuring, read the description of the exact input field in use.
 
-Ví dụ dưới đây minh họa lỗi tư duy, không phải cú pháp triển khai:
+The example below illustrates a conceptual mistake, not deployment syntax:
 
 ```text
-Ý định:
-  observe = enabled VÀ env = production
+Intent:
+  observe = enabled AND env = production
 
-Biểu thức được nhập vào một ô dùng OR:
+Expression entered into an OR-evaluated field:
   observe:enabled,env:production
 
-Kết quả logic:
-  Chọn tài nguyên có một trong hai điều kiện.
+Logical outcome:
+  Selects resources matching either condition.
 ```
 
-Tài nguyên production không có tag cho phép thu cũng có thể bị chọn nếu ô nhập đó áp dụng OR. Do đó, hãy kiểm tra bằng ít nhất một tài nguyên chỉ khớp điều kiện thứ nhất và một tài nguyên chỉ khớp điều kiện thứ hai.
+A production resource without the collection-opt-in tag may still be selected if that field applies OR. Therefore, test with at least one resource matching only the first condition and one matching only the second condition.
 
-Không dùng kết quả kiểm tra bộ lọc metrics để kết luận bộ lọc logs đã đúng. Logs cần đường chuyển tiếp và quy tắc chọn nguồn riêng. Từ trang Azure integration, sử dụng hướng dẫn thiết lập logs phù hợp thay vì giả định việc kết nối app đã tự tạo mọi tuyến logs. [Azure integration và các hướng dẫn thiết lập liên quan](https://docs.datadoghq.com/integrations/azure/).
+Do not use metric filter test results to conclude log filters are correct. Logs require a separate forwarding path and source selection rules. From the Azure integration page, follow the appropriate log setup guide instead of assuming connecting the app automatically creates all log routes. [Azure integration and related setup guides](https://docs.datadoghq.com/integrations/azure/).
 
-## 9. Kết nối Google Cloud theo project và cấp kế thừa
+## 9. Connect Google Cloud by Project and Inheritance Level
 
-### 9.1. Tách nơi đặt service account khỏi nơi được quan sát
+### 9.1. Separate Where the Service Account Lives from What Is Observed
 
-Một service account có thể được tạo trong project dành cho công cụ vận hành, còn tài nguyên cần quan sát nằm trong project checkout. Không suy ra phạm vi giám sát từ phần project trong địa chỉ email của service account.
+A service account might be created in an operations-tooling project while the resources to observe reside in the checkout project. Do not infer monitoring scope from the project portion of the service account's email address.
 
-Có hai quyết định thiết kế:
+There are two design decisions:
 
-- Chọn từng project khi cần kiểm soát danh sách nhỏ, rõ ràng.
-- Chọn phạm vi folder hoặc organization khi muốn quản lý khám phá project theo cấu trúc tổ chức, đồng thời chấp nhận tác động đến các project mới trong phạm vi đó.
+- Select individual projects when you need strict control over a small, explicit list.
+- Select folder or organization scope when you want to manage project discovery by organizational structure while accepting impact on new projects within that scope.
 
-Hướng dẫn hiện hành yêu cầu các API cần thiết được bật ở từng project muốn theo dõi. Việc API đã được bật trong project chứa service account không tự đáp ứng yêu cầu cho mọi project đích. Cấu hình identity và phạm vi được thực hiện theo luồng thiết lập mà Datadog cung cấp. [Getting Started with Google Cloud](https://docs.datadoghq.com/getting_started/integrations/google_cloud/).
+Current documentation requires the necessary APIs to be enabled on each project to be monitored. Having APIs enabled in the project hosting the service account does not satisfy the requirement for target projects. Identity and scope configuration follows the setup flow provided by Datadog. [Getting Started with Google Cloud](https://docs.datadoghq.com/getting_started/integrations/google_cloud/).
 
-Một bảng kê nên có dạng:
+An inventory table should look like:
 
-| Thành phần | Ví dụ vai trò trong bài thử |
+| Component | Example Role in the Lab |
 |---|---|
-| Project `ops-tools` | Nơi đặt service account |
-| Project `checkout-prod` | Nơi có tài nguyên được quan sát |
-| Project `checkout-sandbox` | Tài nguyên đối chứng ngoài phạm vi |
-| Folder production | Chỉ chọn khi muốn áp dụng phạm vi theo folder |
-| Datadog principal và binding | Cho phép đường xác thực sử dụng identity theo hướng dẫn |
+| Project `ops-tools` | Hosts the service account |
+| Project `checkout-prod` | Holds observed resources |
+| Project `checkout-sandbox` | Out-of-scope control resources |
+| Production folder | Selected only when applying folder-level scope |
+| Datadog principal and binding | Allows the authentication path to use the identity per guide |
 
-Các tên ở đây chỉ phục vụ minh họa. Không cần tạo thêm project riêng nếu kiến trúc hiện tại đã có cách quản lý identity phù hợp.
+These names are illustrative only. You do not need to create another project if your current architecture already manages identities appropriately.
 
-### 9.2. Thiết lập và xác minh theo hai nhóm lỗi
+### 9.2. Configure and Verify Against Two Failure Categories
 
-Tách kiểm tra thành hai nhóm:
+Split verification into two groups:
 
-1. **Xác thực:** Datadog có sử dụng được identity đã cấu hình không?
-2. **Ủy quyền và nguồn dữ liệu:** Identity có đọc được project đích, các API có sẵn và tài nguyên có phát sinh dữ liệu không?
+1. **Authentication:** Can Datadog use the configured identity?
+2. **Authorization and data sources:** Can the identity read target projects, are required APIs enabled, and do resources emit data?
 
-Việc cấp thêm quyền rộng không phải bước mặc định để chữa mọi lỗi. Chẳng hạn, dữ liệu có thể thiếu vì project chưa được chọn hoặc bị chính sách tổ chức chặn đường truy cập. Nhật ký lỗi của integration cần chỉ ra bước thất bại trước khi thay đổi quyền.
+Granting broader permissions is not the default fix for every error. For example, data might be missing because a project was not selected or an organization policy blocks access. Integration error logs should indicate which step failed before changing permissions.
 
-Đối với phạm vi project, tránh kết nối trùng những đường tổng hợp đã kéo dữ liệu từ cùng một nguồn. Ghi lại mỗi project nguồn đang đi vào Datadog qua đường nào, đặc biệt khi môi trường có cấu hình Cloud Monitoring metrics scope. Kiểm tra kiến trúc nguồn trước khi diễn giải số chuỗi hoặc tổng số tài nguyên tăng lên.
+For project scope, avoid duplicate connections to aggregation paths already pulling data from the same source. Record which path brings each source project into Datadog, especially when the environment uses a Cloud Monitoring metrics scope. Inspect source architecture before interpreting increases in series counts or resource totals.
 
-### 9.3. Metrics và logs đi theo hai đường
+### 9.3. Metrics and Logs Follow Two Paths
 
-Google Cloud integration lấy metrics từ Cloud Monitoring. Đường logs được cấu hình riêng; hướng dẫn hiện hành sử dụng Cloud Logging, Pub/Sub và Dataflow để đưa dữ liệu vào Datadog. Các bộ lọc bao gồm hoặc loại trừ logs được đặt trên đường chuyển tiếp đó. [Google Cloud Log Forwarding Setup](https://docs.datadoghq.com/logs/guide/google-cloud-log-forwarding/).
+The Google Cloud integration pulls metrics from Cloud Monitoring. The log path is configured separately; current guidance uses Cloud Logging, Pub/Sub, and Dataflow to send data to Datadog. Inclusion or exclusion filters for logs live on that forwarding path. [Google Cloud Log Forwarding Setup](https://docs.datadoghq.com/logs/guide/google-cloud-log-forwarding/).
 
-Hệ quả cho bài thực hành: kết nối project lấy metrics thành công không phải bằng chứng đã có logs. Nếu mục tiêu chỉ là cloud metrics, chưa cần tạo thêm pipeline logs. Nếu mục tiêu có logs, cần một phép kiểm tra riêng từ log nguồn đến sự kiện nhận được ở Datadog.
+Implication for the lab: successfully connecting a project for metrics is not proof that logs exist. If the goal is only cloud metrics, do not build a log pipeline yet. If the goal includes logs, run a separate test from source log to received event in Datadog.
 
-Khi chọn metrics của một dịch vụ Google Cloud, đối chiếu loại tài nguyên và metric được hỗ trợ thay vì chỉ tìm một dashboard có sẵn. Danh mục tích hợp có thể phát triển theo dịch vụ cloud; metric và resource ID cụ thể mới là cơ sở kiểm chứng bài thử. [Google Cloud integration của Datadog](https://docs.datadoghq.com/integrations/google_cloud_platform/).
+When selecting metrics for a Google Cloud service, cross-check supported resource types and metrics rather than only looking for a built-in dashboard. Integration coverage can evolve by cloud service; specific metrics and resource IDs are the basis for verifying the lab. [Datadog Google Cloud Integration](https://docs.datadoghq.com/integrations/google_cloud_platform/).
 
-## 10. Phân biệt các giá trị xác thực
+## 10. Distinguish Authentication Values
 
-Một lỗi triển khai phổ biến là thấy nhiều trường có tên “key”, “ID” hoặc “account” rồi điền một giá trị quen thuộc vào sai chỗ.
+A common implementation mistake is seeing several fields named “key”, “ID”, or “account” and pasting a familiar value into the wrong place.
 
-| Giá trị | Cách hiểu |
+| Value | How to Understand It |
 |---|---|
-| Datadog API key | Credential phục vụ những đường nhập dữ liệu hoặc thao tác thiết lập yêu cầu nó |
-| Datadog application key | Credential cho những thao tác API quản lý được phép; khác API key |
-| AWS External ID | Giá trị tham gia điều kiện tin cậy của role delegation |
-| AWS role ARN | Định danh role trong AWS |
-| Azure tenant ID | Định danh tenant, không phải secret |
-| Azure client ID | Định danh application, không phải giá trị client secret |
-| Google Cloud service account email | Định danh service account, không phải private key |
+| Datadog API key | Credential for ingestion paths or setup operations that require it |
+| Datadog application key | Credential for authorized management API operations; distinct from API key |
+| AWS External ID | Value participating in the role delegation trust condition |
+| AWS role ARN | Role identifier in AWS |
+| Azure tenant ID | Tenant identifier, not a secret |
+| Azure client ID | Application identifier, not the client secret value |
+| Google Cloud service account email | Service account identifier, not a private key |
 
-Trong biên bản, ghi tham chiếu đến nơi quản lý credential thay vì chép giá trị credential. Tên người phụ trách cũng phải rõ: đội nào xử lý khi secret hết hạn, trust bị sửa, service account bị vô hiệu hóa hoặc quyền bị thu hồi?
+In the record, note a reference to where the credential is managed rather than copying credential values. Ownership must also be clear: which team handles an expired secret, modified trust, disabled service account, or revoked permissions?
 
-Với phương án federation hoặc quan hệ tin cậy không cần lưu một secret dài hạn trong Datadog, vẫn phải quản lý vòng đời identity và binding. “Không phải xoay client secret” không đồng nghĩa “không còn cấu hình xác thực cần vận hành”.
+With federation or trust-based methods that do not store a long-lived secret in Datadog, you still must manage identity and binding lifecycles. “Not having to rotate a client secret” does not mean “no authentication configuration remains to operate.”
 
-## 11. Quy trình kiểm chứng sau kết nối
+## 11. Post-Connection Verification Procedure
 
-### Bước 1: Chọn một tài nguyên có hoạt động biết trước
+### Step 1: Pick a Resource with Known Activity
 
-Dùng tài nguyên bạn có thể xem trực tiếp trong cloud console. Xác nhận định danh, môi trường, vùng và một metric đang thực sự có dữ liệu tại nguồn.
+Use a resource you can inspect directly in the cloud console. Confirm its identifier, environment, region, and a metric that actually has data at the source.
 
-Không dùng tài nguyên vừa tạo nhưng chưa có workload làm bằng chứng duy nhất. Khi chưa có dữ liệu nguồn, không thể phân biệt “integration bỏ sót” với “nguồn chưa phát sinh điểm dữ liệu”.
+Do not use a newly created resource with no workload as your sole evidence. Without source data, you cannot distinguish “integration missed it” from “source has not emitted data points yet.”
 
-### Bước 2: Tìm metric và đối chiếu danh tính
+### Step 2: Find the Metric and Cross-Check Identity
 
-Trong Datadog, tìm metric của dịch vụ tương ứng. Ban đầu, lọc bằng định danh tài nguyên ổn định hoặc các tag đã xác minh xuất hiện; sau đó mới thêm những tag nghiệp vụ mong đợi.
+In Datadog, search for the corresponding service metric. Start by filtering by the stable resource identifier or tags confirmed to appear; only then add expected business tags.
 
-Trình tự này giúp phát hiện trường hợp dữ liệu đã đến nhưng tag `service` hoặc `env` chưa được ánh xạ như dự định.
+This sequence catches cases where data arrived but `service` or `env` tags were not mapped as intended.
 
-Đối chiếu:
+Cross-check:
 
-- Account, subscription hoặc project.
-- Resource ID, tên tài nguyên và vùng.
-- Tên metric, đơn vị và loại thống kê.
-- Khoảng thời gian và múi giờ đang xem.
-- Chiều dữ liệu được nhóm trong truy vấn.
+- Account, subscription, or project.
+- Resource ID, resource name, and region.
+- Metric name, unit, and statistic type.
+- Time range and time zone being viewed.
+- Grouping dimensions in the query.
 
-Nếu console hiển thị trung bình CPU trong một khoảng còn Datadog hiển thị cực đại ở khoảng khác, hai biểu đồ khác nhau chưa chứng minh một bên sai.
+If the console shows CPU average over one interval while Datadog shows maximum over another, two different charts do not prove one side is wrong.
 
-### Bước 3: Chờ phù hợp với đường cloud metrics
+### Step 3: Wait According to the Cloud Metrics Path
 
-Theo tài liệu về cloud metric delay, chu kỳ crawler mặc định được mô tả khoảng 10 phút cho AWS, riêng RDS khoảng 3 phút; Azure khoảng 2 phút và Google Cloud khoảng 5 phút. Đây là chu kỳ lấy dữ liệu, không phải cam kết độ trễ đầu cuối. Việc nhà cung cấp công bố dữ liệu, hàng đợi và giới hạn API có thể làm thời gian dài hơn. [Cloud Metric Delay](https://docs.datadoghq.com/integrations/guide/cloud-metric-delay/).
+Per cloud metric delay documentation, default crawler intervals are described as around 10 minutes for AWS (with RDS around 3 minutes), around 2 minutes for Azure, and around 5 minutes for Google Cloud. These are collection intervals, not end-to-end latency guarantees. Provider publication delays, queues, and API limits can make total time longer. [Cloud Metric Delay](https://docs.datadoghq.com/integrations/guide/cloud-metric-delay/).
 
-Do đó, ghi cả thời gian mẫu dữ liệu và thời điểm bạn quan sát nó xuất hiện. Không đặt một kết luận “mất dữ liệu” chỉ vì vài giây sau khi lưu integration chưa có điểm mới.
+Therefore, record both the data sample timestamp and the time you observe it appear. Do not conclude “data loss” just because no new point appears a few seconds after saving the integration.
 
-Thời gian chờ cũng phải phù hợp với metric cụ thể. Một metric chỉ cập nhật khi có sự kiện hoặc theo chu kỳ dài không phải mẫu tốt để kiểm tra nhanh kết nối.
+Wait times must also fit the specific metric. A metric that only updates on rare events or long intervals is not a good sample for quick connection verification.
 
-### Bước 4: Kiểm tra tài nguyên bị loại
+### Step 4: Verify the Excluded Resource
 
-Chọn một tài nguyên đối chứng đang hoạt động và có dữ liệu tại cloud nhưng nằm ngoài phạm vi đã thiết kế.
+Choose an active control resource that has data in the cloud but sits outside the designed scope.
 
-Đặt câu hỏi rõ ràng:
+Ask explicitly:
 
-> Trong cửa sổ thời gian kiểm tra, đường thu metrics vừa cấu hình có phát sinh dữ liệu mới cho tài nguyên đối chứng hay không?
+> Within the test time window, did the newly configured metrics collection path produce new data for the control resource?
 
-Cách hỏi này tránh nhầm dữ liệu cũ với dữ liệu mới, hoặc nhầm logs được chuyển qua pipeline khác với metrics từ integration.
+This phrasing avoids confusing old data with new data, or logs forwarded via another pipeline with metrics from the integration.
 
-### Bước 5: Kiểm tra tín hiệu bổ sung riêng
+### Step 5: Verify Additional Signals Separately
 
-Nếu bài triển khai có logs, phát một sự kiện kiểm chứng chứa mã nhận diện không nhạy cảm rồi tìm đúng sự kiện đó ở Datadog.
+If the deployment includes logs, emit a verification event containing a non-sensitive marker ID and locate that exact event in Datadog.
 
-Nếu có traces, thực hiện request kiểm chứng và tìm trace của request. Không dùng số lượng invocation cloud để xác nhận rằng các span bên trong ứng dụng đã được thu.
+If it includes traces, execute a verification request and find the request trace. Do not use cloud invocation counts to confirm that application-internal spans were collected.
 
-### Bước 6: Lưu bằng chứng đủ để người khác lặp lại
+### Step 6: Save Evidence Sufficient for Someone Else to Repeat
 
-| Bằng chứng | Nội dung nên lưu |
+| Evidence | Details to Save |
 |---|---|
-| Kết nối | Organization, site và định danh integration |
-| Phạm vi | Account/subscription/project, vùng, dịch vụ, bộ lọc |
-| Tài nguyên dương tính | Resource ID và metric tìm thấy |
-| Tài nguyên đối chứng | Resource ID, lý do bị loại và kết quả |
-| Thời gian | Cửa sổ kiểm tra, thời điểm dữ liệu nguồn và thời điểm thấy dữ liệu |
-| Trách nhiệm | Đội quản lý integration và đội xác nhận tài nguyên |
-| Tín hiệu chưa triển khai | Logs, traces hoặc sản phẩm khác còn nằm ngoài đợt này |
+| Connection | Organization, site, and integration identifier |
+| Scope | Account/subscription/project, regions, services, filters |
+| Positive resource | Resource ID and metric found |
+| Control resource | Resource ID, exclusion reason, and outcome |
+| Timing | Test window, source data timestamp, and appearance timestamp |
+| Ownership | Team managing the integration and team verifying resources |
+| Undeployed signals | Logs, traces, or other products outside this phase |
 
-Bằng chứng nên đủ để một đồng nghiệp kiểm tra lại mà không cần hỏi “lúc đó anh đang ở account nào?”.
+Evidence should let a colleague re-verify without having to ask “which account were you in at that time?”
 
-## 12. Tag giúp chọn và liên kết dữ liệu như thế nào?
+## 12. How Do Tags Help Select and Correlate Data?
 
-Một bộ tag phục vụ vận hành nên trả lời được các câu hỏi: tài nguyên thuộc môi trường nào, phục vụ hệ thống nào và do đội nào quản lý.
+An operational tag set should answer: which environment the resource belongs to, which system it serves, and which team manages it.
 
-Ví dụ:
+Example:
 
 ```text
 env:production
@@ -384,130 +384,130 @@ cost_center:commerce
 observe:enabled
 ```
 
-Đây là bộ từ vựng minh họa của tổ chức. Không phải tài nguyên cloud nào cũng tự động xuất hiện trong Datadog với nguyên vẹn mọi tag như trên. Cần xác minh tên tag, cách chuẩn hóa, loại dữ liệu nhận được và giới hạn của integration.
+This is an organization's illustrative vocabulary. Not every cloud resource automatically appears in Datadog with every tag intact as shown above. Verify tag names, normalization, ingested data types, and integration limits.
 
-Đặc biệt, `service:checkout` gắn trên một tài nguyên cloud không tự chứng minh rằng mọi span của ứng dụng cũng có cùng service name. Việc liên kết metrics, logs và traces cần nhất quán ở các điểm cấu hình tương ứng.
+In particular, `service:checkout` attached to a cloud resource does not automatically prove every application span shares the same service name. Correlating metrics, logs, and traces requires consistency at each corresponding configuration point.
 
-Khi tag được dùng để chọn tài nguyên thu thập, thay đổi tag trở thành một thay đổi có tác động đến đường dữ liệu. Một quy trình vận hành hợp lý gồm:
+When tags are used to select resources for collection, changing a tag becomes a data-pipeline change. A sound operational workflow includes:
 
-1. Đội ứng dụng nêu tài nguyên và mục đích muốn thêm.
-2. Đội quản lý cloud xác nhận tag được gắn đúng đối tượng.
-3. Đội observability kiểm tra kết quả chọn và lượng dữ liệu.
-4. Ghi nhận thay đổi trong bản khai phạm vi.
+1. The application team specifies the resource and intended purpose.
+2. The cloud management team confirms the tag is applied to the right target.
+3. The observability team verifies selection results and data volume.
+4. The change is recorded in the scope manifest.
 
-Không dùng tag chứa secret hoặc nội dung người dùng. Với các giá trị biến đổi theo từng request, trước hết cần xác định chúng có phù hợp với loại tín hiệu đang lưu hay không; không biến mọi chi tiết giao dịch thành tag của cloud metrics.
+Do not put secrets or user content in tags. For values varying per request, first determine whether they suit the signal type being stored; do not turn every transaction detail into cloud metric tags.
 
-## 13. Chi phí phải theo cả đường đi của dữ liệu
+## 13. Costs Follow the Entire Data Path
 
-Khi thêm một cloud integration, cân nhắc ít nhất ba nơi có thể tạo chi phí:
+When adding a cloud integration, consider at least three places where cost can arise:
 
-| Nơi phát sinh | Điều cần đánh giá |
+| Cost Origin | What to Evaluate |
 |---|---|
-| Nhà cung cấp cloud | API, dịch vụ nguồn, tài nguyên chuyển tiếp, lưu trữ và truyền dữ liệu theo kiến trúc đã chọn |
-| Pipeline trung gian | Compute, hàng đợi, batch, retry và nơi giữ dữ liệu khi đường ra gặp lỗi |
-| Datadog | Sản phẩm được bật, loại dữ liệu được nhập và chính sách sử dụng tương ứng |
+| Cloud provider | API calls, source services, forwarding resources, storage, and data transfer per chosen architecture |
+| Intermediate pipeline | Compute, queues, batching, retries, and holding storage when egress fails |
+| Datadog | Enabled products, ingested data types, and applicable usage policies |
 
-Không suy ra rằng “giảm 50% số tài nguyên” luôn làm tổng chi phí giảm 50%. Hai tài nguyên có thể tạo lượng logs hoặc số chuỗi metrics rất khác nhau. Một đường logs mới cũng có thể tạo thêm tài nguyên chuyển tiếp trong cloud.
+Do not assume “cutting resources by 50%” always cuts total cost by 50%. Two resources can generate vastly different log volumes or metric series counts. A new log path can also introduce additional forwarding resources in the cloud.
 
-Trong bài thử, quan sát các số sau trước và sau thay đổi:
+In the pilot, observe these numbers before and after changes:
 
-- Số tài nguyên và nhóm dịch vụ thực sự được thu.
-- Lượng dữ liệu theo từng tín hiệu.
-- Mức tăng ở pipeline chuyển tiếp nếu có.
-- Lỗi, retry hoặc khoảng trống trong dữ liệu.
-- Chỉ số sử dụng và hóa đơn liên quan theo nguồn quản lý của tổ chức.
+- Resources and service groups actually collected.
+- Data volume per signal.
+- Growth in forwarding pipelines, if any.
+- Errors, retries, or data gaps.
+- Usage metrics and relevant billing per organization governance sources.
 
-Chỉ so sánh các khoảng thời gian có hoạt động tương đương. Một tuần ít lưu lượng hơn không đủ chứng minh bộ lọc vừa sửa là nguyên nhân duy nhất làm giảm dữ liệu.
+Only compare periods with equivalent activity. A lower-traffic week does not prove a newly edited filter was the sole reason data decreased.
 
-Các lựa chọn Cloud Cost Management, security, resource collection hoặc quản lý cài đặt cần có mục tiêu riêng. Không coi chúng là những ô bắt buộc phải bật để có một bài thử metrics thành công.
+Options for Cloud Cost Management, security, resource collection, or installation management require their own objectives. Do not treat them as mandatory checkboxes for a successful metrics pilot.
 
-## 14. Chẩn đoán khi dữ liệu thiếu hoặc vượt phạm vi
+## 14. Diagnosing Missing or Out-of-Scope Data
 
-| Hiện tượng | Kiểm tra đầu tiên | Bước tiếp theo theo bằng chứng |
+| Symptom | First Check | Next Evidence-Based Step |
 |---|---|---|
-| Kết nối báo lỗi xác thực | Organization/site, identity, trust hoặc credential | Sửa đúng tham số hoặc quan hệ xác thực bị lỗi |
-| Kết nối hoạt động nhưng thiếu một project/subscription | Danh sách được chọn và quyền ở phạm vi đích | Bổ sung đúng phạm vi nếu đó là mục tiêu đã thống nhất |
-| Chỉ thiếu một vùng | Cấu hình vùng và vùng thực của tài nguyên | Sửa lựa chọn vùng hoặc mẫu kiểm chứng |
-| Có metric nhưng không tìm thấy khi lọc `service` | Tag thực tế của chuỗi dữ liệu | Sửa mapping hoặc truy vấn dựa trên tag đã xác minh |
-| Metrics có, logs không có | Đường logs đã được thiết lập chưa | Kiểm tra từng chặng chuyển tiếp logs |
-| Logs có, traces không có | Runtime đã có instrumentation và đường gửi traces chưa | Kiểm tra trace bằng một request cụ thể |
-| Nhiều tài nguyên hơn dự kiến | Kế thừa scope, logic bộ lọc và các đường thu khác | Xác định nguồn trước khi thu hẹp |
-| Dữ liệu chậm | Dữ liệu nguồn, thời điểm công bố, lỗi hoặc giới hạn API | Phân biệt chậm tại nguồn với lỗi thu thập |
-| Mất dữ liệu sau thời gian chạy ổn định | Credential, identity, policy và lịch thay đổi | Khôi phục đúng thành phần có bằng chứng bị thay đổi |
+| Connection reports authentication error | Organization/site, identity, trust, or credential | Fix the exact failing parameter or auth relationship |
+| Connection works but misses a project/subscription | Selected list and permissions on target scope | Add the exact scope if agreed in the goal |
+| Only one region is missing | Region configuration and resource's actual region | Fix region selection or verification sample |
+| Metric exists, not found when filtering `service` | Actual tags on the time series | Fix mapping or query using verified tags |
+| Metrics present, logs missing | Whether the log path is set up | Check each log forwarding hop |
+| Logs present, traces missing | Whether runtime has instrumentation and trace delivery path | Test tracing with a specific request |
+| More resources than expected | Scope inheritance, filter logic, and other collection paths | Identify the source before narrowing |
+| Data is delayed | Source data, publication time, errors, or API limits | Distinguish source delay from collection error |
+| Data stops after stable operation | Credential, identity, policy, and change history | Restore the specific component evidenced as changed |
 
-Khi điều tra, giữ nguyên một tài nguyên mẫu và một cửa sổ thời gian để so sánh. Nếu đồng thời đổi identity, thêm project và sửa bộ lọc dashboard, bạn sẽ khó biết thay đổi nào giải quyết vấn đề.
+During investigation, keep one sample resource and one comparison time window fixed. Changing the identity, adding projects, and editing dashboard filters simultaneously makes it hard to know which change solved the issue.
 
-Đừng mở rộng tất cả quyền và mọi bộ lọc chỉ để làm một biểu đồ xuất hiện. Chọn giả thuyết cụ thể, thay đổi một lớp liên quan rồi đo lại kết quả.
+Do not open all permissions and filters just to make a chart appear. Pick a concrete hypothesis, change one relevant layer, and re-measure.
 
-## 15. Tình huống tổng hợp: checkout chạy trên ba cloud
+## 15. End-to-End Scenario: Checkout Running Across Three Clouds
 
-Giả sử checkout có ba phụ thuộc:
+Suppose checkout has three dependencies:
 
-- Một nhóm tài nguyên AWS phục vụ API và hàng đợi.
-- Một cơ sở dữ liệu Azure trong subscription production.
-- Một dịch vụ Google Cloud xử lý sự kiện sau giao dịch.
+- A group of AWS resources serving the API and queue.
+- An Azure database in the production subscription.
+- A Google Cloud service processing post-transaction events.
 
-Nhóm cũng có tài nguyên sandbox ở mỗi cloud.
+The team also has sandbox resources in each cloud.
 
-### 15.1. Thiết kế đợt đầu
+### 15.1. Phase One Design
 
-| Cloud | Đưa vào bài thử | Đối chứng ngoài phạm vi |
+| Cloud | Included in Pilot | Out-of-Scope Control |
 |---|---|---|
-| AWS | Account production, vùng triển khai và dịch vụ đã liệt kê | Tài nguyên ở account hoặc vùng không được chọn |
-| Azure | Subscription production được xác nhận bằng ID | Tài nguyên trong subscription sandbox chưa kết nối |
-| Google Cloud | Project production được chọn rõ ràng | Project sandbox không thuộc danh sách hoặc phạm vi kế thừa |
+| AWS | Production account, deployment region, and listed services | Resources in unselected accounts or regions |
+| Azure | Production subscription confirmed by ID | Resources in unconnected sandbox subscription |
+| Google Cloud | Explicitly selected production project | Sandbox project outside list or inherited scope |
 
-Đợt đầu thu cloud metrics và thông tin nhận diện. Chưa có yêu cầu triển khai instrumentation tự động hay chuyển toàn bộ logs.
+Phase one collects cloud metrics and identity metadata. There is no requirement yet to deploy automatic instrumentation or forward all logs.
 
-Nhóm chọn một metric có dữ liệu nguồn ở mỗi cloud. Sau khi đối chiếu danh tính, đơn vị, thời gian và tài nguyên đối chứng, nhóm mới tạo dashboard tổng hợp theo luồng checkout.
+The team picks one metric with source data in each cloud. After cross-checking identity, units, timing, and control resources, they build a unified checkout-flow dashboard.
 
-### 15.2. Phát hiện một kết quả sai phạm vi
+### 15.2. Detecting an Out-of-Scope Result
 
-Một tài nguyên Azure sandbox xuất hiện trong truy vấn mới. Các giả thuyết gồm:
+An Azure sandbox resource appears in a new query. Hypotheses include:
 
-1. Subscription sandbox cũng đang được kết nối.
-2. Identity có phạm vi kế thừa và integration đang khám phá rộng hơn bản khai.
-3. Bộ lọc chọn tài nguyên dùng logic khác điều nhóm nghĩ.
-4. Dữ liệu đến từ một đường thu khác.
-5. Truy vấn đang hiển thị lịch sử thay vì chỉ khoảng thử nghiệm.
+1. The sandbox subscription is also connected.
+2. The identity has inherited scope and the integration is discovering beyond the manifest.
+3. Resource-selection filters use different logic than the team assumed.
+4. Data is coming from a different collection path.
+5. The query is displaying historical data rather than just the test window.
 
-Nhóm lần lượt kiểm tra định danh nguồn và cấu hình, thay vì chỉ thêm `env:production` vào dashboard. Bộ lọc dashboard có thể làm tài nguyên biến mất khỏi màn hình nhưng chưa giải quyết câu hỏi về phạm vi thu thập.
+The team inspects source identifiers and configuration in sequence rather than merely adding `env:production` to the dashboard. A dashboard filter might hide the resource from the screen, but it leaves the collection-scope question unresolved.
 
-### 15.3. Bổ sung dữ liệu phục vụ điều tra
+### 15.3. Adding Data for Investigation
 
-Sau khi có metrics, đội ứng dụng vẫn cần biết thông báo lỗi trong một dịch vụ và thời gian request dành cho cơ sở dữ liệu.
+Once metrics are in place, the application team still needs error messages inside one service and request time spent on the database.
 
-Đây là hai yêu cầu mới cho đường logs và traces. Nhóm lập phạm vi nguồn logs, chọn phương án instrumentation phù hợp runtime rồi kiểm chứng từng tín hiệu. Nhờ vậy, mỗi phần mở rộng có lý do, người phụ trách và bằng chứng riêng.
+These are two new requirements for log and trace paths. The team scopes log sources, chooses runtime-appropriate instrumentation, and verifies each signal. That way, each expansion has its own rationale, owner, and evidence.
 
-## 16. Bài thực hành và tiêu chí hoàn thành
+## 16. Lab Exercise and Completion Criteria
 
-### Nhiệm vụ
+### Task
 
-Chọn một cloud mà bạn có quyền sử dụng trong môi trường thực hành. Hoàn thành các bước sau:
+Choose one cloud you have access to in a lab environment. Complete the following steps:
 
-1. Viết một câu hỏi vận hành và xác định tài nguyên liên quan.
-2. Lập bản khai phạm vi, nêu rõ organization/site Datadog, định danh cloud và tín hiệu.
-3. Chọn phương án identity theo hướng dẫn hiện hành của cloud integration.
-4. Xác nhận quyền của người triển khai và quyền identity vận hành.
-5. Thiết lập phạm vi nhỏ với một tài nguyên cần có và một tài nguyên đối chứng.
-6. Tìm metric tại nguồn, rồi kiểm chứng trong Datadog sau thời gian phù hợp.
-7. Ghi lại các tag thực tế, đơn vị, thống kê và cửa sổ thời gian.
-8. Ghi rõ logs, traces và các tính năng khác đã được triển khai đến đâu.
-9. Xác định đội phụ trách thay đổi scope và vòng đời xác thực.
-10. Đề xuất bước mở rộng tiếp theo dựa trên một câu hỏi còn chưa trả lời được.
+1. Write an operational question and identify related resources.
+2. Draft a scope manifest specifying the Datadog organization/site, cloud identifiers, and signals.
+3. Choose the identity method per current cloud integration documentation.
+4. Confirm deployer permissions and runtime identity permissions.
+5. Configure a small scope with one included resource and one control resource.
+6. Locate the metric at the source, then verify it in Datadog after an appropriate wait.
+7. Record actual tags, units, statistics, and time window.
+8. Document the current deployment status of logs, traces, and other features.
+9. Identify the team responsible for scope changes and authentication lifecycle.
+10. Propose the next expansion step based on one remaining unanswered question.
 
-Nếu chưa có môi trường, làm các bước thiết kế và tạo bảng bằng chứng với cột “chưa kiểm chứng”. Không ghi “đã kết nối” khi chỉ mới hoàn thành bản kế hoạch.
+If you do not have an environment yet, complete the design steps and create an evidence table with an “unverified” column. Do not mark “connected” when only the plan is complete.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-Bài thực hành đạt yêu cầu khi người khác có thể đọc tài liệu của bạn và xác định:
+The lab meets requirements when another person can read your documentation and determine:
 
-- Vì sao cần kết nối các tài nguyên đã chọn.
-- Những định danh cloud nào nằm trong phạm vi.
-- Identity vận hành có vai trò gì và được quản lý bởi ai.
-- Bộ lọc nằm ở lớp quyền, thu thập hay truy vấn.
-- Tài nguyên nào đã chứng minh có dữ liệu và tài nguyên nào được dùng để kiểm tra loại trừ.
-- Những tín hiệu nào đã được kiểm chứng độc lập.
-- Các thay đổi tương lai ở account, subscription, folder, project hoặc tag sẽ được xem xét như thế nào.
+- Why the selected resources need to be connected.
+- Which cloud identifiers are in scope.
+- What role the runtime identity holds and who manages it.
+- Whether filters sit at the permission, collection, or query layer.
+- Which resources proved data presence and which tested exclusion.
+- Which signals have been verified independently.
+- How future changes to accounts, subscriptions, folders, projects, or tags will be reviewed.
 
-Kết quả cần lưu là một kết nối có phạm vi và bằng chứng rõ ràng. Đây là cơ sở để xây dựng dashboard, monitor và quy trình điều tra cloud/serverless phản ánh đúng hệ thống đang vận hành.
+The deliverable to save is a clearly scoped connection with clear evidence. This forms the basis for building dashboards, monitors, and cloud/serverless investigation workflows that accurately reflect the running system.

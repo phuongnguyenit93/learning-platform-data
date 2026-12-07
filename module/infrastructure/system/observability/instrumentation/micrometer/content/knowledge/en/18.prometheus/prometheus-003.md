@@ -1,56 +1,56 @@
-# Công bố endpoint trong Java độc lập hoặc qua Spring Boot Actuator
+# Exposing endpoints in standalone Java or via Spring Boot Actuator
 
-Prometheus thu thập metrics bằng cách chủ động gửi HTTP request đến endpoint của ứng dụng theo chu kỳ scrape. Với Micrometer, endpoint này có thể được tạo thủ công trong một ứng dụng Java độc lập bằng PrometheusMeterRegistry, hoặc được Spring Boot Actuator tự cấu hình khi ứng dụng có Prometheus registry trên classpath.
+Prometheus collects metrics by actively sending HTTP requests to an application's endpoint on a scrape interval. With Micrometer, this endpoint can be created manually in a standalone Java application using PrometheusMeterRegistry, or auto-configured by Spring Boot Actuator when the application has the Prometheus registry on the classpath.
 
-Hai cách triển khai dùng chung nguồn dữ liệu Micrometer nhưng khác nhau ở phần HTTP server và vòng đời cấu hình. Ứng dụng Java độc lập tự tạo registry, mở route, trả nội dung scrape và quản lý server. Spring Boot Actuator quản lý endpoint, còn ứng dụng tập trung khai báo dependency, cấu hình exposure và bảo vệ cổng quản trị.
+Both implementations share the same Micrometer data source but differ in the HTTP server and configuration lifecycle. A standalone Java application creates the registry itself, opens routes, returns scrape content, and manages the server. Spring Boot Actuator manages the endpoint, while the application focuses on declaring dependencies, configuring exposure, and securing the management port.
 
-Bài học thuộc module OBSERVABILITY_INSTRUMENTATION_MICROMETER. Module này hướng dẫn sử dụng Micrometer để đo lường ứng dụng Java bằng counter, gauge, timer, distribution summary và nhãn có kiểm soát; tích hợp Spring Boot, xuất metrics đến hệ giám sát, kiểm soát cardinality, kiểm thử instrumentation và diễn giải số đo vận hành.
+This lesson belongs to the OBSERVABILITY_INSTRUMENTATION_MICROMETER module. This module guides you in using Micrometer to instrument Java applications with counters, gauges, timers, distribution summaries, and controlled labels; integrating Spring Boot, exporting metrics to monitoring systems, controlling cardinality, testing instrumentation, and interpreting operational measurements.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích cách Prometheus scrape metrics qua HTTP endpoint.
-- Tạo PrometheusMeterRegistry trong Java độc lập.
-- Công bố nội dung scrape qua HTTP server và chọn đúng đường dẫn.
-- Bật endpoint Prometheus trong Spring Boot Actuator.
-- Cấu hình Prometheus scrape target tương ứng với port và path.
-- Kiểm tra endpoint bằng HTTP client và nội dung exposition.
-- Bảo vệ endpoint và tránh công bố dữ liệu metrics ra mạng công cộng.
+- Explain how Prometheus scrapes metrics over an HTTP endpoint.
+- Create a PrometheusMeterRegistry in standalone Java.
+- Expose scrape content through an HTTP server and choose the right path.
+- Enable the Prometheus endpoint in Spring Boot Actuator.
+- Configure a Prometheus scrape target matching the port and path.
+- Verify the endpoint using an HTTP client and the exposition content.
+- Secure the endpoint and avoid exposing metrics data to public networks.
 
-## 1. Mô hình scrape của Prometheus
+## 1. Prometheus scrape model
 
-Prometheus thường hoạt động theo mô hình pull. Prometheus server định kỳ gửi HTTP GET đến endpoint metrics của ứng dụng, đọc dữ liệu được xuất theo Prometheus exposition format rồi lưu các sample theo timestamp.
+Prometheus typically operates on a pull model. The Prometheus server periodically sends an HTTP GET to the application's metrics endpoint, reads data exported in the Prometheus exposition format, and stores samples with timestamps.
 
-Luồng cơ bản:
+Basic flow:
 
 ```mermaid
 flowchart LR
-    A["Ứng dụng Java"] --> B["Micrometer MeterRegistry"]
+    A["Java application"] --> B["Micrometer MeterRegistry"]
     B --> C["PrometheusMeterRegistry"]
     C --> D["HTTP endpoint /metrics"]
-    E["Prometheus server"] -->|"HTTP GET theo scrape_interval"| D
+    E["Prometheus server"] -->|"HTTP GET per scrape_interval"| D
     D -->|"Exposition text"| E
     E --> F["Time-series database"]
-    F --> G["PromQL / Dashboard / Alert"]
+    F --> G["PromQL / Dashboards / Alerts"]
 ```
 
-Endpoint là giao diện đọc metrics. Ứng dụng cập nhật Counter, Gauge, Timer hoặc DistributionSummary trong quá trình xử lý nghiệp vụ; khi Prometheus scrape, registry tạo nội dung phản ánh trạng thái và số liệu hiện có.
+The endpoint is the interface for reading metrics. The application updates Counter, Gauge, Timer, or DistributionSummary meters during business processing; when Prometheus scrapes, the registry generates content reflecting the current state and measurements.
 
-Một endpoint scrape cần đáp ứng các yêu cầu chính:
+A scrape endpoint needs to meet these key requirements:
 
-- Cho phép Prometheus truy cập qua mạng và port đã cấu hình.
-- Trả nội dung metrics theo định dạng mà Prometheus client và server hỗ trợ.
-- Dùng HTTP GET và trả status thành công khi scrape hợp lệ.
-- Có thời gian phản hồi ổn định, không thực hiện công việc nghiệp vụ nặng trong lúc xuất metrics.
-- Không làm lộ dữ liệu nhạy cảm trong tên metric, tag, description hoặc label.
-- Có chính sách mạng và xác thực phù hợp với môi trường triển khai.
+- Allow Prometheus access over the configured network and port.
+- Return metrics content in a format supported by the Prometheus client and server.
+- Use HTTP GET and return a success status for valid scrapes.
+- Have stable response time without performing heavy business work during metrics export.
+- Not leak sensitive data in metric names, tags, descriptions, or labels.
+- Have network policies and authentication appropriate for the deployment environment.
 
-Prometheus không yêu cầu ứng dụng chủ động gửi từng sample lên server trong mô hình scrape thông thường. Ứng dụng chỉ cần công bố endpoint để Prometheus đọc.
+Prometheus does not require the application to actively push each sample to the server in the standard scrape model. The application only needs to expose an endpoint for Prometheus to read.
 
-## 2. Dependency Prometheus registry
+## 2. Prometheus registry dependency
 
-Để dùng Micrometer với Prometheus, cần thêm registry implementation. Với Gradle trong dự án Spring Boot, có thể khai báo:
+To use Micrometer with Prometheus, you need to add the registry implementation. With Gradle in a Spring Boot project, you can declare:
 
 ```kotlin
 dependencies {
@@ -59,22 +59,22 @@ dependencies {
 }
 ```
 
-Spring Boot dependency management thường quản lý phiên bản Micrometer tương thích. Với ứng dụng Java độc lập không dùng Spring Boot, thêm dependency `io.micrometer:micrometer-registry-prometheus` và quản lý phiên bản cùng hệ Micrometer đang dùng. Tránh trộn các phiên bản registry và micrometer-core không tương thích.
+Spring Boot dependency management typically handles compatible Micrometer versions. For standalone Java applications not using Spring Boot, add the `io.micrometer:micrometer-registry-prometheus` dependency and manage its version alongside the Micrometer line in use. Avoid mixing incompatible versions of the registry and micrometer-core.
 
-Prometheus registry cung cấp hai thành phần chính:
+The Prometheus registry provides two core components:
 
-- `PrometheusMeterRegistry` là MeterRegistry implementation chuyển meter Micrometer thành dữ liệu Prometheus.
-- `PrometheusConfig.DEFAULT` cung cấp cấu hình mặc định cho registry.
+- `PrometheusMeterRegistry` is the MeterRegistry implementation that converts Micrometer meters into Prometheus data.
+- `PrometheusConfig.DEFAULT` provides the default configuration for the registry.
 
-Sau khi có registry, ứng dụng đăng ký meter vào đó như với bất kỳ MeterRegistry nào khác.
+Once you have the registry, the application registers meters into it just like any other MeterRegistry.
 
-## 3. Công bố endpoint trong Java độc lập
+## 3. Exposing an endpoint in standalone Java
 
-Ứng dụng Java độc lập không có Spring Boot Actuator nên phải tự tạo HTTP endpoint. Có thể dùng JDK HttpServer cho ví dụ nhỏ hoặc tích hợp registry vào HTTP server/framework mà ứng dụng đang sử dụng.
+A standalone Java application does not have Spring Boot Actuator, so it must create the HTTP endpoint itself. You can use the JDK HttpServer for small examples or integrate the registry into the HTTP server/framework that the application already uses.
 
-### Tạo registry và meter
+### Creating the registry and meter
 
-Ví dụ tạo Counter cho số lượt checkout hoàn tất:
+Example creating a Counter for the number of completed checkouts:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -88,22 +88,22 @@ public final class MetricsApplication {
                 new PrometheusMeterRegistry(PrometheusConfig.DEFAULT);
 
         Counter completed = Counter.builder("checkout.completed")
-                .description("Số lượt checkout hoàn tất")
+                .description("Number of completed checkouts")
                 .tag("channel", "web")
                 .register(registry);
 
         completed.increment();
 
-        // Phần tạo HTTP server và công bố registry nằm ở ví dụ tiếp theo.
+        // Creating the HTTP server and exposing the registry are in the next example.
     }
 }
 ```
 
-Các import trong ví dụ dùng package của Prometheus Java client 1.x integration trong các phiên bản Micrometer hiện hành. Với dự án đang dùng registry dựa trên Prometheus simpleclient cũ, package và artifact có thể khác; hãy theo dependency thực tế thay vì trộn hai thế hệ client.
+The imports in the example use the Prometheus Java client 1.x integration package in current Micrometer versions. For projects using the legacy Prometheus simpleclient-based registry, packages and artifacts may differ; follow the actual dependencies instead of mixing two client generations.
 
-### Mở HTTP endpoint bằng JDK HttpServer
+### Opening an HTTP endpoint with JDK HttpServer
 
-Đoạn mã sau minh họa một endpoint GET tại đường dẫn `/metrics`. Registry tạo nội dung scrape bằng `scrape()`, còn HttpServer chịu trách nhiệm nhận request và trả response:
+The following snippet illustrates a GET endpoint at the `/metrics` path. The registry produces scrape content via `scrape()`, while HttpServer handles receiving requests and returning responses:
 
 ```java
 import java.io.OutputStream;
@@ -124,7 +124,7 @@ public final class StandaloneMetricsServer {
                 new PrometheusMeterRegistry(PrometheusConfig.DEFAULT);
 
         Counter completed = Counter.builder("checkout.completed")
-                .description("Số lượt checkout hoàn tất")
+                .description("Number of completed checkouts")
                 .tag("channel", "web")
                 .register(registry);
         completed.increment();
@@ -169,47 +169,47 @@ public final class StandaloneMetricsServer {
 }
 ```
 
-Một số điểm cần hiểu trong ví dụ:
+Key points to understand in the example:
 
-- Port `9464` là port ví dụ dành cho endpoint metrics độc lập; có thể thay bằng cấu hình triển khai.
-- Context `/metrics` là path Prometheus sẽ scrape.
-- `registry.scrape()` tạo nội dung exposition từ các meter đã đăng ký.
-- Handler chỉ phục vụ GET; request method khác nhận HTTP 405.
-- Executor cho phép HTTP server xử lý request bằng thread pool.
-- Shutdown hook dừng server và đóng registry khi JVM kết thúc.
+- Port `9464` is an example port for the standalone metrics endpoint; it can be replaced with a deployment configuration.
+- Context `/metrics` is the path Prometheus will scrape.
+- `registry.scrape()` generates exposition content from the registered meters.
+- The handler only serves GET; other request methods receive HTTP 405.
+- The Executor allows the HTTP server to process requests with a thread pool.
+- The shutdown hook stops the server and closes the registry when the JVM terminates.
 
-JDK HttpServer thuộc module `jdk.httpserver`. Nếu ứng dụng dùng Java module system, khai báo `requires jdk.httpserver;` trong module descriptor. Trong ứng dụng thực tế, có thể công bố cùng registry qua HTTP server hiện có thay vì mở thêm một server riêng.
+JDK HttpServer belongs to the `jdk.httpserver` module. If the application uses the Java module system, declare `requires jdk.httpserver;` in the module descriptor. In a real application, you can expose the same registry via the existing HTTP server rather than opening a separate server.
 
-Địa chỉ bind `0.0.0.0` cho phép truy cập qua các interface mạng của tiến trình. Chỉ sử dụng khi Prometheus cần truy cập qua mạng và đã có firewall, network policy hoặc lớp kiểm soát tương ứng. Nếu Prometheus chạy cùng máy, có thể bind vào loopback; nếu chạy trong container, hãy cấu hình địa chỉ bind và network theo mô hình container.
+Binding to `0.0.0.0` allows access across the process's network interfaces. Only use this when Prometheus needs network access and there is a firewall, network policy, or equivalent control layer in place. If Prometheus runs on the same machine, you can bind to loopback; if running in a container, configure the bind address and network according to the container model.
 
-Content-Type trong ví dụ là Prometheus text exposition format cổ điển. Nếu cấu hình một exposition format khác, chẳng hạn OpenMetrics, cần để response header và serializer tương ứng thống nhất. Với registry/client khác phiên bản, hãy xác nhận format mặc định mà phương thức scrape trả về.
+The Content-Type in the example is the classic Prometheus text exposition format. If configuring another exposition format, such as OpenMetrics, keep the response header and corresponding serializer consistent. Across different registry/client versions, verify the default format returned by the scrape method.
 
-### Kiểm tra endpoint độc lập
+### Verifying the standalone endpoint
 
-Sau khi chạy ứng dụng, có thể kiểm tra bằng curl:
+After running the application, you can check it with curl:
 
 ```bash
 curl -i http://localhost:9464/metrics
 ```
 
-Response hợp lệ thường có:
+A valid response typically has:
 
 - HTTP status 200.
-- Header Content-Type phù hợp với exposition format.
-- Các dòng HELP và TYPE mô tả metric nếu registry xuất metadata.
-- Sample của metric đã đăng ký.
+- A Content-Type header matching the exposition format.
+- HELP and TYPE lines describing metrics if the registry outputs metadata.
+- Samples of registered metrics.
 
-Tên logic trong Micrometer có thể được NamingConvention chuyển đổi khi xuất. Ví dụ `checkout.completed` có thể xuất dưới tên Prometheus như `checkout_completed_total`. Hãy dùng đúng tên thực tế từ response khi viết truy vấn.
+Logical names in Micrometer can be transformed by NamingConvention upon export. For example, `checkout.completed` may be exported under a Prometheus name like `checkout_completed_total`. Use the exact actual name from the response when writing queries.
 
-Nếu endpoint trả 404, kiểm tra context path. Nếu kết nối bị từ chối, kiểm tra server đã start, port bind và network. Nếu endpoint trả 200 nhưng không có metric mong đợi, kiểm tra meter có được đăng ký vào đúng PrometheusMeterRegistry hay không.
+If the endpoint returns 404, check the context path. If the connection is refused, check that the server has started, the bind port, and the network. If the endpoint returns 200 but lacks the expected metric, verify that the meter is registered into the correct PrometheusMeterRegistry.
 
-## 4. Công bố endpoint qua Spring Boot Actuator
+## 4. Exposing the endpoint via Spring Boot Actuator
 
-Với Spring Boot, không cần tự tạo HttpServer cho metrics endpoint. Khi ứng dụng có Actuator và Prometheus registry trên classpath, auto-configuration tạo PrometheusMeterRegistry và endpoint scrape tương ứng.
+With Spring Boot, you do not need to create an HttpServer yourself for the metrics endpoint. When the application has Actuator and the Prometheus registry on the classpath, auto-configuration creates PrometheusMeterRegistry and the corresponding scrape endpoint.
 
-### Thêm dependency
+### Adding dependencies
 
-Với Gradle:
+With Gradle:
 
 ```kotlin
 dependencies {
@@ -218,35 +218,35 @@ dependencies {
 }
 ```
 
-Dùng Spring Boot dependency management để chọn phiên bản tương thích. Không cần tự tạo PrometheusMeterRegistry nếu ứng dụng dùng registry do auto-configuration quản lý.
+Use Spring Boot dependency management to select compatible versions. You do not need to create PrometheusMeterRegistry manually if the application uses the auto-configured registry.
 
-### Bật exposure endpoint
+### Enabling endpoint exposure
 
-Trong `application.properties`:
+In `application.properties`:
 
 ```properties
 management.endpoints.web.exposure.include=health,prometheus
 ```
 
-Mặc định, Actuator sử dụng base path `/actuator`, vì vậy endpoint scrape là:
+By default, Actuator uses the `/actuator` base path, so the scrape endpoint is:
 
 ```text
 /actuator/prometheus
 ```
 
-Nếu ứng dụng chạy trên port 8080, URL đầy đủ thường là:
+If the application runs on port 8080, the full URL is typically:
 
 ```text
 http://localhost:8080/actuator/prometheus
 ```
 
-Actuator chỉ công bố endpoint qua HTTP khi endpoint được expose theo cấu hình. Có dependency Prometheus registry mà chưa expose endpoint thì Prometheus có thể không truy cập được route scrape.
+Actuator only exposes the endpoint over HTTP when the endpoint is exposed via configuration. Having the Prometheus registry dependency without exposing the endpoint means Prometheus may not be able to reach the scrape route.
 
-Không cần expose tất cả Actuator endpoint chỉ để lấy metrics. Chỉ đưa những endpoint thực sự cần thiết vào danh sách exposure.
+You do not need to expose all Actuator endpoints just to get metrics. Only include the endpoints actually needed in the exposure list.
 
-### Tách management port
+### Separating the management port
 
-Có thể dùng port riêng cho các endpoint quản trị:
+You can use a dedicated port for management endpoints:
 
 ```properties
 server.port=8080
@@ -254,17 +254,17 @@ management.server.port=8081
 management.endpoints.web.exposure.include=health,prometheus
 ```
 
-Khi đó, ứng dụng nghiệp vụ tiếp tục nhận traffic trên port 8080, còn Actuator phục vụ endpoint quản trị trên port 8081. Prometheus phải scrape port 8081:
+Then, the business application continues receiving traffic on port 8080, while Actuator serves management endpoints on port 8081. Prometheus must scrape port 8081:
 
 ```text
 http://localhost:8081/actuator/prometheus
 ```
 
-Port riêng giúp áp dụng network policy và firewall rõ ràng hơn. Nó không tự động bảo vệ endpoint; cần cấu hình quyền truy cập ở lớp mạng hoặc security của ứng dụng.
+A separate port makes applying network policies and firewalls clearer. It does not automatically secure the endpoint; access controls must be configured at the network layer or application security layer.
 
-### Đăng ký custom meter
+### Registering custom meters
 
-Các component Spring có thể inject MeterRegistry để đăng ký meter:
+Spring components can inject MeterRegistry to register meters:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -278,7 +278,7 @@ public class CheckoutMetrics {
 
     public CheckoutMetrics(MeterRegistry registry) {
         this.completed = Counter.builder("checkout.completed")
-                .description("Số lượt checkout hoàn tất")
+                .description("Number of completed checkouts")
                 .tag("channel", "web")
                 .register(registry);
     }
@@ -289,11 +289,11 @@ public class CheckoutMetrics {
 }
 ```
 
-Meter được đăng ký vào registry do Spring Boot quản lý, nên endpoint `/actuator/prometheus` có thể xuất metric đó. Tránh tự tạo SimpleMeterRegistry trong component nghiệp vụ nếu mục tiêu là xuất metrics qua Actuator; một registry độc lập không tự động được kết nối với Prometheus registry của ứng dụng.
+The meter is registered into the registry managed by Spring Boot, so the `/actuator/prometheus` endpoint can export that metric. Avoid creating a SimpleMeterRegistry inside a business component if the goal is to export metrics through Actuator; an isolated registry is not automatically connected to the application's Prometheus registry.
 
-## 5. Cấu hình Prometheus scrape target
+## 5. Configuring the Prometheus scrape target
 
-Sau khi endpoint hoạt động, Prometheus cần biết địa chỉ target và path. Ví dụ với ứng dụng Java độc lập:
+Once the endpoint is running, Prometheus needs to know the target address and path. Example for a standalone Java application:
 
 ```yaml
 scrape_configs:
@@ -305,7 +305,7 @@ scrape_configs:
           - "localhost:9464"
 ```
 
-Ví dụ với Spring Boot Actuator trên port ứng dụng mặc định:
+Example for Spring Boot Actuator on the default application port:
 
 ```yaml
 scrape_configs:
@@ -317,72 +317,72 @@ scrape_configs:
           - "localhost:8080"
 ```
 
-Nếu management port là 8081, đổi target thành `localhost:8081`. Nếu chạy trong Docker hoặc Kubernetes, target phải là hostname và port mà Prometheus có thể truy cập trong network tương ứng; `localhost` bên trong container Prometheus chỉ trỏ đến chính container Prometheus.
+If the management port is 8081, change the target to `localhost:8081`. If running in Docker or Kubernetes, the target must be a hostname and port reachable by Prometheus within the corresponding network; `localhost` inside a Prometheus container points only to the Prometheus container itself.
 
-Các trường chính:
+Key fields:
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| `job_name` | Tên job dùng để nhóm target |
-| `scrape_interval` | Chu kỳ Prometheus thu thập metrics |
-| `metrics_path` | Đường dẫn HTTP endpoint |
-| `targets` | Host và port của ứng dụng |
+| `job_name` | Job name used to group targets |
+| `scrape_interval` | Interval at which Prometheus collects metrics |
+| `metrics_path` | HTTP endpoint path |
+| `targets` | Application host and port |
 
-Chọn scrape interval phù hợp với tần suất thay đổi metrics và yêu cầu vận hành. Scrape quá thường xuyên làm tăng tải và lượng sample; scrape quá thưa có thể bỏ qua biến động ngắn của Gauge. Với Counter, Prometheus có thể tính tốc độ tăng giữa các lần scrape bằng các hàm như `rate()`.
+Choose a scrape interval suited to the rate of metric change and operational requirements. Scraping too frequently increases load and sample volume; scraping too infrequently can miss short-lived Gauge fluctuations. With Counters, Prometheus can compute the rate of increase between scrapes using functions such as `rate()`.
 
-## 6. Xác minh endpoint và dữ liệu scrape
+## 6. Verifying the endpoint and scrape data
 
-Có thể kiểm tra theo ba lớp.
+You can verify across three layers.
 
-### Lớp HTTP
+### HTTP layer
 
-Gọi endpoint trực tiếp:
+Call the endpoint directly:
 
 ```bash
 curl -i http://localhost:8080/actuator/prometheus
 ```
 
-Kiểm tra:
+Verify:
 
-- Status code là 200.
-- URL và port đúng.
-- Content-Type phù hợp.
-- Response body không rỗng khi đã có meter.
-- Không bị redirect đến trang đăng nhập hoặc trang lỗi.
+- Status code is 200.
+- URL and port are correct.
+- Content-Type is appropriate.
+- Response body is non-empty when meters exist.
+- Not redirected to a login page or error page.
 
-Với endpoint bảo vệ bằng xác thực, dùng cơ chế credential hoặc client certificate phù hợp để kiểm tra. Không ghi token hoặc password vào file cấu hình công khai.
+For endpoints protected by authentication, use appropriate credentials or client certificates to test. Do not write tokens or passwords into public configuration files.
 
-### Lớp Prometheus exposition
+### Prometheus exposition layer
 
-Tìm metric custom trong body. Ví dụ, nếu ứng dụng đã gọi Counter increment:
+Look for the custom metric in the body. For example, if the application has called Counter increment:
 
 ```text
-# HELP checkout_completed_total Số lượt checkout hoàn tất
+# HELP checkout_completed_total Number of completed checkouts
 # TYPE checkout_completed_total counter
 checkout_completed_total{channel="web",...} 1.0
 ```
 
-Đây là dạng minh họa; tên, metadata, label và hậu tố chính xác phụ thuộc registry/client version và NamingConvention. Đừng hard-code tên xuất ra khi chưa kiểm tra response thực tế.
+This is an illustrative format; exact names, metadata, labels, and suffixes depend on the registry/client version and NamingConvention. Do not hard-code exported names without checking the actual response.
 
-Kiểm tra thêm một số metric JVM hoặc HTTP do binder và Spring Boot cung cấp nếu chúng được bật trong ứng dụng.
+Also inspect some JVM or HTTP metrics provided by binders and Spring Boot if they are enabled in the application.
 
-### Lớp Prometheus server
+### Prometheus server layer
 
-Trong giao diện Prometheus, kiểm tra trang Targets để xác nhận target có trạng thái UP. Nếu target DOWN, xem error message để phân biệt lỗi DNS, connection refused, timeout, HTTP status hoặc lỗi parse exposition.
+In the Prometheus UI, check the Targets page to confirm the target has status UP. If the target is DOWN, inspect the error message to distinguish DNS errors, connection refused, timeout, HTTP status, or exposition parse errors.
 
-Sau khi target UP, chạy truy vấn PromQL theo tên metric thực tế. Ví dụ:
+Once the target is UP, run a PromQL query using the actual metric name. For example:
 
 ```promql
 checkout_completed_total
 ```
 
-Tốc độ tăng của Counter có thể được quan sát bằng:
+The rate of increase of a Counter can be observed using:
 
 ```promql
 rate(checkout_completed_total[5m])
 ```
 
-Nếu metric có tag, Prometheus biểu diễn tag dưới dạng label. Có thể nhóm theo label đã được kiểm soát, ví dụ:
+If the metric has tags, Prometheus represents tags as labels. You can group by controlled labels, for example:
 
 ```promql
 sum by (channel) (
@@ -390,68 +390,68 @@ sum by (channel) (
 )
 ```
 
-## 7. Bảo vệ endpoint metrics
+## 7. Securing the metrics endpoint
 
-Endpoint metrics có thể tiết lộ cấu trúc hệ thống, tên dependency, thông tin môi trường, trạng thái JVM và nhãn do ứng dụng tạo. Vì vậy, cần xem đây là endpoint quản trị.
+The metrics endpoint can expose system structure, dependency names, environment details, JVM state, and application-generated labels. Therefore, treat it as an administrative endpoint.
 
-Các nguyên tắc triển khai:
+Deployment principles:
 
-- Chỉ expose endpoint Prometheus cần thiết; không dùng wildcard exposure trong production nếu không có lý do.
-- Hạn chế network access đến các Prometheus server hoặc collector được phép scrape.
-- Nếu endpoint đi qua mạng không tin cậy, dùng xác thực, TLS hoặc mTLS theo kiến trúc triển khai.
-- Không đưa token, email, user ID, session ID, request ID hoặc dữ liệu cá nhân vào tag.
-- Không đưa nội dung exception, raw URL hoặc payload vào metric name, label hay description.
-- Kiểm tra Spring Security rules để endpoint không vô tình bị chặn hoặc mở công khai.
-- Tránh ghi toàn bộ nội dung scrape vào application log ở mỗi lần request.
+- Only expose the Prometheus endpoint that is needed; do not use wildcard exposure in production without reason.
+- Restrict network access to authorized Prometheus servers or collectors.
+- If the endpoint traverses untrusted networks, use authentication, TLS, or mTLS according to the deployment architecture.
+- Do not put tokens, emails, user IDs, session IDs, request IDs, or personal data in tags.
+- Do not put exception details, raw URLs, or payloads in metric names, labels, or descriptions.
+- Check Spring Security rules so the endpoint is neither accidentally blocked nor left publicly open.
+- Avoid logging the entire scrape content to application logs on every request.
 
-Việc expose qua management port riêng giúp phân tách traffic nhưng không thay thế xác thực hoặc network policy. Tương tự, một path khó đoán không phải cơ chế bảo vệ đáng tin cậy.
+Exposing via a separate management port helps segregate traffic but does not replace authentication or network policies. Likewise, an obscure path is not a reliable security mechanism.
 
-## 8. Java độc lập và Spring Boot Actuator: chọn cách nào?
+## 8. Standalone Java vs. Spring Boot Actuator: which to choose?
 
-| Tiêu chí | Java độc lập | Spring Boot Actuator |
+| Criterion | Standalone Java | Spring Boot Actuator |
 | --- | --- | --- |
-| Tạo registry | Tự tạo PrometheusMeterRegistry | Auto-configuration khi registry dependency có mặt |
-| HTTP endpoint | Tự triển khai bằng server/framework | Endpoint Prometheus được Actuator cung cấp |
-| Path | Do ứng dụng chọn, ví dụ `/metrics` | Mặc định `/actuator/prometheus` |
-| Port | Do HTTP server của ứng dụng quản lý | Có thể dùng server port hoặc management port riêng |
-| Exposure | Do route và HTTP server quyết định | Cấu hình qua Actuator exposure |
-| Security | Do HTTP server/framework hiện có quản lý | Tích hợp với Spring Security và network policy |
-| Phù hợp | Java app nhỏ, service không dùng Spring Boot hoặc cần kiểm soát HTTP riêng | Ứng dụng Spring Boot muốn dùng cơ chế quản trị chuẩn |
+| Registry creation | Create PrometheusMeterRegistry manually | Auto-configured when the registry dependency is present |
+| HTTP endpoint | Implemented manually with a server/framework | Prometheus endpoint provided by Actuator |
+| Path | Chosen by the application, e.g. `/metrics` | Default `/actuator/prometheus` |
+| Port | Managed by the application's HTTP server | Can use server port or separate management port |
+| Exposure | Determined by routes and HTTP server | Configured via Actuator exposure |
+| Security | Managed by existing HTTP server/framework | Integrates with Spring Security and network policies |
+| Suitable for | Small Java apps, non-Spring Boot services, or needing custom HTTP control | Spring Boot apps wanting standard management mechanisms |
 
-Nếu ứng dụng đã dùng Spring Boot Actuator, hãy tận dụng endpoint do Actuator quản lý. Với ứng dụng Java không dùng Spring Boot, tạo PrometheusMeterRegistry rồi gắn vào HTTP server đang có thường là cách trực tiếp.
+If the application already uses Spring Boot Actuator, leverage the endpoint managed by Actuator. For Java applications not using Spring Boot, creating a PrometheusMeterRegistry and wiring it to the existing HTTP server is usually the direct approach.
 
-## 9. Các lỗi thường gặp
+## 9. Common errors
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Error | Cause | How to fix |
 | --- | --- | --- |
-| Endpoint trả 404 | Sai path hoặc Actuator chưa expose endpoint | Kiểm tra context path và `management.endpoints.web.exposure.include` |
-| Endpoint trả 401/403 | Security rule chặn Prometheus | Cho phép đúng scrape identity hoặc network theo chính sách |
-| Prometheus target DOWN | Sai host, port, path hoặc ứng dụng chưa listen | Kiểm tra curl từ môi trường Prometheus có thể truy cập |
-| Target UP nhưng thiếu custom metric | Meter đăng ký vào registry khác hoặc chưa được tạo | Inject đúng MeterRegistry và kiểm tra instrumentation |
-| Response parse error | Content-Type hoặc exposition format không tương thích | Dùng serializer/format và header tương ứng |
-| Chạy trong container nhưng target dùng localhost | localhost trỏ vào container Prometheus | Dùng service DNS hoặc địa chỉ mạng của ứng dụng |
-| Expose toàn bộ Actuator endpoint | Cấu hình exposure quá rộng | Chỉ expose endpoint cần thiết |
-| Metric xuất hiện với tên khác | NamingConvention chuyển đổi tên và đơn vị | Dùng tên thực tế từ scrape response |
-| Dùng SimpleMeterRegistry để công bố endpoint | SimpleMeterRegistry không phải Prometheus exporter | Dùng PrometheusMeterRegistry |
-| Tạo registry mới cho từng component | Mỗi registry có bộ meter và vòng đời riêng | Dùng registry do ứng dụng quản lý và inject |
+| Endpoint returns 404 | Wrong path or Actuator has not exposed the endpoint | Check context path and `management.endpoints.web.exposure.include` |
+| Endpoint returns 401/403 | Security rule blocks Prometheus | Allow the proper scrape identity or network per policy |
+| Prometheus target DOWN | Wrong host, port, path, or application not listening | Test curl from an environment Prometheus can reach |
+| Target UP but missing custom metric | Meter registered in a different registry or not yet created | Inject the right MeterRegistry and check instrumentation |
+| Response parse error | Incompatible Content-Type or exposition format | Use the corresponding serializer/format and header |
+| Running in container but target uses localhost | localhost points to the Prometheus container | Use service DNS or the application's network address |
+| Exposing all Actuator endpoints | Exposure configuration too broad | Expose only necessary endpoints |
+| Metric appears with a different name | NamingConvention transforms names and units | Use the actual name from the scrape response |
+| Using SimpleMeterRegistry to serve endpoint | SimpleMeterRegistry is not a Prometheus exporter | Use PrometheusMeterRegistry |
+| Creating a new registry per component | Each registry has its own meters and lifecycle | Use and inject the application-managed registry |
 
-## 10. Checklist triển khai
+## 10. Implementation checklist
 
-Trước khi đưa endpoint Prometheus vào môi trường thật, hãy xác nhận:
+Before bringing a Prometheus endpoint into a real environment, confirm:
 
-1. Đã thêm đúng Prometheus registry dependency và phiên bản tương thích chưa?
-2. Custom meter có đăng ký vào đúng PrometheusMeterRegistry không?
-3. Endpoint có trả HTTP 200 và exposition format hợp lệ không?
-4. Path và port trong Prometheus scrape config có khớp endpoint không?
-5. Prometheus có truy cập được target qua network thực tế không?
-6. Target có trạng thái UP và query thấy metric mong đợi không?
-7. Actuator chỉ expose endpoint cần thiết chưa?
-8. Endpoint có được bảo vệ bằng network policy hoặc security phù hợp không?
-9. Tag và description có tránh dữ liệu nhạy cảm và cardinality không giới hạn không?
-10. Có kiểm tra lại endpoint sau khi nâng cấp Spring Boot, Micrometer hoặc Prometheus client không?
+1. Have the right Prometheus registry dependency and a compatible version been added?
+2. Are custom meters registered into the right PrometheusMeterRegistry?
+3. Does the endpoint return HTTP 200 and a valid exposition format?
+4. Do the path and port in the Prometheus scrape config match the endpoint?
+5. Can Prometheus reach the target over the actual network?
+6. Is the target status UP and do queries return the expected metrics?
+7. Does Actuator expose only the required endpoints?
+8. Is the endpoint protected by an appropriate network policy or security?
+9. Do tags and descriptions avoid sensitive data and unbounded cardinality?
+10. Is the endpoint re-verified after upgrading Spring Boot, Micrometer, or the Prometheus client?
 
-## Kết luận
+## Conclusion
 
-Công bố endpoint là bước nối giữa instrumentation Micrometer và Prometheus server. Trong Java độc lập, ứng dụng tạo PrometheusMeterRegistry, gọi scrape để lấy exposition text và phục vụ nội dung qua HTTP server. Trong Spring Boot, chỉ cần thêm Prometheus registry, Actuator và cấu hình exposure để dùng endpoint mặc định `/actuator/prometheus`.
+Exposing an endpoint is the link between Micrometer instrumentation and the Prometheus server. In standalone Java, the application creates PrometheusMeterRegistry, calls scrape to get exposition text, and serves the content through an HTTP server. In Spring Boot, you only need to add the Prometheus registry and Actuator and configure exposure to use the default `/actuator/prometheus` endpoint.
 
-Sau khi endpoint hoạt động, cấu hình Prometheus scrape đúng host, port và path; kiểm tra response HTTP, exposition body và trạng thái target. Bảo vệ endpoint cùng dữ liệu label giúp hệ thống giám sát thu thập được metrics cần thiết mà không làm lộ thông tin nội bộ hoặc tạo bề mặt truy cập ngoài dự kiến.
+Once the endpoint is running, configure Prometheus to scrape the right host, port, and path; verify the HTTP response, exposition body, and target status. Protecting the endpoint and label data enables the monitoring system to collect necessary metrics without leaking internal information or creating an unintended attack surface.

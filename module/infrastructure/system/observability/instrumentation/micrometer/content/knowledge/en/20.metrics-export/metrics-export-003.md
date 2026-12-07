@@ -1,37 +1,37 @@
-# StatsD registry và ý nghĩa của giao thức gửi tới bộ gom số liệu
+# StatsD Registry and the Semantics of Sending to a Metrics Aggregator
 
-StatsD là giao thức metrics nhẹ, thường dùng để gửi số liệu từ ứng dụng đến một tiến trình agent hoặc aggregator. Micrometer cung cấp StatsdMeterRegistry để chuyển Counter, Gauge, Timer và các meter khác thành các dòng dữ liệu theo dialect StatsD rồi gửi đến địa chỉ đã cấu hình.
+StatsD is a lightweight metrics protocol commonly used to send measurements from an application to an agent or aggregator process. Micrometer provides StatsdMeterRegistry to convert Counter, Gauge, Timer, and other meters into lines formatted according to a StatsD dialect and send them to a configured address.
 
-Khác với Prometheus pull, StatsD thường hoạt động theo mô hình push: ứng dụng gửi dữ liệu đến StatsD agent, agent gom các mẫu trong một khoảng thời gian rồi chuyển tiếp đến backend. Vì vậy, cần hiểu rõ ba thành phần: registry trong ứng dụng, giao thức truyền từ ứng dụng đến agent và cơ chế flush/forward từ agent đến hệ thống lưu trữ.
+Unlike Prometheus pull, StatsD typically operates on a push model: the application sends data to a StatsD agent, which aggregates samples over a period of time and forwards them to a backend. Therefore, you must clearly understand three components: the registry inside the application, the transport protocol from the application to the agent, and the flush/forward mechanism from the agent to the storage system.
 
-## 1. Kiến trúc gửi metrics qua StatsD
+## 1. Architecture for Sending Metrics via StatsD
 
-Luồng cơ bản:
+Basic flow:
 
 ~~~mermaid
 flowchart LR
-    A["Mã ứng dụng"] --> B["Micrometer MeterRegistry"]
+    A["Application code"] --> B["Micrometer MeterRegistry"]
     B --> C["StatsD registry"]
-    C -->|"UDP hoặc TCP"| D["StatsD agent / aggregator"]
-    D --> E["Backend metrics"]
-    E --> F["Dashboard / Alert"]
+    C -->|"UDP or TCP"| D["StatsD agent / aggregator"]
+    D --> E["Metrics backend"]
+    E --> F["Dashboards / Alerts"]
 ~~~
 
-Mã nghiệp vụ ghi nhận meter thông qua API Micrometer. StatsD registry chuyển meter thành các dòng theo định dạng StatsD và gửi đến agent. Agent nhận các dòng, tổng hợp số liệu theo quy tắc của nó, sau đó flush hoặc forward đến backend.
+Business code records meters through the Micrometer API. The StatsD registry converts meters into StatsD-formatted lines and sends them to the agent. The agent receives the lines, aggregates measurements according to its rules, and then flushes or forwards them to the backend.
 
-Trong triển khai phổ biến, agent chạy gần ứng dụng, chẳng hạn trên cùng host, trong sidecar container hoặc daemon của node. Ứng dụng chỉ cần biết host và port của agent. Backend cuối cùng có thể là một hệ thống giám sát hoặc nền tảng metrics khác mà agent hỗ trợ.
+In common deployments, the agent runs close to the application, such as on the same host, in a sidecar container, or as a node daemon. The application only needs to know the agent's host and port. The final backend can be any monitoring system or metrics platform supported by the agent.
 
-StatsD agent không nhất thiết là backend lưu trữ cuối cùng. Nó thường là điểm nhận trung gian để giảm phụ thuộc mạng của ứng dụng và thực hiện aggregation trước khi chuyển tiếp.
+The StatsD agent is not necessarily the final storage backend. It is usually an intermediate receiver to reduce the application's network dependencies and perform aggregation before forwarding.
 
-## 2. StatsD line protocol
+## 2. StatsD Line Protocol
 
-StatsD cổ điển dùng dòng văn bản có cấu trúc đơn giản:
+Classic StatsD uses text lines with a simple structure:
 
 ~~~text
 <metric_name>:<value>|<type>
 ~~~
 
-Ví dụ:
+Examples:
 
 ~~~text
 orders.created:1|c
@@ -39,77 +39,77 @@ orders.queue.depth:12|g
 orders.create.duration:25|ms
 ~~~
 
-Trong đó:
+Where:
 
-- metric_name là tên metric.
-- value là giá trị được gửi.
-- type cho biết loại dữ liệu, ví dụ c cho counter, g cho gauge và ms cho timing trong dialect StatsD cổ điển.
+- metric_name is the name of the metric.
+- value is the value being sent.
+- type indicates the data type, such as c for counter, g for gauge, and ms for timing in the classic StatsD dialect.
 
-StatsD có nhiều biến thể. Một số dialect bổ sung sampling rate, tags hoặc kiểu dữ liệu khác. Do đó, dòng dữ liệu cụ thể phụ thuộc flavor được cấu hình trong Micrometer.
+StatsD has many variants. Some dialects add sampling rates, tags, or other data types. Consequently, the exact line format depends on the flavor configured in Micrometer.
 
-### Các loại dữ liệu thường gặp
+### Common Data Types
 
-| Loại meter Micrometer | Ý nghĩa khi gửi | Ví dụ cách biểu diễn StatsD |
+| Micrometer meter type | Meaning when sent | Example StatsD representation |
 | --- | --- | --- |
-| Counter | Lượng sự kiện tăng thêm | orders.created:1\|c |
-| Gauge | Giá trị trạng thái tại thời điểm gửi | orders.queue.depth:12\|g |
-| Timer | Thời gian thực hiện và thống kê liên quan | Dạng timing, thường dùng hậu tố ms trong dialect cổ điển |
-| DistributionSummary | Phân phối của một đại lượng như kích thước payload | Dạng histogram/distribution tùy flavor và agent |
+| Counter | Incremental event count | orders.created:1\|c |
+| Gauge | State value at send time | orders.queue.depth:12\|g |
+| Timer | Execution duration and related statistics | Timing format, commonly using the ms suffix in the classic dialect |
+| DistributionSummary | Distribution of a quantity such as payload size | Histogram/distribution format depending on flavor and agent |
 
-Các ví dụ chỉ minh họa cú pháp phổ biến. Cách Micrometer chuyển Timer hoặc DistributionSummary thành một hay nhiều dòng, cũng như agent tổng hợp chúng ra sao, phụ thuộc StatsD flavor và tính năng của receiver.
+The examples only illustrate common syntax. How Micrometer converts a Timer or DistributionSummary into one or more lines, as well as how the agent aggregates them, depends on the StatsD flavor and receiver features.
 
-## 3. Chọn StatsD flavor tương thích với agent
+## 3. Choosing a StatsD Flavor Compatible with the Agent
 
-StatsD không có một định dạng mở rộng duy nhất được mọi agent triển khai giống hệt nhau. Micrometer cho phép chọn flavor để tạo dòng dữ liệu phù hợp với receiver.
+StatsD does not have a single extended format implemented identically by every agent. Micrometer lets you choose a flavor to generate lines compatible with the receiver.
 
-Các flavor thường gặp:
+Common flavors:
 
-| Flavor | Đặc điểm | Khi nào dùng |
+| Flavor | Characteristics | When to use |
 | --- | --- | --- |
-| Etsy | Giao thức StatsD cổ điển, cú pháp metric/value/type cơ bản | Agent tương thích StatsD truyền thống |
-| Datadog | Hỗ trợ phần mở rộng DogStatsD, gồm tags theo định dạng Datadog | Datadog Agent hoặc receiver tương thích DogStatsD |
-| Telegraf | Dialect được hỗ trợ bởi StatsD input plugin của Telegraf | Telegraf đang làm agent nhận và chuyển tiếp |
+| Etsy | Classic StatsD protocol, basic metric/value/type syntax | Traditional StatsD-compatible agents |
+| Datadog | Supports DogStatsD extensions, including Datadog-formatted tags | Datadog Agent or DogStatsD-compatible receivers |
+| Telegraf | Dialect supported by Telegraf's StatsD input plugin | Telegraf acting as the receiving and forwarding agent |
 
-Ví dụ, Datadog flavor có thể biểu diễn tags theo dạng:
+For example, the Datadog flavor can represent tags in the form:
 
 ~~~text
 orders.created:1|c|#service:order-service,channel:web
 ~~~
 
-Agent cần hỗ trợ đúng phần mở rộng này mới hiểu được tags. Nếu gửi cú pháp Datadog đến một agent chỉ hiểu StatsD cổ điển, phần tags có thể bị bỏ qua hoặc dòng dữ liệu bị xử lý sai.
+The agent must support this exact extension to understand the tags. If Datadog syntax is sent to an agent that only understands classic StatsD, the tags portion may be ignored or the line may be parsed incorrectly.
 
-Hãy chọn flavor dựa trên tài liệu của agent đang chạy, không chỉ dựa trên backend cuối cùng. Nếu Telegraf nhận dữ liệu rồi chuyển tiếp sang một backend khác, receiver trực tiếp vẫn là Telegraf StatsD input plugin.
+Choose the flavor based on the documentation of the running agent, not just the final backend. If Telegraf receives the data and forwards it to another backend, the direct receiver is still the Telegraf StatsD input plugin.
 
-## 4. UDP và TCP: ý nghĩa của giao thức truyền
+## 4. UDP and TCP: Meaning of the Transport Protocol
 
-StatsD thường dùng UDP vì datagram nhỏ, không cần thiết lập kết nối và có chi phí thấp. Micrometer cũng có thể được cấu hình dùng TCP nếu agent hỗ trợ.
+StatsD commonly uses UDP because datagrams are small, require no connection setup, and have low overhead. Micrometer can also be configured to use TCP if the agent supports it.
 
-| Tiêu chí | UDP | TCP |
+| Criterion | UDP | TCP |
 | --- | --- | --- |
-| Kiểu truyền | Datagram độc lập | Luồng byte có kết nối |
-| Xác nhận nhận dữ liệu | Không có ACK ở tầng UDP | TCP xác nhận truyền ở tầng vận chuyển |
-| Độ tin cậy | Có thể mất gói mà sender không biết | Tin cậy hơn trong phạm vi kết nối, nhưng vẫn có thể lỗi khi kết nối đứt |
-| Overhead | Thấp, phù hợp metric packet nhỏ | Cao hơn do kết nối và quản lý luồng |
-| Backpressure | Không có cơ chế backpressure trực tiếp từ receiver qua UDP | Có thể phát sinh backpressure khi receiver hoặc network chậm |
-| Phù hợp | Agent cục bộ, metric không yêu cầu bảo đảm từng packet | Môi trường cần truyền tin cậy hơn và agent hỗ trợ TCP |
+| Transfer type | Independent datagrams | Connection-oriented byte stream |
+| Delivery acknowledgment | No ACK at the UDP layer | TCP acknowledges transmission at the transport layer |
+| Reliability | Packets can be lost without the sender knowing | More reliable within a connection, though failures can still occur on disconnect |
+| Overhead | Low, suitable for small metric packets | Higher due to connection and stream management |
+| Backpressure | No direct backpressure mechanism from receiver over UDP | Backpressure can arise when the receiver or network is slow |
+| Best suited for | Local agents, metrics not requiring per-packet guarantees | Environments needing more reliable transport where the agent supports TCP |
 
-### UDP: nhanh và best-effort
+### UDP: Fast and Best-Effort
 
-Với UDP, ứng dụng gửi datagram đến agent mà không chờ xác nhận từng packet. Nếu agent dừng, mạng mất gói, buffer đầy hoặc datagram bị loại, ứng dụng thường không biết chính xác metric nào đã mất.
+With UDP, the application sends datagrams to the agent without waiting for per-packet acknowledgment. If the agent stops, the network drops packets, buffers fill up, or datagrams are discarded, the application generally does not know exactly which metrics were lost.
 
-Ưu điểm là thao tác gửi nhẹ và không cần giữ kết nối. Đây là lý do UDP thường phù hợp với agent chạy trên cùng host hoặc node. Tuy nhiên, không nên dùng StatsD/UDP làm kênh lưu trữ giao dịch hoặc dữ liệu cần bảo đảm không mất.
+The advantage is lightweight sending without maintaining connections. This is why UDP is often suitable for agents running on the same host or node. However, do not use StatsD/UDP as a channel for transaction storage or data that must never be lost.
 
-### TCP: có xác nhận truyền nhưng có thể gây chờ
+### TCP: Acknowledged Transport but Can Cause Blocking
 
-TCP bảo đảm thứ tự byte và truyền lại trong phạm vi kết nối khi có lỗi mạng có thể khắc phục. Tuy nhiên, ứng dụng có thể bị ảnh hưởng khi agent không đọc kịp, kết nối bị reset hoặc quá trình gửi bị chặn bởi backpressure.
+TCP guarantees byte order and retransmits within a connection on recoverable network errors. However, the application may be affected when the agent cannot keep up reading, connections are reset, or sending is blocked by backpressure.
 
-TCP không bảo đảm dữ liệu đã được backend lưu bền vững. Nó chỉ cung cấp độ tin cậy ở tầng transport giữa sender và receiver. Nếu agent nhận dữ liệu rồi gặp lỗi trước khi flush đến backend, vẫn có thể mất metrics.
+TCP does not guarantee that data has been durably stored by the backend. It only provides reliability at the transport layer between sender and receiver. If the agent receives data and then fails before flushing to the backend, metrics can still be lost.
 
-Chỉ chọn TCP khi StatsD agent thực sự mở listener TCP và hỗ trợ đúng dialect. Không đổi protocol trong ứng dụng mà không thay cấu hình receiver tương ứng.
+Only choose TCP when the StatsD agent actually opens a TCP listener and supports the right dialect. Do not change the protocol in the application without updating the corresponding receiver configuration.
 
-## 5. Thêm dependency StatsD registry
+## 5. Adding the StatsD Registry Dependency
 
-Với Spring Boot, thêm Actuator và registry StatsD:
+With Spring Boot, add Actuator and the StatsD registry:
 
 ~~~kotlin
 dependencies {
@@ -118,9 +118,9 @@ dependencies {
 }
 ~~~
 
-Nên để Spring Boot BOM quản lý phiên bản Micrometer để các module cùng phiên bản tương thích. Registry được auto-configure khi dependency có mặt và cấu hình export phù hợp.
+Let the Spring Boot BOM manage the Micrometer version so modules share compatible versions. The registry is auto-configured when the dependency is present and export is appropriately configured.
 
-Mã nghiệp vụ tiếp tục sử dụng MeterRegistry, không cần biết metrics sẽ được gửi bằng UDP hay TCP:
+Business code continues to use MeterRegistry without needing to know whether metrics will be sent via UDP or TCP:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -144,11 +144,11 @@ public class OrderMetrics {
 }
 ~~~
 
-Trong ứng dụng thực tế, channel phải được chuẩn hóa về tập giá trị hữu hạn như web, mobile, partner hoặc other. Không đưa mã đơn hàng hay request ID vào tag.
+In a real application, channel must be normalized to a bounded set of values such as web, mobile, partner, or other. Do not put order codes or request IDs into tags.
 
-## 6. Cấu hình StatsD trong Spring Boot
+## 6. Configuring StatsD in Spring Boot
 
-Ví dụ application.yml cho agent Datadog-compatible chạy cùng network với ứng dụng:
+Example application.yml for a Datadog-compatible agent running on the same network as the application:
 
 ~~~yaml
 management:
@@ -164,87 +164,87 @@ management:
         max-packet-length: 1400
 ~~~
 
-Ý nghĩa các thuộc tính:
+Meaning of properties:
 
-| Thuộc tính | Vai trò |
+| Property | Role |
 | --- | --- |
-| enabled | Bật hoặc tắt StatsD export |
-| host | Host hoặc địa chỉ của StatsD agent |
-| port | Port agent đang lắng nghe |
-| protocol | Chọn udp hoặc tcp theo receiver |
-| flavor | Chọn dialect như etsy, datadog hoặc telegraf |
-| step | Chu kỳ publish của registry |
-| max-packet-length | Giới hạn độ dài packet theo khả năng cấu hình của registry |
+| enabled | Enables or disables StatsD export |
+| host | Host or address of the StatsD agent |
+| port | Port the agent is listening on |
+| protocol | Selects udp or tcp matching the receiver |
+| flavor | Selects dialect such as etsy, datadog, or telegraf |
+| step | Publish interval of the registry |
+| max-packet-length | Packet length limit as supported by the registry configuration |
 
-Tên property và giá trị mặc định có thể thay đổi theo phiên bản Spring Boot/Micrometer. Đối chiếu configuration metadata của phiên bản dự án trước khi dùng; chỉ khai báo thuộc tính mà phiên bản registry thực sự hỗ trợ.
+Property names and default values may vary across Spring Boot/Micrometer versions. Cross-check your project version's configuration metadata before use; only declare properties that the registry version actually supports.
 
-Nếu agent chỉ hỗ trợ StatsD cổ điển qua UDP, hãy chọn flavor etsy và protocol udp. Nếu dùng Telegraf, xác nhận StatsD input plugin đang bật đúng protocol, port và dialect mà registry sẽ gửi.
+If the agent only supports classic StatsD over UDP, choose flavor etsy and protocol udp. If using Telegraf, verify that the StatsD input plugin is enabled with the exact protocol, port, and dialect the registry will send.
 
-## 7. Step của Micrometer khác flush interval của agent
+## 7. Micrometer Step Differs from Agent Flush Interval
 
-Đây là hai chu kỳ khác nhau:
+These are two distinct intervals:
 
-1. Micrometer step: khoảng thời gian registry thu thập và publish dữ liệu từ ứng dụng đến StatsD agent.
-2. Agent flush interval: khoảng thời gian agent gom dữ liệu đã nhận và chuyển tiếp đến backend.
+1. Micrometer step: the interval at which the registry collects and publishes data from the application to the StatsD agent.
+2. Agent flush interval: the interval at which the agent aggregates received data and forwards it to the backend.
 
-Ví dụ:
+Example:
 
 ~~~text
-Ứng dụng / Micrometer        StatsD Agent              Backend
+Application / Micrometer      StatsD Agent              Backend
         |                         |                       |
         |-- publish step 30s ---->|                       |
         |                         |-- aggregate/flush ---->|
-        |                         |     theo 10s           |
+        |                         |     every 10s          |
         |                         |                       |
 ~~~
 
-Nếu Micrometer publish mỗi 30 giây và agent flush mỗi 10 giây, agent vẫn chỉ có dữ liệu mới sau khi ứng dụng gửi batch tiếp theo. Flush interval ngắn không làm ứng dụng gửi metrics thường xuyên hơn.
+If Micrometer publishes every 30 seconds and the agent flushes every 10 seconds, the agent still only receives new data after the application sends the next batch. A short flush interval does not cause the application to send metrics more frequently.
 
-| Cấu hình | Ảnh hưởng |
+| Setting | Effect |
 | --- | --- |
-| Giảm Micrometer step | Ứng dụng gửi thường xuyên hơn, dữ liệu đến agent nhanh hơn và overhead gửi tăng |
-| Tăng Micrometer step | Ít lần gửi hơn nhưng dữ liệu cập nhật chậm hơn |
-| Giảm agent flush interval | Agent chuyển dữ liệu đã nhận đến backend thường xuyên hơn |
-| Tăng agent flush interval | Agent gom lâu hơn, giảm tần suất forward nhưng tăng độ trễ hiển thị |
+| Decrease Micrometer step | Application sends more frequently, data reaches agent faster, and sending overhead increases |
+| Increase Micrometer step | Fewer sends, but data updates more slowly |
+| Decrease agent flush interval | Agent forwards received data to the backend more frequently |
+| Increase agent flush interval | Agent aggregates longer, reducing forward frequency but increasing display latency |
 
-Chọn hai chu kỳ độc lập theo yêu cầu freshness, tải mạng và khả năng xử lý của agent/backend.
+Choose the two intervals independently according to freshness requirements, network load, and agent/backend capacity.
 
-## 8. Packet length, buffering và giới hạn UDP
+## 8. Packet Length, Buffering, and UDP Limits
 
-UDP datagram có giới hạn kích thước thực tế phụ thuộc mạng và cấu hình socket. Packet quá lớn có thể bị phân mảnh IP; khi một mảnh bị mất, toàn bộ datagram không thể được tái lắp ráp. Một số agent hoặc network policy cũng giới hạn kích thước packet nhận.
+UDP datagrams have a practical size limit depending on the network and socket configuration. Oversized packets can undergo IP fragmentation; when one fragment is lost, the entire datagram cannot be reassembled. Some agents or network policies also limit accepted packet sizes.
 
-max-packet-length giúp registry giới hạn độ dài packet theo khả năng cấu hình của nó. Không nên đặt giá trị lớn tùy tiện để gom thật nhiều metric vào một packet.
+max-packet-length helps the registry cap packet length according to its configurable capabilities. Do not arbitrarily set a large value just to pack as many metrics as possible into a single packet.
 
-Các yếu tố ảnh hưởng packet size:
+Factors affecting packet size:
 
-- Số lượng meter được publish trong một step.
-- Số tags của từng meter.
-- Độ dài metric name và tag values.
-- Histogram hoặc distribution tạo thêm nhiều số liệu.
-- Flavor có cú pháp tags dài hơn.
+- Number of meters published in a single step.
+- Number of tags per meter.
+- Length of metric names and tag values.
+- Histograms or distributions generating additional measurements.
+- Flavors with more verbose tag syntax.
 
-Nếu packet bị cắt hoặc vượt giới hạn, một số metric có thể không đến được agent. Hãy kiểm tra log/metrics của agent, packet size và cấu hình registry. Với lượng dữ liệu lớn, cân nhắc giảm cardinality, điều chỉnh step, giới hạn packet phù hợp hoặc chọn transport/collector phù hợp hơn.
+If packets are truncated or exceed limits, some metrics may fail to reach the agent. Check agent logs/metrics, packet sizes, and registry configuration. With high data volumes, consider reducing cardinality, adjusting step, setting an appropriate packet limit, or choosing a more suitable transport/collector.
 
-## 9. Aggregation ở StatsD agent
+## 9. Aggregation at the StatsD Agent
 
-StatsD agent thường nhận các mẫu và gom theo metric name cùng dimensions trong một khoảng flush. Chi tiết aggregation phụ thuộc implementation:
+StatsD agents typically receive samples and group them by metric name and dimensions over a flush interval. Aggregation details depend on the implementation:
 
-- Counter thường được cộng các delta nhận được trong khoảng.
-- Gauge thường giữ hoặc chuyển giá trị mới nhất theo quy tắc của agent.
-- Timing/histogram có thể được tổng hợp thành count, sum, mean, percentile hoặc bucket.
-- Sampling rate, tags và kiểu metric mở rộng phụ thuộc flavor.
+- Counters usually sum the deltas received during the interval.
+- Gauges usually retain or forward the latest value according to agent rules.
+- Timings/histograms can be aggregated into count, sum, mean, percentiles, or buckets.
+- Sampling rate, tags, and extended metric types depend on the flavor.
 
-Không giả định mọi StatsD agent tính percentile hoặc histogram giống nhau. Nếu dashboard cần p95/p99, hãy xác nhận agent hỗ trợ timing aggregation tương ứng và cấu hình flush/retention phù hợp.
+Do not assume every StatsD agent computes percentiles or histograms identically. If dashboards require p95/p99, confirm the agent supports corresponding timing aggregation and configure flush/retention appropriately.
 
-Với counter, cần hiểu semantics delta. Registry gửi phần phát sinh trong step; agent cộng các delta nhận được. Không diễn giải mỗi packet counter như một tổng tích lũy kể từ khi ứng dụng khởi động.
+For counters, understand delta semantics. The registry sends the increment generated within the step; the agent sums the received deltas. Do not interpret each counter packet as a cumulative total since application startup.
 
-Với gauge, nếu ứng dụng gửi giá trị 12 rồi không gửi lại trong thời gian dài, backend có thể tiếp tục hiển thị giá trị cuối cùng hoặc coi series đã cũ tùy agent và backend. Vì vậy, cần xác định cách xử lý stale metrics ở hệ thống nhận.
+For gauges, if the application sends the value 12 and then does not send again for a long time, the backend may continue displaying the last value or consider the series stale depending on the agent and backend. Therefore, determine how stale metrics are handled on the receiving system.
 
-## 10. Tags, naming và cardinality
+## 10. Tags, Naming, and Cardinality
 
-StatsD cổ điển không có tags chuẩn như mọi flavor mở rộng. Datadog và một số dialect hỗ trợ tags; cách mã hóa khác nhau theo flavor. Dù agent hỗ trợ tags, cardinality vẫn cần được kiểm soát.
+Classic StatsD does not have standard tags like extended flavors. Datadog and some dialects support tags; encoding differs by flavor. Even when the agent supports tags, cardinality still needs to be controlled.
 
-Nên dùng:
+Recommended:
 
 - service=order-service
 - environment=production
@@ -252,76 +252,76 @@ Nên dùng:
 - result=success
 - operation=create
 
-Tránh:
+Avoid:
 
 - order_id
 - request_id
 - user_id
-- email hoặc session ID
-- URL thô chứa ID tài nguyên
+- email or session ID
+- Raw URLs containing resource IDs
 
-Nếu agent không hỗ trợ tags hoặc đang dùng Etsy flavor, cần cân nhắc cách đặt tên metric theo quy ước của hệ thống. Không mã hóa giá trị động vào tên metric vì sẽ tạo số lượng series khó kiểm soát và làm truy vấn phức tạp.
+If the agent does not support tags or you are using the Etsy flavor, consider how to name metrics according to the system's conventions. Do not encode dynamic values into metric names because it creates an uncontrollable number of series and complicates queries.
 
-## 11. Khi nào nên dùng StatsD?
+## 11. When Should You Use StatsD?
 
-StatsD phù hợp khi:
+StatsD is suitable when:
 
-- Ứng dụng cần push metrics đến agent gần nó.
-- Hệ thống giám sát đã có StatsD hoặc DogStatsD receiver.
-- Muốn giảm phụ thuộc trực tiếp vào API của backend.
-- Chấp nhận semantics aggregation và khả năng mất dữ liệu phù hợp với transport.
-- Cần tích hợp nhanh với hệ thống legacy hoặc agent đang có.
+- The application needs to push metrics to a nearby agent.
+- The monitoring system already has a StatsD or DogStatsD receiver.
+- You want to reduce direct dependency on backend APIs.
+- You accept aggregation semantics and data loss characteristics appropriate to the transport.
+- You need quick integration with legacy systems or existing agents.
 
-Nên cân nhắc registry khác khi:
+Consider another registry when:
 
-- Cần pull/scrape trực tiếp từ Prometheus.
-- Cần telemetry OTLP chuẩn hóa để đi qua OpenTelemetry Collector.
-- Cần bảo đảm delivery hoặc lưu trữ bền vững cho từng sự kiện.
-- Cần histogram/percentile với semantics chính xác và nhất quán qua nhiều backend nhưng agent StatsD hiện tại không hỗ trợ phù hợp.
+- Direct pull/scrape from Prometheus is required.
+- Standardized OTLP telemetry is needed to pass through an OpenTelemetry Collector.
+- Delivery guarantees or durable storage are needed for individual events.
+- Histograms/percentiles with exact and consistent semantics across multiple backends are needed, which the current StatsD agent does not adequately support.
 
-StatsD là giao thức gửi metrics, không phải hàng đợi bền vững và cũng không phải hệ thống lưu trữ. Không dùng nó thay cho event log, audit trail hoặc dữ liệu giao dịch.
+StatsD is a metrics submission protocol, not a durable queue and not a storage system. Do not use it in place of event logs, audit trails, or transactional data.
 
-## 12. Xử lý lỗi gửi đến agent
+## 12. Handling Errors Sending to the Agent
 
-| Dấu hiệu | Nguyên nhân cần kiểm tra |
+| Symptom | Causes to check |
 | --- | --- |
-| Không thấy metrics | Sai host/port, agent chưa chạy, sai flavor hoặc registry chưa publish |
-| UDP gửi nhưng agent không nhận | Network policy, firewall, packet drop hoặc agent bind sai interface |
-| TCP connection refused | Agent chưa bật TCP listener hoặc port sai |
-| Metrics có tên lạ | Naming convention hoặc flavor không khớp |
-| Tags biến mất | Agent không hỗ trợ flavor/tag syntax đã gửi |
-| Một số metric bị thiếu | Packet quá dài, packet drop hoặc giới hạn parser |
-| Counter tăng sai | Nhầm delta với cumulative hoặc agent aggregation không như kỳ vọng |
-| Timer/p95 không xuất hiện | Agent chưa bật timing aggregation hoặc dialect không hỗ trợ kiểu đó |
-| Backend cập nhật chậm | Micrometer step hoặc agent flush interval quá dài |
+| No metrics visible | Wrong host/port, agent not running, wrong flavor, or registry not publishing |
+| UDP sends but agent does not receive | Network policy, firewall, packet drops, or agent bound to wrong interface |
+| TCP connection refused | Agent has not enabled TCP listener or wrong port |
+| Metrics have strange names | Naming convention or flavor mismatch |
+| Tags disappear | Agent does not support the sent flavor/tag syntax |
+| Some metrics are missing | Packet too long, packet drops, or parser limits |
+| Counter increases incorrectly | Confusing delta with cumulative or unexpected agent aggregation |
+| Timer/p95 does not appear | Agent has not enabled timing aggregation or dialect does not support that type |
+| Backend updates slowly | Micrometer step or agent flush interval too long |
 
-Quy trình điều tra:
+Investigation workflow:
 
-1. Kiểm tra registry có được tạo và publish theo step không.
-2. Xác minh host/port từ đúng container hoặc host chạy ứng dụng.
-3. Kiểm tra agent có listener đúng UDP/TCP không.
-4. Kiểm tra flavor và cú pháp tags.
-5. Kiểm tra packet length, log và internal metrics của agent.
-6. Kiểm tra agent có forward đến backend và backend có nhận series không.
-7. So sánh thời điểm publish của Micrometer với flush interval của agent.
+1. Check whether the registry is created and publishing on each step.
+2. Verify host/port from the exact container or host running the application.
+3. Check whether the agent has the right UDP/TCP listener.
+4. Check flavor and tag syntax.
+5. Check packet length, logs, and internal metrics of the agent.
+6. Check whether the agent forwards to the backend and whether the backend receives the series.
+7. Compare Micrometer's publish timing with the agent's flush interval.
 
-Với UDP, việc không nhận được packet không nhất thiết tạo exception ở ứng dụng. Do đó, cần theo dõi cả internal metrics của agent và một metric smoke test có tên dễ nhận biết.
+With UDP, failure to deliver packets does not necessarily throw an exception in the application. Therefore, monitor both the agent's internal metrics and a smoke-test metric with an easily recognizable name.
 
-## 13. Kiểm thử StatsD registry
+## 13. Testing the StatsD Registry
 
-Unit test với SimpleMeterRegistry kiểm tra logic instrumentation nhưng không kiểm tra giao thức StatsD. Để xác minh export, cần dùng StatsD receiver thử nghiệm hoặc agent test trong môi trường CI.
+Unit tests with SimpleMeterRegistry verify instrumentation logic but do not test the StatsD protocol. To verify export, use a test StatsD receiver or test agent in CI.
 
-Một quy trình kiểm thử:
+A testing workflow:
 
-1. Khởi chạy receiver với đúng flavor và protocol dự kiến.
-2. Khởi chạy ứng dụng với micrometer-registry-statsd.
-3. Đăng ký một Counter, Gauge và Timer có tên dễ nhận diện.
-4. Gọi thao tác nghiệp vụ để tạo số liệu.
-5. Chờ ít nhất một Micrometer step.
-6. Kiểm tra receiver nhận đúng dòng metric, tags và loại dữ liệu.
-7. Nếu kiểm tra đường forward, xác nhận agent flush dữ liệu đến backend thử nghiệm.
+1. Start a receiver with the expected flavor and protocol.
+2. Start the application with micrometer-registry-statsd.
+3. Register a Counter, Gauge, and Timer with easily recognizable names.
+4. Invoke business operations to generate measurements.
+5. Wait at least one Micrometer step.
+6. Verify the receiver gets the expected metric lines, tags, and data types.
+7. If testing the forwarding path, verify the agent flushes data to a test backend.
 
-Ví dụ mã instrumentation:
+Example instrumentation code:
 
 ~~~java
 Counter created = registry.counter(
@@ -338,20 +338,20 @@ created.increment();
 duration.record(() -> orderService.create(command));
 ~~~
 
-Receiver test cần kiểm tra cú pháp tương ứng với flavor đã cấu hình. Không dùng một assertion cố định cho mọi flavor vì cú pháp tags và biểu diễn timing có thể khác nhau.
+Receiver tests should validate syntax corresponding to the configured flavor. Do not use a single fixed assertion for all flavors because tag syntax and timing representation can differ.
 
-## 14. Checklist triển khai
+## 14. Implementation Checklist
 
-- [ ] Đã thêm micrometer-registry-statsd đúng phiên bản BOM.
-- [ ] Đã xác định agent nhận trực tiếp và host/port có thể truy cập.
-- [ ] Protocol UDP/TCP khớp với listener của agent.
-- [ ] Flavor Etsy/Datadog/Telegraf khớp với parser của agent.
-- [ ] Micrometer step được chọn theo yêu cầu độ mới dữ liệu.
-- [ ] Agent flush interval được cấu hình độc lập.
-- [ ] Packet length phù hợp với network và agent.
-- [ ] Tags và metric names có cardinality được kiểm soát.
-- [ ] Đã hiểu counter delta và quy tắc aggregation của agent.
-- [ ] Đã kiểm thử metric thực tế qua receiver và đường forward.
-- [ ] Có theo dõi packet drop, queue, lỗi parser và lỗi backend.
+- [ ] micrometer-registry-statsd added with the correct BOM version.
+- [ ] Direct receiving agent identified and host/port reachable.
+- [ ] UDP/TCP protocol matches the agent's listener.
+- [ ] Etsy/Datadog/Telegraf flavor matches the agent's parser.
+- [ ] Micrometer step chosen according to data freshness requirements.
+- [ ] Agent flush interval configured independently.
+- [ ] Packet length suitable for the network and agent.
+- [ ] Tags and metric names have controlled cardinality.
+- [ ] Counter delta semantics and agent aggregation rules understood.
+- [ ] Actual metrics tested through the receiver and forwarding path.
+- [ ] Packet drops, queues, parser errors, and backend errors monitored.
 
-StatsD registry chuyển metrics của Micrometer thành dữ liệu theo dialect mà agent hiểu và gửi qua UDP hoặc TCP. UDP nhẹ nhưng best-effort; TCP có cơ chế truyền tin cậy hơn nhưng vẫn phụ thuộc receiver và backend. Micrometer step quyết định nhịp gửi từ ứng dụng, còn agent flush interval quyết định nhịp chuyển tiếp. Khi chọn đúng flavor, protocol, packet size và quy tắc aggregation, StatsD trở thành một đường export phù hợp cho hệ thống đã có agent/aggregator tương thích.
+The StatsD registry converts Micrometer metrics into data in a dialect understood by an agent and sends it over UDP or TCP. UDP is lightweight but best-effort; TCP provides more reliable transport yet still depends on the receiver and backend. The Micrometer step governs the application's send cadence, while the agent flush interval governs the forwarding cadence. When the right flavor, protocol, packet size, and aggregation rules are chosen, StatsD becomes an appropriate export path for systems that already have a compatible agent/aggregator.

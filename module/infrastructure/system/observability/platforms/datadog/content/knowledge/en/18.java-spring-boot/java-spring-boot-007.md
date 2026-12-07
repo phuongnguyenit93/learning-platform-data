@@ -1,89 +1,89 @@
-# Tương quan Logback hoặc Log4j2 với trace
+# Correlating Logback or Log4j2 with Traces
 
-Một log lỗi thường cho biết ứng dụng đã gặp chuyện gì; trace cho biết lỗi nằm trong lần thực thi nào và liên quan đến những service nào. Trong ứng dụng Java, nối đúng hai tín hiệu giúp người trực đi từ một request chậm tới các log của chính request đó, thay vì dò nhiều dòng có thời gian gần nhau.
+An error log typically shows what happened inside the application; a trace shows which execution contained the error and which services were involved. In a Java application, linking these two signals properly lets an on-call engineer jump from a slow request directly to the logs of that exact request, rather than scanning nearby timestamps.
 
-Bài học thuộc chương **Java và Spring Boot** của module Datadog, tập trung vào hai lựa chọn logging: **Logback** hoặc **Log4j2**. Bạn sẽ kiểm tra đường đi từ active span, MDC/ThreadContext, log output đến trường Trace ID trong Datadog, sau đó xác nhận liên kết bằng dữ liệu lab.
+This lesson belongs to the **Java and Spring Boot** chapter of the Datadog module, focusing on two logging options: **Logback** or **Log4j2**. You will trace the path from the active span, MDC/ThreadContext, and log output to the Trace ID field in Datadog, then verify bidirectional correlation using lab data.
 
-Mục tiêu là tạo bằng chứng correlation đúng. Bật một cờ cấu hình hoặc nhìn thấy một chuỗi số trong console mới chỉ hoàn thành một phần của đường đi này.
+The goal is valid correlation evidence. Flipping a configuration flag or seeing a string of digits in the console completes only part of this path.
 
-## 1. Những điều kiện để một log nối được với trace
+## 1. Conditions Needed for a Log to Link with a Trace
 
-Đường dữ liệu có thể hình dung như sau:
+The data path can be pictured as follows:
 
 ```text
-Request đã được instrument
+Instrumented request
        |
        v
-Span đang active khi ứng dụng ghi log
+Active span when application writes log
        |
        v
-Tracer cung cấp trace/span correlation context
+Tracer supplies trace/span correlation context
        |
        v
-Log event + layout/encoder xuất định danh
+Log event + layout/encoder emits identifiers
        |
        v
-Agent/collector gửi log
+Agent/collector ships log
        |
        v
-Datadog parse và nhận diện Trace ID
+Datadog parses and recognizes Trace ID
        |
        v
-Tìm log của trace / mở trace từ log
+Find trace logs / open trace from log
 ```
 
-Datadog Java tracer hỗ trợ automatic correlation injection với Logback/SLF4J và Log4j2. Log collection vẫn phải được cấu hình riêng. Nếu dùng parser tùy chỉnh, trace ID và span ID cần được giữ dưới dạng chuỗi. [Nguồn: Correlating Java Logs and Traces](https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/java/).
+The Datadog Java tracer supports automatic correlation injection for Logback/SLF4J and Log4j2. Log collection still needs separate configuration. If using a custom parser, trace ID and span ID must be preserved as strings. [Source: Correlating Java Logs and Traces](https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/java/).
 
-Một phép nối cần phân biệt ba khái niệm:
+Linking requires distinguishing three concepts:
 
-| Khái niệm | Vai trò |
+| Concept | Role |
 | --- | --- |
-| Trace ID | Nhận diện distributed trace của lần thực thi |
-| Span ID | Nhận diện bước xử lý đang active lúc ghi log |
-| Service, env, version | Khoanh ứng dụng, môi trường và bản phát hành |
+| Trace ID | Identifies the distributed trace of the execution |
+| Span ID | Identifies the active processing step when the log was written |
+| Service, env, version | Scopes the application, environment, and release |
 
-Nhiều log trong cùng request có thể có cùng Trace ID. Span ID có thể thay đổi khi ứng dụng ghi log ở những span con khác nhau. Vì vậy, không yêu cầu mọi log của một trace phải có cùng Span ID.
+Multiple logs in the same request can share the same Trace ID. Span ID can change when the application logs inside different child spans. Therefore, do not require every log in a trace to have the same Span ID.
 
-Một trace ID hợp lệ trong log cũng chưa bảo đảm trace đang còn sẵn để xem. Ingestion, sampling và retention của dữ liệu đích cần được kiểm tra riêng.
+A valid trace ID in a log also does not guarantee the trace is still available to view. Ingestion, sampling, and retention of the target dataset must be verified separately.
 
-## 2. Chọn một logging backend thực sự đang chạy
+## 2. Choose One Logging Backend Actually Running
 
-SLF4J là API logging; Logback hoặc Log4j2 có thể là backend xử lý event. File cấu hình chỉ có tác dụng nếu backend và cấu hình tương ứng thực sự được ứng dụng nạp.
+SLF4J is a logging API; Logback or Log4j2 can be the backend processing events. A configuration file only takes effect if its corresponding backend and config are actually loaded by the application.
 
-Spring Boot thường đưa Logback vào qua logging starter. Khi muốn dùng Log4j2, cần chọn starter tương ứng và xử lý dependency của logging starter mặc định theo hướng dẫn Boot, thay vì thêm cả hai backend rồi chờ ứng dụng tự chọn đúng. [Nguồn: Spring Boot Logging](https://docs.spring.io/spring-boot/how-to/logging.html).
+Spring Boot typically brings in Logback via the logging starter. When using Log4j2, pick the matching starter and handle the default logging starter dependency per Boot documentation, rather than adding both backends and hoping the app picks the right one. [Source: Spring Boot Logging](https://docs.spring.io/spring-boot/how-to/logging.html).
 
-Bài học có hai nhánh:
+This lesson has two branches:
 
-| Nhánh | Cấu hình ứng dụng minh họa | Thành phần JSON |
+| Branch | Illustrative application config | JSON component |
 | --- | --- | --- |
 | Logback | `logback-spring.xml` | LogstashEncoder |
-| Log4j2 | `log4j2-spring.xml` và JSON event template | JsonTemplateLayout |
+| Log4j2 | `log4j2-spring.xml` and JSON event template | JsonTemplateLayout |
 
-Chọn một nhánh cho mỗi lần thử. Không cần chuyển logger của dự án chỉ để có correlation nếu logger hiện tại đã được hỗ trợ.
+Pick one branch per test run. You do not need to switch a project's logger just to get correlation if the current logger is already supported.
 
-Trước khi sửa layout, ghi lại phiên bản Spring Boot, logger, tracer và encoder/layout. Các thư viện cần tương thích với nhau; không sao chép số phiên bản cũ từ một ví dụ rồi coi đó là bộ dependency phù hợp cho dự án.
+Before changing layouts, record the Spring Boot, logger, tracer, and encoder/layout versions. Libraries must be compatible with each other; do not copy old version numbers from an example and assume they fit your project.
 
-## 3. Chuẩn bị tracing và log injection rõ ràng
+## 3. Prepare Tracing and Explicit Log Injection
 
-Ví dụ lab dùng service `orders-api`, environment `lab`, version `lesson-18-007`. Giả định Agent đã tiếp nhận APM và bạn đã có `dd-java-agent.jar` phù hợp.
+The lab examples use service `orders-api`, environment `lab`, and version `lesson-18-007`. Assume the Agent receives APM and you have a suitable `dd-java-agent.jar`.
 
-Một lệnh JVM minh họa cho PowerShell:
+An illustrative JVM command for PowerShell:
 
 ```powershell
 java "-javaagent:C:/observability/dd-java-agent.jar" "-Ddd.service=orders-api" "-Ddd.env=lab" "-Ddd.version=lesson-18-007" "-Ddd.logs.injection=true" "-Ddd.trace.agent.url=http://127.0.0.1:8126" -jar C:/lab/orders-api.jar
 ```
 
-Thay đường dẫn và Agent URL bằng giá trị thực tế. Các tùy chọn JVM đứng trước `-jar`. Trong container, địa chỉ loopback phải được hiểu trong network namespace của container đang chạy.
+Replace paths and the Agent URL with actual values. JVM options precede `-jar`. In a container, loopback must be evaluated within the running container's network namespace.
 
-`DD_LOGS_INJECTION` hoặc system property `dd.logs.injection` điều khiển việc injection định danh correlation. Ví dụ đặt tường minh để trạng thái của bài lab dễ kiểm tra. [Nguồn: Java SDK logging configuration](https://docs.datadoghq.com/tracing/trace_collection/library_config/java/).
+`DD_LOGS_INJECTION` or system property `dd.logs.injection` controls injection of correlation identifiers. The example sets it explicitly so the lab's state is easy to verify. [Source: Java SDK logging configuration](https://docs.datadoghq.com/tracing/trace_collection/library_config/java/).
 
-Cờ này không thay appender, không tự làm mọi dòng console trở thành JSON và không thay cấu hình collection của Agent. Hãy xác nhận request tạo được trace trước, rồi kiểm tra log output trong chính request đó.
+This flag does not change appenders, turn every console line into JSON automatically, or replace Agent collection configuration. First verify a request generates a trace, then inspect the log output inside that same request.
 
-Không cần thêm custom span cho mỗi câu log. Một event nằm trong active span của request đã có thể sử dụng context phù hợp.
+There is no need to add a custom span for every log statement. An event occurring inside an active request span already has access to the appropriate context.
 
-## 4. Dùng pattern để kiểm tra nhanh ở Logback
+## 4. Use a Pattern for Quick Verification in Logback
 
-Nếu cần nhìn trực tiếp các trường correlation trong môi trường lab, một pattern Logback có thể dùng:
+If you want to inspect correlation fields directly in a lab environment, a Logback pattern can be used:
 
 ```xml
 <configuration>
@@ -100,19 +100,19 @@ Nếu cần nhìn trực tiếp các trường correlation trong môi trường 
 </configuration>
 ```
 
-`%X{...}` đọc giá trị trong MDC khi layout định dạng log event. [Nguồn: Logback layouts](https://logback.qos.ch/manual/layouts.html).
+`%X{...}` reads values from MDC when the layout formats a log event. [Source: Logback layouts](https://logback.qos.ch/manual/layouts.html).
 
-Pattern này giúp kiểm tra tại nguồn: log có định danh hay không? Nó chưa định nghĩa cách Datadog parse log thành các trường correlation. Nếu format hiện tại là raw text, cần integration/parser nhận diện đúng định dạng và remap ID nếu cần.
+This pattern checks at the source: does the log contain identifiers? It does not define how Datadog parses logs into correlation fields. If the current format is raw text, you need an integration/parser recognizing the exact format and remapping IDs if needed.
 
-Cũng không ghép JSON bằng một pattern như `{"message":"%msg"}` rồi mặc nhiên coi đó là JSON hợp lệ. Dấu nháy, xuống dòng và stack trace có thể làm kết quả sai nếu không được encoder xử lý.
+Nor should you build JSON using a pattern like `{"message":"%msg"}` and assume it yields valid JSON. Quotes, newlines, and stack traces can break output unless handled by a proper encoder.
 
-Khi đã xác nhận tại nguồn, bài lab chuyển sang structured JSON để kiểm tra đường collection và parsing rõ ràng hơn.
+Once verified at the source, the lab moves to structured JSON to test collection and parsing more cleanly.
 
-## 5. Nhánh Logback: xuất JSON cùng các MDC fields cần thiết
+## 5. Logback Branch: Emit JSON with Required MDC Fields
 
-Trong ứng dụng dùng Logback, thêm dependency `net.logstash.logback:logstash-logback-encoder` ở phiên bản tương thích với Logback/JDK của dự án. Ví dụ cấu hình sau dùng file để Agent tail; thư mục phải tồn tại và tài khoản ứng dụng có quyền ghi.
+In an application using Logback, add `net.logstash.logback:logstash-logback-encoder` at a version compatible with your project's Logback/JDK. The sample configuration below writes to a file for the Agent to tail; the directory must exist and the application account must have write permissions.
 
-Đặt cấu hình dự kiến trong `logback-spring.xml` của ứng dụng:
+Place the configuration in the application's `logback-spring.xml`:
 
 ```xml
 <configuration>
@@ -136,19 +136,19 @@ Trong ứng dụng dùng Logback, thêm dependency `net.logstash.logback:logstas
 </configuration>
 ```
 
-LogstashEncoder hỗ trợ xuất MDC fields và cho phép chọn key cần giữ. Khi có danh sách include, các MDC fields khác không tự được thêm vào danh sách đó. Mặc định các MDC values được ghi dưới dạng text. [Nguồn: Logstash Logback Encoder — MDC fields](https://github.com/logfellow/logstash-logback-encoder#mdc-fields).
+LogstashEncoder supports emitting MDC fields and selecting which keys to keep. When an include list is present, other MDC fields are not automatically added to it. By default, MDC values are written as text. [Source: Logstash Logback Encoder — MDC fields](https://github.com/logfellow/logstash-logback-encoder#mdc-fields).
 
-Ở đây, service/env/version là giá trị lab cố định để ví dụ dễ đối chiếu. Khi triển khai thật, cần gắn chúng với cấu hình phát hành của ứng dụng, tránh để log ghi một version cũ trong khi tracer đã dùng version mới.
+Here, `service`/`env`/`version` are fixed lab values for easier cross-checking. In real deployments, tie them to application release configuration so logs do not emit an old version while the tracer uses a new one.
 
-Không dùng một MDC value writer chuyển trace ID thành kiểu số. Định danh không phải đại lượng để cộng, làm tròn hoặc sắp xếp theo giá trị số.
+Do not use an MDC value writer that turns trace IDs into numbers. Identifiers are not quantities to add, round, or sort numerically.
 
-Nếu dự án đã có structured encoder khác, trước hết xem JSON thực tế của nó. Bạn có thể chỉ cần giữ các MDC fields đúng, thay vì thay toàn bộ hệ thống logging.
+If the project already uses another structured encoder, inspect its actual JSON first. You may only need to retain the right MDC fields rather than replacing the entire logging setup.
 
-## 6. Nhánh Log4j2: dùng JSON Template Layout
+## 6. Log4j2 Branch: Use JSON Template Layout
 
-Với ứng dụng dùng Log4j2, bảo đảm logging backend được chọn đúng và có module `org.apache.logging.log4j:log4j-layout-template-json` tương thích với Log4j2 đang dùng.
+In an application using Log4j2, ensure the right logging backend is active and include `org.apache.logging.log4j:log4j-layout-template-json` compatible with your Log4j2 version.
 
-Ví dụ `log4j2-spring.xml`:
+Example `log4j2-spring.xml`:
 
 ```xml
 <Configuration>
@@ -169,7 +169,7 @@ Ví dụ `log4j2-spring.xml`:
 </Configuration>
 ```
 
-Trong resources của ứng dụng, event template `correlated-event.json` có thể mô tả rõ từng trường:
+In application resources, the event template `correlated-event.json` can describe each field explicitly:
 
 ```json
 {
@@ -219,23 +219,23 @@ Trong resources của ứng dụng, event template `correlated-event.json` có t
 }
 ```
 
-JsonTemplateLayout có resolver cho message, level, exception và MDC; `mdc` lấy dữ liệu từ Thread Context Map. Template cho phép quyết định vị trí và cách biểu diễn giá trị trong JSON. [Nguồn: Apache Log4j JSON Template Layout](https://logging.apache.org/log4j/2.x/manual/json-template-layout.html).
+JsonTemplateLayout provides resolvers for message, level, exception, and MDC; `mdc` reads from the Thread Context Map. Templates let you decide field placement and formatting in JSON. [Source: Apache Log4j JSON Template Layout](https://logging.apache.org/log4j/2.x/manual/json-template-layout.html).
 
-Sau khi ứng dụng chạy, kiểm tra JSON thực tế. Nếu không có active span, resolver không tạo ra một định danh trace hợp lệ chỉ vì key đã có trong template.
+After running the application, inspect the actual JSON. Without an active span, the resolver will not produce a valid trace identifier merely because the key exists in the template.
 
-Ví dụ này giữ định danh ở vị trí rõ ràng. Nếu bạn bọc toàn bộ context trong một object như `contextMap`, đường dẫn attribute sau parse có thể khác; phần cấu hình nhận diện Trace ID phải xét đúng đường dẫn đó.
+This example keeps identifiers at a clear location. If you wrap the entire context inside an object such as `contextMap`, the parsed attribute path will differ; Trace ID recognition configuration must account for that exact path.
 
-## 7. Gửi log bằng một đường collection xác định
+## 7. Ship Logs via a Defined Collection Path
 
-Hai nhánh JSON phía trên đều ghi file lab `C:/lab/logs/orders.json`. Trên Agent, cần bật log collection, rồi cấu hình tail đúng file.
+Both JSON branches above write to the lab file `C:/lab/logs/orders.json`. On the Agent, enable log collection and configure tailing that exact file.
 
-Ví dụ cấu hình tổng thể của Agent cần có:
+The Agent's main configuration needs:
 
 ```yaml
 logs_enabled: true
 ```
 
-Ví dụ phần collection của integration riêng:
+Example collection section for the separate integration:
 
 ```yaml
 logs:
@@ -248,17 +248,17 @@ logs:
       - version:lesson-18-007
 ```
 
-Đây là các đoạn cấu hình ở hai cấp khác nhau; không đặt `logs_enabled` như một phần tử trong danh sách `logs`.
+These snippets belong at two different configuration levels; do not put `logs_enabled` inside the `logs` list.
 
-Datadog hướng dẫn thu thập Java logs bằng Agent tail file và dùng JSON để giữ stack trace trong cùng log event, đồng thời trích xuất các attributes. [Nguồn: Java Log Collection](https://docs.datadoghq.com/logs/log_collection/java/).
+Datadog recommends collecting Java logs by having the Agent tail a file and using JSON to keep stack traces within the same log event while extracting attributes. [Source: Java Log Collection](https://docs.datadoghq.com/logs/log_collection/java/).
 
-Trong môi trường container đã thu stdout, có thể chọn console JSON và collection theo container thay cho file. Hãy xác định một đường đi của từng log event, tránh thu cùng log qua cả stdout và file mà không chủ ý.
+In container environments already collecting stdout, you can choose console JSON and container-based collection instead of a file. Define one shipping path per log event and avoid unintentionally collecting the same log via both stdout and file.
 
-Khi có log tại file nhưng chưa thấy trong Datadog, kiểm tra path từ góc nhìn Agent, quyền đọc, trạng thái log collection và nơi dữ liệu được gửi. Chưa cần chỉnh trace injection nếu log chưa tới intake.
+When logs appear in the file yet do not show up in Datadog, check the path from the Agent's perspective, read permissions, log collection status, and destination. There is no need to tweak trace injection if logs have not even reached intake.
 
-## 8. Tạo log bên trong request đã được instrument
+## 8. Generate Logs Inside an Instrumented Request
 
-Đoạn controller sau dùng SLF4J nên có thể dùng trong một trong hai nhánh backend logging đã chọn. Thêm vào ứng dụng Spring Boot web đã có tracing:
+The controller snippet below uses SLF4J, so it works with either chosen logging backend. Add it to the Spring Boot web app that already has tracing:
 
 ```java
 import java.util.Map;
@@ -320,11 +320,11 @@ public class CorrelationLabController {
 }
 ```
 
-Code chỉ quản lý hai MDC keys của bài lab. Nó không tự ghi đè `dd.trace_id`, không xóa toàn bộ MDC và không tạo trace ID riêng.
+The code manages only the lab's two MDC keys. It does not overwrite `dd.trace_id`, clear all of MDC, or generate its own trace IDs.
 
-Việc khôi phục giá trị cũ giúp scope này không để lại nhãn cho request tiếp theo trên thread được tái sử dụng. Với những MDC keys khác của ứng dụng hoặc tracer, trách nhiệm quản lý thuộc về thành phần đã tạo chúng. [Nguồn: Logback MDC](https://logback.qos.ch/manual/mdc.html).
+Restoring previous values prevents this scope from leaking tags onto the next request on a reused thread. Management of other MDC keys from the application or tracer belongs to the components that created them. [Source: Logback MDC](https://logback.qos.ch/manual/mdc.html).
 
-Gửi một request thành công và một request lỗi:
+Send one successful request and one failing request:
 
 ```powershell
 curl.exe -i "http://127.0.0.1:8080/lab/log-correlation/42?run=run-a&fail=false"
@@ -334,23 +334,23 @@ curl.exe -i "http://127.0.0.1:8080/lab/log-correlation/42?run=run-a&fail=false"
 curl.exe -i "http://127.0.0.1:8080/lab/log-correlation/43?run=run-b&fail=true"
 ```
 
-ID và mã run trong bài là dữ liệu thử nghiệm. Khi dùng nhãn nghiệp vụ thật, chỉ ghi thông tin cần thiết cho điều tra.
+The IDs and run tags in this lesson are test data. When using real business labels, log only information needed for investigation.
 
-## 9. Kiểm tra output trước khi kiểm tra giao diện
+## 9. Inspect Output Before Checking the UI
 
-Mở một log event thực tế của run-a. Kỳ vọng cần xác nhận:
+Open an actual log event from `run-a`. Expectations to verify:
 
-| Thành phần | Kiểm tra |
+| Component | Check |
 | --- | --- |
-| Event JSON | Mỗi event là JSON hợp lệ, không mất nội dung message |
-| Trace ID | Có định danh do tracer tạo, giữ dưới dạng chuỗi |
-| Span ID | Phản ánh active span ở lúc ghi log |
-| Lab fields | Đúng `lab_case` và `lab_run_id` |
-| Service/env/version | Khớp ứng dụng đang tạo trace |
-| Timestamp | Phản ánh thời điểm ghi log với timezone rõ ràng |
-| Stack trace | Nằm trong event lỗi và giữ được nội dung cần thiết |
+| JSON event | Each event is valid JSON with intact message content |
+| Trace ID | Contains the tracer-generated identifier, preserved as a string |
+| Span ID | Reflects the active span when logged |
+| Lab fields | Correct `lab_case` and `lab_run_id` |
+| Service/env/version | Matches the application generating the trace |
+| Timestamp | Reflects log time with an explicit timezone |
+| Stack trace | Included inside the error event with needed content intact |
 
-Một output minh họa về cấu trúc:
+An illustrative output structure:
 
 ```json
 {
@@ -358,32 +358,32 @@ Một output minh họa về cấu trúc:
   "service": "orders-api",
   "env": "lab",
   "version": "lesson-18-007",
-  "dd.trace_id": "<TRACE_ID_DO_TRACER_TAO>",
-  "dd.span_id": "<SPAN_ID_DANG_ACTIVE>",
+  "dd.trace_id": "<TRACER_GENERATED_TRACE_ID>",
+  "dd.span_id": "<ACTIVE_SPAN_ID>",
   "lab_case": "java-spring-boot-007",
   "lab_run_id": "run-a"
 }
 ```
 
-Các placeholder không phải định danh có thể mở trace. Hãy dùng dữ liệu do ứng dụng thực sự tạo để kiểm chứng.
+Placeholders are not identifiers that can open traces. Use actual data generated by the application to verify.
 
-Không chuyển ID sang `long`, `double` hoặc số JavaScript để chuẩn hóa. Cũng không tự cắt một trace ID chỉ vì muốn nó có cùng độ dài với ví dụ khác. Định dạng và độ dài có thể phụ thuộc tracer/propagation; hãy để các thành phần hỗ trợ xử lý chúng và giữ nguyên chuỗi từ nguồn.
+Do not cast IDs to `long`, `double`, or JavaScript numbers for normalization. Nor should you truncate a trace ID just to match the length of another example. Format and length can depend on the tracer and propagation; let supported components handle them and keep strings intact from the source.
 
-Nếu output đã mất ID, việc thêm remapper ở Datadog không thể suy ra ID đúng của request.
+If the output already lost the ID, adding a remapper in Datadog cannot infer the request's true ID.
 
-## 10. Parse đúng trường rồi mới xét correlation
+## 10. Parse the Right Field Before Evaluating Correlation
 
-Một JSON log có `dd.trace_id` cần được Datadog nhận diện thành Trace ID dành cho correlation. Với đường JSON chuẩn, reserved attribute mapping có thể xử lý tự động; nếu format hoặc vị trí khác, cần kiểm tra cấu hình nhận diện thực tế. [Nguồn: Correlated Logs Not Showing Up in the Trace ID Panel](https://docs.datadoghq.com/tracing/troubleshooting/correlated-logs-not-showing-up-in-the-trace-id-panel/).
+A JSON log containing `dd.trace_id` must be recognized by Datadog as the Trace ID for correlation. With standard JSON paths, reserved attribute mapping may handle it automatically; if format or placement differs, verify the actual recognition configuration. [Source: Correlated Logs Not Showing Up in the Trace ID Panel](https://docs.datadoghq.com/tracing/troubleshooting/correlated-logs-not-showing-up-in-the-trace-id-panel/).
 
-So sánh ba cấu trúc giả định:
+Compare three hypothetical structures:
 
-| Output sau parse | Điều cần kiểm tra |
+| Parsed output | What to check |
 | --- | --- |
-| `dd.trace_id` | Có được nhận diện bởi reserved mapping không? |
-| `contextMap.dd.trace_id` | Mapping có xét đường dẫn lồng nhau này không? |
-| `application.trace` | Có parser/remapper cho trường tùy chỉnh không? |
+| `dd.trace_id` | Is it recognized by reserved mapping? |
+| `contextMap.dd.trace_id` | Does mapping account for this nested path? |
+| `application.trace` | Is there a parser/remapper for the custom field? |
 
-Nếu custom parser trích ID vào `application.trace`, một Trace Remapper có thể dùng trường này làm nguồn. Biểu diễn processor dự kiến:
+If a custom parser extracts the ID into `application.trace`, a Trace Remapper can use that field as its source. Expected processor representation:
 
 ```json
 {
@@ -394,137 +394,137 @@ Nếu custom parser trích ID vào `application.trace`, một Trace Remapper có
 }
 ```
 
-Đây là ví dụ cấu hình, không phải lời gọi API. Trace Remapper chỉ định attribute chứa trace ID liên quan tới log; nó không tạo mới một trace. [Nguồn: Trace Remapper](https://docs.datadoghq.com/logs/log_configuration/processors/trace_remapper/).
+This is a configuration example, not an API call. The Trace Remapper designates the attribute containing the trace ID linked to the log; it does not create a new trace. [Source: Trace Remapper](https://docs.datadoghq.com/logs/log_configuration/processors/trace_remapper/).
 
-Chỉ thêm processor khi đã xác định cần thiết. Nếu pipeline đang nhận diện đúng `dd.trace_id`, việc thêm nhiều remapper hoặc đổi schema có thể làm quy trình khó kiểm tra hơn.
+Add processors only when determined necessary. If the pipeline already recognizes `dd.trace_id` properly, adding extra remappers or changing schemas can make verification harder.
 
-Với raw text, cần parse ID ra thành chuỗi trước, rồi mới remap. Kiểm tra parser trên log thật, bao gồm event lỗi có exception, thay vì chỉ thử một dòng thành công đơn giản.
+With raw text, parse the ID out as a string first, then remap. Test parsers on real logs, including error events with exceptions, rather than only a simple success line.
 
-## 11. Xác minh từ log tới trace và từ trace tới log
+## 11. Verify from Log to Trace and from Trace to Log
 
-Trong Log Explorer, bắt đầu bằng phạm vi lab:
+In Log Explorer, start with the lab scope:
 
 ```text
 service:orders-api env:lab @lab_case:java-spring-boot-007 @lab_run_id:run-a
 ```
 
-Mở một event và xem Trace ID được Datadog nhận diện. Dùng chức năng liên kết để mở trace, rồi xác nhận:
+Open an event and inspect the Trace ID recognized by Datadog. Use the link to open the trace, then confirm:
 
-- Resource đúng endpoint vừa gọi.
-- Service và environment đúng ứng dụng.
-- Mốc thời gian khớp request đã gửi.
-- Log vừa chọn thuộc đúng trace đó.
+- Resource matches the endpoint just called.
+- Service and environment match the application.
+- Timestamp matches the sent request.
+- The selected log belongs to that exact trace.
 
-Sau đó đi theo chiều ngược lại: mở Logs trong trace panel và chọn chế độ correlation theo **Trace ID**.
+Next, go in the reverse direction: open Logs inside the trace panel and select correlation mode by **Trace ID**.
 
-Panel cũng có thể hiển thị logs theo host, container hoặc pod trong khoảng thời gian của trace. Những log đó cung cấp bối cảnh hạ tầng, nhưng không tự chứng minh cùng một lần thực thi. [Nguồn: các chế độ Logs của trace panel](https://docs.datadoghq.com/tracing/troubleshooting/correlated-logs-not-showing-up-in-the-trace-id-panel/#overview).
+The panel can also show logs by host, container, or pod within the trace's timeframe. Those logs give infrastructure context, yet do not prove they come from the same execution. [Source: Trace panel Logs modes](https://docs.datadoghq.com/tracing/troubleshooting/correlated-logs-not-showing-up-in-the-trace-id-panel/#overview).
 
-Làm tương tự với run-b. Kiểm tra log lỗi cùng exception nằm trong trace của request lỗi, và log run-a không bị gắn nhầm sang run-b.
+Repeat for `run-b`. Confirm the error log and exception sit inside the failing request's trace, and `run-a` logs are not mistakenly linked to `run-b`.
 
-Một bằng chứng hoàn chỉnh nên lưu log event, Trace ID, route, mã run, thời gian và đường collection. Một ảnh console có ID không đủ xác nhận toàn bộ chuỗi đã hoạt động.
+Complete evidence should record the log event, Trace ID, route, run ID, time, and collection path. A console screenshot showing an ID does not verify the entire chain worked.
 
-## 12. Thread Context và công việc bất đồng bộ
+## 12. Thread Context and Asynchronous Work
 
-Log4j2 Thread Context hỗ trợ map và stack gắn thông tin với thread. Các giá trị tự thêm cần được dọn đúng scope; Log4j2 có `CloseableThreadContext` để hỗ trợ việc này. [Nguồn: Apache Log4j Thread Context](https://logging.apache.org/log4j/2.x/manual/thread-context.html).
+Log4j2 Thread Context supports a map and stack tied to a thread. Self-added values must be cleaned up within proper scope; Log4j2 provides `CloseableThreadContext` to help with this. [Source: Apache Log4j Thread Context](https://logging.apache.org/log4j/2.x/manual/thread-context.html).
 
-Tuy nhiên, sao chép MDC hoặc ThreadContext sang một task mới không đồng nghĩa đã truyền active tracing context. Đó là hai trách nhiệm cần phân biệt:
+However, copying MDC or ThreadContext to a new task does not mean active tracing context was propagated. Those are two distinct responsibilities:
 
-| Trách nhiệm | Kết quả |
+| Responsibility | Outcome |
 | --- | --- |
-| Truyền tracing context | Span của công việc có quan hệ đúng trong trace |
-| Truyền logging context tùy chỉnh | Log có các nhãn ứng dụng mong muốn |
-| Xuất logging context | Layout thực sự ghi các trường ra output |
+| Propagate tracing context | Spans inside the task link properly in the trace |
+| Propagate custom logging context | Logs carry desired application labels |
+| Emit logging context | Layout actually writes the fields to output |
 
-Với executor, scheduler hoặc reactive pipeline, hãy kiểm tra integration và active context ở vị trí log được ghi. Một log lúc tạo task và một log lúc task thực thi có thể nằm ở những thời điểm và scope khác nhau.
+With executors, schedulers, or reactive pipelines, verify integrations and active context where logs are written. A log at task submission and a log during task execution can happen at different times and scopes.
 
-Không sửa một khoảng trống context bằng cách giữ Trace ID của request trước trong một biến static hoặc MDC sống quá lâu. Cách đó có thể tạo liên kết sai, nghiêm trọng hơn việc không có liên kết.
+Do not paper over a context gap by storing the previous request's Trace ID in a static variable or overly long-lived MDC. That creates false links, which is worse than having no link.
 
-Nếu cần manual injection vì đường logging riêng chưa được hỗ trợ, lấy ID từ tracing API của context đang active, quản lý scope và khôi phục giá trị sau khi dùng. Nếu không có span active, không tạo một ID giả để lấp chỗ trống. Bài lab ưu tiên automatic injection để giảm các điểm quản lý thủ công.
+If manual injection is needed because a custom logging path is unsupported, read IDs from the active tracing API context, manage scope, and restore values after use. If no span is active, do not fabricate a dummy ID to fill the gap. This lab favors automatic injection to minimize manual management points.
 
-## 13. Có ID nhưng trace thiếu, hoặc trace có nhưng logs thiếu
+## 13. ID Present yet Trace Missing, or Trace Present yet Logs Missing
 
-Datadog mô tả trường hợp log có Trace ID nhưng trace không sẵn do trace không được ingest hoặc không được retain. Việc này có thể xảy ra dù injection đúng. Logs cũng có cơ chế exclusion/quota riêng. [Nguồn: Log has a trace ID but the associated trace is missing](https://docs.datadoghq.com/logs/troubleshooting/#log-has-a-trace-id-but-the-associated-trace-is-missing).
+Datadog documents the case where a log carries a Trace ID yet the trace is unavailable because it was not ingested or retained. This can happen even with valid injection. Logs also have their own exclusion and quota mechanisms. [Source: Log has a trace ID but the associated trace is missing](https://docs.datadoghq.com/logs/troubleshooting/#log-has-a-trace-id-but-the-associated-trace-is-missing).
 
-Phân biệt các tình huống:
+Distinguish the situations:
 
-| Quan sát | Bước kiểm tra tiếp theo |
+| Observation | Next check |
 | --- | --- |
-| Log nguồn không có ID | Active span, injection, logger thực tế, layout |
-| Nguồn có ID, log Datadog thiếu ID | Collector, parsing, đổi schema hoặc xử lý field |
-| Datadog nhận diện ID, trace không mở được | Ingestion/retention APM, thời gian và quyền xem |
-| Trace có, log không xuất hiện | Collection, log level, index, exclusion, quota và time range |
-| Log của request khác xuất hiện | Context leakage hoặc đang xem theo host/time |
+| Source log lacks ID | Active span, injection, actual logger, layout |
+| Source has ID, Datadog log lacks ID | Collector, parsing, schema transform, or field processing |
+| Datadog recognizes ID, trace fails to open | APM ingestion/retention, timeframe, and view permissions |
+| Trace exists, log does not appear | Collection, log level, index, exclusions, quota, and time range |
+| Logs from another request appear | Context leakage or viewing by host/time |
 
-Nếu thiếu logs chỉ ở một khoảng thời gian, kiểm tra cả timestamp và quyền truy cập. Log bị đặt lệch timezone có thể nằm ngoài cửa sổ đang xem; quota hoặc restriction query cũng có thể làm dữ liệu không xuất hiện với người điều tra. [Nguồn: Logs Troubleshooting](https://docs.datadoghq.com/logs/troubleshooting/).
+If logs are missing only for a specific window, check both timestamps and access permissions. Logs with skewed timezones may fall outside the query window; quotas or restriction queries can also hide data from the investigator. [Source: Logs Troubleshooting](https://docs.datadoghq.com/logs/troubleshooting/).
 
-Đừng tăng mọi mức logging hoặc sampling trước khi biết tầng nào mất dữ liệu. Một thay đổi nhỏ có giả thuyết rõ sẽ giúp xác định nguyên nhân nhanh hơn và tránh tạo thêm lượng log khó đọc.
+Do not turn up all logging levels or sampling before knowing which layer drops the data. A small change backed by a clear hypothesis identifies causes faster and avoids flooding output with unreadable logs.
 
-## 14. Bài thực hành có các kiểm tra đối chứng
+## 14. Lab Exercise with Control Checks
 
-Thực hiện trong môi trường lab được phép thay đổi. Chọn Logback hoặc Log4j2, giữ cấu hình tracing và endpoint như phần trước.
+Perform this in a modifiable lab environment. Choose Logback or Log4j2, keeping the tracing config and endpoint from earlier sections.
 
-### Bước 1 — Ghi trạng thái ban đầu
+### Step 1 — Record Baseline State
 
-Lưu logger/backend, phiên bản tracer, cấu hình injection, format output, đường collection và mapping Trace ID đang dùng.
+Document the active logger/backend, tracer version, injection config, output format, collection path, and Trace ID mapping.
 
-Xác nhận một request tạo được trace. Nếu APM chưa nhận dữ liệu, giải quyết đường tracing trước khi dùng correlation làm tiêu chí thành công.
+Verify a request creates a trace. If APM does not receive data, fix the tracing path before using correlation as success criteria.
 
-### Bước 2 — Tạo hai request có mã run khác nhau
+### Step 2 — Generate Two Requests with Distinct Run IDs
 
-Gửi run-a thành công và run-b lỗi. Ghi thời điểm, HTTP response và hai nhóm log ở nguồn.
+Send `run-a` (success) and `run-b` (failure). Record timestamps, HTTP responses, and both log groups at the source.
 
-Kỳ vọng: log của mỗi request có định danh phù hợp; các MDC keys của run-a không xuất hiện nhầm trong run-b. Không dùng thread name để suy rằng hai request phải cùng hoặc khác trace.
+Expectation: each request's logs carry appropriate identifiers; `run-a` MDC keys do not leak into `run-b`. Do not use thread names to infer whether two requests share or differ in traces.
 
-### Bước 3 — Xác nhận tại nguồn và sau parse
+### Step 3 — Verify at Source and After Parsing
 
-Đối chiếu JSON nguồn với event trong Datadog:
+Compare source JSON against the event in Datadog:
 
-- Hai ID có giữ nguyên chuỗi không?
-- Tên/path của trường có thay đổi không?
-- Message và exception có còn cùng một event không?
-- Service/env/version có khớp dữ liệu APM không?
+- Are both IDs preserved as strings?
+- Did field names or paths change?
+- Do message and exception remain in the same event?
+- Do service/env/version match APM data?
 
-Nếu không khớp, khoanh vùng từ collector tới pipeline thay vì sửa code controller.
+If they mismatch, isolate from collector through pipeline instead of editing controller code.
 
-### Bước 4 — Thử một lỗi layout trong lab
+### Step 4 — Induce a Layout Failure in the Lab
 
-Trong một lần chạy riêng, cố ý dùng output không xuất trace/span fields, hoặc bỏ chúng khỏi danh sách include của encoder. Phát sinh request mới.
+In a separate run, intentionally use an output that omits trace/span fields, or drop them from the encoder's include list. Trigger a new request.
 
-Quan sát rằng trace vẫn có thể tồn tại, trong khi log mới không có đủ định danh để nối. Khôi phục layout rồi thử lại bằng mã run mới.
+Observe that the trace can still exist while the new log lacks sufficient identifiers to link. Restore the layout and retest with a fresh run ID.
 
-Mục tiêu là chứng minh injection và serialization là những bước khác nhau. Không dùng dữ liệu cũ để kết luận cấu hình mới đã hiệu lực.
+The goal is proving injection and serialization are separate steps. Do not use old data to conclude a new configuration took effect.
 
-### Bước 5 — Kiểm tra log ngoài request context
+### Step 5 — Check Logs Outside Request Context
 
-Tạo hoặc quan sát một log khởi động không nằm trong request đã instrument. Không yêu cầu nó có Trace ID của một HTTP request.
+Generate or inspect a startup log outside an instrumented request. Do not require it to carry an HTTP request's Trace ID.
 
-Nếu log ngoài context lại mang ID của request trước, hãy ưu tiên điều tra scope và cleanup. Một trường trống hoặc không có định danh trong trường hợp không có active span không tự là lỗi.
+If an out-of-context log carries the previous request's ID, prioritize investigating scope and cleanup. An empty or absent identifier when no span is active is not automatically an error.
 
-### Bước 6 — Xác nhận hai chiều trong giao diện
+### Step 6 — Verify Both Directions in the UI
 
-Từ log mở đúng trace; từ trace chọn logs theo Trace ID và tìm được log đã dùng. Ghi một bảng kết quả:
+Open the right trace from the log; from the trace, filter logs by Trace ID and locate the exact log used. Record a results table:
 
-| Run | Logger | ID ở nguồn | ID sau parse | Mở đúng trace | Log theo Trace ID | Kết luận |
+| Run | Logger | ID at source | ID after parse | Opened right trace | Logs by Trace ID | Conclusion |
 | --- | --- | --- | --- | --- | --- | --- |
-| run-a | Điền thực tế | Điền thực tế | Điền thực tế | Điền thực tế | Điền thực tế | Baseline |
-| run-b | Điền thực tế | Điền thực tế | Điền thực tế | Điền thực tế | Điền thực tế | Event lỗi |
-| Lỗi layout | Điền thực tế | Điền thực tế | Điền thực tế | Điền thực tế | Điền thực tế | Đối chứng |
-| Sau khôi phục | Điền thực tế | Điền thực tế | Điền thực tế | Điền thực tế | Điền thực tế | Xác nhận cuối |
+| `run-a` | Fill actual | Fill actual | Fill actual | Fill actual | Fill actual | Baseline |
+| `run-b` | Fill actual | Fill actual | Fill actual | Fill actual | Fill actual | Error event |
+| Layout error | Fill actual | Fill actual | Fill actual | Fill actual | Fill actual | Control |
+| After restore | Fill actual | Fill actual | Fill actual | Fill actual | Fill actual | Final check |
 
-Khôi phục cấu hình lab và dừng traffic thử sau khi hoàn tất. Không coi việc bật injection thành công là bằng chứng rằng mọi đường logging của ứng dụng đều đã được kiểm tra.
+Restore lab configuration and stop test traffic when done. Do not treat enabling injection successfully as proof every logging path in the application has been verified.
 
-## 15. Tự đánh giá bằng một quy trình chẩn đoán ngắn
+## 15. Self-Assessment via a Short Diagnostic Workflow
 
-Khi nhận phản ánh “Logback hoặc Log4j2 không nối được trace”, hãy đi theo thứ tự:
+When receiving a report that "Logback or Log4j2 is not linking to traces," proceed in order:
 
-1. Xác định logger/backend và config thực sự được nạp.
-2. Tìm log của một request đã biết trong file/stdout.
-3. Kiểm tra active context và định danh đã được xuất.
-4. Đối chiếu event sau collection/parsing.
-5. Xác nhận Datadog nhận diện đúng trường Trace ID.
-6. Mở trace và kiểm tra dữ liệu đích còn sẵn.
-7. Đi ngược từ trace tới logs bằng chế độ Trace ID.
+1. Identify the logger/backend and configuration actually loaded.
+2. Find the log for a known request in file/stdout.
+3. Check active context and emitted identifiers.
+4. Inspect the event after collection/parsing.
+5. Confirm Datadog recognizes the right Trace ID field.
+6. Open the trace and verify the target data is available.
+7. Walk backward from trace to logs using Trace ID mode.
 
-Một kết luận tốt nêu rõ bước nào đã pass và bước nào chưa có bằng chứng. Ví dụ: “JSON nguồn có ID dạng chuỗi; pipeline chuyển nó sang path lồng nhau chưa nằm trong mapping” hữu ích hơn “MDC không hoạt động”.
+A good conclusion states clearly which steps passed and which lack evidence. For instance, "Source JSON has string IDs; pipeline nests them under a path not covered by mapping" is more useful than "MDC is broken."
 
-Bạn đã hoàn thành mục tiêu của bài khi giải thích được cả ba trường hợp: log không xuất ID, log có ID nhưng chưa được nhận diện, và log đã nhận diện ID nhưng trace không còn sẵn. Khi các bước được tách rõ, correlation trở thành một đường điều tra có thể kiểm chứng trong vận hành Java và Spring Boot.
+You have achieved the lesson's objective when you can explain all three cases: logs not emitting IDs, logs having IDs yet unrecognized, and logs with recognized IDs yet missing traces. When steps are separated clearly, correlation becomes a verifiable investigative path in Java and Spring Boot operations.

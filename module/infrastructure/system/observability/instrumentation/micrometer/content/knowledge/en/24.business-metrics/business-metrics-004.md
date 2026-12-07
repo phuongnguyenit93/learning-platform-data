@@ -1,95 +1,95 @@
-# Đo kích thước dữ liệu, số phần tử hoặc lượng công việc mỗi lượt
+# Measuring Data Size, Item Count, or Amount of Work per Run
 
-## Mục tiêu
+## Objectives
 
-Nhiều chỉ số nghiệp vụ không chỉ đếm có bao nhiêu sự kiện đã xảy ra. Một hệ thống xử lý batch cần biết mỗi batch chứa bao nhiêu bản ghi; API cần biết response lớn đến mức nào; pipeline cần biết mỗi lượt xử lý bao nhiêu item hoặc bao nhiêu byte. Những giá trị này tạo thành một phân bố, vì vậy chỉ dùng Counter sẽ không trả lời được câu hỏi về kích thước trung bình hay các batch lớn bất thường.
+Many business metrics do not simply count how many events occurred. A batch processing system needs to know how many records each batch contains; an API needs to know how large responses are; a pipeline needs to know how many items or how many bytes are processed per run. These values form a distribution, so using only a Counter cannot answer questions about average size or unusually large batches.
 
-Micrometer cung cấp DistributionSummary để ghi nhận các giá trị số không phải thời lượng. Mỗi lần record(value) tạo một observation. Từ các observation, ứng dụng có thể đọc số mẫu, tổng giá trị, trung bình và max theo cửa sổ thống kê; khi cấu hình histogram, backend còn có thể tính phân vị hoặc số mẫu nằm dưới các ngưỡng đã chọn.
+Micrometer provides DistributionSummary to record numerical values that are not durations. Each record(value) call creates one observation. From those observations, the application can read sample count, total amount, mean, and max over a statistical window; when histograms are configured, the backend can also calculate percentiles or counts below chosen thresholds.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn đơn vị đo cho payload size, item count và workload mỗi batch.
-- Xác định một observation tương ứng với một payload, một batch hay một lần xử lý.
-- Phân biệt số batch được ghi nhận với tổng số item đã xử lý.
-- Kết hợp DistributionSummary với Counter, Timer hoặc Gauge đúng mục đích.
-- Thiết kế tag nghiệp vụ có cardinality hữu hạn.
-- Đọc count, sum, mean và histogram trên hệ thống giám sát.
+- Choose measurement units for payload size, item count, and workload per batch.
+- Define whether one observation corresponds to one payload, one batch, or one processing run.
+- Distinguish the number of recorded batches from the total number of processed items.
+- Combine DistributionSummary with Counter, Timer, or Gauge for the right purpose.
+- Design business tags with bounded cardinality.
+- Read count, sum, mean, and histograms in the monitoring system.
 
-## Xác định chính xác đại lượng nghiệp vụ
+## Define the business quantity precisely
 
-Trước khi tạo meter, hãy định nghĩa mỗi observation đại diện cho điều gì. Cùng một con số 500 có thể mang ý nghĩa rất khác nhau:
+Before creating a meter, define what each observation represents. The same number 500 can carry very different meanings:
 
-- Một message có kích thước 500 bytes.
-- Một batch có 500 bản ghi.
-- Một đơn hàng có 500 item.
-- Một lượt đồng bộ xử lý 500 đối tượng.
+- A message of 500 bytes.
+- A batch of 500 records.
+- An order of 500 items.
+- A sync run processing 500 objects.
 
-Tên metric, base unit và thời điểm gọi record() phải mô tả cùng một định nghĩa.
+The metric name, base unit, and call site of record() must describe the exact same definition.
 
-| Câu hỏi nghiệp vụ | Một observation là gì? | Đại lượng nên ghi |
+| Business question | What is one observation? | Quantity to record |
 |---|---|---|
-| Response lớn đến mức nào? | Một response được tạo hoặc nhận | Số byte của payload |
-| Một batch chứa bao nhiêu bản ghi? | Một batch được xử lý | Số record trong batch |
-| Một đơn hàng có bao nhiêu item? | Một đơn hàng | Số item của đơn hàng |
-| Mỗi lượt đồng bộ xử lý bao nhiêu đối tượng? | Một lượt đồng bộ | Số đối tượng đã xử lý trong lượt |
-| Một message chứa bao nhiêu byte? | Một message | Kích thước message |
+| How large are responses? | One response generated or received | Payload byte count |
+| How many records does a batch contain? | One processed batch | Number of records in the batch |
+| How many items are in an order? | One order | Item count of the order |
+| How many objects does each sync run process? | One sync run | Number of objects processed in the run |
+| How many bytes does a message contain? | One message | Message size |
 
-Định nghĩa cả trạng thái được tính:
+Also define which state is counted:
 
-- Nếu ghi kích thước payload ngay khi nhận, observation phản ánh payload đã nhận, kể cả khi xử lý sau đó thất bại.
-- Nếu chỉ ghi batch sau khi commit thành công, observation phản ánh workload đã hoàn tất.
-- Nếu retry một batch, quyết định ghi một observation cho mỗi attempt hay chỉ cho batch logic phải được nêu rõ.
+- If payload size is recorded immediately on receipt, observations reflect received payloads, even if processing later fails.
+- If a batch is recorded only after successful commit, observations reflect completed workload.
+- If a batch is retried, whether to record one observation per attempt or only per logical batch must be stated explicitly.
 
-Không thay đổi định nghĩa giữa các phiên bản ứng dụng. Nếu trước đây một observation là batch attempt, nhưng sau đó chuyển thành batch thành công, cùng metric sẽ không còn so sánh trực tiếp được theo thời gian.
+Do not change the definition across application versions. If previously one observation was a batch attempt and later changes to a successful batch, the same metric will no longer be directly comparable over time.
 
-## Vì sao dùng DistributionSummary?
+## Why use DistributionSummary?
 
-DistributionSummary phù hợp với phân bố các đại lượng số không phải thời lượng và không âm:
+DistributionSummary fits distributions of non-negative, non-duration numerical quantities:
 
-- Payload size tính bằng bytes.
-- Số item trong một đơn hàng.
-- Số record mỗi batch.
-- Số message được xử lý trong một lượt poll.
-- Số đối tượng được đồng bộ trong một chu kỳ.
+- Payload size in bytes.
+- Number of items in an order.
+- Number of records per batch.
+- Number of messages processed per poll.
+- Number of objects synced per cycle.
 
-Mỗi lần record(500) tăng count một và totalAmount thêm 500. Nó không tăng count lên 500. Đây là khác biệt cốt lõi giữa số observation và lượng công việc nằm trong observation.
+Each record(500) increments count by one and totalAmount by 500. It does not increment count by 500. This is the core difference between the number of observations and the amount of work inside each observation.
 
-Ví dụ, ba batch lần lượt có 100, 200 và 300 record:
+For example, three batches having 100, 200, and 300 records respectively:
 
-| Số liệu | Giá trị | Diễn giải |
+| Stat | Value | Interpretation |
 |---|---:|---|
-| count | 3 | Ba batch đã được ghi nhận |
-| totalAmount | 600 | Tổng cộng 600 record trong các batch |
-| mean | 200 | Trung bình 200 record mỗi batch |
-| max | 300 | Batch lớn nhất trong cửa sổ thống kê hiện tại |
+| count | 3 | Three batches have been recorded |
+| totalAmount | 600 | Total of 600 records across the batches |
+| mean | 200 | Average of 200 records per batch |
+| max | 300 | Largest batch in the current statistical window |
 
-Nếu câu hỏi là “đã xử lý bao nhiêu batch?”, count trả lời câu hỏi đó. Nếu câu hỏi là “đã xử lý bao nhiêu record?”, totalAmount trả lời câu hỏi đó.
+If the question is "how many batches were processed?", count answers it. If the question is "how many records were processed?", totalAmount answers it.
 
-## Chọn meter theo câu hỏi
+## Choose the meter based on the question
 
-Không phải mọi đại lượng đều nên dùng DistributionSummary:
+Not every quantity should use DistributionSummary:
 
-| Câu hỏi | Meter phù hợp | Lý do |
+| Question | Suitable meter | Reason |
 |---|---|---|
-| Mỗi batch có bao nhiêu record? | DistributionSummary | Cần phân bố kích thước batch |
-| Tổng số batch hoàn tất? | Counter | Chỉ cần đếm sự kiện |
-| Tổng số record đã xử lý? | Counter tăng theo số record | Cần tổng lượng item |
-| Xử lý một batch mất bao lâu? | Timer | Đại lượng là thời gian |
-| Queue hiện có bao nhiêu message? | Gauge | Giá trị có thể tăng và giảm theo thời điểm |
-| Mỗi message có bao nhiêu byte? | DistributionSummary | Cần phân bố kích thước payload |
+| How many records are in each batch? | DistributionSummary | Need distribution of batch sizes |
+| Total completed batches? | Counter | Only need to count events |
+| Total processed records? | Counter incremented by record count | Need total item volume |
+| How long does processing a batch take? | Timer | The quantity is duration |
+| How many messages are currently in the queue? | Gauge | Value can rise and fall at different moments |
+| How many bytes is each message? | DistributionSummary | Need distribution of payload sizes |
 
-Một quy tắc thực tế là dùng DistributionSummary để mô tả lượng công việc của từng lượt, Counter để đếm sự kiện hoặc tổng lượng, Timer để đo thời gian và Gauge để quan sát trạng thái hiện tại.
+A practical rule is to use DistributionSummary to describe the work per run, Counter to count events or total volume, Timer to measure duration, and Gauge to observe current state.
 
-## Ví dụ: đo số record trong từng batch
+## Example: measure record count per batch
 
-Giả sử một worker đọc dữ liệu theo batch. Ta muốn biết:
+Suppose a worker reads data in batches. We want to know:
 
-1. Có bao nhiêu batch hoàn tất?
-2. Mỗi batch có bao nhiêu record?
-3. Tổng số record đã xử lý?
-4. Batch có vượt ngưỡng vận hành dự kiến hay không?
+1. How many batches completed?
+2. How many records were in each batch?
+3. Total records processed?
+4. Did batches exceed expected operational thresholds?
 
-Có thể dùng một DistributionSummary và hai Counter:
+We can use one DistributionSummary and two Counters:
 
 ~~~java
 import io.micrometer.core.instrument.Counter;
@@ -103,7 +103,7 @@ public final class BatchMetrics {
 
     public BatchMetrics(MeterRegistry registry, String pipeline) {
         this.batchSize = DistributionSummary.builder("business.batch.size")
-                .description("Số record trong mỗi batch đã hoàn tất")
+                .description("Number of records in each completed batch")
                 .baseUnit("records")
                 .tag("pipeline", pipeline)
                 .publishPercentileHistogram()
@@ -111,12 +111,12 @@ public final class BatchMetrics {
                 .register(registry);
 
         this.completedBatches = Counter.builder("business.batch.completed")
-                .description("Tổng số batch đã hoàn tất")
+                .description("Total number of completed batches")
                 .tag("pipeline", pipeline)
                 .register(registry);
 
         this.processedRecords = Counter.builder("business.records.processed")
-                .description("Tổng số record đã xử lý")
+                .description("Total number of processed records")
                 .baseUnit("records")
                 .tag("pipeline", pipeline)
                 .register(registry);
@@ -136,7 +136,7 @@ public final class BatchMetrics {
 }
 ~~~
 
-Khi batch commit thành công, gọi recordCompletedBatch() đúng một lần:
+When the batch commits successfully, call recordCompletedBatch() exactly once:
 
 ~~~java
 List<Record> records = repository.fetchNextBatch(batchLimit);
@@ -147,23 +147,23 @@ transaction.commit();
 batchMetrics.recordCompletedBatch(records.size());
 ~~~
 
-Nếu processor hoặc transaction thất bại, ví dụ trên không ghi batch hoàn tất. Nếu muốn đo cả batch attempt, hãy tạo một metric riêng có tên thể hiện attempt và ghi nhận ở điểm kết thúc attempt. Không dùng một metric để trộn batch thành công với batch thất bại.
+If processor or transaction fails, the example above does not record a completed batch. If you also want to measure batch attempts, create a separate metric named to reflect attempts and record it when an attempt ends. Do not use a single metric to mix successful batches with failed batches.
 
-### Diễn giải các meter
+### Interpreting the meters
 
-Giả sử ba batch hoàn tất có kích thước 100, 200 và 300:
+Suppose three completed batches had sizes 100, 200, and 300:
 
-- business.batch.size có count bằng 3 và totalAmount bằng 600.
-- business.batch.completed tăng 3.
-- business.records.processed tăng 600.
+- business.batch.size has count 3 and totalAmount 600.
+- business.batch.completed increases by 3.
+- business.records.processed increases by 600.
 
-Hai Counter cung cấp tổng tích lũy dễ truy vấn. DistributionSummary bổ sung phân bố kích thước mỗi batch để thấy batch nhỏ, lớn hoặc biến động bất thường.
+The two Counters provide easily queryable cumulative totals. DistributionSummary adds the per-batch size distribution so small, large, or abnormally fluctuating batches stand out.
 
-Không nhất thiết phải tạo cả ba meter nếu hệ thống chỉ cần một câu trả lời. Chọn meter theo nhu cầu dashboard và cảnh báo để tránh tạo metric dư thừa.
+You do not need to create all three meters if the system only needs one answer. Choose meters according to dashboard and alerting needs to avoid redundant metrics.
 
-## Ví dụ: đo kích thước payload
+## Example: measure payload size
 
-Với HTTP response hoặc message body, ghi kích thước theo bytes:
+For HTTP responses or message bodies, record size in bytes:
 
 ~~~java
 import io.micrometer.core.instrument.DistributionSummary;
@@ -175,7 +175,7 @@ public final class PayloadMetrics {
     public PayloadMetrics(MeterRegistry registry, String operation) {
         this.responseBytes = DistributionSummary
                 .builder("business.payload.size")
-                .description("Kích thước payload được tạo")
+                .description("Size of generated payload")
                 .baseUnit("bytes")
                 .tag("operation", operation)
                 .publishPercentileHistogram()
@@ -188,18 +188,18 @@ public final class PayloadMetrics {
 }
 ~~~
 
-Đo bằng byte giúp thống nhất với kích thước bộ nhớ và giao thức truyền tải. Nếu dashboard cần hiển thị KiB hoặc MiB, có thể đổi đơn vị ở bước trình bày hoặc tạo metric đã quy đổi với tên và base unit rõ ràng. Không ghi lúc thì bytes, lúc thì kilobytes vào cùng một summary.
+Measuring in bytes aligns with memory size and transport protocols. If a dashboard needs to display KiB or MiB, convert units at the presentation layer or create a converted metric with a clear name and base unit. Do not sometimes record bytes and other times kilobytes into the same summary.
 
-Nếu response được nén, hãy xác định đang đo kích thước trước nén hay sau nén. Hai số liệu trả lời câu hỏi khác nhau:
+If responses are compressed, decide whether you are measuring pre-compression or post-compression size. The two numbers answer different questions:
 
-- Kích thước trước nén phản ánh lượng dữ liệu nghiệp vụ.
-- Kích thước sau nén phản ánh lượng byte truyền qua mạng.
+- Pre-compression size reflects the amount of business data.
+- Post-compression size reflects the bytes transmitted over the network.
 
-Nếu cả hai đều cần thiết, dùng hai tên metric riêng, chẳng hạn business.payload.uncompressed.size và business.payload.transmitted.size.
+If both are needed, use two separate metric names, such as business.payload.uncompressed.size and business.payload.transmitted.size.
 
-## Ví dụ: số item trong một đơn hàng
+## Example: items in an order
 
-Một đơn hàng là một observation. Giá trị ghi là số item của đơn hàng đó:
+An order is one observation. The recorded value is the item count of that order:
 
 ~~~java
 import io.micrometer.core.instrument.DistributionSummary;
@@ -211,7 +211,7 @@ public final class OrderMetrics {
     public OrderMetrics(MeterRegistry registry) {
         this.itemsPerOrder = DistributionSummary
                 .builder("business.order.items")
-                .description("Số item trong mỗi đơn hàng được chấp nhận")
+                .description("Number of items in each accepted order")
                 .baseUnit("items")
                 .publishPercentileHistogram()
                 .serviceLevelObjectives(1, 5, 10, 25, 50)
@@ -228,17 +228,17 @@ public final class OrderMetrics {
 }
 ~~~
 
-Đơn hàng rỗng có itemCount bằng 0 vẫn là một observation hợp lệ nếu domain cho phép. DistributionSummary chấp nhận giá trị 0; giá trị âm bị bỏ qua bởi implementation chuẩn, vì vậy nên xác thực đầu vào để tránh âm thầm mất mẫu.
+An empty order with itemCount 0 is still a valid observation if the domain permits it. DistributionSummary accepts 0; negative values are ignored by standard implementations, so validate inputs to avoid silently dropping samples.
 
-Nếu có nhiều loại đơn hàng, có thể thêm tag order_type với tập giá trị nhỏ như standard, express hoặc subscription. Không thêm order_id vì mỗi đơn hàng sẽ tạo một time series riêng.
+If there are multiple order types, you can add an order_type tag with a small set of values such as standard, express, or subscription. Do not add order_id because every order would create a separate time series.
 
-## Chọn đơn vị và scale
+## Choose units and scale
 
-### Dùng một đơn vị nhất quán
+### Use a consistent unit
 
-Base unit nên mô tả đại lượng:
+The base unit should describe the quantity:
 
-| Metric | Base unit gợi ý |
+| Metric | Suggested base unit |
 |---|---|
 | Payload size | bytes |
 | Batch size | records |
@@ -246,52 +246,52 @@ Base unit nên mô tả đại lượng:
 | Messages per poll | messages |
 | Work units per run | units |
 
-Đơn vị cần nhất quán giữa mọi instance và phiên bản ứng dụng. Nếu có nhiều currency, nhiều loại đơn vị vật lý hoặc nhiều cách quy đổi, không cộng chúng vào cùng một totalAmount.
+Units must remain consistent across all instances and application versions. If there are multiple currencies, physical unit types, or conversion rules, do not add them together into the same totalAmount.
 
-### Dùng scale khi cần quy đổi có chủ đích
+### Use scale when intentional conversion is needed
 
-DistributionSummary.Builder hỗ trợ scale để nhân mỗi giá trị trước khi ghi. Ví dụ, đầu vào là tỷ lệ từ 0 đến 1 nhưng dashboard muốn miền phần trăm từ 0 đến 100:
+DistributionSummary.Builder supports scale to multiply each value before recording. For example, the input is a ratio from 0 to 1, but the dashboard wants a percentage range from 0 to 100:
 
 ~~~java
 DistributionSummary completionPercent = DistributionSummary
         .builder("business.import.completion")
-        .description("Tỷ lệ hoàn tất import theo phần trăm")
+        .description("Import completion percentage")
         .baseUnit("percent")
         .scale(100)
         .register(registry);
 
-completionPercent.record(0.85); // ghi nhận 85 percent
+completionPercent.record(0.85); // records 85 percent
 ~~~
 
-Count vẫn là số observation; totalAmount, mean và max phản ánh giá trị sau scale. Ghi rõ cách quy đổi trong description và tên metric để người truy vấn không nhầm 0.85 với 85.
+Count remains the number of observations; totalAmount, mean, and max reflect the scaled values. Clearly state the conversion in the description and metric name so query authors do not confuse 0.85 with 85.
 
-## Đọc phân bố và chọn ngưỡng nghiệp vụ
+## Read distributions and choose business thresholds
 
-Count và totalAmount cho biết số mẫu và tổng lượng. Mean cho biết kích thước trung bình. Tuy nhiên, mean có thể che khuất một số batch rất lớn hoặc rất nhỏ.
+Count and totalAmount report sample count and total volume. Mean reports average size. However, mean can hide a few very large or very small batches.
 
-Ví dụ, các batch có kích thước 10, 10, 10 và 970 record tạo mean 250. Phần lớn batch chỉ có 10 record; một batch rất lớn kéo mean lên. Khi cần hiểu phân bố, hãy bật histogram hoặc percentile histogram và chọn bucket/SLO phù hợp.
+For example, batches of sizes 10, 10, 10, and 970 records yield a mean of 250. Most batches have only 10 records; one huge batch pulls the mean up. When you need to understand the distribution, enable histograms or percentile histograms and choose appropriate buckets/SLOs.
 
-Trong ví dụ BatchMetrics, các SLO boundaries 100, 500 và 1.000 record có thể giúp dashboard trả lời:
+In the BatchMetrics example, SLO boundaries of 100, 500, and 1,000 records help dashboards answer:
 
-- Bao nhiêu batch không vượt 100 record?
-- Bao nhiêu batch nằm trong các ngưỡng đã quan tâm?
-- Phân bố batch size có dịch chuyển khi lưu lượng tăng không?
+- How many batches do not exceed 100 records?
+- How many batches fall within the thresholds of interest?
+- Does the batch size distribution shift when traffic grows?
 
-SLO boundary không tự động biến thành cảnh báo. Nó tạo bucket để backend truy vấn; quy tắc cảnh báo hoặc SLO vẫn cần được định nghĩa ở hệ thống giám sát.
+An SLO boundary does not automatically become an alert. It generates buckets for the backend to query; alerting rules or SLOs still need to be defined in the monitoring system.
 
-### Percentile phía ứng dụng và histogram phía backend
+### Client-side percentiles vs. backend histograms
 
-Micrometer có thể tính percentile phía ứng dụng bằng publishPercentiles(...). Các percentile này hữu ích cho dashboard của một instance, nhưng không thể gộp chính xác percentile của nhiều instance bằng cách lấy trung bình.
+Micrometer can compute client-side percentiles via publishPercentiles(...). These percentiles are useful for single-instance dashboards, but you cannot accurately combine percentiles across multiple instances by averaging them.
 
-Percentile histogram xuất bucket để backend tổng hợp trước khi tính phân vị. Với hệ thống nhiều instance, histogram thường phù hợp hơn nếu cần percentile toàn service. Histogram tạo thêm series cho mỗi bucket và mỗi tổ hợp tag, vì vậy cần giới hạn cardinality và số bucket.
+A percentile histogram exports buckets so the backend can aggregate before computing quantiles. For multi-instance systems, histograms are usually preferred when service-wide percentiles are needed. Histograms create additional series per bucket and per tag combination, so keep cardinality and bucket counts bounded.
 
-Không so sánh p95 tính phía ứng dụng với p95 histogram phía backend mà không hiểu nguồn và cách tổng hợp của chúng.
+Do not compare client-side p95 against backend histogram p95 without understanding their sources and aggregation methods.
 
-## Truy vấn Prometheus
+## Query Prometheus
 
-Với Prometheus registry, DistributionSummary thường được xuất thành các chuỗi count và sum. Khi bật histogram, registry còn xuất bucket. Tên metric cuối cùng phụ thuộc naming convention và base unit.
+With a Prometheus registry, a DistributionSummary is typically exported as count and sum series. When histograms are enabled, the registry also exports bucket series. The final metric names depend on the naming convention and base unit.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 business_batch_size_records_count
@@ -299,7 +299,7 @@ business_batch_size_records_sum
 business_batch_size_records_bucket
 ~~~
 
-### Số batch mỗi giây
+### Batches per second
 
 ~~~promql
 sum by (pipeline) (
@@ -307,7 +307,7 @@ sum by (pipeline) (
 )
 ~~~
 
-### Số record xử lý mỗi giây
+### Records processed per second
 
 ~~~promql
 sum by (pipeline) (
@@ -315,7 +315,7 @@ sum by (pipeline) (
 )
 ~~~
 
-### Kích thước batch trung bình
+### Average batch size
 
 ~~~promql
 sum by (pipeline) (
@@ -327,11 +327,11 @@ sum by (pipeline) (
 )
 ~~~
 
-Đây là mean có trọng số trên các observation trong cửa sổ năm phút. Khi có nhiều instance, cộng sum và count trước khi chia; không lấy trung bình các mean riêng của từng instance.
+This is the weighted mean across observations in the five-minute window. Across multiple instances, sum both sum and count before dividing; do not average the individual per-instance means.
 
-### Phân vị batch size
+### Batch size percentiles
 
-Khi đã bật histogram:
+When histograms are enabled:
 
 ~~~promql
 histogram_quantile(
@@ -342,13 +342,13 @@ histogram_quantile(
 )
 ~~~
 
-Thay tên metric và tag bằng dữ liệu thực tế tại endpoint export. Nếu histogram chưa bật, truy vấn bucket sẽ không có dữ liệu.
+Replace metric names and tags with actual data from the export endpoint. If histograms are not enabled, bucket queries will have no data.
 
-## Thiết kế tag nghiệp vụ có cardinality thấp
+## Design low-cardinality business tags
 
-Tag giúp phân tích theo chiều nghiệp vụ, nhưng mỗi tổ hợp tag tạo một time series. Hãy chọn những dimension có số giá trị nhỏ và được kiểm soát:
+Tags enable breakdown along business dimensions, but each tag combination creates a time series. Choose dimensions with small, controlled sets of values:
 
-| Tag phù hợp | Ví dụ |
+| Suitable tag | Examples |
 |---|---|
 | pipeline | orders, inventory, billing |
 | operation | import, export, reconcile |
@@ -356,21 +356,21 @@ Tag giúp phân tích theo chiều nghiệp vụ, nhưng mỗi tổ hợp tag t�
 | result | success, rejected, failed |
 | order_type | standard, express, subscription |
 
-Tránh đưa các giá trị sau vào tag:
+Avoid putting the following values into tags:
 
 - order_id, customer_id, user_id.
-- batch_id hoặc message_id.
-- File name hoặc object key duy nhất.
-- URL đầy đủ hoặc query string.
-- Exception message hoặc payload.
+- batch_id or message_id.
+- Unique filenames or object keys.
+- Full URLs or query strings.
+- Exception messages or payloads.
 
-Nếu cần điều tra một batch cụ thể, dùng log hoặc trace với batch ID. Metrics trả lời xu hướng và phân bố của nhiều batch; log/trace cung cấp chi tiết của một batch.
+If you need to investigate a specific batch, use logs or traces with the batch ID. Metrics answer trends and distributions across many batches; logs/traces provide details of a single batch.
 
-Nếu một chiều nghiệp vụ có quá nhiều giá trị, hãy nhóm trước khi ghi, ví dụ region theo khu vực vận hành hoặc customer_tier theo các gói cố định. Không dựa vào MeterFilter để thay thế việc thiết kế dimension đúng ở nguồn.
+If a business dimension has too many values, group it before recording, such as region by operational area or customer_tier by fixed plans. Do not rely on MeterFilter as a substitute for proper dimension design at the source.
 
-## Kiểm thử bằng SimpleMeterRegistry
+## Test with SimpleMeterRegistry
 
-Unit test nên xác minh một observation tương ứng với một batch và phân biệt count với totalAmount:
+Unit tests should verify that one observation corresponds to one batch and distinguish count from totalAmount:
 
 ~~~java
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -413,56 +413,56 @@ class BatchMetricsTest {
 }
 ~~~
 
-Test này bắt lỗi phổ biến là hiểu nhầm DistributionSummary.count() thành tổng số item. Nó cũng kiểm tra hai Counter có semantics khác nhau: số batch hoàn tất và tổng record đã xử lý.
+This test catches the common mistake of misunderstanding DistributionSummary.count() as the total number of items. It also verifies two Counters with different semantics: completed batch count and total processed records.
 
-Nên kiểm tra thêm:
+You should also test:
 
-- Batch rỗng có được tính là observation hay không theo domain.
-- Batch thất bại có được ghi ở metric attempt riêng không.
-- Đầu vào âm bị từ chối trước khi gọi record().
-- Các tag nằm trong tập giá trị cho phép.
-- Histogram bucket được export khi cấu hình SLO hoặc percentile histogram.
-- PromQL mean và throughput khớp với dữ liệu test.
+- Whether empty batches count as observations according to the domain.
+- Whether failed batches are recorded under a separate attempt metric.
+- Negative inputs are rejected before calling record().
+- Tags fall within the allowed value set.
+- Histogram buckets are exported when SLOs or percentile histograms are configured.
+- PromQL mean and throughput match test data.
 
-## Những lỗi thường gặp
+## Common mistakes
 
-**Đếm item bằng count của DistributionSummary.** count là số lần record(), không phải tổng giá trị. Dùng totalAmount hoặc Counter tăng theo số item.
+**Counting items using DistributionSummary's count.** count is the number of record() calls, not the sum of values. Use totalAmount or a Counter incremented by item count.
 
-**Không xác định observation boundary.** Ghi một lần cho mỗi item và ghi một lần cho mỗi batch tạo ra hai phân bố khác nhau. Chọn một định nghĩa và giữ ổn định.
+**Not defining the observation boundary.** Recording once per item versus once per batch produces two different distributions. Pick one definition and keep it stable.
 
-**Ghi cả attempt và success vào cùng summary.** Khi retry, cùng một batch logic có thể được tính nhiều lần. Tách metric attempt và completed nếu cả hai đều cần.
+**Recording both attempts and successes into the same summary.** On retry, the same logical batch may be counted multiple times. Separate attempt and completed metrics if both are needed.
 
-**Trộn đơn vị.** Không ghi bytes cùng KiB hoặc records cùng messages vào một meter nếu chúng không cùng ý nghĩa.
+**Mixing units.** Do not record bytes alongside KiB, or records alongside messages, in one meter if they do not share the same meaning.
 
-**Chỉ nhìn mean.** Một số batch lớn bất thường có thể bị che khuất. Dùng histogram hoặc percentile khi cần xem phân bố.
+**Looking only at the mean.** Unusually large batches can be masked. Use histograms or percentiles when inspecting distributions.
 
-**Tổng hợp percentile sai cách.** Không lấy trung bình p95 của từng instance để suy ra p95 toàn service. Dùng histogram bucket có thể tổng hợp.
+**Aggregating percentiles incorrectly.** Do not average per-instance p95 to derive service-wide p95. Use aggregatable histogram buckets.
 
-**Đưa định danh riêng vào tag.** ID của batch, đơn hàng hoặc message làm cardinality tăng nhanh. Đưa định danh vào log hoặc trace.
+**Putting individual identifiers in tags.** Batch, order, or message IDs drive cardinality up quickly. Put identifiers in logs or traces.
 
-**Dùng DistributionSummary cho thời gian.** Nếu đại lượng là latency, dùng Timer để giữ đúng semantics và đơn vị thời gian.
+**Using DistributionSummary for durations.** If the quantity is latency, use a Timer to preserve proper semantics and time units.
 
-## Checklist triển khai
+## Implementation checklist
 
-1. Định nghĩa một observation tương ứng với payload, batch, order hay processing run.
-2. Xác định trạng thái nào được tính: received, attempted, committed hay completed.
-3. Chọn DistributionSummary cho phân bố số lượng hoặc kích thước không phải thời gian.
-4. Chọn Counter riêng nếu cần đếm batch hoặc tổng item.
-5. Dùng Timer cho duration và Gauge cho trạng thái tức thời.
-6. Đặt base unit thống nhất và chỉ scale khi có quy tắc quy đổi rõ ràng.
-7. Bật histogram/SLO khi cần phân tích ngưỡng hoặc percentile toàn service.
-8. Giữ tag nghiệp vụ có cardinality hữu hạn.
-9. Tổng hợp mean từ tổng sum chia tổng count.
-10. Kiểm thử count, totalAmount, mean và các Counter liên quan.
-11. Xác minh tên metric, đơn vị, bucket và truy vấn tại backend.
+1. Define whether one observation corresponds to a payload, batch, order, or processing run.
+2. Specify which state is counted: received, attempted, committed, or completed.
+3. Choose DistributionSummary for distributions of non-time counts or sizes.
+4. Choose separate Counters if batch counts or total item counts are needed.
+5. Use Timer for durations and Gauge for instantaneous state.
+6. Set a consistent base unit and use scale only when there is an explicit conversion rule.
+7. Enable histograms/SLOs when threshold analysis or service-wide percentiles are required.
+8. Keep business tags to bounded cardinality.
+9. Aggregate mean from total sum divided by total count.
+10. Test count, totalAmount, mean, and related Counters.
+11. Verify metric names, units, buckets, and queries in the backend.
 
-## Kết luận
+## Conclusion
 
-Đo kích thước dữ liệu và lượng công việc mỗi lượt cần một định nghĩa observation rõ ràng. DistributionSummary ghi nhận một giá trị cho mỗi payload, batch, đơn hàng hoặc lượt xử lý; count đếm số observation, còn totalAmount cho biết tổng lượng nằm trong các observation đó. Kết hợp summary với Counter khi cần tổng sự kiện hoặc tổng item, dùng histogram khi cần phân bố và percentile, và giữ tag nghiệp vụ có cardinality thấp. Khi các semantics này ổn định, dashboard có thể cho biết không chỉ hệ thống đã làm bao nhiêu việc mà còn mỗi lượt làm nhiều hay ít và phân bố thay đổi ra sao.
+Measuring data sizes and work per run requires a clear observation definition. DistributionSummary records one value per payload, batch, order, or processing run; count counts observations, while totalAmount reports the total quantity across those observations. Combine summaries with Counters when total events or total items are needed, use histograms when distributions and percentiles are required, and keep business tags low-cardinality. When these semantics stay stable, dashboards can show not only how much work the system did, but also how large or small each run was and how the distribution shifts over time.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer - Distribution Summaries](https://docs.micrometer.io/micrometer/reference/concepts/distribution-summaries.html): ghi nhận giá trị số, scale, histogram, percentile và cấu hình thống kê.
-- [Micrometer - Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html): percentile phía ứng dụng, percentile histogram và tổng hợp phân vị.
-- [Micrometer - Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html): semantics của Counter và cách đếm sự kiện/tổng lượng.
-- [Prometheus - Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): bucket, count, sum và truy vấn histogram_quantile.
+- [Micrometer - Distribution Summaries](https://docs.micrometer.io/micrometer/reference/concepts/distribution-summaries.html): recording numerical values, scale, histograms, percentiles, and statistics configuration.
+- [Micrometer - Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html): client-side percentiles, percentile histograms, and quantile aggregation.
+- [Micrometer - Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html): Counter semantics and counting events/totals.
+- [Prometheus - Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): buckets, count, sum, and histogram_quantile queries.

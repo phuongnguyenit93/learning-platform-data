@@ -1,36 +1,36 @@
-# Theo dõi giá trị qua hàm đọc, kích thước collection hoặc map
+# Tracking Values via a Reader Function, Collection Size, or Map Size
 
-Gauge là meter dùng để quan sát một giá trị có thể tăng hoặc giảm theo thời gian. Thay vì cộng dồn sự kiện, Gauge đọc trạng thái hiện tại của một đối tượng khi registry lấy mẫu hoặc khi backend scrape metrics. Đây là lựa chọn phù hợp để theo dõi số phần tử trong hàng đợi, số entry trong cache, số worker đang hoạt động hoặc một giá trị trạng thái khác.
+A Gauge is a meter used to observe a value that can increase or decrease over time. Instead of accumulating events, a Gauge reads the current state of an object when the registry samples or when the backend scrapes metrics. This is the right choice for tracking the number of elements in a queue, the number of entries in a cache, the number of active workers, or another state value.
 
-Micrometer cho phép tạo Gauge từ một đối tượng và hàm đọc giá trị. Hàm đọc được gọi khi giá trị Gauge được lấy ra. Với collection hoặc map, hàm đọc thường là `size()`. Cách làm này giúp mã instrumentation quan sát trực tiếp cấu trúc dữ liệu mà ứng dụng đang sử dụng, nhưng cần chú ý vòng đời đối tượng, chi phí của hàm đọc và đặc tính đồng thời của collection.
+Micrometer allows creating a Gauge from an object and a value-reading function. The reader function is invoked when the Gauge's value is retrieved. For a collection or map, the reader function is typically `size()`. This approach lets instrumentation code observe the data structure the application actually uses directly, though you must pay attention to object lifecycle, the cost of the reader function, and the concurrency characteristics of the collection.
 
-## 1. Khi nào nên dùng Gauge?
+## 1. When Should You Use a Gauge?
 
-Gauge trả lời câu hỏi “giá trị hiện tại là bao nhiêu?”. Giá trị có thể tăng, giảm hoặc giữ nguyên:
+A Gauge answers the question "what is the current value?". The value can increase, decrease, or stay the same:
 
-- Số request đang được xử lý.
-- Số kết nối đang mở.
-- Số job đang chờ trong queue.
-- Số entry hiện có trong cache.
-- Số worker đang hoạt động.
-- Dung lượng bộ nhớ hoặc một chỉ số trạng thái được đọc từ thư viện.
+- Number of requests currently being processed.
+- Number of open connections.
+- Number of jobs waiting in a queue.
+- Number of entries currently in a cache.
+- Number of active workers.
+- Memory usage or a state indicator read from a library.
 
-Gauge phù hợp với trạng thái hiện tại, còn Counter phù hợp để đếm sự kiện tích lũy. Ví dụ:
+A Gauge fits current state, whereas a Counter fits counting cumulative events. Examples:
 
-| Câu hỏi | Meter phù hợp | Lý do |
+| Question | Appropriate meter | Reason |
 | --- | --- | --- |
-| Hiện có bao nhiêu job đang chờ? | Gauge | Queue có thể tăng và giảm khi producer/consumer hoạt động. |
-| Có bao nhiêu job đã được xử lý kể từ khi tiến trình chạy? | Counter | Số sự kiện xử lý tích lũy và chỉ tăng. |
-| Hiện có bao nhiêu kết nối đang mở? | Gauge | Kết nối có thể được mở và đóng. |
-| Tổng số kết nối đã được tạo? | Counter | Mỗi lần tạo kết nối là một sự kiện. |
-| Cache hiện có bao nhiêu entry? | Gauge | Số entry thay đổi khi thêm hoặc xóa dữ liệu. |
-| Có bao nhiêu byte đã được gửi? | Counter | Đây là tổng lượng tích lũy. |
+| How many jobs are currently waiting? | Gauge | The queue can grow and shrink as producers/consumers operate. |
+| How many jobs have been processed since the process started? | Counter | Processing events accumulate and only increase. |
+| How many connections are currently open? | Gauge | Connections can be opened and closed. |
+| Total number of connections created? | Counter | Each connection creation is an event. |
+| How many entries does the cache currently have? | Gauge | Entry count changes when data is added or removed. |
+| How many bytes have been sent? | Counter | This is a cumulative total. |
 
-Không dùng Gauge để mô phỏng bộ đếm sự kiện bằng cách giữ một số rồi tăng mãi. Việc đó làm mất ngữ nghĩa của Counter và khiến các phép truy vấn theo thời gian khó diễn giải.
+Do not use a Gauge to simulate an event counter by holding a number and only incrementing it. Doing so loses Counter semantics and makes time-based queries difficult to interpret.
 
-## 2. Gauge đọc giá trị thông qua hàm
+## 2. Gauge Reads Values Through a Function
 
-API `Gauge.builder` nhận tên meter, đối tượng cần quan sát và một hàm chuyển đối tượng thành giá trị số. Hàm có thể là method reference hoặc lambda:
+The `Gauge.builder` API accepts a meter name, an object to observe, and a function that converts the object into a numeric value. The function can be a method reference or a lambda:
 
 ~~~java
 Gauge.builder("workers.active", activeWorkers, AtomicInteger::get)
@@ -38,9 +38,9 @@ Gauge.builder("workers.active", activeWorkers, AtomicInteger::get)
         .register(registry);
 ~~~
 
-Trong ví dụ, `activeWorkers` là một `AtomicInteger` được cập nhật bởi logic quản lý worker. Khi registry đọc Gauge, Micrometer gọi `get()` để lấy giá trị hiện tại.
+In the example, `activeWorkers` is an `AtomicInteger` updated by worker management logic. When the registry reads the Gauge, Micrometer calls `get()` to retrieve the current value.
 
-Có thể dùng lambda khi cần đọc một thuộc tính:
+You can use a lambda when you need to read a property:
 
 ~~~java
 Gauge.builder("pool.connections.active", connectionPool,
@@ -49,11 +49,11 @@ Gauge.builder("pool.connections.active", connectionPool,
         .register(registry);
 ~~~
 
-Hàm đọc nên nhanh, không có tác dụng phụ và không thực hiện I/O. Không gọi cơ sở dữ liệu, HTTP service hoặc thao tác chờ lâu trong hàm đọc Gauge, vì việc scrape metrics có thể bị chậm hoặc gây áp lực lên ứng dụng.
+The reader function should be fast, free of side effects, and perform no I/O. Do not call a database, HTTP service, or long-waiting operation inside the Gauge reader function, as metric scraping can become slow or put pressure on the application.
 
-### Cập nhật trạng thái được Gauge quan sát
+### Updating the State Observed by the Gauge
 
-Gauge không có thao tác `increment()` hoặc `decrement()` như Counter. Ứng dụng cập nhật đối tượng trạng thái; Gauge chỉ đọc đối tượng đó:
+A Gauge does not have `increment()` or `decrement()` operations like a Counter. The application updates the state object; the Gauge only reads that object:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -76,11 +76,11 @@ public class WorkerState {
 }
 ~~~
 
-Đăng ký Gauge với cùng đối tượng `activeWorkers` hoặc với một đối tượng `WorkerState` có hàm đọc tương ứng. Cần bảo đảm logic tăng/giảm phản ánh đúng vòng đời worker, kể cả khi khởi tạo thất bại hoặc tác vụ kết thúc bằng exception.
+Register the Gauge with the same `activeWorkers` object or with a `WorkerState` object that has a corresponding reader function. Ensure the increment/decrement logic accurately reflects the worker lifecycle, including when initialization fails or a task terminates with an exception.
 
-## 3. Theo dõi kích thước Collection
+## 3. Tracking Collection Size
 
-Đối với collection, kích thước hiện tại thường là số phần tử đang được giữ. Có thể dùng `Collection::size` làm hàm đọc:
+For a collection, the current size is typically the number of elements currently held. You can use `Collection::size` as the reader function:
 
 ~~~java
 Gauge.builder("worker.queue.depth", pendingJobs, Collection::size)
@@ -88,9 +88,9 @@ Gauge.builder("worker.queue.depth", pendingJobs, Collection::size)
         .register(registry);
 ~~~
 
-Ở đây `pendingJobs` là collection hoặc queue đang được producer và consumer sử dụng. Khi một job được thêm vào, giá trị Gauge có thể tăng; khi consumer lấy job ra, giá trị có thể giảm.
+Here `pendingJobs` is the collection or queue used by producers and consumers. When a job is added, the Gauge value can increase; when a consumer takes a job, the value can decrease.
 
-Với `BlockingQueue`, ví dụ:
+With `BlockingQueue`, for example:
 
 ~~~java
 BlockingQueue<Job> pendingJobs = new ArrayBlockingQueue<>(500);
@@ -100,23 +100,23 @@ Gauge.builder("worker.queue.depth", pendingJobs, BlockingQueue::size)
         .register(registry);
 ~~~
 
-Độ sâu queue giúp phát hiện tình trạng producer tạo công việc nhanh hơn tốc độ consumer xử lý. Tuy nhiên, một mẫu Gauge chỉ cho biết số phần tử tại thời điểm scrape. Nếu queue tăng cao rồi giảm giữa hai lần scrape, Prometheus có thể không nhìn thấy đỉnh ngắn đó.
+Queue depth helps detect situations where producers create work faster than consumers process it. However, a Gauge sample only tells you the number of elements at scrape time. If the queue spikes and drops between two scrapes, Prometheus may miss that brief peak.
 
-### Chú ý đến chi phí của `size()`
+### Watch Out for the Cost of `size()`
 
-Không phải mọi collection đều tính `size()` với cùng chi phí hoặc cùng mức nhất quán:
+Not every collection computes `size()` with the same cost or consistency guarantees:
 
-- Với các cấu trúc như `ArrayBlockingQueue`, thao tác lấy size thường có chi phí thấp.
-- Với `ConcurrentLinkedQueue`, `size()` cần duyệt các node và có thể tốn O(n); gọi thường xuyên trên queue lớn có thể gây chi phí đáng kể.
-- Với collection đồng thời, kết quả có thể phản ánh trạng thái gần đúng tại một thời điểm trong lúc các thread vẫn thêm hoặc xóa phần tử.
+- With structures such as `ArrayBlockingQueue`, retrieving the size is typically low-cost.
+- With `ConcurrentLinkedQueue`, `size()` must traverse nodes and can take O(n); calling it frequently on a large queue can incur significant overhead.
+- With concurrent collections, the result may reflect an approximate point-in-time state while threads continue adding or removing elements.
 
-Hãy đọc tài liệu của cấu trúc dữ liệu đang dùng trước khi đưa `size()` vào hàm scrape. Nếu việc tính size tốn kém, cân nhắc duy trì một bộ đếm trạng thái nguyên tử được cập nhật cùng thao tác enqueue/dequeue, hoặc dùng API thống kê nhẹ mà thư viện cung cấp. Bộ đếm trạng thái đó vẫn được Gauge đọc như một giá trị hiện tại.
+Read the documentation of the data structure you use before putting `size()` into a scrape function. If computing size is expensive, consider maintaining an atomic state counter updated alongside enqueue/dequeue operations, or use a lightweight statistics API provided by the library. That state counter is still read by the Gauge as a current value.
 
-Không nên duy trì thêm một biến đếm thủ công nếu có thể dễ dàng làm nó lệch khỏi collection. Nếu chọn cách này, mọi đường thêm, lấy, hủy và xử lý lỗi đều phải cập nhật biến trạng thái đúng một lần.
+Do not maintain an extra manual counter if it can easily drift out of sync with the collection. If you choose that approach, every add, remove, cancel, and error-handling path must update the state variable exactly once.
 
-## 4. Theo dõi kích thước Map
+## 4. Tracking Map Size
 
-Với Map, `Map::size` cung cấp số entry hiện có:
+For a Map, `Map::size` provides the current number of entries:
 
 ~~~java
 Gauge.builder("cache.entries", cache, Map::size)
@@ -124,7 +124,7 @@ Gauge.builder("cache.entries", cache, Map::size)
         .register(registry);
 ~~~
 
-Ví dụ khi cache được cài bằng `ConcurrentHashMap`:
+Example when the cache is implemented with `ConcurrentHashMap`:
 
 ~~~java
 ConcurrentMap<String, CachedValue> cache = new ConcurrentHashMap<>();
@@ -134,17 +134,17 @@ Gauge.builder("cache.entries", cache, Map::size)
         .register(registry);
 ~~~
 
-Khi cache thêm hoặc loại bỏ entry, Gauge phản ánh số entry hiện tại lúc được đọc. Metric này hữu ích để phát hiện cache tăng bất thường, không giải phóng dữ liệu hoặc không tuân thủ giới hạn dung lượng.
+As the cache adds or evicts entries, the Gauge reflects the current entry count when read. This metric is useful for detecting abnormal cache growth, failure to release data, or failure to adhere to capacity limits.
 
-Số entry không cho biết dung lượng bộ nhớ thực tế. Một entry có thể rất nhỏ hoặc rất lớn. Nếu cần đo byte đang sử dụng, hãy dùng số liệu dung lượng do cache hoặc thư viện quản lý cung cấp, hoặc đo riêng bằng meter có đơn vị bytes. Không suy ra memory usage chỉ từ `Map.size()`.
+Entry count does not indicate actual memory consumption. An entry may be very small or very large. If you need to measure bytes in use, use the size metrics provided by the cache or management library, or measure separately with a meter whose unit is bytes. Do not infer memory usage from `Map.size()` alone.
 
-Đối với Map đồng thời, số lượng entry có thể thay đổi ngay trong lúc scrape. Hãy coi đây là phép đo trạng thái quan sát tại thời điểm đọc, không phải ảnh chụp giao dịch nhất quán với mọi thao tác nghiệp vụ.
+For concurrent Maps, the number of entries can change right during a scrape. Treat this as an observed state measurement at read time, not a transactionally consistent snapshot across all business operations.
 
-## 5. Vòng đời đối tượng và tham chiếu yếu
+## 5. Object Lifecycle and Weak References
 
-Gauge của Micrometer thường giữ tham chiếu yếu (weak reference) đến đối tượng được quan sát. Điều này giúp registry không giữ các đối tượng ứng dụng sống mãi chỉ vì đã đăng ký meter. Đổi lại, ứng dụng phải tự bảo đảm đối tượng được quan sát vẫn còn tham chiếu mạnh trong suốt thời gian Gauge cần hoạt động.
+Micrometer's Gauge typically holds a weak reference to the observed object. This keeps the registry from keeping application objects alive forever merely because a meter was registered. In return, the application must ensure the observed object retains a strong reference for as long as the Gauge needs to operate.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ~~~java
 void registerGauge(MeterRegistry registry) {
@@ -154,9 +154,9 @@ void registerGauge(MeterRegistry registry) {
 }
 ~~~
 
-Sau khi phương thức kết thúc, nếu không còn tham chiếu mạnh nào khác đến `active`, garbage collector có thể thu hồi đối tượng. Khi đó Gauge không còn đọc được trạng thái và có thể xuất giá trị NaN hoặc không hữu ích tùy registry.
+After the method returns, if no other strong reference points to `active`, the garbage collector can reclaim the object. When that happens, the Gauge can no longer read state and may output `NaN` or an unhelpful value depending on the registry.
 
-Cách an toàn hơn là giữ đối tượng trong một bean hoặc state holder có vòng đời dài:
+A safer approach is to keep the object in a bean or state holder with a long lifecycle:
 
 ~~~java
 @Component
@@ -180,81 +180,81 @@ public class WorkerMetrics {
 }
 ~~~
 
-Trong ví dụ, bean giữ tham chiếu mạnh đến `activeWorkers`. Đối tượng tồn tại cùng vòng đời bean nên Gauge có thể tiếp tục đọc giá trị. Với collection và map, hãy giữ cấu trúc dữ liệu trong service, cache hoặc component quản lý nó; không đăng ký Gauge với một collection tạm được tạo ra chỉ để lấy size.
+In the example, the bean holds a strong reference to `activeWorkers`. The object lives as long as the bean, so the Gauge can continue reading the value. For collections and maps, keep the data structure in the service, cache, or component managing it; do not register a Gauge with a temporary collection created just to take its size.
 
-Không nên dùng lambda chỉ đóng trên một biến cục bộ rồi cho rằng registry sẽ giữ đối tượng đó sống. Hãy truyền đối tượng cần quan sát rõ ràng vào `Gauge.builder` và giữ nó ở nơi có vòng đời phù hợp.
+Do not use a lambda that merely closes over a local variable and assume the registry will keep that object alive. Pass the object to be observed explicitly into `Gauge.builder` and store it in a place with an appropriate lifecycle.
 
-## 6. An toàn luồng và tính nhất quán
+## 6. Thread Safety and Consistency
 
-Gauge thường được đọc từ một thread scrape hoặc thread thu thập metrics trong khi các thread nghiệp vụ vẫn cập nhật trạng thái. Vì vậy, đối tượng được quan sát và hàm đọc cần có cách đồng bộ phù hợp.
+A Gauge is often read from a scrape thread or metrics collection thread while business threads are still updating state. Therefore, the observed object and reader function need appropriate synchronization.
 
-- Dùng `AtomicInteger`, `AtomicLong`, `LongAdder` hoặc cấu trúc dữ liệu đồng thời khi trạng thái được nhiều thread cập nhật.
-- Dùng collection/map thread-safe nếu nhiều thread cùng thay đổi cấu trúc dữ liệu.
-- Tránh đọc một biến primitive thông thường từ nhiều thread nếu không có cơ chế visibility phù hợp như `volatile`, atomic hoặc lock.
-- Giữ hàm đọc ngắn và không chờ lock lâu.
-- Chấp nhận rằng giá trị Gauge là một quan sát tại thời điểm đọc; không mặc định nó tạo ra snapshot nhất quán với nhiều cấu trúc dữ liệu.
+- Use `AtomicInteger`, `AtomicLong`, `LongAdder`, or concurrent data structures when state is updated by multiple threads.
+- Use thread-safe collections/maps if multiple threads mutate the data structure concurrently.
+- Avoid reading a plain primitive variable across multiple threads without proper visibility mechanisms such as `volatile`, atomics, or locks.
+- Keep the reader function short and avoid waiting on long locks.
+- Accept that a Gauge value is an observation at read time; do not assume it produces a consistent snapshot across multiple data structures.
 
-Nếu cần một snapshot gồm nhiều trường phải nhất quán với nhau, hãy tạo một đối tượng snapshot được cập nhật nguyên tử hoặc dùng API snapshot của thư viện nguồn. Không ghép nhiều Gauge độc lập rồi giả định tất cả được đọc đúng cùng một thời điểm.
+If you need a snapshot spanning multiple fields that must be consistent with one another, create a snapshot object updated atomically or use a snapshot API provided by the source library. Do not combine multiple independent Gauges and assume they were all read at the exact same instant.
 
-## 7. Đăng ký Gauge một lần và đặt tên có ý nghĩa
+## 7. Registering a Gauge Once and Naming Meaningfully
 
-Gauge nên được đăng ký một lần trong constructor hoặc lúc khởi tạo component, không tạo lại ở mỗi request. Registry quản lý meter theo tên và tag; đăng ký lặp lại cùng một meter không tạo ra cách đo mới, còn tạo tag-value mới liên tục có thể làm cardinality tăng.
+A Gauge should be registered once in a constructor or during component initialization, not recreated on every request. The registry manages meters by name and tags; repeatedly registering the same meter does not create a new measurement, while continuously creating new tag values can inflate cardinality.
 
-Tên Gauge nên mô tả trạng thái và đơn vị:
+Gauge names should describe the state and unit:
 
-| Tên Micrometer | Ý nghĩa | Đơn vị gợi ý |
+| Micrometer name | Meaning | Suggested unit |
 | --- | --- | --- |
-| worker.queue.depth | Số job hiện đang chờ | jobs |
-| cache.entries | Số entry hiện có trong cache | entries |
-| workers.active | Số worker hiện hoạt động | workers |
-| pool.connections.active | Số kết nối đang được sử dụng | connections |
-| upload.bytes.pending | Số byte hiện đang chờ gửi | bytes |
+| worker.queue.depth | Number of jobs currently waiting | jobs |
+| cache.entries | Number of entries currently in cache | entries |
+| workers.active | Number of currently active workers | workers |
+| pool.connections.active | Number of connections currently in use | connections |
+| upload.bytes.pending | Number of bytes currently waiting to be sent | bytes |
 
-Description nên giải thích chính xác trạng thái được đọc. Tránh các tên mơ hồ như `current`, `size` hoặc `value` nếu không có ngữ cảnh.
+Descriptions should explain precisely what state is read. Avoid vague names like `current`, `size`, or `value` without context.
 
-Tag chỉ nên chứa các chiều cần phân tích và có miền giá trị hữu hạn. Ví dụ queue có thể có tag `queue=emails` hoặc `queue=images` nếu hai queue được cấu hình cố định. Tránh dùng request ID, user ID, tên file hoặc URL động làm tag.
+Tags should only contain dimensions needed for analysis and with a bounded value domain. For example, queues can have tags `queue=emails` or `queue=images` if the two queues are statically configured. Avoid using request IDs, user IDs, filenames, or dynamic URLs as tags.
 
-## 8. Đọc và diễn giải Gauge trong Prometheus
+## 8. Reading and Interpreting Gauges in Prometheus
 
-Với Prometheus, Gauge thường được scrape thành giá trị tại thời điểm thu thập. Ví dụ metric worker.queue.depth có thể được chuẩn hóa thành `worker_queue_depth`.
+With Prometheus, a Gauge is typically scraped as the value at collection time. For example, the metric `worker.queue.depth` may be normalized to `worker_queue_depth`.
 
-Đọc giá trị hiện tại:
+Reading the current value:
 
 ~~~promql
 worker_queue_depth
 ~~~
 
-Nếu mỗi instance có một queue riêng và muốn xem tổng số job đang chờ trên tất cả instance:
+If each instance has its own queue and you want to see the total number of waiting jobs across all instances:
 
 ~~~promql
 sum by (service) (worker_queue_depth)
 ~~~
 
-Chỉ dùng phép cộng khi các queue là các phần độc lập và tổng của chúng có ý nghĩa. Nếu muốn xem queue sâu nhất trên một service:
+Only use addition when the queues are independent partitions and their sum is meaningful. If you want to see the deepest queue for a service:
 
 ~~~promql
 max by (service) (worker_queue_depth)
 ~~~
 
-Để xem mức cao nhất trong 10 phút:
+To see the highest level over 10 minutes:
 
 ~~~promql
 max_over_time(worker_queue_depth[10m])
 ~~~
 
-Để xem giá trị trung bình trong cửa sổ 10 phút:
+To see the average value over a 10-minute window:
 
 ~~~promql
 avg_over_time(worker_queue_depth[10m])
 ~~~
 
-Không áp dụng `rate()` cho Gauge như với Counter. Gauge có thể tăng hoặc giảm tùy trạng thái; `rate()` được thiết kế cho counter tăng đơn điệu và có xử lý reset. Với Gauge, dùng giá trị hiện tại hoặc hàm tổng hợp theo cửa sổ phù hợp với câu hỏi.
+Do not apply `rate()` to a Gauge as you would to a Counter. A Gauge can go up or down depending on state; `rate()` is designed for monotonically increasing counters and handles resets. For a Gauge, use the current value or window aggregation functions appropriate to the question.
 
-Nếu scrape interval là 15 giây, một đỉnh queue chỉ tồn tại trong 2 giây có thể không được lấy mẫu. Khi cần phát hiện quá tải ngắn, có thể bổ sung Counter cho số lần queue vượt ngưỡng, histogram/summary cho thời gian chờ, hoặc cơ chế ghi nhận sự kiện riêng.
+If the scrape interval is 15 seconds, a queue spike lasting only 2 seconds may not be sampled. When short overloads must be detected, you can add a Counter for threshold-breach counts, a histogram/summary for wait times, or a separate event-recording mechanism.
 
-## 9. Kiểm thử Gauge với SimpleMeterRegistry
+## 9. Testing a Gauge with SimpleMeterRegistry
 
-Có thể kiểm tra Gauge bằng `SimpleMeterRegistry` và một collection có thể thay đổi:
+You can test a Gauge using `SimpleMeterRegistry` and a mutable collection:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -286,34 +286,34 @@ class GaugeTest {
 }
 ~~~
 
-Biến `cache` vẫn được giữ trong phạm vi test, vì vậy đối tượng không bị thu hồi trước khi Gauge được đọc. Bài kiểm thử xác nhận Gauge đọc trạng thái hiện tại của Map thay vì lưu một giá trị size cố định tại thời điểm đăng ký.
+The `cache` variable remains in test scope, so the object is not reclaimed before the Gauge is read. The test confirms that the Gauge reads the current state of the Map rather than storing a fixed size value at registration time.
 
-Với collection hoặc map được dùng đồng thời, nên bổ sung kiểm thử ở component quản lý trạng thái để xác nhận các thao tác thêm/xóa và cập nhật metric không làm sai ngữ nghĩa. Không cần kiểm tra một giá trị chính xác giữa các thao tác đồng thời nếu cấu trúc dữ liệu chỉ bảo đảm tính nhất quán yếu.
+For collections or maps used concurrently, add tests on the state-managing component to verify that add/remove operations and metric updates do not break semantics. You do not need to assert an exact value mid-way between concurrent operations if the data structure only guarantees weak consistency.
 
-## 10. Lỗi thường gặp khi dùng Gauge
+## 10. Common Mistakes When Using Gauge
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 | --- | --- | --- |
-| Đăng ký Gauge với object cục bộ rồi bỏ tham chiếu | Object có thể bị garbage collector thu hồi; Gauge không còn giá trị hữu ích. | Giữ object trong field của bean hoặc state holder lâu dài. |
-| Dùng Gauge để đếm tổng sự kiện | Mất ngữ nghĩa tích lũy và dễ diễn giải sai. | Dùng Counter cho sự kiện tăng dần. |
-| Gọi hàm đọc tốn kém hoặc có I/O | Scrape chậm và gây tải lên ứng dụng. | Dùng hàm đọc nhanh, không có side effect; duy trì trạng thái nhẹ nếu cần. |
-| Gọi size() trên collection lớn mà không xem chi phí | Lấy mẫu có thể tốn CPU hoặc duyệt nhiều phần tử. | Kiểm tra đặc tính cấu trúc dữ liệu hoặc dùng bộ đếm trạng thái được cập nhật an toàn. |
-| Đọc biến không an toàn giữa nhiều thread | Giá trị có thể cũ hoặc không nhất quán. | Dùng atomic, volatile, lock hoặc collection đồng thời phù hợp. |
-| Kỳ vọng thấy mọi đỉnh ngắn | Scrape có thể bỏ lỡ biến động giữa hai lần lấy mẫu. | Dùng metric sự kiện bổ sung hoặc điều chỉnh chiến lược lấy mẫu. |
-| Áp dụng rate() cho Gauge | Truy vấn không phản ánh đúng ngữ nghĩa trạng thái. | Dùng giá trị hiện tại hoặc hàm tổng hợp theo cửa sổ. |
-| Đưa ID động vào tag | Cardinality tăng không kiểm soát. | Chỉ dùng tag có miền giá trị hữu hạn. |
+| Registering a Gauge with a local object and dropping the reference | The object may be reclaimed by the garbage collector; Gauge loses useful values. | Keep the object in a bean field or long-lived state holder. |
+| Using a Gauge to count total events | Loses cumulative semantics and is easily misinterpreted. | Use a Counter for monotonically increasing events. |
+| Calling an expensive or I/O-performing reader function | Slows down scrapes and adds load to the application. | Use a fast, side-effect-free reader function; maintain lightweight state if needed. |
+| Calling `size()` on a large collection without checking cost | Sampling can consume CPU or traverse many elements. | Check data structure characteristics or use a safely updated state counter. |
+| Reading a variable unsafely across multiple threads | Values may be stale or inconsistent. | Use atomics, volatile, locks, or appropriate concurrent collections. |
+| Expecting to see every short spike | Scrapes may miss fluctuations between two samples. | Add event metrics or adjust the sampling strategy. |
+| Applying `rate()` to a Gauge | Query does not reflect state semantics accurately. | Use the current value or window aggregation functions. |
+| Putting dynamic IDs into tags | Uncontrolled cardinality growth. | Only use tags with bounded value domains. |
 
-## 11. Checklist trước khi phát hành Gauge
+## 11. Pre-Release Gauge Checklist
 
-- [ ] Giá trị được đo là trạng thái hiện tại có thể tăng hoặc giảm.
-- [ ] Tên và description mô tả đúng trạng thái.
-- [ ] Đối tượng được quan sát có vòng đời đủ dài và được giữ bằng tham chiếu mạnh ở nơi phù hợp.
-- [ ] Hàm đọc nhanh, không có I/O và không tạo tác dụng phụ.
-- [ ] Chi phí `size()` hoặc getter đã được hiểu với cấu trúc dữ liệu thực tế.
-- [ ] Cập nhật và đọc trạng thái an toàn khi có nhiều thread.
-- [ ] Tag có tập giá trị hữu hạn và có câu hỏi phân tích rõ ràng.
-- [ ] Dashboard không dùng `rate()` cho Gauge.
-- [ ] Scrape interval phù hợp với độ dài biến động cần quan sát.
-- [ ] Kiểm thử xác nhận Gauge phản ánh thay đổi của đối tượng.
+- [ ] The measured value is a current state that can increase or decrease.
+- [ ] Name and description accurately describe the state.
+- [ ] The observed object has a sufficiently long lifecycle and is held by a strong reference in an appropriate place.
+- [ ] The reader function is fast, performs no I/O, and has no side effects.
+- [ ] The cost of `size()` or the getter is understood for the actual data structure.
+- [ ] Reading and updating state is safe under multiple threads.
+- [ ] Tags have a bounded value set and clear analytical questions.
+- [ ] Dashboards do not use `rate()` on the Gauge.
+- [ ] Scrape interval matches the duration of fluctuations needing observation.
+- [ ] Tests verify the Gauge reflects changes to the object.
 
-Gauge hữu ích khi nó đọc một trạng thái có thật, có vòng đời rõ ràng và có chi phí lấy mẫu hợp lý. Với collection hoặc map, `size()` giúp quan sát số phần tử hiện tại; với một giá trị nghiệp vụ hoặc trạng thái tùy chỉnh, hàm đọc cho phép Micrometer lấy số đo trực tiếp từ đối tượng đang được ứng dụng quản lý.
+A Gauge is useful when it reads a real state with a clear lifecycle and reasonable sampling cost. With a collection or map, `size()` observes the current element count; with a business value or custom state, a reader function lets Micrometer take measurements directly from the object managed by the application.

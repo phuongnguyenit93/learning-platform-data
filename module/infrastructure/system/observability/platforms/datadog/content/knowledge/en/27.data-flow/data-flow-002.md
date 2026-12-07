@@ -1,331 +1,331 @@
-# Phân biệt broker metrics, consumer lag và độ trễ đầu cuối
+# Distinguishing Broker Metrics, Consumer Lag, and End-to-End Latency
 
-Một pipeline có broker hoạt động bình thường vẫn có thể giao dữ liệu chậm. Consumer lag giảm về gần 0 cũng chưa chứng minh hóa đơn đã được ghi thành công hoặc khách hàng đã nhận được thông báo. Ba tín hiệu này quan sát ba phần khác nhau của hệ thống: khả năng phục vụ của nền tảng truyền tin, vị trí tiến triển của consumer và thời gian dữ liệu đi đến một đích đã định nghĩa.
+A pipeline whose brokers are operating normally can still deliver data slowly. Consumer lag dropping near 0 also does not prove invoices were written successfully or that customers received notifications. These three signals observe three different parts of the system: the serving capacity of the messaging platform, the progress position of the consumer, and the time it takes data to reach a defined destination.
 
-Trong chương Luồng dữ liệu của module Datadog, bài học này dùng Kafka làm ví dụ chính để xây dựng cách đọc metrics, liên kết logs và APM traces, chọn biểu đồ và đặt cảnh báo. Các phép tính, tên dịch vụ, ngưỡng và dữ liệu tình huống dưới đây là ví dụ học tập; cần thay bằng phạm vi và mục tiêu thực tế khi áp dụng.
+In the Data Flow chapter of the Datadog module, this lesson uses Kafka as the primary example to build skills in reading metrics, correlating logs and APM traces, choosing charts, and configuring alerts. The calculations, service names, thresholds, and scenario figures below are learning examples; replace them with your actual scope and objectives when applying them.
 
-## 1. Ba câu hỏi cần trả lời riêng
+## 1. Three Questions to Answer Separately
 
-Giả sử hệ thống xử lý đơn hàng có luồng:
+Suppose an order processing system has the following flow:
 
 ```mermaid
 flowchart LR
     A[orders-api] --> B[Kafka: orders.created]
     B --> C[billing-worker]
-    C --> D[Cơ sở dữ liệu hóa đơn]
+    C --> D[Invoices Database]
     C --> E[Kafka: invoices.created]
     E --> F[notification-worker]
-    F --> G[Nhà cung cấp thông báo]
+    F --> G[Notification Provider]
 ```
 
-Với pipeline này:
+For this pipeline:
 
-| Nhóm tín hiệu | Câu hỏi vận hành | Ví dụ kết luận có thể rút ra | Điều cần đo thêm |
+| Signal group | Operational question | Example conclusion | What else to measure |
 | --- | --- | --- | --- |
-| Broker metrics | Kafka có nhận, lưu, sao chép và phục vụ dữ liệu ổn định không? | Một broker thiếu dung lượng hoặc một partition mất khả năng phục vụ | Consumer bị ảnh hưởng nào và dữ liệu đến đích chậm bao lâu |
-| Consumer lag | Consumer group đang ở cách mốc tham chiếu của partition bao xa? | Group tạo hóa đơn đang tụt lại ở partition 2 | Tác vụ đã hoàn thành nghiệp vụ chưa và nguyên nhân tụt lại |
-| Độ trễ đầu cuối | Một sự kiện mất bao lâu để đến điểm kết thúc được chọn? | Đơn hàng cần 90 giây để có kết quả ghi hóa đơn | Thời gian nằm ở hàng đợi, xử lý, retry hay hệ thống đích |
+| Broker metrics | Is Kafka receiving, storing, replicating, and serving data stably? | A broker is short on disk or a partition lost availability | Which consumers are affected and how delayed delivery is |
+| Consumer lag | How far is the consumer group behind the partition's reference offset? | The billing group is falling behind on partition 2 | Whether business tasks completed and why it fell behind |
+| End-to-end latency | How long does an event take to reach the chosen endpoint? | Orders take 90 seconds to produce a saved invoice | Where time is spent: queue, processing, retry, or target system |
 
-Hãy đặt một tiêu đề đo lường cụ thể: “Từ lúc API chấp nhận đơn hàng đến lúc hóa đơn được lưu bền vững”. Nếu bảng điều khiển chỉ ghi “latency”, người trực có thể hiểu nhầm độ trễ xử lý trong một hàm thành thời gian của toàn bộ chuỗi.
+Give measurements a specific title: "From API order acceptance to durable invoice storage." If a dashboard panel only says "latency," an on-call responder can mistake the processing latency of a single function for the duration of the entire chain.
 
-Ví dụ phản chứng hữu ích: producer bị lỗi trước khi gửi Kafka. Broker không quá tải, lag có thể bằng 0, nhưng không có đơn hàng mới đến worker. Vì vậy, trạng thái tốt của nền tảng và hàng đợi cần đi cùng bằng chứng rằng nguồn đang tạo dữ liệu và đích đang tạo kết quả.
+A useful counterexample: the producer fails before sending to Kafka. The broker is not overloaded and lag can be 0, yet no new orders reach the worker. Therefore, healthy platform and queue states must be paired with evidence that the source is producing data and the destination is producing outcomes.
 
-## 2. Broker metrics mô tả sức khỏe của nền tảng truyền tin
+## 2. Broker Metrics Describe Messaging Platform Health
 
-Với Kafka tự quản lý, Datadog Kafka Broker integration lấy dữ liệu JMX qua JMXFetch; kiểm tra `kafka` xuất hiện trong phần JMXFetch của Agent status. Tích hợp này và Kafka Consumer integration có mục đích thu thập khác nhau. Với Amazon MSK, sử dụng tích hợp MSK phù hợp thay vì áp nguyên cấu hình Kafka Broker. [Tài liệu Kafka Broker](https://docs.datadoghq.com/integrations/kafka/).
+For self-managed Kafka, the Datadog Kafka Broker integration collects JMX metrics via JMXFetch; verify that `kafka` appears in the JMXFetch section of Agent status. This integration and the Kafka Consumer integration have different collection purposes. For Amazon MSK, use the appropriate MSK integration instead of applying a Kafka Broker configuration directly. [Kafka Broker documentation](https://docs.datadoghq.com/integrations/kafka/).
 
-### 2.1. Đọc theo năng lực, lỗi và khả năng phục vụ
+### 2.1. Reading by Throughput, Errors, and Availability
 
-Có thể tổ chức phần broker thành bốn cụm:
+The broker view can be organized into four clusters of signals:
 
-| Cụm quan sát | Bằng chứng nên đặt cạnh nhau | Câu hỏi điều tra |
+| Observation cluster | Evidence to place side by side | Investigation questions |
 | --- | --- | --- |
-| Lưu lượng | Bản tin vào, byte vào/ra, thay đổi theo topic | Có đợt tăng tải, producer im lặng hay thay đổi kích thước payload không? |
-| Độ bền và khả dụng | Partition offline, tình trạng replica, broker thay đổi trạng thái | Đọc/ghi có bị gián đoạn hoặc khả năng chịu lỗi có suy giảm không? |
-| Năng lực tài nguyên | Dung lượng đĩa, I/O, CPU, bộ nhớ và GC | Tài nguyên nào đã gần giới hạn trước khi độ trễ tăng? |
-| Thực thi yêu cầu | Độ trễ, hàng đợi yêu cầu, lỗi và throttling | Broker phục vụ chậm hay phía ứng dụng gửi/nhận chậm? |
+| Throughput | Messages in, bytes in/out, changes by topic | Is there a traffic spike, a silent producer, or a payload size change? |
+| Durability and availability | Offline partitions, replica status, broker state changes | Are reads/writes disrupted or is fault tolerance degraded? |
+| Resource capacity | Disk space, I/O, CPU, memory, and GC | Which resource approached its limit before latency rose? |
+| Request execution | Request latency, request queues, errors, and throttling | Is the broker serving slowly or is the application sending/receiving slowly? |
 
-Datadog có các metric như `kafka.messages_in.rate`, `kafka.net.bytes_in.rate` và `kafka.log.partition.size`; kiểm tra đơn vị và các tag thực tế trước khi ghép biểu đồ. Apache Kafka công bố riêng nhóm metric broker và client; tên MBean có chữ consumer không đồng nghĩa metric đó được broker xuất ra. [Danh mục metric Kafka Broker](https://docs.datadoghq.com/integrations/kafka/), [Apache Kafka: Monitoring](https://kafka.apache.org/41/operations/monitoring/).
+Datadog provides metrics such as `kafka.messages_in.rate`, `kafka.net.bytes_in.rate`, and `kafka.log.partition.size`; verify actual units and tags before combining charts. Apache Kafka publishes broker and client metric groups separately; an MBean name containing the word consumer does not mean that metric is emitted by the broker. [Kafka Broker metrics catalog](https://docs.datadoghq.com/integrations/kafka/), [Apache Kafka: Monitoring](https://kafka.apache.org/41/operations/monitoring/).
 
-Trong tình huống học tập, broker nhận 15.000 bản tin/giây, tài nguyên bình thường và không có lỗi phục vụ. Một consumer group chỉ tiến triển khoảng 10.000 offset/giây. Dữ liệu này gợi ý kiểm tra group và hệ thống đích trước khi tăng cấu hình broker. Đây là giả thuyết điều tra; cần kiểm tra thêm tốc độ theo partition và ý nghĩa của tiến triển offset.
+In a learning scenario, the broker receives 15,000 messages/second, resources are normal, and there are no serving errors. One consumer group advances at only about 10,000 offsets/second. This suggests inspecting the group and target system before scaling up the brokers. That is an investigative hypothesis; verify per-partition rates and what offset progress represents.
 
-Ở tình huống khác, nhiều group cùng tăng lag ngay sau một đợt lỗi đĩa trên broker. Bằng chứng liên nhóm khiến giả thuyết lỗi nền tảng mạnh hơn. Dù vậy, cần đối chiếu các partition do broker đó phục vụ thay vì kết luận toàn cluster bị lỗi từ một biểu đồ CPU.
+In another scenario, multiple groups simultaneously show rising lag right after a broker disk error event. Cross-group evidence strengthens a platform-issue hypothesis. Even so, correlate the partitions served by that broker rather than concluding the entire cluster is down from a single CPU chart.
 
-### 2.2. Những phép suy luận dễ sai
+### 2.2. Common Misinterpretations
 
-- CPU broker thấp không chứng minh mọi thao tác đọc/ghi đều nhanh; cần xem I/O, mạng, lỗi và độ trễ yêu cầu.
-- Lưu lượng vào giảm không tự chứng minh nhu cầu người dùng giảm; producer hoặc tuyến thu thập metrics có thể ngừng hoạt động.
-- Số bản tin đang được giữ trong topic không bằng số bản tin chưa xử lý của một consumer group.
-- Replica lag và consumer lag thuộc hai quan hệ khác nhau: sao chép giữa các replica và tiến triển của ứng dụng tiêu thụ.
-- Thay đổi metadata của KRaft không phải phép đo thời gian hoàn thành đơn hàng.
+- Low broker CPU does not prove every read/write operation is fast; inspect I/O, network, errors, and request latency.
+- A drop in incoming message rate does not prove user demand dropped; the producer or metrics collection path may have stopped.
+- The number of messages retained in a topic does not equal the number of unprocessed messages for a consumer group.
+- Replica lag and consumer lag belong to two different relationships: replication between replicas versus consumption progress of an application.
+- KRaft metadata changes are not a measure of order completion time.
 
-Vận dụng: khi biểu đồ broker có một đường tên chứa `lag`, phải mở mô tả metric, nguồn phát và tag trước khi đặt nó vào ô “đơn hàng đang chờ”.
+In practice: when a broker chart has a line whose name contains `lag`, open the metric description, emitter, and tags before placing it in a panel labeled "pending orders."
 
-## 3. Consumer lag cần có mốc offset và consumer group
+## 3. Consumer Lag Requires an Offset Reference and a Consumer Group
 
-### 3.1. Công thức phải thống nhất quy ước
+### 3.1. Formulas Must Use a Consistent Convention
 
-Đối với ví dụ Kafka đơn giản, dùng:
+For a simple Kafka example, use:
 
 ```text
-H(p)    = offset tham chiếu phía broker của partition p
-C(g,p)  = committed offset của group g tại partition p
+H(p)    = broker-side reference offset of partition p
+C(g,p)  = committed offset of group g on partition p
 L(g,p)  = H(p) - C(g,p)
 ```
 
-Ở đây `H` và `C` cùng dùng quy ước vị trí tiếp theo, không lấy một bên là offset bản tin cuối rồi trừ một bên là vị trí tiếp theo. Datadog Kafka Consumer check đọc offset consumer được lưu và high-water offset phía broker để tính `kafka.consumer_lag`; đây là gauge, không phải một counter tăng mãi. [Tài liệu Kafka Consumer](https://docs.datadoghq.com/integrations/kafka-consumer/).
+Here both `H` and `C` use the next-position convention rather than taking the last message offset on one side and the next position on the other. The Datadog Kafka Consumer check reads stored consumer offsets and broker high-water offsets to compute `kafka.consumer_lag`; this is a gauge, not a monotonically increasing counter. [Kafka Consumer documentation](https://docs.datadoghq.com/integrations/kafka-consumer/).
 
-Ví dụ một partition có các bản tin liên tiếp từ offset 0 đến 999:
+For example, a partition with contiguous messages from offset 0 to 999:
 
 ```text
-H = 1.000
+H = 1,000
 C = 920
 
-Lag theo committed offset = 1.000 - 920 = 80 offset
+Lag by committed offset = 1,000 - 920 = 80 offsets
 ```
 
-Nếu quy trình chỉ commit sau khi xử lý xong, mốc 920 biểu thị lần phục hồi sẽ bắt đầu ở 920. Không được hiểu rằng “đã xử lý xong bản tin 920” rồi tính thêm hoặc bớt một bản tin tùy ý.
+If the workflow only commits after processing finishes, position 920 indicates recovery will resume at 920. Do not assume "message 920 has already finished processing" and arbitrarily add or subtract one message.
 
-Apache Kafka phân biệt `position`, tự tiến khi `poll()` trả dữ liệu, và committed position dùng khi khôi phục. Offset cũng có thể không liên tiếp, chẳng hạn do compaction hoặc transaction. Vì vậy, chênh lệch offset không phải lúc nào cũng là số bản tin nghiệp vụ đang tồn. [KafkaConsumer: Offsets and Consumer Position](https://kafka.apache.org/41/javadoc/org/apache/kafka/clients/consumer/KafkaConsumer.html).
+Apache Kafka distinguishes `position`, which advances automatically when `poll()` returns records, from the committed position used on recovery. Offsets can also be non-contiguous, for example due to compaction or transactions. Therefore, offset difference is not always the exact count of pending business messages. [KafkaConsumer: Offsets and Consumer Position](https://kafka.apache.org/41/javadoc/org/apache/kafka/clients/consumer/KafkaConsumer.html).
 
-### 3.2. Vị trí đã đọc khác với vị trí đã commit
+### 3.2. Read Position Differs from Committed Position
 
-Bổ sung `P(g,p)`: vị trí đọc hiện tại của client.
+Add `P(g,p)`: the client's current read position.
 
 ```text
-H = 1.000
+H = 1,000
 P = 990
 C = 920
 
-Khoảng cách theo vị trí đọc     = 10
-Khoảng cách theo committed mốc  = 80
+Distance by read position      = 10
+Distance by committed position = 80
 ```
 
-Hai con số đều có thể hợp lệ. Nếu consumer đã lấy dữ liệu vào bộ nhớ nhưng chưa hoàn thành batch, khoảng cách theo vị trí đọc nhỏ hơn khoảng cách theo commit.
+Both numbers can be valid. If the consumer has fetched records into memory but has not finished the batch yet, the distance by read position is smaller than the distance by committed offset.
 
-Chỉ số client Kafka `records-lag-max` dựa trên current offset, không phải committed offset. Khi đối chiếu chỉ số này với một phép đo bên ngoài dựa trên commit, cần ghi rõ khác biệt mốc đo. [Apache Kafka: Consumer monitoring](https://kafka.apache.org/41/operations/monitoring/).
+The Kafka client metric `records-lag-max` is based on the current offset, not the committed offset. When comparing this metric with an external commit-based measurement, explicitly note the difference in reference point. [Apache Kafka: Consumer monitoring](https://kafka.apache.org/41/operations/monitoring/).
 
-Từ ví dụ trên có ba khả năng cần phân biệt:
+From the example above, three possibilities must be distinguished:
 
-1. Worker đã xử lý tốt 70 bản tin nhưng đang chờ lịch commit; kết quả nghiệp vụ có thể đã xong.
-2. Worker mới đọc 70 bản tin và đang chờ ghi database; công việc còn nằm trong ứng dụng.
-3. Worker commit sớm rồi chuyển sang một hàng đợi nội bộ; lag theo commit giảm trong khi backlog nghiệp vụ vẫn tăng.
+1. The worker has processed 70 messages fine and is waiting for the commit interval; business results may already be done.
+2. The worker has only read 70 messages and is waiting to write to the database; the work is still inside the application.
+3. The worker commits early and hands work off to an internal queue; commit-based lag drops while business backlog keeps growing.
 
-Do đó, một dashboard có thể cần cả offset lag, số tác vụ đang xử lý và số kết quả được lưu thành công. Không có một cách đọc chung cho mọi framework nếu chưa biết thời điểm commit của ứng dụng.
+Thus, a dashboard may need offset lag, in-flight task count, and successfully persisted outcomes. No single reading applies to every framework without knowing when the application commits.
 
-### 3.3. Topic không có một lag duy nhất cho mọi người dùng
+### 3.3. A Topic Does Not Have a Single Lag for All Consumers
 
-Một topic có thể phục vụ group `billing`, `analytics` và `fraud-check`. Mỗi group có tiến triển riêng; group analytics chậm không tự chứng minh group billing chậm.
+One topic can serve groups `billing`, `analytics`, and `fraud-check`. Each group has independent progress; the analytics group being slow does not prove the billing group is slow.
 
-Trong mô hình consumer group thông thường, các partition được phân công cho thành viên trong cùng group. Vì thế, thêm consumer chưa chắc giúp một partition nóng xử lý nhanh hơn; cần hiểu cơ chế xử lý và phân phối khóa. [KafkaConsumer: Consumer Groups](https://kafka.apache.org/41/javadoc/org/apache/kafka/clients/consumer/KafkaConsumer.html).
+In the standard consumer group model, partitions are assigned across members within the same group. Therefore, adding consumers does not necessarily make a hot partition process faster; you need to understand the processing mechanism and key distribution. [KafkaConsumer: Consumer Groups](https://kafka.apache.org/41/javadoc/org/apache/kafka/clients/consumer/KafkaConsumer.html).
 
-Bộ khóa điều tra hữu ích cho ví dụ này là:
+A useful investigation key tuple for this example is:
 
 ```text
-môi trường + cluster + topic + consumer_group + partition
+environment + cluster + topic + consumer_group + partition
 ```
 
-Nếu hai cluster cùng có topic `orders.created`, chỉ lọc theo topic có thể làm trộn hai sự cố khác nhau. Tag định danh cluster cần thống nhất giữa biểu đồ broker, lag và runbook.
+If two clusters both have a topic `orders.created`, filtering only by topic can mix two unrelated incidents. Cluster identifier tags must be consistent across broker charts, lag charts, and runbooks.
 
-## 4. Tổng lag, partition chậm nhất và tốc độ thay đổi
+## 4. Total Lag, Slowest Partition, and Rate of Change
 
-### 4.1. Một trung bình có thể che partition nóng
+### 4.1. An Average Can Hide a Hot Partition
 
-Giả sử group `billing` có dữ liệu:
+Suppose group `billing` has the following data:
 
-| Partition | Offset tham chiếu | Committed offset | Lag |
+| Partition | Reference offset | Committed offset | Lag |
 | --- | ---: | ---: | ---: |
-| 0 | 100.000 | 99.990 | 10 |
-| 1 | 100.000 | 99.990 | 10 |
-| 2 | 500.000 | 410.000 | 90.000 |
-| 3 | 100.000 | 99.990 | 10 |
+| 0 | 100,000 | 99,990 | 10 |
+| 1 | 100,000 | 99,990 | 10 |
+| 2 | 500,000 | 410,000 | 90,000 |
+| 3 | 100,000 | 99,990 | 10 |
 
-Các giá trị dẫn xuất:
-
-```text
-Tổng lag          = 90.030 offset
-Lag partition max = 90.000 offset
-Lag trung bình    = 22.507,5 offset
-```
-
-Nếu hệ thống có thêm 96 partition gần như không lag, trung bình trên 100 partition chỉ còn khoảng 900 offset. Một partition vẫn mắc kẹt với 90.000 offset. Vì vậy, nên nhìn đồng thời tổng group và partition lớn nhất.
-
-Tổng theo các partition trong cùng group diễn tả khối lượng vị trí còn cách mốc tham chiếu. Tổng qua nhiều group diễn tả nhiều nghĩa vụ đọc riêng; nó có thể đếm cùng một bản tin nhiều lần. Hãy đặt nhãn “tổng lag của các group đã chọn” nếu thật sự cần tổng đó.
-
-Đừng cộng lag gauge qua từng thời điểm để gọi là “số bản tin lỗi trong ngày”. Một bản tin chờ 10 phút sẽ xuất hiện lặp lại qua nhiều lần lấy mẫu. Diện tích dưới đường backlog có thể có ý nghĩa nghiên cứu riêng, nhưng đơn vị là offset nhân thời gian, không phải số bản tin duy nhất.
-
-### 4.2. Lag tăng hay giảm quan trọng hơn một ảnh chụp
-
-Với cùng phạm vi partition/group và một khoảng ổn định:
+Derived values:
 
 ```text
-Độ dốc lag gần đúng
-  = tốc độ tăng mốc broker - tốc độ tăng mốc consumer
+Total lag         = 90,030 offsets
+Max partition lag = 90,000 offsets
+Average lag       = 22,507.5 offsets
 ```
 
-Ví dụ:
+If the system had 96 more partitions with almost zero lag, the average across 100 partitions would drop to roughly 900 offsets, while one partition remained stuck with 90,000 offsets. Therefore, look at both the group total and the maximum partition simultaneously.
+
+Summing across partitions within the same group represents the volume of positions behind the reference offset. Summing across multiple groups represents multiple independent reading obligations; it can count the same message multiple times. Label it "total lag of selected groups" if you truly need that sum.
+
+Do not sum a lag gauge across sample timestamps and call it "failed messages per day." A message waiting 10 minutes appears repeatedly across multiple samples. The area under a backlog curve may have specific analytical meaning, but its unit is offset-time, not unique messages.
+
+### 4.2. Whether Lag Is Rising or Falling Matters More Than a Snapshot
+
+For the same partition/group scope over a stable interval:
 
 ```text
-Tốc độ vào           = 6.000 offset/giây
-Tốc độ commit        = 5.000 offset/giây
-Lag tăng gần đúng    = 1.000 offset/giây
-
-Sau 60 giây, lag tăng khoảng 60.000 offset
+Approximate lag slope
+  = broker reference advance rate - consumer offset advance rate
 ```
 
-Đây là mô hình đơn giản cho dữ liệu liên tiếp, không reset hoặc tái tạo topic. Tốc độ tăng commit là tốc độ tiến triển mốc, chưa tự động bằng số kết quả nghiệp vụ thành công. Đợt commit theo batch cũng có thể làm đường lag có hình răng cưa.
-
-Nếu luồng vào dừng, một worker ngừng tiến triển có thể giữ lag cố định thay vì lag tiếp tục tăng. Cảnh báo chỉ dựa trên độ dốc dương sẽ bỏ sót trường hợp này. Cần quan sát cả mức tồn, tuổi dữ liệu và dấu hiệu tiến triển của consumer.
-
-### 4.3. Thời gian dọn backlog cần công suất dư
-
-Giả sử lag là 120.000 offset và dữ liệu liên tiếp:
+Example:
 
 ```text
-Tốc độ vào                    = 6.000 offset/giây
-Tốc độ xử lý có thể duy trì    = 8.000 offset/giây
-Công suất dư                  = 2.000 offset/giây
+Incoming rate     = 6,000 offsets/second
+Commit rate       = 5,000 offsets/second
+Approximate slope = +1,000 offsets/second
 
-Thời gian dọn backlog gần đúng
-  = 120.000 / 2.000
-  = 60 giây
+After 60 seconds, lag grows by about 60,000 offsets
 ```
 
-Phép chia `120.000 / 8.000 = 15 giây` bỏ qua dữ liệu mới tiếp tục đến. Nếu tốc độ vào bằng hoặc lớn hơn tốc độ xử lý, công thức công suất dư không cho một thời gian hồi phục hữu hạn.
+This is a simple model for contiguous data without topic resets or recreation. The commit advance rate is the milestone advance rate, not automatically equal to the number of successful business outcomes. Batch commits can also give the lag curve a sawtooth shape.
 
-Để dùng ước lượng này trong điều tra, ghi lại giả thiết: cấu hình không đổi, tốc độ đủ ổn định, partition không lệch tải nghiêm trọng, không có retry tạo thêm công việc và hệ thống đích chịu được tốc độ đó. Một con số dự báo không có giả thiết dễ khiến nhóm vận hành chờ đợi một sự hồi phục sẽ không xảy ra.
+If incoming traffic stops, a stalled worker can keep lag flat instead of growing further. An alert relying solely on positive slope will miss this case. Monitor backlog level, data age, and signs of consumer progress together.
 
-## 5. Lag theo offset không tự đổi thành độ trễ theo giây
+### 4.3. Draining a Backlog Requires Spare Capacity
 
-### 5.1. Cùng số lượng nhưng tuổi dữ liệu khác nhau
+Suppose lag is 120,000 offsets with contiguous data:
 
-Hai group đều chậm 10.000 offset:
+```text
+Incoming rate                = 6,000 offsets/second
+Sustainable processing rate  = 8,000 offsets/second
+Spare capacity               = 2,000 offsets/second
 
-| Tình huống giả định | Đặc điểm luồng | Cách đọc |
+Approximate backlog drain time
+  = 120,000 / 2,000
+  = 60 seconds
+```
+
+Dividing `120,000 / 8,000 = 15 seconds` ignores new data continuing to arrive. If the incoming rate equals or exceeds the processing rate, the spare-capacity formula yields no finite recovery time.
+
+To use this estimate in an investigation, record the assumptions: unchanged configuration, reasonably steady rates, no severe partition skew, no retries creating extra work, and a target system able to sustain that rate. A forecast without assumptions easily leads operations teams to wait for a recovery that will not occur.
+
+## 5. Offset Lag Does Not Automatically Convert to Latency in Seconds
+
+### 5.1. Same Count, Different Data Age
+
+Two groups are both behind by 10,000 offsets:
+
+| Hypothetical scenario | Stream characteristics | Interpretation |
 | --- | --- | --- |
-| Luồng A | Vừa nhận burst 20.000 sự kiện trong một giây | Backlog có thể rất mới |
-| Luồng B | Nhận một sự kiện mỗi giây trong nhiều giờ | Một phần backlog có thể rất cũ |
-| Luồng C | Một bản tin gặp lỗi khiến partition không tiến | Số lượng nhỏ vẫn có thể làm trễ một khách hàng lâu |
-| Luồng D | Consumer đã đọc, còn hàng nghìn tác vụ nội bộ | Offset lag có thể thấp dù công việc chưa xong |
+| Stream A | Just received a burst of 20,000 events in one second | Backlog may be very fresh |
+| Stream B | Received one event per second over many hours | Part of the backlog may be very old |
+| Stream C | One failing message blocks a partition from advancing | A small count can still delay one customer for a long time |
+| Stream D | Consumer already read records; thousands of internal tasks remain | Offset lag can be low even though work is unfinished |
 
-Phép chia `lag / tốc độ vào` chỉ cho một ước lượng dựa trên giả thiết, không khôi phục lịch sử timestamp của từng bản tin. Khi tốc độ vào bằng 0, phép chia không có nghĩa; cũng không thể lấy kết quả đó làm p95 hay tuổi bản tin cũ nhất.
+Dividing `lag / incoming rate` only yields an assumption-bound estimate; it does not reconstruct per-message timestamp history. When the incoming rate is 0, the division is undefined; nor can the result serve as p95 or the age of the oldest message.
 
-Ví dụ: 6.000 bản tin xuất hiện trong 2 giây rồi producer dừng 10 phút. Nếu chỉ lấy tốc độ vào của phút gần nhất, mẫu số bằng 0. Backlog vẫn có thật và tiếp tục già đi.
+For example, 6,000 messages arrive in 2 seconds and then the producer pauses for 10 minutes. Using only the incoming rate from the most recent minute puts 0 in the denominator. The backlog is still real and continues aging.
 
-### 5.2. Phân biệt ba đại lượng thời gian
+### 5.2. Distinguish Three Time Quantities
 
-- **Tuổi bản tin chưa hoàn tất:** thời gian hiện tại trừ thời điểm bắt đầu đã chọn của một sự kiện còn chờ.
-- **Độ trễ của bản tin đã đến điểm đo:** thời điểm ghi nhận tại điểm đo trừ thời điểm bắt đầu của chính bản tin đó.
-- **Thời gian dự kiến dọn backlog:** dự báo từ khối lượng còn lại và công suất xử lý dư.
+- **Age of unfinished message:** current time minus the chosen start time of a still-pending event.
+- **Latency of message reaching a measurement point:** recorded time at the measurement point minus that message's start time.
+- **Estimated backlog drain time:** forecast from remaining volume and spare processing capacity.
 
-Ba đại lượng trả lời ba câu hỏi khác nhau: dữ liệu đang chờ cũ đến đâu, dữ liệu đã đi qua chậm bao lâu và khi nào hệ thống có thể bắt kịp.
+The three quantities answer three different questions: how old the waiting data is, how slow passed data was, and when the system might catch up.
 
-Datadog công bố `kafka.estimated_consumer_lag` theo giây qua Data Streams Monitoring. Họ metric `data_streams.kafka.lag_seconds` và `data_streams.kafka.lag_messages` mô tả khoảng cách giữa hoạt động produce/consume được theo dõi. Không ghép các họ metric thành một đường mà chưa kiểm tra nguồn và mốc đo. [Kafka Consumer metrics](https://docs.datadoghq.com/integrations/kafka-consumer/), [DSM Metrics and Tags](https://docs.datadoghq.com/data_streams/metrics_and_tags/).
+Datadog publishes `kafka.estimated_consumer_lag` in seconds via Data Streams Monitoring. The `data_streams.kafka.lag_seconds` and `data_streams.kafka.lag_messages` metric families describe the gap between tracked produce and consume activity. Do not combine metric families into one series without checking their source and measurement points. [Kafka Consumer metrics](https://docs.datadoghq.com/integrations/kafka-consumer/), [DSM Metrics and Tags](https://docs.datadoghq.com/data_streams/metrics_and_tags/).
 
-Đặt tên widget có đơn vị và nguồn rõ ràng, chẳng hạn “Lag đã commit — offset” và “Lag thời gian — DSM”. Tránh đổi nhãn offset thành giây chỉ bằng cách thay định dạng trục.
+Name widgets with clear units and sources, such as "Committed Lag — offsets" and "Time Lag — DSM." Avoid relabeling offsets as seconds just by changing axis formatting.
 
-## 6. Độ trễ đầu cuối phải gắn với điểm bắt đầu và kết thúc
+## 6. End-to-End Latency Must Be Anchored to Start and End Points
 
-### 6.1. Lập hợp đồng đo trước khi chọn metric
+### 6.1. Establish a Measurement Contract Before Choosing Metrics
 
-Đối với bài toán hóa đơn, có thể định nghĩa các mốc:
-
-```text
-t0: API chấp nhận yêu cầu hợp lệ
-t1: producer bắt đầu gửi sự kiện
-t2: consumer nhận sự kiện
-t3: kết quả hóa đơn được ghi bền vững
-t4: thông báo được nhà cung cấp xác nhận tiếp nhận
-```
-
-Từ đó:
+For the invoicing problem, milestones can be defined as:
 
 ```text
-Trễ từ gửi đến nhận       = t2 - t1
-Thời gian xử lý hóa đơn   = t3 - t2
-Trễ nghiệp vụ hóa đơn     = t3 - t0
-Trễ đến bên nhận thông báo = t4 - t0
+t0: API accepts valid request
+t1: producer starts sending event
+t2: consumer receives event
+t3: invoice result is durably written
+t4: notification is acknowledged by provider
 ```
 
-Một phép đo dừng ở `t2` không bao gồm thời gian ghi database. Một xác nhận ở `t4` cũng chưa chắc là thời điểm người dùng đọc được thông báo. Ranh giới phải phản ánh đúng điều hệ thống quan sát được.
+From there:
 
-“Hợp đồng đo” tối thiểu nên ghi:
+```text
+Send-to-receive latency      = t2 - t1
+Invoice processing time      = t3 - t2
+Invoice business latency     = t3 - t0
+Latency to notification ack  = t4 - t0
+```
 
-| Thuộc tính | Ví dụ của bài học |
+A measurement stopping at `t2` excludes database write time. An acknowledgment at `t4` is also not necessarily when the user reads the notification. Boundaries must accurately reflect what the system observes.
+
+A minimal "measurement contract" should record:
+
+| Attribute | Lesson example |
 | --- | --- |
-| Tập sự kiện | Đơn hàng được API chấp nhận và yêu cầu tạo hóa đơn |
-| Bắt đầu | Thời điểm API xác nhận chấp nhận |
-| Kết thúc thành công | Kết quả hóa đơn được lưu bền vững |
-| Đơn vị | Giây |
-| Lần xử lý | Một kết quả cuối cùng cho mỗi sự kiện logic |
-| Retry | Giữ thời điểm bắt đầu gốc để đo tổng thời gian chờ |
-| Replay | Phân loại riêng với luồng trực tuyến |
-| Thất bại/chưa xong | Có số lượng và tuổi chờ bổ sung |
+| Event population | Orders accepted by the API requiring invoice creation |
+| Start | Time the API confirms acceptance |
+| Successful end | Invoice result durably stored |
+| Unit | Seconds |
+| Processing attempt | One final outcome per logical event |
+| Retries | Retain the original start time to measure total wait time |
+| Replays | Categorize separately from live traffic |
+| Failures / unfinished | Tracked with supplemental counts and waiting age |
 
-Các định nghĩa trên là lựa chọn thiết kế của ví dụ, không phải các tag hoặc ranh giới tự có của mọi tích hợp.
+These definitions are design choices for the example, not built-in tags or boundaries of every integration.
 
-### 6.2. DSM đo đoạn đường được theo dõi
+### 6.2. DSM Measures the Tracked Path Segment
 
-Trong `data_streams.latency`, `pathway_type:full` đo từ nguồn dữ liệu đến điểm cuối được theo dõi; `edge` mô tả đoạn giữa hai dịch vụ; `partial_edge` có một phía chưa được biết; `internal` mô tả khoảng consume đến produce tiếp theo trong dịch vụ. Hai tag `start` và `end` xác định phạm vi. [DSM Metrics and Tags](https://docs.datadoghq.com/data_streams/metrics_and_tags/).
+In `data_streams.latency`, `pathway_type:full` measures from the data source to the tracked endpoint; `edge` describes the segment between two services; `partial_edge` has one unknown side; `internal` describes the interval from consume to the next produce within a service. The `start` and `end` tags define the scope. [DSM Metrics and Tags](https://docs.datadoghq.com/data_streams/metrics_and_tags/).
 
-Nếu một pathway kết thúc khi `billing-worker` nhận bản tin, không nên đặt nhãn “hóa đơn đã lưu”. Với yêu cầu nghiệp vụ ở `t3`, cần đối chiếu checkpoint thực tế và có thể bổ sung metric ứng dụng tại chỗ xác nhận ghi thành công.
+If a pathway ends when `billing-worker` receives the message, do not label it "invoice saved." For the business requirement at `t3`, verify the actual checkpoint and consider adding an application metric where write success is confirmed.
 
-Data Streams Monitoring dùng instrumentation tại client và có yêu cầu SDK tương thích; chỉ có broker metrics không tạo đủ phép đo xuyên pipeline. Tài liệu DSM cũng lưu ý một số luồng xử lý đa luồng cần manual instrumentation để đo chính xác. [Tổng quan và giới hạn DSM](https://docs.datadoghq.com/data_streams/).
+Data Streams Monitoring relies on client instrumentation and has compatible SDK requirements; broker metrics alone do not provide cross-pipeline latency measurements. DSM documentation also notes that some multi-threaded workflows require manual instrumentation for accurate measurements. [DSM Overview and Limitations](https://docs.datadoghq.com/data_streams/).
 
-Một span APM của truy vấn database giúp giải thích đoạn xử lý chậm, nhưng độ dài span đó không tự bao gồm thời gian bản tin nằm chờ trước khi consumer nhận. Khi điều tra, dùng trace để xác định đoạn tiêu tốn thời gian trong phạm vi đã instrument, rồi đối chiếu với metrics hàng đợi và pathway.
+An APM span for a database query helps explain a slow processing step, but that span's duration does not include the time the message waited in the queue before the consumer received it. During an investigation, use traces to identify time spent inside instrumented code, then correlate with queue and pathway metrics.
 
-### 6.3. Đồng hồ, retry và nhánh xử lý có thể đổi ý nghĩa phép đo
+### 6.3. Clocks, Retries, and Processing Branches Can Change Measurement Meaning
 
-Nếu tự đo bằng timestamp truyền qua nhiều máy, các đồng hồ cần đồng bộ. Phép trừ wall-clock giữa hai máy lệch giờ có thể cho giá trị sai, thậm chí âm. Đồng hồ đơn điệu phù hợp để đo một khoảng trong cùng tiến trình nhưng không thể gửi giá trị đơn điệu của máy A sang máy B rồi trừ trực tiếp.
+If you measure manually using timestamps passed across multiple machines, clocks must be synchronized. Wall-clock subtraction between two machines with clock skew can yield wrong or even negative values. Monotonic clocks are suitable for measuring intervals within the same process, not for sending a monotonic value from machine A to machine B and subtracting directly.
 
-Không mặc định timestamp của record Kafka là thời điểm phát sinh nghiệp vụ. Cần biết trường nào biểu thị tạo sự kiện, trường nào biểu thị phát lại hoặc thời điểm hệ thống lưu nhận. Kafka có cấu hình kiểu timestamp của bản tin; kiểm tra cấu hình topic thay vì suy từ tên trường. [Apache Kafka: Topic configuration](https://kafka.apache.org/41/configuration/topic-configs/).
+Do not assume a Kafka record's timestamp is the business origination time. Know which field represents event creation and which represents replay or broker append time. Kafka has configurable message timestamp types; inspect topic configuration instead of guessing from field names. [Apache Kafka: Topic configuration](https://kafka.apache.org/41/configuration/topic-configs/).
 
-Với retry, nếu mỗi lần thử lại đặt lại thời điểm bắt đầu, biểu đồ có thể chỉ còn thời gian của lần thử cuối. Ví dụ đơn hàng chờ 10 phút trước lần retry thành công trong 100 ms: khách hàng đã chờ hơn 10 phút, dù metric theo lần thử chỉ báo 100 ms.
+With retries, if each retry resets the start timestamp, charts may show only the final attempt's duration. For example, an order waits 10 minutes before a retry succeeds in 100 ms: the customer waited over 10 minutes, even though a per-attempt metric reports 100 ms.
 
-Với một sự kiện tách sang hai nhánh, định nghĩa rõ kết thúc là nhánh nào hoặc khi cả hai nhánh hoàn tất. Nếu chỉ đo nhánh email nhanh, không thể dùng kết quả để cam kết nhánh ghi sổ kế toán.
+When an event splits into two branches, explicitly define whether the end milestone is one specific branch or both branches completing. Measuring only a fast email branch cannot back a guarantee on the slower accounting-ledger branch.
 
-## 7. Percentile cần đi cùng tiến triển và số lượng
+## 7. Percentiles Must Be Paired with Progress and Counts
 
-### 7.1. Một kết quả nhanh không đại diện cho bản tin mắc kẹt
+### 7.1. Fast Completions Do Not Represent Stuck Messages
 
-Giả sử trong một phút:
-
-```text
-9.900 sự kiện hoàn tất trong 0,2 giây
-100 sự kiện vẫn đang chờ, đã quá 5 phút
-```
-
-Nếu chỉ phát metric khi hoàn tất, 100 sự kiện chưa xong chưa đóng góp mẫu độ trễ cuối cùng. p95 của tập hoàn tất có thể vẫn rất tốt. Đây là hệ quả của cách chọn mẫu đo, không chứng minh 100 sự kiện kia đáp ứng mục tiêu.
-
-Vì vậy, một phần theo dõi độ trễ nên đi cùng:
-
-- Số sự kiện được chấp nhận tại nguồn.
-- Số kết quả hoàn tất thành công.
-- Số lỗi cuối cùng hoặc bản tin chuyển sang luồng xử lý lỗi.
-- Khối lượng chưa hoàn tất và tuổi chờ, nếu ứng dụng đo được.
-- Tình trạng instrumentation và sự hiện diện của dữ liệu quan sát.
-
-Đối chiếu các số đếm cần cùng tập sự kiện và chính sách chống trùng. Trong một hệ thống có lọc, gộp hoặc tách sự kiện, số bản tin vào và số bản tin ra không nhất thiết phải bằng nhau. Cần viết quan hệ kỳ vọng trước khi dùng chênh lệch đó làm cảnh báo.
-
-### 7.2. Đừng cộng hoặc lấy trung bình các p95
-
-Ví dụ hai đoạn liên tiếp A và B. Những sự kiện chậm nhất ở A chưa chắc cũng chậm nhất ở B. Vì vậy:
+Suppose in one minute:
 
 ```text
-p95(A + B) không suy ra bằng p95(A) + p95(B)
+9,900 events complete in 0.2 seconds
+100 events are still pending, already over 5 minutes
 ```
 
-Tương tự, lấy trung bình p95 của từng worker không cho p95 của toàn bộ tập sự kiện. Một worker xử lý 10 mẫu và một worker xử lý 100.000 mẫu không có trọng số bằng nhau.
+If metrics are emitted only upon completion, the 100 unfinished events have not contributed final latency samples. The p95 of the completed set can still look great. This is a consequence of sample selection, not proof that those 100 events meet the objective.
 
-Datadog distribution hỗ trợ tính percentile trên các mẫu được tổng hợp, và tính năng percentile cần được bật cho metric phù hợp. Với metric tự tạo, nên gửi mẫu độ trễ dưới dạng distribution thay vì gửi “p95 đã tính sẵn” rồi tiếp tục lấy trung bình ở dashboard. [Distribution metrics](https://docs.datadoghq.com/metrics/distributions/).
+Therefore, latency tracking should be accompanied by:
 
-Đối với mục tiêu “99% đơn hàng được tạo hóa đơn dưới 30 giây”, p99 độ trễ là một góc nhìn. Để đánh giá đầy đủ, phải định nghĩa cả sự kiện thất bại, sự kiện chưa hoàn tất quá hạn và mẫu số của mục tiêu; một percentile của tập thành công không tự chứa các trường hợp đó.
+- Number of events accepted at the source.
+- Number of successful completions.
+- Number of final failures or messages routed to error streams.
+- Unfinished backlog volume and waiting age, if the application can measure them.
+- Instrumentation status and telemetry data presence.
 
-## 8. Thu thập ba lớp tín hiệu trong Datadog
+Reconciling counts requires matching event populations and deduplication policies. In a system with filtering, aggregation, or splitting, inbound message counts do not have to equal outbound message counts. Write down the expected relationship before turning a difference into an alert.
 
-### 8.1. Cấu hình lag có phạm vi hẹp cho bài thực hành
+### 7.2. Do Not Add or Average p95 Values
 
-Ví dụ cấu hình cho môi trường Kafka lab đã có Datadog Agent:
+Consider two consecutive segments A and B. The slowest events in A are not necessarily the slowest events in B. Therefore:
+
+```text
+p95(A + B) cannot be derived as p95(A) + p95(B)
+```
+
+Similarly, averaging each worker's p95 does not yield the p95 of the whole event population. A worker processing 10 samples and a worker processing 100,000 samples do not have equal weight.
+
+Datadog distribution metrics support computing percentiles over aggregated samples, and percentile calculation must be enabled for the relevant metric. For custom metrics, emit latency samples as distributions rather than emitting pre-computed "p95" values and averaging them on a dashboard. [Distribution metrics](https://docs.datadoghq.com/metrics/distributions/).
+
+For a goal such as "99% of orders have invoices created in under 30 seconds," p99 latency is one perspective. To evaluate completely, define failed events, overdue unfinished events, and the objective's denominator; a percentile of successful completions alone does not capture those cases.
+
+## 8. Collecting the Three Signal Layers in Datadog
+
+### 8.1. Scoped Lag Configuration for the Lab Exercise
+
+Example configuration for a Kafka lab environment with a Datadog Agent:
 
 ```yaml
 # conf.d/kafka_consumer.d/conf.yaml
@@ -344,23 +344,23 @@ instances:
       - team:commerce
 ```
 
-Đây là ví dụ lab dùng listener đã được chuẩn bị, chưa chứa cấu hình SASL/TLS. `kafka_cluster` ở đây là tag tự quy ước, không phải cam kết mọi nguồn đều xuất tag này. Khi triển khai trong môi trường có bảo mật, bổ sung cơ chế xác thực tương thích và quyền quan sát đúng phạm vi; không hạ bảo mật để làm ví dụ chạy.
+This is a lab example using a pre-configured listener and does not include SASL/TLS settings. `kafka_cluster` here is a custom convention tag, not a guarantee that every source emits this tag. In secured environments, add compatible authentication and properly scoped observation permissions; never weaken security just to make an example run.
 
-Trong cấu hình mẫu chính thức, danh sách partition rỗng cho phép lấy các partition của topic được chọn; `tags` gắn tag lên dữ liệu instance. Đối chiếu file mẫu theo phiên bản integration đang cài. [Cấu hình Kafka Consumer chính thức](https://raw.githubusercontent.com/DataDog/integrations-core/master/kafka_consumer/datadog_checks/kafka_consumer/data/conf.yaml.example).
+In the official example configuration, an empty partition list collects partitions for the chosen topic; `tags` attaches tags to instance data. Check the sample config matching your installed integration version. [Official Kafka Consumer configuration](https://raw.githubusercontent.com/DataDog/integrations-core/master/kafka_consumer/datadog_checks/kafka_consumer/data/conf.yaml.example).
 
-Sau khi nạp cấu hình theo cách vận hành Agent hiện có, kiểm tra:
+After loading the configuration per your Agent workflow, verify:
 
 ```bash
 sudo datadog-agent status
 ```
 
-Tìm `kafka_consumer`, xem lỗi kết nối/quyền và xác nhận `kafka.consumer_lag` xuất hiện cho đúng group. Tránh cho nhiều Agent cùng thu một cấu hình group không có chủ đích; ở Kubernetes, có thể tổ chức cluster check theo kiến trúc triển khai. [Xác minh Kafka Consumer integration](https://docs.datadoghq.com/integrations/kafka-consumer/).
+Look for `kafka_consumer`, check for connection/permission errors, and confirm `kafka.consumer_lag` appears for the right group. Avoid having multiple Agents collect the same group configuration unintentionally; in Kubernetes, cluster checks can be organized according to deployment architecture. [Verify Kafka Consumer integration](https://docs.datadoghq.com/integrations/kafka-consumer/).
 
-Bài thực hành chỉ cần chọn một đầu mối thu lag cho phạm vi này. Nếu hai collector phát cùng số đo với hai host tag khác nhau, một phép `sum` có thể đếm hai lần. Không chữa hiện tượng trùng bằng cách đổi tùy tiện mọi biểu đồ sang `max`; cần xác định chủ sở hữu thu thập trước.
+This lab needs only one collector collecting lag for this scope. If two collectors emit the same measurement with two different host tags, a `sum` can double-count. Do not fix duplication by arbitrarily switching every chart to `max`; clarify collection ownership first.
 
-### 8.2. Instrument producer và consumer nếu cần DSM
+### 8.2. Instrument Producer and Consumer When DSM Is Needed
 
-Ví dụ dịch vụ Java đã có tracer được quản lý và Agent khả dụng:
+Example for a Java service with a managed tracer and available Agent:
 
 ```bash
 export DD_SERVICE=billing-worker
@@ -372,279 +372,279 @@ export DD_TRACE_REMOVE_INTEGRATION_SERVICE_NAMES_ENABLED=true
 java -javaagent:/opt/datadog/dd-java-agent.jar -jar billing-worker.jar
 ```
 
-Bật ở các dịch vụ produce/consume cần quan sát, không chỉ broker. Đây là mẫu khởi chạy trong môi trường lab; đường dẫn JAR và cách truyền biến phụ thuộc nền tảng. Tài liệu Java liệt kê Agent, tracer và thư viện tối thiểu cho từng công nghệ. [Thiết lập DSM cho Java](https://docs.datadoghq.com/data_streams/setup/language/java/).
+Enable this on the producing/consuming services you want to observe, not only on brokers. This is a lab launch pattern; JAR paths and how variables are passed depend on your platform. The Java documentation lists minimum Agent, tracer, and library versions per technology. [Setup DSM for Java](https://docs.datadoghq.com/data_streams/setup/language/java/).
 
-Với Kafka, DSM truyền context qua header. Tài liệu hiện ghi nhận `kafka-clients` 3.7.x có giới hạn sinh lag; Kafka Streams Java cũng chỉ được hỗ trợ một phần. Do đó, “đã có trace” không đủ để kết luận mọi metric DSM đều phải xuất hiện. Kiểm tra ma trận theo thư viện và phiên bản thực tế. [DSM cho Kafka](https://docs.datadoghq.com/data_streams/setup/technologies/kafka/).
+For Kafka, DSM propagates context via headers. Documentation currently notes that `kafka-clients` 3.7.x has lag-generation limitations; Java Kafka Streams also has partial support. Therefore, "having traces" is not enough to assume every DSM metric must appear. Check the compatibility matrix against your actual library and version. [DSM for Kafka](https://docs.datadoghq.com/data_streams/setup/technologies/kafka/).
 
-Nếu ứng dụng tạo bản tin mới nhưng bỏ các header cần thiết hoặc chuyển xử lý qua cấu trúc bất đồng bộ không được hỗ trợ, hãy xác minh continuity của pathway. Dữ liệu chỉ xuất hiện ở một đoạn nên được gắn nhãn theo đoạn đó.
+If an application creates a new message while dropping required headers or passing work through unsupported async constructs, verify pathway continuity. Data appearing on only one segment should be labeled as covering that segment.
 
-Kafka Console là một khả năng bổ sung với yêu cầu triển khai riêng; không lấy việc bật cờ console làm bằng chứng ứng dụng đã được instrument cho độ trễ xuyên luồng. Tham khảo yêu cầu hiện hành trước khi bật trong môi trường thực. [Kafka Console setup](https://docs.datadoghq.com/data_streams/kafka/setup/).
+Kafka Console is an additional capability with its own deployment requirements; do not treat enabling console flags as proof that applications are instrumented for cross-stream latency. Consult current requirements before enabling in real environments. [Kafka Console setup](https://docs.datadoghq.com/data_streams/kafka/setup/).
 
-### 8.3. Bổ sung phép đo nghiệp vụ khi ranh giới cần xa hơn
+### 8.3. Add Business Measurements When Boundaries Extend Further
 
-Nếu mục tiêu kết thúc tại database, có thể thiết kế metric ứng dụng:
+If the target ends at the database, you can design an application metric:
 
 ```text
-Tên: commerce.invoice.completion_latency_seconds
-Loại: distribution
-Mẫu: durable_completion_time - original_accepted_time
-Tag hữu hạn: env, service, pipeline, outcome
+Name: commerce.invoice.completion_latency_seconds
+Type: distribution
+Sample: durable_completion_time - original_accepted_time
+Bounded tags: env, service, pipeline, outcome
 ```
 
-Chỉ phát mẫu sau tín hiệu hoàn tất phù hợp với cơ chế lưu dữ liệu của ứng dụng. Đặt `original_accepted_time` theo hợp đồng đo; replay và timestamp không hợp lệ cần được phân loại, không âm thầm đặt thành 0.
+Emit samples only after a completion signal matching the application's persistence mechanism. Set `original_accepted_time` according to the measurement contract; replays and invalid timestamps must be classified, never silently set to 0.
 
-Một datagram DogStatsD minh họa cách gửi mẫu distribution:
+A DogStatsD datagram illustrating a distribution sample:
 
 ```text
 commerce.invoice.completion_latency_seconds:12.4|d|#env:lab,service:billing-worker,pipeline:orders-to-invoice,outcome:success
 ```
 
-`d` là kiểu distribution trong giao thức DogStatsD. Ví dụ chỉ minh họa payload; ứng dụng thực nên dùng client phù hợp và kiểm tra đường gửi tới Agent. [DogStatsD datagram format](https://docs.datadoghq.com/extend/dogstatsd/datagram_shell/).
+`d` is the distribution type in the DogStatsD protocol. This example only illustrates the payload; real applications should use an appropriate client library and verify delivery to the Agent. [DogStatsD datagram format](https://docs.datadoghq.com/extend/dogstatsd/datagram_shell/).
 
-Không gửi ID từng đơn hàng thành tag metric. ID có ích để tìm một sự kiện cụ thể trong logs/traces hoặc hệ thống nghiệp vụ; metric tổng hợp nên dùng các chiều ổn định, có số lượng giá trị kiểm soát được.
+Do not send individual order IDs as metric tags. IDs are useful for finding a specific event in logs/traces or business systems; aggregated metrics should use stable dimensions with controlled cardinality.
 
-## 9. Truy vấn phải giữ đúng phạm vi và phép tổng hợp
+## 9. Queries Must Preserve Scope and Aggregation Semantics
 
-Các truy vấn sau dùng tag lab đã khai báo ở trên. Cần kiểm tra tag đang có trong Metrics Explorer; không giả định một metric từ DSM, cloud integration và Agent đều mang cùng bộ tag.
+The following queries use the lab tags declared above. Check available tags in Metrics Explorer; do not assume a metric from DSM, a cloud integration, and the Agent all carry the same tag set.
 
-### 9.1. Tổng lag trong một group
+### 9.1. Total Lag Within a Group
 
 ```text
 sum:kafka.consumer_lag{env:lab,kafka_cluster:orders-lab,consumer_group:billing} by {topic}
 ```
 
-Mục đích: quan sát tổng lag theo topic của group đã chọn, với điều kiện không thu trùng. Kết quả giữ đơn vị offset/message lag theo nguồn metric, không phải tổng số đơn hàng duy nhất.
+Purpose: observe total lag by topic for the selected group, assuming no duplicate collection. Results preserve offset/message lag units per the metric source, not the count of unique orders.
 
-### 9.2. Partition chậm nhất
+### 9.2. Slowest Partition
 
 ```text
 max:kafka.consumer_lag{env:lab,kafka_cluster:orders-lab,consumer_group:billing} by {topic}
 ```
 
-Mục đích: thấy lag lớn nhất giữa các partition trong từng topic. Để tìm thủ phạm, mở thêm biểu đồ:
+Purpose: see the largest lag across partitions within each topic. To pinpoint the culprit, open a breakdown chart:
 
 ```text
 max:kafka.consumer_lag{env:lab,kafka_cluster:orders-lab,consumer_group:billing} by {topic,partition}
 ```
 
-Biểu đồ đầu gọn để trực vận hành; biểu đồ thứ hai phục vụ khoanh vùng. Nếu đổi group hoặc cluster trong bộ lọc, phải kiểm tra phạm vi tất cả widget liên quan.
+The first chart stays compact for operations; the second helps isolate the bottleneck. If you change the group or cluster in a filter, check the scope across all related widgets.
 
-### 9.3. Độ trễ theo pathway
+### 9.3. Latency by Pathway
 
-Nếu metric đã có và percentile được hỗ trợ/bật cho phạm vi đang dùng:
+When the metric exists and percentiles are supported/enabled for the scope in use:
 
 ```text
 p95:data_streams.latency{env:lab,start:orders-api,end:billing-worker,pathway_type:full}
 ```
 
-Ví dụ này đo đoạn được DSM ghi nhận đến `billing-worker`. Chú thích widget phải ghi đúng điểm kết thúc. Nếu `orders-api` không thực sự là nguồn của pathway được instrument, truy vấn có thể không có dữ liệu; không đổi bộ lọc cho đến khi có một đường xanh mà bỏ qua ý nghĩa.
+This example measures the segment recorded by DSM up to `billing-worker`. Widget notes must state the exact endpoint. If `orders-api` is not actually the origin of the instrumented pathway, the query may return no data; do not tweak filters just to get a green line while ignoring its meaning.
 
-Để quan sát metric nghiệp vụ tự tạo ở phần trước:
+To observe the custom business metric from earlier:
 
 ```text
 p95:commerce.invoice.completion_latency_seconds{env:lab,pipeline:orders-to-invoice,outcome:success}
 ```
 
-Hai đường có thể khác nhau vì khác ranh giới và tập mẫu. Không lấy hiệu hai percentile để khẳng định “thời gian database”; cần phép đo trực tiếp hoặc trace phù hợp cho đoạn đó.
+The two lines can differ because they have different boundaries and sample populations. Do not subtract two percentiles to claim "database time"; use direct measurements or appropriate traces for that segment.
 
-### 9.4. Hai phép tổng hợp cần đọc riêng
+### 9.4. Two Aggregations to Read Separately
 
-Trong một metric monitor, việc tổng hợp giữa các series và việc tổng hợp qua cửa sổ thời gian là hai lựa chọn khác nhau. Chọn `max by partition` rồi `avg over last 5 minutes` không có nghĩa “mọi điểm trong 5 phút đều vượt ngưỡng”. [Metric monitor](https://docs.datadoghq.com/monitors/types/metric/).
+In a metric monitor, spatial aggregation across series and temporal aggregation across the evaluation window are two separate choices. Choosing `max by partition` and `avg over last 5 minutes` does not mean "every point in 5 minutes exceeded the threshold." [Metric monitor](https://docs.datadoghq.com/monitors/types/metric/).
 
-Ví dụ năm giá trị mỗi phút là `0, 0, 0, 0, 100.000`. Trung bình là 20.000, còn lớn nhất là 100.000. Cả hai đều đúng, nhưng một cái nhấn vào mức duy trì, cái kia nhấn vào đỉnh.
+For example, five per-minute values are `0, 0, 0, 0, 100,000`. The average is 20,000, while the maximum is 100,000. Both are accurate, but one emphasizes sustained levels and the other emphasizes peaks.
 
-Không dùng `rate()` hoặc `as_rate()` để biến mọi lag gauge thành tốc độ xử lý. Muốn nghiên cứu độ dốc backlog, phải hiểu phép biến đổi, thời gian lấy mẫu, reset và nhiễu do commit; nhãn kết quả cũng phải là thay đổi lag theo thời gian.
+Do not use `rate()` or `as_rate()` to turn any lag gauge into a processing rate. Studying backlog slope requires understanding transformations, sampling intervals, resets, and commit noise; the resulting label must also be rate of change in lag over time.
 
-## 10. Dashboard và cảnh báo theo mục đích vận hành
+## 10. Dashboards and Alerts Aligned with Operational Purpose
 
-### 10.1. Một bố cục đủ để điều tra
+### 10.1. A Layout Sufficient for Investigation
 
-| Khu vực | Nội dung | Cách sử dụng |
+| Area | Contents | Usage |
 | --- | --- | --- |
-| Tác động | Độ trễ đến đích nghiệp vụ, số hoàn tất, số lỗi, tuổi chờ | Xác định khách hàng hoặc dữ liệu bị ảnh hưởng |
-| Tiến triển | Tổng lag group, partition max, tốc độ vào và tiến triển consumer | Phân biệt backlog mới, backlog tồn lâu và lệch partition |
-| Nền tảng | Tài nguyên broker, khả dụng partition, replica và lỗi | Tìm giới hạn nền tảng có thể giải thích sự cố |
-| Ứng dụng | Worker, GC, pool, gọi database/API, retry | Tìm đoạn xử lý gây chậm |
-| Bối cảnh | Triển khai phiên bản, rebalance, thay đổi schema/cấu hình | Xác định sự kiện trùng thời gian cần kiểm chứng |
+| Impact | Latency to business destination, completions, failures, waiting age | Identify affected customers or data |
+| Progress | Group total lag, partition max, incoming rate, consumer advance | Distinguish fresh backlog, long-lived backlog, and partition skew |
+| Platform | Broker resources, partition availability, replicas, and errors | Find platform limits that may explain the incident |
+| Application | Workers, GC, pools, DB/API calls, retries | Find which processing step causes slowness |
+| Context | Version deployments, rebalances, schema/config changes | Identify coincident events to verify |
 
-Để các biểu đồ có cùng mốc thời gian và múi giờ. Ghi cả đơn vị `ms` hoặc `s`; 5.000 ms và 5 s bằng nhau, nhưng một ngưỡng nhập sai đơn vị có thể lệch 1.000 lần.
+Keep all charts on the same time range and time zone. Always display units (`ms` or `s`); 5,000 ms and 5 s are equal, but a threshold entered in the wrong unit can be off by 1,000x.
 
-Trong dashboard lab, có thể đặt ví dụ mục tiêu hóa đơn hoàn tất dưới 30 giây. Ngưỡng lag theo offset cần dựa trên tốc độ và phân bố thực tế; không có phép quy đổi cố định “1.000 offset luôn bằng 30 giây”.
+On a lab dashboard, you might set an example target of invoice completion under 30 seconds. Offset-based lag thresholds must reflect actual rates and distributions; there is no fixed rule that "1,000 offsets always equals 30 seconds."
 
-### 10.2. Dùng nhiều loại cảnh báo có chủ đích
+### 10.2. Use Multiple Purpose-Built Alert Types
 
-| Mục tiêu cảnh báo | Điều kiện minh họa | Nhóm xử lý chính |
+| Alert goal | Illustrative condition | Primary handling team |
 | --- | --- | --- |
-| Suy giảm khả dụng broker | Partition không phục vụ được | Đội nền tảng Kafka |
-| Tụt tiến triển group | Lag lớn kéo dài hoặc một partition không tiến | Đội sở hữu consumer |
-| Tác động nghiệp vụ | Độ trễ đến đích vượt mục tiêu | Đội sở hữu pipeline |
-| Mắc kẹt ít bản tin | Tuổi chờ vượt hạn dù tổng lag nhỏ | Đội ứng dụng/nghiệp vụ |
-| Mất nguồn quan sát | Metric kỳ vọng dừng xuất hiện | Đội thu thập và dịch vụ liên quan |
-| Mất lưu lượng nguồn | Không có sự kiện khi lịch nghiệp vụ kỳ vọng có | Đội producer |
+| Broker availability degradation | Partition unable to serve | Kafka platform team |
+| Consumer group falling behind | Sustained high lag or a stalled partition | Consumer-owning team |
+| Business impact | End-destination latency exceeds objective | Pipeline-owning team |
+| Few stuck messages | Waiting age exceeds limit despite small total lag | Application/business team |
+| Loss of observability | Expected metrics stop arriving | Collection team and related services |
+| Loss of source traffic | No events when business schedule expects traffic | Producer team |
 
-Datadog có template cho consumer lag theo thời gian, partition offline và nguy cơ lag gần retention. Xem template như điểm bắt đầu, rồi xác định cửa sổ, scope và người nhận theo hệ thống của mình. [Kafka monitors and automation](https://docs.datadoghq.com/data_streams/kafka/monitors_and_automation/).
+Datadog provides templates for time-based consumer lag, offline partitions, and lag approaching retention. Treat templates as starting points, then define windows, scope, and recipients for your system. [Kafka monitors and automation](https://docs.datadoghq.com/data_streams/kafka/monitors_and_automation/).
 
-Khi lag gần giới hạn lưu giữ, cần đánh giá khả năng mất dữ liệu chưa đọc, không chỉ vi phạm độ trễ. Không reset offset hoặc xóa backlog để làm biểu đồ giảm; các hành động đó đổi nghĩa dữ liệu và có thể bỏ công việc cần xử lý.
+When lag approaches retention limits, evaluate the risk of losing unread data, not just latency SLO breaches. Do not reset offsets or purge backlog just to make charts drop; those actions alter data semantics and can discard work that must be processed.
 
-### 10.3. Missing data phải được hiểu riêng
+### 10.3. Missing Data Must Be Interpreted Separately
 
-Có thể xảy ra ba tình huống:
+Three situations can occur:
 
-1. Producer hợp lệ không tạo sự kiện vì ngoài giờ nghiệp vụ.
-2. Consumer không còn xuất dữ liệu vì tiến trình hoặc instrumentation bị lỗi.
-3. Agent hoặc tuyến gửi telemetry bị gián đoạn.
+1. A healthy producer emits no events because it is outside business hours.
+2. A consumer stops emitting data because its process or instrumentation failed.
+3. The Agent or telemetry pipeline is disrupted.
 
-Chúng có thể đều tạo khoảng trống trên một biểu đồ nhưng cần phản ứng khác nhau. Với metric luôn được kỳ vọng tồn tại, cấu hình missing-data behavior rõ ràng. Datadog lưu ý một monitor chưa từng thấy dữ liệu cho scope mới không tự phát hiện đầy đủ mọi nguồn chưa xuất hiện. [Cấu hình No data](https://docs.datadoghq.com/monitors/configuration/).
+All three can create gaps on a chart, yet they require different responses. For metrics expected to always exist, configure explicit missing-data behavior. Datadog notes that a monitor that has never seen data for a new scope will not automatically detect every unappeared source. [No data configuration](https://docs.datadoghq.com/monitors/configuration/).
 
-Không đặt missing latency thành 0 để thể hiện “không có bản tin chậm”. Khi không có mẫu hoàn tất, cần xem lưu lượng, tiến triển và health trước khi kết luận. Cũng không áp cảnh báo mất lưu lượng 24/7 cho một topic chỉ dùng theo lịch hằng ngày mà chưa xét lịch đó.
+Do not replace missing latency with 0 to mean "no slow messages." When there are no completion samples, check throughput, progress, and health before concluding. Also do not apply a 24/7 no-traffic alert to a topic used only on a daily schedule without accounting for that schedule.
 
-## 11. Bài thực hành: tạo ba kiểu chậm trong môi trường lab
+## 11. Lab Exercise: Creating Three Delay Patterns in a Lab Environment
 
-Mục tiêu thực hành là đọc các tín hiệu và giải thích khác biệt, không tối ưu broker hoặc thay đổi dữ liệu sản xuất.
+The goal of this exercise is to read signals and explain differences—not to tune brokers or alter production data.
 
-### 11.1. Chuẩn bị
+### 11.1. Preparation
 
-Sử dụng pipeline lab có:
+Use a lab pipeline containing:
 
-- Một topic `orders.created` và group `billing`.
-- Producer tạo tải có kiểm soát, ví dụ 100 bản tin/giây.
-- Consumer có thể điều chỉnh thời gian xử lý trong cấu hình lab.
-- Điểm kết thúc hóa đơn được định nghĩa rõ.
-- Datadog thu broker metrics, lag và phép đo độ trễ phù hợp.
-- Logs có mã liên kết sự kiện ở dạng đã được phép sử dụng.
+- A topic `orders.created` and group `billing`.
+- A producer generating controlled load, e.g., 100 messages/second.
+- A consumer whose processing delay can be tuned via lab configuration.
+- A clearly defined invoice completion point.
+- Datadog collecting broker metrics, lag, and appropriate latency measurements.
+- Logs containing event correlation IDs in an approved format.
 
-Ghi lại trước thử nghiệm: số partition, số worker, chính sách commit, nguồn timestamp, phiên bản ứng dụng và thời gian thu thập metrics. Không cần đọc nội dung nhạy cảm của bản tin để so sánh backlog.
+Record before testing: partition count, worker count, commit policy, timestamp source, application version, and metric collection interval. You do not need to read sensitive message payloads to compare backlogs.
 
-Một bảng ghi kết quả:
+A results recording table:
 
-| Thử nghiệm | Broker | Lag group/partition | Độ trễ đến đích | Số hoàn tất | Giải thích |
+| Test | Broker | Group/partition lag | Latency to destination | Completion count | Explanation |
 | --- | --- | --- | --- | --- | --- |
-| Bình thường | Ghi giá trị | Ghi giá trị | Ghi giá trị | Ghi giá trị | Ghi giả thiết |
-| Tạm dừng consumer | Ghi giá trị | Ghi giá trị | Ghi giá trị | Ghi giá trị | Ghi giả thiết |
-| Làm chậm xử lý | Ghi giá trị | Ghi giá trị | Ghi giá trị | Ghi giá trị | Ghi giả thiết |
-| Chậm sau điểm đọc | Ghi giá trị | Ghi giá trị | Ghi giá trị | Ghi giá trị | Ghi giả thiết |
+| Normal | Record value | Record value | Record value | Record value | Record hypothesis |
+| Pause consumer | Record value | Record value | Record value | Record value | Record hypothesis |
+| Slow down processing | Record value | Record value | Record value | Record value | Record hypothesis |
+| Delay after read point | Record value | Record value | Record value | Record value | Record hypothesis |
 
-### 11.2. Thử nghiệm A: dừng consumer, giữ producer
+### 11.2. Test A: Stop Consumer, Keep Producer Running
 
-Tạm dừng consumer bằng cơ chế quản lý môi trường lab. Giữ producer gửi 100 bản tin/giây trong 60 giây, nếu môi trường đủ tài nguyên và không phát sinh lỗi.
+Pause the consumer using the lab environment's management mechanism. Keep the producer sending 100 messages/second for 60 seconds, provided the environment has sufficient resources and no errors occur.
 
-Kỳ vọng trong mô hình đơn giản: lag tăng khoảng 6.000 offset trên tổng các partition được theo dõi. Broker có thể vẫn bình thường. Metric hoàn tất giảm hoặc dừng, còn percentile của tập hoàn tất có thể không có mẫu mới.
+Simple-model expectation: lag increases by about 6,000 offsets across monitored partitions. The broker may remain normal. Completion metrics drop or stop, while completion percentiles may have no new samples.
 
-Bật lại consumer, quan sát lag và tốc độ hoàn tất. Nếu consumer xử lý 150 bản tin/giây trong khi producer vẫn tạo 100, công suất dư là 50; dự kiến cần khoảng 120 giây để dọn 6.000 bản tin, với các giả thiết đã nêu.
+Restart the consumer and observe lag and completion rate. If the consumer processes 150 messages/second while the producer continues emitting 100, spare capacity is 50; draining 6,000 messages is expected to take about 120 seconds, under the stated assumptions.
 
-Ghi cả khác biệt giữa kỳ vọng và đo được: commit theo batch, thời gian khởi động, rebalance, lệch partition hoặc độ trễ telemetry có thể làm đường thực tế khác mô hình.
+Record differences between expected and observed values: batch commits, startup time, rebalances, partition skew, or telemetry delay can make actual curves differ from the simple model.
 
-### 11.3. Thử nghiệm B: tăng thời gian xử lý phía consumer
+### 11.3. Test B: Increase Consumer Processing Time
 
-Ở cấu hình lab, thêm một khoảng chờ có kiểm soát trước khi ghi kết quả. Giữ nguyên tốc độ producer.
+In the lab configuration, add a controlled wait before writing the result. Keep the producer rate unchanged.
 
-Nếu commit nằm sau hoàn tất, lag theo commit có thể tăng. Nếu consumer đã đọc trước nhiều dữ liệu, lag theo vị trí đọc có thể thấp hơn. Broker metrics chưa nhất thiết đổi đáng kể.
+If commits occur after completion, committed lag can rise. If the consumer prefetches records, read-position lag may stay lower. Broker metrics do not necessarily change significantly.
 
-Mở APM trace hoặc logs đã có để xác định thời gian nằm ở đoạn worker nào. Nếu chỉ nhìn broker, ta khó giải thích vì sao thời gian hoàn tất tăng.
+Open available APM traces or logs to identify which worker step holds the time. Looking only at the broker makes it hard to explain why completion time increased.
 
-Kết thúc thử nghiệm, trả thời gian xử lý về mức ban đầu. Xác nhận backlog đang giảm và kết quả nghiệp vụ tiếp tục được tạo, không chỉ tiến trình đã khởi động lại.
+After the test, restore processing time to baseline. Verify that the backlog is draining and business outcomes continue to be produced—not just that the process restarted.
 
-### 11.4. Thử nghiệm C: công việc tiếp tục sau mốc đọc/commit
+### 11.4. Test C: Work Continues After the Read/Commit Point
 
-Dùng một chế độ lab đã được thiết kế sẵn: worker đọc và chuyển công việc vào một bước bất đồng bộ nội bộ; bước ghi kết quả bị làm chậm. Không sửa chính sách commit sản xuất để tạo thử nghiệm này.
+Use a pre-designed lab mode: the worker reads and hands work to an internal asynchronous step; the result-writing step is slowed down. Do not alter production commit policies to create this test.
 
-Quan sát ba nhóm:
+Observe the three groups:
 
 ```text
-Broker: có thể bình thường
-Offset lag: có thể nhỏ
-Công việc nội bộ và độ trễ đến đích: tăng
+Broker: may remain normal
+Offset lag: may stay small
+Internal work and latency to destination: increase
 ```
 
-Giải thích điểm đo nào đã bị vượt qua và điểm nào chưa. Nếu DSM pathway chỉ dừng tại thao tác nhận bản tin, kết quả đó không bao gồm toàn bộ bước ghi phía sau. Đối chiếu với metric hoàn tất nghiệp vụ.
+Explain which measurement points have been crossed and which have not. If the DSM pathway stops at message receipt, that measurement does not include the subsequent write step. Cross-check against the business completion metric.
 
-Bài thực hành đạt mục tiêu khi người học có thể giải thích sự khác nhau bằng ranh giới đo, không coi một bộ metrics là sai chỉ vì nó khác bộ còn lại.
+The exercise succeeds when the learner can explain the discrepancy using measurement boundaries rather than calling one set of metrics wrong simply because it differs from another.
 
-### 11.5. Kết thúc thực hành
+### 11.5. Concluding the Lab
 
-Dừng tải thử, khôi phục cấu hình lab và kiểm tra tiến triển của group. Ghi lượng kết quả thành công, lỗi, bản tin còn tồn và thời điểm hoàn tất. Đánh dấu các replay hoặc dữ liệu thử để lần xem dashboard sau không hiểu đó là lưu lượng thực.
+Stop the test load, restore lab settings, and verify group progress. Record successful outcomes, errors, remaining backlog, and completion times. Tag replays or test data so future dashboard viewers do not mistake them for real traffic.
 
-Sản phẩm học tập là một ảnh chụp hoặc ghi chép có phạm vi, thời gian, đơn vị và giả thiết, kèm kết luận như: “Broker không cho thấy giới hạn rõ ràng; partition 2 của group billing không tiến, trong khi worker đang chờ database”. Kết luận này cho biết bước điều tra tiếp theo mà không khẳng định quá mức dữ liệu.
+The learning deliverable is a snapshot or note with scope, time range, units, and assumptions, plus a conclusion such as: "Broker shows no clear bottleneck; partition 2 of group billing is not advancing while the worker waits on the database." This conclusion guides the next investigative step without overclaiming from the data.
 
-## 12. Một quy trình điều tra ngắn khi có cảnh báo
+## 12. A Short Investigation Workflow When an Alert Fires
 
-### Bước 1: Xác nhận dữ liệu quan sát đáng tin
+### Step 1: Verify the Telemetry Is Trustworthy
 
-Kiểm tra time range, scope, đơn vị, thời điểm dữ liệu mới nhất và việc thay đổi tag sau deploy. Một đường biến mất ngay khi đổi `service` có thể là đổi định danh, không phải hồi phục.
+Check time range, scope, units, latest data timestamp, and post-deploy tag changes. A line disappearing right after changing `service` may be an identity change rather than recovery.
 
-### Bước 2: Xác định tác động và ranh giới
+### Step 2: Determine Impact and Boundaries
 
-Hỏi dữ liệu bị trễ đến đâu: chưa đọc khỏi Kafka, đã đọc nhưng chưa lưu, hay đã lưu nhưng chưa chuyển sang hệ thống kế tiếp? Đối chiếu số kết quả và tuổi chờ với mục tiêu đã định nghĩa.
+Ask how far data is delayed: unread in Kafka, read but unpersisted, or persisted but not yet forwarded to the next system? Compare outcome counts and waiting age against defined targets.
 
-### Bước 3: Khoanh group và partition
+### Step 3: Isolate Group and Partition
 
-So tổng lag, partition max và xu hướng. Kiểm tra phân công worker, rebalance, lỗi lặp lại và thay đổi phân phối khóa. Nếu một partition nóng, thêm replica không mặc nhiên giải quyết được.
+Compare total lag, partition max, and trend. Check worker assignments, rebalances, repeated errors, and changes in key distribution. If one partition is hot, adding replicas will not automatically fix it.
 
-### Bước 4: Đối chiếu broker, ứng dụng và hệ thống đích
+### Step 4: Correlate Broker, Application, and Target System
 
-| Mẫu bằng chứng | Giả thuyết cần kiểm chứng | Kiểm tra tiếp theo |
+| Evidence pattern | Hypothesis to verify | Next check |
 | --- | --- | --- |
-| Nhiều group cùng trễ, broker có lỗi phục vụ | Sự cố nền tảng hoặc tuyến mạng chung | Partition/broker bị ảnh hưởng, logs lỗi và tài nguyên |
-| Một group trễ, broker ổn định | Worker hoặc hệ thống đích của group | Pool, GC, truy vấn/API và retry |
-| Một partition trễ rõ rệt | Lệch khóa hoặc bản tin gây chặn | Phân bố dữ liệu, logs lỗi theo partition |
-| Lag thấp, độ trễ nghiệp vụ cao | Công việc sau mốc đọc/commit | Hàng đợi nội bộ và bước hoàn tất |
-| Lag giảm rất nhanh sau đổi cấu hình | Bắt kịp hoặc thay đổi offset/scope | Kết quả thực, lịch sử thay đổi và mốc offset |
-| Độ trễ tốt nhưng không còn kết quả mới | Tập mẫu không phản ánh dữ liệu đang chờ | Lưu lượng nguồn, backlog và health thu thập |
+| Multiple groups delayed, broker shows serving errors | Shared platform or network issue | Affected partitions/brokers, error logs, and resources |
+| One group delayed, broker stable | Worker or downstream target of that group | Pools, GC, queries/APIs, and retries |
+| One partition markedly delayed | Key skew or blocking message | Data distribution, error logs by partition |
+| Low lag, high business latency | Work occurring after read/commit milestone | Internal queues and completion steps |
+| Lag drops sharply after config change | Catch-up or offset/scope change | Actual outcomes, change history, and offset positions |
+| Good latency but no new outcomes | Sample set misses stalled messages | Source traffic, backlog, and collection health |
 
-### Bước 5: Chọn hành động có bằng chứng
+### Step 5: Choose an Evidence-Backed Action
 
-Có thể cần sửa truy vấn chậm, điều chỉnh giới hạn downstream, thay đổi phân phối khóa hoặc tăng công suất worker. Đánh giá ảnh hưởng lên hệ thống đích: nhiều worker hơn có thể làm database quá tải.
+You may need to fix slow queries, tune downstream limits, change key distribution, or increase worker capacity. Evaluate the impact on the target system: more workers can overload the database.
 
-Không dùng reset offset như một thao tác “xóa cảnh báo”. Nếu cần bỏ qua hoặc phát lại dữ liệu, đó là quyết định về xử lý dữ liệu với phạm vi, người chịu trách nhiệm và cách đối chiếu kết quả riêng.
+Do not use an offset reset as an "alert-clearing" operation. If data needs to be skipped or replayed, that is a data-processing decision with its own scope, owner, and outcome reconciliation plan.
 
-### Bước 6: Xác nhận hồi phục ở cả ba lớp
+### Step 6: Confirm Recovery Across All Three Layers
 
-Một hồi phục có cơ sở cần cho thấy nền tảng phục vụ ổn định, group tiếp tục tiến và kết quả đến đích đúng mục tiêu. Nếu lag giảm vì producer ngừng mà không còn đơn hàng mới được chấp nhận, pipeline chưa đáp ứng chức năng mong muốn.
+A solid recovery shows the serving platform is stable, the group continues advancing, and outcomes reach the destination on target. If lag dropped only because the producer stopped accepting new orders, the pipeline is not fulfilling its intended function.
 
-## 13. Tag, khối lượng thu thập và chi phí
+## 13. Tags, Collection Volume, and Cost
 
-Dùng những chiều thật sự phục vụ câu hỏi vận hành:
+Use dimensions that genuinely serve operational questions:
 
-| Chiều | Cách dùng |
+| Dimension | Usage |
 | --- | --- |
-| `env` | Tách lab, staging và production |
-| Định danh cluster | Tránh trộn các topic cùng tên ở nhiều cluster |
-| `topic`, `consumer_group` | Tìm nghĩa vụ tiêu thụ và đội sở hữu |
-| `partition` | Điều tra lệch tải và điểm mắc kẹt |
-| `service`, `version` | Đối chiếu thay đổi ứng dụng trong dữ liệu có các tag này |
-| `pipeline` | Nhãn hữu hạn cho metric nghiệp vụ tự thiết kế |
+| `env` | Separate lab, staging, and production |
+| Cluster identifier | Avoid mixing identically named topics across clusters |
+| `topic`, `consumer_group` | Locate consumption obligations and owning teams |
+| `partition` | Investigate load skew and stall points |
+| `service`, `version` | Correlate application changes where tags are present |
+| `pipeline` | Bounded label for custom business metrics |
 
-Chọn một topic, một group và tập partition cần thiết trước khi mở tự động khám phá toàn bộ. Giữ biểu đồ tổng hợp gọn cho người trực, còn chi tiết partition phục vụ khoanh vùng.
+Pick a topic, group, and partition set deliberately before enabling full auto-discovery everywhere. Keep overview charts concise for on-call responders, and use partition detail for isolation.
 
-Custom metric được định danh bằng tên và tổ hợp giá trị tag, bao gồm host. Vì vậy, đưa `order_id`, `message_id` hoặc timestamp độc nhất vào tag có thể làm số series tăng rất nhanh. [Custom metrics](https://docs.datadoghq.com/metrics/custom_metrics/).
+Custom metrics are identified by name and tag value combinations, including host. Putting `order_id`, `message_id`, or unique timestamps into tags can make series counts explode rapidly. [Custom metrics](https://docs.datadoghq.com/metrics/custom_metrics/).
 
-Ví dụ một metric có 2 môi trường, 3 pipeline và 2 outcome có tối đa 12 tổ hợp nếu các chiều độc lập và đều phát sinh. Thêm một tag có hàng triệu ID sẽ đổi quy mô hoàn toàn. Con số thực còn phụ thuộc tag bổ sung và cách thu thập; dùng phép tính này để dự kiến, không làm hóa đơn chi phí.
+For example, a metric with 2 environments, 3 pipelines, and 2 outcomes has at most 12 combinations if dimensions are independent and all occur. Adding a tag with millions of IDs changes the scale completely. Actual counts also depend on additional tags and collection methods; use this calculation for estimation, not as a billing invoice.
 
-Đối với logs, ưu tiên dữ liệu chẩn đoán cần thiết: tên group, topic, partition, kiểu lỗi, thời gian xử lý và mã liên kết được phép dùng. Không ghi mọi payload chỉ để có thể tìm một bản tin; xác định chính sách nội dung và thời gian giữ theo nhu cầu điều tra.
+For logs, prioritize necessary diagnostic fields: group name, topic, partition, error type, processing duration, and approved correlation IDs. Do not log full payloads just in case a message needs searching; define content policies and retention based on investigation needs.
 
-Các khả năng DSM và Kafka Console có điều kiện sản phẩm và triển khai riêng. Khi mở rộng, kiểm tra quyền sử dụng, nguồn metric, phạm vi được hỗ trợ và mức dữ liệu mới tạo ra; không suy rằng mọi metric nâng cao đều nằm sẵn trong cấu hình Agent cơ bản.
+DSM and Kafka Console capabilities carry separate product and deployment prerequisites. When expanding, check entitlements, metric sources, supported scope, and newly generated data volume; do not assume every advanced metric is included in a basic Agent configuration.
 
-## 14. Tự kiểm tra cách hiểu
+## 14. Self-Check
 
-1. **Broker CPU thấp và lag tăng có mâu thuẫn không?**  
-   Không. Consumer hoặc downstream có thể xử lý chậm; cần xem thêm phạm vi partition và bằng chứng ứng dụng.
+1. **Do low broker CPU and rising lag contradict each other?**  
+   No. The consumer or downstream system may be processing slowly; check partition scope and application evidence.
 
-2. **Hai biểu đồ báo lag 10 và lag 80 có thể cùng đúng không?**  
-   Có, nếu chúng dùng mốc đọc và mốc commit khác nhau. Cũng phải kiểm tra scope và thời điểm lấy mẫu.
+2. **Can two charts reporting lag 10 and lag 80 both be right?**  
+   Yes, if they use different read-position and committed-position references. Also check scope and sample timestamps.
 
-3. **10.000 offset lag tương ứng bao nhiêu giây?**  
-   Chưa đủ dữ liệu để biết. Cần timestamp hoặc phép đo thời gian phù hợp; ước lượng từ tốc độ phải có giả thiết.
+3. **How many seconds does 10,000 offset lag correspond to?**  
+   Not enough information to know. You need timestamps or appropriate time measurements; rate-based estimates require assumptions.
 
-4. **Lag bằng 0 có chứng minh hóa đơn đã lưu không?**  
-   Chỉ khi mốc tiến triển và cơ chế ứng dụng cho phép kết luận đó, đồng thời có bằng chứng kết quả. Việc đọc/commit tự nó chưa mô tả mọi bước phía sau.
+4. **Does lag equal to 0 prove invoices were saved?**  
+   Only if the progress milestone and application design support that conclusion, backed by outcome evidence. Reading/committing alone does not prove downstream steps finished.
 
-5. **p95 của các sự kiện hoàn tất tốt có chứng minh không có sự kiện mắc kẹt không?**  
-   Không. Sự kiện chưa hoàn tất có thể chưa tạo mẫu; phải xem tiến triển, số lượng và tuổi chờ.
+5. **Does p95 of successfully completed events prove no events are stuck?**  
+   No. Unfinished events may not have emitted samples yet; check progress, counts, and waiting age.
 
-6. **Có nên cộng p95 của từng đoạn thành p95 toàn pipeline không?**  
-   Không. Cần đo hoặc tổng hợp trên dữ liệu phù hợp với toàn bộ đường đi và tập sự kiện.
+6. **Should you sum per-segment p95s to get pipeline-wide p95?**  
+   No. Measure or aggregate over data representing the full path and event population.
 
-7. **Sau khi scale worker, lag giảm nhưng database lỗi tăng thì đã hồi phục chưa?**  
-   Chưa. Hồi phục phải bao gồm kết quả đến đích và sự ổn định của các thành phần liên quan.
+7. **After scaling workers, lag drops but database errors rise—has the system recovered?**  
+   No. Recovery must include outcomes reaching the destination and stability of related components.
 
-Khi sử dụng Datadog cho luồng dữ liệu, hãy giữ ba câu hỏi song song: broker có phục vụ được không, consumer đã tiến đến đâu và dữ liệu đã tới đích đúng hạn chưa. Câu trả lời trở nên có ích khi mỗi đường biểu đồ đều ghi rõ nguồn, phạm vi, đơn vị và ranh giới đo.
+When using Datadog for data flows, keep three questions in parallel: can the broker serve, how far has the consumer progressed, and has data reached its destination on time? Answers become actionable when every chart line clearly states its source, scope, unit, and measurement boundaries.

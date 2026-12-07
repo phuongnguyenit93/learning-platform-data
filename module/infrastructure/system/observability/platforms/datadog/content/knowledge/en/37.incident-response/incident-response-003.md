@@ -1,336 +1,336 @@
-# Phân công Incident Commander và người xử lý
+# Assigning Incident Commander and responders
 
-Trong một sự cố, thêm nhiều người vào cùng cuộc gọi chưa bảo đảm công việc được phối hợp. Hai kỹ sư có thể cùng kiểm tra một giả thuyết, người khác đổi cấu hình mà không ai biết, còn người nhận trách nhiệm cập nhật lại đang bận sửa lỗi. Việc phân công cần làm rõ ai giữ bức tranh tổng thể, ai thực hiện từng việc và khi nào kết quả được đưa trở lại ngữ cảnh chung.
+During an incident, adding more people to the same call does not guarantee coordinated work. Two engineers might test the same hypothesis, someone else changes a configuration without telling anyone, and the person responsible for updates gets pulled into fixing code. Assignment must clarify who holds the big picture, who executes each task, and when findings return to the shared context.
 
-**Incident Commander (IC)** điều phối quá trình ứng phó. **Người xử lý** thực hiện công việc điều tra hoặc giảm ảnh hưởng đã được giao. Một người có thể kiêm vai trò khi sự cố nhỏ, nhưng trách nhiệm của hai vai trò vẫn cần được phân biệt.
+The **Incident Commander (IC)** coordinates the response process. **Responders** execute assigned investigation or mitigation tasks. One person can hold multiple roles in a small incident, yet the responsibilities of the two roles still need to stay distinct.
 
-Trong Datadog, Incident Management có responder role mặc định `Incident Commander` và `Responder`, đồng thời hỗ trợ các role tùy chỉnh. Role này diễn đạt trách nhiệm trong incident, không phải quyền RBAC của người dùng. [Responder Roles](https://docs.datadoghq.com/incident_response/incident_management/setup_and_configuration/responder_roles/)
+In Datadog, Incident Management has default responder roles `Incident Commander` and `Responder`, and supports custom roles. These roles express responsibility inside an incident, not a user's RBAC permissions. [Responder Roles](https://docs.datadoghq.com/incident_response/incident_management/setup_and_configuration/responder_roles/)
 
-Bài dùng tình huống minh họa: `checkout-api` ở `env:prod` có độ trễ và tỷ lệ thất bại tăng. Tên người, nhiệm vụ và thời gian trong ví dụ dùng để giải thích cách phân công, không phải một sự cố đang diễn ra.
+This lesson uses an illustrative scenario: `checkout-api` in `env:prod` experiences rising latency and failure rate. Names, tasks, and timestamps in examples explain how to assign work, not an ongoing outage.
 
-## 1. IC giữ hướng ứng phó, người xử lý tạo bằng chứng và kết quả
+## 1. IC holds response direction; responders produce evidence and outcomes
 
-| Trách nhiệm | Incident Commander | Người xử lý kỹ thuật |
+| Responsibility | Incident Commander | Technical responder |
 |---|---|---|
-| Phạm vi chú ý | Ảnh hưởng, ưu tiên, nhân lực, tiến độ và phối hợp chung | Một nhiệm vụ hoặc một nhánh điều tra cụ thể |
-| Câu hỏi chính | Việc nào cần làm tiếp, ai làm và có đang giảm ảnh hưởng không? | Dữ liệu nói gì, giả thuyết nào được kiểm tra và hành động cho kết quả gì? |
-| Đầu ra | Phân công rõ, quyết định có căn cứ, cập nhật trạng thái và bàn giao | Phát hiện, hành động đã thực hiện, kết quả kiểm chứng và phần còn chưa biết |
-| Cách làm việc với người khác | Kết nối các nhánh, giải quyết xung đột và yêu cầu hỗ trợ | Báo tiến độ, rào cản và thay đổi dự kiến trong phạm vi được giao |
-| Điều không tự được suy ra | Có chức danh IC không nghĩa là giỏi nhất mọi công nghệ | Có quyền truy cập không nghĩa là tự thực hiện mọi thay đổi ngoài phối hợp |
+| Focus scope | Impact, priorities, staffing, progress, and overall coordination | A specific task or investigation branch |
+| Primary question | What needs doing next, who does it, and is impact decreasing? | What does data say, which hypothesis is tested, and what did the action yield? |
+| Output | Clear assignments, grounded decisions, status updates, and handoffs | Findings, actions taken, verification results, and remaining unknowns |
+| Working with others | Connects branches, resolves conflicts, and requests help | Reports progress, blockers, and planned changes within assigned scope |
+| What must not be inferred | Having IC title does not mean knowing every tech best | Having access does not mean making uncoordinated changes independently |
 
-Google SRE mô tả mô hình phân vai với IC điều phối, Operations Lead tập trung hoạt động kỹ thuật và Communications Lead phụ trách thông tin. Các vai trò có thể được điều chỉnh theo quy mô sự cố. Đây là mô hình tham khảo; trong Datadog, tên role bổ sung cần được tổ chức định nghĩa nếu muốn dùng. [Incident Response](https://sre.google/workbook/incident-response/)
+Google SRE describes a role split with an IC coordinating, Operations Lead focusing on technical activities, and Communications Lead handling updates. Roles can scale with incident size. This is a reference model; in Datadog, additional role names must be defined by the organization if desired. [Incident Response](https://sre.google/workbook/incident-response/)
 
-### Vì sao người hiểu hệ thống nhất không luôn nên làm IC?
+### Why the person who knows the system best should not always be IC
 
-Một chuyên gia đang phân tích trace phức tạp cần tập trung vào dữ liệu, code và dependency. Nếu người đó đồng thời phải điều phối mọi nhánh, trả lời câu hỏi của stakeholder và theo dõi việc ai đang đổi cấu hình, họ dễ bỏ lỡ một trong các trách nhiệm.
+An expert analyzing complex traces needs to focus on data, code, and dependencies. If that person must simultaneously coordinate every branch, answer stakeholder questions, and track who is changing config, they can easily drop one of those responsibilities.
 
-Có thể để chuyên gia làm người xử lý hoặc dẫn dắt nhánh kỹ thuật, còn IC giữ trạng thái chung và gỡ rào cản. IC vẫn cần hiểu đủ tình hình để hỏi đúng câu, nhận ra thiếu bằng chứng và ưu tiên nguồn lực; họ không cần tự thực hiện mọi bước debug.
+Let the expert serve as a responder or technical branch lead, while the IC maintains shared state and clears blockers. The IC still needs to understand enough of the situation to ask the right questions, spot missing evidence, and prioritize resources; they do not need to perform every debugging step themselves.
 
-Trong team nhỏ, IC có thể tạm kiêm xử lý. Khi độ phức tạp tăng, cần chủ động tách vai trò thay vì để người kiêm nhiệm âm thầm quá tải. Các dấu hiệu gồm nhiều nhánh điều tra song song, thông tin cập nhật bị bỏ trống, hành động không được ghi lại hoặc quyết định chờ một người đang bận thao tác.
+In small teams, the IC may temporarily also respond. As complexity grows, proactively split roles rather than letting the multi-hatted person quietly overload. Warning signs include multiple parallel branches, missed status updates, unrecorded actions, or decisions waiting on someone busy executing changes.
 
-## 2. Chọn và xác nhận IC ngay khi tổ chức ứng phó
+## 2. Select and confirm an IC as soon as response organizes
 
-Khi khai báo incident, xác định người đang điều phối theo quy trình trực của tổ chức. Người tạo bản ghi có thể đảm nhiệm ban đầu, nhưng cần kiểm tra field Incident Commander và thông báo rõ ai đang giữ vai trò; không để mọi người tự suy ra từ người nói nhiều nhất trong cuộc gọi.
+When declaring an incident, identify who is coordinating per your organization's on-call process. The record creator may cover initially, but check the Incident Commander field and announce clearly who holds the role; do not let everyone guess from whoever speaks most on the call.
 
-Một IC phù hợp trong tình huống cụ thể nên:
+A suitable IC for a given situation should:
 
-- Có mặt và đủ khả năng theo dõi diễn biến hiện tại.
-- Biết cách dùng quy trình incident, tìm owner và gọi hỗ trợ phù hợp.
-- Có thể giao việc, yêu cầu kết quả và ghi quyết định rõ ràng.
-- Hiểu tác động tới người dùng để giữ ưu tiên giảm ảnh hưởng.
-- Biết khi nào cần chuyển vai trò hoặc bổ sung người điều phối.
+- Be present and able to follow ongoing developments.
+- Know how to use the incident workflow, find owners, and summon needed help.
+- Be able to delegate tasks, ask for results, and record clear decisions.
+- Understand user impact to keep mitigation prioritized.
+- Know when to hand off the role or add coordinators.
 
-Không cần đợi một quản lý cấp cao hoặc chuyên gia duy nhất trước khi bắt đầu phối hợp. Một IC ban đầu có thể tổ chức các bước đầu rồi bàn giao cho người phù hợp hơn khi người đó đã sẵn sàng.
+Do not wait for a senior manager or a single specific expert before starting coordination. An initial IC can organize early steps and hand off to someone better suited once available.
 
-### Xác nhận vai trò là một trao đổi có kết thúc
+### Role confirmation is a closed-loop exchange
 
-Một lời phân công hoàn chỉnh có ba phần:
+A complete assignment has three parts:
 
 ```text
-Đề nghị: Hạnh giữ vai trò IC cho incident checkout production.
-Tiếp nhận: Hạnh xác nhận đang điều phối từ 09:05.
-Công bố: Bản ghi incident và kênh làm việc chung ghi Hạnh là IC hiện tại.
+Proposal: Hanh takes IC role for checkout production incident.
+Acceptance: Hanh confirms coordinating as of 09:05.
+Announcement: Incident record and shared channel list Hanh as current IC.
 ```
 
-Tên xuất hiện trong field không chứng minh người đó đang sẵn sàng. Nếu người được chọn không phản hồi hoặc không thể nhận, tiếp tục theo escalation path của tổ chức và giữ rõ ai điều phối tạm thời. Đừng để mọi người ngừng phối hợp trong khi chờ một tên được gán trên UI.
+A name appearing in a field does not prove that person is available. If the selected person does not respond or cannot accept, follow your organization's escalation path and keep explicit who coordinates temporarily. Do not let everyone pause coordination waiting for a UI field assignment.
 
-Datadog có thể cập nhật Incident Commander khi quá trình điều tra tiến triển; hướng dẫn bắt đầu của sản phẩm cũng phân biệt người tạo incident ban đầu với người dẫn dắt điều tra thực tế. [Getting Started with Incident Management](https://docs.datadoghq.com/getting_started/incident_management/)
+Datadog allows updating the Incident Commander as investigation progresses; the product's getting-started guide also distinguishes the initial incident creator from the actual investigation lead. [Getting Started with Incident Management](https://docs.datadoghq.com/getting_started/incident_management/)
 
-## 3. Phân vai theo nhu cầu, không theo số người tham dự
+## 3. Assign roles by need, not by attendee count
 
-Với tình huống checkout đang ảnh hưởng người dùng, có thể phân chia như sau:
+For the checkout incident impacting users, assignments might split as follows:
 
-| Vai trò trong phương án minh họa | Người phụ trách | Phạm vi chính |
+| Role in illustrative plan | Owner | Primary scope |
 |---|---|---|
-| Incident Commander | Hạnh | Giữ phạm vi tác động, ưu tiên, phân công và quyết định chung |
-| Dẫn dắt xử lý kỹ thuật | Minh | Phối hợp các nhánh kỹ thuật và trình bày phương án giảm ảnh hưởng |
-| Điều tra APM và trace | Linh | Đối chiếu latency/error theo resource, version và dependency |
-| Điều tra hạ tầng và database | Phúc | Kiểm tra tài nguyên, connection pool và dữ liệu liên quan |
-| Cập nhật thông tin | Trang | Soạn cập nhật theo dữ kiện đã xác nhận và giữ mốc cập nhật tiếp |
+| Incident Commander | Hanh | Hold impact scope, priorities, assignments, and overall decisions |
+| Technical response lead | Minh | Coordinate technical branches and propose mitigation options |
+| APM and trace investigation | Linh | Compare latency/errors by resource, version, and dependency |
+| Infrastructure and database investigation | Phuc | Check resources, connection pool, and related data |
+| Status communications | Trang | Draft updates from confirmed facts and hold next update times |
 
-Chỉ `Incident Commander` và `Responder` là các role mặc định nêu ở đầu bài. Các nhãn dẫn dắt kỹ thuật, cập nhật thông tin hoặc người ghi chép là lựa chọn quy trình; cần tạo custom responder role tương ứng nếu muốn biểu diễn chúng trực tiếp trong Datadog.
+Only `Incident Commander` and `Responder` are the default roles noted earlier. Labels like technical lead, communications, or scribe are process choices; create matching custom responder roles if you want them represented directly in Datadog.
 
-Không cần đủ mọi vai trò ngay từ phút đầu. Một người có thể làm cả điều tra APM và hạ tầng nếu phạm vi nhỏ. Điều cần tránh là một trách nhiệm quan trọng không có ai nhận hoặc hai người đều nghĩ người kia đang làm.
+You do not need every role filled from minute one. One person can investigate both APM and infrastructure if scope is small. What to avoid is an important responsibility having no owner, or two people each thinking the other is doing it.
 
-### Tách owner của service khỏi owner của nhiệm vụ
+### Separate service owner from task owner
 
-Catalog có thể chỉ ra team sở hữu `checkout-api`, nhưng một task cụ thể vẫn cần người tiếp nhận. Giao “team checkout kiểm tra” chưa cho biết ai đang mở trace và khi nào có kết quả.
+A catalog may identify the team owning `checkout-api`, yet a specific task still needs an assignee. Assigning "checkout team to check" does not tell who is opening traces or when results are expected.
 
-Tương tự, chuyên gia database hỗ trợ một incident không tự trở thành IC hoặc chủ sở hữu mọi việc liên quan. Ghi rõ phạm vi họ nhận, đầu ra cần cung cấp và điểm nối với nhánh xử lý chung.
+Similarly, a database specialist helping an incident does not automatically become IC or owner of all related tasks. Define the scope they accept, expected output, and connection back to the main branch.
 
-## 4. Biểu diễn phân công trong Datadog
+## 4. Represent assignments in Datadog
 
-Trong incident thực tế, dùng bản ghi Incident Details làm nơi kiểm tra người điều phối và đội ứng phó. Mở **Response Team** để xem responder, thêm người cần tham gia và cập nhật role theo phương án đã thống nhất. Datadog cho phép chỉnh responder role từ tab này. [Incident Response Team](https://docs.datadoghq.com/incident_response/incident_management/investigate/response_team/)
+In an active incident, use the Incident Details record to check the coordinator and response team. Open **Response Team** to view responders, add needed participants, and update roles per the agreed plan. Datadog allows editing responder roles from this tab. [Incident Response Team](https://docs.datadoghq.com/incident_response/incident_management/investigate/response_team/)
 
-Một trình tự thực hành:
+A practical sequence:
 
-1. Xác nhận đúng incident, service và environment đang được xử lý.
-2. Kiểm tra IC hiện tại và xác nhận người đó đã nhận trách nhiệm.
-3. Thêm các responder cần thiết theo chức năng, không chỉ theo danh sách người đang theo dõi.
-4. Gán role phù hợp cho người dẫn dắt từng phần; ghi nhiệm vụ cụ thể trong ngữ cảnh làm việc chung.
-5. Đọc lại Response Team và thông báo phân công để mọi người biết điểm liên hệ của từng nhánh.
+1. Confirm the right incident, service, and environment are being handled.
+2. Check current IC and confirm that person has accepted responsibility.
+3. Add responders needed by function, not merely everyone watching.
+4. Assign suitable roles to branch leads; record specific tasks in the shared workspace.
+5. Review Response Team and announce assignments so everyone knows each branch's contact.
 
-Thêm responder là thao tác sản phẩm có tác động thông báo: tài liệu hiện nêu Datadog gửi email, cho responder xem incident riêng tư và có thể thêm họ vào Slack channel đã gắn với incident. Việc gán role và việc người đó xác nhận tiếp nhận vẫn cần được phân biệt. [Incident Response Team](https://docs.datadoghq.com/incident_response/incident_management/investigate/response_team/)
+Adding a responder is a product action with notification effects: current docs note Datadog sends email, lets responders view private incidents, and can add them to a linked Slack channel. Assigning a role and that person confirming intake still remain distinct. [Incident Response Team](https://docs.datadoghq.com/incident_response/incident_management/investigate/response_team/)
 
-### Custom role cần có mô tả trách nhiệm
+### Custom roles need responsibility descriptions
 
-Ở **Incident Settings → Responder Roles**, có thể định nghĩa role bổ sung và chọn kiểu một người hoặc nhiều người cho mỗi incident. IC là role một người; tên và kiểu này không được đổi, dù mô tả có thể tùy chỉnh. [Responder Roles](https://docs.datadoghq.com/incident_response/incident_management/setup_and_configuration/responder_roles/)
+Under **Incident Settings → Responder Roles**, additional roles can be defined as single-person or multi-person per incident. IC is a single-person role; its name and type cannot be changed, though its description can be customized. [Responder Roles](https://docs.datadoghq.com/incident_response/incident_management/setup_and_configuration/responder_roles/)
 
-Ví dụ mô tả custom role của tổ chức:
+Example organizational custom role descriptions:
 
-| Tên role minh họa | Kiểu dự kiến | Mô tả trách nhiệm |
+| Illustrative role name | Intended type | Responsibility description |
 |---|---|---|
-| Operations Lead | Một người | Kết nối các nhánh kỹ thuật, nêu phương án, điều phối can thiệp và báo kết quả cho IC |
-| Communications Lead | Một người | Duy trì cập nhật theo dữ kiện, theo dõi câu hỏi và mốc cập nhật tiếp |
-| Technical Responder | Nhiều người | Thực hiện nhiệm vụ được tiếp nhận, báo phát hiện và ghi lại hành động |
+| Operations Lead | Single-person | Connects technical branches, proposes options, coordinates interventions, reports results to IC |
+| Communications Lead | Single-person | Maintains fact-based updates, tracks questions and next update times |
+| Technical Responder | Multi-person | Executes accepted tasks, reports findings, and records actions |
 
-Tên đẹp nhưng mô tả mơ hồ như “hỗ trợ incident” không giúp người mới biết phải làm gì. Mô tả nên nói đầu ra, phạm vi và điểm báo cáo. Với role một người, khi chuyển người cần bàn giao rõ để không có hai đầu mối cùng điều hành phần việc đó.
+A nice title with a vague description like "supports incident" does not tell newcomers what to do. Descriptions should state outputs, scope, and reporting points. For single-person roles, perform explicit handoffs when rotating so two leads do not run that area simultaneously.
 
-Các role trong Incident Management không thay quyền truy cập Datadog hoặc quyền thao tác production. Người mang role Operations Lead có thể vẫn cần quyền xem telemetry hoặc quyền thực thi theo cơ chế vận hành của tổ chức. Kiểm tra quyền riêng theo RBAC và hệ thống đích thay vì suy từ tên role. [Responder Roles](https://docs.datadoghq.com/incident_response/incident_management/setup_and_configuration/responder_roles/)
+Incident Management roles do not replace Datadog access permissions or production execution rights. Someone holding Operations Lead may still need telemetry viewing rights or execution permissions per organizational controls. Check permissions separately via RBAC and target systems rather than inferring from role names. [Responder Roles](https://docs.datadoghq.com/incident_response/incident_management/setup_and_configuration/responder_roles/)
 
-### Danh sách responder không phải bảng xác nhận đang làm việc
+### The responder list is not an active-work confirmation board
 
-Datadog có thể thêm người vào response team khi họ cập nhật incident hoặc nhận thông báo qua cơ chế liên quan. Response Team ghi thời điểm tham gia và hoạt động gần nhất trên incident. Những mốc đó giúp đọc lịch sử nhưng không chứng minh người đó đang giữ một nhiệm vụ cụ thể lúc này. [Incident Response Team](https://docs.datadoghq.com/incident_response/incident_management/investigate/response_team/)
+Datadog may add people to the response team when they update an incident or receive notifications through linked mechanisms. Response Team tracks join time and last incident activity. Those timestamps help read history, not prove someone currently holds a specific task. [Incident Response Team](https://docs.datadoghq.com/incident_response/incident_management/investigate/response_team/)
 
-Vì vậy, IC cần nhìn cả role, nhiệm vụ đã nhận và cập nhật thực tế. Một người có thể đang theo dõi, vừa tư vấn hoặc đã kết thúc phần hỗ trợ, dù vẫn còn trong danh sách responder.
+Therefore, the IC must look at roles, accepted tasks, and real updates. Someone might just be observing, gave brief advice, or finished assisting, even while still on the responder list.
 
-## 5. Giao nhiệm vụ bằng mục tiêu, phạm vi và đầu ra
+## 5. Assign tasks by goal, scope, and output
 
-Một câu “kiểm tra database” quá rộng. Người nhận có thể đi tìm query chậm trong khi IC cần biết liệu connection pool có đang làm request chờ hay không.
+A request to "check the database" is too broad. The assignee might hunt slow queries while the IC needs to know if the connection pool is blocking requests.
 
-Một nhiệm vụ đủ rõ nên gồm:
+A clear task assignment should include:
 
 ```text
-Người chính: <ai đã nhận>
-Mục tiêu: <câu hỏi cần trả lời hoặc kết quả cần đạt>
-Phạm vi: <service, env, vùng, version, khoảng thời gian>
-Dữ liệu bắt đầu: <monitor, graph, log, trace hoặc runbook>
-Giới hạn hành động: <điều tra hoặc can thiệp nào trong thẩm quyền>
-Đầu ra: <bằng chứng hoặc kết quả sẽ báo>
-Mốc cập nhật: <thời điểm hoặc điều kiện cần báo sớm>
+Primary owner: <who accepted>
+Goal: <question to answer or outcome to reach>
+Scope: <service, env, region, version, time range>
+Starting data: <monitor, graph, log, trace, or runbook>
+Action bounds: <which investigation or intervention is within authority>
+Output: <evidence or finding to report>
+Check-in time: <timestamp or condition to report early>
 ```
 
-Mẫu giao việc cho Linh:
+Sample assignment for Linh:
 
 ```text
-Linh kiểm tra nhánh APM của checkout-api, env:prod, vùng A.
-So sánh thời gian 08:50–09:10 với khoảng trước khi suy giảm.
-Mục tiêu: xác định endpoint/version nào tăng thời gian chờ và dependency liên quan.
-Bắt đầu từ graph latency và các trace đại diện được gắn trong incident.
-Đầu ra: resource bị ảnh hưởng, dữ kiện hỗ trợ, phần chưa đủ bằng chứng.
-Cập nhật lúc 09:15 hoặc báo sớm nếu phát hiện tác động mở rộng.
-Linh xác nhận đã nhận; việc thay cấu hình nằm ngoài nhiệm vụ điều tra này.
+Linh checks the APM branch of checkout-api, env:prod, region A.
+Compare 08:50–09:10 against the window prior to degradation.
+Goal: identify which endpoint/version shows increased wait time and related dependencies.
+Start from latency graphs and representative traces attached to the incident.
+Output: affected resources, supporting facts, and areas lacking evidence.
+Update at 09:15 or report early if expanding impact is found.
+Linh confirmed intake; configuration changes are outside this investigation task.
 ```
 
-Mốc 09:15 chỉ minh họa nhịp trao đổi. Khi chọn mốc thực tế, dựa vào mức khẩn cấp, loại công việc và độ trễ dữ liệu; không áp một thời hạn duy nhất cho mọi phép kiểm tra.
+The 09:15 milestone only illustrates update cadence. In practice, choose check-ins based on urgency, task type, and data latency; do not apply one fixed deadline to every check.
 
-### Một người chính giúp khép vòng trách nhiệm
+### A single primary owner closes the accountability loop
 
-Một nhiệm vụ có thể cần nhiều người hỗ trợ, nhưng nên rõ ai trả kết quả về IC hoặc lead kỹ thuật. Nếu chỉ gán một nhóm, IC khó biết cần hỏi ai khi hết mốc cập nhật.
+A task can have multiple helpers, yet it must be clear who reports results back to the IC or technical lead. Assigning only a group makes it hard for the IC to know whom to ask when the check-in arrives.
 
-Người nhận cũng cần nêu trở ngại ngay: thiếu quyền, query không có tag cần thiết, dữ liệu đến chậm hoặc phạm vi không đúng chuyên môn. Việc báo “chưa làm được vì thiếu dữ liệu X” có ích hơn im lặng đến lúc cả đội cho rằng đã có người kiểm tra.
+Assignees must also raise blockers immediately: missing permissions, queries lacking needed tags, delayed data, or scope outside their expertise. Reporting "cannot proceed because data X is missing" is far better than silence until the team assumes someone already checked it.
 
-Phân công không có nghĩa đóng khung mọi giả thuyết. Nếu phát hiện mới làm nhiệm vụ không còn phù hợp, người xử lý đề xuất thay phạm vi và ghi lại quyết định, thay vì âm thầm chuyển sang một việc khác rồi để phần ban đầu không ai làm.
+Assignment does not mean locking down every hypothesis. If new findings make the task unsuitable, the responder proposes a scope change and records the decision rather than quietly pivoting to something else while leaving the original part undone.
 
-## 6. Tổ chức điều tra song song mà không làm mất trạng thái chung
+## 6. Organize parallel investigation without losing shared state
 
-Có thể tách các câu hỏi độc lập cho nhiều người:
+Independent questions can be split across multiple people:
 
-| Nhánh | Câu hỏi minh họa | Bằng chứng mong đợi |
+| Branch | Illustrative question | Expected evidence |
 |---|---|---|
-| APM | Endpoint hoặc version nào góp phần lớn vào lỗi và độ trễ? | Graph có scope, resource, trace đại diện và mẫu số |
-| Logs | Có mẫu lỗi tương ứng trong thời điểm suy giảm không? | Query, time range, loại lỗi và sự liên kết với trace |
-| Hạ tầng | Tài nguyên hoặc giới hạn nào đang gây áp lực? | Metric đúng workload và diễn biến trước/sau |
-| Dependency | Lỗi đến từ phía gọi, phía được gọi hay kết nối giữa hai bên? | So sánh dữ liệu của hai phía và giới hạn quan sát |
-| Thay đổi | Deployment hoặc cấu hình nào trùng thời điểm? | Mốc thay đổi và version thực sự nhận traffic |
+| APM | Which endpoint or version drives errors and latency? | Scoped graphs, resources, representative traces, and denominators |
+| Logs | Are matching error patterns present during degradation? | Query, time range, error type, and trace correlation |
+| Infrastructure | Which resource or limit is under pressure? | Metrics on right workload with before/after trend |
+| Dependency | Do errors originate in caller, callee, or link between them? | Comparison of both sides' data and observation limits |
+| Changes | Which deployment or config change aligns with timing? | Change timestamp and version actually receiving traffic |
 
-Bằng chứng cần cùng nói về đúng `service`, `env`, vùng và thời gian. Nếu nhánh APM xem prod còn nhánh logs xem staging, các kết luận có thể trông mâu thuẫn chỉ vì phạm vi khác nhau.
+Evidence must refer to the same `service`, `env`, region, and time. If the APM branch inspects prod while logs inspect staging, conclusions will appear contradictory purely from mismatched scope.
 
-Người xử lý nên báo theo mẫu ngắn:
+Responders should report using a short format:
 
 ```text
-Đã quan sát: <dữ kiện, scope và thời gian>.
-Giả thuyết: <điều đang được kiểm tra>.
-Đã loại trừ trong phạm vi này: <nếu đủ bằng chứng>.
-Bước tiếp theo: <việc sẽ làm>.
-Cần hỗ trợ: <quyền, người hoặc dữ liệu>.
+Observed: <facts, scope, and timeframe>.
+Hypothesis: <what is being tested>.
+Ruled out in this scope: <if evidence suffices>.
+Next step: <what will be done>.
+Support needed: <permissions, people, or data>.
 ```
 
-Tách dữ kiện khỏi giả thuyết giúp IC tránh ghép nhiều suy đoán thành một nguyên nhân đã xác nhận. Không thấy một lỗi trong tập trace được giữ lại cũng không chứng minh nó chưa từng xảy ra; ghi giới hạn sampling hoặc phạm vi thu thập khi có liên quan.
+Separating facts from hypotheses helps the IC avoid merging guesses into a confirmed cause. Not seeing an error in retained traces also does not prove it never occurred; note sampling or collection limits when relevant.
 
-### Điều phối các can thiệp có thể ảnh hưởng lẫn nhau
+### Coordinate interventions that may affect each other
 
-Các nhánh đọc dữ liệu có thể chạy song song. Các can thiệp vào cùng tài nguyên cần được phối hợp để kết quả còn có thể giải thích. Nếu vừa đổi connection pool, vừa rollback và vừa tăng replica mà không ghi thời điểm, đội khó biết biện pháp nào giúp giảm ảnh hưởng hoặc gây tác dụng phụ.
+Read-only investigation branches can run in parallel. Interventions on the same resources must be coordinated so outcomes remain explainable. Changing connection pools, rolling back, and adding replicas simultaneously without timestamps makes it impossible to tell which action helped or caused side effects.
 
-Một cách làm là người xử lý nêu mục tiêu, phạm vi, điều kiện quay lui và tín hiệu kiểm chứng trước can thiệp; lead kỹ thuật điều phối các hành động liên quan, còn IC cân đối ưu tiên và ảnh hưởng chung. Phạm vi tự chủ và các bước chấp thuận cụ thể vẫn theo quy trình vận hành của tổ chức, không được suy ra chỉ từ tên role.
+One practice is for the responder to state goal, scope, rollback condition, and verification signal before intervening; the technical lead coordinates related actions while the IC balances priorities and overall impact. Actual autonomy and approval steps still follow organizational operations processes and must not be inferred solely from role names.
 
-## 7. Giữ nhịp điều phối và gọi thêm hỗ trợ khi cần
+## 7. Maintain coordination cadence and bring in help when needed
 
-IC cần có một chỗ nhìn được trạng thái hiện tại mà không phải nhớ toàn bộ cuộc trò chuyện. Có thể dùng incident record và một bảng phân công ngắn trong ngữ cảnh chung:
+The IC needs one place to view current status without memorizing an entire chat thread. Use the incident record plus a brief assignment table in shared context:
 
-| Việc | Người chính | Trạng thái | Mốc cập nhật | Kết quả hoặc trở ngại |
+| Task | Primary | Status | Check-in | Result or blocker |
 |---|---|---|---|---|
-| Xác định endpoint/version bị ảnh hưởng | Linh | Đang làm | 09:15 | Đã có trace đại diện, đang đối chiếu mẫu số |
-| Kiểm tra pool và database | Phúc | Đang làm | 09:15 | Cần thêm quyền xem metric database |
-| Chuẩn bị phương án giảm ảnh hưởng | Minh | Chờ dữ kiện | Sau cập nhật hai nhánh | Chưa can thiệp |
-| Soạn cập nhật phạm vi người dùng | Trang | Đang làm | 09:12 | Chờ xác nhận vùng ngoài A có ảnh hưởng không |
+| Identify affected endpoint/version | Linh | In progress | 09:15 | Has representative traces; checking denominators |
+| Check pool and database | Phuc | In progress | 09:15 | Needs permissions to view database metrics |
+| Prepare mitigation option | Minh | Waiting on data | After two branches update | Not intervening yet |
+| Draft user scope update | Trang | In progress | 09:12 | Waiting to confirm if regions outside A are affected |
 
-Bảng này là mẫu điều phối, không phải schema dữ liệu của Datadog. Nên liên kết nó với incident, để người mới tham gia biết đâu là trạng thái làm việc có hiệu lực.
+This table is a coordination template, not a Datadog data schema. Link it to the incident so newcomers know where the authoritative working state lives.
 
-Ở mỗi mốc, IC tập trung vào những câu hỏi quyết định:
+At each check-in, the IC focuses on decision questions:
 
-- Ảnh hưởng đã thay đổi thế nào và có cần đổi ưu tiên không?
-- Nhiệm vụ nào đã có kết quả đủ để chọn hành động?
-- Việc nào bị chặn và ai có thể gỡ chặn?
-- Có nhánh trùng lặp hoặc giả thuyết không còn đáng theo không?
-- Mốc kiểm chứng hoặc cập nhật tiếp là khi nào?
+- How has impact shifted, and do priorities need changing?
+- Which task has sufficient results to pick an action?
+- Which item is blocked, and who can unblock it?
+- Are any branches duplicated or hypotheses no longer worth pursuing?
+- When is the next verification or status update?
 
-Không cần yêu cầu mọi người đọc toàn bộ log trong cuộc gọi chung. Người xử lý có thể ghi dữ liệu chi tiết vào chỗ liên quan, rồi báo kết luận đúng mức và liên kết bằng chứng. Người cập nhật thông tin dùng những dữ kiện đã xác nhận để giảm việc nhiều người hỏi cùng một câu trong các kênh khác nhau.
+Do not ask everyone to read full logs on the main call. Responders can put detailed data in relevant places, report conclusions at the right level, and link evidence. Communications uses confirmed facts to reduce repeated questions across different channels.
 
-### Nhận ra khi cần thêm người
+### Recognize when more people are needed
 
-Gọi thêm hỗ trợ dựa trên nhiệm vụ đang thiếu, chẳng hạn cần chuyên gia database để đọc contention hoặc người có quyền triển khai biện pháp đã chọn. Nêu rõ incident ID, phạm vi ảnh hưởng, phần đã kiểm tra và công việc muốn họ tiếp nhận.
+Call in additional help based on a missing task, such as needing a database specialist to read contention or someone authorized to deploy a chosen fix. Provide incident ID, impact scope, what was checked, and the exact task you want them to take.
 
-Một lời mời “vào xem giúp” không nói rõ kỳ vọng. Người mới có thể bắt đầu debug lại từ đầu, trong khi đội chỉ cần họ xác minh một giả thuyết. Cung cấp một bản cập nhật ngắn và phân công trước khi họ mở thêm nhánh điều tra.
+An invitation saying "come take a look" states no expectations. Newcomers may restart debugging from scratch when the team only needs one hypothesis verified. Supply a brief status update and assignment before they open another investigation branch.
 
-Nếu người được gọi chưa có mặt, IC cần ghi người thay thế hoặc bước escalation tiếp. Một tên có trong danh sách thông báo không thể được dùng làm bằng chứng công việc đã có owner.
+If someone paged is unavailable, the IC records a backup or next escalation step. A name on a notification list cannot be used as proof a task has an owner.
 
-### Giữ thông tin kỹ thuật và thông tin tác động có cùng căn cứ
+### Keep technical info and impact info on the same evidence base
 
-Trong ví dụ, nhánh trace thấy latency ở dependency tăng nhưng chưa xác nhận nguyên nhân. Cập nhật chung nên nói “đang điều tra thời gian chờ dependency” thay vì “database đã gây sự cố”. Nếu người cập nhật phát biểu chắc hơn bằng chứng, các quyết định và thông tin cho người dùng có thể đi lệch.
+In the example, the trace branch sees higher dependency latency without confirmed cause. Shared updates should say "investigating dependency wait time" rather than "database caused the outage." If updates speak more certainly than evidence allows, decisions and user communications can go astray.
 
-IC có thể giao phần soạn cập nhật, nhưng vẫn cần thống nhất phạm vi tác động và các điều đã xác nhận. Mốc cập nhật không phải lời hứa thời gian phục hồi nếu chưa có cơ sở. Khi chưa có kết luận mới, vẫn có thể báo việc đang làm, điều chưa biết và thời điểm xem lại.
+The IC can delegate drafting updates while still aligning on impact scope and confirmed facts. Update intervals are not promises of recovery time without basis. When no new conclusion exists, you can still report active work, unknowns, and the next review time.
 
-## 8. Bàn giao IC bằng xác nhận và bản trạng thái đủ dùng
+## 8. Hand off IC with confirmation and an adequate status brief
 
-Đổi ca, mệt mỏi, chuyển sang xử lý chuyên sâu hoặc cần người điều phối khác đều có thể là lý do bàn giao IC. Việc bàn giao cần có người nhận rõ ràng và được công bố cho đội.
+Shift changes, fatigue, pivoting to deep technical work, or needing a different coordinator are all reasons to hand off IC. Handoffs require a clear recipient and an announcement to the team.
 
-Google SRE nhấn mạnh bàn giao trực tiếp, có xác nhận của người nhận và thông báo cho những người đang tham gia để luôn rõ ai đang điều phối. [Managing Incidents](https://sre.google/sre-book/managing-incidents/)
+Google SRE emphasizes live handoff, confirmation by the incoming IC, and notifying participants so it is always clear who coordinates. [Managing Incidents](https://sre.google/sre-book/managing-incidents/)
 
-Một trình tự bàn giao có thể áp dụng:
+A handoff sequence you can apply:
 
-1. IC hiện tại xác định người nhận đang sẵn sàng và trao đổi trạng thái.
-2. Hai người đi qua phạm vi tác động, quyết định đã có và nhiệm vụ còn mở.
-3. Người nhận xác nhận hiểu và tiếp nhận trách nhiệm từ một mốc cụ thể.
-4. Cập nhật Incident Commander trong Datadog để phản ánh người hiện tại.
-5. Ghi mốc bàn giao và thông báo phân công mới trong ngữ cảnh chung.
+1. Outgoing IC confirms incoming person is available and walks through status.
+2. Both review impact scope, decisions made, and open tasks.
+3. Incoming IC confirms understanding and accepts responsibility from a specific time.
+4. Update Incident Commander in Datadog to reflect the current person.
+5. Log the handoff timestamp and announce the new assignment in shared context.
 
-Trong quá trình chuyển giao, ghi rõ ai vẫn đang điều phối. Không để một khoảng trống mà người cũ nghĩ đã giao xong còn người mới cho rằng chỉ đang nghe để chuẩn bị.
+During transfer, clarify who is currently coordinating. Avoid a gap where the outgoing IC thinks handoff is done while the incoming person thinks they are only shadowing to prepare.
 
-### Nội dung bàn giao tối thiểu
+### Minimum handoff content
 
 ```text
-Incident: <ID và URL>
-IC hiện tại: <người đang điều phối>
-IC tiếp nhận: <người đã xác nhận>
-Hiệu lực từ: <mốc thời gian và múi giờ>
+Incident: <ID and URL>
+Outgoing IC: <current coordinator>
+Incoming IC: <confirmed recipient>
+Effective from: <timestamp and timezone>
 
-Ảnh hưởng hiện tại:
-- Service/env/vùng/hành trình đã xác nhận
-- Điều chưa biết về phạm vi
+Current impact:
+- Confirmed service/env/region/journey
+- Scope unknowns
 
-Dữ kiện và giả thuyết:
-- Bằng chứng quan trọng và giới hạn quan sát
-- Giả thuyết đã kiểm tra, kết quả và hướng còn mở
+Facts and hypotheses:
+- Key evidence and observation limits
+- Tested hypotheses, outcomes, and open directions
 
-Hành động:
-- Can thiệp đã thực hiện và thời điểm
-- Kết quả kiểm chứng
-- Điều kiện quay lui hoặc thay đổi tạm thời cần theo dõi
+Actions:
+- Executed interventions and timestamps
+- Verification results
+- Rollback conditions or temporary changes to monitor
 
-Phân công:
-- Mỗi việc còn mở, người chính và mốc cập nhật
-- Người hỗ trợ đang chờ hoặc trở ngại quyền truy cập
+Assignments:
+- Each open item, primary owner, and check-in time
+- Pending support or access blockers
 
-Thông tin:
-- Cập nhật gần nhất, người phụ trách và mốc tiếp theo
-- Quyết định tiếp theo cần đưa ra
+Communications:
+- Latest update, owner, and next update time
+- Next decision needed
 ```
 
-Mẫu trên là tài liệu nội dung, không phải payload Incident API. Mốc hiệu lực giúp người đọc hiểu diễn biến sau này, đặc biệt khi IC cũ vẫn ở lại làm responder hoặc hỗ trợ kỹ thuật.
+This template is a content guide, not an Incident API payload. The effective timestamp helps future readers understand progression, especially if the outgoing IC stays on as a responder or technical helper.
 
-Người nhận nên nhắc lại ưu tiên và việc cần quyết định tiếp để phát hiện thiếu ngữ cảnh. Một xác nhận “đã xem” chưa đủ nếu bản bàn giao không nói rõ backlog đang ảnh hưởng người dùng hoặc một can thiệp tạm thời chưa được kiểm chứng.
+The recipient should repeat back priorities and upcoming decisions to catch missing context. A simple "seen" acknowledgment is insufficient if the handoff omits a user-impacting backlog or an unverified temporary intervention.
 
-### Bàn giao nhiệm vụ kỹ thuật cũng cần khép vòng
+### Technical task handoffs also close the loop
 
-Nếu Linh chuyển việc điều tra APM cho Nam, cần giao cả query, resource/version đang xem, các trace liên quan, kết quả đã có và giả thuyết còn mở. Nam xác nhận nhận việc, rồi bảng phân công được cập nhật. IC không nên tiếp tục chờ báo cáo từ Linh theo bản phân công cũ.
+If Linh hands APM investigation over to Nam, transfer queries, inspected resources/versions, linked traces, existing results, and open hypotheses. Nam confirms acceptance, and the assignment board is updated. The IC should no longer expect updates from Linh under the old assignment.
 
-Nếu một người đổi từ IC sang dẫn dắt kỹ thuật, cập nhật cả hai trách nhiệm. Kinh nghiệm của họ vẫn hữu ích, nhưng đội phải biết quyết định điều phối hiện đi qua ai để tránh hai luồng chỉ đạo song song.
+If someone switches from IC to technical lead, update both roles. Their experience remains valuable, yet the team must know through whom coordination decisions now flow to avoid two parallel command tracks.
 
-## 9. Ví dụ vận hành với phân công và kết quả rõ ràng
+## 9. Operational example with clear assignments and outcomes
 
-Giả sử lúc 09:00, checkout production vùng A có số lần gửi đơn lỗi và độ trễ tăng. Hạnh đang trực và tổ chức ứng phó ban đầu.
+Suppose at 09:00, checkout production in region A sees rising failed order submissions and latency. Hanh is on call and organizes initial response.
 
-**09:03 — Xác nhận IC và phạm vi.** Hạnh nhận vai IC, ghi phạm vi đã biết là `checkout-api`, `env:prod`, vùng A. Ảnh hưởng ở vùng khác chưa xác nhận. Bản ghi incident có signal ban đầu và đường tới dashboard cần dùng.
+**09:03 — Confirm IC and scope.** Hanh takes IC, noting known scope as `checkout-api`, `env:prod`, region A. Impact in other regions is unconfirmed. The incident record holds the initial signal and links to the needed dashboard.
 
-**09:05 — Chia công việc.** Linh nhận điều tra APM theo endpoint/version; Phúc nhận kiểm tra database và pool; Minh tổng hợp phương án kỹ thuật; Trang giữ cập nhật thông tin. Mỗi người xác nhận nhiệm vụ và mốc báo lại. Chưa có quyết định thay cấu hình.
+**09:05 — Split work.** Linh takes APM investigation by endpoint/version; Phuc takes database and pool checks; Minh synthesizes technical options; Trang maintains status updates. Each confirms their task and check-in time. No config changes decided yet.
 
-**09:12 — Gỡ rào cản.** Phúc không đọc được một bộ metric database. Hạnh gọi người có dữ liệu cần thiết để hỗ trợ phần này, thay vì để Phúc tiếp tục chờ mà không ai biết. Linh báo bản mới có tỷ lệ lỗi cao hơn trên một endpoint, nhưng mẫu traffic chưa đủ để kết luận nguyên nhân.
+**09:12 — Clear blockers.** Phuc cannot read a set of database metrics. Hanh brings in someone with the needed data access to assist on that piece rather than letting Phuc wait silently. Linh reports the new version has higher error rates on one endpoint, though traffic sample is insufficient to conclude cause.
 
-**09:15 — Chọn bước giảm ảnh hưởng.** Minh trình bày phương án cùng phạm vi, rủi ro và tín hiệu kiểm chứng. Đội thực hiện theo runbook và quyền vận hành của tổ chức; người thao tác ghi thời điểm và kết quả. Trang cập nhật điều đã biết, không biến giả thuyết version mới thành kết luận đã chứng minh.
+**09:15 — Choose mitigation.** Minh presents options with scope, risks, and verification signals. The team executes per runbook and organizational authority; the operator records timestamp and outcome. Trang updates known facts without turning the new-version hypothesis into a proven conclusion.
 
-**09:20 — Kiểm tra độc lập kết quả.** Linh đọc lại dữ liệu endpoint và người phụ trách ảnh hưởng kiểm tra kết quả người dùng. Monitor giảm không phải bằng chứng duy nhất: đội còn xem phần công việc đang chờ và phạm vi ngoài vùng A.
+**09:20 — Independent verification.** Linh re-reads endpoint data and the impact owner checks user outcomes. Monitor drop is not sole proof: the team also checks pending work and scope beyond region A.
 
-**09:30 — Chuyển IC.** Hạnh cần tập trung xử lý một phần chuyên sâu. Nam nhận bản trạng thái, xác nhận làm IC từ 09:30; field IC và bảng phân công được cập nhật. Hạnh tiếp tục làm responder với một nhiệm vụ cụ thể, không duy trì một luồng điều phối thứ hai.
+**09:30 — Rotate IC.** Hanh needs to focus on a deep-dive task. Nam receives the status brief and confirms IC as of 09:30; the IC field and assignment board are updated. Hanh continues as a responder with a specific task without keeping a second coordination track.
 
-**Sau khi hết ảnh hưởng — Giữ owner cho việc còn lại.** Phần điều tra và cải tiến chưa hoàn tất có người nhận riêng. Người điều phối có thể giảm số responder đang cần tham gia, nhưng vẫn giữ rõ ai xác nhận hoàn tất điều tra và ai theo dõi các hành động dài hạn.
+**After impact ends — Assign owners to remaining work.** Unfinished investigation and improvements get dedicated owners. The coordinator can scale down active responders while keeping clear who confirms investigation completion and who tracks long-term actions.
 
-Điểm quan trọng trong ví dụ là mỗi lần giao hoặc đổi việc đều có tiếp nhận và trạng thái được cập nhật. Datadog cung cấp nơi biểu diễn vai trò và bằng chứng; sự rõ ràng còn đến từ cách đội xác nhận trách nhiệm thực tế.
+The key point in this example is that every delegation or change has explicit acceptance and updated state. Datadog provides the place to represent roles and evidence; clarity still comes from how the team confirms real ownership.
 
-## 10. Chuyển việc còn lại sang chủ sở hữu cụ thể
+## 10. Transfer remaining work to concrete owners
 
-Sau khi giảm ảnh hưởng, đội thường phát hiện thêm việc cần làm: bổ sung metric, sửa log thiếu tag, cải thiện runbook hoặc khắc phục nguyên nhân sâu hơn. Không để mọi việc mặc nhiên thuộc IC chỉ vì người đó đã điều phối incident.
+After mitigating impact, teams often uncover extra work: adding metrics, fixing missing log tags, updating runbooks, or fixing deeper causes. Do not let everything default to the IC just because they coordinated the incident.
 
-Với mỗi việc còn lại, ghi một người chính, đầu ra kiểm chứng được, mức ưu tiên và mốc xem lại hoặc hạn hoàn thành phù hợp. “Cải thiện observability” quá rộng; “thêm dữ liệu thời gian chờ pool cho checkout và chứng minh có thể đối chiếu với trace trong tình huống đã biết” giúp người nhận hiểu kết quả cần đạt hơn.
+For each remaining item, record one primary owner, verifiable output, priority, and a suitable review date or deadline. "Improve observability" is too broad; "add checkout pool wait timing data and prove it correlates with traces in a known scenario" helps the assignee know the target outcome.
 
-Datadog hỗ trợ follow-up gắn với incident và có thể ghi nhận chúng ngay trong quá trình ứng phó, trước khi incident kết thúc. Chúng phù hợp để giữ những công việc cần xử lý sau khi đã phục hồi thay vì làm phân tán ưu tiên khẩn cấp. [Incident Follow-ups](https://docs.datadoghq.com/incident_response/incident_management/post_incident/follow-ups/)
+Datadog supports follow-ups attached to incidents and lets you capture them during response before the incident closes. They suit holding work needed post-recovery without distracting urgent response priorities. [Incident Follow-ups](https://docs.datadoghq.com/incident_response/incident_management/post_incident/follow-ups/)
 
-Một phần bàn giao cuối có thể là:
+A closing handoff table might look like:
 
-| Việc còn lại | Người chính | Kết quả cần đạt | Điểm theo dõi |
+| Remaining work | Primary | Expected outcome | Tracking point |
 |---|---|---|---|
-| Hoàn thiện dữ kiện nguyên nhân | Linh | Tài liệu nối dữ liệu lỗi, thời gian và hành vi liên quan, ghi phần chưa chắc chắn | Hồ sơ điều tra hoặc postmortem được liên kết |
-| Sửa giới hạn kỹ thuật | Phúc | Thay đổi và cách kiểm chứng theo kế hoạch được thống nhất | Follow-up của incident |
-| Cập nhật runbook | Minh | Bước phát hiện, giảm ảnh hưởng và điều kiện dừng có thể dùng lại | Follow-up có tài liệu đích |
-| Rà soát phân công | Nam | Làm rõ khoảng chờ do thiếu owner hoặc quyền để cải thiện quy trình | Hành động cải tiến có người nhận |
+| Complete cause facts | Linh | Document linking error data, times, and behaviors, noting uncertainties | Linked investigation doc or postmortem |
+| Fix technical limit | Phuc | Change and verification per agreed plan | Incident follow-up |
+| Update runbook | Minh | Reusable detection, mitigation, and stop-condition steps | Follow-up with target doc |
+| Review assignments | Nam | Clarify wait times from missing owners or permissions to improve workflow | Improvement action with owner |
 
-Không gán trách nhiệm sửa mọi nguyên nhân cho người thực hiện thay đổi gần nhất. Phân công theo năng lực, thẩm quyền và phạm vi công việc đã được xác định. Việc tìm nguyên nhân cần dựa vào bằng chứng hệ thống, không dựa vào tên người đang giữ role.
+Do not assign fixing every cause to whoever made the latest change. Assign based on capability, authority, and defined work scope. Cause finding must rely on system evidence, not who holds a role name.
 
-## 11. Nhận biết những khoảng trống trách nhiệm thường gặp
+## 11. Spot common accountability gaps
 
-| Hiện tượng | Khoảng trống | Cách làm rõ |
+| Symptom | Gap | How to clarify |
 |---|---|---|
-| Nhiều người cùng hỏi “ai đang điều phối?” | IC chưa được công bố hoặc chuyển giao không rõ | Xác nhận người hiện tại, cập nhật bản ghi và mốc hiệu lực |
-| IC không trả lời được tình trạng chung | Đang bị cuốn vào một nhánh kỹ thuật | Tách vai xử lý hoặc chuyển IC với bàn giao đầy đủ |
-| Nhiệm vụ được gán cho một team nhưng không có kết quả | Chưa có người chính tiếp nhận | Chỉ định người nhận và mốc báo lại |
-| Hai người cùng đổi một cấu hình | Can thiệp thiếu điểm phối hợp | Dừng các thay đổi xung đột, ghi trạng thái hiện tại và thống nhất đường thực hiện |
-| Người được gán role thiếu quyền cần thiết | Nhầm trách nhiệm với quyền thực thi | Gỡ chặn theo cơ chế quyền của tổ chức hoặc phân công người đủ khả năng |
-| Thấy nhiều responder nên nghĩ đã có đủ người làm | Danh sách tham gia bị hiểu như danh sách nhiệm vụ | Đối chiếu từng việc mở với người chính và cập nhật thực tế |
-| Người mới điều tra lại từ đầu | Thiếu bản trạng thái hoặc phạm vi nhiệm vụ | Cung cấp bằng chứng đã có, hướng còn mở và kết quả mong đợi |
-| Kết thúc ca nhưng việc vẫn ghi tên người cũ | Bàn giao chưa khép vòng | Người nhận xác nhận, cập nhật role/nhiệm vụ và thông báo thay đổi |
+| Multiple people ask "who is coordinating?" | IC not announced or unclear handoff | Confirm current person, update record, and effective time |
+| IC cannot state overall status | Pulled into a technical branch | Split out execution role or hand off IC with full brief |
+| Task assigned to a team yields no result | No primary individual accepted | Name an individual assignee and check-in time |
+| Two people edit the same config | Interventions lack coordination point | Halt conflicting edits, log current state, agree execution path |
+| Role assignee lacks needed permissions | Confused role with execution rights | Unblock via org access process or assign someone capable |
+| Seeing many responders and assuming enough help | Participant list mistaken for task list | Match every open item to a primary owner and actual updates |
+| Newcomer restarts investigation from scratch | Missing status brief or task scope | Provide existing evidence, open directions, and expected result |
+| Shift ends while items stay under old owner | Unclosed handoff | Incoming person confirms, update roles/tasks, announce change |
 
-Các vấn đề này không được giải quyết chỉ bằng cách thêm nhiều custom role. Role giúp nhóm trách nhiệm; từng nhiệm vụ vẫn cần phạm vi và kết quả. Một bộ role nhỏ nhưng được sử dụng rõ ràng có thể hữu ích hơn một danh sách dài mà người tham gia không hiểu.
+These problems are not solved merely by adding more custom roles. Roles group responsibilities; individual tasks still need scope and outcomes. A small set of well-understood roles beats a long list participants do not understand.
 
-Khi rà soát cách làm của đội, lấy một nhiệm vụ từ đầu đến cuối: ai giao, ai nhận, dữ liệu nào được dùng, hành động nào được thực hiện, ai đọc kết quả và trách nhiệm được chuyển ra sao. Nếu chuỗi đó bị đứt, sửa điểm tiếp nhận hoặc bàn giao cụ thể.
+When reviewing team practice, trace one task end-to-end: who assigned, who accepted, what data was used, what action ran, who read the result, and how ownership transferred. If that chain breaks, fix the specific intake or handoff point.
 
-Trước khi rời một đợt ứng phó, người điều phối cần để lại trạng thái mà người tiếp theo dùng được: IC hiện tại, phạm vi tác động, việc đang làm, người chính, mốc cập nhật và các can thiệp chưa hoàn tất. Phân công tốt giúp metrics, logs và traces được chuyển thành quyết định có người chịu trách nhiệm, thay vì chỉ thành nhiều nhánh điều tra cùng lúc.
+Before leaving a response, the coordinator should leave a state the next person can act on: current IC, impact scope, active work, primary owners, check-in times, and incomplete interventions. Good assignment turns metrics, logs, and traces into owned decisions rather than just parallel investigations.

@@ -1,532 +1,532 @@
-# Đặt cảnh báo tăng trưởng và rà soát dữ liệu không còn cần thiết
+# Setting Growth Alerts and Reviewing Unneeded Data
 
-Chi phí observability thay đổi theo cách hệ thống tạo, thu thập và sử dụng dữ liệu. Một đợt tăng trưởng khách hàng có thể làm usage tăng hợp lý; một cấu hình debug bị bỏ quên cũng có thể tạo đường tăng tương tự. Cảnh báo tốt giúp đội vận hành nhận ra thay đổi sớm, xác định ai chịu trách nhiệm và quyết định cần điều chỉnh điều gì.
+Observability costs shift with how systems generate, collect, and consume data. Customer growth can legitimately increase usage; a forgotten debug flag can draw a very similar upward curve. Good alerts help operations teams spot changes early, identify who is accountable, and decide what to adjust.
 
-Trong Datadog, việc này gắn với metrics, logs, APM traces, hạ tầng và các phép kiểm tra đang chạy. Mục tiêu của quản trị là duy trì lượng dữ liệu đủ để phát hiện sự cố, điều tra lỗi và độ trễ, đồng thời tránh trả tiền cho các tín hiệu không còn phục vụ nhu cầu cụ thể. Bài học xây dựng một vòng làm việc: đo đúng đại lượng, cảnh báo có ngữ cảnh, rà soát giá trị sử dụng, thay đổi trong phạm vi nhỏ và kiểm chứng kết quả.
+In Datadog, this involves metrics, logs, APM traces, infrastructure, and running checks. Governance aims to keep enough data to detect incidents and investigate errors and latency while avoiding paying for signals that no longer serve a concrete need. This lesson builds an operational loop: measure the right quantities, alert with context, review usage value, change in small scopes, and verify outcomes.
 
-## 1. Hai câu hỏi cần trả lời cùng nhau
+## 1. Two questions to answer together
 
-Theo dõi tăng trưởng trả lời: “Dữ liệu hoặc chi phí nào đang tăng, tăng từ khi nào và có nằm trong dự kiến không?”
+Growth monitoring answers: "Which data or cost is rising, since when, and is it within plan?"
 
-Rà soát dữ liệu trả lời: “Tín hiệu này còn giúp ai đưa ra quyết định nào, với mức chi tiết và thời gian lưu hiện tại?”
+Data reviews answer: "Whom does this signal still help make which decision, at its current granularity and retention?"
 
-Chỉ có câu hỏi đầu sẽ tạo nhiều thông báo nhưng ít hành động. Chỉ có câu hỏi thứ hai sẽ bỏ sót sự tăng trưởng đột ngột giữa hai kỳ rà soát. Hai việc cần dùng chung thông tin về sản phẩm, phạm vi, owner và mục đích sử dụng.
+Answering only the first generates noisy alerts with little action. Answering only the second misses sudden spikes between review cycles. Both activities share information on product, scope, owner, and usage purpose.
 
-Ví dụ, logs tăng gấp đôi sau một lần triển khai. Đội cần phân biệt ít nhất ba khả năng:
+For example, logs double after a deployment. The team must distinguish at least three possibilities:
 
-- Lưu lượng nghiệp vụ tăng gấp đôi, lượng log trên mỗi request ổn định.
-- Lưu lượng giữ nguyên nhưng ứng dụng ghi thêm payload hoặc thông báo debug.
-- Cùng một nguồn bị hai đường thu thập gửi trùng.
+- Business traffic doubled while log volume per request stayed flat.
+- Traffic stayed flat while the app started logging extra payloads or debug messages.
+- The same source is being sent twice by two collection paths.
 
-Ba nguyên nhân có thể tạo cùng một mức usage tổng, nhưng dẫn tới ba quyết định khác nhau: điều chỉnh kế hoạch, sửa cấu hình tạo dữ liệu, hoặc bỏ đường thu thập trùng.
+Three root causes can produce the exact same total usage figure yet lead to three different decisions: update capacity plans, fix emission config, or remove duplicate collection.
 
-## 2. Xác định chính xác đối tượng của cảnh báo
+## 2. Identify the exact subject of an alert
 
-Trước khi mở trình tạo monitor, viết một mô tả đủ để người khác dựng lại phép đo:
+Before opening the monitor builder, write a description complete enough for someone else to rebuild the measurement:
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ minh họa |
+| Component | Question to answer | Illustrative example |
 | --- | --- | --- |
-| Sản phẩm và chiều sử dụng | Đang đo ingestion, indexing, tài nguyên hay lượt chạy? | Logs ingested bytes |
-| Đơn vị | Byte, GB, host, span, lượt chạy hay tiền tệ? | GB theo quy ước thập phân |
-| Phạm vi | Organization, môi trường, service hoặc team nào? | Organization thử nghiệm của đội Payments |
-| Cửa sổ | Lượng trong một giờ, tốc độ hiện tại hay lũy kế tháng? | Lượng của từng giờ hoàn chỉnh |
-| Mốc so sánh | Giới hạn kế hoạch, cùng giờ tuần trước hay lịch sử? | Các giờ tương đương trước thay đổi |
-| Owner | Ai kiểm tra và ai có thể sửa nguồn phát sinh? | Nhóm sở hữu dịch vụ checkout |
-| Phản ứng | Khi vượt ngưỡng phải làm gì? | Xác minh deploy và log level |
+| Product and usage dimension | Measuring ingestion, indexing, resources, or runs? | Logs ingested bytes |
+| Unit | Bytes, GB, host, span, run, or currency? | Decimal GB |
+| Scope | Which organization, environment, service, or team? | Payments team test organization |
+| Window | Volume in one hour, current rate, or month-to-date? | Volume of each complete hour |
+| Comparison baseline | Plan cap, same hour last week, or historical pattern? | Equivalent hours prior to change |
+| Owner | Who investigates and who can fix the source? | Checkout service owning team |
+| Response | What to do when threshold is breached? | Verify deploy and log level |
 
-Các nhãn trong bảng là một thiết kế vận hành. Chỉ đưa tag vào query khi metric nguồn thực sự có tag đó; không suy rằng mọi estimated usage metric đều có đủ `service`, `env` hay `team`.
+Labels in the table represent an operational design. Include tags in queries only when the source metric actually carries them; do not assume every estimated usage metric includes `service`, `env`, or `team`.
 
-Một câu như “cảnh báo Datadog tăng 30%” còn thiếu đối tượng đo. Câu đầy đủ hơn là: “Theo dõi lượng logs ingested trong phạm vi đã chọn; đánh giá các cửa sổ giờ đã hoàn chỉnh; mở việc điều tra khi tăng đáng kể so với giờ tương đương và phần tăng tuyệt đối đủ lớn để cần xử lý.”
+A phrase like "alert when Datadog rises 30%" lacks its measurement target. A complete statement reads: "Monitor ingested log volume in the selected scope; evaluate completed hourly windows; open an investigation when growth is significant against equivalent hours and the absolute increase is large enough to warrant action."
 
-## 3. Dùng hai lớp tín hiệu có tốc độ cập nhật khác nhau
+## 3. Use two signal layers with different update speeds
 
-Estimated usage metrics của Datadog hỗ trợ theo dõi gần thời gian thực và phát hiện thay đổi sau deploy. Chúng là số ước tính, có thể khác billable usage. Khi truy vấn nhóm metric này, Datadog hướng dẫn dùng `sum` cho phép gộp theo không gian vì dữ liệu có thể tách thành nhiều timeseries. Ví dụ `datadog.estimated_usage.hosts` phản ánh số host duy nhất được thấy trong giờ gần nhất. [Estimated Usage Metrics](https://docs.datadoghq.com/account_management/billing/usage_metrics/estimated_usage_metrics/)
+Datadog's estimated usage metrics support near real-time tracking and spotting post-deploy changes. They are estimates and may differ from billable usage. When querying this metric family, Datadog instructs using `sum` for space aggregation because data may split across multiple timeseries. For instance, `datadog.estimated_usage.hosts` reflects distinct hosts seen in the last hour. [Estimated Usage Metrics](https://docs.datadoghq.com/account_management/billing/usage_metrics/estimated_usage_metrics/)
 
-Từ đó, nên tổ chức hai lớp:
+Accordingly, organize two layers:
 
-| Lớp | Mục đích vận hành | Quyết định phù hợp |
+| Layer | Operational purpose | Appropriate decision |
 | --- | --- | --- |
-| Usage cập nhật nhanh | Phát hiện nguồn dữ liệu tăng hoặc giảm bất thường | Kiểm tra deploy, collector, tag, sampling, log level |
-| Usage tính phí và dữ liệu chi phí | Đối chiếu kết quả theo chiều tính phí và kỳ thanh toán | Kiểm tra kế hoạch, phân bổ và tác động thực tế |
+| Fast-updating usage | Detect abnormal increases or drops in sources | Inspect deploys, collectors, tags, sampling, log levels |
+| Billable usage and cost data | Reconcile outcomes by billing dimension and cycle | Review plans, attribution, and actual impact |
 
-Không gán cho lớp thứ nhất độ chính xác của hóa đơn. Không chờ lớp thứ hai mới điều tra một nguồn đang phát sinh nhanh.
+Do not ascribe invoice-level precision to the first layer. Do not wait for the second layer before investigating a fast-growing source.
 
-Bill Overview phân biệt estimated cost to date với projected total cuối tháng, đồng thời cho phép xem theo billing dimension và kỳ thanh toán. Khi dùng trang này, giữ nguyên chiều sử dụng và kỳ so sánh để nối kết kết quả với cảnh báo. [Bill Overview](https://docs.datadoghq.com/account_management/plan_and_usage/bill_overview/)
+Bill Overview distinguishes estimated cost to date from projected end-of-month total while letting you filter by billing dimension and billing period. When using that page, keep usage dimensions and comparison periods consistent to tie outcomes back to alerts. [Bill Overview](https://docs.datadoghq.com/account_management/plan_and_usage/bill_overview/)
 
-Cloud Cost monitors cần Cloud Cost Management được thiết lập. Các loại monitor dựa trên dữ liệu billing hoàn chỉnh có cửa sổ đánh giá trễ 48 giờ theo tài liệu hiện hành. Các khả năng real-time riêng cho nguồn chi phí ước tính không có nghĩa mọi dữ liệu chi phí Datadog đều cập nhật tức thời. [Cloud Cost Monitor](https://docs.datadoghq.com/monitors/types/cloud_cost/)
+Cloud Cost monitors require Cloud Cost Management setup. Monitor types based on finalized billing data carry a 48-hour evaluation delay under current documentation. Separate real-time capabilities for estimated cost sources do not mean all Datadog cost data updates instantaneously. [Cloud Cost Monitor](https://docs.datadoghq.com/monitors/types/cloud_cost/)
 
-Trong runbook, ghi thời điểm mới nhất mà từng nguồn dữ liệu đã bao phủ. Nếu một thay đổi xảy ra sáng nay, biểu đồ chi phí chưa thể hiện thay đổi đó có thể chỉ phản ánh độ trễ dữ liệu.
+In runbooks, document the latest timestamp each data source covers. If a change occurred this morning, cost charts not yet reflecting it may simply reflect data latency.
 
-## 4. Chọn loại phát hiện theo câu hỏi cần trả lời
+## 4. Pick detection types by the question to answer
 
-Datadog có threshold để so với ngưỡng cố định và change để so thay đổi tuyệt đối hoặc phần trăm. Phép tổng hợp theo thời gian trong monitor có thể là trung bình, nhỏ nhất, lớn nhất hoặc tổng; lựa chọn này quyết định giá trị được đem so ngưỡng. [Metric Monitor](https://docs.datadoghq.com/monitors/types/metric/)
+Datadog offers threshold monitors against fixed limits and change monitors for absolute or percentage shifts. Time aggregation inside a monitor can be average, min, max, or sum; that choice determines the value compared against the threshold. [Metric Monitor](https://docs.datadoghq.com/monitors/types/metric/)
 
-Bảng sau là hướng thiết kế cho quản trị usage, không phải bộ thông số mặc định:
+The following table guides usage-governance design, not default settings:
 
-| Nhu cầu | Cách tiếp cận | Điều cần kiểm tra |
+| Need | Approach | What to verify |
 | --- | --- | --- |
-| Giới hạn kế hoạch đã rõ | Threshold | Ngưỡng có đúng đơn vị và cửa sổ không? |
-| Phát hiện bước nhảy sau thay đổi | Change | Mốc trước đó có đại diện không? |
-| Usage có nhịp ngày hoặc tuần | Anomaly | Có lịch sử và chu kỳ ổn định không? |
-| Cần thời gian chuẩn bị trước mức dự kiến | Forecast | Xu hướng có đủ bền để dự báo không? |
-| Nguồn mới chưa có lịch sử | Ngưỡng ban đầu và review thủ công | Ai hiệu chỉnh sau giai đoạn quan sát? |
+| Clear plan limit | Threshold | Are threshold units and windows exact? |
+| Detect step jumps after changes | Change | Is the prior baseline representative? |
+| Usage has daily or weekly rhythm | Anomaly | Is there stable history and periodicity? |
+| Need lead time before planned limit | Forecast | Is the trend durable enough to project? |
+| New source lacking history | Initial threshold plus manual review | Who tunes it after observation? |
 
-Không cần tạo đủ mọi loại monitor cho mỗi sản phẩm. Bắt đầu từ câu hỏi quan trọng nhất và bổ sung khi xuất hiện một khoảng trống quan sát cụ thể.
+You do not need every monitor type on every product. Start from the highest-priority question and add monitors when a specific visibility gap appears.
 
-Một ngưỡng tổng giúp nhận biết quy mô; một tín hiệu thay đổi giúp nhận biết tốc độ tăng. Nếu cả hai cùng gửi tới một nơi, ghi rõ chúng có thể cùng mô tả một sự kiện để tránh mở hai cuộc điều tra riêng.
+An absolute threshold spots scale; a change signal spots growth speed. If both route to the same place, note they may describe the same event so teams do not launch two separate investigations.
 
-## 5. Phân biệt phép gộp theo không gian và theo thời gian
+## 5. Distinguish space aggregation from time aggregation
 
-Giả sử tại cùng một thời điểm, usage được tách thành ba series độc lập thuộc ba phạm vi con. Cộng các series là câu hỏi: “Tổng của các phạm vi tại thời điểm này là bao nhiêu?”
+Suppose at one point in time, usage splits across three independent series representing three sub-scopes. Summing series asks: "What is the total across these scopes right now?"
 
-Sau đó, tính trung bình các điểm tổng trong một giờ lại là câu hỏi khác: “Trong giờ đó, quy mô trung bình là bao nhiêu?”
+Then, averaging those summed points over an hour asks a different question: "During that hour, what was the average scale?"
 
-Ví dụ cấu hình dự kiến cho một metric kiểu gauge:
+Example planned configuration for a gauge metric:
 
 ```text
-Metric nguồn: datadog.estimated_usage.hosts
-Query hiển thị: sum:datadog.estimated_usage.hosts{*}
-Phạm vi: organization được chọn, đã xác minh phạm vi dữ liệu
-Tổng hợp không gian: sum
-Tổng hợp thời gian: average
-Cửa sổ đánh giá minh họa: 1 giờ
-Ngưỡng minh họa: lớn hơn 120 host
+Source metric: datadog.estimated_usage.hosts
+Display query: sum:datadog.estimated_usage.hosts{*}
+Scope: selected organization, data scope verified
+Space aggregation: sum
+Time aggregation: average
+Illustrative evaluation window: 1 hour
+Illustrative threshold: greater than 120 hosts
 ```
 
-Ngưỡng 120 chỉ dùng để giải thích cách đọc. Trong ví dụ này, vượt ngưỡng có nghĩa trung bình của giá trị query trong cửa sổ vượt 120. Nó không có nghĩa mọi điểm đều vượt 120, không phải tổng host-hour và không phải billable host cuối kỳ.
+The threshold 120 solely explains how to read it. Here, breaching means the query's average value across the window exceeded 120. It does not mean every point exceeded 120, is not total host-hours, and is not end-of-period billable hosts.
 
-Với dữ liệu thể hiện tốc độ, muốn có lượng trong cửa sổ phải quy đổi đúng theo thời gian và kiểu metric. Với dữ liệu đã là lượng theo khoảng, cộng thêm một lần không đúng có thể làm kết quả sai. Trước khi dùng `sum`, rollup hay chuyển đổi count/rate, kiểm tra metadata và mô tả nguồn.
+For rate data, obtaining total volume in a window requires converting accurately by time and metric type. For data already expressed as interval volume, summing a second time improperly skews results. Before using `sum`, rollups, or count/rate conversions, inspect source metadata and descriptions.
 
-Một kiểm tra thực tế là lấy một cửa sổ ngắn đã biết lượng dữ liệu, tính tay một giá trị đối chứng và so với query. Nếu 10 phút phát sinh khoảng 1 GB mà query cho 60 GB, cần giải quyết cách tổng hợp trước khi chọn ngưỡng.
+A practical sanity check is picking a short window with known volume, calculating a manual reference value, and comparing against the query. If 10 minutes produced roughly 1 GB yet the query returns 60 GB, fix the aggregation before setting thresholds.
 
-## 6. Kết hợp mức tăng tương đối và tác động tuyệt đối
+## 6. Combine relative growth and absolute impact
 
-Với hai cửa sổ tương đương, đặt:
+For two equivalent windows, let:
 
 ```text
-U_now  = lượng sử dụng ở cửa sổ hiện tại
-U_base = lượng sử dụng ở cửa sổ tham chiếu
+U_now  = usage in current window
+U_base = usage in reference window
 Delta  = U_now - U_base
 
-Growth_percent = 100 × Delta / U_base, khi U_base > 0
+Growth_percent = 100 × Delta / U_base, when U_base > 0
 ```
 
-Ví dụ:
+Example:
 
-| Mức nền | Hiện tại | Phần tăng | Tăng trưởng | Nhận xét vận hành |
+| Baseline | Current | Increase | Growth | Operational note |
 | --- | --- | --- | --- | --- |
-| 0,01 GB/giờ | 0,03 GB/giờ | 0,02 GB/giờ | 200% | Tỷ lệ cao nhưng quy mô còn nhỏ |
-| 100 GB/giờ | 130 GB/giờ | 30 GB/giờ | 30% | Phần tăng tuyệt đối đáng điều tra |
-| 0 GB/giờ | 2 GB/giờ | 2 GB/giờ | Không xác định | Nguồn mới, cần kiểm tra riêng |
+| 0.01 GB/hr | 0.03 GB/hr | 0.02 GB/hr | 200% | High percentage, tiny scale |
+| 100 GB/hr | 130 GB/hr | 30 GB/hr | 30% | Absolute increase worth investigating |
+| 0 GB/hr | 2 GB/hr | 2 GB/hr | Undefined | New source, inspect separately |
 
-Một chính sách minh họa có thể yêu cầu cả phần tăng tương đối lẫn phần tăng tuyệt đối đạt mức cần xử lý. Đây là logic nghiệp vụ cần được ánh xạ vào khả năng query hoặc phối hợp monitor đang dùng; không giả định một ô nhập ngưỡng phần trăm tự áp thêm điều kiện tuyệt đối.
+An illustrative policy may require both relative growth and absolute increase to reach actionable levels. This is business logic that must map into query capabilities or combined monitors; do not assume a percentage threshold input box automatically enforces an absolute floor.
 
-Nếu chưa thể triển khai điều kiện kết hợp một cách rõ ràng, có thể dùng một cảnh báo dễ giải thích và đặt điều kiện còn lại trong bước phân loại của runbook. Ghi rõ cách đó để người nhận hiểu vì sao một cảnh báo được hạ mức ưu tiên.
+If a combined condition cannot yet be expressed cleanly, use one explainable alert and put the secondary check into the runbook's triage step. Document that so responders understand why an alert gets deprioritized.
 
-Không thay mẫu số bằng một số rất nhỏ tùy tiện để làm phép chia chạy được. Khi mức nền bằng không, xử lý như nguồn mới; khi mức nền thiếu dữ liệu, xử lý như thiếu dữ liệu.
+Never replace a zero denominator with an arbitrary tiny number just to keep division running. When baseline is zero, handle as a new source; when baseline lacks data, handle as missing data.
 
-## 7. So sánh các cửa sổ tương đương
+## 7. Compare equivalent windows
 
-Một cửa sổ phù hợp cần tương đương về độ dài, thời điểm, phạm vi và trạng thái dữ liệu. So 10 phút đầu giờ hiện tại với cả giờ trước sẽ tạo ra mức giảm giả. So giờ cao điểm thứ Hai với rạng sáng Chủ nhật có thể tạo ra mức tăng không cần hành động.
+A valid comparison window matches in length, time of day, scope, and data status. Comparing the first 10 minutes of the current hour against the entire prior hour fabricates a drop. Comparing Monday peak against early Sunday morning can trigger false alarms.
 
-Trong thực hành:
+In practice:
 
-1. Chọn cửa sổ đã hoàn chỉnh theo nguồn đang đo.
-2. Dùng cùng múi giờ và cùng quy ước thời gian.
-3. Giữ nguyên scope và cách group.
-4. Xem deploy, chiến dịch, lịch batch và ngày nghỉ có làm mốc tham chiếu khác thường không.
-5. Ghi chú ngoại lệ đã biết cùng ngày kết thúc.
+1. Select completed windows per the measured source.
+2. Use the same timezone and time conventions.
+3. Keep scope and groupings unchanged.
+4. Check whether deploys, campaigns, batch schedules, or holidays distorted the reference window.
+5. Document known exceptions with explicit end dates.
 
-Một chiến dịch chỉ kéo dài hai ngày không nên trở thành lý do tắt cảnh báo vô thời hạn. Có thể điều chỉnh tạm kế hoạch hoặc phạm vi xử lý, nhưng phải biết lúc nào quay về quy tắc thông thường.
+A two-day campaign should not become an excuse to mute alerts indefinitely. Adjust plans or triage scopes temporarily, provided you know when normal rules resume.
 
-Với tổng lũy kế tháng, giá trị vốn tăng theo thời gian và thường đổi chu kỳ khi sang tháng mới. So trực tiếp giá trị cuối tháng trước với đầu tháng sau sẽ trả lời sai câu hỏi. Hãy tách lượng từng ngày, tổng từ đầu kỳ và dự phóng; mỗi biểu đồ cần nhãn riêng.
+For month-to-date cumulative totals, values inherently climb over time and reset at month boundaries. Directly comparing last month's final value with this month's start answers the wrong question. Separate daily increments, period-to-date totals, and projections; label each chart clearly.
 
-## 8. Dùng anomaly và forecast khi có nền dữ liệu phù hợp
+## 8. Use anomaly and forecast when baseline data fits
 
-Anomaly monitor sử dụng lịch sử, có thể xét xu hướng và chu kỳ ngày hoặc tuần. Metric mới có thể cho kết quả kém vì chưa có nền lịch sử. Trình soạn thảo cung cấp Historical View và Evaluation Preview để quan sát hành vi mô hình trước khi chọn điều kiện kích hoạt. [Anomaly Monitor](https://docs.datadoghq.com/monitors/types/anomaly/)
+Anomaly monitors use historical data and can model trends plus daily or weekly seasonality. New metrics may perform poorly because they lack history. The editor provides Historical View and Evaluation Preview to observe model behavior before choosing trigger conditions. [Anomaly Monitor](https://docs.datadoghq.com/monitors/types/anomaly/)
 
-Với usage có nhịp rõ, hãy xem lại các giai đoạn mà đội đã biết nguyên nhân: một ngày bình thường, một lần deploy lỗi và một đợt tải tăng được lên kế hoạch. Câu hỏi cần trả lời là cấu hình dự kiến có giúp người nhận phân biệt ba trường hợp này hay không. Nếu tuần nào cũng báo cùng một đợt batch hợp lệ, hãy xem lại scope và nhịp tham chiếu.
+For strongly periodic usage, inspect periods where teams already know the cause: a normal day, a buggy deploy, and a planned traffic spike. Ask whether the proposed setup helps responders distinguish those three cases. If every week pages on the same legitimate batch job, revisit scope and reference cadence.
 
-Forecast monitor dự đoán giá trị tương lai cùng khoảng sai lệch; nó phù hợp hơn với xu hướng hoặc mẫu lặp lại. Evaluation Preview hiển thị cả dữ liệu lịch sử và phần dự báo, giúp xem điểm vượt ngưỡng dự kiến. [Forecast Monitor](https://docs.datadoghq.com/monitors/types/forecasts/)
+Forecast monitors project future values with confidence bounds; they suit sustained trends or recurring patterns better. Evaluation Preview displays both historical data and projected paths, revealing expected threshold crossings. [Forecast Monitor](https://docs.datadoghq.com/monitors/types/forecasts/)
 
-Một dự báo usage chạm mức kế hoạch sau một tuần tạo thời gian để điều tra. Dự báo đó vẫn phụ thuộc vào việc hành vi tiếp tục tương tự. Một lần thay đổi sampling, lịch chạy hoặc giá trị tag có thể làm giả định trước đó không còn phù hợp.
+A forecast showing usage hitting plan limits in a week buys time to investigate. That projection still assumes behavior continues similarly. One change to sampling, schedules, or tag values can invalidate prior assumptions.
 
-Không diễn giải mọi đường dự báo là dự báo hóa đơn. Muốn bàn về chi phí, cần biết đơn vị tính phí, phần cam kết, các khoản bao gồm và dữ liệu chi phí đang dùng. Với bài toán kỹ thuật, có thể bắt đầu bằng dự báo đại lượng usage và ghi rõ giới hạn đó.
+Do not interpret every forecast curve as an invoice forecast. Discussing costs requires billing units, commitments, included allowances, and actual cost data. Technically, start by forecasting usage quantities and stating that limitation explicitly.
 
-## 9. Chừa thời gian xử lý trước khi chạm mức kế hoạch
+## 9. Leave reaction lead time before hitting plan limits
 
-Ngưỡng chỉ hữu ích khi đội còn thời gian hành động. Một cách lập kế hoạch đơn giản là:
+Thresholds help only when teams still have time to act. Simple planning equation:
 
 ```text
-Thời gian cần chừa =
-  độ trễ dữ liệu
-  + thời gian phát hiện và nhận việc
-  + thời gian điều tra
-  + thời gian triển khai thay đổi
-  + thời gian kiểm chứng
+Required lead time =
+  data latency
+  + detection and triage time
+  + investigation time
+  + change rollout time
+  + verification time
 ```
 
-Các thành phần trên cần dựa vào cách đội thực sự vận hành. Một cấu hình có thể đổi trong vài phút khác với một thay đổi instrumentation cần qua pipeline phát hành.
+These components must reflect how the team actually operates. A config tweak taking minutes differs from an instrumentation fix needing a release pipeline.
 
-Nếu dữ liệu tăng 10 đơn vị mỗi ngày và cần ba ngày để xử lý, cảnh báo đúng lúc chạm giới hạn sẽ đến quá muộn. Đặt mức cảnh báo sớm hơn hoặc bổ sung theo dõi xu hướng để có khoảng xử lý. Đây là phép lập kế hoạch theo giả định tốc độ tăng, không bảo đảm tốc độ ấy sẽ giữ nguyên.
+If data grows 10 units per day and fixing it takes three days, alerting right at the limit arrives too late. Set earlier warning thresholds or add trend tracking to preserve runway. This plans under an assumed growth rate and does not guarantee the rate holds steady.
 
-Tách cảnh báo cần xem xét trong giờ làm việc với trường hợp cần phản ứng ngay. Usage tăng hợp lệ nhưng cần cập nhật dự toán có thể đi vào hàng đợi review. Một vòng lặp tạo dữ liệu không giới hạn kèm ảnh hưởng vận hành có thể cần xử lý sớm hơn. Người nhận phải biết tiêu chí nâng mức.
+Separate alerts for business-hours review from cases needing immediate paging. Legitimate usage growth needing budget updates can enter a review queue. Unbounded logging loops paired with operational degradation may need immediate escalation. Responders must know escalation criteria.
 
-## 10. Thiết kế freshness, no-data và recovery
+## 10. Design freshness, no-data, and recovery handling
 
-Usage giảm có thể do tối ưu thành công, nhưng cũng có thể do collector ngừng gửi. Vì vậy, cùng một biểu đồ giảm cần kiểm tra thêm dữ liệu có còn đến đúng kỳ và chức năng quan sát có còn hoạt động.
+Falling usage can mean successful optimization, yet it can also mean collectors stopped sending. Thus, a falling chart needs checks confirming data still arrives on schedule and observability features still work.
 
-Đối với mỗi nguồn, xác định:
+For each source, define:
 
-| Tình trạng | Cách đọc | Hành động |
+| State | How to read | Action |
 | --- | --- | --- |
-| Có dữ liệu mới, lượng giảm như dự kiến | Có thể là kết quả thay đổi | Kiểm tra các tiêu chí chất lượng |
-| Điểm mới nhất quá cũ | Chưa biết usage hiện tại | Điều tra đường thu thập hoặc nguồn báo cáo |
-| Query không có series sau khi đổi filter | Có thể sai scope hoặc tag | Kiểm tra query và phạm vi |
-| Nguồn bị ngừng theo kế hoạch | Thay đổi có chủ đích | Đóng việc sau khi xác minh phụ thuộc |
-| Chi phí chưa đổi, usage đã giảm | Có thể đang chờ cập nhật hoặc có cách tính khác | Đối chiếu đúng kỳ và chiều tính phí |
+| Fresh data present, usage dropped as expected | Likely outcome of change | Run quality checks |
+| Latest datapoint too old | Current usage unknown | Inspect collection pipeline or emitter |
+| Query has no series after filter edit | Possible scope or tag error | Verify query and scope |
+| Source decommissioned as planned | Intentional change | Close out after verifying dependencies |
+| Cost flat, usage dropped | May await update or differ in billing rules | Check right cycle and billing dimension |
 
-Datadog cho phép trì hoãn đánh giá bằng evaluation delay; khoảng đánh giá được dịch về quá khứ theo độ trễ đã cấu hình. Dùng tùy chọn này khi nguồn tới chậm có căn cứ, và xem lại ý nghĩa cửa sổ sau khi đặt. [Monitor Configuration](https://docs.datadoghq.com/monitors/configuration/)
+Datadog supports evaluation delay to shift the evaluation window back by a configured lag. Use it when source latency is justified, and re-verify window semantics afterward. [Monitor Configuration](https://docs.datadoghq.com/monitors/configuration/)
 
-Đừng bù dữ liệu thiếu thành số không chỉ để biểu đồ trông liên tục. Chỉ coi thiếu là không khi ngữ nghĩa nguồn cho phép và đã xác minh đường báo cáo vẫn khỏe.
+Never backfill missing data with zeros just to keep charts smooth. Treat absence as zero only when source semantics allow it and reporting health is confirmed.
 
-Recovery cũng cần rõ nghĩa. Với threshold, có thể chọn mức phục hồi thấp hơn mức kích hoạt khi loại monitor hỗ trợ, sau đó kiểm tra preview và cấu hình thực tế. Về quy trình, yêu cầu thêm một khoảng quan sát phù hợp trước khi đóng công việc. Một monitor đã phục hồi không tự chứng minh nguyên nhân đã được sửa hoặc chất lượng tín hiệu còn đầy đủ.
+Recovery needs clear meaning too. For thresholds, you can set recovery thresholds lower than alert thresholds where supported, then check previews and actual configs. Process-wise, require an observation period before closing work. A recovered monitor does not prove root cause was fixed or signal quality remains intact.
 
-## 11. Group theo phạm vi có thể giao trách nhiệm
+## 11. Group by scopes with actionable ownership
 
-Một cảnh báo toàn organization có thể phát hiện tổng tăng nhưng khó chỉ ra người xử lý. Một cảnh báo cho từng pod hoặc request lại có thể tạo quá nhiều nhóm ngắn hạn.
+An organization-wide alert detects total spikes yet hides who should fix them. Alerting per pod or request spawns too many short-lived groups.
 
-Chọn scope dựa trên quyền thay đổi thực tế:
+Choose scope by who actually holds edit authority:
 
-- Nhóm sở hữu service có thể sửa log level hoặc instrumentation của service đó.
-- Nhóm nền tảng có thể sửa đường thu thập và chuẩn tag dùng chung.
-- Người quản trị organization có thể điều tra chiều tính phí và phân bổ tổng.
-- Nhóm sở hữu phép kiểm tra có thể đánh giá lịch chạy và độ bao phủ của test.
+- Service owners can change log levels or instrumentation for their service.
+- Platform teams can fix shared collection pipelines and tag standards.
+- Organization admins can investigate billing dimensions and top-level attribution.
+- Check owners can review test schedules and coverage.
 
-Nếu dữ liệu nguồn có các dimension phù hợp, dùng chúng để chia phạm vi. Nếu không có, giữ monitor ở mức mà nguồn hỗ trợ rồi thêm liên kết drill-down tới dữ liệu khác. Đừng tạo filter có vẻ hợp lý nhưng không khớp metric: query rỗng sẽ che mất tín hiệu thay vì phân bổ được trách nhiệm.
+If source data carries matching dimensions, group by them. If not, keep the monitor at the level the source supports and add drill-down links to richer datasets. Never build plausible-looking filters that fail to match the metric: empty queries silence signals instead of routing accountability.
 
-Mỗi monitor cần một owner chính và một tuyến tiếp nhận khi owner chưa xác định. Một giá trị “unallocated” hoặc thiếu team nên tạo việc làm rõ trách nhiệm; không tự diễn giải phần đó là usage bằng không.
+Each monitor needs a primary owner and a fallback queue when ownership is unassigned. An "unallocated" or missing-team value should trigger ownership cleanup, never be read as zero usage.
 
-## 12. Thông báo phải chứa quyết định tiếp theo
+## 12. Notifications must contain the next decision
 
-Một thông báo chỉ ghi “usage cao” buộc người nhận dựng lại toàn bộ ngữ cảnh. Nội dung hữu ích hơn gồm đại lượng, scope, cửa sổ, mốc so sánh, thời điểm bắt đầu và bước đầu tiên.
+An alert saying only "high usage" forces responders to rebuild full context. Useful content includes metric, scope, window, baseline, start time, and first step.
 
-Mẫu dưới đây là nội dung minh họa; các chỗ trong ngoặc vuông cần được thay bằng giá trị hoặc biến thực sự hỗ trợ bởi loại monitor đang dùng:
-
-```text
-Tên: Tăng trưởng ingestion cần kiểm tra — [phạm vi]
-
-Đại lượng: [đơn vị sử dụng, nguồn dữ liệu]
-Cửa sổ đánh giá: [thời gian, múi giờ, độ trễ]
-Hiện tại: [giá trị và đơn vị]
-Mốc so sánh: [giá trị, cửa sổ tham chiếu]
-Phần tăng: [giá trị tuyệt đối và phần trăm nếu xác định]
-Dữ liệu bao phủ đến: [timestamp hoặc liên kết nguồn]
-
-Owner xử lý: [nhóm]
-Bối cảnh đã biết: [deploy, batch, chiến dịch nếu có]
-Bước đầu: xác minh scope, freshness và thay đổi gần thời điểm tăng.
-Điều tra: [dashboard usage] [runbook] [lịch sử thay đổi]
-Tiêu chí hoàn tất: nguyên nhân rõ, biện pháp có owner,
-usage ổn định và các kiểm tra chất lượng đạt.
-```
-
-Không đưa payload log, thông tin xác thực hoặc dữ liệu người dùng vào thông báo chi phí. Một liên kết tới truy vấn đã giới hạn scope thường đủ cho người có quyền xem tiếp.
-
-Quy tắc nhắc lại phải gắn với hành động chưa hoàn tất. Nếu một vấn đề được nhận xử lý rồi, cập nhật tiến độ và thời điểm kiểm tra tiếp theo. Tránh để nhiều cảnh báo trùng nguyên nhân khiến các đội cùng thay đổi sampling hoặc filter mà không biết nhau.
-
-## 13. Runbook điều tra tăng trưởng trong sáu bước
-
-### Bước 1: Xác minh phép đo
-
-Kiểm tra metric hoặc bảng chi phí, đơn vị, scope, thời điểm mới nhất, cách tổng hợp và cửa sổ. So với một nguồn đối chứng phù hợp, chẳng hạn số event tại nguồn hoặc biểu đồ cùng đại lượng ở góc nhìn khác.
-
-Nếu query sai, sửa phép đo và ghi lại nguyên nhân. Đừng bắt đầu bằng giảm dữ liệu để làm giá trị sai xuống dưới ngưỡng.
-
-### Bước 2: Xác định phần đóng góp
-
-Tách tổng theo dimension có sẵn để tìm phạm vi đóng góp phần tăng lớn nhất. Xem cả quy mô hiện tại và phần chênh lệch. Một service lớn nhưng ổn định có thể ít liên quan hơn một service nhỏ vừa tăng đột ngột.
-
-Giữ một dòng tổng không group làm đối chứng. Khi thay cách group hoặc filter, kiểm tra các phần có khớp với tổng trong cùng điều kiện không. Chênh lệch có thể cho thấy thiếu tag, sai scope hoặc thay đổi cách đo.
-
-### Bước 3: Đặt cạnh nhu cầu nghiệp vụ
-
-Đối chiếu với request, job, giao dịch hoặc tài nguyên đang hoạt động. Chọn mẫu số cùng scope và cửa sổ:
+The template below is illustrative; bracketed placeholders must be replaced with values or template variables supported by the active monitor type:
 
 ```text
-Cường độ dữ liệu =
-  lượng dữ liệu trong cửa sổ
-  / số đơn vị công việc trong cùng cửa sổ
+Title: Ingestion growth requires review — [scope]
+
+Metric: [usage unit, data source]
+Evaluation window: [time, timezone, delay]
+Current: [value and unit]
+Baseline: [value, reference window]
+Increase: [absolute and percentage if defined]
+Data covered through: [timestamp or source link]
+
+Assigned owner: [team]
+Known context: [deploy, batch, campaign if any]
+First step: verify scope, freshness, and changes near growth onset.
+Investigate: [usage dashboard] [runbook] [change history]
+Done criteria: root cause clear, action owned,
+usage stabilized, and quality checks passed.
 ```
 
-Đây là chỉ báo chẩn đoán. Nó không thay thế usage tính phí. Khi mẫu số bằng không hoặc thiếu, không xuất một tỷ lệ giả; điều tra nguồn nền, job không gắn request hoặc vấn đề dữ liệu.
+Never place log payloads, credentials, or user data inside cost notifications. A scoped query link suffices for authorized responders to continue.
 
-Nếu request tăng 80% còn logs tăng 85%, nguồn tăng có thể chủ yếu do nhu cầu. Nếu request giữ nguyên còn logs tăng 200%, kiểm tra lượng log trên mỗi công việc trước.
+Re-notification rules should tie to unfinished work. Once someone acknowledges and works an issue, post progress and next check-in time. Prevent duplicate alerts from causing teams to tweak sampling or filters independently without coordination.
 
-### Bước 4: Ghép mốc thời gian với thay đổi
+## 13. Six-step growth investigation runbook
 
-Tìm deploy, thay đổi cấu hình, collector mới, tag mới, lịch chạy mới hoặc phạm vi môi trường được mở rộng. Một sự trùng thời điểm là giả thuyết để kiểm tra, chưa đủ chứng minh nguyên nhân.
+### Step 1: verify the measurement
 
-Ví dụ, tag mới có thể xuất hiện đúng lúc custom metrics tăng nhưng không có nhiều giá trị khác nhau. Cần xem cardinality hoặc đơn vị tương ứng của mô hình usage và đường tạo dữ liệu thực tế.
+Check the metric or cost table, unit, scope, latest timestamp, aggregation, and window. Cross-check against a suitable control source, such as event counts at the source or an alternate view of the same quantity.
 
-### Bước 5: Chọn thay đổi nhỏ có thể đo
+If the query is wrong, fix the measurement and document why. Never start cutting data just to push an inaccurate chart below threshold.
 
-Ghi rõ đối tượng, cấu hình trước và sau, kết quả mong đợi, điều kiện dừng và cách khôi phục. Ưu tiên bỏ một nguồn trùng đã chứng minh hoặc tắt debug của một service trước khi áp dụng chính sách rộng.
+### Step 2: isolate contributors
 
-Đừng sửa nhiều lớp cùng lúc nếu không cần thiết: vừa giảm log tại ứng dụng, vừa đổi index, vừa đổi retention sẽ khiến việc quy kết tác động khó hơn.
+Split totals across available dimensions to find the biggest growth contributors. Look at both absolute scale and delta. A large steady service is often less relevant than a small service spiking suddenly.
 
-### Bước 6: Xác minh và đóng vòng
+Keep an ungrouped total line as a control. When changing groupings or filters, check whether parts reconcile to the total under identical conditions. Discrepancies can reveal missing tags, wrong scopes, or measurement shifts.
 
-Quan sát usage sau khi đủ cửa sổ và đủ độ trễ; chạy các kiểm tra chất lượng đã đặt trước. Sau đó đối chiếu dữ liệu tính phí khi nguồn đó đã cập nhật.
+### Step 3: compare against business demand
 
-Đóng việc với nguyên nhân, thay đổi đã làm, phạm vi tác động, owner và bằng chứng. Nếu nguyên nhân là tăng trưởng hợp lệ, quyết định hoàn tất có thể là cập nhật kế hoạch và ngưỡng, kèm lý do và ngày rà soát tiếp theo.
+Compare against requests, jobs, transactions, or active resources. Pick a denominator sharing scope and window:
 
-## 14. Tạo danh sách dữ liệu cần rà soát
+```text
+Data intensity =
+  data volume in window
+  / work units in same window
+```
 
-Không phải mọi dữ liệu đáng tối ưu đều tạo spike. Một nguồn dư thừa có thể giữ mức cao ổn định nhiều tháng. Vì thế, cần một đợt rà soát định kỳ ngoài cơ chế cảnh báo.
+This is a diagnostic indicator. It does not replace billable usage. When the denominator is zero or missing, never output a fake ratio; inspect background emitters, non-request jobs, or data gaps.
 
-Metrics Catalog hỗ trợ xem metadata, tags, source và related assets; có thể tìm metric lớn hoặc tăng mạnh. Query Activity đánh dấu việc không được truy vấn trong các khoảng 30, 60 hoặc 90 ngày. Tuy nhiên, metric vẫn được coi là used nếu tồn tại trong một asset dù asset chưa được truy vấn gần đây. [Metrics Catalog](https://docs.datadoghq.com/metrics/catalog/)
+If requests rose 80% and logs rose 85%, growth is likely demand-driven. If requests stayed flat while logs rose 200%, check log volume per unit of work first.
 
-Dùng các thông tin đó để tạo ứng viên, sau đó tìm thêm bằng chứng:
+### Step 4: correlate timestamps with changes
 
-| Dấu hiệu ứng viên | Giả thuyết cần xác minh | Người cần tham gia |
+Look for deploys, config changes, new collectors, new tags, new schedules, or expanded environment scopes. Time coincidence is a hypothesis to test, not proof of causality.
+
+For example, a new tag may appear right when custom metrics surge yet hold very few distinct values. Check cardinality or the active usage model's units and actual emitters.
+
+### Step 5: choose one small measurable change
+
+Record the target, before/after configs, expected outcome, stop criteria, and rollback steps. Prefer dropping a verified duplicate path or disabling debug logging on one service before rolling out broad policies.
+
+Avoid editing multiple layers simultaneously unless essential: cutting app logs, altering indexes, and changing retention at once obscures what caused which effect.
+
+### Step 6: verify and close the loop
+
+Observe usage after sufficient windows and latency delays; run pre-defined quality checks. Then reconcile against billing data once that source updates.
+
+Close with root cause, changes applied, affected scope, owner, and evidence. When growth is legitimate, closing can mean updating budgets and thresholds with rationale and next review date.
+
+## 14. Build a candidate list for data review
+
+Not every optimization candidate causes a spike. Redundant sources can sit flat at high levels for months. Hence, run periodic reviews outside alerting.
+
+Metrics Catalog shows metadata, tags, sources, and related assets; it helps locate large or fast-growing metrics. Query Activity flags metrics unqueried over 30, 60, or 90 days. However, a metric still counts as used if present in an asset even when that asset was not queried recently. [Metrics Catalog](https://docs.datadoghq.com/metrics/catalog/)
+
+Use those signals to gather candidates, then collect more evidence:
+
+| Candidate sign | Hypothesis to verify | Who to involve |
 | --- | --- | --- |
-| Không có truy vấn gần đây | Nhu cầu đã hết hoặc chu kỳ dùng dài | Owner và người trực vận hành |
-| Metric có nhiều giá trị tag mới | Có dimension quá chi tiết | Nhóm instrumentation |
-| Logs debug tăng đều | Cấu hình tạm thời chưa hết hạn | Nhóm ứng dụng |
-| Cùng event xuất hiện qua hai tuyến | Thu thập trùng | Nhóm nền tảng |
-| Môi trường thử nghiệm đã ngừng dùng | Collector hoặc lịch test còn chạy | Owner môi trường |
-| Trace hoặc log chỉ phục vụ điều tra cũ | Nhu cầu tạm thời đã kết thúc | Người phụ trách điều tra |
-| Kiểm tra định kỳ theo đường dẫn cũ | Test không còn đại diện luồng hiện tại | Owner trải nghiệm cần bảo vệ |
+| No recent queries | Need expired or usage cycle is long | Owner and on-call |
+| Metric has many new tag values | Overly granular dimension exists | Instrumentation team |
+| Debug logs steadily high | Temporary flag never expired | Application team |
+| Same event arrives via two paths | Duplicate collection | Platform team |
+| Decommissioned test environment | Collector or test schedule still running | Environment owner |
+| Traces or logs only for an old investigation | Temporary need ended | Investigation lead |
+| Periodic check hitting legacy routes | Test no longer represents live flow | Experience owner to protect |
 
-Một metric không được truy vấn 90 ngày vẫn có thể dùng cho xử lý sự cố hiếm, báo cáo theo quý hoặc runbook chưa cần kích hoạt. Ngược lại, một dashboard chứa metric không có nghĩa mọi tag của metric đều cần giữ. Rà soát phải đi xuống mức nhu cầu thực tế.
+A metric unqueried for 90 days can still support rare incidents, quarterly reports, or untriggered runbooks. Conversely, a dashboard holding a metric does not mean every tag on that metric must stay. Reviews must drill down to actual needs.
 
-## 15. Đọc dependency trước khi đề xuất ngừng thu thập
+## 15. Check dependencies before proposing to stop collection
 
-Với mỗi ứng viên, trả lời bốn nhóm câu hỏi.
+For each candidate, answer four question groups.
 
-**Ai dùng và dùng khi nào?** Xác định owner, người trực, người điều tra sự cố và các công việc định kỳ. Xem các consumer ngoài giao diện như API hoặc hệ thống báo cáo riêng nếu tổ chức có sử dụng.
+**Who uses it and when?** Identify owners, on-call staff, incident responders, and periodic jobs. Check non-UI consumers such as APIs or external reporting systems if used.
 
-**Dữ liệu tham gia quyết định nào?** Có monitor, SLO, notebook, dashboard, phép đối soát hoặc runbook nào phụ thuộc không? Dữ liệu có phải mẫu duy nhất giúp tìm lỗi hiếm hay đường gọi chậm không?
+**Which decisions depend on the data?** Do any monitors, SLOs, notebooks, dashboards, reconciliations, or runbooks rely on it? Is this the sole sample catching rare errors or slow paths?
 
-**Mức chi tiết nào cần giữ?** Có thật sự cần phân tích theo từng request, từng instance hoặc một tag thay đổi liên tục không? Có thể giữ mức service, route đã chuẩn hóa hoặc vùng triển khai mà vẫn trả lời câu hỏi không?
+**What granularity must remain?** Do you truly need per-request, per-instance, or fast-churning tags? Can service, normalized route, or deployment region still answer the questions?
 
-**Có điều kiện giữ lại nào đã được thống nhất không?** Kiểm tra chính sách lưu dữ liệu và cam kết nội bộ đang áp dụng. Nếu chưa rõ, ghi ứng viên là chờ làm rõ thay vì tự kết luận có thể xóa.
+**Are there agreed retention obligations?** Check active data-retention policies and internal commitments. If unclear, mark the candidate awaiting clarification rather than assuming deletion is safe.
 
-Phân biệt ba hành động: ngừng tạo dữ liệu mới, thay đổi cách index dữ liệu mới và xử lý dữ liệu đã tồn tại. Chúng có thể có hiệu lực, quyền thao tác và hệ quả khác nhau. Một thay đổi cấu hình hôm nay không tự động làm biến mất mọi bản sao hoặc khôi phục những gì trước đó chưa được giữ.
+Distinguish three actions: stopping new data generation, changing how new data is indexed, and handling existing data. Each carries different effective timing, permissions, and consequences. A config edit today does not erase existing copies or restore past uncollected data.
 
-## 16. Chọn đúng lớp điều chỉnh
+## 16. Choose the right adjustment layer
 
-Không phải biện pháp nào cũng tác động vào đại lượng đang cảnh báo. Trước khi sửa, viết câu: “Thay đổi này dự kiến làm giảm đại lượng nào, ở lớp nào?”
+Not every action touches the metric triggering the alert. Before editing, write: "Which quantity is this change expected to reduce, and at which layer?"
 
-### Giảm dữ liệu phát sinh hoặc gửi trùng
+### Reduce generated or duplicate data
 
-Nếu cùng một event đang được gửi hai lần, xác minh một tuyến có đủ phạm vi và độ tin cậy rồi loại tuyến trùng. Nếu ứng dụng ghi debug không còn cần, thu hẹp ở nguồn sẽ tác động khác với chỉ thay đổi khả năng tìm kiếm về sau.
+If the same event sends twice, verify one path has sufficient coverage and reliability, then remove the duplicate. If apps emit unneeded debug logs, narrowing at the source impacts differently from merely altering downstream searchability.
 
-Bằng chứng cần có gồm một số event đối chiếu, đường đi của từng tuyến và các trường quan trọng còn được giữ. Hai event có nội dung giống nhau chưa chắc trùng nếu chúng mô tả hai bước nghiệp vụ riêng.
+Required evidence includes sample comparison events, each path's route, and preserved critical fields. Two identical-looking events are not duplicates if they mark two distinct business steps.
 
-### Thu hẹp tag được index cho custom metrics
+### Narrow indexed tags for custom metrics
 
-Metrics without Limits tách việc ingest và index, cho phép chọn tag còn query được. Tag bị loại khỏi indexing không còn dùng để lọc hoặc group trong các truy vấn tương ứng. Vì vậy, rà soát các truy vấn phụ thuộc trước khi lưu cấu hình; đối chiếu đơn vị của mô hình tính phí đang áp dụng. [Metrics without Limits](https://docs.datadoghq.com/metrics/metrics-without-limits/)
+Metrics without Limits decouples ingestion and indexing, letting you pick which tags stay queryable. Excluded tags can no longer filter or group in corresponding queries. Review dependent queries before saving; check units of the active billing model. [Metrics without Limits](https://docs.datadoghq.com/metrics/metrics-without-limits/)
 
-Ví dụ, owner xác nhận metric độ trễ chỉ cần phân tích theo service và vùng, còn tag định danh bản chạy không phục vụ consumer nào. Đây là ứng viên thử thu hẹp dimension. Kết quả cần đo gồm usage mục tiêu và khả năng trả lời các truy vấn đã thống nhất, thay vì chỉ nhìn tổng giảm.
+For instance, the owner confirms a latency metric only needs service and region analysis, while a build-run tag serves no consumer. That is a candidate for narrowing dimensions. Measure both target usage and answerability of agreed queries instead of watching only total drops.
 
-### Điều chỉnh log indexing
+### Adjust log indexing
 
-Exclusion filter loại log khỏi index; log đã bị exclude vẫn có thể đi qua Live Tail, sinh metric hoặc được archive theo cấu hình. Vì vậy, giảm indexed logs không đồng nghĩa chặn log trước ingestion. Thứ tự index và exclusion filter cũng ảnh hưởng log nào được xử lý. [Log Indexes](https://docs.datadoghq.com/logs/log_configuration/indexes/)
+Exclusion filters omit logs from an index; excluded logs can still pass through Live Tail, generate metrics, or archive per configuration. Thus, cutting indexed logs does not block logs prior to ingestion. Index and exclusion filter order also governs which logs are processed. [Log Indexes](https://docs.datadoghq.com/logs/log_configuration/indexes/)
 
-Nếu cảnh báo nằm ở ingestion, cần đánh giá nơi giảm trước khi dữ liệu vào Datadog. Nếu vấn đề là indexing, có thể xem lớp index phù hợp. Trong cả hai trường hợp, xác định loại event cần bảo vệ và cách kiểm tra sau thay đổi; không dùng một filter rộng chỉ vì nó làm biểu đồ giảm nhanh.
+If the alert fires on ingestion, evaluate cutting before data enters Datadog. If the issue is indexing, inspect the appropriate index layer. Either way, specify protected event types and post-change checks; never deploy broad filters solely because they drop charts quickly.
 
-### Điều chỉnh APM retention hoặc ingestion
+### Adjust APM retention or ingestion
 
-Retention filters xử lý spans sau ingestion và không thay đổi dữ liệu Agent đã gửi vào Datadog. Muốn giảm ingestion cần dùng điều khiển ingestion phù hợp. [Trace Retention](https://docs.datadoghq.com/tracing/trace_pipeline/trace_retention/)
+Retention filters process spans after ingestion and do not alter data the Agent sends to Datadog. Cutting ingestion requires appropriate ingestion controls. [Trace Retention](https://docs.datadoghq.com/tracing/trace_pipeline/trace_retention/)
 
-Trước khi giảm, chọn các lỗi hiếm, trace chậm và luồng nghiệp vụ cần còn điều tra được. Theo dõi riêng đại lượng ingestion và indexing để biết thay đổi có tác động đúng mục tiêu hay không.
+Before cutting, choose rare errors, slow traces, and business flows that must remain investigable. Track ingestion and indexing separately to confirm changes hit the intended target.
 
-### Rà soát lịch và phạm vi phép kiểm tra
+### Review check schedules and scopes
 
-Với các phép kiểm tra được đội cấu hình chạy định kỳ hoặc trong CI, xem lại mục đích của tần suất, vị trí chạy và môi trường đích. Một đường dẫn đã ngừng sử dụng có thể là ứng viên bỏ; một luồng thanh toán vẫn cần bảo vệ có thể chỉ cần điều chỉnh một phần lịch.
+For team-configured periodic or CI checks, review frequency, locations, and target environments. Retired paths may be removal candidates; critical checkout flows may only need schedule adjustments.
 
-Đánh giá tác động tới thời gian phát hiện lỗi và độ bao phủ. Giảm số lần chạy có thể giúp usage thấp hơn nhưng cũng kéo dài thời gian chờ phát hiện một lỗi. Ghi sự đánh đổi này vào quyết định thay vì chỉ ghi phần giảm.
+Assess impact on failure detection time and coverage. Fewer runs cut usage yet lengthen time before catching an outage. Record that tradeoff in decisions rather than reporting only the drop.
 
-## 17. Ưu tiên theo lợi ích có thể chứng minh
+## 17. Prioritize by demonstrable benefit
 
-Có thể phân loại ứng viên bằng bốn yếu tố:
+Rank candidates using four factors:
 
-| Yếu tố | Bằng chứng nên thu thập |
+| Factor | Evidence to gather |
 | --- | --- |
-| Quy mô tránh được | Usage của đúng tập dữ liệu và cửa sổ |
-| Giá trị còn lại | Consumer, quyết định và tình huống cần dữ liệu |
-| Mức chắc chắn | Nguyên nhân đã xác minh hay mới là phỏng đoán |
-| Chi phí thực hiện | Thời gian thay đổi, phối hợp, kiểm chứng và khôi phục |
+| Avoidable scale | Usage of the exact dataset and window |
+| Residual value | Consumers, decisions, and scenarios needing the data |
+| Certainty | Verified root cause vs. guess |
+| Execution cost | Engineering time, coordination, verification, and rollback |
 
-Một nguồn trùng có owner rõ, chiếm phần lớn ingestion và không bổ sung dữ liệu riêng thường là ứng viên tốt để làm trước. Một tập nhỏ dùng cho lỗi hiếm, owner chưa xác định và chưa có phương án thay thế cần được điều tra thêm.
+An owned duplicate source driving major ingestion while adding no unique data usually ranks first. A small dataset serving rare errors with unclear ownership and no fallback needs deeper investigation first.
 
-Không lấy phần trăm giảm một đại lượng rồi áp trực tiếp lên toàn bộ hóa đơn. Phần giảm usage có thể nằm trong mức đã cam kết hoặc chỉ tác động một chiều tính phí. Trong báo cáo kỹ thuật, tách “giảm lượng phát sinh”, “giảm usage ghi nhận” và “thay đổi chi phí quan sát được”.
+Do not take a percentage drop on one metric and apply it to the entire bill. Usage cuts might sit inside committed capacity or affect only one billing dimension. In technical reports, separate "reduced generation," "reduced recorded usage," and "observed cost change."
 
-Nếu muốn ước lượng chi phí trước khi làm, dùng thông tin hiện hành của chính organization và ghi các giả định. Khi chưa có dữ liệu đó, vẫn có thể ưu tiên theo lượng dữ liệu tránh được và giá trị quan sát; không cần tự đặt đơn giá.
+To estimate costs upfront, use your organization's current terms and document assumptions. Without cost numbers, you can still prioritize by avoidable data volume and observability value; no need to invent unit prices.
 
-## 18. Lập hồ sơ thay đổi đủ để đối chiếu
+## 18. Document changes thoroughly for reconciliation
 
-Mỗi quyết định nên có một bản ghi ngắn, ví dụ:
+Every decision should have a brief record, for example:
 
 ```text
-Ứng viên: checkout debug payload
-Owner: nhóm Payments
-Lý do xem xét: usage tăng sau deploy; nhu cầu debug đã kết thúc
-Phạm vi: một service và môi trường đã xác minh
-Đại lượng mục tiêu: logs ingestion, GB/giờ
-Mức nền: các giờ hoàn chỉnh có tải tương đương trước thay đổi
+Candidate: checkout debug payload
+Owner: Payments team
+Review reason: post-deploy usage spike; debug need ended
+Scope: verified service and environment
+Target metric: logs ingestion, GB/hour
+Baseline: completed hours with comparable traffic prior to change
 
-Phụ thuộc đã kiểm tra:
-- monitor/SLO liên quan
-- dashboard, notebook và truy vấn thường dùng
-- runbook điều tra lỗi và consumer khác
-- chính sách giữ dữ liệu áp dụng cho phạm vi
+Checked dependencies:
+- related monitors/SLOs
+- dashboards, notebooks, and common queries
+- incident runbooks and other consumers
+- data-retention policies applicable to scope
 
-Thay đổi: khôi phục log level và tắt payload debug tại nguồn
-Kỳ vọng: giảm phần dữ liệu debug; giữ các event nghiệp vụ cần thiết
-Thử trước: phạm vi nhỏ, có khả năng so với nhóm đối chứng phù hợp
-Điều kiện dừng: mất event quan trọng hoặc phá vỡ điều tra/cảnh báo
-Khôi phục: phục hồi cấu hình nguồn trước thay đổi
-Lịch kiểm chứng: sau đủ cửa sổ usage và sau khi dữ liệu chi phí cập nhật
+Change: revert log level and disable debug payload at source
+Expectation: cut debug volume; preserve critical business events
+Pre-test: small scope, comparable against suitable control group
+Stop criteria: loss of critical events or broken investigations/alerts
+Rollback: restore pre-change source configuration
+Verification schedule: after sufficient usage windows and cost data updates
 ```
 
-Khôi phục cấu hình giúp giữ lại dữ liệu phát sinh tiếp theo; nó không tạo lại được event đã không thu thập trong thời gian thay đổi. Vì vậy, “có rollback” không đủ để bỏ qua bước xác định loại dữ liệu cần bảo vệ.
+Config rollback preserves future data; it cannot recreate events dropped during the change window. Hence, "we have rollback" never justifies skipping protection criteria.
 
-Đừng để ghi chú “tạm thời” đứng một mình. Ghi ngày hết hạn, owner và hành động khi hết hạn. Cấu hình tạm sẽ dễ trở thành cấu hình lâu dài nếu không ai chịu trách nhiệm kết thúc.
+Never leave a "temporary" note standing alone. Record expiration date, owner, and action at expiration. Temporary configs easily become permanent when no one owns turning them off.
 
-## 19. Kiểm chứng cả lượng dữ liệu và chất lượng quan sát
+## 19. Verify both data volume and observability quality
 
-Bảng kiểm chứng nên được thống nhất trước khi thay đổi:
+Agree on a verification table before making changes:
 
-| Trục kiểm chứng | Ví dụ bằng chứng |
+| Verification axis | Example evidence |
 | --- | --- |
-| Usage mục tiêu | Lượng của đúng scope giảm sau đủ độ trễ |
-| Nhu cầu nghiệp vụ | Request hoặc job không giảm tương ứng ngoài dự kiến |
-| Tín hiệu quan trọng | Các loại lỗi và luồng chậm đã chọn vẫn quan sát được |
-| Truy vấn phụ thuộc | Filter/group cần thiết vẫn trả kết quả đúng |
-| Phát hiện sự cố | Monitor và SLO liên quan vẫn có dữ liệu đúng nghĩa |
-| Điều tra liên tín hiệu | Các ví dụ cần nối log với trace vẫn thực hiện được |
-| Sức khỏe thu thập | Không có khoảng trống hoặc nguồn gửi bị lỗi |
-| Chi phí | Đối chiếu đúng billing dimension khi dữ liệu đã cập nhật |
+| Target usage | Volume in exact scope drops after processing delay |
+| Business demand | Requests or jobs did not drop unexpectedly in lockstep |
+| Critical signals | Chosen error types and slow flows remain observable |
+| Dependent queries | Required filters/groupings still return accurate results |
+| Incident detection | Related monitors and SLOs keep meaningful data |
+| Cross-signal investigation | Log-to-trace correlation examples still work |
+| Collection health | No gaps or failing emitters |
+| Cost | Reconciled against exact billing dimension once updated |
 
-Với lỗi hiếm, không thấy lỗi trong vài giờ bình thường không chứng minh dữ liệu còn đủ. Dùng các tình huống kiểm thử đã được phép trong môi trường phù hợp hoặc các ví dụ lỗi đã biết còn nằm trong thời gian truy vấn. Không tạo lỗi lên hệ thống thật chỉ để hoàn thành một việc tối ưu chi phí.
+For rare errors, seeing zero errors during a quiet few hours proves nothing. Use permitted test cases in suitable environments or known error samples still inside query retention. Never cause real production errors just to test a cost change.
 
-Một tiêu chí hoàn tất hợp lý có dạng: “Usage mục tiêu giảm ở các cửa sổ tương đương; không có consumer đã xác định bị hỏng; các tình huống quan sát cần bảo vệ đạt; owner chấp nhận kết quả; bước đối chiếu chi phí có lịch và người phụ trách.”
+Reasonable completion criteria read: "Target usage dropped across comparable windows; no identified consumer broke; protected observability scenarios passed; owner signed off; cost reconciliation scheduled with assignee."
 
-Nếu giảm usage nhưng mất một phân đoạn điều tra quan trọng, ghi kết quả là chưa đạt và xử lý theo điều kiện dừng. Không đổi tiêu chí sau khi thấy biểu đồ chỉ để kết luận thay đổi thành công.
+If usage fell while losing an essential investigation segment, mark failed and trigger stop criteria. Never rewrite criteria after viewing charts just to call a change successful.
 
-## 20. Tình huống minh họa: logs tăng sau deploy
+## 20. Illustrative scenario: logs rise after deploy
 
-Các số dưới đây là dữ liệu giả định để luyện cách phân tích. Quy ước 1 GB bằng một tỷ byte.
+Numbers below are hypothetical for analysis practice. Convention: 1 GB equals one billion bytes.
 
-Một service có khoảng 100.000 request mỗi giờ. Trước deploy, lượng log là 0,8 GB mỗi giờ; sau deploy là 1,6 GB mỗi giờ, kéo dài trong nhiều cửa sổ hoàn chỉnh. Request và số instance giữ gần mức trước.
+A service handles about 100,000 requests per hour. Before deploy, logs run 0.8 GB/hour; after deploy, 1.6 GB/hour across multiple completed windows. Request counts and instance counts hold steady.
 
-Tính phần tăng:
+Compute the increase:
 
 ```text
-Delta = 1,6 - 0,8 = 0,8 GB/giờ
-Growth = 100 × 0,8 / 0,8 = 100%
+Delta = 1.6 - 0.8 = 0.8 GB/hour
+Growth = 100 × 0.8 / 0.8 = 100%
 
-Trước: 0,8 × 1.000.000.000 / 100.000 = 8.000 byte/request
-Sau:   1,6 × 1.000.000.000 / 100.000 = 16.000 byte/request
+Before: 0.8 × 1,000,000,000 / 100,000 = 8,000 bytes/request
+After:  1.6 × 1,000,000,000 / 100,000 = 16,000 bytes/request
 ```
 
-Cường độ log tăng gấp đôi trong khi nhu cầu chính gần như ổn định. Đây là lý do ưu tiên kiểm tra cách tạo log và đường thu thập.
+Log intensity doubled while core demand stayed flat. This prioritizes checking log generation and collection paths.
 
-Đội có một quy tắc cảnh báo minh họa: xem xét khi lượng theo cửa sổ vượt 1,2 GB/giờ và mức tăng so với cửa sổ tham chiếu đạt mức cần xử lý. Các giá trị được xác nhận qua biểu đồ usage và đối chiếu nguồn, không suy từ số event tìm thấy trong index.
+The team has an illustrative alert rule: review when window volume exceeds 1.2 GB/hour and increase over reference window reaches actionable scale. Values are verified via usage charts and source cross-checks, not inferred from event counts found in an index.
 
-Quá trình điều tra:
+Investigation workflow:
 
-1. Xác nhận timestamp nguồn, scope và các cửa sổ đã hoàn chỉnh.
-2. Tách phần tăng tới service liên quan bằng dữ liệu hỗ trợ scope đó.
-3. Đối chiếu mốc deploy và thay đổi cấu hình.
-4. Tìm thấy debug payload được bật để xử lý một vấn đề trước đó.
-5. Owner xác nhận nhu cầu debug đã hết; event nghiệp vụ và thông báo lỗi có đường ghi riêng cần giữ.
-6. Thử khôi phục cấu hình trên phạm vi nhỏ, kiểm tra các event bảo vệ và các truy vấn phụ thuộc.
-7. Mở rộng sau khi bằng chứng đạt, rồi theo dõi usage ở tải tương đương.
+1. Verify source timestamps, scope, and completed windows.
+2. Isolate the spike to the relevant service using scope-supported data.
+3. Cross-check deploy timestamps and config edits.
+4. Discover debug payload enabled to troubleshoot an earlier issue.
+5. Owner confirms debug need ended; business events and error logs have separate paths to keep.
+6. Test reverting config in small scope, verifying protected events and dependent queries.
+7. Expand once evidence passes, then watch usage at comparable load.
 
-Sau thay đổi, lượng log về khoảng 0,85 GB mỗi giờ. Đội không hứa hóa đơn giảm đúng tỷ lệ 46,875% chỉ từ hai con số 1,6 và 0,85. Họ ghi phần usage tránh được, chờ nguồn chi phí đủ cập nhật và đối chiếu riêng với chiều tính phí.
+After the fix, logs return to roughly 0.85 GB/hour. The team does not promise a 46.875% bill cut from the numbers 1.6 and 0.85 alone. They record avoided usage, wait for updated cost sources, and reconcile separately against billing dimensions.
 
-Nếu thay đổi được thực hiện chỉ bằng exclusion ở index, ingestion có thể vẫn giữ mức cao. Ví dụ này cho thấy việc xác định đúng lớp cần giảm phải đi trước việc lựa chọn nút cấu hình.
+Had the change been made purely via index exclusions, ingestion would have stayed high. This illustrates why identifying the right layer to cut precedes picking configuration knobs.
 
-Sau khi đóng điều tra, đội thêm owner và ngày hết hạn cho các cấu hình debug tương tự. Ngưỡng được giữ để bắt một lần tái diễn; mốc tham chiếu được rà soát sau khi hệ thống có nền ổn định mới.
+After closing, the team adds owners and expiration dates for similar debug flags. Thresholds stay active to catch recurrences; reference baselines are reviewed once systems settle into a steady state.
 
-## 21. Tổ chức một phiên rà soát định kỳ
+## 21. Run a periodic review session
 
-Tần suất rà soát tùy tốc độ thay đổi của đội. Một lịch minh họa có thể gồm kiểm tra xu hướng hàng tuần và xem sâu các ứng viên hàng tháng. Đội có ít thay đổi có thể dùng nhịp khác, miễn đủ sớm để phát hiện nguồn tạm bị bỏ quên.
+Review cadence depends on team velocity. An illustrative schedule pairs weekly trend checks with monthly deep-dives on candidates. Slower-changing teams can pick another cadence, provided it catches forgotten temporary flags early enough.
 
-Chuẩn bị một danh sách ngắn theo thứ tự tác động dự kiến. Với mỗi dòng, cuộc họp cần kết thúc bằng một trạng thái rõ:
+Prepare a short list ordered by expected impact. Every row should finish the meeting with a clear status:
 
-| Trạng thái | Ý nghĩa | Việc tiếp theo |
+| Status | Meaning | Next action |
 | --- | --- | --- |
-| Giữ | Có nhu cầu và owner rõ | Ghi lý do, xem lại khi nhu cầu thay đổi |
-| Điều chỉnh | Có phần dư thừa đã xác minh | Tạo thay đổi có phạm vi và kiểm chứng |
-| Ngừng tạo/gửi | Nhu cầu đã kết thúc, phụ thuộc đã xử lý | Thực hiện theo kế hoạch đã thống nhất |
-| Chờ làm rõ | Thiếu owner hoặc bằng chứng | Giao người và hạn bổ sung |
-| Ngoại lệ có hạn | Nhu cầu tạm thời vẫn còn | Ghi ngày hết hạn và điều kiện kết thúc |
+| Keep | Clear need and owner | Record rationale; revisit when needs shift |
+| Adjust | Verified redundant portion | Create scoped change with verification |
+| Stop creating/sending | Need ended, dependencies handled | Execute per agreed plan |
+| Awaiting clarification | Missing owner or evidence | Assign person and deadline to clarify |
+| Time-bound exception | Temporary need persists | Record expiration date and end criteria |
 
-Danh sách review không nên chỉ có các nguồn tăng mạnh. Thêm nguồn lớn nhưng ổn định, dữ liệu không rõ owner và cấu hình tạm sắp hết hạn. Ngược lại, không cần rà soát mọi metric trong cùng một phiên nếu các mục lớn chưa được xử lý.
+Review lists should not contain only spiking sources. Include large steady sources, unowned data, and expiring temporary configs. Conversely, skip reviewing every metric if major items remain unresolved.
 
-Theo dõi số việc hoàn tất và bằng chứng usage/chất lượng sau thay đổi. Một danh sách ứng viên dài nhưng không có owner thực hiện chưa tạo ra cải thiện.
+Track completed items and post-change usage/quality evidence. Long candidate lists without execution owners yield no improvement.
 
-## 22. Giữ dashboard phục vụ quyết định
+## 22. Keep dashboards decision-focused
 
-Một dashboard quản trị nhỏ có thể gồm:
+A compact governance dashboard can include:
 
-- Usage tổng theo từng chiều sử dụng quan trọng, mỗi ô ghi rõ đơn vị và cửa sổ.
-- Các phạm vi đóng góp phần tăng lớn nhất, cùng một dòng tổng để đối chứng.
-- Mốc deploy, thay đổi thu thập hoặc cấu hình tạm liên quan.
-- Chỉ báo freshness và tình trạng đường thu thập.
-- Một chỉ báo nhu cầu phù hợp để giải thích tăng trưởng.
-- Kết quả các kiểm tra chất lượng sau thay đổi.
-- Liên kết tới dữ liệu chi phí cùng trạng thái cập nhật của nguồn.
+- Total usage by key dimension, each tile stating unit and window.
+- Top-contributing scopes alongside a control total line.
+- Markers for deploys, collection edits, or temporary configs.
+- Freshness indicators and pipeline health.
+- A demand indicator explaining legitimate growth.
+- Post-change quality verification results.
+- Links to cost data with source update status.
 
-Không cộng byte, host và lượt chạy thành một tổng usage. Nếu cần một góc nhìn chung, trình bày chúng trong các ô riêng hoặc dùng dữ liệu chi phí đã có cùng đơn vị tiền tệ và cùng kỳ.
+Never sum bytes, hosts, and test runs into one usage total. For a unified view, show separate tiles or use cost data sharing one currency and period.
 
-Đặt ngay cạnh biểu đồ những thông tin cần tránh đọc nhầm: “ước tính”, “theo giờ”, “lũy kế kỳ”, “đã hoàn chỉnh đến ngày…” hoặc “phạm vi đang lọc”. Nhãn đúng giúp người xem không lấy một điểm hiện tại so với tổng cả tháng.
+Place guardrails right beside charts to prevent misreading: "estimated," "hourly," "period cumulative," "complete through day...," or "filtered scope." Clear labels stop viewers from comparing a current point against a full-month total.
 
-## 23. Bài thực hành với một bộ dữ liệu nhỏ
+## 23. Practice exercise with a small dataset
 
-Có thể hoàn thành bài tập này trên giấy hoặc trong công cụ tính toán sẵn có, không cần thay đổi cấu hình Datadog thật.
+Complete this exercise on paper or in a spreadsheet without touching real Datadog configurations.
 
-Giả sử có ba nguồn:
+Suppose three sources exist:
 
-| Nguồn | Usage nền | Hiện tại | Nhu cầu nghiệp vụ | Bằng chứng ban đầu |
+| Source | Baseline usage | Current | Business demand | Initial evidence |
 | --- | --- | --- | --- | --- |
-| A | 2 GB/giờ | 4 GB/giờ | Request tăng gấp đôi | Chiến dịch đã lên kế hoạch |
-| B | 0,5 GB/giờ | 2 GB/giờ | Request ổn định | Deploy thay log level |
-| C | 10.000 đơn vị custom metrics | 10.500 đơn vị | Tải ổn định | Một metric lớn không được query gần đây |
+| A | 2 GB/hr | 4 GB/hr | Requests doubled | Planned campaign |
+| B | 0.5 GB/hr | 2 GB/hr | Requests flat | Deploy changed log level |
+| C | 10,000 custom metric units | 10,500 units | Load steady | Large metric unqueried recently |
 
-Thực hiện:
+Tasks:
 
-1. Tính phần tăng tuyệt đối và tương đối của A, B; không trộn đơn vị của C vào tổng logs.
-2. Chọn nguồn cần điều tra tăng trưởng trước và nêu căn cứ.
-3. Với C, liệt kê bằng chứng còn thiếu trước khi đề xuất bỏ metric hoặc tag.
-4. Viết cấu hình monitor dự kiến bằng ngôn ngữ rõ: nguồn, scope, đơn vị, cách gộp, cửa sổ, ngưỡng, owner, no-data và recovery.
-5. Viết một thông báo và ba bước đầu của runbook.
-6. Đề xuất thay đổi nhỏ nhất cho B, cùng tiêu chí giữ chất lượng và điều kiện dừng.
-7. Xác định nguồn nào cần kiểm tra thêm dữ liệu chi phí và khi nào dữ liệu đó đủ cập nhật.
+1. Calculate absolute and relative increases for A and B; do not mix C's units into log totals.
+2. Pick which source to investigate for growth first and justify.
+3. For C, list missing evidence needed before proposing metric or tag removal.
+4. Write a proposed monitor config in plain terms: source, scope, unit, aggregation, window, threshold, owner, no-data, and recovery.
+5. Draft one alert notification and the first three runbook steps.
+6. Propose the smallest change for B, with quality-preservation criteria and stop conditions.
+7. Identify which source requires follow-up cost data checks and when that data becomes sufficiently up to date.
 
-Một cách phân tích hợp lý là ưu tiên B để tìm nguyên nhân tăng cường độ dữ liệu; A cần đối chiếu với kế hoạch và theo dõi sau chiến dịch; C là ứng viên review dependency, chưa đủ căn cứ để ngừng thu thập.
+A sound analysis prioritizes B to address rising data intensity; tracks A against campaign plans and post-campaign return; and treats C as a dependency-review candidate without grounds to stop collection yet.
 
-Sản phẩm của bài tập là một quyết định có thể giải thích và kiểm chứng. Các ngưỡng trong ví dụ không phải khuyến nghị áp dụng nguyên xi cho organization khác.
+Deliverables are explainable, verifiable decisions. Illustrative thresholds are not verbatim recommendations for other organizations.
 
-## 24. Những lỗi thiết kế dễ gặp
+## 24. Common design pitfalls
 
-| Lỗi | Hệ quả | Cách sửa |
+| Pitfall | Consequence | Fix |
 | --- | --- | --- |
-| Cảnh báo phần trăm trên mức nền rất nhỏ | Nhiều thông báo ít tác động | Xem thêm phần tăng tuyệt đối và trường hợp nguồn mới |
-| Dùng tổng tháng như tốc độ giờ | Ngưỡng sai nghĩa, reset gây nhiễu | Tách lượng theo cửa sổ và lũy kế kỳ |
-| Cộng gauge theo thời gian rồi gọi là tài nguyên | Tăng kết quả chỉ vì nhiều điểm dữ liệu | Xác minh kiểu metric và đơn vị đầu ra |
-| Filter theo tag không có ở nguồn | Query rỗng hoặc thiếu scope | Kiểm tra dimension thực tế |
-| Chỉ nhìn usage giảm | Có thể bỏ sót đường thu thập hỏng | Kiểm tra freshness và chất lượng |
-| Xem “unqueried” là đủ để bỏ | Mất dữ liệu cho consumer hoặc sự cố hiếm | Xác minh owner và dependency |
-| Đổi index để xử lý ingestion | Đại lượng mục tiêu vẫn cao | Chọn đúng lớp điều khiển |
-| Giảm nhiều lớp trong một lần | Khó xác định nguyên nhân kết quả | Chia thay đổi và có đối chứng |
-| Dùng dự báo như số tiền chắc chắn | Quyết định dựa trên giả định sai | Ghi mô hình, kỳ, phạm vi và độ trễ |
-| Không có ngày hết hạn cấu hình tạm | Dữ liệu dư thừa tiếp tục phát sinh | Gắn owner và lịch kết thúc |
-| Đóng việc khi monitor xanh | Nguyên nhân hoặc phụ thuộc chưa xử lý | Dùng tiêu chí hoàn tất đã thống nhất |
+| Percentage alerts on tiny baselines | Noisy alerts with tiny impact | Factor in absolute increases and new-source handling |
+| Using monthly totals as hourly rates | Misleading thresholds, noisy resets | Separate window increments from period cumulatives |
+| Summing gauges over time as resource counts | Totals inflate purely from more datapoints | Check metric type and output unit |
+| Filtering by tags absent from source | Empty queries or missing scope | Check actual dimensions |
+| Watching only falling usage | Broken collection pipelines go unseen | Check freshness and quality |
+| Treating "unqueried" as enough to delete | Breaks consumers or rare-incident data | Verify owners and dependencies |
+| Changing indexes to fix ingestion | Target metric stays high | Pick the right control layer |
+| Cutting multiple layers at once | Hard to isolate cause and effect | Stage changes with controls |
+| Treating forecasts as guaranteed bills | Decisions built on false assumptions | Note model, period, scope, and latency |
+| No expiration on temporary configs | Redundant data keeps accruing | Attach owner and end schedule |
+| Closing tickets when monitor goes green | Root cause or dependencies left unhandled | Enforce agreed done criteria |
 
-Cảnh báo tăng trưởng có giá trị khi nó dẫn tới một cuộc điều tra có owner và bằng chứng. Rà soát dữ liệu có giá trị khi nó loại được phần dư thừa mà vẫn giữ khả năng phát hiện, điều tra và vận hành. Mỗi thay đổi cần nối được từ đại lượng quan sát tới nguyên nhân, biện pháp và kết quả kiểm chứng.
+Growth alerts have value when they trigger owned, evidence-backed investigations. Data reviews have value when they trim waste while preserving detection, investigation, and operations. Every change must connect observed metrics to root causes, interventions, and verified outcomes.

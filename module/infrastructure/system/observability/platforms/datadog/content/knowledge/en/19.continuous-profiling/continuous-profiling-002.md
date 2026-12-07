@@ -1,88 +1,88 @@
-# Điều kiện hỗ trợ theo ngôn ngữ, nền tảng và phiên bản
+# Support Requirements by Language, Platform, and Version
 
-Trước khi bật Continuous Profiler cho một service, cần trả lời chính xác: **tổ hợp runtime, SDK, hệ điều hành, kiến trúc CPU và loại profile đang cần có được hỗ trợ không?** Biết rằng “Datadog hỗ trợ Java” hoặc “ứng dụng đã có APM” chưa đủ để kết luận.
+Before enabling Continuous Profiler for a service, you must accurately answer: **is the combination of runtime, SDK, operating system, CPU architecture, and desired profile type supported?** Knowing that “Datadog supports Java” or “the application already has APM” is not enough to draw a conclusion.
 
-Bài học thuộc chương **Profiling liên tục** của module Datadog. Mục tiêu là đánh giá khả năng sử dụng profiler trước khi triển khai, phân biệt giới hạn nền tảng với lỗi cấu hình và tạo một bản ghi hỗ trợ có thể kiểm chứng.
+This lesson belongs to the **Continuous Profiling** chapter of the Datadog module. Its goal is to evaluate profiler eligibility before deployment, distinguish platform limitations from configuration errors, and produce a verifiable support record.
 
-Các mốc sản phẩm trong bài được đối chiếu với tài liệu chính thức tại thời điểm biên soạn **29/11/2026**. Chúng là điểm xuất phát để tra cứu; khi thay runtime, base image, SDK hoặc nền tảng triển khai, cần kiểm tra lại ma trận tương ứng.
+The product milestones in this lesson were cross-checked against official documentation at the time of writing on **29/11/2026**. They serve as a starting point for lookup; whenever changing runtime, base image, SDK, or deployment platform, re-check the corresponding matrix.
 
-## 1. “Được hỗ trợ” là giao của nhiều điều kiện
+## 1. “Supported” Is the Intersection of Multiple Conditions
 
-Một mô hình đánh giá hữu ích:
+A useful evaluation model:
 
 ```text
-Có thể dùng tính năng profiling mong muốn
+Can use the desired profiling capability
     =
-Ngôn ngữ/runtime phù hợp
-    ∩ Phiên bản runtime phù hợp
-    ∩ Phiên bản SDK/profiler phù hợp
-    ∩ OS + CPU + native dependencies phù hợp
-    ∩ Kiểu deployment và tài nguyên phù hợp
-    ∩ Loại profile được hỗ trợ
-    ∩ Đường gửi dữ liệu hoạt động
+Compatible language/runtime
+    ∩ Compatible runtime version
+    ∩ Compatible SDK/profiler version
+    ∩ Compatible OS + CPU + native dependencies
+    ∩ Compatible deployment mode and resources
+    ∩ Supported profile type
+    ∩ Working data ingestion path
 ```
 
-Nếu một điều kiện chưa được xác nhận, ghi là **chưa xác minh**, không tự chuyển thành “được hỗ trợ”.
+If a condition has not been confirmed, mark it as **unverified**, do not automatically convert it to “supported.”
 
-Ví dụ giả định:
+Hypothetical examples:
 
-- Một service Java có CPU profile nhưng không có wall-time profile trên nền tảng đang dùng.
-- Một service Node.js chạy bình thường nhưng không nạp được native module của profiler trong image mới.
-- Một ứng dụng Python dùng runtime quá cũ cho SDK đang cài.
-- Một container .NET có tracer hoạt động nhưng chưa thỏa điều kiện tài nguyên để profiler chạy.
+- A Java service has CPU profiles but no wall-time profile on the platform in use.
+- A Node.js service runs normally but fails to load the profiler's native module in a new image.
+- A Python application runs on a runtime too old for the installed SDK.
+- A .NET container has an active tracer but does not meet resource conditions for the profiler to run.
 
-Các trường hợp này cần cách xử lý khác nhau. Tăng sampling của tracing không sửa được một binary sai kiến trúc; đổi time range không bổ sung một profile type vốn không có trên nền tảng đó.
+These cases require different actions. Increasing tracing sampling does not fix a wrong-architecture binary; changing the time range does not add a profile type that does not exist on that platform.
 
-## 2. Phân biệt bốn lớp phiên bản
+## 2. Distinguish Four Version Layers
 
-| Lớp | Ví dụ cần ghi | Vì sao cần |
+| Layer | Examples to record | Why it matters |
 | --- | --- | --- |
-| Runtime | JDK vendor + patch, CPython, Node, .NET runtime | Tính năng và ABI phụ thuộc runtime cụ thể |
-| SDK/profiler | Java tracer, ddtrace, dd-trace, ddprof | Bản SDK quyết định tính năng và compatibility |
-| Agent/collector | Agent version và đường gửi profiles | SDK mới có thể có điều kiện Agent riêng |
-| OS/image/kernel | Distribution, libc, CPU, kernel | Native loader và cơ chế lấy mẫu phụ thuộc môi trường |
+| Runtime | JDK vendor + patch, CPython, Node, .NET runtime | Features and ABI depend on the exact runtime |
+| SDK/profiler | Java tracer, ddtrace, dd-trace, ddprof | SDK version determines features and compatibility |
+| Agent/collector | Agent version and profile ingestion path | Newer SDKs may have specific Agent requirements |
+| OS/image/kernel | Distribution, libc, CPU, kernel | Native loaders and sampling mechanisms depend on the environment |
 
-Tài liệu profiler phân biệt **minimum versions** với **feature-complete versions**. Mức tối thiểu chỉ mở được ít nhất một tính năng; không đồng nghĩa có toàn bộ profile types hoặc integrations. [Nguồn: Language and Library Versions for Profiler Features](https://docs.datadoghq.com/profiler/enabling/supported_versions/).
+Profiler documentation distinguishes **minimum versions** from **feature-complete versions**. A minimum version only unlocks at least one capability; it does not mean all profile types or integrations are available. [Source: Language and Library Versions for Profiler Features](https://docs.datadoghq.com/profiler/enabling/supported_versions/).
 
-Cũng cần phân biệt compatibility với vòng đời hỗ trợ. Một runtime có thể từng chạy với một SDK cũ nhưng SDK đó đã hết vòng đời bảo trì. Không nên đọc một ngưỡng tối thiểu lịch sử như đề xuất runtime cho triển khai mới.
+Also distinguish compatibility from support lifecycle. A runtime may once have run with an older SDK, yet that SDK may be end-of-life. Do not read a historical minimum threshold as a runtime recommendation for new deployments.
 
-Trong bản ghi vận hành, tránh các giá trị như `Java 17`, `Linux` hoặc `latest` đứng riêng. Chúng chưa đủ để tái hiện môi trường đã kiểm tra. Ghi patch, vendor, package version và image digest hoặc mã phát hành khi có.
+In operational records, avoid standalone values like `Java 17`, `Linux`, or `latest`. They are not enough to reproduce the tested environment. Record patch, vendor, package version, and image digest or release identifier where available.
 
-## 3. Ma trận định hướng theo runtime
+## 3. Orientation Matrix by Runtime
 
-Bảng dưới dùng để chọn đúng nhánh tài liệu, không thay cho việc kiểm tra tổ hợp cụ thể:
+The table below helps select the right documentation branch; it does not replace checking the exact combination:
 
-| Nhóm | Mốc định hướng trong tài liệu | Điều cần xác minh thêm |
+| Group | Guidance milestone in docs | Additional items to verify |
 | --- | --- | --- |
-| Java/JVM | Bảng tổng hợp có JDK 8+; nhiều tính năng cần JDK mới hơn | Vendor, patch, engine và OS |
-| Python | Phải khớp runtime với nhánh ddtrace đang dùng | CPython version, wheel/native dependencies và profile type |
-| Go | Một trong hai bản major mới nhất được Go hỗ trợ | Phiên bản thư viện và tích hợp trace–profile |
-| Ruby | Bảng profiler nêu Ruby 2.5+; runtime mới hơn có thêm tính năng | Loại Ruby VM, native extension và nền tảng |
-| Node.js | Ngưỡng profiler nêu Node.js 18+ | Nhánh dd-trace, ABI và native build |
-| .NET | Có điều kiện riêng cho .NET Framework và .NET hiện đại | OS, x64, runtime, SDK và tài nguyên container |
-| PHP | Ngưỡng tổng quát PHP 7.1+ | Linux 64-bit, build mode và libc |
-| C/C++/Rust | Đường native profiler ddprof | Linux, kiến trúc, kernel/perf và symbols |
+| Java/JVM | Summary table lists JDK 8+; many features require newer JDKs | Vendor, patch, engine, and OS |
+| Python | Must match runtime with the ddtrace branch in use | CPython version, wheel/native dependencies, and profile types |
+| Go | One of the two latest Go major releases supported by Go | Library version and trace–profile integration |
+| Ruby | Profiler table lists Ruby 2.5+; newer runtimes add features | Ruby VM type, native extensions, and platform |
+| Node.js | Profiler threshold lists Node.js 18+ | dd-trace branch, ABI, and native build |
+| .NET | Separate requirements for .NET Framework and modern .NET | OS, x64, runtime, SDK, and container resources |
+| PHP | General threshold PHP 7.1+ | Linux 64-bit, build mode, and libc |
+| C/C++/Rust | Native profiler path ddprof | Linux, architecture, kernel/perf, and symbols |
 
-Các ngưỡng tổng quát cần đọc cùng ma trận tính năng và hướng dẫn của từng ngôn ngữ. Không dùng bảng này để kết luận một runtime cũ cài được SDK hiện tại. [Nguồn: bảng phiên bản profiler](https://docs.datadoghq.com/profiler/enabling/supported_versions/), [hướng dẫn bật profiler](https://docs.datadoghq.com/profiler/enabling/).
+General thresholds must be read alongside feature matrices and per-language guides. Do not use this table to conclude an old runtime can install the latest SDK. [Source: profiler supported versions table](https://docs.datadoghq.com/profiler/enabling/supported_versions/), [profiler enabling guide](https://docs.datadoghq.com/profiler/enabling/).
 
-Với ứng dụng đa ngôn ngữ, đánh giá từng process/runtime. Một process JVM có Kotlin và Java không phải hai bộ profiler độc lập; một hệ thống có JVM và Node.js lại có những điều kiện native loader khác nhau.
+For polyglot applications, evaluate each process/runtime individually. A single JVM process running Kotlin and Java does not have two independent profilers; a system running both JVM and Node.js has different native loader requirements.
 
-## 4. Java: vendor, patch và profiling engine đều quan trọng
+## 4. Java: Vendor, Patch, and Profiling Engine All Matter
 
-Đối với Java, không chỉ kiểm tra số major. Hướng dẫn có các ngưỡng patch theo JDK distribution; ví dụ nhánh Linux/OpenJDK nêu 8u352+, 11.0.17+ và 17.0.5+ cho các dòng tương ứng. [Nguồn: Java profiler requirements](https://docs.datadoghq.com/profiler/enabling/?prog_lang=java#requirements).
+For Java, checking only the major version is not enough. Guides specify patch thresholds per JDK distribution; for instance, the Linux/OpenJDK branch lists 8u352+, 11.0.17+, and 17.0.5+ for those respective lines. [Source: Java profiler requirements](https://docs.datadoghq.com/profiler/enabling/?prog_lang=java#requirements).
 
-Câu “đang chạy JDK 17” vì thế cần được mở rộng thành vendor, patch và build thực tế. Một image vẫn mang tag tương tự có thể đã thay patch hoặc distribution.
+“Running JDK 17” must therefore be expanded into actual vendor, patch, and build. An image keeping the same tag may have changed its patch or distribution.
 
-Java profiler còn có hai engine:
+The Java profiler also has two engines:
 
-| Engine | Nền tảng trong tài liệu | Hệ quả khi đánh giá |
+| Engine | Platforms in documentation | Evaluation implication |
 | --- | --- | --- |
-| Datadog Profiler | Linux | Có bộ profile types riêng, gồm wallclock |
-| Java Flight Recorder | Windows, macOS và Linux fallback | Có thể ít profile types hơn |
+| Datadog Profiler | Linux | Has its own set of profile types, including wallclock |
+| Java Flight Recorder | Windows, macOS, and Linux fallback | May have fewer profile types |
 
-Tài liệu Java troubleshooting mô tả wallclock engine của Datadog Profiler không có trên Windows. Vì vậy, có CPU profile trên Windows không tự chứng minh có thể bật cùng khả năng phân tích wallclock như trên Linux. [Nguồn: Java profiler engines](https://docs.datadoghq.com/profiler/profiler_troubleshooting/java/).
+Java troubleshooting documentation notes that the Datadog Profiler wallclock engine is not available on Windows. Therefore, having CPU profiles on Windows does not prove you can enable the same wallclock analysis capabilities as on Linux. [Source: Java profiler engines](https://docs.datadoghq.com/profiler/profiler_troubleshooting/java/).
 
-Một bản kiểm tra Java nên ghi:
+A Java check record should capture:
 
 ```text
 Runtime family: JVM
@@ -90,67 +90,67 @@ JDK vendor:
 JDK full version:
 OS / CPU:
 dd-java-agent version:
-Engine thực tế được nạp:
-Profile types cần:
-Profile types đã thấy:
+Actual loaded engine:
+Needed profile types:
+Observed profile types:
 ```
 
-Khi engine fallback, ghi rõ đó là hành vi đang quan sát. Một profile ít loại dữ liệu hơn chưa chắc là lỗi upload; có thể đang dùng engine khác với giả định ban đầu.
+When the engine falls back, explicitly note the observed behavior. Fewer profile types is not necessarily an upload error; the process may simply be using a different engine than originally assumed.
 
-## 5. JVM và native image là hai trường hợp khác nhau
+## 5. JVM and Native Image Are Two Different Cases
 
-Ứng dụng viết bằng Java hoặc Kotlin có thể chạy trên JVM, hoặc được build thành native image. Không suy điều kiện hỗ trợ của native image từ một thử nghiệm thành công với JVM.
+Applications written in Java or Kotlin can run on the JVM or be compiled into a native image. Do not infer native-image support requirements from a successful test on the JVM.
 
-Tài liệu hiện tại ghi hỗ trợ GraalVM native-image của profiler ở trạng thái Preview, sử dụng JFR-based profiling và không có wallclock/live heap trong nhánh này. [Nguồn: GraalVM Native Image profiler](https://docs.datadoghq.com/profiler/enabling/?prog_lang=java#limitations).
+Current documentation lists GraalVM native-image profiler support as Preview, using JFR-based profiling and lacking wallclock/live heap on that branch. [Source: GraalVM Native Image profiler](https://docs.datadoghq.com/profiler/enabling/?prog_lang=java#limitations).
 
-Trong một kế hoạch chuyển JVM sang native image, hãy đặt hai cột riêng:
+In a migration plan from JVM to native image, keep two separate columns:
 
-| Khả năng cần giữ | JVM hiện tại | Native image dự kiến |
+| Capability to preserve | Current JVM | Planned native image |
 | --- | --- | --- |
-| CPU profile | Ghi bằng chứng | Kiểm tra tổ hợp build/runtime |
-| Allocations | Ghi bằng chứng | Kiểm tra profile type và cấu hình |
-| Wall-time investigation | Ghi bằng chứng | Đối chiếu giới hạn đã công bố |
-| Live heap | Ghi bằng chứng | Đối chiếu giới hạn đã công bố |
-| Trace–profile correlation | Ghi bằng chứng | Kiểm tra riêng với phiên bản cụ thể |
+| CPU profile | Record evidence | Check build/runtime combination |
+| Allocations | Record evidence | Check profile type and config |
+| Wall-time investigation | Record evidence | Check published limitations |
+| Live heap | Record evidence | Check published limitations |
+| Trace–profile correlation | Record evidence | Verify specifically with exact version |
 
-Không điền “giống JVM” cho cột native image nếu chưa có bằng chứng. Với Preview, bản ghi cần giữ trạng thái đó và kết quả đánh giá trên workload của chính ứng dụng.
+Do not fill “same as JVM” in the native image column without evidence. For Preview features, the record should preserve that status along with evaluation results on your own application's workload.
 
-## 6. Python: ưu tiên ma trận SDK đang sử dụng
+## 6. Python: Prioritize the SDK Matrix in Use
 
-Một ví dụ quan trọng về giao điều kiện là Python. Trang compatibility hiện tại của Datadog ghi nhánh `ddtrace >=4,<5` với CPython 3.9+ và Agent tối thiểu 7.63.0. Đây là điều kiện của nhánh SDK đó, cần áp dụng cùng yêu cầu profile type. [Nguồn: Python Compatibility Requirements](https://docs.datadoghq.com/tracing/trace_collection/compatibility/python/).
+An important example of intersecting conditions is Python. Datadog's current compatibility page lists the `ddtrace >=4,<5` branch with CPython 3.9+ and Agent minimum 7.63.0. Those are requirements of that SDK branch, which must be applied alongside profile type requirements. [Source: Python Compatibility Requirements](https://docs.datadoghq.com/tracing/trace_collection/compatibility/python/).
 
-Do đó, thấy một ngưỡng Python cũ trong bảng profiler tổng hợp không đủ để kết luận có thể cài ddtrace mới nhất vào runtime đó.
+Accordingly, seeing an older Python threshold in a general profiler summary table is not enough to conclude you can install the newest `ddtrace` on that runtime.
 
-Quy trình đánh giá nên là:
+The evaluation process should be:
 
-1. Xác định Python implementation và phiên bản thực tế.
-2. Xác định nhánh, phiên bản ddtrace đang dùng.
-3. Kiểm tra cặp runtime–SDK và Agent.
-4. Kiểm tra profile type cần có.
-5. Kiểm tra package native phù hợp với OS/CPU/image.
+1. Identify the Python implementation and actual version.
+2. Identify the `ddtrace` branch and version in use.
+3. Check the runtime–SDK and Agent pairing.
+4. Check the required profile types.
+5. Verify native packages compatible with OS/CPU/image.
 
-Các khả năng profiling cũng có điều kiện riêng. Tài liệu Profile Types phân biệt CPU, wall time, allocations và live heap; một số loại cần runtime/nền tảng khác nhau. [Nguồn: Profile Types](https://docs.datadoghq.com/profiler/profile_types/?tab=python).
+Profiling capabilities also have individual conditions. Profile Types documentation distinguishes CPU, wall time, allocations, and live heap; several types have different runtime/platform requirements. [Source: Profile Types](https://docs.datadoghq.com/profiler/profile_types/?tab=python).
 
-Nếu profiles không xuất hiện, dữ liệu chẩn đoán tối thiểu cần có OS, runtime type/version/vendor và debug evidence thích hợp. [Nguồn: Python Profiler Troubleshooting](https://docs.datadoghq.com/profiler/profiler_troubleshooting/python/).
+If profiles do not appear, minimum diagnostic data should include OS, runtime type/version/vendor, and appropriate debug evidence. [Source: Python Profiler Troubleshooting](https://docs.datadoghq.com/profiler/profiler_troubleshooting/python/).
 
-Đừng coi một lần import thư viện thành công là đã xác nhận profiler. Cần kiểm tra sampler/collector được nạp và một profile của process đã tới đúng service trong Datadog.
+Do not treat a successful library import as confirmation of the profiler. Verify that the sampler/collector loaded and that a profile from the process reached the right service in Datadog.
 
-## 7. Node.js: kiểm tra ABI và native artifact
+## 7. Node.js: Check ABI and Native Artifacts
 
-Ngoài major version của Node.js, profiler còn phụ thuộc native component phù hợp với platform, CPU architecture và Node ABI.
+Beyond the Node.js major version, the profiler depends on native components matching the platform, CPU architecture, and Node ABI.
 
-Tài liệu troubleshooting nêu hai nhóm lỗi khác nhau:
+Troubleshooting documentation highlights two distinct error groups:
 
-| Nhóm lỗi | Dấu hiệu điển hình | Hướng xác minh |
+| Error group | Typical symptom | Verification direction |
 | --- | --- | --- |
-| Không tìm thấy native build | Không có binary phù hợp runtime/ABI/platform/arch | Kiểm tra package và ABI thực tế |
-| Tìm thấy nhưng không load được | Dynamic loader hoặc symbol không phù hợp | Kiểm tra libc/native dependencies/image |
+| Native build not found | No binary matching runtime/ABI/platform/arch | Check package and actual ABI |
+| Found but failed to load | Mismatched dynamic loader or symbols | Check libc/native dependencies/image |
 
-Bundler cũng có yêu cầu riêng đối với SDK và profiler. Đưa package vào dependency tree chưa bảo đảm native artifact được đóng gói và có mặt trong image cuối. [Nguồn: Node.js Profiler Troubleshooting](https://docs.datadoghq.com/profiler/profiler_troubleshooting/nodejs/).
+Bundlers also have specific requirements for the SDK and profiler. Having a package in the dependency tree does not guarantee native artifacts are packaged and present in the final image. [Source: Node.js Profiler Troubleshooting](https://docs.datadoghq.com/profiler/profiler_troubleshooting/nodejs/).
 
-Một tình huống giả định: build dependencies trên một máy phát triển x64 rồi chép nguyên `node_modules` vào image ARM64. Việc source JavaScript không đổi không đủ chứng minh native profiler còn tương thích.
+A hypothetical scenario: building dependencies on an x64 development machine and copying `node_modules` directly into an ARM64 image. Unchanged JavaScript source does not prove the native profiler remains compatible.
 
-Trong bản ghi, lưu:
+In your record, store:
 
 ```text
 Node version:
@@ -158,197 +158,197 @@ Node ABI:
 dd-trace version:
 OS + libc:
 CPU architecture:
-Bundler và cách giữ native assets:
-Image thực tế đã thử:
+Bundler and how native assets are preserved:
+Actual tested image:
 ```
 
-Không giải quyết một lỗi ABI bằng cách đổi tên file binary. Cần dùng bộ artifact đúng cho tổ hợp được hỗ trợ.
+Do not resolve an ABI mismatch by renaming binary files. Use the proper artifact set for a supported combination.
 
-## 8. Ruby và PHP: build mode và native extension
+## 8. Ruby and PHP: Build Mode and Native Extensions
 
-Với Ruby, cần phân biệt Ruby VM. Hướng dẫn profiler không hỗ trợ JRuby hoặc TruffleRuby trong nhánh Ruby profiler được mô tả; các nền tảng Linux được liệt kê gồm GNU libc và musl trên x86-64/aarch64. [Nguồn: Ruby profiler requirements](https://docs.datadoghq.com/profiler/enabling/?prog_lang=ruby#requirements).
+For Ruby, distinguish the Ruby VM. Profiler guidance does not support JRuby or TruffleRuby in the documented Ruby profiler branch; listed Linux platforms include GNU libc and musl on x86-64/aarch64. [Source: Ruby profiler requirements](https://docs.datadoghq.com/profiler/enabling/?prog_lang=ruby#requirements).
 
-Việc cài gem có thể bao gồm biên dịch native extension. Trong môi trường build tối giản, cần kiểm tra extension thực sự được build và nạp, thay vì chỉ kiểm tra gem có trong lockfile.
+Gem installation may involve compiling native extensions. In minimal build environments, verify that the extension is actually built and loaded rather than only checking that the gem appears in the lockfile.
 
-Ruby troubleshooting còn nêu các tình huống liên quan compiler, native gems, signals và worker ngắn hạn. Chúng cho thấy “đúng phiên bản Ruby” mới chỉ là một phần của compatibility. [Nguồn: Ruby Profiler Troubleshooting](https://docs.datadoghq.com/profiler/profiler_troubleshooting/ruby/).
+Ruby troubleshooting also covers scenarios involving compilers, native gems, signals, and short-lived workers. These show that “right Ruby version” is only part of compatibility. [Source: Ruby Profiler Troubleshooting](https://docs.datadoghq.com/profiler/profiler_troubleshooting/ruby/).
 
-Với PHP, hướng dẫn nêu Linux 64-bit; ZTS có điều kiện SDK riêng và debug build không được hỗ trợ. [Nguồn: PHP profiler requirements](https://docs.datadoghq.com/profiler/enabling/?prog_lang=php#requirements).
+For PHP, documentation specifies 64-bit Linux; ZTS has distinct SDK conditions and debug builds are unsupported. [Source: PHP profiler requirements](https://docs.datadoghq.com/profiler/enabling/?prog_lang=php#requirements).
 
-Một bản kiểm tra PHP nên ghi thêm SAPI và nơi extension được nạp. PHP CLI và PHP-FPM có thể đọc cấu hình khác nhau; việc extension xuất hiện trong CLI không tự chứng minh worker của web application đã nạp nó.
+A PHP check record should also note the SAPI and where extensions are loaded. PHP CLI and PHP-FPM may read different configurations; an extension appearing in CLI does not prove the web application workers loaded it.
 
-Đối với cả Ruby và PHP, giữ thông tin build image và runtime image. Native extension được biên dịch ở một môi trường không mặc nhiên dùng được ở môi trường còn lại.
+For both Ruby and PHP, record both the build image and runtime image. A native extension compiled in one environment is not guaranteed to work in the other.
 
-## 9. Go: cửa sổ runtime và phiên bản tích hợp tính năng
+## 9. Go: Runtime Window and Feature Integration Versions
 
-Go profiler cần được đánh giá theo cửa sổ phiên bản đang được hỗ trợ, không giữ nguyên một danh sách major đã cũ. Hướng dẫn hiện tại yêu cầu một trong hai bản major Go mới nhất; tích hợp Trace to Profiling và Endpoint Profiling có ngưỡng thư viện riêng. [Nguồn: Go profiler requirements](https://docs.datadoghq.com/profiler/enabling/?prog_lang=go#requirements).
+The Go profiler must be evaluated against the currently supported version window rather than keeping an outdated list of major versions. Current guidance requires one of the two latest Go major releases; Trace to Profiling and Endpoint Profiling integrations have separate library version thresholds. [Source: Go profiler requirements](https://docs.datadoghq.com/profiler/enabling/?prog_lang=go#requirements).
 
-Đối với ứng dụng Go, hãy kiểm tra:
+For Go applications, verify:
 
-- Go version dùng để build.
-- Phiên bản thư viện profiling/tracing.
-- GOOS/GOARCH của binary cuối.
-- Các profile types được bật.
-- Khả năng nối profile với traces/endpoints nếu đó là nhu cầu.
+- Go version used to build.
+- Profiling/tracing library version.
+- `GOOS`/`GOARCH` of the final binary.
+- Enabled profile types.
+- Support for linking profiles with traces/endpoints if required.
 
-Một profile CPU tải lên thành công chưa đủ xác nhận endpoint attribution hoặc code hotspots trong trace đã hoạt động.
+A successfully uploaded CPU profile is not enough to confirm endpoint attribution or trace code hotspots are working.
 
-Nếu service là worker hoặc batch job, cần kiểm tra thời gian sống, chu kỳ ghi và lúc shutdown. Một process kết thúc trước khi có profile hữu ích cần được đánh giá theo vòng đời ứng dụng, không tự xếp thành lỗi runtime unsupported.
+If the service is a worker or batch job, verify lifetime, recording interval, and shutdown behavior. A process that exits before producing a useful profile should be evaluated in terms of application lifecycle, not immediately classified as an unsupported runtime error.
 
-Bản kiểm tra nên được làm với binary build như production, không chỉ với `go run` hoặc một ví dụ trên máy phát triển.
+Verification should be performed with a production-like built binary, not only with `go run` or a local example on a developer machine.
 
-## 10. .NET: runtime, kiến trúc và tài nguyên container
+## 10. .NET: Runtime, Architecture, and Container Resources
 
-Trong nhánh .NET, cần phân biệt .NET Framework trên Windows với .NET hiện đại và các nền tảng tương ứng. Hướng dẫn profiler hiện tại mô tả ứng dụng 64-bit và không hỗ trợ ARM64 cho Continuous Profiler này. [Nguồn: .NET profiler requirements](https://docs.datadoghq.com/profiler/enabling/?prog_lang=dot_net#requirements).
+In the .NET branch, distinguish .NET Framework on Windows from modern .NET and their respective platforms. Current profiler guidance describes 64-bit applications and does not support ARM64 for this Continuous Profiler. [Source: .NET profiler requirements](https://docs.datadoghq.com/profiler/enabling/?prog_lang=dot_net#requirements).
 
-Không suy profiler hỗ trợ ARM64 chỉ vì ứng dụng .NET hoặc APM chạy trên ARM64.
+Do not assume the profiler supports ARM64 just because the .NET application or APM runs on ARM64.
 
-Ngoài việc nạp native profiler đúng, container còn có điều kiện tài nguyên. Tài liệu troubleshooting mô tả cơ chế tránh bật profiler trong container quá ít CPU và những ngưỡng/cấu hình liên quan. Cần kiểm tra quota thực tế, không chỉ số core của node. [Nguồn: .NET Profiler — Linux Containers](https://docs.datadoghq.com/profiler/profiler_troubleshooting/dotnet/#linux-containers).
+Beyond loading the native profiler properly, containers also have resource constraints. Troubleshooting docs describe mechanisms that avoid starting the profiler in containers with too little CPU and list related thresholds/configurations. Check actual quota, not just node core counts. [Source: .NET Profiler — Linux Containers](https://docs.datadoghq.com/profiler/profiler_troubleshooting/dotnet/#linux-containers).
 
-Phiên bản tính năng cũng khác nhau. Live heap, allocation, lock contention và trace–profile integration không nhất thiết cùng xuất hiện ở một ngưỡng SDK/runtime.
+Feature versions also vary. Live heap, allocation, lock contention, and trace–profile integration do not necessarily arrive at the same SDK/runtime threshold.
 
-Một đánh giá .NET nên có:
+A .NET evaluation should include:
 
-| Trường | Bằng chứng cần giữ |
+| Field | Evidence to keep |
 | --- | --- |
-| Runtime | Framework hay .NET hiện đại, full version |
-| Process | 64-bit và kiến trúc thực tế |
-| Hosting | IIS, service, container hoặc loại khác |
-| SDK/native profiler | Phiên bản và đường nạp thực tế |
-| Resource | CPU quota, memory và số process được profile |
-| Feature | Loại profile và correlation cần dùng |
+| Runtime | Framework or modern .NET, full version |
+| Process | 64-bit and actual architecture |
+| Hosting | IIS, service, container, or other type |
+| SDK/native profiler | Version and actual loading path |
+| Resource | CPU quota, memory, and number of profiled processes |
+| Feature | Profile types and correlation needed |
 
-Nếu profiler không khởi động do điều kiện tài nguyên, đừng chỉ vượt ngưỡng bằng một cờ rồi gọi là hỗ trợ hoàn tất. Cần đo lại overhead và khả năng vận hành trên workload mục tiêu.
+If the profiler does not start due to resource conditions, do not simply bypass the threshold with a flag and call support complete. Re-measure overhead and operational behavior on the target workload.
 
-## 11. C/C++/Rust: native profiler là một nhánh riêng
+## 11. C/C++/Rust: Native Profiler Is a Separate Track
 
-Đối với ứng dụng native, Datadog có `ddprof`, được mô tả là native profiler cho Linux. [Nguồn: DataDog/ddprof](https://github.com/DataDog/ddprof).
+For native applications, Datadog provides `ddprof`, described as a native profiler for Linux. [Source: DataDog/ddprof](https://github.com/DataDog/ddprof).
 
-Nhánh này cần xem xét binary, OS/CPU, quyền/cơ chế lấy mẫu và thông tin symbols. Không có runtime như JVM hoặc CLR để suy điều kiện theo cùng cách với Java/.NET.
+This track requires evaluating the binary, OS/CPU, sampling permissions/mechanisms, and symbol information. There is no managed runtime like the JVM or CLR from which to infer requirements in the same way as Java/.NET.
 
-Hướng dẫn hiện tại ghi ddprof ở trạng thái Preview, trên Linux glibc hoặc musl với amd64/arm64. Nó sử dụng cơ chế hệ điều hành và có điều kiện về kernel perf. [Nguồn: native profiler requirements](https://docs.datadoghq.com/profiler/enabling/?prog_lang=rust#requirements).
+Current guidance lists `ddprof` in Preview, on Linux glibc or musl with amd64/arm64. It relies on OS mechanisms and has kernel `perf` requirements. [Source: native profiler requirements](https://docs.datadoghq.com/profiler/enabling/?prog_lang=rust#requirements).
 
-Hai mức kết quả cần phân biệt:
+Two outcome levels must be distinguished:
 
-- Có thu và gửi CPU samples.
-- Có giải mã được samples thành tên hàm/stack đủ hữu ích để điều tra.
+- Collecting and sending CPU samples.
+- Decoding samples into readable function names/stacks useful for investigation.
 
-Binary đã stripped symbols có thể khiến dữ liệu khó đọc dù đường upload hoạt động. Vì vậy, ghi lại cách giữ hoặc cung cấp symbols cho đúng build, cùng mã version/build ID.
+Binaries with stripped symbols can make data hard to read even when the upload path works. Therefore, record how symbols are preserved or supplied for the exact build, along with version/build IDs.
 
-Không thay đổi kernel settings hoặc capability toàn cụm chỉ từ một lỗi chung “không thấy profile”. Trước hết xác định đúng yêu cầu của profiler, cơ chế đang bị chặn và phạm vi thay đổi cần thiết.
+Do not alter cluster-wide kernel settings or capabilities over a generic “no profiles visible” error. First identify the exact profiler requirement, the blocked mechanism, and the minimal scope of change needed.
 
-## 12. Container, Kubernetes và serverless không phải một nhóm hỗ trợ chung
+## 12. Containers, Kubernetes, and Serverless Are Not One Uniform Group
 
-Container chỉ đóng gói process; nó không loại bỏ các ràng buộc của host kernel, CPU architecture, libc hoặc resource limits.
+A container only packages a process; it does not eliminate constraints of the host kernel, CPU architecture, libc, or resource limits.
 
-Ví dụ những thay đổi cần đánh giá lại:
+Examples of changes requiring re-evaluation:
 
-| Thay đổi deployment | Vì sao có thể ảnh hưởng profiler |
+| Deployment change | Why it can affect the profiler |
 | --- | --- |
-| Debian-based → Alpine-based | glibc/musl và native dependencies khác |
-| amd64 → arm64 | Cần artifact và tính năng tương ứng |
-| VM dài hạn → worker ngắn hạn | Khác thời gian sống và cơ hội upload |
-| Một process → nhiều workers | Mỗi process có lifecycle và chi phí riêng |
-| Kubernetes node → serverless mode | Có thể không có cơ chế host/process cần thiết |
+| Debian-based → Alpine-based | Different glibc/musl and native dependencies |
+| amd64 → arm64 | Requires matching artifacts and features |
+| Long-lived VM → short-lived worker | Different lifetime and upload opportunities |
+| Single process → multiple workers | Each process has its own lifecycle and cost |
+| Kubernetes node → serverless mode | Required host/process mechanisms may be unavailable |
 
-Không kết luận mọi serverless đều unsupported hoặc đều supported. Tài liệu hiện tại nêu Preview cho một số nền tảng Python/Node.js, trong khi nhiều nhánh ngôn ngữ khác có giới hạn serverless riêng. Phải tra đúng ngôn ngữ và dịch vụ, kể cả chế độ triển khai. [Nguồn: các yêu cầu theo ngôn ngữ](https://docs.datadoghq.com/profiler/enabling/).
+Do not conclude all serverless platforms are unsupported or all are supported. Current documentation lists Preview for certain Python/Node.js platforms, while many other language branches have specific serverless limitations. You must check the exact language, service, and deployment mode. [Source: language-specific requirements](https://docs.datadoghq.com/profiler/enabling/).
 
-Trạng thái Preview cũng không đồng nghĩa mọi tính năng APM/profiler đều đầy đủ. Bản ghi cần chỉ rõ tính năng nào đang được đánh giá và nguồn xác nhận.
+Preview status also does not imply all APM/profiler features are complete. The record must specify which features are being evaluated and the confirming source.
 
-Đối với managed containers hoặc nền tảng PaaS, kiểm tra cách SDK được nạp và ứng dụng có được phép truy cập cơ chế hệ thống cần thiết không. Tên “Linux” trong thông tin nền tảng chưa đủ để quyết định.
+For managed containers or PaaS platforms, check how the SDK is loaded and whether the application is permitted to access required system mechanisms. Simply seeing “Linux” in platform specs is not enough to decide.
 
-## 13. Full-Host Profiler không thay thế ma trận của SDK profiler
+## 13. Full-Host Profiler Does Not Replace the SDK Profiler Matrix
 
-Datadog còn có Full-Host Profiler, hiện ở Preview, thu CPU profiles các process trên host bằng công nghệ eBPF. Trang hướng dẫn hiện tại yêu cầu Kubernetes/Linux, kernel 5.10+, amd64/arm64 và host-level DaemonSet. Một số chế độ serverless hoặc Kubernetes không cho chạy loại DaemonSet đó không được hỗ trợ trong Preview này. [Nguồn: Enabling the Full-Host Profiler](https://docs.datadoghq.com/profiler/enabling/full_host/).
+Datadog also offers the Full-Host Profiler, currently in Preview, which collects CPU profiles of host processes using eBPF. Current setup guidance requires Kubernetes/Linux, kernel 5.10+, amd64/arm64, and a host-level DaemonSet. Some serverless or Kubernetes modes that disallow running that kind of DaemonSet are not supported in this Preview. [Source: Enabling the Full-Host Profiler](https://docs.datadoghq.com/profiler/enabling/full_host/).
 
-Đây là một đường triển khai khác với bật profiler trong SDK của từng ứng dụng.
+This is a different deployment path from enabling the profiler inside each application's SDK.
 
-So sánh khi lập kế hoạch:
+Comparison for planning:
 
-| Câu hỏi | SDK/application profiler | Full-host approach |
+| Question | SDK/application profiler | Full-host approach |
 | --- | --- | --- |
-| Phạm vi | Process/runtime được cấu hình | Host/process trong môi trường hỗ trợ |
-| Điều kiện chính | Runtime, SDK, native component, feature | Kernel, kiến trúc, quyền và kiểu triển khai host |
-| Tính năng cần xác nhận | CPU, allocations, heap, wall time, correlation | Bộ tính năng công bố cho full-host |
-| Kết luận không nên suy | APM chạy thì profiler đầy đủ | Thấy CPU mọi process thì có mọi profile type |
+| Scope | Configured process/runtime | Host/processes in supported environments |
+| Primary requirements | Runtime, SDK, native component, features | Kernel, architecture, privileges, and host deployment mode |
+| Capabilities to confirm | CPU, allocations, heap, wall time, correlation | Published feature set for full-host |
+| Conclusion to avoid | If APM runs then full profiler works | Seeing CPU for all processes means all profile types exist |
 
-Nếu nhu cầu là live heap của một runtime cụ thể, không chọn full-host chỉ vì nó hỗ trợ nhiều ngôn ngữ ở cấp CPU. Hãy bắt đầu từ câu hỏi điều tra rồi kiểm tra tính năng của đường thu tương ứng.
+If the need is live heap for a specific runtime, do not pick full-host simply because it supports multiple languages at the CPU level. Start from the investigation question and verify the capabilities of the corresponding collection path.
 
-## 14. Chọn loại profile trước khi đánh giá đủ điều kiện
+## 14. Choose Profile Types Before Assessing Eligibility
 
-Một số câu hỏi điều tra và loại dữ liệu thường cần:
+Common investigation questions and the data typically needed:
 
-| Câu hỏi | Dữ liệu cần kiểm tra |
+| Question | Data to inspect |
 | --- | --- |
-| Hàm nào tiêu thụ CPU? | CPU profile |
-| Thời gian chờ nằm ở đâu? | Wall-time, block hoặc lock data phù hợp |
-| Đoạn code nào tạo nhiều đối tượng? | Allocations/allocated memory |
-| Đối tượng nào còn sống? | Live heap hoặc cơ chế memory investigation |
-| Endpoint nào gây tốn tài nguyên? | Endpoint profiling/correlation |
-| Request chậm liên quan hotspot nào? | Trace–profile integration |
+| Which functions consume CPU? | CPU profile |
+| Where is wait time spent? | Appropriate wall-time, block, or lock data |
+| Which code creates many objects? | Allocations/allocated memory |
+| Which objects remain alive? | Live heap or memory investigation mechanisms |
+| Which endpoint consumes resources? | Endpoint profiling/correlation |
+| Which hotspot relates to a slow request? | Trace–profile integration |
 
-Các profile types có ý nghĩa khác nhau: CPU time không bao gồm mọi thời gian chờ; allocations không đồng nghĩa bộ nhớ còn sống; wall time bao gồm cả chạy và chờ theo cơ chế tương ứng. [Nguồn: Profile Types](https://docs.datadoghq.com/profiler/profile_types/).
+Profile types have distinct meanings: CPU time excludes all wait times; allocations do not equal live memory; wall time includes both running and waiting according to the corresponding mechanism. [Source: Profile Types](https://docs.datadoghq.com/profiler/profile_types/).
 
-Đừng dùng tiêu chí “có một flame graph” để xác nhận mọi yêu cầu. Hãy ghi rõ profile type, unit và filter đang xem.
+Do not use “there is a flame graph” as the criterion for passing every requirement. Explicitly record the profile type, unit, and filter being inspected.
 
-Một ví dụ giả định: đội Java cần điều tra latency do chờ I/O trên Windows. Có CPU profile là bằng chứng tốt về khả năng thu CPU, nhưng chưa đáp ứng câu hỏi ban đầu. Kết luận đúng là khả năng cần dùng còn giới hạn hoặc cần một phương pháp quan sát bổ sung.
+A hypothetical example: a Java team needs to investigate I/O wait latency on Windows. Having a CPU profile is good evidence of CPU collection, but it does not answer the initial question. The proper conclusion is that the needed capability is limited or requires a complementary observation method.
 
-## 15. Lập hồ sơ compatibility cho một service
+## 15. Build a Compatibility Profile for a Service
 
-Dùng mẫu dưới đây trước khi bật trên diện rộng:
+Use the template below before rolling out broadly:
 
 ```text
 Service:
 Environment:
 Application version/build:
-Ngày đối chiếu tài liệu:
+Documentation check date:
 
-Ngôn ngữ/runtime:
+Language/runtime:
 Runtime implementation/vendor:
 Full runtime version:
 SDK/profiler version:
 Agent/collector version:
 
 OS/base image:
-libc và version nếu liên quan:
+libc and version if relevant:
 CPU architecture:
-Kernel nếu liên quan:
+Kernel if relevant:
 Process/container resource limits:
 Deployment mode:
 
-Profiler/engine dự kiến:
-Profile types cần:
-Trace/endpoint correlation cần:
-Trạng thái GA/Preview/giới hạn:
+Expected profiler/engine:
+Required profile types:
+Required trace/endpoint correlation:
+GA/Preview/limitation status:
 
-Nguồn xác nhận:
-Điều kiện đã thỏa:
-Điều kiện chưa xác minh:
-Bằng chứng profile thực tế:
-Người phụ trách:
-Điểm cần kiểm tra lại khi nâng cấp:
+Confirming source:
+Satisfied conditions:
+Unverified conditions:
+Actual profile evidence:
+Owner:
+Items to re-check on upgrade:
 ```
 
-Không cần điền các trường không liên quan bằng suy đoán. Ví dụ, với một trường hợp dùng JFR, điều kiện kernel perf của ddprof native không phải yêu cầu chung để áp vào mọi process.
+Do not fill irrelevant fields by guessing. For example, in a case using JFR, `ddprof` native kernel `perf` requirements are not a universal rule to apply to every process.
 
-Một cách phân loại kết quả:
+A way to classify outcomes:
 
-| Kết quả | Ý nghĩa |
+| Outcome | Meaning |
 | --- | --- |
-| Đủ điều kiện và đã kiểm chứng | Ma trận phù hợp, profiler nạp và có dữ liệu mong muốn |
-| Đủ điều kiện theo tài liệu, chưa thử | Cần phép thử trên môi trường thực tế |
-| Có giới hạn tính năng | Một phần mục tiêu đạt, phần còn lại chưa được hỗ trợ |
-| Preview cần đánh giá | Tính năng đang ở trạng thái Preview và cần ghi rõ phạm vi |
-| Không phù hợp tổ hợp hiện tại | Có điều kiện cụ thể chưa được hỗ trợ |
+| Eligible and verified | Matrix matches, profiler loads, and desired data arrives |
+| Eligible per docs, untested | Needs a test in the actual environment |
+| Feature-limited | Part of the goal is met; the rest is unsupported |
+| Preview requiring evaluation | Feature is in Preview and scope must be recorded |
+| Incompatible current combination | A specific condition is unsupported |
 
-Trạng thái này giúp đội vận hành ra quyết định mà không đánh đồng “không có dữ liệu” với “sản phẩm không hỗ trợ ngôn ngữ”.
+These statuses help operations teams make decisions without equating “no data” with “the product does not support the language.”
 
-## 16. Phép thử xác nhận tối thiểu
+## 16. Minimum Verification Test
 
-Chỉ thử trong phạm vi môi trường được phép thay đổi. Bài này tập trung vào compatibility, không thay thế hướng dẫn cài đặt chi tiết của từng ngôn ngữ.
+Test only within environments you are permitted to change. This lesson focuses on compatibility and does not replace detailed per-language setup instructions.
 
-### Bước 1 — Chụp thông tin đúng process
+### Step 1 — Capture Info from the Exact Process
 
-Dùng công cụ phù hợp trong chính image hoặc máy chạy ứng dụng. Ví dụ các lệnh đọc thông tin:
+Use appropriate tools inside the exact image or machine running the application. Example inspection commands:
 
 ```text
 java -version
@@ -359,65 +359,65 @@ php -v
 go version
 ```
 
-Chọn lệnh của runtime đang đánh giá. Thông tin từ laptop phát triển không thay thế được thông tin process triển khai.
+Choose the command for the runtime under evaluation. Information from a developer laptop does not replace deployed process information.
 
-### Bước 2 — Xác nhận package và native component
+### Step 2 — Verify Packages and Native Components
 
-Kiểm tra version SDK đã được nạp, không chỉ version khai báo trong dependency file. Với binary native, kiểm tra artifact có trong image cuối và đúng kiến trúc.
+Check the SDK version actually loaded, not only the version declared in a dependency file. For native binaries, verify the artifact exists in the final image and matches the architecture.
 
-### Bước 3 — Bật đúng loại profiler cho một service
+### Step 3 — Enable the Appropriate Profiler for One Service
 
-Áp dụng cấu hình từ hướng dẫn của runtime đã chọn. Ghi rõ service/env/version, engine và profile types. Không dùng cùng một tập biến môi trường cho mọi ngôn ngữ mà chưa đối chiếu.
+Apply configuration from the guide for the selected runtime. Record `service`/`env`/`version`, engine, and profile types clearly. Do not reuse the exact same set of environment variables across every language without cross-checking.
 
-### Bước 4 — Tạo workload có thể nhận diện
+### Step 4 — Generate an Identifiable Workload
 
-Dùng một workload lab đủ lâu để có cơ hội ghi và gửi profiles. Tạo hoạt động phù hợp với loại profile cần kiểm tra: CPU work cho CPU profile, allocation cho allocations, hoặc thao tác chờ cho dữ liệu off-CPU được hỗ trợ.
+Use a lab workload long enough to allow recording and uploading profiles. Generate activity matching the profile type being verified: CPU work for CPU profiles, allocations for allocations, or wait operations for supported off-CPU data.
 
-Một process gần như không hoạt động có thể không tạo bằng chứng hữu ích cho câu hỏi đang thử. Không tăng sampling một cách tùy ý trước khi xác nhận workload thực sự chạy.
+A nearly idle process may not produce useful evidence for the test question. Do not arbitrarily raise sampling rates before confirming the workload actually runs.
 
-### Bước 5 — Phân biệt nạp, thu và gửi
+### Step 5 — Distinguish Load, Collect, and Send
 
-Ghi bằng chứng ở ba ranh giới:
+Record evidence at three boundaries:
 
-| Ranh giới | Câu hỏi |
+| Boundary | Question |
 | --- | --- |
-| Nạp profiler | Native/library/engine có được khởi tạo không? |
-| Thu dữ liệu | Có profile type và samples cần kiểm tra không? |
-| Gửi dữ liệu | Có tới đúng service/env/version trong Datadog không? |
+| Profiler load | Did the native library/engine initialize? |
+| Data collection | Are the expected profile types and samples present? |
+| Data delivery | Did data reach the right `service`/`env`/`version` in Datadog? |
 
-Một request HTTP gửi profile thành công chưa xác nhận symbols đẹp hoặc đủ mọi profile types. Một lỗi upload cũng chưa chứng minh runtime không được hỗ trợ.
+A successful HTTP profile upload request does not verify clean symbols or all profile types. An upload error also does not prove the runtime is unsupported.
 
-### Bước 6 — Đánh giá tác động và lưu kết quả
+### Step 6 — Assess Impact and Save Results
 
-So sánh CPU, memory, latency và lỗi ứng dụng trong cùng điều kiện trước/sau. Giới hạn overhead phù hợp phải do workload và đội vận hành xác định; không áp một phần trăm chung cho mọi runtime.
+Compare CPU, memory, latency, and application errors under the same before/after conditions. Acceptable overhead limits must be defined by the workload and operations team; do not apply one percentage across all runtimes.
 
-Lưu profile ví dụ, thời gian, cấu hình và các điều kiện còn chưa kiểm chứng. Khôi phục cấu hình lab sau thử nghiệm nếu đó là trạng thái đã dự kiến.
+Save a sample profile, timestamp, configuration, and any still-unverified conditions. Restore the lab configuration after testing if that is the expected state.
 
-## 17. Chẩn đoán theo tầng điều kiện bị thiếu
+## 17. Diagnose by Layer of Missing Condition
 
-| Triệu chứng | Điều cần kiểm tra trước |
+| Symptom | What to check first |
 | --- | --- |
-| Tracer hoạt động, profiler không có | Profiler đã bật và tính năng có trên tổ hợp này không? |
-| Không nạp được native module | CPU, ABI, libc, artifact và bundling |
-| Có CPU nhưng thiếu wall time | Profile type và engine/OS |
-| Có profile nhưng tên hàm khó đọc | Symbols/source mapping cho đúng build |
-| Chỉ có dữ liệu ở máy phát triển | Image/runtime/deployment có khác không? |
-| Worker ngắn hạn không có profile | Vòng đời, shutdown và chu kỳ gửi |
-| Container .NET không bật profiler | CPU quota và điều kiện khởi động |
-| Sau nâng runtime profiler mất | Cặp SDK–runtime, ABI và release support |
-| Có profile nhưng không nối trace | Ngưỡng và điều kiện trace–profile integration |
-| Không thấy trong giao diện | Upload, site, service/env/version và khoảng thời gian |
+| Tracer works, profiler missing | Is the profiler enabled and is the feature supported on this combination? |
+| Failed to load native module | CPU, ABI, libc, artifact, and bundling |
+| CPU present but wall time missing | Profile type and engine/OS |
+| Profiles exist but function names hard to read | Symbols/source mapping for the exact build |
+| Data only appears on dev machine | Do image/runtime/deployment differ? |
+| Short-lived worker has no profiles | Lifecycle, shutdown, and upload interval |
+| .NET container does not start profiler | CPU quota and startup conditions |
+| Profiler lost after runtime upgrade | SDK–runtime pairing, ABI, and release support |
+| Profiles exist but do not link to traces | Thresholds and requirements for trace–profile integration |
+| Not visible in UI | Upload, site, `service`/`env`/`version`, and time range |
 
-Một báo cáo hữu ích nên nêu điều kiện cụ thể, chẳng hạn: “native module không khớp ABI của Node trong image mới”, thay vì “Node.js profiler không hỗ trợ container”.
+A useful report states the exact condition, such as “native module does not match Node ABI in the new image,” rather than “Node.js profiler does not support containers.”
 
-Khi tài liệu tổng hợp và hướng dẫn chi tiết có vẻ khác nhau, ưu tiên kiểm tra nhánh runtime/SDK/feature cụ thể và ghi lại điểm chưa rõ. Không chọn một ngưỡng thấp hơn chỉ vì nó giúp hồ sơ trông đạt yêu cầu.
+When summary documentation and detailed guides appear to differ, prioritize checking the specific runtime/SDK/feature branch and record any unclear points. Do not pick a lower threshold simply because it makes a checklist appear to pass.
 
-## 18. Tự đánh giá qua ba tình huống
+## 18. Self-Assessment Across Three Scenarios
 
-**Tình huống A:** Một service Python có runtime đáp ứng dòng tối thiểu cũ trong bảng profiler nhưng không phù hợp ddtrace đang cài. Kết luận cần nêu cặp runtime–SDK chưa phù hợp, cùng điều kiện Agent của nhánh SDK; không chỉ ghi “Python được hỗ trợ”.
+**Scenario A:** A Python service has a runtime that meets an older minimum line in the profiler summary table, but does not match the installed `ddtrace`. The conclusion must state that the runtime–SDK pairing is incompatible along with the SDK branch's Agent requirement; do not simply write “Python is supported.”
 
-**Tình huống B:** Một service Java có CPU profile trên Windows nhưng đội cần wallclock engine như môi trường Linux. Kết luận cần tách khả năng đã kiểm chứng khỏi khả năng cần bổ sung.
+**Scenario B:** A Java service has CPU profiles on Windows, but the team needs the wallclock engine as in Linux environments. The conclusion must separate verified capabilities from capabilities requiring another path.
 
-**Tình huống C:** Một ứng dụng native chạy trên Linux/ARM64 và gửi profile thành công nhưng binary bị stripped nên thiếu tên hàm. Đường nạp/gửi đã có bằng chứng, còn chất lượng symbolization cần xử lý.
+**Scenario C:** A native application runs on Linux/ARM64 and uploads profiles successfully, yet the binary is stripped so function names are missing. Load/upload paths have evidence, while symbolization quality needs attention.
 
-Bạn đã đạt mục tiêu bài học khi có thể biến câu hỏi “có hỗ trợ profiler không?” thành một kết luận cụ thể về runtime, SDK, nền tảng, tính năng và bằng chứng. Kết luận ấy là cơ sở để triển khai Continuous Profiling có kiểm soát và dùng dữ liệu thu được để điều tra hiệu năng thực tế.
+You have met the lesson objective when you can turn “is the profiler supported?” into a concrete conclusion covering runtime, SDK, platform, features, and evidence. That conclusion is the basis for rolling out Continuous Profiling in a controlled way and using the collected data for real performance investigations.

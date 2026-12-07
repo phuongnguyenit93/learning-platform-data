@@ -1,155 +1,155 @@
-# Vòng đời ingestion, pipeline, processor và indexing
+# Lifecycle of Ingestion, Pipelines, Processors, and Indexing
 
-Một bản log có thể đã được Agent gửi thành công nhưng không nằm trong tập tìm kiếm mà bạn đang xem. Một trường `level` có trong JSON nhưng severity hiển thị chưa đúng. Một chính sách loại log khỏi index vẫn không làm dữ liệu chưa từng đi qua ingestion. Những tình huống này cần được giải thích bằng vòng đời xử lý logs.
+A log record may have been successfully sent by the Agent yet not appear in the search set you are viewing. A `level` field may exist in JSON, yet the displayed severity is incorrect. A policy excluding logs from an index still does not make it as if the data never went through ingestion. These situations need to be explained through the log processing lifecycle.
 
-Trong Datadog, cần tách **ingestion**, **pipeline**, **processor** và **indexing**. Mỗi khái niệm giải quyết một phần: tiếp nhận dữ liệu, chọn luồng xử lý, biến đổi record và quyết định khả năng tìm kiếm theo chính sách index.
+In Datadog, **ingestion**, **pipelines**, **processors**, and **indexing** must be separated. Each concept solves one part: receiving data, selecting the processing stream, transforming the record, and deciding searchability according to index policy.
 
-Bài học xây dựng mô hình từ nguồn tới những điểm sử dụng dữ liệu, đồng thời giải thích thứ tự, dấu mốc kiểm tra và tác động của việc lọc ở những vị trí khác nhau. Cấu hình sản phẩm và khả năng theo organization có thể khác; không suy ra mọi đích lưu hoặc chức năng đều được bật sẵn.
+This lesson builds the model from the source to the points of data consumption, while explaining ordering, verification checkpoints, and the impact of filtering at different locations. Product configuration and organization capabilities may vary; do not infer that every storage destination or feature is enabled by default.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt tiếp nhận với xử lý và indexing.
-- Giải thích pipeline chọn record nào và processor làm gì với record đó.
-- Nhận diện sự phụ thuộc thứ tự giữa parsing, remapping và routing.
-- Phân biệt loại dữ liệu tại nguồn với loại khỏi index.
-- Mô tả vai trò của các đường thời gian thực, archive và metrics từ logs khi được cấu hình.
-- Điều tra một record không xuất hiện trong kết quả tìm kiếm.
-- Kiểm tra thay đổi bằng fixture và dữ liệu mới, không giả định lịch sử tự được xử lý lại.
+- Distinguish ingestion from processing and indexing.
+- Explain which records a pipeline selects and what a processor does to those records.
+- Identify order dependencies between parsing, remapping, and routing.
+- Distinguish dropping data at the source from excluding it from an index.
+- Describe the roles of live-tail/real-time paths, archives, and log-based metrics when configured.
+- Investigate a record that does not appear in search results.
+- Verify changes with fixtures and new data, without assuming historical data is automatically reprocessed.
 
-Bạn nên biết log có message, timestamp, thuộc tính cùng metadata như service, source và tags.
+You should already know that a log has a message, timestamp, and attributes along with metadata such as service, source, and tags.
 
-## 2. Một bản đồ vòng đời để định hướng
+## 2. A Lifecycle Map for Orientation
 
 ```mermaid
 flowchart LR
-    A[Ứng dụng hoặc nguồn log] --> B[Thu thập và xử lý phía nguồn]
+    A[Application or log source] --> B[Source-side collection and processing]
     B --> C[Datadog ingestion]
-    C --> D[Pipeline và processor]
-    D --> E[Index routing và chính sách index]
-    E --> F[Tìm kiếm dữ liệu được index theo quyền và lưu giữ]
-    D --> G[Các đường sử dụng khác khi được cấu hình]
-    G --> H[Thời gian thực / archive / metrics từ logs]
+    C --> D[Pipelines and processors]
+    D --> E[Index routing and index policies]
+    E --> F[Search indexed data by permissions and retention]
+    D --> G[Other consumption paths when configured]
+    G --> H[Real-time / archive / log-based metrics]
 ```
 
-Sơ đồ biểu diễn quan hệ trách nhiệm, không khẳng định mọi sản phẩm có cùng toàn bộ nhánh hoặc cùng chi tiết xử lý nội bộ. Điều quan trọng là một record không được index chưa chắc đã bị loại trước ingestion hoặc trước mọi đường sử dụng khác.
+The diagram represents responsibility relationships; it does not claim every product has the exact same branches or internal processing details. What matters is that an unindexed record was not necessarily dropped before ingestion or before all other consumption paths.
 
-Với mỗi câu hỏi, hãy xác định điểm bạn đang kiểm tra:
+For each question, identify the point you are checking:
 
 ```text
-Nguồn đã tạo record?
-Collector đã đọc và gửi?
-Nền tảng đã tiếp nhận?
-Record đi qua xử lý nào?
-Có được index và còn trong phạm vi tìm kiếm không?
+Did the source create the record?
+Did the collector read and send it?
+Did the platform ingest it?
+Which processing did the record pass through?
+Is it indexed and still within the search scope?
 ```
 
-## 3. Trước ingestion: nguồn và thành phần thu thập
+## 3. Before Ingestion: Sources and Collection Components
 
-Ứng dụng quyết định sự kiện nào được ghi và dữ liệu nào có trong record. Agent hoặc bộ chuyển tiếp đọc nguồn rồi gửi đi theo cấu hình.
+The application decides which events are written and what data is in the record. The Agent or forwarder reads the source and sends it according to configuration.
 
-Ở phía nguồn có thể có các bước như:
+On the source side, there may be steps such as:
 
-- Chọn file hoặc container cần đọc.
-- Ghép multiline thành một sự kiện logic.
-- Loại một số record theo quy tắc.
-- Che dữ liệu theo cơ chế được triển khai.
-- Gắn service, source và tags ban đầu.
+- Selecting files or containers to read.
+- Merging multiline output into a single logical event.
+- Dropping certain records based on rules.
+- Masking data according to the implemented mechanism.
+- Attaching initial service, source, and tags.
 
-Nếu record bị loại trước khi gửi, các pipeline phía Datadog không thể xử lý dữ liệu chưa nhận được. Archive hoặc log-based metric phía sau cũng không tự khôi phục record đó.
+If a record is dropped before sending, downstream Datadog pipelines cannot process data they never received. Downstream archives or log-based metrics cannot automatically recover that record either.
 
-### Ranh giới record cần được làm rõ sớm
+### Clarify Record Boundaries Early
 
-Một stack trace Java đã bị gửi như nhiều sự kiện riêng không tự được mọi processor phía sau hiểu là một exception duy nhất. Pipeline xử lý record không nên được mặc định là công cụ khôi phục mọi ranh giới bị mất tại nguồn.
+A Java stack trace that has already been sent as multiple separate events is not automatically understood by every downstream processor as a single exception. Record processing pipelines should not be assumed by default to be a tool for recovering every boundary lost at the source.
 
-Chọn multiline hoặc định dạng JSON một dòng phù hợp ở nơi thu thập, rồi kiểm tra parsing riêng.
+Choose multiline handling or single-line JSON formatting appropriately at the collection point, then verify parsing separately.
 
-## 4. Ingestion: dữ liệu được tiếp nhận
+## 4. Ingestion: Data Is Received
 
-Ingestion nói về đường dữ liệu đi vào nền tảng theo cơ chế hỗ trợ. Nó khác với việc lưu trong một index mà người dùng có thể tìm kiếm trong khoảng nhất định.
+Ingestion refers to the path by which data enters the platform via a supported mechanism. It is different from storing data in an index that users can search within a certain time window.
 
-Một collector gửi được dữ liệu cần tiếp tục được kiểm tra ở đúng site và organization. Nếu dùng nhầm organization, dữ liệu có thể đi vào nơi khác với màn hình bạn đang xem.
+Once a collector succeeds in sending data, you still need to verify the right site and organization. If the wrong organization is used, data may go somewhere other than the screen you are looking at.
 
-### Những điều ingestion chưa tự chứng minh
+### What Ingestion Does Not Prove by Itself
 
-- Timestamp đã được hiểu đúng như thời điểm sự kiện.
-- Severity hoặc service đã được chuẩn hóa.
-- Các trường số đã có đúng kiểu.
-- Record đã được index.
-- Người dùng hiện tại có quyền và bộ lọc phù hợp.
-- Mọi đích như archive đã được cấu hình và nhận record.
+- That the timestamp has been understood correctly as the event time.
+- That severity or service has been normalized.
+- That numeric fields have the right data type.
+- That the record has been indexed.
+- That the current user has matching permissions and filters.
+- That all destinations such as archives are configured and received the record.
 
-Đừng dùng một trạng thái gửi thành công để kết luận mọi bước phía sau hoàn tất.
+Do not use a successful send status to conclude that every subsequent step is complete.
 
-### Timestamp tiếp nhận khác timestamp sự kiện
+### Ingestion Timestamp Differs from Event Timestamp
 
-Log có thể đến hôm nay nhưng mang thời điểm sự kiện cũ. Nếu một date remapper dùng timestamp đó, record có thể nằm ngoài cửa sổ “gần đây” mà bạn đang tìm.
+A log may arrive today but carry an old event timestamp. If a date remapper uses that timestamp, the record may fall outside the "recent" window you are searching.
 
-Khi điều tra, ghi rõ thời điểm nguồn, thời điểm gửi và khoảng truy vấn. Không gọi mọi record không có trong 15 phút gần nhất là chưa ingest.
+When investigating, record the source time, send time, and query range. Do not label every record missing from the last 15 minutes as not ingested.
 
-## 5. Pipeline: chọn phạm vi và tổ chức các bước xử lý
+## 5. Pipeline: Selecting Scope and Organizing Processing Steps
 
-Pipeline là một luồng xử lý có điều kiện chọn logs và những bước được cấu hình. Nó giúp áp dụng quy tắc cho đúng loại nguồn hoặc dịch vụ.
+A pipeline is a processing flow with a condition that selects logs and configured steps. It helps apply rules to the right type of source or service.
 
-Ví dụ một phạm vi:
+Example of a scope:
 
 ```text
 source:checkout-json
 ```
 
-Ý định là xử lý những logs thuộc nguồn checkout JSON đã định nghĩa. Bộ lọc cần dựa trên những trường có sẵn tại điểm đánh giá tương ứng.
+The intent is to process logs belonging to the defined checkout JSON source. The filter needs to rely on fields available at the corresponding evaluation point.
 
-### Vì sao cần phạm vi rõ?
+### Why Is a Clear Scope Needed?
 
-Một parser dành cho access log không phù hợp với mọi log Java hoặc JSON. Một remapper dùng trường `application` không nên vô tình đổi service của nguồn khác có cùng tên trường nhưng ý nghĩa khác.
+A parser for access logs is not suitable for every Java or JSON log. A remapper using the `application` field should not accidentally change the service of another source that happens to share the same field name with a different meaning.
 
-Giới hạn pipeline giúp thay đổi có thể kiểm chứng và giảm tác động ngoài dự kiến.
+Scoping pipelines makes changes verifiable and reduces unintended side effects.
 
-### Một record có thể liên quan nhiều pipeline
+### One Record Can Involve Multiple Pipelines
 
-Trong cơ chế xử lý pipelines, các luồng phù hợp có thể được áp dụng theo thứ tự và điều kiện cấu hình. Không mặc định pipeline đầu tiên khớp sẽ chặn mọi pipeline sau giống một số kiểu routing.
+In the pipeline processing mechanism, matching flows can be applied according to configured order and conditions. Do not assume the first matching pipeline blocks all subsequent pipelines like some routing models.
 
-Kiểm tra thứ tự, trạng thái thuộc tính và ngữ nghĩa của processor. Nếu pipeline sau cần trường mà pipeline trước tạo, sự phụ thuộc đó phải được thiết kế rõ.
+Check ordering, attribute state, and processor semantics. If a later pipeline needs a field created by an earlier pipeline, that dependency must be explicitly designed.
 
-Các pipeline có sẵn cho integration cũng là một phần cấu hình cần xem xét. Trước khi thêm luồng tùy chỉnh, xác định những xử lý đã tồn tại để tránh làm hai việc cạnh tranh trên cùng trường.
+Built-in integration pipelines are also part of the configuration to examine. Before adding a custom flow, identify what processing already exists to avoid two steps competing over the same field.
 
-## 6. Processor: một thao tác trên record
+## 6. Processor: A Single Operation on a Record
 
-Processor là bước thực hiện một nhiệm vụ cụ thể. Tùy khả năng được hỗ trợ, có thể gặp:
+A processor is a step that performs a specific task. Depending on supported capabilities, you may encounter:
 
-| Nhóm processor | Mục đích | Ví dụ |
+| Processor group | Purpose | Example |
 | --- | --- | --- |
-| Parsing | Trích cấu trúc từ nội dung | Đọc timestamp, level hoặc thời lượng từ message |
-| Remapping | Đưa trường nguồn vào thuộc tính có ngữ nghĩa chuẩn | Dùng `level` làm status hoặc `application` làm service |
-| Chuẩn hóa thuộc tính | Thống nhất tên và kiểu | Chuyển thời lượng chuỗi thành số theo quy tắc |
-| Phân loại hoặc bổ sung | Tạo nhóm để truy vấn | Gán loại kết quả từ các điều kiện |
-| Tính toán theo khả năng | Tạo giá trị dẫn xuất | Đổi đơn vị hoặc kết hợp các trường khi được hỗ trợ |
+| Parsing | Extract structure from content | Read timestamp, level, or duration from message |
+| Remapping | Map source fields into standard semantic attributes | Use `level` as status or `application` as service |
+| Attribute normalization | Standardize names and types | Convert a string duration to numeric per rules |
+| Categorization or enrichment | Create groups for querying | Assign an outcome category from conditions |
+| Supported calculations | Create derived values | Convert units or combine fields when supported |
 
-Mỗi loại có điều kiện, lựa chọn và hành vi lỗi riêng. Không mặc định mọi processor ghi đè trường cũ hoặc mọi remapper đều có cùng quy tắc ưu tiên.
+Each type has its own conditions, options, and error behavior. Do not assume every processor overwrites existing fields or that every remapper shares the same precedence rules.
 
-### Trường custom khác thuộc tính chuẩn
+### Custom Fields Differ from Standard Attributes
 
-Một thuộc tính JSON tên `level` có thể tồn tại nhưng chưa tự là status chuẩn mà các bộ lọc dựa vào. Một trường tên `application` cũng chưa tự là service.
+A JSON attribute named `level` may exist without automatically becoming the standard status that filters rely on. A field named `application` does not automatically become the service either.
 
-Cần xác định khi nào nền tảng đã nhận diện tự động và khi nào cần remapper. Tránh thêm nhiều remapper cạnh tranh chỉ để “chắc chắn có một cái đúng”.
+You need to determine when the platform detects fields automatically and when a remapper is needed. Avoid adding multiple competing remappers just to "make sure one of them works."
 
-### Giữ giá trị nguồn khi cần kiểm chứng
+### Preserve Source Values When Verification Is Needed
 
-Nếu cấu hình hỗ trợ lựa chọn giữ trường gốc, cân nhắc nhu cầu điều tra và dữ liệu nhạy cảm. Giữ raw và thuộc tính gốc có ích cho đối chiếu nhưng có thể tăng dữ liệu hoặc giữ thông tin không cần thiết.
+If configuration supports an option to preserve the original field, weigh investigation needs against sensitive data. Keeping raw data and original attributes is useful for cross-checking, but it can increase data volume or retain unnecessary information.
 
-Không coi thao tác đổi tên hoặc che ở một bước là bằng chứng mọi bản sao trước đó đã biến mất.
+Do not treat renaming or masking in one step as proof that every earlier copy has disappeared.
 
-## 7. Ví dụ từ payload tới record có ngữ nghĩa
+## 7. Example from Payload to Semantic Record
 
-Giả sử metadata thu thập có:
+Suppose collection metadata includes:
 
 ```text
 source: checkout-json
 tag: env:lab
 ```
 
-Payload nguồn:
+Source payload:
 
 ```json
 {
@@ -163,259 +163,259 @@ Payload nguồn:
 }
 ```
 
-Timestamp trên chỉ là ví dụ. Khi kiểm tra record mới, dùng thời điểm phù hợp với cửa sổ thử thay vì gửi ngày cũ rồi tìm trong khoảng gần hiện tại.
+The timestamp above is only an example. When testing a new record, use a time suitable for the test window instead of sending an old date and searching near the current time.
 
-Một hợp đồng xử lý mong muốn có thể là:
+A desired processing contract might be:
 
-| Đầu vào | Kết quả mong muốn | Lý do |
+| Input | Desired output | Reason |
 | --- | --- | --- |
-| `ts` | Timestamp sự kiện chuẩn | Tìm và đối chiếu đúng thời gian |
-| `level` | Status `error` | Dùng severity nhất quán |
-| `application` | Service `checkout-api` | Liên hệ với dịch vụ |
-| `elapsed_ms` dạng chuỗi | Thuộc tính thời lượng số theo ms | Tổng hợp hoặc so sánh theo giá trị |
-| Route chứa ID | Thuộc tính route chuẩn hóa nếu cần | Phân nhóm theo loại thao tác |
-| `request_id` | Thuộc tính sự kiện được quản lý | Tìm record cụ thể khi được phép |
+| `ts` | Standard event timestamp | Accurate time-based search and correlation |
+| `level` | Status `error` | Consistent severity |
+| `application` | Service `checkout-api` | Associate with the service |
+| `elapsed_ms` as string | Numeric duration attribute in ms | Aggregate or compare by value |
+| Route containing ID | Normalized route attribute if needed | Group by operation type |
+| `request_id` | Managed event attribute | Find specific records when permitted |
 
-Đây là mô tả kết quả, không phải payload API hay cấu hình processor hoàn chỉnh.
+This is a description of outcomes, not an API payload or complete processor configuration.
 
-### Thứ tự có ý nghĩa
+### Order Matters
 
-Nếu trường chưa được parse, processor đọc trường đó có thể không có đầu vào. Nếu chưa chuẩn hóa service, routing index theo service mới có thể không khớp như mong muốn.
+If a field has not been parsed yet, a processor reading that field may have no input. If service has not been normalized yet, index routing based on the new service may not match as expected.
 
-Với remapper hoặc trường có ngữ nghĩa đặc biệt, kiểm tra quy tắc ưu tiên của đúng processor. Không suy ra đơn giản rằng bước cuối luôn thắng mọi bước trước.
+For remappers or fields with special semantics, check the precedence rules of that specific processor. Do not simply assume the last step always overrides every earlier step.
 
-## 8. Indexing: khả năng tìm kiếm theo chính sách
+## 8. Indexing: Policy-Driven Searchability
 
-Indexing liên quan việc đưa logs vào phạm vi lưu và tìm kiếm của index tương ứng theo cấu hình, thời gian lưu và quyền truy cập.
+Indexing concerns placing logs into the storage and search scope of the corresponding index according to configuration, retention period, and access permissions.
 
-Index không chỉ là một nhãn hiển thị. Nó là một quyết định dữ liệu sau xử lý cần được quản lý cùng nhu cầu điều tra, retention và mức sử dụng.
+An index is not just a display label. It is a post-processing data decision that must be managed alongside investigation needs, retention, and usage.
 
-### Routing theo filter và thứ tự
+### Filter-Based Routing and Ordering
 
-Trong mô hình index routing logs thông thường, record được định tuyến tới index đầu tiên khớp filter theo thứ tự cấu hình. Vì vậy, một index rộng đặt trước có thể nhận logs mà bạn dự định đưa vào index cụ thể hơn.
+In the standard log index routing model, a record is routed to the first index whose filter matches in configuration order. Therefore, a broad index placed earlier can capture logs that you intended to send to a more specific index.
 
-Ví dụ thiết kế:
+Design example:
 
 ```text
-Index cho production checkout: filter cụ thể.
-Index cho lab: filter env:lab.
-Index mặc định: phạm vi còn lại theo chính sách.
+Production checkout index: specific filter.
+Lab index: env:lab filter.
+Default index: remaining scope per policy.
 ```
 
-Không đặt một filter bao phủ mọi thứ trước rồi kỳ vọng các index sau luôn tiếp tục nhận cùng record.
+Do not put a catch-all filter first and expect later indexes to continue receiving the same record.
 
-### Exclusion ở index không có nghĩa chuyển sang index sau
+### Exclusion at an Index Does Not Mean Falling Through to a Later Index
 
-Nếu một record đã được định tuyến vào index và sau đó bị exclusion theo chính sách index đó, không mặc định nó sẽ rơi tiếp xuống một index phía sau để được lưu.
+If a record has already been routed to an index and is then excluded by that index's policy, do not assume it falls through to a subsequent index to be stored.
 
-Kiểm tra routing và exclusion như hai quyết định liên quan. Đừng dùng một index catch-all phía sau như cơ chế dự phòng chưa được cấu hình để cứu mọi record bị loại.
+Inspect routing and exclusion as two related decisions. Do not treat a downstream catch-all index as an unconfigured fallback mechanism to rescue every excluded record.
 
-## 9. Lọc tại nguồn khác loại khỏi index
+## 9. Source Filtering Differs from Index Exclusion
 
-| Vị trí | Điều xảy ra | Các chặng sau còn có dữ liệu không? |
+| Location | What happens | Do downstream stages still have the data? |
 | --- | --- | --- |
-| Nguồn hoặc collector trước gửi | Record bị loại trước ingestion của luồng đó | Không có record để các chặng Datadog phía sau sử dụng |
-| Chính sách index | Record có thể đã được tiếp nhận và xử lý nhưng không được giữ trong index đó | Có thể còn trong các đường khác đã được cấu hình |
-| Query của người dùng | Record không thuộc kết quả truy vấn hiện tại | Có thể vẫn tồn tại trong phạm vi lưu phù hợp |
+| Source or collector before sending | Record is dropped before ingestion for that stream | No record for downstream Datadog stages to use |
+| Index policy | Record may have been ingested and processed but is not kept in that index | May still be present in other configured paths |
+| User query | Record does not belong to the current query result | May still exist in the appropriate storage scope |
 
-Ba trạng thái có thể cùng cho một màn hình tìm kiếm trống, nhưng nguyên nhân và khả năng phục hồi khác nhau.
+All three states can produce the same empty search screen, yet their causes and recoverability differ.
 
-### Tác động chi phí khác nhau
+### Different Cost Impacts
 
-Giảm dữ liệu gửi từ nguồn có thể giảm dữ liệu đi qua các chặng sau, đồng thời làm mất bằng chứng tương ứng. Loại khỏi index không tự làm ingestion chưa từng xảy ra.
+Reducing data sent from the source can reduce data flowing through subsequent stages, while also losing the corresponding evidence. Excluding from an index does not make it as if ingestion never happened.
 
-Cách tính mức sử dụng và chi phí phụ thuộc sản phẩm, loại dữ liệu cùng thỏa thuận. Không dùng “không index” như từ đồng nghĩa “miễn phí” hoặc “không còn ở bất kỳ đâu”.
+How usage and cost are calculated depends on the product, data type, and agreement. Do not treat "not indexed" as synonymous with "free" or "no longer anywhere."
 
-## 10. Các đường sử dụng ngoài tìm kiếm index
+## 10. Consumption Paths Beyond Index Search
 
-Tùy cấu hình và quyền, logs sau tiếp nhận cùng xử lý có thể phục vụ những mục đích khác.
+Depending on configuration and permissions, logs after ingestion and processing can serve other purposes.
 
-### Góc xem thời gian thực
+### Real-Time View
 
-Một công cụ thời gian thực có thể giúp xác nhận dữ liệu đang đi vào, nhưng cần hiểu giới hạn, chọn lọc và quyền của công cụ đó. Không dùng việc nhìn thấy một số record làm chứng minh toàn bộ dữ liệu đã được lưu lâu dài.
+A real-time tool can help confirm data is arriving, but you must understand its limits, sampling/filtering, and permissions. Do not use seeing a few records as proof that all data is stored long-term.
 
-### Metrics từ logs
+### Metrics from Logs
 
-Có thể cấu hình tạo metrics từ tập logs theo khả năng sản phẩm. Những metrics này có thể không phụ thuộc việc cùng record được giữ trong index, nếu đường xử lý được cấu hình như vậy.
+Generating metrics from log sets can be configured depending on product capabilities. These metrics may not depend on the same records being retained in an index, if the processing path is configured that way.
 
-Nhưng nếu record bị loại tại nguồn trước khi tới nền tảng, đường tạo metrics phía sau không có dữ liệu đó. Tag của log-based metric cũng cần kiểm soát cardinality; request ID không nên trở thành chiều mặc định.
+However, if a record is dropped at the source before reaching the platform, the downstream metric-generation path does not have that data. Log-based metric tags also require cardinality control; request IDs should not become default dimensions.
 
 ### Archive
 
-Archive cần được cấu hình với phạm vi, đích, quyền và chính sách phù hợp. Không mặc định mọi log hoặc mọi organization đã có archive.
+Archives must be configured with the appropriate scope, destination, permissions, and policy. Do not assume every log or every organization already has an archive.
 
-Dữ liệu archive có thể là dữ liệu đã qua xử lý của luồng tương ứng. Đừng coi đó tự động là bản sao raw trước mọi pipeline.
+Archived data may be data that has already passed through processing for the corresponding stream. Do not automatically treat it as a raw copy prior to all pipelines.
 
-Khi cần đưa dữ liệu archive trở lại khả năng tìm kiếm, cơ chế rehydration hoặc lựa chọn được hỗ trợ có điều kiện và mức sử dụng riêng. Nó không khôi phục record chưa từng được lưu vào archive đó.
+When archived data needs to be brought back into searchability, rehydration mechanisms or supported options have their own conditions and usage. They do not restore records that were never saved into that archive.
 
-## 11. Retention và dữ liệu lịch sử
+## 11. Retention and Historical Data
 
-Một log có thể đã từng được index nhưng không còn trong phạm vi lưu giữ đang dùng. Một log chỉ có archive có thể cần bước xử lý riêng để tìm theo khả năng được cung cấp.
+A log may have been indexed previously but is no longer within the active retention window. A log that exists only in an archive may require a separate step to search according to provided capabilities.
 
-Khi không thấy dữ liệu cũ, hỏi:
+When old data is missing, ask:
 
-- Record được tạo và tiếp nhận lúc nào?
-- Timestamp chuẩn của nó là gì?
-- Index nào đã nhận?
-- Chính sách lưu tại thời điểm đó là gì?
-- Có exclusion hoặc quota liên quan không?
-- Có archive phù hợp và quyền sử dụng không?
+- When was the record created and ingested?
+- What is its standard timestamp?
+- Which index received it?
+- What was the retention policy at that time?
+- Were any exclusions or quotas involved?
+- Is there an appropriate archive and permission to use it?
 
-Không giả định thay một filter hôm nay sẽ đưa trở lại những logs trước đây đã không được giữ. Cũng không giả định thay parser sẽ tự xử lý lại mọi lịch sử.
+Do not assume changing a filter today will bring back logs that were previously not kept. Nor assume changing a parser will automatically reprocess all history.
 
-Một thay đổi cấu hình cần có mốc thời gian để giải thích dữ liệu trước và sau.
+A configuration change needs a timestamp boundary to explain before-and-after data.
 
-## 12. Điều tra record không xuất hiện trong tìm kiếm
+## 12. Investigating a Record Missing from Search
 
-Dùng chuỗi kiểm tra:
+Use this verification sequence:
 
-1. Xác nhận bản ghi có ở nguồn và chưa bị loại trước gửi.
-2. Kiểm tra collector đúng nguồn, quyền đọc và trạng thái chuyển tiếp.
-3. Xác nhận site cùng organization đích.
-4. Kiểm tra record có đi vào luồng tiếp nhận theo bằng chứng phù hợp không.
-5. Xem pipeline filter, thứ tự và kết quả processor trên dữ liệu đại diện.
-6. Kiểm tra timestamp, service và các trường dùng để tìm.
-7. Kiểm tra index routing, exclusion, retention và quyền.
-8. Nếu cần, kiểm tra archive hoặc đường khác đã được cấu hình.
+1. Confirm the record exists at the source and was not dropped before sending.
+2. Check the collector's target source, read permissions, and forwarding status.
+3. Confirm the destination site and organization.
+4. Check whether the record entered the ingestion stream using appropriate evidence.
+5. Inspect pipeline filters, order, and processor results on representative data.
+6. Check timestamp, service, and fields used for searching.
+7. Check index routing, exclusions, retention, and permissions.
+8. If needed, check archives or other configured paths.
 
-Đừng chỉ tăng khoảng tìm kiếm mà bỏ qua việc service đã bị remap sang tên khác. Đừng thay API key để sửa một date remapper khiến log nằm ở quá khứ.
+Do not simply widen the search range while ignoring that the service was remapped to a different name. Do not rotate an API key to fix a date remapper placing logs in the past.
 
-### Ghi ranh giới đã xác nhận
+### Record Confirmed Boundaries
 
-Ví dụ:
+Example:
 
 ```text
-Đã xác nhận Agent gửi probe mới vào đúng organization.
-Pipeline preview cho thấy service được chuẩn hóa đúng.
-Chưa xác nhận index đích giữ record.
-Bước tiếp theo: kiểm tra thứ tự index và exclusion của index đã khớp.
+Confirmed Agent sent the new probe to the right organization.
+Pipeline preview shows service normalized properly.
+Not yet confirmed whether the destination index retains the record.
+Next step: check index order and exclusions of the matched index.
 ```
 
-Cách ghi này cụ thể hơn câu “logs bị mất” và giúp đúng người xử lý phần tiếp theo.
+This way of recording is more specific than "logs are lost" and helps the right person handle the next part.
 
-## 13. Kiểm thử pipeline bằng fixture có chủ đích
+## 13. Testing Pipelines with Intentional Fixtures
 
-Một tập mẫu nên gồm:
+A sample set should include:
 
-- Record bình thường đủ trường.
-- Record lỗi có timestamp và severity khác nhau.
-- Record thiếu trường mà processor cần.
-- Giá trị số không hợp lệ, chẳng hạn thời lượng là `N/A`.
-- Timestamp sai định dạng hoặc có múi giờ khác.
-- Record từ nguồn khác không được phép bị thay đổi.
-- Dữ liệu có nội dung cần che, sử dụng giá trị giả để thử.
+- Normal record with all fields present.
+- Error record with different timestamp and severity.
+- Record missing a field required by a processor.
+- Invalid numeric value, such as duration equal to `N/A`.
+- Malformed timestamp or one with a different timezone.
+- Record from another source that must not be altered.
+- Data containing content needing masking, using synthetic values for testing.
 
-Đặt kết quả mong muốn cho từng mẫu: trường nào được tạo, record nào vẫn giữ khả năng điều tra và index nào dự kiến nhận.
+Define expected results for each sample: which fields are created, which records remain investigable, and which index is expected to receive them.
 
-### Không biến lỗi parse thành dữ liệu bình thường giả
+### Do Not Turn Parse Errors into Fake Normal Data
 
-Nếu thời lượng không đọc được, gán 0 có thể làm hệ thống trông nhanh hơn. Nếu timestamp không hợp lệ, cần biết hành vi fallback và cách nhận diện lỗi theo cấu hình.
+If duration cannot be read, assigning 0 can make the system look faster. If a timestamp is invalid, you need to know the fallback behavior and how errors are identified per configuration.
 
-Chọn hành vi có chủ đích và kiểm tra output. Không dựa vào việc parser “không báo lỗi” mà không xem các trường đã được tạo đúng chưa.
+Choose intentional behavior and verify the output. Do not rely on the parser "reporting no error" without checking whether the created fields are actually correct.
 
-### Preview khác đường thực tế
+### Preview Differs from the Live Path
 
-Preview hoặc thử processor xác nhận một phần logic trên mẫu. Nó chưa chứng minh collector đang gửi cùng dữ liệu, pipeline thực tế nhận đúng phạm vi hoặc index đang giữ record.
+A preview or processor test verifies part of the logic on samples. It does not prove the collector is sending the same data, the live pipeline receives the right scope, or the index is retaining the record.
 
-Sau thử logic, dùng một ít record mới có dấu mốc và xác nhận đầu cuối.
+After testing logic, use a few newly marked records to verify end-to-end.
 
-## 14. Thứ tự thay đổi cần được quản lý
+## 14. Order of Changes Must Be Managed
 
-Các thay đổi có thể ảnh hưởng những phần khác:
+Changes can affect other parts:
 
-| Thay đổi | Phụ thuộc cần kiểm tra |
+| Change | Dependencies to check |
 | --- | --- |
-| Đổi service | Query, dashboard, routing index và correlation |
-| Đổi date remapper | Cửa sổ tìm kiếm, độ trễ biểu kiến và phép đếm theo thời gian |
-| Đổi status | Bộ lọc lỗi, log-based metric và cảnh báo |
-| Đổi tên hoặc kiểu thuộc tính | Formula, facet, measure hoặc truy vấn phụ thuộc |
-| Đổi pipeline filter | Nguồn nào được hoặc không được xử lý |
-| Đổi index/exclusion | Khả năng tìm kiếm, retention và mức sử dụng |
+| Change service | Queries, dashboards, index routing, and correlation |
+| Change date remapper | Search windows, apparent latency, and time-based counts |
+| Change status | Error filters, log-based metrics, and monitors/alerts |
+| Change attribute name or type | Formulas, facets, measures, or dependent queries |
+| Change pipeline filter | Which sources are or are not processed |
+| Change index/exclusion | Searchability, retention, and usage |
 
-Ghi mốc và phạm vi thay đổi. Nếu chỉ một phần nguồn đã chuyển format, pipeline có thể cần hỗ trợ giai đoạn quá độ theo thiết kế rõ ràng.
+Record the timestamp and scope of changes. If only part of the sources has switched formats, pipelines may need to support a transition period through explicit design.
 
-Không để nhiều quy tắc cạnh tranh mà không kiểm chứng vì chúng có cùng vẻ ngoài “chuẩn hóa log”.
+Do not leave multiple competing rules unverified just because they share the appearance of "normalizing logs."
 
-## 15. Tình huống: debug logs không được index
+## 15. Scenario: Debug Logs Are Not Indexed
 
-Một nguồn lab gửi cả info, error và debug. Organization cấu hình nhận cùng xử lý nguồn đó, đưa vào index lab rồi áp dụng exclusion cho debug theo chính sách.
+A lab source sends info, error, and debug logs. The organization is configured to ingest and process that source together, route into the lab index, and then apply an exclusion for debug per policy.
 
-Có thể xảy ra:
+What can happen:
 
-- Agent gửi thành công.
-- Pipeline chuẩn hóa status và service.
-- Info cùng error có trong tập index theo cấu hình.
-- Debug không nằm trong tập tìm kiếm index đó.
-- Debug có thể còn phục vụ những đường khác nếu đã được cấu hình tương ứng.
+- The Agent sends successfully.
+- The pipeline normalizes status and service.
+- Info and error appear in the index set per configuration.
+- Debug is not in that index's search set.
+- Debug may still serve other paths if configured accordingly.
 
-Không nên kết luận Agent bỏ debug chỉ vì tìm kiếm index không có. Cũng không nên khẳng định debug đã được archive hoặc tạo metric nếu chưa có bằng chứng cấu hình.
+You should not conclude the Agent dropped debug just because index search lacks it. Nor should you claim debug was archived or turned into metrics without configuration evidence.
 
-Nếu chuyển sang loại debug tại collector, đường dữ liệu thay đổi: debug không còn tới các chặng Datadog phía sau của luồng đó. Quyết định cần gắn với mục tiêu chi phí và bằng chứng cần giữ.
+If you switch to dropping debug at the collector, the data path changes: debug no longer reaches downstream Datadog stages of that stream. The decision needs to be tied to cost goals and required evidence.
 
-## 16. Dữ liệu nhạy cảm phải được xem theo toàn vòng đời
+## 16. Sensitive Data Must Be Viewed Across the Entire Lifecycle
 
-Log có thể có nhiều bản sao tại nguồn, buffer, collector, nền tảng và archive theo hệ thống. Che một trường trong một pipeline không tự chứng minh mọi bản sao trước hoặc ngoài pipeline đã được xử lý.
+Logs may have multiple copies at the source, buffers, collectors, platform, and archives depending on the system. Masking a field in one pipeline does not automatically prove every copy before or outside that pipeline was handled.
 
-Ưu tiên không ghi secret ngay từ đầu. Với dữ liệu cần xử lý, xác định rõ bước nào thực hiện, những đích nào còn nhận và quyền truy cập liên quan.
+Prefer not writing secrets in the first place. For data that must be processed, explicitly identify which step performs masking, which destinations still receive it, and associated access permissions.
 
-Không dùng index exclusion như cơ chế duy nhất để “xóa” dữ liệu nhạy cảm khỏi mọi nơi. Nó là chính sách index, không phải khẳng định về toàn vòng đời dữ liệu.
+Do not use index exclusion as the sole mechanism to "delete" sensitive data everywhere. It is an index policy, not a statement about the full data lifecycle.
 
-Trong lab, dùng giá trị giả có thể nhận diện để kiểm tra việc che và routing. Không gửi secret thật để thử một quy tắc.
+In the lab, use identifiable synthetic values to test masking and routing. Do not send real secrets to test a rule.
 
-## 17. Mẫu bản đồ vòng đời của một nguồn
+## 17. Template Lifecycle Map for a Source
 
 ```text
-Nguồn / service / env:
-Collector và đường gửi:
-Xử lý hoặc loại dữ liệu trước ingestion:
+Source / service / env:
+Collector and sending path:
+Pre-ingestion processing or dropping:
 Site / organization:
 
-Metadata và payload đầu vào:
-Pipeline filter và thứ tự:
-Processor cùng các trường phụ thuộc:
-Timestamp / status / service sau xử lý:
-Thuộc tính nhạy cảm và bước xử lý:
+Incoming metadata and payload:
+Pipeline filter and order:
+Processors and dependent fields:
+Post-processing timestamp / status / service:
+Sensitive attributes and processing steps:
 
-Index đầu tiên dự kiến khớp:
-Exclusion và retention:
-Đường thời gian thực nếu dùng:
-Archive nếu đã cấu hình:
-Metrics từ logs nếu đã cấu hình:
+First expected matching index:
+Exclusion and retention:
+Real-time path if used:
+Archive if configured:
+Log-based metrics if configured:
 
-Fixture và kết quả mong đợi:
-Bằng chứng record mới đi hết đường:
-Giới hạn và khả năng phục hồi dữ liệu:
+Fixtures and expected results:
+Evidence of new record completing the path:
+Limitations and data recoverability:
 ```
 
-Mẫu là ghi chú vận hành, không phải một schema API. Không đưa giá trị secret hoặc toàn bộ payload nhạy cảm vào tài liệu.
+The template is an operational note, not an API schema. Do not put real secret values or full sensitive payloads into documentation.
 
-## 18. Bài tập thực hành tư duy
+## 18. Thought Exercise
 
-Một record có `level=ERROR` và `application=checkout-api` đã được collector gửi. Pipeline của dự án lọc theo service chuẩn mới nhưng service chưa được remap. Một index rộng ở đầu danh sách nhận toàn bộ lab logs và loại debug khỏi index. Người dùng tìm theo ngày hiện tại, trong khi date remapper dùng timestamp cũ trong payload.
+A record with `level=ERROR` and `application=checkout-api` was sent by the collector. The project's pipeline filters by the new standard service, but service has not been remapped yet. A broad index at the top of the list captures all lab logs and excludes debug from the index. The user searches by today's date, while the date remapper uses an old timestamp in the payload.
 
-Hãy trả lời:
+Answer:
 
-1. Những lớp nào đã có bằng chứng và lớp nào còn chưa rõ?
-2. Pipeline filter đang phụ thuộc vào trường nào chưa được chuẩn hóa?
-3. Thứ tự index có thể ảnh hưởng routing như thế nào?
-4. Vì sao index sau không mặc định nhận lại record bị exclusion ở index trước?
-5. Timestamp cũ có thể làm kết quả tìm kiếm trống ra sao?
-6. Cần bằng chứng gì trước khi nói record có trong archive?
-7. Nếu muốn giảm ingest, thay đổi tại nguồn khác index exclusion thế nào?
-8. Bạn sẽ dùng một probe mới để kiểm tra đường thực tế ra sao?
+1. Which layers have evidence and which remain unclear?
+2. Which unnormalized field does the pipeline filter depend on?
+3. How can index order affect routing?
+4. Why does a later index not receive by default a record excluded at an earlier index?
+5. How can an old timestamp make search results empty?
+6. What evidence is needed before saying the record is in the archive?
+7. If you want to reduce ingest, how does changing at the source differ from index exclusion?
+8. How would you use a new probe to test the live path?
 
-Bài làm đạt yêu cầu khi tách tiếp nhận, biến đổi, routing và truy vấn; không coi mọi record không tìm được là chưa ingest.
+An answer meets requirements when it separates ingestion, transformation, routing, and querying, without treating every unsearchable record as uningested.
 
-## 19. Tự kiểm tra
+## 19. Self-Check
 
-1. Ingestion khác indexing về mục đích và bằng chứng như thế nào?
-2. Pipeline khác processor ra sao?
-3. Vì sao thứ tự parsing và remapping có thể quyết định kết quả?
-4. Trường custom `level` hoặc `application` có tự là status hoặc service không?
-5. Loại tại collector khác loại khỏi index ở những đường dữ liệu nào?
-6. Vì sao archive không mặc định là raw backup của mọi nguồn?
-7. Thay cấu hình hôm nay có tự sửa dữ liệu lịch sử không?
-8. Preview processor chưa chứng minh những chặng nào của đường thực tế?
-9. Khi thay service, status hoặc timestamp cần kiểm tra những phụ thuộc nào?
+1. How does ingestion differ from indexing in purpose and evidence?
+2. How does a pipeline differ from a processor?
+3. Why can the order of parsing and remapping determine the outcome?
+4. Do custom fields `level` or `application` automatically become status or service?
+5. Across which data paths does dropping at the collector differ from excluding from an index?
+6. Why is an archive not by default a raw backup of every source?
+7. Does changing configuration today automatically fix historical data?
+8. Which stages of the live path does a processor preview not prove?
+9. What dependencies must be checked when changing service, status, or timestamp?
 
-Hãy trả lời bằng một record cụ thể và chặng cuối đã được xác nhận. Bản đồ vòng đời rõ ràng giúp bạn tìm đúng dữ liệu, giải thích chính sách lưu và điều chỉnh xử lý logs theo nhu cầu vận hành thực tế.
+Answer using a concrete record and the final confirmed stage. A clear lifecycle map helps you find the right data, explain retention policies, and adjust log processing to real operational needs.

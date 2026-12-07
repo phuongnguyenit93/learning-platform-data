@@ -1,71 +1,71 @@
-# Phân biệt xuất metric bằng OTLP registry với cấu hình xuất trace
+# Distinguishing Exporting Metrics via the OTLP Registry from Trace Export Configuration
 
-## OTLP là giao thức chung, nhưng metrics và traces là hai tín hiệu riêng
+## OTLP Is a Common Protocol, but Metrics and Traces Are Two Separate Signals
 
-Micrometer cung cấp API đo lường cho ứng dụng Java thông qua Counter, Gauge, Timer, DistributionSummary và các meter khác. Khi cần gửi metrics đến OpenTelemetry Collector hoặc một hệ thống hỗ trợ OpenTelemetry Protocol (OTLP), ứng dụng có thể dùng **Micrometer OTLP registry**. Registry này chuyển các meter thành dữ liệu metrics theo mô hình OTLP và gửi đến endpoint nhận metrics.
+Micrometer provides an instrumentation API for Java applications through Counter, Gauge, Timer, DistributionSummary, and other meters. When metrics need to be sent to the OpenTelemetry Collector or a system supporting the OpenTelemetry Protocol (OTLP), the application can use the **Micrometer OTLP registry**. This registry converts meters into metrics data according to the OTLP model and sends them to a metrics receiving endpoint.
 
-Trace có vòng đời và cấu trúc khác. Một trace gồm các span mô tả đường đi của một request hoặc một công việc qua nhiều thành phần. Trong ứng dụng Spring Boot dùng Micrometer Tracing với OpenTelemetry, span được tạo qua Tracer hoặc Observation instrumentation và được gửi bằng một **OTLP trace exporter**.
+Traces have a different lifecycle and structure. A trace consists of spans describing the path of a request or unit of work across multiple components. In a Spring Boot application using Micrometer Tracing with OpenTelemetry, spans are created via Tracer or Observation instrumentation and sent by an **OTLP trace exporter**.
 
-Cả hai tín hiệu đều có thể đi qua cùng một OpenTelemetry Collector và cùng dùng giao thức OTLP, nhưng chúng không dùng chung một registry hay một cấu hình exporter duy nhất:
+Both signals can flow through the same OpenTelemetry Collector and both use the OTLP protocol, yet they do not share a single registry or a single exporter configuration:
 
-- **Metrics:** Micrometer tạo meter, **OtlpMeterRegistry** thu thập và xuất metric data.
-- **Traces:** Micrometer Tracing/OpenTelemetry tạo span, OTLP span exporter gửi trace data.
-- **Collector:** nhận từng loại tín hiệu và định tuyến qua pipeline metrics hoặc traces riêng.
+- **Metrics:** Micrometer creates meters; **OtlpMeterRegistry** collects and exports metric data.
+- **Traces:** Micrometer Tracing/OpenTelemetry creates spans; an OTLP span exporter sends trace data.
+- **Collector:** receives each signal type and routes it through separate metrics or traces pipelines.
 
-Chỉ thêm dependency **micrometer-registry-otlp** không tự bật xuất trace. Ngược lại, chỉ cấu hình OTLP trace exporter cũng không làm Counter hoặc Timer của Micrometer được gửi đi. Cần cấu hình riêng cả hai nếu ứng dụng muốn xuất đồng thời metrics và traces.
+Simply adding the **micrometer-registry-otlp** dependency does not automatically enable trace export. Conversely, configuring only an OTLP trace exporter does not cause Micrometer Counters or Timers to be sent. Both must be configured separately if the application wants to export metrics and traces simultaneously.
 
-## Hai pipeline có nhiệm vụ khác nhau
+## Two Pipelines with Different Responsibilities
 
-### Pipeline metrics
+### The Metrics Pipeline
 
-Metrics là các phép đo được tổng hợp theo tên meter và thuộc tính. Ví dụ:
+Metrics are measurements aggregated by metric name and attributes. For example:
 
-- Counter đếm số request hoàn tất.
-- Gauge quan sát số kết nối đang mở.
-- Timer ghi nhận thời lượng request.
-- DistributionSummary ghi nhận phân phối kích thước payload.
+- Counter counts completed requests.
+- Gauge observes open connections.
+- Timer records request duration.
+- DistributionSummary records payload size distribution.
 
-Micrometer quản lý các meter trong **MeterRegistry**. Với OTLP, registry chuyển số liệu sang cấu trúc metric data và gửi theo chu kỳ xuất. Một điểm dữ liệu metric thường có tên, mô tả, đơn vị, thuộc tính, timestamp và giá trị hoặc aggregation tương ứng.
+Micrometer manages meters in a **MeterRegistry**. With OTLP, the registry converts measurements into metric data structures and sends them on an export schedule. A metric data point typically has a name, description, unit, attributes, timestamp, and corresponding value or aggregation.
 
-Metrics thích hợp để trả lời các câu hỏi như:
+Metrics are suited to answering questions such as:
 
-- Tốc độ request mỗi giây là bao nhiêu?
-- Tỷ lệ lỗi đang tăng hay giảm?
-- p95 latency của dịch vụ trong vài phút gần đây là bao nhiêu?
-- Có bao nhiêu kết nối đang được sử dụng?
-- Dung lượng payload thường nằm trong khoảng nào?
+- What is the request rate per second?
+- Is the error rate rising or falling?
+- What was the service's p95 latency over the last few minutes?
+- How many connections are currently in use?
+- Within what range do payload sizes typically fall?
 
-### Pipeline traces
+### The Traces Pipeline
 
-Trace mô tả một lần thực thi cụ thể. Một trace có thể chứa nhiều span; mỗi span có trace ID, span ID, parent span ID, thời điểm bắt đầu, thời lượng, thuộc tính, sự kiện và trạng thái.
+A trace describes a single specific execution. A trace can contain many spans; each span has a trace ID, span ID, parent span ID, start time, duration, attributes, events, and status.
 
-Trace thích hợp để trả lời:
+Traces are suited to answering:
 
-- Request cụ thể đã đi qua những service nào?
-- Thời gian bị tiêu tốn ở bước gọi database hay gọi HTTP?
-- Span nào phát sinh exception?
-- Một request chậm có đường đi và quan hệ cha-con ra sao?
+- Which services did a specific request pass through?
+- Was time spent in a database call or an HTTP call?
+- Which span threw an exception?
+- What path and parent-child relationships did a slow request have?
 
-Trace exporter thường gom span đã hoàn tất thành batch rồi gửi đến collector hoặc backend. Cấu hình batch, queue, timeout và sampling thuộc pipeline trace. Đây là các khái niệm khác với step interval và aggregation temporality của metric registry.
+Trace exporters typically batch completed spans and send them to a collector or backend. Batch, queue, timeout, and sampling settings belong to the trace pipeline. These are distinct concepts from the step interval and aggregation temporality of a metrics registry.
 
-### Bảng đối chiếu
+### Comparison Table
 
-| Nội dung | Metrics qua OTLP registry | Traces qua OTLP exporter |
+| Aspect | Metrics via OTLP registry | Traces via OTLP exporter |
 |---|---|---|
-| API instrumentation thường dùng | MeterRegistry, Counter, Gauge, Timer, DistributionSummary | ObservationRegistry, Tracer, Span và tracing instrumentation |
-| Thành phần xuất | OtlpMeterRegistry | OpenTelemetry SDK span exporter hoặc cấu hình tracing do Spring Boot quản lý |
-| Dữ liệu gửi | Metric, data point, attributes, aggregation | ResourceSpans, Span, trace/span ID, parent, events, status |
-| Cách thu thập | Registry đọc meter và xuất theo step/chu kỳ | Span được gửi sau khi kết thúc, thường qua batch processor |
-| Cấu hình thời gian | Step, temporality, histogram và timeout gửi metrics | Sampling, batch delay, queue, batch size và timeout span export |
-| Endpoint OTLP/HTTP | /v1/metrics | /v1/traces |
-| Tác động của sampling trace | Không bị sampling trace chi phối | Có thể bị sampling giữ lại hoặc loại bỏ |
-| Câu hỏi chính | Hệ thống đang hoạt động ở mức nào? | Một lần thực thi cụ thể đã diễn ra như thế nào? |
+| Common instrumentation API | MeterRegistry, Counter, Gauge, Timer, DistributionSummary | ObservationRegistry, Tracer, Span, and tracing instrumentation |
+| Exporting component | OtlpMeterRegistry | OpenTelemetry SDK span exporter or Spring Boot-managed tracing config |
+| Sent data | Metric, data point, attributes, aggregation | ResourceSpans, Span, trace/span ID, parent, events, status |
+| Collection mechanism | Registry reads meters and exports per step/interval | Spans are sent after completion, usually via batch processor |
+| Timing settings | Step, temporality, histograms, and metrics send timeout | Sampling, batch delay, queue, batch size, and span export timeout |
+| OTLP/HTTP endpoint | /v1/metrics | /v1/traces |
+| Effect of trace sampling | Not governed by trace sampling | Can be kept or dropped by sampling |
+| Primary question | At what level is the system operating? | How did a single specific execution unfold? |
 
-## Cấu hình xuất metrics bằng Micrometer OTLP registry
+## Configuring Metrics Export with Micrometer OTLP Registry
 
-### Dependency cho metrics
+### Dependency for Metrics
 
-Trong dự án Spring Boot dùng Gradle, dependency thường có dạng:
+In a Spring Boot project using Gradle, the dependency typically looks like:
 
 ~~~kotlin
 dependencies {
@@ -74,13 +74,13 @@ dependencies {
 }
 ~~~
 
-Spring Boot dependency management nên quản lý phiên bản Micrometer tương thích với phiên bản Boot đang dùng. Tránh tự ghép các phiên bản Micrometer khác thế hệ nếu không có chủ đích.
+Spring Boot dependency management should manage Micrometer versions compatible with the Boot version in use. Avoid pairing Micrometer versions from different generations without explicit intent.
 
-Nếu ứng dụng không dùng Spring Boot auto-configuration, có thể tự tạo và quản lý OtlpMeterRegistry bằng OtlpConfig cùng Clock. Khi tự tạo registry, ứng dụng phải quản lý lifecycle, shutdown và việc đóng tài nguyên của registry.
+If the application does not use Spring Boot auto-configuration, you can create and manage OtlpMeterRegistry manually using OtlpConfig and a Clock. When creating the registry manually, the application must manage its lifecycle, shutdown, and resource closing.
 
-### Cấu hình endpoint metrics
+### Configuring the Metrics Endpoint
 
-Với Spring Boot có hỗ trợ OTLP metrics export, cấu hình có thể đặt trong application.yml:
+With Spring Boot supporting OTLP metrics export, configuration can be placed in application.yml:
 
 ~~~yaml
 management:
@@ -95,15 +95,15 @@ management:
           deployment.environment.name: production
 ~~~
 
-Các thuộc tính cụ thể và tên property có thể thay đổi theo phiên bản Spring Boot. Hãy đối chiếu reference của phiên bản dự án trước khi áp dụng. URL ở ví dụ dùng OTLP/HTTP và endpoint metrics của Collector.
+Exact properties and property names can change across Spring Boot versions. Check the reference documentation for your project's version before applying. The URL in the example uses OTLP/HTTP and the Collector's metrics endpoint.
 
-step quyết định chu kỳ registry gom và xuất dữ liệu. Nó không phải chu kỳ batch của trace exporter và cũng không phải scrape interval của Prometheus. Nếu step là 30 giây, dữ liệu metric được công bố theo các khoảng của registry; backend có thể nhận dữ liệu theo chu kỳ đó.
+step determines the interval at which the registry collects and exports data. It is not the trace exporter's batch interval, nor is it a Prometheus scrape interval. If step is 30 seconds, metric data is published at the registry's intervals; the backend receives data on that cadence.
 
-Micrometer OTLP registry thường dùng OTLP/HTTP với protobuf. Endpoint HTTP metrics thường kết thúc bằng /v1/metrics trên cổng OTLP/HTTP, thường là 4318. Không trỏ HTTP registry vào cổng gRPC 4317 nếu Collector chỉ mở OTLP/gRPC tại cổng đó.
+Micrometer's OTLP registry typically uses OTLP/HTTP with protobuf. The HTTP metrics endpoint usually ends with /v1/metrics on the OTLP/HTTP port, commonly 4318. Do not point the HTTP registry at gRPC port 4317 if the Collector only exposes OTLP/gRPC on that port.
 
-### Đăng ký meter như bình thường
+### Registering Meters Normally
 
-Mã instrumentation vẫn dùng API Micrometer:
+Instrumentation code continues using the Micrometer API:
 
 ~~~java
 @Component
@@ -114,12 +114,12 @@ public class CheckoutMetrics {
 
     public CheckoutMetrics(MeterRegistry registry) {
         this.completed = Counter.builder("checkout.orders.completed")
-            .description("So don hang da hoan tat")
+            .description("Number of completed orders")
             .baseUnit("orders")
             .register(registry);
 
         this.paymentDuration = Timer.builder("checkout.payment.duration")
-            .description("Thoi gian xu ly thanh toan")
+            .description("Payment processing duration")
             .register(registry);
     }
 
@@ -133,15 +133,15 @@ public class CheckoutMetrics {
 }
 ~~~
 
-Thành phần nghiệp vụ chỉ phụ thuộc MeterRegistry. Registry do Spring Boot cấu hình quyết định cách dữ liệu được xuất. Khi dùng OTLP registry, các meter được chuyển thành metric data; khi dùng registry khác, cùng instrumentation có thể được ánh xạ theo quy ước của backend đó.
+Business components depend only on MeterRegistry. The registry configured by Spring Boot determines how data is exported. When using the OTLP registry, meters are converted to metric data; when using another registry, the same instrumentation maps according to that backend's conventions.
 
-Không cần tạo một Counter riêng chỉ để gửi OTLP. Tránh ghi cùng một sự kiện vào nhiều meter song song nếu không có yêu cầu phân tích khác nhau.
+You do not need to create a separate Counter just for OTLP. Avoid recording the same event into multiple parallel meters unless there are distinct analytical requirements.
 
-## Cấu hình xuất traces qua OTLP
+## Configuring Trace Export over OTLP
 
-### Dependency cho tracing
+### Dependencies for Tracing
 
-Trong Spring Boot, tracing dựa trên Micrometer Tracing và bridge đến OpenTelemetry có thể dùng các dependency sau:
+In Spring Boot, tracing built on Micrometer Tracing and bridged to OpenTelemetry can use the following dependencies:
 
 ~~~kotlin
 dependencies {
@@ -151,13 +151,13 @@ dependencies {
 }
 ~~~
 
-Bộ dependency này phục vụ pipeline trace. Nó không thay thế micrometer-registry-otlp khi ứng dụng cũng cần xuất metrics bằng OTLP.
+This set of dependencies serves the trace pipeline. It does not replace micrometer-registry-otlp when the application also needs to export metrics via OTLP.
 
-Spring Boot có thể tự cấu hình Tracer, OpenTelemetry SDK và exporter khi classpath cùng property phù hợp. Chi tiết auto-configuration và tên property phụ thuộc phiên bản Boot. Với ứng dụng tự quản lý OpenTelemetry SDK, cần tạo span exporter, batch span processor và tracer provider theo lifecycle riêng.
+Spring Boot can auto-configure the Tracer, OpenTelemetry SDK, and exporter when the classpath and properties match. Auto-configuration details and property names depend on the Boot version. For applications managing the OpenTelemetry SDK directly, create the span exporter, batch span processor, and tracer provider with their own lifecycle.
 
-### Cấu hình endpoint traces
+### Configuring the Traces Endpoint
 
-Ví dụ cấu hình Spring Boot có hỗ trợ OTLP tracing:
+Example Spring Boot configuration supporting OTLP tracing:
 
 ~~~yaml
 management:
@@ -169,13 +169,13 @@ management:
       probability: 0.1
 ~~~
 
-endpoint chỉ nơi gửi span. sampling.probability điều khiển tỷ lệ trace được lấy mẫu trong cấu hình sampler tương ứng. Sampling ảnh hưởng lượng trace được xuất; nó không có nghĩa metrics cũng chỉ được gửi theo cùng tỷ lệ.
+endpoint specifies where spans are sent. sampling.probability controls the fraction of traces sampled under the corresponding sampler configuration. Sampling affects trace export volume; it does not mean metrics are also sent at that same fraction.
 
-Không đặt endpoint trace thành /v1/metrics, và không đặt endpoint metrics thành /v1/traces. Hai đường dẫn nhận hai loại payload khác nhau. Nếu dùng OTLP/gRPC thay cho OTLP/HTTP, phải cấu hình exporter và Collector cùng transport; không chỉ thay cổng trong URL HTTP.
+Do not set the trace endpoint to /v1/metrics, and do not set the metrics endpoint to /v1/traces. The two paths accept different payload schemas. If using OTLP/gRPC instead of OTLP/HTTP, configure both the exporter and the Collector for the same transport; do not merely change the port in an HTTP URL.
 
-### Tạo span qua instrumentation
+### Creating Spans via Instrumentation
 
-Khi tracing được cấu hình, span có thể được tạo thủ công hoặc thông qua Observation instrumentation. Ví dụ dùng Tracer theo API Micrometer Tracing:
+Once tracing is configured, spans can be created manually or through Observation instrumentation. Example using Tracer with the Micrometer Tracing API:
 
 ~~~java
 @Service
@@ -200,51 +200,51 @@ public class PaymentProcessor {
     }
 
     private void callPaymentGateway() {
-        // Goi cong thanh toan.
+        // Call payment gateway.
     }
 }
 ~~~
 
-Đoạn mã minh họa vòng đời span: tạo, đưa vào scope để context được truyền trong phạm vi xử lý, ghi nhận lỗi nếu có và kết thúc span. Exporter gửi span sau khi span kết thúc theo cơ chế batch.
+This snippet illustrates the span lifecycle: create, place in scope so context propagates during processing, record errors if any, and end the span. The exporter sends spans after they end via batching.
 
-Trong ứng dụng Spring Boot, ưu tiên instrumentation tự động hoặc Observation API khi phù hợp để context propagation và quan hệ parent-child được duy trì qua các lời gọi. Không tạo span thủ công cho mọi thao tác nhỏ nếu instrumentation tự động đã tạo span tương đương.
+In Spring Boot applications, prefer automatic instrumentation or the Observation API where appropriate so context propagation and parent-child relationships are preserved across calls. Do not create manual spans for every small operation if automatic instrumentation already creates equivalent spans.
 
-## Endpoint và transport của OTLP
+## OTLP Endpoints and Transports
 
 ### OTLP/HTTP
 
-OTLP/HTTP thường dùng cổng 4318. Các đường dẫn signal phổ biến:
+OTLP/HTTP commonly uses port 4318. Standard signal paths:
 
-| Signal | Đường dẫn HTTP |
+| Signal | HTTP path |
 |---|---|
 | Metrics | /v1/metrics |
 | Traces | /v1/traces |
 | Logs | /v1/logs |
 
-Mỗi endpoint nhận payload theo schema signal tương ứng. Metrics registry gửi metric data đến /v1/metrics; trace exporter gửi span data đến /v1/traces.
+Each endpoint receives payloads matching its signal schema. The metrics registry sends metric data to /v1/metrics; the trace exporter sends span data to /v1/traces.
 
 ### OTLP/gRPC
 
-OTLP/gRPC thường dùng cổng 4317. Exporter gRPC gửi các request theo service/method của OTLP, không dùng đường dẫn HTTP /v1/metrics hoặc /v1/traces như transport HTTP.
+OTLP/gRPC commonly uses port 4317. gRPC exporters send requests to OTLP protocol services/methods rather than using HTTP paths /v1/metrics or /v1/traces as in HTTP transport.
 
-Một số exporter và registry chỉ hỗ trợ một transport cụ thể. Micrometer OTLP registry cần được cấu hình theo transport mà implementation của nó hỗ trợ; không suy luận rằng mọi thành phần có chữ OTLP đều hỗ trợ cả HTTP và gRPC.
+Some exporters and registries support only one specific transport. The Micrometer OTLP registry must be configured according to the transport its implementation supports; do not assume every component with OTLP in its name supports both HTTP and gRPC.
 
-### Tránh nhầm cổng và đường dẫn
+### Avoiding Port and Path Confusion
 
-Các lỗi cấu hình thường gặp:
+Common configuration mistakes:
 
-- Gửi HTTP protobuf đến cổng gRPC.
-- Gửi trace payload đến endpoint metrics.
-- Gửi metric payload đến endpoint traces.
-- Cấu hình exporter dùng TLS nhưng Collector chỉ mở plaintext, hoặc ngược lại.
-- Dùng endpoint nội bộ của Collector từ container khác nhưng lại trỏ localhost.
-- Thiếu path /v1/metrics hoặc /v1/traces khi exporter yêu cầu endpoint đầy đủ.
+- Sending HTTP protobuf to the gRPC port.
+- Sending trace payloads to the metrics endpoint.
+- Sending metric payloads to the traces endpoint.
+- Configuring an exporter to use TLS while the Collector accepts only plaintext, or vice versa.
+- Reaching an internal Collector endpoint from another container while pointing to localhost.
+- Omitting /v1/metrics or /v1/traces when the exporter expects a full endpoint URL.
 
-Hãy xác nhận transport, host, port, TLS, path và authentication headers của cả phía gửi lẫn Collector.
+Verify transport, host, port, TLS, path, and authentication headers on both the sender and the Collector.
 
-## Cấu hình OpenTelemetry Collector nhận cả metrics và traces
+## Configuring the OpenTelemetry Collector to Receive Both Metrics and Traces
 
-Collector có thể mở cả OTLP/gRPC và OTLP/HTTP:
+The Collector can expose both OTLP/gRPC and OTLP/HTTP:
 
 ~~~yaml
 receivers:
@@ -274,33 +274,33 @@ service:
       exporters: [debug]
 ~~~
 
-Ví dụ dùng debug exporter để minh họa dữ liệu Collector nhận được. Trong môi trường production, thay bằng exporter phù hợp với backend metrics và backend traces đang triển khai.
+The example uses the debug exporter to illustrate data received by the Collector. In production, replace with exporters suited to your deployed metrics backend and traces backend.
 
-Collector có một receiver OTLP nhưng định nghĩa hai pipeline độc lập:
+The Collector has a single OTLP receiver yet defines two independent pipelines:
 
-- Pipeline metrics xử lý metric data.
-- Pipeline traces xử lý span data.
+- The metrics pipeline processes metric data.
+- The traces pipeline processes span data.
 
-Có thể dùng chung receiver và một số processor, nhưng mỗi pipeline vẫn phải khai báo exporter đích tương ứng. Việc Collector nhận được metrics không chứng minh pipeline traces đã được cấu hình; tương tự, trace đi qua Collector không chứng minh metrics exporter đang gửi dữ liệu.
+Receivers and some processors can be shared, but each pipeline must still declare its respective target exporters. The Collector receiving metrics does not prove the traces pipeline is configured; likewise, traces flowing through the Collector do not prove the metrics exporter is sending data.
 
-Nếu backend metrics và traces khác nhau, cấu hình exporter ở từng pipeline theo backend đích. Cũng cần kiểm tra Collector có bật đúng receiver protocol, port và network interface.
+If the metrics and traces backends differ, configure each pipeline's exporter for its target backend. Also verify the Collector has enabled the right receiver protocols, ports, and network interfaces.
 
-## Resource attributes và metric tags không giống nhau
+## Resource Attributes and Metric Tags Are Not the Same
 
-### Resource attributes mô tả nguồn phát
+### Resource Attributes Describe the Source
 
-Resource attributes định danh thực thể phát ra telemetry, ví dụ:
+Resource attributes identify the entity emitting telemetry, for example:
 
-- service.name: tên dịch vụ.
-- service.namespace: namespace của dịch vụ.
-- service.instance.id: định danh instance.
-- deployment.environment.name: môi trường triển khai.
+- service.name: service name.
+- service.namespace: service namespace.
+- service.instance.id: instance identifier.
+- deployment.environment.name: deployment environment.
 
-Các thuộc tính này gắn với resource trong OTLP và có thể áp dụng cho nhiều metric hoặc span được phát từ cùng resource.
+These attributes attach to the resource in OTLP and apply across metrics or spans emitted from that same resource.
 
-### Meter tags mô tả chiều đo
+### Meter Tags Describe Measurement Dimensions
 
-Tag của Micrometer trở thành thuộc tính gắn với meter hoặc data point. Ví dụ:
+Micrometer tags become attributes attached to a meter or data point. Example:
 
 ~~~java
 Counter.builder("checkout.orders.completed")
@@ -309,150 +309,150 @@ Counter.builder("checkout.orders.completed")
     .register(registry);
 ~~~
 
-payment_method và outcome mô tả chiều phân loại của số đơn hàng. Chúng không thay thế service.name hay service.instance.id.
+payment_method and outcome describe classification dimensions of order counts. They do not replace service.name or service.instance.id.
 
-Không đưa trace_id, span_id, request ID hoặc user ID vào metric tag. Các giá trị này thường có cardinality rất cao. Nếu cần liên kết một metric với trace, hãy dùng cơ chế exemplar khi registry/backend hỗ trợ và được cấu hình, hoặc dùng correlation ID trong log/trace context.
+Do not put trace_id, span_id, request ID, or user ID into metric tags. Those values usually have very high cardinality. If you need to link a metric to a trace, use exemplars when supported and configured by the registry/backend, or use correlation IDs in log/trace context.
 
-### Cấu hình resource cho metrics không tự cấu hình resource cho traces
+### Configuring Resource for Metrics Does Not Automatically Configure Resource for Traces
 
-Metrics registry và OpenTelemetry SDK trace exporter có thể có cấu hình resource riêng. Đặt service.name trong resource attributes của metrics không đảm bảo span exporter cũng nhận cùng giá trị. Hãy cấu hình resource identity nhất quán ở cả hai pipeline hoặc dùng cơ chế auto-configuration chung của framework nếu phiên bản hỗ trợ.
+The metrics registry and the OpenTelemetry SDK trace exporter can have separate resource configurations. Setting service.name in metrics resource attributes does not guarantee the span exporter receives the same value. Configure resource identity consistently across both pipelines or use the framework's shared auto-configuration if supported by your version.
 
-Nếu metrics hiển thị service là checkout-service nhưng traces hiển thị service khác hoặc không có service.name, truy vấn tương quan và điều hướng trong backend sẽ khó sử dụng.
+If metrics show the service as checkout-service while traces show a different service or omit service.name, correlation queries and navigation in the backend will be hard to use.
 
-## Temporality của metrics và batch của traces
+## Metrics Temporality vs. Trace Batching
 
-### Metrics: step và aggregation temporality
+### Metrics: Step and Aggregation Temporality
 
-OTLP metrics có thể biểu diễn dữ liệu theo cumulative hoặc delta aggregation temporality. Cumulative mang giá trị tích lũy từ điểm bắt đầu của chuỗi; delta mang phần thay đổi trong một khoảng thu thập.
+OTLP metrics can represent data with cumulative or delta aggregation temporality. Cumulative carries the accumulated value from the series start; delta carries the change within a collection interval.
 
-Micrometer OTLP registry có cấu hình liên quan đến aggregation temporality và chu kỳ step. Giá trị mặc định phụ thuộc phiên bản và cấu hình registry. Hãy kiểm tra OtlpConfig hoặc property tương ứng của phiên bản đang sử dụng và xác nhận Collector/backend hiểu temporality đó.
+Micrometer's OTLP registry has configuration for aggregation temporality and step interval. Default values depend on registry version and configuration. Check OtlpConfig or the corresponding properties for your version and confirm the Collector/backend understands that temporality.
 
-Không giả định mọi backend OTLP đều xử lý delta và cumulative giống nhau. Nếu pipeline chuyển đổi temporality, cần xác minh quy tắc reset, start timestamp và cách backend tạo rate hoặc tổng hợp.
+Do not assume every OTLP backend handles delta and cumulative identically. If a pipeline converts temporality, verify reset rules, start timestamps, and how the backend computes rates or aggregations.
 
-### Traces: batch và sampling
+### Traces: Batching and Sampling
 
-Trace exporter không dùng step để tích lũy count/sum. Span được tạo trong lúc thao tác chạy, sau đó hoàn tất và được chuyển tới exporter. Batch span processor gom nhiều span trước khi gửi để giảm overhead.
+The trace exporter does not use step to accumulate count/sum. Spans are created while an operation runs, then ended and handed to the exporter. The batch span processor groups multiple spans before sending to reduce overhead.
 
-Các cấu hình tracing thường liên quan đến:
+Tracing configurations commonly involve:
 
-- Sampling probability hoặc sampler policy.
+- Sampling probability or sampler policy.
 - Batch schedule delay.
-- Kích thước batch tối đa.
+- Maximum batch size.
 - Queue capacity.
-- Export timeout và retry behavior.
-- Resource attributes và propagation format.
+- Export timeout and retry behavior.
+- Resource attributes and propagation format.
 
-Không dùng step của metrics registry để điều khiển thời điểm gửi span. Không dùng sampling probability của traces để giải thích vì sao Counter hoặc Timer bị thiếu dữ liệu.
+Do not use the metrics registry's step to control when spans are sent. Do not use trace sampling probability to explain why a Counter or Timer is missing data.
 
-### Metrics không bị sampling trace loại bỏ
+### Metrics Are Not Dropped by Trace Sampling
 
-Metrics thường là phép đo tổng hợp và được xuất theo chu kỳ registry. Sampling trace có thể chỉ giữ lại một phần request để giảm chi phí lưu trace, nhưng điều đó không có nghĩa chỉ những request được lấy trace mới được tính vào Counter hoặc Timer.
+Metrics are typically aggregate measurements exported on the registry's schedule. Trace sampling may retain only a subset of requests to cut trace storage costs, yet that does not mean only traced requests are counted in a Counter or Timer.
 
-Nếu instrumentation dùng chung Observation để tạo cả metric và span, handler metrics và handler tracing vẫn có cấu hình xử lý riêng. Cần phân biệt sampling của tracing với cách meter ghi nhận và export dữ liệu.
+When shared Observation instrumentation creates both metrics and spans, the metrics handler and tracing handler still have separate processing configurations. Distinguish tracing sampling from how meters record and export data.
 
-## Kết hợp metrics và traces để điều tra sự cố
+## Combining Metrics and Traces to Investigate Incidents
 
-Metrics cho biết vấn đề đang xảy ra ở phạm vi dịch vụ hoặc nhóm request. Traces giúp đi sâu vào một lần thực thi cụ thể.
+Metrics show that an issue is occurring at the service or request-group level. Traces let you drill into a specific execution.
 
-Một quy trình điều tra thường có dạng:
+An investigation workflow typically follows:
 
-1. Dashboard metrics phát hiện p95 latency hoặc error rate tăng.
-2. Chọn service, operation, region hoặc outcome có bất thường.
-3. Dùng trace backend để tìm các trace tương ứng với khoảng thời gian và service đó.
-4. Mở trace chậm để xác định span tiêu tốn thời gian hoặc phát sinh lỗi.
-5. Đối chiếu với log có trace ID/span ID nếu cần chi tiết sự kiện.
-6. Sau khi xử lý, theo dõi metrics để xác nhận xu hướng đã trở lại bình thường.
+1. Metrics dashboards detect elevated p95 latency or error rate.
+2. Narrow down the anomalous service, operation, region, or outcome.
+3. Use the trace backend to find traces matching that time window and service.
+4. Open a slow trace to pinpoint the span consuming time or raising an error.
+5. Cross-reference logs carrying the trace ID/span ID if event details are needed.
+6. After remediation, monitor metrics to confirm the trend returns to normal.
 
-Không nên biến trace ID thành metric tag để tạo liên kết. Cách đó có thể tạo một time series cho mỗi trace. Dùng exemplar hoặc khả năng liên kết metrics-traces của backend khi có hỗ trợ; nếu không, dùng log và trace context.
+Do not turn trace IDs into metric tags to create links. Doing so can create a time series per trace. Use exemplars or the backend's metrics-traces linking features when supported; otherwise, rely on logs and trace context.
 
-Cũng cần lưu ý metrics và traces có thể đến backend ở thời điểm khác nhau. Metrics export theo step, traces export theo batch và sampling. Khi điều tra một cửa sổ thời gian ngắn, độ trễ export và retention của từng backend có thể khiến dữ liệu xuất hiện không đồng thời.
+Note also that metrics and traces may arrive at the backend at different times. Metrics export per step; traces export via batching and sampling. When investigating a narrow time window, export latency and retention differences between backends can cause data not to appear simultaneously.
 
-## Kiểm thử riêng hai cấu hình
+## Testing the Two Configurations Separately
 
-### Kiểm thử metrics registry
+### Testing the Metrics Registry
 
-Có thể kiểm tra MeterRegistry và endpoint metrics:
+You can test MeterRegistry and the metrics endpoint:
 
-- Meter được đăng ký với đúng tên, unit và tag.
-- Counter tăng đúng sau sự kiện.
-- Timer ghi nhận count và total time.
-- OTLP registry gửi request đến endpoint /v1/metrics.
-- Resource attributes và metric attributes xuất đúng.
-- Temporality, step và histogram được backend nhận như dự kiến.
-- Lỗi kết nối metrics được ghi log hoặc quan sát qua health/diagnostic phù hợp.
+- Meters are registered with the right name, unit, and tags.
+- Counters increment properly after events.
+- Timers record count and total time.
+- OTLP registry sends requests to /v1/metrics.
+- Resource attributes and metric attributes are exported properly.
+- Temporality, step, and histograms are received by the backend as expected.
+- Metrics connection errors are logged or observed through suitable health/diagnostic signals.
 
-Dùng registry hoặc HTTP sender giả lập trong test để kiểm tra payload nếu cần. Không chỉ xác nhận ứng dụng khởi động thành công; registry có thể chưa gửi được dữ liệu nếu endpoint hoặc transport sai.
+Use a test registry or mock HTTP sender in tests to inspect payloads if needed. Do not verify only that the application starts up; the registry may still fail to send data if the endpoint or transport is wrong.
 
-### Kiểm thử trace exporter
+### Testing the Trace Exporter
 
-Trace pipeline cần các kiểm thử khác:
+The trace pipeline requires different tests:
 
-- Instrumentation tạo span với tên và thuộc tính đúng.
-- Parent-child relationship và context propagation được giữ qua các lời gọi.
-- Span được kết thúc cả khi có exception.
-- Sampler giữ hoặc loại span theo policy.
-- Batch processor gửi span đến endpoint /v1/traces.
-- Resource attributes và status của span được backend nhận.
-- Queue, timeout và exporter failure được xử lý theo cấu hình.
+- Instrumentation creates spans with the right names and attributes.
+- Parent-child relationships and context propagation are preserved across calls.
+- Spans are ended even when exceptions occur.
+- The sampler keeps or drops spans according to policy.
+- The batch processor sends spans to /v1/traces.
+- Span resource attributes and statuses are received by the backend.
+- Queues, timeouts, and exporter failures are handled as configured.
 
-Một test xác nhận Counter xuất hiện ở metrics endpoint không chứng minh trace exporter hoạt động. Một test thấy span trong Collector cũng không chứng minh OTLP metrics registry đang gửi dữ liệu.
+A test verifying a Counter appears at the metrics endpoint does not prove the trace exporter works. A test seeing spans in the Collector does not prove the OTLP metrics registry is sending data.
 
-### Kiểm tra Collector và backend
+### Checking the Collector and Backend
 
-Ở tầng tích hợp, kiểm tra cả hai pipeline:
+At the integration layer, verify both pipelines:
 
-| Kiểm tra | Metrics | Traces |
+| Check | Metrics | Traces |
 |---|---|---|
-| Receiver nhận đúng signal | Có metric data point | Có span |
+| Receiver gets right signal | Metric data points present | Spans present |
 | Resource identity | service.name, instance, environment | service.name, instance, environment |
-| Thuộc tính | Meter tags/data point attributes | Span attributes |
-| Định tuyến | Pipeline metrics | Pipeline traces |
-| Exporter đích | Backend metrics | Backend traces |
-| Lỗi gửi | Registry/metric exporter | Span exporter/batch processor |
+| Attributes | Meter tags/data point attributes | Span attributes |
+| Routing | Metrics pipeline | Traces pipeline |
+| Target exporter | Metrics backend | Traces backend |
+| Send errors | Registry/metric exporter | Span exporter/batch processor |
 
-Nên có một kiểm thử end-to-end gửi ít nhất một metric và một span qua Collector, sau đó xác nhận chúng đến đúng backend hoặc exporter thử nghiệm.
+Have an end-to-end test that sends at least one metric and one span through the Collector, then verifies they reach their respective backends or test exporters.
 
-## Những sai lầm thường gặp
+## Common Mistakes
 
-**Chỉ thêm micrometer-registry-otlp và kỳ vọng có trace.** Dependency này phục vụ metrics. Trace cần Micrometer Tracing/OpenTelemetry và trace exporter tương ứng.
+**Adding only micrometer-registry-otlp and expecting traces.** That dependency is for metrics. Traces require Micrometer Tracing/OpenTelemetry and the corresponding trace exporter.
 
-**Chỉ cấu hình trace endpoint và kỳ vọng Counter được gửi.** Trace exporter không thay thế MeterRegistry. Cần cấu hình OTLP metrics registry riêng.
+**Configuring only the trace endpoint and expecting Counters to be sent.** A trace exporter does not replace MeterRegistry. Configure the OTLP metrics registry separately.
 
-**Dùng chung endpoint /v1/metrics và /v1/traces.** Hai signal có payload và đường dẫn riêng. Cấu hình sai path sẽ khiến Collector từ chối request hoặc không nhận được dữ liệu mong muốn.
+**Sharing /v1/metrics and /v1/traces endpoints.** The two signals have separate payloads and paths. Configuring the wrong path causes the Collector to reject requests or miss expected data.
 
-**Nhầm OTLP/HTTP với OTLP/gRPC.** Cổng, transport và cách cấu hình endpoint khác nhau. Phải thống nhất giữa exporter và Collector.
+**Confusing OTLP/HTTP with OTLP/gRPC.** Ports, transports, and endpoint configuration differ. Align the exporter and Collector.
 
-**Dùng step metrics để cấu hình batch span.** Step thuộc metric registry; batch delay và queue thuộc trace processor.
+**Using metrics step to configure span batching.** Step belongs to the metrics registry; batch delay and queue belong to the trace processor.
 
-**Nghĩ trace sampling làm giảm Counter.** Sampling điều khiển span được giữ lại. Metrics được ghi nhận theo instrumentation và registry riêng.
+**Thinking trace sampling reduces Counter values.** Sampling controls which spans are retained. Metrics are recorded separately by instrumentation and the registry.
 
-**Cho rằng resource attributes của metrics tự áp dụng cho traces.** Hai pipeline có thể có resource configuration riêng. Kiểm tra service.name ở cả hai signal.
+**Assuming metrics resource attributes automatically apply to traces.** The two pipelines may have separate resource configurations. Verify service.name on both signals.
 
-**Đưa trace ID vào metric tag.** Cardinality tăng rất lớn. Dùng exemplar hoặc log/trace correlation.
+**Putting trace IDs in metric tags.** Cardinality explodes. Use exemplars or log/trace correlation.
 
-**Cho rằng Collector có một pipeline chung cho mọi signal.** Receiver có thể dùng chung, nhưng pipeline metrics và traces cần processor/exporter được cấu hình theo từng loại dữ liệu.
+**Assuming the Collector has one shared pipeline for all signals.** Receivers can be shared, but metrics and traces pipelines need processors/exporters configured per data type.
 
-**Chỉ kiểm tra một signal.** Metrics và traces có dependency, endpoint, lifecycle và lỗi export riêng. Kiểm thử độc lập và end-to-end cả hai.
+**Testing only one signal.** Metrics and traces have separate dependencies, endpoints, lifecycles, and export errors. Test both independently and end-to-end.
 
-## Checklist triển khai OTLP metrics và traces
+## Implementation Checklist for OTLP Metrics and Traces
 
-Trước khi triển khai, hãy xác minh:
+Before deploying, verify:
 
-1. Ứng dụng có dependency micrometer-registry-otlp nếu cần xuất metrics không?
-2. Ứng dụng có bridge Micrometer Tracing/OpenTelemetry và OTLP trace exporter nếu cần xuất traces không?
-3. Metrics endpoint có đúng /v1/metrics và trace endpoint có đúng /v1/traces không?
-4. Exporter và Collector có cùng transport HTTP hoặc gRPC không?
-5. Collector đã mở receiver và pipeline riêng cho metrics và traces chưa?
-6. Resource attributes, đặc biệt service.name, có nhất quán ở cả hai signal không?
-7. Metric tags có cardinality thấp và không chứa trace ID không?
-8. Step và temporality của metrics có phù hợp với backend không?
-9. Sampling, batch, queue và timeout của traces có phù hợp với tải không?
-10. Có phân biệt metric export interval với trace batch schedule không?
-11. Kiểm thử có xác nhận metrics và traces riêng biệt không?
-12. Kiểm thử end-to-end có xác nhận cả hai signal đi qua Collector đến đúng backend không?
+1. Does the application have the micrometer-registry-otlp dependency if metrics export is needed?
+2. Does the application have the Micrometer Tracing/OpenTelemetry bridge and OTLP trace exporter if trace export is needed?
+3. Does the metrics endpoint use /v1/metrics and the trace endpoint use /v1/traces?
+4. Do the exporter and Collector share the same HTTP or gRPC transport?
+5. Has the Collector enabled receivers and separate pipelines for metrics and traces?
+6. Are resource attributes, especially service.name, consistent across both signals?
+7. Are metric tags low-cardinality and free of trace IDs?
+8. Are metrics step and temporality compatible with the backend?
+9. Are trace sampling, batching, queues, and timeouts suited to load?
+10. Is metric export interval distinguished from trace batch schedule?
+11. Do tests verify metrics and traces separately?
+12. Do end-to-end tests verify both signals flow through the Collector to the right backends?
 
-## Kết luận
+## Conclusion
 
-OTLP là giao thức vận chuyển chung cho nhiều loại telemetry, nhưng metrics và traces vẫn là hai pipeline riêng. Micrometer OTLP registry xuất meter data từ MeterRegistry đến endpoint metrics; trace exporter gửi span do Micrometer Tracing/OpenTelemetry tạo đến endpoint traces.
+OTLP is a shared transport protocol for multiple telemetry types, yet metrics and traces remain two distinct pipelines. Micrometer's OTLP registry exports meter data from MeterRegistry to the metrics endpoint; the trace exporter sends spans created by Micrometer Tracing/OpenTelemetry to the traces endpoint.
 
-Hãy cấu hình riêng dependency, endpoint, transport và lifecycle cho từng signal. Metrics cần quan tâm đến step, aggregation temporality, meter tags và histogram; traces cần quan tâm đến sampling, span context, batch processor và queue. Collector có thể nhận cả hai nhưng phải định tuyến qua pipeline metrics và traces phù hợp. Kiểm thử độc lập rồi kiểm thử end-to-end cả hai tín hiệu sẽ giúp xác nhận hệ thống quan sát hoạt động đầy đủ.
+Configure dependencies, endpoints, transport, and lifecycle separately for each signal. Metrics require attention to step, aggregation temporality, meter tags, and histograms; traces require attention to sampling, span context, batch processors, and queues. The Collector can receive both, but must route them through the appropriate metrics and traces pipelines. Testing both signals independently and then end-to-end ensures the observability system works completely.

@@ -1,103 +1,103 @@
-# Chọn nhóm lỗi ổn định và gắn hướng dẫn diễn giải số liệu
+# Choosing Stable Error Groups and Attaching Metric Interpretation Guidance
 
-Metrics nghiệp vụ chỉ có giá trị khi người đọc hiểu chính xác sự kiện nào được đếm, điều kiện nào được xem là thành công, và mỗi nhóm lỗi có ý nghĩa gì. Nếu một counter tăng vì mọi exception đều được gắn vào cùng một tag động, dashboard sẽ nhanh chóng có quá nhiều series nhưng vẫn không trả lời được lỗi nào cần xử lý trước. Nếu tag lưu nguyên thông điệp exception, mỗi request có thể tạo một giá trị mới và làm cardinality tăng không giới hạn.
+Business metrics are valuable only when readers understand precisely which event is counted, what counts as success, and what each error group means. If a counter increments because every exception gets attached to a dynamic tag, dashboards will quickly accumulate too many series while still failing to show which error needs attention first. If a tag stores raw exception messages, every request can produce a new value and cause unbounded cardinality growth.
 
-Cách thiết kế tốt là phân loại lỗi ở ranh giới nghiệp vụ thành một tập nhóm ổn định, có định nghĩa và hành động diễn giải rõ ràng. Micrometer cho phép mô tả meter bằng description và base unit; tag thể hiện các chiều phân tích có miền giá trị hữu hạn. Phần giải thích chi tiết hơn nên nằm trong tài liệu metric contract, dashboard description hoặc runbook có phiên bản, thay vì biến tag thành nơi chứa thông điệp lỗi.
+Good design classifies errors at the business boundary into a stable set of groups with clear definitions and interpretation actions. Micrometer allows describing meters with descriptions and base units; tags express analysis dimensions with bounded value domains. More detailed explanations belong in a metric contract document, dashboard descriptions, or versioned runbooks, rather than turning tags into a dumping ground for error messages.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xây dựng taxonomy lỗi nghiệp vụ và kỹ thuật với tập giá trị ổn định.
-- Phân biệt business rejection với lỗi kỹ thuật của hệ thống.
-- Ánh xạ exception và mã lỗi bên ngoài thành nhóm lỗi có cardinality thấp.
-- Chọn tag phù hợp cho outcome và error type.
-- Gắn ý nghĩa, đơn vị, ranh giới đếm và cách diễn giải bằng meter description.
-- Viết truy vấn tỷ lệ lỗi có mẫu số rõ ràng.
-- Giữ chi tiết chẩn đoán trong log/trace và liên kết dashboard với runbook.
-- Kiểm thử taxonomy, meter ID và nội dung mô tả.
+- Build a business and technical error taxonomy with a stable set of values.
+- Distinguish business rejections from technical system failures.
+- Map exceptions and external error codes into low-cardinality error groups.
+- Choose appropriate tags for outcome and error type.
+- Attach meaning, units, counting boundaries, and interpretation guidance using meter descriptions.
+- Write error rate queries with clear denominators.
+- Keep diagnostic details in logs/traces and link dashboards to runbooks.
+- Test the taxonomy, meter IDs, and description contents.
 
-## Vì sao phải phân nhóm lỗi trước khi ghi metrics?
+## Why group errors before recording metrics?
 
-Một ứng dụng có thể gặp nhiều exception khác nhau, nhưng không phải mỗi exception class đều cần trở thành một chuỗi metrics riêng. Ngược lại, nhiều exception class có thể biểu diễn cùng một nguyên nhân vận hành. Ví dụ, socket timeout, read timeout và timeout do HTTP client có thể cùng được phân loại thành `dependency_timeout` nếu hành động xử lý giống nhau.
+An application can throw many different exceptions, but not every exception class needs its own metric series. Conversely, multiple exception classes can represent the same operational cause. For example, socket timeout, read timeout, and HTTP client timeout can all be classified as `dependency_timeout` if the remediation action is the same.
 
-Phân nhóm lỗi giúp trả lời những câu hỏi vận hành có ý nghĩa:
+Grouping errors helps answer meaningful operational questions:
 
-- Lỗi đến từ đầu vào không hợp lệ, quy tắc nghiệp vụ hay dependency?
-- Nhóm lỗi nào đang tăng nhanh?
-- Nhóm lỗi nào ảnh hưởng đến tỷ lệ thành công của một thao tác?
-- Lỗi có cần retry, kiểm tra quota, xem lại hợp đồng API hay chuyển cho nhóm trực hệ thống?
-- Một đợt tăng lỗi có liên quan đến deploy hoặc thay đổi dependency không?
+- Did errors come from invalid input, business rules, or dependencies?
+- Which error group is rising fastest?
+- Which error group is affecting an operation's success rate?
+- Does the error call for retries, checking quotas, reviewing an API contract, or escalating to the infrastructure team?
+- Did an error spike correlate with a deployment or dependency change?
 
-Nếu chỉ ghi `exception=java.net.SocketTimeoutException` hoặc `message=Read timed out after 3021ms for request ...`, số liệu có thể bị chia nhỏ theo class wrapper, nội dung message, URL, ID và các giá trị ngẫu nhiên. Người vận hành phải tự gom các chuỗi đó lại mỗi lần truy vấn.
+If you only record `exception=java.net.SocketTimeoutException` or `message=Read timed out after 3021ms for request ...`, metrics get fragmented by wrapper classes, message text, URLs, IDs, and random values. Operators end up manually grouping those strings on every query.
 
-## Phân biệt outcome nghiệp vụ và error type
+## Distinguish business outcome from error type
 
-Không phải mọi kết quả không thành công đều là lỗi kỹ thuật. Một giao dịch thanh toán bị từ chối vì không đủ số dư có thể là quyết định nghiệp vụ hợp lệ. Một request bị từ chối do dữ liệu đầu vào không đáp ứng quy tắc cũng có thể là kết quả mong đợi của domain.
+Not every non-successful result is a technical error. A payment declined for insufficient funds can be a valid business decision. A request rejected because input fails domain rules can also be an expected domain result.
 
-Nên tách ít nhất hai khái niệm:
+Separate at least two concepts:
 
-- `outcome` mô tả kết quả của thao tác: `approved`, `declined` hoặc `failed`.
-- `error.type` mô tả lớp lỗi khiến thao tác thất bại về mặt kỹ thuật hoặc vận hành, chẳng hạn `dependency_timeout` hay `dependency_unavailable`.
+- `outcome` describes the result of the operation: `approved`, `declined`, or `failed`.
+- `error.type` describes the failure class that caused a technical or operational failure, such as `dependency_timeout` or `dependency_unavailable`.
 
-Với thao tác hoàn tất thành công, không gắn `error.type`. Với quyết định nghiệp vụ bị từ chối, ghi `outcome=declined` và một lý do nghiệp vụ có miền giá trị hữu hạn nếu cần phân tích. Chỉ dùng `error.type` khi thao tác kết thúc bằng lỗi theo định nghĩa metric contract.
+For operations that finish successfully, do not attach `error.type`. For rejected business decisions, record `outcome=declined` and a bounded business reason if breakdown is needed. Attach `error.type` only when the operation ends in failure according to the metric contract.
 
-OpenTelemetry semantic conventions cũng yêu cầu `error.type` có giá trị dự đoán được, cardinality thấp và được tài liệu hóa. Nếu một domain có mã lỗi riêng, hãy giữ mã đó ở thuộc tính domain-specific; `error.type` mô tả lớp lỗi ở mức tổng quát. Cách tách này giúp metric có thể liên kết với span/log mà không buộc mọi mã nghiệp vụ trở thành một taxonomy kỹ thuật.
+OpenTelemetry semantic conventions also require `error.type` values to be predictable, low-cardinality, and documented. If a domain has its own error codes, keep them in domain-specific attributes; `error.type` describes the failure class at a general level. This separation lets metrics align with spans and logs without forcing every business code into a technical taxonomy.
 
-| Kết quả | Ví dụ | outcome | error.type |
+| Result | Example | outcome | error.type |
 |---|---|---|---|
-| Thành công | Payment gateway chấp thuận | approved | Không gắn |
-| Từ chối nghiệp vụ | Không đủ số dư, thẻ hết hạn | declined | Không gắn nếu đây là quyết định nghiệp vụ bình thường |
-| Lỗi dependency | Gateway timeout hoặc không kết nối được | failed | dependency_timeout / dependency_unavailable |
-| Lỗi nội bộ | Lỗi bất ngờ trong xử lý | failed | internal_error |
+| Success | Payment gateway approves | approved | Omitted |
+| Business rejection | Insufficient balance, expired card | declined | Omitted if this is a normal business decision |
+| Dependency error | Gateway timeout or unreachable | failed | dependency_timeout / dependency_unavailable |
+| Internal error | Unexpected processing error | failed | internal_error |
 
-Nếu hệ thống coi một business rejection là thất bại theo KPI, vẫn có thể tính tỷ lệ decline riêng. Hãy đặt tên truy vấn và dashboard rõ ràng để không trộn tỷ lệ decline với tỷ lệ lỗi kỹ thuật.
+If the system treats a business rejection as a failure for KPI purposes, you can still compute a separate decline rate. Name queries and dashboards clearly so decline rates are not mixed with technical error rates.
 
-## Thiết kế taxonomy lỗi ổn định
+## Design a stable error taxonomy
 
-Một taxonomy nên có số lượng nhóm vừa đủ để mỗi nhóm dẫn đến cách diễn giải hoặc hành động khác nhau. Nếu hai nhóm luôn được xử lý giống nhau, có thể chúng đang bị chia quá nhỏ. Nếu một nhóm chứa các nguyên nhân có cách khắc phục rất khác nhau, cần tách nhóm.
+A taxonomy should have enough groups that each group leads to a distinct interpretation or action. If two groups are always handled identically, they may be split too finely. If one group mixes causes with very different remediations, split the group.
 
-Ví dụ cho luồng thanh toán:
+Example for a payment flow:
 
-| error.type | Định nghĩa | Cách diễn giải và hướng xử lý |
+| error.type | Definition | Interpretation and action |
 |---|---|---|
-| dependency_timeout | Dependency không phản hồi trong timeout đã cấu hình | Kiểm tra latency, timeout, retry và tình trạng dependency |
-| dependency_unavailable | Không thể kết nối hoặc dependency báo không sẵn sàng | Kiểm tra health, network, circuit breaker và sự cố phía nhà cung cấp |
-| invalid_upstream_response | Response không đúng schema hoặc không thể giải mã | Kiểm tra contract, phiên bản API và payload mẫu trong trace/log |
-| rate_limited | Request bị giới hạn bởi quota hoặc rate limit | Kiểm tra quota, tốc độ gửi và chính sách backoff |
-| internal_error | Lỗi nội bộ đã được nhận diện và phân loại trong code ứng dụng | Tra log/trace theo correlation ID và kiểm tra deploy gần nhất |
-| unknown | Lỗi chưa được classifier nhận diện hoặc chưa có mapping | Điều tra, bổ sung mapping có kiểm soát; theo dõi tỷ lệ unknown |
+| dependency_timeout | Dependency did not respond within configured timeout | Check latency, timeouts, retries, and dependency health |
+| dependency_unavailable | Cannot connect or dependency reports unavailable | Check network, health, circuit breakers, and provider incidents |
+| invalid_upstream_response | Response violates schema or cannot be decoded | Check contract, API version, and sample payloads in traces/logs |
+| rate_limited | Request throttled by quota or rate limit | Check quotas, sending rate, and backoff policies |
+| internal_error | Internal error identified and classified in application code | Inspect logs/traces by correlation ID and check recent deployments |
+| unknown | Error not yet recognized by classifier or unmapped | Investigate, add controlled mapping; monitor unknown share |
 
-Lý do nghiệp vụ nên có taxonomy riêng:
+Business reasons should have their own taxonomy:
 
-| payment.decline.reason | Ý nghĩa |
+| payment.decline.reason | Meaning |
 |---|---|
-| insufficient_funds | Không đủ số dư hoặc hạn mức |
-| card_expired | Thẻ đã hết hạn |
-| risk_rejected | Quy tắc chống gian lận từ chối |
-| issuer_declined | Tổ chức phát hành từ chối |
-| other | Lý do không thuộc nhóm đã công bố |
+| insufficient_funds | Insufficient balance or credit limit |
+| card_expired | Card has expired |
+| risk_rejected | Rejected by anti-fraud rules |
+| issuer_declined | Declined by issuing institution |
+| other | Reason outside published categories |
 
-Các giá trị này là ví dụ. Hãy dùng mã domain đã được thống nhất trong hợp đồng nghiệp vụ. Không dùng nguyên văn message từ provider làm giá trị tag.
+These values are examples. Use domain codes agreed upon in the business contract. Do not use verbatim provider messages as tag values.
 
-### Tiêu chí cho một nhóm lỗi tốt
+### Criteria for a good error group
 
-Một nhóm lỗi nên:
+An error group should:
 
-1. Có tên ổn định qua các lần deploy.
-2. Có định nghĩa đủ rõ để hai nhóm phát triển phân loại giống nhau.
-3. Có tập giá trị hữu hạn và được kiểm soát trong code.
-4. Có ý nghĩa vận hành riêng, chẳng hạn retry, kiểm tra dependency hoặc điều tra logic nội bộ.
-5. Không chứa dữ liệu theo request, người dùng, giao dịch hoặc thời điểm.
-6. Có thể được giải thích bằng tài liệu và được kiểm thử bằng các trường hợp đại diện.
+1. Have a stable name across deployments.
+2. Have a clear enough definition that two development teams classify the same way.
+3. Have a bounded value set controlled in code.
+4. Carry distinct operational meaning, such as retry, check dependency, or investigate internal logic.
+5. Contain no per-request, user, transaction, or timestamp data.
+6. Be documentable and testable with representative cases.
 
-Không đổi tên nhóm chỉ vì đổi tên exception class. Nếu thay đổi taxonomy, cần xem đó là thay đổi metric contract và cập nhật dashboard, alert, tài liệu cùng lúc.
+Do not rename a group just because an exception class was renamed. If you change the taxonomy, treat it as a metric contract change and update dashboards, alerts, and docs together.
 
-## Ánh xạ exception sang nhóm lỗi
+## Map exceptions to error groups
 
-Nên thực hiện việc phân loại tại ranh giới nơi ứng dụng hiểu ngữ nghĩa của lỗi: application service, adapter của dependency hoặc lớp chuyển exception thành kết quả domain. Không nên để mỗi controller tự đặt tên tag theo cách riêng.
+Classification should occur at the boundary where the application understands the semantics of the error: application services, dependency adapters, or layers translating exceptions into domain results. Do not let each controller invent its own tag names.
 
-Ví dụ enum:
+Example enum:
 
 ~~~java
 public enum FailureGroup {
@@ -120,7 +120,7 @@ public enum FailureGroup {
 }
 ~~~
 
-Classifier ánh xạ các exception đã biết về tập giá trị đó:
+A classifier maps known exceptions to that set of values:
 
 ~~~java
 import java.net.ConnectException;
@@ -142,7 +142,7 @@ public final class FailureClassifier {
             return FailureGroup.DEPENDENCY_UNAVAILABLE;
         }
 
-        // Các exception sau là kiểu domain do ứng dụng định nghĩa.
+        // The following exceptions are application-defined domain types.
         if (error instanceof UpstreamPayloadException) {
             return FailureGroup.INVALID_UPSTREAM_RESPONSE;
         }
@@ -160,60 +160,60 @@ public final class FailureClassifier {
 }
 ~~~
 
-Đoạn classifier chỉ là ví dụ; `UpstreamPayloadException`, `RateLimitExceededException` và `InternalApplicationException` là các kiểu exception do ứng dụng định nghĩa. Trong ứng dụng thật, hãy phân biệt exception đầu vào không hợp lệ do client với response không hợp lệ từ upstream. Không ánh xạ một exception tổng quát thành nhóm upstream nếu nó có thể phát sinh ở nhiều ranh giới khác nhau. Ngữ cảnh domain quan trọng hơn tên class đơn lẻ.
+This classifier snippet is only an example; `UpstreamPayloadException`, `RateLimitExceededException`, and `InternalApplicationException` are application-defined exception types. In a real application, distinguish client invalid-input exceptions from invalid upstream responses. Do not map a generic exception to an upstream group if it can originate at many boundaries. Domain context matters more than a single class name.
 
-Có thể unwrap wrapper exception nếu wrapper không mang ý nghĩa phân loại và cause bên trong đã được nhận diện. Chỉ unwrap những wrapper đã biết; không đi sâu tùy tiện đến root cause rồi bỏ qua ý nghĩa của lớp adapter.
+You may unwrap wrapper exceptions if the wrapper adds no classification meaning and the inner cause is recognized. Only unwrap known wrappers; do not walk arbitrarily down to the root cause and ignore the adapter layer's meaning.
 
-### Không dùng exception message làm tag
+### Do not use exception messages as tags
 
-Các giá trị sau không phù hợp cho metrics:
+The following values are unsuitable for metrics:
 
-- Nội dung `exception.getMessage()`.
-- Stack trace hoặc tên file/dòng code.
-- URL đầy đủ có query parameter hoặc ID động.
-- Payment ID, order ID, customer ID, request ID.
-- Payload hoặc response body từ dependency.
-- Nội dung do người dùng nhập.
+- Contents of `exception.getMessage()`.
+- Stack traces or filenames/line numbers.
+- Full URLs with query parameters or dynamic IDs.
+- Payment IDs, order IDs, customer IDs, request IDs.
+- Payloads or response bodies from dependencies.
+- User-supplied input.
 
-Hãy ghi chi tiết đó trong log hoặc trace theo chính sách bảo mật, rồi dùng correlation ID để liên kết. Metrics trả lời xu hướng tổng hợp; log và trace giúp điều tra một lần xảy ra cụ thể.
+Record those details in logs or traces in compliance with security policies, and link them via a correlation ID. Metrics answer aggregate trends; logs and traces help investigate specific occurrences.
 
-## Đặt tên meter và tag có thể diễn giải
+## Name meters and tags for interpretability
 
-Tên meter nên nói rõ đại lượng đang đo. Micrometer khuyến nghị quy ước tên chữ thường, phân tách bằng dấu chấm; registry chuyển tên sang định dạng phù hợp với backend.
+Meter names should clearly state the measured quantity. Micrometer recommends lowercase dot-separated naming; registries convert names into backend-appropriate formats.
 
-Ví dụ:
+Examples:
 
-| Tên meter | Ý nghĩa |
+| Meter name | Meaning |
 |---|---|
-| business.payment.authorization | Thời lượng của thao tác authorization |
-| business.payment.failures | Số thao tác thanh toán kết thúc bằng lỗi kỹ thuật |
-| business.orders.created | Số đơn hàng được tạo thành công |
-| business.payment.declines | Số quyết định từ chối theo nghiệp vụ |
+| business.payment.authorization | Duration of the authorization operation |
+| business.payment.failures | Number of payment operations ending in technical error |
+| business.orders.created | Number of orders successfully created |
+| business.payment.declines | Number of business decline decisions |
 
-Tag nên mô tả các chiều phân tích hữu ích và có miền giá trị hữu hạn:
+Tags should describe useful analysis dimensions with bounded value domains:
 
-| Tag | Ví dụ | Lưu ý |
+| Tag | Examples | Notes |
 |---|---|---|
-| operation | authorize, capture, refund | Tập thao tác đã định nghĩa |
-| outcome | approved, declined, failed | Bao gồm kết quả thành công và không thành công |
-| error.type | dependency_timeout, internal_error | Chỉ gắn khi thao tác kết thúc bằng lỗi |
-| payment.decline.reason | insufficient_funds, card_expired | Chỉ gắn cho business decline |
-| provider | gateway_a, gateway_b | Danh sách nhà cung cấp được cấu hình |
-| channel | web, mobile, partner | Nhóm kênh có miền giá trị hữu hạn |
+| operation | authorize, capture, refund | Defined set of operations |
+| outcome | approved, declined, failed | Covers successful and unsuccessful outcomes |
+| error.type | dependency_timeout, internal_error | Attached only when operation ends in failure |
+| payment.decline.reason | insufficient_funds, card_expired | Attached only for business declines |
+| provider | gateway_a, gateway_b | Configured list of providers |
+| channel | web, mobile, partner | Bounded channel groups |
 
-Không đưa error message vào tên meter. Không tạo một meter name riêng cho từng mã giao dịch hoặc từng exception. Tên meter nên ổn định, còn tag dùng để chia nhỏ theo các chiều đã được duyệt.
+Do not put error messages in meter names. Do not create a separate meter name per transaction code or per exception. Meter names should stay stable, while tags slice by approved dimensions.
 
-## Gắn hướng dẫn diễn giải bằng description và base unit
+## Attach interpretation guidance with description and base unit
 
-Micrometer cho phép đặt description và base unit khi tạo meter bằng builder. Description nên trả lời meter đo điều gì, khi nào tăng, phạm vi sự kiện và những gì bị loại trừ. Base unit giúp người đọc hiểu đơn vị của counter hoặc summary.
+Micrometer lets you set a description and base unit when creating meters via builders. The description should answer what the meter measures, when it increments, event scope, and what is excluded. The base unit clarifies the unit of a counter or summary.
 
-Ví dụ counter đếm lỗi kỹ thuật:
+Example technical error counter:
 
 ~~~java
 Counter failures = Counter.builder("business.payment.failures")
     .description(
-        "Số thao tác authorization kết thúc bằng lỗi kỹ thuật; " +
-        "không bao gồm business decline và thao tác thành công."
+        "Authorization operations ending in technical error; " +
+        "excludes business declines and successful operations."
     )
     .baseUnit("operations")
     .tag("operation", "authorize")
@@ -223,39 +223,39 @@ Counter failures = Counter.builder("business.payment.failures")
 failures.increment();
 ~~~
 
-Một description hữu ích có thể nói rõ:
+A helpful description can specify:
 
-- Đối tượng được đo: thao tác authorization.
-- Đơn vị: số operation.
-- Ranh giới ghi nhận: một lần authorization kết thúc.
-- Phạm vi: lỗi kỹ thuật đã phân loại.
-- Loại trừ: decline hợp lệ và lần retry nội bộ nếu metric đếm logical operation.
+- Measured entity: authorization operation.
+- Unit: operations.
+- Recording boundary: completion of one authorization.
+- Scope: classified technical failures.
+- Exclusions: valid declines and internal retries if the metric counts logical operations.
 
-Description không phải một runbook đầy đủ. Không phải backend nào cũng hiển thị description giống nhau, và description không thay thế tài liệu định nghĩa taxonomy, dashboard explanation hay hướng dẫn xử lý. Hãy đặt mô tả ngắn, bền vững trong meter; lưu hướng dẫn chi tiết ở tài liệu có phiên bản và liên kết tài liệu đó từ dashboard hoặc alert.
+A description is not a full runbook. Not all backends display descriptions the same way, and a description does not replace taxonomy definitions, dashboard explanations, or troubleshooting guides. Put a concise, durable summary in the meter; store detailed instructions in versioned documentation and link to it from dashboards or alerts.
 
-### Viết metric contract
+### Write a metric contract
 
-Một metric contract có thể gồm:
+A metric contract can include:
 
-| Trường | Ví dụ |
+| Field | Example |
 |---|---|
 | Metric | business.payment.authorization |
-| Owner | Nhóm Payment |
-| Đơn vị | Một logical authorization operation |
-| Event boundary | Từ lúc bắt đầu authorization đến kết quả cuối cùng |
+| Owner | Payment team |
+| Unit | One logical authorization operation |
+| Event boundary | From authorization start to final result |
 | outcome | approved, declined, failed |
 | error.type | dependency_timeout, dependency_unavailable, invalid_upstream_response, rate_limited, internal_error, unknown |
-| Exclusions | Không đếm validation bị chặn trước khi gọi gateway |
-| Retry semantics | Một sample cho toàn logical operation; thời gian bao gồm retry |
-| Denominator | Tổng authorization operation hoàn tất trong cửa sổ |
-| Interpretation | Phân biệt decline nghiệp vụ với lỗi kỹ thuật |
-| Runbook | Hướng dẫn kiểm tra gateway, timeout, quota và trace |
+| Exclusions | Does not count validation blocked before calling gateway |
+| Retry semantics | One sample per logical operation; duration includes retries |
+| Denominator | Total authorization operations completed in the window |
+| Interpretation | Distinguish business declines from technical errors |
+| Runbook | Guide for checking gateway, timeouts, quotas, and traces |
 
-Metric contract giúp dashboard, alert và code dùng cùng định nghĩa. Khi thay đổi mẫu số hoặc ranh giới đếm, phải cập nhật contract; nếu không, số liệu trước và sau deploy có thể không còn so sánh được.
+A metric contract keeps dashboards, alerts, and code aligned on the same definitions. When changing denominators or counting boundaries, update the contract; otherwise, pre- and post-deploy metrics may no longer be comparable.
 
-## Ghi nhận outcome và error group bằng Timer
+## Record outcomes and error groups with Timer
 
-Một Timer vừa đo thời lượng vừa cung cấp count. Có thể dùng một timer cho các kết quả approved, declined và failed. Khi thao tác thất bại, gắn error.type đã phân loại; khi thành công hoặc bị từ chối hợp lệ, không gắn error.type.
+A Timer measures both duration and count. You can use a single timer for approved, declined, and failed outcomes. When the operation fails, attach the classified error.type; when it succeeds or is validly declined, omit error.type.
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -300,8 +300,8 @@ public final class PaymentService {
                     "business.payment.authorization"
                 )
                 .description(
-                    "Thời lượng một logical authorization operation " +
-                    "từ lúc bắt đầu đến kết quả cuối cùng; bao gồm retry nội bộ."
+                    "Duration of one logical authorization operation " +
+                    "from start to final outcome; includes internal retries."
                 )
                 .tag("operation", "authorize")
                 .tag("outcome", outcome);
@@ -320,20 +320,20 @@ public final class PaymentService {
 }
 ~~~
 
-Ví dụ giả định gateway trả một kết quả domain cho business decline và ném exception cho lỗi kỹ thuật. Trong hệ thống thật, điều chỉnh theo hợp đồng API của gateway và phân loại rõ lỗi được xử lý so với lỗi được truyền lên caller.
+The example assumes the gateway returns a domain result for business declines and throws an exception for technical errors. In a real system, adapt to the gateway's API contract and clearly distinguish handled errors from errors propagated to the caller.
 
-Nếu cần đo từng lần retry thay vì toàn logical operation, hãy tạo một meter riêng có tên và description thể hiện attempt. Không trộn một sample cho toàn operation với nhiều sample cho từng attempt trong cùng một metric nếu dashboard không phân biệt được hai đơn vị đếm.
+If you need to measure each retry attempt rather than the whole logical operation, create a separate meter whose name and description indicate attempts. Do not mix one sample per whole operation with multiple samples per attempt in the same metric if dashboards cannot distinguish the two counting units.
 
-### Khi nào cần Counter riêng?
+### When is a separate Counter needed?
 
-Timer đã có count cho số lần thao tác được ghi nhận. Nếu chỉ cần tỷ lệ lỗi của các thao tác đã đo bằng Timer, không cần tạo một Counter trùng lặp chỉ để đếm cùng sự kiện. Counter riêng phù hợp khi có một sự kiện nghiệp vụ độc lập không có thời lượng hoặc cần một metric contract riêng.
+Timer already exposes a count of recorded operations. If you only need the error rate of operations already timed by a Timer, do not create a duplicate Counter just to count the same events. A separate Counter is appropriate when there is an independent business event without a duration or when a distinct metric contract is required.
 
-Ví dụ counter cho sự kiện hoàn tất đơn hàng:
+Example counter for order completion event:
 
 ~~~java
 Counter orderCreated = Counter.builder("business.orders.created")
     .description(
-        "Số đơn hàng được tạo thành công sau khi lưu transaction."
+        "Number of orders successfully created after committing the transaction."
     )
     .baseUnit("orders")
     .tag("channel", "web")
@@ -342,11 +342,11 @@ Counter orderCreated = Counter.builder("business.orders.created")
 orderCreated.increment();
 ~~~
 
-Đặt điểm increment sau khi transaction đã đạt trạng thái được định nghĩa là created. Nếu increment trước commit, metric có thể đếm một đơn hàng sau đó bị rollback.
+Place the increment point after the transaction reaches the state defined as created. If incremented before commit, the metric can count an order that later rolls back.
 
-## Dùng MeterFilter làm hàng rào bảo vệ
+## Use MeterFilter as a guardrail
 
-Phân loại tại nguồn vẫn là cách chính. MeterFilter có thể đặt giới hạn cho số giá trị tag hoặc số meter để tránh một lỗi instrumentation làm registry tăng không kiểm soát:
+Classifying at the source remains the primary mechanism. MeterFilter can enforce limits on tag values or meter counts to keep an instrumentation bug from growing the registry uncontrollably:
 
 ~~~java
 import io.micrometer.core.instrument.config.MeterFilter;
@@ -361,15 +361,15 @@ registry.config().meterFilter(
 );
 ~~~
 
-Filter trên từ chối đăng ký meter mới khi số giá trị error.type vượt giới hạn đã đặt cho meter phù hợp. Đây là hàng rào bảo vệ, không phải giải pháp phân loại. Khi vượt giới hạn, meter mới có thể trở thành no-op và dữ liệu bị bỏ; filter không tự động gom mọi lỗi lạ về unknown.
+The filter above denies registering new meters when the number of error.type values exceeds the set limit for the matching meter. This is a guardrail, not a classification solution. Once the limit is exceeded, new meters may become no-op and data is dropped; the filter does not automatically collapse unfamiliar errors into unknown.
 
-Vì vậy, hãy map giá trị không nhận diện về nhóm unknown trước khi tạo meter. Giữ filter như một lớp phòng vệ cuối cùng và theo dõi log hoặc diagnostics khi giới hạn bị chạm.
+Therefore, map unrecognized values to the unknown group before creating meters. Keep the filter as a last line of defense and monitor logs or diagnostics when limits are hit.
 
-Không dùng replaceTagValues để che giấu một taxonomy không được kiểm soát nếu code có thể phân loại chính xác hơn. Việc chuẩn hóa ở ranh giới nghiệp vụ giúp log, trace và metrics dùng chung ý nghĩa.
+Do not use replaceTagValues to hide an uncontrolled taxonomy when code can classify more accurately. Normalizing at the business boundary keeps logs, traces, and metrics sharing the same meaning.
 
-## Truy vấn và diễn giải tỷ lệ lỗi
+## Query and interpret error rates
 
-Giả sử Timer được export thành Prometheus histogram với metric count có tên `business_payment_authorization_seconds_count`. Đếm tốc độ lỗi kỹ thuật theo nhóm:
+Suppose the Timer is exported as a Prometheus histogram with a count metric named `business_payment_authorization_seconds_count`. Count technical error rates by group:
 
 ~~~promql
 sum by (error_type) (
@@ -381,7 +381,7 @@ sum by (error_type) (
 )
 ~~~
 
-Tỷ lệ lỗi kỹ thuật trên tổng authorization operation:
+Technical error rate over total authorization operations:
 
 ~~~promql
 sum(
@@ -397,7 +397,7 @@ sum(
 )
 ~~~
 
-Tỷ lệ business decline:
+Business decline rate:
 
 ~~~promql
 sum(
@@ -413,41 +413,41 @@ sum(
 )
 ~~~
 
-Tên metric và label ở trên là ví dụ theo Prometheus naming convention. Hãy kiểm tra endpoint export thực tế trước khi dùng query. Tag key có dấu chấm như error.type thường được chuẩn hóa thành error_type trong Prometheus.
+Metric and label names above are examples following Prometheus naming conventions. Verify the actual export endpoint before using queries. Dotted tag keys such as error.type are typically normalized to error_type in Prometheus.
 
-Nếu mẫu số không có traffic, tỷ lệ không có ý nghĩa. Không ép mẫu số về 1 chỉ để dashboard hiển thị 0%, vì như vậy no traffic sẽ bị hiểu nhầm là không có lỗi. Hãy hiển thị no data hoặc bổ sung panel traffic riêng.
+If the denominator has no traffic, the ratio is meaningless. Do not force the denominator to 1 just so dashboards show 0%, because that misrepresents no traffic as zero errors. Display no data or add a separate traffic panel.
 
-Khi tổng hợp nhiều replica, dùng rate trên counter rồi mới sum. Không lấy trung bình tỷ lệ lỗi của từng replica nếu traffic mỗi replica khác nhau; hãy tổng hợp số lỗi và tổng operation trước khi chia để có tỷ lệ có trọng số theo lưu lượng.
+When aggregating across multiple replicas, apply rate to counters first and then sum. Do not average per-replica error rates when traffic differs across replicas; sum errors and total operations before dividing to get a traffic-weighted ratio.
 
-## Hướng dẫn diễn giải số liệu trong dashboard và alert
+## Interpretation guidance in dashboards and alerts
 
-Dashboard nên giúp người xem hiểu ngay metric đang nói về điều gì. Một bộ panel cho payment authorization có thể gồm:
+Dashboards should help viewers immediately understand what a metric represents. A panel set for payment authorization might include:
 
-| Panel | Cách tính | Hướng diễn giải |
+| Panel | Calculation | Interpretation guidance |
 |---|---|---|
-| Authorization throughput | Rate của Timer count | Khối lượng logical operation |
-| Technical failure rate | Failed / total operation | Mức độ lỗi kỹ thuật |
-| Business decline rate | Declined / total operation | Tỷ lệ quyết định nghiệp vụ bị từ chối |
-| Failure by error type | Rate nhóm theo error.type | Nhóm lỗi nào đóng góp nhiều nhất |
-| Authorization latency p95 | Histogram quantile | Độ trễ đuôi của operation |
-| Unknown error share | Unknown failures / all failures | Chất lượng taxonomy và mapping |
+| Authorization throughput | Rate of Timer count | Volume of logical operations |
+| Technical failure rate | Failed / total operations | Level of technical failures |
+| Business decline rate | Declined / total operations | Rate of business-rejected decisions |
+| Failure by error type | Rate grouped by error.type | Which error group contributes most |
+| Authorization latency p95 | Histogram quantile | Tail latency of the operation |
+| Unknown error share | Unknown failures / all failures | Quality of taxonomy and mapping |
 
-Trong mô tả panel, ghi rõ cửa sổ thời gian, đơn vị, mẫu số và ngoại lệ. Ví dụ: “Technical failure rate = operation kết thúc bằng lỗi kỹ thuật / tất cả authorization operation hoàn tất trong 5 phút; không bao gồm decline nghiệp vụ.”
+In panel descriptions, state the time window, unit, denominator, and exclusions. For example: "Technical failure rate = operations ending in technical error / all authorization operations completed in 5 minutes; excludes business declines."
 
-Runbook có thể cung cấp hướng xử lý theo từng nhóm:
+Runbooks can provide remediation steps per group:
 
-- dependency_timeout: kiểm tra latency dependency, timeout client, retry và saturation.
-- dependency_unavailable: kiểm tra network, health endpoint, DNS, circuit breaker và incident phía provider.
-- invalid_upstream_response: xem trace/log có payload đã được redacted, kiểm tra schema và phiên bản hợp đồng.
-- rate_limited: kiểm tra quota, burst traffic, backoff và chính sách retry.
-- internal_error: đối chiếu deploy, stack trace và thay đổi code gần thời điểm lỗi tăng.
-- unknown: xác định lỗi chưa được phân loại, bổ sung mapping và test để tránh tiếp tục dồn vào nhóm fallback.
+- dependency_timeout: check dependency latency, client timeouts, retries, and saturation.
+- dependency_unavailable: check network, health endpoints, DNS, circuit breakers, and provider incidents.
+- invalid_upstream_response: inspect traces/logs with redacted payloads, verify schema and contract version.
+- rate_limited: check quotas, traffic bursts, backoff, and retry policy.
+- internal_error: correlate with deployments, stack traces, and code changes around when errors spiked.
+- unknown: identify uncategorized errors, add mappings and tests to avoid accumulating in the fallback group.
 
-Alert nên gắn với một điều kiện có ý nghĩa. Ví dụ, cảnh báo khi tỷ lệ lỗi kỹ thuật vượt ngưỡng trong một khoảng đủ dài và có đủ traffic. Không cảnh báo chỉ vì một nhóm lỗi xuất hiện một lần nếu nó không có tác động vận hành đáng kể.
+Alerts should tie to meaningful conditions. For example, alert when the technical error rate exceeds a threshold over a sufficient duration with enough traffic. Do not alert simply because an error group appeared once if it has no significant operational impact.
 
-## Kiểm thử taxonomy và meter contract
+## Test the taxonomy and meter contract
 
-Kiểm thử classifier bảo đảm exception được ánh xạ vào nhóm ổn định:
+Test the classifier to ensure exceptions map to stable groups:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -473,7 +473,7 @@ void mapsUnknownFailureToUnknownGroup() {
 }
 ~~~
 
-Kiểm thử meter bằng SimpleMeterRegistry:
+Test meters using SimpleMeterRegistry:
 
 ~~~java
 import io.micrometer.core.instrument.Timer;
@@ -505,55 +505,54 @@ assertEquals(
 registry.close();
 ~~~
 
-Các kiểm thử cần xác nhận thêm:
+Additional checks to verify:
 
-- Thành công không gắn error.type.
-- Business decline được tách khỏi lỗi kỹ thuật.
-- Mọi exception đã biết được ánh xạ vào nhóm đã công bố.
-- Exception chưa biết rơi vào nhóm fallback ổn định.
-- Không có exception message, ID hoặc URL động trong tag.
-- Description nêu rõ ranh giới đếm, đơn vị và trường hợp bị loại trừ.
-- Tên meter và tag không thay đổi ngoài chủ đích qua lần deploy.
-- Metric export có đúng tên, label và đơn vị ở backend.
+- Successes omit error.type.
+- Business declines are separated from technical errors.
+- All known exceptions map to published groups.
+- Unknown exceptions fall into the stable fallback group.
+- No exception messages, IDs, or dynamic URLs appear in tags.
+- Descriptions state counting boundaries, units, and exclusions.
+- Meter names and tags do not change unintentionally across deployments.
+- Exported metrics have the expected names, labels, and units in the backend.
 
-SimpleMeterRegistry xác minh instrumentation trong process. Cần kiểm tra thêm registry đích nếu muốn xác nhận tên và metadata được export đúng định dạng.
+SimpleMeterRegistry verifies in-process instrumentation. Also test the target registry if you need to confirm exported formats and metadata.
 
-## Những lỗi thường gặp
+## Common mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng exception message làm tag | Cardinality tăng theo request và có thể lộ dữ liệu | Map về nhóm lỗi hữu hạn; lưu message trong log |
-| Coi business decline là lỗi kỹ thuật | Error rate bị thổi phồng và alert sai | Tách outcome declined và error.type |
-| Nhóm unknown không có giới hạn | Mỗi lỗi lạ tạo một series mới | Dùng một fallback cố định và theo dõi tỷ lệ unknown |
-| Nhóm lỗi quá chi tiết | Dashboard có nhiều series nhưng khó hành động | Gộp nhóm có cùng cách diễn giải |
-| Nhóm lỗi quá rộng | Không biết cần kiểm tra dependency hay logic nào | Tách nhóm khi hành động xử lý khác nhau |
-| Description chỉ ghi tên metric | Người đọc không biết mẫu số và ranh giới đếm | Mô tả đơn vị, event boundary và exclusions |
-| Dùng Counter trùng với Timer count | Tạo hai số đo cho cùng sự kiện | Dùng Timer count khi đã đo thời lượng |
-| Đếm attempt và logical operation chung một metric | Retry làm số liệu và tỷ lệ khó diễn giải | Định nghĩa riêng metric cho attempt và operation |
-| Chia error rate khi không có traffic | No data bị hiểu thành 0% lỗi | Giữ no data và theo dõi traffic riêng |
-| Đổi taxonomy mà không cập nhật dashboard | Series mới, lịch sử bị chia tách và alert sai | Version hóa metric contract và triển khai đồng bộ |
+| Using exception message as a tag | Cardinality grows per request and may leak data | Map to bounded error groups; store messages in logs |
+| Treating business declines as technical errors | Error rates get inflated and alerts misfire | Separate outcome declined and error.type |
+| Unbounded unknown group | Each unfamiliar error creates a new series | Use a fixed fallback and monitor unknown share |
+| Overly granular error groups | Dashboards have many series that are hard to act on | Merge groups that share the same interpretation |
+| Overly broad error groups | Cannot tell which dependency or logic to check | Split groups when remediation actions differ |
+| Description only repeats the metric name | Readers do not know denominator or counting boundary | Describe units, event boundary, and exclusions |
+| Duplicating Counter alongside Timer count | Creates two measurements for the same event | Use Timer count when already timing duration |
+| Counting attempts and logical operations in one metric | Retries make counts and ratios hard to interpret | Define separate metrics for attempts and operations |
+| Dividing error rate with no traffic | No data gets interpreted as 0% error | Preserve no data and track traffic separately |
+| Changing taxonomy without updating dashboards | New series split history and break alerts | Version metric contracts and roll out together |
 
-## Ghi nhớ
+## Takeaways
 
-- Phân loại lỗi tại ranh giới nghiệp vụ thành một tập nhóm ổn định, có định nghĩa và hành động diễn giải.
-- Tách business outcome như approved/declined khỏi lỗi kỹ thuật như dependency_timeout/internal_error.
-- Dùng error.type với giá trị dự đoán được, cardinality thấp và có tài liệu liệt kê.
-- Không gắn error.type cho thao tác thành công; dùng domain-specific tag cho lý do từ chối nghiệp vụ.
-- Không đưa exception message, stack trace, request ID, user ID hoặc transaction ID vào tag.
-- Dùng description và baseUnit để mô tả metric; dùng metric contract và runbook cho hướng dẫn chi tiết.
-- Timer đã cung cấp count; không tạo Counter trùng cho cùng một thao tác chỉ để đếm.
-- Định nghĩa rõ một sample đại diện cho attempt hay logical operation, đặc biệt khi có retry.
-- Tính tỷ lệ bằng tổng số lỗi chia tổng số operation trong cùng cửa sổ; không lấy trung bình tỷ lệ của các replica.
-- Kiểm thử mapping, tag, description và dữ liệu export trước khi dùng số liệu cho alert.
+- Classify errors at the business boundary into a stable set of groups with clear definitions and interpretation actions.
+- Separate business outcomes like approved/declined from technical errors like dependency_timeout/internal_error.
+- Use error.type with predictable, low-cardinality, documented values.
+- Omit error.type on successful operations; use domain-specific tags for business decline reasons.
+- Do not put exception messages, stack traces, request IDs, user IDs, or transaction IDs into tags.
+- Use description and baseUnit to document the meter; use metric contracts and runbooks for detailed guidance.
+- Timer already provides count; do not create a duplicate Counter for the same operation just to count.
+- Clarify whether one sample represents an attempt or a logical operation, especially when retries exist.
+- Compute rates as total errors divided by total operations over the same window; do not average per-replica rates.
+- Test mappings, tags, descriptions, and exported data before using metrics for alerting.
 
-Khi nhóm lỗi có tên ổn định và mỗi metric có định nghĩa rõ, dashboard có thể chuyển từ việc liệt kê exception sang giải thích nguyên nhân và hướng điều tra. Người vận hành biết một con số đang đếm điều gì, điều gì bị loại trừ và cần kiểm tra đâu khi xu hướng thay đổi.
+When error groups have stable names and every metric has a clear definition, dashboards shift from listing exceptions to explaining causes and investigation paths. Operators know what a number counts, what is excluded, and where to look when trends change.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer: Meters](https://docs.micrometer.io/micrometer/reference/concepts/meters.html) — danh tính meter, loại meter và metadata.
-- [Micrometer: Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html) — counter, rate, description và base unit.
-- [Micrometer: Meter Filters](https://docs.micrometer.io/micrometer/reference/concepts/meter-filters.html) — giới hạn số meter và số giá trị tag.
-- [Micrometer: Naming Meters](https://docs.micrometer.io/micrometer/reference/concepts/naming.html) — quy ước tên meter và tag có tính portable.
-- [OpenTelemetry: Recording errors](https://opentelemetry.io/docs/specs/semconv/general/recording-errors/) — cách ghi error type trên metrics, spans và logs.
-- [OpenTelemetry: HTTP metrics semantic conventions](https://opentelemetry.io/docs/specs/semconv/http/http-metrics/) — yêu cầu error.type có thể dự đoán và cardinality thấp, cùng route template có cardinality thấp.
-
+- [Micrometer: Meters](https://docs.micrometer.io/micrometer/reference/concepts/meters.html) — meter identity, meter types, and metadata.
+- [Micrometer: Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html) — counters, rates, descriptions, and base units.
+- [Micrometer: Meter Filters](https://docs.micrometer.io/micrometer/reference/concepts/meter-filters.html) — limiting meter counts and tag value counts.
+- [Micrometer: Naming Meters](https://docs.micrometer.io/micrometer/reference/concepts/naming.html) — portable meter and tag naming conventions.
+- [OpenTelemetry: Recording errors](https://opentelemetry.io/docs/specs/semconv/general/recording-errors/) — recording error types on metrics, spans, and logs.
+- [OpenTelemetry: HTTP metrics semantic conventions](https://opentelemetry.io/docs/specs/semconv/http/http-metrics/) — predictable, low-cardinality error.type and low-cardinality route templates.

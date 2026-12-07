@@ -1,12 +1,12 @@
-# Phân biệt thời gian lập lịch, chờ thực thi và thời gian xử lý
+# Distinguishing Scheduling Time, Queue Wait, and Processing Time
 
-Trong module `OBSERVABILITY_INSTRUMENTATION_MICROMETER`, tác vụ bất đồng bộ thường đi qua executor, queue hoặc scheduler trước khi code nghiệp vụ thực sự chạy. Nếu chỉ đo thời gian bên trong method xử lý, metrics không cho biết tác vụ đã phải chờ bao lâu trước khi có worker nhận. Ngược lại, nếu chỉ đo từ lúc submit đến lúc hoàn tất, ta không biết độ trễ đến từ queue hay từ chính công việc.
+In the `OBSERVABILITY_INSTRUMENTATION_MICROMETER` module, asynchronous tasks typically pass through an executor, queue, or scheduler before business code actually executes. If you only measure duration inside the handler method, metrics do not show how long a task had to wait before a worker picked it up. Conversely, if you only measure from submission to completion, you cannot tell whether latency came from the queue or from the work itself.
 
-Để chẩn đoán hệ thống async, cần tách ít nhất bốn khoảng thời gian: thời gian gọi API submit/lập lịch, thời gian chờ từ lúc đưa tác vụ vào executor đến lúc worker bắt đầu, thời gian xử lý trên worker và tổng thời gian từ lúc submit đến lúc hoàn tất. Với tác vụ chạy theo lịch, còn cần phân biệt thời điểm dự kiến chạy với thời điểm scheduler thực sự bắt đầu.
+To diagnose an async system, you need to separate at least four time intervals: the duration of calling the submit/schedule API, the wait time from putting the task into the executor until the worker starts, the processing time on the worker, and the total time from submission to completion. For scheduled tasks, you also need to distinguish the scheduled target time from the time the scheduler actually starts.
 
-## 1. Một tác vụ async đi qua những mốc nào?
+## 1. Which milestones does an async task pass through?
 
-Một tác vụ được gửi vào thread pool không nhất thiết chạy ngay. Executor có thể phải xếp tác vụ vào queue cho đến khi một worker rảnh. Khi worker bắt đầu, code nghiệp vụ mới thực thi; sau đó kết quả hoặc exception được chuyển về `Future`/`CompletableFuture`.
+A task submitted to a thread pool does not necessarily run immediately. The executor may have to place the task into a queue until a worker is free. When the worker starts, business code executes; afterward, the result or exception is delivered back to the `Future`/`CompletableFuture`.
 
 ```mermaid
 sequenceDiagram
@@ -15,40 +15,40 @@ sequenceDiagram
     participant Worker
     participant Service as Business code
     Caller->>Executor: submit(task)
-    Note over Caller,Executor: Thời gian submit/lập lịch
+    Note over Caller,Executor: Submission/scheduling time
     Executor-->>Caller: Future
     Note over Executor,Worker: Queue wait
-    Executor->>Worker: Giao task cho worker
-    Worker->>Service: Bắt đầu xử lý
+    Executor->>Worker: Dispatch task to worker
+    Worker->>Service: Start processing
     Note over Worker,Service: Processing time
-    Service-->>Worker: Kết quả / exception
-    Worker-->>Caller: Hoàn tất Future
+    Service-->>Worker: Result / exception
+    Worker-->>Caller: Complete Future
 ```
 
-Các mốc nên ghi nhận:
+Milestones to record:
 
-- `submittedAt`: thời điểm caller bắt đầu gửi tác vụ.
-- `startedAt`: thời điểm worker bắt đầu chạy task.
-- `completedAt`: thời điểm xử lý kết thúc, kể cả khi ném exception.
+- `submittedAt`: the time when the caller starts submitting the task.
+- `startedAt`: the time when the worker starts running the task.
+- `completedAt`: the time when processing finishes, including when an exception is thrown.
 
-Từ ba mốc này có thể tính queue wait, processing time và end-to-end duration. Thời gian submit là một phép đo riêng quanh lời gọi `execute()`, `submit()` hoặc `schedule()`.
+From these three timestamps, you can calculate queue wait, processing time, and end-to-end duration. Submission time is a separate measurement around the `execute()`, `submit()`, or `schedule()` call.
 
-## 2. Định nghĩa từng khoảng thời gian
+## 2. Defining each time interval
 
-| Khoảng đo | Bắt đầu | Kết thúc | Trả lời câu hỏi |
+| Measurement interval | Starts | Ends | Question answered |
 | --- | --- | --- | --- |
-| Submission/scheduling duration | Caller bắt đầu gọi API submit/schedule | API trả về hoặc ném lỗi | Mất bao lâu để đưa tác vụ vào executor/scheduler? |
-| Queue wait | Tác vụ được đưa vào queue | Worker bắt đầu chạy | Tác vụ phải chờ bao lâu để có worker? |
-| Processing duration | Worker bắt đầu chạy | Logic xử lý kết thúc | Bản thân công việc mất bao lâu? |
-| End-to-end duration | Caller gửi tác vụ | Tác vụ hoàn tất | Người gọi phải chờ bao lâu từ lúc gửi đến khi có kết quả? |
+| Submission/scheduling duration | Caller starts invoking the submit/schedule API | API returns or throws an error | How long does it take to hand the task to the executor/scheduler? |
+| Queue wait | Task is placed into the queue | Worker starts running | How long did the task wait for a worker? |
+| Processing duration | Worker starts running | Processing logic ends | How long did the work itself take? |
+| End-to-end duration | Caller submits the task | Task completes | How long did the caller wait from submission until a result is available? |
 
-Với một executor queue thông thường, end-to-end duration xấp xỉ queue wait cộng processing duration và phần overhead rất nhỏ quanh việc submit/dispatch. Nếu có thêm retry, callback hoặc nhiều giai đoạn, cần xác định rõ ranh giới đo để tránh cộng thiếu hoặc đếm trùng.
+For a standard executor queue, end-to-end duration is approximately queue wait plus processing duration and a very small amount of overhead around submission/dispatch. If there are retries, callbacks, or multiple stages, you must define measurement boundaries clearly to avoid undercounting or double-counting.
 
-Các khái niệm này có ý nghĩa khác nhau. Queue wait cao thường gợi ý thiếu worker, queue quá dài hoặc tác vụ bị ưu tiên thấp. Processing duration cao gợi ý code, database, I/O hoặc dependency chậm. Submission duration cao có thể chỉ ra executor bị nghẽn ngay trong thao tác submit, queue policy chạy caller thread hoặc chi phí tạo task lớn.
+These concepts have different meanings. High queue wait typically suggests a shortage of workers, an overly long queue, or low task priority. High processing duration suggests slow code, database, I/O, or dependencies. High submission duration can indicate that the executor is contended right during the submit operation, a queue policy running on the caller thread, or high task-creation overhead.
 
-## 3. Đo thời gian submit không đồng nghĩa với đo thời gian xử lý
+## 3. Measuring submission time is not the same as measuring processing time
 
-Ví dụ:
+Example:
 
 ```java
 long started = System.nanoTime();
@@ -59,20 +59,20 @@ long submitted = System.nanoTime();
 submissionTimer.record(submitted - started, TimeUnit.NANOSECONDS);
 ```
 
-Timer này đo thời gian `supplyAsync(...)` mất để gửi task vào executor và trả về `CompletableFuture`. Nó thường rất ngắn, vì caller không đợi task hoàn tất.
+This timer measures the time `supplyAsync(...)` takes to submit the task to the executor and return the `CompletableFuture`. It is usually very short because the caller does not wait for the task to complete.
 
-Không đo như sau rồi gọi đó là processing duration:
+Do not measure like this and call it processing duration:
 
 ```java
 submissionTimer.record(() ->
     CompletableFuture.supplyAsync(() -> service.process(command), executor));
 ```
 
-`Timer.record(Supplier)` kết thúc khi supplier trả về `CompletableFuture`, không chờ computation bên trong hoàn tất. Để đo processing duration, timer phải được dừng bên trong task sau khi code nghiệp vụ thực sự chạy xong.
+`Timer.record(Supplier)` finishes when the supplier returns the `CompletableFuture`, without waiting for the computation inside to complete. To measure processing duration, the timer must be stopped inside the task after business code has actually finished running.
 
-## 4. Đo queue wait, processing và end-to-end bằng Timer
+## 4. Measuring queue wait, processing, and end-to-end with Timer
 
-Một cách trực tiếp là ghi lại thời điểm monotonic trước khi submit, sau đó đo queue wait khi worker bắt đầu và processing duration trong worker:
+A direct approach is to capture a monotonic timestamp before submission, then measure queue wait when the worker starts and processing duration inside the worker:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -138,39 +138,39 @@ public class AsyncTaskMetrics {
 }
 ```
 
-Ví dụ giả định `executor` là thread pool bất đồng bộ. `submittedAt` được chụp trước khi gọi `supplyAsync`; worker dùng cùng mốc đó để tính queue wait và end-to-end. `processing.record(operation)` chỉ đo phần thực thi của supplier trên worker. `finally` bảo đảm end-to-end được ghi nhận cả khi operation ném exception.
+The example assumes `executor` is an asynchronous thread pool. `submittedAt` is captured before calling `supplyAsync`; the worker uses that same timestamp to compute queue wait and end-to-end duration. `processing.record(operation)` measures only the execution of the supplier on the worker. The `finally` block ensures end-to-end duration is recorded even when the operation throws an exception.
 
-Trong hệ thống thực tế, nên đăng ký các timer một lần trong bean sống lâu như ví dụ. Nếu muốn phân biệt loại job, thêm tag có tập giá trị nhỏ như `job_type=report|invoice`; không thêm `jobId`, user ID hoặc request ID làm tag.
+In a production system, register the timers once in a long-lived bean as shown in the example. If you want to distinguish job types, add a tag with a small set of values such as `job_type=report|invoice`; do not add `jobId`, user ID, or request ID as tags.
 
-## 5. Vì sao dùng System.nanoTime() để đo khoảng thời gian?
+## 5. Why use System.nanoTime() to measure durations?
 
-Đo thời lượng cần đồng hồ monotonic, chỉ dùng để so sánh khoảng cách thời gian. `System.nanoTime()` phù hợp để lấy hiệu giữa hai mốc trong cùng tiến trình. Không dùng `System.currentTimeMillis()` để đo queue wait hoặc processing duration vì đồng hồ wall-clock có thể bị điều chỉnh bởi đồng bộ thời gian hoặc thao tác quản trị.
+Duration measurement requires a monotonic clock, used only for comparing time intervals. `System.nanoTime()` is suitable for taking the difference between two timestamps within the same process. Do not use `System.currentTimeMillis()` to measure queue wait or processing duration because the wall-clock can be adjusted by time synchronization or administrative operations.
 
-Các giá trị từ `System.nanoTime()` không phải timestamp ngày giờ và không có ý nghĩa khi so sánh giữa hai JVM khác nhau. Chỉ lấy hiệu giữa các mốc được chụp trong cùng môi trường chạy. Sau đó truyền hiệu cùng đơn vị `TimeUnit.NANOSECONDS` vào `Timer.record(...)`.
+Values from `System.nanoTime()` are not calendar timestamps and have no meaning when compared across two different JVMs. Only take differences between timestamps captured in the same runtime environment. Then pass the difference along with `TimeUnit.NANOSECONDS` to `Timer.record(...)`.
 
-Micrometer `Timer` lưu duration và chuyển đổi sang đơn vị phù hợp với registry khi export. Không tự chia hoặc nhân thêm hệ số nếu builder/exporter đã xử lý đơn vị. Nếu dùng `Timer.Sample`, sample có thể được bắt đầu tại caller và dừng trong worker để đo end-to-end, nhưng queue wait và processing vẫn cần các mốc riêng.
+Micrometer `Timer` stores durations and converts them to the unit appropriate for the registry upon export. Do not manually divide or multiply by a scaling factor when the builder/exporter already handles units. If using `Timer.Sample`, the sample can be started on the caller and stopped in the worker to measure end-to-end duration, while queue wait and processing still require separate timestamps.
 
-## 6. Submission duration và queue wait có thể khác nhau thế nào?
+## 6. How can submission duration and queue wait differ?
 
-`Executor.execute()` hoặc `submit()` thường chỉ đưa task vào hàng đợi và trả về. Tuy nhiên, submission duration không phải lúc nào cũng chỉ là chi phí enqueue:
+`Executor.execute()` or `submit()` usually only enqueues the task and returns. However, submission duration is not always just enqueue cost:
 
-- Executor có thể tạo worker mới, nên submit bao gồm chi phí tạo thread.
-- Queue có thể đầy và chính sách từ chối ném `RejectedExecutionException`.
-- `CallerRunsPolicy` có thể chạy task ngay trên thread caller, khiến submit bị kéo dài và queue wait gần bằng 0.
-- Executor tùy chỉnh có thể thực thi đồng bộ hoặc có thao tác chặn trong `execute()`.
+- The executor may create a new worker, so submission includes thread creation cost.
+- The queue may be full and the rejection policy throws `RejectedExecutionException`.
+- `CallerRunsPolicy` may execute the task directly on the caller thread, stretching submission duration while queue wait is close to 0.
+- A custom executor may execute synchronously or perform blocking operations inside `execute()`.
 
-Do đó, hãy quan sát submission duration cùng queue wait, active worker count, queue size và rejection count. Một submit nhanh không chứng minh task được xử lý nhanh; queue wait có thể vẫn rất cao.
+Therefore, observe submission duration alongside queue wait, active worker count, queue size, and rejection count. A fast submission does not prove the task is processed quickly; queue wait can still be very high.
 
-## 7. Scheduled task cần thêm thời điểm dự kiến chạy
+## 7. Scheduled tasks require the expected run time
 
-Với `ScheduledExecutorService`, một tác vụ có thể được lên lịch chạy sau một khoảng delay. Cần phân biệt thời gian chờ có chủ đích với độ trễ scheduler:
+With `ScheduledExecutorService`, a task can be scheduled to run after a delay. You need to distinguish intentional wait time from scheduler lag:
 
-- **Scheduled delay:** khoảng thời gian ứng dụng chủ động yêu cầu đợi trước khi task được phép chạy.
-- **Scheduler lag:** thời gian từ deadline dự kiến đến lúc task thực sự bắt đầu.
-- **Processing duration:** thời gian task chạy sau khi bắt đầu.
-- **End-to-end duration:** từ lúc đăng ký lịch đến lúc task hoàn tất; bao gồm scheduled delay, scheduler lag và processing.
+- **Scheduled delay:** the duration the application intentionally requests to wait before the task is allowed to run.
+- **Scheduler lag:** the time from the expected deadline until the task actually starts.
+- **Processing duration:** the time the task runs after starting.
+- **End-to-end duration:** from when the schedule is registered until the task completes; includes scheduled delay, scheduler lag, and processing.
 
-Ví dụ đo scheduler lag:
+Example of measuring scheduler lag:
 
 ```java
 long scheduledAt = System.nanoTime();
@@ -185,15 +185,15 @@ ScheduledFuture<?> handle = scheduler.schedule(() -> {
 }, delay.toNanos(), TimeUnit.NANOSECONDS);
 ```
 
-`scheduledAt` đến `dueAt` là delay được yêu cầu, không phải độ trễ. `actualStart - dueAt` đo scheduler lag, tức task bắt đầu muộn hơn deadline bao lâu. Nếu cần đo tổng thời gian từ khi schedule đến khi hoàn tất, ghi thêm mốc `scheduledAt` và record trong `finally` của task.
+`scheduledAt` to `dueAt` is the requested delay, not latency. `actualStart - dueAt` measures scheduler lag, i.e., how late the task started past its deadline. If you need to measure total time from scheduling to completion, also record `scheduledAt` and record it in the task's `finally` block.
 
-Nếu tác vụ định kỳ chạy theo fixed rate, một lần xử lý kéo dài có thể làm lần tiếp theo trễ hoặc chồng lấn tùy API scheduler và cấu hình. Theo dõi scheduler lag và processing duration riêng sẽ giúp nhận ra nguyên nhân.
+If a periodic task runs at a fixed rate, a long-running execution can cause the next run to be delayed or overlap depending on the scheduler API and configuration. Tracking scheduler lag and processing duration separately helps identify the cause.
 
-## 8. Với Spring @Async, đo ở ranh giới nào?
+## 8. With Spring @Async, at which boundary should you measure?
 
-`@Async` chuyển lời gọi method sang executor do Spring quản lý. Method caller thường nhận `Future` hoặc `CompletableFuture` trước khi công việc hoàn tất. Vì vậy, timer đặt quanh lời gọi từ caller có thể chỉ đo thời gian gửi task hoặc lấy Future.
+`@Async` dispatches the method call to an executor managed by Spring. The caller method typically receives a `Future` or `CompletableFuture` before the work finishes. Therefore, a timer placed around the call from the caller may only measure task submission or Future creation time.
 
-Đo processing bên trong method async:
+Measure processing inside the async method:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -223,9 +223,9 @@ public class ReportWorker {
 }
 ```
 
-Timer trong method đo phần xử lý sau khi worker bắt đầu chạy. Nó không bao gồm thời gian task nằm trong queue của executor. Muốn đo queue wait, cần instrument executor hoặc điểm submit để lưu `submittedAt` và đo khi worker bắt đầu.
+The timer inside the method measures processing after the worker starts running. It does not include the time the task spent in the executor's queue. To measure queue wait, you need to instrument the executor or the submission point to store `submittedAt` and measure when the worker starts.
 
-Để bật xử lý `@Async`, cấu hình Spring cần có `@EnableAsync` và một executor bean tên `reportExecutor`:
+To enable `@Async` processing, the Spring configuration needs `@EnableAsync` and an executor bean named `reportExecutor`:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -237,11 +237,11 @@ public class AsyncConfiguration {
 }
 ```
 
-`@Observed` trên method async cũng cần được diễn giải theo thời điểm aspect bắt đầu và kết thúc lời gọi được proxy intercept. Với method trả `CompletableFuture`, đừng mặc định rằng duration luôn bao trùm toàn bộ thời gian hoàn tất future. Hãy xác minh semantics của phiên bản Spring/Micrometer đang dùng và instrument bên trong task nếu cần thời gian thực thi thực tế.
+`@Observed` on an async method must also be interpreted according to when the aspect starts and ends the proxy-intercepted call. For methods returning `CompletableFuture`, do not assume the duration always covers the entire completion time of the future. Verify the semantics of your Spring/Micrometer version and instrument inside the task if you need actual execution time.
 
-## 9. Dùng TaskDecorator để đo queue wait trong ThreadPoolTaskExecutor
+## 9. Using TaskDecorator to measure queue wait in ThreadPoolTaskExecutor
 
-Spring `TaskDecorator` có thể bọc `Runnable` trước khi executor thực thi. Đây là một điểm phù hợp để chụp thời điểm task được chuẩn bị đưa vào executor và đo lúc worker bắt đầu:
+Spring's `TaskDecorator` can wrap a `Runnable` before the executor executes it. This is a suitable place to capture the timestamp when a task is prepared for the executor and measure when the worker starts:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -271,7 +271,7 @@ public class QueueWaitTaskDecorator implements TaskDecorator {
 }
 ```
 
-Gắn decorator vào `ThreadPoolTaskExecutor`:
+Attach the decorator to `ThreadPoolTaskExecutor`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -295,15 +295,15 @@ ThreadPoolTaskExecutor reportExecutor(
 }
 ```
 
-Mốc `decoratedAt` gần với thời điểm task được đưa vào executor, nhưng chính xác đến đâu phụ thuộc cách executor tạo và bọc task. Với các wrapper lồng nhau hoặc task được decorate trước khi thực sự enqueue, metric có thể bao gồm thêm một phần overhead. Hãy kiểm tra implementation executor của phiên bản Spring đang dùng và gọi metric này là queue wait/dispatch wait theo đúng ranh giới đã đo.
+The `decoratedAt` timestamp is close to when the task is handed to the executor, though exactness depends on how the executor creates and wraps tasks. With nested wrappers or tasks decorated before actually being enqueued, the metric may include some additional overhead. Check the executor implementation of your Spring version and name this metric queue wait or dispatch wait according to the exact boundary measured.
 
-Decorator có thể dùng để truyền context hoặc trace context, nhưng việc đo thời gian không tự động bảo đảm context propagation. Cấu hình context propagation riêng nếu task cần mang theo Observation hoặc trace từ caller sang worker.
+A decorator can also be used to propagate context or trace context, but timing alone does not automatically guarantee context propagation. Configure context propagation separately if tasks need to carry an Observation or trace from caller to worker.
 
-## 10. Queue size và active workers bổ sung cho duration
+## 10. Queue size and active workers complement duration
 
-Duration cho biết một task đã chờ hoặc chạy bao lâu; Gauge về queue size và active worker count cho biết trạng thái executor tại thời điểm lấy mẫu. Kết hợp chúng giúp phân biệt queue bị dồn với xử lý chậm.
+Duration tells you how long a task waited or ran; Gauges for queue size and active worker count show the state of the executor at sampling time. Combining them helps distinguish a backed-up queue from slow processing.
 
-Ví dụ nếu ứng dụng tự quản lý `ThreadPoolExecutor`:
+Example if the application manages `ThreadPoolExecutor` directly:
 
 ```java
 import io.micrometer.core.instrument.Gauge;
@@ -319,21 +319,21 @@ Gauge.builder("async.executor.active", executor,
     .register(registry);
 ```
 
-Các gauge này cần quan sát đúng executor đang chạy task. Giữ executor sống trong bean quản lý và không tạo meter cho từng request. Queue size là snapshot; nó có thể thay đổi ngay sau khi đọc và không thay thế queue wait timer.
+These gauges must observe the exact executor running the tasks. Keep the executor alive in a managed bean and do not create meters per request. Queue size is a snapshot; it can change immediately after being read and does not replace a queue wait timer.
 
-Diễn giải kết hợp:
+Combined interpretation:
 
-| Queue size | Queue wait | Processing | Khả năng cần điều tra |
+| Queue size | Queue wait | Processing | Potential area to investigate |
 | --- | --- | --- | --- |
-| Cao | Cao | Bình thường | Thiếu worker hoặc burst vượt năng lực xử lý |
-| Thấp | Thấp | Cao | Bản thân công việc hoặc dependency chậm |
-| Cao | Cao | Cao | Worker vừa chậm vừa không đủ năng lực; queue backlog tích tụ |
-| Thấp | Cao | Bình thường | Có thể do scheduler, worker availability hoặc task priority |
-| Thấp | Thấp | Thấp | Hệ thống đang xử lý bình thường hoặc ít tải |
+| High | High | Normal | Insufficient workers or burst exceeding processing capacity |
+| Low | Low | High | Slow task logic or slow dependency |
+| High | High | High | Workers are both slow and under-provisioned; queue backlog accumulates |
+| Low | High | Normal | Possible scheduler issue, worker availability, or task priority |
+| Low | Low | Low | System is processing normally or under low load |
 
-## 11. Theo dõi tác vụ đang chạy bằng LongTaskTimer
+## 11. Tracking running tasks with LongTaskTimer
 
-`Timer` thường ghi nhận một mẫu khi công việc hoàn tất. Nếu task chạy nhiều phút, ta có thể chưa thấy mẫu duration hoàn tất trong lúc task đang bị treo. `LongTaskTimer` bổ sung góc nhìn số tác vụ hiện hoạt động và thời gian chúng đã chạy.
+`Timer` typically records a sample when work completes. If a task runs for several minutes, you might not see a completed duration sample while the task is stuck. `LongTaskTimer` adds visibility into the number of currently active tasks and how long they have been running.
 
 ```java
 import io.micrometer.core.instrument.LongTaskTimer;
@@ -350,29 +350,29 @@ try {
 }
 ```
 
-Đặt `start()` khi worker thực sự bắt đầu xử lý, không đặt tại thời điểm submit nếu mục tiêu là đếm tác vụ đang chạy. Nếu bắt đầu từ lúc enqueue, queue wait cũng bị tính vào thời lượng active và `activeTasks()` sẽ bao gồm cả tác vụ chưa chiếm worker.
+Call `start()` when the worker actually begins processing, not at submission time if the goal is to count running tasks. If started at enqueue time, queue wait is also included in active duration and `activeTasks()` will include tasks that have not yet occupied a worker.
 
-Có thể dùng đồng thời:
+You can use these concurrently:
 
-- Queue wait `Timer`: thời gian trước khi worker nhận task.
-- `LongTaskTimer`: task đang chạy và thời gian active hiện tại.
-- Processing `Timer`: thời lượng sau khi task hoàn tất.
-- End-to-end `Timer`: tổng thời gian từ submit đến hoàn tất.
+- Queue wait `Timer`: time before a worker picks up the task.
+- `LongTaskTimer`: currently running tasks and their current active duration.
+- Processing `Timer`: duration after the task completes.
+- End-to-end `Timer`: total time from submission to completion.
 
-## 12. Xử lý rejection, cancellation và exception
+## 12. Handling rejection, cancellation, and exceptions
 
-Không phải mọi task được submit đều đi đến trạng thái worker bắt đầu và hoàn tất bình thường.
+Not every submitted task reaches normal worker start and completion.
 
-- **Rejected:** executor từ chối task vì shutdown, queue đầy hoặc policy. Ghi một counter `async.executor.rejected` và không ghi queue wait/processing như thể task đã chạy.
-- **Cancelled trước khi bắt đầu:** task có thể bị hủy khi còn trong queue. Không có `startedAt`, vì vậy không có queue wait hoặc processing hoàn chỉnh. Có thể ghi counter cancellation và thời gian từ submit đến cancel nếu nghiệp vụ cần.
-- **Cancelled khi đang chạy:** task có thể bị interrupt hoặc chỉ đánh dấu cancel tùy implementation. Đảm bảo `finally` trong worker dừng timer/LongTaskTimer.
-- **Exception:** processing timer vẫn cần ghi duration; phân loại kết quả bằng tag hữu hạn như `result=success|failure` nếu có thể xác định an toàn.
+- **Rejected:** the executor rejects the task due to shutdown, a full queue, or policy. Record a counter `async.executor.rejected` and do not record queue wait or processing as if the task had run.
+- **Cancelled before starting:** a task may be cancelled while still in the queue. There is no `startedAt`, so there is no complete queue wait or processing duration. You can record a cancellation counter and the time from submission to cancellation if needed by the business logic.
+- **Cancelled while running:** the task may be interrupted or only marked cancelled depending on the implementation. Ensure the `finally` block in the worker stops the timer/LongTaskTimer.
+- **Exception:** the processing timer still needs to record duration; classify the outcome with a bounded tag such as `result=success|failure` when it can be safely determined.
 
-Không gắn task ID hoặc exception message làm tag. Chi tiết một task cụ thể nên nằm trong log hoặc trace, còn metrics chỉ dùng nhóm kết quả có cardinality thấp.
+Do not attach task IDs or exception messages as tags. Details of a specific task belong in logs or traces, while metrics should only use low-cardinality outcome groups.
 
-## 13. PromQL cho queue wait và processing duration
+## 13. PromQL for queue wait and processing duration
 
-Giả sử Prometheus registry xuất Timer thành các series `_seconds_sum` và `_seconds_count`. Độ trễ queue trung bình trong 5 phút:
+Assuming the Prometheus registry exports the Timer as `_seconds_sum` and `_seconds_count` series, average queue latency over 5 minutes is:
 
 ```promql
 sum(rate(async_executor_queue_wait_seconds_sum[5m]))
@@ -380,7 +380,7 @@ sum(rate(async_executor_queue_wait_seconds_sum[5m]))
 sum(rate(async_executor_queue_wait_seconds_count[5m]))
 ```
 
-Processing duration trung bình:
+Average processing duration:
 
 ```promql
 sum(rate(jobs_processing_duration_seconds_sum[5m]))
@@ -388,7 +388,7 @@ sum(rate(jobs_processing_duration_seconds_sum[5m]))
 sum(rate(jobs_processing_duration_seconds_count[5m]))
 ```
 
-End-to-end duration trung bình:
+Average end-to-end duration:
 
 ```promql
 sum(rate(jobs_end_to_end_seconds_sum[5m]))
@@ -396,7 +396,7 @@ sum(rate(jobs_end_to_end_seconds_sum[5m]))
 sum(rate(jobs_end_to_end_seconds_count[5m]))
 ```
 
-Nếu cần p95 queue wait hoặc processing duration, bật histogram cho Timer rồi truy vấn bucket:
+If you need p95 queue wait or processing duration, enable histograms for the Timer and query the buckets:
 
 ```promql
 histogram_quantile(
@@ -407,11 +407,11 @@ histogram_quantile(
 )
 ```
 
-Tên metric là ví dụ theo quy tắc chuẩn hóa; hãy xác nhận tại `/actuator/prometheus`. Nếu phân tách theo `executor` hoặc `job_type`, giữ cùng label trong `sum by` và bảo đảm các giá trị tag có tập hữu hạn. Nếu không có task hoàn tất trong cửa sổ, mẫu số bằng 0 hoặc không có dữ liệu; dashboard nên thể hiện No data thay vì gán latency bằng 0.
+Metric names are examples following normalization rules; confirm them at `/actuator/prometheus`. If breaking down by `executor` or `job_type`, keep the same labels in `sum by` and ensure tag values form a finite set. If no tasks completed in the window, the denominator is 0 or there is no data; dashboards should display No data instead of defaulting latency to 0.
 
-## 14. Kiểm thử thời gian async ổn định
+## 14. Writing stable tests for async timing
 
-Không nên dựa vào `Thread.sleep()` dài để khẳng định queue wait hoặc processing duration. Dùng `CountDownLatch` để giữ worker bận, xếp task thứ hai vào queue, rồi thả worker:
+Do not rely on long `Thread.sleep()` calls to assert queue wait or processing duration. Use a `CountDownLatch` to keep the worker busy, enqueue a second task, and then release the worker:
 
 ```java
 import org.assertj.core.api.Assertions;
@@ -448,26 +448,26 @@ try {
 }
 ```
 
-Test minh họa cần dọn executor trong `finally` hoặc dùng lifecycle của test để gọi `shutdownNow()`. Trong test thực tế, kiểm tra thêm rejection, exception và cancellation. Không khẳng định một số mili giây cố định vì thời gian scheduling phụ thuộc hệ điều hành và tải máy; xác minh số mẫu và thứ tự mốc là ổn định hơn.
+The illustrative test needs to clean up the executor in `finally` or use the test lifecycle to call `shutdownNow()`. In real tests, also test rejection, exceptions, and cancellation. Do not assert a fixed number of milliseconds because scheduling time depends on the OS and machine load; verifying sample counts and timestamp ordering is more stable.
 
-## 15. Những lỗi thường gặp
+## 15. Common pitfalls
 
-| Hiện tượng | Nguyên nhân nên kiểm tra |
+| Symptom | Causes to check |
 | --- | --- |
-| Async timer rất ngắn dù job chạy lâu | Timer chỉ bao quanh lời gọi submit hoặc lúc tạo Future |
-| Queue wait cao nhưng processing bình thường | Backlog, worker thiếu, task priority hoặc burst traffic |
-| Processing cao nhưng queue wait thấp | Code xử lý, database, remote call hoặc lock chậm |
-| End-to-end không bằng queue wait + processing | Các timer có ranh giới khác nhau, submission/dispatch overhead hoặc callback/retry chưa được tính nhất quán |
-| Không có queue wait cho task bị hủy | Task bị cancel trước khi worker bắt đầu |
-| Submission duration tăng đột biến | Executor tạo thread, queue policy chặn hoặc CallerRunsPolicy chạy task trên caller |
-| Scheduler lag tăng | Scheduler thread bị chiếm lâu, task trước chạy quá hạn hoặc scheduler thiếu năng lực |
-| LongTaskTimer active count cao mãi | Sample không được stop trong mọi nhánh kết thúc |
-| Metrics tăng cardinality | Dùng job ID, request ID hoặc tên task tùy ý làm tag |
+| Async timer is very short even though the job runs long | Timer only wraps the submit call or Future creation |
+| High queue wait with normal processing | Backlog, insufficient workers, task priority, or traffic bursts |
+| High processing with low queue wait | Slow processing code, database, remote calls, or locks |
+| End-to-end does not equal queue wait + processing | Timers have different boundaries, submission/dispatch overhead, or callbacks/retries are not accounted for consistently |
+| No queue wait recorded for cancelled tasks | Task was cancelled before the worker started |
+| Sudden spike in submission duration | Executor creating threads, blocking queue policy, or CallerRunsPolicy running the task on the caller |
+| Increasing scheduler lag | Scheduler thread held for a long time, previous task overran its deadline, or scheduler lacks capacity |
+| LongTaskTimer active count stays permanently high | Sample was not stopped in every termination branch |
+| High-cardinality metric explosion | Using job ID, request ID, or arbitrary task names as tags |
 
-Khi điều tra, đối chiếu queue size, active workers, rejection count, queue wait, processing duration và end-to-end duration trên cùng khoảng thời gian. Nếu chỉ xem end-to-end, khó biết nghẽn nằm ở executor hay ở logic nghiệp vụ.
+When investigating, correlate queue size, active workers, rejection count, queue wait, processing duration, and end-to-end duration over the same time window. If you only look at end-to-end duration, it is hard to tell whether the bottleneck is in the executor or in business logic.
 
-## 16. Nguyên tắc áp dụng
+## 16. Practical guidelines
 
-Đặt mốc thời gian tại đúng ranh giới: caller submit, task vào executor, worker bắt đầu và task hoàn tất. Đo submission duration quanh API submit; đo queue wait từ enqueue đến worker start; đo processing trong worker; đo end-to-end từ submit đến completion. Với scheduled task, tách delay được yêu cầu khỏi scheduler lag sau deadline.
+Place timestamps at the exact boundaries: caller submission, task entering the executor, worker start, and task completion. Measure submission duration around the submit API; measure queue wait from enqueue to worker start; measure processing inside the worker; measure end-to-end duration from submission to completion. For scheduled tasks, separate the requested delay from scheduler lag after the deadline.
 
-Dùng đồng hồ monotonic để tính duration, `Timer` cho các lần hoàn tất và `LongTaskTimer` cho công việc còn chạy. Với Spring `@Async`, instrument trong worker nếu cần processing time và instrument executor nếu cần queue wait. Theo dõi thêm queue size, active worker, rejection và cancellation; dùng tag có cardinality thấp. Cuối cùng, kiểm thử bằng latch hoặc executor có thể điều khiển để xác minh ranh giới đo thay vì phụ thuộc vào thời gian sleep cố định.
+Use a monotonic clock to calculate durations, `Timer` for completed executions, and `LongTaskTimer` for work still in progress. With Spring `@Async`, instrument inside the worker if you need processing time and instrument the executor if you need queue wait. Also track queue size, active workers, rejections, and cancellations; use low-cardinality tags. Finally, test using latches or controllable executors to verify measurement boundaries rather than relying on fixed sleep durations.

@@ -1,74 +1,74 @@
-# Bảo vệ secrets, debug snapshots và dữ liệu Session Replay
+# Protecting Secrets, Debug Snapshots, and Session Replay Data
 
-## 1. Mục tiêu: điều tra được lỗi mà không thu thập dư dữ liệu
+## 1. Goal: Debug Errors Without Over-Collecting Data
 
-Một request lỗi có thể để lại log, span, snapshot biến trong bộ nhớ và bản ghi tương tác trên trình duyệt. Các tín hiệu đó giúp tìm lỗi và độ trễ, nhưng cũng có thể chứa token, mật khẩu, thông tin khách hàng hoặc nội dung nghiệp vụ không cần cho điều tra.
+A failing request can leave behind logs, spans, in-memory variable snapshots, and browser interaction recordings. Those signals help pinpoint errors and latency, yet they can also contain tokens, passwords, customer details, or business content unnecessary for investigation.
 
-Bài thuộc chương **Bảo mật dữ liệu** của module Datadog, tập trung vào ba nhóm:
+This lesson belongs to the Datadog module's **Data Security** chapter and focuses on three areas:
 
-- **Secrets**: thông tin xác thực hoặc giá trị có thể dùng để truy cập hệ thống.
-- **Debug snapshots**: trạng thái biến và ngữ cảnh thực thi thu trong lúc chạy.
-- **Session Replay**: dữ liệu dùng để dựng lại tương tác giao diện.
+- **Secrets**: authentication information or values usable to access systems.
+- **Debug snapshots**: variable state and execution context captured at runtime.
+- **Session Replay**: data used to reconstruct UI interactions.
 
-Mục tiêu là chọn đúng dữ liệu cần quan sát, đặt biện pháp bảo vệ đúng chỗ, kiểm chứng bằng dữ liệu giả và biết xử lý khi dữ liệu nhạy cảm đã đi vào telemetry.
+The goal is selecting the right observability data, placing protections in the right spots, verifying with mock data, and knowing how to respond when sensitive data has already entered telemetry.
 
-Sau bài học, bạn cần phân biệt được:
+After this lesson, you should be able to distinguish:
 
-| Câu hỏi | Ý nghĩa |
+| Question | Significance |
 | --- | --- |
-| Có cần thu giá trị gốc không? | Quyết định tại thiết kế instrumentation |
-| Giá trị bị xử lý ở đâu? | Trước upload hay sau khi tới Datadog |
-| Ai có thể xem hoặc khôi phục? | Quyền đọc và khả năng unmask của từng cơ chế |
-| Dữ liệu đã thu được lưu ở đâu? | Sản phẩm, bản sao và đường chia sẻ |
-| Khi phát hiện lộ dữ liệu phải làm gì? | Ngăn phát sinh, thu hồi secret, xử lý dữ liệu tồn tại |
+| Is collecting the raw value necessary? | Decision made during instrumentation design |
+| Where is the value processed? | Before upload vs. after reaching Datadog |
+| Who can view or recover it? | Read permissions and unmask capabilities of each mechanism |
+| Where is collected data stored? | Products, copies, and sharing paths |
+| What to do when exposure is discovered? | Stop generation, revoke secrets, handle existing data |
 
-Tên hệ thống, người dùng, marker và số liệu dưới đây là **ví dụ giả lập**. Tính năng được đối chiếu với tài liệu Datadog ngày 29/11/2026; cần kiểm tra SDK, runtime, site và cấu hình thực tế trước khi áp dụng.
+System names, users, markers, and figures below are **simulated examples**. Features were checked against Datadog documentation as of 2026-11-29; verify actual SDKs, runtimes, sites, and configurations before applying.
 
-## 2. Lập bản đồ dữ liệu nhạy cảm trước khi bật thêm thu thập
+## 2. Map Sensitive Data Before Enabling More Collection
 
-Một giá trị có thể xuất hiện ở nhiều nơi:
+A single value can appear in multiple places:
 
 ```mermaid
 flowchart LR
-    A["Request hoặc tương tác người dùng"] --> B["Logs"]
+    A["Request or user interaction"] --> B["Logs"]
     A --> C["APM traces"]
     A --> D["Debug snapshots"]
     A --> E["RUM events"]
     A --> F["Session Replay"]
-    B --> G["Truy vấn, dashboard, thông báo, bản sao"]
+    B --> G["Queries, dashboards, notifications, copies"]
     C --> G
     D --> G
     E --> G
     F --> G
 ```
 
-Sơ đồ minh họa các đường cần xem xét. Không phải ứng dụng nào cũng gửi đủ mọi loại tín hiệu.
+This diagram illustrates paths to review. Not every application sends every signal type.
 
-Phân loại dữ liệu trong ứng dụng giả lập:
+Data classification in the simulated application:
 
-| Nhóm | Ví dụ | Cách xử lý cần cân nhắc |
+| Group | Examples | Handling Options to Consider |
 | --- | --- | --- |
-| Credential | Access token, refresh token, private key, mật khẩu | Tránh thu giá trị gốc; có kế hoạch thu hồi nếu lộ |
-| Dữ liệu cá nhân | Email, số điện thoại, địa chỉ, định danh người dùng | Chỉ thu phần cần thiết; bảo vệ theo mục đích |
-| Nội dung nghiệp vụ | Ghi chú khách hàng, tài liệu, số dư | Xác định nhu cầu quan sát và người được xem |
-| Ngữ cảnh kỹ thuật | Service, env, version, error code | Giữ để điều tra nhưng kiểm tra giá trị có bị dùng sai không |
-| Dữ liệu dẫn xuất | Hash, mã rút gọn, nhóm phân loại | Đánh giá khả năng liên kết và thông tin còn lộ |
+| Credentials | Access tokens, refresh tokens, private keys, passwords | Avoid collecting raw values; have revocation plan if exposed |
+| Personal data | Email, phone number, address, user identifiers | Collect only necessary parts; protect by purpose |
+| Business content | Customer notes, documents, balances | Determine observation need and permitted viewers |
+| Technical context | Service, env, version, error code | Keep for debugging, yet check whether values are misused |
+| Derived data | Hashes, truncated codes, classification groups | Assess linkability and remaining exposed information |
 
-Không phải mọi chuỗi tên “token” có cùng chức năng. RUM client token được thiết kế để xuất hiện ở phía client và dùng cho gửi dữ liệu tới ứng dụng RUM; nó khác credential đọc hoặc quản lý API phía server. Vẫn cần quản lý việc sử dụng và tránh nhầm lẫn credential. [RUM client token](https://docs.datadoghq.com/data_security/real_user_monitoring/#client-token)
+Not every string named "token" serves the same function. A RUM client token is designed to appear client-side and send data to a RUM application; it differs from server-side API read or management credentials. Usage still must be governed to avoid credential mix-ups. [RUM client token](https://docs.datadoghq.com/data_security/real_user_monitoring/#client-token)
 
-Trong sổ dữ liệu, ghi cả **nơi phát sinh**, **nguồn telemetry**, **nơi xử lý**, **người được xem** và **người chịu trách nhiệm**. Một chính sách chỉ bảo vệ log không tự chứng minh snapshot hoặc replay chứa cùng giá trị đã được bảo vệ.
+In your data ledger, record **origin**, **telemetry source**, **processing location**, **permitted viewers**, and **accountable owner**. A policy protecting only logs does not prove snapshots or replays holding the same value are protected.
 
-## 3. Giảm dữ liệu ngay từ cách viết log và instrumentation
+## 3. Reduce Data Right at Logging and Instrumentation Design
 
-Trước khi thêm bộ lọc, xem có thể bỏ giá trị nhạy cảm khỏi dữ liệu chẩn đoán hay không. Khi điều tra một lỗi xác thực, thường cần biết bước nào thất bại, loại credential, mã lỗi và thời gian; không nhất thiết cần toàn bộ credential.
+Before adding filters, check whether sensitive values can be omitted from diagnostic data altogether. When investigating an authentication error, you usually need which step failed, credential kind, error code, and timing; you rarely need the whole credential.
 
-Ví dụ log thiết kế kém:
+Poorly designed log example:
 
 ```text
-Login failed: request=<toàn bộ request>, credentials=<toàn bộ object>
+Login failed: request=<entire request>, credentials=<entire object>
 ```
 
-Ví dụ cấu trúc tự soạn cho ứng dụng giả:
+Self-authored structure example for mock app:
 
 ```json
 {
@@ -83,9 +83,9 @@ Ví dụ cấu trúc tự soạn cho ứng dụng giả:
 }
 ```
 
-Mẫu không chứa credential gốc. `trace_reference` là tên minh họa, không phải hướng dẫn thay các trường correlation chuẩn của Datadog.
+This sample contains no raw credentials. `trace_reference` is an illustrative name, not an instruction to replace standard Datadog correlation fields.
 
-Một nguyên tắc thiết kế thực hành là xây object chẩn đoán từ các trường đã chọn:
+A practical design principle is constructing diagnostic objects from explicitly selected fields:
 
 ```text
 diagnostic = {
@@ -96,39 +96,39 @@ diagnostic = {
   elapsed_ms
 }
 
-Không đưa toàn bộ request, session, account hoặc secret container
-vào diagnostic chỉ để tiện xem khi lỗi.
+Do not put entire requests, sessions, accounts, or secret containers
+into diagnostics just for convenience during errors.
 ```
 
-Cách chọn trường giúp hiểu dữ liệu trước khi gửi. Bộ lọc theo pattern vẫn có thể cần để xử lý các đường phát sinh ngoài dự kiến, nhưng không nên là lý do tiếp tục xuất toàn bộ object chứa secret.
+Field selection clarifies data before transmission. Pattern filters may still be needed for unexpected paths, yet should not justify continuing to emit whole objects containing secrets.
 
-Cũng kiểm tra exception message, URL, query string, header, tên action và thuộc tính tùy chỉnh. Một giá trị được bỏ khỏi body vẫn có thể xuất hiện trong thông báo lỗi hoặc đường dẫn.
+Also inspect exception messages, URLs, query strings, headers, action names, and custom attributes. A value omitted from a body can still appear in an error message or URL path.
 
-## 4. Phân biệt các điểm bảo vệ trên đường đi dữ liệu
+## 4. Distinguish Protection Points Along the Data Path
 
-| Điểm bảo vệ | Mục đích | Giới hạn cần nhớ |
+| Protection Point | Purpose | Limitations to Remember |
 | --- | --- | --- |
-| Tại ứng dụng hoặc SDK | Không tạo telemetry chứa dữ liệu dư; scrub trước gửi khi có hỗ trợ | Cần kiểm tra từng đường instrumentation |
-| Pipeline trong môi trường của bạn | Xử lý trước khi chuyển tới đích ngoài | Filter và thứ tự processor phải đúng |
-| Datadog ingestion | Phát hiện hoặc xử lý phần khớp rule | Dữ liệu đã tới backend |
-| Quyền đọc | Giới hạn ai xem dữ liệu đã thu | Không xóa giá trị đã ingest |
-| Retention và deletion | Quản lý dữ liệu tồn tại theo vòng đời | Không thay cho thu hồi credential bị lộ |
+| Application or SDK | Avoid creating telemetry with excess data; scrub pre-send where supported | Must inspect every instrumentation path |
+| Pipeline in your environment | Process before forwarding to external destinations | Filters and processor ordering must be right |
+| Datadog ingestion | Detect or process rule matches | Data already reached backend |
+| Read permissions | Limit who views collected data | Does not erase already-ingested values |
+| Retention and deletion | Manage existing data by lifecycle | Does not substitute for revoking exposed credentials |
 
-Sensitive Data Scanner trong cloud xử lý dữ liệu sau khi dữ liệu rời môi trường của bạn. Cơ chế scanner trong Observability Pipelines có thể xử lý logs trong môi trường trước khi chuyển đi. [Sensitive Data Scanner](https://docs.datadoghq.com/security/sensitive_data_scanner/)
+Cloud Sensitive Data Scanner processes data after it leaves your environment. Scanner mechanisms in Observability Pipelines can process logs inside your environment before forwarding. [Sensitive Data Scanner](https://docs.datadoghq.com/security/sensitive_data_scanner/)
 
-Với pipeline, chỉ event khớp filter của processor mới được scan; event không khớp vẫn đi tiếp tới bước sau. Do đó phải kiểm tra phạm vi filter, không chỉ kiểm tra rule có tồn tại. [Sensitive Data Scanner Processor](https://docs.datadoghq.com/observability_pipelines/processors/sensitive_data_scanner/)
+In pipelines, only events matching a processor's filter are scanned; non-matching events continue to subsequent steps. Therefore, verify filter scope rather than merely checking whether a rule exists. [Sensitive Data Scanner Processor](https://docs.datadoghq.com/observability_pipelines/processors/sensitive_data_scanner/)
 
-Trong Session Replay, dữ liệu đã mask không được thu ở dạng gốc để gửi lên và masking không thể đảo ngược. Cách đó khác hành động Mask của Sensitive Data Scanner có khả năng unmask bằng quyền tương ứng. [Replay privacy](https://docs.datadoghq.com/session_replay/privacy_options/)
+In Session Replay, masked data is not collected in raw form for upload, and masking cannot be reversed. That differs from Sensitive Data Scanner's Mask action, which supports unmasking via corresponding permissions. [Replay privacy](https://docs.datadoghq.com/session_replay/privacy_options/)
 
-Không dùng từ “masked” một mình trong hồ sơ. Hãy ghi tên cơ chế, vị trí xử lý và có thể khôi phục giá trị hay không. Hai màn hình cùng hiển thị dấu che có thể đại diện cho hai mức bảo vệ khác nhau.
+Do not use the word "masked" alone in records. State exact mechanism name, processing location, and whether values are recoverable. Two screens displaying mask characters can represent two very different levels of protection.
 
-## 5. Debug snapshots chứa những gì cần quan tâm
+## 5. What Debug Snapshots Contain That Matters
 
-Live Debugger thu ngữ cảnh thực thi, giá trị biến và tham số tại logpoint mà không dừng ứng dụng. Logpoint hết hiệu lực khi Debug Session kết thúc; Dynamic Instrumentation còn có spans, tags và metrics tồn tại đến khi bị tắt. Hai sản phẩm dùng chung công nghệ instrumentation nhưng có vòng đời khác. [Live Debugger](https://docs.datadoghq.com/tracing/live_debugger/)
+Live Debugger captures execution context, variable values, and arguments at logpoints without stopping the application. Logpoints expire when a Debug Session ends; Dynamic Instrumentation also produces spans, tags, and metrics that persist until disabled. Both products share instrumentation technology yet have different lifecycles. [Live Debugger](https://docs.datadoghq.com/tracing/live_debugger/)
 
-Các quyền hiện có gồm `live_debugger_read`, `live_debugger_write` và `live_debugger_redaction_write`; quyền cuối dùng để đổi redaction mode. Runtime, SDK, Agent và site phải đáp ứng điều kiện hỗ trợ. [Live Debugger permissions](https://docs.datadoghq.com/tracing/live_debugger/#permissions)
+Available permissions include `live_debugger_read`, `live_debugger_write`, and `live_debugger_redaction_write`; the last modifies redaction mode. Runtimes, SDKs, Agents, and sites must meet support requirements. [Live Debugger permissions](https://docs.datadoghq.com/tracing/live_debugger/#permissions)
 
-Một object được capture có thể chứa nhiều hơn giá trị bạn đang quan tâm:
+A captured object can hold far more than the value you care about:
 
 ```text
 CheckoutContext
@@ -140,148 +140,148 @@ CheckoutContext
   └─ privateMemo
 ```
 
-Nếu câu hỏi chỉ là “retryCount có tăng sai không?”, capture toàn bộ CheckoutContext làm tăng phạm vi dữ liệu cần bảo vệ. Có thể bắt đầu bằng trường hoặc điều kiện nhỏ hơn, tùy khả năng SDK và logpoint hiện hành.
+If the question is only "did retryCount increment wrongly?", capturing the entire CheckoutContext expands the data surface needing protection. Start with smaller fields or conditions depending on current SDK and logpoint capabilities.
 
-Hết hạn một logpoint nghĩa là ngừng cơ chế thu đó theo vòng đời của nó. Điều này không tự chứng minh các snapshot hoặc log đã upload trước đó đã được xóa. Hồ sơ thực hành cần tách thời điểm ngừng thu với việc quản lý dữ liệu đã tồn tại.
+Expiring a logpoint means stopping that collection mechanism per its lifecycle. It does not prove previously uploaded snapshots or logs were deleted. Practice records should separate stopping collection from managing existing data.
 
-Trước tạo Debug Session, ghi:
+Before creating a Debug Session, record:
 
-| Nội dung | Ví dụ giả lập |
+| Item | Simulated Example |
 | --- | --- |
-| Câu hỏi | Vì sao retry tăng từ 1 lên 4? |
-| Phạm vi | Checkout trong env lab, version lab-v1 |
-| Dữ liệu cần | Retry count, branch, reason code |
-| Dữ liệu tránh thu | Credential, profile đầy đủ, ghi chú |
-| Thời hạn | Đủ cho ca thử đã định nghĩa |
-| Người theo dõi | Chủ ứng dụng trong buổi thực hành |
-| Tiêu chí dừng | Đã trả lời câu hỏi hoặc cần đổi hướng |
+| Question | Why did retries increment from 1 to 4? |
+| Scope | Checkout in env lab, version lab-v1 |
+| Needed data | Retry count, branch, reason code |
+| Data to avoid | Credentials, full profiles, memos |
+| Duration | Sufficient for defined test case |
+| Monitorer | Application owner during practice session |
+| Stop criteria | Question answered or direction needs changing |
 
-## 6. Redaction theo identifier và type
+## 6. Redaction by Identifier and Type
 
-Live Debugger có rule theo identifier và type xử lý trong hạ tầng trước upload; Sensitive Data Scanner của cloud xử lý sau upload. SDK có danh sách identifier nhạy cảm mặc định và có thể bổ sung cấu hình ở **môi trường ứng dụng**, không phải chỉ ở Agent. [Live Debugger Sensitive Data Scrubbing](https://docs.datadoghq.com/tracing/live_debugger/sensitive-data-scrubbing/)
+Live Debugger has identifier-based and type-based rules processed in infrastructure prior to upload; cloud Sensitive Data Scanner processes post-upload. The SDK includes a default sensitive identifier list and accepts extra configuration in the **application environment**, not solely at the Agent. [Live Debugger Sensitive Data Scrubbing](https://docs.datadoghq.com/tracing/live_debugger/sensitive-data-scrubbing/)
 
-Ví dụ cấu hình minh họa theo tài liệu, cần kiểm tra hỗ trợ của SDK đang dùng:
+Illustrative configuration examples per documentation; check support for the SDK in use:
 
 ```text
 DD_DYNAMIC_INSTRUMENTATION_REDACTED_IDENTIFIERS=customerEmail,resetCode,privateMemo
 DD_DYNAMIC_INSTRUMENTATION_REDACTED_TYPES=com.example.auth.SecretBundle
 ```
 
-Type redaction có thể chặn upload nội dung type đã chọn và ngăn đặt probe trong class được redact. Các lựa chọn loại trừ identifier khỏi danh sách mặc định cần được đánh giá vì có thể làm hiện lại giá trị trước đó được bảo vệ. [Identifier và type rules](https://docs.datadoghq.com/tracing/live_debugger/sensitive-data-scrubbing/)
+Type redaction can block uploading contents of chosen types and prevent placing probes inside redacted classes. Options excluding identifiers from default lists must be evaluated carefully because they can re-expose previously protected values. [Identifier and type rules](https://docs.datadoghq.com/tracing/live_debugger/sensitive-data-scrubbing/)
 
-Các tên trong ví dụ là tự đặt. Cấu hình chỉ có tác dụng khi khớp cấu trúc và runtime thực tế.
+Names in examples are arbitrary. Configurations take effect only when matching actual structures and runtimes.
 
-Bộ thử tự soạn:
+Self-authored test suite:
 
-| Vị trí giá trị giả | Điều cần xác nhận |
+| Mock Value Location | What to Confirm |
 | --- | --- |
-| Tham số tên resetCode | Có được scrub theo identifier không? |
-| Local variable cùng tên | Cơ chế có áp dụng ở vị trí này không? |
-| Field privateMemo trong object | Có bị lộ qua cách hiển thị object khác không? |
-| Object thuộc SecretBundle | Type có khớp tên và được xử lý không? |
-| Chuỗi secret đặt ở tên trung tính payload | Identifier rule có đủ hay cần giảm capture hoặc lớp khác? |
+| Parameter named `resetCode` | Is it scrubbed by identifier? |
+| Local variable with same name | Does mechanism apply here? |
+| Field `privateMemo` inside object | Is it exposed through other object displays? |
+| Object of type `SecretBundle` | Does type match name and get processed? |
+| Secret string under neutral name `payload` | Is identifier rule enough, or reduce capture / add another layer? |
 
-Không đổi tên biến để né redaction nhằm làm bài debug dễ hơn. Nếu redaction làm thiếu ngữ cảnh, hãy tìm dấu hiệu thay thế như mã lý do, loại giá trị, trạng thái xử lý hoặc số lần thử.
+Do not rename variables to evade redaction just to make debugging easier. If redaction removes needed context, look for substitute signals such as reason codes, value types, processing statuses, or attempt counts.
 
-Một tên biến trung tính có thể vẫn chứa secret; một giá trị số có thể vẫn là mã nhạy cảm. Việc dữ liệu không khớp một tên phổ biến không có nghĩa dữ liệu đó phù hợp để thu.
+A neutrally named variable can still hold a secret; a numeric value can still be a sensitive code. Failing to match common names does not make data safe to collect.
 
-## 7. Strict Mode và Targeted Mode không thay cho phân loại dữ liệu
+## 7. Strict Mode and Targeted Mode Do Not Replace Data Classification
 
-Live Debugger hiện có Strict Mode, chỉ giữ hiển thị số và Boolean, và Targeted Mode, xử lý các pattern nhạy cảm cùng phát hiện secret có entropy cao. Mode không thể tắt hoàn toàn; đổi mode cần quyền riêng. [Mode-based redaction](https://docs.datadoghq.com/tracing/live_debugger/sensitive-data-scrubbing/#mode-based-redaction)
+Live Debugger currently provides Strict Mode, which displays only numbers and Booleans, and Targeted Mode, which handles sensitive patterns along with high-entropy secret detection. Modes cannot be turned off completely; switching modes requires dedicated permissions. [Mode-based redaction](https://docs.datadoghq.com/tracing/live_debugger/sensitive-data-scrubbing/#mode-based-redaction)
 
-Chọn mode theo câu hỏi điều tra và yêu cầu dữ liệu của môi trường, sau đó kiểm chứng bằng mẫu. Không tự hạ mức bảo vệ chỉ vì một giá trị trong snapshot bị che.
+Choose modes based on investigation questions and environment data requirements, then verify with samples. Do not lower protection levels just because one value in a snapshot got masked.
 
-| Câu hỏi điều tra giả lập | Dữ liệu có thể đủ |
+| Simulated Investigation Question | Potentially Sufficient Data |
 | --- | --- |
-| Có đi vào nhánh retry không? | Boolean hoặc nhãn nhánh không nhạy cảm |
-| Retry có vượt giới hạn không? | Số lần thử và ngưỡng |
-| Credential có hết hạn không? | Kết quả validation và reason code |
-| Object có được tạo không? | Trạng thái tồn tại hoặc loại object |
-| Dependency nào lỗi? | Tên dependency đã được phép thu |
+| Did execution enter the retry branch? | Boolean or non-sensitive branch label |
+| Did retries exceed the limit? | Attempt count and threshold |
+| Did the credential expire? | Validation outcome and reason code |
+| Was the object created? | Existence status or object type |
+| Which dependency failed? | Permitted dependency name |
 
-Strict Mode giữ số và Boolean không có nghĩa mọi giá trị số đều vô hại. Một mã định danh tài khoản, số dư hoặc mã khôi phục có thể ở dạng số. Với dữ liệu như vậy, vẫn phải giảm capture và kiểm tra quy tắc phù hợp.
+Strict Mode retaining numbers and Booleans does not mean every numeric value is harmless. Account identifiers, balances, or recovery codes can be numeric. For such data, still reduce capture and verify appropriate rules.
 
-Targeted Mode không tạo ra bảo đảm mọi secret với mọi định dạng đều được nhận diện. Bộ thử cần gồm giá trị giả có tên trường lạ, lồng trong object và xuất hiện trong message. Những trường hợp không được xử lý phải được ghi thành khoảng trống cụ thể.
+Targeted Mode does not guarantee every secret in every format is detected. Test suites should include mock values with unfamiliar field names, nested inside objects, and inside messages. Unhandled cases must be documented as explicit gaps.
 
-## 8. Thiết kế một phiên debug có phạm vi và điểm dừng
+## 8. Design a Scoped Debug Session with a Stopping Point
 
-Một phiên debug cần một câu hỏi, một phạm vi và một điều kiện hoàn tất. Bật thu biến rộng trong thời gian dài làm khó xác định dữ liệu nào thực sự cần cho điều tra.
+A debug session needs a question, a scope, and a completion condition. Leaving broad variable capture enabled long term makes it hard to know which data is genuinely needed for debugging.
 
-Ví dụ kế hoạch tự soạn:
+Self-authored plan example:
 
 ```text
-Câu hỏi: Tại sao checkout retry lần thứ tư?
-Môi trường: lab
+Question: Why does checkout retry a fourth time?
+Environment: lab
 Service: checkout-api
 Version: lab-v1
-Điểm quan sát: Nhánh quyết định retry
-Giá trị cần: attempt, maxAttempts, reasonCode
-Giá trị tránh thu: request đầy đủ, auth context, customer profile
-Điều kiện: Chỉ ca thử có marker LAB-RETRY-CASE
-Người theo dõi: Chủ buổi thực hành
-Điểm dừng: Có đủ ví dụ để xác định điều kiện nhánh
+Observation point: Retry decision branch
+Needed values: attempt, maxAttempts, reasonCode
+Values to avoid: full request, auth context, customer profile
+Condition: Only test cases carrying marker LAB-RETRY-CASE
+Monitorer: Practice session owner
+Stopping point: Enough examples to determine branch condition
 ```
 
-Không dùng một điều kiện có secret thật trong cấu hình logpoint. Điều kiện cũng là nội dung cần được quản lý và có thể xuất hiện trong lịch sử cấu hình.
+Do not use a condition containing real secrets inside logpoint configuration. Conditions are also content requiring governance and can appear in config history.
 
-Trình tự thực hành đề xuất:
+Suggested practice sequence:
 
-1. Kiểm tra runtime, SDK, mode và các rule đang có.
-2. Tạo dữ liệu giả cho ca lỗi.
-3. Bắt đầu với dữ liệu nhỏ đủ trả lời câu hỏi.
-4. Quan sát cả thông tin cần và dấu hiệu thu dư.
-5. Dừng nếu thấy dữ liệu ngoài phạm vi hoặc tác động không mong muốn.
-6. Kết thúc thu khi đã trả lời câu hỏi.
-7. Ghi dữ liệu đã tạo, nơi lưu và phần cần xử lý tiếp.
+1. Check runtime, SDK, mode, and active rules.
+2. Create mock data for the error case.
+3. Start with minimal data sufficient to answer the question.
+4. Watch both needed details and signs of over-collection.
+5. Stop if out-of-scope data or unwanted side effects appear.
+6. End collection once the question is answered.
+7. Record generated data, storage locations, and follow-up items.
 
-Sổ kết thúc phiên:
+Session closure ledger:
 
-| Mục | Nội dung cần ghi |
+| Item | What to Record |
 | --- | --- |
-| Điều đã biết | Nhánh nào khiến retry vượt dự kiến |
-| Bằng chứng | Liên kết được phép và đoạn mô tả tối thiểu |
-| Phạm vi dữ liệu | Loại snapshot hoặc log đã tạo |
-| Redaction | Cơ chế và kết quả kiểm tra bằng marker giả |
-| Trạng thái logpoint | Đã ngừng hoặc hết phiên theo xác nhận |
-| Dữ liệu tồn tại | Retention, quyền và nhu cầu xử lý tiếp |
-| Người chịu trách nhiệm | Người đóng phiên và chủ dữ liệu |
+| What was learned | Which branch caused unexpected retries |
+| Evidence | Permitted links and minimal description |
+| Data scope | Types of snapshots or logs created |
+| Redaction | Mechanism and mock-marker check results |
+| Logpoint status | Confirmed stopped or expired |
+| Existing data | Retention, permissions, and further handling needed |
+| Accountable party | Session closer and data owner |
 
-Đừng dán nguyên snapshot vào kênh chung để chứng minh đã tìm thấy lỗi. Có thể mô tả “attempt vượt maxAttempts tại nhánh X” và dẫn tới nguồn có quyền phù hợp.
+Do not paste full snapshots into public channels to prove a bug was found. You can write "attempt exceeded maxAttempts in branch X" and link to the appropriately permissioned source.
 
-## 9. Exception Replay cũng cần nằm trong bản đồ thu thập
+## 9. Exception Replay Must Also Sit in the Collection Map
 
-Exception Replay thu stack trace, ngữ cảnh và giá trị biến quanh exception rồi đưa vào Error Tracking. Tài liệu hiện mô tả hỗ trợ theo runtime và SDK, có trường hợp bật mặc định khi đủ điều kiện. Sản phẩm áp dụng cho exception từ APM, không phải mọi lỗi logs hoặc RUM. [Exception Replay in Error Tracking](https://docs.datadoghq.com/error_tracking/backend/exception_replay/)
+Exception Replay captures stack traces, context, and variable values around exceptions and attaches them to Error Tracking. Current documentation describes support by runtime and SDK, with some cases enabled by default when eligible. The product applies to APM exceptions, not all log or RUM errors. [Exception Replay in Error Tracking](https://docs.datadoghq.com/error_tracking/backend/exception_replay/)
 
-Điều này có nghĩa bản đồ dữ liệu cần xem cả nguồn thu tự động quanh exception, không chỉ các logpoint do người dùng chủ động tạo.
+This means data maps must account for automatic collection around exceptions, not only user-created logpoints.
 
-Tình huống giả lập:
+Simulated scenario:
 
 ```text
-Phương thức validatePayment nhận:
+Method validatePayment receives:
 - request metadata
 - retry state
 - secret container
 - customer note
 
-Exception xảy ra trong validatePayment.
-Câu hỏi bảo vệ:
-- Những biến nào có thể được snapshot?
-- Identifier/type rule có khớp secret container không?
-- Exception message có tự chứa giá trị gốc không?
-- Ai có quyền mở dữ liệu chẩn đoán của issue?
+Exception occurs in validatePayment.
+Protection questions:
+- Which variables may be snapshotted?
+- Do identifier/type rules match secret container?
+- Does the exception message itself contain raw values?
+- Who has permission to open issue diagnostic data?
 ```
 
-Tài liệu Exception Replay liên hệ cơ chế scrubbing với công nghệ instrumentation tương ứng. Cần đối chiếu thiết lập theo SDK thực tế thay vì sao chép cấu hình của ngôn ngữ khác. [Sensitive data trong Exception Replay](https://docs.datadoghq.com/error_tracking/backend/exception_replay/)
+Exception Replay documentation ties scrubbing mechanisms to the corresponding instrumentation technology. Cross-check settings against your exact SDK rather than copying configs from another language. [Sensitive data in Exception Replay](https://docs.datadoghq.com/error_tracking/backend/exception_replay/)
 
-Trong buổi thực hành, tạo exception bằng object giả. Không dùng credential production để kiểm tra cơ chế redact. Nếu không có snapshot, kiểm tra enablement, điều kiện hỗ trợ, thời gian và dữ liệu được giữ trước khi kết luận redaction đã hoạt động.
+In practice sessions, trigger exceptions using mock objects. Do not use production credentials to test redaction. If no snapshot appears, check enablement, eligibility conditions, timing, and retained data before assuming redaction worked.
 
-Việc không nhìn thấy marker trong một snapshot không chứng minh marker đã bị scrub nếu snapshot chưa từng được tạo. Cần có một trường chẩn đoán không nhạy cảm đi kèm để xác nhận đúng ca thử đã được quan sát.
+Not seeing a marker in a snapshot does not prove the marker was scrubbed if no snapshot was ever generated. Include a non-sensitive diagnostic field to confirm the exact test case was observed.
 
-## 10. Session Replay trên Browser: mặc định và ngoại lệ nhỏ
+## 10. Browser Session Replay: Defaults and Small Exceptions
 
-Với Browser SDK, `defaultPrivacyLevel` hỗ trợ các mức như `mask`, `mask-user-input`, `allow`; tài liệu hiện ghi mặc định là `mask`. Chỉ che input không có nghĩa che mọi text được render ở nơi khác. Có thể đặt privacy cho từng HTML element bằng thuộc tính hoặc class. [Session Replay Privacy Options](https://docs.datadoghq.com/session_replay/privacy_options/)
+With the Browser SDK, `defaultPrivacyLevel` supports levels such as `mask`, `mask-user-input`, and `allow`; current documentation notes `mask` as default. Masking inputs alone does not mask rendered text elsewhere. Privacy can be set per HTML element via attributes or classes. [Session Replay Privacy Options](https://docs.datadoghq.com/session_replay/privacy_options/)
 
-Ví dụ phần cấu hình cần ghép vào cấu hình RUM Browser đã có:
+Example config snippet to merge into an existing RUM Browser setup:
 
 ```javascript
 const replayPrivacyOptions = {
@@ -290,388 +290,388 @@ const replayPrivacyOptions = {
 };
 ```
 
-Mẫu tập trung vào privacy, không phải cấu hình SDK đầy đủ. Cần đối chiếu phiên bản và cách tích hợp của ứng dụng.
+This sample focuses on privacy, not a complete SDK setup. Cross-check application versions and integration methods.
 
-Ví dụ HTML giả:
+Mock HTML example:
 
 ```html
 <section data-dd-privacy="hidden">
-  <p>Hồ sơ khách hàng giả</p>
+  <p>Mock customer profile</p>
   <p>LAB-PRIVATE-NOTE-001</p>
 </section>
 
 <button data-dd-privacy="allow"
         data-dd-action-name="Submit checkout">
-  Xác nhận
+  Confirm
 </button>
 ```
 
-Trong ví dụ, vùng hồ sơ cần được ẩn; phần được cho phép là nội dung tĩnh đã chọn. Không gắn `allow` lên một container lớn chứa nội dung động mà chưa kiểm tra.
+In this example, the profile section should be hidden; the allowed piece is chosen static content. Do not attach `allow` onto a large container holding dynamic content without testing.
 
-`hidden` thay phần tử bằng một vùng che; `enablePrivacyForActionName` dùng cùng mức `mask` để bảo vệ tên action mặc định, có tương tác với các override. [Element và action privacy](https://docs.datadoghq.com/session_replay/privacy_options/)
+`hidden` replaces the element with a masked placeholder region; `enablePrivacyForActionName` applies `mask` by default to protect action names, interacting with overrides. [Element and action privacy](https://docs.datadoghq.com/session_replay/privacy_options/)
 
-Các giá trị nhạy cảm thường không chỉ nằm trong input:
+Sensitive values often live outside inputs:
 
-| Vị trí giao diện | Ca thử cần có |
+| UI Location | Required Test Case |
 | --- | --- |
-| Ô nhập | Nhập marker rồi gửi form |
-| Text sau submit | Marker xuất hiện trong kết quả hoặc thông báo lỗi |
-| Modal | Mở chi tiết hồ sơ sau khi trang đã chạy |
-| Tooltip hoặc menu | Nội dung chỉ xuất hiện sau tương tác |
-| Nội dung lazy load | Dữ liệu thêm vào DOM sau khi bắt đầu phiên |
-| Ảnh hoặc canvas | Kiểm tra kiểu nội dung ứng dụng thực sự dùng |
-| Nút có text động | Xem action name có vô tình chứa dữ liệu người dùng không |
+| Input field | Enter marker and submit form |
+| Post-submit text | Marker appears in result or error message |
+| Modal | Open profile details after page is active |
+| Tooltip or menu | Content appearing only after interaction |
+| Lazy-loaded content | Data added to DOM after session starts |
+| Image or canvas | Inspect actual content types app uses |
+| Button with dynamic text | Check if action name accidentally includes user data |
 
-Không áp dụng nguyên cấu hình Browser cho Mobile hoặc Electron. Mỗi SDK có API và giới hạn riêng; chọn đúng phần tài liệu của nền tảng đang dùng.
+Do not apply Browser configs verbatim to Mobile or Electron. Each SDK has distinct APIs and limits; read documentation for the exact platform in use.
 
-## 11. RUM metadata phải được kiểm tra riêng với replay
+## 11. RUM Metadata Must Be Checked Separately from Replay
 
-Một vùng trong replay đã che vẫn có thể đi kèm RUM event chứa URL, tên action, lỗi hoặc custom context cần xem xét riêng. Cần đặt phép kiểm tra cho từng nguồn, không dùng một hình replay để đại diện cho mọi telemetry.
+A masked region in replay can still accompany RUM events containing URLs, action names, errors, or custom context needing separate review. Place tests on each source rather than letting one replay screenshot stand in for all telemetry.
 
-Browser RUM cung cấp `beforeSend` để xem, thay đổi các thuộc tính được hỗ trợ hoặc bỏ một số event trước khi gửi. Phải đối chiếu danh sách trường được sửa và quy tắc của SDK. [Enrich and control Browser RUM data](https://docs.datadoghq.com/real_user_monitoring/guide/enrich-and-control-rum-data/)
+Browser RUM provides `beforeSend` to inspect, modify supported attributes, or drop certain events before transmission. Cross-check editable field lists and SDK rules. [Enrich and control Browser RUM data](https://docs.datadoghq.com/real_user_monitoring/guide/enrich-and-control-rum-data/)
 
-Kế hoạch kiểm soát tự soạn:
+Self-authored control plan:
 
 ```text
 URL:
-- Tránh đưa credential vào URL ngay từ thiết kế.
-- Kiểm tra view URL, resource URL và referrer theo dữ liệu thực tế.
+- Avoid placing credentials in URLs by design.
+- Inspect view URLs, resource URLs, and referrers against real data.
 
 Action:
-- Dùng tên ổn định mô tả thao tác.
-- Tránh dùng email hoặc giá trị người dùng nhập làm tên action.
+- Use stable names describing the interaction.
+- Avoid using emails or user-entered values as action names.
 
 Error:
-- Tránh nối secret hoặc toàn bộ response vào error message.
+- Avoid concatenating secrets or full responses into error messages.
 
 Context:
-- Chọn các trường cần cho điều tra.
-- Không gán toàn bộ user profile hoặc session object vào context.
+- Pick fields needed for investigation.
+- Do not attach whole user profiles or session objects to context.
 ```
 
-Mẫu tên action phù hợp cho bài tập: `Submit checkout`, `Open payment form`, `Retry request`. Một tên như `Submit order for <email>` tạo thêm nơi chứa thông tin người dùng mà thường không cần cho việc đếm thao tác.
+Suitable action names for the exercise: `Submit checkout`, `Open payment form`, `Retry request`. A name like `Submit order for <email>` creates another place holding user info rarely needed for counting actions.
 
-`beforeSend` trong tài liệu trên xử lý RUM events. Không coi việc đã sửa callback là bằng chứng riêng rằng DOM được record trong Session Replay đã được bảo vệ; replay cần kiểm tra bằng cơ chế privacy của nó.
+`beforeSend` in the documentation above processes RUM events. Do not treat modifying that callback as standalone proof DOM content recorded in Session Replay is protected; replay must be verified via its own privacy mechanism.
 
-Bộ kiểm chứng nên mở cả:
+Verification suites should inspect all of these:
 
-- Replay của ca thử.
-- RUM view, action, error và resource liên quan khi có.
-- Logs hoặc spans được liên kết nếu ứng dụng có gửi.
-- Các thuộc tính tùy chỉnh do nhóm tự thêm.
+- The test case's replay.
+- Related RUM views, actions, errors, and resources when present.
+- Linked logs or spans if emitted by the app.
+- Custom attributes added by the team.
 
-RUM có các lựa chọn cấu hình thu thập và quyền xem riêng; việc thêm tên hoặc email vào user context là lựa chọn của ứng dụng, không phải điều bắt buộc để quan sát phiên. [RUM Data Security](https://docs.datadoghq.com/data_security/real_user_monitoring/)
+RUM includes collection options and separate viewing permissions; adding names or emails to user context is an application choice, not a requirement for observing sessions. [RUM Data Security](https://docs.datadoghq.com/data_security/real_user_monitoring/)
 
-## 12. Sensitive Data Scanner: chọn đúng phạm vi và hành động
+## 12. Sensitive Data Scanner: Choose the Right Scope and Action
 
-Sensitive Data Scanner có thể phát hiện và xử lý dữ liệu theo rule; cloud scanner hỗ trợ các phần dữ liệu khác nhau theo sản phẩm. Logs gồm message và attributes, trong khi APM/RUM được mô tả theo span hoặc event attribute values. Không giả định một rule cho Logs cũng đã quét mọi payload của mọi sản phẩm. [Sensitive Data Scanner](https://docs.datadoghq.com/security/sensitive_data_scanner/)
+Sensitive Data Scanner can detect and process data per rules; cloud scanner supports different data parts by product. Logs cover messages and attributes, whereas APM/RUM cover span or event attribute values. Do not assume a Logs rule scans all payloads across every product. [Sensitive Data Scanner](https://docs.datadoghq.com/security/sensitive_data_scanner/)
 
-Các hành động cần phân biệt:
+Actions to distinguish:
 
-| Hành động | Ý nghĩa cần hiểu khi thiết kế |
+| Action | Design Meaning to Understand |
 | --- | --- |
-| Redact | Thay toàn bộ phần khớp bằng giá trị đã chọn |
-| Partially redact | Chỉ che một phần giá trị |
-| Hash | Thay bằng định danh dẫn xuất không đảo ngược theo cơ chế được mô tả |
-| Mask | Có khả năng xem lại bằng quyền unmask tương ứng |
+| Redact | Replace whole match with chosen string |
+| Partially redact | Mask only part of the value |
+| Hash | Replace with non-reversible derived identifier per documented mechanism |
+| Mask | Viewable via corresponding unmask permission |
 
-Người có `data_scanner_unmask` có thể xem giá trị đã Mask. Datadog không khuyến nghị Mask cho credentials nếu không có kế hoạch xử lý và thay credential lộ. Sampling để scan không cho phép chọn hành động obfuscate; muốn xử lý phần khớp phải cấu hình phạm vi scan phù hợp. [Set Up Sensitive Data Scanner](https://docs.datadoghq.com/security/sensitive_data_scanner/setup/telemetry_data/)
+Users with `data_scanner_unmask` can view Masked values. Datadog does not recommend Mask for credentials without a plan to handle and rotate exposed credentials. Sampling for scanning disables obfuscation actions; to process matches, configure appropriate scan scope. [Set Up Sensitive Data Scanner](https://docs.datadoghq.com/security/sensitive_data_scanner/setup/telemetry_data/)
 
-Một setup cần trả lời:
+A setup must answer:
 
 ```text
-Nguồn dữ liệu nào được scan?
-Filter của group có khớp các event cần bảo vệ không?
-Rule nhận diện pattern nào?
-Rule áp dụng cho field nào?
-Hành động gì xảy ra khi khớp?
-Dữ liệu không khớp hoặc không được scan đi đâu?
-Ai có thể sửa rule hoặc unmask?
-Marker giả nào chứng minh từng trường hợp?
+Which data sources are scanned?
+Does the group filter match events needing protection?
+Which pattern does the rule recognize?
+Which fields does the rule apply to?
+What action occurs on match?
+Where does non-matching or unscanned data go?
+Who can edit rules or unmask?
+Which mock markers prove each case?
 ```
 
-Không dùng “đã phát hiện” thay cho “đã xử lý”. Một rule chỉ gắn dấu phát hiện hoặc chỉ scan mẫu có thể cung cấp cảnh báo mà không làm thay đổi giá trị gốc.
+Do not use "detected" interchangeably with "processed." A detection-only or sampled rule can alert without altering raw values.
 
-Hash cũng cần được đánh giá theo mục tiêu. Dù không đọc lại giá trị gốc bằng thao tác đảo ngược của cơ chế, một mã ổn định có thể vẫn cho phép liên kết nhiều sự kiện. Hãy ghi đó là dữ liệu dẫn xuất cần quản lý, không tự coi mọi hash là dữ liệu vô danh.
+Hashing must also be evaluated by goal. Even without reversing raw values through the mechanism, a stable code may allow correlating multiple events. Record it as derived data requiring governance rather than assuming all hashes are anonymous.
 
-Regex cho marker giả giúp kiểm tra pipeline, nhưng không chứng minh rule đã bao phủ mọi secret thật. Rule thực tế cần bộ ca đại diện, sai định dạng, lồng field và trường hợp gần giống nhưng không nhạy cảm.
+Regexes for mock markers test pipelines, yet do not prove rules cover every real secret. Real rules need suites covering representative cases, malformed cases, nested fields, and similar-looking non-sensitive strings.
 
-## 13. Quyền đọc, quyền cấu hình và vòng đời dữ liệu
+## 13. Read Permissions, Config Permissions, and Data Lifecycle
 
-Phân tách người có nhu cầu đọc thông tin chẩn đoán với người có thể bật thu thập hoặc giảm redaction. RUM có quyền xem replay riêng; Live Debugger có quyền ghi và quyền đổi redaction mode; Sensitive Data Scanner có quyền quản lý rule và unmask. Đối chiếu danh mục quyền hiện hành khi gán role. [Datadog Role Permissions](https://docs.datadoghq.com/account_management/rbac/permissions/)
+Separate people needing diagnostic read access from people able to enable collection or relax redaction. RUM has separate replay viewing permissions; Live Debugger has write permissions and redaction-mode change permissions; Sensitive Data Scanner has rule management and unmask permissions. Cross-check the current permissions catalog when assigning roles. [Datadog Role Permissions](https://docs.datadoghq.com/account_management/rbac/permissions/)
 
-Ma trận nhu cầu giả lập:
+Simulated need matrix:
 
-| Vai trò công việc | Nhu cầu | Phần cần cân nhắc riêng |
+| Job Role | Need | What Needs Separate Consideration |
 | --- | --- | --- |
-| Kỹ sư trực checkout | Xem dữ liệu lỗi được giao | Raw snapshot, replay hoặc unmask có thực sự cần không |
-| Chủ ứng dụng | Quản lý instrumentation của ứng dụng | Thay cấu hình có làm tăng dữ liệu thu không |
-| Chủ nền tảng | Quản lý pipeline và quyền | Phạm vi ảnh hưởng nhiều service |
-| Nhóm xử lý sự cố dữ liệu | Đánh giá phạm vi và khắc phục | Quyền cần có thời hạn và bằng chứng |
-| Người xem dashboard chung | Thông tin vận hành tổng quan | Có cần log/snapshot chi tiết không |
+| Checkout on-call | View assigned error data | Are raw snapshots, replay, or unmask truly needed? |
+| Application owner | Manage app instrumentation | Do config changes increase collected data? |
+| Platform owner | Manage pipelines and permissions | Blast radius across multiple services |
+| Data incident team | Assess scope and remediate | Access needs time limits and evidence |
+| General dashboard viewer | High-level ops info | Are detailed logs/snapshots needed? |
 
-Cần xem cả dashboard, notebook, thông báo, file export và ảnh chụp. Sao chép snapshot vào một tài liệu rộng quyền có thể tạo đường truy cập ngoài cấu hình ban đầu.
+Inspect dashboards, notebooks, notifications, exports, and screenshots too. Copying a snapshot into a broadly readable document creates an access path outside initial settings.
 
-Retention là một quyết định về thời gian dữ liệu tồn tại; permission là quyết định ai xem được trong thời gian đó. Khi giảm retention hoặc quyền, không tự suy rằng mọi bản sao đã được xử lý.
+Retention determines how long data persists; permissions determine who sees it during that period. When lowering retention or permissions, do not assume all copies were handled.
 
-Với buổi thực hành, ghi nơi tạo dữ liệu giả, thời hạn cần giữ và người đóng phiên. Với hệ thống thật, đối chiếu retention theo sản phẩm cùng các yêu cầu của tổ chức; không áp dụng một thời hạn mặc định cho mọi loại dữ liệu.
+For practice sessions, record where mock data was generated, how long to keep it, and who closes the session. For real systems, check product-level retention alongside organizational requirements; do not apply one default period to all data types.
 
-## 14. Bộ thử bằng marker giả
+## 14. Mock-Marker Test Suite
 
-Dùng marker chỉ dành cho kiểm tra, không có quyền truy cập bất kỳ hệ thống nào. Mục tiêu là nhận diện đường đi của dữ liệu, không thử bằng secret production.
+Use markers strictly for testing, carrying zero access to any system. The goal is tracing data paths, not testing with production secrets.
 
-Bộ dữ liệu tự soạn:
+Self-authored dataset:
 
 ```text
-Secret giả:       LAB_SECRET_Q7W8E9R0
-Email giả:        replay-lab@example.invalid
-Ghi chú giả:      LAB_PRIVATE_NOTE_001
-Mã định danh giả: 70000042
-Trường kỹ thuật:  attempt=4, maxAttempts=3
+Mock secret:      LAB_SECRET_Q7W8E9R0
+Mock email:       replay-lab@example.invalid
+Mock note:        LAB_PRIVATE_NOTE_001
+Mock identifier:  70000042
+Technical fields: attempt=4, maxAttempts=3
 ```
 
-Một regex chỉ phục vụ thử đường xử lý marker có thể là:
+A regex strictly for testing the marker processing path might be:
 
 ```text
 LAB_SECRET_[A-Z0-9]{8}
 ```
 
-Rule này không phải bộ phát hiện secret tổng quát. Khớp marker chỉ chứng minh đường dữ liệu và hành động đã chọn trong ca thử.
+This rule is not a general secret detector. Matching markers only proves the data path and chosen action in the test case.
 
-Ma trận kiểm chứng:
+Verification matrix:
 
-| Ca | Nơi đặt marker | Điều cần quan sát |
+| Case | Where Marker Is Placed | What to Observe |
 | --- | --- | --- |
-| D1 | Biến tên resetCode | Identifier redaction có xử lý không |
-| D2 | Field của SecretBundle | Type redaction có khớp không |
-| D3 | Biến tên payload | Phát hiện khoảng trống của rule theo tên |
-| D4 | Exception message giả | Message có tạo đường chứa dữ liệu khác không |
-| R1 | Input trên form | Replay có bảo vệ đúng không |
-| R2 | Text lỗi sau submit | Nội dung render lại có còn lộ không |
-| R3 | Modal lazy load | Privacy còn áp dụng sau khi DOM đổi không |
-| R4 | URL hoặc action name giả | RUM metadata có được xử lý riêng không |
-| L1 | Log message | Scanner có scan đúng source và field không |
-| L2 | Nested attribute | Quy tắc có bao phủ field lồng không |
-| N1 | Giá trị số giả | Có đang giả định mọi số đều an toàn không |
-| A1 | Tài khoản giới hạn | Người không có nhiệm vụ có xem dữ liệu không |
+| D1 | Variable named `resetCode` | Does identifier redaction handle it? |
+| D2 | Field inside `SecretBundle` | Does type redaction match? |
+| D3 | Variable named `payload` | Detect gaps in name-based rules |
+| D4 | Mock exception message | Does message create another data leak path? |
+| R1 | Form input | Does replay protect properly? |
+| R2 | Post-submit error text | Is re-rendered content still exposed? |
+| R3 | Lazy-loaded modal | Does privacy still apply after DOM mutation? |
+| R4 | Mock URL or action name | Is RUM metadata handled separately? |
+| L1 | Log message | Does scanner scan exact source and field? |
+| L2 | Nested attribute | Do rules cover nested fields? |
+| N1 | Mock numeric value | Are we assuming all numbers are safe? |
+| A1 | Restricted account | Can non-tasked users see data? |
 
-Cần một trường kỹ thuật không nhạy cảm để xác nhận event đã được thu. Nếu cả marker lẫn trường kỹ thuật đều không xuất hiện, có thể ca thử chưa được record, không khớp query hoặc chưa được ingest.
+Include a non-sensitive technical field to confirm the event was collected. If neither marker nor technical field appears, the test case may not have been recorded, missed the query, or failed ingestion.
 
-Ghi expected trước actual:
+Record expected before actual:
 
 ```text
-Ca: R2
+Case: R2
 Marker: LAB_PRIVATE_NOTE_001
-Vị trí: Text lỗi sau submit
-Expected replay: Không xuất hiện nội dung gốc.
-Expected RUM metadata: Không chứa marker trong action/error/context.
-Actual: Chưa kiểm tra trong ví dụ.
-Bằng chứng: Chỉ điền sau khi thực sự quan sát.
+Location: Error text after submit
+Expected replay: Original content does not appear.
+Expected RUM metadata: Contains no marker in action/error/context.
+Actual: Not tested in example.
+Evidence: Fill only after actual observation.
 ```
 
-Kiểm tra thêm dữ liệu hợp lệ gần giống để phát hiện che quá rộng. Ví dụ reason code hoặc tên dependency cần cho điều tra phải còn sử dụng được sau khi bổ sung rule.
+Also test legitimate lookalike data to catch overly broad masking. For instance, reason codes or dependency names needed for debugging must remain usable after adding rules.
 
-## 15. Tình huống giả lập: replay đã che nhưng dữ liệu vẫn đi qua nguồn khác
+## 15. Simulated Scenario: Replay Masked Yet Data Leaks via Another Source
 
-Giả sử nhóm checkout thử một màn hình khôi phục phiên. Kết quả quan sát được dựng cho bài:
+Suppose the checkout team tests a session recovery screen. Simulated observations built for this lesson:
 
-| Bằng chứng | Quan sát giả lập |
+| Evidence | Simulated Observation |
 | --- | --- |
-| E01 | Replay che vùng chứa LAB_PRIVATE_NOTE_001 |
-| E02 | RUM error context vẫn có LAB_PRIVATE_NOTE_001 |
-| E03 | Debug snapshot có field payload chứa secret giả |
-| E04 | Biến resetCode đã được scrub |
-| E05 | Một log hiển thị dấu Mask, tài khoản có quyền unmask xem lại được |
-| E06 | Trường attempt và reason code vẫn đủ giúp tái hiện lỗi retry |
+| E01 | Replay masked the region containing `LAB_PRIVATE_NOTE_001` |
+| E02 | RUM error context still contained `LAB_PRIVATE_NOTE_001` |
+| E03 | Debug snapshot had a `payload` field containing the mock secret |
+| E04 | Variable `resetCode` was scrubbed |
+| E05 | A log showed Mask markers; an account with unmask permission viewed it back |
+| E06 | Fields `attempt` and `reasonCode` remained sufficient to reproduce retry error |
 
-Cách đánh giá:
+Assessment:
 
-**E01 chỉ xác nhận một phần của replay.** Nó không chứng minh RUM error context đã được xử lý. E02 yêu cầu sửa nguồn tạo context hoặc cơ chế điều khiển event phù hợp.
+**E01 only confirms part of replay.** It does not prove RUM error context was handled. E02 requires fixing the context-generating source or using an appropriate event control mechanism.
 
-**E04 không đại diện mọi tên biến.** E03 cho thấy secret giả còn tồn tại ở một field trung tính. Cần giảm capture, xem lại type chứa dữ liệu và kiểm tra lớp nhận diện giá trị, thay vì chỉ thêm một tên quen thuộc.
+**E04 does not represent all variable names.** E03 shows the mock secret survived in a neutrally named field. Reduce capture, review data-holding types, and check value-detection layers rather than just adding one familiar name.
 
-**E05 là khác biệt giữa che và loại bỏ giá trị gốc.** Với credential thật đã bị thu, việc một tài khoản đọc thông thường không thấy chưa giải quyết vòng đời credential.
+**E05 shows the difference between masking and removing raw values.** For real collected credentials, a normal reader not seeing them does not resolve credential lifecycle.
 
-**E06 là tiêu chí giữ giá trị điều tra.** Có thể loại bỏ các nội dung nhạy cảm mà vẫn giữ attempt, maxAttempts và reason code để giải thích lỗi.
+**E06 is the criterion for preserving debugging value.** You can eliminate sensitive content while keeping `attempt`, `maxAttempts`, and `reasonCode` to explain errors.
 
-Kế hoạch thay đổi tự soạn:
+Self-authored remediation plan:
 
 ```text
-1. Bỏ private note khỏi error context.
-2. Không capture toàn bộ payload khi chỉ cần retry state.
-3. Kiểm tra identifier và type rules bằng D1–D3.
-4. Đánh giá lại hành động scanner cho loại credential.
-5. Giữ replay privacy và thử thêm modal, text sau submit.
-6. Chạy lại ca lỗi với dữ liệu giả.
-7. Ghi dữ liệu đã thu trước thay đổi và nhu cầu xử lý riêng.
+1. Remove private note from error context.
+2. Do not capture entire payload when only retry state is needed.
+3. Verify identifier and type rules via D1–D3.
+4. Re-evaluate scanner action for credential category.
+5. Keep replay privacy and also test modals and post-submit text.
+6. Re-run error case with mock data.
+7. Document data collected prior to changes and separate handling needs.
 ```
 
-Không kết luận “đã sửa xong” ngay khi E01 trông đúng. Mỗi nguồn có một actual và một bằng chứng kiểm tra riêng.
+Do not conclude "fixed" just because E01 looks right. Each source has its own actual outcome and verification evidence.
 
-## 16. Khi secret hoặc dữ liệu nhạy cảm đã đi vào telemetry
+## 16. When Secrets or Sensitive Data Enter Telemetry
 
-Tách ba việc: ngăn phát sinh thêm, xử lý quyền sử dụng secret và xử lý dữ liệu đã tồn tại.
+Separate three tasks: stop new generation, address secret usability, and handle existing data.
 
-| Mục tiêu | Công việc cần xác định |
+| Goal | Tasks to Define |
 | --- | --- |
-| Ngăn phát sinh | Dừng đường capture không phù hợp, sửa log hoặc privacy, xác nhận bằng mẫu |
-| Chấm dứt khả năng dùng secret | Thu hồi hoặc thay credential tại hệ thống phát hành |
-| Giới hạn người tiếp cận | Kiểm tra quyền đọc, unmask và nơi chia sẻ |
-| Xác định phạm vi | Nguồn, field, cửa sổ thời gian, các bản sao |
-| Xử lý dữ liệu đã có | Theo cơ chế deletion và yêu cầu của sản phẩm |
-| Xác nhận hoàn tất | Kiểm tra credential cũ, dữ liệu mới và phạm vi còn lại |
+| Stop generation | Halt improper capture paths, fix logs or privacy, confirm with samples |
+| End secret usability | Revoke or rotate credentials at issuing system |
+| Limit exposure | Inspect read, unmask, and sharing permissions |
+| Determine scope | Sources, fields, time windows, copies |
+| Handle existing data | Per product deletion mechanisms and requirements |
+| Confirm completion | Check old credentials, new data, and remaining scope |
 
-Với API/application key Datadog bị lộ, tài liệu hướng dẫn thu hồi, tạo key mới, cập nhật consumer và xem hoạt động liên quan; thứ tự cần xét tác động nếu consumer còn chưa rõ. Xóa một file công khai không chứng minh secret chưa bị lấy. [API and Application Keys](https://docs.datadoghq.com/account_management/api-app-keys/#what-to-do-if-an-api-or-application-key-was-exposed)
+For exposed Datadog API/application keys, documentation guides revoking, creating new keys, updating consumers, and reviewing related activity; sequence must consider impact if consumers are unclear. Deleting a public file does not prove the secret was not copied. [API and Application Keys](https://docs.datadoghq.com/account_management/api-app-keys/#what-to-do-if-an-api-or-application-key-was-exposed)
 
-Với secret do hệ thống khác phát hành, thu hồi ở hệ thống đó theo quy trình của chủ sở hữu. Mask log hoặc hạn chế người xem không làm credential gốc hết hiệu lực.
+For secrets issued by other systems, revoke at those systems per owner procedures. Masking logs or restricting viewers does not invalidate the raw credential.
 
-Datadog có cơ chế xóa Logs với quyền phù hợp; dữ liệu sản phẩm khác cần đối chiếu quy trình và liên hệ Support theo tài liệu. Xóa một record không tự xóa dữ liệu dẫn xuất, ví dụ metric tạo từ log; dữ liệu đến trễ cũng cần xem xét. [Delete Data](https://docs.datadoghq.com/account_management/delete_data/)
+Datadog provides log deletion mechanisms with appropriate permissions; other product data requires checking procedures and contacting Support per documentation. Deleting a record does not automatically delete derived data, such as log-generated metrics; late-arriving data also needs consideration. [Delete Data](https://docs.datadoghq.com/account_management/delete_data/)
 
-Trước yêu cầu xóa, cần có phạm vi đủ chính xác:
+Before requesting deletion, assemble a precise scope:
 
 ```text
-Sản phẩm:
+Product:
 Organization/site:
 Service/env:
-Từ–đến và timezone:
-Query hoặc định danh dữ liệu:
-Loại giá trị nhạy cảm:
-Nguồn còn tiếp tục phát sinh không:
-Bản sao hoặc dữ liệu dẫn xuất đã biết:
-Người chịu trách nhiệm:
-Cách xác nhận sau xử lý:
+From–to and timezone:
+Query or data identifiers:
+Sensitive value type:
+Is source still emitting?:
+Known copies or derived data:
+Accountable party:
+Post-handling verification method:
 ```
 
-Không gửi secret nguyên vẹn trong ticket xử lý chỉ để tìm lại nó. Có thể dùng ID credential, dấu vết không nhạy cảm, loại field và phạm vi thời gian theo cách tổ chức cho phép.
+Do not send raw intact secrets inside remediation tickets just to search for them. Use credential IDs, non-sensitive traces, field types, and time ranges per organizational standards.
 
-Đối với dữ liệu replay, kiểm tra quy trình sản phẩm trước khi hứa có thể xóa một ứng dụng hoặc một phiên theo ý muốn. Khả năng xóa và phạm vi tác động cần được xác nhận, không suy từ cơ chế Logs.
+For replay data, verify product procedures before promising an app or session can be deleted on demand. Deletion capability and blast radius must be confirmed, not inferred from Logs mechanisms.
 
-Trong sự cố thật, bảo toàn bằng chứng tối thiểu cần cho điều tra theo quy trình tổ chức. Tránh tạo thêm bản sao rộng quyền của chính dữ liệu đang cần xử lý.
+In real incidents, preserve minimal evidence needed for investigation per organizational procedure. Avoid creating additional broadly accessible copies of the very data needing cleanup.
 
-## 17. Quản lý thay đổi privacy và thu thập
+## 17. Govern Privacy and Collection Changes
 
-Một thay đổi từ mask sang allow, bật Capture Variables hoặc thêm context vào RUM có thể làm tăng dữ liệu thu. Cần xem nó như thay đổi instrumentation có tác động tới dữ liệu và chi phí.
+Changing from `mask` to `allow`, enabling Capture Variables, or adding context to RUM can increase collected data. Treat such changes as instrumentation changes carrying data and cost impact.
 
-Mẫu yêu cầu tự soạn:
+Self-authored request template:
 
-| Trường | Nội dung cần ghi |
+| Field | Content to Record |
 | --- | --- |
-| Câu hỏi cần trả lời | Điều gì đang thiếu trong điều tra |
-| Phạm vi | Service/application, env, version, route hoặc màn hình |
-| Dữ liệu bổ sung | Trường cụ thể thay vì “toàn bộ context” |
-| Mức nhạy cảm | Secret, thông tin cá nhân, nghiệp vụ hoặc kỹ thuật |
-| Lớp bảo vệ | Vị trí scrub, mode, privacy và quyền |
-| Thời hạn | Khi nào ngừng hoặc đánh giá lại |
-| Người chịu trách nhiệm | Chủ ứng dụng và chủ dữ liệu liên quan |
-| Kiểm chứng | Marker giả và tiêu chí giá trị điều tra còn dùng được |
-| Phục hồi | Cách ngừng thu hoặc quay lại cấu hình trước |
+| Question to answer | What is missing in investigation |
+| Scope | Service/application, env, version, route, or screen |
+| Additional data | Specific fields rather than "entire context" |
+| Sensitivity level | Secret, personal info, business, or technical |
+| Protection layer | Scrubbing location, mode, privacy, and permissions |
+| Expiration | When to stop or re-evaluate |
+| Accountable party | Application owner and relevant data owner |
+| Verification | Mock markers and criteria that debugging value remains usable |
+| Rollback | How to stop collection or revert prior configuration |
 
-Một ngoại lệ cho phép xem nội dung tĩnh phải có phạm vi nhỏ. Khi component được tái sử dụng để hiển thị nội dung động, kiểm tra lại privacy của nó.
+An exception allowing static content viewing must stay tightly scoped. When a component is reused to render dynamic content, re-check its privacy.
 
-Khi nâng SDK hoặc đổi runtime, chạy lại bộ ca bảo vệ liên quan. Giá trị của phép kiểm tra nằm ở hành vi quan sát được trên phiên bản triển khai, không chỉ ở cấu hình được giữ nguyên trong source.
+When upgrading SDKs or switching runtimes, re-run relevant protection test suites. Verification value lies in observed behavior on deployed versions, not unchanged config in source code.
 
-Các yếu tố chi phí cần cân nhắc cùng mục đích thu:
+Cost factors to weigh alongside collection purpose:
 
-- Bao nhiêu request hoặc session nằm trong phạm vi.
-- Snapshot hoặc log có tạo nhiều dữ liệu hơn dự kiến không.
-- Scanner có scan đúng nguồn và mức bao phủ đã chọn không.
-- Retention có phù hợp thời gian cần điều tra không.
-- Có thể dùng error code, số đếm hoặc span thay cho payload lớn không.
+- How many requests or sessions fall in scope.
+- Whether snapshots or logs generate more data than expected.
+- Whether scanner scans the right sources and chosen coverage.
+- Whether retention matches required investigation windows.
+- Whether error codes, counts, or spans can replace large payloads.
 
-Giảm sampling không phải cơ chế bảo vệ giá trị gốc. Nếu một phần dữ liệu vẫn được thu chứa secret, secret vẫn có thể bị lộ trong phần được chọn.
+Lowering sampling is not a protection mechanism for raw values. If collected portions still carry secrets, secrets can still be exposed in selected samples.
 
-## 18. Bài tập thực hành
+## 18. Practice Exercises
 
-### Bài tập A: Chọn dữ liệu đủ để debug
+### Exercise A: Pick Sufficient Data to Debug
 
-Một snapshot có request object, profile, token, attempt và maxAttempts. Câu hỏi là vì sao request retry quá số lần cho phép.
+A snapshot holds a request object, profile, token, `attempt`, and `maxAttempts`. The question is why requests retry beyond the allowed limit.
 
-Hãy đề xuất tập trường nhỏ hơn, điều kiện capture và tiêu chí kết thúc. Giải thích bằng chứng nào đủ để kiểm tra điều kiện nhánh mà không dùng token thật.
+Propose a smaller field set, capture condition, and completion criteria. Explain what evidence suffices to check the branch condition without using real tokens.
 
-### Bài tập B: Phân biệt cơ chế che dữ liệu
+### Exercise B: Distinguish Masking Mechanisms
 
-Điền vị trí xử lý, khả năng xem giá trị gốc và giới hạn cho:
+Fill in processing location, raw-value viewability, and limitations for:
 
-| Cơ chế | Điều phải giải thích |
+| Mechanism | What Must Be Explained |
 | --- | --- |
-| Identifier redaction | Có xử lý trước upload không, có phụ thuộc tên field không |
-| Type redaction | Type nào khớp và tác động tới instrumentation |
-| Cloud scanner Mask | Ai có thể unmask và credential có còn hiệu lực không |
-| Scanner Redact | Phần nào khớp rule và nguồn nào được scan |
-| Session Replay mask | Dữ liệu gốc của vùng được mask có được gửi không |
-| RBAC đọc dữ liệu | Giới hạn người xem có thay cho việc scrub không |
+| Identifier redaction | Processed pre-upload? Depends on field names? |
+| Type redaction | Which types match and impact on instrumentation |
+| Cloud scanner Mask | Who can unmask and is credential still valid? |
+| Scanner Redact | Which parts match rules and which sources are scanned |
+| Session Replay mask | Is raw data of masked regions sent? |
+| Data read RBAC | Does restricting viewers replace scrubbing? |
 
-### Bài tập C: Kiểm tra replay và RUM cùng một ca
+### Exercise C: Test Replay and RUM on the Same Case
 
-Tạo trang giả có input, thông báo lỗi, modal và nút text động. Dùng marker không có chức năng xác thực. Viết expected cho replay, action name và error context. Giữ actual là “chưa kiểm tra” cho tới khi thực sự chạy trên môi trường được phép.
+Create a mock page with inputs, error messages, a modal, and dynamic button text. Use markers with no authentication capability. Write expected outcomes for replay, action name, and error context. Keep actual as "not tested" until actually executed in an authorized environment.
 
-### Bài tập D: Phát hiện suy luận sai
+### Exercise D: Spot Flawed Reasoning
 
-| Nhận định | Điều cần sửa |
+| Claim | What Needs Correction |
 | --- | --- |
-| “Replay đã che nên mọi RUM event đều sạch” | Kiểm tra metadata và context riêng |
-| “Biến password che rồi nên payload không chứa secret” | Kiểm tra cấu trúc và giá trị ở field khác |
-| “Strict Mode chỉ còn số nên không còn dữ liệu nhạy cảm” | Phân loại cả số định danh và dữ liệu nghiệp vụ |
-| “Logpoint hết hạn thì snapshot cũ đã xóa” | Tách ngừng thu với vòng đời dữ liệu đã upload |
-| “Scanner phát hiện được là đã redact” | Kiểm tra action và phạm vi xử lý |
-| “Secret bị mask thì không cần rotate” | Khả năng dùng credential gốc cần được xử lý riêng |
-| “Không thấy marker tức redaction đúng” | Xác nhận ca thử thực sự được thu |
-| “Scan ít hơn thì giá trị đã được bảo vệ” | Sampling không thay cho xử lý dữ liệu được chọn |
+| "Replay is masked so all RUM events are clean" | Check metadata and context separately |
+| "Password variable is masked so payload has no secrets" | Check structures and values in other fields |
+| "Strict Mode leaves only numbers so no sensitive data remains" | Classify numeric identifiers and business data too |
+| "Logpoint expired so old snapshots were deleted" | Separate stopping collection from uploaded data lifecycle |
+| "Scanner detected it so it is redacted" | Check action and processing scope |
+| "Secret is masked so no rotation needed" | Raw credential usability must be handled separately |
+| "No marker visible means redaction worked" | Confirm test case was actually collected |
+| "Scanning less protects values" | Sampling does not replace processing chosen data |
 
-Đầu ra đạt yêu cầu gồm bản đồ nguồn dữ liệu, một phiên debug có giới hạn, cấu hình privacy mẫu, ma trận marker và kế hoạch xử lý dữ liệu tồn tại.
+Acceptable output includes a data source map, a scoped debug session, sample privacy config, a marker matrix, and an existing-data handling plan.
 
-## 19. Hồ sơ bàn giao sau khi hoàn tất
+## 19. Handover Record Upon Completion
 
-Một hồ sơ ngắn cần đủ cho người trực sau biết điều đã được bảo vệ và phần chưa xác nhận.
+A short record should let the next responder know what was protected and what remains unconfirmed.
 
 ```text
-MỤC TIÊU
-Câu hỏi lỗi/latency cần điều tra
+GOAL
+Error/latency question to investigate
 
-PHẠM VI
-Service/application, env, version, thời gian
+SCOPE
+Service/application, env, version, time range
 
-NGUỒN THU
+COLLECTION SOURCES
 Logs, APM, snapshots, RUM metadata, Session Replay
 
-DỮ LIỆU ĐÃ CHỌN
-Các trường kỹ thuật cần cho điều tra
+SELECTED DATA
+Technical fields needed for investigation
 
-BIỆN PHÁP
-Identifier/type rule, mode, replay privacy, scanner, quyền
+MEASURES
+Identifier/type rules, mode, replay privacy, scanner, permissions
 
-KIỂM CHỨNG
-Marker giả, expected, actual, bằng chứng
-Trường kỹ thuật xác nhận đúng ca thử đã được quan sát
+VERIFICATION
+Mock markers, expected, actual, evidence
+Technical fields confirming exact test case was observed
 
-VÒNG ĐỜI
-Logpoint đã ngừng chưa
-Dữ liệu cũ còn ở đâu
-Retention/deletion cần xử lý gì
-Credential thật có cần thu hồi hay không
+LIFECYCLE
+Has logpoint stopped?
+Where does old data remain?
+What retention/deletion is needed?
+Do real credentials need revocation?
 
-CÒN LẠI
-Khoảng trống, người phụ trách và mốc cập nhật
+REMAINING
+Gaps, handlers, and update milestones
 ```
 
-Giữ riêng “đã lưu cấu hình”, “đã quan sát đúng hành vi” và “đã xử lý dữ liệu cũ”. Ba trạng thái đó có thể hoàn tất ở các thời điểm khác nhau.
+Keep "configuration saved," "expected behavior observed," and "old data handled" separate. Those three statuses may finish at different times.
 
-Một bản bàn giao không cần chứa secret hoặc snapshot nguyên vẹn. Đủ để giải thích dữ liệu nào đã được kiểm tra, nguồn nào còn giới hạn và ai chịu trách nhiệm bước tiếp theo.
+A handover need not include secrets or intact snapshots. Explaining which data was checked, which sources retain limits, and who owns next steps suffices.
 
-## 20. Tài liệu đối chiếu
+## 20. Reference Documentation
 
-Nguồn chính thức để kiểm tra tính năng theo SDK, runtime và sản phẩm:
+Official sources to verify features by SDK, runtime, and product:
 
-- [Live Debugger](https://docs.datadoghq.com/tracing/live_debugger/): logpoints, permissions và vòng đời Debug Session.
-- [Live Debugger Sensitive Data Scrubbing](https://docs.datadoghq.com/tracing/live_debugger/sensitive-data-scrubbing/): mode, identifier và type redaction.
-- [Exception Replay](https://docs.datadoghq.com/error_tracking/backend/exception_replay/): snapshot quanh exception.
-- [Session Replay Privacy Options](https://docs.datadoghq.com/session_replay/privacy_options/): privacy theo nền tảng và từng element.
-- [RUM Data Security](https://docs.datadoghq.com/data_security/real_user_monitoring/): dữ liệu RUM và lựa chọn thu thập.
-- [beforeSend trong Browser RUM](https://docs.datadoghq.com/real_user_monitoring/guide/enrich-and-control-rum-data/): điều khiển RUM events.
-- [Sensitive Data Scanner](https://docs.datadoghq.com/security/sensitive_data_scanner/): nguồn được scan và hành động xử lý.
-- [Set Up Sensitive Data Scanner](https://docs.datadoghq.com/security/sensitive_data_scanner/setup/telemetry_data/): scope, permissions và giới hạn.
-- [Sensitive Data Scanner Processor](https://docs.datadoghq.com/observability_pipelines/processors/sensitive_data_scanner/): xử lý logs trong pipeline.
-- [API and Application Keys](https://docs.datadoghq.com/account_management/api-app-keys/): xử lý credential Datadog bị lộ.
-- [Delete Data](https://docs.datadoghq.com/account_management/delete_data/): phạm vi và quy trình xử lý dữ liệu đã ingest.
+- [Live Debugger](https://docs.datadoghq.com/tracing/live_debugger/): logpoints, permissions, and Debug Session lifecycle.
+- [Live Debugger Sensitive Data Scrubbing](https://docs.datadoghq.com/tracing/live_debugger/sensitive-data-scrubbing/): modes, identifier, and type redaction.
+- [Exception Replay](https://docs.datadoghq.com/error_tracking/backend/exception_replay/): snapshots around exceptions.
+- [Session Replay Privacy Options](https://docs.datadoghq.com/session_replay/privacy_options/): privacy by platform and per element.
+- [RUM Data Security](https://docs.datadoghq.com/data_security/real_user_monitoring/): RUM data and collection choices.
+- [beforeSend in Browser RUM](https://docs.datadoghq.com/real_user_monitoring/guide/enrich-and-control-rum-data/): controlling RUM events.
+- [Sensitive Data Scanner](https://docs.datadoghq.com/security/sensitive_data_scanner/): scanned sources and processing actions.
+- [Set Up Sensitive Data Scanner](https://docs.datadoghq.com/security/sensitive_data_scanner/setup/telemetry_data/): scopes, permissions, and limits.
+- [Sensitive Data Scanner Processor](https://docs.datadoghq.com/observability_pipelines/processors/sensitive_data_scanner/): processing logs in pipelines.
+- [API and Application Keys](https://docs.datadoghq.com/account_management/api-app-keys/): handling exposed Datadog credentials.
+- [Delete Data](https://docs.datadoghq.com/account_management/delete_data/): scope and procedure for handling ingested data.
 
-Hãy lưu mục đích thu thập, nguồn dữ liệu, điểm bảo vệ, kết quả kiểm chứng và vòng đời xử lý. Chỉ thu phần cần để trả lời câu hỏi vận hành, rồi xác nhận từng đường dữ liệu bằng hành vi thực tế.
+Save collection purpose, data sources, protection points, verification results, and handling lifecycle. Collect only what is needed to answer operational questions, then confirm every data path via observed behavior.

@@ -1,33 +1,33 @@
-# Khai báo service, system, API và phụ thuộc theo schema hỗ trợ
+# Declaring services, systems, APIs, and dependencies using a supported schema
 
-Catalog hữu ích khi từ một dịch vụ đang lỗi, người vận hành biết được nó thuộc hệ thống nào, ai phụ trách, API nào được triển khai và những thành phần nào có thể liên quan. Để làm được việc đó, tên entity, loại entity và quan hệ phải có ý nghĩa nhất quán; một YAML đọc được nhưng chứa field không được hỗ trợ chưa tạo ra mô hình đáng tin cậy.
+Catalog is useful when, starting from a failing service, operators know which system it belongs to, who is responsible, which API it implements, and which components may be involved. For that to work, entity names, entity kinds, and relationships must carry consistent meaning; readable YAML containing unsupported fields does not yet produce a reliable model.
 
-Trong tài liệu Datadog hiện tại, Catalog nằm trong Internal Developer Portal và dùng Entity Definitions để lưu metadata. Bài này sử dụng cấu trúc **schema v3** cho `service`, `system`, `api` và các quan hệ được thể hiện trong schema công khai. Trước khi áp dụng, kiểm tra schema, loại entity và kênh nhập mà Datadog site của tổ chức hỗ trợ; tài liệu hiện nêu giới hạn v3 ở các site Gov tương ứng. [Entity Model](https://docs.datadoghq.com/internal_developer_portal/catalog/entity_model/)
+In current Datadog documentation, Catalog lives inside the Internal Developer Portal and uses Entity Definitions to store metadata. This lesson uses the **schema v3** structure for `service`, `system`, `api`, and the relationships expressed in the public schemas. Before applying it, check which schema, entity kinds, and ingestion channels your organization's Datadog site supports; current documentation notes v3 limitations on corresponding Gov sites. [Entity Model](https://docs.datadoghq.com/internal_developer_portal/catalog/entity_model/)
 
-Các entity, team và URL ví dụ dưới đây là dữ liệu minh họa. Chúng không tạo dịch vụ, gửi telemetry hay triển khai API. Mục tiêu của bài là viết định nghĩa đúng cấu trúc và biết cách kiểm tra rằng Catalog đã biểu diễn đúng mô hình mong muốn.
+The example entities, teams, and URLs below are illustrative data. They do not create services, emit telemetry, or deploy APIs. The goal of this lesson is to write structurally valid definitions and know how to verify that Catalog represents the intended model.
 
-## 1. Tách service, system và API theo vai trò
+## 1. Separating service, system, and API by role
 
-| Loại entity | Đại diện cho điều gì trong ví dụ | Câu hỏi vận hành thường cần trả lời |
+| Entity kind | What it represents in the example | Operational questions typically answered |
 |---|---|---|
-| `service` | Thành phần xử lý như `checkout-api` | Nó làm gì, ai sở hữu, quan sát và xử lý lỗi ở đâu? |
-| `system` | Nhóm thành phần hợp tác cho chức năng đặt hàng | Những thành phần nào tạo thành hệ thống này? |
-| `api` | Hợp đồng giao tiếp như API tạo đơn | Hợp đồng gồm những endpoint nào và service nào triển khai? |
-| `datastore` | Kho dữ liệu như `orders-postgres` | Service nào phụ thuộc vào dữ liệu ở đây? |
+| `service` | Processing component such as `checkout-api` | What does it do, who owns it, and where are errors observed and handled? |
+| `system` | Group of components collaborating for an ordering capability | Which components make up this system? |
+| `api` | Communication contract such as the order creation API | Which endpoints form the contract and which service implements it? |
+| `datastore` | Data store such as `orders-postgres` | Which services depend on the data here? |
 
-Datadog mô tả system là nhóm entity hợp tác cho một chức năng rộng hơn; API là tập endpoint liên quan về mặt logic, có thể được mô tả bằng OpenAPI. Service và API vì thế không bắt buộc có quan hệ một-một. [Native Entities](https://docs.datadoghq.com/internal_developer_portal/catalog/entity_model/native_entities/)
+Datadog describes a system as a group of entities collaborating for a broader function; an API is a logically related set of endpoints, which may be described with OpenAPI. Service and API therefore do not have to be one-to-one. [Native Entities](https://docs.datadoghq.com/internal_developer_portal/catalog/entity_model/native_entities/)
 
-Một service có thể triển khai nhiều API. Một API cũng có thể được nhiều service cùng triển khai. System gom các thành phần theo ranh giới vận hành hoặc chức năng; nó không tự là một process có request, CPU và log riêng.
+One service can implement multiple APIs. One API can also be implemented by multiple services together. A system groups components along operational or functional boundaries; it is not itself a process with its own requests, CPU, and logs.
 
-### Ví dụ ranh giới mô hình
+### Model boundary example
 
-Trong một hệ thống đặt hàng:
+In an ordering system:
 
-- `system:ordering` chứa hai service, một API và một datastore.
-- `service:checkout-api` tiếp nhận yêu cầu đặt hàng, gọi service thanh toán và ghi dữ liệu đơn.
-- `service:payments-api` thực hiện phần xử lý thanh toán trong phạm vi của nó.
-- `api:orders-v1` mô tả hợp đồng mà bên gọi sử dụng; service triển khai là `checkout-api`.
-- `datastore:orders-postgres` là thành phần dữ liệu được khai báo rõ để chỉ ra phụ thuộc.
+- `system:ordering` contains two services, one API, and one datastore.
+- `service:checkout-api` receives order requests, calls the payment service, and writes order data.
+- `service:payments-api` handles payment processing within its scope.
+- `api:orders-v1` describes the contract callers use; the implementing service is `checkout-api`.
+- `datastore:orders-postgres` is an explicitly declared data component to indicate a dependency.
 
 ```mermaid
 flowchart TB
@@ -42,13 +42,13 @@ flowchart TB
     end
 ```
 
-Hộp system biểu thị thành viên; các mũi tên biểu thị hai loại quan hệ khác nhau. Không diễn giải việc nằm chung system thành việc mọi thành phần gọi trực tiếp lẫn nhau.
+The system box represents membership; the arrows represent two different relationship kinds. Do not interpret sharing a system as all components calling one another directly.
 
-## 2. Chọn schema trước khi chọn field
+## 2. Choosing the schema before choosing fields
 
-Schema v3 dùng `apiVersion: v3`, `kind`, `metadata` và phần đặc tả `spec` theo từng loại. Schema nền yêu cầu `apiVersion`, `kind`, `metadata`; metadata yêu cầu `name`. Nhiều phần của schema giới hạn field được phép bằng `additionalProperties: false`. [Entity schema](https://raw.githubusercontent.com/DataDog/schema/main/service-catalog/v3/entity.schema.json), [Metadata schema](https://raw.githubusercontent.com/DataDog/schema/main/service-catalog/v3/metadata.schema.json)
+Schema v3 uses `apiVersion: v3`, `kind`, `metadata`, and a kind-specific `spec` section. The base schema requires `apiVersion`, `kind`, and `metadata`; metadata requires `name`. Many parts of the schema restrict allowed fields via `additionalProperties: false`. [Entity schema](https://raw.githubusercontent.com/DataDog/schema/main/service-catalog/v3/entity.schema.json), [Metadata schema](https://raw.githubusercontent.com/DataDog/schema/main/service-catalog/v3/metadata.schema.json)
 
-Khung nhỏ nhất cho một service là:
+The minimal skeleton for a service is:
 
 ```yaml
 apiVersion: v3
@@ -57,68 +57,68 @@ metadata:
   name: checkout-api
 ```
 
-Khung này chưa đủ tốt cho vận hành dù thể hiện được các field bắt buộc của mô hình cơ bản. Chủ sở hữu, mô tả, liên kết và quan hệ cần được bổ sung theo chức năng thực tế.
+This skeleton is not yet good enough for operations even though it shows the required fields of the basic model. Owner, description, links, and relationships need to be added according to actual functionality.
 
-### Không trộn cú pháp v2.x và v3
+### Do not mix v2.x and v3 syntax
 
-Với định nghĩa cũ, người đọc có thể gặp `schema-version`, `dd-service`, `team` và `application`. Khi chuyển sang v3, đổi cấu trúc theo phiên bản, không chỉ sửa một dòng version. Tài liệu migration của Datadog minh họa việc biến application thành một system riêng và liên kết service với system đó. [Migrate Your Service Definitions to v3](https://docs.datadoghq.com/internal_developer_portal/catalog/entity_model/v3_migration/)
+In older definitions, readers may encounter `schema-version`, `dd-service`, `team`, and `application`. When moving to v3, change the structure to match the version rather than editing only a single version line. Datadog's migration documentation illustrates turning an application into a separate system and linking services to that system. [Migrate Your Service Definitions to v3](https://docs.datadoghq.com/internal_developer_portal/catalog/entity_model/v3_migration/)
 
-| Ý nghĩa | Dạng thường gặp ở v2.x | Dạng dùng trong ví dụ v3 |
+| Meaning | Common form in v2.x | Form used in v3 examples |
 |---|---|---|
-| Phiên bản định nghĩa | `schema-version: v2.2` | `apiVersion: v3` |
-| Tên service | `dd-service` | `metadata.name` của `kind: service` |
-| Chủ sở hữu | `team` | `metadata.owner` |
-| Nhóm ứng dụng | `application` | Entity `kind: system` và quan hệ thành viên |
-| Thuộc tính kỹ thuật | Field theo schema v2.x | Field tương ứng dưới `spec` nếu kind hỗ trợ |
+| Definition version | `schema-version: v2.2` | `apiVersion: v3` |
+| Service name | `dd-service` | `metadata.name` of `kind: service` |
+| Owner | `team` | `metadata.owner` |
+| Application group | `application` | `kind: system` entity and membership relation |
+| Technical attributes | Fields per v2.x schema | Corresponding fields under `spec` if supported by kind |
 
-Bảng là hướng dẫn đọc sự thay đổi cấu trúc, không phải quy tắc đổi tên máy móc cho mọi field. Khi có nhiều service, một application cũ có thể cần được tổ chức lại trước khi chuyển thành system.
+The table is a guide to reading structural changes, not a mechanical rename rule for every field. With multiple services, an old application may need reorganization before converting into a system.
 
-Số phiên bản trong đường dẫn API cũng khác số phiên bản schema. Catalog API dùng đường dẫn như `/api/v2/catalog/entity` để tiếp nhận định nghĩa entity `apiVersion: v3`; không vì thấy `/v2/` trong endpoint mà đổi nội dung thành schema v2. [Create or update entities](https://docs.datadoghq.com/api/latest/software-catalog/create-or-update-entities/)
+The version number in the API path also differs from the schema version. Catalog API uses paths such as `/api/v2/catalog/entity` to accept `apiVersion: v3` entity definitions; do not change the payload to schema v2 just because `/v2/` appears in the endpoint. [Create or update entities](https://docs.datadoghq.com/api/latest/software-catalog/create-or-update-entities/)
 
-## 3. Định danh ổn định là điểm nối giữa metadata và telemetry
+## 3. Stable identity is the link between metadata and telemetry
 
-`metadata.name` là tên dùng để định danh entity trong phạm vi kind/namespace của mô hình; `displayName` là tên thuận tiện để hiển thị. `metadata.id` là giá trị do Datadog sinh, chỉ đọc; không tự tạo UUID trong định nghĩa để ép Catalog nhận một entity khác. [Metadata schema](https://raw.githubusercontent.com/DataDog/schema/main/service-catalog/v3/metadata.schema.json)
+`metadata.name` is the name used to identify the entity within the model's kind/namespace scope; `displayName` is a convenient display name. `metadata.id` is a Datadog-generated, read-only value; do not invent a UUID in the definition to force Catalog to recognize a different entity. [Metadata schema](https://raw.githubusercontent.com/DataDog/schema/main/service-catalog/v3/metadata.schema.json)
 
-Ví dụ:
+Example:
 
 ```yaml
 metadata:
   name: checkout-api
   displayName: Checkout API
-  description: Tiếp nhận yêu cầu đặt hàng và trả trạng thái xử lý cho bên gọi.
+  description: Receives order requests and returns processing status to callers.
   owner: checkout-team
 ```
 
-Đổi `displayName` để dễ đọc khác với đổi `name`. Đổi tên định danh có thể làm lệch tham chiếu và mối nối với telemetry; cần xử lý như thay đổi mô hình, không chỉ chỉnh câu chữ hiển thị.
+Changing `displayName` for readability is different from changing `name`. Renaming an identifier can break references and telemetry correlation; treat it as a model change, not just a display text tweak.
 
-Để tự động tương quan với telemetry, Datadog yêu cầu tên trong định nghĩa khớp chính xác định danh chính của dữ liệu. Với đa số service, đó là tag `service` theo Unified Service Tagging. [Set Up Catalog](https://docs.datadoghq.com/internal_developer_portal/catalog/set_up/)
+To automatically correlate with telemetry, Datadog requires the name in the definition to match the data's primary identifier exactly. For most services, that is the `service` tag under Unified Service Tagging. [Set Up Catalog](https://docs.datadoghq.com/internal_developer_portal/catalog/set_up/)
 
-Ví dụ, service đang phát `service:checkout-api` nên có định nghĩa service cùng tên. Một tag tổ chức `team:checkout` trên metadata không sửa được việc định nghĩa mang tên `checkout-service` nhưng telemetry lại mang tên `checkout-api`.
+For example, a service emitting `service:checkout-api` should have a service definition with the same name. An organizational tag `team:checkout` in metadata cannot fix a definition named `checkout-service` when telemetry carries `checkout-api`.
 
-Không gắn version triển khai vào tên entity chỉ để phản ánh từng bản phát hành nếu service vẫn có cùng vai trò. Giữ định danh service ổn định và dùng tín hiệu triển khai thích hợp để điều tra phiên bản. Tương tự, đừng tự thêm environment vào tên khi nguồn telemetry vẫn dùng tên service chung; trước hết xác định quy ước định danh và phạm vi mà Catalog thực sự sử dụng.
+Do not attach deployment versions to the entity name just to reflect each release if the service retains the same role. Keep the service identity stable and use appropriate deployment signals to investigate versions. Likewise, do not add the environment to the name when telemetry sources still use the shared service name; first determine the identity convention and scope Catalog actually uses.
 
-## 4. Dùng đúng field quan hệ của từng kind
+## 4. Using the right relationship fields for each kind
 
-Phần `spec` không có một bộ field chung dùng được cho mọi entity. Bảng dưới đây theo các JSON Schema công khai riêng cho từng kind:
+The `spec` section does not share one uniform set of fields across all entities. The table below follows the public JSON Schemas specific to each kind:
 
-| Kind | Field được dùng trong bài | Ý nghĩa |
+| Kind | Field used in this lesson | Meaning |
 |---|---|---|
-| `service` | `spec.dependsOn` | Danh sách thành phần service phụ thuộc |
-| `service` | `spec.componentOf` | Danh sách thành phần hoặc system mà service là một phần |
-| `system` | `spec.components` | Danh sách thành phần thuộc system |
-| `system` | `spec.componentOf` | System này là một phần của thành phần lớn hơn |
-| `api` | `spec.implementedBy` | Service triển khai hợp đồng API |
-| `api` | `spec.interface` | Nguồn mô tả giao diện API |
-| `api` | `spec.componentOf` | Thành phần hoặc system chứa API |
+| `service` | `spec.dependsOn` | List of components the service depends on |
+| `service` | `spec.componentOf` | List of components or systems the service is part of |
+| `system` | `spec.components` | List of components belonging to the system |
+| `system` | `spec.componentOf` | This system is part of a larger component |
+| `api` | `spec.implementedBy` | Service(s) implementing the API contract |
+| `api` | `spec.interface` | Source describing the API interface |
+| `api` | `spec.componentOf` | Component or system containing the API |
 
-Danh sách quan hệ của service và system nhận các phần tử kiểu string. API cũng dùng string trong `implementedBy` và `componentOf`. [Service schema](https://raw.githubusercontent.com/DataDog/schema/main/service-catalog/v3/service.schema.json), [System schema](https://raw.githubusercontent.com/DataDog/schema/main/service-catalog/v3/system.schema.json), [API schema](https://raw.githubusercontent.com/DataDog/schema/main/service-catalog/v3/api.schema.json)
+Relationship lists on service and system accept string elements. API also uses strings in `implementedBy` and `componentOf`. [Service schema](https://raw.githubusercontent.com/DataDog/schema/main/service-catalog/v3/service.schema.json), [System schema](https://raw.githubusercontent.com/DataDog/schema/main/service-catalog/v3/system.schema.json), [API schema](https://raw.githubusercontent.com/DataDog/schema/main/service-catalog/v3/api.schema.json)
 
-### Thành viên không đồng nghĩa với phụ thuộc
+### Membership does not mean dependency
 
-Hai cách biểu đạt thành viên thường gặp là:
+Two common ways to express membership are:
 
 ```yaml
-# Trích từ một entity kind: system
+# Excerpt from a kind: system entity
 spec:
   components:
     - "service:checkout-api"
@@ -126,76 +126,76 @@ spec:
 ```
 
 ```yaml
-# Trích từ một entity kind: service
+# Excerpt from a kind: service entity
 spec:
   componentOf:
     - "system:ordering"
 ```
 
-Ví dụ đầu nhìn từ system đến thành phần. Ví dụ sau nhìn từ thành phần đến system. Nếu tổ chức duy trì cả hai đầu trong các định nghĩa, phải có cách giữ chúng nhất quán. Không coi một service nằm trong system là bằng chứng nó gọi mọi service còn lại trong system.
+The first example looks from the system to its components. The second looks from a component to its system. If an organization maintains both ends in definitions, there must be a way to keep them consistent. Do not treat a service being in a system as proof it calls every other service in that system.
 
-Quan hệ phụ thuộc có hướng riêng:
+Dependency relationships have their own direction:
 
 ```yaml
-# Trích từ service checkout-api
+# Excerpt from service checkout-api
 spec:
   dependsOn:
     - "service:payments-api"
     - "datastore:orders-postgres"
 ```
 
-Nó nói `checkout-api` phụ thuộc vào `payments-api` và `orders-postgres`. Không tự khai báo chiều ngược lại chỉ vì khi xem sơ đồ có cả khái niệm upstream và downstream. Chiều ngược mang một khẳng định kiến trúc khác, có thể tạo vòng phụ thuộc không có thật.
+This states that `checkout-api` depends on `payments-api` and `orders-postgres`. Do not declare the reverse direction just because diagrams have both upstream and downstream concepts. The reverse direction makes a different architectural claim and can create nonexistent dependency cycles.
 
-### API được triển khai bởi service
+### An API is implemented by a service
 
 ```yaml
-# Trích từ entity kind: api
+# Excerpt from a kind: api entity
 spec:
   type: openapi
   implementedBy:
     - "service:checkout-api"
 ```
 
-Đây là quan hệ triển khai hợp đồng API, khác với việc service gọi một dependency. Không đổi `implementedBy` thành `dependsOn` rồi coi hai tên là tương đương. Với `api.schema.json` được chọn trong bài, dùng đúng các field API được khai báo ở schema đó; không mang nguyên `components` của system sang API vì thấy cả hai đều có ý tưởng “nhóm các phần”.
+This is an API contract implementation relationship, distinct from a service calling a dependency. Do not swap `implementedBy` with `dependsOn` and treat the two names as equivalent. With `api.schema.json` chosen in this lesson, use the API fields declared in that schema; do not copy `components` from system onto API just because both share the idea of “grouping parts”.
 
-### Cẩn thận với dấu hai chấm trong YAML
+### Be careful with colons in YAML
 
-Dạng tham chiếu ngắn trong các ví dụ là một string như `service:payments-api`. Dùng dấu nháy giúp ý nghĩa kiểu dữ liệu rõ hơn.
+The shorthand reference format in examples is a string such as `service:payments-api`. Using quotes makes the data type intent clearer.
 
-Đúng kiểu phần tử string:
+Correct string element type:
 
 ```yaml
 dependsOn:
   - "service:payments-api"
 ```
 
-Một biến thể dễ viết nhầm:
+An easy-to-make mistake:
 
 ```yaml
 dependsOn:
   - service: payments-api
 ```
 
-Dòng thứ hai là một object có key `service`, không phải string tham chiếu. YAML parser có thể đọc được cả hai, nhưng schema yêu cầu string sẽ phân biệt chúng. “YAML hợp lệ” vì thế chưa có nghĩa “định nghĩa entity hợp lệ”.
+The second line is an object with key `service`, not a reference string. A YAML parser can parse both, but a schema requiring strings will distinguish them. “Valid YAML” therefore does not automatically mean “valid entity definition”.
 
-Nếu môi trường sử dụng tham chiếu đầy đủ có namespace, lấy định dạng từ mô hình và giá trị chuẩn của tổ chức. Đừng tự thêm `metadata.namespace` hoặc các key tùy ý chỉ vì từng thấy chúng trong một hệ thống catalog khác; cần kiểm tra schema thực tế của đường nhập đang dùng.
+If your environment uses full references with namespaces, take the format from the organization's model and standard values. Do not arbitrarily add `metadata.namespace` or custom keys just because you saw them in another catalog system; check the actual schema of the ingestion path in use.
 
-## 5. Một bộ định nghĩa v3 nhất quán
+## 5. A consistent set of v3 definitions
 
-Bộ minh họa sau khai báo đầy đủ những đích tham chiếu chính trong mô hình đặt hàng. Quan hệ thành viên được liệt kê từ phía system để dễ đọc; không cần lặp lại `componentOf` trong mọi entity của ví dụ.
+The following illustrative set declares the main reference targets in the ordering model. Membership relationships are listed from the system side for readability; there is no need to repeat `componentOf` in every entity of the example.
 
 ```yaml
 apiVersion: v3
 kind: system
 metadata:
   name: ordering
-  displayName: Hệ thống đặt hàng
-  description: Nhóm thành phần tiếp nhận và xử lý yêu cầu đặt hàng.
+  displayName: Ordering System
+  description: Group of components receiving and processing order requests.
   owner: checkout-team
   tags:
     - "domain:commerce"
   links:
-    - name: Kiến trúc đặt hàng
+    - name: Ordering architecture
       type: doc
       url: https://docs.example.com/ordering/architecture
 spec:
@@ -212,14 +212,14 @@ kind: service
 metadata:
   name: checkout-api
   displayName: Checkout API
-  description: Tiếp nhận yêu cầu tạo đơn và phối hợp các bước xử lý.
+  description: Receives order creation requests and coordinates processing steps.
   owner: checkout-team
   contacts:
-    - name: Nhóm phụ trách checkout
+    - name: Checkout team contact
       type: email
       contact: checkout-team@example.com
   links:
-    - name: Runbook checkout
+    - name: Checkout runbook
       type: runbook
       url: https://docs.example.com/ordering/checkout-runbook
 spec:
@@ -237,7 +237,7 @@ kind: service
 metadata:
   name: payments-api
   displayName: Payments API
-  description: Xử lý nghiệp vụ thanh toán theo hợp đồng đã công bố.
+  description: Processes payment logic according to the published contract.
   owner: payments-team
 spec:
   lifecycle: production
@@ -249,7 +249,7 @@ kind: api
 metadata:
   name: orders-v1
   displayName: Orders API v1
-  description: Hợp đồng tiếp nhận yêu cầu tạo đơn cho bên gọi.
+  description: Contract for receiving order creation requests from callers.
   owner: checkout-team
 spec:
   type: openapi
@@ -267,14 +267,14 @@ spec:
             operationId: submitOrder
             responses:
               "202":
-                description: Yêu cầu tạo đơn đã được tiếp nhận.
+                description: Order creation request has been accepted.
 ---
 apiVersion: v3
 kind: datastore
 metadata:
   name: orders-postgres
   displayName: Orders PostgreSQL
-  description: Lưu trạng thái đơn hàng của hệ thống đặt hàng.
+  description: Stores order state for the ordering system.
   owner: database-team
 spec:
   lifecycle: production
@@ -282,59 +282,59 @@ spec:
   type: postgres
 ```
 
-Dấu `---` phân tách các YAML document độc lập; mỗi document là một entity. Datadog hỗ trợ cách đăng ký nhiều định nghĩa trong một file bằng các document phân tách như vậy qua đường tích hợp phù hợp. [Create Entities](https://docs.datadoghq.com/internal_developer_portal/catalog/set_up/create_entities/)
+The `---` separator divides independent YAML documents; each document is one entity. Datadog supports registering multiple definitions in a single file using separated documents like this through the appropriate integration path. [Create Entities](https://docs.datadoghq.com/internal_developer_portal/catalog/set_up/create_entities/)
 
-Các điểm cần đọc từ bộ định nghĩa:
+Key points to read from this definition set:
 
-- System có bốn thành phần, không phải bốn dependency của chính một process tên `ordering`.
-- `checkout-api` có hai phụ thuộc khai báo. `payments-api` chưa có danh sách phụ thuộc trong ví dụ; điều này không chứng minh service đó không có phụ thuộc thực tế.
-- API `orders-v1` do `checkout-api` triển khai. Tên API không thay tên service trong trace và log.
-- Datastore có owner riêng. Việc nó thuộc system của checkout không có nghĩa team checkout tự động sở hữu toàn bộ hoạt động database.
-- HTTP 202 trong hợp đồng minh họa là tiếp nhận yêu cầu, không phải bằng chứng toàn bộ xử lý đơn đã hoàn tất.
+- The system has four components, not four dependencies of a single process named `ordering`.
+- `checkout-api` has two declared dependencies. `payments-api` has no dependency list in the example; this does not prove that service has no actual dependencies.
+- API `orders-v1` is implemented by `checkout-api`. The API name does not replace the service name in traces and logs.
+- The datastore has its own owner. Belonging to the checkout system does not mean the checkout team automatically owns all database operations.
+- HTTP 202 in the illustrative contract indicates request acceptance, not proof that all order processing has completed.
 
-Schema datastore cũng có đặc tả riêng cho loại dữ liệu, thành viên và các quan hệ phụ thuộc được hỗ trợ. Không đổi database thành `kind: service` chỉ để tránh đọc schema của datastore. [Datastore schema](https://raw.githubusercontent.com/DataDog/schema/main/service-catalog/v3/datastore.schema.json)
+The datastore schema also has its own specification for data types, membership, and supported dependency relationships. Do not change a database to `kind: service` just to avoid reading the datastore schema. [Datastore schema](https://raw.githubusercontent.com/DataDog/schema/main/service-catalog/v3/datastore.schema.json)
 
-## 6. Chọn một nguồn mô tả OpenAPI
+## 6. Choosing one OpenAPI description source
 
-Với schema API đang dùng, `spec.interface` hỗ trợ một trong hai nguồn: `definition` là object mô tả inline, hoặc `fileRef` là URI tham chiếu. Điều kiện `oneOf` của schema yêu cầu chọn một nhánh; không điền cả hai chỉ vì muốn có “bản dự phòng”. [API schema](https://raw.githubusercontent.com/DataDog/schema/main/service-catalog/v3/api.schema.json)
+With the API schema used here, `spec.interface` supports one of two sources: `definition` as an inline description object, or `fileRef` as a reference URI. The schema's `oneOf` constraint requires choosing one branch; do not fill in both just to have a “backup copy”. [API schema](https://raw.githubusercontent.com/DataDog/schema/main/service-catalog/v3/api.schema.json)
 
-Nếu dùng file tham chiếu, thay phần `interface` trong API ví dụ bằng:
+If using a referenced file, replace the `interface` section in the example API with:
 
 ```yaml
 interface:
   fileRef: https://api.example.com/contracts/orders-v1.openapi.yaml
 ```
 
-URL trên là minh họa. Trong triển khai thật, cần biết nguồn nào được quản lý, phiên bản tài liệu nào đang được sử dụng và cơ chế nhập có đọc được nguồn đó không. Một URI đúng định dạng chưa chứng minh tệp tồn tại, có quyền đọc hoặc đúng phiên bản hợp đồng.
+The URL above is illustrative. In a real deployment, you need to know which source is authoritative, which document version is in use, and whether the ingestion mechanism can read that source. A syntactically valid URI does not prove the file exists, is readable, or is the right contract version.
 
-Nếu dùng inline, Catalog có thể lưu được object nhưng vẫn cần kiểm tra đặc tả OpenAPI bằng cơ chế phù hợp với OpenAPI. Kiểm tra schema entity trả lời “field có đúng cấu trúc Catalog không”; kiểm tra hợp đồng API trả lời “định nghĩa API có hợp lệ và phù hợp hành vi được công bố không”. Hai việc này bổ sung cho nhau.
+If using inline, Catalog may store the object, yet you still need to validate the OpenAPI specification with an OpenAPI-appropriate tool. Entity schema validation answers “do the fields match Catalog structure?”; API contract validation answers “is the API definition valid and consistent with published behavior?”. These two checks complement each other.
 
-Không dùng schema version của OpenAPI để thay `apiVersion` của Catalog. Trong một document API có thể đồng thời có `apiVersion: v3`, `spec.type: openapi` và `spec.interface.definition.openapi: 3.0.3`; mỗi giá trị thuộc một lớp định dạng khác nhau.
+Do not use the OpenAPI schema version to replace Catalog's `apiVersion`. A single API document can simultaneously contain `apiVersion: v3`, `spec.type: openapi`, and `spec.interface.definition.openapi: 3.0.3`; each value belongs to a different format layer.
 
-## 7. Phụ thuộc khai báo và phụ thuộc phát hiện là hai nguồn bằng chứng
+## 7. Declared dependencies and detected dependencies are two sources of evidence
 
-Datadog có thể phát hiện entity và quan hệ từ APM, USM, RUM; schema v3 cho phép bổ sung quan hệ thủ công. Trong phần xem dependency, tùy chọn **Include Detected** giúp phân biệt tập khai báo với tập được phát hiện. [Manage and Map Dependencies](https://docs.datadoghq.com/internal_developer_portal/use_cases/dependency_management/)
+Datadog can detect entities and relationships from APM, USM, and RUM; schema v3 lets you supplement them with manual relationships. In the dependency view, the **Include Detected** option helps distinguish the declared set from the detected set. [Manage and Map Dependencies](https://docs.datadoghq.com/internal_developer_portal/use_cases/dependency_management/)
 
-Một cạnh `checkout-api → payments-api` trong YAML nói rằng người quản lý mô hình khai báo phụ thuộc này. Nó không chứng minh có request chạy qua cạnh đó trong năm phút vừa qua. Ngược lại, không thấy cạnh trong telemetry của một khoảng ngắn chưa chứng minh phụ thuộc đã bị loại bỏ; nhánh xử lý đó có thể chưa được sử dụng hoặc chưa được quan sát đầy đủ.
+An edge `checkout-api → payments-api` in YAML states that the model maintainer declared this dependency. It does not prove requests traversed that edge in the last five minutes. Conversely, not seeing an edge in telemetry over a short window does not prove the dependency was removed; that processing branch may simply not have been exercised or adequately observed.
 
-| Tình huống | Cách đọc hợp lý |
+| Situation | Reasonable interpretation |
 |---|---|
-| Có khai báo và có quan sát | Hai nguồn cùng hỗ trợ quan hệ, nhưng vẫn cần hiểu phạm vi thời gian |
-| Có khai báo, chưa thấy quan sát | Kiểm tra tính hiện hành của kiến trúc, đường xử lý ít chạy và độ bao phủ telemetry |
-| Có quan sát, chưa có khai báo | Có thể mô hình thiếu quan hệ hoặc có tương tác ngoài dự kiến |
-| Không có ở cả hai | Chưa đủ bằng chứng để kết luận tuyệt đối về mọi đường xử lý |
+| Both declared and observed | Both sources support the relationship, though time scope still needs to be understood |
+| Declared, not yet observed | Check whether architecture is current, whether path is rarely run, and telemetry coverage |
+| Observed, not yet declared | Model may be missing a relationship or unexpected interaction exists |
+| Absent in both | Insufficient evidence to draw absolute conclusions about all paths |
 
-Khai báo thủ công phù hợp để biểu diễn kiến thức kiến trúc chưa hiện rõ trong dữ liệu quan sát. Tuy nhiên, không nên dùng nó để che sự khác biệt mãi mãi. Nếu service đã bỏ hoàn toàn một dependency, giữ cạnh cũ có thể làm người trực mở sai runbook hoặc đánh giá sai phạm vi ảnh hưởng.
+Manual declaration is suitable for expressing architectural knowledge not yet clear in observational data. However, do not use it to mask discrepancies indefinitely. If a service has completely removed a dependency, keeping an old edge can lead on-call engineers to the wrong runbook or misjudge impact scope.
 
-Cũng cần phân biệt cạnh kỹ thuật với quan hệ tổ chức. Team hỗ trợ database không phải một service dependency. Một system thuộc domain bán hàng không có nghĩa nó gọi mọi system trong domain đó. Đặt mỗi ý nghĩa vào đúng loại entity, metadata hoặc quan hệ schema hỗ trợ.
+Also distinguish technical edges from organizational relationships. A database support team is not a service dependency. A system belonging to the sales domain does not mean it calls every system in that domain. Put each meaning in the right entity kind, metadata, or schema-supported relationship.
 
-## 8. Metadata chung, field riêng và extension
+## 8. Common metadata, kind-specific fields, and extensions
 
-Owner, mô tả, contacts, links và tags nằm trong `metadata` theo schema v3 đang dùng. `spec` chứa đặc tả theo kind. Các association sản phẩm Datadog hoặc tích hợp bên ngoài có cấu trúc riêng; không mang các field đó lên root cho tiện.
+Owner, description, contacts, links, and tags live in `metadata` in the v3 schema used here. `spec` holds kind-specific specifications. Datadog product associations or external integrations have their own structures; do not hoist those fields to the root for convenience.
 
-Ví dụ, một runbook link trong metadata có `name`, `type`, `url`; contact có `type`, `contact` và có thể có tên mô tả. `additionalOwners` là danh sách object có `name`, có thể có `type`, chứ không phải danh sách chuỗi giống `dependsOn`. [Metadata schema](https://raw.githubusercontent.com/DataDog/schema/main/service-catalog/v3/metadata.schema.json)
+For instance, a runbook link in metadata has `name`, `type`, and `url`; a contact has `type`, `contact`, and optionally a descriptive name. `additionalOwners` is a list of objects with `name` and optionally `type`, not a list of strings like `dependsOn`. [Metadata schema](https://raw.githubusercontent.com/DataDog/schema/main/service-catalog/v3/metadata.schema.json)
 
-Nếu cần thêm nhóm vận hành cho service:
+If you need to add an operations group for the service:
 
 ```yaml
 metadata:
@@ -345,21 +345,21 @@ metadata:
       type: operator
 ```
 
-Đây là trích đoạn thay thế hoặc bổ sung metadata của cùng một entity, không phải document entity đầy đủ để gửi độc lập.
+This is a snippet replacing or supplementing metadata of the same entity, not a standalone full entity document to submit independently.
 
-### Không coi mọi field string là một enum đóng
+### Do not treat every string field as a closed enum
 
-Trong schema service được dùng ở bài, `tier`, `lifecycle` và `type` là string; các giá trị ở mục `examples` của JSON Schema là ví dụ. Điều này khác với một ràng buộc `enum` giới hạn tập giá trị. [Service schema](https://raw.githubusercontent.com/DataDog/schema/main/service-catalog/v3/service.schema.json)
+In the service schema used in this lesson, `tier`, `lifecycle`, and `type` are strings; values in the JSON Schema `examples` property are examples. That differs from an `enum` constraint restricting the value set. [Service schema](https://raw.githubusercontent.com/DataDog/schema/main/service-catalog/v3/service.schema.json)
 
-Tổ chức có thể đặt quy ước nội bộ chặt hơn, chẳng hạn chỉ cho các lifecycle đã thống nhất. Khi đó cần ghi rõ đây là chính sách tổ chức hoặc custom schema, thay vì nói mọi giá trị ngoài ví dụ đều bị schema công khai từ chối.
+An organization may enforce stricter internal conventions, such as allowing only agreed lifecycle values. In that case, document clearly that it is an organizational policy or custom schema rather than claiming the public schema rejects every value outside the examples.
 
-Với `tier`, dùng `"1"` nếu schema yêu cầu string; YAML không có nháy có thể biến `1` thành số. Kiểu dữ liệu vẫn quan trọng ngay cả khi giao diện trông như cùng một ký tự.
+For `tier`, use `"1"` if the schema requires a string; unquoted YAML can turn `1` into a number. Data type still matters even when rendered text looks like the same character.
 
-### Đặt metadata tùy biến vào đúng vùng được hỗ trợ
+### Place custom metadata in the supported section
 
-Schema nền có vùng `extensions` cho dữ liệu mở rộng. Không vì YAML cho phép thêm key mà tự đặt `businessOwner`, `dependencyOwner` hoặc `runbook` vào bất kỳ chỗ nào. Một extension tùy biến cũng không tự trở thành quan hệ native hoặc tính năng sản phẩm chỉ vì có tên giống một field quen thuộc. [Entity schema](https://raw.githubusercontent.com/DataDog/schema/main/service-catalog/v3/entity.schema.json)
+The base schema has an `extensions` section for extended data. Do not place `businessOwner`, `dependencyOwner`, or `runbook` arbitrarily anywhere just because YAML allows extra keys. Nor does a custom extension automatically become a native relationship or product feature just because its name resembles a familiar field. [Entity schema](https://raw.githubusercontent.com/DataDog/schema/main/service-catalog/v3/entity.schema.json)
 
-Ví dụ dữ liệu tổ chức tự quản lý có thể được thiết kế như:
+An example of self-managed organizational data can be designed as:
 
 ```yaml
 extensions:
@@ -368,123 +368,123 @@ extensions:
     review-group: commerce-architecture
 ```
 
-Đây là phần mở rộng minh họa, không có lời hứa Datadog tự diễn giải `recovery-class` hoặc dùng nó để điều chỉnh cảnh báo. Muốn một key có tác dụng sản phẩm, phải có hợp đồng tích hợp cụ thể cho key đó.
+This is an illustrative extension, with no promise that Datadog automatically interprets `recovery-class` or uses it to adjust alerts. For a key to have product behavior, there must be a specific integration contract for that key.
 
-### Xem metadata có hiệu lực, không chỉ nhìn bản nguồn
+### Check effective metadata, not only the source copy
 
-Mô hình v3 có khả năng kế thừa metadata. Khi dùng kế thừa, cần đọc cả nguồn kế thừa và kết quả thực tế của entity; không suy ra owner cuối cùng chỉ từ một đoạn YAML riêng lẻ. Các ví dụ trong bài ghi owner rõ ràng để việc đọc không phụ thuộc quy tắc kế thừa ngầm. [Entity Model](https://docs.datadoghq.com/internal_developer_portal/catalog/entity_model/)
+The v3 model supports metadata inheritance. When using inheritance, inspect both the inheritance source and the effective result on the entity; do not deduce the final owner from an isolated YAML snippet alone. Examples in this lesson write owners explicitly so reading does not depend on implicit inheritance rules. [Entity Model](https://docs.datadoghq.com/internal_developer_portal/catalog/entity_model/)
 
-Khai báo owner không thay cấu hình quyền truy cập hoặc quy trình người trực của tổ chức. Liên kết runbook không chứng minh người trực đọc được trang đó. Tương tự, tag metadata không thay cấu hình Agent hoặc SDK; vẫn cần kiểm tra tag thực tế trên metric, log và trace.
+Declaring an owner does not replace access control configuration or the organization's on-call process. A runbook link does not prove the on-call engineer can open that page. Similarly, metadata tags do not replace Agent or SDK configuration; you still need to check actual tags on metrics, logs, and traces.
 
-## 9. Kiểm tra qua nhiều lớp, không dừng ở YAML parser
+## 9. Multi-layer validation, not stopping at a YAML parser
 
-Một quy trình kiểm tra phù hợp cần phân biệt cấu trúc văn bản với ý nghĩa của mô hình.
+A proper validation process must separate text syntax from model semantics.
 
-### Lớp 1 — Parse từng YAML document
+### Layer 1 — Parse each YAML document
 
-Tách các document theo parser YAML và kiểm tra lỗi cú pháp. Chọn công cụ có thể phát hiện key trùng, vì hai lần `metadata` hoặc `spec` trong cùng document có thể làm phần trước bị che tùy parser. Không chỉ dùng tìm kiếm chuỗi `---` để giả lập mọi quy tắc của YAML.
+Split documents with a YAML parser and check syntax errors. Choose a tool that detects duplicate keys, because two `metadata` or `spec` blocks in the same document can cause the earlier one to be silently shadowed depending on the parser. Do not rely solely on searching for `---` strings to simulate all YAML rules.
 
-### Lớp 2 — Chọn schema theo version và kind
+### Layer 2 — Select schema by version and kind
 
-Với mỗi document, đọc `apiVersion` và `kind` để chọn schema tương ứng:
+For each document, read `apiVersion` and `kind` to pick the corresponding schema:
 
-| Document | Schema v3 được dùng trong bài |
+| Document | v3 schema used in this lesson |
 |---|---|
 | `kind: service` | `v3/service.schema.json` |
 | `kind: system` | `v3/system.schema.json` |
 | `kind: api` | `v3/api.schema.json` |
 | `kind: datastore` | `v3/datastore.schema.json` |
 
-Validator phải giải quyết được các `$ref`, như schema nền và metadata; chỉ có file schema đầu mà không đọc được các schema được tham chiếu chưa đủ để kiểm tra đầy đủ.
+The validator must resolve `$ref` pointers, such as base and metadata schemas; having only the top-level schema file without reading referenced schemas is insufficient for complete validation.
 
-Đừng tự áp một schema service cho mọi document trong file nhiều kind. Cũng cần xem schema selector tổng quát thực sự có nhánh cho kind nào. Repository công khai có cả schema selector nhiều phiên bản và các schema riêng; việc một selector chưa chọn một kind không tự chứng minh sản phẩm không có kind đó. [Schema selector](https://raw.githubusercontent.com/DataDog/schema/refs/heads/main/service-catalog/service.schema.json), [API schema](https://raw.githubusercontent.com/DataDog/schema/main/service-catalog/v3/api.schema.json)
+Do not blindly apply a service schema to every document in a multi-kind file. Also check which kinds a general schema selector actually branches on. The public repository contains both multi-version schema selectors and individual schemas; a selector not branching to a kind does not by itself prove the product lacks that kind. [Schema selector](https://raw.githubusercontent.com/DataDog/schema/refs/heads/main/service-catalog/service.schema.json), [API schema](https://raw.githubusercontent.com/DataDog/schema/main/service-catalog/v3/api.schema.json)
 
-Trong một quy trình lặp lại, ghi lại revision schema đã dùng và cách cập nhật. Nhánh `main` có thể thay đổi; một kết quả hợp lệ ở một revision không bảo đảm mọi kênh nhập ở mọi site sẽ nhận cùng tập field. Tránh tình trạng editor, CI và môi trường nhận đang kiểm tra ba hợp đồng khác nhau.
+In a repeatable process, record the schema revision used and how updates are handled. The `main` branch can change; passing at one revision does not guarantee every ingestion channel across every site accepts the same field set. Avoid having the editor, CI, and target environment validate against three different contracts.
 
-### Lớp 3 — Kiểm tra tham chiếu của mô hình
+### Layer 3 — Validate model references
 
-JSON Schema có thể xác nhận `dependsOn` là danh sách string, nhưng string đúng kiểu chưa chứng minh entity đích tồn tại hoặc đúng tên. Cần kiểm tra:
+JSON Schema can verify that `dependsOn` is a list of strings, but type-valid strings do not prove the target entity exists or has the right name. Check:
 
-- Mỗi tham chiếu có kind và tên đúng theo quy ước đang dùng.
-- Đích đã được khai báo trong bộ định nghĩa hoặc tồn tại ở Catalog theo thiết kế.
-- Không có tên gần giống nhau do viết hoa, gạch nối hoặc đổi tên chưa cập nhật.
-- Quan hệ có đúng chiều và đúng loại.
-- Các bản khai báo hai đầu, nếu được duy trì, có nhất quán không.
+- Each reference has the right kind and name per active conventions.
+- The target is declared in the definition set or exists in Catalog by design.
+- There are no near-duplicate names caused by casing, hyphens, or un-updated renames.
+- Relationships have the right direction and kind.
+- Bidirectional declarations, if maintained, are consistent.
 
-Một vòng phụ thuộc cần được xem lại về mặt kiến trúc; không tự gọi mọi vòng là lỗi JSON Schema. Một entity tham chiếu sang thành phần được quản lý ở repository khác cũng không nhất thiết sai, nhưng cần có cách phân giải và chủ sở hữu rõ ràng.
+A dependency cycle should be reviewed architecturally; do not automatically call every cycle a JSON Schema error. An entity referencing a component managed in another repository is not necessarily wrong either, though it needs clear resolution and ownership.
 
-### Lớp 4 — Kiểm tra ý nghĩa vận hành
+### Layer 4 — Validate operational meaning
 
-Owner đúng kiểu string chưa chứng minh team đã được nhận diện đúng như mong muốn. URL đúng định dạng chưa chứng minh runbook tồn tại. OpenAPI hợp lệ chưa chứng minh ứng dụng đang thực hiện đúng hợp đồng. Tên service khớp schema chưa chứng minh đã khớp tag telemetry.
+A string-typed owner does not prove the team is recognized as intended. A well-formed URL does not prove the runbook exists. Valid OpenAPI does not prove the application actually honors the contract. A schema-matching service name does not prove it matches telemetry tags.
 
-Lấy một tình huống cụ thể: khi `checkout-api` lỗi, người trực có tìm được owner, runbook, API được triển khai và hai phụ thuộc dự kiến không? Nếu câu trả lời không rõ, file vẫn có thể hợp lệ về cấu trúc nhưng chưa đạt mục đích vận hành.
+Take a concrete scenario: when `checkout-api` fails, can the on-call engineer find the owner, runbook, implemented API, and two expected dependencies? If the answer is unclear, the file may be structurally valid yet fail its operational purpose.
 
-## 10. Chọn một nguồn quản lý và đọc lại sau khi nhập
+## 10. Choosing one authoritative source and reading back after import
 
-Datadog hỗ trợ tạo định nghĩa qua UI, source code integration và các kênh tự động phù hợp. Với GitHub/GitLab integration, tài liệu nêu các tên file `service.datadog.yaml` và `entity.datadog.yaml`. Định nghĩa v2.x và v3 cũng dùng các nhóm API tương ứng khác nhau. [Create Entities](https://docs.datadoghq.com/internal_developer_portal/catalog/set_up/create_entities/)
+Datadog supports creating definitions via UI, source code integration, and appropriate automated channels. For GitHub/GitLab integration, documentation cites filenames `service.datadog.yaml` and `entity.datadog.yaml`. Definitions in v2.x and v3 also use corresponding API groups. [Create Entities](https://docs.datadoghq.com/internal_developer_portal/catalog/set_up/create_entities/)
 
-Một cách tổ chức dễ duy trì là chọn repository làm nơi quản lý chính cho các entity trong ví dụ, lưu bộ document trong `entity.datadog.yaml` và cập nhật qua cùng đường nhập đã thống nhất. Đây là lựa chọn quy trình; cần điều chỉnh nếu tổ chức dùng một công cụ quản lý hạ tầng hoặc nguồn catalog khác làm nơi quản lý chính.
+A maintainable approach is choosing the repository as the primary authoritative source for example entities, storing the document set in `entity.datadog.yaml`, and updating through the same agreed ingestion path. This is a workflow choice; adjust it if the organization uses an infrastructure-as-code tool or another catalog source as primary authority.
 
-Tài liệu Datadog lưu ý cập nhật cùng service qua source code integration và Definition API có thể dẫn đến ghi đè ngoài dự kiến. Vì vậy, cần biết nguồn nào có quyền duy trì mỗi entity và cách xử lý thay đổi thủ công trên UI. [Create Entities](https://docs.datadoghq.com/internal_developer_portal/catalog/set_up/create_entities/)
+Datadog documentation warns that updating the same service via both source code integration and the Definition API can lead to unintended overwrites. Therefore, establish which source holds authority for each entity and how manual UI edits are handled. [Create Entities](https://docs.datadoghq.com/internal_developer_portal/catalog/set_up/create_entities/)
 
-### Với API, phân biệt nội dung file và payload của endpoint
+### With the API, distinguish file contents from endpoint payload
 
-Catalog API có thao tác tạo hoặc cập nhật tại `POST /api/v2/catalog/entity` và trả trạng thái 202 Accepted theo tài liệu. [Create or update entities](https://docs.datadoghq.com/api/latest/software-catalog/create-or-update-entities/)
+Catalog API provides a create-or-update operation at `POST /api/v2/catalog/entity` returning status 202 Accepted per documentation. [Create or update entities](https://docs.datadoghq.com/api/latest/software-catalog/create-or-update-entities/)
 
-File chứa nhiều YAML document không tự trở thành một JSON array được chấp nhận bởi mọi endpoint. Khi viết automation, parse từng document và dùng đúng định dạng body của kênh đã chọn. Không chuyển nguyên một chuỗi nhiều document thành field tùy ý chỉ vì file đã qua kiểm tra cú pháp.
+A file containing multiple YAML documents does not automatically become a JSON array accepted by every endpoint. When writing automation, parse each document and use the exact request body format of the chosen channel. Do not pass an entire multi-document string into an arbitrary field just because the file passed syntax checks.
 
-Sau khi được tiếp nhận, xác minh kết quả thay vì chỉ kiểm tra không có lỗi HTTP:
+After acceptance, verify the outcome instead of only checking for no HTTP error:
 
-1. Tìm đúng entity theo kind và name, tránh nhầm entity gần tên hoặc chỉ được phát hiện từ telemetry.
-2. Đọc owner, mô tả và metadata đã có hiệu lực; xem phần định nghĩa nguồn nếu cần phân biệt kế thừa và khai báo trực tiếp.
-3. Kiểm tra system `ordering` có đúng bốn thành phần dự kiến.
-4. Kiểm tra API `orders-v1` liên kết đúng với service triển khai và hiển thị nguồn hợp đồng cần dùng.
-5. Kiểm tra chiều phụ thuộc của `checkout-api`, rồi đối chiếu riêng tập phát hiện từ telemetry.
-6. Xác minh tên service nối được tới metric, log hoặc trace thực tế trong phạm vi thời gian phù hợp.
+1. Locate the exact entity by kind and name, avoiding similar names or telemetry-only discovered entities.
+2. Read the effective owner, description, and metadata; inspect source definition if distinguishing inherited vs directly declared values.
+3. Verify system `ordering` has the exact four expected components.
+4. Verify API `orders-v1` links properly to the implementing service and displays the intended contract source.
+5. Verify dependency direction of `checkout-api`, then compare separately against the telemetry-detected set.
+6. Confirm the service name links to actual metrics, logs, or traces within an appropriate time range.
 
-API liệt kê entity hỗ trợ lọc theo kind, name, reference và đưa quan hệ vào kết quả. Ví dụ dạng yêu cầu đọc khái niệm là:
+The list-entities API supports filtering by kind, name, and reference, and including relationships in results. An illustrative conceptual read request looks like:
 
 ```http
 GET /api/v2/catalog/entity?filter[kind]=service&filter[name]=checkout-api&include=relation
 ```
 
-Khi xây dựng client thật, dùng cách mã hóa query parameter, xác thực và Datadog site đúng theo API. Không coi dòng minh họa này là một lệnh hoàn chỉnh. [Get a list of entities](https://docs.datadoghq.com/api/latest/software-catalog/get-a-list-of-entities/)
+When building a real client, apply proper query parameter encoding, authentication, and Datadog site per API documentation. Do not treat this illustrative line as a complete command. [Get a list of entities](https://docs.datadoghq.com/api/latest/software-catalog/get-a-list-of-entities/)
 
-Với đường GitHub integration, lỗi kiểm tra định nghĩa có thể được tìm trong Event Management bằng cách kết hợp `source:software_catalog` với `status:error`, chọn khoảng thời gian liên quan. [Create Entities](https://docs.datadoghq.com/internal_developer_portal/catalog/set_up/create_entities/)
+For the GitHub integration path, definition validation errors can be found in Event Management by combining `source:software_catalog` with `status:error` and selecting the relevant timeframe. [Create Entities](https://docs.datadoghq.com/internal_developer_portal/catalog/set_up/create_entities/)
 
-## 11. Những lỗi dễ nhầm khi các định dạng trông gần giống nhau
+## 11. Easy-to-confuse mistakes when formats look similar
 
-| Cách viết hoặc hiện tượng | Vấn đề cần hiểu | Cách sửa theo mô hình của bài |
+| Writing style or symptom | Issue to understand | Fix per this lesson's model |
 |---|---|---|
-| `apiVersion: v3.0` | Giá trị phiên bản khác literal `v3` trong schema đã chọn | Dùng đúng `apiVersion: v3` |
-| `kind: API` | Chữ hoa trong prose không phải literal kind của `api.schema.json` | Dùng `kind: api` |
-| Service có `spec.components` | Mang field của system sang một kind khác | Dùng system để khai báo thành viên; service dùng field riêng của service |
-| `spec.depends_on` | Tên gần giống nhưng khác `dependsOn` | Dùng đúng tên field, gồm chữ hoa/chữ thường |
-| `spec.tier: 1` | Giá trị YAML là số, trong khi schema yêu cầu string | Dùng `spec.tier: "1"` |
-| `dependsOn` chứa object | Nhầm kiểu YAML mapping với string tham chiếu | Dùng phần tử như `"service:payments-api"` |
-| API có cả `fileRef` và `definition` | Không đáp ứng lựa chọn một nhánh của interface schema | Chọn một nguồn hợp đồng |
-| Tham chiếu đúng kiểu nhưng sai tên | JSON Schema chưa xác nhận được đích thực tế | Kiểm tra phân giải tham chiếu và định danh chuẩn |
-| Đã khai báo service nhưng không có trace | Metadata không thay việc thu thập và nối định danh | Kiểm tra instrumentation, tên service và phạm vi thời gian |
-| Sửa UI rồi lần đồng bộ sau thay lại | Có nguồn quản lý khác tiếp tục ghi dữ liệu | Sửa tại nguồn có thẩm quyền và kiểm tra lại luồng nhập |
+| `apiVersion: v3.0` | Version value differs from literal `v3` in the chosen schema | Use exact `apiVersion: v3` |
+| `kind: API` | Prose capitalization is not the literal kind of `api.schema.json` | Use `kind: api` |
+| Service with `spec.components` | Copying a system field onto another kind | Use system to declare membership; services use service-specific fields |
+| `spec.depends_on` | Similar name that differs from `dependsOn` | Use the exact field name, including casing |
+| `spec.tier: 1` | YAML value is a number while schema requires a string | Use `spec.tier: "1"` |
+| `dependsOn` contains an object | Confusing YAML mapping type with a reference string | Use elements like `"service:payments-api"` |
+| API has both `fileRef` and `definition` | Violates single-branch selection of the interface schema | Choose one contract source |
+| Reference has valid type but wrong name | JSON Schema does not verify the real target | Verify reference resolution and canonical identifiers |
+| Service declared yet has no traces | Metadata does not replace collection and identity linking | Check instrumentation, service name, and time range |
+| Edited in UI then reverted on next sync | Another authoritative source continues writing data | Edit at the authoritative source and recheck ingestion flow |
 
-Không sửa lỗi schema bằng cách bỏ validator hoặc chuyển mọi thứ vào `extensions`. Việc đó có thể làm file được lưu nhưng mất ý nghĩa quan hệ mà người vận hành cần. Hãy xác định lỗi đang thuộc lớp cú pháp, schema, tham chiếu, dữ liệu nguồn hay kỳ vọng hiển thị.
+Do not fix schema errors by bypassing the validator or dumping everything into `extensions`. That may let the file save, while losing relationship semantics operators need. Identify whether the error belongs to syntax, schema, references, source data, or display expectations.
 
-Nếu nhập định dạng từ Backstage, dùng đúng luồng import và mapping mà Datadog hỗ trợ. `apiVersion: backstage.io/v1alpha1`, `kind: Component` và các field của Backstage không phải định nghĩa native v3 chỉ vì chúng cũng là YAML. [Import Entities](https://docs.datadoghq.com/internal_developer_portal/catalog/set_up/import_entities/)
+If importing formats from Backstage, use the exact import and mapping flow supported by Datadog. `apiVersion: backstage.io/v1alpha1`, `kind: Component`, and Backstage fields are not native v3 definitions simply because they are also YAML. [Import Entities](https://docs.datadoghq.com/internal_developer_portal/catalog/set_up/import_entities/)
 
-## 12. Duy trì mô hình khi kiến trúc thay đổi
+## 12. Maintaining the model as architecture changes
 
-Một thay đổi nhỏ ở code chưa chắc cần entity mới. Thêm version triển khai của cùng service thường khác với tách một service có trách nhiệm và owner độc lập. Ngược lại, nếu hợp đồng API đổi lớn hoặc service được tách thành hai thành phần, cần xem lại các entity và cạnh liên quan.
+A small code change does not necessarily require a new entity. Adding a deployment version of the same service usually differs from splitting out a service with independent responsibilities and ownership. Conversely, if an API contract changes substantially or a service splits into two components, review related entities and edges.
 
-Ví dụ, nếu `checkout-api` không còn gọi trực tiếp `payments-api` mà gửi công việc qua queue, không chỉ thêm một entity queue rồi giữ nguyên mọi cạnh. Cần xác định publisher, consumer, đích phụ thuộc và ranh giới system thực tế, rồi dùng schema queue được hỗ trợ để mô tả chúng. Đối chiếu với telemetry sau thay đổi để nhận ra cạnh cũ còn sót hoặc đường xử lý chưa được quan sát.
+For example, if `checkout-api` no longer calls `payments-api` directly and instead dispatches work via a queue, do not merely add a queue entity and leave all existing edges untouched. Identify publisher, consumer, dependency targets, and actual system boundaries, then use the supported queue schema to describe them. Compare with telemetry after the change to catch leftover old edges or unobserved paths.
 
-Khi đổi tên một service, cập nhật đồng bộ những nơi tham chiếu: system components, API implementedBy, dependency từ các service khác, owner và những liên kết cần điều chỉnh. Kiểm tra tên phát trên telemetry trước khi kết luận Catalog đã nối đúng. Tạo một entity mới không tự chuyển lịch sử quan sát hoặc mọi dashboard sang định danh mới.
+When renaming a service, update all referencing places in sync: system components, API implementedBy, dependencies from other services, owners, and links needing adjustment. Verify the name emitted in telemetry before concluding Catalog is properly linked. Creating a new entity does not automatically migrate observational history or all dashboards to the new identifier.
 
-Một thay đổi định nghĩa có thể bàn giao được nên cho người đọc thấy:
+A handoff-ready definition change should show readers:
 
-- Entity nào được thêm, đổi hoặc ngừng sử dụng và lý do về kiến trúc.
-- Schema/revision và kênh nhập dùng cho thay đổi.
-- Những quan hệ đổi chiều hoặc đổi đích, cùng chủ sở hữu xác nhận ý nghĩa.
-- Kết quả đọc lại entity và bằng chứng nối với telemetry cần thiết.
-- Runbook hoặc tài liệu API nào cần đi cùng mô hình mới.
+- Which entities were added, changed, or retired, and the architectural reason.
+- The schema/revision and ingestion channel used for the change.
+- Which relationships changed direction or target, with owners confirming the meaning.
+- Readback results for the entity and evidence of required telemetry linkage.
+- Which runbooks or API documentation need to accompany the new model.
 
-Người vận hành từ service đang lỗi cần đi được tới đúng system, API, phụ thuộc và team phụ trách. Đó là tiêu chí thực tế để đánh giá một bộ định nghĩa Catalog: các field đúng schema phải tạo thành một mô hình đủ rõ để tìm người, hiểu ảnh hưởng và điều tra bằng dữ liệu quan sát.
+An operator starting from a failing service must be able to navigate to the right system, API, dependencies, and responsible team. That is the practical criterion for evaluating a Catalog definition set: schema-valid fields must form a model clear enough to find people, understand impact, and investigate with observability data.

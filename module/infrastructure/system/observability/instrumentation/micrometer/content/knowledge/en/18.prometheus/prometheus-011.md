@@ -1,116 +1,116 @@
-# Kiểm chứng dữ liệu scrape khi ứng dụng khởi động lại hoặc meter ngừng hoạt động
+# Verifying scrape data when an application restarts or a meter stops reporting
 
-Prometheus thu thập metrics theo từng lần scrape. Mỗi lần scrape là một ảnh chụp các mẫu mà endpoint đang công bố tại thời điểm thu thập. Vì vậy, dữ liệu trên Prometheus chịu ảnh hưởng bởi vòng đời tiến trình, trạng thái đăng ký meter, thời điểm ghi nhận sự kiện và cấu hình scrape.
+Prometheus collects metrics on each scrape. Every scrape is a snapshot of the samples published by the endpoint at collection time. Consequently, data in Prometheus is influenced by process lifecycle, meter registration status, event recording timing, and scrape configuration.
 
-Khi ứng dụng khởi động lại hoặc một meter ngừng hoạt động, biểu đồ có thể xuất hiện đoạn phẳng, khoảng trống hoặc một chuỗi thời gian mới. Những biểu hiện này không có cùng nguyên nhân. Cần phân biệt target không scrape được, meter vẫn được xuất nhưng không có cập nhật mới, và meter đã biến mất khỏi endpoint. Bài học này trình bày cách đọc từng trường hợp và xác minh bằng PromQL.
+When an application restarts or a meter stops reporting, charts may show flat lines, gaps, or a new time series. These symptoms do not share the same cause. You must distinguish an unreachable target, a meter still being exported with no new updates, and a meter that disappeared from the endpoint. This lesson explains how to read each case and verify it with PromQL.
 
-## 1. Hiểu luồng scrape và vòng đời dữ liệu
+## 1. Understanding the scrape flow and data lifecycle
 
-Trong mô hình pull, Prometheus định kỳ gửi HTTP request đến endpoint metrics của ứng dụng, thường là endpoint do Spring Boot Actuator và Micrometer registry cung cấp. Mỗi lần scrape thành công, Prometheus lưu các mẫu metric kèm timestamp và bộ label.
+In the pull model, Prometheus periodically sends an HTTP request to the application's metrics endpoint, typically the endpoint provided by Spring Boot Actuator and the Micrometer registry. On each successful scrape, Prometheus stores metric samples with timestamps and label sets.
 
-Luồng cơ bản:
+Basic flow:
 
 ~~~mermaid
 flowchart LR
-    A[Ứng dụng Java] --> B[Micrometer MeterRegistry]
-    B --> C[Endpoint metrics]
-    C -->|Scrape theo lịch| D[Prometheus]
+    A[Java application] --> B[Micrometer MeterRegistry]
+    B --> C[Metrics endpoint]
+    C -->|Scheduled scrape| D[Prometheus]
     D --> E[Time series]
-    E --> F[PromQL và alert]
+    E --> F[PromQL and alerts]
 ~~~
 
-Có ba lớp cần kiểm tra:
+There are three layers to inspect:
 
-1. **Tiến trình ứng dụng:** ứng dụng đang chạy, vừa khởi động lại hay đã dừng?
-2. **Instrumentation và endpoint:** meter có còn được đăng ký và được xuất trong response không?
-3. **Prometheus:** target có scrape thành công không, mẫu được lưu với label nào và truy vấn có đang chọn đúng series không?
+1. **Application process:** is the application running, recently restarted, or stopped?
+2. **Instrumentation and endpoint:** is the meter still registered and exported in the response?
+3. **Prometheus:** is the target scraping successfully, under what labels are samples stored, and is the query selecting the right series?
 
-Một dashboard trống không tự chứng minh rằng ứng dụng không ghi nhận sự kiện. Lỗi có thể nằm ở đường mạng, endpoint, cấu hình scrape, thay đổi label, meter bị loại khỏi response hoặc truy vấn PromQL.
+An empty dashboard does not by itself prove the application stopped recording events. The fault could lie in networking, the endpoint, scrape config, label changes, a meter dropped from the response, or the PromQL query.
 
-## 2. Phân biệt target down, meter phẳng và meter biến mất
+## 2. Distinguishing target down, flat meter, and vanished meter
 
-Ba tình huống thường gặp có biểu hiện khác nhau:
+Three common situations show distinct symptoms:
 
-| Tình huống | Endpoint/target | Dấu hiệu dữ liệu | Cách hiểu |
+| Situation | Endpoint/target | Data signal | How to interpret |
 | --- | --- | --- | --- |
-| Ứng dụng dừng hoặc endpoint không truy cập được | Scrape thất bại | up bằng 0; các series của target không có mẫu mới và được đánh dấu stale | Prometheus không lấy được response từ target. |
-| Ứng dụng vẫn chạy, meter còn được xuất nhưng không có sự kiện mới | Scrape thành công | Counter hoặc Timer count/sum giữ nguyên; Gauge tiếp tục có giá trị | Meter vẫn tồn tại, chỉ không nhận cập nhật mới. |
-| Meter bị gỡ hoặc không còn xuất trong response | Target có thể vẫn UP | Series bị đánh dấu stale sau lần scrape thành công không còn metric đó | Endpoint vẫn hoạt động nhưng metric cụ thể đã biến mất. |
+| Application stopped or endpoint unreachable | Scrape fails | up equals 0; target series get no new samples and are marked stale | Prometheus could not retrieve a response from the target. |
+| Application still running, meter still exported, but no new events | Scrape succeeds | Counter or Timer count/sum stays constant; Gauge keeps having a value | The meter still exists; it simply receives no new updates. |
+| Meter removed or no longer exported in response | Target may still be UP | Series marked stale after a successful scrape missing that metric | The endpoint is still working, but the specific metric vanished. |
 
-Không nên gộp các tình huống này thành một trạng thái “metric bằng 0”. 0 là giá trị số được scrape; series không tồn tại là thiếu dữ liệu. Cảnh báo và dashboard cần giữ được sự khác biệt đó.
+Do not lump these situations into a single "metric equals 0" state. 0 is a scraped numeric value; a non-existent series is missing data. Alerts and dashboards must preserve that distinction.
 
-## 3. Điều gì xảy ra với Counter khi ứng dụng khởi động lại?
+## 3. What happens to a Counter when the application restarts?
 
-Counter của Micrometer thường giữ giá trị tích lũy trong bộ nhớ của tiến trình. Khi JVM khởi động lại, đối tượng registry được tạo lại và Counter bắt đầu từ giá trị ban đầu, thường là 0. Prometheus tiếp tục scrape cùng target và có thể nhìn thấy giá trị mới thấp hơn mẫu trước đó.
+Micrometer Counters typically hold cumulative values in process memory. When the JVM restarts, the registry object is recreated and the Counter starts from its initial value, usually 0. Prometheus keeps scraping the same target and can observe a new value lower than the previous sample.
 
-Ví dụ, Prometheus đã thu thập:
+For example, Prometheus collected:
 
-| Thời điểm | Giá trị orders_created_total |
+| Time | Value of orders_created_total |
 | --- | ---: |
 | 10:00 | 120 |
 | 10:01 | 135 |
 | 10:02 | 148 |
-| 10:03 | 4 sau khi tiến trình khởi động lại |
+| 10:03 | 4 after process restart |
 | 10:04 | 12 |
 
-Việc giá trị giảm từ 148 xuống 4 là counter reset. Đây là hành vi bình thường khi tiến trình khởi động lại, không nhất thiết là dữ liệu bị hỏng.
+The drop from 148 down to 4 is a counter reset. This is normal behavior when a process restarts, not necessarily corrupted data.
 
-Prometheus có các hàm rate() và increase() được thiết kế để xử lý counter reset khi tính toán trên một range vector. Không nên tự lấy hiệu hai mẫu bằng phép trừ đơn giản vì phép trừ có thể cho kết quả âm khi Counter reset.
+Prometheus provides rate() and increase() functions designed to handle counter resets when computing over a range vector. Do not manually subtract two samples with simple subtraction because subtraction can yield negative numbers upon a Counter reset.
 
-### Truy vấn tốc độ tăng
+### Querying rate of increase
 
 ~~~promql
 rate(orders_created_total[5m])
 ~~~
 
-Truy vấn ước lượng tốc độ đơn hàng được tạo mỗi giây trong cửa sổ năm phút và xử lý việc Counter giảm do reset.
+The query estimates orders created per second over a five-minute window and accounts for Counter drops caused by resets.
 
-### Truy vấn số lượng tăng trong một khoảng
+### Querying increase over an interval
 
 ~~~promql
 increase(orders_created_total[1h])
 ~~~
 
-Truy vấn ước lượng số đơn hàng được tạo trong một giờ. Kết quả có thể là số thập phân do Prometheus ngoại suy theo ranh giới cửa sổ thời gian; nếu cần số giao dịch chính xác cho nghiệp vụ, hãy dùng hệ thống dữ liệu giao dịch làm nguồn sự thật.
+The query estimates orders created over one hour. The result can be a decimal because Prometheus extrapolates to time window boundaries; if exact transaction counts are required for business accounting, use the transactional data system as the source of truth.
 
-### Đếm số lần reset
+### Counting resets
 
 ~~~promql
 resets(orders_created_total[1h])
 ~~~
 
-Hàm resets() đếm số lần Counter giảm trong cửa sổ. Nó hữu ích để kiểm chứng restart hoặc reset, nhưng một reset cũng có thể đến từ việc code chủ động tạo lại meter hay thay đổi tiến trình quản lý counter.
+The resets() function counts how many times a Counter decreased within the window. It is useful for verifying restarts or resets, though a reset can also come from code actively recreating a meter or changing the process managing the counter.
 
-## 4. Giới hạn phát hiện reset giữa hai lần scrape
+## 4. Limits of reset detection between scrapes
 
-Prometheus chỉ nhìn thấy các mẫu tại thời điểm scrape. Nếu ứng dụng khởi động lại và Counter tăng vượt giá trị cũ trước lần scrape kế tiếp, Prometheus có thể không quan sát được giá trị thấp hơn và không phát hiện được lần reset đó.
+Prometheus only sees samples at scrape instants. If an application restarts and the Counter grows past its old value before the next scrape, Prometheus may never observe the lower value and fail to detect that reset.
 
-Ví dụ:
+Example:
 
-1. Lần scrape trước ghi nhận Counter bằng 100.
-2. Ứng dụng khởi động lại, Counter về 0.
-3. Trước lần scrape tiếp theo, ứng dụng đã xử lý 150 sự kiện.
-4. Lần scrape mới ghi nhận 150.
+1. The previous scrape recorded Counter at 100.
+2. The application restarts; Counter resets to 0.
+3. Before the next scrape, the application processes 150 events.
+4. The new scrape records 150.
 
-Prometheus chỉ thấy 100 rồi 150, nên không thể biết tiến trình đã reset ở giữa hai lần lấy mẫu. Phần tăng thực tế sau restart có thể bị hiểu như mức tăng liên tục từ 100 lên 150.
+Prometheus only sees 100 and then 150, so it cannot tell the process reset between the two samples. The actual post-restart increase may be interpreted as continuous growth from 100 to 150.
 
-Để giảm khả năng bỏ lỡ reset:
+To reduce the chance of missing resets:
 
-- Chọn scrape interval phù hợp với tốc độ tăng Counter và thời gian khởi động lại.
-- Theo dõi thêm metric thời điểm bắt đầu tiến trình nếu registry/exporter có cung cấp.
-- Theo dõi vòng đời instance hoặc pod qua label target ổn định và metadata triển khai.
-- Dùng resets() cùng các chỉ số sức khỏe target để tìm dấu hiệu restart.
-- Không dùng Counter trong bộ nhớ làm kho lưu trữ lâu dài cho số liệu nghiệp vụ.
+- Choose a scrape interval appropriate for the Counter growth rate and restart duration.
+- Also monitor process start-time metrics if provided by the registry/exporter.
+- Track instance or pod lifecycles via stable target labels and deployment metadata.
+- Use resets() alongside target health metrics to spot restart signs.
+- Do not use in-memory Counters as long-term durable storage for business counts.
 
-Không có scrape interval nào bảo đảm nhìn thấy mọi reset trong mọi tình huống. Nếu cần số đếm chính xác qua restart, dữ liệu nghiệp vụ phải được lưu bền vững ở hệ thống phù hợp.
+No scrape interval guarantees seeing every reset in all scenarios. If exact counts across restarts are required, business data must be persisted in an appropriate system.
 
-## 5. Điều gì xảy ra với Timer và histogram khi restart?
+## 5. What happens to Timers and histograms on restart?
 
-Timer thường xuất ra các đại lượng tích lũy như số lần ghi nhận và tổng thời lượng. Histogram xuất các bucket đếm tích lũy. Những giá trị tích lũy này cũng thường bắt đầu lại khi tiến trình hoặc registry được tạo lại.
+Timers typically export cumulative quantities such as recording count and total duration. Histograms export cumulative bucket counts. These cumulative values also typically start over when the process or registry is recreated.
 
-Với Prometheus, các chuỗi count, sum và bucket được xử lý theo ngữ nghĩa counter. Dùng rate() hoặc increase() trên chúng để phân tích theo thời gian, thay vì tự lấy hiệu mẫu.
+With Prometheus, count, sum, and bucket series are handled with counter semantics. Use rate() or increase() on them to analyze over time rather than subtracting samples manually.
 
-Ví dụ:
+Examples:
 
 ~~~promql
 rate(http_server_requests_seconds_count[5m])
@@ -124,67 +124,67 @@ rate(http_server_requests_seconds_sum[5m])
 rate(http_server_requests_seconds_bucket[5m])
 ~~~
 
-Tên metric thực tế phụ thuộc phiên bản Micrometer registry và instrumentation. Hãy kiểm tra exposition của endpoint trước khi dùng truy vấn.
+Actual metric names depend on the Micrometer registry version and instrumentation. Inspect the endpoint's exposition before using queries.
 
-Các series có hậu tố _bucket chỉ xuất hiện khi histogram được bật cho Timer hoặc có cấu hình bucket phù hợp. Nếu chỉ công bố count/sum hoặc client-side percentile, truy vấn bucket sẽ không có dữ liệu.
+Series with the _bucket suffix only appear when histograms are enabled on the Timer or an appropriate bucket configuration exists. If only count/sum or client-side percentiles are published, bucket queries will have no data.
 
-Các quantile được tính tại ứng dụng bằng publishPercentiles() có ngữ nghĩa khác histogram bucket. Giá trị quantile là thống kê phân phối cục bộ và không nên dùng rate() hoặc cộng gộp chúng như các counter. Nếu cần percentile toàn service qua nhiều instance, hãy dùng histogram và histogram_quantile() theo cách đã thiết kế.
+Quantiles calculated in the application via publishPercentiles() have different semantics from histogram buckets. Quantile values are local distribution statistics and should not have rate() applied or be summed like counters. If service-wide percentiles across multiple instances are needed, use histograms and histogram_quantile() as designed.
 
-## 6. Khi meter vẫn tồn tại nhưng không còn sự kiện
+## 6. When a meter still exists but has no events
 
-Không có sự kiện mới không đồng nghĩa meter biến mất. Nếu Counter vẫn được đăng ký trong MeterRegistry và endpoint tiếp tục xuất nó, Prometheus vẫn scrape giá trị hiện tại dù giá trị không thay đổi.
+No new events does not mean the meter disappeared. If the Counter remains registered in MeterRegistry and the endpoint keeps exporting it, Prometheus continues scraping the current value even if that value stays unchanged.
 
-Ví dụ Counter tăng đến 50, sau đó không có sự kiện mới:
+For example, a Counter rises to 50 and then receives no new events:
 
-| Lần scrape | Giá trị Counter |
+| Scrape | Counter value |
 | --- | ---: |
 | 12:00 | 50 |
 | 12:01 | 50 |
 | 12:02 | 50 |
 | 12:03 | 50 |
 
-Series vẫn tồn tại. rate() sẽ tiến về 0 khi cửa sổ truy vấn chỉ còn các mẫu phẳng và có đủ mẫu để tính toán.
+The series still exists. rate() approaches 0 once the query window contains only flat samples and has enough samples to calculate.
 
 ~~~promql
 rate(queue_messages_received_total[5m])
 ~~~
 
-Giá trị gần 0 có thể có nghĩa queue không nhận message mới, nhưng cũng có thể là lưu lượng thấp. Hãy xem cùng up, số lượng request tổng thể và kỳ vọng lưu lượng để xác định có thực sự bất thường hay không.
+A value near 0 can mean the queue received no new messages, or it can simply mean low traffic. Check alongside up, overall request volume, and expected traffic to decide whether something is actually abnormal.
 
-### Timer không có thao tác mới
+### Timer with no new operations
 
-Nếu Timer còn đăng ký nhưng không có lần record() mới, count và sum vẫn được xuất với giá trị cuối cùng. Rate của count trong cửa sổ đủ mẫu sẽ bằng 0. Điều này khác với việc metric Timer bị gỡ khỏi registry.
+If a Timer remains registered without new record() calls, count and sum continue to be exported at their last values. The rate of count over a window with sufficient samples will be 0. This differs from the Timer metric being removed from the registry.
 
-### Gauge tiếp tục được đọc
+### Gauge continues to be read
 
-Gauge có thể tiếp tục được scrape dù không có sự kiện tăng/giảm. Hàm đọc vẫn trả về trạng thái hiện tại của đối tượng. Nếu trạng thái giữ nguyên, Gauge sẽ phẳng; nếu object nguồn bị thu hồi do chỉ còn weak reference, giá trị có thể không còn hữu ích hoặc không được xuất theo cách mong đợi của registry.
+A Gauge can continue being scraped even without increment/decrement events. The getter still returns the object's current state. If the state stays unchanged, the Gauge is flat; if the source object is garbage-collected because only a weak reference remained, the value may become unusable or fail to be exported as expected by the registry.
 
-## 7. Khi meter bị gỡ hoặc không còn xuất hiện
+## 7. When a meter is removed or stops appearing
 
-Nếu meter bị loại khỏi registry, bị lọc bởi MeterFilter, không còn được binder đăng ký hoặc endpoint không xuất metric đó nữa, response scrape thành công tiếp theo sẽ không chứa series này.
+If a meter is removed from the registry, dropped by a MeterFilter, no longer registered by a binder, or the endpoint stops exporting that metric, subsequent successful scrape responses will no longer contain that series.
 
-Prometheus sử dụng stale marker để đánh dấu series không còn xuất hiện trong scrape. Với instant query, series thường không còn được trả về sau stale marker. Đây là khác biệt với một Counter đang đứng yên, vốn vẫn có mẫu mới ở mỗi lần scrape.
+Prometheus uses stale markers to mark series that stop appearing in a scrape. With instant queries, the series is typically no longer returned after a stale marker. This differs from a stationary Counter, which still receives a fresh sample on every scrape.
 
-Khi một lần scrape thất bại, Prometheus cũng đánh dấu các series ứng dụng của target đó là stale; metric up vẫn được cập nhật thành 0 để thể hiện scrape thất bại. Khi target hoạt động trở lại, các mẫu mới sẽ tiếp tục hoặc tạo lại series theo label set được scrape. Nếu label set đã đổi, dữ liệu sau phục hồi thuộc một time series mới.
+When a scrape fails, Prometheus also marks that target's application series as stale; the up metric is updated to 0 to indicate the scrape failure. When the target recovers, new samples continue or recreate series according to the scraped label set. If the label set changed, post-recovery data belongs to a new time series.
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- Code không còn đăng ký meter do thay đổi cấu hình hoặc điều kiện khởi tạo.
-- Một MeterBinder không còn được Spring áp dụng hoặc bị gỡ khỏi cấu hình.
-- MeterFilter từ chối meter hoặc thay đổi tên/tag.
-- Tag-value đổi khiến series cũ biến mất và một series mới xuất hiện.
-- Gauge source bị garbage collector thu hồi.
-- Endpoint metrics thay đổi cấu hình hoặc không còn expose metric cần thiết.
+- Code no longer registers the meter due to configuration changes or startup conditions.
+- A MeterBinder is no longer applied by Spring or was removed from configuration.
+- MeterFilter denies the meter or alters its name/tags.
+- Tag-value change causes the old series to vanish and a new series to appear.
+- Gauge source is reclaimed by the garbage collector.
+- Metrics endpoint changes configuration or stops exposing the required metric.
 
-Khi một metric bị đổi tag, Prometheus xem tổ hợp label mới là một time series khác. Series cũ sẽ ngừng nhận mẫu và được đánh dấu stale khi không còn xuất hiện trong scrape; series mới bắt đầu có lịch sử riêng. Vì vậy, thay đổi tag có thể tạo khoảng trống trong dashboard ngay cả khi ứng dụng vẫn chạy bình thường.
+When a metric changes tags, Prometheus treats the new label combination as a different time series. The old series stops receiving samples and is marked stale when it stops appearing in scrapes; the new series starts its own history. Consequently, tag changes can create gaps in dashboards even while the application runs normally.
 
-## 8. Stale marker, lookback và truy vấn lịch sử
+## 8. Stale markers, lookback, and historical queries
 
-Prometheus không coi một series không có mẫu mới là giá trị 0. Khi series biến mất khỏi một lần scrape thành công, Prometheus thường ghi stale marker để thể hiện rằng series đã ngừng tồn tại từ thời điểm đó.
+Prometheus does not treat a series without new samples as value 0. When a series disappears from a successful scrape, Prometheus typically writes a stale marker to indicate the series ceased existing from that point on.
 
-Với instant vector selector, stale marker khiến series không còn được chọn tại thời điểm đánh giá sau đó. Prometheus cũng có cơ chế lookback để tìm mẫu gần nhất trong quá khứ khi không có stale marker; lookback delta mặc định thường là năm phút và có thể được cấu hình.
+With instant vector selectors, stale markers prevent the series from being selected at subsequent evaluation times. Prometheus also has a lookback mechanism to find the most recent sample in the past when no stale marker exists; the default lookback delta is typically five minutes and is configurable.
 
-Với range vector selector như [1h], truy vấn có thể vẫn nhìn thấy các mẫu lịch sử nằm trong khoảng thời gian được chọn, dù series đã stale cho instant query. Vì vậy, hai truy vấn sau có thể cho kết quả khác nhau:
+With range vector selectors like [1h], queries can still see historical samples within the selected time span even if the series is already stale for instant queries. Therefore, the following two queries can return different results:
 
 ~~~promql
 orders_created_total
@@ -194,32 +194,32 @@ orders_created_total
 last_over_time(orders_created_total[1h])
 ~~~
 
-Truy vấn đầu lấy giá trị hiện hành theo quy tắc instant selector và staleness. Truy vấn thứ hai tìm mẫu gần nhất trong range một giờ, nên có thể trả lại giá trị cũ của series đã ngừng xuất hiện. Không dùng last_over_time() như bằng chứng rằng meter vẫn đang hoạt động.
+The first query retrieves the current value per instant selector and staleness rules. The second query finds the most recent sample within a one-hour range, so it can return an old value from a series that stopped appearing. Do not use last_over_time() as evidence that a meter is still active.
 
-Stale marker là cơ chế nội bộ của Prometheus và không phải một mẫu số 0 được ứng dụng xuất ra. Khi điều tra dữ liệu cũ, cần xem timestamp và phạm vi range query.
+A stale marker is an internal Prometheus mechanism and not a numeric 0 sample exported by the application. When investigating historical data, inspect timestamps and range query spans.
 
-## 9. Dùng up để kiểm tra sức khỏe scrape
+## 9. Using up to check scrape health
 
-Prometheus tự tạo metric up cho mỗi target:
+Prometheus automatically generates the up metric for each target:
 
-- up = 1: lần scrape gần nhất thành công.
-- up = 0: lần scrape gần nhất thất bại.
+- up = 1: most recent scrape succeeded.
+- up = 0: most recent scrape failed.
 
-up do Prometheus tạo, không phải meter do Micrometer đăng ký trong ứng dụng.
+up is generated by Prometheus, not a meter registered by Micrometer in the application.
 
-Kiểm tra target của service:
+Check a service's targets:
 
 ~~~promql
 up{job="orders-api"}
 ~~~
 
-Nếu kết quả bằng 0, kiểm tra trạng thái target trong trang Targets của Prometheus, log scrape, DNS, routing, firewall, cổng, đường dẫn endpoint và xác thực.
+If the result is 0, check target status on Prometheus's Targets page, scrape logs, DNS, routing, firewall, port, endpoint path, and authentication.
 
-Nếu không có series up phù hợp, target có thể đã bị loại khỏi service discovery hoặc bộ lọc target. Khi đó, kiểm tra cấu hình scrape và discovery thay vì chỉ nhìn dashboard metrics của ứng dụng.
+If no matching up series exists, the target may have been dropped from service discovery or target relabeling. In that case, check scrape and discovery configs rather than looking only at application metrics dashboards.
 
-## 10. Phân biệt metric bằng 0 với metric không tồn tại
+## 10. Distinguishing a zero metric from a non-existent metric
 
-Hai biểu thức có ý nghĩa khác nhau:
+Two expressions have different meanings:
 
 ~~~promql
 orders_created_total == 0
@@ -229,59 +229,59 @@ orders_created_total == 0
 absent(orders_created_total{job="orders-api"})
 ~~~
 
-Biểu thức đầu chọn series đang tồn tại với giá trị bằng 0. Biểu thức thứ hai trả về một vector khi không có series phù hợp với selector.
+The first expression selects existing series whose value equals 0. The second expression returns a vector when no series matches the selector.
 
-Để kiểm tra metric không có mẫu trong một khoảng thời gian:
+To check for a metric having no samples over a period of time:
 
 ~~~promql
 absent_over_time(orders_created_total{job="orders-api"}[10m])
 ~~~
 
-absent_over_time() chỉ trả kết quả khi range không có mẫu nào trong cửa sổ chỉ định. Nếu metric vừa biến mất nhưng mẫu cũ vẫn nằm trong 10 phút đó, truy vấn chưa báo absent. Đây là hành vi hữu ích để phân biệt một khoảng gián đoạn ngắn với việc metric đã biến mất lâu hơn.
+absent_over_time() only returns a result when the range has zero samples within the specified window. If a metric just disappeared while an older sample still falls inside those 10 minutes, the query will not report absent yet. This behavior is useful for distinguishing a brief interruption from a metric that has been gone longer.
 
-Không nên tự động biến mọi trường hợp absent thành 0 bằng or vector(0) nếu chưa hiểu nguyên nhân. Cách đó có thể che giấu lỗi instrumentation hoặc scrape.
+Do not automatically turn every absent case into 0 using or vector(0) without understanding the cause. That approach can hide instrumentation or scrape failures.
 
-## 11. Kiểm tra thời điểm mẫu cuối cùng
+## 11. Checking the timestamp of the last sample
 
-Khi series vẫn được trả về bởi instant selector, có thể kiểm tra timestamp của mẫu:
+When a series is still returned by an instant selector, you can check the sample's timestamp:
 
 ~~~promql
 timestamp(orders_created_total{job="orders-api"})
 ~~~
 
-Để tính tuổi của mẫu đang được chọn:
+To compute the age of the selected sample:
 
 ~~~promql
 time() - timestamp(orders_created_total{job="orders-api"})
 ~~~
 
-Nếu series đã stale và không còn được instant selector chọn, hai biểu thức trên có thể không trả kết quả cho series đó. Trong trường hợp cần xem mẫu lịch sử, hãy dùng range query và kiểm tra timestamp trong kết quả.
+If the series is already stale and no longer selected by an instant selector, the two expressions above may return no results for that series. When you need to view historical samples, use a range query and inspect timestamps in the result.
 
-Ngoài metric ứng dụng, có thể xem các metric scrape do Prometheus tạo:
+In addition to application metrics, you can inspect scrape metrics generated by Prometheus:
 
-| Metric | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| scrape_duration_seconds | Thời gian thực hiện scrape. |
-| scrape_samples_scraped | Số sample đọc được từ endpoint trong lần scrape. |
-| scrape_samples_post_metric_relabeling | Số sample còn lại sau metric relabeling. |
+| scrape_duration_seconds | Duration taken to perform the scrape. |
+| scrape_samples_scraped | Number of samples read from the endpoint in the scrape. |
+| scrape_samples_post_metric_relabeling | Number of samples remaining after metric relabeling. |
 
-Nếu scrape_samples_scraped vẫn cao nhưng scrape_samples_post_metric_relabeling giảm bất thường, hãy kiểm tra metric relabeling có đang loại bỏ metric cần theo dõi hay không.
+If scrape_samples_scraped remains high while scrape_samples_post_metric_relabeling drops unusually, check whether metric relabeling is dropping metrics you want to monitor.
 
-## 12. Kiểm chứng một lần restart theo từng bước
+## 12. Verifying a restart step by step
 
-Giả sử service orders-api được triển khai lại nhưng target labels vẫn giữ cùng job và instance. Có thể thực hiện quy trình:
+Suppose the orders-api service is redeployed while target labels retain the same job and instance. You can follow this procedure:
 
-1. Ghi lại giá trị Counter trước restart và timestamp mẫu gần nhất.
-2. Theo dõi up{job="orders-api"} trong thời gian ứng dụng dừng và khởi động.
-3. Sau khi target UP trở lại, kiểm tra endpoint metrics trực tiếp để xác nhận meter được đăng ký.
-4. Quan sát Counter có giảm về giá trị ban đầu hay không.
-5. Dùng resets(orders_created_total[1h]) để kiểm tra reset trong cửa sổ.
-6. Dùng rate() hoặc increase() thay cho phép trừ hai mẫu.
-7. Kiểm tra label set trước và sau restart có giữ nguyên không.
+1. Record the Counter value before restart and the timestamp of the latest sample.
+2. Watch up{job="orders-api"} while the application stops and starts.
+3. After the target returns UP, call the metrics endpoint directly to confirm the meter is registered.
+4. Observe whether the Counter dropped back to its initial value.
+5. Use resets(orders_created_total[1h]) to check for resets in the window.
+6. Use rate() or increase() instead of subtracting two samples.
+7. Check whether the label set before and after restart remained the same.
 
-Nếu instance label thay đổi sau triển khai, series mới có thể xuất hiện song song với series cũ trong lịch sử. Điều đó không nhất thiết là Counter reset trên cùng series; có thể là một target mới. Hãy phân tích theo job, instance, pod hoặc label triển khai thực tế.
+If the instance label changes after deployment, a new series may appear alongside the old series in history. That is not necessarily a Counter reset on the same series; it may be a new target. Analyze by actual job, instance, pod, or deployment labels.
 
-Ví dụ xem tốc độ tạo đơn theo instance:
+Example viewing order creation rate by instance:
 
 ~~~promql
 sum by (instance) (
@@ -289,7 +289,7 @@ sum by (instance) (
 )
 ~~~
 
-Nếu muốn tổng hợp toàn service, có thể bỏ instance khỏi phép nhóm:
+To aggregate across the whole service, drop instance from the grouping:
 
 ~~~promql
 sum by (job) (
@@ -297,31 +297,31 @@ sum by (job) (
 )
 ~~~
 
-Chỉ gộp khi các series thực sự đại diện cho các phần độc lập của lưu lượng. Nếu cùng một sự kiện được scrape qua nhiều đường hoặc nhiều replica exporter, phép cộng có thể đếm trùng.
+Only aggregate when series genuinely represent independent slices of traffic. If the same event is scraped across multiple paths or multiple exporter replicas, addition can double-count.
 
-## 13. Kiểm chứng meter ngừng ghi nhận sự kiện
+## 13. Verifying a meter that stopped recording events
 
-Để xác định meter còn hoạt động nhưng không có sự kiện mới:
+To determine whether a meter is still active but has no new events:
 
-1. Kiểm tra up vẫn bằng 1.
-2. Gọi trực tiếp endpoint metrics và xác nhận tên metric, label vẫn có mặt.
-3. Quan sát Counter hoặc Timer count có giữ nguyên qua nhiều lần scrape hay không.
-4. Dùng rate() trên cửa sổ đủ dài để xem tốc độ có về 0 không.
-5. Xác nhận nghiệp vụ thực sự không phát sinh sự kiện trong khoảng đó.
+1. Verify up is still 1.
+2. Call the metrics endpoint directly and confirm the metric name and labels are still present.
+3. Observe whether Counter or Timer count stays constant across multiple scrapes.
+4. Use rate() over a sufficiently long window to see if the rate settles to 0.
+5. Confirm whether business activity actually generated no events during that span.
 
-Ví dụ:
+Example:
 
 ~~~promql
 rate(queue_messages_received_total{queue="orders"}[5m])
 ~~~
 
-Nếu kết quả bằng 0 trong khi target UP và series vẫn tồn tại, có thể queue không nhận message mới. Nếu không có series trả về, cần kiểm tra meter có còn được xuất hay không, tag có thay đổi hay metric có bị relabel/drop.
+If the result is 0 while the target is UP and the series still exists, the queue may simply not be receiving new messages. If no series is returned, check whether the meter is still exported, whether tags changed, or whether the metric was relabeled/dropped.
 
-Đừng kết luận Counter bị lỗi chỉ vì rate bằng 0. Một hệ thống ít lưu lượng có thể thực sự không có sự kiện trong cửa sổ truy vấn. Ngược lại, rate không có dữ liệu có thể do chưa đủ hai mẫu trong range, series vừa xuất hiện hoặc metric đã stale.
+Do not conclude a Counter is broken just because rate is 0. A low-traffic system may genuinely have no events during the query window. Conversely, rate returning no data may happen because there are not yet two samples in the range, the series just appeared, or the metric is already stale.
 
-## 14. Cấu hình scrape và ảnh hưởng đến khả năng quan sát
+## 14. Scrape configuration and impact on observability
 
-Một cấu hình scrape có thể trông như sau:
+A scrape configuration might look like:
 
 ~~~yaml
 scrape_configs:
@@ -334,75 +334,75 @@ scrape_configs:
           - orders-api:8080
 ~~~
 
-Các điểm cần kiểm tra:
+Items to verify:
 
-- scrape_interval quyết định khoảng cách giữa các lần lấy mẫu.
-- scrape_timeout phải nhỏ hơn hoặc bằng scrape_interval.
-- metrics_path phải khớp endpoint thực tế.
-- Target phải có thể truy cập từ môi trường mạng của Prometheus.
-- Cấu hình service discovery phải theo dõi đúng instance sau restart hoặc rollout.
-- Metric relabeling không được vô tình loại metric cần quan sát.
+- scrape_interval determines the gap between sampling instants.
+- scrape_timeout must be less than or equal to scrape_interval.
+- metrics_path must match the actual endpoint.
+- The target must be reachable from Prometheus's network environment.
+- Service discovery config must track instances properly across restarts or rollouts.
+- Metric relabeling must not accidentally drop metrics needed for observation.
 
-Scrape interval quá dài có thể bỏ lỡ biến động ngắn và khó phát hiện reset giữa hai lần scrape. Interval quá ngắn làm tăng tải lên ứng dụng và Prometheus. Chọn chu kỳ theo độ dài sự kiện cần quan sát, lượng series và năng lực hệ thống.
+A scrape interval that is too long can miss short fluctuations and make resets between scrapes hard to detect. An interval that is too short increases load on both the application and Prometheus. Choose the interval according to event durations to observe, series volume, and system capacity.
 
-Với rate(), range window thường cần chứa nhiều mẫu; quy tắc thực tế hay dùng là chọn cửa sổ lớn hơn vài lần scrape interval. Ví dụ scrape mỗi 15 giây thì cửa sổ 5 phút có đủ mẫu trong điều kiện scrape ổn định, nhưng cần điều chỉnh theo mục tiêu độ trễ cảnh báo và lưu lượng.
+With rate(), range windows generally need to contain multiple samples; a common rule of thumb is picking a window several times larger than the scrape interval. For instance, with a 15-second scrape, a 5-minute window has plenty of samples under stable scraping, though it should be tuned for alerting latency and traffic goals.
 
-## 15. Thiết kế cảnh báo không đánh đồng các trạng thái
+## 15. Designing alerts without conflating states
 
-Nên tách cảnh báo theo nguyên nhân:
+Alerts should be separated by cause:
 
-| Mục tiêu | Biểu thức minh họa | Ý nghĩa |
+| Goal | Illustrative expression | Meaning |
 | --- | --- | --- |
-| Target không scrape được | up{job="orders-api"} == 0 | Prometheus không lấy được metrics ở lần scrape gần nhất. |
-| Counter không tăng | rate(orders_created_total[10m]) == 0 | Series tồn tại và tốc độ tăng đang bằng 0; cần đối chiếu với lưu lượng kỳ vọng. |
-| Metric biến mất lâu | absent_over_time(orders_created_total{job="orders-api"}[10m]) | Không có mẫu metric trong cửa sổ 10 phút. |
-| Counter reset | resets(orders_created_total[1h]) > 0 | Có dấu hiệu Counter giảm trong cửa sổ. |
+| Target unreachable | up{job="orders-api"} == 0 | Prometheus failed to fetch metrics on the last scrape. |
+| Counter not increasing | rate(orders_created_total[10m]) == 0 | Series exists and rate of increase is 0; compare against expected traffic. |
+| Metric missing for long | absent_over_time(orders_created_total{job="orders-api"}[10m]) | No metric samples in the 10-minute window. |
+| Counter reset | resets(orders_created_total[1h]) > 0 | Signs of Counter decrease in the window. |
 
-Các biểu thức trên là ví dụ, cần điều chỉnh label, cửa sổ và ngưỡng theo môi trường. Cảnh báo “không có đơn hàng mới” chỉ có ý nghĩa khi service được kỳ vọng phải có lưu lượng; với dịch vụ theo mùa hoặc lưu lượng thấp, nên kết hợp với lịch hoạt động hoặc metric request tổng thể.
+The expressions above are examples; tune labels, windows, and thresholds per environment. A "no new orders" alert only makes sense when the service is expected to have traffic; for seasonal or low-traffic services, combine with operating schedules or overall request metrics.
 
-Nếu target bị loại khỏi service discovery, up có thể không còn series để so sánh với 0. Khi đó cần một cảnh báo riêng phát hiện target mong đợi không còn xuất hiện, dựa trên inventory hoặc metric giám sát service discovery.
+If a target is removed from service discovery, up may no longer have a series to compare against 0. In that case, you need a separate alert detecting when expected targets vanish, based on inventory or service discovery monitoring metrics.
 
-## 16. Bảng chẩn đoán nhanh
+## 16. Quick diagnosis table
 
-| Quan sát | Nguyên nhân có thể | Việc cần làm |
+| Observation | Possible cause | Action to take |
 | --- | --- | --- |
-| up=0 | Ứng dụng dừng, endpoint lỗi, timeout hoặc network bị chặn | Kiểm tra Targets, log ứng dụng, endpoint, DNS và network. |
-| up=1, Counter giữ nguyên | Không có sự kiện mới hoặc code không còn gọi increment | Xác minh lưu lượng nghiệp vụ và điểm ghi nhận Counter. |
-| up=1, metric biến mất | Meter không còn đăng ký, MeterFilter loại bỏ, tag đổi hoặc exposition thay đổi | So sánh response endpoint và cấu hình Actuator/registry/filter. |
-| Counter giảm sau restart | Process-local counter reset | Dùng rate(), increase() và resets(); kiểm tra process lifecycle. |
-| Counter không giảm dù ứng dụng restart | Restart xảy ra giữa hai lần scrape và giá trị mới đã vượt mẫu cũ, hoặc series thuộc target khác | Kiểm tra scrape interval, label target và thời điểm restart. |
-| Dashboard có khoảng trống nhưng range query còn dữ liệu cũ | Series đã stale nhưng mẫu cũ vẫn nằm trong range window | Kiểm tra instant selector, range selector và timestamp. |
-| Metric bị chia thành hai series | Label set thay đổi | Chuẩn hóa tag và kiểm tra label trước/sau triển khai. |
-| Metric không có sample sau relabeling | Rule metric relabeling đã drop series | Kiểm tra scrape_samples_scraped và scrape_samples_post_metric_relabeling. |
+| up=0 | App stopped, endpoint error, timeout, or network blocked | Check Targets, app logs, endpoint, DNS, and network. |
+| up=1, Counter stays constant | No new events or code stopped calling increment | Verify business traffic and Counter recording call sites. |
+| up=1, metric vanished | Meter no longer registered, dropped by MeterFilter, tags changed, or exposition changed | Compare endpoint response and Actuator/registry/filter configuration. |
+| Counter drops after restart | Process-local counter reset | Use rate(), increase(), and resets(); inspect process lifecycle. |
+| Counter did not drop despite restart | Restart occurred between two scrapes and new value exceeded old sample, or series belongs to another target | Check scrape interval, target labels, and restart timestamp. |
+| Dashboard has gaps while range query still shows old data | Series is stale but old samples still lie inside the range window | Check instant selector, range selector, and timestamps. |
+| Metric split into two series | Label set changed | Normalize tags and compare labels before/after deployment. |
+| Metric has no samples after relabeling | Metric relabeling rule dropped series | Check scrape_samples_scraped and scrape_samples_post_metric_relabeling. |
 
-## 17. Quy trình xác minh trước khi kết luận
+## 17. Verification procedure before drawing conclusions
 
-Khi biểu đồ thay đổi sau restart hoặc meter ngừng hoạt động, thực hiện theo thứ tự:
+When a chart changes after a restart or a meter stops reporting, follow these steps in order:
 
-1. **Kiểm tra target:** xem up và trạng thái Targets để xác nhận Prometheus có scrape thành công.
-2. **Kiểm tra endpoint:** gọi trực tiếp endpoint metrics và tìm tên metric cùng tag mong đợi.
-3. **Kiểm tra identity:** so sánh toàn bộ label set trước và sau sự kiện.
-4. **Kiểm tra timestamp:** xác định mẫu mới nhất và khoảng trống trong lịch sử.
-5. **Kiểm tra reset:** dùng resets() cho Counter và các chuỗi tích lũy.
-6. **Kiểm tra tốc độ:** dùng rate() hoặc increase() thay vì trừ mẫu thủ công.
-7. **Phân biệt flat và absent:** xác nhận metric vẫn được xuất nhưng không thay đổi, hay đã biến mất khỏi exposition.
-8. **Kiểm tra relabeling:** xác nhận Prometheus không loại series sau khi scrape.
-9. **Đối chiếu nghiệp vụ:** xác nhận có sự kiện mới thực sự phát sinh trong khoảng thời gian đó.
+1. **Check target:** look at up and Targets status to confirm Prometheus is scraping successfully.
+2. **Check endpoint:** call the metrics endpoint directly and look for the expected metric name and tags.
+3. **Check identity:** compare the full label set before and after the event.
+4. **Check timestamp:** identify the latest sample and historical gaps.
+5. **Check resets:** use resets() for Counters and cumulative series.
+6. **Check rate:** use rate() or increase() instead of manual sample subtraction.
+7. **Distinguish flat vs. absent:** confirm whether the metric is still exported unchanged or vanished from exposition.
+8. **Check relabeling:** confirm Prometheus is not dropping the series after scraping.
+9. **Cross-check business activity:** confirm whether new events actually occurred during that time span.
 
-Quy trình này tránh sửa instrumentation khi nguyên nhân thực tế nằm ở scrape config, service discovery hoặc truy vấn dashboard.
+This procedure prevents changing instrumentation when the actual cause lies in scrape config, service discovery, or dashboard queries.
 
-## 18. Checklist vận hành
+## 18. Operational checklist
 
-- [ ] Đã phân biệt target down, meter phẳng và meter biến mất.
-- [ ] Biết Counter trong bộ nhớ có thể reset khi tiến trình khởi động lại.
-- [ ] Dùng rate() và increase() cho Counter thay vì phép trừ mẫu thủ công.
-- [ ] Biết Prometheus có thể bỏ lỡ reset xảy ra giữa hai lần scrape.
-- [ ] Kiểm tra up trước khi kết luận ứng dụng không xuất metrics.
-- [ ] Phân biệt giá trị 0 với series absent.
-- [ ] Hiểu stale marker và sự khác nhau giữa instant query với range query.
-- [ ] Kiểm tra label set khi triển khai hoặc thay đổi tag.
-- [ ] Xác minh metric relabeling không loại bỏ series cần thiết.
-- [ ] Cảnh báo không đánh đồng không có traffic với instrumentation bị lỗi.
-- [ ] Dùng dữ liệu nghiệp vụ bền vững nếu cần số đếm chính xác qua restart.
+- [ ] Distinguished target down, flat meter, and vanished meter.
+- [ ] Aware that in-memory Counters can reset when a process restarts.
+- [ ] Using rate() and increase() for Counters instead of manual sample subtraction.
+- [ ] Aware that Prometheus can miss a reset occurring between two scrapes.
+- [ ] Checking up before concluding an application stopped exporting metrics.
+- [ ] Distinguishing a 0 value from an absent series.
+- [ ] Understanding stale markers and the difference between instant queries and range queries.
+- [ ] Checking label sets during deployments or tag changes.
+- [ ] Verifying metric relabeling does not drop essential series.
+- [ ] Alerts do not conflate no traffic with broken instrumentation.
+- [ ] Using durable business data if exact counts across restarts are required.
 
-Prometheus lưu các mẫu theo thời gian và phản ánh đúng những gì endpoint công bố tại từng lần scrape. Muốn xác minh dữ liệu sau restart hoặc khi meter ngừng hoạt động, hãy kiểm tra đồng thời trạng thái target, vòng đời meter, label set, timestamp và ngữ nghĩa truy vấn. Counter phẳng, Counter reset, series stale và target down là những trạng thái khác nhau, cần được chẩn đoán riêng.
+Prometheus stores samples over time and accurately reflects what the endpoint publishes at each scrape. To verify data after a restart or when a meter stops reporting, inspect target health, meter lifecycle, label sets, timestamps, and query semantics together. A flat Counter, a Counter reset, a stale series, and a down target are distinct states that must be diagnosed separately.

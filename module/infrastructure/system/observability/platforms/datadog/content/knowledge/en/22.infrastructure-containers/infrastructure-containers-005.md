@@ -1,96 +1,96 @@
-# Thu thập container metrics và metadata
+# Collecting Container Metrics and Metadata
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Một container đang dùng nhiều CPU chỉ trở thành thông tin vận hành hữu ích khi biết nó thuộc service nào, version nào, chạy trên node nào và có giới hạn tài nguyên ra sao. Metrics cho biết mức dùng; metadata giúp gắn số đo đó với workload và vòng đời thực tế.
+A container using high CPU only becomes useful operational information when you know which service it belongs to, which version it runs, which node hosts it, and what resource limits apply. Metrics show utilization; metadata ties those measurements to actual workloads and lifecycles.
 
-Hai phần có thể hỏng độc lập. Agent có thể nhìn thấy tên container nhưng không đọc được số đo cgroup. Ngược lại, CPU metrics có thể tới Datadog nhưng thiếu service tag, làm việc đối chiếu với traces khó khăn.
+The two parts can break independently. The Agent may see container names while failing to read cgroup measurements. Conversely, CPU metrics may reach Datadog without a `service` tag, making correlation with traces difficult.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả nguồn container metrics, metadata và cách Agent kết hợp chúng.
-- Chọn topology thu thập phù hợp với Docker, containerd, Kubernetes hoặc môi trường được quản lý.
-- Kiểm tra runtime socket, host views, cgroup và quyền truy cập cần thiết.
-- Cấu hình service/env/version cùng mapping labels thành tags có phạm vi rõ.
-- Phân biệt container usage, limit, lifecycle và dữ liệu ứng dụng.
-- Kiểm chứng bằng hai workload, thay đổi tải nhỏ và một lần restart có kế hoạch.
+- Describe sources of container metrics, metadata, and how the Agent combines them.
+- Choose an appropriate collection topology for Docker, containerd, Kubernetes, or managed environments.
+- Verify the runtime socket, host views, cgroups, and required permissions.
+- Configure service/env/version along with scoped label-to-tag mappings.
+- Distinguish container usage, limits, lifecycle, and application data.
+- Verify with two workloads, a small load change, and a planned restart.
 
-Ví dụ cài đặt tập trung vào Linux Docker Engine để dễ xác định phạm vi. Windows, rootless runtimes, Docker Desktop, Kubernetes và serverless cần hướng dẫn tương thích riêng. Không áp dụng cùng mount, socket hoặc quyền cho mọi nền tảng.
+Installation examples focus on Linux Docker Engine to keep scope clear. Windows, rootless runtimes, Docker Desktop, Kubernetes, and serverless require dedicated compatibility guides. Do not apply identical mounts, sockets, or permissions across all platforms.
 
-## 2. Hai dòng dữ liệu gặp nhau ở container identity
+## 2. Two data streams meet at container identity
 
 ```mermaid
 flowchart LR
-    A[Runtime và thông tin vòng đời] --> M[Metadata: ID image labels trạng thái]
-    B[Kernel cgroup và nguồn tài nguyên] --> R[Metrics: CPU memory I/O network]
-    M --> C[Agent nhận diện container]
+    A[Runtime and lifecycle information] --> M[Metadata: ID image labels status]
+    B[Kernel cgroup and resource sources] --> R[Metrics: CPU memory I/O network]
+    M --> C[Agent identifies container]
     R --> C
-    C --> D[Thêm tags và gửi dữ liệu]
-    D --> E[Datadog: lọc workload và điều tra]
+    C --> D[Attaches tags and sends data]
+    D --> E[Datadog: filter workloads and investigate]
 ```
 
-Sơ đồ là mô hình khái niệm. Nguồn thật có thể gồm runtime API, cgroup, kubelet hoặc thành phần nền tảng khác theo integration.
+This diagram is a conceptual model. Actual sources may include runtime APIs, cgroups, kubelet, or other platform components depending on the integration.
 
-Container ID là một khóa nhận diện quan trọng cho lần tồn tại cụ thể. Nhưng service name nên ổn định qua nhiều container thay thế nhau. Dùng hai lớp này cùng nhau giúp vừa xem tổng thể service, vừa điều tra một instance bất thường.
+Container ID is a key identifier for a specific instance lifetime. However, service name should stay stable across container replacements. Using both layers together lets you view overall service health while investigating an individual anomalous instance.
 
-Không dùng tên container của Agent làm hostname cho mọi dữ liệu ứng dụng. Agent là thành phần thu; workload là thực thể được quan sát. Chúng có thể chia sẻ host nhưng không phải cùng container hoặc cùng service.
+Do not use the Agent's container name as the hostname for all application data. The Agent is the collector; workloads are the observed entities. They may share a host, yet they are neither the same container nor the same service.
 
-## 3. Metrics, metadata và lifecycle khác nhau
+## 3. Metrics, metadata, and lifecycle are distinct
 
-| Loại dữ liệu | Ví dụ | Vai trò |
+| Data type | Examples | Role |
 |---|---|---|
-| Usage metrics | CPU, memory, read/write, network | Mức dùng tài nguyên |
-| Limits/cấu hình | CPU quota, memory limit | Mẫu số và điều kiện giới hạn |
-| Metadata định danh | Container ID, image, pod/node, service | Liên kết số đo với thực thể |
-| Labels/tags | Env, team, version, workload | Lọc, group-by, ownership |
-| Lifecycle | Start, stop, restart, exit, OOM nếu có | Giải thích việc xuất hiện, mất dữ liệu hoặc reset |
-| Application telemetry | Request latency, errors, traces, logs | Tác động và hành vi bên trong ứng dụng |
+| Usage metrics | CPU, memory, read/write, network | Resource consumption |
+| Limits/config | CPU quota, memory limit | Denominator and constraint conditions |
+| Identifying metadata | Container ID, image, pod/node, service | Linking measurements to entities |
+| Labels/tags | Env, team, version, workload | Filtering, group-by, ownership |
+| Lifecycle | Start, stop, restart, exit, OOM if present | Explaining appearance, missing data, or resets |
+| Application telemetry | Request latency, errors, traces, logs | Impact and internal application behavior |
 
-Có metadata không tự chứng minh đã thu đủ usage. Có container usage không tự tạo HTTP traces hoặc application logs. Mỗi nguồn cần cấu hình và kiểm chứng riêng.
+Having metadata does not prove full usage is collected. Having container usage does not automatically produce HTTP traces or application logs. Each source needs separate configuration and verification.
 
-Một image tag cũng không phải lúc nào là version artifact đáng tin cậy: `latest` có thể trỏ tới nội dung thay đổi. Service version nên được quản lý theo bản phần mềm thực sự chạy.
+An image tag is not always a reliable artifact version either: `latest` can point to changing contents. Service version should be managed according to the software actually running.
 
-## 4. Chọn nơi đặt thành phần thu thập
+## 4. Choosing where to place the collector
 
-| Môi trường | Điểm thiết kế cần xác định |
+| Environment | Design point to determine |
 |---|---|
-| Docker Engine trên host | Agent có nhìn đúng runtime và tài nguyên host không? |
-| containerd hoặc runtime khác | Integration cùng endpoint/runtime namespace có phù hợp không? |
-| Kubernetes | Thu usage theo node và lấy metadata/state của cluster theo kiến trúc hỗ trợ |
-| Docker Desktop | Linux VM hoặc lớp ảo hóa nào thực sự chạy containers? |
-| Rootless runtime | Socket, quyền và cgroup visibility khác gì rootful? |
-| Môi trường không quản lý host | Dùng cơ chế nền tảng/sidecar/task integration được hỗ trợ, coverage nào còn thiếu? |
+| Docker Engine on host | Does the Agent see the right runtime and host resources? |
+| containerd or other runtime | Do integration and endpoint/runtime namespace match? |
+| Kubernetes | Collect usage per node and fetch cluster metadata/state per supported architecture |
+| Docker Desktop | Which Linux VM or virtualization layer actually runs containers? |
+| Rootless runtime | How do sockets, permissions, and cgroup visibility differ from rootful? |
+| Unmanaged host environments | Use supported platform/sidecar/task integrations; what coverage is missing? |
 
-Đừng cài một Agent vào từng application container theo thói quen để đo lại cùng host. Chọn topology có quyền sở hữu và phạm vi rõ.
+Do not install an Agent inside every application container out of habit to re-measure the same host. Choose a topology with clear ownership and scope.
 
-Trong Kubernetes, thành phần cấp cluster và thành phần cấp node có vai trò khác nhau. Nhìn thấy metadata Deployment không tự có nghĩa đã có usage của mọi container. Thu resource state như replica hoặc cấu hình limit cũng khác đo mức sử dụng thực tế.
+In Kubernetes, cluster-level components and node-level components serve different roles. Seeing Deployment metadata does not mean you have usage for every container. Collecting resource state such as replica counts or configured limits also differs from measuring actual utilization.
 
-Một mô hình sidecar có thể phù hợp ở nền tảng nhất định, nhưng không tự nhìn được mọi sibling container nếu không có cơ chế được nền tảng hỗ trợ.
+A sidecar model may fit certain platforms, yet it cannot automatically see all sibling containers without platform-supported mechanisms.
 
-## 5. Điều kiện truy cập runtime và kernel
+## 5. Runtime and kernel access prerequisites
 
-Trước khi khởi động, ghi:
+Before starting, record:
 
 ```text
-OS, runtime và version:
-Cgroup v1 hay v2 nếu liên quan:
-Agent version và kiểu cài:
-Runtime socket/endpoint thật:
-Host proc/cgroup views cần đọc:
-Namespace của Agent:
-Quyền và chính sách môi trường:
-Đường gửi tới đúng Datadog site:
+OS, runtime, and version:
+Cgroup v1 or v2 if relevant:
+Agent version and installation type:
+Actual runtime socket/endpoint:
+Host proc/cgroup views to read:
+Agent namespace:
+Environment permissions and policies:
+Path to send to the right Datadog site:
 ```
 
-Trên Linux, cgroups cung cấp thông tin liên quan tới nhóm tiến trình và tài nguyên; layout giữa v1/v2 khác nhau. Runtime metrics không chỉ đến từ tên container. [Docker Runtime Metrics](https://docs.docker.com/engine/containers/runmetrics/).
+On Linux, cgroups provide information related to process groups and resources; layouts differ between v1 and v2. Runtime metrics do not come solely from container names. [Docker Runtime Metrics](https://docs.docker.com/engine/containers/runmetrics/).
 
-Nếu Agent chỉ nhìn filesystem riêng của nó, một đường `/proc` hoặc cgroup trong container có thể không đại diện toàn host. Nếu socket trỏ nhầm daemon, danh sách container có thể không phải workload bạn đang điều tra.
+If the Agent sees only its own filesystem, a `/proc` or cgroup path inside the container may not represent the entire host. If the socket points to the wrong daemon, the container list may not be the workload you are investigating.
 
-Không sửa bằng cách cấp mọi quyền hoặc bật privileged cho mọi môi trường. Xác định nguồn nào đang bị thiếu, rồi dùng cách triển khai được hỗ trợ với phạm vi cần thiết.
+Do not fix this by granting all permissions or enabling privileged mode everywhere. Identify which source is missing, then use a supported deployment method with the necessary scope.
 
-## 6. Ví dụ khởi động Agent cho lab Linux Docker
+## 6. Example Agent startup for a Linux Docker lab
 
-Ví dụ shell sau giả định `DD_SITE`, `DD_API_KEY` và `DD_AGENT_IMAGE` đã được cấp cho môi trường chạy. `DD_AGENT_IMAGE` cần là image Datadog Agent chính thức với version tương thích đã chọn. Không ghi key thật vào bài lệnh hoặc source.
+The following shell example assumes `DD_SITE`, `DD_API_KEY`, and `DD_AGENT_IMAGE` are provided to the execution environment. `DD_AGENT_IMAGE` must be an official Datadog Agent image of a chosen compatible version. Never put real keys into command docs or source code.
 
 ```sh
 docker run --detach \
@@ -105,25 +105,25 @@ docker run --detach \
   "$DD_AGENT_IMAGE"
 ```
 
-Các lớp host PID/cgroup view và mounts trong ví dụ phục vụ mô hình Agent container trên Linux Docker Engine. Đối chiếu bản cài chuẩn cho nền tảng tại [Datadog Docker Agent](https://docs.datadoghq.com/containers/docker/) trước khi sử dụng. Đây chưa phải cấu hình bật mọi logs, APM hoặc integration ứng dụng.
+The host PID/cgroup views and mounts in this example serve the containerized Agent model on Linux Docker Engine. Check the standard installation for your platform at [Datadog Docker Agent](https://docs.datadoghq.com/containers/docker/) before use. This is not yet a configuration enabling all logs, APM, or application integrations.
 
-Bind mount socket ở chế độ read-only không biến Docker API thành API chỉ đọc. Quyền truy cập runtime socket cần được quản lý theo cơ chế môi trường; khi dùng proxy hoặc đường thay thế, phải giữ đủ thao tác thu thập cần thiết. [Docker socket access](https://docs.datadoghq.com/security/default_rules/j9z-sms-f3m/).
+Bind mounting the socket read-only does not turn the Docker API into a read-only API. Runtime socket access must be managed per environment policies; when using a proxy or alternative path, preserve the required collection operations. [Docker socket access](https://docs.datadoghq.com/security/default_rules/j9z-sms-f3m/).
 
-Trong lab, tên Agent phải chưa bị chiếm. Nếu đã có Agent quản lý host, kiểm tra cách mở rộng cấu hình hiện tại thay vì chạy thêm một bộ thu trùng.
+In a lab, the Agent name must be unused. If an Agent already manages the host, look into extending the existing configuration rather than running a duplicate collector.
 
-## 7. Kiểm tra Agent thấy đúng container
+## 7. Verifying the Agent sees the right containers
 
-Sau khi thành phần thu chạy, cần bằng chứng theo thứ tự:
+After the collector runs, collect evidence in order:
 
-1. Agent kết nối được runtime mong muốn.
-2. Danh sách container có workload cần xem.
-3. Container identity gắn được với số đo tài nguyên.
-4. Metadata/tags đúng với workload.
-5. Dữ liệu được gửi và truy vấn trong Datadog.
+1. Agent connects to the intended runtime.
+2. Container list includes the target workloads.
+3. Container identity maps to resource measurements.
+4. Metadata/tags match the workload.
+5. Data is sent and queryable in Datadog.
 
-Dùng trạng thái Agent, check/integration tương ứng và thông tin chẩn đoán được hỗ trợ. Không chỉ dựa vào một health check tổng quát.
+Use Agent status, corresponding checks/integrations, and supported diagnostics. Do not rely solely on a generic health check.
 
-Một số lệnh đọc cho lab Docker, khi được phép thao tác trên daemon đó:
+Some read commands for a Docker lab, when permitted on that daemon:
 
 ```sh
 docker ps --no-trunc
@@ -131,68 +131,68 @@ docker stats --no-stream <CONTAINER_ID>
 docker exec dd-agent-lab agent status
 ```
 
-Đây là điểm bắt đầu đối chiếu, không phải kiểm chứng đầy đủ. `docker stats` và Datadog có thể khác cửa sổ, công thức memory hoặc chuẩn hóa CPU. Không yêu cầu hai giá trị tức thời giống tuyệt đối trước khi hiểu semantics.
+This is a starting point for comparison, not complete verification. `docker stats` and Datadog can differ in windows, memory formulas, or CPU normalization. Do not demand that two instantaneous values match identically before understanding semantics.
 
-Tránh xuất toàn bộ `docker inspect` rồi chia sẻ không lọc; environment và metadata có thể chứa dữ liệu không cần cho điều tra. Chọn các trường identity/labels cần kiểm tra.
+Avoid dumping unfiltered `docker inspect` output and sharing it; environment variables and metadata may hold data unnecessary for investigation. Select only the identity/label fields you need to check.
 
-## 8. Tên metric và đơn vị
+## 8. Metric names and units
 
-Các namespace có thể gồm `container.*`, `docker.*` hoặc `containerd.*` theo nguồn. Đừng đổi tên trong query rồi coi đơn vị giữ nguyên.
+Namespaces may include `container.*`, `docker.*`, or `containerd.*` depending on the source. Do not rename a metric in a query and assume units remain unchanged.
 
-Ví dụ từ dữ liệu container integration:
+Examples from container integration data:
 
-| Metric | Đơn vị/ý nghĩa cần xác nhận |
+| Metric | Unit/meaning to verify |
 |---|---|
-| `container.cpu.usage` | Mức dùng CPU, nanocore |
-| `container.cpu.limit` | CPU limit, nanocore |
-| `container.memory.usage` | Tổng memory usage theo nguồn, bytes |
+| `container.cpu.usage` | CPU usage, nanocores |
+| `container.cpu.limit` | CPU limit, nanocores |
+| `container.memory.usage` | Total memory usage per source, bytes |
 | `container.memory.limit` | Memory limit, bytes |
-| `container.memory.rss` | RSS theo nguồn, bytes |
-| `container.uptime` | Thời gian từ lúc container khởi động, seconds |
+| `container.memory.rss` | RSS per source, bytes |
+| `container.uptime` | Time since container started, seconds |
 
-Danh sách đầy đủ cùng điều kiện platform/cấu hình nằm tại [Container data collected](https://docs.datadoghq.com/containers/docker/data_collected/).
+The full list along with platform/configuration conditions is at [Container data collected](https://docs.datadoghq.com/containers/docker/data_collected/).
 
-Một số số đo bổ sung cần cấu hình riêng hoặc chỉ có ở runtime/OS cụ thể. Không có metric có thể là thiếu visibility, không có hoạt động hoặc không được hỗ trợ; cần phân biệt các trường hợp đó.
+Some additional measurements require separate configuration or exist only on specific runtimes/OSes. Missing metrics may mean missing visibility, no activity, or unsupported features; distinguish those cases.
 
-## 9. Ghép usage với limit đúng container
+## 9. Pairing usage with the right container limit
 
-Nếu usage CPU là 1,2 core còn limit tương đương 2 core:
+If CPU usage is 1.2 cores and the limit equals 2 cores:
 
 ```text
-Usage/limit = 1,2 / 2 = 60%
+Usage/limit = 1.2 / 2 = 60%
 ```
 
-Cả numerator và denominator phải cùng container, thời gian và đơn vị. Đừng chia usage của một container cho CPU toàn host rồi gọi là phần limit còn lại.
+Both numerator and denominator must belong to the same container, time, and unit. Do not divide one container's usage by total host CPU and call it remaining limit headroom.
 
-Tương tự với memory, chọn usage phù hợp với câu hỏi và hiểu cgroup/runtime đang tính những thành phần nào. RSS, working set, cache và total usage không phải các đại lượng độc lập để cộng tùy ý.
+Similarly for memory, pick usage matching the question and understand which components cgroup/runtime counts. RSS, working set, cache, and total usage are not independent quantities to sum arbitrarily.
 
-Nếu không đặt limit hữu hạn hoặc nguồn không cung cấp limit đáng tin cậy, một tỷ lệ usage/limit có thể không có ý nghĩa. Hiển thị rõ trạng thái đó thay vì mặc định zero hoặc một giá trị rất lớn là headroom thật.
+If no finite limit is set or the source provides no reliable limit, a usage/limit ratio may be meaningless. Display that state explicitly rather than defaulting to zero or a very large number as real headroom.
 
-Request trong Kubernetes không tự là limit. Dữ liệu state về request/limit giúp hiểu cấu hình, còn usage cần nguồn đo runtime/node phù hợp.
+A Kubernetes request is not automatically a limit. State data on requests/limits helps explain configuration, while usage requires appropriate node/runtime measurement sources.
 
-## 10. Thiết kế identity trước khi thêm tags
+## 10. Designing identity before adding tags
 
-Một hợp đồng ví dụ:
+An example contract:
 
 ```text
 Service: checkout-api
 Env: staging
 Version: checkout-42
 Team: commerce
-Container ID: identity của một lần chạy
-Image: artifact được triển khai
-Host/node: nơi container thực sự chạy
+Container ID: identity of a single run
+Image: deployed artifact
+Host/node: where the container actually runs
 ```
 
-Service ổn định qua restart, còn container ID thay đổi khi thực thể được tạo lại. Version phải khớp artifact, không dùng container ID làm version.
+Service remains stable across restarts, whereas container ID changes when the instance is recreated. Version must match the artifact; do not use container ID as version.
 
-Image name hữu ích để lọc thành phần, nhưng một image có thể phục vụ nhiều vai trò. Container name có thể chứa replica suffix hoặc tên do orchestrator tạo. Không dùng nó thay service logic nếu mục tiêu là tổng hợp nhiều replica.
+Image name is useful for filtering components, yet one image can serve multiple roles. Container name may include replica suffixes or orchestrator-generated names. Do not use it in place of logical service if the goal is aggregating across replicas.
 
-Host tag và container tag cũng khác phạm vi. Một host chạy nhiều service không nên bị gắn một `service` toàn cục rồi khiến mọi container mang cùng service không đúng.
+Host tags and container tags also have different scopes. A host running multiple services should not receive a global `service` tag that causes every container to carry the wrong service.
 
-## 11. Unified service tagging trong Docker
+## 11. Unified service tagging in Docker
 
-Với ứng dụng dùng các cơ chế tương ứng, labels chuẩn và cấu hình tracer có thể lấy cùng service/env/version. Ví dụ đoạn application service trong Compose:
+For applications using the corresponding mechanisms, standard labels and tracer configs can share the same service/env/version. Example application service snippet in Compose:
 
 ```yaml
 services:
@@ -209,41 +209,41 @@ services:
       DD_VERSION: checkout-42
 ```
 
-Đây là fragment minh họa identity, chưa phải Compose chạy hoàn chỉnh; image là địa chỉ ví dụ. Labels phục vụ metadata Agent có thể đọc, còn biến ứng dụng phục vụ thành phần trong process có hỗ trợ chúng. Chúng không tự nạp tracer hoặc bật logs.
+This is an identity illustration fragment, not a complete runnable Compose file; the image address is an example. Labels serve metadata the Agent can read, while application env variables serve components inside the process that support them. They do not automatically load a tracer or enable logs.
 
-Datadog hướng dẫn phối hợp nhãn container với cấu hình `env`, `service`, `version` để thống nhất telemetry. [Unified Service Tagging](https://docs.datadoghq.com/getting_started/tagging/unified_service_tagging/).
+Datadog recommends pairing container labels with `env`, `service`, and `version` configuration to unify telemetry. [Unified Service Tagging](https://docs.datadoghq.com/getting_started/tagging/unified_service_tagging/).
 
-Lấy các giá trị từ một nguồn triển khai đáng tin cậy để tránh label version mới nhưng tracer vẫn version cũ. Kiểm chứng dữ liệu thực tế, không chỉ manifest.
+Source values from a single reliable deployment source to avoid a new label version paired with an old tracer version. Verify actual ingested data, not only the manifest.
 
-## 12. Trích labels tùy chỉnh thành tags
+## 12. Extracting custom labels as tags
 
-Ví dụ label `com.example.team=commerce` không nên được coi là đã có tag `team:commerce` chỉ vì nó xuất hiện trong runtime.
+For example, a label `com.example.team=commerce` should not be assumed to produce a `team:commerce` tag merely because it exists in the runtime.
 
-Có thể khai báo mapping trong cấu hình Agent theo cơ chế hỗ trợ:
+You can declare the mapping in Agent config per supported mechanisms:
 
 ```yaml
 container_labels_as_tags:
   com.example.team: team
 ```
 
-Hoặc cung cấp giá trị biến môi trường tương ứng cho Agent, ví dụ fragment cấu hình container Agent:
+Or provide the corresponding environment variable to the Agent, for example an Agent container config fragment:
 
 ```yaml
 environment:
   DD_CONTAINER_LABELS_AS_TAGS: '{"com.example.team":"team"}'
 ```
 
-Mapping cho biết key nguồn và tag key đích; nó không đặt giá trị team cho application container. Ứng dụng hoặc hệ thống triển khai vẫn cần gắn label nguồn. [Docker Tag Extraction](https://docs.datadoghq.com/containers/docker/tag/).
+The mapping specifies source key and target tag key; it does not assign a team value to an application container. The application or deployment system still needs to attach the source label. [Docker Tag Extraction](https://docs.datadoghq.com/containers/docker/tag/).
 
-Không đặt biến mapping chỉ trong application container rồi kỳ vọng Agent tự nhận cấu hình đó. Phân biệt cấu hình bộ thu với metadata của đối tượng được thu.
+Do not set the mapping variable only inside the application container and expect the Agent to pick up that configuration. Separate collector configuration from metadata on the observed object.
 
-Dùng danh sách label có mục đích. Trích toàn bộ labels hoặc environment có thể đưa nhiều giá trị biến thiên và dữ liệu không cần thiết vào telemetry.
+Keep the label list purposeful. Extracting all labels or environment variables can inject volatile values and unnecessary data into telemetry.
 
-## 13. Kubernetes: workload label và Pod template
+## 13. Kubernetes: workload labels and Pod templates
 
-Trong Kubernetes, cần đặt metadata ở đúng resource. Label của Deployment không tự bảo đảm dữ liệu của Pod con nhận mọi label theo cách bạn mong muốn.
+In Kubernetes, metadata must be placed on the right resource. A Deployment label does not guarantee child Pod data inherits every label the way you expect.
 
-Ví dụ rút gọn về vị trí labels:
+Abbreviated example of label placement:
 
 ```yaml
 metadata:
@@ -261,218 +261,218 @@ spec:
         example.com/team: commerce
 ```
 
-Đây là fragment trong workload có Pod template, không phải manifest hoàn chỉnh. Cần cấu hình ứng dụng/tracer cùng nguồn giá trị phù hợp hoặc cơ chế injection được hỗ trợ; có labels không tự bảo đảm tracer đã được nạp.
+This is a fragment inside a workload with a Pod template, not a full manifest. You still need application/tracer configuration with matching value sources or supported injection mechanisms; having labels alone does not guarantee the tracer is loaded.
 
-Tag extraction cho Pods, namespaces hoặc resources khác có schema, version và phạm vi riêng. Chỉ cấu hình extraction ở Deployment không nên được hiểu là tất cả Pod metrics/logs đã có tag đó. [Kubernetes Tag Extraction](https://docs.datadoghq.com/containers/kubernetes/tag/).
+Tag extraction for Pods, namespaces, or other resources has its own schema, version, and scope. Configuring extraction only on Deployments should not be interpreted as giving all Pod metrics/logs that tag. [Kubernetes Tag Extraction](https://docs.datadoghq.com/containers/kubernetes/tag/).
 
-Với Pod nhiều container, xác định tag cấp Pod hay cấp container. Một sidecar không nhất thiết thuộc cùng service logic với ứng dụng chính.
+For multi-container Pods, determine Pod-level versus container-level tags. A sidecar does not necessarily belong to the same logical service as the main application.
 
-## 14. Metadata ở nhiều cấp và giá trị mâu thuẫn
+## 14. Multi-level metadata and conflicting values
 
-Có thể cùng tồn tại:
+The following may coexist:
 
 ```text
 Global Agent tags.
 Host/cloud tags.
-Namespace hoặc Pod metadata.
+Namespace or Pod metadata.
 Container labels/environment.
-Tracer hoặc application configuration.
+Tracer or application configuration.
 ```
 
-Nếu một lớp đặt `env=production` và lớp khác đặt `env=staging`, đừng mặc định một giá trị sẽ luôn ghi đè sạch giá trị kia. Tùy cơ chế, có thể xuất hiện nhiều giá trị hoặc sự không nhất quán giữa signals.
+If one layer sets `env=production` and another sets `env=staging`, do not assume one value always cleanly overrides the other. Depending on the mechanism, multiple values or inconsistencies across signals may appear.
 
-Với mỗi key quan trọng, xác định:
+For each important key, determine:
 
-- Nguồn chịu trách nhiệm.
-- Giá trị áp dụng cho host hay workload.
-- Có được đặt ở cấp cao hơn không.
-- Cách xử lý khi thiếu hoặc mâu thuẫn.
-- Bằng chứng kiểm tra ở dữ liệu nhận.
+- The authoritative source.
+- Whether the value applies to host or workload.
+- Whether it is set at a higher level.
+- How missing or conflicting values are handled.
+- Verification evidence in ingested data.
 
-Không sửa bằng cách gắn thêm `service` ở mọi nơi. Cách đó có thể khiến một container có nhiều service tags và làm query khó giải thích.
+Do not fix issues by adding `service` everywhere. That can leave a container with multiple service tags and make queries hard to interpret.
 
-## 15. Cardinality: inventory khác metric dimensions
+## 15. Cardinality: inventory differs from metric dimensions
 
-Một giao diện inventory có thể hiển thị container ID và tên Pod, nhưng không có nghĩa mọi metric mặc định đều được chia theo mọi identity đó.
+An inventory UI may display container IDs and Pod names, yet that does not mean every metric is split by all those identities by default.
 
-Các mức cardinality và tag được đưa vào có thể khác giữa check metrics, dữ liệu orchestrator và các nguồn khác. Cần chọn theo câu hỏi: xem tổng service, phân biệt workload hay drill down một instance.
+Cardinality levels and attached tags can differ across check metrics, orchestrator data, and other sources. Choose based on the question: viewing service totals, distinguishing workloads, or drilling down to an instance.
 
-Ví dụ mô hình tiềm năng:
+Illustrative potential model:
 
 ```text
-10 service × 3 env × 2 version = 60 tổ hợp
-Nếu mỗi tổ hợp có 20 container: có thể thêm 1.200 nhóm instance
+10 services × 3 envs × 2 versions = 60 combinations
+If each combination has 20 containers: up to 1,200 instance groups
 ```
 
-Đây là minh họa, không phải số series hay hóa đơn thực tế. Nhiều metrics và tag combinations khác còn ảnh hưởng kết quả.
+This is an illustration, not an actual series count or bill. Many other metrics and tag combinations also affect results.
 
-Đừng đưa request ID, user ID, timestamp hoặc toàn bộ environment thành tags cho mọi container metric. Những giá trị đó hiếm khi cần cho tổng hợp tài nguyên và có thể chứa dữ liệu nhạy cảm.
+Do not turn request IDs, user IDs, timestamps, or full environment dumps into tags on every container metric. Those values are rarely needed for resource aggregation and can contain sensitive data.
 
-Một tag có ích để drill down không bắt buộc phải có trên mọi phép đo. Ghi rõ metric nào có dimensions cần dùng trước khi viết dashboard hoặc cảnh báo.
+A tag useful for drill-down does not have to appear on every measurement. Document which metrics carry required dimensions before building dashboards or alerts.
 
-## 16. Lifecycle và container ngắn hạn
+## 16. Lifecycle and short-lived containers
 
-Container có thể sống rất ngắn. Nếu chu kỳ thu dài hơn vòng đời hoặc workload burst, metrics định kỳ có thể không thấy được đỉnh sử dụng hoặc thậm chí không có chuỗi ổn định.
+Containers can be very short-lived. If the collection interval is longer than the lifecycle or workload burst, periodic metrics may miss peak usage or even lack a stable time series.
 
-Metadata và sự kiện lifecycle giúp giải thích điều đó, nhưng không nên mặc định mọi runtime đều cung cấp cùng sự kiện và thời gian lưu. Kiểm tra khả năng thực tế của đường thu.
+Metadata and lifecycle events help explain this, yet you should not assume every runtime supplies identical events and retention. Verify actual collection pipeline capabilities.
 
-Sau restart hoặc tạo lại:
+After a restart or recreation:
 
-- Container ID có thể đổi.
-- Uptime bắt đầu lại.
-- Counter nguồn có thể reset.
-- Tên logic hoặc service vẫn giữ.
-- Version có thể đổi hoặc không tùy bản triển khai.
+- Container ID can change.
+- Uptime resets.
+- Source counters may reset.
+- Logical name or service remains.
+- Version may or may not change depending on deployment.
 
-Không coi chuỗi cũ ngừng gửi là usage bằng zero. Cũng không tự coi container biến mất là sự cố nếu workload vừa hoàn tất hợp lệ. Alerts/no-data cần hiểu vòng đời ứng dụng.
+Do not treat a stopped old series as zero usage. Nor should you automatically treat a vanished container as an incident if the workload just completed validly. Alerts and no-data settings must understand application lifecycles.
 
-Với jobs ngắn, có thể cần metrics nghiệp vụ, trạng thái job hoặc logs/traces được thiết kế riêng để xác nhận kết quả, bên cạnh container usage.
+For short jobs, you may need business metrics, job status, or dedicated logs/traces to confirm outcomes alongside container usage.
 
-## 17. Filters và phạm vi thu thập
+## 17. Filters and collection scope
 
-Bộ thu có thể có quy tắc include/exclude theo container, image hoặc nguồn khác. Các filter cho metrics, logs, inventory hoặc Autodiscovery không phải lúc nào cũng cùng phạm vi.
+Collectors can have include/exclude rules by container, image, or other sources. Filters for metrics, logs, inventory, or Autodiscovery do not always share the same scope.
 
-Nếu thiếu một container, hỏi:
+If a container is missing, ask:
 
 ```text
-Runtime có liệt kê nó không?
-Agent có nhận diện đúng identity không?
-Nó có bị loại theo filter toàn cục hoặc filter signal không?
-Integration/check có áp dụng không?
-Nó còn sống đủ lâu trong cửa sổ đang xem không?
-Query có lọc nhầm service/env/version không?
+Does the runtime list it?
+Does the Agent identify it accurately?
+Was it excluded by global or per-signal filters?
+Does the integration/check apply?
+Did it stay alive long enough in the viewed window?
+Is the query filtering the wrong service/env/version?
 ```
 
-Không mở thu toàn bộ logs hoặc tăng cardinality chỉ để sửa một lỗi thiếu CPU metric. Chọn lớp đúng trước.
+Do not turn on full log collection or raise cardinality just to fix a missing CPU metric. Pick the right layer first.
 
-Sau thay đổi filter, kiểm chứng cả container cần thu và container dự kiến vẫn bị loại. Nếu chỉ nhìn một case dương, bạn có thể mở rộng phạm vi dữ liệu ngoài ý định.
+After changing filters, test both containers that should be collected and containers expected to remain excluded. Checking only a positive case can unintentionally widen data scope.
 
-## 18. Liên kết với logs và traces
+## 18. Correlating with logs and traces
 
-Container metrics giúp xác định tài nguyên, nhưng APM và logs cần đường thu riêng:
+Container metrics help pinpoint resources, yet APM and logs need separate collection paths:
 
-- Tracer/instrumentation phải được nạp để tạo spans.
-- Ứng dụng phải gửi tới endpoint phù hợp với topology.
-- Logs phải có collector/parser cùng cấu hình cần thiết.
-- Service/env/version cần khớp giữa các nguồn.
-- Correlation theo trace/span ID cần đúng context và mapping.
+- Tracer/instrumentation must be loaded to generate spans.
+- The application must send to an endpoint matching the topology.
+- Logs need a collector/parser and required configuration.
+- Service/env/version must align across sources.
+- Trace/span ID correlation needs proper context and mapping.
 
-Tên container hoặc cùng host không đủ để nối một log với một request cụ thể. Ngược lại, same service/env/version giúp lọc nhóm workload nhưng chưa chứng minh mọi CPU container thuộc trace đang mở.
+Container name or same host is not enough to link a log to a specific request. Conversely, matching service/env/version helps filter workload groups without proving all container CPU belongs to the open trace.
 
-Đặt API key ở thành phần được thiết kế để gửi tới Datadog. Việc ứng dụng gửi traces hoặc metrics tới Agent không tự yêu cầu sao chép key vào tất cả application containers.
+Place the API key on the component designed to send to Datadog. Applications sending traces or metrics to the Agent do not automatically require copying the key into all application containers.
 
-Nếu dùng OpenTelemetry, kiểm tra resource attributes cùng cách ánh xạ. Labels của container không tự thay thế mọi resource configuration trong ứng dụng hoặc mọi đường export khác.
+If using OpenTelemetry, check resource attributes and mapping rules. Container labels do not automatically replace all application resource configurations or other export paths.
 
-## 19. Bài kiểm chứng bằng hai container
+## 19. Two-container verification exercise
 
-Chuẩn bị hai workload giả với giới hạn tải nhỏ:
+Prepare two synthetic workloads with small load limits:
 
 ```text
 A: checkout-api / staging / checkout-42 / team commerce
 B: payment-api  / staging / payment-18  / team payments
 ```
 
-Cùng host nhưng khác service/version/team giúp phát hiện việc gán tags quá rộng.
+Sharing a host while differing in service/version/team helps detect overly broad tag assignment.
 
-Kiểm chứng theo bước:
+Verify step by step:
 
-1. Runtime liệt kê đúng hai container và identity.
-2. Agent nhận diện được cả hai.
-3. Có CPU/memory metrics đúng container hoặc nhóm được thiết kế.
-4. Labels/tags A không bị gán sang B.
-5. Cả hai tương quan đúng host/node thay vì host logic của Agent container.
-6. Tạo chút công việc có giới hạn ở A; xác nhận đúng tập metric phản ánh thay đổi.
-7. Restart hoặc tạo lại A theo kế hoạch lab, quan sát identity/uptime/counter cùng service ổn định.
-8. Kiểm tra query và lifecycle không gộp nhầm hai lần tồn tại hoặc coi missing thành zero.
+1. Runtime lists both containers and their identities accurately.
+2. Agent recognizes both.
+3. CPU/memory metrics exist per container or designed group.
+4. Labels/tags from A do not leak onto B.
+5. Both correlate to the underlying host/node rather than the Agent container's logical host.
+6. Generate bounded work in A; confirm only the matching metric set reflects the change.
+7. Restart or recreate A per lab plan; observe identity/uptime/counters alongside stable service tag.
+8. Verify queries and lifecycle do not mistakenly merge two lifetimes or treat missing data as zero.
 
-Không cần đẩy CPU, memory hay I/O tới giới hạn để đạt mục tiêu. Bài này kiểm tra cơ chế thu và identity; thử nghiệm saturation là mục tiêu khác cần thiết kế riêng.
+You do not need to push CPU, memory, or I/O to limits to meet the goal. This exercise tests collection mechanics and identity; saturation testing is a different goal requiring separate design.
 
-## 20. Đối chiếu số đo mà không yêu cầu khớp tuyệt đối
+## 20. Comparing measurements without demanding exact matches
 
-Một điểm `docker stats` và một điểm Datadog có thể khác vì:
+A `docker stats` snapshot and a Datadog point can differ due to:
 
-- Thời điểm lấy mẫu và cửa sổ rate.
-- Đơn vị CPU theo core, phần trăm hoặc nanocore.
-- Cách trừ cache hoặc định nghĩa memory working set.
+- Sampling timestamps and rate windows.
+- CPU units in cores, percentages, or nanocores.
+- How cache is subtracted or memory working set is defined.
 - Cgroup/runtime version.
-- Process/container được chọn không cùng identity.
-- Query đang average hoặc sum nhiều replica.
+- Selected process/container not sharing the exact identity.
+- Query averaging or summing across multiple replicas.
 
-Đầu tiên đưa về cùng phạm vi, cùng đơn vị và khoảng thời gian phù hợp. Sau đó xem xu hướng và số liệu đại diện thay vì đòi một ảnh chụp tức thời giống từng byte.
+First align scope, units, and appropriate time windows. Then compare trends and representative values rather than expecting an instant byte-for-byte snapshot match.
 
-Ví dụ, 1.000.000.000 nanocore tương đương một core về đơn vị. Nhưng để gọi đó là bao nhiêu phần trăm limit, còn cần limit đúng container. Một biểu đồ `docker.cpu.*` dạng phần trăm không nên được chia trực tiếp cho `container.cpu.limit` dạng nanocore.
+For instance, 1,000,000,000 nanocores equals one core in units. Yet to express it as a percentage of limit, you still need the exact container's limit. A percentage `docker.cpu.*` chart should not be divided directly by `container.cpu.limit` in nanocores.
 
-Nếu vẫn lệch sau khi đã đồng nhất, kiểm tra semantics integration và dữ liệu nguồn. Đừng sửa số liệu bằng hệ số tùy ý chỉ để hai màn hình trùng nhau.
+If discrepancies remain after alignment, check integration semantics and source data. Do not tweak figures with arbitrary multipliers just to make two screens match.
 
-## 21. Bảng chẩn đoán thường gặp
+## 21. Common troubleshooting table
 
-| Hiện tượng | Hướng kiểm tra đầu tiên |
+| Symptom | First check |
 |---|---|
-| Không thấy container nào | Runtime endpoint, socket, quyền và runtime thật |
-| Có inventory nhưng thiếu usage | Cgroup/proc visibility, namespace và integration hỗ trợ |
-| Chỉ thấy tài nguyên của Agent | Host mounts, namespace và phạm vi process đang đọc |
-| Container có nhưng thiếu service | Labels/UST, tag extraction và nguồn định danh |
-| Custom label có trong runtime nhưng không có tag | Mapping Agent, tag key và cardinality của nguồn |
-| Metrics có nhưng logs/traces không | Pipeline riêng, instrumentation và endpoint |
-| Tất cả container cùng service không đúng | Global tags hoặc cấu hình ghi đè quá rộng |
-| Host association sai | Host detection, topology và metadata nền tảng |
-| Sau restart biểu đồ mất/nhảy | Lifecycle, identity mới, counter reset và query |
-| Chỉ một node thiếu | Agent/runtime/configuration hoặc quyền không đồng nhất |
-| Containerd không hiện qua socket Docker | Dùng đúng integration và endpoint runtime |
-| Jobs ngắn ít dữ liệu | Chu kỳ thu, lifecycle và nguồn kết quả job |
+| No containers visible | Runtime endpoint, socket, permissions, and actual runtime |
+| Inventory exists but missing usage | Cgroup/proc visibility, namespaces, and integration support |
+| Only Agent resources visible | Host mounts, namespaces, and process scope being read |
+| Container present but missing service | Labels/UST, tag extraction, and identity sources |
+| Custom label in runtime but no tag | Agent mapping, tag keys, and source cardinality |
+| Metrics exist but no logs/traces | Separate pipelines, instrumentation, and endpoints |
+| All containers share wrong service | Global tags or overly broad override config |
+| Wrong host association | Host detection, topology, and platform metadata |
+| Charts drop/jump after restart | Lifecycle, new identity, counter resets, and queries |
+| Only one node missing | Inconsistent Agent/runtime/configuration or permissions |
+| Containerd missing via Docker socket | Use matching runtime integration and endpoint |
+| Short jobs have little data | Collection interval, lifecycle, and job outcome sources |
 
-Tìm bước cuối đã có bằng chứng rồi đi tiếp. Một Agent gửi được dữ liệu tự nó không chứng minh đã nhìn đủ containers hoặc gắn đúng metadata.
+Locate the last step with verified evidence and proceed from there. An Agent successfully sending data does not by itself prove it sees all containers or attaches the right metadata.
 
-## 22. Mẫu ghi nhận thu thập
+## 22. Collection record template
 
 ```text
-Môi trường:
+Environment:
 OS / runtime / cgroup:
-Agent version và kiểu cài:
-Topology cùng nguồn cấu hình:
+Agent version and install type:
+Topology and config source:
 Runtime endpoint / host views / namespace:
 
 Workload:
-Container identity và image:
+Container identity and image:
 Host/node:
 Service / env / version:
-Nguồn labels/environment:
+Labels/environment source:
 Custom label → tag mapping:
-Filters và cardinality:
+Filters and cardinality:
 
-Bằng chứng:
+Evidence:
 Runtime inventory:
-Agent nhận diện:
-CPU/memory metrics cùng đơn vị:
-Limit và ratio có ý nghĩa không:
-Metadata/tags nhận thực tế:
-Kiểm tra hai workload:
-Restart/lifecycle/counter reset:
-Logs/traces nếu thuộc phạm vi:
+Agent recognition:
+CPU/memory metrics with units:
+Are limits and ratios meaningful:
+Actual ingested metadata/tags:
+Two-workload verification:
+Restart/lifecycle/counter resets:
+Logs/traces if in scope:
 
-Vận hành:
-CPU/bộ nhớ của Agent:
-Lượng dữ liệu và dimensions:
-Quyền/secret được quản lý ở đâu:
-Metric hoặc nền tảng chưa được hỗ trợ:
-Việc còn cần xử lý:
+Operations:
+Agent CPU/memory:
+Data volume and dimensions:
+Where permissions/secrets are managed:
+Unsupported metrics or platforms:
+Remaining follow-up items:
 ```
 
-Mẫu này tách khả năng đọc số đo khỏi chất lượng metadata, tránh kết luận hoàn tất chỉ vì đã thấy tên container.
+This template separates measurement readability from metadata quality, avoiding declaring completion just because a container name appeared.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-check questions
 
-1. Runtime metadata và cgroup metrics đóng hai vai trò nào?
-2. Vì sao có tên container trong inventory chưa chứng minh đã có usage metrics?
-3. Agent container nhìn `/proc` riêng có luôn đại diện host không?
-4. Docker socket, containerd endpoint và rootless runtime có thể dùng cùng cấu hình mà không kiểm tra không?
-5. Read-only bind mount socket có biến mọi Docker API call thành chỉ đọc không?
-6. Service name, version và container ID cần thay đổi thế nào qua restart/deploy?
-7. Labels chuẩn và biến tracer ứng dụng bổ sung nhau ra sao?
-8. Mapping label thành tag nên đặt ở Agent hay chỉ trong application container?
-9. Label của Deployment có tự bảo đảm Pod metrics nhận mọi tag không?
-10. Vì sao container ID trong inventory chưa chắc là dimension trên mọi metric?
-11. Hai container khác service giúp phát hiện lỗi tagging nào?
-12. Khi `docker stats` và Datadog khác nhau, cần đồng nhất những yếu tố nào trước?
+1. What two roles do runtime metadata and cgroup metrics play?
+2. Why does having a container name in inventory not prove usage metrics exist?
+3. Does an Agent container reading its own `/proc` always represent the host?
+4. Can Docker socket, containerd endpoint, and rootless runtime share the exact same config without verification?
+5. Does a read-only socket bind mount make every Docker API call read-only?
+6. How should service name, version, and container ID behave across restarts/deployments?
+7. How do standard labels and application tracer variables complement each other?
+8. Should label-to-tag mapping be placed on the Agent or only in the application container?
+9. Does a Deployment label automatically guarantee Pod metrics receive every tag?
+10. Why is a container ID in inventory not necessarily a dimension on every metric?
+11. Which tagging errors does running two containers with different services help catch?
+12. When `docker stats` and Datadog differ, what factors should you align first?
 
-Hãy xác nhận đủ hai phần: số đo tới từ đúng container và metadata mô tả đúng workload đó. Khi identity, đơn vị, limits cùng lifecycle rõ ràng, container metrics mới có thể kết nối với logs và traces để giải thích tác động lên ứng dụng.
+Confirm both parts: measurements come from the right container and metadata accurately describes that workload. Once identity, units, limits, and lifecycles are clear, container metrics can connect with logs and traces to explain application impact.

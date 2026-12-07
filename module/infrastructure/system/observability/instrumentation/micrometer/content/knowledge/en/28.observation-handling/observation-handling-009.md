@@ -1,44 +1,44 @@
-# ObservationDocumentation để mô tả danh mục quan sát và các khóa dữ liệu
+# ObservationDocumentation to Catalog Observations and Data Keys
 
-Trong một thư viện hoặc ứng dụng có nhiều điểm instrumentation, tên Observation và các khóa dữ liệu dễ bị khai báo rải rác giữa service, convention và handler. Khi một nhóm thay đổi tên tag hoặc thêm thuộc tính, tài liệu có thể lệch khỏi code đang chạy.
+In a library or application with many instrumentation points, Observation names and data keys easily end up scattered across services, conventions, and handlers. When one team renames a tag or adds an attribute, documentation can drift away from the running code.
 
-Micrometer cung cấp **ObservationDocumentation** để mô tả instrumentation ngay trong mã nguồn. Thông thường ta triển khai interface này bằng một **enum**: mỗi enum constant đại diện cho một loại Observation; các phương thức của enum mô tả tên kỹ thuật, tên dễ đọc, convention mặc định, tiền tố tag, danh sách khóa low/high cardinality và các event có thể phát ra.
+Micrometer provides **ObservationDocumentation** to describe instrumentation directly in source code. Typically, this interface is implemented as an **enum**: each enum constant represents one Observation type; enum methods describe the technical name, human-readable contextual name, default convention, tag prefix, lists of low/high-cardinality keys, and possible emitted events.
 
-Catalog này có hai vai trò: cung cấp metadata có cấu trúc cho người đọc và công cụ sinh tài liệu, đồng thời cung cấp các phương thức tiện ích để tạo hoặc bắt đầu Observation theo đúng quy ước đã khai báo. Nó không tự tạo metrics hoặc spans; các convention và ObservationHandler vẫn chịu trách nhiệm tạo metadata và xử lý vòng đời.
+This catalog serves two roles: it provides structured metadata for readers and documentation generators, and offers convenience factory methods to create or start Observations following the declared conventions. It does not create metrics or spans by itself; conventions and `ObservationHandler`s remain responsible for producing metadata and handling the lifecycle.
 
-## 1. ObservationDocumentation giải quyết vấn đề gì?
+## 1. What Problem Does ObservationDocumentation Solve?
 
-Một instrumentation có thể được gọi ở nhiều nơi. Nếu mỗi nơi tự viết chuỗi tên và tag, các lỗi thường gặp là:
+An instrumentation can be invoked in many places. If every call site writes string names and tags manually, common mistakes include:
 
-- Cùng một thao tác nhưng mỗi nơi dùng một observation name khác nhau.
-- Một tag đổi tên ở convention nhưng test hoặc tài liệu vẫn dùng tên cũ.
-- Khóa có giá trị hữu hạn bị xếp nhầm thành high cardinality, hoặc ngược lại.
-- Nhiều loại Observation dùng chung tên nhưng có tập tag khác nhau, gây xung đột ở metrics backend.
-- Người dùng thư viện không biết Observation nào tồn tại, có tag nào và event nào có thể xuất hiện.
+- The same operation uses different observation names in different places.
+- A tag is renamed in a convention, yet tests or docs still reference the old name.
+- A bounded-value key is accidentally classified as high cardinality, or vice versa.
+- Multiple Observation types share a name while having different tag sets, causing conflicts in the metrics backend.
+- Library consumers do not know which Observations exist, which tags they carry, or which events can appear.
 
-ObservationDocumentation tập trung mô tả các hợp đồng đó trong một nơi. Công cụ Micrometer Docs Generator có thể quét enum triển khai ObservationDocumentation và sinh tài liệu Asciidoctor, giúp tài liệu instrumentation theo sát code.
+`ObservationDocumentation` centralizes these contracts in one place. The Micrometer Docs Generator tool can scan enums implementing `ObservationDocumentation` and generate Asciidoctor documentation, keeping instrumentation docs aligned with code.
 
-Một catalog thường gồm:
+A catalog typically contains:
 
-| Thành phần | Nội dung được mô tả |
+| Component | Described content |
 |---|---|
-| Enum constant | Một loại Observation, ví dụ PROCESS_CHECKOUT hoặc REFUND |
-| Observation name | Tên kỹ thuật ổn định dùng cho metrics/tracing |
-| Contextual name | Tên dễ đọc cho span hoặc ngữ cảnh quan sát |
-| Prefix | Tiền tố bắt buộc của các tag keys trong loại Observation |
-| Default convention | Lớp convention cung cấp tên và key-values mặc định |
-| Low-cardinality keys | Các khóa có tập giá trị hữu hạn, có thể dùng làm meter tags |
-| High-cardinality keys | Các khóa có tập giá trị không giới hạn, thường dành cho tracing |
-| Events | Các giá trị Observation.Event mà instrumentation có thể phát |
+| Enum constant | One Observation type, e.g. `PROCESS_CHECKOUT` or `REFUND` |
+| Observation name | Stable technical name used for metrics/tracing |
+| Contextual name | More readable name for spans or observation context |
+| Prefix | Required prefix for tag keys in this Observation type |
+| Default convention | Default convention class providing name and key-values |
+| Low-cardinality keys | Keys with finite value sets usable as meter tags |
+| High-cardinality keys | Keys with unbounded value sets, typically for tracing |
+| Events | `Observation.Event` values the instrumentation can emit |
 
-## 2. Tổ chức catalog bằng enum
+## 2. Organizing the Catalog as an Enum
 
-ObservationDocumentation thường được triển khai bằng một enum. Mỗi enum constant biểu diễn một loại quan sát có lifecycle riêng.
+`ObservationDocumentation` is usually implemented as an enum. Each enum constant represents an observation type with its own lifecycle.
 
-Ví dụ, một hệ thống thương mại điện tử có thể mô tả hai thao tác:
+For example, an e-commerce system can describe two operations:
 
-- PROCESS_CHECKOUT: xử lý một lần checkout.
-- REFUND_PAYMENT: hoàn tiền cho một giao dịch.
+- `PROCESS_CHECKOUT`: processing a checkout attempt.
+- `REFUND_PAYMENT`: refunding a transaction.
 
 ~~~java
 import io.micrometer.observation.docs.ObservationDocumentation;
@@ -47,72 +47,72 @@ public enum CommerceObservationDocumentation
         implements ObservationDocumentation {
 
     /**
-     * Observation bao quanh quá trình xử lý checkout của một đơn hàng.
+     * Observation wrapping the checkout processing of an order.
      */
     PROCESS_CHECKOUT {
-        // Metadata được khai báo ở các phần sau.
+        // Metadata is declared in the following sections.
     },
 
     /**
-     * Observation bao quanh quá trình hoàn tiền cho một giao dịch.
+     * Observation wrapping the refund process of a transaction.
      */
     REFUND_PAYMENT {
-        // Metadata riêng cho thao tác hoàn tiền.
+        // Metadata specific to the refund operation.
     }
 }
 ~~~
 
-Mỗi enum constant có thể cung cấp bộ metadata khác nhau. Điều này hữu ích khi hai thao tác có tập low-cardinality tags hoặc high-cardinality tags khác nhau. Hãy tách chúng thành các enum constant riêng nếu chúng là hai loại thao tác có ý nghĩa khác nhau, kể cả khi cùng thuộc một service.
+Each enum constant can supply a distinct set of metadata. This helps when two operations have different low-cardinality or high-cardinality tags. Separate them into distinct enum constants if they are two semantically different operations, even if they belong to the same service.
 
-Không tạo một enum constant cho mỗi request hoặc mỗi giá trị tag. Catalog mô tả loại instrumentation ổn định, còn giá trị cụ thể được đưa vào context khi Observation chạy.
+Do not create an enum constant per request or per tag value. The catalog describes stable instrumentation types, while concrete values are supplied via the context at Observation runtime.
 
-## 3. Các phương thức quan trọng của ObservationDocumentation
+## 3. Important Methods of ObservationDocumentation
 
-Các phương thức của interface mô tả metadata và cung cấp factory cho Observation:
+The interface methods describe metadata and provide Observation factories:
 
-| Phương thức | Vai trò |
+| Method | Role |
 |---|---|
-| getName() | Tên kỹ thuật mặc định, ví dụ tên metric |
-| getContextualName() | Tên dễ đọc hơn, thường dùng làm span name |
-| getPrefix() | Tiền tố bắt buộc phải có trong các tag keys của loại Observation |
-| getDefaultConvention() | Lớp convention mặc định cung cấp tên và key-values |
-| getLowCardinalityKeyNames() | Danh sách KeyName có cardinality thấp |
-| getHighCardinalityKeyNames() | Danh sách KeyName có cardinality cao |
-| getEvents() | Danh sách Observation.Event values mà Observation có thể phát |
-| observation(...) | Tạo Observation chưa bắt đầu |
-| start(...) | Tạo và bắt đầu Observation |
+| `getName()` | Default technical name, e.g. metric name |
+| `getContextualName()` | More readable name, often used as span name |
+| `getPrefix()` | Required prefix for tag keys of this Observation type |
+| `getDefaultConvention()` | Default convention class providing name and key-values |
+| `getLowCardinalityKeyNames()` | Array of low-cardinality `KeyName`s |
+| `getHighCardinalityKeyNames()` | Array of high-cardinality `KeyName`s |
+| `getEvents()` | Array of `Observation.Event` values the Observation may emit |
+| `observation(...)` | Creates a not-started Observation |
+| `start(...)` | Creates and starts an Observation |
 
-Các danh sách khóa và event có thể để rỗng nếu loại Observation không cần chúng. Interface cung cấp các giá trị rỗng dùng chung như EMPTY và EMPTY_EVENT_NAMES để triển khai mặc định.
+Key and event arrays can be left empty if the Observation type does not need them. The interface provides shared empty constants such as `EMPTY` and `EMPTY_EVENT_NAMES` for default implementations.
 
-### Technical name và contextual name
+### Technical name and contextual name
 
-Technical name là tên ổn định để backend nhận diện loại Observation. Contextual name là tên dễ đọc hơn trong một ngữ cảnh cụ thể.
+The technical name is the stable identifier backends use to recognize the Observation type. The contextual name is a more human-readable name for a specific context.
 
-Ví dụ:
+Example:
 
-- Technical name: commerce.checkout
-- Contextual name: checkout order
+- Technical name: `commerce.checkout`
+- Contextual name: `checkout order`
 
-Một trong hai nơi có thể định nghĩa tên: enum ObservationDocumentation hoặc default ObservationConvention. Nếu convention mặc định đã cung cấp getName() và getContextualName(), không ghi đè cùng các giá trị đó ở enum. Hãy chọn một nguồn làm chuẩn để tránh hai cấu hình mâu thuẫn.
+Either place can define the names: the `ObservationDocumentation` enum or the default `ObservationConvention`. If the default convention already provides `getName()` and `getContextualName()`, do not duplicate or override those same values in the enum. Pick one canonical source to avoid conflicting configurations.
 
 ### Prefix
 
-getPrefix() khai báo tiền tố bắt buộc cho tag keys của loại Observation. Ví dụ prefix commerce.checkout yêu cầu các khóa liên quan dùng dạng commerce.checkout.payment.method hoặc commerce.checkout.channel.
+`getPrefix()` declares the required prefix for tag keys of this Observation type. For example, prefix `commerce.checkout` indicates related keys use forms like `commerce.checkout.payment.method` or `commerce.checkout.channel`.
 
-Prefix là metadata mô tả quy ước. Nó không tự động nối chuỗi vào tag key ở runtime. Convention vẫn phải trả về KeyValue với key đúng tiền tố.
+Prefix is descriptive convention metadata. It does not automatically prepend strings to tag keys at runtime. Conventions must still emit `KeyValue`s with keys carrying the proper prefix.
 
-## 4. Khai báo KeyName cho low và high cardinality
+## 4. Declaring KeyName for Low and High Cardinality
 
-KeyName nằm trong package io.micrometer.common.docs. Mỗi key nên là một enum constant triển khai KeyName, thay vì khai báo chuỗi tùy ý ở nhiều nơi. Với Micrometer Docs Generator, các enum KeyName cần được khai báo lồng bên trong enum triển khai ObservationDocumentation; getLowCardinalityKeyNames() và getHighCardinalityKeyNames() trả về values() của các enum lồng đó.
+`KeyName` resides in package `io.micrometer.common.docs`. Each key should be an enum constant implementing `KeyName`, rather than scattering raw strings in multiple places. With Micrometer Docs Generator, `KeyName` enums should be declared nested inside the enum implementing `ObservationDocumentation`; `getLowCardinalityKeyNames()` and `getHighCardinalityKeyNames()` return `values()` from those nested enums.
 
-KeyName cung cấp các phương thức hữu ích:
+`KeyName` provides useful methods:
 
-- asString(): tên thực tế của key.
-- isRequired(): cho biết key có bắt buộc phải xuất hiện trong instrumentation hay không.
-- withValue(value): tạo KeyValue với tên key đã định nghĩa.
-- withValue(value, validator): tạo KeyValue và kiểm tra giá trị theo validator.
+- `asString()`: the actual key name.
+- `isRequired()`: indicates whether the key must appear in instrumentation.
+- `withValue(value)`: creates a `KeyValue` with the defined key name.
+- `withValue(value, validator)`: creates a `KeyValue` and checks the value against a validator.
 
-Ví dụ phần khai báo nested enum bên trong CheckoutObservationDocumentation:
+Example nested enum declaration inside `CheckoutObservationDocumentation`:
 
 ~~~java
 import io.micrometer.common.docs.KeyName;
@@ -120,7 +120,7 @@ import io.micrometer.common.docs.KeyName;
 enum LowCardinalityKeyNames implements KeyName {
 
     /**
-     * Phương thức thanh toán: card, bank hoặc wallet.
+     * Payment method: card, bank, or wallet.
      */
     PAYMENT_METHOD {
         @Override
@@ -135,7 +135,7 @@ enum LowCardinalityKeyNames implements KeyName {
     },
 
     /**
-     * Kênh bắt đầu checkout: web, mobile hoặc store.
+     * Channel starting the checkout: web, mobile, or store.
      */
     CHANNEL {
         @Override
@@ -146,15 +146,15 @@ enum LowCardinalityKeyNames implements KeyName {
 }
 ~~~
 
-Các giá trị payment method và channel có tập giá trị được kiểm soát, nên phù hợp với low cardinality. Với DefaultMeterObservationHandler, low-cardinality key-values được chuyển thành meter tags.
+Payment method and channel have controlled value sets, fitting low cardinality. With `DefaultMeterObservationHandler`, low-cardinality key-values become meter tags.
 
-Ví dụ khóa high cardinality:
+Example high-cardinality key:
 
 ~~~java
 enum HighCardinalityKeyNames implements KeyName {
 
     /**
-     * Mã đơn hàng đang được checkout.
+     * Order ID currently being checked out.
      */
     ORDER_ID {
         @Override
@@ -165,11 +165,11 @@ enum HighCardinalityKeyNames implements KeyName {
 }
 ~~~
 
-Order ID thay đổi theo từng đơn hàng nên có thể tạo rất nhiều giá trị. Nó có thể hữu ích làm span attribute để tra cứu một giao dịch cụ thể; không nên đưa nó thành meter tag. High-cardinality key-value không tự động trở thành log field. Không đưa token, thông tin thanh toán hoặc dữ liệu cá nhân vào trace chỉ vì chúng được phân loại high cardinality.
+Order ID changes with every order, so it can produce a huge number of values. It can be useful as a span attribute to look up a specific transaction; it should not become a meter tag. High-cardinality key-values do not automatically become log fields. Never put tokens, payment credentials, or personal data into traces merely because they are categorized as high cardinality.
 
-## 5. Định nghĩa event names
+## 5. Defining Event Names
 
-Một Observation có thể phát event để biểu thị một mốc đáng chú ý trong lifecycle, chẳng hạn retry, cache miss hoặc fallback. Khác với tag keys, getEvents() nhận các giá trị Observation.Event[]; vì vậy enum event triển khai Observation.Event và cung cấp getName():
+An Observation can emit events to represent notable lifecycle milestones, such as retry, cache miss, or fallback. Unlike tag keys, `getEvents()` returns `Observation.Event[]` values; therefore, the event enum implements `Observation.Event` and provides `getName()`:
 
 ~~~java
 import io.micrometer.observation.Observation;
@@ -177,7 +177,7 @@ import io.micrometer.observation.Observation;
 enum Events implements Observation.Event {
 
     /**
-     * Checkout phải thử lại một bước xử lý.
+     * Checkout had to retry a processing step.
      */
     RETRY {
         @Override
@@ -187,7 +187,7 @@ enum Events implements Observation.Event {
     },
 
     /**
-     * Checkout sử dụng phương án thanh toán dự phòng.
+     * Checkout used a fallback payment option.
      */
     PAYMENT_FALLBACK {
         @Override
@@ -198,9 +198,9 @@ enum Events implements Observation.Event {
 }
 ~~~
 
-Enum Events cũng được khai báo nested trong CheckoutObservationDocumentation để catalog và event names nằm cùng một nơi. Event name nên ổn định và có cardinality thấp. Nếu event cần dữ liệu biến thiên, hãy đưa phần đó vào contextual name hoặc event metadata theo API của phiên bản Micrometer đang dùng thay vì tạo một event name mới cho từng giá trị.
+The `Events` enum is also declared nested inside `CheckoutObservationDocumentation` so the catalog and event names stay in one place. Event names should be stable and low cardinality. If an event needs variable data, place that into contextual names or event metadata per your Micrometer version's API instead of creating a new event name per value.
 
-Khi phát event, dùng cùng tên đã khai báo:
+When emitting an event, use the declared constant:
 
 ~~~java
 observation.event(
@@ -208,13 +208,13 @@ observation.event(
 );
 ~~~
 
-Catalog ghi lại các event name hợp lệ, còn lời gọi event() mới thực sự phát tín hiệu đến ObservationHandler.
+The catalog documents valid event names, while calling `event()` actually emits the signal to `ObservationHandler`s.
 
-## 6. Kết hợp catalog và default convention
+## 6. Combining the Catalog and Default Convention
 
-Convention chuyển context thành technical name, contextual name và key-values. ObservationDocumentation có thể trỏ đến lớp convention mặc định bằng getDefaultConvention().
+Conventions translate contexts into technical names, contextual names, and key-values. `ObservationDocumentation` can point to the default convention class via `getDefaultConvention()`.
 
-Context ví dụ:
+Example context:
 
 ~~~java
 import io.micrometer.observation.Observation;
@@ -248,7 +248,7 @@ public final class CheckoutContext extends Observation.Context {
 }
 ~~~
 
-Convention mặc định:
+Default convention:
 
 ~~~java
 import io.micrometer.common.KeyValues;
@@ -293,9 +293,9 @@ public final class DefaultCheckoutObservationConvention
 }
 ~~~
 
-Convention dùng KeyName.withValue() thay vì lặp lại các chuỗi key. Nhờ vậy, tên key trong catalog và tên key được phát ra có cùng nguồn khai báo.
+The convention uses `KeyName.withValue()` instead of repeating key strings. As a result, key names in the catalog and key names emitted at runtime share a single source of declaration.
 
-Enum ObservationDocumentation hoàn chỉnh:
+Complete `ObservationDocumentation` enum:
 
 ~~~java
 import io.micrometer.common.docs.KeyName;
@@ -307,7 +307,7 @@ public enum CheckoutObservationDocumentation
         implements ObservationDocumentation {
 
     /**
-     * Observation bao quanh một lần xử lý checkout.
+     * Observation wrapping a checkout execution.
      */
     PROCESS_CHECKOUT {
         @Override
@@ -338,7 +338,7 @@ public enum CheckoutObservationDocumentation
     };
 
     enum LowCardinalityKeyNames implements KeyName {
-        /** Phương thức thanh toán: card, bank hoặc wallet. */
+        /** Payment method: card, bank, or wallet. */
         PAYMENT_METHOD {
             @Override
             public String asString() {
@@ -350,7 +350,7 @@ public enum CheckoutObservationDocumentation
                 return true;
             }
         },
-        /** Kênh bắt đầu checkout: web, mobile hoặc store. */
+        /** Channel starting checkout: web, mobile, or store. */
         CHANNEL {
             @Override
             public String asString() {
@@ -360,7 +360,7 @@ public enum CheckoutObservationDocumentation
     }
 
     enum HighCardinalityKeyNames implements KeyName {
-        /** Mã đơn hàng đang được checkout. */
+        /** Order ID currently being checked out. */
         ORDER_ID {
             @Override
             public String asString() {
@@ -370,14 +370,14 @@ public enum CheckoutObservationDocumentation
     }
 
     enum Events implements Observation.Event {
-        /** Checkout phải thử lại một bước xử lý. */
+        /** Checkout had to retry a processing step. */
         RETRY {
             @Override
             public String getName() {
                 return "commerce.checkout.retry";
             }
         },
-        /** Checkout sử dụng phương án thanh toán dự phòng. */
+        /** Checkout used a fallback payment option. */
         PAYMENT_FALLBACK {
             @Override
             public String getName() {
@@ -388,11 +388,11 @@ public enum CheckoutObservationDocumentation
 }
 ~~~
 
-Ở đây technical name và contextual name được cung cấp bởi DefaultCheckoutObservationConvention. Enum chỉ mô tả prefix, danh sách key và event. Cách tổ chức này giữ phần metadata catalog gọn và tránh khai báo tên hai lần.
+Here, the technical name and contextual name are provided by `DefaultCheckoutObservationConvention`. The enum describes only the prefix, key lists, and events. This keeps catalog metadata concise and avoids defining names twice.
 
-## 7. Tạo Observation từ enum documentation
+## 7. Creating Observations from the Documentation Enum
 
-ObservationDocumentation cung cấp factory để tạo Observation bằng default convention đã khai báo. Context được truyền dưới dạng supplier:
+`ObservationDocumentation` offers factories to create Observations using the declared default convention. The context is passed as a supplier:
 
 ~~~java
 import io.micrometer.observation.ObservationRegistry;
@@ -423,14 +423,14 @@ public final class CheckoutService {
     }
 
     private void performCheckout() {
-        // Xác thực đơn hàng, xử lý thanh toán và cập nhật trạng thái.
+        // Validate order, process payment, and update status.
     }
 }
 ~~~
 
-Supplier giúp trì hoãn việc tạo context đến khi Micrometer xác định Observation có được bật hay không. Nếu registry là no-op hoặc ObservationPredicate loại bỏ Observation, Micrometer có thể bỏ qua việc tạo context.
+The supplier defers creating the context until Micrometer determines whether the Observation is enabled. If the registry is no-op or an `ObservationPredicate` drops the Observation, Micrometer skips allocating the context.
 
-Có thể gọi start() nếu muốn tự quản lý lifecycle:
+You can call `start()` if managing the lifecycle manually:
 
 ~~~java
 import io.micrometer.observation.Observation;
@@ -453,13 +453,13 @@ finally {
 }
 ~~~
 
-Dùng observation() khi muốn gọi observe() để framework tự start, mở scope, ghi nhận lỗi và stop. Dùng start() khi cần điều khiển lifecycle thủ công; khi đó phải bảo đảm mọi đường thoát đều stop Observation.
+Use `observation()` when calling `observe()` so the framework automatically starts, opens the scope, records errors, and stops. Use `start()` when manual lifecycle control is needed; in that case, ensure every exit path stops the Observation.
 
-## 8. Ghi đè convention cho một instrumentation call
+## 8. Overriding the Convention for an Instrumentation Call
 
-Ứng dụng sử dụng thư viện có thể muốn thay đổi cách đặt tên hoặc bổ sung key-value mà không sửa convention mặc định của thư viện.
+Applications using a library may want to customize naming or add key-values without modifying the library's default convention.
 
-Có thể truyền custom convention cùng default convention:
+A custom convention can be passed alongside the default convention:
 
 ~~~java
 Observation observation =
@@ -473,57 +473,57 @@ Observation observation =
 observation.observe(this::performCheckout);
 ~~~
 
-Thứ tự chọn convention của Micrometer:
+Micrometer's convention selection precedence:
 
-1. Custom convention được truyền trực tiếp khi tạo Observation.
-2. Nếu không có custom convention, GlobalObservationConvention phù hợp đã đăng ký trong ObservationRegistry được chọn.
-3. Nếu không có global convention phù hợp, default convention được dùng.
+1. Custom convention passed directly when creating the Observation.
+2. If no custom convention is given, a matching `GlobalObservationConvention` registered in `ObservationRegistry` is chosen.
+3. If no global convention matches, the default convention is used.
 
-ObservationDocumentation giữ vai trò cung cấp default convention và danh mục key names. Nó không ngăn người dùng thay đổi convention; việc cho phép tùy chỉnh là một phần của thiết kế Observation.
+`ObservationDocumentation` serves to supply the default convention and key name catalog. It does not prevent users from overriding conventions; extensibility is part of the Observation design.
 
-Nếu custom convention thay đổi tập key được phát ra, hãy cập nhật catalog hoặc tài liệu tùy chỉnh tương ứng. Nếu không, tài liệu sinh ra có thể không phản ánh metadata thực tế.
+If a custom convention alters the emitted key set, update your custom catalog or documentation accordingly. Otherwise, generated docs may not reflect runtime metadata.
 
-## 9. Phân biệt danh sách KeyName và KeyValue thực tế
+## 9. Distinguishing KeyName Catalogs from Runtime KeyValues
 
-Một điểm cần nhớ: getLowCardinalityKeyNames() và getHighCardinalityKeyNames() chỉ mô tả những khóa được phép hoặc dự kiến cho loại Observation. Chúng không tự động thêm các khóa đó vào context.
+Keep in mind: `getLowCardinalityKeyNames()` and `getHighCardinalityKeyNames()` only document allowed or expected keys for the Observation type. They do not automatically insert those keys into the context.
 
-Convention vẫn phải trả về KeyValues qua getLowCardinalityKeyValues() và getHighCardinalityKeyValues(), hoặc instrumentation phải thêm chúng trực tiếp vào Observation.
+Conventions still must return `KeyValues` via `getLowCardinalityKeyValues()` and `getHighCardinalityKeyValues()`, or instrumentation must add them directly to the Observation.
 
 | Catalog | Runtime |
 |---|---|
-| KeyName.asString() | KeyValue chứa key và value |
-| getLowCardinalityKeyNames() | getLowCardinalityKeyValues(context) |
-| getHighCardinalityKeyNames() | getHighCardinalityKeyValues(context) |
-| getEvents(): Observation.Event[] | observation.event(...) |
-| getDefaultConvention() | Convention thực tế tạo tên và key-values |
+| `KeyName.asString()` | `KeyValue` holding key and value |
+| `getLowCardinalityKeyNames()` | `getLowCardinalityKeyValues(context)` |
+| `getHighCardinalityKeyNames()` | `getHighCardinalityKeyValues(context)` |
+| `getEvents(): Observation.Event[]` | `observation.event(...)` |
+| `getDefaultConvention()` | Actual convention producing names and key-values |
 
-Do đó, khai báo ORDER_ID trong high-cardinality key names không tự tạo order ID. Instrumentation cần lấy order ID từ context và convention phải thêm nó vào KeyValues.
+Therefore, declaring `ORDER_ID` in high-cardinality key names does not generate an order ID by itself. Instrumentation must read the order ID from the context and the convention must add it to `KeyValues`.
 
-Với DefaultMeterObservationHandler, chỉ low-cardinality key-values được dùng làm meter tags. High-cardinality key-values không được đưa vào meter để tránh cardinality explosion. Các handler tracing có thể dùng chúng trong span attributes theo cấu hình tương ứng.
+With `DefaultMeterObservationHandler`, only low-cardinality key-values are used as meter tags. High-cardinality key-values are omitted from meters to prevent cardinality explosion. Tracing handlers can include them as span attributes according to their configuration.
 
-## 10. Quy tắc thiết kế tên và prefix
+## 10. Naming and Prefix Design Rules
 
-Một catalog có giá trị khi tên được ổn định và dễ tìm kiếm.
+A catalog is valuable when names are stable and easy to search.
 
-- Chọn technical name theo operation, ví dụ commerce.checkout.
-- Contextual name nên mô tả hành động, ví dụ checkout order.
-- Chọn một prefix nhất quán cho nhóm tag keys.
-- Dùng cùng một quy ước phân cấp cho low và high cardinality keys.
-- Tránh viết tắt không rõ nghĩa và tránh dùng tên key phụ thuộc vào tên biến Java.
-- Không dùng giá trị runtime để tạo technical name hoặc event name.
-- Không tái sử dụng một technical name cho các loại Observation có tập key khác nhau.
+- Choose technical names based on the operation, e.g. `commerce.checkout`.
+- Contextual names should describe the action, e.g. `checkout order`.
+- Pick one consistent prefix for each group of tag keys.
+- Use the same hierarchical naming scheme for both low- and high-cardinality keys.
+- Avoid cryptic abbreviations and avoid tying key names to Java variable names.
+- Never use runtime values to build technical names or event names.
+- Never reuse one technical name for Observation types with different key schemas.
 
-Ví dụ hai thao tác PROCESS_CHECKOUT và REFUND_PAYMENT nên có technical name riêng, prefix riêng và danh sách key riêng. Điều này giúp metrics backend giữ schema tag ổn định.
+For example, `PROCESS_CHECKOUT` and `REFUND_PAYMENT` should have separate technical names, prefixes, and key lists. This helps metrics backends preserve stable tag schemas.
 
-Prefix không tự chuẩn hóa tên key. Nếu prefix là commerce.checkout, convention phải phát key bắt đầu bằng commerce.checkout theo đúng quy ước đã mô tả.
+Prefixes do not automatically normalize key names. If the prefix is `commerce.checkout`, the convention must emit keys starting with `commerce.checkout` per the documented convention.
 
-## 11. Sử dụng isRequired để kiểm tra instrumentation
+## 11. Using isRequired to Validate Instrumentation
 
-KeyName.isRequired() cho phép đánh dấu một key phải có trong instrumentation. Giá trị mặc định là không bắt buộc; hãy đánh dấu true cho các key mà mọi lần thực thi của loại Observation đó cần cung cấp.
+`KeyName.isRequired()` marks a key as mandatory in instrumentation. The default is optional; set `true` for keys that every execution of that Observation type must provide.
 
-Ví dụ, payment.method là bắt buộc, còn channel có thể không có trong một số luồng đặc biệt.
+For example, `payment.method` may be required, whereas `channel` might be absent in certain specialized flows.
 
-Có thể kiểm tra các key bắt buộc trong test:
+Required keys can be verified in tests:
 
 ~~~java
 @Test
@@ -550,13 +550,13 @@ void requiredCheckoutKeysArePresent() {
 }
 ~~~
 
-Cách kiểm tra này giúp phát hiện khi convention quên thêm một key được đánh dấu bắt buộc. Có thể làm tương tự cho high-cardinality keys nếu instrumentation yêu cầu.
+This check catches regressions when a convention forgets to include a required key. The same approach works for high-cardinality keys when instrumentation requires them.
 
-Không đánh dấu mọi key là required theo thói quen. Nếu một trường có thể không tồn tại trong một luồng nghiệp vụ hợp lệ, hãy để nó optional và mô tả rõ điều kiện xuất hiện.
+Do not mark every key as required out of habit. If a field may legitimately be absent in a valid business path, keep it optional and document the conditions under which it appears.
 
-## 12. Kiểm thử catalog và convention
+## 12. Testing Catalog and Convention Consistency
 
-Ngoài kiểm tra required keys, nên xác nhận danh sách key trong catalog khớp với danh sách key convention phát ra.
+Beyond checking required keys, verify that the key list in the catalog matches the keys emitted by the convention.
 
 ~~~java
 @Test
@@ -581,9 +581,9 @@ void documentedLowCardinalityKeysMatchConvention() {
 }
 ~~~
 
-Nếu convention có thể phát thêm key tùy chọn, thay vì yêu cầu hai tập bằng nhau, hãy kiểm tra tập key phát ra là tập con của catalog và mọi required key đều có mặt.
+If a convention can emit optional keys, instead of requiring strict equality, assert that emitted keys are a subset of the catalog and all required keys are present.
 
-Một test với SimpleMeterRegistry có thể xác nhận Observation thực sự tạo Timer với các tag low-cardinality:
+A test with `SimpleMeterRegistry` can confirm the Observation actually creates a Timer with the expected low-cardinality tags:
 
 ~~~java
 @Test
@@ -614,15 +614,15 @@ void documentationCreatesExpectedTimerAndTags() {
 }
 ~~~
 
-Test cần đăng ký DefaultMeterObservationHandler; chỉ khai báo ObservationDocumentation không tự tạo meter. Nếu dùng convention khác hoặc registry exporter khác, tên metric và định dạng tag có thể phụ thuộc convention và NamingConvention tương ứng.
+The test must register `DefaultMeterObservationHandler`; declaring `ObservationDocumentation` alone does not create meters. When using another convention or registry exporter, metric names and tag formatting depend on the respective convention and `NamingConvention`.
 
-## 13. Sinh tài liệu Asciidoctor bằng Micrometer Docs Generator
+## 13. Generating Asciidoctor Docs with Micrometer Docs Generator
 
-Micrometer Docs Generator quét source code có triển khai ObservationDocumentation, SpanDocumentation hoặc MeterDocumentation và tạo các file Asciidoctor. Khi instrumentation dùng chính enum đó để tạo Observation, tài liệu được sinh từ cùng metadata mà runtime sử dụng.
+Micrometer Docs Generator scans source code implementing `ObservationDocumentation`, `SpanDocumentation`, or `MeterDocumentation` and produces Asciidoctor files. When instrumentation uses that same enum to create Observations, documentation is generated from the exact metadata used at runtime.
 
-ObservationDocumentation thuộc module micrometer-observation, KeyName thuộc micrometer-commons. Micrometer Docs Generator là dependency phục vụ build và sinh tài liệu; không cần đưa nó vào runtime classpath của ứng dụng.
+`ObservationDocumentation` lives in `micrometer-observation` and `KeyName` in `micrometer-commons`. Micrometer Docs Generator is a build-time documentation dependency; it does not belong on the application's runtime classpath.
 
-Một cấu hình Gradle Groovy tối giản:
+Minimal Groovy Gradle configuration:
 
 ~~~groovy
 ext {
@@ -653,24 +653,24 @@ tasks.register("generateObservabilityDocs", JavaExec) {
 }
 ~~~
 
-Các đối số chính:
+Main arguments:
 
-| Đối số | Ý nghĩa |
+| Argument | Meaning |
 |---|---|
-| Input path | Thư mục source cần quét |
-| Inclusion pattern | Regex chọn file source |
-| Output path | Thư mục lưu tài liệu được sinh |
-| --conventions | Sinh tài liệu Observation conventions |
+| Input path | Source directory to scan |
+| Inclusion pattern | Regex selecting source files |
+| Output path | Directory for generated docs |
+| `--conventions` | Generates Observation conventions documentation |
 
-Docs Generator cũng có tùy chọn sinh tài liệu metrics và spans bằng --metrics và --spans. Tùy chọn output cho phép chỉ định tên file đích; mặc định tài liệu convention được ghi vào _conventions.adoc.
+Docs Generator also has options `--metrics` and `--spans` to generate metrics and spans documentation. The output option lets you specify the target filename; by default, convention docs are written to `_conventions.adoc`.
 
-Tài liệu sinh ra có thể liệt kê từng Observation, mô tả thao tác, tên metric/span, convention, low-cardinality keys và high-cardinality keys. Javadoc trên enum constant và KeyName constants giúp tài liệu có mô tả dễ hiểu thay vì chỉ có tên kỹ thuật.
+Generated docs can list each Observation, operation description, metric/span name, convention, low-cardinality keys, and high-cardinality keys. Javadoc comments on enum constants and `KeyName` constants give generated docs human-readable descriptions rather than bare technical identifiers.
 
-Hãy đồng bộ phiên bản Docs Generator với dòng Micrometer đang sử dụng theo tài liệu phát hành. Không dùng một phiên bản snapshot trong pipeline release nếu dự án chưa chủ động chấp nhận snapshot dependency.
+Align the Docs Generator version with your Micrometer line per release documentation. Do not use a snapshot version in release pipelines unless the project explicitly opts into snapshot dependencies.
 
-## 14. Tổ chức mã nguồn để tài liệu không lệch runtime
+## 14. Organizing Source Code So Docs Stay in Sync with Runtime
 
-Một cấu trúc package có thể tách catalog, context và convention:
+A package structure can separate catalog, context, and conventions:
 
 ~~~text
 commerce/
@@ -681,59 +681,58 @@ commerce/
     CustomCheckoutObservationConvention.java
 ~~~
 
-Các enum KeyName và event được giữ nested bên trong CheckoutObservationDocumentation để Docs Generator nhận diện đúng catalog. Context và convention vẫn có thể đặt ở file riêng để giữ mã instrumentation dễ đọc.
+Keep `KeyName` and event enums nested inside `CheckoutObservationDocumentation` so Docs Generator recognizes the catalog properly. Context and conventions can live in separate files to keep instrumentation code readable.
 
-Các nguyên tắc cần giữ:
+Principles to maintain:
 
-- Enum documentation và convention phải được sửa cùng một thay đổi khi schema thay đổi.
-- Tên kỹ thuật và tag key phải ổn định giữa các phiên bản nếu backend dashboard phụ thuộc vào chúng.
-- Javadoc trên enum constant nên mô tả khi nào Observation được tạo.
-- Javadoc trên KeyName constant nên mô tả ý nghĩa, nguồn và giới hạn giá trị.
-- Test phải kiểm tra key bắt buộc và tập key thực tế.
-- Build tài liệu nên chạy trong CI để phát hiện source không thể quét hoặc tài liệu không sinh được.
+- Update documentation enums and conventions in the same change when schemas change.
+- Keep technical names and tag keys stable across versions if backend dashboards depend on them.
+- Write Javadoc on enum constants describing when the Observation is created.
+- Write Javadoc on `KeyName` constants describing meaning, source, and value bounds.
+- Tests must verify required keys and runtime key consistency.
+- Run doc generation in CI to catch unparseable sources or broken doc generation.
 
-Không tạo catalog chỉ để sinh tài liệu nếu instrumentation thực tế vẫn dùng chuỗi tùy ý ở nơi khác. Hãy gọi factory trên enum và dùng KeyName trong convention để giữ code và catalog cùng nguồn khai báo.
+Never build a catalog solely for doc generation while instrumentation uses raw strings elsewhere. Invoke factories on the enum and use `KeyName` in conventions so code and catalog share one source of truth.
 
-## 15. Những lỗi thường gặp
+## 15. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | How to handle |
 |---|---|---|
-| Dùng một enum constant cho nhiều loại Observation khác schema | Tên và tập tag có thể không nhất quán | Tách mỗi loại thao tác thành enum constant riêng |
-| Nghĩ KeyName tự thêm tag vào Observation | Catalog có key nhưng runtime không phát key | Dùng KeyName.withValue() trong convention |
-| Khai báo low/high key sai nhóm | Cardinality và chi phí backend tăng | Đánh giá tập giá trị trước khi phân loại |
-| Định nghĩa tên ở cả enum và default convention | Technical/contextual name có thể mâu thuẫn | Chọn một nơi làm nguồn chuẩn |
-| Không khai báo prefix hoặc tag keys không theo prefix | Tài liệu và schema tag khó thống nhất | Đặt prefix và dùng nhất quán cho mọi key |
-| Dùng event name có giá trị động | Event cardinality tăng không kiểm soát | Dùng event name cố định và đặt dữ liệu biến thiên vào metadata phù hợp |
-| Không viết Javadoc cho enum/key constants | Tài liệu sinh ra thiếu mô tả hữu ích | Viết mô tả ngay cạnh constant |
-| Nghĩ ObservationDocumentation tự tạo metrics | Không có meter nếu thiếu handler | Đăng ký handler phù hợp, ví dụ DefaultMeterObservationHandler |
-| Chỉ kiểm tra catalog mà không kiểm tra convention | Key khai báo và key thực tế có thể lệch | Test tập key được convention phát ra |
-| Không chạy Docs Generator trong CI | Tài liệu có thể hỏng hoặc lỗi thời | Thêm task sinh tài liệu vào pipeline |
+| Using one enum constant for multiple Observation types with different schemas | Names and tag sets become inconsistent | Split each operation type into its own enum constant |
+| Assuming `KeyName` automatically attaches tags to Observations | Catalog lists keys but runtime omits them | Use `KeyName.withValue()` in conventions |
+| Misclassifying low/high keys | Cardinality and backend costs increase | Evaluate value sets before classifying |
+| Defining names in both enum and default convention | Technical/contextual names may conflict | Choose one canonical source |
+| Omitting prefix or not following prefix in tag keys | Docs and tag schemas diverge | Define a prefix and apply it consistently across all keys |
+| Using dynamic values in event names | Event cardinality grows uncontrolled | Use fixed event names and put variable data into appropriate metadata |
+| Omitting Javadoc on enum/key constants | Generated docs lack useful descriptions | Add descriptions right on each constant |
+| Assuming `ObservationDocumentation` creates metrics by itself | No meters appear without a handler | Register the right handler, e.g. `DefaultMeterObservationHandler` |
+| Testing only the catalog without testing conventions | Declared keys and emitted keys drift | Test the keys actually emitted by conventions |
+| Not running Docs Generator in CI | Docs become broken or stale | Add the doc generation task to the pipeline |
 
-## 16. Checklist triển khai
+## 16. Implementation Checklist
 
-- [ ] Mỗi loại Observation có một enum constant riêng.
-- [ ] Enum triển khai ObservationDocumentation.
-- [ ] Technical name và contextual name có một nguồn định nghĩa rõ ràng.
-- [ ] Prefix tag được khai báo và áp dụng nhất quán.
-- [ ] Low-cardinality và high-cardinality keys được phân loại đúng.
-- [ ] Key names được khai báo bằng enum triển khai KeyName.
-- [ ] Các key bắt buộc được đánh dấu bằng isRequired().
-- [ ] Event values được khai báo bằng Observation.Event nếu instrumentation phát event.
-- [ ] Default convention được khai báo qua getDefaultConvention().
-- [ ] Instrumentation tạo Observation qua enum documentation.
-- [ ] Convention sử dụng KeyName.withValue() thay cho chuỗi lặp lại.
-- [ ] Handler tạo metrics hoặc tracing đã được đăng ký.
-- [ ] Test kiểm tra required keys và catalog/runtime consistency.
-- [ ] Docs Generator được cấu hình để sinh Asciidoctor docs.
-- [ ] CI xác minh tài liệu được sinh thành công.
+- [ ] Each Observation type has its own enum constant.
+- [ ] Enum implements `ObservationDocumentation`.
+- [ ] Technical name and contextual name have a single clear source of truth.
+- [ ] Tag prefix is declared and applied consistently.
+- [ ] Low-cardinality and high-cardinality keys are classified accurately.
+- [ ] Key names are declared via enums implementing `KeyName`.
+- [ ] Mandatory keys are marked with `isRequired()`.
+- [ ] Event values are declared via `Observation.Event` if instrumentation emits events.
+- [ ] Default convention is declared via `getDefaultConvention()`.
+- [ ] Instrumentation creates Observations through the documentation enum.
+- [ ] Conventions use `KeyName.withValue()` instead of repeated strings.
+- [ ] Handlers creating metrics or tracing are registered.
+- [ ] Tests verify required keys and catalog/runtime consistency.
+- [ ] Docs Generator is configured to generate Asciidoctor docs.
+- [ ] CI verifies docs generate cleanly.
 
-ObservationDocumentation biến metadata của instrumentation thành một catalog có cấu trúc: enum constant mô tả từng loại quan sát, KeyName mô tả các tag và event, còn convention cung cấp giá trị thực tế từ context. Dùng factory của enum để tạo Observation, kiểm tra catalog với key-values được phát ra và sinh tài liệu từ source bằng Micrometer Docs Generator. Khi các phần này được duy trì cùng nhau, tên, tag schema và tài liệu của instrumentation sẽ nhất quán hơn qua các lần thay đổi.
+`ObservationDocumentation` turns instrumentation metadata into a structured catalog: enum constants describe each observation type, `KeyName` describes tags and events, and conventions supply runtime values from contexts. Use the enum's factories to create Observations, verify the catalog against emitted key-values, and generate docs from source with Micrometer Docs Generator. Maintaining these pieces together keeps instrumentation names, tag schemas, and documentation consistent across changes.
 
-## Tài liệu tham khảo
+## References
 
 - [Micrometer Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html)
 - [Micrometer Docs Generator](https://docs.micrometer.io/micrometer-docs-generator/reference/)
 - [ObservationDocumentation API](https://javadoc.io/doc/io.micrometer/micrometer-observation/latest/io/micrometer/observation/docs/ObservationDocumentation.html)
 - [KeyName API](https://javadoc.io/doc/io.micrometer/micrometer-commons/latest/io/micrometer/common/docs/KeyName.html)
 - [ObservationConvention API](https://javadoc.io/doc/io.micrometer/micrometer-observation/latest/io/micrometer/observation/ObservationConvention.html)
-

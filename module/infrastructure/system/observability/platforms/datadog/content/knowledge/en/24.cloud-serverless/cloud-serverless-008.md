@@ -1,136 +1,136 @@
-# Quan sát ECS Fargate, Azure Functions và Cloud Run theo hỗ trợ
+# Observing ECS Fargate, Azure Functions, and Cloud Run by Support Matrix
 
-ECS Fargate, Azure Functions và Cloud Run đều giảm công việc quản lý máy chủ. Tuy nhiên, chúng không có cùng mô hình thực thi, khả năng truy cập hệ thống hay cách cài thành phần quan sát. Một cấu hình Agent dùng được trên máy ảo không thể được sao chép nguyên vẹn sang mọi môi trường serverless.
+ECS Fargate, Azure Functions, and Cloud Run all reduce server management overhead. However, they do not share the same execution model, system access capabilities, or ways to install observability components. An Agent configuration that works on a virtual machine cannot be copied verbatim across every serverless environment.
 
-Trong Datadog, cần phân biệt dữ liệu do cloud integration cung cấp với dữ liệu bên trong ứng dụng. Bạn có thể thấy số request và CPU mà chưa có traces; có logs qua cloud nhưng chưa liên kết được với request; hoặc đã instrument một runtime nhưng chưa hỗ trợ một tính năng bổ sung.
+In Datadog, you must distinguish data provided by cloud integrations from data inside the application. You may see request counts and CPU without traces, have logs via cloud without request correlation, or instrument a runtime while an add-on feature remains unsupported.
 
-Bài học thuộc phần **Cloud và serverless** của chương trình học Datadog. Mục tiêu là chọn đường quan sát phù hợp với cấu hình thực tế, kiểm chứng dữ liệu nhận được và dùng metrics, logs, traces cùng ngữ cảnh triển khai để điều tra lỗi hoặc độ trễ.
+This lesson belongs to the **Cloud and Serverless** section of the Datadog curriculum. The goal is to choose an observation path matching actual configuration, verify received data, and use metrics, logs, traces, and deployment context to investigate errors or latency.
 
-Các ví dụ về hỗ trợ được đối chiếu với tài liệu chính thức tại mốc **29/11/2026**. Trước khi triển khai, hãy kiểm tra lại đúng trang của nền tảng, runtime, phiên bản và Datadog site đang sử dụng.
+Support examples are referenced against official documentation as of **2026-11-29**. Before deploying, verify the exact page for your platform, runtime, version, and Datadog site.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt task của ECS Fargate, Function App của Azure và service/revision của Cloud Run.
-- Tách cloud metrics, container metrics, logs và traces thành các đường dữ liệu có thể nghiệm thu riêng.
-- Chọn phương án triển khai Datadog phù hợp với hỗ trợ của nền tảng.
-- Tránh áp dụng nhầm hướng dẫn EC2, Kubernetes hoặc máy ảo vào một workload serverless.
-- Kiểm tra dữ liệu sau rollout, khi có nhiều phiên bản, khi scale và khi workload ít hoạt động.
-- Ghi lại giới hạn quan sát thay vì mặc định mọi tính năng Datadog đều có trên mọi môi trường.
+- Distinguish ECS Fargate tasks, Azure Function Apps, and Cloud Run services/revisions.
+- Separate cloud metrics, container metrics, logs, and traces into independently verifiable data paths.
+- Select a Datadog deployment method matching platform support.
+- Avoid misapplying EC2, Kubernetes, or VM instructions to a serverless workload.
+- Verify data after rollouts, across multiple versions, during scaling, and during low traffic.
+- Document observation limits rather than assuming every Datadog feature exists in every environment.
 
-Không cần dựng cả ba nền tảng. Bạn có thể thực hành một nền tảng đang có, sau đó dùng bảng quyết định để đánh giá hai nền tảng còn lại.
+You do not need to stand up all three platforms. Practice on one available platform, then use the decision table to evaluate the other two.
 
-## 2. “Có hỗ trợ” phải gắn với một cấu hình cụ thể
+## 2. “Supported” Must Be Tied to a Specific Configuration
 
-Câu “Datadog hỗ trợ Cloud Run” chưa đủ để chọn cách cài. Cần trả lời thêm:
+Saying “Datadog supports Cloud Run” is not enough to choose an installation method. You also need to answer:
 
-| Thành phần cần xác nhận | Ví dụ câu hỏi |
+| Element to Confirm | Example Questions |
 |---|---|
-| Workload | Cloud Run service, job hay function? |
-| Runtime | Java, Node.js, Python hay .NET? Phiên bản nào? |
-| Môi trường thực thi | OS, kiến trúc CPU, thế hệ thực thi hoặc hosting plan nào? |
-| Phương án cài | Agent sidecar, in-container, extension hay compatibility layer? |
-| Tín hiệu | Cloud metrics, enhanced metrics, logs, traces hay profiling? |
-| Phạm vi phát hành | Tính năng đã khả dụng thông thường hay đang Preview? |
-| Phiên bản thành phần | Agent, SDK, image hoặc extension nào đã được kiểm chứng? |
-| Datadog site | Tính năng và phương án đó có ở site đích không? |
+| Workload | Cloud Run service, job, or function? |
+| Runtime | Java, Node.js, Python, or .NET? Which version? |
+| Execution environment | Which OS, CPU architecture, execution generation, or hosting plan? |
+| Installation method | Agent sidecar, in-container, extension, or compatibility layer? |
+| Signals | Cloud metrics, enhanced metrics, logs, traces, or profiling? |
+| Release stage | Is the feature generally available or in Preview? |
+| Component version | Which Agent, SDK, image, or extension version was verified? |
+| Datadog site | Are that feature and method supported on the target site? |
 
-Một ngôn ngữ được hỗ trợ tracing chưa có nghĩa mọi phiên bản runtime, mọi thư viện hoặc mọi kiểu hosting đều được hỗ trợ. Tương tự, hỗ trợ traces không tự kéo theo hỗ trợ profiling hay một tính năng security.
+A language having tracing support does not mean every runtime version, library, or hosting plan is supported. Similarly, trace support does not imply profiling or a security feature is supported.
 
-Trong bản thiết kế, ghi thành một phát biểu có thể kiểm tra:
+In the design document, write a testable statement:
 
-> Dịch vụ checkout-api chạy Java trên ECS Fargate Linux; đợt triển khai này chọn container metrics, traces và logs qua các đường đã xác định. Các tính năng bổ sung được đánh giá riêng.
+> Service checkout-api runs Java on ECS Fargate Linux; this rollout selects container metrics, traces, and logs via defined paths. Additional features will be evaluated separately.
 
-Phát biểu này hữu ích hơn việc ghi “bật toàn bộ observability”.
+This statement is far more useful than writing “enable full observability.”
 
-## 3. Hiểu đúng đơn vị vận hành
+## 3. Understand the Operational Unit
 
-| Nền tảng | Đơn vị cần nhận diện | Đơn vị thay đổi hoặc thay thế thường gặp | Điểm cần giữ khi điều tra |
+| Platform | Units to Identify | Frequently Changing or Replaced Units | What to Retain for Investigation |
 |---|---|---|---|
-| ECS Fargate | Cluster, ECS service, task và container | Revision task definition, task mới | Task ARN, container và phiên bản ứng dụng |
-| Azure Functions | Subscription, Function App và function | Bản triển khai hoặc instance thực thi mới | Function App/resource ID, function và môi trường |
-| Cloud Run | Project, service và revision | Revision mới, instance mới | Service, revision và phiên bản ứng dụng |
+| ECS Fargate | Cluster, ECS service, task, and container | Task definition revision, new task | Task ARN, container, and application version |
+| Azure Functions | Subscription, Function App, and function | New deployment or execution instance | Function App/resource ID, function, and environment |
+| Cloud Run | Project, service, and revision | New revision, new instance | Service, revision, and application version |
 
-Không dùng một instance tồn tại ngắn làm đối tượng duy nhất cho dashboard dài hạn. Khi instance thay đổi, bạn vẫn cần xem được hành vi của dịch vụ qua các lần triển khai.
+Do not use an ephemeral instance as the sole object for long-term dashboards. When instances cycle, you still need to view service behavior across deployments.
 
-Ngược lại, khi điều tra một lỗi cụ thể, nhóm theo service thôi có thể che mất sự khác biệt giữa task hoặc revision. Cần có khả năng đi từ cấp dịch vụ xuống đơn vị thực thi liên quan.
+Conversely, when investigating a specific error, grouping solely by service can mask differences between tasks or revisions. You need to drill down from service level to the relevant execution unit.
 
-Ví dụ:
+Example:
 
 ```text
-Tổng quan:
-  checkout-api / production / phiên bản 2026.11.29
+Overview:
+  checkout-api / production / version 2026.11.29
 
-Điều tra:
-  task hoặc revision nào xử lý request bị lỗi?
-  container hoặc function nào tạo log?
-  lỗi xuất hiện trước hay sau rollout?
+Investigation:
+  which task or revision handled the failing request?
+  which container or function emitted the log?
+  did errors start before or after rollout?
 ```
 
-## 4. Ba lớp dữ liệu cần thiết kế riêng
+## 4. Three Data Layers to Design Separately
 
-### 4.1. Dữ liệu từ nền tảng cloud
+### 4.1. Data from the Cloud Platform
 
-Cloud integration lấy metrics và thông tin tài nguyên mà dịch vụ cloud công bố. Đây là lớp đầu tiên để kiểm tra lưu lượng, trạng thái và tài nguyên theo khả năng của từng dịch vụ.
+Cloud integration retrieves metrics and resource metadata published by the cloud service. This is the first layer for checking traffic, status, and resources per each service's capabilities.
 
-Kết nối cloud chưa tự chứng minh đã có span bên trong ứng dụng hoặc đã có mọi logs.
+A cloud connection alone does not prove in-application spans or all logs exist.
 
-### 4.2. Dữ liệu bên trong workload
+### 4.2. Data from Inside the Workload
 
-Agent, Serverless Agent, extension hoặc compatibility layer cùng SDK có thể bổ sung dữ liệu theo phương án được hỗ trợ.
+The Agent, Serverless Agent, extension, or compatibility layer paired with an SDK can add deeper data per supported method.
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ```mermaid
 flowchart LR
     C[Cloud APIs] --> I[Cloud integration]
-    I --> M[Metrics và thông tin tài nguyên]
+    I --> M[Metrics and resource metadata]
 
-    A[Ứng dụng có instrumentation] --> R[Thành phần nhận phù hợp nền tảng]
-    R --> T[Traces và telemetry ứng dụng]
+    A[Instrumented application] --> R[Platform-appropriate receiver]
+    R --> T[Traces and application telemetry]
 
-    A --> L[Nguồn logs]
-    L --> F[Đường logs được chọn]
+    A --> L[Log sources]
+    L --> F[Selected log path]
     F --> D[Datadog Log Management]
 
-    M --> O[Điều tra theo dịch vụ và lần triển khai]
+    M --> O[Investigation by service and deployment]
     T --> O
     D --> O
 ```
 
-Tên và vị trí của “thành phần nhận” khác nhau giữa ba nền tảng. Đừng biến sơ đồ khái niệm thành yêu cầu phải chạy một Agent đầy đủ trên mọi nền tảng.
+The name and placement of the “receiver” differ across the three platforms. Do not turn this conceptual diagram into a requirement to run a full Agent on every platform.
 
-### 4.3. Dữ liệu của một request hoặc tác vụ
+### 4.3. Data for One Request or Task
 
-Muốn điều tra một request, cần instrumentation tạo span và truyền context qua các điểm được hỗ trợ. Một bộ đếm request trong cloud không thay thế trace.
+Investigating a single request requires instrumentation creating spans and propagating context across supported boundaries. A cloud request counter cannot replace a trace.
 
-Với workload bất đồng bộ, cần kiểm tra context qua queue hoặc event trigger. Hai spans có cùng thời gian gần nhau chưa chứng minh chúng thuộc cùng một tác vụ.
+For asynchronous workloads, check context across queues or event triggers. Two spans occurring close in time do not prove they belong to the same task.
 
-## 5. ECS Fargate: quan sát theo task
+## 5. ECS Fargate: Observe by Task
 
-### 5.1. Mô hình triển khai Agent
+### 5.1. Agent Deployment Model
 
-Với phương án Agent của ECS Fargate, Agent chạy như container bổ sung trong cùng task definition với ứng dụng. Agent lấy dữ liệu từ task metadata endpoint; endpoint này có phạm vi trong task. Cấu hình Agent dùng `ECS_FARGATE=true`. [Amazon ECS on AWS Fargate](https://docs.datadoghq.com/integrations/ecs_fargate/).
+With the ECS Fargate Agent method, the Agent runs as an additional container in the same task definition as the application. The Agent reads from the task metadata endpoint, which is scoped to the task. Agent configuration uses `ECS_FARGATE=true`. [Amazon ECS on AWS Fargate](https://docs.datadoghq.com/integrations/ecs_fargate/).
 
 ```text
 ECS task
 ├── application container
-│   ├── xử lý request
-│   └── SDK tạo traces nếu được cài
+│   ├── handles requests
+│   └── SDK generates traces if installed
 ├── Datadog Agent container
-│   ├── lấy container metrics từ metadata của task
-│   └── nhận telemetry theo cấu hình
-└── log router nếu chọn một phương án cần nó
+│   ├── collects container metrics from task metadata
+│   └── receives telemetry per configuration
+└── log router if choosing a method that requires one
 ```
 
-Một Agent trong task A không được xem là đã quan sát mọi task khác của service. Khi service scale, các task mới phải được tạo từ cấu hình có thành phần quan sát tương ứng.
+An Agent in task A does not observe other tasks of the service. When the service scales, new tasks must launch from a configuration containing the corresponding observability components.
 
-Đừng lấy hướng dẫn Agent daemon trên EC2 rồi áp dụng nguyên trạng vào Fargate. Đơn vị triển khai trong bài này là task và những container cùng task.
+Do not take an EC2 Agent daemon guide and apply it unchanged to Fargate. The deployment unit here is the task and containers within that task.
 
-### 5.2. Ví dụ phần cấu hình Agent
+### 5.2. Example Agent Configuration Snippet
 
-Đoạn JSON sau chỉ minh họa một phần của container definition, chưa phải task definition đủ để triển khai:
+The JSON snippet below illustrates only part of a container definition, not a complete deployable task definition:
 
 ```json
 {
@@ -143,175 +143,175 @@ Một Agent trong task A không được xem là đã quan sát mọi task khác
 }
 ```
 
-Bạn còn phải chọn image/version phù hợp, cung cấp API key bằng cơ chế secret của môi trường, bố trí CPU/memory và hoàn thiện các thành phần task theo hướng dẫn chính thức.
+You still must choose an appropriate image/version, provide the API key via the environment's secret mechanism, allocate CPU/memory, and complete task definitions per official guidance.
 
-Việc bật `DD_APM_ENABLED` chỉ chuẩn bị khả năng nhận traces. Ứng dụng vẫn cần SDK và khởi tạo instrumentation đúng runtime.
+Enabling `DD_APM_ENABLED` only readies the receiver for traces. The application still requires the SDK and runtime-appropriate instrumentation initialization.
 
-Với đường APM cùng task được hướng dẫn cho Fargate, tài liệu khuyến nghị không đặt `DD_AGENT_HOST`; mặc định localhost phù hợp với mô hình đó. Không sao chép cơ chế tìm IP EC2 từ một hướng dẫn dành cho ECS trên EC2. [Thu traces trên ECS Fargate](https://docs.datadoghq.com/integrations/ecs_fargate/#trace-collection).
+For the in-task APM path documented for Fargate, guidance recommends leaving `DD_AGENT_HOST` unset; default localhost suits that model. Do not copy EC2 IP-lookup logic from an ECS-on-EC2 guide. [Trace Collection on ECS Fargate](https://docs.datadoghq.com/integrations/ecs_fargate/#trace-collection).
 
-### 5.3. Logs cần một đường riêng
+### 5.3. Logs Need a Separate Path
 
-Một lựa chọn là FireLens cùng Fluent Bit làm log router; lựa chọn khác là đưa logs qua CloudWatch Logs rồi chuyển tiếp vào Datadog.
+One option is FireLens with Fluent Bit as a log router; another is sending logs through CloudWatch Logs and forwarding to Datadog.
 
-FireLens được AWS hỗ trợ cho Linux trên Fargate; Windows containers không hỗ trợ FireLens. Vì vậy, ví dụ log router cho Fargate Linux không phải cấu hình dùng chung cho mọi OS. [FireLens trong Amazon ECS](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/using_firelens.html).
+AWS supports FireLens for Linux on Fargate; Windows containers do not support FireLens. Therefore, a Fargate Linux log router example is not universal across OSes. [FireLens in Amazon ECS](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/using_firelens.html).
 
-Trong bài thử, lập bảng:
+In the lab, build a table:
 
-| Container | Nguồn logs | Đường đi được chọn | Chủ sở hữu |
+| Container | Log Source | Chosen Path | Owner |
 |---|---|---|---|
-| Ứng dụng | stdout/stderr hoặc nguồn đã thiết kế | FireLens hoặc đường CloudWatch | Đội ứng dụng và platform |
-| Agent | Logs vận hành của Agent | Theo cấu hình dùng để chẩn đoán | Platform |
-| Log router | Logs lỗi chuyển tiếp | Nơi được giữ để điều tra pipeline | Platform |
+| Application | stdout/stderr or designed source | FireLens or CloudWatch path | Application and platform teams |
+| Agent | Agent operational logs | Per diagnostic configuration | Platform |
+| Log router | Forwarding error logs | Retained location for pipeline investigation | Platform |
 
-Không mặc định Agent lấy được logs chỉ vì container metrics đã xuất hiện. Kiểm chứng một log biết trước từ ứng dụng qua đúng đường đã chọn.
+Do not assume the Agent collects logs just because container metrics appeared. Verify a known log from the application along the exact chosen path.
 
-Nếu đồng thời có hai tuyến chuyển cùng tập logs, ghi rõ mục đích và điều kiện phân chia. Nếu không, cùng một sự kiện có thể xuất hiện nhiều lần.
+If two routes forward the same log set concurrently, document the purpose and splitting criteria. Otherwise, the same event may appear multiple times.
 
-### 5.4. Giới hạn và ngân sách tài nguyên
+### 5.4. Limits and Resource Budgets
 
-Ngân sách task phải chứa cả ứng dụng lẫn thành phần quan sát. Khi xem mức dùng bộ nhớ, cần phân biệt:
+Task budgets must cover both the application and observability components. When inspecting memory usage, distinguish:
 
-- Bộ nhớ ứng dụng.
-- Bộ nhớ Agent hoặc log router.
-- Giới hạn container.
-- Giới hạn chung của task theo cấu hình.
+- Application memory.
+- Agent or log router memory.
+- Container limits.
+- Overall task limits per configuration.
 
-Không dùng tổng mức sử dụng task để kết luận toàn bộ phần tăng là heap ứng dụng.
+Never use total task utilization to conclude the entire increase is application heap.
 
-Các khả năng như Live Processes hoặc quan sát mạng phải được đánh giá theo Agent, OS và cấu hình riêng. Không kết luận Fargate không thể có mọi dữ liệu tiến trình, nhưng cũng không giả định có đầy đủ quyền của host. Datadog có hướng dẫn mạng riêng cho ECS Fargate với yêu cầu phiên bản và cấu hình tương ứng. [Cloud Network Monitoring Setup](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/setup/).
+Capabilities such as Live Processes or network monitoring must be evaluated separately by Agent, OS, and configuration. Do not conclude Fargate can never provide process data, nor assume full host privileges exist. Datadog provides dedicated network guidance for ECS Fargate with specific version and configuration requirements. [Cloud Network Monitoring Setup](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/setup/).
 
-Một giới hạn khác: ECS Fargate không thuộc môi trường được hỗ trợ bởi Single Step Instrumentation trong bảng tương thích hiện hành. Điều đó không có nghĩa APM trên Fargate không được hỗ trợ; bạn phải chọn phương án instrumentation phù hợp. [Single Step Instrumentation Compatibility](https://docs.datadoghq.com/tracing/trace_collection/single-step-apm/compatibility/).
+Another boundary: ECS Fargate is not among environments supported by Single Step Instrumentation in current compatibility tables. That does not mean APM on Fargate is unsupported; you must pick a suitable instrumentation method. [Single Step Instrumentation Compatibility](https://docs.datadoghq.com/tracing/trace_collection/single-step-apm/compatibility/).
 
-### 5.5. Nghiệm thu Fargate
+### 5.5. Fargate Acceptance
 
-Một bài thử có thể thực hiện theo trình tự:
+A test run can follow this order:
 
-1. Xác nhận task thực tế đang dùng revision task definition mới.
-2. Xác nhận các container quan sát đã khởi động và không liên tục thoát.
-3. Tìm container metrics của đúng task.
-4. Gửi request có mã nhận diện.
-5. Tìm trace và log của request theo phạm vi đã chọn.
-6. Kiểm tra task mới tạo sau rollout cũng có dữ liệu.
-7. Kiểm tra CPU/memory của các thành phần bổ sung.
+1. Confirm actual running tasks use the new task definition revision.
+2. Confirm observability containers started and are not crash-looping.
+3. Locate container metrics for the exact task.
+4. Send a request with a marker ID.
+5. Locate the request's trace and log within chosen scope.
+6. Confirm newly spawned post-rollout tasks also report data.
+7. Check CPU/memory consumption of added components.
 
-Nếu chỉ kiểm tra task cũ còn chạy, bạn có thể bỏ sót lỗi ở revision vừa triển khai.
+Checking only old still-running tasks can miss errors in the newly deployed revision.
 
-## 6. Azure Functions: chọn phương án theo runtime, OS và plan
+## 6. Azure Functions: Choose Path by Runtime, OS, and Plan
 
-### 6.1. Không đồng nhất Function App với máy ảo
+### 6.1. Do Not Equate a Function App with a Virtual Machine
 
-Function App là nơi quản lý và triển khai các function. Việc bạn có quyền cấu hình Function App không có nghĩa có thể cài một host Agent như trên máy chủ tự quản.
+A Function App is the management and deployment unit for functions. Having permission to configure a Function App does not mean you can install a host Agent like on a self-managed server.
 
-Bắt đầu bằng bản kê:
+Start with an inventory:
 
 ```text
 Subscription:
 Resource group:
 Function App:
-Runtime và phiên bản:
+Runtime and version:
 OS:
 Hosting plan:
-Mô hình worker nếu có:
-Trigger được dùng:
-Phương án instrumentation:
-Phiên bản SDK hoặc thành phần bổ sung:
+Worker model if applicable:
+Trigger used:
+Instrumentation method:
+SDK or add-on component version:
 ```
 
-Trigger là thông tin quan trọng. Một HTTP function, queue-triggered function và timer function có cách tạo hoạt động kiểm chứng khác nhau.
+Trigger type matters. An HTTP function, queue-triggered function, and timer function generate verification activity differently.
 
-### 6.2. Đường cài đặt hiện hành
+### 6.2. Current Installation Paths
 
-Tài liệu Azure Functions của Datadog liệt kê .NET, Node.js, Python, Java; Windows/Linux và các plan Dedicated, Premium, Consumption, Flex Consumption. Cần chọn tổ hợp thực tế được nền tảng và hướng dẫn runtime hỗ trợ, không suy ra mọi tổ hợp đều hợp lệ.
+Datadog's Azure Functions documentation lists .NET, Node.js, Python, Java; Windows/Linux; and Dedicated, Premium, Consumption, and Flex Consumption plans. Pick an actual combination supported by both the platform and runtime guide rather than assuming every combination is valid.
 
-Phương án được khuyến nghị là .NET APM Extension cho .NET Windows trên Dedicated/App Service hoặc Premium; các cấu hình khác theo hướng dẫn Serverless Compatibility Layer cùng SDK. Hướng dẫn còn nêu `DD_AZURE_RESOURCE_GROUP` cho Flex Consumption và không đặt `DD_AGENT_HOST`, `DD_TRACE_AGENT_URL` trong phương án serverless này. [Install Serverless Monitoring for Azure Functions](https://docs.datadoghq.com/serverless/azure_functions/).
+Recommended approaches include the .NET APM Extension for .NET Windows on Dedicated/App Service or Premium; other setups follow Serverless Compatibility Layer plus SDK guidance. Documentation also notes `DD_AZURE_RESOURCE_GROUP` for Flex Consumption and not setting `DD_AGENT_HOST` or `DD_TRACE_AGENT_URL` in this serverless approach. [Install Serverless Monitoring for Azure Functions](https://docs.datadoghq.com/serverless/azure_functions/).
 
-Bảng quyết định của nhóm có thể là:
+A team decision table might look like:
 
-| Cấu hình đã xác nhận | Việc cần làm |
+| Confirmed Configuration | Action Required |
 |---|---|
-| .NET Windows, Dedicated hoặc Premium | Đọc nhánh extension dành cho cấu hình đó |
-| Node.js, Python hoặc Java | Đọc đúng nhánh compatibility layer và SDK |
-| .NET với cấu hình khác | Kiểm tra nhánh cài đặt phù hợp mô hình ứng dụng |
-| Flex Consumption | Xác nhận các tham số riêng cho plan |
-| Runtime/phiên bản chưa được xác nhận | Giữ trạng thái “chưa chứng minh hỗ trợ” cho tính năng đó |
+| .NET Windows, Dedicated or Premium | Follow the extension branch for that configuration |
+| Node.js, Python, or Java | Follow the exact compatibility layer and SDK branch |
+| .NET with other configurations | Check the installation branch matching the app model |
+| Flex Consumption | Verify plan-specific parameters |
+| Unconfirmed runtime/version | Keep status as “support unverified” for that feature |
 
-Không dùng tên plan gần giống nhau để thay thế bằng chứng. Ghi đúng tên và ID môi trường trong hồ sơ triển khai.
+Do not substitute similar-sounding plan names for evidence. Record exact environment names and IDs in the deployment record.
 
-### 6.3. Phân biệt metrics của integration và telemetry ứng dụng
+### 6.3. Separate Integration Metrics from Application Telemetry
 
-Azure Functions integration cung cấp những metrics được liệt kê cho dịch vụ, ví dụ `azure.functions.function_execution_count` và `azure.functions.requests`. Chúng có ý nghĩa khác nhau; không mặc định số HTTP requests phải bằng số lần function thực thi ở mọi loại trigger. [Azure Functions integration](https://docs.datadoghq.com/integrations/azure-functions/).
+The Azure Functions integration provides service-listed metrics such as `azure.functions.function_execution_count` and `azure.functions.requests`. They mean different things; never assume HTTP request count equals function execution count across all trigger types. [Azure Functions Integration](https://docs.datadoghq.com/integrations/azure-functions/).
 
-Bạn cần hai nhóm bằng chứng:
+You need two sets of evidence:
 
-- Dữ liệu nền tảng: tìm đúng Function App và metric có tại nguồn.
-- Dữ liệu ứng dụng: tìm trace của invocation kiểm chứng sau khi instrumentation được triển khai.
+- Platform data: locate the right Function App and confirm metrics exist at the source.
+- Application data: locate a trace for the verification invocation after deploying instrumentation.
 
-Nếu metrics có nhưng traces không có, các giả thuyết có thể là SDK chưa được load, startup chưa đúng, ứng dụng chưa được gọi, egress gặp lỗi hoặc dữ liệu bị tìm sai phạm vi. Chưa nên kết luận cloud integration hỏng.
+If metrics exist while traces do not, hypotheses include the SDK not loading, incorrect startup, uninvoked app, failing egress, or querying the wrong scope. Do not immediately conclude the cloud integration is broken.
 
-### 6.4. Kiểm tra thời điểm khởi tạo
+### 6.4. Check Initialization Timing
 
-Instrumentation thường phải được khởi tạo trước phần ứng dụng mà nó cần theo dõi. Cấu hình startup, worker và package có thể khác theo runtime.
+Instrumentation typically must initialize before the application code it monitors. Startup, worker, and packaging configurations vary by runtime.
 
-Trong biên bản kiểm tra, ghi:
+In the verification record, note:
 
-1. Thành phần instrumentation được đưa vào artifact triển khai bằng cách nào.
-2. Nó được khởi tạo ở đâu trong startup.
-3. Phiên bản đã được chọn.
-4. Các cấu hình site và service được lấy từ đâu.
-5. Function App đã nhận bản triển khai mới chưa.
+1. How the instrumentation component enters the deployment artifact.
+2. Where it initializes during startup.
+3. Which version was selected.
+4. Where site and service settings are loaded from.
+5. Whether the Function App actually received the new deployment.
 
-Không chỉ kiểm tra source code có tên package. Một dependency có trong repository nhưng không có trong artifact thực tế chưa chứng minh instrumentation đang chạy.
+Do not merely check that a package name sits in source code. A dependency in the repository missing from the deployed artifact does not prove instrumentation is running.
 
-Với .NET, cũng không xem mọi function đều dùng cùng mô hình startup. Hướng dẫn cho worker hoặc mô hình thực thi khác cần được đối chiếu trước khi sao chép đoạn khởi tạo.
+With .NET, do not assume every function uses the same startup model either. Documentation for isolated workers or other execution models must be checked before copying initialization snippets.
 
-### 6.5. Logs và invocation bất đồng bộ
+### 6.5. Logs and Asynchronous Invocations
 
-Chọn đường logs phù hợp với môi trường Azure đang sử dụng và kiểm tra riêng. Việc cài một thành phần phục vụ tracing không tự chứng minh mọi nguồn logs của Function App đã được chuyển đến Datadog.
+Pick a log path suited to your Azure environment and verify it separately. Installing a tracing component does not prove all Function App log sources are forwarded to Datadog.
 
-Với queue trigger, bài kiểm tra nên có:
+For a queue trigger, a test should include:
 
-- Một message thử có mã nhận diện không nhạy cảm.
-- Bằng chứng message được nhận bởi function.
-- Log của lần xử lý.
-- Trace hoặc span theo phạm vi được instrumentation hỗ trợ.
-- Kết quả xử lý và thông tin retry nếu có.
+- A test message with a non-sensitive marker ID.
+- Evidence the function received the message.
+- Log of the execution.
+- Trace or span as supported by instrumentation.
+- Processing outcome and retry info, if any.
 
-Nếu một message được xử lý lại, số invocation có thể lớn hơn số message nghiệp vụ duy nhất. Không gọi mọi chênh lệch như vậy là thu thập trùng; cần xem cơ chế retry và ngữ nghĩa đang đếm.
+If a message is reprocessed, invocation count can exceed unique business messages. Do not call every such discrepancy duplicate collection; inspect retry mechanics and what is being counted.
 
-## 7. Cloud Run: phân biệt service, job và function
+## 7. Cloud Run: Distinguish Service, Job, and Function
 
-### 7.1. Chọn đúng loại workload trước
+### 7.1. Select the Exact Workload Type First
 
-Datadog có các hướng dẫn riêng cho Cloud Run containers, jobs và functions. Serverless Monitoring cho Cloud Run Jobs đang ở Preview tại mốc tra cứu; không xem đó là mức hỗ trợ giống mọi Cloud Run service. [Google Cloud Run trong Datadog](https://docs.datadoghq.com/serverless/google_cloud_run/), [Cloud Run Jobs](https://docs.datadoghq.com/serverless/google_cloud_run/jobs/).
+Datadog provides separate guides for Cloud Run containers, jobs, and functions. Serverless Monitoring for Cloud Run Jobs is in Preview as of the reference date; do not treat that as identical support to standard Cloud Run services. [Google Cloud Run in Datadog](https://docs.datadoghq.com/serverless/google_cloud_run/), [Cloud Run Jobs](https://docs.datadoghq.com/serverless/google_cloud_run/jobs/).
 
-Bài thực hành chính ở đây chọn một **Cloud Run service chạy container**. Nếu môi trường của bạn là job hoặc function, dùng đúng nhánh tài liệu và ghi riêng các yêu cầu còn phải kiểm chứng.
+The primary lab here chooses a **container-based Cloud Run service**. If your environment uses jobs or functions, follow the matching documentation branch and record remaining verification items separately.
 
-Sự khác biệt có ý nghĩa vận hành:
+Operational differences matter:
 
-| Workload | Mẫu hoạt động cần kiểm tra |
+| Workload | Activity Pattern to Check |
 |---|---|
-| Service HTTP | Request, response, concurrency và revision nhận traffic |
-| Job | Execution, task, kết quả hoàn tất và retry |
-| Function | Trigger, invocation và dependency của function |
+| HTTP Service | Requests, responses, concurrency, and traffic-receiving revisions |
+| Job | Executions, tasks, completion status, and retries |
+| Function | Triggers, invocations, and function dependencies |
 
-Một job chạy thành công không cần xuất hiện như một service HTTP nhận request đều đặn. Health check hoặc monitor phải dựa trên mẫu hoạt động của workload.
+A healthy job does not need to resemble an HTTP service receiving steady requests. Health checks or monitors must reflect the workload's activity pattern.
 
-### 7.2. Hai phương án instrumentation cho container
+### 7.2. Two Instrumentation Methods for Containers
 
-Cloud Run containers có hai hướng thủ công được mô tả:
+Two manual approaches are documented for Cloud Run containers:
 
-- **In-container:** thành phần Datadog bao quanh tiến trình ứng dụng trong cùng container.
-- **Sidecar:** thành phần Datadog chạy trong container riêng cùng service.
+- **In-container:** the Datadog component wraps the application process inside the same container.
+- **Sidecar:** the Datadog component runs in a separate container within the service.
 
-In-container có đường stdout/stderr trực tiếp; sidecar có thêm yêu cầu cho đường logs và tài nguyên riêng. Chọn theo cấu trúc workload, yêu cầu tách biệt và mức overhead có thể chấp nhận. [Choosing an Instrumentation Method for Containers](https://docs.datadoghq.com/serverless/google_cloud_run/containers/).
+In-container offers a direct stdout/stderr path; sidecar carries additional requirements for logs and dedicated resources. Choose based on workload structure, isolation needs, and acceptable overhead. [Choosing an Instrumentation Method for Containers](https://docs.datadoghq.com/serverless/google_cloud_run/containers/).
 
-Hai phương án không chỉ khác nhau ở vị trí image. Chúng còn ảnh hưởng startup, việc đọc logs, cách cấp tài nguyên và cách kiểm tra khi một thành phần khởi động lỗi.
+The two methods differ beyond image placement. They affect startup, log reading, resource allocation, and how failures are diagnosed when one component fails to start.
 
-Không cài đồng thời cả hai phương án cho cùng ứng dụng chỉ để “chắc chắn có dữ liệu”. Hãy chọn một kiến trúc, kiểm chứng rồi mở rộng khi có lý do cụ thể.
+Never install both methods concurrently on the same application just to “be sure data arrives.” Pick one architecture, verify it, and expand only with explicit justification.
 
-### 7.3. Ví dụ Java với in-container
+### 7.3. Java Example with In-Container
 
-Giả sử image đã có ứng dụng Java tại `/app/app.jar` và Datadog Java agent tại `/app/dd-java-agent.jar`. Một đoạn Dockerfile minh họa cách bao quanh tiến trình là:
+Suppose the image already contains the Java app at `/app/app.jar` and the Datadog Java agent at `/app/dd-java-agent.jar`. A Dockerfile snippet illustrating process wrapping:
 
 ```dockerfile
 COPY --from=datadog/serverless-init:<PINNED_TAG>      /datadog-init /app/datadog-init
@@ -322,79 +322,79 @@ ENTRYPOINT ["/app/datadog-init"]
 CMD ["java", "-jar", "/app/app.jar"]
 ```
 
-Đây là đoạn ghép vào Dockerfile đã hoàn thiện. Cần thay `<PINNED_TAG>`, chuẩn bị artifact và chọn base image, quyền file cùng cấu hình runtime phù hợp.
+This is a fragment to merge into a complete Dockerfile. Replace `<PINNED_TAG>`, supply artifacts, and configure base image, file permissions, and runtime settings appropriately.
 
-Điểm cốt lõi là `serverless-init` chạy ở mức bao quanh lệnh ứng dụng; Java agent vẫn phải được load. Với đường logs in-container, hướng dẫn dùng `DD_LOGS_ENABLED=true` để đọc stdout/stderr. [Java Cloud Run In-Container Instrumentation](https://docs.datadoghq.com/serverless/google_cloud_run/containers/in_container/java/).
+The key is that `serverless-init` wraps the application command; the Java agent still must be loaded. For in-container logs, documentation uses `DD_LOGS_ENABLED=true` to read stdout/stderr. [Java Cloud Run In-Container Instrumentation](https://docs.datadoghq.com/serverless/google_cloud_run/containers/in_container/java/).
 
-Không ghi API key vào Dockerfile hoặc image. Cung cấp credential qua cơ chế runtime/secret phù hợp và xác nhận site đích.
+Never bake API keys into the Dockerfile or image. Supply credentials via appropriate runtime/secret mechanisms and verify the target site.
 
-Nếu ứng dụng đã có entrypoint riêng, xem xét toàn bộ chuỗi lệnh trước khi sửa. Một thay đổi bỏ qua script startup có thể làm ứng dụng không còn nhận đúng tham số hoặc xử lý vòng đời như trước.
+If the application already uses a custom entrypoint, review the full command chain before editing. Skipping a startup script can prevent the app from receiving arguments or handling lifecycle signals properly.
 
-### 7.4. Ví dụ Java với sidecar
+### 7.4. Java Example with Sidecar
 
-Với sidecar, ứng dụng vẫn cần instrumentation. Đường logs trực tiếp dùng volume dùng chung và file mà logging library ghi vào; sidecar đọc đường đó qua `DD_SERVERLESS_LOG_PATH`. Cần thống nhất các giá trị service/env/version và cấu hình theo đúng container. [Java Cloud Run Sidecar Instrumentation](https://docs.datadoghq.com/serverless/google_cloud_run/containers/sidecar/java/).
+With a sidecar, the application still needs instrumentation. Direct log collection uses a shared volume and a file written by the logging library; the sidecar reads that path via `DD_SERVERLESS_LOG_PATH`. Align `service`/`env`/`version` values and configure each container properly. [Java Cloud Run Sidecar Instrumentation](https://docs.datadoghq.com/serverless/google_cloud_run/containers/sidecar/java/).
 
-Sơ đồ:
+Diagram:
 
 ```text
 Cloud Run instance
 ├── application container
 │   ├── Datadog Java agent
-│   ├── xử lý HTTP request
-│   └── ghi log JSON vào /shared-volume/logs/app.log
+│   ├── handles HTTP requests
+│   └── writes JSON logs to /shared-volume/logs/app.log
 └── serverless-init sidecar
-    ├── nhận telemetry theo cấu hình
-    └── đọc log từ volume dùng chung
+    ├── receives telemetry per configuration
+    └── reads logs from shared volume
 ```
 
-Kiểm tra từng phần:
+Verify each piece:
 
-| Điểm | Bằng chứng mong đợi |
+| Checkpoint | Expected Evidence |
 |---|---|
-| Volume | Cả hai container mount đúng volume tại đường đã chọn |
-| Ứng dụng | Logging library thực sự ghi file |
-| Sidecar | Đường đọc khớp file hoặc mẫu file |
-| Startup | Thành phần quan sát đủ sẵn sàng theo cấu hình triển khai |
-| Cổng ứng dụng | Vẫn khớp cấu hình service |
-| Egress | Dữ liệu đến đúng site với credential hợp lệ |
+| Volume | Both containers mount the same volume at chosen paths |
+| Application | Logging library actually writes the file |
+| Sidecar | Read path matches the file or file pattern |
+| Startup | Observability component becomes ready per deployment config |
+| Application port | Still matches service configuration |
+| Egress | Data reaches the right site with valid credentials |
 
-Chỉ mount volume không làm stdout tự trở thành file logs. Một log xuất hiện trong console của ứng dụng chưa chứng minh sidecar đang đọc được nó.
+Mounting a volume alone does not automatically turn stdout into a log file. A log appearing in application console output does not prove the sidecar is reading it.
 
-Cũng không mặc định lỗi chưa được logging library ghi lại sẽ tự có trong file dùng chung. Đường xử lý exception và stderr phải được kiểm tra theo thiết kế logs.
+Do not assume uncaught errors not written by the logging library appear automatically in the shared file either. Exception handling and stderr paths must be checked against the log design.
 
-### 7.5. Revision và phân phối traffic
+### 7.5. Revisions and Traffic Splitting
 
-Khi có revision mới, ghi lại:
+When deploying a new revision, record:
 
-- Revision nào có instrumentation mới.
-- Revision nào đang nhận traffic.
-- Tỷ lệ traffic hoặc điều kiện request được dùng trong phép thử.
-- Phiên bản ứng dụng được gắn trên telemetry.
-- Thời gian rollout và cửa sổ kiểm tra.
+- Which revision includes the new instrumentation.
+- Which revision receives traffic.
+- Traffic split percentage or request conditions used in testing.
+- Application version tagged on telemetry.
+- Rollout timing and verification window.
 
-Nếu request thử vẫn đến revision cũ, kết quả không phản ánh cấu hình mới. Nếu dashboard nhóm cả revision cũ và mới, mức trung bình có thể che đi lỗi chỉ xảy ra trên một revision.
+If test requests still hit an old revision, results do not reflect the new configuration. If dashboards aggregate both old and new revisions, averages can hide errors isolated to one revision.
 
-Không dùng nhãn `version` tùy ý khác nhau giữa ứng dụng và thành phần quan sát. Giá trị version phải liên hệ được với artifact hoặc lần phát hành mà đội vận hành đang đánh giá.
+Do not assign arbitrary differing `version` labels between the application and observability components. Version values must trace back to the artifact or release being evaluated.
 
-## 8. Bảng so sánh để chọn đường quan sát
+## 8. Comparison Table for Choosing an Observation Path
 
-| Nội dung | ECS Fargate | Azure Functions | Cloud Run container service |
+| Item | ECS Fargate | Azure Functions | Cloud Run Container Service |
 |---|---|---|---|
-| Đơn vị triển khai cần kiểm tra | Task definition và task thực tế | Function App và artifact/runtime thực tế | Service và revision thực tế |
-| Điểm bắt đầu với dữ liệu cloud | AWS integration theo phạm vi | Azure integration theo phạm vi | Google Cloud integration theo phạm vi |
-| Một phương án dữ liệu bên trong workload | Agent container cùng task và SDK | Extension hoặc compatibility layer cùng SDK theo cấu hình | In-container hoặc sidecar và instrumentation |
-| Logs cần kiểm chứng | Log driver/router hoặc tuyến cloud đã chọn | Tuyến logs phù hợp môi trường | Tuyến cloud hoặc direct logs theo phương án đã chọn |
-| Rủi ro khi scale/rollout | Task mới thiếu cấu hình quan sát | Artifact hoặc instance mới không load đúng instrumentation | Revision mới hoặc sidecar không khớp cấu hình |
-| Đối tượng giữ để điều tra | Task ARN/container/version | Resource ID/function/version | Service/revision/version |
-| Tính năng bổ sung | Xác nhận riêng theo Agent, OS và phiên bản | Xác nhận riêng theo runtime, OS, plan | Xác nhận riêng theo workload và runtime |
+| Deployment unit to inspect | Task definition and running tasks | Function App and actual artifact/runtime | Service and running revisions |
+| Starting point for cloud data | Scoped AWS integration | Scoped Azure integration | Scoped Google Cloud integration |
+| An in-workload data method | In-task Agent container and SDK | Extension or compatibility layer with SDK per config | In-container or sidecar and instrumentation |
+| Logs to verify | Log driver/router or selected cloud route | Environment-appropriate log route | Cloud route or direct logs per chosen method |
+| Scale/rollout risk | New tasks missing observability config | New artifact/instance failing to load instrumentation | New revision or sidecar config mismatch |
+| Entity kept for investigation | Task ARN/container/version | Resource ID/function/version | Service/revision/version |
+| Additional features | Verify separately by Agent, OS, and version | Verify separately by runtime, OS, plan | Verify separately by workload and runtime |
 
-Bảng là công cụ lựa chọn, không phải bảng cam kết mọi tính năng. Trước triển khai, chuyển từng ô được chọn thành cấu hình cụ thể và bằng chứng hỗ trợ.
+This table is a selection tool, not a blanket guarantee of features. Before deployment, translate each chosen cell into concrete configuration and supporting evidence.
 
-## 9. Thống nhất danh tính nhưng giữ định danh nguồn
+## 9. Standardize Identity While Keeping Source Identifiers
 
-Một ứng dụng có thể được triển khai trên nhiều nền tảng, nhưng mỗi đơn vị triển khai vẫn cần tên dịch vụ có ý nghĩa.
+An application may deploy across multiple platforms, yet each deployment unit still needs meaningful service naming.
 
-Ví dụ:
+Example:
 
 ```text
 DD_ENV=staging
@@ -402,270 +402,270 @@ DD_SERVICE=checkout-api
 DD_VERSION=2026.11.29.1
 ```
 
-Đây là các giá trị minh họa. Thống nhất cách đặt tên giữa ứng dụng, thành phần quan sát và các labels/tags cloud phù hợp.
+These are illustrative values. Keep naming consistent across the application, observability components, and cloud labels/tags where applicable.
 
-Đồng thời giữ định danh nguồn:
+At the same time, preserve source identifiers:
 
-- ECS task ARN và thông tin service/container.
-- Azure resource ID và Function App/function.
-- Google Cloud project, Cloud Run service và revision.
+- ECS task ARN and service/container metadata.
+- Azure resource ID and Function App/function.
+- Google Cloud project, Cloud Run service, and revision.
 
-Không thay toàn bộ định danh nguồn bằng một tag `service:checkout`. Khi cần tìm một lần thực thi lỗi, bạn vẫn phải biết task, function hoặc revision nào liên quan.
+Never replace all source identifiers with a single `service:checkout` tag. When tracking down a failed execution, you still need to know which task, function, or revision was involved.
 
-Một bảng ánh xạ giúp tránh nhầm:
+A mapping table prevents confusion:
 
-| Ý nghĩa | Giá trị chung của tổ chức | Định danh nguồn vẫn giữ |
+| Meaning | Organization-Wide Value | Preserved Source Identifier |
 |---|---|---|
-| Môi trường | staging hoặc production | Account/subscription/project thực |
-| Đơn vị ứng dụng | checkout-api | ECS service, Function App hoặc Cloud Run service |
-| Lần phát hành | 2026.11.29.1 | Task revision, artifact hoặc Cloud Run revision |
-| Chủ sở hữu | payments | Thông tin đội quản lý triển khai |
+| Environment | staging or production | Actual account/subscription/project |
+| Application unit | checkout-api | ECS service, Function App, or Cloud Run service |
+| Release | 2026.11.29.1 | Task revision, artifact, or Cloud Run revision |
+| Owner | payments | Deployment-owning team details |
 
-Đừng suy luận việc tag đã có trên metric cloud sẽ tự làm span và log có cùng giá trị. Kiểm tra từng tín hiệu sau rollout.
+Do not infer that tags present on cloud metrics automatically appear on spans and logs with identical values. Verify each signal post-rollout.
 
-## 10. Kiểm chứng bằng một luồng hoạt động biết trước
+## 10. Verify Using a Known Operational Flow
 
-### 10.1. Chuẩn bị phép thử
+### 10.1. Prepare the Test
 
-Chọn môi trường thực hành và một endpoint hoặc trigger không tạo tác động nghiệp vụ ngoài dự kiến.
+Select a lab environment and an endpoint or trigger causing no unintended business side effects.
 
-Ghi:
+Record:
 
 ```text
-Mã phép thử:
-Nền tảng:
-Tài nguyên:
-Phiên bản triển khai:
-Thời gian bắt đầu:
-Loại trigger:
-Kết quả mong đợi:
-Cloud metric được chọn:
-Log kiểm chứng:
-Trace hoặc span mong đợi:
+Test ID:
+Platform:
+Resource:
+Deployed version:
+Start time:
+Trigger type:
+Expected outcome:
+Selected cloud metric:
+Verification log:
+Expected trace or span:
 ```
 
-Một mã như `serverlessprobe20261129a` có thể xuất hiện trong log của request thử. Không dùng credential hay nội dung người dùng làm mã kiểm chứng.
+An identifier such as `serverlessprobe20261129a` can appear in the test request's logs. Never use credentials or user data as a test marker.
 
-### 10.2. Kiểm tra từng đường riêng
+### 10.2. Check Each Path Separately
 
-| Đường | Câu hỏi nghiệm thu |
+| Path | Acceptance Question |
 |---|---|
-| Cloud metrics | Có điểm dữ liệu của đúng tài nguyên trong cửa sổ phù hợp không? |
-| Container/enhanced metrics | Có loại dữ liệu được chọn từ thành phần đã triển khai không? |
-| Traces | Có trace của hoạt động thử với service/env/version đúng không? |
-| Logs | Có log kiểm chứng từ đúng nguồn và lần triển khai không? |
-| Liên kết | Có thể đi từ log hoặc trace về cùng hoạt động và tài nguyên không? |
-| Sức khỏe thành phần quan sát | Agent/extension/sidecar có lỗi hoặc thiếu tài nguyên không? |
+| Cloud metrics | Are data points for the exact resource present in the matching window? |
+| Container/enhanced metrics | Is the selected data type arriving from deployed components? |
+| Traces | Is there a trace for the test run with right `service`/`env`/`version`? |
+| Logs | Is the verification log present from the exact source and deployment? |
+| Correlation | Can you pivot from log or trace to the same run and resource? |
+| Component health | Are Agent/extension/sidecar reporting errors or resource exhaustion? |
 
-Cloud metrics có độ trễ và chu kỳ công bố riêng. Không yêu cầu mọi đường xuất hiện đồng thời hoặc có cùng số điểm.
+Cloud metrics have their own latency and publishing cadence. Do not expect every path to appear simultaneously or with identical point counts.
 
-### 10.3. Không chỉ thử một request ấm
+### 10.3. Do Not Test Only One Warm Request
 
-Một request sau khi instance đã ổn định chỉ kiểm tra được một phần hành vi. Trong phạm vi môi trường cho phép, cân nhắc các kịch bản:
+A single request after an instance settles tests only part of the behavior. Within what your environment permits, consider scenarios:
 
-- Hoạt động đầu tiên sau triển khai.
-- Hoạt động khi instance đã ổn định.
-- Tạo thêm task hoặc instance.
-- Chuyển traffic sang phiên bản mới.
-- Một hoạt động lỗi đã được kiểm soát.
-- Tác vụ bất đồng bộ có retry.
-- Workload ít hoạt động hoặc có khoảng không có request.
+- First operation after deployment.
+- Operation after instance stabilization.
+- Spawning an additional task or instance.
+- Shifting traffic to a new revision.
+- One controlled error operation.
+- Async task with retries.
+- Low-activity workload or idle gap.
 
-Không bắt buộc gây scale về zero hoặc phá workload production để tạo mẫu. Chọn cách thử phù hợp với môi trường và ghi rõ kịch bản nào chưa kiểm chứng.
+You do not need to force scale-to-zero or disrupt production workloads to generate samples. Pick tests appropriate for the environment and clearly document unverified scenarios.
 
-### 10.4. Phân biệt số đo của các lớp
+### 10.4. Distinguish Measurements Across Layers
 
-Thời gian phản hồi mà người gọi thấy có thể bao gồm các phần ngoài thời gian handler hoặc span ứng dụng. Các nguồn cũng có thể tổng hợp khác nhau.
+Caller-observed response time can include segments outside the handler or application spans. Sources can also aggregate differently.
 
-Nếu số latency không khớp, kiểm tra:
+If latency numbers disagree, check:
 
-1. Cùng request hoặc cùng tập request chưa?
-2. Cùng cửa sổ thời gian và timezone chưa?
-3. Cùng đơn vị và loại thống kê chưa?
-4. Metric của nền tảng đang đo đoạn nào?
-5. Trace có những span nào và còn phần chưa được instrument không?
-6. Có sampling hoặc bộ lọc làm thay đổi tập dữ liệu không?
+1. Are you comparing the exact same request or request set?
+2. Same time window and time zone?
+3. Same unit and statistic type?
+4. Which segment does the platform metric measure?
+5. Which spans does the trace contain, and are uninstrumented gaps present?
+6. Did sampling or filters alter the dataset?
 
-Không lấy chênh lệch giữa hai biểu đồ làm bằng chứng instrumentation sai trước khi hiểu ý nghĩa của chúng.
+Never take a discrepancy between two charts as proof instrumentation is broken before understanding what each measures.
 
-## 11. Điều tra cold start, concurrency và tài nguyên
+## 11. Investigating Cold Starts, Concurrency, and Resources
 
-### 11.1. Cold start là một giả thuyết cần bằng chứng
+### 11.1. Cold Start Is a Hypothesis Needing Evidence
 
-Khi request đầu tiên chậm, có nhiều khả năng:
+When the first request is slow, several possibilities exist:
 
-- Khởi tạo runtime hoặc ứng dụng.
-- Load dependency.
-- Thiết lập kết nối đầu tiên.
-- Thành phần quan sát chưa sẵn sàng.
-- Dependency bên ngoài chậm.
-- Request đến một phiên bản hoặc instance khác.
+- Runtime or application initialization.
+- Loading dependencies.
+- Establishing initial connections.
+- Observability component not yet ready.
+- External dependency slowness.
+- Request landed on a different version or instance.
 
-So sánh request đầu tiên và request sau đó trên cùng phạm vi có thể giúp đặt giả thuyết. Tuy nhiên, không gọi mọi request đầu tiên chậm là cold start nếu chưa có tín hiệu hoặc bằng chứng phù hợp.
+Comparing the first request against subsequent requests in the same scope can frame a hypothesis. However, do not label every slow initial request a cold start without supporting signals or evidence.
 
-Nếu nền tảng hoặc phương án được chọn cung cấp dữ liệu khởi tạo, hãy dùng đúng metric/span được tài liệu mô tả. Không tự đặt một tên metric rồi giả định Datadog luôn có nó.
+If your chosen platform or method provides initialization data, use the exact metrics/spans described in docs. Never invent a metric name assuming Datadog always emits it.
 
-### 11.2. Concurrency thay đổi cách đọc CPU và latency
+### 11.2. Concurrency Changes How CPU and Latency Are Read
 
-Một instance có thể xử lý nhiều hoạt động, tùy nền tảng và cấu hình. CPU tăng cùng latency không tự chứng minh cần tăng CPU; có thể do concurrency, queue nội bộ hoặc dependency.
+An instance may handle multiple concurrent operations depending on platform and configuration. Rising CPU paired with rising latency does not automatically mean more CPU is needed; it could stem from concurrency, internal queuing, or dependencies.
 
-Trong bài thử, ghi thêm:
+In the lab, also record:
 
-| Thông tin | Mục đích |
+| Information | Purpose |
 |---|---|
-| Lưu lượng hoặc số tác vụ | Biết tải thực tế |
-| Concurrency hoặc cấu hình tương ứng | Hiểu mức hoạt động đồng thời |
-| Số task/instance | Phân biệt thiếu năng lực với scale đang diễn ra |
-| Lỗi và retry | Phát hiện tải phát sinh do xử lý lại |
-| CPU/memory của thành phần quan sát | Phân biệt overhead với tài nguyên ứng dụng |
+| Traffic or task count | Know actual load |
+| Concurrency or equivalent setting | Understand parallel execution level |
+| Task/instance count | Distinguish insufficient capacity from active scaling |
+| Errors and retries | Spot added load from reprocessing |
+| Observability CPU/memory | Separate overhead from application resources |
 
-Không cộng lặp một giới hạn task trên mọi container rồi coi đó là tổng năng lực hệ thống.
+Do not multiply one task limit by every container to represent total system capacity.
 
-### 11.3. Thời gian sống ngắn ảnh hưởng việc gửi telemetry
+### 11.3. Short Lifetimes Affect Telemetry Delivery
 
-Workload có thể kết thúc hoặc bị thay thế trước khi bạn xem trang điều tra. Vì vậy, cần kiểm tra việc gửi dữ liệu trong những lần thực thi ngắn và khi dừng theo vòng đời bình thường.
+Workloads can terminate or be replaced before you open the investigation view. Thus, verify telemetry delivery during short runs and normal lifecycle shutdowns.
 
-Không giả định buffer sẽ luôn kịp flush khi tiến trình bị kết thúc đột ngột. Chọn thành phần hỗ trợ đúng môi trường và kiểm chứng trong những kịch bản mà workload thực tế gặp.
+Do not assume buffers always flush in time when processes are abruptly killed. Choose components supported for the environment and test scenarios the actual workload encounters.
 
-Một vòng lặp chạy nền tự viết để gửi telemetry cũng cần phù hợp với mô hình cấp CPU và vòng đời của nền tảng. Đừng suy ra “process chưa thoát” có nghĩa mọi tác vụ nền luôn được chạy như trên máy ảo.
+A custom background loop sending telemetry must also fit the platform's CPU allocation and lifecycle model. Never assume “process has not exited” means background tasks run just like on a VM.
 
-## 12. Kiểm soát overhead và chi phí
+## 12. Control Overhead and Cost
 
-Mỗi thành phần bổ sung có thể dùng CPU, memory, network hoặc làm tăng thời gian khởi tạo. Chi phí không chỉ nằm ở Datadog mà còn ở tài nguyên cloud chạy Agent, sidecar, logs pipeline và lượng dữ liệu được tạo.
+Every added component consumes CPU, memory, network, or startup time. Cost resides not only in Datadog, but also in cloud compute running Agents/sidecars, log pipelines, and generated data volumes.
 
-So sánh trước và sau trên tải tương đương:
+Compare before and after under equivalent load:
 
-| Nhóm | Điều cần đo |
+| Group | What to Measure |
 |---|---|
-| Ứng dụng | Latency, lỗi, throughput và tài nguyên |
-| Khởi tạo | Thời gian sẵn sàng và request đầu tiên |
-| Quan sát | Lỗi gửi, mất dữ liệu, lượng logs/traces |
-| Scale | Số task/instance và hành vi khi có thành phần bổ sung |
-| Chi phí | Sử dụng cloud và Datadog theo dữ liệu thực tế |
+| Application | Latency, errors, throughput, and resources |
+| Initialization | Readiness time and first-request timing |
+| Observability | Send errors, dropped data, log/trace volumes |
+| Scaling | Task/instance counts and behavior with added components |
+| Cost | Cloud and Datadog usage based on real data |
 
-Không cấp sidecar một giá trị CPU/memory từ ví dụ rồi coi đó là cấu hình tối ưu cho mọi workload. Giá trị quá thấp có thể tạo thiếu dữ liệu hoặc ảnh hưởng vận hành; giá trị quá cao tạo phần tài nguyên không cần thiết.
+Do not copy a sidecar CPU/memory limit from an example and assume it is optimal for every workload. Too low risks missing data or runtime instability; too high wastes resources.
 
-Tương tự, đừng bật debug logs lâu dài trên mọi task hoặc instance chỉ để kiểm tra một lỗi startup. Gắn thời gian thử, phạm vi và điều kiện trở về cấu hình vận hành thông thường.
+Similarly, avoid leaving debug logs enabled indefinitely across all tasks or instances just to inspect one startup bug. Set test duration, scope, and revert criteria back to normal operating config.
 
-Đối với tracing, thống nhất một phương án instrumentation chính trong mỗi tiến trình. Nếu ứng dụng đã có SDK khác, đánh giá cách chuyển đổi hoặc tích hợp được hỗ trợ trước khi thêm một SDK thứ hai.
+For tracing, standardize on one primary instrumentation method per process. If an app already has another SDK, assess migration or supported integration before adding a second SDK.
 
-## 13. Chẩn đoán khi dữ liệu không xuất hiện
+## 13. Diagnosing When Data Does Not Appear
 
-| Hiện tượng | Kiểm tra đầu tiên |
+| Symptom | First Check |
 |---|---|
-| Có cloud metrics nhưng không có traces | Instrumentation có trong artifact và đã load chưa? |
-| Có traces nhưng không có logs | Đường logs, log driver, file hoặc forwarder có hoạt động không? |
-| Chỉ task cũ có dữ liệu | Revision task definition mới có thành phần quan sát không? |
-| Function App chạy nhưng không có span | Phương án có đúng runtime/OS/plan và startup thực tế không? |
-| Cloud Run sidecar có logs riêng nhưng thiếu logs ứng dụng | Ứng dụng có ghi đúng file trên volume dùng chung không? |
-| Có dữ liệu của revision khác | Traffic thử đang đến revision nào? |
-| Service bị tách thành nhiều tên | Giá trị service/env/version có nhất quán không? |
-| Dữ liệu mất khi workload rất ngắn | Kiểm tra vòng đời, startup, gửi dữ liệu và lỗi kết thúc |
-| Tài nguyên tăng sau thêm Agent/sidecar | Phân biệt giới hạn và sử dụng của ứng dụng với thành phần bổ sung |
-| Cùng request có dữ liệu lặp | Kiểm tra nhiều SDK, nhiều đường logs hoặc gửi lại |
+| Cloud metrics exist, no traces | Is instrumentation in the artifact and loaded? |
+| Traces exist, no logs | Are the log path, driver, file, or forwarder working? |
+| Only old tasks have data | Does the new task definition revision include observability components? |
+| Function App runs, no spans | Does method match actual runtime/OS/plan and startup? |
+| Cloud Run sidecar has own logs, missing app logs | Is the app writing to the exact file on the shared volume? |
+| Data belongs to another revision | Which revision is receiving test traffic? |
+| Service split across multiple names | Are `service`/`env`/`version` values consistent? |
+| Data lost on very short workloads | Check lifecycle, startup, delivery, and termination errors |
+| Resource usage jumped after Agent/sidecar | Separate app limits/usage from added components |
+| Same request shows duplicate data | Check multiple SDKs, multiple log paths, or redelivery |
 
-Thứ tự xử lý nên là:
+Troubleshooting order should be:
 
-1. Xác định đúng workload và lần triển khai đang chạy.
-2. Kiểm tra bằng chứng hỗ trợ của cấu hình.
-3. Kiểm tra thành phần được cài và trạng thái startup.
-4. Xác nhận đã có hoạt động nguồn.
-5. Kiểm tra đường dữ liệu và site đích.
-6. Kiểm tra bộ lọc truy vấn, thời gian và tag.
-7. Đối chiếu với một mẫu kiểm chứng cụ thể.
+1. Identify the exact running workload and deployment.
+2. Check support evidence for the configuration.
+3. Check installed components and startup status.
+4. Confirm source activity occurred.
+5. Check data paths and target site.
+6. Check query filters, time range, and tags.
+7. Cross-check against a concrete verification sample.
 
-Đừng mở thêm một phương án thu khác ngay khi đường đầu chưa được chẩn đoán. Điều đó có thể tạo dữ liệu trùng mà vẫn không làm rõ nguyên nhân.
+Do not spin up an alternative collection method before diagnosing the first path. Doing so risks duplicate data without revealing the root cause.
 
-## 14. Tình huống tổng hợp: cùng một ứng dụng, ba cách triển khai
+## 14. End-to-End Scenario: One Application, Three Deployment Models
 
-Giả sử đội payments có ba thành phần:
+Suppose the payments team operates three components:
 
-- API chạy trên ECS Fargate.
-- Function Azure xử lý thông báo.
-- Cloud Run service tạo báo cáo theo request.
+- An API running on ECS Fargate.
+- An Azure Function processing notifications.
+- A Cloud Run service generating on-demand reports.
 
-Nhóm muốn phát hiện lỗi và điều tra các tương tác giữa chúng.
+The team wants to detect errors and investigate interactions across them.
 
-### 14.1. Chọn phạm vi quan sát
+### 14.1. Select Observability Scope
 
-| Thành phần | Quyết định ban đầu |
+| Component | Initial Decision |
 |---|---|
-| API Fargate | Agent cùng task, SDK ứng dụng và một đường logs được chọn |
-| Azure Function | Xác nhận runtime/OS/plan rồi chọn extension hoặc compatibility layer |
-| Cloud Run service | Chọn in-container hoặc sidecar; kiểm tra revision nhận traffic |
-| Cả ba | Cloud integration, service/env/version và định danh nguồn phù hợp |
+| Fargate API | In-task Agent, application SDK, and one chosen log path |
+| Azure Function | Confirm runtime/OS/plan, then choose extension or compatibility layer |
+| Cloud Run service | Choose in-container or sidecar; check traffic-receiving revision |
+| All three | Cloud integrations, consistent `service`/`env`/`version`, and preserved source IDs |
 
-Không dùng chung một task definition, một extension hay một Dockerfile như thể ba nền tảng có cùng mô hình.
+Do not share one task definition, extension, or Dockerfile as if all three platforms used the same model.
 
-### 14.2. Thực hiện một luồng kiểm chứng
+### 14.2. Execute One Verification Flow
 
-Nhóm gửi một request thử và kiểm tra dữ liệu tại từng thành phần:
+The team sends a test request and checks data at each component:
 
-1. Request vào API có trace và log.
-2. Hoạt động được gửi sang bước bất đồng bộ có thông tin nhận diện phù hợp.
-3. Azure Function có bằng chứng xử lý cùng hoạt động.
-4. Request đến Cloud Run được xác định đúng revision.
-5. Các dependency span được xem theo phạm vi đã instrument.
+1. Request entering the API has a trace and log.
+2. Work handed off asynchronously carries appropriate correlation identifiers.
+3. The Azure Function shows evidence of processing the same operation.
+4. The Cloud Run request identifies the exact revision.
+5. Dependency spans are inspected within instrumented scope.
 
-Nếu trace bị đứt ở bước bất đồng bộ, cần kiểm tra propagation, trigger và hỗ trợ thư viện. Việc ba service cùng xuất hiện trong Datadog chưa chứng minh chúng đã nối thành một trace.
+If the trace breaks at the async boundary, check propagation, triggers, and library support. Seeing all three services listed in Datadog does not prove they connect into one trace.
 
-### 14.3. Tìm nguyên nhân sau một rollout
+### 14.3. Find Root Cause After a Rollout
 
-Sau khi rollout Cloud Run, latency tăng nhưng API Fargate không tăng CPU.
+After a Cloud Run rollout, latency rises while the Fargate API shows no CPU increase.
 
-Nhóm kiểm tra revision và phát hiện chỉ một revision mới có lỗi dependency. Logs của revision đó giúp xác định cấu hình sai; traces thể hiện phần thời gian dành cho dependency.
+The team inspects revisions and finds only the new revision has dependency failures. Logs from that revision pinpoint a misconfiguration; traces show time spent waiting on the dependency.
 
-Kết luận được xây dựng từ định danh phiên bản và bằng chứng ứng dụng, không chỉ từ một biểu đồ tổng hợp cho cả ba nền tảng.
+The conclusion rests on revision identifiers and application evidence, rather than one aggregated chart spanning all three platforms.
 
-## 15. Bài thực hành và tiêu chí hoàn thành
+## 15. Lab Exercise and Completion Criteria
 
-### Nhiệm vụ
+### Task
 
-Chọn một nền tảng và hoàn thành hồ sơ sau:
+Choose one platform and complete this profile:
 
 ```text
-Nền tảng và loại workload:
-Định danh tài nguyên:
-Runtime/OS/plan hoặc execution configuration:
+Platform and workload type:
+Resource identifier:
+Runtime/OS/plan or execution configuration:
 Datadog site:
-Phương án instrumentation:
-Phiên bản Agent/SDK/image/extension:
-Đường metrics:
-Đường logs:
-Đường traces:
+Instrumentation method:
+Agent/SDK/image/extension versions:
+Metrics path:
+Logs path:
+Traces path:
 Service/env/version:
-Tính năng đang Preview hoặc chưa xác nhận:
-Kịch bản kiểm chứng:
-Kết quả và giới hạn:
-Chủ sở hữu:
+Features in Preview or unconfirmed:
+Verification scenario:
+Results and limitations:
+Owner:
 ```
 
-Thực hiện:
+Execute:
 
-1. Xác định một câu hỏi vận hành.
-2. Đối chiếu hỗ trợ theo cấu hình thực tế.
-3. Chọn một phương án instrumentation chính.
-4. Chuẩn bị credential, egress và tài nguyên phù hợp.
-5. Triển khai trong phạm vi thực hành được phép.
-6. Kiểm tra workload thực tế đã nhận cấu hình mới.
-7. Tạo một hoạt động có mã nhận diện.
-8. Đối chiếu metrics, logs và traces theo từng đường.
-9. Kiểm tra một kịch bản rollout hoặc scale phù hợp.
-10. Ghi overhead, tín hiệu chưa có và bước tiếp theo.
+1. Define an operational question.
+2. Check support against your actual configuration.
+3. Choose one primary instrumentation method.
+4. Prepare credentials, egress, and adequate resources.
+5. Deploy within authorized lab scope.
+6. Confirm the actual running workload received the new config.
+7. Generate an operation with a marker ID.
+8. Verify metrics, logs, and traces across their respective paths.
+9. Test an appropriate rollout or scaling scenario.
+10. Document overhead, missing signals, and next steps.
 
-Nếu chưa có môi trường, hoàn thành hồ sơ thiết kế và đánh dấu các kết quả “chưa kiểm chứng”. Không ghi “đã hỗ trợ trong hệ thống” chỉ vì đã tìm thấy tên nền tảng trong tài liệu.
+If you lack an environment, complete the design profile and mark outcomes “unverified.” Never mark “supported in system” just from spotting the platform name in docs.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-Bài thực hành đạt yêu cầu khi:
+The lab meets requirements when:
 
-- Loại workload, runtime và cấu hình hosting được ghi rõ.
-- Phương án cài đặt có tài liệu hỗ trợ đúng phạm vi.
-- Có bằng chứng cấu hình đã vào task, Function App hoặc revision thực tế.
-- Từng tín hiệu được kiểm chứng độc lập.
-- Có thể gắn dữ liệu với đúng phiên bản và đơn vị thực thi.
-- Không nhầm cloud metrics với instrumentation ứng dụng.
-- Đã xem xét rollout, vòng đời ngắn và tài nguyên của thành phần quan sát.
-- Giới hạn, Preview và phần chưa kiểm chứng được ghi trung thực.
+- Workload type, runtime, and hosting configuration are clearly documented.
+- Chosen installation method has supporting docs for that exact scope.
+- Evidence confirms configuration reached the running task, Function App, or revision.
+- Each signal is verified independently.
+- Data ties back to the exact version and execution unit.
+- Cloud metrics are not confused with application instrumentation.
+- Rollout behavior, short lifetimes, and observability resource usage are accounted for.
+- Limitations, Preview status, and unverified items are recorded honestly.
 
-Kết quả là một thiết kế quan sát có thể vận hành trên nền tảng đã chọn: dữ liệu đủ để điều tra, nguồn rõ ràng và mức hỗ trợ được xác nhận theo cấu hình thực tế.
+The result is an operable observability design for the chosen platform: enough data to investigate, clear provenance, and support verified against real configuration.

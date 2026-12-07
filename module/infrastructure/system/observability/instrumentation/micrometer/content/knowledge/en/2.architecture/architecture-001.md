@@ -1,78 +1,78 @@
-# Luồng dữ liệu từ thao tác ứng dụng đến meter, registry và hệ thống nhận
+# Data Flow from Application Operations to Meters, Registries, and Receiving Systems
 
-Micrometer tạo một lớp thống nhất giữa mã ứng dụng và các hệ thống giám sát. Khi một thao tác nghiệp vụ xảy ra, mã instrumentation ghi nhận số lần, thời gian hoặc giá trị đo vào một meter. **MeterRegistry** quản lý các meter đó, sau đó cung cấp dữ liệu theo cách mà registry tương ứng hỗ trợ: cho backend chủ động scrape hoặc gửi dữ liệu theo chu kỳ. Backend nhận các mẫu đo, lưu thành chuỗi thời gian để truy vấn, dựng dashboard và thiết lập cảnh báo.
+Micrometer creates a unified layer between application code and monitoring systems. When a business operation occurs, instrumentation code records the count, duration, or measured value into a meter. **MeterRegistry** manages those meters and then provides the data in the way supported by the corresponding registry: either allowing the backend to actively scrape it or pushing the data periodically. The backend receives the measurement samples and stores them as time series for querying, building dashboards, and setting up alerts.
 
-Điểm cần nắm là ứng dụng thường chỉ cập nhật meter trong bộ nhớ. Mỗi lần xử lý request không cần tự tạo một kết nối mạng đến hệ thống giám sát. Việc thu thập, định dạng và chuyển dữ liệu được thực hiện bởi registry cùng cơ chế export hoặc scrape của nó.
+The key point to understand is that the application typically only updates meters in memory. Each request does not need to open its own network connection to the monitoring system. Collecting, formatting, and transmitting the data are handled by the registry along with its export or scrape mechanism.
 
-## 1. Bức tranh kiến trúc
+## 1. Architectural Overview
 
 ~~~mermaid
 flowchart LR
-    A["Thao tác nghiệp vụ"] --> B["Mã instrumentation"]
+    A["Business Operation"] --> B["Instrumentation Code"]
     B --> C["Meter API<br/>Counter, Timer, Gauge..."]
     C --> D["MeterRegistry"]
-    D --> E["Meter được đăng ký và quản lý"]
-    E --> F["Thu thập số đo"]
-    F --> G["Registry và cơ chế export"]
-    G --> H["Backend giám sát"]
+    D --> E["Registered and Managed Meter"]
+    E --> F["Measurement Collection"]
+    F --> G["Registry and Export Mechanism"]
+    G --> H["Monitoring Backend"]
     H --> I["Query, dashboard, alert"]
 ~~~
 
-Luồng này có thể chia thành ba vùng:
+This flow can be divided into three zones:
 
-- **Trong ứng dụng:** thao tác nghiệp vụ gọi API của Micrometer để cập nhật meter.
-- **Trong registry:** meter được đăng ký, quản lý và cung cấp số đo. Registry áp dụng cấu hình phù hợp với hệ thống nhận.
-- **Ở hệ thống giám sát:** backend tiếp nhận dữ liệu, lưu trữ và cung cấp khả năng truy vấn, trực quan hóa hoặc cảnh báo.
+- **Inside the application:** business operations call the Micrometer API to update meters.
+- **Inside the registry:** meters are registered, managed, and provide measurements. The registry applies configuration appropriate for the receiving system.
+- **In the monitoring system:** the backend ingests the data, stores it, and provides querying, visualization, or alerting capabilities.
 
-Một meter được đăng ký trong registry và được mã ứng dụng giữ lại hoặc tra cứu để ghi nhận các lần đo tiếp theo. Registry không phải là một hàng đợi chứa từng sự kiện nghiệp vụ. Counter, timer và distribution summary thường duy trì các thống kê tổng hợp; gauge cung cấp giá trị được đọc tại thời điểm thu thập.
+A meter is registered in the registry and either retained or looked up by application code to record subsequent measurements. The registry is not a queue holding individual business events. Counters, timers, and distribution summaries typically maintain aggregated statistics; gauges provide a value read at collection time.
 
-## 2. Các thành phần trong luồng dữ liệu
+## 2. Components in the Data Flow
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| Thao tác ứng dụng | Tạo ra sự kiện hoặc trạng thái cần quan sát | Tạo đơn hàng, xử lý HTTP request, số tác vụ đang chạy |
-| Instrumentation | Chọn meter và thời điểm ghi nhận | Tăng counter sau khi tạo đơn thành công, đo thời gian xử lý |
-| **Meter** | Đại diện cho một phép đo và cung cấp API ghi nhận hoặc đọc số đo | Counter, Timer, Gauge, DistributionSummary |
-| **Meter.Id** | Mô tả danh tính và metadata của meter | Tên, tags, loại meter, đơn vị cơ sở, mô tả |
-| **MeterRegistry** | Đăng ký, tra cứu và quản lý meter; kết nối API chung với cơ chế thu thập của backend | SimpleMeterRegistry, PrometheusMeterRegistry, CompositeMeterRegistry |
-| Export hoặc scrape | Đưa số đo ra khỏi vùng instrumentation của ứng dụng | Endpoint cho Prometheus scrape hoặc tiến trình push theo chu kỳ |
-| Backend | Lưu dữ liệu và xử lý truy vấn vận hành | Prometheus, Datadog hoặc một hệ thống nhận metrics tương thích |
+| Application operation | Produces the event or state to observe | Creating an order, handling an HTTP request, number of running tasks |
+| Instrumentation | Chooses the meter and when to record | Incrementing a counter after successfully creating an order, measuring processing duration |
+| **Meter** | Represents a measurement and provides an API to record or read values | Counter, Timer, Gauge, DistributionSummary |
+| **Meter.Id** | Describes the identity and metadata of a meter | Name, tags, meter type, base unit, description |
+| **MeterRegistry** | Registers, looks up, and manages meters; connects the common API with the backend's collection mechanism | SimpleMeterRegistry, PrometheusMeterRegistry, CompositeMeterRegistry |
+| Export or scrape | Moves measurements out of the application's instrumentation zone | An endpoint for Prometheus to scrape or a periodic push process |
+| Backend | Stores data and handles operational queries | Prometheus, Datadog, or a compatible metrics receiving system |
 
-### Meter và MeterRegistry khác nhau thế nào?
+### How do Meter and MeterRegistry differ?
 
-**Meter** là đối tượng biểu diễn phép đo. Ví dụ, một Timer ghi nhận số lần thực hiện và thời gian thực hiện; một Counter ghi nhận tổng số lần một sự kiện xảy ra.
+**Meter** is the object representing a measurement. For example, a Timer records execution count and execution duration; a Counter records the total number of times an event occurs.
 
-**MeterRegistry** là nơi đăng ký và quản lý các meter. Khi gọi registry.counter(...) hoặc Timer.builder(...).register(registry), ứng dụng yêu cầu registry tìm meter phù hợp hoặc đăng ký meter mới. Những lần tra cứu sau với cùng tên và cùng tập tags sẽ dùng lại meter đã đăng ký. Vì vậy, nên dùng chung registry của ứng dụng và tránh tạo registry mới trong từng request.
+**MeterRegistry** is where meters are registered and managed. When calling `registry.counter(...)` or `Timer.builder(...).register(registry)`, the application asks the registry to find a matching meter or register a new one. Subsequent lookups with the same name and the same set of tags reuse the already registered meter. Therefore, you should share the application's registry and avoid creating a new registry per request.
 
-**Meter.Id** mang metadata để mô tả meter. Tên và tập tags là phần đặc biệt quan trọng vì chúng xác định chiều dữ liệu mà backend có thể phân tích. Đơn vị và mô tả giúp người đọc hiểu ý nghĩa số đo; registry có thể chuyển tên hoặc đơn vị sang quy ước riêng của backend.
+**Meter.Id** carries metadata describing the meter. The name and tag set are especially important because they define the data dimensions that the backend can analyze. The unit and description help readers understand the meaning of the measurement; the registry may translate names or units to the backend's own conventions.
 
-## 3. Luồng xử lý từ lúc ứng dụng ghi nhận đến lúc backend nhận dữ liệu
+## 3. Processing Flow from Application Recording to Backend Ingestion
 
-### Bước 1: Khởi tạo registry
+### Step 1: Initialize the registry
 
-Trong ứng dụng Spring Boot, dependency của registry thường quyết định loại registry được tự động cấu hình. Ví dụ, ứng dụng có thể dùng registry dành cho Prometheus hoặc một registry hỗ trợ hệ thống giám sát khác. Ứng dụng nhận MeterRegistry thông qua dependency injection và dùng cùng bean đó ở các thành phần cần instrumentation.
+In a Spring Boot application, the registry dependency usually determines which registry type is auto-configured. For example, the application might use a registry for Prometheus or a registry supporting another monitoring system. The application receives `MeterRegistry` via dependency injection and uses that same bean across components requiring instrumentation.
 
-Ở giai đoạn khởi tạo, ứng dụng cũng có thể:
+During initialization, the application can also:
 
-- Thêm tags chung như tên service và môi trường chạy.
-- Cấu hình MeterFilter để đổi tên, loại bỏ meter hoặc giới hạn tag values.
-- Đăng ký các MeterBinder để thu thập metrics có sẵn của JVM, hệ điều hành hoặc thư viện.
-- Đăng ký các meter nghiệp vụ cần dùng trong suốt vòng đời ứng dụng.
+- Add common tags such as service name and runtime environment.
+- Configure `MeterFilter` to rename, drop meters, or limit tag values.
+- Register `MeterBinder` instances to collect built-in metrics from the JVM, operating system, or libraries.
+- Register business meters needed throughout the application's lifecycle.
 
-### Bước 2: Đăng ký meter
+### Step 2: Register meters
 
-Instrumentation chọn meter phù hợp với loại dữ liệu:
+Instrumentation selects the meter suited to the data type:
 
-- Dùng Counter cho số sự kiện tích lũy.
-- Dùng Timer cho thời gian thực hiện và số lần thực hiện.
-- Dùng Gauge để quan sát một giá trị trạng thái tại thời điểm thu thập.
-- Dùng DistributionSummary cho phân phối của một đại lượng không nhất thiết là thời gian, chẳng hạn kích thước payload.
+- Use `Counter` for cumulative event counts.
+- Use `Timer` for execution duration and execution count.
+- Use `Gauge` to observe a state value at collection time.
+- Use `DistributionSummary` for the distribution of a quantity that is not necessarily time, such as payload size.
 
-Meter có thể được đăng ký khi khởi tạo service hoặc khi ứng dụng cần đến nó lần đầu. Với các meter có tags, mỗi tổ hợp tên và tags khác nhau có thể tạo ra một chuỗi thời gian riêng ở backend. Vì thế, giá trị tag phải được kiểm soát ngay từ thiết kế instrumentation.
+A meter can be registered when the service starts or when the application first needs it. For meters with tags, each distinct combination of name and tags can create a separate time series in the backend. Therefore, tag values must be controlled right from instrumentation design.
 
-### Bước 3: Thao tác nghiệp vụ cập nhật meter
+### Step 3: Business operation updates the meter
 
-Khi một thao tác xảy ra, mã ứng dụng gọi phương thức tương ứng trên meter. Ví dụ, thao tác tạo đơn hàng thành công làm counter tăng một đơn vị; timer ghi nhận thời gian từ lúc bắt đầu đến lúc kết thúc thao tác.
+When an operation occurs, application code calls the corresponding method on the meter. For example, a successful order creation increments a counter by one; a timer records the duration from the start to the end of the operation.
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -88,7 +88,7 @@ public class OrderService {
     public OrderService(MeterRegistry registry) {
         this.registry = registry;
         this.createOrderTimer = Timer.builder("orders.create")
-            .description("Thời gian xử lý thao tác tạo đơn hàng")
+            .description("Duration of order creation processing")
             .tag("operation", "create")
             .register(registry);
     }
@@ -107,94 +107,94 @@ public class OrderService {
         });
     }
 
-    // persist và normalizeChannel đại diện cho logic nghiệp vụ của ứng dụng.
+    // persist and normalizeChannel represent the application's business logic.
 }
 ~~~
 
-Trong ví dụ, Timer ghi nhận thời gian của toàn bộ hàm được truyền vào record. Counter chỉ tăng sau khi persist hoàn tất thành công. Tag channel cần được chuẩn hóa về một tập giá trị hữu hạn, chẳng hạn web, mobile, partner và unknown. Không đưa mã đơn hàng, email hoặc request ID vào tags.
+In this example, `Timer` records the duration of the entire function passed to `record`. The counter increments only after `persist` completes successfully. The `channel` tag should be normalized to a finite set of values, such as `web`, `mobile`, `partner`, and `unknown`. Do not put order IDs, emails, or request IDs into tags.
 
-Lệnh registry.counter(...) có thể được gọi ở nhiều lần xử lý. Khi tên và tags giống nhau, registry trả về meter đã đăng ký để tiếp tục cập nhật số đo. Nếu mỗi request tạo ra một tag value mới, ứng dụng có thể tạo ra lượng meter và chuỗi thời gian tăng không kiểm soát.
+The `registry.counter(...)` call may be invoked across many requests. When the name and tags are the same, the registry returns the already registered meter to continue updating the measurement. If every request produces a new tag value, the application can create an uncontrolled number of meters and time series.
 
-### Bước 4: Registry cung cấp số đo
+### Step 4: Registry provides measurements
 
-Meter giữ hoặc tính toán số đo theo semantics của từng loại. Registry quản lý việc truy cập các meter và chuẩn bị dữ liệu cho cơ chế thu thập. Một meter không nhất thiết tương ứng với đúng một chuỗi thời gian ở backend: timer có thể được biểu diễn bằng count, tổng thời gian, max và các bucket histogram; cấu hình cụ thể quyết định những thống kê nào được xuất.
+Meters hold or compute measurements according to each meter type's semantics. The registry manages access to meters and prepares data for the collection mechanism. A single meter does not necessarily correspond to a single time series in the backend: a timer can be represented by count, total time, max, and histogram buckets; specific configuration determines which statistics are exported.
 
-Registry cũng có thể áp dụng quy ước tên và đơn vị của backend. Vì vậy, tên meter trong mã Java có thể khác hình thức tên metric được nhìn thấy trong giao diện backend.
+The registry may also apply the backend's naming and unit conventions. Therefore, a meter name in Java code may look different from the metric name shown in the backend UI.
 
-### Bước 5: Export hoặc scrape dữ liệu
+### Step 5: Export or scrape data
 
-Có hai kiểu trao đổi phổ biến:
+There are two common exchange models:
 
-**Pull (scrape):** backend chủ động gọi endpoint của ứng dụng theo lịch. Registry cung cấp snapshot metrics tại thời điểm được scrape. Prometheus thường hoạt động theo mô hình này. Ứng dụng cần có registry và endpoint scrape phù hợp, đồng thời cấu hình để endpoint được phép truy cập.
+**Pull (scrape):** the backend actively calls an application endpoint on a schedule. The registry provides a metrics snapshot at the time of the scrape. Prometheus typically operates on this model. The application needs the appropriate registry and scrape endpoint, along with configuration allowing access to the endpoint.
 
-**Push:** registry hoặc exporter gửi dữ liệu đến hệ thống nhận theo chu kỳ cấu hình. Một số registry dùng cửa sổ thời gian (step) để tổng hợp và xuất số đo. Dữ liệu không nhất thiết được gửi ngay tại thời điểm mã ứng dụng gọi increment() hoặc record().
+**Push:** the registry or exporter sends data to the receiving system on a configured interval. Some registries use a time window (step) to aggregate and publish measurements. Data is not necessarily sent immediately when application code calls `increment()` or `record()`.
 
 ~~~mermaid
 sequenceDiagram
-    participant App as Ứng dụng
+    participant App as Application
     participant Registry as MeterRegistry
     participant Meter as Meter
     participant Backend as Backend
 
     App->>Registry: counter(...), register(...)
-    Registry-->>App: Meter đã đăng ký
-    App->>Meter: increment() hoặc record()
-    Note over Meter,Registry: Registry quản lý meter và số đo
+    Registry-->>App: Registered meter
+    App->>Meter: increment() or record()
+    Note over Meter,Registry: Registry manages meters and measurements
     alt Pull (scrape)
         Backend->>Registry: Scrape / collect
-        Registry-->>Backend: Snapshot metrics
+        Registry-->>Backend: Metrics snapshot
     else Push
-        Registry->>Backend: Publish metrics theo chu kỳ
+        Registry->>Backend: Publish metrics periodically
     end
 ~~~
 
-Hai kiểu này khác nhau ở bên khởi tạo việc truyền dữ liệu. Chúng không làm thay đổi cách mã nghiệp vụ gọi Counter, Timer hay Gauge. Chi tiết về thời điểm xuất, cửa sổ tổng hợp và định dạng dữ liệu phụ thuộc registry được chọn.
+These two models differ in which side initiates data transmission. They do not change how business code calls `Counter`, `Timer`, or `Gauge`. Details regarding export timing, aggregation windows, and data format depend on the chosen registry.
 
-### Bước 6: Backend lưu trữ và sử dụng metrics
+### Step 6: Backend stores and uses metrics
 
-Backend nhận tên metric, tags, đơn vị và các mẫu đo. Hệ thống lưu dữ liệu thành chuỗi thời gian, sau đó cho phép truy vấn theo tên và chiều tags. Dashboard có thể hiển thị tốc độ tạo đơn hàng theo kênh; cảnh báo có thể phát hiện độ trễ tăng hoặc tỷ lệ lỗi vượt ngưỡng.
+The backend receives the metric name, tags, unit, and measurement samples. The system stores the data as time series, then allows querying by name and tag dimensions. Dashboards can display the order creation rate by channel; alerts can detect rising latency or error rates exceeding a threshold.
 
-Backend thường coi mỗi tổ hợp tên metric và tags là một chuỗi thời gian riêng. Vì vậy, tags ảnh hưởng trực tiếp đến dung lượng lưu trữ, chi phí và khả năng truy vấn.
+Backends typically treat each combination of metric name and tags as a separate time series. Consequently, tags directly affect storage capacity, cost, and query performance.
 
-## 4. Dữ liệu được ghi nhận khác nhau theo từng loại meter
+## 4. Data Recorded Differs by Meter Type
 
-| Loại meter | Cách ghi nhận | Cách diễn giải |
+| Meter Type | How It Records | How to Interpret |
 | --- | --- | --- |
-| Counter | Tăng một lượng không âm bằng increment() hoặc increment(amount) | Tổng số sự kiện tích lũy; tốc độ tăng có thể được backend tính từ các mẫu |
-| Gauge | Đọc giá trị hiện tại từ một đối tượng hoặc hàm | Trạng thái tại thời điểm thu thập, ví dụ số phần tử trong queue |
-| Timer | Ghi một khoảng thời gian bằng record(...) hoặc recordCallable(...) | Count và tổng thời gian; có thể có max, histogram hoặc percentile tùy cấu hình |
-| DistributionSummary | Ghi một giá trị bằng record(value) | Count, tổng và phân phối của đại lượng như kích thước payload |
-| LongTaskTimer | Theo dõi tác vụ còn đang chạy | Số tác vụ đang hoạt động và thời gian hoạt động của chúng |
-| FunctionCounter | Đọc một bộ đếm tích lũy từ hàm hoặc đối tượng được cung cấp | Quan sát bộ đếm do thành phần khác quản lý |
+| Counter | Increments by a non-negative amount via `increment()` or `increment(amount)` | Cumulative total number of events; rate of increase can be computed by the backend from samples |
+| Gauge | Reads the current value from an object or function | State at collection time, such as the number of items in a queue |
+| Timer | Records a duration via `record(...)` or `recordCallable(...)` | Count and total duration; may include max, histogram, or percentiles depending on configuration |
+| DistributionSummary | Records a value via `record(value)` | Count, sum, and distribution of a quantity such as payload size |
+| LongTaskTimer | Tracks tasks still in progress | Number of active tasks and their active durations |
+| FunctionCounter | Reads a cumulative counter from a provided function or object | Observes a counter managed by another component |
 
-Một số điểm cần lưu ý:
+A few points to keep in mind:
 
-- Nếu cần đếm số request và đo độ trễ của chúng, Timer thường đã cung cấp count cùng thời gian; không cần tạo thêm counter trùng mục đích nếu không có lý do nghiệp vụ riêng.
-- Gauge quan sát giá trị khi registry thu thập. Đối tượng được gauge tham chiếu cần còn tồn tại trong bộ nhớ; nếu đối tượng bị giải phóng, giá trị gauge có thể không còn được cung cấp như mong đợi.
-- Percentile được tính phía ứng dụng và histogram bucket có cách tổng hợp khác nhau. Percentile phía ứng dụng hữu ích để quan sát từng instance nhưng không thể cộng gộp trực tiếp như bucket histogram. Khi cần tổng hợp nhiều instance, hãy chọn cấu hình histogram và khả năng hỗ trợ của backend cho phù hợp.
+- If you need to count requests and measure their latency, `Timer` already provides the count alongside duration; there is no need to create a duplicate counter unless there is a distinct business reason.
+- `Gauge` observes its value when the registry collects metrics. The object referenced by the gauge must remain alive in memory; if the object is garbage-collected, the gauge may no longer provide expected values.
+- Client-side percentiles and histogram buckets aggregate differently. Client-side percentiles are useful for observing individual instances, but cannot be summed directly across instances like histogram buckets. When aggregating across multiple instances, choose histogram configuration and backend support accordingly.
 
-## 5. Tags, naming và kiểm soát cardinality
+## 5. Tags, Naming, and Cardinality Control
 
-Tags tạo chiều phân tích cho metrics. Với metric orders.created, các tags channel=web và result=success cho phép truy vấn số đơn theo kênh hoặc kết quả. Các giá trị nên có tập hữu hạn, ổn định và phản ánh câu hỏi vận hành cần trả lời.
+Tags create analytical dimensions for metrics. For `orders.created`, tags like `channel=web` and `result=success` allow querying order counts by channel or outcome. Tag values should have a finite, stable set and reflect the operational questions you need to answer.
 
-| Nên dùng | Tránh dùng |
+| Recommended | Avoid |
 | --- | --- |
-| method=GET hoặc method=POST | Một giá trị method tùy biến không giới hạn |
-| status=2xx, status=4xx, status=5xx | Nội dung lỗi tự do |
-| uri=/orders/{id} | URL thô như /orders/849203 |
-| channel=web, channel=mobile | customerId, orderId, email hoặc request ID |
+| `method=GET` or `method=POST` | Arbitrary unbounded method values |
+| `status=2xx`, `status=4xx`, `status=5xx` | Free-form error messages |
+| `uri=/orders/{id}` | Raw URLs like `/orders/849203` |
+| `channel=web`, `channel=mobile` | `customerId`, `orderId`, email, or request ID |
 
-Cardinality là số lượng tổ hợp giá trị tags khác nhau. Nếu một tag nhận giá trị mới cho từng request hoặc từng người dùng, số chuỗi thời gian có thể tăng rất nhanh. Điều này làm tăng bộ nhớ, dung lượng lưu trữ, thời gian truy vấn và chi phí của backend.
+Cardinality is the number of distinct tag value combinations. If a tag takes a new value for every request or every user, the number of time series can grow rapidly. This increases memory usage, storage capacity, query time, and backend cost.
 
-Có thể kiểm soát cardinality bằng các biện pháp sau:
+You can control cardinality with the following measures:
 
-1. Thiết kế danh sách giá trị hợp lệ cho từng tag ngay trong mã instrumentation.
-2. Dùng route template thay cho URL chứa ID thực tế.
-3. Thêm tags chung có giá trị ổn định như service và environment.
-4. Dùng MeterFilter để loại bỏ meter không cần thiết hoặc giới hạn số giá trị tag.
-5. Đưa dữ liệu có cardinality cao như request ID hoặc user ID sang trace hoặc log khi cần điều tra một giao dịch cụ thể.
+1. Design an explicit list of valid values for each tag directly in instrumentation code.
+2. Use route templates instead of URLs containing actual IDs.
+3. Add common tags with stable values such as `service` and `environment`.
+4. Use `MeterFilter` to drop unnecessary meters or limit the number of tag values.
+5. Put high-cardinality data like request IDs or user IDs into traces or logs when investigating a specific transaction.
 
-Ví dụ dưới đây minh họa cách giới hạn số giá trị của tag uri cho nhóm HTTP request. Ngưỡng 100 chỉ là giá trị minh họa; cần chọn ngưỡng phù hợp với số route thực tế của dịch vụ.
+The example below illustrates how to cap the number of `uri` tag values for HTTP requests. The limit of `100` is purely illustrative; choose a limit appropriate for the service's actual number of routes.
 
 ~~~java
 registry.config().meterFilter(
@@ -207,42 +207,42 @@ registry.config().meterFilter(
 );
 ~~~
 
-Nên cấu hình filter trước khi các meter liên quan được đăng ký. Filter kiểm soát quá trình đăng ký meter; nó không làm giảm số chuỗi thời gian đã được backend lưu từ trước.
+Filters should be configured before the relevant meters are registered. A filter controls meter registration; it does not reduce time series already stored in the backend.
 
-## 6. Micrometer trong ứng dụng Spring Boot
+## 6. Micrometer in Spring Boot Applications
 
-Spring Boot giúp kết nối instrumentation với registry thông qua auto-configuration và dependency injection:
+Spring Boot connects instrumentation to the registry through auto-configuration and dependency injection:
 
-1. Thêm dependency của registry mà hệ thống giám sát hỗ trợ.
-2. Spring Boot cấu hình MeterRegistry phù hợp khi dependency và cấu hình tương ứng có mặt.
-3. Các service inject MeterRegistry để đăng ký hoặc tra cứu meter.
-4. MeterRegistryCustomizer có thể thêm tags chung hoặc cấu hình registry.
-5. MeterBinder có thể đăng ký metrics từ JVM, hệ điều hành và các thành phần tích hợp.
-6. Với endpoint Prometheus, cần dependency Prometheus registry và cấu hình exposure cho endpoint tương ứng.
+1. Add the registry dependency supported by your monitoring system.
+2. Spring Boot configures the appropriate `MeterRegistry` when the corresponding dependency and configuration are present.
+3. Services inject `MeterRegistry` to register or look up meters.
+4. `MeterRegistryCustomizer` can add common tags or configure the registry.
+5. `MeterBinder` can register metrics from the JVM, operating system, and integrated components.
+6. For a Prometheus endpoint, you need the Prometheus registry dependency and exposure configuration for that endpoint.
 
-Ví dụ cấu hình exposure trong application.properties:
+Example exposure configuration in `application.properties`:
 
 ~~~properties
 management.endpoints.web.exposure.include=health,prometheus
 ~~~
 
-Thuộc tính trên cho phép endpoint prometheus được expose qua web khi registry và endpoint tương ứng đã được cấu hình. Chỉ thêm thuộc tính này mà thiếu dependency Prometheus registry thì chưa đủ để tạo luồng scrape hoàn chỉnh.
+This property allows the `prometheus` endpoint to be exposed over the web once the corresponding registry and endpoint are configured. Adding this property alone without the Prometheus registry dependency is not enough to establish a complete scrape pipeline.
 
-Nếu ứng dụng cần xuất metrics đến nhiều hệ thống, có thể dùng CompositeMeterRegistry để chuyển các lần ghi nhận đến nhiều registry thành phần. Cần cân nhắc chi phí và chính sách cấu hình của từng đích nhận, đồng thời tránh đăng ký trùng lặp không chủ ý.
+If the application needs to export metrics to multiple systems, `CompositeMeterRegistry` can forward recordings to multiple child registries. Consider the overhead and configuration policies of each destination, and avoid unintended duplicate registrations.
 
-## 7. Kiểm thử và lần theo lỗi trong pipeline
+## 7. Testing and Tracing Failures in the Pipeline
 
-Nên xác minh từng chặng của luồng dữ liệu để biết metrics bị thiếu ở đâu:
+Verify each stage of the data flow to pinpoint where metrics are missing:
 
-| Chặng | Cách kiểm tra | Dấu hiệu lỗi thường gặp |
+| Stage | How to Check | Common Failure Symptoms |
 | --- | --- | --- |
-| Instrumentation | Gọi thao tác nghiệp vụ và kiểm tra nhánh code ghi nhận meter | Đặt lệnh ghi nhận ở nhánh không được chạy hoặc sau một điểm return |
-| Meter | Kiểm tra count, duration hoặc giá trị gauge trong môi trường test | Chọn sai loại meter, không gọi increment() hoặc record() |
-| Registry | Kiểm tra meter đã được đăng ký trong registry đang dùng | Tạo registry khác với registry được exporter sử dụng |
-| Export hoặc scrape | Truy cập endpoint hoặc kiểm tra cấu hình lịch push | Endpoint chưa expose, exporter thiếu cấu hình hoặc sai địa chỉ |
-| Backend | Kiểm tra target, ingestion, tên metric và tags | Backend không scrape được, dữ liệu bị từ chối hoặc truy vấn sai tên/tag |
+| Instrumentation | Invoke the business operation and verify the code branch recording the meter | Recording call placed in an unexecuted branch or after a return statement |
+| Meter | Inspect count, duration, or gauge value in a test environment | Wrong meter type chosen, or `increment()` / `record()` never called |
+| Registry | Verify the meter is registered in the active registry | Created a separate registry from the one used by the exporter |
+| Export or scrape | Access the endpoint or check the push schedule configuration | Endpoint not exposed, exporter misconfigured, or wrong address |
+| Backend | Check target status, ingestion, metric name, and tags | Backend unable to scrape, data rejected, or querying with wrong name/tags |
 
-Có thể kiểm tra instrumentation đơn giản bằng SimpleMeterRegistry mà không cần kết nối backend:
+You can test simple instrumentation using `SimpleMeterRegistry` without connecting to a backend:
 
 ~~~java
 SimpleMeterRegistry registry = new SimpleMeterRegistry();
@@ -257,17 +257,17 @@ counter.increment();
 assertThat(counter.count()).isEqualTo(1.0);
 ~~~
 
-Kiểm thử này xác nhận meter ghi nhận đúng trong registry tại chỗ. Nó chưa chứng minh endpoint export hoạt động hoặc backend đã nhận dữ liệu. Các chặng đó cần integration test hoặc kiểm tra cấu hình triển khai riêng.
+This test verifies that the meter records properly in the local registry. It does not prove that the export endpoint works or that the backend received the data. Those stages require integration tests or separate deployment configuration checks.
 
-Khi điều tra metric không xuất hiện, hãy lần lượt kiểm tra: mã instrumentation có chạy không; meter có được đăng ký vào đúng registry không; tags có bị filter từ chối không; registry có endpoint hoặc exporter phù hợp không; cuối cùng backend có thu thập và truy vấn đúng tên metric cùng tags không.
+When investigating a missing metric, check sequentially: whether the instrumentation code executes; whether the meter is registered into the right registry; whether tags are denied by a filter; whether the registry has the right endpoint or exporter; and finally whether the backend collects and queries the exact metric name and tags.
 
-## 8. Nguyên tắc thiết kế
+## 8. Design Principles
 
-- Dùng một MeterRegistry dùng chung trong phạm vi ứng dụng và inject nó vào các thành phần cần đo lường.
-- Đăng ký meter với tên, đơn vị, mô tả và tags có ý nghĩa; giữ bộ giá trị tags hữu hạn.
-- Chọn meter theo semantics của dữ liệu, không dùng counter để thay thế mọi phép đo.
-- Đo thời gian quanh đúng ranh giới thao tác cần quan sát; tránh vô tình bao gồm thời gian chờ ngoài phạm vi mong muốn.
-- Cấu hình registry, filter và exporter ở giai đoạn khởi tạo để pipeline có hành vi nhất quán.
-- Xác minh cả hai phần: số đo được ghi nhận trong ứng dụng và dữ liệu thực sự đến được backend.
+- Use a shared `MeterRegistry` across the application scope and inject it into components that need instrumentation.
+- Register meters with meaningful names, units, descriptions, and tags; keep tag value sets finite.
+- Choose meters based on data semantics; do not use a counter as a substitute for every measurement.
+- Measure duration around the exact boundary of the operation to observe; avoid accidentally including wait time outside the intended scope.
+- Configure the registry, filters, and exporter during startup so the pipeline behaves consistently.
+- Verify both sides: measurements are recorded in the application and data actually reaches the backend.
 
-Khi cần một API cấp cao hơn để liên kết metrics với tracing hoặc context của một thao tác, có thể dùng Micrometer Observation. Observation mô tả một hoạt động; các handler được cấu hình có thể chuyển hoạt động đó thành metrics hoặc trace. Dù dùng Meter API trực tiếp hay Observation, registry vẫn là thành phần kết nối dữ liệu metrics với cơ chế export hoặc scrape.
+When you need a higher-level API to correlate metrics with tracing or the context of an operation, you can use Micrometer Observation. An Observation describes an operation; configured handlers can turn that operation into metrics or traces. Whether using the Meter API directly or Observation, the registry remains the component connecting metrics data to the export or scrape mechanism.

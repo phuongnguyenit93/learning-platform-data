@@ -1,233 +1,233 @@
-# Archive sang lưu trữ đối tượng trên cloud
+# Archiving to cloud object storage
 
-Một index phục vụ tìm kiếm thường xuyên có thể không cần giữ mọi loại log trong thời gian dài. Tuy nhiên, đội vận hành có thể vẫn cần dữ liệu cũ để điều tra một sự kiện được phát hiện muộn. Archive sang object storage là một cách tách nhu cầu lưu lâu hơn khỏi tập dữ liệu luôn được index để tìm ngay.
+An index serving frequent search may not need to retain every log type for a long period. However, operations teams may still need older data to investigate an event discovered late. Archiving to object storage is one way to separate longer-term retention needs from the dataset always indexed for immediate search.
 
-Archive cần được thiết kế như một đường dữ liệu hoàn chỉnh: logs nào được chọn, danh tính nào được ghi, object nằm ở đâu, được mã hóa và giữ bao lâu, ai có thể đọc lại, và quá trình phục hồi có đáp ứng nhu cầu hay không.
+An archive must be designed as a complete data path: which logs are selected, which identity writes, where objects live, how they are encrypted and how long they are kept, who can read them back, and whether the restoration process meets needs.
 
-Bài học trình bày mô hình đó trong Datadog Logs. Các lựa chọn cloud, quyền, lớp lưu trữ và cơ chế đọc lại phải được xác nhận theo site, organization, integration cùng phiên bản đang dùng. Không coi một bucket đã tồn tại là bằng chứng archive hoạt động.
+This lesson presents that model in Datadog Logs. Cloud options, permissions, storage classes, and read-back mechanisms must be confirmed per site, organization, integration, and current version. Do not treat an existing bucket as proof that archiving works.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt archive với index và raw backup của nguồn.
-- Chọn phạm vi logs cùng đích object storage rõ ràng.
-- Tách quyền ghi archive khỏi khả năng đọc và đưa dữ liệu trở lại tìm kiếm.
-- Kiểm tra mã hóa, lifecycle, quyền và layout object.
-- Xác nhận một record lab thực sự có trong archive.
-- Đánh giá thời gian truy xuất cùng các nhóm chi phí.
-- Theo dõi đường archive và ghi giới hạn khả năng khôi phục.
+- Distinguish archives from indexes and source raw backups.
+- Clearly select log scopes and object storage destinations.
+- Separate archive write permissions from read and search-restoration capabilities.
+- Check encryption, lifecycle, permissions, and object layout.
+- Confirm a lab record is actually present in the archive.
+- Evaluate retrieval times and cost groups.
+- Monitor the archive path and document recovery limits.
 
-Bạn nên hiểu logs đi qua ingestion cùng pipeline trước những chính sách lưu hoặc sử dụng tương ứng. Bài học không yêu cầu tạo tài nguyên cloud hay thay quyền trên một tài khoản thật.
+You should understand that logs pass through ingestion and pipelines before corresponding storage or usage policies. This lesson does not require creating cloud resources or changing permissions on a real account.
 
-## 2. Archive nằm ở đâu trong vòng đời logs?
+## 2. Where do archives sit in the log lifecycle?
 
-Có thể hình dung:
+You can visualize it as:
 
 ```mermaid
 flowchart LR
-    A[Nguồn và collector] --> B[Datadog ingestion]
-    B --> C[Pipeline xử lý logs]
-    C --> D[Index theo chính sách]
-    C --> E[Lựa chọn archive theo cấu hình]
-    E --> F[Object storage cloud]
-    F --> G[Đọc lại / phục hồi theo cơ chế được hỗ trợ]
-    G --> H[Tập dữ liệu có thể tìm theo phạm vi được tạo]
+    A[Sources and collectors] --> B[Datadog ingestion]
+    B --> C[Log processing pipelines]
+    C --> D[Index per policy]
+    C --> E[Archive selection per configuration]
+    E --> F[Cloud object storage]
+    F --> G[Read back / restore per supported mechanism]
+    G --> H[Dataset searchable within created scope]
 ```
 
-Sơ đồ biểu diễn trách nhiệm, không phải cam kết mọi nhánh đã được bật. Phải cấu hình và kiểm chứng archive riêng.
+This diagram shows responsibilities, not a guarantee that every branch is enabled. Archives must be configured and verified separately.
 
-### Không index không có nghĩa không archive
+### Not indexed does not mean not archived
 
-Một record bị loại khỏi index có thể vẫn được archive nếu phạm vi và đường dữ liệu đó đã được cấu hình phù hợp.
+A record excluded from an index can still be archived if that scope and data path are appropriately configured.
 
-Ngược lại, nếu record bị loại tại nguồn trước khi gửi, archive phía Datadog không có dữ liệu để ghi. Bật archive hôm nay cũng không tự truy hồi những logs trước đây chưa từng vào đường archive.
+Conversely, if a record is dropped at the source before sending, the Datadog archive has no data to write. Enabling an archive today also does not retroactively pull logs that never entered the archive path previously.
 
-### Archive không mặc định là raw trước mọi xử lý
+### Archives are not raw pre-processing copies by default
 
-Dữ liệu archive có thể phản ánh những biến đổi của luồng xử lý tương ứng. Nếu pipeline đã chuẩn hóa, đổi hoặc loại một field, không nên mặc định archive còn bản raw trước thay đổi đó.
+Archived data can reflect transformations from the corresponding processing stream. If a pipeline normalized, modified, or dropped a field, do not assume the archive retains the raw pre-change version.
 
-Kiểm tra nội dung object mẫu và hợp đồng dữ liệu. Điều này quan trọng với timestamp, service, trace context và thông tin đã được che.
+Inspect sample object contents and the data contract. This matters for timestamps, service, trace context, and scrubbed information.
 
-## 3. Chọn phạm vi cần archive
+## 3. Choose the scope to archive
 
-Viết nhu cầu trước khi cấu hình:
+Write down requirements before configuring:
 
 ```text
-Những service hoặc source nào cần giữ?
-Môi trường nào thuộc phạm vi?
-Cần những loại sự kiện và ngữ cảnh nào?
-Bao lâu sau sự kiện có thể cần tìm lại?
-Ai có quyền sử dụng và ai quản lý đường archive?
-Thời gian chờ truy xuất có thể chấp nhận là bao nhiêu?
+Which services or sources need to be kept?
+Which environments fall within scope?
+Which event types and context are needed?
+How long after an event might retrieval be needed?
+Who has permission to use and who manages the archive path?
+What retrieval wait time is acceptable?
 ```
 
-Không chỉ chọn error nếu cuộc điều tra muộn còn cần những record hoạt động liên quan. Cũng không mặc định giữ mọi dữ liệu lâu hơn là tốt hơn.
+Do not select only errors if late investigations also require related activity records. Also do not assume keeping all data longer is always better.
 
-Tập dữ liệu phải đáp ứng những yêu cầu đã được tổ chức xác nhận về mục đích, thời gian giữ và quyền truy cập. Bài học không đưa ra một thời hạn chung cho mọi loại logs.
+The dataset must meet requirements confirmed by the organization regarding purpose, retention duration, and access permissions. This lesson does not prescribe a universal duration for all log types.
 
-### Filter dựa trên dữ liệu ở điểm lựa chọn
+### Filters rely on data at the selection point
 
-Nếu dùng env, service hoặc source, kiểm tra giá trị thực tế sau xử lý theo cơ chế archive. Field đổi trong pipeline có thể làm filter không còn chọn nguồn mong muốn.
+If using `env`, `service`, or `source`, verify actual post-processing values per the archive mechanism. Fields modified in a pipeline can cause a filter to stop matching the intended source.
 
-Với nhiều archive, kiểm tra cơ chế thứ tự và điều kiện routing. Không mặc định một record được sao chép vào mọi đích cùng khớp. Khi dùng định tuyến theo thứ tự, thiết kế ưu tiên cụ thể trước phạm vi rộng theo chính sách.
+With multiple archives, check ordering and routing conditions. Do not assume a record is copied to every matching destination. When using ordered routing, design specific scopes before broad scopes per policy.
 
-## 4. Chọn đích object storage
+## 4. Choose the object storage destination
 
-Các nền tảng object storage thường gặp trong những cơ chế archive được hỗ trợ có thể gồm Amazon S3, Azure Blob Storage và Google Cloud Storage. Cần xác nhận khả năng cụ thể cho organization cùng site trước khi triển khai.
+Common object storage platforms in supported archive mechanisms can include Amazon S3, Azure Blob Storage, and Google Cloud Storage. Confirm specific capabilities for your organization and site before rollout.
 
-| Nền tảng minh họa | Cấu trúc đích cần xác định |
+| Illustrative platform | Destination structure to specify |
 | --- | --- |
-| Amazon S3 | Account, bucket và prefix theo cấu hình |
-| Azure Blob Storage | Subscription hoặc phạm vi tài khoản phù hợp, storage account, container và đường dẫn |
-| Google Cloud Storage | Project, bucket và prefix theo cấu hình |
+| Amazon S3 | Account, bucket, and prefix per configuration |
+| Azure Blob Storage | Appropriate subscription or account scope, storage account, container, and path |
+| Google Cloud Storage | Project, bucket, and prefix per configuration |
 
-Tên đích cần đủ rõ để phân biệt lab, môi trường và người phụ trách. Ví dụ một prefix logic:
+Destination names must be clear enough to distinguish lab, environment, and owner. Example logical prefix:
 
 ```text
 datadog/production/
 ```
 
-Đây là minh họa phạm vi, không phải một tài nguyên đã được tạo hoặc một layout bắt buộc của Datadog.
+This is a scope illustration, not an already created resource or a mandatory Datadog layout.
 
-### Vùng cloud và site không tự đồng nhất
+### Cloud regions and sites are not automatically aligned
 
-Ứng dụng, Datadog site và object storage có thể ở những vị trí khác nhau theo thiết kế. Cần kiểm tra hỗ trợ, đường dữ liệu, độ trễ, phí chuyển dữ liệu và yêu cầu nội bộ.
+Applications, the Datadog site, and object storage can sit in different locations by design. Check support, data paths, latency, data transfer fees, and internal requirements.
 
-Không chọn đích chỉ theo vị trí ứng dụng rồi suy ra mọi điều kiện đã được đáp ứng. Cũng không coi một lựa chọn vùng là bảo đảm cho mọi yêu cầu dữ liệu của tổ chức.
+Do not select a destination based solely on application location and assume all conditions are satisfied. Nor treat a region choice as satisfying all organizational data requirements.
 
-## 5. Danh tính ghi và danh tính đọc lại
+## 5. Write identity and read-back identity
 
-Đường archive cần cơ chế xác thực cloud được Datadog cùng provider hỗ trợ. Tùy nền tảng, có thể liên quan role, service account hoặc principal theo integration.
+The archive path needs cloud authentication supported by both Datadog and the provider. Depending on the platform, this may involve a role, service account, or principal per integration.
 
-Không mặc định ba cloud dùng cùng một kiểu file key hoặc cùng cách cấp quyền.
+Do not assume the three clouds use the same key-file pattern or permission model.
 
-### Các nhóm quyền cần thiết kế
+### Permission groups to design
 
-| Nhu cầu | Khả năng cần xác nhận |
+| Need | Capability to verify |
 | --- | --- |
-| Ghi archive | Ghi object vào đúng phạm vi đích |
-| Kiểm tra đích | Đọc metadata hoặc liệt kê theo yêu cầu integration |
-| Đọc lại | Đọc những object cần cho quá trình tìm hoặc phục hồi |
-| Dùng khóa mã hóa | Những thao tác khóa tương ứng với ghi và đọc theo cấu hình |
-| Quản lý vòng đời | Ai được đổi lifecycle, retention hoặc xóa object |
+| Archive writing | Write objects to the right destination scope |
+| Destination check | Read metadata or list per integration requirements |
+| Read back | Read objects needed for search or restoration |
+| Encryption key usage | Key operations corresponding to writing and reading per configuration |
+| Lifecycle management | Who may change lifecycle, retention, or delete objects |
 
-Tên action và tài nguyên chính xác cần theo provider cùng hướng dẫn integration hiện hành. Không sao chép một policy rộng cho toàn account chỉ để thử kết nối.
+Exact action names and resources must follow the provider and current integration documentation. Do not copy an account-wide policy just to test connectivity.
 
-### Ghi thành công chưa chứng minh đọc lại được
+### Successful writing does not prove read-back works
 
-Danh tính hoặc đường xử lý phục hồi có thể cần quyền khác. Một lỗi đọc lại có thể đến từ quyền đọc object, quyền dùng khóa, trạng thái lớp lưu hoặc phạm vi path.
+The identity or workflow for restoration may require different permissions. A read-back failure can stem from object read permissions, key permissions, storage class state, or path scope.
 
-Kiểm thử cả hai nhu cầu trong phạm vi được phép. Đừng chờ tới một incident cũ mới biết archive chỉ ghi được mà chưa có phương án đọc.
+Test both capabilities in an authorized scope. Do not wait for an old incident to discover the archive can only write and lacks a working read path.
 
-### Bucket không cần công khai
+### Buckets do not need to be public
 
-Quyền ghi và đọc nên gắn với những danh tính được thiết kế. Không mở public access để khắc phục lỗi danh tính chưa được khoanh vùng.
+Write and read permissions should be tied to designed identities. Do not open public access to work around unisolated identity errors.
 
-Không đưa credential cloud, API key Datadog hoặc khóa giải mã vào tên object, query, ticket hay fixture.
+Do not put cloud credentials, Datadog API keys, or decryption keys in object names, queries, tickets, or fixtures.
 
-## 6. Mã hóa và khóa là một phần của khả năng phục hồi
+## 6. Encryption and keys are part of recoverability
 
-Object có thể được bảo vệ theo các cơ chế mà cloud và integration hỗ trợ. Nếu dùng khóa được quản lý theo chính sách riêng, phải tính cả quyền sử dụng và vòng đời khóa.
+Objects can be protected using mechanisms supported by the cloud and integration. If using keys managed under separate policies, account for both usage permissions and key lifecycles.
 
-Các câu hỏi cần có:
+Questions to answer:
 
-- Dữ liệu được mã hóa theo cấu hình nào?
-- Danh tính ghi có quyền thao tác cần thiết không?
-- Danh tính đọc lại có quyền tương ứng không?
-- Nếu đổi, vô hiệu hoặc xóa khóa thì archive cũ còn đọc được không?
-- Bằng chứng kiểm tra giải mã được lưu ở đâu theo chính sách?
+- Under what configuration is data encrypted?
+- Does the write identity have required key operations?
+- Does the read-back identity have corresponding permissions?
+- If a key is rotated, disabled, or deleted, can old archives still be read?
+- Where is decryption test evidence stored per policy?
 
-Object vẫn tồn tại không đồng nghĩa dữ liệu còn có thể sử dụng. Mất quyền hoặc mất khả năng dùng khóa có thể làm quá trình phục hồi thất bại.
+An object still existing does not mean the data remains usable. Losing permissions or key usability can cause restoration to fail.
 
-Không ghi một giá trị khóa vào cấu hình mẫu để thử. Sử dụng cơ chế quản lý danh tính và khóa được hỗ trợ của môi trường.
+Do not place literal key values into sample configurations to test. Use the environment's supported identity and key management mechanisms.
 
-## 7. Prefix, layout và định dạng object
+## 7. Prefix, layout, and object format
 
-Archive thường gom nhiều record thành object theo cơ chế sản phẩm, có thể dùng nén và layout phân vùng tương ứng. Một record không nhất thiết tương đương một object.
+Archives typically batch multiple records into objects per product mechanism, potentially using compression and corresponding partition layouts. One record does not necessarily equal one object.
 
-Trước khi phụ thuộc vào đích, kiểm tra:
+Before relying on a destination, check:
 
-- Root hoặc prefix mà cấu hình archive sử dụng.
-- Những object được tạo bởi đúng đường dữ liệu.
-- Định dạng, nén và cách đọc phù hợp.
-- Trường nào còn trong record đã archive.
-- Quy tắc thời gian trong layout nếu có.
+- Root or prefix used by the archive configuration.
+- Objects created by the exact data path.
+- Format, compression, and appropriate reading method.
+- Which fields remain in archived records.
+- Timestamp rules in the layout, if any.
 
-Không tự suy đường object từ ngày sự kiện hoặc ngày gửi khi chưa xác nhận cách sản phẩm tổ chức. Dữ liệu đến muộn có thể làm việc tìm theo thời gian cần thêm chú ý.
+Do not infer object paths from event date or send date without verifying how the product organizes them. Late-arriving data can make time-based lookup require extra attention.
 
-### Giữ cấu trúc có thể được cơ chế đọc lại nhận diện
+### Preserve layouts recognizable by read-back mechanisms
 
-Đừng tùy ý đổi tên, di chuyển hoặc viết lại các object trong một archive đang được sử dụng nếu chức năng đọc lại phụ thuộc layout đó.
+Do not arbitrarily rename, move, or rewrite objects in an active archive if read-back functionality depends on that layout.
 
-Nếu cần chuyển dữ liệu hoặc thay đích, kiểm tra cơ chế hỗ trợ và tác động với dữ liệu lịch sử. Một công cụ cloud đọc được object không tự chứng minh Datadog có thể tìm lại theo cấu trúc mới.
+If data migration or destination changes are needed, verify supported mechanisms and impact on historical data. A cloud tool being able to read an object does not prove Datadog can search it again under the new structure.
 
-## 8. Lifecycle: thời gian giữ và lớp lưu trữ
+## 8. Lifecycle: retention period and storage classes
 
-Object storage có thể hỗ trợ lifecycle để chuyển lớp hoặc xóa dữ liệu theo điều kiện. Đây là chính sách khác với retention của index Datadog.
+Object storage can support lifecycles to transition storage classes or delete data conditionally. This is a different policy from Datadog index retention.
 
-Cần ghi rõ:
+Document clearly:
 
 ```text
-Thời gian cần giữ dữ liệu.
-Mốc thời gian mà lifecycle dựa vào.
-Lớp lưu ban đầu và các bước chuyển.
-Độ trễ hoặc bước restore trước khi đọc nếu có.
-Điều kiện xóa.
-Người có quyền thay đổi.
+Duration data must be retained.
+Timestamp baseline used by the lifecycle.
+Initial storage class and transition steps.
+Restore delay or pre-read step if any.
+Deletion conditions.
+Who has permission to modify.
 ```
 
-### Tuổi object khác tuổi sự kiện
+### Object age differs from event age
 
-Một object mới được tạo có thể chứa log có timestamp cũ. Lifecycle theo thời gian tạo object không tự tương đương chính sách giữ tính từ lúc sự kiện xảy ra.
+A newly created object can contain logs with older timestamps. A lifecycle based on object creation time is not automatically equivalent to a retention policy measured from when events occurred.
 
-Nếu yêu cầu có điều kiện chặt về thời gian dữ liệu, phải kiểm tra cách batching và timestamp thực tế đáp ứng điều kiện đó.
+If requirements place strict conditions on data age, verify how batching and actual timestamps satisfy those conditions.
 
-### Lớp rẻ hơn có thể có đánh đổi truy xuất
+### Cheaper classes may carry retrieval trade-offs
 
-Một lớp lưu cần restore hoặc có độ trễ đọc khác có thể không sẵn sàng ngay cho rehydration. Xác nhận cơ chế Datadog hỗ trợ trạng thái cùng lớp lưu đó.
+A storage class requiring restoration or having different read latency may not be immediately ready for rehydration. Confirm Datadog's mechanism supports that state and storage class.
 
-Không chọn chỉ theo chi phí lưu mỗi đơn vị. Hãy tính cả thời gian, thao tác và chi phí khi cần tìm lại.
+Do not choose solely by storage price per unit. Account for time, operations, and costs when retrieval is needed.
 
-### Tính bất biến hoặc khóa lưu giữ
+### Immutability or retention locks
 
-Nếu dùng cơ chế hạn chế xóa hoặc thay object, đánh giá hệ quả cùng quyền quản trị trước khi áp dụng. Nó có thể ảnh hưởng cách xử lý dữ liệu và việc dọn lab.
+If using mechanisms restricting object deletion or modification, evaluate consequences and administrative permissions before applying. They can affect data handling and lab cleanup.
 
-Không bật theo thói quen cho một thử nghiệm khi chưa xác định mục đích và phạm vi tài nguyên.
+Do not enable them by habit for a trial before defining purpose and resource scope.
 
-## 9. Quy trình cấu hình ở mức có thể kiểm chứng
+## 9. Verifiable configuration workflow
 
-### Bước 1: xác nhận nguồn và chính sách
+### Step 1: confirm source and policy
 
-Chọn filter logs, dữ liệu sau pipeline cần giữ và thời gian sử dụng. Ghi người phụ trách.
+Select log filters, post-pipeline data to retain, and usage duration. Record the owner.
 
-### Bước 2: chuẩn bị đích cloud
+### Step 2: prepare the cloud destination
 
-Xác định tài nguyên, prefix, vùng, mã hóa và lifecycle phù hợp. Giữ lab tách khỏi phạm vi dữ liệu dùng chung khi có thể.
+Define appropriate resource, prefix, region, encryption, and lifecycle. Keep lab separated from shared data scopes when possible.
 
-### Bước 3: thiết lập danh tính theo integration
+### Step 3: configure identity per integration
 
-Cấp đúng quyền cần thiết cho ghi và phương án đọc lại. Kiểm tra cả các lớp policy liên quan nếu dùng cross-account hoặc khóa riêng.
+Grant exact required permissions for writing and the read-back plan. Check all relevant policy layers if using cross-account or dedicated keys.
 
-### Bước 4: tạo cấu hình archive trong Datadog
+### Step 4: create the archive configuration in Datadog
 
-Dùng chức năng archive của organization, chọn cloud integration cùng đích đã xác nhận, filter và thứ tự theo thiết kế. Không mặc định một cloud connection đã tồn tại có đủ quyền cho mọi prefix.
+Use the organization's archive feature, selecting the confirmed cloud integration and destination, filter, and order per design. Do not assume an existing cloud connection has sufficient permissions for every prefix.
 
-### Bước 5: thử đường dữ liệu thật
+### Step 5: test the real data path
 
-Tạo một ít record lab từ nguồn đã thu thập, không chỉ tự upload một file bằng tài khoản cá nhân. Cần chứng minh chính đường Datadog archive ghi được.
+Generate a few lab records from a collected source, rather than manually uploading a file from a personal account. You must prove the Datadog archive path itself can write.
 
-### Bước 6: kiểm tra object và nội dung
+### Step 6: inspect objects and content
 
-Xác nhận object mới chứa record thử cùng những field quan trọng sau xử lý. Sau đó kiểm tra khả năng đọc hoặc phục hồi theo phạm vi đã thiết kế.
+Confirm the new object contains the test record along with important post-processing fields. Then verify read or restoration capability within the designed scope.
 
-Tên thao tác giao diện và schema cấu hình phụ thuộc khả năng thực tế. Chọn theo đúng sản phẩm cùng phiên bản thay vì dựng URL hoặc payload API bằng phỏng đoán.
+UI action names and configuration schemas depend on actual capabilities. Follow the exact product and version instead of guessing API URLs or payloads.
 
-## 10. Một probe nhỏ cho archive lab
+## 10. A small probe for the lab archive
 
-Giả định có nguồn lab mà metadata đã được chuẩn hóa thành service `archive-lab` và env `lab`, và archive filter chọn phạm vi đó.
+Assume a lab source whose metadata is normalized to service `archive-lab` and env `lab`, and the archive filter selects that scope.
 
-Payload giả có thể gồm:
+A synthetic payload might include:
 
 ```json
 {
@@ -238,198 +238,198 @@ Payload giả có thể gồm:
 }
 ```
 
-Dùng timestamp mới theo cách logging của nguồn và ghi lại khoảng UTC. Các field trong ví dụ không tự trở thành metadata chuẩn nếu pipeline của bạn chưa cấu hình; phải xác nhận record thực tế.
+Use a fresh timestamp per the source's logging format and record the UTC window. The fields in the example do not automatically become standard metadata if your pipeline is not configured; inspect actual records.
 
-Không đưa secret hoặc dữ liệu người dùng thật vào probe.
+Do not put secrets or real user data in probes.
 
-### Kiểm tra theo ba chặng
+### Three-stage verification
 
-| Chặng | Bằng chứng |
+| Stage | Evidence |
 | --- | --- |
-| Nguồn và ingestion | Record đã tạo, collector đọc và có bằng chứng phù hợp về đường gửi |
-| Lựa chọn archive | Filter cùng giá trị sau pipeline chọn đúng record |
-| Object storage | Object mới của đúng đích chứa record có dấu mốc |
+| Source and ingestion | Record generated, collector read it, and appropriate send-path evidence exists |
+| Archive selection | Filter and post-pipeline values match the record |
+| Object storage | New object at right destination contains record with marker |
 
-Archive có thể ghi theo lô và có độ trễ. Không yêu cầu ngay một object riêng cho một probe. Chờ theo cơ chế được hỗ trợ và kiểm tra lỗi nếu vượt kỳ vọng đã xác định.
+Archives can write in batches and have latency. Do not immediately demand a dedicated object for a single probe. Wait per the supported mechanism and check for errors if expectations are exceeded.
 
-Một object mới có dung lượng khác 0 chưa đủ; nó có thể chứa dữ liệu nguồn khác. Cần xác nhận dấu mốc hoặc nội dung đại diện đúng phạm vi.
+A new non-zero-byte object is not sufficient; it could contain other source data. Confirm the marker or representative content within the right scope.
 
-## 11. Đọc object mẫu để xác nhận hợp đồng dữ liệu
+## 11. Read sample objects to verify the data contract
 
-Dùng công cụ được phép và danh tính phù hợp trong môi trường kiểm tra. Đọc theo định dạng cùng cơ chế nén của archive.
+Use authorized tools and appropriate identities in the test environment. Read according to the archive's format and compression mechanism.
 
-Đối chiếu:
+Verify:
 
-- Timestamp sự kiện và múi giờ.
-- Service, source, env hoặc những field định tuyến quan trọng.
-- Message và dấu mốc probe.
-- Request hoặc trace context cần giữ, nếu thuộc phạm vi.
-- Những field đã chuẩn hóa hoặc chuyển đơn vị.
-- Giá trị nhạy cảm thử đã được loại theo chính sách.
+- Event timestamp and timezone.
+- `service`, `source`, `env`, or key routing fields.
+- Message and probe marker.
+- Request or trace context to preserve, if in scope.
+- Normalized or unit-converted fields.
+- Test sensitive values removed per policy.
 
-Đừng giả định object là bản raw của file nguồn. So với hợp đồng output đã thiết kế, đồng thời ghi những biến đổi đã xảy ra.
+Do not assume the object is the raw source file. Compare against the designed output contract and document observed transformations.
 
-Nếu một field đã bị mất trước archive, việc chỉ tăng thời gian giữ object không khôi phục field đó.
+If a field was lost before archiving, simply extending object retention will not recover that field.
 
-## 12. Kiểm tra phương án tìm lại
+## 12. Test the retrieval plan
 
-Ghi được dữ liệu là một nửa bài toán. Cần diễn tập phương án đọc lại bằng một khoảng nhỏ theo khả năng sản phẩm.
+Writing data is half the problem. Rehearse the read-back plan using a small span per product capabilities.
 
-Những điều cần xác nhận:
+Things to confirm:
 
-- Có thể xác định archive và phạm vi thời gian chứa dữ liệu không?
-- Danh tính có đọc cùng giải mã được object không?
-- Trạng thái lớp lưu có cần bước restore không?
-- Cơ chế tìm hoặc rehydration được hỗ trợ có nhận diện dữ liệu không?
-- Tập dữ liệu phục hồi có thể được người có trách nhiệm truy vấn không?
-- Thời gian cùng mức sử dụng có phù hợp nhu cầu không?
+- Can you identify the archive and time range containing the data?
+- Can the identity read and decrypt objects?
+- Does the storage class state require a restore step?
+- Does the supported search or rehydration mechanism recognize the data?
+- Can responsible users query the restored dataset?
+- Do time and usage fit needs?
 
-Không mặc định một thao tác đọc cloud bằng tài khoản cá nhân chứng minh đường rehydration của Datadog hoạt động. Hai danh tính và cơ chế có thể khác nhau.
+Do not assume a cloud read operation with a personal account proves Datadog's rehydration path works. The two identities and mechanisms can differ.
 
-Một lần phục hồi mẫu thành công hỗ trợ khả năng của phạm vi đó. Nó không chứng minh mọi object, mọi năm dữ liệu hoặc mọi lớp lưu đều sẵn sàng.
+One successful sample restore supports capability for that scope. It does not prove every object, every year of data, or every storage class is ready.
 
-## 13. Theo dõi archive theo hoạt động kỳ vọng
+## 13. Monitor archives against expected activity
 
-Các tín hiệu cần xem xét theo khả năng triển khai:
+Signals to watch per deployment capabilities:
 
-- Lỗi ghi hoặc xác thực mới.
-- Object mới trong những khoảng có dữ liệu được kỳ vọng.
-- Thay đổi bất thường về số object hoặc khối lượng.
-- Đích, prefix hoặc policy bị đổi.
-- Lỗi dùng khóa hoặc quyền đọc lại.
-- Kết quả các lần diễn tập phục hồi.
+- New write or authentication errors.
+- New objects during windows with expected data.
+- Unusual changes in object counts or volume.
+- Changes to destination, prefix, or policies.
+- Key usage or read-back permission errors.
+- Results of restoration drills.
 
-### Không có object mới cần bối cảnh
+### Lack of new objects requires context
 
-Một nguồn ít hoạt động có thể không tạo dữ liệu trong khoảng đó. Không có object mới không tự chứng minh archive hỏng.
+A quiet source may generate no data in that window. Having no new objects does not automatically prove the archive is broken.
 
-Đối chiếu với lượng logs đầu vào thuộc filter và cơ chế batching. Tương tự, object mới liên tục không tự chứng minh nguồn quan trọng nhất vẫn được chọn.
+Compare against input log volume matching the filter and batching behavior. Conversely, continuous new objects do not prove the most critical source is still being selected.
 
-Theo dõi theo nhóm nguồn và nhu cầu, không chỉ tổng dung lượng bucket.
+Monitor by source group and requirement, not solely total bucket size.
 
-## 14. Bảng khoanh vùng lỗi
+## 14. Troubleshooting table
 
-| Hiện tượng | Kiểm tra tiếp |
+| Symptom | Check next |
 | --- | --- |
-| Không có object mới | Filter, dữ liệu đầu vào, đích, batching và lỗi ghi |
-| Bucket đúng nhưng prefix khác | Cấu hình archive có hiệu lực và layout được sản phẩm tạo |
-| Ghi bị từ chối | Danh tính, policy tài nguyên, phạm vi path và quyền khóa nếu có |
-| Object có nhưng không thấy probe | Filter, timestamp, batch khác, nội dung sau pipeline |
-| Đọc cloud được nhưng không phục hồi được | Danh tính đọc của luồng phục hồi, layout, định dạng và hỗ trợ sản phẩm |
-| Dữ liệu cũ không đọc được | Lifecycle, trạng thái lớp lưu, khóa và quyền còn hiệu lực |
-| Archive trống với một loại log | Nguồn bị loại trước ingestion hoặc không còn khớp filter |
-| Mức sử dụng tăng nhanh | Filter rộng, logs trùng, debug, nhiều nguồn và hoạt động đọc lại |
-| Log đã index nhưng không có archive | Hai chính sách khác nhau; kiểm tra cấu hình archive riêng |
+| No new objects | Filter, input data, destination, batching, and write errors |
+| Right bucket but different prefix | Effective archive configuration and product-generated layout |
+| Write denied | Identity, resource policy, path scope, and key permissions if any |
+| Object exists but probe missing | Filter, timestamp, different batch, post-pipeline content |
+| Cloud read works but restore fails | Restoration stream read identity, layout, format, and product support |
+| Old data unreadable | Lifecycle, storage class state, keys, and active permissions |
+| Archive empty for one log type | Source dropped before ingestion or no longer matches filter |
+| Usage grows rapidly | Broad filter, duplicate logs, debug logs, multiple sources, and read-back activity |
+| Log indexed but not archived | Two separate policies; check archive configuration independently |
 
-Không xử lý lỗi quyền bằng cách mở bucket công khai. Không chuyển hoặc đổi tên dữ liệu chỉ để thử khi chưa biết cơ chế đọc lại phụ thuộc layout nào.
+Do not fix permission errors by making a bucket public. Do not move or rename data to test before knowing which layout the read-back mechanism depends on.
 
-## 15. Chi phí gồm nhiều nhóm khác nhau
+## 15. Costs span multiple categories
 
-Lập kế hoạch theo:
+Plan around:
 
 ```text
-Dữ liệu đi qua Datadog theo sản phẩm.
-Khối lượng và số object lưu trên cloud.
-Các thao tác ghi, liệt kê và đọc.
-Chuyển dữ liệu theo đường mạng liên quan.
-Chuyển lớp hoặc restore nếu có.
-Hoạt động scan, rehydration và tập tìm kiếm được tạo theo cơ chế sử dụng.
-Công việc quản trị cùng kiểm tra phục hồi.
+Data passing through Datadog per product.
+Volume and object count stored in the cloud.
+Write, list, and read operations.
+Relevant network data transfer.
+Storage class transitions or restores if any.
+Scanning, rehydration, and created search sets per usage mechanism.
+Administrative work and restoration testing.
 ```
 
-Cách tính cụ thể phụ thuộc provider, lớp lưu, sản phẩm và điều khoản. Bài học không đưa ra giá hoặc một tỷ lệ tiết kiệm chung.
+Exact accounting depends on provider, storage class, product, and terms. This lesson does not quote prices or a universal savings percentage.
 
-Archive có thể giúp tách nhu cầu lưu khỏi index thường xuyên, nhưng tổng chi phí còn phụ thuộc tần suất cần tìm lại. Một đích có giá lưu thấp có thể không phù hợp nếu phải phục hồi rất thường xuyên hoặc cần phản ứng ngay.
+Archiving can help separate storage needs from frequent indexing, but total cost also depends on how often retrieval is needed. A destination with low storage pricing may not fit if frequent restoration or immediate response is required.
 
-Đo một workload đại diện và một lần đọc lại nhỏ. Đừng chỉ so dung lượng raw của file nguồn với con số lưu object đã nén rồi kết luận toàn bộ hiệu quả.
+Measure a representative workload and a small read-back test. Do not compare raw source file size alone against compressed object storage size to conclude overall efficiency.
 
-## 16. Thay filter, đích hoặc lifecycle cần ghi mốc
+## 16. Changing filters, destinations, or lifecycles requires timestamp markers
 
-### Thay filter
+### Changing filters
 
-Dữ liệu mới có thể được chọn khác. Dữ liệu cũ chưa từng archive không tự xuất hiện chỉ vì filter được mở rộng.
+New data may be selected differently. Old data never archived does not appear automatically just because a filter was widened.
 
-### Thay đích hoặc prefix
+### Changing destination or prefix
 
-Lịch sử có thể nằm ở đích cũ còn dữ liệu mới sang đích mới. Ghi mốc cùng nguồn để người điều tra biết phải tìm ở đâu.
+History may sit at the old destination while new data goes to the new one. Record timestamps and sources so investigators know where to look.
 
-### Thay lifecycle hoặc khóa
+### Changing lifecycle or keys
 
-Có thể ảnh hưởng khả năng đọc hoặc xóa dữ liệu cũ theo cơ chế cloud. Xác nhận phạm vi áp dụng và diễn tập những phần quan trọng trước khi dựa vào phương án mới.
+Can affect readability or deletion of old data per cloud mechanisms. Confirm applied scope and rehearse critical parts before relying on the new setup.
 
-Không dọn object ở prefix dùng chung chỉ để kết thúc một lab. Chỉ xử lý tài nguyên lab thuộc phạm vi đã được xác định và còn cần giữ gì theo chính sách.
+Do not clean up objects in a shared prefix just to finish a lab. Only touch lab resources within the defined scope and check what still needs to be retained per policy.
 
-## 17. Tình huống: index không giữ info nhưng archive cần giữ
+## 17. Scenario: index drops info, archive must keep it
 
-Một nhóm giữ error trong index để tìm nhanh, còn info hoạt động được loại khỏi index theo thiết kế. Archive được cấu hình cho tập logs production cần điều tra dài hơn.
+A team keeps errors in the index for fast search while operational info logs are excluded from the index by design. An archive is configured for production logs needing longer investigation.
 
-Để xác nhận đúng:
+To verify properly:
 
-1. Chọn một info record lab phù hợp với chính sách archive đã thiết kế.
-2. Xác nhận nó tới đường ingestion và được xử lý đúng.
-3. Xác nhận việc không có trong index là kết quả exclusion dự kiến.
-4. Tìm record trong object archive mới theo cơ chế và khoảng thời gian phù hợp.
-5. Kiểm tra những field cần cho điều tra vẫn còn.
-6. Diễn tập đọc lại nhỏ nếu đó là yêu cầu sử dụng.
+1. Pick a lab info record matching the designed archive policy.
+2. Confirm it reaches ingestion and is processed properly.
+3. Confirm its absence from the index is the expected exclusion outcome.
+4. Locate the record in a new archive object using appropriate mechanisms and time range.
+5. Verify fields needed for investigation remain intact.
+6. Rehearse a small read-back if required by usage.
 
-Không dùng việc tìm kiếm index trống để kết luận archive cũng trống. Cũng không dùng object mới như bằng chứng record cụ thể đã được giữ nếu chưa đọc nội dung hoặc có bằng chứng tương đương.
+Do not use an empty index search to conclude the archive is also empty. Nor treat a new object as proof a specific record was kept without inspecting content or equivalent evidence.
 
-## 18. Mẫu thiết kế archive
+## 18. Archive design template
 
 ```text
-Mục đích và người phụ trách:
-Nguồn / env / service thuộc phạm vi:
-Filter và thứ tự nếu có:
-Những xử lý xảy ra trước archive:
+Purpose and owner:
+Sources / env / services in scope:
+Filter and order if any:
+Processing occurring before archive:
 
-Cloud / account hoặc project:
-Bucket hoặc container / prefix:
-Vùng và đường dữ liệu:
-Danh tính ghi:
-Danh tính hoặc cơ chế đọc lại:
-Phạm vi quyền:
-Mã hóa và quản lý khóa:
+Cloud / account or project:
+Bucket or container / prefix:
+Region and data path:
+Write identity:
+Read-back identity or mechanism:
+Permission scope:
+Encryption and key management:
 
-Lifecycle, mốc tuổi và thời gian giữ:
-Lớp lưu và điều kiện đọc:
-Layout / định dạng đã xác nhận:
+Lifecycle, age thresholds, and retention period:
+Storage class and read conditions:
+Confirmed layout / format:
 
-Probe và khoảng UTC:
-Object cùng nội dung đã kiểm tra:
-Kết quả đọc lại hoặc phục hồi mẫu:
-Những nhóm chi phí đã đánh giá:
-Giới hạn và mốc cần thử lại:
+Probe and UTC window:
+Inspected object and content:
+Sample read-back or restoration result:
+Evaluated cost categories:
+Limits and re-test schedule:
 ```
 
-Không điền giá trị key hoặc token vào biểu mẫu. Dùng tham chiếu để người có quyền tìm cấu hình tương ứng.
+Do not enter literal key or token values in the form. Use references so authorized personnel can locate the corresponding configurations.
 
-## 19. Bài tập thực hành tư duy
+## 19. Thinking exercise
 
-Một archive ghi được object vào bucket. Sau vài tháng, lifecycle chuyển chúng sang lớp cần restore. Key mã hóa bị đổi quyền. Nhóm vận hành chỉ lưu một link saved view và tin rằng mọi logs cũ có thể tìm ngay. Một số source mới còn dùng env khác filter archive.
+An archive writes objects to a bucket. After several months, lifecycle rules move them to a class requiring restoration. Encryption key permissions are changed. The operations team only saved a saved-view link and believes all old logs can be searched immediately. Several new sources also use a different `env` than the archive filter.
 
-Hãy trả lời:
+Answer:
 
-1. Những giả định nào chưa được kiểm chứng về đọc lại?
-2. Vì sao ghi object thành công không bảo đảm giải mã cùng phục hồi được?
-3. Saved view giữ được gì và không giữ gì?
-4. Thay env ảnh hưởng phạm vi archive thế nào?
-5. Cần một diễn tập nhỏ với những bước nào?
-6. Phải ghi mốc, quyền và lifecycle ra sao để điều tra dữ liệu cũ?
-7. Những nhóm chi phí nào cần tính ngoài dung lượng lưu?
-8. Có thể khôi phục logs chưa từng khớp archive chỉ bằng mở rộng filter hôm nay không?
+1. Which untested assumptions exist regarding read-back?
+2. Why does successful object writing not guarantee decryption and restoration?
+3. What does a saved view preserve and not preserve?
+4. How does changing `env` affect archive scope?
+5. What steps should a small rehearsal include?
+6. How must timestamps, permissions, and lifecycles be documented to investigate old data?
+7. Which cost categories must be counted beyond storage volume?
+8. Can logs that never matched the archive be recovered simply by widening the filter today?
 
-Bài làm đạt yêu cầu khi tách ghi, lưu, đọc và khả năng tìm kiếm; không coi bucket có dữ liệu là phương án phục hồi đã hoàn tất.
+An answer is satisfactory when it separates writing, storing, reading, and searchability, and does not treat a bucket containing data as a complete recovery plan.
 
-## 20. Tự kiểm tra
+## 20. Self-check
 
-1. Archive khác index về mục đích cùng cách sử dụng như thế nào?
-2. Vì sao archive không mặc định là raw backup của mọi nguồn?
-3. Quyền ghi và quyền đọc lại cần được kiểm tra riêng ra sao?
-4. Vòng đời khóa mã hóa có thể ảnh hưởng dữ liệu vẫn tồn tại thế nào?
-5. Tuổi object khác tuổi sự kiện ở điểm nào?
-6. Vì sao cần giữ layout mà cơ chế phục hồi hỗ trợ?
-7. Một probe archive thành công cần có những bằng chứng nào?
-8. Không có object mới và có object mới đều cần bối cảnh gì?
-9. Khi đổi filter, đích hoặc lifecycle, lịch sử cần được ghi nhận thế nào?
+1. How do archives differ from indexes in purpose and usage?
+2. Why is an archive not a raw backup of every source by default?
+3. How should write permissions and read-back permissions be verified separately?
+4. How can encryption key lifecycles affect data that still exists?
+5. How does object age differ from event age?
+6. Why preserve the layout supported by the restoration mechanism?
+7. What evidence does a successful archive probe require?
+8. What context do both “no new objects” and “new objects present” require?
+9. When changing filters, destinations, or lifecycles, how should history be documented?
 
-Hãy trả lời bằng một nguồn log, một đích lưu và một phép đọc lại cụ thể. Archive có giá trị vận hành khi dữ liệu được chọn đúng, giữ đúng và thực sự sử dụng lại được trong điều kiện đã thiết kế.
+Answer using a concrete log source, storage destination, and read-back test. Archives deliver operational value when data is properly selected, properly stored, and genuinely reusable under designed conditions.

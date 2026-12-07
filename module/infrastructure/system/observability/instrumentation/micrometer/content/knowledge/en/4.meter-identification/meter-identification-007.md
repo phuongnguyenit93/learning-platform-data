@@ -1,51 +1,51 @@
-# Xung đột khi cùng danh tính được đăng ký bằng các loại meter khác nhau
+# Conflicts When the Same Identity Is Registered with Different Meter Types
 
-Trong Micrometer, một meter được đăng ký vào `MeterRegistry` bằng tên metric và các tag mô tả ngữ cảnh. Registry dùng danh tính đó để tìm meter đã tồn tại hoặc tạo meter mới. Vì vậy, cùng một danh tính không thể đại diện ổn định cho hai loại phép đo có ngữ nghĩa khác nhau, chẳng hạn vừa là `Counter` vừa là `Gauge`.
+In Micrometer, a meter is registered in a `MeterRegistry` by its metric name and tags describing its context. The registry uses that identity to look up an existing meter or create a new one. Therefore, the same identity cannot stably represent two measurement types with different semantics—such as being both a `Counter` and a `Gauge`.
 
-Xung đột thường xuất hiện khi nhiều thành phần cùng instrument một hoạt động: một nơi đăng ký counter, nơi khác đăng ký gauge với cùng tên và tag; hoặc một meter tùy chỉnh trùng với meter do Spring Boot tự động tạo. Khi đó, ứng dụng có thể gặp lỗi ngay tại thời điểm đăng ký, hoặc một lần đăng ký bị bỏ qua nếu đó là trường hợp đăng ký lặp cùng loại. Với registry xuất metrics, còn có thể xuất hiện ràng buộc bổ sung ở cấp metric family của backend.
+Conflicts typically arise when multiple components instrument the same activity: one place registers a counter while another registers a gauge with the same name and tags; or a custom meter collides with a meter automatically created by Spring Boot. When this happens, the application may fail immediately at registration time, or one registration may be ignored if it is a repeated registration of the same type. With exporting registries, additional constraints can also arise at the backend's metric family level.
 
-Bài học này giải thích cách nhận diện xung đột, cách tái hiện bằng `SimpleMeterRegistry`, cách tìm nguồn đăng ký trùng và cách thiết kế tên metric để tránh xung đột.
+This lesson explains how to recognize conflicts, how to reproduce them with `SimpleMeterRegistry`, how to locate the duplicate registration source, and how to design metric names to avoid conflicts.
 
-## 1. Danh tính của meter trong Micrometer
+## 1. Meter Identity in Micrometer
 
-Trong một `MeterRegistry`, danh tính của meter chủ yếu được xác định bởi:
+Within a `MeterRegistry`, a meter's identity is primarily determined by:
 
-- **Tên metric:** tên ổn định mô tả đại lượng cần đo, ví dụ `jobs.completed`.
-- **Tập tag:** các cặp key/value mô tả chiều phân tích, ví dụ `queue=email` hoặc `region=ap-southeast-1`.
+- **Metric name:** a stable name describing the quantity to measure, such as `jobs.completed`.
+- **Tag set:** key/value pairs describing analytical dimensions, such as `queue=email` or `region=ap-southeast-1`.
 
-Có thể hình dung danh tính như sau:
+You can picture the identity as:
 
 ```text
 Meter ID = metric name + tag set
 ```
 
-Ví dụ:
+Example:
 
-| Tên | Tags | Danh tính |
+| Name | Tags | Identity |
 |---|---|---|
 | `jobs.completed` | `queue=email` | `jobs.completed{queue=email}` |
 | `jobs.completed` | `queue=video` | `jobs.completed{queue=video}` |
-| `jobs.completed` | `queue=email, region=ap-southeast-1` | Một danh tính khác |
-| `jobs.failed` | `queue=email` | Một danh tính khác |
+| `jobs.completed` | `queue=email, region=ap-southeast-1` | Another identity |
+| `jobs.failed` | `queue=email` | Another identity |
 
-Hai meter có cùng tên nhưng tag khác nhau thường là hai meter riêng biệt trong registry. Ngược lại, nếu cả tên và tập tag giống nhau, registry coi chúng là cùng một danh tính. Loại meter không phải là cách để tạo một danh tính độc lập thứ hai cho cùng tên và tag.
+Two meters with the same name but different tags are usually two separate meters in the registry. Conversely, if both the name and the tag set are identical, the registry considers them the same identity. Meter type is not a way to create a second independent identity for the same name and tags.
 
-Một registry có thể áp dụng `MeterFilter` để đổi tên hoặc chuẩn hóa tag trước khi lưu meter. Do đó, hai meter ban đầu khác nhau vẫn có thể trở thành cùng danh tính sau khi filter biến đổi. Khi điều tra, cần xem cả tên và tag sau khi áp dụng filter.
+A registry may apply `MeterFilter` rules to rename or normalize tags before storing a meter. Thus, two originally distinct meters can still become the same identity after filter transformations. During investigation, inspect both the name and tags after filters are applied.
 
-Danh tính được quản lý trong phạm vi từng `MeterRegistry`. Hai registry độc lập có thể chứa meter cùng tên và tag. Tuy nhiên, nếu chúng cùng export sang một backend hoặc cùng một namespace, các quy tắc của backend vẫn cần được đáp ứng.
+Identity is managed within the scope of each `MeterRegistry`. Two independent registries can contain meters with the same name and tags. However, if they both export to the same backend or share a namespace, backend rules still need to be satisfied.
 
-## 2. Vì sao không thể dùng cùng danh tính cho nhiều loại meter?
+## 2. Why Cannot the Same Identity Be Used for Multiple Meter Types?
 
-Mỗi loại meter có cách ghi nhận và diễn giải khác nhau:
+Each meter type has different recording and interpretation semantics:
 
-| Loại meter | Ý nghĩa | Cách cập nhật |
+| Meter Type | Meaning | How It Is Updated |
 |---|---|---|
-| **Counter** | Số sự kiện tích lũy | Tăng bằng `increment()` |
-| **Gauge** | Giá trị trạng thái hiện tại | Đọc từ một đối tượng hoặc hàm cung cấp giá trị |
-| **Timer** | Số lần thực hiện và thời lượng | Ghi nhận thời gian bằng `record(...)` |
-| **DistributionSummary** | Phân bố của một đại lượng số | Ghi nhận mẫu bằng `record(value)` |
+| **Counter** | Cumulative event count | Incremented via `increment()` |
+| **Gauge** | Current state value | Read from an object or value-supplying function |
+| **Timer** | Execution count and duration | Duration recorded via `record(...)` |
+| **DistributionSummary** | Distribution of a numeric quantity | Samples recorded via `record(value)` |
 
-Giả sử ứng dụng đăng ký:
+Suppose an application registers:
 
 ```java
 Counter completed = registry.counter(
@@ -54,7 +54,7 @@ Counter completed = registry.counter(
 );
 ```
 
-Một lớp khác lại đăng ký:
+And another class registers:
 
 ```java
 Gauge.builder(
@@ -66,29 +66,29 @@ Gauge.builder(
     .register(registry);
 ```
 
-Cả hai lời gọi đều yêu cầu cùng tên `jobs.completed` và cùng tag `queue=email`, nhưng một meter là Counter và meter còn lại là Gauge. Registry đã có meter cho danh tính này và không thể trả về một đối tượng vừa có hành vi Counter vừa có hành vi Gauge.
+Both calls request the same name `jobs.completed` and the same tag `queue=email`, yet one meter is a Counter and the other is a Gauge. The registry already has a meter for this identity and cannot return an object that exhibits both Counter and Gauge behavior.
 
-Trong các phiên bản Micrometer hiện hành, quy trình đăng ký kiểm tra loại meter đã tồn tại. Khi loại được yêu cầu không khớp với loại của meter hiện có, `MeterRegistry` ném `IllegalArgumentException` với thông báo cho biết đã có meter khác loại cùng tên. Chi tiết thông báo có thể thay đổi theo phiên bản, nhưng nguyên nhân là cùng danh tính đang được dùng cho các loại meter không tương thích.
+In current Micrometer versions, the registration flow checks the existing meter's type. When the requested type does not match the existing meter's type, `MeterRegistry` throws an `IllegalArgumentException` stating that a meter of a different type already exists with the same name. Exact message details may vary by version, but the root cause is that the same identity is being used for incompatible meter types.
 
-## 3. Phân biệt đăng ký lặp và xung đột loại meter
+## 3. Distinguishing Repeated Registration from Meter Type Conflict
 
-Không phải mọi lần đăng ký lại đều là xung đột loại. Cần phân biệt các trường hợp sau:
+Not every repeated registration is a type conflict. Distinguish the following cases:
 
-| Trường hợp | Kết quả thường gặp |
+| Case | Typical Outcome |
 |---|---|
-| Cùng tên, cùng tag, cùng loại meter | Registry trả về meter đã tồn tại; không tạo một meter độc lập thứ hai |
-| Cùng tên, cùng tag, khác loại meter | Đăng ký thất bại do loại meter không khớp; thường ném `IllegalArgumentException` |
-| Cùng tên, tag khác nhau, cùng loại meter | Registry có thể quản lý các meter riêng biệt |
-| Cùng tên, tag khác nhau, khác loại meter | Có thể tồn tại như các ID riêng trong core registry, nhưng backend có thể áp dụng quy tắc cùng metric family phải cùng loại |
-| Cùng danh tính trong hai registry độc lập | Mỗi registry quản lý meter riêng; việc export vẫn phụ thuộc quy tắc backend |
+| Same name, same tags, same meter type | Registry returns the existing meter; does not create a second independent meter |
+| Same name, same tags, different meter type | Registration fails due to type mismatch; typically throws `IllegalArgumentException` |
+| Same name, different tags, same meter type | Registry can manage separate meters |
+| Same name, different tags, different meter type | Can exist as separate IDs in the core registry, but the backend may enforce a rule that a metric family must share one type |
+| Same identity in two independent registries | Each registry manages its own meter; exporting still depends on backend rules |
 
-Đăng ký lặp một Gauge hoặc function-tracking meter với cùng danh tính cũng cần chú ý. Registry chỉ giữ một meter cho danh tính đó; việc đăng ký lại không thay thế đối tượng hoặc hàm đang được theo dõi. Micrometer có thể ghi cảnh báo rằng Gauge, FunctionCounter hoặc FunctionTimer đã được đăng ký và lần đăng ký mới bị bỏ qua.
+Repeatedly registering a Gauge or function-tracking meter with the same identity also deserves attention. The registry keeps only one meter for that identity; re-registering does not replace the tracked object or function. Micrometer may log a warning that the Gauge, FunctionCounter, or FunctionTimer has already been registered and the new registration is ignored.
 
-Ví dụ, nếu một Gauge đã theo dõi `queueA::size`, việc đăng ký lại cùng tên và tag với `queueB::size` không có nghĩa registry chuyển sang theo dõi `queueB`. Gauge ban đầu vẫn là meter được giữ lại. Đây là lỗi dễ bị nhầm với xung đột loại vì log có thể chỉ nói registration bị ignored.
+For example, if a Gauge already tracks `queueA::size`, re-registering the same name and tags with `queueB::size` does not make the registry switch to tracking `queueB`. The original Gauge remains the registered meter. This mistake is easily confused with a type conflict because logs may merely say the registration was ignored.
 
-## 4. Tái hiện xung đột bằng SimpleMeterRegistry
+## 4. Reproducing the Conflict with SimpleMeterRegistry
 
-Có thể tái hiện lỗi trong unit test mà không cần kết nối Prometheus hay một hệ thống giám sát bên ngoài.
+You can reproduce the error in a unit test without connecting to Prometheus or an external monitoring system.
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -129,9 +129,9 @@ class MeterIdentityConflictTest {
 }
 ```
 
-Test tạo Counter trước, sau đó cố gắng tạo Gauge với cùng tên và tag. Lời gọi đăng ký Gauge phải thất bại vì danh tính đó đã thuộc về Counter.
+The test creates a Counter first, then attempts to create a Gauge with the same name and tag. The Gauge registration call must fail because that identity already belongs to the Counter.
 
-Có thể kiểm tra trường hợp đăng ký cùng loại để hiểu registry tái sử dụng meter:
+You can test the same-type registration case to verify how the registry reuses meters:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -154,51 +154,51 @@ void reusesMeterWithTheSameIdentityAndType() {
 }
 ```
 
-Kết quả mong đợi là hai biến tham chiếu đến cùng một Counter trong registry. Nếu hai lớp đều gọi `increment()`, chúng cùng cập nhật một meter. Vì vậy, đăng ký lặp cùng loại có thể không gây exception nhưng vẫn làm số đo tăng từ nhiều nơi ngoài dự kiến. Đây là vấn đề về quyền sở hữu instrumentation và ngữ nghĩa số liệu, cần được xem xét ngay cả khi ứng dụng không gặp lỗi runtime.
+The expected result is that both variables reference the same Counter in the registry. If both classes call `increment()`, they update one meter together. Therefore, repeated registration of the same type may not throw an exception yet still cause measurements to increment from multiple unexpected places. This is an instrumentation ownership and measurement semantics issue that should be reviewed even when the application has no runtime errors.
 
-## 5. Những tình huống thực tế gây xung đột
+## 5. Real-World Scenarios That Cause Conflicts
 
-### Một meter tự động và một meter tùy chỉnh trùng nhau
+### An Auto-Configured Meter Collides with a Custom Meter
 
-Spring Boot Actuator và các instrumentation tích hợp có thể tự đăng ký meter cho HTTP server, JVM, datasource, cache hoặc các thành phần nền tảng khác. Nếu mã ứng dụng tạo meter tùy chỉnh với cùng tên và tag sau khi filter áp dụng, hai nơi có thể đụng cùng danh tính.
+Spring Boot Actuator and built-in instrumentations automatically register meters for HTTP servers, JVM, datasources, caches, or other platform components. If application code creates a custom meter whose post-filter name and tags match one of those, two places can collide on the same identity.
 
-Ví dụ, ứng dụng tự tạo một Counter có tên đã được một instrumentation khác dùng làm Timer. Khi cả hai đăng ký vào cùng registry với cùng tag, đăng ký thứ hai không phù hợp với loại đã tồn tại.
+For instance, an application manually creates a Counter with a name already used by another instrumentation as a Timer. When both register into the same registry with the same tags, the second registration is incompatible with the existing type.
 
-Cách xử lý là kiểm tra các meter có sẵn trước khi tạo meter tùy chỉnh, giữ nguyên tên chuẩn của instrumentation tự động và chọn tên riêng có ý nghĩa cho số đo nghiệp vụ.
+The solution is to check existing meters before creating custom ones, preserve standard auto-configured instrumentation names, and choose distinct, meaningful names for business measurements.
 
-### Hai lớp nghiệp vụ dùng chung một tên nhưng hiểu khác ý nghĩa
+### Two Business Classes Share a Name with Different Meanings
 
-Một lớp dùng `payment.amount` để đo tổng giá trị thanh toán bằng DistributionSummary; lớp khác dùng cùng tên để đo số giao dịch bằng Counter. Cùng tên nhưng đơn vị và ý nghĩa khác nhau khiến dashboard không thể diễn giải thống nhất.
+One class uses `payment.amount` to measure total payment value with a DistributionSummary; another class uses the same name to count transactions with a Counter. Sharing a name while differing in unit and meaning prevents dashboards from interpreting the data consistently.
 
-Ngay cả khi đổi tag để hai ID khác nhau, việc đặt cùng tên cho hai đại lượng không cùng ngữ nghĩa vẫn gây khó khăn cho backend và người đọc dashboard. Hãy đặt tên riêng, ví dụ:
+Even if tags are changed so the two IDs differ, giving the same name to two semantically different quantities creates difficulties for backends and dashboard readers. Assign separate names, such as:
 
-- `payment.amount`: phân bố giá trị thanh toán.
-- `payment.transactions`: số giao dịch.
+- `payment.amount`: distribution of payment amounts.
+- `payment.transactions`: number of transactions.
 
-### MeterFilter làm hai danh tính nhập thành một
+### MeterFilter Merges Two Identities into One
 
-Một filter có thể chuẩn hóa tên hoặc tag. Ví dụ, hai tag `region=SG` và `region=Singapore` có thể bị chuẩn hóa thành cùng giá trị `region=Singapore`. Nếu hai nơi đăng ký hai loại meter khác nhau, chúng có thể đụng nhau sau bước mapping.
+A filter can normalize names or tags. For example, two tags `region=SG` and `region=Singapore` may be normalized to the same value `region=Singapore`. If two places register two different meter types, they can collide after the mapping step.
 
-Khi thêm filter, cần đánh giá tác động lên tất cả meter hiện có. Không nên loại bỏ tag hoặc gộp giá trị tag nếu việc đó khiến các meter khác loại hoặc khác ý nghĩa trở thành cùng danh tính.
+When adding a filter, evaluate its impact on all existing meters. Do not drop tags or merge tag values if doing so turns meters of different types or meanings into the same identity.
 
-### Hai meter khác ID nhưng đụng metric family khi export
+### Two Meters with Different IDs Collide on Metric Family During Export
 
-Danh tính ở Micrometer core và quy tắc đặt tên của backend là hai lớp khác nhau. Một Timer có thể được chuyển thành nhiều chuỗi metric khi export, với hậu tố cho đơn vị thời gian và thống kê. Một meter khác có tên trùng với một tên đã được tạo ra trong quá trình chuyển đổi có thể gây xung đột ở backend, dù hai `Meter.Id` ban đầu không giống nhau.
+Identity in Micrometer core and backend naming rules are two separate layers. A Timer can be expanded into multiple metric series on export, with suffixes for time unit and statistics. Another meter whose name collides with a name generated during that conversion can cause a backend conflict even though the two initial `Meter.Id`s were not identical.
 
-Với Prometheus, các chuỗi thuộc cùng metric family phải tuân theo loại và cấu trúc descriptor nhất quán. Vì vậy, không chỉ kiểm tra tên và tag trong Java; cần xem cả tên sau naming convention và định dạng mà registry xuất ra. Quy tắc kiểm tra và thời điểm phát hiện có thể khác nhau giữa các phiên bản registry.
+With Prometheus, series belonging to the same metric family must follow a consistent type and descriptor structure. Therefore, do not inspect only names and tags in Java; also inspect post-naming-convention names and the format exported by the registry. Validation rules and detection timing can vary across registry versions.
 
-## 6. Cách tìm nguồn gây xung đột
+## 6. How to Find the Source of a Conflict
 
-Khi gặp lỗi đăng ký meter khác loại, hãy điều tra theo thứ tự:
+When encountering a meter registration type-mismatch error, investigate in order:
 
-1. **Đọc đầy đủ exception và log.** Xác định tên meter, loại hiện có và loại đang được yêu cầu. Ghi lại cả tag nếu thông báo hoặc log cung cấp.
-2. **Tìm mọi nơi đăng ký tên đó.** Tìm `registry.counter(...)`, `registry.gauge(...)`, `registry.timer(...)`, `DistributionSummary.builder(...)`, custom meter và các annotation instrumentation.
-3. **Kiểm tra instrumentation tự động.** Xem Actuator, Spring Integration, thư viện client, datasource, cache hoặc các thành phần khác có đăng ký meter tương ứng không.
-4. **Kiểm tra MeterFilter.** Xem filter có đổi tên, thêm, xóa hoặc chuẩn hóa tag làm hai ID khác nhau nhập thành một không.
-5. **Kiểm tra registry thực tế.** Liệt kê các meter đã đăng ký và xem loại, tên, tag của chúng.
-6. **Kiểm tra tên sau khi export.** Nếu lỗi xuất hiện ở bước scrape hoặc publish, xem naming convention, hậu tố và quy tắc của backend.
+1. **Read the full exception and logs.** Identify the meter name, the existing type, and the requested type. Note the tags as well if provided in the message or logs.
+2. **Search for all registration sites of that name.** Look for `registry.counter(...)`, `registry.gauge(...)`, `registry.timer(...)`, `DistributionSummary.builder(...)`, custom meters, and instrumentation annotations.
+3. **Check auto-configured instrumentation.** Check whether Actuator, Spring Integration, client libraries, datasources, caches, or other components register a matching meter.
+4. **Check MeterFilter rules.** Check whether filters rename, add, remove, or normalize tags in a way that merges two distinct IDs into one.
+5. **Inspect the actual registry.** List registered meters and inspect their types, names, and tags.
+6. **Inspect exported names.** If the error occurs during scraping or publishing, check the naming convention, suffixes, and backend rules.
 
-Có thể in các meter đang có trong registry khi debug:
+You can print meters currently in the registry while debugging:
 
 ```java
 registry.getMeters().forEach(meter -> {
@@ -210,73 +210,72 @@ registry.getMeters().forEach(meter -> {
 });
 ```
 
-Đoạn mã này hữu ích trong môi trường kiểm thử hoặc debug. Tránh in toàn bộ meter liên tục trong luồng xử lý production vì registry có thể chứa nhiều meter và tag.
+This snippet is useful in test or debug environments. Avoid printing all meters repeatedly on production request paths because a registry can contain many meters and tags.
 
-## 7. Thiết kế để tránh xung đột
+## 7. Designing to Avoid Conflicts
 
-### Chọn tên theo đại lượng và ngữ nghĩa
+### Choose Names by Quantity and Semantics
 
-Tên metric cần phản ánh rõ đại lượng được đo. Không tái sử dụng tên chỉ vì các số đo cùng liên quan đến một nghiệp vụ.
+Metric names must clearly reflect the quantity being measured. Do not reuse a name merely because measurements relate to the same business area.
 
-Ví dụ:
+Example:
 
-| Đại lượng | Loại meter phù hợp | Tên đề xuất |
+| Quantity | Appropriate Meter Type | Suggested Name |
 |---|---|---|
-| Số job hoàn tất | Counter | `jobs.completed` |
-| Số job đang chờ | Gauge | `jobs.queue.depth` |
-| Thời gian xử lý job | Timer | `jobs.processing` |
-| Kích thước payload job | DistributionSummary | `jobs.payload.size` |
+| Completed jobs count | Counter | `jobs.completed` |
+| Pending jobs count | Gauge | `jobs.queue.depth` |
+| Job processing duration | Timer | `jobs.processing` |
+| Job payload size | DistributionSummary | `jobs.payload.size` |
 
-Cách đặt tên này làm rõ sự khác biệt giữa sự kiện, trạng thái, thời lượng và phân bố giá trị.
+This naming clarifies the distinction between events, state, duration, and value distributions.
 
-### Dùng tag cho chiều phân tích, không dùng tag để che xung đột
+### Use Tags for Analytical Dimensions, Not to Hide Conflicts
 
-Tag phù hợp để phân nhóm cùng một đại lượng, ví dụ `queue=email` và `queue=video` cho số job hoàn tất. Tag không nên được dùng chỉ để né xung đột giữa Counter và Gauge.
+Tags are appropriate for grouping the same quantity—for example, `queue=email` and `queue=video` for completed job counts. Tags should not be used merely to work around a conflict between a Counter and a Gauge.
 
-Thêm tag `type=counter` hoặc `type=gauge` để tách hai phép đo cùng tên thường tạo ra một metric family khó hiểu, và có thể vẫn vi phạm quy tắc của backend. Khi ngữ nghĩa khác nhau, hãy đổi tên metric.
+Adding tags like `type=counter` or `type=gauge` to separate two measurements under the same name usually creates a confusing metric family and may still violate backend rules. When semantics differ, rename the metric.
 
-### Quy định nơi sở hữu instrumentation
+### Define Instrumentation Ownership
 
-Với mỗi metric quan trọng, nên xác định thành phần chịu trách nhiệm đăng ký và cập nhật nó. Một meter có thể được nhiều lớp sử dụng thông qua cùng đối tượng Counter hoặc Timer đã được inject, nhưng không nên để các lớp tự đăng ký lại cùng tên với ngữ nghĩa riêng.
+For each important metric, designate the component responsible for registering and updating it. A meter can be used by multiple classes through the same injected Counter or Timer instance, but classes should not independently re-register the same name with their own semantics.
 
-Có thể tạo một component chuyên trách metrics nghiệp vụ, cung cấp các phương thức như `recordJobCompleted()`, `recordQueueDepth(...)` hoặc `recordJobDuration(...)`. Các service gọi phương thức đó thay vì tự xây dựng meter ở nhiều vị trí.
+You can create a dedicated business metrics component providing methods such as `recordJobCompleted()`, `recordQueueDepth(...)`, or `recordJobDuration(...)`. Services call those methods instead of constructing meters in multiple locations.
 
-### Chuẩn hóa tên và tag trước khi đăng ký
+### Normalize Names and Tags Before Registration
 
-Tập tag cần ổn định, có số lượng giá trị kiểm soát và nhất quán giữa các nơi instrument. Nếu có MeterFilter để chuẩn hóa tag, hãy kiểm tra xem phép biến đổi có thể làm các meter trùng danh tính hay không.
+Tag sets must be stable, have controlled value counts, and remain consistent across instrumentation sites. If a MeterFilter normalizes tags, verify whether the transformation can cause meters to collide in identity.
 
-Với Prometheus, các meter cùng metric family cũng cần có bộ tag key nhất quán và loại dữ liệu phù hợp. Do đó, quy ước đặt tên và tag nên được thiết kế cùng backend xuất metrics.
+With Prometheus, meters in the same metric family must also have consistent tag key sets and compatible data types. Thus, naming and tag conventions should be designed alongside the export backend.
 
-## 8. Phân biệt lỗi ở Micrometer core và lỗi ở backend
+## 8. Distinguishing Errors in Micrometer Core from Backend Errors
 
-| Lớp phát hiện | Dấu hiệu | Hướng kiểm tra |
+| Detection Layer | Symptom | Investigation Direction |
 |---|---|---|
-| Micrometer core | `IllegalArgumentException` khi đăng ký cùng ID bằng class meter khác | Tên, tag, thứ tự đăng ký và MeterFilter |
-| Micrometer core, đăng ký lặp cùng loại | Cảnh báo Gauge hoặc function meter đã tồn tại; lần đăng ký mới bị bỏ qua | Nơi tạo meter đầu tiên và đối tượng đang được theo dõi |
-| Registry exporter | Lỗi khi đăng ký, publish hoặc scrape dù ID core khác nhau | Naming convention, metric family, loại và descriptor sau khi export |
-| Dashboard/backend query | Metric không xuất hiện hoặc bị gộp ngoài dự kiến | Tên sau chuyển đổi, tag keys, quy tắc tổng hợp và cấu hình backend |
+| Micrometer core | `IllegalArgumentException` when registering the same ID with a different meter class | Name, tags, registration order, and MeterFilter |
+| Micrometer core, repeated same-type registration | Warning that Gauge or function meter already exists; new registration ignored | Where the first meter was created and which object is being tracked |
+| Registry exporter | Error when registering, publishing, or scraping despite distinct core IDs | Naming convention, metric family, type, and descriptors after export |
+| Dashboard/backend query | Metric missing or unexpectedly merged | Post-conversion name, tag keys, aggregation rules, and backend config |
 
-Không nên xử lý mọi lỗi bằng cách đổi tag ngẫu nhiên hoặc xóa meter khỏi registry. Trước hết cần xác định xung đột nằm ở danh tính Micrometer hay ở tên và descriptor sau khi export.
+Do not fix every error by randomly changing tags or removing meters from the registry. First determine whether the conflict lies in Micrometer identity or in post-export names and descriptors.
 
-## 9. Checklist kiểm tra
+## 9. Verification Checklist
 
-- [ ] Xác nhận tên metric và toàn bộ tag của hai lần đăng ký.
-- [ ] Xác định loại meter đã được đăng ký trước và loại đang được yêu cầu.
-- [ ] Kiểm tra các instrumentation tự động và meter tùy chỉnh cùng dùng registry.
-- [ ] Kiểm tra MeterFilter có làm thay đổi tên hoặc tag không.
-- [ ] Dùng `SimpleMeterRegistry` để viết test tái hiện xung đột.
-- [ ] Dùng một tên metric riêng cho mỗi đại lượng có ngữ nghĩa khác nhau.
-- [ ] Không dùng tag `type` để che việc dùng sai tên metric.
-- [ ] Xác nhận các meter cùng metric family đáp ứng quy tắc của backend.
-- [ ] Kiểm tra tên và tag sau khi registry chuyển đổi để export.
-- [ ] Xác định một nơi sở hữu việc đăng ký và cập nhật meter nghiệp vụ.
+- [ ] Confirm the metric name and all tags of both registrations.
+- [ ] Identify the meter type registered first and the type being requested.
+- [ ] Check auto-configured instrumentations and custom meters sharing the registry.
+- [ ] Check whether any MeterFilter alters names or tags.
+- [ ] Write a test with `SimpleMeterRegistry` reproducing the conflict.
+- [ ] Use a distinct metric name for each quantity with different semantics.
+- [ ] Do not use a `type` tag to mask improper reuse of a metric name.
+- [ ] Confirm meters in the same metric family satisfy backend rules.
+- [ ] Inspect names and tags after the registry converts them for export.
+- [ ] Designate a single owner for registering and updating business meters.
 
-Khi cùng một danh tính được đăng ký bằng các loại meter khác nhau, registry không thể diễn giải danh tính đó theo hai ngữ nghĩa độc lập. Hãy xác định rõ đại lượng cần đo, chọn một loại meter phù hợp và đặt tên riêng khi ý nghĩa khác nhau. Kết hợp kiểm tra ID sau filter, kiểm thử bằng SimpleMeterRegistry và xác minh định dạng export sẽ giúp phát hiện xung đột sớm, trước khi nó ảnh hưởng đến việc thu thập và diễn giải metrics.
+When the same identity is registered with different meter types, the registry cannot interpret that identity under two independent semantics. Clearly define the quantity to measure, pick one appropriate meter type, and use separate names when meanings differ. Combining post-filter ID inspection, `SimpleMeterRegistry` tests, and export format verification catches conflicts early before they affect metric collection and interpretation.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer MeterRegistry source](https://github.com/micrometer-metrics/micrometer/blob/main/micrometer-core/src/main/java/io/micrometer/core/instrument/MeterRegistry.java) — cách registry tìm meter theo ID và kiểm tra loại khi đăng ký.
-- [Micrometer Registry](https://docs.micrometer.io/micrometer/reference/concepts/registry.html) — vai trò của registry và nguyên tắc một meter cho mỗi tổ hợp tên và tag.
-- [Micrometer Gauges](https://docs.micrometer.io/micrometer/reference/concepts/gauges.html) — hành vi khi đăng ký lại Gauge với cùng danh tính.
-- [Micrometer 1.18 Migration Guide](https://github.com/micrometer-metrics/micrometer/wiki/1.18-Migration-Guide) — các kiểm tra bổ sung của Prometheus registry đối với xung đột metric family.
-
+- [Micrometer MeterRegistry source](https://github.com/micrometer-metrics/micrometer/blob/main/micrometer-core/src/main/java/io/micrometer/core/instrument/MeterRegistry.java) — how the registry looks up meters by ID and validates types on registration.
+- [Micrometer Registry](https://docs.micrometer.io/micrometer/reference/concepts/registry.html) — role of the registry and the one-meter-per-name-and-tag-combination principle.
+- [Micrometer Gauges](https://docs.micrometer.io/micrometer/reference/concepts/gauges.html) — behavior when re-registering a Gauge with the same identity.
+- [Micrometer 1.18 Migration Guide](https://github.com/micrometer-metrics/micrometer/wiki/1.18-Migration-Guide) — additional checks in the Prometheus registry for metric family conflicts.

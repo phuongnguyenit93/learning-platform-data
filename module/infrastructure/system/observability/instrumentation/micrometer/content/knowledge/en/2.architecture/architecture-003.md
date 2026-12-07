@@ -1,42 +1,42 @@
-# Tách mã ghi nhận phép đo khỏi cấu hình xuất dữ liệu
+# Separating Measurement Recording Code from Export Configuration
 
-Khi thêm metrics vào ứng dụng Java, mã nghiệp vụ cần mô tả **điều gì đang được đo**: số đơn hàng được tạo, thời gian xử lý một yêu cầu, hay số kết nối đang mở. Mã nghiệp vụ không nên phải biết metrics sẽ được gửi đến Prometheus, Datadog hay một hệ thống giám sát khác, cũng không nên tự quyết định địa chỉ máy chủ, thông tin xác thực hoặc chu kỳ gửi dữ liệu.
+When adding metrics to a Java application, business code should describe **what is being measured**: the number of orders created, the time spent handling a request, or the number of open connections. Business code should not need to know whether metrics are sent to Prometheus, Datadog, or another monitoring system, nor should it decide server addresses, credentials, or export intervals.
 
-Micrometer cung cấp một lớp API chung để tách hai mối quan tâm này. Phần instrumentation đăng ký và cập nhật các meter thông qua `MeterRegistry`; phần cấu hình ứng dụng cung cấp registry phù hợp với môi trường chạy và thiết lập cách metrics được xuất. Nhờ đó, cùng một mã ghi nhận có thể chạy với registry kiểm thử ở máy phát triển và registry xuất dữ liệu ở môi trường triển khai.
+Micrometer provides a common API layer to separate these two concerns. The instrumentation layer registers and updates meters through `MeterRegistry`; the application configuration layer provides the registry appropriate for the runtime environment and configures how metrics are exported. As a result, the same recording code can run with a test registry during local development and an export registry in deployed environments.
 
-Trong phạm vi `OBSERVABILITY_INSTRUMENTATION_MICROMETER`, kiến trúc này là nền tảng để sử dụng counter, gauge, timer và distribution summary, tích hợp với Spring Boot, xuất metrics đến hệ thống giám sát, kiểm soát cardinality, kiểm thử instrumentation và diễn giải số đo vận hành.
+Within `OBSERVABILITY_INSTRUMENTATION_MICROMETER`, this architecture serves as the foundation for using counters, gauges, timers, and distribution summaries, integrating with Spring Boot, exporting metrics to monitoring systems, controlling cardinality, testing instrumentation, and interpreting operational measurements.
 
-## 1. Hai mối quan tâm cần tách biệt
+## 1. Two Concerns to Separate
 
-Instrumentation và export có liên quan với nhau nhưng trả lời hai câu hỏi khác nhau:
+Instrumentation and export are related, yet they answer two different questions:
 
-| Mối quan tâm | Câu hỏi cần trả lời | Ví dụ |
+| Concern | Question to Answer | Example |
 | --- | --- | --- |
-| Ghi nhận phép đo (instrumentation) | Ứng dụng cần đo sự kiện hoặc trạng thái nào? | Tăng counter khi tạo đơn hàng; đo thời gian xử lý; đọc số tác vụ đang chờ |
-| Đăng ký meter | Meter có tên, loại và tập tag nào? | `orders.created`, `orders.processing`, tag `channel=web` |
-| Cấu hình registry | Meter được quản lý và chuyển đổi ra sao? | Chọn Prometheus registry; thêm common tags; áp dụng bộ lọc và chính sách histogram |
-| Xuất dữ liệu (export) | Hệ thống giám sát lấy hoặc nhận metrics bằng cách nào? | Prometheus scrape endpoint; registry khác đẩy dữ liệu theo cấu hình riêng |
+| Measurement recording (instrumentation) | Which events or states does the application need to measure? | Increment a counter when creating an order; measure processing time; read queued task count |
+| Meter registration | What name, type, and tag set does the meter have? | `orders.created`, `orders.processing`, tag `channel=web` |
+| Registry configuration | How are meters managed and transformed? | Select Prometheus registry; add common tags; apply filters and histogram policies |
+| Data export | How does the monitoring system pull or receive metrics? | Prometheus scrape endpoint; another registry pushing data under its own configuration |
 
-Mã instrumentation mô tả ngữ nghĩa của phép đo. Registry tiếp nhận meter, giữ dữ liệu đo và chuyển chúng sang định dạng mà backend tương ứng hiểu được. Backend là nơi lưu trữ, truy vấn, trực quan hóa và cảnh báo.
+Instrumentation code describes the semantics of a measurement. The registry accepts meters, retains measurement data, and converts them into the format understood by the corresponding backend. The backend is where data is stored, queried, visualized, and alerted on.
 
 ```mermaid
 flowchart LR
-    A[Luồng nghiệp vụ Java] --> B[Lớp instrumentation]
+    A[Java business flow] --> B[Instrumentation layer]
     B --> C[Micrometer API]
     C --> D[MeterRegistry]
     D --> E[Registry adapter]
-    E --> F[Hệ thống giám sát]
-    G[Cấu hình Spring Boot] --> D
+    E --> F[Monitoring system]
+    G[Spring Boot configuration] --> D
     G --> E
 ```
 
-Một điểm quan trọng là `MeterRegistry` vừa là điểm đăng ký vừa là điểm truy cập các meter. Mã ứng dụng thường nhận một registry qua dependency injection, sau đó tạo hoặc lấy meter từ registry đó. Ứng dụng không cần tự khởi tạo một registry cụ thể như `PrometheusMeterRegistry` trong service nghiệp vụ.
+A key point is that `MeterRegistry` is both the registration point and the access point for meters. Application code typically receives a registry via dependency injection, then creates or retrieves meters from that registry. The application does not need to instantiate a concrete registry such as `PrometheusMeterRegistry` inside a business service.
 
-## 2. Đặt instrumentation tại ranh giới có ý nghĩa
+## 2. Place Instrumentation at Meaningful Boundaries
 
-Hãy ghi nhận phép đo ở nơi sự kiện hoặc thao tác thực sự xảy ra. Ví dụ, counter đơn hàng được tạo nên tăng sau khi thao tác tạo đơn đã được chấp nhận thành công; timer xử lý nên bao quanh phần công việc mà tên metric mô tả. Tránh đặt meter rải rác trong nhiều tầng khiến cùng một sự kiện bị đếm nhiều lần.
+Record measurements where the event or operation actually happens. For example, an orders-created counter should be incremented after the order creation operation has been successfully accepted; a processing timer should wrap the exact piece of work described by the metric name. Avoid scattering meters across multiple layers in a way that counts the same event multiple times.
 
-Một lớp nhỏ chuyên trách metrics có thể che giấu chi tiết Micrometer khỏi service nghiệp vụ. Lớp này vẫn sử dụng API Micrometer, nhưng service chỉ gọi các phương thức mang ý nghĩa của ứng dụng.
+A small dedicated metrics class can hide Micrometer details from business services. This class still uses the Micrometer API, while the service calls methods that carry application-domain meaning.
 
 ```java
 import java.util.function.Supplier;
@@ -72,7 +72,7 @@ public class OrderMetrics {
 }
 ```
 
-Service nghiệp vụ có thể sử dụng lớp này mà không cần biết registry cụ thể:
+A business service can use this class without knowing the concrete registry:
 
 ```java
 public OrderResult createOrder(OrderCommand command) {
@@ -84,24 +84,24 @@ public OrderResult createOrder(OrderCommand command) {
 }
 ```
 
-Ví dụ trên giả định `create` chỉ trả về sau khi đơn hàng được tạo thành công. Nếu quy tắc nghiệp vụ phân biệt đơn được tiếp nhận, thanh toán thành công và đơn hoàn tất, hãy đặt tên meter và vị trí tăng counter theo đúng sự kiện cần quan sát. Đừng dùng một counter chung cho các trạng thái khác nhau.
+The example above assumes `create` only returns after the order is successfully created. If business rules distinguish between accepted orders, successful payments, and completed orders, choose meter names and counter increment locations to match the exact event to observe. Do not reuse a single counter for different states.
 
-`Timer` ghi nhận cả số lần thực hiện và tổng thời gian, đồng thời có thể cung cấp phân phối thời gian khi được cấu hình. Vì vậy, không cần tạo thêm một counter riêng chỉ để đếm cùng những lần gọi đã được timer ghi nhận, trừ khi hai meter thực sự biểu diễn hai khái niệm khác nhau.
+`Timer` records both execution count and total duration, and can also provide duration distributions when configured. Therefore, you do not need to create a separate counter solely to count the same invocations already recorded by a timer, unless the two meters genuinely represent two different concepts.
 
-### Chọn meter theo ý nghĩa dữ liệu
+### Choosing a meter by data semantics
 
-| Loại meter | Dùng khi | Ví dụ |
+| Meter Type | Use When | Example |
 | --- | --- | --- |
-| `Counter` | Cần đếm số sự kiện tăng dần | Số đơn hàng được tạo; số lần xử lý thất bại |
-| `Gauge` | Cần quan sát giá trị hiện tại có thể tăng hoặc giảm | Số tác vụ đang chờ; số kết nối đang được sử dụng |
-| `Timer` | Cần đo thời lượng và số lần thực hiện | Thời gian xử lý đơn hàng; độ trễ gọi dịch vụ |
-| `DistributionSummary` | Cần đo phân phối của một đại lượng số không phải thời gian | Kích thước payload; số bản ghi trong một lô |
+| `Counter` | Counting monotonically increasing events | Orders created; failed processing attempts |
+| `Gauge` | Observing a current value that can go up or down | Queued tasks count; active connections count |
+| `Timer` | Measuring duration and execution count | Order processing duration; service call latency |
+| `DistributionSummary` | Measuring the distribution of a non-time numeric quantity | Payload size; records per batch |
 
-Gauge có cách vận hành khác counter và timer: nó đọc giá trị từ một đối tượng được tham chiếu khi registry thu thập metrics. Đối tượng được theo dõi phải còn tồn tại và phản ánh đúng trạng thái cần đo. Không tạo gauge từ một biến cục bộ sắp bị giải phóng hoặc một giá trị snapshot không được cập nhật.
+`Gauge` operates differently from `Counter` and `Timer`: it reads a value from a referenced object when the registry collects metrics. The tracked object must remain alive and accurately reflect the state to be measured. Do not create a gauge from a local variable about to be garbage-collected or from a snapshot value that is never updated.
 
-## 3. Để Spring Boot cấu hình registry
+## 3. Let Spring Boot Configure the Registry
 
-Với Spring Boot Actuator, ứng dụng có thể nhận `MeterRegistry` do cơ chế auto-configuration tạo ra. Khi thêm dependency registry tương ứng vào classpath, Spring Boot có thể cấu hình adapter phù hợp. Ví dụ với Prometheus, dự án thường có hai dependency do Spring Boot quản lý phiên bản:
+With Spring Boot Actuator, an application can receive a `MeterRegistry` created by auto-configuration. Adding the corresponding registry dependency to the classpath enables Spring Boot to configure the appropriate adapter. For example, with Prometheus, a project typically includes two dependencies whose versions are managed by Spring Boot:
 
 ```xml
 <dependency>
@@ -115,9 +115,9 @@ Với Spring Boot Actuator, ứng dụng có thể nhận `MeterRegistry` do cơ
 </dependency>
 ```
 
-Không nên ghim phiên bản riêng cho Micrometer registry nếu dự án đã dùng Spring Boot dependency management; hãy để bộ phiên bản tương thích của Spring Boot quản lý các thư viện liên quan.
+Avoid pinning a separate version for the Micrometer registry if the project already uses Spring Boot dependency management; let Spring Boot's bill of materials manage compatible library versions.
 
-Có thể cấu hình endpoint và common tag trong `application.yml`:
+You can configure endpoints and common tags in `application.yml`:
 
 ```yaml
 spring:
@@ -134,9 +134,9 @@ management:
       application: ${spring.application.name}
 ```
 
-Khi dependency Prometheus registry và endpoint được cấu hình phù hợp, Actuator cung cấp endpoint `/actuator/prometheus` để Prometheus scrape. Việc expose endpoint cần phù hợp với cấu hình bảo mật và mạng của môi trường triển khai; chỉ expose những endpoint thực sự cần thiết.
+When the Prometheus registry dependency and endpoint are configured properly, Actuator provides the `/actuator/prometheus` endpoint for Prometheus to scrape. Exposing endpoints should align with the security and network configuration of the deployment environment; expose only the endpoints actually needed.
 
-Nếu cần thêm cấu hình chung bằng Java, có thể khai báo `MeterRegistryCustomizer`. Bean này được Spring Boot áp dụng cho registry được quản lý:
+If additional global configuration is needed in Java, you can declare a `MeterRegistryCustomizer`. Spring Boot applies this bean to the managed registry:
 
 ```java
 import org.springframework.boot.actuate.metrics.MeterRegistryCustomizer;
@@ -155,24 +155,24 @@ public class MetricsConfiguration {
 }
 ```
 
-Trong ứng dụng thực tế, nên lấy tên dịch vụ từ cấu hình môi trường hoặc thuộc tính Spring thay vì lặp lại một chuỗi cố định ở nhiều nơi. Common tag phù hợp thường là tên ứng dụng, môi trường hoặc vùng triển khai. Chỉ thêm tag có tập giá trị được kiểm soát.
+In production applications, retrieve the service name from environment configuration or Spring properties rather than repeating a hardcoded string in multiple places. Appropriate common tags are typically application name, environment, or deployment region. Only add tags with controlled value sets.
 
-Phần cấu hình registry là nơi thích hợp để đặt chính sách áp dụng cho nhiều meter, chẳng hạn giới hạn tag, lọc meter không mong muốn hoặc cấu hình histogram cho một nhóm timer. Các thiết lập như địa chỉ backend, thông tin xác thực, chu kỳ push và endpoint thường thuộc cấu hình triển khai hoặc secret management. Không đưa những giá trị này vào constructor của service nghiệp vụ.
+Registry configuration is the right place for policies applied across many meters, such as limiting tags, filtering unwanted meters, or configuring histograms for a group of timers. Settings such as backend URLs, credentials, push intervals, and endpoints usually belong in deployment configuration or secret management. Do not pass those values into business service constructors.
 
-## 4. Kiểm soát tag và cardinality
+## 4. Controlling Tags and Cardinality
 
-Tag giúp phân tích metric theo một chiều có ý nghĩa, ví dụ `channel`, `outcome` hoặc `region`. Tuy nhiên, mỗi tổ hợp tên meter và giá trị tag có thể tạo ra một time series riêng. Khi một tag nhận quá nhiều giá trị khác nhau, cardinality tăng nhanh, làm tăng bộ nhớ, chi phí lưu trữ và tải truy vấn của hệ thống giám sát.
+Tags allow slicing a metric along a meaningful dimension, such as `channel`, `outcome`, or `region`. However, every combination of meter name and tag values can create a separate time series. When a tag takes too many distinct values, cardinality rises rapidly, increasing memory usage, storage cost, and query load on the monitoring system.
 
-Các giá trị sau thường không phù hợp làm tag:
+The following values are generally unsuitable as tags:
 
-- ID người dùng, email, ID đơn hàng hoặc request ID.
-- URL thô chứa mã tài nguyên; nên dùng route template như `/orders/{id}`.
-- Nội dung exception, câu SQL hoặc chuỗi do người dùng nhập.
-- Timestamp, giá trị ngẫu nhiên hoặc bất kỳ dữ liệu nào gần như duy nhất cho mỗi request.
+- User IDs, emails, order IDs, or request IDs.
+- Raw URLs containing resource IDs; use route templates like `/orders/{id}` instead.
+- Exception messages, SQL statements, or user-supplied strings.
+- Timestamps, random values, or any data nearly unique per request.
 
-Ưu tiên các tập giá trị hữu hạn, ổn định như `channel=web|mobile|partner` hoặc `outcome=success|failure`. Nếu đầu vào có thể chứa giá trị ngoài danh sách, hãy chuẩn hóa về một nhóm như `other` trước khi tạo tag. Không để dữ liệu đầu vào trực tiếp quyết định số lượng meter.
+Prefer finite, stable value sets such as `channel=web|mobile|partner` or `outcome=success|failure`. If input can contain values outside the expected list, normalize them into a bucket such as `other` before creating tags. Do not let arbitrary input data directly determine the number of meters.
 
-Có thể thêm một bộ lọc ở cấu hình registry để đặt giới hạn phòng vệ:
+You can add a filter in registry configuration as a defensive limit:
 
 ```java
 import io.micrometer.core.instrument.config.MeterFilter;
@@ -185,15 +185,15 @@ MeterFilter limitOrderChannels() {
 }
 ```
 
-Bộ lọc này giới hạn số giá trị `channel` được chấp nhận cho meter có tên bắt đầu bằng `orders.created`; khi vượt giới hạn, meter mới bị từ chối theo bộ lọc được truyền vào. Đây là lớp bảo vệ bổ sung. Thiết kế tag hữu hạn ngay trong instrumentation vẫn là trách nhiệm chính.
+This filter limits the number of accepted `channel` values for meters whose names start with `orders.created`; once the limit is exceeded, new meters are rejected according to the passed-in filter. This is an extra safeguard. Designing finite tags right in instrumentation remains the primary responsibility.
 
-Không nên dùng tag để lưu dữ liệu cần phân tích chi tiết theo từng thực thể. Nếu cần điều tra một đơn hàng cụ thể, hãy dùng log hoặc trace với correlation ID; metrics nên giữ ở mức tổng hợp để phục vụ quan sát xu hướng và tình trạng hệ thống.
+Do not use tags to store data meant for per-entity drill-down analysis. If you need to investigate a specific order, use logs or traces with a correlation ID; metrics should stay at an aggregated level to observe trends and system health.
 
-## 5. Đặt chính sách phân phối ở cấu hình
+## 5. Placing Distribution Policies in Configuration
 
-Với timer và distribution summary, ngoài count và tổng giá trị, hệ thống có thể cần histogram hoặc các bucket theo ngưỡng để truy vấn percentile và kiểm tra SLO. Đây là chính sách phân phối của metric. Có thể cấu hình theo tên meter trong cấu hình Spring Boot hoặc thông qua `MeterFilter`, tùy phiên bản Micrometer và Spring Boot của dự án.
+For timers and distribution summaries, beyond count and total sum, a system may require histograms or threshold buckets to query percentiles and check SLOs. This is the metric's distribution policy. It can be configured by meter name in Spring Boot configuration or via `MeterFilter`, depending on the project's Micrometer and Spring Boot versions.
 
-Ví dụ cấu hình theo thuộc tính Spring Boot:
+Example configuration using Spring Boot properties:
 
 ```yaml
 management:
@@ -205,11 +205,11 @@ management:
         orders.processing: 100ms,250ms,500ms
 ```
 
-Các ngưỡng SLO phải xuất phát từ yêu cầu vận hành của dịch vụ. Không bật histogram cho mọi meter theo mặc định nếu không có nhu cầu, vì histogram tạo thêm chuỗi dữ liệu và có thể làm tăng cardinality. Khi đổi backend hoặc đổi chính sách xuất, có thể điều chỉnh cấu hình tương ứng mà không phải sửa luồng nghiệp vụ đang đo.
+SLO thresholds should derive from the service's operational requirements. Do not enable histograms for every meter by default without a need, because histograms generate additional series and can increase cardinality. When switching backends or changing export policies, you can adjust the corresponding configuration without editing the business flow being measured.
 
-## 6. Kiểm thử instrumentation độc lập với backend
+## 6. Testing Instrumentation Independently of the Backend
 
-Unit test nên kiểm tra hành vi ghi nhận bằng `SimpleMeterRegistry`. Registry này lưu meter trong bộ nhớ, phù hợp để xác minh counter tăng đúng số lần, timer ghi nhận số lần thực thi và tag có giá trị mong đợi.
+Unit tests should verify recording behavior using `SimpleMeterRegistry`. This registry stores meters in memory, making it suitable for verifying that counters increment the expected number of times, timers record execution counts, and tags hold expected values.
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -249,11 +249,11 @@ class OrderMetricsTest {
 }
 ```
 
-Các test này xác minh instrumentation mà không phụ thuộc định dạng Prometheus hoặc một máy chủ metrics bên ngoài. Ở cấp tích hợp, có thể kiểm tra Spring tạo đúng registry, common tag được áp dụng và endpoint Prometheus được expose khi cấu hình bật. Nên tách hai mục tiêu: unit test kiểm tra hành vi ghi nhận; integration test kiểm tra wiring và đường xuất dữ liệu.
+These tests verify instrumentation without depending on Prometheus formatting or an external metrics server. At the integration level, you can verify that Spring creates the right registry, common tags are applied, and the Prometheus endpoint is exposed when configured. Separate these two goals: unit tests check recording behavior; integration tests check wiring and the data export path.
 
-## 7. Đọc số đo sau khi xuất
+## 7. Reading Measurements After Export
 
-Khi Prometheus scrape timer `orders.processing` với histogram được bật, có thể dùng dữ liệu bucket để ước lượng percentile trong một cửa sổ thời gian. Ví dụ truy vấn p95:
+When Prometheus scrapes the `orders.processing` timer with histogram enabled, bucket data can be used to estimate percentiles over a time window. Example p95 query:
 
 ```promql
 histogram_quantile(
@@ -262,37 +262,37 @@ histogram_quantile(
 )
 ```
 
-Để theo dõi tốc độ tạo đơn hàng, dùng rate trên counter thay vì chỉ nhìn giá trị tích lũy từ lúc ứng dụng khởi động:
+To track order creation rate, use `rate` on the counter rather than looking only at the cumulative value since application startup:
 
 ```promql
 sum(rate(orders_created_total[5m]))
 ```
 
-Tên metric cuối cùng trong backend có thể được chuẩn hóa theo quy tắc của registry. Ví dụ Prometheus thường chuyển tên meter Micrometer sang dạng phù hợp với quy ước Prometheus và biểu diễn timer theo đơn vị thời gian. Khi viết truy vấn, hãy kiểm tra tên thực tế tại endpoint metrics của ứng dụng.
+Final metric names in the backend may be normalized according to the registry's rules. For instance, Prometheus typically converts Micrometer meter names to follow Prometheus conventions and expresses timers in time units. When writing queries, inspect the actual names at the application's metrics endpoint.
 
-Không diễn giải một chỉ số riêng lẻ mà bỏ qua ngữ cảnh. Counter tăng có thể phản ánh lưu lượng tăng hoặc lỗi tăng; timer p95 cao có thể xuất hiện do phụ thuộc bên ngoài, tranh chấp tài nguyên hoặc thay đổi phân bố request. Hãy kết hợp lưu lượng, độ trễ, tỷ lệ lỗi và các tín hiệu tài nguyên để tìm nguyên nhân.
+Do not interpret a single metric in isolation without context. A rising counter could reflect increased traffic or increased errors; a high p95 timer could stem from an external dependency, resource contention, or a shift in request distribution. Combine traffic, latency, error rate, and resource signals to diagnose root causes.
 
-## 8. Các lỗi kiến trúc thường gặp
+## 8. Common Architectural Mistakes
 
-| Cách làm | Hệ quả | Cách xử lý |
+| Practice | Consequence | Resolution |
 | --- | --- | --- |
-| Service tự tạo `PrometheusMeterRegistry` | Logic ứng dụng phụ thuộc backend cụ thể; khó thay registry khi kiểm thử | Inject `MeterRegistry` từ Spring |
-| Service chứa URL, credential hoặc push interval | Cấu hình triển khai bị trộn với luồng nghiệp vụ | Đưa cấu hình export vào properties, environment hoặc secret management |
-| Tạo meter mới với tag là ID mỗi request | Cardinality tăng không giới hạn | Chuẩn hóa tag thành tập giá trị hữu hạn |
-| Tăng counter ở nhiều tầng cho cùng một sự kiện | Đếm trùng và khó diễn giải | Chọn một ranh giới ghi nhận rõ ràng |
-| Tạo gauge từ giá trị snapshot hoặc object không còn được giữ | Giá trị không cập nhật hoặc meter không còn phản ánh trạng thái thật | Theo dõi object có vòng đời ổn định và cập nhật được |
-| Unit test phụ thuộc Prometheus server | Test chậm và khó chạy ổn định ở máy phát triển | Dùng `SimpleMeterRegistry` cho test instrumentation; kiểm tra export ở integration test |
+| Service instantiates `PrometheusMeterRegistry` directly | Application logic depends on a specific backend; hard to swap registries in tests | Inject `MeterRegistry` from Spring |
+| Service embeds URLs, credentials, or push intervals | Deployment configuration gets mixed with business logic | Move export configuration into properties, environment variables, or secret management |
+| Creating new meters with a per-request ID tag | Unbounded cardinality growth | Normalize tags to a finite value set |
+| Incrementing a counter across multiple layers for the same event | Double-counting and confusing interpretation | Pick one clear recording boundary |
+| Creating a gauge from a snapshot value or an unretained object | Value stops updating or meter no longer reflects real state | Track an object with a stable lifecycle and mutable state |
+| Unit tests depending on a Prometheus server | Slow tests that are hard to run reliably in local dev | Use `SimpleMeterRegistry` for instrumentation tests; test export in integration tests |
 
-## 9. Quy trình áp dụng
+## 9. Adoption Workflow
 
-Khi thêm một metric mới, có thể đi theo trình tự sau:
+When adding a new metric, you can follow this sequence:
 
-1. Xác định câu hỏi vận hành mà metric cần trả lời và chọn counter, gauge, timer hoặc distribution summary phù hợp.
-2. Chọn tên meter ổn định, đơn vị rõ ràng và các tag có tập giá trị hữu hạn.
-3. Đặt điểm ghi nhận tại ranh giới nghiệp vụ đúng, tránh đếm hoặc đo lặp.
-4. Đăng ký meter qua `MeterRegistry` được inject; giữ cấu hình registry và export trong lớp cấu hình.
-5. Bổ sung chính sách histogram, SLO và giới hạn tag khi có nhu cầu đo lường cụ thể.
-6. Viết unit test với `SimpleMeterRegistry`, sau đó kiểm tra wiring và endpoint ở integration test.
-7. Xác minh backend nhận được metric, truy vấn đúng tên và diễn giải số đo trong cùng cửa sổ thời gian.
+1. Identify the operational question the metric needs to answer and choose the right counter, gauge, timer, or distribution summary.
+2. Choose a stable meter name, clear unit, and tags with finite value sets.
+3. Place the recording point at the right business boundary, avoiding duplicate counting or measurement.
+4. Register meters via an injected `MeterRegistry`; keep registry and export configuration in the configuration layer.
+5. Add histogram, SLO, and tag limit policies when specific measurement needs arise.
+6. Write unit tests with `SimpleMeterRegistry`, then verify wiring and endpoints in integration tests.
+7. Confirm the backend receives the metric, query using the exact name, and interpret measurements within the same time window.
 
-Kiến trúc tách biệt tốt cho phép mã instrumentation giữ nguyên ý nghĩa khi thay đổi cách triển khai observability. Ứng dụng tập trung ghi nhận những sự kiện và trạng thái có giá trị; Spring Boot và Micrometer registry đảm nhiệm việc quản lý, chuẩn hóa và xuất dữ liệu theo môi trường. Ranh giới rõ ràng này giúp metrics dễ kiểm thử, hạn chế phụ thuộc backend và kiểm soát tốt hơn chi phí cardinality trong vận hành.
+A well-separated architecture allows instrumentation code to preserve its meaning when observability deployment changes. The application focuses on recording valuable events and states; Spring Boot and Micrometer registries handle management, normalization, and environment-specific export. This clear boundary keeps metrics testable, reduces backend coupling, and better controls cardinality costs in production.

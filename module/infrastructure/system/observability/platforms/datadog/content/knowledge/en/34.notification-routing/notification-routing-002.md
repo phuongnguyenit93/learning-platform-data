@@ -1,530 +1,532 @@
-# Biến mẫu theo trạng thái và theo nhóm bị ảnh hưởng
+# Template Variables by State and by Affected Group
 
-Một monitor theo dõi nhiều queue có thể dùng cùng một mẫu thông báo nhưng cần nêu đúng queue, region và trạng thái của từng cảnh báo. Nội dung lúc Alert phải giúp người nhận bắt đầu điều tra; nội dung lúc thiếu dữ liệu cần hướng tới kiểm tra telemetry; nội dung phục hồi phải mô tả đúng điều kiện đã thay đổi.
+A monitor tracking multiple queues can use the same notification template, yet it must name the right queue, region, and state for each alert. Content during Alert should help recipients start investigating; content during missing data should direct them to check telemetry; recovery content must accurately describe what condition changed.
 
-Datadog hỗ trợ biến và các block điều kiện trong thông báo. Dùng chúng có cấu trúc giúp thông điệp có ngữ cảnh và định tuyến phù hợp với nhóm bị ảnh hưởng. Tuy nhiên, một biến không có dữ liệu có thể hiển thị rỗng, và một nhánh điều kiện sai có thể làm nội dung hoặc người nhận không xuất hiện như dự kiến.
+Datadog supports variables and conditional blocks in notifications. Using them in a structured way gives messages relevant context and routing for the affected group. However, a variable without data can render empty, and a wrong conditional branch can cause content or recipients not to appear as expected.
 
-Bài dùng một ví dụ queue trong môi trường học. Các tên, giá trị và người phụ trách là giả định. Những đoạn mẫu tập trung vào nội dung và logic; không có thao tác gửi thông báo thật trong bài.
+This lesson uses a queue example in a learning environment. Names, values, and owners are hypothetical. Sample snippets focus on content and logic; no real notifications are sent in this lesson.
 
-## 1. Tách ba lớp: điều kiện monitor, ngữ cảnh nhóm và mẫu thông báo
+## 1. Separate Three Layers: Monitor Condition, Group Context, and Notification Template
 
-| Lớp | Vai trò | Ví dụ |
+| Layer | Role | Example |
 |---|---|---|
-| Điều kiện monitor | Quyết định trạng thái từ dữ liệu | Backlog trung bình vượt một ngưỡng |
-| Nhóm cảnh báo | Xác định đối tượng mà trạng thái đang nói tới | Một cặp `region,queue` |
-| Mẫu thông báo | Biến trạng thái và ngữ cảnh thành nội dung/người nhận | Ghi tên queue, chọn đoạn Alert, thêm bước xử lý |
+| Monitor condition | Determines state from data | Average backlog exceeds a threshold |
+| Alert group | Identifies the target the state refers to | A `region,queue` pair |
+| Notification template | Turns state and context into content/recipients | Prints queue name, selects Alert section, adds steps |
 
-Viết `{{#is_alert}}` trong message không tạo ngưỡng Alert. Viết tên queue trong message cũng không làm query tự nhóm theo queue. Muốn mẫu có nghĩa, cấu hình nguồn và nhóm phải được xác định trước.
+Writing `{{#is_alert}}` in a message does not create an Alert threshold. Writing a queue name in a message also does not make the query group by queue automatically. For a template to be meaningful, the source configuration and grouping must be defined first.
 
-Giả sử monitor học tập có hợp đồng:
+Suppose the learning monitor has this contract:
 
 ```text
-Đại lượng: độ sâu queue, đơn vị tác vụ đang chờ.
-Phạm vi: môi trường lab.
-Nhóm truy vấn và nhóm thông báo: region,queue.
-Ví dụ một nhóm: region=ap-southeast-1, queue=payment.
-Giá trị đánh giá minh họa: 850 tác vụ.
-Điều kiện Alert minh họa: lớn hơn 500 trong cửa sổ đã chọn.
+Metric: queue depth, unit is pending tasks.
+Scope: lab environment.
+Query grouping and notification grouping: region,queue.
+Example group: region=ap-southeast-1, queue=payment.
+Illustrative evaluated value: 850 tasks.
+Illustrative Alert condition: greater than 500 over the selected window.
 ```
 
-Tên tag và metric phải tồn tại trong nguồn thật. Ở đây, mỗi thông báo được giả sử có ngữ cảnh một cặp region/queue rõ ràng. Nếu gộp thông báo thành một phạm vi lớn hơn, mẫu cũng cần đổi cách diễn đạt.
+Tag and metric names must exist in the real source. Here, each notification is assumed to have a clear `region/queue` pair context. If notifications are aggregated into a broader scope, the template phrasing must also change.
 
-Thông báo trong Datadog hỗ trợ Markdown và biến, nhưng khả năng hiển thị khác nhau giữa các kênh nhận. Chọn nội dung đủ dễ đọc ngay cả khi kênh chỉ hỗ trợ định dạng cơ bản. [Notifications của Datadog](https://docs.datadoghq.com/monitors/notify/)
+Notifications in Datadog support Markdown and variables, though rendering capabilities differ across receiving channels. Choose content readable even when a channel only supports basic formatting. [Datadog Notifications](https://docs.datadoghq.com/monitors/notify/)
 
-## 2. Biến giá trị và block điều kiện khác nhau
+## 2. Value Variables and Conditional Blocks Are Different
 
-Một biến nội suy đưa một giá trị vào nội dung:
+An interpolation variable inserts a value into the content:
 
 ```text
 Queue: {{queue.name}}
 Region: {{region.name}}
-Giá trị đánh giá: {{value}}
+Evaluated value: {{value}}
 ```
 
-Một block điều kiện quyết định có hiển thị một đoạn hay không:
+A conditional block decides whether a section is displayed:
 
 ```text
 {{#is_alert}}
-Đoạn này dùng khi ngữ cảnh thông báo thỏa điều kiện Alert.
+This section is used when the notification context satisfies the Alert condition.
 {{/is_alert}}
 ```
 
-Cấu trúc cần nhớ:
+Syntax to remember:
 
-- `{{...}}` nội suy biến được hỗ trợ.
-- `{{#...}}` mở block điều kiện.
-- `{{/...}}` đóng đúng block đó.
-- `{{^...}}` là nhánh phủ định của điều kiện được hỗ trợ.
+- `{{...}}` interpolates a supported variable.
+- `{{#...}}` opens a conditional block.
+- `{{/...}}` closes that exact block.
+- `{{^...}}` is the negated branch of a supported condition.
 
-Cú pháp này phải theo Datadog, không phải một trình chạy JavaScript hoặc một ngôn ngữ template bất kỳ. Không tự viết biểu thức như `if status == "Alert"` vào message rồi kỳ vọng nó được thực thi.
+This syntax must follow Datadog's rules, not JavaScript or an arbitrary templating language. Do not write expressions like `if status == "Alert"` into a message expecting them to execute.
 
-Một lỗi thường gặp là mở `{{#is_alert}}` nhưng đóng bằng `{{/is_warning}}`. Khi xây mẫu dài, giữ mỗi block ngắn và thụt lề nhất quán để dễ nhìn cặp mở/đóng.
+A common mistake is opening `{{#is_alert}}` and closing with `{{/is_warning}}`. When building long templates, keep each block short and indent consistently so open/close pairs are easy to spot.
 
-## 3. Chọn nội dung theo trạng thái hoặc chuyển trạng thái
+## 3. Selecting Content by State or State Transition
 
-Những điều kiện thường dùng:
+Commonly used conditions:
 
-| Điều kiện | Mục đích khi viết mẫu |
+| Condition | Purpose when authoring templates |
 |---|---|
-| `is_alert` | Đoạn cho cảnh báo Alert |
-| `is_warning` | Đoạn cho mức Warning |
-| `is_no_data` | Đoạn khi monitor phát hiện thiếu dữ liệu theo cấu hình |
-| `is_recovery` | Đoạn cho phục hồi từ trạng thái trước đó |
-| `is_alert_to_warning` | Đoạn dành cho chuyển từ Alert xuống Warning |
-| `is_no_data_recovery` | Đoạn dành cho phục hồi từ No Data |
-| `is_renotify` | Đoạn cho một lần nhắc lại |
+| `is_alert` | Section for Alert notifications |
+| `is_warning` | Section for Warning level |
+| `is_no_data` | Section when the monitor detects missing data per configuration |
+| `is_recovery` | Section for recovery from a prior state |
+| `is_alert_to_warning` | Section dedicated to transitioning from Alert down to Warning |
+| `is_no_data_recovery` | Section dedicated to recovery from No Data |
+| `is_renotify` | Section for a reminder notification |
 
-Mỗi điều kiện phải có cặp mở/đóng và dùng theo ngữ cảnh được Datadog hỗ trợ. Các block trạng thái như Alert và Warning cần đứng riêng; không lồng chúng như thể một monitor đồng thời ở cả hai trạng thái. [Conditional variables](https://docs.datadoghq.com/monitors/notify/variables/#conditional-variables)
+Each condition must have an open/close pair and be used in contexts supported by Datadog. State blocks like Alert and Warning should stand separately; do not nest them as if a monitor were in both states simultaneously. [Conditional variables](https://docs.datadoghq.com/monitors/notify/variables/#conditional-variables)
 
-### 3.1. Mẫu cơ bản với thông điệp khác nhau
+### 3.1. Basic template with distinct messages
 
-Ví dụ sau giả định `region`, `queue` có trong ngữ cảnh nhóm và `value` phù hợp với metric monitor. Nó chưa định nghĩa người nhận:
+The following example assumes `region` and `queue` exist in the group context and `value` suits a metric monitor. It does not yet define recipients:
 
 ```text
-Phạm vi: queue {{queue.name}} tại {{region.name}}.
+Scope: queue {{queue.name}} in {{region.name}}.
 
 {{#is_alert}}
-ALERT: Backlog đã vi phạm điều kiện cảnh báo.
-Giá trị đánh giá: {{value}} tác vụ.
-Kiểm tra tốc độ consumer, lượng công việc mới và lỗi phụ thuộc.
+ALERT: Backlog breached the alert condition.
+Evaluated value: {{value}} tasks.
+Check consumer speed, incoming job rate, and dependency errors.
 {{/is_alert}}
 
 {{#is_warning}}
-WARNING: Backlog đang ở mức cần chú ý.
-Theo dõi xu hướng và xác minh khả năng xử lý của consumer.
+WARNING: Backlog is at a level requiring attention.
+Monitor the trend and verify consumer processing capacity.
 {{/is_warning}}
 
 {{#is_no_data}}
-NO DATA: Chưa có đủ dữ liệu theo logic monitor.
-Kiểm tra nguồn metric, tag nhóm và đường thu thập.
-Không suy ra queue đã rỗng chỉ từ việc thiếu dữ liệu.
+NO DATA: Insufficient data per monitor logic.
+Check metric source, group tags, and collection pipeline.
+Do not infer that the queue is empty solely from missing data.
 {{/is_no_data}}
 
 {{#is_recovery}}
-RECOVERY: Nhóm này đã đạt điều kiện phục hồi của monitor.
-Đối chiếu dữ liệu hiện tại và công việc còn tồn đọng trước khi đóng điều tra.
+RECOVERY: This group has met the monitor's recovery condition.
+Cross-check current data and remaining backlog before closing the investigation.
 {{/is_recovery}}
 ```
 
-Đoạn chung đầu tiên xuất hiện ở các ngữ cảnh mà message được tạo. Từng block thêm nội dung tương ứng. Nếu nhóm được gộp hoặc trường dữ liệu không có trong một loại sự kiện, cần điều chỉnh phần chung thay vì để nó khẳng định một queue duy nhất trong mọi trường hợp.
+The common header appears in contexts where the message is generated. Each block adds corresponding content. If groups are aggregated or a data field is absent in an event type, adjust the common section instead of letting it assert a single queue in every case.
 
-### 3.2. Phủ định Alert không đồng nghĩa Recovery
+### 3.2. Negating Alert does not mean Recovery
 
-Đoạn sau nói “không ở điều kiện Alert”, không nói riêng “vừa phục hồi”:
+The following snippet says "not in Alert condition," not specifically "just recovered":
 
 ```text
 {{^is_alert}}
-Đoạn dành cho những ngữ cảnh không thỏa is_alert.
+Section for contexts that do not satisfy is_alert.
 {{/is_alert}}
 ```
 
-Nó có thể bao gồm các ngữ cảnh khác mà bạn không định gửi lời báo phục hồi. Vì vậy, không đặt câu “sự cố đã được khắc phục” trong nhánh phủ định Alert chỉ vì muốn có một nhánh else đơn giản.
+It can include other contexts where you did not intend to send a recovery message. Therefore, do not put "the incident has been resolved" inside the negated Alert branch just to have a simple else branch.
 
-Chọn điều kiện recovery hoặc chuyển trạng thái cụ thể theo mục tiêu. Nếu cần tách Alert xuống Warning với trạng thái OK, dùng các điều kiện được hỗ trợ và kiểm thử từng đường đi.
+Choose specific recovery or state-transition conditions matching your goal. If you need to distinguish Alert down to Warning from OK, use the supported conditions and test each path.
 
-### 3.3. Recovery từ No Data cần diễn đạt riêng
+### 3.3. Recovery from No Data needs distinct wording
 
-Một lần phục hồi từ thiếu dữ liệu cho biết ngữ cảnh monitor đã rời trạng thái đó theo cấu hình. Nó không tự chứng minh nguyên nhân của một lỗi ứng dụng đã được sửa.
+A recovery from missing data indicates the monitor context left that state per configuration. It does not prove the root cause of an application error was fixed.
 
-Có thể dùng đoạn chuyên biệt trong một thiết kế message tương ứng:
+A dedicated section can be used in a corresponding message design:
 
 ```text
 {{#is_no_data_recovery}}
-Dữ liệu của phạm vi monitor đã trở lại điều kiện phục hồi.
-Kiểm tra xem có khoảng trống cần điều tra hoặc xử lý bù không.
+Data for the monitor scope has returned to the recovery condition.
+Check whether there is a gap requiring investigation or backfill.
 {{/is_no_data_recovery}}
 ```
 
-Đây là một phương án để xử lý đường chuyển riêng. Nếu ghép nó với một block recovery chung, kiểm tra những đoạn nào cùng được render để tránh lặp hoặc mô tả trái nhau. Không coi mọi đoạn mẫu trong bài là các phần phải dán cùng nhau.
+This is one option for handling that specific transition. If combining it with a general recovery block, verify which sections render together to avoid repetition or contradictory statements. Do not treat every snippet in this lesson as parts to paste together blindly.
 
-## 4. Đưa đúng nhóm bị ảnh hưởng vào tiêu đề và nội dung
+## 4. Putting the Right Affected Group in the Title and Body
 
-Với multi alert theo tag, dạng biến thường dùng là `{{key.name}}` cho chiều nhóm được cấu hình. Ví dụ monitor nhóm theo region và queue có thể dùng `{{region.name}}` và `{{queue.name}}`. [Multi alert variables](https://docs.datadoghq.com/monitors/notify/variables/#multi-alert-variables)
+For multi alerts by tag, the common variable form is `{{key.name}}` for the configured grouping dimension. For example, a monitor grouped by `region` and `queue` can use `{{region.name}}` and `{{queue.name}}`. [Multi alert variables](https://docs.datadoghq.com/monitors/notify/variables/#multi-alert-variables)
 
-Tiêu đề minh họa:
-
-```text
-[lab] Backlog queue {{queue.name}} tại {{region.name}}
-```
-
-Với nhóm giả định `queue:payment,region:ap-southeast-1`, phần ngữ cảnh được render thành:
+Illustrative title:
 
 ```text
-[lab] Backlog queue payment tại ap-southeast-1
+[lab] Queue {{queue.name}} backlog in {{region.name}}
 ```
 
-Tránh ghi cứng một tên nhóm trong mẫu dùng chung. Nếu tiêu đề luôn viết “payment tại ap-southeast-1” nhưng query theo nhiều queue, người nhận có thể xử lý sai phạm vi.
-
-### 4.1. Kiểm tra ngữ cảnh thực tế, không suy từ tên tag
-
-Có một tag trong nguồn hoặc trong metadata quản lý monitor chưa đủ để khẳng định mọi notification có biến đó theo đúng cách bạn muốn. Dùng bộ chọn biến mà editor cung cấp và kiểm tra trên đúng nhóm.
-
-Monitor tags dùng để quản lý monitor khác với metric tags được gửi từ nguồn. Thêm tag đội sở hữu cho đối tượng monitor không tự tạo một chiều dữ liệu riêng cho từng nhóm. [Metadata và aggregation của notifications](https://docs.datadoghq.com/monitors/notify/)
-
-Một số loại monitor còn có metadata hoặc biến riêng. Đừng đoán tên biến bằng cách nối chuỗi từ tên cột nhìn thấy trên dashboard.
-
-### 4.2. Gộp thông báo thì thay đổi cách diễn đạt
-
-Nếu query nhóm theo `region,queue` nhưng chỉ thông báo theo region, một cảnh báo có thể đại diện cho nhiều queue. Nếu chọn simple alert, nó có thể đại diện cho nhiều nhóm vi phạm.
-
-Trong trường hợp đó, viết:
+For the hypothetical group `queue:payment,region:ap-southeast-1`, the context renders as:
 
 ```text
-Một hoặc nhiều queue trong phạm vi này đang vi phạm.
-Mở trạng thái monitor để xem các nhóm đang ảnh hưởng.
+[lab] Queue payment backlog in ap-southeast-1
 ```
 
-thay vì khẳng định một queue duy nhất. Datadog cho phép giảm các chiều dùng để gộp notification trên một query có nhóm; phải kiểm tra phần notification grouping cùng lúc với message. [Alert aggregation trong cấu hình monitor](https://docs.datadoghq.com/monitors/configuration/#set-alert-aggregation)
+Avoid hardcoding a group name into a shared template. If the title always says "payment in ap-southeast-1" while the query tracks multiple queues, recipients may investigate the wrong scope.
 
-Biến hiển thị một danh sách hoặc một ngữ cảnh tổng hợp không thay thế danh sách đầy đủ những đối tượng cần điều tra. Với thông báo tổng hợp, liên kết đến nơi xem nhóm thường hữu ích hơn một tiêu đề chứa nhiều giá trị khó đọc.
-## 5. So khớp nhóm để chọn nhánh nội dung
+### 4.1. Check the actual context, do not infer from tag names
 
-Dùng điều kiện so khớp khi muốn một đoạn dành riêng cho một giá trị nhóm. Ví dụ:
+Having a tag in the source or in monitor management metadata is not enough to confirm every notification has that variable in the way you expect. Use the variable selector provided by the editor and test on the exact group.
+
+Monitor tags used for managing monitors differ from metric tags sent from the source. Adding an owning-team tag onto the monitor object does not automatically create a per-group data dimension. [Notification metadata and aggregation](https://docs.datadoghq.com/monitors/notify/)
+
+Some monitor types also have dedicated metadata or variables. Do not guess variable names by concatenating strings from column names seen on a dashboard.
+
+### 4.2. Aggregating notifications changes the wording
+
+If a query groups by `region,queue` but only notifies by `region`, one alert may represent multiple queues. If simple alert is selected, it may represent multiple breaching groups.
+
+In that case, write:
+
+```text
+One or more queues in this scope are breaching.
+Open the monitor status page to see the affected groups.
+```
+
+instead of asserting a single queue. Datadog allows reducing the dimensions used to aggregate notifications on a grouped query; notification grouping must be checked alongside the message. [Alert aggregation in monitor configuration](https://docs.datadoghq.com/monitors/configuration/#set-alert-aggregation)
+
+A variable displaying a list or an aggregated context does not replace the full list of targets to investigate. For aggregated notifications, a link to where groups can be inspected is usually more helpful than a title stuffed with hard-to-read values.
+
+## 5. Matching Groups to Select Content Branches
+
+Use match conditions when you want a section dedicated to a specific group value. Example:
 
 ```text
 {{#is_exact_match "region.name" "ap-southeast-1"}}
-Phạm vi xử lý: đội phụ trách khu vực ap-southeast-1.
+Handling scope: ap-southeast-1 regional team.
 {{else}}
-Phạm vi xử lý: xác minh đội phụ trách region {{region.name}}.
+Handling scope: verify team responsible for region {{region.name}}.
 {{/is_exact_match}}
 ```
 
-Tham số đầu là tên biến được so sánh, không phải một chuỗi có thêm `{{...}}` bên trong. Đừng viết lại nó thành `"{{region.name}}"` nếu cú pháp yêu cầu `"region.name"`.
+The first parameter is the name of the variable being compared, not a string wrapped in `{{...}}`. Do not rewrite it as `"{{region.name}}"` when the syntax expects `"region.name"`.
 
-`is_match` tìm chuỗi con; `is_exact_match` so khớp giá trị chính xác. Chọn theo ý nghĩa định tuyến. [So khớp trong conditional variables](https://docs.datadoghq.com/monitors/notify/variables/#conditional-variables)
+`is_match` searches for a substring; `is_exact_match` matches the exact value. Choose according to routing intent. [Matching in conditional variables](https://docs.datadoghq.com/monitors/notify/variables/#conditional-variables)
 
-Ví dụ, so khớp chuỗi con `prod` có thể khớp một tên như `preprod`. Nếu chính sách chỉ dành cho giá trị canonical `prod`, một phép khớp chính xác sẽ dễ kiểm tra hơn. Không dùng một phép match rộng để thay cho việc chuẩn hóa giá trị tag.
+For example, substring matching `prod` can match a name like `preprod`. If a policy applies only to the canonical value `prod`, an exact match is easier to verify. Do not use a broad match as a substitute for standardizing tag values.
 
-### 5.1. Lồng điều kiện thuộc tính trong một block trạng thái
+### 5.1. Nesting attribute conditions inside a state block
 
-Có thể tổ chức một nhánh theo trạng thái rồi theo nhóm:
+A branch can be organized by state first and then by group:
 
 ```text
 {{#is_alert}}
 {{#is_exact_match "region.name" "ap-southeast-1"}}
-ALERT cho khu vực ap-southeast-1: mở quy trình điều tra của đội khu vực.
+ALERT for ap-southeast-1: open the regional team's investigation procedure.
 {{else}}
-ALERT cho region {{region.name}}: dùng quy trình tiếp nhận mặc định.
+ALERT for region {{region.name}}: use the default intake procedure.
 {{/is_exact_match}}
 {{/is_alert}}
 ```
 
-Ở đây chỉ lồng điều kiện thuộc tính trong một block trạng thái. Không lồng `is_warning` bên trong `is_alert` để yêu cầu cả hai trạng thái cùng đúng.
+Here, only attribute conditions are nested inside a state block. Do not nest `is_warning` inside `is_alert` requiring both states to be true at once.
 
-Mỗi tầng lồng thêm làm mẫu khó đọc hơn. Nếu cần phân nhánh hàng chục region, đội và mức độ, cân nhắc quản lý định tuyến bằng một cơ chế tập trung thay vì biến message thành một chương trình dài.
+Each extra nesting level makes the template harder to read. If you need to branch across dozens of regions, teams, and severities, consider managing routing through a centralized mechanism instead of turning the message into a long program.
 
-### 5.2. Phân biệt thiếu giá trị và giá trị chưa biết
+### 5.2. Distinguish missing values from unknown values
 
-Hai tình huống khác nhau:
+Two different situations:
 
-- `region` rỗng hoặc không có trong ngữ cảnh.
-- `region` có giá trị mới nhưng chưa nằm trong danh sách định tuyến.
+- `region` is empty or absent from the context.
+- `region` has a new value not yet in the routing list.
 
-Một fallback chỉ kiểm tra rỗng chưa bảo vệ trường hợp region mới. Một nhánh `else` sau phép so khớp có thể bao phủ giá trị khác, nhưng cần biết nó sẽ tới đúng nơi tiếp nhận mặc định.
+A fallback that only checks for emptiness does not protect against a new region. An `else` branch after a match condition can cover other values, provided you know it routes to the right default intake destination.
 
-Datadog hỗ trợ so khớp chuỗi rỗng bằng `is_exact_match` để kiểm tra biến rỗng hoặc không tồn tại. Ví dụ nội dung dự phòng:
+Datadog supports matching an empty string with `is_exact_match` to check for an empty or missing variable. Example fallback content:
 
 ```text
 {{#is_exact_match "queue.name" ""}}
-Chưa xác định được tên queue trong ngữ cảnh thông báo.
-Mở monitor và kiểm tra group by cùng các nhóm đang báo dữ liệu.
+Queue name could not be determined in the notification context.
+Open the monitor and check group by as well as groups reporting data.
 {{else}}
-Queue bị ảnh hưởng: {{queue.name}}.
+Affected queue: {{queue.name}}.
 {{/is_exact_match}}
 ```
 
-Đây là cách giúp thông điệp còn đọc được, không phải cách sửa thiếu tag ở nguồn. Sau khi tiếp nhận, vẫn cần tìm vì sao biến không có giá trị.
+This keeps the message readable, not a fix for missing tags at the source. After intake, you still need to find out why the variable had no value.
 
-## 6. Đặt người nhận trong đúng nhánh và giữ đường phục hồi
+## 6. Placing Recipients in the Right Branch and Keeping the Recovery Path
 
-Nội dung điều kiện chỉ thật sự kiểm soát người nhận khi các notification handle nằm trong đúng phạm vi điều kiện hoặc được cơ chế định tuyến tương ứng xử lý. Một handle đặt ở phần chung có thể được gọi ở những lần chuyển trạng thái ngoài nhánh bạn định dùng. [Phạm vi block và notification handles](https://docs.datadoghq.com/monitors/notify/variables/#conditional-variables)
+Conditional content only truly controls recipients when notification handles are inside the right conditional scope or handled by the corresponding routing mechanism. A handle placed in the common section may be invoked on state transitions outside the branch you intended. [Block scope and notification handles](https://docs.datadoghq.com/monitors/notify/variables/#conditional-variables)
 
-Mẫu dưới thể hiện **vị trí đặt người nhận**, với marker trong ngoặc vuông là chỗ điền thủ công, không phải cú pháp Datadog và không phải người nhận thật:
+The template below illustrates **recipient placement**, where bracketed markers are manual placeholders, not Datadog syntax and not real recipients:
 
 ```text
 {{#is_alert}}
 {{#is_exact_match "region.name" "ap-southeast-1"}}
-Queue {{queue.name}} tại {{region.name}} đang ở Alert.
-[HANDLE_ALERT_CUA_DOI_KHU_VUC]
+Queue {{queue.name}} in {{region.name}} is in Alert.
+[REGIONAL_TEAM_ALERT_HANDLE]
 {{else}}
-Queue/region cần được tiếp nhận theo tuyến mặc định.
-[HANDLE_ALERT_MAC_DINH]
+Queue/region needs intake via the default route.
+[DEFAULT_ALERT_HANDLE]
 {{/is_exact_match}}
 {{/is_alert}}
 
 {{#is_recovery}}
 {{#is_exact_match "region.name" "ap-southeast-1"}}
-Điều kiện monitor của queue {{queue.name}} đã phục hồi.
-[HANDLE_RECOVERY_CUA_DOI_KHU_VUC]
+Monitor condition for queue {{queue.name}} has recovered.
+[REGIONAL_TEAM_RECOVERY_HANDLE]
 {{else}}
-Phạm vi monitor đã chuyển sang phục hồi; kiểm tra nhóm và tình trạng dịch vụ.
-[HANDLE_RECOVERY_MAC_DINH]
+Monitor scope has transitioned to recovery; check groups and service status.
+[DEFAULT_RECOVERY_HANDLE]
 {{/is_exact_match}}
 {{/is_recovery}}
 ```
 
-Khi triển khai một mẫu thật, thay marker bằng handle từ người nhận hoặc integration đã được xác nhận và thử nghiệm trong môi trường phù hợp. Một dòng ghi tên đội trong message không tự trở thành một notification handle.
+When implementing a real template, replace markers with handles from confirmed recipients or integrations and test in an appropriate environment. A line naming a team in the message does not automatically become a notification handle.
 
-### 6.1. Đừng chỉ thiết kế đường Alert
+### 6.1. Do not design only the Alert path
 
-Nếu Alert tới đội khu vực nhưng recovery chỉ tới một nơi khác, người đang xử lý có thể không biết monitor đã rời điều kiện cảnh báo. Tương tự, nếu Warning và No Data cần cách phản ứng khác, viết rõ người nhận và nội dung cho chúng.
+If Alert goes to the regional team while recovery only goes elsewhere, responders may not know the monitor has left the alert condition. Likewise, if Warning and No Data require different responses, explicitly define recipients and content for them.
 
-Có thể lập bảng chính sách trước khi viết template:
+You can draw up a policy table before writing the template:
 
-| Ngữ cảnh | Nội dung chính | Người nhận cần thống nhất |
+| Context | Main content | Recipients to align on |
 |---|---|---|
-| Alert, region đã biết | Đối tượng, giá trị, bước điều tra | Đội phụ trách region |
-| Alert, region mới hoặc thiếu | Phạm vi chưa đủ để chọn tuyến chuyên biệt | Đầu mối mặc định |
-| Warning | Dấu hiệu cần theo dõi và kiểm tra | Đội theo dõi đã phân công |
-| No Data | Kiểm tra thu thập và scope | Đội có thể xử lý mất telemetry |
-| Recovery | Điều kiện đã phục hồi và việc cần xác nhận | Đội đang theo dõi vòng đời cảnh báo |
-| Renotify | Trạng thái chưa được xử lý và bước tiếp theo | Tuyến nhắc lại đã thống nhất |
+| Alert, known region | Target, value, investigation steps | Team owning the region |
+| Alert, new or missing region | Scope insufficient to select specialized route | Default point of contact |
+| Warning | Signal to watch and check | Assigned monitoring team |
+| No Data | Check collection and scope | Team able to address telemetry loss |
+| Recovery | Condition recovered and what to verify | Team tracking the alert lifecycle |
+| Renotify | Unresolved state and next step | Agreed reminder route |
 
-Không mặc định ai nhận Alert cũng nên nhận mọi Warning hoặc mọi sự kiện thiếu dữ liệu. Đó là quyết định vận hành cần được thể hiện nhất quán trong mẫu hoặc chính sách routing.
+Do not assume whoever receives Alert should also receive every Warning or every missing-data event. That is an operational decision that must be reflected consistently in the template or routing policy.
 
-### 6.2. Template không tự tạo đích nhận
+### 6.2. A template does not create a destination
 
-Một chuỗi render thành tên kênh không bảo đảm kênh đó được kết nối và có quyền nhận. Nếu tạo handle động từ tag, cần kiểm tra giá trị canonical, integration thật và fallback. Đối với bài học này, các nhánh tường minh theo region giúp thấy logic rõ trước khi cân nhắc dạng động.
+A string rendering into a channel name does not guarantee the channel is connected and authorized to receive messages. If building dynamic handles from tags, check canonical values, real integrations, and fallbacks. For this lesson, explicit branches by region make the logic clear before considering dynamic forms.
 
-Không dùng một tag do nhiều nguồn đặt tùy ý để ghép tên đích nhận mà không kiểm tra. Sai chính tả hoặc giá trị mới có thể làm thông điệp không tới nơi dự kiến dù biến vẫn render thành một chuỗi không rỗng.
+Do not use a tag set arbitrarily by multiple sources to construct destination names without validation. A typo or new value can prevent messages from reaching the expected place even though the variable still renders into a non-empty string.
 
-### 6.3. Xem cả Notification Rules của tổ chức
+### 6.3. Check the organization's Notification Rules as well
 
-Datadog còn có Notification Rules định tuyến theo tagset và điều kiện. Nhiều rule có thể cùng khớp; người nhận từ các rule phù hợp được hợp nhất và loại trùng theo cơ chế của sản phẩm. Vì vậy, đọc riêng marker/handle trong message chưa đủ để biết mọi nơi sẽ nhận thông báo. [Notification Rules](https://docs.datadoghq.com/monitors/notify/notification_rules/)
+Datadog also has Notification Rules that route by tagsets and conditions. Multiple rules can match simultaneously; recipients from matching rules are merged and deduplicated by the product's mechanism. Therefore, reading markers/handles in the message alone is not enough to know everywhere a notification will be sent. [Notification Rules](https://docs.datadoghq.com/monitors/notify/notification_rules/)
 
-Nếu tổ chức dùng rule tập trung, giữ trách nhiệm rõ: message cung cấp ngữ cảnh và hành động, rule quyết định tuyến theo chính sách đã thống nhất. Tránh duy trì hai danh sách phân công khác nhau mà không biết chúng bổ sung hay mâu thuẫn nhau.
+If the organization uses centralized rules, keep responsibilities clear: the message provides context and actions, while rules decide routing per agreed policy. Avoid maintaining two separate assignment lists without knowing whether they complement or conflict with each other.
 
-## 7. Dấu chấm trong key và biến từ facet
+## 7. Dots in Keys and Variables from Facets
 
-Khi một tag key có dấu chấm là một phần của tên key, dùng cú pháp bracket được tài liệu hỗ trợ. Ví dụ với tag literal `team.owner`, nếu nó là chiều nhóm phù hợp:
+When a tag key contains a dot as part of the key name, use the bracket syntax supported by the documentation. For example, for the literal tag `team.owner`, if it is a valid grouping dimension:
 
 ```text
 {{[team.owner].name}}
 ```
 
-Nó khác việc tự suy mọi dấu chấm là một đường truy cập đối tượng lồng nhau. Dùng tên và cú pháp được bộ chọn biến trong editor xác nhận.
+This differs from assuming every dot is a nested object access path. Use the names and syntax confirmed by the editor's variable selector.
 
-Với loại monitor hỗ trợ facet và đã nhóm theo facet `@payment.provider`, dạng minh họa là:
+For monitor types that support facets and are grouped by the facet `@payment.provider`, the illustrative form is:
 
 ```text
 Provider: {{[@payment.provider].name}}
 ```
 
-Phần `@` và bracket ở đây thuộc cú pháp facet có dấu chấm. Không bỏ chúng chỉ vì trên một màn hình khác tên cột được hiển thị ngắn hơn. [Tag key có dấu chấm và group by facet](https://docs.datadoghq.com/monitors/notify/variables/#multi-alert-variables)
+The `@` and brackets here belong to the dotted-facet syntax. Do not drop them just because on another screen the column name displays shorter. [Dotted tag keys and facet group by](https://docs.datadoghq.com/monitors/notify/variables/#multi-alert-variables)
 
-Nếu nhóm có nhiều giá trị cho cùng một key, kết quả hiển thị có thể là danh sách thay vì một giá trị đơn. Một phép so khớp chính xác với một tên đơn cần được kiểm thử trong tình huống đó; đừng dùng nội dung nhiều giá trị như bằng chứng rằng nhóm chỉ có một owner.
+If a group has multiple values for the same key, the rendered output may be a list instead of a single value. An exact match against a single name must be tested in that scenario; do not treat multi-value content as proof that the group has only one owner.
 
-Không thêm các ID biến đổi nhanh vào group by chỉ để đưa chúng vào tiêu đề. Request ID, trace ID hoặc session ID có thể tạo rất nhiều nhóm ngắn hạn. Chọn nhóm theo đơn vị cảnh báo có thể hành động, rồi dùng liên kết điều tra hoặc dữ liệu đại diện khi cần chi tiết.
+Do not add fast-changing IDs to `group by` solely to put them in the title. Request ID, trace ID, or session ID can create huge numbers of short-lived groups. Group by an actionable alert unit, then use investigation links or representative data when details are needed.
 
-## 8. Biến dữ liệu phụ thuộc loại monitor và nguồn có sẵn
+## 8. Data Variables Depend on Monitor Type and Available Sources
 
-Một số dạng ngữ cảnh minh họa:
+Some illustrative contexts:
 
-| Loại dữ liệu | Biến có thể dùng theo hỗ trợ và ngữ cảnh | Cần kiểm tra |
+| Data type | Usable variables depending on support and context | What to check |
 |---|---|---|
-| Metric query monitor | `{{value}}` | Đơn vị và thang số thực tế |
-| Logs monitor | `{{log.message}}`, `{{log.link}}` | Có bản ghi khớp trong sự kiện không? |
-| Trace Analytics | `{{span.link}}` và thuộc tính được hỗ trợ | Đang dẫn đến tập span nào? |
-| Service check | `{{check_message}}` | Check có gửi message không? |
-| Composite | `{{a.value}}`, `{{a.status}}` | Nhãn a hiện tham chiếu đúng thành phần nào? |
+| Metric query monitor | `{{value}}` | Actual unit and numeric scale |
+| Logs monitor | `{{log.message}}`, `{{log.link}}` | Is there a matching record in the event? |
+| Trace Analytics | `{{span.link}}` and supported attributes | Which span set does it point to? |
+| Service check | `{{check_message}}` | Does the check send a message? |
+| Composite | `{{a.value}}`, `{{a.status}}` | Which constituent does label `a` currently reference? |
 
-Không coi bảng này là danh sách mọi biến được hỗ trợ. Chọn từ tài liệu và editor của loại monitor thật, rồi thử đúng chuyển trạng thái. [Biến theo thuộc tính, check và composite](https://docs.datadoghq.com/monitors/notify/variables/)
+Do not treat this table as a list of all supported variables. Pick from the documentation and editor of the real monitor type, then test the exact state transitions. [Variables by attribute, check, and composite](https://docs.datadoghq.com/monitors/notify/variables/)
 
-### 8.1. Giá trị phải có đơn vị và cách hiểu
+### 8.1. Values must include units and interpretation
 
-Nếu `{{value}}` là E/N thì 0,05 là 5%. Chỉ thêm ký tự `%` sau biến sẽ khiến nội dung trông thành 0,05% nếu chưa có nhân 100 trong phép tính.
+If `{{value}}` is `E/N`, then `0.05` is `5%`. Simply appending a `%` character after the variable will make the content look like `0.05%` unless the calculation multiplies by 100.
 
-Nếu giá trị là average của cửa sổ, đừng mô tả nó là điểm mới nhất. Nếu là số log, đừng gọi là số request trừ khi quan hệ đếm đã được xác minh. Biến hiển thị số không tự mang theo định nghĩa nghiệp vụ.
+If the value is a window average, do not describe it as the latest point. If it is a log count, do not call it a request count unless the counting relationship has been verified. A variable displaying a number does not carry its business definition automatically.
 
-### 8.2. Dữ liệu một sự kiện không phải mọi đối tượng ảnh hưởng
+### 8.2. Single-event data is not every affected target
 
-Một log message hoặc trace link có thể giúp bắt đầu điều tra, nhưng không bảo đảm đại diện cho mọi lỗi trong cửa sổ. Nếu monitor tổng hợp nhiều bản ghi, thông điệp nên nói rõ đó là dữ liệu hỗ trợ hoặc một lối vào để xem phạm vi.
+A log message or trace link can help start an investigation, but it is not guaranteed to represent every error in the window. If a monitor aggregates many records, the message should state clearly that it is supporting data or an entry point to inspect the scope.
 
-Không sao chép toàn bộ payload vào thông báo nếu chỉ cần mã lỗi và liên kết. Điều này vừa giữ nội dung dễ đọc vừa tránh phân phối những trường không cần thiết tới mọi kênh.
+Do not copy the entire payload into the notification when only an error code and link are needed. This keeps the content readable and avoids distributing unnecessary fields to every channel.
 
-### 8.3. Recovery và No Data có thể thiếu dữ liệu sự kiện
+### 8.3. Recovery and No Data may lack event data
 
-Tài liệu Datadog lưu ý recovery từ tình huống không có sự kiện phù hợp không có cùng dữ liệu bản ghi như lúc Alert. Các tag nhóm phù hợp có thể giữ ngữ cảnh tốt hơn một thuộc tính chỉ có trên log đang khớp. [Ngữ cảnh khi recovery không có dữ liệu sự kiện](https://docs.datadoghq.com/monitors/notify/variables/#attribute-and-tag-variables)
+Datadog documentation notes that recovery from a situation with no matching events does not have the same record data as during Alert. Appropriate group tags preserve context better than an attribute present only on matching logs. [Context when recovery lacks event data](https://docs.datadoghq.com/monitors/notify/variables/#attribute-and-tag-variables)
 
-Vì thế, tránh thiết kế lời phục hồi chỉ có `{{log.message}}` hoặc một link từ sự kiện vốn không còn tồn tại trong lần render đó. Giữ câu tóm tắt và đường về monitor; thêm dữ liệu tùy điều kiện sẵn có đã kiểm thử.
-## 9. Renotify có nội dung riêng nhưng không tự tạo lịch nhắc
+Therefore, avoid designing a recovery message that has only `{{log.message}}` or a link from an event that no longer exists at render time. Keep a summary sentence and a path back to the monitor; add conditional data only if availability has been tested.
 
-`is_renotify` giúp viết đoạn cho lần nhắc lại. Điều kiện này chỉ điều khiển phần message; lịch nhắc, trạng thái nào được nhắc và số lần nhắc là cấu hình monitor riêng.
+## 9. Renotify Has Dedicated Content but Does Not Create the Reminder Schedule
 
-Ví dụ một thành phần nội dung:
+`is_renotify` lets you write a section for reminders. This condition only controls the message part; reminder interval, which states renotify, and occurrence count are separate monitor settings.
+
+Example content component:
 
 ```text
-Phạm vi: queue {{queue.name}} tại {{region.name}}.
+Scope: queue {{queue.name}} in {{region.name}}.
 
 {{#is_renotify}}
-NHẮC LẠI: Kiểm tra người đang phụ trách và tiến độ xử lý tình trạng monitor.
-Đối chiếu dữ liệu mới trước khi thực hiện bước tiếp theo trong runbook.
+REMINDER: Check current owner and progress on the monitor condition.
+Cross-check fresh data before taking the next step in the runbook.
 {{/is_renotify}}
 
 {{^is_renotify}}
-Đây không phải lần nhắc lại theo điều kiện is_renotify.
-Đọc nội dung trạng thái tương ứng để biết hành động cần thực hiện.
+This is not a reminder per the is_renotify condition.
+Read the corresponding state content for required actions.
 {{/is_renotify}}
 ```
 
-Nhánh phủ định renotify không đồng nghĩa “lần Alert đầu tiên”. Nó còn có thể xuất hiện trong các thông báo khác không phải nhắc lại, nên không gắn một ý nghĩa quá hẹp cho nó.
+The negated renotify branch does not mean "first Alert." It can also appear in other non-reminder notifications, so do not attach an overly narrow meaning to it.
 
-Nếu muốn nhắc tới một đội khác, đặt logic người nhận theo chính sách đã thống nhất và kiểm tra fallback. Việc render một đoạn “escalation” không tự tạo một quy trình leo thang ở dịch vụ nhận.
+If you want to notify another team, place recipient logic according to agreed policy and test fallbacks. Rendering an "escalation" section does not create an escalation workflow in the receiving service.
 
-Đừng trộn các mẫu của nhiều mục mà không đọc phạm vi block. Một đoạn chung có thể lặp ở mọi lần, còn một đoạn điều kiện có thể chỉ xuất hiện khi match. Hãy quyết định phần nào luôn cần cho người đọc và phần nào dành riêng từng ngữ cảnh.
+Do not mix templates from multiple sections without checking block scopes. A common section may repeat on every delivery, while a conditional section only appears on a match. Decide which parts are always needed by readers and which belong to specific contexts.
 
-## 10. Giữ thông điệp đọc được qua các kênh
+## 10. Keep Messages Readable Across Channels
 
-Dùng cấu trúc ít phụ thuộc bố cục:
-
-```text
-Trạng thái và phạm vi.
-Giá trị, đơn vị và cửa sổ liên quan.
-Ảnh hưởng hoặc điều cần xác minh.
-Hai đến ba bước đầu tiên.
-Liên kết monitor, dashboard hoặc runbook thật.
-```
-
-Datadog lưu ý mức hỗ trợ Markdown khác nhau giữa Slack, email và các phương thức gửi. Chẳng hạn, bảng hoặc heading có thể không được render như trong editor. [Định dạng notification](https://docs.datadoghq.com/monitors/notify/#constructing-effective-titles-and-messages)
-
-Vì vậy, đừng đặt thông tin quan trọng duy nhất trong một bảng nhiều cột. Một thông điệp vẫn cần hiểu được khi dòng xuống hàng hoặc phần định dạng không hiển thị như mong đợi.
-
-### 10.1. Biến và ký tự escape
-
-Nội dung biến được HTML-encode theo mặc định; triple braces cho đầu ra raw khi thực sự cần. Tài liệu Datadog đưa ví dụ URL trong check message có thể chịu ảnh hưởng của ký tự `&` được encode. [Character escape](https://docs.datadoghq.com/monitors/notify/variables/#character-escape)
-
-Ví dụ cú pháp:
+Use a structure with low layout dependency:
 
 ```text
-Dạng mặc định: {{check_message}}
-Dạng raw:     {{{check_message}}}
+State and scope.
+Value, unit, and relevant window.
+Impact or what needs verification.
+First two to three steps.
+Real monitor, dashboard, or runbook links.
 ```
 
-Đây là lựa chọn cách render nội dung, không sửa biến thiếu hoặc một URL có query parameter được xây sai. Không đổi mọi biến sang triple braces theo thói quen. Kiểm tra kết quả trên kênh thật và dùng dữ liệu cần thiết, đã hiểu nguồn gốc.
+Datadog notes that Markdown support varies across Slack, email, and other delivery methods. For example, tables or headings may not render the same way as in the editor. [Notification formatting](https://docs.datadoghq.com/monitors/notify/#constructing-effective-titles-and-messages)
 
-Nếu dùng đường dẫn động, ưu tiên liên kết ngữ cảnh có sẵn của sản phẩm khi phù hợp. Việc nối thẳng một tag vào URL chưa chắc tạo query parameter hợp lệ; dấu cách hoặc ký tự đặc biệt vẫn cần được xử lý đúng bởi cơ chế tạo link.
+Therefore, do not put critical unique information inside a multi-column table. A message must still be understandable if line breaks or formatting do not render as expected.
 
-## 11. Kiểm thử theo ma trận trạng thái và nhóm
+### 10.1. Variables and character escaping
 
-Một mẫu chạy được cho một nhóm Alert không chứng minh nó đúng ở Recovery, No Data hoặc region mới. Lập ma trận trước khi gửi thử:
+Variable contents are HTML-encoded by default; triple braces give raw output when truly needed. Datadog documentation gives an example where URLs in check messages can be affected by encoded `&` characters. [Character escape](https://docs.datadoghq.com/monitors/notify/variables/#character-escape)
 
-| Trạng thái/ngữ cảnh | Nhóm minh họa | Nội dung phải kiểm tra | Tuyến cần kiểm tra |
+Syntax example:
+
+```text
+Default form: {{check_message}}
+Raw form:     {{{check_message}}}
+```
+
+This is a content rendering option; it does not fix a missing variable or a URL with malformed query parameters. Do not switch every variable to triple braces out of habit. Check the output on a real channel and use only needed data whose origin is understood.
+
+If using dynamic URLs, prefer the product's built-in contextual links when appropriate. Directly appending a tag to a URL does not guarantee a valid query parameter; spaces or special characters still need proper handling by the link builder.
+
+## 11. Testing Against a Matrix of States and Groups
+
+A template that works for one Alert group does not prove it works for Recovery, No Data, or a new region. Build a matrix before sending tests:
+
+| State/context | Illustrative group | Content to check | Route to check |
 |---|---|---|---|
-| Alert | ap-southeast-1/payment | Tên queue/region, giá trị, bước xử lý | Nhánh đội khu vực |
-| Alert | region khác đã biết | Tên nhóm đúng và hướng xử lý phù hợp | Nhánh tương ứng hoặc mặc định |
-| Alert | region chưa được khai báo | Nội dung không giả định owner sai | Fallback có người tiếp nhận |
-| Alert | thiếu queue trong ngữ cảnh | Thông điệp vẫn tự đủ nghĩa | Không mất người nhận do biến rỗng |
-| Warning | cùng queue | Không dùng lời khẳng định critical | Tuyến Warning đã thống nhất |
-| Alert xuống Warning | cùng queue | Phân biệt giảm mức với hoàn toàn OK | Người đang theo dõi nhận đúng nội dung |
-| Recovery | cùng queue | Lời phục hồi theo điều kiện monitor | Vòng đời Alert/Recovery liền mạch |
-| No Data | nguồn không có bản ghi phù hợp | Không dùng giá trị rỗng như bằng chứng khỏe | Tuyến xử lý mất dữ liệu |
-| No Data recovery | dữ liệu trở lại | Không phụ thuộc log message cũ | Đúng nhóm theo dõi |
-| Renotify | nhóm còn cần xử lý | Nội dung nhắc lại không gây hiểu là sự cố mới | Tuyến nhắc đã thống nhất |
+| Alert | `ap-southeast-1/payment` | Queue/region name, value, next steps | Regional team branch |
+| Alert | Another known region | Correct group name and appropriate handling | Corresponding or default branch |
+| Alert | Undeclared region | Content does not assume wrong owner | Fallback has an intake owner |
+| Alert | Missing queue in context | Message remains self-explanatory | Recipients not lost due to empty variable |
+| Warning | Same queue | Does not use critical assertions | Agreed Warning route |
+| Alert to Warning | Same queue | Distinguishes downgrade from fully OK | Onlookers receive right content |
+| Recovery | Same queue | Recovery wording matches monitor condition | Continuous Alert/Recovery lifecycle |
+| No Data | Source has no matching records | Does not treat empty value as healthy proof | Missing-data handling route |
+| No Data recovery | Data returns | Does not depend on old log message | Right monitoring group |
+| Renotify | Group still needing work | Reminder content not mistaken for new incident | Agreed reminder route |
 
-Các nhóm trong bảng là tình huống học tập. Mỗi loại monitor có những trạng thái và biến sẵn có khác nhau; chỉ kiểm thử trạng thái được cấu hình và được sản phẩm hỗ trợ.
+The groups in the table are learning scenarios. Each monitor type has different available states and variables; test only states that are configured and supported by the product.
 
-### 11.1. Kiểm tra render trước, rồi kiểm tra gửi
+### 11.1. Check rendering first, then check delivery
 
-Trước hết đọc mẫu và đối chiếu cặp mở/đóng. Xác nhận biến nhóm từ editor, điều kiện exact match và nhánh mặc định.
+First read the template and verify open/close pairs. Confirm group variables from the editor, exact match conditions, and the default branch.
 
-Nếu giao diện có preview, xem message cùng người nhận dự kiến cho cấu hình hiện tại. Không suy ra chỉ từ việc nhìn thấy text trong editor rằng phần đó sẽ xuất hiện trong mọi thông báo.
+If the UI has a preview, inspect the message alongside expected recipients for the current configuration. Do not conclude solely from seeing text in the editor that it will appear in every notification.
 
-Khi thực hành gửi thật trong môi trường đã thống nhất, dùng `Test Notifications`, chọn chuyển trạng thái và group khi giao diện hỗ trợ. `Run Test` gửi tới người và dịch vụ trong cấu hình; đây không chỉ là nút xem trước nội dung. [Test notifications](https://docs.datadoghq.com/monitors/notify/#test-notifications)
+When practicing real delivery in an agreed environment, use `Test Notifications`, selecting the state transition and group when supported by the UI. `Run Test` sends to configured people and services; this is not just a content preview button. [Test notifications](https://docs.datadoghq.com/monitors/notify/#test-notifications)
 
-Bài này không thực hiện bước gửi đó. Trong môi trường học, chuẩn bị đích nhận thử đã được thống nhất và đối chiếu đúng nhóm được render, thay vì gửi thử vào một tuyến đang trực production.
+This lesson does not perform that send step. In a learning environment, prepare agreed test destinations and verify the exact rendered group instead of sending tests into an active production on-call route.
 
-### 11.2. Kiểm tra kết quả nhận được
+### 11.2. Verify the received result
 
-Xác nhận riêng:
+Confirm individually:
 
-- Tiêu đề có nói đúng phạm vi không?
-- Đúng đoạn trạng thái xuất hiện chưa?
-- Có đoạn thừa, lặp hoặc câu trái ngữ cảnh không?
-- Giá trị có đúng đơn vị và thang số không?
-- Link có mở đúng phạm vi và người nhận có thể truy cập không?
-- Có tới đúng đích không, kể cả các đích bổ sung từ rule tập trung?
-- Recovery và fallback có đến nơi theo thiết kế không?
+- Does the title state the right scope?
+- Did the right state section appear?
+- Are there redundant, repeated, or contextually contradictory sentences?
+- Does the value have the right unit and scale?
+- Do links open the right scope and can recipients access them?
+- Did it reach the right destinations, including extra ones from centralized rules?
+- Did recovery and fallback arrive as designed?
 
-Thông báo test được nhận chưa chứng minh monitor sẽ phát hiện đúng sự cố. Nó kiểm tra đường render/gửi theo ngữ cảnh test; query, threshold, grouping và dữ liệu thực tế vẫn là phần đánh giá riêng.
+Receiving a test notification does not prove the monitor will detect real incidents properly. It tests the render/delivery path under the test context; query, threshold, grouping, and real data remain separate evaluations.
 
-Nếu xem sự kiện test trong Datadog, phân biệt sự kiện tổng hợp với ngữ cảnh nhóm chi tiết khi cần kiểm tra biến tag. Một phần tóm tắt tổng hợp không nhất thiết chứa cùng nội dung đã render cho từng nhóm. [Sự kiện và biến trong test notifications](https://docs.datadoghq.com/monitors/notify/#events)
+When viewing test events in Datadog, distinguish the aggregate event from the detailed per-group context when checking tag variables. An aggregate summary does not necessarily contain the same content rendered for each individual group. [Events and variables in test notifications](https://docs.datadoghq.com/monitors/notify/#events)
 
-## 12. Điều tra mẫu không hoạt động như dự kiến
+## 12. Troubleshooting Templates That Do Not Behave as Expected
 
-Đi từ ngữ cảnh tới nội dung, rồi tới người nhận:
+Move from context to content, then to recipients:
 
-### Bước 1: Xác định monitor thật đã có chuyển trạng thái chưa
+### Step 1: Confirm whether the real monitor had a state transition
 
-Không có message Alert có thể do monitor chưa Alert hoặc không có nhóm phù hợp, chứ chưa chắc do template. Kiểm tra trạng thái và lần đánh giá đúng nhóm trước.
+Missing an Alert message might mean the monitor has not alerted or has no matching group, not necessarily a template issue. Check the state and evaluations for the right group first.
 
-No Data phải được monitor phát hiện theo cấu hình; thêm một block `is_no_data` vào message không tự bật việc báo thiếu dữ liệu. Renotify cũng cần cấu hình lịch nhắc riêng.
+No Data must be detected by the monitor per configuration; adding an `is_no_data` block to the message does not enable missing-data reporting on its own. Renotify also needs its own reminder schedule configured.
 
-### Bước 2: Xác minh tên biến và nguồn
+### Step 2: Verify variable names and sources
 
-Dùng bộ chọn biến của loại monitor. Kiểm tra `region.name` và `queue.name` trong đúng ngữ cảnh, cú pháp bracket cho key có dấu chấm, và biến event có bản ghi nguồn hay không.
+Use the variable selector for that monitor type. Check `region.name` and `queue.name` in the right context, bracket syntax for dotted keys, and whether event variables have a source record.
 
-Nếu biến rỗng, đừng đổi ngẫu nhiên giữa `{{queue}}`, `{{queue.name}}` và một thuộc tính tự đoán. Xác định tag/facet/metadata nào đang được cung cấp và vì sao nó thiếu.
+If a variable is empty, do not randomly swap between `{{queue}}`, `{{queue.name}}`, and a guessed attribute. Identify which tag/facet/metadata is being supplied and why it is missing.
 
-### Bước 3: Kiểm tra điều kiện và cặp block
+### Step 3: Check conditions and block pairs
 
-Đối chiếu giá trị thật với chuỗi so sánh, bao gồm chính tả và cách chuẩn hóa. `is_match` và `is_exact_match` có ý nghĩa khác nhau.
+Compare actual values with the comparison string, including spelling and normalization. `is_match` and `is_exact_match` have different semantics.
 
-Kiểm tra cả biến rỗng lẫn giá trị ngoài danh sách. Một chuỗi render không rỗng nhưng không khớp nhánh nào vẫn có thể làm mất đoạn người nhận nếu không có fallback.
+Check both empty variables and out-of-list values. A rendered non-empty string that matches no branch can still drop the recipient block if there is no fallback.
 
-### Bước 4: Kiểm tra scope của người nhận
+### Step 4: Check recipient scope
 
-Nếu một handle nằm ngoài block, nó có thể nhận nhiều chuyển trạng thái hơn dự kiến. Nếu chỉ nằm trong Alert mà không có đường recovery tương ứng, người nhận có thể chỉ thấy lúc bắt đầu.
+If a handle sits outside a block, it may receive more state transitions than intended. If it sits only inside Alert without a matching recovery path, recipients may only see the start.
 
-Đọc cả chính sách Notification Rules và các integration liên quan. Điều kiện trong message không phải nơi duy nhất có thể bổ sung người nhận.
+Also read Notification Rules policies and related integrations. Message conditions are not the only place that can add recipients.
 
-### Bước 5: Kiểm tra đường gửi
+### Step 5: Check the delivery path
 
-Nếu nội dung và người nhận dự kiến đã đúng nhưng kênh không nhận, xem cấu hình integration, người nhận, mute/downtime và sự kiện lỗi gửi. Datadog hướng dẫn kiểm tra lỗi integration trong Events Explorer khi điều tra missing notifications. [Troubleshooting notification issues](https://docs.datadoghq.com/monitors/guide/troubleshooting-monitor-alerts/#notification-issues)
+If content and expected recipients are right yet the channel receives nothing, check integration settings, recipients, mute/downtime, and delivery failure events. Datadog guides checking integration errors in Events Explorer when investigating missing notifications. [Troubleshooting notification issues](https://docs.datadoghq.com/monitors/guide/troubleshooting-monitor-alerts/#notification-issues)
 
-Không sửa điều kiện monitor hoặc tên tag chỉ để chữa một lỗi kết nối của kênh nhận khi ngữ cảnh render đã đúng.
+Do not modify monitor conditions or tag names just to fix a receiving channel connection error when rendered context is already correct.
 
-## 13. Bài thực hành: một mẫu dùng cho nhiều nhóm
+## 13. Practice Exercise: One Template for Multiple Groups
 
-Dùng monitor học tập hoặc mô tả cấu hình với dữ liệu mô phỏng. Không cần phát sinh sự cố production hoặc gửi tới người nhận thật để học cách đọc logic mẫu.
+Use a learning monitor or configuration description with simulated data. There is no need to cause production incidents or send to real recipients to learn how to read template logic.
 
-### 13.1. Xác định hợp đồng nhóm
+### 13.1. Define the group contract
 
-Chọn hai chiều ổn định, ví dụ region và queue. Ghi nhóm có dữ liệu, nhóm thông báo, trạng thái được cấu hình và biến được editor hỗ trợ.
+Choose two stable dimensions, e.g., `region` and `queue`. Record groups with data, notification grouping, configured states, and variables supported by the editor.
 
-Nếu monitor thực tế gộp thông báo chỉ theo region, điều chỉnh mục tiêu thành “một hoặc nhiều queue trong region”; không dùng mẫu khẳng định một queue duy nhất.
+If the actual monitor aggregates notifications only by `region`, adjust the goal to "one or more queues in region"; do not use a template asserting a single queue.
 
-### 13.2. Viết mẫu tối thiểu
+### 13.2. Write a minimal template
 
-Bắt đầu với tiêu đề theo nhóm và bốn đoạn Alert, Warning, No Data, Recovery như phần 3. Chưa thêm các nhánh phân công phức tạp.
+Start with a group-based title and the four sections Alert, Warning, No Data, Recovery as in section 3. Do not add complex assignment branches yet.
 
-Điền kết quả render dự kiến cho hai nhóm khác nhau. Giải thích giá trị nào thay đổi theo nhóm và đoạn nào thay đổi theo trạng thái. Nếu thiếu dữ liệu, ghi rõ phần nào chưa xác minh thay vì tự điền tên nhóm.
+Fill in the expected rendered output for two different groups. Explain which values change by group and which sections change by state. If data is missing, state clearly what is unverified instead of manually filling in group names.
 
-### 13.3. Thêm một điều kiện exact match và fallback
+### 13.3. Add an exact match condition and fallback
 
-Viết một nhánh dành cho region được biết, cùng nhánh mặc định. Dùng nội dung mô tả đội phụ trách hoặc marker như trong bài để kiểm tra logic mà chưa cần gửi.
+Write a branch for a known region along with a default branch. Use text describing the owning team or markers as in the lesson to test the logic without sending yet.
 
-Thử ít nhất ba giá trị: region đã biết, region mới và chuỗi rỗng. Xác nhận tất cả đều có một đường tiếp nhận được định nghĩa trước khi bổ sung handle thật.
+Test at least three values: a known region, a new region, and an empty string. Confirm all have a defined intake path before adding real handles.
 
-### 13.4. Kiểm tra một đường recovery và một biến thiếu
+### 13.4. Test a recovery path and a missing variable
 
-Dùng một tình huống recovery không có log message hoặc giá trị sự kiện đại diện. Mẫu phải còn trả lời được monitor/phạm vi nào đã thay đổi và người nhận cần kiểm tra gì.
+Use a recovery scenario lacking a log message or representative event value. The template must still answer which monitor/scope changed and what recipients need to check.
 
-Nếu chọn một block recovery chuyên biệt, xác định nó thay thế hay bổ sung block chung. Kiểm tra mọi đoạn có thể cùng render để tránh trùng lời hoặc mâu thuẫn.
+If choosing a specialized recovery block, determine whether it replaces or supplements the common block. Check all sections that could render together to avoid duplication or contradiction.
 
-### 13.5. Ghi hồ sơ ngắn
+### 13.5. Record a short dossier
 
 ```text
-Loại monitor và mục tiêu:
-Query/group by và nhóm thông báo:
-Các biến được dùng cùng nguồn:
-Các block trạng thái:
-Điều kiện theo nhóm:
-Fallback cho rỗng và giá trị chưa biết:
-Người nhận của Alert/Warning/Recovery/No Data nếu đã thống nhất:
-Notification Rules hoặc cơ chế routing bổ sung:
-Kết quả render theo từng tình huống:
-Kết quả gửi thử, nếu đã thực hiện trong môi trường học:
-Giới hạn hoặc trường hợp chưa kiểm chứng:
+Monitor type and goal:
+Query/group by and notification grouping:
+Variables used and their sources:
+State blocks:
+Group conditions:
+Fallback for empty and unknown values:
+Agreed recipients for Alert/Warning/Recovery/No Data:
+Notification Rules or additional routing mechanisms:
+Rendered results per scenario:
+Test delivery results, if performed in the learning environment:
+Limitations or unverified cases:
 ```
 
-Một mẫu tốt cho phép người khác giải thích đúng đoạn nào xuất hiện, giá trị lấy từ đâu và ai cần nhận theo mỗi ngữ cảnh. Giữ riêng trạng thái, nhóm và đường gửi giúp thông báo rõ ràng khi hệ thống mở rộng, khi dữ liệu thiếu hoặc khi một đội tiếp nhận thêm phạm vi mới.
+A good template lets someone else accurately explain which section appears, where each value comes from, and who needs to receive it in each context. Keeping state, group, and delivery path distinct keeps notifications clear as systems scale, when data is missing, or when a team takes on new scope.

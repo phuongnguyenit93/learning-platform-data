@@ -1,27 +1,27 @@
-# Khai báo phụ thuộc bằng Gradle hoặc Maven
+# Declaring Dependencies with Gradle or Maven
 
-Để sử dụng Micrometer trong ứng dụng Java, cần chọn đúng các thư viện theo cách ứng dụng được xây dựng và nơi metrics sẽ được gửi đến. Với ứng dụng Spring Boot, dependency thường gồm Spring Boot Actuator và một registry tương ứng với backend giám sát. Với ứng dụng Java độc lập, có thể khai báo Micrometer Core cùng registry cần dùng.
+To use Micrometer in a Java application, you need to choose the right libraries based on how the application is built and where metrics will be sent. For a Spring Boot application, dependencies typically include Spring Boot Actuator and a registry matching the monitoring backend. For a standalone Java application, you can declare Micrometer Core along with the required registry.
 
-Trong module `OBSERVABILITY_INSTRUMENTATION_MICROMETER`, các dependency này là nền tảng để ghi nhận counter, gauge, timer, distribution summary và xuất metrics. Việc chọn dependency nên bám theo hai quyết định: ứng dụng có dùng Spring Boot hay không, và hệ thống giám sát đang sử dụng registry nào.
+In the `OBSERVABILITY_INSTRUMENTATION_MICROMETER` module, these dependencies form the foundation for recording counters, gauges, timers, distribution summaries, and exporting metrics. Dependency selection should follow two decisions: whether the application uses Spring Boot, and which registry the monitoring system uses.
 
-## 1. Phân biệt các thành phần cần khai báo
+## 1. Distinguishing the Components to Declare
 
-Micrometer được chia thành API chung và các adapter registry. Mỗi thành phần có một vai trò riêng:
+Micrometer is separated into common APIs and registry adapters. Each component has its own role:
 
-| Thành phần | Artifact tiêu biểu | Vai trò |
+| Component | Representative Artifact | Role |
 | --- | --- | --- |
-| Micrometer Core | `io.micrometer:micrometer-core` | Cung cấp `MeterRegistry`, counter, gauge, timer, distribution summary và các API meter |
-| Spring Boot Actuator | `org.springframework.boot:spring-boot-starter-actuator` | Tích hợp observability với Spring Boot, auto-configuration registry và các management endpoint |
-| Registry adapter | `io.micrometer:micrometer-registry-prometheus` | Chuyển meter sang định dạng và cơ chế export của backend cụ thể |
-| Micrometer BOM | `io.micrometer:micrometer-bom` | Quản lý một bộ phiên bản Micrometer tương thích khi không có BOM của Spring Boot |
+| Micrometer Core | `io.micrometer:micrometer-core` | Provides `MeterRegistry`, counter, gauge, timer, distribution summary, and meter APIs |
+| Spring Boot Actuator | `org.springframework.boot:spring-boot-starter-actuator` | Integrates observability with Spring Boot, registry auto-configuration, and management endpoints |
+| Registry adapter | `io.micrometer:micrometer-registry-prometheus` | Translates meters into the format and export mechanism of a specific backend |
+| Micrometer BOM | `io.micrometer:micrometer-bom` | Manages a compatible set of Micrometer versions when no Spring Boot BOM is present |
 
-Micrometer Core không tự gửi dữ liệu đến một hệ thống giám sát. Ứng dụng cần một registry phù hợp với backend. Ví dụ, Prometheus cần Prometheus registry; một backend khác cần adapter tương ứng. Không cần thêm tất cả registry vào classpath.
+Micrometer Core does not send data to a monitoring system by itself. The application needs a registry matching its backend. For instance, Prometheus requires the Prometheus registry; another backend requires its corresponding adapter. There is no need to add every registry to the classpath.
 
-Với Spring Boot, Actuator cung cấp phần tích hợp và quản lý. Khi registry adapter được khai báo, Spring Boot có thể phát hiện adapter trên classpath và cấu hình registry tương ứng. Mã nghiệp vụ nhận `MeterRegistry` thông qua dependency injection mà không cần tự khởi tạo một registry cụ thể.
+With Spring Boot, Actuator provides the integration and management layer. When a registry adapter is declared, Spring Boot can detect the adapter on the classpath and configure the corresponding registry. Business code receives `MeterRegistry` via dependency injection without manually instantiating a specific registry.
 
-## 2. Spring Boot với Gradle
+## 2. Spring Boot with Gradle
 
-Ví dụ sau sử dụng Gradle Groovy DSL. Phiên bản Spring Boot được khai báo ở plugin hoặc được quản lý theo quy ước của dự án; không ghi phiên bản riêng cho hai dependency Actuator và Prometheus registry khi đã dùng dependency management của Spring Boot.
+The following example uses Gradle Groovy DSL. The Spring Boot version is declared on the plugin or managed per project conventions; do not specify separate versions for the Actuator and Prometheus registry dependencies when already using Spring Boot dependency management.
 
 ```groovy
 plugins {
@@ -36,7 +36,7 @@ dependencies {
 }
 ```
 
-Nếu dự án dùng Gradle Kotlin DSL, phần khai báo tương đương là:
+If the project uses Gradle Kotlin DSL, the equivalent declaration is:
 
 ```kotlin
 plugins {
@@ -51,13 +51,13 @@ dependencies {
 }
 ```
 
-`implementation` đưa Actuator vào compile và runtime classpath. `runtimeOnly` đưa Prometheus registry vào runtime classpath để Spring Boot phát hiện và cấu hình adapter. Nếu mã nguồn của ứng dụng trực tiếp tham chiếu các lớp riêng của Prometheus registry, hãy dùng `implementation` thay cho `runtimeOnly`.
+`implementation` puts Actuator on both the compile and runtime classpaths. `runtimeOnly` puts the Prometheus registry on the runtime classpath so Spring Boot can detect and configure the adapter. If application source code directly references classes specific to the Prometheus registry, use `implementation` instead of `runtimeOnly`.
 
-Spring Boot dependency management quản lý phiên bản Micrometer tương thích với phiên bản Spring Boot đang dùng. Vì vậy, không tự thêm một phiên bản Micrometer khác vào registry adapter nếu không có lý do tương thích đã được xác minh. Dự án có thể dùng plugin dependency management như ví dụ, hoặc cơ chế quản lý BOM native của Gradle theo chuẩn đã chọn trong repository.
+Spring Boot dependency management manages Micrometer versions compatible with the Spring Boot version in use. Therefore, do not manually add another Micrometer version to the registry adapter unless there is a verified compatibility reason. Projects may use the dependency management plugin as shown, or Gradle's native BOM management mechanism per repository standards.
 
-## 3. Spring Boot với Maven
+## 3. Spring Boot with Maven
 
-Khi dự án sử dụng `spring-boot-starter-parent`, parent POM quản lý phiên bản của các dependency thuộc Spring Boot và Micrometer. Chỉ cần khai báo artifact:
+When a project uses `spring-boot-starter-parent`, the parent POM manages versions for Spring Boot and Micrometer dependencies. You only need to declare the artifacts:
 
 ```xml
 <parent>
@@ -80,7 +80,7 @@ Khi dự án sử dụng `spring-boot-starter-parent`, parent POM quản lý phi
 </dependencies>
 ```
 
-Nếu công ty hoặc dự án đã có parent POM riêng, không thể kế thừa `spring-boot-starter-parent`, có thể import `spring-boot-dependencies` BOM trong `dependencyManagement`:
+If your organization or project already has its own parent POM and cannot inherit from `spring-boot-starter-parent`, you can import the `spring-boot-dependencies` BOM in `dependencyManagement`:
 
 ```xml
 <dependencyManagement>
@@ -96,11 +96,11 @@ Nếu công ty hoặc dự án đã có parent POM riêng, không thể kế th�
 </dependencyManagement>
 ```
 
-Sau đó khai báo hai dependency Actuator và registry như ví dụ trước, không cần đặt `<version>` riêng cho chúng. Cách này giúp các module Spring Boot và Micrometer đi cùng một bộ phiên bản do BOM quản lý.
+Then declare the Actuator and registry dependencies as in the previous example without setting a separate `<version>` for them. This keeps Spring Boot and Micrometer modules on a single BOM-managed version set.
 
-## 4. Java độc lập với Spring Boot
+## 4. Standalone Java Without Spring Boot
 
-Nếu ứng dụng không dùng Spring Boot, hãy khai báo trực tiếp Micrometer Core và registry adapter cần thiết. Ví dụ với Gradle Groovy DSL:
+If the application does not use Spring Boot, declare Micrometer Core and the needed registry adapter directly. Example with Gradle Groovy DSL:
 
 ```groovy
 dependencies {
@@ -110,7 +110,7 @@ dependencies {
 }
 ```
 
-Với Maven, import Micrometer BOM để quản lý đồng bộ phiên bản Core và registry:
+With Maven, import the Micrometer BOM to manage Core and registry versions consistently:
 
 ```xml
 <dependencyManagement>
@@ -138,13 +138,13 @@ Với Maven, import Micrometer BOM để quản lý đồng bộ phiên bản Co
 </dependencies>
 ```
 
-Trong ví dụ standalone, BOM phải được chọn theo phiên bản Micrometer mà dự án muốn sử dụng. Không phối hợp tùy ý các phiên bản Core và registry; các module cùng dòng phát hành nên được quản lý như một bộ. Nếu ứng dụng dùng một registry khác, thay artifact Prometheus bằng artifact registry tương ứng và giữ Core ở cùng bộ phiên bản.
+In the standalone example, the BOM must be chosen according to the Micrometer version the project wants to use. Do not mix arbitrary Core and registry versions; modules in the same release train should be managed as a set. If the application uses another registry, replace the Prometheus artifact with the corresponding registry artifact and keep Core in the same version set.
 
-Khi không dùng Spring Boot, ứng dụng cũng phải tự chịu trách nhiệm tạo và quản lý vòng đời registry, cấu hình adapter và kết nối nó với luồng thu thập hoặc export. Chỉ thêm dependency vào build file không tự tạo endpoint Actuator hay cấu hình Prometheus scrape.
+Without Spring Boot, the application is also responsible for creating and managing the registry lifecycle, configuring the adapter, and wiring it into the collection or export flow. Simply adding dependencies to a build file does not create an Actuator endpoint or configure Prometheus scraping.
 
-## 5. Cấu hình endpoint Prometheus trong Spring Boot
+## 5. Configuring the Prometheus Endpoint in Spring Boot
 
-Sau khi khai báo Actuator và Prometheus registry, có thể expose endpoint Prometheus qua cấu hình ứng dụng:
+After declaring Actuator and the Prometheus registry, you can expose the Prometheus endpoint via application configuration:
 
 ```yaml
 management:
@@ -154,37 +154,37 @@ management:
         include: health,prometheus
 ```
 
-Với cấu hình mặc định của Actuator, endpoint thường có đường dẫn `/actuator/prometheus`. Prometheus có thể scrape endpoint này theo cấu hình scrape target của nó. Nếu ứng dụng thay đổi management base path, port hoặc endpoint path, cấu hình scrape phải khớp với địa chỉ thực tế.
+With Actuator's default configuration, the endpoint usually lives at `/actuator/prometheus`. Prometheus can scrape this endpoint according to its scrape target configuration. If the application changes the management base path, port, or endpoint path, the scrape configuration must match the actual address.
 
-Chỉ expose endpoint cần thiết và bảo vệ endpoint quản trị theo mạng, authentication và chính sách bảo mật của môi trường. Việc thêm dependency không đồng nghĩa endpoint sẽ tự được expose qua HTTP; cần kiểm tra cấu hình exposure của Actuator.
+Only expose necessary endpoints and protect management endpoints according to your environment's network, authentication, and security policies. Adding a dependency does not mean the endpoint will automatically be exposed over HTTP; check Actuator's exposure configuration.
 
-## 6. Chọn registry theo backend
+## 6. Choosing a Registry by Backend
 
-Registry adapter là dependency gắn với hệ thống nhận metrics. Một số lựa chọn phổ biến:
+A registry adapter is a dependency tied to the system receiving metrics. Some common choices:
 
-| Nhu cầu | Artifact |
+| Need | Artifact |
 | --- | --- |
-| Prometheus scrape metrics | `micrometer-registry-prometheus` |
-| Gửi metrics qua OTLP | `micrometer-registry-otlp` |
-| Gửi metrics đến Datadog | `micrometer-registry-datadog` |
-| Gửi metrics qua StatsD | `micrometer-registry-statsd` |
-| Xuất metrics qua JMX | `micrometer-registry-jmx` |
+| Prometheus scrapes metrics | `micrometer-registry-prometheus` |
+| Send metrics over OTLP | `micrometer-registry-otlp` |
+| Send metrics to Datadog | `micrometer-registry-datadog` |
+| Send metrics over StatsD | `micrometer-registry-statsd` |
+| Expose metrics over JMX | `micrometer-registry-jmx` |
 
-Tên artifact chỉ là điểm bắt đầu để chọn adapter. Trước khi thêm dependency, hãy xác định backend, giao thức export, phiên bản Spring Boot/Micrometer và chính sách kết nối trong môi trường triển khai. Không thêm nhiều registry chỉ vì muốn thử nghiệm; mỗi registry có thể tạo thêm đường export, cấu hình và tải vận hành.
+The artifact name is only a starting point for selecting an adapter. Before adding a dependency, verify the backend, export protocol, Spring Boot/Micrometer version, and connectivity policy in your deployment environment. Do not add multiple registries just to experiment; each registry can introduce additional export paths, configuration, and operational load.
 
-Trong ứng dụng Spring Boot, thông thường chỉ cần thêm registry adapter tương ứng. Spring Boot auto-configuration phát hiện registry trên classpath và cung cấp registry bean phù hợp. Nếu có nhiều registry cùng lúc, hành vi composite và cách export phụ thuộc cấu hình cũng như các registry có mặt; chỉ khai báo những backend ứng dụng thực sự sử dụng.
+In a Spring Boot application, you normally only need to add the corresponding registry adapter. Spring Boot auto-configuration detects the registry on the classpath and supplies the appropriate registry bean. If multiple registries are present simultaneously, composite behavior and export behavior depend on configuration and which registries are present; declare only the backends the application actually uses.
 
-## 7. Kiểm tra dependency sau khi khai báo
+## 7. Inspecting Dependencies After Declaration
 
-Sau khi chỉnh sửa build file, hãy kiểm tra dependency tree để xác nhận thư viện được resolve và phiên bản đang dùng là phiên bản mong đợi.
+After editing the build file, inspect the dependency tree to confirm the libraries resolve and the active versions match expectations.
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-Có thể truy vấn riêng một dependency để xem phiên bản được chọn và lý do chọn:
+You can query a single dependency to see the selected version and why it was chosen:
 
 ```bash
 ./gradlew dependencyInsight \
@@ -192,45 +192,45 @@ Có thể truy vấn riêng một dependency để xem phiên bản được ch�
   --configuration runtimeClasspath
 ```
 
-Với Maven:
+With Maven:
 
 ```bash
 ./mvnw dependency:tree
 ```
 
-Hoặc lọc dependency Micrometer:
+Or filter for Micrometer dependencies:
 
 ```bash
 ./mvnw dependency:tree -Dincludes=io.micrometer
 ```
 
-Kiểm tra các điểm sau:
+Check the following points:
 
-- Có `micrometer-core` thông qua Actuator hoặc khai báo trực tiếp khi chạy standalone.
-- Có đúng registry adapter mà backend cần.
-- Các module Micrometer được quản lý bằng một BOM tương thích, không bị kéo về nhiều phiên bản ngoài dự kiến.
-- Registry xuất hiện trong runtime classpath của ứng dụng Spring Boot.
-- Không có registry không sử dụng hoặc dependency trùng lặp do khai báo ở nhiều module.
+- `micrometer-core` is present via Actuator or declared directly when running standalone.
+- The exact registry adapter required by the backend is present.
+- Micrometer modules are managed by a compatible BOM rather than pulled in at multiple unexpected versions.
+- The registry appears on the Spring Boot application's runtime classpath.
+- There are no unused registries or duplicate declarations across modules.
 
-Nếu dependency tree cho thấy nhiều phiên bản Micrometer, hãy tìm dependency bắc cầu đã đưa phiên bản khác vào và điều chỉnh BOM hoặc dependency constraint ở cấp quản lý. Không giải quyết bằng cách thêm phiên bản tùy ý vào từng dependency, vì cách đó có thể tạo ra một tập thư viện không tương thích.
+If the dependency tree shows multiple Micrometer versions, find which transitive dependency introduced the other version and adjust the BOM or dependency constraints at the management level. Do not solve this by adding arbitrary versions to individual dependencies, as that can create an incompatible set of libraries.
 
-## 8. Kiểm tra tích hợp ở thời gian chạy
+## 8. Verifying Integration at Runtime
 
-Dependency được resolve thành công mới xác nhận build tool tải được thư viện. Cần khởi động ứng dụng để xác minh Spring Boot thực sự tạo registry và endpoint mong muốn.
+Successful dependency resolution only confirms the build tool downloaded the libraries. You must start the application to verify that Spring Boot actually creates the expected registry and endpoint.
 
-Với Spring Boot và Prometheus registry, quy trình kiểm tra cơ bản là:
+With Spring Boot and the Prometheus registry, the basic verification flow is:
 
-1. Khởi động ứng dụng trong profile có bật Actuator và cấu hình endpoint.
-2. Gọi `/actuator/health` để xác nhận Actuator đang hoạt động.
-3. Gọi `/actuator/prometheus` và xác nhận phản hồi có định dạng metrics Prometheus.
-4. Tạo một vài thao tác nghiệp vụ có instrumentation để xác nhận meter tương ứng xuất hiện hoặc thay đổi.
-5. Kiểm tra Prometheus scrape target và xác nhận target ở trạng thái hoạt động.
+1. Start the application with a profile where Actuator is enabled and the endpoint is configured.
+2. Call `/actuator/health` to confirm Actuator is running.
+3. Call `/actuator/prometheus` and confirm the response has Prometheus metrics format.
+4. Trigger a few instrumented business operations to confirm the corresponding meters appear or change.
+5. Check the Prometheus scrape target and confirm the target is up.
 
-Nếu endpoint trả về 404, kiểm tra dependency registry, cấu hình exposure, management port và base path. Nếu endpoint có nhưng không thấy meter tùy chỉnh, kiểm tra mã instrumentation đã được Spring quản lý, meter đã được đăng ký vào registry và luồng nghiệp vụ tạo ra phép đo. Nếu build thành công nhưng ứng dụng báo thiếu registry hoặc không tạo endpoint, kiểm tra runtime classpath và tính tương thích phiên bản.
+If the endpoint returns 404, check the registry dependency, exposure configuration, management port, and base path. If the endpoint exists but custom meters are missing, check that the instrumentation code is Spring-managed, the meter is registered in the registry, and the business flow produces measurements. If the build succeeds but the application reports a missing registry or fails to create the endpoint, check the runtime classpath and version compatibility.
 
-## 9. Dependency cho kiểm thử
+## 9. Dependencies for Testing
 
-Khi dùng Spring Boot Actuator hoặc khai báo `micrometer-core`, API `SimpleMeterRegistry` có sẵn để kiểm thử instrumentation trong bộ nhớ. Nếu module test không nhận được Core thông qua dependency hiện có, khai báo nó trong test scope phù hợp với build tool. Ví dụ Maven:
+When using Spring Boot Actuator or declaring `micrometer-core`, the `SimpleMeterRegistry` API is available for testing instrumentation in memory. If a test module does not receive Core through existing dependencies, declare it in the test scope appropriate for your build tool. Maven example:
 
 ```xml
 <dependency>
@@ -240,35 +240,35 @@ Khi dùng Spring Boot Actuator hoặc khai báo `micrometer-core`, API `SimpleMe
 </dependency>
 ```
 
-Ví dụ Gradle:
+Gradle example:
 
 ```groovy
 testImplementation 'io.micrometer:micrometer-core'
 ```
 
-Nếu dependency management đã quản lý Micrometer, không thêm version riêng vào dependency test. Dùng `SimpleMeterRegistry` để kiểm tra counter, timer, tag và các phép đo mà không cần kết nối backend. Kiểm tra endpoint và registry adapter ở integration test riêng, nơi ứng dụng Spring Boot được khởi động với cấu hình tương ứng.
+If dependency management already manages Micrometer, do not add a separate version to the test dependency. Use `SimpleMeterRegistry` to test counters, timers, tags, and measurements without connecting to a backend. Test endpoints and registry adapters in separate integration tests where the Spring Boot application starts with the corresponding configuration.
 
-## 10. Lỗi thường gặp khi khai báo thư viện
+## 10. Common Errors When Declaring Libraries
 
-| Lỗi | Biểu hiện | Cách khắc phục |
+| Error | Symptom | Resolution |
 | --- | --- | --- |
-| Chỉ thêm `micrometer-core` nhưng không có registry adapter | Ứng dụng ghi nhận meter nhưng không xuất đến backend mong muốn | Thêm registry tương ứng với backend |
-| Thêm registry nhưng thiếu Actuator trong Spring Boot | Không có tích hợp Actuator hoặc endpoint Prometheus như mong đợi | Thêm `spring-boot-starter-actuator` và cấu hình exposure |
-| Không quản lý phiên bản bằng BOM | Core và registry có thể lệch phiên bản | Dùng Spring Boot BOM hoặc Micrometer BOM |
-| Đặt registry ở scope không có trong runtime | Spring Boot không phát hiện adapter khi chạy | Đảm bảo registry có mặt trong runtime classpath |
-| Thêm tất cả registry vào một ứng dụng | Có nhiều đường export và cấu hình không cần thiết | Chỉ thêm adapter của backend được sử dụng |
-| Nhầm dependency với cấu hình endpoint | Dependency đã có nhưng endpoint HTTP vẫn không truy cập được | Kiểm tra Actuator exposure, port và base path |
+| Adding only `micrometer-core` without a registry adapter | Application records meters but does not export to the desired backend | Add the registry matching the backend |
+| Adding a registry without Actuator in Spring Boot | No Actuator integration or Prometheus endpoint as expected | Add `spring-boot-starter-actuator` and configure exposure |
+| Not managing versions with a BOM | Core and registry can drift in version | Use the Spring Boot BOM or Micrometer BOM |
+| Placing the registry in a scope absent at runtime | Spring Boot does not detect the adapter when running | Ensure the registry is present on the runtime classpath |
+| Adding all registries to one application | Unnecessary export paths and configuration | Only add adapters for backends in use |
+| Confusing dependencies with endpoint configuration | Dependency is present yet the HTTP endpoint remains unreachable | Check Actuator exposure, port, and base path |
 
-## 11. Trình tự khai báo đề xuất
+## 11. Recommended Declaration Sequence
 
-Khi bắt đầu một dự án hoặc bổ sung Micrometer vào ứng dụng hiện có, hãy thực hiện theo thứ tự:
+When starting a project or adding Micrometer to an existing application, follow this order:
 
-1. Xác định dự án dùng Spring Boot hay Java độc lập.
-2. Xác định backend giám sát và registry adapter cần dùng.
-3. Với Spring Boot, thêm `spring-boot-starter-actuator` và registry adapter; để Spring Boot BOM quản lý phiên bản.
-4. Với Java độc lập, thêm `micrometer-core`, registry adapter và import Micrometer BOM.
-5. Xác nhận dependency nằm trong compile/runtime classpath phù hợp.
-6. Với Spring Boot, cấu hình Actuator exposure và thông tin kết nối cần thiết cho backend.
-7. Kiểm tra dependency tree, khởi động ứng dụng và xác minh metrics được xuất.
+1. Determine whether the project uses Spring Boot or standalone Java.
+2. Determine the monitoring backend and the required registry adapter.
+3. For Spring Boot, add `spring-boot-starter-actuator` and the registry adapter; let the Spring Boot BOM manage versions.
+4. For standalone Java, add `micrometer-core`, the registry adapter, and import the Micrometer BOM.
+5. Confirm dependencies are in the proper compile/runtime classpaths.
+6. For Spring Boot, configure Actuator exposure and required backend connection settings.
+7. Inspect the dependency tree, start the application, and verify metrics are exported.
 
-Khai báo dependency đúng giúp ứng dụng có API ghi nhận và adapter xuất dữ liệu tương thích. Sau bước cài đặt, mã instrumentation có thể sử dụng `MeterRegistry` để ghi nhận các phép đo có ý nghĩa; cấu hình Spring Boot hoặc cấu hình registry của ứng dụng độc lập sẽ quyết định metrics được quản lý và chuyển đến hệ thống giám sát như thế nào.
+Declaring dependencies properly gives the application both the recording API and a compatible export adapter. After installation, instrumentation code can use `MeterRegistry` to record meaningful measurements; Spring Boot configuration or standalone registry configuration will determine how metrics are managed and delivered to the monitoring system.

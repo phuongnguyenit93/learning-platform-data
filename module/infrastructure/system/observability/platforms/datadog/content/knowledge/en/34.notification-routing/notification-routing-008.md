@@ -1,522 +1,523 @@
-# Xác minh đường thông báo trong môi trường thử nghiệm
+# Verifying Notification Paths in a Test Environment
 
-Một monitor hiển thị Alert chưa chứng minh người xử lý đã nhận được thông tin. Một test message tới được Slack cũng chưa chứng minh query sẽ phát hiện đúng sự cố. Để xác minh đường thông báo, cần theo dõi từng mắt xích: dữ liệu, đánh giá, trạng thái, nội dung, người nhận và kết quả tại hệ thống đích.
+A monitor showing Alert does not prove responders received the information. A test message reaching Slack also does not prove the query will detect real incidents. To verify a notification path, inspect every link in the chain: data, evaluation, state, content, recipients, and outcomes at the target system.
 
-Môi trường thử nghiệm giúp thực hiện việc này bằng dữ liệu có kiểm soát và đích nhận đã được thống nhất. Bài hướng dẫn cách thiết kế và ghi bằng chứng cho một lần thử; không thực hiện việc tạo monitor, đổi rule hoặc gửi thông báo thật. Các tên metric, dịch vụ, nhóm và giá trị đều là minh họa.
+A test environment makes this possible using controlled data and agreed test destinations. This lesson guides designing and recording evidence for a test run; it does not create monitors, modify rules, or send real notifications. Metric names, services, groups, and values are illustrative.
 
-## 1. Xác định điều mà mỗi mức thử có thể chứng minh
+## 1. Define What Each Test Level Can Prove
 
-Có thể chia quá trình xác minh thành ba mức:
+Verification can be divided into three levels:
 
-| Mức thử | Kiểm tra chính | Chưa đủ để chứng minh |
+| Test level | Main check | Insufficient to prove |
 |---|---|---|
-| Xem trước cấu hình và nội dung | Query, nhánh message, người nhận dự kiến theo tính năng hỗ trợ | Integration đã giao thành công tới đích |
-| Test Notifications | Render và gửi theo ngữ cảnh test được hỗ trợ | Metric thật sẽ tạo đúng chuyển trạng thái hoặc lịch renotify |
-| Chuyển trạng thái bằng dữ liệu lab | Chuỗi dữ liệu → monitor → routing → đích nhận | Mọi nguồn, nhóm và tình huống production đều được bao phủ |
+| Config and content preview | Query, message branches, expected recipients per supported features | Integration delivered successfully to destination |
+| Test Notifications | Rendering and delivery in supported test context | Real metrics will produce the right state transitions or renotify schedule |
+| State transition via lab data | Chain of data → monitor → routing → destination | All production sources, groups, and scenarios are covered |
 
-Không cần thực hiện mọi mức ngay từ đầu. Đi từ cấu hình có thể đọc được tới gửi thử, rồi tới một diễn tiến monitor thật trong lab sẽ giúp khoanh lỗi nhanh hơn.
+There is no need to run every level right from the start. Moving from readable configuration to test delivery, then to a real monitor progression in the lab helps isolate failures faster.
 
-Một kết luận có phạm vi rõ có thể là:
+A clearly scoped conclusion might read:
 
 ```text
-Đã xác minh Test Notification của nhóm lab-a/path-a được render đúng
-và tới kênh lab đã chọn. Chưa thử chuyển trạng thái từ metric thật,
-No Data hoặc renotify theo thời gian.
+Verified Test Notification for group lab-a/path-a rendered accurately
+and reached the selected lab channel. State transitions from real metrics,
+No Data, and time-based renotify have not been tested yet.
 ```
 
-Kết luận đó hữu ích hơn “thông báo đã hoạt động” vì nói rõ bằng chứng hiện có và phần còn thiếu.
+That conclusion is far more useful than "notifications work" because it states existing evidence and what remains uncovered.
 
-## 2. Nhìn đường thông báo như một chuỗi có thể quan sát
+## 2. View the Notification Path as an Observable Chain
 
 ```mermaid
 flowchart LR
-    D[Dữ liệu lab có tag rõ] --> Q[Query và đánh giá]
-    Q --> S[Trạng thái đúng nhóm]
-    S --> M[Render message theo trạng thái]
-    M --> R[Handle và Notification Rules]
-    R --> I[Integration hoặc người nhận]
-    I --> A[Kết quả tại đích và cách tiếp nhận]
+    D[Clearly tagged lab data] --> Q[Query and evaluation]
+    Q --> S[State on right group]
+    S --> M[State-based message render]
+    M --> R[Handles and Notification Rules]
+    R --> I[Integration or recipients]
+    I --> A[Outcome at destination and intake]
 ```
 
-Mỗi mắt xích cần một loại bằng chứng khác:
+Each link requires a different kind of evidence:
 
-| Mắt xích | Bằng chứng cần có |
+| Link | Required evidence |
 |---|---|
-| Dữ liệu | Có điểm/bản ghi lab đúng tên, tag và thời gian |
-| Đánh giá | Giá trị sau tổng hợp khớp với ý định và ngưỡng |
-| Trạng thái | Đúng nhóm chuyển trạng thái như dự kiến |
-| Nội dung | Đúng block, tên nhóm, đơn vị, link và hướng xử lý |
-| Routing | Đúng tập người nhận, kể cả rule bổ sung và fallback |
-| Giao nhận | Có thông báo tại đích hoặc lỗi gửi có thể quan sát |
-| Tiếp nhận | Người/đội thử nghiệm hiểu phải làm gì; nếu có Page thì vòng đời phù hợp |
+| Data | Lab points/records exist with exact name, tags, and timestamp |
+| Evaluation | Aggregated value matches intent and threshold |
+| State | Exact group transitions as expected |
+| Content | Right block, group name, unit, links, and guidance |
+| Routing | Exact recipient set, including extra rules and fallback |
+| Delivery | Message present at destination or observable delivery error |
+| Intake | Test responders/team know what to do; if Page exists, lifecycle fits |
 
-Một thông báo có thể gửi thành công về mặt kỹ thuật nhưng vô ích vì sai nhóm, thiếu link hoặc ghi sai đơn vị. Ngược lại, một message rõ ràng vẫn không có tác dụng nếu đi tới kênh không được đội phụ trách theo dõi.
+A notification can deliver cleanly in technical terms yet remain useless due to the wrong group, missing links, or wrong units. Conversely, a clear message accomplishes nothing if routed to a channel nobody on the owning team watches.
 
-## 3. Viết hợp đồng thử nghiệm trước khi thay đổi cấu hình
+## 3. Write a Test Contract Before Changing Settings
 
-Một hồ sơ ngắn nên có:
-
-```text
-Mã lần thử: LAB-NOTIFY-001.
-Môi trường: lab.
-Mục tiêu: xác minh Alert và Recovery theo từng nhóm.
-Monitor thử nghiệm:
-Nguồn dữ liệu có kiểm soát:
-Nhóm cần thử:
-Đích nhận lab và người theo dõi:
-Routing hoặc Notification Rules liên quan:
-Tình huống phải nhận:
-Tình huống không được nhận ở tuyến ngoài phạm vi:
-Thời gian dự kiến và múi giờ:
-Cách đưa dữ liệu/cấu hình về trạng thái ổn định sau thử:
-```
-
-Mã lần thử dùng để đối chiếu tiêu đề và bằng chứng. Nó không phải một tính năng bảo vệ hoặc một scope tự động của Datadog.
-
-Nếu chỉ thử render, ghi rõ chưa có giao nhận. Nếu sẽ gửi thật trong môi trường học, xác định người nhận và những integration/workflow có thể bị kích hoạt. Không coi nhãn `[LAB]` hoặc `[TEST]` là cơ chế tự chuyển mọi thông báo sang một nơi an toàn.
-
-### 3.1. Chọn đích thử có chủ đích
-
-Đích có thể là một kênh, hộp thư hoặc dịch vụ tiếp nhận dành cho lab đã được cấu hình. Cần biết ai quan sát kết quả, có giữ được thời gian nhận và có thể đối chiếu đúng monitor/nhóm không.
-
-Một chuỗi handle trông giống tên kênh không chứng minh integration đó tồn tại hoặc được phép gửi vào kênh. Chọn recipient từ cấu hình được xác nhận, rồi kiểm tra tại đích.
-
-Nếu đường thật đi qua On-Call, webhook hoặc workflow, xác định rõ đang thử tới bước nào. Gửi vào một webhook test chỉ xác minh phần đường tới webhook test, chưa xác minh toàn bộ quy trình trực phía sau.
-
-### 3.2. Giữ bản thử tách biệt về dữ liệu và routing
-
-Một bản clone có thể giúp giữ nguyên hình thức query/message, nhưng cần kiểm tra lại các phần được mang sang:
-
-- Query và môi trường dữ liệu.
-- Tag quản lý monitor, team và service.
-- Người nhận trong message cùng các điều kiện theo nhóm/trạng thái.
-- Notification Rules phù hợp.
-- Workflow, incident hoặc các hành động gắn với notification.
-- Renotify và cơ chế ở hệ thống nhận.
-
-Mục đích là biết chính xác đường thử, không sao chép một cấu hình rồi giả định chữ “lab” trong tên đã thay mọi mối liên hệ còn lại.
-
-## 4. Kiểm tra Notification Rules cùng monitor tags
-
-Notification Rules có thể thêm người nhận dựa trên tagset của notification. Datadog mô tả tagset này gồm monitor tags và tag của nhóm đang kích hoạt; nếu cùng một key có nhiều giá trị, các giá trị đều được xét. Nhiều rule phù hợp có thể đóng góp người nhận. [Notification Rules và cách matching](https://docs.datadoghq.com/monitors/notify/notification_rules/#how-matching-works)
-
-Vì vậy, chỉ đổi query sang `env:lab` chưa đủ để khẳng định notification không còn khớp rule production. Ví dụ giả định:
+A short test dossier should include:
 
 ```text
-Query đã lọc dữ liệu env:lab.
-Monitor clone vẫn giữ metadata env:prod.
-Rule dựa trên env:prod vẫn cần được kiểm tra ở tập tag notification.
+Test run ID: LAB-NOTIFY-001.
+Environment: lab.
+Goal: verify Alert and Recovery per group.
+Test monitor:
+Controlled data source:
+Groups to test:
+Lab destination and watchers:
+Related routing or Notification Rules:
+Scenarios that must receive:
+Out-of-scope routes that must not receive:
+Planned timeframe and timezone:
+How data/settings return to steady state after testing:
 ```
 
-Đây là một tình huống cần xác minh bằng cấu hình thực tế, không phải lý do mặc định rằng mọi bản clone đều sai. Đối chiếu cả dữ liệu lẫn metadata và người nhận cuối cùng.
+The test run ID helps match titles and evidence. It is not a Datadog protection feature or automatic scope mechanism.
 
-Trong monitor, xem Recipient Summary và những rule đang khớp. Trang Edit có thể cho biết rule có thể khớp khi nhóm mới xuất hiện; trang trạng thái cho biết các rule khớp theo ngữ cảnh hiện có. [Kiểm tra rule trên từng monitor](https://docs.datadoghq.com/monitors/notify/notification_rules/#from-an-individual-monitor)
+If testing rendering only, state clearly there was no delivery. If sending for real in a learning environment, identify recipients and any integrations/workflows that may trigger. Do not treat `[LAB]` or `[TEST]` labels as mechanisms that automatically divert notifications to a safe place.
 
-Nếu một rule tập trung làm tuyến thử ra ngoài phạm vi dự kiến, điều chỉnh bản thử hoặc dùng phạm vi lab phù hợp theo cách quản lý của tổ chức. Không sửa một rule đang dùng cho nhiều monitor chỉ để vượt qua một bài kiểm tra đơn lẻ mà chưa hiểu ảnh hưởng.
+### 3.1. Choose test destinations deliberately
 
-## 5. Tạo dữ liệu lab đơn giản, dễ làm cho Alert và Recovery
+Destinations can be a pre-configured lab channel, mailbox, or intake service. You must know who watches results, whether received timestamps are preserved, and whether monitor/group can be reconciled.
 
-Một fixture dễ giải thích là gauge có giá trị bình thường và giá trị vi phạm do bạn kiểm soát, không phụ thuộc sự cố thật của ứng dụng.
+A handle string resembling a channel name does not prove that integration exists or is authorized to post to that channel. Select recipients from confirmed settings, then check at the destination.
 
-Ví dụ hợp đồng nguồn:
+If the real path runs through On-Call, webhooks, or workflows, specify up to which step you are testing. Posting to a test webhook only verifies the path up to that webhook, not the full downstream on-call workflow.
+
+### 3.2. Keep test runs isolated in data and routing
+
+Cloning a monitor can preserve query/message structure, yet carried-over parts must be checked:
+
+- Query and data environment.
+- Monitor management tags, `team`, and `service`.
+- Recipients in the message plus group/state conditions.
+- Matching Notification Rules.
+- Workflows, incidents, or actions attached to notifications.
+- Renotify and receiving-system mechanisms.
+
+The goal is knowing the exact test path, rather than cloning a config and assuming the word "lab" in the name severed every remaining link.
+
+## 4. Inspect Notification Rules Alongside Monitor Tags
+
+Notification Rules can add recipients based on the notification's tagset. Datadog describes this tagset as combining monitor tags and the firing group's tags; if the same key has multiple values, all of them are evaluated. Multiple matching rules can contribute recipients. [Notification Rules and Matching](https://docs.datadoghq.com/monitors/notify/notification_rules/#how-matching-works)
+
+Thus, switching only the query to `env:lab` is not enough to assert notifications no longer match production rules. Hypothetical example:
 
 ```text
-Metric minh họa: learning.notification.probe.
-Loại: gauge, đơn vị tín hiệu thử nghiệm.
-Giá trị bình thường: 0.
-Giá trị vi phạm: 2.
-Tag cố định: env:lab, service:notification-lab.
-Nhóm: region,probe.
-Hai nhóm hữu hạn: lab-a/path-a và lab-b/path-b.
-Mỗi nhóm có một nguồn gửi có thẩm quyền.
+Query filters env:lab data.
+Cloned monitor still carries env:prod metadata.
+Rules matching env:prod still need checking against the notification tagset.
 ```
 
-Metric này không tự tồn tại khi nhập tên vào editor. Cần một nguồn thực hành đã được chuẩn bị và đang gửi dữ liệu. Không cần làm hỏng một phụ thuộc production hoặc tăng tải thật để tạo tình huống.
+This is a case to check in real settings, not an assumption that every clone is broken. Reconcile data, metadata, and final recipients together.
 
-Truy vấn monitor minh họa:
+In the monitor, check Recipient Summary and matching rules. The Edit page can show rules that could match when new groups appear; the status page shows rules matching under current context. [Inspect rules on an individual monitor](https://docs.datadoghq.com/monitors/notify/notification_rules/#from-an-individual-monitor)
+
+If a centralized rule routes the test outside intended scope, adjust the test monitor or use an org-approved lab scope. Do not alter a shared rule serving many monitors just to pass a single test without understanding the blast radius.
+
+## 5. Generate Simple Lab Data That Cleanly Drives Alert and Recovery
+
+An easy-to-explain fixture is a gauge with controlled normal and breaching values, independent of real application failures.
+
+Example source contract:
+
+```text
+Illustrative metric: learning.notification.probe.
+Type: gauge, unit is test signal units.
+Normal value: 0.
+Breaching value: 2.
+Fixed tags: env:lab, service:notification-lab.
+Grouping: region,probe.
+Two finite groups: lab-a/path-a and lab-b/path-b.
+Each group has one authoritative sender.
+```
+
+This metric does not exist automatically when typed into the editor. You need a prepared practice source actively emitting points. There is no need to break a production dependency or drive real load to create the scenario.
+
+Illustrative monitor query:
 
 ```text
 avg(last_1m):avg:learning.notification.probe{env:lab,service:notification-lab} by {region,probe} > 1
 ```
 
-Có thể đặt recovery riêng phù hợp, chẳng hạn 0,5 hoặc thấp hơn trong thiết kế học tập. Phải đọc lại toán tử và ngưỡng thật đã lưu. Giá trị 0/2 và window 1 phút chỉ giúp minh họa, không phải mẫu ngưỡng cho ứng dụng sản xuất.
+You can set an appropriate separate recovery threshold, such as `0.5` or lower in a learning design. Always read back the real saved operator and thresholds. Values `0/2` and a 1-minute window are illustrative only, not threshold templates for production apps.
 
-Vì monitor dùng average của cửa sổ, một điểm 2 không bảo đảm lập tức có y > 1. Giữ dữ liệu có kiểm soát đủ để quan sát kết quả đánh giá; ghi thời điểm gửi, timestamp metric và lúc nhóm chuyển trạng thái thay vì hứa một thời gian kích hoạt cố định.
+Because the monitor evaluates a window average, a single `2` point does not guarantee `y > 1` immediately. Sustain controlled data long enough to observe evaluation outcomes; record send times, metric timestamps, and group state transitions instead of promising a fixed trigger latency.
 
-Sau khi gửi nền 0, xác minh các nhóm đã xuất hiện đúng. Dữ liệu không có tag cần thiết hoặc chưa từng gửi không tự trở thành một nhóm OK có thể dùng cho mọi bài thử.
-## 6. Chuẩn bị message có thể đối chiếu ở đích
+After emitting baseline `0`, confirm the expected groups appear. Data lacking required tags or never emitted does not automatically form an OK group usable for every test.
 
-Dùng một mã lần thử cố định trong tiêu đề hoặc nội dung. Không cần tạo hàng loạt giá trị tag metric mới để đánh dấu từng tin.
+## 6. Prepare Messages That Can Be Reconciled at the Destination
 
-Tiêu đề minh họa:
+Put a fixed test run ID in the title or body. There is no need to mint lots of new metric tag values just to tag individual messages.
+
+Illustrative title:
 
 ```text
-[LAB][LAB-NOTIFY-001] Probe {{probe.name}} tại {{region.name}}
+[LAB][LAB-NOTIFY-001] Probe {{probe.name}} in {{region.name}}
 ```
 
-Nội dung minh họa, giả định nhóm và biến được hỗ trợ:
+Illustrative body, assuming supported grouping and variables:
 
 ```text
-Mã lần thử: LAB-NOTIFY-001.
-Phạm vi: region {{region.name}}, probe {{probe.name}}.
+Test run ID: LAB-NOTIFY-001.
+Scope: region {{region.name}}, probe {{probe.name}}.
 
 {{#is_alert}}
-ALERT từ tín hiệu thử nghiệm.
-Giá trị đánh giá: {{value}} đơn vị tín hiệu lab.
-Đối chiếu với bước tạo giá trị vi phạm trong hồ sơ thử.
+ALERT from test signal.
+Evaluated value: {{value}} lab signal units.
+Cross-check with the breach step in the test dossier.
 {{/is_alert}}
 
 {{#is_warning}}
-WARNING từ cấu hình thử nghiệm nếu mức này được bật.
-Kiểm tra tuyến nhận dành cho Warning.
+WARNING from test setup if this level is enabled.
+Verify the Warning destination route.
 {{/is_warning}}
 
 {{#is_no_data}}
-NO DATA theo logic monitor lab.
-Kiểm tra thời điểm nguồn thử ngừng gửi và phạm vi ảnh hưởng.
+NO DATA per lab monitor logic.
+Check when the test source stopped emitting and affected scope.
 {{/is_no_data}}
 
 {{#is_recovery}}
-RECOVERY theo điều kiện monitor lab.
-Đối chiếu dữ liệu nền và xác nhận kết quả tại đích.
+RECOVERY per lab monitor condition.
+Cross-check baseline data and verify destination result.
 {{/is_recovery}}
 
 {{#is_renotify}}
-Đây là phần bổ sung cho lần nhắc theo cấu hình lab.
-Đối chiếu interval, statuses và số lần nhắc đã lưu.
+Supplemental section for reminders per lab configuration.
+Cross-check saved interval, statuses, and occurrence count.
 {{/is_renotify}}
 ```
 
-Mẫu chưa chứa người nhận thật. Chọn đích lab đã xác nhận trong cấu hình gửi và kiểm tra các rule bổ sung. Các block không tự bật Warning, No Data hoặc renotify; chúng chỉ chọn nội dung khi ngữ cảnh tương ứng được tạo. [Notification variables](https://docs.datadoghq.com/monitors/notify/variables/)
+The template has no real recipients yet. Select confirmed lab destinations in notification settings and inspect additional rules. Blocks do not enable Warning, No Data, or renotify; they only select content when the corresponding context is generated. [Notification variables](https://docs.datadoghq.com/monitors/notify/variables/)
 
-Nội dung lab nên là dữ liệu thử đơn giản, không cần payload khách hàng hoặc thông tin xác thực. Điều cần chứng minh là ngữ cảnh và đường đi, không phải việc sao chép toàn bộ dữ liệu ứng dụng thật vào một kênh thử.
+Lab message content should use simple test data, without customer payloads or credentials. What needs proving is context and delivery path, not copying live application payloads into a test channel.
 
-## 7. Mức 1: đọc cấu hình, preview và người nhận dự kiến
+## 7. Level 1: Inspect Configuration, Preview, and Expected Recipients
 
-Trước khi gửi, đối chiếu:
+Before sending, verify:
 
-1. Query chỉ lấy nguồn lab và các nhóm dự kiến.
-2. Monitor metadata không còn mang ý nghĩa production ngoài chủ đích của bài thử.
-3. Nhóm thông báo đúng với đơn vị muốn kiểm tra.
-4. Các nhánh message có cặp mở/đóng và biến được hỗ trợ.
-5. Đích trực tiếp, rule phù hợp và fallback đã được đọc.
-6. Renotify, downtime và hành động tự động có trạng thái đã biết.
+1. The query reads only lab sources and expected groups.
+2. Monitor metadata carries no unintended production meaning outside test intent.
+3. Notification grouping matches the unit you want to test.
+4. Message branches have valid open/close pairs and supported variables.
+5. Direct destinations, matching rules, and fallbacks have been reviewed.
+6. Renotify, downtimes, and automated actions are in a known state.
 
-Nếu editor có preview, xem cả dữ liệu nguồn và dữ liệu đánh giá theo cấu hình hiện tại. Datadog mô tả Source Data và Evaluated Data Preview như những góc nhìn khác nhau, giúp hiểu query và hành vi dự kiến. [Preview khi cấu hình monitor](https://docs.datadoghq.com/monitors/configuration/#preview-graphs)
+If the editor provides previews, inspect both Source Data and Evaluated Data under current settings. Datadog describes Source Data and Evaluated Data Previews as distinct views that help understand queries and expected behavior. [Previews when configuring monitors](https://docs.datadoghq.com/monitors/configuration/#preview-graphs)
 
-Đừng chỉ xem đường source vượt ngưỡng rồi kết luận y đã vượt. Cửa sổ, average/min/max, delay và độ đầy đủ dữ liệu vẫn có thể làm giá trị đánh giá khác điểm raw mới nhất.
+Do not just look at a source line crossing the threshold and conclude `y` crossed it. Windows, `average/min/max`, delays, and data completeness can make evaluated values differ from the latest raw point.
 
-Mức thử này có thể kết luận “cấu hình và người nhận dự kiến khớp hợp đồng”. Nó chưa chứng minh integration đã giao nhận hoặc người trực đã hiểu thông điệp.
+This level can conclude "configuration and expected recipients match the contract." It does not prove integrations delivered or on-call responders understood the message.
 
-## 8. Mức 2: dùng Test Notifications
+## 8. Level 2: Use Test Notifications
 
-Datadog hỗ trợ nút `Test Notifications` trên nhiều loại monitor. Trong hộp thoại, chọn chuyển trạng thái được hỗ trợ và group khi giao diện cho phép, rồi dùng `Run Test` để gửi tới người và dịch vụ đã cấu hình. [Test notifications](https://docs.datadoghq.com/monitors/notify/#test-notifications)
+Datadog provides a `Test Notifications` button across many monitor types. In the dialog, choose a supported state transition and group where permitted by UI, then click `Run Test` to send to configured people and services. [Test notifications](https://docs.datadoghq.com/monitors/notify/#test-notifications)
 
-Điểm cần giữ rõ: `Run Test` có thể tạo thông báo thật ở đích. Nhãn test giúp nhận diện mục đích, không tự thay đổi toàn bộ routing. Bài viết này không bấm nút đó hoặc gửi thay người học.
+Key detail to keep clear: `Run Test` can generate real notifications at destinations. The test label identifies intent; it does not alter routing overall. This article does not click that button or send on the learner's behalf.
 
-Quy trình thực hành trong lab:
+Lab practice workflow:
 
-1. Chọn đúng monitor thử và ghi cấu hình đang được dùng.
-2. Kiểm tra lại recipient summary, rule và đích nhận.
-3. Chọn một chuyển trạng thái, chẳng hạn Alert, phù hợp cấu hình.
-4. Kiểm tra group/ngữ cảnh được chọn hoặc được điền thực tế.
-5. Gửi một lần, rồi đối chiếu kết quả ở Datadog và đích nhận.
-6. Chỉ chuyển sang trường hợp tiếp theo khi đã phân loại kết quả của lần này.
+1. Select the exact test monitor and record active configuration.
+2. Re-check Recipient Summary, rules, and destinations.
+3. Select one state transition, such as Alert, supported by the setup.
+4. Verify the selected or populated group/context.
+5. Send once, then compare results in Datadog and at the destination.
+6. Advance to the next case only after classifying the outcome of this run.
 
-Không bấm gửi lặp nhiều lần chỉ vì chưa nhìn thấy tin trong vài giây. Kiểm tra trạng thái gửi, kênh đúng và thời gian trước; nếu cứ gửi tiếp, bạn sẽ khó phân biệt tin đến trễ với các lần thử mới.
+Do not click send repeatedly just because no message appeared within seconds. Check delivery status, exact channel, and timing first; sending repeatedly makes it hard to tell delayed messages from new test runs.
 
-### 8.1. Bằng chứng của Test Notification
+### 8.1. Evidence from a Test Notification
 
-Tài liệu Datadog cho biết test notifications tạo sự kiện có thể tìm trong Events Explorer, có dấu `[TEST]` trong tiêu đề và thông tin người khởi tạo trong nội dung. Biến tag nằm ở sự kiện chi tiết theo nhóm; sự kiện tổng hợp không hiển thị cùng toàn bộ nội dung đó. [Test events và variables](https://docs.datadoghq.com/monitors/notify/#events)
+Datadog documentation notes that test notifications create events searchable in Events Explorer, marked with `[TEST]` in the title and initiator details in the body. Tag variables appear on per-group detailed events; aggregate summary events do not display all the same content. [Test events and variables](https://docs.datadoghq.com/monitors/notify/#events)
 
-Đối chiếu tối thiểu:
-
-```text
-Mã lần thử và monitor:
-Chuyển trạng thái được chọn:
-Nhóm thực sự được render:
-Thời điểm gửi test, múi giờ:
-Sự kiện test trong Datadog:
-Thời điểm nhận tại đích:
-Đích nhận thực tế:
-Nội dung/link/biến có đúng không:
-Kết luận và giới hạn:
-```
-
-Nếu một biến không có giá trị, trước hết kiểm tra loại sự kiện và group thực tế. Không lấy phần tổng hợp làm bằng chứng rằng mọi thông báo chi tiết đều thiếu biến.
-
-### 8.2. Những gì mức này chưa kiểm chứng
-
-Test message thành công chưa xác minh:
-
-- Metric hoặc log thật sẽ khớp query.
-- Window và threshold tạo đúng thời điểm Alert.
-- Nguồn trở về bình thường làm monitor phục hồi.
-- No Data phát sinh đúng theo hợp đồng dữ liệu.
-- Renotify chạy đúng interval và dừng đúng giới hạn.
-- Mọi nhóm hoặc mọi nhánh fallback đều đã được thử.
-
-Ghi kết quả theo phạm vi này thay vì đánh dấu toàn bộ đường quan sát đã hoàn tất.
-
-## 9. Mức 3: tạo một chuyển trạng thái thật bằng dữ liệu lab
-
-Mục tiêu là có bằng chứng từ nguồn đến đích, sử dụng monitor và dữ liệu thử đã chuẩn bị. Không cần tạo lỗi thực trong một ứng dụng phục vụ người dùng.
-
-### 9.1. Xác minh nền
-
-Với fixture phần 5, giữ cả hai nhóm ở giá trị 0 và xác nhận:
-
-- Điểm có đúng `env`, `service`, `region`, `probe`.
-- Query thấy đúng những nhóm dự kiến.
-- Giá trị đánh giá y nằm ở vùng bình thường.
-- Trạng thái và lịch sử có thể được đối chiếu theo nhóm.
-- Đích và route vẫn đúng với lần thử hiện tại.
-
-Nếu monitor chưa có dữ liệu hoặc báo không tìm thấy group, xử lý nguồn và tag trước. Không coi trạng thái chưa được đánh giá là nền OK đã xác minh.
-
-### 9.2. Tạo vi phạm cho đúng một nhóm
-
-Đưa `lab-a/path-a` sang giá trị 2 theo nguồn lab; giữ `lab-b/path-b` ở 0. Ghi timestamp dữ liệu và thời điểm thao tác.
-
-Theo dõi cho tới khi dữ liệu thực sự làm y vi phạm và monitor tạo chuyển trạng thái theo cấu hình. Không cố đoán một mốc cố định bằng “window 1 phút thì đúng 60 giây sẽ có tin”; lịch đánh giá, rollup, delay và nhóm mới có thể tác động.
-
-Trên trang trạng thái monitor, dùng dữ liệu nguồn, dữ liệu đánh giá và chuyển trạng thái để xem đúng nhóm. [Monitor Status Page](https://docs.datadoghq.com/monitors/status/status_page/)
-
-Sau khi có Alert, xác nhận:
+Minimum checklist:
 
 ```text
-Đúng nhóm lab-a/path-a ở trạng thái dự kiến.
-Nhóm lab-b/path-b không bị mô tả nhầm là cùng đang vi phạm.
-Nội dung đích có đúng biến nhóm và mã lần thử.
-Đích nhận khớp tập người nhận dự kiến.
-Không có tác động bổ sung ngoài hợp đồng thử trong các đích đã quan sát.
+Test run ID and monitor:
+Selected state transition:
+Actual rendered group:
+Test send time, timezone:
+Test event in Datadog:
+Received time at destination:
+Actual receiving destination:
+Were content/links/variables accurate:
+Conclusion and limitations:
 ```
 
-Nếu không có khả năng quan sát mọi hệ thống đích, ghi giới hạn đó. Việc không thấy ở một màn hình không chứng minh không có một route khác đã nhận.
+If a variable has no value, check the event type and actual group first. Do not use the aggregate summary as proof that detailed notifications lack variables.
 
-### 9.3. Phục hồi bằng dữ liệu
+### 8.2. What this level leaves unverified
 
-Đưa nhóm lab-a/path-a về 0 và tiếp tục gửi nguồn nền. Đối chiếu khi y đạt điều kiện recovery và nhóm thực sự chuyển trạng thái, rồi kiểm tra notification phục hồi.
+A successful test message does not verify:
 
-Không dùng việc ngừng gửi metric để thay cho phục hồi nếu mục tiêu là “giá trị về bình thường”. Ngừng gửi có thể dẫn tới No Data hoặc giữ trạng thái, tùy cấu hình.
+- Real metrics or logs will match the query.
+- Window and threshold produce Alert at the right time.
+- Sources returning to normal trigger monitor recovery.
+- No Data occurs per the data contract.
+- Renotify runs at the right interval and stops at the right cap.
+- Every group or every fallback branch has been tested.
 
-Cũng không dùng nút Resolve như bằng chứng rằng dữ liệu đã đạt recovery. Datadog mô tả manual resolve là thay đổi trạng thái tạm thời; lần đánh giá tiếp theo vẫn theo dữ liệu hiện tại. [Manual resolve và lần đánh giá tiếp theo](https://docs.datadoghq.com/monitors/status/status_page/)
+Record results strictly within this scope instead of marking the entire observability pipeline done.
 
-Trong bài thử từ dữ liệu đến đích, phần cần chứng minh là dữ liệu nền làm y đạt điều kiện và recovery đi đúng đường.
+## 9. Level 3: Drive a Real State Transition with Lab Data
 
-### 9.4. Phân biệt giao nhận và xử lý công việc
+The goal is end-to-end evidence from source to destination using the prepared monitor and test data. There is no need to break a user-facing application.
 
-Nếu đích là kênh chat, ghi đã nhận thông báo tại kênh; đừng tự kết luận đã có người nhận trách nhiệm.
+### 9.1. Verify baseline
 
-Nếu đích có Page, ticket hoặc workflow, đối chiếu kết quả trong hệ thống đó theo phạm vi thử. Xác nhận nó gộp hay tạo đối tượng thế nào, và Alert/Recovery liên hệ ra sao. Không mặc định hai notification luôn tạo hai sự cố hoặc recovery luôn đóng công việc giống nhau ở mọi integration.
+With the fixture from section 5, hold both groups at `0` and confirm:
 
-## 10. Mở rộng sang Warning, No Data, renotify và fallback
+- Points carry exact `env`, `service`, `region`, `probe`.
+- The query sees the exact expected groups.
+- Evaluated value `y` sits in the normal range.
+- State and history can be checked per group.
+- Destinations and routes remain accurate for this test run.
 
-Chỉ thêm các trường hợp có trong mục tiêu và cấu hình. Đánh dấu phần chưa được hỗ trợ hoặc chưa có dữ liệu đại diện.
+If the monitor shows no data or missing groups, fix the source and tags first. Do not treat an unevaluated state as a verified OK baseline.
 
-### 10.1. Warning và đổi mức
+### 9.2. Trigger a breach on just one group
 
-Nếu monitor có Warning, thử ngữ cảnh đó riêng. Người nhận Warning có thể khác Alert; nội dung cũng cần diễn đạt mức cần chú ý thay vì khẩn cấp tuyệt đối.
+Move `lab-a/path-a` to `2` via the lab source; keep `lab-b/path-b` at `0`. Record data timestamps and action times.
 
-Nếu cần kiểm tra `Alert → Warning`, xác nhận cả nội dung lẫn đường nhận. Ra khỏi critical chưa có nghĩa nhóm đã hoàn toàn OK. Một test Alert và một test Recovery không tự bao phủ đường chuyển mức này.
+Watch until data actually pushes `y` over threshold and the monitor creates the configured transition. Do not predict a fixed mark like "1-minute window means a message in exactly 60 seconds"; evaluation schedules, rollups, delays, and new-group delays can affect timing.
+
+On the monitor status page, use source data, evaluated data, and transitions to inspect the exact group. [Monitor Status Page](https://docs.datadoghq.com/monitors/status/status_page/)
+
+Once Alert fires, confirm:
+
+```text
+Exact group lab-a/path-a is in the expected state.
+Group lab-b/path-b is not falsely described as breaching.
+Destination message contains accurate group variables and test run ID.
+Receiving destination matches the expected recipient set.
+No side effects occurred outside the test contract on observed destinations.
+```
+
+If you lack visibility into all external systems, record that limitation. Not seeing it on one screen does not prove no other route received it.
+
+### 9.3. Recover via data
+
+Return `lab-a/path-a` to `0` and keep baseline emission running. Watch until `y` meets the recovery condition and the group actually transitions, then check the recovery notification.
+
+Do not stop sending the metric as a substitute for recovery if the goal is "values returned to normal." Stopping emission can lead to No Data or hold state depending on settings.
+
+Also do not use the Resolve button as proof data reached recovery. Datadog describes manual resolve as a temporary state change; the next evaluation still follows current data. [Manual resolve and next evaluation](https://docs.datadoghq.com/monitors/status/status_page/)
+
+In a data-to-destination test, what needs proving is that baseline data satisfies the condition and recovery takes the right path.
+
+### 9.4. Distinguish delivery from work intake
+
+If the destination is a chat channel, record notification arrived in channel; do not infer someone took ownership.
+
+If the destination involves Pages, tickets, or workflows, reconcile results in that system per test scope. Verify how it groups or creates objects, and how Alert/Recovery relate. Do not assume two notifications always create two incidents or recovery always closes work identically across every integration.
+
+## 10. Expanding to Warning, No Data, Renotify, and Fallback
+
+Add only cases present in your goals and configuration. Flag parts unsupported or lacking representative data.
+
+### 10.1. Warning and severity transitions
+
+If the monitor has Warning, test that context separately. Warning recipients may differ from Alert; wording must also convey "attention needed" rather than absolute urgency.
+
+If `Alert → Warning` needs testing, check both content and delivery path. Leaving critical does not mean the group is completely OK. One Alert test and one Recovery test do not automatically cover this severity-change path.
 
 ### 10.2. No Data
 
-Trước hết cho nhóm báo dữ liệu nền; sau đó dừng đúng nguồn lab đã chọn nếu tình huống này nằm trong kế hoạch. Giữ nguồn khác hoạt động để đối chiếu phạm vi.
+First let the group report baseline data; then stop the selected lab source if this scenario is in scope. Keep the other group active to verify scope isolation.
 
-Đọc missing-data policy và thời gian áp dụng thực tế. Một nguồn chưa từng gửi không tương đương nguồn đã báo rồi ngừng. Không giả định thêm block `is_no_data` trong message đã bật khả năng thông báo mất dữ liệu.
+Read the missing-data policy and actual timeframe applied. A source that never emitted is not equivalent to one that reported and then stopped. Do not assume adding an `is_no_data` block in the message turned on missing-data alerting.
 
-Khi nguồn trở lại, kiểm tra No Data recovery. Nội dung có thể không có cùng dữ liệu sự kiện như lúc Alert, nên cần xác minh biến và link thật sự được render.
+When the source returns, verify No Data recovery. Content may lack the event data present during Alert, so verify which variables and links actually render.
 
 ### 10.3. Renotify
 
-Giữ một trạng thái được chọn đủ lâu trong lab, với interval và occurrences đã ghi. Theo dõi các lần nhắc thực tế cùng thời gian nhận.
+Hold a selected state long enough in the lab with recorded interval and occurrences. Track actual reminders alongside receipt timestamps.
 
-Một Test Notification không thay thế việc quan sát timer. Phân biệt tin đầu, nhắc, đổi mức và recovery; occurrences không phải tổng mọi loại notification trong suốt vòng đời monitor.
+A Test Notification does not replace observing the timer. Distinguish initial message, reminders, severity changes, and recovery; occurrences is not the total of all notification types over a monitor's lifetime.
 
-Nếu đường nhận có một cơ chế lặp hoặc escalation khác, ghi rõ nguồn của mỗi tin để tránh kết luận nhầm timer monitor bị lỗi.
+If the delivery path has another repeat or escalation mechanism, record the source of each message to avoid falsely concluding the monitor timer is broken.
 
-### 10.4. Fallback và nhóm mới
+### 10.4. Fallback and new groups
 
-Dùng một nhóm thử hữu hạn chưa có nhánh chuyên biệt để xác minh fallback. Chỉ dùng phạm vi đã chuẩn bị; không cần tạo hàng nghìn tag mới để thử routing.
+Use a finite test group without a specialized branch to verify fallback. Stay within the prepared scope; there is no need to create thousands of new tag values to test routing.
 
-Kiểm tra cả giá trị chưa biết và biến rỗng nếu chúng có thể xuất hiện trong loại monitor. Không cố tình làm mất tag bắt buộc rồi mặc định đó chỉ là lỗi template; nó còn có thể làm nguồn biến mất khỏi query hoặc group.
-## 11. Ma trận nghiệm thu đường thông báo
+Test both unknown values and empty variables if they can occur in that monitor type. Do not intentionally strip required tags assuming that is purely a template test; it can also make the source vanish from queries or groups.
 
-Lập tiêu chí trước khi thử giúp tránh việc thấy một tin ở đích rồi bỏ qua các nhánh chưa hoạt động.
+## 11. Notification Path Acceptance Matrix
 
-| Trường hợp | Kết quả mong đợi | Bằng chứng |
+Defining criteria upfront prevents seeing one message arrive and skipping untested branches.
+
+| Case | Expected outcome | Evidence |
 |---|---|---|
-| Test Alert cho nhóm A | Đúng nội dung và đích lab A | Sự kiện test, nhóm render, thông báo tại đích |
-| Test Recovery cho nhóm A | Lời phục hồi đúng, đội đang theo dõi nhận được | Nội dung recovery và người nhận |
-| Alert thật do dữ liệu lab | Đúng nhóm chuyển trạng thái và gửi theo tuyến | Source/evaluated data, transition, kết quả ở đích |
-| Recovery thật do giá trị về nền | Trạng thái phục hồi từ dữ liệu và gửi đúng | Dữ liệu nền, điều kiện recovery, notification |
-| Nhóm B không bị thay đổi | Không bị mô tả sai là nhóm đang Alert | Trạng thái B và ngữ cảnh message |
-| Nhánh Warning được cấu hình | Đúng nội dung/tuyến Warning | Test hoặc transition đại diện |
-| No Data được cấu hình | Phản ánh mất nguồn lab, không báo khỏe giả | Chính sách, thời điểm ngừng nguồn, trạng thái và message |
-| Renotify | Khoảng và số lần khớp chính sách trong diễn tiến thử | Dòng thời gian phân loại từng sự kiện |
-| Nhóm chưa có route chuyên biệt | Có fallback theo thiết kế | Người nhận dự kiến và kết quả thực tế |
-| Người nhận ngoài phạm vi | Không có đích ngoài kế hoạch trong phạm vi có thể quan sát | Recipient Summary, rule, xác nhận tại các đích liên quan |
+| Test Alert for group A | Right content and lab A destination | Test event, rendered group, message at destination |
+| Test Recovery for group A | Accurate recovery text; monitoring team receives | Recovery content and recipients |
+| Real Alert from lab data | Exact group transitions and routes as designed | Source/evaluated data, transition, destination outcome |
+| Real Recovery from baseline return | State recovers from data and delivers properly | Baseline data, recovery condition, notification |
+| Unchanged group B | Not falsely described as alerting | Group B state and message context |
+| Configured Warning branch | Right Warning content/route | Representative test or transition |
+| Configured No Data | Reflects lost lab source, does not fake health | Policy, stop timestamp, state, and message |
+| Renotify | Interval and count match policy in test progression | Timeline classifying each event |
+| Group lacking specialized route | Hits fallback per design | Expected recipients and actual outcome |
+| Out-of-scope recipients | No unplanned destinations in observable scope | Recipient Summary, rules, checks on relevant targets |
 
-Không gắn PASS cho dòng không được thực hiện. Dùng những mô tả như `chưa thử`, `không thuộc phạm vi`, hoặc `bị chặn do thiếu nguồn lab` cùng lý do rõ ràng.
+Do not mark PASS on any row that was not executed. Use notes such as `not tested`, `out of scope`, or `blocked due to missing lab source` with clear reasons.
 
-Một kiểm tra âm cũng cần có khả năng quan sát phù hợp. Ví dụ “không thấy thông báo trong kênh A” chỉ xác nhận quan sát ở kênh A, không đủ chứng minh mọi kênh khác đều không nhận.
+Negative checks also require adequate observability. For example, "no notification seen in channel A" only confirms observation in channel A, not that every other channel stayed silent.
 
-## 12. Ghi thời gian để phân biệt phát hiện và giao nhận
+## 12. Record Timestamps to Separate Detection from Delivery
 
-Các mốc nên tách riêng:
+Keep these milestones separate:
 
-| Mốc | Ý nghĩa |
+| Milestone | Meaning |
 |---|---|
-| Tạo dữ liệu vi phạm | Nguồn lab bắt đầu gửi hoặc ghi giá trị đã chọn |
-| Dữ liệu khả dụng | Có thể nhìn thấy dữ liệu qua truy vấn phù hợp |
-| Chuyển trạng thái | Monitor/nhóm thực sự chuyển theo đánh giá |
-| Sự kiện/thông báo ở Datadog | Có thông tin notification hoặc lỗi giao nhận tương ứng |
-| Nhận tại đích | Kênh, hộp thư hoặc hệ thống nhận có thông báo |
-| Tiếp nhận công việc | Người nhận hoặc hệ thống ghi nhận bước xử lý, nếu thuộc phạm vi |
+| Breach data emitted | Lab source starts emitting or recording chosen value |
+| Data available | Data is visible through appropriate queries |
+| State transition | Monitor/group actually transitions per evaluation |
+| Event/notification in Datadog | Notification event or corresponding delivery error recorded |
+| Received at destination | Channel, mailbox, or receiving system holds the message |
+| Work intake | Responder or system logs intake step, if in scope |
 
-Khoảng từ tạo dữ liệu đến Alert bao gồm thu thập, window và đánh giá. Khoảng từ sự kiện gửi tới lúc nhận liên quan nhiều hơn đến đường giao nhận. Không gộp chúng thành một con số rồi kết luận integration chậm.
+The gap from data emission to Alert includes collection, window, and evaluation. The gap from send event to receipt relates more closely to the delivery path. Do not lump them into one number and blame integration latency.
 
-Ghi cùng múi giờ hoặc quy đổi về cùng cơ sở thời gian. Nếu timestamp do những hệ thống khác nhau cung cấp, kiểm tra sai lệch đồng hồ và ghi rõ độ chính xác quan sát. Một mốc ghi tay khi mở màn hình không nhất thiết là thời điểm sự kiện thực sự diễn ra.
+Record in the same timezone or convert to a single time basis. If timestamps come from different systems, check clock skew and note observation precision. Manually noting when someone opened a screen is not necessarily when the event actually occurred.
 
-Định nghĩa mục tiêu thời gian của bài thử trước khi nghiệm thu. Nếu chưa có mục tiêu, chỉ báo cáo các mốc đo được; đừng tự tuyên bố “đủ nhanh” cho mọi tình huống sản xuất.
+Define test timing targets prior to acceptance. Without targets, report only measured marks; do not claim "fast enough" for all production scenarios.
 
-## 13. Hồ sơ bằng chứng ngắn nhưng lần theo được
+## 13. Short Yet Traceable Evidence Dossier
 
-Một bảng kết quả có thể dùng cấu trúc:
+A results table can follow this structure:
 
 ```text
-Mã lần thử:
-Người thực hiện và thời gian:
-Mục tiêu/phạm vi:
-Monitor và phiên bản cấu hình đang kiểm tra:
+Test run ID:
+Executor and timestamp:
+Goal/scope:
+Monitor and configuration version under test:
 Query/scope/group by:
 Notification grouping:
-Recipient Summary và rule liên quan:
-Đích thử đã thống nhất:
+Recipient Summary and related rules:
+Agreed test destinations:
 
-Mã tình huống:
-Đầu vào và trạng thái ban đầu:
-Kết quả dự kiến:
-Thao tác hoặc dữ liệu đã tạo:
-Thời điểm và múi giờ:
-Trạng thái thực tế của nhóm:
-Sự kiện tại Datadog:
-Kết quả tại đích:
-Nội dung, link và biến đã đối chiếu:
-Tác động bổ sung đã quan sát:
-PASS/FAIL/chưa thử cùng lý do:
+Case ID:
+Inputs and initial state:
+Expected outcome:
+Action or data generated:
+Timestamp and timezone:
+Actual group state:
+Events in Datadog:
+Outcome at destination:
+Reconciled content, links, and variables:
+Observed side effects:
+PASS/FAIL/not tested with rationale:
 
-Phần đã chứng minh:
-Phần chưa chứng minh:
-Việc cần sửa và người phụ trách:
-Trạng thái cuối của tài nguyên lab:
+What was proven:
+What remains unproven:
+Fixes needed and accountable owner:
+Final state of lab resources:
 ```
 
-Có thể giữ liên kết đến monitor, event và thông báo ở đích nếu được hệ thống cho phép. Chỉ lưu phần cần thiết để đối chiếu; không đưa API key, token, webhook secret hoặc payload nhạy cảm vào hồ sơ thử.
+You can keep links to monitors, events, and destination messages if system policy allows. Retain only what is needed for reconciliation; do not put API keys, tokens, webhook secrets, or sensitive payloads in test records.
 
-Một ảnh chụp message có thể chứng minh nội dung đã xuất hiện, nhưng không tự chứng minh query nào tạo ra nó. Vì thế, giữ cả mã lần thử, monitor, nhóm và các mốc. Bằng chứng cần nối được hai phía thay vì là các ảnh rời không có ngữ cảnh.
+A screenshot of a message can prove content appeared, yet cannot prove which query produced it. Therefore keep the test run ID, monitor, group, and timestamps together. Evidence should connect both ends instead of being contextless screenshots.
 
-Nếu kết quả là FAIL, viết cụ thể mắt xích đầu tiên không khớp. Ví dụ:
+If the outcome is FAIL, write specifically which link first mismatched. Example:
 
 ```text
-Dữ liệu lab và transition Alert đúng. Message được render đúng nhóm.
-Recipient Summary có thêm một rule ngoài dự kiến. Chưa gửi tiếp cho
-đến khi bản thử có tuyến phù hợp; phần giao nhận chưa được nghiệm thu.
+Lab data and Alert transition succeeded. Message rendered for the right group.
+Recipient Summary included an unintended extra rule. Did not proceed to send
+until test monitor has isolated routing; delivery remains unaccepted.
 ```
 
-Hoặc:
+Or:
 
 ```text
-Test Notification tới được kênh lab. Chuyển trạng thái thật chưa tạo ra
-vì query không thấy tag probe trên nguồn. Chưa kết luận đường dữ liệu
-đến monitor đã đạt.
+Test Notification reached the lab channel. Real state transition did not fire
+because query missed the probe tag on source. Data-to-monitor path not passed.
 ```
 
-Đây là các mẫu ghi kết quả, không phải sự kiện đã được thực hiện trong tài khoản bởi bài viết.
+These are record templates, not events executed in an account by this lesson.
 
-## 14. Khoanh lỗi theo mắt xích đầu tiên bị đứt
+## 14. Isolate Faults by the First Broken Link
 
-### 14.1. Không có dữ liệu hoặc không có nhóm
+### 14.1. No data or no group
 
-Kiểm tra tên metric/nguồn, tag, scope, timestamp và việc nguồn lab đã thực sự gửi. Một giá trị hiển thị ở một dashboard với bộ lọc rộng hơn chưa chứng minh query monitor thấy đúng nhóm.
+Check metric/source name, tags, scope, timestamps, and whether the lab source actually emitted. A value visible on a dashboard with broader filters does not prove the monitor query sees the exact group.
 
-Nếu thêm group by rồi nhóm biến mất, kiểm tra tag bắt buộc có trên dữ liệu không. Đừng bắt đầu bằng việc thay người nhận khi monitor chưa có đầu vào để đánh giá.
+If adding `group by` makes a group vanish, check whether the required tag exists on the data. Do not start by swapping recipients when the monitor has no inputs to evaluate.
 
-### 14.2. Có dữ liệu nhưng không chuyển Alert
+### 14.2. Data present yet no Alert transition
 
-Xem y đã tổng hợp, window, toán tử, ngưỡng, evaluation delay, new group delay và yêu cầu full window. Một điểm raw 2 trong ví dụ không tự chứng minh average của cửa sổ đã lớn hơn 1.
+Inspect aggregated `y`, window, operator, threshold, evaluation delay, new group delay, and full window requirements. A raw point `2` in the example does not guarantee the window average exceeded `1`.
 
-Nếu lần đánh giá bị bỏ qua do dữ liệu thưa, trạng thái có thể được giữ lại. Datadog phân biệt lần đánh giá với trạng thái monitor và theo dõi theo nhóm. [Trạng thái và dữ liệu đánh giá](https://docs.datadoghq.com/monitors/guide/troubleshooting-monitor-alerts/)
+If an evaluation is skipped due to sparse data, state may be held. Datadog distinguishes evaluations from monitor state and tracks by group. [Monitor state and evaluation data](https://docs.datadoghq.com/monitors/guide/troubleshooting-monitor-alerts/)
 
-Không giảm ngưỡng hoặc bỏ delay ngẫu nhiên chỉ để có tin gửi nhanh, vì như vậy có thể làm bài thử không còn phản ánh cấu hình muốn xác minh.
+Do not lower thresholds or remove delays randomly just to force a fast message, because that stops the test from reflecting the target configuration.
 
-### 14.3. Đã Alert nhưng không tạo nội dung/người nhận mong đợi
+### 14.3. Alert fired yet expected content/recipients missing
 
-Kiểm tra block điều kiện, tên biến, vị trí handle, route theo trạng thái và tagset. Một `is_exact_match` không thỏa có thể làm nhánh người nhận không xuất hiện; một handle ở phần chung có thể gây gửi nhiều hơn dự kiến.
+Check conditional blocks, variable names, handle placement, state-based routing, and tagset. An unmet `is_exact_match` can drop a recipient branch; a handle in the common section can over-notify.
 
-Đối chiếu cả Notification Rules. Một rule đang khớp có thể bổ sung đích mà phần message không viết trực tiếp. Nếu dùng fallback động, kiểm tra điều kiện nào dẫn tới fallback và người nhận có thật sự được cấu hình không.
+Check Notification Rules too. A matching rule can add destinations not explicitly written in the message. If using dynamic fallback, inspect which condition leads to fallback and whether recipients are actually configured.
 
-### 14.4. Có sự kiện gửi nhưng đích không nhận
+### 14.4. Send event exists yet destination did not receive
 
-Đối với lỗi gửi integration, tài liệu Datadog hướng dẫn tìm trong Events Explorer:
+For integration delivery errors, Datadog documentation directs searching in Events Explorer:
 
 ```text
 @evt.type:integration_sync_failure
 ```
 
-Thu hẹp theo thời gian thử và xem tiêu đề/nội dung để xác định đích bị lỗi. Các lỗi email không tạo cùng loại sự kiện này; kiểm tra riêng tùy chọn nhận email và đường hộp thư khi thử qua email. [Missing notifications](https://docs.datadoghq.com/monitors/guide/troubleshooting-monitor-alerts/#missing-notifications)
+Narrow to the test timeframe and read titles/bodies to spot failing targets. Email delivery errors do not create this exact event type; check email notification preferences and mail paths separately when testing email. [Missing notifications](https://docs.datadoghq.com/monitors/guide/troubleshooting-monitor-alerts/#missing-notifications)
 
-Không thấy sự kiện lỗi cũng chưa phải xác nhận giao nhận thành công ở mọi kênh. Cần bằng chứng tại đích hoặc thông tin tiếp nhận của integration trong phạm vi có thể quan sát.
+Seeing no error event also does not confirm delivery across every channel. You need evidence at the destination or integration intake details within observable scope.
 
-### 14.5. Đích nhận nhưng nội dung sai
+### 14.5. Destination received yet content is wrong
 
-Kiểm tra group thực tế, dữ liệu có sẵn trong loại event và cách escape/format. Một thông báo Recovery có thể không có cùng log message hoặc span đại diện như lúc Alert.
+Inspect actual group, data available in that event type, and escaping/formatting. A Recovery notification may lack the representative log message or span present during Alert.
 
-Nếu kênh hiển thị Markdown khác editor, chuyển phần quan trọng sang cấu trúc đơn giản. Đừng coi việc bảng bị vỡ cột là một lỗi của query monitor; đó là vấn đề render cần kiểm tra ở đích.
+If a channel renders Markdown differently from the editor, move critical information to simpler structure. Do not blame broken table columns on the monitor query; that is a destination rendering issue.
 
-### 14.6. Nhận nhiều tin gần giống nhau
+### 14.6. Receiving multiple similar messages
 
-Phân loại theo monitor, nhóm, loại chuyển trạng thái và renotify. Kiểm tra route đa đích, nhiều rule phù hợp và hệ thống nhận có lớp nhắc riêng không.
+Classify by monitor, group, transition type, and renotify. Check multi-destination routes, multiple matching rules, and whether receiving tools run separate reminder layers.
 
-Một event tới hai kênh có thể là thiết kế đúng. Hai monitor cùng nhận dữ liệu lab cũng có thể cùng gửi. Ghi cấu hình nguồn trước khi kết luận có lỗi gửi trùng và sửa một phần không liên quan.
+One event reaching two channels may be right by design. Two monitors ingesting the same lab data can also both send. Document source settings before diagnosing duplicate delivery and editing an unrelated piece.
 
-## 15. Kết thúc lần thử trong trạng thái được hiểu rõ
+## 15. End the Test in a Clearly Understood State
 
-Một lần thử chưa trọn vẹn nếu nguồn bị bỏ lại ở giá trị vi phạm, renotify tiếp tục chạy hoặc bản thử giữ một route tạm mà không ai quản lý.
+A test is incomplete if the source is left at a breaching value, renotify keeps firing, or the test leaves an unmanaged temporary route behind.
 
-Khi kết thúc:
+When wrapping up:
 
-1. Đưa dữ liệu lab về trạng thái nền theo kế hoạch và xác nhận recovery nếu đó là mục tiêu.
-2. Quyết định bản monitor thử sẽ được giữ làm tài nguyên học hay ngừng sử dụng theo quy trình của môi trường.
-3. Kiểm tra nguồn dữ liệu, renotify, rule hoặc đích tạm không còn tạo tác động ngoài kế hoạch.
-4. Ghi những đối tượng thử còn được giữ, người phụ trách và cách dùng cho lần sau.
-5. Lưu kết quả cùng các trường hợp chưa thử và việc cần sửa.
+1. Return lab data to baseline per plan and confirm recovery if that is a goal.
+2. Decide whether the test monitor remains as a learning asset or retires per environment procedures.
+3. Verify data sources, renotify, rules, or temporary destinations cause no unplanned side effects.
+4. Record retained test objects, owner, and instructions for next use.
+5. Save results alongside untested cases and needed fixes.
 
-Ngừng gửi gauge ngay sau bài thử có thể tạo No Data nếu monitor vẫn hoạt động và mong đợi nguồn đều. Vì vậy, cách kết thúc phải nhất quán với cách monitor được giữ hoặc ngừng dùng; không chỉ đóng tab rồi coi bài thử đã hết.
+Stopping gauge emission immediately after a test can trigger No Data if the monitor stays active expecting steady inputs. Thus cleanup must align with how the monitor is kept or retired; do not just close browser tabs and call the test done.
 
-Nếu một cấu hình dùng chung với các bài thử khác, không tự xóa hay đổi rộng để dọn cho tiện. Phần kết thúc cần giữ rõ phạm vi sở hữu và những quan hệ đang được dùng.
+If a setup is shared with other exercises, do not delete or broadly alter it for cleanup convenience. Wrap-up must respect ownership boundaries and active dependencies.
 
-## 16. Bài thực hành hoàn chỉnh theo phạm vi nhỏ
+## 16. Complete Small-Scope Practice Exercise
 
-Thực hiện hoặc mô phỏng một hồ sơ có ba phần:
+Execute or simulate a dossier with three parts:
 
-### Phần A: Xác định đường đi
+### Part A: Map the path
 
-Chọn một monitor lab, hai nhóm hữu hạn và một đích nhận lab. Viết query, metadata, message, nhóm thông báo, rule và tập người nhận dự kiến. Chỉ ra những nơi có thể bổ sung hành động hoặc người nhận.
+Pick one lab monitor, two finite groups, and one lab destination. Write query, metadata, message, notification grouping, rules, and expected recipient set. Point out places where actions or recipients could be added.
 
-Kết quả cần có: một sơ đồ hoặc bảng đủ để người khác giải thích dữ liệu đi qua đâu và thông báo dự kiến tới nơi nào.
+Required output: a diagram or table sufficient for someone else to explain where data flows and where notifications are expected to land.
 
-### Phần B: Xác minh hai mức gửi
+### Part B: Verify two delivery levels
 
-Đầu tiên thử nội dung và Test Notifications ở ngữ cảnh được hỗ trợ. Sau đó, nếu có nguồn lab được kiểm soát, tạo Alert và Recovery bằng dữ liệu như phần 9.
+First test content and Test Notifications in supported contexts. Next, if a controlled lab source is available, drive Alert and Recovery with data as in section 9.
 
-Ghi riêng kết quả từng mức. Nếu chỉ hoàn thành Test Notification, kết luận dừng ở render/giao nhận của ngữ cảnh đó; không đánh dấu chuỗi dữ liệu đến monitor đã được thử.
+Record results separately by level. If only Test Notification was completed, scope the conclusion to render/delivery in that context; do not mark the data-to-monitor chain as tested.
 
-### Phần C: Thêm một tình huống dễ bị bỏ sót
+### Part C: Add an easily overlooked scenario
 
-Chọn một trường hợp phù hợp: nhóm mới đi fallback, Recovery thiếu dữ liệu sự kiện, No Data, một lần nhắc có giới hạn hoặc một rule bổ sung người nhận.
+Choose a fitting case: a new group hitting fallback, Recovery lacking event data, No Data, a bounded reminder, or a rule adding recipients.
 
-Viết kết quả mong đợi trước, kiểm tra theo khả năng môi trường và lưu giới hạn quan sát. Không cần gửi hàng loạt hoặc tạo sự cố production để bao phủ tình huống.
+Write expected outcomes first, test within environment capabilities, and document observation limits. There is no need to send bulk messages or cause production incidents to cover scenarios.
 
-Một đường thông báo được xác minh bằng những bằng chứng nối được nguồn dữ liệu, trạng thái, ngữ cảnh nhóm và kết quả tại đích. Khi mỗi kết luận nói rõ mức thử và phần chưa bao phủ, nhóm vận hành có thể tin vào những gì đã kiểm chứng và biết chính xác việc nào cần tiếp tục.
+A notification path is verified through evidence connecting data sources, states, group context, and destination outcomes. When every conclusion states test depth and uncovered gaps, operations teams can trust what is proven and know exactly what needs follow-up.

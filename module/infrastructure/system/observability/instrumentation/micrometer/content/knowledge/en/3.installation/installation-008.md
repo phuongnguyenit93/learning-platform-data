@@ -1,48 +1,48 @@
-# Quản lý đóng registry và tài nguyên khi ứng dụng kết thúc
+# Managing Registry Closing and Resources on Application Shutdown
 
-Một ứng dụng dùng Micrometer cần quản lý vòng đời của MeterRegistry và những tài nguyên phụ trợ do quá trình xuất metrics tạo ra. Nếu registry hoặc scheduler tiếp tục chạy sau khi ứng dụng đã dừng xử lý nghiệp vụ, tiến trình có thể giữ lại thread, kết nối hoặc tác vụ nền không còn cần thiết. Nếu đóng registry quá sớm, các request đang hoàn tất có thể không ghi được số đo cuối cùng.
+An application using Micrometer needs to manage the lifecycle of its MeterRegistry and auxiliary resources created during metrics export. If a registry or scheduler continues running after the application has stopped business processing, the process may retain unnecessary threads, connections, or background tasks. If the registry is closed too early, in-flight requests finishing up may fail to record their final measurements.
 
-Nguyên tắc quan trọng là **mỗi tài nguyên cần có một chủ sở hữu vòng đời rõ ràng**. Thành phần tạo và quản lý tài nguyên chịu trách nhiệm đóng nó khi phạm vi sử dụng kết thúc. Trong Spring Boot, ApplicationContext thường là chủ sở hữu của các bean registry và đóng chúng khi context dừng. Với registry được tạo thủ công trong ứng dụng Java độc lập, mã tạo registry phải đóng registry tương ứng.
+The core principle is that **every resource must have a clear lifecycle owner**. The component that creates and manages a resource is responsible for closing it when its usage scope ends. In Spring Boot, the ApplicationContext is typically the owner of registry beans and closes them when the context stops. For registries created manually in a standalone Java application, the code that creates the registry must close it accordingly.
 
-## 1. Những tài nguyên nào cần được quản lý?
+## 1. Which Resources Need to Be Managed?
 
-MeterRegistry là điểm nhận các lần ghi meter. Tùy implementation, registry có thể quản lý thêm tài nguyên như scheduler dùng để xuất dữ liệu định kỳ, client hoặc bộ đệm phục vụ việc gửi metrics. Không phải registry nào cũng có cùng hành vi: registry kiểu pull thường chờ hệ thống giám sát đọc dữ liệu, trong khi registry kiểu push hoặc step có thể chạy tác vụ nền để gửi dữ liệu theo chu kỳ.
+MeterRegistry is the entry point for meter recordings. Depending on the implementation, a registry may manage additional resources such as a scheduler used for periodic data export, clients, or buffers for sending metrics. Not all registries behave identically: pull-based registries generally wait for the monitoring system to read data, whereas push or step registries may run background tasks to send data periodically.
 
-Ngoài registry, ứng dụng có thể sở hữu những tài nguyên liên quan:
+Beyond the registry, an application may own related resources:
 
-| Tài nguyên | Ví dụ | Trách nhiệm khi dừng |
+| Resource | Examples | Responsibility on Shutdown |
 |---|---|---|
-| MeterRegistry | SimpleMeterRegistry, registry cho Prometheus hoặc backend khác | Đóng registry do ứng dụng tạo và sở hữu |
-| Bộ lập lịch xuất dữ liệu | Scheduler của push/step registry hoặc scheduler tự viết | Dừng lịch chạy, chờ tác vụ đang thực hiện trong giới hạn hợp lý |
-| Executor và worker | Thread pool dùng cho tác vụ metrics tùy chỉnh | Ngừng nhận tác vụ mới, hoàn tất hoặc hủy tác vụ còn lại |
-| Client hoặc exporter riêng | HTTP client, exporter do ứng dụng tự khởi tạo | Đóng nếu ứng dụng sở hữu tài nguyên đó |
-| Máy chủ cung cấp endpoint scrape | HTTP server độc lập dùng để phục vụ metrics | Dừng server theo vòng đời của server |
-| Đối tượng được Gauge quan sát | Queue, cache, pool hoặc cấu trúc dữ liệu nghiệp vụ | Giữ đối tượng sống trong thời gian cần đo và giải phóng theo vòng đời nghiệp vụ |
+| MeterRegistry | SimpleMeterRegistry, registries for Prometheus or other backends | Close registries created and owned by the application |
+| Export scheduler | Scheduler of a push/step registry or a custom scheduler | Stop scheduling and wait for in-flight tasks within a reasonable bound |
+| Executors and workers | Thread pools used for custom metrics tasks | Stop accepting new tasks, finish or cancel remaining tasks |
+| Custom clients or exporters | HTTP clients or exporters instantiated by the application | Close if the application owns that resource |
+| Server serving scrape endpoints | Standalone HTTP server serving metrics | Stop the server according to the server's lifecycle |
+| Objects observed by Gauges | Queues, caches, pools, or business data structures | Keep objects alive while measurement is needed and release per business lifecycle |
 
-Việc đăng ký một meter không có nghĩa là mỗi meter cần được đóng riêng. Thông thường, MeterRegistry quản lý các meter đã đăng ký; khi registry kết thúc vòng đời, registry sẽ thực hiện phần dọn dẹp thuộc implementation của nó. Những tài nguyên bên ngoài registry, chẳng hạn executor do ứng dụng tự tạo, vẫn cần được quản lý riêng.
+Registering a meter does not mean each individual meter needs to be closed separately. Normally, MeterRegistry manages registered meters; when the registry's lifecycle ends, the registry performs cleanup belonging to its implementation. Resources external to the registry, such as application-created executors, still require separate management.
 
-### Registry pull và registry push
+### Pull Registries vs. Push Registries
 
-Với mô hình pull, hệ thống giám sát chủ động đọc số liệu từ endpoint. Registry thường giữ trạng thái meter để trả lời các lần scrape. Nếu endpoint được phục vụ bởi một HTTP server riêng, vòng đời của server thuộc về thành phần quản lý server đó.
+In the pull model, the monitoring system actively reads measurements from an endpoint. The registry usually holds meter state to answer scrapes. If the endpoint is served by a separate HTTP server, that server's lifecycle belongs to the component managing the server.
 
-Với mô hình push hoặc step, registry có thể xuất số liệu theo chu kỳ. Scheduler và tác vụ xuất dữ liệu cần dừng khi registry đóng. Một lần đóng registry không nên được hiểu là cam kết mọi backend đều nhận được một lần gửi cuối cùng; hành vi flush hoặc publish cuối phụ thuộc implementation và cấu hình. Nếu yêu cầu vận hành cần lần gửi cuối, hãy dùng cơ chế flush được backend hỗ trợ và kiểm tra hành vi của phiên bản đang triển khai.
+In the push or step model, the registry may export measurements periodically. The scheduler and export tasks need to stop when the registry closes. Closing a registry should not be assumed to guarantee every backend receives a final push; final flush or publish behavior depends on the implementation and configuration. If operational requirements call for a final send, use a flush mechanism supported by the backend and verify the behavior of the deployed version.
 
-## 2. Xác định chủ sở hữu của MeterRegistry
+## 2. Identifying the Owner of MeterRegistry
 
-Trước khi viết mã đóng registry, cần xác định registry được tạo ở đâu và ai chịu trách nhiệm vòng đời của nó.
+Before writing registry-closing code, determine where the registry is created and who owns its lifecycle.
 
-- Registry do Spring Boot auto-configuration tạo và đăng ký thành bean thường thuộc quyền quản lý của Spring ApplicationContext.
-- Registry do ứng dụng tự tạo trong một bean Spring nên được khai báo như một bean có lifecycle để Spring đóng khi context kết thúc.
-- Registry được tạo trong một chương trình Java độc lập phải được đóng trong chính phạm vi mã tạo nó.
-- Registry dùng chung giữa nhiều service hoặc component chỉ nên được đóng bởi chủ sở hữu chung. Component chỉ nhận registry qua dependency injection không được tự ý đóng tài nguyên dùng chung.
+- A registry created and registered as a bean by Spring Boot auto-configuration is generally managed by the Spring ApplicationContext.
+- A registry manually created inside a Spring configuration should be declared as a lifecycle-managed bean so Spring closes it when the context ends.
+- A registry created in a standalone Java program must be closed within the scope of the code that created it.
+- A registry shared across multiple services or components should only be closed by its shared owner. Components receiving a registry via dependency injection must not close a shared resource on their own.
 
-Quy tắc này ngăn lỗi đóng lặp hoặc đóng quá sớm. Ví dụ, một service nhận MeterRegistry qua constructor chỉ cần đăng ký Counter hoặc Timer. Service không sở hữu registry nên không gọi close trong phương thức dừng của chính nó. Nếu nhiều component cùng sử dụng một registry, việc một component đóng registry có thể khiến các component còn lại không ghi được số đo.
+This rule prevents duplicate closing or premature closing. For example, a service receiving MeterRegistry via its constructor only needs to register Counters or Timers. The service does not own the registry, so it should not call close in its own shutdown method. If multiple components share one registry, one component closing it can prevent the remaining components from recording measurements.
 
-## 3. Spring Boot quản lý registry theo vòng đời ApplicationContext
+## 3. Spring Boot Managing the Registry via ApplicationContext Lifecycle
 
-Trong ứng dụng Spring Boot, nên sử dụng MeterRegistry đã được cấu hình và inject vào các component. Khi ApplicationContext dừng, Spring thực hiện quy trình hủy bean và gọi callback hủy tương ứng của những bean có hỗ trợ. MeterRegistry được quản lý như một bean vì thế có thể được đóng theo lifecycle của context.
+In a Spring Boot application, use the configured MeterRegistry and inject it into components. When ApplicationContext stops, Spring runs bean destruction and invokes destruction callbacks on beans that support them. A MeterRegistry managed as a bean can therefore be closed according to the context lifecycle.
 
-Ví dụ component chỉ sử dụng registry:
+Example of a component that only uses the registry:
 
 ~~~java
 @Component
@@ -60,9 +60,9 @@ public class CheckoutMetrics {
 }
 ~~~
 
-CheckoutMetrics chỉ sử dụng registry được inject. Component không cần tự đóng Counter hoặc MeterRegistry. Khi ứng dụng dừng, Spring quản lý vòng đời bean registry và thực hiện bước hủy phù hợp.
+CheckoutMetrics only uses the injected registry. The component does not need to close the Counter or MeterRegistry itself. When the application stops, Spring manages the registry bean lifecycle and performs the appropriate destruction step.
 
-Nếu ứng dụng tự tạo một registry tùy chỉnh, có thể khai báo registry thành bean để Spring quản lý:
+If the application creates a custom registry itself, declare the registry as a bean so Spring manages it:
 
 ~~~java
 @Configuration
@@ -75,13 +75,13 @@ public class MetricsConfiguration {
 }
 ~~~
 
-Khai báo destroy method làm rõ rằng registry tùy chỉnh cần được đóng khi bean bị hủy. Trước khi tạo bean như ví dụ, hãy kiểm tra ứng dụng đã có registry phù hợp từ auto-configuration hay chưa. Tạo thêm registry không cần thiết có thể làm meter được ghi vào registry này nhưng hệ thống giám sát lại đọc registry khác.
+Declaring a destroy method makes explicit that the custom registry must be closed when the bean is destroyed. Before creating a bean like this example, check whether the application already has an appropriate registry from auto-configuration. Creating unnecessary extra registries can cause meters to be recorded into one registry while the monitoring system reads another.
 
-Không nên gọi close trên registry được inject trong một component có vòng đời ngắn như controller, service nghiệp vụ hoặc request handler. Cũng không nên tạo registry mới cho từng request. Registry thường là tài nguyên dùng chung ở cấp ứng dụng và cần sống lâu hơn các request riêng lẻ.
+Do not call close on an injected registry inside short-lived components such as controllers, business services, or request handlers. Also avoid creating a new registry per request. A registry is typically an application-scoped shared resource and must outlive individual requests.
 
-## 4. Đóng registry trong Java độc lập
+## 4. Closing the Registry in Standalone Java
 
-Khi không có Spring hoặc container quản lý lifecycle, mã tạo registry phải xác định rõ phạm vi sử dụng và đóng registry khi ra khỏi phạm vi đó. Nếu MeterRegistry được dùng trong một khối công việc hữu hạn, có thể sử dụng try-with-resources:
+When there is no Spring or container managing lifecycles, the code creating the registry must define its scope clearly and close it upon leaving that scope. If MeterRegistry is used within a bounded block of work, try-with-resources can be used:
 
 ~~~java
 public class MetricsExample {
@@ -95,21 +95,21 @@ public class MetricsExample {
     }
 
     private static void runBatch(Counter counter) {
-        // Xử lý batch và cập nhật metrics.
+        // Process batch and update metrics.
         counter.increment();
     }
 }
 ~~~
 
-Khi khối try kết thúc, registry được đóng kể cả khi xử lý phát sinh exception. Cách này phù hợp với tác vụ hữu hạn, công cụ dòng lệnh hoặc chương trình chạy một lần.
+When the try block exits, the registry is closed even if processing throws an exception. This fits bounded tasks, command-line tools, or one-shot programs.
 
-Với ứng dụng chạy lâu dài, hãy đặt registry ở phạm vi ứng dụng và đóng nó trong quy trình shutdown của ứng dụng. Tránh tạo một registry ở mỗi lần gọi hàm rồi để registry mất tham chiếu mà không có bước đóng rõ ràng. Việc chỉ mất tham chiếu không thay thế cho quản lý tài nguyên có thể giữ thread hoặc kết nối.
+For long-running applications, place the registry at application scope and close it during the application's shutdown sequence. Avoid creating a registry on every method call and letting it lose references without an explicit close step. Simply losing references does not replace resource management and can leave threads or connections alive.
 
-## 5. Dừng scheduler và executor do ứng dụng sở hữu
+## 5. Stopping Application-Owned Schedulers and Executors
 
-Một số registry kiểu push/step có scheduler nội bộ và tự quản lý scheduler đó trong lifecycle của registry. Khi sử dụng registry có sẵn, hãy để implementation thực hiện việc dừng tài nguyên của nó thông qua cơ chế đóng registry được hỗ trợ.
+Some push/step registries have an internal scheduler and manage it within the registry's lifecycle. When using a built-in registry, let the implementation stop its own resources through the supported registry close mechanism.
 
-Ứng dụng cũng có thể tạo scheduler riêng để tính toán hoặc xuất số liệu tùy chỉnh. Tài nguyên này cần có lifecycle riêng. Ví dụ dưới đây thể hiện một bean tự quản lý ScheduledExecutorService:
+Applications may also create their own scheduler to compute or export custom measurements. That resource needs its own lifecycle. The example below shows a bean managing a ScheduledExecutorService:
 
 ~~~java
 public final class MetricsBackgroundTask implements AutoCloseable {
@@ -148,7 +148,7 @@ public final class MetricsBackgroundTask implements AutoCloseable {
 }
 ~~~
 
-Có thể đăng ký đối tượng này như một bean Spring:
+This object can be registered as a Spring bean:
 
 ~~~java
 @Configuration
@@ -161,34 +161,34 @@ public class BackgroundMetricsConfiguration {
 }
 ~~~
 
-Khi context dừng, Spring gọi close trên bean. Executor ngừng nhận lịch chạy mới và có một khoảng thời gian giới hạn để hoàn tất tác vụ đang chạy. Nếu hết thời gian, shutdownNow yêu cầu dừng các tác vụ còn lại. Việc khôi phục interrupt flag giúp giữ tín hiệu ngắt cho thread đang thực hiện quá trình đóng.
+When the context stops, Spring calls close on the bean. The executor stops accepting new scheduled runs and waits for a bounded period for any running task to finish. If time expires, shutdownNow requests cancellation of remaining tasks. Restoring the interrupt flag preserves the interruption signal for the thread executing the shutdown sequence.
 
-Không tạo một executor chỉ để thay thế scheduler đã được registry quản lý. Trước khi tự viết lịch xuất dữ liệu, hãy xác định registry có sẵn đã cung cấp cơ chế publish hay chưa. Mỗi scheduler bổ sung đều làm tăng số thread và thêm một lifecycle cần kiểm soát.
+Do not create an executor solely to replace a scheduler already managed by a registry. Before writing custom export scheduling, check whether the chosen registry already provides a publishing mechanism. Every additional scheduler adds threads and another lifecycle to control.
 
-## 6. Thứ tự shutdown an toàn
+## 6. Safe Shutdown Order
 
-Thứ tự dừng ảnh hưởng đến khả năng ghi nhận số liệu của các hoạt động cuối cùng. Nếu đóng registry khi request hoặc worker vẫn đang ghi meter, dữ liệu cuối có thể thiếu hoặc việc ghi có thể thất bại tùy implementation.
+Shutdown order affects the ability to record measurements for final operations. Closing the registry while requests or workers are still recording meters can cause final data to be missed or writes to fail depending on the implementation.
 
-Một quy trình shutdown hợp lý gồm các bước:
+A sound shutdown sequence includes these steps:
 
-1. **Ngừng nhận công việc mới**: dừng nhận request, message hoặc lịch chạy mới theo cơ chế của ứng dụng.
-2. **Chờ công việc đang xử lý**: cho request và worker đang chạy hoàn tất trong thời gian graceful shutdown đã cấu hình.
-3. **Dừng producer và scheduler tùy chỉnh**: không để tác vụ nền mới tiếp tục phát sinh số đo khi ứng dụng đã bước vào giai đoạn kết thúc.
-4. **Hoàn tất việc xuất dữ liệu nếu cần**: gọi flush hoặc publish cuối chỉ khi registry/backend có hỗ trợ và ứng dụng có yêu cầu rõ ràng.
-5. **Đóng registry và tài nguyên phụ trợ**: đóng những registry do ứng dụng sở hữu, sau đó đóng client hoặc tài nguyên riêng theo đúng quan hệ phụ thuộc.
-6. **Kết thúc tiến trình**: xác nhận các thread nền đã dừng và không còn tác vụ giữ tiến trình sống ngoài dự kiến.
+1. **Stop accepting new work**: stop accepting new requests, messages, or scheduled runs according to your application's mechanism.
+2. **Wait for in-flight work**: allow active requests and workers to finish within the configured graceful shutdown window.
+3. **Stop custom producers and schedulers**: prevent new background tasks from generating measurements once the application enters shutdown.
+4. **Complete data export if needed**: invoke a final flush or publish only when supported by the registry/backend and explicitly required by the application.
+5. **Close the registry and auxiliary resources**: close registries owned by the application, then close custom clients or resources in proper dependency order.
+6. **Exit the process**: confirm background threads have stopped and no tasks keep the process alive unexpectedly.
 
-Trong Spring Boot, nhiều bước được điều phối bởi lifecycle của ApplicationContext, web server và các bean. Cần cấu hình graceful shutdown phù hợp với thời gian xử lý thực tế. Nếu một worker cần ghi vào MeterRegistry, hãy inject registry qua constructor để Spring nhận biết quan hệ phụ thuộc; bean worker sẽ được hủy trước registry mà nó sử dụng. Với ứng dụng tự quản lý thread hoặc exporter, cần khai báo lifecycle cho chúng và xác định thứ tự dừng sao cho worker không còn ghi metrics sau khi registry đã đóng.
+In Spring Boot, many of these steps are coordinated by the lifecycle of the ApplicationContext, web server, and beans. Configure graceful shutdown according to actual processing times. If a worker records into MeterRegistry, inject the registry via constructor so Spring recognizes the dependency relationship; the worker bean will then be destroyed before the registry it uses. For applications manually managing threads or exporters, declare lifecycles for them and establish a stop order so workers do not record metrics after the registry has closed.
 
-Không nên dựa hoàn toàn vào một JVM shutdown hook tự viết trong ứng dụng Spring Boot. Shutdown hook có thể chạy ở thời điểm khó kiểm soát so với lifecycle của context và các bean phụ thuộc. Hãy dùng lifecycle của framework khi framework đang sở hữu ứng dụng. Với chương trình Java độc lập không có container, try-with-resources hoặc một điểm shutdown tập trung có thể quản lý các tài nguyên một cách rõ ràng.
+Do not rely solely on a custom JVM shutdown hook in a Spring Boot application. Shutdown hooks can run at times that are hard to coordinate with the context lifecycle and dependent beans. Use the framework's lifecycle when the framework owns the application. For standalone Java programs without a container, try-with-resources or a centralized shutdown point can manage resources cleanly.
 
-## 7. Registry tổng hợp và nhiều backend
+## 7. Composite Registries and Multiple Backends
 
-CompositeMeterRegistry cho phép một nhóm meter được chuyển đến nhiều registry con. Mô hình này hữu ích khi một ứng dụng cần xuất cùng số liệu đến nhiều hệ thống hoặc thay đổi registry đích theo cấu hình.
+CompositeMeterRegistry allows a group of meters to be forwarded to multiple child registries. This pattern is useful when an application needs to export the same measurements to multiple systems or swap target registries by configuration.
 
-Khi dùng nhiều registry, cần lập danh sách những registry được tạo và chủ sở hữu của từng registry. Registry tổng hợp là điểm kết nối các meter; việc thêm một registry con vào composite không nên được xem là thay thế cho hợp đồng sở hữu tài nguyên của registry con. Nếu ứng dụng tự tạo registry con có scheduler, client hoặc kết nối riêng, hãy xác định rõ bean hoặc thành phần nào chịu trách nhiệm đóng nó. Tránh để nhiều component cùng gọi close trên một registry dùng chung.
+When using multiple registries, list every created registry and its owner. The composite registry connects the meters; adding a child registry into a composite should not be treated as replacing the child registry's resource-ownership contract. If the application creates child registries with their own schedulers, clients, or connections, clearly designate which bean or component is responsible for closing them. Avoid having multiple components call close on a shared registry.
 
-Ví dụ cấu trúc khái niệm:
+Conceptual structure example:
 
 ~~~java
 CompositeMeterRegistry composite = new CompositeMeterRegistry();
@@ -199,11 +199,11 @@ composite.add(primary);
 composite.add(secondary);
 ~~~
 
-Trong ví dụ này, ứng dụng tạo cả ba registry. Vì vậy, thiết kế lifecycle cần chỉ định rõ nơi đóng composite và từng registry con theo contract của implementation đang sử dụng. Nếu các registry được khai báo thành bean, hãy để container quản lý việc hủy bean theo dependency và cấu hình lifecycle. Không đóng registry con từ component nghiệp vụ chỉ vì component đó đang ghi meter vào composite.
+In this example, the application creates all three registries. Therefore, the lifecycle design must clearly specify where the composite and each child registry are closed according to the contract of the implementation in use. If registries are declared as beans, let the container manage bean destruction according to dependencies and lifecycle configuration. Do not close child registries from a business component merely because that component records meters into the composite.
 
-## 8. Gauge và vòng đời đối tượng được quan sát
+## 8. Gauges and Observed Object Lifecycle
 
-Gauge thường quan sát giá trị hiện tại của một đối tượng thay vì lưu một bộ đếm tích lũy. Nhiều cách triển khai Gauge sử dụng tham chiếu yếu đến đối tượng được quan sát. Vì vậy, ứng dụng cần giữ tham chiếu mạnh đến đối tượng trong suốt thời gian muốn theo dõi nó.
+A Gauge typically observes the current value of an object rather than storing a cumulative counter. Many Gauge implementations hold a weak reference to the observed object. Therefore, the application must maintain a strong reference to the object for as long as it wants to monitor it.
 
 ~~~java
 @Component
@@ -225,55 +225,54 @@ public class QueueMetrics {
 }
 ~~~
 
-Trong ví dụ, QueueMetrics giữ tham chiếu đến pendingJobs trong suốt vòng đời component. Nếu tạo queue ở một biến cục bộ, đăng ký Gauge rồi không giữ tham chiếu, đối tượng có thể bị garbage collector thu hồi và Gauge không còn phản ánh giá trị mong đợi.
+In this example, QueueMetrics holds a reference to pendingJobs for the component's entire lifecycle. If you create a queue in a local variable, register a Gauge, and retain no reference, the object may be garbage-collected and the Gauge will no longer reflect the expected value.
 
-Khi một đối tượng nghiệp vụ có vòng đời ngắn kết thúc, hãy cân nhắc việc loại bỏ meter động tương ứng nếu meter không còn ý nghĩa. Việc đăng ký một meter mới cho từng đối tượng rồi giữ tất cả meter mãi trong registry có thể làm số lượng meter tăng không giới hạn. Với meter gắn với toàn bộ ứng dụng như số request, số lỗi hoặc kích thước queue dùng chung, vòng đời thường gắn với registry và bean sở hữu đối tượng.
+When a short-lived business object ends its lifecycle, consider removing the corresponding dynamic meter if it is no longer meaningful. Registering a new meter per object and keeping every meter indefinitely in the registry can cause meter counts to grow without bound. For application-wide meters such as request counts, error counts, or shared queue sizes, the lifecycle usually aligns with the registry and the bean owning the object.
 
-## 9. Những lỗi lifecycle thường gặp
+## 9. Common Lifecycle Pitfalls
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Error | Consequence | Resolution |
 |---|---|---|
-| Không đóng registry do ứng dụng tự tạo | Có thể còn scheduler, thread hoặc tài nguyên xuất dữ liệu | Gắn registry vào lifecycle bean hoặc dùng try-with-resources |
-| Đóng registry được inject từ component nghiệp vụ | Component khác mất khả năng ghi metrics | Chỉ chủ sở hữu registry mới đóng registry |
-| Đóng registry trước khi worker kết thúc | Số đo của công việc cuối có thể bị thiếu | Dừng nhận việc, chờ worker rồi mới đóng registry |
-| Tạo registry hoặc executor trong mỗi request | Tăng số thread và tài nguyên, khó kiểm soát | Dùng tài nguyên dùng chung ở phạm vi ứng dụng |
-| Giả định close luôn gửi lần publish cuối | Dữ liệu cuối có thể chưa đến backend | Kiểm tra contract và dùng flush được hỗ trợ nếu cần |
-| Đóng lặp cùng một tài nguyên từ nhiều bean | Có thể phát sinh lỗi hoặc hành vi phụ thuộc implementation | Thiết kế một chủ sở hữu duy nhất |
-| Gauge tham chiếu đến đối tượng không còn được giữ | Giá trị đo có thể không còn hợp lệ | Giữ đối tượng sống theo vòng đời meter |
-| Tạo meter động nhưng không loại bỏ | Số lượng meter tăng theo thời gian | Xác định vòng đời meter và gỡ meter khi phù hợp |
+| Not closing an application-created registry | Schedulers, threads, or export resources may remain active | Bind the registry to a lifecycle bean or use try-with-resources |
+| Closing an injected registry from a business component | Other components lose the ability to record metrics | Only the registry owner should close the registry |
+| Closing the registry before workers finish | Measurements from final work may be lost | Stop accepting work, wait for workers, then close the registry |
+| Creating a registry or executor per request | Increases thread and resource count, hard to control | Use application-scoped shared resources |
+| Assuming close always sends a final publish | Final data may not reach the backend | Check the contract and use supported flush if needed |
+| Closing the same resource repeatedly from multiple beans | May cause errors or implementation-dependent behavior | Design a single owner |
+| Gauge referencing an object no longer strongly held | Measured values may become invalid | Keep the object alive for the meter's lifecycle |
+| Creating dynamic meters without removing them | Meter count grows over time | Define meter lifecycles and remove meters when appropriate |
 
-Một vấn đề khác là thời gian shutdown. Nếu chờ vô hạn một executor hoặc exporter bị treo, tiến trình có thể không thoát. Nếu dừng ngay lập tức, tác vụ đang xử lý có thể bị cắt giữa chừng. Hãy đặt thời gian chờ hữu hạn, ghi log khi buộc phải hủy tác vụ và chọn giới hạn dựa trên thời gian xử lý thực tế của hệ thống.
+Another issue is shutdown timeout. Waiting indefinitely on a hung executor or exporter can prevent the process from exiting. Stopping immediately can cut off in-flight tasks mid-execution. Set bounded wait timeouts, log when forced termination is required, and pick limits based on your system's actual processing times.
 
-## 10. Kiểm thử quá trình đóng tài nguyên
+## 10. Testing Resource Shutdown
 
-Kiểm thử lifecycle cần xác nhận cả registry lẫn tài nguyên phụ trợ được dừng. Không chỉ kiểm tra rằng ứng dụng khởi động và ghi được meter.
+Lifecycle tests must verify that both the registry and auxiliary resources stop. Do not test only that the application starts up and records meters.
 
-Các tình huống nên được kiểm tra gồm:
+Scenarios that should be tested include:
 
-- Registry tự tạo được đóng khi khối try kết thúc hoặc khi Spring ApplicationContext bị đóng.
-- Component sử dụng registry không tự đóng registry dùng chung.
-- Scheduler không tiếp tục chạy sau khi bean quản lý scheduler bị hủy.
-- Tác vụ đang chạy được chờ trong thời gian giới hạn; trường hợp timeout kích hoạt nhánh dừng cưỡng bức.
-- Lỗi trong tác vụ nền không làm quá trình đóng bị bỏ qua.
-- Với registry push/step, xác minh scheduler ngừng hoạt động và kiểm tra riêng hành vi publish cuối nếu backend yêu cầu.
-- Với Gauge, đối tượng được quan sát tồn tại trong đúng khoảng thời gian và meter động được loại bỏ khi vòng đời nghiệp vụ kết thúc.
+- Manually created registries close when a try block ends or when the Spring ApplicationContext closes.
+- Components using a registry do not close the shared registry themselves.
+- Schedulers stop running after the bean managing the scheduler is destroyed.
+- In-flight tasks are awaited for a bounded duration; timeout cases trigger forced shutdown.
+- Errors in background tasks do not bypass the shutdown sequence.
+- For push/step registries, verify the scheduler stops running and separately test final publish behavior if the backend requires it.
+- For Gauges, observed objects stay alive for the right duration and dynamic meters are removed when the business lifecycle ends.
 
-Có thể dùng một MeterRegistry đơn giản trong bộ nhớ để kiểm tra mã ghi meter, còn kiểm thử đóng scheduler hoặc exporter cần quan sát chính tài nguyên tương ứng. Với Spring Boot, đóng ApplicationContext trong bài kiểm thử là cách kiểm tra các callback hủy bean. Tránh chỉ kiểm tra bằng cách chờ một khoảng thời gian cố định; nên kiểm tra trạng thái executor hoặc dùng tín hiệu đồng bộ để xác nhận tác vụ đã dừng.
+You can use a simple in-memory MeterRegistry to test meter-recording code, while testing scheduler or exporter shutdown requires observing the corresponding resource itself. With Spring Boot, closing the ApplicationContext in a test verifies bean destruction callbacks. Avoid testing solely by sleeping for a fixed duration; check executor state or use synchronization signals to confirm tasks have stopped.
 
-## 11. Checklist triển khai
+## 11. Deployment Checklist
 
-Trước khi đưa instrumentation vào môi trường chạy thật, hãy xác nhận:
+Before releasing instrumentation to production, verify:
 
-- [ ] Mỗi MeterRegistry có một chủ sở hữu lifecycle được xác định.
-- [ ] Registry được tạo bởi Spring Boot được quản lý trong ApplicationContext.
-- [ ] Registry tự tạo được đóng qua bean lifecycle hoặc try-with-resources.
-- [ ] Component nghiệp vụ chỉ sử dụng registry được inject và không tự đóng registry dùng chung.
-- [ ] Scheduler, executor, client và server do ứng dụng tự tạo có bước dừng riêng.
-- [ ] Ứng dụng ngừng nhận công việc mới và chờ công việc đang chạy trước khi đóng registry.
-- [ ] Nhu cầu flush cuối đã được xác minh theo registry/backend cụ thể.
-- [ ] Gauge giữ được đối tượng cần quan sát trong suốt vòng đời cần đo.
-- [ ] Meter động có quy tắc loại bỏ để tránh tăng không giới hạn.
-- [ ] Kiểm thử xác nhận tài nguyên nền thực sự dừng sau shutdown.
+- [ ] Every MeterRegistry has an identified lifecycle owner.
+- [ ] Spring Boot-created registries are managed within the ApplicationContext.
+- [ ] Manually created registries are closed via bean lifecycle or try-with-resources.
+- [ ] Business components only use injected registries and do not close shared registries.
+- [ ] Application-created schedulers, executors, clients, and servers have explicit stop steps.
+- [ ] The application stops accepting new work and waits for in-flight work before closing the registry.
+- [ ] Any final flush requirement has been verified for the specific registry/backend.
+- [ ] Gauges retain observed objects throughout the measurement lifecycle.
+- [ ] Dynamic meters have removal rules to prevent unbounded growth.
+- [ ] Tests confirm background resources actually stop after shutdown.
 
-Quản lý vòng đời là một phần của instrumentation có chất lượng. Registry cần sống đủ lâu để ghi nhận hoạt động của ứng dụng, nhưng phải được đóng đúng lúc để giải phóng tài nguyên. Khi xác định rõ quyền sở hữu, gắn tài nguyên vào lifecycle của Spring hoặc phạm vi try-with-resources, và dừng worker trước registry, ứng dụng có thể kết thúc gọn gàng mà vẫn giữ được độ tin cậy của số liệu vận hành.
-
+Lifecycle management is part of quality instrumentation. A registry needs to stay alive long enough to record application activity, yet close at the right time to release resources. When ownership is clearly defined, resources are bound to Spring's lifecycle or try-with-resources scopes, and workers stop before the registry, the application can shut down cleanly while preserving the reliability of operational metrics.

@@ -1,160 +1,160 @@
-# Thay đổi metadata hoặc tag sau khi meter đã được đăng ký
+# Changing Metadata or Tags After a Meter Has Been Registered
 
-Trong Micrometer, một meter được đăng ký với một định danh và bộ cấu hình cụ thể. Sau khi registry đã tạo meter, không thể sửa trực tiếp tên, tag, description, base unit hoặc cấu hình phân phối của meter đó như sửa thuộc tính của một object thông thường.
+In Micrometer, a meter is registered with a specific identity and configuration set. Once the registry has created a meter, you cannot directly mutate that meter's name, tags, description, base unit, or distribution configuration as you would modify properties on an ordinary object.
 
-Điểm quan trọng nhất là tag tham gia vào định danh của meter. Đăng ký lại cùng tên nhưng đổi giá trị tag thường tạo ra một meter khác và một time series mới. Đăng ký lại cùng định danh nhưng đổi description không làm meter cũ tự cập nhật metadata. Vì vậy, cần thiết kế thay đổi theo vòng đời đăng ký và kế hoạch chuyển đổi dữ liệu.
+The most important point is that tags participate in a meter's identity. Re-registering with the same name while changing a tag value normally creates a different meter and a new time series. Re-registering with the same identity while changing the description does not automatically update the existing meter's metadata. Therefore, changes must be designed around the registration lifecycle and a data migration plan.
 
-## 1. Phân biệt định danh, metadata và giá trị đo
+## 1. Distinguishing Identity, Metadata, and Measured Values
 
-Một meter thường được mô tả bằng các thành phần sau:
+A meter is typically described by the following components:
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Example | Role |
 |---|---|---|
-| Tên | `orders.created` | Xác định đại lượng được đo |
-| Tag key/value | `channel=web` | Chia số liệu thành các chiều phân tích |
-| Loại meter | Counter, Gauge, Timer | Xác định cách ghi nhận và diễn giải |
-| Description | Số đơn hàng được tạo thành công | Giải thích ý nghĩa của meter |
-| Base unit | orders, seconds, bytes | Diễn tả đơn vị của giá trị |
-| Cấu hình phân phối | Histogram, percentile, expected range | Quy định cách meter ghi nhận phân phối |
+| Name | `orders.created` | Identifies the quantity being measured |
+| Tag key/value | `channel=web` | Slices measurements into analytical dimensions |
+| Meter type | Counter, Gauge, Timer | Defines how measurements are recorded and interpreted |
+| Description | Number of successfully created orders | Explains the meter's meaning |
+| Base unit | orders, seconds, bytes | Expresses the unit of the value |
+| Distribution config | Histogram, percentiles, expected range | Governs how the meter records distributions |
 
-Tên và tag là phần định danh quan trọng để registry phân biệt các meter. Hai meter có cùng tên nhưng khác tag value là hai meter riêng. Ví dụ:
+Name and tags form the identity used by the registry to distinguish meters. Two meters with the same name but different tag values are two separate meters. Example:
 
 - `orders.created{channel="web"}`
 - `orders.created{channel="mobile"}`
 
-Đây là hai chuỗi thời gian riêng, dù cùng đo số đơn hàng được tạo.
+These are two separate time series, even though both measure created order counts.
 
-Description và base unit là metadata mô tả meter. Chúng không phải tag dimension để lọc từng sự kiện. Cấu hình histogram hoặc percentile quyết định cách meter thu thập và xuất thống kê phân phối.
+Description and base unit are metadata describing the meter. They are not tag dimensions for filtering individual events. Histogram or percentile configurations determine how the meter collects and exports distribution statistics.
 
-Cần giữ đúng ngữ nghĩa của meter trong suốt vòng đời của nó. Nếu một metric từng biểu diễn số tiền theo VND rồi chuyển sang USD nhưng vẫn giữ cùng tên và định danh, dashboard có thể cộng hoặc so sánh hai đại lượng không cùng đơn vị.
+A meter's semantics must remain consistent throughout its lifecycle. If a metric once represented monetary amounts in VND and switches to USD while keeping the same name and identity, dashboards could sum or compare two quantities that do not share the same unit.
 
-## 2. Vì sao không thể sửa meter đã đăng ký?
+## 2. Why Cannot an Already Registered Meter Be Modified?
 
-### Meter.Id là định danh bất biến
+### Meter.Id Is an Immutable Identity
 
-Micrometer biểu diễn thông tin định danh và metadata của meter bằng `Meter.Id`. Đây là đối tượng bất biến. Các thao tác tạo ID mới, chẳng hạn thay tên hoặc thay tag, tạo ra một ID khác; chúng không thay đổi ID của meter đang nằm trong registry.
+Micrometer represents a meter's identity and metadata with `Meter.Id`. This is an immutable object. Operations that produce a new ID, such as changing the name or tags, create a different ID; they do not mutate the ID of a meter already inside the registry.
 
-Registry quản lý các meter đã đăng ký và tránh tạo nhiều meter trùng định danh. Khi đăng ký lại cùng tên và cùng tập tag, registry thường trả về meter đã tồn tại. Các giá trị description hoặc base unit mới truyền qua builder không có nghĩa là metadata của meter cũ được cập nhật.
+The registry manages registered meters and prevents duplicate meters with the same identity. When re-registering with the same name and the same tag set, the registry normally returns the existing meter. Passing new description or base unit values through the builder does not mean the old meter's metadata gets updated.
 
-Ví dụ:
+Example:
 
 ```java
 Counter original = Counter.builder("orders.created")
-    .description("Số đơn hàng được tạo thành công")
+    .description("Number of successfully created orders")
     .baseUnit("orders")
     .tag("channel", "web")
     .register(registry);
 
-// Cùng tên và cùng tag, nhưng description mới.
+// Same name and same tags, but a new description.
 Counter attemptedUpdate = Counter.builder("orders.created")
-    .description("Số đơn hàng đã được xác nhận")
+    .description("Number of confirmed orders")
     .baseUnit("orders")
     .tag("channel", "web")
     .register(registry);
 ```
 
-Lần đăng ký thứ hai không phải là thao tác cập nhật description cho meter đầu tiên. Registry đã có meter với định danh đó, vì vậy ứng dụng không nên dựa vào builder thứ hai để thay metadata của meter đang chạy.
+The second registration is not an operation that updates the description of the first meter. The registry already holds a meter with that identity, so the application should not rely on the second builder to change metadata of a running meter.
 
-Nếu cần đổi tag value, kết quả khác:
+If you need to change a tag value, the outcome differs:
 
 ```java
 Counter webCounter = Counter.builder("orders.created")
-    .description("Số đơn hàng được tạo thành công")
+    .description("Number of successfully created orders")
     .baseUnit("orders")
     .tag("channel", "web")
     .register(registry);
 
 Counter mobileCounter = Counter.builder("orders.created")
-    .description("Số đơn hàng được tạo thành công")
+    .description("Number of successfully created orders")
     .baseUnit("orders")
     .tag("channel", "mobile")
     .register(registry);
 ```
 
-Hai counter có tag khác nhau nên là hai meter riêng. Meter dành cho `channel=web` vẫn tồn tại; đăng ký meter dành cho `channel=mobile` không sửa hoặc thay thế meter cũ.
+Because the two counters have different tags, they are two separate meters. The meter for `channel=web` still exists; registering the meter for `channel=mobile` neither modifies nor replaces the old meter.
 
-### Thay đổi tag tạo ra time series mới
+### Changing Tags Creates New Time Series
 
-Backend metrics lưu số liệu theo tên metric và các chiều tag/label. Khi tag thay đổi, backend nhìn thấy một chuỗi thời gian khác. Ví dụ, trước đây ứng dụng chỉ có:
+Metrics backends store measurements by metric name and tag/label dimensions. When tags change, the backend sees a different time series. For example, previously the application only had:
 
 ```text
 orders.created{application="orders-service"}
 ```
 
-Sau khi thêm tag `region`, meter mới có thể xuất hiện như:
+After adding a `region` tag, the new meter can appear as:
 
 ```text
 orders.created{application="orders-service", region="ap-southeast-1"}
 ```
 
-Chuỗi cũ và chuỗi mới có thể cùng xuất hiện trong giai đoạn chuyển tiếp. Dữ liệu lịch sử của chuỗi cũ vẫn có thể còn trong backend theo chính sách retention, ngay cả khi ứng dụng đã ngừng xuất nó.
+Both the old and new series may appear together during a transition period. Historical data for the old series can remain in the backend according to retention policies, even after the application stops emitting it.
 
-Vì vậy, thay đổi tag là thay đổi schema dữ liệu metrics. Dashboard, truy vấn, cảnh báo và quy trình phân tích phụ thuộc vào schema đó đều cần được xem xét.
+Therefore, changing tags is a metrics data schema change. Dashboards, queries, alerts, and analytical workflows that depend on that schema must all be reviewed.
 
-## 3. Metadata nào có thể thay đổi và thay đổi bằng cách nào?
+## 3. Which Metadata Can Change and How?
 
 ### Description
 
-Description giải thích ý nghĩa của meter. Nên đặt description ngay khi tạo meter:
+Description explains the meaning of a meter. Set the description right when creating the meter:
 
 ```java
 Counter.builder("orders.created")
-    .description("Số đơn hàng được tạo thành công")
+    .description("Number of successfully created orders")
     .register(registry);
 ```
 
-Nếu chỉ cần sửa câu mô tả trong mã nguồn, hãy cập nhật builder và triển khai một registry mới qua vòng đời khởi động ứng dụng. Không giả định rằng gọi lại builder trên một registry đang chạy sẽ cập nhật description của meter đã tồn tại.
+If you only need to revise the wording in source code, update the builder and roll out a new registry through the application startup lifecycle. Do not assume that calling the builder again on a running registry will update the description of an existing meter.
 
-Description nên mô tả chính xác sự kiện hoặc đại lượng, tránh ghi nội dung thay đổi theo request, thời gian hoặc người dùng.
+The description should accurately describe the event or quantity and avoid per-request, time-varying, or per-user text.
 
-### Base unit
+### Base Unit
 
-Base unit giúp người đọc và backend hiểu đơn vị của số đo. Hãy dùng một đơn vị nhất quán trong toàn bộ vòng đời metric.
+Base unit helps readers and backends understand the unit of the measurement. Use one consistent unit across the entire metric lifecycle.
 
 ```java
 DistributionSummary.builder("orders.payload.size")
-    .description("Kích thước payload của đơn hàng")
+    .description("Order payload size")
     .baseUnit("bytes")
     .register(registry);
 ```
 
-Nếu chỉ sửa cách diễn đạt description, có thể cập nhật ở lần khởi tạo registry tiếp theo. Nếu thay đổi đơn vị hoặc ý nghĩa vật lý của giá trị, hãy xem đó là thay đổi hợp đồng metric. Tạo metric name mới hoặc phiên bản mới để dữ liệu cũ và mới không bị diễn giải lẫn nhau.
+If you are only refining description wording, you can update it on the next registry initialization. If you are changing the unit or physical meaning of the value, treat it as a metric contract change. Create a new metric name or a new version so old and new data are not misinterpreted together.
 
-Ví dụ, nếu `orders.value` trước đây ghi VND nhưng phiên bản mới ghi USD, không tiếp tục xuất giá trị USD dưới cùng một metric identity như thể nó vẫn là VND. Có thể chuyển sang tên rõ nghĩa như `orders.value.usd`, hoặc chuẩn hóa toàn bộ dữ liệu về một đơn vị thống nhất trước khi ghi nhận.
+For example, if `orders.value` previously recorded VND and a new version records USD, do not continue emitting USD values under the same metric identity as if they were still VND. You can move to a clear name such as `orders.value.usd`, or normalize all data into one unified currency before recording.
 
-### Loại meter
+### Meter Type
 
-Loại meter quyết định cách diễn giải dữ liệu. Counter, gauge, timer và distribution summary không thể hoán đổi chỉ bằng cách thay metadata. Nếu cùng tên và tag nhưng thay đổi ngữ nghĩa từ số sự kiện sang trạng thái hiện tại, hãy chọn một tên metric mới phù hợp với ý nghĩa mới.
+Meter type determines how data is interpreted. Counter, gauge, timer, and distribution summary cannot be swapped merely by changing metadata. If the same name and tags change semantics from event count to current state, choose a new metric name that fits the new meaning.
 
-Ví dụ:
+Example:
 
-- `orders.created`: số sự kiện đơn hàng được tạo, dùng counter.
-- `orders.pending`: số đơn hàng đang chờ tại thời điểm quan sát, dùng gauge.
+- `orders.created`: count of order creation events, using a counter.
+- `orders.pending`: number of orders currently pending at observation time, using a gauge.
 
-Đặt tên riêng giúp dashboard và người vận hành không nhầm số tích lũy với trạng thái hiện tại.
+Using separate names prevents dashboards and operators from confusing cumulative counts with current state.
 
-### Cấu hình histogram và percentile
+### Histogram and Percentile Configuration
 
-Cấu hình histogram, percentile, minimum/maximum expected value và các thuộc tính phân phối cần được thiết lập khi meter được tạo hoặc qua filter áp dụng trong quá trình đăng ký.
+Histogram settings, percentiles, minimum/maximum expected values, and distribution properties must be configured when the meter is created or via filters applied during registration.
 
 ```java
 import java.time.Duration;
 
 Timer.builder("orders.payment.duration")
-    .description("Thời gian xử lý thanh toán")
+    .description("Payment processing time")
     .publishPercentileHistogram()
     .minimumExpectedValue(Duration.ofMillis(1))
     .maximumExpectedValue(Duration.ofSeconds(10))
     .register(registry);
 ```
 
-Khi timer đã được đăng ký, không nên kỳ vọng thay đổi builder sẽ cấu hình lại histogram của timer hiện tại. Nếu cần thay đổi cách thu thập phân phối, hãy lập kế hoạch tạo registry mới hoặc chuyển đổi sang metric mới tùy mức độ ảnh hưởng và yêu cầu tương thích của backend.
+Once a timer has been registered, do not expect changing a builder call to reconfigure the histogram of the existing timer. If you need to change how distributions are collected, plan to create a new registry or migrate to a new metric depending on impact and backend compatibility requirements.
 
-## 4. Thay đổi tag: tạo meter mới thay vì sửa meter cũ
+## 4. Changing Tags: Creating a New Meter Instead of Mutating the Old One
 
-Tag biểu diễn một chiều phân tích có tập giá trị dự kiến hữu hạn. Khi giá trị tag thay đổi, registry tạo hoặc tìm meter tương ứng với tổ hợp tên và tag mới.
+Tags represent an analytical dimension with an expected finite value set. When a tag value changes, the registry creates or retrieves the meter matching the new name-and-tag combination.
 
-Ví dụ đếm đơn hàng theo kênh:
+Example counting orders by channel:
 
 ```java
 private String normalizeChannel(String channel) {
@@ -173,20 +173,20 @@ public void recordOrderCreated(String channel) {
 }
 ```
 
-Mỗi giá trị hợp lệ tạo một meter riêng:
+Each valid value creates a separate meter:
 
 - `orders.created{channel="web"}`
 - `orders.created{channel="mobile"}`
 - `orders.created{channel="partner"}`
 - `orders.created{channel="other"}`
 
-Đây là cách đúng khi muốn phân tích số sự kiện theo một chiều có cardinality thấp và ổn định.
+This is the right pattern when you want to analyze event counts along a low-cardinality, stable dimension.
 
-Không nên dùng tag để mô tả trạng thái thay đổi liên tục của cùng một đối tượng. Ví dụ, nếu muốn biết số công việc hiện đang ở trạng thái pending, hãy đo số lượng bằng gauge. Nếu muốn đếm số lần công việc chuyển sang trạng thái success hoặc failed, có thể dùng counter với tag `outcome` thuộc tập giá trị cố định.
+Do not use tags to describe the continuously changing state of the same object. For example, if you want to know how many jobs are currently in the pending state, measure the count with a gauge. If you want to count how many times jobs transitioned to success or failed, use a counter with an `outcome` tag from a fixed value set.
 
-### Chuẩn hóa giá trị tag
+### Normalizing Tag Values
 
-Dữ liệu đầu vào không nên được dùng trực tiếp làm tag nếu nó có thể chứa vô hạn giá trị. Hãy ánh xạ về một tập giá trị hữu hạn:
+Raw input data should not be used directly as a tag if it can contain unbounded values. Map it to a finite set of values:
 
 ```java
 private String normalizeOutcome(String rawOutcome) {
@@ -197,22 +197,22 @@ private String normalizeOutcome(String rawOutcome) {
 }
 ```
 
-Không gắn các giá trị sau vào tag:
+Do not attach the following values to tags:
 
-- ID người dùng, ID đơn hàng hoặc request ID.
-- Email, số điện thoại, access token.
-- URL đầy đủ hoặc query string.
-- Nội dung exception hoặc thông báo lỗi tự do.
-- Timestamp hoặc giá trị ngẫu nhiên.
-- Tên tenant tùy ý nếu số tenant có thể tăng không giới hạn.
+- User IDs, order IDs, or request IDs.
+- Emails, phone numbers, access tokens.
+- Full URLs or query strings.
+- Exception details or free-form error messages.
+- Timestamps or random values.
+- Arbitrary tenant names if the number of tenants can grow without bound.
 
-Mỗi tổ hợp tag có thể tạo một time series. Nếu một tag có hàng triệu giá trị, số meter và chi phí lưu trữ có thể tăng rất nhanh.
+Each tag combination can create a time series. If a tag has millions of values, the number of meters and storage costs can grow very quickly.
 
-## 5. Common tags và MeterFilter phải được cấu hình đúng thời điểm
+## 5. Common Tags and MeterFilters Must Be Configured at the Right Time
 
-### Common tags
+### Common Tags
 
-Common tags là các tag được thêm vào nhiều meter trong registry. Chúng hữu ích để gắn thông tin ổn định như tên ứng dụng, môi trường hoặc khu vực triển khai.
+Common tags are tags added to many meters in a registry. They are useful for attaching stable information such as application name, environment, or deployment region.
 
 ```java
 registry.config().commonTags(
@@ -221,16 +221,16 @@ registry.config().commonTags(
 );
 ```
 
-Hãy cấu hình common tags trước khi các meter được đăng ký. Nếu thêm common tags sau khi một số meter đã tồn tại, các meter cũ vẫn giữ định danh cũ trong khi meter đăng ký sau có thể nhận thêm tag mới. Kết quả là cùng một metric name có thể xuất hiện với schema tag không đồng nhất.
+Configure common tags before meters are registered. If you add common tags after some meters already exist, older meters keep their old identities while meters registered later may receive the new tags. As a result, the same metric name can appear with inconsistent tag schemas.
 
-Trong Spring Boot, có thể cấu hình qua thuộc tính:
+In Spring Boot, you can configure them via properties:
 
 ```properties
 management.metrics.tags.application=orders-service
 management.metrics.tags.environment=production
 ```
 
-Hoặc dùng `MeterRegistryCustomizer` để cấu hình registry khi khởi tạo:
+Or use a `MeterRegistryCustomizer` to configure the registry at initialization:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -251,11 +251,11 @@ class MetricsConfiguration {
 }
 ```
 
-Đặt common tags tại một nơi cấu hình trung tâm giúp mọi binder và meter nghiệp vụ nhận cùng quy ước, miễn là chúng được đăng ký sau khi customizer đã cấu hình registry.
+Placing common tags in one central configuration ensures all binders and business meters follow the same convention, provided they are registered after the customizer configures the registry.
 
 ### MeterFilter
 
-`MeterFilter` có thể biến đổi, từ chối hoặc cấu hình meter trong quá trình đăng ký. Ví dụ, thêm tag chung, đổi tên meter, giới hạn tag values hoặc áp dụng cấu hình phân phối.
+`MeterFilter` can transform, deny, or configure meters during registration. For example, adding common tags, renaming meters, bounding tag values, or applying distribution settings.
 
 ```java
 registry.config().meterFilter(
@@ -268,94 +268,94 @@ registry.config().meterFilter(
 );
 ```
 
-Filter này giới hạn số giá trị khác nhau của tag `channel` cho meter `orders.created`. Khi giới hạn bị vượt, meter mới có thể bị từ chối theo filter đã chọn.
+This filter limits the number of distinct values for the `channel` tag on the `orders.created` meter. When the limit is exceeded, new meters can be denied according to the chosen filter.
 
-Filter được áp dụng trong quá trình đăng ký meter. Cài filter sau khi một meter đã tồn tại không tự động sửa ID, tag hoặc cấu hình của meter đó. Vì vậy:
+Filters are applied during meter registration. Installing a filter after a meter already exists does not retroactively alter that meter's ID, tags, or configuration. Therefore:
 
-1. Cấu hình filter trước khi binder và mã nghiệp vụ đăng ký meter.
-2. Đảm bảo các filter không mâu thuẫn về tên hoặc tag.
-3. Kiểm tra thứ tự filter khi có nhiều filter cùng biến đổi một meter.
-4. Kiểm tra số meter thực tế sau khi ứng dụng khởi động.
+1. Configure filters before binders and business code register meters.
+2. Ensure filters do not conflict over names or tags.
+3. Check filter ordering when multiple filters transform the same meter.
+4. Inspect the actual meter count after application startup.
 
-Không dùng filter như một cách thay đổi tùy ý schema của các meter đang chạy. Khi schema đã tồn tại, hãy xử lý bằng kế hoạch chuyển đổi rõ ràng.
+Do not use filters as an ad-hoc way to mutate the schema of running meters. When a schema already exists, handle changes with a clear migration plan.
 
-## 6. Thêm, đổi tên hoặc bỏ tag trong hệ thống đang chạy
+## 6. Adding, Renaming, or Removing Tags in a Running System
 
-Các thay đổi schema thường gặp có cách xử lý khác nhau.
+Common schema changes require different handling:
 
-| Thay đổi | Hành vi trong registry | Việc cần làm |
+| Change | Behavior in Registry | Action Needed |
 |---|---|---|
-| Đổi tag value | Tạo meter có định danh khác | Chọn tập giá trị mới và cập nhật truy vấn |
-| Thêm tag | Tạo tổ hợp định danh mới | Chuẩn bị dashboard và alert hiểu tag mới |
-| Bỏ tag | Tạo định danh mới với ít chiều hơn | Kiểm tra nguy cơ gộp nhiều nhóm dữ liệu |
-| Đổi tên metric | Tạo meter khác | Cập nhật truy vấn và kế hoạch chuyển tiếp |
-| Đổi description | Không cập nhật meter đã đăng ký | Cập nhật ở lần khởi tạo registry mới |
-| Đổi base unit | Không thay đổi metadata của meter đang tồn tại | Giữ đơn vị cũ hoặc tạo metric mới nếu ngữ nghĩa thay đổi |
-| Đổi loại meter | Thay đổi ngữ nghĩa của số đo | Dùng tên metric mới |
-| Đổi histogram/percentile | Không cấu hình lại meter đã đăng ký | Cấu hình trước đăng ký hoặc chuyển đổi có kiểm soát |
+| Change tag value | Creates a meter with a different identity | Pick the new value set and update queries |
+| Add tag | Creates a new identity combination | Prepare dashboards and alerts to recognize the new tag |
+| Remove tag | Creates a new identity with fewer dimensions | Check the risk of merging multiple data groups |
+| Rename metric | Creates a different meter | Update queries and transition plan |
+| Change description | Does not update already registered meter | Update on the next registry initialization |
+| Change base unit | Does not modify metadata of existing meter | Keep old unit or create a new metric if semantics changed |
+| Change meter type | Changes measurement semantics | Use a new metric name |
+| Change histogram/percentile | Does not reconfigure already registered meter | Configure before registration or migrate in a controlled manner |
 
-### Quy trình chuyển đổi tag
+### Tag Migration Process
 
-Giả sử hệ thống đang xuất:
+Suppose the system currently exports:
 
 ```text
 orders.created{application="orders-service"}
 ```
 
-Đội vận hành muốn phân tích thêm theo `channel`.
+The operations team wants to break it down further by `channel`.
 
-**Bước 1: Chốt schema mới**
+**Step 1: Finalize the new schema**
 
-Xác định tên tag, tập giá trị, cách chuẩn hóa và số series dự kiến. Không đưa ID hoặc giá trị không giới hạn vào tag.
+Define the tag name, value set, normalization rules, and expected series count. Do not put IDs or unbounded values into tags.
 
-**Bước 2: Cập nhật instrumentation**
+**Step 2: Update instrumentation**
 
-Đăng ký meter với tag mới tại điểm ghi nhận. Xác nhận các giá trị tag được chuẩn hóa.
+Register the meter with the new tag at the recording site. Verify that tag values are normalized.
 
-**Bước 3: Kiểm tra đầu ra**
+**Step 3: Inspect the output**
 
-Đọc endpoint metrics hoặc registry để xác nhận meter mới có tag đúng, không có tag rỗng bất ngờ và không phát sinh cardinality ngoài dự kiến.
+Read the metrics endpoint or registry to confirm the new meter has the right tags, no unexpected empty tags, and no unanticipated cardinality growth.
 
-**Bước 4: Cập nhật dashboard và cảnh báo**
+**Step 4: Update dashboards and alerts**
 
-Các truy vấn đang giả định schema cũ cần được rà soát. Nếu truy vấn mới nhóm theo `channel`, hãy bảo đảm dữ liệu lịch sử không có chiều này được xử lý phù hợp.
+Queries that assume the old schema must be reviewed. If new queries group by `channel`, ensure historical data lacking this dimension is handled appropriately.
 
-**Bước 5: Chọn thời điểm ngừng schema cũ**
+**Step 5: Choose when to retire the old schema**
 
-Sau khi dashboard và cảnh báo đã dùng schema mới, ngừng ghi meter cũ. Dữ liệu lịch sử cũ có thể tiếp tục tồn tại trong backend cho đến khi hết retention.
+Once dashboards and alerts use the new schema, stop recording the old meter. Historical old data can remain in the backend until retention expires.
 
-### Có nên ghi đồng thời meter cũ và mới?
+### Should You Dual-Write Old and New Meters?
 
-Dual-write có thể hữu ích trong giai đoạn chuyển tiếp khi cần so sánh số liệu hoặc nâng cấp dashboard theo từng đợt. Tuy nhiên, nếu cả hai meter cùng đại diện một sự kiện và truy vấn tổng hợp cả hai, kết quả có thể bị đếm hai lần.
+Dual-writing can be helpful during a transition period when you need to compare numbers or upgrade dashboards in phases. However, if both meters represent the same event and a query aggregates both, results can be double-counted.
 
-Nếu cần dual-write:
+If dual-writing is necessary:
 
-- Tách tên metric hoặc phiên bản schema đủ rõ để truy vấn có thể chọn chính xác.
-- Xác định dashboard nào đọc metric cũ và dashboard nào đọc metric mới.
-- Không cộng hai luồng cùng sự kiện trong cùng một biểu đồ tổng.
-- Đặt thời hạn kết thúc dual-write và tiêu chí ngừng metric cũ.
+- Separate metric names or schema versions clearly enough that queries can select accurately.
+- Specify which dashboards read the old metric and which read the new metric.
+- Do not sum two streams of the same event in a single total chart.
+- Set a deadline for ending dual-write and criteria for retiring the old metric.
 
-Không dual-write chỉ để giữ cảm giác an toàn. Chỉ dùng khi có yêu cầu tương thích hoặc xác minh chuyển đổi cụ thể.
+Do not dual-write merely out of caution. Only use it when there is a specific compatibility or migration verification requirement.
 
-## 7. Gỡ meter cũ khỏi registry
+## 7. Removing Old Meters from the Registry
 
-Micrometer cung cấp thao tác loại bỏ meter khỏi registry. Khi cần ngừng xuất một meter cụ thể, có thể giữ lại tham chiếu tới meter đã đăng ký và gọi:
+Micrometer provides an operation to remove a meter from a registry. When you need to stop exporting a specific meter, you can retain a reference to the registered meter and call:
 
 ```java
 registry.remove(oldMeter);
 ```
 
-Thao tác này loại meter khỏi registry hiện tại. Nó không xóa dữ liệu lịch sử đã được backend lưu trữ. Những nơi còn giữ tham chiếu tới object meter cũ cũng cần được kiểm tra để tránh tiếp tục ghi vào meter không còn được registry quản lý.
+This removes the meter from the current registry. It does not delete historical data already stored by the backend. Places still holding references to the old meter object must also be checked so they do not keep recording into a meter no longer managed by the registry.
 
-Chỉ gỡ meter cụ thể khi đã biết rõ tác động. Tránh gọi `registry.clear()` để xử lý một thay đổi nhỏ vì thao tác đó loại bỏ toàn bộ meter trong registry, bao gồm cả meter do framework và binder đăng ký.
+Only remove specific meters once the impact is well understood. Avoid calling `registry.clear()` to handle a small change, because that removes every meter in the registry, including those registered by frameworks and binders.
 
-Trong nhiều ứng dụng, cách đơn giản nhất để loại bỏ meter cũ là triển khai phiên bản mới và để registry mới được tạo trong quá trình khởi động. Với registry sống lâu hoặc hệ thống plugin, cần quản lý rõ vòng đời của meter và tham chiếu đang giữ.
+In many applications, the simplest way to remove old meters is to deploy a new version and let a fresh registry be created during startup. With long-lived registries or plugin systems, explicitly manage meter lifecycles and held references.
 
-## 8. Kiểm thử thay đổi metadata và tag
+## 8. Testing Metadata and Tag Changes
 
-Kiểm thử với `SimpleMeterRegistry` giúp xác minh registry tạo đúng meter cho từng tổ hợp tag và giữ metadata được thiết lập ở lần đăng ký đầu tiên.
+Testing with `SimpleMeterRegistry` helps verify that the registry creates the right meter for each tag combination and retains the metadata set on the first registration.
 
-Ví dụ kiểm tra hai giá trị tag tạo hai meter riêng:
+Example verifying that two tag values create two separate meters:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -371,12 +371,12 @@ class MeterIdentityTest {
         SimpleMeterRegistry registry = new SimpleMeterRegistry();
 
         Counter web = Counter.builder("orders.created")
-            .description("Số đơn hàng được tạo")
+            .description("Number of created orders")
             .tag("channel", "web")
             .register(registry);
 
         Counter mobile = Counter.builder("orders.created")
-            .description("Số đơn hàng được tạo")
+            .description("Number of created orders")
             .tag("channel", "mobile")
             .register(registry);
 
@@ -402,7 +402,7 @@ class MeterIdentityTest {
 }
 ```
 
-Có thể kiểm tra metadata được thiết lập trên meter đầu tiên:
+You can also verify that metadata stays as set on the first meter:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -418,59 +418,58 @@ void reRegisteringSameIdentityDoesNotUpdateExistingDescription() {
     SimpleMeterRegistry registry = new SimpleMeterRegistry();
 
     Counter original = Counter.builder("orders.created")
-        .description("Mô tả ban đầu")
+        .description("Initial description")
         .tag("channel", "web")
         .register(registry);
 
     Counter secondRegistration = Counter.builder("orders.created")
-        .description("Mô tả mới")
+        .description("New description")
         .tag("channel", "web")
         .register(registry);
 
-    assertEquals("Mô tả ban đầu", original.getId().getDescription());
+    assertEquals("Initial description", original.getId().getDescription());
     assertEquals(
-        "Mô tả ban đầu",
+        "Initial description",
         secondRegistration.getId().getDescription()
     );
 }
 }
 ```
 
-Ngoài unit test, nên có integration test xác minh:
+In addition to unit tests, write integration tests verifying:
 
-- Common tags được gắn vào các meter khi registry khởi tạo.
-- Binder được đăng ký sau cấu hình registry và nhận đúng filter.
-- Meter bị filter từ chối không xuất hiện trong endpoint.
-- Tag mới xuất hiện đúng trong Prometheus scrape output.
-- Dashboard và alert dùng đúng schema mới.
-- Không có metric cũ và mới cùng bị cộng gây double-count.
+- Common tags are attached to meters when the registry initializes.
+- Binders are registered after registry configuration and receive the right filters.
+- Meters denied by filters do not appear on the endpoint.
+- New tags appear properly in Prometheus scrape output.
+- Dashboards and alerts use the new schema.
+- Old and new metrics are not summed together causing double-counting.
 
-Kiểm thử nên dùng đúng phiên bản Micrometer và registry mà ứng dụng triển khai. Một số chi tiết định dạng tên, metadata hoặc histogram phụ thuộc backend và phiên bản.
+Tests should use the exact Micrometer and registry versions deployed by the application. Some formatting details for names, metadata, or histograms depend on the backend and version.
 
-## 9. Các lỗi thường gặp khi thay đổi meter
+## 9. Common Mistakes When Changing Meters
 
-- **Gọi lại builder để sửa description:** builder tạo yêu cầu đăng ký; nó không phải API cập nhật meter đã tồn tại.
-- **Thêm common tags sau khi meter đã được tạo:** các meter cũ có thể thiếu tag mới, tạo schema không đồng nhất.
-- **Thêm filter quá muộn:** filter không tự chạy lại trên các meter đã đăng ký.
-- **Đổi tag value theo từng request:** tạo thêm time series liên tục và làm cardinality tăng.
-- **Dùng cùng metric name cho hai đơn vị khác nhau:** khiến truy vấn tổng hợp dữ liệu không cùng ngữ nghĩa.
-- **Đổi loại meter nhưng giữ tên và tag:** làm hợp đồng metric không rõ ràng và có thể gây xung đột đăng ký.
-- **Gỡ toàn bộ registry để sửa một meter:** làm mất các meter khác do ứng dụng, framework và binder đăng ký.
-- **Dual-write mà không cập nhật truy vấn:** có thể khiến số liệu bị cộng hai lần.
-- **Cho rằng xóa meter sẽ xóa lịch sử backend:** registry và backend là hai vòng đời dữ liệu khác nhau.
+- **Calling a builder again to edit a description:** builders issue a registration request; they are not APIs for updating an existing meter.
+- **Adding common tags after meters have been created:** older meters may lack the new tags, producing an inconsistent schema.
+- **Adding filters too late:** filters do not retroactively re-run on already registered meters.
+- **Changing tag values per request:** continuously creates new time series and drives up cardinality.
+- **Using the same metric name for two different units:** causes queries to aggregate semantically incompatible data.
+- **Changing meter type while keeping name and tags:** blurs the metric contract and can trigger registration conflicts.
+- **Clearing the entire registry to fix one meter:** wipes out other meters registered by the application, framework, and binders.
+- **Dual-writing without updating queries:** can cause measurements to be counted twice.
+- **Assuming removing a meter deletes backend history:** the registry and backend have separate data lifecycles.
 
-## 10. Checklist trước khi triển khai thay đổi
+## 10. Pre-Deployment Change Checklist
 
-- [ ] Đã xác định thay đổi thuộc tag, description, base unit, loại meter hay cấu hình phân phối.
-- [ ] Đã xác nhận meter hiện tại và schema tag đang được backend nhận.
-- [ ] Tag mới có tập giá trị hữu hạn và không chứa dữ liệu định danh.
-- [ ] Đơn vị và ngữ nghĩa số đo nhất quán giữa các phiên bản.
-- [ ] Common tags và MeterFilter được cấu hình trước khi meter đăng ký.
-- [ ] Dashboard, truy vấn và cảnh báo đã được rà soát.
-- [ ] Có kế hoạch xử lý dữ liệu lịch sử và thời gian chuyển tiếp.
-- [ ] Dual-write có tiêu chí kết thúc và tránh double-count.
-- [ ] Unit test và integration test xác minh meter mới.
-- [ ] Meter cũ chỉ bị gỡ khi đã đánh giá tác động và vòng đời tham chiếu.
+- [ ] Identified whether the change affects tags, description, base unit, meter type, or distribution configuration.
+- [ ] Verified the current meter and tag schema received by the backend.
+- [ ] Confirmed new tags have finite value sets and contain no identifying data.
+- [ ] Confirmed units and measurement semantics remain consistent across versions.
+- [ ] Configured common tags and MeterFilter rules before meters are registered.
+- [ ] Reviewed dashboards, queries, and alerts.
+- [ ] Planned handling of historical data and the transition window.
+- [ ] Established end criteria for dual-write and prevented double-counting.
+- [ ] Added unit tests and integration tests verifying the new meter.
+- [ ] Removed old meters only after assessing impact and reference lifecycles.
 
-Khi meter đã được đăng ký, hãy xem định danh và metadata của nó như một hợp đồng với hệ thống giám sát. Muốn thay đổi hợp đồng đó, cần tạo meter theo schema mới, kiểm tra đường xuất dữ liệu và chuyển các truy vấn phụ thuộc sang schema mới theo một kế hoạch có kiểm soát.
-
+Once a meter is registered, treat its identity and metadata as a contract with the monitoring system. To change that contract, create meters under the new schema, verify the export path, and migrate dependent queries to the new schema under a controlled plan.

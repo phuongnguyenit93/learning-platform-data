@@ -1,131 +1,131 @@
-# Browser tests cho hành trình người dùng
+# Browser tests for user journeys
 
-Trang chủ trả HTTP 200 chưa chứng minh người dùng có thể đăng nhập, thêm sản phẩm vào giỏ hoặc hoàn tất checkout. JavaScript có thể lỗi sau khi trang tải, nút bị che ở màn hình nhỏ, hoặc API trả thành công nhưng UI không chuyển sang trạng thái xác nhận.
+A homepage returning HTTP 200 does not prove users can log in, add an item to their cart, or complete checkout. JavaScript can error after page load, buttons can be obscured on small screens, or an API can return success while the UI never transitions to a confirmation state.
 
-Browser test trong Datadog Synthetic Monitoring mô phỏng một hành trình trên trình duyệt và kiểm tra các điều kiện đã định nghĩa. Khi chạy định kỳ từ những vị trí đã chọn, nó tạo một phép đo chủ động cho luồng quan trọng, ngay cả khi chưa có người dùng thật đi qua luồng đó. [Browser Testing](https://docs.datadoghq.com/synthetics/browser_tests/).
+A Browser test in Datadog Synthetic Monitoring simulates a journey in a browser and checks defined conditions. When run periodically from selected locations, it provides an active measurement for critical flows even when no real users are currently traversing them. [Browser Testing](https://docs.datadoghq.com/synthetics/browser_tests/).
 
-Bài này xây dựng một hành trình checkout trong sandbox, từ thiết kế trạng thái đến ghi bước, assertion, điều kiện cảnh báo và điều tra kết quả. Mục tiêu là biết hành trình nào hỏng, hỏng ở đâu và cần nối thêm bằng chứng nào để vận hành ứng dụng.
+This lesson builds a sandbox checkout journey, from designing states to recording steps, assertions, alerting conditions, and investigating results. The goal is to know which journey broke, where it broke, and what additional evidence is needed to operate the application.
 
-## 1. Chọn đúng câu hỏi cho browser test
+## 1. Choose the right question for a browser test
 
-Một browser test nên trả lời một câu hỏi đủ cụ thể, chẳng hạn:
+A browser test should answer a sufficiently specific question, such as:
 
-> Với tài khoản thử nghiệm hợp lệ, từ vị trí và cấu hình trình duyệt đã chọn, có thể đưa sản phẩm lab vào giỏ và nhận xác nhận checkout sandbox không?
+> With a valid test account, from the selected location and browser configuration, can a lab product be added to the cart and receive a sandbox checkout confirmation?
 
-Đây là một mẫu kiểm tra có điều kiện. Nó không chứng minh tất cả tài khoản, thiết bị, dữ liệu hay vùng mạng đều hoạt động tốt.
+This is a conditional check. It does not prove all accounts, devices, data sets, or network regions work properly.
 
-| Công cụ/tín hiệu | Câu hỏi phù hợp |
+| Tool / signal | Appropriate question |
 |---|---|
-| API test | Endpoint có trả status, nội dung và thời gian phù hợp không? |
-| Multistep API test | Chuỗi giao dịch ở lớp API có đi qua được các bước không? |
-| Browser test | UI và các phụ thuộc có cùng tạo được kết quả người dùng mong đợi không? |
-| RUM | Những người dùng thật đang trải nghiệm gì trên các thiết bị và hành trình thực tế? |
-| APM, logs, metrics | Những thành phần bên trong liên quan đến thất bại hoặc độ trễ ra sao? |
+| API test | Does the endpoint return the right status, content, and timing? |
+| Multistep API test | Does the transaction chain at the API layer pass its steps? |
+| Browser test | Do the UI and its dependencies together produce the expected user outcome? |
+| RUM | What are real users experiencing on actual devices and journeys? |
+| APM, logs, metrics | How are internal components behaving around failures or latency? |
 
-Datadog cung cấp các loại Synthetic test khác nhau cho API, browser và ứng dụng mobile. Browser test có kích thước màn hình nhỏ vẫn là kiểm tra web trong trình duyệt; không tự trở thành kiểm thử binary Android/iOS native. [Synthetic test types](https://docs.datadoghq.com/getting_started/synthetics/).
+Datadog provides different Synthetic test types for APIs, browsers, and mobile apps. A browser test with a small viewport is still a web check inside a browser; it does not turn into native Android/iOS binary testing. [Synthetic test types](https://docs.datadoghq.com/getting_started/synthetics/).
 
-Browser test cũng không phải load test. Một hành trình chạy định kỳ giúp phát hiện hỏng chức năng hoặc thay đổi hiệu năng trong điều kiện của nó; kiểm tra năng lực chịu tải cần kế hoạch và công cụ riêng.
+A browser test is also not a load test. A periodically running journey helps detect functional breakage or performance shifts under its own conditions; load capacity testing requires separate planning and tools.
 
-## 2. Viết contract của hành trình trước khi ghi thao tác
+## 2. Write the journey contract before recording actions
 
-Một contract nhỏ giúp tránh tạo bản ghi dài nhưng không biết điều kiện thành công là gì.
+A short contract helps prevent creating a long recording without knowing what success looks like.
 
 ```text
-Tên hành trình: Checkout sandbox cho sản phẩm lab
-Môi trường: staging/lab
-Điểm bắt đầu: URL đăng nhập của ứng dụng lab
-Identity: tài khoản tổng hợp, quyền mua thử trong sandbox
-Dữ liệu: sản phẩm cố định SYNTHETIC-DEMO, tồn kho lab có kiểm soát
-Đường đi: login → catalog → details → cart → checkout sandbox
-Thành công: có xác nhận mới của lần chạy, đúng sản phẩm và trạng thái
-Side effects: chỉ dữ liệu sandbox, không thanh toán/giao hàng thật
-Dọn dẹp: bỏ giỏ/đơn thử theo contract của hệ thống lab
-Owner: nhóm chịu trách nhiệm luồng checkout
+Journey name: Sandbox checkout for lab product
+Environment: staging/lab
+Starting point: Login URL of the lab application
+Identity: Synthetic account with sandbox test-purchase permissions
+Data: Fixed product SYNTHETIC-DEMO, controlled lab inventory
+Path: login → catalog → details → cart → sandbox checkout
+Success: New confirmation from this run, right product and state
+Side effects: Sandbox data only, no real payment/shipping
+Cleanup: Clear test cart/order per lab system contract
+Owner: Team responsible for the checkout flow
 ```
 
-Các tên sản phẩm, URL và thuộc tính ở đây là quy ước cho ứng dụng thực hành, không phải trường mặc định Datadog tạo sẵn. Dùng domain lab của bạn; không ghi một giao dịch thật để thử xem recorder có hoạt động không.
+Product names, URLs, and attributes here are conventions for the practice app, not default fields auto-created by Datadog. Use your own lab domain; do not record a real transaction just to see if the recorder works.
 
-### Biến hành trình thành các trạng thái có thể kiểm tra
+### Turn the journey into verifiable states
 
 ```mermaid
 flowchart LR
-    A[Trang đăng nhập] -->|Gửi credentials lab| B[Catalog của tài khoản lab]
-    B -->|Chọn sản phẩm demo| C[Trang details đúng sản phẩm]
-    C -->|Thêm vào giỏ| D[Giỏ có đúng item và số lượng]
-    D -->|Checkout sandbox| E[Xác nhận mới và trạng thái hợp lệ]
-    E --> F[Dọn dữ liệu thử]
+    A[Login page] -->|Submit lab credentials| B[Lab account catalog]
+    B -->|Select demo product| C[Details page for exact product]
+    C -->|Add to cart| D[Cart with exact item and quantity]
+    D -->|Sandbox checkout| E[New confirmation and valid state]
+    E --> F[Clean up test data]
 ```
 
-Mỗi mũi tên là một thao tác; mỗi nút cần có bằng chứng trạng thái. Click được nút chỉ chứng minh trình duyệt tương tác được với một phần tử. Điều kiện sau click mới chứng minh ứng dụng đã thực hiện bước nghiệp vụ mong muốn.
+Each arrow is an action; each node needs state evidence. Being able to click a button only proves the browser could interact with an element. Post-click conditions prove the application executed the intended business step.
 
-Một assertion chỉ tìm chữ “Success” ở bất kỳ đâu có thể vô tình khớp thông báo cũ hoặc một thành phần không liên quan. Tốt hơn là kiểm tra vùng xác nhận đúng, mã sản phẩm và trạng thái gắn với lần chạy nếu app cung cấp chúng.
+An assertion merely searching for the word "Success" anywhere on the page might accidentally match an old notice or unrelated element. It is better to check the exact confirmation region, product code, and state tied to the run if the app provides them.
 
-### Giữ phạm vi vừa đủ để khoanh vùng
+### Keep scope tight enough to isolate failures
 
-Không gộp đăng ký, xác minh email, sửa hồ sơ, mua hàng và hoàn tiền thành một test dài chỉ để bao phủ nhiều tính năng. Khi bước đầu hỏng, các khả năng phía sau chưa được kiểm tra. Chọn một luồng quan trọng và một điểm kết thúc rõ; các nhánh khác có thể thành tests riêng.
+Do not bundle registration, email verification, profile editing, purchasing, and refunds into one long test just to cover many features. When an early step fails, everything behind it goes untested. Pick one critical flow and one clear endpoint; other branches can become separate tests.
 
-Nếu mọi test sau đăng nhập đều lặp lại cùng những bước login ổn định, có thể cân nhắc subtest tái sử dụng. Tuy nhiên, cần giữ một test thực sự đi qua login khi đó là chức năng cần giám sát; bỏ qua login bằng session chuẩn bị sẵn sẽ đổi phạm vi bằng chứng.
+If every post-login test repeats the exact same stable login steps, you might consider a reusable subtest. However, keep a test that actually exercises login when login itself needs monitoring; bypassing login with a pre-baked session changes the scope of evidence.
 
-## 3. Chuẩn bị môi trường chạy và cấu hình test
+## 3. Prepare the execution environment and test configuration
 
-Trong Synthetic Monitoring, tạo Browser test theo quyền tài khoản hiện có. Giao diện có thể thay đổi, nhưng những quyết định cấu hình cần ghi vẫn gồm URL bắt đầu, tên/tags, browsers/devices, locations, lịch chạy và alert conditions.
+In Synthetic Monitoring, create a Browser test per your account permissions. Interfaces may evolve, but the configuration choices to record still include starting URL, name/tags, browsers/devices, locations, schedule, and alert conditions.
 
-Ví dụ cấu hình lab:
+Lab configuration example:
 
-| Thuộc tính | Giá trị minh họa | Lý do |
+| Property | Illustrative value | Reason |
 |---|---|---|
-| Tên | `[lab] checkout sandbox - main flow` | Nhìn tên biết luồng và phạm vi |
-| Starting URL | `https://shop.lab.example/login` | Thay bằng URL thực có quyền thử |
-| Tags | `env:lab`, `service:web-checkout`, `team:storefront`, `journey:checkout` | Lọc kết quả và xác định owner |
-| Browser/device đầu tiên | Một browser desktop được hỗ trợ | Tạo baseline trước khi mở rộng |
-| Location đầu tiên | Một managed hoặc private location phù hợp | Giảm số biến khi debug ban đầu |
-| Thông tin đăng nhập | Variables được bảo vệ, tài khoản lab | Không hard-code secret trong bản ghi |
-| Lịch chạy | Chỉ bật sau khi manual run có ý nghĩa | Tránh lặp lỗi cấu hình và side effects |
+| Name | `[lab] checkout sandbox - main flow` | Name conveys flow and scope at a glance |
+| Starting URL | `https://shop.lab.example/login` | Replace with an actual authorized URL |
+| Tags | `env:lab`, `service:web-checkout`, `team:storefront`, `journey:checkout` | Filter results and identify owner |
+| Initial browser/device | One supported desktop browser | Establish a baseline before expanding |
+| Initial location | One suitable managed or private location | Reduce variables during initial debugging |
+| Login credentials | Protected variables, lab account | Avoid hard-coding secrets in recordings |
+| Schedule | Enable only after manual runs are meaningful | Avoid repeating config errors and side effects |
 
-Đường dẫn `.example` là placeholder minh họa, không phải website để chạy test. Các tag ở bảng là quy ước đề xuất của bài; chọn key/value phù hợp hệ thống đang quản lý.
+The `.example` domain is an illustrative placeholder, not a live site for running tests. Tags in the table are this lesson's suggested conventions; pick keys/values matching your managed system.
 
-### Managed location và private location có góc nhìn khác nhau
+### Managed locations and private locations offer different perspectives
 
-Managed locations phù hợp kiểm tra website truy cập được từ public internet. Private locations cho phép chạy phép thử từ mạng riêng hoặc vị trí tùy chỉnh, chẳng hạn ứng dụng staging nội bộ. Worker cần đường mạng tới ứng dụng và khả năng trao đổi cấu hình/kết quả với Datadog theo hướng dẫn triển khai. [Private locations](https://docs.datadoghq.com/synthetics/platform/private_locations/).
+Managed locations fit websites reachable from the public internet. Private locations let checks run from a private network or custom site, such as an internal staging app. The worker needs network reachability to the app and the ability to exchange configs/results with Datadog per deployment docs. [Private locations](https://docs.datadoghq.com/synthetics/platform/private_locations/).
 
-Một trang mở được trên laptop đang bật VPN chưa bảo đảm mở được từ location đã chọn. Khi bắt đầu, kiểm tra DNS, TLS, route, proxy và cơ chế truy cập của chính nơi chạy test. Không mở ứng dụng nội bộ ra internet chỉ để dùng managed location.
+A page that opens on a laptop running a VPN is not guaranteed to open from the chosen location. At the start, verify DNS, TLS, routing, proxies, and access controls from the execution site itself. Do not expose an internal app to the internet just to use a managed location.
 
-Vị trí trong mạng riêng và vị trí ngoài internet trả lời các câu hỏi khác nhau. Test nội bộ pass không chứng minh CDN/WAF/public DNS hoạt động; test public fail cũng chưa chứng minh backend bên trong đã hỏng.
+Private-network and public-internet locations answer different questions. A passing internal test does not prove CDN/WAF/public DNS work; a failing public test does not prove the internal backend is broken.
 
-### Chọn ma trận trình duyệt theo rủi ro
+### Choose the browser matrix by risk
 
-Ghi browser, screen size, locale/timezone và những cấu hình liên quan với hành trình. Nếu giá hoặc ngày hiển thị theo locale, assertion cần biết đang kiểm tra định dạng nào. Nếu luồng có menu responsive, kiểm thử desktop và màn hình nhỏ là hai biến thể cần được quan sát riêng.
+Record browser, screen size, locale/timezone, and settings relevant to the journey. If prices or dates render by locale, assertions need to know which format they verify. If the flow uses responsive menus, desktop and small-screen checks are two distinct variants to observe separately.
 
-Không nhân ngay mọi browser × device × location khi còn chưa có baseline. Chọn tổ hợp quan trọng với sản phẩm, chứng minh test đo đúng kết quả, rồi mở rộng từng chiều để hiểu khác biệt.
+Do not immediately multiply every browser × device × location before establishing a baseline. Pick the combination critical to the product, prove the test measures the right outcome, and then expand one dimension at a time to understand differences.
 
-## 4. Ghi hành trình bằng recorder và thêm assertion
+## 4. Record the journey and add assertions
 
-Datadog cho phép ghi các tương tác bằng recorder rồi chỉnh sửa hoặc thêm bước thủ công. Chỉ ghi những hành động cần cho luồng; các lần click nhầm, điều hướng thử và thao tác chuẩn bị trên máy cá nhân không nên trở thành phần của test.
+Datadog lets you record interactions with the recorder and then edit or add manual steps. Record only actions needed for the flow; accidental clicks, exploratory navigation, and personal setup steps should not become part of the test.
 
-Trước khi ghi login, bắt đầu với trạng thái chưa đăng nhập. Recorder có thể dùng session của trình duyệt cá nhân, làm màn hình sau login hiện sẵn và bỏ mất các bước cần chạy ở môi trường kiểm thử. Tài liệu hướng dẫn dùng chế độ incognito của recorder để tạo phiên ghi tách biệt. [Testing applications that require login](https://docs.datadoghq.com/synthetics/browser_tests/app-that-requires-login/).
+Before recording login, start unauthenticated. The recorder could reuse a personal browser session, showing post-login screens immediately and omitting steps needed in test execution. Documentation recommends using the recorder's incognito mode for an isolated recording session. [Testing applications that require login](https://docs.datadoghq.com/synthetics/browser_tests/app-that-requires-login/).
 
-Bản thiết kế cho ứng dụng lab:
+Design blueprint for the lab app:
 
-| Bước | Thao tác | Bằng chứng cần kiểm tra |
+| Step | Action | Evidence to verify |
 |---|---|---|
-| 1 | Mở URL bắt đầu | Form đăng nhập của đúng ứng dụng xuất hiện |
-| 2 | Nhập username/password từ variables | Đúng fields nhận dữ liệu, không ghi secret thành literal |
-| 3 | Click đăng nhập | Vùng catalog/tài khoản lab xuất hiện |
-| 4 | Chọn sản phẩm demo | Trang details hiển thị mã `SYNTHETIC-DEMO` |
-| 5 | Click thêm vào giỏ | Giỏ có đúng item, số lượng và dữ liệu lab dự kiến |
-| 6 | Chọn checkout sandbox | Ứng dụng đi qua đúng luồng sandbox |
-| 7 | Kiểm tra xác nhận | Vùng xác nhận chứa trạng thái và thông tin của giao dịch thử mới |
-| 8 | Dọn dữ liệu nếu contract yêu cầu | Không để trạng thái lần này làm hỏng lần kế tiếp |
+| 1 | Open starting URL | Login form of the right app appears |
+| 2 | Enter username/password from variables | Correct fields receive input; no literal secrets stored |
+| 3 | Click log in | Lab catalog/account area appears |
+| 4 | Select demo product | Details page shows SKU `SYNTHETIC-DEMO` |
+| 5 | Click add to cart | Cart holds exact item, quantity, and expected lab data |
+| 6 | Choose sandbox checkout | App follows the sandbox checkout flow |
+| 7 | Check confirmation | Confirmation region contains state and info of the new test transaction |
+| 8 | Clean up data if contract requires | Prevent this run's state from breaking the next run |
 
-Tên bước nên mô tả ý nghĩa, chẳng hạn “Cart contains demo item”, thay vì chỉ “Click 5”. Điều này giúp người nhận cảnh báo hiểu thất bại đang chặn đoạn nào của hành trình.
+Step names should describe meaning, such as "Cart contains demo item," instead of just "Click 5." This helps alert recipients see which stage of the journey was blocked.
 
-Bản ghi cần kết thúc bằng một assertion xác nhận trạng thái mong đợi. Nếu có cleanup ở cuối, giữ assertion kết quả nghiệp vụ trước cleanup và thêm assertion cho trạng thái cuối thích hợp; đừng để việc xóa dữ liệu thành công che mất việc checkout thất bại. [Browser test steps](https://docs.datadoghq.com/synthetics/browser_tests/test_steps/).
+A recording should end with an assertion verifying the expected state. If cleanup runs at the end, keep the business-outcome assertion before cleanup and add an appropriate assertion for the final state; do not let successful deletion mask a failed checkout. [Browser test steps](https://docs.datadoghq.com/synthetics/browser_tests/test_steps/).
 
-## 5. Assertion phải kiểm tra kết quả, không chỉ sự hiện diện
+## 5. Assertions must verify outcomes, not just presence
 
-Có thể dùng assertion về phần tử, nội dung, thuộc tính, URL hoặc điều kiện JavaScript tùy tình huống. Chọn loại đơn giản nhất biểu đạt được contract; không cần viết JavaScript nếu một assertion nội dung đã đủ.
+You can use assertions on elements, text content, attributes, URL, or JavaScript conditions depending on the situation. Pick the simplest type that expresses the contract; there is no need to write JavaScript if a content assertion suffices.
 
-Ví dụ ứng dụng lab cung cấp vùng xác nhận như sau:
+Suppose the lab app provides a confirmation region like this:
 
 ```html
 <section data-testid="checkout-confirmation"
@@ -137,19 +137,19 @@ Ví dụ ứng dụng lab cung cấp vùng xác nhận như sau:
 </section>
 ```
 
-Đây là HTML minh họa do app lab định nghĩa. `data-testid` không phải thuộc tính Datadog tự thêm. Mã xác nhận là động nên không assert literal `LAB-824613` cho mọi lần chạy.
+This is illustrative HTML defined by the lab app. `data-testid` is not an attribute Datadog adds automatically. Confirmation IDs are dynamic, so do not assert literal `LAB-824613` across all runs.
 
-Các mức bằng chứng:
+Levels of evidence:
 
-| Assertion | Bắt được điều gì? | Khoảng trống còn lại |
+| Assertion | What does it catch? | Remaining gap |
 |---|---|---|
-| URL chứa đường dẫn confirmation | Đã điều hướng tới dạng URL dự kiến | Trang có thể chưa render đúng dữ liệu |
-| Có vùng checkout confirmation | Có cấu trúc kết quả | Có thể là vùng cũ/rỗng hoặc trạng thái sai |
-| Nội dung vùng có sản phẩm demo | Kết quả liên quan đúng item | Chưa chắc giao dịch mới đã được tạo |
-| Thuộc tính trạng thái là confirmed | Đúng trạng thái UI đã định nghĩa | Cần biết UI lấy trạng thái từ đâu |
-| Có mã xác nhận mới liên quan lần chạy | Có bằng chứng mạnh hơn về kết quả mới | Vẫn chưa chứng minh mọi xử lý hậu kỳ đã hoàn tất |
+| URL contains confirmation path | Navigated to expected URL pattern | Page might not render right data |
+| Checkout confirmation region exists | Result structure is present | Could be stale/empty region or wrong status |
+| Region content has demo product | Result relates to exact item | Not sure a new transaction was created |
+| Status attribute is confirmed | Matches defined UI state | Need to know where UI gets status from |
+| Has new confirmation ID tied to run | Stronger evidence of new result | Still does not prove all post-processing finished |
 
-Trong lab, dùng assertion built-in cho nội dung/attribute của vùng đúng. Nếu cần kiểm tra tổ hợp điều kiện đặc thù, một JavaScript assertion đọc DOM có thể trả boolean, chẳng hạn:
+In the lab, use built-in assertions for content/attributes on the exact region. If a specific combination of conditions must be checked, a JavaScript assertion reading the DOM can return a boolean, such as:
 
 ```javascript
 const region = document.querySelector(
@@ -171,17 +171,17 @@ return Boolean(
 );
 ```
 
-Fragment này dành cho JavaScript assertion trên active page của ví dụ lab. Nó chỉ kiểm tra DOM hiện tại, không chứng minh mã xác nhận là mới hoặc đã được lưu ở backend. Muốn kiểm tra quan hệ với lần chạy, cần dữ liệu correlation/expected value do luồng thử nghiệm cung cấp và assertion riêng. [JavaScript assertions](https://docs.datadoghq.com/synthetics/browser_tests/test_steps/#test-your-ui-with-custom-javascript).
+This fragment is for a JavaScript assertion on the active page in the lab example. It checks only the current DOM, not whether the confirmation ID is fresh or persisted on the backend. To verify correlation with the run, you need correlation/expected values supplied by the test flow and separate assertions. [JavaScript assertions](https://docs.datadoghq.com/synthetics/browser_tests/test_steps/#test-your-ui-with-custom-javascript).
 
-Không sửa trực tiếp DOM hoặc state ứng dụng để assertion pass. Khi test cần xác nhận hành vi người dùng, hãy thực hiện tương tác thật và đọc trạng thái sinh ra. Đổi `data-status` bằng script sẽ phá ý nghĩa phép đo.
+Do not mutate the DOM or app state directly to make assertions pass. When a test needs to verify user behavior, perform real interactions and read the resulting state. Changing `data-status` via script destroys the meaning of the measurement.
 
-Với nhiều tab hoặc popup, xác định trang đã được tương tác đang là mục tiêu của assertion. Một URL đúng ở tab khác không đủ nếu test đang kiểm tra nội dung của trang hiện tại.
+With multiple tabs or popups, ensure the page interacted with is the target of the assertion. A right URL in another tab is insufficient if the test inspects content on the current page.
 
-## 6. Giữ mục tiêu tương tác ổn định khi UI thay đổi
+## 6. Keep interaction targets stable across UI changes
 
-Datadog dùng nhiều điểm tham chiếu để tìm phần tử, thay vì chỉ phụ thuộc một selector. Khi cần selector do người viết chỉ định, có thể dùng CSS hoặc XPath trong advanced options và kiểm tra mục tiêu bằng Highlight. [Element location](https://docs.datadoghq.com/synthetics/browser_tests/advanced_options/#locate-an-element).
+Datadog uses multiple reference points to locate elements instead of relying on a single selector. When a writer-specified selector is needed, CSS or XPath can be used in advanced options and verified with Highlight. [Element location](https://docs.datadoghq.com/synthetics/browser_tests/advanced_options/#locate-an-element).
 
-Lựa chọn thiết kế cho app lab là giữ một contract UI hữu hạn:
+A design choice for the lab app is maintaining a finite UI contract:
 
 ```css
 [data-testid="login-username"]
@@ -191,218 +191,218 @@ Lựa chọn thiết kế cho app lab là giữ một contract UI hữu hạn:
 [data-testid="checkout-confirmation"]
 ```
 
-Dùng custom locator khi có lý do cụ thể, chẳng hạn hai nút có cùng nhãn nhưng thuộc hai sản phẩm. Trước tiên xem phần tử recorder đã chọn và kết quả highlight; không thay toàn bộ locators mặc định chỉ vì quen CSS.
+Use custom locators when there is a specific reason, such as two buttons sharing the same label for two different products. First inspect what the recorder picked and the highlight result; do not replace all default locators just out of CSS habit.
 
-Một selector dựa trên vị trí như `div:nth-child(4) button` có thể đổi ý nghĩa khi thêm banner. Một class do build sinh ngẫu nhiên cũng có thể thay ở mỗi release. Nếu phải tùy chỉnh, chọn thuộc tính thể hiện vai trò ổn định và thu hẹp vào vùng phù hợp.
+A positional selector like `div:nth-child(4) button` can change meaning if a banner is added. Build-generated random classes can also change every release. If customization is needed, pick attributes expressing stable roles and narrow to the appropriate container.
 
-Ví dụ, trang có ba nút “Add to cart”. Test phải chọn nút của `SYNTHETIC-DEMO`, không phải nút đầu tiên tình cờ xuất hiện. Sau click vẫn kiểm tra giỏ đúng sản phẩm để tránh locator hợp lệ nhưng chọn sai mục tiêu.
+For example, a page has three "Add to cart" buttons. The test must click the button for `SYNTHETIC-DEMO`, not whichever button happens to appear first. After clicking, still check the cart for the right product to catch a valid locator picking the wrong target.
 
-Tài liệu có lựa chọn fail khi user-specified locator không khớp hoặc fallback về thuật toán mặc định. Quyết định này cần rõ: fallback có thể hữu ích với thay đổi UI nhỏ, nhưng không được làm test âm thầm chọn đối tượng khác với contract. [User specified locator](https://docs.datadoghq.com/synthetics/browser_tests/advanced_options/#user-specified-locator).
+Documentation provides an option to fail if the user-specified locator does not match or fall back to the default algorithm. Make that choice deliberately: fallback helps with minor UI tweaks, but must not let the test silently select a different object from the contract. [User specified locator](https://docs.datadoghq.com/synthetics/browser_tests/advanced_options/#user-specified-locator).
 
-## 7. Đợi trạng thái và phân biệt timeout với tiêu chí hiệu năng
+## 7. Wait for state and separate timeouts from performance criteria
 
-Ứng dụng SPA thường render shell trước rồi mới lấy dữ liệu. “Trang đã tải” không luôn đồng nghĩa giỏ hàng đã có dữ liệu hoặc nút checkout đã sẵn sàng. Dùng một điều kiện có ý nghĩa ở điểm chuyển trạng thái, ví dụ vùng giỏ chứa sản phẩm demo, rồi mới tương tác tiếp.
+SPAs often render a shell first and fetch data afterward. "Page loaded" does not always mean the cart has data or the checkout button is ready. Use a meaningful condition at state transitions—such as the cart region containing the demo product—before interacting further.
 
-Bước test có timeout cho việc tìm/thực hiện mục tiêu; tài liệu hiện nêu mặc định 60 giây và cho điều chỉnh trong advanced options. Đây là cơ chế chờ của kiểm thử, không phải cam kết người dùng có trải nghiệm tốt trong 60 giây. [Step timeout](https://docs.datadoghq.com/synthetics/browser_tests/advanced_options/#timeout).
+Test steps have a timeout for finding/acting on the target; current docs state a default of 60 seconds configurable in advanced options. This is a test waiting mechanism, not a commitment that users have a good experience at 60 seconds. [Step timeout](https://docs.datadoghq.com/synthetics/browser_tests/advanced_options/#timeout).
 
-Nếu UI thường cần 1 giây, thêm wait cứng 10 giây cho mỗi màn hình sẽ làm mọi lần chạy chậm, vẫn có thể fail khi cần 11 giây, và che mất một số regression. Chỉ thêm wait cố định khi có lý do mà điều kiện trạng thái không biểu diễn được; ghi rõ lý do và xem lại khi app thay đổi.
+If the UI normally takes 1 second, adding a hard 10-second wait on every screen slows every run, still fails if 11 seconds are needed, and hides regressions. Only add fixed waits when a state condition cannot express the reason; document why and review when the app changes.
 
-Phân biệt:
-
-```text
-Timeout tìm vùng xác nhận: giới hạn để test không chờ vô hạn
-Ngưỡng hiệu năng của luồng: mục tiêu riêng do sản phẩm xác định
-Test duration: có cả các bước, thời gian chờ và overhead liên quan
-Backend span duration: phần xử lý được trace ở backend
-```
-
-Một test pass sau 40 giây có thể vẫn quá chậm với người dùng. Ngược lại, assertion fail vì không tìm được element có thể là selector sai, không phải latency của API.
-
-### Không cho bước quan trọng bị bỏ qua
-
-Popup tùy chọn có thể không xuất hiện ở mọi lần chạy. Nếu dùng chế độ tiếp tục khi một bước thất bại, kiểm tra cả tùy chọn có đánh dấu toàn test thất bại hay không; tiếp tục chạy và kết quả cuối là hai quyết định khác nhau. [Optional step behavior](https://docs.datadoghq.com/synthetics/browser_tests/advanced_options/#optional-step).
-
-Giữ login, thêm item, checkout và assertion kết quả là các điểm bắt buộc của luồng này. Đừng biến chúng thành optional chỉ để dashboard xanh. Khi cần đóng popup, nhắm đúng popup đó; không click một vùng chung có thể vô tình đồng ý một hành động khác.
-
-## 8. Variables, đăng nhập và dữ liệu thử nghiệm
-
-Tách giá trị dùng chung khỏi bản ghi: URL theo môi trường, username, password và dữ liệu fixture. Global variables được quản lý trong Synthetic Settings có thể được nhập vào test; sử dụng tên rõ phạm vi, ví dụ `LAB_CHECKOUT_USERNAME`, để giảm nhầm lẫn giữa lab và production. [Synthetic global variables](https://docs.datadoghq.com/synthetics/platform/settings/#global-variables).
-
-Với secret, bật cơ chế obfuscation, giới hạn quyền truy cập và dùng tài khoản dành riêng cho kiểm thử. Obfuscate biến không có nghĩa mọi dữ liệu mà app hiển thị đều được che trong screenshots hoặc network artifacts. Đánh giá cả dữ liệu đầu vào lẫn những gì kết quả test có thể lưu. [Synthetic Monitoring data security](https://docs.datadoghq.com/data_security/synthetics/).
-
-Trong các bước nhập, tham chiếu variables qua cơ chế của recorder, chẳng hạn `{{ LAB_CHECKOUT_USERNAME }}`, thay cho literal. Không để bản ghi lưu password thật rồi chỉ thay tên bước thành “hidden password”.
-
-### Quyết định có đo login hay chỉ đo chức năng sau login
-
-Hai tests sau có phạm vi khác nhau:
-
-| Thiết kế | Đo được | Không thể suy ra |
-|---|---|---|
-| Ghi UI login rồi checkout | Hành trình gồm xác thực và checkout | Tất cả phương thức login đều tốt |
-| Cấu hình auth/session để vào thẳng chức năng | Checkout trong context đã được cấp | UI login/SSO của người dùng hoạt động |
-
-Headers/cookies hoặc các cơ chế authentication trong cấu hình có thể hỗ trợ test, nhưng cần biết chúng áp dụng ở runtime thế nào. Không dựa vào cookie có sẵn trên laptop để giả định worker có cùng session. [Browser test authentication options](https://docs.datadoghq.com/synthetics/browser_tests/app-that-requires-login/#leverage-browser-test-configuration-options).
-
-Với TOTP, Datadog có MFA variable để tạo mã từ secret theo cơ chế được hỗ trợ; cấu hình secret dành cho tài khoản lab và giới hạn quyền tương ứng. Không nhập một OTP cố định vào recording rồi mong nó dùng được ở các lần chạy sau. [TOTP in browser tests](https://docs.datadoghq.com/synthetics/guide/browser-tests-totp/).
-
-Nếu WAF/IdP chặn automation, nhận diện Synthetic traffic và phối hợp cấu hình phạm vi thử nghiệm với bên vận hành. Không tắt bot protection hoặc MFA cho mọi người dùng chỉ để test pass. Cách cho phép traffic thử cũng phải được ghi trong contract, vì nó có thể làm khác đường đi của người dùng thật. [Identify Synthetic bots](https://docs.datadoghq.com/synthetics/guide/identify_synthetics_bots/).
-
-### Mỗi lần chạy phải chịu được retries và chạy song song
-
-Hai locations có thể checkout cùng lúc; fast retry có thể lặp lại giao dịch vừa được tạo nhưng chưa render xác nhận. Thiết kế fixture trước khi bật lịch:
-
-- Dùng sản phẩm/dữ liệu sandbox đủ ổn định, không phụ thuộc tồn kho thật hoặc banner ngẫu nhiên.
-- Cấp correlation riêng cho lần thử khi hệ thống lab hỗ trợ; backend cần xử lý lặp theo contract thích hợp.
-- Không để nhiều runs dùng chung một giỏ khiến test này xóa item của test khác.
-- Cleanup chỉ nhắm dữ liệu thuộc lần thử, và vẫn cần cơ chế dọn dữ liệu cũ nếu test dừng giữa chừng.
-
-Một cleanup subtest có thể được cấu hình luôn chạy khi các bước trước fail. Đây là nỗ lực dọn dẹp trong luồng test, không bảo đảm tài nguyên sẽ luôn được xóa khi worker hoặc mạng gặp sự cố. [Conditional logic and cleanup](https://docs.datadoghq.com/synthetics/guide/conditional-logic-subtests/).
-
-## 9. Lịch chạy, ma trận và điều kiện cảnh báo
-
-Trước khi bật lịch, thực hiện positive control trong lab: luồng đúng phải pass với assertion kết quả đủ mạnh. Sau đó tạo một thay đổi có kiểm soát để assertion fail, rồi khôi phục. Một test luôn xanh kể cả khi kết quả sai chưa cung cấp tín hiệu vận hành đáng tin cậy.
-
-Các cách chạy test phục vụ mục đích khác nhau: scheduled monitoring để phát hiện sự cố theo thời gian, manual run để kiểm chứng cấu hình hoặc điều tra, CI run để đánh giá thay đổi. Hành vi cảnh báo phụ thuộc run type và trạng thái test; không coi một run CI fail tự động tương đương monitor production đang Alert. [Understanding Synthetic monitor alerting](https://docs.datadoghq.com/synthetics/guide/how-synthetics-monitors-trigger-alerts/).
-
-### Ước lượng số lần thực thi trước khi mở rộng
-
-Với tần suất 5 phút, 2 locations và 2 tổ hợp browser/device, ước lượng cơ bản:
+Distinguish:
 
 ```text
-Số lịch trong ngày = 24 × 60 / 5 = 288
-Số attempts cơ bản ≈ 288 × 2 × 2 = 1.152 mỗi ngày
+Timeout waiting for confirmation region: limit so the test does not hang forever
+Flow performance threshold:              separate target defined by the product
+Test duration:                           includes steps, waits, and related overhead
+Backend span duration:                   processing traced on the backend
 ```
 
-Đây là mô hình tính nhu cầu thực thi cho ma trận minh họa, chưa tính retries, manual/CI runs, subtests và cơ chế scheduling cụ thể. Nó không phải công thức xuất hóa đơn. Đối chiếu usage và gói đang dùng khi quyết định chi phí.
+A test passing after 40 seconds may still be far too slow for users. Conversely, an assertion failing because an element was not found might be a wrong selector rather than API latency.
 
-Một test dài còn dùng thêm tài nguyên worker/location và tạo nhiều side effects hơn test ngắn. Thay vì mở rộng đồng loạt, có thể giám sát luồng cốt lõi thường xuyên trên ma trận nhỏ và chạy ma trận tương thích rộng hơn theo nhu cầu phát hành.
+### Do not allow critical steps to be skipped
 
-### Phân biệt ba loại điều chỉnh
+Optional popups might not appear on every run. If using continue-on-step-failure, check whether the option still marks the overall test as failed; continuing execution and final status are two separate decisions. [Optional step behavior](https://docs.datadoghq.com/synthetics/browser_tests/advanced_options/#optional-step).
 
-| Điều chỉnh | Tác dụng mong muốn | Đánh đổi |
+Keep login, adding the item, checkout, and outcome assertions as mandatory points in this flow. Do not mark them optional just to keep dashboards green. When dismissing a popup, target that exact popup; do not click a generic area that could accidentally accept another action.
+
+## 8. Variables, login, and test data
+
+Separate shared values from recordings: per-environment URLs, usernames, passwords, and fixture data. Global variables managed in Synthetic Settings can be imported into tests; use scope-clear names such as `LAB_CHECKOUT_USERNAME` to reduce mix-ups between lab and production. [Synthetic global variables](https://docs.datadoghq.com/synthetics/platform/settings/#global-variables).
+
+For secrets, enable obfuscation, restrict access, and use dedicated test accounts. Obfuscating a variable does not mean everything the app renders is masked in screenshots or network artifacts. Evaluate both input data and what test results may store. [Synthetic Monitoring data security](https://docs.datadoghq.com/data_security/synthetics/).
+
+In input steps, reference variables via recorder mechanisms, such as `{{ LAB_CHECKOUT_USERNAME }}`, instead of literals. Do not store a real password in the recording and merely rename the step "hidden password."
+
+### Decide whether to measure login or only post-login features
+
+These two tests have different scopes:
+
+| Design | What it measures | What cannot be inferred |
 |---|---|---|
-| Tăng tần suất | Có thêm cơ hội quan sát sự cố sớm | Nhiều runs và giao dịch thử hơn |
-| Fast retries | Kiểm tra lại sau thất bại trước khi chốt trạng thái location | Có thể che lỗi ngắn và tăng độ trễ/attempts |
-| Điều kiện thời gian/locations | Chọn phạm vi và độ bền của lỗi cần thông báo | Có thể bỏ qua lỗi chỉ ảnh hưởng một vùng nếu yêu cầu quá rộng |
+| Record UI login then checkout | Journey including authentication and checkout | All login methods work |
+| Configure auth/session to enter feature directly | Checkout within a pre-granted context | User login UI/SSO works |
 
-Test với `n` fast retries có thể thực thi tối đa `n + 1` attempts cho lần chạy gồm bản gốc và các lần thử lại. Đừng đặt retry cao để bù cho locator không ổn định. [Fast retry behavior](https://docs.datadoghq.com/synthetics/guide/how-synthetics-monitors-trigger-alerts/#fast-retries).
+Headers/cookies or auth mechanisms in configuration can assist tests, but understand how they apply at runtime. Do not rely on cookies present on a laptop and assume workers share that session. [Browser test authentication options](https://docs.datadoghq.com/synthetics/browser_tests/app-that-requires-login/#leverage-browser-test-configuration-options).
 
-Ví dụ policy lab có thể yêu cầu lỗi kéo dài 3 phút với điều kiện any 2 of 3 locations, kèm một số retry nhỏ. Đây là lựa chọn minh họa; cần đánh giá ảnh hưởng của lỗi một vùng trước khi áp vào hệ thống thật. Xem chính cấu hình monitor và timeline để xác định alert/recovery, thay vì tự suy ra bằng cách đếm vài dòng run.
+For TOTP, Datadog has an MFA variable to generate codes from a secret via supported mechanisms; configure the secret for the lab account and restrict access accordingly. Do not enter a static OTP into a recording and expect it to work in future runs. [TOTP in browser tests](https://docs.datadoghq.com/synthetics/guide/browser-tests-totp/).
 
-Thời điểm phát hiện phụ thuộc lúc sự cố xuất hiện so với lịch chạy, độ dài test, retries và thời gian đánh giá. “Chạy mỗi 5 phút” không phải cam kết cảnh báo đúng 5 phút sau khi lỗi bắt đầu.
+If a WAF/IdP blocks automation, identify Synthetic traffic and coordinate test-scope configuration with operations. Do not disable bot protection or MFA for all users just so tests pass. How test traffic is permitted must also be documented in the contract, as it can alter the path compared to real users. [Identify Synthetic bots](https://docs.datadoghq.com/synthetics/guide/identify_synthetics_bots/).
 
-### Viết thông báo đủ để bắt đầu điều tra
+### Every run must tolerate retries and parallel execution
 
-Thông báo nên có tên hành trình, môi trường, tác động nghi ngờ, owner và việc kiểm tra đầu tiên. Ví dụ nội dung đề xuất:
+Two locations may check out simultaneously; a fast retry can repeat a transaction just created before confirmation rendered. Design fixtures before enabling schedules:
+
+- Use sufficiently stable sandbox products/data independent of real stock or random banners.
+- Supply per-attempt correlation when the lab system supports it; the backend must handle repeats per the appropriate contract.
+- Do not let multiple runs share one cart where one test deletes another's item.
+- Cleanup should target only the attempt's data, and you still need a mechanism to clear stale data if a test stops mid-way.
+
+A cleanup subtest can be configured to always run when earlier steps fail. This is a best-effort cleanup inside the test flow, not a guarantee resources will always be deleted if a worker or network fails. [Conditional logic and cleanup](https://docs.datadoghq.com/synthetics/guide/conditional-logic-subtests/).
+
+## 9. Schedule, matrix, and alert conditions
+
+Before enabling a schedule, perform a positive control in the lab: a healthy flow must pass with strong outcome assertions. Then introduce a controlled change so assertions fail, and restore it. A test that stays green even on wrong outcomes does not yet provide reliable operational signal.
+
+Different test execution modes serve different purposes: scheduled monitoring to detect incidents over time, manual runs to verify config or investigate, and CI runs to evaluate changes. Alerting behavior depends on run type and test state; do not automatically equate a failed CI run with a production monitor Alerting. [Understanding Synthetic monitor alerting](https://docs.datadoghq.com/synthetics/guide/how-synthetics-monitors-trigger-alerts/).
+
+### Estimate execution counts before expanding
+
+At a 5-minute frequency, 2 locations, and 2 browser/device combinations, basic estimate:
 
 ```text
-Checkout sandbox đang không đạt contract ở ma trận được giám sát.
-Kiểm tra run thất bại và bước đầu tiên không đạt assertion.
-Đối chiếu lỗi frontend/network và trace checkout nếu có.
-Owner: nhóm storefront.
-Runbook: liên kết nội bộ do nhóm vận hành cung cấp.
+Scheduled slots per day = 24 × 60 / 5 = 288
+Baseline attempts ≈ 288 × 2 × 2 = 1,152 per day
 ```
 
-Khi dùng các template variables của Datadog để thêm step description hoặc thông tin run, chọn biến từ tài liệu/giao diện hiện hành, preview cả alert và recovery và tránh đưa secret/extracted payload vào message. [Browser notification template variables](https://docs.datadoghq.com/synthetics/notifications/template_variables/browser/).
+This model estimates execution demand for the illustrative matrix, excluding retries, manual/CI runs, subtests, and exact scheduling mechanics. It is not a billing formula. Check usage and your active plan when making cost decisions.
 
-## 10. Điều tra từ bước thất bại tới hệ thống bên trong
+A long test also consumes more worker/location resources and creates more side effects than a short one. Rather than expanding everything at once, you can monitor the core flow frequently on a small matrix and run a wider compatibility matrix as needed for releases.
 
-Khi có failure, xác định một run cụ thể: test version, timestamp, location, browser/device và run type. Trong kết quả browser test, dùng các bước, screenshots nếu được lưu, errors và resources để xem trạng thái đã xảy ra. So sánh với một run pass cùng điều kiện gần nhất. [Browser test results](https://docs.datadoghq.com/synthetics/browser_tests/test_results/).
+### Distinguish three tuning levers
 
-Một trình tự điều tra hữu ích:
-
-1. Xem bước đầu tiên thất bại, expected/actual và thao tác ngay trước đó.
-2. Xác định app đang ở đúng trang, tài khoản và state chưa.
-3. Kiểm tra phần tử chưa có, có nhưng sai nội dung, hay không thể tương tác.
-4. Đối chiếu requests/errors trong khoảng bước đó và release đang chạy.
-5. Theo trace tới backend nếu đã có integration, rồi kiểm tra logs/metrics liên quan.
-6. Phân loại nguyên nhân và lưu bằng chứng trước khi sửa test hoặc ứng dụng.
-
-Không mặc định mọi lỗi JavaScript được ghi là nguyên nhân. Một warning không liên quan có thể có ở cả run pass lẫn run fail; thứ tự thời gian, quan hệ với request/step và thay đổi của release mới quyết định giả thuyết có vững không.
-
-| Bằng chứng ban đầu | Khả năng cần kiểm tra | Bằng chứng tiếp theo |
+| Lever | Intended effect | Trade-off |
 |---|---|---|
-| Không mở được Starting URL | DNS, TLS, routing, proxy hoặc truy cập của location | Lỗi kết nối và đối chiếu location khác |
-| UI hiện login dù test nghĩ đã login | Credentials, SSO, session hoặc fixture | Bước login, redirect và trạng thái tài khoản lab |
-| Không tìm được nút | Selector, UI mới, loading hoặc layout | Screenshot/state và mục tiêu locator |
-| Nút click được nhưng giỏ sai | Chọn nhầm item, state cũ hoặc lỗi app | Item ID, cart response và correlation lần thử |
-| Confirmation thiếu sau request lỗi | API/backend hoặc dependency | Status/resource và trace tương ứng |
-| Chỉ một browser/device fail | Layout, tương thích JS hoặc cấu hình test | Run cùng location và release trên tổ hợp khác |
-| Chỉ private location fail | Mạng nội bộ hoặc worker, cũng có thể app nội bộ | Worker health, đường truy cập và test khác cùng location |
+| Increase frequency | Earlier opportunities to observe incidents | More runs and test transactions |
+| Fast retries | Re-check after failure before finalizing location state | May mask brief errors and add latency/attempts |
+| Duration/location rules | Choose scope and persistence of errors needed to notify | May miss single-region issues if set too broadly |
 
-### Nối APM có điều kiện
+A test with `n` fast retries can execute up to `n + 1` attempts for that run, counting the original and retries. Do not raise retries to compensate for unstable locators. [Fast retry behavior](https://docs.datadoghq.com/synthetics/guide/how-synthetics-monitors-trigger-alerts/#fast-retries).
 
-Backend endpoint cần được instrument và dùng distributed tracing tương thích. Với browser tests, Synthetic Settings có cấu hình URLs được phép nhận APM integration headers; khi endpoint phù hợp đã được trace, kết quả test có thể nối tới trace của request đó. [Synthetic APM](https://docs.datadoghq.com/synthetics/platform/apm/), [APM integration settings](https://docs.datadoghq.com/synthetics/platform/settings/#apm-integration-for-browser-tests).
+For example, a lab policy might require a 3-minute persistent failure with any 2 of 3 locations, plus a small retry count. This is an illustrative choice; assess single-region failure impact before applying to real systems. Inspect the monitor config itself and its timeline to confirm alerts/recoveries, rather than inferring them by counting a few run rows.
 
-Giới hạn URLs vào endpoints cần thiết thuộc phạm vi kiểm thử. Không cho mọi domain nhận tracing headers chỉ để thử tìm một trace. Khi thiếu link, kiểm tra allowlist, instrumentation và propagation qua các hop trước khi khẳng định request không tới backend.
+Detection timing depends on when the incident begins relative to the schedule, test length, retries, and evaluation time. "Runs every 5 minutes" is not a guarantee that alerts always arrive 5 minutes after an error starts.
 
-Trong trace, tìm span chậm/lỗi liên quan tới resource của bước đang điều tra. Sau đó mở logs có correlation thích hợp hoặc metrics của service/dependency trong cùng thời gian. Tổng thời gian browser step còn có rendering, network và chờ UI; không gán toàn bộ duration đó cho một backend span.
+### Write notifications clear enough to start investigation
 
-### Uptime của monitor và tỷ lệ run pass là hai cách tính khác nhau
+Notifications should include journey name, environment, suspected impact, owner, and first check. Suggested content example:
 
-Không lấy số runs pass chia tổng runs rồi coi đó là global uptime mà giao diện hiển thị. Tài liệu alerting mô tả global uptime theo thời gian monitor ở trạng thái khỏe; retries và alert policy ảnh hưởng cách các thất bại thể hiện. Recovery cũng không có nghĩa mọi location đều đã pass nếu điều kiện alert hiện không còn thỏa. [Global uptime and monitor state](https://docs.datadoghq.com/synthetics/guide/how-synthetics-monitors-trigger-alerts/#global-uptime-and-alert-state).
+```text
+Sandbox checkout is failing the contract on the monitored matrix.
+Inspect the failed run and the first step failing its assertion.
+Check frontend/network errors and checkout traces if available.
+Owner: storefront team.
+Runbook: internal link provided by operations team.
+```
 
-Khi báo cáo, nêu rõ đang dùng run pass rate, monitor uptime, test duration hay một page performance metric. Giữ khoảng thời gian, ma trận và test version tương đương khi so sánh.
+When using Datadog template variables to add step descriptions or run info, select variables from current docs/UI, preview both alert and recovery, and avoid putting secrets or extracted payloads into messages. [Browser notification template variables](https://docs.datadoghq.com/synthetics/notifications/template_variables/browser/).
 
-## 11. Bài thực hành: chứng minh test phân biệt đúng và sai
+## 10. Investigate from failed step down to internal systems
 
-Thực hiện trên ứng dụng lab đã mô tả, bằng dữ liệu giả. Không cần gây lỗi trên production hoặc gửi giao dịch thật.
+When a failure happens, pinpoint a specific run: test version, timestamp, location, browser/device, and run type. In browser test results, use steps, screenshots if stored, errors, and resources to see what state occurred. Compare against a recent passing run under equivalent conditions. [Browser test results](https://docs.datadoghq.com/synthetics/browser_tests/test_results/).
+
+A useful investigation order:
+
+1. Check the first failed step, expected/actual, and the immediately preceding action.
+2. Verify the app is on the right page, account, and state.
+3. Check whether the element was missing, present with wrong content, or not interactable.
+4. Cross-check requests/errors around that step and the active release.
+5. Follow the trace to the backend if integrated, then inspect related logs/metrics.
+6. Classify the cause and save evidence before editing the test or application.
+
+Do not assume every logged JavaScript error is the cause. An unrelated warning may appear in both passing and failing runs; chronological order, relation to requests/steps, and release changes determine whether a hypothesis holds.
+
+| Initial evidence | Possibility to check | Next evidence |
+|---|---|---|
+| Cannot open Starting URL | DNS, TLS, routing, proxy, or location access | Connection errors and comparison with other locations |
+| UI shows login despite test expecting logged in | Credentials, SSO, session, or fixture | Login step, redirects, and lab account state |
+| Button not found | Selector, new UI, loading, or layout | Screenshot/state and locator target |
+| Button clicked but cart wrong | Wrong item picked, stale state, or app bug | Item ID, cart response, and attempt correlation |
+| Confirmation missing after failed request | API/backend or dependency | Status/resources and corresponding trace |
+| Only one browser/device fails | Layout, JS compatibility, or test config | Run at same location and release on another combination |
+| Only private location fails | Internal network or worker, or internal app | Worker health, access path, and other tests on same location |
+
+### Conditional APM linking
+
+Backend endpoints must be instrumented and use compatible distributed tracing. For browser tests, Synthetic Settings has a configuration for URLs allowed to receive APM integration headers; when matching endpoints are traced, test results can link to that request's trace. [Synthetic APM](https://docs.datadoghq.com/synthetics/platform/apm/), [APM integration settings](https://docs.datadoghq.com/synthetics/platform/settings/#apm-integration-for-browser-tests).
+
+Restrict URLs to necessary endpoints within test scope. Do not allow every domain to receive tracing headers just to try finding a trace. When links are missing, check the allowlist, instrumentation, and propagation across hops before claiming the request never reached the backend.
+
+In the trace, look for slow/error spans tied to the resource of the step under investigation. Then open correlated logs or service/dependency metrics in the same window. Total browser step duration also includes rendering, network, and UI waits; do not attribute that entire duration to one backend span.
+
+### Monitor uptime and run pass rate are calculated differently
+
+Do not divide passing runs by total runs and treat that as the global uptime displayed in the UI. Alerting docs describe global uptime based on how long the monitor is in a healthy state; retries and alert policies affect how failures appear. Recovery also does not mean every location is passing if the alert condition is no longer met. [Global uptime and monitor state](https://docs.datadoghq.com/synthetics/guide/how-synthetics-monitors-trigger-alerts/#global-uptime-and-alert-state).
+
+When reporting, explicitly state whether you are citing run pass rate, monitor uptime, test duration, or a page performance metric. Keep time range, matrix, and test version comparable when making comparisons.
+
+## 11. Practice exercise: prove the test separates right from wrong
+
+Run on the described lab app using synthetic data. Do not induce errors in production or send real transactions.
 
 ### A. Baseline
 
-Tạo test với một browser/device và một location truy cập được. Ghi login, chọn sản phẩm, thêm giỏ và checkout sandbox. Thay credentials literal bằng variables, đặt tên bước, thêm assertion tại các ranh giới quan trọng và assertion xác nhận kết quả cuối.
+Create a test with one browser/device and one reachable location. Record login, product selection, adding to cart, and sandbox checkout. Replace literal credentials with variables, name steps, and add assertions at key boundaries plus final outcome assertions.
 
-Chạy positive control và lưu run ID, test version, timestamps cùng ảnh/bằng chứng phù hợp. Xác nhận test đã đi từ trạng thái đầu đã định nghĩa, không hưởng giỏ hoặc xác nhận còn lại của một lần thử trước.
+Run a positive control and record run ID, test version, timestamps, and appropriate screenshots/evidence. Confirm the test started from the defined initial state rather than inheriting a cart or confirmation left over from an earlier attempt.
 
-### B. Negative control cho assertion
+### B. Negative control for assertions
 
-Trong bản cấu hình lab đang kiểm chứng, đổi expected product thành một giá trị không có, ví dụ `DELIBERATELY-WRONG-DEMO`, rồi chạy lại. Test cần fail ở assertion liên quan; UI vẫn có thể hoạt động đúng. Ghi nhận đây là lỗi kỳ vọng do thay expected value, sau đó khôi phục assertion đúng.
+In the lab configuration under verification, change the expected product to a nonexistent value, such as `DELIBERATELY-WRONG-DEMO`, and run again. The test should fail at the relevant assertion; the UI can still work fine. Record this as an expected error from changing the expected value, then restore the right assertion.
 
-Phép thử này xác nhận assertion được thực thi và đủ phân biệt kết quả sai, không chứng minh toàn bộ luồng không có bug. Nếu test vẫn pass, kiểm tra có đang chạy đúng test version không, assertion có bị optional/skip không và có thật sự nhắm vùng dữ liệu cần kiểm tra không.
+This test confirms assertions execute and distinguish wrong outcomes; it does not prove the whole flow is bug-free. If the test still passes, check whether the right test version ran, whether assertions are optional/skipped, and whether they truly target the intended data region.
 
-### C. Failure có kiểm soát của ứng dụng
+### C. Controlled application failure
 
-Nếu lab hỗ trợ fault injection cho endpoint checkout sandbox, dùng một chế độ lỗi chỉ áp dụng request/tài khoản thử, theo quy trình của lab. Quan sát test fail ở đoạn nào, resource nào lỗi và trace có giúp chỉ ra nguyên nhân không. Không cần thêm fault injection nếu môi trường không có khả năng cô lập phù hợp.
+If the lab supports fault injection for the sandbox checkout endpoint, use an error mode scoped solely to the test request/account per lab procedures. Observe where the test fails, which resource failed, and whether traces help pinpoint the cause. Do not add fault injection if the environment lacks proper isolation.
 
-Một lỗi API có thể làm bước assertion UI fail muộn hơn bước click. Phân biệt nơi phát hiện với nơi phát sinh: screenshot confirmation trống là triệu chứng; request lỗi và span backend mới có thể chỉ ra nguồn gốc.
+An API error can cause the UI assertion step to fail later than the click step. Distinguish detection point from origin: an empty confirmation screenshot is the symptom; the failed request and backend span point toward the source.
 
-### D. Khôi phục và kiểm tra lần chạy tiếp
+### D. Restore and verify subsequent runs
 
-Gỡ expected value sai hoặc chế độ lỗi lab, chạy lại baseline và kiểm tra dữ liệu thử được dọn đúng. Mở rộng thêm một browser/device hoặc location, giữ cùng contract rồi giải thích khác biệt nếu có.
+Remove the wrong expected value or lab fault mode, re-run the baseline, and confirm test data cleans up properly. Expand by one browser/device or location while keeping the same contract, and explain differences if any appear.
 
-Khi đã sẵn sàng bật lịch, xem lại policy cảnh báo và recipients của môi trường lab để kết quả thử không bị hiểu là incident production. Các bước trong bài là hướng dẫn thực hành; nội dung này không ngầm xác nhận đã tạo hoặc chạy test trong một tài khoản Datadog.
+When ready to enable schedules, review alert policies and recipients for the lab environment so test results are not mistaken for production incidents. Steps here are practice instructions; this content does not imply a test was already created or executed in a Datadog account.
 
-## 12. Duy trì test như một phép đo có owner
+## 12. Maintain the test as an owned measurement
 
-Mỗi lần app thay đổi navigation, xác thực hoặc contract checkout, người sở hữu test cần xác nhận test vẫn đo đúng kết quả. Việc sửa một locator hợp lệ khác với việc nới assertion đến mức không còn phát hiện lỗi nghiệp vụ.
+Whenever the app changes navigation, authentication, or checkout contracts, the test owner must confirm the test still measures the right outcome. Fixing a valid locator differs from loosening assertions until they no longer catch business errors.
 
-Theo dõi những dấu hiệu test đang xuống chất lượng:
+Watch for signs of test degradation:
 
-- Nhiều fast retries mới pass nhưng người dùng vẫn phản ánh lỗi ngắn.
-- Waits/timeouts tăng liên tục mà chưa có giải thích từ dữ liệu.
-- Bước quan trọng bị optional hoặc bị xóa để tránh cảnh báo.
-- Tài khoản lab hết hạn, dữ liệu dùng chung xung đột hoặc cleanup để lại rác.
-- Một subtest thay đổi làm nhiều journeys đổi hành vi cùng lúc.
-- Browser/device/location mở rộng nhưng chưa hiểu tác động tới chi phí và độ bao phủ.
+- Frequent fast retries are needed to pass while users still report brief failures.
+- Waits/timeouts rise continuously without data-backed explanations.
+- Critical steps become optional or get deleted to silence alerts.
+- Lab accounts expire, shared data collides, or cleanup leaves stale junk.
+- Editing one subtest alters many journeys' behavior simultaneously.
+- Browsers/devices/locations expand without understanding cost and coverage impacts.
 
-Screenshots, payloads và replay nếu được bật có thể chứa dữ liệu app. Chọn privacy options phù hợp để giới hạn artifacts, đồng thời chấp nhận rằng bớt artifacts làm điều tra khó hơn. Không coi một secret variable đã obfuscate là đã bảo vệ tất cả dữ liệu xuất hiện trên trang. [Privacy options for Synthetics](https://docs.datadoghq.com/data_security/synthetics/#privacy-options).
+Screenshots, payloads, and replays if enabled can contain app data. Pick appropriate privacy options to limit artifacts while accepting that fewer artifacts make investigation harder. Do not assume an obfuscated secret variable protects all data rendered on the page. [Privacy options for Synthetics](https://docs.datadoghq.com/data_security/synthetics/#privacy-options).
 
-Nếu quản lý cấu hình bằng code, Datadog có API và Terraform để quản lý browser tests. Giữ một nguồn thay đổi rõ và tránh UI/code ghi đè lẫn nhau; không export secret thực vào repository. [Manage browser tests programmatically](https://docs.datadoghq.com/synthetics/guide/manage-browser-tests-through-the-api/).
+If managing configurations as code, Datadog offers an API and Terraform to manage browser tests. Keep one clear source of truth and avoid UI/code overwriting each other; do not export real secrets into repositories. [Manage browser tests programmatically](https://docs.datadoghq.com/synthetics/guide/manage-browser-tests-through-the-api/).
 
-Biên bản bàn giao nên đủ ngắn để dùng khi trực vận hành:
+A handover note should be brief enough for on-call use:
 
 ```text
-Hành trình / môi trường / owner:
-Điểm đầu và kết quả thành công cần chứng minh:
-Tài khoản, fixture và side effects:
-Browser/device và locations:
-Frequency, retries và alert policy:
-Variables và quyền truy cập:
-Các assertion nghiệp vụ bắt buộc:
-Positive control và negative control đã kiểm chứng:
-Run ID/test version dùng làm bằng chứng:
-Liên kết APM/logs/metrics nếu có:
-Cơ chế cleanup và hạn chế còn lại:
+Journey / environment / owner:
+Starting point and success outcome to prove:
+Account, fixture, and side effects:
+Browsers/devices and locations:
+Frequency, retries, and alert policy:
+Variables and access permissions:
+Mandatory business assertions:
+Verified positive control and negative control:
+Run ID/test version used as evidence:
+APM/logs/metrics links if available:
+Cleanup mechanism and remaining limitations:
 ```
 
-Bài thực hành đạt mục tiêu khi người học tạo được một hành trình có contract rõ, chỉ ra assertion chứng minh kết quả, giải thích test fail do ứng dụng hay cấu hình bằng bằng chứng, và biết ảnh hưởng của retries, ma trận cùng lịch chạy. Đó là cơ sở để dùng browser tests làm tín hiệu chủ động cho vận hành, kết hợp với trải nghiệm thật và dữ liệu bên trong hệ thống.
+The practice succeeds when learners build a journey with a clear contract, point out assertions proving the outcome, explain with evidence whether failures stem from the app or config, and understand how retries, matrices, and schedules interact. That forms the foundation for using browser tests as an active operational signal alongside real user experience and internal system telemetry.

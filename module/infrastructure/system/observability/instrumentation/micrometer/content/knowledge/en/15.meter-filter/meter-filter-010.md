@@ -1,51 +1,51 @@
-# Đăng ký bộ lọc trước meter và kiểm tra chính sách bằng trường hợp đối chứng
+# Registering Filters Before Meters and Verifying Policies with Control Cases
 
-MeterFilter cho phép áp dụng chính sách chung lên các meter trước khi chúng được đăng ký vào MeterRegistry. Có thể dùng filter để từ chối một nhóm metric, giới hạn số giá trị tag, chuẩn hóa tên hoặc tag, và điều chỉnh cấu hình phân phối. Tuy nhiên, filter chỉ phát huy tác dụng đúng như mong đợi khi được gắn vào registry trước lúc meter cần kiểm soát được tạo ra.
+`MeterFilter` lets you apply common policies to meters before they are registered into a `MeterRegistry`. Filters can be used to deny a group of metrics, cap tag value counts, standardize names or tags, and adjust distribution configurations. However, a filter only takes effect as expected when attached to the registry before the meters to be governed are created.
 
-Khi kiểm tra một chính sách MeterFilter, không nên chỉ chứng minh rằng meter bị chặn không xuất hiện. Cần có cả trường hợp đối chứng: một meter nằm ngoài phạm vi filter phải được đăng ký bình thường. Nếu không có trường hợp đối chứng, một cấu hình vô tình từ chối tất cả meter vẫn có thể làm test vượt qua.
+When testing a `MeterFilter` policy, do not only prove that a blocked meter does not appear. You also need a control case: a meter outside the filter's scope must still be registered normally. Without a control case, a misconfiguration that accidentally denies all meters can still pass the test.
 
-Trong module **OBSERVABILITY_INSTRUMENTATION_MICROMETER**, MeterFilter là cơ chế quan trọng để kiểm soát instrumentation và cardinality. Bài này trình bày thời điểm đăng ký filter, cách Spring Boot cấu hình filter sớm, ngữ nghĩa filter chain và cách viết kiểm thử gồm cả trường hợp bị từ chối lẫn trường hợp được phép.
+In the **OBSERVABILITY_INSTRUMENTATION_MICROMETER** module, `MeterFilter` is a key mechanism for controlling instrumentation and cardinality. This lesson covers filter registration timing, how Spring Boot configures filters early, filter chain semantics, and how to write tests containing both denied and allowed cases.
 
-## 1. MeterFilter tác động ở thời điểm đăng ký meter
+## 1. MeterFilter Acts at Meter Registration Time
 
-Micrometer nhận diện một meter bằng Meter.Id, gồm tên, tag và một số metadata khác. Khi ứng dụng đăng ký Counter, Gauge, Timer hoặc DistributionSummary, registry áp dụng các MeterFilter đã cấu hình lên ID và cấu hình phân phối của meter đó.
+Micrometer identifies a meter by `Meter.Id`, consisting of a name, tags, and additional metadata. When an application registers a `Counter`, `Gauge`, `Timer`, or `DistributionSummary`, the registry applies configured `MeterFilter` instances to that meter's ID and distribution configuration.
 
-Một filter có thể thực hiện các việc như:
+A filter can perform actions such as:
 
-- Từ chối meter theo tên hoặc theo điều kiện.
-- Chấp nhận hoặc tiếp tục đánh giá meter.
-- Đổi tên meter hoặc biến đổi tag.
-- Giới hạn số lượng giá trị tag khác nhau.
-- Điều chỉnh histogram, percentile hoặc cấu hình thống kê phân phối.
+- Denying meters by name or condition.
+- Accepting or continuing evaluation of meters.
+- Renaming meters or transforming tags.
+- Capping the number of distinct tag values.
+- Adjusting histograms, percentiles, or distribution statistics configuration.
 
-Filter không phải bộ lọc truy vấn dashboard. Nó chạy trong ứng dụng ở thời điểm meter được đăng ký vào registry, trước khi registry xuất dữ liệu đến Prometheus, OTLP hoặc backend khác.
+Filters are not dashboard query filters. They run inside the application when meters are registered into the registry, before the registry exports data to Prometheus, OTLP, or another backend.
 
-Ví dụ, một dịch vụ muốn bỏ qua các meter debug và giới hạn số route được ghi nhận cho metric HTTP. Chính sách có thể được diễn đạt như sau:
+For example, a service wants to skip debug meters and cap the number of routes recorded for HTTP metrics. The policy can be expressed as:
 
-1. Metric có tên bắt đầu bằng debug. bị từ chối.
-2. Metric api.requests chỉ được có tối đa hai giá trị route khác nhau.
-3. Metric orders.created không thuộc hai quy tắc trên nên vẫn được đăng ký.
+1. Metrics whose names start with `debug.` are denied.
+2. Metric `api.requests` may have at most two distinct `route` values.
+3. Metric `orders.created` falls outside those two rules and continues to be registered.
 
-Quy tắc thứ ba là trường hợp đối chứng. Nó xác nhận filter chỉ tác động đến phạm vi đã định và registry vẫn tiếp tục nhận các meter bình thường.
+The third rule is the control case. It confirms the filter only affects the intended scope and the registry continues accepting normal meters.
 
-## 2. Vì sao phải đăng ký filter trước khi tạo meter?
+## 2. Why Must Filters Be Registered Before Creating Meters?
 
-MeterFilter được áp dụng khi meter được đăng ký. Vì vậy, hãy cấu hình filter trước các lệnh như registry.counter(...), Counter.builder(...).register(registry), Timer.builder(...).register(registry) hoặc các binder tạo meter.
+`MeterFilter` is applied when a meter is registered. Therefore, configure filters before calls such as `registry.counter(...)`, `Counter.builder(...).register(registry)`, `Timer.builder(...).register(registry)`, or binders creating meters.
 
-Nếu meter đã được đăng ký trước, việc thêm một filter mới không tự động quét lại registry, xóa meter cũ hay biến đổi các ID đã tồn tại. Filter mới được dùng cho những lần đăng ký meter tiếp theo.
+If a meter was already registered beforehand, adding a new filter does not automatically rescan the registry, delete old meters, or transform existing IDs. The new filter is used for subsequent meter registrations.
 
-Ví dụ thứ tự không phù hợp:
+Example of improper order:
 
 ~~~java
 Counter requests = registry.counter("api.requests");
 
-// Filter được thêm sau khi meter đã tồn tại.
+// Filter added after the meter already exists.
 registry.config().meterFilter(MeterFilter.denyNameStartsWith("api."));
 ~~~
 
-Counter api.requests đã được tạo trước khi filter được thêm. Không nên kỳ vọng filter mới tự động xóa Counter này khỏi registry.
+The `api.requests` Counter was already created before the filter was added. Do not expect the new filter to automatically remove this Counter from the registry.
 
-Thứ tự phù hợp:
+Proper order:
 
 ~~~java
 registry.config()
@@ -54,17 +54,17 @@ registry.config()
                 "api.requests", "route", 100, MeterFilter.deny()
         ));
 
-// Chỉ đăng ký meter sau khi chính sách đã được gắn vào registry.
+// Register meters only after the policy has been attached to the registry.
 Counter requests = registry.counter("api.requests", "route", "/orders");
 ~~~
 
-Trong production, cần bảo đảm filter được cài trước khi component nghiệp vụ hoặc binder bắt đầu đăng ký meter. Đừng dựa vào một phương thức chạy muộn như @PostConstruct của component tùy ý nếu registry đã được các bean khác sử dụng.
+In production, ensure filters are installed before business components or binders begin registering meters. Do not rely on a late-running method like `@PostConstruct` on an arbitrary component if the registry is already used by other beans.
 
-## 3. Đăng ký MeterFilter trong Spring Boot
+## 3. Registering MeterFilter in Spring Boot
 
-Với Spring Boot Actuator, cách phổ biến là khai báo MeterRegistryCustomizer dưới dạng bean. Spring Boot áp dụng customizer khi cấu hình registry, trước khi các binder được dùng để đăng ký meter.
+With Spring Boot Actuator, the common approach is declaring a `MeterRegistryCustomizer` as a bean. Spring Boot applies customizers when configuring the registry, before binders are used to register meters.
 
-Ví dụ:
+Example:
 
 ~~~java
 import io.micrometer.core.instrument.MeterFilter;
@@ -90,14 +90,14 @@ public class MetricsPolicyConfiguration {
 }
 ~~~
 
-Chính sách trên có hai phần:
+The policy above has two parts:
 
-- denyNameStartsWith("debug.") từ chối meter có tên bắt đầu bằng debug.
-- maximumAllowableTags(...) giới hạn tối đa 100 giá trị khác nhau của tag route đối với các meter có tên bắt đầu bằng api.requests. Khi vượt giới hạn, MeterFilter.deny() từ chối meter có giá trị route mới.
+- `denyNameStartsWith("debug.")` denies meters whose names start with `debug.`.
+- `maximumAllowableTags(...)` limits `route` tag values to at most 100 distinct values for meters whose names start with `api.requests`. When exceeded, `MeterFilter.deny()` denies meters with new route values.
 
-Nếu ứng dụng có nhiều MeterRegistryCustomizer hoặc nhiều nơi đăng ký filter, hãy quản lý thứ tự rõ ràng và kiểm thử cấu hình cuối cùng. Có thể dùng thứ tự bean của Spring khi chính sách phụ thuộc thứ tự áp dụng. Tránh chia cùng một chính sách thành nhiều cấu hình rải rác khiến khó biết filter nào được thực thi trước.
+If the application has multiple `MeterRegistryCustomizer` beans or multiple places registering filters, manage order explicitly and test the final configuration. You can use Spring bean ordering when policies depend on application order. Avoid scattering the same policy across multiple configurations, which makes it hard to tell which filter runs first.
 
-Với ứng dụng Micrometer thuần không dùng Spring Boot, đăng ký filter trực tiếp trên registry ngay sau khi tạo registry và trước khi đăng ký meter:
+For plain Micrometer applications without Spring Boot, register filters directly on the registry right after creating it and before registering meters:
 
 ~~~java
 SimpleMeterRegistry registry = new SimpleMeterRegistry();
@@ -108,24 +108,24 @@ registry.config()
                 "api.requests", "route", 100, MeterFilter.deny()
         ));
 
-// Sau điểm này mới đăng ký meter.
+// Register meters only after this point.
 ~~~
 
-Không tạo một registry khác chỉ để gắn filter nếu các meter nghiệp vụ đang dùng registry ban đầu. Filter phải được gắn vào chính registry mà ứng dụng dùng để đăng ký và xuất meter.
+Do not create another registry just to attach filters if business meters use the original registry. Filters must be attached to the exact registry the application uses to register and export meters.
 
-## 4. Hiểu phản hồi của filter chain
+## 4. Understanding Filter Chain Replies
 
-MeterFilter có thể đưa ra một trong ba kết quả qua MeterFilterReply:
+`MeterFilter` can return one of three outcomes via `MeterFilterReply`:
 
-| Kết quả | Ý nghĩa | Hành vi |
+| Outcome | Meaning | Behavior |
 |---|---|---|
-| NEUTRAL | Filter hiện tại không quyết định | Tiếp tục đánh giá filter tiếp theo |
-| ACCEPT | Chấp nhận meter | Kết thúc quá trình quyết định và chấp nhận meter |
-| DENY | Từ chối meter | Kết thúc quá trình quyết định và không đăng ký meter |
+| NEUTRAL | Current filter makes no decision | Continue evaluating the next filter |
+| ACCEPT | Accept meter | End decision process and accept the meter |
+| DENY | Deny meter | End decision process and do not register the meter |
 
-Một filter có thể trả về NEUTRAL để cho các filter tiếp theo tiếp tục kiểm tra. ACCEPT và DENY là các quyết định kết thúc. Vì vậy, thứ tự filter có ý nghĩa: một filter chấp nhận sớm có thể khiến các filter phía sau không còn cơ hội từ chối meter.
+A filter can return `NEUTRAL` so subsequent filters can continue checking. `ACCEPT` and `DENY` are terminal decisions. Hence, filter order matters: a filter accepting early can deprive downstream filters of the chance to deny a meter.
 
-Các factory method thường dùng:
+Common factory methods:
 
 ~~~java
 MeterFilter.deny()
@@ -135,22 +135,22 @@ MeterFilter.denyNameStartsWith("debug.")
 MeterFilter.acceptNameStartsWith("business.")
 ~~~
 
-Chỉ dùng acceptNameStartsWith khi thực sự muốn chấp nhận ngay nhóm meter đó và hiểu rằng các filter phía sau có thể bị bỏ qua. Nếu mục tiêu là cho meter tiếp tục qua các chính sách giới hạn tag, đừng dùng ACCEPT quá sớm; hãy để filter trả NEUTRAL khi chưa có quyết định cuối.
+Only use `acceptNameStartsWith` when you truly want to accept that meter group immediately and understand downstream filters may be skipped. If the goal is letting meters continue through tag-limiting policies, do not return `ACCEPT` too early; let the filter return `NEUTRAL` when there is no final decision yet.
 
-## 5. Chặn meter theo tên
+## 5. Blocking Meters by Name
 
-Có thể từ chối một nhóm meter theo tiền tố tên:
+You can deny a group of meters by name prefix:
 
 ~~~java
 registry.config()
         .meterFilter(MeterFilter.denyNameStartsWith("debug."));
 ~~~
 
-Sau cấu hình này, các meter như debug.cache.refresh hoặc debug.internal.calls bị từ chối khi đăng ký. Các meter khác như orders.created vẫn được phép.
+After this configuration, meters such as `debug.cache.refresh` or `debug.internal.calls` are denied at registration. Other meters such as `orders.created` remain allowed.
 
-Đây là cách đơn giản để bỏ các metric tạm thời hoặc metric nội bộ không cần xuất trong môi trường production. Cần chọn tiền tố đủ cụ thể để không vô tình chặn metric nghiệp vụ hợp lệ.
+This is a simple way to exclude temporary metrics or internal metrics that do not need to be exported in production. Choose a prefix specific enough not to accidentally block valid business metrics.
 
-Nếu muốn kiểm soát tên cụ thể hoặc kết hợp điều kiện phức tạp, có thể tạo MeterFilter tùy chỉnh và đánh giá Meter.Id:
+If you want to control exact names or combine complex conditions, create a custom `MeterFilter` and evaluate `Meter.Id`:
 
 ~~~java
 MeterFilter denyTemporaryMetrics = new MeterFilter() {
@@ -164,13 +164,13 @@ MeterFilter denyTemporaryMetrics = new MeterFilter() {
 };
 ~~~
 
-Dùng factory method cho quy tắc đơn giản; dùng filter tùy chỉnh khi cần nhiều điều kiện hoặc logic có thể kiểm thử riêng.
+Use factory methods for simple rules; use custom filters when multiple conditions or separately testable logic are required.
 
-## 6. Giới hạn cardinality bằng maximumAllowableTags
+## 6. Limiting Cardinality with maximumAllowableTags
 
-Một nguyên nhân phổ biến làm metrics tăng quá nhanh là tag có quá nhiều giá trị. Ví dụ, tag route nhận giá trị URL thô như /orders/1001, /orders/1002, /orders/1003. Mỗi URL khác nhau có thể tạo một meter ID và một time series mới.
+A common cause of rapidly growing metrics is tags with too many values. For example, a `route` tag receiving raw URLs like `/orders/1001`, `/orders/1002`, `/orders/1003`. Each distinct URL can create a new meter ID and a new time series.
 
-Có thể đặt giới hạn số giá trị khác nhau cho một tag:
+You can set a limit on distinct values for a tag:
 
 ~~~java
 MeterFilter.maximumAllowableTags(
@@ -181,29 +181,29 @@ MeterFilter.maximumAllowableTags(
 )
 ~~~
 
-Các tham số gồm:
+The parameters are:
 
-- Tiền tố tên meter cần áp dụng chính sách.
-- Khóa tag cần giới hạn.
-- Số giá trị tag tối đa được chấp nhận.
-- Filter sẽ được áp dụng khi số giá trị mới vượt giới hạn.
+- Meter name prefix to which the policy applies.
+- Tag key to limit.
+- Maximum number of accepted tag values.
+- Filter applied when new values exceed the limit.
 
-Ví dụ trên cho phép tối đa 100 giá trị route khác nhau đối với nhóm meter api.requests. Khi một giá trị route mới làm vượt ngưỡng, MeterFilter.deny() từ chối meter tương ứng.
+The example above allows at most 100 distinct `route` values for the `api.requests` meter group. When a new route value exceeds the threshold, `MeterFilter.deny()` denies the corresponding meter.
 
-Giới hạn này là hàng rào bảo vệ cardinality. Nó không thay thế việc chuẩn hóa route. Nên chuyển URL động thành route template như /orders/{id} trước khi ghi metric. Nếu chỉ dựa vào giới hạn, những route xuất hiện trước có thể chiếm hết quota; route quan trọng xuất hiện sau có thể bị từ chối. Khi đăng ký đồng thời, tập giá trị nào được chấp nhận cũng có thể phụ thuộc thứ tự đăng ký.
+This limit is a cardinality guardrail. It does not replace route normalization. Convert dynamic URLs into route templates like `/orders/{id}` before recording metrics. If relying solely on the limit, routes appearing earlier can consume all quota; critical routes appearing later may be denied. Under concurrent registration, which set of values is accepted can also depend on registration order.
 
-Không dùng userId, orderId, requestId, email hoặc URL chứa định danh làm tag. MeterFilter có thể hạn chế thiệt hại, nhưng tag có cardinality cao vẫn là thiết kế instrumentation không tốt.
+Never use `userId`, `orderId`, `requestId`, `email`, or URLs containing identifiers as tags. `MeterFilter` can contain the damage, but high-cardinality tags remain poor instrumentation design.
 
-## 7. Kiểm tra chính sách bằng trường hợp bị chặn và trường hợp đối chứng
+## 7. Verifying Policies with Blocked Cases and Control Cases
 
-Một kiểm thử chính sách tốt phải chứng minh ít nhất hai điều:
+A good policy test must prove at least two things:
 
-1. Meter nằm trong phạm vi bị chặn thực sự không được đăng ký.
-2. Meter hợp lệ nằm ngoài phạm vi filter vẫn được đăng ký bình thường.
+1. Meters inside the blocked scope are genuinely not registered.
+2. Valid meters outside the filter scope continue to be registered normally.
 
-Với giới hạn tag, cần kiểm tra cả hai giá trị đầu tiên được phép và giá trị vượt ngưỡng bị từ chối.
+For tag limits, test both the initial allowed values and a threshold-exceeding value that is denied.
 
-Ví dụ dùng SimpleMeterRegistry:
+Example using `SimpleMeterRegistry`:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -227,20 +227,20 @@ class MeterFilterPolicyTest {
                         MeterFilter.deny()
                 ));
 
-        // Trường hợp bị chặn theo tên.
+        // Case blocked by name.
         registry.counter("debug.internal.calls").increment();
 
-        // Hai route đầu tiên nằm trong giới hạn.
+        // First two routes are within the limit.
         registry.counter("api.requests", "route", "/orders").increment();
         registry.counter("api.requests", "route", "/payments").increment();
 
-        // Route thứ ba vượt giới hạn và bị từ chối.
+        // Third route exceeds the limit and is denied.
         registry.counter("api.requests", "route", "/customers").increment();
 
-        // Trường hợp đối chứng: metric không thuộc chính sách deny vẫn được đăng ký.
+        // Control case: metric outside deny policy is still registered.
         registry.counter("orders.created").increment();
 
-        // Trường hợp đối chứng cho tag cap: tên metric khác vẫn được phép.
+        // Control case for tag cap: different metric name is still allowed.
         registry.counter("billing.requests", "route", "/customers").increment();
 
         assertThat(registry.find("debug.internal.calls").counter()).isNull();
@@ -261,61 +261,61 @@ class MeterFilterPolicyTest {
 }
 ~~~
 
-Kiểm thử này có các trường hợp rõ ràng:
+This test has explicit cases:
 
-| Meter | Kỳ vọng | Lý do |
+| Meter | Expectation | Reason |
 |---|---|---|
-| debug.internal.calls | Bị từ chối | Tên bắt đầu bằng debug. |
-| api.requests route=/orders | Được đăng ký | Giá trị route thứ nhất |
-| api.requests route=/payments | Được đăng ký | Giá trị route thứ hai |
-| api.requests route=/customers | Bị từ chối | Vượt giới hạn hai giá trị route |
-| orders.created | Được đăng ký | Không thuộc tiền tố bị chặn hoặc giới hạn tag |
-| billing.requests route=/customers | Được đăng ký | Tag cap chỉ áp dụng cho api.requests |
+| debug.internal.calls | Denied | Name starts with `debug.` |
+| api.requests route=/orders | Registered | First route value |
+| api.requests route=/payments | Registered | Second route value |
+| api.requests route=/customers | Denied | Exceeds limit of two route values |
+| orders.created | Registered | Outside blocked prefix or tag limit |
+| billing.requests route=/customers | Registered | Tag cap applies only to `api.requests` |
 
-Trường hợp đối chứng giúp phát hiện lỗi cấu hình quá rộng. Ví dụ, nếu vô tình dùng MeterFilter.deny() như filter toàn cục, test chỉ kiểm tra debug bị chặn vẫn có thể xanh; assertion orders.created được giữ lại sẽ làm lộ lỗi đó.
+Control cases catch overly broad configuration mistakes. For example, if you accidentally used `MeterFilter.deny()` as a global filter, a test checking only that `debug` was blocked would still pass; asserting that `orders.created` is retained exposes that bug.
 
-Dùng registry mới trong mỗi test để các meter đã đăng ký ở test khác không ảnh hưởng kết quả. Thứ tự đăng ký các giá trị route trong test cần cố định để kết quả kiểm tra giới hạn có thể lặp lại.
+Use a fresh registry in every test so meters registered in other tests do not affect results. The registration order of route values in the test should be deterministic so limit-check outcomes are repeatable.
 
-## 8. Kiểm tra filter đã được gắn đủ sớm trong Spring Boot
+## 8. Checking That Filters Are Attached Early Enough in Spring Boot
 
-Unit test với SimpleMeterRegistry xác minh chính sách MeterFilter. Nhưng nó chưa chứng minh ứng dụng Spring Boot thực tế đã áp dụng customizer trước khi các binder hoặc component đăng ký meter.
+Unit tests with `SimpleMeterRegistry` verify the `MeterFilter` policy. However, they do not yet prove that the real Spring Boot application applied the customizer before binders or components registered meters.
 
-Có thể bổ sung một kiểm thử context Spring Boot:
+You can add a Spring Boot context test:
 
-- Khởi động context với bean MeterRegistryCustomizer chứa chính sách.
-- Lấy MeterRegistry được Spring Boot cấu hình.
-- Xác nhận meter bị chặn không có trong registry.
-- Xác nhận một meter đối chứng vẫn tồn tại.
-- Xác nhận meter do binder tạo ra vẫn hoạt động nếu chính sách không nhắm đến nó.
+- Boot the context with the `MeterRegistryCustomizer` bean containing the policy.
+- Retrieve the Spring Boot–configured `MeterRegistry`.
+- Confirm blocked meters are absent from the registry.
+- Confirm a control meter still exists.
+- Confirm binder-created meters still work if the policy does not target them.
 
-Nếu component tự đăng ký meter trong constructor, hãy bảo đảm test tạo context đúng thứ tự như production. Một customizer được cấu hình đúng trong unit test nhưng không được Spring Boot phát hiện do thiếu bean hoặc profile sai vẫn có thể khiến production không có filter.
+If a component registers meters in its constructor, ensure the test initializes the context in the same order as production. A customizer configured properly in a unit test yet undiscovered by Spring Boot due to a missing bean or wrong profile can still leave production without the filter.
 
-Cũng cần kiểm tra endpoint export thực tế. Với Prometheus, gọi /actuator/prometheus và xác nhận metric bị từ chối không xuất hiện trong khi metric đối chứng có mặt. Với OTLP, có thể kiểm tra dữ liệu nhận tại Collector hoặc backend. Đừng chỉ kiểm tra dashboard vì truy vấn, bộ lọc và time range có thể che giấu cả metric được xuất lẫn metric bị chặn.
+Also inspect the actual export endpoint. With Prometheus, call `/actuator/prometheus` and confirm denied metrics do not appear while control metrics are present. With OTLP, inspect data received at the Collector or backend. Do not rely solely on dashboards because queries, filters, and time ranges can hide both exported and blocked metrics.
 
-## 9. Những lỗi thường gặp khi đăng ký MeterFilter
+## 9. Common Mistakes When Registering MeterFilter
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Thêm filter sau khi meter đã đăng ký | Meter cũ không tự bị lọc lại | Đăng ký filter trước binder và component |
-| Dùng ACCEPT quá sớm | Filter phía sau có thể không được đánh giá | Dùng NEUTRAL nếu muốn tiếp tục filter chain |
-| Chỉ test meter bị chặn | Có thể không phát hiện filter chặn nhầm mọi meter | Thêm trường hợp đối chứng được phép |
-| Dùng maximumAllowableTags thay cho route normalization | Route quan trọng có thể bị từ chối khi hết quota | Chuẩn hóa URL thành route template |
-| Dùng cap toàn cục quá thấp | Meter hợp lệ mới có thể bị từ chối | Chọn prefix, tag key và ngưỡng theo tải thực tế |
-| Dùng registry dùng chung giữa các test | Meter cũ làm sai kết quả kiểm tra | Tạo registry mới cho từng test |
-| Chỉ xem dashboard | Query có thể che giấu metric | Kiểm tra registry và endpoint export trực tiếp |
+| Adding filters after meters are registered | Old meters are not automatically re-filtered | Register filters before binders and components |
+| Returning `ACCEPT` too early | Downstream filters may not be evaluated | Return `NEUTRAL` if you want the filter chain to continue |
+| Testing only blocked meters | May miss a filter accidentally blocking all meters | Add an allowed control case |
+| Using `maximumAllowableTags` instead of route normalization | Important routes may be denied once quota runs out | Normalize URLs into route templates |
+| Setting global cap too low | Valid new meters may be denied | Pick prefix, tag key, and threshold from real traffic |
+| Sharing a registry across tests | Old meters skew test results | Create a fresh registry for each test |
+| Checking only dashboards | Queries can mask metrics | Inspect the registry and export endpoint directly |
 
-## 10. Checklist trước khi đưa MeterFilter vào production
+## 10. Pre-Production Checklist for MeterFilter
 
-Trước khi triển khai chính sách, hãy xác nhận:
+Before deploying a policy, confirm:
 
-- Filter được đăng ký trên đúng MeterRegistry mà ứng dụng sử dụng.
-- Filter được cài trước khi component và binder đăng ký meter.
-- Phạm vi tên meter và tag key đủ cụ thể.
-- Thứ tự filter chain không làm ACCEPT bỏ qua chính sách cần thiết.
-- Có kiểm thử meter bị từ chối và meter đối chứng được phép.
-- Có kiểm thử giới hạn tag ở cả phía dưới và phía trên ngưỡng.
-- Route hoặc giá trị tag động đã được chuẩn hóa trước khi đăng ký meter.
-- Đã đánh giá tác động khi meter bị từ chối: số liệu bị thiếu có được phát hiện và giải thích không?
-- Đã kiểm tra endpoint export hoặc dữ liệu backend trong môi trường tích hợp.
+- The filter is registered on the exact `MeterRegistry` the application uses.
+- The filter is installed before components and binders register meters.
+- Meter name scope and tag keys are sufficiently specific.
+- Filter chain order does not cause `ACCEPT` to skip needed policies.
+- Tests cover both denied meters and allowed control meters.
+- Tag limits are tested both below and above the threshold.
+- Dynamic routes or tag values are normalized before registering meters.
+- The impact of denied meters has been evaluated: can missing measurements be detected and explained?
+- Export endpoints or backend data have been checked in an integration environment.
 
-MeterFilter là một điểm thực thi chính sách ở tầng instrumentation. Đăng ký filter sớm giúp các meter tuân theo cùng quy tắc ngay từ lúc được tạo; kiểm thử bằng cả trường hợp bị chặn và trường hợp đối chứng xác nhận chính sách vừa có hiệu lực vừa không ảnh hưởng ngoài phạm vi. Kết hợp giới hạn tag với chuẩn hóa dữ liệu đầu vào sẽ giúp metrics giữ cardinality trong tầm kiểm soát mà vẫn bảo toàn những số đo vận hành cần thiết.
+`MeterFilter` is a policy enforcement point at the instrumentation layer. Registering filters early ensures meters follow the same rules from the moment they are created; testing with both blocked cases and control cases confirms the policy is both effective and scoped properly. Combining tag limits with input normalization keeps metric cardinality under control while preserving critical operational measurements.

@@ -1,68 +1,68 @@
-# Kiểm chứng giá trị khi trạng thái thay đổi và khi đối tượng bị giải phóng
+# Verifying Values When State Changes and When the Object Is Reclaimed
 
-Gauge trong Micrometer biểu diễn giá trị hiện tại của một đối tượng hoặc trạng thái. Registry đọc giá trị thông qua một hàm truy xuất khi metrics được thu thập hoặc xuất. Vì vậy, giá trị Gauge có thể thay đổi theo trạng thái của ứng dụng mà không cần đăng ký lại meter sau mỗi lần cập nhật.
+A Gauge in Micrometer represents the current value of an object or state. The registry reads the value through an accessor function when metrics are collected or exported. Consequently, a Gauge value can change alongside application state without re-registering the meter after every update.
 
-Cách hoạt động này phụ thuộc vào vòng đời của đối tượng được quan sát. Theo mặc định, Gauge giữ tham chiếu yếu đến đối tượng nguồn để tránh việc metrics vô tình giữ sống một đối tượng không còn được ứng dụng sử dụng. Khi đối tượng bị garbage collector thu hồi, Gauge vẫn có thể còn trong registry nhưng không còn đọc được giá trị; Micrometer biểu diễn trường hợp này bằng `NaN`. Nếu ứng dụng không giữ tham chiếu mạnh đến đối tượng nguồn, Gauge có thể mất giá trị ngay cả khi mã đã đăng ký nó thành công.
+This behavior depends on the lifecycle of the observed object. By default, a Gauge holds a weak reference to the source object to avoid metrics accidentally keeping an object alive when the application no longer uses it. When the object is reclaimed by the garbage collector, the Gauge may still remain in the registry yet can no longer read a value; Micrometer represents this case with `NaN`. If the application does not keep a strong reference to the source object, the Gauge can lose its value even when code registered it successfully.
 
-Bài học thuộc module OBSERVABILITY_INSTRUMENTATION_MICROMETER. Module này hướng dẫn sử dụng Micrometer để đo lường ứng dụng Java bằng counter, gauge, timer, distribution summary và nhãn có kiểm soát; tích hợp Spring Boot, xuất metrics đến hệ giám sát, kiểm soát cardinality, kiểm thử instrumentation và diễn giải số đo vận hành.
+This lesson belongs to the `OBSERVABILITY_INSTRUMENTATION_MICROMETER` module. This module teaches how to use Micrometer to instrument Java applications with counters, gauges, timers, distribution summaries, and controlled labels; integrate Spring Boot, export metrics to monitoring systems, control cardinality, test instrumentation, and interpret operational measurements.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích cách Gauge đọc trạng thái hiện tại qua một hàm truy xuất.
-- Kiểm chứng giá trị Gauge thay đổi khi đối tượng nguồn thay đổi.
-- Phân biệt tham chiếu yếu và tham chiếu mạnh trong vòng đời Gauge.
-- Nhận biết giá trị `NaN` khi đối tượng được quan sát bị thu hồi.
-- Giữ đối tượng nguồn sống đúng vòng đời của thành phần nghiệp vụ.
-- Gỡ meter khi tài nguyên hoặc đối tượng được đo không còn tồn tại.
-- Viết kiểm thử đáng tin cậy cho cập nhật trạng thái và hành vi garbage collection.
+- Explain how a Gauge reads current state through an accessor function.
+- Verify that a Gauge value changes when the source object changes.
+- Distinguish weak references from strong references in a Gauge's lifecycle.
+- Recognize `NaN` values when the observed object has been reclaimed.
+- Keep the source object alive matching the lifecycle of the business component.
+- Remove meters when the measured resource or object no longer exists.
+- Write reliable tests for state updates and garbage collection behavior.
 
-## 1. Gauge đọc trạng thái hiện tại
+## 1. A Gauge Reads Current State
 
-Gauge là meter dùng để quan sát một giá trị có thể tăng hoặc giảm, ví dụ:
+A Gauge is a meter used to observe a value that can rise or fall, for example:
 
-- Số phần tử hiện có trong hàng đợi.
-- Số tác vụ đang chạy.
-- Số kết nối hiện đang mở.
-- Số entry đang có trong cache.
-- Mức sử dụng của một tài nguyên tại thời điểm thu thập.
+- Number of items currently in a queue.
+- Number of running tasks.
+- Number of currently open connections.
+- Number of entries currently in a cache.
+- Utilization of a resource at collection time.
 
-Khác với Counter, Gauge không cộng dồn sự kiện. Nó đọc giá trị từ đối tượng nguồn thông qua một hàm truy xuất. Ví dụ, Gauge quan sát độ sâu hàng đợi bằng cách gọi `Queue::size`.
+Unlike a Counter, a Gauge does not accumulate events. It reads a value from the source object via an accessor function. For example, a Gauge observes queue depth by calling `Queue::size`.
 
 ```java
 Gauge.builder("queue.depth", queue, Queue::size)
-        .description("Số phần tử hiện có trong hàng đợi")
+        .description("Number of items currently in the queue")
         .register(registry);
 ```
 
-Trong ví dụ:
+In the example:
 
-- `queue.depth` là tên meter.
-- `queue` là đối tượng được quan sát.
-- `Queue::size` là hàm đọc giá trị hiện tại.
-- `registry` quản lý Gauge và cung cấp số đo cho exporter.
+- `queue.depth` is the meter name.
+- `queue` is the observed object.
+- `Queue::size` is the function that reads the current value.
+- `registry` manages the Gauge and supplies measurements to exporters.
 
-Khi queue thay đổi kích thước, hàm `size()` trả về giá trị mới ở lần đọc tiếp theo. Ứng dụng không phải gọi `register()` lại sau mỗi lần thêm hoặc lấy phần tử.
+When the queue changes size, `size()` returns the new value on the next read. The application does not need to call `register()` again after each item is added or removed.
 
-### Gauge được lấy mẫu khi nào?
+### When Is a Gauge Sampled?
 
-Gauge không phát ra một sự kiện mỗi khi trạng thái thay đổi. Registry gọi hàm truy xuất khi đọc hoặc thu thập meter, thường trong chu kỳ scrape của Prometheus hoặc chu kỳ export của registry tương ứng.
+A Gauge does not emit an event every time state changes. The registry calls the accessor function when reading or collecting the meter, typically during a Prometheus scrape cycle or the export cycle of the respective registry.
 
-Ví dụ:
+For example:
 
-1. Queue có 2 phần tử khi lần scrape thứ nhất diễn ra.
-2. Ứng dụng thêm 3 phần tử, queue có 5 phần tử.
-3. Lần scrape tiếp theo đọc được 5.
-4. Nếu queue tăng lên 8 rồi giảm về 5 giữa hai lần scrape, backend có thể không bao giờ nhìn thấy giá trị 8.
+1. The queue has 2 items when the first scrape occurs.
+2. The application adds 3 items; the queue has 5 items.
+3. The next scrape reads 5.
+4. If the queue spikes to 8 and drops back to 5 between two scrapes, the backend may never see the value 8.
 
-Vì vậy, Gauge phù hợp với trạng thái hiện tại. Nếu cần đếm mọi sự kiện đã xảy ra, hãy dùng Counter. Nếu cần ghi nhận thời lượng từng lần thực hiện, hãy dùng Timer.
+Therefore, a Gauge fits current state. If you need to count every event that occurred, use a Counter. If you need to record the duration of individual executions, use a Timer.
 
-## 2. Kiểm chứng Gauge khi trạng thái thay đổi
+## 2. Verifying a Gauge When State Changes
 
-Để kiểm tra Gauge, hãy dùng một đối tượng mutable có phương thức trả về trạng thái hiện tại. Đối tượng phải được giữ trong một biến hoặc field có vòng đời đủ dài.
+To test a Gauge, use a mutable object with a method returning the current state. The object must be stored in a variable or field with a sufficiently long lifecycle.
 
-Ví dụ, QueueState sử dụng AtomicInteger để quản lý số phần tử:
+For example, `QueueState` uses `AtomicInteger` to manage the element count:
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -85,7 +85,7 @@ public final class QueueState {
 }
 ```
 
-Đăng ký Gauge một lần:
+Register the Gauge once:
 
 ```java
 import io.micrometer.core.instrument.Gauge;
@@ -107,7 +107,7 @@ public final class QueueMetrics {
                         queueState,
                         QueueState::size
                 )
-                .description("Số phần tử hiện có trong hàng đợi")
+                .description("Number of items currently in the queue")
                 .baseUnit("tasks")
                 .register(registry);
     }
@@ -118,11 +118,11 @@ public final class QueueMetrics {
 }
 ```
 
-Field `queueState` giữ tham chiếu mạnh đến đối tượng nguồn trong suốt vòng đời của QueueMetrics. Gauge có thể đọc trạng thái của đối tượng này mỗi khi giá trị được truy xuất.
+The `queueState` field holds a strong reference to the source object throughout the lifecycle of `QueueMetrics`. The Gauge can read that object's state whenever the value is accessed.
 
-### Kiểm thử thay đổi trạng thái
+### Testing State Changes
 
-Có thể dùng SimpleMeterRegistry để kiểm tra trực tiếp giá trị Gauge:
+You can use `SimpleMeterRegistry` to test the Gauge value directly:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -159,28 +159,28 @@ class QueueGaugeTest {
 }
 ```
 
-Bài kiểm thử chứng minh Gauge đọc trạng thái mới nhất thay vì giữ lại giá trị tại thời điểm đăng ký. Cần gọi `gauge.value()` sau mỗi lần cập nhật để quan sát kết quả.
+The test proves the Gauge reads the latest state instead of retaining the value at registration time. Call `gauge.value()` after each update to observe the result.
 
-Trong ứng dụng thực tế, state object có thể là queue, cache hoặc bean quản lý tài nguyên. Hãy kiểm thử thông qua đối tượng nghiệp vụ để xác nhận hành vi cập nhật đúng, đồng thời kiểm tra meter vẫn được đăng ký đúng một lần.
+In a real application, the state object might be a queue, cache, or resource-managing bean. Test through the business object to confirm proper update behavior while verifying the meter is registered exactly once.
 
-## 3. Vòng đời đối tượng được Gauge quan sát
+## 3. Lifecycle of the Object Observed by a Gauge
 
-Micrometer mặc định dùng tham chiếu yếu đến đối tượng nguồn của Gauge. Tham chiếu yếu cho phép garbage collector thu hồi đối tượng khi không còn tham chiếu mạnh nào khác giữ nó sống.
+Micrometer uses a weak reference to the Gauge's source object by default. A weak reference allows the garbage collector to reclaim the object when no other strong references keep it alive.
 
-Điều này có ý nghĩa quan trọng: đăng ký Gauge không đồng nghĩa với việc registry sở hữu vòng đời của đối tượng nguồn.
+This has an important implication: registering a Gauge does not mean the registry owns the lifecycle of the source object.
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng tạo đối tượng nguồn"] --> B["Đăng ký Gauge"]
-    B --> C["Registry giữ Gauge"]
-    C --> D["Gauge giữ tham chiếu yếu đến đối tượng"]
-    D --> E{"Ứng dụng còn tham chiếu mạnh?"}
-    E -->|"Có"| F["Gauge đọc được giá trị hiện tại"]
-    E -->|"Không"| G["Đối tượng có thể được GC thu hồi"]
-    G --> H["Gauge.value() trả về NaN"]
+    A["Application creates source object"] --> B["Register Gauge"]
+    B --> C["Registry holds Gauge"]
+    C --> D["Gauge holds weak reference to object"]
+    D --> E{"Application retains strong reference?"}
+    E -->|"Yes"| F["Gauge reads current value"]
+    E -->|"No"| G["Object may be reclaimed by GC"]
+    G --> H["Gauge.value() returns NaN"]
 ```
 
-Ví dụ sau dễ tạo ra Gauge mất giá trị:
+The following example easily produces a Gauge that loses its value:
 
 ```java
 public void registerQueueGauge(MeterRegistry registry) {
@@ -194,27 +194,27 @@ public void registerQueueGauge(MeterRegistry registry) {
 }
 ```
 
-Khi phương thức kết thúc, nếu không có nơi nào khác giữ `temporaryQueue`, đối tượng có thể được garbage collector thu hồi. Registry vẫn có thể chứa meter `queue.depth.temporary`, nhưng Gauge không còn đối tượng để đọc.
+When the method returns, if nothing else retains `temporaryQueue`, the object can be reclaimed by the garbage collector. The registry may still contain the `queue.depth.temporary` meter, yet the Gauge has no object left to read.
 
-Không dựa vào việc một biến local còn xuất hiện trong mã nguồn để kết luận đối tượng được giữ sống. JIT có thể xem một biến không còn được sử dụng là không còn cần thiết trước khi scope kết thúc. Hãy quản lý tham chiếu bằng field hoặc thành phần có vòng đời rõ ràng.
+Do not rely on a local variable merely appearing in source code to conclude the object is kept alive. The JIT may consider a variable no longer used unnecessary before the scope ends. Manage references via fields or components with clear lifecycles.
 
-## 4. Giá trị Gauge sau khi đối tượng bị giải phóng
+## 4. Gauge Value After the Object Is Reclaimed
 
-Khi đối tượng nguồn bị thu hồi, Micrometer không thể gọi hàm truy xuất trên đối tượng đó. Giá trị Gauge trong trường hợp này trở thành `NaN` (Not a Number).
+When the source object is reclaimed, Micrometer cannot invoke the accessor function on that object. The Gauge value in this situation becomes `NaN` (Not a Number).
 
-`NaN` có ý nghĩa khác với số 0:
+`NaN` carries a different meaning from zero:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| `0.0` | Đối tượng còn tồn tại và trạng thái hiện tại có giá trị bằng 0 |
-| Số dương | Đối tượng còn tồn tại và hàm truy xuất đọc được giá trị dương |
-| `NaN` | Đối tượng nguồn không còn khả dụng để Gauge đọc |
+| `0.0` | The object still exists and the current state has a value of 0 |
+| Positive number | The object still exists and the accessor function read a positive value |
+| `NaN` | The source object is no longer available for the Gauge to read |
 
-Không diễn giải `NaN` thành hàng đợi rỗng, không có tác vụ hoặc tài nguyên đã giải phóng thành công. Đây là dấu hiệu Gauge đã mất đối tượng được quan sát.
+Do not interpret `NaN` as an empty queue, zero tasks, or a successfully freed resource. It is a sign that the Gauge has lost its observed object.
 
-### Ví dụ kiểm tra tham chiếu yếu
+### Example Checking Weak References
 
-Có thể dùng WeakReference để kiểm tra đối tượng nguồn có còn được tham chiếu mạnh ở nơi khác hay không:
+You can use `WeakReference` to check whether the source object is still strongly referenced elsewhere:
 
 ```java
 import java.lang.ref.WeakReference;
@@ -234,17 +234,17 @@ static WeakReference<QueueState> registerTemporaryGauge(
 }
 ```
 
-Sau khi phương thức trả về, biến local không còn giữ đối tượng. Registry chỉ giữ tham chiếu yếu theo mặc định, vì vậy đối tượng có thể được thu hồi nếu không có tham chiếu mạnh nào khác.
+After the method returns, the local variable no longer retains the object. The registry holds only a weak reference by default, so the object can be reclaimed if no other strong reference exists.
 
-Có thể quan sát bằng mã chẩn đoán:
+You can observe this with diagnostic code:
 
 ```java
 WeakReference<QueueState> reference =
         registerTemporaryGauge(registry);
 
-System.gc(); // Chỉ là yêu cầu GC, không bảo đảm thu hồi ngay.
+System.gc(); // Only a GC request, does not guarantee immediate reclamation.
 
-// Sau khi xác nhận reference.get() == null:
+// After confirming reference.get() == null:
 double value = registry.get("queue.depth.temporary")
         .gauge()
         .value();
@@ -252,15 +252,15 @@ double value = registry.get("queue.depth.temporary")
 assert Double.isNaN(value);
 ```
 
-`System.gc()` chỉ là gợi ý cho JVM. Không có bảo đảm đối tượng sẽ được thu hồi ngay sau lời gọi. Nếu kiểm thử cần chờ garbage collection, hãy dùng timeout hữu hạn, kiểm tra WeakReference và tránh giả định thời điểm GC chính xác. Không nên tạo unit test phụ thuộc cứng vào một số lần gọi `System.gc()` hoặc một khoảng ngủ cố định vì kết quả có thể khác nhau giữa các JVM và điều kiện tải.
+`System.gc()` is only a hint to the JVM. There is no guarantee the object will be collected immediately after the call. If a test needs to wait for garbage collection, use a finite timeout, check the `WeakReference`, and avoid assuming exact GC timing. Do not create unit tests that hard-depend on a specific number of `System.gc()` calls or fixed sleep durations, as results can vary across JVMs and load conditions.
 
-Trong kiểm thử thông thường, nên ưu tiên xác minh cập nhật trạng thái bằng đối tượng được giữ sống rõ ràng. Hành vi thu hồi đối tượng có thể được kiểm tra riêng trong một test chuyên biệt hoặc kiểm thử tích hợp chạy trong JVM được kiểm soát.
+In regular testing, prefer verifying state updates using an explicitly retained object. Object reclamation behavior can be tested separately in a dedicated test or an integration test running in a controlled JVM.
 
-## 5. Giữ đối tượng nguồn sống đúng vòng đời
+## 5. Keeping the Source Object Alive for the Proper Lifecycle
 
-Cách xử lý thông thường là để thành phần sở hữu trạng thái giữ tham chiếu mạnh đến đối tượng mà Gauge quan sát.
+The standard approach is to let the component owning the state hold a strong reference to the object the Gauge observes.
 
-Trong Spring Boot, có thể inject QueueState vào một bean singleton:
+In Spring Boot, you can inject `QueueState` into a singleton bean:
 
 ```java
 import io.micrometer.core.instrument.Gauge;
@@ -284,50 +284,50 @@ public class QueueMetrics implements MeterBinder {
                         queueState,
                         QueueState::size
                 )
-                .description("Số phần tử hiện có trong hàng đợi")
+                .description("Number of items currently in the queue")
                 .baseUnit("tasks")
                 .register(registry);
     }
 }
 ```
 
-Bean QueueMetrics giữ field `queueState`; do đó đối tượng nguồn tiếp tục sống trong vòng đời của bean. Gauge có thể đọc được trạng thái khi registry thu thập metrics.
+The `QueueMetrics` bean holds the `queueState` field; therefore, the source object stays alive for the lifecycle of the bean. The Gauge can read the state when the registry collects metrics.
 
-Các nguyên tắc cần nhớ:
+Principles to remember:
 
-- Đặt đối tượng được quan sát trong field của bean hoặc một owner có vòng đời phù hợp.
-- Không chỉ truyền một đối tượng tạm thời vào Gauge builder rồi bỏ tham chiếu.
-- Nếu trạng thái được quản lý bởi queue hoặc cache, hãy để thành phần quản lý giữ đối tượng đó.
-- Hàm truy xuất nên nhanh, an toàn khi gọi đồng thời và không có side effect.
-- Không tạo một Gauge mới cho mỗi request hoặc mỗi đối tượng nghiệp vụ ngắn hạn.
+- Place the observed object in a bean field or an owner with an appropriate lifecycle.
+- Do not merely pass a temporary object into the Gauge builder and drop the reference.
+- If state is managed by a queue or cache, let the managing component hold that object.
+- The accessor function should be fast, safe under concurrent calls, and free of side effects.
+- Do not create a new Gauge for each request or short-lived business object.
 
-### Dùng strongReference(true) khi nào?
+### When to Use strongReference(true)
 
-Một số trường hợp có thể cấu hình Gauge giữ tham chiếu mạnh:
+Some cases may configure the Gauge to hold a strong reference:
 
 ```java
 Gauge.builder("queue.depth", queueState, QueueState::size)
-        .description("Số phần tử hiện có trong hàng đợi")
+        .description("Number of items currently in the queue")
         .strongReference(true)
         .register(registry);
 ```
 
-Khi bật `strongReference(true)`, Gauge giữ đối tượng nguồn sống cùng với meter. Điều này hữu ích khi registry thực sự cần sở hữu vòng đời tham chiếu, nhưng có thể làm đối tượng không được giải phóng dù ứng dụng không còn cần nó.
+When `strongReference(true)` is enabled, the Gauge keeps the source object alive alongside the meter. This is useful when the registry genuinely needs to own the reference lifecycle, though it can prevent the object from being freed even when the application no longer needs it.
 
-Chỉ dùng tham chiếu mạnh khi vòng đời meter được quản lý rõ ràng. Nếu đăng ký Gauge cho nhiều đối tượng ngắn hạn và giữ tham chiếu mạnh, registry có thể vô tình giữ lại toàn bộ các đối tượng đó. Khi tài nguyên kết thúc vòng đời, cần gỡ meter tương ứng hoặc giải phóng registry theo thiết kế.
+Only use a strong reference when the meter lifecycle is explicitly managed. If you register Gauges for many short-lived objects and hold strong references, the registry may inadvertently retain all of those objects. When a resource ends its lifecycle, remove the corresponding meter or release the registry as designed.
 
-Với bean ứng dụng có vòng đời dài và đã được giữ trong field, thường không cần bật `strongReference(true)`.
+With long-lived application beans already stored in fields, enabling `strongReference(true)` is usually unnecessary.
 
-## 6. Phân biệt giải phóng đối tượng và gỡ meter
+## 6. Distinguishing Object Reclamation from Meter Removal
 
-Có hai vòng đời khác nhau:
+There are two separate lifecycles:
 
-1. Vòng đời của đối tượng nguồn được Gauge quan sát.
-2. Vòng đời của Meter được đăng ký trong MeterRegistry.
+1. The lifecycle of the source object observed by the Gauge.
+2. The lifecycle of the `Meter` registered in `MeterRegistry`.
 
-Khi đối tượng nguồn bị garbage collector thu hồi, Gauge có thể trở thành `NaN`, nhưng meter vẫn còn trong registry. Việc thu hồi đối tượng không tự động xóa Meter.Id khỏi registry.
+When the source object is reclaimed by the garbage collector, the Gauge can become `NaN`, yet the meter remains in the registry. Reclaiming the object does not automatically delete `Meter.Id` from the registry.
 
-Nếu ứng dụng quản lý tài nguyên động và không còn cần quan sát một meter, hãy gỡ meter khi tài nguyên kết thúc:
+If the application manages dynamic resources and no longer needs to observe a meter, remove the meter when the resource ends:
 
 ```java
 import io.micrometer.core.instrument.Gauge;
@@ -358,18 +358,18 @@ public final class DynamicQueueGauge {
 }
 ```
 
-Trong ví dụ, `close()` loại bỏ meter khỏi registry. Thành phần quản lý tài nguyên cần gọi phương thức này khi queue không còn tồn tại hoặc không còn được quan sát. Nếu dùng strong reference, việc gỡ meter cũng giải phóng tham chiếu mạnh mà Gauge giữ.
+In the example, `close()` removes the meter from the registry. The resource-managing component should call this method when the queue no longer exists or is no longer observed. If using a strong reference, removing the meter also releases the strong reference held by the Gauge.
 
-Không tạo tên hoặc tag riêng theo từng ID ngẫu nhiên rồi để meter nằm lại trong registry. Dù đối tượng nguồn đã được thu hồi, số Meter.Id vẫn có thể tăng theo thời gian. Hãy dùng tên và tag có tập giá trị hữu hạn, đồng thời quản lý việc đăng ký và gỡ meter theo vòng đời tài nguyên.
+Do not create separate names or tags per random ID and leave meters sitting in the registry. Even after the source object has been reclaimed, the number of `Meter.Id` entries can still grow over time. Use names and tags with bounded value sets, and manage meter registration and removal according to resource lifecycle.
 
-## 7. Kiểm thử giá trị NaN và vòng đời
+## 7. Testing NaN Values and Lifecycle
 
-Có thể kiểm thử hai hành vi riêng biệt:
+Two distinct behaviors can be tested:
 
-- Giá trị Gauge phản ánh state khi đối tượng còn sống.
-- Giá trị Gauge trở thành `NaN` sau khi đối tượng nguồn bị thu hồi.
+- The Gauge value reflects state while the object is alive.
+- The Gauge value becomes `NaN` after the source object is reclaimed.
 
-Kiểm thử đầu tiên nên là unit test thông thường vì có thể kiểm soát vòng đời đối tượng:
+The first test should be a normal unit test because the object's lifecycle can be controlled:
 
 ```java
 @Test
@@ -387,9 +387,9 @@ void readsUpdatedValueWhileSourceIsAlive() {
 }
 ```
 
-Kiểm thử garbage collection cần thận trọng vì JVM quyết định thời điểm thu hồi. Có thể tạo WeakReference trong một helper method, sau đó chờ trong thời gian hữu hạn đến khi tham chiếu trở thành null. Chỉ sau khi xác nhận đối tượng đã được thu hồi mới kiểm tra `Double.isNaN(gauge.value())`.
+Garbage collection tests require care because the JVM decides when reclamation occurs. You can create a `WeakReference` in a helper method, then wait within a bounded time until the reference becomes null. Only after confirming the object was reclaimed should you assert `Double.isNaN(gauge.value())`.
 
-Ví dụ khung kiểm thử:
+Example test skeleton:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -418,7 +418,7 @@ void gaugeBecomesNaNWhenObservedObjectIsCollected()
     }
 
     assumeTrue(reference.get() == null,
-            "GC chưa thu hồi đối tượng trong thời hạn của test");
+            "GC did not reclaim the object within the test deadline");
 
     double value = registry.get("queue.depth.temporary")
             .gauge()
@@ -428,44 +428,44 @@ void gaugeBecomesNaNWhenObservedObjectIsCollected()
 }
 ```
 
-Khung trên minh họa cách chờ có giới hạn và xác nhận tham chiếu yếu. Trong bộ test thực tế, cần dùng cơ chế assumption hoặc phân loại test riêng nếu GC không xảy ra trong thời hạn. Không được xem trường hợp timeout là bằng chứng Gauge hoạt động sai.
+The skeleton above illustrates bounded waiting and weak reference verification. In a real test suite, use assumptions or isolate tests separately if GC does not happen within the deadline. Do not treat a timeout as proof that the Gauge is malfunctioning.
 
-Để kiểm tra ứng dụng production, có thể quan sát ba tín hiệu:
+To check a production application, observe three signals:
 
-- Giá trị Gauge có hợp lý khi đối tượng nguồn còn sống không?
-- Giá trị có chuyển thành `NaN` khi owner giải phóng đối tượng không?
-- Meter có được gỡ khỏi registry khi tài nguyên kết thúc vòng đời không?
+- Are Gauge values sensible while the source object is alive?
+- Does the value turn into `NaN` when the owner frees the object?
+- Is the meter removed from the registry when the resource ends its lifecycle?
 
-## 8. Các lỗi thường gặp
+## 8. Common Mistakes
 
-| Lỗi | Biểu hiện | Cách xử lý |
+| Mistake | Symptom | Resolution |
 | --- | --- | --- |
-| Đăng ký Gauge bằng đối tượng local rồi không giữ tham chiếu | Giá trị có thể chuyển thành NaN sau GC | Giữ đối tượng trong field hoặc owner có vòng đời rõ ràng |
-| Nghĩ registry giữ sống đối tượng nguồn | Gauge mất giá trị dù meter vẫn tồn tại | Hiểu mặc định là weak reference |
-| Dùng số 0 để biểu diễn đối tượng đã bị thu hồi | Dashboard hiểu nhầm là trạng thái rỗng | Phân biệt NaN với 0 |
-| Bật strongReference(true) cho nhiều đối tượng ngắn hạn | Registry giữ đối tượng lâu hơn dự kiến | Quản lý vòng đời và gỡ meter |
-| Tạo Gauge mới sau mỗi lần state thay đổi | Trùng Meter.Id hoặc tạo nhiều meter không cần thiết | Đăng ký một lần, cập nhật state object |
-| Đưa một giá trị snapshot bất biến vào Gauge | Gauge không phản ánh thay đổi sau đó | Truyền đối tượng mutable và hàm đọc trạng thái |
-| Dùng Gauge để đếm sự kiện | Mất các lần thay đổi giữa hai lần scrape | Dùng Counter |
-| Chỉ kiểm thử giá trị ngay sau register | Không phát hiện lỗi tham chiếu hoặc cập nhật | Kiểm tra nhiều trạng thái và vòng đời |
-| Dùng System.gc() như một bảo đảm | Test chập chờn giữa các môi trường | Chờ có timeout và xác nhận WeakReference |
+| Registering a Gauge with a local object and dropping the reference | Value may turn into `NaN` after GC | Keep the object in a field or an owner with a clear lifecycle |
+| Assuming the registry keeps the source object alive | Gauge loses its value even though the meter still exists | Understand the default is weak reference |
+| Using 0 to represent a reclaimed object | Dashboards misinterpret it as an empty state | Distinguish `NaN` from 0 |
+| Enabling `strongReference(true)` for many short-lived objects | Registry retains objects longer than intended | Manage lifecycle and remove meters |
+| Creating a new Gauge after every state change | Duplicate `Meter.Id` or creating unnecessary meters | Register once, update the state object |
+| Passing an immutable snapshot value into a Gauge | Gauge does not reflect subsequent changes | Pass a mutable object and a state-reading function |
+| Using a Gauge to count events | Changes between two scrapes are lost | Use a Counter |
+| Only testing the value right after `register` | Misses reference or update bugs | Test multiple states and lifecycles |
+| Treating `System.gc()` as a guarantee | Flaky tests across environments | Wait with a timeout and check `WeakReference` |
 
-## 9. Checklist thiết kế và kiểm thử Gauge
+## 9. Gauge Design and Testing Checklist
 
-Trước khi đưa Gauge vào ứng dụng, hãy kiểm tra:
+Before deploying a Gauge into an application, check:
 
-1. Đại lượng có thực sự là trạng thái hiện tại có thể tăng hoặc giảm không?
-2. Đối tượng nguồn có được giữ bằng tham chiếu mạnh trong suốt thời gian cần đo không?
-3. Hàm truy xuất có nhanh, an toàn khi gọi đồng thời và không gây side effect không?
-4. Gauge có được đăng ký một lần cho mỗi Meter.Id không?
-5. Kiểm thử đã xác nhận giá trị sau khi trạng thái thay đổi chưa?
-6. Nếu đối tượng nguồn bị thu hồi, hệ thống có nhận biết giá trị NaN không?
-7. Nếu tài nguyên kết thúc vòng đời, meter có được gỡ khỏi registry không?
-8. Có tránh bật strong reference cho các đối tượng ngắn hạn không?
-9. Dashboard có phân biệt NaN, missing series và giá trị 0 không?
+1. Is the quantity truly a current state that can increase or decrease?
+2. Is the source object held by a strong reference for the entire measurement period?
+3. Is the accessor function fast, safe under concurrent calls, and free of side effects?
+4. Is the Gauge registered once per `Meter.Id`?
+5. Do tests verify the value after state changes?
+6. If the source object is reclaimed, does the system recognize `NaN` values?
+7. When a resource ends its lifecycle, is the meter removed from the registry?
+8. Is enabling strong references avoided for short-lived objects?
+9. Do dashboards distinguish `NaN`, missing series, and zero values?
 
-## Kết luận
+## Conclusion
 
-Gauge luôn biểu diễn giá trị hiện tại mà hàm truy xuất đọc được từ đối tượng nguồn. Khi trạng thái thay đổi, lần thu thập tiếp theo sẽ đọc giá trị mới. Khi đối tượng nguồn bị garbage collector thu hồi, Gauge mặc định không giữ đối tượng sống thay cho ứng dụng và giá trị có thể trở thành `NaN`.
+A Gauge always represents the current value that the accessor function reads from the source object. When state changes, the next collection reads the new value. When the source object is reclaimed by the garbage collector, the Gauge by default does not keep the object alive on behalf of the application and the value can become `NaN`.
 
-Hãy để thành phần sở hữu trạng thái giữ tham chiếu mạnh trong đúng vòng đời cần quan sát. Chỉ bật `strongReference(true)` khi đã có kế hoạch giải phóng rõ ràng. Khi tài nguyên kết thúc, gỡ meter khỏi registry để tránh giữ lại các Meter.Id không còn hữu ích. Kiểm thử cả cập nhật trạng thái và vòng đời đối tượng sẽ giúp Gauge phản ánh đúng hoạt động thực tế của ứng dụng Java.
+Let the state-owning component hold a strong reference for the exact lifecycle requiring observation. Only enable `strongReference(true)` when there is a clear release plan. When a resource ends, remove the meter from the registry to avoid retaining `Meter.Id` entries that are no longer useful. Testing both state updates and object lifecycles helps ensure Gauges accurately reflect the real behavior of a Java application.

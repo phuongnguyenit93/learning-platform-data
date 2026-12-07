@@ -1,68 +1,68 @@
-# Chọn đo trực tiếp bằng meter hoặc quan sát một thao tác bằng Observation
+# Choosing Direct Measurement with Meters or Observing an Operation with Observation
 
-Micrometer cung cấp hai cách phổ biến để đưa thông tin vận hành vào ứng dụng: ghi số đo trực tiếp bằng các meter, hoặc mô tả vòng đời của một thao tác bằng Observation. Hai cách này cùng phục vụ observability nhưng nằm ở hai mức trừu tượng khác nhau.
+Micrometer provides two common ways to bring operational visibility into an application: recording measurements directly with meters, or describing the lifecycle of an operation with Observation. Both approaches serve observability, but operate at different levels of abstraction.
 
-Meter phù hợp khi ứng dụng đã biết rõ đại lượng cần đo, chẳng hạn số đơn hàng được chấp nhận, độ sâu hàng đợi hoặc thời gian gọi một hàm. Observation phù hợp khi cần mô tả một thao tác có điểm bắt đầu, kết thúc, lỗi và ngữ cảnh; các bộ xử lý được đăng ký có thể chuyển thao tác đó thành metrics, trace hoặc loại telemetry khác.
+A meter fits when the application already knows the exact quantity to measure, such as accepted orders, queue depth, or the duration of calling a function. Observation fits when you need to describe an operation with a start, end, errors, and context; registered handlers can turn that operation into metrics, traces, or other telemetry types.
 
-Quyết định nên dựa vào câu hỏi vận hành cần trả lời và phạm vi của thao tác được đo. Không cần đưa mọi phép đo qua Observation, cũng không cần tự tạo Timer cho một thao tác đã được Observation ghi nhận thành thời lượng.
+The decision should be based on the operational question to answer and the scope of the operation being measured. There is no need to route every measurement through Observation, nor to manually create a Timer for an operation whose duration is already recorded by Observation.
 
-## 1. Meter và Observation nằm ở hai mức khác nhau
+## 1. Meters and Observation Operate at Different Levels
 
-### Đo trực tiếp bằng Meter
+### Direct Measurement with Meters
 
-Meter là một công cụ đo cụ thể được đăng ký trong `MeterRegistry`. Mỗi meter có tên, các tag và cấu hình tương ứng. Registry quản lý meter theo định danh đó để ứng dụng có thể ghi nhận số đo trong suốt vòng đời hoạt động.
+A meter is a specific measurement instrument registered in `MeterRegistry`. Each meter has a name, tags, and corresponding configuration. The registry manages meters by that identity so the application can record measurements throughout its lifecycle.
 
-Các loại meter thường gặp gồm:
+Common meter types include:
 
-| Meter | Đại lượng | Ví dụ vận hành |
+| Meter | Quantity | Operational examples |
 |---|---|---|
-| `Counter` | Số lần một sự kiện xảy ra; giá trị tăng dần | Số đơn hàng được chấp nhận, số lần xử lý thất bại |
-| `Gauge` | Giá trị hiện tại tại thời điểm được lấy mẫu | Số phần tử trong hàng đợi, số kết nối đang mở |
-| `Timer` | Thời lượng của thao tác và số lần ghi nhận | Độ trễ truy vấn, thời gian gọi cổng thanh toán |
-| `DistributionSummary` | Phân bố của một đại lượng không phải thời gian | Kích thước payload, số byte xử lý mỗi lần |
+| `Counter` | Number of times an event occurs; monotonically increasing value | Accepted orders, failed processing attempts |
+| `Gauge` | Current value at sampling time | Items in a queue, open connections |
+| `Timer` | Operation duration and recording count | Query latency, payment gateway call duration |
+| `DistributionSummary` | Distribution of a non-time quantity | Payload size, bytes processed per execution |
 
-Với cách này, mã ứng dụng chủ động chọn meter, thời điểm ghi nhận và tag cần gắn. Điều đó làm cho phép đo dễ hiểu, trực tiếp và thích hợp với những chỉ số có ý nghĩa riêng trong miền nghiệp vụ.
+With this approach, application code actively chooses the meter, recording point, and tags to attach. This makes measurements straightforward, direct, and suitable for indicators with domain-specific semantics.
 
-Một số điểm cần nhớ khi chọn meter:
+Key points to remember when choosing a meter:
 
-- `Timer` đã có số lần ghi nhận (`count`) cùng tổng thời lượng. Nếu mục tiêu chỉ là đếm số lần một thao tác được thực hiện và đo thời gian của chính thao tác đó, thường không cần tạo thêm một `Counter` trùng nghĩa.
-- `Gauge` biểu diễn trạng thái hiện tại, không phải số sự kiện tích lũy. Nó được lấy mẫu khi registry thu thập metrics; không nên dùng gauge để đếm số lần một hành động xảy ra.
-- Gauge của Micrometer giữ tham chiếu yếu đến đối tượng được quan sát. Đối tượng đó cần được ứng dụng giữ tham chiếu mạnh trong suốt thời gian cần đo, nếu không gauge có thể không còn đối tượng để đọc giá trị.
-- Mỗi tổ hợp tên meter và tag tạo ra một chuỗi thời gian riêng. Tag có quá nhiều giá trị khác nhau sẽ làm tăng cardinality và chi phí lưu trữ, truy vấn.
+- A `Timer` already tracks recording count (`count`) along with total duration. If the goal is merely to count how many times an operation executes and measure the duration of that same operation, you usually do not need a redundant `Counter`.
+- A `Gauge` represents current state, not cumulative event counts. It is sampled when the registry collects metrics; do not use a gauge to count how many times an action occurred.
+- Micrometer gauges hold a weak reference to the observed object. The application must retain a strong reference to that object for as long as measurement is needed; otherwise, the gauge may no longer have an object to read from.
+- Each combination of meter name and tags creates a distinct time series. Tags with too many distinct values increase cardinality as well as storage and query costs.
 
-### Quan sát thao tác bằng Observation
+### Observing Operations with Observation
 
-Observation mô tả một thao tác có vòng đời: bắt đầu, chạy trong một ngữ cảnh, kết thúc hoặc phát sinh lỗi. Ứng dụng tạo Observation thông qua `ObservationRegistry`. Các `ObservationHandler` đã đăng ký nhận những sự kiện trong vòng đời đó và chuyển chúng thành dữ liệu phù hợp.
+Observation describes an operation with a lifecycle: starting, running within a context, finishing, or encountering an error. Applications create Observations through `ObservationRegistry`. Registered `ObservationHandler` instances receive those lifecycle events and convert them into appropriate data.
 
-Ví dụ, cùng một Observation có thể được xử lý bởi:
+For example, the same Observation can be processed by:
 
-- Handler metrics để tạo số đo thời lượng và các tag có cardinality thấp.
-- Handler tracing để tạo span, thể hiện thao tác trong trace và liên kết nó với thao tác cha.
-- Handler tùy chỉnh để ghi nhận thông tin theo quy ước riêng của hệ thống.
+- A metrics handler to produce duration measurements and low-cardinality tags.
+- A tracing handler to create a span, representing the operation in a trace and linking it to its parent operation.
+- Custom handlers to record information according to the system's own conventions.
 
-Observation không tự động xuất metrics hoặc trace chỉ vì mã đã tạo một đối tượng Observation. Kết quả phụ thuộc vào các handler đang được cấu hình trong registry. Nếu chỉ có handler metrics, ứng dụng có metrics mà không nhất thiết có trace; nếu chưa có handler phù hợp, Observation vẫn mô tả vòng đời trong mã nhưng không tự tạo dữ liệu xuất ra backend.
+An Observation does not automatically export metrics or traces simply because code created an Observation object. The outcome depends on the handlers configured in the registry. If only a metrics handler is present, the application gets metrics without necessarily getting traces; if no appropriate handler is configured, Observation still models the lifecycle in code without emitting data to a backend.
 
-Một Observation thường đại diện cho một đơn vị công việc có ý nghĩa, chẳng hạn xử lý checkout, gọi dịch vụ bên ngoài, đọc dữ liệu hoặc xử lý một thông điệp. Nó có tên ổn định, ngữ cảnh, các key-value và trạng thái lỗi. Observation cũng có thể mở scope để các thao tác con nhận biết ngữ cảnh hiện tại và tạo quan hệ cha-con phù hợp.
+An Observation typically represents a meaningful unit of work, such as handling checkout, calling an external service, reading data, or processing a message. It has a stable name, context, key-values, and error status. An Observation can also open a scope so child operations perceive the current context and establish proper parent-child relationships.
 
-Observation phân biệt hai nhóm key-value:
+Observation distinguishes two groups of key-values:
 
-- **Low-cardinality key-value** có số lượng giá trị hữu hạn, ổn định, ví dụ `channel=web`, `result=success` hoặc `payment.method=card`. Đây là nhóm phù hợp để đưa vào metrics và tracing.
-- **High-cardinality key-value** có nhiều giá trị khác nhau, ví dụ mã yêu cầu hoặc mã đơn hàng. Các handler tracing mặc định thường có thể dùng nhóm này cho span, trong khi handler metrics không dùng chúng để tạo chuỗi thời gian. Handler tùy chỉnh có thể có quy tắc riêng, vì vậy vẫn cần xem xét dung lượng và dữ liệu nhạy cảm trước khi thêm giá trị.
+- **Low-cardinality key-values** have a finite, stable set of values, such as `channel=web`, `result=success`, or `payment.method=card`. This group is suitable for both metrics and tracing.
+- **High-cardinality key-values** have many distinct values, such as request IDs or order IDs. Default tracing handlers can typically use this group for spans, whereas metrics handlers do not use them to create time series. Custom handlers may have their own rules, so data volume and sensitivity should still be considered before adding values.
 
-Không đưa email, số điện thoại, mã khách hàng, mã giao dịch, request ID hoặc URL đầy đủ vào low-cardinality key-value. Các giá trị như vậy có thể tạo ra hàng triệu chuỗi thời gian nếu được chuyển thành tag metrics.
+Do not put emails, phone numbers, customer IDs, transaction IDs, request IDs, or full URLs into low-cardinality key-values. Such values can create millions of time series if converted into metric tags.
 
-## 2. Khi nào nên dùng Meter trực tiếp?
+## 2. When Should Direct Meters Be Used?
 
-Chọn meter trực tiếp khi câu hỏi cần trả lời là về một đại lượng cụ thể và không cần mô tả toàn bộ vòng đời thao tác để kết nối metrics với tracing.
+Choose direct meters when the question to answer is about a specific quantity and there is no need to model the full lifecycle of an operation to connect metrics with tracing.
 
-| Câu hỏi cần trả lời | Meter phù hợp | Lý do |
+| Question to answer | Appropriate meter | Reason |
 |---|---|---|
-| Có bao nhiêu đơn hàng được chấp nhận? | `Counter` | Đây là sự kiện nghiệp vụ cần đếm |
-| Hiện có bao nhiêu công việc đang chờ? | `Gauge` | Đây là trạng thái thay đổi theo thời gian |
-| Gọi cổng thanh toán mất bao lâu? | `Timer` | Cần đo thời lượng và số lần gọi |
-| Mỗi payload có kích thước bao nhiêu? | `DistributionSummary` | Cần quan sát phân bố của một đại lượng số |
+| How many orders are accepted? | `Counter` | It is a business event to count |
+| How many jobs are currently waiting? | `Gauge` | It is state that changes over time |
+| How long does calling the payment gateway take? | `Timer` | Needs duration and call count |
+| How large is each payload? | `DistributionSummary` | Needs to observe the distribution of a numeric quantity |
 
-Ví dụ, một thành phần metrics có thể đăng ký meter một lần khi khởi tạo rồi dùng lại trong các lần xử lý:
+For example, a metrics component can register meters once at initialization and reuse them across executions:
 
 ```java
 @Component
@@ -94,9 +94,9 @@ final class PaymentMetrics {
 }
 ```
 
-Trong ví dụ này, Timer đo thời lượng và số lần gọi gateway. Counter biểu diễn một sự kiện nghiệp vụ khác: kết quả thanh toán được chấp nhận. Hai meter không đếm cùng một ý nghĩa.
+In this example, the Timer measures duration and count of gateway calls. The Counter represents a different business event: an accepted payment outcome. The two meters do not count the same meaning.
 
-Gauge phù hợp với trạng thái mà ứng dụng có thể đọc tại thời điểm thu thập. Ví dụ sau đăng ký độ sâu hàng đợi dựa trên một đối tượng được giữ trong field:
+A Gauge fits state that the application can read at collection time. The following example registers queue depth backed by an object stored in a field:
 
 ```java
 final class QueueMetrics {
@@ -112,22 +112,22 @@ final class QueueMetrics {
 }
 ```
 
-Ứng dụng cập nhật `queueDepth` khi hàng đợi thay đổi; registry đọc giá trị hiện tại khi thu thập. Không gọi `increment()` trên gauge để biểu diễn sự kiện. Nếu cần đếm số công việc được đưa vào hàng đợi, hãy dùng một Counter riêng.
+The application updates `queueDepth` as the queue changes; the registry reads the current value upon collection. Do not call `increment()` on a gauge to represent events. If you need to count jobs enqueued, use a separate Counter.
 
-Meter trực tiếp thường là lựa chọn rõ ràng khi:
+Direct meters are usually the clear choice when:
 
-1. Chỉ số có định nghĩa cụ thể, độc lập với một vòng đời thao tác lớn hơn.
-2. Cần kiểm soát chính xác loại meter, tên, tag và cấu hình phân bố.
-3. Chỉ cần metrics, hoặc tracing không mang lại thêm thông tin cần thiết cho tình huống đó.
-4. Đo trạng thái dài hạn như độ sâu hàng đợi, số phiên đang hoạt động hoặc dung lượng bộ đệm.
+1. The metric has a specific definition independent of a broader operation lifecycle.
+2. You need precise control over meter type, name, tags, and distribution settings.
+3. Only metrics are needed, or tracing adds no further necessary insight for that scenario.
+4. Measuring long-lived state such as queue depth, active sessions, or buffer capacity.
 
-## 3. Khi nào nên dùng Observation?
+## 3. When Should Observation Be Used?
 
-Chọn Observation khi muốn đánh dấu ranh giới của một thao tác và giữ ngữ cảnh của thao tác đó xuyên suốt quá trình thực thi. Cách này đặc biệt hữu ích khi cần kết hợp thời lượng, kết quả, lỗi và trace trong cùng một đơn vị công việc.
+Choose Observation when you want to mark the boundary of an operation and keep that operation's context throughout execution. This approach is especially useful when combining duration, outcome, errors, and traces within a single unit of work.
 
-Ví dụ, một thao tác checkout có thể gọi nhiều thành phần: kiểm tra tồn kho, tính phí, gọi cổng thanh toán và ghi đơn hàng. Observation ở ranh giới checkout giúp hệ thống theo dõi toàn bộ thao tác; các thành phần con có thể tạo Observation riêng để trace thể hiện nơi phát sinh độ trễ.
+For example, a checkout operation may invoke multiple components: checking inventory, calculating fees, calling a payment gateway, and saving the order. An Observation at the checkout boundary helps track the entire operation; child components can create their own Observations so traces reveal where latency originates.
 
-Với Spring Boot đã cấu hình Micrometer Observation, có thể inject `ObservationRegistry` và dùng `observe` để quản lý vòng đời:
+In Spring Boot with Micrometer Observation configured, you can inject `ObservationRegistry` and use `observe` to manage the lifecycle:
 
 ```java
 @Service
@@ -152,9 +152,9 @@ final class CheckoutService {
 }
 ```
 
-Tên Observation `checkout.process` nên ổn định qua các lần gọi. Các giá trị `channel` và `payment.provider` chỉ nên dùng làm low-cardinality key-value nếu tập giá trị của chúng được giới hạn, chẳng hạn enum hoặc danh mục nhà cung cấp đã kiểm soát. `observe` bao quanh thao tác, quản lý việc bắt đầu và kết thúc; khi thao tác ném lỗi, Observation ghi nhận lỗi trước khi kết thúc rồi lỗi tiếp tục được truyền ra ngoài.
+The Observation name `checkout.process` should stay stable across invocations. The values `channel` and `payment.provider` should only be used as low-cardinality key-values if their value sets are bounded, such as enums or a controlled provider catalog. `observe` wraps the operation, managing start and stop; when the operation throws an error, Observation records the error before stopping and then lets the error propagate outward.
 
-Khi cần kiểm soát thủ công vòng đời, có thể gọi `start()`, mở scope và bảo đảm `stop()` luôn được gọi:
+When manual lifecycle control is needed, you can call `start()`, open a scope, and ensure `stop()` is always called:
 
 ```java
 Observation observation = Observation.createNotStarted(
@@ -171,95 +171,95 @@ try (Observation.Scope scope = observation.openScope()) {
 }
 ```
 
-Scope làm cho Observation hiện tại sẵn có trong quá trình thực thi đồng bộ, nhờ đó instrumentation ở các tầng gọi bên dưới có thể tham chiếu ngữ cảnh hiện tại. Khi chuyển công việc sang thread khác hoặc qua ranh giới bất đồng bộ, không nên giả định scope thread-local tự truyền theo; hãy cấu hình cơ chế context propagation phù hợp với cách ứng dụng thực thi.
+The scope makes the current Observation available during synchronous execution so instrumentation in downstream call layers can reference the current context. When transferring work to another thread or across asynchronous boundaries, do not assume a thread-local scope propagates automatically; configure context propagation suited to how the application executes.
 
-Observation thường là lựa chọn phù hợp khi:
+Observation is usually the right choice when:
 
-1. Cần đo một thao tác từ lúc bắt đầu đến lúc kết thúc, bao gồm cả thời lượng và lỗi.
-2. Cần cùng một instrumentation tạo metrics và trace thông qua các handler.
-3. Muốn các thao tác lồng nhau có quan hệ ngữ cảnh để điều tra một request hoặc một luồng xử lý.
-4. Muốn áp dụng quy ước đặt tên và key-value nhất quán cho nhiều thành phần.
+1. You need to measure an operation from start to finish, including duration and errors.
+2. You want the same instrumentation to produce metrics and traces through handlers.
+3. You want nested operations to share contextual relationships for investigating a request or processing flow.
+4. You want consistent naming and key-value conventions applied across multiple components.
 
-## 4. Bảng quyết định nhanh
+## 4. Quick Decision Table
 
-| Tình huống | Nên bắt đầu từ | Cách triển khai |
+| Scenario | Start with | How to implement |
 |---|---|---|
-| Đếm một sự kiện nghiệp vụ độc lập | Meter | Đăng ký Counter và tăng khi sự kiện thực sự xảy ra |
-| Đọc trạng thái hiện tại của tài nguyên | Meter | Đăng ký Gauge trên đối tượng có vòng đời ổn định |
-| Đo thời lượng một hàm hoặc một lời gọi riêng lẻ | Meter | Dùng Timer quanh đoạn mã cần đo |
-| Theo dõi một thao tác nghiệp vụ xuyên nhiều tầng | Observation | Tạo Observation ở ranh giới thao tác và mở scope khi cần |
-| Cần thời lượng và trace cho cùng một thao tác | Observation | Cấu hình handler metrics và tracing trên ObservationRegistry |
-| Cần cả số đo nghiệp vụ riêng và trace của thao tác | Kết hợp | Dùng Observation cho vòng đời; thêm meter riêng cho sự kiện hoặc trạng thái khác nghĩa |
+| Counting an independent business event | Meter | Register a Counter and increment when the event actually occurs |
+| Reading current state of a resource | Meter | Register a Gauge on an object with a stable lifecycle |
+| Measuring duration of a single function or call | Meter | Use a Timer around the measured code section |
+| Tracking a business operation across multiple layers | Observation | Create an Observation at the operation boundary and open a scope when needed |
+| Needing duration and trace for the same operation | Observation | Configure metrics and tracing handlers on ObservationRegistry |
+| Needing both custom business metrics and operation tracing | Combined | Use Observation for the lifecycle; add separate meters for events or states with distinct meanings |
 
-Có thể hình dung quy trình lựa chọn như sau:
+The selection flow can be visualized as follows:
 
 ```mermaid
 flowchart TD
-    A[Đặt câu hỏi vận hành cần trả lời] --> B{Cần theo dõi vòng đời của một thao tác?}
-    B -- Không --> C{Đại lượng cần đo là gì?}
-    C -- Sự kiện --> D[Counter]
-    C -- Trạng thái hiện tại --> E[Gauge]
-    C -- Thời lượng --> F[Timer]
-    C -- Phân bố giá trị --> G[DistributionSummary]
-    B -- Có --> H{Có cần metrics và trace cùng ngữ cảnh?}
-    H -- Có --> I[Observation với các handler phù hợp]
-    H -- Chỉ cần vòng đời hoặc metrics --> J[Observation với handler cần thiết]
-    I --> K[Thêm Meter riêng nếu có chỉ số nghiệp vụ độc lập]
+    A[Define the operational question to answer] --> B{Need to track an operation's lifecycle?}
+    B -- No --> C{What quantity needs to be measured?}
+    C -- Event --> D[Counter]
+    C -- Current state --> E[Gauge]
+    C -- Duration --> F[Timer]
+    C -- Value distribution --> G[DistributionSummary]
+    B -- Yes --> H{Need metrics and traces with shared context?}
+    H -- Yes --> I[Observation with appropriate handlers]
+    H -- Only lifecycle or metrics --> J[Observation with required handlers]
+    I --> K[Add separate Meters if there are independent business indicators]
     J --> K
 ```
 
-Sơ đồ chỉ là điểm khởi đầu. Một thao tác có thể cần Observation để theo dõi thời lượng và lỗi, đồng thời cần Counter để đếm một kết quả nghiệp vụ đặc biệt. Điều quan trọng là mỗi số đo phải có ý nghĩa riêng và không lặp lại cùng một đại lượng.
+The diagram is only a starting point. An operation might need an Observation to track duration and errors, while also needing a Counter to count a specific business outcome. What matters is that each measurement has its own distinct meaning and does not duplicate the same quantity.
 
-## 5. Có thể kết hợp Meter và Observation như thế nào?
+## 5. How Can Meters and Observation Be Combined?
 
-Hai API bổ sung cho nhau. Một quy tắc thực tế là dùng Observation cho ranh giới của thao tác, rồi dùng meter trực tiếp cho các số đo không được biểu diễn đầy đủ bởi vòng đời đó.
+The two APIs complement each other. A practical rule is to use Observation for operation boundaries, and use direct meters for measurements not fully represented by that lifecycle.
 
-Ví dụ với quy trình xử lý đơn hàng:
+For example, in an order-processing workflow:
 
-- Observation `order.process` ghi nhận thời lượng, lỗi và ngữ cảnh của toàn bộ quy trình.
-- Counter `orders.accepted` đếm số đơn hàng đã vượt qua kiểm tra nghiệp vụ và được chấp nhận.
-- Gauge `orders.queue.depth` phản ánh số đơn hàng đang chờ xử lý tại thời điểm thu thập.
-- DistributionSummary `orders.payload.size` ghi nhận phân bố kích thước dữ liệu đầu vào.
+- Observation `order.process` records duration, errors, and context for the overall workflow.
+- Counter `orders.accepted` counts orders that passed business validation and were accepted.
+- Gauge `orders.queue.depth` reflects orders currently waiting to be processed at collection time.
+- DistributionSummary `orders.payload.size` records the distribution of input data sizes.
 
-Các phép đo trên trả lời những câu hỏi khác nhau. Nếu handler metrics đã tạo Timer cho `order.process`, không nên tạo thêm Timer thủ công chỉ để đo lại cùng thời lượng và cùng số lần gọi. Việc ghi trùng sẽ làm dashboard khó diễn giải và có thể khiến người vận hành cộng nhầm số liệu.
+These measurements answer different questions. If the metrics handler already creates a Timer for `order.process`, do not create an additional manual Timer just to measure the same duration and call count again. Duplicate recording makes dashboards confusing and can lead operators to double-count figures.
 
-Tương tự, không nên dùng một Observation cho mọi hàm tiện ích nhỏ. Chọn ranh giới có ý nghĩa với người vận hành: request, thao tác nghiệp vụ, lời gọi phụ thuộc bên ngoài hoặc một đơn vị xử lý nền. Quá nhiều Observation lồng nhau có thể làm trace rối và tăng lượng dữ liệu cần xử lý.
+Similarly, do not use an Observation for every tiny utility method. Pick boundaries meaningful to operators: requests, business operations, external dependency calls, or a unit of background processing. Too many nested Observations can clutter traces and increase data volume to process.
 
-## 6. Kiểm soát cardinality và tên đo
+## 6. Controlling Cardinality and Measurement Names
 
-Cardinality là yếu tố cần xem xét ngay khi thiết kế meter hoặc Observation. Một tag có số lượng giá trị không giới hạn có thể tạo ra một chuỗi thời gian mới cho mỗi giá trị. Điều này làm tăng bộ nhớ, dung lượng lưu trữ, chi phí truy vấn và độ khó khi vận hành.
+Cardinality is a factor to evaluate as soon as you design a meter or Observation. A tag with an unbounded number of values can create a new time series for every value. This increases memory, storage capacity, query cost, and operational difficulty.
 
-Ví dụ tag có tập giá trị thường có thể kiểm soát:
+Examples of tags with typically controllable value sets:
 
 - `method=GET|POST|PUT|DELETE`
 - `outcome=success|failure`
 - `payment.method=card|bank_transfer|wallet`
 - `region=ap_southeast_1|ap_northeast_1`
 
-Ví dụ giá trị thường không phù hợp làm tag metrics:
+Examples of values generally unsuitable as metric tags:
 
-- `user.id` hoặc `order.id`
-- Email, số điện thoại hoặc tên khách hàng
-- Request ID, trace ID hoặc session ID
-- URL đầy đủ có path động hoặc query string
-- Nội dung lỗi, câu SQL đã nội suy tham số hoặc dữ liệu đầu vào tùy ý
+- `user.id` or `order.id`
+- Email, phone number, or customer name
+- Request ID, trace ID, or session ID
+- Full URL with dynamic path or query string
+- Error message, SQL query with interpolated parameters, or arbitrary input data
 
-Đối với meter trực tiếp, chỉ đăng ký tag từ tập giá trị đã giới hạn. Tránh tạo meter với tag tùy ý theo từng request. Đối với Observation, đưa thông tin có tập giá trị hữu hạn vào low-cardinality key-value; chỉ đưa thông tin cần thiết cho việc điều tra vào high-cardinality key-value khi handler và chính sách dữ liệu cho phép.
+For direct meters, only register tags from a bounded value set. Avoid creating meters with arbitrary per-request tags. For Observation, put information with a finite value set into low-cardinality key-values; only put details needed for investigation into high-cardinality key-values when handlers and data policies allow.
 
-Tên meter và tên Observation cũng nên ổn định, mô tả đại lượng hoặc thao tác, và tuân theo quy ước đặt tên của hệ thống. Không ghép ID người dùng, ID request hoặc timestamp vào tên. Thông tin phân loại nên nằm trong tag có cardinality được kiểm soát.
+Meter names and Observation names should also be stable, describe the quantity or operation, and follow the system's naming conventions. Do not concatenate user IDs, request IDs, or timestamps into the name. Classification details belong in tags with controlled cardinality.
 
-## 7. Tích hợp với Spring Boot
+## 7. Integrating with Spring Boot
 
-Trong ứng dụng Spring Boot, Actuator và các registry Micrometer được cấu hình sẽ cung cấp các bean phục vụ metrics. Spring Boot cũng tích hợp Observation để các thành phần được hỗ trợ có thể phát ra Observation theo quy ước chung. Khi backend metrics và tracing tương ứng đã được cấu hình, các handler phù hợp sẽ chuyển Observation thành dữ liệu telemetry.
+In a Spring Boot application, Actuator and configured Micrometer registries provide beans for metrics. Spring Boot also integrates Observation so supported components can emit Observations following shared conventions. When the corresponding metrics and tracing backends are configured, appropriate handlers turn Observations into telemetry data.
 
-Khi viết service:
+When writing services:
 
-- Inject `MeterRegistry` nếu thành phần cần đăng ký Counter, Gauge, Timer hoặc DistributionSummary trực tiếp.
-- Inject `ObservationRegistry` nếu thành phần cần bao quanh một thao tác bằng Observation.
-- Ưu tiên tái sử dụng các bean registry do Spring quản lý; tránh tự tạo registry riêng trong service vì dữ liệu có thể không đi đến backend mà ứng dụng đang xuất.
-- Kiểm tra dependency và cấu hình registry của backend. Có Observation trong mã không đồng nghĩa metrics hoặc trace đã được xuất thành công.
+- Inject `MeterRegistry` if the component needs to register Counter, Gauge, Timer, or DistributionSummary directly.
+- Inject `ObservationRegistry` if the component needs to wrap an operation with Observation.
+- Prefer reusing Spring-managed registry beans; avoid creating separate registries inside services because data may not reach the backend the application exports to.
+- Check backend registry dependencies and configuration. Having Observation in code does not mean metrics or traces are exported successfully.
 
-Nếu tạo ObservationRegistry thủ công ngoài cấu hình tự động của Spring Boot, cần đăng ký các handler cần thiết. Ví dụ, trong một bài kiểm thử hoặc ứng dụng Micrometer độc lập, có thể nối handler metrics với `SimpleMeterRegistry`:
+If creating an ObservationRegistry manually outside Spring Boot's auto-configuration, register the necessary handlers. For example, in a test or standalone Micrometer application, you can wire the metrics handler with `SimpleMeterRegistry`:
 
 ```java
 SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
@@ -274,13 +274,13 @@ Observation.createNotStarted("checkout.process", observationRegistry)
         .observe(() -> checkout());
 ```
 
-Đoạn mã này minh họa mối nối giữa Observation và metrics. Trong ứng dụng Spring Boot đã tự cấu hình handler, không đăng ký thêm một handler giống hệt nếu không có chủ đích, vì cấu hình trùng có thể làm việc ghi nhận khó kiểm soát.
+This snippet illustrates the connection between Observation and metrics. In a Spring Boot application that already auto-configures handlers, do not register another identical handler unintentionally, as duplicate configuration can make recording behavior hard to control.
 
-## 8. Kiểm thử instrumentation
+## 8. Testing Instrumentation
 
-Kiểm thử cần xác minh ý nghĩa của phép đo, không chỉ xác minh mã gọi được API Micrometer.
+Tests should verify the semantics of measurements, not merely that the code compiles and calls the Micrometer API.
 
-Với meter trực tiếp, `SimpleMeterRegistry` giúp kiểm tra số lần tăng, số lần ghi nhận hoặc giá trị đã ghi mà không cần khởi chạy backend metrics:
+For direct meters, `SimpleMeterRegistry` allows verifying increment counts, recording counts, or recorded values without starting a metrics backend:
 
 ```java
 SimpleMeterRegistry registry = new SimpleMeterRegistry();
@@ -294,32 +294,32 @@ assertThat(counter.count()).isEqualTo(1.0);
 assertThat(timer.count()).isEqualTo(1L);
 ```
 
-Với Observation, có thể dùng `TestObservationRegistry` từ artifact `micrometer-observation-test` hoặc một ObservationHandler kiểm thử để xác minh tên, low-cardinality key-value, trạng thái lỗi và việc kết thúc Observation. Nếu kiểm tra việc chuyển Observation thành metrics, kết hợp ObservationRegistry với `SimpleMeterRegistry` và handler metrics như ví dụ ở phần trước.
+For Observation, you can use `TestObservationRegistry` from the `micrometer-observation-test` artifact or a test ObservationHandler to verify the name, low-cardinality key-values, error state, and Observation completion. If testing the conversion of Observations into metrics, pair ObservationRegistry with `SimpleMeterRegistry` and the metrics handler as in the previous example.
 
-Một bộ kiểm thử hữu ích nên bao phủ các tình huống sau:
+A useful test suite should cover the following scenarios:
 
-1. Thao tác thành công tạo đúng phép đo và ghi nhận kết quả mong đợi.
-2. Thao tác thất bại vẫn kết thúc Observation và có thông tin lỗi.
-3. Tag được phát ra thuộc tập giá trị đã định nghĩa; không có ID hoặc dữ liệu đầu vào tùy ý lọt vào metrics.
-4. Timer hoặc Counter không bị ghi hai lần cho cùng một ý nghĩa.
-5. Gauge đọc trạng thái hiện tại của đúng đối tượng được ứng dụng giữ tham chiếu.
+1. Successful operations produce the right measurements and record expected outcomes.
+2. Failed operations still finish the Observation and carry error information.
+3. Emitted tags belong to the defined value set; no IDs or arbitrary input data leak into metrics.
+4. Timers or Counters are not recorded twice for the same meaning.
+5. Gauges read the current state of the exact object referenced by the application.
 
-## 9. Những lỗi thiết kế thường gặp
+## 9. Common Design Mistakes
 
-**Dùng Counter để thay Timer khi cần đo thời lượng.** Counter chỉ cho biết số lần sự kiện xảy ra. Timer vừa ghi thời lượng vừa có số lần ghi nhận, nên phù hợp hơn khi câu hỏi bao gồm độ trễ.
+**Using a Counter instead of a Timer when duration is needed.** A Counter only tells how many times an event occurred. A Timer records both duration and recording count, making it more suitable when the question involves latency.
 
-**Dùng Gauge để đếm sự kiện.** Gauge phản ánh một giá trị hiện tại được lấy mẫu. Dùng Counter cho số sự kiện tích lũy và Gauge cho trạng thái.
+**Using a Gauge to count events.** A Gauge reflects a sampled current value. Use a Counter for cumulative event counts and a Gauge for state.
 
-**Đo cùng một thời lượng bằng cả Observation và Timer thủ công.** Nếu Observation handler đã tạo Timer cho thao tác, meter thứ hai có thể ghi trùng. Chỉ thêm Timer riêng khi nó đo một đoạn công việc khác có ý nghĩa độc lập.
+**Measuring the same duration with both Observation and a manual Timer.** If an Observation handler already creates a Timer for the operation, the second meter can duplicate recordings. Only add a separate Timer when it measures a different piece of work with an independent meaning.
 
-**Đưa ID động vào tag metrics.** Điều này tạo cardinality cao và làm tăng chi phí vận hành. Hãy dùng các nhóm giá trị hữu hạn cho metrics; cân nhắc high-cardinality key-value cho tracing khi thật sự cần.
+**Putting dynamic IDs into metric tags.** This creates high cardinality and increases operational cost. Use finite value groups for metrics; consider high-cardinality key-values for tracing when genuinely needed.
 
-**Cho rằng Observation tự xuất telemetry.** Observation cần handler phù hợp và registry/backend được cấu hình. Hãy kiểm tra đường đi từ ObservationRegistry đến nơi nhận metrics hoặc trace.
+**Assuming Observation exports telemetry automatically.** Observation requires appropriate handlers and configured registries/backends. Verify the path from ObservationRegistry to the metrics or trace destination.
 
-**Tạo Observation ở mọi hàm nhỏ.** Chỉ đặt ranh giới tại những thao tác có ý nghĩa để người vận hành hiểu được trace và metrics.
+**Creating Observations on every small method.** Only place boundaries on meaningful operations so operators can understand traces and metrics.
 
-## 10. Kết luận lựa chọn trong thiết kế
+## 10. Design Choice Conclusion
 
-Hãy bắt đầu từ câu hỏi mà dashboard, cảnh báo hoặc người điều tra sự cố cần trả lời. Nếu câu hỏi nói về một sự kiện, trạng thái hoặc đại lượng cụ thể, chọn meter tương ứng. Nếu câu hỏi nói về toàn bộ vòng đời của một thao tác và cần ngữ cảnh để kết nối thời lượng, lỗi với trace, chọn Observation.
+Start from the question that dashboards, alerts, or incident responders need to answer. If the question is about a specific event, state, or quantity, choose the corresponding meter. If the question is about the entire lifecycle of an operation and needs context connecting duration and errors with traces, choose Observation.
 
-Khi hai nhu cầu cùng tồn tại, dùng Observation cho vòng đời thao tác và meter trực tiếp cho các chỉ số nghiệp vụ hoặc trạng thái độc lập. Đặt tên ổn định, giữ tag ở cardinality có thể kiểm soát, kiểm thử cả trường hợp thành công lẫn thất bại, và xác minh handler thực sự đưa dữ liệu đến backend mong muốn.
+When both needs coexist, use Observation for the operation lifecycle and direct meters for independent business indicators or state. Choose stable names, keep tag cardinality controllable, test both success and failure cases, and verify that handlers actually deliver data to the intended backend.

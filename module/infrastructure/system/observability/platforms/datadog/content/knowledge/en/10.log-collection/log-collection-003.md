@@ -1,76 +1,76 @@
-# Gán service, source, status, host và tags cho log
+# Assigning Service, Source, Status, Host, and Tags to Logs
 
-Một log có nội dung đầy đủ vẫn khó điều tra nếu bị gán sai dịch vụ, công nghệ nguồn hoặc host. Ngược lại, gắn nhiều nhãn nhưng không phân biệt vai trò của chúng có thể tạo bộ lọc khó hiểu và làm mất liên kết giữa logs, metrics và traces.
+A log with complete content is still hard to investigate if assigned the wrong service, source technology, or host. Conversely, attaching many labels without distinguishing their roles creates confusing filters and breaks links across logs, metrics, and traces.
 
-Bài này hướng dẫn thiết kế ngữ cảnh cho log, cấu hình service/source/tags tại nơi thu thập, chuẩn hóa status và kiểm tra host. Ví dụ dùng dịch vụ `checkout-api` trong môi trường lab; hãy thay đường dẫn và tên theo hệ thống thực tế.
+This lesson explains how to design log context, configure service/source/tags at collection time, normalize status, and verify host assignment. Examples use the `checkout-api` service in a lab environment; replace paths and names to match your real system.
 
-## 1. Năm loại thông tin cần phân biệt
+## 1. Five types of information to distinguish
 
-| Trường | Câu hỏi nó trả lời | Giá trị ví dụ |
+| Field | Question it answers | Example values |
 |---|---|---|
-| `service` | Ứng dụng hoặc dịch vụ nào tạo sự kiện? | `checkout-api` |
-| `source` | Log đến từ công nghệ hoặc integration nào? | `nginx`, `postgresql`, `checkout` |
-| `status` | Mức độ nghiêm trọng của log là gì? | `info`, `warning`, `error` |
-| `host` | Host gốc nào gắn với sự kiện? | Hostname mà Agent và hạ tầng nhận diện |
-| Tags | Log thuộc môi trường, phiên bản, đội hoặc vùng nào? | `env:lab`, `team:commerce` |
+| `service` | Which application or service generated the event? | `checkout-api` |
+| `source` | Which technology or integration did the log come from? | `nginx`, `postgresql`, `checkout` |
+| `status` | What is the log's severity level? | `info`, `warning`, `error` |
+| `host` | Which origin host is associated with the event? | Hostname recognized by the Agent and infrastructure |
+| Tags | Which environment, version, team, or region does the log belong to? | `env:lab`, `team:commerce` |
 
-Datadog dành cơ chế riêng cho các reserved attributes như service, source, status và host. Chúng không chỉ là các chuỗi bất kỳ nằm trong message. Các trường này tham gia trải nghiệm tìm kiếm, liên kết tín hiệu và xử lý log. [Attributes and Aliasing](https://docs.datadoghq.com/logs/log_configuration/attributes_naming_convention/).
+Datadog provides dedicated handling for reserved attributes such as service, source, status, and host. They are not merely arbitrary strings inside the message. These fields power search experience, signal correlation, and log processing. [Attributes and Aliasing](https://docs.datadoghq.com/logs/log_configuration/attributes_naming_convention/).
 
-Một cách phân loại hữu ích:
+A useful categorization:
 
-- **Danh tính dịch vụ:** service, env và version.
-- **Ngữ cảnh thu thập:** source, host và metadata container.
-- **Nội dung sự kiện:** message, status, mã lỗi, đường dẫn thao tác.
-- **Chiều phân tích chung:** team, region, component và các tag được quản trị.
+- **Service identity:** service, env, and version.
+- **Collection context:** source, host, and container metadata.
+- **Event payload:** message, status, error code, operation path.
+- **Shared analytical dimensions:** team, region, component, and governed tags.
 
-Không buộc mọi loại thông tin vào cùng một trường. Ví dụ `checkout-api-prod-v2-host17` là một tên service khó dùng để so sánh phiên bản hoặc môi trường.
+Do not cram every piece of information into one field. For instance, `checkout-api-prod-v2-host17` is a service name that makes comparing versions or environments difficult.
 
-## 2. Service là danh tính ứng dụng, source là công nghệ nguồn
+## 2. Service is application identity; source is origin technology
 
-Một service có thể có nhiều loại log. Chẳng hạn:
+One service can emit multiple types of logs. For example:
 
 | Log | service | source |
 |---|---|---|
-| Log ứng dụng checkout | `checkout-api` | `checkout` hoặc nguồn phù hợp với formatter/integration |
-| Access log NGINX phục vụ checkout | `checkout-edge` theo mô hình dịch vụ của đội | `nginx` |
-| Log PostgreSQL | Tên dịch vụ database đã thống nhất | `postgresql` |
+| Checkout application logs | `checkout-api` | `checkout` or a source matching the formatter/integration |
+| NGINX access logs serving checkout | `checkout-edge` per team service model | `nginx` |
+| PostgreSQL logs | Agreed database service name | `postgresql` |
 
-Service không nhất thiết phải trùng source. Source giúp lựa chọn pipeline tích hợp và parser phù hợp; khi dùng một integration có sẵn, chọn đúng tên source của integration đó.
+`service` does not have to match `source`. `source` helps select built-in pipelines and appropriate parsers; when using an existing integration, pick that integration's exact source name.
 
-Không gán `source:nginx` cho JSON nghiệp vụ tùy ý chỉ để nhận một pipeline có sẵn. Pipeline có thể không hiểu format, hoặc xử lý các thuộc tính theo giả định không đúng với ứng dụng.
+Do not assign `source:nginx` to arbitrary business JSON logs just to trigger a built-in pipeline. That pipeline may not understand the format, or it may process attributes based on assumptions that do not fit your application.
 
-Với nguồn tùy chỉnh, chọn một tên ổn định như `checkout` và thiết kế pipeline tương ứng nếu cần. JSON vẫn có thể được parse tự động; tên source tùy chỉnh không tự tạo parser nghiệp vụ đặc thù.
+For custom sources, choose a stable name like `checkout` and design a corresponding pipeline if needed. JSON can still be parsed automatically; a custom source name does not automatically create a domain-specific parser.
 
-Service cần thống nhất với APM khi cùng một ứng dụng. `checkout-api` trong traces nhưng `checkout_api_prod` trong logs sẽ gây khó khăn cho việc đi từ triệu chứng tới log liên quan. Dùng tag env để phân biệt production thay vì thêm môi trường vào service một cách không nhất quán.
+`service` must match APM when referring to the same application. Having `checkout-api` in traces but `checkout_api_prod` in logs makes jumping from symptoms to related logs difficult. Use the `env` tag to distinguish production rather than appending environment names inconsistently to `service`.
 
-## 3. Chọn nơi chịu trách nhiệm gán từng trường
+## 3. Assign ownership for setting each field
 
-Một log có thể nhận ngữ cảnh từ nhiều tầng. Ghi rõ tầng nào chịu trách nhiệm chính giúp giảm xung đột.
+A log can receive context from multiple layers. Documenting which layer holds primary responsibility reduces conflicts.
 
-| Thông tin | Nơi thường cung cấp | Điều cần kiểm tra |
+| Information | Typical source | What to verify |
 |---|---|---|
-| service | Cấu hình thu thập, Unified Service Tagging hoặc nội dung được remap | Giá trị cuối cùng có khớp dịch vụ thật không |
-| source | Cấu hình log hoặc metadata tương ứng | Có khớp công nghệ và pipeline cần chạy không |
-| status | Trường severity trong log, parsing và Status Remapper | Trường chính thức có đúng với mức nguồn không |
-| host | Agent, forwarder hoặc JSON preprocessing theo thiết kế | Có gán nhầm host trung gian hay host của hệ thống khác không |
-| env/version | Cấu hình triển khai hoặc tag theo workload | Có một giá trị nhất quán cho sự kiện không |
-| team/region/component | Cấu hình nguồn hoặc metadata được trích xuất | Có đúng phạm vi và không xung đột với tag kế thừa không |
+| service | Collection config, Unified Service Tagging, or remapped content | Does the final value match the real service? |
+| source | Log config or corresponding metadata | Does it match the technology and intended pipeline? |
+| status | Severity field in the log, parsing, and Status Remapper | Does the official field match source severity? |
+| host | Agent, forwarder, or JSON preprocessing by design | Is an intermediary or target host accidentally assigned? |
+| env/version | Deployment config or workload tags | Is there one consistent value per event? |
+| team/region/component | Source config or extracted metadata | Is it scoped properly without conflicting with inherited tags? |
 
-Agent, preprocessing và pipeline không tạo thành một quy tắc đơn giản “giá trị viết sau cùng luôn thắng”. Từng loại trường và processor có hành vi riêng.
+The Agent, preprocessing, and pipelines do not follow a naive "last value written always wins" rule. Each field type and processor has its own behavior.
 
-Hãy thiết kế một nguồn có trách nhiệm cho mỗi danh tính, rồi kiểm tra giá trị chính thức sau xử lý. Khi phải duy trì nhiều nguồn khai báo, chúng cần thống nhất bằng cấu hình triển khai thay vì dựa vào thứ tự tình cờ.
+Design one authoritative source for each identity field, then verify the official values after processing. When multiple declaration points must be maintained, keep them aligned through deployment config rather than relying on incidental ordering.
 
-## 4. Ví dụ thu thập file trên host
+## 4. Host file collection example
 
-Giả sử ứng dụng ghi JSON một dòng vào `/var/log/checkout/app.log`, Agent đã kết nối đúng Datadog site và tài khoản dịch vụ đọc được file.
+Assume the application writes single-line JSON to `/var/log/checkout/app.log`, the Agent connects to the right Datadog site, and the service account has read access to the file.
 
-Trong cấu hình chính của Agent, bật thu thập log nếu chưa bật:
+In the main Agent configuration, enable log collection if not already enabled:
 
 ```yaml
 logs_enabled: true
 ```
 
-Trong cấu hình nguồn log, chẳng hạn thư mục `conf.d/checkout.d/`, dùng một file `conf.yaml` với nội dung:
+In a log source configuration, such as inside `conf.d/checkout.d/`, use a `conf.yaml` file with:
 
 ```yaml
 logs:
@@ -85,68 +85,68 @@ logs:
       - component:api
 ```
 
-Sau thay đổi, áp dụng cấu hình theo phương thức quản lý Agent của môi trường và xem `datadog-agent status` để xác nhận nguồn log đang được theo dõi. Một dòng log phải kết thúc bằng newline để Agent có thể gửi. [Host Agent Log Collection](https://docs.datadoghq.com/agent/logs/).
+After making changes, apply the configuration per your environment's Agent management workflow and check `datadog-agent status` to confirm the log source is being tailed. Each log line must end with a newline for the Agent to ship it. [Host Agent Log Collection](https://docs.datadoghq.com/agent/logs/).
 
-Ví dụ gán env ở nguồn log để phạm vi rõ ràng. Nếu một host chạy cả lab và production, đặt `env:lab` toàn cục cho host có thể gắn nhầm ngữ cảnh cho dữ liệu khác.
+This example sets `env` at the log source so its scope is explicit. If a host runs both lab and production workloads, setting `env:lab` globally on the host can mislabel unrelated data.
 
-Không thêm `status: error` vào toàn bộ cấu hình nguồn chỉ vì muốn bắt log lỗi. Một file có thể chứa info, warning và error; severity nên được xác định cho từng sự kiện.
+Do not add `status: error` to the entire source configuration simply because you want to capture errors. A single file may contain info, warning, and error logs; severity should be determined per event.
 
-Cũng không dùng một tag thường `host:...` để tự sửa danh tính host chính thức. Kiểm tra cơ chế host mà Agent hoặc preprocessing đang sử dụng.
+Likewise, do not use a plain `host:...` tag to manually override the official host identity. Check the host resolution mechanism used by the Agent or preprocessing.
 
-## 5. Thiết kế JSON log để ngữ cảnh không bị mơ hồ
+## 5. Design JSON logs for unambiguous context
 
-Một sự kiện lỗi thử nghiệm có thể có dạng:
+A test error event might look like:
 
 ```json
 {"message":"Payment provider timed out","status":"error","event":"payment_timeout","lab_run":"log-context-01","http":{"method":"POST","route":"/checkout","status_code":504},"upstream":{"host":"payments.internal"}}
 ```
 
-Một sự kiện bình thường:
+A normal event:
 
 ```json
 {"message":"Checkout request accepted","status":"info","event":"checkout_accepted","lab_run":"log-context-01","http":{"method":"POST","route":"/checkout","status_code":202}}
 ```
 
-Ví dụ không khai báo service hoặc host trong JSON vì hai thông tin đó đã có nguồn chịu trách nhiệm ở cấu hình thu thập. Việc bỏ khai báo ở đây giúp giảm xung đột; nếu ứng dụng là nơi quản lý chúng, hãy dùng một hợp đồng rõ ràng thay thế.
+This example omits `service` and `host` in the JSON because those two fields are owned by the collection configuration. Omitting them here avoids conflicts; if the application manages them instead, establish an explicit contract.
 
-`upstream.host` biểu diễn máy đích của lời gọi tới payment provider. Nó khác host gốc tạo ra log. Phân biệt này quan trọng khi điều tra lỗi mạng: máy bị gọi không nên bị gán thành máy đang chạy checkout.
+`upstream.host` represents the target host of the payment provider call. It is distinct from the origin host generating the log. This distinction matters when investigating network failures: the called host must not be assigned as the machine running checkout.
 
-Thuộc tính `lab_run` dùng để tìm đúng lô thử nghiệm. Nó là một thuộc tính của sự kiện, không cần được biến thành tag toàn cục.
+The `lab_run` attribute locates the right test batch. It is an event attribute and does not need to become a global tag.
 
-Không thêm timestamp lịch sử cố định rồi quên đổi khi chạy thử. Nếu nguồn có timestamp, bảo đảm định dạng, múi giờ và ánh xạ ngày đúng; lỗi thời gian có thể khiến bạn tìm sai khoảng dù các trường ngữ cảnh đều hợp lệ.
+Never hardcode a historical timestamp and forget to update it during tests. If the source emits a timestamp, ensure format, timezone, and date mapping are accurate; timing errors can make you search the wrong window even when all context fields are valid.
 
-## 6. JSON preprocessing và pipeline có vai trò khác nhau
+## 6. JSON preprocessing and pipelines have different roles
 
-JSON logs được Datadog parse tự động. Trước pipeline, preprocessing xử lý các reserved attributes theo cấu hình, trong đó có service, status, host, timestamp và message.
+JSON logs are parsed automatically by Datadog. Before pipelines run, preprocessing handles reserved attributes as configured, including service, status, host, timestamp, and message.
 
-Sau đó, các pipeline phù hợp áp dụng processor để trích xuất, chuẩn hóa hoặc remap. Việc một thuộc tính đã được parse không bảo đảm nó đã trở thành trường chính thức mà giao diện và truy vấn reserved attribute sử dụng. [Log Pipelines](https://docs.datadoghq.com/logs/log_configuration/pipelines/).
+Matching pipelines then apply processors to extract, normalize, or remap fields. The fact that an attribute was parsed does not guarantee it has become the official field used by reserved-attribute searches and UI views. [Log Pipelines](https://docs.datadoghq.com/logs/log_configuration/pipelines/).
 
-Ví dụ ứng dụng cũ phát:
+Suppose a legacy application emits:
 
 ```json
 {"message":"Checkout queue is growing","app_name":"checkout-api","severity_text":"WARN","lab_run":"log-context-02"}
 ```
 
-Hai thuộc tính `app_name` và `severity_text` có thể được tìm như thuộc tính tùy chỉnh. Nếu muốn dùng chúng làm service và status chính thức, cần ánh xạ phù hợp:
+Both `app_name` and `severity_text` are searchable as custom attributes. To promote them to official service and status, appropriate mappings are needed:
 
-| Thuộc tính nguồn | Giá trị | Trường đích mong muốn |
+| Source attribute | Value | Desired target field |
 |---|---|---|
 | `app_name` | `checkout-api` | official service |
 | `severity_text` | `WARN` | official status `warning` |
 
-Với nguồn có định dạng riêng, lựa chọn giữa sửa formatter ứng dụng và thêm ánh xạ ở pipeline phụ thuộc quyền sở hữu. Việc sửa tại ứng dụng giúp những đích khác cũng nhận một schema ổn định; pipeline hữu ích khi cần hỗ trợ các nguồn chưa thể thay đổi.
+For sources with custom formats, choosing between updating the application formatter and adding pipeline remapping depends on ownership. Fixing it in the application gives downstream destinations a stable schema too; pipelines help support sources that cannot yet be modified.
 
-Thay đổi pipeline ở intake chủ yếu tác động log mới đi qua xử lý. Tìm lại một log cũ không phải cách xác nhận rằng ánh xạ mới đã được áp dụng. Phát một lô mới có `lab_run` khác để kiểm chứng.
+Intake pipeline changes primarily affect new logs passing through processing. Searching old logs does not prove a new mapping took effect. Emit a new batch with a different `lab_run` to verify.
 
-## 7. Status là severity, không phải HTTP status code
+## 7. Status means severity, not HTTP status code
 
-Các giá trị thường gặp của official status gồm debug, info, notice, warning, error, critical, alert và emerg; một số luồng có trạng thái OK theo ánh xạ tương ứng.
+Common values for official status include debug, info, notice, warning, error, critical, alert, and emerg; some flows also map an OK status accordingly.
 
-`status:error` trong Log Explorer là mức nghiêm trọng. `http.status_code:500` mô tả kết quả HTTP. Không đặt số 500 trực tiếp vào trường severity rồi mong mọi bộ xử lý hiểu đó là error.
+`status:error` in Log Explorer indicates severity. `http.status_code:500` describes an HTTP outcome. Never put the number 500 directly into the severity field and expect every processor to interpret it as error.
 
-Log Status Remapper dùng quy tắc severity riêng, gồm ánh xạ số Syslog từ 0 đến 7 và một số chuỗi. `WARN` có thể thành warning, `ERROR` thành error. Giá trị tùy ý không nằm trong hợp đồng có thể bị diễn giải không như mong muốn. [Log Status Remapper](https://docs.datadoghq.com/logs/log_configuration/processors/log_status_remapper/).
+The Log Status Remapper applies its own severity rules, including Syslog numeric codes 0 through 7 and certain strings. `WARN` can map to warning and `ERROR` to error. Arbitrary values outside that contract may be interpreted unexpectedly. [Log Status Remapper](https://docs.datadoghq.com/logs/log_configuration/processors/log_status_remapper/).
 
-Với trường `severity_text`, một processor minh họa:
+For the `severity_text` field, an illustrative processor is:
 
 ```json
 {
@@ -157,15 +157,15 @@ Với trường `severity_text`, một processor minh họa:
 }
 ```
 
-Đây là payload mô tả processor, không phải cấu hình để dán vào `logs:` của Agent.
+This is a processor definition payload, not configuration to paste into the Agent's `logs:` section.
 
-Nếu cần suy severity từ mã HTTP, hãy thiết kế mapping rõ, chẳng hạn tạo category theo nhóm mã rồi dùng Status Remapper. Quy tắc đó phải phản ánh mục tiêu của loại log; một lỗi HTTP dự kiến của người dùng và một exception hệ thống có thể cần xử lý khác nhau. [Remap Custom Severity Values](https://docs.datadoghq.com/logs/guide/remap-custom-severity-to-official-log-status/).
+If you need to derive severity from HTTP codes, build an explicit mapping—such as creating a category by status-code group and applying a Status Remapper. That rule should reflect the log type's purpose; an expected client HTTP error and a system exception may warrant different severities. [Remap Custom Severity Values](https://docs.datadoghq.com/logs/guide/remap-custom-severity-to-official-log-status/).
 
-Một dòng message chứa chữ ERROR nhưng official status vẫn info thường là dấu hiệu cần kiểm tra parsing và remapping. Tìm text không thay thế việc chuẩn hóa severity. [Logs Show Info Status for Warnings or Errors](https://docs.datadoghq.com/logs/guide/logs-show-info-status-for-warnings-or-errors/).
+A message containing the word ERROR whose official status remains info is a typical sign to inspect parsing and remapping. Text search is no substitute for severity normalization. [Logs Show Info Status for Warnings or Errors](https://docs.datadoghq.com/logs/guide/logs-show-info-status-for-warnings-or-errors/).
 
-## 8. Service Remapper và thứ tự xử lý
+## 8. Service Remapper and processing order
 
-Nếu service nằm trong `app_name`, Service Remapper có thể sử dụng thuộc tính đó làm official service:
+If service sits in `app_name`, a Service Remapper can promote that attribute to official service:
 
 ```json
 {
@@ -176,69 +176,69 @@ Nếu service nằm trong `app_name`, Service Remapper có thể sử dụng thu
 }
 ```
 
-Trước khi thêm processor, bảo đảm thuộc tính tồn tại tại bước đó. Với log text, cần parse ra thuộc tính trước; với JSON, xác nhận đúng đường dẫn và kiểu giá trị.
+Before adding a processor, ensure the attribute already exists at that step. For text logs, parse it into an attribute first; for JSON, confirm the exact path and value type.
 
-Service Remapper không tuân theo giả định “processor cuối luôn thắng”. Tài liệu của processor nêu chỉ remapper đầu tiên phù hợp được xét theo thứ tự áp dụng. [Service Remapper](https://docs.datadoghq.com/logs/log_configuration/processors/service_remapper/).
+Service Remapper does not follow a "last processor wins" assumption. Its documentation notes that only the first matching remapper in execution order takes effect. [Service Remapper](https://docs.datadoghq.com/logs/log_configuration/processors/service_remapper/).
 
-Tương tự, Status Remapper có quy tắc về processor đầu tiên được áp dụng. Một pipeline riêng của đội có thể không sửa được kết quả nếu một remapper trước đó đã xử lý cùng log.
+Similarly, Status Remapper follows a first-applied-processor rule. A team's custom pipeline may fail to change the outcome if an earlier remapper already processed the same log.
 
-Cách điều tra là dùng một log mẫu và theo dõi:
+To investigate, trace a sample log step by step:
 
-1. Log có khớp filter pipeline không?
-2. Thuộc tính nguồn đã được parse chưa?
-3. Có processor nào trước đó gán service hoặc status không?
-4. Giá trị chính thức sau xử lý là gì?
-5. Một lô log mới có dùng đúng cấu hình hiện hành không?
+1. Does the log match the pipeline filter?
+2. Has the source attribute been parsed?
+3. Did an earlier processor assign service or status?
+4. What is the official value after processing?
+5. Does a new batch of logs follow the current configuration?
 
-Giữ filter pipeline đủ hẹp để tránh remap service của các ứng dụng không liên quan.
+Keep pipeline filters narrow enough to avoid remapping services for unrelated applications.
 
-## 9. Host cần phản ánh nguồn gốc đúng
+## 9. Host must reflect the true origin
 
-Agent thường tự đặt host của log và Datadog có thể gắn các host tags tương ứng. Gán sai host có thể làm mất ngữ cảnh hạ tầng hoặc nối log với nhầm máy.
+The Agent normally sets the log's host automatically, and Datadog can attach corresponding host tags. Assigning the wrong host loses infrastructure context or associates logs with the wrong machine.
 
-Một trường hợp nguy hiểm:
+A risky example:
 
 ```json
 {"message":"Upstream connection failed","host":"payments.internal","status":"error"}
 ```
 
-Nếu `host` ở đây thực chất là máy đích của request, JSON preprocessing có thể hiểu nhầm thành host gốc của log. Các khóa JSON như `host`, `hostname` hoặc `syslog.hostname` có thể ghi đè hostname mà Agent xác định theo cấu hình preprocessing. [Container Log Collection Troubleshooting](https://docs.datadoghq.com/containers/troubleshooting/log-collection/).
+If `host` here actually names the target machine of the request, JSON preprocessing may mistake it for the log's origin host. JSON keys such as `host`, `hostname`, or `syslog.hostname` can override the hostname detected by the Agent per preprocessing configuration. [Container Log Collection Troubleshooting](https://docs.datadoghq.com/containers/troubleshooting/log-collection/).
 
-Đổi schema cho rõ:
+Make the schema unambiguous:
 
 ```json
 {"message":"Upstream connection failed","upstream":{"host":"payments.internal"},"status":"error"}
 ```
 
-Không dùng Service Remapper hoặc một tag tùy ý làm giải pháp thay cho host preprocessing. Với JSON, việc dùng một thuộc tính làm official host cần được kiểm tra trong cấu hình preprocessing tương ứng.
+Do not use Service Remapper or an arbitrary tag as a workaround for host preprocessing. For JSON, promoting an attribute to official host must be verified in the corresponding preprocessing configuration.
 
-Trong Kubernetes, tên container, pod và node là những danh tính khác nhau. Log thường có official host do Agent gắn cùng các tag metadata pod/container; không cần ép mọi tên container thành host.
+In Kubernetes, container, pod, and node names are distinct identities. Logs typically carry the official host assigned by the Agent alongside pod/container metadata tags; do not force container names into the host field.
 
-Với một collector trung gian, phải biết log có mang danh tính máy phát ban đầu hay chỉ mang danh tính máy thu hộ. Thiết kế này cần nhất quán với cách host metrics được nhận diện nếu muốn liên kết chính xác.
+With an intermediate collector, determine whether logs carry the original emitter's identity or only the collector machine's identity. This design must stay consistent with how host metrics are identified if accurate correlation is desired.
 
-## 10. Tags cho môi trường và phân tích chung
+## 10. Tags for environment and shared analysis
 
-Một bộ tag nhỏ nhưng rõ thường hữu ích hơn nhiều nhãn được thêm tùy ý:
+A small, clear tag set is usually more useful than many ad-hoc labels:
 
-| Tag | Vai trò | Ví dụ |
+| Tag | Role | Example |
 |---|---|---|
-| env | Phân biệt môi trường | `lab`, `staging`, `prod` |
-| version | Phiên bản ứng dụng | `1.4.0`, commit hoặc release ID đã thống nhất |
-| team | Đội chịu trách nhiệm | `commerce` |
-| region | Vùng triển khai | `ap-southeast-1` |
-| component | Vai trò thành phần | `api`, `worker` |
+| env | Distinguishes environments | `lab`, `staging`, `prod` |
+| version | Application version | `1.4.0`, agreed commit or release ID |
+| team | Owning team | `commerce` |
+| region | Deployment region | `ap-southeast-1` |
+| component | Component role | `api`, `worker` |
 
-Unified Service Tagging dùng env, service và version để kết nối logs, metrics và traces. Version ứng dụng cần phân biệt với mọi thông tin phiên bản khác như Agent hoặc runtime. Xem giá trị thực tế và nguồn tạo tag thay vì suy ra từ tên khóa. [Unified Service Tagging](https://docs.datadoghq.com/getting_started/tagging/unified_service_tagging/).
+Unified Service Tagging uses env, service, and version to connect logs, metrics, and traces. Application version should be kept distinct from other versions such as Agent or runtime versions. Inspect actual values and tag sources rather than guessing from key names. [Unified Service Tagging](https://docs.datadoghq.com/getting_started/tagging/unified_service_tagging/).
 
-Không đưa order ID, request ID hoặc một message tự do thành tag chung của nguồn log. Các giá trị riêng từng sự kiện phù hợp hơn với thuộc tính JSON được quản trị. Không cần tạo facet chỉ để tìm một thuộc tính trong quá trình điều tra cơ bản.
+Never turn order IDs, request IDs, or free-form messages into shared tags on a log source. Per-event values belong in governed JSON attributes. You do not need to create a facet simply to search an attribute during basic investigation.
 
-Tag và thuộc tính có thể cùng tồn tại nhưng có cú pháp tìm khác nhau. Ví dụ `env:lab` tìm tag env, còn `@lab_run:log-context-01` tìm thuộc tính lab_run.
+Tags and attributes can coexist, though their query syntax differs. For example, `env:lab` searches the `env` tag, whereas `@lab_run:log-context-01` searches the `lab_run` attribute.
 
-Nếu một log có hai env do tag toàn cục và tag workload xung đột, bộ lọc production có thể chọn một sự kiện vốn không nên thuộc production. Sửa quyền sở hữu giá trị tại cấu hình triển khai thay vì hy vọng một giá trị tự ghi đè giá trị kia.
+If a log carries two `env` values due to conflicting global and workload tags, a production filter might pull in an event that does not belong to production. Fix value ownership in deployment configuration rather than hoping one value silently overrides another.
 
-## 11. Ví dụ container và Kubernetes
+## 11. Container and Kubernetes examples
 
-Với Docker, cấu hình log có thể được cung cấp bằng label của container ứng dụng. Ví dụ một phần khai báo Compose:
+For Docker, log configuration can be supplied via application container labels. Example Compose snippet:
 
 ```yaml
 services:
@@ -251,9 +251,9 @@ services:
       com.datadoghq.ad.logs: '[{"source":"checkout","service":"checkout-api"}]'
 ```
 
-Đây là phần metadata ứng dụng, không phải một bản cài đặt Agent hoàn chỉnh. Agent vẫn cần bật log collection, có khả năng khám phá container và đọc stdout/stderr hoặc file theo mô hình đã chọn. [Docker Log Collection](https://docs.datadoghq.com/containers/docker/log/).
+This is application metadata, not a complete Agent setup. The Agent still needs log collection enabled, container discovery active, and access to stdout/stderr or files per the chosen model. [Docker Log Collection](https://docs.datadoghq.com/containers/docker/log/).
 
-Với Kubernetes, đặt nhãn và annotation trong Pod template của workload. Ví dụ phần metadata:
+For Kubernetes, place labels and annotations in the workload's Pod template. Metadata snippet example:
 
 ```yaml
 spec:
@@ -268,21 +268,21 @@ spec:
           [{"source":"checkout","service":"checkout-api"}]
 ```
 
-`checkout-api` trong khóa annotation phải khớp tên container mục tiêu. Với cấu hình Unified Service Tagging đầy đủ, áp dụng các nhãn tương ứng lên workload cha và Pod template theo tài liệu triển khai.
+`checkout-api` in the annotation key must match the target container name. For full Unified Service Tagging, apply the corresponding labels to both the parent workload and Pod template per deployment docs.
 
-Nếu bật collect-all mà không đặt danh tính tường minh, service/source có thể lấy theo short image name. Điều đó thuận tiện để bắt đầu nhưng có thể không khớp service trong APM. Xác minh giá trị cuối cùng sau triển khai. [Kubernetes Log Collection](https://docs.datadoghq.com/containers/kubernetes/log/).
+If `collect_all` is enabled without explicit identity settings, service/source may default to the short image name. That is convenient to get started, though it might not match the service name in APM. Verify the final values after deployment. [Kubernetes Log Collection](https://docs.datadoghq.com/containers/kubernetes/log/).
 
-Không sao chép nhãn vào metadata của Agent rồi mong chúng đại diện riêng cho từng ứng dụng. Metadata cần ở đúng workload hoặc đúng cấu hình nguồn được Agent sử dụng.
+Do not copy application labels onto the Agent's own metadata and expect them to represent individual applications. Metadata belongs on the workload itself or the source config read by the Agent.
 
-## 12. Xác minh bằng tìm kiếm và một log mới
+## 12. Verify via search and a new log
 
-Sau khi phát hai sự kiện mẫu, tìm lô thử theo thuộc tính riêng trước:
+After emitting two sample events, search the test batch by its unique attribute first:
 
 ```text
 @lab_run:log-context-01
 ```
 
-Sau đó thêm điều kiện theo từng bước:
+Then add conditions step by step:
 
 ```text
 service:checkout-api env:lab @lab_run:log-context-01
@@ -292,73 +292,73 @@ service:checkout-api env:lab @lab_run:log-context-01
 service:checkout-api source:checkout status:error @lab_run:log-context-01
 ```
 
-Với HTTP code:
+With the HTTP code:
 
 ```text
 service:checkout-api @http.status_code:504 @lab_run:log-context-01
 ```
 
-Reserved attributes như service, source, status và host không cần tiền tố `@`; các thuộc tính tùy chỉnh dùng cú pháp attribute search. Không cần tạo facet cho mọi thuộc tính mới có thể tìm cơ bản. [Log Search Syntax](https://docs.datadoghq.com/logs/explorer/search_syntax/).
+Reserved attributes like service, source, status, and host do not need the `@` prefix; custom attributes use attribute search syntax. You do not need to create facets for every new attribute just to perform basic searches. [Log Search Syntax](https://docs.datadoghq.com/logs/explorer/search_syntax/).
 
-Mở chi tiết log và xác nhận:
+Open the log details and verify:
 
-| Điều cần chứng minh | Bằng chứng |
+| What to prove | Evidence |
 |---|---|
-| Đúng service | Official service là checkout-api |
-| Đúng source | Source khớp cấu hình và format |
-| Đúng status | Sự kiện timeout có severity error |
-| Đúng host | Host gốc khớp máy/node kỳ vọng |
-| Đúng tags | env, version và team có giá trị đúng, không xung đột |
-| Không lẫn máy đích | upstream.host là thuộc tính riêng, không trở thành official host |
-| Có thể liên kết tín hiệu | env/service/version thống nhất với telemetry liên quan |
+| Right service | Official service is `checkout-api` |
+| Right source | Source matches configuration and format |
+| Right status | Timeout event has severity `error` |
+| Right host | Origin host matches expected machine/node |
+| Right tags | `env`, `version`, and `team` have accurate, non-conflicting values |
+| No target-host confusion | `upstream.host` is a separate attribute, not official host |
+| Signal correlation possible | `env`/`service`/`version` match related telemetry |
 
-Nếu đã có APM, kiểm tra thêm trace/span ID được ứng dụng inject đúng và dữ liệu trace còn có thể truy cập. Chỉ có chung service chưa đủ tạo liên kết tới một trace cụ thể.
+If APM is present, also check that trace/span IDs are injected properly by the application and that trace data is accessible. Sharing a service name alone is not enough to link to a specific trace.
 
-## 13. Khoanh vùng khi trường cuối cùng sai
+## 13. Troubleshooting when final fields are wrong
 
-| Triệu chứng | Nguyên nhân cần kiểm tra |
+| Symptom | Cause to check |
 |---|---|
-| Log nằm ở service theo tên image | Thiếu UST hoặc Autodiscovery log config tường minh |
-| JSON có app_name nhưng service không đổi | Thuộc tính tùy chỉnh chưa được remap |
-| Message ghi ERROR nhưng status là info | Chưa parse/remap severity hoặc remapper trước đó đã áp dụng |
-| HTTP 500 không thành error | HTTP code chưa được ánh xạ sang severity theo thiết kế |
-| Log gắn vào host máy đích | JSON host/hostname bị preprocessing dùng làm host chính thức |
-| Thiếu host tags kỳ vọng | Official host không khớp host thật hoặc metadata không có |
-| Có hai env/version không mong muốn | Tag toàn cục, nguồn log và workload khai báo xung đột |
-| Thay pipeline mà log cũ không đổi | Đang kiểm tra dữ liệu đã được xử lý trước khi thay đổi |
-| File có log nhưng Agent chưa gửi | Quyền đọc, cấu hình nguồn, newline và trạng thái tail |
-| Tìm reserved field không ra nhưng thấy JSON tương tự | Trường mới là thuộc tính tùy chỉnh hoặc đang xem sai scope/thời gian |
+| Log appears under image-name service | Missing UST or explicit Autodiscovery log config |
+| JSON has `app_name` but service unchanged | Custom attribute has not been remapped |
+| Message says ERROR but status is info | Severity not parsed/remapped, or an earlier remapper already ran |
+| HTTP 500 does not become error | HTTP code not mapped to severity per design |
+| Log attached to target host | JSON `host`/`hostname` used as official host by preprocessing |
+| Expected host tags missing | Official host does not match real host, or metadata absent |
+| Unexpected duplicate `env`/`version` values | Conflicting declarations across global, log source, and workload tags |
+| Pipeline changed, old logs unchanged | Inspecting data processed before the change |
+| File has logs, Agent has not shipped | Read permissions, source config, newline, and tail state |
+| Reserved field query returns nothing while similar JSON is visible | Field is still a custom attribute, or wrong scope/time range |
 
-Agent gửi source, service và host tách khỏi danh sách tag thông thường. Một thao tác lọc tag cùng tên không nhất thiết xóa các reserved value tương ứng. Đọc đúng loại cấu hình cần thay đổi. [Log Agent Tags](https://docs.datadoghq.com/agent/logs/agent_tags/).
+The Agent sends source, service, and host separately from regular tag lists. Filtering out a tag with the same name does not necessarily remove the corresponding reserved value. Read the exact configuration type you intend to modify. [Log Agent Tags](https://docs.datadoghq.com/agent/logs/agent_tags/).
 
-Khi sửa, phát một lô mới với định danh lab_run mới, giữ một mẫu trước và một mẫu sau để so sánh. Không thay nhiều lớp cùng lúc nếu mục tiêu là biết chính xác lớp nào gây xung đột.
+When fixing an issue, emit a new batch with a fresh `lab_run` identifier, keeping one before sample and one after sample for comparison. Do not modify multiple layers simultaneously if your goal is to isolate which layer caused the conflict.
 
-## 14. Bài thực hành và tiêu chí hoàn thành
+## 14. Practice exercise and completion criteria
 
-Trong lab, cấu hình một nguồn file hoặc container, phát một log info và một log error với cùng lab_run. Đầu tiên chỉ dùng service/source/tags từ cấu hình thu thập và status từ JSON.
+In the lab, configure a file or container source and emit one info log and one error log sharing the same `lab_run`. First, supply service/source/tags solely from collection config and status from JSON.
 
-Tiếp theo, thử một nguồn có `severity_text` và `app_name`. Dùng pipeline preview hoặc cấu hình lab để chuẩn hóa chúng, rồi phát log mới để xác nhận trường chính thức.
+Next, test a source with `severity_text` and `app_name`. Use pipeline preview or lab config to normalize them, then emit new logs to confirm the official fields.
 
-Cuối cùng, mô phỏng một trường JSON chứa máy đích. So sánh schema `host` ở cấp gốc với `upstream.host` và giải thích tác động mà không thay hostname toàn hệ thống sản phẩm.
+Finally, simulate a JSON field containing a target machine. Compare top-level `host` against `upstream.host` in the schema and explain the impact without altering hostnames across production systems.
 
-Bài hoàn thành khi:
+The exercise is complete when:
 
-- Có thể tìm lô thử bằng thuộc tính riêng.
-- Official service, source, status và host đúng ý nghĩa.
-- Tag env/version không bị gán lẫn giữa workload.
-- Hiểu tầng nào cung cấp mỗi trường.
-- Có bằng chứng mẫu mới sau khi thay cấu hình.
-- Có thể nối ngữ cảnh log với metric hoặc trace bằng danh tính thống nhất.
+- You can locate the test batch by its custom attribute.
+- Official service, source, status, and host carry their intended meanings.
+- `env`/`version` tags are not mixed across workloads.
+- You understand which layer provides each field.
+- You have evidence from a fresh sample after configuration changes.
+- You can correlate log context with metrics or traces using unified identity.
 
-Câu hỏi tự kiểm tra:
+Self-check questions:
 
-- Vì sao service không cần trùng source?
-- Source sai có thể làm pipeline nào bị chọn nhầm?
-- Vì sao status 500 không tự tương đương severity error?
-- Thuộc tính app_name đã parse có chắc trở thành official service không?
-- Vì sao chỉ thêm tag host không phải cách sửa host preprocessing?
-- Một trường host của máy upstream có thể làm mất host tags đúng như thế nào?
-- Env nên đặt toàn cục khi nào, theo workload khi nào?
-- Làm thế nào chứng minh một thay đổi pipeline đã có tác dụng trên log mới?
+- Why does `service` not need to equal `source`?
+- Which pipeline might be chosen mistakenly if `source` is wrong?
+- Why is status `500` not automatically equivalent to severity `error`?
+- Does a parsed `app_name` attribute automatically become official `service`?
+- Why is adding a `host` tag not the right fix for host preprocessing?
+- How can an upstream `host` field strip expected host tags?
+- When should `env` be set globally vs. per workload?
+- How do you prove a pipeline change took effect on new logs?
 
-Ngữ cảnh log có thể tin cậy khi mỗi trường có ý nghĩa rõ, có nguồn chịu trách nhiệm và được xác minh trên sự kiện thực tế sau xử lý.
+Log context is trustworthy when every field has a clear meaning, an authoritative owner, and verification on actual post-processed events.

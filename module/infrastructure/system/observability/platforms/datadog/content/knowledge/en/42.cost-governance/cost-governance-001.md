@@ -1,34 +1,34 @@
-# Xác định các đơn vị sử dụng của từng sản phẩm đang bật
+# Identifying Usage Units for Each Enabled Product
 
-Chi phí quan sát không được quyết định bởi một con số chung như “số máy” hoặc “lượng dữ liệu”. Trong cùng organization Datadog, một sản phẩm có thể theo dõi hosts, sản phẩm khác đo bytes, số bản ghi, sessions, test runs hoặc seats. Một sản phẩm cũng có thể có nhiều billing dimensions.
+Observability costs are not determined by a single general number such as "number of machines" or "amount of data". Within the same Datadog organization, one product may track hosts, while another measures bytes, record counts, sessions, test runs, or seats. A single product can also have multiple billing dimensions.
 
-Bước đầu của quản trị chi phí là lập được danh mục: **đang dùng sản phẩm nào, dùng những meter nào và mỗi meter được đếm bằng đơn vị gì**. Khi chưa có danh mục này, so sánh usage hoặc dự báo từ một graph tổng dễ dẫn tới kết luận sai.
+The first step in cost governance is to build an inventory: **which products are in use, which meters are used, and what unit each meter is counted in**. Without this inventory, comparing usage or forecasting from a single aggregate graph easily leads to incorrect conclusions.
 
-Bài học hướng dẫn cách xác định đơn vị từ tài khoản, tài liệu và điều khoản đang áp dụng. Các organization, số liệu và bảng mẫu là tình huống học tập; chúng không mô tả một tài khoản thật hay một bảng giá áp dụng chung.
+This lesson explains how to identify units from the account, documentation, and applicable terms. The sample organizations, figures, and tables are learning scenarios; they do not describe a real account or a universally applicable price list.
 
-## 1. Bắt đầu từ sản phẩm và billing dimension
+## 1. Start from the product and billing dimension
 
-Một sản phẩm là nhóm khả năng người dùng nhận biết, chẳng hạn Log Management. Billing dimension là một chiều đo cụ thể liên quan tới usage hoặc phí của nhóm đó.
+A product is a user-recognizable group of capabilities, such as Log Management. A billing dimension is a specific measurement axis related to the usage or charges of that group.
 
-Ví dụ:
+Example:
 
 ```text
 Log Management
 ├── Ingested Logs
-├── Indexed Logs theo cấu hình retention
-└── Các dimensions khác nếu được sử dụng theo plan
+├── Indexed Logs according to retention configuration
+└── Other dimensions if used per plan
 
 APM
-├── APM hosts hoặc mô hình tài nguyên tương ứng
+├── APM hosts or corresponding resource model
 ├── Ingested span volume
 └── Indexed spans
 ```
 
-Đây là mô hình định hướng, không phải khẳng định mọi organization có đầy đủ các dòng trên.
+This is an illustrative model, not a claim that every organization has all of the lines above.
 
-Một dòng “Logs: 500” thiếu đơn vị và phạm vi gần như không thể sử dụng. Nó có thể là 500 GB, 500 triệu indexed events hoặc một đại lượng khác.
+A line reading "Logs: 500" without a unit and scope is nearly unusable. It could mean 500 GB, 500 million indexed events, or another quantity.
 
-Một dòng dùng được cần nêu:
+A usable line needs to state:
 
 ```text
 Product:
@@ -38,97 +38,97 @@ Unit:
 Period:
 Scope:
 View/source:
-Pricing model áp dụng:
+Applicable pricing model:
 ```
 
-Đừng gom nhiều dimensions thành một số lượng duy nhất chỉ vì chúng nằm trong cùng tab sản phẩm.
+Do not merge multiple dimensions into a single quantity just because they appear under the same product tab.
 
-## 2. Phân biệt các lớp số liệu
+## 2. Distinguish metric layers
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 | --- | --- | --- |
-| Tài nguyên vận hành | Hệ thống đang có gì? | VM, pod, database, user |
-| Raw usage | Meter đã ghi nhận gì trong khoảng thời gian? | Host count mỗi giờ, bytes ingest |
-| Aggregated usage | Các phép đo được tổng hợp thế nào? | Sum, average, high watermark |
-| Billable usage | Lượng nào đóng góp vào cách tính phí? | Sau phân loại theo mô hình áp dụng |
-| Pricing block | Đơn giá được niêm yết trên bao nhiêu đơn vị? | Mỗi GB, mỗi nghìn sessions |
-| Cost | Số tiền theo điều khoản và kỳ liên quan | Estimated, projected hoặc đã chốt |
+| Operational resources | What does the system currently have? | VM, pod, database, user |
+| Raw usage | What did the meter record during the time window? | Hourly host count, ingested bytes |
+| Aggregated usage | How are measurements combined? | Sum, average, high watermark |
+| Billable usage | Which portion contributes to fee calculation? | After classification by the applicable model |
+| Pricing block | How many units is the unit price listed per? | Per GB, per thousand sessions |
+| Cost | Monetary amount per relevant terms and period | Estimated, projected, or finalized |
 
-Không lấy “pod count” thay cho “billable infrastructure hosts” nếu chưa có quy tắc đối chiếu. Không lấy tổng số user trong organization thay cho một meter seats hoặc active users có định nghĩa riêng.
+Do not substitute "pod count" for "billable infrastructure hosts" without a reconciliation rule. Do not substitute total users in the organization for a seats or active users meter that has its own definition.
 
-Một pricing block như “per 1,000 sessions” cũng không làm session biến thành một đơn vị tiền tệ. Cần giữ quantity gốc và hệ số quy đổi rõ ràng.
+A pricing block such as "per 1,000 sessions" also does not turn a session into a monetary unit. Keep the original quantity and conversion factor clear.
 
-Có thể biểu diễn đường đi:
+The path can be represented as:
 
 ```text
-Tài nguyên và dữ liệu
-→ meter ghi nhận
-→ tổng hợp theo kỳ/mô hình
-→ áp dụng quy tắc plan/commitment/allotment
-→ tính phí theo điều khoản
+Resources and data
+→ meter recording
+→ aggregation by period/model
+→ applying plan/commitment/allotment rules
+→ fee calculation per terms
 ```
 
-Bài này tập trung xác định các đầu vào và đơn vị của đường đi đó. Không thể suy toàn bộ hóa đơn chỉ từ một count.
+This lesson focuses on identifying the inputs and units along that path. An entire invoice cannot be inferred from a single count.
 
-## 3. Xác định “đang bật” bằng nhiều loại bằng chứng
+## 3. Determine "enabled" using multiple types of evidence
 
-Một mục xuất hiện trên menu chưa đủ chứng minh đang có billable usage. Ngược lại, không còn dữ liệu ở màn hình hiện tại chưa đủ chứng minh mọi nghĩa vụ của sản phẩm đã kết thúc.
+An item appearing in the menu is not sufficient proof of active billable usage. Conversely, no data showing on the current screen is not sufficient proof that all obligations for the product have ended.
 
-Lập trạng thái theo từng sản phẩm:
+Track status per product:
 
-| Trạng thái | Cần ghi |
+| Status | What to record |
 | --- | --- |
-| Có cấu hình thu thập và usage | Các meters phát sinh và owner |
-| Có cấu hình nhưng chưa thấy usage | Cửa sổ, độ trễ và nguyên nhân cần kiểm tra |
-| Đang trial | Trial status, ngày kết thúc và usage liên quan |
-| Có trong hợp đồng | Commitment/SKU và nguồn xác nhận |
-| Tạm ngừng thu thập | Phần usage trong kỳ và nội dung còn giữ |
-| Chưa rõ | Người xác minh và câu hỏi cụ thể |
+| Collection configured with usage | Generated meters and owner |
+| Configured but no usage visible yet | Window, latency, and causes to inspect |
+| In trial | Trial status, end date, and related usage |
+| Included in contract | Commitment/SKU and confirmation source |
+| Collection paused | Portion of usage in the period and retained contents |
+| Unclear | Verifier and specific question |
 
-Không dùng một dấu tick “enabled” để thay cho tất cả trạng thái trên.
+Do not use a single "enabled" checkmark to replace all of the statuses above.
 
-Plan & Usage có thông tin plan, usage, lịch sử billing và trial theo khả năng tài khoản. Tài liệu Datadog lưu ý usage của trial có thể xuất hiện trong giao diện dù không được tính phí trong thời gian trial. [Plan & Usage](https://docs.datadoghq.com/account_management/plan_and_usage/).
+Plan & Usage provides plan, usage, billing history, and trial information depending on account capabilities. Datadog documentation notes that trial usage may appear in the interface even though it is not charged during the trial period. [Plan & Usage](https://docs.datadoghq.com/account_management/plan_and_usage/).
 
-Vì vậy, khi thấy một sản phẩm mới trong usage, kiểm tra nó thuộc paid usage, trial hoặc trạng thái khác trước khi kết luận chi phí tăng tương ứng.
+Therefore, when seeing a new product in usage, check whether it belongs to paid usage, a trial, or another status before concluding that costs will increase accordingly.
 
-Không cần tự bật một sản phẩm để tìm đơn vị của nó. Công việc kiểm kê bắt đầu bằng các nguồn đang có và quyền đọc phù hợp.
+You do not need to turn on a product yourself to find its units. Inventory work begins with existing sources and appropriate read permissions.
 
-## 4. Sử dụng nguồn đúng cho từng câu hỏi
+## 4. Use the right source for each question
 
-| Câu hỏi | Nguồn cần đối chiếu |
+| Question | Source to verify against |
 | --- | --- |
-| Đang phát sinh những dimensions nào? | Bill Overview/Usage Details của tài khoản |
-| Meter dùng đơn vị gì? | Detail view, schema usage và tài liệu sản phẩm |
-| Hợp đồng dùng mô hình nào? | Subscription/order/contract đang áp dụng |
-| Có gì được bao gồm? | Allotment và quy tắc của plan |
-| Đơn giá/commitment là gì? | Điều khoản tài khoản và kỳ tương ứng |
-| Số tiền kỳ đã chốt là gì? | Hồ sơ billing/invoice phù hợp |
-| Ai tạo usage? | Breakdown và attribution được hỗ trợ |
+| Which dimensions are currently accruing? | Account Bill Overview/Usage Details |
+| What unit does the meter use? | Detail view, usage schema, and product documentation |
+| Which model does the contract use? | Applicable subscription/order/contract |
+| What is included? | Plan allotment and rules |
+| What are the unit price/commitment? | Account terms and corresponding period |
+| What is the finalized period amount? | Appropriate billing/invoice records |
+| Who generates the usage? | Supported breakdown and attribution |
 
-Subscription Details có thông tin quantity, contract price và on-demand price cho committed products theo khả năng hỗ trợ của tài khoản. [Billing — Subscription Details](https://docs.datadoghq.com/account_management/billing/#view-your-subscription-details).
+Subscription Details provides quantity, contract price, and on-demand price information for committed products as supported by the account. [Billing — Subscription Details](https://docs.datadoghq.com/account_management/billing/#view-your-subscription-details).
 
-Tài liệu công khai giúp giải thích định nghĩa và mô hình. Nó không thay thế điều khoản cụ thể khi tài khoản dùng một cấu hình thương mại khác.
+Public documentation helps explain definitions and models. It does not override specific terms when an account uses a different commercial configuration.
 
-Nếu chưa có quyền xem một nguồn, ghi “chưa xác nhận” cùng người có thể xác nhận. Đừng điền một quy tắc nhớ từ tài khoản khác để làm bảng trông đầy đủ.
+If you do not yet have permission to view a source, mark it "unconfirmed" along with who can confirm it. Do not fill in a rule remembered from another account just to make the table look complete.
 
-Mỗi phát biểu quan trọng nên có nguồn và ngày đối chiếu, đặc biệt khi sản phẩm hoặc pricing model đang thay đổi.
+Every important statement should include a source and verification date, especially when products or pricing models are changing.
 
-## 5. Đọc Bill Overview và Usage đúng phạm vi
+## 5. Read Bill Overview and Usage with the right scope
 
-Bill Overview hiện mô tả các filters theo product category, billing dimension, sub-organization và kỳ billing. Product List đặt usage và cost cạnh nhau; product detail giúp xem chiều con. [Bill Overview](https://docs.datadoghq.com/account_management/plan_and_usage/bill_overview/).
+Bill Overview currently describes filters by product category, billing dimension, sub-organization, and billing period. Product List places usage and cost side by side; product detail helps inspect sub-dimensions. [Bill Overview](https://docs.datadoghq.com/account_management/plan_and_usage/bill_overview/).
 
-Một trình tự đọc:
+A reading sequence:
 
-1. Chọn đúng organization hoặc tập sub-org.
-2. Chọn kỳ và timezone/phạm vi theo nguồn.
-3. Liệt kê toàn bộ dòng sản phẩm/dimension liên quan.
-4. Mở detail để đọc unit và các sub-dimensions.
-5. Ghi nguồn của quantity cùng thời điểm cập nhật.
-6. Đối chiếu với plan và contract model.
+1. Select the right organization or set of sub-orgs.
+2. Select the period and timezone/scope per the source.
+3. List all relevant product/dimension rows.
+4. Open detail to read the unit and sub-dimensions.
+5. Record the source of the quantity along with its update timestamp.
+6. Reconcile against the plan and contract model.
 
-Usage Details phân biệt **All** usage với **Billable** usage theo khả năng tài khoản. All có thể chứa usage không tính phí, còn Billable giúp xem phần đóng góp vào phí cùng commitment/allotment/on-demand. [Usage Details](https://docs.datadoghq.com/account_management/plan_and_usage/usage_details/).
+Usage Details distinguishes **All** usage from **Billable** usage depending on account capabilities. All may include non-billable usage, whereas Billable helps inspect the portion contributing to charges along with commitment/allotment/on-demand. [Usage Details](https://docs.datadoghq.com/account_management/plan_and_usage/usage_details/).
 
-Giữ cột `view` trong bảng kiểm kê:
+Keep a `view` column in the inventory table:
 
 ```text
 view: all_usage
@@ -137,91 +137,91 @@ view: estimated_metric
 view: projected_cost
 ```
 
-Không so sánh All của tháng này với Billable của tháng trước rồi xem phần chênh là tăng trưởng thật.
+Do not compare All from this month against Billable from last month and treat the difference as real growth.
 
-Tương tự, total cost to date và projected end-of-month không phải cùng một loại số. Lưu nhãn gốc khi chép dữ liệu sang báo cáo.
+Similarly, total cost to date and projected end-of-month are not the same type of number. Preserve the original labels when copying data into reports.
 
-## 6. Lập một dòng cho mỗi meter cần theo dõi
+## 6. Create one row per meter to track
 
-Mẫu dưới đây là cấu trúc tài liệu học tập, không phải schema API Datadog:
+The template below is a learning documentation structure, not a Datadog API schema:
 
 ```yaml
 product: Log Management
 billing_dimension: Ingested Logs
 organization: learning-org
-pricing_model: cần đối chiếu theo tài khoản
+pricing_model: needs verification per account
 raw_measure: log bytes ingested
 raw_unit: bytes
-display_unit: GB theo định nghĩa của nguồn
-period: kỳ được chọn
-time_aggregation: tổng volume trong kỳ
-scope: organization đã xác định
-view: loại usage đang xem
-source: màn hình hoặc API đã đối chiếu
-source_updated_at: thời điểm nguồn cập nhật
-captured_at: thời điểm ghi nhận
-owner: đội chịu trách nhiệm
-confidence: verified hoặc pending
-notes: giới hạn và phần chưa xác nhận
+display_unit: GB per source definition
+period: selected period
+time_aggregation: total volume in period
+scope: identified organization
+view: usage type being viewed
+source: verified screen or API
+source_updated_at: source update timestamp
+captured_at: capture timestamp
+owner: responsible team
+confidence: verified or pending
+notes: limitations and unconfirmed items
 ```
 
-Các trường quan trọng:
+Important fields:
 
-| Trường | Tránh lỗi gì? |
+| Field | What mistake does it prevent? |
 | --- | --- |
-| Dimension | Nhầm product thành một meter duy nhất |
-| Raw/display units | Nhầm bytes, GB hoặc hệ số hiển thị |
-| Aggregation | Cộng nhầm một gauge hoặc lấy average của total |
-| Period | So sánh hai cửa sổ khác nhau |
-| Scope | Nhầm parent total với child usage |
-| View | Nhầm estimated, all và billable |
-| Model | Áp sai cách đếm |
-| Owner/source | Không biết hỏi ai hoặc kiểm tra ở đâu |
+| Dimension | Confusing a product with a single meter |
+| Raw/display units | Confusing bytes, GB, or display scaling factors |
+| Aggregation | Incorrectly summing a gauge or averaging a total |
+| Period | Comparing two different windows |
+| Scope | Confusing parent total with child usage |
+| View | Confusing estimated, all, and billable |
+| Model | Applying the wrong counting method |
+| Owner/source | Not knowing whom to ask or where to verify |
 
-Nếu sản phẩm có ba meters, tạo ba dòng hoặc một cấu trúc con rõ ràng. Không nhét ba quantity khác đơn vị vào cùng một ô.
+If a product has three meters, create three rows or a clear sub-structure. Do not cram three quantities with different units into the same cell.
 
-## 7. Infrastructure: hosts, containers và thời gian
+## 7. Infrastructure: hosts, containers, and time
 
-Trong Datadog, host có định nghĩa tài nguyên được theo dõi, không chỉ là số Agent processes. Billing documentation mô tả hosts gồm các OS instances vật lý hoặc ảo được monitor qua các cơ chế tương ứng. [Billing — Hosts](https://docs.datadoghq.com/account_management/billing/#hosts).
+In Datadog, a host has a monitored-resource definition, not merely the number of Agent processes. Billing documentation describes hosts as physical or virtual OS instances monitored through the corresponding mechanisms. [Billing — Hosts](https://docs.datadoghq.com/account_management/billing/#hosts).
 
-Khi lập dòng Infrastructure Hosts, ghi:
+When creating an Infrastructure Hosts row, record:
 
 ```text
-Đơn vị meter:
-Host count theo thời điểm/khoảng lấy mẫu.
+Meter unit:
+Host count by point in time/sampling interval.
 
-Mô hình áp dụng:
-Đã xác nhận HWMP, MHP hoặc điều khoản cụ thể khác chưa?
+Applicable model:
+Have HWMP, MHP, or other specific terms been confirmed?
 
-Định danh/phạm vi:
-Những host nào thuộc organization và sản phẩm này?
+Identifier/scope:
+Which hosts belong to this organization and product?
 ```
 
-Tài liệu pricing phân biệt high watermark plan với hybrid monthly/hourly plan cho các sản phẩm host-based. Host hours và một số lượng hosts theo high watermark không thể thay thế trực tiếp cho nhau. [Billing Plans](https://docs.datadoghq.com/account_management/billing/pricing/#billing-plans).
+Pricing documentation distinguishes the high watermark plan from the hybrid monthly/hourly plan for host-based products. Host hours and a high watermark host count cannot be directly substituted for each other. [Billing Plans](https://docs.datadoghq.com/account_management/billing/pricing/#billing-plans).
 
-Đối với containers hoặc Fargate tasks, lập các dòng riêng nếu có. Chúng có cách lấy mẫu và quy đổi thời gian riêng theo tài liệu/plan. Không suy “một pod bằng một host” hoặc “một task luôn bằng một container”. [Infrastructure Pricing Units](https://docs.datadoghq.com/account_management/billing/pricing/#infrastructure-monitoring).
+For containers or Fargate tasks, create separate rows where applicable. They have separate sampling and time-conversion rules per documentation/plan. Do not infer "one pod equals one host" or "one task always equals one container". [Infrastructure Pricing Units](https://docs.datadoghq.com/account_management/billing/pricing/#infrastructure-monitoring).
 
-Những kiểm tra cần làm:
+Checks to perform:
 
-- Có đang cộng số host nhìn thấy trong nhiều giờ như tổng unique hosts không?
-- Có gộp các resources thuộc loại sản phẩm khác nhau không?
-- Có đếm lifecycle ngắn bằng một snapshot tại một thời điểm không?
-- Có dùng định nghĩa tài nguyên Kubernetes thay cho định nghĩa meter không?
-- Có đối chiếu lượng included hoặc cách tính theo thời gian không?
+- Are you summing hosts seen across multiple hours as if they were total unique hosts?
+- Are you merging resources that belong to different product types?
+- Are you counting short lifecycles using a single point-in-time snapshot?
+- Are you using Kubernetes resource definitions instead of meter definitions?
+- Have you verified included amounts or time-based calculation rules?
 
-Không chọn công thức chỉ vì môi trường có autoscaling. Trước hết xác định mô hình tài khoản đang áp dụng.
+Do not pick a formula solely because the environment uses autoscaling. First determine which model the account actually applies.
 
-## 8. Custom metrics: xác định pricing model trước khi đếm
+## 8. Custom metrics: determine the pricing model before counting
 
-Custom metrics hiện có hơn một mô hình cần phân biệt.
+Custom metrics currently have more than one model to distinguish.
 
 ### Timeseries/cardinality pricing
 
-Tài liệu cardinality-based mô tả custom metric được nhận diện từ metric name và tổ hợp tag values, gồm host tag; billable usage được tổng hợp theo trung bình các số lượng distinct theo giờ trong tháng. Metrics without Limits có thể làm xuất hiện ingested và indexed volumes riêng. [Custom Metrics Billing](https://docs.datadoghq.com/account_management/billing/custom_metrics/).
+Cardinality-based documentation describes a custom metric as identified by the metric name and combination of tag values, including the host tag; billable usage is aggregated as the average of hourly distinct counts across the month. Metrics without Limits can introduce separate ingested and indexed volumes. [Custom Metrics Billing](https://docs.datadoghq.com/account_management/billing/custom_metrics/).
 
-Với mô hình này, đếm số metric names thường chưa đủ.
+Under this model, counting metric names is usually insufficient.
 
-Ví dụ giả định một gauge có bốn tổ hợp thực sự được gửi trong một giờ:
+For a hypothetical example, suppose a gauge actually sends four combinations in one hour:
 
 ```text
 learning.queue_depth{host:a,service:checkout,env:learning}
@@ -230,298 +230,298 @@ learning.queue_depth{host:c,service:checkout,env:learning}
 learning.queue_depth{host:d,service:checkout,env:learning}
 ```
 
-Một tên không có nghĩa chỉ có một timeseries. Đồng thời, đừng mặc định mọi tổ hợp lý thuyết của tags đều tồn tại; đối chiếu tổ hợp được ghi nhận và quy tắc metric type.
+One name does not mean only one timeseries. At the same time, do not assume every theoretical combination of tags exists; verify the recorded combinations and metric type rules.
 
 ### Metric Name pricing
 
-Datadog cũng mô tả mô hình theo unique metric names và datapoint volumes, với các SKUs Metric-Name, Indexed Points và Ingested Points. Nó áp dụng cho hợp đồng dùng Metric Name pricing và khác Timeseries pricing. [Metric Name Pricing](https://docs.datadoghq.com/account_management/billing/metric_name_pricing/).
+Datadog also describes a model based on unique metric names and datapoint volumes, with Metric-Name, Indexed Points, and Ingested Points SKUs. It applies to contracts using Metric Name pricing and differs from Timeseries pricing. [Metric Name Pricing](https://docs.datadoghq.com/account_management/billing/metric_name_pricing/).
 
-Không áp câu “tần suất gửi không ảnh hưởng usage metrics” từ một mô hình sang mô hình datapoint-based.
+Do not carry the statement "submission frequency does not affect metrics usage" from one model over to a datapoint-based model.
 
-Một dòng kiểm kê cần ghi rõ:
+An inventory row needs to state clearly:
 
-| Cần xác nhận | Ví dụ ghi |
+| Must confirm | Example entry |
 | --- | --- |
-| Model | Timeseries hoặc Metric Name theo hợp đồng |
-| Meter chính | Indexed custom metrics, metric names hoặc points |
-| Meters liên quan | Ingested/indexed theo model đang dùng |
-| Aggregation | Theo giờ/tháng và định nghĩa SKU |
-| Quy tắc đặc thù | Metric type, cấu hình tags và allowances cần đối chiếu |
-| Nguồn | Contract + usage dimension + tài liệu phù hợp |
+| Model | Timeseries or Metric Name per contract |
+| Primary meter | Indexed custom metrics, metric names, or points |
+| Related meters | Ingested/indexed per active model |
+| Aggregation | Hourly/monthly and SKU definition |
+| Specific rules | Metric type, tag configuration, and allowances to verify |
+| Source | Contract + usage dimension + appropriate docs |
 
-Bài này không dùng một baseline hoặc hệ số cụ thể để tính phí cho mọi metric. Phải đọc quy tắc của model đang được tài khoản sử dụng.
+This lesson does not use a specific baseline or multiplier to calculate charges for all metrics. You must read the rules of the model used by the account.
 
-## 9. Logs: volume ingest khác số indexed events
+## 9. Logs: ingested volume differs from indexed event count
 
-Hai quantity quan trọng:
+Two important quantities:
 
-| Dimension | Cần đọc bằng đơn vị nào? |
+| Dimension | Which unit should be read? |
 | --- | --- |
-| Ingested Logs | Dung lượng log được ingest |
-| Indexed Logs | Số log events được index, kèm retention/tier tương ứng |
+| Ingested Logs | Volume of logs ingested |
+| Indexed Logs | Number of indexed log events, with corresponding retention/tier |
 
-Tài liệu pricing mô tả ingestion theo GB và indexing theo số events với retention đã chọn. [Log Management Units](https://docs.datadoghq.com/account_management/billing/pricing/#log-management).
+Pricing documentation describes ingestion in GB and indexing by event count with the selected retention. [Log Management Units](https://docs.datadoghq.com/account_management/billing/pricing/#log-management).
 
-Hai dịch vụ có cùng số log events có thể gửi lượng bytes khác nhau. Hai dịch vụ có cùng bytes cũng có thể có số events khác nhau.
+Two services with the same number of log events can send different amounts of bytes. Two services with the same bytes can also have different event counts.
 
-Ví dụ giả định:
+Hypothetical example:
 
 ```text
-Nguồn A:
-1.000 bản ghi nhỏ.
+Source A:
+1,000 small records.
 
-Nguồn B:
-1.000 bản ghi dài hơn nhiều.
+Source B:
+1,000 much longer records.
 
-Số events có thể bằng nhau.
-Dung lượng không nhất thiết bằng nhau.
+Event counts may be equal.
+Volumes are not necessarily equal.
 ```
 
-Khi lập danh mục, ghi thêm:
+When building the inventory, also note:
 
-- Standard indexing, Flex hoặc cơ chế lưu/query liên quan.
-- Retention của dòng indexed usage.
-- Có meter scanning hoặc phân tích bổ sung không?
-- Allotment và commitment thuộc dimension nào?
-- Index breakdown có thể giúp tìm nguồn phát sinh không?
+- Standard indexing, Flex, or related storage/query mechanisms.
+- Retention of the indexed usage line.
+- Are there additional scanning or analysis meters?
+- Which dimension do allotments and commitments belong to?
+- Can index breakdown help locate the generating source?
 
-Log Management Billing mô tả theo dõi indexed log events và usage theo index. [Log Management Billing](https://docs.datadoghq.com/account_management/billing/log_management/).
+Log Management Billing describes tracking indexed log events and usage by index. [Log Management Billing](https://docs.datadoghq.com/account_management/billing/log_management/).
 
-Nếu dùng Flex Logs, kiểm tra các thành phần storage và compute theo lựa chọn thực tế; không áp toàn bộ cách đọc Standard Indexed Logs cho Flex. Tài liệu Flex mô tả việc tách storage và compute cùng các lựa chọn khác nhau. [Flex Logs](https://docs.datadoghq.com/logs/log_configuration/flex_logs/).
+If using Flex Logs, inspect storage and compute components according to the actual selection; do not apply the entire reading pattern of Standard Indexed Logs to Flex. Flex documentation describes separating storage and compute along with different options. [Flex Logs](https://docs.datadoghq.com/logs/log_configuration/flex_logs/).
 
-Giảm indexing không tự chứng minh ingestion giảm tương ứng. Cần quan sát đúng meter ở bước dữ liệu liên quan.
+Reducing indexing does not automatically prove ingestion decreased proportionally. You need to observe the right meter at the relevant data step.
 
-## 10. APM và profiling: một trace không phải một đơn vị phí chung
+## 10. APM and profiling: a trace is not a single common billing unit
 
-Với APM, cần tách host/resource dimension khỏi span ingestion và span indexing. Tài liệu billing mô tả ingested spans bằng dung lượng GB và indexed spans bằng số spans; tiers/allotments có liên quan theo plan. [APM Billing](https://docs.datadoghq.com/account_management/billing/apm_tracing_profiler/).
+For APM, separate the host/resource dimension from span ingestion and span indexing. Billing documentation describes ingested spans in GB volume and indexed spans in span count; tiers/allotments apply depending on the plan. [APM Billing](https://docs.datadoghq.com/account_management/billing/apm_tracing_profiler/).
 
-Một danh mục mẫu:
+A sample inventory:
 
 ```text
 APM resource usage:
-Định nghĩa host/task/serverless hoặc model áp dụng.
+Host/task/serverless definition or applicable model.
 
 Ingested span volume:
-Đọc đúng bytes/GB của dimension.
+Read the exact bytes/GB of the dimension.
 
 Indexed spans:
-Đọc số spans được index theo kỳ.
+Read the number of spans indexed in the period.
 
 Profiling:
-Kiểm tra profiled hosts/containers và bundle nếu dùng.
+Check profiled hosts/containers and bundles if used.
 ```
 
-Không lấy số traces trong một màn hình search làm số indexed spans. Một trace có thể chứa nhiều spans; màn hình điều tra cũng có scope và sampling riêng.
+Do not take the trace count in a search screen as the indexed spans count. A single trace can contain multiple spans; an investigation screen also has its own scope and sampling.
 
-Nếu raw telemetry có cả span count và bytes, ghi rõ đang dùng trường nào. Một nhãn gần giống “ingested spans” không đủ để suy ra đơn vị của một API field.
+If raw telemetry includes both span count and bytes, clearly note which field is being used. A label resembling "ingested spans" is not enough to infer the unit of an API field.
 
-Với Continuous Profiler, phân biệt tài nguyên được profiling với mọi containers đang chạy. Một container không chạy profiler không được xem như cùng loại profiled container chỉ vì ở trên cùng host. [APM and Profiling Notes](https://docs.datadoghq.com/account_management/billing/apm_tracing_profiler/).
+For Continuous Profiler, distinguish profiled resources from all running containers. A container not running the profiler is not considered the same type of profiled container just because it is on the same host. [APM and Profiling Notes](https://docs.datadoghq.com/account_management/billing/apm_tracing_profiler/).
 
-Không mặc định bật APM làm mọi dòng profiling có giá riêng hoặc đều miễn phí. Đối chiếu tier/bundle và các meters thực tế.
+Do not assume enabling APM makes every profiling line separately priced or free. Verify the tier/bundle and actual meters.
 
-## 11. RUM và Session Replay: sessions khác users và page views
+## 11. RUM and Session Replay: sessions differ from users and page views
 
-Một RUM session là hành trình người dùng, có thể chứa nhiều page views và telemetry. Nó không đồng nhất với một người dùng duy nhất trong tháng. [RUM & Session Replay Billing](https://docs.datadoghq.com/account_management/billing/rum/).
+A RUM session is a user journey that can contain multiple page views and telemetry. It is not identical to a unique monthly user. [RUM & Session Replay Billing](https://docs.datadoghq.com/account_management/billing/rum/).
 
-Một danh mục RUM cần xác định:
+A RUM inventory needs to identify:
 
-| Mặt | Câu hỏi |
+| Aspect | Question |
 | --- | --- |
-| Ứng dụng | Browser, mobile hay cả hai? |
-| Plan/model | Mô hình RUM nào đang dùng? |
-| Session meters | Có ingested và indexed/retained sessions riêng không? |
-| Replay | Billing dimension và quantity nào liên quan? |
-| Sampling/retention | Tác động tới bước nào? |
-| Pricing block | Quantity gốc có được hiển thị theo nghìn sessions không? |
+| Application | Browser, mobile, or both? |
+| Plan/model | Which RUM model is in use? |
+| Session meters | Are ingested and indexed/retained sessions separate? |
+| Replay | Which billing dimension and quantity are relevant? |
+| Sampling/retention | Which step is affected? |
+| Pricing block | Is the original quantity displayed per thousand sessions? |
 
-RUM without Limits tách session ingestion khỏi indexing/retention. Vì vậy, lượng được giữ lại để điều tra không phải lượng đã ingest. [RUM without Limits](https://docs.datadoghq.com/real_user_monitoring/rum_without_limits/).
+RUM without Limits separates session ingestion from indexing/retention. Therefore, the amount retained for investigation is not the amount ingested. [RUM without Limits](https://docs.datadoghq.com/real_user_monitoring/rum_without_limits/).
 
-Không dùng số replays đang hiển thị để suy toàn bộ RUM usage. Cũng không dùng page views trong công cụ phân tích khác để thay session meter của Datadog.
+Do not use the number of displayed replays to infer total RUM usage. Likewise, do not use page views from another analytics tool as a substitute for Datadog's session meter.
 
-Khi một người mở nhiều phiên trong các khoảng khác nhau, “một user” và “nhiều sessions” có thể cùng đúng. Danh mục cần định nghĩa meter, không chỉ tên đối tượng kinh doanh.
+When one person opens multiple sessions across different intervals, "one user" and "many sessions" can both be true. The inventory must define the meter, not just the business entity name.
 
-Nếu có browser và mobile liên quan cùng hành trình, đối chiếu cách SDK và plan xử lý. Không cộng độc lập các màn hình nếu chưa biết đó là các populations riêng hay cùng session được liên kết.
+If both browser and mobile are involved in the same journey, verify how the SDK and plan handle them. Do not sum the screens independently without knowing whether they are separate populations or the same linked session.
 
-## 12. Synthetic Monitoring: đếm executions, không chỉ test definitions
+## 12. Synthetic Monitoring: count executions, not just test definitions
 
-Một test được tạo có thể chạy nhiều lần theo lịch, locations hoặc CI. Số test definitions không thể thay cho số test runs.
+A created test can run many times by schedule, locations, or CI. The number of test definitions cannot substitute for the number of test runs.
 
-Tài liệu pricing mô tả API test runs và browser test executions với pricing blocks khác nhau. [Synthetic Monitoring Units](https://docs.datadoghq.com/account_management/billing/pricing/#synthetic-monitoring).
+Pricing documentation describes API test runs and browser test executions with different pricing blocks. [Synthetic Monitoring Units](https://docs.datadoghq.com/account_management/billing/pricing/#synthetic-monitoring).
 
-Ví dụ kế hoạch giả định:
+Hypothetical schedule example:
 
 ```text
 10 test definitions
-Mỗi test chạy mỗi 5 phút
+Each test runs every 5 minutes
 3 locations
-30 ngày
+30 days
 ```
 
-Nếu chỉ ước lượng các lượt chạy lịch theo những giả định trên:
+If estimating only scheduled runs under those assumptions:
 
 ```text
-10 × (24 × 60 / 5) × 3 × 30 = 259.200 lượt chạy theo lịch
+10 × (24 × 60 / 5) × 3 × 30 = 259,200 scheduled runs
 ```
 
-Đây chưa phải billable quantity đã đối soát. Còn phải xác định loại test, steps, các lần chạy bổ sung và quy tắc đếm được áp dụng.
+This is not yet a reconciled billable quantity. You still must determine test types, steps, additional runs, and applicable counting rules.
 
-Datadog có estimated usage metrics cho API và browser test runs; tài liệu cũng lưu ý việc đếm browser runs liên quan số steps. [Synthetic Estimated Usage](https://docs.datadoghq.com/synthetics/guide/monitor-usage/).
+Datadog provides estimated usage metrics for API and browser test runs; documentation also notes that counting browser runs relates to the number of steps. [Synthetic Estimated Usage](https://docs.datadoghq.com/synthetics/guide/monitor-usage/).
 
-Danh mục nên tách:
+The inventory should separate:
 
-- API, browser và loại tests khác đang dùng.
-- Scheduled executions và CI/manual executions cần theo dõi.
-- Locations và frequency như drivers.
+- API, browser, and other test types in use.
+- Scheduled executions and CI/manual executions to track.
+- Locations and frequency as drivers.
 - Test run definition/pricing block.
-- Các dimensions khác trong plan nếu có.
+- Other dimensions in the plan if present.
 
-Driver giải thích tại sao usage tăng; nó không thay thế meter chính thức.
+Drivers explain why usage increases; they do not replace the official meter.
 
 
-## 13. Database, serverless và các sản phẩm bổ sung
+## 13. Databases, serverless, and additional products
 
-Với Database Monitoring, kiểm tra database hosts và normalized queries theo các dimensions/allowances liên quan. Database host count không phải số SQL statements ứng dụng đã thực thi. [Database Monitoring Billing](https://docs.datadoghq.com/account_management/billing/apm_tracing_profiler/#database-monitoring).
+For Database Monitoring, check database hosts and normalized queries according to the relevant dimensions/allowances. Database host count is not the number of SQL statements executed by the application. [Database Monitoring Billing](https://docs.datadoghq.com/account_management/billing/apm_tracing_profiler/#database-monitoring).
 
-Với Lambda serverless, tài liệu billing mô tả active functions và invocations, cùng các phần APM liên quan. Không thay chúng bằng APM host count của môi trường VM. [Serverless Billing](https://docs.datadoghq.com/account_management/billing/serverless/).
+For Lambda serverless, billing documentation describes active functions and invocations, along with related APM portions. Do not replace them with APM host counts from VM environments. [Serverless Billing](https://docs.datadoghq.com/account_management/billing/serverless/).
 
-Một danh mục mở rộng có thể bắt đầu như sau:
+An extended inventory can start as follows:
 
-| Nhóm đang sử dụng | Những loại meter cần tìm trong tài khoản |
+| Group in use | Types of meters to look for in the account |
 | --- | --- |
-| Database Monitoring | Database hosts, normalized queries nếu áp dụng |
-| Serverless | Active functions, invocations và các dimensions bổ sung |
-| Network | Hosts, devices hoặc flows theo đúng sản phẩm |
-| Security/scanning | Đối tượng được bảo vệ hoặc volume được phân tích/quét |
-| Observability Pipelines | Volume liên quan pipeline theo dimension đang dùng |
-| CI/CD hoặc Code Security | Committers, spans hoặc meters của SKU thực tế |
-| Incident Management | Seats hoặc active users theo model |
-| AI application observability | Billing dimensions thực tế của sản phẩm/SKU được bật |
+| Database Monitoring | Database hosts, normalized queries if applicable |
+| Serverless | Active functions, invocations, and additional dimensions |
+| Network | Hosts, devices, or flows per the exact product |
+| Security/scanning | Protected entities or analyzed/scanned volume |
+| Observability Pipelines | Pipeline-related volume per active dimension |
+| CI/CD or Code Security | Committers, spans, or meters of the actual SKU |
+| Incident Management | Seats or active users per model |
+| AI application observability | Actual billing dimensions of the enabled product/SKU |
 
-Bảng là danh sách việc cần xác minh, không phải công thức billing cho tất cả sản phẩm trong từng nhóm.
+This table is a verification checklist, not a billing formula for every product in each group.
 
-Estimated Usage Metrics liệt kê nhiều loại meter như pipeline ingested bytes, scanner scanned bytes, committers hoặc seats. Dùng chúng làm đầu mối, rồi đối chiếu định nghĩa billable của sản phẩm. [Estimated Usage Types](https://docs.datadoghq.com/account_management/billing/usage_metrics/estimated_usage_metrics/#types-of-usage).
+Estimated Usage Metrics lists many meter types such as pipeline ingested bytes, scanner scanned bytes, committers, or seats. Use them as leads, then verify the product's billable definition. [Estimated Usage Types](https://docs.datadoghq.com/account_management/billing/usage_metrics/estimated_usage_metrics/#types-of-usage).
 
-Không lấy token usage của nhà cung cấp mô hình AI làm Datadog billable meter nếu chưa có ánh xạ được xác nhận. Tương tự, số commits trong Git không tự bằng billable committers.
+Do not treat an AI model provider's token usage as a Datadog billable meter without a confirmed mapping. Similarly, Git commit counts do not automatically equal billable committers.
 
-Nếu dimension chưa được giải thích đầy đủ, giữ trạng thái pending và ghi câu hỏi. Không biến một đầu mối estimated thành quy tắc hợp đồng.
+If a dimension is not yet fully explained, keep its status pending and record the question. Do not turn an estimated lead into a contract rule.
 
-## 14. Ghi cả cách tổng hợp theo thời gian
+## 14. Also record the time aggregation method
 
-Một đơn vị đúng nhưng aggregation sai vẫn tạo báo cáo sai.
+A correct unit with the wrong aggregation still produces a wrong report.
 
-| Dạng đo | Ví dụ | Cách đọc cần xác minh |
+| Measurement type | Example | Reading rule to verify |
 | --- | --- | --- |
-| Count theo giờ | Tài nguyên hiện diện trong giờ | Average, watermark hoặc mô hình thời gian áp dụng |
-| Volume phát sinh | Bytes/events trong khoảng | Tổng trên những khoảng không chồng nhau |
-| Counter tích lũy MTD | Quantity từ đầu tháng đến nay | Không cộng lại các snapshots MTD |
-| Unique theo kỳ | Tên/tài khoản/định danh distinct | Cần đúng định nghĩa unique |
-| Capacity/seat | Năng lực hoặc chỗ dùng theo model | Không suy từ số sự kiện |
+| Hourly count | Resources present during the hour | Average, watermark, or applicable time model |
+| Accrued volume | Bytes/events during an interval | Sum over non-overlapping intervals |
+| MTD cumulative counter | Month-to-date quantity | Do not re-sum MTD snapshots |
+| Unique per period | Distinct names/accounts/identifiers | Requires exact unique definition |
+| Capacity/seat | Capacity or seats per model | Do not infer from event counts |
 
-Ví dụ toán học chỉ để thấy khác biệt:
+Mathematical example purely to illustrate the difference:
 
 ```text
-Ba giá trị count theo ba giờ bằng nhau:
+Three count values across three equal hours:
 10, 10, 40
 
-Sum của các count:
+Sum of counts:
 60
 
-Average của các count:
+Average of counts:
 20
 
 Maximum:
 40
 ```
 
-Chúng không phải ba cách hiển thị tương đương của một quantity. Nếu mỗi count là số tài nguyên cho một giờ, tổng có thể phục vụ tính resource-hours trong điều kiện đã xác định; nó không có nghĩa 60 unique resources.
+These are not three equivalent ways of displaying one quantity. If each count is the number of resources for one hour, the sum can serve to calculate resource-hours under defined conditions; it does not mean 60 unique resources.
 
-Ví dụ khác:
+Another example:
 
 ```text
-MTD snapshot ngày 1: 100 events
-MTD snapshot ngày 2: 180 events
+Day 1 MTD snapshot: 100 events
+Day 2 MTD snapshot: 180 events
 ```
 
-Không cộng thành 280 events của hai ngày. Snapshot ngày 2 đã bao gồm phần tích lũy trước đó theo định nghĩa MTD.
+Do not sum them into 280 events across the two days. The Day 2 snapshot already includes the prior cumulative portion by MTD definition.
 
-Khi export dữ liệu, giữ tên cột chỉ rõ hourly increment, hourly count hay cumulative quantity. Không để người phân tích phải đoán từ một cột tên `usage`.
+When exporting data, keep column names that clarify hourly increment, hourly count, or cumulative quantity. Do not force analysts to guess from a column named `usage`.
 
-## 15. Host count, host-hours và unique hosts trong tháng
+## 15. Host count, host-hours, and unique hosts in a month
 
-Ba con số thường bị đánh đồng:
+Three numbers often conflated:
 
-| Quantity | Mô tả |
+| Quantity | Description |
 | --- | --- |
-| Concurrent/period host count | Số hosts được meter ghi nhận theo khoảng |
-| Host-hours | Lượng thời gian hosts đóng góp theo quy tắc |
-| Monthly unique host IDs | Số định danh khác nhau thấy trong cả tháng |
+| Concurrent/period host count | Number of hosts recorded by the meter per interval |
+| Host-hours | Amount of time hosts contribute per rules |
+| Monthly unique host IDs | Number of distinct identifiers seen over the whole month |
 
-Một đội thay một host mỗi giờ có thể có nhiều monthly unique IDs dù số hosts hoạt động đồng thời ổn định. Một snapshot cuối ngày có thể bỏ qua những tài nguyên đã hoạt động và dừng trước đó.
+A team replacing one host every hour can have many monthly unique IDs even while concurrent active hosts remain steady. An end-of-day snapshot can miss resources that ran and stopped earlier.
 
-Vì vậy, với host-based products, ghi cả model và cách tổng hợp theo thời gian. Tài liệu Datadog phân biệt HWMP với MHP; không mặc định luôn dùng average hoặc maximum đơn giản. [Host-Based Billing Models](https://docs.datadoghq.com/account_management/billing/pricing/#billing-plans).
+Therefore, for host-based products, record both the model and the time aggregation method. Datadog documentation distinguishes HWMP from MHP; do not assume a simple average or maximum always applies. [Host-Based Billing Models](https://docs.datadoghq.com/account_management/billing/pricing/#billing-plans).
 
-Danh mục nên dùng một field:
+The inventory should include a field:
 
 ```text
 aggregation_rule:
-Đã đối chiếu với model tài khoản.
-Không suy từ graph đang mở.
+Verified against the account model.
+Not inferred from an open graph.
 ```
 
-Đừng cố tái dựng quantity cuối kỳ chỉ từ Infrastructure List ở thời điểm hiện tại. Danh sách phục vụ vận hành và lịch sử metering có vai trò khác nhau.
+Do not try to reconstruct end-of-period quantities solely from the Infrastructure List at the current point in time. Operational lists and metering history serve different purposes.
 
-Tương tự, lifecycle của một pod không tự định nghĩa lifecycle của host-based meter. Cần map đúng loại resource và sản phẩm.
+Similarly, a pod lifecycle does not itself define a host-based meter's lifecycle. Map the exact resource type and product properly.
 
-## 16. Một tài nguyên có thể liên quan nhiều sản phẩm
+## 16. One resource can relate to multiple products
 
-Một host có thể là nơi chạy Agent, tracing và profiling. Nó có thể xuất hiện trong nhiều nhóm usage có ý nghĩa khác nhau.
+A single host can run the Agent, tracing, and profiling. It can appear in multiple usage groups with different meanings.
 
-Điều cần tránh:
+What to avoid:
 
 ```text
 Infra hosts + APM hosts + profiled hosts
-= tổng số máy vật lý
+= total number of physical machines
 ```
 
-Phép cộng đó trộn các dimensions sản phẩm. Nó không tạo ra một inventory máy mới và cũng chưa chứng minh bị tính trùng sai.
+That addition mixes product dimensions. It does not produce a new machine inventory and does not prove erroneous double-counting.
 
-Ngược lại, cùng một host được nhìn thấy qua Agent và một integration có thể cần được nhận diện đúng để tránh hiểu nhầm nhiều nguồn là nhiều hosts. Billing documentation mô tả trường hợp Agent và cloud VM được đếm là một instance trong phạm vi host billing tương ứng. [Host Counting](https://docs.datadoghq.com/account_management/billing/#hosts).
+Conversely, the same host seen via the Agent and an integration may need to be properly identified to avoid mistaking multiple sources for multiple hosts. Billing documentation describes cases where an Agent and a cloud VM are counted as one instance within the corresponding host billing scope. [Host Counting](https://docs.datadoghq.com/account_management/billing/#hosts).
 
-Một bảng đối chiếu có thể ghi:
+A reconciliation table can state:
 
-| Resource | Product dimension | Quan hệ |
+| Resource | Product dimension | Relationship |
 | --- | --- | --- |
-| Host mẫu A | Infrastructure Hosts | Theo dõi hạ tầng |
-| Host mẫu A | APM Hosts | Theo dõi tracing theo model |
-| Host mẫu A | Profiled resources | Profiling nếu bật |
-| Dữ liệu từ A | Logs ingestion/indexing | Usage dữ liệu khác đơn vị |
+| Sample host A | Infrastructure Hosts | Infrastructure monitoring |
+| Sample host A | APM Hosts | Tracing per model |
+| Sample host A | Profiled resources | Profiling if enabled |
+| Data from A | Logs ingestion/indexing | Data usage in different units |
 
-Giữ các dòng riêng và đối chiếu bundle/allotment. Không tự kết luận “một host chỉ có thể liên quan một dòng phí”, cũng không mặc định mọi dòng đều tạo phí bổ sung.
+Keep rows separate and verify bundles/allotments. Do not jump to "one host can only relate to one charge line", nor assume every line generates an additional fee.
 
-Mục tiêu của kiểm kê là hiểu meter nào đo điều gì.
+The goal of an inventory is to understand which meter measures what.
 
-## 17. Commitment và allotment không đổi tên đơn vị gốc
+## 17. Commitments and allotments do not rename the original unit
 
-Một commitment là phần điều khoản về quantity hoặc chi tiêu; allotment là lượng được bao gồm theo quy tắc của plan. Chúng ảnh hưởng cách tính phí nhưng không làm quantity phát sinh biến mất khỏi All usage.
+A commitment is a contractual term for quantity or spend; an allotment is an amount included per plan rules. They affect fee calculation, but they do not make generated quantities disappear from All usage.
 
-Ví dụ giả định:
+Hypothetical example:
 
 ```text
-Indexed logs thực tế:
-Một lượng events đã được index.
+Actual indexed logs:
+A quantity of events that were indexed.
 
 Allotment/commitment:
-Một lượng thuộc điều khoản đang áp dụng.
+A quantity covered by the applicable terms.
 
 On-demand:
-Phần cần xác định theo cách tính của model.
+The portion to determine per the model's calculation.
 ```
 
-Không ghi `usage = 0` chỉ vì chưa có on-demand trong view đang xem.
+Do not record `usage = 0` simply because no on-demand appears in the current view.
 
-Cũng không suy rằng giảm usage xuống dưới một commitment lập tức giảm tổng phí cam kết tương ứng. Cần phân biệt lượng dùng, phần vượt và điều khoản. Tài liệu Log Management Billing minh họa sự khác nhau giữa lượng indexed events và monthly commitment. [Log Commitments](https://docs.datadoghq.com/account_management/billing/log_management/).
+Also do not infer that reducing usage below a commitment immediately lowers the total committed fee proportionally. Distinguish usage, overage, and contractual terms. Log Management Billing documentation illustrates the difference between indexed event volume and monthly commitment. [Log Commitments](https://docs.datadoghq.com/account_management/billing/log_management/).
 
-Trong danh mục, nên có các cột riêng:
+In the inventory, include separate columns:
 
 ```text
 Observed usage:
@@ -532,115 +532,115 @@ On-demand quantity:
 Price basis source:
 ```
 
-Không điền một allowance nhớ từ gói mặc định vào một tài khoản dùng điều khoản khác.
+Do not fill an allowance remembered from a default package into an account that uses different terms.
 
-Các đơn vị cũng có thể khác giữa màn hình và pricing block. Giữ quantity gốc, hệ số hiển thị và đơn vị của commitment để có thể so sánh đúng.
+Units can also differ between screens and pricing blocks. Keep the original quantity, display scaling factor, and commitment unit so valid comparisons can be made.
 
-## 18. Estimated usage phục vụ phát hiện sớm
+## 18. Estimated usage serves early detection
 
-Estimated usage metrics giúp quan sát gần thời gian thực, nhưng tài liệu Datadog lưu ý chúng không luôn khớp billable usage. [Estimated Usage Metrics](https://docs.datadoghq.com/account_management/billing/usage_metrics/estimated_usage_metrics/).
+Estimated usage metrics provide near real-time visibility, though Datadog documentation notes they do not always match billable usage. [Estimated Usage Metrics](https://docs.datadoghq.com/account_management/billing/usage_metrics/estimated_usage_metrics/).
 
-Vì vậy, sử dụng chúng để:
+Therefore, use them to:
 
-- Phát hiện một nguồn đang tăng.
-- Theo dõi tác động một thay đổi.
-- Tìm phạm vi đội/service liên quan khi được hỗ trợ.
-- Đặt câu hỏi điều tra trước khi kỳ billing hoàn tất.
+- Spot a growing source.
+- Monitor the impact of a change.
+- Locate the relevant team/service scope where supported.
+- Raise investigation questions before the billing period closes.
 
-Không dùng một graph estimated như chứng từ thay cho số đã đối soát.
+Do not use an estimated graph as documentation replacing reconciled figures.
 
-Một hàng dữ liệu có thể ghi:
+A data row can record:
 
 ```text
 quantity_type: estimated
-dimension: tên đã đối chiếu
-unit: đơn vị đã đọc từ metric/schema
-window: cửa sổ
-source_updated_at: thời điểm có dữ liệu
-limitation: chưa phải billable quantity cuối kỳ
+dimension: verified name
+unit: unit read from metric/schema
+window: time window
+source_updated_at: timestamp data became available
+limitation: not yet end-of-period billable quantity
 ```
 
-Khi sử dụng metric, cần biết metric type và cách query phù hợp. Một space aggregation để cộng các groups không thay thế phép tổng hợp theo thời gian hoặc quy tắc billing tháng.
+When using metrics, understand the metric type and appropriate query method. A space aggregation summing across groups does not replace time aggregation or monthly billing rules.
 
-Nếu graph tăng sau deploy, trước hết kiểm tra quantity và đơn vị của graph. Một metric đo bytes tăng không trực tiếp cho biết số indexed events tăng cùng tỷ lệ.
+If a graph rises after a deploy, first inspect the graph's quantity and unit. A metric measuring bytes increasing does not directly indicate that indexed event counts increased at the same rate.
 
-## 19. Usage cập nhật chậm cần một mốc hoàn chỉnh
+## 19. Delayed usage updates require a completeness watermark
 
-Usage Metering API có dữ liệu hourly/daily/monthly; tài liệu hiện mô tả dữ liệu có thể trễ tới 72 giờ. [Usage Metering](https://docs.datadoghq.com/api/latest/usage-metering/).
+The Usage Metering API provides hourly/daily/monthly data; current documentation states data can be delayed up to 72 hours. [Usage Metering](https://docs.datadoghq.com/api/latest/usage-metering/).
 
-Vì vậy, một số 0 hoặc mức thấp ở cuối cửa sổ có thể là dữ liệu chưa cập nhật.
+Thus, a 0 or low reading at the trailing edge of a window may simply be unupdated data.
 
-Một bản ghi cần ít nhất hai mốc:
+A record needs at least two timestamps:
 
 ```text
 Data period:
-Khoảng thời gian quantity mô tả.
+Time range the quantity describes.
 
 Captured at:
-Thời điểm người dùng lấy số liệu.
+Timestamp when the user retrieved the data.
 
 Data complete through:
-Mốc hoàn chỉnh đã biết hoặc mức trễ cần tính đến.
+Known completeness watermark or delay to account for.
 ```
 
-Không kết luận một thay đổi vừa triển khai đã giảm billable usage chỉ từ phần ngày hiện tại còn thiếu.
+Do not conclude that a newly deployed change reduced billable usage solely from an incomplete current-day tail.
 
-Khi so sánh hai giai đoạn:
+When comparing two periods:
 
-1. Dùng cùng loại nguồn và view.
-2. Chọn cửa sổ có mức hoàn chỉnh phù hợp.
-3. Giữ timezone và ranh giới kỳ nhất quán.
-4. Xem thay đổi model, retention hoặc plan có nằm giữa hai kỳ không.
-5. Ghi giới hạn của phép so sánh.
+1. Use the same source type and view.
+2. Select windows with appropriate completeness.
+3. Keep timezones and period boundaries consistent.
+4. Check whether model, retention, or plan changes occurred between the two periods.
+5. Document the comparison's limitations.
 
-Estimated metrics và delayed billing reports có thể cùng hữu ích vì phục vụ hai câu hỏi khác nhau. Không ép chúng khớp tức thời rồi xem khác biệt là lỗi thu thập.
+Estimated metrics and delayed billing reports can both be useful because they answer different questions. Do not force them to match instantaneously and then treat differences as collection bugs.
 
-## 20. Parent, child organization và attribution
+## 20. Parent, child organizations, and attribution
 
-Một danh mục có thể tổng hợp nhiều organizations, nhưng phải giữ phạm vi rõ.
+An inventory can aggregate multiple organizations, but scope must remain clear.
 
-Ví dụ:
+Example:
 
 ```text
 Parent overall:
-Đã gồm usage các child theo view được chọn.
+Already includes child usage per the selected view.
 
 Child A:
-Usage của A.
+Usage of A.
 
 Child B:
-Usage của B.
+Usage of B.
 ```
 
-Không cộng parent overall với child A và B một lần nữa nếu các quantities đã bao gồm nhau.
+Do not add parent overall to child A and B again if the quantities already overlap.
 
-Plan & Usage và Usage Details có các khả năng xem multi-org theo phạm vi tài khoản. [Plan & Usage Reports](https://docs.datadoghq.com/account_management/plan_and_usage/#usage-reports).
+Plan & Usage and Usage Details provide multi-org viewing capabilities per account scope. [Plan & Usage Reports](https://docs.datadoghq.com/account_management/plan_and_usage/#usage-reports).
 
-Usage Attribution hỗ trợ phân rã một số usage theo tags, nhưng không phải mọi sản phẩm đều hỗ trợ cùng cách attribution. [Usage Attribution](https://docs.datadoghq.com/account_management/billing/usage_attribution/).
+Usage Attribution supports breaking down certain usage by tags, though not all products support attribution the same way. [Usage Attribution](https://docs.datadoghq.com/account_management/billing/usage_attribution/).
 
-Ghi riêng:
+Record separately:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| Meter quantity | Số lượng theo nguồn sản phẩm |
-| Organization scope | Nơi quantity phát sinh/tổng hợp |
-| Attribution rule | Cách phân bổ cho đội/service |
-| Coverage | Phần có tags, thiếu tags hoặc không hỗ trợ |
-| Allocation limitation | Phần chưa phân bổ đáng tin cậy |
+| Meter quantity | Quantity from product source |
+| Organization scope | Where the quantity originates/aggregates |
+| Attribution rule | How it is allocated to team/service |
+| Coverage | Portion with tags, missing tags, or unsupported |
+| Allocation limitation | Portion not reliably allocated |
 
-Một lượng usage chưa gắn team không phải usage bằng 0. Đó là phần chưa phân bổ, cần owner hoặc cách xử lý rõ ràng.
+Usage without a team tag is not zero usage. It is an unallocated portion requiring an owner or a clear handling rule.
 
-Cũng không coi phần trăm usage của một đội là phần trăm mọi loại chi phí của organization. Bundle, commitment và nhiều đơn vị khác nhau có thể khiến ánh xạ cần thêm quy tắc.
+Also do not treat one team's percentage of usage as its percentage of every type of organization cost. Bundles, commitments, and differing units may require additional mapping rules.
 
-## 21. Đặt tên cột để người khác không suy sai
+## 21. Name columns so others do not misinfer
 
-Tránh các cột chung:
+Avoid generic columns:
 
 ```text
 Product | Usage | Cost
 ```
 
-Nếu phải giữ gọn, ít nhất dùng:
+If you must keep it compact, use at least:
 
 ```text
 Product / Dimension
@@ -656,149 +656,149 @@ Owner
 Status
 ```
 
-Ví dụ tên cột rõ:
+Examples of clear column names:
 
-| Tên mơ hồ | Tên nên dùng theo ngữ cảnh |
+| Ambiguous name | Context-appropriate name |
 | --- | --- |
 | Hosts | Hourly infrastructure host count |
 | Logs | Ingested log bytes in period |
 | Spans | Indexed span count in period |
-| Metrics | Indexed custom timeseries theo model |
-| Sessions | Ingested RUM sessions theo plan |
-| Tests | API test runs theo định nghĩa đã xác nhận |
-| Users | Seats hoặc active users theo SKU |
+| Metrics | Indexed custom timeseries per model |
+| Sessions | Ingested RUM sessions per plan |
+| Tests | API test runs per confirmed definition |
+| Users | Seats or active users per SKU |
 
-Không gắn một tên gọn rồi để toàn bộ ý nghĩa trong trí nhớ người tạo. Danh mục thường được người khác dùng để dự báo, điều tra hoặc báo cáo sau đó.
+Do not assign a terse name and leave the entire meaning in the creator's memory. Inventories are typically used later by others for forecasting, investigation, or reporting.
 
-Một dòng đang pending nên được nhận diện ngay, không chỉ bằng một ghi chú ở cuối file.
+A pending row should be immediately identifiable, not hidden in a footnote at the end of a file.
 
-## 22. Ví dụ danh mục cho một tổ chức học tập
+## 22. Example inventory for a learning organization
 
-Giả sử `learning-org` đã xác nhận đang dùng Infrastructure, custom metrics theo Timeseries pricing, logs, APM và Synthetic Monitoring.
+Suppose `learning-org` has confirmed using Infrastructure, custom metrics under Timeseries pricing, logs, APM, and Synthetic Monitoring.
 
-Bảng này chỉ minh họa cấu trúc, không phải usage thực tế:
+This table illustrates structure only, not real usage:
 
-| Product/dimension | Quantity cần lấy | Unit | Cách đọc |
+| Product/dimension | Quantity to collect | Unit | How to read |
 | --- | --- | --- | --- |
-| Infrastructure Hosts | Đọc từ usage cùng model đã xác nhận | Hosts/host-hours theo model | Không thay bằng snapshot VM |
-| Indexed Custom Metrics | Distinct series theo giờ và tổng hợp tháng | Custom timeseries | Model Timeseries đã được xác nhận |
-| Ingested Logs | Volume trong kỳ | Bytes/GB theo nguồn | Tách khỏi indexed event count |
-| Indexed Logs | Events theo retention/tier | Events | Giữ retention trong dòng |
-| APM resource usage | Quantity theo model môi trường | Host/task hoặc meter áp dụng | Không trộn với spans |
-| APM ingested volume | Dung lượng spans ingest | Bytes/GB | Không thay bằng trace count |
-| APM indexed spans | Spans được index trong kỳ | Spans | Đối chiếu allowance |
-| Synthetic API runs | Executions trong kỳ | Test runs | Không đếm test definitions |
+| Infrastructure Hosts | Read from usage with confirmed model | Hosts/host-hours per model | Do not replace with VM snapshot |
+| Indexed Custom Metrics | Hourly distinct series and monthly aggregate | Custom timeseries | Confirmed Timeseries model |
+| Ingested Logs | Volume in period | Bytes/GB per source | Separate from indexed event count |
+| Indexed Logs | Events per retention/tier | Events | Keep retention in the row |
+| APM resource usage | Quantity per environment model | Host/task or applicable meter | Do not mix with spans |
+| APM ingested volume | Ingested span volume | Bytes/GB | Do not replace with trace count |
+| APM indexed spans | Spans indexed in period | Spans | Reconcile against allowance |
+| Synthetic API runs | Executions in period | Test runs | Do not count test definitions |
 
-Sau đó, giả sử phát hiện RUM đang trial. Thêm các dòng RUM phù hợp, đánh dấu trial và kiểm tra các meters liên quan. Không sửa tất cả quantities thành billable chỉ vì chúng đã được thêm vào bảng.
+Later, suppose RUM is discovered to be in trial. Add the appropriate RUM rows, mark them as trial, and verify the relevant meters. Do not turn all quantities into billable just because they were added to the table.
 
-Nếu hợp đồng custom metrics chuyển sang Metric Name pricing, cần cập nhật model và các dòng names/points phù hợp cho kỳ áp dụng. Không chỉ đổi label mà giữ công thức Timeseries cũ.
+If the custom metrics contract switches to Metric Name pricing, update the model and corresponding names/points rows for the applicable period. Do not merely rename the label while keeping the old Timeseries formula.
 
-Một danh mục được duy trì phải phản ánh thay đổi của sản phẩm và hợp đồng, không chỉ trạng thái lúc tạo lần đầu.
+A maintained inventory must reflect product and contract changes, not just the state at initial creation.
 
-## 23. Xử lý một meter chưa hiểu
+## 23. Handling an unfamiliar meter
 
-Giả sử có một dòng mới mang tên sản phẩm hoặc SKU chưa quen.
+Suppose a new line appears with an unfamiliar product or SKU name.
 
-Không đoán unit từ tên. Tạo một mục xác minh:
+Do not guess the unit from the name. Create a verification entry:
 
 ```text
-Tên hiển thị:
-Mã dimension/SKU nếu có:
-Sản phẩm:
-Organization/kỳ:
-Quantity đang thấy:
-Unit hiển thị:
-Nguồn:
-Câu hỏi chưa rõ:
-Người xác minh:
-Ngày dự kiến cập nhật:
+Display name:
+Dimension/SKU code if available:
+Product:
+Organization/period:
+Observed quantity:
+Displayed unit:
+Source:
+Unresolved questions:
+Verifier:
+Expected update date:
 ```
 
-Các câu hỏi tốt:
+Good questions:
 
-- Quantity là count, bytes, thời gian hay capacity?
-- Nó là increment hay MTD cumulative?
-- Có bao gồm trial hoặc non-billable usage không?
-- Là một dimension độc lập hay dòng con của dòng tổng?
-- Giá áp dụng trên một đơn vị hay một block?
-- Có thay đổi model trong kỳ không?
-- Có nguồn detail/API nào xác nhận định nghĩa không?
+- Is the quantity a count, bytes, time, or capacity?
+- Is it an increment or MTD cumulative?
+- Does it include trial or non-billable usage?
+- Is it an independent dimension or a sub-row of a total row?
+- Does pricing apply per unit or per block?
+- Did the model change during the period?
+- Is there a detail/API source confirming the definition?
 
-“Chưa xác minh” là trạng thái thông tin hợp lệ. Nó tốt hơn một con số chính xác về hình thức nhưng sai ý nghĩa.
+"Unverified" is a valid informational status. It is better than a formally precise number with the wrong meaning.
 
-Sau khi xác minh, ghi lại bằng chứng và điều kiện áp dụng. Nếu vấn đề là điều khoản riêng của tài khoản, lưu phần cần thiết ở nơi có quyền phù hợp thay vì công khai toàn bộ hợp đồng.
+Once verified, document the evidence and applicability conditions. If the issue involves account-specific commercial terms, store the necessary details with appropriate access controls rather than publishing the entire contract.
 
-## 24. Sai lầm làm hỏng danh mục usage
+## 24. Mistakes that break a usage inventory
 
-| Sai lầm | Cách sửa |
+| Mistake | Fix |
 | --- | --- |
-| Một dòng cho toàn bộ Datadog | Tách product và billing dimensions |
-| Đơn vị chung là “data” | Ghi bytes, events, spans, sessions hoặc đơn vị thật |
-| Đếm máy thay mọi loại host-based usage | Đối chiếu resource definition và model |
-| Mọi custom metrics đều theo cardinality | Xác nhận Timeseries hay Metric Name pricing |
-| Cộng snapshots MTD | Dùng cumulative quantity hoặc increments phù hợp |
-| Dùng số trace thay spans/GB | Đọc đúng meter |
-| Dùng page views thay RUM sessions | Giữ định nghĩa session của sản phẩm |
-| Đếm test definitions | Đối chiếu executions và run definition |
-| Gộp logs ingest với indexing | Giữ dimensions và units riêng |
-| Trial usage bằng paid usage | Giữ trạng thái trial và view |
-| Dữ liệu cuối cửa sổ thấp nghĩa là đã giảm | Kiểm tra độ trễ cập nhật |
-| Parent total cộng thêm child totals | Tránh cộng phạm vi đã bao gồm nhau |
-| Không có tag team nghĩa là không có usage | Giữ phần unallocated |
-| Không có on-demand nghĩa là không có phí | Đối chiếu commitment/allowance |
-| Bất kỳ graph usage nào cũng là hóa đơn | Ghi loại nguồn và mức hoàn chỉnh |
+| One row for all of Datadog | Separate products and billing dimensions |
+| Generic unit called "data" | Record bytes, events, spans, sessions, or true unit |
+| Counting machines for all host-based usage | Verify resource definition and model |
+| All custom metrics use cardinality | Confirm Timeseries vs. Metric Name pricing |
+| Summing MTD snapshots | Use cumulative quantity or appropriate increments |
+| Using trace count instead of spans/GB | Read the exact meter |
+| Using page views instead of RUM sessions | Keep the product's session definition |
+| Counting test definitions | Verify executions and run definition |
+| Merging log ingest with indexing | Keep dimensions and units separate |
+| Trial usage equals paid usage | Preserve trial status and view |
+| Low end-of-window data means reduction | Check update latency |
+| Parent total plus child totals | Avoid summing overlapping scopes |
+| No team tag means no usage | Keep the unallocated portion |
+| No on-demand means no charge | Verify commitment/allowance |
+| Any usage graph equals the invoice | Record source type and completeness level |
 
-Mỗi sửa đổi bắt đầu từ việc làm rõ định nghĩa, trước khi quyết định tối ưu thu thập.
+Every fix starts by clarifying definitions before deciding on collection optimizations.
 
-## 25. Bài thực hành lập danh mục các sản phẩm đang dùng
+## 25. Practice exercise: inventorying enabled products
 
-### Bước 1 — Chọn phạm vi
+### Step 1 — Select scope
 
-Ghi organization/site, kỳ quan sát, nguồn quyền đọc và owner danh mục. Nếu là multi-org, nêu rõ tổng hợp hay từng child.
+Record the organization/site, observation window, read permission source, and inventory owner. If multi-org, specify whether aggregated or per-child.
 
-### Bước 2 — Liệt kê sản phẩm và trạng thái
+### Step 2 — List products and statuses
 
-Dùng nguồn usage, plan và trial có sẵn. Phân biệt:
+Use available usage, plan, and trial sources. Distinguish:
 
 ```text
-Có usage
-Có cấu hình nhưng chưa thấy usage
-Đang trial
-Có commitment/SKU
-Chưa xác minh
+Has usage
+Configured but no usage visible yet
+In trial
+Has commitment/SKU
+Unverified
 ```
 
-Không cần thay plan, bật sản phẩm hoặc gửi thêm dữ liệu để thực hiện bước này.
+You do not need to change plans, enable products, or send additional data to complete this step.
 
-### Bước 3 — Tách meters
+### Step 3 — Separate meters
 
-Với mỗi sản phẩm, ghi mọi dimension cần theo dõi. Đọc cả đơn vị, aggregation, scope và model.
+For each product, record every dimension that needs tracking. Read the unit, aggregation, scope, and model.
 
-Nếu có logs, thử phân biệt volume ingest với indexed events. Nếu có metrics, xác định pricing model trước khi ghi công thức đếm.
+If logs exist, distinguish ingested volume from indexed events. If metrics exist, identify the pricing model before writing a counting formula.
 
-### Bước 4 — Đối chiếu một quantity
+### Step 4 — Reconcile one quantity
 
-Chọn một meter có dữ liệu đủ hoàn chỉnh. Ghi quantity, unit, period và view từ nguồn gốc.
+Pick one meter with sufficiently complete data. Record the quantity, unit, period, and view from the original source.
 
-Giải thích vì sao không được thay nó bằng một operational count gần giống.
+Explain why it cannot be substituted with a similar-looking operational count.
 
-### Bước 5 — Ghi phần chưa rõ
+### Step 5 — Record unknowns
 
-Mọi dòng chưa xác nhận cần có câu hỏi và người xử lý, không điền 0 hoặc lấy quy tắc từ tài khoản khác.
+Every unconfirmed line needs a question and an assignee—do not fill in 0 or borrow rules from another account.
 
-### Bước 6 — Bàn giao danh mục
+### Step 6 — Hand off the inventory
 
-Một bàn giao dùng được có:
+A usable handoff includes:
 
 ```text
-Danh sách sản phẩm và trạng thái:
-Các billing dimensions:
-Units và quy tắc tổng hợp:
-Pricing models đã xác nhận:
-Nguồn/kỳ/mốc dữ liệu:
+Product list and statuses:
+Billing dimensions:
+Units and aggregation rules:
+Confirmed pricing models:
+Sources/periods/data watermarks:
 Owner:
-Các mục pending:
-Thời điểm xem lại:
+Pending items:
+Review date:
 ```
 
-Bài thực hành đạt mục tiêu khi mỗi sản phẩm thực sự trong phạm vi đều có meters được giải thích rõ, hoặc phần chưa rõ được ghi nhận để xác minh có trách nhiệm.
+The exercise succeeds when every product actually in scope has clearly explained meters, or unknowns are documented for responsible verification.

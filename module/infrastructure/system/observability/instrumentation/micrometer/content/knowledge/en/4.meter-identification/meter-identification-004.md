@@ -1,12 +1,12 @@
-# Quy ước tên có dấu chấm và chuyển đổi sang tên của hệ thống nhận
+# Dot-Separated Naming Convention and Conversion to Receiving System Names
 
-Trong Micrometer, tên meter là định danh ổn định cho một đại lượng cần quan sát. Quy ước phổ biến là viết tên bằng chữ thường và phân tách các thành phần bằng dấu chấm, chẳng hạn `http.server.requests`, `jvm.memory.used` hoặc `payment.authorization`. Khi xuất dữ liệu, registry có thể chuyển tên này sang định dạng mà hệ thống nhận yêu cầu, ví dụ đổi dấu chấm thành dấu gạch dưới cho Prometheus.
+In Micrometer, a meter name is a stable identifier for a quantity to be observed. The common convention is to write names in lowercase and separate components with dots, such as `http.server.requests`, `jvm.memory.used`, or `payment.authorization`. When exporting data, the registry can convert this name into the format required by the receiving system—for example, replacing dots with underscores for Prometheus.
 
-Điểm quan trọng là tên trong mã ứng dụng và tên xuất hiện ở backend có thể khác nhau. Mã ứng dụng nên giữ một tên logic nhất quán; registry đảm nhiệm việc chuyển đổi thông qua naming convention. Nhờ vậy, cùng một instrumentation có thể hoạt động với nhiều hệ thống metrics mà không phải rải các quy tắc đặt tên của từng backend vào mã nghiệp vụ.
+The key point is that the name in application code and the name appearing in the backend can differ. Application code should maintain a consistent logical name; the registry handles the conversion through a naming convention. As a result, the same instrumentation can work across multiple metrics systems without scattering backend-specific naming rules throughout business code.
 
-## 1. Tên logic và tên được xuất ra là hai lớp khác nhau
+## 1. Logical Names and Exported Names Are Two Separate Layers
 
-Khi đăng ký meter, ứng dụng tạo một định danh gồm tên, loại meter, tag và một số metadata như mô tả hoặc đơn vị cơ sở. Ví dụ:
+When registering a meter, the application creates an identifier consisting of a name, meter type, tags, and metadata such as description or base unit. For example:
 
 ~~~java
 Timer.builder("http.server.requests")
@@ -16,62 +16,62 @@ Timer.builder("http.server.requests")
         .register(meterRegistry);
 ~~~
 
-Trong đoạn mã này, `http.server.requests` là tên logic do ứng dụng đặt. `method` và `outcome` là các chiều phân loại. Khi registry thu thập hoặc xuất dữ liệu, nó áp dụng quy ước tên tương ứng với backend.
+In this code snippet, `http.server.requests` is the logical name chosen by the application. `method` and `outcome` are classification dimensions. When the registry collects or exports data, it applies the naming convention appropriate for the backend.
 
-Micrometer cung cấp abstraction `NamingConvention` để thực hiện chuyển đổi. Về cơ bản, convention có thể chuyển đổi:
+Micrometer provides the `NamingConvention` abstraction to perform this conversion. Basically, a convention can transform:
 
-- Tên meter dựa trên tên gốc, loại meter và đơn vị cơ sở.
-- Tên tag key.
-- Giá trị tag.
+- The meter name based on the original name, meter type, and base unit.
+- Tag key names.
+- Tag values.
 
-Mỗi `MeterRegistry` có naming convention phù hợp với hệ thống nhận. Vì vậy, tên logic mà ứng dụng đăng ký không nhất thiết giống nguyên văn tên xuất hiện trên endpoint scrape hoặc trong giao diện backend.
+Each `MeterRegistry` has a naming convention tailored to its receiving system. Therefore, the logical name registered by the application does not necessarily match verbatim the name appearing on the scrape endpoint or in the backend UI.
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Lớp định danh | Giá trị |
+| Identity Layer | Value |
 |---|---|
-| Tên logic trong Micrometer | `http.server.requests` |
-| Tag logic | `method=GET`, `outcome=success` |
-| Tên thường thấy trong Prometheus | `http_server_requests_seconds_count`, `http_server_requests_seconds_sum` |
-| Nhãn trong Prometheus | `method="GET"`, `outcome="success"` |
+| Logical name in Micrometer | `http.server.requests` |
+| Logical tags | `method=GET`, `outcome=success` |
+| Typical name seen in Prometheus | `http_server_requests_seconds_count`, `http_server_requests_seconds_sum` |
+| Labels in Prometheus | `method="GET"`, `outcome="success"` |
 
-Với Timer, registry Prometheus biểu diễn số lần ghi nhận và tổng thời lượng bằng các chuỗi thời gian có đơn vị giây. Nếu bật histogram, có thể xuất thêm các chuỗi thời gian bucket. Ví dụ trên chỉ minh họa quy tắc phổ biến; tên cuối cùng phụ thuộc phiên bản registry, cấu hình và loại meter.
+For a Timer, the Prometheus registry represents the observation count and total duration as time series in seconds. If histograms are enabled, additional bucket time series may be exported. The example above only illustrates common rules; exact final names depend on the registry version, configuration, and meter type.
 
-Không nên sửa tên trong mã thành `http_server_requests_seconds_count` chỉ vì backend đang hiển thị như vậy. Đó là dạng biểu diễn của registry cho một Timer, không phải tên logic cần dùng để đăng ký meter.
+Do not change the name in code to `http_server_requests_seconds_count` merely because the backend displays it that way. That is the registry's representation of a Timer, not the logical name that should be used to register the meter.
 
-## 2. Vì sao nên dùng dấu chấm trong tên logic?
+## 2. Why Use Dots in Logical Names?
 
-Dấu chấm giúp chia tên thành các thành phần có ý nghĩa và dễ đọc. Một tên có cấu trúc tốt cho người phát triển biết số đo thuộc miền nào, thành phần nào và đang mô tả điều gì.
+Dots break names into meaningful, readable components. A well-structured name tells developers which domain and component a measurement belongs to and what it describes.
 
-Ví dụ:
+Examples:
 
-| Tên logic | Ý nghĩa |
+| Logical Name | Meaning |
 |---|---|
-| `http.server.requests` | Thời lượng hoặc số lượng request HTTP ở phía server |
-| `jvm.memory.used` | Dung lượng bộ nhớ JVM đang sử dụng |
-| `payment.authorization` | Hoạt động xác thực thanh toán |
-| `orders.queue.depth` | Độ sâu hàng đợi đơn hàng |
-| `cache.evictions` | Số lần phần tử bị loại khỏi cache |
-| `database.connections.active` | Số kết nối database đang hoạt động |
+| `http.server.requests` | Duration or count of server-side HTTP requests |
+| `jvm.memory.used` | Amount of JVM memory currently in use |
+| `payment.authorization` | Payment authorization operation |
+| `orders.queue.depth` | Depth of the orders queue |
+| `cache.evictions` | Number of entries evicted from the cache |
+| `database.connections.active` | Number of active database connections |
 
-Một số nguyên tắc nên áp dụng thống nhất trong module:
+Several principles should be applied consistently across the module:
 
-1. Dùng chữ thường để tên không phụ thuộc cách viết hoa của ngôn ngữ lập trình hoặc backend.
-2. Dùng dấu chấm để phân tách các phần của tên, tránh trộn nhiều kiểu phân tách trong cùng một hệ thống.
-3. Chọn từ ngữ mô tả đúng đại lượng hoặc thao tác, không đặt tên quá chung như `value`, `count` hay `duration`.
-4. Giữ tên ổn định qua các lần triển khai. Đổi tên meter có thể khiến dashboard, cảnh báo và truy vấn hiện có không còn tìm thấy chuỗi thời gian cũ.
-5. Không đưa ID, timestamp, tên người dùng hoặc dữ liệu request vào tên meter.
-6. Tránh khoảng trắng, ký tự điều khiển và ký tự đặc biệt không cần thiết. Chỉ sử dụng các ký tự mà quy ước chung của hệ thống cho phép.
+1. Use lowercase so names do not depend on casing conventions of a programming language or backend.
+2. Use dots to separate parts of a name, avoiding mixing multiple separator styles in the same system.
+3. Choose words that accurately describe the quantity or operation, avoiding overly generic names like `value`, `count`, or `duration`.
+4. Keep names stable across deployments. Renaming a meter can break existing dashboards, alerts, and queries that rely on the old time series.
+5. Do not include IDs, timestamps, usernames, or request data in meter names.
+6. Avoid whitespace, control characters, and unnecessary special characters. Only use characters permitted by the system's shared convention.
 
-Không có một khuôn tên duy nhất phù hợp cho mọi domain. Có thể chọn cấu trúc như `<domain>.<component>.<measure>` hoặc `<domain>.<operation>`, sau đó ghi thành quy ước nội bộ. Ví dụ, `orders.queue.depth` mô tả trạng thái của hàng đợi đơn hàng; `payment.authorization` mô tả thao tác xác thực thanh toán. Điều quan trọng là các nhóm cùng dự án dùng cùng một cách tổ chức.
+There is no single naming template that fits every domain. You can adopt a structure like `<domain>.<component>.<measure>` or `<domain>.<operation>` and document it as an internal convention. For instance, `orders.queue.depth` describes the state of the orders queue; `payment.authorization` describes the payment authorization operation. What matters is that teams on the same project follow the same organization.
 
-Không nên nhồi loại meter vào tên nếu loại đó đã được thể hiện bởi API. Ví dụ, `payment.authorization.timer` thường không cần thiết khi meter đã là Timer. Cũng không nên thêm hậu tố `_total` vào tên Counter chỉ vì Prometheus thường biểu diễn Counter bằng hậu tố này; registry có thể tự áp dụng quy tắc đó.
+Do not cram the meter type into the name if the API already expresses it. For example, `payment.authorization.timer` is usually unnecessary when the meter is already a Timer. Likewise, do not append `_total` to a Counter name just because Prometheus typically represents Counters with this suffix; the registry can apply that rule automatically.
 
-## 3. Phân biệt tên meter với tag
+## 3. Distinguishing Meter Names from Tags
 
-Tên meter trả lời câu hỏi: **đại lượng hoặc thao tác nào đang được đo?** Tag trả lời câu hỏi: **đại lượng đó được phân loại theo chiều nào?**
+The meter name answers the question: **which quantity or operation is being measured?** Tags answer the question: **along which dimensions is that quantity categorized?**
 
-Ví dụ, nếu muốn đo thời lượng xử lý request HTTP, tên có thể là `http.server.requests`. Các chiều như HTTP method, kết quả và mã trạng thái được thể hiện bằng tag:
+For example, if you want to measure HTTP request processing duration, the name can be `http.server.requests`. Dimensions like HTTP method, outcome, and status code are expressed via tags:
 
 ~~~java
 Timer.builder("http.server.requests")
@@ -82,70 +82,70 @@ Timer.builder("http.server.requests")
         .record(requestDuration);
 ~~~
 
-Với điều kiện các giá trị tag được kiểm soát, một meter logic có thể biểu diễn nhiều nhóm request. Backend sẽ lưu các chuỗi thời gian riêng theo từng tổ hợp tag.
+Provided tag values are controlled, a single logical meter can represent many request groups. The backend stores separate time series for each tag combination.
 
-Không nên tạo tên như `http.server.requests.get.success` hoặc `http.server.requests.post.failure` cho từng tổ hợp method và outcome. Cách đó làm tên biến động theo chiều phân loại và khiến việc tổng hợp, so sánh trở nên khó khăn. Dùng một tên ổn định và đưa các chiều phân loại vào tag sẽ rõ ràng hơn.
+Do not create names like `http.server.requests.get.success` or `http.server.requests.post.failure` for each combination of method and outcome. That makes names vary with classification dimensions and makes aggregation and comparison difficult. Using one stable name and putting classification dimensions into tags is much clearer.
 
-Tên tag cũng cần có quy ước. Dùng key ngắn, dễ hiểu và ổn định như `method`, `outcome`, `status`, `region` hoặc `provider`. Tránh hai key khác nhau nhưng mang cùng ý nghĩa, ví dụ một nơi dùng `http.method`, nơi khác dùng `method` cho cùng một chiều mà không có lý do.
+Tag names also need conventions. Use short, understandable, stable keys like `method`, `outcome`, `status`, `region`, or `provider`. Avoid having two keys with the same meaning—such as `http.method` in one place and `method` in another for the same dimension without a reason.
 
-Giá trị tag cần được chuẩn hóa. Ví dụ, nếu cùng một trạng thái nhưng nơi ghi `success`, nơi ghi `SUCCESS`, nơi ghi `ok`, backend sẽ xem đây là ba giá trị khác nhau. Hãy chọn một tập giá trị ổn định như `success` và `failure`, hoặc dùng enum chuyển đổi sang dạng chuẩn.
+Tag values must be normalized. For example, if the same status is recorded as `success` in one place, `SUCCESS` in another, and `ok` in a third, the backend treats them as three different values. Pick a stable value set like `success` and `failure`, or use an enum that maps to canonical forms.
 
-## 4. Registry chuyển tên theo NamingConvention
+## 4. Registries Transform Names Using NamingConvention
 
-Micrometer tách quy ước tên logic khỏi quy ước của backend bằng `NamingConvention`. Registry sử dụng convention để chuyển đổi định danh khi biểu diễn meter cho hệ thống nhận.
+Micrometer separates logical naming conventions from backend conventions using `NamingConvention`. A registry uses its convention to transform identifiers when representing meters for the receiving system.
 
-Một số dạng convention thường gặp:
+Common convention styles:
 
-| Kiểu quy ước | Ví dụ chuyển đổi | Trường hợp sử dụng |
+| Convention Style | Conversion Example | Use Case |
 |---|---|---|
-| Dạng dấu chấm | `http.server.requests` | Hệ thống chấp nhận tên phân đoạn bằng dấu chấm |
-| Dạng snake case | `http_server_requests` | Backend yêu cầu chữ thường và dấu gạch dưới |
-| Dạng camel case | `httpServerRequests` | Hệ thống nhận dùng quy ước camel case |
-| Identity | Giữ nguyên tên | Chỉ dùng khi định dạng tên logic đã hợp lệ với backend |
+| Dot-separated | `http.server.requests` | Systems accepting dot-delimited segments |
+| Snake case | `http_server_requests` | Backends requiring lowercase and underscores |
+| Camel case | `httpServerRequests` | Receiving systems using camel case conventions |
+| Identity | Preserves name unchanged | Only used when the logical name format is already valid for the backend |
 
-Các tên trên là ví dụ về cách biến đổi. Registry thực tế có thể bổ sung hậu tố theo loại meter hoặc đơn vị, chuẩn hóa tag key và áp dụng quy tắc riêng cho giá trị tag.
+The names above illustrate transformation styles. An actual registry may also append suffixes for meter type or unit, normalize tag keys, and apply specific rules to tag values.
 
-Về mặt API, `NamingConvention` có các điểm mở rộng tương ứng với tên meter, tag key và tag value. Khi cần đọc hoặc kiểm tra cách một convention hoạt động, hãy xem quy tắc của registry đang sử dụng và phiên bản Micrometer tương ứng.
+At the API level, `NamingConvention` provides extension points corresponding to meter name, tag key, and tag value. When you need to understand or inspect how a convention behaves, check the rules of the registry in use and the corresponding Micrometer version.
 
-Không nên chủ động đặt convention chung cho mọi registry nếu ứng dụng đang dùng nhiều backend. Một quy tắc phù hợp với Prometheus có thể không phù hợp với Graphite, StatsD hoặc OTLP. Hãy để registry cụ thể giữ convention mặc định của nó, trừ khi dự án có yêu cầu rõ ràng và đã kiểm thử việc thay đổi.
+Do not proactively force a single shared convention across all registries if the application sends metrics to multiple backends. A rule suited for Prometheus may not suit Graphite, StatsD, or OTLP. Let each specific registry keep its default convention unless the project has an explicit requirement and has tested the change.
 
-## 5. Tên được chuyển đổi ở một số hệ thống nhận
+## 5. Converted Names in Some Receiving Systems
 
 ### Prometheus
 
-Prometheus thường sử dụng tên chuỗi thời gian có chữ cái, chữ số và dấu gạch dưới. Vì vậy, tên logic phân tách bằng dấu chấm thường được chuyển sang dạng snake case.
+Prometheus typically uses time series names with letters, digits, and underscores. Therefore, dot-separated logical names are usually converted to snake case.
 
-Ví dụ minh họa:
+Illustrative examples:
 
-| Meter logic | Dạng xuất thường gặp |
+| Logical Meter | Common Exported Form |
 |---|---|
 | Counter `orders.accepted` | `orders_accepted_total` |
 | Timer `http.server.requests` | `http_server_requests_seconds_count`, `http_server_requests_seconds_sum` |
-| DistributionSummary `http.request.payload.size` có đơn vị bytes | `http_request_payload_size_bytes` cùng các chuỗi thời gian thống kê tương ứng |
+| DistributionSummary `http.request.payload.size` with base unit bytes | `http_request_payload_size_bytes` along with corresponding summary time series |
 
-Timer có thể tạo ra count, sum, max và các bucket nếu cấu hình histogram. Counter có thể được biểu diễn với hậu tố `_total`. Các hậu tố này thuộc quy ước xuất của Prometheus registry; không nên tự ghép chúng vào tên logic rồi lại để registry tự thêm lần nữa.
+A Timer can generate count, sum, max, and buckets if histograms are configured. A Counter can be exported with a `_total` suffix. These suffixes belong to the Prometheus registry's export convention; do not manually append them to the logical name only for the registry to append them again.
 
-Tên label cũng phải tuân theo cú pháp Prometheus. Registry có thể chuyển đổi tag key sang dạng hợp lệ, chẳng hạn `payment.provider` thành `payment_provider`. Hãy kiểm tra output scrape để biết chính xác tên label mà phiên bản registry đang xuất.
+Label names must also follow Prometheus syntax. The registry can convert tag keys into valid forms, such as `payment.provider` into `payment_provider`. Inspect the scrape output to know the exact label names exported by your registry version.
 
-### Graphite và hệ thống dùng đường dẫn phân cấp
+### Graphite and Hierarchical Path Systems
 
-Một số hệ thống dùng dấu chấm để biểu diễn các phần của đường dẫn metric. Với các hệ thống này, tên logic có thể gần với đường dẫn hiển thị. Tuy nhiên, cách chuyển tag thành path, cách xử lý ký tự đặc biệt và cách phân tách giá trị vẫn phụ thuộc registry hoặc exporter.
+Some systems use dots to represent segments of a metric path. For these systems, the logical name can be close to the displayed path. However, how tags are converted into paths, how special characters are handled, and how values are separated still depend on the registry or exporter.
 
-Không nên giả định rằng tên từ Prometheus có thể sao chép nguyên văn sang Graphite. Hãy xem convention và định dạng dữ liệu mà exporter của hệ thống nhận yêu cầu.
+Do not assume that names from Prometheus can be copied verbatim to Graphite. Check the convention and data format required by the receiving system's exporter.
 
-### StatsD, OTLP và các hệ thống khác
+### StatsD, OTLP, and Other Systems
 
-StatsD thường có giới hạn và quy tắc riêng về tên metric, loại số đo và tag. OTLP có mô hình dữ liệu riêng cho metric name, attribute và unit. Các hệ thống nhận phía sau có thể tiếp tục chuyển đổi tên khi lưu trữ hoặc hiển thị.
+StatsD often has its own constraints and rules regarding metric names, measurement types, and tags. OTLP has its own data model for metric name, attributes, and unit. Downstream receiving systems may further transform names during storage or display.
 
-Do đó, nên coi tên logic Micrometer là hợp đồng ở phía instrumentation, còn tên cuối cùng là hợp đồng giữa registry/exporter và backend. Khi tích hợp một hệ thống mới, cần kiểm tra cả tên, đơn vị, tag và kiểu dữ liệu ở điểm nhận.
+Therefore, treat Micrometer's logical name as the contract on the instrumentation side, and the final name as the contract between the registry/exporter and the backend. When integrating a new system, verify the name, unit, tags, and data type at the receiving end.
 
-## 6. Đơn vị đo và hậu tố tên
+## 6. Units of Measurement and Name Suffixes
 
-Tên meter nên mô tả ý nghĩa đại lượng. Đơn vị nên được khai báo bằng metadata phù hợp để registry có thể chuyển đổi và xuất nhất quán.
+A meter name should describe the meaning of the quantity. The unit should be declared via the appropriate metadata so the registry can convert and export consistently.
 
-Với Timer, Micrometer đo thời lượng và chuẩn hóa khi xuất theo đơn vị cơ sở của registry. Trong Prometheus, thời lượng thường được biểu diễn bằng giây và tên có hậu tố `_seconds`. Vì vậy, một Timer có tên logic `payment.authorization` có thể được xuất thành các chuỗi thời gian bắt đầu bằng `payment_authorization_seconds`.
+For a Timer, Micrometer measures duration and normalizes it upon export according to the registry's base unit. In Prometheus, duration is typically represented in seconds and the name gets a `_seconds` suffix. Thus, a Timer with logical name `payment.authorization` can be exported as time series starting with `payment_authorization_seconds`.
 
-Với DistributionSummary, nếu đại lượng có đơn vị rõ ràng như byte, hãy khai báo base unit:
+For a DistributionSummary, if the quantity has a clear unit such as bytes, declare the base unit:
 
 ~~~java
 DistributionSummary payloadSize = DistributionSummary.builder("http.request.payload.size")
@@ -156,48 +156,48 @@ DistributionSummary payloadSize = DistributionSummary.builder("http.request.payl
 payloadSize.record(payloadBytes);
 ~~~
 
-Registry có thể dùng base unit để thêm hậu tố hoặc chuyển đổi đơn vị khi xuất. Điều này giúp người đọc biết giá trị đang thể hiện byte, giây hay một đơn vị khác.
+The registry can use the base unit to append a suffix or convert units upon export. This helps readers know whether values represent bytes, seconds, or another unit.
 
-Tránh đưa đơn vị vào tên theo nhiều cách không thống nhất, chẳng hạn có nơi dùng `response.time.ms`, nơi khác dùng `response.duration.milliseconds`, trong khi registry lại tự thêm hậu tố giây. Chọn tên logic ổn định, khai báo đơn vị bằng API và xác minh đơn vị xuất ra.
+Avoid encoding units into names inconsistently—for example, using `response.time.ms` in one place and `response.duration.milliseconds` in another while the registry itself appends a seconds suffix. Choose a stable logical name, declare the unit through the API, and verify the exported unit.
 
-Không phải meter nào cũng cần đơn vị vật lý. Counter thường biểu diễn số lần sự kiện xảy ra; Gauge có thể biểu diễn số kết nối hoặc độ sâu hàng đợi; DistributionSummary có thể biểu diễn kích thước, số lượng hoặc một đại lượng khác. Khi không có đơn vị phù hợp, đừng tự tạo hậu tố gây hiểu nhầm.
+Not every meter needs a physical unit. A Counter often represents event occurrences; a Gauge may represent connection count or queue depth; a DistributionSummary may represent size, count, or another quantity. When no physical unit applies, do not invent misleading suffixes.
 
-## 7. Tránh va chạm sau khi chuyển đổi
+## 7. Avoiding Collisions After Conversion
 
-Một rủi ro quan trọng là hai tên logic khác nhau có thể trở thành cùng một tên sau khi chuẩn hóa.
+An important risk is that two different logical names can become the same name after normalization.
 
-Ví dụ, nếu convention chuyển dấu chấm thành dấu gạch dưới:
+For example, if a convention converts dots to underscores:
 
-| Tên logic A | Tên logic B | Kết quả sau chuyển đổi |
+| Logical Name A | Logical Name B | Result After Conversion |
 |---|---|---|
-| `cache.gets` | `cache_gets` | Cả hai có thể thành `cache_gets` |
-| `payment.method.used` | `payment_method_used` | Cả hai có thể thành `payment_method_used` |
+| `cache.gets` | `cache_gets` | Both can become `cache_gets` |
+| `payment.method.used` | `payment_method_used` | Both can become `payment_method_used` |
 
-Khi xảy ra va chạm, backend có thể từ chối dữ liệu, gộp nhầm số đo hoặc khiến dashboard truy vấn không phân biệt được. Vì thế, hãy chọn một kiểu phân tách trong tên logic và tránh trộn tên đã chuẩn hóa thủ công với tên dùng dấu chấm.
+When a collision occurs, the backend may reject data, accidentally merge measurements, or make dashboard queries unable to distinguish them. Therefore, choose a single separator style in logical names and avoid mixing manually pre-normalized names with dot-separated names.
 
-Tag key cũng có thể va chạm khi convention chuyển đổi ký tự. Nếu hai key `payment.method` và `payment_method` đều được chuẩn hóa thành `payment_method`, thông tin chiều phân loại sẽ trở nên mơ hồ. Quy tắc đặt tên tag cần được kiểm tra cùng quy tắc đặt tên meter.
+Tag keys can also collide when a convention converts characters. If two keys `payment.method` and `payment_method` both normalize to `payment_method`, the classification dimension becomes ambiguous. Tag naming rules should be reviewed alongside meter naming rules.
 
-Ngoài va chạm do chuyển đổi, cần tránh đăng ký cùng một tên và cùng bộ tag cho những meter có ý nghĩa hoặc loại không tương thích. Ví dụ, không nên dùng cùng một tên cho một Counter đếm sự kiện và một Gauge biểu diễn trạng thái hiện tại. Mỗi tên phải có một ý nghĩa nhất quán trong một registry.
+In addition to conversion collisions, avoid registering the same name and tag set for meters with incompatible meanings or types. For example, do not use the same name for a Counter counting events and a Gauge representing current state. Every name must have one consistent meaning within a registry.
 
-## 8. Cardinality: không đưa dữ liệu động vào tên hoặc tag
+## 8. Cardinality: Do Not Put Dynamic Data in Names or Tags
 
-Cardinality là số lượng chuỗi thời gian khác nhau được tạo ra từ tên meter và các tổ hợp tag. Đưa dữ liệu biến đổi theo từng request vào tên hoặc tag có thể làm số chuỗi thời gian tăng rất nhanh.
+Cardinality is the number of distinct time series generated from a meter name and tag combinations. Putting per-request varying data into names or tags can cause the number of time series to grow very rapidly.
 
-Không nên tạo các meter như:
+Do not create meters such as:
 
 - `orders.100001.duration`
 - `orders.100002.duration`
 - `orders.100003.duration`
 
-Đây là cách mã hóa ID đơn hàng vào tên meter. Hãy dùng một tên ổn định như `orders.process.duration` và chỉ thêm tag có tập giá trị nhỏ, ví dụ `channel=web` hoặc `outcome=success`.
+This encodes the order ID into the meter name. Use one stable name such as `orders.process.duration` and only add tags with small value sets, such as `channel=web` or `outcome=success`.
 
-Không nên dùng user ID, order ID, request ID, trace ID, email, URL đầy đủ hoặc nội dung lỗi làm tag metrics. Nếu cần thông tin chi tiết cho điều tra, cân nhắc đưa nó vào span hoặc log theo chính sách dữ liệu của hệ thống; vẫn phải đánh giá dung lượng, quyền truy cập và dữ liệu nhạy cảm.
+Do not use user IDs, order IDs, request IDs, trace IDs, emails, full URLs, or error messages as metric tags. If you need details for investigation, consider putting them into spans or logs in accordance with the system's data policy; still evaluate volume, access controls, and sensitive data.
 
-Tên ổn định không có nghĩa là mọi tag đều an toàn. Một meter chỉ có một tên nhưng gắn tag `customer.id` với hàng triệu giá trị vẫn tạo cardinality rất cao. Hãy kiểm tra cả tên lẫn tag trong thiết kế instrumentation.
+A stable name does not mean every tag is safe. A meter with a single name that carries a `customer.id` tag with millions of values still creates very high cardinality. Check both names and tags during instrumentation design.
 
-## 9. Tổ chức tên nhất quán trong ứng dụng Spring Boot
+## 9. Organizing Consistent Names in a Spring Boot Application
 
-Trong ứng dụng Spring Boot, service nên inject `MeterRegistry` do cấu hình ứng dụng cung cấp và đăng ký meter bằng tên logic theo quy ước chung:
+In a Spring Boot application, services should inject the `MeterRegistry` provided by application configuration and register meters using logical names following shared conventions:
 
 ~~~java
 @Component
@@ -225,19 +225,19 @@ final class OrderMetrics {
 }
 ~~~
 
-Các thành phần trong ứng dụng nên dùng chung từ điển tên và tag. Có thể lưu quy ước trong tài liệu kỹ thuật hoặc hằng số để tránh mỗi nhóm tự tạo một biến thể. Hằng số hữu ích khi tên được dùng ở nhiều nơi, nhưng không nên tạo một lớp trung tâm chứa mọi tên nếu nó khiến module phụ thuộc chặt vào nhau.
+Components in an application should share a common dictionary of names and tags. Conventions can be stored in technical documentation or constants to prevent each team from creating variations. Constants are useful when names are used in multiple places, though you should avoid creating a single central class containing every name if it tightly couples modules together.
 
-Khi cấu hình nhiều registry, mỗi registry có thể có convention riêng. Không nên đổi tên thủ công trước khi đăng ký để phục vụ riêng một backend, vì registry khác sẽ nhận tên đã bị biến đổi. Hãy đăng ký bằng tên logic và để registry đảm nhiệm chuyển đổi.
+When configuring multiple registries, each registry may have its own convention. Do not manually rename meters before registration to cater to one specific backend, because other registries will receive already transformed names. Register using logical names and let each registry perform its conversion.
 
-Nếu thật sự cần convention tùy chỉnh, hãy cấu hình ở đúng registry và kiểm thử ba phần: tên meter, tag key và tag value. Đồng thời kiểm tra xem convention tùy chỉnh có làm mất hậu tố đơn vị hoặc quy tắc riêng của exporter hay không. Việc ghi đè convention mặc định cần có lý do rõ ràng.
+If a custom convention is truly needed, configure it on the right registry and test all three parts: meter name, tag keys, and tag values. Also check whether the custom convention strips unit suffixes or overrides exporter-specific rules. Overriding the default convention requires a clear justification.
 
-## 10. Kiểm tra tên logic và tên xuất ra
+## 10. Verifying Logical Names and Exported Names
 
-Một kiểm thử chỉ dùng SimpleMeterRegistry có thể xác minh meter được đăng ký và có số đo, nhưng không chứng minh tên cuối cùng đúng với backend sản xuất. Cần phân biệt hai lớp kiểm tra.
+A test using only SimpleMeterRegistry can verify that a meter is registered and holds measurements, but it does not prove that the final name matches the production backend. Distinguish two testing layers.
 
-### Kiểm tra ở lớp Micrometer
+### Checking at the Micrometer Layer
 
-Kiểm tra tên logic, loại meter, tag và đơn vị mà ứng dụng đăng ký. Ví dụ:
+Verify the logical name, meter type, tags, and unit registered by the application. Example:
 
 ~~~java
 SimpleMeterRegistry registry = new SimpleMeterRegistry();
@@ -256,52 +256,52 @@ assertThat(meter.getId().getName()).isEqualTo("orders.accepted");
 assertThat(meter.getId().getTag("channel")).isEqualTo("web");
 ~~~
 
-Kiểm tra này xác nhận tên logic và tag được đăng ký đúng. Nó không xác nhận Prometheus hoặc hệ thống khác sẽ hiển thị tên như thế nào.
+This check confirms that the logical name and tags are registered correctly. It does not confirm how Prometheus or another system will display the name.
 
-### Kiểm tra ở lớp exporter
+### Checking at the Exporter Layer
 
-Với Spring Boot và Prometheus, kiểm tra nội dung endpoint scrape, thường là `/actuator/prometheus`. Xác minh:
+With Spring Boot and Prometheus, inspect the contents of the scrape endpoint, typically `/actuator/prometheus`. Verify:
 
-1. Tên được chuyển sang dạng backend mong đợi.
-2. Counter, Timer và DistributionSummary có hậu tố hoặc các chuỗi thời gian phù hợp.
-3. Đơn vị của Timer và meter có base unit khớp với ý nghĩa số đo.
-4. Tag key và tag value được chuyển đổi đúng.
-5. Không xuất hiện hai meter khác nhau nhưng trùng tên sau chuẩn hóa.
-6. Không có ID động hoặc dữ liệu không được phép trong label.
+1. Names are converted to the expected backend format.
+2. Counters, Timers, and DistributionSummaries have appropriate suffixes or time series.
+3. Units of Timers and meters with base units match the measurement meaning.
+4. Tag keys and tag values are converted accurately.
+5. No two distinct meters end up with colliding names after normalization.
+6. No dynamic IDs or disallowed data appear in labels.
 
-Với registry khác, dùng endpoint, giao thức hoặc công cụ kiểm tra tương ứng. Kiểm thử tích hợp nên dùng đúng loại registry và phiên bản exporter mà môi trường triển khai đang chạy.
+For other registries, use the corresponding endpoint, protocol, or inspection tool. Integration tests should use the exact registry type and exporter version running in the deployment environment.
 
-Khi đổi backend hoặc nâng phiên bản Micrometer, hãy kiểm tra lại tên xuất ra. Quy tắc chuyển đổi có thể thay đổi theo phiên bản hoặc loại registry, ảnh hưởng đến dashboard, alert rule và truy vấn đang sử dụng tên cũ.
+When switching backends or upgrading Micrometer versions, re-verify exported names. Conversion rules can change across versions or registry types, affecting dashboards, alert rules, and queries using old names.
 
-## 11. Những lỗi đặt tên thường gặp
+## 11. Common Naming Mistakes
 
-**Dùng tên backend làm tên logic.** Ví dụ, đặt sẵn `http_server_requests_seconds_count` cho Timer khiến mã bị gắn với định dạng Prometheus và có thể tạo hậu tố lặp khi registry chuyển đổi.
+**Using backend names as logical names.** For example, hardcoding `http_server_requests_seconds_count` for a Timer ties code to Prometheus formatting and can produce duplicated suffixes when the registry converts the name.
 
-**Trộn dấu chấm và dấu gạch dưới.** Tên như `http.server_requests` khó phân tích và có thể va chạm sau khi chuẩn hóa. Chọn một quy ước logic nhất quán.
+**Mixing dots and underscores.** Names like `http.server_requests` are hard to parse and can collide after normalization. Pick one consistent logical convention.
 
-**Đưa chiều phân loại vào tên.** Các biến thể như `requests.get`, `requests.post`, `requests.delete` làm tên tăng theo tổ hợp. Dùng `requests` cùng tag `method`.
+**Putting classification dimensions in the name.** Variants like `requests.get`, `requests.post`, and `requests.delete` multiply names combinatorially. Use `requests` with a `method` tag.
 
-**Đưa đơn vị vào tên không thống nhất.** Không trộn `duration.ms`, `duration.seconds` và Timer tự chuẩn hóa sang giây. Khai báo đơn vị bằng API và kiểm tra tên được xuất.
+**Putting units in names inconsistently.** Do not mix `duration.ms`, `duration.seconds`, and Timers that automatically normalize to seconds. Declare units via the API and inspect exported names.
 
-**Cho rằng mọi backend chuyển tên giống nhau.** Mỗi registry có thể có convention, hậu tố và quy tắc tag riêng. Kiểm tra tại điểm nhận thực tế.
+**Assuming every backend converts names identically.** Each registry can have its own convention, suffixes, and tag rules. Check at the actual receiving point.
 
-**Bỏ qua va chạm sau chuẩn hóa.** Hai tên logic khác nhau có thể thành một tên backend. Kiểm tra danh mục tên trước khi triển khai và trong kiểm thử exporter.
+**Ignoring post-normalization collisions.** Two distinct logical names can become a single backend name. Audit the name catalog before deployment and during exporter tests.
 
-## 12. Checklist thiết kế tên meter
+## 12. Meter Naming Design Checklist
 
-Trước khi đưa meter vào ứng dụng, hãy xác minh:
+Before introducing a meter into an application, verify:
 
-- [ ] Tên logic viết thường, dùng dấu chấm và có ý nghĩa rõ ràng.
-- [ ] Tên mô tả đại lượng hoặc thao tác, không chứa giá trị động.
-- [ ] Loại meter phù hợp với ý nghĩa: Counter, Gauge, Timer hoặc DistributionSummary.
-- [ ] Tag thể hiện chiều phân loại, có key và tập giá trị được kiểm soát.
-- [ ] Đơn vị được khai báo bằng metadata phù hợp thay vì tự thêm hậu tố tùy tiện.
-- [ ] Tên không va chạm với meter khác sau khi chuyển sang convention của backend.
-- [ ] Tên xuất ra đã được kiểm tra bằng registry/exporter thực tế.
-- [ ] Dashboard, alert và truy vấn được cập nhật khi có thay đổi tên có chủ đích.
+- [ ] Logical name is lowercase, dot-separated, and clearly meaningful.
+- [ ] Name describes a quantity or operation and contains no dynamic values.
+- [ ] Meter type matches the meaning: Counter, Gauge, Timer, or DistributionSummary.
+- [ ] Tags represent classification dimensions with controlled keys and value sets.
+- [ ] Unit is declared using appropriate metadata instead of arbitrary manual suffixes.
+- [ ] Name does not collide with other meters after converting to backend conventions.
+- [ ] Exported name has been verified with the actual registry/exporter.
+- [ ] Dashboards, alerts, and queries are updated when intentional name changes occur.
 
-## 13. Kết luận
+## 13. Conclusion
 
-Hãy đặt tên meter theo ngữ nghĩa của ứng dụng bằng chữ thường và dấu chấm, giữ tên ổn định, còn tag dùng để biểu diễn các chiều phân loại có cardinality được kiểm soát. NamingConvention của từng registry chuyển tên logic, tag key và tag value sang dạng mà hệ thống nhận hỗ trợ; loại meter và đơn vị có thể làm xuất hiện thêm hậu tố trong dữ liệu cuối cùng.
+Name meters after application semantics using lowercase and dots, keep names stable, and use tags to represent classification dimensions with controlled cardinality. Each registry's NamingConvention translates logical names, tag keys, and tag values into formats supported by the receiving system; meter type and unit can introduce additional suffixes in the final output.
 
-Khi tích hợp backend mới, hãy xác minh tên và đơn vị tại điểm xuất dữ liệu. Cách làm này giúp mã instrumentation giữ được ngữ nghĩa nhất quán, đồng thời tránh va chạm tên, cardinality ngoài dự kiến và lỗi truy vấn khi chuyển hệ thống giám sát.
+When integrating a new backend, verify names and units at the export point. This practice keeps instrumentation code semantically consistent while preventing name collisions, unexpected cardinality, and broken queries when changing monitoring systems.

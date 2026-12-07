@@ -1,74 +1,74 @@
-# Quản lý lịch công bố, kết nối và tài nguyên khi đóng ứng dụng
+# Managing Publish Schedules, Connections, and Resources on Application Shutdown
 
-Xuất metrics không chỉ là đăng ký meter và mở một endpoint. Một registry có thể gửi dữ liệu định kỳ đến backend, hoặc chờ Prometheus chủ động scrape endpoint. Với registry push, lịch công bố, cửa sổ thống kê, kết nối mạng và việc dừng scheduler đều ảnh hưởng đến độ tin cậy của dữ liệu. Với registry pull, vòng đời endpoint và thời điểm target rời service discovery quyết định Prometheus có lấy được những mẫu cuối cùng hay không.
+Exporting metrics is not just registering meters and opening an endpoint. A registry may periodically send data to a backend, or wait for Prometheus to actively scrape an endpoint. For push registries, publish schedules, statistical windows, network connections, and stopping schedulers all affect data reliability. For pull registries, endpoint lifecycles and when targets leave service discovery determine whether Prometheus captures the final samples.
 
-Khi ứng dụng đóng, các tài nguyên liên quan đến metrics cũng cần được xử lý theo thứ tự: ngừng nhận công việc mới, hoàn tất hoặc hủy có kiểm soát các tác vụ đang chạy, cho phép lần công bố cuối nếu registry hỗ trợ, rồi đóng registry và client do ứng dụng sở hữu. Không nên giả định mọi registry đều tự gửi một bản cuối cùng khi close; hành vi đó phụ thuộc loại registry và phiên bản triển khai.
+When an application shuts down, metrics-related resources must also be handled in order: stop accepting new work, finish or cleanly cancel in-flight tasks, allow a final publish if supported by the registry, and then close the registry and application-owned clients. Do not assume every registry automatically sends a final snapshot on close; that behavior depends on the registry type and implementation version.
 
-## 1. Phân biệt mô hình push và pull
+## 1. Distinguishing Push and Pull Models
 
-Micrometer hỗ trợ nhiều registry với cách chuyển dữ liệu khác nhau. Hai mô hình phổ biến là push và pull:
+Micrometer supports multiple registries with different data transfer mechanisms. Two common models are push and pull:
 
-| Đặc điểm | Push registry | Pull registry |
+| Characteristic | Push registry | Pull registry |
 | --- | --- | --- |
-| Bên chủ động | Ứng dụng gửi dữ liệu đến backend. | Backend như Prometheus gọi endpoint của ứng dụng. |
-| Lịch thu thập | Registry thường có lịch publish định kỳ. | Prometheus quyết định scrape interval. |
-| Kết nối | Ứng dụng cần kết nối ra backend, thường qua HTTP hoặc giao thức riêng. | Prometheus cần kết nối vào endpoint metrics của ứng dụng. |
-| Khi ứng dụng đóng | Cần dừng lịch publish và giải phóng tài nguyên gửi dữ liệu. | Cần phối hợp thời điểm endpoint ngừng phục vụ và target rời service discovery. |
-| Ví dụ | Datadog, Graphite, Influx hoặc một số exporter push. | Prometheus registry được scrape qua endpoint. |
+| Active initiator | Application sends data to the backend. | Backend such as Prometheus calls the application's endpoint. |
+| Collection schedule | Registry typically has a periodic publish schedule. | Prometheus controls the scrape interval. |
+| Connectivity | Application needs outbound access to the backend, typically over HTTP or a custom protocol. | Prometheus needs inbound access to the application's metrics endpoint. |
+| On application shutdown | Must stop publish schedule and release sending resources. | Must coordinate when the endpoint stops serving and when the target leaves service discovery. |
+| Examples | Datadog, Graphite, Influx, or certain push exporters. | Prometheus registry scraped via an endpoint. |
 
-Không nên áp dụng một lịch publish cho mọi registry. Với Prometheus pull, ứng dụng không cần tự gửi metrics theo chu kỳ; Prometheus scrape endpoint theo cấu hình của nó. Với push registry, chu kỳ publish thường được cấu hình trong registry hoặc client tương ứng.
+Do not apply a single publish schedule to all registries. With Prometheus pull, the application does not need to push metrics periodically; Prometheus scrapes the endpoint per its own configuration. With push registries, the publish interval is usually configured on the registry or corresponding client.
 
-## 2. Hiểu lịch publish và step window
+## 2. Understanding Publish Schedules and Step Windows
 
-Push registry thường gửi dữ liệu theo một chu kỳ. Với các registry dựa trên StepMeterRegistry, cấu hình step xác định khoảng thời gian thống kê mà dữ liệu tích lũy được chốt và công bố. Ví dụ step 30 giây có nghĩa backend nhận một lượt công bố theo chu kỳ xấp xỉ 30 giây, tùy lịch khởi động và cơ chế đồng bộ của registry.
+Push registries typically send data on an interval. For registries based on StepMeterRegistry, the step setting defines the statistical window over which accumulated data is finalized and published. For example, a 30-second step means the backend receives a publish batch roughly every 30 seconds, depending on startup timing and the registry's synchronization mechanism.
 
-Step không đơn giản là thời gian chờ trước lần gửi đầu tiên. Nó còn liên quan đến cách registry tính toán Counter, Timer, DistributionSummary và các thống kê theo cửa sổ:
+Step is not simply a delay before the first send. It also relates to how the registry computes Counter, Timer, DistributionSummary, and windowed statistics:
 
-- Counter dạng step có thể phản ánh số tăng trong một step thay vì tổng tích lũy từ khi tiến trình khởi động.
-- Timer và DistributionSummary có thể công bố count, tổng và phân phối của các quan sát thuộc step.
-- Giá trị của một step có thể được chốt khi chuyển sang cửa sổ kế tiếp.
-- Khi ứng dụng đóng giữa step, một phần dữ liệu chưa đến thời điểm công bố có thể chưa được gửi.
+- A step-based Counter may reflect the increase during a single step rather than the cumulative total since process startup.
+- Timers and DistributionSummaries may publish counts, sums, and distributions for observations within the step.
+- A step's values may be finalized upon rolling over to the next window.
+- When an application shuts down mid-step, part of the data that has not reached its publish time may not be sent.
 
-Không phải mọi registry đều dùng cùng một mô hình step. Hãy kiểm tra tài liệu của registry và cấu hình cụ thể trước khi diễn giải dữ liệu. Đặc biệt, không giả định step của push registry có cùng ngữ nghĩa với scrape interval của Prometheus.
+Not every registry uses the exact same step model. Check the specific registry's documentation and configuration before interpreting data. In particular, do not assume a push registry's step has the same semantics as Prometheus's scrape interval.
 
-### Chọn chu kỳ phù hợp
+### Choosing an Appropriate Interval
 
-| Chu kỳ | Ưu điểm | Chi phí hoặc rủi ro |
+| Interval | Pros | Cost or risk |
 | --- | --- | --- |
-| Quá ngắn | Dữ liệu đến backend nhanh hơn. | Tăng số request, overhead mạng, chi phí ingest và áp lực lên backend. |
-| Quá dài | Ít request và giảm overhead. | Dashboard và cảnh báo chậm phản ứng; dữ liệu chưa công bố có thể mất khi tiến trình dừng đột ngột. |
-| Phù hợp với mục tiêu vận hành | Cân bằng độ trễ quan sát và chi phí. | Cần đo tải, số meter và khả năng backend trước khi chốt. |
+| Too short | Data reaches the backend faster. | Increases requests, network overhead, ingest costs, and backend load. |
+| Too long | Fewer requests and lower overhead. | Dashboards and alerts react slowly; unpublished data may be lost on abrupt process termination. |
+| Aligned with operational goals | Balances observability latency and cost. | Must measure load, meter count, and backend capacity before finalizing. |
 
-Chọn step dựa trên độ trễ cảnh báo mong muốn, số lượng series, giới hạn backend và khả năng chịu tải của ứng dụng. Không đặt step cực ngắn chỉ để biểu đồ trông cập nhật liên tục.
+Choose step based on desired alert latency, series count, backend limits, and application capacity. Do not set an ultra-short step just so charts appear to update continuously.
 
-## 3. Phân biệt thời điểm ghi nhận, step và scrape
+## 3. Distinguishing Recording Time, Step, and Scrape
 
-Ba thời điểm sau có ý nghĩa khác nhau:
+The following three points in time have distinct meanings:
 
-1. **Ghi nhận sự kiện:** code gọi increment, record hoặc cập nhật trạng thái Gauge.
-2. **Publish step:** push registry chuyển dữ liệu trong cửa sổ và gửi đến backend.
-3. **Scrape:** Prometheus đọc dữ liệu đang có trên endpoint.
+1. **Event recording:** code calls increment, record, or updates a Gauge's backing state.
+2. **Publish step:** a push registry rolls over the window's data and sends it to the backend.
+3. **Scrape:** Prometheus reads data currently exposed on the endpoint.
 
-Một sự kiện có thể được ghi nhận ngay nhưng chưa xuất hiện ở backend push cho đến lần publish kế tiếp. Tương tự, với Prometheus pull, giá trị đã có trong registry nhưng Prometheus chỉ lưu nó ở lần scrape kế tiếp.
+An event can be recorded immediately yet not appear in a push backend until the next publish. Similarly, with Prometheus pull, the value is already in the registry, but Prometheus only stores it at the next scrape.
 
-Ví dụ:
+Example:
 
 ~~~mermaid
 sequenceDiagram
-    participant App as Ứng dụng
+    participant App as Application
     participant Registry as Micrometer registry
-    participant Backend as Backend metrics
+    participant Backend as Metrics backend
     App->>Registry: Counter.increment()
-    Note over Registry: Giá trị được cập nhật trong bộ nhớ
-    Registry->>Backend: Publish theo step
-    Note over Backend: Backend lưu mẫu đã công bố
+    Note over Registry: Value is updated in memory
+    Registry->>Backend: Publish per step
+    Note over Backend: Backend stores published sample
 ~~~
 
-Với Prometheus, thay bước publish bằng một request scrape từ Prometheus đến endpoint. Khi điều tra độ trễ dữ liệu, hãy xác định đang nói đến thời điểm ghi nhận, publish hay scrape.
+For Prometheus, replace the publish step with a scrape request from Prometheus to the endpoint. When investigating data latency, clarify whether you are referring to recording time, publish time, or scrape time.
 
-## 4. Cấu hình lịch publish cho push registry
+## 4. Configuring the Publish Schedule for a Push Registry
 
-Mỗi registry có cấu hình riêng cho step, endpoint, xác thực và timeout. Ví dụ cấu hình khái quát:
+Each registry has its own configuration for step, endpoint, authentication, and timeouts. Conceptual configuration example:
 
 ~~~yaml
 metrics:
@@ -80,66 +80,66 @@ metrics:
       read-timeout: 5s
 ~~~
 
-Đây là cấu trúc minh họa cho ứng dụng; tên property thực tế phải theo registry và Spring Boot integration đang dùng. Không sao chép nguyên các khóa trên vào application.yml nếu thư viện không định nghĩa chúng.
+This is an illustrative structure for an application; actual property names must match the registry and Spring Boot integration in use. Do not copy these exact keys into application.yml if the library does not define them.
 
-Trong Micrometer, cấu hình của registry thường cung cấp các thuộc tính như URI/endpoint, step hoặc publish interval, connect timeout, read timeout và thông tin xác thực. Nên đưa các giá trị theo môi trường vào configuration thay vì hard-code trong binder hoặc logic nghiệp vụ.
+In Micrometer, registry configuration typically provides properties such as URI/endpoint, step or publish interval, connect timeout, read timeout, and authentication credentials. Place environment-specific values in configuration rather than hardcoding them in binders or business logic.
 
-Một số registry khởi động lịch publish trong quá trình khởi tạo; một số API cho phép điều khiển lifecycle riêng. Hãy theo đúng tài liệu của implementation đang dùng. Không tự tạo thêm ScheduledExecutorService để gọi publish nếu registry đã quản lý scheduler của nó.
+Some registries start their publish schedule during initialization; some APIs allow separate lifecycle control. Follow the documentation of the implementation in use. Do not create an extra ScheduledExecutorService to call publish if the registry already manages its own scheduler.
 
-## 5. Timeout và quản lý kết nối
+## 5. Timeouts and Connection Management
 
-Kết nối đến backend metrics vẫn là kết nối mạng thông thường và có thể gặp DNS lỗi, TLS handshake chậm, xác thực thất bại, timeout hoặc backend quá tải. Cấu hình timeout giúp giới hạn thời gian một lần publish chiếm tài nguyên.
+Connections to metrics backends are still standard network connections and can encounter DNS failures, slow TLS handshakes, authentication failures, timeouts, or overloaded backends. Configuring timeouts caps how long a single publish occupies resources.
 
-| Thành phần | Mục đích | Cách chọn |
+| Component | Purpose | How to choose |
 | --- | --- | --- |
-| Connect timeout | Giới hạn thời gian thiết lập kết nối. | Đủ cho DNS, TCP và TLS trong môi trường triển khai; không quá dài khiến scheduler bị giữ lâu. |
-| Read/response timeout | Giới hạn thời gian chờ backend phản hồi. | Dựa trên độ trễ thực tế và SLA của backend. |
-| Publish step | Quyết định tần suất gửi dữ liệu. | Không nên ngắn hơn khả năng xử lý bền vững của backend. |
-| Retry/backoff | Xử lý lỗi tạm thời. | Có giới hạn, tránh retry liên tục hoặc tạo hàng đợi không giới hạn. |
-| Connection pool | Tái sử dụng kết nối HTTP nếu client hỗ trợ. | Giới hạn pool và giải phóng khi registry/client đóng. |
+| Connect timeout | Limits time to establish a connection. | Sufficient for DNS, TCP, and TLS in the deployment environment; not so long that the scheduler stalls. |
+| Read/response timeout | Limits time waiting for backend response. | Based on actual latency and backend SLA. |
+| Publish step | Governs how often data is sent. | Should not be shorter than the backend's sustainable processing capacity. |
+| Retry/backoff | Handles transient errors. | Bounded; avoid endless retries or unbounded queues. |
+| Connection pool | Reuses HTTP connections if supported by client. | Bound pool size and release when registry/client closes. |
 
-Nếu publish bị chậm lâu hơn chu kỳ, các lần gửi có thể chồng lấn hoặc scheduler bị trì hoãn tùy implementation. Hãy kiểm tra hành vi của registry cụ thể, log lỗi publish và các metric về thời gian gửi. Không tự giả định mọi registry đều bỏ qua, xếp hàng hoặc chạy song song theo cùng một cách.
+If publishing takes longer than the interval, sends may overlap or the scheduler may be delayed depending on the implementation. Inspect the specific registry's behavior, publish error logs, and send duration metrics. Do not assume all registries skip, queue, or run concurrently in the same way.
 
-## 6. Xử lý lỗi publish mà không làm ảnh hưởng ứng dụng
+## 6. Handling Publish Errors Without Impacting the Application
 
-Metrics là dữ liệu quan sát, nên lỗi gửi metrics không nên làm hỏng luồng nghiệp vụ chính. Một lần publish thất bại cần được ghi log hoặc theo dõi bằng cơ chế sức khỏe phù hợp, nhưng không nên làm request nghiệp vụ thất bại chỉ vì backend metrics tạm thời không phản hồi.
+Metrics are observability data, so metrics delivery errors should not break the primary business flow. A failed publish should be logged or tracked via an appropriate health mechanism, but should not fail business requests just because the metrics backend is temporarily unresponsive.
 
-Các nguyên tắc nên áp dụng:
+Principles to apply:
 
-- Đặt connect/read timeout hữu hạn.
-- Giới hạn số lần retry và dùng backoff nếu client hỗ trợ.
-- Tránh retry đồng bộ ngay trong thread xử lý request nghiệp vụ.
-- Không để queue gửi dữ liệu tăng vô hạn khi backend ngừng hoạt động.
-- Theo dõi lỗi export bằng log, health indicator hoặc metric độc lập nếu có thể.
-- Tránh ghi lỗi export vào chính một meter cũng đang phụ thuộc hoàn toàn vào backend export bị lỗi.
+- Set bounded connect/read timeouts.
+- Cap retry attempts and use backoff if supported by the client.
+- Avoid synchronous retries on business request threads.
+- Do not allow send queues to grow without bound when the backend is down.
+- Track export errors via logs, health indicators, or an independent metric when possible.
+- Avoid recording export errors solely into a meter that also depends completely on the failing export backend.
 
-Không phải mọi backend đều có thể khôi phục dữ liệu đã mất sau một lần publish thất bại. Hãy kiểm tra liệu registry giữ lại dữ liệu để gửi lại, bỏ cửa sổ bị lỗi hay tiếp tục với cửa sổ kế tiếp. Đây là khác biệt quan trọng khi đánh giá mức độ mất dữ liệu có thể chấp nhận.
+Not every backend can recover data lost after a failed publish. Check whether the registry retains data for resending, drops the failed window, or continues with the next window. This is an important distinction when evaluating acceptable data loss.
 
-## 7. Đóng registry và giải phóng tài nguyên
+## 7. Closing the Registry and Releasing Resources
 
-Registry có thể sở hữu hoặc tham chiếu đến scheduler, HTTP client, connection pool, thread và bộ đệm. Nếu ứng dụng tự tạo registry, ứng dụng phải bảo đảm lifecycle của nó được kết thúc đúng cách.
+A registry may own or reference schedulers, HTTP clients, connection pools, threads, and buffers. If an application creates a registry manually, it must ensure its lifecycle ends cleanly.
 
-Các bước thường cần xem xét:
+Steps commonly requiring consideration:
 
-1. Ngừng nhận công việc mới để số liệu không tiếp tục tăng trong lúc đóng.
-2. Chờ các request hoặc job đang chạy hoàn tất trong giới hạn thời gian cho phép.
-3. Ghi nhận trạng thái cuối cùng của các thao tác đã hoàn tất.
-4. Nếu registry hỗ trợ flush/publish cuối, gọi theo API và thứ tự mà tài liệu quy định.
-5. Dừng scheduler hoặc publisher để không còn lần gửi mới.
-6. Đóng registry và các client/tài nguyên mà ứng dụng tự sở hữu.
-7. Xác nhận tiến trình kết thúc trong termination grace period của môi trường triển khai.
+1. Stop accepting new work so measurements do not continue growing during shutdown.
+2. Wait for in-flight requests or jobs to complete within an allowed time limit.
+3. Record final states of completed operations.
+4. If the registry supports a final flush/publish, invoke it according to the API and order specified in documentation.
+5. Stop the scheduler or publisher so no new sends are triggered.
+6. Close the registry and any clients/resources owned directly by the application.
+7. Confirm the process exits within the deployment environment's termination grace period.
 
-Không phải registry nào cũng thực hiện một lần publish cuối khi close. Một số registry dừng scheduler và giải phóng tài nguyên; dữ liệu chưa đến step có thể không được gửi. Nếu cần bảo đảm flush cuối, phải kiểm tra API riêng của registry và thực hiện trước khi đóng tài nguyên mạng.
+Not every registry performs a final publish on close. Some registries stop the scheduler and release resources; data from an incomplete step may not be sent. If a final flush must be guaranteed, inspect the registry's specific API and execute it before closing network resources.
 
-Không gọi close lặp lại từ nhiều component sở hữu khác nhau. Hãy xác định rõ registry được tạo bởi Spring Boot, bởi cấu hình tùy chỉnh hay bởi code thủ công, rồi để đúng một lifecycle owner chịu trách nhiệm đóng nó.
+Do not call close repeatedly from different owning components. Clearly determine whether the registry is created by Spring Boot, custom configuration, or manual code, and let a single lifecycle owner be responsible for closing it.
 
-## 8. Spring Boot quản lý registry theo lifecycle bean
+## 8. Spring Boot Manages Registries via Bean Lifecycle
 
-Trong ứng dụng Spring Boot, registry được auto-configuration tạo và quản lý như một bean. Khi ApplicationContext đóng, Spring thực hiện callback hủy bean; registry có thể dừng tài nguyên nền và đóng các thành phần thuộc lifecycle của nó.
+In a Spring Boot application, the registry is created and managed as a bean by auto-configuration. When the ApplicationContext closes, Spring invokes bean destruction callbacks; the registry can stop background resources and close components belonging to its lifecycle.
 
-Nếu dùng registry do Spring Boot tự cấu hình, không cần tạo thêm shutdown hook thủ công để đóng cùng registry. Việc đóng hai lần từ nhiều nơi có thể gây lỗi hoặc làm khó xác định thứ tự lifecycle.
+When using a Spring Boot auto-configured registry, do not create an extra manual shutdown hook to close the same registry. Closing twice from multiple places can cause errors or make lifecycle ordering unpredictable.
 
-Nếu tự khai báo một registry bean, có thể khai báo destroy method rõ ràng:
+If declaring a custom registry bean yourself, declare an explicit destroy method:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -161,75 +161,75 @@ public class MetricsExportConfiguration {
 }
 ~~~
 
-Đây là khung minh họa; thay phần tạo registry bằng implementation và cấu hình backend thực tế. Nếu bean được quản lý bởi một auto-configuration khác hoặc đã có lifecycle callback riêng, không thêm một đường close thứ hai.
+This is an illustrative skeleton; replace the registry creation with the actual backend implementation and configuration. If the bean is managed by another auto-configuration or already has its own lifecycle callback, do not add a second close path.
 
-Với bean client do ứng dụng tạo riêng, hãy để Spring quản lý client đó bằng destroy method hoặc lifecycle interface tương ứng. Đảm bảo registry và client có thứ tự đóng hợp lý: publisher phải ngừng sử dụng client trước khi client bị đóng.
+For client beans created separately by the application, let Spring manage those clients with a destroy method or corresponding lifecycle interface. Ensure registry and client have a proper shutdown order: the publisher must stop using the client before the client is closed.
 
-## 9. Thứ tự shutdown khi có công việc đang chạy
+## 9. Shutdown Order When Work Is In Progress
 
-Nếu đóng registry quá sớm, các request hoặc job còn lại có thể tiếp tục ghi meter sau khi exporter đã dừng. Nếu đợi vô hạn cho mọi công việc, ứng dụng có thể vượt thời gian shutdown mà nền tảng cho phép.
+If the registry is closed too early, remaining requests or jobs may attempt to record meters after the exporter has stopped. If the application waits indefinitely for all work, it may exceed the shutdown timeout allowed by the platform.
 
-Một thứ tự tổng quát:
+A general sequence:
 
 ~~~mermaid
 flowchart TD
-    A[Nhận tín hiệu shutdown] --> B[Ngừng nhận công việc mới]
-    B --> C[Drain request và job đang chạy]
-    C --> D[Ghi nhận kết quả cuối]
-    D --> E[Flush nếu registry hỗ trợ]
-    E --> F[Đóng registry và publisher]
-    F --> G[Đóng client/tài nguyên còn lại]
-    G --> H[Tiến trình kết thúc]
+    A[Receive shutdown signal] --> B[Stop accepting new work]
+    B --> C[Drain in-flight requests and jobs]
+    C --> D[Record final outcomes]
+    D --> E[Flush if supported by registry]
+    E --> F[Close registry and publisher]
+    F --> G[Close remaining clients/resources]
+    G --> H[Process exits]
 ~~~
 
-Các bước có thể được điều chỉnh theo framework và registry, nhưng nguyên tắc là không đóng client trước publisher đang sử dụng client. Cũng không nên dừng MeterRegistry trong khi các component khác vẫn cần ghi nhận số liệu cuối.
+Steps can be adapted to the framework and registry, but the rule is never to close a client before the publisher using that client. Likewise, do not stop MeterRegistry while other components still need to record final measurements.
 
-Đặt thời hạn drain phù hợp. Nếu hết thời gian, cần có chính sách rõ ràng: hủy tác vụ còn lại, ghi log, kết thúc shutdown và chấp nhận phần metrics chưa được công bố. Metrics không nên khiến tiến trình vượt quá thời hạn kết thúc của nền tảng.
+Set an appropriate drain deadline. If the deadline expires, define a clear policy: cancel remaining tasks, log, finish shutdown, and accept losing unpublished metrics. Metrics should not push the process past the platform's termination deadline.
 
-## 10. Xử lý lần publish cuối
+## 10. Handling the Final Publish
 
-Lần publish cuối có thể hữu ích khi ứng dụng kết thúc bình thường và cần gửi phần dữ liệu đã tích lũy. Tuy nhiên, có ba điều cần xác minh:
+A final publish can be useful when the application exits gracefully and needs to send accumulated data. However, verify three things:
 
-- Registry có API flush/publish thủ công hay không.
-- API đó có gửi cả dữ liệu chưa đến step hay chỉ đẩy dữ liệu đã được chốt.
-- API có đồng bộ và chờ backend phản hồi hay chỉ lên lịch công việc bất đồng bộ.
+- Whether the registry provides a manual flush/publish API.
+- Whether that API sends incomplete-step data or only pushes finalized data.
+- Whether the API is synchronous and waits for backend response or only schedules async work.
 
-Không gọi một phương thức publish giả định trên MeterRegistry chung. Các API flush/publish là đặc thù của implementation; dùng sai có thể không biên dịch hoặc tạo hành vi khác kỳ vọng.
+Do not call an assumed publish method on the generic MeterRegistry interface. Flush/publish APIs are implementation-specific; misusing them may fail to compile or produce unexpected behavior.
 
-Nếu registry không hỗ trợ flush cuối, hãy chọn step và termination policy sao cho phần dữ liệu có thể mất khi shutdown nằm trong giới hạn chấp nhận được. Nếu cần lưu chính xác từng sự kiện, metrics không thay thế event log hoặc cơ sở dữ liệu bền vững.
+If the registry does not support a final flush, pick a step and termination policy so potential data loss on shutdown stays within acceptable bounds. If every individual event must be persisted accurately, metrics do not replace event logs or durable databases.
 
-## 11. Prometheus pull khi ứng dụng shutdown
+## 11. Prometheus Pull During Application Shutdown
 
-Prometheus registry thường không có lịch gửi định kỳ từ ứng dụng. Ứng dụng expose endpoint để Prometheus scrape. Khi shutdown, điều cần phối hợp là endpoint còn phục vụ trong khoảng thời gian target vẫn được service discovery xem là tồn tại.
+The Prometheus registry typically has no periodic send schedule from the application. The application exposes an endpoint for Prometheus to scrape. During shutdown, what needs coordination is keeping the endpoint serving while service discovery still considers the target alive.
 
-Trong môi trường orchestrator:
+In an orchestrator environment:
 
-- Đánh dấu instance không còn nhận traffic mới qua readiness hoặc cơ chế tương đương.
-- Cho phép request đang chạy hoàn tất trong thời hạn drain.
-- Giữ endpoint metrics hoạt động trong thời gian cần thiết nếu Prometheus vẫn có thể scrape target.
-- Sau đó mới kết thúc tiến trình và để service discovery loại target.
+- Mark the instance as no longer accepting new traffic via readiness probes or an equivalent mechanism.
+- Allow in-flight requests to complete within the drain deadline.
+- Keep the metrics endpoint active for as long as needed if Prometheus may still scrape the target.
+- Only then terminate the process and let service discovery remove the target.
 
-Không nên dựa vào một lần scrape cuối như một bảo đảm tuyệt đối. Prometheus có lịch scrape riêng; ứng dụng có thể kết thúc trước lần scrape kế tiếp. Nếu cần theo dõi sự kiện shutdown, có thể công bố trạng thái lifecycle hoặc thời điểm bắt đầu tiến trình trong thời gian ứng dụng còn hoạt động, đồng thời dựa vào up và service discovery để nhận biết target đã dừng.
+Do not rely on a final scrape as an absolute guarantee. Prometheus has its own scrape schedule; the application may exit before the next scrape occurs. If shutdown events need tracking, publish lifecycle state or process start time while the application is running, and rely on up and service discovery to detect stopped targets.
 
-Khi target không còn scrape được, Prometheus sẽ đánh dấu các series của target là stale và đặt up bằng 0 trong lúc target vẫn được theo dõi. Nếu target bị loại khỏi service discovery hoàn toàn, series up tương ứng cũng có thể biến mất; cảnh báo cần tính đến cả hai trường hợp.
+When a target can no longer be scraped, Prometheus marks the target's series as stale and sets up to 0 while the target remains monitored. If the target is removed from service discovery entirely, the corresponding up series may also disappear; alerts must account for both cases.
 
-## 12. Đóng CompositeMeterRegistry và nhiều registry
+## 12. Closing CompositeMeterRegistry and Multiple Registries
 
-CompositeMeterRegistry chuyển các meter đến registry con đã được thêm vào composite. Khi dùng nhiều backend, cần xác định ai sở hữu từng registry con và ai chịu trách nhiệm đóng chúng.
+CompositeMeterRegistry forwards meters to child registries added to the composite. When using multiple backends, determine who owns each child registry and who is responsible for closing them.
 
-Các nguyên tắc:
+Principles:
 
-- Không đóng một registry con trong khi composite hoặc component khác vẫn cần sử dụng nó.
-- Tránh để hai bean cùng chịu trách nhiệm close một registry.
-- Nếu ứng dụng tự tạo registry con, khai báo lifecycle rõ ràng.
-- Đóng publisher và client theo thứ tự phụ thuộc.
-- Kiểm tra cách CompositeMeterRegistry xử lý registry con khi close trong phiên bản Micrometer đang dùng; không giả định mọi registry con đều được đóng tự động theo cùng một chính sách.
+- Do not close a child registry while the composite or another component still needs to use it.
+- Avoid having two beans both responsible for closing a single registry.
+- If the application creates child registries manually, declare their lifecycles explicitly.
+- Close publishers and clients in dependency order.
+- Check how CompositeMeterRegistry handles child registries on close in your Micrometer version; do not assume all child registries are closed automatically under the same policy.
 
-Nếu một registry được chia sẻ ngoài ApplicationContext, cần có owner ở cấp cao hơn quản lý vòng đời. Không đóng tài nguyên dùng chung chỉ vì một component riêng lẻ kết thúc.
+If a registry is shared outside an ApplicationContext, a higher-level owner must manage its lifecycle. Do not close a shared resource just because one individual component finishes.
 
-## 13. Ví dụ quản lý registry thủ công
+## 13. Manual Registry Management Example
 
-Với ứng dụng Java không dùng Spring Boot, nơi code tự tạo registry, dùng một lifecycle owner duy nhất:
+For Java applications without Spring Boot where code creates the registry itself, use a single lifecycle owner:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -253,7 +253,7 @@ public final class MetricsRuntime implements AutoCloseable {
 }
 ~~~
 
-Sử dụng trong phạm vi có vòng đời rõ ràng:
+Use within a scope with a clear lifecycle:
 
 ~~~java
 try (MetricsRuntime metrics = new MetricsRuntime(createRegistry())) {
@@ -261,41 +261,41 @@ try (MetricsRuntime metrics = new MetricsRuntime(createRegistry())) {
 }
 ~~~
 
-Ví dụ này thể hiện quyền sở hữu: MetricsRuntime chịu trách nhiệm đóng registry đã được truyền vào. Chỉ dùng mô hình này khi đối tượng thật sự sở hữu registry. Nếu registry được chia sẻ hoặc được framework quản lý, không bọc nó trong owner thứ hai có thể đóng tài nguyên quá sớm.
+This example demonstrates ownership: MetricsRuntime is responsible for closing the registry passed into it. Only use this pattern when the object truly owns the registry. If the registry is shared or framework-managed, do not wrap it in a second owner that might close resources prematurely.
 
-Đối với ứng dụng có công việc bất đồng bộ, runApplication phải hoàn tất hoặc drain các tác vụ cần thiết trước khi khối try kết thúc. Nếu không, registry có thể bị đóng khi worker vẫn đang ghi meter.
+For applications with asynchronous work, runApplication must complete or drain required tasks before the try block exits. Otherwise, the registry may be closed while workers are still recording meters.
 
-## 14. Tránh tạo scheduler và HTTP client trùng lặp
+## 14. Avoiding Duplicate Schedulers and HTTP Clients
 
-Một lỗi thiết kế là tự tạo scheduler hoặc HTTP client mới cho mỗi lần khởi tạo binder hoặc mỗi meter. Điều này có thể làm số thread, connection pool và tài nguyên socket tăng theo số component.
+A design mistake is creating a new scheduler or HTTP client each time a binder or meter is initialized. This can cause threads, connection pools, and socket resources to scale up with the number of components.
 
-Nên:
+Recommendations:
 
-- Để registry quản lý scheduler publish của nó.
-- Dùng client được cấu hình và quản lý theo lifecycle rõ ràng.
-- Tái sử dụng connection pool khi implementation hỗ trợ.
-- Không tạo một publisher riêng cho từng meter.
-- Không gọi bindTo hoặc đăng ký registry lặp lại chỉ để kích hoạt lịch gửi.
-- Đóng client sau khi publisher đã dừng.
+- Let the registry manage its own publish scheduler.
+- Use clients configured and managed with a clear lifecycle.
+- Reuse connection pools when supported by the implementation.
+- Do not create a separate publisher per meter.
+- Do not call bindTo or register registries repeatedly just to trigger send schedules.
+- Close clients after the publisher has stopped.
 
-MeterBinder chỉ đăng ký meter; nó không nên trở thành nơi tạo scheduler, khởi động thread nền hoặc quản lý kết nối backend.
+A MeterBinder only registers meters; it should not become a place that spawns schedulers, starts background threads, or manages backend connections.
 
-## 15. Kiểm thử lịch publish và shutdown
+## 15. Testing Publish Schedules and Shutdown
 
-Kiểm thử lifecycle cần xác minh hành vi quan sát được thay vì phụ thuộc vào sleep dài hoặc timing ngẫu nhiên. Có thể dùng fake HTTP server, mock transport hoặc registry test phù hợp với implementation.
+Lifecycle tests should verify observable behavior rather than relying on long sleeps or flaky timing. You can use a fake HTTP server, mock transport, or test registry appropriate for the implementation.
 
-Các tình huống nên kiểm tra:
+Scenarios to test:
 
-1. Registry push công bố theo chu kỳ đã cấu hình.
-2. Publish thất bại do timeout không làm request nghiệp vụ thất bại.
-3. Lỗi tạm thời được xử lý theo retry/backoff có giới hạn.
-4. Đóng registry dừng scheduler và không phát sinh lần gửi mới sau khi shutdown hoàn tất.
-5. Nếu có API flush cuối, xác minh nó được gọi trước khi client bị đóng.
-6. Registry pull tiếp tục expose metrics trong thời gian drain dự kiến.
-7. Nhiều registry không đóng nhầm client hoặc registry con đang được chia sẻ.
-8. Shutdown có thời hạn và không chờ vô hạn khi backend metrics không phản hồi.
+1. Push registry publishes at the configured interval.
+2. Publish failures due to timeouts do not fail business requests.
+3. Transient errors are handled with bounded retry/backoff.
+4. Closing the registry stops the scheduler and generates no new sends after shutdown completes.
+5. If a final flush API exists, verify it is called before the client closes.
+6. Pull registry continues exposing metrics during the expected drain window.
+7. Multiple registries do not accidentally close shared clients or child registries.
+8. Shutdown is bounded and does not hang indefinitely when the metrics backend is unresponsive.
 
-Ví dụ kiểm thử quyền sở hữu registry thủ công:
+Example unit test for manual registry ownership:
 
 ~~~java
 import static org.mockito.Mockito.mock;
@@ -319,53 +319,53 @@ class MetricsRuntimeTest {
 }
 ~~~
 
-Đây là kiểm thử đơn vị cho trách nhiệm đóng tài nguyên. Với push registry thật, cần thêm kiểm thử tích hợp để xác minh scheduler, HTTP client và hành vi gửi dữ liệu theo tài liệu của implementation.
+This is a unit test for resource-closing responsibility. With a real push registry, add integration tests to verify the scheduler, HTTP client, and sending behavior per the implementation's documentation.
 
-## 16. Quan sát chính publisher
+## 16. Observing the Publisher Itself
 
-Để vận hành export đáng tin cậy, nên theo dõi chính đường xuất dữ liệu:
+To operate export reliably, monitor the export pipeline itself:
 
-- Thời gian mỗi lần publish.
-- Số lần publish thành công và thất bại.
-- Lỗi kết nối, timeout, xác thực và phản hồi backend.
-- Số lần retry và độ trễ backoff.
-- Trạng thái scheduler hoặc lần publish thành công gần nhất.
-- Số lượng meter/series được xuất.
+- Duration of each publish.
+- Count of successful and failed publishes.
+- Connection, timeout, authentication, and backend response errors.
+- Retry counts and backoff delays.
+- Scheduler status or timestamp of the most recent successful publish.
+- Number of meters/series exported.
 
-Không tạo tag động từ exception message, URL có token hoặc request ID cho metric export. Dùng loại lỗi đã chuẩn hóa như timeout, connection, authentication hoặc server_error để giữ cardinality thấp.
+Do not create dynamic tags from exception messages, URLs containing tokens, or request IDs for export metrics. Use normalized error types such as timeout, connection, authentication, or server_error to keep cardinality low.
 
-Nếu publisher bị lỗi và backend nhận metrics không còn hoạt động, hãy bảo đảm vẫn có đường chẩn đoán khác như log cục bộ, health endpoint hoặc telemetry của nền tảng. Không thể dựa hoàn toàn vào chính backend đang lỗi để báo rằng export bị lỗi.
+If the publisher fails and the metrics backend goes down, ensure alternative diagnostic paths exist such as local logs, health endpoints, or platform telemetry. You cannot rely solely on a failing backend to report that export is failing.
 
-## 17. Những lỗi thường gặp
+## 17. Common Pitfalls
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Pitfall | Consequence | Mitigation |
 | --- | --- | --- |
-| Nhầm scrape interval với push step | Đọc sai độ trễ cập nhật và cửa sổ thống kê. | Phân biệt lịch scrape của Prometheus với lịch publish của push registry. |
-| Đặt step quá ngắn | Tăng request, overhead và chi phí ingest. | Chọn chu kỳ theo mục tiêu vận hành và khả năng backend. |
-| Timeout không giới hạn | Thread publish có thể bị giữ lâu và làm chậm shutdown. | Cấu hình connect/read timeout hữu hạn. |
-| Retry không giới hạn | Tạo tải dây chuyền hoặc hàng đợi gửi tăng vô hạn. | Giới hạn retry, dùng backoff và giới hạn queue. |
-| Giả định close luôn gửi dữ liệu cuối | Dữ liệu của step chưa hoàn tất có thể bị bỏ qua. | Kiểm tra API flush của registry và thiết kế termination policy. |
-| Đóng HTTP client trước registry | Publisher không còn client để gửi dữ liệu cuối. | Dừng/flush publisher trước rồi mới đóng client. |
-| Đóng registry quá sớm | Tác vụ còn chạy ghi metrics vào registry đã đóng. | Ngừng nhận việc mới và drain tác vụ trước. |
-| Đóng registry hai lần từ nhiều bean | Lifecycle khó đoán và có thể gây lỗi. | Chỉ định một owner duy nhất. |
-| Tạo scheduler/client trong mỗi binder | Tăng thread, socket và tài nguyên. | Để registry hoặc một component lifecycle quản lý dùng chung. |
-| Chờ scrape cuối khi target đã bị gỡ | Prometheus không còn target để scrape. | Phối hợp readiness, drain và service discovery. |
+| Confusing scrape interval with push step | Misinterpreting update latency and statistical windows. | Distinguish Prometheus's scrape schedule from a push registry's publish schedule. |
+| Setting step too short | Increases requests, overhead, and ingest costs. | Choose intervals based on operational goals and backend capacity. |
+| Unbounded timeouts | Publish threads held indefinitely, slowing shutdown. | Configure finite connect/read timeouts. |
+| Unbounded retries | Cascading load or unbounded send queue growth. | Cap retries, use backoff, and bound queues. |
+| Assuming close always sends final data | Incomplete-step data may be skipped. | Check the registry's flush API and design a termination policy. |
+| Closing HTTP client before registry | Publisher lacks a client to send final data. | Stop/flush publisher before closing the client. |
+| Closing registry too early | Running tasks record metrics into a closed registry. | Stop accepting new work and drain tasks first. |
+| Closing registry twice from multiple beans | Unpredictable lifecycle and potential errors. | Designate a single owner. |
+| Creating schedulers/clients in each binder | Leaks threads, sockets, and resources. | Let the registry or one lifecycle component manage shared resources. |
+| Expecting a final scrape after target removal | Prometheus no longer has a target to scrape. | Coordinate readiness, drain, and service discovery. |
 
-## 18. Checklist trước khi phát hành
+## 18. Pre-Release Checklist
 
-- [ ] Đã xác định registry dùng push hay pull.
-- [ ] Step/publish interval không bị nhầm với scrape interval.
-- [ ] Chu kỳ publish phù hợp với độ trễ quan sát và chi phí backend.
-- [ ] Connect timeout và read timeout là hữu hạn.
-- [ ] Retry/backoff có giới hạn và không tạo hàng đợi vô hạn.
-- [ ] Đã hiểu registry có giữ dữ liệu khi publish thất bại hay không.
-- [ ] Đã xác minh hành vi close và khả năng flush cuối của registry.
-- [ ] Chỉ một component sở hữu trách nhiệm đóng từng registry.
-- [ ] Spring Boot auto-managed registry không bị đóng thủ công lần thứ hai.
-- [ ] Tác vụ đang chạy được drain trước khi registry dừng.
-- [ ] Publisher dừng trước khi HTTP client/connection pool bị đóng.
-- [ ] Prometheus endpoint còn phục vụ trong thời gian target cần được scrape.
-- [ ] Shutdown hoàn tất trong thời hạn nền tảng cho phép.
-- [ ] Có log hoặc health signal để chẩn đoán lỗi export.
+- [ ] Determined whether the registry uses push or pull.
+- [ ] Step/publish interval is not confused with scrape interval.
+- [ ] Publish interval aligns with observation latency and backend costs.
+- [ ] Connect timeout and read timeout are finite.
+- [ ] Retry/backoff is bounded and does not create an unbounded queue.
+- [ ] Understood whether the registry retains data when publish fails.
+- [ ] Verified registry close behavior and final flush capability.
+- [ ] Only one component owns closing responsibility for each registry.
+- [ ] Spring Boot auto-managed registry is not manually closed a second time.
+- [ ] In-flight tasks are drained before the registry stops.
+- [ ] Publisher stops before HTTP clients/connection pools close.
+- [ ] Prometheus endpoint keeps serving while the target still needs to be scraped.
+- [ ] Shutdown completes within the platform's allowed termination window.
+- [ ] Logs or health signals exist to diagnose export failures.
 
-Quản lý lịch công bố và shutdown tốt giúp metrics phản ánh đúng dữ liệu đã ghi nhận, hạn chế mất dữ liệu ở cuối vòng đời và không để scheduler hoặc kết nối tồn tại sau khi ứng dụng dừng. Hãy bắt đầu bằng việc xác định push hay pull, sau đó quản lý step, timeout, retry và lifecycle theo đúng registry cụ thể đang sử dụng.
+Proper management of publish schedules and shutdown ensures metrics reflect recorded measurements accurately, limits data loss at end-of-life, and prevents schedulers or connections from lingering after the application stops. Start by identifying push vs. pull, then manage step, timeouts, retries, and lifecycles according to the exact registry in use.

@@ -1,141 +1,141 @@
-# Phân biệt API key, application key và client token
+# Distinguishing API key, application key, and client token
 
-Một Agent gửi metrics, một script quản lý monitor và một trang web gửi dữ liệu trải nghiệm người dùng đều có thể kết nối tới Datadog. Ba luồng này không có cùng nhu cầu xác thực. Nếu dùng nhầm loại key, kết nối có thể thất bại; nếu đặt một secret dành cho máy chủ vào mã frontend, phạm vi ảnh hưởng có thể vượt xa mục đích thu thập ban đầu.
+An Agent sending metrics, a script managing monitors, and a web page sending user experience data can all connect to Datadog. These three streams do not share the same authentication needs. Using the wrong key type can cause connections to fail; placing a server-side secret into frontend code can expand the impact far beyond the original collection purpose.
 
-Trong module Datadog, metrics, logs và APM traces cần được gửi tới đúng organization; các thao tác truy vấn hoặc quản lý cần quyền phù hợp; dữ liệu phía người dùng cần cơ chế dành cho môi trường không giữ được bí mật. Bài học giải thích ba khái niệm thường gặp: **API key**, **application key** và **client token**.
+In the Datadog module, metrics, logs, and APM traces need to be sent to the right organization; query or management operations require appropriate permissions; client-side data needs a mechanism designed for environments that cannot keep secrets. This lesson explains three common concepts: **API key**, **application key**, and **client token**.
 
-Mọi giá trị trong ví dụ đều là placeholder. Không sử dụng key thật trong bài tập, tài liệu hoặc đoạn mã được chia sẻ.
+All values in examples are placeholders. Do not use real keys in exercises, documentation, or shared code snippets.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Chọn loại thông tin xác thực theo luồng kết nối và nơi mã chạy.
-- Giải thích vì sao application key không thay thế API key trong những API yêu cầu cả hai.
-- Phân biệt application key với mã định danh của một ứng dụng RUM.
-- Nhận diện lý do client token có thể xuất hiện ở frontend nhưng vẫn cần được quản lý.
-- Thiết kế việc lưu trữ, phân quyền, kiểm tra và thay key có kiểm soát.
-- Phân biệt lỗi xác thực, lỗi quyền, sai site và sai cấu hình thu thập.
+- Choose the credential type based on the connection stream and where code runs.
+- Explain why an application key does not replace an API key in APIs that require both.
+- Distinguish an application key from a RUM application identifier.
+- Identify why a client token may appear on the frontend yet still needs to be managed.
+- Design storage, authorization, verification, and controlled key rotation.
+- Distinguish authentication errors, permission errors, wrong site, and collection misconfigurations.
 
-Bạn nên hiểu khái niệm HTTP header, biến môi trường và khác biệt giữa backend với frontend. Không cần tạo key thật để hoàn thành bài.
+You should understand HTTP headers, environment variables, and the difference between backend and frontend. You do not need to create real keys to complete this lesson.
 
-## 2. Bắt đầu từ luồng kết nối
+## 2. Start from the connection stream
 
-Trước khi hỏi “cần key nào?”, hãy trả lời ba câu:
+Before asking "which key is needed?", answer three questions:
 
-1. Thành phần nào thực sự kết nối tới Datadog?
-2. Nó cần gửi dữ liệu, đọc dữ liệu hay quản lý cấu hình?
-3. Thành phần đó có khả năng giữ bí mật không?
+1. Which component actually connects to Datadog?
+2. Does it need to send data, read data, or manage configuration?
+3. Is that component capable of keeping a secret?
 
-Ví dụ:
+Example:
 
 ```text
-Agent trên máy chủ → gửi telemetry → có thể nhận secret được quản lý.
+Agent on server → sends telemetry → can receive managed secrets.
 
-Script vận hành → đọc hoặc quản lý qua API → cần xác thực và quyền API.
+Operations script → reads or manages via API → needs API authentication and permissions.
 
-JavaScript trên trình duyệt → gửi dữ liệu client → không thể giấu secret khỏi người dùng.
+JavaScript in browser → sends client data → cannot hide secrets from users.
 ```
 
-Không suy luận loại key chỉ từ tên ứng dụng. Một hệ thống có frontend, backend và Agent có thể sử dụng các cơ chế khác nhau ở từng chặng.
+Do not infer the key type solely from the application name. One system with a frontend, backend, and Agent may use different mechanisms at each hop.
 
-## 3. Bảng phân biệt ba loại
+## 3. Comparison table of the three types
 
-| Thuộc tính | API key | Application key | Client token |
+| Attribute | API key | Application key | Client token |
 | --- | --- | --- | --- |
-| Vai trò thường gặp | Xác thực organization trong thu thập dữ liệu và các API yêu cầu API key | Cấp ngữ cảnh quyền cho các thao tác API yêu cầu application key | Cho phép các SDK hoặc luồng client được hỗ trợ gửi dữ liệu |
-| Nơi sử dụng điển hình | Agent, bộ chuyển tiếp, backend, công cụ vận hành | Script hoặc dịch vụ tự động hóa ở môi trường máy chủ | Trình duyệt, ứng dụng client hoặc integration phù hợp |
-| Có cần giữ bí mật không? | Có | Có | Được thiết kế để có thể xuất hiện trong client theo hướng dẫn sản phẩm |
-| Có phải quyền quản trị tổng quát không? | Không nên diễn giải như vậy; chức năng phụ thuộc endpoint và cấu hình | Quyền phụ thuộc chủ thể, scope và quyền liên quan | Không phải thông tin xác thực cho API quản lý |
-| Có thể dùng thay hai loại còn lại không? | Không | Không | Không |
+| Common role | Authenticates organization in data collection and APIs requiring an API key | Provides permission context for API operations requiring an application key | Allows supported client SDKs or streams to send data |
+| Typical usage location | Agent, forwarder, backend, operational tools | Automation scripts or services in a server environment | Browser, client application, or appropriate integration |
+| Does it need to be kept secret? | Yes | Yes | Designed so it can appear in the client per product guidance |
+| Is it blanket admin permission? | Should not be interpreted as such; capability depends on endpoint and config | Permissions depend on principal, scope, and related permissions | Not an authentication credential for management APIs |
+| Can it replace the other two types? | No | No | No |
 
-Bảng mô tả vai trò phổ biến, không thay thế yêu cầu xác thực của từng endpoint. Một số luồng có cơ chế xác thực khác; cần theo đúng hướng dẫn của API hoặc SDK đang dùng.
+This table describes common roles and does not replace per-endpoint authentication requirements. Some streams have other authentication mechanisms; follow the documentation of the exact API or SDK in use.
 
-## 4. API key: xác thực cho organization và luồng được hỗ trợ
+## 4. API key: authentication for organization and supported streams
 
-API key gắn với organization Datadog. Trong nhiều mô hình thu thập, Agent hoặc bộ chuyển tiếp sử dụng API key để gửi telemetry tới Datadog.
+An API key is tied to a Datadog organization. In many collection models, the Agent or forwarder uses an API key to send telemetry to Datadog.
 
 ```mermaid
 flowchart LR
-    A[Ứng dụng và hạ tầng] --> B[Agent hoặc bộ chuyển tiếp]
-    S[Secret được quản lý: API key] --> B
-    B --> C[Endpoint tiếp nhận của site phù hợp]
-    C --> D[Organization đích]
+    A[Application and infrastructure] --> B[Agent or forwarder]
+    S[Managed secret: API key] --> B
+    B --> C[Ingestion endpoint of appropriate site]
+    C --> D[Target organization]
 ```
 
-Ứng dụng có thể gửi dữ liệu tới Agent cục bộ mà không trực tiếp giữ API key của organization. Cần xác định đường đi thực tế để biết thành phần nào phải nhận secret.
+An application can send data to a local Agent without directly holding the organization's API key. Determine the actual path to know which component must receive the secret.
 
-### API key không đồng nghĩa quyền thao tác mọi API
+### An API key does not mean permission for every API
 
-Nhiều thao tác API cần thêm application key hoặc cơ chế xác thực khác. Một API key được chấp nhận cho việc gửi dữ liệu chưa chứng minh nó đủ điều kiện để đọc dashboard hoặc sửa monitor.
+Many API operations require an application key or another authentication mechanism in addition. An API key accepted for data submission does not prove it is qualified to read dashboards or edit monitors.
 
-Ngược lại, một lỗi trên API quản lý không chứng minh Agent không thể gửi dữ liệu. Hai luồng có thể sử dụng endpoint và yêu cầu quyền khác nhau.
+Conversely, an error on a management API does not prove the Agent cannot send data. The two streams can use different endpoints and permission requirements.
 
-### Gắn API key với mục đích vận hành
+### Associate API keys with operational purpose
 
-Trong quản trị nội bộ, nên biết mỗi key được dùng cho luồng nào, ai chịu trách nhiệm và những workload nào đang phụ thuộc vào nó. Tên tham chiếu rõ ràng giúp thay key và xử lý sự cố.
+In internal governance, you should know which stream each key is used for, who is responsible, and which workloads depend on it. Clear reference names help with key rotation and incident handling.
 
-Ví dụ tên tham chiếu secret, không phải key thật:
+Example secret reference names, not real keys:
 
 ```text
 observability/production/datadog/collector-api-key
 observability/staging/datadog/collector-api-key
 ```
 
-Cách chia key phải phù hợp với mô hình quản trị của organization. Không cần tạo một key cho mọi instance nếu điều đó làm việc quản lý khó hơn mà không có giá trị tương ứng; cũng không nên dùng chung tùy tiện cho những phạm vi có yêu cầu thay key và trách nhiệm khác nhau.
+How keys are split must fit the organization's governance model. There is no need to create one key per instance if doing so makes management harder without corresponding value; nor should keys be arbitrarily shared across scopes with different rotation needs and responsibilities.
 
-## 5. Application key: quyền cho thao tác API
+## 5. Application key: permissions for API operations
 
-Application key được dùng với những API yêu cầu loại key này. Trong nhiều request API, application key được cung cấp cùng API key: API key liên quan organization, còn application key liên quan chủ thể và phạm vi quyền của thao tác.
+An application key is used with APIs that require this key type. In many API requests, the application key is supplied alongside the API key: the API key relates to the organization, while the application key relates to the principal and permission scope of the operation.
 
-Tên “application key” dễ gây hiểu lầm. Nó không có nghĩa đây là key phải gắn vào mọi ứng dụng mà bạn muốn theo dõi. Cài APM cho một dịch vụ không đồng nghĩa phải nhúng application key vào mã dịch vụ.
+The name "application key" is easily misunderstood. It does not mean this is a key that must be attached to every application you want to monitor. Setting up APM for a service does not mean embedding an application key in the service's code.
 
-### Chủ thể sở hữu và scope
+### Owning principal and scope
 
-Application key có thể được quản trị gắn với người dùng hoặc service account theo mô hình sử dụng. Quyền hiệu lực liên quan đến quyền của chủ thể và scope được cấp cho key.
+An application key can be governed in association with a user or service account depending on the usage model. Effective permissions relate to the principal's permissions and the scopes granted to the key.
 
-Nếu script chỉ cần đọc một loại tài nguyên, hãy cấp phạm vi cần thiết cho việc đọc đó thay vì mở rộng sang quyền sửa hoặc xóa. Việc có scope phù hợp không loại bỏ yêu cầu chủ thể phải có quyền tương ứng.
+If a script only needs to read one resource type, grant the scopes needed for that read rather than expanding to edit or delete permissions. Having appropriate scopes does not eliminate the requirement that the principal itself must hold the corresponding permissions.
 
-Với tự động hóa dài hạn, cần thiết kế quyền sở hữu ổn định. Một script phụ thuộc application key cá nhân có thể bị ảnh hưởng khi quyền hoặc trạng thái tài khoản thay đổi. Không nên xem key của một nhân sự là nền tảng quản trị mặc định cho toàn bộ tự động hóa của nhóm.
+For long-lived automation, design stable ownership. A script relying on a personal application key can be affected when that account's permissions or status change. A single staff member's key should not be treated as the default governance foundation for all team automation.
 
-### Minh họa request dùng hai header
+### Illustration of a request using two headers
 
-Một số API Datadog sử dụng các header như sau:
+Some Datadog APIs use headers as follows:
 
 ```http
 GET /api/v1/monitor HTTP/1.1
 Host: api.datadoghq.eu
-DD-API-KEY: <api-key-duoc-quan-ly>
-DD-APPLICATION-KEY: <application-key-co-quyen-doc-phu-hop>
+DD-API-KEY: <managed-api-key>
+DD-APPLICATION-KEY: <application-key-with-appropriate-read-permission>
 ```
 
-Đây là ví dụ hình dạng request, không phải lệnh cần chạy và không chứa key thật. Host minh họa thuộc site EU; chỉ sử dụng khi organization đích thực sự thuộc site đó. Thao tác đọc monitor còn phải đáp ứng yêu cầu quyền của endpoint.
+This is a request shape illustration, not a command to run, and contains no real keys. The illustrative host belongs to the EU site; only use it when the target organization actually belongs to that site. Reading monitors must also meet the endpoint's permission requirements.
 
-Không dùng client token ở vị trí application key. Cũng không cho rằng một endpoint chỉ cần API key nếu endpoint đó yêu cầu cả hai.
+Do not use a client token in place of an application key. Nor assume an endpoint only needs an API key if that endpoint requires both.
 
-## 6. Client token: dành cho luồng client được hỗ trợ
+## 6. Client token: for supported client streams
 
-Mã chạy trên trình duyệt không giữ được bí mật theo cùng cách backend giữ secret. Người dùng có thể xem bundle JavaScript, request mạng và nhiều giá trị cấu hình được chuyển tới client.
+Code running in a browser cannot keep secrets in the same way a backend keeps secrets. Users can inspect JavaScript bundles, network requests, and many configuration values passed to the client.
 
-Client token được thiết kế cho những luồng thu thập phía client được Datadog hỗ trợ, chẳng hạn các SDK quan sát ứng dụng phía người dùng. Nó cho phép gửi loại dữ liệu phù hợp mà không cần đưa API key hoặc application key bí mật vào ứng dụng client.
+A client token is designed for client-side collection streams supported by Datadog, such as user-facing application observability SDKs. It allows sending appropriate data types without placing secret API keys or application keys into client applications.
 
-### Có thể xuất hiện ở client không có nghĩa không cần quản lý
+### Being present on the client does not mean no management is needed
 
-Client token không cấp quyền đọc hoặc quản lý organization như một thông tin xác thực cho API quản trị. Tuy vậy, việc sử dụng token sai mục đích có thể liên quan đến dữ liệu gửi không mong muốn, nhiễu phân tích hoặc khối lượng thu thập tăng.
+A client token does not grant permission to read or manage an organization as a management API credential. However, misuse of the token can relate to unwanted data submission, analysis noise, or increased collection volume.
 
-Cần biết token đang dùng cho ứng dụng nào, ai phụ trách và thay thế bằng cách nào nếu cần. Sử dụng các cơ chế kiểm soát mà sản phẩm và mô hình triển khai hỗ trợ; không mặc nhiên coi một tùy chọn kiểm soát là hàng rào chống mọi kiểu lạm dụng.
+You need to know which application uses the token, who is responsible, and how to replace it if necessary. Use the control mechanisms supported by the product and deployment model; do not assume a single control option is a barrier against every type of abuse.
 
-### Client token khác API key và application key
+### Client token differs from API key and application key
 
-Không dùng API key hoặc application key để “sửa nhanh” khi SDK frontend không gửi dữ liệu. Trước hết kiểm tra đúng loại SDK, organization, site, token, cấu hình ứng dụng và đường mạng.
+Do not use an API key or application key as a "quick fix" when a frontend SDK is not sending data. First verify the right SDK type, organization, site, token, application configuration, and network path.
 
-Cũng không dùng client token để gọi API liệt kê monitor hoặc quản lý dashboard. Đó là một luồng có mục đích và yêu cầu quyền khác.
+Also do not use a client token to call APIs that list monitors or manage dashboards. That is a stream with a different purpose and permission requirements.
 
-## 7. Application key khác RUM application ID
+## 7. Application key differs from RUM application ID
 
-Trong cấu hình Real User Monitoring, bạn có thể gặp cả `clientToken` và `applicationId`. Giá trị `applicationId` nhận diện ứng dụng RUM; nó không phải application key dùng để cấp quyền gọi API quản lý.
+In Real User Monitoring configuration, you may encounter both `clientToken` and `applicationId`. The `applicationId` value identifies the RUM application; it is not an application key used to authorize management API calls.
 
-Ví dụ cấu hình dữ liệu minh họa:
+Illustrative configuration data example:
 
 ```javascript
 const browserObservationConfig = {
@@ -148,190 +148,190 @@ const browserObservationConfig = {
 };
 ```
 
-Đoạn trên chỉ minh họa các giá trị cấu hình thường gặp, không phải hướng dẫn tích hợp SDK hoàn chỉnh. Cách khởi tạo và các tùy chọn cần dùng phụ thuộc SDK cụ thể.
+The snippet above only illustrates common configuration values, not a complete SDK integration guide. Initialization methods and required options depend on the specific SDK.
 
-Điểm cần nhớ:
+Points to remember:
 
 ```text
-applicationId: mã định danh ứng dụng RUM.
-application key: thông tin bí mật cho các thao tác API yêu cầu nó.
-clientToken: token cho luồng thu thập client được hỗ trợ.
+applicationId: RUM application identifier.
+application key: secret credential for API operations that require it.
+clientToken: token for supported client collection streams.
 ```
 
-Nếu một application key bí mật đã được điền vào cấu hình frontend và phát hành, cần xử lý như một secret có thể đã lộ. Việc sửa tên biến mà không thay hoặc thu hồi key không giải quyết được rủi ro của giá trị đã phát tán.
+If a secret application key was entered into frontend configuration and released, handle it as a potentially exposed secret. Fixing the variable name without rotating or revoking the key does not resolve the risk of the distributed value.
 
-## 8. Chọn loại key theo tình huống
+## 8. Choose key type by scenario
 
-| Tình huống | Lựa chọn cần xem xét | Điều phải xác nhận |
+| Scenario | Option to consider | What must be confirmed |
 | --- | --- | --- |
-| Agent gửi metrics hoặc telemetry của organization | API key cho luồng thu thập tương ứng | Organization, site, cấu hình có hiệu lực |
-| Backend gửi dữ liệu trực tiếp qua API được hỗ trợ | Cơ chế xác thực của endpoint, thường có API key | Loại dữ liệu, endpoint, cách bảo vệ secret |
-| Script đọc monitor | API key và application key theo yêu cầu API | Quyền đọc, scope, chủ thể sở hữu, site |
-| Công cụ tự động hóa sửa cấu hình | Thông tin xác thực và quyền của API cụ thể | Quyền tối thiểu, phạm vi tài nguyên, lưu vết thay đổi |
-| SDK quan sát trong trình duyệt | Client token và các mã định danh theo SDK | Token, ứng dụng, site, dữ liệu được phép thu thập |
-| Người dùng đăng nhập giao diện | Cơ chế đăng nhập của organization | Tài khoản, SSO hoặc cách xác thực được tổ chức áp dụng |
+| Agent sending metrics or telemetry for an organization | API key for the corresponding collection stream | Organization, site, effective configuration |
+| Backend sending data directly via a supported API | Endpoint's authentication mechanism, typically involving an API key | Data type, endpoint, secret protection method |
+| Script reading monitors | API key and application key per API requirements | Read permissions, scopes, owning principal, site |
+| Automation tool modifying configuration | Specific API's credentials and permissions | Least privilege, resource scope, change audit trail |
+| Observability SDK in browser | Client token and identifiers per SDK | Token, application, site, allowed data to collect |
+| User logging into the UI | Organization's login mechanism | Account, SSO, or authentication method enforced by the org |
 
-Key cho chương trình không thay thế quy trình đăng nhập của người dùng. Không yêu cầu người vận hành dán key vào một trang không thuộc luồng tích hợp đã được xác nhận.
+Programmatic keys do not replace user login workflows. Do not ask operators to paste keys into a page that is not part of a confirmed integration flow.
 
-### Quy tắc quyết định ngắn
+### Short decision rules
 
 ```text
-Mã chạy ở client không giữ được bí mật?
-→ Dùng cơ chế client được sản phẩm hỗ trợ.
+Code running on a client that cannot keep secrets?
+→ Use the product-supported client mechanism.
 
-Thành phần gửi telemetry ở backend hoặc collector?
-→ Kiểm tra xác thực cho luồng gửi, thường liên quan API key.
+Component sending telemetry on a backend or collector?
+→ Check authentication for the sending stream, usually involving an API key.
 
-Chương trình đọc hoặc quản lý tài nguyên qua API?
-→ Kiểm tra đầy đủ loại key, scope và quyền của endpoint.
+Program reading or managing resources via API?
+→ Check full key types, scopes, and endpoint permissions.
 ```
 
-Nếu vẫn chưa xác định được loại key, quay lại sơ đồ đường kết nối. Không chọn dựa trên việc tên key nghe giống tên ứng dụng.
+If the key type is still unclear, return to the connection path diagram. Do not choose based on a key name sounding similar to an application name.
 
-## 9. Site, organization và key phải khớp nhau
+## 9. Site, organization, and key must match
 
-Một key không phải giá trị dùng chung cho mọi site và organization. Khi cấu hình một kết nối, cần xác nhận đồng thời:
+A key is not a shared value across all sites and organizations. When configuring a connection, confirm simultaneously:
 
 ```text
-Organization đích:
+Target organization:
 Site:
-Endpoint và chức năng:
-Loại thông tin xác thực:
-Tham chiếu secret hoặc token:
-Chủ thể và quyền cần thiết:
-Thành phần thực sự sử dụng:
+Endpoint and function:
+Credential type:
+Secret or token reference:
+Required principal and permissions:
+Component actually using it:
 ```
 
-Các trường `env`, `service` và `version` giúp mô tả dữ liệu. Chúng không chuyển dữ liệu sang organization khác và không cấp thêm quyền API.
+The fields `env`, `service`, and `version` help describe data. They do not route data to another organization and do not grant additional API permissions.
 
-Một API key hợp lệ của organization A có thể là key sai đối với dự án cần gửi vào organization B. Nếu hai organization cùng site, một phép kiểm tra key đơn lẻ có thể không phát hiện được nhầm lẫn về đích nghiệp vụ. Cần quản lý nguồn cấp key và đối chiếu nơi dữ liệu thực sự xuất hiện.
+A valid API key for organization A can be the wrong key for a project needing to send to organization B. If the two organizations are on the same site, a standalone key check may not detect this business-destination mix-up. Manage key issuance sources and verify where data actually appears.
 
-## 10. Giữ bí mật đúng nơi
+## 10. Keep secrets in the right place
 
-### Backend và công cụ vận hành
+### Backend and operational tools
 
-API key và application key nên được cấp qua hệ thống quản lý secret hoặc cơ chế triển khai có kiểm soát phù hợp. Hạn chế quyền đọc secret, không ghi vào repository và không đưa vào thông báo lỗi.
+API keys and application keys should be supplied through a secret management system or an appropriate controlled deployment mechanism. Restrict secret read access, do not commit them to repositories, and do not include them in error messages.
 
-Biến môi trường là một cách truyền giá trị cho tiến trình, không phải bằng chứng rằng secret đã được bảo vệ đầy đủ. Quyền đọc cấu hình tiến trình, log triển khai và công cụ chẩn đoán vẫn cần được xem xét.
+Environment variables are a way to pass values to a process, not proof that a secret is fully protected. Process configuration read permissions, deployment logs, and diagnostic tools still need to be reviewed.
 
-Khi kiểm tra lỗi, tránh in:
+When troubleshooting errors, avoid printing:
 
-- Header chứa key.
-- URL hoặc tham số có chứa secret.
-- Toàn bộ đối tượng cấu hình có thông tin xác thực.
-- Nội dung secret được trích từ hệ thống quản lý bí mật.
+- Headers containing keys.
+- URLs or parameters containing secrets.
+- Entire configuration objects containing credentials.
+- Secret contents extracted from the secret management system.
 
-Ưu tiên ghi tên tham chiếu, loại key, hostname đích, thời gian và loại lỗi đã được che dữ liệu nhạy cảm.
+Prefer logging the reference name, key type, target hostname, timestamp, and error type with sensitive data redacted.
 
-### Frontend và quá trình build
+### Frontend and build process
 
-Nếu một biến được đóng gói vào JavaScript gửi tới trình duyệt, giá trị đó có thể được người dùng đọc. Việc đặt tên biến có chữ `SECRET`, lưu giá trị trong file môi trường hoặc làm rối mã không biến nó thành bí mật ở client.
+If a variable is bundled into JavaScript sent to the browser, that value can be read by users. Naming a variable with `SECRET`, storing the value in an environment file, or obfuscating code does not turn it into a secret on the client.
 
-Vì vậy, không đưa API key và application key vào bundle frontend. Chỉ chuyển các giá trị mà SDK client được thiết kế để sử dụng và dữ liệu cấu hình được phép công khai theo mô hình sản phẩm.
+Therefore, do not put API keys and application keys into frontend bundles. Only pass values that the client SDK is designed to use and configuration data permitted to be public under the product model.
 
-### Proxy không tự giải quyết mọi vấn đề
+### A proxy does not automatically solve everything
 
-Nếu backend đứng giữa client và Datadog, backend có thể giữ secret thay cho client. Tuy nhiên, endpoint trung gian phải có xác thực, giới hạn chức năng và kiểm soát lưu lượng phù hợp với thiết kế.
+If a backend sits between the client and Datadog, the backend can hold secrets on behalf of the client. However, the intermediate endpoint must have authentication, functional limits, and traffic controls appropriate to the design.
 
-Một proxy cho phép bất kỳ ai gửi request tùy ý bằng key phía máy chủ có thể trở thành cổng sử dụng trái phép key đó. Việc giấu key khỏi bundle chưa đủ để đảm bảo luồng kết nối an toàn.
+A proxy that allows anyone to send arbitrary requests using a server-side key can become an unauthorized gateway for using that key. Hiding the key from the bundle alone is not enough to ensure a secure connection stream.
 
-## 11. Quản lý vòng đời và thay key
+## 11. Manage lifecycle and key rotation
 
-Một key cần có chủ sở hữu vận hành, mục đích, nguồn lưu, danh sách nơi sử dụng và kế hoạch thay thế. Giá trị bí mật không nên là thông tin duy nhất giúp nhận diện nó.
+A key needs an operational owner, purpose, storage source, list of usage locations, and replacement plan. The secret value should not be the only piece of information identifying it.
 
-### Quy trình thay key có kiểm soát
+### Controlled key rotation process
 
-1. Xác định đầy đủ workload hoặc script đang phụ thuộc key cũ.
-2. Tạo thông tin xác thực thay thế ở đúng organization, với quyền phù hợp.
-3. Cập nhật nguồn secret và triển khai tới các thành phần sử dụng.
-4. Kiểm tra thành phần đã nhận cấu hình mới và luồng dữ liệu hoặc API hoạt động đúng.
-5. Theo dõi lỗi xác thực, khoảng trống dữ liệu và tác động tới cảnh báo.
-6. Thu hồi key cũ khi đã đáp ứng điều kiện chuyển đổi, hoặc theo quy trình ứng phó khẩn cấp nếu key bị lộ.
-7. Cập nhật thông tin quản trị và những nơi còn tham chiếu key cũ.
+1. Identify all workloads or scripts depending on the old key.
+2. Create replacement credentials in the right organization, with appropriate permissions.
+3. Update the secret source and deploy to the consuming components.
+4. Verify components picked up the new configuration and data or API streams work properly.
+5. Monitor authentication errors, data gaps, and alert impacts.
+6. Revoke the old key once transition criteria are met, or follow incident response procedures if the key was exposed.
+7. Update governance records and any remaining references to the old key.
 
-Không giả định rằng sửa giá trị trong hệ thống secret làm mọi tiến trình đang chạy nhận ngay giá trị mới. Một số thành phần cần đọc lại cấu hình hoặc được triển khai lại theo cơ chế của chúng.
+Do not assume that editing a value in the secret system causes all running processes to immediately pick up the new value. Some components need to reload configuration or be redeployed according to their mechanisms.
 
-### Khi nghi ngờ secret đã lộ
+### When secret exposure is suspected
 
-API key hoặc application key xuất hiện trong bundle công khai, repository, log hoặc ticket cần được xử lý theo quy trình sự cố của tổ chức. Các hành động có thể gồm thay hoặc thu hồi key, kiểm tra nơi sử dụng, đánh giá hoạt động liên quan và sửa đường làm lộ.
+An API key or application key appearing in a public bundle, repository, log, or ticket must be handled under the organization's incident process. Actions may include rotating or revoking the key, checking usage locations, assessing related activity, and fixing the exposure path.
 
-Chỉ xóa dòng key khỏi phiên bản mã mới không bảo đảm các bản sao, lịch sử hoặc artefact cũ đã biến mất. Trọng tâm là làm cho giá trị bị lộ không còn dùng được và giảm khả năng tái diễn.
+Simply removing the key line from a new code version does not ensure old copies, history, or artifacts have disappeared. The focus is making the exposed value unusable and reducing the chance of recurrence.
 
-Với client token, cần đánh giá tình huống theo chức năng và khả năng lạm dụng của luồng client. Không áp dụng máy móc cùng một mức ảnh hưởng như application key quản trị, nhưng cũng không bỏ qua dữ liệu gửi bất thường hoặc chi phí tăng.
+For a client token, evaluate the situation according to the client stream's function and abuse potential. Do not mechanically apply the same impact severity as an administrative application key, yet also do not ignore abnormal data submissions or rising costs.
 
-## 12. Kiểm tra lỗi theo từng lớp
+## 12. Check errors layer by layer
 
-| Hiện tượng | Câu hỏi nên kiểm tra | Điều không nên kết luận vội |
+| Symptom | Questions to check | What not to conclude hastily |
 | --- | --- | --- |
-| Agent không gửi dữ liệu | API key có đúng organization, site và tiến trình nhận secret không? | Mọi loại dữ liệu đều dùng cùng một cấu hình |
-| API trả lỗi xác thực | Có đúng loại key, header, site và giá trị đang có hiệu lực không? | Chỉ cần cấp thêm quyền là sẽ sửa được |
-| API từ chối thao tác | Chủ thể và application key có quyền, scope cần thiết không? | API key chắc chắn không hợp lệ |
-| SDK frontend không gửi dữ liệu | Client token, application ID nếu cần, site và cấu hình SDK có khớp không? | Phải thay bằng application key |
-| Kiểm tra key thành công nhưng không thấy dữ liệu | Thành phần gửi có dùng đúng key và dữ liệu vào đúng organization không? | Xác thực thành công đồng nghĩa toàn pipeline thành công |
-| Lỗi sau thay đổi tài khoản | Automation phụ thuộc chủ thể hoặc quyền nào? | Mọi key có cùng vòng đời với tài khoản cá nhân |
+| Agent not sending data | Does the API key match the organization, site, and process receiving the secret? | All data types use the exact same configuration |
+| API returns authentication error | Are key type, header, site, and active value right? | Simply granting more permissions will fix it |
+| API rejects operation | Do the principal and application key have the required permissions and scopes? | The API key is definitely invalid |
+| Frontend SDK not sending data | Do client token, application ID if needed, site, and SDK config match? | Must replace with an application key |
+| Key check succeeds but no data appears | Is the sender using the right key and is data going into the right organization? | Successful authentication equals whole pipeline success |
+| Failure after account changes | Which principal or permissions does the automation depend on? | Every key shares the same lifecycle as personal accounts |
 
-Khi phân tích phản hồi HTTP, đọc nội dung lỗi và yêu cầu của endpoint. Không dùng một mã trạng thái duy nhất như kết luận cho mọi nguyên nhân; proxy, quyền và cấu hình request đều có thể ảnh hưởng.
+When analyzing HTTP responses, read the error body and endpoint requirements. Do not use a single status code as the conclusion for every cause; proxies, permissions, and request configurations can all play a role.
 
-Không gửi key tới một hostname chưa được xác nhận chỉ để thử kết nối. Chọn đúng đích trước, rồi kiểm tra mạng, xác thực, quyền và kết quả theo thứ tự.
+Do not send a key to an unconfirmed hostname just to test connectivity. Select the right destination first, then check network, authentication, permissions, and results in order.
 
-## 13. Tình huống hoàn chỉnh: một cửa hàng có ba luồng Datadog
+## 13. Complete scenario: a store with three Datadog streams
 
-Hệ thống gồm `storefront-web`, `order-api`, Agent trên hạ tầng và một công cụ tự động hóa monitor.
+The system consists of `storefront-web`, `order-api`, infrastructure Agents, and a monitor automation tool.
 
-### Luồng A: Agent gửi telemetry
+### Stream A: Agent sending telemetry
 
-Agent nhận API key qua cơ chế secret của môi trường triển khai. Nó gửi dữ liệu tới endpoint của site tương ứng với organization đích. Các tag như `env`, `service`, `version` mô tả nguồn dữ liệu.
+The Agent receives an API key via the deployment environment's secret mechanism. It sends data to the endpoint of the site corresponding to the target organization. Tags such as `env`, `service`, and `version` describe the data source.
 
-Không cần đưa application key của công cụ quản lý monitor cho Agent chỉ vì cả hai cùng sử dụng Datadog.
+There is no need to give the monitor management tool's application key to the Agent just because both use Datadog.
 
-### Luồng B: frontend gửi dữ liệu trải nghiệm
+### Stream B: frontend sending experience data
 
-SDK client dùng client token và các mã định danh ứng dụng theo yêu cầu. Cấu hình chứa tên dịch vụ frontend, môi trường và phiên bản frontend.
+The client SDK uses a client token and required application identifiers. The configuration contains the frontend service name, environment, and frontend version.
 
-Không đưa API key của Agent hoặc application key tự động hóa vào mã web. Cũng không gửi dữ liệu biểu mẫu nhạy cảm chỉ vì SDK đã được tích hợp.
+Do not put the Agent's API key or the automation application key into web code. Also do not send sensitive form data just because the SDK has been integrated.
 
-### Luồng C: tự động hóa quản lý monitor
+### Stream C: monitor management automation
 
-Công cụ vận hành dùng thông tin xác thực theo yêu cầu API, gắn với chủ thể và quyền phù hợp. Nếu chỉ cần đọc, cấp quyền đọc cần thiết; nếu cần sửa, quyền sửa phải được thiết kế theo phạm vi công việc.
+The operational tool uses credentials per API requirements, tied to an appropriate principal and permissions. If only reading is needed, grant necessary read permissions; if modification is needed, edit permissions must be designed to match work scope.
 
-Công cụ có nguồn secret và vòng đời riêng để việc thay key không vô tình làm gián đoạn thu thập của Agent.
+The tool has its own secret source and lifecycle so key rotation does not accidentally disrupt Agent collection.
 
-| Luồng | Loại cần tập trung quản lý | Bằng chứng kiểm tra |
+| Stream | Type to focus on managing | Verification evidence |
 | --- | --- | --- |
-| Agent | API key | Dữ liệu xuất hiện đúng organization và nguồn |
-| Frontend | Client token, application ID khi SDK yêu cầu | Dữ liệu client đúng ứng dụng, môi trường và cấu hình thu thập |
-| Tự động hóa API | API key, application key hoặc cơ chế theo endpoint | Thao tác đúng quyền, đúng tài nguyên và đúng site |
+| Agent | API key | Data appears in the right organization and source |
+| Frontend | Client token, application ID when required by SDK | Client data matches application, environment, and collection config |
+| API automation | API key, application key, or mechanism per endpoint | Operations with right permissions, right resources, and right site |
 
-Kiểm tra thành công một luồng không thay thế việc kiểm tra hai luồng còn lại.
+Successfully verifying one stream does not substitute for verifying the other two streams.
 
-## 14. Bài tập thực hành tư duy
+## 14. Thinking practice exercise
 
-Đọc các cấu hình giả định và xác định vấn đề:
+Read the hypothetical configurations and identify the issues:
 
-1. Một developer điền application key vào trường `applicationId` của cấu hình RUM rồi build frontend.
-2. Một script chỉ đọc monitor nhưng dùng application key có nhiều quyền thay đổi không cần thiết.
-3. Agent đã thay secret trong hệ thống quản lý bí mật nhưng tiến trình vẫn gửi bằng key cũ.
-4. Client token được dùng trong header của một API quản lý dashboard.
-5. API key hợp lệ nhưng thuộc organization của phòng lab thay vì production.
+1. A developer enters an application key into the `applicationId` field of a RUM configuration and builds the frontend.
+2. A script only reads monitors yet uses an application key with many unnecessary modification permissions.
+3. The Agent's secret was rotated in the secret management system, yet the process continues sending with the old key.
+4. A client token is used in the header of a dashboard management API.
+5. An API key is valid, yet belongs to the lab organization instead of production.
 
-Với mỗi trường hợp, nêu:
+For each case, state:
 
-- Loại nhầm lẫn đang xảy ra.
-- Hậu quả có thể có đối với chức năng, quyền hoặc dữ liệu.
-- Bằng chứng cần xem mà không làm lộ key.
-- Cách sửa và điều kiện xác nhận sau khi sửa.
+- The type of mix-up occurring.
+- Potential consequences for functionality, permissions, or data.
+- Evidence to inspect without exposing keys.
+- How to fix it and verification conditions after fixing.
 
-Bài làm đạt yêu cầu khi trường hợp 1 được nhận diện là vừa sai loại giá trị vừa có khả năng làm lộ secret; trường hợp 3 yêu cầu kiểm tra cấu hình có hiệu lực; và trường hợp 5 không được coi là đúng chỉ vì API key vượt qua phép kiểm tra hợp lệ.
+A satisfactory answer identifies Case 1 as both the wrong value type and a potential secret exposure; requires checking effective configuration in Case 3; and does not treat Case 5 as correct solely because the API key passes a validity check.
 
-## 15. Tự kiểm tra
+## 15. Self-check
 
-1. Vì sao cùng một hệ thống có thể cần nhiều loại thông tin xác thực Datadog?
-2. API key và application key bổ sung vai trò cho nhau như thế nào trong một API yêu cầu cả hai?
-3. Vì sao application key không phải RUM application ID?
-4. Client token có thể xuất hiện ở frontend nhưng vẫn cần quản lý ở những khía cạnh nào?
-5. Scope của application key liên quan thế nào đến quyền của chủ thể sở hữu?
-6. Vì sao biến môi trường frontend không phải nơi giấu API key?
-7. Sau khi thay secret, cần kiểm tra gì để biết tiến trình thật sự dùng giá trị mới?
-8. Vì sao key hợp lệ chưa đủ để chứng minh dữ liệu đang vào đúng organization của dự án?
+1. Why can a single system require multiple types of Datadog credentials?
+2. How do an API key and an application key complement each other's roles in an API requiring both?
+3. Why is an application key not a RUM application ID?
+4. Even though a client token can appear on the frontend, in what aspects does it still need management?
+5. How do an application key's scopes relate to the owning principal's permissions?
+6. Why is a frontend environment variable not a place to hide an API key?
+7. After rotating a secret, what must be checked to know the process is truly using the new value?
+8. Why is a valid key not enough to prove data is entering the project's right organization?
 
-Hãy trả lời theo luồng kết nối, nơi mã chạy và quyền cần thực hiện. Ba yếu tố đó giúp chọn đúng loại thông tin xác thực và giữ phạm vi sử dụng rõ ràng.
+Answer in terms of the connection stream, where code runs, and required permissions. Those three factors help choose the right credential type and keep usage scope clear.

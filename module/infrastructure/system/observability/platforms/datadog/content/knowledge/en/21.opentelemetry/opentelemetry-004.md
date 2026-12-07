@@ -1,72 +1,72 @@
-# Tiếp nhận OTLP qua Datadog Agent
+# OTLP Ingestion via the Datadog Agent
 
-Ứng dụng đã dùng OpenTelemetry SDK có thể gửi telemetry tới OTLP endpoint của Datadog Agent, rồi để Agent chuyển dữ liệu tới Datadog. Đường này không yêu cầu chạy một OpenTelemetry Collector riêng chỉ để tiếp nhận OTLP, nhưng vẫn cần cấu hình đúng cả phía receiver lẫn exporter.
+An application already using the OpenTelemetry SDK can send telemetry to the Datadog Agent's OTLP endpoint and let the Agent forward the data to Datadog. This path does not require running a separate OpenTelemetry Collector just to ingest OTLP, but it still requires proper configuration on both the receiver and exporter sides.
 
-Bài học dùng một lab Java/Spring Boot gửi traces bằng OTLP HTTP/protobuf trên cùng host với Agent, sau đó mở rộng sang metrics, logs và topology container/Kubernetes. Các đường dẫn, tên service và version trong ví dụ cần được điều chỉnh theo môi trường thực tế.
+This lesson uses a Java/Spring Boot lab sending traces via OTLP HTTP/protobuf on the same host as the Agent, then expands to metrics, logs, and container/Kubernetes topologies. Paths, service names, and versions in the examples should be adjusted for your actual environment.
 
-## 1. Xác định đúng đường dữ liệu
+## 1. Identify the exact data path
 
 ```text
-Ứng dụng có OTel instrumentation + SDK
-    ↓ OTLP/gRPC hoặc OTLP/HTTP
-OTLP receiver bên trong Datadog Agent
-    ↓ xử lý và chuyển tiếp theo cấu hình Agent
+Application with OTel instrumentation + SDK
+    ↓ OTLP/gRPC or OTLP/HTTP
+OTLP receiver inside the Datadog Agent
+    ↓ processed and forwarded per Agent configuration
 Datadog
     ├─ Trace Explorer
     ├─ Metrics Explorer
-    └─ Log Explorer khi logs được bật và giữ phù hợp
+    └─ Log Explorer when logs are enabled and retained appropriately
 ```
 
-OTLP endpoint là một khả năng của core Datadog Agent; không phải Collector process độc lập. Tài liệu Datadog yêu cầu triển khai Agent nhận OTLP theo host tạo dữ liệu, thay vì dùng Agent trên một host khác làm gateway tập trung tùy ý. [Tài liệu Datadog Agent OTLP Endpoint](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest_in_the_agent/).
+The OTLP endpoint is a capability of the core Datadog Agent; it is not a standalone Collector process. Datadog documentation requires deploying the OTLP-receiving Agent on the host generating the data, rather than using an Agent on an arbitrary other host as a centralized gateway. [Datadog Agent OTLP Endpoint documentation](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest_in_the_agent/).
 
-Hai vế phải cùng đúng:
+Both sides must be right simultaneously:
 
-| Phía | Điều kiện |
+| Side | Condition |
 | --- | --- |
-| Agent | Có receiver hỗ trợ, đang lắng nghe đúng protocol/endpoint |
-| Ứng dụng | Có SDK/instrumentation hoạt động, exporter gửi tới đúng receiver |
+| Agent | Has a supported receiver listening on the right protocol/endpoint |
+| Application | Has a working SDK/instrumentation, with the exporter targeting the right receiver |
 
-Bật receiver không tự làm ứng dụng phát telemetry. Đặt exporter trong ứng dụng không tự mở cổng ở Agent.
+Enabling the receiver does not automatically make the application emit telemetry. Setting an exporter in the application does not automatically open a port on the Agent.
 
-## 2. Chọn một signal và protocol để kiểm chứng đầu tiên
+## 2. Pick one signal and protocol to verify first
 
-Bắt đầu bằng một luồng nhỏ có thể giải thích. Ví dụ chỉ gửi traces qua HTTP/protobuf, xác nhận end to end, rồi mới bật các signal còn lại.
+Start with a small, explainable flow. For example, send only traces over HTTP/protobuf, verify end to end, and only then enable the remaining signals.
 
-| Protocol | Cổng thường dùng | Điểm cần khớp |
+| Protocol | Typical port | What must match |
 | --- | --- | --- |
-| OTLP/gRPC | 4317/TCP | gRPC exporter tới gRPC receiver |
-| OTLP/HTTP | 4318/TCP | HTTP exporter, encoding và URL theo signal |
+| OTLP/gRPC | 4317/TCP | gRPC exporter to gRPC receiver |
+| OTLP/HTTP | 4318/TCP | HTTP exporter, encoding, and per-signal URL |
 
-Không mặc định 8126 của trace receiver Datadog truyền thống nhận được mọi OTLP payload. Cũng không dùng phép thử TCP mở cổng để kết luận receiver đã giải mã và chuyển tiếp dữ liệu thành công.
+Do not assume port 8126 of the traditional Datadog trace receiver accepts arbitrary OTLP payloads. Nor should you use a TCP port-open check to conclude the receiver has decoded and forwarded data successfully.
 
-Mỗi signal có pipeline export và điều kiện riêng. Traces về được không chứng minh metrics và logs đã được bật. Logs còn cần cấu hình tiếp nhận riêng ở Agent cùng nguồn log instrumentation ở ứng dụng.
+Each signal has its own export pipeline and prerequisites. Traces arriving does not prove metrics and logs are enabled. Logs also require separate ingestion configuration on the Agent alongside log instrumentation in the application.
 
-OTLP/HTTP JSON cũng không được giả định tương đương HTTP/protobuf ở mọi phiên bản SDK/receiver. Chọn protocol được cả hai bên xác nhận hỗ trợ.
+OTLP/HTTP JSON should not be assumed equivalent to HTTP/protobuf across every SDK/receiver version. Choose a protocol confirmed supported by both sides.
 
-## 3. Chuẩn bị Agent và ứng dụng
+## 3. Prepare the Agent and application
 
-Trước khi thay cấu hình, ghi:
+Before changing configuration, record:
 
 ```text
-Datadog Agent version và cách triển khai
+Datadog Agent version and deployment method
 Application runtime/SDK/instrumentation version
-Signal cần gửi
-Protocol và endpoint
+Signals to send
+Protocol and endpoint
 Service/env/version
-Host hoặc node của ứng dụng và Agent
-Nguồn credentials/site của Agent
-Các đường telemetry đang chạy song song
+Host or node of the application and Agent
+Source of Agent credentials/site
+Parallel telemetry paths already running
 ```
 
-Agent phải có khả năng OTLP ingest của signal đang dùng và được cấu hình gửi tới đúng Datadog site. Phiên bản hỗ trợ traces/metrics và logs không nhất thiết giống nhau; kiểm tra yêu cầu hiện hành theo signal.
+The Agent must support OTLP ingest for the signal in use and be configured to send to the right Datadog site. Supported Agent versions for traces/metrics and logs are not necessarily identical; verify current requirements per signal.
 
-Ứng dụng phải có implementation SDK và exporter phù hợp. Chỉ phụ thuộc OTel API không đủ để phát dữ liệu; chỉ có application logs ra stdout cũng không có nghĩa SDK đã tạo OTLP log records.
+The application must have a working SDK implementation and exporter. Depending only on the OTel API is insufficient to emit data; merely writing application logs to stdout does not mean the SDK creates OTLP log records.
 
-Với Java lab của bài, dùng upstream `opentelemetry-javaagent.jar` đã chọn và kiểm tra compatibility. Không nạp thêm `dd-java-agent.jar` vào cùng JVM trong ví dụ chỉ để gửi tới Datadog Agent. Hai Java agents/instrumentation pipelines chồng nhau có thể tạo dữ liệu trùng hoặc context khác ý định. [Tài liệu OpenTelemetry Java Agent](https://opentelemetry.io/docs/zero-code/java/agent/).
+For this lesson's Java lab, use the chosen upstream `opentelemetry-javaagent.jar` and verify compatibility. Do not load `dd-java-agent.jar` into the same JVM in an example meant solely to send to the Datadog Agent. Two overlapping Java agents/instrumentation pipelines can produce duplicate data or unintended context. [OpenTelemetry Java Agent documentation](https://opentelemetry.io/docs/zero-code/java/agent/).
 
-## 4. Bật OTLP HTTP receiver trên host Agent
+## 4. Enable the OTLP HTTP receiver on the host Agent
 
-Phần cấu hình minh họa trong `datadog.yaml` của Agent:
+Illustrative configuration snippet in the Agent's `datadog.yaml`:
 
 ```yaml
 otlp_config:
@@ -78,17 +78,17 @@ otlp_config:
     enabled: false
 ```
 
-Đây là phần cần hợp nhất vào cấu hình Agent hiện có, không phải thay toàn bộ file đang chứa site, credentials và các integration khác. Tránh tạo hai key `otlp_config` cạnh nhau trong YAML rồi kỳ vọng chúng tự được gộp đúng.
+This snippet must be merged into the existing Agent configuration, not replace the entire file containing site, credentials, and other integrations. Avoid creating two adjacent `otlp_config` keys in YAML and expecting them to merge cleanly.
 
-Ví dụ bind loopback chỉ phù hợp khi ứng dụng truy cập cùng network namespace/đường local tương ứng. Nếu ứng dụng nằm trong container riêng, xem phần topology trước khi dùng địa chỉ này.
+Binding to loopback is only appropriate when the application accesses the same network namespace/local path. If the application runs in a separate container, review the topology section before using this address.
 
-Sau khi thay, áp dụng restart/rollout Agent theo cách triển khai đang quản lý. Kiểm tra cấu hình hiệu lực và log/status của các process Agent liên quan. Ở deployment tách core Agent và trace Agent thành các container/process nhận env riêng, bảo đảm phần cấu hình OTLP được cấp tới các thành phần theo hướng dẫn deployment.
+After making changes, restart/roll out the Agent using your deployment mechanism. Inspect the effective configuration and the logs/status of the relevant Agent processes. In deployments separating the core Agent and trace Agent into containers/processes receiving separate env vars, ensure OTLP configuration is supplied to the components per deployment guidance.
 
-Không suy receiver đã hoạt động chỉ vì file YAML tồn tại. Cần bằng chứng listener/config được nạp và không có lỗi bind hoặc parse.
+Do not infer the receiver is working just because the YAML file exists. You need evidence that the listener/config loaded with no bind or parse errors.
 
-## 5. Cấu hình ứng dụng Java gửi một trace stream
+## 5. Configure a Java application to send a trace stream
 
-Ví dụ Bash cho lab cùng host, chỉ bật traces để cô lập bước đầu:
+Bash example for a same-host lab, enabling only traces to isolate the initial step:
 
 ```bash
 OTEL_SERVICE_NAME=orders-api \
@@ -102,50 +102,50 @@ java -javaagent:/opt/opentelemetry/opentelemetry-javaagent.jar \
   -jar /opt/orders/orders-api.jar
 ```
 
-Ví dụ giả định Java agent đã chuẩn bị và autoconfiguration của phiên bản đang dùng hỗ trợ các biến này. Một SDK tự khởi tạo bằng code có thể cần cấu hình exporter/provider bằng cơ chế của chính nó.
+This example assumes the Java agent is prepared and the version's autoconfiguration supports these variables. An SDK initialized programmatically in code may require configuring the exporter/provider through its own mechanism.
 
-`none` được chọn có chủ đích cho metrics/logs trong bước thử này; khi mở signal khác phải cấu hình lại. Nó không phải yêu cầu chung rằng Agent chỉ được nhận traces.
+`none` is deliberately chosen for metrics/logs in this test step; reconfigure when enabling other signals. It is not a general rule that the Agent can only receive traces.
 
-Tách được nguồn cấu hình giúp chẩn đoán:
+Separating configuration sources aids diagnosis:
 
-| Giá trị | Nằm ở đâu trong ví dụ? |
+| Value | Where does it live in the example? |
 | --- | --- |
-| Service và resource attributes | Môi trường ứng dụng |
-| Exporter/protocol/đích OTLP | Môi trường hoặc cấu hình SDK ứng dụng |
-| Listener endpoint | Cấu hình Datadog Agent |
-| API key/site gửi backend | Cấu hình/secret của Datadog Agent |
+| Service and resource attributes | Application environment |
+| Exporter/protocol/OTLP destination | Application environment or SDK config |
+| Listener endpoint | Datadog Agent configuration |
+| Backend API key/site | Datadog Agent configuration/secret |
 
-Không cần đưa API key Datadog vào biến exporter của ứng dụng chỉ để gửi tới local Agent theo mô hình này.
+You do not need to put the Datadog API key into the application's exporter variables just to send to the local Agent in this model.
 
-## 6. Hiểu base endpoint và endpoint theo signal
+## 6. Understand base endpoint vs. signal-specific endpoint
 
-Với exporter tuân thủ OTLP/HTTP configuration, hai kiểu sau có cách xử lý URL khác nhau:
+For exporters following OTLP/HTTP configuration, these two forms handle URLs differently:
 
 ```text
 Base endpoint:
   OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
 
-Trace endpoint cụ thể:
+Trace-specific endpoint:
   OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://127.0.0.1:4318/v1/traces
 ```
 
-Base endpoint được dùng để xây đường theo signal, chẳng hạn `/v1/traces`, `/v1/metrics`, `/v1/logs`. Endpoint theo signal được dùng trực tiếp theo đặc tả; không mặc định SDK luôn tự thêm suffix cho nó. [Tài liệu OTLP Exporter Configuration](https://opentelemetry.io/docs/languages/sdk-configuration/otlp-exporter/).
+The base endpoint is used to construct per-signal paths, such as `/v1/traces`, `/v1/metrics`, `/v1/logs`. A signal-specific endpoint is used directly per specification; do not assume the SDK always appends a suffix to it. [OTLP Exporter Configuration documentation](https://opentelemetry.io/docs/languages/sdk-configuration/otlp-exporter/).
 
-Các lỗi thường gặp:
+Common mistakes:
 
-| Cấu hình | Vấn đề có thể có |
+| Configuration | Potential issue |
 | --- | --- |
-| Base endpoint đã thêm `/v1/traces` rồi SDK thêm tiếp đường signal | URL khác receiver mong đợi |
-| Trace-specific endpoint chỉ để root khi exporter dùng nguyên URL | Gửi vào `/` thay vì trace path cần dùng |
-| `grpc` trỏ HTTP receiver | Sai protocol dù host/port có thể kết nối |
-| gRPC endpoint thêm HTTP signal path | Không đúng cách gRPC exporter chọn service method |
-| Signal-specific endpoint cũ còn tồn tại | Ghi đè ý định thay base endpoint |
+| Base endpoint already has `/v1/traces` and SDK appends the signal path again | URL differs from what the receiver expects |
+| Trace-specific endpoint only specifies root while exporter uses the URL verbatim | Sends to `/` instead of the required trace path |
+| `grpc` pointing to HTTP receiver | Wrong protocol even though host/port may connect |
+| gRPC endpoint with HTTP signal path appended | Incompatible with how gRPC exporters select service methods |
+| Old signal-specific endpoint still set | Overrides intent to change the base endpoint |
 
-Khi có 404, 415, lỗi gRPC hoặc timeout, đọc cả protocol, URL hiệu lực và lỗi exporter. Đừng chỉ đổi từ 4317 sang 4318 mà giữ nguyên mọi giả định khác.
+When seeing 404, 415, gRPC errors, or timeouts, inspect protocol, effective URL, and exporter errors together. Do not simply switch 4317 to 4318 while keeping all other assumptions intact.
 
-## 7. Phương án gRPC khi hai bên hỗ trợ
+## 7. The gRPC option when both sides support it
 
-Nếu chọn gRPC, receiver Agent có thể dùng phần tương ứng:
+If choosing gRPC, the Agent receiver can use the corresponding section:
 
 ```yaml
 otlp_config:
@@ -155,73 +155,73 @@ otlp_config:
         endpoint: 127.0.0.1:4317
 ```
 
-Phía ứng dụng chọn đồng bộ:
+On the application side, match synchronously:
 
 ```text
 OTEL_EXPORTER_OTLP_PROTOCOL=grpc
 OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4317
 ```
 
-Chỉ chọn một phương án cho lần kiểm chứng đầu, trừ khi có nhu cầu thực sự bật cả hai. Nếu bật đồng thời, hợp nhất `http` và `grpc` dưới cùng cây `protocols`, bảo đảm không trùng listener và từng client dùng đúng đích.
+Pick just one option for the first verification unless there is a real need to enable both. If enabling both simultaneously, merge `http` and `grpc` under the same `protocols` tree, ensure no listener collision, and point each client to the right target.
 
-TLS/proxy cần được cấu hình theo đường thực tế và khả năng SDK/receiver. Dùng `https` hay một biến insecure không phải cách chữa chung cho lỗi mạng; chúng thay cách kết nối và kiểm chứng chứng chỉ.
+TLS/proxy settings must be configured according to the real path and SDK/receiver capabilities. Setting `https` or an insecure flag is not a universal fix for network errors; they change connection behavior and certificate verification.
 
-Với lab local của bài, HTTP không mã hóa chỉ chạy trên đường local đã chọn. Với giao tiếp giữa các workload, thiết kế mạng và bảo vệ endpoint theo phạm vi triển khai; không cần publish OTLP receiver ra Internet để chứng minh ingest hoạt động.
+For this lesson's local lab, unencrypted HTTP runs only over the chosen local path. For inter-workload communication, design networking and endpoint protection to match deployment scope; you do not need to publish the OTLP receiver to the Internet to prove ingest works.
 
-## 8. Kiểm chứng traces qua bốn lớp
+## 8. Verify traces across four layers
 
-### Lớp ứng dụng
+### Application layer
 
-Chạy một endpoint nghiệp vụ thử đã có và ghi thời điểm. Ví dụ route đọc dữ liệu demo:
+Trigger an existing business endpoint and note the timestamp. For example, a demo read route:
 
 ```bash
 curl --fail http://127.0.0.1:8080/api/catalog/demo
 ```
 
-Thay bằng route thật; URL không tồn tại chỉ tạo 404 không chứng minh luồng nghiệp vụ cần quan sát đã chạy. Xác nhận SDK đang instrument framework/client được sử dụng.
+Substitute a real route; a non-existent URL only produces a 404 and does not prove the business flow to observe ran. Confirm the SDK is instrumenting the framework/client in use.
 
-### Lớp export
+### Export layer
 
-Đọc thông tin runtime/exporter và lỗi gửi. Process chạy rất ngắn cần lifecycle flush/shutdown phù hợp; một request vừa hoàn tất không có nghĩa batch đã xuất ngay lập tức.
+Inspect runtime/exporter diagnostics and send errors. Very short-lived processes need proper flush/shutdown lifecycles; a request finishing does not mean its batch exported immediately.
 
-### Lớp Agent
+### Agent layer
 
-Xác nhận Agent đã nhận loại dữ liệu và không có lỗi decode, bind, queue hoặc forwarding liên quan. Nếu status/log có counter phù hợp, quan sát sự thay đổi trong cửa sổ thử thay vì chỉ nhìn một trạng thái “running”.
+Verify the Agent received the data type with no related decode, bind, queue, or forwarding errors. If status/logs include relevant counters, observe their change during the test window instead of just checking a "running" status.
 
-### Lớp Datadog
+### Datadog layer
 
-Tìm theo service/environment/thời gian; kiểm tra version và mở trace. Xem resource/route, parent-child cùng dependency. Một service card xuất hiện không chứng minh đúng request thử đã tới hoặc context đã liên tục.
+Search by service/environment/time; verify version and open the trace. Inspect resource/route, parent-child structure, and dependencies. A service card appearing does not prove your specific test request arrived or that context remained unbroken.
 
-Một ca đạt cần có chuỗi bằng chứng từ request mới tới trace đúng metadata, không chỉ một kết nối TCP thành công.
+A passing test requires a chain of evidence from the new request to a trace with accurate metadata, not merely a successful TCP connection.
 
-## 9. Bật metrics sau khi trace path đã rõ
+## 9. Enable metrics after the trace path is clear
 
-Để thử metrics, bật exporter trong SDK theo cơ chế được hỗ trợ, chẳng hạn đổi:
+To test metrics, enable the exporter in the SDK via the supported mechanism, such as changing:
 
 ```text
 OTEL_METRICS_EXPORTER=otlp
 ```
 
-Sau đó chọn một measurement có giá trị và thời điểm kiểm chứng được. SDK/instrumentation phải thực sự tạo metric; không kỳ vọng đổi exporter sẽ tự sinh mọi counter nghiệp vụ.
+Then pick a measurement with a known value and verifiable timing. The SDK/instrumentation must actually generate metrics; do not expect flipping the exporter setting to synthesize business counters on its own.
 
-Kiểm tra:
+Check:
 
-| Điều | Câu hỏi |
+| Item | Question |
 | --- | --- |
-| Tên metric | Có bị đổi/mapping theo đường ingest không? |
-| Kiểu | Sum/counter, gauge hoặc histogram có đúng ý nghĩa? |
-| Temporality | Delta/cumulative và reset khi process restart được xử lý thế nào? |
-| Đơn vị | Giây, milliseconds, bytes hoặc đơn vị nghiệp vụ? |
-| Attributes/resource | Tag cần phân tích có hiện đúng không? |
-| Thời gian export | Có chờ đúng khoảng thu/batch của SDK không? |
+| Metric name | Was it renamed/mapped along the ingest path? |
+| Type | Do sum/counter, gauge, or histogram match the intended semantics? |
+| Temporality | How are delta/cumulative and process restart resets handled? |
+| Unit | Seconds, milliseconds, bytes, or business unit? |
+| Attributes/resource | Do required analytical tags appear properly? |
+| Export timing | Did you wait for the SDK's collection/batch interval? |
 
-Đừng cộng các điểm cumulative như những count độc lập, hoặc đạo hàm thêm một rate đã được xử lý. Kiểm tra phép chuyển OTel metric vào Datadog trước khi đưa vào monitor. [Tài liệu OTLP Metric Types](https://docs.datadoghq.com/metrics/open_telemetry/otlp_metric_types/).
+Do not sum cumulative points like independent counts, or take another rate derivative of an already processed rate. Check OTel-to-Datadog metric translation before putting metrics into monitors. [OTLP Metric Types documentation](https://docs.datadoghq.com/metrics/open_telemetry/otlp_metric_types/).
 
-Dùng tập tag có số giá trị được kiểm soát. Order ID hoặc URL chứa ID động không nên thành nhãn của mọi metric chỉ để thuận tiện tìm một request.
+Use a tag set with bounded cardinality. Order IDs or URLs containing dynamic IDs should not become tags on every metric just to make finding one request convenient.
 
-## 10. Bật logs cần cả receiver và nguồn log
+## 10. Enabling logs requires both a receiver and a log source
 
-Nếu muốn nhận OTLP logs trên host Agent, phần cấu hình cần bật cả log collection và OTLP logs ingestion. Ví dụ hợp nhất với HTTP receiver:
+To receive OTLP logs on the host Agent, configuration must enable both log collection and OTLP logs ingestion. Example merged with the HTTP receiver:
 
 ```yaml
 logs_enabled: true
@@ -235,24 +235,24 @@ otlp_config:
     enabled: true
 ```
 
-Phía ứng dụng cần logging instrumentation/bridge hoặc API path tạo OTel log records và exporter tương ứng. Bật:
+On the application side, you need logging instrumentation/bridge or an API path creating OTel log records and the corresponding exporter. Setting:
 
 ```text
 OTEL_LOGS_EXPORTER=otlp
 ```
 
-chưa chắc thu mọi câu `println`, file log hoặc logging framework nếu runtime integration không hỗ trợ/cấu hình nguồn đó.
+may not capture every `println`, log file, or logging framework if the runtime integration does not support or configure that source.
 
-Tạo một log thử có nội dung không nhạy cảm, timestamp rõ và service/env/version. Kiểm tra Log Explorer cùng parsing/index/retention phù hợp. Nếu cần correlation, kiểm tra trace/span context thực sự có trong OTel log records và được xử lý đúng.
+Generate a test log with non-sensitive content, a clear timestamp, and service/env/version. Check Log Explorer along with appropriate parsing/indexing/retention. If correlation is needed, verify trace/span context actually exists in the OTel log records and is handled properly.
 
-Tránh thu cùng log qua hai đường ngoài ý định, chẳng hạn vừa tail stdout/file vừa export chính record đó qua OTLP. Chọn một đường chính hoặc thiết kế phân tách rõ; nếu không, số log và mức sử dụng có thể tăng gấp đôi mà không có thêm bằng chứng.
+Avoid unintentionally collecting the same log via two paths, such as tailing stdout/files while also exporting the same record via OTLP. Pick one primary path or design a clear separation; otherwise, log counts and usage can double without adding useful evidence.
 
-## 11. Container: nhìn endpoint từ phía ứng dụng
+## 11. Containers: viewing the endpoint from the application side
 
-Với app container và Agent container cùng host/mạng riêng phù hợp:
+With an app container and Agent container on the same host/appropriate private network:
 
 ```text
-Ứng dụng container
+Application container
   OTEL_EXPORTER_OTLP_ENDPOINT=http://datadog-agent:4318
   OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
 
@@ -260,24 +260,24 @@ Agent container
   DD_OTLP_CONFIG_RECEIVER_PROTOCOLS_HTTP_ENDPOINT=0.0.0.0:4318
 ```
 
-`datadog-agent` trong ví dụ phải là tên DNS/service thực sự resolve được trên network đã cấu hình. Receiver bind non-loopback trong container để nhận từ app container khác; không vì thế mà cần mở cổng ra public host interface.
+`datadog-agent` in the example must be a DNS/service name that actually resolves on the configured network. The receiver binds non-loopback inside the container to accept traffic from another app container; that does not require exposing the port on a public host interface.
 
-Nếu dùng OTLP logs, Agent container còn cần các cờ tương ứng:
+If using OTLP logs, the Agent container also needs the corresponding flags:
 
 ```text
 DD_LOGS_ENABLED=true
 DD_OTLP_CONFIG_LOGS_ENABLED=true
 ```
 
-Phạm vi env cần đúng process/container của Agent. Với deployment tách core và trace Agent, làm theo hướng dẫn để các receiver settings tới đúng thành phần, không chỉ đặt trên application container.
+Env var scope must target the right Agent process/container. In deployments separating the core and trace Agents, follow guidance so receiver settings reach the proper component instead of putting them only on the application container.
 
-Nếu app vẫn trỏ `localhost:4318`, nó đang tìm receiver trong network namespace của chính nó. Trước khi sửa firewall, kiểm tra listener thực tế nằm ở đâu và app dùng tên/IP nào.
+If the app still points to `localhost:4318`, it is looking for a receiver inside its own network namespace. Before modifying firewalls, verify where the listener actually lives and which name/IP the app uses.
 
-## 12. Kubernetes: đưa dữ liệu tới Agent cùng node theo kiến trúc hỗ trợ
+## 12. Kubernetes: routing data to the same-node Agent per supported architecture
 
-Với Node Agent, cần một đường từ application pod tới Agent của node đó, cùng receiver port được cấu hình phù hợp. Không mặc định một Service cân bằng tải tới Agent bất kỳ trên node khác đáp ứng mô hình OTLP endpoint này.
+With a Node Agent, you need a path from the application pod to that node's Agent, with the receiver port configured properly. Do not assume a load-balanced Service pointing to an arbitrary Agent on another node satisfies this OTLP endpoint model.
 
-Một ví dụ phần env application dùng node IP:
+Example application env snippet using node IP:
 
 ```yaml
 env:
@@ -291,101 +291,101 @@ env:
     value: http://$(HOST_IP):4318
 ```
 
-Đây chỉ là phần ứng dụng. Agent chart/operator/DaemonSet còn phải bật receiver và cung cấp đường port/network trên node theo hướng dẫn triển khai. Không chép block này rồi kỳ vọng tự tạo hostPort, receiver hoặc network policy.
+This is only the application side. The Agent chart/operator/DaemonSet must also enable the receiver and provide the node port/network path per deployment guidance. Do not copy this block and expect it to create hostPort, receivers, or network policies automatically.
 
-Kiểm tra mỗi node có workload thử:
+Check every node hosting a test workload:
 
 ```text
-Pod được schedule ở node nào?
-HOST_IP hiệu lực là gì?
-Agent trên node đó có receiver phù hợp không?
-Pod có kết nối tới đúng node port không?
-Metadata container/host có được nhận diện đúng không?
+Which node is the pod scheduled on?
+What is the effective HOST_IP?
+Does the Agent on that node have the matching receiver?
+Can the pod reach the right node port?
+Is container/host metadata identified accurately?
 ```
 
-Khi reschedule pod, đường local-to-node phải tiếp tục đúng. Một phép thử thành công trên một node chưa chứng minh mọi node pool hoặc OS/architecture có cùng cấu hình.
+When a pod reschedules, the local-to-node path must continue working. A successful test on one node does not prove all node pools or OS/architectures share the same configuration.
 
-## 13. Kiểm tra service, environment, version và hostname
+## 13. Check service, environment, version, and hostname
 
-OTLP resource attributes và cơ chế nhận diện của Agent cùng quyết định cách dữ liệu được gắn với service/host. Việc nhận được payload chưa chứng minh mọi tag đã chính xác.
+OTLP resource attributes and the Agent's identification mechanisms jointly determine how data is attached to a service/host. Receiving payloads does not prove all tags are accurate.
 
-Đối chiếu:
+Cross-check:
 
-| Thuộc tính/phạm vi | Điều cần kiểm tra |
+| Attribute/scope | What to check |
 | --- | --- |
-| Service | Đúng ứng dụng, không rơi vào tên mặc định |
-| Environment | Phân biệt dev/staging/prod trong query |
-| Version | Khớp artifact đang chạy và rollout |
-| Host/node | Không tạo host trùng hoặc gắn nhầm host khác |
-| Container/resource identity | Đủ để liên hệ workload và infrastructure khi cần |
+| Service | Matches the application, not falling back to a default name |
+| Environment | Distinguishes dev/staging/prod in queries |
+| Version | Matches the running artifact and rollout |
+| Host/node | Does not create duplicate hosts or attach to the wrong host |
+| Container/resource identity | Sufficient to link workload and infrastructure when needed |
 
-Dùng resource detectors/attributes được hỗ trợ cho môi trường; không tự điền hostname theo một tên thuận tiện nếu nó làm đứt liên kết với host của Agent.
+Use supported resource detectors/attributes for the environment; do not invent a convenient hostname if it breaks linkage with the Agent's host.
 
-Nếu có dashboard cũ dùng metric/tag Datadog SDK, kiểm tra lại trên dữ liệu OTel nhận được. Tên, resource mapping và semantics có thể khác. [Tài liệu Hostname and Tagging](https://docs.datadoghq.com/opentelemetry/config/hostname_tagging/).
+If existing dashboards rely on Datadog SDK metrics/tags, verify them against the received OTel data. Names, resource mappings, and semantics may differ. [Hostname and Tagging documentation](https://docs.datadoghq.com/opentelemetry/config/hostname_tagging/).
 
-Một query rỗng có thể do sai identity hoặc scope, không phải do không có dữ liệu. Tìm rộng có kiểm soát trong cửa sổ thử rồi thu hẹp theo metadata thực tế.
+An empty query result may stem from wrong identity or scope rather than missing data. Broaden the search within the test window in a controlled way, then narrow down using actual metadata.
 
-## 14. Hiểu giới hạn APM và tính năng khi ingest OTLP
+## 14. Understand APM and feature limits when ingesting OTLP
 
-OTLP ingest giải quyết đường đưa telemetry tới Datadog. Nó không tự bật các khả năng runtime mà upstream SDK không cung cấp hoặc pipeline này không hỗ trợ.
+OTLP ingest solves getting telemetry to Datadog. It does not automatically enable runtime capabilities that the upstream SDK does not provide or this pipeline does not support.
 
-Trước khi thay Datadog SDK bằng upstream OTel SDK, kiểm tra những khả năng nhóm đang dùng: Continuous Profiler, Live Debugger, DBM correlation, remote sampling, runtime metrics hoặc các tính năng bảo vệ ứng dụng. Chúng có thể có yêu cầu/giới hạn khác theo SDK và đường ingest. [Tài liệu Datadog and OpenTelemetry Compatibility](https://docs.datadoghq.com/opentelemetry/compatibility/).
+Before replacing the Datadog SDK with the upstream OTel SDK, review capabilities the team relies on: Continuous Profiler, Live Debugger, DBM correlation, remote sampling, runtime metrics, or application protection features. These may have different requirements/limits depending on SDK and ingest path. [Datadog and OpenTelemetry Compatibility documentation](https://docs.datadoghq.com/opentelemetry/compatibility/).
 
-Cũng cần kiểm tra nguồn APM metrics và vị trí sampling. Nếu SDK đã loại một phần traffic trước export, Agent không tự phục hồi spans đã bỏ. Không lấy retained/indexed spans làm mẫu số toàn request mà chưa biết semantics.
+Also check the source of APM metrics and where sampling happens. If the SDK already drops part of traffic before export, the Agent cannot recover dropped spans. Do not treat retained/indexed spans as the denominator for all requests without knowing the semantics.
 
-“Thấy một trace trong Datadog” là tiêu chí ingest cơ bản. Nghiệm thu migration cần thêm đúng identity, không duplicate, metrics đúng, logs đúng cùng các tính năng vận hành bắt buộc.
+"Seeing a trace in Datadog" is a basic ingest criterion. Migration acceptance also requires accurate identity, no duplicates, accurate metrics, accurate logs, and any mandatory operational features.
 
-## 15. Chẩn đoán theo biểu hiện
+## 15. Diagnostics by symptom
 
-| Dấu hiệu | Giả thuyết cần kiểm tra |
+| Symptom | Hypothesis to check |
 | --- | --- |
-| Connection refused | Receiver chưa nạp, bind sai địa chỉ, sai port hoặc process chưa chạy |
-| Timeout | Sai route/DNS, policy mạng, overload hoặc endpoint không tới được |
-| HTTP 404 | Base/signal path, proxy hoặc receiver protocol không khớp |
-| HTTP 415/lỗi giải mã | Encoding/content type hoặc phiên bản payload không được hỗ trợ |
-| gRPC error trên cổng HTTP | Sai cặp exporter/receiver |
-| Traces có, metrics không | Metric exporter/provider, interval và mapping |
-| Traces/metrics có, logs không | Log source/exporter, hai lớp bật logs ở Agent và index/search |
-| SDK báo export nhưng backend rỗng | Agent forwarding, site/credentials, query time và dữ liệu bị giới hạn |
-| Một số node có dữ liệu | Cấu hình Agent hoặc đường app-to-node không đồng nhất |
-| Số liệu tăng bất thường | Hai SDK/exporters hoặc hai đường thu cùng signal |
-| Tag sai hoặc host bị trùng | Resource detector/hostname mapping và phạm vi Agent |
+| Connection refused | Receiver not loaded, wrong bind address, wrong port, or process not running |
+| Timeout | Wrong route/DNS, network policy, overload, or unreachable endpoint |
+| HTTP 404 | Base/signal path, proxy, or receiver protocol mismatch |
+| HTTP 415/decode error | Unsupported encoding/content type or payload version |
+| gRPC error on HTTP port | Mismatched exporter/receiver pair |
+| Traces present, metrics missing | Metric exporter/provider, interval, and mapping |
+| Traces/metrics present, logs missing | Log source/exporter, two-layer log enablement on Agent, and indexing/search |
+| SDK reports export but backend empty | Agent forwarding, site/credentials, query time, and rate/data limits |
+| Only some nodes have data | Inconsistent Agent config or app-to-node path |
+| Abnormally inflated counts | Two SDKs/exporters or two collection paths for the same signal |
+| Wrong tags or duplicate hosts | Resource detector/hostname mapping and Agent scope |
 
-Đọc lỗi exporter và Agent theo cùng cửa sổ. Một status code từ proxy không chắc là phản hồi của Agent. Một SDK không báo lỗi cũng không chứng minh dữ liệu đã được index searchable tại backend.
+Read exporter and Agent errors within the same time window. A status code from a proxy is not necessarily the Agent's response. An SDK reporting no errors also does not prove data is indexed and searchable in the backend.
 
-Không dùng `curl GET /` tới OTLP HTTP port làm phép thử dữ liệu đầy đủ. OTLP cần request/method/payload theo protocol; health của listener và ingest telemetry là hai bài kiểm tra khác nhau.
+Do not use `curl GET /` against the OTLP HTTP port as a complete data test. OTLP requires protocol-compliant requests/methods/payloads; listener health and telemetry ingest are two distinct checks.
 
-## 16. Theo dõi volume và độ tin cậy của đường ingest
+## 16. Monitor volume and reliability of the ingest path
 
-Sau khi kiểm chứng từng signal, đo dưới traffic đại diện:
+After verifying each signal, measure under representative traffic:
 
-- CPU/memory và restart của Agent.
-- Export failures, retry, queue/drop nếu nguồn diagnostics cung cấp.
-- Bytes/spans/metric series/log volume theo phạm vi có thể đo.
-- Độ trễ dữ liệu xuất hiện và mức thiếu dữ liệu ở các ca kiểm soát.
-- Tác động lên ứng dụng cùng startup/flush behavior.
+- Agent CPU/memory and restarts.
+- Export failures, retries, queues/drops if diagnostics expose them.
+- Bytes/spans/metric series/log volume within measurable scope.
+- Data appearance latency and any missing data in controlled test cases.
+- Impact on the application including startup/flush behavior.
 
-Retry và batch không bảo đảm không mất dữ liệu trong mọi tình huống. Giới hạn queue, process exit, receiver overload hoặc sự cố kéo dài đều cần được xem trong thiết kế vận hành.
+Retries and batching do not guarantee zero data loss in every scenario. Queue limits, process exit, receiver overload, or prolonged outages must be accounted for in operational design.
 
-Khi thêm OTLP logs hoặc metrics, xác định rõ những đường thu cũ vẫn còn. Đừng cộng hai request counters có semantics khác hoặc xem log duplicate là số request lỗi mới.
+When adding OTLP logs or metrics, clarify which legacy collection paths remain active. Do not sum two request counters with different semantics or mistake duplicate logs for new error requests.
 
-Các metric cardinality và lượng span/log tăng nên gắn với câu hỏi vận hành. Giữ bộ tag có ích, hạn chế payload/ID động và chọn sampling/retention có thể giải thích theo từng tầng.
+Increases in metric cardinality and span/log volume should tie back to operational questions. Keep a useful tag set, limit dynamic payloads/IDs, and choose explainable sampling/retention at each layer.
 
-## 17. Bài thực hành
+## 17. Hands-on exercise
 
-Dùng một ứng dụng thử đã có upstream OpenTelemetry instrumentation cùng Datadog Agent trên topology được hỗ trợ.
+Use a test application with upstream OpenTelemetry instrumentation alongside the Datadog Agent on a supported topology.
 
-Thực hiện:
+Steps:
 
-1. Ghi phiên bản SDK/Agent, topology và signal muốn gửi.
-2. Bật một receiver HTTP/protobuf local và xác minh config Agent hiệu lực.
-3. Cấu hình ứng dụng chỉ gửi traces, tạo request mới và tìm trace đúng metadata.
-4. Thử một lỗi endpoint/path trong môi trường lab, nhận diện bằng exporter/receiver evidence rồi sửa lại.
-5. Bật metrics, gửi một measurement có giá trị biết trước và kiểm tra kiểu/đơn vị/tag.
-6. Bật logs ở cả Agent lẫn nguồn OTel logging, tạo log giả và kiểm tra không thu trùng.
-7. Nếu dùng container/Kubernetes, giải thích đường mạng từ app tới Agent cùng host/node.
-8. Kiểm tra service/env/version cùng hostname/container identity.
-9. Ghi các feature Datadog đã được chứng minh và các giới hạn còn lại.
-10. Theo dõi volume, lỗi export và tác động tài nguyên trong một cửa sổ có tải đại diện.
+1. Record SDK/Agent versions, topology, and signals to send.
+2. Enable a local HTTP/protobuf receiver and verify the effective Agent configuration.
+3. Configure the application to send only traces, generate a new request, and find the trace with accurate metadata.
+4. Induce one endpoint/path error in the lab environment, identify it via exporter/receiver evidence, then fix it.
+5. Enable metrics, send a measurement with a known value, and verify type/unit/tags.
+6. Enable logs on both the Agent and the OTel logging source, emit a synthetic log, and verify no duplicate collection.
+7. If using containers/Kubernetes, explain the network path from the app to the same-host/node Agent.
+8. Verify service/env/version along with hostname/container identity.
+9. Document proven Datadog features and remaining limitations.
+10. Observe volume, export errors, and resource impact over a window with representative load.
 
-Bài thực hành đạt mục tiêu khi có thể chứng minh từng signal đi đúng từ SDK tới receiver rồi tới Datadog, phân biệt lỗi export với lỗi receiver/indexing và giải thích được topology cùng giới hạn của đường OTLP qua Agent.
+The exercise succeeds when you can prove each signal flows accurately from SDK to receiver to Datadog, distinguish export errors from receiver/indexing errors, and explain the topology and limitations of OTLP ingestion via the Agent.

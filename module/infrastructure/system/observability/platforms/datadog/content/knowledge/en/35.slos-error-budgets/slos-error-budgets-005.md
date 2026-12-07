@@ -1,387 +1,387 @@
-# Time Slice SLO và định nghĩa khoảng thời gian tốt
+# Time Slice SLOs and Defining Good Time Intervals
 
-Một SLO theo thời gian cần trả lời được câu hỏi: **một khoảng thời gian được tính là tốt khi nào?** “Dịch vụ còn chạy” có thể quá yếu nếu người dùng phải chờ rất lâu hoặc nhận dữ liệu cũ. Ngược lại, chỉ cần một request chậm để coi cả năm phút là hỏng có thể không phù hợp với cam kết mà team muốn bảo vệ.
+A time-based SLO must answer the question: **when is a time interval counted as good?** "The service is up" may be too weak if users wait too long or receive stale data. Conversely, letting a single slow request mark an entire five minutes as failed may not fit the commitment the team wants to protect.
 
-Time Slice SLO trong Datadog cho phép định nghĩa uptime bằng một điều kiện trên chuỗi metric. Giá trị đã tổng hợp của từng slice được so với ngưỡng, rồi thời gian được phân loại thành tốt hoặc không tốt. Cách này không cần một monitor nền. [Time Slice SLOs](https://docs.datadoghq.com/service_level_objectives/time_slice/)
+Time Slice SLOs in Datadog let you define uptime using a condition over a metric series. The aggregated value of each slice is compared against a threshold, classifying time into good or not good. This approach does not require an underlying monitor. [Time Slice SLOs](https://docs.datadoghq.com/service_level_objectives/time_slice/)
 
-Bài này giải thích cách chọn điều kiện tốt, đọc tỷ lệ và nhận biết những giả định ẩn trong phép đo. Các metric tự đặt, số liệu và ngưỡng bên dưới là ví dụ học tập; chúng không phải cấu hình mặc định hoặc cam kết độ tin cậy được đề xuất cho mọi hệ thống.
+This lesson explains how to choose good conditions, read ratios, and recognize hidden assumptions in the measurement. The custom metrics, figures, and thresholds below are learning examples; they are not default configurations or recommended reliability commitments for every system.
 
-## 1. Phân biệt ba loại tỷ lệ trước khi cấu hình
+## 1. Distinguish Three Ratio Types Before Configuring
 
-Ba câu sau trông giống nhau nhưng có mẫu số khác nhau:
+These three statements look similar yet have different denominators:
 
-1. 99,9% request hoàn tất đúng trong một giây.
-2. 99,9% thời gian, p95 độ trễ của nhóm request không vượt một giây.
-3. 99,9% thời gian, monitor theo dõi độ trễ ở trạng thái được tính là tốt.
+1. 99.9% of requests complete accurately within one second.
+2. 99.9% of the time, the p95 latency of the request group does not exceed one second.
+3. 99.9% of the time, the monitor tracking latency is in a state counted as good.
 
-Câu thứ nhất đếm request. Câu thứ hai phân loại các khoảng thời gian dựa trên thống kê của request. Câu thứ ba đo thời gian từ trạng thái monitor, vốn còn phụ thuộc cấu hình và cách đánh giá của monitor đó.
+The first counts requests. The second classifies time intervals based on request statistics. The third measures time from monitor status, which also depends on that monitor's configuration and evaluation rules.
 
-| Loại SLO | Cơ sở đánh giá | Đơn vị cần đọc đúng |
+| SLO Type | Basis of Evaluation | Unit to Read Correctly |
 |---|---|---|
-| Metric-based theo số sự kiện | Số sự kiện tốt trong tập sự kiện được tính | Request, lần thử, job hoặc sự kiện theo đặc tả |
-| Time Slice | Điều kiện trên giá trị metric của từng slice | Khoảng thời gian được phân loại tốt |
-| Monitor-based | Lịch sử trạng thái của monitor được chọn | Thời gian theo quy tắc của monitor |
+| Event-based Metric-based | Good events in the counted event set | Requests, attempts, jobs, or events per specification |
+| Time Slice | Condition on each slice's metric value | Time intervals classified as good |
+| Monitor-based | Status history of the selected monitor | Time according to the monitor's rules |
 
-Datadog phân biệt các loại này theo cách tính SLI. Time Slice hỗ trợ metric, kể cả gauge, và tự đánh giá điều kiện uptime thay vì sử dụng trạng thái của một monitor. [SLO Type Comparison](https://docs.datadoghq.com/service_level_objectives/guide/slo_types_comparison/)
+Datadog distinguishes these types by how they compute the SLI. Time Slice supports metrics, including gauges, and evaluates uptime conditions directly rather than relying on a monitor's status. [SLO Type Comparison](https://docs.datadoghq.com/service_level_objectives/guide/slo_types_comparison/)
 
-### Vì sao trọng số khác nhau làm kết quả khác nhau?
+### Why Different Weightings Yield Different Results
 
-Giả sử có hai phút:
+Suppose there are two minutes:
 
-| Phút | Lưu lượng | Request lỗi | Kết luận theo điều kiện “tỷ lệ lỗi không quá 1%” |
+| Minute | Traffic | Failed Requests | Conclusion Under "Error Rate ≤ 1%" |
 |---|---:|---:|---|
-| A | 100 | 10 | Phút không tốt: 10% lỗi |
-| B | 9.900 | 0 | Phút tốt: 0% lỗi |
+| A | 100 | 10 | Bad minute: 10% errors |
+| B | 9,900 | 0 | Good minute: 0% errors |
 
-Theo request, 9.990 trong 10.000 request thành công, tức 99,9%. Theo hai khoảng thời gian bằng nhau, chỉ một trong hai phút đạt điều kiện, tức 50% thời gian tốt. Phút A và phút B có trọng số ngang nhau trong phép đo thời gian, dù lưu lượng chênh lệch rất lớn.
+By request, 9,990 out of 10,000 requests succeeded, i.e., 99.9%. Across two equal time intervals, only one of the two minutes met the condition, i.e., 50% good time. Minute A and Minute B carry equal weight in the time measurement despite a vast difference in traffic.
 
-Hai kết quả không mâu thuẫn. Chúng trả lời hai câu hỏi khác nhau. Chọn Time Slice khi cam kết thực sự quan tâm đến việc điều kiện dịch vụ được duy trì qua thời gian; chọn phép đo sự kiện khi muốn error budget gắn trực tiếp với số sự kiện không đạt. Datadog cũng đặt lựa chọn giữa count-based và time-based trong quy trình chọn SLO. [SLO Checklist](https://docs.datadoghq.com/service_level_objectives/guide/slo-checklist/)
+The two results do not contradict each other. They answer two different questions. Choose Time Slice when the commitment genuinely focuses on maintaining a service condition over time; choose event measurement when you want the error budget tied directly to failed event counts. Datadog likewise places the choice between count-based and time-based in its SLO selection checklist. [SLO Checklist](https://docs.datadoghq.com/service_level_objectives/guide/slo-checklist/)
 
-## 2. Mô hình tính: metric, giá trị slice, điều kiện tốt
+## 2. Calculation Model: Metric, Slice Value, Good Condition
 
-Có thể mô tả quá trình theo bốn bước:
+The process can be described in four steps:
 
 ```mermaid
 flowchart LR
-    A[Metric và bộ lọc phạm vi] --> B[Tổng hợp thành giá trị mỗi slice]
-    B --> C[So sánh giá trị với ngưỡng]
-    C --> D[Đếm thời gian tốt và không tốt]
-    D --> E[Tính SLI và error budget]
+    A[Metric and scope filters] --> B[Aggregate into a value per slice]
+    B --> C[Compare value against threshold]
+    C --> D[Count good and non-good time]
+    D --> E[Calculate SLI and error budget]
 ```
 
-Gọi độ dài slice là Δ. Trong đoạn quan sát gồm N slice đầy đủ và bằng nhau, mỗi slice có một giá trị xᵢ theo query đã chọn. Với điều kiện tốt là xᵢ ≤ T:
+Let slice length be Δ. In an observation period containing N complete, equal slices, each slice has a value xᵢ from the selected query. With the good condition xᵢ ≤ T:
 
 ```text
-uᵢ = 1 nếu slice được tính là tốt
-uᵢ = 0 nếu slice không tốt
+uᵢ = 1 if slice is counted as good
+uᵢ = 0 if slice is not good
 
-Thời gian tốt = Δ × tổng(uᵢ)
-Tổng thời gian = Δ × N
+Good time = Δ × sum(uᵢ)
+Total time = Δ × N
 
-SLI = thời gian tốt / tổng thời gian
-    = số slice tốt / tổng số slice
+SLI = good time / total time
+    = good slices / total slices
 ```
 
-Công thức trên mô tả các slice có thể được phân loại theo quy tắc. Datadog có quy tắc riêng cho missing data và status correction, được giải thích ở phần sau. Không dùng một quy tắc tự suy ra để thay cho hành vi của sản phẩm.
+The formula above describes slices classifiable by rule. Datadog has specific rules for missing data and status corrections, explained later. Do not substitute an assumed rule for the product's actual behavior.
 
-Đối tượng so sánh là **giá trị đại diện của slice**, không mặc nhiên là mọi điểm thô, mọi request hay mọi mili giây bên trong. Nếu giá trị đại diện là trung bình, một đỉnh ngắn có thể được làm nhẹ đi. Nếu là maximum, cùng đỉnh đó có thể làm cả slice không đạt. Nếu là p95, câu hỏi lại liên quan đến phân bố quan sát được trong phạm vi tính percentile.
+What gets compared is the **representative value of the slice**, not automatically every raw point, every request, or every millisecond inside it. If the representative value is an average, a brief spike may be smoothed out. If it is maximum, the same spike can fail the entire slice. If it is p95, the question concerns the distribution observed within the percentile calculation scope.
 
-### Ba thông số thường bị nhầm với nhau
+### Three Parameters Often Confused with Each Other
 
-| Thông số | Vai trò | Ví dụ minh họa |
+| Parameter | Role | Illustrative Example |
 |---|---|---|
-| Ngưỡng tốt của slice | Phân loại từng slice | p95 duration ≤ 1 giây |
-| Độ dài slice | Độ phân giải của phép phân loại | Một phút hoặc năm phút |
-| Mục tiêu và cửa sổ SLO | Đánh giá tỷ lệ thời gian tốt trên một giai đoạn | Đạt 99,9% trong cửa sổ 7 ngày |
+| Slice good threshold | Classifies each slice | p95 duration ≤ 1 second |
+| Slice length | Resolution of classification | One minute or five minutes |
+| SLO target and window | Evaluates good-time ratio over a period | Reach 99.9% over a 7-day window |
 
-Đổi ngưỡng không giống đổi độ dài slice. Đổi độ dài slice cũng không giống đổi cửa sổ SLO. Một SLO có thể nhìn lại nhiều ngày nhưng vẫn phân loại từng khoảng ngắn bên trong.
+Changing the threshold is not the same as changing slice length. Changing slice length is not the same as changing the SLO window. An SLO can look back across many days while still classifying short intervals inside.
 
-API Datadog thể hiện điều kiện Time Slice bằng query, comparator, threshold và tùy chọn query interval. Các comparator được hỗ trợ là `>`, `>=`, `<`, `<=`; interval hiện nhận 60 hoặc 300 giây. [Create an SLO object](https://docs.datadoghq.com/api/latest/service-level-objectives/create-an-slo-object/)
+Datadog's API expresses a Time Slice condition via query, comparator, threshold, and optional query interval. Supported comparators are `>`, `>=`, `<`, `<=`; intervals currently accept 60 or 300 seconds. [Create an SLO object](https://docs.datadoghq.com/api/latest/service-level-objectives/create-an-slo-object/)
 
-Chọn `<= 1` có nghĩa giá trị đúng bằng 1 vẫn tốt; `< 1` thì không. Quyết định ở ranh giới này nên có chủ ý và nhất quán với đơn vị metric.
+Choosing `<= 1` means a value of exactly 1 is still good; `< 1` is not. This boundary choice should be deliberate and consistent with metric units.
 
-## 3. Viết định nghĩa tốt đủ rõ để người khác triển khai được
+## 3. Write a Good Definition Clear Enough for Others to Implement
 
-Một định nghĩa có thể bắt đầu bằng mẫu câu:
+A definition can start from this sentence pattern:
 
-> Trong phạm vi [dịch vụ, môi trường, nhóm], mỗi [độ dài slice] là tốt khi [giá trị được tính cụ thể] [phép so sánh] [ngưỡng và đơn vị].
+> Within scope [service, environment, group], each [slice length] is good when [specifically computed value] [comparator] [threshold and unit].
 
-Ví dụ:
+Examples:
 
-- Với API checkout production, mỗi phút là tốt khi p95 thời gian xử lý các request thuộc phạm vi đã định không quá một giây.
-- Với dữ liệu báo cáo production, mỗi phút là tốt khi giá trị lớn nhất của tuổi dữ liệu trong phạm vi đo không quá 120 giây.
-- Với một bộ xử lý công việc, mỗi năm phút là tốt khi chỉ số trạng thái sẵn sàng đã định đạt điều kiện công bố.
+- For the production checkout API, each minute is good when the p95 processing time of in-scope requests does not exceed one second.
+- For production reporting data, each minute is good when the maximum data age within the measurement scope does not exceed 120 seconds.
+- For a job processor, each five minutes is good when the defined readiness indicator meets the published condition.
 
-Các câu này vẫn cần chốt query và nguồn dữ liệu. Tuy nhiên, chúng đã rõ hơn “latency ổn” hoặc “pipeline khỏe”. Trước khi mở trình tạo SLO, hãy ghi:
+These sentences still require locking in queries and data sources. However, they are already clearer than "latency is fine" or "pipeline is healthy." Before opening the SLO builder, record:
 
-| Thành phần hợp đồng | Câu hỏi cần trả lời |
+| Contract Component | Question to Answer |
 |---|---|
-| Kết quả cần bảo vệ | Người dùng hoặc hệ thống tiêu thụ cần kết quả nào? |
-| Metric nguồn | Metric đo trực tiếp kết quả hay chỉ là một chỉ dấu đại diện? |
-| Phạm vi | Tag nào bao gồm production, dịch vụ, tuyến xử lý và vùng cần tính? |
-| Giá trị slice | Average, maximum, percentile hay một formula cụ thể? |
-| Chiều tốt | Nhỏ hơn tốt hay lớn hơn tốt? |
-| Ngưỡng và đơn vị | Một giây, 1.000 mili giây hay giá trị phần trăm nào? |
-| Nhóm | Có tách theo vùng hoặc nhóm khách hàng không? |
-| Dữ liệu thiếu | Là do không có hoạt động, mất nguồn thu thập hay query sai? |
+| Outcome to protect | What outcome does the user or consuming system need? |
+| Source metric | Does the metric measure the outcome directly or act as a proxy? |
+| Scope | Which tags cover production, service, processing path, and regions to count? |
+| Slice value | Average, maximum, percentile, or a specific formula? |
+| Good direction | Is smaller better or larger better? |
+| Threshold and unit | One second, 1,000 milliseconds, or what percentage value? |
+| Grouping | Split by region or customer group? |
+| Missing data | Due to zero activity, lost collection source, or wrong query? |
 
-Không nên dùng CPU thấp để tự kết luận hành trình người dùng đạt yêu cầu nếu chưa chứng minh được mối liên hệ. CPU, queue depth và connection pool hữu ích để điều tra nguyên nhân; chỉ số tốt của hành trình cần gắn với kết quả mà người dùng nhận được.
+Do not use low CPU to conclude a user journey is satisfactory without proving the link. CPU, queue depth, and connection pools help investigate causes; a journey's good indicator must tie to the outcome users receive.
 
-## 4. Tổng hợp dữ liệu là một phần của định nghĩa SLI
+## 4. Data Aggregation Is Part of the SLI Definition
 
-Trong Datadog, truy vấn metric có tổng hợp theo thời gian và theo không gian. Tổng hợp theo thời gian gom các điểm vào bucket; tổng hợp theo không gian kết hợp các chuỗi theo host hoặc tag và quyết định các nhóm được hiển thị. [Metrics](https://docs.datadoghq.com/metrics/)
+In Datadog, metric queries have time aggregation and space aggregation. Time aggregation buckets points; space aggregation combines series across hosts or tags and determines displayed groups. [Metrics](https://docs.datadoghq.com/metrics/)
 
-Hai truy vấn trông gần giống nhau có thể phân loại slice khác nhau nếu đổi một trong hai phép tổng hợp này.
+Two queries that look almost identical can classify slices differently if either aggregation changes.
 
-### Tổng hợp theo thời gian: cùng dữ liệu, hai ý nghĩa
+### Time Aggregation: Same Data, Two Meanings
 
-Giả sử một gauge tuổi dữ liệu có năm quan sát, đơn vị giây:
+Suppose a data-age gauge has five observations, in seconds:
 
 ```text
 30, 30, 300, 30, 30
 ```
 
-Với ngưỡng tốt là không quá 120 giây:
+With a good threshold of at most 120 seconds:
 
 ```text
-Average = (30 + 30 + 300 + 30 + 30) / 5 = 84 giây
-Maximum = 300 giây
+Average = (30 + 30 + 300 + 30 + 30) / 5 = 84 seconds
+Maximum = 300 seconds
 ```
 
-Nếu một slice sử dụng average, giá trị 84 đạt điều kiện. Nếu sử dụng maximum, giá trị 300 không đạt. Lựa chọn thứ nhất bảo vệ mức tuổi dữ liệu trung bình theo các quan sát được tính; lựa chọn thứ hai phản ứng với quan sát xấu nhất trong tập đó.
+If a slice uses average, 84 passes the condition. If it uses maximum, 300 fails. The first choice protects the average data age across counted observations; the second reacts to the worst observation in that set.
 
-Đừng mô tả query dùng average thành “không lúc nào dữ liệu cũ hơn hai phút”. Dữ liệu minh họa đã có một quan sát 300 giây dù average vẫn đạt. Ngược lại, maximum của metric lấy mẫu cũng chỉ biết các mẫu đã được thu thập; một đỉnh xảy ra giữa các lần lấy mẫu có thể không được ghi nhận.
+Do not describe an average-based query as "data is never older than two minutes." The illustrative data already contains a 300-second observation even while average passes. Conversely, the maximum of a sampled metric only sees collected samples; a spike between samples may go unrecorded.
 
-Hàm `.rollup()` có thể điều khiển cách tổng hợp theo thời gian; `.rollup(avg, ...)` và `.rollup(max, ...)` khác nhau về ý nghĩa. `moving_rollup()` lại tổng hợp trên khoảng nhìn lại gần nhất, không phải cách diễn đạt thay thế tùy ý cho một bucket cố định. [Rollup](https://docs.datadoghq.com/dashboards/functions/rollup/)
+The `.rollup()` function controls time aggregation; `.rollup(avg, ...)` and `.rollup(max, ...)` carry different meanings. `moving_rollup()` aggregates over a recent lookback interval, not as an arbitrary substitute for a fixed bucket. [Rollup](https://docs.datadoghq.com/dashboards/functions/rollup/)
 
-### Tổng hợp theo không gian: trung bình các nguồn hay nguồn xấu nhất?
+### Space Aggregation: Average of Sources or Worst Source?
 
-Xét ba nguồn đang báo tuổi dữ liệu trong một vùng:
+Consider three sources reporting data age in a region:
 
-| Nguồn | Tuổi dữ liệu |
+| Source | Data Age |
 |---|---:|
-| A | 30 giây |
-| B | 40 giây |
-| C | 240 giây |
+| A | 30 seconds |
+| B | 40 seconds |
+| C | 240 seconds |
 
-Average là khoảng 103,33 giây, còn maximum là 240 giây. Nếu điều kiện là không quá 120 giây, average đạt nhưng maximum không đạt.
+The average is about 103.33 seconds, while the maximum is 240 seconds. If the condition is at most 120 seconds, average passes while maximum fails.
 
-Muốn bảo vệ việc mọi nguồn thuộc phạm vi đều không quá cũ có thể cần nhìn giá trị lớn nhất. Nếu ba nguồn là bản sao phục vụ cùng dữ liệu và chỉ một nguồn đủ để người dùng nhận kết quả, điều kiện “mọi nguồn tốt” lại có thể nghiêm hơn mục tiêu sản phẩm. Phép tổng hợp phải theo kiến trúc phục vụ và cam kết, không chỉ theo cách làm cho đường đồ thị trông ổn định.
+Ensuring all sources in scope are fresh enough may require inspecting the maximum. If the three sources are replicas serving identical data and only one source suffices for users to get the result, requiring "all sources good" may be stricter than the product goal. Aggregation must follow serving architecture and commitments, not just what makes a chart look steady.
 
-Với gauge tự thiết kế `learning.report.data_age_seconds`, một phần truy vấn minh họa là:
+With a custom gauge `learning.report.data_age_seconds`, an illustrative query fragment is:
 
 ```text
 max:learning.report.data_age_seconds{env:prod,report:daily_sales} by {region}
 ```
 
-`max:` ở đầu thể hiện cách kết hợp nguồn trong mỗi nhóm; `by {region}` tách nhóm vùng. Nó không tự diễn đạt đầy đủ quyết định “lấy maximum của mọi mẫu theo thời gian trong mỗi slice”. Cần kiểm tra cả cấu hình tổng hợp thời gian và giá trị slice trong trình tạo SLO. Tên metric và tag trong ví dụ chỉ có tác dụng khi hệ thống thực sự phát dữ liệu tương ứng.
+`max:` at the front expresses how sources within each group combine; `by {region}` splits regional groups. It does not by itself fully express the decision "take the maximum of all samples over time within each slice." Inspect both time aggregation and slice value settings in the SLO builder. Example metric names and tags only work if the system actually emits matching data.
 
-### Với percentile, giữ đúng tập quan sát
+### With Percentiles, Preserve the Observation Set
 
-Nếu dùng p95 latency, hãy xác định p95 của request nào, tại đâu và được tính bằng dữ liệu nào. Trung bình các p95 của nhiều host không tự trở thành p95 chung của toàn bộ request; trung bình các p95 của nhiều phút cũng không tự trở thành p95 của cả khoảng gộp.
+If using p95 latency, specify which requests' p95, where, and from what data it is computed. Averaging per-host p95s does not produce the overall p95 of all requests; averaging per-minute p95s does not produce the p95 of the combined interval.
 
-Datadog distribution hỗ trợ percentile tổng hợp trên dữ liệu phân phối qua các nguồn khi bật chức năng percentile tương ứng. Đây là cơ chế khác với việc lưu p95 cục bộ thành nhiều gauge rồi lấy average. [Distributions](https://docs.datadoghq.com/metrics/distributions/)
+Datadog distributions support aggregated percentiles over distributed data across sources when percentile functionality is enabled. That mechanism differs from storing local p95s as gauges and taking their average. [Distributions](https://docs.datadoghq.com/metrics/distributions/)
 
-Vì vậy, trước khi đặt điều kiện “p95 ≤ 1 giây”, cần kiểm tra loại metric, khả năng truy vấn percentile, bộ lọc và đơn vị duration. Giá trị `1` chỉ biểu diễn một giây nếu metric đang dùng đơn vị giây; với mili giây, cùng ngưỡng vật lý sẽ là `1000`.
+Therefore, before setting "p95 ≤ 1 second", check metric type, percentile query capability, filters, and duration units. The value `1` only means one second if the metric uses seconds; in milliseconds, the same physical threshold is `1000`.
 
-## 5. Chọn slice một phút hay năm phút
+## 5. Choosing One-Minute or Five-Minute Slices
 
-Độ dài slice quyết định đơn vị thời gian bị phân loại. Slice dài hơn không chỉ khiến kết quả cập nhật theo khối lớn hơn; nếu phép tổng hợp cũng thay đổi trên phạm vi dài hơn, kết quả tốt/xấu có thể thay đổi.
+Slice length determines the time unit classified. Longer slices do not merely update results in larger chunks; if aggregation also runs over a longer interval, good/bad classification can change.
 
-Dùng lại chuỗi gauge 30, 30, 300, 30, 30 và giả sử mỗi số đã đại diện cho một phút:
+Reusing the gauge series 30, 30, 300, 30, 30 and assuming each number represents one minute:
 
-| Thiết kế minh họa | Cách phân loại năm phút đó | Tỷ lệ thời gian tốt trong đoạn minh họa |
+| Illustrative Design | How Those Five Minutes Are Classified | Good-Time Ratio in Segment |
 |---|---|---:|
-| Slice một phút, ngưỡng ≤ 120 | Bốn phút tốt, một phút không tốt | 80% |
-| Một slice năm phút, average = 84 | Cả slice tốt | 100% |
-| Một slice năm phút, maximum = 300 | Cả slice không tốt | 0% |
+| One-minute slices, threshold ≤ 120 | Four good minutes, one non-good minute | 80% |
+| One five-minute slice, average = 84 | Whole slice good | 100% |
+| One five-minute slice, maximum = 300 | Whole slice not good | 0% |
 
-Đây là phép tính với các giá trị và quy tắc được chỉ rõ, không phải khẳng định Datadog luôn dùng average hoặc maximum mặc định trong mọi query. Khi đọc kết quả thật, lấy đúng phép tổng hợp của SLO đang kiểm tra.
+This calculation uses specified values and rules, not a claim that Datadog always defaults to average or maximum in every query. When reading real results, check the exact aggregation of the SLO being inspected.
 
-Slice ngắn giúp thấy diễn biến ngắn rõ hơn nhưng chịu ảnh hưởng rõ của việc lấy mẫu thưa và giá trị dao động. Slice dài có thể làm nhẹ đỉnh nếu lấy average, hoặc quy một đỉnh thành nhiều phút không tốt nếu lấy maximum. Không có lựa chọn tối ưu cho mọi dịch vụ.
+Short slices make brief developments clearer, yet are sensitive to sparse sampling and noisy values. Long slices can smooth spikes under average, or turn a single spike into multiple bad minutes under maximum. No single option fits every service.
 
-Hãy cân nhắc ba mối liên hệ:
+Consider three relationships:
 
-- Người dùng có chịu ảnh hưởng từ sự suy giảm ngắn ở độ dài này không?
-- Metric có đủ dữ liệu trong mỗi slice để giá trị đại diện đáng tin cậy không?
-- Error budget của mục tiêu có phù hợp với đơn vị thời gian nhỏ nhất bị tính không tốt không?
+- Are users affected by brief degradations of this length?
+- Does the metric have enough datapoints in each slice for a reliable representative value?
+- Does the objective's error budget fit the smallest time unit counted as bad?
 
-Ví dụ, trong 7 ngày đầy đủ có 10.080 phút. Với mục tiêu minh họa 99,9%, ngân sách thời gian không tốt là:
+For instance, a full 7 days has 10,080 minutes. With an illustrative 99.9% target, the bad-time budget is:
 
 ```text
-10.080 × (1 - 0,999) = 10,08 phút
+10,080 × (1 - 0.999) = 10.08 minutes
 ```
 
-Nếu mỗi slice không tốt chiếm một phút, 10 slice tiêu thụ 10 phút. Nếu mỗi slice chiếm năm phút, hai slice cũng tiêu thụ 10 phút, nhưng ba slice tiêu thụ 15 phút và đã vượt ngân sách này. Các số trên giả định không có correction và đang xét đúng một cửa sổ đầy đủ.
+If each bad slice takes one minute, 10 slices consume 10 minutes. If each slice takes five minutes, two slices also consume 10 minutes, while three slices consume 15 minutes and already exceed this budget. These figures assume no corrections and a single full window.
 
-Không nên diễn giải một slice năm phút không tốt thành bằng chứng rằng người dùng không thể dùng hệ thống liên tục trong đúng 300 giây. Nó chứng minh giá trị tổng hợp của slice vi phạm điều kiện và SLO quy đổi cả slice đó thành thời gian không tốt theo cách tính đã chọn.
+Do not interpret a bad five-minute slice as proof that users could not use the system continuously for 300 seconds. It proves the slice's aggregated value violated the condition and the SLO converts that entire slice into bad time per the chosen calculation.
 
-## 6. Groups và overall: điều kiện đồng thời tốt
+## 6. Groups and Overall: Simultaneous Good Condition
 
-Khi query tách nhóm, Datadog tính uptime cho từng nhóm. Với overall của Time Slice, tất cả nhóm phải tốt trong một slice để overall tốt; một nhóm không tốt làm overall không tốt. [SLO Type Comparison](https://docs.datadoghq.com/service_level_objectives/guide/slo_types_comparison/)
+When a query splits groups, Datadog calculates uptime for each group. For Time Slice overall, every group must be good in a slice for overall to be good; one non-good group makes overall non-good. [SLO Type Comparison](https://docs.datadoghq.com/service_level_objectives/guide/slo_types_comparison/)
 
-Xét hai vùng trong mười slice một phút, mọi giá trị đều có dữ liệu:
+Consider two regions over ten one-minute slices, with data present everywhere:
 
-| Slice | Vùng A | Vùng B | Overall |
+| Slice | Region A | Region B | Overall |
 |---|---|---|---|
-| 1–2 | Tốt | Tốt | Tốt |
-| 3 | Không tốt | Tốt | Không tốt |
-| 4–7 | Tốt | Tốt | Tốt |
-| 8 | Tốt | Không tốt | Không tốt |
-| 9–10 | Tốt | Tốt | Tốt |
+| 1–2 | Good | Good | Good |
+| 3 | Not good | Good | Not good |
+| 4–7 | Good | Good | Good |
+| 8 | Good | Not good | Not good |
+| 9–10 | Good | Good | Good |
 
-Kết quả:
+Results:
 
 ```text
-Vùng A: 9/10 = 90%
-Vùng B: 9/10 = 90%
+Region A: 9/10 = 90%
+Region B: 9/10 = 90%
 Overall: 8/10 = 80%
 ```
 
-Overall không phải trung bình 90% và 90%. Nó đếm hợp các khoảng mà có ít nhất một nhóm không tốt. Nếu cả hai vùng chỉ không tốt ở cùng slice số 3, overall sẽ là 90%, dù số phút không tốt riêng của từng vùng vẫn là một.
+Overall is not the average of 90% and 90%. It counts the union of intervals where at least one group was not good. If both regions only failed at slice 3, overall would be 90%, even though each region's individual bad minutes remain one.
 
-Hệ quả thiết kế là group-by có thể thay đổi ý nghĩa cam kết. Group theo host ngắn hạn biến SLO thành yêu cầu đồng thời tốt của các nhóm host xuất hiện trong phạm vi đánh giá; group theo vùng thường gần với ranh giới người dùng hơn trong một hệ thống phục vụ theo vùng. Cần xem cách sản phẩm phục vụ trước khi quyết định.
+A design consequence is that group-by can alter commitment semantics. Grouping by ephemeral hosts turns the SLO into a requirement that all host groups appearing in scope be simultaneously good; grouping by region often aligns closer to user boundaries in regionally served systems. Examine how the product serves traffic before deciding.
 
-Không trộn staging vào production bằng một bộ lọc quá rộng. Đồng thời theo dõi tập nhóm dự kiến: nhóm biến mất khỏi telemetry không phải bằng chứng nhóm đó khỏe. Với nhóm mới, nhóm ngừng hoạt động hoặc nhóm thưa dữ liệu, cần đối chiếu timeline và phạm vi metric thực tế trước khi kết luận overall đã bao phủ đúng tập dịch vụ cần bảo vệ.
+Do not mix staging into production via an overly broad filter. Also track the expected set of groups: a group disappearing from telemetry is not proof it is healthy. For new groups, retired groups, or sparse groups, inspect the timeline and actual metric scope before concluding overall covers the right services to protect.
 
-## 7. Missing data: quy tắc tính và bằng chứng quan sát khác nhau
+## 7. Missing Data: Calculation Rules vs. Observation Evidence
 
-**Datadog tính missing data là uptime trong Time Slice SLO**, bao gồm phép tính SLO status và error budget. Đây là hành vi cần biết khi chọn loại SLO, không phải một mặc định được quyền tự giả định là downtime. [SLO Type Comparison](https://docs.datadoghq.com/service_level_objectives/guide/slo_types_comparison/)
+**Datadog counts missing data as uptime in Time Slice SLOs**, including SLO status and error budget calculations. This is behavior to know when picking an SLO type, not a guarantee you may assume it counts as downtime. [SLO Type Comparison](https://docs.datadoghq.com/service_level_objectives/guide/slo_types_comparison/)
 
-Trên timeline, missing data được thể hiện màu xám dù được tính là uptime. [Time Slice SLOs](https://docs.datadoghq.com/service_level_objectives/time_slice/)
+On the timeline, missing data appears gray even while counted as uptime. [Time Slice SLOs](https://docs.datadoghq.com/service_level_objectives/time_slice/)
 
-Cần phân biệt hai phát biểu:
+Distinguish two statements:
 
-- “Khoảng này được sản phẩm tính là uptime theo quy tắc SLO.”
-- “Có đủ dữ liệu chứng minh dịch vụ đạt điều kiện trong khoảng này.”
+- "This interval is counted as uptime by the product under SLO rules."
+- "There is sufficient data proving the service met the condition during this interval."
 
-Phát biểu thứ nhất có thể đúng khi phát biểu thứ hai chưa được chứng minh. Nếu Agent ngừng gửi, bộ phát metric bị lỗi hoặc query lọc nhầm tag, một phần downtime thật có thể không xuất hiện như slice vi phạm điều kiện. Vì vậy, đừng chỉ nhìn tỷ lệ xanh khi timeline có đoạn xám.
+The first statement can be true while the second is unproven. If the Agent stops sending, the metric emitter crashes, or the query filters the wrong tag, real downtime may not appear as condition-violating slices. Therefore, do not look only at the green ratio when the timeline contains gray segments.
 
-### Query có thể thay đổi cách khoảng trống xuất hiện
+### Queries Can Alter How Gaps Appear
 
-Trước khi SLO đánh giá, query có thể đã nội suy hoặc thêm giá trị mặc định. `.fill()` điều khiển nội suy; `default_zero()` có thể bổ sung giá trị cho các khoảng trống theo cơ chế của metric và query. Một giá trị đã được bổ sung có thể tiếp tục đi vào phép so sánh ngưỡng. [Interpolation](https://docs.datadoghq.com/dashboards/functions/interpolation/)
+Before the SLO evaluates, a query may interpolate or insert default values. `.fill()` controls interpolation; `default_zero()` can populate gaps depending on metric and query mechanics. An inserted value can proceed into the threshold comparison. [Interpolation](https://docs.datadoghq.com/dashboards/functions/interpolation/)
 
-Với metric tuổi dữ liệu, zero mang nghĩa dữ liệu rất mới. Nếu lấp phần thiếu bằng zero, câu “tuổi dữ liệu không quá 120 giây” có thể đạt nhờ giá trị được bổ sung. Với metric sẵn sàng quy ước 1 là tốt và 0 là không tốt, zero lại mang ý nghĩa ngược lại. Không áp dụng cùng một hàm lấp dữ liệu cho mọi metric mà không xem đơn vị và ý nghĩa.
+For a data-age metric, zero means brand-new data. Filling gaps with zero can make "data age ≤ 120 seconds" pass due to inserted values. For an availability metric where 1 means good and 0 means not good, zero carries the opposite meaning. Do not apply the same fill function across all metrics without checking units and semantics.
 
-Ngoài ra, “không có lỗi được ghi nhận” khác với “đã quan sát được không lỗi”. Một ratio lỗi/request cần xem cả lưu lượng. Không có request có thể là trạng thái nhàn rỗi hợp lệ, cũng có thể là mất dữ liệu ở cả tử và mẫu. Không coi phép chia không có giá trị hợp lệ là bằng chứng tự động về sức khỏe dịch vụ.
+Moreover, "no errors recorded" differs from "observed zero errors." An error/request ratio needs traffic volume too. Zero requests may be legitimate idle time, or data loss on both numerator and denominator. Do not treat a division lacking valid values as automatic proof of service health.
 
-### Thiết kế thêm phép đo bao phủ
+### Designing Additional Coverage Measurements
 
-Với SLO quan trọng, đặt cạnh nó bằng chứng rằng metric vẫn đến đúng phạm vi:
+For important SLOs, place evidence alongside them confirming metrics still arrive in scope:
 
-- Timestamp hoặc độ trễ của dữ liệu telemetry mới nhất.
-- Số nguồn hoặc vùng dự kiến đang phát metric.
-- Lưu lượng hoặc số quan sát dùng để tính thống kê.
-- Tỷ lệ thời gian có dữ liệu hợp lệ theo một phép đo bao phủ được định nghĩa riêng.
+- Timestamp or lag of the latest telemetry datapoint.
+- Count of expected sources or regions emitting the metric.
+- Traffic or observation count used to compute statistics.
+- Fraction of time with valid data under a separately defined coverage check.
 
-Nếu yêu cầu vận hành là “mất tín hiệu phải tiêu thụ error budget”, cần chọn một cơ chế thực thi được yêu cầu đó. Có thể cần một phép đo trạng thái do thành phần quan sát độc lập xuất ra, hoặc một loại SLO khác với chính sách dữ liệu thiếu phù hợp. Tuy nhiên, một bộ phát trạng thái cũng có thể mất dữ liệu; phải kiểm tra đến cùng đường đo thay vì cho rằng đổi tên metric đã giải quyết vấn đề.
+If the operational requirement is "signal loss must consume error budget", select a mechanism that enforces that requirement. You may need a status metric emitted by an independent observer, or a different SLO type with appropriate missing-data policy. Still, a status emitter can also lose data; inspect the entire measurement pipeline rather than assuming renaming a metric solves the issue.
 
-## 8. Ví dụ tính tay từ các slice đã tổng hợp
+## 8. Manual Calculation Example from Aggregated Slices
 
-Xét một đoạn 60 phút có 12 slice, mỗi slice năm phút. Đây là một đoạn minh họa bên trong lịch sử SLO, không phải lựa chọn timeframe 60 phút trong trình tạo SLO. Giả sử query đã tạo p95 duration theo đơn vị giây, điều kiện tốt là `p95 <= 1`, có đúng một nhóm, không có correction và khoảng thiếu không được lấp thành giá trị số.
+Consider a 60-minute segment with 12 five-minute slices. This is an illustrative slice inside SLO history, not a 60-minute timeframe choice in the SLO builder. Suppose the query produces p95 duration in seconds, good condition is `p95 <= 1`, there is one group, no corrections, and missing intervals are not filled with numbers.
 
-| Slice | Giá trị p95 của slice | Phân loại theo dữ liệu | Cách đóng góp vào phép tính |
+| Slice | Slice p95 Value | Classification by Data | Contribution to Calculation |
 |---|---:|---|---|
-| 1 | 0,62 | Tốt | 5 phút uptime |
-| 2 | 0,71 | Tốt | 5 phút uptime |
-| 3 | 0,99 | Tốt | 5 phút uptime |
-| 4 | 1,00 | Tốt do dùng `<=` | 5 phút uptime |
-| 5 | 1,18 | Không tốt | 5 phút downtime |
-| 6 | 0,79 | Tốt | 5 phút uptime |
-| 7 | Không có giá trị | Missing data | 5 phút được tính uptime |
-| 8 | 0,87 | Tốt | 5 phút uptime |
-| 9 | 0,92 | Tốt | 5 phút uptime |
-| 10 | 1,07 | Không tốt | 5 phút downtime |
-| 11 | 0,65 | Tốt | 5 phút uptime |
-| 12 | 0,68 | Tốt | 5 phút uptime |
+| 1 | 0.62 | Good | 5 minutes uptime |
+| 2 | 0.71 | Good | 5 minutes uptime |
+| 3 | 0.99 | Good | 5 minutes uptime |
+| 4 | 1.00 | Good because `<=` is used | 5 minutes uptime |
+| 5 | 1.18 | Not good | 5 minutes downtime |
+| 6 | 0.79 | Good | 5 minutes uptime |
+| 7 | No value | Missing data | 5 minutes counted as uptime |
+| 8 | 0.87 | Good | 5 minutes uptime |
+| 9 | 0.92 | Good | 5 minutes uptime |
+| 10 | 1.07 | Not good | 5 minutes downtime |
+| 11 | 0.65 | Good | 5 minutes uptime |
+| 12 | 0.68 | Good | 5 minutes uptime |
 
-Có chín slice quan sát được là tốt, hai slice không tốt và một slice thiếu dữ liệu:
+Nine observed slices are good, two are not good, and one is missing data:
 
 ```text
-Uptime theo quy tắc Time Slice:
-    (9 + 1) × 5 = 50 phút
+Uptime per Time Slice rules:
+    (9 + 1) × 5 = 50 minutes
 
-Downtime theo các slice vi phạm:
-    2 × 5 = 10 phút
+Downtime from violating slices:
+    2 × 5 = 10 minutes
 
-SLI của đoạn minh họa:
-    50 / 60 × 100 ≈ 83,33%
+SLI of illustrative segment:
+    50 / 60 × 100 ≈ 83.33%
 ```
 
-Bằng chứng về bao phủ dữ liệu lại là:
+Data coverage evidence, meanwhile, is:
 
 ```text
-Thời gian có giá trị query hợp lệ:
-    11 × 5 = 55 phút
+Time with valid query values:
+    11 × 5 = 55 minutes
 
-Tỷ lệ thời gian có dữ liệu trong ví dụ:
-    55 / 60 × 100 ≈ 91,67%
+Ratio of time with data in example:
+    55 / 60 × 100 ≈ 91.67%
 ```
 
-Tỷ lệ bao phủ 91,67% không thay thế SLI 83,33%. Nó bổ sung một câu hỏi khác: độ tin cậy của kết luận có bị giới hạn bởi thời gian không quan sát được hay không? Khi báo cáo, nên giải thích cả các slice vi phạm lẫn slice xám, đặc biệt khi phần xám trùng thời điểm sự cố thu thập.
+The 91.67% coverage ratio does not replace the 83.33% SLI. It supplements another question: is confidence in the conclusion limited by unobserved time? When reporting, explain both violating slices and gray slices, especially when gray overlaps collection incidents.
 
-Cũng không thể suy ra tỷ lệ request dưới một giây từ bảng trên. Bảng chỉ có một thống kê p95 cho mỗi slice, không có tổng số request và phân bố đầy đủ để thực hiện phép đếm request trên toàn đoạn.
+Nor can you infer the percentage of requests under one second from the table above. The table holds only one p95 statistic per slice, lacking total requests and full distributions needed for request counting.
 
-## 9. Status correction và ngân sách thời gian
+## 9. Status Corrections and Time Budgets
 
-Với Time Slice SLO, khoảng được status correction được tính là uptime; nó không bị rút khỏi tổng thời gian như cách correction của monitor-based SLO. Datadog cũng phân biệt cách xử lý correction theo từng loại SLO trong tài liệu tổng quan. [Service Level Objectives](https://docs.datadoghq.com/service_level_objectives/)
+With Time Slice SLOs, status-corrected intervals are counted as uptime; they are not subtracted from total time like monitor-based SLO corrections. Datadog also distinguishes correction handling by SLO type in its overview documentation. [Service Level Objectives](https://docs.datadoghq.com/service_level_objectives/)
 
-Ví dụ một đoạn 60 phút có 6 phút không tốt và 54 phút tốt. Giả sử correction bao phủ trọn hai phút trong phần không tốt:
+Example: a 60-minute segment with 6 bad minutes and 54 good minutes. Suppose a correction covers two full minutes within the bad portion:
 
 ```text
-Không áp dụng correction:
+Without correction:
     SLI = 54/60 = 90%
 
-Time Slice sau correction:
-    Thời gian được tính tốt = 54 + 2 = 56 phút
-    Tổng thời gian = 60 phút
-    SLI = 56/60 ≈ 93,33%
+Time Slice after correction:
+    Time counted good = 54 + 2 = 56 minutes
+    Total time = 60 minutes
+    SLI = 56/60 ≈ 93.33%
 ```
 
-Đây khác với giả thuyết loại hai phút khỏi mẫu số:
+This differs from hypothetically removing two minutes from the denominator:
 
 ```text
-54/(60 - 2) ≈ 93,10%
+54/(60 - 2) ≈ 93.10%
 ```
 
-Công thức sau không phải cách tính correction của Time Slice. Khi đối chiếu số liệu hoặc chuyển loại SLO, sự khác nhau về mẫu số có thể làm các tỷ lệ không khớp dù lịch sử sự cố giống nhau.
+The latter formula is not Time Slice's correction calculation. When reconciling numbers or switching SLO types, differing denominators can cause ratios to mismatch despite identical incident history.
 
-Correction thay đổi cách báo cáo khoảng thời gian đã được chỉ định; nó không sửa lỗi hoặc khôi phục trải nghiệm của người dùng. Ghi lý do và phạm vi correction theo chính sách đã thống nhất, đồng thời giữ bằng chứng về sự cố gốc để điều tra. Không suy luận một khoảng được miễn chỉ vì đã tắt thông báo: hãy kiểm tra correction nào thực sự đang áp dụng cho SLO.
+Corrections change how the specified interval is reported; they do not fix bugs or restore user experience. Record the reason and scope of corrections per agreed policy while keeping root-incident evidence for investigation. Do not assume an interval is exempted merely because notifications were muted: check which corrections actually apply to the SLO.
 
-Với cửa sổ có tổng thời gian W và mục tiêu S dưới dạng số từ 0 đến 1:
+For a window with total time W and target S as a number from 0 to 1:
 
 ```text
-Ngân sách downtime cho phép = W × (1 - S)
-Downtime đã tính = W - uptime đã tính
-Ngân sách thời gian còn lại = ngân sách cho phép - downtime đã tính
+Allowed downtime budget = W × (1 - S)
+Counted downtime = W - counted uptime
+Remaining time budget = allowed budget - counted downtime
 ```
 
-Trong một cửa sổ đầy đủ với độ dài cố định, ngân sách tổng có đơn vị thời gian. Các slice cũ ra khỏi cửa sổ và slice mới đi vào làm downtime đã tính thay đổi; không thể chỉ cộng dồn sự cố từ ngày bắt đầu mà bỏ qua ranh giới cửa sổ hiện tại.
+In a full window of fixed length, total budget carries time units. Old slices leaving the window and new slices entering alter counted downtime; you cannot simply accumulate incidents from a start date while ignoring current window boundaries.
 
-Nếu tiếp tục ví dụ 7 ngày, mục tiêu 99,9% có ngân sách 10,08 phút. Khi đã có 10 phút bị tính không tốt, còn 0,08 phút ngân sách theo phép tính. Đó không phải khả năng ghi nhận thêm một sự cố 4,8 giây bằng SLO có slice một phút; độ phân giải của phép đo vẫn là slice đã chọn.
+Continuing the 7-day example, a 99.9% target has a 10.08-minute budget. Once 10 minutes are counted as bad, 0.08 minutes of budget remain by calculation. That does not mean the ability to record another 4.8-second incident using an SLO with one-minute slices; measurement resolution remains the selected slice.
 
-## 10. Cấu hình trong Datadog theo hợp đồng đã viết
+## 10. Configuring in Datadog According to the Written Contract
 
-Trên trang SLOs, chọn **+ New SLO**, rồi **By Time Slices**. Chọn metric query, comparator, threshold và độ dài slice một hoặc năm phút. [Time Slice SLOs](https://docs.datadoghq.com/service_level_objectives/time_slice/)
+On the SLOs page, select **+ New SLO**, then **By Time Slices**. Choose the metric query, comparator, threshold, and one- or five-minute slice length. [Time Slice SLOs](https://docs.datadoghq.com/service_level_objectives/time_slice/)
 
-Thực hiện các quyết định còn lại theo thứ tự sau:
+Make the remaining decisions in this order:
 
-1. **Khoanh phạm vi dữ liệu.** Chọn đúng metric và tag môi trường, dịch vụ hoặc hành trình. Xem dữ liệu thực để chắc rằng tag dùng trong bộ lọc đang tồn tại và bao phủ đúng nguồn.
-2. **Xác định giá trị slice.** Kiểm tra tổng hợp theo thời gian, theo không gian và formula. Đối chiếu một khoảng có giá trị đã biết để nhận ra query đang lấy average, maximum hay percentile nào.
-3. **Kiểm tra chiều tốt và đơn vị.** Tuổi dữ liệu thường nhỏ hơn tốt; chỉ số trạng thái 1/0 lại có quy ước riêng. Đừng chuyển nguyên comparator của một cảnh báo “giá trị xấu” sang điều kiện “giá trị tốt” mà không đảo nghĩa phù hợp.
-4. **Xem nhóm và overall.** Kiểm tra các đường nhóm có đúng tập vùng cần bảo vệ không. Tách rõ production và các hoạt động thử nghiệm.
-5. **Đặt mục tiêu, cửa sổ, tên và mô tả.** Ghi định nghĩa đủ để người khác hiểu vì sao slice được coi là tốt. Thêm tag sở hữu và liên kết đến dashboard điều tra.
-6. **Đọc phần không có dữ liệu và correction.** Xem timeline có phần xám hoặc khoảng điều chỉnh nào có thể làm thay đổi cách đọc tỷ lệ. Lưu cấu hình khi đã hiểu các trường hợp này.
+1. **Narrow data scope.** Pick the right metric and environment, service, or journey tags. Inspect actual data to ensure filter tags exist and cover the right sources.
+2. **Define slice value.** Check time aggregation, space aggregation, and formulas. Cross-check an interval with known values to see whether the query takes average, maximum, or a percentile.
+3. **Check good direction and units.** Data age is usually smaller-is-good; 1/0 status gauges have their own conventions. Do not copy a "bad value" alert comparator directly into a "good value" condition without inverting its meaning properly.
+4. **Inspect groups and overall.** Check that group lines match the regions to protect. Keep production cleanly separated from testing activity.
+5. **Set target, window, name, and description.** Write a clear definition so others know why a slice counts as good. Add ownership tags and links to investigation dashboards.
+6. **Review missing data and corrections.** Inspect the timeline for gray stretches or adjustment windows that alter how the ratio reads. Save once these cases are understood.
 
-Các cửa sổ mục tiêu cuốn 7, 30 hoặc 90 ngày trong cấu hình SLO là khoảng lịch sử dùng để đánh giá mục tiêu. [Service Level Objectives](https://docs.datadoghq.com/service_level_objectives/)
+Rolling target windows of 7, 30, or 90 days in SLO settings are historical periods used to evaluate the objective. [Service Level Objectives](https://docs.datadoghq.com/service_level_objectives/)
 
-Chúng khác với rolling period trong query monitor. Khi import từ monitor, Time Slice không chuyển rolling period của query sang phép đánh giá slice cố định. [Time Slice SLOs](https://docs.datadoghq.com/service_level_objectives/time_slice/)
+They differ from rolling periods in monitor queries. When importing from a monitor, Time Slice does not convert a query's rolling period into fixed-slice evaluation. [Time Slice SLOs](https://docs.datadoghq.com/service_level_objectives/time_slice/)
 
-Ví dụ, một monitor đánh giá giá trị trong “năm phút gần nhất” tại nhiều thời điểm có thể có các cửa sổ chồng lên nhau. SLO dùng các slice năm phút rời nhau lại chia lịch sử thành những khối riêng. Một đỉnh nằm gần ranh giới có thể ảnh hưởng khác nhau tới hai phép đánh giá. Vì vậy, import là bước tạo cấu hình ban đầu; không nên hứa tỷ lệ và timeline sẽ giống hệt monitor cũ nếu chưa đối chiếu phép tổng hợp, ranh giới thời gian và cách xử lý dữ liệu thiếu.
+For instance, a monitor evaluating "the past five minutes" at multiple points can have overlapping windows. An SLO using disjoint five-minute slices divides history into separate blocks. A spike near a boundary can affect the two evaluations differently. Thus, importing is an initial configuration step; do not promise ratios and timelines will match the old monitor before reconciling aggregations, time boundaries, and missing-data handling.
 
-### SLO status và thông báo là các cấu hình khác nhau
+### SLO Status and Notifications Are Separate Configurations
 
-Một slice không tốt đóng góp vào phép tính SLO; nó không có nghĩa mỗi slice tự gửi một thông báo đến người trực. Datadog cung cấp SLO alert theo error budget hoặc burn rate cho Time Slice SLO. Nếu cần cảnh báo vận hành, cấu hình loại alert phù hợp và kiểm tra phạm vi overall hoặc group của nó. [SLO Alerts](https://docs.datadoghq.com/monitors/types/slo/)
+A bad slice contributes to the SLO calculation; it does not mean each slice automatically pages an on-call engineer. Datadog offers SLO alerts by error budget or burn rate for Time Slice SLOs. If operational alerting is needed, configure the appropriate alert type and check its overall or group scope. [SLO Alerts](https://docs.datadoghq.com/monitors/types/slo/)
 
-Dashboard nên giúp người trực đi từ SLO suy giảm đến khoảng thời gian, vùng và metric nguồn. Với pipeline dữ liệu, có thể bổ sung log của job lỗi hoặc trace của truy vấn chậm trong đúng khoảng liên quan. Các tín hiệu đó giải thích nguyên nhân; chúng không tự thay đổi quy tắc phân loại slice.
+Dashboards should guide responders from a degraded SLO to the time range, region, and source metric. For data pipelines, add failed job logs or slow query traces within the relevant interval. Those signals explain root causes; they do not alter slice classification rules.
 
-## 11. Một thiết kế minh họa cho độ mới dữ liệu báo cáo
+## 11. An Illustrative Design for Report Data Freshness
 
-Giả sử người vận hành cần xem số liệu bán hàng gần hiện tại. Một tiến trình kiểm tra tuổi dữ liệu của báo cáo theo từng vùng và phát gauge riêng. Metric này đo thời gian từ mốc dữ liệu nghiệp vụ gần nhất đã xuất hiện đúng ở nơi người dùng đọc được, không chỉ mốc job bắt đầu chạy.
+Suppose operators need near-current sales figures. A process checks report data age per region and emits a dedicated gauge. This metric measures elapsed time since the most recent business data actually appeared where users read it, not merely when the job started running.
 
-Bản đặc tả có thể viết như sau. Đây là tài liệu thiết kế, không phải cú pháp Agent hoặc payload API để gửi trực tiếp:
+The specification can be written as follows. This is a design document, not Agent syntax or an API payload to send directly:
 
 ```yaml
 name: report_freshness_prod
-user_outcome: nguoi_van_hanh_doc_duoc_du_lieu_du_moi
+user_outcome: operators_read_sufficiently_fresh_data
 metric: learning.report.data_age_seconds
 metric_type: gauge
 metric_unit: seconds
 scope:
   env: prod
   report: daily_sales
-source_sampling: khoang_30_giay_mot_lan
-space_aggregation: max_trong_moi_vung
+source_sampling: roughly_every_30_seconds
+space_aggregation: max_within_each_region
 within_slice_aggregation: max
 group_by:
   - region
@@ -389,37 +389,37 @@ slice_seconds: 60
 good_condition: value <= 120
 slo_target_percent: 99.5
 slo_window_days: 30
-owner: nhom_du_lieu_ban_hang
+owner: sales_data_team
 coverage_evidence:
-  - do_tre_telemetry
-  - so_vung_du_kien_dang_bao
-  - so_quan_sat_trong_moi_slice
+  - telemetry_lag
+  - expected_reporting_region_count
+  - observations_per_slice
 ```
 
-Định nghĩa tốt ở đây là “giá trị lớn nhất đo được trong mỗi phút, sau khi tổng hợp đúng phạm vi vùng, không vượt 120 giây”. Nó không đảm bảo đã quan sát mọi thời điểm liên tục. Chất lượng kết luận còn phụ thuộc tần suất lấy mẫu, đồng hồ và độ đầy đủ của nguồn phát metric.
+Good is defined here as "the maximum measured value per minute, after aggregating within region scope, does not exceed 120 seconds." It does not guarantee every single moment was continuously observed. Conclusion quality also depends on sampling frequency, clocks, and emitter completeness.
 
-Khi triển khai trong một môi trường được phép, các tình huống đối chiếu nên thể hiện đúng ý nghĩa của thiết kế:
+When deployed in an authorized environment, verification scenarios should reflect the design's exact intent:
 
-| Tình huống đã biết | Điều cần thấy trong phép đo |
+| Known Scenario | What the Measurement Must Show |
 |---|---|
-| Metric ghi nhận 119 giây trong slice | Giá trị này nằm phía tốt của ngưỡng |
-| Giá trị đại diện đúng 120 giây | Slice vẫn đạt do comparator là `<=` |
-| Có quan sát 180 giây và thiết kế dùng maximum | Giá trị xấu không bị che bởi average |
-| Một vùng vi phạm, vùng còn lại đạt | Overall phản ánh slice có nhóm vi phạm |
-| Bộ phát ngừng gửi | Timeline và bằng chứng bao phủ cho thấy thiếu dữ liệu, không chỉ nhìn tỷ lệ SLO |
-| Hai nguồn có kết quả không nhất quán | Phép tổng hợp theo vùng vẫn đúng với hợp đồng max đã chọn |
+| Metric records 119 seconds in slice | Value lies on the good side of the threshold |
+| Representative value equals 120 seconds | Slice still passes because comparator is `<=` |
+| Observation of 180 seconds with maximum design | Bad value is not hidden by averaging |
+| One region violates, other passes | Overall reflects the slice having a violating group |
+| Emitter stops sending | Timeline and coverage evidence show missing data, not just SLO ratio |
+| Two sources report inconsistent values | Regional aggregation still matches the chosen max contract |
 
-Các tình huống này dùng để đối chiếu cách thu thập và cách tính, không phải lý do thay đổi ngưỡng đến khi tất cả đều tốt. Nếu metric đang đo timestamp của job nhưng người dùng vẫn đọc dữ liệu cũ ở cache, cần sửa vị trí quan sát hoặc đổi mô tả phạm vi; tăng ngưỡng chưa giải quyết được sai lệch giữa kết quả người dùng và chỉ dấu đang đo.
+These scenarios validate collection and calculation, not excuses to shift thresholds until everything turns green. If the metric measures job timestamps while users still read stale cached data, fix the observation point or change the scope description; raising the threshold will not resolve a mismatch between user outcomes and the measured indicator.
 
-Trong tài liệu bàn giao, nên ghi phiên bản định nghĩa. Đổi từ average sang maximum, đổi slice năm phút sang một phút, thêm vùng vào group-by hoặc sửa cách tính tuổi dữ liệu đều có thể làm tỷ lệ thay đổi dù hệ thống chưa đổi hành vi phục vụ. Khi so sánh trước và sau, đặt thay đổi phép đo cạnh lịch sử triển khai và sự cố.
+In handoff documentation, note the definition version. Switching from average to maximum, changing five-minute slices to one-minute slices, adding regions to group-by, or altering how data age is calculated can change ratios even without changing serving behavior. When comparing before and after, place measurement changes alongside deployment and incident history.
 
-Một mô tả ngắn gắn với SLO có thể là:
+A concise description attached to the SLO could read:
 
 ```text
-Đo độ mới dữ liệu báo cáo bán hàng production theo vùng.
-Mỗi slice 1 phút tốt nếu max tuổi dữ liệu đo được không quá 120 giây.
-Overall yêu cầu các nhóm vùng đều tốt trong slice.
-Missing data được tính uptime theo Time Slice; xem thêm dashboard bao phủ.
-Người phụ trách: nhóm dữ liệu bán hàng.
-Nguồn điều tra: metric tuổi dữ liệu, log cập nhật báo cáo và trace truy vấn liên quan.
+Measures production sales report data freshness by region.
+Each 1-minute slice is good if max measured data age does not exceed 120 seconds.
+Overall requires all region groups to be good in the slice.
+Missing data counts as uptime under Time Slice; see also coverage dashboard.
+Owner: sales data team.
+Investigation sources: data-age metric, report update logs, and related query traces.
 ```

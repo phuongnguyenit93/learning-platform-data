@@ -1,95 +1,95 @@
-# Đọc và gửi metrics, logs, events qua API phù hợp
+# Sending and Reading Metrics, Logs, and Events Through the Right API
 
-API giúp ứng dụng gửi số liệu, ghi lại sự kiện vận hành và đọc dữ liệu quan sát để kiểm chứng hệ thống. Để sử dụng đúng, cần chọn tín hiệu theo ý nghĩa, chọn operation theo tác vụ và kiểm tra kết quả sau khi dữ liệu đi qua các bước xử lý.
+APIs allow applications to submit measurements, record operational events, and read observability data to verify systems. To use them properly, choose the signal by meaning, choose the operation by task, and verify results after data passes through processing steps.
 
-Một request được chấp nhận chưa đồng nghĩa dữ liệu đã xuất hiện trong query mong đợi. Một query trả 200 cũng chưa đồng nghĩa nó đã đọc đủ dữ liệu hoặc cùng phạm vi với dashboard.
+An accepted request does not automatically mean data has appeared in the expected query. A query returning 200 also does not mean it read complete data or shares the same scope as a dashboard.
 
-Bài học dùng một tình huống giả định: service `checkout` trong môi trường `learning` gửi độ sâu hàng đợi, một log minh họa và một change event. Sau đó, ta đọc lại từng tín hiệu bằng API tương ứng. Những đoạn mã tạo dữ liệu mới chỉ dùng trong môi trường và công việc đã được phép.
+This lesson uses a hypothetical scenario: the `checkout` service in the `learning` environment sends a queue depth metric, an illustrative log, and a change event. Afterward, we read each signal back through its corresponding API. Snippets that create new data are only for authorized environments and tasks.
 
-## 1. Chọn loại tín hiệu theo câu hỏi
+## 1. Choose the Signal Type by Question
 
-| Loại | Dữ liệu phù hợp | Câu hỏi điển hình |
+| Type | Suitable data | Typical question |
 | --- | --- | --- |
-| Metric | Giá trị số theo thời gian và các chiều được kiểm soát | Hàng đợi lớn đến mức nào? |
-| Log | Bản ghi mô tả chi tiết một hoạt động | Thành phần đã ghi nhận điều gì? |
-| Event | Một thay đổi hoặc tình trạng vận hành có ý nghĩa | Có thay đổi cấu hình nào gần thời điểm bất thường? |
+| Metric | Numeric values over time and controlled dimensions | How large is the queue? |
+| Log | Record describing details of an activity | What did the component record? |
+| Event | A meaningful operational change or condition | Was there a configuration change near the anomaly? |
 
-Trong ví dụ:
+In the example:
 
 ```text
 Metric:
 learning.checkout.queue_depth = 7
-Ý nghĩa: 7 công việc trong hàng đợi tại thời điểm lấy mẫu.
+Meaning: 7 jobs in the queue at sampling time.
 
 Log:
-Một bản ghi học tập mô tả lần lấy mẫu.
-Ý nghĩa: thông tin ngữ cảnh, không thay thế chuỗi số liệu.
+A learning record describing the sampling event.
+Meaning: contextual detail, not a replacement for a numeric series.
 
 Change event:
-Giới hạn hàng đợi mẫu thay đổi từ 10 thành 12.
-Ý nghĩa: mốc thay đổi để đối chiếu.
+Sample queue limit changed from 10 to 12.
+Meaning: change milestone for correlation.
 ```
 
-Ba tín hiệu cùng nhắc đến checkout nhưng không phải ba bản sao của một dữ liệu.
+All three signals mention checkout, yet they are not three copies of the same data.
 
-Không gửi mọi request thành metric có tag request ID. Không dùng một log tự do thay cho metric cần tổng hợp có định nghĩa rõ. Cũng không tạo một event cho mọi dòng debug nếu nhu cầu chỉ là giữ chi tiết xử lý.
+Do not turn every request into a metric tagged with a request ID. Do not use a free-form log in place of a metric that needs well-defined aggregation. Nor should you create an event for every debug line when the need is simply retaining processing detail.
 
-API là phương tiện vận chuyển. Thiết kế tín hiệu vẫn phải phù hợp câu hỏi và cách vận hành.
+The API is the transport vehicle. Signal design still has to fit the question and operations.
 
-## 2. Phân biệt gửi, đọc và quản lý cấu hình
+## 2. Distinguish Sending, Reading, and Configuration Management
 
-Trong cùng một nhóm API có thể có nhiều loại operation:
+Within the same API group, there can be multiple operation types:
 
-| Loại tác vụ | Ví dụ | Tác động |
+| Task type | Examples | Effect |
 | --- | --- | --- |
-| Gửi dữ liệu | Submit metrics, Send logs, Post an event | Tạo dữ liệu quan sát |
-| Đọc dữ liệu | Timeseries query, logs search, events search | Truy xuất kết quả theo phạm vi |
-| Quản lý cấu hình | Sửa metadata, tag configuration, pipelines | Thay đổi cách hệ thống được cấu hình |
+| Send data | Submit metrics, Send logs, Post an event | Creates observability data |
+| Read data | Timeseries query, logs search, events search | Retrieves results by scope |
+| Manage config | Edit metadata, tag configuration, pipelines | Changes how the system is configured |
 
-Đọc metadata của metric không phải đọc các điểm dữ liệu của metric. Tạo một cấu hình tag cũng không phải gửi một mẫu mới.
+Reading a metric's metadata is not reading the metric's data points. Creating a tag configuration is also not submitting a new sample.
 
-Tài liệu Metrics API phân biệt gửi dữ liệu, truy vấn và quản lý tags/metadata. [Metrics API](https://docs.datadoghq.com/api/latest/metrics/).
+The Metrics API documentation distinguishes submitting data, querying, and managing tags/metadata. [Metrics API](https://docs.datadoghq.com/api/latest/metrics/).
 
-Vì vậy, câu “gọi API metrics” chưa đủ để người review biết automation đang làm gì. Ghi tên operation, method, host, path và tác động mong đợi.
+Therefore, saying "call the metrics API" is not enough for reviewers to know what automation does. Record the operation name, method, host, path, and expected effect.
 
-Một POST cũng có thể là thao tác đọc: các API tìm kiếm dùng JSON body cho điều kiện phức tạp. Không suy ra mọi POST đều tạo tài nguyên hay mọi GET đều là phép kiểm tra không có dữ liệu nhạy cảm.
+A POST can also be a read operation: search APIs use a JSON body for complex conditions. Do not assume every POST creates resources or every GET is a check free of sensitive data.
 
-## 3. Ghép đúng host với operation
+## 3. Pair the Right Host with Each Operation
 
-Ví dụ dưới đây chọn EU1 cho organization học tập. Nếu organization nằm ở site khác, dùng endpoint được tài liệu operation liệt kê cho site đó.
+The examples below select EU1 for the learning organization. If the organization is on another site, use the endpoint listed in the operation documentation for that site.
 
-| Tín hiệu | Gửi | Đọc trong bài |
+| Signal | Send | Read in this lesson |
 | --- | --- | --- |
 | Metrics | `POST https://api.datadoghq.eu/api/v2/series` | `POST https://api.datadoghq.eu/api/v2/query/timeseries` |
 | Logs | `POST https://http-intake.logs.datadoghq.eu/api/v2/logs` | `POST https://api.datadoghq.eu/api/v2/logs/events/search` |
 | Events | `POST https://event-management-intake.datadoghq.eu/api/v2/events` | `POST https://api.datadoghq.eu/api/v2/events/search` |
 
-Nguồn: [Submit Metrics](https://docs.datadoghq.com/api/latest/metrics/submit-metrics/), [Timeseries Query](https://docs.datadoghq.com/api/latest/metrics/query-timeseries-data-across-multiple-products/), [Logs API](https://docs.datadoghq.com/api/latest/logs/) và [Events API](https://docs.datadoghq.com/api/latest/events/).
+Sources: [Submit Metrics](https://docs.datadoghq.com/api/latest/metrics/submit-metrics/), [Timeseries Query](https://docs.datadoghq.com/api/latest/metrics/query-timeseries-data-across-multiple-products/), [Logs API](https://docs.datadoghq.com/api/latest/logs/), and [Events API](https://docs.datadoghq.com/api/latest/events/).
 
-Điểm dễ nhầm là **host gửi và host đọc không luôn giống nhau**. Không dùng host search để gửi logs hoặc tự nối events intake vào API base chung.
+A common pitfall is that **the send host and read host are not always the same**. Do not use the search host to send logs, or concatenate events intake onto the general API base.
 
-Tài liệu Post an event v2 hiện chỉ rõ host `event-management-intake`; các client cũ có thể gửi tới endpoint đã deprecated trên host `api`. Khi dùng SDK, kiểm tra phiên bản hỗ trợ endpoint hiện hành. [Post an Event](https://docs.datadoghq.com/api/latest/events/post-an-event/).
+Current Post an event v2 docs explicitly specify the `event-management-intake` host; older clients may send to a deprecated endpoint on the `api` host. When using an SDK, check which version supports the current endpoint. [Post an Event](https://docs.datadoghq.com/api/latest/events/post-an-event/).
 
-Chọn đúng site còn phải đi cùng đúng organization và credentials. Không đổi site chỉ để tìm một host chấp nhận key.
+Selecting the right site must also go with the right organization and credentials. Never change sites just to find a host that accepts a key.
 
-## 4. Chuẩn bị ngữ cảnh trước khi chạy ví dụ
+## 4. Prepare Context Before Running Examples
 
-Cần có:
+You need:
 
-- Organization và site đích đã xác định.
-- Một môi trường học tập hoặc phạm vi được phép ghi dữ liệu.
-- Phương thức xác thực được operation và công cụ hỗ trợ.
-- Quyền đọc các tín hiệu sẽ kiểm chứng.
-- Quy ước tên và tags không lẫn với dữ liệu sản xuất.
-- Nơi ghi kết quả kiểm tra không chứa secret hoặc raw payload nhạy cảm.
+- Target organization and site identified.
+- A learning environment or scope authorized to write data.
+- Authentication method supported by the operation and tool.
+- Permissions to read the signals that will be verified.
+- Naming and tag conventions that do not collide with production data.
+- A place to record verification results without secrets or sensitive raw payloads.
 
-Các đoạn PowerShell dưới đây minh họa phương thức cặp key. `DD_API_KEY` và `DD_APP_KEY` phải được cung cấp qua cơ chế secret của phiên làm việc; không chép giá trị thật vào tài liệu.
+The PowerShell snippets below illustrate the key-pair method. `DD_API_KEY` and `DD_APP_KEY` must be supplied through the session's secret mechanism; do not copy real values into documentation.
 
-Datadog hiện khuyến nghị Personal Access Token hoặc Service Access Token cho tích hợp mới thay cho application key; chọn phương thức phù hợp operation và công cụ. Những ví dụ key-based không có nghĩa mọi tích hợp mới phải tạo cặp key. [API and Application Keys](https://docs.datadoghq.com/account_management/api-app-keys/#application-keys).
+Datadog currently recommends a Personal Access Token or Service Access Token for new integrations instead of an application key; pick the method fitting the operation and tool. Key-based examples do not mean every new integration must create a key pair. [API and Application Keys](https://docs.datadoghq.com/account_management/api-app-keys/#application-keys).
 
-Đối với một phương thức khác, thay phần xác thực theo tài liệu; giữ đúng nội dung operation, site và schema. Không gửi token vào header API key để thử.
+For a different method, swap the authentication section per docs; keep the operation content, site, and schema intact. Do not pass a token into the API key header to test.
 
-Phần chuẩn bị dùng chung:
+Shared preparation:
 
 ```powershell
 $ddApiBase = 'https://api.datadoghq.eu'
@@ -119,13 +119,13 @@ $ddTags = @(
 )
 ```
 
-Không in các hashtable headers ra console.
+Do not print the header hashtables to the console.
 
-Ví dụ yêu cầu cả hai key vì gồm nhiều operation gửi và đọc. Điều đó không có nghĩa mọi request gửi telemetry đều cần application key.
+The exercise requires both keys because it includes multiple send and read operations. That does not mean every telemetry submission request needs an application key.
 
-## 5. Dùng một hàm gửi JSON nhỏ, không trộn schema
+## 5. Use a Small JSON Sender Function Without Mixing Schemas
 
-Hàm sau chỉ chuẩn bị HTTP POST với JSON. Payload vẫn do từng operation quyết định:
+The following helper only prepares an HTTP POST with JSON. The payload is still determined by each operation:
 
 ```powershell
 function Invoke-DatadogJson {
@@ -155,19 +155,19 @@ function Invoke-DatadogJson {
 }
 ```
 
-`-InputObject` giúp biểu diễn trực tiếp object/array được truyền vào. Dùng đủ JSON depth để các object lồng nhau không bị biến thành chuỗi biểu diễn của PowerShell.
+`-InputObject` serializes the passed object/array directly. Use sufficient JSON depth so nested objects do not turn into PowerShell string representations.
 
-Hàm này chưa triển khai retry, batching, persistence hoặc cơ chế vận hành hoàn chỉnh. Nó giữ ví dụ tập trung vào sự khác biệt giữa payload và endpoint.
+This function does not yet implement retries, batching, persistence, or full operational handling. It keeps the example focused on differences between payloads and endpoints.
 
-Chỉ truyền các URL đích đã xác định. Không để một đầu vào tùy ý chọn host nhận headers có secret.
+Pass only identified target URLs. Do not let arbitrary input pick the host receiving headers that carry secrets.
 
-Các lời gọi dưới đây gán response vào biến. Không thêm lệnh in toàn bộ response như một bước mặc định trong CI.
+The calls below assign responses to variables. Do not add commands printing entire responses as a default CI step.
 
-## 6. Gửi metric: giữ đúng kiểu và ý nghĩa
+## 6. Sending a Metric: Preserve Type and Meaning
 
-Submit metrics v2 nhận danh sách `series`; mỗi series có tên, type và các point có timestamp/value. Timestamp gửi metric dùng Unix epoch **seconds**; type `3` là gauge. Nếu dùng count/rate, cần xác định interval theo schema. [Submit Metrics](https://docs.datadoghq.com/api/latest/metrics/submit-metrics/).
+Submit metrics v2 accepts a `series` list; each series has a name, type, and points with timestamp/value. Metric submission timestamps use Unix epoch **seconds**; type `3` is gauge. If using count/rate, define interval per schema. [Submit Metrics](https://docs.datadoghq.com/api/latest/metrics/submit-metrics/).
 
-Trong bài, độ sâu hàng đợi là trạng thái tại thời điểm lấy mẫu, nên dùng gauge:
+In this lesson, queue depth is an instantaneous state at sampling time, so use gauge:
 
 ```powershell
 $ddMetricAt = [DateTimeOffset]::UtcNow
@@ -191,28 +191,28 @@ $ddMetricPayload = @{
 $ddMetricAccepted = Invoke-DatadogJson -Uri "$ddApiBase/api/v2/series" -Headers $ddApiKeyHeaders -Payload $ddMetricPayload
 ```
 
-Một số lựa chọn cần được quyết định trước khi nhân rộng:
+Several choices must be settled before scaling up:
 
-| Thành phần | Quyết định trong ví dụ |
+| Component | Decision in example |
 | --- | --- |
-| Tên | Namespace `learning`, không ghi đè nghĩa metric có sẵn |
-| Type | Gauge vì đo trạng thái tức thời |
-| Value | Số, không phải chuỗi `"7 jobs"` |
-| Timestamp | Thời điểm lấy mẫu, dùng đơn vị endpoint yêu cầu |
-| Tags | Môi trường/service/phiên bản ổn định |
-| Resources | Chỉ thêm khi có quan hệ tài nguyên phù hợp |
+| Name | `learning` namespace, not overwriting built-in metric meanings |
+| Type | Gauge because it measures instantaneous state |
+| Value | Numeric, not a string like `"7 jobs"` |
+| Timestamp | Sampling time, in the unit required by the endpoint |
+| Tags | Stable environment/service/version |
+| Resources | Add only when there is a matching resource relationship |
 
-Không đổi metric type chỉ để làm request hết lỗi. Gauge, count và rate có ý nghĩa khác nhau khi tổng hợp.
+Do not change a metric type just to stop a request from failing. Gauge, count, and rate mean different things when aggregated.
 
-Nếu một batch job đếm 120 tác vụ trong một cửa sổ, cần thiết kế loại metric và interval phù hợp; không tự coi 120 là “120 tác vụ mỗi giây”.
+If a batch job counts 120 tasks in a window, design the proper metric type and interval; do not treat 120 as "120 tasks per second".
 
-Đừng thêm customer ID, request ID hoặc UUID của từng lần chạy vào tags metric chỉ để tìm lại mẫu. Điều đó có thể tạo nhiều tổ hợp series mà không giúp câu hỏi vận hành.
+Never add customer ID, request ID, or per-run UUID into metric tags just to find a sample again. That can create many series combinations without helping operational questions.
 
-## 7. Đọc metric bằng timeseries query
+## 7. Reading Metrics with Timeseries Query
 
-Timeseries query v2 dùng cấu trúc `data.attributes`, các named queries và formulas. Khoảng `from`/`to` của operation này dùng Unix epoch **milliseconds**, khác đơn vị timestamp gửi metric ở ví dụ trước. Operation yêu cầu quyền `timeseries_query`. [Query Timeseries Data](https://docs.datadoghq.com/api/latest/metrics/query-timeseries-data-across-multiple-products/).
+Timeseries query v2 uses a `data.attributes` structure, named queries, and formulas. The `from`/`to` range of this operation uses Unix epoch **milliseconds**, different from the metric submission timestamp unit in the previous example. The operation requires `timeseries_query` permission. [Query Timeseries Data](https://docs.datadoghq.com/api/latest/metrics/query-timeseries-data-across-multiple-products/).
 
-Tạo query đọc metric học tập:
+Build the query to read the learning metric:
 
 ```powershell
 $ddMetricReadAt = [DateTimeOffset]::UtcNow
@@ -247,28 +247,28 @@ $ddMetricRead = Invoke-DatadogJson -Uri "$ddApiBase/api/v2/query/timeseries" -He
 }
 ```
 
-Query `avg:` ở đây là lựa chọn minh họa. Khi có nhiều series, aggregation phải phù hợp câu hỏi: lấy trung bình độ sâu của các hàng đợi không có cùng ý nghĩa với cộng tổng độ sâu của chúng.
+The `avg:` query here is an illustrative choice. When multiple series exist, aggregation must fit the question: averaging queue depths across queues does not mean the same thing as summing their depths.
 
-Đọc response theo schema, gồm series, timestamps và values tương ứng; không chỉ đếm response series rồi khẳng định đã nhận đúng giá trị.
+Read the response per schema, including series, timestamps, and corresponding values; do not just count response series and claim the expected value was received.
 
-Nếu ngay sau khi gửi chưa thấy dữ liệu, ghi lại thời điểm gửi, chờ trong phạm vi kiểm chứng đã chọn và thử lại có giới hạn. Mỗi lần đọc lại cần cập nhật `to` để cửa sổ phản ánh thời điểm thực tế.
+If data is not visible immediately after sending, record the send time, wait within the chosen verification window, and retry with bounds. Each re-read must update `to` so the window reflects current time.
 
-Không lặp gửi metric liên tục chỉ để chờ graph xuất hiện. Điều đó trộn việc chẩn đoán đọc với việc tạo thêm dữ liệu.
+Do not repeatedly re-send the metric in a loop just while waiting for the graph to appear. That mixes read diagnostics with generating extra data.
 
-## 8. Không trộn đơn vị thời gian giữa các operation
+## 8. Do Not Mix Time Units Across Operations
 
-Trong cùng một bài đã có:
+Within this single lesson we already have:
 
-| Vị trí | Biểu diễn |
+| Location | Representation |
 | --- | --- |
-| Metric point gửi v2 | Epoch seconds |
-| Cửa sổ timeseries query v2 | Epoch milliseconds |
-| Cửa sổ logs/events search trong bài | Date math như `now-15m`, `now` |
-| Timestamp change event trong bài | ISO 8601 có timezone |
+| Metric point submission v2 | Epoch seconds |
+| Timeseries query v2 window | Epoch milliseconds |
+| Logs/events search window in lesson | Date math such as `now-15m`, `now` |
+| Change event timestamp in lesson | ISO 8601 with timezone |
 
-Đơn vị do field và operation quyết định, không chỉ do số version.
+Units are determined by the field and operation, not just the version number.
 
-Một quy ước tên biến có ích:
+A helpful variable naming convention:
 
 ```text
 sample_epoch_seconds
@@ -277,23 +277,23 @@ query_to_epoch_milliseconds
 event_timestamp_iso8601
 ```
 
-Khi dữ liệu không xuất hiện, kiểm tra thời gian trước khi mở rộng query hoặc quyền:
+When data does not appear, check time before widening queries or permissions:
 
-1. Đồng hồ nguồn có hợp lý không?
-2. Thời điểm ghi nhận có nằm trong giới hạn nhận dữ liệu của API không?
-3. Cửa sổ đọc có bao gồm thời điểm đó không?
-4. Timezone có rõ không?
-5. Có dùng nhầm seconds và milliseconds không?
+1. Is the source clock reasonable?
+2. Is the recorded time within the API's ingestion acceptance window?
+3. Does the read window cover that timestamp?
+4. Is the timezone explicit?
+5. Were seconds and milliseconds accidentally swapped?
 
-API gửi dữ liệu không nên được mặc định là công cụ backfill tùy ý. Mỗi intake có giới hạn thời gian riêng; đọc tài liệu trước khi gửi dữ liệu cũ.
+Ingestion APIs should not be assumed to be arbitrary backfill tools. Each intake has its own time limits; read the documentation before sending historical data.
 
-Một response accepted không phải bằng chứng rằng query đang nhìn đúng thời gian.
+An accepted response is not proof that the query is looking at the right time range.
 
-## 9. Gửi logs: dữ liệu có cấu trúc và host intake
+## 9. Sending Logs: Structured Data and Intake Host
 
-Send logs v2 nhận logs qua host HTTP intake. Các trường reserved như `message`, `service`, `ddsource` và `ddtags` có vai trò riêng; `ddtags` trong payload là chuỗi tags. [Send Logs](https://docs.datadoghq.com/api/latest/logs/send-logs/).
+Send logs v2 accepts logs through the HTTP intake host. Reserved fields such as `message`, `service`, `ddsource`, and `ddtags` have specific roles; `ddtags` in the payload is a tag string. [Send Logs](https://docs.datadoghq.com/api/latest/logs/send-logs/).
 
-Ví dụ gửi một log giả:
+Example sending a mock log:
 
 ```powershell
 $ddLogPayload = @(
@@ -308,19 +308,19 @@ $ddLogPayload = @(
 $ddLogAccepted = Invoke-DatadogJson -Uri "$ddLogsIntakeBase/api/v2/logs" -Headers $ddApiKeyHeaders -Payload $ddLogPayload
 ```
 
-`ddsource` nên mô tả nguồn thực tế. Không đặt thành một integration quen thuộc chỉ để làm giao diện đẹp hơn nếu log không thuộc định dạng đó.
+`ddsource` should describe the actual source. Do not set it to a familiar integration name just to make the UI look nicer if the log is not in that format.
 
-Trước khi gửi log thật, xác định nội dung được phép thu thập. Không dùng API như đường đi tắt để gửi raw request body, authorization headers hoặc dữ liệu khách hàng chưa được chuẩn bị.
+Before sending real logs, verify what content is permitted for collection. Do not use the API as a shortcut to send raw request bodies, authorization headers, or unprepared customer data.
 
-Nếu log có cấu trúc, giữ tên trường nhất quán với quy ước của tổ chức. Nhiều cách đặt tên cho cùng ý nghĩa làm query và liên kết khó duy trì. [Attributes and Aliasing](https://docs.datadoghq.com/logs/log_configuration/attributes_naming_convention/).
+If logs are structured, keep field names consistent with organizational conventions. Multiple names for the same concept make queries and correlation hard to maintain. [Attributes and Aliasing](https://docs.datadoghq.com/logs/log_configuration/attributes_naming_convention/).
 
-Ví dụ không chứa timestamp trong message để tránh người đọc nhầm text thời gian với field timestamp đã được cấu hình xử lý. Với hệ thống thật, chọn cách nhận diện thời gian và parser phù hợp nguồn log.
+The example omits a timestamp in `message` so readers do not confuse text time with the configured timestamp field. In real systems, choose timestamp detection and parsers matching the log source.
 
-## 10. Tìm logs bằng API search
+## 10. Searching Logs with the Search API
 
-Logs search dùng API host, không dùng logs intake. Operation trả kết quả có phân trang và yêu cầu quyền `logs_read_data`. [Search Logs (POST)](https://docs.datadoghq.com/api/latest/logs/search-logs-post/).
+Logs search uses the API host, not logs intake. The operation returns paginated results and requires `logs_read_data` permission. [Search Logs (POST)](https://docs.datadoghq.com/api/latest/logs/search-logs-post/).
 
-Ví dụ đọc một trang nhỏ:
+Example reading a small page:
 
 ```powershell
 $ddLogReadPayload = @{
@@ -343,25 +343,25 @@ $ddLogRead = Invoke-DatadogJson -Uri "$ddApiBase/api/v2/logs/events/search" -Hea
 }
 ```
 
-Đây là phép đọc có giới hạn, không phải công cụ đếm toàn bộ logs phù hợp hoặc xuất cả organization.
+This is a bounded read, not a tool to count all matching logs or export an entire organization.
 
-Khi kiểm chứng, đọc các trường cần thiết trong môi trường phù hợp để xác nhận service, tags và message đã được xử lý đúng. Không chỉ thấy một log bất kỳ của checkout rồi kết luận bản gửi mẫu đã thành công.
+When verifying, inspect the necessary fields in an appropriate environment to confirm service, tags, and message were processed properly. Do not see any random checkout log and conclude the sample submission succeeded.
 
-Nếu response rỗng, lần lượt kiểm tra:
+If the response is empty, check in turn:
 
-- Đúng site và organization chưa?
-- Query có dùng đúng service/env đã gửi không?
-- Cửa sổ có bao gồm thời điểm nhận/xử lý log không?
-- Log đã đi qua pipeline nào?
-- Index/storage và quyền đọc có phù hợp không?
-- Có cơ chế loại bỏ hoặc thay đổi nội dung liên quan không?
+- Right site and organization?
+- Does the query use the exact service/env sent?
+- Does the window cover log arrival/processing time?
+- Which pipelines did the log pass through?
+- Are index/storage and read permissions right?
+- Was there any dropping or content-modifying rule?
 
-Không mở query thành `*` trên mọi dữ liệu chỉ để chứng minh kết nối. Một marker giả và phạm vi nhỏ giúp kiểm chứng rõ hơn.
+Do not open the query to `*` across all data just to prove connectivity. A mock marker and a narrow scope verify more clearly.
 
 
-## 11. Gửi một change event có nội dung đủ để đối chiếu
+## 11. Sending a Change Event with Enough Content to Correlate
 
-Post an event v2 có các category `change` và `alert`, với attributes theo category. Ví dụ change dưới đây mô tả một thay đổi cấu hình; không dùng payload event v1 để gửi nguyên xi vào endpoint v2. [Post an Event v2](https://docs.datadoghq.com/api/latest/events/post-an-event/).
+Post an event v2 has `change` and `alert` categories, with category-specific attributes. The change example below describes a configuration change; do not send a v1 event payload verbatim to the v2 endpoint. [Post an Event v2](https://docs.datadoghq.com/api/latest/events/post-an-event/).
 
 ```powershell
 $ddEventAt = [DateTimeOffset]::UtcNow
@@ -406,28 +406,28 @@ $ddEventAccepted = Invoke-DatadogJson -Uri "$ddEventsIntakeBase/api/v2/events" -
 }
 ```
 
-Ví dụ dùng API key cùng application key theo phương thức cặp key được tài liệu operation minh họa. Không suy từ việc đây là intake rằng nó có cùng yêu cầu với metrics hoặc logs intake.
+The example uses an API key and application key following the key-pair method illustrated in the operation docs. Do not infer from this being an intake that it has the exact same requirements as metrics or logs intake.
 
-Giữ nội dung event theo đúng điều đã xảy ra:
+Keep event content faithful to what actually happened:
 
-| Thành phần | Ý nghĩa trong ví dụ |
+| Component | Meaning in example |
 | --- | --- |
-| Title | Mô tả ngắn thay đổi mẫu |
-| Timestamp | Thời điểm thay đổi, có timezone |
-| Changed resource | Cấu hình đã thay đổi |
-| Previous/new value | Hai trạng thái liên quan |
-| Impacted service | Service liên quan trong tình huống |
-| Tags | Phạm vi môi trường và bài thực hành |
+| Title | Short description of sample change |
+| Timestamp | Time of change, with timezone |
+| Changed resource | Configuration that changed |
+| Previous/new value | The two relevant states |
+| Impacted service | Service involved in scenario |
+| Tags | Environment and exercise scope |
 
-Không biến message thành kết luận “thay đổi này đã gây lỗi” nếu mới chỉ biết hai việc xảy ra gần nhau.
+Do not turn the message into a conclusion that "this change caused the outage" when you only know two things happened close together.
 
-Change Tracking dùng các mốc thay đổi để hỗ trợ đối chiếu với hoạt động của service. Sự xuất hiện trên timeline là bằng chứng về thay đổi được ghi nhận, còn quan hệ nguyên nhân cần điều tra tiếp. [Change Tracking](https://docs.datadoghq.com/change_tracking/).
+Change Tracking uses change milestones to help correlate with service activity. Appearing on a timeline is evidence a change was recorded, whereas causality requires further investigation. [Change Tracking](https://docs.datadoghq.com/change_tracking/).
 
-Nếu response cung cấp UID, giữ định danh cần thiết theo schema để đối chiếu. Không mặc định mọi API tạo dữ liệu trả cùng field `id` ở cấp cao nhất.
+If the response provides a UID, retain the identifier per schema for correlation. Do not assume every data-creation API returns the same top-level `id` field.
 
-## 12. Đọc events bằng search API
+## 12. Reading Events with the Search API
 
-Events search v2 dùng API host và yêu cầu quyền `events_read`; kết quả có phân trang. [Search Events](https://docs.datadoghq.com/api/latest/events/search-events/).
+Events search v2 uses the API host and requires `events_read` permission; results are paginated. [Search Events](https://docs.datadoghq.com/api/latest/events/search-events/).
 
 ```powershell
 $ddEventReadPayload = @{
@@ -450,88 +450,88 @@ $ddEventRead = Invoke-DatadogJson -Uri "$ddApiBase/api/v2/events/search" -Header
 }
 ```
 
-Events search dùng cú pháp tìm kiếm cho tags/facets theo `key:value` và attributes theo tiền tố `@`. [Events Search Syntax](https://docs.datadoghq.com/service_management/events/explorer/searching/).
+Events search uses search syntax with `key:value` for tags/facets and the `@` prefix for attributes. [Events Search Syntax](https://docs.datadoghq.com/service_management/events/explorer/searching/).
 
-Kiểm chứng event bằng nội dung phù hợp: category, tiêu đề, resource thay đổi, service, thời điểm và định danh nếu có. Một event khác cùng tag không chứng minh event mẫu đã tới.
+Verify the event by matching content: category, title, changed resource, service, timestamp, and identifier if present. Another event with the same tag does not prove the sample event arrived.
 
-Mẫu query dùng tags ổn định để tìm phạm vi nhỏ. Khi một bài thực hành đã chạy nhiều lần, đối chiếu thêm timestamp hoặc UID và nội dung để phân biệt các lần gửi.
+The sample query uses stable tags to narrow the scope. When an exercise has been run multiple times, also check timestamp or UID and content to tell submissions apart.
 
-Không dùng số lượng một trang event để tính tỷ lệ lỗi của hệ thống. Event thay đổi cấu hình không phải mẫu số request và không có cùng ý nghĩa với metric error count.
+Do not use the count of one page of events to compute system error rates. Configuration change events are not a request denominator and do not mean the same thing as a metric error count.
 
-## 13. Accepted, được xử lý và tìm thấy là ba mốc khác nhau
+## 13. Accepted, Processed, and Found Are Three Different Milestones
 
-Các operation gửi metrics, logs và event v2 trong ví dụ có response 202 theo tài liệu tương ứng. Đây là phản hồi tiếp nhận, không phải kết quả của query đọc lại. [Metrics Intake](https://docs.datadoghq.com/api/latest/metrics/submit-metrics/), [Logs Intake](https://docs.datadoghq.com/api/latest/logs/send-logs/), [Event Intake](https://docs.datadoghq.com/api/latest/events/post-an-event/).
+The v2 metric, log, and event send operations in the examples return 202 per their documentation. That is an intake acceptance response, not the result of a read-back query. [Metrics Intake](https://docs.datadoghq.com/api/latest/metrics/submit-metrics/), [Logs Intake](https://docs.datadoghq.com/api/latest/logs/send-logs/), [Event Intake](https://docs.datadoghq.com/api/latest/events/post-an-event/).
 
-Một mô hình kiểm chứng:
+A verification model:
 
 ```text
-Producer chuẩn bị payload
-→ HTTP request tới đúng intake
-→ request được tiếp nhận
-→ các bước xử lý liên quan
-→ dữ liệu khả dụng cho đường query phù hợp
-→ query đúng phạm vi
-→ người kiểm chứng diễn giải kết quả
+Producer prepares payload
+→ HTTP request to the right intake
+→ request is accepted
+→ relevant processing steps
+→ data becomes available to the appropriate query path
+→ query with the right scope
+→ verifier interprets results
 ```
 
-Bài học không giả định ba loại tín hiệu có cùng pipeline hoặc cùng độ trễ xử lý.
+This lesson does not assume all three signal types share the same pipeline or processing latency.
 
-Tách kết quả ghi nhận:
+Separate recorded results:
 
-| Mốc | Bằng chứng |
+| Milestone | Evidence |
 | --- | --- |
-| Đã gửi request | Client có thời điểm, đích và kết quả HTTP |
-| Được tiếp nhận | Status/body phù hợp hợp đồng intake |
-| Đã tìm thấy | API đọc trả dữ liệu mẫu phù hợp |
-| Đúng ngữ nghĩa | Tags, thời gian, giá trị và nội dung khớp thiết kế |
-| Đủ dữ liệu cho nhiệm vụ | Phân trang/cửa sổ/phạm vi đã đáp ứng nhu cầu |
+| Request sent | Client has timestamp, target, and HTTP outcome |
+| Accepted | Status/body matches intake contract |
+| Found | Read API returns matching sample data |
+| Semantically right | Tags, time, values, and content match design |
+| Sufficient data for task | Pagination/window/scope meets the need |
 
-Nếu chỉ có 202, ghi “đã được intake tiếp nhận” thay vì “dữ liệu đã hiển thị đúng trên dashboard”.
+If you only have 202, record "accepted by intake" rather than "data appeared accurately on the dashboard".
 
-Nếu tìm thấy dữ liệu nhưng sai tags, việc vận chuyển có thể đã hoạt động trong khi thiết kế hoặc xử lý nội dung vẫn cần sửa.
+If data is found but tags are wrong, transport may be working while content design or processing still needs fixing.
 
-Đối với logs, tài liệu mô tả trường hợp log quá lớn có thể bị cắt dù được chấp nhận. Vì vậy, status thành công không tự chứng minh toàn bộ nội dung dài đã được giữ nguyên. [Log Size and Truncation](https://docs.datadoghq.com/api/latest/logs/send-logs/).
+For logs, the documentation notes that oversized logs may be truncated even when accepted. Thus, a success status does not by itself prove long content was preserved intact. [Log Size and Truncation](https://docs.datadoghq.com/api/latest/logs/send-logs/).
 
-## 14. Thiết kế một vòng gửi–đọc có giới hạn
+## 14. Designing a Bounded Send–Read Loop
 
-Một lần kiểm chứng không nên biến thành vòng lặp tạo telemetry không dừng.
+A verification run should not turn into an unbounded telemetry-generating loop.
 
-Cách tổ chức:
+How to structure it:
 
-1. Ghi thời điểm bắt đầu và phạm vi bài thực hành.
-2. Chuẩn bị payload nhỏ, giả lập và có tên/tags rõ.
-3. Gửi số lượng đã xác định.
-4. Lưu status cùng metadata cần thiết.
-5. Đọc lại bằng query nhỏ theo thời gian và scope.
-6. Nếu chưa thấy, chẩn đoán rồi thử đọc lại có giới hạn.
-7. Ghi kết quả và dừng producer tạm thời nếu có.
+1. Record the start time and exercise scope.
+2. Prepare small, mock payloads with clear names/tags.
+3. Send a defined quantity.
+4. Save status and essential metadata.
+5. Read back with a small query by time and scope.
+6. If not yet visible, diagnose and retry reading within bounds.
+7. Record results and stop the temporary producer if any.
 
-Một phiếu kết quả:
+A result sheet:
 
 ```text
 Signal:
 Target site/organization:
-Operation gửi:
-Thời điểm và số mẫu gửi:
-Kết quả tiếp nhận:
-Operation đọc:
-Cửa sổ/query:
-Kết quả tìm thấy:
-Trường đã đối chiếu:
-Giới hạn/chưa kiểm chứng:
+Send operation:
+Timestamp and sample count sent:
+Intake acceptance result:
+Read operation:
+Window/query:
+Search result:
+Fields cross-checked:
+Limits/unverified items:
 ```
 
-Không đặt một UUID mới vào tên metric cho mỗi lần thử. Với metrics, giữ namespace và tập tags được kiểm soát. Với logs/events, có thể sử dụng định danh thử nghiệm phù hợp nếu thật sự cần đối chiếu, trong khi vẫn quản lý dữ liệu đó theo chính sách.
+Do not put a new UUID into the metric name for every trial. For metrics, keep a controlled namespace and tag set. For logs/events, a test identifier can be used if genuinely needed for correlation while still managing that data under policy.
 
-Khi truy vấn lại, giữ phép kiểm tra có thể giải thích. Ví dụ chỉ đổi cửa sổ thời gian sau khi xác định thời điểm gửi, không đồng thời thay host, credentials, service và query.
+When re-querying, keep checks explainable. For instance, adjust only the time window after confirming send time, instead of changing host, credentials, service, and query all at once.
 
-Một vòng kiểm chứng đạt yêu cầu cần tìm được dữ liệu đúng, không chỉ tạo đủ request.
+A satisfactory verification loop finds the right data, not just enough API requests.
 
-## 15. Giữ tags nhất quán nhưng không giả định tự liên kết mọi thứ
+## 15. Keep Tags Consistent Without Assuming Everything Auto-Correlates
 
-Unified Service Tagging dùng `env`, `service` và `version` để kết nối telemetry như metrics, logs và traces. [Unified Service Tagging](https://docs.datadoghq.com/getting_started/tagging/unified_service_tagging/).
+Unified Service Tagging uses `env`, `service`, and `version` to connect telemetry such as metrics, logs, and traces. [Unified Service Tagging](https://docs.datadoghq.com/getting_started/tagging/unified_service_tagging/).
 
-Trong bài:
+In this lesson:
 
 ```text
 env:learning
@@ -539,32 +539,32 @@ service:checkout
 version:lab-1
 ```
 
-là ngữ cảnh được chọn nhất quán. Event còn có thông tin impacted service theo schema của nó.
+is the consistently chosen context. The event also includes impacted service info per its schema.
 
-Điều này giúp đặt các tín hiệu cạnh nhau để điều tra, nhưng không tự tạo trace hoặc span. Một log có tag service cũng không tự trở thành một APM trace.
+This helps place signals side by side during investigation, but it does not automatically create traces or spans. A log with a `service` tag does not turn into an APM trace on its own.
 
-Khi hệ thống có tracing, cần cơ chế truyền và ghi nhận trace context phù hợp nếu muốn liên kết tới một request cụ thể. Đừng bịa một trace ID để tạo cảm giác các tín hiệu đã liên thông.
+When a system uses tracing, appropriate trace context propagation and recording are needed to link to a specific request. Never fabricate a trace ID to create the illusion that signals are linked.
 
-Cần kiểm tra sau xử lý:
+Post-processing checks:
 
-| Câu hỏi | Lý do |
+| Question | Reason |
 | --- | --- |
-| Service có cùng tên không? | Tránh tách một service thành nhiều cách viết |
-| Environment có thống nhất không? | Tránh trộn learning với production |
-| Version phản ánh điều gì? | Tránh dùng một nhãn không có ý nghĩa |
-| Tags có còn sau pipeline không? | Kiểm tra đầu ra thực tế |
-| Event gắn đúng resource/service không? | Không suy ra từ title |
-| Có trường nào chứa dữ liệu ngoài nhu cầu không? | Giữ nội dung phù hợp |
+| Does `service` have the exact same name? | Avoid splitting one service into multiple spellings |
+| Is `environment` consistent? | Avoid mixing learning with production |
+| What does `version` reflect? | Avoid using a meaningless label |
+| Do tags survive pipelines? | Check actual output |
+| Does the event attach to the right resource/service? | Do not infer from title |
+| Do any fields hold unneeded data? | Keep content appropriate |
 
-Nhất quán không có nghĩa nhồi mọi tag vào mọi tín hiệu. Chọn các chiều cần cho câu hỏi và phù hợp đặc tính của từng loại dữ liệu.
+Consistency does not mean stuffing every tag onto every signal. Choose the dimensions needed for the question and suited to each data type.
 
-## 16. Cardinality, dung lượng và phạm vi query là các chi phí khác nhau
+## 16. Cardinality, Volume, and Query Scope Are Different Costs
 
-Một thiết kế API có thể đúng về cú pháp nhưng tạo lượng dữ liệu không cần thiết.
+An API design can be syntactically valid while generating unnecessary data volume.
 
-Với custom metrics, tổ hợp tên metric và giá trị tags góp phần xác định các metric/series liên quan; thay đổi liên tục các chiều có thể làm tăng số tổ hợp. [Custom Metrics](https://docs.datadoghq.com/metrics/custom_metrics/).
+For custom metrics, combinations of metric name and tag values contribute to identifying relevant metrics/series; constantly changing dimensions can multiply combinations. [Custom Metrics](https://docs.datadoghq.com/metrics/custom_metrics/).
 
-Ví dụ tránh:
+Examples to avoid:
 
 ```text
 learning.checkout.queue_depth
@@ -574,246 +574,246 @@ tags:
   user_email:<email>
 ```
 
-Các chiều đó không cần để trả lời câu hỏi tổng hợp độ sâu hàng đợi trong bài.
+Those dimensions are unnecessary to answer the queue-depth aggregation question in this lesson.
 
-Với logs, quan tâm số lượng bản ghi, kích thước và đường xử lý/lưu trữ. Với events, quan tâm tần suất các mốc có ý nghĩa; không tạo event cho mọi thao tác nhỏ nếu không có người sử dụng thông tin đó.
+For logs, pay attention to record count, size, and processing/storage paths. For events, pay attention to the frequency of meaningful milestones; do not emit an event for every minor action if no one uses it.
 
-Với các API đọc, quan tâm phạm vi và tần suất query:
+For read APIs, watch query scope and frequency:
 
-| Yếu tố | Cách thu hẹp có ý nghĩa |
+| Factor | Meaningful narrowing |
 | --- | --- |
-| Thời gian | Chọn cửa sổ phục vụ nhiệm vụ |
-| Tài nguyên | Lọc service/environment cần thiết |
-| Kết quả | Chọn trang nhỏ cho kiểm tra kết nối |
-| Chiều nhóm | Chỉ group theo câu hỏi |
-| Tần suất | Không polling nhanh hơn nhu cầu |
-| Output | Chỉ lưu dữ liệu thực sự cần |
+| Time | Pick a window serving the task |
+| Resource | Filter needed service/environment |
+| Results | Pick a small page for connectivity checks |
+| Group-by dimensions | Group only as required by the question |
+| Frequency | Do not poll faster than needed |
+| Output | Store only genuinely needed data |
 
-Không đánh giá chi phí chỉ từ số HTTP requests. Một request lớn và một request nhỏ có thể tạo tác động khác nhau.
+Do not judge cost purely by HTTP request count. One large request and one small request can have very different impacts.
 
-Đồng thời, đừng cắt scope đến mức kết quả không còn trả lời câu hỏi. Một error count chỉ có ích khi biết phạm vi và có mẫu số phù hợp nếu cần tính tỷ lệ.
+At the same time, do not narrow scope so far that results no longer answer the question. An error count is useful only when scope is known and an appropriate denominator exists if calculating rates.
 
-## 17. Batching phải theo giới hạn của từng intake
+## 17. Batching Must Respect Each Intake's Limits
 
-Metrics, logs và events không có cùng payload envelope hoặc giới hạn. Không xây một batch chung trộn ba loại rồi gửi tới một endpoint bất kỳ.
+Metrics, logs, and events do not share the same payload envelope or limits. Never build a shared batch mixing all three and send it to an arbitrary endpoint.
 
-Quy trình đóng batch:
+Batch assembly flow:
 
 ```text
-Chọn signal
-→ gom các phần tử tương thích
-→ kiểm tra schema và kích thước
-→ gửi đúng intake
-→ xử lý response theo hợp đồng
-→ ghi trạng thái batch
+Choose signal
+→ group compatible items
+→ validate schema and size
+→ send to right intake
+→ handle response per contract
+→ record batch state
 ```
 
-Đối với logs, một array của các log là hình thức được API hỗ trợ. Đối với metrics, danh sách series có nhiều points theo schema. Đối với event minh họa, payload là một object `data` của operation đã chọn.
+For logs, an array of log items is the API-supported format. For metrics, a list of series with multiple points follows the schema. For the illustrative event, the payload is a `data` object for the chosen operation.
 
-Khi triển khai producer thật:
+When implementing a real producer:
 
-- Đặt giới hạn số phần tử và số bytes theo endpoint.
-- Không chỉ đếm ký tự nếu giới hạn tính bytes.
-- Chọn thời gian flush phù hợp độ trễ mong muốn.
-- Có cơ chế xử lý khi một phần tử không hợp lệ.
-- Không khai báo compression header khi body chưa được nén.
-- Tính kích thước theo yêu cầu nén/giải nén mà endpoint công bố.
+- Enforce item count and byte limits per endpoint.
+- Do not count characters alone when the limit is in bytes.
+- Choose a flush interval matching desired latency.
+- Have handling for an invalid item inside a batch.
+- Never declare a compression header when the body is uncompressed.
+- Measure sizes according to compressed/uncompressed limits published by the endpoint.
 
-Ví dụ học tập cố ý gửi ít dữ liệu; không dùng nó như cấu hình thông lượng sản xuất.
+The learning example intentionally sends minimal data; do not use it as a production throughput configuration.
 
-Khi cần throughput lớn, đánh giá collector, Agent, integration hoặc client có khả năng batching/buffering phù hợp trước khi tự xây mọi chức năng trong ứng dụng.
+When high throughput is required, evaluate the Agent, collector, integration, or client with proper batching/buffering before building everything inside application code.
 
-## 18. Retry không được làm sai ý nghĩa dữ liệu
+## 18. Retries Must Not Distort Data Meaning
 
-Một request timeout không tự chứng minh server chưa tiếp nhận dữ liệu. Nếu gửi lại, có thể phát sinh bản ghi hoặc điểm dữ liệu lặp theo ngữ nghĩa của endpoint.
+A timed-out request does not prove the server never accepted the data. Resending can produce duplicate records or data points depending on endpoint semantics.
 
-Tách tình huống:
+Separate situations:
 
-| Loại | Hướng xử lý |
+| Type | Handling direction |
 | --- | --- |
-| Lỗi schema rõ ràng | Sửa payload; không lặp nguyên request vô hạn |
-| Sai authentication/quyền | Sửa cấu hình phù hợp; không retry nhanh |
-| Payload quá lớn | Chia đúng giới hạn |
-| Rate limiting | Dùng thông tin response để giảm tần suất/chờ |
-| Lỗi tạm thời hoặc timeout | Retry có giới hạn và xem xét khả năng lặp |
-| Query trả rỗng hợp lệ | Kiểm tra scope/thời gian/xử lý, không coi là lỗi transport |
+| Clear schema error | Fix payload; do not repeat same request endlessly |
+| Auth/permission failure | Fix corresponding configuration; do not fast-retry |
+| Payload too large | Split within limits |
+| Rate limiting | Use response info to throttle/wait |
+| Transient error or timeout | Bounded retry while considering duplication risk |
+| Valid empty query | Check scope/time/processing, do not treat as transport error |
 
-Datadog mô tả rate limits và các response headers liên quan; cần đối chiếu operation thay vì áp một quota cố định cho mọi API. [API Rate Limits](https://docs.datadoghq.com/api/latest/rate-limits/).
+Datadog documents rate limits and related response headers; check per operation rather than applying a fixed quota across all APIs. [API Rate Limits](https://docs.datadoghq.com/api/latest/rate-limits/).
 
-Một producer cần biết nó đang cam kết điều gì: chấp nhận khả năng mất mẫu, chấp nhận khả năng lặp, hay có cơ chế khác để đối soát. Không gọi mọi pipeline là “exactly once” chỉ vì client retry.
+A producer must know its delivery commitment: accepting potential sample loss, accepting potential duplicates, or having another reconciliation mechanism. Do not call every pipeline "exactly once" just because the client retries.
 
-Nếu có field phục vụ correlation hoặc aggregation của một loại event, đọc đúng ngữ nghĩa field đó. Không tự xem nó như một idempotency key bảo đảm chống mọi lần gửi trùng của cả API.
+If a field exists for event correlation or aggregation, read that field's exact semantics. Do not treat it as an API-wide idempotency key guaranteeing deduplication across every retry.
 
-Với công việc học tập, ghi số lần gửi thực tế. Khi tìm thấy hai logs giống nhau, kiểm tra liệu script đã chạy hai lần trước khi kết luận intake đã nhân đôi dữ liệu.
+For learning tasks, record the actual number of sends. When finding two identical logs, verify whether the script ran twice before concluding intake duplicated the data.
 
-## 19. Phân trang và dữ liệu lớn khi đọc
+## 19. Pagination and Large Data When Reading
 
-Logs search và events search có cơ chế phân trang. Dùng cursor trả về theo schema để tiếp tục; không giả định tăng time range là cách thay cho đọc các trang còn lại. [Logs Search Pagination](https://docs.datadoghq.com/api/latest/logs/search-logs-post/), [Events Search Pagination](https://docs.datadoghq.com/api/latest/events/search-events/).
+Logs search and events search support pagination. Use the returned cursor per schema to continue; do not assume widening the time range substitutes for reading remaining pages. [Logs Search Pagination](https://docs.datadoghq.com/api/latest/logs/search-logs-post/), [Events Search Pagination](https://docs.datadoghq.com/api/latest/events/search-events/).
 
-Một vòng đọc có kiểm soát cần xác định:
+A controlled read loop must define:
 
 ```text
-Query và cửa sổ cố định:
-Giới hạn trang/số phần tử/thời gian chạy:
-Cursor hiện tại:
-Điều kiện dừng theo endpoint:
-Cách lưu kết quả:
-Phần đã đọc và phần chưa đọc:
+Query and fixed window:
+Page/item/runtime limits:
+Current cursor:
+Stop condition per endpoint:
+How results are saved:
+Read vs. unread portions:
 ```
 
-Nếu mỗi trang lại dùng một cửa sổ tương đối trượt theo hiện tại, việc đối soát có thể khó hơn. Với export hoặc công việc tái hiện, chọn cửa sổ cố định và quản lý trạng thái đọc.
+If each page uses a relative window sliding with current time, reconciliation becomes harder. For exports or reproducible work, choose a fixed window and track read state.
 
-Không viết một vòng lặp đơn giản với điều kiện “có data thì tiếp tục” mà bỏ qua cursor và điều kiện kết thúc. Nếu server trả cùng trang, vòng lặp đó có thể không tiến triển.
+Do not write a naive loop saying "while data exists, continue" while ignoring cursors and stop conditions. If the server returns the same page, that loop may fail to make progress.
 
-Timeseries query có cấu trúc và giới hạn riêng; không áp mô hình cursor logs vào mọi response metrics.
+Timeseries query has its own structure and limits; do not force a log cursor model onto every metrics response.
 
-Nếu mục tiêu là lưu trữ logs dài hạn, xem cơ chế archive phù hợp thay vì tự coi list API là hệ thống archive. Tài liệu logs search cũng hướng người dùng tới khả năng archive cho nhu cầu đó. [Logs Search — Archiving Note](https://docs.datadoghq.com/api/latest/logs/search-logs-post/).
+If the goal is long-term log retention, evaluate an appropriate archiving mechanism rather than treating list APIs as an archive system. The logs search documentation also points users toward archiving capabilities for that need. [Logs Search — Archiving Note](https://docs.datadoghq.com/api/latest/logs/search-logs-post/).
 
-## 20. Chẩn đoán khi đã gửi nhưng chưa đọc được
+## 20. Diagnosing When Sent Data Cannot Be Read Back
 
-Một trình tự có thể sử dụng:
+A sequence you can use:
 
 ```text
-Đã gửi đúng operation?
-→ đúng site/org?
-→ request được tiếp nhận?
-→ timestamp và cửa sổ đúng?
-→ xử lý nội dung/tags đúng?
-→ đường lưu/query đúng?
-→ danh tính đọc có quyền?
-→ response được parser đọc đúng?
+Sent to the right operation?
+→ right site/org?
+→ request accepted?
+→ right timestamp and window?
+→ right content/tags processing?
+→ right storage/query path?
+→ read identity has permission?
+→ response parsed properly?
 ```
 
-Ví dụ cụ thể:
+Concrete examples:
 
-| Tình huống | Kiểm tra trước |
+| Situation | Check first |
 | --- | --- |
-| Metric không thấy | Tên/type/tags, timestamp gửi và cửa sổ đọc |
-| Metric có giá trị khác dự kiến | Aggregation, rollup, nhiều series và kiểu metric |
-| Log accepted nhưng search rỗng | Query, time range, pipeline, index/storage và quyền |
-| Log hiện nhưng thiếu phần cuối | Kích thước và hành vi xử lý/cắt nội dung |
-| Event gửi lỗi | Host intake, phiên bản client, category và attributes bắt buộc |
-| Event search thấy bản khác | Timestamp, tags, UID và nội dung thay đổi |
-| API đọc trả 403 | Phương thức xác thực và quyền đọc cụ thể |
-| Response có data nhưng script báo 0 | Schema và cách đọc field |
-| API trả HTML | Host/redirect/proxy thay vì chỉ sửa JSON parser |
+| Metric not visible | Name/type/tags, submission timestamp, and read window |
+| Metric has unexpected value | Aggregation, rollup, multiple series, and metric type |
+| Log accepted but search empty | Query, time range, pipeline, index/storage, and permissions |
+| Log visible but missing its tail | Size and processing/truncation behavior |
+| Event send fails | Intake host, client version, category, and required attributes |
+| Event search finds a different item | Timestamp, tags, UID, and changed content |
+| Read API returns 403 | Authentication method and specific read permission |
+| Response has data but script reports 0 | Schema and field extraction logic |
+| API returns HTML | Host/redirect/proxy rather than only editing JSON parser |
 
-Giữ nguyên các phần đã có bằng chứng đúng để giảm số giả thuyết.
+Keep parts already backed by evidence untouched to reduce hypotheses.
 
-Nếu logs search trả 403, gửi thêm logs không giải quyết quyền đọc. Nếu metric gửi nhầm milliseconds, mở query ra nhiều năm không sửa được payload đã sai.
+If logs search returns 403, sending more logs will not fix read permissions. If a metric was sent in milliseconds by mistake, widening a query across years will not repair the bad payload.
 
-Khi cần hỗ trợ, cung cấp host, operation, status, thời điểm và mô tả payload đã loại dữ liệu nhạy cảm. Không gửi secret trong ảnh hoặc bản sao command.
+When asking for support, provide host, operation, status, timestamp, and a redacted payload description. Never send secrets in screenshots or copied commands.
 
-## 21. API trực tiếp cần trách nhiệm vận hành của producer
+## 21. Direct API Calls Put Operational Responsibility on the Producer
 
-Tự gửi HTTP có thể phù hợp với batch job, công cụ đặc thù hoặc một điểm tích hợp nhỏ. Nó cũng đặt trách nhiệm mới lên người xây producer:
+Direct HTTP submission can fit batch jobs, specialized tools, or small integration points. It also places new responsibilities on whoever builds the producer:
 
-| Trách nhiệm | Cần quyết định |
+| Responsibility | What must be decided |
 | --- | --- |
-| Schema | Ai duy trì khi hợp đồng hoặc yêu cầu thay đổi? |
-| Buffering | Khi mạng lỗi, giữ hay bỏ dữ liệu ở đâu? |
-| Flush | Bao lâu gửi và khi nào kết thúc? |
-| Retry | Giới hạn, backoff và tác động lặp |
-| Credentials | Nguồn secret, scope và vòng đời |
-| Data quality | Type, tags, timestamp và dữ liệu nhạy cảm |
-| Cost | Số series, số bản ghi và tần suất |
-| Quan sát producer | Gửi lỗi thì ai biết? |
+| Schema | Who maintains it when contracts or requirements change? |
+| Buffering | When network fails, where is data kept or dropped? |
+| Flush | How often to send and when to finish? |
+| Retry | Limits, backoff, and duplication impact |
+| Credentials | Secret source, scope, and lifecycle |
+| Data quality | Type, tags, timestamp, and sensitive data |
+| Cost | Series count, record count, and frequency |
+| Producer observability | When sending fails, who gets notified? |
 
-Không nhất thiết gọi HTTP trực tiếp từ mọi request của ứng dụng. Chọn cách thu thập phù hợp tải và yêu cầu; Agent, SDK, integration hoặc collector có thể đáp ứng phần việc đó theo khả năng được hỗ trợ.
+It is not always necessary to make direct HTTP calls on every application request. Choose collection methods matching load and requirements; Agents, SDKs, integrations, or collectors may handle that work within supported capabilities.
 
-Tách lỗi telemetry khỏi nghiệp vụ theo thiết kế của hệ thống. Một điểm gọi API quan sát không nên vô tình tạo vòng chờ vô hạn trong luồng xử lý chính.
+Separate telemetry failures from business logic per system design. An observability API call must not accidentally create an infinite wait loop on the main request path.
 
-Nếu producer ghi log cho mọi lần gửi log, hãy tránh cơ chế tự thu lại chính log lỗi rồi gửi lặp không dừng. Ghi metadata và giới hạn thông báo theo nhu cầu vận hành.
+If a producer logs every log-sending attempt, avoid setups that re-collect the error log itself and send it in an endless loop. Record metadata and bound alerts to operational need.
 
-## 22. Ghép các tín hiệu để trả lời câu hỏi điều tra
+## 22. Combining Signals to Answer an Investigation Question
 
-Sau khi đọc lại thành công, vẫn cần diễn giải:
+After reading signals back successfully, you still need to interpret them:
 
 ```text
 Metric:
-Độ sâu hàng đợi thay đổi theo thời gian thế nào?
+How did queue depth change over time?
 
 Log:
-Có bản ghi liên quan trong cùng phạm vi không?
+Are there related records within the same scope?
 
 Change event:
-Cấu hình nào được ghi nhận là đã thay đổi?
+Which configuration was recorded as changed?
 ```
 
-Không kết luận event thay đổi cấu hình gây ra độ sâu 7 chỉ vì cả hai xuất hiện gần nhau. Có thể cần thêm mẫu trước/sau, lưu lượng, cấu hình thực tế và dữ liệu của các thành phần liên quan.
+Do not conclude a config change event caused queue depth 7 merely because both appeared close together. You may need before/after samples, traffic volume, actual config, and data from related components.
 
-Một ghi nhận tốt:
+A good note:
 
 ```text
-Quan sát:
-Đã đọc được metric học tập, log marker và change event.
+Observation:
+Read back learning metric, log marker, and change event.
 
-Phạm vi:
-Service checkout, env learning, cửa sổ đã ghi.
+Scope:
+Service checkout, env learning, recorded window.
 
-Giới hạn:
-Đây là dữ liệu giả để kiểm chứng luồng API.
-Chưa có bằng chứng về tác động của thay đổi lên hệ thống thật.
+Limits:
+Mock data used to verify API flow.
+No evidence of the change's impact on a live system.
 ```
 
-Mục đích là nối dữ liệu có thể kiểm chứng. Số lượng request API thành công không thay thế chất lượng kết luận vận hành.
+The goal is linking verifiable data. The number of successful API requests does not substitute for the quality of operational conclusions.
 
-## 23. Bài thực hành với sáu operation
+## 23. Exercise with Six Operations
 
-Thực hiện trong môi trường được phép. Không cần chạy producer lâu dài hoặc tạo số lượng lớn để hoàn thành bài.
+Perform in an authorized environment. There is no need to run a long-lived producer or generate large volumes to complete this exercise.
 
-### Phần A — Lập bản đồ
+### Part A — Mapping
 
-Điền bảng cho site của môi trường:
+Fill out the table for your environment's site:
 
-| Signal | Operation gửi | Operation đọc | Đặc điểm cần giữ |
+| Signal | Send operation | Read operation | Traits to preserve |
 | --- | --- | --- | --- |
-| Metrics | Submit metrics | Timeseries query | Type, tags, đơn vị thời gian |
+| Metrics | Submit metrics | Timeseries query | Type, tags, time units |
 | Logs | Send logs | Search logs | Intake/search, message, scope |
 | Events | Post an event | Search events | Category, schema, change context |
 
-Ghi cả host và path, không chỉ số phiên bản.
+Record both host and path, not just version numbers.
 
-### Phần B — Chuẩn bị dữ liệu nhỏ
+### Part B — Prepare Small Data
 
-Dùng:
+Use:
 
-- Một gauge với tên học tập và tags ổn định.
-- Một log có marker giả.
-- Một change event của cấu hình học tập.
+- One gauge with a learning name and stable tags.
+- One log with a mock marker.
+- One change event for a learning config.
 
-Không sử dụng secret, PII hoặc customer payload để làm nội dung kiểm tra.
+Do not use secrets, PII, or customer payloads as test content.
 
-### Phần C — Gửi và đọc lại
+### Part C — Send and Read Back
 
-Với mỗi tín hiệu:
+For each signal:
 
-1. Ghi thời điểm và số lượng dự kiến.
-2. Gửi một payload đúng schema.
-3. Ghi kết quả HTTP theo công cụ sử dụng.
-4. Đọc lại trong phạm vi nhỏ.
-5. Đối chiếu các trường quan trọng.
-6. Phân biệt accepted với found và verified.
+1. Record the timestamp and expected count.
+2. Send one schema-compliant payload.
+3. Record the HTTP result per tool used.
+4. Read back within a narrow scope.
+5. Cross-check key fields.
+6. Distinguish accepted from found and verified.
 
-Nếu chưa có quyền ghi, hoàn thành payload và phép kiểm tra dự kiến; không dùng organization khác chỉ để lấy một response thành công.
+If write permission is not yet available, complete the payload and planned checks; do not use another organization just to get a passing response.
 
-### Phần D — Giải thích một kết quả chưa đạt
+### Part D — Explain an Unmet Result
 
-Chọn một tình huống giả:
+Choose one mock scenario:
 
 ```text
-A. Metric gửi được tiếp nhận nhưng query rỗng.
-B. Log search trả 403.
-C. Event client vẫn gọi host cũ.
-D. Logs có nhiều hơn một trang.
+A. Metric submission accepted but query is empty.
+B. Log search returns 403.
+C. Event client still calls the old host.
+D. Logs span more than one page.
 ```
 
-Viết nguyên nhân cần kiểm tra và bước tiếp theo có thể phân biệt các giả thuyết. Không sửa nhiều lớp cấu hình cùng lúc nếu chưa có bằng chứng.
+Write down the causes to check and the next step that can distinguish hypotheses. Do not alter multiple configuration layers at once without evidence.
 
-### Phần E — Kết thúc
+### Part E — Wrap Up
 
-Dừng các vòng gửi tạm thời nếu đã tạo. Ghi tên metric, tags, cửa sổ, số mẫu và nơi lưu kết quả theo phạm vi học tập.
+Stop any temporary send loops if created. Record metric name, tags, window, sample count, and where results are stored within the learning scope.
 
-Không giả định dừng producer tự xóa telemetry đã gửi. Việc lưu giữ dữ liệu tuân theo cơ chế của tín hiệu và organization.
+Do not assume stopping a producer automatically deletes already-sent telemetry. Data retention follows the signal's and organization's mechanisms.
 
-Bài thực hành đạt mục tiêu khi sáu operation được chọn đúng, các payload được hiểu theo ý nghĩa và kết quả đọc được đối chiếu rõ ràng với dữ liệu đã gửi.
+The exercise succeeds when all six operations are selected accurately, payloads are understood by meaning, and read results are clearly matched against sent data.

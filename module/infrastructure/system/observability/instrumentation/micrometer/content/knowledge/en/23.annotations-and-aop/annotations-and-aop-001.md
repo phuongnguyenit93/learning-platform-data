@@ -1,69 +1,69 @@
-# Vai trò của annotation và thành phần thực thi phép đo phía sau
+# The Role of Annotations and the Underlying Measurement Execution Component
 
-Annotation của Micrometer giúp khai báo ý định đo lường ngay trên method hoặc class. Tuy nhiên, annotation chỉ là metadata. Một thành phần thực thi như AOP aspect hoặc cơ chế annotation scanning phải đọc metadata, chặn lời gọi method, chạy nghiệp vụ và ghi kết quả vào MeterRegistry. Nếu thiếu thành phần thực thi, method có thể chạy bình thường nhưng không tạo ra phép đo nào.
+Micrometer annotations let you declare measurement intent directly on a method or class. However, an annotation is only metadata. An execution component such as an AOP aspect or annotation scanning mechanism must read the metadata, intercept the method invocation, execute the business logic, and record the result in `MeterRegistry`. Without an execution component, the method may run normally without producing any measurements.
 
-Hiểu sự tách biệt này giúp tránh lỗi phổ biến: thêm @Timed hoặc @Counted vào code rồi chờ metrics xuất hiện. Cần xác định rõ ứng dụng đang dùng TimedAspect/CountedAspect do mình cấu hình, tính năng annotation scanning của Spring Boot, hay một framework khác đã xử lý annotation. Mỗi cơ chế có điều kiện kích hoạt và giới hạn riêng.
+Understanding this separation helps avoid a common mistake: adding `@Timed` or `@Counted` to code and waiting for metrics to appear. You need to clearly identify whether the application uses a `TimedAspect`/`CountedAspect` you configured yourself, Spring Boot's annotation scanning feature, or another framework that handles the annotation. Each mechanism has its own activation conditions and limitations.
 
-Bài học thuộc module OBSERVABILITY_INSTRUMENTATION_MICROMETER. Module này hướng dẫn sử dụng Micrometer để đo lường ứng dụng Java bằng counter, gauge, timer, distribution summary và nhãn có kiểm soát; tích hợp Spring Boot, xuất metrics đến hệ giám sát, kiểm soát cardinality, kiểm thử instrumentation và diễn giải số đo vận hành.
+This lesson belongs to the `OBSERVABILITY_INSTRUMENTATION_MICROMETER` module. This module guides you in using Micrometer to instrument Java applications with counters, gauges, timers, distribution summaries, and controlled tags; integrating with Spring Boot; exporting metrics to monitoring systems; controlling cardinality; testing instrumentation; and interpreting operational measurements.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích annotation mô tả phép đo nhưng không tự thực thi instrumentation.
-- Phân biệt @Timed, @Counted, @Observed và @MeterTag.
-- Nhận biết vai trò của TimedAspect, CountedAspect và Spring AOP proxy.
-- Cấu hình annotation instrumentation trong Spring Boot.
-- Hiểu thời điểm ghi nhận với method đồng bộ và CompletionStage.
-- Nhận biết self-invocation và các giới hạn của proxy.
-- Tránh đo trùng với instrumentation tự động của Spring.
-- Thiết kế tag có cardinality thấp và kiểm thử annotation qua Spring context.
+- Explain that annotations describe measurements rather than executing instrumentation themselves.
+- Distinguish between `@Timed`, `@Counted`, `@Observed`, and `@MeterTag`.
+- Recognize the roles of `TimedAspect`, `CountedAspect`, and Spring AOP proxies.
+- Configure annotation instrumentation in Spring Boot.
+- Understand recording timing for synchronous methods and `CompletionStage`.
+- Recognize self-invocation and proxy limitations.
+- Avoid duplicate measurements with Spring's automatic instrumentation.
+- Design low-cardinality tags and test annotations through the Spring context.
 
-## 1. Annotation là metadata, không phải bộ máy đo
+## 1. Annotations Are Metadata, Not the Measurement Engine
 
-Annotation gắn thông tin vào class, method hoặc parameter. Ví dụ, @Timed mô tả một method cần đo thời gian thực thi; @Counted mô tả một method cần đếm số lần gọi.
+An annotation attaches information to a class, method, or parameter. For example, `@Timed` describes a method whose execution duration should be measured; `@Counted` describes a method whose invocation count should be recorded.
 
-Khi biên dịch, annotation được lưu dưới dạng metadata theo retention policy của nó. JVM và framework có thể đọc metadata này bằng reflection hoặc cơ chế weaving/proxy. Nhưng bản thân annotation không tự gọi Timer.record(), không tự tăng Counter và không tự xuất dữ liệu.
+At compile time, annotations are stored as metadata according to their retention policy. The JVM and frameworks can read this metadata via reflection or weaving/proxy mechanisms. However, an annotation itself does not call `Timer.record()`, does not increment a `Counter`, and does not export data.
 
-Cần có một thành phần đọc annotation và thực thi phép đo:
+A component is needed to read the annotation and execute the measurement:
 
-- Aspect đọc annotation, chặn lời gọi method và ghi nhận kết quả.
-- Spring AOP tạo proxy cho bean, để lời gọi đi qua interceptor.
-- Annotation scanning của Spring Boot/Micrometer đăng ký cơ chế xử lý các annotation observability khi được bật.
-- MeterRegistry nhận Counter hoặc Timer do thành phần thực thi tạo ra.
+- An aspect reads the annotation, intercepts the method call, and records the result.
+- Spring AOP creates a proxy for the bean so calls pass through the interceptor.
+- Spring Boot/Micrometer annotation scanning registers the mechanism to handle observability annotations when enabled.
+- `MeterRegistry` receives the `Counter` or `Timer` created by the execution component.
 
-Luồng xử lý điển hình:
+Typical processing flow:
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng gọi method trên Spring bean"] --> B["AOP proxy nhận lời gọi"]
-    B --> C["Aspect đọc annotation"]
-    C --> D["Bắt đầu đo / đếm"]
-    D --> E["Gọi method nghiệp vụ"]
-    E --> F{"Method kết thúc?"}
-    F -->|"Thành công"| G["Ghi kết quả success"]
-    F -->|"Ném exception"| H["Ghi kết quả failure"]
+    A["Application calls method on Spring bean"] --> B["AOP proxy receives call"]
+    B --> C["Aspect reads annotation"]
+    C --> D["Start timing / counting"]
+    D --> E["Invoke business method"]
+    E --> F{"Method completes?"}
+    F -->|"Success"| G["Record success result"]
+    F -->|"Throws exception"| H["Record failure result"]
     G --> I["MeterRegistry"]
     H --> I
     I --> J["Registry exporter / backend"]
 ~~~
 
-Nếu lời gọi không đi qua proxy hoặc không có thành phần xử lý annotation, bước aspect sẽ không diễn ra. Vì vậy, sự hiện diện của annotation trong source code chưa đủ để kết luận metric đã được ghi.
+If the call does not go through a proxy or there is no component processing the annotation, the aspect step will not happen. Therefore, the presence of an annotation in source code is not sufficient to conclude that a metric has been recorded.
 
-## 2. Các annotation thường gặp
+## 2. Common Annotations
 
-| Annotation | Ý nghĩa | Dữ liệu thường được ghi |
+| Annotation | Meaning | Data Typically Recorded |
 | --- | --- | --- |
-| @Timed | Đo thời lượng thực thi method | Timer count, total time, max, histogram hoặc percentile tùy cấu hình |
-| @Counted | Đếm số lần thực thi method | Counter cho lượt gọi; có thể phân biệt success và failure |
-| @Observed | Tạo một Observation bao quanh thao tác | Observation có thể tạo metrics và traces tùy handler được đăng ký |
-| @MeterTag | Bổ sung tag từ parameter hoặc kết quả method | Chiều phân loại cho meter được tạo bởi aspect tương ứng |
+| `@Timed` | Measures method execution duration | Timer count, total time, max, histogram or percentiles depending on configuration |
+| `@Counted` | Counts method executions | Counter for invocations; can distinguish success and failure |
+| `@Observed` | Creates an Observation around an operation | Observation can produce metrics and traces depending on registered handlers |
+| `@MeterTag` | Adds a tag from a method parameter or result | Classification dimension for the meter created by the corresponding aspect |
 
 ### @Timed
 
-@Timed biểu diễn ý định đo thời gian một method chạy. Khi aspect thực thi, nó bắt đầu Timer.Sample trước khi gọi method và ghi thời lượng khi method kết thúc.
+`@Timed` expresses the intent to measure how long a method runs. When the aspect executes, it starts a `Timer.Sample` before invoking the method and records the duration when the method finishes.
 
-Một method có thể khai báo:
+A method can declare:
 
 ~~~java
 import io.micrometer.core.annotation.Timed;
@@ -75,24 +75,24 @@ public class PaymentService {
     @Timed(
             value = "checkout.payment.duration",
             extraTags = {"component", "payment"},
-            description = "Thời lượng xử lý thanh toán"
+            description = "Payment processing duration"
     )
     public PaymentResult pay(PaymentCommand command) {
-        // Thực hiện thanh toán
+        // Perform payment
         return PaymentResult.approved();
     }
 }
 ~~~
 
-Tên metric được chỉ định bằng value. extraTags là các cặp key-value tĩnh được thêm vào Timer. Khi method chạy qua aspect, Timer ghi nhận thời lượng dù method kết thúc bình thường hay ném exception.
+The metric name is specified via `value`. `extraTags` are static key-value pairs added to the `Timer`. When the method runs through the aspect, the `Timer` records the duration whether the method finishes normally or throws an exception.
 
-Nếu method trả về CompletionStage hoặc lớp con của nó, TimedAspect có thể chờ stage hoàn tất rồi mới dừng Timer. Điều này quan trọng với method bất đồng bộ: thời gian trả về object Future không nhất thiết là thời gian hoàn tất công việc.
+If the method returns a `CompletionStage` or a subtype of it, `TimedAspect` can wait for the stage to complete before stopping the `Timer`. This is important for asynchronous methods: the time to return a `Future` object is not necessarily the time to complete the work.
 
-@Timed còn hỗ trợ longTask=true để tạo LongTaskTimer cho công việc kéo dài. LongTaskTimer có ngữ nghĩa khác Timer thông thường: nó quan sát các task đang chạy và thời gian của chúng. Khi cần cả thời gian từng lần hoàn tất và trạng thái task đang chạy, có thể thiết kế hai phép đo với tên meter phù hợp.
+`@Timed` also supports `longTask=true` to create a `LongTaskTimer` for long-running work. A `LongTaskTimer` has different semantics from a regular `Timer`: it observes currently running tasks and their elapsed duration. When you need both individual completion durations and active task status, you can design two measurements with appropriate meter names.
 
 ### @Counted
 
-@Counted biểu diễn ý định đếm số lần method được thực thi:
+`@Counted` expresses the intent to count how many times a method is executed:
 
 ~~~java
 import io.micrometer.core.annotation.Counted;
@@ -104,24 +104,24 @@ public class InvoiceService {
     @Counted(
             value = "invoice.generate.calls",
             extraTags = {"operation", "generate"},
-            description = "Số lần gọi tạo hóa đơn"
+            description = "Number of invoice generation calls"
     )
     public Invoice generate(InvoiceCommand command) {
-        // Tạo hóa đơn
+        // Generate invoice
         return new Invoice();
     }
 }
 ~~~
 
-CountedAspect mặc định ghi nhận cả lần thành công và thất bại. Các meter được gắn tag kết quả, thường gồm result=success hoặc result=failure; trường hợp thất bại còn có tag exception với tên class exception. Có thể dùng recordFailuresOnly=true nếu chỉ muốn đếm các lần thất bại.
+By default, `CountedAspect` records both successful and failed invocations. Meters are tagged with the result, typically including `result=success` or `result=failure`; failure cases also include an `exception` tag with the exception class name. You can set `recordFailuresOnly=true` if you only want to count failures.
 
-Với method trả về CompletionStage, CountedAspect ghi nhận khi stage hoàn tất. Nếu stage hoàn tất bất thường, aspect ghi nhận failure; nếu thành công và không bật chế độ chỉ ghi failure, aspect ghi nhận success.
+For methods returning `CompletionStage`, `CountedAspect` records when the stage completes. If the stage completes exceptionally, the aspect records a failure; if it succeeds and failure-only mode is not enabled, the aspect records a success.
 
-Không nhất thiết thêm @Counted cho mọi method đã có @Timed. Timer vốn đã xuất count của các lần được ghi nhận cùng với thời lượng. Chỉ thêm Counter riêng khi cần ngữ nghĩa đếm khác, chẳng hạn đếm một sự kiện nghiệp vụ không tương ứng một lần thực thi method được đo thời gian.
+It is not necessary to add `@Counted` to every method that already has `@Timed`. A `Timer` already exports the count of recorded invocations alongside duration. Only add a separate `Counter` when you need different counting semantics, such as counting a business event that does not correspond one-to-one with a timed method execution.
 
 ### @Observed
 
-@Observed thuộc Micrometer Observation. Annotation này mô tả một thao tác cần tạo Observation, từ đó các ObservationHandler có thể tạo metrics, traces hoặc các tín hiệu khác.
+`@Observed` belongs to Micrometer Observation. This annotation describes an operation that needs an `Observation` created, from which `ObservationHandler` implementations can generate metrics, traces, or other signals.
 
 ~~~java
 import io.micrometer.observation.annotation.Observed;
@@ -135,21 +135,21 @@ public class CheckoutWorkflow {
             contextualName = "process-checkout"
     )
     public CheckoutResult process(CheckoutCommand command) {
-        // Xác thực, tính tiền và tạo đơn hàng
+        // Validate, calculate total, and create order
         return CheckoutResult.completed();
     }
 }
 ~~~
 
-@Observed rộng hơn @Timed. Nó tạo một Observation có tên và context; handler được đăng ký trong ObservationRegistry quyết định cách chuyển Observation thành Timer, Counter, span hoặc tín hiệu khác. Trong Spring Boot, metrics và traces thường được xây dựng trên Micrometer Observation.
+`@Observed` is broader than `@Timed`. It creates an `Observation` with a name and context; handlers registered in `ObservationRegistry` decide how to turn the `Observation` into a `Timer`, `Counter`, span, or other signal. In Spring Boot, metrics and traces are often built on Micrometer Observation.
 
-Không xem @Observed là một alias trực tiếp của @Timed. Nếu chỉ cần một Timer đơn giản, @Timed có thể đủ. Nếu muốn một thao tác có thể tạo cả metrics và traces theo Observation convention, @Observed là lựa chọn phù hợp hơn.
+Do not treat `@Observed` as a direct alias for `@Timed`. If you only need a simple `Timer`, `@Timed` may suffice. If you want a single operation to produce both metrics and traces following Observation conventions, `@Observed` is the more suitable choice.
 
 ### @MeterTag
 
-@MeterTag dùng để lấy giá trị từ parameter hoặc kết quả method và bổ sung tag cho meter do @Timed hoặc @Counted tạo ra.
+`@MeterTag` is used to extract a value from a method parameter or result and add a tag to the meter created by `@Timed` or `@Counted`.
 
-Ví dụ, một method có thể phân loại theo channel:
+For example, a method can classify by channel:
 
 ~~~java
 @Timed("checkout.payment.duration")
@@ -157,44 +157,44 @@ public PaymentResult pay(
         @MeterTag(key = "channel") String channel,
         PaymentCommand command
 ) {
-    // Xử lý thanh toán
+    // Process payment
     return PaymentResult.approved();
 }
 ~~~
 
-Việc đọc @MeterTag cần handler tương ứng được cấu hình cho TimedAspect hoặc CountedAspect. Với giá trị cần chuyển đổi, có thể cung cấp ValueResolver hoặc ValueExpressionResolver phù hợp.
+Reading `@MeterTag` requires a corresponding handler configured on `TimedAspect` or `CountedAspect`. For values needing conversion, you can supply an appropriate `ValueResolver` or `ValueExpressionResolver`.
 
-Trong file Java hoàn chỉnh, import annotation này từ `io.micrometer.core.annotation.MeterTag`. TimedAspect không tự bật xử lý @MeterTag nếu chưa cấu hình MeterTagAnnotationHandler.
+In a complete Java file, import this annotation from `io.micrometer.core.annotation.MeterTag`. `TimedAspect` does not automatically enable `@MeterTag` processing unless a `MeterTagAnnotationHandler` is configured.
 
-Chỉ dùng các giá trị có tập hữu hạn, đã chuẩn hóa. Nếu parameter là order ID, email, request ID hoặc chuỗi tự do, không đưa nguyên giá trị đó vào tag. Mỗi giá trị mới có thể tạo một Meter.Id mới và làm cardinality tăng nhanh.
+Only use values from a bounded, normalized set. If a parameter is an order ID, email, request ID, or free-form string, do not put that raw value into a tag. Each new value can create a new `Meter.Id` and cause cardinality to grow rapidly.
 
-## 3. Aspect là thành phần thực thi annotation
+## 3. Aspects Are the Components That Execute Annotations
 
-Micrometer cung cấp TimedAspect và CountedAspect trong micrometer-core. Các aspect này dùng AspectJ pointcut để tìm method hoặc class có annotation tương ứng, sau đó thực thi logic ghi nhận.
+Micrometer provides `TimedAspect` and `CountedAspect` in `micrometer-core`. These aspects use AspectJ pointcuts to find methods or classes with the corresponding annotations and then execute the recording logic.
 
-TimedAspect chịu trách nhiệm:
+`TimedAspect` is responsible for:
 
-1. Nhận lời gọi method được đánh dấu @Timed.
-2. Tạo Timer.Sample trước khi chạy method.
-3. Gọi method nghiệp vụ.
-4. Đo thời lượng đến khi method kết thúc hoặc CompletionStage hoàn tất.
-5. Ghi Timer với các tag phù hợp, bao gồm thông tin exception nếu có.
+1. Receiving calls to methods annotated with `@Timed`.
+2. Creating a `Timer.Sample` before running the method.
+3. Invoking the business method.
+4. Measuring duration until the method finishes or the `CompletionStage` completes.
+5. Recording the `Timer` with appropriate tags, including exception information if present.
 
-CountedAspect chịu trách nhiệm:
+`CountedAspect` is responsible for:
 
-1. Nhận lời gọi method được đánh dấu @Counted.
-2. Gọi method nghiệp vụ.
-3. Xác định method thành công hay thất bại.
-4. Tăng Counter tương ứng và gắn tag kết quả.
-5. Chờ CompletionStage hoàn tất trước khi ghi nhận nếu method trả về CompletionStage.
+1. Receiving calls to methods annotated with `@Counted`.
+2. Invoking the business method.
+3. Determining whether the method succeeded or failed.
+4. Incrementing the corresponding `Counter` and attaching result tags.
+5. Waiting for the `CompletionStage` to complete before recording if the method returns a `CompletionStage`.
 
-Aspect không thay thế logic nghiệp vụ. Nó bao quanh lời gọi để thêm hành vi quan sát mà không cần viết Timer.record() hoặc Counter.increment() trực tiếp trong method.
+An aspect does not replace business logic. It wraps the call to add observation behavior without needing to write `Timer.record()` or `Counter.increment()` directly inside the method.
 
-Các aspect Micrometer hiện hành không tự hỗ trợ meta-annotation bọc @Timed hoặc @Counted. Nếu xây dựng annotation nội bộ như @Measured để gắn lên method, cần xác nhận framework xử lý meta-annotation đó hoặc cấu hình pointcut riêng.
+Current Micrometer aspects do not automatically support meta-annotations wrapping `@Timed` or `@Counted`. If you build an internal annotation such as `@Measured` to place on methods, you must verify whether your framework processes that meta-annotation or configure a custom pointcut.
 
-### Đăng ký aspect thủ công
+### Manual Aspect Registration
 
-Trong Spring Boot, có thể cấu hình aspect thành bean:
+In Spring Boot, you can configure aspects as beans:
 
 ~~~java
 import io.micrometer.core.aop.CountedAspect;
@@ -218,7 +218,7 @@ public class MetricsAspectConfiguration {
 }
 ~~~
 
-Để Spring AOP xử lý aspect, ứng dụng cần có AspectJ weaving API/runtime phù hợp và cơ chế tạo proxy. Với Spring Boot 3, dependency thường dùng là:
+For Spring AOP to process aspects, the application needs the appropriate AspectJ weaving API/runtime and proxy creation mechanism. With Spring Boot 3, the commonly used dependencies are:
 
 ~~~kotlin
 dependencies {
@@ -227,23 +227,23 @@ dependencies {
 }
 ~~~
 
-Với Spring Boot 4, starter AOP được tổ chức lại; dùng starter AspectJ tương ứng với phiên bản Boot đang chạy. Nếu ứng dụng đã có cấu hình Spring AOP, không cần bật proxy thêm lần nữa. Trong cấu hình Spring không dùng auto-configuration, có thể bật proxy bằng @EnableAspectJAutoProxy.
+With Spring Boot 4, the AOP starter is reorganized; use the AspectJ starter corresponding to the Boot version you are running. If the application already has Spring AOP configured, you do not need to enable proxying again. In Spring configurations that do not use auto-configuration, you can enable proxies with `@EnableAspectJAutoProxy`.
 
-Không đăng ký TimedAspect hoặc CountedAspect thủ công nếu một cơ chế annotation scanning khác đã xử lý cùng annotation cho cùng method. Hai cơ chế có thể tạo phép đo trùng lặp.
+Do not manually register `TimedAspect` or `CountedAspect` if another annotation scanning mechanism is already handling the same annotations for the same methods. Two mechanisms can produce duplicate measurements.
 
-## 4. Annotation scanning trong Spring Boot
+## 4. Annotation Scanning in Spring Boot
 
-Spring Boot cung cấp tính năng quét và xử lý các observability annotation như @Observed, @Timed, @Counted, @MeterTag và @NewSpan. Tính năng này cần được bật rõ ràng:
+Spring Boot provides a feature to scan and process observability annotations such as `@Observed`, `@Timed`, `@Counted`, `@MeterTag`, and `@NewSpan`. This feature must be explicitly enabled:
 
 ~~~properties
 management.observations.annotations.enabled=true
 ~~~
 
-Ứng dụng cũng cần dependency AspectJ weaver tương ứng với phiên bản Spring Boot. Trong Spring Boot 3.x, dependency thường được cung cấp bởi spring-boot-starter-aop; Spring Boot 4.x dùng starter AspectJ theo cấu trúc dependency mới.
+The application also needs the AspectJ weaver dependency corresponding to the Spring Boot version. In Spring Boot 3.x, this dependency is typically provided by `spring-boot-starter-aop`; Spring Boot 4.x uses the AspectJ starter according to the new dependency structure.
 
-Khi annotation scanning được bật, Spring Boot/Micrometer thiết lập cơ chế thực thi annotation. Hãy kiểm tra tài liệu của đúng phiên bản Spring Boot vì tên starter và cách tổ chức package có thể thay đổi giữa các major version.
+When annotation scanning is enabled, Spring Boot/Micrometer sets up the annotation execution mechanism. Check the documentation for your exact Spring Boot version, as starter names and package layouts can change between major versions.
 
-Một cấu hình ví dụ:
+An example configuration:
 
 ~~~kotlin
 dependencies {
@@ -258,22 +258,22 @@ management.observations.annotations.enabled=true
 management.endpoints.web.exposure.include=health,prometheus
 ~~~
 
-Với ứng dụng Boot 4, thay dependency AOP bằng starter AspectJ tương ứng. Registry Prometheus chỉ là đích xuất metrics; nó không tự quyết định annotation nào được intercept.
+For Boot 4 applications, replace the AOP dependency with the corresponding AspectJ starter. The Prometheus registry is only a metrics export destination; it does not decide which annotations are intercepted.
 
-### Chọn một cơ chế xử lý nhất quán
+### Choosing One Consistent Processing Mechanism
 
-Có hai cách phổ biến:
+There are two common approaches:
 
-| Cách | Cấu hình | Khi phù hợp |
+| Approach | Configuration | When Suitable |
 | --- | --- | --- |
-| Đăng ký TimedAspect/CountedAspect thủ công | Khai báo bean aspect và bật Spring AOP | Muốn kiểm soát aspect hoặc dùng ứng dụng Micrometer/Spring tùy chỉnh |
-| Spring Boot annotation scanning | Bật management.observations.annotations.enabled và thêm AspectJ dependency | Muốn dùng cơ chế annotation observability do Boot hỗ trợ |
+| Manual `TimedAspect`/`CountedAspect` registration | Declare aspect beans and enable Spring AOP | You want control over aspects or use custom Micrometer/Spring setups |
+| Spring Boot annotation scanning | Enable `management.observations.annotations.enabled` and add AspectJ dependency | You want to use Boot-supported observability annotation handling |
 
-Không bật cả hai cách cho cùng annotation và cùng method nếu không có skip predicate hoặc cấu hình loại trừ rõ ràng. Nếu cả hai aspect đều intercept, Timer hoặc Counter có thể bị ghi hai lần.
+Do not enable both approaches for the same annotations and methods without explicit skip predicates or exclusion configuration. If both aspects intercept the call, the `Timer` or `Counter` may be recorded twice.
 
-## 5. Spring AOP proxy quyết định lời gọi có được đo hay không
+## 5. Spring AOP Proxies Determine Whether Calls Are Measured
 
-Spring AOP thường hoạt động bằng proxy. Bean được Spring quản lý có thể được bọc bởi JDK dynamic proxy hoặc CGLIB proxy. Khi một component khác gọi method thông qua proxy, interceptor có cơ hội kiểm tra annotation và ghi metrics.
+Spring AOP typically operates via proxies. A Spring-managed bean may be wrapped by a JDK dynamic proxy or a CGLIB proxy. When another component calls a method through the proxy, the interceptor gets the chance to inspect the annotation and record metrics.
 
 ~~~mermaid
 flowchart LR
@@ -284,30 +284,30 @@ flowchart LR
     C --> E["MeterRegistry"]
 ~~~
 
-Nếu method được gọi trực tiếp trên target object, không qua proxy, aspect sẽ không chạy.
+If the method is called directly on the target object without going through the proxy, the aspect will not run.
 
-### Self-invocation bỏ qua proxy
+### Self-Invocation Bypasses the Proxy
 
-Ví dụ:
+Example:
 
 ~~~java
 @Service
 public class ReportService {
 
     public void exportAll() {
-        exportOne(); // Gọi nội bộ qua this, không qua proxy
+        exportOne(); // Internal call via this, bypassing the proxy
     }
 
     @Timed("report.export.one.duration")
     public void exportOne() {
-        // Xuất một báo cáo
+        // Export a single report
     }
 }
 ~~~
 
-Khi caller gọi exportAll() qua proxy, proxy chỉ intercept exportAll(). Lời gọi exportOne() bên trong target object là self-invocation và không quay lại proxy. Vì vậy, @Timed trên exportOne() có thể không tạo Timer.
+When a caller invokes `exportAll()` through the proxy, the proxy only intercepts `exportAll()`. Calling `exportOne()` inside the target object is self-invocation and does not go back through the proxy. Consequently, `@Timed` on `exportOne()` may not create a `Timer`.
 
-Cách xử lý thường là tách method được đo sang một bean khác và inject bean đó:
+The usual remedy is to extract the measured method into another bean and inject that bean:
 
 ~~~java
 @Service
@@ -315,7 +315,7 @@ public class SingleReportExporter {
 
     @Timed("report.export.one.duration")
     public void exportOne() {
-        // Xuất một báo cáo
+        // Export a single report
     }
 }
 
@@ -329,28 +329,28 @@ public class ReportService {
     }
 
     public void exportAll() {
-        exporter.exportOne(); // Lời gọi đi qua proxy của bean exporter
+        exporter.exportOne(); // Call goes through the exporter bean proxy
     }
 }
 ~~~
 
-Cách tách bean giúp ranh giới đo lường rõ ràng và dễ kiểm thử.
+Splitting into separate beans makes measurement boundaries clear and easy to test.
 
-### Các giới hạn của proxy
+### Proxy Limitations
 
-- Với JDK dynamic proxy, chỉ các method được expose qua interface proxy mới có thể được intercept khi caller truy cập qua interface.
-- Với CGLIB, class cần có khả năng được subclass; final class không thể được proxy theo cách này.
-- Private method không thể được override để tạo advice bằng CGLIB.
-- Final method không thể được override để áp dụng advice.
-- Method được gọi từ bên trong cùng target object sẽ bỏ qua proxy.
+- With JDK dynamic proxies, only methods exposed through the proxy's interfaces can be intercepted when callers access the bean via the interface.
+- With CGLIB, the class must be subclassable; `final` classes cannot be proxied this way.
+- `private` methods cannot be overridden to apply advice with CGLIB.
+- `final` methods cannot be overridden to apply advice.
+- Methods called from within the same target object bypass the proxy.
 
-Nếu cần intercept cả self-invocation hoặc các method không thể proxy theo quy tắc trên, AspectJ compile-time hoặc load-time weaving có thể là lựa chọn khác. Đây là cơ chế weaving bytecode, có cấu hình và chi phí vận hành riêng.
+If you need to intercept self-invocation or methods that cannot be proxied under these rules, AspectJ compile-time or load-time weaving is another option. This is a bytecode weaving mechanism with its own configuration and operational overhead.
 
-## 6. Đo method đồng bộ và bất đồng bộ
+## 6. Measuring Synchronous and Asynchronous Methods
 
-Với method đồng bộ, aspect đo từ lúc bắt đầu gọi method đến khi method trả về hoặc ném exception.
+For synchronous methods, the aspect measures from the start of the method call until the method returns or throws an exception.
 
-Với method trả về CompletionStage, TimedAspect và CountedAspect có thể trì hoãn việc ghi nhận đến khi stage hoàn tất. Ví dụ:
+For methods returning `CompletionStage`, `TimedAspect` and `CountedAspect` can defer recording until the stage completes. For example:
 
 ~~~java
 @Async
@@ -362,39 +362,39 @@ public CompletableFuture<Invoice> generateAsync(InvoiceCommand command) {
 }
 ~~~
 
-Nếu đo thời gian method bất đồng bộ, cần xác định rõ mục tiêu:
+When timing an asynchronous method, clearly define the goal:
 
-- Thời gian tạo và trả về Future.
-- Thời gian toàn bộ công việc bất đồng bộ hoàn tất.
-- Thời gian chờ một dependency bên ngoài.
-- Thời gian xử lý từng giai đoạn.
+- Time to create and return the `Future`.
+- Time for the entire asynchronous work to complete.
+- Time waiting on an external dependency.
+- Execution time of individual stages.
 
-TimedAspect hỗ trợ CompletionStage để đo đến khi stage hoàn tất. Với kiểu reactive như Mono hoặc Flux, không nên giả định một aspect method thông thường sẽ tự đo đúng toàn bộ vòng đời subscription; hãy dùng cơ chế Observation hoặc instrumentation phù hợp với reactive pipeline và phiên bản thư viện.
+`TimedAspect` supports `CompletionStage` to measure until the stage completes. For reactive types like `Mono` or `Flux`, do not assume a regular method aspect will automatically measure the entire subscription lifecycle; use Observation or instrumentation suited to reactive pipelines and your library version.
 
-Ngoài ra, @Async và AOP có thể tạo nhiều proxy hoặc interceptor cùng một bean. Cần kiểm thử thực tế để bảo đảm Timer bắt đầu và kết thúc ở đúng ranh giới công việc.
+Additionally, `@Async` and AOP can create multiple proxies or interceptors on the same bean. Test in practice to ensure the `Timer` starts and stops at the intended work boundaries.
 
-## 7. Tránh ghi metrics trùng lặp
+## 7. Avoiding Duplicate Metrics
 
-Spring Boot đã tự động instrument nhiều thành phần như HTTP server, Spring Data repositories, DataSource, cache và executor khi các điều kiện tương ứng được thỏa mãn.
+Spring Boot already automatically instruments many components such as HTTP servers, Spring Data repositories, `DataSource`, caches, and executors when corresponding conditions are met.
 
-Nếu thêm @Timed hoặc @Observed lên một method đã được instrument tự động, cùng một thao tác có thể tạo nhiều observation hoặc Timer. Điều này làm count tăng gấp đôi, histogram bị phân tách hoặc dashboard khó diễn giải.
+If you add `@Timed` or `@Observed` to a method that is already auto-instrumented, a single operation may generate multiple observations or `Timer` instances. This doubles counts, fragments histograms, or makes dashboards hard to interpret.
 
-Ví dụ, Spring Data repository invocation có thể đã có metric tự động. Nếu thêm @Timed lên cùng method repository, hãy xác định rõ có cần phép đo tùy chỉnh không.
+For example, a Spring Data repository invocation may already have automatic metrics. If you add `@Timed` to the same repository method, confirm whether custom measurement is actually needed.
 
-Có thể xử lý theo một trong các hướng:
+You can handle this in one of the following ways:
 
-- Giữ instrumentation tự động và bỏ annotation trùng.
-- Giữ annotation tùy chỉnh, đồng thời tắt instrumentation tự động tương ứng bằng property.
-- Dùng ObservationPredicate để loại những observation không cần ghi nhận.
-- Dùng skip predicate của aspect khi một nhóm method đã được thành phần khác xử lý.
+- Keep auto-instrumentation and remove redundant annotations.
+- Keep the custom annotation while disabling the corresponding auto-instrumentation via properties.
+- Use an `ObservationPredicate` to filter out unwanted observations.
+- Use the aspect's skip predicate when a group of methods is already handled by another component.
 
-Không chỉ so sánh tên metric để xác định trùng lặp. Hãy kiểm tra tên, tag, thời điểm ghi và ranh giới thao tác được đo.
+Do not rely solely on comparing metric names to detect duplicates. Check names, tags, recording timing, and the boundaries of the measured operation.
 
-## 8. Tag và cardinality khi dùng annotation
+## 8. Tags and Cardinality When Using Annotations
 
-Annotation có thể thêm tag tĩnh bằng extraTags hoặc tag động bằng @MeterTag. Tag động rất tiện, nhưng cũng là nguồn cardinality cao nếu lấy trực tiếp từ dữ liệu đầu vào.
+Annotations can add static tags via `extraTags` or dynamic tags via `@MeterTag`. Dynamic tags are convenient, but they are also a source of high cardinality if taken directly from input data.
 
-Nên dùng các chiều phân loại có tập giá trị hữu hạn:
+Use classification dimensions with bounded value sets:
 
 ~~~java
 @Timed(
@@ -406,30 +406,30 @@ public PaymentResult authorize(PaymentCommand command) {
 }
 ~~~
 
-Nếu cần tag từ parameter, chuẩn hóa trước khi gắn vào meter. Ví dụ, channel chỉ nhận các giá trị web, mobile hoặc partner. Các giá trị ngoài danh sách có thể được gom vào other.
+If you need a tag from a parameter, normalize it before attaching it to the meter. For example, `channel` should only accept values like `web`, `mobile`, or `partner`. Values outside the list can be grouped into `other`.
 
-Không dùng các giá trị sau làm metric tag:
+Do not use the following values as metric tags:
 
-- order ID, customer ID hoặc user ID.
-- request ID, trace ID hoặc session ID.
-- Email, số điện thoại hoặc dữ liệu cá nhân.
-- Raw URL, query string hoặc nội dung payload.
-- Exception message có chứa dữ liệu đầu vào.
+- Order ID, customer ID, or user ID.
+- Request ID, trace ID, or session ID.
+- Email, phone number, or personal data.
+- Raw URL, query string, or payload content.
+- Exception messages containing input data.
 
-Với lỗi, dùng exception class hoặc nhóm lỗi đã chuẩn hóa thay vì message tùy ý. Với request, dùng route template như /orders/{id} thay cho raw path.
+For errors, use the exception class or a normalized error category instead of arbitrary messages. For requests, use a route template like `/orders/{id}` instead of the raw path.
 
-## 9. Kiểm thử annotation instrumentation
+## 9. Testing Annotation Instrumentation
 
-Kiểm thử annotation cần xác nhận hai việc riêng:
+Testing annotations requires verifying two separate things:
 
-1. Method có annotation đúng.
-2. Thành phần AOP thực sự intercept lời gọi và ghi metric vào registry.
+1. The method has the right annotation.
+2. The AOP component actually intercepts the call and records the metric into the registry.
 
-Chỉ dùng reflection để xác nhận annotation tồn tại chưa chứng minh aspect hoạt động.
+Using reflection alone to confirm an annotation is present does not prove the aspect works.
 
-### Kiểm thử @Timed qua Spring context
+### Testing @Timed Through the Spring Context
 
-Ví dụ test tích hợp với SimpleMeterRegistry:
+Integration test example with `SimpleMeterRegistry`:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -464,13 +464,13 @@ class TimedAnnotationIntegrationTest {
 }
 ~~~
 
-Test cần có AspectJ dependency và PaymentService là Spring bean. Nếu dùng aspect thủ công, hãy đăng ký TimedAspect trong test configuration thay cho annotation scanning. Không bật cả hai cơ chế trong cùng test.
+The test requires the AspectJ dependency and `PaymentService` to be a Spring bean. If using manual aspects, register `TimedAspect` in the test configuration instead of annotation scanning. Do not enable both mechanisms in the same test.
 
-Tên và tag phải khớp cấu hình annotation. Nếu metric không xuất hiện, kiểm tra registry được inject, property annotation scanning, dependency AspectJ và lời gọi có đi qua proxy không.
+Names and tags must match the annotation configuration. If the metric does not appear, check the injected registry, annotation scanning property, AspectJ dependency, and whether the call goes through a proxy.
 
-### Kiểm thử @Counted
+### Testing @Counted
 
-Có thể kiểm tra số lần gọi và tag kết quả:
+You can verify the call count and result tags:
 
 ~~~java
 assertThat(registry.get("invoice.generate.calls")
@@ -481,56 +481,56 @@ assertThat(registry.get("invoice.generate.calls")
         .isEqualTo(1.0);
 ~~~
 
-Với test failure, tạo method có thể ném exception đã biết và xác nhận counter có tag result=failure cùng exception class tương ứng. Không nên bắt exception rồi bỏ qua nếu mục tiêu test là xác nhận aspect giữ nguyên hành vi ném lỗi của method.
+For failure tests, create a method that throws a known exception and verify that the counter has `result=failure` along with the corresponding exception class tag. Do not catch and swallow the exception if the test aims to verify that the aspect preserves the method's exception-throwing behavior.
 
-### Kiểm thử self-invocation
+### Testing Self-Invocation
 
-Tạo hai method trong cùng bean: method ngoài gọi method được annotate nội bộ. So sánh với trường hợp method được gọi từ một bean khác qua proxy. Test này giúp phát hiện instrumentation bị bỏ qua do self-invocation.
+Create two methods in the same bean: an outer method calling an annotated method internally. Compare with calling the method from another bean through a proxy. This test helps catch instrumentation bypassed by self-invocation.
 
-### Kiểm thử tránh đo trùng
+### Testing to Prevent Duplicate Measurements
 
-Nếu ứng dụng có auto-instrumentation cho controller hoặc repository, hãy kiểm tra một thao tác chỉ tạo số observation mong đợi. Test nên xác nhận count và tag cụ thể, không chỉ kiểm tra meter tồn tại.
+If the application has auto-instrumentation for controllers or repositories, verify that a single operation produces only the expected number of observations. Tests should assert specific counts and tags rather than only checking that a meter exists.
 
-## 10. Các lỗi thường gặp
+## 10. Common Mistakes
 
-| Lỗi | Biểu hiện | Cách xử lý |
+| Mistake | Symptom | Fix |
 | --- | --- | --- |
-| Chỉ thêm @Timed rồi chờ có metric | Method chạy nhưng Timer không xuất hiện | Đăng ký TimedAspect hoặc bật annotation scanning |
-| Chỉ thêm @Counted mà thiếu CountedAspect | Counter không tăng | Cấu hình thành phần thực thi |
-| Thiếu AspectJ weaver hoặc AOP proxy | Annotation không được intercept | Thêm dependency và kiểm tra proxy configuration |
-| Gọi method qua self-invocation | Không có metric cho method nội bộ | Tách method sang bean khác hoặc dùng weaving |
-| Annotate private/final method | Proxy không intercept được | Chọn method có thể được proxy |
-| Bật cả TimedAspect và annotation scanning | Timer bị ghi hai lần | Chỉ dùng một cơ chế cho cùng method |
-| Annotate controller đã có HTTP metrics | Có quan sát trùng lặp | Giữ một nguồn instrumentation |
-| Đo method trả Future như method đồng bộ | Thời lượng có thể kết thúc quá sớm | Dùng CompletionStage support hoặc Observation phù hợp |
-| Dùng @MeterTag với ID động | Cardinality tăng nhanh | Chuẩn hóa thành enum hoặc nhóm hữu hạn |
-| Nghĩ @Observed chỉ tạo Timer | Bỏ qua khả năng tạo trace hoặc handler khác | Hiểu ObservationRegistry và ObservationHandler |
-| Test annotation chỉ bằng reflection | Không phát hiện AOP không chạy | Test qua Spring bean proxy và kiểm tra MeterRegistry |
+| Adding only `@Timed` and waiting for metrics | Method runs but `Timer` does not appear | Register `TimedAspect` or enable annotation scanning |
+| Adding only `@Counted` without `CountedAspect` | Counter does not increment | Configure the execution component |
+| Missing AspectJ weaver or AOP proxy | Annotation is not intercepted | Add the dependency and check proxy configuration |
+| Calling method via self-invocation | No metric for the internal method | Move method to another bean or use weaving |
+| Annotating `private`/`final` methods | Proxy cannot intercept them | Choose methods that can be proxied |
+| Enabling both `TimedAspect` and annotation scanning | `Timer` is recorded twice | Use only one mechanism for the same method |
+| Annotating controllers that already have HTTP metrics | Duplicate observations appear | Keep a single source of instrumentation |
+| Timing a `Future`-returning method as synchronous | Duration may end too early | Use `CompletionStage` support or an appropriate `Observation` |
+| Using `@MeterTag` with dynamic IDs | Cardinality grows rapidly | Normalize into enums or bounded groups |
+| Assuming `@Observed` only creates a `Timer` | Misses trace generation or other handlers | Understand `ObservationRegistry` and `ObservationHandler` |
+| Testing annotations only via reflection | Fails to catch AOP not running | Test through a Spring bean proxy and inspect `MeterRegistry` |
 
-## 11. Checklist thiết kế annotation và AOP
+## 11. Annotation and AOP Design Checklist
 
-Trước khi đưa annotation instrumentation vào ứng dụng, hãy xác nhận:
+Before introducing annotation instrumentation into an application, confirm:
 
-1. Annotation có phản ánh đúng loại phép đo cần tạo không?
-2. Có cần @Timed, @Counted hay @Observed?
-3. Thành phần nào thực thi annotation: TimedAspect, CountedAspect hay Boot scanning?
-4. AspectJ dependency và Spring proxy đã được cấu hình chưa?
-5. Method được gọi qua Spring bean proxy không?
-6. Có self-invocation hoặc method private/final làm mất intercept không?
-7. Method bất đồng bộ được đo đến lúc trả Future hay đến khi Future hoàn tất?
-8. Có instrumentation tự động nào đang đo cùng thao tác không?
-9. Tag tĩnh và động có cardinality thấp không?
-10. Integration test đã xác nhận metric được ghi đúng một lần chưa?
+1. Does the annotation reflect the right kind of measurement needed?
+2. Should you use `@Timed`, `@Counted`, or `@Observed`?
+3. Which component executes the annotation: `TimedAspect`, `CountedAspect`, or Boot scanning?
+4. Are the AspectJ dependency and Spring proxying configured?
+5. Is the method called through a Spring bean proxy?
+6. Is there any self-invocation or `private`/`final` method causing interception to be skipped?
+7. Are asynchronous methods measured until returning the `Future` or until the `Future` completes?
+8. Is any auto-instrumentation already measuring the same operation?
+9. Do static and dynamic tags have low cardinality?
+10. Do integration tests verify the metric is recorded exactly once?
 
-## Kết luận
+## Conclusion
 
-Annotation của Micrometer mô tả ý định đo lường. TimedAspect, CountedAspect hoặc cơ chế annotation scanning của Spring Boot mới đọc metadata, chặn lời gọi method và ghi dữ liệu vào MeterRegistry. @Timed tạo Timer, @Counted tạo Counter, @Observed tạo Observation có thể được chuyển thành metrics hoặc traces, còn @MeterTag bổ sung chiều phân loại cho meter.
+Micrometer annotations describe measurement intent. `TimedAspect`, `CountedAspect`, or Spring Boot's annotation scanning mechanism is what actually reads the metadata, intercepts method calls, and writes data to `MeterRegistry`. `@Timed` creates a `Timer`, `@Counted` creates a `Counter`, `@Observed` creates an `Observation` that can be turned into metrics or traces, and `@MeterTag` adds classification dimensions to meters.
 
-Hãy xác định rõ cơ chế thực thi đang dùng, bảo đảm lời gọi đi qua proxy và tránh tự gọi nội bộ làm bỏ qua aspect. Khi dùng annotation cùng instrumentation tự động, kiểm tra khả năng đo trùng; khi tạo tag động, chuẩn hóa giá trị để cardinality có giới hạn. Kiểm thử qua Spring context và MeterRegistry giúp xác nhận phép đo thực sự được ghi thay vì chỉ tồn tại dưới dạng annotation trong source code.
+Clearly identify the execution mechanism in use, ensure calls pass through proxies, and avoid internal self-calls that bypass aspects. When using annotations alongside auto-instrumentation, check for duplicate measurements; when creating dynamic tags, normalize values to keep cardinality bounded. Testing through the Spring context and `MeterRegistry` confirms that measurements are actually recorded rather than merely existing as annotations in source code.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer: Timers và @Timed](https://docs.micrometer.io/micrometer/reference/concepts/timers.html) — TimedAspect, thời điểm ghi nhận, CompletionStage và MeterTag.
-- [Micrometer: Counters và @Counted](https://docs.micrometer.io/micrometer/reference/concepts/counters.html) — CountedAspect, kết quả success/failure và MeterTag.
-- [Spring Boot: Observability annotations support](https://docs.spring.io/spring-boot/reference/actuator/observability.html) — bật annotation scanning, dependency AspectJ và cảnh báo duplicate observations.
-- [Spring Framework: Proxying mechanisms](https://docs.spring.io/spring-framework/reference/core/aop/proxying.html) — JDK proxy, CGLIB, self-invocation và giới hạn method.
+- [Micrometer: Timers and @Timed](https://docs.micrometer.io/micrometer/reference/concepts/timers.html) — `TimedAspect`, recording timing, `CompletionStage`, and `MeterTag`.
+- [Micrometer: Counters and @Counted](https://docs.micrometer.io/micrometer/reference/concepts/counters.html) — `CountedAspect`, success/failure results, and `MeterTag`.
+- [Spring Boot: Observability annotations support](https://docs.spring.io/spring-boot/reference/actuator/observability.html) — enabling annotation scanning, AspectJ dependencies, and duplicate observation warnings.
+- [Spring Framework: Proxying mechanisms](https://docs.spring.io/spring-framework/reference/core/aop/proxying.html) — JDK proxies, CGLIB, self-invocation, and method limitations.

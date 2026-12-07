@@ -1,86 +1,86 @@
-# Xử lý missing data, maintenance và status correction
+# Handling Missing Data, Maintenance, and Status Corrections
 
-Một đợt bảo trì đã được thông báo trước, monitor đang mute nhưng SLO vẫn giảm. Ở một dịch vụ khác, telemetry biến mất trong mười phút mà SLO vẫn cao. Hai tình huống này có thể đều phù hợp với cấu hình đang dùng.
+A scheduled maintenance window was announced in advance and monitors are muted, yet the SLO still drops. On another service, telemetry disappears for ten minutes while the SLO stays high. Both situations can match the configurations in use.
 
-Muốn diễn giải đúng, cần tách ba câu hỏi:
+To interpret accurately, separate three questions:
 
-1. Dữ liệu quan sát có đầy đủ không?
-2. Thông báo nào cần tạm ngưng trong bảo trì?
-3. Khoảng nào được điều chỉnh trong phép tính SLO theo chính sách chất lượng?
+1. Is observation data complete?
+2. Which notifications should be silenced during maintenance?
+3. Which intervals are adjusted in the SLO calculation under quality policy?
 
-**Missing data liên quan đến khả năng đo; downtime liên quan đến thông báo; status correction thay đổi cách tính SLO.** Chúng có thể xuất hiện cùng một thời gian nhưng không tự thay thế nhau.
+**Missing data relates to measurability; downtime relates to notifications; status correction changes how the SLO is calculated.** They can happen at the same time, yet do not substitute for one another.
 
-Bài học hướng dẫn xử lý ba vấn đề trong Datadog, bao gồm khác biệt giữa metric-based, monitor-based và Time Slice SLO. Các ví dụ giúp kiểm tra tử số, mẫu số và phạm vi trước khi dùng kết quả để báo cáo hoặc ưu tiên công việc.
+This lesson guides handling all three in Datadog, including differences among metric-based, monitor-based, and Time Slice SLOs. Examples help verify numerators, denominators, and scopes before using results for reporting or prioritizing work.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt thiếu traffic với thiếu telemetry.
-- Đọc quy tắc missing data theo từng loại SLO.
-- Chuẩn bị maintenance có phạm vi rõ.
-- Tính tác động của status correction.
-- Chọn một SLO hoặc một tập SLO bằng tags mà hiểu phạm vi ảnh hưởng.
-- Lưu bằng chứng và đối chiếu kết quả sau khi điều chỉnh.
+- Distinguish missing traffic from missing telemetry.
+- Read missing-data rules for each SLO type.
+- Prepare maintenance records with clear scope.
+- Calculate the impact of status corrections.
+- Select one SLO or a tag-matched set of SLOs while understanding affected scope.
+- Save evidence and reconcile results after adjustments.
 
-Tên dịch vụ, tag, số liệu và mã thay đổi trong bài là ví dụ tự xây dựng. Bài không thực hiện thao tác trên tổ chức Datadog thật.
+Service names, tags, figures, and change IDs in this lesson are self-constructed examples. The lesson does not perform actions on a real Datadog organization.
 
-## 1. Tách quan sát, thông báo và phép tính chất lượng
+## 1. Separating Observation, Notification, and Quality Calculation
 
-### 1.1. Một khoảng thời gian có nhiều lớp ý nghĩa
+### 1.1. One Time Interval Has Multiple Layers of Meaning
 
-Giả sử nhóm Checkout nâng cấp database từ 22:00 đến 22:30:
+Suppose the Checkout team upgrades a database from 22:00 to 22:30:
 
 ```text
-Công việc:
-  thay đổi database theo kế hoạch.
+Work:
+  planned database change.
 
-Dịch vụ:
-  có thể chậm hoặc lỗi trong một phần cửa sổ.
+Service:
+  may be slow or fail during part of the window.
 
-Quan sát:
-  metrics, logs và traces có thể vẫn đầy đủ,
-  hoặc một nguồn thu thập bị gián đoạn.
+Observation:
+  metrics, logs, and traces may remain complete,
+  or an ingestion source may be interrupted.
 
-Thông báo:
-  một số monitor được mute theo phạm vi.
+Notifications:
+  some monitors are muted by scope.
 
 SLO:
-  có hoặc không có correction tùy chính sách đã thống nhất.
+  with or without correction depending on agreed policy.
 ```
 
-Biết công việc được lên lịch chưa đủ để suy ra cách tính SLO. Biết không có thông báo cũng chưa đủ để kết luận không có tác động.
+Knowing work was scheduled is not enough to infer how the SLO calculates. Knowing no alert fired is not enough to conclude there was no impact.
 
-### 1.2. Bảng phân biệt
+### 1.2. Distinction Table
 
-| Khái niệm | Câu hỏi chính | Bằng chứng cần xem |
+| Concept | Primary Question | Evidence to Inspect |
 | --- | --- | --- |
-| Missing data | Có đủ quan sát để đánh giá không? | Nguồn telemetry, traffic tham chiếu, thời điểm dữ liệu cuối |
-| Maintenance window | Công việc và tác động đã biết nằm ở đâu, khi nào? | Hồ sơ thay đổi, phạm vi, owner, thời gian thực tế |
-| Monitor downtime hoặc mute | Thông báo nào tạm ngưng? | Selector monitor, group scope, lịch hiệu lực |
-| SLO status correction | Khoảng nào được xử lý khác trong phép tính SLO? | SLO đích, lịch correction, category và lý do |
-| Sự cố thực tế | Người dùng bị ảnh hưởng ra sao? | Lỗi, latency, kết quả nghiệp vụ và dữ liệu điều tra |
+| Missing data | Are there enough observations to evaluate? | Telemetry sources, reference traffic, last datapoint timestamp |
+| Maintenance window | Where and when do planned work and known impact sit? | Change record, scope, owner, actual timestamps |
+| Monitor downtime or mute | Which notifications are paused? | Monitor selector, group scope, effective schedule |
+| SLO status correction | Which interval is treated differently in SLO math? | Target SLO, correction schedule, category, and reason |
+| Actual incident | How were users impacted? | Errors, latency, business outcomes, and investigation data |
 
-Một thao tác có thể hợp lệ ở một lớp nhưng chưa giải quyết lớp khác. Ví dụ, sửa kết nối Agent giúp khôi phục dữ liệu; nó không tự xóa các request lỗi mà người dùng đã trải qua.
+An action may be valid at one layer without resolving another. For instance, fixing Agent connectivity restores data; it does not erase failed requests users experienced.
 
-### 1.3. Đừng coi kết quả cao là bằng chứng duy nhất
+### 1.3. Do Not Treat High Results as Sole Evidence
 
-SLO cao có thể đến từ chất lượng tốt, mẫu số ít, dữ liệu không đầy đủ hoặc các correction đang áp dụng. Cần đọc cùng định nghĩa phép đo và các ngoại lệ.
+A high SLO can come from good quality, a small denominator, incomplete data, or active corrections. Read it alongside the measurement definition and exceptions.
 
-Một báo cáo có ích nên trả lời:
+A useful report should answer:
 
 ```text
-Chất lượng quan sát được là bao nhiêu?
-Có khoảng nào chưa quan sát đủ?
-Có khoảng nào được điều chỉnh theo chính sách?
-Những điều đó ảnh hưởng kết luận thế nào?
+What is the observed quality?
+Were any intervals insufficiently observed?
+Were any intervals adjusted by policy?
+How do those affect the conclusion?
 ```
 
-## 2. Phân loại missing data trước khi chọn cách xử lý
+## 2. Classifying Missing Data Before Choosing How to Handle It
 
-### 2.1. Không có nhu cầu thật
+### 2.1. No Genuine Demand
 
-Một endpoint xuất báo cáo có thể không nhận request cuối tuần. Không có sự kiện trong phạm vi không tự đồng nghĩa lỗi dịch vụ.
+A report-export endpoint may receive no requests over the weekend. Having zero events in scope does not by itself mean a service failure.
 
-Với SLI theo request:
+For a request-based SLI:
 
 ```text
 G = 0
@@ -88,506 +88,506 @@ B = 0
 N = G + B = 0
 ```
 
-Phép chia `G/N` không xác định. Nếu muốn biết dịch vụ có thể phản hồi khi chưa có người dùng, cần tín hiệu khác như kiểm tra chủ động hoặc sức khỏe thành phần phù hợp.
+The division `G/N` is undefined. To know whether the service can respond when users are absent, you need another signal such as active checks or appropriate component health.
 
-### 2.2. Người dùng có hoạt động nhưng telemetry không đến
+### 2.2. Users Are Active but Telemetry Does Not Arrive
 
-Ví dụ:
+Example:
 
 ```text
-Gateway cho thấy có request.
-Ứng dụng có logs của request.
-Metric dùng cho SLO lại ngừng có điểm mới.
+Gateway shows requests arriving.
+Application has request logs.
+Metric used for the SLO stops receiving new points.
 ```
 
-Giả thuyết điều tra có thể là:
+Investigative hypotheses might include:
 
-- Đường gửi telemetry gián đoạn.
-- Cấu hình thu thập đổi.
-- Metric hoặc tag bị thay tên.
-- Bộ lọc chỉ chọn một phần dữ liệu.
-- Dữ liệu đến chậm so với thời điểm đang xem.
+- Telemetry delivery path interrupted.
+- Collection configuration changed.
+- Metric or tag renamed.
+- Filter selects only a subset of data.
+- Data arrives delayed relative to the viewed time.
 
-Các giả thuyết cần được kiểm tra bằng bằng chứng. Không chọn correction ngay khi thấy một khoảng trống.
+Hypotheses must be tested with evidence. Do not immediately apply a correction when spotting a gap.
 
-### 2.3. Dịch vụ ngừng hoạt động khiến mất cả dữ liệu
+### 2.3. Service Outage Stops Data Too
 
-Nếu một tiến trình vừa phục vụ vừa gửi heartbeat bị dừng, thiếu heartbeat có thể là dấu hiệu của sự cố thật.
+If a process that both serves requests and emits heartbeats stops, missing heartbeats may signal a real outage.
 
-Ngược lại, một metric chỉ xuất hiện khi có lỗi có thể im lặng trong lúc hệ thống bình thường. “Không có điểm mới” có ý nghĩa khác nhau tùy nguồn.
+Conversely, a metric emitted only on errors can stay silent while the system runs normally. "No new points" means different things depending on the source.
 
-Đặc tả nên ghi:
+Specifications should record:
 
 ```text
-Nguồn có phải báo liên tục không?
-Nếu không có traffic, nguồn có gửi zero không?
-Điểm đo nằm trước hay sau vị trí có thể hỏng?
-Nguồn nào độc lập để xác nhận tình trạng thực tế?
+Is the source expected to report continuously?
+If there is no traffic, does the source emit zero?
+Does the measurement point sit upstream or downstream of failure points?
+What independent source confirms actual state?
 ```
 
-### 2.4. Bảng chẩn đoán ban đầu
+### 2.4. Initial Diagnostic Table
 
-| Quan sát | Câu hỏi tiếp theo |
+| Observation | Next Question |
 | --- | --- |
-| Good và Bad đều biến mất | Có request thật không, đường thu thập còn hoạt động không? |
-| Chỉ Bad biến mất | Không còn lỗi hay phân loại Bad đã bị hỏng? |
-| Chỉ một region mất dữ liệu | Dịch vụ, tag hoặc integration của region có đổi không? |
-| Monitor vẫn giữ ALERT rất lâu | Dữ liệu mới còn đến hay đang giữ trạng thái cũ? |
-| SLO tăng lên 100% sau khoảng trống | Những sự kiện nào đang được tính và bị bỏ qua? |
+| Both Good and Bad disappear | Are there real requests, is the collection pipeline running? |
+| Only Bad disappears | Are errors gone, or did Bad classification break? |
+| Only one region loses data | Did that region's service, tags, or integration change? |
+| Monitor stays ALERT for a long time | Is new data still arriving, or is it retaining old status? |
+| SLO jumps to 100% after a gap | Which events are being counted vs. skipped? |
 
-Bảng này giúp điều tra dữ liệu; nó không tự quyết định khoảng trống là Good hay Bad.
+This table aids data investigation; it does not automatically decide whether a gap is Good or Bad.
 
-## 3. Missing data được tính khác nhau theo loại SLO
+## 3. Missing Data Is Calculated Differently by SLO Type
 
-### 3.1. So sánh ngắn
+### 3.1. Brief Comparison
 
-Datadog xử lý missing data theo loại: metric-based bỏ qua phần thiếu, monitor-based theo monitor nguồn, Time Slice tính thiếu dữ liệu là uptime. [Datadog SLO Type Comparison](https://docs.datadoghq.com/service_level_objectives/guide/slo_types_comparison/).
+Datadog handles missing data by type: metric-based skips missing portions, monitor-based follows the source monitor, Time Slice counts missing data as uptime. [Datadog SLO Type Comparison](https://docs.datadoghq.com/service_level_objectives/guide/slo_types_comparison/).
 
-| Loại | Điều phải kiểm tra trước khi diễn giải |
+| Type | What Must Be Checked Before Interpreting |
 | --- | --- |
-| Metric-based | Số Good/Bad có phản ánh đủ sự kiện không? |
-| Monitor-based | Monitor làm gì khi query không có dữ liệu? |
-| Time Slice | Có lát được tính uptime chỉ vì thiếu dữ liệu không? |
+| Metric-based | Do Good/Bad counts reflect all events? |
+| Monitor-based | What does the monitor do when the query has no data? |
+| Time Slice | Were slices counted as uptime solely due to missing data? |
 
-Các quy tắc tính là hành vi của công cụ. Chúng chưa chứng minh trải nghiệm thực tế của người dùng trong khoảng không có quan sát.
+Calculation rules are tool behaviors. They do not prove actual user experience during intervals lacking observation.
 
-### 3.2. Metric-based: kết quả chỉ phản ánh tập sự kiện đã ghi nhận
+### 3.2. Metric-Based: Results Reflect Only Recorded Events
 
-Ví dụ:
+Example:
 
 ```text
-Metric SLO ghi nhận:
-  9.900 Good
+Metric SLO records:
+  9,900 Good
   100 Bad
-  Tổng 10.000
-  Tỷ lệ = 99%.
+  Total 10,000
+  Ratio = 99%.
 
-Nguồn tham chiếu cho thấy:
-  có thêm hoạt động chưa được ghi nhận đầy đủ.
+Reference source shows:
+  additional activity was not completely recorded.
 ```
 
-Bạn có thể nói tỷ lệ trên 10.000 sự kiện đã ghi nhận là 99%. Chưa đủ cơ sở để khẳng định đó là tỷ lệ toàn bộ hoạt động thực tế nếu phần còn thiếu chưa được hiểu.
+You can state the ratio on the 10,000 recorded events is 99%. There is insufficient basis to claim that is the ratio for all real activity until the missing part is understood.
 
-Không tự chèn sự kiện Good để bù khoảng trống. Cần sửa nguồn đo và ghi rõ giới hạn của giai đoạn chưa đủ dữ liệu.
+Do not inject Good events to fill gaps. Fix the measurement source and note the limitation for the under-observed period.
 
-### 3.3. Monitor-based: đọc On Missing Data
+### 3.3. Monitor-Based: Read On Missing Data
 
-Với metric monitor, lựa chọn missing data được ánh xạ sang SLO như sau. [Migrating to On Missing Data Configuration](https://docs.datadoghq.com/monitors/guide/on_missing_data/).
+For metric monitors, missing-data choices map to SLOs as follows. [Migrating to On Missing Data Configuration](https://docs.datadoghq.com/monitors/guide/on_missing_data/).
 
-| Cấu hình | Cách tính trong SLO |
+| Setting | Calculation in SLO |
 | --- | --- |
 | Show OK | Uptime |
 | Show NO DATA | Uptime |
 | Show NO DATA and notify | Downtime |
-| Show last known status | Theo trạng thái cũ |
-| Evaluate as zero | Theo kết quả so zero với threshold |
+| Show last known status | Follows previous status |
+| Evaluate as zero | Follows zero compared against threshold |
 
-Ví dụ:
+Example:
 
 ```text
-Số lỗi > 10:
-  zero không vượt ngưỡng đó.
+Error count > 10:
+  zero does not exceed that threshold.
 
-Số heartbeat < 1:
-  zero đạt điều kiện lỗi đó.
+Heartbeat count < 1:
+  zero meets that failure condition.
 ```
 
-Vì vậy, “evaluate as zero” không có ý nghĩa tốt hoặc xấu cố định. Cần xem điều mà monitor đang đo.
+Therefore, "evaluate as zero" has no fixed good or bad meaning. Check what the monitor measures.
 
-Các monitor API cũ có thể còn dùng `notify_no_data`; không mặc định chúng đã được chuyển sang `on_missing_data`. [Migrating to On Missing Data Configuration](https://docs.datadoghq.com/monitors/guide/on_missing_data/).
+Older API monitors may still use `notify_no_data`; do not assume they have been migrated to `on_missing_data`. [Migrating to On Missing Data Configuration](https://docs.datadoghq.com/monitors/guide/on_missing_data/).
 
-### 3.4. Time Slice: uptime trong phép tính chưa chắc là đã quan sát tốt
+### 3.4. Time Slice: Uptime in Math Does Not Equal Observed Good
 
-Time Slice SLO hiện tính missing data là uptime, đồng thời biểu diễn khoảng thiếu bằng màu xám trên timeline. [Datadog Time Slice SLOs](https://docs.datadoghq.com/service_level_objectives/time_slice/).
+Time Slice SLOs currently count missing data as uptime while displaying missing stretches in gray on the timeline. [Datadog Time Slice SLOs](https://docs.datadoghq.com/service_level_objectives/time_slice/).
 
-Giả sử một dịch vụ ít traffic không có giá trị metric trong nhiều lát. Trước khi báo cáo uptime cao, cần biết:
+Suppose a low-traffic service has no metric values in many slices. Before reporting high uptime, check:
 
-- Nguồn metric có được kỳ vọng xuất hiện liên tục không?
-- Điều kiện chất lượng có thể được đánh giá khi không có request không?
-- Có kiểm tra sẵn sàng độc lập không?
-- Phạm vi người dùng nào chưa được phép đo bao phủ?
+- Is the metric source expected to appear continuously?
+- Can the quality condition be evaluated without requests?
+- Are there independent readiness checks?
+- Which user scope is uncovered by the measurement?
 
-Một lựa chọn đo theo thời gian cần có ý nghĩa rõ trong cả thời gian có traffic và thời gian không có traffic.
+A time-based measurement choice must carry clear meaning both during traffic and during no-traffic periods.
 
-### 3.5. Service Check và Synthetic có chi tiết riêng
+### 3.5. Service Checks and Synthetics Have Specific Details
 
-Service check monitor bỏ qua dữ liệu thiếu được tính tốt; cấu hình cảnh báo khi thiếu được tính xấu. Khi pause Synthetic test, monitor-based SLO loại khoảng thiếu do pause khỏi phép tính. [Datadog Monitor-based SLOs](https://docs.datadoghq.com/service_level_objectives/monitor/).
+A service check monitor that ignores missing data counts as good; configuring it to alert on missing data counts as bad. When a Synthetic test is paused, monitor-based SLOs exclude that pause gap from calculation. [Datadog Monitor-based SLOs](https://docs.datadoghq.com/service_level_objectives/monitor/).
 
-Nếu nhóm pause test trong bảo trì, hãy ghi thời gian pause và ai bật lại. Đừng để một thay đổi thực thi test trở thành ngoại lệ không ai biết trong báo cáo chất lượng.
+If the team pauses tests during maintenance, log the pause window and who re-enables them. Do not let a test-execution change become an undocumented exception in quality reports.
 
-## 4. Maintenance cần được mô tả trước khi điều chỉnh chỉ số
+## 4. Maintenance Must Be Documented Before Adjusting Indicators
 
-### 4.1. Một hồ sơ bảo trì đủ ngữ cảnh
+### 4.1. A Maintenance Record with Sufficient Context
 
-Ví dụ:
+Example:
 
 ```text
 Change: CHG-DEMO-073
-Work: nâng cấp database Checkout
+Work: upgrade Checkout database
 Service: checkout-api
 Environment: prod
 Region: ap-southeast-1
 Planned window: 22:00–22:30 Asia/Ho_Chi_Minh
-Expected symptom: tăng latency và lỗi kết nối trong giai đoạn chuyển đổi
-Owner: nhóm Checkout
-Validation: traffic trở lại, giao dịch kiểm thử thành công,
-            không còn lỗi kết nối mới trong phạm vi kiểm tra
-SLO treatment: ghi riêng theo chính sách đã thống nhất
+Expected symptom: elevated latency and connection errors during cutover
+Owner: Checkout team
+Validation: traffic resumes, test transaction succeeds,
+            no new connection errors within verification scope
+SLO treatment: recorded separately per agreed policy
 ```
 
-Không dùng một cụm “maintenance” để tự mở rộng thời gian hoặc phạm vi điều chỉnh. Công việc có kế hoạch vẫn có thể gây tác động ngoài dự kiến cần xử lý.
+Do not use the word "maintenance" to casually expand adjustment time or scope. Planned work can still cause unexpected impacts needing response.
 
-### 4.2. Mute chỉ tạm ngưng thông báo
+### 4.2. Muting Only Silences Notifications
 
-Downtime mute thông báo nhưng vẫn cho monitor chuyển trạng thái. [Datadog Downtimes](https://docs.datadoghq.com/monitors/downtimes/). Mute monitor không làm thay đổi phép tính monitor-based SLO. [Datadog Monitor-based SLOs](https://docs.datadoghq.com/service_level_objectives/monitor/).
+Downtime mutes notifications while letting the monitor keep transitioning states. [Datadog Downtimes](https://docs.datadoghq.com/monitors/downtimes/). Muting a monitor does not alter monitor-based SLO calculations. [Datadog Monitor-based SLOs](https://docs.datadoghq.com/service_level_objectives/monitor/).
 
-Ví dụ:
+Example:
 
 ```text
-22:00: downtime bắt đầu.
-22:05: monitor chuyển ALERT.
-22:20: monitor về OK.
-22:30: downtime kết thúc.
+22:00: downtime starts.
+22:05: monitor enters ALERT.
+22:20: monitor returns to OK.
+22:30: downtime ends.
 ```
 
-Nếu không có correction hay ngoại lệ khác, thời gian ALERT vẫn là dữ liệu cần xét trong SLO. Nhóm đã biết trước lỗi không làm lỗi trở thành kết quả tốt.
+Without a correction or other exemption, that ALERT duration remains data counted in the SLO. Knowing about failures beforehand does not turn failures into good outcomes.
 
-### 4.3. Phạm vi mute và phạm vi correction cần đối chiếu riêng
+### 4.3. Mute Scope and Correction Scope Must Be Reconciled Separately
 
-Downtime chọn monitor rồi có thể lọc group scope. [Datadog Downtimes](https://docs.datadoghq.com/monitors/downtimes/).
+Downtime selects monitors and can filter group scope. [Datadog Downtimes](https://docs.datadoghq.com/monitors/downtimes/).
 
-Ví dụ nhóm chỉ mute:
+Suppose the team only mutes:
 
 ```text
 checkout-api / ap-southeast-1
 ```
 
-Trong khi SLO được chọn cho correction có thể bao phủ:
+While the SLO chosen for correction may cover:
 
 ```text
-checkout-api / mọi region production
+checkout-api / all production regions
 ```
 
-Không mặc định chọn cùng tên service là hai phạm vi đã bằng nhau. Trước khi áp dụng correction, cần hiểu nó tác động SLO nào và SLO đó đang đo quần thể nào.
+Do not assume picking the same service name makes both scopes equal. Before applying a correction, understand which SLOs it affects and which population those SLOs measure.
 
-Nếu SLO toàn cục bao gồm cả region đang phục vụ bình thường, điều chỉnh toàn bộ cửa sổ có thể tác động đến dữ liệu ngoài phần bảo trì.
+If a global SLO includes regions serving normally, adjusting the entire window can alter data outside the maintenance.
 
-### 4.4. Công việc hoàn tất khác với dữ liệu đã trở lại
+### 4.4. Work Completion Differs from Data Returning
 
-Sau bảo trì, kiểm tra riêng:
+After maintenance, verify separately:
 
 ```text
-Dịch vụ:
-  đã hoạt động đúng chưa?
+Service:
+  is it functioning properly?
 
 Telemetry:
-  đã có dữ liệu mới và đủ phạm vi chưa?
+  is new data arriving with full scope?
 
-Thông báo:
-  downtime nào còn tác động?
+Notifications:
+  which downtimes are still active?
 
 SLO:
-  correction đã kết thúc đúng khoảng chưa?
+  did the correction end at the right boundary?
 ```
 
-Một dashboard xanh trong lúc telemetry chưa khôi phục đầy đủ chưa đủ làm bằng chứng hoàn tất.
+A green dashboard while telemetry has not fully recovered is insufficient proof of completion.
 
-## 5. Status correction thay đổi phép tính, không tái tạo dữ liệu
+## 5. Status Corrections Change Calculation, Not Reconstruct Data
 
-### 5.1. Mục đích và giới hạn
+### 5.1. Purpose and Limits
 
-SLO status correction cho phép xử lý riêng những khoảng như bảo trì có kế hoạch hoặc ngoài giờ thuộc chính sách. Nó tác động SLO status và error budget. [Datadog SLO Corrections API](https://docs.datadoghq.com/api/latest/service-level-objective-corrections/).
+SLO status corrections allow special handling of intervals such as planned maintenance or out-of-hours periods per policy. They affect SLO status and error budget. [Datadog SLO Corrections API](https://docs.datadoghq.com/api/latest/service-level-objective-corrections/).
 
-Correction không tạo lại request bị mất, không sửa logs và không khắc phục dependency hỏng. Một correction cho khoảng thiếu telemetry là quyết định về cách báo cáo, vẫn cần công việc sửa khả năng quan sát.
+Corrections do not recreate lost requests, fix logs, or repair broken dependencies. A correction for a telemetry gap is a reporting decision; observability repair work is still required.
 
-### 5.2. Ba loại SLO có ba cách tính cần nhớ
+### 5.2. Three SLO Types Have Three Calculation Rules to Remember
 
-| Loại SLO | Tác động của correction |
+| SLO Type | Effect of Correction |
 | --- | --- |
-| Metric-based | Bỏ cả Good và Bad trong khoảng correction |
-| Monitor-based | Bỏ khoảng thời gian correction khỏi phép tính |
-| Time Slice | Coi khoảng correction là uptime |
+| Metric-based | Drops both Good and Bad during correction interval |
+| Monitor-based | Excludes correction time interval from calculation |
+| Time Slice | Treats correction interval as uptime |
 
-Đây là khác biệt chính thức giữa các loại. [Datadog SLO Type Comparison](https://docs.datadoghq.com/service_level_objectives/guide/slo_types_comparison/).
+This is the official difference across types. [Datadog SLO Type Comparison](https://docs.datadoghq.com/service_level_objectives/guide/slo_types_comparison/).
 
-Không mô tả chung rằng “correction đổi mọi thứ thành thành công”. Cách diễn giải đó sai đối với việc bỏ dữ liệu khỏi tử số và mẫu số.
+Do not summarize loosely as "correction turns everything into success." That wording is wrong when data is dropped from numerator and denominator.
 
-### 5.3. Tách bốn quyết định trong một hồ sơ
+### 5.3. Separate Four Decisions in One Record
 
 ```text
-1. Nguyên nhân:
-   bảo trì, ngoài giờ, triển khai hoặc tình huống khác.
+1. Reason:
+   maintenance, outside business hours, deployment, or other.
 
-2. Phạm vi:
-   SLO nào được tác động?
+2. Scope:
+   which SLOs are affected?
 
-3. Thời gian:
-   khoảng chính xác và múi giờ.
+3. Timing:
+   exact interval and timezone.
 
-4. Cách sử dụng:
-   vì sao khoảng đó được xử lý riêng
-   và người đọc báo cáo cần biết điều gì?
+4. Usage:
+   why that interval is handled separately
+   and what report readers need to know.
 ```
 
-Một category đúng chưa đủ nếu thời gian hoặc SLO đích sai.
+The right category is not enough if the timing or target SLO is wrong.
 
-## 6. Tính correction cho metric-based SLO
+## 6. Calculating Corrections for Metric-Based SLOs
 
-### 6.1. Bỏ cả sự kiện tốt và xấu
+### 6.1. Dropping Both Good and Bad Events
 
-Giả sử cửa sổ quan sát có:
+Suppose an observation window has:
 
 ```text
-Good toàn cửa sổ: 9.800
-Bad toàn cửa sổ:    200
-Tổng:            10.000
-SLI ban đầu:     98%
+Window total Good: 9,800
+Window total Bad:    200
+Total:            10,000
+Initial SLI:         98%
 ```
 
-Trong khoảng correction:
+Inside the correction interval:
 
 ```text
-Good: 1.850
+Good: 1,850
 Bad:    150
-Tổng: 2.000
+Total: 2,000
 ```
 
-Sau khi bỏ khoảng đó:
+After dropping that interval:
 
 ```text
-Good còn được tính:
-  9.800 - 1.850 = 7.950
+Remaining counted Good:
+  9,800 - 1,850 = 7,950
 
-Bad còn được tính:
+Remaining counted Bad:
   200 - 150 = 50
 
-Tổng còn được tính:
-  10.000 - 2.000 = 8.000
+Remaining counted Total:
+  10,000 - 2,000 = 8,000
 
-SLI sau correction:
-  7.950 / 8.000 × 100 = 99,375%
+SLI after correction:
+  7,950 / 8,000 × 100 = 99.375%
 ```
 
-Không lấy `9.800 + 150` rồi chia cho 10.000. Correction trong ví dụ không biến 150 Bad thành Good.
+Do not calculate `(9,800 + 150) / 10,000`. Corrections in this example do not convert 150 Bad into Good.
 
-### 6.2. Budget tuyệt đối cũng cần được tính lại
+### 6.2. Absolute Budget Must Also Be Recalculated
 
-Với target minh họa 99%:
+With an illustrative 99% target:
 
 ```text
-Trước correction:
-  N = 10.000
-  budget = 10.000 × 1% = 100 Bad
-  thực tế 200 Bad
-  đã dùng 200% budget.
+Before correction:
+  N = 10,000
+  budget = 10,000 × 1% = 100 Bad
+  actual 200 Bad
+  200% budget used.
 
-Sau correction:
-  N = 8.000
-  budget = 8.000 × 1% = 80 Bad
-  còn 50 Bad
-  đã dùng 62,5% budget.
+After correction:
+  N = 8,000
+  budget = 8,000 × 1% = 80 Bad
+  50 Bad remaining
+  62.5% budget used.
 ```
 
-Tỷ lệ và budget thay đổi vì tập sự kiện được tính thay đổi. Đừng giữ nguyên budget 100 sự kiện trong khi đã giảm mẫu số còn 8.000.
+Both ratio and budget change because the counted event set changed. Do not keep the 100-event budget when the denominator shrank to 8,000.
 
-### 6.3. Loại một khoảng tốt có thể làm tỷ lệ giảm
+### 6.3. Dropping a Good Interval Can Lower the Ratio
 
-Ví dụ độc lập:
+Independent example:
 
 ```text
-Ban đầu:
+Initial:
   Good = 990
   Bad = 10
-  N = 1.000
+  N = 1,000
   SLI = 99%.
 
-Correction chỉ chứa 400 Good, không có Bad.
+Correction contains only 400 Good, zero Bad.
 
-Sau correction:
+After correction:
   Good = 590
   Bad = 10
   N = 600
-  SLI ≈ 98,3333%.
+  SLI ≈ 98.3333%.
 ```
 
-Kết quả sau correction thấp hơn vì cùng mười Bad nằm trong mẫu số nhỏ hơn.
+The post-correction result is lower because the same ten Bad events sit in a smaller denominator.
 
-Điều này cho thấy correction không phải nút bảo đảm làm SLO tăng. Hãy chọn khoảng theo chính sách và bằng chứng, không kéo rộng cửa sổ cho đến khi có kết quả mong muốn.
+This shows corrections do not guarantee raising an SLO. Pick intervals by policy and evidence, rather than widening the window until the desired number appears.
 
-### 6.4. Nếu bỏ hết dữ liệu trong cửa sổ
+### 6.4. If All Data in the Window Is Dropped
 
-Nếu correction bao phủ toàn bộ sự kiện đang được tính, mẫu số có thể không còn sự kiện. Khi ấy, đừng tự gán 100% hoặc báo rằng không có tác động.
+If a correction covers every event being counted, the denominator may have zero events left. In that case, do not assign 100% or report zero impact.
 
-Ghi rõ:
+Note clearly:
 
 ```text
-Không còn sự kiện đủ điều kiện trong tập tính sau điều chỉnh.
-Cần xem trạng thái và cách hiển thị thực tế của công cụ.
-Giới hạn này phải đi cùng kết luận báo cáo.
+No eligible events remain in the counted set after adjustment.
+Inspect actual tool status and display.
+This limitation must accompany the report conclusion.
 ```
 
-## 7. Tính correction cho monitor-based và Time Slice SLO
+## 7. Calculating Corrections for Monitor-Based and Time Slice SLOs
 
-### 7.1. Monitor-based loại thời gian khỏi mẫu số
+### 7.1. Monitor-Based Excludes Time from the Denominator
 
-Xét 60 phút đã được phân loại đầy đủ:
+Consider 60 fully classified minutes:
 
 ```text
-50 phút tốt.
-10 phút xấu.
-SLI ban đầu = 50/60 × 100 ≈ 83,3333%.
+50 good minutes.
+10 bad minutes.
+Initial SLI = 50/60 × 100 ≈ 83.3333%.
 ```
 
-Correction dài 20 phút, chứa 12 phút tốt và 8 phút xấu:
+A 20-minute correction contains 12 good minutes and 8 bad minutes:
 
 ```text
-Tổng còn được tính:
-  60 - 20 = 40 phút.
+Remaining counted Total:
+  60 - 20 = 40 minutes.
 
-Tốt còn được tính:
-  50 - 12 = 38 phút.
+Remaining counted Good:
+  50 - 12 = 38 minutes.
 
-Xấu còn được tính:
-  10 - 8 = 2 phút.
+Remaining counted Bad:
+  10 - 8 = 2 minutes.
 
-SLI sau correction:
+SLI after correction:
   38/40 × 100 = 95%.
 ```
 
-Với target 99% của bài tính:
+With a 99% target in this exercise:
 
 ```text
-Budget ban đầu:
-  60 × 1% = 0,6 phút.
+Initial budget:
+  60 × 1% = 0.6 minutes.
 
-Budget sau correction:
-  40 × 1% = 0,4 phút.
+Budget after correction:
+  40 × 1% = 0.4 minutes.
 ```
 
-Các khoảng ngắn ở đây dùng để tính tay, không phải khai báo target một giờ trong Datadog.
+Short intervals here are for manual math, not declaring a one-hour target in Datadog.
 
-### 7.2. Time Slice tính khoảng correction thành uptime
+### 7.2. Time Slice Counts the Correction Interval as Uptime
 
-Với Time Slice, correction được tính là uptime và tổng thời gian giữ nguyên. [Datadog Time Slice SLOs](https://docs.datadoghq.com/service_level_objectives/time_slice/).
+For Time Slice, corrections count as uptime and total time stays unchanged. [Datadog Time Slice SLOs](https://docs.datadoghq.com/service_level_objectives/time_slice/).
 
-Dùng một ví dụ có cùng phân bố thời gian, giả định các mốc thẳng với ranh giới lát:
+Using an example with the same time split, assuming boundaries align with slice edges:
 
 ```text
-Ban đầu:
-  50 phút tốt, 10 phút xấu trên 60 phút.
+Initial:
+  50 good minutes, 10 bad minutes out of 60 minutes.
 
-Correction 20 phút:
-  12 phút vốn tốt vẫn tốt.
-  8 phút vốn xấu được tính uptime.
+20-minute correction:
+  12 originally good minutes remain good.
+  8 originally bad minutes are counted as uptime.
 
-Sau correction:
-  Tốt = 50 + 8 = 58 phút.
-  Xấu = 10 - 8 = 2 phút.
-  Tổng = 60 phút.
+After correction:
+  Good = 50 + 8 = 58 minutes.
+  Bad = 10 - 8 = 2 minutes.
+  Total = 60 minutes.
 
-SLI = 58/60 × 100 ≈ 96,6667%.
+SLI = 58/60 × 100 ≈ 96.6667%.
 ```
 
-Kết quả khác 95% của monitor-based vì mẫu số được xử lý khác nhau. Không dùng hai con số này để kết luận loại nào “chính xác hơn” khi chưa xác định mô hình chất lượng cần đo.
+The result differs from monitor-based's 95% because the denominator is treated differently. Do not use these two figures to claim one type is "more accurate" before deciding which quality model to measure.
 
-### 7.3. Kiểm tra ranh giới và phần chồng lấn
+### 7.3. Checking Boundaries and Overlaps
 
-Khi tính tay, dùng một timeline duy nhất. Nếu hai correction chồng nhau, đừng trừ phần giao hai lần trong bảng đối chiếu.
+When calculating manually, use one single timeline. If two corrections overlap, do not subtract the intersection twice in a reconciliation table.
 
-Ví dụ:
+Example:
 
 ```text
-Khoảng A: [22:00, 22:20)
-Khoảng B: [22:10, 22:30)
+Interval A: [22:00, 22:20)
+Interval B: [22:10, 22:30)
 
-Hợp thời gian:
-  [22:00, 22:30) = 30 phút,
-  không phải 40 phút.
+Union of time:
+  [22:00, 22:30) = 30 minutes,
+  not 40 minutes.
 ```
 
-Đây là cách chuẩn bị bảng kiểm tra thời gian. Khi có nhiều correction, hãy xem các đối tượng đang áp dụng và đối chiếu kết quả công cụ thay vì cộng cơ học duration của từng đối tượng.
+This is how to prepare a time-check table. When multiple corrections exist, inspect which objects apply and compare with tool results rather than mechanically summing object durations.
 
-### 7.4. Thời gian lịch và thời gian được tính có thể khác
+### 7.4. Calendar Time and Counted Time Can Differ
 
-Một SLO mang nhãn 30 ngày có thể có ít hơn 30 ngày trong mẫu số của mô hình loại thời gian, nếu các correction hoặc quy tắc loại trừ áp dụng.
+An SLO labeled 30 days can have fewer than 30 days in the denominator of a time-excluding model if corrections or exclusion rules apply.
 
-Ngược lại, Time Slice giữ tổng thời gian và coi correction là uptime. Báo cáo cần nêu loại SLO để người đọc hiểu đơn vị budget và mẫu số.
+Conversely, Time Slice keeps total time intact and counts corrections as uptime. Reports must state the SLO type so readers understand budget units and denominators.
 
-## 8. Chọn phạm vi correction theo SLO
+## 8. Selecting Correction Scope by SLO
 
-### 8.1. Chọn một SLO hoặc tập SLO bằng tags
+### 8.1. Selecting One SLO or a Set of SLOs by Tags
 
-Datadog có lựa chọn một SLO theo tên hoặc tập SLO theo tag query. Correction theo tags được xét khi tính SLO, nên SLO mới hoặc thay tags để khớp cũng có thể chịu tác động. [Datadog SLO Status Corrections](https://docs.datadoghq.com/service_level_objectives/#tag-based-corrections).
+Datadog lets you select one SLO by name or a set of SLOs via a tag query. Tag-based corrections are evaluated at SLO calculation time, so new SLOs or SLOs whose tags change to match may also be affected. [Datadog SLO Status Corrections](https://docs.datadoghq.com/service_level_objectives/#tag-based-corrections).
 
-Ví dụ lựa chọn:
+Selection examples:
 
 ```text
-Một SLO:
+Single SLO:
   Checkout gateway success — prod.
 
-Theo tags:
+By tags:
   env:prod service:checkout-api
 ```
 
-Trước khi chọn tags, liệt kê SLO dự kiến và các SLO phải không bị ảnh hưởng.
+Before selecting tags, list intended SLOs and SLOs that must remain unaffected.
 
-| SLO minh họa | Kỳ vọng |
+| Illustrative SLO | Expectation |
 | --- | --- |
-| Checkout success / prod | Xem xét theo hồ sơ |
-| Checkout latency / prod | Xem xét riêng xem cùng chính sách không |
-| Checkout success / staging | Không thuộc phạm vi production |
-| Payment success / prod | Không thuộc công việc Checkout |
-| Checkout toàn cầu | Phải xem có rộng hơn region bảo trì không |
+| Checkout success / prod | Review per record |
+| Checkout latency / prod | Review separately whether same policy applies |
+| Checkout success / staging | Outside production scope |
+| Payment success / prod | Outside Checkout work |
+| Global Checkout | Must check if broader than maintenance region |
 
-Tag giống nhau không chứng minh mọi SLO cùng có lý do điều chỉnh. Một SLO latency và một SLO dữ liệu đúng có thể cần cách diễn giải khác nhau trong cùng đợt thay đổi.
+Identical tags do not prove every SLO shares the same adjustment rationale. A latency SLO and a data-correctness SLO may need different interpretations during the same change.
 
-### 8.2. Tag query chọn đối tượng SLO, không phải request
+### 8.2. Tag Queries Select SLO Objects, Not Requests
 
-Một query như:
+A query like:
 
 ```text
 env:prod service:checkout-api
 ```
 
-chọn theo tags gắn lên đối tượng SLO. Nó không phải câu lọc trực tiếp logs, traces hoặc request.
+matches tags attached to SLO objects. It is not a filter directly over logs, traces, or requests.
 
-Đừng sao chép group scope của downtime rồi mặc định correction đang lọc đúng cùng nhóm sự kiện. Cần xem mỗi SLO được chọn vốn có query và phạm vi nào.
+Do not copy a downtime's group scope and assume the correction filters that exact event group. Check the underlying query and scope of each selected SLO.
 
-### 8.3. Thay tags có thể ảnh hưởng cách tính khi xem lại
+### 8.3. Changing Tags Can Affect Calculations Upon Review
 
-Vì scope theo tags được đánh giá khi tính SLO, một thay đổi tags sau khi tạo correction có thể làm tập SLO chịu tác động khác trước.
+Because tag-based scope evaluates when calculating SLOs, changing tags after creating a correction can alter which SLOs are impacted.
 
-Trong quản lý vận hành:
+In operational management:
 
 ```text
-Khi đổi tags của SLO:
-  xem những correction theo tags đang liên quan.
+When changing an SLO's tags:
+  check related tag-based corrections.
 
-Khi tạo SLO mới:
-  xem nó có khớp correction lặp hoặc correction lịch sử không.
+When creating a new SLO:
+  check whether it matches recurring or historical corrections.
 
-Khi so sánh báo cáo:
-  ghi phạm vi và correction tại thời điểm đối chiếu.
+When comparing reports:
+  record scope and active corrections at reconciliation time.
 ```
 
-Không nên dùng tags quản lý quá chung như một cách chọn nhanh khi việc điều chỉnh thực sự chỉ dành cho một đối tượng.
+Avoid overly broad management tags as a shortcut when the adjustment is actually meant for a single object.
 
-### 8.4. Không mặc định có thể đổi mọi thuộc tính sau khi tạo
+### 8.4. Do Not Assume Every Attribute Can Be Changed After Creation
 
-Datadog không cho đổi scope hoặc chuyển một correction giữa one-time và recurring sau khi tạo. [Datadog SLO Status Corrections](https://docs.datadoghq.com/service_level_objectives/#access-in-the-ui).
+Datadog does not allow changing scope or converting a correction between one-time and recurring after creation. [Datadog SLO Status Corrections](https://docs.datadoghq.com/service_level_objectives/#access-in-the-ui).
 
-Do đó, hãy xác định đúng loại và phạm vi trước khi lưu. Nếu thiết kế ban đầu sai, giữ hồ sơ thay đổi và dùng thao tác quản lý thích hợp cho đối tượng đó, thay vì tạo nhiều correction chồng lấn để bù một cách khó kiểm tra.
+Therefore, verify type and scope before saving. If the initial design was wrong, keep a change record and use proper lifecycle management on that object instead of stacking overlapping corrections to compensate in hard-to-audit ways.
 
-## 9. Lập lịch và tạo correction theo hồ sơ đã chuẩn bị
+## 9. Scheduling and Creating Corrections from a Prepared Record
 
-### 9.1. Chuẩn bị dữ liệu đầu vào
+### 9.1. Prepare Input Data
 
 ```text
 Correction intent:
-  xử lý riêng cửa sổ nâng cấp Checkout DB theo chính sách đã thống nhất.
+  handle the Checkout DB upgrade window separately per agreed policy.
 
 Target:
-  SLO ID hoặc tập SLO theo tags đã xem trước.
+  SLO ID or previewed tag-matched SLO set.
 
 Window:
   22:00–22:30 Asia/Ho_Chi_Minh.
@@ -596,46 +596,46 @@ Category:
   Scheduled Maintenance.
 
 Description:
-  CHG-DEMO-073, owner, lý do và đường dẫn bằng chứng.
+  CHG-DEMO-073, owner, reason, and evidence link.
 
 Verification:
-  so sánh tử số/mẫu số hoặc thời gian trước và sau.
+  compare numerators/denominators or time before and after.
 ```
 
-Đây là hồ sơ cho người thực hiện, không phải schema API.
+This is an operator record, not an API schema.
 
-### 9.2. Các loại lý do và lịch
+### 9.2. Reason Categories and Schedules
 
-API correction có các category `Scheduled Maintenance`, `Outside Business Hours`, `Deployment`, `Other`. Lịch lặp dùng `start`, `duration` và `rrule`; các quy tắc được hỗ trợ gồm FREQ, INTERVAL, COUNT, UNTIL, BYDAY. [Create an SLO correction](https://docs.datadoghq.com/api/latest/service-level-objective-corrections/create-an-slo-correction/).
+The correction API provides categories `Scheduled Maintenance`, `Outside Business Hours`, `Deployment`, and `Other`. Recurring schedules use `start`, `duration`, and `rrule`; supported rules include FREQ, INTERVAL, COUNT, UNTIL, and BYDAY. [Create an SLO correction](https://docs.datadoghq.com/api/latest/service-level-objective-corrections/create-an-slo-correction/).
 
-Một cửa sổ ngoài giờ làm việc chỉ phù hợp nếu phạm vi chất lượng đã thống nhất thật sự loại thời gian đó. Dịch vụ vẫn phục vụ khách hàng ban đêm cần được diễn giải theo nghĩa vụ và nhu cầu thực tế.
+An outside-business-hours window is only valid if the agreed quality scope genuinely excludes that time. Services still serving overnight customers must be interpreted against actual obligations and demand.
 
-Với lịch lặp, kiểm tra từng lần xuất hiện, múi giờ và ngày xem lại. Không để một ngoại lệ thử nghiệm thành lịch vô thời hạn mà không ai còn sở hữu.
+For recurring schedules, check every occurrence, timezone, and review date. Do not leave a test exemption running indefinitely without an owner.
 
-### 9.3. Tạo qua giao diện
+### 9.3. Creating via the UI
 
-Mở **SLOs → Corrections → New Correction**, hoặc **Correct status** trong phần chi tiết SLO. Chọn scope, category, lịch và notes rồi Apply. [Datadog SLO Status Corrections](https://docs.datadoghq.com/service_level_objectives/#access-in-the-ui).
+Open **SLOs → Corrections → New Correction**, or **Correct status** inside SLO details. Choose scope, category, schedule, and notes, then Apply. [Datadog SLO Status Corrections](https://docs.datadoghq.com/service_level_objectives/#access-in-the-ui).
 
-Khi thực hành trong môi trường được phép:
+When practicing in an authorized environment:
 
-1. Đối chiếu các SLO được chọn với hồ sơ.
-2. Kiểm tra mốc bắt đầu, kết thúc và múi giờ.
-3. Với lịch lặp, xem các lần xuất hiện dự kiến.
-4. Ghi mô tả đủ để tìm owner và lý do.
-5. Xem lại tổng thể trước khi áp dụng.
-6. Lưu ID correction để kiểm tra đúng đối tượng sau đó.
+1. Cross-check selected SLOs against the record.
+2. Verify start time, end time, and timezone.
+3. For recurring schedules, inspect upcoming occurrences.
+4. Write a description clear enough to identify owner and reason.
+5. Review everything before applying.
+6. Save the correction ID to verify the right object afterward.
 
-Phần thực hành có thể dừng ở việc chuẩn bị hồ sơ nếu chưa có nguồn dữ liệu hoặc môi trường phù hợp.
+Practice can stop at preparing the record if suitable data sources or environments are unavailable.
 
-### 9.4. Correction được gợi ý từ downtime vẫn cần được xem lại
+### 9.4. Corrections Suggested from Downtime Still Need Review
 
-Khi tạo downtime mới theo monitor tags và có SLO cùng tags, editor có thể gợi ý **Preview SLO Correction**. Người thực hiện vẫn phải xem phạm vi và áp dụng; đây không phải mọi downtime đều tự loại khỏi SLO. [Datadog Downtimes](https://docs.datadoghq.com/monitors/downtimes/).
+When creating a new downtime by monitor tags and SLOs share those tags, the editor may suggest **Preview SLO Correction**. Operators must still review scope and apply it; not every downtime automatically excludes from SLOs. [Datadog Downtimes](https://docs.datadoghq.com/monitors/downtimes/).
 
-Nếu downtime chỉ mute một group còn SLO bao phủ nhiều group, cần đặc biệt kiểm tra phạm vi. Hai thao tác có thể chia sẻ lịch nhưng không cùng đối tượng dữ liệu.
+If the downtime only mutes one group while the SLO covers multiple groups, pay special attention to scope. Two operations may share a schedule without sharing the same data population.
 
-### 9.5. Payload API một lần để đọc cấu trúc
+### 9.5. One-Time API Payload to Read Structure
 
-Ví dụ dưới đây dùng SLO ID thay thế. Timestamp tương ứng 22:00–22:30 giờ Việt Nam ngày 17/01/2027:
+The example below uses a placeholder SLO ID. Timestamps correspond to 22:00–22:30 Vietnam time on 2027-01-17:
 
 ```json
 {
@@ -653,9 +653,9 @@ Ví dụ dưới đây dùng SLO ID thay thế. Timestamp tương ứng 22:00–
 }
 ```
 
-API dùng epoch **seconds** cho start/end, và cần đúng một trong `slo_id` hoặc `slo_query`. Tạo correction yêu cầu quyền `slos_corrections`. [Create an SLO correction](https://docs.datadoghq.com/api/latest/service-level-objective-corrections/create-an-slo-correction/).
+The API uses epoch **seconds** for start/end, and requires exactly one of `slo_id` or `slo_query`. Creating corrections requires the `slos_corrections` permission. [Create an SLO correction](https://docs.datadoghq.com/api/latest/service-level-objective-corrections/create-an-slo-correction/).
 
-Nếu chọn tags, phần nhận diện thay bằng ví dụ:
+If selecting by tags, replace the identifier with an example like:
 
 ```json
 {
@@ -663,224 +663,224 @@ Nếu chọn tags, phần nhận diện thay bằng ví dụ:
 }
 ```
 
-Không giữ đồng thời cả hai cách chọn trong cùng yêu cầu. `timezone` phục vụ hiển thị thời gian; epoch vẫn là thời điểm tuyệt đối. Đừng nhầm seconds với milliseconds.
+Do not include both selectors in the same request. `timezone` controls time display; epoch remains an absolute point in time. Do not confuse seconds with milliseconds.
 
-Bài chỉ trình bày payload để học cách đọc, không gửi yêu cầu API thật.
+This lesson presents the payload to learn structure, not to send real API requests.
 
-## 10. Đối chiếu kết quả sau correction
+## 10. Reconciling Results After a Correction
 
-### 10.1. Dùng cùng cửa sổ trước và sau
+### 10.1. Use the Same Window Before and After
 
-Một bảng kiểm tra nên có:
+A verification table should contain:
 
-| Đại lượng | Trước | Sau |
+| Quantity | Before | After |
 | --- | --- | --- |
-| SLO ID và loại | Ghi lại | Phải đúng đối tượng dự kiến |
-| Khoảng quan sát | Cùng mốc | Cùng mốc |
-| Good/Bad hoặc thời gian | Ghi số đếm | Đối chiếu phần bị tác động |
-| Tổng được tính | Ghi mẫu số | Kiểm tra theo loại SLO |
-| Target | Ghi mức | Xác nhận chưa đổi trong phép so sánh |
-| Correction | Chưa có hoặc danh sách cũ | Danh sách thực sự áp dụng |
+| SLO ID and type | Record | Must be the intended object |
+| Observation span | Same boundaries | Same boundaries |
+| Good/Bad or time | Record counts | Compare affected portion |
+| Counted total | Record denominator | Verify per SLO type |
+| Target | Record level | Confirm unchanged in comparison |
+| Corrections | None or prior list | Actually applied list |
 
-Nếu cửa sổ trượt thay đổi giữa hai ảnh chụp, các sự kiện ra/vào cửa sổ cũng có thể làm kết quả khác. Cố định một khoảng đối chiếu khi công cụ cho phép và ghi rõ thời điểm xem.
+If a rolling window shifts between snapshots, events entering/leaving the window can also change results. Pin a fixed comparison range when the tool allows and note the observation timestamp.
 
-### 10.2. Toggle hiển thị không phải thao tác bỏ correction
+### 10.2. Display Toggle Is Not Removing a Correction
 
-Toggle correction trong phần chi tiết SLO chỉ điều khiển biểu đồ/dữ liệu Performance; overall status và error budget vẫn xét corrections. [Datadog Service Level Objectives](https://docs.datadoghq.com/service_level_objectives/#visualizing-status-corrections).
+The correction toggle in SLO details only controls Performance charts/data; overall status and error budget still account for corrections. [Datadog Service Level Objectives](https://docs.datadoghq.com/service_level_objectives/#visualizing-status-corrections).
 
-Vì vậy, việc tắt hiển thị để xem tác động thô không có nghĩa correction đã bị xóa hoặc các cảnh báo đã chuyển sang cách tính không điều chỉnh.
+Thus, turning off display to view raw impact does not mean the correction was deleted or alerts switched to unadjusted calculations.
 
-Khi gửi ảnh cho người khác, ghi trạng thái hiển thị và danh sách correction liên quan.
+When sharing screenshots with others, note the display toggle state and the list of relevant corrections.
 
-### 10.3. Giữ cả tác động thật và cách tính theo chính sách
+### 10.3. Preserve Both Real Impact and Policy-Based Calculation
 
-Mẫu báo cáo:
+Report template:
 
 ```text
-Sự kiện thực tế:
-  Checkout có lỗi trong giai đoạn chuyển đổi database.
+Actual event:
+  Checkout had errors during database cutover.
 
-Dữ liệu:
-  ghi thời gian và mức bao phủ đã xác minh.
+Data:
+  record timestamps and verified coverage level.
 
-Thông báo:
-  downtime nào được dùng, scope và thời gian.
+Notifications:
+  which downtime was used, scope, and timestamps.
 
-Điều chỉnh SLO:
-  correction ID, SLO đích, category và cửa sổ.
+SLO adjustment:
+  correction ID, target SLO, category, and window.
 
-Kết quả:
-  chỉ số sau điều chỉnh cùng phần dữ liệu bị tác động.
+Result:
+  adjusted indicator alongside affected data portion.
 
-Giới hạn:
-  khoảng nào còn thiếu bằng chứng hoặc chưa được phục hồi đo lường.
+Limitations:
+  which intervals lack evidence or await measurement restoration.
 ```
 
-Báo cáo như vậy giúp người đọc hiểu chất lượng đã xảy ra và quy tắc tính được áp dụng.
+Such reporting helps readers understand both the quality that occurred and the calculation rules applied.
 
-### 10.4. Lưu vết thay đổi
+### 10.4. Maintain Change Audit Trails
 
-Datadog có audit events khi tạo, sửa hoặc xóa SLO/correction, xem qua Event Explorer hoặc Audit History. [Datadog Service Level Objectives](https://docs.datadoghq.com/service_level_objectives/#slo-and-slo-status-correction-audit-events).
+Datadog emits audit events when creating, editing, or deleting SLOs/corrections, viewable via Event Explorer or Audit History. [Datadog Service Level Objectives](https://docs.datadoghq.com/service_level_objectives/#slo-and-slo-status-correction-audit-events).
 
-Bên cạnh dấu vết hệ thống, hồ sơ vận hành nên liên kết tới change, incident hoặc công việc sửa telemetry. Một description chỉ ghi “fix SLO” không đủ giải thích lý do điều chỉnh.
+Alongside system trails, operational records should link to changes, incidents, or telemetry repair tasks. A description saying only "fix SLO" fails to explain why an adjustment occurred.
 
-API có thao tác đọc, cập nhật và xóa correction để quản lý vòng đời đối tượng. [Datadog SLO Corrections API](https://docs.datadoghq.com/api/latest/service-level-objective-corrections/). Khi sửa sai, xác định đúng ID và xem lại kết quả thay vì tạo một correction mới rộng hơn để bù.
+The API supports reading, updating, and deleting corrections for lifecycle management. [Datadog SLO Corrections API](https://docs.datadoghq.com/api/latest/service-level-objective-corrections/). When fixing an error, target the exact ID and re-verify results instead of stacking a wider new correction on top to compensate.
 
-## 11. Điều tra các kết quả bất ngờ
+## 11. Investigating Unexpected Results
 
-### 11.1. Mute rồi mà SLO vẫn giảm
+### 11.1. Muted Yet the SLO Still Drops
 
-Đối chiếu:
+Check:
 
 ```text
-SLO có phải monitor-based không?
-Monitor có còn ALERT không?
-Có correction nào thực sự áp dụng không?
-Correction có đúng SLO và đúng thời gian không?
+Is the SLO monitor-based?
+Did the monitor still enter ALERT?
+Was any correction actually applied?
+Did the correction target the right SLO and right time?
 ```
 
-Nếu chỉ có downtime, SLO vẫn có thể phản ánh thời gian lỗi. Đây là sự khác biệt về mục đích, không tự là lỗi cấu hình.
+If only a downtime existed, the SLO can still reflect error duration. That is a difference in purpose, not automatically a misconfiguration.
 
-### 11.2. Không có dữ liệu nhưng SLO vẫn đạt
+### 11.2. No Data Yet the SLO Still Passes
 
-Kiểm tra:
+Check:
 
-- Loại SLO.
-- Lựa chọn missing data của monitor nếu có.
-- Traffic thực tế và nguồn tham chiếu.
-- Phạm vi query sau các thay đổi tags.
-- Những khoảng đã bị loại hoặc được tính uptime.
+- SLO type.
+- Monitor missing-data setting, if any.
+- Actual traffic and reference sources.
+- Query scope after tag changes.
+- Intervals excluded or counted as uptime.
 
-Kết luận cần nói rõ mức độ chắc chắn. “Chưa có dữ liệu đủ để xác nhận chất lượng” hữu ích hơn việc chỉ gửi một phần trăm cao.
+Conclusions should state certainty clearly. "Insufficient data to confirm quality" is more useful than sending a high percentage alone.
 
-### 11.3. Correction làm SLO thấp hơn
+### 11.3. Correction Lowered the SLO
 
-Xem khoảng correction có chứa nhiều sự kiện hoặc thời gian tốt hay không. Với metric-based và monitor-based, mẫu số bị giảm có thể khiến phần xấu còn lại chiếm tỷ trọng lớn hơn.
+Check whether the corrected interval contained mostly good events or good time. For metric-based and monitor-based SLOs, shrinking the denominator can make remaining bad portions carry greater weight.
 
-Đối chiếu bằng số đếm hoặc bảng thời gian như các ví dụ trước. Không sửa thêm thời gian chỉ để đảo chiều kết quả.
+Verify with counts or a timeline table as in earlier examples. Do not tweak timestamps merely to flip the result direction.
 
-### 11.4. Một SLO không dự kiến cũng bị điều chỉnh
+### 11.4. An Unintended SLO Was Also Adjusted
 
-Kiểm tra correction theo tags:
+Inspect tag-based corrections:
 
 ```text
-SLO có tags nào tại thời điểm tính?
-Query correction chọn những key/value nào?
-Có SLO mới hoặc thay tags sau khi tạo không?
-SLO có bao phủ phạm vi rộng hơn công việc không?
+Which tags did the SLO have at calculation time?
+Which key/values did the correction query select?
+Was a new SLO created or were tags edited after creation?
+Does the SLO cover a broader scope than the work?
 ```
 
-Nếu cần sửa, ghi rõ nguyên nhân và phạm vi đúng. Tránh đổi tags quản lý tùy tiện để né một correction mà không xem các cấu hình khác cũng đang dùng tags đó.
+If fixing is needed, record the cause and proper scope. Avoid editing management tags casually to dodge a correction without checking other configs relying on those tags.
 
-### 11.5. Hai người thấy số khác nhau
+### 11.5. Two People See Different Numbers
 
-Đối chiếu theo thứ tự:
+Reconcile in order:
 
-1. Có cùng SLO ID và loại SLO không?
-2. Có cùng cửa sổ và thời điểm kết thúc không?
-3. Có cùng group hoặc phạm vi hiển thị không?
-4. Có cùng cách hiển thị corrections trong Performance không?
-5. Danh sách correction và dữ liệu mới có thay đổi giữa hai lần xem không?
+1. Same SLO ID and SLO type?
+2. Same window and end timestamp?
+3. Same group or display filter?
+4. Same correction display toggle in Performance?
+5. Did correction lists or new data change between views?
 
-Các câu hỏi này giúp tách khác biệt cách nhìn khỏi sai sót phép tính.
+These questions separate viewing differences from calculation errors.
 
-## 12. Bài thực hành từ dữ liệu thiếu đến quyết định báo cáo
+## 12. Practice Exercise: From Missing Data to Reporting Decisions
 
-### 12.1. Tình huống
+### 12.1. Scenario
 
-Giả sử Checkout có một đợt nâng cấp theo kế hoạch:
+Suppose Checkout has a planned upgrade:
 
 ```text
-22:00–22:30: cửa sổ bảo trì.
-22:05–22:20: lỗi kết nối đã được quan sát.
-22:10–22:15: một nguồn metric bị gián đoạn.
-Downtime chỉ mute monitor Checkout tại một region.
-Có SLO success toàn cục và SLO latency của region.
+22:00–22:30: maintenance window.
+22:05–22:20: connection errors observed.
+22:10–22:15: a metric source interrupted.
+Downtime muted only the Checkout monitor in one region.
+There is a global success SLO and a regional latency SLO.
 ```
 
-Nhiệm vụ đầu tiên không phải tạo correction. Hãy ghi những thông tin còn thiếu:
+The first task is not creating a correction. List the missing information:
 
-- Sự kiện nào đã được quan sát đủ?
-- Có nguồn khác xác nhận khoảng 22:10–22:15 không?
-- Chính sách chất lượng cho phép xử lý riêng khoảng nào?
-- SLO toàn cục có phù hợp để điều chỉnh theo bảo trì một region không?
-- Ai xác nhận phạm vi và thời gian thực tế?
+- Which events were sufficiently observed?
+- Is there another source confirming 22:10–22:15?
+- Which interval does quality policy permit handling separately?
+- Is a global SLO appropriate to adjust for single-region maintenance?
+- Who confirms actual scope and timestamps?
 
-### 12.2. Lập ba dòng quyết định
+### 12.2. Establish Three Decision Tracks
 
 ```text
-Quan sát:
-  sửa nguồn metric và ghi mức bao phủ chưa đầy đủ.
+Observation:
+  fix the metric source and note incomplete coverage.
 
-Thông báo:
-  xác nhận downtime đúng monitor/group,
-  giữ tín hiệu ngoài phạm vi bảo trì.
+Notifications:
+  confirm downtime covers the right monitor/group,
+  keep signals outside maintenance scope active.
 
 SLO:
-  chỉ áp dụng correction cho SLO và cửa sổ đã có lý do;
-  ghi cách tính theo loại SLO.
+  apply correction only to justified SLOs and windows;
+  record calculation per SLO type.
 ```
 
-Ba dòng có thể có owner khác nhau. Người tạo downtime không tự quyết định mọi ngoại lệ trong báo cáo chất lượng.
+The three tracks may have different owners. Whoever creates a downtime does not automatically decide every exemption in quality reporting.
 
-### 12.3. Thực hành tính số
+### 12.3. Numerical Calculation Practice
 
-Dùng dữ liệu metric-based ở phần 6:
+Use the metric-based data from Section 6:
 
 ```text
-Toàn cửa sổ: 9.800 Good, 200 Bad.
-Khoảng correction: 1.850 Good, 150 Bad.
+Full window: 9,800 Good, 200 Bad.
+Correction interval: 1,850 Good, 150 Bad.
 ```
 
-Tính lại:
+Recalculate:
 
-- Good và Bad còn được tính.
-- Mẫu số còn lại.
-- SLI trước/sau.
-- Budget trước/sau ở target 99%.
+- Remaining counted Good and Bad.
+- Remaining denominator.
+- Before/after SLI.
+- Before/after budget at a 99% target.
 
-Sau đó dùng ví dụ 60 phút ở phần 7 để giải thích vì sao monitor-based và Time Slice có kết quả khác nhau.
+Then use the 60-minute example from Section 7 to explain why monitor-based and Time Slice yield different results.
 
-### 12.4. Thực hành kiểm tra scope
+### 12.4. Scope-Checking Practice
 
-Lập bảng gồm:
+Build a table containing:
 
 ```text
-SLO theo tên hoặc ID.
-Tags của SLO.
-Phạm vi dữ liệu mà SLO vốn đo.
-Correction dự kiến áp dụng.
-Lý do SLO đó cần hoặc không cần điều chỉnh.
+SLO by name or ID.
+SLO tags.
+Data scope the SLO inherently measures.
+Proposed correction to apply.
+Reason that SLO does or does not need adjustment.
 ```
 
-Thêm một SLO mới giả định có cùng tags. Giải thích tại sao correction theo tags cần được xem như một quy tắc phạm vi đang được quản lý, không chỉ một danh sách cố định tại ngày tạo.
+Add a hypothetical new SLO sharing the same tags. Explain why tag-based corrections must be treated as a managed scope rule, not just a static list fixed on creation day.
 
-### 12.5. Bằng chứng hoàn tất
+### 12.5. Evidence of Completion
 
-Một kết quả thực hành đủ rõ có:
+A clear exercise output contains:
 
-- Chẩn đoán khoảng dữ liệu thiếu và giới hạn quan sát.
-- Hồ sơ bảo trì với thời gian, múi giờ và owner.
-- Phạm vi downtime độc lập với phạm vi correction.
-- Phép tính đúng cho loại SLO được chọn.
-- SLO đích, correction ID giả định và lý do.
-- Cách đối chiếu trước/sau, cùng lưu vết thay đổi.
+- Diagnosis of the missing-data interval and observation limits.
+- Maintenance record with time, timezone, and owner.
+- Downtime scope kept independent from correction scope.
+- Accurate calculation for the selected SLO type.
+- Target SLO, hypothetical correction ID, and rationale.
+- Before/after reconciliation method along with change audit trail.
 
-## 13. Các nhầm lẫn thường gặp
+## 13. Common Misconceptions
 
-| Nhầm lẫn | Cách diễn giải đúng |
+| Misconception | Correct Interpretation |
 | --- | --- |
-| Không có metric nghĩa là dịch vụ không lỗi | Cần kiểm tra traffic và đường thu thập |
-| NO DATA luôn tính xấu | Phụ thuộc loại SLO và monitor nguồn |
-| Mute tự loại bảo trì khỏi SLO | Mute tác động thông báo; correction là quyết định riêng |
-| Correction tạo lại dữ liệu bị mất | Nó thay cách tính, không tái tạo telemetry |
-| Correction metric-based đổi Bad thành Good | Nó bỏ cả Good và Bad trong khoảng |
-| Correction monitor-based giữ nguyên mẫu số | Khoảng thời gian đó bị loại khỏi phép tính |
-| Time Slice xử lý correction giống monitor-based | Time Slice tính khoảng đó là uptime |
-| Correction chắc chắn làm phần trăm tăng | Loại khoảng tốt có thể làm tỷ lệ còn lại giảm |
-| Tags của downtime và SLO bảo đảm cùng phạm vi | Phải đối chiếu đối tượng và dữ liệu của từng cấu hình |
-| Tắt toggle là bỏ correction khỏi overall | Toggle Performance không xóa tác động overall/budget |
-| Một lịch lặp tạo xong không cần xem lại | Owner, phạm vi và lý do cần còn phù hợp |
-| SLO sau điều chỉnh xanh nghĩa là không có tác động | Báo cáo cần giữ tác động thật cùng quy tắc tính |
+| No metrics means the service has no errors | Must check traffic and collection pipeline |
+| NO DATA always counts as bad | Depends on SLO type and source monitor |
+| Muting auto-excludes maintenance from SLOs | Muting affects notifications; correction is a separate decision |
+| Corrections recreate lost data | They alter calculation, not reconstruct telemetry |
+| Metric-based correction turns Bad into Good | It drops both Good and Bad inside the interval |
+| Monitor-based correction keeps denominator unchanged | That time interval is excluded from calculation |
+| Time Slice handles corrections like monitor-based | Time Slice counts that interval as uptime |
+| Corrections always make percentages go up | Dropping a good interval can lower the remaining ratio |
+| Downtime and SLO tags guarantee identical scope | Must inspect each configuration's target objects and data |
+| Turning off toggle removes correction from overall | Performance toggle does not remove overall/budget impact |
+| Once a recurring schedule is created, no review is needed | Owner, scope, and rationale must stay valid |
+| Green post-adjustment SLO means zero impact | Reports must keep real impact alongside calculation rules |
 
-Một quy trình rõ ràng luôn giữ được ba thông tin: **đã quan sát gì, đã tạm ngưng thông báo gì và đã điều chỉnh phép tính gì**. Khi ba lớp đó có bằng chứng và phạm vi riêng, SLO vẫn hỗ trợ quyết định vận hành ngay cả trong bảo trì hoặc khi telemetry gặp gián đoạn.
+A clear process always preserves three facts: **what was observed, which notifications were paused, and what calculation adjustment was made**. When those three layers carry separate evidence and scopes, SLOs continue supporting operational decisions even during maintenance or telemetry interruptions.

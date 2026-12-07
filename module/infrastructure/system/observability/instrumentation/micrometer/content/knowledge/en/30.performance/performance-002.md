@@ -1,12 +1,12 @@
-# Lưu meter hoặc MeterProvider để hạn chế tạo đối tượng lặp lại
+# Caching Meters or MeterProvider to Reduce Repeated Object Allocations
 
-Trong module `OBSERVABILITY_INSTRUMENTATION_MICROMETER`, instrumentation thường nằm trên đường xử lý được gọi hàng trăm hoặc hàng nghìn lần mỗi giây. Nếu mỗi lần xử lý đều tạo `Meter.Builder`, gắn tag, đăng ký meter rồi mới ghi nhận, ứng dụng sẽ tạo thêm object tạm và thực hiện thao tác tra cứu registry lặp lại. Chi phí riêng lẻ có thể nhỏ, nhưng ở hot path nó tạo thêm allocation và công việc cho garbage collector.
+In the `OBSERVABILITY_INSTRUMENTATION_MICROMETER` module, instrumentation often sits on execution paths called hundreds or thousands of times per second. If every invocation creates a `Meter.Builder`, attaches tags, registers the meter, and only then records a value, the application creates extra temporary objects and performs repeated registry lookups. Individual costs may be small, yet on a hot path they add allocation overhead and extra work for the garbage collector.
 
-Micrometer khuyến nghị giữ tham chiếu đến meter khi tên và tag cố định. Khi một phần tag thay đổi theo kết quả xử lý, `MeterProvider` cho phép tạo trước một template rồi bổ sung các tag biến thiên mà không phải tạo builder mới ở mỗi lần gọi. Cần hiểu registry vẫn định danh meter theo tên và tập tag: tái sử dụng builder hoặc provider không làm mất cardinality nếu tag nhận vô số giá trị khác nhau.
+Micrometer recommends holding a reference to a meter when its name and tags are fixed. When part of the tags varies with processing outcomes, `MeterProvider` lets you create a template upfront and supply only the variable tags without instantiating a new builder on every call. Keep in mind that the registry still identifies meters by name and tag set: reusing a builder or provider does not eliminate cardinality if a tag receives unbounded distinct values.
 
-## 1. Phân biệt tạo meter và ghi nhận dữ liệu
+## 1. Distinguish Meter Creation from Data Recording
 
-Một meter thường được đăng ký một lần trong registry và được cập nhật nhiều lần trong suốt vòng đời ứng dụng. Ví dụ, `Counter` được tạo với tên `orders.created` và tag `channel=web`; mỗi đơn hàng mới chỉ cần gọi `increment()` trên counter đó.
+A meter is typically registered once in the registry and updated many times over the application's lifecycle. For example, a `Counter` is created with the name `orders.created` and tag `channel=web`; each new order simply calls `increment()` on that counter.
 
 ```java
 Counter ordersCreated = Counter.builder("orders.created")
@@ -17,13 +17,13 @@ ordersCreated.increment();
 ordersCreated.increment();
 ```
 
-Hai thao tác increment không tạo hai meter. Chúng cập nhật cùng meter đã đăng ký. Đây là mô hình cần hướng tới: khai báo cấu hình meter ở ranh giới khởi tạo thành phần, sau đó tái sử dụng tham chiếu meter trong các lần xử lý.
+Two increment operations do not create two meters. They update the same registered meter. This is the target pattern: declare meter configuration at component initialization boundaries, then reuse the meter reference across invocations.
 
-Với Spring Boot, bean instrumentation thường là singleton. Có thể inject `MeterRegistry` qua constructor, tạo meter trong constructor và lưu vào field `final`. Service nghiệp vụ chỉ gọi phương thức của bean metrics, không phải tự tạo builder ở mỗi request.
+With Spring Boot, instrumentation beans are usually singletons. You can inject `MeterRegistry` via the constructor, create meters in the constructor, and store them in `final` fields. Business services simply call methods on the metrics bean instead of building meters on every request.
 
-## 2. Registry đã tra cứu và tái sử dụng meter theo định danh
+## 2. The Registry Already Looks Up and Reuses Meters by Identity
 
-Micrometer quản lý meter trong `MeterRegistry`. Một meter được nhận diện bởi tên cùng tập tag; loại meter và các thuộc tính định nghĩa khác cũng phải nhất quán. Khi đăng ký lại cùng định danh trong cùng registry, registry trả về meter đã tồn tại thay vì tạo một meter độc lập khác cho cùng tên/tag.
+Micrometer manages meters inside a `MeterRegistry`. A meter is identified by its name and tag set; meter type and other defining attributes must also remain consistent. When registering the same identity again in the same registry, the registry returns the existing meter instead of creating another independent meter for the same name and tags.
 
 ```java
 Counter first = Counter.builder("orders.created")
@@ -34,16 +34,16 @@ Counter second = Counter.builder("orders.created")
     .tag("channel", "web")
     .register(registry);
 
-// first và second tham chiếu cùng meter trong registry.
+// first and second reference the same meter in the registry.
 ```
 
-Điều đó có nghĩa gọi `register()` lặp lại với cùng định danh không nhất thiết làm số meter tăng. Tuy nhiên, mỗi lần gọi builder vẫn tạo `Builder` và có thể tạo các object tag tạm; registry vẫn phải thực hiện tra cứu để tìm meter. Ở hot path, giữ tham chiếu trực tiếp giúp tránh cả bước dựng builder lẫn tra cứu lặp lại.
+This means calling `register()` repeatedly with the same identity does not necessarily increase the number of meters. However, every builder call still instantiates a `Builder` and may allocate temporary tag objects; the registry still has to perform a lookup to find the meter. On a hot path, keeping a direct reference avoids both builder construction and repeated lookups.
 
-Nếu tag khác nhau, đó là một định danh khác và registry sẽ tạo hoặc lấy một meter khác. Ví dụ `channel=web` và `channel=mobile` là hai time series riêng. Đây là hành vi đúng khi các chiều phân tích có tập giá trị hữu hạn, nhưng nguy hiểm nếu tag lấy từ ID duy nhất của từng request.
+If tags differ, that forms a different identity and the registry creates or retrieves another meter. For instance, `channel=web` and `channel=mobile` are two separate time series. This is proper behavior when analytical dimensions have finite value sets, but dangerous if a tag is taken from a unique per-request ID.
 
-## 3. Trường hợp tag cố định: lưu meter trong field
+## 3. Fixed Tags: Store Meters in Fields
 
-Nếu tên và tag đã biết khi bean khởi tạo, hãy tạo meter một lần rồi giữ trong field:
+If the name and tags are known at bean initialization, create the meter once and store it in a field:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -87,13 +87,13 @@ public class CheckoutMetrics {
 }
 ```
 
-Ở đây, `accepted`, `rejected` và `processing` được tạo một lần khi Spring khởi tạo bean. Mỗi request chỉ gọi `increment()` hoặc `record(...)`. Đây là lựa chọn đơn giản và thường có chi phí thấp nhất khi tag không thay đổi.
+Here, `accepted`, `rejected`, and `processing` are created once when Spring initializes the bean. Each request simply calls `increment()` or `record(...)`. This is the simplest option and usually carries the lowest cost when tags do not vary.
 
-Không cần lưu meter trong một map nếu chỉ có một vài meter cố định; field `final` giúp code rõ ràng và tránh tra cứu theo tên/tag ở mỗi lần xử lý.
+There is no need to store meters in a map when there are only a few fixed meters; `final` fields keep the code clear and avoid lookups by name/tag on each execution.
 
-## 4. Cách thường gây allocation trong hot path
+## 4. Patterns That Commonly Cause Allocations on Hot Paths
 
-Đoạn code sau tạo builder mới mỗi lần method được gọi:
+The following snippet creates a new builder every time the method is called:
 
 ```java
 public void jobCompleted(String status) {
@@ -105,17 +105,17 @@ public void jobCompleted(String status) {
 }
 ```
 
-Nếu method chạy rất thường xuyên, mỗi lần gọi sẽ tạo builder và các cấu trúc tag, sau đó thực hiện tra cứu/đăng ký vào registry. Với một tập `status` nhỏ, registry vẫn có thể trả lại meter cũ cho cùng định danh; vấn đề còn lại là allocation và lookup lặp lại.
+If this method runs very frequently, every call allocates a builder and tag structures, then performs a registry lookup/registration. With a small set of `status` values, the registry can still return the existing meter for the same identity; the remaining issue is repeated allocations and lookups.
 
-Có thể thay bằng `MeterProvider` để tạo template một lần, hoặc tạo sẵn meter cho mọi trạng thái hợp lệ nếu tập giá trị rất nhỏ và cố định. Không nên kết luận rằng mỗi lần gọi `register()` luôn tạo một meter mới; registry được thiết kế để tái sử dụng meter cùng định danh.
+You can replace this with a `MeterProvider` to define a template once, or pre-create meters for every valid status if the value set is very small and fixed. Do not conclude that every `register()` call always creates a brand-new meter; the registry is designed to reuse meters with matching identities.
 
-## 5. MeterProvider là gì?
+## 5. What Is MeterProvider?
 
-`Meter.MeterProvider<T>` là một interface tiện ích để tạo hoặc lấy meter từ một template chung, chỉ bổ sung các tag thay đổi. Builder được cấu hình một lần với tên, description, base unit và các tag cố định; `withRegistry(registry)` tạo provider. Sau đó `withTag(...)` hoặc `withTags(...)` trả về meter theo các tag bổ sung. Provider không phải một cache meter riêng; registry vẫn quản lý việc tạo mới hoặc trả lại meter đã có theo định danh.
+`Meter.MeterProvider<T>` is a utility interface for creating or retrieving meters from a shared template, supplying only variable tags. The builder is configured once with the name, description, base unit, and fixed tags; `withRegistry(registry)` produces the provider. Calling `withTag(...)` or `withTags(...)` then returns the meter for the additional tags. A provider is not a separate meter cache; the registry still manages creating new meters or returning existing ones by identity.
 
-`MeterProvider` có từ Micrometer 1.12.0. API này hiện được hỗ trợ cho `Counter`, `Timer`, `LongTaskTimer` và `DistributionSummary`. Không phải mọi loại meter đều có `withRegistry(...)` trả về provider.
+`MeterProvider` was introduced in Micrometer 1.12.0. This API is currently supported for `Counter`, `Timer`, `LongTaskTimer`, and `DistributionSummary`. Not all meter types expose `withRegistry(...)` returning a provider.
 
-Ví dụ tạo provider cho counter:
+Example of creating a counter provider:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -145,11 +145,11 @@ public class JobMetrics {
 }
 ```
 
-Builder và các thuộc tính cố định chỉ được cấu hình một lần trong constructor. Mỗi lần hoàn tất job, code lấy meter tương ứng với tag `status` bằng provider rồi gọi `increment()`.
+The builder and fixed attributes are configured once in the constructor. Each time a job finishes, the code retrieves the meter corresponding to the `status` tag via the provider and calls `increment()`.
 
-## 6. Dùng MeterProvider cho Timer khi tag chỉ biết sau khi xử lý
+## 6. Using MeterProvider for a Timer When Tags Are Known Only After Execution
 
-Một trường hợp thường gặp là kết quả hoặc trạng thái chỉ được biết sau khi thao tác kết thúc. `Timer.Sample` cho phép bắt đầu đo trước, sau đó chọn timer đích khi đã có kết quả:
+A common scenario is that the outcome or status is only known after an operation finishes. `Timer.Sample` allows starting timing beforehand, then selecting the target timer once the result is available:
 
 ```java
 import io.micrometer.core.instrument.Meter.MeterProvider;
@@ -190,13 +190,13 @@ public class JobExecutionMetrics {
 }
 ```
 
-`Timer.Sample` đo từ lúc `Timer.start(registry)` đến khi `stop(timer)` được gọi. Provider chọn timer có tag trạng thái tương ứng mà không cần dựng `Timer.Builder` sau mỗi job. Nếu thao tác ném exception, `finally` vẫn dừng sample và ghi thời lượng vào timer `status=failure` trước khi exception truyền về caller.
+`Timer.Sample` measures from when `Timer.start(registry)` is called until `stop(timer)` runs. The provider selects the timer with the matching status tag without building a `Timer.Builder` after every job. If the operation throws an exception, the `finally` block still stops the sample and records the duration under `status=failure` before the exception propagates to the caller.
 
-Nếu cần đo cả checked exception, hãy mở rộng chữ ký và nhánh xử lý phù hợp với API nghiệp vụ. Mọi đường kết thúc cần dừng sample đúng một lần. Không gọi `stop()` hai lần cho cùng một sample.
+If you also need to measure checked exceptions, expand the method signature and handling branches to fit your business API. Every exit path must stop the sample exactly once. Never call `stop()` twice on the same sample.
 
-## 7. Khi nào dùng registry lookup trực tiếp?
+## 7. When to Use Direct Registry Lookups?
 
-Nếu tag thay đổi theo ngữ cảnh, không phải lúc nào cũng cần `MeterProvider`. Có thể gọi trực tiếp API registry:
+If tags vary dynamically with context, `MeterProvider` is not always required. You can call the registry API directly:
 
 ```java
 registry.counter(
@@ -206,21 +206,21 @@ registry.counter(
 ).increment();
 ```
 
-Micrometer registry tra cứu meter theo định danh và trả về meter đã có nếu tồn tại. Tài liệu Micrometer lưu ý việc lookup này thường là một hash lookup và đủ nhanh cho phần lớn trường hợp. Nếu cần tối ưu allocation ở hot path, `MeterProvider` tránh tạo builder mới; nếu tag set nhỏ và rất thường dùng, có thể giữ meter cụ thể trong map có giới hạn.
+Micrometer's registry looks up the meter by identity and returns the existing meter if present. Micrometer documentation notes that this lookup is typically a hash lookup and is fast enough for most cases. When you need to optimize allocations on a hot path, `MeterProvider` avoids creating a new builder; if the tag set is small and very hot, you can store specific meters in a bounded map.
 
-Không nên tối ưu mù quáng. Chọn cách đơn giản trước, sau đó đo allocation rate và CPU bằng profiler hoặc benchmark trong workload đại diện. Nếu chi phí lookup không đáng kể so với công việc chính, giữ code dễ hiểu có thể tốt hơn việc thêm cache thủ công.
+Do not optimize blindly. Choose the simple approach first, then measure allocation rates and CPU with a profiler or benchmark under a representative workload. If lookup cost is negligible compared to the main work, keeping readable code may be better than adding manual caches.
 
-## 8. So sánh ba cách tái sử dụng
+## 8. Comparing the Three Reuse Approaches
 
-| Cách | Phù hợp khi | Chi phí mỗi lần ghi | Lưu ý |
+| Approach | Best When | Cost per Recording | Notes |
 | --- | --- | --- | --- |
-| Giữ `Counter`/`Timer` trong field | Tên và toàn bộ tag cố định | Gọi trực tiếp meter | Lựa chọn ưu tiên cho tag tĩnh |
-| Giữ `MeterProvider` | Một phần tag thay đổi theo tập giá trị có kiểm soát | Lấy meter theo tag rồi ghi | Tránh tạo builder mỗi lần; vẫn có lookup theo định danh |
-| Gọi `registry.counter(...)`/`registry.timer(...)` | Cần API ngắn gọn, tần suất vừa phải hoặc tag được xác định tại chỗ | Registry lookup | Thường đủ nhanh cho đa số use case |
+| Keep `Counter`/`Timer` in a field | Name and all tags are fixed | Direct call on the meter | Preferred choice for static tags |
+| Keep a `MeterProvider` | Part of the tags varies across a controlled set | Retrieve meter by tag then record | Avoids creating a builder each time; still performs identity lookup |
+| Call `registry.counter(...)`/`registry.timer(...)` | Need concise API, moderate frequency, or inline tags | Registry lookup | Usually fast enough for most use cases |
 
-Với tập giá trị động rất nhỏ, cố định và được gọi cực thường xuyên, có thể khởi tạo sẵn `EnumMap<Status, Counter>` trong constructor. Cách này bỏ lookup ở mỗi lần ghi nhưng cần quản lý tập meter hữu hạn rõ ràng. `MeterProvider` thường là thỏa hiệp tốt giữa cấu hình dùng chung và tag động; `withTag()` vẫn phải tạo/chuẩn hóa tag và tra cứu meter trong registry, nên không có nghĩa là hoàn toàn không còn allocation.
+For a very small, fixed dynamic value set called extremely frequently, you can pre-initialize an `EnumMap<Status, Counter>` in the constructor. This eliminates lookup on each write while requiring explicit management of a finite meter set. `MeterProvider` is often a good compromise between shared configuration and dynamic tags; `withTag()` still creates/normalizes tags and looks up the meter in the registry, so it does not mean zero allocations.
 
-Ví dụ tạo sẵn meter cho một enum trạng thái:
+Example of pre-creating meters for a status enum:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -254,26 +254,26 @@ public class JobStatusMetrics {
 }
 ```
 
-Vì số trạng thái được cố định bởi enum, mọi meter được đăng ký trước và lần ghi chỉ tra cứu trong map. Cách này có thể phù hợp với hot path cực nóng; cần cân nhắc chi phí và độ phức tạp so với `MeterProvider`.
+Because the number of statuses is fixed by the enum, every meter is pre-registered and recording only performs a map lookup. This pattern can fit extremely hot paths; weigh its cost and complexity against `MeterProvider`.
 
-## 9. MeterProvider không giải quyết cardinality cao
+## 9. MeterProvider Does Not Solve High Cardinality
 
-Provider giúp tái sử dụng template và tránh tạo builder lặp lại; nó không gom các giá trị tag khác nhau vào cùng một meter. Mỗi tổ hợp tên và tag khác nhau vẫn là một meter riêng trong registry.
+A provider helps reuse a template and avoid repeated builder allocations; it does not collapse different tag values into a single meter. Each distinct combination of name and tags remains a separate meter in the registry.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```java
-// Không dùng ID duy nhất cho mỗi job làm tag.
+// Do not use a unique ID per job as a tag.
 completedJobs.withTag("job.id", jobId).increment();
 ```
 
-Nếu mỗi job có ID riêng, số meter/time series tăng theo số job. Dù chỉ có một `MeterProvider`, registry vẫn phải đăng ký hoặc tra cứu từng tổ hợp tag và giữ meter tương ứng. Điều đó làm tăng bộ nhớ, chi phí scrape, ingest và truy vấn backend.
+If each job has its own ID, the number of meters and time series grows with the number of jobs. Even with a single `MeterProvider`, the registry still has to register or look up each tag combination and retain the corresponding meter. This increases memory usage as well as scrape, ingestion, and backend query costs.
 
-Hãy dùng tag có tập giá trị hữu hạn như `job.type`, `status`, `region` hoặc `result`. Đưa `jobId`, `userId`, request ID, email và URL thô vào log hoặc trace khi cần truy vết một thực thể cụ thể.
+Use tags with finite value sets such as `job.type`, `status`, `region`, or `result`. Put `jobId`, `userId`, request ID, email, and raw URLs into logs or traces when you need to trace a specific entity.
 
-## 10. Chuẩn hóa giá trị tag trước khi lấy meter
+## 10. Normalize Tag Values Before Fetching a Meter
 
-Giá trị tag nên được chuẩn hóa về tập cho phép trước khi truyền vào provider. Nếu lấy trực tiếp chuỗi do người dùng hoặc hệ thống bên ngoài cung cấp, có thể phát sinh hàng nghìn giá trị gần giống nhau do chữ hoa/thường, khoảng trắng hoặc dữ liệu bất thường.
+Tag values should be normalized into an allowed set before passing them to a provider. Accepting raw strings provided by users or external systems can generate thousands of near-duplicate values due to casing, whitespace, or unexpected inputs.
 
 ```java
 import java.util.Locale;
@@ -290,19 +290,19 @@ private String normalizeChannel(String channel) {
 }
 ```
 
-Chuẩn hóa vừa kiểm soát cardinality vừa giúp dashboard có nhóm nhất quán. Không dùng giá trị `null` hoặc chuỗi rỗng như một cách biểu diễn nhiều trạng thái khác nhau; hãy quy về một giá trị như `unknown` hoặc `other` theo quy ước nghiệp vụ.
+Normalization both controls cardinality and gives dashboards consistent groupings. Do not use `null` or an empty string to represent multiple distinct states; map them to a value such as `unknown` or `other` according to business conventions.
 
-## 11. Meter và MeterProvider có thể dùng chung giữa các thread
+## 11. Meters and MeterProvider Can Be Shared Across Threads
 
-Trong ứng dụng server, nhiều request có thể cập nhật cùng một meter đồng thời. Các meter Micrometer tiêu chuẩn và registry được thiết kế để sử dụng trong môi trường đa luồng. Vì vậy, có thể lưu meter/provider trong field `final` của bean singleton và gọi chúng từ nhiều thread.
+In server applications, many requests may update the same meter concurrently. Standard Micrometer meters and registries are designed for multithreaded usage. Therefore, you can store meters/providers in `final` fields of a singleton bean and call them from multiple threads.
 
-Không tạo một meter riêng cho mỗi thread chỉ để tránh tranh chấp nếu không có yêu cầu đo riêng. Làm vậy thường tạo thêm series và khiến số liệu bị phân mảnh. Nếu cần tách theo worker pool, dùng tag `executor` với tập tên pool hữu hạn.
+Do not create a separate meter per thread merely to avoid contention unless there is a specific requirement to measure per-thread metrics. Doing so typically creates extra series and fragments metrics. If you need to separate by worker pool, use an `executor` tag with a bounded set of pool names.
 
-Đối với `MeterProvider`, giữ một provider dùng chung và gọi `withTag(s)` cho mỗi lần cần meter. Provider không phải nơi lưu trạng thái nghiệp vụ của request; nó chỉ là cách tạo/lấy meter từ cấu hình chung. Provider dùng chung được với nhiều thread vì các meter và registry Micrometer tiêu chuẩn hỗ trợ cập nhật đồng thời; dữ liệu nghiệp vụ riêng của request vẫn phải nằm trong biến cục bộ hoặc context phù hợp.
+For `MeterProvider`, keep a single shared provider and call `withTag(s)` whenever you need a meter. A provider is not a place to store per-request business state; it is simply a way to create/retrieve meters from shared configuration. A provider can be safely shared across threads because standard Micrometer meters and registries support concurrent updates; per-request business data must still live in local variables or an appropriate context.
 
-## 12. Kiểm thử tái sử dụng meter và MeterProvider
+## 12. Testing Meter and MeterProvider Reuse
 
-Có thể dùng `SimpleMeterRegistry` để kiểm tra meter được cập nhật đúng và các tag hợp lệ tạo đúng nhóm meter:
+You can use `SimpleMeterRegistry` to verify that meters are updated accurately and that valid tags create the expected meter groups:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -338,44 +338,44 @@ class MeterProviderTest {
 }
 ```
 
-Test xác minh hai lần ghi cùng tag `success` cập nhật cùng counter và `failure` có meter riêng. Nếu cần kiểm tra số meter, có thể kiểm tra `registry.getMeters()` sau khi đã ghi nhận từng nhóm giá trị hợp lệ. Không nên viết test phụ thuộc implementation nội bộ của hash map trong registry.
+The test verifies that two writes with the `success` tag update the same counter while `failure` gets its own meter. If you need to assert meter count, inspect `registry.getMeters()` after recording each valid value group. Avoid writing tests that depend on internal hash map implementations inside the registry.
 
-## 13. Đo hiệu quả trước và sau tối ưu
+## 13. Measuring Before and After Optimization
 
-Mục tiêu của việc giữ meter/provider là giảm allocation và công việc lặp lại trong hot path, không phải thay đổi ý nghĩa metrics. Khi đánh giá:
+The goal of caching meters/providers is to reduce allocations and repeated work on hot paths, not to change metric semantics. When evaluating:
 
-- Giữ nguyên tên, tag và số lần ghi nhận giữa hai phiên bản.
-- So sánh allocation rate, số object `Meter.Builder`/tag được tạo và CPU.
-- Dùng workload có tần suất và phân phối tag gần production.
-- Quan sát GC pause và throughput khi chạy đủ lâu.
-- Kiểm tra số meter/time series không tăng ngoài dự kiến.
+- Keep meter names, tags, and recording counts identical between the two versions.
+- Compare allocation rates, the number of `Meter.Builder`/tag objects created, and CPU usage.
+- Use a workload whose call frequency and tag distribution resemble production.
+- Observe GC pauses and throughput over sufficiently long runs.
+- Verify that meter/time series counts do not grow unexpectedly.
 
-Microbenchmark cần tránh đo lẫn thời gian khởi tạo registry và warm-up vào thời gian ghi nhận. Trong hệ thống thật, profiler hoặc allocation recording có thể cho biết builder/tag có thực sự là nguồn allocation đáng kể hay không.
+Microbenchmarks should avoid mixing registry initialization and warm-up time into recording measurements. In real systems, a profiler or allocation recording reveals whether builders/tags are actually a significant source of allocations.
 
-Không đặt mục tiêu loại bỏ mọi allocation. Micrometer và registry vẫn có thể tạo object khi lần đầu đăng ký một định danh tag mới. Mục tiêu là tránh tạo builder lặp lại trên mỗi thao tác và giữ số tổ hợp meter trong phạm vi được kiểm soát.
+Do not aim to eliminate every allocation. Micrometer and the registry may still allocate objects the first time a new tag identity is registered. The objective is to avoid repeatedly creating builders on every operation and to keep the number of meter combinations within controlled bounds.
 
-## 14. Những lỗi thường gặp
+## 14. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân nên kiểm tra |
+| Symptom | Causes to Check |
 | --- | --- |
-| Có builder mới mỗi request | Builder đang được tạo trong method hot path thay vì constructor/khởi tạo bean |
-| Registry có ít meter nhưng allocation vẫn cao | Đăng ký cùng định danh trả lại meter cũ, nhưng builder và tag tạm vẫn được tạo lặp lại |
-| Số meter tăng liên tục | Tag có giá trị duy nhất như ID, URL hoặc dữ liệu người dùng |
-| MeterProvider không giảm số series | Provider tránh builder allocation, không loại bỏ meter theo từng tag khác nhau |
-| Dữ liệu không được chia theo status | Status chưa được đưa vào `withTag()` hoặc code luôn dùng một meter cố định |
-| Không compile được `withRegistry()` | Micrometer version cũ hơn 1.12.0 hoặc loại meter không hỗ trợ MeterProvider |
-| Timer ghi nhận sai trạng thái | Không chọn timer theo kết quả cuối hoặc sample không được stop đúng một lần |
-| Dùng map cache nhưng bộ nhớ tăng | Map lưu tag value không giới hạn và giữ thêm tham chiếu tới meter |
+| New builder allocated per request | Builder is created inside a hot-path method instead of constructor/bean initialization |
+| Registry has few meters yet allocations remain high | Re-registering the same identity returns the old meter, but temporary builders and tags are still allocated repeatedly |
+| Meter count grows continuously | Tags contain unique values like IDs, URLs, or user-supplied data |
+| `MeterProvider` does not reduce series count | Provider avoids builder allocations; it does not merge meters across distinct tags |
+| Data is not broken down by status | Status was not passed to `withTag()` or code always uses a single fixed meter |
+| `withRegistry()` does not compile | Micrometer version older than 1.12.0 or meter type does not support `MeterProvider` |
+| `Timer` records wrong status | Target timer was not chosen based on final outcome or sample was not stopped exactly once |
+| Using a map cache increases memory | Map stores unbounded tag values and holds extra references to meters |
 
-Khi điều tra, kiểm tra phiên bản Micrometer, vị trí tạo builder, tên/tag thực tế, số meter trong registry và allocation profile. Đừng nhầm việc registry tái sử dụng meter cùng định danh với việc builder không tạo object tạm.
+When investigating, check the Micrometer version, where builders are created, actual names/tags, meter count in the registry, and allocation profiles. Do not confuse the registry reusing meters for the same identity with a builder creating no temporary objects.
 
-## 15. Nguyên tắc áp dụng
+## 15. Practical Guidelines
 
-Với tag cố định, tạo meter trong constructor hoặc giai đoạn khởi tạo và lưu vào field `final`. Với tag thay đổi nhưng có tập giá trị hữu hạn, tạo `MeterProvider` một lần bằng `withRegistry(registry)` rồi lấy meter bằng `withTag()` hoặc `withTags()`. Nếu chỉ cần lookup đơn giản và không nằm trên hot path, API trực tiếp của registry thường đã đủ nhanh.
+For fixed tags, create meters in the constructor or during initialization and store them in `final` fields. For varying tags with a finite value set, create a `MeterProvider` once via `withRegistry(registry)` and retrieve meters with `withTag()` or `withTags()`. If you only need simple lookups off the hot path, the direct registry API is usually fast enough.
 
-`MeterProvider` có từ Micrometer 1.12.0 và hỗ trợ `Counter`, `Timer`, `LongTaskTimer` cùng `DistributionSummary`. Nó tránh tạo builder lặp lại nhưng không loại bỏ lookup theo định danh và không giải quyết cardinality cao. Chuẩn hóa tag, giới hạn tập giá trị, dùng chung meter/provider an toàn giữa các thread và đo bằng profiler trước khi tối ưu sâu hơn.
+`MeterProvider` has been available since Micrometer 1.12.0 and supports `Counter`, `Timer`, `LongTaskTimer`, and `DistributionSummary`. It avoids repeated builder creation but does not eliminate identity lookups and does not solve high cardinality. Normalize tags, bound value sets, safely share meters/providers across threads, and measure with a profiler before optimizing further.
 
-## Tài liệu tham khảo
+## References
 
 - [Micrometer: Meter Provider](https://docs.micrometer.io/micrometer/reference/concepts/meter-provider.html)
 - [Micrometer: Registry](https://docs.micrometer.io/micrometer/reference/concepts/registry.html)

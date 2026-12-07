@@ -1,423 +1,423 @@
-# Đơn vị, metadata và ý nghĩa của metric
+# Units, metadata, and metric meaning
 
-Một biểu đồ có tên “độ trễ” và giá trị 250 vẫn chưa đủ để hành động. Bạn cần biết đó là 250 mili giây hay giây, một yêu cầu hay trung bình nhiều yêu cầu, đo từ phía ứng dụng hay phía client, và có bao gồm thời gian thử lại hay không.
+A graph named "latency" with a value of 250 is still not enough to take action. You need to know whether it is 250 milliseconds or seconds, a single request or an average across many requests, measured on the application side or the client side, and whether retry time is included.
 
-Đơn vị và metadata giúp mô tả metric, còn hợp đồng đo lường giải thích ý nghĩa của số liệu. Ba yếu tố phải nhất quán với nguồn phát và truy vấn. Nếu chúng lệch nhau, một dashboard có thể hiển thị đẹp nhưng ngưỡng cảnh báo hoặc kết luận vận hành lại sai nhiều lần.
+Units and metadata help describe a metric, while the measurement contract explains the meaning of the numbers. All three elements must align with the emission source and the query. If they diverge, a dashboard may look clean while alert thresholds or operational conclusions repeatedly miss the mark.
 
-## 1. Đọc metric bằng một câu đầy đủ
+## 1. Read a metric in one complete sentence
 
-Thay vì nói:
-
-```text
-Metric có giá trị 250.
-```
-
-hãy mô tả:
+Instead of saying:
 
 ```text
-Thời gian xử lý phía server của các yêu cầu đăng ký hoàn tất,
-được ghi bằng mili giây, trong production, theo phạm vi truy vấn đã chọn.
+The metric has a value of 250.
 ```
 
-Sau đó bổ sung phép tổng hợp: trung bình, lớn nhất, percentile hoặc một phép tính khác.
+describe it as:
 
-Một câu đầy đủ cần trả lời:
+```text
+Server-side processing time of completed registration requests,
+recorded in milliseconds, in production, within the selected query scope.
+```
 
-| Thành phần | Câu hỏi |
+Then add the aggregation: average, maximum, percentile, or another calculation.
+
+A complete sentence must answer:
+
+| Component | Question |
 |---|---|
-| Đại lượng | Đang đo gì? |
-| Đơn vị | Con số dùng thang nào? |
-| Đối tượng | Yêu cầu, host, hàng đợi hay dịch vụ nào? |
-| Thời điểm hoặc khoảng | Đo lúc nào và bao quát bao lâu? |
-| Phạm vi | Môi trường, phiên bản, nguồn nào? |
-| Phép tổng hợp | Nhiều mẫu được kết hợp thế nào? |
-| Giới hạn | Những gì không nằm trong phép đo? |
+| Quantity | What is being measured? |
+| Unit | What scale does the number use? |
+| Subject | Which request, host, queue, or service? |
+| Point in time or interval | When was it measured and how long does it span? |
+| Scope | Which environment, version, or source? |
+| Aggregation | How are multiple samples combined? |
+| Limits | What is excluded from the measurement? |
 
-Tên metric chỉ là một đầu mối, không thay toàn bộ mô tả này.
+The metric name is only a clue, not a substitute for this full description.
 
-## 2. Metadata trong Datadog
+## 2. Metadata in Datadog
 
-Metadata có thể gồm mô tả, type, đơn vị chính, đơn vị mẫu số, tên ngắn, integration liên quan và khoảng StatsD khi áp dụng. API metadata phân biệt unit với per_unit, chẳng hạn byte và second cho byte mỗi giây. [Get Metric Metadata](https://docs.datadoghq.com/api/latest/metrics/get-metric-metadata/)
+Metadata can include description, type, primary unit, denominator unit, short name, related integration, and StatsD interval when applicable. The metadata API distinguishes `unit` from `per_unit`, such as byte and second for bytes per second. [Get Metric Metadata](https://docs.datadoghq.com/api/latest/metrics/get-metric-metadata/)
 
-| Trường | Vai trò |
+| Field | Role |
 |---|---|
-| description | Mô tả đại lượng và ngữ cảnh cần thiết |
-| type | Cách metric được biểu diễn, như gauge hoặc rate |
-| unit | Đơn vị chính của giá trị |
-| per_unit | Đơn vị mẫu số khi có |
-| short_name | Tên đọc ngắn gọn |
-| integration | Nguồn integration khi có thông tin tương ứng |
-| statsd_interval | Khoảng flush StatsD khi áp dụng |
+| description | Describes the quantity and necessary context |
+| type | How the metric is represented, such as gauge or rate |
+| unit | Primary unit of the value |
+| per_unit | Denominator unit when present |
+| short_name | Concise readable name |
+| integration | Integration source when corresponding info exists |
+| statsd_interval | StatsD flush interval when applicable |
 
-Không phải mọi trường đều có giá trị cho mọi metric. Một mô tả thiếu không chứng minh số liệu sai, nhưng làm người dùng phải tìm thêm bằng chứng về ý nghĩa.
+Not every field has a value for every metric. A missing description does not prove the numbers are wrong, yet it forces users to gather additional evidence for its meaning.
 
-### 2.1. Metadata khác tag
+### 2.1. Metadata differs from tags
 
-- Metadata mô tả loại đại lượng của metric.
-- Tags phân loại nguồn hoặc phạm vi của các chuỗi dữ liệu.
-- Timestamp xác định thời gian của điểm đo.
-- Giá trị là con số được phát và xử lý.
+- Metadata describes the kind of quantity of the metric.
+- Tags classify the source or scope of data series.
+- Timestamps identify the time of the measurement point.
+- Values are the numbers emitted and processed.
 
-Thêm tag unit:ms không tự chuyển một giá trị từ giây sang mili giây. Tương tự, env:production không giải thích metric đang đo count hay rate.
+Adding a tag `unit:ms` does not automatically convert a value from seconds to milliseconds. Similarly, `env:production` does not explain whether a metric measures a count or a rate.
 
-### 2.2. Metadata không thay instrumentation
+### 2.2. Metadata does not change instrumentation
 
-Một description ghi “thời gian từ đầu đến cuối” không làm mã nguồn tự bắt đầu đo sớm hơn. Nếu ứng dụng chỉ đo thời gian một truy vấn, metadata phải mô tả đúng phạm vi đó.
+A description saying "end-to-end duration" does not make source code start measuring earlier. If the application only times one query, metadata must accurately describe that scope.
 
-Cần đối chiếu với nơi và cách phép đo được tạo.
+You must cross-check against where and how the measurement is produced.
 
-## 3. Giá trị gốc, đơn vị gốc và đơn vị hiển thị
+## 3. Raw value, source unit, and display unit
 
-Giả sử nguồn gửi:
+Suppose a source sends:
 
 ```text
-Giá trị: 0,25
-Đơn vị gốc: giây
+Value: 0.25
+Source unit: second
 ```
 
-Một giao diện có thể trình bày:
+A UI might present:
 
 ```text
 250 ms
 ```
 
-Hai cách mô tả cùng một đại lượng.
+Two ways to describe the same quantity.
 
-Datadog dùng metadata đơn vị để định dạng giá trị theo thang dễ đọc trên graph hoặc widget. Nếu không có unit, giao diện có thể dùng ký hiệu độ lớn chung. [Metrics Units](https://docs.datadoghq.com/metrics/units/)
+Datadog uses unit metadata to format values onto human-readable scales on graphs or widgets. If there is no unit, the UI may use generic magnitude notation. [Metrics Units](https://docs.datadoghq.com/metrics/units/)
 
-### 3.1. Định dạng không phải sửa nguồn
+### 3.1. Formatting is not fixing the source
 
-Nếu giá trị gốc 0,25 thực sự là giây, nhưng bạn khai báo unit là millisecond, bạn đang mô tả 0,25 mili giây thay vì 250 mili giây.
+If the raw value 0.25 is truly seconds, yet you declare `unit` as millisecond, you are describing 0.25 milliseconds instead of 250 milliseconds.
 
-Đổi nhãn đơn vị không chứng minh dữ liệu đã được nhân 1000 ở nguồn.
+Changing the unit label does not prove the data was multiplied by 1000 at the source.
 
-Cần tách rõ:
+Keep separate:
 
-1. Giá trị được phát theo đơn vị nào?
-2. Metadata khai báo đơn vị nào?
-3. Query có phép nhân hoặc chia nào không?
-4. Widget đang tự đổi thang hoặc dùng unit override nào?
+1. In which unit is the value emitted?
+2. Which unit does metadata declare?
+3. Does the query multiply or divide anything?
+4. Is the widget auto-scaling or applying a unit override?
 
-### 3.2. Chuyển đổi có thể xảy ra hai lần
+### 3.2. Conversion can happen twice
 
-Ví dụ:
+For example:
 
-- Ứng dụng đã đổi giây thành mili giây.
-- Query lại nhân 1000.
-- Widget vẫn ghi mili giây.
+- The application already converted seconds to milliseconds.
+- The query multiplies by 1000 again.
+- The widget still says milliseconds.
 
-Kết quả lớn hơn thực tế 1000 lần.
+The result is 1000 times larger than reality.
 
-Trường hợp ngược lại cũng có thể xảy ra khi collector và query cùng chia. Hãy lần theo các bước chuyển đổi thay vì sửa nhãn đến khi con số trông hợp lý.
+The reverse can also happen when both the collector and query divide. Trace the conversion steps instead of tweaking labels until the number looks plausible.
 
-## 4. Những nhóm đơn vị dễ nhầm
+## 4. Easily confused unit groups
 
-### 4.1. Giây, mili giây, micro giây
+### 4.1. Seconds, milliseconds, microseconds
 
 ```text
-1 giây = 1000 mili giây
-1 mili giây = 1000 micro giây
+1 second = 1000 milliseconds
+1 millisecond = 1000 microseconds
 ```
 
-Ví dụ:
+For example:
 
-| Giá trị | Tương đương |
+| Value | Equivalent |
 |---:|---:|
-| 0,2 giây | 200 mili giây |
-| 2 mili giây | 2000 micro giây |
-| 500 micro giây | 0,5 mili giây |
+| 0.2 seconds | 200 milliseconds |
+| 2 milliseconds | 2000 microseconds |
+| 500 microseconds | 0.5 milliseconds |
 
-Sai thang thời gian có thể làm một ngưỡng 300 ms bị hiểu thành 300 giây hoặc 0,3 ms.
+Getting the time scale wrong can cause a 300 ms threshold to be interpreted as 300 seconds or 0.3 ms.
 
-Không chọn thang dựa trên số chữ số đẹp. Chọn đơn vị gốc nhất quán rồi để cách trình bày phục vụ người đọc.
+Do not pick a scale based on pretty digit counts. Choose a consistent source unit and let presentation serve the reader.
 
-### 4.2. Byte và bit
-
-```text
-1 byte = 8 bit
-```
-
-Một nguồn mạng có thể dùng bit/giây trong khi nguồn khác dùng byte/giây. Trước khi so sánh hai biểu đồ, chuẩn hóa về cùng đại lượng và đơn vị.
-
-Khác biệt gấp 8 là đầu mối về đơn vị, không phải bằng chứng chắc chắn một nguồn đo sai.
-
-### 4.3. Thang thập phân và thang nhị phân
+### 4.2. Bytes and bits
 
 ```text
-1 MB = 1.000.000 byte
-1 MiB = 1.048.576 byte
+1 byte = 8 bits
 ```
 
-Ví dụ, 100 MiB tương ứng 104.857.600 byte, cũng là 104,8576 MB theo thang thập phân.
+One network source may use bits/second while another uses bytes/second. Before comparing two graphs, normalize to the same quantity and unit.
 
-Khi đối chiếu công cụ hệ điều hành và dashboard, xem đơn vị thực của cả hai. Đừng dùng riêng chữ “mega” để kết luận phải trùng tuyệt đối.
+A factor-of-8 difference is a clue about units, not conclusive proof that one source is mismeasuring.
 
-Các ví dụ trên là quan hệ đơn vị, không phải cam kết mọi widget dùng cùng cách chọn tiền tố hiển thị.
-
-### 4.4. Fraction và percent
+### 4.3. Decimal and binary scales
 
 ```text
-0,025 dưới dạng fraction = 2,5%
+1 MB = 1,000,000 bytes
+1 MiB = 1,048,576 bytes
 ```
 
-Đây là một tỷ lệ, khác với số đếm 0,025 hoặc một rate.
+For example, 100 MiB equals 104,857,600 bytes, which is also 104.8576 MB on the decimal scale.
 
-Nếu query đang trả fraction chưa biến đổi, một ngưỡng 0,02 tương ứng 2%. Nếu query đã nhân 100, ngưỡng cần được hiểu theo thang mới.
+When comparing OS tools and dashboards, check the actual units of both. Do not rely on the word "mega" alone to conclude they must match identically.
 
-Hãy kiểm tra phép tính và cách nhập ngưỡng của monitor, không suy ra chỉ từ nhãn phần trăm trên một widget.
+The examples above show unit relationships, not a guarantee that every widget uses the same display prefix rule.
 
-## 5. Unit và type là hai chiều độc lập
+### 4.4. Fraction and percent
 
-| Đại lượng | Type có thể phù hợp về ý nghĩa | Đơn vị |
+```text
+0.025 as a fraction = 2.5%
+```
+
+This is a ratio, distinct from a count of 0.025 or a rate.
+
+If a query returns an untransformed fraction, a threshold of 0.02 corresponds to 2%. If the query multiplies by 100, the threshold must be understood on the new scale.
+
+Inspect the calculation and how monitor thresholds are entered rather than inferring solely from a percent sign on a widget.
+
+## 5. Unit and type are two independent dimensions
+
+| Quantity | Potentially suitable type by meaning | Unit |
 |---|---|---|
-| Số việc đang chờ | Gauge | Job hoặc item |
-| Số việc hoàn tất trong khoảng | Count | Job |
-| Tốc độ hoàn tất | Rate hoặc giá trị rate đã được collector xử lý | Job/giây |
-| Một trạng thái nhiệt độ | Gauge | Đơn vị nhiệt độ |
-| Phân bố thời gian xử lý | Distribution hoặc loại đo phù hợp | Giây hoặc mili giây |
+| Waiting jobs | Gauge | Job or item |
+| Jobs completed in interval | Count | Job |
+| Completion rate | Rate or collector-processed rate value | Job/second |
+| A temperature state | Gauge | Temperature unit |
+| Processing time distribution | Distribution or suitable measurement type | Second or millisecond |
 
-Đặt unit là request không làm một gauge trở thành count. Đặt per_unit là second không tự tính delta của bộ đếm tích lũy.
+Setting unit to `request` does not turn a gauge into a count. Setting `per_unit` to `second` does not automatically compute the delta of a cumulative counter.
 
-Cách gửi và type quyết định một phần hành vi tổng hợp. Các modifier như as_count hoặc as_rate có ý nghĩa theo type và metadata tương ứng. [Metric Type Modifiers](https://docs.datadoghq.com/metrics/custom_metrics/type_modifiers/)
+Submission method and type partially govern aggregation behavior. Modifiers like `as_count` or `as_rate` have meaning according to the corresponding type and metadata. [Metric Type Modifiers](https://docs.datadoghq.com/metrics/custom_metrics/type_modifiers/)
 
-### Một con số cùng đơn vị vẫn có thể khác ý nghĩa
+### One number with the same unit can still mean different things
 
-“Số yêu cầu” có thể là:
+"Number of requests" can mean:
 
-- Yêu cầu đang xử lý.
-- Yêu cầu mới nhận trong khoảng.
-- Tổng yêu cầu từ lúc khởi động.
-- Số yêu cầu đã hoàn tất.
+- In-flight requests.
+- Newly received requests in the interval.
+- Total requests since startup.
+- Completed requests.
 
-Cùng đơn vị request không làm bốn đại lượng này tương đương.
+Sharing the unit `request` does not make these four quantities equivalent.
 
-## 6. Mô tả metric cần đủ ngữ nghĩa
+## 6. Metric descriptions need sufficient semantics
 
-Một description chỉ có “request latency” thường thiếu những điều người điều tra cần.
+A description containing only "request latency" usually lacks what investigators need.
 
-Mô tả tốt hơn nên làm rõ:
+A better description should clarify:
 
-- Bắt đầu và kết thúc phép đo ở đâu.
-- Có bao gồm thời gian chờ hàng đợi không.
-- Có bao gồm retry không.
-- Có ghi cả yêu cầu lỗi không.
-- Phía nào đo: client, proxy hay ứng dụng.
-- Đơn vị gốc.
-- Những tag quan trọng và phạm vi áp dụng.
-- Hành vi khi không có hoạt động.
+- Where measurement starts and ends.
+- Whether queue wait time is included.
+- Whether retries are included.
+- Whether failed requests are recorded.
+- Which side measures: client, proxy, or application.
+- Source unit.
+- Important tags and applicable scope.
+- Behavior during inactivity.
 
-Ví dụ mô tả do bài học đề xuất:
+Example description proposed by this lesson:
 
 ```text
-Thời gian xử lý phía server từ khi handler nhận yêu cầu đăng ký
-đến khi trả kết quả, bao gồm thời gian chờ phụ thuộc đồng bộ.
-Ghi cả yêu cầu thành công và lỗi theo đơn vị giây.
-Không bao gồm thời gian mạng từ trình duyệt đến server.
+Server-side processing time from when the handler receives a registration request
+until returning the response, including synchronous dependency wait time.
+Records both successful and failed requests in seconds.
+Excludes network time from browser to server.
 ```
 
-Mô tả này giúp tránh so sánh trực tiếp với một phép đo phía trình duyệt rồi kết luận hai nguồn sai.
+This description prevents directly comparing against a browser-side measurement and concluding one of the two sources is broken.
 
-### 6.1. Tên ngắn phải giữ ý nghĩa
+### 6.1. Short names must preserve meaning
 
-Một short_name dễ đọc có ích, nhưng không nên làm mất đơn vị hoặc phạm vi cần thiết. “Latency” trên nhiều widget khác nhau dễ gây nhầm nếu một widget đo API còn widget khác đo truy vấn.
+A readable `short_name` is helpful, yet should not strip away necessary units or scope. "Latency" across multiple widgets easily causes confusion if one widget measures an API and another measures a query.
 
-Tiêu đề dashboard nên bổ sung phạm vi, chẳng hạn dịch vụ, percentile và đơn vị trình bày.
+Dashboard titles should add scope, such as service, percentile, and display unit.
 
-## 7. Tìm và đọc metadata trong giao diện
+## 7. Finding and reading metadata in the UI
 
-Metrics Catalog cho phép tìm metrics, xem metadata, tags, nguồn và những tài nguyên có sử dụng metric theo khả năng của môi trường. Đây là điểm bắt đầu phù hợp để đối chiếu một metric chưa rõ nghĩa. [Metrics Catalog](https://docs.datadoghq.com/metrics/summary/)
+Metrics Catalog lets you search metrics, inspect metadata, tags, sources, and resources using the metric per your environment's capabilities. This is the right starting point to cross-check an unclear metric. [Metrics Catalog](https://docs.datadoghq.com/metrics/summary/)
 
-Quy trình đề xuất:
+Recommended workflow:
 
-1. Tìm đúng tên metric.
-2. Xem type, mô tả và unit.
-3. Xem các tag thực tế.
-4. Xác định nguồn integration hoặc mã phát khi có.
-5. Mở một query tối thiểu.
-6. Kiểm tra số liệu, đơn vị và phạm vi.
-7. Xem các dashboard hoặc monitor phụ thuộc trước khi sửa metadata.
+1. Find the exact metric name.
+2. Inspect type, description, and unit.
+3. Inspect actual tags.
+4. Identify the integration source or emission code when available.
+5. Open a minimal query.
+6. Verify values, units, and scope.
+7. Check dependent dashboards or monitors before editing metadata.
 
-Đối với metric integration, tài liệu Data Collected có thể nêu đơn vị qua phần “Shown as”. Hãy dùng thông tin đó làm đầu mối rồi đối chiếu với dữ liệu thực.
+For integration metrics, the Data Collected documentation may state the unit via "Shown as". Use that information as a clue and cross-check with live data.
 
-### 7.1. Một mẫu metadata để đọc hiểu
+### 7.1. A sample metadata object to read
 
-Ví dụ giả định cho một gauge thực hành đo thời lượng một phép kiểm tra bằng giây:
+Hypothetical example for a lab gauge measuring the duration of a probe in seconds:
 
 ```json
 {
-  "description": "Thời lượng của phép kiểm tra thực hành gần nhất, đơn vị giây.",
+  "description": "Duration of the most recent lab probe, in seconds.",
   "short_name": "lab probe duration",
   "type": "gauge",
   "unit": "second"
 }
 ```
 
-Đây là đối tượng minh họa, không phải yêu cầu chỉnh một metric production. Mô tả “gần nhất” phù hợp gauge; nó không khẳng định đã lưu toàn bộ phân bố các yêu cầu.
+This is an illustrative object, not a request to edit a production metric. The description "most recent" aligns with gauge; it does not claim to store the entire distribution of requests.
 
-## 8. Phạm vi query cũng làm thay đổi ý nghĩa
+## 8. Query scope also changes meaning
 
-Ngay cả khi metadata đúng, một query vẫn có thể trả lời câu hỏi khác.
+Even when metadata is accurate, a query can still answer a different question.
 
-### 8.1. Tổng hợp theo nguồn
+### 8.1. Aggregation across sources
 
-Trung bình CPU của nhiều host không phải CPU của một host cụ thể. Nếu các host có năng lực khác nhau, cần cân nhắc câu hỏi khi chọn cách gộp.
+Average CPU across multiple hosts is not the CPU of a specific host. If hosts have different capacities, consider the question when picking how to combine them.
 
-### 8.2. Tổng hợp theo thời gian
+### 8.2. Aggregation over time
 
-Một giá trị trung bình trong một giờ có thể che một đỉnh ngắn. Đơn vị vẫn là phần trăm hoặc giây, nhưng ý nghĩa đã trở thành giá trị tổng hợp trên khoảng.
+A one-hour average value can hide a short spike. The unit remains percent or seconds, yet the meaning has become an interval aggregate.
 
-### 8.3. Percentile
+### 8.3. Percentiles
 
-Một unit giây không biến trung bình thành p95. Muốn nói về percentile, cần có loại dữ liệu và phép tính phù hợp.
+A unit of seconds does not turn an average into p95. To speak about percentiles, you need the appropriate data type and calculation.
 
-Không lấy trung bình p95 của nhiều nhóm rồi coi là p95 của toàn bộ yêu cầu. Đây là vấn đề thống kê, không thể sửa bằng nhãn unit.
+Do not average p95s across multiple groups and treat it as the p95 of all requests. This is a statistical issue that cannot be fixed by a unit label.
 
-### 8.4. Thiếu dữ liệu
+### 8.4. Missing data
 
-N/A, một khoảng trống và giá trị 0 không cùng ý nghĩa. Metadata không tự giải thích vì sao một nguồn không có mẫu mới; cần biết hành vi của nguồn và query.
+`N/A`, a gap, and a value of 0 do not share the same meaning. Metadata does not explain why a source lacks new samples; you need to understand source and query behavior.
 
-## 9. Tình huống: hai replica phát hai đơn vị
+## 9. Scenario: two replicas emit two units
 
-Giả sử cùng metric learning.registration.duration được phát như sau:
+Suppose the same metric `learning.registration.duration` is emitted as follows:
 
-| Replica | Giá trị | Ý nghĩa nguồn |
+| Replica | Value | Source meaning |
 |---|---:|---|
-| A | 0,24 | Giây |
-| B | 240 | Mili giây |
+| A | 0.24 | Seconds |
+| B | 240 | Milliseconds |
 
-Hai giá trị mô tả cùng thời lượng nhưng không cùng thang số.
+Both values describe the same duration yet are not on the same numeric scale.
 
-Nếu metadata chung khai báo second, dữ liệu B sẽ bị đọc như 240 giây. Nếu đổi sang millisecond, dữ liệu A lại bị đọc như 0,24 ms.
+If shared metadata declares `second`, B's data will be read as 240 seconds. If switched to `millisecond`, A's data will be read as 0.24 ms.
 
-Một metadata của cùng tên metric không giải quyết được hai hợp đồng nguồn mâu thuẫn.
+One metadata entry for the same metric name cannot resolve two conflicting source contracts.
 
-### Cách xử lý đề xuất
+### Recommended resolution steps
 
-1. Xác nhận đơn vị thật tại từng nguồn.
-2. Chọn một đơn vị gốc thống nhất.
-3. Sửa cách phát hoặc collector theo nguồn sự thật.
-4. Ghi mốc bắt đầu dùng hợp đồng mới.
-5. Xem có cần tên metric mới để giữ rõ lịch sử không.
-6. Cập nhật query và monitor liên quan.
-7. Phát mẫu biết trước và kiểm chứng cả hai replica.
+1. Confirm the actual unit at each source.
+2. Choose one unified source unit.
+3. Fix the emitter or collector according to the source of truth.
+4. Record the timestamp when the new contract takes effect.
+5. Evaluate whether a new metric name is needed to keep history clear.
+6. Update related queries and monitors.
+7. Emit known test samples and verify both replicas.
 
-Không chỉ chia toàn bộ query cho 1000, vì nguồn A vốn đã đúng theo giây.
+Do not simply divide the entire query by 1000, because source A was already accurate in seconds.
 
-## 10. Thay đổi metadata là một thay đổi dùng chung
+## 10. Changing metadata is a shared change
 
-Datadog cho phép chỉnh metadata bằng giao diện hoặc API phù hợp quyền. API chỉnh metadata có các trường như description, unit, per_unit và type. [Edit Metric Metadata](https://docs.datadoghq.com/api/latest/metrics/edit-metric-metadata/)
+Datadog allows editing metadata via UI or API given appropriate permissions. The metadata edit API includes fields such as `description`, `unit`, `per_unit`, and `type`. [Edit Metric Metadata](https://docs.datadoghq.com/api/latest/metrics/edit-metric-metadata/)
 
-Cần phân biệt hai trường hợp:
+Distinguish two cases:
 
-### 10.1. Dữ liệu đúng, mô tả sai
+### 10.1. Data is right, description is wrong
 
-Ví dụ nguồn luôn phát byte nhưng metadata chưa khai báo unit. Có thể cần bổ sung metadata sau khi xác nhận hợp đồng.
+For example, the source always emits bytes, yet metadata has no `unit` declared. You may want to update metadata after confirming the contract.
 
-Vẫn nên xem những biểu đồ đang dùng unit override hoặc công thức riêng để tránh chuyển đổi hai lần.
+You should still check charts using unit overrides or custom formulas to avoid double conversion.
 
-### 10.2. Dữ liệu sai hoặc không nhất quán
+### 10.2. Data is wrong or inconsistent
 
-Nếu nguồn dùng sai thang hoặc hai nguồn khác đơn vị, phải xử lý nguồn và kế hoạch dữ liệu. Chỉnh mô tả không sửa được các số đã gửi.
+If the source uses the wrong scale or two sources use different units, fix the source and data plan. Editing the description does not fix numbers already sent.
 
-Nếu thay type, tác động còn liên quan cách query và monitor đánh giá. Không coi đó là một chỉnh sửa văn bản đơn thuần.
+If changing `type`, the impact also extends to how queries and monitors evaluate. Do not treat it as a mere text edit.
 
-### 10.3. Khoảng gửi không phải tùy chọn thẩm mỹ
+### 10.3. Submission interval is not an aesthetic option
 
-Metadata về interval có thể liên quan cách hiểu dữ liệu rate theo cơ chế gửi. Không thay một khoảng chỉ để biểu đồ có hình dạng mong muốn.
+Interval metadata can relate to how rate data is interpreted per submission mechanism. Do not alter an interval just to give a graph a desired shape.
 
-Xác nhận khoảng thực từ nguồn hoặc collector và kiểm tra hành vi sau thay đổi.
+Verify the actual interval from the source or collector and check behavior after changes.
 
-## 11. Dùng kiểm chứng thứ nguyên
+## 11. Use dimensional analysis
 
-Kiểm chứng thứ nguyên là xem phép toán có tạo ra đơn vị đúng với câu hỏi không.
+Dimensional analysis checks whether the arithmetic produces the right unit for the question.
 
-| Phép tính | Đơn vị kết quả |
+| Calculation | Result unit |
 |---|---|
-| Số lỗi / tổng yêu cầu cùng phạm vi | Tỷ lệ không có đơn vị vật lý |
-| Byte / giây | Lưu lượng dữ liệu |
-| Tổng thời gian xử lý / số yêu cầu | Thời gian mỗi yêu cầu |
-| Công việc / giây | Tốc độ xử lý |
-| Công việc đang chờ / tốc độ xử lý ổn định | Thời gian ước tính, với các giả định cần nêu |
+| Error count / total requests in same scope | Dimensionless ratio |
+| Bytes / second | Data throughput |
+| Total processing time / request count | Time per request |
+| Jobs / second | Processing rate |
+| Waiting jobs / steady processing rate | Estimated time, with stated assumptions |
 
-Ví dụ cuối không tự là dự báo chính xác: tốc độ có thể thay đổi, công việc mới tiếp tục đến và kích thước công việc khác nhau. Đơn vị đúng là điều kiện cần, chưa đủ để mô hình đúng.
+The final example is not automatically an accurate forecast: processing rate can vary, new jobs continue arriving, and job sizes differ. Correct units are a necessary condition, not sufficient for a valid model.
 
-### Những phép tính có vẻ hợp lệ nhưng sai mục tiêu
+### Calculations that look valid yet miss the target
 
-- Cộng hai metric cùng đơn vị giây nhưng đo hai tập yêu cầu khác nhau rồi gọi là độ trễ end-to-end.
-- Chia lỗi production cho tổng request mọi môi trường.
-- Cộng backlog được ba collector đo từ cùng một hàng đợi.
-- Chia một giá trị đã là request/giây cho khoảng thời gian thêm lần nữa.
+- Adding two metrics both in seconds that measure two different sets of requests and calling it end-to-end latency.
+- Dividing production errors by total requests across all environments.
+- Summing backlogs measured by three collectors from the same queue.
+- Dividing a value that is already requests/second by the time interval again.
 
-Hãy kiểm tra cả thứ nguyên và phạm vi nguồn.
+Check both dimensional units and source scope.
 
-## 12. Một hợp đồng metric có thể bàn giao
+## 12. A handoff-ready metric contract
 
-Mẫu đề xuất:
+Proposed template:
 
 ```text
-Tên metric:
-Đại lượng nghiệp vụ hoặc kỹ thuật:
-Nguồn và vị trí phép đo:
-Đơn vị gốc:
-Type và đường gửi:
-Khoảng gửi:
-Điểm bắt đầu / kết thúc phép đo:
-Đối tượng được bao gồm / loại trừ:
-Tags và phạm vi:
-Hành vi khi không có hoạt động:
-Hành vi khi mất nguồn:
-Phép tổng hợp có ý nghĩa:
-Metadata và người quản lý:
-Dashboard / monitor liên quan:
+Metric name:
+Business or technical quantity:
+Source and measurement location:
+Original unit:
+Type and submission path:
+Submission interval:
+Measurement start / end points:
+Included / excluded subjects:
+Tags and scope:
+Behavior during inactivity:
+Behavior when source is lost:
+Meaningful aggregations:
+Metadata and owner:
+Related dashboards / monitors:
 ```
 
-Một hợp đồng đầy đủ không cần dài, nhưng phải giúp người mới giải thích được một giá trị mà không đoán.
+A complete contract does not need to be long, yet must enable someone new to explain a value without guessing.
 
-Có thể đặt tài liệu này gần nguồn phát hoặc nguồn cấu hình để cập nhật cùng thay đổi. Metadata trong Datadog nên nhất quán với hợp đồng đó.
+This documentation can live near the emission source or configuration source so it stays updated alongside changes. Metadata in Datadog should align with that contract.
 
-## 13. Bài tập kiểm tra một metric
+## 13. Exercise: inspecting a metric
 
-### Bước 1: Chọn metric được giao
+### Step 1: Pick an assigned metric
 
-Ưu tiên metric có nguồn và giá trị thử có thể xác định. Không thay metadata của metric production chỉ để làm bài.
+Prefer a metric whose source and test values can be verified. Do not alter production metric metadata just for the exercise.
 
-### Bước 2: Ghi metadata hiện tại
+### Step 2: Record current metadata
 
-Ghi description, type, unit và per_unit khi có, cùng nguồn liên quan.
+Record `description`, `type`, `unit`, and `per_unit` when present, along with the associated source.
 
-### Bước 3: Đối chiếu nguồn
+### Step 3: Cross-check the source
 
-Tìm nơi metric được phát hoặc mô tả chính thức của integration. Xác định snapshot, delta, cumulative hay mẫu phân bố.
+Find where the metric is emitted or the official integration description. Identify snapshot, delta, cumulative, or distribution sample.
 
-### Bước 4: Tính một ví dụ biết trước
+### Step 4: Calculate a known example
 
-Ví dụ, một thao tác thử mất 0,2 giây. Ghi giá trị nguồn mong đợi và cách hiển thị có thể tương ứng.
+For example, a test operation takes 0.2 seconds. Record the expected source value and how it may display.
 
-Nếu không kiểm soát được thời lượng chính xác, dùng dữ liệu thử được cung cấp thay vì giả định từ cảm giác của người thao tác.
+If exact duration cannot be controlled, use provided test data rather than guessing from operator perception.
 
-### Bước 5: Kiểm tra query
+### Step 5: Inspect the query
 
-Ghi bộ lọc, tổng hợp, công thức và unit override. Xác định có chuyển đổi hai lần hoặc trộn nguồn không.
+Record filters, aggregations, formulas, and unit overrides. Determine whether double conversion or mixed sources occur.
 
-### Bước 6: Đề xuất bản sửa
+### Step 6: Propose a fix
 
-Phân loại sửa ở metadata, nguồn phát, collector hay query. Nêu tác động đến lịch sử và tài nguyên phụ thuộc.
+Categorize fixes at metadata, emission source, collector, or query. State impact on history and dependent resources.
 
-### Bước 7: Kiểm chứng trong phạm vi được giao
+### Step 7: Verify within the assigned scope
 
-Sau thay đổi, kiểm tra mẫu mới và ghi bằng chứng. Không báo đã sửa nguồn nếu chỉ đổi nhãn ở một widget.
+After the change, inspect new samples and record evidence. Do not claim the source is fixed if you only changed a label on one widget.
 
-## 14. Tự kiểm tra kiến thức
+## 14. Knowledge self-check
 
-1. Giá trị 250 cần những thông tin nào để có thể diễn giải?
-2. Unit, type và tag có ba trách nhiệm nào khác nhau?
-3. 0,25 giây có thể hiển thị thành 250 ms như thế nào?
-4. Vì sao đổi unit không tự sửa một nguồn phát sai thang?
-5. Byte và bit khác nhau theo hệ số nào?
-6. Fraction 0,025 tương ứng bao nhiêu phần trăm?
-7. Vì sao hai replica phát khác đơn vị không thể được sửa chỉ bằng một metadata chung?
-8. Một description tốt cần mô tả điểm bắt đầu và kết thúc phép đo ra sao?
-9. Vì sao query có đơn vị đúng vẫn có thể sai về phạm vi?
-10. Những gì cần xem trước khi chỉnh metadata của một metric được nhiều monitor sử dụng?
+1. What information does a value of 250 need before it can be interpreted?
+2. What three distinct responsibilities do unit, type, and tags have?
+3. How can 0.25 seconds display as 250 ms?
+4. Why does changing `unit` not automatically fix a source emitting the wrong scale?
+5. By what factor do bytes and bits differ?
+6. What percentage does a fraction of 0.025 correspond to?
+7. Why cannot two replicas emitting different units be fixed by a single shared metadata entry?
+8. How should a good description specify measurement start and end points?
+9. Why can a query with the right unit still be wrong in scope?
+10. What should be checked before editing metadata of a metric used by multiple monitors?
 
-Metric có ý nghĩa khi giá trị, đơn vị, nguồn và phép tổng hợp cùng mô tả một đại lượng nhất quán. Metadata giúp truyền đạt hợp đồng đó; kiểm chứng nguồn và query giúp bảo đảm hợp đồng thực sự được thực hiện.
+A metric is meaningful when its value, unit, source, and aggregation consistently describe the same quantity. Metadata communicates that contract; verifying the source and query ensures the contract is actually upheld.

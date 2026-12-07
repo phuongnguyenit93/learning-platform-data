@@ -1,36 +1,36 @@
-# MeterConvention và phạm vi hỗ trợ tùy biến binder theo phiên bản
+# MeterConvention and Version-Dependent Scope of Binder Customization
 
-Micrometer cung cấp MeterBinder để đăng ký một nhóm meter có liên quan đến một thành phần hoặc tài nguyên, chẳng hạn bộ nhớ JVM, class loader, thread, CPU hoặc executor. Mỗi binder thường chọn sẵn tên metric và tag để mô tả dữ liệu mà nó thu thập. Khi quy ước mặc định không khớp chuẩn đặt tên của tổ chức, cần phân biệt cách tùy biến mà phiên bản Micrometer đang dùng thực sự hỗ trợ.
+Micrometer provides `MeterBinder` to register a set of meters related to a component or resource, such as JVM memory, class loaders, threads, CPU, or executors. Each binder typically chooses default metric names and tags to describe the data it collects. When defaults do not match an organization's naming standard, you need to distinguish what customization mechanisms the Micrometer version in use actually supports.
 
-Từ Micrometer 1.16.0, MeterConvention cung cấp một mô hình riêng để mô tả tên chuẩn và tag của một meter cụ thể. Một số binder JVM nhận các convention này và cho phép thay đổi tên hoặc tag trước khi đăng ký meter. Ở nhánh 1.18, một số binder bổ sung builder theo từng meter convention, giúp cấu hình rõ ràng hơn. API này không áp dụng tự động cho mọi MeterBinder; phạm vi hỗ trợ phụ thuộc vào từng binder và phiên bản thư viện.
+Starting in Micrometer 1.16.0, `MeterConvention` provides a dedicated model to describe the canonical name and tags of a specific meter. Several JVM binders accept these conventions and allow changing names or tags before registering meters. In the 1.18 line, several binders added per-meter convention builders, making configuration clearer. This API does not apply automatically to every `MeterBinder`; support scope depends on the specific binder and library version.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích MeterBinder và MeterConvention có trách nhiệm gì.
-- Phân biệt meter convention với MeterFilter, NamingConvention và ObservationConvention.
-- Chọn cách tùy biến tương thích với phiên bản Micrometer.
-- Tùy chỉnh tên và tag của một số JVM binder bằng convention.
-- Tự thiết kế convention cho một binder của ứng dụng.
-- Nhận diện những meter trong một binder không được convention điều khiển.
-- Kiểm soát tag để tránh cardinality cao và giữ metric ổn định khi nâng cấp.
+- Explain the responsibilities of `MeterBinder` and `MeterConvention`.
+- Distinguish meter conventions from `MeterFilter`, `NamingConvention`, and `ObservationConvention`.
+- Choose a customization approach compatible with your Micrometer version.
+- Customize names and tags of supported JVM binders using conventions.
+- Design your own convention for an application binder.
+- Identify meters within a binder that are not governed by a convention.
+- Control tags to avoid high cardinality and keep metrics stable across upgrades.
 
-## MeterBinder đăng ký các meter cho một thành phần
+## MeterBinder Registers Meters for a Component
 
-MeterBinder là interface có phương thức bindTo(MeterRegistry). Khi được bind, implementation đăng ký một hoặc nhiều meter mô tả trạng thái của thành phần mà nó theo dõi.
+`MeterBinder` is an interface with a `bindTo(MeterRegistry)` method. When bound, an implementation registers one or more meters describing the state of the component it monitors.
 
-Ví dụ, các binder JVM phổ biến cung cấp metrics về:
+For example, common JVM binders provide metrics on:
 
-| Binder | Dữ liệu được theo dõi |
+| Binder | Monitored data |
 |---|---|
-| ClassLoaderMetrics | Số class hiện đang được nạp và số class đã unload |
-| JvmMemoryMetrics | Bộ nhớ heap/non-heap, memory pool và buffer pool |
-| JvmThreadMetrics | Số thread theo trạng thái, thread daemon và peak |
-| ProcessorMetrics | Số processor, CPU time và CPU load |
-| JvmGcMetrics | Sự kiện và thống kê garbage collection |
+| ClassLoaderMetrics | Number of currently loaded and unloaded classes |
+| JvmMemoryMetrics | Heap/non-heap memory, memory pools, and buffer pools |
+| JvmThreadMetrics | Thread counts by state, daemon threads, and peak count |
+| ProcessorMetrics | Processor count, CPU time, and CPU load |
+| JvmGcMetrics | Garbage collection events and statistics |
 
-Đăng ký binder cơ bản:
+Basic binder registration:
 
 ~~~java
 MeterRegistry registry = new SimpleMeterRegistry();
@@ -41,17 +41,17 @@ new JvmThreadMetrics().bindTo(registry);
 new ProcessorMetrics().bindTo(registry);
 ~~~
 
-Mỗi binder chịu trách nhiệm biết cách đọc nguồn dữ liệu và tạo meter phù hợp. Ví dụ, JvmMemoryMetrics đọc các MemoryPoolMXBean, còn ProcessorMetrics đọc thông tin CPU mà JVM cung cấp. Mã ứng dụng không cần tự viết lại phần truy cập MXBean nếu binder đã cung cấp dữ liệu cần thiết.
+Each binder is responsible for knowing how to read its data source and create the appropriate meters. For instance, `JvmMemoryMetrics` reads `MemoryPoolMXBean` instances, while `ProcessorMetrics` reads CPU information exposed by the JVM. Application code does not need to reimplement MXBean access if a binder already provides the needed data.
 
-## MeterConvention mô tả tên chuẩn và tag của một meter
+## MeterConvention Describes the Canonical Name and Tags of a Meter
 
-Một meter convention mô tả quy ước cho một meter cụ thể:
+A meter convention describes the convention for a specific meter:
 
-- Tên canonical (tên chuẩn) của meter.
-- Các tag gắn với meter đó.
-- Trong một số convention, tag có thể được tạo từ context tại thời điểm binder đăng ký meter.
+- The canonical name of the meter.
+- The tags attached to that meter.
+- In some conventions, tags can be derived from a context at the time the binder registers the meter.
 
-Interface MeterConvention<C> nằm trong package io.micrometer.core.instrument.binder và có hai phương thức chính:
+The `MeterConvention<C>` interface lives in the `io.micrometer.core.instrument.binder` package and has two main methods:
 
 ~~~java
 public interface MeterConvention<C> {
@@ -63,9 +63,9 @@ public interface MeterConvention<C> {
 }
 ~~~
 
-C là kiểu context dùng để tạo tag. Ví dụ, một convention cho memory pool có thể nhận MemoryPoolMXBean để lấy tên pool; convention cho thread count có thể nhận Thread.State để tạo tag trạng thái.
+`C` is the context type used to build tags. For example, a convention for memory pools may receive a `MemoryPoolMXBean` to obtain the pool name; a convention for thread counts may receive `Thread.State` to produce the state tag.
 
-Micrometer cũng cung cấp SimpleMeterConvention<C> cho các trường hợp chỉ cần một tên cố định và tag cố định hoặc tag được tạo bằng hàm:
+Micrometer also provides `SimpleMeterConvention<C>` for cases that only need a fixed name and either fixed tags or tags generated by a function:
 
 ~~~java
 MeterConvention<String> convention =
@@ -75,57 +75,57 @@ MeterConvention<String> convention =
     );
 ~~~
 
-Khi binder dùng convention này với context orders, tên meter là worker.queue.depth và tag là queue=orders. Convention xác định danh tính metric ở lớp instrumentation trước khi registry đăng ký meter.
+When a binder uses this convention with context `orders`, the meter name is `worker.queue.depth` and the tag is `queue=orders`. A convention determines metric identity at the instrumentation layer before the registry registers the meter.
 
-### MeterConvention khác NamingConvention
+### MeterConvention vs. NamingConvention
 
-Hai khái niệm này xử lý hai giai đoạn khác nhau:
+These two concepts handle two different stages:
 
-| Khái niệm | Trách nhiệm | Ví dụ |
+| Concept | Responsibility | Example |
 |---|---|---|
-| MeterConvention | Chọn tên canonical và tag theo ý nghĩa instrumentation | http.server.requests, route=/orders/{id} |
-| NamingConvention | Chuyển tên và tag sang cú pháp mà backend yêu cầu | Prometheus dùng dấu gạch dưới; Atlas dùng camel case |
+| MeterConvention | Selects canonical name and tags based on instrumentation semantics | `http.server.requests`, `route=/orders/{id}` |
+| NamingConvention | Converts names and tags to the syntax required by the backend | Prometheus uses underscores; Atlas uses camelCase |
 
-Ví dụ, cùng một timer canonical http.server.requests có thể được registry chuyển thành http_server_requests_duration_seconds khi export Prometheus hoặc httpServerRequests với Atlas. Meter convention không cần biết backend nào đang được dùng; naming convention của registry thực hiện bước chuyển đổi định dạng sau đó.
+For example, the same canonical timer `http.server.requests` can be converted by the registry into `http_server_requests_duration_seconds` when exported to Prometheus or `httpServerRequests` with Atlas. A meter convention does not need to know which backend is in use; the registry's naming convention performs the format conversion afterward.
 
-### MeterConvention khác MeterFilter
+### MeterConvention vs. MeterFilter
 
-MeterFilter là cơ chế tổng quát ở cấp registry. Nó có thể chấp nhận hoặc từ chối meter, đổi tên, đổi tag hoặc điều chỉnh cấu hình phân phối khi meter được đăng ký. Vì vậy filter có thể tác động đến meter từ nhiều instrumentation khác nhau.
+`MeterFilter` is a general-purpose mechanism at the registry level. It can accept or deny meters, rename them, change tags, or adjust distribution configurations when meters are registered. Consequently, a filter can affect meters from many different instrumentations.
 
-MeterConvention là quy ước thuộc về một loại instrumentation hoặc một meter cụ thể. Binder sử dụng convention để chọn tên và tag có ý nghĩa trước khi đăng ký meter. Cách này thể hiện rõ metric nào được tùy biến và tránh phải viết filter tổng quát chỉ để sửa một binder cụ thể.
+`MeterConvention` is a convention belonging to a specific instrumentation or meter. The binder uses the convention to pick meaningful names and tags before registering the meter. This clearly shows which metric is being customized and avoids writing a broad filter just to adjust one specific binder.
 
-Dùng convention khi binder có điểm mở rộng hỗ trợ nó. Dùng filter khi cần quy tắc chung cho nhiều meter hoặc binder hiện tại không cung cấp convention tương ứng.
+Use a convention when the binder provides an extension point supporting it. Use a filter when global rules across many meters are needed or when the current binder does not expose a corresponding convention.
 
-### MeterConvention khác ObservationConvention
+### MeterConvention vs. ObservationConvention
 
-MeterConvention phù hợp với instrumentation gọi trực tiếp Metrics API, ví dụ gauge cho memory pool, function counter cho CPU time hoặc metric trạng thái thread.
+`MeterConvention` fits instrumentation that calls the Metrics API directly, such as gauges for memory pools, function counters for CPU time, or thread state metrics.
 
-Khi đo vòng đời một thao tác như HTTP request, gọi dịch vụ hoặc xử lý message, nên cân nhắc Observation API và ObservationConvention. Observation mô hình hóa một hoạt động có điểm bắt đầu/kết thúc và có thể tạo metrics, tracing hoặc các handler khác. MeterConvention không thay thế quy ước cho vòng đời request.
+When measuring the lifecycle of an operation such as an HTTP request, service call, or message handling, consider the Observation API and `ObservationConvention`. An Observation models an activity with a start and end and can produce metrics, tracing, or other handlers. `MeterConvention` does not replace conventions for request lifecycles.
 
-## Phạm vi API theo phiên bản Micrometer
+## API Scope by Micrometer Version
 
-MeterConvention không có mặt trong tất cả phiên bản Micrometer. Cần đối chiếu phiên bản micrometer-core mà ứng dụng thực sự resolve, thay vì chỉ nhìn phiên bản Spring Boot hoặc một dependency riêng lẻ.
+`MeterConvention` is not present in all Micrometer versions. Always check the `micrometer-core` version actually resolved by the application rather than looking solely at the Spring Boot version or an individual dependency.
 
-| Phiên bản Micrometer | Khả năng tùy biến |
+| Micrometer version | Customization capability |
 |---|---|
-| 1.15.x và cũ hơn | Chưa có interface MeterConvention. Một số binder nhận Iterable<Tag> qua constructor để thêm tag; muốn đổi tên hoặc chuẩn hóa tag thường phải dùng MeterFilter hoặc viết binder riêng. |
-| 1.16.0–1.17.x | MeterConvention được giới thiệu từ 1.16.0. Một số JVM binder có convention interface chuyên biệt và constructor nhận convention, ví dụ ProcessorMetrics, JvmMemoryMetrics, JvmThreadMetrics hoặc ClassLoaderMetrics. Không phải mọi binder đều có điểm mở rộng này. |
-| 1.18.0-M2 và nhánh 1.18 | Bổ sung các kiểu convention riêng cho từng meter và builder pattern ở các JVM binder được hỗ trợ. Có thể cấu hình từng convention, extra tags và preset OpenTelemetry ở builder. |
+| 1.15.x and older | No `MeterConvention` interface yet. Some binders accept `Iterable<Tag>` via constructor to add tags; renaming or normalizing tags usually requires `MeterFilter` or writing a custom binder. |
+| 1.16.0–1.17.x | `MeterConvention` was introduced in 1.16.0. Several JVM binders have specialized convention interfaces and constructors accepting conventions, such as `ProcessorMetrics`, `JvmMemoryMetrics`, `JvmThreadMetrics`, or `ClassLoaderMetrics`. Not every binder has this extension point. |
+| 1.18.0-M2 and 1.18 branch | Added per-meter convention types and the builder pattern on supported JVM binders. Allows configuring individual conventions, extra tags, and OpenTelemetry presets on the builder. |
 
-Mốc 1.16.0 là thời điểm interface MeterConvention được giới thiệu. Builder theo từng convention là thay đổi ở nhánh 1.18.0-M2; không nên lấy ví dụ builder của 1.18 để áp dụng trực tiếp vào dự án 1.16 hoặc 1.17.
+Version 1.16.0 is when the `MeterConvention` interface was introduced. Per-convention builders are a change from the 1.18.0-M2 line; do not copy 1.18 builder examples directly into a 1.16 or 1.17 project.
 
-Các binder có API tùy biến trong tài liệu JVM hiện hành gồm:
+Binders with customization APIs in current JVM documentation include:
 
 - ClassLoaderMetrics
 - JvmMemoryMetrics
 - JvmThreadMetrics
 - ProcessorMetrics
 
-Danh sách này không có nghĩa mọi metric do từng binder tạo ra đều có convention riêng. Một binder có thể chỉ cho phép thay đổi một số meter, còn những meter khác vẫn dùng tên/tag cố định. Hãy đọc Javadoc đúng phiên bản và kiểm tra danh sách convention mà binder cung cấp.
+This list does not mean every metric emitted by each binder has its own convention. A binder may allow changing only certain meters while others still use fixed names/tags. Read the Javadoc for your exact version and check the list of conventions that the binder provides.
 
-## Tùy biến ở Micrometer 1.16.x–1.17.x bằng constructor convention
+## Customizing in Micrometer 1.16.x–1.17.x via Convention Constructors
 
-Ở các phiên bản 1.16.x và 1.17.x, một số binder nhận interface convention chuyên biệt qua constructor. Ví dụ ProcessorMetrics nhận JvmCpuMeterConventions:
+In versions 1.16.x and 1.17.x, some binders accept a specialized convention interface through their constructor. For example, `ProcessorMetrics` accepts `JvmCpuMeterConventions`:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -173,15 +173,15 @@ public class ProcessorConventionDemo {
 }
 ~~~
 
-Ở đây ứng dụng thay tên và tag của ba meter CPU mà JvmCpuMeterConventions mô tả. SimpleMeterConvention đủ dùng vì các tag trong ví dụ là cố định. Nếu tag cần phụ thuộc context, có thể cung cấp hàm tạo Tags hoặc tự triển khai convention tương ứng.
+Here, the application changes the names and tags of the three CPU meters described by `JvmCpuMeterConventions`. `SimpleMeterConvention` suffices because the tags in this example are static. If tags need to depend on context, you can supply a `Tags`-producing function or implement the corresponding convention directly.
 
-Một lưu ý về constructor của một số binder 1.16.x: tham số extraTags không nhất thiết được ghép vào các meter đã được điều khiển bởi convention. Javadoc của ProcessorMetrics ghi rõ extra tags không được kết hợp với convention tags cho các meter thuộc convention; convention cần tự cung cấp tag muốn dùng. Vì vậy, đừng giả định truyền extra tags vào constructor sẽ tự thêm chúng lên mọi meter.
+One note on constructors in some 1.16.x binders: the `extraTags` parameter is not necessarily merged into meters already governed by a convention. The Javadoc for `ProcessorMetrics` explicitly states that extra tags are not combined with convention tags for meters covered by conventions; the convention itself must supply the tags you want. Therefore, do not assume passing extra tags into the constructor automatically attaches them to every meter.
 
-API constructor và danh sách convention có thể khác giữa các binder. Đoạn code trên minh họa ProcessorMetrics trong API 1.16.x–1.17.x; cần kiểm tra Javadoc của đúng phiên bản đang sử dụng trước khi sao chép sang binder khác.
+Constructor APIs and convention lists can differ across binders. The snippet above illustrates `ProcessorMetrics` in the 1.16.x–1.17.x API; check the Javadoc of the exact version in use before copying the pattern to another binder.
 
-## Tùy biến ở nhánh 1.18 bằng builder theo từng meter
+## Customizing in the 1.18 Branch via Per-Meter Builders
 
-Từ nhánh 1.18, một số JVM binder cung cấp builder() và phương thức cấu hình riêng cho từng meter convention. Ví dụ với ClassLoaderMetrics:
+Starting in the 1.18 line, several JVM binders provide `builder()` and dedicated configuration methods for each meter convention. For example, with `ClassLoaderMetrics`:
 
 ~~~java
 import io.micrometer.core.instrument.Tags;
@@ -208,13 +208,13 @@ ClassLoaderMetrics classLoaderMetrics = ClassLoaderMetrics.builder()
 classLoaderMetrics.bindTo(registry);
 ~~~
 
-Builder giúp cấu hình độc lập từng meter do binder tạo ra. Có thể chỉ thay đổi class count mà giữ nguyên convention mặc định cho loaded/unloaded, hoặc thay cả ba để thống nhất tên và tag theo quy ước của hệ thống.
+The builder enables independent configuration of each meter created by the binder. You can customize only class count while keeping default conventions for loaded/unloaded, or replace all three to align names and tags with system conventions.
 
-Một số builder còn hỗ trợ extraTags(...) để gắn tag chung lên các meter do binder tạo. Nếu extra tag trùng key với convention tag, quy tắc ưu tiên phụ thuộc API binder; tài liệu 1.18 mô tả convention tag được ưu tiên trong builder JVM tương ứng. Vẫn nên tránh thiết kế hai nguồn cùng định nghĩa một key.
+Some builders also support `extraTags(...)` to attach common tags to meters created by the binder. If an extra tag key collides with a convention tag key, precedence depends on the binder API; 1.18 documentation notes that convention tags take precedence in the corresponding JVM builders. Even so, avoid having two sources define the same key.
 
-### Dùng preset OpenTelemetry
+### Using the OpenTelemetry Preset
 
-Các builder JVM được hỗ trợ có thể cung cấp openTelemetryConventions() để chọn convention theo OpenTelemetry semantic conventions:
+Supported JVM builders may offer `openTelemetryConventions()` to select conventions following OpenTelemetry semantic conventions:
 
 ~~~java
 ClassLoaderMetrics classLoaderMetrics =
@@ -225,17 +225,17 @@ ClassLoaderMetrics classLoaderMetrics =
 classLoaderMetrics.bindTo(registry);
 ~~~
 
-Các binder JVM có builder hỗ trợ preset này gồm ClassLoaderMetrics, JvmMemoryMetrics, JvmThreadMetrics và ProcessorMetrics. Phạm vi convention áp dụng phụ thuộc từng binder và các semantic convention tương ứng đã ổn định, được Micrometer hỗ trợ.
+JVM binders whose builders support this preset include `ClassLoaderMetrics`, `JvmMemoryMetrics`, `JvmThreadMetrics`, and `ProcessorMetrics`. The scope of applied conventions depends on each binder and which corresponding semantic conventions are stable and supported by Micrometer.
 
-Preset có thể được mở rộng ở các minor release sau khi có thêm OpenTelemetry semantic conventions ổn định. Nếu hệ thống yêu cầu tên và tag không thay đổi khi nâng cấp Micrometer, hãy cấu hình từng convention cụ thể thay vì phụ thuộc hoàn toàn vào preset tự động.
+Presets may be expanded in future minor releases as more OpenTelemetry semantic conventions stabilize. If your system requires names and tags never to change across Micrometer upgrades, configure individual conventions explicitly rather than relying entirely on the automatic preset.
 
-Mốc 1.44.0 thường được nhắc trong tài liệu ở đây là phiên bản của OpenTelemetry semantic conventions được tham chiếu, không phải phiên bản Micrometer.
+The 1.44.0 milestone often mentioned in documentation here refers to the referenced version of OpenTelemetry semantic conventions, not a Micrometer version.
 
-## Tự dùng MeterConvention trong binder của ứng dụng
+## Using MeterConvention in Application Binders
 
-Không phải binder nào cũng do Micrometer cung cấp. Ứng dụng có thể viết MeterBinder riêng và nhận convention qua constructor để tách quy ước metric khỏi logic đọc dữ liệu.
+Not every binder is provided by Micrometer. Applications can write custom `MeterBinder` implementations that take a convention via constructor to decouple metric conventions from data-reading logic.
 
-Ví dụ, một worker có độ sâu queue cần xuất gauge theo tên và tag có thể thay đổi theo quy ước triển khai:
+For example, a worker queue depth needing a gauge whose name and tags vary by deployment convention:
 
 ~~~java
 import io.micrometer.core.instrument.Gauge;
@@ -270,7 +270,7 @@ public final class QueueMetrics implements MeterBinder {
                 AtomicInteger::get
             )
             .tags(convention.getTags(queueName))
-            .description("Số tác vụ đang chờ trong queue")
+            .description("Number of tasks waiting in the queue")
             .register(registry);
     }
 
@@ -290,7 +290,7 @@ public final class QueueMetrics implements MeterBinder {
 }
 ~~~
 
-Khi khởi tạo binder:
+When instantiating the binder:
 
 ~~~java
 AtomicInteger depth = new AtomicInteger();
@@ -299,26 +299,26 @@ MeterConvention<String> convention = QueueMetrics.defaultConvention();
 new QueueMetrics(depth, "orders", convention).bindTo(registry);
 ~~~
 
-Binder chịu trách nhiệm lấy giá trị từ queueDepth; convention chỉ mô tả tên và tag. Nếu tổ chức muốn dùng tên jobs.waiting hoặc tag key queue_name, có thể truyền một convention khác mà không thay đổi logic đọc queue.
+The binder is responsible for reading the value from `queueDepth`; the convention only describes the name and tags. If an organization wants to use the name `jobs.waiting` or tag key `queue_name`, it can pass a different convention without modifying the queue-reading logic.
 
-Trong ứng dụng thực tế, chỉ dùng các giá trị queue có miền hữu hạn. Không đưa queue ID sinh ngẫu nhiên, request ID hoặc user ID vào tag. Convention cho phép tách phần định danh metric, nhưng không tự kiểm soát cardinality của dữ liệu do ứng dụng cung cấp.
+In real applications, use only queue values from a finite domain. Never put randomly generated queue IDs, request IDs, or user IDs into tags. Conventions decouple metric identification, but do not automatically control the cardinality of data supplied by the application.
 
-## Chọn convention hay MeterFilter?
+## Choosing a Convention or MeterFilter?
 
-| Tình huống | Lựa chọn |
+| Scenario | Choice |
 |---|---|
-| Binder có API convention và chỉ muốn đổi metric của binder đó | Dùng MeterConvention của binder |
-| Muốn thay từng tên/tag của JVM binder được hỗ trợ | Dùng convention interface hoặc builder theo phiên bản |
-| Muốn chuẩn hóa tên/tag trên nhiều binder hoặc thư viện | Dùng MeterFilter |
-| Binder không cung cấp hook convention | Dùng MeterFilter hoặc viết binder riêng |
-| Muốn đổi cú pháp tên cho backend cụ thể | Cấu hình NamingConvention của registry |
-| Đo request hoặc thao tác có vòng đời | Dùng Observation API và ObservationConvention khi phù hợp |
+| Binder has a convention API and you only want to change that binder's metrics | Use the binder's `MeterConvention` |
+| Want to change individual names/tags of a supported JVM binder | Use convention interface or builder according to version |
+| Want to normalize names/tags across multiple binders or libraries | Use `MeterFilter` |
+| Binder provides no convention hook | Use `MeterFilter` or write a custom binder |
+| Want to change name syntax for a specific backend | Configure the registry's `NamingConvention` |
+| Measuring a request or lifecycle operation | Use the Observation API and `ObservationConvention` when appropriate |
 
-Không nên dùng MeterFilter để đổi tất cả metric có cùng tiền tố nếu chỉ một binder cần quy ước khác. Ngược lại, không cần tạo convention riêng nếu mục tiêu là chuẩn hóa toàn registry theo một quy tắc chung.
+Do not use `MeterFilter` to rename all metrics sharing a prefix if only a single binder needs a different convention. Conversely, there is no need to create custom conventions if the goal is to normalize the entire registry under a single shared rule.
 
-## Kiểm tra kết quả sau khi bind
+## Inspecting Results After Binding
 
-Sau khi bind, có thể duyệt các meter để xác nhận tên và tag mà registry đã nhận:
+After binding, you can iterate over meters to confirm the names and tags received by the registry:
 
 ~~~java
 for (Meter meter : registry.getMeters()) {
@@ -330,51 +330,50 @@ for (Meter meter : registry.getMeters()) {
 }
 ~~~
 
-Khi kiểm tra, phân biệt tên canonical trước export với tên đã được registry chuyển đổi cho backend. Với Prometheus, endpoint scrape có thể hiển thị tên khác do NamingConvention và quy tắc đặt tên của Prometheus registry.
+When inspecting, distinguish the pre-export canonical name from the name converted by the registry for the backend. With Prometheus, the scrape endpoint may display a different name due to `NamingConvention` and Prometheus registry naming rules.
 
-Nên kiểm tra ít nhất các điểm sau:
+Check at least the following points:
 
-- Binder có được bind đúng một lần trong vòng đời ứng dụng không.
-- Tên meter sau convention có đúng quy ước không.
-- Tag keys và values có đúng, không trùng hoặc xung đột không.
-- Những meter không được convention hỗ trợ có còn tên/tag mặc định như mong muốn không.
-- Không có tag động làm cardinality tăng ngoài dự kiến.
-- Tên và tag export thực tế có khớp dashboard, alert và recording rule không.
+- Is the binder bound exactly once during the application lifecycle?
+- Do meter names after applying conventions match standards?
+- Are tag keys and values accurate, with no duplicates or conflicts?
+- Do meters not supported by conventions retain expected default names/tags?
+- Are there any dynamic tags causing unexpected cardinality growth?
+- Do actual exported names and tags match dashboards, alerts, and recording rules?
 
-Khi đổi tên hoặc tag của metric đang chạy trong production, dashboard và alert phải được cập nhật cùng kế hoạch triển khai. Backend sẽ xem tên hoặc tập label mới là chuỗi khác; dữ liệu lịch sử không tự chuyển sang danh tính mới.
+When changing the name or tags of a metric running in production, dashboards and alerts must be updated in the same rollout plan. Backends treat a new name or label set as a different series; historical data does not automatically migrate to the new identity.
 
-## Những lỗi thường gặp
+## Common Pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Pitfall | Consequence | Resolution |
 |---|---|---|
-| Dùng builder() trên phiên bản cũ | Không biên dịch vì API chưa tồn tại | Kiểm tra version; dùng constructor convention hoặc MeterFilter phù hợp |
-| Nghĩ mọi MeterBinder hỗ trợ MeterConvention | Không tìm thấy hook tùy biến trên binder | Kiểm tra Javadoc của từng binder |
-| Nghĩ convention áp dụng cho toàn registry | Các meter ngoài binder vẫn giữ quy ước riêng | Dùng MeterFilter khi cần quy tắc toàn cục |
-| Cho rằng extra tags luôn được ghép vào convention tags | Một số meter không nhận tag như dự kiến | Đọc Javadoc constructor/builder và đưa tag vào convention khi cần |
-| Nhầm MeterConvention với NamingConvention | Cố đổi cú pháp backend ở sai lớp | Giữ canonical name trong convention; cấu hình naming ở registry |
-| Dùng preset OpenTelemetry nhưng kỳ vọng metric ổn định tuyệt đối | Minor release có thể bổ sung convention mới | Cấu hình từng convention nếu cần kiểm soát chặt |
-| Đưa tên tài nguyên động vào tag | Cardinality tăng cao | Chuẩn hóa về nhóm hữu hạn hoặc bỏ chiều phân tích |
-| Nâng cấp Micrometer nhưng không kiểm tra metric | Dashboard hoặc alert mất chuỗi dữ liệu | So sánh tên/tag trước và sau nâng cấp |
+| Using `builder()` on older versions | Fails to compile because the API does not exist yet | Check version; use convention constructor or `MeterFilter` appropriately |
+| Assuming every `MeterBinder` supports `MeterConvention` | Cannot find customization hooks on the binder | Check Javadoc for each binder |
+| Assuming convention applies to the entire registry | Meters outside the binder keep their own conventions | Use `MeterFilter` when global rules are needed |
+| Assuming extra tags are always merged into convention tags | Some meters do not receive expected tags | Read constructor/builder Javadoc and include tags in the convention when needed |
+| Confusing `MeterConvention` with `NamingConvention` | Trying to change backend syntax at the wrong layer | Keep canonical names in convention; configure naming at the registry |
+| Using the OpenTelemetry preset while expecting absolute metric stability | Minor releases may add new conventions | Configure individual conventions when strict control is needed |
+| Putting dynamic resource names in tags | Cardinality spikes high | Normalize into finite groups or drop the analytical dimension |
+| Upgrading Micrometer without checking metrics | Dashboards or alerts lose data series | Compare names/tags before and after upgrading |
 
-## Ghi nhớ
+## Key Takeaways
 
-- MeterBinder đăng ký một hoặc nhiều meter vào MeterRegistry.
-- MeterConvention mô tả tên canonical và tag cho một meter cụ thể.
-- MeterConvention được giới thiệu từ Micrometer 1.16.0.
-- Trong 1.16.x–1.17.x, một số binder JVM nhận convention interface qua constructor; API và phạm vi hỗ trợ khác nhau theo binder.
-- Nhánh 1.18 bổ sung builder theo từng meter convention cho một số JVM binder.
-- Không phải mọi MeterBinder đều hỗ trợ convention; custom binder phải chủ động dùng interface này.
-- MeterFilter tác động tổng quát ở cấp registry; NamingConvention chuyển định dạng cho backend; ObservationConvention phục vụ Observation API.
-- Preset OpenTelemetry tiện lợi, nhưng convention tường minh phù hợp hơn khi cần ổn định metric qua các lần nâng cấp.
-- Luôn kiểm tra tag, tên canonical và tên export thực tế sau khi bind.
+- `MeterBinder` registers one or more meters into `MeterRegistry`.
+- `MeterConvention` describes the canonical name and tags for a specific meter.
+- `MeterConvention` was introduced in Micrometer 1.16.0.
+- In 1.16.x–1.17.x, some JVM binders accept convention interfaces via constructors; APIs and support scope vary by binder.
+- The 1.18 branch added per-meter convention builders for several JVM binders.
+- Not every `MeterBinder` supports conventions; custom binders must actively use this interface.
+- `MeterFilter` operates broadly at the registry level; `NamingConvention` converts formatting for backends; `ObservationConvention` serves the Observation API.
+- The OpenTelemetry preset is convenient, while explicit conventions are better suited when metric stability across upgrades is required.
+- Always verify tags, canonical names, and actual exported names after binding.
 
-Khi chọn đúng điểm mở rộng theo phiên bản, có thể tùy biến tên và tag của binder mà vẫn giữ nguyên logic thu thập dữ liệu. Trước khi nâng cấp Micrometer, hãy kiểm tra builder và convention của từng binder đang sử dụng để biết metric nào có thể đổi và metric nào vẫn theo mặc định.
+By choosing the right extension point for your version, you can customize binder names and tags while preserving the underlying data-collection logic. Before upgrading Micrometer, check the builders and conventions of each binder in use to know which metrics can be changed and which remain at defaults.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer: Meter Convention](https://docs.micrometer.io/micrometer/reference/concepts/meter-convention.html) — khái niệm convention và mối quan hệ với NamingConvention.
-- [Micrometer: JVM Metrics](https://docs.micrometer.io/micrometer/reference/reference/jvm.html) — binder JVM, builder và preset OpenTelemetry.
-- [MeterConvention API, Micrometer 1.16.6](https://javadoc.io/static/io.micrometer/micrometer-core/1.16.6/io/micrometer/core/instrument/binder/MeterConvention.html) — API nền tảng và mốc giới thiệu.
-- [ProcessorMetrics API, Micrometer 1.16.6](https://javadoc.io/static/io.micrometer/micrometer-core/1.16.6/io/micrometer/core/instrument/binder/system/ProcessorMetrics.html) — constructor nhận convention và phạm vi extra tags.
-- [Micrometer 1.18.0-M2 release notes](https://github.com/micrometer-metrics/micrometer/releases/tag/v1.18.0-M2) — builder pattern theo từng meter convention.
-
+- [Micrometer: Meter Convention](https://docs.micrometer.io/micrometer/reference/concepts/meter-convention.html) — convention concepts and relationship with `NamingConvention`.
+- [Micrometer: JVM Metrics](https://docs.micrometer.io/micrometer/reference/reference/jvm.html) — JVM binders, builders, and the OpenTelemetry preset.
+- [MeterConvention API, Micrometer 1.16.6](https://javadoc.io/static/io.micrometer/micrometer-core/1.16.6/io/micrometer/core/instrument/binder/MeterConvention.html) — foundational API and introduction milestone.
+- [ProcessorMetrics API, Micrometer 1.16.6](https://javadoc.io/static/io.micrometer/micrometer-core/1.16.6/io/micrometer/core/instrument/binder/system/ProcessorMetrics.html) — constructor accepting conventions and extra tags scope.
+- [Micrometer 1.18.0-M2 release notes](https://github.com/micrometer-metrics/micrometer/releases/tag/v1.18.0-M2) — per-meter convention builder pattern.

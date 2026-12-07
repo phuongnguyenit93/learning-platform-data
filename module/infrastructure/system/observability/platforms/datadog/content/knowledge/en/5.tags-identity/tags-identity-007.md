@@ -1,21 +1,21 @@
-# Quy ước team, region, cluster và namespace
+# Conventions for Team, Region, Cluster, and Namespace
 
-Khi số service và môi trường tăng, các tag nhận diện cơ bản cần được bổ sung bằng ngữ cảnh tổ chức và nơi triển khai. `team` giúp biết ai chịu trách nhiệm; `region` giúp định vị khu vực; `cluster` và `namespace` giúp tìm phạm vi chạy workload trên nền tảng điều phối.
+As services and environments grow, basic identity tags need organizational and deployment-location context. `team` tells you who is responsible; `region` locates the geographic/cloud region; `cluster` and `namespace` identify the workload execution scope on an orchestration platform.
 
-Những chiều này được dùng trong dashboard, điều tra, định tuyến thông báo và báo cáo sử dụng. Chúng chỉ đáng tin khi mỗi khóa có một nghĩa rõ, giá trị được cấp từ nguồn phù hợp và dữ liệu được kiểm chứng sau khi đi vào Datadog.
+These dimensions are used in dashboards, investigations, notification routing, and usage reporting. They are reliable only when each key has a clear meaning, values come from appropriate sources, and data is verified after entering Datadog.
 
-Bài học đưa ra một bộ quy ước có thể điều chỉnh cho tổ chức. Với Kubernetes, Datadog thường cung cấp các tag như `kube_cluster_name` và `kube_namespace` trong những triển khai tương ứng. Cần dùng các khóa thực tế có trên dữ liệu, giữ đúng nghĩa thay vì tạo thêm bản sao tùy ý chỉ vì một tài liệu gọi chung là cluster hoặc namespace.
+This lesson presents a set of conventions adaptable to an organization. For Kubernetes, Datadog typically provides tags such as `kube_cluster_name` and `kube_namespace` in corresponding deployments. Use the actual keys present on the data, preserving accurate meaning instead of creating arbitrary duplicates just because documentation refers generically to cluster or namespace.
 
-## 1. Bốn chiều trả lời bốn câu hỏi khác nhau
+## 1. Four dimensions answering four different questions
 
-| Chiều | Câu hỏi chính | Ví dụ giá trị | Không nên dùng thay cho |
+| Dimension | Key question | Example value | Should not be used instead of |
 | --- | --- | --- | --- |
-| Team | Nhóm nào chịu trách nhiệm theo quy ước đã chọn? | `checkout` | Tên một cá nhân hoặc toàn bộ danh sách người tham gia |
-| Region | Nguồn dữ liệu/workload nằm ở khu vực nào? | `ap-southeast-1` | Môi trường, availability zone hoặc vị trí người dùng |
-| Cluster | Workload thuộc cụm triển khai nào? | `commerce-prod-ap-southeast-1-01` | Tên service hoặc tên node |
-| Namespace | Phạm vi namespace nào trong cluster? | `checkout` | Danh tính duy nhất trên toàn tổ chức |
+| Team | Which team is responsible under the chosen convention? | `checkout` | An individual's name or full participant list |
+| Region | Where is the data source/workload located? | `ap-southeast-1` | Environment, availability zone, or user location |
+| Cluster | Which deployment cluster does the workload belong to? | `commerce-prod-ap-southeast-1-01` | Service name or node name |
+| Namespace | Which namespace scope within the cluster? | `checkout` | Organization-wide unique identity |
 
-Kết hợp với `service`, `env` và `version`, chúng tạo ngữ cảnh để hỏi: service nào, chạy ở môi trường nào, phiên bản nào, thuộc nhóm nào và nằm ở phạm vi tài nguyên nào.
+Combined with `service`, `env`, and `version`, they form context to ask: which service, running in which environment, which version, owned by which team, and in which resource scope?
 
 ```text
 service:checkout-api
@@ -27,21 +27,21 @@ kube_cluster_name:commerce-prod-ap-southeast-1-01
 kube_namespace:checkout
 ```
 
-Đây là một bộ tag minh họa cho workload Kubernetes. Không phải mọi tín hiệu đều có đầy đủ các chiều này, và không phải nguồn nào cũng cần có chúng.
+This is an illustrative tag set for a Kubernetes workload. Not every signal carries all of these dimensions, and not every source needs them.
 
-## 2. Xác định hợp đồng cho mỗi khóa
+## 2. Defining a contract for each key
 
-Một quy ước tag cần nhiều hơn danh sách tên khóa. Nên ghi lại:
+A tag convention needs more than a list of key names. Record:
 
-1. Ý nghĩa chính xác của chiều.
-2. Loại dữ liệu hoặc tài nguyên áp dụng.
-3. Nguồn cấp giá trị chuẩn.
-4. Tập giá trị hoặc quy tắc đặt tên.
-5. Người quản lý và cách thay đổi.
-6. Cách kiểm tra thiếu, sai hoặc mâu thuẫn.
-7. Các đối tượng phụ thuộc như truy vấn, monitor hoặc báo cáo.
+1. Exact meaning of the dimension.
+2. Data types or resources to which it applies.
+3. Authoritative source of values.
+4. Allowed value set or naming rules.
+5. Owner and change process.
+6. How to check for missing, wrong, or conflicting values.
+7. Dependent objects such as queries, monitors, or reports.
 
-Ví dụ mô tả bằng tài liệu thiết kế:
+Example design specification:
 
 ```yaml
 tag_contract:
@@ -61,105 +61,105 @@ tag_contract:
     meaning: namespace_of_observed_workload
 ```
 
-Đây không phải schema cấu hình Agent. Nó diễn đạt ý định để các công cụ triển khai và nhóm liên quan cùng thực hiện.
+This is not an Agent configuration schema. It expresses intent for deployment tools and participating teams to implement together.
 
-### Một nghĩa cho mỗi khóa
+### One meaning per key
 
-Nếu `team` khi thì là nhóm phát triển, khi thì là nhóm trực, khi thì là đơn vị trả chi phí, báo cáo theo team sẽ khó diễn giải. Có thể cần các chiều riêng nếu tổ chức thực sự có nhiều vai trò khác nhau.
+If `team` sometimes means the development team, sometimes the on-call team, and sometimes the cost center, team-based reports become hard to interpret. Separate dimensions may be needed if the organization genuinely has multiple distinct roles.
 
-Tương tự, `region` không nên mang giá trị tên một trung tâm dữ liệu ở nguồn này nhưng mang mã nhóm khách hàng ở nguồn khác. Tên gần giống không làm hai khái niệm trở thành cùng một chiều.
+Similarly, `region` should not hold a data-center name in one source while holding a customer-group code in another. Similar names do not make two concepts the same dimension.
 
-## 3. Quy ước team: xác định đúng người chịu trách nhiệm
+## 3. Team convention: identifying the right responsible party
 
-### 3.1. Chọn vai trò sở hữu chính
+### 3.1. Choosing the primary ownership role
 
-Một quy ước phổ biến cho dữ liệu ứng dụng là:
+A common convention for application data is:
 
 ```text
-team = nhóm chịu trách nhiệm vận hành chính của workload
+team = primary operational owner of the workload
 ```
 
-Giá trị nên là định danh nhóm ổn định như `checkout` hoặc `platform-runtime`. Tránh dùng email cá nhân hoặc tên người đang trực trong tuần, vì người và lịch trực thay đổi nhanh hơn danh tính service.
+Values should be stable team identifiers such as `checkout` or `platform-runtime`. Avoid personal emails or the name of the person on call that week, because people and schedules rotate faster than service identity.
 
-Tag có thể hỗ trợ tìm nhóm nhưng không tự cập nhật lịch trực hoặc gửi thông báo. Đường định tuyến phải được cấu hình bằng cơ chế tương ứng.
+Tags can help locate the team, but they do not automatically update on-call schedules or send alerts. Routing paths must be configured via the corresponding mechanisms.
 
-### 3.2. Phân biệt chủ ứng dụng và chủ hạ tầng
+### 3.2. Distinguishing application owner from infrastructure owner
 
-Một node Kubernetes có thể phục vụ workload của nhiều nhóm. Gắn mọi dữ liệu node với `team:checkout` chỉ vì một Pod checkout đang chạy ở đó sẽ làm sai phạm vi.
+A Kubernetes node can serve workloads from multiple teams. Tagging all node data with `team:checkout` just because one checkout Pod runs there misrepresents the scope.
 
-Có thể dùng quy ước như:
+You can use a convention such as:
 
-| Nguồn | Ngữ cảnh sở hữu phù hợp |
+| Source | Appropriate ownership context |
 | --- | --- |
-| Log/span/metric của checkout | `team:checkout` khi nguồn xác định đúng workload |
-| Dữ liệu quản trị node dùng chung | Một chiều như `infra_team:platform-runtime` nếu đó là nghĩa được chọn |
-| Dữ liệu của nền tảng dùng chung | Chủ sở hữu nền tảng theo schema của tổ chức |
+| Checkout logs/spans/metrics | `team:checkout` when the source accurately identifies the workload |
+| Shared node management data | A dimension like `infra_team:platform-runtime` if that is the chosen meaning |
+| Shared platform data | Platform owner according to the organization's schema |
 
-Không bắt buộc phải dùng đúng khóa `infra_team`; điều cần giữ là không trộn hai vai trò trong cùng một ý nghĩa không rõ ràng.
+You do not have to use the exact key `infra_team`; what matters is not mixing two roles under one ambiguous meaning.
 
-### 3.3. Nguồn cấp team
+### 3.3. Sources for team
 
-Nguồn chuẩn có thể là danh mục service, template triển khai hoặc metadata được nhóm quản lý. Ví dụ, Pod có label:
+The authoritative source can be a service catalog, deployment template, or team-managed metadata. For example, a Pod has the label:
 
 ```yaml
 example.com/team: checkout
 ```
 
-Agent có thể ánh xạ label sang tag bằng khả năng được hỗ trợ. Label ở namespace hoặc trên một đối tượng khác cần cơ chế thu thập/ánh xạ phù hợp; nó không tự trở thành label của mọi Pod.
+The Agent can map the label to a tag through supported capabilities. Labels on a namespace or another object require appropriate collection/mapping mechanisms; they do not automatically become labels on every Pod.
 
-Nếu cùng một service được cấu hình bởi nhiều pipeline, các pipeline nên dùng cùng nguồn dữ liệu về chủ sở hữu. Tránh một nơi lấy tên nhóm hiện tại còn nơi khác giữ một giá trị cũ trong file tĩnh.
+If the same service is configured by multiple pipelines, those pipelines should draw ownership data from the same source. Avoid one place pulling the current team name while another keeps a stale value in a static file.
 
-### 3.4. Khi thay đổi chủ sở hữu
+### 3.4. When ownership changes
 
-Chuyển service từ nhóm này sang nhóm khác có thể ảnh hưởng:
+Transferring a service from one team to another can affect:
 
-- Nơi nhận thông báo.
-- Dashboard và danh sách service theo team.
-- Báo cáo sử dụng hoặc phân bổ chi phí.
-- Quyền hoặc chính sách dùng team làm phạm vi khi được hỗ trợ.
-- Tài liệu xử lý sự cố.
+- Notification destinations.
+- Team dashboards and service lists.
+- Usage or cost-allocation reports.
+- Permissions or policies using team as a scope when supported.
+- Incident runbooks.
 
-Ghi lại thời điểm hiệu lực và cách đọc dữ liệu lịch sử. Dữ liệu đã lưu có thể vẫn mang tag nhóm cũ. Không mặc định một thay đổi triển khai sẽ viết lại lịch sử.
+Record the effective timestamp and how historical data should be read. Stored data may still carry the old team tag. Do not assume a deployment change rewrites history.
 
-## 4. Quy ước region: vị trí của nguồn được quan sát
+## 4. Region convention: location of the observed source
 
-### 4.1. Giữ nghĩa ở cấp triển khai
+### 4.1. Keep the meaning at deployment level
 
-Với workload cloud, region thường có thể lấy từ metadata nhà cung cấp hoặc nền tảng. Ví dụ một giá trị có thể là `ap-southeast-1` theo quy ước của môi trường đó.
+For cloud workloads, region can usually be obtained from provider or platform metadata. For example, a value might be `ap-southeast-1` per that environment's convention.
 
-Nếu các nền tảng có cách đặt tên khác nhau, lưu thêm ngữ cảnh nhà cung cấp khi cần và xây quy tắc diễn giải rõ. Không tự rút ngắn nhiều region khác nhau thành một tên chung làm mất khả năng định vị.
+If platforms use different naming styles, store additional provider context when needed and establish clear interpretation rules. Do not collapse distinct regions into a generic name that loses location accuracy.
 
-### 4.2. Region khác availability zone
+### 4.2. Region differs from availability zone
 
-Một region có thể gồm nhiều zone. Nếu muốn điều tra sự cố ở cấp zone, dùng chiều phù hợp của nguồn dữ liệu thay vì đưa tên zone vào `region` ở một số service.
+One region can contain multiple zones. To investigate zone-level incidents, use the data source's appropriate dimension rather than putting zone names into `region` on some services.
 
-Nếu `region` có lúc là region, có lúc là zone, phân nhóm cùng một khóa sẽ trộn các cấp địa lý/hạ tầng khác nhau.
+If `region` is sometimes a region and sometimes a zone, grouping by that single key mixes different geographic/infrastructure levels.
 
-### 4.3. Region không phải nơi ở của người dùng
+### 4.3. Region is not the user's location
 
-Một người dùng ở Việt Nam có thể gọi service chạy tại region khác. Dữ liệu địa lý của người dùng và vị trí triển khai trả lời hai câu hỏi riêng.
+A user in Vietnam can call a service running in another region. User geographic data and deployment location answer two separate questions.
 
-Tag `region` trong hợp đồng này mô tả nguồn quan sát, không mô tả quốc gia của người dùng. Nếu cần phân tích địa lý người dùng, thiết kế chiều riêng với dữ liệu và chính sách phù hợp.
+The `region` tag in this contract describes the observed source, not the user's country. If user geography analysis is needed, design a separate dimension with appropriate data and policies.
 
-### 4.4. Region của workload không phải Datadog site
+### 4.4. Workload region is not Datadog site
 
-Datadog site là phạm vi dịch vụ nhận và xử lý dữ liệu theo tài khoản. Tag region của nguồn không thay đổi điểm đến của Agent.
+A Datadog site is the service scope receiving and processing data for an account. A source's region tag does not change the Agent's destination.
 
-Một workload có `region:ap-southeast-1` không tự chứng minh dữ liệu quan sát được lưu ở một vị trí tương ứng. Điểm đến cần được xác định bằng cấu hình site và đường gửi thực tế.
+A workload with `region:ap-southeast-1` does not by itself prove observability data is stored in a corresponding location. The destination must be verified from the site configuration and actual sending path.
 
-### 4.5. Nguồn không có region rõ ràng
+### 4.5. Sources without a clear region
 
-Một SaaS hoặc metric tổng hợp toàn hệ thống có thể không có region triển khai phù hợp để gán. Không đoán từ tên miền hoặc đặt một region ngẫu nhiên để đủ schema.
+A SaaS service or global system-wide metric may not have a sensible deployment region to assign. Do not guess from a domain name or assign a random region just to satisfy a schema.
 
-Có thể đánh dấu chiều không áp dụng theo hợp đồng, hoặc giữ thiếu có chủ đích cùng cách diễn giải rõ. Giá trị `global` chỉ phù hợp khi thực sự mô tả một phạm vi toàn cục đã được định nghĩa, không dùng thay cho “chưa biết”.
+You can mark the dimension not applicable per the contract, or intentionally leave it unset with clear interpretation. The value `global` is appropriate only when it genuinely describes a defined global scope, not as a substitute for "unknown".
 
-## 5. Quy ước cluster: định danh đủ rõ để không nhầm cụm
+## 5. Cluster convention: identifying clusters without confusion
 
-### 5.1. Tên cluster cần duy nhất trong phạm vi sử dụng
+### 5.1. Cluster names must be unique within the scope of use
 
-Hai cloud account có thể cùng đặt cluster tên `prod`. Khi dữ liệu vào một organization, tag cluster đó không đủ để phân biệt.
+Two cloud accounts might both name a cluster `prod`. When data flows into one organization, that cluster tag cannot distinguish them.
 
-Có thể chọn một tên logic đủ rõ, ví dụ:
+You can pick a sufficiently clear logical name, for example:
 
 ```text
 commerce-prod-ap-southeast-1-01
@@ -167,256 +167,256 @@ commerce-prod-ap-southeast-2-01
 commerce-staging-ap-southeast-1-01
 ```
 
-Tên gợi ý product/phạm vi, môi trường và khu vực, nhưng các thành phần vẫn cần có tag riêng. Không buộc mọi truy vấn phải phân tích chuỗi tên cluster để lấy `env` hoặc region.
+The name hints at product/scope, environment, and region, yet those components still need their own tags. Do not force every query to parse the cluster name string to extract `env` or region.
 
-Một cách khác là dùng tên cluster cùng các tag account/provider/region để tạo định danh đầy đủ. Chọn cách nào cũng cần nhất quán và không làm người dùng nhầm hai nguồn thành một.
+Another approach is using the cluster name together with account/provider/region tags to form a complete identifier. Either approach must be consistent and prevent users from mistaking two sources for one.
 
-### 5.2. Dùng khóa thực tế của tích hợp
+### 5.2. Use actual integration keys
 
-Trong nhiều triển khai Kubernetes với Datadog, chiều cluster được thể hiện qua `kube_cluster_name`. Cấu hình nền tảng hoặc Agent có cách khai báo tên cluster theo phương thức triển khai.
+In many Kubernetes deployments with Datadog, the cluster dimension is represented via `kube_cluster_name`. Platform or Agent configuration has ways to declare the cluster name depending on the deployment method.
 
-Một khóa cấu hình tên `cluster_name` và một tag đầu ra `kube_cluster_name` thuộc hai lớp khác nhau. Không suy ra tên tag chỉ bằng cách đọc tên tùy chọn cấu hình.
+A configuration key named `cluster_name` and an output tag `kube_cluster_name` belong to two different layers. Do not guess tag names just by reading configuration option names.
 
-Nếu tổ chức có thêm tag `cluster` dùng chung cho nhiều loại nền tảng, cần định nghĩa quan hệ giữa nó và các tag tích hợp. Tránh tạo hai khóa cùng nghĩa nhưng có giá trị không đồng nhất.
+If the organization also has a generic `cluster` tag across multiple platform types, define its relationship to integration tags. Avoid creating two keys with the same meaning but inconsistent values.
 
-### 5.3. Cluster không phải node hoặc service
+### 5.3. Cluster is not a node or service
 
-Một cluster chứa nhiều node, namespace và service. Tên node không nên được đưa vào khóa cluster; tên service cũng không thay thế tên cluster.
+A cluster contains many nodes, namespaces, and services. Node names should not be placed in the cluster key; service names also do not replace cluster names.
 
-Phân nhóm theo cluster giúp tìm miền triển khai bị ảnh hưởng. Sau đó có thể đi sâu theo namespace, node hoặc workload bằng các chiều tương ứng.
+Grouping by cluster helps locate the affected deployment domain. From there, you can drill down by namespace, node, or workload using the corresponding dimensions.
 
-### 5.4. Khi tạo lại hoặc thay thế cluster
+### 5.4. When recreating or replacing a cluster
 
-Cần quyết định tên đang mô tả một cụm logic lâu dài hay một lần hiện thực hóa tài nguyên. Nếu dùng lại cùng tên sau khi tạo lại cluster, lịch sử trước và sau có thể nằm trong cùng nhóm.
+Decide whether the name describes a long-lived logical cluster or a single resource instantiation. Reusing the same name after recreating a cluster may place pre- and post-recreation history in the same group.
 
-Điều đó có thể là chủ đích, nhưng phải giữ đủ mốc thay đổi và định danh tài nguyên để điều tra khi cần. Không tự thêm timestamp mới vào mọi tag metric mỗi lần khởi động chỉ để giải quyết lịch sử.
+That can be intentional, provided you keep enough change markers and resource identifiers for investigation when needed. Do not add a new timestamp to every metric tag on each startup just to separate history.
 
-## 6. Quy ước namespace: luôn hiểu trong ngữ cảnh cluster
+## 6. Namespace convention: always interpret within cluster context
 
-### 6.1. Namespace không duy nhất trên toàn fleet
+### 6.1. Namespaces are not unique across the fleet
 
-Namespace `checkout` có thể tồn tại ở nhiều cluster. Vì vậy:
+The `checkout` namespace can exist in multiple clusters. Therefore:
 
 ```text
 kube_namespace:checkout
 ```
 
-chưa đủ để xác định một phạm vi triển khai duy nhất. Kết hợp với `kube_cluster_name`, môi trường và region khi phù hợp.
+is not enough to identify a single deployment scope. Combine it with `kube_cluster_name`, environment, and region where appropriate.
 
-Một truy vấn chỉ theo namespace có thể cố ý tổng hợp toàn fleet, nhưng không nên bị hiểu là đang xem một cluster duy nhất.
+A query by namespace alone can intentionally aggregate fleet-wide, but should not be misread as viewing a single cluster.
 
-### 6.2. Namespace và service không có quan hệ một đối một
+### 6.2. Namespace and service do not have a one-to-one relationship
 
-Một namespace có thể chứa nhiều service. Một service cũng có thể chạy ở nhiều namespace theo mô hình triển khai của tổ chức.
+One namespace can hold multiple services. One service can also run in multiple namespaces depending on the organization's deployment model.
 
-Không tự gán `service` bằng namespace cho mọi span hoặc log. Điều đó có thể gộp nhiều ứng dụng không cùng danh tính.
+Do not automatically set `service` equal to the namespace for every span or log. Doing so can merge multiple unrelated applications.
 
-### 6.3. Namespace không tự xác định môi trường
+### 6.3. Namespace does not determine environment on its own
 
-Một namespace có tên `checkout-prod` gợi ý môi trường, nhưng cần giá trị `env` được cấp và kiểm chứng riêng. Với mô hình cluster tách theo môi trường, namespace có thể chỉ là `checkout` ở cả staging và production.
+A namespace named `checkout-prod` hints at an environment, yet a separately supplied and verified `env` value is still needed. In a model with clusters separated by environment, the namespace may simply be `checkout` in both staging and production.
 
-Không phụ thuộc vào quy tắc suy đoán từ tên namespace nếu có nguồn cấu hình đáng tin cậy hơn.
+Do not rely on guessing rules from namespace names when a more trustworthy configuration source exists.
 
-### 6.4. Namespace ngắn hạn
+### 6.4. Ephemeral namespaces
 
-Preview hoặc bài kiểm thử có thể tạo nhiều namespace. Định danh namespace thực tế hữu ích để điều tra, nhưng nếu liên tục phát sinh giá trị mới, cần đánh giá tác động lên số nhóm dữ liệu và việc giữ ngữ cảnh.
+Preview or test runs can create many namespaces. Actual namespace identity helps investigation, yet if new values are continuously generated, evaluate the impact on data group counts and context retention.
 
-Có thể bổ sung một chiều ổn định mô tả loại workload hoặc nhóm thử khi cần. Không thay namespace thực bằng một tên giả ở mọi dữ liệu chỉ để giảm số nhóm nếu điều đó làm mất khả năng xác định nguồn.
+You can add a stable dimension describing workload type or test group if needed. Do not replace the real namespace with a fake name on all data just to reduce group counts if that destroys source identification.
 
-### 6.5. Tag namespace không thay chính sách truy cập Kubernetes
+### 6.5. Namespace tags do not replace Kubernetes access policies
 
-Namespace là phạm vi kỹ thuật của Kubernetes; tag `kube_namespace` là ngữ cảnh trong dữ liệu Datadog. Một bộ lọc theo tag không tự thực thi Kubernetes RBAC, cũng không tự giới hạn quyền truy vấn trong Datadog.
+A namespace is a technical Kubernetes scope; the `kube_namespace` tag is context in Datadog data. A tag filter does not enforce Kubernetes RBAC, nor does it by itself restrict query permissions in Datadog.
 
-Nếu cần dùng tag trong một cơ chế quản lý phạm vi truy cập được hỗ trợ, phải xác nhận cơ chế thực thi và kiểm thử bằng danh tính phù hợp.
+If tags are used in a supported access-scope management mechanism, verify the enforcement mechanism and test with an appropriate identity.
 
-## 7. Áp dụng tag theo loại nguồn
+## 7. Applying tags by source type
 
-Không bắt mọi nguồn phải có bốn chiều bằng cách gán giá trị đoán. Một bảng áp dụng có thể như sau:
+Do not force every source to carry all four dimensions by inventing guessed values. An applicability table may look like:
 
-| Nguồn | Team | Region | Cluster | Namespace |
+| Source | Team | Region | Cluster | Namespace |
 | --- | --- | --- | --- | --- |
-| Workload Kubernetes | Nhóm sở hữu workload | Region của triển khai nếu xác định được | Cluster nguồn | Namespace nguồn |
-| Node Kubernetes | Chủ hạ tầng theo chiều đã định nghĩa | Region của node | Cluster nguồn | Không thuộc một namespace ứng dụng duy nhất |
-| Database managed | Nhóm phụ trách dịch vụ/database | Region của tài nguyên | Không tự gán cluster Kubernetes của bên gọi | Không tự gán namespace của ứng dụng bên gọi |
-| Ứng dụng trên VM | Nhóm sở hữu ứng dụng | Region hoặc vị trí theo hợp đồng | Chỉ có nếu thật sự thuộc một cluster được định nghĩa | Không áp dụng Kubernetes namespace |
-| Metric tổng hợp nhiều region | Chủ sở hữu metric | Theo phạm vi metric, có thể không có một region đơn | Theo ý nghĩa dữ liệu | Theo ý nghĩa dữ liệu |
+| Kubernetes workload | Workload-owning team | Deployment region if determinable | Source cluster | Source namespace |
+| Kubernetes node | Infrastructure owner per defined dimension | Node region | Source cluster | Does not belong to a single app namespace |
+| Managed database | Team responsible for the service/database | Resource region | Do not assign caller's Kubernetes cluster | Do not assign caller app's namespace |
+| Application on VM | Application-owning team | Region or location per contract | Only if genuinely part of a defined cluster | Kubernetes namespace not applicable |
+| Multi-region aggregated metric | Metric owner | Per metric scope; may have no single region | Per data semantics | Per data semantics |
 
-Bảng là một ví dụ về cách suy nghĩ. Tổ chức cần chọn khóa thực tế cùng quy tắc của mình, đặc biệt khi có nhiều loại cluster hoặc nền tảng.
+The table illustrates a way of thinking. Organizations need to choose actual keys and rules, especially when running multiple cluster types or platforms.
 
-### 7.1. Phân biệt thiếu với không áp dụng
+### 7.1. Distinguish missing from not applicable
 
-Thiếu `kube_namespace` trên dữ liệu database managed có thể là bình thường. Thiếu cùng tag trên một log container Kubernetes cần được xem xét theo khả năng tuyến thu thập.
+Missing `kube_namespace` on managed database data can be normal. Missing the same tag on a Kubernetes container log warrants checking collection pipeline capabilities.
 
-Báo cáo chất lượng nên tính trên tập dữ liệu thực sự cần có tag. Nếu mẫu số gồm mọi nguồn, tỷ lệ thiếu có thể tạo kết luận sai.
+Quality reports should compute over the dataset that actually requires the tag. If the denominator includes all sources, missing rates can yield misleading conclusions.
 
-### 7.2. Giá trị unknown cần chính sách
+### 7.2. Unknown values require a policy
 
-Một sentinel như `unknown` giúp gom các trường hợp chưa xác định, nhưng không sửa được nguồn cấp metadata. Nếu dùng, cần có người xử lý và cách đo số lượng còn tồn tại.
+A sentinel such as `unknown` helps group unattributed cases, yet it does not fix the metadata source. If used, someone must own remediation and track remaining counts.
 
-Không âm thầm thay một môi trường chưa biết thành `prod` hoặc gán nhóm mặc định chỉ để báo cáo không còn ô trống. Dữ liệu trông đầy đủ nhưng sai nghĩa khó phát hiện hơn dữ liệu thiếu rõ ràng.
+Do not silently replace an unknown environment with `prod` or assign a default team just to clear blank cells in a report. Data that looks complete but carries wrong meaning is harder to catch than clearly missing data.
 
-## 8. Nguồn cấp tag và đường truyền metadata
+## 8. Tag sources and metadata flow
 
-Một luồng điển hình:
+A typical flow:
 
 ```mermaid
 flowchart LR
-    P[Danh mục service và cấu hình nền tảng] --> W[Labels hoặc cấu hình workload]
-    W --> A[Agent đọc metadata và nhận diện nguồn]
-    A --> D[Tags trên dữ liệu trong Datadog]
-    I[Instrumentation ứng dụng] --> D
-    D --> Q[Truy vấn, dashboard, monitor và báo cáo]
+    P[Service catalog and platform configuration] --> W[Labels or workload configuration]
+    W --> A[Agent reads metadata and detects source]
+    A --> D[Tags on data in Datadog]
+    I[Application instrumentation] --> D
+    D --> Q[Queries, dashboards, monitors, and reports]
 ```
 
-### 8.1. Dùng nguồn đáng tin cậy cho từng chiều
+### 8.1. Use trustworthy sources for each dimension
 
-- Team lấy từ nguồn quản lý sở hữu workload.
-- Region lấy từ metadata nền tảng hoặc cấu hình đã xác nhận.
-- Cluster lấy từ định danh cụm được cấu hình rõ ràng.
-- Namespace lấy từ namespace thực tế của workload.
+- Team comes from the managed source of workload ownership.
+- Region comes from platform metadata or confirmed configuration.
+- Cluster comes from an explicitly configured cluster identifier.
+- Namespace comes from the workload's actual namespace.
 
-Không phải mọi đường dữ liệu đều tự làm giàu cùng tập tag. Agent cần liên hệ nguồn với workload; thư viện tracing có thể cần ngữ cảnh trực tiếp; log pipeline có thể thêm hoặc chuẩn hóa trường theo cấu hình.
+Not every data path automatically enriches the same tag set. The Agent must associate the source with the workload; tracing libraries may need direct context; log pipelines may add or normalize fields per configuration.
 
-### 8.2. Giữ một nguồn chuẩn cho cùng ý nghĩa
+### 8.2. Keep one authoritative source for the same meaning
 
-Nếu Agent gắn `team:platform` ở cấp dùng chung còn Pod gắn `team:checkout`, cần biết hai thông tin có cùng nghĩa hay không. Nếu là hai vai trò, dùng các chiều riêng rõ ràng; nếu là cùng một vai trò, sửa nguồn mâu thuẫn.
+If the Agent attaches `team:platform` globally while a Pod attaches `team:checkout`, determine whether the two carry the same meaning. If they are two roles, use clearly separate dimensions; if they are the same role, fix the conflicting source.
 
-Tránh xử lý bằng cách đưa cả hai team vào mọi truy vấn. Cách đó che sự thiếu nhất quán và có thể làm sai phạm vi báo cáo hoặc chính sách.
+Avoid working around it by putting both teams into every query. That hides inconsistency and can distort reporting or policy scopes.
 
-## 9. Sử dụng các chiều trong điều tra
+## 9. Using dimensions in an investigation
 
-Giả sử một service checkout chậm ở production.
+Suppose a checkout service is slow in production.
 
-### Bước 1: giới hạn service và môi trường
+### Step 1: narrow by service and environment
 
-Bắt đầu bằng danh tính ứng dụng cùng môi trường để tránh trộn với bài thử hoặc workload khác.
+Start with the application identity and environment to avoid mixing with tests or other workloads.
 
-### Bước 2: so sánh theo region
+### Step 2: compare by region
 
-Xem một region có khác các region còn lại không. Đối chiếu lưu lượng và tài nguyên được cấp, tránh chỉ so trung bình của nhóm có tải rất khác nhau.
+Check whether one region differs from the others. Compare traffic and provisioned resources, avoiding comparing raw averages across groups with vastly different loads.
 
-### Bước 3: thu hẹp cluster
+### Step 3: narrow down the cluster
 
-Nếu một region có nhiều cluster, phân nhóm tiếp để tìm cụm bị ảnh hưởng. Tên cluster cần đủ rõ để không gộp nhầm tài nguyên ở account khác.
+If a region has multiple clusters, group further to locate the affected cluster. Cluster names must be distinct enough not to merge resources from another account.
 
-### Bước 4: xác định namespace và workload
+### Step 4: identify namespace and workload
 
-Trong cluster, kiểm tra namespace và các service liên quan. Nếu chỉ một namespace có vấn đề, tiếp tục xem thay đổi triển khai hoặc phụ thuộc của nhóm workload đó.
+Inside the cluster, check the namespace and related services. If only one namespace has issues, examine deployment changes or dependencies of that workload group.
 
-### Bước 5: tìm team chịu trách nhiệm
+### Step 5: locate the responsible team
 
-Dùng metadata sở hữu để xác định nhóm xử lý, rồi dùng traces và logs để đi sâu vào thao tác cụ thể. Tag chung tạo phạm vi; trace/span ID hợp lệ mới giúp nối chi tiết của cùng công việc.
+Use ownership metadata to identify the responding team, then use traces and logs to drill into specific operations. Shared tags set the scope; valid trace/span IDs connect details of the same execution.
 
-Một ví dụ truy vấn gauge có thể là:
+An example gauge query might be:
 
 ```text
 avg:shop.queue.depth{env:prod,team:checkout} by {region}
 ```
 
-Sau khi xác định region, có thể phân nhóm nguồn Kubernetes theo:
+After identifying the region, Kubernetes sources can be grouped by:
 
 ```text
 avg:shop.queue.depth{env:prod,team:checkout,region:ap-southeast-1} by {kube_cluster_name,kube_namespace}
 ```
 
-Các truy vấn giả định metric có những tag tương ứng và phép trung bình phù hợp mục tiêu. Với nhiều hàng đợi độc lập hoặc nguồn đo lặp, phải xem lại phép tổng hợp để tránh hiểu sai.
+These queries assume the metric carries those tags and averaging fits the goal. With multiple independent queues or duplicate measurement sources, review the aggregation to avoid misinterpretation.
 
-## 10. Dùng trong dashboard, monitor và báo cáo
+## 10. Use in dashboards, monitors, and reports
 
-### 10.1. Dashboard
+### 10.1. Dashboards
 
-Các biến team, region, cluster và namespace giúp chọn phạm vi. Cần biết widget nào dùng biến nào và mặc định có đang là “tất cả” hay không.
+Team, region, cluster, and namespace variables help select scope. Know which widgets use which variables and whether defaults are set to "all".
 
-Một bộ chọn namespace chỉ hữu ích khi người xem vẫn biết cluster đang chọn. Nếu cho phép mọi cluster, phải trình bày rõ kết quả là tổng hợp trên nhiều phạm vi.
+A namespace selector is useful only when viewers also know which cluster is selected. If all clusters are allowed, clearly indicate that results aggregate across multiple scopes.
 
-### 10.2. Monitor
+### 10.2. Monitors
 
-Chia cảnh báo theo region hoặc cluster giúp xác định nơi ảnh hưởng. Chia quá sâu đến mọi namespace hoặc tài nguyên có thể tạo nhiều nhóm thông báo, trong khi gộp quá rộng có thể che một nhóm nhỏ nhưng quan trọng.
+Splitting alerts by region or cluster helps pinpoint impact. Splitting too deeply to every namespace or resource can generate too many notification groups, while grouping too broadly can hide a small yet important group.
 
-Chọn mức nhóm theo trách nhiệm xử lý và mức độ ảnh hưởng, rồi xác nhận hành vi khi tag thiếu hoặc nhóm không còn dữ liệu.
+Choose grouping granularity based on operational responsibility and impact, and verify behavior when tags are missing or a group stops emitting data.
 
-### 10.3. Định tuyến theo team
+### 10.3. Team-based routing
 
-Tag team có thể hỗ trợ quy tắc định tuyến đã được cấu hình. Cần kiểm tra nguồn team và nơi nhận sau khi chuyển chủ sở hữu hoặc đổi tên nhóm.
+The team tag can support configured routing rules. Verify the team source and destination after ownership transfers or team renames.
 
-Đừng coi việc tag đã xuất hiện là bằng chứng thông báo đã đến đúng người. Phép thử đầu cuối cần xác nhận cả điều kiện monitor và đường gửi thông báo.
+Do not treat the mere presence of a tag as proof that notifications reached the right people. End-to-end testing must confirm both monitor conditions and notification delivery paths.
 
-### 10.4. Báo cáo sử dụng
+### 10.4. Usage reports
 
-Các chiều giúp chia khối lượng hoặc tài nguyên theo nhóm và nơi triển khai. Cần ghi rõ đại lượng đang báo cáo: số host, số chuỗi metric, khối lượng logs hoặc một dạng sử dụng khác.
+Dimensions help split volume or resources by team and deployment location. State the exact quantity being reported: host count, metric series count, log volume, or another usage type.
 
-Dữ liệu thiếu team hoặc region cần được thể hiện, không bỏ khỏi tổng mà không giải thích. Một báo cáo phân bổ chỉ đáng tin khi hiểu mức bao phủ của tag và phạm vi dữ liệu.
+Data missing team or region must be shown rather than silently omitted from totals. An allocation report is trustworthy only when tag coverage and data scope are understood.
 
-## 11. Quản lý chất lượng và cardinality
+## 11. Managing quality and cardinality
 
-### 11.1. Những phép kiểm tra có giá trị
+### 11.1. Valuable checks
 
-- Giá trị có nằm trong danh mục cho phép hoặc quy tắc tên không.
-- Có nhiều cách viết cho cùng một team hoặc region không.
-- Có cluster trùng tên ở các phạm vi cần phân biệt không.
-- Namespace có được diễn giải cùng cluster không.
-- Workload có team đúng với danh mục service không.
-- Có các giá trị mâu thuẫn từ nhiều lớp cấu hình không.
-- Những nguồn áp dụng có thiếu tag quan trọng không.
-- Có chiều tăng số giá trị bất thường sau triển khai không.
+- Are values within the allowed catalog or naming rules?
+- Are there multiple spellings for the same team or region?
+- Are there duplicate cluster names across scopes that need separation?
+- Are namespaces interpreted alongside their clusters?
+- Do workloads carry the team matching the service catalog?
+- Are there conflicting values from multiple configuration layers?
+- Are applicable sources missing important tags?
+- Is any dimension growing unusually in distinct values after deployment?
 
-### 11.2. Định nghĩa mẫu số rõ ràng
+### 11.2. Define a clear denominator
 
-“Tỷ lệ nguồn có team” cần nói nguồn là service, tài nguyên hay bản ghi. Tỷ lệ theo số service khác tỷ lệ theo số log; một service có log rất nhiều có thể chi phối tỷ lệ theo bản ghi.
+"Percentage of sources with team" must specify whether a source is a service, a resource, or a record. Percentage by service count differs from percentage by log count; a very chatty service can dominate a record-based rate.
 
-Chọn cách đo phù hợp mục tiêu và ghi rõ phạm vi. Nếu traces được lấy mẫu, một tỷ lệ tính từ tập trace được giữ không tự đại diện cho mọi request.
+Choose a metric suited to the goal and state the scope explicitly. If traces are sampled, a rate computed from retained traces does not automatically represent all requests.
 
-### 11.3. Kiểm soát cardinality
+### 11.3. Controlling cardinality
 
-Team và region thường có tập giá trị tương đối ổn định. Cluster và namespace có thể tăng khi nền tảng mở rộng hoặc tạo môi trường ngắn hạn.
+Team and region typically have relatively stable value sets. Cluster and namespace can grow as platforms scale or create ephemeral environments.
 
-Theo dõi tổ hợp thực sự xuất hiện, tránh thêm mỗi ID phiên thử hoặc timestamp vào các chiều này. Không đổi tên cluster/namespace liên tục chỉ để mang thông tin đã có ở version hoặc sự kiện thay đổi.
+Monitor combinations that actually occur and avoid injecting per-test-run IDs or timestamps into these dimensions. Do not continuously rename clusters/namespaces just to carry information already captured in version or change events.
 
-Tối ưu cần giữ khả năng xác định nguồn. Việc bỏ mọi chiều triển khai có thể giảm số nhóm nhưng làm mất dữ liệu điều tra quan trọng.
+Optimization must preserve source identification. Dropping all deployment dimensions may cut group counts yet lose critical investigation data.
 
-## 12. Thay đổi quy ước mà không làm mất ngữ cảnh
+## 12. Changing conventions without losing context
 
-Khi đổi tên team, khóa tag hoặc quy ước cluster:
+When renaming a team, tag key, or cluster convention:
 
-1. Xác định nguồn cấp và đối tượng phụ thuộc.
-2. Chọn thời điểm bắt đầu dùng chuẩn mới.
-3. Thử ở một phạm vi nhỏ.
-4. Xác nhận dữ liệu mới trên những tín hiệu quan trọng.
-5. Cập nhật truy vấn, monitor, báo cáo và định tuyến liên quan.
-6. Ghi cách đọc dữ liệu lịch sử còn theo chuẩn cũ.
-7. Loại bỏ cấu hình chuyển tiếp khi đã đạt tiêu chí.
+1. Identify sources and dependent objects.
+2. Pick a start time for the new standard.
+3. Test in a small scope.
+4. Verify new data across key signals.
+5. Update related queries, monitors, reports, and routing.
+6. Document how to read historical data still using the old standard.
+7. Remove transition configurations once criteria are met.
 
-Nếu tạm thời phát cả dữ liệu theo tên cũ và mới, cần kiểm tra nguy cơ chuỗi hoặc nguồn trùng. Không cộng các series cũ/mới mà chưa biết chúng có đo cùng một công việc hay tài nguyên không.
+If temporarily emitting data under both old and new names, watch for duplicate series or sources. Do not sum old/new series without knowing whether they measure the same work or resource.
 
-Một thay đổi tag có thể ảnh hưởng chính sách truy cập nếu hệ thống đang dùng tag trong cơ chế hạn chế được hỗ trợ. Cần kiểm chứng bằng danh tính đại diện, gồm dữ liệu đúng phạm vi, ngoài phạm vi và thiếu tag.
+A tag change can affect access policies if the system uses tags in a supported restriction mechanism. Verify with a representative identity across in-scope, out-of-scope, and untagged data.
 
-## 13. Những lỗi quy ước thường gặp
+## 13. Common convention mistakes
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Team là tên người | Khó duy trì khi đổi người hoặc lịch trực | Định danh nhóm ổn định và đường liên hệ riêng |
-| Team của node được coi là team của mọi ứng dụng | Báo cáo và định tuyến sai | Phân biệt sở hữu hạ tầng với workload |
-| Region chứa cả region lẫn zone | Phân nhóm không cùng cấp | Giữ hai chiều theo nghĩa riêng |
-| Region được hiểu là Datadog site | Nhầm điểm đến dữ liệu | Xác nhận cấu hình gửi độc lập với tag nguồn |
-| Cluster chỉ có tên `prod` ở nhiều account | Gộp nhầm tài nguyên | Tên đủ rõ hoặc bộ chiều định danh đầy đủ |
-| Namespace được xem là duy nhất | Trộn nhiều cluster | Kết hợp với cluster và môi trường phù hợp |
-| Namespace bị dùng làm service tự động | Gộp nhiều ứng dụng | Giữ ranh giới service theo ứng dụng/instrumentation |
-| Tự điền giá trị để hết thiếu | Dữ liệu đầy nhưng sai nghĩa | Phân biệt không áp dụng, chưa biết và lỗi cấp tag |
-| Sửa tag nhưng quên đối tượng phụ thuộc | Dashboard, monitor, báo cáo lệch | Có danh sách phụ thuộc và kế hoạch chuyển đổi |
+| Team is a person's name | Hard to maintain when people or schedules change | Stable team identifier and separate contact path |
+| Node team treated as every application's team | Misleading reports and routing | Separate infrastructure ownership from workload ownership |
+| Region contains both regions and zones | Grouping mixes hierarchy levels | Keep both dimensions with distinct meanings |
+| Region treated as Datadog site | Confusion over data destination | Verify sending configuration independently of source tags |
+| Cluster named simply `prod` across accounts | Resources accidentally merged | Clearer names or complete identifying dimension set |
+| Namespace treated as globally unique | Multiple clusters mixed together | Combine with appropriate cluster and environment |
+| Namespace automatically used as service | Multiple applications merged | Keep service boundaries per application/instrumentation |
+| Filling in guessed values to eliminate blanks | Data looks complete yet carries wrong meaning | Distinguish not applicable, unknown, and tagging errors |
+| Changing tags while forgetting dependent objects | Dashboards, monitors, and reports drift | Maintain dependency list and transition plan |
 
-## 14. Bài thực hành xây bộ quy ước
+## 14. Convention-building exercise
 
-Chọn một hệ thống có ít nhất hai service và một phạm vi triển khai được phép quan sát.
+Choose a system with at least two services and one deployment scope you are permitted to observe.
 
-1. Định nghĩa nghĩa của team, region, cluster và namespace trong hệ thống đó.
-2. Ghi khóa Datadog thực tế cho từng chiều, gồm các tag tích hợp đang có.
-3. Chọn nguồn cấp chuẩn và người quản lý cho từng giá trị.
-4. Lập bảng áp dụng cho workload, node và một dịch vụ phụ thuộc.
-5. Tìm một nguồn dữ liệu mới và xác nhận tag thực tế.
-6. Viết truy vấn lọc theo service/env rồi phân nhóm theo region hoặc cluster/namespace.
-7. Nêu một trường hợp tên trùng và cách phân biệt.
-8. Kiểm tra một nguồn thiếu hoặc có giá trị mâu thuẫn, ghi cách xử lý.
-9. Mô tả tác động khi team chuyển chủ sở hữu hoặc cluster được thay thế.
-10. Chọn một phép đo chất lượng tag có mẫu số rõ ràng.
+1. Define the meaning of team, region, cluster, and namespace in that system.
+2. Record the actual Datadog keys for each dimension, including existing integration tags.
+3. Choose the authoritative source and owner for each value.
+4. Build an applicability table for workloads, nodes, and a dependent service.
+5. Locate a fresh data source and confirm the actual tags.
+6. Write queries filtering by service/env and grouping by region or cluster/namespace.
+7. Give an example of a name collision and how to distinguish it.
+8. Inspect a source with missing or conflicting values and document the fix.
+9. Describe the impact when a team transfers ownership or a cluster is replaced.
+10. Pick a tag quality metric with a clear denominator.
 
-Bộ quy ước đạt yêu cầu khi người học xác định được ai chịu trách nhiệm và workload chạy ở đâu mà không phải đoán từ tên tài nguyên. Các chiều có nghĩa rõ, nguồn cấp ổn định và cách kiểm chứng thực tế giúp Datadog hỗ trợ điều tra cùng quản lý quy mô lớn hơn mà vẫn giữ ngữ cảnh chính xác.
+The convention set succeeds when the learner can tell who is responsible and where a workload runs without guessing from resource names. Clearly defined dimensions, stable sources, and live verification help Datadog support investigation and larger-scale operations while keeping context accurate.

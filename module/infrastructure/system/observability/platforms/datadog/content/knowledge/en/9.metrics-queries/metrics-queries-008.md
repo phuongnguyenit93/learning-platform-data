@@ -1,226 +1,226 @@
-# Top list, xếp hạng và so sánh theo nhóm
+# Top Lists, Ranking, and Group Comparisons
 
-Một hệ thống có thể có hàng trăm host, nhiều service và nhiều region. Hiển thị mọi chuỗi trên một biểu đồ khiến người xem khó nhận ra nhóm cần chú ý. Top list rút gọn kết quả thành một danh sách có thứ tự, giúp trả lời những câu hỏi như host nào dùng CPU cao nhất, service nào tạo nhiều lỗi nhất hoặc region nào có backlog lớn nhất.
+A system can have hundreds of hosts, many services, and many regions. Plotting every series on one graph makes it hard for viewers to spot the group needing attention. A Top list reduces results into an ordered list, helping answer questions like which host uses the most CPU, which service generates the most errors, or which region has the largest backlog.
 
-Thứ tự đó phụ thuộc hoàn toàn vào tiêu chí xếp hạng. Nhóm có nhiều lỗi nhất chưa chắc có tỷ lệ lỗi cao nhất; nhóm có p95 lớn nhất chưa chắc ảnh hưởng nhiều request nhất. Một bảng xếp hạng chỉ hữu ích khi đại lượng, phạm vi, cửa sổ và cách rút gọn theo thời gian được xác định rõ.
+That order depends entirely on the ranking criterion. The group with the most errors is not necessarily the one with the highest error rate; the group with the largest p95 does not necessarily affect the most requests. A ranking table is only useful when quantity, scope, window, and time-reduction method are clearly defined.
 
-Bài học hướng dẫn thiết kế Top list trong Datadog và dùng nó để so sánh các nhóm có ý nghĩa vận hành.
+This lesson walks through designing Top lists in Datadog and using them to compare operationally meaningful groups.
 
-## 1. Top list thực hiện những bước nào?
+## 1. What Steps Does a Top List Perform?
 
-Một mô hình đơn giản:
+A simple model:
 
 ```text
-Chọn metric và phạm vi
-  → phân nhóm
-  → tính giá trị đại diện của từng nhóm trong cửa sổ
-  → sắp xếp
-  → hiển thị N nhóm
+Choose metric and scope
+  → group
+  → compute representative value for each group in the window
+  → sort
+  → display N groups
 ```
 
-| Thành phần | Câu hỏi |
+| Component | Question |
 | --- | --- |
-| Metric/công thức | Xếp theo đại lượng gì? |
-| Filter | Môi trường, service, region hoặc tài nguyên nào? |
-| Group by | Mỗi dòng đại diện host, service hay tổ hợp nào? |
-| Cửa sổ | Đang so sánh trong khoảng nào? |
-| Giá trị đại diện | Trung bình, tổng, lớn nhất hay thống kê được hỗ trợ nào? |
-| Chiều sắp xếp | Cao xuống thấp hay thấp lên cao? |
-| N | Hiển thị bao nhiêu nhóm? |
+| Metric/formula | Ranking by what quantity? |
+| Filter | Which environment, service, region, or resource? |
+| Group by | Does each row represent a host, service, or combination? |
+| Window | Comparing over which interval? |
+| Representative value | Average, sum, max, or which supported statistic? |
+| Sort direction | High to low or low to high? |
+| N | How many groups to display? |
 
-Thay đổi một thành phần có thể đổi thứ tự dù hệ thống không có lỗi mới.
+Changing one component can alter the order even without any new failure in the system.
 
 ```mermaid
 flowchart LR
-    M[Metric hoặc công thức] --> F[Lọc đúng phạm vi]
-    F --> G[Phân nhóm có nghĩa]
-    G --> V[Rút gọn theo cửa sổ]
-    V --> R[Xếp hạng]
-    R --> N[Top N hoặc Bottom N]
-    N --> D[Mở chi tiết nhóm cần điều tra]
+    M[Metric or formula] --> F[Filter to right scope]
+    F --> G[Meaningful grouping]
+    G --> V[Reduce over window]
+    V --> R[Rank]
+    R --> N[Top N or Bottom N]
+    N --> D[Open details for target group]
 ```
 
-## 2. Top list và timeseries bổ sung cho nhau
+## 2. Top Lists and Timeseries Complement Each Other
 
-Top list giúp tìm ứng viên cần xem. Timeseries giúp biết ứng viên đó thay đổi ra sao theo thời gian.
+Top lists help identify candidates to inspect. Timeseries show how those candidates evolve over time.
 
-Ví dụ, hai host cùng có CPU trung bình cao nhưng khác hành vi:
+For example, two hosts share the same high average CPU yet behave differently:
 
-- Một host cao liên tục trong cả cửa sổ.
-- Một host có đỉnh rất cao ngắn rồi trở lại bình thường.
+- One host is continuously high throughout the window.
+- One host has a very high short spike and returns to normal.
 
-Một giá trị đại diện không thể mô tả đầy đủ cả hai hình dạng. Sau khi chọn nhóm từ bảng, mở biểu đồ theo thời gian, giữ cùng phạm vi để điều tra.
+A single representative value cannot fully describe both shapes. After picking a group from the table, open a time-series graph keeping the same scope to investigate.
 
-Không coi bảng chỉ có năm dòng là toàn bộ hệ thống. Các nhóm không xuất hiện có thể vẫn có dữ liệu nhưng nằm ngoài giới hạn hiển thị.
+Do not treat a five-row table as the whole system. Groups not shown may still have data outside the display limit.
 
-## 3. Một bộ dữ liệu cho nhiều thứ tự khác nhau
+## 3. One Dataset Produces Different Orders
 
-Giả sử trong cùng một cửa sổ có năm nhóm được đo theo cùng hợp đồng:
+Suppose in the same window five groups are measured under the same contract:
 
-| Nhóm | Request | Lỗi | Tỷ lệ lỗi | p95 độ trễ |
+| Group | Requests | Errors | Error rate | p95 latency |
 | --- | --- | --- | --- | --- |
-| A | 10.000 | 50 | 0,5% | 800 ms |
-| B | 100 | 20 | 20% | 1.400 ms |
-| C | 100.000 | 100 | 0,1% | 250 ms |
-| D | 10 | 5 | 50% | 3.000 ms |
-| E | 1.000 | 0 | 0% | 500 ms |
+| A | 10,000 | 50 | 0.5% | 800 ms |
+| B | 100 | 20 | 20% | 1,400 ms |
+| C | 100,000 | 100 | 0.1% | 250 ms |
+| D | 10 | 5 | 50% | 3,000 ms |
+| E | 1,000 | 0 | 0% | 500 ms |
 
-Dữ liệu là minh họa. Percentile cần được tính từ nguồn phân bố phù hợp, không phải trung bình các p95 cục bộ.
+The data is illustrative. Percentiles must be computed from an appropriate distribution source, not by averaging local p95s.
 
-### 3.1. Xếp theo số lỗi
+### 3.1. Ranking by Error Count
 
 ```text
 C → A → B → D → E
 ```
 
-C tạo nhiều lỗi nhất về số lượng. Nếu mục tiêu là tìm nơi có nhiều request bị ảnh hưởng, đây là một góc nhìn quan trọng.
+C produces the most errors by count. If the goal is finding where the most requests are affected, this is an important view.
 
-### 3.2. Xếp theo tỷ lệ lỗi
+### 3.2. Ranking by Error Rate
 
 ```text
 D → B → A → C → E
 ```
 
-D có tỷ lệ cao nhất nhưng chỉ có 10 request. C có tỷ lệ thấp nhất trong các nhóm có lỗi nhưng số request lỗi cao nhất.
+D has the highest rate yet only 10 requests. C has the lowest rate among groups with errors yet the highest count of failed requests.
 
-Không có sự mâu thuẫn: hai bảng đo hai khía cạnh khác nhau của ảnh hưởng.
+There is no contradiction: the two tables measure two different aspects of impact.
 
-### 3.3. Xếp theo p95 độ trễ
+### 3.3. Ranking by p95 Latency
 
 ```text
 D → B → A → E → C
 ```
 
-Thứ tự lại khác. Cần xem số mẫu, loại thao tác và phân bố trước khi kết luận nhóm nào có vấn đề tương đương.
+The order changes again. You need to inspect sample count, operation type, and distribution before concluding which group has a comparable problem.
 
-### 3.4. Thiết kế bảng theo quyết định
+### 3.4. Designing Tables Around Decisions
 
-| Quyết định cần hỗ trợ | Tiêu chí có thể dùng | Thông tin nên đặt cạnh |
+| Decision to support | Potential criterion | Context to place alongside |
 | --- | --- | --- |
-| Tìm nơi nhiều request lỗi | Error count | Request count, tỷ lệ lỗi |
-| Tìm nhóm có xác suất lỗi cao | Error ratio | Số lỗi, traffic, chất lượng dữ liệu |
-| Tìm phần đuôi độ trễ xấu | Percentile phù hợp | Số mẫu, route, traffic và baseline |
-| Tìm tài nguyên bận liên tục | Mức sử dụng trung bình phù hợp | Công suất, max, số nguồn và độ trễ ứng dụng |
-| Tìm đỉnh bất thường | Giá trị lớn nhất theo cửa sổ | Thời lượng, thời điểm và diễn biến |
+| Find where many requests fail | Error count | Request count, error rate |
+| Find group with high failure probability | Error ratio | Error count, traffic, data quality |
+| Find bad latency tail | Appropriate percentile | Sample count, route, traffic, and baseline |
+| Find continuously busy resource | Suitable average usage | Capacity, max, source count, and app latency |
+| Find abnormal spikes | Window maximum value | Duration, timestamp, and trend |
 
-Một bảng có thể có nhiều cột nếu khả năng trực quan hóa hỗ trợ. Tiêu chí sắp xếp chính vẫn phải được ghi rõ.
+A table can include multiple columns if visualization capabilities support it. The primary sort criterion must still be stated clearly.
 
-## 4. Chọn group by đúng nghĩa
+## 4. Choosing Meaningful Group By
 
 ### 4.1. Host
 
-Ví dụ metric CPU hạ tầng:
+Example infrastructure CPU metric:
 
 ```text
 avg:system.cpu.user{env:prod} by {host}
 ```
 
-Truy vấn tạo các nhóm theo host khi dữ liệu có ngữ cảnh tương ứng. Prefix `avg:` là tổng hợp theo không gian theo quy tắc truy vấn, không tự là lựa chọn rút gọn toàn cửa sổ của bảng.
+The query creates groups by host when the data carries the corresponding context. The `avg:` prefix is space aggregation per query rules, not automatically the table's whole-window reduction choice.
 
-Cần kiểm tra định nghĩa CPU, cách chuẩn hóa và công suất. Host có cấu hình khác nhau không nên được so chỉ bằng một phần trăm nếu câu hỏi là tổng công suất đang dùng.
+Check CPU definition, normalization method, and capacity. Hosts with different hardware specs should not be compared solely by a percentage if the question is total capacity in use.
 
 ### 4.2. Service
 
-Với metric ứng dụng có tag service đúng:
+With an application metric carrying proper service tags:
 
 ```text
 sum:shop.http.requests{env:prod} by {service}.as_count()
 ```
 
-Ví dụ giả định đây là metric đếm request theo hợp đồng phù hợp, không phải gauge. Dùng cú pháp mà giao diện thực tế chấp nhận và kiểm tra nhóm kết quả.
+The example assumes a request-counting metric under an appropriate contract, not a gauge. Use syntax accepted by the actual UI and inspect the resulting groups.
 
-Không group theo service một metric host dùng chung rồi coi nó là tài nguyên ứng dụng nếu dữ liệu chưa có quan hệ đó. Một host chạy nhiều service không tự cho biết CPU của từng service.
+Do not group a shared host metric by service and treat it as application resources if the data lacks that relationship. A host running multiple services does not automatically reveal per-service CPU.
 
 ### 4.3. Region
 
-Region giúp so các miền triển khai:
+Region helps compare deployment domains:
 
 ```text
 sum:shop.queue.depth{env:prod,service:checkout-worker} by {region}
 ```
 
-Phép sum chỉ đúng nếu các chuỗi đo các queue độc lập hoặc nguồn có tính cộng phù hợp. Nếu nhiều worker cùng đo một queue chung, bảng xếp hạng có thể bị chi phối bởi số bản đo lặp.
+Sum is only valid if the series measure independent queues or additive sources. If multiple workers measure one shared queue, the ranking can be skewed by the number of duplicate reporters.
 
-### 4.4. Tổ hợp chiều
+### 4.4. Dimension Combinations
 
-Namespace cùng tên có thể tồn tại ở nhiều cluster. Muốn mỗi dòng là một phạm vi triển khai cụ thể, có thể cần:
+Namespaces with the same name can exist across multiple clusters. To make each row a concrete deployment scope, you may need:
 
 ```text
 ... by {kube_cluster_name,kube_namespace}
 ```
 
-Tên key phải có trên metric thực tế. Không suy rằng mọi metric Kubernetes đều có đầy đủ mọi tag cần dùng.
+Key names must exist on the actual metric. Do not assume every Kubernetes metric has all needed tags.
 
-### 4.5. Mức chi tiết quá cao làm khó hành động
+### 4.5. Excessive Detail Makes Action Harder
 
-Một bảng theo service/region có thể dẫn tới nhóm chịu trách nhiệm rõ ràng. Một bảng hàng nghìn tổ hợp theo định danh ngắn hạn có thể khó đọc và khó theo dõi qua thời gian.
+A table by service/region can lead directly to an owning team. A table with thousands of combinations by ephemeral identifiers can be hard to read and hard to track over time.
 
-Chọn chiều theo mục tiêu, rồi mở sâu khi đã thu hẹp phạm vi. Không cần đưa mọi tag vào group by của bảng tổng quan.
+Choose dimensions according to the goal, then drill deeper once scope is narrowed. You do not need every tag in the group by of an overview table.
 
-## 5. Giá trị đại diện theo thời gian quyết định thứ tự
+## 5. Time-Representative Value Determines Order
 
-Một Top list cần rút gọn dữ liệu trong cửa sổ thành giá trị để sắp xếp theo khả năng widget/query hỗ trợ.
+A Top list must reduce data within the window to a value for sorting according to widget/query capabilities.
 
-### 5.1. Trung bình
+### 5.1. Average
 
-Thích hợp khi muốn tìm mức cao kéo dài hoặc mức trung bình của phạm vi. Nó có thể làm mờ đỉnh ngắn.
+Suitable when looking for sustained high levels or scope averages. It can blur short spikes.
 
-Không mặc định trung bình có trọng số đúng theo công suất hoặc traffic. Một average giữa host và average giữa request là hai đại lượng khác nhau.
+Do not assume an average is automatically weighted by capacity or traffic. An average across hosts and an average across requests are two different quantities.
 
-### 5.2. Lớn nhất
+### 5.2. Maximum
 
-Giúp tìm đỉnh. Một host có một điểm cực đoan có thể lên đầu dù phần lớn thời gian bình thường.
+Helps spot peaks. A host with one extreme point can jump to the top even if normal most of the time.
 
-Đỉnh được nhìn thấy còn phụ thuộc độ phân giải và tổng hợp của dữ liệu. Max của các điểm đã được làm phẳng không tự khôi phục đỉnh nguồn chưa được giữ.
+Observed peaks also depend on data resolution and aggregation. The max of already-smoothed points does not reconstruct unretained source peaks.
 
-### 5.3. Tổng theo khoảng
+### 5.3. Sum Over Range
 
-Hữu ích cho số lượng sự kiện được biểu diễn đúng. Với metric count/rate, phải dùng phép chuyển và cửa sổ phù hợp trước khi gọi kết quả là tổng.
+Useful for properly represented event counts. With count/rate metrics, use the right conversion and window before calling the result a total.
 
-Cộng các snapshot CPU hoặc queue depth theo thời gian không tự cho số công việc đã xử lý. Nếu cần đại lượng tích phân theo thời gian, phải có hợp đồng và đơn vị tương ứng, không gọi đơn giản là count.
+Summing CPU or queue depth snapshots over time does not automatically give processed work. If a time-integral quantity is needed, it must have a matching contract and unit, not simply be called a count.
 
-### 5.4. Giá trị gần nhất
+### 5.4. Latest Value
 
-Có thể phù hợp với trạng thái hiện tại nếu khả năng truy vấn hỗ trợ. Cần biết điểm đó mới đến đâu và xử lý dữ liệu cũ thế nào.
+Can fit current state if query capabilities support it. Know how fresh that point is and how stale data is handled.
 
-Một nhóm ngừng gửi có thể còn một giá trị cuối trong lịch sử. Không nên xếp nó như một nguồn đang khỏe hoặc đang bận mà không xem tuổi dữ liệu.
+A group that stopped emitting may still have a last value in history. Do not rank it as an active healthy or busy source without checking data age.
 
-## 6. Cấu hình Top list trong Datadog theo từng bước
+## 6. Configuring a Top List in Datadog Step by Step
 
-Các tên điều khiển có thể khác theo góc nhìn, nhưng quy trình có thể giữ như sau:
+Control labels may vary by view, yet the workflow can stay as follows:
 
-1. Chọn khả năng hiển thị Top list hoặc bảng xếp hạng phù hợp.
-2. Chọn một metric/công thức đã hiểu ý nghĩa.
-3. Lọc đúng môi trường và phạm vi quan tâm.
-4. Chọn group by tạo danh tính mỗi dòng.
-5. Chọn cách rút gọn trong cửa sổ được hỗ trợ.
-6. Chọn sắp xếp tăng/giảm và số nhóm.
-7. Đặt đơn vị, tên và mô tả thể hiện tiêu chí.
-8. Đối chiếu một vài nhóm bằng query riêng hoặc tính tay.
+1. Select a suitable Top list or ranking table visualization.
+2. Select a metric/formula whose meaning is understood.
+3. Filter to the target environment and scope.
+4. Choose group by establishing each row's identity.
+5. Choose a supported window reduction method.
+6. Choose ascending/descending sort and group count.
+7. Set unit, title, and description stating the criterion.
+8. Cross-check a few groups via individual queries or manual math.
 
-Ví dụ tên widget rõ:
+Example of a clear widget title:
 
 ```text
-Top 5 host theo CPU trung bình — production — cửa sổ đang chọn
+Top 5 hosts by average CPU — production — selected window
 ```
 
-Một tên như “Top CPU” chưa nói được đang xét avg, max, last hay khoảng nào.
+A title like "Top CPU" fails to state whether it uses avg, max, last, or which window.
 
-### Hàm xếp hạng trong nơi hỗ trợ
+### Ranking Functions Where Supported
 
-Một số góc truy vấn hỗ trợ hàm ranking như `top`. Ví dụ minh họa:
+Some query contexts support ranking functions like `top`. Illustrative example:
 
 ```text
 top(avg:system.cpu.user{env:prod} by {host}, 5, 'mean', 'desc')
 ```
 
-Ý định là chọn năm chuỗi host đứng đầu theo thống kê mean trong phạm vi hỗ trợ của hàm, sắp giảm dần. Cần xác nhận cú pháp và những tiêu chí xếp hạng được editor/loại truy vấn thực tế cung cấp.
+The intent is to select the top five host series by the mean statistic within the function's supported scope, sorted descending. Confirm the exact syntax and ranking criteria provided by the actual editor/query type.
 
-Không coi kết quả là “năm host cao nhất tại mọi thời điểm” nếu hàm đang chọn tập chuỗi theo thống kê của cả cửa sổ. Thứ tự theo một cửa sổ và top động tại từng bucket là hai câu hỏi khác nhau.
+Do not treat the result as "the top five highest hosts at every moment in time" if the function selects the series set using a whole-window statistic. Whole-window ranking and dynamic per-bucket top are two different questions.
 
-## 7. Xếp hạng công thức tỷ lệ đúng thứ tự
+## 7. Ranking Ratio Formulas in the Right Order
 
-Giả sử cần top service theo tỷ lệ lỗi. Một thiết kế có thể dùng:
+Suppose you need top services by error rate. One design can use:
 
 ```text
 a = sum:shop.http.requests{env:prod} by {service}.as_count()
@@ -230,55 +230,55 @@ b = sum:shop.http.requests{env:prod,outcome:error} by {service}.as_count()
 error_percent = 100 * b / a
 ```
 
-Hai query dùng cùng đơn vị request, cùng phạm vi và cùng group by. Tử số chỉ thêm điều kiện lỗi.
+Both queries use the same request unit, same scope, and same group by. The numerator only adds the error condition.
 
-### 7.1. Tính giá trị cần xếp hạng trước khi cắt nhóm
+### 7.1. Compute the Ranking Value Before Truncating Groups
 
-Nếu chọn top 5 service theo request làm mẫu số và top 5 theo lỗi làm tử số, hai tập có thể không giống nhau. Công thức sau đó có thể thiếu nhóm hoặc không còn trả lời “top error rate toàn bộ service”.
+If you take the top 5 services by requests as denominator and top 5 by errors as numerator, the two sets may not match. The subsequent formula may drop groups or fail to answer "top error rate across all services".
 
-Hãy thiết kế tập ứng viên cùng công thức trước, rồi áp giới hạn theo kết quả mong muốn trong khả năng sản phẩm hỗ trợ. Kiểm tra cách những nhóm được ghép và xử lý khi một vế thiếu dữ liệu.
+Design the candidate set and formula first, then apply the limit on the desired result as supported by the product. Verify how groups are paired and how missing sides are handled.
 
-### 7.2. Dùng tỷ lệ từ tổng phù hợp
+### 7.2. Use Ratios from Appropriate Totals
 
-Nếu mục tiêu là tỷ lệ lỗi cả cửa sổ, lấy tổng lỗi chia tổng request của cửa sổ theo ngữ nghĩa query/monitor tương ứng. Trung bình tỷ lệ từng phút hoặc từng host có thể cho kết quả khác khi traffic không đều.
+If the goal is the whole-window error rate, take total errors divided by total requests over the window under corresponding query/monitor semantics. Averaging per-minute or per-host ratios can yield different results when traffic is uneven.
 
-Nếu bảng xếp theo trung bình các tỷ lệ từng bucket, phải đặt tên đúng đại lượng đó. Không dùng cùng nhãn để che hai phép tính khác nhau.
+If the table ranks by the average of per-bucket ratios, name that exact quantity. Do not use one label to blur two different calculations.
 
-### 7.3. Traffic thấp cần có ngữ cảnh
+### 7.3. Low Traffic Needs Context
 
-Nhóm D trong bảng đầu có tỷ lệ lỗi 50% nhưng chỉ 10 request. Không nên bỏ qua tự động; mức độ quan trọng của workload có thể cao. Tuy nhiên, cần đặt số lỗi và traffic cạnh tỷ lệ để người xem hiểu quy mô cùng độ dao động.
+Group D in the first table has a 50% error rate yet only 10 requests. It should not be automatically ignored; workload criticality can be high. However, place error count and traffic beside the rate so viewers understand scale and volatility.
 
-Một quy tắc lưu lượng tối thiểu có thể hữu ích theo mục đích, nhưng phải được thiết kế có chủ đích. Tránh dùng nó chỉ để làm nhóm nhỏ biến mất khỏi quan sát.
+A minimum-traffic rule can be useful depending on purpose, yet must be designed deliberately. Avoid using it merely to make small groups vanish from sight.
 
-## 8. Top N không phải toàn bộ quần thể
+## 8. Top N Is Not the Entire Population
 
-### 8.1. Không xuất hiện không có nghĩa là 0
+### 8.1. Not Appearing Does Not Mean 0
 
-Một service có thể nằm thứ 6 trong Top 5, thiếu dữ liệu, bị filter loại hoặc không có tag cần nhóm. Những tình huống này khác nhau.
+A service might sit at 6th place in a Top 5, lack data, be excluded by filters, or lack the grouping tag. These situations differ.
 
-Khi cần báo cáo tổng, dùng truy vấn tổng phù hợp. Không cộng các dòng đang hiển thị rồi gọi là tổng fleet nếu tập đã bị giới hạn.
+When total reporting is needed, use an appropriate total query. Do not sum the displayed rows and call it the fleet total if the set was truncated.
 
-### 8.2. Nhóm bằng nhau có thể đổi vị trí
+### 8.2. Tied Groups Can Shift Positions
 
-Nếu hai nhóm có cùng hoặc gần cùng giá trị, thứ tự có thể thay đổi theo dữ liệu mới và cách xử lý tie của khả năng hiển thị. Không suy một thay đổi vị trí nhỏ là thay đổi sức khỏe đáng kể khi các con số gần như không đổi.
+If two groups have identical or nearly identical values, order can shift with fresh data and the visualization's tie-breaking behavior. Do not interpret a minor rank swap as a significant health change when underlying numbers barely moved.
 
-### 8.3. Auto-refresh và đổi cửa sổ làm thay tập ứng viên
+### 8.3. Auto-Refresh and Window Changes Alter Candidates
 
-Top theo 15 phút có thể khác top theo một ngày. Đổi cửa sổ còn có thể đổi mức tổng hợp thời gian và số mẫu.
+Top over 15 minutes can differ from top over one day. Changing the window can also change time aggregation and sample counts.
 
-Khi so sánh ảnh chụp hoặc báo cáo, ghi cửa sổ, filter, giá trị đại diện và N. Nếu không, hai bảng có thể không so sánh được.
+When comparing screenshots or reports, record window, filters, representative value, and N. Otherwise, two tables may be incomparable.
 
-### 8.4. Các nhóm biến mất do dữ liệu thiếu
+### 8.4. Groups Disappearing Due to Missing Data
 
-Một host ngừng gửi có thể rời bảng xếp hạng. Điều này không tự chứng minh nó hết quá tải hoặc workload đã hồi phục.
+A host that stops emitting can drop off the ranking table. This does not automatically prove it is no longer overloaded or that the workload recovered.
 
-Có thể cần góc nhìn sức khỏe thu thập hoặc nguồn im lặng bên cạnh bảng sử dụng tài nguyên.
+You may need a collection health or silent-source view alongside resource utilization tables.
 
-## 9. So sánh với baseline và thay đổi thứ hạng
+## 9. Comparing Against Baseline and Rank Changes
 
-Thứ hạng là một vị trí tương đối. Một nhóm có thể xuống hạng vì nhóm khác xấu hơn, trong khi chính nó không cải thiện.
+Rank is a relative position. A group can drop in rank because another group got worse, while it did not improve itself.
 
-Cần xem giá trị tuyệt đối và mức thay đổi:
+Inspect absolute values and amounts of change:
 
 ```text
 absolute_change = current_value - baseline_value
@@ -287,103 +287,103 @@ relative_change_percent =
     100 × (current_value - baseline_value) / baseline_value
 ```
 
-Công thức phần trăm cần chính sách khi baseline bằng 0 hoặc thiếu dữ liệu.
+The percentage formula needs a policy when baseline is 0 or data is missing.
 
-### 9.1. So điều kiện tương đương
+### 9.1. Compare Equivalent Conditions
 
-- Cùng loại request hoặc workload.
-- Cùng phạm vi service/môi trường.
-- Traffic và công suất đủ tương đương để diễn giải.
-- Cùng đơn vị và kiểu metric.
-- Tag/danh tính nhóm không đổi ngoài kế hoạch.
-- Cùng phương pháp rút gọn theo thời gian.
+- Same request type or workload.
+- Same service/environment scope.
+- Traffic and capacity comparable enough to interpret.
+- Same unit and metric type.
+- Group tags/identities unchanged outside planned changes.
+- Same time-reduction method.
 
-Một region có lỗi count tăng sau khi nhận gấp đôi traffic cần được xem cùng error rate. Một host có CPU thấp hơn sau scale out không tự chứng minh mỗi request xử lý hiệu quả hơn.
+A region whose error count rose after receiving double the traffic must be viewed alongside error rate. A host with lower CPU after scaling out does not automatically prove each request is processed more efficiently.
 
-### 9.2. Phiên bản và nhóm triển khai
+### 9.2. Versions and Deployment Cohorts
 
-So version mới với cũ có thể có ích, nhưng nhóm mới ít traffic hoặc chưa warm-up có tính chất khác. Không chọn top version theo latency rồi kết luận ngay code mới có vấn đề mà chưa xem số mẫu và điều kiện.
+Comparing a new version against an old one can help, yet a new group with little traffic or still warming up behaves differently. Do not pick the top version by latency and immediately conclude new code has a bug without checking sample count and conditions.
 
-Sự kiện deploy, thay đổi cấu hình hoặc autoscaling giúp giải thích vì sao thành phần nhóm đổi.
+Deploy events, config changes, or autoscaling help explain why group composition shifted.
 
-## 10. So sánh các nhóm có cùng nghĩa
+## 10. Comparing Groups with Shared Meaning
 
-### 10.1. Đơn vị và loại metric
+### 10.1. Units and Metric Types
 
-Không đặt nhiều đại lượng khác đơn vị vào một thứ hạng duy nhất nếu chưa có một tiêu chí chung có nghĩa. 800 ms, 20% và 100 request không thể được so chỉ bằng giá trị số.
+Do not place multiple quantities with different units into one single ranking without a meaningful common criterion. 800 ms, 20%, and 100 requests cannot be compared by raw numeric value alone.
 
-Có thể xây các cột riêng để hỗ trợ quyết định. Một điểm tổng hợp tùy ý cần được định nghĩa và kiểm chứng nếu thật sự sử dụng.
+You can build separate columns to support decisions. An arbitrary composite score must be defined and validated if truly used.
 
-### 10.2. Phân bố và số mẫu
+### 10.2. Distribution and Sample Count
 
-p95 của một route nặng không nhất thiết nên được so trực tiếp với route nhẹ. Một service xử lý batch và một service trả kết quả tức thời có mục tiêu khác nhau.
+The p95 of a heavy route should not necessarily be compared directly to a light route. A batch service and an instant-response service have different targets.
 
-Để tìm vi phạm mức phục vụ, có thể cần so theo mục tiêu riêng thay vì xếp raw latency. Cách chuẩn hóa phải được ghi rõ, tránh tạo một con số khó giải thích.
+To find service-level violations, you may need to compare against separate targets rather than ranking raw latency. Any normalization method must be documented clearly, avoiding hard-to-explain numbers.
 
-### 10.3. Nguồn quan sát có đại diện không?
+### 10.3. Is the Observation Source Representative?
 
-Một bảng dựa trên metric từ spans/logs được lựa chọn có thể xếp hạng tập tiếp nhận thay vì toàn bộ traffic. Sampling ưu tiên lỗi hoặc chậm có thể thay thứ tự.
+A table based on metrics from selected spans/logs may rank the ingested subset rather than all traffic. Error- or slow-biased sampling can alter rank order.
 
-Xác nhận nguồn metric và giới hạn của nó trước khi dùng bảng làm bằng chứng tổng thể.
+Confirm the metric source and its limits before using the table as overall evidence.
 
-## 11. Cardinality và hiệu quả truy vấn
+## 11. Cardinality and Query Efficiency
 
-Group by nhiều chiều có thể tạo rất nhiều nhóm ứng viên dù chỉ hiển thị Top 10. Giới hạn hiển thị không tự giảm số chuỗi đã được phát hoặc cách sử dụng được ghi nhận.
+Grouping by many dimensions can generate very many candidate groups even when displaying only Top 10. Display limits do not automatically reduce the number of emitted series or recorded usage.
 
-Chọn các chiều ổn định và có giá trị hành động. Request ID, full URL có mã riêng hoặc giá trị ngẫu nhiên không phù hợp cho phần lớn bảng tổng quan metrics.
+Pick dimensions that are stable and actionable. Request IDs, full URLs with unique IDs, or random values are unsuitable for most metric overview tables.
 
-Nếu muốn giảm độ phức tạp:
+To reduce complexity:
 
-- Lọc đúng service/môi trường trước khi nhóm sâu.
-- Dùng region hoặc cluster để thu hẹp.
-- Chỉ group các chiều cần cho câu hỏi.
-- Kiểm tra số nhóm thực tế và giới hạn truy vấn/hiển thị.
-- Quản lý cardinality ở nguồn hoặc pipeline phù hợp khi đó là nhu cầu dữ liệu.
+- Filter to the right service/environment before grouping deeply.
+- Use region or cluster to narrow down.
+- Group only by dimensions needed for the question.
+- Check actual group count and query/display limits.
+- Manage cardinality at the source or appropriate pipeline when that is a data requirement.
 
-Không xóa tag nguồn chỉ để bảng ít dòng hơn nếu tag đó cần cho điều tra khác. Có thể thay cách hiển thị mà giữ ngữ cảnh nguồn.
+Do not delete source tags just to have fewer table rows if those tags are needed for other investigations. You can change the view while keeping source context.
 
-## 12. Ví dụ dùng Top list trong điều tra
+## 12. Example Using Top List in an Investigation
 
-Giả sử tỷ lệ lỗi toàn service tăng.
+Suppose service-wide error rate rises.
 
-1. Mở bảng theo region với error count, traffic và tỷ lệ đúng mẫu số.
-2. Xác định region có quy mô ảnh hưởng hoặc tỷ lệ đáng chú ý.
-3. Giữ filter region rồi xem các nhóm triển khai hoặc service liên quan.
-4. Tìm nhóm đứng đầu theo tiêu chí phù hợp, mở timeseries để xem bắt đầu từ lúc nào.
-5. Kiểm tra dữ liệu thiếu, số nguồn và thay đổi deploy/scale.
-6. Chuyển sang traces và logs của đúng phạm vi để tìm cơ chế lỗi.
+1. Open a table by region with error count, traffic, and right-denominator ratio.
+2. Identify the region with notable impact scale or rate.
+3. Keep the region filter and inspect relevant deployment groups or services.
+4. Pick the top group by the appropriate criterion, and open timeseries to see when it started.
+5. Check missing data, source count, and deploy/scale changes.
+6. Pivot to traces and logs for the exact scope to find the failure mechanism.
 
-Top list giúp chọn nơi điều tra, không tự là bằng chứng nguyên nhân. Một nhóm ở đầu có thể là nơi chịu tác động từ phụ thuộc dùng chung.
+Top list helps select where to investigate; it is not self-contained proof of root cause. A top-ranked group may simply be the one suffering from a shared dependency.
 
-Sau hành động khắc phục, so cùng tiêu chí và cửa sổ phù hợp. Một nhóm xuống hạng nhưng lỗi count vẫn như cũ chưa đủ để xác nhận phục hồi.
+After remediation, compare using the same criterion and an appropriate window. A group dropping in rank while error count stays unchanged is not enough to confirm recovery.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | How to improve |
 | --- | --- | --- |
-| Không ghi tiêu chí thời gian | Người xem hiểu avg như max hoặc ngược lại | Tên và mô tả widget rõ |
-| Chỉ xem tỷ lệ lỗi | Bỏ qua quy mô hoặc traffic thấp | Đặt count và traffic cạnh tỷ lệ |
-| Chỉ xem số lỗi | Không thấy nhóm nhỏ có tỷ lệ rất xấu | Dùng thêm góc nhìn tỷ lệ theo mục tiêu |
-| Top numerator và denominator riêng trước công thức | Tập nhóm không tương ứng | Tính công thức đúng phạm vi rồi xếp |
-| Coi không ở Top N là giá trị 0 | Bỏ sót nhóm hoặc dữ liệu thiếu | Kiểm tra tập đầy đủ và tình trạng nguồn |
-| Dùng thứ hạng để xác nhận phục hồi | Thứ tự tương đối che giá trị tuyệt đối | So giá trị, baseline và traffic |
-| So các metric khác đơn vị | Thứ tự không có nghĩa | Tách tiêu chí hoặc chuẩn hóa có hợp đồng |
-| Group theo tag không đúng với nguồn | Bảng rỗng hoặc phân bổ sai | Xác nhận metadata và phạm vi đo |
-| Tăng N để chữa mọi vấn đề | Bảng khó đọc mà chưa rõ câu hỏi | Thu hẹp và chọn mức nhóm có thể hành động |
+| Omitting time criterion | Viewers read avg as max or vice versa | Clear widget title and description |
+| Looking only at error rate | Ignores scale or low traffic | Place count and traffic alongside rate |
+| Looking only at error count | Misses small group with terrible rate | Add rate view aligned with goal |
+| Taking top numerator and denominator separately before formula | Group sets do not correspond | Compute formula across right scope then rank |
+| Treating absence from Top N as value 0 | Overlooks groups or missing data | Check full set and source health |
+| Using rank to confirm recovery | Relative order hides absolute values | Compare value, baseline, and traffic |
+| Comparing metrics with different units | Meaningless ranking | Separate criteria or contractually normalize |
+| Grouping by tag invalid for the source | Empty table or wrong attribution | Confirm metadata and measurement scope |
+| Increasing N to fix every problem | Hard-to-read table without clear question | Narrow scope and pick actionable group level |
 
-## 14. Bài thực hành xây ba bảng xếp hạng
+## 14. Practice Exercise: Building Three Ranking Tables
 
-Dùng bộ dữ liệu minh họa hoặc một nguồn lab được phép:
+Use the illustrative dataset or an authorized lab source:
 
-1. Tạo bảng theo số lỗi, tỷ lệ lỗi và p95 với cùng nhóm/phạm vi.
-2. Ghi thứ tự và giải thích vì sao ba bảng khác nhau.
-3. Chọn một tiêu chí chính theo quyết định muốn hỗ trợ.
-4. Thêm ngữ cảnh count/traffic hoặc công suất phù hợp.
-5. Kiểm tra phép rút gọn thời gian và đơn vị hiển thị.
-6. Thay cửa sổ rồi giải thích thứ hạng có thể đổi thế nào.
-7. Mở timeseries của một nhóm và nêu thông tin bảng không thể hiện.
-8. Kiểm tra nhóm thiếu dữ liệu hoặc nằm ngoài giới hạn.
-9. Nếu dùng công thức, xác nhận hai vế có cùng scope/group.
-10. Nêu một tình huống thay thứ hạng nhưng chưa có cải thiện tuyệt đối.
+1. Build tables by error count, error rate, and p95 with the same groups/scope.
+2. Record the rankings and explain why the three tables differ.
+3. Pick one primary criterion matching the decision to support.
+4. Add suitable count/traffic or capacity context.
+5. Check time-reduction method and display units.
+6. Change the window and explain how ranks can shift.
+7. Open timeseries for one group and note what the table could not show.
+8. Check groups missing data or outside limits.
+9. If using a formula, verify both sides share scope/group.
+10. Describe a scenario where rank changes without absolute improvement.
 
-Bài học đạt yêu cầu khi mỗi dòng trong Top list có danh tính rõ và vị trí của nó được giải thích bằng tiêu chí cụ thể. Khi bảng xếp hạng được dùng cùng traffic, thời gian và dữ liệu chi tiết, Datadog giúp tập trung điều tra đúng nơi mà vẫn giữ được bối cảnh của toàn hệ thống.
+The lesson is complete when every row in the Top list has a clear identity and its position is explained by a concrete criterion. When ranking tables are used alongside traffic, time, and detailed data, Datadog helps focus investigation on the right spot while preserving system-wide context.

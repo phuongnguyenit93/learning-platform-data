@@ -1,12 +1,12 @@
-# Tạo meter bằng phương thức tiện ích hoặc builder
+# Creating Meters Using Convenience Methods or Builders
 
-Trong module `OBSERVABILITY_INSTRUMENTATION_MICROMETER`, `MeterRegistry` là điểm đăng ký và quản lý các meter mà ứng dụng dùng để ghi nhận hoạt động. Micrometer cung cấp hai cách tạo meter phổ biến: gọi phương thức tiện ích trực tiếp trên registry hoặc cấu hình meter bằng builder rồi đăng ký vào registry. Cả hai cách đều tạo meter trong cùng registry và dùng chung cơ chế nhận diện theo tên cùng tag.
+In the `OBSERVABILITY_INSTRUMENTATION_MICROMETER` module, `MeterRegistry` is the registration and management point for the meters an application uses to record activity. Micrometer provides two common ways to create a meter: calling convenience methods directly on the registry or configuring a meter with a builder and registering it with the registry. Both approaches create meters in the same registry and share the same identification mechanism by name and tags.
 
-Bài này trình bày cách chọn giữa hai cách tạo, cách ghi nhận dữ liệu sau khi tạo và cách áp dụng cho `Counter`, `Timer`, `DistributionSummary` cùng `Gauge`. Ví dụ dùng Micrometer Core; trong Spring Boot, hãy inject `MeterRegistry` đã được cấu hình thay vì tự tạo registry trong từng bean.
+This article covers how to choose between the two creation approaches, how to record data after creation, and how to apply them to `Counter`, `Timer`, `DistributionSummary`, and `Gauge`. The examples use Micrometer Core; in Spring Boot, inject the configured `MeterRegistry` instead of creating a registry inside each bean.
 
-## 1. Hai cách tạo meter
+## 1. Two Ways to Create a Meter
 
-Phương thức tiện ích của `MeterRegistry` phù hợp khi cần một meter đơn giản với tên và tag. Ví dụ:
+Convenience methods on `MeterRegistry` are suitable when you need a simple meter with a name and tags. For example:
 
 ```java
 Counter ordersCreated = registry.counter(
@@ -22,9 +22,9 @@ DistributionSummary payloadSize = registry.summary(
     "format", "json");
 ```
 
-Mỗi lời gọi tìm meter có cùng định danh trong registry; nếu chưa có thì đăng ký meter mới, nếu đã có thì tái sử dụng meter đó. Sau khi lấy được meter, ứng dụng gọi phương thức ghi nhận tương ứng như `increment()` hoặc `record(...)`.
+Each call looks up a meter with the same identity in the registry; if none exists, it registers a new meter, and if it already exists, it reuses that meter. After obtaining the meter, the application calls the corresponding recording method such as `increment()` or `record(...)`.
 
-Builder cho phép khai báo thêm mô tả, đơn vị cơ sở và cấu hình phân phối trước khi đăng ký:
+A builder allows declaring an additional description, base unit, and distribution configuration prior to registration:
 
 ```java
 Timer createDuration = Timer.builder("orders.create.duration")
@@ -34,22 +34,22 @@ Timer createDuration = Timer.builder("orders.create.duration")
     .register(registry);
 ```
 
-`register(registry)` đưa meter vào registry và trả về meter đã đăng ký. Builder phù hợp khi cấu hình mặc định chưa đủ, chẳng hạn cần bật histogram cho timer, đặt SLO hoặc cung cấp description để người vận hành hiểu metric.
+`register(registry)` places the meter into the registry and returns the registered meter. Builders are appropriate when default settings are insufficient—for instance, when enabling a histogram for a timer, setting SLOs, or providing a description so operators understand the metric.
 
-| Nhu cầu | Cách nên dùng | Lý do |
+| Need | Preferred Approach | Reason |
 | --- | --- | --- |
-| Counter đơn giản với vài tag | `registry.counter(...)` | Ngắn gọn, dễ đọc |
-| Timer đơn giản, không cần tùy chỉnh thống kê | `registry.timer(...)` | Tạo và lấy timer trực tiếp |
-| Summary đơn giản | `registry.summary(...)` | Ghi nhận đại lượng nhanh chóng |
-| Cần description hoặc base unit | Builder | Khai báo metadata tại chỗ đăng ký |
-| Cần histogram, percentile hoặc SLO | Builder | Cấu hình thống kê phân phối rõ ràng |
-| Gauge cần mô tả hoặc hàm đọc tùy chỉnh | `Gauge.builder(...)` | Nêu rõ object được quan sát và cách đọc giá trị |
+| Simple counter with a few tags | `registry.counter(...)` | Concise and readable |
+| Simple timer without custom statistics | `registry.timer(...)` | Creates and retrieves the timer directly |
+| Simple summary | `registry.summary(...)` | Quickly records quantities |
+| Description or base unit needed | Builder | Declares metadata at the registration site |
+| Histogram, percentiles, or SLOs needed | Builder | Clearly configures distribution statistics |
+| Gauge needing a description or custom reader function | `Gauge.builder(...)` | Explicitly specifies the observed object and how to read its value |
 
-Hai cách này không tạo hai cơ chế lưu trữ khác nhau. Nếu phương thức tiện ích và builder dùng cùng registry, tên, tag và loại meter, lời gọi sau sẽ nhận lại meter đã đăng ký trước đó. Vì vậy, hãy thống nhất nơi khai báo cấu hình để tránh thành phần đầu tiên đăng ký meter vô tình quyết định cấu hình mà các thành phần sau phải dùng.
+These two approaches do not create two separate storage mechanisms. If a convenience method and a builder use the same registry, name, tags, and meter type, the subsequent call will receive the previously registered meter. Therefore, standardize where configuration is declared so the first component to register a meter does not unintentionally dictate the configuration that later components must use.
 
-## 2. Tạo Counter
+## 2. Creating a Counter
 
-`Counter` dùng để đếm sự kiện chỉ tăng, chẳng hạn số đơn được tạo hoặc số lần một tác vụ được chấp nhận. Cách tiện ích ngắn gọn:
+`Counter` is used to count monotonically increasing events, such as the number of orders created or how many times a task is accepted. The convenience approach is concise:
 
 ```java
 Counter ordersCreated = registry.counter(
@@ -60,7 +60,7 @@ ordersCreated.increment();
 ordersCreated.increment(3);
 ```
 
-Counter trên biểu diễn số đơn hàng được tạo từ kênh `web`. Nếu cần metadata hoặc muốn gom phần khai báo metric ở một nơi, dùng builder:
+The counter above represents the number of orders created from the `web` channel. If metadata is needed or you want to centralize metric declarations, use a builder:
 
 ```java
 Counter ordersCreated = Counter.builder("orders.created")
@@ -69,17 +69,17 @@ Counter ordersCreated = Counter.builder("orders.created")
     .register(registry);
 ```
 
-Sau khi đăng ký, cách cập nhật counter giống nhau:
+Once registered, updating the counter works the same way:
 
 ```java
 ordersCreated.increment();
 ```
 
-Không dùng counter để ghi một giá trị có thể tăng rồi giảm, như số request đang hoạt động tại thời điểm hiện tại. Trường hợp đó phù hợp với `Gauge`. Với thao tác đã được đo bằng `Timer`, timer vốn đã có số lần ghi nhận (`count`), vì vậy không cần tạo counter trùng nghĩa chỉ để đếm cùng những lần hoàn tất đó.
+Do not use a counter to record a value that can increase and decrease, such as the number of currently active requests. That case fits a `Gauge`. For operations already measured by a `Timer`, the timer already tracks the recording count (`count`), so there is no need to create a redundant counter just to count those same completions.
 
-## 3. Tạo Timer
+## 3. Creating a Timer
 
-`Timer` đo thời lượng và số lần một thao tác được ghi nhận. Với phép đo đơn giản, lấy timer từ registry rồi dùng `record`:
+`Timer` measures the duration and count of an operation's recordings. For simple measurements, obtain a timer from the registry and use `record`:
 
 ```java
 Timer createDuration = registry.timer("orders.create.duration");
@@ -88,9 +88,9 @@ Order order = createDuration.record(
     () -> orderService.create(command));
 ```
 
-`record(Supplier)` đo thời gian thực thi của hàm và trả lại kết quả. Nếu thao tác phát sinh exception, exception được truyền tiếp ra caller; timer vẫn ghi nhận thời lượng của lần thực thi.
+`record(Supplier)` measures the execution time of the function and returns its result. If the operation throws an exception, the exception is propagated to the caller; the timer still records the execution duration.
 
-Khi cần phân tích percentile hoặc histogram ở backend hỗ trợ, dùng builder để khai báo thống kê:
+When percentile or histogram analysis is needed in a supporting backend, use a builder to declare the statistics:
 
 ```java
 Timer createDuration = Timer.builder("orders.create.duration")
@@ -103,14 +103,14 @@ Timer createDuration = Timer.builder("orders.create.duration")
     .register(registry);
 ```
 
-Sau đó ghi nhận như với timer được tạo bằng phương thức tiện ích:
+Then record just as with a timer created via a convenience method:
 
 ```java
 Order order = createDuration.record(
     () -> orderService.create(command));
 ```
 
-Nếu tag chỉ được biết sau khi thao tác hoàn tất, có thể dùng `Timer.Sample` để chọn timer đích khi dừng phép đo:
+If a tag is only known after the operation completes, you can use `Timer.Sample` to select the target timer when stopping the measurement:
 
 ```java
 Timer successTimer = Timer.builder("orders.create.duration")
@@ -131,11 +131,11 @@ try {
 }
 ```
 
-Hai timer có cùng tên nhưng khác tag `result`, nên là hai meter riêng. Trong ứng dụng thật, hãy đăng ký chúng một lần khi khởi tạo bean, không tạo builder mới cho mỗi request.
+The two timers have the same name but differ in the `result` tag, so they are two separate meters. In a real application, register them once during bean initialization rather than creating new builders on every request.
 
-## 4. Tạo DistributionSummary
+## 4. Creating a DistributionSummary
 
-`DistributionSummary` đo phân phối của một đại lượng không phải thời gian, ví dụ kích thước payload, số phần tử trong batch hoặc số byte được xử lý. Với trường hợp đơn giản:
+`DistributionSummary` measures the distribution of a non-time quantity, such as payload size, number of items in a batch, or bytes processed. For simple cases:
 
 ```java
 DistributionSummary payloadSize = registry.summary(
@@ -145,7 +145,7 @@ DistributionSummary payloadSize = registry.summary(
 payloadSize.record(payload.length);
 ```
 
-Khi cần đơn vị và histogram, dùng builder:
+When a unit and histogram are needed, use a builder:
 
 ```java
 DistributionSummary payloadSize =
@@ -157,17 +157,17 @@ DistributionSummary payloadSize =
         .register(registry);
 ```
 
-Rồi gọi `record(...)` với giá trị cần quan sát:
+Then call `record(...)` with the value to observe:
 
 ```java
 payloadSize.record(payload.length);
 ```
 
-`Timer` và `DistributionSummary` đều hỗ trợ thống kê phân phối, nhưng chúng có ý nghĩa khác nhau: timer đo thời gian và chuẩn hóa đơn vị thời gian; summary ghi nhận giá trị số do ứng dụng cung cấp. Chọn đúng loại giúp backend và người đọc hiểu số liệu chính xác.
+`Timer` and `DistributionSummary` both support distribution statistics, but they serve different meanings: a timer measures time and normalizes time units; a summary records numeric values supplied by the application. Choosing the right type helps the backend and readers interpret the numbers accurately.
 
-## 5. Tạo Gauge
+## 5. Creating a Gauge
 
-`Gauge` quan sát giá trị hiện tại của một object. Phương thức tiện ích có thể đăng ký một object cùng hàm đọc giá trị:
+`Gauge` observes the current value of an object. A convenience method can register an object together with a value-reading function:
 
 ```java
 AtomicInteger pendingOrders = new AtomicInteger();
@@ -180,9 +180,9 @@ registry.gauge(
 pendingOrders.addAndGet(4);
 ```
 
-Phương thức `registry.gauge(...)` trả lại object trạng thái được truyền vào để có thể tiếp tục sử dụng object đó; metric được đăng ký trong registry. Khi registry lấy số liệu, Micrometer gọi hàm đọc để lấy giá trị hiện tại. Với cách tiện ích này, hãy giữ tham chiếu mạnh tới `pendingOrders` trong bean hoặc thành phần quản lý queue.
+`registry.gauge(...)` returns the passed-in state object so you can continue using that object; the metric is registered in the registry. When the registry collects metrics, Micrometer invokes the reader function to obtain the current value. With this convenience method, keep a strong reference to `pendingOrders` in the bean or component managing the queue.
 
-Builder hữu ích khi cần description hoặc muốn biểu đạt rõ cấu hình gauge:
+A builder is useful when a description is needed or when you want to express the gauge configuration explicitly:
 
 ```java
 Gauge.builder(
@@ -193,13 +193,13 @@ Gauge.builder(
     .register(registry);
 ```
 
-Gauge không tích lũy mỗi lần thay đổi giá trị. Nếu queue tăng từ 2 lên 5 rồi giảm còn 3, gauge phản ánh giá trị hiện tại khi được đọc; nó không ghi lại chuỗi các giá trị 2, 5 và 3. Muốn đo số sự kiện đã xảy ra, hãy dùng counter; muốn ghi nhận phân phối của các giá trị theo từng lần thao tác, hãy cân nhắc `DistributionSummary`.
+A gauge does not accumulate every change in value. If a queue grows from 2 to 5 and then drops to 3, the gauge reflects the current value when read; it does not record the sequence of 2, 5, and 3. To measure how many events occurred, use a counter; to record the distribution of values per operation, consider `DistributionSummary`.
 
-Một số gauge giữ tham chiếu yếu đến object được quan sát. Nếu object bị garbage collector thu hồi, gauge có thể không còn giá trị hợp lệ. Vì vậy, object như queue, collection hoặc atomic state cần có vòng đời đủ dài và được quản lý bởi bean sống lâu.
+Some gauges hold a weak reference to the observed object. If the object is reclaimed by the garbage collector, the gauge may no longer have a valid value. Therefore, objects such as queues, collections, or atomic state must have a sufficiently long lifecycle and be managed by a long-lived bean.
 
-## 6. Ví dụ kết hợp trong một bean Spring
+## 6. Combined Example in a Spring Bean
 
-Ví dụ sau tập trung khai báo meter trong constructor và giữ lại tham chiếu để sử dụng trong các phương thức nghiệp vụ:
+The following example centralizes meter declarations in the constructor and keeps references to use in business methods:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -265,19 +265,19 @@ public class CheckoutMetrics {
 }
 ```
 
-Trong bean này, counter và summary được tạo bằng phương thức tiện ích/builder tương ứng với nhu cầu; timer được cấu hình histogram và SLO bằng builder; gauge quan sát `pendingOrders`, là field sống cùng bean. Mỗi meter có một trách nhiệm đo lường riêng và được đăng ký một lần trong constructor.
+In this bean, the counter and summary are created with convenience methods or builders matching the need; the timer is configured with a histogram and SLOs via a builder; the gauge observes `pendingOrders`, which is a field living with the bean. Each meter has a distinct measurement responsibility and is registered once in the constructor.
 
-## 7. Tên, tag và đơn vị cần nhất quán
+## 7. Names, Tags, and Units Must Be Consistent
 
-Dù tạo bằng cách nào, meter vẫn cần tên ổn định, tag có cardinality thấp và đơn vị phù hợp. Ví dụ, các tên `orders.created`, `orders.create.duration` và `orders.payload.size` mô tả ba đại lượng khác nhau. Tag `channel=web` có thể hữu ích nếu số kênh được giới hạn; `orderId` hoặc `userId` thường không phù hợp vì mỗi giá trị có thể tạo một time series mới.
+Regardless of how they are created, meters still need stable names, low-cardinality tags, and appropriate units. For example, the names `orders.created`, `orders.create.duration`, and `orders.payload.size` describe three different quantities. A `channel=web` tag can be useful if the number of channels is bounded; `orderId` or `userId` are usually unsuitable because each value can create a new time series.
 
-Builder không làm giảm cardinality tự động. Nếu builder đăng ký meter với tag chứa ID duy nhất cho mỗi request, ứng dụng vẫn tạo ra số lượng meter rất lớn. Hãy kiểm soát tập giá trị tag ở nơi tạo meter và chuẩn hóa các route HTTP thành route pattern.
+Builders do not automatically reduce cardinality. If a builder registers meters with a tag containing a unique ID per request, the application will still produce a huge number of meters. Control tag value sets at the meter creation site and normalize HTTP routes into route patterns.
 
-Với meter có đơn vị, hãy khai báo base unit phù hợp khi builder hỗ trợ và ghi nhận giá trị theo cùng đơn vị. Ví dụ, payload được ghi theo byte thì `baseUnit("bytes")`; thời lượng của `Timer` được Micrometer xử lý theo đơn vị thời gian và backend có thể xuất dạng giây. Không trộn millisecond với second trong cùng một meter.
+For meters with units, declare an appropriate base unit when supported by the builder and record values in the same unit. For example, if payload is recorded in bytes, set `baseUnit("bytes")`; `Timer` durations are handled by Micrometer in time units and backends may export them in seconds. Do not mix milliseconds and seconds in the same meter.
 
-## 8. Kiểm thử hai cách tạo meter
+## 8. Testing Both Ways to Create Meters
 
-`SimpleMeterRegistry` cho phép kiểm tra việc phương thức tiện ích và builder cùng đăng ký một định danh sẽ nhận lại cùng meter:
+`SimpleMeterRegistry` lets you verify that a convenience method and a builder registering the same identity will return the same meter:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -306,23 +306,23 @@ class MeterCreationTest {
 }
 ```
 
-Test xác nhận hai API dùng chung registry và định danh sẽ tái sử dụng meter. Các kiểm thử khác có thể xác minh tag khác tạo meter khác, timer ghi nhận số lần/thời lượng, summary ghi nhận giá trị và gauge đọc trạng thái hiện tại. Test với `SimpleMeterRegistry` không thay thế kiểm thử tích hợp endpoint của backend; nếu cần xác nhận histogram hoặc định dạng xuất, hãy kiểm tra registry/exporter tương ứng.
+The test confirms that the two APIs sharing the same registry and identity reuse the meter. Other tests can verify that different tags create different meters, timers record counts and durations, summaries record values, and gauges read the current state. Tests with `SimpleMeterRegistry` do not replace backend endpoint integration tests; if you need to confirm histograms or export formatting, inspect the corresponding registry/exporter.
 
-## 9. Những lỗi thường gặp
+## 9. Common Mistakes
 
-| Hiện tượng | Nguyên nhân cần kiểm tra |
+| Symptom | Causes to Check |
 | --- | --- |
-| Không thấy meter trong endpoint export | Meter được đăng ký vào registry khác với registry exporter đang dùng; meter bị filter từ chối; code chưa chạy đến điểm đăng ký |
-| Builder không bật histogram như mong đợi | Meter cùng tên/tag đã được đăng ký trước với cấu hình khác; backend không hỗ trợ kiểu thống kê đó; cấu hình được đặt sai registry |
-| Hai thành phần cập nhật cùng một counter | Chúng đăng ký cùng tên/tag trong cùng registry và đang dùng chung meter; kiểm tra xem việc cộng dồn có đúng ý nghĩa không |
-| Gauge trả về `NaN` hoặc không đổi | Object bị thu hồi, object được quan sát không được cập nhật hoặc hàm đọc trả về giá trị không hợp lệ |
-| Số lượng series tăng nhanh | Tag có giá trị không giới hạn như ID, URL thô hoặc dữ liệu người dùng |
-| Timer và summary cho số liệu khó hiểu | Chọn sai loại meter hoặc ghi nhận các giá trị không cùng đơn vị/ý nghĩa |
+| Meter missing from export endpoint | Meter was registered in a different registry than the one the exporter uses; meter was rejected by a filter; code has not reached the registration point |
+| Builder does not enable histogram as expected | A meter with the same name/tags was already registered earlier with different configuration; the backend does not support that statistic type; configuration was placed on the wrong registry |
+| Two components update the same counter | They registered the same name/tags in the same registry and are sharing the meter; check whether summing them makes semantic sense |
+| Gauge returns `NaN` or stays unchanged | Observed object was garbage collected, observed object is not being updated, or the reader function returns an invalid value |
+| Series count grows rapidly | Tags have unbounded values such as IDs, raw URLs, or user data |
+| Timer and summary show confusing numbers | Wrong meter type chosen or values recorded without matching units/meaning |
 
-Khi không chắc nên dùng API nào, hãy bắt đầu từ câu hỏi vận hành: cần đếm sự kiện, quan sát trạng thái hiện tại, đo thời gian hay ghi nhận phân phối của một đại lượng? Sau khi chọn đúng loại meter, dùng phương thức tiện ích cho cấu hình đơn giản và builder khi cần mô tả hoặc điều chỉnh thống kê.
+When unsure which API to use, start with the operational question: do you need to count events, observe current state, measure duration, or record the distribution of a quantity? Once the right meter type is chosen, use convenience methods for simple configuration and builders when descriptions or statistical tuning are needed.
 
-## 10. Nguyên tắc áp dụng
+## 10. Principles to Apply
 
-Phương thức tiện ích của `MeterRegistry` giúp tạo meter nhanh và dễ đọc cho các trường hợp phổ biến. Builder cung cấp nơi khai báo chi tiết khi cần description, base unit, histogram, percentile hoặc SLO. Cả hai đều đăng ký vào registry và tuân theo cùng quy tắc tái sử dụng theo tên cùng tag.
+`MeterRegistry` convenience methods make creating meters fast and readable for common cases. Builders provide a place to declare details when description, base unit, histograms, percentiles, or SLOs are required. Both register into the registry and follow the same reuse rules by name and tags.
 
-Hãy đăng ký meter một lần trong bean sống lâu, giữ tham chiếu để ghi nhận nhiều lần, inject registry dùng chung và định nghĩa tag có cardinality được kiểm soát. Với Gauge, giữ object được quan sát đủ lâu và cập nhật chính object đó. Cách tổ chức này giúp số liệu có ý nghĩa nhất quán từ lúc ứng dụng ghi nhận đến khi backend giám sát đọc và phân tích.
+Register meters once in a long-lived bean, hold references to record repeatedly, inject a shared registry, and define tags with controlled cardinality. For Gauges, keep the observed object alive long enough and update that object directly. Organizing instrumentation this way keeps numbers semantically consistent from the moment the application records them until the monitoring backend reads and analyzes them.

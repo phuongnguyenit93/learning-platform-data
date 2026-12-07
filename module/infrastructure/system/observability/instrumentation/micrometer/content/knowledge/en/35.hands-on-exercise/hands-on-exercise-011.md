@@ -1,41 +1,41 @@
-# Xuất cùng phép đo qua nhiều registry và đối chiếu ý nghĩa dữ liệu
+# Export the Same Measurements Through Multiple Registries and Compare Data Semantics
 
-Trong một ứng dụng Java, cùng một phép đo có thể cần được gửi đến nhiều hệ thống: Prometheus phục vụ dashboard và alert, một registry khác phục vụ nền tảng phân tích hoặc hệ thống giám sát tập trung. Micrometer hỗ trợ việc này bằng `CompositeMeterRegistry`: ứng dụng ghi meter một lần, composite chuyển các lần cập nhật đó đến những registry con đã đăng ký.
+In a Java application, the same measurement may need to be sent to multiple systems: Prometheus for dashboards and alerting, and another registry for an analytics platform or centralized monitoring system. Micrometer supports this through `CompositeMeterRegistry`: the application records meters once, and the composite forwards updates to the registered child registries.
 
-Bài thực hành xây dựng một luồng checkout nhỏ và xuất cùng Counter, Timer, DistributionSummary và Gauge tới `SimpleMeterRegistry` cùng `PrometheusMeterRegistry`. Sau khi chạy, bạn sẽ đối chiếu giá trị, tag, đơn vị và cách biểu diễn dữ liệu của từng registry. Mục tiêu là hiểu rằng các registry nhận cùng một phép đo logic nhưng có thể trình bày dữ liệu khác nhau theo naming convention, capability và mô hình lưu trữ của backend.
+This hands-on exercise builds a small checkout flow and exports the same Counter, Timer, DistributionSummary, and Gauge to both `SimpleMeterRegistry` and `PrometheusMeterRegistry`. After running, you will compare values, tags, units, and data representations across each registry. The goal is to understand that registries receive the same logical measurement yet can present the data differently depending on naming conventions, capabilities, and backend storage models.
 
-Trong module `OBSERVABILITY_INSTRUMENTATION_MICROMETER`, bài tập tổng hợp cách thiết kế meter, cấu hình registry, kiểm soát cardinality, đọc exposition và kiểm thử contract. Kết quả cần đạt là có thể giải thích vì sao một Timer trong code có cùng count và total time ở hai registry nhưng tên series hoặc cấu trúc histogram trên backend khác nhau.
+Within the `OBSERVABILITY_INSTRUMENTATION_MICROMETER` module, this exercise brings together meter design, registry configuration, cardinality control, reading exposition, and contract testing. The expected outcome is being able to explain why a single Timer in code has the same count and total time in two registries while its series names or histogram structures differ on the backends.
 
-## 1. Mục tiêu và kết quả cần đạt
+## 1. Objectives and Expected Outcomes
 
-Sau bài thực hành, bạn có thể:
+After this exercise, you will be able to:
 
-1. Dùng `CompositeMeterRegistry` để fan-out một lần ghi đến nhiều registry.
-2. Đăng ký cùng một tập meter qua một `MeterRegistry` chung.
-3. So sánh count, total time, total amount và gauge value giữa các registry.
-4. Giải thích khác biệt giữa tên meter Micrometer và tên được export.
-5. Kiểm tra histogram bucket và SLO boundary ở Prometheus exposition.
-6. Nhận biết khác biệt giữa registry cumulative và step-based.
-7. Xác định nguyên nhân khi một registry thiếu meter hoặc xuất dữ liệu khác kỳ vọng.
+1. Use `CompositeMeterRegistry` to fan out a single write to multiple registries.
+2. Register the same set of meters through a shared `MeterRegistry`.
+3. Compare count, total time, total amount, and gauge value across registries.
+4. Explain differences between Micrometer meter names and exported names.
+5. Verify histogram buckets and SLO boundaries in Prometheus exposition.
+6. Recognize differences between cumulative and step-based registries.
+7. Diagnose causes when one registry is missing a meter or exports unexpected data.
 
-<badge color="info">Bài lab</badge> **Thời lượng gợi ý:** 60–90 phút.
+<badge color="info">Lab</badge> **Suggested duration:** 60–90 minutes.
 
-## 2. Bối cảnh thực hành
+## 2. Practice Context
 
-Một dịch vụ checkout cần đo:
+A checkout service needs to measure:
 
-| Phép đo | Meter | Ý nghĩa |
+| Measurement | Meter | Meaning |
 | --- | --- | --- |
-| Số checkout được chấp nhận | Counter | Mỗi command mới được nhận tăng một lần |
-| Số checkout thành công | Counter có tag `outcome` | Mỗi logical command có kết quả cuối cùng tăng một lần |
-| Thời gian xử lý checkout | Timer | Thời gian của một logical command hoàn tất |
-| Kích thước payload | DistributionSummary | Số byte của payload được xử lý |
-| Độ dài queue hiện tại | Gauge | Giá trị queue tại thời điểm đọc |
+| Accepted checkouts | Counter | Increments once per newly accepted command |
+| Successful checkouts | Counter with `outcome` tag | Increments once per logical command final outcome |
+| Checkout processing duration | Timer | Duration of one completed logical command |
+| Payload size | DistributionSummary | Number of bytes of the processed payload |
+| Current queue depth | Gauge | Queue value at read time |
 
-Ứng dụng muốn gửi các phép đo này đến hai registry:
+The application wants to send these measurements to two registries:
 
-- `SimpleMeterRegistry`: registry trong bộ nhớ để kiểm tra giá trị trực tiếp trong test.
-- `PrometheusMeterRegistry`: registry tạo exposition để Prometheus scrape.
+- `SimpleMeterRegistry`: an in-memory registry for inspecting values directly in tests.
+- `PrometheusMeterRegistry`: a registry producing exposition for Prometheus scraping.
 
 ```mermaid
 flowchart TD
@@ -47,11 +47,11 @@ flowchart TD
     F --> G[Scrape / PromQL]
 ```
 
-Composite không cộng hoặc hợp nhất dữ liệu giữa các registry con. Nó chuyển cùng lần cập nhật đến từng registry. Mỗi backend giữ bản dữ liệu riêng và có thể áp dụng cách đặt tên, aggregation hoặc export khác nhau.
+Composite does not sum or merge data across child registries. It forwards the same updates to each registry. Each backend keeps its own copy of the data and may apply different naming, aggregation, or export behavior.
 
-## 3. Chuẩn bị dependency
+## 3. Prepare Dependencies
 
-Với Gradle, thêm Micrometer core và Prometheus registry. Nếu dự án dùng Spring Boot, để dependency management/BOM quản lý phiên bản Micrometer tương thích:
+With Gradle, add Micrometer core and the Prometheus registry. If the project uses Spring Boot, let dependency management/BOM manage compatible Micrometer versions:
 
 ```groovy
 dependencies {
@@ -63,27 +63,27 @@ dependencies {
 }
 ```
 
-Ví dụ Prometheus bên dưới dùng adapter Prometheus Java Client 1.x, với package `io.micrometer.prometheusmetrics`. Nếu dự án đang dùng `micrometer-registry-prometheus-simpleclient`, hãy thay import và kiểu registry theo adapter legacy đang có; không trộn hai adapter trong cùng một test chỉ để làm ví dụ.
+The Prometheus examples below use the Prometheus Java Client 1.x adapter, under the `io.micrometer.prometheusmetrics` package. If your project uses `micrometer-registry-prometheus-simpleclient`, swap imports and registry types for that legacy adapter; do not mix both adapters in the same test just for the example.
 
-## 4. Thiết kế contract cho các phép đo
+## 4. Design the Measurement Contract
 
-Trước khi viết code, thống nhất ý nghĩa và tag:
+Before writing code, agree on semantics and tags:
 
-| Meter name trong Micrometer | Type | Tag | Unit | Semantics |
+| Meter name in Micrometer | Type | Tags | Unit | Semantics |
 | --- | --- | --- | --- | --- |
-| `business.checkout.accepted` | Counter | `service` | orders | Một checkout command mới được chấp nhận |
-| `business.checkout.results` | Counter | `service`, `outcome` | orders | Một kết quả cuối cùng của logical command |
-| `business.checkout.processing.duration` | Timer | `service`, `outcome` | seconds | Thời gian xử lý logical command |
-| `business.checkout.payload.size` | DistributionSummary | `service` | bytes | Kích thước payload từng checkout |
-| `business.checkout.queue.depth` | Gauge | `service` | items | Độ dài queue tại thời điểm đọc |
+| `business.checkout.accepted` | Counter | `service` | orders | One newly accepted checkout command |
+| `business.checkout.results` | Counter | `service`, `outcome` | orders | One final outcome of a logical command |
+| `business.checkout.processing.duration` | Timer | `service`, `outcome` | seconds | Processing time of a logical command |
+| `business.checkout.payload.size` | DistributionSummary | `service` | bytes | Payload size of each checkout |
+| `business.checkout.queue.depth` | Gauge | `service` | items | Queue length at read time |
 
-Tag `service` có một giá trị cố định là `checkout`. Tag `outcome` dùng vocabulary hữu hạn như `success`, `rejected`, `timeout` và `error`. Không thêm order ID, customer ID hoặc request ID vào tag vì chúng làm tăng cardinality theo số giao dịch.
+The `service` tag has a fixed value `checkout`. The `outcome` tag uses a bounded vocabulary such as `success`, `rejected`, `timeout`, and `error`. Do not add order ID, customer ID, or request ID to tags because they increase cardinality with transaction count.
 
-Timer được cấu hình histogram và các SLO boundary 100 ms, 300 ms, 1 giây. DistributionSummary đo byte và có các ngưỡng 1 KiB, 10 KiB, 100 KiB. Đây là cấu hình của phép đo, không phải cam kết rằng mọi registry đều xuất cùng một cấu trúc bucket.
+The Timer is configured with histograms and SLO boundaries of 100 ms, 300 ms, and 1 second. The DistributionSummary measures bytes and has thresholds of 1 KiB, 10 KiB, and 100 KiB. This is measurement configuration, not a guarantee that every registry exports the exact same bucket structure.
 
-## 5. Tạo lớp instrumentation dùng một MeterRegistry
+## 5. Create an Instrumentation Class Using a Single MeterRegistry
 
-Lớp instrumentation chỉ nhận `MeterRegistry`. Nó không cần biết registry thực tế là composite, simple hay Prometheus. Nhờ vậy, cùng code có thể được dùng trong ứng dụng và test.
+The instrumentation class accepts only `MeterRegistry`. It does not need to know whether the concrete registry is composite, simple, or Prometheus. As a result, the same code can be used in the application and tests.
 
 ```java
 import java.time.Duration;
@@ -159,13 +159,13 @@ public final class CheckoutMetrics {
 }
 ```
 
-Giữ `AtomicInteger` trong field để object được tham chiếu trong suốt thời gian meter tồn tại. Gauge thường giữ tham chiếu yếu đến object được quan sát; nếu chỉ truyền một object tạm thời vào builder rồi không giữ reference, giá trị gauge có thể biến mất do garbage collection.
+Keep `AtomicInteger` in a field so the object stays referenced for as long as the meter exists. Gauges typically hold weak references to the observed object; if you pass a temporary object into the builder without retaining a reference, the gauge value can vanish due to garbage collection.
 
-Lớp trên tạo một Counter cho kết quả `success` để bài lab tập trung vào fan-out. Trong ứng dụng thật, hãy dùng enum hoặc mapper có vocabulary hữu hạn để ghi đủ outcome; không truyền trực tiếp chuỗi tùy ý từ request vào tag.
+The class above creates a single Counter for the `success` outcome so the lab stays focused on fan-out. In a real application, use an enum or mapper with a bounded vocabulary to record all outcomes; never pass arbitrary strings directly from requests into tags.
 
-## 6. Tạo hai registry con và CompositeMeterRegistry
+## 6. Create Two Child Registries and CompositeMeterRegistry
 
-Tạo các registry con trước, áp dụng common tag giống nhau, rồi thêm chúng vào composite trước khi đăng ký meter:
+Create the child registries first, apply identical common tags, and add them to the composite before registering meters:
 
 ```java
 import io.micrometer.core.instrument.composite.CompositeMeterRegistry;
@@ -184,13 +184,13 @@ composite.add(prometheus);
 CheckoutMetrics metrics = new CheckoutMetrics(composite);
 ```
 
-`commonTags` được cấu hình trên composite trước khi tạo meter. Tag được gắn vào meter identity chung rồi fan-out đến cả hai registry con. Trong một ứng dụng Spring Boot, common tags thường được cấu hình tập trung qua `MeterRegistryCustomizer` hoặc properties; bài lab cấu hình trực tiếp để dễ thấy luồng dữ liệu.
+`commonTags` is configured on the composite before creating meters. Tags are attached to the shared meter identity and fanned out to both child registries. In a Spring Boot application, common tags are usually configured centrally via `MeterRegistryCustomizer` or properties; the lab configures them directly to make the data flow easy to see.
 
-Đăng ký child registry trước khi tạo meter giúp lifecycle trong bài lab rõ ràng. Khi thêm hoặc gỡ registry trong ứng dụng đang chạy, cần hiểu cách composite xử lý meter đã tồn tại và kiểm thử hành vi đó với đúng phiên bản Micrometer.
+Registering child registries before creating meters keeps the lab lifecycle clear. When adding or removing registries in a running application, understand how composite handles already-registered meters and test that behavior with your exact Micrometer version.
 
-## 7. Ghi cùng một bộ dữ liệu một lần
+## 7. Record the Same Dataset Once
 
-Giả lập ba checkout thành công:
+Simulate three successful checkouts:
 
 ```java
 metrics.checkoutAccepted();
@@ -212,19 +212,19 @@ metrics.recordPayloadSize(8_192);
 metrics.updateQueueDepth(7);
 ```
 
-Kết quả mong đợi về mặt semantics:
+Semantically expected results:
 
-- 3 checkout được chấp nhận.
-- 3 checkout có outcome `success`.
-- Timer có 3 observation, tổng thời gian 1.170 ms, tương đương 1,17 giây.
-- DistributionSummary có 3 observation, tổng kích thước 12.800 byte.
-- Gauge trả về 7 tại thời điểm đọc.
+- 3 accepted checkouts.
+- 3 checkouts with outcome `success`.
+- Timer has 3 observations, total time 1,170 ms, equivalent to 1.17 seconds.
+- DistributionSummary has 3 observations, total size 12,800 bytes.
+- Gauge returns 7 at read time.
 
-Composite chuyển từng lần cập nhật đến cả `SimpleMeterRegistry` và `PrometheusMeterRegistry`. Ứng dụng không gọi `increment()` hai lần cho mỗi registry.
+Composite forwards each update to both `SimpleMeterRegistry` and `PrometheusMeterRegistry`. The application does not call `increment()` twice for each registry.
 
-## 8. Viết test đối chiếu hai registry
+## 8. Write a Test Comparing Both Registries
 
-Test sau gom setup, ghi dữ liệu và assertion. Trong dự án, đặt `CheckoutMetrics` ở source chính và test trong `src/test/java`.
+The following test combines setup, recording data, and assertions. In a project, place `CheckoutMetrics` in main sources and the test under `src/test/java`.
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -326,11 +326,11 @@ class MultiRegistryContractTest {
 }
 ```
 
-Test xác minh cùng một instrumentation tạo ra dữ liệu tương đương trong hai registry. `SimpleMeterRegistry` cho phép đọc trực tiếp các giá trị trong bộ nhớ; `PrometheusMeterRegistry` cũng cung cấp API meter để kiểm tra trước khi scrape.
+The test verifies that a single instrumentation produces equivalent data in both registries. `SimpleMeterRegistry` lets you read values directly in memory; `PrometheusMeterRegistry` also provides a meter API for inspection prior to scraping.
 
-## 9. Đọc exposition và so sánh naming convention
+## 9. Read Exposition and Compare Naming Conventions
 
-Micrometer giữ tên logic trong code, ví dụ `business.checkout.processing.duration`. Registry Prometheus chuyển tên theo quy ước Prometheus, thay dấu chấm bằng dấu gạch dưới và thêm base unit của Timer. Vì vậy, exposition có tên gần dạng:
+Micrometer keeps the logical name in code, such as `business.checkout.processing.duration`. The Prometheus registry converts names according to Prometheus conventions, replacing dots with underscores and adding the Timer's base unit. Therefore, the exposition has names like:
 
 ```text
 business_checkout_processing_duration_seconds_count
@@ -339,16 +339,16 @@ business_checkout_processing_duration_seconds_max
 business_checkout_processing_duration_seconds_bucket
 ```
 
-Counter có thể được xuất với hậu tố `_total`; DistributionSummary có base unit `bytes` có thể được xuất với hậu tố `_bytes`. Gauge thường không có hậu tố unit nếu naming convention không thêm đơn vị.
+Counters may be exported with a `_total` suffix; a DistributionSummary with base unit `bytes` may be exported with a `_bytes` suffix. Gauges typically lack a unit suffix if the naming convention does not append a unit.
 
-Lấy raw exposition trong test:
+Retrieve raw exposition in a test:
 
 ```java
 String exposition = prometheus.scrape();
 System.out.println(exposition);
 ```
 
-Kiểm tra các thành phần quan trọng:
+Check the key elements:
 
 ```java
 assertThat(exposition)
@@ -359,44 +359,44 @@ assertThat(exposition)
         .contains("le=\"0.3\"");
 ```
 
-Không yêu cầu tên chuỗi ở mọi backend phải giống hệt tên trong code. Contract cần giữ ý nghĩa, unit và tag; naming convention có thể chuyển tên logic sang dạng mà backend yêu cầu. Khi debug, luôn đối chiếu tên trong code với tên raw exposition thay vì suy luận bằng mắt từ dashboard.
+Do not require string names in every backend to be identical to the names in code. The contract must preserve semantics, units, and tags; naming conventions can translate logical names into the format required by each backend. When debugging, always cross-reference the name in code with the raw exposition name instead of guessing visually from a dashboard.
 
-## 10. So sánh unit và giá trị Timer
+## 10. Compare Timer Units and Values
 
-Timer đo duration và Micrometer chuẩn hóa đơn vị theo registry. Ở API Java, có thể đọc cùng một timer bằng bất kỳ `TimeUnit` nào:
+Timers measure duration and Micrometer normalizes units per registry. In the Java API, you can read the same timer in any `TimeUnit`:
 
 ```java
 double millis = timer.totalTime(TimeUnit.MILLISECONDS);
 double seconds = timer.totalTime(TimeUnit.SECONDS);
 ```
 
-Với dữ liệu lab:
+With the lab data:
 
-| Cách đọc | Giá trị mong đợi |
+| Reading method | Expected value |
 | --- | ---: |
 | Count | 3 |
-| Total time (milliseconds) | 1.170 |
-| Total time (seconds) | 1,17 |
+| Total time (milliseconds) | 1,170 |
+| Total time (seconds) | 1.17 |
 | Max (milliseconds) | 800 |
 
-Prometheus exposition dùng giây cho Timer, do đó `_sum` tương ứng khoảng `1.17`. Không so sánh trực tiếp số `1.17` trong Prometheus với `1170` từ API đang đọc milliseconds rồi kết luận dữ liệu lệch. Trước khi đối chiếu, hãy quy đổi về cùng đơn vị.
+Prometheus exposition uses seconds for Timers, so `_sum` corresponds to roughly `1.17`. Do not directly compare the number `1.17` in Prometheus with `1170` from an API reading milliseconds and conclude the data is skewed. Convert to the same unit before comparing.
 
-Với DistributionSummary, giá trị không tự động đổi thành giây. Trong bài lab, payload được ghi theo byte nên `totalAmount()` là 12.800 byte và Prometheus naming convention có thể đưa `_bytes` vào tên metric.
+For DistributionSummary, values are not automatically converted to seconds. In this lab, payloads are recorded in bytes, so `totalAmount()` is 12,800 bytes and Prometheus naming conventions may include `_bytes` in the metric name.
 
-## 11. So sánh histogram bucket và SLO boundary
+## 11. Compare Histogram Buckets and SLO Boundaries
 
-Timer được cấu hình các SLO 100 ms, 300 ms và 1 giây. Với ba observation 120 ms, 250 ms và 800 ms, số observation nằm trong các bucket tích lũy dự kiến:
+The Timer is configured with SLOs of 100 ms, 300 ms, and 1 second. With the three observations 120 ms, 250 ms, and 800 ms, the expected observation counts in cumulative buckets are:
 
-| Bucket `le` | Count tích lũy |
+| Bucket `le` | Cumulative count |
 | --- | ---: |
-| 0.1 giây | 0 |
-| 0.3 giây | 2 |
-| 1.0 giây | 3 |
+| 0.1 seconds | 0 |
+| 0.3 seconds | 2 |
+| 1.0 seconds | 3 |
 | `+Inf` | 3 |
 
-Bucket Prometheus là bộ đếm tích lũy. `le="0.3"` có cả observation 120 ms và 250 ms; không phải chỉ observation nằm giữa 100 ms và 300 ms.
+Prometheus buckets are cumulative counters. `le="0.3"` includes both the 120 ms and 250 ms observations; not just observations between 100 ms and 300 ms.
 
-Với histogram, có thể tính p95 trên Prometheus:
+With histograms, you can compute p95 in Prometheus:
 
 ```promql
 histogram_quantile(
@@ -407,7 +407,7 @@ histogram_quantile(
 )
 ```
 
-Và tính tỷ lệ checkout hoàn tất trong 300 ms:
+And calculate the percentage of checkouts completing within 300 ms:
 
 ```promql
 sum(rate(business_checkout_processing_duration_seconds_bucket{le="0.3"}[5m]))
@@ -415,147 +415,147 @@ sum(rate(business_checkout_processing_duration_seconds_bucket{le="0.3"}[5m]))
 sum(rate(business_checkout_processing_duration_seconds_count[5m]))
 ```
 
-Trong bài lab nhỏ, `rate()` có thể chưa trả dữ liệu vì chưa đủ mẫu scrape và thời gian. Hãy xem raw exposition trước để xác nhận bucket; PromQL cần dữ liệu được Prometheus scrape qua nhiều thời điểm.
+In a small lab, `rate()` may not return data yet because there are not enough scrape samples and elapsed time. Inspect the raw exposition first to confirm buckets; PromQL requires data scraped by Prometheus across multiple points in time.
 
-`SimpleMeterRegistry` có thể cho count, total time và max nhưng không đại diện cho Prometheus exposition. Hãy dùng registry đích để kiểm tra bucket. Không giả định hai registry có cùng capability chỉ vì cùng nhận một Timer builder.
+`SimpleMeterRegistry` provides count, total time, and max, but does not represent Prometheus exposition. Use the target registry to verify buckets. Do not assume two registries share the same capabilities merely because they receive the same Timer builder.
 
-## 12. Đối chiếu từng loại meter
+## 12. Reconcile Each Meter Type
 
-| Meter | Simple registry | Prometheus registry | Điều cần đối chiếu |
+| Meter | Simple registry | Prometheus registry | What to reconcile |
 | --- | --- | --- | --- |
-| Counter | Count tích lũy trong process | Counter series, thường có hậu tố `_total` | Một sự kiện chỉ tăng một lần ở mỗi registry |
-| Timer | Count, total time, max và thống kê hỗ trợ trong bộ nhớ | `_count`, `_sum`, `_max`, bucket nếu bật | Cùng số observation; đổi đơn vị trước khi so sánh |
-| DistributionSummary | Count, total amount, max | Count/sum/max và bucket nếu adapter hỗ trợ | Giá trị raw và base unit phải thống nhất |
-| Gauge | Đọc giá trị từ object đang được quan sát | Gauge series trong exposition | Cùng object state tại thời điểm scrape/đọc |
+| Counter | Cumulative count in process | Counter series, usually with `_total` suffix | One event increments once in each registry |
+| Timer | Count, total time, max, and in-memory supported stats | `_count`, `_sum`, `_max`, buckets if enabled | Same observation count; convert units before comparing |
+| DistributionSummary | Count, total amount, max | Count/sum/max and buckets if adapter supports | Raw values and base unit must align |
+| Gauge | Reads value from observed object | Gauge series in exposition | Same object state at scrape/read time |
 
-Registry không phải bản sao byte-for-byte của nhau. Mỗi registry chuyển meter thành định dạng và kiểu dữ liệu mà backend của nó hiểu. Hãy so sánh ý nghĩa và các đại lượng tương đương, không chỉ so sánh tên chuỗi hoặc số trường trong exposition.
+Registries are not byte-for-byte clones of each other. Each registry translates meters into the format and data types understood by its backend. Compare semantics and equivalent quantities rather than just string names or field counts in exposition.
 
-## 13. Những khác biệt khi thêm registry push hoặc step-based
+## 13. Differences When Adding Push or Step-Based Registries
 
-Hai registry trong bài lab đều thuận tiện để đọc dữ liệu tích lũy. Trong môi trường thực tế, registry push như Datadog hoặc một số backend step-based có thể gom dữ liệu theo chu kỳ. Khi đó, Counter hoặc Timer được export có thể biểu diễn delta của một step thay vì tổng tích lũy từ lúc tiến trình khởi động.
+Both registries in the lab are convenient for reading cumulative data. In real environments, push registries like Datadog or certain step-based backends aggregate data periodically. In those cases, exported Counters or Timers may represent a delta for a single step rather than a cumulative total since process startup.
 
-Ví dụ, một registry cumulative có thể đang giữ tổng 100 checkout; registry step-based ở step hiện tại chỉ export 12 checkout mới phát sinh trong khoảng thời gian đó. Hai số không mâu thuẫn: chúng có temporality khác nhau.
+For example, a cumulative registry might hold a total of 100 checkouts; a step-based registry for the current step exports only the 12 new checkouts that occurred in that interval. The two numbers do not contradict each other: they have different temporalities.
 
-Khi thêm registry step-based, hãy xác minh:
+When adding a step-based registry, verify:
 
-- Step interval đang cấu hình là bao lâu.
-- Batch được publish ở ranh giới nào.
-- Counter được export dưới dạng cumulative hay delta.
-- Backend query cần `rate`, sum theo step hay phép tổng hợp khác.
-- Timer histogram/percentile được backend hỗ trợ như thế nào.
-- Shutdown có publish batch cuối hay bỏ dữ liệu chưa đến step tiếp theo.
+- What step interval is configured.
+- At what boundary batches are published.
+- Whether Counters are exported as cumulative or delta.
+- Whether backend queries expect `rate`, per-step sum, or another aggregation.
+- How Timer histograms/percentiles are supported by the backend.
+- Whether shutdown publishes the final batch or drops data not yet reaching the next step.
 
-Không so sánh số hiện tại của registry step với tổng tích lũy của `SimpleMeterRegistry` mà không quy đổi về cùng khoảng thời gian. Để đối chiếu đúng, chọn cùng time window và cùng semantics aggregation.
+Do not compare a step registry's current number with `SimpleMeterRegistry`'s cumulative total without normalizing to the same time interval. To reconcile accurately, choose the same time window and aggregation semantics.
 
-## 14. Tránh ghi trùng khi dùng nhiều registry
+## 14. Avoid Double Recording When Using Multiple Registries
 
-`CompositeMeterRegistry` đã fan-out mỗi lần cập nhật. Nếu code vừa ghi vào composite vừa ghi trực tiếp vào registry con, dữ liệu ở registry đó sẽ bị nhân đôi.
+`CompositeMeterRegistry` already fans out each update. If code writes to both the composite and a child registry directly, data in that child registry will be doubled.
 
-Ví dụ sai:
+Wrong example:
 
 ```java
 Counter counter = composite.counter("business.checkout.accepted");
 counter.increment();
 
-// Không làm thêm thao tác này cho cùng một sự kiện:
+// Do not also do this for the same event:
 simple.counter("business.checkout.accepted").increment();
 ```
 
-Lần `increment()` đầu đã được chuyển đến `simple` và các child registry khác. Lần thứ hai làm `simple` tăng thêm một lần, trong khi Prometheus chỉ tăng một lần.
+The first `increment()` was already forwarded to `simple` and other child registries. The second increments `simple` an extra time while Prometheus increments only once.
 
-Một nguồn dữ liệu cũng có thể bị scrape hoặc ingest hai lần nếu cùng một registry được expose qua nhiều target mà dashboard lại cộng cả hai target. Khi triển khai, bảo đảm mỗi registry/backend có một luồng nhận diện rõ ràng và không cộng hai bản sao của cùng nguồn như hai instance nghiệp vụ khác nhau.
+A data source can also be scraped or ingested twice if the same registry is exposed via multiple targets and a dashboard sums both targets. In deployment, ensure each registry/backend has one clearly identified pipeline and do not sum two copies of the same source as if they were two separate business instances.
 
-## 15. Kiểm soát common tags, filters và meter identity
+## 15. Control Common Tags, Filters, and Meter Identity
 
-Meter identity được xác định bởi name, type và tập tag. Khi nhiều registry cùng nhận dữ liệu, cần thống nhất tag nền tảng như `service`, `environment` và `region` nếu các backend cần so sánh cùng chiều.
+Meter identity is determined by name, type, and tag set. When multiple registries receive data, agree on platform tags such as `service`, `environment`, and `region` if backends need to compare along the same dimensions.
 
-Tuy nhiên, mỗi registry có thể có `MeterFilter` riêng. Một filter có thể:
+However, each registry may have its own `MeterFilter`. A filter can:
 
-- Từ chối một meter ở registry này nhưng vẫn cho phép ở registry khác.
-- Thêm hoặc chuẩn hóa tag.
-- Đổi tên meter.
-- Cấu hình distribution statistics khác nhau.
+- Deny a meter in one registry while allowing it in another.
+- Add or normalize tags.
+- Rename meters.
+- Configure different distribution statistics.
 
-Điều này có thể có chủ đích, nhưng cần ghi rõ. Nếu một registry thiếu meter, kiểm tra filter và common tags trước khi nghi ngờ `CompositeMeterRegistry` không fan-out.
+This can be intentional, but should be documented. If one registry is missing a meter, check filters and common tags before suspecting `CompositeMeterRegistry` failed to fan out.
 
-Không thêm tag động chỉ để phân biệt backend. Registry đã là một ranh giới export; nếu cần phân biệt nguồn, dùng cấu hình backend hoặc nhãn ổn định được quản lý tập trung. Không thêm `registryId` hoặc tên host không giới hạn vào từng meter nếu điều đó làm cardinality tăng không cần thiết.
+Do not add dynamic tags solely to distinguish backends. The registry is already an export boundary; if you need to distinguish sources, use backend configuration or centrally managed stable labels. Do not add `registryId` or unbounded hostnames to every meter if doing so increases cardinality unnecessarily.
 
-## 16. Bài tập mở rộng
+## 16. Extension Exercises
 
-Sau khi test cơ bản chạy thành công, hãy thực hiện các thay đổi sau và ghi lại kết quả:
+After basic tests pass, make the following changes and document the results:
 
-### Bài tập A — Thêm outcome khác
+### Exercise A — Add More Outcomes
 
-Thêm `rejected` và `timeout` cho Counter `business.checkout.results` bằng enum. Kiểm tra cả hai registry có cùng số count cho từng outcome. Xác nhận tag values chỉ nằm trong vocabulary được tài liệu hóa.
+Add `rejected` and `timeout` to the `business.checkout.results` Counter using an enum. Verify both registries have identical counts for each outcome. Confirm tag values stay strictly within the documented vocabulary.
 
-### Bài tập B — Thay đổi common tag
+### Exercise B — Change Common Tags
 
-Thêm `environment=staging` vào common tags của composite trước khi meter được đăng ký. Xác minh tag xuất hiện trong Simple registry và Prometheus exposition. Sau đó dùng một `MeterFilter` riêng trên một registry con để thêm hoặc chuẩn hóa tag, rồi quan sát sự khác biệt.
+Add `environment=staging` to the composite's common tags before meters are registered. Verify the tag appears in the Simple registry and Prometheus exposition. Then apply a separate `MeterFilter` on one child registry to add or normalize a tag, and observe the difference.
 
-### Bài tập C — Tắt histogram ở một registry
+### Exercise C — Disable Histograms on One Registry
 
-Tạo filter/configuration phù hợp trên một registry con để histogram không được xuất ở đó, trong khi registry còn lại vẫn có bucket. Giải thích vì sao cùng một Timer logic có thể có capability export khác nhau.
+Create an appropriate filter/configuration on one child registry so histograms are not exported there, while the other registry still has buckets. Explain why the same logical Timer can have different export capabilities.
 
-### Bài tập D — Thêm registry thứ ba
+### Exercise D — Add a Third Registry
 
-Thêm một registry khác mà không thay đổi lớp `CheckoutMetrics`. Chỉ đăng ký registry đó vào composite. Đối chiếu tên, unit, temporality và distribution support theo tài liệu adapter.
+Add another registry without changing the `CheckoutMetrics` class. Simply register that registry into the composite. Compare name, unit, temporality, and distribution support against the adapter documentation.
 
-### Bài tập E — Đo tác động cardinality
+### Exercise E — Measure Cardinality Impact
 
-Thêm một tag `channel` với ba giá trị cố định. Tính số series tối đa của từng meter. Sau đó thử đưa một ID duy nhất cho mỗi checkout và giải thích tác động lên số series, chi phí ingest và truy vấn.
+Add a `channel` tag with three fixed values. Calculate the maximum number of series per meter. Then try adding a unique ID per checkout and explain the impact on series count, ingest cost, and queries.
 
-### Bài tập F — Đối chiếu step interval
+### Exercise F — Reconcile Step Intervals
 
-Thay hoặc bổ sung registry step-based trong môi trường thử nghiệm. Ghi một số checkout trong hai step, kiểm tra thời điểm publish và giải thích vì sao giá trị export theo step khác tổng tích lũy ở Simple registry.
+Replace or add a step-based registry in a test environment. Record several checkouts across two steps, inspect publish timestamps, and explain why step-exported values differ from cumulative totals in the Simple registry.
 
-## 17. Tiêu chí hoàn thành
+## 17. Completion Criteria
 
-Bài thực hành đạt yêu cầu khi:
+The exercise meets requirements when:
 
-- [ ] `CheckoutMetrics` chỉ phụ thuộc `MeterRegistry`.
-- [ ] `CompositeMeterRegistry` có ít nhất hai child registry.
-- [ ] Một lần ghi nghiệp vụ cập nhật cả hai registry đúng một lần.
-- [ ] Counter có cùng count và tag values ở cả hai registry.
-- [ ] Timer có cùng count và total time sau khi quy đổi về cùng unit.
-- [ ] DistributionSummary có cùng count và total amount.
-- [ ] Gauge đọc cùng giá trị hiện tại từ object được giữ reference.
-- [ ] Prometheus exposition có tên metric, label và SLO bucket dự kiến.
-- [ ] Giải thích được khác biệt naming convention và unit.
-- [ ] Giải thích được cumulative và step/delta temporality.
-- [ ] Không có thao tác ghi trực tiếp trùng vào registry con.
-- [ ] Tag vocabulary và cardinality được kiểm soát.
+- [ ] `CheckoutMetrics` depends only on `MeterRegistry`.
+- [ ] `CompositeMeterRegistry` has at least two child registries.
+- [ ] One business write updates both registries exactly once.
+- [ ] Counters have identical counts and tag values in both registries.
+- [ ] Timers have identical counts and total time after converting to the same unit.
+- [ ] DistributionSummary has identical count and total amount.
+- [ ] Gauges read the same current value from the referenced object.
+- [ ] Prometheus exposition has the expected metric names, labels, and SLO buckets.
+- [ ] Differences in naming conventions and units can be explained.
+- [ ] Cumulative vs. step/delta temporality can be explained.
+- [ ] No duplicate direct writes to child registries exist.
+- [ ] Tag vocabulary and cardinality are controlled.
 
-## 18. Lỗi thường gặp và cách xử lý
+## 18. Common Errors and Troubleshooting
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to fix |
 | --- | --- | --- |
-| Chỉ một registry có meter | Child chưa được add, filter từ chối hoặc meter đăng ký trước cấu hình | Kiểm tra thứ tự setup, filter và common tags |
-| Count ở một registry gấp đôi | Code ghi cả composite lẫn child registry | Chỉ ghi qua một registry chung |
-| Tên metric khác nhau | Naming convention của backend | Đối chiếu name logic và raw exposition |
-| Timer sum khác nhau | Đọc ở đơn vị khác hoặc registry dùng temporality khác | Quy đổi unit và cùng time window |
-| Không thấy histogram bucket | Registry/backend không hỗ trợ hoặc chưa cấu hình | Kiểm tra builder, filter và exposition adapter |
-| Gauge biến mất hoặc không đổi | Object bị garbage collected hoặc code không cập nhật state | Giữ strong reference và cập nhật object được gauge quan sát |
-| Tag `service` chỉ có ở một registry | Common tags cấu hình không đồng nhất hoặc filter thay đổi tag | Cấu hình common tags trên composite trước khi đăng ký meter; kiểm tra filter của child |
-| Số liệu step khác cumulative | Khác temporality và step interval | So sánh cùng khoảng thời gian và semantics |
-| Prometheus query không có dữ liệu ngay | Chưa có đủ scrape sample hoặc time range quá ngắn | Xem raw scrape và chờ đủ cửa sổ query |
-| Series tăng mạnh sau khi thêm tag | Tag value cardinality cao | Giới hạn vocabulary hoặc bỏ tag khỏi metrics |
+| Only one registry has the meter | Child not added yet, filter denied it, or meter registered before config | Check setup order, filters, and common tags |
+| Count in one registry is doubled | Code writes to both composite and child registry | Write only through the single shared registry |
+| Metric names differ | Backend naming convention | Cross-reference logical names and raw exposition |
+| Timer sums differ | Read in different units or registries use different temporality | Convert units and align time windows |
+| Histogram buckets missing | Registry/backend unsupported or not configured | Check builder, filters, and exposition adapter |
+| Gauge disappears or stays constant | Object garbage collected or code does not update state | Keep strong reference and update the observed object |
+| `service` tag exists in only one registry | Inconsistent common tags or filter alters tags | Configure common tags on composite before registering meters; inspect child filters |
+| Step metrics differ from cumulative | Different temporality and step interval | Compare over matching intervals and semantics |
+| Prometheus query has no data immediately | Insufficient scrape samples or range too short | Inspect raw scrape and wait for sufficient query window |
+| Series count spikes after adding a tag | High-cardinality tag values | Limit vocabulary or remove tag from metrics |
 
-## 19. Quy trình triển khai thực tế
+## 19. Practical Deployment Workflow
 
-Khi đưa multi-registry vào một dịch vụ, hãy làm theo trình tự:
+When introducing multi-registry setups to a service, follow this order:
 
-1. Xác định các backend và mục đích của từng backend.
-2. Định nghĩa một contract meter dùng chung: name, type, unit, tags, semantics và distribution.
-3. Tạo registry con với naming convention, common tags, filters và export settings phù hợp.
-4. Đăng ký các registry con vào `CompositeMeterRegistry`.
-5. Inject composite qua `MeterRegistry` vào instrumentation.
-6. Kiểm thử fan-out bằng registry trong bộ nhớ và exposition test cho backend quan trọng.
-7. Đối chiếu unit, temporality, histogram capability và naming convention.
-8. Kiểm tra cardinality, batch size, scrape/publish interval và chi phí ingest.
-9. Theo dõi lỗi export riêng cho từng backend.
-10. Tài liệu hóa backend nào là nguồn dashboard/alert chính để tránh cộng trùng dữ liệu.
+1. Identify backends and the purpose of each backend.
+2. Define a shared meter contract: name, type, unit, tags, semantics, and distribution.
+3. Create child registries with appropriate naming conventions, common tags, filters, and export settings.
+4. Register child registries into `CompositeMeterRegistry`.
+5. Inject the composite via `MeterRegistry` into instrumentation.
+6. Test fan-out using an in-memory registry and exposition tests for critical backends.
+7. Reconcile units, temporality, histogram capabilities, and naming conventions.
+8. Check cardinality, batch sizes, scrape/publish intervals, and ingest cost.
+9. Monitor export errors separately per backend.
+10. Document which backend is the primary source for dashboards/alerts to avoid double-counting data.
 
-## Tài liệu tham khảo
+## References
 
 - [Micrometer: Composite Meter Registry](https://docs.micrometer.io/micrometer/reference/concepts/registry.html)
 - [Micrometer: Meter Registry and Meter Types](https://docs.micrometer.io/micrometer/reference/concepts/meters.html)

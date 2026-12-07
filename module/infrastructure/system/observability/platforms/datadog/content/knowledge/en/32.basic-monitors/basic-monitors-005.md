@@ -1,22 +1,22 @@
-# Simple alert và multi alert theo nhóm
+# Simple Alert and Multi Alert by Group
 
-Một monitor có thể theo dõi nhiều host, queue, region hoặc dịch vụ. Câu hỏi cần trả lời không chỉ là “ngưỡng bao nhiêu?” mà còn là “mỗi đối tượng được đánh giá riêng hay cùng nhau?” và “khi nhiều đối tượng có vấn đề, nhóm vận hành cần một thông báo chung hay các cảnh báo riêng?”.
+A monitor can track many hosts, queues, regions, or services. The questions to answer are not only "what is the threshold?" but also "is each target evaluated separately or together?" and "when multiple targets have issues, does the operations team need one shared notification or separate alerts?".
 
-Datadog dùng simple alert và multi alert để điều khiển mức độ gộp cảnh báo. Hiểu đúng hai cách này giúp phát hiện được sự cố cục bộ mà vẫn giữ số thông báo ở mức có thể xử lý. Điều quan trọng là không nhầm gộp thông báo với thay đổi phép tính trên dữ liệu.
+Datadog uses simple alert and multi alert to control alert grouping granularity. Understanding both helps detect localized incidents while keeping notification volume manageable. Crucially, do not confuse notification grouping with changing the calculation on the data.
 
-Các tên metric, tên đối tượng, con số và ngưỡng trong bài là ví dụ giả định. Không có thao tác gửi thông báo thật hoặc tạo monitor trong tài khoản từ nội dung bài học này.
+All metric names, target names, numbers, and thresholds in this lesson are hypothetical examples. No real notifications are sent and no monitors are created in an account from this lesson content.
 
-## 1. Ba lớp cấu hình cần phân biệt
+## 1. Three Configuration Layers to Distinguish
 
-Trước khi chọn simple hay multi alert, tách ba lớp sau:
+Before choosing simple or multi alert, separate these three layers:
 
-| Lớp | Câu hỏi được trả lời | Ví dụ |
+| Layer | Question answered | Example |
 |---|---|---|
-| Phạm vi dữ liệu | Dữ liệu nào được đưa vào truy vấn? | Chỉ lấy `env:prod` và `service:checkout-worker` |
-| Phân nhóm và tính toán | Mỗi kết quả số đại diện cho đối tượng nào? | Tính kết quả riêng theo `region,queue` |
-| Nhóm cảnh báo | Đơn vị nào cần có cảnh báo và thông báo riêng? | Mỗi `region,queue`, chỉ mỗi `region`, hoặc một cảnh báo chung |
+| Data scope | Which data enters the query? | Select only `env:prod` and `service:checkout-worker` |
+| Grouping and calculation | Which target does each numeric result represent? | Compute separate results by `region,queue` |
+| Alert grouping | Which unit needs its own alert and notification? | Each `region,queue`, only each `region`, or one shared alert |
 
-Một nhóm truy vấn là một tổ hợp giá trị của các chiều phân nhóm thực sự xuất hiện trong dữ liệu. Ví dụ:
+A query group is a combination of values from the grouping dimensions that actually appear in the data. Example:
 
 ```text
 region:ap-southeast-1, queue:payment
@@ -24,125 +24,126 @@ region:ap-southeast-1, queue:refund
 region:eu-west-1, queue:payment
 ```
 
-Nếu truy vấn nhóm theo `region` và `queue`, ba tổ hợp trên là ba nhóm khác nhau. Chúng không phải ba monitor cấu hình riêng. Một monitor có thể dùng chung ngưỡng, cửa sổ và thông điệp cho cả ba.
+If the query groups by `region` and `queue`, the three combinations above are three distinct groups. They are not three separately configured monitors. One monitor can share thresholds, windows, and messages across all three.
 
-Tag gắn vào đối tượng monitor để quản lý, tìm kiếm hoặc phân công không tự thay thế điều kiện trong truy vấn. Ví dụ, gắn tag quản lý `env:prod` cho monitor không bảo đảm truy vấn đã loại staging. Muốn giới hạn dữ liệu, kiểm tra bộ lọc thực sự của nguồn đang được đánh giá.
+Tags attached to the monitor object for management, search, or ownership do not automatically replace filters in the query. For example, attaching management tag `env:prod` to a monitor does not guarantee the query excludes staging. To restrict data, check the actual filters of the evaluated source.
 
-Cũng không nhầm `group by` với phép tổng hợp theo thời gian. Trong truy vấn metric, “trung bình của 5 phút gần nhất” nói về cửa sổ thời gian; “theo từng host” nói về những đối tượng có kết quả riêng. Hai quyết định này cùng ảnh hưởng đến điều kiện phát hiện.
+Also do not confuse `group by` with time aggregation. In a metric query, "average over the last 5 minutes" refers to the time window; "per host" refers to which targets get separate results. Both decisions together determine the detection condition.
 
-## 2. Simple alert và multi alert khác nhau ở đâu?
+## 2. Where Simple Alert and Multi Alert Differ
 
-Simple alert gộp cảnh báo thành một cảnh báo chung. Multi alert có thể tạo cảnh báo riêng cho từng tổ hợp nhóm được chọn. Datadog cũng cho phép giảm số chiều dùng để thông báo trong một truy vấn có nhiều chiều. [Alert aggregation](https://docs.datadoghq.com/monitors/guide/alert_aggregation/)
+Simple alert consolidates alerts into a single shared alert. Multi alert can create separate alerts for each chosen group combination. Datadog also lets you reduce the dimensions used for notifications in a multi-dimensional query. [Alert aggregation](https://docs.datadoghq.com/monitors/guide/alert_aggregation/)
 
-| Cấu hình | Ý nghĩa cần hiểu |
+| Configuration | Meaning to understand |
 |---|---|
-| Truy vấn không phân nhóm, simple alert | Một kết quả tổng hợp được đánh giá và một cảnh báo chung |
-| Truy vấn có nhóm, simple alert | Một cảnh báo chung khi một hoặc nhiều nhóm thỏa điều kiện |
-| Truy vấn có nhóm, multi alert theo đủ chiều | Cảnh báo riêng cho từng tổ hợp nhóm vi phạm |
-| Truy vấn có nhóm, thông báo theo một tập con chiều | Giữ độ chi tiết truy vấn nhưng gộp cảnh báo theo chiều thông báo đã chọn |
+| Ungrouped query, simple alert | One aggregated result evaluated and one shared alert |
+| Grouped query, simple alert | One shared alert when one or more groups satisfy the condition |
+| Grouped query, multi alert across all dimensions | Separate alert for each violating group combination |
+| Grouped query, notify by a subset of dimensions | Keeps query granularity while grouping alerts by chosen notification dimensions |
 
-Theo tài liệu cấu hình, truy vấn không có nhóm mặc định dùng simple alert; truy vấn có chiều phân nhóm chuyển sang multi alert. Hãy kiểm tra phần alert aggregation của loại monitor đang dùng, vì cách trình bày trong giao diện có thể khác nhau. [Cấu hình nhóm cảnh báo](https://docs.datadoghq.com/monitors/configuration/#set-alert-aggregation)
+According to configuration documentation, ungrouped queries default to simple alert; queries with grouping dimensions switch to multi alert. Check the alert aggregation section of the monitor type you are using, as UI presentation can vary. [Configure Alert Aggregation](https://docs.datadoghq.com/monitors/configuration/#set-alert-aggregation)
 
-“Simple” không có nghĩa là chỉ gửi đúng một tin trong suốt vòng đời monitor. Sau khi khôi phục, một lần vi phạm mới có thể tạo thông báo mới. Cấu hình nhắc lại, chuyển trạng thái, warning hoặc thiếu dữ liệu cũng có thể ảnh hưởng các thông báo được gửi.
+"Simple" does not mean sending only one message over the monitor's entire lifetime. After recovery, a new violation can generate a new notification. Renotify settings, state transitions, warnings, or missing data can also affect which notifications are sent.
 
-“Multi” không có nghĩa mỗi lần đánh giá đều gửi một thông báo mới cho mọi nhóm đang lỗi. Cần phân biệt trạng thái của nhóm, thời điểm chuyển trạng thái và chính sách thông báo. Điều cần thiết kế ở đây là **đơn vị có cảnh báo riêng**, không phải một cam kết về số tin nhắn tuyệt đối.
+"Multi" does not mean every evaluation sends a new message for every failing group. Distinguish group state, transition timing, and notification policy. What is being designed here is the **unit with its own alert**, not a guarantee on absolute message count.
 
-## 3. Đừng dùng việc bỏ group by để thay thế gộp thông báo
+## 3. Do Not Drop `group by` to Replace Notification Grouping
 
-Giả sử đã có custom gauge `learning.worker.busy_pct`, đơn vị phần trăm từ 0 đến 100. Mỗi host báo một giá trị có cùng ý nghĩa và nhịp gửi. Trong cửa sổ minh họa, ba host có giá trị ổn định:
+Suppose a custom gauge `learning.worker.busy_pct` exists, in percentage units 0 to 100. Each host reports a value with the same meaning and cadence. In the illustrative window, three hosts have steady values:
 
-| Host | Giá trị trong ví dụ |
+| Host | Example value |
 |---|---:|
 | worker-a | 95 |
 | worker-b | 35 |
 | worker-c | 20 |
 
-Ngưỡng minh họa là lớn hơn 80.
+The illustrative threshold is greater than 80.
 
-### 3.1. Gộp dữ liệu thành trung bình chung
+### 3.1. Aggregating data into an overall average
 
 ```text
 avg(last_5m):avg:learning.worker.busy_pct{env:prod} > 80
 ```
 
-Trong điều kiện đơn giản hóa của ví dụ, trung bình ba host là 50. Truy vấn không phân nhóm theo host nên đang trả lời câu hỏi về mức trung bình chung. Nó không vượt ngưỡng 80 dù worker-a có giá trị 95.
+Under the simplified conditions of the example, the three-host average is 50. Because the query does not group by `host`, it answers a question about the overall average. It does not exceed 80 even though `worker-a` is at 95.
 
-Kết quả đó có thể đúng với mục tiêu “mức bận trung bình của cả tập worker”, nhưng không đáp ứng yêu cầu “bất kỳ worker nào quá bận đều phải được phát hiện”.
+That result may fit the goal "average busyness of the entire worker pool," but it fails the requirement "any overly busy worker must be detected."
 
-### 3.2. Đánh giá từng host
+### 3.2. Evaluating per host
 
 ```text
 avg(last_5m):avg:learning.worker.busy_pct{env:prod} by {host} > 80
 ```
 
-Truy vấn giữ kết quả riêng cho mỗi host. Trong ví dụ, worker-a vi phạm, worker-b và worker-c không vi phạm.
+The query keeps separate results for each host. In the example, `worker-a` violates while `worker-b` and `worker-c` do not.
 
-Sau đó có thể chọn:
+Then you can choose:
 
-- Multi alert theo `host` nếu từng host cần cảnh báo riêng.
-- Simple alert trên truy vấn có nhóm, khi giao diện và loại monitor hỗ trợ, nếu cần một cảnh báo chung khi có host vi phạm.
+- Multi alert by `host` if each host needs its own alert.
+- Simple alert on the grouped query, where supported by UI and monitor type, if one shared alert is needed whenever any host violates.
 
-Ở lựa chọn thứ hai, không cần biến phép tính thành trung bình toàn đội chỉ để giảm thông báo. Điều kiện “có một host vi phạm” và điều kiện “trung bình mọi host vượt ngưỡng” là hai yêu cầu khác nhau.
+In the second option, there is no need to turn the calculation into a fleet-wide average just to reduce notifications. "Some host violates" and "the average across all hosts exceeds the threshold" are two different requirements.
 
-### 3.3. Gộp dữ liệu cũng có thể đúng mục tiêu
+### 3.3. Aggregating data can also fit the goal
 
-Không phải mọi truy vấn không phân nhóm đều có nguy cơ sai. Chẳng hạn, mục tiêu là tổng số tác vụ thất bại của toàn dịch vụ trong 5 phút thì tổng hợp các nguồn tương ứng có thể phù hợp. Cần kiểm tra việc đếm và tránh trùng, nhưng không nhất thiết cần cảnh báo riêng từng host.
+Not every ungrouped query is risky. For example, if the goal is total failed tasks across the whole service over 5 minutes, aggregating corresponding sources can be appropriate. Check counting and avoid duplicates, though per-host alerts may be unnecessary.
 
-Một cách kiểm tra ý nghĩa nhanh là viết lại câu hỏi:
+A quick sanity check is to rewrite the question:
 
 ```text
-A. Có đối tượng nào vượt ngưỡng không?
-B. Đại lượng của toàn tập có vượt ngưỡng không?
-C. Cần biết riêng đối tượng nào và xử lý độc lập không?
+A. Does any target exceed the threshold?
+B. Does the quantity of the whole set exceed the threshold?
+C. Do we need to know which specific target and handle it independently?
 ```
 
-Câu A ảnh hưởng cách giữ nhóm và đánh giá; câu B ảnh hưởng phép tổng hợp dữ liệu; câu C ảnh hưởng cách tổ chức cảnh báo. Chúng liên quan nhưng không thay thế cho nhau.
+Question A affects keeping groups and evaluation; question B affects data aggregation; question C affects alert organization. They are related, not interchangeable.
 
-## 4. Ví dụ xuyên suốt: độ sâu queue theo region và queue
+## 4. End-to-End Example: Queue Depth by Region and Queue
 
-Giả sử hệ thống có metric `learning.checkout.queue_depth`, đơn vị là số tác vụ còn chờ. Metric có tag `env`, `region`, `queue`, với một nguồn đo có thẩm quyền cho mỗi queue trong mỗi region.
+Suppose the system has a metric `learning.checkout.queue_depth` whose unit is pending task count. The metric carries tags `env`, `region`, and `queue`, with one authoritative emitter per queue in each region.
 
-Truy vấn minh họa:
+Illustrative query:
 
 ```text
 avg(last_5m):max:learning.checkout.queue_depth{env:prod} by {region,queue} > 500
 ```
 
-Truy vấn giữ kết quả cho từng cặp `region,queue`. Phép `max:` gộp những series thuộc cùng cặp tại một thời điểm; `avg(last_5m)` tổng hợp theo thời gian. Nếu có nhiều nguồn đo, cần xác minh chúng là bản sao cùng số đo hay những phần công việc khác nhau; phép `max` không tự xử lý mọi kiểu dữ liệu trùng.
+The query keeps results for each `region,queue` pair. `max:` combines series belonging to the same pair at a timestamp; `avg(last_5m)` aggregates over time. If multiple emitters exist, verify whether they are duplicate copies of the same metric or distinct slices of work; `max` does not automatically resolve every type of duplicate data.
 
-Giả sử các kết quả sau đã được tính cho cùng cửa sổ:
+Suppose the following results were computed for the same window:
 
-| Region | Queue | Kết quả đánh giá | So với ngưỡng 500 |
+| Region | Queue | Evaluated result | Compared to 500 |
 |---|---|---:|---|
-| ap-southeast-1 | payment | 850 | Vi phạm |
-| ap-southeast-1 | refund | 720 | Vi phạm |
-| eu-west-1 | payment | 630 | Vi phạm |
-| eu-west-1 | refund | 140 | Không vi phạm |
+| ap-southeast-1 | payment | 850 | Violating |
+| ap-southeast-1 | refund | 720 | Violating |
+| eu-west-1 | payment | 630 | Violating |
+| eu-west-1 | refund | 140 | Not violating |
 
-Cùng một bảng dữ liệu này có thể được dùng cho các chính sách cảnh báo khác nhau. Lựa chọn phụ thuộc ai nhận việc và cần tách việc xử lý đến mức nào.
+This same data table can support different alerting policies. The choice depends on who receives the work and how finely remediation must be split.
 
-### Phương án A: một cảnh báo chung
+### Option A: one shared alert
 
-Nhóm vận hành trung tâm nhận một cảnh báo khi có ít nhất một cặp queue/region vi phạm. Họ mở trạng thái monitor hoặc dashboard để xem toàn bộ nhóm bị ảnh hưởng.
+The central operations team receives one alert when at least one `queue/region` pair violates. They open the monitor status or dashboard to see all affected groups.
 
-Phương án này phù hợp nếu cùng một nhóm xử lý và hành động đầu tiên là đánh giá sự cố chung. Tuy nhiên, không nên kỳ vọng một thông báo đơn lẻ chứa đầy đủ mọi nhóm đang lỗi. Nội dung cần dẫn người đọc tới danh sách nhóm hoặc nguồn điều tra.
+This option fits when the same team responds and the first action is assessing overall incident scope. However, do not expect a single message to list every failing group completely. Message content should point readers to the group list or investigation view.
 
-### Phương án B: cảnh báo riêng từng cặp region/queue
+### Option B: separate alert per `region/queue` pair
 
-Ba tổ hợp đang vi phạm có ba đơn vị cảnh báo riêng. Một queue có thể được xử lý và khôi phục trong khi queue khác còn tồn đọng.
+The three violating combinations have three separate alert units. One queue can be resolved and recover while another queue remains backed up.
 
-Phương án này hữu ích nếu mỗi queue là một phạm vi xử lý độc lập. Đổi lại, nếu một lỗi dùng chung làm hàng chục queue cùng tăng, nhiều nhóm có thể chuyển trạng thái gần nhau.
+This option helps when each queue is an independent remediation unit. Conversely, if a shared fault spikes dozens of queues at once, many groups may transition nearly simultaneously.
 
-### Phương án C: cảnh báo theo region
+### Option C: alert by `region`
 
-Giữ truy vấn chi tiết theo `region,queue`, nhưng chỉ chọn `region` làm chiều thông báo. Hai queue vi phạm ở ap-southeast-1 được gộp trong một phạm vi cảnh báo theo region; eu-west-1 là phạm vi khác.
+Keep the query detailed by `region,queue`, but select only `region` as the notification dimension. The two violating queues in `ap-southeast-1` are grouped under one region-level alert scope; `eu-west-1` is another scope.
 
-Cách này phù hợp khi đội phụ trách xử lý ở cấp region nhưng cần giữ chi tiết queue để điều tra. Những chiều truy vấn không dùng để gộp thông báo xuất hiện như subgroups trong giao diện. [Notification grouping](https://docs.datadoghq.com/monitors/configuration/#notification-grouping)
-## 5. Dùng notify_by để diễn đạt chính sách thông báo
+This fits when owning teams operate at the region level yet still need queue detail for investigation. Query dimensions not used for notification grouping appear as subgroups in the UI. [Notification grouping](https://docs.datadoghq.com/monitors/configuration/#notification-grouping)
 
-Khi quản lý monitor qua API hoặc công cụ cấu hình, `notify_by` điều khiển độ chi tiết cảnh báo của monitor có phân nhóm. Các chiều trong `notify_by` phải là tập con của những chiều phân nhóm trong truy vấn. Giá trị đặc biệt `["*"]` cấu hình thông báo theo simple alert. [Monitor API Options](https://docs.datadoghq.com/monitors/guide/monitor_api_options/)
+## 5. Using `notify_by` to Express Notification Policy
 
-Với truy vấn nhóm theo `region,queue` ở phần trước, ba đoạn sau minh họa **phần options**, không phải payload tạo monitor đầy đủ:
+When managing monitors via API or configuration tools, `notify_by` controls the alert granularity of a grouped monitor. Dimensions in `notify_by` must be a subset of the query's grouping dimensions. The special value `["*"]` configures simple alert notification behavior. [Monitor API Options](https://docs.datadoghq.com/monitors/guide/monitor_api_options/)
+
+For the query grouped by `region,queue` above, the three snippets illustrate the **options section**, not full monitor-creation payloads:
 
 ```json
 {
@@ -152,7 +153,7 @@ Với truy vấn nhóm theo `region,queue` ở phần trước, ba đoạn sau m
 }
 ```
 
-Một cảnh báo chung cho các nhóm vi phạm.
+One shared alert across violating groups.
 
 ```json
 {
@@ -162,7 +163,7 @@ Một cảnh báo chung cho các nhóm vi phạm.
 }
 ```
 
-Cảnh báo riêng cho từng cặp region/queue.
+Separate alert for each `region/queue` pair.
 
 ```json
 {
@@ -172,289 +173,290 @@ Cảnh báo riêng cho từng cặp region/queue.
 }
 ```
 
-Cảnh báo ở cấp region, với queue là chiều chi tiết bên dưới.
+Region-level alert, with `queue` as the underlying detail dimension.
 
-Không đặt `notify_by: ["host"]` nếu truy vấn chỉ nhóm theo `region,queue`. Có tag `host` trong dữ liệu hoặc trong metadata của monitor chưa làm nó trở thành chiều nhóm hợp lệ của truy vấn. Tương tự, chỉ lọc `env:prod` không có nghĩa `env` đã nằm trong danh sách `group by`.
+Do not set `notify_by: ["host"]` if the query only groups by `region,queue`. Having a `host` tag in the data or monitor metadata does not make it a valid query grouping dimension. Similarly, merely filtering `env:prod` does not mean `env` is in the `group by` list.
 
-Dấu `*` ở đây là giá trị đặc biệt của **tùy chọn thông báo**. Nó không phải lệnh xóa bộ lọc truy vấn, không phải yêu cầu lấy toàn bộ môi trường và không thay đổi phép `avg` hoặc `max` trong truy vấn.
+The `*` here is a special value of the **notification option**. It is not a command to clear query filters, not a request to include all environments, and does not change `avg` or `max` inside the query.
 
-Khi sửa monitor hiện có, kiểm tra đồng thời truy vấn, nhóm thông báo và thông điệp. Nếu bỏ `queue` khỏi nhóm thông báo nhưng thông điệp vẫn nói “queue duy nhất đang lỗi là ...”, nội dung có thể trở nên gây hiểu nhầm dù cấu hình được chấp nhận.
+When editing an existing monitor, inspect query, notification groups, and message together. If you drop `queue` from notification grouping while the message still reads "the only failing queue is ...", the wording becomes misleading even though the config is accepted.
 
-## 6. Giữ đúng ý nghĩa tỷ lệ khi đổi cách nhóm
+## 6. Preserve Ratio Meaning When Changing Grouping
 
-Với metric queue depth, mỗi kết quả là một số tác vụ. Với tỷ lệ lỗi, thay cách tổng hợp còn có thể thay đổi tử số và mẫu số.
+For a queue depth metric, each result is a task count. For an error rate, changing aggregation can also alter numerator and denominator.
 
-Xét một ví dụ riêng về hai queue trong cùng region:
+Consider a separate example of two queues in the same region:
 
-| Queue | Số request lỗi | Tổng request | Tỷ lệ lỗi |
+| Queue | Failed requests | Total requests | Error rate |
 |---|---:|---:|---:|
 | payment | 1 | 10 | 10% |
-| refund | 9 | 990 | Khoảng 0,91% |
+| refund | 9 | 990 | Approx. 0.91% |
 
-Tỷ lệ lỗi toàn region là:
+The region-wide error rate is:
 
 ```text
 (1 + 9) / (10 + 990) × 100 = 1%
 ```
 
-Trung bình hai tỷ lệ theo queue là khoảng 5,45%. Đó là một phép tính khác vì hai queue được cho trọng số bằng nhau dù lưu lượng chênh lệch lớn.
+The average of the two per-queue rates is roughly 5.45%. That is a different calculation because the two queues receive equal weight despite vast traffic differences.
 
-Với ngưỡng minh họa 5%:
+With an illustrative threshold of 5%:
 
-- Theo từng queue, payment vượt ngưỡng.
-- Theo tỷ lệ tổng request của region, kết quả 1% không vượt ngưỡng.
-- Giữ đánh giá từng queue nhưng gộp thông báo theo region vẫn nhằm phát hiện queue vi phạm trong region đó; nó không tự biến phép tính thành tỷ lệ lỗi toàn region.
+- Per queue, `payment` exceeds the threshold.
+- By region-wide total request ratio, 1% does not exceed the threshold.
+- Keeping per-queue evaluation while grouping notifications by region still aims to detect any violating queue in that region; it does not turn the math into a region-wide error rate.
 
-Cần xác định rõ mục tiêu:
+Clarify the goal explicitly:
 
 ```text
-A. Phát hiện bất kỳ queue nào có tỷ lệ lỗi cao.
-B. Phát hiện tỷ lệ lỗi của mọi request cộng lại trong region cao.
+A. Detect any queue with a high error rate.
+B. Detect a high error rate across all requests combined in the region.
 ```
 
-Nếu mục tiêu là A, giữ tập nhóm cần thiết và chọn mức thông báo phù hợp. Nếu mục tiêu là B, thiết kế tử số và mẫu số cho toàn region. Không đổi `notify_by` rồi cho rằng ý nghĩa tỷ lệ đã thay đổi theo.
+If the goal is A, keep the required groups and pick appropriate notification granularity. If the goal is B, design numerator and denominator for the whole region. Do not change `notify_by` and assume ratio semantics shifted with it.
 
-Khi monitor dùng nhiều truy vấn hoặc công thức, kiểm tra các thành phần có cùng bộ lọc, nhóm, đơn vị và cửa sổ phù hợp. Một tử số theo region/queue chia cho mẫu số toàn dịch vụ cần có lý do rõ ràng; đó không mặc nhiên là tỷ lệ lỗi của từng queue.
+When a monitor uses multiple queries or formulas, check that components share consistent filters, grouping, units, and windows. Dividing a `region/queue` numerator by a service-wide denominator needs explicit justification; it is not by default each queue's error rate.
 
-## 7. Chọn chiều nhóm theo đơn vị có thể xử lý
+## 7. Choose Grouping Dimensions by Actionable Unit
 
-Một chiều nhóm hữu ích khi kết quả của nó tương ứng với đối tượng có thể xác định và hành động. Những lựa chọn thường gặp gồm dịch vụ, region, cluster, queue hoặc host; lựa chọn đúng phụ thuộc kiến trúc và cách phân công.
+A grouping dimension is useful when its results correspond to identifiable, actionable targets. Common choices include service, region, cluster, queue, or host; the right choice depends on architecture and ownership.
 
-| Chiều dự kiến | Khi có ích | Điểm cần cân nhắc |
+| Candidate dimension | When helpful | Considerations |
 |---|---|---|
-| service | Nhóm xử lý theo dịch vụ | Tag phải có trên nguồn dữ liệu thực tế |
-| region | Cần nhận biết ảnh hưởng theo khu vực | Có thể gộp nhiều đối tượng có hành vi khác nhau |
-| queue | Queue là đơn vị xử lý độc lập | Tên queue cần ổn định và hữu hạn |
-| host | Có thể can thiệp từng máy | Autoscaling có thể làm nhóm xuất hiện, biến mất liên tục |
-| pod hoặc container | Điều tra tài nguyên ngắn hạn | Độ biến động lớn; chưa chắc phù hợp để thông báo khẩn cấp riêng |
-| request ID hoặc trace ID | Lần theo một bản ghi cụ thể | Thường quá ngắn hạn và quá nhiều giá trị để làm nhóm cảnh báo liên tục |
+| `service` | Teams own by service | Tag must exist on actual data sources |
+| `region` | Need regional impact visibility | Can combine targets with differing behavior |
+| `queue` | Queue is an independent processing unit | Queue names must be stable and bounded |
+| `host` | Can intervene per machine | Autoscaling can make groups appear and vanish constantly |
+| `pod` or `container` | Short-lived resource investigation | High churn; may not suit dedicated urgent paging |
+| `request ID` or `trace ID` | Tracing one specific record | Too ephemeral and high-cardinality for ongoing alert groups |
 
-Một monitor theo host có thể thay cho nhiều monitor giống nhau chỉ khác tên host. Điều này giữ ngưỡng và thông điệp nhất quán khi số host thay đổi. Tuy vậy, chỉ gom các đối tượng thực sự có cùng mục tiêu, ngưỡng và cách phản ứng. Hai dịch vụ có giới hạn hoàn toàn khác nhau không nhất thiết nên dùng chung một monitor chỉ để giảm số cấu hình. [Thực hành dùng multi alert](https://docs.datadoghq.com/monitors/guide/monitor_best_practices/)
+One monitor by `host` can replace many identical monitors differing only by hostname. This keeps thresholds and messages consistent as host counts change. Still, only group targets that genuinely share goals, thresholds, and response paths. Two services with completely different limits should not necessarily share one monitor just to cut config count. [Multi-Alert Best Practices](https://docs.datadoghq.com/monitors/guide/monitor_best_practices/)
 
-### 7.1. Ước lượng số nhóm trước khi lưu
+### 7.1. Estimate group count before saving
 
-Nếu có 2 region, 20 queue và 10 shard, tối đa có thể có 400 tổ hợp nếu mọi tổ hợp đều tồn tại. Số nhóm thực tế phụ thuộc các tổ hợp được gửi, không chỉ tích số giá trị của từng tag.
+With 2 regions, 20 queues, and 10 shards, up to 400 combinations can exist if every combination occurs. Actual group count depends on emitted combinations, not just the product of each tag's value counts.
 
-Cần xem cả:
+Look at all of:
 
-- Số nhóm đang có dữ liệu ở một thời điểm.
-- Số nhóm mới xuất hiện trong một ngày.
-- Số nhóm có thể cùng vi phạm trong một sự cố phụ thuộc dùng chung.
-- Số phạm vi cảnh báo sau khi gộp theo `notify_by`.
+- Groups currently having data at one moment.
+- New groups appearing within a day.
+- Groups likely to violate together during a shared dependency outage.
+- Alert scopes after grouping via `notify_by`.
 
-Giữ 400 nhóm đánh giá nhưng thông báo theo 2 region có thể giảm số đơn vị cảnh báo, song không xóa nhu cầu hiểu 400 nhóm dữ liệu. Nếu 400 nhóm là do ID ngắn hạn không cần thiết, cần sửa thiết kế nhóm thay vì chỉ gộp thông báo.
+Keeping 400 evaluation groups while notifying by 2 regions can reduce alert units, yet does not remove the need to understand 400 data groups. If 400 groups stem from unnecessary ephemeral IDs, fix the grouping design rather than just collapsing notifications.
 
-### 7.2. Thiếu tag có thể làm mất đối tượng cần theo dõi
+### 7.2. Missing tags can hide targets needing monitoring
 
-Nếu truy vấn cần `region` và `queue`, kiểm tra nguồn gửi có đủ cả hai. Với metric monitor, các nhóm `N/A` do thiếu tag không được đưa vào monitor như trong một số biểu đồ dashboard. Có dữ liệu trên dashboard chưa bảo đảm monitor đang đánh giá đủ cùng những đối tượng đó. [Khắc phục thiếu tag và No Data](https://docs.datadoghq.com/monitors/guide/troubleshooting-no-data/)
+If the query needs `region` and `queue`, verify emitters include both. For metric monitors, `N/A` groups from missing tags are not evaluated in the monitor like they appear on some dashboard charts. Seeing data on a dashboard does not guarantee the monitor evaluates all those targets. [Troubleshooting Missing Tags and No Data](https://docs.datadoghq.com/monitors/guide/troubleshooting-no-data/)
 
-Ví dụ, một collector mới gửi queue depth nhưng quên tag `region`. Việc thêm `region` vào `group by` để tăng chi tiết có thể làm số nhóm quan sát được giảm ngoài ý muốn. Trước khi kết luận hệ thống đã khỏe hơn, đối chiếu tập đối tượng dự kiến với các nhóm thực sự xuất hiện.
+For instance, a new collector emits queue depth but omits the `region` tag. Adding `region` to `group by` for more detail can unintentionally shrink the observed group set. Before concluding the system is healthier, reconcile expected targets against groups actually appearing.
 
-Nhóm chưa từng gửi dữ liệu cũng khác nhóm đã báo rồi ngừng. Monitor dựa trên dữ liệu quan sát không tự biết mọi giá trị queue mà tổ chức dự định phải có. Nếu cần phát hiện thiếu một tập đối tượng cố định, cần có danh mục hoặc tín hiệu kỳ vọng tương ứng để kiểm tra độ bao phủ.
+A group that has never sent data also differs from one that reported and then stopped. Monitors relying on observed data do not automatically know every queue value an organization intends to exist. If you need to detect absence of a fixed set of targets, you need a corresponding catalog or expected signal to check coverage.
 
-### 7.3. Giới hạn nhóm khác nhau theo loại monitor
+### 7.3. Group limits differ by monitor type
 
-Không áp một con số giới hạn cho mọi loại monitor. Logs monitor có cơ chế top values và giới hạn nhóm phụ thuộc cấu hình phân nhóm; khi thêm nhiều chiều, không được mặc định mọi tổ hợp đều được đánh giá. [Group by trong Log Monitor](https://docs.datadoghq.com/monitors/types/log/#define-the-search-query)
+Do not assume a single numeric limit across all monitor types. Logs monitors have top-values mechanics and group limits depending on grouping setup; when adding dimensions, do not assume every combination is evaluated. [Group by in Log Monitors](https://docs.datadoghq.com/monitors/types/log/#define-the-search-query)
 
-Ví dụ, cần bảo vệ một queue ít lưu lượng nhưng quan trọng. Nếu truy vấn chỉ chọn những nhóm đứng đầu theo lượng log, queue đó có thể không nằm trong tập quan sát ở một thời điểm. Xem trước những nhóm được trả về và cân nhắc tách phạm vi rõ cho đối tượng quan trọng, thay vì chỉ tin vào tổng số kết quả lớn.
+For instance, you need to protect a low-traffic yet critical queue. If the query selects only top groups by log volume, that queue may fall outside the observed set at some point. Preview returned groups and consider carving out an explicit scope for critical targets rather than trusting a large total result limit.
 
-## 8. Theo dõi chuyển trạng thái ở đúng cấp nhóm
+## 8. Track State Transitions at the Right Group Level
 
-Một monitor có thể đang ở trạng thái cảnh báo vì một phần các nhóm vi phạm. Đọc mỗi dòng tổng quan “Alert” chưa đủ để biết mọi host hoặc queue đều có vấn đề.
+A monitor may be alerting because a subset of groups is violating. Reading just the summary "Alert" banner is not enough to know whether every host or queue has an issue.
 
-Với multi alert, theo dõi từng nhóm cảnh báo. Với simple alert, trạng thái được theo dõi ở một nhóm chung. Kết quả đánh giá và trạng thái monitor cũng không phải luôn là cùng một khái niệm, nhất là khi thiếu dữ liệu hoặc có tùy chọn khôi phục. [Cách Datadog theo dõi trạng thái monitor](https://docs.datadoghq.com/monitors/guide/troubleshooting-monitor-alerts/)
+With multi alert, track each alert group. With simple alert, state is tracked on one shared group. Evaluation outcome and monitor state are also not always identical concepts, especially with missing data or recovery options. [How Datadog Tracks Monitor State](https://docs.datadoghq.com/monitors/guide/troubleshooting-monitor-alerts/)
 
-Xét diễn tiến giả định chỉ có hai queue, cùng một region. Bảng mô tả cách suy luận về phạm vi xử lý, không dự đoán số thông báo thật khi có renotify, warning, downtime hoặc missing data:
+Consider a hypothetical progression with only two queues in the same region. The table illustrates reasoning about remediation scope, not predicting exact notification counts when renotify, warning, downtime, or missing data apply:
 
-| Mốc | payment | refund | Điều cần hiểu |
+| Time | payment | refund | What to understand |
 |---|---|---|---|
-| T0 | Bình thường | Bình thường | Chưa có vi phạm ở hai nhóm |
-| T1 | Vi phạm | Bình thường | Có một nhóm cần xử lý |
-| T2 | Vi phạm | Vi phạm | Số nhóm bị ảnh hưởng tăng; simple alert vẫn là một phạm vi chung |
-| T3 | Bình thường | Vi phạm | payment phục hồi không chứng minh refund đã phục hồi |
-| T4 | Bình thường | Bình thường | Kiểm tra điều kiện khôi phục của phạm vi cảnh báo đã chọn |
+| T0 | Normal | Normal | Neither group is violating |
+| T1 | Violating | Normal | One group needs handling |
+| T2 | Violating | Violating | Affected group count increased; simple alert stays one shared scope |
+| T3 | Normal | Violating | `payment` recovering does not prove `refund` recovered |
+| T4 | Normal | Normal | Verify recovery condition of the chosen alert scope |
 
-Nếu chọn multi alert theo `region,queue`, người trực có thể theo dõi riêng vòng đời xử lý của payment và refund. Nếu chọn theo `region`, họ cần xem các subgroup để biết queue nào còn ảnh hưởng. Nếu chọn simple alert, thông báo chung cần dẫn tới danh sách nhóm để tránh kết luận “mọi thứ đã ổn” từ một đối tượng vừa hồi phục.
+Choosing multi alert by `region,queue` lets responders track `payment` and `refund` lifecycles independently. Choosing by `region` requires inspecting subgroups to see which queue remains affected. Choosing simple alert requires the shared message to link to the group list to avoid concluding "everything is fine" when one target recovers.
 
-Khi kiểm tra trạng thái, giữ cùng cửa sổ và nhóm với sự kiện đang điều tra. Trang trạng thái monitor có các chế độ xem dữ liệu đánh giá, dữ liệu nguồn và chuyển trạng thái để hỗ trợ đối chiếu. [Monitor Status Page](https://docs.datadoghq.com/monitors/status/status_page/)
+When inspecting state, keep the same window and group as the incident under investigation. The monitor status page provides views for evaluated data, source data, and state transitions to aid reconciliation. [Monitor Status Page](https://docs.datadoghq.com/monitors/status/status_page/)
 
-Một đối tượng biến mất khỏi danh sách nhóm không tự chứng minh đã sửa xong. Nó có thể ngừng gửi và bị loại khỏi trạng thái sau thời gian lưu nhóm. Ghi rõ đang quan sát “có dữ liệu bình thường”, “không có dữ liệu” hay “không còn được theo dõi trong danh sách hiện tại”.
-## 9. Nhóm mới, nhóm mất dữ liệu và nhắc lại cảnh báo
+A target vanishing from the group list does not prove it was fixed. It may have stopped reporting and been evicted from state after group retention elapsed. Explicitly distinguish "reporting normal data," "no data," and "no longer tracked in the current list."
 
-Các hệ thống autoscaling tạo và hủy đối tượng thường xuyên. Nếu phân nhóm theo host, pod hoặc container, cần xem hành vi của nhóm mới và nhóm ngừng báo dữ liệu trước khi đưa monitor vào sử dụng.
+## 9. New Groups, Missing-Data Groups, and Renotify
+
+Autoscaling systems create and destroy targets frequently. When grouping by host, pod, or container, check how new groups and groups that stop reporting behave before putting the monitor into use.
 
 ### 9.1. New group delay
 
-`new_group_delay` cho phép chờ trước khi cảnh báo với nhóm mới, chẳng hạn để ứng dụng có thời gian khởi động. Đây là tùy chọn theo nhóm; nó khác `evaluation_delay`, vốn dịch khoảng thời gian dữ liệu được đánh giá về trước. [Các tùy chọn delay của monitor](https://docs.datadoghq.com/monitors/guide/monitor_api_options/)
+`new_group_delay` waits before alerting on a newly appeared group, e.g., to give an application startup time. It is a per-group option; it differs from `evaluation_delay`, which shifts the evaluated data range backward. [Monitor Delay Options](https://docs.datadoghq.com/monitors/guide/monitor_api_options/)
 
-Ví dụ, một worker mới có thể tăng mức bận trong giai đoạn khởi động. Nếu hiện tượng đó bình thường và không gây ảnh hưởng, một khoảng chờ phù hợp có thể giảm cảnh báo không có ích. Nhưng nếu mỗi lần lỗi lại tạo ra một host mới, delay quá dài có thể làm giảm khả năng phát hiện những lỗi tồn tại ngắn.
+For example, a new worker may spike in busyness during startup. If that behavior is normal and harmless, an appropriate delay can cut unhelpful alerts. Yet if every failure spawns a new host, an overly long delay can blunt detection of short-lived failures.
 
-Đừng đổi chiều nhóm liên tục rồi đánh giá chất lượng monitor chỉ qua việc “hết thông báo”. Kiểm tra nhóm nào đã thành nhóm mới, nhóm nào không còn có dữ liệu và những đối tượng nào chưa được đánh giá như trước.
+Do not keep switching group dimensions and judge monitor quality simply by "notifications stopped." Check which groups became new groups, which lost data, and which targets stopped being evaluated as before.
 
-### 9.2. Group retention không phải thời gian giữ metric
+### 9.2. Group retention is not metric retention
 
-Group retention nói về việc giữ nhóm trong trạng thái monitor sau khi nhóm ngừng báo dữ liệu; nó không phải retention của metrics, logs hay traces. Khả năng tùy chỉnh phụ thuộc loại monitor và lựa chọn missing data. [Group retention time](https://docs.datadoghq.com/monitors/configuration/#group-retention-time)
+Group retention governs how long a group stays in monitor state after it stops reporting data; it is not the retention of metrics, logs, or traces. Configurability depends on monitor type and missing-data choices. [Group retention time](https://docs.datadoghq.com/monitors/configuration/#group-retention-time)
 
-Nếu một queue biến mất khỏi nguồn, cần biết đó là thay đổi hợp lệ hay mất telemetry. Việc nhóm còn hiển thị, bị gỡ khỏi trạng thái hoặc được tự khôi phục phải được diễn giải theo cấu hình thực tế. Không dùng việc dọn nhóm khỏi giao diện như bằng chứng rằng công việc trong queue đã được xử lý xong.
+If a queue disappears from the source, determine whether that is a valid change or lost telemetry. Whether the group stays visible, gets removed from state, or auto-resolves must be interpreted according to actual configuration. Do not treat UI group cleanup as proof that queued work finished.
 
-### 9.3. Renotify là quyết định khác với simple hay multi
+### 9.3. Renotify is a separate decision from simple vs. multi
 
-Renotify điều khiển việc nhắc lại khi cảnh báo chưa được giải quyết. Vì vậy, giảm số nhóm thông báo không tự loại bỏ mọi tin lặp; một cảnh báo chung vẫn có thể được nhắc lại theo cấu hình. [Tùy chọn renotify](https://docs.datadoghq.com/monitors/guide/monitor_api_options/)
+Renotify controls reminders when an alert remains unresolved. Thus, reducing notification groups does not automatically eliminate all repeat messages; a shared alert can still renotify as configured. [Renotify Option](https://docs.datadoghq.com/monitors/guide/monitor_api_options/)
 
-Hãy thiết kế theo nhu cầu phản ứng: nhóm nào cần cảnh báo riêng, khi nào cần nhắc lại và ai chịu trách nhiệm. Nếu không có ai có thể hành động theo queue, tạo hàng trăm đơn vị cảnh báo queue rồi nhắc lại thường xuyên sẽ không giúp giải quyết sự cố nhanh hơn.
+Design around response needs: which groups need separate alerts, when reminders are warranted, and who is accountable. If nobody can act per queue, generating hundreds of queue alert units and renotifying often will not resolve incidents any faster.
 
-## 10. Nội dung thông báo phải khớp với nhóm cảnh báo
+## 10. Notification Content Must Match Alert Grouping
 
-Với multi alert, thông báo nên cho biết đối tượng nào đang vi phạm và bước kiểm tra tiếp theo. Biến tag/thuộc tính lấy ngữ cảnh từ nhóm đã cấu hình; hãy dùng danh sách biến được giao diện cung cấp và kiểm tra giá trị thực tế. [Biến thông báo của Datadog](https://docs.datadoghq.com/monitors/notify/variables/)
+With multi alert, the notification should indicate which target is violating and the next check step. Tag/attribute variables pull context from the configured groups; use variables provided in the UI list and verify real rendered values. [Datadog Notification Variables](https://docs.datadoghq.com/monitors/notify/variables/)
 
-### 10.1. Thông điệp cho từng region/queue
+### 10.1. Message per `region/queue`
 
-Giả sử truy vấn và nhóm thông báo đều giữ `region,queue`, có thể dùng mẫu minh họa:
+Assuming both query and notification grouping keep `region,queue`, an illustrative template could be:
 
 ```text
 {{#is_alert}}
-Queue {{queue.name}} tại {{region.name}} đang có backlog vượt điều kiện.
+Queue {{queue.name}} in {{region.name}} has backlog exceeding condition.
 
-Kiểm tra:
-- Tốc độ đưa công việc vào và tốc độ consumer xử lý.
-- Tuổi công việc cũ nhất và lỗi consumer.
-- Các phụ thuộc liên quan trong cùng cửa sổ.
+Check:
+- Enqueue rate vs. consumer processing rate.
+- Oldest job age and consumer errors.
+- Related dependencies within the same window.
 {{/is_alert}}
 
 {{#is_recovery}}
-Phạm vi queue {{queue.name}} tại {{region.name}} đã chuyển sang khôi phục
-trong monitor này. Xem lại cửa sổ dữ liệu và công việc còn chờ.
+Scope queue {{queue.name}} in {{region.name}} transitioned to recovery
+in this monitor. Re-check data window and remaining queued work.
 {{/is_recovery}}
 ```
 
-Mẫu không chứa địa chỉ người nhận hoặc liên kết giả. Trong cấu hình thật, thêm runbook và dashboard của nhóm khi đã có. Các điều kiện message không thay thế việc cấu hình threshold, missing data hoặc định tuyến thông báo.
+This template contains no recipient addresses or fake links. In a real config, add the team's runbook and dashboard once available. Message conditionals do not replace configuring thresholds, missing data, or notification routing.
 
-### 10.2. Thông điệp khi chỉ thông báo theo region
+### 10.2. Message when notifying only by `region`
 
-Nếu chỉ giữ `region` làm nhóm cảnh báo, dùng cách diễn đạt phù hợp:
-
-```text
-Một hoặc nhiều queue tại {{region.name}} đang vi phạm điều kiện backlog.
-Mở trạng thái monitor để xem subgroup queue đang ảnh hưởng.
-Đánh giá phạm vi chung của region trước khi xử lý từng queue.
-```
-
-Không viết “queue duy nhất đang lỗi” trong thông báo gộp. Cũng không hứa luôn hiển thị một queue cụ thể nếu ngữ cảnh hiện tại đại diện cho nhiều queue. Muốn liệt kê đầy đủ nhóm ảnh hưởng, kiểm tra trang trạng thái thay vì suy luận từ một giá trị được render trong tin nhắn.
-
-Với simple alert toàn phạm vi, thông điệp có thể là “Có nhóm queue/region vi phạm; xem danh sách nhóm và cửa sổ đánh giá”. Người nhận phải biết đây là thông báo tổng hợp, không phải khẳng định tất cả đối tượng đều đang lỗi.
-
-### 10.3. Kiểm tra cả thông báo khôi phục và thiếu dữ liệu
-
-Một message đẹp ở trạng thái Alert chưa đủ. Nếu monitor khôi phục khi không có dữ liệu phù hợp, phần dữ liệu kèm thông báo có thể khác lúc cảnh báo. Kiểm tra biến nhóm và cách diễn đạt ở cả recovery; tài liệu Datadog lưu ý các message khôi phục do thiếu dữ liệu không chứa cùng dữ liệu sự kiện như lúc có bản ghi. [Biến nhóm và recovery](https://docs.datadoghq.com/monitors/notify/variables/#attribute-and-tag-variables)
-
-Không dùng một thông báo “đã khôi phục” để khẳng định đã xác minh nguyên nhân gốc. Nó chỉ phản ánh trạng thái theo logic monitor và cấu hình đã chọn. Người vận hành vẫn cần kiểm tra ảnh hưởng thực tế và dữ liệu hỗ trợ.
-
-## 11. Chọn mức gộp theo câu hỏi và người xử lý
-
-Có thể quyết định qua ba câu hỏi tuần tự:
-
-1. **Cần giữ kết quả riêng đến mức nào để không bỏ sót ảnh hưởng?** Câu này quyết định nhóm truy vấn.
-2. **Những đối tượng nào cần được xử lý độc lập?** Câu này giúp chọn nhóm cảnh báo.
-3. **Người nhận cần chi tiết gì để bắt đầu hành động?** Câu này quyết định thông điệp và liên kết điều tra.
-
-| Tình huống | Cách cân nhắc |
-|---|---|
-| Nhiều queue cùng đội phụ trách, hành động đầu tiên giống nhau | Giữ nhóm đánh giá nếu cần, gộp thông báo chung hoặc theo region |
-| Mỗi queue có đội phụ trách và vòng đời xử lý riêng | Multi alert theo queue cùng chiều nhận diện cần thiết |
-| Sự cố cục bộ phải phát hiện dù lưu lượng nhỏ | Tránh chỉ dựa vào số tổng hoặc trung bình toàn tập |
-| Nhóm là ID ngắn hạn, nhiều giá trị | Xem lại thiết kế nhóm trước khi chỉnh renotify |
-| Các đối tượng có ngưỡng hoặc quy trình hoàn toàn khác | Cân nhắc các monitor riêng với phạm vi và mục tiêu rõ |
-| Cần theo dõi một region độc lập | Lọc hoặc nhóm theo region; giữ các chiều chi tiết thật sự cần |
-
-Simple alert phù hợp khi một phạm vi chung có thể đại diện cho công việc vận hành. Multi alert phù hợp khi cần phân biệt và xử lý riêng những nhóm có cùng logic đánh giá. Chọn đúng mức chi tiết giúp thông báo ít hơn mà vẫn giữ bằng chứng cần thiết.
-
-Ví dụ, khi cùng một phụ thuộc làm mười queue cùng backlog, gộp theo region có thể phù hợp với cách phối hợp xử lý. Nhưng nếu một queue chứa tác vụ có thời hạn riêng rất nghiêm ngặt, nó có thể cần một monitor hoặc chính sách riêng. Không dùng một cấu hình chung để che mất khác biệt quan trọng của nghiệp vụ.
-
-## 12. Thực hành với cùng dữ liệu và ba cách thông báo
-
-Thực hành trong môi trường học với metric đã có hoặc dữ liệu mô phỏng được chuẩn bị trước. Không cần gây lỗi production hoặc gửi cảnh báo vào kênh trực thật.
-
-### Bước 1: Xác định hợp đồng dữ liệu
-
-Dùng một metric gauge có các tag ổn định như `env`, `region`, `queue`. Ghi rõ:
+If keeping only `region` as the alert group, phrase accordingly:
 
 ```text
-Metric thực tế:
-Đơn vị:
-Nguồn có thẩm quyền cho mỗi đối tượng:
-Tag bắt buộc:
-Tập region/queue dự kiến:
-Tần suất gửi và độ trễ quan sát được:
+One or more queues in {{region.name}} are violating the backlog condition.
+Open monitor status to view affected queue subgroups.
+Assess overall region scope before handling individual queues.
 ```
 
-Nếu dùng tên metric minh họa của bài, phải tự có nguồn tạo metric đó trong môi trường thực hành; chỉ dán truy vấn không làm dữ liệu xuất hiện.
+Do not write "the single failing queue is" in a grouped notification. Nor promise to always display one specific queue when the current context represents multiple queues. To list all affected groups, check the status page rather than inferring from one rendered message value.
 
-### Bước 2: Cố định ý nghĩa truy vấn
+For a scope-wide simple alert, the message could say "One or more queue/region groups are violating; see the group list and evaluation window." Recipients must know it is an aggregated alert, not a claim that every target is failing.
 
-Chọn phạm vi, cửa sổ, phép tổng hợp và nhóm theo `region,queue`. Dùng một cửa sổ có nhóm bình thường và nhóm vi phạm, hoặc chuẩn bị một bảng kết quả mô phỏng tương tự phần 4.
+### 10.3. Test recovery and missing-data notifications too
 
-Ghi số nhóm thực sự xuất hiện. Đối chiếu với đối tượng dự kiến, bao gồm trường hợp thiếu tag. Chưa xác nhận độ bao phủ thì chưa dùng số “không có cảnh báo” để kết luận hệ thống bình thường.
+A polished Alert-state message is not enough. If a monitor recovers when matching data is absent, payload data accompanying the notification can differ from alert time. Test group variables and phrasing on recovery too; Datadog documentation notes recovery messages triggered by missing data do not carry the same event payload as when records exist. [Group Variables and Recovery](https://docs.datadoghq.com/monitors/notify/variables/#attribute-and-tag-variables)
 
-### Bước 3: So sánh ba chính sách
+Do not use a "recovered" message to claim root cause is verified. It only reflects state per monitor logic and chosen settings. Operators still need to verify real impact and supporting data.
 
-Giữ truy vấn không đổi, lần lượt mô tả hoặc thử trong monitor học tập:
+## 11. Choosing Grouping Level by Question and Responder
 
-| Chính sách | Đơn vị cảnh báo dự kiến với dữ liệu phần 4 |
+You can decide via three sequential questions:
+
+1. **How finely must results stay separated to avoid hiding impact?** This decides query grouping.
+2. **Which targets need independent remediation?** This guides alert grouping.
+3. **What details do recipients need to start acting?** This decides message content and investigation links.
+
+| Situation | Consideration |
 |---|---|
-| Simple alert | Một phạm vi chung có vi phạm |
-| Multi alert theo region/queue | Ba tổ hợp vi phạm có đơn vị cảnh báo riêng |
-| Multi alert theo region | Hai region có phạm vi cảnh báo; queue vẫn là chi tiết điều tra |
+| Multiple queues share one owning team and first action | Keep evaluation groups if needed; consolidate alerts globally or by region |
+| Each queue has its own owning team and remediation lifecycle | Multi alert by queue with necessary identifying dimensions |
+| Localized incidents must be caught despite small traffic | Avoid relying solely on global sums or averages |
+| Groups are short-lived, high-cardinality IDs | Redesign grouping before tuning renotify |
+| Targets have completely different thresholds or workflows | Consider separate monitors with clear scopes and goals |
+| Need to track one region independently | Filter or group by region; keep only genuinely needed detail dimensions |
 
-Đây là số **đơn vị cảnh báo theo dữ liệu minh họa**, không phải số tin nhắn phải xuất hiện trong mọi lần kiểm thử. Khi thử thông báo thật trong môi trường đã thống nhất, ghi cả trạng thái ban đầu, chuyển trạng thái, renotify và các điều kiện mute/downtime liên quan.
+Simple alert fits when one shared scope can represent the operational work. Multi alert fits when groups sharing evaluation logic must be distinguished and handled independently. Picking the right granularity cuts noise while preserving necessary evidence.
 
-### Bước 4: Kiểm tra phục hồi từng phần
+For example, when one shared dependency backs up ten queues at once, grouping by region can fit coordinated response. Yet if one queue holds tasks with a strict dedicated deadline, it may need its own monitor or policy. Do not use one generic setup to mask critical business differences.
 
-Dùng lịch sử hoặc dữ liệu mô phỏng để kiểm tra tình huống một queue trở lại bình thường còn queue khác vẫn vi phạm. Trả lời:
+## 12. Practice with the Same Data and Three Notification Modes
 
-- Phạm vi nào đã phục hồi?
-- Phạm vi nào còn cần xử lý?
-- Thông điệp có diễn đạt đúng mức gộp hiện tại không?
-- Người đọc có tìm được các subgroup đang ảnh hưởng không?
+Practice in a learning environment with existing metrics or prepared synthetic data. You do not need to break production or send alerts to real on-call channels.
 
-Một lần gửi test message thành công chỉ xác minh đường gửi và nội dung ở một mức nhất định. Nó chưa chứng minh monitor đánh giá đúng mọi nhóm hoặc khôi phục đúng theo dữ liệu.
+### Step 1: Define the data contract
 
-### Bước 5: Kiểm tra thay đổi nhóm
-
-Thử phân tích ba tình huống bổ sung trong môi trường học:
-
-1. Một nhóm mới xuất hiện và đang trong giai đoạn khởi động.
-2. Một nhóm đã có ngừng gửi dữ liệu.
-3. Một nguồn gửi thiếu một tag bắt buộc.
-
-Ghi monitor dự kiến xử lý thế nào và quan sát thực tế nếu có thể kiểm thử. Nếu chỉ mô phỏng trên giấy, đánh dấu đó là dự đoán chưa kiểm chứng, không ghi thành kết quả đã đo từ Datadog.
-
-### Bước 6: Lưu quyết định vận hành
+Use a gauge metric with stable tags such as `env`, `region`, and `queue`. Record explicitly:
 
 ```text
-Câu hỏi cần phát hiện:
-Phạm vi dữ liệu:
-Nhóm truy vấn:
-Phép tổng hợp và cửa sổ:
-Nhóm cảnh báo / notify_by:
-Lý do cần mức gộp này:
-Biến thông báo đã kiểm tra:
-Cách xử lý nhóm mới và thiếu dữ liệu:
-Người nhận và hành động đầu tiên, nếu đã thống nhất:
-Giới hạn độ bao phủ và số nhóm:
-Kết quả kiểm thử theo từng tình huống:
+Actual metric:
+Unit:
+Authoritative source per target:
+Mandatory tags:
+Expected region/queue set:
+Observed emission frequency and latency:
 ```
 
-## 13. Những dấu hiệu cho thấy cần xem lại cách nhóm
+If using the lesson's illustrative metric name, you must have an emitter producing it in the lab environment; pasting a query alone will not generate data.
 
-| Dấu hiệu | Điểm cần kiểm tra trước |
+### Step 2: Lock query semantics
+
+Choose scope, window, aggregation, and grouping by `region,queue`. Pick a window containing both healthy and violating groups, or prepare a simulated result table similar to Section 4.
+
+Record how many groups actually appear. Reconcile against expected targets, including missing-tag cases. Until coverage is verified, do not cite "zero alerts" as proof the system is healthy.
+
+### Step 3: Compare three policies
+
+Keeping the query unchanged, describe or test in a learning monitor:
+
+| Policy | Expected alert units for Section 4 data |
 |---|---|
-| Một host rất xấu nhưng monitor tổng vẫn bình thường | Truy vấn có đang lấy trung bình toàn tập thay vì đánh giá từng host? |
-| Có nhiều thông báo gần giống nhau | Chiều thông báo có quá chi tiết so với cách xử lý? |
-| Tăng group by thì một số đối tượng biến mất | Nguồn có thiếu tag, bị giới hạn nhóm hoặc không còn khớp bộ lọc? |
-| Một nhóm phục hồi nhưng sự cố chưa hết | Đang xem trạng thái nhóm con hay cả phạm vi gộp? |
-| Không thấy nhóm nào dù dashboard có dữ liệu | Cùng bộ lọc, thời gian và tag bắt buộc chưa; có nhóm N/A không? |
-| Tin nhắn hiển thị thiếu tên queue | Biến có phù hợp với nhóm cảnh báo và ngữ cảnh chuyển trạng thái không? |
-| Chuyển sang simple vẫn còn tin lặp | Kiểm tra renotify, chuyển trạng thái và các monitor trùng mục tiêu |
-| Giảm số chiều mà kết quả số thay đổi | Đã thay nhóm truy vấn thay vì chỉ thay nhóm thông báo? |
+| Simple alert | One shared scope in violation |
+| Multi alert by `region/queue` | Three violating combinations as separate alert units |
+| Multi alert by `region` | Two regions as alert scopes; `queue` remains investigation detail |
 
-Một cấu hình tốt giữ được đúng đơn vị đánh giá và gửi thông tin ở mức người nhận có thể hành động. Hãy bắt đầu từ ý nghĩa dữ liệu, giữ các nhóm cần thiết để phát hiện ảnh hưởng, rồi chọn simple hoặc multi alert cùng mức gộp thông báo phù hợp. Khi cần giảm tiếng ồn, kiểm tra ba lớp cấu hình riêng để tránh làm mất khả năng phát hiện sự cố cục bộ.
+These are **alert units per the illustrative data**, not the message count guaranteed in every test. When running real test notifications in an agreed environment, record initial state, transitions, renotify, and relevant mute/downtime settings.
+
+### Step 4: Verify partial recovery
+
+Use history or synthetic data to test when one queue returns to normal while another remains in violation. Answer:
+
+- Which scope recovered?
+- Which scope still needs attention?
+- Does the message accurately express the active grouping level?
+- Can readers locate affected subgroups?
+
+One successful test message send only verifies the delivery path and template at one level. It does not prove the monitor evaluates every group accurately or recovers properly from data.
+
+### Step 5: Test group changes
+
+Analyze three additional cases in the learning environment:
+
+1. A new group appears and is in startup.
+2. An existing group stops sending data.
+3. An emitter omits a mandatory tag.
+
+Record how the monitor is expected to behave and what is actually observed if testable. If modeled only on paper, mark it as an unverified prediction rather than logging it as an observed Datadog measurement.
+
+### Step 6: Save the operational decision
+
+```text
+Question to detect:
+Data scope:
+Query grouping:
+Aggregation and window:
+Alert grouping / notify_by:
+Why this grouping level is needed:
+Verified notification variables:
+New group and missing-data handling:
+Recipients and first action, if agreed:
+Coverage and group-count limits:
+Test results by scenario:
+```
+
+## 13. Signs That Grouping Needs Review
+
+| Sign | What to check first |
+|---|---|
+| One host is very bad yet overall monitor stays normal | Is the query averaging across the whole fleet instead of per host? |
+| Many nearly identical notifications arrive | Are notification dimensions finer than how teams remediate? |
+| Adding `group by` makes some targets vanish | Are emitters missing tags, hitting group limits, or excluded by filters? |
+| One group recovers yet the incident is not over | Are you looking at a subgroup state or the entire consolidated scope? |
+| No groups appear despite dashboard data | Do filters, time ranges, and mandatory tags match; are there `N/A` groups? |
+| Message omits queue name | Do variables match alert grouping and transition context? |
+| Switching to simple alert still sends repeat messages | Check renotify, state transitions, and overlapping monitors |
+| Reducing dimensions changes numeric values | Did you change query grouping instead of only notification grouping? |
+
+A solid configuration keeps the evaluation unit accurate and delivers information at a level recipients can act on. Start from data semantics, retain groups necessary to detect impact, then select simple or multi alert with fitting notification grouping. When reducing noise, inspect all three config layers separately so you do not blind yourself to localized incidents.

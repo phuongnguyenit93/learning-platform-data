@@ -1,72 +1,72 @@
-# Điều tra GC, memory pressure và lỗi ứng dụng tái xuất hiện
+# Investigating GC, Memory Pressure, and Recurring Application Errors
 
-Một dịch vụ Java có thể chậm dần, tăng bộ nhớ rồi tạm ổn sau khi restart. Vài giờ sau, timeout và exception lại xuất hiện. Chuỗi sự kiện này tạo ra một giả thuyết hữu ích, nhưng chưa đủ để kết luận dịch vụ bị memory leak hoặc GC là nguyên nhân gốc.
+A Java service can gradually slow down, consume more memory, and temporarily stabilize after a restart. A few hours later, timeouts and exceptions reappear. This pattern suggests a useful hypothesis, but it is not enough to conclude the service has a memory leak or that GC is the root cause.
 
-Bài thực hành dùng Datadog để nối runtime metrics, metrics của tiến trình/container, APM traces, logs và profiles trong cùng một cuộc điều tra. Đối tượng minh họa là ứng dụng Spring Boot `orders-api` trong môi trường `lab`. Người học sẽ tạo tải có giới hạn, xác định từng JVM, phân biệt cấp phát tạm thời với dữ liệu được giữ lại, rồi kiểm tra lỗi tái xuất hiện theo phiên bản.
+This hands-on lab uses Datadog to connect runtime metrics, process/container metrics, APM traces, logs, and profiles within a single investigation. The illustrative subject is the Spring Boot application `orders-api` in the `lab` environment. Learners generate bounded load, identify each JVM, distinguish transient allocations from retained data, and verify recurring errors across versions.
 
-Các số liệu và tình huống trong bài là dữ liệu minh họa do bài học đặt ra. Khi áp dụng, ghi lại kết quả thực tế của môi trường; không dùng các số này làm ngưỡng mặc định cho hệ thống khác.
+The numbers and scenarios here are illustrative examples defined by the lab. When applying them, record your environment's actual measurements; do not use these figures as default thresholds for other systems.
 
-## 1. Kết quả cần đạt và phạm vi thực hành
+## 1. Required outcomes and lab scope
 
-Khi hoàn thành, bạn cần trả lời được năm câu hỏi bằng bằng chứng:
+Upon completion, you should be able to answer five questions with evidence:
 
-1. Bộ nhớ nào đang tăng: Java heap, vùng ngoài heap, bộ nhớ tiến trình hay bộ nhớ được tính cho container?
-2. GC đang thu hồi hiệu quả hay tiêu tốn nhiều tài nguyên trong khi lượng dữ liệu còn sống tiếp tục tăng?
-3. Độ trễ và lỗi xuất hiện trước hay sau biến động bộ nhớ/GC, trên JVM nào?
-4. Lỗi mới có đến từ bản sửa, từ instance cũ, từ dữ liệu cũ được xử lý lại hay từ một nguyên nhân khác?
-5. Sau thay đổi, hệ thống ổn định dưới điều kiện nào và còn điều gì chưa được chứng minh?
+1. Which memory layer is growing: Java heap, off-heap areas, process memory, or memory accounted to the container?
+2. Is GC reclaiming efficiently, or consuming heavy resources while live data keeps growing?
+3. Did latency and errors appear before or after memory/GC shifts, and on which JVM?
+4. Do new errors come from the fix build, an old instance, reprocessed old data, or another cause?
+5. After the change, under what conditions is the system stable, and what remains unproven?
 
-Bộ đầu ra của buổi thực hành gồm một dashboard điều tra, một timeline có mốc thời gian tuyệt đối, bảng giả thuyết, liên kết đến các bằng chứng và kết luận kiểm chứng bản sửa. Bạn có thể lưu phần diễn giải trong Notebook hoặc tài liệu vận hành của nhóm.
+Lab deliverables include an investigation dashboard, a timeline with absolute timestamps, a hypothesis table, links to evidence, and a fix-verification conclusion. You can keep the write-up in a Datadog Notebook or your team's operational documentation.
 
-Bài học giả định ứng dụng đã chạy được và đã có đường gửi dữ liệu đến Datadog. Nếu chỉ có traces mà chưa có runtime metrics hoặc profiles, hoàn thành bước kiểm tra tín hiệu trước khi tạo tải. Thiếu một nguồn dữ liệu phải được ghi thành giới hạn quan sát.
+This lab assumes the application already runs and sends data to Datadog. If you have traces but lack runtime metrics or profiles, complete the signal verification step before generating load. Any missing data source must be documented as an observation limit.
 
-Dùng một môi trường thử nghiệm có hạn mức tài nguyên riêng. Không cần gây cạn bộ nhớ hay làm chết tiến trình để đạt mục tiêu học tập. Một đường heap tăng có giới hạn vẫn đủ để luyện cách đặt giả thuyết và phân biệt các dạng áp lực bộ nhớ.
+Use a test environment with dedicated resource limits. You do not need to exhaust memory or crash processes to achieve the learning goals. A bounded upward heap trend is sufficient to practice forming hypotheses and distinguishing forms of memory pressure.
 
-## 2. Vẽ bản đồ bộ nhớ trước khi nhìn phần trăm sử dụng
+## 2. Mapping memory layers before reading utilization percentages
 
-Ba lớp quan sát thường xuất hiện cạnh nhau nhưng đo những đại lượng khác nhau:
+Three observation layers often sit side by side yet measure different quantities:
 
-| Lớp | Câu hỏi cần trả lời | Cách hiểu trong cuộc điều tra |
+| Layer | Question to answer | How to interpret in an investigation |
 | --- | --- | --- |
-| Java heap | Bao nhiêu không gian heap đang dùng, đã committed và có thể mở rộng đến đâu? | Gắn với đối tượng Java và hoạt động thu gom |
-| Tiến trình JVM | Tiến trình chiếm bộ nhớ vật lý như thế nào? | Bao gồm nhiều thành phần ngoài heap |
-| Container hoặc máy chủ | Cơ chế giới hạn đang tính những khoản bộ nhớ nào? | Phải đọc định nghĩa metric và phạm vi giới hạn cụ thể |
+| Java heap | How much heap space is used, committed, and able to expand? | Tied to Java objects and garbage collection |
+| JVM process | How much physical memory does the process occupy? | Includes many components outside the heap |
+| Container or host | Which memory items is the limit mechanism counting? | Must check the exact metric definition and limit scope |
 
-Heap used, committed và maximum không phải ba khoản để cộng. Used là phần đang sử dụng trong heap; committed là dung lượng JVM đã cam kết cho heap; maximum là giới hạn heap được báo cáo. Tương tự, không cộng RSS của tiến trình với heap used để tính “tổng bộ nhớ”, vì có phần chồng lấn.
+Heap used, committed, and maximum are not three separate buckets to add together. Used is the active portion in the heap; committed is the capacity the JVM has reserved for the heap; maximum is the reported heap limit. Likewise, do not add process RSS to heap used to compute "total memory," because they overlap.
 
-Ngoài heap, cần nghĩ đến direct buffers, metaspace, code cache, stack của các thread và bộ nhớ native. Đây là danh sách định hướng điều tra, không phải một công thức kế toán có thể áp dụng bằng cách cộng mọi metric đang thấy. Một số phép đo không có cùng cách tính, thời điểm lấy mẫu hoặc phạm vi.
+Beyond the heap, consider direct buffers, metaspace, code cache, thread stacks, and native memory. This is an investigation checklist, not an accounting formula you can apply by summing every visible metric. Some measurements differ in calculation method, sampling timing, or scope.
 
-Trong container, đọc kỹ metric đang là usage, working set, RSS hay một giá trị khác. Bộ nhớ của sidecar cũng cần được xét đúng phạm vi: giới hạn của container ứng dụng và tổng quan của Pod phục vụ hai câu hỏi khác nhau.
+In containers, check carefully whether a metric reports usage, working set, RSS, or another quantity. Sidecar memory must also be scoped properly: an application container's limit and an overall Pod view answer two different questions.
 
-Ví dụ: heap used quanh 350 MiB nhưng bộ nhớ container tiến gần giới hạn 1 GiB. Tăng heap chưa phải bước suy luận hợp lý. Cần kiểm tra phần ngoài heap và cách hệ thống tính memory trước. Ngược lại, heap used cao nhưng giảm rõ sau GC, latency ổn và còn đủ headroom có thể là hành vi bình thường của workload.
+Example: heap used sits around 350 MiB while container memory nears a 1 GiB limit. Raising heap is not a logical conclusion. Check off-heap usage and how container memory is accounted first. Conversely, high heap used that drops cleanly after GC—with steady latency and plenty of headroom—can be normal workload behavior.
 
-## 3. Chốt danh tính của từng lần chạy
+## 3. Locking down the identity of each run
 
-Mỗi lần điều tra bắt đầu bằng một phiếu ngữ cảnh. Không chỉ ghi tên service:
+Every investigation starts with a context card. Do not record just the service name:
 
-| Thông tin | Giá trị minh họa | Mục đích |
+| Field | Illustrative value | Purpose |
 | --- | --- | --- |
-| Môi trường | `lab` | Tránh trộn với staging hoặc production |
-| Service | `orders-api` | Nối các tín hiệu của ứng dụng |
-| Phiên bản ứng dụng | `gc-lab-a` | So sánh trước và sau thay đổi |
-| JVM cụ thể | runtime ID và instance/pod tương ứng | Tách các lần khởi động |
-| Runtime | JDK distribution, phiên bản đầy đủ, GC collector | Giải thích khác biệt đo lường |
-| Thu thập | Agent, Java tracer/SDK, profiler đã bật hay chưa | Xác định khả năng có tín hiệu |
-| Tài nguyên | Heap flags, CPU quota, memory limit | Đọc mức sử dụng trong đúng giới hạn |
-| Workload | Request rate, concurrency, payload, dataset | Tạo phép so sánh có ý nghĩa |
-| Thời gian | UTC, mốc bắt đầu/kết thúc, thời điểm restart | Nối sự kiện theo cùng đồng hồ |
+| Environment | `lab` | Avoid mixing with staging or production |
+| Service | `orders-api` | Link application signals |
+| Application version | `gc-lab-a` | Compare before and after changes |
+| Specific JVM | `runtime_id` and matching instance/pod | Separate restarts |
+| Runtime | JDK distribution, full version, GC collector | Explain measurement differences |
+| Collection | Agent, Java tracer/SDK, profiler enabled or not | Determine signal availability |
+| Resources | Heap flags, CPU quota, memory limit | Interpret usage against actual limits |
+| Workload | Request rate, concurrency, payload, dataset | Enable meaningful comparison |
+| Time | UTC, start/end timestamps, restart timestamps | Align events on the same clock |
 
-`version` ở đây là phiên bản ứng dụng do nhóm triển khai khai báo. Ghi riêng phiên bản Agent, tracer và JDK; một giá trị `version` trên service không thay thế cho ba thông tin đó.
+Here `version` is the application version declared by the deploying team. Record Agent, tracer, and JDK versions separately; one service `version` value does not replace those three details.
 
-Đối với Java runtime metrics, Datadog hỗ trợ tag `runtime_id` để nối metric với từng lần chạy ứng dụng. Khi đối chiếu trong giao diện, bảo đảm `env` khớp chính xác giữa các tín hiệu. [Datadog Runtime Metrics](https://docs.datadoghq.com/tracing/metrics/runtime_metrics/).
+For Java runtime metrics, Datadog supports the `runtime_id` tag to tie metrics to each application run. When cross-referencing in the UI, ensure `env` matches exactly across signals. [Datadog Runtime Metrics](https://docs.datadoghq.com/tracing/metrics/runtime_metrics/).
 
-Dựng bảng ánh xạ runtime ID → container/pod → phiên bản → thời gian sống. Sau restart, tạo một hàng mới. Không nối hai đường heap của hai lần chạy thành một chuỗi liên tục rồi nhận xét rằng “heap đã tự giảm”.
+Build a mapping table: `runtime_id` → container/pod → version → lifetime. After a restart, start a new row. Never connect two heap curves from two separate runs into one continuous line and conclude "heap dropped on its own."
 
-Nếu có hai replica, giữ chúng tách biệt trong các biểu đồ đầu tiên. Trung bình của một JVM ổn định và một JVM tăng liên tục có thể che giấu đúng tiến trình cần điều tra.
+If two replicas exist, keep them separate in initial charts. Averaging one healthy JVM and one steadily growing JVM can hide the exact process you need to investigate.
 
-## 4. Xác nhận đường truyền runtime metrics và profiling
+## 4. Verifying the runtime metrics and profiling pipeline
 
-Với ứng dụng Java đã gắn Datadog SDK, cấu hình minh họa cho đường gửi runtime metrics qua DogStatsD như sau. Đây là nội dung cấu hình của ứng dụng, không phải một bộ lệnh triển khai:
+For a Java application with the Datadog SDK attached, an illustrative configuration for sending runtime metrics via DogStatsD is below. This is application configuration, not a deployment command set:
 
 ```text
 DD_ENV=lab
@@ -74,115 +74,115 @@ DD_SERVICE=orders-api
 DD_VERSION=gc-lab-a
 DD_RUNTIME_METRICS_ENABLED=true
 DD_RUNTIME_METRICS_RUNTIME_ID_ENABLED=true
-DD_AGENT_HOST=<dia-chi-Agent-ma-ung-dung-truy-cap-duoc>
+DD_AGENT_HOST=<Agent-address-reachable-by-app>
 DD_DOGSTATSD_PORT=8125
 DD_PROFILING_ENABLED=true
 ```
 
-Thay placeholder bằng địa chỉ phù hợp topology. Với lựa chọn DogStatsD, Agent nhận metrics qua UDP 8125 theo cấu hình mặc định; networking của container phải cho phép đường truyền tương ứng. Traces đang đến được Agent không chứng minh runtime metrics cũng đến được. [Datadog Runtime Metrics](https://docs.datadoghq.com/tracing/metrics/runtime_metrics/).
+Replace the placeholder with an address matching your topology. With DogStatsD, the Agent receives metrics over UDP 8125 by default; container networking must allow that path. Traces arriving at the Agent do not prove runtime metrics arrive too. [Datadog Runtime Metrics](https://docs.datadoghq.com/tracing/metrics/runtime_metrics/).
 
-Profiler được tích hợp trong Datadog Java SDK và được bật bằng cấu hình profiling. Kiểm tra ma trận tương thích JDK, hệ điều hành và SDK trước khi chọn profile type; danh sách hỗ trợ giữa Linux và Windows có khác biệt. [Bật Java Continuous Profiler](https://docs.datadoghq.com/profiler/enabling/java/).
+The profiler is bundled in the Datadog Java SDK and enabled via profiling configuration. Check the JDK, OS, and SDK compatibility matrix before choosing profile types; support differs between Linux and Windows. [Enabling the Java Continuous Profiler](https://docs.datadoghq.com/profiler/enabling/java/).
 
-Thực hiện kiểm tra bằng dữ liệu đã đến Datadog:
+Verify using data that has arrived in Datadog:
 
-- Có heap metric của đúng `env:lab`, `service:orders-api` và runtime đang sống.
-- Có trace mới tạo từ một request thử nghiệm, đúng phiên bản ứng dụng.
-- Có application log với thời gian sự kiện và định danh instance.
-- Có profile trong khoảng thử nghiệm, thuộc đúng service và phiên bản.
-- Có metric tiến trình/container nếu cần so sánh heap với giới hạn hạ tầng.
+- Heap metrics exist for the right `env:lab`, `service:orders-api`, and live runtime.
+- A fresh trace exists from a test request with the right application version.
+- Application logs contain event timestamps and instance identifiers.
+- Profiles exist within the test window for the right service and version.
+- Process/container metrics exist if comparing heap against infrastructure limits.
 
-Nếu thiếu profile, ghi rõ profile nào thiếu và kiểm tra tương thích/cấu hình. Không suy rằng profile trống nghĩa là ứng dụng không cấp phát bộ nhớ. Nếu runtime metrics mất trong khi traces vẫn đến, kiểm tra riêng exporter, địa chỉ Agent, giao thức, tags và mạng.
+If profiles are missing, note which profile type is absent and check compatibility/configuration. Do not assume an empty profile means the application allocates no memory. If runtime metrics are missing while traces arrive, separately inspect the exporter, Agent address, protocol, tags, and networking.
 
-Chỉ bắt đầu kịch bản tải khi ít nhất dữ liệu heap, hoạt động request và định danh JVM đã được xác nhận. Các bước phân tích cần Live Heap có thể được đánh dấu chưa thực hiện nếu nền tảng không hỗ trợ.
+Only begin the load scenario once heap data, request activity, and JVM identity are confirmed. Steps requiring Live Heap can be marked unexecuted if the platform does not support them.
 
-## 5. Lập danh mục metric và xây dashboard theo từng JVM
+## 5. Building a metric inventory and per-JVM dashboard
 
-Bắt đầu từ một bảng nhỏ, có kiểm tra metadata trong tài khoản đang dùng:
+Start with a small table verified against metadata in your account:
 
-| Metric Java tham khảo | Nội dung cần đọc |
+| Reference Java metric | What to read |
 | --- | --- |
-| `jvm.heap_memory` | Heap used, đơn vị byte |
-| `jvm.heap_memory_committed` | Heap committed, đơn vị byte |
-| `jvm.heap_memory_max` | Heap maximum, đơn vị byte |
+| `jvm.heap_memory` | Heap used, in bytes |
+| `jvm.heap_memory_committed` | Heap committed, in bytes |
+| `jvm.heap_memory_max` | Heap maximum, in bytes |
 
-Các tên và đơn vị trên thuộc bộ Java runtime metrics của Datadog. Kiểm tra thêm metrics GC thực sự có trong môi trường; tên chứa `count` hoặc `time` chưa đủ để quyết định cách biến đổi dữ liệu. [Datadog Runtime Metrics](https://docs.datadoghq.com/tracing/metrics/runtime_metrics/).
+These names and units belong to Datadog's Java runtime metrics. Check which GC metrics actually exist in your environment; names containing `count` or `time` are not enough on their own to determine how to transform the data. [Datadog Runtime Metrics](https://docs.datadoghq.com/tracing/metrics/runtime_metrics/).
 
-Hai truy vấn khởi đầu để kiểm tra heap từng runtime:
+Two starter queries to check per-runtime heap:
 
 ```text
 max:jvm.heap_memory{env:lab,service:orders-api} by {runtime_id}
 max:jvm.heap_memory_max{env:lab,service:orders-api} by {runtime_id}
 ```
 
-Giữ đơn vị byte hoặc chuyển đồng nhất sang MiB trong hiển thị. Khi tính tỷ lệ used/max, ghép hai giá trị của cùng JVM và cùng thời điểm. Không lấy tổng used của nhiều replica chia cho max của một replica.
+Keep units in bytes or convert consistently to MiB for display. When computing a `used/max` ratio, pair two values from the same JVM at the same timestamp. Never divide the sum of `used` across multiple replicas by the `max` of a single replica.
 
-Dashboard thực hành có sáu nhóm:
+The lab dashboard has six groups:
 
-1. Lưu lượng request, lỗi và latency theo service/phiên bản.
-2. Heap used, committed và max theo runtime ID.
-3. GC activity cùng phép đo pause hoặc thời gian GC đã xác định nguồn.
-4. Bộ nhớ tiến trình/container, giới hạn và số lần restart.
-5. Allocation/profile trong những cửa sổ được chọn.
-6. Timeline deployment, thay đổi workload và các lỗi đại diện.
+1. Request rate, errors, and latency by service/version.
+2. Heap used, committed, and max by `runtime_id`.
+3. GC activity alongside pause or GC time metrics whose source is verified.
+4. Process/container memory, limits, and restart counts.
+5. Allocations/profiles during selected windows.
+6. Timeline of deployments, workload shifts, and representative errors.
 
-Với GC, ghi bên cạnh widget: collector, metric type, unit, phép rollup và ý nghĩa thống kê. Counter tích lũy có thể reset khi restart; rate đã được tính sẵn không nên lại bị lấy rate. Thời gian thu gom tích lũy, tỷ lệ thời gian GC và phân phối từng pause là ba phép đo khác nhau.
+For GC widgets, note next to each widget: collector, metric type, unit, rollup method, and statistical meaning. Cumulative counters can reset on restarts; pre-computed rates should not have rate applied again. Cumulative collection time, GC time percentage, and individual pause distributions are three distinct measurements.
 
-Nếu không có histogram pause, đừng gắn nhãn p99 GC pause cho một biểu đồ tổng thời gian GC. Có thể dùng GC events/logs hoặc nguồn đo khác được xác nhận để bổ sung. Sự rõ ràng của nhãn widget giúp tránh một kết luận sai ngay từ dữ liệu đầu vào.
+Without a pause histogram, do not label a total GC time chart as "p99 GC pause." You can use GC events/logs or another verified measurement source to supplement it. Accurate widget labels prevent wrong conclusions right from the input data.
 
-## 6. Lấy baseline và đọc hình dạng của heap
+## 6. Capturing a baseline and reading heap shapes
 
-Chạy một workload nhỏ, cố định và ghi lại thời gian warm-up. Tách giai đoạn khởi động khỏi giai đoạn dùng để so sánh: class loading, khởi tạo cache và JIT có thể làm đoạn đầu khác hẳn hành vi ổn định.
+Run a small, steady workload and record the warm-up period. Separate startup from the comparison window: class loading, cache initialization, and JIT compilation make the beginning look very different from steady state.
 
-Một baseline minh họa:
+An illustrative baseline:
 
 ```text
-Môi trường: lab
+Environment: lab
 Service / version: orders-api / gc-lab-a
-Số replica: 1
-Tải: 5 request/giây, concurrency tối đa 2
-Payload: khoảng 8 KiB, cùng tập dữ liệu giả lập
-Warm-up: 3 phút
-Quan sát ổn định: 10 phút
-Mốc thời gian: ghi UTC tuyệt đối ở cả đầu và cuối
+Replicas: 1
+Load: 5 requests/second, max concurrency 2
+Payload: ~8 KiB, fixed synthetic dataset
+Warm-up: 3 minutes
+Steady-state observation: 10 minutes
+Timestamps: absolute UTC at both start and end
 ```
 
-Đây là điểm xuất phát cho một môi trường đủ tài nguyên; giảm tải nếu máy thử nghiệm nhỏ. Không tăng tải chỉ vì muốn có một hình răng cưa rõ hơn.
+This is a starting point for an environment with sufficient headroom; lower load if the test machine is small. Do not increase load just to draw a sharper sawtooth pattern.
 
-Trong mỗi chu kỳ quan sát, ghi heap trước/sau các sự kiện GC đã xác định. Giá trị thấp nhất của một bucket metric chỉ là đáy được lấy mẫu; chưa chắc đúng thời điểm ngay sau GC. Nếu cần kết luận về bộ nhớ sau thu gom, đối chiếu với GC event hoặc nguồn có thời điểm thu gom.
+Within each observation cycle, record heap before/after identified GC events. The lowest point in a metric bucket is only a sampled minimum, not guaranteed to be the exact moment right after GC. To draw conclusions about post-collection memory, cross-check GC events or a source with collection timestamps.
 
-Ba hình dạng cần phân biệt:
+Three shapes to distinguish:
 
-| Hình dạng minh họa | Giả thuyết ban đầu | Bằng chứng cần bổ sung |
+| Illustrative shape | Initial hypothesis | Supporting evidence needed |
 | --- | --- | --- |
-| Heap tăng rồi giảm, vùng đáy tương đối ổn định | Vòng đời đối tượng và thu gom có thể bình thường | Latency, chi phí GC, workload ổn định |
-| Nhiều đỉnh/chu kỳ hơn, vùng đáy gần mức cũ | Cấp phát tạm thời tăng | Allocation profile và số byte/request |
-| Vùng đáy tăng qua các lần thu gom so sánh được | Lượng dữ liệu còn sống tăng | Live Heap, tuổi tiến trình, cache/backlog và thời gian giữ |
+| Heap rises then drops, troughs relatively flat | Object lifecycle and collection may be normal | Latency, GC cost, steady workload |
+| More peaks/cycles, troughs near prior baseline | Temporary allocation rate increased | Allocation profile and bytes/request |
+| Troughs climb across comparable collections | Live retained data is growing | Live Heap, process age, caches/backlogs, retention time |
 
-Một cache có giới hạn có thể làm vùng đáy tăng đến khi đạt trạng thái ổn định. Vì vậy, “đáy tăng trong 5 phút” là một quan sát, chưa phải chứng minh leak. Cần xem nó có đạt plateau trong điều kiện giữ nguyên tải và dữ liệu hay không.
+A bounded cache can cause troughs to climb until reaching steady state. Thus, "troughs rising for 5 minutes" is an observation, not proof of a leak. Check whether it plateaus while holding load and dataset constant.
 
-Ghi thêm bộ nhớ tiến trình/container trong cùng khoảng thời gian. Nếu heap ổn nhưng bộ nhớ ở lớp ngoài tăng, chuyển hướng điều tra thay vì cố ép mọi triệu chứng vào giả thuyết Java heap leak.
+Plot process/container memory over the same interval. If heap is steady while outer memory grows, pivot the investigation rather than forcing every symptom into a Java heap leak hypothesis.
 
-## 7. Thiết kế ba lượt thử có thể so sánh
+## 7. Designing three comparable test runs
 
-Chuẩn bị ba lượt thử độc lập. Trở về trạng thái baseline trước mỗi lượt; ghi rõ nếu bạn phải restart để đặt lại trạng thái. Không dùng một lần restart âm thầm để làm đẹp biểu đồ.
+Prepare three independent test runs. Return to baseline state before each run; note explicitly if you had to restart to reset state. Never silently restart to make a chart look cleaner.
 
-| Lượt | Thay đổi duy nhất | Điều muốn quan sát | Điều không được suy diễn |
+| Run | Single change | What to observe | What must not be inferred |
 | --- | --- | --- | --- |
-| A: churn | Tạo thêm đối tượng tạm thời trong một đường xử lý | Allocation và tác động lên GC/latency | Allocation cao tự động là leak |
-| B: retention có giới hạn | Giữ một lượng payload tối đa đã tính trước | Heap/live data tăng rồi có thể ổn định | Plateau có giới hạn là leak không giới hạn |
-| C: lỗi quay lại | Bật/tắt một nhánh ném exception có kiểm soát qua các phiên bản lab | Cách phân biệt regression với instance cũ | Mọi exception sau deployment đều do bản mới |
+| A: churn | Allocate more temporary objects in a code path | Allocations and impact on GC/latency | High allocation automatically equals a leak |
+| B: bounded retention | Retain up to a pre-calculated payload cap | Heap/live data rises and may stabilize | A bounded plateau equals an unbounded leak |
+| C: recurring error | Toggle a controlled exception branch across lab versions | Distinguishing regression from old instances | Every post-deploy exception comes from the new build |
 
-Đặt ngân sách trước khi chạy. Ví dụ, phần payload được giữ trong lượt B tối đa 8 MiB; đây chưa bao gồm object header và cấu trúc chứa. Chỉ dùng cấu hình này nếu môi trường thực hành còn đủ headroom. Với máy nhỏ, giảm số entry hoặc kích thước block.
+Set a memory budget before running. For example, retained payloads in Run B are capped at 8 MiB (excluding object headers and collection overhead). Use this only if the lab environment has sufficient headroom. On smaller hosts, lower entry count or block size.
 
-Điều kiện dừng do người thực hành đặt ra có thể gồm: latency vượt hai lần baseline liên tiếp, lỗi request vượt mức chấp nhận của lab, bộ nhớ tiến gần giới hạn đã chốt, hoặc một nguồn telemetry chính bị mất. Khi chạm điều kiện dừng, ngắt tác nhân thử nghiệm và ghi mốc thời gian. Mục tiêu là thu bằng chứng đủ dùng.
+Practitioner stop conditions can include: latency exceeding twice baseline consecutively, request errors exceeding lab tolerance, memory approaching the agreed limit, or losing a primary telemetry source. When hitting a stop condition, halt the load driver and record the timestamp. The goal is collecting sufficient evidence.
 
-Giữ workload đầu vào cố định giữa các lượt: cùng concurrency, payload, thời lượng và cách chọn dữ liệu. Nếu thay đổi workload, mở một lượt thử mới. Với cơ chế retry, phải biết nó có hoạt động hay không; 5 request/giây từ client có thể tạo nhiều lần xử lý bên trong.
+Keep input workload constant across runs: identical concurrency, payload, duration, and data selection. If you change the workload, start a new run. Know whether retries are active; 5 requests/second from a client can trigger more internal executions.
 
-Các nhánh thử chỉ được gọi trong môi trường lab. Dùng dữ liệu giả lập, tên đường xử lý rõ ràng và một cơ chế tắt. Bài học không yêu cầu tạo public endpoint cho hành vi giữ bộ nhớ.
+Test branches must only be invoked in the lab environment. Use synthetic data, clear handler names, and a kill switch. This lab does not require exposing a public endpoint that retains memory.
 
-## 8. Mã minh họa cho churn và retention có giới hạn
+## 8. Illustrative code for churn and bounded retention
 
-Lớp dưới đây minh họa hai cơ chế để gắn vào một ứng dụng lab sẵn có. Nó không phải một ứng dụng Spring Boot hoàn chỉnh. Gọi tuần tự trong lượt thử đầu tiên để dễ giải thích kết quả; dùng cùng kích thước block khi so sánh.
+The class below illustrates two mechanisms to plug into an existing lab app. It is not a full Spring Boot application. Invoke them sequentially in initial runs so results are easy to explain; use the same block size when comparing.
 
 ```java
 import java.util.ArrayDeque;
@@ -236,117 +236,117 @@ public final class MemoryLab {
 }
 ```
 
-Với cấu hình tối đa, `transientWork` tạo payload tổng cộng 1 MiB cho mỗi lần gọi. Các tham chiếu trong phương thức không được đưa vào một bộ sưu tập sống lâu. Tuy nhiên, phương thức cũng tiêu thụ CPU để ghi và tính hash; khi latency tăng, phải phân biệt chi phí tính toán với chi phí GC.
+At maximum settings, `transientWork` allocates 1 MiB of payload per call. References inside the method are not placed into a long-lived collection. However, the method also uses CPU to fill arrays and compute hashes; when latency rises, separate computation cost from GC cost.
 
-`retainOne` giữ tối đa 256 block. Nếu mỗi block là 32 KiB thì payload đang được giữ tối đa 8 MiB, cộng overhead. Sau khi đủ entry, mỗi lần thêm loại một entry cũ trước; đây là mô hình retention có giới hạn. Việc nêu rõ cơ chế này giúp bạn biết kết quả kỳ vọng từ thiết kế, thay vì gán tên “leak” cho mọi biểu đồ đi lên.
+`retainOne` retains at most 256 blocks. With 32 KiB blocks, retained payload caps at 8 MiB plus overhead. Once full, each addition evicts the oldest entry first; this models bounded retention. Documenting this mechanism lets you verify expected behavior against design rather than calling every upward slope a "leak".
 
-Một trình tự thực hành:
+A practice sequence:
 
-1. Ghi baseline và số lần gọi thành công.
-2. Lượt A: gọi `transientWork` với tham số cố định trong một khoảng ngắn đã chốt; sau đó dừng và quan sát.
-3. Đặt lại điều kiện thử. Lượt B: gọi `retainOne` đến khi đạt giới hạn; tiếp tục một khoảng quan sát ngắn.
-4. Gọi `releaseRetained` một lần trong lab và ghi thời điểm.
-5. Quan sát những lần GC tự nhiên tiếp theo; không coi thời điểm clear collection là thời điểm bộ nhớ chắc chắn đã được thu hồi.
+1. Record baseline and successful call count.
+2. Run A: call `transientWork` with fixed parameters for a short agreed window; then stop and observe.
+3. Reset test state. Run B: call `retainOne` until the cap is reached; continue for a short observation window.
+4. Call `releaseRetained` once in the lab and record the timestamp.
+5. Observe subsequent natural GCs; do not treat clearing the collection as the exact moment memory is definitely reclaimed.
 
-Số byte cấp phát trong chương trình không bảo đảm tạo ra một độ lớn y hệt trên mọi profile. Trình biên dịch, sampling và phần việc khác của ứng dụng ảnh hưởng dữ liệu nhìn thấy. Nếu tín hiệu nhỏ so với độ phân giải hiện có, ghi giới hạn đó hoặc dùng profile phù hợp; không tự tăng ngân sách cho đến khi gây áp lực nguy hiểm.
+Programmed allocation bytes are not guaranteed to appear at the exact same magnitude in every profile. Compiler optimizations, sampling, and background app work affect what is observed. If the signal is small relative to available resolution, note that limit or choose an appropriate profile rather than raising budgets until causing dangerous pressure.
 
-## 9. Dùng đúng loại profile để chọn đường mã cần xem
+## 9. Using the right profile type to pick candidate code paths
 
-Trong Java profiling, Allocations/Allocated Memory bao gồm cả đối tượng được cấp phát rồi đã được thu hồi; Live Heap hướng đến đối tượng hoặc bộ nhớ còn chưa được thu gom. CPU profile của Java không bao quát mọi hoạt động nội bộ của JVM. Vì vậy, không dùng một flame graph CPU như phép đo toàn bộ chi phí GC. [Datadog Profile Types](https://docs.datadoghq.com/profiler/profile_types/).
+In Java profiling, Allocations / Allocated Memory includes objects allocated and later collected; Live Heap targets objects or memory not yet reclaimed. A Java CPU profile does not cover all internal JVM activity. Therefore, do not treat a CPU flame graph as a measurement of total GC cost. [Datadog Profile Types](https://docs.datadoghq.com/profiler/profile_types/).
 
-Mở hai cửa sổ có cùng độ dài: baseline và lượt thử. Giữ cùng service, phiên bản và nhóm instance trước khi so sánh. Nếu UI cho phép lọc đến runtime cụ thể, xác nhận nó trùng với JVM trên dashboard; nếu chỉ lọc được nhóm rộng hơn, ghi rõ phạm vi của profile.
+Open two equal-length windows: baseline and test run. Keep service, version, and instance group identical before comparing. If the UI lets you filter to a specific runtime, confirm it matches the dashboard JVM; if it only filters to a broader group, state the profile's scope clearly.
 
-Đối với lượt A, tìm đường mã `transientWork` hoặc các phương thức được gọi từ đó trong profile allocation. Hỏi:
+For Run A, look for `transientWork` or methods called from it in the allocation profile. Ask:
 
-- Tỷ trọng và lượng cấp phát có tăng cùng số lần gọi không?
-- So sánh theo request hoặc theo đơn vị công việc có còn tăng không?
-- Đường mã tăng allocation có phải đường mã tạo latency hay chỉ là tác vụ chạy đồng thời?
-- Sau khi dừng tác nhân, lượng cấp phát và chi phí quan sát được có về gần baseline không?
+- Did allocation share and volume rise with call count?
+- Does it still rise when normalized per request or per unit of work?
+- Is the high-allocation path the one causing latency, or merely concurrent work?
+- After stopping the trigger, do observed allocations and costs return near baseline?
 
-Đối với lượt B, xem bằng chứng về lượng dữ liệu được giữ qua thời gian. Profile có thể giúp chọn lớp đối tượng và stack cấp phát để điều tra; cần đọc cơ chế giữ tham chiếu trong mã để giải thích vì sao dữ liệu còn sống. Stack cấp phát chỉ ra nơi đối tượng được tạo, chưa chắc là nơi đang giữ nó.
+For Run B, inspect evidence of data retained over time. Profiles help pinpoint candidate classes and allocation stacks; inspect reference-holding structures in code to explain why data stays alive. An allocation stack shows where an object was created, not necessarily what keeps it referenced.
 
-Nếu Live Heap không có trên nền tảng/JDK đang dùng, nêu rõ bước này chưa thực hiện. Có thể phối hợp heap trend, kiểm tra cấu trúc giữ dữ liệu và công cụ chẩn đoán JVM phù hợp. Không thay biểu đồ allocation bằng nhãn Live Heap.
+If Live Heap is unavailable on your platform/JDK, explicitly note this step was not executed. You can combine heap trends, inspection of retaining structures, and appropriate JVM diagnostic tools. Never slap a "Live Heap" label onto an allocation chart.
 
-Kết quả mong đợi của bài lab là tìm được đường mã ứng viên, không phải suy ra chính xác mọi byte retained chỉ từ một profile. Với dữ liệu giữ có giới hạn, quan sát plateau và phản ứng sau khi clear collection giúp kiểm tra giả thuyết về vòng đời đối tượng.
+The expected lab outcome is finding candidate code paths, not accounting for every retained byte from one profile alone. With bounded retention, observing the plateau and post-clear response tests hypotheses about object lifetimes.
 
-## 10. Nối GC với latency bằng timeline và phản chứng
+## 10. Linking GC to latency with timelines and counter-evidence
 
-Lập một bảng thời gian trước khi viết kết luận nguyên nhân. Dùng mốc tuyệt đối và phân biệt thời gian sự kiện với thời gian dữ liệu đến Datadog.
+Build a timeline before writing a causal conclusion. Use absolute timestamps and distinguish event time from Datadog ingestion time.
 
-Ví dụ giả lập:
+Simulated example:
 
-| Thời điểm UTC | Quan sát | Phạm vi | Diễn giải còn cần kiểm tra |
+| UTC timestamp | Observation | Scope | Interpretation still requiring verification |
 | --- | --- | --- | --- |
-| 09:10:00 | Bắt đầu lượt A | runtime R1 | Tác nhân đã biết |
-| 09:10:20 | Allocation tăng | profile của R1 hoặc nhóm chứa R1 | Xác nhận đúng đường mã |
-| 09:10:25 | Hoạt động GC tăng | R1 | Xác nhận loại metric và collector |
-| 09:10:30 | p95 request tăng | phiên bản lab A | Tìm request trên R1 |
-| 09:10:35 | Timeout bắt đầu | một endpoint | Kiểm tra dependency và deadline |
-| 09:11:00 | Dừng tác nhân | R1 | Quan sát khả năng hồi phục |
+| 09:10:00 | Run A starts | runtime R1 | Known trigger |
+| 09:10:20 | Allocations rise | profile of R1 or group containing R1 | Confirm exact code path |
+| 09:10:25 | GC activity rises | R1 | Confirm metric type and collector |
+| 09:10:30 | Request p95 rises | lab version A | Find requests on R1 |
+| 09:10:35 | Timeouts begin | one endpoint | Check dependencies and deadlines |
+| 09:11:00 | Trigger stopped | R1 | Observe recovery behavior |
 
-Đây là một thứ tự phù hợp với giả thuyết allocation → GC pressure → latency, nhưng chưa chứng minh chuỗi nguyên nhân. Có thể CPU dùng để tạo payload làm request chậm ngay cả khi GC chưa đáng kể. Một dependency chậm cũng có thể giữ nhiều request đang bay, làm tăng lượng dữ liệu sống trong heap.
+This sequence fits the hypothesis `allocation → GC pressure → latency`, yet does not prove causality by itself. CPU spent generating payloads could slow requests even if GC is minor. A slow dependency can also keep many requests in-flight, increasing live data in the heap.
 
-Chọn vài slow traces trong chính khoảng đó. Đọc critical path, thời gian ở ứng dụng, dependency, lock/I/O nếu có tín hiệu phù hợp. Một span dài có thể chứa nhiều dạng chờ; nó không tự ghi rõ toàn bộ thời gian dừng của JVM.
+Pick a few slow traces from that exact window. Inspect critical path, application time, dependencies, and locks/I/O if signals exist. A long span can hide many kinds of waits; it does not automatically detail all JVM stop-the-world pauses.
 
-Dùng các câu hỏi phản chứng:
+Ask disconfirming questions:
 
-- Replica không nhận nhánh thử có cùng bị chậm không?
-- Khi dừng allocation thử nghiệm, latency có giảm trong khi request rate giữ nguyên không?
-- Heap tăng nhưng GC không đổi thì cần xem workload đang giữ gì?
-- GC tăng sau khi dependency đã chậm thì giả thuyết ban đầu có bị đảo chiều không?
-- CPU quota có khiến tiến trình thiếu thời gian chạy và làm kéo dài xử lý không?
+- Did replicas not receiving the test branch also slow down?
+- When stopping test allocations, did latency drop while request rate stayed constant?
+- If heap grew while GC stayed flat, what is the workload retaining?
+- If GC rose *after* a dependency slowed down, does the initial hypothesis flip?
+- Did CPU quota throttling starve the process of run time and stretch processing?
 
-Một vòng khuếch đại cần chú ý là timeout → retry → nhiều công việc đồng thời → tăng allocation/retention → thêm latency. Muốn khẳng định có vòng này, cần thấy cả số lần thử và số công việc thực thi, không chỉ tổng request ngoài cổng.
+Watch out for amplification loops: `timeout → retry → more concurrent work → more allocation/retention → more latency`. Confirming such a loop requires both attempt counts and execution counts, not just external ingress request totals.
 
-Kết luận nên ở dạng: “Các tín hiệu X, Y, Z phù hợp với giả thuyết H; chưa loại trừ K vì thiếu bằng chứng M.” Khi chưa có GC events đủ chi tiết, không gán toàn bộ phần tăng latency cho pause GC.
+Phrase conclusions like: "Signals X, Y, Z are consistent with hypothesis H; K is not ruled out due to missing evidence M." Without sufficiently detailed GC events, do not attribute the entire latency increase to GC pauses.
 
-## 11. Phân biệt OutOfMemoryError, OOM kill và restart
+## 11. Distinguishing OutOfMemoryError, OOM kills, and restarts
 
-Không cần cố tạo các tình huống kết thúc tiến trình trong lab. Có thể luyện phân loại bằng sự kiện đã có hoặc bảng mô phỏng sau:
+You do not need to force process-ending crashes in the lab. Practice classification using existing events or the reference table below:
 
-| Quan sát | Có thể kết luận ban đầu | Cần kiểm tra tiếp |
+| Observation | Initial valid conclusion | Next checks |
 | --- | --- | --- |
-| Log có `java.lang.OutOfMemoryError` | JVM đã báo một dạng lỗi cấp phát tài nguyên | Thông điệp cụ thể, heap/native/direct/thread, thời điểm và tiến trình |
-| Container có lý do `OOMKilled` | Có bằng chứng nền tảng về kết thúc do OOM | Giới hạn áp dụng, phạm vi container/node, các metric trước khi chết |
-| Exit code 137 | Tiến trình bị kết thúc theo đường có thể liên quan SIGKILL trong môi trường phù hợp | Lý do kết thúc và sự kiện nền tảng; riêng mã này chưa chứng minh OOM |
-| Restart count tăng | Một lần chạy đã được thay thế | Liveness failure, deployment, crash, OOM hoặc thao tác vận hành |
-| Heap giảm mạnh cùng runtime ID mới | Đang nhìn một lần chạy mới | Không coi đó là bằng chứng tiến trình cũ tự hồi phục |
+| Log shows `java.lang.OutOfMemoryError` | JVM reported a resource allocation failure | Specific error subtype (heap/native/direct/thread), timestamp, process |
+| Container status shows `OOMKilled` | Platform evidence of OOM termination | Applied limits, container/node scope, metrics prior to death |
+| Exit code 137 | Process terminated via a path potentially involving `SIGKILL` in compatible environments | Termination reason and platform events; the exit code alone does not prove OOM |
+| Restart count increments | One run was replaced | Liveness failure, deployment, crash, OOM, or manual action |
+| Sharp heap drop with a new `runtime_id` | You are looking at a brand-new run | Do not treat it as the old process recovering on its own |
 
-Trong Kubernetes, sự kiện vượt giới hạn bộ nhớ có thể đi kèm trạng thái container `OOMKilled` và lần chạy mới theo restart policy. Đọc trạng thái kết thúc cùng events thay vì suy từ biểu đồ heap. [Kubernetes: memory requests và limits](https://kubernetes.io/docs/tasks/configure-pod-container/assign-memory-resource/).
+In Kubernetes, exceeding memory limits can result in container state `OOMKilled` and a new run per restart policy. Read termination state and events alongside heap charts rather than guessing from the chart alone. [Kubernetes: Assign Memory Resources](https://kubernetes.io/docs/tasks/configure-pod-container/assign-memory-resource/).
 
-Khi ứng dụng bị kết thúc từ bên ngoài, nó có thể không kịp ghi một Java exception cuối cùng hoặc gửi profile cuối. Khoảng trống telemetry gần lúc chết phải được giữ trong hồ sơ điều tra.
+When killed externally, an app may not flush a final Java exception log or final profile. Preserve any near-death telemetry gap in the investigation record.
 
-Với một `OutOfMemoryError`, ghi toàn bộ loại lỗi và thông điệp đã loại bỏ dữ liệu nhạy cảm. Lỗi Java heap space, direct buffer hay việc không tạo được native thread dẫn đến các hướng điều tra khác nhau. Không gom tất cả dưới một nhãn “heap đầy”.
+For an `OutOfMemoryError`, record the full error type and sanitized message. `Java heap space`, `Direct buffer memory`, and `unable to create native thread` lead down different investigation paths. Never lump them all under "heap full."
 
-Nếu có nhu cầu giảm tác động bằng restart, lưu các liên kết và định danh đang có trước khi làm. Sau restart, giữ cửa sổ trước sự cố để tiếp tục điều tra. Việc dịch vụ tạm hồi phục chỉ xác nhận trạng thái đã được đặt lại; chưa xác nhận nguyên nhân gốc đã được sửa.
+If restarting to mitigate impact, save existing links and identifiers first. Afterward, keep the pre-incident window to continue investigating. A temporarily recovered service only confirms state was reset—not that the root cause is fixed.
 
-## 12. Điều tra lỗi tái xuất hiện theo phiên bản và lần chạy
+## 12. Investigating recurring errors across versions and runs
 
-Dựng lượt C bằng một nhánh lỗi hữu hạn trong lab: với một tập mã yêu cầu giả lập cố định, bản `gc-lab-a` ném một exception đã biết; bản `gc-lab-b` sửa điều kiện đó. Chỉ phát một batch nhỏ có số lượng được ghi lại. Không tạo vòng lặp ném exception liên tục.
+Build Run C with a bounded fault branch in the lab: for a fixed synthetic request code, `gc-lab-a` throws a known exception; `gc-lab-b` fixes that condition. Send only a small batch with a recorded count. Do not run an infinite loop throwing exceptions.
 
-Sau khi bản B hoạt động, tạo các thẻ tình huống để phân tích:
+Once version B is live, classify observations using these scenarios:
 
-| Tình huống | Bằng chứng phân biệt | Kết luận có thể chấp nhận |
+| Scenario | Distinguishing evidence | Valid conclusion |
 | --- | --- | --- |
-| Exception mới thuộc runtime bản A còn sống | Version và instance chỉ về A | Rollout hoặc traffic chưa rời bản cũ |
-| Log đến muộn, thời gian sự kiện trước bản B | Event timestamp và ingestion time khác nhau | Chưa chứng minh lỗi xảy ra lại sau sửa |
-| B xử lý lại một message cũ rồi phát lỗi | Thời điểm xử lý mới, dữ liệu nghiệp vụ cũ | Cần kiểm tra bản sửa và cơ chế replay |
-| B gặp exception cùng tên nhưng stack/điều kiện khác | Đường mã hoặc dữ liệu khác | Có thể là một lỗi khác |
-| B gặp lại đúng điều kiện đã sửa | Runtime, version, input và stack khớp | Ứng viên regression cần xác minh |
+| New exception belongs to still-living runtime A | Version and instance point to A | Rollout incomplete or traffic still hitting old cohort |
+| Late-arriving log with event timestamp before B | Event timestamp differs from ingestion time | Does not prove the error recurred after the fix |
+| B reprocesses an old message and fails | New processing timestamp, old business data | Inspect the fix and replay mechanism |
+| B hits an exception with the same name but different stack/condition | Different code path or input | May be a distinct bug |
+| B hits the exact fixed condition again | Runtime, version, input, and stack match | Candidate regression needing verification |
 
-Nếu dùng Datadog Error Tracking, issue đã RESOLVED có thể được mở lại khi lỗi xảy ra ở phiên bản mới theo cơ chế regression; dữ liệu không có version cũng ảnh hưởng cơ chế này. Xem Activity Timeline và các phiên bản lỗi đã biết. Nhãn Regression là một tín hiệu cần điều tra cùng lịch sử triển khai. [Datadog Regression Detection](https://docs.datadoghq.com/error_tracking/regression_detection/).
+If using Datadog Error Tracking, a `RESOLVED` issue can reopen when an error occurs in a new version via regression detection; missing `version` data also affects this behavior. Check the Activity Timeline and known error versions. A `Regression` label is a signal to investigate alongside deployment history. [Datadog Regression Detection](https://docs.datadoghq.com/error_tracking/regression_detection/).
 
-Ngay cả khi không có Error Tracking, bạn vẫn làm được bảng đối chiếu bằng logs và APM. Dùng exception type, stack, service, version, instance, thời gian và tập input đã kiểm soát. Trace ID giúp mở một lần xử lý cụ thể khi trace đó còn có thể truy vấn.
+Even without Error Tracking, you can build this reconciliation table using logs and APM. Use exception type, stack, `service`, `version`, instance, timestamp, and controlled inputs. Trace ID lets you open a specific execution when the trace remains queryable.
 
-Không đặt user ID, request ID hoặc toàn bộ exception message thành tag metric để đếm mỗi biến thể lỗi. Giữ định danh có độ phân tán cao trong sự kiện cần điều tra và chọn các chiều tổng hợp có giới hạn, chẳng hạn service, environment và version được quản lý.
+Do not put user ID, request ID, or full exception messages into metric tags to count every variant. Keep high-cardinality identifiers in events and choose bounded aggregate dimensions such as `service`, `environment`, and managed `version`.
 
-Kết quả của lượt C phải nêu rõ điều kiện tái hiện và nhóm phiên bản bị ảnh hưởng. Câu “lỗi vẫn còn trên service” chưa đủ để xác định bản B có lỗi hay một nhóm instance cũ vẫn đang phục vụ.
+Run C's output must specify reproduction conditions and affected version cohorts. "The service still has errors" does not tell whether build B is broken or old instances are still serving traffic.
 
-## 13. Bổ sung chẩn đoán JVM khi dữ liệu chưa đủ
+## 13. Supplementing with JVM diagnostics when data is insufficient
 
-Ưu tiên những tín hiệu đã thu thập được trước khi mở thêm công cụ chẩn đoán. Nếu cần hỏi trực tiếp JVM trong lab, chọn đúng PID của lần chạy đang điều tra, đúng namespace/container và tài khoản phù hợp.
+Prioritize already-collected signals before opening additional diagnostic tools. If you need to query the JVM directly in the lab, select the exact PID of the run under investigation, the right namespace/container, and an appropriate account.
 
-Ví dụ cú pháp; thay `<PID>` bằng PID đã xác nhận trước khi sử dụng:
+Syntax examples; replace `<PID>` with a verified PID before running:
 
 ```text
 jcmd <PID> help
@@ -356,173 +356,173 @@ jcmd <PID> GC.heap_info
 jcmd <PID> JFR.check
 ```
 
-`jcmd` yêu cầu ngữ cảnh máy và quyền người dùng phù hợp với JVM. Dùng `help` để xem lệnh thực sự được hỗ trợ. Không dùng PID 0 trong bài thực hành vì nó có thể gửi yêu cầu đến tất cả JVM. `GC.heap_info` có mức tác động Medium theo tài liệu JDK 21; heap dump và class histogram có thể có tác động cao hơn. [Oracle JDK 21: jcmd](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html).
+`jcmd` requires host context and user permissions matching the JVM. Use `help` to check supported commands. Do not use PID `0` in this lab because it can target all JVMs. `GC.heap_info` carries Medium impact per JDK 21 documentation; heap dumps and class histograms can carry higher impact. [Oracle JDK 21: jcmd](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html).
 
-Ghi mỗi lần lấy chẩn đoán vào timeline. Một phép đo được thu sau khi đổi workload hoặc restart không đại diện cho trạng thái tại thời điểm lỗi.
+Record every diagnostic command in the timeline. A measurement taken after changing workload or restarting does not represent the state at failure time.
 
-Nếu xem GC logs hoặc JFR recording đã có, ghi lại collector, thời gian JVM uptime và phép chuyển sang thời gian tuyệt đối. Tránh ghép một log theo uptime của JVM cũ với metrics của JVM mới chỉ vì tên pod gần giống nhau.
+When reading GC logs or existing JFR recordings, note the collector, JVM uptime, and conversion to absolute wall-clock time. Avoid pairing an old JVM's uptime-based log with a new JVM's metrics just because pod names look similar.
 
-Heap dump là một bước riêng khi cần phân tích quan hệ tham chiếu sâu hơn. Trước khi thu, phải có chỗ lưu đủ, phạm vi truy cập phù hợp và phương án tránh làm xấu thêm tình trạng dịch vụ. Nội dung dump có thể chứa dữ liệu ứng dụng. Bài lab cơ bản không cần dump để chứng minh lớp minh họa có một deque giữ tối đa số entry đã biết.
+A heap dump is a separate step when deep reference analysis is needed. Before capturing one, verify storage space, access scope, and safeguards against worsening service health. Dumps can contain application data. The core lab does not need a heap dump to prove the sample class uses a bounded deque.
 
-Không gọi `System.gc()` hoặc một lệnh ép GC như bước mặc định để “làm sạch” số liệu. Nó thay đổi điều kiện thí nghiệm và hành vi cụ thể còn phụ thuộc runtime. Nếu một thí nghiệm riêng cần ép thu gom, phải ghi rõ giả định, tác động và không trộn kết quả đó với baseline thu gom tự nhiên.
+Never call `System.gc()` or force GC as a routine step to "clean up" numbers. It alters experimental conditions, and specific behavior depends on the runtime. If a separate experiment intentionally triggers GC, document its assumptions and impact and do not mix those results with natural GC baselines.
 
-Đầu ra của bước này là bằng chứng bổ sung cho một câu hỏi cụ thể: heap thực tế của PID nào, flags nào đang có hiệu lực, hoặc thời điểm thu gom nào trùng với biến động. Không thu mọi loại dump chỉ vì công cụ cho phép.
+This step's output is targeted evidence for a specific question: actual heap stats for which PID, which effective flags, or which collection timestamps align with observed shifts. Do not take every kind of dump just because the tool exists.
 
-## 14. Chọn thay đổi theo cơ chế đã có bằng chứng
+## 14. Choosing a change based on evidenced mechanisms
 
-Sau các lượt thử, lập bảng giả thuyết và chọn một thay đổi chính cho vòng kiểm chứng tiếp theo:
+After the test runs, fill a hypothesis table and pick one primary change for the next verification round:
 
-| Giả thuyết | Bằng chứng hỗ trợ | Thay đổi ứng viên | Dấu hiệu cần thấy sau sửa |
+| Hypothesis | Supporting evidence | Candidate change | Expected post-fix signal |
 | --- | --- | --- | --- |
-| Tạo nhiều đối tượng tạm cho mỗi request | Đường allocation tăng trong cùng workload | Giảm chuyển đổi/trung gian không cần thiết, xử lý theo khối phù hợp | Giảm allocation trên cùng đơn vị công việc |
-| Cache hoặc collection giữ dữ liệu lâu | Live data tăng, cơ chế giữ tham chiếu khớp mã | Giới hạn dung lượng/thời gian giữ và kiểm tra eviction | Tăng đến plateau trong ngân sách |
-| Backlog giữ nhiều công việc đang chờ | Queue/in-flight tăng trước heap | Backpressure, giới hạn concurrency, xử lý dependency | Hàng chờ hữu hạn và hồi phục |
-| Bộ nhớ ngoài heap tăng | Heap ổn, lớp ngoài tăng, có tín hiệu bổ sung | Điều tra buffer, thread hoặc thư viện liên quan | Phần bộ nhớ mục tiêu ngừng tăng bất thường |
-| Bản mới vẫn chứa lỗi đã biết | Tái hiện trên đúng version và input | Sửa điều kiện cụ thể, bổ sung quan sát cần thiết | Input cũ xử lý đúng trên bản sửa |
-| Rollout còn instance cũ | Lỗi chỉ thuộc version cũ | Hoàn thiện rollout/routing theo quy trình nhóm | Không còn traffic ngoài chủ đích vào cohort cũ |
+| Too many temporary objects per request | Allocation rate increases under same workload | Reduce unnecessary conversions/intermediates; process in appropriate chunks | Lower allocations per unit of work |
+| Cache or collection retains data too long | Live data grows; retaining structure matches code | Cap capacity/TTL and verify eviction | Levels off at a plateau within budget |
+| Backlog retains too much pending work | Queue/in-flight rises before heap | Backpressure, concurrency limits, fix slow dependency | Bounded queue and recovery |
+| Off-heap memory grows | Heap steady, outer layer grows with supporting signals | Investigate buffers, threads, or native libraries | Target memory component stops abnormal growth |
+| New build still contains known bug | Reproduces on matching version and input | Fix specific condition; add needed observability | Old failing input succeeds on fix build |
+| Rollout still has old instances | Errors come only from old version | Complete rollout/routing per team process | No unintended traffic reaching old cohort |
 
-Việc tăng `-Xmx` có thể thay đổi headroom nhưng không tự làm mất tham chiếu giữ đối tượng. Nếu container có giới hạn cố định, tăng heap còn làm thay đổi khoảng dành cho những thành phần khác của JVM. Chỉ cân nhắc thay đổi bộ nhớ sau khi hiểu mức dùng và ngân sách toàn tiến trình.
+Raising `-Xmx` can alter headroom, but it does not eliminate object retention references. Under fixed container limits, raising heap also reduces space left for non-heap JVM components. Adjust memory sizing only after understanding usage and the whole-process budget.
 
-Tương tự, đổi GC collector hoặc tuning flags là một thí nghiệm riêng. Ghi JDK, flags, CPU quota, workload và mục tiêu trước khi so sánh. Không sửa cache, tăng heap và đổi collector cùng lúc rồi gán toàn bộ kết quả cho một thay đổi.
+Similarly, changing GC collectors or tuning flags is a separate experiment. Record JDK, flags, CPU quota, workload, and goals before comparing. Never change cache behavior, raise heap, and swap GC collectors simultaneously and credit one setting for the whole result.
 
-Với lỗi tái xuất hiện, giảm log level không phải bằng chứng đã sửa lỗi. Giới hạn retry có thể giảm vòng khuếch đại nhưng vẫn cần xử lý nguyên nhân của lần thất bại đầu. Phân biệt biện pháp giảm tác động với thay đổi sửa nguyên nhân.
+For recurring errors, lowering log level is not evidence the bug is fixed. Capping retries can dampen amplification loops, yet the cause of the initial failure still needs fixing. Distinguish impact mitigation from root-cause fixes.
 
-Mỗi thay đổi phải có điều kiện quay lại cấu hình trước và một cách nhận biết không đạt mục tiêu. Trong lab, hoàn nguyên nhánh thử và tham số workload cũng là một phần của thiết kế thí nghiệm.
+Every change needs a rollback condition and a way to detect failure to meet goals. In the lab, reverting test branches and workload settings is part of experiment design.
 
-## 15. Thiết kế cảnh báo có ngữ cảnh và kiểm tra no data
+## 15. Designing contextual alerts and checking no-data behavior
 
-Dashboard phục vụ khám phá; monitor cần một câu hỏi vận hành rõ. Không bắt đầu bằng “cảnh báo khi heap cao” nếu chưa biết heap cao trong điều kiện nào dẫn đến tác động.
+Dashboards support exploration; monitors need a clear operational question. Do not start with "alert when heap is high" if you do not know which heap conditions cause impact.
 
-Một bộ thiết kế minh họa:
+An illustrative design set:
 
-| Tín hiệu | Ý định | Điều kiện cần cân nhắc |
+| Signal | Intent | Conditions to consider |
 | --- | --- | --- |
-| Heap sát mức trần kéo dài | Phát hiện ít headroom | Theo từng JVM, bỏ riêng giai đoạn khởi động khi phù hợp |
-| GC activity và latency cùng xấu đi | Phát hiện chi phí có tác động | Hiểu đúng đơn vị GC và cửa sổ của từng tín hiệu |
-| Bộ nhớ container gần giới hạn | Phát hiện rủi ro ở lớp giới hạn | Giới hạn và usage cùng scope, không chỉ nhìn heap |
-| Restart hoặc OOM event | Phát hiện lần chạy bị gián đoạn | Gắn với lý do kết thúc và phiên bản |
-| Exception đã sửa quay lại | Đưa cohort đáng ngờ vào điều tra | Version, loại lỗi và lịch sử issue |
-| Runtime metrics mất | Phát hiện mất khả năng quan sát | Phân biệt JVM ngừng chạy với đường thu thập lỗi |
+| Sustained heap near ceiling | Detect shrinking headroom | Per JVM; exclude startup phase when appropriate |
+| GC activity and latency degrading together | Detect impactful GC cost | Understand each signal's exact unit and window |
+| Container memory near limit | Detect limit-layer risk | Limits and usage in the same scope, not heap alone |
+| Restart or OOM event | Detect interrupted runs | Include termination reason and version |
+| Fixed exception reappears | Flag suspect cohort for triage | Version, error type, and issue history |
+| Runtime metrics missing | Detect loss of visibility | Distinguish stopped JVM from broken collection path |
 
-Ngưỡng thử nghiệm được chọn từ baseline và ngân sách của môi trường lab. Lưu lý do chọn và thời lượng vi phạm cần thiết. Một đỉnh ngắn trong chu kỳ GC có thể khác một mức cao dai dẳng kèm latency xấu.
+Experimental thresholds are derived from the lab baseline and budget. Document the rationale and required breach duration. A brief spike during a GC cycle differs from a sustained plateau accompanied by bad latency.
 
-Không nhất thiết gửi cảnh báo cho mỗi runtime ID. Trong dashboard, chiều này hữu ích để tách JVM; trong monitor, cần cân nhắc số nhóm và vòng đời rất ngắn của instance. Thiết kế nhóm cảnh báo theo đối tượng mà người vận hành có thể hành động, đồng thời giữ liên kết để đi sâu đến JVM cụ thể.
+You do not necessarily alert per `runtime_id`. In dashboards, that dimension separates JVMs cleanly; in monitors, consider group churn and short instance lifetimes. Group alerts around entities operators can act on, while keeping links to drill down to specific JVMs.
 
-Kiểm tra ba tình huống: có vi phạm, đã hồi phục và không còn dữ liệu. No data không đồng nghĩa giá trị bằng 0; một tiến trình chết có thể khiến đường heap biến mất ngay lúc cần quan sát nhất.
+Test three states: breaching, recovered, and missing data. No data does not equal `0`; a dead process can cause the heap line to vanish at the exact moment visibility matters most.
 
-Nội dung thông báo mẫu:
+Sample notification payload:
 
 ```text
 Service: orders-api
 Environment: lab
-Cohort / version: <gia-tri-da-xac-nhan>
-Khoảng thời gian UTC: <bat-dau> đến <ket-thuc>
-Tác động quan sát: <latency/loi/headroom>
-Bước đầu: mở dashboard, tách runtime và kiểm tra restart/OOM
-Bằng chứng: <lien-ket-widget-trace-log-profile>
-Tác nhân lab còn bật: <co/khong/chua-biet>
-Người phụ trách và điều kiện dừng: <thong-tin-cua-buoi-thu>
+Cohort / version: <verified-value>
+UTC window: <start> to <end>
+Observed impact: <latency/errors/headroom>
+First step: open dashboard, split by runtime, and check restarts/OOM
+Evidence: <links-to-widget-trace-log-profile>
+Lab trigger still active: <yes/no/unknown>
+Owner and stop condition: <test-session-details>
 ```
 
-Sau buổi học, tắt hoặc điều chỉnh monitor thử để không tạo cảnh báo kéo dài cho workload đã được dỡ bỏ. Giữ lại mô tả thiết kế và bằng chứng đã thu được.
+After the lab, disable or adjust test monitors so removed workloads do not keep paging. Keep the design notes and captured evidence.
 
-## 16. Kiểm chứng bản sửa bằng điều kiện tương đương
+## 16. Verifying the fix under equivalent conditions
 
-Đặt tên bản sửa khác với bản lỗi, chẳng hạn `gc-lab-b`. Xác nhận tag version trên dữ liệu mới trước khi diễn giải chênh lệch. Việc ghi nhãn B trong tài liệu không chứng minh process thực tế đã chạy B.
+Give the fix build a distinct version tag, such as `gc-lab-b`. Confirm the `version` tag on fresh data before interpreting differences. Writing "version B" in documentation does not prove the live process is running B.
 
-Lặp lại workload với cùng tập input và cùng cấu hình tài nguyên. Nếu phải đổi số replica, concurrency, runtime hoặc giới hạn, ghi rõ thay đổi đó và giới hạn của phép so sánh.
+Repeat the workload with identical inputs and resource settings. If you must change replica count, concurrency, runtime, or limits, explicitly document those changes and the limits of the comparison.
 
-Bảng nghiệm thu nên được điền bằng kết quả thực tế:
+Fill the verification table with actual measured results:
 
-| Tiêu chí | Trước sửa | Sau sửa | Điều kiện để so sánh |
+| Criterion | Before fix | After fix | Conditions for fair comparison |
 | --- | --- | --- | --- |
-| Tải xử lý thành công | Số request và thời gian | Số request và thời gian | Không chỉ nhìn tải gửi vào |
-| Allocation | Profile/cửa sổ tương ứng | Profile/cửa sổ tương ứng | Cùng phép đo và cách lấy mẫu |
-| Bộ nhớ sau các lần GC quan sát được | Giá trị và xu hướng | Giá trị và xu hướng | Cùng tuổi tiến trình/giai đoạn workload |
-| GC cost/pause | Nguồn và thống kê | Nguồn và thống kê | Cùng collector hoặc nêu khác biệt |
-| Latency và tỷ lệ lỗi | Cửa sổ, cohort, số mẫu | Cửa sổ, cohort, số mẫu | Cùng endpoint và input |
-| Headroom tiến trình/container | Usage và giới hạn | Usage và giới hạn | Cùng phạm vi tính |
-| Exception mục tiêu | Input tái hiện | Kết quả cùng input | Đúng phiên bản và instance |
-| Restart | Mốc và lý do | Mốc và lý do | Không che reset trong biểu đồ |
+| Successfully processed load | Request count and duration | Request count and duration | Do not look only at offered load |
+| Allocations | Profile/matching window | Profile/matching window | Same metric and sampling mode |
+| Post-GC observed memory | Values and trend | Values and trend | Same process age/workload phase |
+| GC cost/pauses | Source and statistics | Source and statistics | Same collector, or note differences |
+| Latency and error rate | Window, cohort, sample count | Window, cohort, sample count | Same endpoint and inputs |
+| Process/container headroom | Usage and limit | Usage and limit | Same accounting scope |
+| Target exception | Reproducing input | Result on identical input | Verified version and instance |
+| Restarts | Timestamp and reason | Timestamp and reason | Do not mask resets on charts |
 
-Nếu profile cho phép ước lượng lượng allocation trong cửa sổ, có thể đối chiếu với số đơn vị công việc của cùng cửa sổ. Ghi đó là phép chuẩn hóa theo dữ liệu đo được, có ảnh hưởng của sampling và công việc nền; không biến nó thành một con số byte/request tuyệt đối thiếu điều kiện.
+If a profile lets you estimate allocations in a window, you can normalize against work units completed in the same window. Label it as normalized from sampled data subject to sampling and background noise—never present it as an unconditional exact bytes/request figure.
 
-Chọn thời gian theo dõi đủ để đi qua cơ chế từng gây vấn đề. Nếu trước đây lỗi xuất hiện sau khi cache đầy hoặc message được retry, một vài request thành công sau deploy chưa kiểm tra được cơ chế ấy. Ghi rõ “chưa tái hiện trong cửa sổ X với workload Y” khi đó là kết luận mà bằng chứng hỗ trợ.
+Pick an observation duration long enough to cross whatever trigger previously caused trouble. If errors previously surfaced only after a cache filled or messages retried, a handful of clean requests after deploy have not tested that mechanism. State "not reproduced in window X under workload Y" whenever that is all the evidence supports.
 
-Đối với retention có giới hạn, cần xem mức ổn định có nằm trong ngân sách và latency có chấp nhận được không. Plateau không tự có nghĩa thiết kế tốt nếu nó vẫn quá gần giới hạn hoặc giữ dữ liệu lâu hơn nhu cầu nghiệp vụ.
+For bounded retention, check whether the steady plateau stays within budget and latency remains acceptable. A plateau does not automatically mean good design if it sits dangerously close to limits or retains data longer than business needs justify.
 
-Đối với regression, xác nhận tập input mục tiêu đã thực sự đi qua bản B. Nếu không có request hay message phù hợp trong cửa sổ theo dõi, không thấy exception vẫn là một bằng chứng yếu.
+For regressions, verify the target failing input actually hit build B. Seeing zero exceptions while no matching requests/messages hit the window is weak evidence.
 
-## 17. Viết báo cáo điều tra có thể được kiểm tra lại
+## 17. Writing a reproducible investigation report
 
-Một báo cáo hữu ích giúp người khác mở đúng dữ liệu và nhận ra những chỗ kết luận còn có điều kiện. Không cần chụp toàn bộ mọi widget.
+A good report lets someone else open the exact data and see where conclusions remain conditional. You do not need screenshots of every single widget.
 
-Mẫu báo cáo:
+Report template:
 
 ```text
-Vấn đề:
-orders-api tăng latency trong lượt thử allocation ở môi trường lab.
+Problem:
+orders-api latency rose during the allocation test run in the lab environment.
 
-Phạm vi:
-Version, runtime ID, instance, JDK/collector, Agent/SDK.
-Thời gian UTC; tuổi JVM; heap flags; CPU và memory limit.
+Scope:
+Version, runtime_id, instance, JDK/collector, Agent/SDK.
+UTC timestamps; JVM age; heap flags; CPU and memory limits.
 
 Workload:
-Request rate, concurrency, input, số lần xử lý thành công,
-retry có bật hay không; thời gian warm-up và thời gian đo.
+Request rate, concurrency, inputs, successful count,
+whether retries were enabled; warm-up and measurement durations.
 
-Quan sát:
-Các mốc thay đổi allocation, heap, GC, latency và exception.
-Link dữ liệu; phạm vi, unit và phép tổng hợp của mỗi biểu đồ.
-Các lần restart hoặc khoảng trống telemetry.
+Observations:
+Timestamps of shifts in allocations, heap, GC, latency, and exceptions.
+Data links; scope, units, and aggregations of each chart.
+Any restarts or telemetry gaps.
 
-Giả thuyết:
-Cơ chế nghi ngờ và bằng chứng ủng hộ.
-Bằng chứng phản bác hoặc điều chưa đo được.
+Hypotheses:
+Suspected mechanism and supporting evidence.
+Disconfirming evidence or unmeasured items.
 
-Thay đổi:
-Một thay đổi chính; phiên bản sửa; thời gian áp dụng.
-Điều kiện hoàn nguyên.
+Change:
+One primary change; fix version; deployment timestamp.
+Rollback condition.
 
-Kiểm chứng:
-Kết quả lặp workload; input từng lỗi; thời gian theo dõi.
-Những tiêu chí đạt, chưa đạt hoặc chưa kiểm tra được.
+Verification:
+Repeated workload results; previously failing inputs; observation duration.
+Criteria met, unmet, or untested.
 
-Kết luận:
-Mức độ chắc chắn; giới hạn còn lại; hành động tiếp theo.
+Conclusion:
+Confidence level; remaining limits; next actions.
 ```
 
-Ví dụ một kết luận có phạm vi phù hợp với lab:
+Example conclusion scoped properly to the lab:
 
-> Trong lượt B, collection giữ tối đa 256 payload theo thiết kế. Heap tăng trong giai đoạn nạp rồi quan sát được vùng ổn định; sau khi clear, bộ nhớ giảm ở những lần thu gom tiếp theo. Bằng chứng này phù hợp với retention có giới hạn trong nhánh thử. Chưa có bằng chứng về leak không giới hạn từ nhánh đó.
+> In Run B, the collection retained up to 256 payloads per design. Heap rose during fill and then stabilized at a plateau; after clearing, memory dropped over subsequent collections. This evidence matches bounded retention in the test branch. There is no evidence of an unbounded leak from that branch.
 
-Ví dụ cho lỗi quay lại:
+Example for recurring errors:
 
-> Các sự kiện sau deploy được tách theo event time, version và runtime. Nhóm exception mục tiêu vẫn đến từ bản A đang nhận một phần traffic. Với batch input đã kiểm soát trên bản B, chưa quan sát lại lỗi trong cửa sổ thử. Cần hoàn tất routing/rollout và tiếp tục theo dõi workload đại diện trước khi kết luận sự cố đã chấm dứt.
+> Post-deploy events were separated by event time, version, and runtime. The target exception cluster still originated from build A serving a portion of traffic. For the controlled input batch hitting build B, the error was not observed during the test window. Routing/rollout completion and continued monitoring on representative workloads are needed before declaring the incident closed.
 
-Nếu dữ liệu thực tế không khớp ví dụ, ghi đúng sự khác biệt. Một kết quả “chưa đủ bằng chứng” đi kèm bước đo tiếp theo có giá trị hơn một kết luận memory leak được suy từ một đỉnh heap.
+If actual data diverges from examples, record the difference accurately. An "insufficient evidence" finding paired with the next measurement step is worth more than declaring a memory leak from a single heap peak.
 
-Giữ liên kết với khoảng thời gian tuyệt đối. Khi dữ liệu có thời hạn lưu, ghi các giá trị cần thiết và ngữ cảnh để người đọc sau này biết phép suy luận đã dựa vào đâu.
+Keep links anchored to absolute time windows. Because telemetry has retention limits, preserve essential figures and context so future readers know what the reasoning relied on.
 
-## 18. Kết thúc lab và tự kiểm tra cách suy luận
+## 18. Wrapping up the lab and self-checking your reasoning
 
-Dừng workload thử, tắt các nhánh tạo allocation/retention/exception và giải phóng collection lab. Xác nhận traffic trở về bình thường, các monitor thử không còn gửi thông báo ngoài chủ đích và không còn tác nhân chạy nền.
+Stop test workloads, disable allocation/retention/exception branches, and clear lab collections. Confirm traffic returns to normal, test monitors no longer fire unintended alerts, and no background drivers remain active.
 
-Nếu đã đổi flags hoặc cấu hình thu thập để phục vụ buổi học, ghi cấu hình cuối cùng và quyết định giữ hay hoàn nguyên theo môi trường. Profiles, GC logs và dumps nếu có cần được lưu/xóa theo phạm vi và thời hạn đã chọn; giữ tài liệu kết luận cùng các liên kết được phép dùng.
+If you changed flags or collection settings for the lab, record the final configuration and whether to keep or revert it per environment policy. Profiles, GC logs, and dumps, if captured, must be retained or deleted within scope and retention limits; keep the conclusion document and authorized links.
 
-Trước khi bàn giao kết quả, tự trả lời:
+Before handing off results, answer:
 
-1. Bạn đang gọi “memory pressure” dựa trên headroom, chi phí GC, độ trễ hay sự kiện nền tảng nào?
-2. Đáy heap được lấy từ sampling hay thực sự gắn với một sự kiện GC?
-3. Có bằng chứng nào cho thấy allocation cao nhưng dữ liệu sống không tăng?
-4. Bộ nhớ container tăng trong khi heap ổn sẽ làm hướng điều tra thay đổi thế nào?
-5. Profile được chọn đo cấp phát, dữ liệu còn sống hay thời gian thực thi?
-6. Một restart có làm mất hoặc đổi phạm vi của chuỗi bằng chứng không?
-7. Exception sau deploy thuộc phiên bản mới, instance cũ hay một sự kiện đến muộn?
-8. Bản sửa đã gặp đúng input từng gây lỗi chưa?
-9. Thời gian quan sát đã bao phủ điều kiện tái xuất hiện trước đây chưa?
-10. Bạn có thể chỉ ra một bằng chứng khiến giả thuyết hiện tại phải được xem xét lại không?
+1. Are you calling something "memory pressure" based on headroom, GC cost, latency, or platform events?
+2. Was the heap trough taken from bucket sampling or truly tied to a GC event?
+3. What evidence shows high allocation while live data stayed flat?
+4. How does container memory rising while heap stays flat redirect your investigation?
+5. Does your chosen profile measure allocations, live data, or execution time?
+6. Did a restart break or change the scope of your evidence chain?
+7. Did a post-deploy exception belong to the new version, an old instance, or a late-arriving event?
+8. Did the fix build actually receive the exact input that previously failed?
+9. Did the observation window cover the conditions under which the issue previously recurred?
+10. Can you name one piece of evidence that would force your current hypothesis to be reconsidered?
 
-Một cuộc điều tra hoàn chỉnh nối được từ triệu chứng người dùng đến từng JVM, từ hành vi bộ nhớ đến đường mã ứng viên, rồi từ bản sửa đến kết quả đo dưới điều kiện xác định. Bộ nhớ giảm sau restart hoặc issue được chuyển trạng thái chỉ là một mốc trong chuỗi đó.
+A complete investigation connects user symptoms to individual JVMs, memory behavior to candidate code paths, and fixes to measured verification under explicit conditions. Memory dropping after a restart or an issue flipping status is only a single timestamp along that chain.
 
-Bằng chứng tốt phải chỉ rõ điều gì đã quan sát được, điều gì mới là giả thuyết và điều kiện nào có thể làm kết luận thay đổi.
+Good evidence states clearly what was observed, what remains a hypothesis, and which conditions could overturn the conclusion.

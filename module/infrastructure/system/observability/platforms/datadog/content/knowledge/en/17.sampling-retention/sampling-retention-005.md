@@ -1,560 +1,560 @@
-# Phân biệt lấy mẫu cả trace và giữ riêng spans
+# Distinguishing Whole-Trace Sampling from Keeping Individual Spans
 
-Một trace checkout có thể chứa hàng chục span: nhận HTTP request, kiểm tra đơn hàng, gọi thanh toán và truy vấn dữ liệu. Nếu lấy mẫu ở cấp trace, quyết định hướng tới việc giữ một lần thực thi cùng ngữ cảnh liên quan. Nếu chỉ giữ một span quan trọng, bạn có thể còn bằng chứng của thao tác đó nhưng không mặc nhiên có toàn bộ chuỗi đã dẫn đến nó.
+A checkout trace can contain dozens of spans: receiving the HTTP request, validating the order, calling payment, and querying data. If sampling at the trace level, the decision aims to keep an execution along with related context. If keeping only one critical span, you may still have evidence of that operation, yet do not automatically have the entire chain that led to it.
 
-Trong Datadog APM, cần phân biệt **trace-level sampling**, **single-span sampling ở đường thu thập được hỗ trợ**, và **việc chọn spans để index sau ingestion**. Cả ba có thể được mô tả bằng từ “giữ”, nhưng xảy ra ở các chặng khác nhau và trả lời những nhu cầu khác nhau.
+In Datadog APM, you must distinguish **trace-level sampling**, **single-span sampling in supported collection paths**, and **selecting spans to index after ingestion**. All three can be described with the word "keep," yet they occur at different hops and answer different needs.
 
-Bài học giải thích đơn vị lựa chọn, tác động tới ngữ cảnh và những phép suy luận còn hợp lệ. Cơ chế, tên cấu hình cùng khả năng giữ trace context phải được xác nhận theo tracer, Agent và sản phẩm cụ thể; không xem mọi SDK có cùng implementation.
+This lesson explains the selection unit, impact on context, and which inferences remain valid. Mechanisms, configuration names, and trace-context retention capabilities must be verified per specific tracer, Agent, and product; do not treat all SDKs as having the same implementation.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt trace, span và đơn vị mà một chính sách đang lựa chọn.
-- Giải thích mục tiêu của quyết định sampling được truyền theo trace context.
-- Mô tả khi nào single-span sampling bổ sung bằng chứng cho trace không được giữ ở cấp trace.
-- Phân biệt gửi riêng span tới ingestion với chọn span đã ingest để index.
-- Nhận diện context còn thiếu và tránh ghép ra câu chuyện chưa có bằng chứng.
-- Đánh giá sai lệch khi dùng tập được giữ có chủ đích để tính tỷ lệ hoặc phân vị.
-- Thiết kế phép thử nhỏ xác nhận chính sách, dữ liệu và mức sử dụng.
+- Distinguish a trace, a span, and the unit a policy is selecting.
+- Explain the goal of sampling decisions propagated via trace context.
+- Describe when single-span sampling supplements evidence for traces not kept at the trace level.
+- Distinguish sending individual spans to ingestion from selecting ingested spans to index.
+- Recognize missing context and avoid piecing together an unsupported story.
+- Evaluate bias when using intentionally kept sets to compute rates or percentiles.
+- Design small tests verifying policy, data, and usage.
 
-Bạn nên biết instrumentation tạo spans, còn đường thu thập và retention ảnh hưởng dữ liệu có thể tìm lại.
+You should know that instrumentation generates spans, while the collection pipeline and retention affect data that can be searched later.
 
-## 2. Trace và span là hai mức khác nhau
+## 2. Trace and span are two different levels
 
-Một trace biểu diễn một lần thực thi theo quan hệ tracing. Span là một thao tác có ranh giới thời gian, danh tính và context trong trace đó.
+A trace represents a single execution in tracing relationships. A span is an operation with time boundaries, identity, and context within that trace.
 
-Ví dụ:
+Example:
 
 ```text
 Trace T
 └─ checkout-api: POST /orders
    ├─ validate-order
-   │  └─ database: đọc giỏ hàng
+   │  └─ database: read cart
    ├─ payment-api: POST /charges
-   │  └─ database: ghi kết quả thanh toán
-   └─ database: lưu đơn hàng
+   │  └─ database: record payment result
+   └─ database: save order
 ```
 
-Mỗi span có ID riêng. Những span thuộc cùng trace chia sẻ trace ID theo mô hình context. Quan hệ cha con giúp hiểu cấu trúc công việc.
+Each span has its own ID. Spans belonging to the same trace share a trace ID per the context model. Parent-child relationships help understand work structure.
 
-### Một span có thể có ích mà vẫn thiếu câu chuyện đầy đủ
+### One span can be useful yet lack the full story
 
-Span `POST /charges` lỗi cho biết thao tác thanh toán đã được quan sát như thế nào. Nó chưa tự cho biết checkout đã retry, fallback hay trả lỗi cho người dùng nếu những span và dữ liệu đó không còn.
+An errored `POST /charges` span shows how the payment operation was observed. It does not by itself tell whether checkout retried, fell back, or returned an error to the user if those spans and data are missing.
 
-Trace ID giúp nhận diện quan hệ khi có dữ liệu. Nó không chứa bản sao nội dung của mọi span khác để phục hồi từ một span đơn lẻ.
+The trace ID identifies relationships when data is present. It does not contain a copy of every other span's content for recovery from a single span alone.
 
-### Trace không luôn là một payload nguyên khối
+### A trace is not always a monolithic payload
 
-Hệ phân tán có thể xuất dữ liệu theo nhiều tiến trình, thời điểm hoặc những phần trace theo cơ chế của tracer. Quyết định ở cấp trace là một phạm vi logic; không bảo đảm mọi byte của trace đều được gửi trong một gói duy nhất.
+A distributed system can export data across multiple processes, timestamps, or trace chunks per tracer mechanisms. A trace-level decision is a logical scope; it does not guarantee every byte of the trace is sent in a single packet.
 
-Điều này quan trọng khi có lỗi mạng, queue, giới hạn hoặc span chưa kết thúc.
+This matters when network errors, queues, limits, or unfinished spans occur.
 
-## 3. Ba câu hỏi cần hỏi khi thấy từ “giữ”
+## 3. Three questions to ask when seeing the word "keep"
 
 ```text
-Giữ đơn vị nào: trace hay span?
+Keep which unit: trace or span?
 
-Giữ ở chặng nào: trước ingestion hay sau ingestion?
+Keep at which stage: before ingestion or after ingestion?
 
-Giữ để làm gì: xuất dữ liệu, xem gần hiện tại hay tìm lịch sử?
+Keep for what purpose: export data, view near-real-time, or historical search?
 ```
 
-| Cơ chế | Đơn vị hoặc trọng tâm lựa chọn | Vị trí khái niệm | Mục tiêu |
+| Mechanism | Selection unit or focus | Conceptual position | Goal |
 | --- | --- | --- | --- |
-| Trace-level sampling | Trace hoặc quyết định trace theo mô hình hỗ trợ | Tracer/Agent trong đường thu thập | Chọn những lần thực thi có ngữ cảnh liên quan để gửi |
-| Single-span sampling | Span khớp điều kiện theo tracer hỗ trợ | Đường thu thập trước hoặc tại quá trình đưa vào ingestion tương ứng | Giữ bằng chứng thao tác quan trọng khi trace-level sampling không giữ trace |
-| Retention theo span | Span đã ingest khớp chính sách index | Sau ingestion | Làm dữ liệu được chọn có thể tìm lịch sử theo thời gian lưu |
+| Trace-level sampling | Trace or trace decision per supported model | Tracer/Agent in the collection pipeline | Select executions with related context to send |
+| Single-span sampling | Span matching conditions per supported tracer | Collection pipeline before or during corresponding intake | Keep evidence of critical operations when trace-level sampling does not keep the trace |
+| Span-based retention | Ingested spans matching index policy | After ingestion | Make selected data historically searchable within retention period |
 
-Bảng mô tả vai trò, không thay một sơ đồ chính xác của mọi phiên bản. Đặc biệt, không áp biến cấu hình Datadog tracer cho một OpenTelemetry SDK chỉ vì cả hai cùng tạo spans.
+This table describes roles, not an exact diagram of every version. In particular, do not apply Datadog tracer config variables to an OpenTelemetry SDK just because both create spans.
 
-## 4. Trace-level sampling ưu tiên ngữ cảnh của một lần thực thi
+## 4. Trace-level sampling prioritizes an execution's context
 
-Một mô hình trace-level sampling có thể đưa ra quyết định cho trace tại điểm phù hợp rồi propagate trạng thái tới những chặng tương thích.
+A trace-level sampling model can decide for a trace at an appropriate point and then propagate state to compatible hops.
 
 ```mermaid
 flowchart LR
-    A[Entry point tạo context] --> B[Quyết định trace-level sampling]
-    B --> C[Propagate context qua các service]
-    C --> D[Những span liên quan được xuất theo cơ chế cùng chính sách]
+    A[Entry point creates context] --> B[Trace-level sampling decision]
+    B --> C[Propagate context across services]
+    C --> D[Related spans exported per mechanism and policy]
     D --> E[Datadog ingestion]
 ```
 
-Giá trị của cách này là khả năng xem quan hệ: request đầu vào, phụ thuộc, retry và những bước đã instrument có thể được đọc trong một cấu trúc.
+The value of this approach is seeing relationships: incoming requests, dependencies, retries, and instrumented steps can be read in one structure.
 
-### Không có nghĩa mọi span chắc chắn còn đủ
+### Does not mean every span is guaranteed complete
 
-Ngay cả khi quyết định chọn trace được truyền đúng, có thể vẫn thiếu dữ liệu do:
+Even when a trace selection decision is properly propagated, data can still be missing due to:
 
-- Thao tác chưa được instrument.
-- Context bị mất ở async, proxy hoặc messaging.
-- Một hệ tracing khác xử lý quyết định không tương thích.
-- Span chưa kết thúc hoặc exporter không gửi được.
-- Queue, giới hạn hoặc lỗi ở Agent.
-- Chính sách xử lý cùng lưu dữ liệu phía sau.
+- Uninstrumented operations.
+- Context lost across async boundaries, proxies, or messaging.
+- Another tracing system handling decisions incompatibly.
+- Unfinished spans or exporter failures.
+- Queues, limits, or errors at the Agent.
+- Downstream processing and storage policies.
 
-Cụm “lấy mẫu cả trace” nói về đơn vị chính sách và mục tiêu nhất quán, không phải một bảo đảm giao nhận hoàn chỉnh vượt mọi điều kiện lỗi.
+The phrase "whole-trace sampling" refers to the policy unit and consistency goal, not a complete delivery guarantee overriding all failure conditions.
 
-### Service đầu vào có thể quyết định dữ liệu downstream
+### Entry service can decide downstream data
 
-Nếu checkout nhận remote decision từ gateway, việc sửa rule ở checkout chưa chắc tạo một lần chọn độc lập cho toàn bộ trace. Cần hiểu entry point, remote context và cơ chế của tracer.
+If `checkout` receives a remote decision from `gateway`, changing a rule on `checkout` may not produce an independent selection for the entire trace. You must understand entry points, remote context, and tracer mechanics.
 
-Không tính phần được giữ bằng cách nhân những tỷ lệ của mọi service nếu các quyết định thực tế không độc lập.
+Do not calculate kept shares by multiplying rates across all services if actual decisions are not independent.
 
-## 5. Giữ riêng span giải quyết một nhu cầu hẹp hơn
+## 5. Keeping individual spans solves a narrower need
 
-Giả sử phần lớn trace thanh toán có nhiều span lặp, nhưng một thao tác hiếm cần được quan sát đáng tin cậy hơn. Với một tracer hỗ trợ single-span sampling, có thể chọn span phù hợp từ những trace mà quyết định trace-level không giữ.
+Suppose most payment traces have many repetitive spans, yet a rare operation needs more reliable visibility. With a tracer supporting single-span sampling, matching spans can be selected from traces not kept by the trace-level decision.
 
-Mục đích là giữ lại bằng chứng của thao tác đó, thay vì buộc giữ mọi trace chứa nó theo cùng cách.
+The purpose is to preserve evidence of that operation, rather than forcing all traces containing it to be kept in full in the same way.
 
-Một kết quả logic có thể là:
-
-```text
-Trace T không được giữ đầy đủ theo trace-level decision.
-
-Span còn được chọn riêng:
-payment-api: một thao tác thanh toán quan trọng.
-
-Những span khác:
-Không tự được bảo đảm xuất cùng chỉ vì span này được chọn.
-```
-
-Giữ riêng span có thể tăng độ bao phủ cho câu hỏi về thao tác cụ thể. Nó không tự tạo lại những span đã không được gửi.
-
-### Khi có thể đáng xem xét
-
-- Một thao tác hiếm có giá trị điều tra cao.
-- Một phụ thuộc hoặc bước nội bộ cần dữ liệu bổ sung.
-- Một nhóm cần mẫu của thao tác cụ thể mà không tăng toàn bộ trace volume tương ứng.
-
-Trước khi chọn, xác định thao tác cùng thuộc tính cần giữ và những ngữ cảnh nào sẽ thiếu. Không xem đây là cách có mọi lợi ích của full trace với cùng lượng một span.
-
-## 6. Ví dụ lượng dữ liệu: giữ trace và bổ sung spans
-
-Giả định để tính tay:
-
-- Có 1.000 trace, mỗi trace có đúng 10 span.
-- Trace-level sampling chọn 100 trace.
-- Trong 900 trace còn lại, mỗi trace có đúng một span phù hợp single-span policy.
-- Chính sách chọn riêng giữ 10% của 900 span đó theo kỳ vọng.
-- Không có mất dữ liệu, giới hạn hoặc cơ chế khác trong ví dụ.
-
-Kết quả khái niệm:
+A logical outcome might be:
 
 ```text
-Trace-level phần đã chọn:
-100 × 10 = 1.000 span.
+Trace T not kept in full per trace-level decision.
 
-Phần span bổ sung:
-900 × 1 × 0,1 = khoảng 90 span theo kỳ vọng.
+Span still selected individually:
+payment-api: a critical payment operation.
 
-Tổng:
-Khoảng 1.090 span.
+Other spans:
+Not automatically guaranteed to export alongside just because this span was selected.
 ```
 
-Con số 90 không có nghĩa có thêm 90 trace hoàn chỉnh, cũng không có nghĩa những trace đó còn đủ 10 span.
+Keeping individual spans can increase coverage for questions about a specific operation. It does not automatically recreate spans that were not sent.
 
-### Không cộng trùng phần đã giữ theo trace
+### When it may be worth considering
 
-Trong mô hình single-span sampling chỉ bổ sung cho phần trace-level không giữ, 100 span mục tiêu nằm trong 100 trace đã chọn không cần được tính thêm như 100 bản gửi độc lập nữa.
+- A rare operation with high investigative value.
+- A dependency or internal step needing extra data.
+- A team needs samples of a specific operation without raising total trace volume proportionally.
 
-Cơ chế thực tế và phạm vi áp dụng cần được xác nhận theo tracer. Nếu topology còn có nhiều exporter hoặc nguồn gửi trùng, đó là vấn đề khác phải kiểm tra.
+Before choosing, identify the operation and attributes to retain and which context will be missing. Do not treat this as getting all benefits of a full trace for the volume of one span.
 
-### Kỳ vọng không phải số chắc chắn
+## 6. Volume example: keeping traces and supplementing spans
 
-Tỷ lệ lấy mẫu có thể cho kết quả biến thiên trên tập nhỏ. Các thuật toán cùng giới hạn có thể làm kết quả khác phép tính đơn giản.
+Assumptions for hand calculation:
 
-Dùng bảng để hiểu quy mô và đơn vị; đo lượng ingest thực tế để đánh giá triển khai. Không suy hóa đơn trực tiếp từ số span mô hình.
+- 1,000 traces, each with strictly 10 spans.
+- Trace-level sampling selects 100 traces.
+- In the remaining 900 traces, each has strictly one span matching the single-span policy.
+- The single-span policy keeps 10% of those 900 spans in expectation.
+- No data loss, limits, or other mechanisms in the example.
 
-## 7. Một rule single-span cần đúng khả năng tracer
+Conceptual result:
 
-Một ví dụ hình dạng cấu hình cho Datadog tracer có hỗ trợ cú pháp tương ứng:
+```text
+Trace-level selected portion:
+100 × 10 = 1,000 spans.
+
+Supplementary span portion:
+900 × 1 × 0.1 = about 90 spans in expectation.
+
+Total:
+About 1,090 spans.
+```
+
+The number 90 does not mean 90 additional complete traces, nor does it mean those traces still have all 10 spans.
+
+### Do not double-count trace-kept portions
+
+In a model where single-span sampling only supplements the portion not kept at the trace level, the 100 target spans inside the 100 already-selected traces should not be counted again as 100 separate exports.
+
+Actual mechanics and applicability scope must be verified per tracer. If the topology also has multiple exporters or duplicate senders, that is a separate issue to inspect.
+
+### Expectation is not a guaranteed count
+
+Sampling rates can yield variable results on small sets. Algorithms and limits can make results differ from simple calculations.
+
+Use tables to understand scale and units; measure actual ingestion volume to evaluate deployments. Do not infer billing directly from modeled span counts.
+
+## 7. A single-span rule requires matching tracer capabilities
+
+An illustrative configuration shape for a Datadog tracer supporting the corresponding syntax:
 
 ```text
 DD_SPAN_SAMPLING_RULES=[{"service":"payment-api","name":"payment.confirm","sample_rate":1.0}]
 ```
 
-Ý định là chọn những span thuộc service cùng operation name phù hợp theo ngữ nghĩa rule. `payment.confirm` là tên operation giả định; nó không phải resource URL và không phải một operation chắc chắn do tracer tự tạo.
+The intent is to select spans belonging to the matching service and operation name per rule semantics. `payment.confirm` is an assumed operation name; it is not a resource URL and not an operation guaranteed to be created automatically by the tracer.
 
-Trước khi áp dụng, xác nhận:
+Before applying, confirm:
 
-- Tracer và phiên bản có hỗ trợ single-span sampling không?
-- Rule được đánh giá với những trace hoặc span nào?
-- `service` và `name` thực tế trên span là gì?
-- Các điều kiện khớp, wildcard và thứ tự rule được hỗ trợ ra sao?
-- Có rate limit hoặc giới hạn khác làm tỷ lệ hiệu dụng thay đổi không?
-- Cấu hình có hiệu lực ở đúng tiến trình chưa?
+- Do the tracer and version support single-span sampling?
+- On which traces or spans is the rule evaluated?
+- What are the actual `service` and `name` on the span?
+- How are matching conditions, wildcards, and rule ordering supported?
+- Do rate limits or other caps alter the effective rate?
+- Is configuration effective in the right process?
 
-Đây là ví dụ cấu trúc, không phải bộ cấu hình dùng chung cho mọi ngôn ngữ. Một SDK không đọc biến này sẽ không tự thay đổi chỉ vì môi trường có chuỗi JSON.
+This is a structural example, not a universal configuration set across all languages. An SDK that does not read this variable will not change automatically just because the environment contains the JSON string.
 
-### Tỷ lệ 1,0 không phải bảo đảm end-to-end
+### A 1.0 rate is not an end-to-end guarantee
 
-Chọn mọi span phù hợp trong phạm vi rule chưa loại bỏ lỗi exporter, giới hạn, mạng, ingestion hoặc retention. Cũng chưa chứng minh mọi thao tác thật đều được instrument.
+Selecting every matching span within rule scope does not eliminate exporter, limit, network, ingestion, or retention errors. Nor does it prove all real operations are instrumented.
 
-Không diễn giải `sample_rate:1.0` như lời hứa tất cả request của sản phẩm sẽ luôn tìm lại được.
+Do not interpret `sample_rate:1.0` as a promise that all product requests will always be searchable later.
 
-## 8. Retention theo span là quyết định sau ingestion
+## 8. Span-based retention is a post-ingestion decision
 
-Giả sử một span đã tới Datadog ingestion và có trong phạm vi quan sát gần hiện tại theo cơ chế live. Chính sách retention có thể chọn span đó để index theo điều kiện cùng khả năng sản phẩm.
-
-```text
-Span đã ingest
-→ đánh giá chính sách retention phù hợp
-→ chọn dữ liệu để index
-→ tìm lịch sử trong thời gian lưu tương ứng.
-```
-
-Nó không sửa được những phần trước đó:
+Suppose a span has reached Datadog ingestion and is within the near-real-time observation scope via Live mechanisms. A retention policy can select that span to index based on conditions and product capabilities.
 
 ```text
-Một method chưa được instrument.
-Một trace không được xuất.
-Một span riêng chưa được chọn hoặc bị mất trước ingestion.
+Ingested span
+→ evaluate appropriate retention policy
+→ select data to index
+→ historical search within the corresponding retention period.
 ```
 
-Nếu span không tới, retention phía sau không có record đó để chọn.
-
-### Chọn span và khả năng xem trace context
-
-Một sản phẩm có thể giữ hoặc hiển thị thêm context của trace liên quan theo cơ chế của nó. Cần kiểm tra phần nào được giữ, trong bao lâu và phần nào có thể được tìm độc lập bằng thuộc tính.
-
-Không suy:
+It cannot fix earlier steps:
 
 ```text
-Mở một span thấy cây trace
-→ mọi span trong cây đều có cùng trạng thái index và khả năng search độc lập.
+An uninstrumented method.
+An unexported trace.
+An individual span not selected or lost before ingestion.
 ```
 
-Cũng không suy chiều ngược lại rằng chỉ một span index thì giao diện chắc chắn không thể có thêm context. Xác nhận hành vi thực tế của tập dữ liệu đang dùng.
+If the span does not arrive, downstream retention does not have that record to select.
 
-## 9. Ba tình huống không được gọi chung là sampling mất trace
+### Selecting spans and viewing trace context
 
-| Tình huống | Điều đã xảy ra | Hướng kiểm tra |
+A product may keep or display additional context of related traces per its mechanisms. You must check which parts are kept, for how long, and which parts can be searched independently by attributes.
+
+Do not infer:
+
+```text
+Opening a span shows the trace tree
+→ every span in the tree has the same index status and independent searchability.
+```
+
+Nor infer the reverse, that just one indexed span guarantees the UI cannot show any additional context. Confirm the actual behavior of the dataset in use.
+
+## 9. Three scenarios not to lump together as "sampling lost the trace"
+
+| Scenario | What happened | Direction to check |
 | --- | --- | --- |
-| Trace-level không chọn, một span được giữ riêng | Có một tập thao tác bổ sung, không mặc định toàn trace | Rule tại tracer và context của span còn lại |
-| Span đã có trong live nhưng không có trong index lịch sử | Có thể không được retention chọn hoặc đã ngoài phạm vi giữ | Chính sách index tại thời điểm dữ liệu, thời gian và query |
-| Không thấy span ở cả hai phạm vi | Có thể chưa tạo, không xuất, sai đích hoặc lỗi pipeline | Instrumentation, source decision, export, Agent và ingestion |
+| Trace-level did not select, one span kept individually | Supplementary operation set exists, not full trace by default | Tracer rules and context of remaining span |
+| Span appeared in Live but not in historical index | Might not be selected by retention or outside retention scope | Index policy at data timestamp, time range, and query |
+| Span missing from both scopes | Might not be created, not exported, wrong destination, or pipeline error | Instrumentation, source decision, export, Agent, and ingestion |
 
-Không sửa retention để giải quyết một thao tác chưa tạo span. Không thay API key để giải quyết một rule chọn nhầm operation name.
+Do not tweak retention to solve an operation that does not generate spans. Do not change an API key to solve a rule matching the wrong operation name.
 
-Ghi chặng cuối đã có bằng chứng rồi kiểm tra chặng kế tiếp.
+Record the last hop with evidence, then inspect the next hop.
 
-## 10. Context còn lại cho phép kết luận gì?
+## 10. What conclusions does remaining context allow?
 
-Một span thanh toán giữ riêng có thể có:
+An individually kept payment span may contain:
 
-- Service, env và version.
-- Operation cùng resource.
-- Timestamp và duration.
-- Error hoặc thuộc tính theo instrumentation.
-- Trace ID, span ID và parent reference tương ứng.
+- Service, env, and version.
+- Operation and resource.
+- Timestamp and duration.
+- Errors or attributes per instrumentation.
+- Trace ID, span ID, and corresponding parent reference.
 
-Nó có thể hỗ trợ câu: “đã quan sát thao tác thanh toán này kéo dài hoặc lỗi trong phạm vi đó”.
+It can support the statement: "this payment operation was observed to be slow or errored within that scope."
 
-Nó chưa tự hỗ trợ:
+It does not by itself support:
 
-- Request đầu vào cuối cùng thất bại.
-- Người dùng đã chờ đúng bằng duration của span.
-- Không có retry hoặc fallback.
-- Span là thao tác nằm trên đường quyết định hoàn tất.
-- Mọi sibling hoặc parent đều còn.
-- Đây là nguyên nhân gốc của toàn sự cố.
+- The incoming request ultimately failed.
+- The user waited exactly the span's duration.
+- There were no retries or fallbacks.
+- The span was on the critical completion path.
+- All siblings or the parent are still present.
+- This is the root cause of the entire incident.
 
-Một parent ID là tham chiếu, không phải dữ liệu của parent. Khi parent vắng mặt, đừng tạo một span giả để cây có vẻ đầy đủ.
+A parent ID is a reference, not the parent's data. When the parent is absent, do not fabricate a dummy span to make the tree look complete.
 
-### Không ghép trace chỉ vì cùng service và thời gian
+### Do not stitch traces just by same service and time
 
-Hai request gần nhau có thể độc lập. Dùng context được truyền đúng và những dữ liệu thực tế còn giữ để xác định quan hệ.
+Two nearby requests can be independent. Use properly propagated context and actual retained data to determine relationships.
 
-Nếu propagation bị mất, việc giữ riêng span vẫn có thể có ích cho thao tác cục bộ, nhưng không khôi phục quan hệ đã không được ghi đúng.
+If propagation was lost, keeping individual spans can still help for local operations, yet does not restore relationships that were not properly recorded.
 
-## 11. Cây trace không đầy đủ và duration
+## 11. Incomplete trace trees and duration
 
-Nếu chỉ còn một span, bạn chưa biết đầy đủ những thao tác bao quanh hoặc chạy song song. Không cộng duration các span còn thấy rồi gọi đó là end-to-end request time.
+If only one span remains, you do not fully know surrounding or parallel operations. Do not sum the durations of visible spans and call that end-to-end request time.
 
-Ngay cả trace tương đối đầy đủ cũng có span lồng nhau và song song. Các khoảng đó không phải những số độc lập để cộng.
+Even a relatively complete trace has nested and parallel spans. Those intervals are not independent numbers to sum.
 
-### Khoảng trống không mặc nhiên là CPU
+### Gaps are not automatically CPU
 
-Nếu một parent còn nhưng các child spans không được giữ hoặc không có instrumentation, phần không thấy trên timeline có thể là:
-
-```text
-Xử lý nội bộ.
-Chờ pool, mạng hoặc khóa.
-Thao tác chưa instrument.
-Dữ liệu con không còn trong tập quan sát.
-```
-
-Không gọi phần đó là self CPU time chỉ từ cây thiếu span. Cần xác nhận định nghĩa góc nhìn và dùng dữ liệu bổ sung khi kiểm tra nguyên nhân.
-
-### Span lỗi chưa chắc là lỗi cuối cùng
-
-Một client attempt lỗi có thể được retry thành công. Một công việc nền lỗi có thể không phản ánh ngay mã HTTP lúc tiếp nhận.
-
-Định nghĩa kết quả cần theo dõi và dữ liệu có khả năng chứng minh nó trước khi tổng hợp.
-
-## 12. Sai lệch khi tính tỷ lệ từ tập được giữ có chủ đích
-
-Giả sử hệ thống thực tế có 10.000 request:
+If a parent remains but child spans were not kept or lack instrumentation, the invisible portion on the timeline could be:
 
 ```text
-9.900 request thành công.
-100 request lỗi.
-Tỷ lệ lỗi thật theo định nghĩa bài toán: 1%.
+Internal processing.
+Waiting on pools, network, or locks.
+Uninstrumented operations.
+Child data no longer in the observed set.
 ```
 
-Một tập index giả định giữ toàn bộ 100 request lỗi nhưng chỉ giữ 1% request thành công, tức khoảng 99 mẫu theo kỳ vọng.
+Do not call that portion self CPU time solely from a span-missing tree. Confirm view definitions and use supplementary data when checking root causes.
 
-Nếu tính từ tập đã giữ:
+### An errored span is not necessarily the final error
+
+An errored client attempt can be retried successfully. An errored background job might not immediately reflect in the HTTP code at intake.
+
+Define the outcome to track and the data capable of proving it before aggregating.
+
+## 12. Bias when computing rates from intentionally kept sets
+
+Suppose the real system has 10,000 requests:
 
 ```text
-100 / (100 + 99) ≈ 50,25%.
+9,900 successful requests.
+100 errored requests.
+True error rate per problem definition: 1%.
 ```
 
-50,25% mô tả tập được chọn có ưu tiên lỗi trong ví dụ, không phải error rate thật 1%.
+An assumed indexed set keeps all 100 errored requests but only 1% of successful requests, i.e., about 99 samples in expectation.
 
-### Giữ riêng span còn làm đơn vị đếm khác
-
-Một trace có thể có ba span lỗi từ những lần retry. Đếm ba span đó như ba request đầu vào sẽ sai nếu câu hỏi là số request logic thất bại.
-
-Tử số và mẫu số phải cùng đơn vị, tập công việc, cửa sổ và độ bao phủ. Không lấy error spans riêng bổ sung chia cho số trace-level samples rồi coi đó là một tỷ lệ vận hành chuẩn.
-
-### Không khôi phục số liệu bằng một hệ số tùy ý
-
-Nếu có nhiều rule, sampling theo kết quả, cap hoặc mất dữ liệu, không có một tỷ lệ đơn giản duy nhất để nhân ngược mọi số đếm.
-
-Chỉ dùng phương pháp trọng số khi nguồn dữ liệu cùng công cụ thực sự cung cấp một mô hình phù hợp. Nếu không, dùng tập đó cho điều tra mẫu và dùng dữ liệu thống kê đúng hợp đồng cho câu hỏi toàn cục.
-
-## 13. Phân vị từ tập chọn chậm không phải phân vị mọi request
-
-Nếu chỉ giữ những span lâu hơn một ngưỡng hoặc ưu tiên một nhóm resource, duration trong tập tìm kiếm sẽ không tự đại diện toàn dịch vụ.
-
-Một P95 tính trên những span được giữ riêng trả lời:
+If calculated from the kept set:
 
 ```text
-P95 của những quan sát thuộc tập này là bao nhiêu?
+100 / (100 + 99) ≈ 50.25%.
 ```
 
-Nó chưa trả lời:
+50.25% describes the error-prioritized selected set in the example, not the true 1% error rate.
+
+### Keeping individual spans also changes counting units
+
+One trace may have three error spans from retries. Counting those three spans as three incoming requests would be wrong if the question is the count of failed logical requests.
+
+Numerator and denominator must share the same unit, work set, window, and coverage. Do not take extra individual error spans divided by other representative trace-level samples to form a standard operational rate.
+
+### Do not recover metrics with an arbitrary factor
+
+If multiple rules, outcome-based sampling, caps, or data loss exist, there is no single simple rate to multiply back all counts.
+
+Use weighting methods only when the data source and tool truly provide an appropriate model. Otherwise, use that set for sample investigation and use statistical data with the right contract for global questions.
+
+## 13. Percentiles from slow-selected sets are not percentiles of all requests
+
+If keeping only spans longer than a threshold or prioritizing a resource group, duration in the search set does not automatically represent the whole service.
+
+A P95 computed on individually kept spans answers:
 
 ```text
-P95 của tất cả request đầu vào là bao nhiêu?
+What is the P95 of observations belonging to this set?
 ```
 
-Cần biết dữ liệu aggregate trên trang service hoặc metrics xuất phát từ đâu và có phạm vi nào. Không mặc định mọi biểu đồ APM có cùng nguồn với danh sách spans đang tìm.
+It does not yet answer:
 
-Tương tự, một mẫu được giữ vì lỗi không đủ chứng minh tỷ lệ lỗi trên mọi instance. Dùng context cùng số liệu đại diện để xác định quy mô tác động.
+```text
+What is the P95 of all incoming requests?
+```
 
-## 14. Khi nên ưu tiên ngữ cảnh toàn trace
+Know where aggregated data on the service page or metrics comes from and what scope it covers. Do not assume every APM chart shares the same source as the span search list.
 
-Một quyết định giữ trace với context liên quan có giá trị cao khi câu hỏi cần:
+Similarly, a sample kept for errors is insufficient to prove error rates across all instances. Use context alongside representative statistics to determine impact scope.
 
-- Hiểu request đi qua những dịch vụ nào.
-- Xem retry, fallback hoặc nhánh xử lý.
-- Phân biệt client wait với xử lý ở phía phụ thuộc.
-- Đọc đường chạy song song và điểm join.
-- Kiểm tra propagation hoặc context rò.
-- Xác định thao tác ảnh hưởng thời gian hoàn tất request.
+## 14. When to prioritize whole-trace context
 
-Không có nghĩa giữ mọi trace ở mọi lúc. Cần mức bao phủ phù hợp, ngân sách và khả năng kiểm chứng.
+A decision to keep traces with related context has high value when the question requires:
 
-Khi một cuộc điều tra có thời hạn cần context đầy đủ hơn, chọn phạm vi entry point cùng chính sách hỗ trợ thay vì chỉ tăng span rule ở một node rồi kỳ vọng cả cây tự xuất hiện.
+- Understanding which services a request traversed.
+- Inspecting retries, fallbacks, or execution branches.
+- Distinguishing client wait from dependency-side processing.
+- Reading parallel execution paths and join points.
+- Checking propagation or context leaks.
+- Identifying operations affecting request completion time.
 
-## 15. Khi giữ riêng span có thể đủ cho câu hỏi
+This does not mean keeping every trace at all times. Appropriate coverage, budget, and verification capabilities are needed.
 
-Giữ riêng có thể hữu ích nếu mục tiêu cụ thể là:
+When a time-boxed investigation requires fuller context, select entry point scopes and supported policies rather than just raising a span rule on one node and expecting the whole tree to appear automatically.
 
-- Xem lỗi của một thao tác hiếm.
-- Kiểm tra thuộc tính của một bước được instrument rõ.
-- Có thêm mẫu cục bộ để phân biệt những loại lỗi.
-- Bổ sung một khoảng coverage đã được xác định.
+## 15. When keeping individual spans can suffice for the question
 
-Cần chấp nhận hoặc có cách khác bổ sung những context còn thiếu.
+Keeping individually can be useful if the specific goal is:
 
-Ví dụ muốn biết một operation phát ra mã lỗi nào, span cùng log tương ứng có thể giúp. Muốn khẳng định người dùng thanh toán thất bại do thao tác đó thì cần dữ liệu về hành trình cùng kết quả cuối.
+- Inspecting errors of a rare operation.
+- Checking attributes of a well-instrumented step.
+- Having more local samples to distinguish error types.
+- Supplementing a defined coverage gap.
 
-### Có thể cần cả hai lớp
+Missing context must be accepted or supplemented by other means.
 
-Một chính sách có thể giữ trace samples đại diện cho cấu trúc và bổ sung spans của một thao tác quan trọng theo khả năng hỗ trợ. Sau ingestion, retention tiếp tục quyết định dữ liệu lịch sử.
+For example, to know which error codes an operation emits, the span and corresponding logs can help. To confirm a user's payment failed because of that operation, data about the journey and final outcome is required.
 
-Mỗi lớp cần được ghi riêng, tránh câu “đã giữ 100% payment” mà không nói là mọi span phù hợp đã tạo, mọi trace có payment hay mọi indexed span trong thời gian nào.
+### Both layers may be needed
 
-## 16. Kiểm chứng bằng một luồng lab có dữ liệu biết trước
+A policy may keep representative trace samples for structure and supplement spans of a critical operation per supported capabilities. After ingestion, retention continues deciding historical data.
 
-Chuẩn bị một trace lab đi qua A→B và có một operation mục tiêu ở B. Cả hai service có instrumentation cùng propagation đã được xác nhận.
+Each layer must be documented separately, avoiding statements like "kept 100% of payment" without stating whether that means all generated matching spans, all traces containing payment, or all indexed spans for what duration.
 
-Đặt những kịch bản:
+## 16. Verify with a lab flow using known data
 
-| Kịch bản | Điều cần chứng minh |
+Prepare a lab trace passing through A→B with a target operation on B. Both services have confirmed instrumentation and propagation.
+
+Set up scenarios:
+
+| Scenario | What to prove |
 | --- | --- |
-| Trace-level chọn | Cấu trúc cùng những span dự kiến có trong phạm vi dữ liệu |
-| Trace-level không chọn, span rule không khớp | Hành vi đúng theo cơ chế tracer, không giả định có dữ liệu bổ sung |
-| Trace-level không chọn, span rule khớp | Span mục tiêu được xuất theo cơ chế hỗ trợ; context khác được ghi nhận đúng mức còn có |
-| Span rule khớp nhưng có giới hạn | Tỷ lệ hiệu dụng và telemetry giới hạn được hiểu |
-| Span ingest nhưng retention không chọn | Phân biệt quan sát live với lịch sử |
-| Retention chọn một loại span | Khả năng search cùng context liên quan được xác nhận thực tế |
+| Trace-level selects | Structure and expected spans are present in data scope |
+| Trace-level does not select, span rule does not match | Behavior matches tracer mechanism, without assuming extra data |
+| Trace-level does not select, span rule matches | Target span exported per supported mechanism; remaining context accurately documented |
+| Span rule matches with a limit | Effective rate and limit telemetry are understood |
+| Span ingested but retention does not select | Distinguish Live observation from historical |
+| Retention selects one span type | Searchability and related context verified in practice |
 
-Không cần sửa production hoặc tạo hàng nghìn request. Một tập nhỏ giúp xác nhận logic; đánh giá tỷ lệ cần workload đại diện cùng hiểu biến thiên.
+No need to modify production or generate thousands of requests. A small set verifies logic; rate evaluation requires representative workloads and understanding variance.
 
-### Dấu mốc và thời gian
+### Markers and timestamps
 
-Dùng thuộc tính lab giả có tập giá trị trong phạm vi kiểm tra, ghi thời gian UTC và những ID tracing được phép. Không gắn ID từng request vào custom metrics để kiểm tra số lượng.
+Use dummy lab attributes with bounded values within test scope, recording UTC timestamps and permitted tracing IDs. Do not attach per-request IDs to custom metrics to check counts.
 
-Dọn cấu hình sampling tạm theo kế hoạch khi kết thúc thử. Một biến trong terminal còn tồn tại có thể ảnh hưởng tiến trình được khởi động sau đó.
+Clean up temporary sampling configs as planned when testing finishes. A lingering variable in a terminal can affect processes started later.
 
-## 17. Kiểm tra ba lớp cấu hình thực tế
+## 17. Check the three practical configuration layers
 
-### Tại tracer
+### At the tracer
 
-- Rule có được phiên bản hỗ trợ và đã vào đúng tiến trình không?
-- Tên service, operation và thuộc tính có khớp dữ liệu thật không?
-- Remote trace decision được xử lý ra sao?
-- Rule single-span chỉ bổ sung cho tập nào?
-- Cap, queue hoặc export có ảnh hưởng không?
+- Is the rule supported by the version and loaded into the right process?
+- Do service, operation, and attribute names match real data?
+- How are remote trace decisions handled?
+- Which set do single-span rules supplement?
+- Do caps, queues, or exports affect it?
 
-### Tại Agent và đường ingestion
+### At the Agent and ingestion path
 
-- Có nhận dữ liệu của đúng nguồn trong cửa sổ thử không?
-- Có lỗi xử lý hoặc chuyển tiếp không?
-- Site, organization và endpoint có đúng không?
-- Có dữ liệu nào bị loại ngoài dự kiến không?
+- Is data received from the right source within the test window?
+- Are there processing or forwarding errors?
+- Are site, organization, and endpoint correct?
+- Is any data dropped unexpectedly?
 
-### Tại retention và tìm kiếm
+### At retention and search
 
-- Chính sách nào có hiệu lực lúc span được xử lý?
-- Query đang tìm live hay phần index?
-- Timestamp, service, env cùng operation có khớp không?
-- Có đủ thời gian xử lý và còn trong retention không?
-- Người dùng có quyền cùng phạm vi cần thiết không?
+- Which policy was effective when the span was processed?
+- Is the query searching Live or indexed data?
+- Do timestamp, service, env, and operation match?
+- Was there enough processing time and is it still within retention?
+- Does the user have necessary permissions and scope?
 
-Không in toàn bộ môi trường hoặc secret để so cấu hình. Dùng tham chiếu và những giá trị không bí mật cần thiết.
+Do not print entire environments or secrets to compare configs. Use references and only necessary non-secret values.
 
-## 18. Đọc kết quả khi chỉ thấy một phần trace
+## 18. Reading results when only part of a trace is visible
 
-Một bảng ghi ngắn có thể là:
+A short log entry might read:
 
 ```text
-Đã thấy span mục tiêu ở B.
-Trace ID và parent reference được giữ.
-Chưa thấy parent hoặc sibling trong tập đang xem.
-Trace-level decision và span rule phù hợp với mô hình giữ riêng.
-Chưa có bằng chứng về kết quả request A.
+Saw target span in B.
+Trace ID and parent reference are preserved.
+Parent or siblings not seen in current view set.
+Trace-level decision and span rule align with individual retention model.
+No evidence yet regarding request A's outcome.
 ```
 
-Bước tiếp theo tùy câu hỏi:
+Next steps depend on the question:
 
-- Nếu kiểm tra operation B, đọc thuộc tính và lỗi của span đó.
-- Nếu cần kết quả A, tìm dữ liệu A còn có hoặc tạo một phép thử trace-level phù hợp.
-- Nếu nghi propagation lỗi, đối chiếu context tại ranh giới và cấu hình.
-- Nếu nghi retention, kiểm tra cùng span qua các phạm vi tìm kiếm.
+- If checking operation B, read attributes and errors of that span.
+- If needing A's outcome, find available A data or run an appropriate trace-level test.
+- If suspecting broken propagation, compare context at boundaries and configs.
+- If suspecting retention, check the same span across search scopes.
 
-Không gắn nhãn “orphan do bug” chỉ vì parent không có trong tập được giữ. Cũng không dùng single-span sampling như lời giải thích mặc định khi chưa xác nhận rule có hiệu lực.
+Do not label it "orphan due to bug" solely because the parent is absent from the kept set. Nor use single-span sampling as the default explanation without confirming the rule is in effect.
 
-## 19. Mức sử dụng cùng overhead cần được đo riêng
+## 19. Usage and overhead must be measured separately
 
-Trace-level sampling và span-level bổ sung có thể tạo mức dữ liệu khác nhau. Kích thước span, thuộc tính, lỗi, số span mỗi trace cùng những giới hạn đều ảnh hưởng.
+Trace-level sampling and supplementary span-level selection can produce different data volumes. Span size, attributes, errors, spans per trace, and limits all play a role.
 
-Đánh giá:
+Evaluate:
 
 ```text
-Workload thật.
-Span được tạo và xuất theo nguồn.
-Dữ liệu ingest theo đơn vị hệ thống cung cấp.
-Phần index và thời gian giữ.
-Tài nguyên ứng dụng cùng Agent.
-Giá trị điều tra còn đáp ứng.
+Real workload.
+Spans generated and exported by source.
+Ingested data per system-provided units.
+Indexed portion and retention duration.
+Application and Agent resources.
+Investigative value still met.
 ```
 
-Giảm full trace có thể giảm context mà không làm chi phí tạo span tại nguồn giảm cùng tỷ lệ. Bổ sung span riêng có thể tăng lượng ingest dù mục tiêu là tránh tăng toàn trace.
+Reducing full traces can cut context without reducing span-creation cost at the source by the same ratio. Supplementing individual spans can increase ingestion volume even though the goal is avoiding raising full traces.
 
-Không suy hóa đơn từ một tên rule hoặc chỉ số trace hiển thị. Dùng mức sử dụng cùng mô hình sản phẩm thực tế.
+Do not infer billing from a rule name or visible trace count. Use actual usage and product models.
 
-### Dữ liệu nhạy cảm vẫn cần chính sách trước đúng ranh giới
+### Sensitive data still needs policy enforcement before the right boundary
 
-Lấy mẫu không bảo đảm một field bị cấm sẽ không ra ngoài. Một span duy nhất vẫn có thể chứa token, URL hoặc payload nhạy cảm.
+Sampling does not guarantee a forbidden field will not leak out. Even a single span can contain tokens, URLs, or sensitive payloads.
 
-Hạn chế dữ liệu ở nguồn và xử lý theo chính sách. Không dùng việc không index một field như bằng chứng nó chưa được ingest.
+Restrict data at the source and process per policy. Do not use a field not being indexed as proof it was never ingested.
 
-## 20. Thay chính sách và lịch sử
+## 20. Changing policies and history
 
-Khi thay rule:
+When changing rules:
 
-1. Ghi mục tiêu cùng phạm vi tracer hoặc service.
-2. Lưu hợp đồng cấu hình có thể trở lại theo quy trình.
-3. Kiểm tra tương thích và thứ tự rule.
-4. Áp dụng phạm vi nhỏ.
-5. Tạo dữ liệu mới cùng trace structure biết trước.
-6. Xác nhận lượng, context và khả năng search.
-7. Kiểm tra dashboard, monitor hoặc query phụ thuộc.
-8. Theo dõi mức sử dụng và lỗi dữ liệu.
-9. Ghi mốc trước/sau.
+1. Record goals and tracer or service scope.
+2. Save a reversible configuration contract per process.
+3. Verify compatibility and rule ordering.
+4. Apply to a small scope.
+5. Generate new data with known trace structure.
+6. Confirm volume, context, and searchability.
+7. Check dependent dashboards, monitors, or queries.
+8. Watch usage and data errors.
+9. Record before/after timestamps.
 
-Rule mới không tự tạo những span từng không được xuất. Retention mới cũng không tự làm phần lịch sử trước đó chưa index quay lại.
+A new rule does not create spans that were never exported. New retention does not restore previously unindexed history.
 
-Nếu có cơ chế xử lý lịch sử đặc thù, cần xác nhận nguồn cùng điều kiện hỗ trợ riêng. Không dựng kỳ vọng phục hồi từ một kho dữ liệu chưa từng được giữ.
+If a specialized historical processing mechanism exists, confirm its source and support conditions separately. Do not build recovery expectations on a data store that was never retained.
 
-## 21. Mẫu hợp đồng sampling và giữ spans
+## 21. Trace sampling and span retention contract template
 
 ```text
-Câu hỏi điều tra:
-Service / env / tracer / phiên bản:
-Entry point và propagation:
+Investigation question:
+Service / env / tracer / version:
+Entry point and propagation:
 
 Trace-level sampling:
-- Điểm quyết định
-- Điều kiện và tỷ lệ
-- Phạm vi context mong muốn
+- Decision point
+- Conditions and rate
+- Desired context scope
 
-Single-span sampling nếu dùng:
-- Span mục tiêu và điều kiện khớp
-- Tập trace được xem xét
-- Tỷ lệ cùng giới hạn
-- Context chấp nhận thiếu
+Single-span sampling if used:
+- Target spans and matching conditions
+- Trace set considered
+- Rate and limits
+- Acceptable missing context
 
-Ingestion và Agent:
-- Đường dữ liệu cùng lỗi cần theo dõi
+Ingestion and Agent:
+- Data path and errors to monitor
 
-Retention sau ingestion:
-- Span được chọn và thời gian lưu
-- Khả năng search độc lập
-- Context trace có thể xem theo cơ chế thực tế
+Post-ingestion retention:
+- Selected spans and retention duration
+- Independent searchability
+- Trace context viewable per actual mechanisms
 
-Fixture, thời gian và kết quả mong đợi:
-Bằng chứng tại từng lớp:
-Giới hạn suy rộng thống kê:
-Mức sử dụng cùng overhead:
-Mốc áp dụng và điều kiện kết thúc:
+Fixtures, timestamps, and expected outcomes:
+Evidence at each layer:
+Statistical extrapolation limits:
+Usage and overhead:
+Activation timestamp and end conditions:
 ```
 
-Mẫu là ghi chú kiểm chứng, không phải schema cấu hình. Không điền credential hoặc dữ liệu người dùng vào hồ sơ.
+This template is a verification note, not a configuration schema. Do not enter credentials or user data into the record.
 
-## 22. Bài tập thực hành tư duy
+## 22. Thought exercise
 
-Một hệ thống có 1.000 trace, mỗi trace 10 span. Trace-level chọn 100 trace. Nhóm cấu hình bổ sung một span payment trong mỗi trace còn lại với tỷ lệ 10%, rồi gọi kết quả là “giữ thêm 90 full traces”. Sau đó họ dùng tỷ lệ lỗi trong tập spans ưu tiên lỗi làm error rate của toàn dịch vụ.
+A system has 1,000 traces, 10 spans per trace. Trace-level selects 100 traces. The team configures supplementing one payment span in each remaining trace at a 10% rate, then calls the result "keeping 90 additional full traces." Afterward, they use the error rate in the error-prioritized span set as the service-wide error rate.
 
-Hãy trả lời:
+Answer the following:
 
-1. Trong mô hình giả định, có bao nhiêu span từ phần trace-level?
-2. Phần span bổ sung có kỳ vọng bao nhiêu và vì sao không tương đương full traces?
-3. Những dữ liệu nào còn thiếu để biết kết quả checkout cuối cùng?
-4. Error rate từ tập giữ có chủ đích có thể thiên lệch ra sao?
-5. Rule tại tracer khác retention filter sau ingestion như thế nào?
-6. Nếu một span hiện trong live nhưng không trong lịch sử, cần kiểm tra những điều kiện nào?
-7. Nếu span không được tạo ở nguồn, chính sách phía sau có phục hồi được không?
-8. Những phép thử nào xác nhận parent reference, span ID và context còn đúng?
+1. In the assumed model, how many spans come from the trace-level portion?
+2. What is the expected supplementary span count, and why is it not equivalent to full traces?
+3. What data is still missing to know the final checkout outcome?
+4. How can the error rate from the intentionally kept set be biased?
+5. How does a tracer rule differ from a post-ingestion retention filter?
+6. If a span appears in Live but not in history, which conditions must be checked?
+7. If spans are not created at the source, can downstream policies recover them?
+8. Which tests confirm parent references, span IDs, and context remain accurate?
 
-Bài làm đạt yêu cầu khi giữ đúng đơn vị trace/span, tách chặng lựa chọn và không suy toàn bộ hành trình từ một thao tác còn lại.
+A satisfactory response keeps trace/span units straight, separates selection stages, and does not infer the entire journey from a single remaining operation.
 
-## 23. Tự kiểm tra
+## 23. Self-check
 
-1. Ba câu hỏi nào phải đặt khi một tài liệu nói “giữ dữ liệu”?
-2. Trace-level sampling hướng tới lợi ích ngữ cảnh nào và không bảo đảm tuyệt đối điều gì?
-3. Single-span sampling bổ sung dữ liệu trong hoàn cảnh nào theo cơ chế hỗ trợ?
-4. Vì sao trace ID cùng parent ID không chứa dữ liệu của những span còn thiếu?
-5. Giữ span để ingest khác giữ span để index ra sao?
-6. Context được hiển thị khác khả năng search độc lập của từng span ở điểm nào?
-7. Vì sao một tập ưu tiên lỗi hoặc chậm không tự đại diện toàn request?
-8. Những số liệu nào cần giữ riêng khi đánh giá chi phí và overhead?
-9. Cần bằng chứng gì để xác nhận một chính sách mới đáp ứng câu hỏi điều tra mà không hứa quá mức về toàn trace?
+1. Which three questions must be asked when a document says "keep data"?
+2. What contextual benefit does trace-level sampling aim for, and what does it not absolutely guarantee?
+3. Under what circumstances does single-span sampling supplement data per supported mechanisms?
+4. Why do trace IDs and parent IDs not contain the data of missing spans?
+5. How does keeping spans for ingestion differ from keeping spans for indexing?
+6. How does displayed context differ from independent searchability of individual spans?
+7. Why does an error- or slow-prioritized set not automatically represent all requests?
+8. Which metrics must be kept separate when evaluating cost and overhead?
+9. What evidence confirms a new policy answers investigation questions without overpromising whole traces?
 
-Hãy trả lời bằng một trace cụ thể, span mục tiêu và chặng quyết định đang xét. Lựa chọn đúng đơn vị giúp giữ bằng chứng cần thiết, kiểm soát lượng dữ liệu và đọc rõ những phần ngữ cảnh chưa còn để kết luận.
+Answer using a concrete trace, target span, and decision stage under discussion. Choosing the right unit preserves necessary evidence, controls data volume, and makes clear which parts of context are no longer present to draw conclusions from.

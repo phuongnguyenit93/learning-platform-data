@@ -1,377 +1,377 @@
-# Tạo saved view và chia sẻ ngữ cảnh truy vấn
+# Creating Saved Views and Sharing Query Context
 
-Một đồng nghiệp gửi đường dẫn logs và nói “xem lỗi ở đây”. Khi mở, người nhận có thể đang ở organization khác, dùng múi giờ khác hoặc xem một khoảng tương đối đã trôi sang thời điểm mới. Query vẫn giống nhau nhưng câu hỏi điều tra đã không còn được tái hiện đầy đủ.
+A teammate sends a logs link and says "check the errors here." When opened, the recipient might be in a different organization, using a different timezone, or looking at a relative window that has already drifted to a new time. The query stays the same, yet the investigative question is no longer faithfully reproduced.
 
-Saved view giúp sử dụng lại một cách xem logs, còn việc chia sẻ ngữ cảnh giúp người khác hiểu dữ liệu đang đại diện cho điều gì. Cần xác định những thành phần được lưu thật sự, những phần vẫn phụ thuộc trạng thái giao diện và giới hạn quyền truy cập của người nhận.
+Saved views let you reuse a log view configuration, while sharing context helps others understand what the data represents. You must identify which components are actually persisted, which still rely on UI state, and what access limits apply to recipients.
 
-Bài học hướng dẫn chuẩn bị, tạo, kiểm tra và bảo trì một saved view trong Datadog Logs. Tên thao tác cùng những trạng thái được lưu có thể khác theo nơi sử dụng hoặc phiên bản giao diện; hãy kiểm tra bằng cách mở lại thay vì mặc định mọi lựa chọn đều được giữ.
+This lesson walks through preparing, creating, verifying, and maintaining a saved view in Datadog Logs. Action names and saved states can differ across locations or UI versions; verify by reopening rather than assuming every option was persisted.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt saved view động với bằng chứng của một thời điểm.
-- Chuẩn bị query cùng phạm vi dữ liệu trước khi lưu.
-- Chọn tên, mục đích và cách hiển thị để người khác hiểu nhanh.
-- Kiểm tra những thành phần thực sự được khôi phục khi mở view.
-- Chia sẻ đủ organization, thời gian, timezone, query và giới hạn.
-- Xử lý khác biệt quyền hoặc dữ liệu thiếu ở phía người nhận.
-- Bảo trì view khi service, field hoặc chính sách dữ liệu thay đổi.
+- Distinguish a dynamic saved view from point-in-time evidence.
+- Prepare a query and data scope before saving.
+- Choose a name, purpose, and layout so others understand quickly.
+- Verify which components are actually restored when reopening a view.
+- Share full organization, time range, timezone, query, and limitations.
+- Handle permission differences or missing data on the recipient's side.
+- Maintain views when services, fields, or data policies change.
 
-Bạn nên biết cách lọc logs theo service, env, status và khoảng thời gian. Bài học không yêu cầu gửi thông báo tới người khác hoặc thay quyền truy cập thực tế.
+You should know how to filter logs by `service`, `env`, `status`, and time range. This lesson does not require sending notifications to others or changing real access permissions.
 
-## 2. Saved view lưu cách xem, không tự đóng băng dữ liệu
+## 2. Saved views save how to view data, not a frozen data snapshot
 
-Saved view thường lưu một tập cấu hình tìm kiếm hoặc hiển thị theo khả năng của công cụ. Khi mở lại, nó truy vấn tập dữ liệu mà người mở có thể truy cập tại thời điểm đó.
+A saved view typically stores a set of search or display settings per the tool's capabilities. When reopened, it queries the dataset accessible to the viewer at that moment.
 
-Những thành phần có thể liên quan gồm:
+Components that may be involved include:
 
-- Query và các bộ lọc.
-- Cách trình bày, cột hoặc nhóm.
-- Lựa chọn phạm vi dữ liệu theo chức năng.
-- Thời gian nếu trạng thái đó được hỗ trợ lưu trong cách sử dụng tương ứng.
+- Query and filters.
+- Layout, columns, or grouping.
+- Feature-specific data scope selections.
+- Time range if that state is supported for saving in the given workflow.
 
-Không mặc định mọi mục trên đều được giữ ở mọi nơi. Sau khi tạo, mở lại để xác nhận.
+Do not assume all items above are preserved everywhere. After creating, reopen to confirm.
 
-### Một view có thể cho kết quả khác vào ngày sau
+### A view can return different results the next day
 
-- Khoảng tương đối đã chuyển theo thời gian hiện tại.
-- Có logs mới.
-- Dữ liệu cũ đã hết phạm vi lưu giữ.
-- Pipeline hoặc tag thay đổi.
-- Quyền hoặc index mà người mở được xem khác.
-- Bản thân view đã được cập nhật.
+- A relative range shifted with current time.
+- New logs arrived.
+- Old data expired past retention.
+- Pipelines or tags changed.
+- The viewer's permissions or accessible indexes differ.
+- The view itself was updated.
 
-Saved view là điểm bắt đầu có thể dùng lại. Để bảo toàn bằng chứng một sự cố, cần ghi thêm thời gian tuyệt đối, query, record tham chiếu và giới hạn theo chính sách dữ liệu.
+A saved view is a reusable starting point. To preserve incident evidence, also record absolute time, query, reference records, and data-policy limitations.
 
-## 3. Chọn mục đích trước khi lưu
+## 3. Choose the purpose before saving
 
-| Mục đích | Phạm vi thời gian thường có ích | Điều cần nhấn mạnh |
+| Purpose | Typically useful time scope | What to emphasize |
 | --- | --- | --- |
-| Theo dõi lỗi gần đây | Khoảng tương đối phù hợp | Dữ liệu luôn thay đổi khi mở |
-| Điều tra một sự cố | Khoảng tuyệt đối | Ngày, múi giờ và phạm vi dữ liệu |
-| Bàn giao một hướng điều tra | Khoảng cùng query đã dùng | Điều quan sát được và bước tiếp theo |
-| Kiểm tra chất lượng pipeline | Khoảng có probe hoặc rollout | Source, field và giới hạn dữ liệu |
+| Monitoring recent errors | Suitable relative range | Data always shifts upon opening |
+| Investigating an incident | Absolute range | Date, timezone, and data scope |
+| Handing off an investigation | Range plus query used | Observed facts and next steps |
+| Checking pipeline quality | Range covering probe or rollout | Source, fields, and data limits |
 
-Một saved view “lỗi gần đây” không tự thay thế ghi chú cho một incident tuần trước. Một view incident có thời gian cố định cũng không nên được người khác hiểu là tình trạng hiện tại.
+A "recent errors" saved view does not replace notes for last week's incident. An incident view with fixed time should also not be mistaken by others for current status.
 
-Đặt mục đích rõ trong tên hoặc mô tả để tránh hai cách sử dụng bị trộn.
+State the purpose clearly in the name or description to avoid mixing the two uses.
 
-## 4. Chuẩn bị query đúng trước khi tạo view
+## 4. Prepare the right query before creating the view
 
-Ví dụ câu hỏi:
+Example question:
 
 ```text
-Xem logs error hoặc critical của checkout-api ở production.
+View error or critical logs of checkout-api in production.
 ```
 
-Query minh họa:
+Illustrative query:
 
 ```text
 service:checkout-api env:production (status:error OR status:critical)
 ```
 
-Trước khi lưu, kiểm tra:
+Before saving, verify:
 
-- Service và env có đúng giá trị trong record sau xử lý không?
-- `env` đang là tag hay cần truy cập một custom attribute khác?
-- Status có được chuẩn hóa đúng không?
-- OR có nằm trong dấu ngoặc theo ý định không?
-- Phạm vi index và quyền có đúng với nhu cầu không?
-- Có một record đại diện để xác nhận query không?
+- Do `service` and `env` match post-processed record values?
+- Is `env` a tag or does it require accessing another custom attribute?
+- Is `status` normalized properly?
+- Are `OR` branches parenthesized as intended?
+- Do index scope and permissions fit the need?
+- Is there a representative record confirming the query?
 
-Đừng dùng việc lưu view như bước sửa một query chưa hiểu. Một cấu hình dùng lại nhiều lần sẽ nhân rộng cả sai sót ban đầu.
+Do not treat saving a view as a way to fix an unverified query. A configuration reused many times multiplies initial mistakes.
 
-### Giữ query có thể giải thích
+### Keep queries explainable
 
-Nếu query chứa nhiều điều kiện loại trừ, hãy viết một câu mô tả nó giữ lại tập nào. Nếu khó viết câu đó, xem lại phạm vi hoặc tách mục đích trước khi lưu.
+If a query contains many exclusions, write a one-sentence summary of what set it keeps. If that sentence is hard to write, review the scope or split purposes before saving.
 
-## 5. Chuẩn bị thời gian và timezone
+## 5. Prepare time range and timezone
 
-Với incident minh họa:
+For the illustrative incident:
 
 ```text
-Ngày: 29/11/2026.
-Giờ Việt Nam: 16:00–16:15, UTC+07:00.
-UTC tương ứng: 09:00–09:15.
+Date:         2026-11-29.
+Vietnam time: 16:00–16:15, UTC+07:00.
+UTC window:   09:00–09:15.
 ```
 
-Khi công cụ lưu được khoảng tuyệt đối theo cách sử dụng, kiểm tra view mở lại đúng mốc. Nếu khoảng thời gian không được giữ trong view, ghi nó trong mô tả hoặc ngữ cảnh chia sẻ và yêu cầu người mở áp dụng đúng khoảng.
+When the tool saves an absolute range in that workflow, verify the reopened view restores exact bounds. If time is not persisted in the view, record it in the description or shared context and instruct the recipient to apply that exact range.
 
-### Khoảng tương đối cần được gọi đúng tên
+### Relative ranges should be labeled clearly
 
-Một view vận hành có thể dùng “15 phút gần nhất”. Người mở lúc khác sẽ xem dữ liệu khác. Ghi rõ điều đó để họ không coi kết quả hiện tại là bằng chứng của lần điều tra trước.
+An operational view might use "last 15 minutes". Someone opening it later will see different data. State that explicitly so they do not treat current results as evidence from a prior investigation.
 
-### Timestamp sự kiện và dữ liệu muộn
+### Event timestamps and late data
 
-Log tới muộn hoặc được remap timestamp có thể làm kết quả lịch sử thay đổi khi truy vấn lại. Không xem hai lần mở view khác nhau là mâu thuẫn trước khi kiểm tra độ mới và thời điểm dữ liệu.
+Late-arriving logs or remapped timestamps can change historical results on re-query. Do not treat two different view openings as a contradiction before checking data freshness and timestamps.
 
-Khi chia sẻ, ghi cả mốc đã quan sát và khoảng dữ liệu. Một ảnh chụp không có timezone thường khó dùng cho đối chiếu.
+When sharing, note both when you observed it and the data window. A screenshot without a timezone is hard to reconcile.
 
-## 6. Chọn cách hiển thị phục vụ hành động
+## 6. Choose display settings that support action
 
-Với một view đọc lỗi checkout, các cột có thể gồm:
+For a view reading checkout errors, columns might include:
 
-| Cột hoặc trường | Mục đích |
+| Column or field | Purpose |
 | --- | --- |
-| Thời gian | Theo dõi trình tự sự kiện |
-| Service và status | Xác nhận phạm vi cùng severity |
-| Message | Đọc nội dung chính |
-| Version | Liên hệ rollout nếu field đã có |
-| Request ID hoặc trace context phù hợp | Điều tra một lần xử lý |
-| Loại lỗi | Nhóm những biểu hiện liên quan |
-| Thời lượng số theo đơn vị đã xác nhận | Đối chiếu chậm và timeout |
+| Timestamp | Track event sequence |
+| `service` and `status` | Confirm scope and severity |
+| `message` | Read primary content |
+| `version` | Correlate rollouts if field exists |
+| Request ID or trace context | Investigate a single execution |
+| Error type | Group related symptoms |
+| Numeric duration in confirmed unit | Cross-check slowness and timeouts |
 
-Chỉ thêm những field có giá trị cho mục đích. Một bảng nhiều cột không tự cung cấp nhiều ngữ cảnh nếu những field quan trọng không được chuẩn hóa.
+Add only fields valuable for the goal. A table full of columns does not automatically provide rich context if key fields are unnormalized.
 
-### Cột không làm dữ liệu tồn tại
+### Columns do not make data exist
 
-Chọn một cột không tạo field cho record chưa có. Ẩn cột cũng không xóa field khỏi dữ liệu. Khi cần xác nhận nội dung, mở đầy đủ record.
+Selecting a column does not populate a field on records lacking it. Hiding a column does not delete the field from data. When confirming content, open the full record.
 
-Nếu view dùng tổng hợp, ghi rõ đang xem số record, số giá trị khác nhau hoặc thống kê số. Không gọi số logs là số request nếu chưa có hợp đồng dữ liệu phù hợp.
+If the view uses aggregations, state clearly whether it displays record count, unique value count, or numeric statistics. Do not call log count "request count" without an appropriate data contract.
 
-## 7. Đặt tên và mô tả có thể nhận diện
+## 7. Give identifiable names and descriptions
 
-Ví dụ view vận hành:
-
-```text
-Production | checkout-api | lỗi gần đây
-```
-
-Ví dụ view cho một khoảng điều tra:
+Example operational view:
 
 ```text
-2026-11-29 | checkout-api | điều tra timeout thanh toán
+Production | checkout-api | recent errors
 ```
 
-Tên nên cho biết ít nhất dịch vụ, môi trường hoặc mục đích đủ phân biệt. Tránh những tên như “test”, “new view” hoặc “lỗi” khi view được dùng chung lâu dài.
-
-Một mô tả ngắn có thể gồm:
+Example investigation-window view:
 
 ```text
-Mục đích: khoanh vùng error/critical của checkout production.
-Thời gian mặc định hoặc khoảng incident: ghi rõ.
-Nguồn dữ liệu: phạm vi đã xác nhận.
-Giới hạn: không phải tỷ lệ request lỗi toàn dịch vụ.
-Người phụ trách: nhóm hoặc vai trò quản lý view.
+2026-11-29 | checkout-api | payment timeout investigation
 ```
 
-Không đưa API key, token hoặc dữ liệu người dùng vào tên và mô tả. Query cũng có thể chứa thông tin nhạy cảm nếu bạn dán ID hoặc nội dung payload không cần thiết.
+Names should indicate at least service, environment, or distinguishing purpose. Avoid names like "test", "new view", or "errors" for long-lived shared views.
 
-## 8. Quy trình tạo saved view
+A short description might contain:
 
-Thực hiện trong đúng organization và site:
+```text
+Purpose: isolate production checkout error/critical logs.
+Default time or incident range: state clearly.
+Data source: verified scope.
+Limitations: not service-wide failed request rate.
+Owner: team or role maintaining the view.
+```
 
-1. Chọn phạm vi logs cần tìm.
-2. Áp query đã kiểm tra.
-3. Chọn thời gian cùng timezone phù hợp mục đích.
-4. Chọn cách hiển thị và các cột cần dùng.
-5. Dùng chức năng lưu view của nơi đang thao tác.
-6. Đặt tên cùng mô tả theo quy ước.
-7. Chọn phạm vi hoặc quyền quản lý view theo khả năng được hỗ trợ và chính sách tổ chức.
-8. Mở lại view để xác nhận trạng thái được khôi phục.
+Do not include API keys, tokens, or user data in names and descriptions. Queries can also contain sensitive details if you paste unnecessary IDs or payload snippets.
 
-Tên nút và khả năng lưu riêng hoặc dùng chung có thể khác theo sản phẩm, quyền và cấu hình. Xác nhận phạm vi thật trước khi giới thiệu view là tài sản dùng chung của nhóm.
+## 8. Workflow for creating a saved view
 
-Việc tạo saved view không tự bắt đầu thu logs, tạo monitor hoặc cấp thêm quyền dữ liệu. Những chức năng đó cần cấu hình riêng nếu thuộc mục tiêu công việc.
+Execute inside the right organization and site:
 
-## 9. Kiểm tra mở lại thay vì chỉ nhìn thông báo lưu
+1. Select the log scope to search.
+2. Apply the verified query.
+3. Select time range and timezone suited to the purpose.
+4. Choose layout and necessary columns.
+5. Use the save-view feature in your current workspace.
+6. Set name and description per convention.
+7. Set view visibility or management permissions per supported capabilities and org policy.
+8. Reopen the view to confirm state restoration.
 
-Dùng một lần mở mới phù hợp để kiểm tra:
+Button labels and private vs. shared save options vary by product, permissions, and configuration. Confirm actual scope before introducing a view as a shared team asset.
 
-| Thành phần | Điều cần xác nhận |
+Creating a saved view does not start log collection, create monitors, or grant extra data permissions. Those require separate configuration if part of the task.
+
+## 9. Reopen to verify instead of trusting the save banner
+
+Use a fresh open to check:
+
+| Component | What to confirm |
 | --- | --- |
-| Organization và site | Đúng ngữ cảnh tài khoản |
-| Query | Không mất điều kiện hoặc sai dấu ngoặc |
-| Thời gian | Giữ đúng hoặc được ghi rõ là phụ thuộc trạng thái khác |
-| Phạm vi dữ liệu | Index hoặc lựa chọn tương ứng đúng nhu cầu |
-| Cách hiển thị | Cột, nhóm và sắp xếp phù hợp những gì được hỗ trợ lưu |
-| Record đại diện | Có thể tìm lại theo cùng khoảng và quyền |
-| Mô tả | Giải thích đủ mục đích cùng giới hạn |
+| Organization and site | Matches account context |
+| Query | No lost conditions or broken parentheses |
+| Time range | Preserved accurately or documented as relying on other state |
+| Data scope | Indexes or selections match needs |
+| Display layout | Columns, grouping, and sorting match what saving supports |
+| Representative record | Re-findable with same window and permissions |
+| Description | Clearly explains purpose and limitations |
 
-Nếu một mục không được view lưu, đừng coi thao tác tạo đã thất bại hoàn toàn. Xác định cơ chế chia sẻ bổ sung phù hợp và ghi rõ điều người mở cần chọn.
+If one item is not saved by the view, do not consider creation a total failure. Identify a supplementary sharing mechanism and note clearly what recipients must select.
 
-Không giả định tab đang mở có trạng thái đúng chỉ vì view đã lưu. Nó có thể còn những lựa chọn cục bộ chưa thuộc cấu hình được lưu.
+Do not assume an already-open tab reflects saved state just because you clicked save. It may still hold local selections outside the persisted config.
 
-## 10. Chia sẻ đường dẫn cần đi cùng ngữ cảnh
+## 10. Sharing links requires sharing context
 
-Lấy đường dẫn từ chức năng chia sẻ hoặc cơ chế được giao diện cung cấp. Không tự xây URL bằng cách nối query tùy ý rồi mặc định mọi ký tự, timezone và state đã được mã hóa đúng.
+Obtain links from the UI's share feature or provided mechanism. Do not hand-craft URLs by concatenating arbitrary query strings and assuming characters, timezones, and states are properly encoded.
 
-Một ngữ cảnh chia sẻ ngắn cho incident có thể là:
+A brief incident handoff context might look like:
 
 ```text
-Mục đích: điều tra timeout checkout production.
-Organization / site: ghi giá trị đã xác nhận.
+Purpose: investigate production checkout timeouts.
+Organization / site: record verified values.
 
-Khoảng UTC: 2026-11-29 09:00–09:15.
-Giờ Việt Nam tương ứng: 16:00–16:15, UTC+07:00.
+UTC range: 2026-11-29 09:00–09:15.
+Corresponding Vietnam time: 16:00–16:15, UTC+07:00.
 
 Query:
 service:checkout-api env:production (status:error OR status:critical)
 
-Điểm đã quan sát:
-Có record timeout trong phạm vi này; cần đối chiếu phụ thuộc thanh toán.
+Observed:
+Timeout records exist in this scope; check payment dependency.
 
-Giới hạn:
-Đây là tập logs có thể truy vấn theo quyền và chính sách dữ liệu,
-chưa phải tổng request lỗi hoặc kết luận nguyên nhân.
+Limitations:
+This is the queryable log set under current permissions and data policies,
+not total failed requests or a root-cause conclusion.
 
-Bước tiếp theo:
-Mở record đại diện và kiểm tra trace hoặc request context nếu có.
+Next step:
+Open representative records and inspect trace or request context if available.
 ```
 
-Đường dẫn được gắn vào ngữ cảnh theo công cụ hoặc kênh được phép. Bài học không yêu cầu gửi thông báo thật.
+Attach the link alongside this context using an authorized tool or channel. This lesson does not require sending real notifications.
 
-### Một kết luận vừa đủ
+### A calibrated conclusion
 
-Nêu điều dữ liệu hỗ trợ. “Có logs timeout ở checkout trong khoảng X” cụ thể hơn một khẳng định chưa kiểm chứng rằng “payment là nguyên nhân”.
+State what the data supports. "Checkout timeout logs appear in window X" is more concrete than an unverified claim that "payment is the root cause."
 
-Người nhận cần biết điều gì đã làm và câu hỏi nào còn mở để không lặp lại mọi bước hoặc tiếp tục một giả thuyết như thể đã được xác nhận.
+Recipients need to know what was already checked and which questions remain open so they do not repeat every step or treat a hypothesis as confirmed fact.
 
-## 11. Link không tự cấp quyền dữ liệu
+## 11. Links do not grant data permissions
 
-Người nhận có thể cần:
+Recipients may need:
 
-- Quyền vào đúng organization.
-- Quyền dùng chức năng logs liên quan.
-- Quyền xem tập index hoặc dữ liệu phù hợp.
-- Quyền mở hoặc quản lý view theo mô hình được hỗ trợ.
+- Access to the right organization.
+- Permission to use relevant log features.
+- Permission to read target indexes or data.
+- Permission to open or manage views under the supported model.
 
-Quyền sửa view và quyền đọc dữ liệu là những câu hỏi khác nhau. Không mở rộng quyền dữ liệu chỉ để một link hết báo lỗi khi chưa xác định nhu cầu.
+View edit rights and data read rights are separate questions. Do not broaden data permissions just to stop a link from showing an error before assessing actual need.
 
-### Khi người nhận thấy kết quả khác
+### When a recipient sees different results
 
-Kiểm tra lần lượt:
+Check in order:
 
-1. Organization và site.
-2. Khoảng thời gian cùng timezone.
-3. Query cùng các state được khôi phục.
-4. Phạm vi dữ liệu được chọn.
-5. Quyền cùng chính sách lưu giữ.
-6. Dữ liệu đến muộn hoặc view đã được sửa.
+1. Organization and site.
+2. Time range and timezone.
+3. Query and restored states.
+4. Selected data scope.
+5. Permissions and retention policies.
+6. Late-arriving data or view edits.
 
-Không kết luận pipeline mất log chỉ từ việc hai tài khoản thấy số kết quả khác nhau.
+Do not conclude the pipeline dropped logs solely because two accounts see different result counts.
 
-Nếu cần kiểm tra từ góc người nhận, dùng người nhận tự xác nhận hoặc tài khoản kiểm thử đã được cấp phù hợp. Không dùng phiên truy cập của người khác ngoài phạm vi được phép.
+If troubleshooting from the recipient's side, have the recipient verify directly or use an appropriately provisioned test account. Do not use someone else's session outside authorized boundaries.
 
-## 12. Saved view và bằng chứng của một thời điểm
+## 12. Saved views vs. point-in-time evidence
 
-| Tài sản | Nó giúp giữ gì? | Giới hạn cần biết |
+| Asset | What does it preserve? | Known limitations |
 | --- | --- | --- |
-| Saved view | Cách tìm hoặc trình bày dữ liệu theo khả năng lưu | Dữ liệu và cấu hình có thể đổi |
-| Link query | Một cách mở trạng thái được mã hóa hoặc tham chiếu | Cần kiểm tra state và quyền khi mở |
-| Ghi chú truy vấn tuyệt đối | Câu hỏi, thời gian, query và kết luận | Không tự giữ toàn bộ logs |
-| Bằng chứng được lưu theo quy trình | Record tham chiếu, ảnh hoặc bản xuất được phép | Có yêu cầu dữ liệu và phạm vi riêng |
+| Saved view | Search or display method per save capabilities | Data and config can change |
+| Query link | Encoded or referenced way to open a state | Must verify state and permissions on open |
+| Absolute query notes | Question, time, query, and conclusions | Does not retain full logs itself |
+| Procedurally archived evidence | Authorized reference records, images, or exports | Has its own data and scope requirements |
 
-Nếu cần lưu bằng chứng, thực hiện theo chính sách được phép và chọn lượng dữ liệu cần thiết. Không xuất mọi payload hoặc secret chỉ để chắc rằng “không mất gì”.
+If saving evidence, follow authorized policies and extract only necessary data. Do not export entire payloads or secrets just to "not lose anything."
 
-Một screenshot cho thấy hình dạng nhưng có thể không đủ query và field để tái hiện. Một link động giúp mở dữ liệu nhưng không bảo đảm record còn được giữ mãi.
+A screenshot shows visual shape but may omit the query and fields needed to reproduce. A dynamic link opens live data but does not guarantee records stay retained forever.
 
-Kết hợp những phần phù hợp với mục đích, ghi rõ hạn chế thay vì gọi mọi tài sản là một snapshot đầy đủ.
+Combine assets suited to the purpose and document limits instead of calling every artifact a complete snapshot.
 
-## 13. Retention và indexing ảnh hưởng view đã lưu
+## 13. Retention and indexing affect saved views
 
-View có thể vẫn mở được trong khi record của incident đã ra ngoài thời gian lưu của index. Query đúng không làm dữ liệu được lưu trở lại.
+A view may still open even after incident records have aged out of index retention. A valid query does not bring expired data back.
 
-Nếu có archive hoặc cơ chế tìm dữ liệu cũ, cần xác nhận đã được cấu hình, có phạm vi phù hợp và người dùng có quyền thực hiện theo quy trình. Không mặc định saved view đã lưu bản sao dữ liệu vào archive.
+If an archive or historical retrieval mechanism exists, verify it is configured, covers the right scope, and the user has permission to follow the workflow. Do not assume a saved view automatically copies data to an archive.
 
-Index exclusion hoặc phạm vi quyền cũng có thể làm view chỉ phản ánh một tập con. Mô tả giới hạn trong ngữ cảnh chia sẻ khi nó ảnh hưởng kết luận.
+Index exclusions or permission scopes can also restrict a view to a subset. Describe that limitation in shared context whenever it affects conclusions.
 
-Việc lưu query không thay đổi chính sách ingest, index hoặc chi phí thu thập. Những quyết định dữ liệu cần được đánh giá riêng.
+Saving a query does not change ingest policies, index configs, or collection costs. Data policy decisions must be evaluated separately.
 
-## 14. Bảo trì view khi schema hoặc service đổi
+## 14. Maintaining views when schemas or services change
 
-Các thay đổi cần kiểm tra:
+Changes to watch for:
 
-| Thay đổi | View có thể bị ảnh hưởng thế nào? |
+| Change | How the view can be affected |
 | --- | --- |
-| Service đổi tên | Query cũ không còn nhận dữ liệu mới |
-| Env đổi nhãn | Tập kết quả bị chia hoặc trống |
-| Field đổi tên hoặc kiểu | Cột, range hoặc tổng hợp không còn đúng |
-| Status remapping đổi | Tập severity thay đổi |
-| Index hoặc retention đổi | Phạm vi tìm kiếm thay đổi |
-| Format log đổi | Field có thể thiếu hoặc parser fallback tăng |
+| Service renamed | Old query no longer catches new data |
+| `env` label changed | Result set splits or turns empty |
+| Field renamed or retyped | Columns, ranges, or aggregations break |
+| Status remapping changed | Severity set shifts |
+| Index or retention changed | Search scope shifts |
+| Log format changed | Fields may go missing or parser fallback increases |
 
-Với view vận hành, cập nhật theo hợp đồng mới và xác nhận dữ liệu hiện tại. Với ngữ cảnh incident lịch sử, giữ lại query cùng mốc đã dùng thay vì âm thầm thay thành cách nhìn mới.
+For operational views, update to match the new contract and verify current data. For historical incident contexts, preserve the query and timestamps actually used instead of silently rewriting them into a new view.
 
-Nếu view được nhiều người sử dụng, cần có người phụ trách và mô tả thay đổi đủ để họ hiểu. Tránh nhiều bản sao tên gần giống nhưng khác query mà không có mục đích rõ.
+If a view has multiple users, designate an owner and document changes clearly. Avoid near-duplicate copies with similar names and differing queries without clear purpose.
 
-### View dùng chung là cấu hình có phụ thuộc
+### Shared views are configurations with dependents
 
-Một người sửa filter để điều tra riêng có thể làm mục đích chung bị đổi nếu thao tác cập nhật trực tiếp view. Phân biệt điều chỉnh tạm thời, tạo một view mới và cập nhật view dùng chung theo khả năng công cụ.
+Someone editing a filter for private debugging can alter the shared purpose if edits update the view directly. Distinguish temporary exploration, saving a new view, and updating the shared view per tool capabilities.
 
-Không mặc định mọi link cũ giữ một phiên bản bất biến của view. Nếu cần tái hiện chính xác, ghi query và thời gian trong ngữ cảnh đi kèm.
+Do not assume old links point to an immutable version of a view. For exact reproducibility, record the query and time range in accompanying context.
 
-## 15. Hai view có query giống nhau nhưng mục đích khác
+## 15. Two views with identical queries but different purposes
 
-| Thuộc tính | View vận hành | View điều tra incident |
+| Property | Operational view | Incident investigation view |
 | --- | --- | --- |
-| Query nền | Checkout production error/critical | Có thể cùng query nền |
-| Thời gian | Khoảng gần hiện tại theo mục tiêu | Mốc tuyệt đối đã ghi nhận |
-| Mục đích | Nhìn tình trạng mới nhất | Tái hiện một cuộc điều tra |
-| Mô tả | Nhịp dữ liệu và hướng kiểm tra | Quan sát, giả thuyết và giới hạn |
-| Kiểm tra bảo trì | Theo schema hiện hành | Giữ bối cảnh lịch sử rõ ràng |
+| Base query | Production checkout error/critical | May share the exact same base query |
+| Time | Near-present rolling range | Recorded absolute bounds |
+| Purpose | Observe latest status | Reproduce an investigation |
+| Description | Data cadence and check steps | Observations, hypotheses, and limits |
+| Maintenance check | Follow current schema | Keep historical context clear |
 
-Cùng một query không làm hai tài sản tương đương. Tên, thời gian và kết luận đi kèm quyết định người mở nên sử dụng kết quả thế nào.
+Sharing the same query does not make two assets equivalent. Accompanying name, time, and conclusions dictate how openers should use the results.
 
-## 16. Quy trình bàn giao một hướng điều tra
+## 16. Workflow for handing off an investigation
 
-Một bàn giao có thể theo cấu trúc:
+A handoff can follow this structure:
 
-1. Nêu tác động hoặc câu hỏi đang kiểm tra.
-2. Cung cấp view hoặc link đã mở lại để xác nhận.
-3. Ghi thời gian tuyệt đối và timezone nếu liên quan incident.
-4. Nêu query, phạm vi dữ liệu và quyền cần thiết ở mức phù hợp.
-5. Chọn một vài record đại diện hoặc mã tham chiếu được phép.
-6. Phân biệt quan sát với giả thuyết.
-7. Nêu bước kiểm tra tiếp theo và giới hạn còn thiếu.
+1. State the impact or question under investigation.
+2. Provide the view or link verified by reopening.
+3. Record absolute time and timezone if incident-related.
+4. State the query, data scope, and required permissions at an appropriate level.
+5. Pick a few representative records or authorized reference IDs.
+6. Separate observations from hypotheses.
+7. State next verification steps and remaining coverage gaps.
 
-Không cần kể mọi thao tác đã bấm. Tập trung những điều người nhận cần để tái hiện và tiếp tục công việc.
+You do not need to list every click made. Focus on what the recipient needs to reproduce and continue the work.
 
-Ví dụ một giới hạn quan trọng: “chưa xác nhận mọi replica đều gửi logs”. Người nhận có thể ưu tiên kiểm tra độ bao phủ thay vì xem một query trống là không có lỗi.
+Example of a key limitation: "have not confirmed all replicas emit logs." The recipient can prioritize verifying coverage rather than treating an empty query as zero errors.
 
-## 17. Danh sách kiểm chứng trước khi giới thiệu view
+## 17. Checklist before sharing a view
 
-- Mục đích và tên đủ rõ.
-- Query đã được thử với record đại diện.
-- Organization, site và tập dữ liệu đúng.
-- Thời gian cùng timezone đã được xác nhận hoặc ghi rõ phần cần chọn lại.
-- View mở lại khôi phục những trạng thái đã dự kiến.
-- Severity, field số và cột không gây hiểu sai.
-- Link không chứa secret hoặc dữ liệu không cần thiết.
-- Người nhận có cách xác nhận quyền và phạm vi của mình.
-- Kết luận không vượt bằng chứng.
-- Có người phụ trách và mốc cần đánh giá lại khi cấu hình đổi.
+- Purpose and name are clear.
+- Query was tested against representative records.
+- Organization, site, and dataset are correct.
+- Time range and timezone are confirmed or manual re-selection is noted.
+- Reopening the view restores expected states.
+- Severities, numeric fields, and columns do not mislead.
+- Link contains no secrets or unnecessary data.
+- Recipients have a way to confirm their permissions and scope.
+- Conclusions do not outrun the evidence.
+- An owner and review trigger exist for configuration changes.
 
-Các mục này phục vụ chất lượng tài sản chia sẻ, không tạo một quy trình xin quyền mới cho việc đọc hoặc lưu cấu hình trong phạm vi đã được giao.
+These items serve shared asset quality; they do not invent a new approval workflow for reading or saving configs within assigned scope.
 
-## 18. Bài tập thực hành tư duy
+## 18. Thought exercise
 
-Một view tên “Lỗi” dùng thời gian 15 phút gần nhất và query chỉ tìm từ ERROR. Nó được gửi hai giờ sau incident. Người nhận ở organization khác mở link, thấy ít kết quả và kết luận hệ thống đã phục hồi. Tuần sau, một người sửa view thành staging để kiểm thử nhưng vẫn giữ tên cũ.
+A view named "Errors" uses the last 15 minutes and searches only for the word `ERROR`. It is sent two hours after an incident. A recipient in another organization opens the link, sees few results, and concludes the system recovered. The next week, someone edits the view to `staging` for testing while keeping the old name.
 
-Hãy đề xuất:
+Propose:
 
-1. Tên cùng mục đích rõ hơn cho view vận hành và incident.
-2. Query nền cần lọc service, env và status ra sao?
-3. Những mốc thời gian nào cần được ghi để tái hiện incident?
-4. Khi mở lại view, cần kiểm tra những state nào thực sự được lưu?
-5. Người nhận cần xác nhận những ngữ cảnh và quyền nào?
-6. Vì sao ít kết quả chưa chứng minh phục hồi?
-7. Cách cập nhật hoặc tạo bản riêng để không làm mục đích dùng chung đổi âm thầm?
-8. Những thông tin nào cần đi cùng link để bàn giao tiếp tục điều tra?
+1. Clearer names and purposes for the operational vs. incident views.
+2. How the base query should filter `service`, `env`, and `status`.
+3. Which timestamps must be recorded to reproduce the incident.
+4. Which persisted states to verify upon reopening the view.
+5. Which context and permissions the recipient must verify.
+6. Why few results do not prove recovery.
+7. How to update or save a personal copy without silently changing shared intent.
+8. What information must accompany the link to hand off continued investigation.
 
-Bài làm đạt yêu cầu khi phân biệt view động với bằng chứng lịch sử, giữ query cùng thời gian rõ và không coi đường dẫn là quyền truy cập.
+Your response meets expectations when it distinguishes dynamic views from historical evidence, keeps query and time clear, and never treats a URL as access permission.
 
-## 19. Tự kiểm tra
+## 19. Self-check
 
-1. Saved view lưu gì và không tự đóng băng điều gì?
-2. Vì sao phải mở lại sau khi lưu?
-3. View vận hành và view incident khác nhau ở ngữ cảnh nào?
-4. Khi chia sẻ, query cùng link chưa đủ nếu thiếu những thông tin gì?
-5. Quyền sửa view khác quyền đọc logs ra sao?
-6. Dữ liệu retention hoặc đến muộn có thể làm hai lần mở view khác nhau thế nào?
-7. Một cột bị ẩn có nghĩa field đã bị xóa không?
-8. Khi service hoặc field đổi, cần kiểm tra những phụ thuộc nào?
-9. Làm sao bàn giao một giả thuyết mà không trình bày nó như nguyên nhân đã xác nhận?
+1. What does a saved view persist, and what does it not freeze?
+2. Why should you reopen a view after saving?
+3. How do operational views and incident views differ in context?
+4. When sharing, why are query and link alone insufficient without extra context?
+5. How does view edit permission differ from log read permission?
+6. How can retention or late-arriving data make two openings of the same view differ?
+7. Does a hidden column mean the field was deleted?
+8. When a service or field changes, which dependencies should you check?
+9. How do you hand off a hypothesis without presenting it as a confirmed root cause?
 
-Hãy trả lời bằng mục đích, query, thời gian và phạm vi người nhận có thể xem. Một saved view hữu ích khi người khác không chỉ mở được mà còn hiểu chính xác nó trả lời câu hỏi nào và còn giới hạn gì.
+Answer with purpose, query, time, and the scope visible to the recipient. A saved view is useful when others can not only open it, but also know precisely which question it answers and what limits apply.

@@ -1,32 +1,32 @@
-# Điều tra sai API key, sai site, DNS, proxy và chứng chỉ
+# Investigating invalid API key, wrong site, DNS, proxy, and certificate errors
 
-Khi metrics, logs hoặc traces ngừng xuất hiện trong Datadog, lỗi có thể nằm trước bước xác thực: tiến trình không phân giải được tên, không kết nối được proxy hoặc không tin chuỗi chứng chỉ TLS. Nếu đổi API key trong lúc DNS vẫn lỗi, đường dữ liệu sẽ không được khôi phục và bằng chứng ban đầu còn khó đối chiếu hơn.
+When metrics, logs, or traces stop appearing in Datadog, the failure may lie before authentication: the process cannot resolve hostnames, cannot connect to the proxy, or does not trust the TLS certificate chain. Rotating the API key while DNS is still broken will not restore the data pipeline and makes the original evidence harder to correlate.
 
-Cách điều tra hiệu quả là xác định **thành phần đang gửi, đích thực tế, đường kết nối và lớp đầu tiên thất bại**. Mỗi phép thử phải trả lời một câu hỏi hẹp. Sau khi sửa, cần chứng minh không chỉ HTTP hoạt động mà telemetry mới đã xuất hiện trong đúng site, organization và phạm vi truy vấn.
+An effective investigation identifies **the sending component, the actual destination, the connection path, and the first failing layer**. Each test must answer one narrow question. After fixing, prove not only that HTTP succeeds, but that new telemetry appears in the right site, organization, and query scope.
 
-Bài học tập trung vào Datadog Agent và các request HTTP tới Datadog. Với Browser/Mobile SDK, Collector hoặc thành phần gửi dữ liệu riêng, dùng cùng phương pháp phân lớp nhưng kiểm tra đúng cấu hình, loại credential và trust store của thành phần đó. Các ví dụ dùng EU1; thay đích theo site của organization đang điều tra.
+This lesson focuses on the Datadog Agent and HTTP requests to Datadog. For Browser/Mobile SDKs, Collectors, or standalone forwarders, apply the same layered method while inspecting that component's own configuration, credential type, and trust store. Examples use EU1; substitute the destination matching the organization under investigation.
 
-## 1. Xác định thành phần và phạm vi lỗi
+## 1. Identify the component and failure scope
 
-Trước khi chạy lệnh, ghi rõ dữ liệu đang thiếu và nơi có lỗi:
+Before running commands, record which data is missing and where the failure occurs:
 
-| Câu hỏi | Ví dụ thông tin cần thu thập |
+| Question | Example information to collect |
 | --- | --- |
-| Thiếu tín hiệu nào? | Metrics toàn host, chỉ logs, chỉ traces hoặc một integration |
-| Thành phần gửi là gì? | Core Agent, Trace Agent, Logs Agent, SDK hoặc một forwarder riêng |
-| Chạy ở đâu? | Windows service, Linux service, container, pod hoặc thiết bị người dùng |
-| Đích thực tế là gì? | Hostname, port, site, đường đi qua proxy nếu có |
-| Lỗi bắt đầu khi nào? | Mốc thời gian và múi giờ, lần gửi thành công gần nhất |
-| Thay đổi gần đây? | Secret rotation, rollout, DNS, proxy, CA bundle, site hoặc egress policy |
-| Phạm vi bị ảnh hưởng? | Một pod, một node, một cluster hay nhiều nguồn độc lập |
+| Which signal is missing? | Host-wide metrics, logs only, traces only, or a single integration |
+| What is the sending component? | Core Agent, Trace Agent, Logs Agent, SDK, or a standalone forwarder |
+| Where is it running? | Windows service, Linux service, container, pod, or end-user device |
+| What is the actual destination? | Hostname, port, site, and proxy path if used |
+| When did the failure start? | Timestamp and timezone, plus last successful send |
+| Any recent changes? | Secret rotation, rollout, DNS, proxy, CA bundle, site, or egress policy |
+| What is the affected scope? | One pod, one node, one cluster, or multiple independent sources |
 
-Nếu metrics vẫn đến nhưng logs ngừng, tập trung vào đường gửi logs trước. Không giả định mọi sản phẩm dùng cùng hostname, giao thức hoặc cấu hình proxy.
+If metrics still arrive while logs stop, focus on the logs delivery path first. Do not assume all products share the same hostname, protocol, or proxy settings.
 
-Datadog hướng dẫn kiểm tra API key, site, kết nối qua proxy và trạng thái Agent; sau đó dùng status và Agent logs để lấy thêm thông tin. [Tài liệu Agent Troubleshooting](https://docs.datadoghq.com/agent/troubleshooting/).
+Datadog recommends checking the API key, site, proxy connection, and Agent status; then use status and Agent logs for more details. [Agent Troubleshooting](https://docs.datadoghq.com/agent/troubleshooting/).
 
-### 1.1. Thu thập trạng thái trước khi thay đổi
+### 1.1. Gather status before making changes
 
-Trên Linux có Agent cài trên host:
+On Linux with a host-installed Agent:
 
 ```shell
 sudo datadog-agent status
@@ -34,7 +34,7 @@ sudo datadog-agent version
 sudo datadog-agent diagnose --help
 ```
 
-Trên Windows, với đường cài đặt mặc định, chạy PowerShell bằng quyền phù hợp:
+On Windows, with the default installation path, run PowerShell with appropriate privileges:
 
 ```powershell
 & "$env:ProgramFiles\Datadog\Datadog Agent\bin\agent.exe" status
@@ -42,22 +42,22 @@ Trên Windows, với đường cài đặt mặc định, chạy PowerShell bằ
 & "$env:ProgramFiles\Datadog\Datadog Agent\bin\agent.exe" diagnose --help
 ```
 
-`status` cung cấp trạng thái Agent và integrations; `diagnose` thực hiện chẩn đoán kết nối. Xem `--help` của phiên bản đang cài trước khi chọn tùy chọn. [Tài liệu Agent Commands](https://docs.datadoghq.com/agent/configuration/agent-commands/), [hướng dẫn Agent trên Windows](https://docs.datadoghq.com/agent/supported_platforms/windows/).
+`status` reports Agent and integration state; `diagnose` runs connectivity diagnostics. Check `--help` on the installed version before picking flags. [Agent Commands](https://docs.datadoghq.com/agent/configuration/agent-commands/), [Datadog Agent on Windows](https://docs.datadoghq.com/agent/supported_platforms/windows/).
 
-Trong container hoặc Kubernetes, chạy lệnh tương ứng trên đúng container Agent. Ví dụ, thay tên pod/container thực tế:
+In containers or Kubernetes, run the corresponding command in the actual Agent container. For example, replace placeholders with real pod/container names:
 
 ```shell
 kubectl exec <POD_NAME> -c <AGENT_CONTAINER> -- agent status
 docker exec <CONTAINER_NAME> agent status
 ```
 
-Chọn đúng nền tảng để dùng; không cần chạy toàn bộ nhóm lệnh trong bài. Giữ lại endpoint, thời điểm lỗi và trạng thái gửi. Một service đang chạy chỉ chứng minh tiến trình tồn tại, chưa chứng minh payload được Datadog nhận.
+Use the command matching your platform; you do not need to run every group in this lesson. Preserve the endpoint, error timestamp, and send status. A running service only proves the process exists; it does not prove payloads are accepted by Datadog.
 
-### 1.2. Không đưa bí mật vào hồ sơ điều tra
+### 1.2. Keep secrets out of investigation records
 
-Ghi tên hoặc ID nguồn secret, organization liên quan và phiên bản triển khai; không chép giá trị API key, token hay mật khẩu proxy. Output cấu hình hoặc môi trường có thể chứa dữ liệu nhạy cảm, vì vậy chỉ trích phần cần thiết và che giá trị trước khi chia sẻ.
+Record the secret source name or ID, target organization, and deployment version; do not copy API key values, tokens, or proxy passwords. Configuration or environment outputs can contain sensitive data, so extract only necessary portions and redact values before sharing.
 
-Tránh xuất toàn bộ biến môi trường chỉ để tìm một cấu hình. Một lệnh kiểm tra sự hiện diện không cần in giá trị, ví dụ trong PowerShell:
+Avoid dumping all environment variables just to inspect one setting. A presence check does not need to print values, for example in PowerShell:
 
 ```powershell
 Test-Path Env:DD_API_KEY
@@ -65,196 +65,196 @@ Test-Path Env:DD_SITE
 Test-Path Env:DD_PROXY_HTTPS
 ```
 
-Kết quả chỉ phản ánh môi trường của tiến trình PowerShell hiện tại. Nó không chứng minh Windows service hoặc container Agent nhận cùng các biến đó.
+The result only reflects the current PowerShell process environment. It does not prove the Windows service or Agent container receives those same variables.
 
-## 2. Đọc lỗi theo lớp kết nối
+## 2. Read errors by connection layer
 
-Với kết nối trực tiếp, client cần phân giải tên đích, kết nối transport, hoàn tất TLS rồi mới nhận phản hồi HTTP. Khi dùng proxy, có thêm đường tới proxy và bước proxy mở kết nối tới đích.
+For a direct connection, the client must resolve the target hostname, establish transport connectivity, complete TLS, and then receive an HTTP response. When using a proxy, there is an additional path to the proxy and a step where the proxy opens the connection to the target.
 
 ```mermaid
 flowchart TD
-    A[Tiến trình gửi dữ liệu] --> B{Đường đi thực tế}
-    B -->|Trực tiếp| C[Phân giải hostname đích]
-    C --> D[Kết nối tới đích]
-    B -->|HTTP proxy| E[Phân giải và kết nối proxy]
-    E --> F[Proxy cho phép CONNECT tới đích HTTPS]
-    D --> G[Kiểm tra TLS và hostname]
+    A[Sending process] --> B{Actual path}
+    B -->|Direct| C[Resolve target hostname]
+    C --> D[Connect to target]
+    B -->|HTTP proxy| E[Resolve and connect to proxy]
+    E --> F[Proxy allows CONNECT to HTTPS target]
+    D --> G[Verify TLS and hostname]
     F --> G
-    G --> H[Nhận phản hồi HTTP từ dịch vụ đích]
-    H --> I[Xác thực credential và chấp nhận payload]
-    I --> J[Telemetry xuất hiện trong đúng phạm vi]
+    G --> H[Receive HTTP response from target service]
+    H --> I[Authenticate credentials and accept payload]
+    I --> J[Telemetry appears in expected scope]
 ```
 
-Sơ đồ là mô hình chẩn đoán. Đường dùng HTTPS proxy còn có thể có TLS tới proxy riêng trước TLS tới đích; một proxy có TLS inspection cũng làm thay đổi chứng chỉ mà client nhìn thấy.
+This diagram is a diagnostic model. An HTTPS proxy path may also involve a separate TLS session to the proxy before TLS to the target; a proxy performing TLS inspection also changes the certificate seen by the client.
 
-| Dấu hiệu | Lớp cần điều tra đầu tiên | Điều chưa thể kết luận |
+| Symptom | Layer to investigate first | What cannot be concluded yet |
 | --- | --- | --- |
-| Không tìm được hostname, NXDOMAIN | DNS hoặc sai tên đích | API key đúng hay sai |
-| DNS timeout hoặc SERVFAIL | Resolver và đường tới DNS | Datadog đã từ chối request |
-| Connection refused | Kết nối tới đúng host/port | TLS hoặc credential có hợp lệ |
-| Timeout | Xác định đang chờ DNS, connect, proxy hay response | Một nguyên nhân duy nhất chỉ từ chữ timeout |
-| Unknown authority, unable to get issuer | Trust chain TLS | API key đã được kiểm tra |
-| Hostname mismatch | URL, SNI và tên trong chứng chỉ | Cần thay API key |
-| HTTP 407 | Xác thực hoặc policy của proxy | Datadog không chấp nhận API key |
-| HTTP 403 | Xác định bên trả lời và endpoint | Mọi trường hợp đều là sai API key |
-| HTTP 429 hoặc 5xx | Giới hạn/request hoặc dịch vụ/đường trung gian | Credential chắc chắn sai |
+| Hostname not found, NXDOMAIN | DNS or wrong target hostname | Whether the API key is valid |
+| DNS timeout or SERVFAIL | Resolver and path to DNS | That Datadog rejected the request |
+| Connection refused | Connectivity to target host/port | Whether TLS or credentials are valid |
+| Timeout | Determine whether waiting on DNS, connect, proxy, or response | A single cause from the word timeout |
+| Unknown authority, unable to get issuer | TLS trust chain | That the API key was checked |
+| Hostname mismatch | URL, SNI, and certificate names | That the API key needs rotation |
+| HTTP 407 | Proxy authentication or policy | That Datadog rejected the API key |
+| HTTP 403 | Identify the responder and endpoint | That every 403 is an invalid API key |
+| HTTP 429 or 5xx | Request rate limits or service/intermediary issue | That credentials are definitely wrong |
 
-Các dòng là hướng khoanh vùng, không phải phép ánh xạ tuyệt đối từ một thông báo sang một nguyên nhân. Giữ nguyên lỗi và endpoint cụ thể để tránh sửa nhầm lớp.
+These rows are narrowing directions, not strict one-to-one mappings from message to cause. Preserve the exact error text and endpoint to avoid fixing the wrong layer.
 
-## 3. Xác nhận site, organization và endpoint
+## 3. Confirm site, organization, and endpoint
 
-Datadog sites độc lập với nhau. Bảng site công bố cả URL ứng dụng web và site parameter; chúng không phải cùng một loại giá trị. [Tài liệu Datadog Sites](https://docs.datadoghq.com/getting_started/site/).
+Datadog sites are independent. The published sites table lists both the web application URL and the site parameter; they are not the same value type. [Datadog Sites](https://docs.datadoghq.com/getting_started/site/).
 
-Ví dụ EU1:
+EU1 example:
 
-| Loại giá trị | Ví dụ |
+| Value type | Example |
 | --- | --- |
-| Ứng dụng web | `https://app.datadoghq.eu` |
-| Site parameter của Agent | `datadoghq.eu` |
-| API host dùng trong ví dụ validate | `api.datadoghq.eu` |
+| Web application | `https://app.datadoghq.eu` |
+| Agent site parameter | `datadoghq.eu` |
+| API host used in validation example | `api.datadoghq.eu` |
 
-API validate có endpoint theo site trong [API Reference: Validate API key](https://docs.datadoghq.com/api/latest/authentication/validate-api-key/). Không lấy địa chỉ web có tiền tố `app` để thay vào mọi API/intake URL.
+API validation uses site-specific endpoints in [API Reference: Validate API key](https://docs.datadoghq.com/api/latest/authentication/validate-api-key/). Do not substitute the `app`-prefixed web URL for every API/intake URL.
 
-Agent dùng `site` trong cấu hình chính hoặc `DD_SITE` để chọn site; nếu organization nằm ngoài site mặc định, cần cấu hình phù hợp. [Tài liệu Agent Site Issues](https://docs.datadoghq.com/agent/troubleshooting/site/).
+The Agent uses `site` in its main config file or `DD_SITE` to select a site; if the organization resides outside the default site, configure it accordingly. [Agent Site Issues](https://docs.datadoghq.com/agent/troubleshooting/site/).
 
-Ví dụ đoạn cấu hình cho EU1:
+Example configuration snippet for EU1:
 
 ```yaml
 site: datadoghq.eu
 ```
 
-Hoặc giá trị biến môi trường tương ứng:
+Or the corresponding environment variable:
 
 ```text
 DD_SITE=datadoghq.eu
 ```
 
-Kiểm tra cấu hình có hiệu lực của tiến trình gửi, không chỉ file vừa sửa. Trong triển khai qua chart/operator hoặc biến môi trường, một giá trị còn sót có thể khiến endpoint thực tế khác điều người trực đang đọc trong YAML.
+Verify the effective configuration of the sending process, not only the file you just edited. In chart/operator or environment-variable deployments, a leftover override can make the actual endpoint differ from the YAML file an operator is reading.
 
-### 3.1. Kiểm tra override và đường gửi riêng
+### 3.1. Check overrides and product-specific paths
 
-Ngoài site, một triển khai có thể có endpoint override, gateway hoặc additional destination đã cấu hình trước đó. Hãy ghi lại đích Agent đang gọi trong status/logs rồi so với đích dự kiến.
+Beyond `site`, a deployment may have previously configured endpoint overrides, gateways, or additional destinations. Record the exact destination the Agent calls in status/logs and compare it against the expected destination.
 
-Trang Network Traffic liệt kê destinations theo dịch vụ và site. Traffic của Agent khởi tạo từ Agent tới Datadog. [Tài liệu Agent Network Traffic](https://docs.datadoghq.com/agent/configuration/network/).
+The Network Traffic page lists destinations by service and site. Agent traffic is outbound from the Agent to Datadog. [Agent Network Traffic](https://docs.datadoghq.com/agent/configuration/network/).
 
-Nếu API validation đi tới đúng EU1 nhưng Logs Agent còn gọi đích khác, kết quả validation không kiểm chứng đường logs đó. Tương tự, endpoint của metrics hoạt động chưa chứng minh tracing hoặc profiling có egress đầy đủ.
+If API validation succeeds against EU1 while the Logs Agent calls another destination, validation does not test that logs path. Likewise, a working metrics endpoint does not prove tracing or profiling has complete egress.
 
-### 3.2. Nhận diện sai organization dù key được chấp nhận
+### 3.2. Detect wrong organization even when key is accepted
 
-Một key hợp lệ của organization khác trên cùng site có thể không tạo lỗi “invalid key”. Tuy nhiên, người trực không tìm thấy dữ liệu trong org mong đợi.
+A valid key from a different organization on the same site may not raise an "invalid key" error. However, operators will not find data in the expected organization.
 
-Đối chiếu organization gắn với nguồn secret, quy trình cấp phát và nơi đang mở query. Chỉ kết quả `valid: true` không cho biết dữ liệu đã thuộc đúng organization theo thiết kế của mình. Phải có bước xác minh telemetry trong org đích sau cùng.
+Cross-check the organization linked to the secret source, provisioning workflow, and the org open in your query UI. A `valid: true` response alone does not confirm data lands in your intended organization. Always verify telemetry in the target organization at the end.
 
-## 4. Kiểm tra loại credential và nguồn cấp phát
+## 4. Check credential type and provisioning source
 
-API keys thuộc organization và được Agent dùng để gửi dữ liệu. Application keys phục vụ thao tác API trong ngữ cảnh tương ứng; Browser/Mobile SDK dùng client tokens để gửi dữ liệu phía người dùng. [Tài liệu API and Application Keys](https://docs.datadoghq.com/account_management/api-app-keys/).
+API keys belong to an organization and are used by the Agent to submit data. Application keys serve API operations in their respective context; Browser/Mobile SDKs use client tokens to send client-side telemetry. [API and Application Keys](https://docs.datadoghq.com/account_management/api-app-keys/).
 
-Đừng đưa application key hoặc client token vào trường `api_key` của Agent rồi chẩn đoán đây là lỗi mạng. Nếu thành phần đang dùng cơ chế xác thực khác, kiểm tra theo tài liệu của chính thành phần đó.
+Do not put an application key or client token into the Agent's `api_key` field and then diagnose it as a network error. If a component uses another authentication mechanism, check that component's own documentation.
 
-### 4.1. Những lỗi cấp phát thường cần loại trừ
+### 4.1. Common provisioning errors to rule out
 
-- Secret đang trỏ tới key của org/site khác.
-- Key đã bị revoke hoặc secret chưa cập nhật sau rotation.
-- Giá trị rỗng, thiếu phần nội dung, chứa dấu nháy hoặc xuống dòng do quá trình tạo secret.
-- Dùng tên/ID của key thay cho giá trị key.
-- Tiến trình chưa nạp lại cấu hình hoặc pod mới vẫn dùng secret reference cũ.
-- Hai nguồn cấu hình cùng tồn tại khiến Agent nhận giá trị khác dự kiến.
+- The secret points to a key from another org or site.
+- The key was revoked or the secret was not updated after rotation.
+- Empty value, truncated content, or extra quotes/newlines introduced during secret creation.
+- Using the key name/ID instead of the key value.
+- The process has not reloaded config, or new pods still reference an old secret revision.
+- Two configuration sources coexist, causing the Agent to load an unexpected value.
 
-Không dựa riêng vào độ dài chuỗi để xác nhận key hợp lệ. Dùng nguồn quản lý credential và phép validate đúng site sau khi DNS/TLS hoạt động.
+Do not rely on string length alone to confirm a key is valid. Use the credential management source and a site-matched validation check once DNS and TLS work.
 
-Datadog lưu ý thay đổi API/application keys có độ trễ lan truyền ngắn; một key mới có thể chưa dùng được ngay lập tức. [Tài liệu Key Propagation](https://docs.datadoghq.com/account_management/api-app-keys/#key-propagation-delay-and-eventual-consistency). Nếu vừa tạo key, ghi thời điểm và thử lại có giới hạn theo hướng dẫn; không tạo liên tiếp nhiều keys chỉ vì một lỗi tức thời chưa được phân loại.
+Datadog notes that API/application key changes have a short propagation delay; a newly created key may not work immediately. [Key Propagation](https://docs.datadoghq.com/account_management/api-app-keys/#key-propagation-delay-and-eventual-consistency). If a key was just created, record the timestamp and retry with bounded attempts per guidance; do not generate multiple keys in rapid succession for an unclassified transient error.
 
-### 4.2. Sửa nguồn cấu hình thực sự được triển khai
+### 4.2. Fix the actually deployed configuration source
 
-Nếu key đúng trong secret manager nhưng Agent vẫn dùng bản cũ, sửa việc phân phối hoặc nạp cấu hình. Tạo key mới sẽ không chữa được đường cấp phát bị sai.
+If the key is correct in the secret manager yet the Agent still uses an old copy, fix distribution or config loading. Generating a new key will not cure a broken provisioning pipeline.
 
-Sau cập nhật, nạp lại hoặc rollout đúng thành phần theo phương thức triển khai. Giữ thay đổi nhỏ để có thể so sánh trước/sau. Không thay đồng thời key, site, proxy và TLS settings khi chưa có bằng chứng chỉ ra cần làm như vậy.
+After updating, reload or roll out the specific component using your deployment method. Keep changes small to allow before/after comparison. Do not change key, site, proxy, and TLS settings simultaneously without evidence requiring all of them.
 
-## 5. Điều tra DNS và kết nối tới đúng hop
+## 5. Investigate DNS and connectivity to the right hop
 
-Chạy phép thử từ môi trường gửi dữ liệu hoặc môi trường chẩn đoán có cùng đường mạng. Thành công từ laptop chưa chứng minh pod hoặc Windows service có cùng DNS, proxy và egress.
+Run tests from the sending environment or a diagnostic environment sharing the same network path. Success from a laptop does not prove a pod or Windows service has the same DNS, proxy, and egress.
 
-### 5.1. Kiểm tra phân giải hostname
+### 5.1. Check hostname resolution
 
-Trên Windows:
+On Windows:
 
 ```powershell
 Resolve-DnsName -Name api.datadoghq.eu
 ```
 
-`Resolve-DnsName` thực hiện truy vấn phân giải tên và có thể chỉ định resolver khi cần so sánh. [Tài liệu Resolve-DnsName](https://learn.microsoft.com/en-us/powershell/module/dnsclient/resolve-dnsname).
+`Resolve-DnsName` performs name resolution queries and can target a specific resolver when comparing behavior. [Resolve-DnsName](https://learn.microsoft.com/en-us/powershell/module/dnsclient/resolve-dnsname).
 
-Trên Linux có các công cụ tương ứng, ví dụ:
+On Linux, use corresponding tools, for example:
 
 ```shell
 getent ahosts api.datadoghq.eu
 ```
 
-`getent` đi theo cơ chế phân giải của hệ thống; khi cần xem phản hồi DNS cụ thể, dùng công cụ DNS sẵn có như `nslookup` hoặc `dig`. Giữ hostname thực tế từ lỗi thay vì chỉ thử một domain Datadog bất kỳ.
+`getent` follows the system resolution path; when you need to inspect specific DNS responses, use available DNS tools such as `nslookup` or `dig`. Keep the exact hostname from the error instead of testing an arbitrary Datadog domain.
 
-Nếu dùng proxy, kiểm tra cả hostname của proxy. Với HTTP CONNECT, việc phân giải đích có thể diễn ra ở phía proxy; kết quả phân giải đích từ client không mô tả trọn vẹn đường này.
+If using a proxy, check the proxy hostname as well. With HTTP CONNECT, target resolution may occur on the proxy side; target resolution from the client does not fully describe that path.
 
-### 5.2. Diễn giải kết quả trước khi sửa
+### 5.2. Interpret results before fixing
 
-| Kết quả | Việc cần kiểm tra tiếp |
+| Result | Next check |
 | --- | --- |
-| NXDOMAIN | Hostname có sai, thiếu phần site hoặc bị chính sách DNS trả lời khác không? |
-| SERVFAIL | Resolver có gặp lỗi upstream, xác thực hoặc cấu hình không? |
-| Timeout | Có đi được tới resolver đang cấu hình không; lỗi ở host hay chỉ ở pod? |
-| Có A/AAAA nhưng connect lỗi | Kiểm tra routing, firewall và đường IPv4/IPv6 được client dùng |
-| Host phân giải được, container không | Kiểm tra DNS của container/pod và đường tới resolver trong phạm vi đó |
-| Đích phân giải được, proxy không | Nếu tiến trình bắt buộc qua proxy, sửa đường tới proxy trước |
+| NXDOMAIN | Is the hostname misspelled, missing the site suffix, or overridden by DNS policy? |
+| SERVFAIL | Is the resolver hitting upstream, authentication, or config failures? |
+| Timeout | Is the configured resolver reachable; is failure host-wide or pod-only? |
+| A/AAAA returned, connect fails | Check routing, firewall, and the IPv4/IPv6 path used by the client |
+| Host resolves, container does not | Check container/pod DNS and path to resolver in that scope |
+| Target resolves, proxy does not | If the process must traverse a proxy, fix the path to the proxy first |
 
-Không cố định một IP vừa tra được như cách chữa DNS lâu dài. Endpoint có thể thay đổi địa chỉ; gọi HTTPS qua IP cũng có thể làm lệch kiểm tra hostname/SNI.
+Do not pin a resolved IP address as a permanent fix for DNS. Endpoints can change IPs; calling HTTPS by IP can also break hostname/SNI verification.
 
-So với một nguồn đang hoạt động có cùng phạm vi, nhưng ghi rõ điểm khác nhau: resolver, node, subnet, network policy hoặc proxy route. “Máy khác chạy được” chỉ hữu ích khi biết hai máy khác nhau ở đâu.
+Compare against a working source in the same scope, noting the exact differences: resolver, node, subnet, network policy, or proxy route. "Another machine works" is only useful when you know how the two machines differ.
 
-### 5.3. Kiểm tra TCP cho hop mà client thật sự kết nối
+### 5.3. Check TCP to the hop the client actually connects to
 
-Với đường trực tiếp trên Windows:
+For a direct path on Windows:
 
 ```powershell
 Test-NetConnection -ComputerName api.datadoghq.eu -Port 443
 ```
 
-Với đường qua proxy, kiểm tra host và port của proxy đã cấu hình, ví dụ:
+For a proxied path, test the configured proxy host and port, for example:
 
 ```powershell
 Test-NetConnection -ComputerName proxy.corp.example -Port 3128
 ```
 
-Các tham số trên dùng khả năng kiểm tra TCP của [Test-NetConnection](https://learn.microsoft.com/en-us/powershell/module/nettcpip/test-netconnection). Thay proxy ví dụ bằng địa chỉ thật của môi trường.
+These parameters use the TCP test capability of [Test-NetConnection](https://learn.microsoft.com/en-us/powershell/module/nettcpip/test-netconnection). Replace the example proxy with your environment's actual address.
 
-Kết quả TCP thành công chỉ chứng minh mở được kết nối tới hop đó. Nó chưa chứng minh proxy cho phép CONNECT, TLS hợp lệ hoặc API key được chấp nhận. Không lấy ping thất bại làm bằng chứng HTTPS chắc chắn hỏng vì hai phép thử dùng đường kiểm soát khác nhau.
+TCP success only proves a connection can open to that hop. It does not prove the proxy allows CONNECT, TLS is valid, or the API key is accepted. Do not use failed ping as proof that HTTPS is broken, since the two tests use different control paths.
 
-## 6. Điều tra proxy theo cấu hình có hiệu lực
+## 6. Investigate proxy using effective configuration
 
-Datadog Agent hỗ trợ cấu hình proxy trong file, biến môi trường hoặc phương thức triển khai như Helm/Operator. Biến môi trường proxy ghi đè giá trị trong file cấu hình. [Tài liệu Datadog Agent Proxy Configuration](https://docs.datadoghq.com/agent/configuration/proxy/).
+The Datadog Agent supports proxy settings via config file, environment variables, or deployment tools such as Helm/Operator. Proxy environment variables override config file values. [Datadog Agent Proxy Configuration](https://docs.datadoghq.com/agent/configuration/proxy/).
 
-Ví dụ đơn giản cho HTTPS traffic đi qua một HTTP proxy, không minh họa credentials:
+Simple example for HTTPS traffic routed through an HTTP proxy, omitting credentials:
 
 ```yaml
 proxy:
   https: http://proxy.corp.example:3128
 ```
 
-Tên khóa `https` chỉ loại traffic cần proxy; URL của proxy trong ví dụ vẫn bắt đầu bằng `http://`, đúng với kiểu proxy đang dùng. Nếu tổ chức sử dụng HTTPS proxy, đối chiếu scheme và điều kiện TLS tới proxy của triển khai đó.
+The `https` key designates the type of traffic to proxy; the proxy URL in the example still begins with `http://`, matching that proxy type. If your organization uses an HTTPS proxy, verify the scheme and TLS requirements to the proxy for that deployment.
 
-### 6.1. Những cấu hình cần đối chiếu
+### 6.1. Settings to cross-check
 
-- `proxy.http`, `proxy.https` và `proxy.no_proxy` trong cấu hình Agent.
-- `DD_PROXY_HTTP`, `DD_PROXY_HTTPS`, `DD_PROXY_NO_PROXY` nếu có.
-- Cấu hình proxy của đúng service/container, thay vì môi trường shell cá nhân.
-- Credentials proxy, allowlist nguồn/đích và quyền CONNECT tới port cần thiết.
-- Các thiết lập bypass theo đúng cú pháp của client đang sử dụng.
+- `proxy.http`, `proxy.https`, and `proxy.no_proxy` in Agent configuration.
+- `DD_PROXY_HTTP`, `DD_PROXY_HTTPS`, and `DD_PROXY_NO_PROXY` if set.
+- Proxy settings of the actual service/container rather than a personal interactive shell.
+- Proxy credentials, source/destination allowlists, and CONNECT permission to required ports.
+- Bypass rules matching the exact syntax of the client in use.
 
-Tài liệu Datadog dùng danh sách cách nhau bằng khoảng trắng cho `DD_PROXY_NO_PROXY` và có thiết lập `no_proxy_nonexact_match` để điều chỉnh cách khớp. [Tài liệu Agent Proxy và NO_PROXY](https://docs.datadoghq.com/agent/configuration/proxy/#no_proxy-accepted-values).
+Datadog documentation specifies a space-separated list for `DD_PROXY_NO_PROXY` and provides `no_proxy_nonexact_match` to control matching behavior. [Agent Proxy and NO_PROXY](https://docs.datadoghq.com/agent/configuration/proxy/#no_proxy-accepted-values).
 
-Không tự sao chép nguyên định dạng `NO_PROXY` của một công cụ khác sang Agent. Khi đang lỗi, xác định hostname nào thực tế được bypass và đường trực tiếp đó có đi được hay không.
+Do not blindly copy another tool's `NO_PROXY` syntax into the Agent. When troubleshooting, identify which hostnames are actually bypassed and whether that direct path works.
 
-### 6.2. Thử HTTP qua đúng proxy mà chưa gửi API key
+### 6.2. Test HTTP through the exact proxy without sending an API key
 
-Trên Linux có curl:
+On Linux with curl:
 
 ```shell
 curl --proxy http://proxy.corp.example:3128 \
@@ -264,45 +264,45 @@ curl --proxy http://proxy.corp.example:3128 \
   https://api.datadoghq.eu/api/v1/validate
 ```
 
-Trên Windows, dùng `curl.exe` để gọi đúng executable:
+On Windows, invoke `curl.exe` explicitly to run the real executable:
 
 ```powershell
 curl.exe --proxy http://proxy.corp.example:3128 --connect-timeout 5 --max-time 15 --silent --show-error --output NUL --write-out "http_code=%{http_code}`n" https://api.datadoghq.eu/api/v1/validate
 ```
 
-Các tùy chọn proxy, timeout và kết quả HTTP được mô tả trong [curl manual](https://curl.se/docs/manpage.html). Phép thử này không có API key, nên không kỳ vọng validation thành công. Nó giúp xác định có đi qua proxy, hoàn tất TLS và nhận được phản hồi HTTP hay không.
+Proxy options, timeouts, and HTTP output formatting are documented in the [curl manual](https://curl.se/docs/manpage.html). This test omits the API key, so successful validation is not expected. It determines whether traffic traverses the proxy, completes TLS, and receives an HTTP response.
 
-Nếu proxy cần xác thực, dùng cơ chế cấp phát credentials được môi trường hỗ trợ; không chèn mật khẩu thật vào ví dụ, ticket hoặc lệnh sẽ được chia sẻ. Một shell cá nhân có thể tự dùng thông tin đăng nhập mà service Agent không có.
+If the proxy requires authentication, use your environment's supported credential mechanism; do not embed real passwords in examples, tickets, or shared commands. A personal shell may automatically carry credentials that the Agent service lacks.
 
-### 6.3. Phân biệt lỗi proxy với lỗi đích
+### 6.3. Distinguish proxy errors from destination errors
 
-- **407**: ưu tiên kiểm tra xác thực tại proxy.
-- **403 với trang HTML policy của proxy**: kiểm tra rule, allowlist hoặc CONNECT; request có thể chưa tới Datadog.
-- **502/504 từ proxy**: kiểm tra khả năng proxy kết nối upstream và thời điểm lỗi.
-- **TLS lỗi sau CONNECT**: kiểm tra chứng chỉ phía client nhìn thấy và trust store liên quan.
+- **407**: prioritize checking proxy authentication.
+- **403 with a proxy policy HTML page**: check rules, allowlists, or CONNECT permissions; the request may never have reached Datadog.
+- **502/504 from proxy**: check the proxy's ability to reach upstream and error timestamps.
+- **TLS error after CONNECT**: inspect the certificate presented to the client and the relevant trust store.
 
-Không kết luận bằng status code đơn lẻ. Đối chiếu response headers/body không chứa bí mật, log proxy và log của tiến trình gửi để xác định bên trả lời.
+Do not conclude from status code alone. Check non-secret response headers/body, proxy logs, and sending process logs to identify who generated the response.
 
-### 6.4. Kiểm tra riêng đường logs
+### 6.4. Check the logs path separately
 
-Trong hướng dẫn proxy, Datadog khuyến nghị dùng HTTP cho việc gửi logs khi áp dụng cấu hình proxy tương ứng:
+In its proxy documentation, Datadog recommends forcing HTTP for logs delivery when using matching proxy setups:
 
 ```yaml
 logs_config:
   force_use_http: true
 ```
 
-[Tài liệu Agent Proxy Configuration](https://docs.datadoghq.com/agent/configuration/proxy/).
+[Agent Proxy Configuration](https://docs.datadoghq.com/agent/configuration/proxy/).
 
-Không áp đoạn này một cách máy móc vào kiến trúc TCP/SOCKS hoặc forwarder riêng. Trước hết xác nhận phương thức truyền logs đang dùng. Nếu metrics qua được HTTP proxy nhưng logs còn đi theo đường khác, đó là lý do cần tách hai đường điều tra.
+Do not apply this snippet blindly to TCP/SOCKS architectures or standalone forwarders. First confirm the active logs transport method. If metrics traverse the HTTP proxy while logs take another path, that explains why the two paths must be investigated separately.
 
-## 7. Điều tra TLS và chứng chỉ
+## 7. Investigate TLS and certificates
 
-Khi có lỗi TLS, client có thể đã kết nối tới server hoặc proxy nhưng chưa xác minh được danh tính mà nó cần tin cậy. Kiểm tra bốn nhóm: hostname, thời hạn, chuỗi tin cậy và trust store của chính tiến trình gửi.
+When a TLS error occurs, the client may have reached the server or proxy but failed to verify the identity it must trust. Check four areas: hostname, validity period, trust chain, and the sending process's own trust store.
 
-### 7.1. Giữ hostname và SNI đúng khi thử
+### 7.1. Keep hostname and SNI accurate when testing
 
-Với đường trực tiếp từ Linux có OpenSSL, ví dụ:
+For a direct path from Linux with OpenSSL, for example:
 
 ```shell
 openssl s_client \
@@ -313,44 +313,44 @@ openssl s_client \
   -showcerts </dev/null
 ```
 
-`-servername` gửi SNI, `-verify_hostname` kiểm tra tên và `-verify_return_error` làm lỗi xác minh trở thành lỗi của phép thử. Chỉ nhìn thấy chuỗi chứng chỉ không có nghĩa xác minh đã thành công. [Tài liệu openssl s_client](https://docs.openssl.org/master/man1/openssl-s_client/).
+`-servername` sends SNI, `-verify_hostname` checks the hostname, and `-verify_return_error` causes verification failures to fail the command. Merely printing a certificate chain does not mean verification succeeded. [openssl s_client](https://docs.openssl.org/master/man1/openssl-s_client/).
 
-Đây là phép thử đường trực tiếp. Nếu đường thật phải qua HTTP proxy, OpenSSL có `-proxy host:port` với HTTP CONNECT; dùng tùy chọn tương ứng để phép thử đi đúng đường. [Tài liệu OpenSSL proxy](https://docs.openssl.org/master/man1/openssl-s_client/#options).
+This is a direct-path test. If the real path traverses an HTTP proxy, OpenSSL supports `-proxy host:port` with HTTP CONNECT; use the matching option so the test follows the real path. [OpenSSL proxy options](https://docs.openssl.org/master/man1/openssl-s_client/#options).
 
-OpenSSL, curl và Agent có thể dùng nguồn CA khác nhau. Thành công từ một công cụ là bằng chứng cho công cụ và cấu hình đó; vẫn cần kiểm tra Agent sau khi thay đổi.
+OpenSSL, curl, and the Agent can use different CA sources. Success from one tool is evidence only for that tool and its configuration; still verify the Agent after changes.
 
-### 7.2. Đọc lỗi để chọn cách sửa
+### 7.2. Read errors to choose the fix
 
-| Lỗi hoặc hiện tượng | Hướng điều tra |
+| Error or symptom | Investigation direction |
 | --- | --- |
-| Unknown authority / thiếu issuer | CA không nằm trong store đang dùng, thiếu intermediate hoặc bị TLS inspection |
-| Certificate expired | Đối chiếu thời hạn, chứng chỉ nào hết hạn và đồng hồ client |
-| Certificate not yet valid | Kiểm tra đồng hồ và thời điểm hiệu lực |
-| Hostname mismatch | URL, SNI, SAN của chứng chỉ và proxy/endpoint override |
-| Trình duyệt được, Agent lỗi | So CA store, danh tính service và đường proxy |
-| Máy host được, container lỗi | Kiểm tra CA bundle trong image/container và quyền đọc file |
+| Unknown authority / missing issuer | CA is absent from active store, intermediate missing, or TLS inspection active |
+| Certificate expired | Check validity dates, which cert expired, and client clock |
+| Certificate not yet valid | Check system clock and validity start time |
+| Hostname mismatch | URL, SNI, certificate SANs, and proxy/endpoint overrides |
+| Browser works, Agent fails | Compare CA stores, service identity, and proxy path |
+| Host works, container fails | Check CA bundle inside image/container and file read permissions |
 
-Các trường hợp lỗi thời hạn, trust và tên chứng chỉ cũng được phân biệt trong [tài liệu TLS errors của Datadog](https://docs.datadoghq.com/synthetics/api_tests/errors/#ssl-errors). Với Agent, giữ nguyên thông báo thực tế của thư viện TLS đang chạy để đối chiếu.
+Expiration, trust, and name errors are also categorized in [Datadog SSL Errors](https://docs.datadoghq.com/synthetics/api_tests/errors/#ssl-errors). For the Agent, preserve the exact error message from the active TLS library for correlation.
 
-Kiểm tra giờ UTC hiện tại là một bước đơn giản:
+Checking current UTC time is a simple step:
 
 ```powershell
 [DateTime]::UtcNow
 ```
 
-Hoặc trên Linux:
+Or on Linux:
 
 ```shell
 date -u
 ```
 
-So với nguồn thời gian tin cậy của môi trường. Không đổi thời gian máy chủ chỉ để làm một chứng chỉ trông hợp lệ; xử lý việc đồng bộ thời gian hoặc chứng chỉ đúng nguyên nhân.
+Compare against a trusted time source in your environment. Do not shift a server clock just to make a certificate appear valid; fix time synchronization or the certificate at the root cause.
 
-### 7.3. Với TLS inspection, cài đúng CA cho đúng thành phần
+### 7.3. With TLS inspection, install the right CA for the right component
 
-Nếu proxy doanh nghiệp ký lại chứng chỉ, issuer mà client nhìn thấy có thể thuộc CA nội bộ. Xác nhận đây là đường inspection dự kiến, lấy CA từ nguồn quản trị hợp lệ và đưa vào trust store/bundle mà thành phần gửi thực sự sử dụng.
+If a corporate proxy re-signs certificates, the issuer seen by the client may be an internal CA. Confirm this inspection path is intended, obtain the CA from an authorized administrative source, and add it to the trust store/bundle actually used by the sending component.
 
-Với curl, `--cacert` chỉ định CA file cho transfer đó. Ví dụ phép thử không chứa API key:
+With curl, `--cacert` specifies a CA file for that transfer. Example test without an API key:
 
 ```shell
 curl --cacert /path/to/approved-ca-bundle.pem \
@@ -360,27 +360,27 @@ curl --cacert /path/to/approved-ca-bundle.pem \
   https://api.datadoghq.eu/api/v1/validate
 ```
 
-curl xác minh chứng chỉ mặc định và có thể dùng native hoặc file-based CA store tùy bản build. [Tài liệu curl TLS Certificate Verification](https://curl.se/docs/sslcerts.html).
+curl verifies certificates by default and may use native or file-based CA stores depending on the build. [curl TLS Certificate Verification](https://curl.se/docs/sslcerts.html).
 
-Một phép thử thành công với `--cacert` chưa cấu hình CA cho Agent. Với Agent, chọn cách cập nhật CA phù hợp hệ điều hành, image, phiên bản và package đang dùng; kiểm tra file mount, quyền đọc và đường store có hiệu lực.
+A test succeeding with `--cacert` does not configure the CA for the Agent. For the Agent, choose the CA update method matching your OS, image, version, and package; verify file mounts, read permissions, and effective store paths.
 
-Nếu dùng HTTPS proxy, TLS tới proxy và TLS tới server là hai lớp cần xem riêng. curl cũng phân biệt CA cho proxy với CA cho server. [Tài liệu curl HTTPS Proxy Certificates](https://curl.se/docs/sslcerts.html#https-proxy).
+If using an HTTPS proxy, TLS to the proxy and TLS to the server are two distinct layers to inspect. curl also distinguishes proxy CAs from server CAs. [curl HTTPS Proxy Certificates](https://curl.se/docs/sslcerts.html#https-proxy).
 
-### 7.4. Không coi bỏ kiểm tra TLS là đã khắc phục
+### 7.4. Do not treat disabling TLS verification as a fix
 
-Các tùy chọn như `curl -k`, `--insecure` hoặc thiết lập bỏ SSL validation làm thay đổi điều kiện kiểm tra. Thành công khi bỏ xác minh chỉ cho thấy lỗi có liên quan đến quá trình xác minh; nó không chứng minh chuỗi tin cậy và hostname đã đúng.
+Options like `curl -k`, `--insecure`, or settings that skip SSL validation alter the test conditions. Succeeding when verification is bypassed only shows the error relates to verification; it does not prove the trust chain and hostname are right.
 
-Cách hoàn tất là sửa endpoint, CA chain, trust store hoặc thời gian theo bằng chứng, rồi thử lại với TLS verification bật. Đừng gửi API key để “thử cho nhanh” qua một đường mà mình chưa xác minh được đích tin cậy.
+Complete resolution requires fixing the endpoint, CA chain, trust store, or clock based on evidence, then retesting with TLS verification enabled. Do not send an API key "for a quick test" over an unverified path where destination authenticity is unproven.
 
-## 8. Validate API key sau khi đường truyền đã rõ
+## 8. Validate the API key once transport is clear
 
-Endpoint `GET /api/v1/validate` kiểm tra API key, không kiểm tra application key. Nếu key không hợp lệ, tài liệu nêu phản hồi 403; khi hợp lệ, phản hồi có trường `valid: true`. [Tài liệu Validate API key](https://docs.datadoghq.com/api/latest/authentication/validate-api-key/).
+The `GET /api/v1/validate` endpoint validates an API key, not an application key. Documentation states a 403 response for an invalid key and `valid: true` when valid. [Validate API key](https://docs.datadoghq.com/api/latest/authentication/validate-api-key/).
 
-Dùng đúng hostname theo site và chỉ gửi key qua kết nối HTTPS đã được xác minh. Ví dụ PowerShell đọc key đã được cấp vào môi trường, không ghi giá trị trong lệnh:
+Use the hostname for the right site and send the key only over a verified HTTPS connection. PowerShell example reading a key already loaded into the environment without embedding its value in the command:
 
 ```powershell
 if ([string]::IsNullOrWhiteSpace($env:DD_API_KEY)) {
-    throw 'DD_API_KEY chưa được nạp cho tiến trình thử nghiệm.'
+    throw 'DD_API_KEY is not loaded for the test process.'
 }
 
 $validationParameters = @{
@@ -391,177 +391,177 @@ $validationParameters = @{
     ErrorAction = 'Stop'
 }
 
-# Nếu đường thực tế cần explicit proxy, cấu hình Proxy phù hợp tại đây.
+# If the real path requires an explicit proxy, configure Proxy here.
 # $validationParameters.Proxy = 'http://proxy.corp.example:3128'
 
 $validationResult = Invoke-RestMethod @validationParameters
 $validationResult | Select-Object -Property valid
 ```
 
-Đây là phép thử HTTP từ PowerShell. Nó không tự đọc toàn bộ cấu hình Agent; giữ endpoint, proxy và trust phù hợp với mục tiêu thử, rồi kiểm tra lại bằng chính Agent. Không bật log request headers hoặc in object chứa key khi lưu bằng chứng.
+This is an HTTP test from PowerShell. It does not read the full Agent configuration; align endpoint, proxy, and trust with your test target, then verify again with the Agent itself. Do not log request headers or print objects containing the key when saving evidence.
 
-### 8.1. Diễn giải kết quả
+### 8.1. Interpret results
 
-| Kết quả phép validate | Kết luận hẹp có thể dùng | Việc tiếp theo |
+| Validation result | Narrow conclusion allowed | Next step |
 | --- | --- | --- |
-| `valid: true` từ đúng API host | Key được chấp nhận ở endpoint/site đã gọi | Kiểm tra Agent dùng cùng nguồn key và telemetry vào đúng org |
-| 403 từ Datadog validation endpoint | Key không được chấp nhận trong phép thử đó | Kiểm tra loại key, site, org, trạng thái và nguồn cấp phát |
-| 403/407 do proxy trả | Phép thử chưa xác thực được với Datadog | Sửa đường proxy theo log và policy |
-| DNS/TLS/connect lỗi | Chưa hoàn tất tới lớp validate | Tiếp tục điều tra transport, không kết luận về key |
-| 429 hoặc lỗi dịch vụ | Chưa có kết luận ổn định về validation | Thử lại có giới hạn, ghi thời điểm và phản hồi |
+| `valid: true` from right API host | Key accepted at the tested endpoint/site | Confirm Agent uses same key source and telemetry lands in right org |
+| 403 from Datadog validation endpoint | Key rejected in that test | Check key type, site, org, status, and provisioning source |
+| 403/407 returned by proxy | Test did not authenticate with Datadog | Fix proxy path per logs and policy |
+| DNS/TLS/connect error | Did not reach validation layer | Continue transport troubleshooting; draw no conclusion on key |
+| 429 or service error | No stable validation conclusion | Retry boundedly; record timestamp and response |
 
-Nếu validation thành công nhưng Agent vẫn báo invalid key, ưu tiên so **đường cấu hình thật** với môi trường thử. Cùng tên biến hoặc secret không bảo đảm cùng giá trị đã được nạp vào tiến trình sau rollout.
+If validation succeeds while the Agent still reports an invalid key, prioritize comparing **the real configuration path** against your test environment. Sharing the same variable or secret name does not guarantee the same value loaded into the process after rollout.
 
-Nếu validation thành công và Agent gửi không lỗi nhưng không thấy dữ liệu, kiểm tra org, time range, hostname và tag. Một key hợp lệ không xác nhận bộ lọc dashboard đang đúng.
+If validation succeeds and the Agent sends without error yet data is missing, check org, time range, hostname, and tags. A valid key does not confirm dashboard filters are right.
 
-### 8.2. Đừng thử key bằng cách dò nhiều site
+### 8.2. Do not probe keys across multiple sites
 
-Xác định site từ tài khoản và nguồn quản lý credential trước, rồi validate tới đích đã xác nhận. Việc gửi key tới nhiều hostname không cần thiết tạo thêm nhiễu điều tra.
+Determine the site from the account and credential management source first, then validate against the confirmed destination. Sending keys to multiple hostnames unnecessarily adds investigative noise.
 
-Với một loại credential khác hoặc endpoint khác, đọc yêu cầu xác thực tương ứng. Không dùng thất bại ở `/api/v1/validate` để kết luận một client token, application key hay access token không hoạt động trong đúng chức năng của nó.
+For a different credential type or endpoint, read its corresponding authentication requirements. Do not use a failure at `/api/v1/validate` to conclude a client token, application key, or access token fails in its intended function.
 
-## 9. Sửa theo bằng chứng và xác nhận toàn đường dữ liệu
+## 9. Remediate from evidence and verify the full data path
 
-Một vòng xử lý nên giữ được quan hệ giữa giả thuyết, thay đổi và kết quả:
+A remediation cycle should preserve the link between hypothesis, change, and outcome:
 
 ```text
-Giả thuyết → phép thử hẹp → bằng chứng → thay đổi phù hợp
-           → thử lại cùng điều kiện → kiểm tra telemetry đầu cuối
+Hypothesis → narrow test → evidence → targeted change
+           → retest under same conditions → end-to-end telemetry check
 ```
 
-### 9.1. Thứ tự thực hành
+### 9.1. Practical sequence
 
-1. Ghi thành phần gửi, mốc lỗi, đích và cấu hình có hiệu lực.
-2. Xác nhận site/org và loại credential cần dùng.
-3. Xác định đường trực tiếp hay proxy, rồi kiểm tra DNS của hop thích hợp.
-4. Kiểm tra kết nối và CONNECT nếu dùng proxy.
-5. Kiểm tra TLS với hostname và trust store phù hợp.
-6. Validate key đúng site khi transport đã đủ điều kiện.
-7. Sửa nguồn cấu hình, nạp lại đúng tiến trình rồi chạy lại phép thử.
-8. Xác nhận dữ liệu mới xuất hiện trong đúng organization và query scope.
+1. Record the sending component, failure timestamp, destination, and effective configuration.
+2. Confirm the site/org and required credential type.
+3. Determine direct vs. proxy path, then test DNS for the appropriate hop.
+4. Check connectivity and CONNECT if proxied.
+5. Check TLS with the right hostname and trust store.
+6. Validate the key against the right site once transport is ready.
+7. Fix the configuration source, reload the exact process, and rerun the test.
+8. Confirm new data appears in the right organization and query scope.
 
-Không nhất thiết phải chờ hoàn tất mọi lệnh mới đọc log của lớp cao hơn. Mục tiêu của thứ tự là tránh kết luận về credential khi request chưa tới bước đó, đồng thời bỏ qua các phép thử không liên quan nếu đã có bằng chứng rõ.
+You do not always have to wait for every command to complete before reading higher-layer logs. The goal of this order is to avoid blaming credentials before requests even reach that step, while skipping irrelevant checks once clear evidence exists.
 
-### 9.2. Bằng chứng cần có sau sửa
+### 9.2. Required post-fix evidence
 
-| Lớp | Bằng chứng hoàn tất |
+| Layer | Completion evidence |
 | --- | --- |
-| DNS | Thành phần gửi hoặc proxy phân giải được hostname cần thiết theo đường thật |
-| Kết nối/proxy | Mở được đường tới đích; không còn lỗi policy hoặc xác thực proxy đang xét |
-| TLS | Xác minh thành công với hostname đúng, verification bật và CA phù hợp |
-| API key/site | Phép xác thực đúng loại credential và đúng site thành công |
-| Agent | Không còn lỗi gửi tương ứng; trạng thái thành phần bị ảnh hưởng phục hồi |
-| Datadog UI/query | Có telemetry mới với thời điểm, service/env/host dự kiến trong org đích |
+| DNS | Sending component or proxy resolves required hostname along real path |
+| Connect/proxy | Path to destination opens; no policy or proxy auth errors remain |
+| TLS | Verification passes with right hostname, verification enabled, and right CA |
+| API key/site | Authentication with right credential type and site succeeds |
+| Agent | Corresponding send errors stop; affected component status recovers |
+| Datadog UI/query | New telemetry arrives with expected timestamp and service/env/host in target org |
 
-Dùng mốc thời gian sau thay đổi để tìm dữ liệu mới. Một điểm dữ liệu cũ còn trong dashboard không chứng minh lỗi đã hết. Cũng không dùng một điểm thành công duy nhất để bỏ qua lỗi ngắt quãng vẫn còn ở các nguồn khác.
+Use a post-change timestamp when looking for new data. An old point still visible on a dashboard does not prove the failure ended. Nor does one successful point justify ignoring intermittent failures on other sources.
 
-Nếu có retry hoặc backlog, theo dõi đường gửi ổn định trong cửa sổ phù hợp. Ghi riêng phần dữ liệu đã thấy, phần chậm và khoảng còn thiếu; không khẳng định đã khôi phục mọi dữ liệu lịch sử khi chưa kiểm chứng.
+If retries or backlogs exist, monitor delivery stability over an appropriate window. Record separately what data is visible, what arrived late, and what interval remains missing; do not claim all historical data recovered without verification.
 
-### 9.3. Kiểm tra các tín hiệu liên quan
+### 9.3. Check related signals
 
-Nếu thay proxy hoặc CA dùng chung, kiểm tra riêng metrics, logs, traces và những thành phần được cấu hình sử dụng đường đó. Nếu chỉ thay cấu hình một thành phần, giữ kết luận theo đúng phạm vi.
+If a shared proxy or CA changed, check metrics, logs, traces, and every component configured to use that path separately. If only one component's configuration changed, keep your conclusion within that scope.
 
-Đối chiếu tag và hostname để tránh tạo cảm giác dữ liệu mất trong khi nó đang xuất hiện dưới định danh mới. Nếu nhiều nơi cùng gửi lại sau sự cố, theo dõi volume và retry để phát hiện vòng lặp lỗi hoặc gửi trùng không mong muốn.
+Compare tags and hostnames so you do not mistake data arriving under a new identity for lost data. If multiple sources replay backlogs after recovery, watch volume and retries to catch error loops or unintended duplicate submissions.
 
-## 10. Ba tình huống minh họa
+## 10. Three illustrative scenarios
 
-Các kết quả trong mục này là giả định để luyện cách lập luận. Không phải đầu ra thật từ một tài khoản hoặc máy người dùng.
+Results in this section are hypothetical to practice reasoning. They are not real output from a user account or machine.
 
-### 10.1. Key đúng, nhưng Agent đang gửi sai site
+### 10.1. Valid key, but Agent sending to wrong site
 
-**Hiện tượng:** sau rollout, một nhóm pods không còn metrics trong org EU1. Log có lỗi xác thực tới endpoint thuộc site khác.
+**Symptom:** after a rollout, a group of pods stops reporting metrics to the EU1 org. Logs show authentication errors against an endpoint on a different site.
 
-**Điều tra:** nguồn secret được xác nhận thuộc org EU1; validate key tới API EU1 thành công. Trong deployment của nhóm pods lỗi vẫn có cấu hình site cũ, còn file YAML người trực đang xem đã được sửa sang EU1. Các pods đang chạy chưa dùng bộ cấu hình dự kiến.
+**Investigation:** the secret source is confirmed to belong to the EU1 org; validating the key against the EU1 API succeeds. The deployment spec of the failing pods still carries the old site config, whereas the YAML file the operator is reading locally was already updated to EU1. Running pods are not using the intended config bundle.
 
-**Xử lý:** sửa nguồn cấu hình triển khai đang có hiệu lực và rollout đúng thành phần. Giữ key đang hợp lệ, không tạo key mới để che lỗi endpoint.
+**Remediation:** update the active deployment configuration source and roll out the affected component. Keep the valid key; do not create a new key to mask an endpoint bug.
 
-**Xác nhận:** status/log cho thấy đích EU1, lỗi xác thực hết và metrics mới xuất hiện trong org EU1 với tag dự kiến.
+**Verification:** status/logs show the EU1 destination, authentication errors clear, and new metrics appear in the EU1 org with expected tags.
 
-**Bài học:** key hợp lệ trong shell thử nghiệm không chứng minh tiến trình Agent dùng đúng site hoặc cùng cấu hình.
+**Takeaway:** a valid key in a test shell does not prove the Agent process uses the right site or configuration.
 
-### 10.2. Sửa proxy xong mới lộ lỗi trust chain
+### 10.2. Fixing the proxy uncovers a trust chain error
 
-**Hiện tượng:** Agent trên Windows báo lỗi gửi qua proxy. Thử từ terminal cá nhân thành công, nhưng service tiếp tục thất bại.
+**Symptom:** the Windows Agent reports proxy send errors. Testing from a personal terminal succeeds, while the service keeps failing.
 
-**Điều tra:** phép thử theo đường service cho thấy 407 từ proxy. Terminal cá nhân có ngữ cảnh xác thực khác. Sau khi sửa cấu hình proxy phù hợp cho service, lỗi đổi sang unknown authority. Chứng chỉ client nhận có issuer là CA của TLS inspection nội bộ.
+**Investigation:** testing along the service path returns HTTP 407 from the proxy. The personal terminal carried a different authentication context. After updating proxy configuration appropriately for the service, the error changes to unknown authority. The certificate received by the client is issued by an internal TLS inspection CA.
 
-**Xử lý:** xác nhận proxy inspection là đường dự kiến, đưa CA được quản trị vào nguồn tin cậy mà Agent sử dụng và kiểm tra quyền truy cập của service. Giữ TLS verification bật.
+**Remediation:** confirm the inspection proxy is expected, add the managed CA to the trust store used by the Agent, and check service access permissions. Keep TLS verification enabled.
 
-**Xác nhận:** TLS hoàn tất, validate thành công qua đường phù hợp, Agent gửi lại và telemetry mới xuất hiện.
+**Verification:** TLS completes, validation succeeds over the proper path, the Agent resumes sending, and new telemetry appears.
 
-**Bài học:** lỗi thay đổi sau một bước sửa có thể nghĩa là đã đi qua lớp thất bại trước để tới lớp tiếp theo. Đừng coi việc chưa thấy dữ liệu ngay là bằng chứng cấu hình proxy vừa sửa sai.
+**Takeaway:** an error changing after a fix can mean you moved past the first failing layer to the next layer. Do not take the absence of immediate data as proof that the proxy fix itself was wrong.
 
-### 10.3. Đích phân giải được nhưng hostname proxy bị lỗi DNS
+### 10.3. Destination resolves, but proxy hostname fails DNS
 
-**Hiện tượng:** người trực chạy DNS cho API Datadog từ host và thấy kết quả hợp lệ, nhưng Agent trong container vẫn báo lỗi lookup.
+**Symptom:** an operator runs DNS lookup for the Datadog API from the host and sees valid records, yet the Agent inside a container keeps logging lookup errors.
 
-**Điều tra:** hostname trong thông báo lỗi là proxy nội bộ, không phải API Datadog. Container có cấu hình resolver khác host và không phân giải được tên proxy. Agent bắt buộc đi qua proxy nên chưa có cơ hội kết nối tới Datadog.
+**Investigation:** the hostname in the error message is the internal proxy, not the Datadog API. The container has a different resolver config from the host and cannot resolve the proxy name. Because the Agent must go through the proxy, it never gets a chance to connect to Datadog.
 
-**Xử lý:** sửa điều kiện phân giải của container cho đường proxy, thử lại từ cùng phạm vi và xác nhận bước CONNECT/TLS tiếp theo.
+**Remediation:** fix container DNS resolution for the proxy path, retest from the same scope, and verify subsequent CONNECT/TLS steps.
 
-**Xác nhận:** Agent kết nối proxy, hoàn tất TLS và dữ liệu tới org đích. Không cần đổi API key hoặc hardcode IP Datadog.
+**Verification:** the Agent connects to the proxy, completes TLS, and data reaches the target org. No API key change or hardcoded Datadog IP is needed.
 
-**Bài học:** phải đọc đúng hostname và hop thất bại; một phép thử thành công với domain khác không loại trừ lỗi DNS đang xảy ra.
+**Takeaway:** always read the exact hostname and failing hop; a successful test against another domain does not rule out an active DNS failure.
 
-## 11. Ghi hồ sơ để bàn giao và phòng lỗi lặp lại
+## 11. Document findings for handoff and recurrence prevention
 
-Một hồ sơ ngắn có thể dùng mẫu:
+A concise investigation record can follow this template:
 
 ```text
-Tín hiệu bị ảnh hưởng:
-Thành phần gửi / phiên bản / nơi chạy:
-Thời gian bắt đầu và múi giờ:
-Site và organization dự kiến:
-Endpoint thực tế và đường proxy:
-Nguồn cấu hình/secret reference, không ghi giá trị bí mật:
-Lỗi nguyên văn đã che phần nhạy cảm:
-Kết quả DNS / connect / proxy / TLS:
-Kết quả validation và bên trả lời:
-Giả thuyết được xác nhận hoặc loại trừ:
-Thay đổi đã thực hiện:
-Bằng chứng telemetry mới sau sửa:
-Phần còn thiếu hoặc cần theo dõi:
-Owner và thời điểm kiểm tra tiếp:
+Affected signal:
+Sending component / version / runtime location:
+Start time and timezone:
+Expected site and organization:
+Actual endpoint and proxy path:
+Config/secret reference (do not record secret values):
+Verbatim error with sensitive details redacted:
+DNS / connect / proxy / TLS results:
+Validation result and responder:
+Confirmed or ruled-out hypotheses:
+Changes applied:
+Evidence of new telemetry post-fix:
+Remaining gaps or items to monitor:
+Owner and next check time:
 ```
 
-Để phòng lặp lại, gắn site với quy trình cấp phát credential, giữ cấu hình triển khai nhất quán và kiểm tra CA/proxy từ chính môi trường runtime. Khi rotation, xác nhận việc phân phối tới tất cả thành phần liên quan thay vì chỉ xác nhận key mới đã được tạo.
+To prevent recurrence, bind site metadata to credential provisioning, keep deployment configs consistent, and test CA/proxy paths from the actual runtime environment. During key rotation, verify distribution to all relevant components instead of only confirming a new key was created.
 
-Nếu cần hỗ trợ thêm, chuẩn bị bằng chứng theo lớp cùng phiên bản và thời điểm. Datadog có cơ chế flare để thu thập chẩn đoán cho support. [Tài liệu Agent Troubleshooting](https://docs.datadoghq.com/agent/troubleshooting/). Xem nội dung và phạm vi chia sẻ theo quy trình của đội; không gửi nguyên secrets hoặc output debug chưa được xem lại.
+If further help is needed, prepare layered evidence with versions and timestamps. Datadog provides the flare mechanism to collect diagnostics for support. [Agent Troubleshooting](https://docs.datadoghq.com/agent/troubleshooting/). Review contents and sharing scope per team process; never send raw secrets or unreviewed debug output.
 
-## 12. Bài thực hành
+## 12. Lab exercise
 
-Dùng môi trường thử hoặc một bộ output đã che thông tin nhạy cảm. Không cần thu hồi key đang dùng, làm hỏng DNS toàn hệ thống hoặc bỏ xác minh TLS để luyện phương pháp.
+Use a test environment or a set of outputs with sensitive data redacted. You do not need to revoke live keys, break system-wide DNS, or disable TLS verification to practice this method.
 
-### 12.1. Phân loại năm dấu hiệu
+### 12.1. Classify five symptoms
 
-Với mỗi dấu hiệu dưới đây, ghi lớp cần điều tra và điều chưa thể kết luận:
+For each symptom below, state the layer to investigate and what cannot yet be concluded:
 
 1. `lookup proxy.corp.example: no such host`.
-2. HTTP 407 khi mở đường tới proxy.
-3. TLS báo thiếu CA tin cậy sau CONNECT.
-4. Datadog validation endpoint đúng site trả 403.
-5. Validate trả `valid: true`, Agent không lỗi gửi nhưng dashboard vẫn trống.
+2. HTTP 407 when opening a path to the proxy.
+3. TLS reports missing trusted CA after CONNECT.
+4. Right-site Datadog validation endpoint returns 403.
+5. Validation returns `valid: true`, Agent logs no send errors, yet dashboard remains empty.
 
-Hướng trả lời:
+Answer guide:
 
-| Dấu hiệu | Bước tiếp theo có cơ sở |
+| Symptom | Evidence-based next step |
 | --- | --- |
-| 1 | Kiểm tra phân giải hostname proxy trong runtime đang lỗi |
-| 2 | Kiểm tra xác thực/policy proxy, chưa đổi key Datadog |
-| 3 | Kiểm tra chain và CA store của tiến trình gửi |
-| 4 | Đối chiếu key, site, org, trạng thái và việc cấp phát |
-| 5 | Kiểm tra org, query scope, thời gian, định danh và telemetry mới |
+| 1 | Check proxy hostname resolution inside the failing runtime |
+| 2 | Check proxy authentication/policy; do not rotate Datadog key yet |
+| 3 | Check certificate chain and CA store of the sending process |
+| 4 | Cross-check key, site, org, status, and provisioning |
+| 5 | Check org, query scope, time range, identity, and new telemetry |
 
-### 12.2. Thực hiện một vòng điều tra có giới hạn
+### 12.2. Run a bounded investigation cycle
 
-Chọn một nguồn đang hoạt động trong môi trường thử và lập inventory site, endpoint, proxy và loại credential. Chạy các phép thử đọc trạng thái, DNS và kết nối cần thiết; chỉ thực hiện validate khi có credential được cấp đúng phạm vi và đường TLS đã xác minh.
+Pick an active source in a test environment and inventory its site, endpoint, proxy, and credential type. Run the necessary read-only status, DNS, and connectivity checks; perform key validation only when given an appropriately scoped credential and a verified TLS path.
 
-Ghi mỗi phép thử theo ba dòng: câu hỏi, kết quả, kết luận hẹp. Ví dụ:
+Record each test in three lines: question, result, narrow conclusion. Example:
 
 ```text
-Câu hỏi: container Agent có phân giải được hostname proxy không?
-Kết quả: phép lookup từ container thất bại, cùng tên từ host thành công.
-Kết luận: cần điều tra khác biệt DNS/runtime; chưa có kết luận về API key.
+Question: Can the Agent container resolve the proxy hostname?
+Result: Lookup from the container failed; the same name succeeded from the host.
+Conclusion: Investigate DNS/runtime differences; no conclusion on API key yet.
 ```
 
-Kết quả đạt yêu cầu là chỉ ra được lớp đầu tiên thất bại, đề xuất thay đổi đúng nguyên nhân và nêu cách xác nhận telemetry sau sửa. Nếu không có môi trường thực hành, hoàn thành phần lập luận trên output giả định và đánh dấu rõ những điều chưa được kiểm chứng thực tế.
+A passing result identifies the first failing layer, proposes a targeted fix at the root cause, and states how post-fix telemetry will be confirmed. If you lack a lab environment, complete the reasoning on hypothetical output and clearly mark what remains unverified in practice.

@@ -1,25 +1,25 @@
-# Đăng ký trùng danh tính và giới hạn của đối tượng số bất biến
+# Duplicate Identity Registration and Limitations of Immutable Number Objects
 
-Function meter của Micrometer đọc số liệu từ một đối tượng và một hàm truy xuất giá trị. Cách này hữu ích khi thư viện hoặc thành phần nghiệp vụ đã duy trì bộ đếm và tổng thời gian của chính nó. Tuy nhiên, registry định danh meter theo tên và tập tag. Nếu đăng ký lại cùng định danh với một đối tượng khác, lần đăng ký sau không thay thế nguồn dữ liệu đang được meter sử dụng.
+Micrometer's function meters read metrics from an object and a value-accessor function. This is useful when a library or business component already maintains its own counters and total durations. However, the registry identifies meters by name and tag set. If you re-register the same identity with a different object, the subsequent registration does not replace the data source currently used by the meter.
 
-Một vấn đề khác xuất hiện khi truyền trực tiếp Integer, Long hoặc Double vào function meter. Các lớp wrapper số này là bất biến. Hàm đo tiếp tục đọc đúng đối tượng đã được truyền lúc đăng ký; việc gán biến sang một số mới không làm đối tượng cũ thay đổi. Muốn function meter phản ánh giá trị mới, cần cung cấp một nguồn trạng thái có thể cập nhật và có vòng đời đủ dài.
+Another issue arises when passing `Integer`, `Long`, or `Double` directly to a function meter. These numeric wrapper classes are immutable. The measurement function continues reading the exact object passed at registration time; reassigning a variable to a new number does not mutate the old object. For a function meter to reflect new values, you must supply an updatable state source with a sufficiently long lifecycle.
 
-## 1. Function meter đọc trạng thái từ một đối tượng
+## 1. Function meters read state from an object
 
-Function meter khác với meter được cập nhật trực tiếp qua API increment() hoặc record(). Khi đăng ký function meter, ứng dụng cung cấp:
+Function meters differ from meters updated directly via `increment()` or `record()` APIs. When registering a function meter, the application provides:
 
-1. Một đối tượng đang giữ trạng thái.
-2. Một hàm đọc một hoặc nhiều giá trị từ đối tượng đó.
-3. Tên meter và tập tag dùng để định danh.
+1. An object holding state.
+2. A function reading one or more values from that object.
+3. A meter name and tag set used for identification.
 
-Micrometer gọi hàm truy xuất khi registry lấy mẫu hoặc xuất metrics. Ứng dụng không gọi increment() trên FunctionCounter hay record() trên FunctionTimer; thay vào đó, nó cập nhật đối tượng nguồn mà function meter đang quan sát.
+Micrometer calls the accessor function when the registry samples or exports metrics. The application does not call `increment()` on FunctionCounter or `record()` on FunctionTimer; instead, it updates the source object observed by the function meter.
 
-Hai loại thường gặp:
+Two common types:
 
-- FunctionCounter đọc một giá trị đếm tích lũy từ đối tượng nguồn.
-- FunctionTimer đọc số lần hoàn tất và tổng thời gian tích lũy từ đối tượng nguồn.
+- FunctionCounter reads a cumulative count value from the source object.
+- FunctionTimer reads completion count and cumulative total time from the source object.
 
-Ví dụ FunctionCounter:
+FunctionCounter example:
 
 ~~~java
 AtomicLong completedJobs = new AtomicLong();
@@ -29,32 +29,32 @@ FunctionCounter.builder(
         completedJobs,
         AtomicLong::doubleValue
     )
-    .description("Tổng số công việc đã hoàn tất")
+    .description("Total number of completed jobs")
     .register(registry);
 ~~~
 
-Khi công việc hoàn tất, ứng dụng cập nhật nguồn:
+When a job completes, the application updates the source:
 
 ~~~java
 completedJobs.incrementAndGet();
 ~~~
 
-Ở lần đọc tiếp theo, FunctionCounter gọi hàm AtomicLong::doubleValue và lấy giá trị hiện tại của cùng đối tượng AtomicLong.
+On the next read, FunctionCounter calls `AtomicLong::doubleValue` and retrieves the current value of that same `AtomicLong` object.
 
-## 2. Registry nhận diện meter bằng tên và tag
+## 2. Registries identify meters by name and tags
 
-Tên metric và các cặp tag key/value xác định một meter identity trong registry. Ví dụ:
+The metric name and tag key/value pairs define a meter identity in a registry. For example:
 
-- jobs.completed{worker_pool=mail}
-- jobs.completed{worker_pool=report}
+- `jobs.completed{worker_pool=mail}`
+- `jobs.completed{worker_pool=report}`
 
-Hai meter này có cùng tên nhưng khác tag value, vì vậy là hai identity riêng.
+These two meters share the same name but have different tag values, so they are two distinct identities.
 
-Ngược lại, hai builder có cùng tên và cùng tập tag đang yêu cầu cùng một identity, dù chúng được tạo từ hai object nguồn khác nhau. Registry không xem object nguồn là một chiều định danh bổ sung.
+Conversely, two builders with the same name and the same tag set request the exact same identity, even if created with two different source objects. The registry does not treat the source object as an additional identifying dimension.
 
-Điều này có hệ quả quan trọng với function meter: khi một identity đã được đăng ký, gọi builder lần nữa với một object khác không phải cách thay nguồn dữ liệu của meter hiện tại. Registry thường trả lại meter đã có cho identity đó. Function đã gắn với nguồn đầu tiên vẫn là nguồn được sử dụng.
+This has an important consequence for function meters: once an identity is registered, calling the builder again with another object is not how you swap the current meter's data source. The registry typically returns the existing meter for that identity. The function bound to the first source remains the one in use.
 
-Ví dụ:
+For example:
 
 ~~~java
 AtomicLong firstSource = new AtomicLong(10);
@@ -75,22 +75,22 @@ FunctionCounter second = FunctionCounter.builder(
     .register(registry);
 ~~~
 
-Cả hai builder sử dụng cùng tên và không có tag. Đăng ký second không tạo một series độc lập và cũng không chuyển meter sang secondSource. Registry đã có identity jobs.completed và tiếp tục dùng function meter được đăng ký trước.
+Both builders use the same name and no tags. Registering `second` neither creates an independent series nor switches the meter to `secondSource`. The registry already holds the `jobs.completed` identity and continues using the function meter registered first.
 
-Nếu sau đó:
+If subsequently:
 
 ~~~java
 firstSource.addAndGet(2);
 secondSource.addAndGet(50);
 ~~~
 
-giá trị meter vẫn đọc từ firstSource. Việc secondSource thay đổi không ảnh hưởng đến meter đã đăng ký.
+the meter value is still read from `firstSource`. Changes to `secondSource` have no effect on the registered meter.
 
-Không dựa vào việc gọi builder lặp lại để cập nhật object, function hoặc metadata của meter đang tồn tại. Hãy tạo meter đúng một lần trong vòng đời thành phần và giữ nguồn dữ liệu tương ứng ổn định.
+Do not rely on repeated builder calls to update the object, function, or metadata of an existing meter. Create the meter exactly once within the component's lifecycle and keep the corresponding data source stable.
 
-## 3. Đăng ký trùng có thể làm số liệu sai như thế nào?
+## 3. How duplicate registration can corrupt metrics
 
-Lỗi thường xuất hiện khi mỗi service hoặc mỗi lần khởi tạo component tự tạo một object nguồn rồi đăng ký cùng tên và tag.
+This bug commonly appears when each service or component instantiation creates its own source object and registers it with the same name and tags.
 
 ~~~java
 public class WorkerMetrics {
@@ -107,23 +107,23 @@ public class WorkerMetrics {
 }
 ~~~
 
-Nếu hai instance WorkerMetrics cùng được tạo với cùng registry và cùng tag, cả hai cùng muốn đăng ký jobs.completed. Registry chỉ có một meter cho identity đó. Một instance có thể cập nhật object mà meter không đọc, dẫn đến số liệu của instance đó không xuất hiện.
+If two `WorkerMetrics` instances are created with the same registry and the same tags, both attempt to register `jobs.completed`. The registry holds only one meter for that identity. One instance ends up updating an object the meter does not read, causing that instance's metrics never to appear.
 
-Nếu hai instance thực sự cần số liệu riêng, phải xác định một chiều phân biệt có cardinality hữu hạn, ví dụ worker_pool=mail và worker_pool=report. Nếu chúng chỉ là hai instance của cùng một worker pool và cần tổng hợp, có thể dùng một nguồn trạng thái tổng hợp do thành phần sở hữu rõ ràng quản lý.
+If the two instances genuinely need separate metrics, define a distinguishing dimension with finite cardinality, such as `worker_pool=mail` and `worker_pool=report`. If they are simply two instances of the same worker pool that should be aggregated, use a shared aggregate state source managed by a clearly designated owner component.
 
-Không thêm instance ID ngẫu nhiên hoặc task ID vào tag chỉ để tránh xung đột. Cách đó biến mỗi instance hoặc mỗi lần chạy thành một time series mới và có thể làm cardinality tăng không kiểm soát.
+Do not add random instance IDs or task IDs to tags just to avoid collisions. Doing so turns every instance or every execution into a new time series and can cause uncontrolled cardinality growth.
 
-### Khác registry thì sao?
+### What about different registries?
 
-Identity được quản lý bên trong từng MeterRegistry. Cùng tên và tag có thể được đăng ký độc lập trên hai registry khác nhau, mỗi registry giữ meter và nguồn của riêng nó.
+Identity is managed per `MeterRegistry`. The same name and tags can be registered independently on two different registries, with each registry maintaining its own meter and source.
 
-Điều này hữu ích khi một ứng dụng xuất cùng metric đến nhiều backend. Tuy nhiên, nếu hai registry cùng nhận dữ liệu từ một nguồn logic, cần bảo đảm chúng được cấu hình có chủ đích và không bị scrape hoặc tổng hợp trùng ngoài ý muốn.
+This is useful when an application exports the same metric to multiple backends. However, if two registries receive data from a single logical source, ensure they are configured intentionally and are not scraped or aggregated twice by mistake.
 
-## 4. Vì sao Integer và Long bất biến không phù hợp làm nguồn thay đổi?
+## 4. Why are immutable Integer and Long unsuitable as changing sources?
 
-Các wrapper số như Integer, Long, Double và các lớp Number tương ứng là immutable. Sau khi tạo, giá trị bên trong object không thể thay đổi.
+Numeric wrappers such as `Integer`, `Long`, `Double`, and corresponding `Number` classes are immutable. Once created, the value inside the object cannot change.
 
-Ví dụ:
+For example:
 
 ~~~java
 Long initialValue = 10L;
@@ -139,11 +139,11 @@ FunctionCounter counter = FunctionCounter.builder(
 completed = 11L;
 ~~~
 
-FunctionCounter vẫn gắn với object Long ban đầu có giá trị 10. Biến initialValue tiếp tục giữ tham chiếu mạnh đến object đó, còn lệnh gán completed = 11L chỉ làm biến completed trỏ tới một object Long khác. Nó không thay đổi object đã truyền vào builder. Nếu không còn tham chiếu mạnh nào giữ Long ban đầu, tham chiếu yếu của function meter có thể bị garbage collector thu hồi.
+FunctionCounter remains bound to the original `Long` object holding 10. The `initialValue` variable continues holding a strong reference to that object, while the assignment `completed = 11L` only makes `completed` point to a different `Long` object. It does not modify the object passed to the builder. If no strong reference remains for the original `Long`, the function meter's weak reference may allow the garbage collector to reclaim it.
 
-Vì vậy, meter tiếp tục đọc giá trị cũ. Đây là lỗi dễ nhầm vì nhìn vào biến completed, lập trình viên thấy nó đã bằng 11, nhưng function meter không quan sát biến local; nó quan sát object được truyền lúc đăng ký.
+As a result, the meter continues reading the old value. This is a deceptive bug because looking at `completed`, a developer sees it equals 11, yet the function meter does not observe the local variable—it observes the object passed at registration time.
 
-Tương tự, đoạn sau không cập nhật nguồn đã đăng ký:
+Likewise, the following snippet does not update the registered source:
 
 ~~~java
 Integer active = 3;
@@ -154,11 +154,11 @@ Gauge.builder("jobs.active", active, Integer::doubleValue)
 active = 4;
 ~~~
 
-Function gauge vẫn đọc object Integer ban đầu. Nếu cần quan sát một trạng thái có thể thay đổi, hãy dùng một object mutable làm nguồn.
+The function gauge keeps reading the original `Integer` object. If you need to observe mutable state, use a mutable object as the source.
 
-## 5. Dùng AtomicLong cho FunctionCounter
+## 5. Using AtomicLong for FunctionCounter
 
-AtomicLong là một nguồn phù hợp cho FunctionCounter khi cần một bộ đếm tích lũy có thể được cập nhật từ nhiều thread.
+`AtomicLong` is a suitable source for FunctionCounter when you need a cumulative counter that can be updated from multiple threads.
 
 ~~~java
 import io.micrometer.core.instrument.FunctionCounter;
@@ -175,7 +175,7 @@ public class JobMetrics {
                 completedJobs,
                 AtomicLong::doubleValue
             )
-            .description("Tổng số công việc đã hoàn tất")
+            .description("Total number of completed jobs")
             .register(registry);
     }
 
@@ -185,18 +185,18 @@ public class JobMetrics {
 }
 ~~~
 
-AtomicLong có hai vai trò:
+`AtomicLong` serves two roles:
 
-- Giữ cùng một object nguồn trong suốt vòng đời meter.
-- Cung cấp thao tác cập nhật nguyên tử khi nhiều thread cùng hoàn tất công việc.
+- Keeping the same source object throughout the meter's lifecycle.
+- Providing atomic updates when multiple threads complete jobs concurrently.
 
-FunctionCounter phù hợp với số đếm tích lũy không giảm. Không dùng nó để biểu diễn số tác vụ đang chạy hoặc số kết nối hiện tại vì các trạng thái đó có thể tăng và giảm. Dùng Gauge cho trạng thái hiện tại.
+FunctionCounter fits non-decreasing cumulative counts. Do not use it to represent running tasks or current connections because those states can both increase and decrease. Use Gauge for current state.
 
-Nếu cần throughput, backend thường tính tốc độ tăng của FunctionCounter theo cửa sổ thời gian. Không reset bộ đếm về 0 theo chu kỳ nếu muốn giữ ngữ nghĩa counter đơn điệu; việc reset có thể làm rate âm hoặc tạo khoảng trống khó diễn giải.
+If throughput is needed, backends typically calculate the FunctionCounter's rate of increase over a time window. Do not reset the counter to 0 periodically if you want to preserve monotonic counter semantics; resetting can cause negative rates or hard-to-interpret gaps.
 
-### Dùng LongAdder khi có nhiều cập nhật đồng thời
+### Using LongAdder under heavy concurrent updates
 
-Với bộ đếm chịu tải ghi rất cao, LongAdder có thể giảm tranh chấp giữa các thread. Nó không kế thừa Number, nhưng function có thể đọc sum():
+For counters experiencing very high write load, `LongAdder` can reduce contention across threads. It does not extend `Number`, but the function can read `sum()`:
 
 ~~~java
 LongAdder completedJobs = new LongAdder();
@@ -208,15 +208,15 @@ FunctionCounter.builder(
     )
     .register(registry);
 
-// Khi một công việc hoàn tất:
+// When a job completes:
 completedJobs.increment();
 ~~~
 
-LongAdder phù hợp với bộ đếm tích lũy cần throughput cập nhật cao. Giá trị sum() là snapshot tổng hợp tại thời điểm đọc; trong lúc nhiều thread cập nhật, snapshot có thể phản ánh trạng thái tại một thời điểm hơi khác nhau giữa các lần lấy mẫu. Không dùng LongAdder cho thao tác cần compare-and-set hoặc đọc/ghi một giá trị duy nhất với điều kiện nguyên tử phức tạp.
+`LongAdder` fits cumulative counters requiring high update throughput. The `sum()` value is an aggregated snapshot at the moment of reading; while multiple threads are updating, the snapshot may reflect state at slightly different instants across samples. Do not use `LongAdder` for operations needing compare-and-set or reading/writing a single value under complex atomic conditions.
 
-## 6. Nếu buộc phải quan sát một số bất biến
+## 6. If you must observe an immutable number
 
-Nếu nguồn dữ liệu bên ngoài cung cấp Long hoặc Integer bất biến, có thể bọc nó trong một object mutable như AtomicReference. Function meter giữ AtomicReference và đọc giá trị hiện tại thông qua get():
+If an external data source supplies an immutable `Long` or `Integer`, you can wrap it in a mutable object like `AtomicReference`. The function meter holds the `AtomicReference` and reads the current value via `get()`:
 
 ~~~java
 import io.micrometer.core.instrument.FunctionCounter;
@@ -231,28 +231,28 @@ FunctionCounter.builder(
     )
     .register(registry);
 
-// Thay object Long bên trong reference:
+// Swap the Long object inside the reference:
 completed.set(11L);
 ~~~
 
-Ở đây object được đăng ký là AtomicReference, không phải Long. AtomicReference vẫn tồn tại và có thể trỏ đến một giá trị Long mới. Function được gọi sẽ đọc giá trị hiện tại trong reference.
+Here the registered object is `AtomicReference`, not `Long`. `AtomicReference` remains the same object and can point to a new `Long` value. The invoked function reads the current value inside the reference.
 
-Vì đây vẫn là FunctionCounter, giá trị được trả về phải giữ tính tích lũy và không giảm. Nếu snapshot mới có thể nhỏ hơn snapshot cũ, FunctionCounter không còn đúng ngữ nghĩa; hãy dùng Gauge cho trạng thái có thể tăng và giảm.
+Because this is still a FunctionCounter, the returned value must remain cumulative and non-decreasing. If a new snapshot can be smaller than an older snapshot, FunctionCounter no longer has valid semantics; use a Gauge for state that can increase and decrease.
 
-Với bộ đếm số đơn giản, AtomicLong thường rõ ràng và ít lớp trung gian hơn. Chỉ dùng AtomicReference khi cần thay thế một snapshot immutable hoặc một object trạng thái bất biến phức tạp.
+For simple numeric counters, `AtomicLong` is usually clearer and involves less indirection. Only use `AtomicReference` when you need to swap an immutable snapshot or a complex immutable state object.
 
-Đảm bảo giá trị bên trong reference không null, hoặc xử lý null trong function một cách rõ ràng. Không để hàm truy xuất ném exception khi registry scrape metrics.
+Ensure the value inside the reference is never null, or handle null explicitly in the function. Never let the accessor function throw an exception when the registry scrapes metrics.
 
-## 7. FunctionTimer cũng cần một object trạng thái có thể cập nhật
+## 7. FunctionTimer also needs an updatable state object
 
-FunctionTimer đọc hai đại lượng tích lũy từ một object:
+FunctionTimer reads two cumulative quantities from an object:
 
-- Count: số lần thao tác đã hoàn tất.
-- Total time: tổng thời gian của các lần thao tác đã hoàn tất.
+- Count: the number of completed operations.
+- Total time: the total duration of completed operations.
 
-Meter có thể suy ra thời gian trung bình từ tổng thời gian và count. Nó không ghi lại từng lần chạy như Timer và không cung cấp phân phối đầy đủ chỉ từ hai giá trị này.
+The meter can derive average duration from total time and count. It does not record individual runs like Timer and does not provide a full distribution from these two values alone.
 
-Ví dụ một lớp trạng thái:
+Example state class:
 
 ~~~java
 import java.util.concurrent.atomic.LongAdder;
@@ -279,7 +279,7 @@ public class TaskStatistics {
 }
 ~~~
 
-Đăng ký FunctionTimer:
+Register the FunctionTimer:
 
 ~~~java
 import io.micrometer.core.instrument.FunctionTimer;
@@ -294,11 +294,11 @@ FunctionTimer.builder(
         TaskStatistics::totalNanos,
         TimeUnit.NANOSECONDS
     )
-    .description("Thời gian thực thi tích lũy của các tác vụ")
+    .description("Cumulative execution time of tasks")
     .register(registry);
 ~~~
 
-Khi một task hoàn tất:
+When a task completes:
 
 ~~~java
 long startedAt = System.nanoTime();
@@ -309,17 +309,17 @@ try {
 }
 ~~~
 
-FunctionTimer đọc count và totalNanos từ cùng object statistics. Object này phải sống đủ lâu và được cập nhật trong toàn bộ vòng đời của meter.
+FunctionTimer reads `count` and `totalNanos` from the same `statistics` object. This object must live long enough and remain updated throughout the entire lifecycle of the meter.
 
-Trong ví dụ LongAdder, count và totalNanos là hai snapshot được đọc riêng. Khi có cập nhật đồng thời, một lần scrape có thể đọc count ngay trước một lần cập nhật và totalNanos ngay sau lần cập nhật đó. Với metrics tổng hợp, sai khác nhỏ theo thời điểm lấy mẫu thường chấp nhận được. Nếu ứng dụng cần một snapshot nhất quán tuyệt đối giữa nhiều trường, cần thiết kế một nguồn snapshot đồng bộ riêng và cân nhắc chi phí lock.
+In the `LongAdder` example, `count` and `totalNanos` are two separately read snapshots. Under concurrent updates, a scrape might read `count` just before an update and `totalNanos` just after that update. For aggregated metrics, small sampling-time discrepancies are usually acceptable. If the application requires a strictly consistent snapshot across multiple fields, design a dedicated synchronized snapshot source and weigh the locking cost.
 
-Nếu cần histogram, percentile hoặc SLO cho từng lần hoàn tất, hãy dùng Timer thông thường thay vì chỉ dựa vào FunctionTimer. FunctionTimer phù hợp khi thành phần nguồn đã duy trì count và tổng thời gian tích lũy và ứng dụng chỉ cần công bố các số liệu tổng hợp đó.
+If you need histograms, percentiles, or SLOs for individual completions, use a standard `Timer` instead of relying solely on `FunctionTimer`. FunctionTimer fits cases where the source component already maintains cumulative count and total time and the application simply needs to publish those aggregated metrics.
 
-## 8. Quản lý vòng đời và tham chiếu của object nguồn
+## 8. Managing the lifecycle and references of the source object
 
-Function meter thường giữ tham chiếu yếu đến object nguồn. Điều này giúp meter không giữ sống một object graph lớn chỉ vì nó được đăng ký trong registry.
+Function meters typically hold a weak reference to the source object. This ensures a meter does not keep a large object graph alive merely because it is registered in the registry.
 
-Hệ quả là ứng dụng phải giữ tham chiếu mạnh đến object nguồn trong suốt thời gian meter cần hoạt động. Cách phổ biến là lưu object trong field của singleton bean hoặc thành phần quản lý trạng thái:
+Consequently, the application must hold a strong reference to the source object for as long as the meter needs to operate. The common pattern is storing the object in a field of a singleton bean or state-management component:
 
 ~~~java
 import io.micrometer.core.instrument.FunctionCounter;
@@ -343,7 +343,7 @@ public class JobMetrics {
 }
 ~~~
 
-Tránh tạo object ngay trong lời gọi builder rồi không giữ lại ở đâu:
+Avoid creating the object inline in the builder call without keeping a reference anywhere:
 
 ~~~java
 FunctionCounter.builder(
@@ -354,13 +354,13 @@ FunctionCounter.builder(
     .register(registry);
 ~~~
 
-Sau khi phương thức kết thúc, không còn tham chiếu mạnh đến AtomicLong. Garbage collector có thể thu hồi nó, khiến function meter không còn đọc được trạng thái. Tùy implementation, meter có thể trả về NaN hoặc không cung cấp số đo hợp lệ.
+Once the method exits, no strong reference to the `AtomicLong` remains. The garbage collector can reclaim it, leaving the function meter unable to read state. Depending on the implementation, the meter may return NaN or fail to provide valid measurements.
 
-Với FunctionTimer, cũng phải giữ object thống kê và mọi trạng thái cần thiết. Đăng ký meter một lần trong constructor hoặc bước cấu hình, sau đó chỉ cập nhật object nguồn.
+For FunctionTimer as well, you must retain the statistics object and all required state. Register the meter once in the constructor or configuration step, then only update the source object.
 
-## 9. Kiểm thử đăng ký trùng và nguồn bất biến
+## 9. Testing duplicate registration and immutable sources
 
-Có thể dùng SimpleMeterRegistry để kiểm tra rằng cùng identity không chuyển sang nguồn mới chỉ vì builder được gọi lại.
+You can use `SimpleMeterRegistry` to test that the same identity does not switch to a new source just because the builder is invoked again.
 
 ~~~java
 import io.micrometer.core.instrument.FunctionCounter;
@@ -405,9 +405,9 @@ class FunctionCounterIdentityTest {
 }
 ~~~
 
-Kiểm thử này chứng minh registry tiếp tục đọc nguồn của lần đăng ký đầu tiên. Hành vi chi tiết khi đăng ký trùng hoặc xung đột loại meter có thể khác nhau theo registry và phiên bản; điều quan trọng là không dựa vào lần đăng ký thứ hai để thay nguồn đã tồn tại.
+This test proves the registry keeps reading the source from the first registration. Exact behavior on duplicate registration or meter type conflicts may vary by registry and version; the key point is not to rely on a second registration to replace an existing source.
 
-Kiểm thử giới hạn của Long bất biến:
+Testing the limitation of immutable `Long`:
 
 ~~~java
 @Test
@@ -435,53 +435,52 @@ void immutableLongDoesNotReflectVariableReassignment() {
 }
 ~~~
 
-Biến completed trỏ tới Long mới có giá trị 20, nhưng meter vẫn giữ object Long ban đầu có giá trị 10.
+The `completed` variable points to a new `Long` with value 20, yet the meter still holds the original `Long` object with value 10.
 
-Nên có thêm test cho FunctionTimer để xác minh count và total time tăng theo cùng nguồn thống kê, cũng như test vòng đời để đảm bảo object nguồn vẫn được giữ mạnh trong lúc meter cần hoạt động.
+Include additional tests for `FunctionTimer` to confirm count and total time increase with the same statistics source, as well as lifecycle tests to ensure the source object stays strongly referenced while the meter needs to function.
 
-## 10. Cách xử lý khi cần thay nguồn hoặc đổi identity
+## 10. How to handle needing to swap sources or change identity
 
-Nếu cần chuyển sang một object nguồn khác, hãy xác định mục tiêu trước:
+If you need to switch to a different source object, clarify your goal first:
 
-| Nhu cầu | Cách xử lý |
+| Need | Resolution |
 |---|---|
-| Cập nhật giá trị đếm theo thời gian | Giữ một AtomicLong hoặc LongAdder làm nguồn |
-| Thay snapshot immutable | Bọc snapshot trong AtomicReference và function đọc reference |
-| Hai nhóm số liệu độc lập | Dùng tag có tập giá trị hữu hạn hoặc tên meter riêng |
-| Thay nguồn của meter đang tồn tại | Quản lý vòng đời registry/meter và thực hiện migration có kiểm soát |
-| Hai backend nhận cùng một số đo | Đăng ký nguồn tương ứng trên từng registry hoặc dùng composite có chủ đích |
-| Muốn đếm trạng thái tăng/giảm | Dùng Gauge với nguồn mutable |
-| Muốn ghi sự kiện mỗi lần xảy ra | Dùng Counter |
-| Muốn đo thời gian từng lần hoàn tất và histogram | Dùng Timer |
+| Update a count value over time | Keep an `AtomicLong` or `LongAdder` as the source |
+| Swap an immutable snapshot | Wrap the snapshot in `AtomicReference` and have the function read the reference |
+| Two independent metric groups | Use tags with a bounded value set or separate meter names |
+| Replace the source of an existing meter | Manage registry/meter lifecycle and perform a controlled migration |
+| Two backends receiving the same measurement | Register corresponding sources per registry or use a composite intentionally |
+| Want to count increasing/decreasing state | Use `Gauge` with a mutable source |
+| Want to record every event occurrence | Use `Counter` |
+| Want to measure individual completion times and histograms | Use `Timer` |
 
-Không đổi tag bằng ID duy nhất để ép registry tạo meter mới cho mỗi object. Nếu identity mới có ý nghĩa nghiệp vụ, hãy chọn tag thể hiện một chiều phân loại ổn định. Nếu chỉ muốn thay implementation hoặc object nguồn, không nên tạo một series mới chỉ để né quy tắc đăng ký trùng; hãy quản lý nguồn và vòng đời meter đúng cách.
+Do not alter tags with unique IDs just to force the registry to create a new meter per object. If a new identity has business meaning, pick tags representing a stable classification dimension. If you merely want to swap the implementation or source object, do not create a new series just to work around duplicate registration rules; manage the source and meter lifecycle properly.
 
-## 11. Các lỗi thường gặp
+## 11. Common mistakes
 
-- **Đăng ký cùng tên và tag với object mới:** registry không tự chuyển function sang object mới.
-- **Cho rằng object nguồn là một phần identity:** registry phân biệt meter chủ yếu bằng tên và tag.
-- **Truyền Long hoặc Integer rồi gán biến sang số mới:** meter vẫn đọc object bất biến ban đầu.
-- **Dùng FunctionCounter cho trạng thái có thể giảm:** counter tích lũy phải giữ ngữ nghĩa đơn điệu.
-- **Tạo object nguồn tạm thời:** tham chiếu yếu có thể khiến object bị garbage collector thu hồi.
-- **Đăng ký meter trong mỗi request:** tạo nhiều lần tra cứu/đăng ký và làm khó kiểm soát identity.
-- **Dùng cùng tên/tag cho hai loại meter khác nhau:** có thể phát sinh cảnh báo hoặc xung đột đăng ký.
-- **Đưa ID vào tag để tránh trùng:** cardinality tăng theo số object hoặc task.
-- **Dùng FunctionTimer khi cần histogram:** count và total time không thay thế phân phối từng lần hoàn tất.
-- **Không giữ nguồn thống kê đủ lâu:** function meter mất dữ liệu khi object nguồn không còn tồn tại.
+- **Registering the same name and tags with a new object:** the registry does not automatically switch the function to the new object.
+- **Assuming the source object is part of the identity:** the registry distinguishes meters primarily by name and tags.
+- **Passing `Long` or `Integer` and then reassigning the variable to a new number:** the meter still reads the original immutable object.
+- **Using FunctionCounter for state that can decrease:** cumulative counters must preserve monotonic semantics.
+- **Creating temporary source objects:** weak references can allow the garbage collector to reclaim the object.
+- **Registering meters on every request:** causes repeated lookups/registrations and makes identity hard to control.
+- **Using the same name/tags for two different meter types:** may trigger warnings or registration conflicts.
+- **Putting IDs into tags to avoid collisions:** cardinality grows with the number of objects or tasks.
+- **Using FunctionTimer when histograms are needed:** count and total time cannot substitute for per-completion distributions.
+- **Not keeping the statistics source alive long enough:** function meters lose data when the source object ceases to exist.
 
-## 12. Checklist triển khai
+## 12. Implementation checklist
 
-- [ ] Tên meter và tag được xác định ổn định trước khi đăng ký.
-- [ ] Không có hai nguồn khác nhau cùng cạnh tranh một identity trong cùng registry.
-- [ ] FunctionCounter đọc một bộ đếm tích lũy không giảm.
-- [ ] FunctionTimer đọc count và tổng thời gian tích lũy từ cùng nguồn logic.
-- [ ] Không truyền trực tiếp wrapper số bất biến nếu cần quan sát giá trị thay đổi.
-- [ ] Nguồn mutable như AtomicLong, LongAdder hoặc AtomicReference được giữ trong field có vòng đời phù hợp.
-- [ ] Hàm truy xuất nhanh, không có side effect và không ném exception khi scrape.
-- [ ] Không đưa ID duy nhất vào tag.
-- [ ] Đã kiểm thử đăng ký trùng identity và hành vi của nguồn đầu tiên.
-- [ ] Đã kiểm thử vòng đời object nguồn và dữ liệu FunctionTimer.
-- [ ] Dùng Timer hoặc Counter trực tiếp khi cần semantics mà function meter không cung cấp.
+- [ ] Meter names and tags are defined stably before registration.
+- [ ] No two different sources compete for the same identity in the same registry.
+- [ ] FunctionCounter reads a non-decreasing cumulative counter.
+- [ ] FunctionTimer reads count and cumulative total time from the same logical source.
+- [ ] Immutable numeric wrappers are not passed directly if changing values must be observed.
+- [ ] Mutable sources such as `AtomicLong`, `LongAdder`, or `AtomicReference` are stored in fields with an appropriate lifecycle.
+- [ ] Accessor functions are fast, side-effect-free, and never throw exceptions during scrapes.
+- [ ] Unique IDs are not placed in tags.
+- [ ] Duplicate identity registration and first-source behavior have been tested.
+- [ ] Source object lifecycle and FunctionTimer data have been tested.
+- [ ] Direct `Timer` or `Counter` is used when semantics not offered by function meters are needed.
 
-Function meter phù hợp khi ứng dụng đã có một object trạng thái tích lũy và muốn Micrometer đọc nó theo chu kỳ. Hãy đăng ký mỗi identity một lần, giữ nguồn dữ liệu có thể cập nhật và tồn tại đủ lâu, đồng thời không dùng wrapper số bất biến làm nguồn cho giá trị cần thay đổi. Những quy tắc này giúp tránh meter trùng, số liệu đứng yên và dữ liệu bị mất khi object nguồn bị thu hồi.
-
+Function meters are appropriate when the application already has a cumulative state object and wants Micrometer to read it periodically. Register each identity once, keep the data source updatable and alive long enough, and never use immutable numeric wrappers as sources for values that need to change. These rules help avoid duplicate meters, frozen metrics, and data loss when source objects are garbage-collected.

@@ -1,46 +1,46 @@
-# Tích hợp MySQL, PostgreSQL, Redis, Kafka và NGINX
+# Integrating MySQL, PostgreSQL, Redis, Kafka, and NGINX
 
-MySQL, PostgreSQL, Redis, Kafka và NGINX nằm ở những vị trí khác nhau trong hệ thống, nên không thể quan sát tất cả bằng một cấu hình kết nối chung. Cơ sở dữ liệu cung cấp trạng thái qua tài khoản truy vấn giám sát, Redis có cơ chế lệnh và quyền riêng, Kafka broker thường được thu qua JMX, còn NGINX có endpoint trạng thái.
+MySQL, PostgreSQL, Redis, Kafka, and NGINX sit at different positions in a system, so they cannot all be observed with a single generic connection configuration. Databases expose status via monitoring query accounts, Redis has its own command and ACL model, Kafka brokers are commonly collected via JMX, and NGINX exposes a status endpoint.
 
-Bài học tập trung vào cách chọn nguồn dữ liệu, chuẩn bị quyền và cấu hình Agent integration cơ bản cho năm công nghệ. Sau đó, bạn kiểm chứng dữ liệu mới và hiểu giới hạn: metrics của dịch vụ phụ thuộc không tự thay thế logs hoặc APM của ứng dụng sử dụng dịch vụ đó.
+This lesson focuses on selecting data sources, preparing permissions, and configuring basic Agent integrations for these five technologies. Afterward, you verify fresh data and understand limitations: dependency service metrics do not automatically replace logs or APM of the applications using those services.
 
-## 1. Bản đồ kết nối
+## 1. Connection map
 
-| Công nghệ | Tên check | Nguồn cần chuẩn bị | Câu hỏi vận hành tiêu biểu |
+| Technology | Check name | Source to prepare | Typical operational question |
 |---|---|---|---|
-| MySQL | mysql | Kết nối và tài khoản giám sát MySQL | Kết nối, tải và trạng thái cơ sở dữ liệu ra sao? |
-| PostgreSQL | postgres | Kết nối, tài khoản và quyền thống kê | Kết nối, hoạt động database và chờ đợi có bất thường không? |
-| Redis | redisdb | Kết nối cùng quyền Redis phù hợp | Bộ nhớ, clients hoặc eviction có thay đổi không? |
-| Kafka broker | kafka | JMX và điều kiện chạy JMXFetch | Broker, throughput và replication có vấn đề gì? |
-| NGINX | nginx | Endpoint trạng thái phù hợp bản NGINX | Kết nối và lưu lượng qua proxy ra sao? |
+| MySQL | `mysql` | Connection and MySQL monitoring account | How are connections, load, and database status? |
+| PostgreSQL | `postgres` | Connection, account, and statistics permissions | Are connections, DB activity, and waits abnormal? |
+| Redis | `redisdb` | Connection with appropriate Redis permissions | Are memory, clients, or evictions changing? |
+| Kafka broker | `kafka` | JMX and JMXFetch runtime prerequisites | Are there broker, throughput, or replication issues? |
+| NGINX | `nginx` | Status endpoint matching the NGINX edition | How are connections and traffic through the proxy? |
 
-Tên check là thông tin dùng trong cấu hình và chẩn đoán. Tên sản phẩm trên giao diện không phải lúc nào cũng giống chuỗi này, như Redis dùng redisdb và PostgreSQL dùng postgres.
+The check name is used in configuration and diagnostics. Product names in the UI do not always match this string—for example, Redis uses `redisdb` and PostgreSQL uses `postgres`.
 
-Các ví dụ sau dành cho Agent trên host. Trong container hoặc Kubernetes, cần chuyển cấu hình sang phương thức được hỗ trợ như Autodiscovery và thay địa chỉ theo mạng thực tế.
+The following examples are for an Agent on a host. In containers or Kubernetes, translate configuration to a supported method such as Autodiscovery and adjust addresses to the actual network.
 
-## 2. Quy trình chung trước khi sửa cấu hình
+## 2. General checklist before editing configuration
 
-Với mỗi nguồn, ghi rõ:
+For each source, record clearly:
 
-1. Endpoint hoặc địa chỉ từ nơi Agent chạy.
-2. Tài nguyên là primary, replica, broker hay proxy nào.
-3. Tài khoản và quyền dùng để quan sát.
-4. Cách lấy bí mật.
-5. Phiên bản nguồn và integration được hỗ trợ.
-6. Tag môi trường và định danh nguồn.
-7. Một metric hoặc service check sẽ dùng để nghiệm thu.
+1. Endpoint or address from where the Agent runs.
+2. Whether the resource is primary, replica, broker, or a specific proxy.
+3. Account and permissions used for observation.
+4. How secrets are retrieved.
+5. Supported source and integration versions.
+6. Environment tags and source identifiers.
+7. A metric or service check used for acceptance.
 
-Không coi localhost luôn là máy chủ dữ liệu. Nếu Agent chạy ở container khác, localhost có thể trỏ vào chính container Agent.
+Do not assume `localhost` is always the data host. If the Agent runs in another container, `localhost` may point to the Agent container itself.
 
-Các địa chỉ và mật khẩu trong bài là placeholder. Cần thay bằng giá trị được cấp qua cơ chế quản lý bí mật phù hợp; cấu hình mẫu chưa phải một bản triển khai hoàn chỉnh.
+Addresses and passwords in this lesson are placeholders. Replace them with values provisioned via an appropriate secrets management mechanism; sample configs are not complete production deployments.
 
-## 3. MySQL: kết nối và quyền giám sát riêng
+## 3. MySQL: connection and dedicated monitoring permissions
 
-MySQL integration thu các tín hiệu như throughput, kết nối, lỗi và trạng thái InnoDB. Standard integration khác với Database Monitoring, vốn có phạm vi phân tích truy vấn sâu hơn và yêu cầu thiết lập riêng. [MySQL Integration](https://docs.datadoghq.com/integrations/mysql/)
+The MySQL integration collects signals such as throughput, connections, errors, and InnoDB status. The standard integration differs from Database Monitoring, which provides deeper query analysis and requires separate setup. [MySQL Integration](https://docs.datadoghq.com/integrations/mysql/)
 
-Chuẩn bị tài khoản giám sát theo phiên bản MySQL và tùy chọn thu đã chọn. Giới hạn nguồn được phép kết nối và cấp những quyền cần cho quan sát; không dùng root của ứng dụng như thông tin xác thực mặc định.
+Prepare a monitoring account matching the MySQL version and selected collection options. Restrict allowed source connections and grant permissions needed for observation; do not use the application's `root` account as default credentials.
 
-Ví dụ tại mysql.d/conf.yaml:
+Example in `mysql.d/conf.yaml`:
 
 ```yaml
 init_config:
@@ -56,19 +56,19 @@ instances:
       - team:learning-platform
 ```
 
-Đối chiếu tên trường với mẫu của bản integration thực tế, đặc biệt khi tiếp nhận cấu hình cũ.
+Cross-check field names against the example of the actual integration version, especially when inheriting older configurations.
 
-### Cách đọc kết quả
+### How to read results
 
-Xác nhận đúng instance, tài khoản kết nối và dữ liệu mới. Có thể bắt đầu bằng mysql.uptime để kiểm chứng nguồn, sau đó chọn metrics phục vụ câu hỏi về kết nối hoặc tải.
+Confirm the exact instance, connecting account, and fresh data. You can start with `mysql.uptime` to verify the source, then select metrics answering connection or load questions.
 
-Không suy ra mọi metric bổ sung đều được thu mặc định. Những tùy chọn mở rộng có thể cần quyền và cấu hình tương ứng.
+Do not infer that all extended metrics are collected by default. Extended options may require corresponding permissions and configuration.
 
-## 4. PostgreSQL: phân biệt instance và logical database
+## 4. PostgreSQL: distinguishing instance and logical database
 
-Postgres integration cung cấp metrics sức khỏe và hiệu năng. Cần tạo tài khoản giám sát với quyền đọc thống kê phù hợp phiên bản; tài liệu nêu cách chuẩn bị riêng theo phiên bản PostgreSQL. Standard integration và Database Monitoring cần được phân biệt. [Postgres Integration](https://docs.datadoghq.com/integrations/postgres/)
+The Postgres integration provides health and performance metrics. Create a monitoring account with statistics-read permissions matching the version; documentation specifies separate preparation steps per PostgreSQL version. Standard integration and Database Monitoring must be distinguished. [Postgres Integration](https://docs.datadoghq.com/integrations/postgres/)
 
-Ví dụ tại postgres.d/conf.yaml:
+Example in `postgres.d/conf.yaml`:
 
 ```yaml
 init_config:
@@ -85,19 +85,19 @@ instances:
       - team:learning-platform
 ```
 
-Database dùng để kết nối phải tồn tại và tài khoản phải được phép kết nối. Thu metrics ở mức bảng hoặc relation có thể cần thiết kế thêm theo logical database.
+The target database used to connect must exist and the account must be allowed to connect. Collecting table- or relation-level metrics may require additional design per logical database.
 
-### Cách đọc kết quả
+### How to read results
 
-Một metric ban đầu có thể dùng là postgresql.connections. Khi xem, cần biết số liệu được nhóm theo database hay những chiều khác.
+An initial metric to use is `postgresql.connections`. When viewing it, know whether figures are grouped by database or other dimensions.
 
-Kết nối được tới một database không tự chứng minh mọi database khác trên cùng instance đã được bao phủ. Ghi rõ phạm vi mong đợi thay vì coi một dòng trạng thái thành công là toàn bộ.
+Connecting to one database does not automatically prove every other database on the same instance is covered. State the expected scope rather than treating a single healthy status line as covering everything.
 
-## 5. Redis: quyền lệnh và ý nghĩa bộ nhớ
+## 5. Redis: command permissions and memory semantics
 
-Redis integration thu những tín hiệu về hiệu năng, bộ nhớ, blocked clients, persistence và expired hoặc evicted keys. Với Redis dùng ACL, cần chọn tài khoản có quyền phù hợp cho những lệnh mà check sử dụng. [Redis Integration](https://docs.datadoghq.com/integrations/redis/)
+The Redis integration collects signals on performance, memory, blocked clients, persistence, and expired or evicted keys. With Redis using ACLs, pick an account with appropriate permissions for the commands the check runs. [Redis Integration](https://docs.datadoghq.com/integrations/redis/)
 
-Ví dụ tại redisdb.d/conf.yaml, cho nguồn hỗ trợ username:
+Example in `redisdb.d/conf.yaml`, for a source supporting usernames:
 
 ```yaml
 init_config:
@@ -113,21 +113,21 @@ instances:
       - team:learning-platform
 ```
 
-Cấu hình xác thực và TLS cần được điều chỉnh theo nguồn thực tế. Không đưa cấu hình của một Redis standalone sang cluster hoặc dịch vụ được quản lý mà chưa kiểm tra điều kiện hỗ trợ.
+Authentication and TLS settings must be adjusted to the actual source. Do not copy a standalone Redis configuration to a cluster or managed service without checking support requirements.
 
-### Cách đọc kết quả
+### How to read results
 
-Có thể xem redis.mem.used và redis.net.clients để kiểm chứng hai góc nhìn ban đầu.
+You can inspect `redis.mem.used` and `redis.net.clients` to verify two initial angles.
 
-Bộ nhớ Redis không đồng nghĩa toàn bộ bộ nhớ host. Khi điều tra áp lực bộ nhớ, cần hiểu metric đang mô tả dữ liệu, tiến trình hay tài nguyên hệ điều hành.
+Redis memory does not equal total host memory. When investigating memory pressure, understand whether the metric describes data, the process, or OS resources.
 
-Một metric eviction tăng là đầu mối để xem chính sách và dung lượng, không tự chứng minh nên tăng bộ nhớ ngay.
+Rising eviction metrics are a clue to inspect eviction policy and capacity, not automatic proof that memory must be increased immediately.
 
-## 6. Kafka: broker JMX và consumer lag là hai tuyến khác nhau
+## 6. Kafka: broker JMX and consumer lag are two separate paths
 
-Kafka broker integration dùng JMXFetch để thu JMX metrics và cần điều kiện JVM phù hợp ở nơi chạy phần thu JMX. Kiểm tra nguồn Kafka, môi trường quản lý và cách cung cấp JMX trước khi chọn integration. [Kafka Broker Integration](https://docs.datadoghq.com/integrations/kafka/)
+The Kafka broker integration uses JMXFetch to collect JMX metrics and requires suitable JVM conditions where the JMX collector runs. Check the Kafka source, management environment, and JMX exposure before choosing the integration. [Kafka Broker Integration](https://docs.datadoghq.com/integrations/kafka/)
 
-Phần cấu hình minh họa tại kafka.d/conf.yaml:
+Illustrative configuration snippet in `kafka.d/conf.yaml`:
 
 ```yaml
 init_config:
@@ -143,27 +143,27 @@ instances:
       - broker:broker-1
 ```
 
-9999 là cổng JMX giả định của ví dụ, không phải cổng client Kafka. Cần khai báo đúng cổng, xác thực, TLS và địa chỉ được quảng bá theo thiết kế JMX thực tế.
+`9999` is a hypothetical JMX port for the example, not the Kafka client port. You must declare the actual port, authentication, TLS, and advertised address per the real JMX design.
 
-Các trường is_jmx và collect_default_metrics thuộc mẫu cấu hình Kafka. [Kafka Configuration Example](https://github.com/DataDog/integrations-core/blob/master/kafka/datadog_checks/kafka/data/conf.yaml.example)
+The fields `is_jmx` and `collect_default_metrics` come from the Kafka configuration example. [Kafka Configuration Example](https://github.com/DataDog/integrations-core/blob/master/kafka/datadog_checks/kafka/data/conf.yaml.example)
 
-### Không dùng kết nối client để chứng minh JMX
+### Do not use client connectivity to prove JMX
 
-Ứng dụng kết nối được broker để gửi message không chứng minh Agent truy cập được JMX. Hai tuyến có thể khác cổng, quyền và chính sách mạng.
+An application connecting to the broker to produce messages does not prove the Agent can access JMX. The two paths can differ in ports, permissions, and network policies.
 
-Một kết nối TCP tới cổng ban đầu cũng chưa mô tả đầy đủ mọi bước kết nối của cơ chế giám sát. Khi lỗi, đọc thông báo JMX thay vì đổi sang cổng Kafka client.
+An initial TCP connection to a port also does not describe every step of the monitoring protocol. When errors occur, read JMX messages instead of switching to the Kafka client port.
 
 ### Consumer lag
 
-Kafka Consumer integration lấy offsets và tính độ lệch giữa broker offset với consumer offset. Đây là tuyến riêng cần phạm vi consumer group, kết nối và quyền phù hợp. [Kafka Consumer Integration](https://docs.datadoghq.com/integrations/kafka-consumer/)
+The Kafka Consumer integration fetches offsets and calculates lag between broker offsets and consumer offsets. This is a separate path requiring consumer group scope, connectivity, and appropriate permissions. [Kafka Consumer Integration](https://docs.datadoghq.com/integrations/kafka-consumer/)
 
-Không kết luận consumer khỏe chỉ vì broker có throughput. Producer có thể tiếp tục gửi trong khi một nhóm consumer xử lý chậm hoặc dừng.
+Do not conclude consumers are healthy just because the broker has throughput. Producers may keep sending while a consumer group processes slowly or stalls.
 
-## 7. NGINX: chuẩn bị endpoint trạng thái
+## 7. NGINX: preparing the status endpoint
 
-NGINX integration thu kết nối và request metrics. Với NGINX Open Source, cần module stub_status; NGINX Plus có nguồn API và tập dữ liệu khác. [NGINX Integration](https://docs.datadoghq.com/integrations/nginx/)
+The NGINX integration collects connection and request metrics. For NGINX Open Source, the `stub_status` module is required; NGINX Plus has an API source and different dataset. [NGINX Integration](https://docs.datadoghq.com/integrations/nginx/)
 
-Ví dụ cho Agent trên cùng host, trong một cấu hình NGINX được quản lý:
+Example for an Agent on the same host, within a managed NGINX configuration:
 
 ```nginx
 server {
@@ -175,9 +175,9 @@ server {
 }
 ```
 
-Đây là phần cấu hình status dành cho mô hình cục bộ; kiểm tra cấu hình và áp dụng theo quy trình NGINX của môi trường.
+This is a status configuration snippet for a local model; validate and apply it per your environment's NGINX workflow.
 
-Ví dụ nginx.d/conf.yaml:
+Example `nginx.d/conf.yaml`:
 
 ```yaml
 init_config:
@@ -190,50 +190,50 @@ instances:
       - team:learning-platform
 ```
 
-### Cách đọc kết quả
+### How to read results
 
-Có thể kiểm chứng nginx.net.connections và nginx.net.request_per_s.
+You can verify `nginx.net.connections` and `nginx.net.request_per_s`.
 
-Nếu Agent ở máy hoặc container khác, địa chỉ loopback và khả năng tiếp cận cần được thiết kế lại. Giới hạn endpoint cho đúng nguồn được phép, thay vì mở nó ra mọi mạng chỉ để Agent đọc được.
+If the Agent is on another machine or container, the loopback address and reachability must be redesigned. Restrict the endpoint to authorized sources instead of exposing it to all networks just so the Agent can read it.
 
-Một trang trả HTTP 200 nhưng chứa HTML của website chính chưa chắc là status endpoint đúng định dạng.
+A page returning HTTP 200 containing the main website's HTML is not a properly formatted status endpoint.
 
-## 8. Đừng trộn metrics, logs và APM
+## 8. Do not mix metrics, logs, and APM
 
 ```mermaid
 flowchart TB
-    DB[Dịch vụ phụ thuộc] --> INT[Integration metrics]
-    DB --> LOG[Log nguồn khi được cấu hình]
-    APP[Ứng dụng gọi phụ thuộc] --> TRACE[Instrumentation và traces]
+    DB[Dependent service] --> INT[Integration metrics]
+    DB --> LOG[Source logs when configured]
+    APP[Calling application] --> TRACE[Instrumentation and traces]
     INT --> DD[Datadog]
     LOG --> DD
     TRACE --> DD
 ```
 
-Ba tuyến trả lời những câu hỏi khác nhau:
+The three paths answer different questions:
 
-| Tuyến | Ví dụ câu hỏi |
+| Path | Example question |
 |---|---|
-| Metrics integration | MySQL có tăng kết nối? Redis có áp lực bộ nhớ? |
-| Logs nguồn | NGINX báo lỗi upstream nào? Cơ sở dữ liệu có thông báo gì? |
-| Traces ứng dụng | Một request của người dùng chờ ở cuộc gọi phụ thuộc nào? |
+| Integration metrics | Are MySQL connections rising? Does Redis have memory pressure? |
+| Source logs | Which upstream error did NGINX report? What messages did the database log? |
+| Application traces | Which dependency call is a user request waiting on? |
 
-Cấu hình metrics không tự bảo đảm logs đã được đọc. APM cần instrumentation ở ứng dụng gọi các dịch vụ tương ứng.
+Configuring metrics does not guarantee logs are being read. APM requires instrumentation inside the applications calling those services.
 
-Với logs cơ sở dữ liệu, cần cân nhắc nội dung truy vấn và dữ liệu nhạy cảm. Không bật ghi toàn bộ nội dung mọi truy vấn chỉ vì một ví dụ cấu hình cho phép làm vậy.
+For database logs, consider query contents and sensitive data. Do not enable logging full text of every query just because an example configuration permits it.
 
-## 9. Áp dụng và kiểm tra tại Agent
+## 9. Applying and verifying at the Agent
 
-Sau khi chuẩn bị một integration trong phạm vi được giao:
+After preparing an integration within your assigned scope:
 
-1. Áp dụng cấu hình theo nguồn quản lý thực tế.
-2. Khởi động lại hoặc cập nhật Agent theo cơ chế phù hợp.
-3. Đọc status.
-4. Đối chiếu instance qua configcheck.
-5. Thử check có mục tiêu khi phù hợp.
-6. Xác nhận dữ liệu mới tại Datadog.
+1. Apply configuration via the actual management source.
+2. Restart or reload the Agent using the appropriate mechanism.
+3. Read `status`.
+4. Cross-check instances via `configcheck`.
+5. Run a targeted `check` when appropriate.
+6. Confirm fresh data in Datadog.
 
-Ví dụ Linux, với tài khoản Agent đã xác nhận là dd-agent:
+Linux example, with the Agent account confirmed as `dd-agent`:
 
 ```bash
 sudo datadog-agent status
@@ -241,19 +241,19 @@ sudo -u dd-agent -- datadog-agent configcheck
 sudo -u dd-agent -- datadog-agent check mysql
 ```
 
-Thay mysql bằng postgres, redisdb hoặc nginx khi kiểm tra check tương ứng. Với Kafka, chú ý trạng thái JMXFetch và cách chẩn đoán của bản Agent; không mặc định mọi JMX integration có cùng cách thực thi với check thông thường.
+Replace `mysql` with `postgres`, `redisdb`, or `nginx` when checking the corresponding check. For Kafka, pay attention to JMXFetch status and Agent diagnostic commands; do not assume every JMX integration executes the same way as standard checks.
 
-CLI hỗ trợ các công cụ xem trạng thái, cấu hình và chạy check; chọn lệnh theo nền tảng. [Agent Commands](https://docs.datadoghq.com/agent/configuration/agent-commands/)
+The CLI provides tools for inspecting status, config, and running checks; choose commands according to platform. [Agent Commands](https://docs.datadoghq.com/agent/configuration/agent-commands/)
 
-### Kiểm tra theo từng instance
+### Inspect per instance
 
-Một integration có thể có nhiều nguồn. Thành công của instance thứ nhất không chứng minh instance thứ hai đã được thu.
+An integration can have multiple sources. Success of the first instance does not prove the second instance is being collected.
 
-Ghi đúng địa chỉ, vai trò và tag của từng nguồn. Không chỉ tìm tên integration rồi bỏ qua những instance báo lỗi.
+Record the exact address, role, and tags of each source. Do not just look for the integration name and overlook failing instances.
 
-## 10. Xác minh dữ liệu mới bằng truy vấn tối thiểu
+## 10. Verify fresh data with minimal queries
 
-Các ví dụ sau dùng tag data_service trong cấu hình bài học:
+The following examples use the `data_service` tag from the lesson configs:
 
 ```text
 avg:mysql.uptime{env:staging,data_service:learning-mysql}
@@ -267,134 +267,134 @@ avg:kafka.messages_in.rate{env:staging,data_service:learning-kafka}
 avg:nginx.net.connections{env:staging,data_service:learning-nginx}
 ```
 
-Dùng metric có trong nguồn và cấu hình thực tế. Metric phụ thuộc tải có thể bằng 0 hợp lệ; không cần tạo tải lớn để có một đường tăng.
+Use metrics present in your actual source and config. Load-dependent metrics can legitimately be `0`; you do not need to generate heavy load just to get an upward line.
 
-Với từng truy vấn:
+For each query:
 
-- Chọn đúng site và organization.
-- Chọn thời gian sau mốc triển khai.
-- Kiểm tra tag thực tế.
-- Xác nhận có điểm dữ liệu mới.
-- Xem đơn vị và cách tổng hợp.
-- Phân biệt nhiều instance khi cần.
+- Pick the right site and organization.
+- Pick a time range after deployment.
+- Check actual tags.
+- Confirm fresh data points exist.
+- Check units and aggregation method.
+- Distinguish multiple instances when needed.
 
-Một metric có tên trong danh mục có thể là dữ liệu lịch sử. Nó chưa chứng minh bản cấu hình vừa triển khai hoạt động.
+A metric name appearing in autocomplete may be historical data. It does not prove the newly deployed configuration is working.
 
-### Nguồn từ xa và host của metric
+### Remote sources and metric host
 
-Nếu Agent thu một dịch vụ từ xa, host liên quan đến dữ liệu cần được đọc theo cơ chế của integration. Đừng suy ra một biểu đồ host sẽ luôn phản ánh máy nguồn theo cùng cách.
+If the Agent collects a service remotely, the host associated with the data must be read per the integration's mechanism. Do not infer a host chart always reflects the source machine in the same way.
 
-Tag data_service trong bài giúp nhận diện nguồn logic. Nó không thay danh tính tài nguyên, host hoặc vai trò primary/replica khi bạn cần điều tra chi tiết.
+The `data_service` tag in this lesson helps identify the logical source. It does not replace resource identity, host, or primary/replica role when investigating in detail.
 
-## 11. Điều tra các lỗi thường gặp
+## 11. Troubleshooting common errors
 
-| Công nghệ | Dấu hiệu | Cần kiểm tra |
+| Technology | Symptom | What to inspect |
 |---|---|---|
-| MySQL | Kết nối được nhưng thiếu một nhóm metrics | Quyền thống kê và tùy chọn thu nhóm đó |
-| PostgreSQL | Có dữ liệu instance nhưng thiếu relation | Logical database, phạm vi relation và quyền |
-| Redis | Xác thực được nhưng một lệnh bị từ chối | ACL và lệnh check thực sự sử dụng |
-| Kafka | Client gửi message được nhưng JMX lỗi | Cổng và cấu hình JMX, JVM, địa chỉ và quyền |
-| NGINX | Endpoint trả nội dung không phân tích được | Đúng status endpoint, module và bản NGINX |
-| Tất cả | Check có kết quả nhưng dashboard trống | Đường gửi, tag, thời gian, nguồn widget và quyền |
-| Tất cả | Có dữ liệu trùng ngoài dự định | Nhiều collector hoặc nhiều instance cùng thu |
+| MySQL | Connects but misses a group of metrics | Statistics permissions and options enabling that group |
+| PostgreSQL | Instance data exists but relation metrics missing | Logical database, relation scope, and permissions |
+| Redis | Authenticates but a command is denied | ACLs and exact commands used by the check |
+| Kafka | Client sends messages yet JMX fails | JMX port and config, JVM, advertised address, and permissions |
+| NGINX | Endpoint returns unparseable content | Correct status endpoint, module, and NGINX edition |
+| All | Check has results yet dashboard is empty | Sending path, tags, time range, widget source, and permissions |
+| All | Unintended duplicate data present | Multiple collectors or multiple instances collecting the same target |
 
-Không dùng tài khoản toàn quyền để che việc chưa xác định quyền còn thiếu. Lỗi xác thực, lỗi quyền, lỗi mạng và metric chưa bật là những vấn đề riêng.
+Do not use a full-privilege account to mask failing to identify missing permissions. Authentication errors, permission errors, network errors, and disabled metrics are separate issues.
 
-## 12. Một tình huống điều tra xuyên hệ thống
+## 12. A cross-system investigation scenario
 
-Giả sử người học phản ánh đăng ký khóa học chậm.
+Suppose learners report slow course enrollment.
 
-Bằng chứng có thể được đối chiếu như sau:
+Evidence can be correlated as follows:
 
-1. APM xác định request chậm ở bước ghi dữ liệu.
-2. Metrics PostgreSQL cho biết trạng thái kết nối và hoạt động database trong cùng khoảng.
-3. Logs ứng dụng bổ sung thông báo timeout hoặc lỗi pool.
-4. Metrics Redis giúp xem một thay đổi cache có liên quan không.
-5. Kafka consumer lag cho biết công việc sau đăng ký có bị tồn đọng không.
-6. Metrics và logs NGINX giúp đặt ảnh hưởng trong bối cảnh luồng vào.
+1. APM identifies the request is slow during the data-write step.
+2. PostgreSQL metrics show connection status and database activity in the same window.
+3. Application logs add timeout messages or pool errors.
+4. Redis metrics help verify whether a cache change is involved.
+5. Kafka consumer lag shows whether post-enrollment work is backing up.
+6. NGINX metrics and logs place the impact in the context of incoming traffic.
 
-Không cần mọi công nghệ đều là nguyên nhân. Chỉ theo những giả thuyết được dữ liệu hỗ trợ.
+Not every technology has to be a root cause. Follow only hypotheses supported by data.
 
-Nếu Kafka lag tăng nhưng bước HTTP đăng ký hoàn tất nhanh, cần phân biệt độ trễ phản hồi API với thời gian xử lý công việc bất đồng bộ. Chúng là hai kết quả vận hành khác nhau.
+If Kafka lag rises while the HTTP enrollment step completes quickly, distinguish API response latency from asynchronous job processing time. They are two different operational outcomes.
 
-## 13. Quản lý quyền, phạm vi và lượng dữ liệu
+## 13. Managing permissions, scope, and data volume
 
-### 13.1. Tài khoản giám sát riêng
+### 13.1. Dedicated monitoring accounts
 
-Tài khoản quan sát cần được quản lý theo nguồn:
+Observability accounts must be managed per source:
 
-- Có chủ sở hữu.
-- Chỉ truy cập từ nơi cần thiết.
-- Có quyền đúng với chức năng được bật.
-- Bí mật được lưu và thay theo cơ chế của tổ chức.
-- Có kế hoạch thu hồi khi ngừng nguồn.
+- Have an owner.
+- Only connect from necessary locations.
+- Have permissions matching enabled features.
+- Store and rotate secrets via organizational mechanisms.
+- Have a revocation plan when retiring the source.
 
-Quyền của Agent trên hệ điều hành không thay quyền phía MySQL, PostgreSQL hoặc Redis.
+Agent OS permissions do not replace permissions inside MySQL, PostgreSQL, or Redis.
 
-### 13.2. Phạm vi metrics mở rộng
+### 13.2. Expanded metric scope
 
-Các chiều như database, bảng, topic, partition hoặc consumer group có thể tạo nhiều tổ hợp dữ liệu. Chọn theo câu hỏi vận hành và độ bao phủ cần thiết.
+Dimensions such as database, table, topic, partition, or consumer group can generate many data combinations. Choose according to operational questions and required coverage.
 
-Không bật mọi tùy chọn chỉ vì dashboard có một ô dành cho chúng. Một tập metrics nhỏ nhưng có ý nghĩa và chủ sở hữu rõ dễ duy trì hơn một cấu hình rộng chưa ai hiểu.
+Do not enable every option simply because a dashboard has a slot for them. A small set of meaningful metrics with clear ownership is easier to maintain than a broad configuration nobody understands.
 
-### 13.3. Dịch vụ được quản lý
+### 13.3. Managed services
 
-Nếu nguồn là dịch vụ do cloud quản lý, có thể không truy cập được đúng giao diện hoặc quyền như một bản tự vận hành. Chọn integration và hướng dẫn của mô hình hosting đó.
+If the source is a cloud-managed service, you may not have access to the same interfaces or privileges as a self-hosted instance. Choose the integration and guide matching that hosting model.
 
-Ví dụ cấu hình JMX của Kafka tự vận hành không nên được mặc định áp dụng cho mọi dịch vụ Kafka được quản lý.
+For instance, self-hosted Kafka JMX config should not be assumed to apply to every managed Kafka service.
 
-## 14. Bài tập thực hành
+## 14. Practice exercise
 
-Không cần tự dựng cả năm công nghệ nếu môi trường chỉ cấp một phần. Thực hành trên các nguồn được giao, đồng thời hoàn thành bảng thiết kế cho những nguồn còn lại.
+You do not need to spin up all five technologies yourself if your environment provides only a subset. Practice on the assigned sources while completing the design table for the remaining ones.
 
-### Yêu cầu 1: Lập bảng kết nối
+### Requirement 1: Build a connection table
 
-Với mỗi công nghệ, ghi vị trí Agent, endpoint, check, danh tính nguồn, quyền và tín hiệu dùng để nghiệm thu.
+For each technology, record Agent location, endpoint, check, source identity, permissions, and the acceptance signal.
 
-### Yêu cầu 2: Cấu hình một nguồn
+### Requirement 2: Configure one source
 
-Dùng mẫu phù hợp bản integration và nguồn thực. Không giữ placeholder trong bản cấu hình được triển khai.
+Use an example matching the real integration version and source. Do not leave placeholders in the deployed configuration.
 
-### Yêu cầu 3: Xác minh tại collector
+### Requirement 3: Verify at the collector
 
-Ghi cấu hình được nhận, instance và trạng thái. Nếu có lỗi, phân loại lỗi trước khi sửa.
+Record recognized config, instances, and status. If errors occur, categorize them before fixing.
 
-### Yêu cầu 4: Xác minh tại Datadog
+### Requirement 4: Verify in Datadog
 
-Dùng truy vấn tối thiểu để tìm dữ liệu mới. Ghi khoảng thời gian, metric, tag và giới hạn kết luận.
+Use a minimal query to find fresh data. Record time range, metric, tags, and conclusion limits.
 
-### Yêu cầu 5: Phân biệt loại tín hiệu
+### Requirement 5: Distinguish signal types
 
-Cho biết logs và APM đã được cấu hình hay chưa. Không đánh dấu chúng hoàn tất chỉ vì metrics có dữ liệu.
+State whether logs and APM have been configured. Do not mark them complete merely because metrics have data.
 
-### Yêu cầu 6: Bàn giao
+### Requirement 6: Handover
 
-Báo cáo cần có:
+Reports should include:
 
 ```text
-Công nghệ và phiên bản:
-Integration hoặc check:
-Nguồn và vai trò:
-Vị trí collector:
-Cấu hình không chứa bí mật:
-Phạm vi quyền:
-Bằng chứng Agent:
-Tín hiệu mới trong Datadog:
-Logs và APM:
-Chủ sở hữu, giới hạn và công việc còn lại:
+Technology and version:
+Integration or check:
+Source and role:
+Collector location:
+Non-secret configuration:
+Permission scope:
+Agent evidence:
+Fresh signal in Datadog:
+Logs and APM:
+Owner, limits, and remaining work:
 ```
 
-## 15. Tự kiểm tra kiến thức
+## 15. Self-check questions
 
-1. Vì sao năm công nghệ cần những nguồn và quyền quan sát khác nhau?
-2. Standard integration của MySQL hoặc PostgreSQL khác Database Monitoring ở phạm vi nào?
-3. Kết nối một logical database có chứng minh mọi database đã được bao phủ không?
-4. Redis ACL có thể làm check chỉ hoạt động một phần như thế nào?
-5. Vì sao cổng client Kafka không thay thế cổng JMX?
-6. Metrics broker có đủ để kết luận consumer xử lý kịp không?
-7. Một trang NGINX trả HTTP 200 có nhất thiết là status endpoint đúng không?
-8. Metrics integration, logs nguồn và APM trả lời những câu hỏi khác nhau ra sao?
-9. Khi Agent thu nguồn từ xa, cần cẩn trọng điều gì về host và định danh nguồn?
-10. Cần bằng chứng nào để nghiệm thu một integration đã nhận dữ liệu mới?
+1. Why do the five technologies require different sources and observability permissions?
+2. How does the standard MySQL or PostgreSQL integration differ in scope from Database Monitoring?
+3. Does connecting to one logical database prove all databases are covered?
+4. How can Redis ACLs cause a check to work only partially?
+5. Why does the Kafka client port not substitute for the JMX port?
+6. Are broker metrics sufficient to conclude consumers are keeping up?
+7. Is an NGINX page returning HTTP 200 necessarily a valid status endpoint?
+8. How do integration metrics, source logs, and APM answer different questions?
+9. When the Agent collects a remote source, what should you watch out for regarding `host` and source identity?
+10. What evidence is required to accept that an integration has received fresh data?
 
-Năm integration có cách truy cập riêng nhưng cùng cần một chuỗi kiểm chứng: nguồn đúng, quyền đủ, cấu hình có hiệu lực và dữ liệu mới tại đích. Hiểu rõ ý nghĩa từng tín hiệu giúp bạn kết nối trạng thái dịch vụ phụ thuộc với hành vi ứng dụng khi điều tra thực tế.
+The five integrations have distinct access methods yet share one verification chain: right source, sufficient permissions, effective config, and fresh data at the destination. Understanding each signal's semantics helps you connect dependency service health with application behavior during real investigations.

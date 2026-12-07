@@ -1,91 +1,91 @@
-# Vai trò của Micrometer trong kiến trúc quan sát hệ thống
+# Role of Micrometer in System Observability Architecture
 
-Micrometer là lớp instrumentation metrics dành cho ứng dụng Java. Nó cung cấp một API thống nhất để mã ứng dụng ghi nhận số lần xảy ra sự kiện, giá trị hiện tại của tài nguyên, thời gian xử lý và phân bố của các đại lượng. Nhờ đó, logic nghiệp vụ có thể phát ra số đo mà không phải phụ thuộc trực tiếp vào giao thức hoặc cách lưu trữ của một nền tảng giám sát cụ thể.
+Micrometer is the metrics instrumentation layer for Java applications. It provides a unified API for application code to record event counts, current resource values, processing durations, and value distributions. As a result, business logic can emit measurements without depending directly on the protocol or storage mechanism of a specific monitoring platform.
 
-Trong kiến trúc observability, Micrometer nằm giữa ứng dụng và hệ thống thu thập metrics. Ứng dụng quyết định **đo điều gì và đo ở đâu**; Micrometer chuẩn hóa cách tạo và quản lý số đo; registry tương ứng với backend quyết định **metrics được biểu diễn và xuất đi như thế nào**. Backend tiếp nhận dữ liệu, lưu chuỗi thời gian, cho phép truy vấn, dựng dashboard và thiết lập cảnh báo.
+In observability architecture, Micrometer sits between the application and the metrics collection system. The application decides **what to measure and where to measure it**; Micrometer standardizes how measurements are created and managed; the backend-specific registry decides **how metrics are represented and exported**. The backend ingests the data, stores time series, enables querying, builds dashboards, and sets up alerts.
 
-## 1. Micrometer nằm ở đâu trong kiến trúc observability?
+## 1. Where Does Micrometer Sit in Observability Architecture?
 
-Một luồng metrics điển hình có thể hình dung như sau:
+A typical metrics flow can be visualized as follows:
 
 ```mermaid
 flowchart LR
-    A["Ứng dụng Java<br/>Spring Boot và mã nghiệp vụ"]
+    A["Java Application<br/>Spring Boot and business code"]
     B["Micrometer API<br/>Counter, Gauge, Timer..."]
-    C["MeterRegistry<br/>Prometheus hoặc registry khác"]
-    D["Endpoint hoặc cơ chế export"]
-    E["Metrics backend<br/>thu thập và lưu chuỗi thời gian"]
-    F["Query, dashboard và alert"]
+    C["MeterRegistry<br/>Prometheus or other registry"]
+    D["Endpoint or export mechanism"]
+    E["Metrics backend<br/>collects and stores time series"]
+    F["Queries, dashboards, and alerts"]
 
     A --> B --> C --> D --> E --> F
 ```
 
-Các bước diễn ra theo thứ tự:
+The steps occur in sequence:
 
-1. **Ứng dụng tạo số đo tại điểm có ý nghĩa.** Ví dụ, sau khi tạo đơn hàng thành công, ứng dụng tăng một counter; khi xử lý một request, ứng dụng ghi thời gian vào timer.
-2. **Micrometer quản lý các meter.** Mỗi meter có tên, loại, đơn vị phù hợp và tập tag mô tả ngữ cảnh. API của Micrometer giữ cách instrument nhất quán giữa các backend.
-3. **MeterRegistry tiếp nhận và xuất số đo.** Registry là cầu nối với hệ thống metrics. Registry cho Prometheus có thể cung cấp dữ liệu qua endpoint để Prometheus chủ động scrape; các registry khác có thể dùng cơ chế export phù hợp với backend tương ứng.
-4. **Backend lưu và xử lý chuỗi thời gian.** Backend nhận các mẫu đo theo thời gian, hỗ trợ truy vấn, tổng hợp giữa nhiều instance và tính toán các chỉ số vận hành.
-5. **Dashboard và alert biến số đo thành hành động.** Nhóm vận hành theo dõi lưu lượng, lỗi, độ trễ, hàng đợi hoặc mức sử dụng tài nguyên; cảnh báo được kích hoạt khi số đo vi phạm ngưỡng hoặc SLO đã đặt ra.
+1. **The application creates measurements at meaningful points.** For example, after creating an order successfully, the application increments a counter; when handling a request, the application records duration in a timer.
+2. **Micrometer manages meters.** Each meter has a name, type, appropriate unit, and a set of tags describing context. Micrometer's API keeps instrumentation consistent across backends.
+3. **MeterRegistry receives and exports measurements.** The registry bridges to the metrics system. A Prometheus registry can expose data via an endpoint for Prometheus to scrape actively; other registries can use export mechanisms suited to their respective backends.
+4. **The backend stores and processes time series.** The backend receives samples over time, supports queries, aggregates across multiple instances, and computes operational indicators.
+5. **Dashboards and alerts turn measurements into action.** Operations teams monitor traffic, errors, latency, queues, or resource utilization; alerts trigger when measurements violate thresholds or defined SLOs.
 
-Micrometer vì vậy giải quyết phần instrumentation và tích hợp metrics trong ứng dụng. Nó không thay thế kho lưu trữ metrics, công cụ truy vấn, dashboard hay hệ thống quản lý cảnh báo. Registry cũng không phải kho lưu trữ lịch sử dài hạn: dữ liệu lịch sử thường được backend giám sát lưu giữ.
+Micrometer therefore handles instrumentation and metrics integration inside the application. It does not replace a metrics store, query engine, dashboard tool, or alerting management system. Nor is the registry a long-term historical store: historical data is typically retained by the monitoring backend.
 
-## 2. Những thành phần chính
+## 2. Main Components
 
 ### Meter
 
-**Meter** là một phép đo được đăng ký trong registry. Một meter thường được nhận diện bởi tên và tập tag. Loại meter quyết định cách giá trị được ghi nhận và diễn giải.
+A **Meter** is a measurement registered in a registry. A meter is typically identified by a name and a set of tags. The meter type determines how values are recorded and interpreted.
 
-Ví dụ:
+For example:
 
-- `orders.created`: số đơn hàng được tạo.
-- `http.server.requests`: số lượng và thời gian xử lý request HTTP.
-- `worker.queue.depth`: số phần tử hiện có trong hàng đợi.
-- `orders.processing`: thời gian xử lý thao tác tạo đơn hàng.
+- `orders.created`: number of orders created.
+- `http.server.requests`: count and processing duration of HTTP requests.
+- `worker.queue.depth`: number of items currently in the queue.
+- `orders.processing`: processing duration of the order creation operation.
 
-Tên metric nên mô tả đại lượng được đo, ổn định theo thời gian và không chứa giá trị thay đổi theo từng request. Phần ngữ cảnh ổn định nên được biểu diễn bằng tag.
+Metric names should describe the quantity measured, remain stable over time, and not contain per-request varying values. Stable context should be represented with tags.
 
 ### MeterRegistry
 
-**MeterRegistry** quản lý các meter và cung cấp điểm tích hợp với backend. Mã nghiệp vụ thường nhận `MeterRegistry` qua dependency injection rồi đăng ký hoặc lấy meter từ registry đó.
+**MeterRegistry** manages meters and provides the integration point with a backend. Business code usually receives `MeterRegistry` via dependency injection and registers or retrieves meters from that registry.
 
-Micrometer có nhiều registry implementation. Chẳng hạn, `PrometheusMeterRegistry` chuyển số đo sang định dạng Prometheus; những registry khác kết nối với các hệ thống metrics tương ứng. Mỗi registry có thể áp dụng quy ước đặt tên, đơn vị và cách xuất dữ liệu riêng. Vì vậy, cùng một meter trong mã Java có thể được biểu diễn khác nhau ở backend mà không cần viết lại logic nghiệp vụ.
+Micrometer has multiple registry implementations. For example, `PrometheusMeterRegistry` converts measurements into Prometheus format; other registries connect to corresponding metrics systems. Each registry can apply its own naming conventions, units, and export mechanisms. Thus, the same meter in Java code can be represented differently in a backend without rewriting business logic.
 
-Khi ứng dụng cần xuất metrics đến nhiều hệ thống, có thể dùng composite registry hoặc cấu hình nhiều registry theo khả năng của ứng dụng. Cần cân nhắc chi phí export và số lượng chuỗi thời gian mà mỗi backend phải tiếp nhận.
+When an application needs to export metrics to multiple systems, a composite registry can be used or multiple registries configured depending on application capabilities. Consider export overhead and the number of time series each backend must ingest.
 
-### Registry và backend là hai trách nhiệm khác nhau
+### Registry and Backend Are Distinct Responsibilities
 
-Registry nằm trong tiến trình ứng dụng và quản lý các meter được instrument. Backend nằm trong hạ tầng giám sát, tiếp nhận dữ liệu từ một hoặc nhiều tiến trình rồi lưu và truy vấn dữ liệu theo thời gian.
+The registry lives inside the application process and manages instrumented meters. The backend lives in monitoring infrastructure, ingests data from one or more processes, and stores and queries data over time.
 
-Với mô hình pull, ví dụ Prometheus, ứng dụng mở endpoint metrics và Prometheus định kỳ đọc endpoint đó. Với mô hình push, registry gửi số đo đến dịch vụ nhận dữ liệu theo cấu hình của nó. Cơ chế cụ thể phụ thuộc registry được chọn; không nên giả định mọi backend đều scrape cùng một endpoint.
+In a pull model, such as Prometheus, the application exposes a metrics endpoint and Prometheus periodically reads that endpoint. In a push model, the registry sends measurements to an ingestion service according to its configuration. The exact mechanism depends on the chosen registry; do not assume every backend scrapes the same endpoint.
 
-## 3. Các loại meter thường dùng
+## 3. Common Meter Types
 
-Micrometer cung cấp nhiều loại meter. Chọn đúng loại giúp số đo phản ánh đúng ý nghĩa của hoạt động.
+Micrometer provides several meter types. Choosing the right type ensures measurements accurately reflect the semantics of the activity.
 
-| Loại meter | Ý nghĩa | Ví dụ phù hợp | Cách diễn giải |
+| Meter type | Meaning | Appropriate examples | How to interpret |
 |---|---|---|---|
-| **Counter** | Đếm sự kiện tích lũy; giá trị chỉ tăng | Đơn hàng được tạo, lần thanh toán thất bại | Dùng tốc độ tăng trong một khoảng thời gian để biết tần suất sự kiện |
-| **Gauge** | Đo giá trị hiện tại có thể tăng hoặc giảm | Độ dài hàng đợi, số kết nối đang hoạt động | Quan sát trạng thái tại thời điểm lấy mẫu |
-| **Timer** | Đo thời lượng và số lần thao tác được thực hiện | Độ trễ request, thời gian gọi dịch vụ ngoài | Theo dõi count, tổng thời gian và phân bố thời lượng khi được cấu hình |
-| **DistributionSummary** | Ghi nhận phân bố của các giá trị không phải thời lượng | Kích thước payload, giá trị đơn hàng | Theo dõi số mẫu, tổng và phân bố của đại lượng |
+| **Counter** | Counts cumulative events; value only increases | Orders created, failed payments | Use rate of increase over a time window to determine event frequency |
+| **Gauge** | Measures current value that can increase or decrease | Queue length, active connections | Observe state at sampling time |
+| **Timer** | Measures duration and operation execution count | Request latency, external service call time | Track count, total time, and duration distribution when configured |
+| **DistributionSummary** | Records distribution of non-duration values | Payload size, order value | Track sample count, sum, and distribution of the quantity |
 
-Một số lưu ý khi lựa chọn:
+Notes when choosing:
 
-- Dùng **Counter** cho sự kiện đã xảy ra, không dùng nó để biểu diễn trạng thái hiện tại. Counter có thể bắt đầu lại khi tiến trình khởi động lại; backend cần xử lý việc reset khi tính tốc độ.
-- Dùng **Gauge** cho giá trị có thể tăng hoặc giảm. Đối tượng cung cấp giá trị cho gauge cần còn tồn tại trong suốt thời gian cần đo; tránh đăng ký gauge từ một đối tượng tạm thời rồi để đối tượng đó bị thu gom bộ nhớ.
-- Dùng **Timer** cho thời gian xử lý. Timer đã ghi nhận số lần và thời lượng, do đó thường phù hợp hơn việc tự tạo một counter và một gauge riêng để mô tả cùng một thao tác.
-- Dùng **DistributionSummary** cho đại lượng như byte, số phần tử hoặc giá trị nghiệp vụ. Nếu đang đo thời gian, hãy ưu tiên Timer để có ngữ nghĩa và đơn vị thời lượng phù hợp.
+- Use **Counter** for events that have occurred; do not use it to represent current state. A counter can reset when a process restarts; the backend must handle resets when computing rates.
+- Use **Gauge** for values that can go up or down. The object supplying the value to the gauge must remain alive for the entire duration measurement is needed; avoid registering a gauge on a temporary object and letting it get garbage collected.
+- Use **Timer** for processing duration. A timer already records count and duration, so it is usually better than creating separate counters and gauges for the same operation.
+- Use **DistributionSummary** for quantities such as bytes, item counts, or business values. If measuring time, prefer Timer for proper duration semantics and units.
 
-Không nên tạo metric chỉ vì có thể đo được một biến. Mỗi meter cần trả lời một câu hỏi vận hành hoặc nghiệp vụ cụ thể.
+Do not create a metric just because a variable can be measured. Each meter should answer a specific operational or business question.
 
-## 4. Tích hợp Micrometer trong ứng dụng Spring Boot
+## 4. Integrating Micrometer in a Spring Boot Application
 
-Spring Boot tích hợp Micrometer để thu thập nhiều metrics nền tảng và cho phép bổ sung meter tùy chỉnh. Với Prometheus, ứng dụng thường cần Actuator và registry tương ứng.
+Spring Boot integrates Micrometer to collect many baseline metrics and allows adding custom meters. With Prometheus, applications typically need Actuator and the corresponding registry.
 
-### Khai báo dependency
+### Declaring Dependencies
 
-Ví dụ Maven:
+Maven example:
 
 ```xml
 <dependencies>
@@ -101,11 +101,11 @@ Ví dụ Maven:
 </dependencies>
 ```
 
-Khi dự án dùng Spring Boot dependency management, phiên bản thư viện Micrometer thường được quản lý theo phiên bản Spring Boot đang sử dụng.
+When a project uses Spring Boot dependency management, Micrometer library versions are usually managed according to the Spring Boot version in use.
 
-### Cấu hình endpoint metrics
+### Configuring the Metrics Endpoint
 
-Ví dụ cấu hình `application.yml`:
+Example `application.yml` configuration:
 
 ```yaml
 management:
@@ -115,11 +115,11 @@ management:
         include: health,metrics,prometheus
 ```
 
-Sau khi ứng dụng khởi động, endpoint Prometheus thường có đường dẫn `/actuator/prometheus`; endpoint `/actuator/metrics` hữu ích khi kiểm tra một metric trong môi trường phát triển. Endpoint được expose cần được giới hạn và bảo vệ phù hợp với mạng triển khai, vì dữ liệu metrics có thể tiết lộ thông tin về cấu trúc và trạng thái nội bộ của dịch vụ.
+After the application starts, the Prometheus endpoint is typically at `/actuator/prometheus`; the `/actuator/metrics` endpoint is useful when inspecting a metric in development. Exposed endpoints should be restricted and secured appropriately for the deployment network, because metrics data can reveal information about internal service structure and state.
 
-### Gắn tag chung cho dịch vụ
+### Attaching Common Tags for a Service
 
-Các tag chung giúp phân biệt metrics giữa dịch vụ, môi trường hoặc vùng triển khai. Có thể cấu hình chúng một lần cho registry:
+Common tags help distinguish metrics across services, environments, or deployment regions. They can be configured once for the registry:
 
 ```java
 @Configuration
@@ -135,11 +135,11 @@ class MetricsConfiguration {
 }
 ```
 
-Các tag như `service`, `environment` hoặc `region` thường có tập giá trị giới hạn và hữu ích khi lọc dashboard. Tên và giá trị tag cần nhất quán giữa các dịch vụ để việc tổng hợp không bị chia thành những nhóm khó so sánh.
+Tags such as `service`, `environment`, or `region` typically have a bounded set of values and are useful for filtering dashboards. Tag names and values need to be consistent across services so aggregations are not fragmented into incomparable groups.
 
-### Instrument một thao tác nghiệp vụ
+### Instrumenting a Business Operation
 
-Ví dụ sau ghi nhận số đơn hàng được tạo, thời gian xử lý thao tác và phân bố giá trị đơn hàng:
+The following example records the number of orders created, processing duration, and distribution of order amounts:
 
 ```java
 @Component
@@ -177,76 +177,76 @@ public class OrderMetrics {
 }
 ```
 
-Lớp metrics chỉ chịu trách nhiệm ghi nhận số đo. Luồng nghiệp vụ có thể gọi `measureCreate(...)` quanh thao tác cần đo và gọi `recordCreated(...)` khi đơn hàng đã được tạo thành công. Cần đặt điểm tăng counter đúng tại sự kiện có ý nghĩa để không đếm trùng khi thao tác được retry hoặc khi nhiều lớp cùng xử lý một sự kiện.
+The metrics class is solely responsible for recording measurements. Business flows can wrap the measured operation with `measureCreate(...)` and call `recordCreated(...)` once the order is created successfully. Place counter increments right at the meaningful event so retries or multiple layers processing the same event do not double-count.
 
-Ví dụ trên dùng tag `channel=web` vì đây là nhóm kênh có tập giá trị được kiểm soát. Nếu giá trị kênh đến từ đầu vào tự do, cần chuẩn hóa về một tập hữu hạn trước khi dùng làm tag.
+The example above uses the tag `channel=web` because it represents a controlled channel group. If channel values come from arbitrary input, normalize them to a finite set before using them as a tag.
 
-## 5. Kiểm soát tag và cardinality
+## 5. Controlling Tags and Cardinality
 
-Trong metrics, một chuỗi thời gian thường được xác định bởi **tên metric cùng toàn bộ tập tag**. Cùng tên metric nhưng khác giá trị tag sẽ tạo ra chuỗi thời gian khác.
+In metrics, a time series is typically identified by the **metric name together with the entire set of tags**. The same metric name with different tag values creates different time series.
 
-Ví dụ, metric `orders.created` có tag `channel=web` và `channel=mobile` tạo thành hai chuỗi thời gian. Đây là cách hữu ích để so sánh các nhóm có ý nghĩa. Nhưng nếu tag chứa mã đơn hàng, mã người dùng hoặc request ID, mỗi giá trị mới có thể tạo thêm một chuỗi thời gian.
+For example, the metric `orders.created` with tags `channel=web` and `channel=mobile` creates two time series. This is a useful way to compare meaningful groups. However, if a tag contains order IDs, user IDs, or request IDs, each new value can create another time series.
 
-Đó là vấn đề **cardinality**. Cardinality cao làm tăng số chuỗi thời gian, bộ nhớ, chi phí lưu trữ và tải truy vấn của backend. Một metric có vài tag với tập giá trị lớn có thể tạo ra số chuỗi thời gian tăng rất nhanh.
+That is the **cardinality** problem. High cardinality increases time series count, memory usage, storage cost, and backend query load. A single metric with a few tags having large value sets can cause the number of time series to grow very rapidly.
 
-### Nên dùng tag nào?
+### Which Tags Should Be Used?
 
-| Tag phù hợp khi tập giá trị được giới hạn | Tag cần tránh |
+| Appropriate tags when values are bounded | Tags to avoid |
 |---|---|
 | HTTP method: `GET`, `POST` | Request ID |
-| HTTP status hoặc nhóm status: `2xx`, `4xx`, `5xx` | User ID, email hoặc session ID |
-| Route template: `/orders/{id}` | URL đầy đủ có ID động hoặc query string |
-| Kết quả: `success`, `failure` | Nội dung lỗi hoặc exception message tự do |
-| Kênh: `web`, `mobile`, `partner` | Mã giao dịch duy nhất |
+| HTTP status or status group: `2xx`, `4xx`, `5xx` | User ID, email, or session ID |
+| Route template: `/orders/{id}` | Full URL with dynamic ID or query string |
+| Outcome: `success`, `failure` | Free-form error text or exception message |
+| Channel: `web`, `mobile`, `partner` | Unique transaction ID |
 
-Các nguyên tắc thực hành:
+Practical rules:
 
-1. **Chỉ dùng tag có tập giá trị hữu hạn và dự đoán được.** Hãy chuẩn hóa dữ liệu đầu vào trước khi đưa vào tag.
-2. **Không dùng định danh duy nhất làm tag.** Request ID, trace ID, user ID và order ID phù hợp hơn với log hoặc trace.
-3. **Dùng route template thay cho URL động.** Ví dụ `/orders/{id}` giữ được ngữ cảnh endpoint mà không tạo chuỗi thời gian cho từng đơn hàng.
-4. **Đặt tag chung một cách nhất quán.** Service, environment và region giúp phân tách dữ liệu có kiểm soát.
-5. **Theo dõi số lượng chuỗi thời gian sau khi triển khai.** Nếu cardinality tăng bất thường, rà soát các tag mới và nơi đăng ký meter.
+1. **Only use tags with finite, predictable value sets.** Normalize input data before putting it into tags.
+2. **Do not use unique identifiers as tags.** Request ID, trace ID, user ID, and order ID belong in logs or traces.
+3. **Use route templates instead of dynamic URLs.** For example, `/orders/{id}` preserves endpoint context without creating a time series per order.
+4. **Apply common tags consistently.** Service, environment, and region help slice data in a controlled manner.
+5. **Monitor time series counts after deployment.** If cardinality spikes abnormally, audit new tags and where meters are registered.
 
-Một tag có vẻ hữu ích ở quy mô nhỏ vẫn có thể trở thành nguồn chi phí lớn khi số instance, số người dùng và lưu lượng tăng. Vì vậy, thiết kế tag cần được xem là một phần của thiết kế instrumentation.
+A tag that looks useful at small scale can still become a major cost driver as instance count, user count, and traffic grow. Therefore, tag design must be treated as part of instrumentation design.
 
-## 6. Micrometer phối hợp với logs và traces như thế nào?
+## 6. How Does Micrometer Work Together with Logs and Traces?
 
-Metrics, logs và traces trả lời các câu hỏi khác nhau:
+Metrics, logs, and traces answer different questions:
 
-| Tín hiệu | Câu hỏi chính | Ví dụ |
+| Signal | Primary question | Example |
 |---|---|---|
-| **Metrics** | Hệ thống đang có xu hướng gì? | Tỷ lệ lỗi tăng, p95 latency cao, hàng đợi dài |
-| **Logs** | Một sự kiện cụ thể đã xảy ra điều gì? | Một lần thanh toán thất bại do nhà cung cấp từ chối |
-| **Traces** | Một request đi qua những thành phần nào và chậm ở đâu? | Request mất nhiều thời gian tại bước gọi payment service |
+| **Metrics** | What trend is the system showing? | Rising error rate, high p95 latency, growing queue |
+| **Logs** | What happened in a specific event? | A payment failed due to provider rejection |
+| **Traces** | Which components did a request traverse and where was it slow? | Request spent most of its time calling the payment service |
 
-Micrometer cung cấp instrumentation metrics. Trong hệ sinh thái Micrometer, Observation API còn có thể kết nối một điểm quan sát với metrics và tracing khi ứng dụng cấu hình các handler tương ứng. Tuy vậy, metric vẫn nên giữ cardinality thấp; không đưa trace ID hoặc request ID vào tag chỉ để liên kết dữ liệu.
+Micrometer provides metrics instrumentation. Within the Micrometer ecosystem, the Observation API can also connect a single observation point to metrics and tracing when the application configures the corresponding handlers. Even so, metrics should still keep cardinality low; do not put trace ID or request ID into tags just to correlate data.
 
-Một quy trình điều tra sự cố thường bắt đầu từ dashboard metrics để nhận ra xu hướng, sau đó dùng log và trace để tìm request hoặc thành phần cụ thể gây ra vấn đề. Cách phối hợp này giúp metrics có thể tổng hợp ở quy mô lớn mà vẫn giữ được khả năng điều tra chi tiết ở các tín hiệu khác.
+An incident investigation workflow typically starts from a metrics dashboard to spot trends, then uses logs and traces to pinpoint the specific request or component causing the issue. This collaboration lets metrics aggregate at large scale while keeping detailed investigation capabilities in the other signals.
 
-## 7. Đọc metrics để hiểu tình trạng vận hành
+## 7. Reading Metrics to Understand Operational Health
 
-Có thể bắt đầu từ các nhóm chỉ số phổ biến:
+You can start from common indicator groups:
 
-- **Rate:** số request hoặc sự kiện xảy ra trong một khoảng thời gian.
-- **Errors:** số lượng hoặc tỷ lệ thao tác thất bại.
-- **Duration:** thời gian xử lý, thường cần xem cả p50, p95 hoặc p99 thay vì chỉ nhìn giá trị trung bình.
-- **Saturation:** mức đầy của hàng đợi, mức sử dụng pool kết nối, thread pool hoặc tài nguyên giới hạn.
+- **Rate:** number of requests or events occurring over a time interval.
+- **Errors:** count or percentage of failed operations.
+- **Duration:** processing time, where p50, p95, or p99 should usually be inspected rather than looking only at averages.
+- **Saturation:** queue fullness, connection pool utilization, thread pool usage, or constrained resource usage.
 
-Với dịch vụ xử lý request, nhóm **RED** (Rate, Errors, Duration) giúp đánh giá lưu lượng, độ tin cậy và độ trễ. Với tài nguyên hoặc thành phần xử lý nền, nhóm **USE** (Utilization, Saturation, Errors) giúp nhận biết tài nguyên đang được sử dụng đến đâu, có bị nghẽn hay không và có phát sinh lỗi hay không.
+For request-handling services, the **RED** group (Rate, Errors, Duration) helps assess traffic, reliability, and latency. For resources or background processing components, the **USE** group (Utilization, Saturation, Errors) helps determine how heavily a resource is used, whether it is bottlenecked, and whether errors are occurring.
 
-Một vài điểm cần chú ý khi diễn giải:
+Several points to keep in mind when interpreting:
 
-- Counter là số tích lũy. Muốn biết tốc độ sự kiện, hãy tính mức tăng trong một cửa sổ thời gian và tổng hợp trên các instance phù hợp.
-- Timer có thể cung cấp count, tổng thời gian và dữ liệu phân bố. Muốn truy vấn p95 hoặc p99, cần cấu hình histogram hoặc percentile phù hợp với registry và backend.
-- Giá trị trung bình có thể che khuất một nhóm request rất chậm. Hãy xem phân vị và phân bố khi đánh giá trải nghiệm người dùng.
-- Metrics của một instance không đại diện cho toàn dịch vụ khi ứng dụng chạy nhiều replica. Dashboard cần tổng hợp đúng theo service và các chiều phân tích có chủ đích.
-- Một metric tăng chưa chắc là sự cố. Hãy đối chiếu với lưu lượng, ngưỡng kỳ vọng, SLO và các tín hiệu liên quan trước khi kết luận.
+- Counters are cumulative values. To know event rate, compute the increase over a time window and aggregate appropriately across instances.
+- Timers can provide count, total time, and distribution data. To query p95 or p99, configure histograms or percentiles appropriate for the registry and backend.
+- Averages can hide a group of very slow requests. Inspect percentiles and distributions when evaluating user experience.
+- Metrics from one instance do not represent the whole service when running multiple replicas. Dashboards must aggregate properly by service and intentional analytical dimensions.
+- A rising metric is not necessarily an incident. Cross-check against traffic, expected thresholds, SLOs, and related signals before concluding.
 
-## 8. Kiểm thử instrumentation
+## 8. Testing Instrumentation
 
-Instrumentation là một phần hành vi có thể kiểm thử. Kiểm thử nên xác nhận rằng sự kiện nghiệp vụ tạo đúng meter, đúng loại, đúng số lần và đúng tag quan trọng.
+Instrumentation is a testable part of behavior. Tests should verify that business events create the right meter, right type, right count, and right important tags.
 
-Micrometer cung cấp `SimpleMeterRegistry` để kiểm thử trong bộ nhớ mà không cần kết nối backend bên ngoài. Ví dụ với lớp `OrderMetrics` ở trên:
+Micrometer provides `SimpleMeterRegistry` for in-memory testing without needing to connect to an external backend. Example using the `OrderMetrics` class above:
 
 ```java
 @Test
@@ -272,32 +272,31 @@ void recordsCreatedOrder() {
 }
 ```
 
-Bên cạnh unit test, integration test có thể kiểm tra endpoint export khi ứng dụng khởi động với registry thật. Điều này giúp phát hiện lỗi cấu hình dependency, endpoint hoặc quy tắc export mà một `SimpleMeterRegistry` không thể đại diện.
+Alongside unit tests, integration tests can check export endpoints when the application boots with a real registry. This catches dependency configuration issues, endpoint settings, or export rules that a `SimpleMeterRegistry` cannot represent.
 
-Không nên chỉ kiểm tra rằng meter tồn tại. Hãy kiểm tra cả ý nghĩa của nó: counter chỉ tăng khi sự kiện thành công, timer bao quanh đúng đoạn cần đo, gauge phản ánh đúng trạng thái và tag không chứa dữ liệu động ngoài dự kiến.
+Do not check only that a meter exists. Also verify its semantics: the counter only increments on success, the timer wraps the right section to measure, the gauge reflects accurate state, and tags do not contain unexpected dynamic data.
 
-## 9. Những lỗi thiết kế thường gặp
+## 9. Common Design Mistakes
 
-- **Dùng tag có cardinality cao:** đưa ID hoặc URL động vào tag khiến số chuỗi thời gian tăng mạnh.
-- **Chọn sai loại meter:** dùng gauge cho sự kiện tích lũy hoặc dùng counter để mô tả giá trị hiện tại khiến dashboard khó diễn giải.
-- **Đo sai ranh giới nghiệp vụ:** tăng counter ở nhiều lớp hoặc trước khi thao tác hoàn tất dẫn đến đếm trùng hay số liệu sai.
-- **Chỉ xem trung bình:** bỏ qua p95/p99 có thể khiến độ trễ của nhóm request chậm không được phát hiện.
-- **Không thống nhất tên và tag:** các dịch vụ dùng nhiều cách đặt tên cho cùng một khái niệm làm dashboard và truy vấn khó tái sử dụng.
-- **Expose endpoint thiếu kiểm soát:** endpoint metrics có thể tiết lộ thông tin vận hành; cần giới hạn quyền truy cập theo môi trường.
-- **Nhầm registry với hệ thống lưu trữ:** dữ liệu trong tiến trình không thay thế backend lưu lịch sử, tổng hợp và cảnh báo.
+- **Using high-cardinality tags:** putting dynamic IDs or URLs into tags causes time series counts to surge.
+- **Choosing the wrong meter type:** using a gauge for cumulative events or using a counter to represent current values makes dashboards hard to interpret.
+- **Measuring at the wrong business boundary:** incrementing counters across multiple layers or before an operation finishes leads to double-counting or inaccurate figures.
+- **Looking only at averages:** ignoring p95/p99 can leave latency in slow requests undetected.
+- **Inconsistent names and tags:** services using different naming schemes for the same concept make dashboards and queries hard to reuse.
+- **Exposing endpoints without control:** metrics endpoints can disclose operational information; restrict access per environment.
+- **Confusing the registry with a storage system:** in-process data does not replace a backend for historical storage, aggregation, and alerting.
 
-## 10. Checklist khi đưa Micrometer vào một dịch vụ
+## 10. Checklist When Introducing Micrometer to a Service
 
-- [ ] Xác định câu hỏi vận hành hoặc nghiệp vụ mà mỗi metric cần trả lời.
-- [ ] Chọn đúng Counter, Gauge, Timer hoặc DistributionSummary.
-- [ ] Đặt tên metric ổn định, có ý nghĩa và nhất quán.
-- [ ] Dùng tag có tập giá trị giới hạn; không đưa ID động hoặc dữ liệu cá nhân vào tag.
-- [ ] Cấu hình registry và xác nhận backend thực sự nhận được metrics.
-- [ ] Thiết lập dashboard theo service, environment và các chiều phân tích cần thiết.
-- [ ] Cấu hình histogram hoặc percentile nếu cần theo dõi p95/p99.
-- [ ] Bảo vệ endpoint Actuator theo môi trường triển khai.
-- [ ] Viết test cho số lần ghi nhận, giá trị đo và tag quan trọng.
-- [ ] Theo dõi cardinality và chi phí metrics sau khi triển khai.
+- [ ] Identify the operational or business question each metric needs to answer.
+- [ ] Choose Counter, Gauge, Timer, or DistributionSummary appropriately.
+- [ ] Use stable, meaningful, and consistent metric names.
+- [ ] Use tags with bounded value sets; do not put dynamic IDs or personal data into tags.
+- [ ] Configure the registry and verify the backend actually receives metrics.
+- [ ] Set up dashboards by service, environment, and necessary analytical dimensions.
+- [ ] Configure histograms or percentiles if p95/p99 tracking is needed.
+- [ ] Protect Actuator endpoints according to the deployment environment.
+- [ ] Write tests for recording counts, measured values, and important tags.
+- [ ] Monitor cardinality and metrics cost after deployment.
 
-Micrometer tạo ra một lớp đo lường nhất quán bên trong ứng dụng Java và nối lớp đó với hệ thống giám sát. Khi điểm instrument được đặt đúng, meter được chọn đúng và tag được kiểm soát, metrics sẽ giúp nhóm phát hiện xu hướng bất thường, đánh giá chất lượng dịch vụ và khoanh vùng vấn đề vận hành một cách có hệ thống.
-
+Micrometer creates a consistent measurement layer inside Java applications and connects that layer to the monitoring system. When instrumentation points are placed properly, meters are chosen correctly, and tags are kept under control, metrics help teams detect abnormal trends, evaluate service quality, and isolate operational problems systematically.

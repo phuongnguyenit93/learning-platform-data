@@ -1,61 +1,61 @@
-# Mất quan hệ quan sát khi đổi luồng hoặc đăng ký reactive
+# Lost observation context across thread switches or reactive subscriptions
 
-Khi một thao tác chuyển sang thread khác hoặc đi qua Reactor pipeline, trace có thể bị tách thành trace mới, log không còn trace ID, hoặc lời gọi ObservationRegistry.getCurrentObservation() trả về null. Nguyên nhân thường là ứng dụng đang dựa vào ThreadLocal như thể nó là context dùng chung cho toàn bộ tác vụ. ThreadLocal chỉ gắn với thread hiện tại; executor và Reactor có thể chạy phần tiếp theo trên một thread khác.
+When an operation switches to another thread or flows through a Reactor pipeline, traces may split into a new trace, logs may lose their trace ID, or `ObservationRegistry.getCurrentObservation()` calls may return null. The cause is usually that the application relies on `ThreadLocal` as if it were shared context across the entire task. `ThreadLocal` is bound only to the current thread; executors and Reactor can run subsequent steps on a different thread.
 
-Micrometer Context Propagation giúp chuyển context giữa các cơ chế lưu trữ. Với code imperative, thư viện chụp và khôi phục ThreadLocal quanh task. Với Reactor, Context là nơi lưu context theo subscription; ThreadLocal chỉ được khôi phục khi operator hoặc chế độ propagation yêu cầu. Muốn giữ quan hệ cha–con, cần truyền đúng Observation cha và quản lý vòng đời Observation theo thời gian thực thi bất đồng bộ.
+Micrometer Context Propagation transfers context across storage mechanisms. For imperative code, the library captures and restores `ThreadLocal` around tasks. For Reactor, `Context` stores context per subscription; `ThreadLocal` is restored only when operators or propagation mode require it. To preserve parent–child relationships, propagate the right parent Observation and manage the Observation lifecycle across asynchronous execution duration.
 
-## 1. Dấu hiệu và nguyên nhân thường gặp
+## 1. Common symptoms and causes
 
-Các triệu chứng thường thấy:
+Typical symptoms:
 
-- Log trước khi submit task có trace ID, nhưng log trong executor không có trace ID hoặc span ID.
-- Một request tạo nhiều trace gốc thay vì một trace có các span con.
-- ObservationRegistry.getCurrentObservation() có giá trị trong controller nhưng trả về null sau publishOn, subscribeOn hoặc CompletableFuture.
-- Metric vẫn được ghi, nhưng span không có parent đúng hoặc baggage không xuất hiện ở thread khác.
-- Observation kết thúc ngay sau khi method trả về Mono/Flux, trong khi publisher vẫn chưa phát dữ liệu.
-- Khi tải cao, log của request này xuất hiện context của request khác do ThreadLocal không được khôi phục hoặc xóa đúng cách.
+- Logs before submitting a task have a trace ID, yet logs inside the executor lack a trace ID or span ID.
+- One request produces multiple root traces instead of one trace with child spans.
+- `ObservationRegistry.getCurrentObservation()` has a value in the controller, yet returns null after `publishOn`, `subscribeOn`, or `CompletableFuture`.
+- Metrics are still recorded, yet spans lack the right parent or baggage disappears on another thread.
+- The Observation ends right after a method returns `Mono`/`Flux`, before the publisher emits data.
+- Under high load, one request's logs show another request's context because `ThreadLocal` was not properly restored or cleared.
 
-Không phải mọi trường hợp đều là lỗi propagation. Một Observation có thể không được tạo vì registry là no-op, predicate loại Observation, handler chưa đăng ký hoặc instrumentation chưa được kích hoạt. Hãy kiểm tra cả việc tạo Observation và việc truyền context.
+Not every case is a propagation bug. An Observation might not be created at all because the registry is no-op, a predicate rejects the Observation, handlers are not registered, or instrumentation is not enabled. Check both Observation creation and context propagation.
 
-## 2. Phân biệt Observation, Scope, ThreadLocal và Reactor Context
+## 2. Distinguishing Observation, Scope, ThreadLocal, and Reactor Context
 
-Bốn khái niệm này liên quan với nhau nhưng không thay thế cho nhau:
+These four concepts relate to each other, yet do not replace one another:
 
-| Thành phần | Phạm vi sống | Vai trò |
+| Component | Lifetime scope | Role |
 | --- | --- | --- |
-| Observation | Từ lúc start đến stop. | Đại diện cho một thao tác được đo; giữ context, metadata, lỗi và quan hệ cha–con. |
-| Observation.Scope | Trong một đoạn thực thi đồng bộ trên thread hiện tại. | Đặt Observation thành current để handler có thể gắn span, MDC hoặc context vào ThreadLocal. |
-| ThreadLocal | Một thread cụ thể. | Cho phép thư viện đọc context hiện tại mà không phải truyền tham số qua mọi lời gọi. |
-| Reactor Context | Một subscription. | Lưu dữ liệu gắn với subscriber, không phụ thuộc thread thực thi. |
+| Observation | From start to stop. | Represents a measured operation; holds context, metadata, errors, and parent–child relationships. |
+| Observation.Scope | During a synchronous execution segment on the current thread. | Sets the Observation as current so handlers can attach spans, MDC, or context to `ThreadLocal`. |
+| ThreadLocal | One specific thread. | Lets libraries read the current context without passing arguments through every call. |
+| Reactor Context | One subscription. | Stores data attached to the subscriber, independent of execution thread. |
 
-Sự khác biệt quan trọng là Observation có thể sống lâu hơn một thread, còn Scope chỉ mở trên thread nơi nó được tạo. Mở scope rồi submit task không khiến scope tự chuyển sang worker thread.
+The key distinction is that an Observation can outlive a single thread, whereas a Scope is open only on the thread where it was created. Opening a scope and then submitting a task does not automatically carry the scope onto the worker thread.
 
 ~~~mermaid
 flowchart TD
-    A[Observation cha] --> B[Scope trên thread yêu cầu]
+    A[Parent Observation] --> B[Scope on request thread]
     B --> C[ThreadLocal current Observation]
-    C --> D[Chụp ContextSnapshot]
+    C --> D[Capture ContextSnapshot]
     D --> E[Executor worker thread]
-    E --> F[Khôi phục ThreadLocal trong task]
-    A --> G[Reactor Context của subscription]
-    G --> H[Scheduler đổi thread]
-    H --> I[Khôi phục ThreadLocal theo accessor]
-    F --> J[Observation con có parent đúng]
+    E --> F[Restore ThreadLocal in task]
+    A --> G[Subscription Reactor Context]
+    G --> H[Scheduler switches thread]
+    H --> I[Restore ThreadLocal via accessor]
+    F --> J[Child Observation has right parent]
     I --> J
 ~~~
 
-Khi code chạy đồng bộ, Observation.observe(...) hoặc Observation.scoped(...) thường đủ. Khi code đi qua executor hoặc reactive chain, phải dùng cơ chế propagation phù hợp với loại context đó.
+When code runs synchronously, `Observation.observe(...)` or `Observation.scoped(...)` is usually enough. When code crosses an executor or reactive chain, use a propagation mechanism suited to that context carrier.
 
-## 3. Vì sao đổi thread làm mất context?
+## 3. Why does switching threads lose context?
 
-Ví dụ đơn giản:
+Simple example:
 
 ~~~java
 Observation parent = Observation.start("checkout", registry);
 
 try (Observation.Scope scope = parent.openScope()) {
     executor.submit(() -> {
-        // Không thể giả định current Observation vẫn là parent.
+        // Cannot assume current Observation is still parent.
         log.info("Current Observation on worker: {}",
                 registry.getCurrentObservation());
         processPayment();
@@ -66,24 +66,24 @@ finally {
 }
 ~~~
 
-openScope() đặt parent vào ThreadLocal của thread submit task. executor.submit() chỉ chuyển một Runnable/Callable cho worker. Worker có ThreadLocal riêng; nó không tự nhận giá trị của thread gửi task.
+`openScope()` places `parent` into the submitting thread's `ThreadLocal`. `executor.submit()` only hands a `Runnable`/`Callable` to a worker. The worker has its own `ThreadLocal`; it does not automatically inherit values from the submitting thread.
 
-Đoạn code còn có lỗi vòng đời: parent có thể bị stop ngay sau khi submit, trước khi worker hoàn tất. Dù propagation được cấu hình, một task con không nên tiếp tục dùng một parent Observation đã kết thúc. Hãy giữ parent sống đến khi tác vụ bất đồng bộ hoàn tất, hoặc tạo một quan hệ trace mới theo đúng ranh giới nghiệp vụ.
+This snippet also has a lifecycle bug: `parent` can be stopped right after submit, before the worker finishes. Even with propagation configured, a child task should not keep using an already-ended parent Observation. Keep the parent alive until the asynchronous work completes, or establish a new trace link matching business boundaries.
 
-## 4. Context Propagation cung cấp những gì?
+## 4. What does Context Propagation provide?
 
-Micrometer Context Propagation cung cấp bốn thành phần:
+Micrometer Context Propagation provides four components:
 
-| API | Công việc |
+| API | Responsibility |
 | --- | --- |
-| ThreadLocalAccessor | Đọc, khôi phục và xóa một giá trị ThreadLocal theo một key ổn định. |
-| ContextAccessor | Đọc và ghi dữ liệu từ một cơ chế context dạng map. |
-| ContextRegistry | Đăng ký các accessor để thư viện biết context nào có thể được truyền. |
-| ContextSnapshot / ContextSnapshotFactory | Chụp giá trị context tại một thời điểm và khôi phục chúng quanh một đoạn thực thi. |
+| ThreadLocalAccessor | Reads, restores, and clears a `ThreadLocal` value under a stable key. |
+| ContextAccessor | Reads and writes data from a map-like context mechanism. |
+| ContextRegistry | Registers accessors so the library knows which contexts can be propagated. |
+| ContextSnapshot / ContextSnapshotFactory | Captures context values at a point in time and restores them around an execution block. |
 
-Reactor tích hợp SPI này từ Reactor Core 3.5.0. Khi có cả reactor-core và io.micrometer:context-propagation, ReactorContextAccessor được nạp qua ServiceLoader; ứng dụng không cần tự đăng ký accessor cho Reactor Context.
+Reactor integrates this SPI starting in Reactor Core 3.5.0. When both `reactor-core` and `io.micrometer:context-propagation` are present, `ReactorContextAccessor` is loaded via `ServiceLoader`; the application does not need to manually register an accessor for Reactor Context.
 
-Nếu các dependency chưa có sẵn qua Spring Boot starter hoặc BOM, các artifact thường cần gồm:
+If dependencies are not already provided via a Spring Boot starter or BOM, typically needed artifacts include:
 
 ~~~xml
 <dependency>
@@ -96,13 +96,13 @@ Nếu các dependency chưa có sẵn qua Spring Boot starter hoặc BOM, các a
 </dependency>
 ~~~
 
-Reactor Context Propagation SPI có từ Reactor Core 3.5.0; automatic mode có từ Reactor 3.5.3. Hãy dùng Spring Boot/Reactor BOM để chọn các phiên bản tương thích thay vì nâng riêng từng artifact.
+Reactor Context Propagation SPI arrived in Reactor Core 3.5.0; automatic mode arrived in Reactor 3.5.3. Use the Spring Boot/Reactor BOM to select compatible versions rather than upgrading individual artifacts separately.
 
-Với Micrometer Observation, ObservationThreadLocalAccessor là accessor dựng sẵn để truyền Observation hiện tại. Nếu ứng dụng có ThreadLocal riêng như tenant context hoặc correlation ID tùy biến, cần đăng ký accessor tương ứng. ObservationThreadLocalAccessor được cung cấp qua ServiceLoader trong các bản Micrometer Observation tương thích. Khi dùng ObservationRegistry tự tạo, gọi setObservationRegistry(...) để accessor dùng đúng registry. Spring Boot thường cấu hình registry và accessor trong observability infrastructure của nó; tránh đăng ký thêm một accessor trùng key.
+For Micrometer Observation, `ObservationThreadLocalAccessor` is the built-in accessor to propagate the current Observation. If the application has custom `ThreadLocal`s such as tenant context or custom correlation IDs, register corresponding accessors. `ObservationThreadLocalAccessor` is provided via `ServiceLoader` in compatible Micrometer Observation releases. When using a manually created `ObservationRegistry`, call `setObservationRegistry(...)` so the accessor uses the right registry. Spring Boot typically configures the registry and accessors in its observability infrastructure; avoid registering a duplicate accessor with the same key.
 
-## 5. Truyền context qua ExecutorService
+## 5. Propagating context through ExecutorService
 
-Với code imperative, dùng ContextExecutorService để chụp context lúc submit và khôi phục nó khi task chạy:
+For imperative code, use `ContextExecutorService` to capture context at submit time and restore it when the task executes:
 
 ~~~java
 import io.micrometer.context.ContextExecutorService;
@@ -166,15 +166,15 @@ public final class CheckoutAsyncService {
 }
 ~~~
 
-Ở đây, executor phải là ContextExecutorService đã được wrap. Snapshot được chụp khi task được submit trong scope của parent. Callback whenComplete chịu trách nhiệm kết thúc parent sau khi task kết thúc.
+Here, `executor` must be the wrapped `ContextExecutorService`. The snapshot is captured when the task is submitted inside `parent`'s scope. The `whenComplete` callback is responsible for stopping `parent` after the task completes.
 
-Đoạn code trên minh họa nguyên tắc; trong ứng dụng thực tế, hãy quản lý executor như tài nguyên vòng đời ứng dụng, đóng nó khi ứng dụng dừng và tránh tạo executor mới cho mỗi request. Nếu task có nhiều nhánh bất đồng bộ, parent chỉ nên stop khi toàn bộ nhánh thuộc thao tác đó đã hoàn tất.
+The code above illustrates the principle; in a real application, manage the executor as an application-lifecycle resource, shut it down on application stop, and avoid creating a new executor per request. If a task spawns multiple async branches, `parent` should stop only once all branches belonging to that operation have finished.
 
-## 6. Truyền context với Spring @Async
+## 6. Propagating context with Spring @Async
 
-Spring Framework cung cấp ContextPropagatingTaskDecorator từ Spring Framework 6.1. Decorator chụp context khi task được submit và khôi phục ThreadLocal quanh task trên worker thread.
+Spring Framework provides `ContextPropagatingTaskDecorator` starting in Spring Framework 6.1. The decorator captures context when a task is submitted and restores `ThreadLocal` around the task on the worker thread.
 
-Ví dụ với executor tự cấu hình:
+Example with a manually configured executor:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -200,7 +200,7 @@ class AsyncConfiguration {
 }
 ~~~
 
-Phương thức @Async cần sử dụng đúng executor:
+The `@Async` method must use the right executor:
 
 ~~~java
 import org.springframework.scheduling.annotation.Async;
@@ -222,7 +222,7 @@ class NotificationService {
 }
 ~~~
 
-Với Spring Boot 4.x, executor do Boot tự cấu hình có thể bật propagation bằng:
+With Spring Boot 4.x, Boot's auto-configured executor can enable propagation with:
 
 ~~~yaml
 spring:
@@ -231,13 +231,13 @@ spring:
       propagate-context: true
 ~~~
 
-Với executor tự cấu hình, hãy gắn ContextPropagatingTaskDecorator trực tiếp vào executor đó. Cấu hình property và auto-configuration có thể khác giữa các dòng Spring Boot; kiểm tra tài liệu của đúng phiên bản đang dùng. Spring Boot 3.x có thể cần cấu hình decorator thủ công cho executor được dùng bởi @Async.
+With manually configured executors, attach `ContextPropagatingTaskDecorator` directly to that executor. Configuration properties and auto-configuration can vary across Spring Boot lines; check the documentation for your exact version. Spring Boot 3.x may require configuring the decorator manually on the executor used by `@Async`.
 
-ContextPropagatingTaskDecorator có chi phí chụp và khôi phục context. Nếu executor chạy hàng triệu task rất nhỏ, đo overhead trong tải thực tế và chỉ truyền các giá trị cần thiết.
+`ContextPropagatingTaskDecorator` incurs capture and restoration overhead. If an executor runs millions of tiny tasks, measure overhead under realistic load and propagate only necessary values.
 
-## 7. Đăng ký accessor cho ThreadLocal tùy biến
+## 7. Registering accessors for custom ThreadLocals
 
-Context Propagation chỉ truyền những giá trị có accessor đã đăng ký. Ví dụ ứng dụng có một tenant context:
+Context Propagation only propagates values that have registered accessors. Example where an application has a tenant context:
 
 ~~~java
 public final class TenantContext {
@@ -261,7 +261,7 @@ public final class TenantContext {
 }
 ~~~
 
-Đăng ký accessor:
+Registering the accessor:
 
 ~~~java
 import io.micrometer.context.ContextRegistry;
@@ -294,20 +294,20 @@ public final class TenantThreadLocalAccessor
 }
 ~~~
 
-Đăng ký một lần lúc khởi động:
+Register once at startup:
 
 ~~~java
 ContextRegistry.getInstance()
         .registerThreadLocalAccessor(new TenantThreadLocalAccessor());
 ~~~
 
-setValue() không tham số phải xóa giá trị hiện tại. Nếu bỏ qua thao tác này, worker thread có thể giữ tenant cũ sau khi task kết thúc và tái sử dụng thread cho request khác.
+The zero-argument `setValue()` must clear the current value. Omitting this step can leave the worker thread holding the old tenant after the task ends and reuse that thread for another request.
 
-Không đăng ký lại cùng accessor nhiều lần ở mỗi request. Key phải ổn định và không xung đột với key của thư viện khác. Không truyền mật khẩu, token truy cập hoặc payload nhạy cảm chỉ vì chúng đang có trong ThreadLocal.
+Do not re-register the same accessor on every request. Keys must be stable and not conflict with other libraries' keys. Do not propagate passwords, access tokens, or sensitive payloads simply because they happen to reside in `ThreadLocal`.
 
-## 8. Observation và Tracing dùng accessor nào?
+## 8. Which accessors do Observation and Tracing use?
 
-Đối với Observation hiện tại, Micrometer cung cấp:
+For the current Observation, Micrometer provides:
 
 ~~~java
 import io.micrometer.observation.ObservationRegistry;
@@ -317,20 +317,20 @@ ObservationThreadLocalAccessor.getInstance()
         .setObservationRegistry(observationRegistry);
 ~~~
 
-Accessor này giúp Context Propagation khôi phục Observation hiện tại từ Reactor Context hoặc snapshot. Trong ứng dụng Spring Boot, hãy dùng ObservationRegistry do Boot quản lý và tránh tự tạo registry thứ hai không có các handler đã cấu hình.
+This accessor helps Context Propagation restore the current Observation from Reactor Context or snapshots. In Spring Boot applications, use the Boot-managed `ObservationRegistry` and avoid creating a second registry lacking configured handlers.
 
-Micrometer Tracing còn có accessor riêng cho một số trường hợp:
+Micrometer Tracing also provides dedicated accessors for certain cases:
 
-- ObservationAwareSpanThreadLocalAccessor để truyền span được tạo thủ công, không thuộc vòng đời của Observation.
-- ObservationAwareBaggageThreadLocalAccessor để truyền baggage do ứng dụng tạo.
+- `ObservationAwareSpanThreadLocalAccessor` for propagating manually created spans outside an Observation's lifecycle.
+- `ObservationAwareBaggageThreadLocalAccessor` for propagating application-created baggage.
 
-Hai accessor tracing này không thay thế ObservationThreadLocalAccessor. Chỉ đăng ký chúng khi ứng dụng thật sự dùng span/baggage thủ công và theo hướng dẫn của phiên bản Micrometer Tracing đang dùng.
+These two tracing accessors do not replace `ObservationThreadLocalAccessor`. Only register them when the application genuinely uses manual spans/baggage, following the guide for your Micrometer Tracing version.
 
-## 9. Reactor Context là nguồn context theo subscription
+## 9. Reactor Context is the per-subscription context source
 
-Reactor Context gắn với subscriber, không gắn với thread. Scheduler có thể chuyển signal sang thread khác mà giá trị trong Context vẫn đi theo subscription.
+Reactor Context is attached to the subscriber, not to a thread. Schedulers can switch signals to another thread while values in Context travel with the subscription.
 
-contextWrite ghi một giá trị vào Context:
+`contextWrite` writes a value into Context:
 
 ~~~java
 Mono<String> pipeline =
@@ -342,9 +342,9 @@ Mono<String> pipeline =
 String requestId = pipeline.block();
 ~~~
 
-contextWrite có hướng lan truyền ngược về phía upstream: operator đứng phía trước contextWrite trong chuỗi có thể đọc giá trị được ghi. Nó không phải một biến mutable dùng chung cho các operator downstream.
+`contextWrite` propagates upward toward upstream operators: operators positioned above `contextWrite` in the chain can read the written value. It is not a shared mutable variable for downstream operators.
 
-Ví dụ:
+Example:
 
 ~~~java
 Mono.deferContextual(contextView ->
@@ -352,37 +352,37 @@ Mono.deferContextual(contextView ->
     .contextWrite(context -> context.put("tenant", "shop-a"));
 ~~~
 
-Operator deferContextual nằm upstream của contextWrite, nên đọc được shop-a. Nếu đặt contextWrite ở vị trí khác, hãy vẽ lại thứ tự operator và xác định subscriber context được truyền về đâu.
+The `deferContextual` operator sits upstream of `contextWrite`, so it reads `shop-a`. If placing `contextWrite` elsewhere, sketch out operator order and trace where subscriber context flows.
 
-## 10. contextWrite và contextCapture khác nhau thế nào?
+## 10. How do contextWrite and contextCapture differ?
 
-| Operator | Nguồn dữ liệu | Mục đích |
+| Operator | Data source | Purpose |
 | --- | --- | --- |
-| contextWrite | Giá trị do code cung cấp trực tiếp. | Đặt Observation, tenant hoặc correlation data vào Reactor Context. |
-| contextCapture | ThreadLocal tại thời điểm subscription. | Chụp các giá trị đã đăng ký accessor và đưa chúng vào Reactor Context. |
+| contextWrite | Values supplied directly by code. | Places Observation, tenant, or correlation data into Reactor Context. |
+| contextCapture | `ThreadLocal` at subscription time. | Captures values with registered accessors and writes them into Reactor Context. |
 
-contextCapture chụp giá trị tại thời điểm subscribe, không phải thời điểm tạo publisher. Đây là lý do nó hữu ích khi một lời gọi imperative bên ngoài tạo reactive pipeline rồi subscribe trong lúc scope còn mở.
+`contextCapture` captures values at subscribe time, not at publisher assembly time. This makes it useful when an external imperative caller constructs a reactive pipeline and subscribes while the scope is still open.
 
-Khi đang ở trong reactive chain của WebFlux, thường nên đưa Observation vào Reactor Context trực tiếp thay vì mở ThreadLocal scope rồi gọi contextCapture. Publisher có thể được tạo trước và subscribe sau; vì vậy hãy phân biệt rõ assembly time và subscription time.
+When already inside a WebFlux reactive chain, it is usually better to put the Observation directly into Reactor Context rather than opening a `ThreadLocal` scope and calling `contextCapture`. A publisher can be assembled earlier and subscribed later; clearly distinguish assembly time from subscription time.
 
-## 11. Hai chế độ propagation của Reactor
+## 11. Reactor's two propagation modes
 
-Reactor có hai chế độ khi Micrometer Context Propagation hiện diện:
+Reactor has two modes when Micrometer Context Propagation is present:
 
-| Chế độ | Operator khôi phục ThreadLocal | Cách bật |
+| Mode | Operators restoring ThreadLocal | How to enable |
 | --- | --- | --- |
-| Limited/default | Chủ yếu trong handle và tap, nếu Context có dữ liệu được capture hoặc ghi trực tiếp. | Mặc định trong Reactor. |
-| Automatic | Trên các operator trong reactive chain khi chuyển thread. | Hooks.enableAutomaticContextPropagation() hoặc cấu hình Spring Boot. |
+| Limited/default | Primarily inside `handle` and `tap`, if Context holds captured or directly written data. | Default in Reactor. |
+| Automatic | Across operators in the reactive chain on thread switches. | `Hooks.enableAutomaticContextPropagation()` or Spring Boot config. |
 
-Chế độ limited có chi phí thấp hơn và phạm vi khôi phục hẹp hơn. Nếu chỉ một đoạn code cần đọc ThreadLocal, dùng handle hoặc tap phù hợp có thể đủ. Các operator như map và doOnNext không tự động được đảm bảo có ThreadLocal trong limited mode.
+Limited mode has lower overhead and a narrower restoration scope. If only one section needs to read `ThreadLocal`, using `handle` or an appropriate `tap` may suffice. Operators such as `map` and `doOnNext` are not automatically guaranteed to have `ThreadLocal` populated in limited mode.
 
-Chế độ automatic khôi phục ThreadLocal qua các ranh giới thread trong chain. Nó cần được bật trước khi tạo subscription; bật hook sau khi một publisher đã subscribe không làm thay đổi subscription cũ.
+Automatic mode restores `ThreadLocal` across thread boundaries in the chain. It must be enabled before creating subscriptions; enabling the hook after a publisher is already subscribed does not affect existing subscriptions.
 
-Trong automatic mode, Reactor phải dọn ThreadLocal khi context không có key tương ứng. Việc dọn này ngăn thread được tái sử dụng mang context của subscriber trước sang subscriber tiếp theo. Không tự viết code đặt ThreadLocal thủ công bên trong operator rồi để nó tồn tại sau callback.
+In automatic mode, Reactor must clear `ThreadLocal` when Context lacks the corresponding key. This cleanup prevents reused threads from leaking the previous subscriber's context to the next subscriber. Do not write code manually setting `ThreadLocal` inside an operator and leaving it behind after the callback.
 
-## 12. Bật automatic propagation trực tiếp trong Reactor
+## 12. Enabling automatic propagation directly in Reactor
 
-Với ứng dụng không dùng Spring Boot:
+For applications not using Spring Boot:
 
 ~~~java
 import io.micrometer.observation.ObservationRegistry;
@@ -399,13 +399,13 @@ public final class ReactorContextConfiguration {
 }
 ~~~
 
-Gọi cấu hình này một lần trong giai đoạn khởi động, trước khi ứng dụng tạo subscription. Cần có io.micrometer:context-propagation trên runtime classpath và các phiên bản Reactor/Micrometer tương thích.
+Invoke this configuration once during startup, before the application creates subscriptions. `io.micrometer:context-propagation` must be on the runtime classpath alongside compatible Reactor/Micrometer versions.
 
-Không gọi Hooks.enableAutomaticContextPropagation() trong mỗi request. Đây là hook toàn cục cho Reactor, không phải tùy chọn riêng cho một publisher.
+Do not call `Hooks.enableAutomaticContextPropagation()` per request. It is a global hook for Reactor, not a per-publisher setting.
 
-## 13. Bật propagation trong Spring Boot
+## 13. Enabling propagation in Spring Boot
 
-Spring Boot cung cấp property để chọn chế độ Reactor:
+Spring Boot provides a property to select Reactor mode:
 
 ~~~yaml
 spring:
@@ -413,9 +413,9 @@ spring:
     context-propagation: auto
 ~~~
 
-Giá trị mặc định thường là limited. Đặt auto nếu ứng dụng cần ThreadLocal được khôi phục xuyên suốt reactive chain. Kiểm tra tài liệu của phiên bản Spring Boot vì property và auto-configuration có thể khác giữa các dòng phiên bản.
+The default is usually `limited`. Set `auto` if the application needs `ThreadLocal` restored throughout reactive chains. Check your Spring Boot version's docs because properties and auto-configuration can vary across release lines.
 
-Với @Async dùng executor auto-configured, Spring Boot 4.x hỗ trợ opt-in:
+For `@Async` using the auto-configured executor, Spring Boot 4.x supports opt-in via:
 
 ~~~yaml
 spring:
@@ -424,11 +424,11 @@ spring:
       propagate-context: true
 ~~~
 
-Với executor tự cấu hình, gắn ContextPropagatingTaskDecorator vào chính executor đó. Cấu hình Reactor automatic mode không tự động cấu hình mọi executor imperative trong ứng dụng.
+For manually configured executors, attach `ContextPropagatingTaskDecorator` to that executor itself. Reactor automatic mode does not automatically configure every imperative executor in the application.
 
-## 14. Đọc ThreadLocal trong limited mode
+## 14. Reading ThreadLocal in limited mode
 
-Khi chưa bật automatic mode, handle và tap có thể khôi phục ThreadLocal từ Reactor Context nếu context propagation có mặt và giá trị đã được capture/ghi vào Context:
+When automatic mode is not enabled, `handle` and `tap` can restore `ThreadLocal` from Reactor Context if context propagation is present and the value was captured/written into Context:
 
 ~~~java
 Mono<String> pipeline =
@@ -442,13 +442,13 @@ Mono<String> pipeline =
                     context.put(ObservationThreadLocalAccessor.KEY, parent));
 ~~~
 
-Nếu cần đọc giá trị trong map hoặc doOnNext ở limited mode, đọc trực tiếp từ ContextView qua deferContextual hoặc transformDeferredContextual, hoặc đổi sang automatic mode sau khi đánh giá overhead.
+If you need to read values inside `map` or `doOnNext` in limited mode, read directly from `ContextView` via `deferContextual` or `transformDeferredContextual`, or switch to automatic mode after evaluating overhead.
 
-Không giả định registry.getCurrentObservation() luôn khác null trong mọi callback reactive. Nếu code cần context, hãy xác định rõ nó đọc từ Reactor Context hay ThreadLocal đã được khôi phục.
+Do not assume `registry.getCurrentObservation()` is always non-null in every reactive callback. Whenever code needs context, make explicit whether it reads from Reactor Context or a restored `ThreadLocal`.
 
-## 15. Tạo Observation cho một reactive pipeline
+## 15. Creating an Observation for a reactive pipeline
 
-Nếu mục tiêu là quan sát toàn bộ vòng đời của Mono/Flux, dùng tích hợp reactor-core-micrometer:
+If the goal is observing the full lifecycle of a `Mono`/`Flux`, use the `reactor-core-micrometer` integration:
 
 ~~~java
 import io.micrometer.observation.ObservationRegistry;
@@ -465,15 +465,15 @@ Mono<Order> observedOrder =
             .tap(Micrometer.observation(observationRegistry));
 ~~~
 
-Micrometer.observation(registry) tạo Observation cho vòng đời reactive sequence. name(...) đặt tên sequence; tag(...) thêm low-cardinality tag. Cần dependency io.projectreactor:reactor-core-micrometer tương thích với Reactor Core.
+`Micrometer.observation(registry)` creates an Observation for the reactive sequence lifecycle. `name(...)` names the sequence; `tag(...)` adds low-cardinality tags. Requires `io.projectreactor:reactor-core-micrometer` compatible with Reactor Core.
 
-Micrometer.observation(...) và Micrometer.metrics(...) phục vụ mục đích khác nhau. Observation phù hợp khi cần một vòng đời quan sát có thể tạo Timer, span hoặc các hành vi handler khác. Metrics tap cung cấp các meter cho tín hiệu và trạng thái của sequence.
+`Micrometer.observation(...)` and `Micrometer.metrics(...)` serve different purposes. Observation fits when you need an observation lifecycle capable of producing Timers, spans, or other handler behaviors. The metrics tap provides meters for sequence signals and states.
 
-Nếu publisher đã được framework instrument, kiểm tra trước khi gắn thêm tap để tránh quan sát trùng.
+If the publisher is already instrumented by a framework, check before adding another tap to avoid duplicate observations.
 
-## 16. Đưa Observation cha vào Reactor Context
+## 16. Putting a parent Observation into Reactor Context
 
-Khi publisher được tạo bên trong một Observation cha và cần giữ quan hệ cha–con, đưa parent vào Context bằng accessor key:
+When a publisher is created inside a parent Observation and must keep the parent–child relationship, put `parent` into Context using the accessor key:
 
 ~~~java
 import io.micrometer.observation.Observation;
@@ -489,13 +489,13 @@ Mono<String> childWork(Observation parent) {
 }
 ~~~
 
-Nếu automatic propagation được bật, các operator ở phía upstream của contextWrite có thể thấy parent qua ThreadLocal. Trong limited mode, chỉ các operator hỗ trợ khôi phục ThreadLocal mới được đảm bảo. Dù ở chế độ nào, code vẫn có thể đọc parent trực tiếp qua deferContextual.
+If automatic propagation is enabled, operators upstream of `contextWrite` can see `parent` via `ThreadLocal`. In limited mode, only operators supporting `ThreadLocal` restoration are guaranteed to see it. Regardless of mode, code can still read `parent` directly via `deferContextual`.
 
-Không dùng ThreadLocal để lưu parent thay cho Reactor Context. Reactor Context đi theo subscriber và tránh phụ thuộc vào thread được chọn để chạy signal.
+Do not use `ThreadLocal` to store `parent` instead of Reactor Context. Reactor Context follows the subscriber and avoids depending on whichever thread runs the signal.
 
-## 17. Tạo Observation con từ parent trong reactive chain
+## 17. Creating a child Observation from parent inside a reactive chain
 
-Nếu cần tạo Observation con thủ công, đọc parent từ ContextView và gắn parent tường minh:
+If you need to create a child Observation manually, read `parent` from `ContextView` and attach the parent explicitly:
 
 ~~~java
 import io.micrometer.observation.Observation;
@@ -531,15 +531,15 @@ Mono<String> authorize(
 }
 ~~~
 
-deferContextual trì hoãn việc tạo child đến lúc subscribe, khi parent context của subscriber đã có sẵn. parentObservation(parent) tạo liên kết cha–con rõ ràng kể cả khi child được tạo trong callback mà ThreadLocal không có parent.
+`deferContextual` defers creating `child` until subscribe time, when the subscriber's parent context is available. `parentObservation(parent)` creates an explicit parent–child link even when `child` is created inside a callback whose `ThreadLocal` lacks `parent`.
 
-doFinally chạy khi publisher complete, error hoặc cancel, nên child được stop trong mọi đường kết thúc. Nếu dùng doOnError, hãy báo lỗi cho Observation trước khi stop. Không gọi stop() ngay sau khi method trả Mono; lúc đó công việc reactive chưa chạy xong.
+`doFinally` executes on publisher complete, error, or cancel, so `child` stops on every exit path. When using `doOnError`, report the error to the Observation before stopping. Do not call `stop()` immediately after the method returns `Mono`; reactive work has not finished yet.
 
-Ví dụ này dùng Mono để tập trung vào vòng đời một thao tác. Với Flux, xác định rõ Observation bao phủ toàn bộ stream hay từng item. Tạo một Observation cho mỗi phần tử có thể làm số span và meter tăng rất nhanh.
+This example uses `Mono` to focus on a single operation's lifecycle. With `Flux`, clearly decide whether the Observation covers the entire stream or each item. Creating an Observation per element can make span and meter counts grow rapidly.
 
-## 18. Không dùng Observation.observe() để bọc publisher rồi trả ra ngoài
+## 18. Do not wrap a publisher in Observation.observe() and return it
 
-Đây là lỗi vòng đời phổ biến:
+This is a common lifecycle bug:
 
 ~~~java
 public Mono<Order> findOrder(String id) {
@@ -548,13 +548,13 @@ public Mono<Order> findOrder(String id) {
 }
 ~~~
 
-observe(...) thực hiện start, mở scope, gọi supplier, đóng scope và stop khi supplier trả về. Supplier trên chỉ trả một đối tượng Mono; nó không chờ các signal của publisher. Vì vậy Observation kết thúc trước khi truy vấn reactive thực sự chạy.
+`observe(...)` starts, opens scope, invokes the supplier, closes scope, and stops as soon as the supplier returns. The supplier above only returns a `Mono` object; it does not wait for the publisher's signals. Thus, the Observation finishes before the reactive query actually runs.
 
-Đối với publisher, dùng tap(Micrometer.observation(registry)), hoặc tạo Observation trong defer/deferContextual rồi stop trong doFinally.
+For publishers, use `tap(Micrometer.observation(registry))`, or create the Observation inside `defer`/`deferContextual` and stop it inside `doFinally`.
 
-## 19. Kiểm thử context qua scheduler
+## 19. Testing context across schedulers
 
-Một test nên xác minh cả context trong callback và việc context được dọn sau khi pipeline kết thúc:
+A test should verify both context inside the callback and cleanup after the pipeline finishes:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -602,11 +602,11 @@ class ReactorObservationPropagationTest {
 }
 ~~~
 
-Hook của Reactor là cấu hình toàn cục, vì vậy trong test suite lớn hãy bật một lần ở cấu hình test chung thay vì bật/tắt cạnh tranh giữa các test chạy song song. Test minh họa ở trên phù hợp khi chạy độc lập; nếu suite khác cũng phụ thuộc hook, dùng lifecycle chung của test environment.
+Reactor's hook is global configuration, so in large test suites enable it once in shared test setup instead of toggling it competitively across parallel tests. The illustrative test above suits standalone execution; if other suites also rely on the hook, share the test environment lifecycle.
 
-## 20. Kiểm thử limited mode với handle
+## 20. Testing limited mode with handle
 
-Nếu ứng dụng giữ chế độ limited, kiểm tra callback handle có được khôi phục context:
+If the application keeps limited mode, test whether `handle` callbacks have context restored:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -650,11 +650,11 @@ void restoresObservationInsideHandleInLimitedMode() {
 }
 ~~~
 
-Test này giả định không bật automatic mode trong test process. Nếu automatic hook đã được bật bởi test khác, hãy tách test context hoặc xác minh chế độ một cách rõ ràng.
+This test assumes automatic mode is not enabled in the test process. If another test already enabled the automatic hook, isolate the test context or verify the active mode explicitly.
 
-## 21. Kiểm thử contextCapture từ imperative caller
+## 21. Testing contextCapture from an imperative caller
 
-Khi một imperative caller mở scope rồi subscribe publisher, contextCapture() có thể chụp Observation hiện tại vào Reactor Context:
+When an imperative caller opens a scope and then subscribes to a publisher, `contextCapture()` can capture the current Observation into Reactor Context:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -694,11 +694,11 @@ void capturesCurrentObservationAtSubscriptionTime() {
 }
 ~~~
 
-contextCapture() chụp ở subscription, nên scope phải còn mở tại thời điểm block() hoặc subscribe() thực hiện subscription. Không tạo publisher trong scope rồi đóng scope trước khi subscription bắt đầu và kỳ vọng giá trị cũ vẫn được chụp.
+`contextCapture()` captures at subscription time, so the scope must still be open when `block()` or `subscribe()` performs the subscription. Do not assemble the publisher inside a scope, close the scope before subscription begins, and expect the old value to still be captured.
 
-## 22. Đọc context bằng deferContextual thay vì ThreadLocal
+## 22. Reading context with deferContextual instead of ThreadLocal
 
-Nếu code chỉ cần đọc dữ liệu từ reactive chain, đọc trực tiếp Reactor Context thường rõ ràng hơn:
+If code only needs to read data from a reactive chain, reading Reactor Context directly is usually clearer:
 
 ~~~java
 Mono<String> tenantAwareCall =
@@ -709,25 +709,25 @@ Mono<String> tenantAwareCall =
         .contextWrite(context -> context.put("tenant", "shop-a"));
 ~~~
 
-Không cần bật automatic propagation chỉ để đọc một giá trị đã có trong Context. Dùng ThreadLocal restoration khi một thư viện imperative hiện hữu cần truy cập current context qua API ThreadLocal.
+There is no need to enable automatic propagation just to read a value already in Context. Use `ThreadLocal` restoration when an existing imperative library must access current context via a `ThreadLocal` API.
 
-## 23. Kiểm tra quan hệ cha–con, không chỉ kiểm tra trace ID
+## 23. Checking parent–child relationships, not just trace IDs
 
-Một trace ID xuất hiện ở log không chứng minh quan hệ cha–con đúng. Kiểm tra thêm:
+A trace ID appearing in logs does not prove the parent–child relationship is right. Also check:
 
-- Span con có parent span ID trỏ đến span cha dự kiến.
-- Span cha chưa bị kết thúc trước khi công việc con hoàn tất nếu thiết kế yêu cầu quan hệ lồng nhau.
-- Span con được tạo trong đúng Observation/trace context.
-- Baggage có mặt trên worker khi accessor đã đăng ký.
-- Không có span mới không mong muốn tại ranh giới scheduler hoặc executor.
+- Child spans have a parent span ID pointing to the expected parent span.
+- The parent span has not ended before child work finishes if the design requires nested spans.
+- Child spans are created inside the right Observation/trace context.
+- Baggage is present on worker threads when the accessor is registered.
+- No unexpected new spans are created at scheduler or executor boundaries.
 
-Nếu chỉ thấy trace ID nhưng span ID khác, đó có thể là quan hệ child hợp lệ. Nếu trace ID thay đổi và trace mới bắt đầu, parent context có thể đã mất hoặc một instrumentation component đang tạo root span.
+Seeing the same trace ID with a different span ID can be a valid child relationship. If the trace ID changes and a new trace begins, parent context may have been lost or an instrumentation component may be starting a root span.
 
-## 24. Kiểm tra baggage và span tạo thủ công
+## 24. Checking baggage and manually created spans
 
-Observation và span không hoàn toàn đồng nhất. Một span có thể được tạo thủ công bằng Tracer mà không có Observation tương ứng. Trong trường hợp đó, ObservationThreadLocalAccessor một mình có thể chưa đủ để truyền span hoặc baggage.
+Observations and spans are not strictly identical. A span can be created manually with `Tracer` without a corresponding Observation. In that case, `ObservationThreadLocalAccessor` alone may not be enough to propagate spans or baggage.
 
-Với Micrometer Tracing, đăng ký các accessor phù hợp:
+With Micrometer Tracing, register the appropriate accessors:
 
 ~~~java
 import io.micrometer.context.ContextRegistry;
@@ -745,99 +745,99 @@ contextRegistry.registerThreadLocalAccessor(
         new ObservationAwareBaggageThreadLocalAccessor(observationRegistry, tracer));
 ~~~
 
-Các constructor và cách khởi tạo cụ thể phụ thuộc phiên bản Micrometer Tracing. Hãy dùng accessor được bridge Brave hoặc OpenTelemetry cung cấp và không tự copy trace ID thành một ThreadLocal tùy biến.
+Exact constructors and initialization depend on the Micrometer Tracing version. Use the accessors supplied by the Brave or OpenTelemetry bridge and do not copy trace IDs into a custom `ThreadLocal` yourself.
 
-Việc Boot đã cấu hình Observation propagation không có nghĩa mọi baggage tự tạo bằng Tracer API cũng được đăng ký. Nếu baggage mất sau khi đổi thread, kiểm tra riêng ObservationAwareBaggageThreadLocalAccessor và đăng ký nó theo tài liệu Micrometer Tracing của phiên bản đang dùng.
+Boot configuring Observation propagation does not mean every baggage item created manually via the `Tracer` API is registered too. If baggage disappears after a thread switch, check `ObservationAwareBaggageThreadLocalAccessor` separately and register it per your Micrometer Tracing version's docs.
 
-## 25. Những lỗi thường gặp khi dùng Reactor Context
+## 25. Common mistakes when using Reactor Context
 
-| Lỗi | Triệu chứng | Cách xử lý |
+| Mistake | Symptom | Resolution |
 | --- | --- | --- |
-| Chỉ mở Observation.Scope trước publishOn | Thread sau scheduler không có current Observation. | Đưa Observation vào Reactor Context và bật chế độ propagation phù hợp. |
-| Nghĩ subscribeOn/publishOn tự truyền ThreadLocal | Context biến mất sau đổi thread. | Dùng Context Propagation; scheduler chỉ quyết định nơi chạy. |
-| Đặt contextWrite sai vị trí | deferContextual không thấy key. | Nhớ contextWrite tác động ngược về upstream. |
-| Dùng contextCapture trước khi có scope | Context snapshot không có Observation. | Mở scope tại subscription hoặc dùng contextWrite trực tiếp. |
-| Bật hook sau khi publisher đã subscribe | Subscription cũ không có propagation tự động. | Bật hook ở startup trước khi tạo subscription. |
-| Dùng limited mode nhưng đọc ThreadLocal trong map | Callback không có current Observation. | Đọc ContextView hoặc dùng handle/tap, hoặc chọn auto mode. |
-| Tạo child trước khi lấy parent context | Child trở thành root span. | Dùng deferContextual và parentObservation(parent). |
-| Stop Observation ngay khi trả Mono | Timer/span kết thúc quá sớm. | Stop trong doFinally hoặc dùng Micrometer.observation. |
-| Giữ scope mở xuyên reactive pipeline | Scope đóng sai thread hoặc ThreadLocal rò rỉ. | Scope chỉ bao quanh callback đồng bộ; dùng Reactor Context giữa các signal. |
-| Chỉ truyền Observation nhưng quên baggage accessor | Trace ID có nhưng baggage mất. | Đăng ký accessor span/baggage cần thiết. |
-| Accessor không xóa ThreadLocal | Request sau nhận context cũ. | Implement setValue() không tham số để clear/remove. |
-| Tạo nhiều Observation cho mỗi item | Span count và overhead tăng mạnh. | Chọn ranh giới đo: toàn stream hay từng item. |
+| Only opening Observation.Scope before publishOn | Thread after scheduler has no current Observation. | Put Observation in Reactor Context and enable the appropriate propagation mode. |
+| Assuming subscribeOn/publishOn propagate ThreadLocal | Context disappears after thread switch. | Use Context Propagation; schedulers only decide where code runs. |
+| Placing contextWrite in the wrong position | `deferContextual` cannot find the key. | Remember `contextWrite` takes effect upward (upstream). |
+| Using contextCapture without an open scope | Context snapshot lacks Observation. | Open scope at subscription time or use `contextWrite` directly. |
+| Enabling hook after publisher has subscribed | Existing subscriptions lack automatic propagation. | Enable the hook at startup before subscriptions are created. |
+| Using limited mode while reading ThreadLocal in map | Callback has no current Observation. | Read `ContextView`, use `handle`/`tap`, or choose `auto` mode. |
+| Creating child before reading parent context | Child becomes a root span. | Use `deferContextual` and `parentObservation(parent)`. |
+| Stopping Observation right when returning Mono | Timer/span ends too early. | Stop in `doFinally` or use `Micrometer.observation`. |
+| Keeping scope open across a reactive pipeline | Scope closes on the wrong thread or `ThreadLocal` leaks. | Scopes only wrap synchronous callbacks; use Reactor Context across signals. |
+| Propagating Observation while forgetting baggage accessor | Trace ID exists, yet baggage is lost. | Register required span/baggage accessors. |
+| Accessor fails to clear ThreadLocal | Later requests inherit stale context. | Implement zero-arg `setValue()` to clear/remove. |
+| Creating an Observation per item | Span count and overhead spike. | Choose measurement boundary: whole stream vs. per item. |
 
-## 26. Quy trình chẩn đoán từng bước
+## 26. Step-by-step diagnostic workflow
 
-Khi quan hệ Observation bị mất, kiểm tra theo thứ tự:
+When Observation relationships are lost, check in order:
 
-1. **Xác minh Observation được tạo.** Kiểm tra registry có no-op không, predicate có loại nó không và handler có được đăng ký không.
-2. **Xác định ranh giới đổi context.** Tìm Executor, @Async, CompletableFuture, subscribeOn, publishOn, flatMap, callback hoặc message listener.
-3. **Xác định context carrier.** Code đang dùng ThreadLocal, Reactor Context, hay context riêng của framework?
-4. **Kiểm tra accessor.** Observation, span, baggage và ThreadLocal tùy biến đã có accessor tương ứng chưa?
-5. **Kiểm tra chế độ propagation.** Reactor đang ở limited hay auto? Spring Boot property có đúng không? Hook đã bật trước subscription chưa?
-6. **Kiểm tra vị trí capture/write.** contextCapture() có chạy khi scope còn mở không? contextWrite() có nằm ở vị trí mà upstream operator đọc được không?
-7. **Kiểm tra parent-child.** Observation con được tạo khi parent hiện diện hay đã gắn parentObservation(parent) tường minh?
-8. **Kiểm tra lifecycle.** Parent và child có bị stop quá sớm hoặc quên stop khi cancel/error không?
-9. **Kiểm tra cleanup.** ThreadLocal có được khôi phục giá trị cũ và xóa khi Context không có key không?
-10. **Kiểm tra tải và hiệu năng.** Nếu bật automatic propagation, đo CPU/latency/throughput và allocation dưới tải đại diện.
+1. **Verify the Observation is created.** Check whether the registry is no-op, predicates reject it, and handlers are registered.
+2. **Identify context-switching boundaries.** Find `Executor`, `@Async`, `CompletableFuture`, `subscribeOn`, `publishOn`, `flatMap`, callbacks, or message listeners.
+3. **Identify context carriers.** Is code using `ThreadLocal`, Reactor Context, or a framework-specific context?
+4. **Check accessors.** Do Observation, span, baggage, and custom `ThreadLocal`s have corresponding accessors?
+5. **Check propagation mode.** Is Reactor in `limited` or `auto`? Is the Spring Boot property right? Was the hook enabled before subscription?
+6. **Check capture/write placement.** Does `contextCapture()` run while the scope is still open? Is `contextWrite()` positioned where upstream operators read it?
+7. **Check parent–child linking.** Is the child Observation created while `parent` is active or linked explicitly via `parentObservation(parent)`?
+8. **Check lifecycle.** Are parent and child stopped too early or forgotten on cancel/error?
+9. **Check cleanup.** Is `ThreadLocal` restored to its previous value and cleared when Context lacks the key?
+10. **Check load and performance.** When automatic propagation is enabled, measure CPU/latency/throughput and allocations under representative load.
 
-## 27. Chọn cách propagation theo tình huống
+## 27. Choosing a propagation approach by scenario
 
-| Tình huống | Cách phù hợp |
+| Scenario | Appropriate approach |
 | --- | --- |
-| Code đồng bộ trong một thread | Observation.observe(...) hoặc Observation.scoped(...). |
-| ExecutorService / CompletableFuture | ContextExecutorService.wrap(...) hoặc ContextSnapshot.wrap(...). |
-| Spring @Async | ContextPropagatingTaskDecorator trên executor; dùng property nếu Boot auto-config hỗ trợ. |
-| Reactive code chỉ cần truyền dữ liệu | Reactor Context và contextWrite. |
-| Imperative caller bắt đầu reactive subscription | contextCapture() khi scope còn mở, hoặc ghi Context tường minh. |
-| Reactive chain cần ThreadLocal trong nhiều operator | Automatic context propagation. |
-| Chỉ cần ThreadLocal trong handle/tap | Limited/default mode có thể đủ. |
-| Đo toàn bộ reactive sequence | tap(Micrometer.observation(registry)). |
-| Tạo Observation con trong reactive chain | deferContextual + parentObservation(parent) + doFinally. |
+| Synchronous code on a single thread | `Observation.observe(...)` or `Observation.scoped(...)`. |
+| ExecutorService / CompletableFuture | `ContextExecutorService.wrap(...)` or `ContextSnapshot.wrap(...)`. |
+| Spring `@Async` | `ContextPropagatingTaskDecorator` on executor; use property if Boot auto-config supports it. |
+| Reactive code only needing to pass data | Reactor Context and `contextWrite`. |
+| Imperative caller starting a reactive subscription | `contextCapture()` while scope is open, or write Context explicitly. |
+| Reactive chain needing ThreadLocal across many operators | Automatic context propagation. |
+| Only needing ThreadLocal in `handle`/`tap` | Limited/default mode may be enough. |
+| Measuring a whole reactive sequence | `tap(Micrometer.observation(registry))`. |
+| Creating a child Observation inside a reactive chain | `deferContextual` + `parentObservation(parent)` + `doFinally`. |
 
-## 28. Cân nhắc hiệu năng và bảo mật
+## 28. Performance and security considerations
 
-Context propagation có chi phí. Mỗi lần chuyển thread hoặc chạy operator có thể cần chụp, đọc, khôi phục và dọn context. Automatic mode tiện lợi nhưng không mặc định là nhanh nhất cho mọi pipeline.
+Context propagation has a cost. Every thread switch or operator invocation may need to capture, read, restore, and clear context. Automatic mode is convenient, yet is not automatically the fastest for every pipeline.
 
-Nên:
+Do:
 
-- Chỉ đăng ký accessor cho context thực sự cần truyền.
-- Đo overhead bằng tải và số operator gần với production.
-- Dùng Reactor Context trực tiếp khi có thể, tránh đọc ThreadLocal không cần thiết.
-- Giữ task và callback ngắn; không đưa I/O blocking vào event loop.
-- Đảm bảo accessor xóa ThreadLocal khi giá trị không tồn tại.
-- Giữ vòng đời parent/child rõ ràng và dừng Observation đúng tín hiệu.
+- Register accessors only for contexts that actually need propagation.
+- Measure overhead with production-like load and operator counts.
+- Use Reactor Context directly when possible, avoiding unnecessary `ThreadLocal` reads.
+- Keep tasks and callbacks short; do not put blocking I/O on the event loop.
+- Ensure accessors clear `ThreadLocal` when no value is present.
+- Keep parent/child lifecycles clear and stop Observations on the right signals.
 
-Tránh:
+Avoid:
 
-- Dùng InheritableThreadLocal để thay cho context propagation trong thread pool.
-- Copy toàn bộ MDC hoặc mọi ThreadLocal tùy tiện mà không kiểm soát key.
-- Đưa access token, session secret hoặc dữ liệu cá nhân vào context dùng cho log/tracing.
-- Bật hook toàn cục từ code chạy theo request.
-- Mở một Observation scope trên một thread rồi đóng scope trên thread khác.
-- Dùng block() trong WebFlux event loop để kiểm tra hoặc “giữ” context.
+- Using `InheritableThreadLocal` as a substitute for context propagation in thread pools.
+- Copying all MDC or every `ThreadLocal` indiscriminately without key control.
+- Placing access tokens, session secrets, or personal data into contexts used for logging/tracing.
+- Enabling global hooks from per-request code.
+- Opening an Observation scope on one thread and closing it on another thread.
+- Calling `block()` on a WebFlux event loop to inspect or "hold" context.
 
-## 29. Checklist trước khi phát hành
+## 29. Pre-release checklist
 
-- [ ] Đã xác định chính xác ranh giới đổi thread hoặc subscription.
-- [ ] Đã phân biệt Observation, Scope, ThreadLocal và Reactor Context.
-- [ ] Đã đăng ký accessor cho Observation và các ThreadLocal tùy biến cần thiết.
-- [ ] Executor imperative đã được wrap hoặc có TaskDecorator.
-- [ ] Reactor Context có key Observation khi reactive chain cần parent.
-- [ ] Đã chọn limited hay automatic mode dựa trên yêu cầu thực tế.
-- [ ] Hook hoặc Spring Boot property được bật trước subscription.
-- [ ] contextCapture chỉ dùng khi subscription cần chụp ThreadLocal hiện có.
-- [ ] contextWrite được đặt đúng phía upstream của operator cần đọc.
-- [ ] Observation con được liên kết với parent đúng cách.
-- [ ] Publisher không bị bọc bằng Observation.observe() theo cách stop trước khi stream chạy xong.
-- [ ] Observation được stop trên complete, error và cancel.
-- [ ] ThreadLocal được khôi phục và xóa để không rò rỉ giữa request.
-- [ ] Đã kiểm tra trace ID, span ID, parent span ID và baggage.
-- [ ] Đã đo overhead propagation trong tải gần production.
+- [ ] Accurately identified thread-switch or subscription boundaries.
+- [ ] Distinguished Observation, Scope, `ThreadLocal`, and Reactor Context.
+- [ ] Registered accessors for Observation and required custom `ThreadLocal`s.
+- [ ] Imperative executors are wrapped or configured with a `TaskDecorator`.
+- [ ] Reactor Context holds the Observation key when reactive chains need a parent.
+- [ ] Selected `limited` or `auto` mode based on real requirements.
+- [ ] Hook or Spring Boot property is enabled prior to subscription.
+- [ ] `contextCapture` is used only when subscription needs to capture an active `ThreadLocal`.
+- [ ] `contextWrite` is placed appropriately upstream of operators that read it.
+- [ ] Child Observations are properly linked to their parent.
+- [ ] Publishers are not wrapped with `Observation.observe()` in a way that stops before the stream completes.
+- [ ] Observations are stopped on complete, error, and cancel.
+- [ ] `ThreadLocal` is restored and cleared so it does not leak across requests.
+- [ ] Verified trace ID, span ID, parent span ID, and baggage.
+- [ ] Measured propagation overhead under production-like load.
 
-Mất quan hệ quan sát khi đổi thread thường xuất phát từ việc dùng ThreadLocal vượt quá phạm vi của thread. Với executor, dùng snapshot/decorator để khôi phục context quanh task. Với Reactor, đặt dữ liệu vào Reactor Context và chỉ khôi phục ThreadLocal khi cần. Khi tạo Observation con, giữ parent rõ ràng và quản lý stop theo vòng đời bất đồng bộ. Ba bước đó giúp trace, log và metrics cùng mô tả đúng một thao tác xuyên suốt các thread và operator.
+Losing observation relationships on thread switches usually stems from using `ThreadLocal` beyond a single thread's scope. For executors, use snapshots/decorators to restore context around tasks. For Reactor, store data in Reactor Context and restore `ThreadLocal` only where needed. When creating child Observations, preserve parent links explicitly and tie `stop` to the asynchronous lifecycle. Those three practices keep traces, logs, and metrics describing the exact same operation across threads and operators.
 
-## Tài liệu tham khảo
+## References
 
 - [Micrometer Observation - Instrumentation and Context Propagation](https://docs.micrometer.io/micrometer/reference/observation/instrumenting.html)
 - [Micrometer Context Propagation - Purpose](https://docs.micrometer.io/context-propagation/reference/purpose.html)

@@ -1,14 +1,14 @@
-# minimumExpectedValue và maximumExpectedValue trong điều khiển độ chi tiết
+# minimumExpectedValue and maximumExpectedValue in Controlling Granularity
 
-Micrometer hỗ trợ thu thập phân phối của thời lượng và các đại lượng số thông qua histogram, percentile và service level objective (SLO). Hai cấu hình minimumExpectedValue và maximumExpectedValue xác định khoảng giá trị kỳ vọng mà histogram phân phối cần bao phủ. Chọn khoảng này phù hợp giúp cân bằng độ chi tiết của dữ liệu, chi phí bộ nhớ và số lượng time series.
+Micrometer supports collecting distributions of durations and numeric quantities through histograms, percentiles, and service level objectives (SLOs). The two settings `minimumExpectedValue` and `maximumExpectedValue` define the expected value range that the distribution histogram should cover. Choosing this range appropriately helps balance data granularity, memory cost, and time series count.
 
-Hai cấu hình này không phải ngưỡng kiểm tra dữ liệu đầu vào và cũng không thay thế SLO. Chúng định hướng phạm vi của histogram. Muốn biết request có vượt 300 ms hay không, hãy cấu hình một SLO boundary tương ứng; muốn từ chối payload quá lớn, hãy kiểm tra payload trong logic ứng dụng.
+These two settings are neither input validation thresholds nor replacements for SLOs. They guide the span of the histogram. If you want to know whether requests exceed 300 ms, configure a corresponding SLO boundary; if you want to reject oversized payloads, validate the payload in application logic.
 
-## 1. Histogram, bucket và độ chi tiết
+## 1. Histograms, buckets, and granularity
 
-Histogram chia miền giá trị thành các khoảng (bucket). Mỗi bucket cho biết có bao nhiêu quan sát nằm trong hoặc thấp hơn một ranh giới nhất định, tùy quy ước của backend. Từ các bucket, hệ thống giám sát có thể tính gần đúng phân vị như p90, p95 hoặc p99 trên tập dữ liệu được tổng hợp.
+A histogram divides a value domain into intervals (buckets). Each bucket indicates how many observations fall within or below a given boundary, depending on backend conventions. From those buckets, the monitoring system can approximate quantiles such as p90, p95, or p99 over the aggregated dataset.
 
-Ví dụ histogram thời gian xử lý request có thể có các ranh giới:
+For example, a request processing duration histogram might have boundaries:
 
 ~~~text
 <= 10 ms
@@ -21,34 +21,34 @@ Ví dụ histogram thời gian xử lý request có thể có các ranh giới:
 +Inf
 ~~~
 
-Nếu bucket quá thưa trong vùng latency quan trọng, phân vị có thể kém chính xác. Nếu tạo quá nhiều bucket trên một miền quá rộng, chi phí bộ nhớ, scrape, lưu trữ và truy vấn sẽ tăng.
+If buckets are too sparse in critical latency regions, quantiles can be inaccurate. If too many buckets are created across an overly wide domain, memory, scrape, storage, and query costs increase.
 
-minimumExpectedValue và maximumExpectedValue giúp giới hạn khoảng mà histogram percentile được thiết kế để bao phủ. Với percentile histogram, Micrometer tạo các bucket theo cấu hình và implementation của registry. Khoảng kỳ vọng càng rộng thường cần nhiều bucket hơn để bao phủ miền giá trị đó.
+`minimumExpectedValue` and `maximumExpectedValue` bound the range that a percentile histogram is designed to cover. For percentile histograms, Micrometer generates buckets according to configuration and registry implementation. A wider expected range generally requires more buckets to cover that domain.
 
-Có thể hình dung:
+You can visualize it as:
 
 ~~~text
-Miền giá trị đo được
+Measured value domain
 0 ------------------------------------------------------------>
 
-Khoảng kỳ vọng hẹp:
+Narrow expected range:
         [ min ---------------- max ]
-        bucket tập trung quanh vùng quan tâm
+        buckets focused around region of interest
 
-Khoảng kỳ vọng rộng:
+Wide expected range:
 [ min ----------------------------------------------------- max ]
-        cần bao phủ thêm nhiều giá trị ở vùng xa
+        needs to cover more values in distant regions
 ~~~
 
-Độ chi tiết không chỉ phụ thuộc min/max. Nó còn phụ thuộc thuật toán histogram, backend registry, cấu hình percentile histogram, các SLO boundary và cách backend tổng hợp bucket.
+Granularity does not depend on min/max alone. It also depends on the histogram algorithm, backend registry, percentile histogram configuration, SLO boundaries, and how the backend aggregates buckets.
 
-## 2. Ý nghĩa của minimumExpectedValue và maximumExpectedValue
+## 2. Meaning of minimumExpectedValue and maximumExpectedValue
 
 ### minimumExpectedValue
 
-minimumExpectedValue là giá trị thấp nhất mà ứng dụng dự kiến quan sát trong phân phối. Với Timer, giá trị được truyền dưới dạng Duration. Với DistributionSummary, giá trị được truyền theo đơn vị số mà summary đang ghi nhận.
+`minimumExpectedValue` is the lowest value the application expects to observe in the distribution. For `Timer`, the value is passed as a `Duration`. For `DistributionSummary`, the value is passed in the numeric unit the summary records.
 
-Ví dụ, nếu đo thời gian xử lý API và các request hợp lệ thường mất từ khoảng 1 ms trở lên:
+For example, when measuring API processing time where valid requests usually take around 1 ms or more:
 
 ~~~java
 Timer.builder("api.request.duration")
@@ -56,11 +56,11 @@ Timer.builder("api.request.duration")
     .register(registry);
 ~~~
 
-Nếu đặt min quá cao so với dữ liệu thực tế, vùng latency rất thấp có thể không được phân chia theo độ chi tiết mong muốn. Hãy chọn min dựa trên độ phân giải cần quan sát và dữ liệu thực tế, không dựa trên một con số tùy ý.
+If `min` is set too high relative to real data, the very low latency region may not be subdivided at the desired granularity. Choose `min` based on required observation resolution and real data, not an arbitrary number.
 
 ### maximumExpectedValue
 
-maximumExpectedValue là giá trị cao nhất mà ứng dụng dự kiến histogram cần bao phủ chi tiết.
+`maximumExpectedValue` is the highest value the application expects the histogram to cover in detail.
 
 ~~~java
 Timer.builder("api.request.duration")
@@ -68,27 +68,27 @@ Timer.builder("api.request.duration")
     .register(registry);
 ~~~
 
-Nếu request bình thường hoàn tất dưới 5 giây nhưng một số request có thể kéo dài đến vài phút, hãy cân nhắc liệu dashboard có cần phân biệt chi tiết vùng trên 5 giây hay không. Nếu có, cần tăng max hoặc thiết kế một metric chuyên biệt cho tác vụ dài.
+If normal requests finish under 5 seconds but some requests can last several minutes, consider whether dashboards need granular differentiation above 5 seconds. If so, increase `max` or design a dedicated metric for long-running tasks.
 
-Đặt max quá thấp có thể làm histogram không có đủ bucket chi tiết cho vùng latency cao. Các quan sát vượt phạm vi kỳ vọng không nên bị hiểu là đã bị validation từ chối hoặc bị xóa khỏi nghiệp vụ; min/max là cấu hình phân phối, không phải cơ chế giới hạn request. Với histogram Prometheus, bucket +Inf vẫn bao gồm các quan sát lớn hơn những bucket hữu hạn; tuy nhiên, histogram không có các ranh giới hữu hạn bổ sung để phân biệt chi tiết vùng trên max. Hành vi cụ thể của các thống kê khác phụ thuộc implementation và backend, nên cần xác minh output thực tế của registry đang dùng.
+Setting `max` too low can leave the histogram without enough detailed buckets in the high-latency region. Observations exceeding the expected range should not be assumed to have been rejected by validation or dropped from business logic; min/max are distribution settings, not a request-limiting mechanism. With Prometheus histograms, the `+Inf` bucket still includes observations larger than finite buckets; however, the histogram lacks additional finite boundaries to differentiate detail above `max`. Exact behavior of other statistics depends on implementation and backend, so verify actual registry output.
 
-### Min/max không phải hai ngưỡng SLO
+### Min/max are not two SLO thresholds
 
-Hai cấu hình này trả lời câu hỏi: “Histogram cần bao phủ khoảng giá trị nào?”
+These two settings answer the question: "What value range should the histogram cover?"
 
-SLO trả lời câu hỏi: “Có bao nhiêu lần quan sát nằm trong giới hạn nghiệp vụ cụ thể?”
+An SLO answers the question: "How many observations fall within a specific business limit?"
 
-Ví dụ:
+For example:
 
-- Min/max kỳ vọng: 1 ms đến 5 s để thiết lập miền histogram.
-- SLO: 100 ms, 300 ms và 1 s để theo dõi các ngưỡng latency quan trọng.
-- Validation: từ chối request nếu payload vượt kích thước cho phép; đây là quy tắc nghiệp vụ riêng.
+- Expected min/max: 1 ms to 5 s to establish the histogram domain.
+- SLO: 100 ms, 300 ms, and 1 s to track key latency thresholds.
+- Validation: reject a request if payload exceeds the allowed size; this is separate business logic.
 
-Không dùng maximumExpectedValue thay cho timeout hoặc validation. Một request mất 20 giây không tự động bị dừng chỉ vì histogram được cấu hình max 5 giây.
+Do not use `maximumExpectedValue` in place of timeouts or validation. A request taking 20 seconds is not automatically aborted just because the histogram has `max` configured at 5 seconds.
 
-## 3. Cấu hình cho Timer
+## 3. Configuration for Timer
 
-Timer ghi nhận thời lượng và số lần hoàn tất. Các giá trị min/max của Timer được cấu hình bằng Duration để tránh nhầm lẫn đơn vị.
+`Timer` records durations and completion counts. A Timer's min/max values are configured using `Duration` to avoid unit confusion.
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -97,23 +97,23 @@ import io.micrometer.core.instrument.Timer;
 import java.time.Duration;
 
 Timer requestTimer = Timer.builder("api.request.duration")
-    .description("Thời gian xử lý request API")
+    .description("API request processing time")
     .publishPercentileHistogram()
     .minimumExpectedValue(Duration.ofMillis(1))
     .maximumExpectedValue(Duration.ofSeconds(5))
     .register(registry);
 ~~~
 
-Ở đây:
+Here:
 
-- publishPercentileHistogram() yêu cầu registry xuất histogram bucket có thể được backend tổng hợp.
-- minimumExpectedValue(...) thiết lập cận dưới kỳ vọng.
-- maximumExpectedValue(...) thiết lập cận trên kỳ vọng.
-- register(registry) đăng ký meter với registry.
+- `publishPercentileHistogram()` asks the registry to export histogram buckets that can be aggregated by the backend.
+- `minimumExpectedValue(...)` sets the expected lower bound.
+- `maximumExpectedValue(...)` sets the expected upper bound.
+- `register(registry)` registers the meter with the registry.
 
-Nếu dùng Timer cho thời gian xử lý API, hãy dùng cùng một đơn vị trong tư duy vận hành, chẳng hạn milliseconds khi đọc dashboard, dù API Java nhận Duration. Micrometer và registry sẽ xử lý quy ước đơn vị khi xuất dữ liệu.
+When using `Timer` for API processing duration, keep a consistent unit in operational thinking—such as milliseconds when reading dashboards—even though the Java API accepts `Duration`. Micrometer and the registry handle unit conventions upon export.
 
-Có thể bổ sung SLO boundary:
+SLO boundaries can be added:
 
 ~~~java
 Timer requestTimer = Timer.builder("api.request.duration")
@@ -128,18 +128,18 @@ Timer requestTimer = Timer.builder("api.request.duration")
     .register(registry);
 ~~~
 
-SLO boundaries là các ranh giới bổ sung có chủ đích. Chúng không thay thế miền histogram và cũng không có nghĩa chỉ những giá trị này mới được ghi nhận.
+SLO boundaries are deliberate additional boundaries. They do not replace the histogram domain, nor do they mean only those values are recorded.
 
-## 4. Cấu hình cho DistributionSummary
+## 4. Configuration for DistributionSummary
 
-DistributionSummary đo phân phối của đại lượng số không phải thời lượng, ví dụ kích thước payload, số bản ghi trong batch hoặc dung lượng dữ liệu. Giá trị min/max được truyền theo cùng đơn vị mà ứng dụng ghi vào summary.
+`DistributionSummary` measures the distribution of a non-duration numeric quantity, such as payload size, batch record count, or data volume. Min/max values are passed in the same unit the application records into the summary.
 
 ~~~java
 import io.micrometer.core.instrument.DistributionSummary;
 
 DistributionSummary payloadSize = DistributionSummary
     .builder("api.request.payload.size")
-    .description("Kích thước payload request")
+    .description("Request payload size")
     .baseUnit("bytes")
     .publishPercentileHistogram()
     .minimumExpectedValue(128)
@@ -147,15 +147,15 @@ DistributionSummary payloadSize = DistributionSummary
     .register(registry);
 ~~~
 
-Trong ví dụ, min là 128 bytes và max là 1 MiB (1.048.576 bytes). Giá trị ghi nhận phải dùng cùng đơn vị:
+In this example, `min` is 128 bytes and `max` is 1 MiB (1,048,576 bytes). Recorded values must use the same unit:
 
 ~~~java
 payloadSize.record(requestBody.length);
 ~~~
 
-Nếu baseUnit là bytes nhưng code ghi số kilobytes, histogram sẽ bị diễn giải sai về quy mô. Base unit là metadata mô tả, không tự chuyển đổi số đã ghi. Hãy thống nhất đơn vị trong code, min/max, SLO và dashboard.
+If `baseUnit` is bytes but the code records kilobytes, the histogram will be misinterpreted in scale. Base unit is descriptive metadata and does not automatically convert recorded numbers. Keep units consistent across code, min/max, SLOs, and dashboards.
 
-DistributionSummary cũng có thể khai báo SLO bằng các ngưỡng số:
+`DistributionSummary` can also declare SLOs using numeric thresholds:
 
 ~~~java
 DistributionSummary payloadSize = DistributionSummary
@@ -168,64 +168,64 @@ DistributionSummary payloadSize = DistributionSummary
     .register(registry);
 ~~~
 
-Các ngưỡng lần lượt là 16 KiB, 64 KiB và 256 KiB nếu ứng dụng ghi bytes. Chọn ngưỡng dựa trên câu hỏi vận hành, chẳng hạn tỷ lệ payload nằm trong giới hạn khuyến nghị.
+The thresholds are 16 KiB, 64 KiB, and 256 KiB respectively if the application records bytes. Pick thresholds based on operational questions, such as the ratio of payloads within a recommended limit.
 
-## 5. Chọn khoảng kỳ vọng từ dữ liệu thực tế
+## 5. Selecting the expected range from real data
 
-Không nên chọn min/max chỉ dựa trên giá trị lớn nhất từng thấy. Một outlier bất thường có thể làm miền histogram rộng hơn nhiều và tăng chi phí bucket cho mọi quan sát.
+Do not pick min/max solely from the largest value ever seen. A single unusual outlier can make the histogram domain much wider and raise bucket costs for every observation.
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. Thu thập dữ liệu ban đầu với cấu hình phù hợp hoặc xem dữ liệu đo đã có.
-2. Xác định vùng thường gặp, vùng cần phân biệt và vùng tail quan trọng.
-3. Chọn min đủ thấp để quan sát các giá trị nhỏ có ý nghĩa.
-4. Chọn max đủ cao để bao phủ vùng tail cần chẩn đoán.
-5. Bổ sung SLO boundaries tại các ngưỡng nghiệp vụ cần theo dõi.
-6. Kiểm tra số bucket, số time series, bộ nhớ và thời gian scrape sau khi triển khai.
-7. Điều chỉnh từ dữ liệu vận hành, không mở rộng miền một cách mặc định.
+1. Collect initial data with a reasonable setup or review existing measurement data.
+2. Identify the common region, regions requiring differentiation, and critical tail regions.
+3. Choose `min` low enough to observe meaningful small values.
+4. Choose `max` high enough to cover the tail needing diagnosis.
+5. Add SLO boundaries at business thresholds requiring monitoring.
+6. Inspect bucket counts, time series counts, memory, and scrape duration after deployment.
+7. Tune based on operational data rather than widening the range by default.
 
-Ví dụ với API đọc dữ liệu, phân phối quan sát được như sau:
+For example, with a read API, the observed distribution is as follows:
 
-| Vùng latency | Tỷ lệ quan sát |
+| Latency region | Observation share |
 |---|---:|
 | 1–50 ms | 35% |
 | 50–100 ms | 40% |
 | 100–300 ms | 20% |
 | 300 ms–1 s | 4% |
-| 1–5 s | 0,9% |
-| Trên 5 s | 0,1% |
+| 1–5 s | 0.9% |
+| Over 5 s | 0.1% |
 
-Nếu mục tiêu là theo dõi p95 và p99 của API, khoảng 1 ms đến 5 s có thể là điểm bắt đầu hợp lý. Tuy nhiên, 0,1% request trên 5 s vẫn có thể rất quan trọng nếu đó là lỗi nghẽn. Cần kiểm tra liệu các request tail có cần thêm một metric riêng, cảnh báo theo timeout hoặc LongTaskTimer hay không.
+If the goal is tracking the API's p95 and p99, a range of 1 ms to 5 s can be a reasonable starting point. However, the 0.1% of requests over 5 s can still matter if they represent stalling errors. Evaluate whether tail requests need a separate metric, timeout alerting, or a `LongTaskTimer`.
 
-Với payload, hãy xem kích thước tối thiểu, median, p95, p99 và giới hạn nghiệp vụ. Một miền 128 bytes đến 1 MiB có thể phù hợp với API upload nhỏ; với endpoint nhận file lớn, cần khoảng khác. Không sao chép cùng một min/max cho tất cả meter.
+For payloads, inspect minimum size, median, p95, p99, and business limits. A range of 128 bytes to 1 MiB may fit small upload APIs; endpoints receiving large files require a different range. Do not copy the same min/max across all meters.
 
-## 6. Min/max ảnh hưởng đến chi phí như thế nào?
+## 6. How do min/max affect cost?
 
-Histogram tạo nhiều bucket để mô tả phân phối. Với backend dạng time series như Prometheus, mỗi bucket thường tạo thêm series cho từng tổ hợp tên metric và tag. Khi có nhiều tag, số series tăng theo tích số giá trị của các chiều.
+Histograms create many buckets to describe distributions. With time-series backends like Prometheus, each bucket typically adds a series for every combination of metric name and tags. When multiple tags exist, series counts multiply across the values of each dimension.
 
-Ví dụ một histogram có:
+For example, a histogram has:
 
-- 20 bucket.
-- 4 giá trị method.
-- 5 giá trị status.
-- 3 giá trị region.
+- 20 buckets.
+- 4 method values.
+- 5 status values.
+- 3 region values.
 
-Số series bucket xấp xỉ 20 × 4 × 5 × 3 = 1.200, chưa tính các series count, sum và các thống kê khác. Đây là ví dụ minh họa cách cardinality nhân lên; số bucket thực tế phụ thuộc registry, cấu hình và các SLO boundaries.
+The number of bucket series is roughly 20 × 4 × 5 × 3 = 1,200, excluding count, sum, and other statistics series. This illustrates how cardinality multiplies; exact bucket counts depend on the registry, configuration, and SLO boundaries.
 
-Mở rộng khoảng min/max có thể làm tăng số bucket được sinh ra để bao phủ miền rộng hơn. Cùng lúc, thêm tag có cardinality cao có thể nhân số series lên nhiều lần. Vì vậy, hãy điều chỉnh range và tag như hai phần của cùng một ngân sách cardinality.
+Widening the min/max range can increase the number of generated buckets to cover the broader domain. At the same time, adding high-cardinality tags can multiply series counts many times over. Therefore, tune range and tags as two parts of the same cardinality budget.
 
-Các cách giảm chi phí:
+Ways to reduce cost:
 
-- Chỉ bật percentile histogram cho meter cần phân tích phân vị.
-- Chọn min/max phù hợp với miền giá trị có ý nghĩa.
-- Giữ số tag value hữu hạn và ổn định.
-- Chỉ thêm SLO boundary phục vụ quyết định vận hành.
-- Không thêm ID, URL đầy đủ hoặc nội dung request vào tag.
-- Theo dõi số series và chi phí lưu trữ sau khi triển khai.
+- Enable percentile histograms only on meters needing quantile analysis.
+- Choose min/max suited to the meaningful value domain.
+- Keep tag value counts finite and stable.
+- Add SLO boundaries only when serving operational decisions.
+- Never put IDs, full URLs, or request contents into tags.
+- Monitor series count and storage cost after deployment.
 
-## 7. Cấu hình theo từng meter với Spring Boot
+## 7. Per-meter configuration with Spring Boot
 
-Spring Boot Actuator cho phép cấu hình phân phối theo tên meter qua các thuộc tính metrics. Ví dụ với HTTP server requests:
+Spring Boot Actuator allows configuring distributions per meter name via metrics properties. Example for HTTP server requests:
 
 ~~~properties
 management.metrics.distribution.percentiles-histogram.http.server.requests=true
@@ -234,19 +234,19 @@ management.metrics.distribution.maximum-expected-value.http.server.requests=5s
 management.metrics.distribution.slo.http.server.requests=100ms,300ms,1s
 ~~~
 
-Các thuộc tính trên:
+These properties:
 
-- Bật percentile histogram cho meter http.server.requests.
-- Đặt khoảng kỳ vọng từ 1 ms đến 5 s.
-- Thêm các SLO boundary 100 ms, 300 ms và 1 s.
+- Enable percentile histograms for the `http.server.requests` meter.
+- Set the expected range from 1 ms to 5 s.
+- Add SLO boundaries at 100 ms, 300 ms, and 1 s.
 
-Cú pháp và tên property cần được đối chiếu với phiên bản Spring Boot đang dùng. Nếu cấu hình không có tác dụng, hãy kiểm tra property binding, tên meter thực tế và endpoint metrics thay vì giả định auto-configuration đã áp dụng thành công.
+Syntax and property names must be verified against the Spring Boot version in use. If settings have no effect, check property binding, actual meter name, and the metrics endpoint instead of assuming auto-configuration applied successfully.
 
-Với meter tùy chỉnh, có thể cấu hình trực tiếp trong builder hoặc dùng MeterFilter/DistributionStatisticConfig khi cần áp dụng chính sách tập trung. Tránh vừa cấu hình cùng một meter bằng nhiều cơ chế nếu không hiểu thứ tự và cách merge các cấu hình.
+For custom meters, configure directly in the builder or use `MeterFilter`/`DistributionStatisticConfig` when applying centralized policy. Avoid configuring the same meter via multiple mechanisms unless you understand their precedence and merging behavior.
 
-## 8. Cấu hình tập trung bằng MeterFilter
+## 8. Centralized configuration using MeterFilter
 
-Khi cần áp dụng range cho một nhóm meter, có thể dùng filter để bổ sung distribution config khi đăng ký. Ví dụ dưới đây minh họa ý tưởng cấu hình histogram cho một DistributionSummary cụ thể:
+When a range needs to be applied to a group of meters, a filter can supply distribution config at registration time. The example below illustrates configuring a histogram for a specific `DistributionSummary`:
 
 ~~~java
 import io.micrometer.core.instrument.Meter;
@@ -274,33 +274,33 @@ registry.config().meterFilter(
 );
 ~~~
 
-Ví dụ này minh họa cách gắn cấu hình phân phối trong giai đoạn đăng ký meter. Giá trị min/max là số theo đơn vị mà DistributionSummary ghi nhận, ở ví dụ này là bytes.
+This example illustrates attaching distribution configuration during meter registration. The min/max values are numbers in the unit recorded by `DistributionSummary`—bytes in this case.
 
-Filter phải được đăng ký trước khi meter được tạo. Một meter đã tồn tại không được cấu hình lại chỉ vì filter mới được thêm vào registry. Với ứng dụng Spring Boot, cấu hình qua thuộc tính hoặc customizer được khởi tạo sớm thường dễ quản lý hơn.
+Filters must be registered before the meter is created. An existing meter is not reconfigured simply because a new filter is added to the registry. In Spring Boot applications, configuring via properties or an early-initialized customizer is usually easier to manage.
 
-Nếu dùng filter cho nhiều meter, hãy kiểm tra điều kiện theo tên và loại meter để không áp dụng cùng một khoảng số cho các đại lượng có đơn vị khác nhau. Ví dụ 5.000 có thể là milliseconds trong một metric duration, nhưng là bytes trong một DistributionSummary.
+If applying a filter across multiple meters, check conditions on meter name and type so you do not apply the same numeric range to quantities with different units. For example, 5,000 could mean milliseconds in a duration metric, but bytes in a `DistributionSummary`.
 
-## 9. Phân biệt histogram, percentile và SLO
+## 9. Distinguishing histograms, percentiles, and SLOs
 
-Ba khái niệm này liên quan nhưng không đồng nghĩa:
+These three mechanisms are related but not synonymous:
 
-| Cơ chế | Ý nghĩa | Phù hợp khi |
+| Mechanism | Meaning | Suitable when |
 |---|---|---|
-| Percentile histogram | Xuất bucket để backend tính phân vị trên dữ liệu tổng hợp | Cần p95/p99 có thể tổng hợp giữa nhiều instance |
-| Client-side percentile | Tính phân vị tại từng process/registry | Cần phân vị cục bộ, chấp nhận không gộp chính xác giữa instance |
-| SLO boundary | Thêm ranh giới cụ thể để đếm số quan sát đáp ứng ngưỡng | Cần đo tỷ lệ request dưới 100 ms hoặc payload dưới 64 KiB |
+| Percentile histogram | Exports buckets so the backend computes quantiles on aggregated data | Need p95/p99 aggregable across multiple instances |
+| Client-side percentile | Computes quantiles per process/registry | Need local quantiles and accept inability to accurately aggregate across instances |
+| SLO boundary | Adds specific boundaries to count observations meeting a threshold | Need to measure ratio of requests under 100 ms or payloads under 64 KiB |
 
-minimumExpectedValue và maximumExpectedValue chủ yếu định hình miền bucket của histogram phân phối. Chúng không tự tạo ra một SLO và cũng không đảm bảo p99 nằm trong miền kỳ vọng.
+`minimumExpectedValue` and `maximumExpectedValue` primarily shape the bucket domain of distribution histograms. They do not create an SLO on their own, nor do they guarantee p99 lies within the expected range.
 
-Khi dùng Prometheus, histogram bucket có thể được tổng hợp qua các instance rồi tính quantile bằng histogram_quantile(...). Khi dùng client-side percentile, mỗi instance tính phân vị cục bộ; không lấy trung bình các p99 cục bộ để suy ra p99 toàn hệ thống.
+With Prometheus, histogram buckets can be aggregated across instances and then evaluated with `histogram_quantile(...)`. With client-side percentiles, each instance computes quantiles locally; do not average local p99s to derive the system-wide p99.
 
-Nếu cần SLO chính xác theo ngưỡng, hãy khai báo boundary cụ thể và xác minh backend có xuất các bucket tương ứng. Đừng suy ra tỷ lệ đáp ứng SLO từ một p95 duy nhất.
+If exact SLOs by threshold are needed, declare specific boundaries and verify the backend exports the corresponding buckets. Do not infer an SLO compliance rate from a single p95 value.
 
-## 10. Kiểm thử cấu hình range
+## 10. Testing range configuration
 
-Có thể kiểm thử meter bằng SimpleMeterRegistry để xác nhận builder đăng ký được meter và các lần ghi nhận hoạt động. Tuy nhiên, SimpleMeterRegistry không mô phỏng đầy đủ cách backend histogram thực tế tạo và xuất bucket. Muốn xác minh số bucket hoặc tên series, hãy dùng registry tương ứng với backend trong integration test.
+Meters can be tested with `SimpleMeterRegistry` to confirm the builder registers the meter and recordings work. However, `SimpleMeterRegistry` does not fully simulate how real backend histograms generate and export buckets. To verify bucket counts or series names, use the registry corresponding to the backend in integration tests.
 
-Ví dụ kiểm thử Timer ghi nhận thời lượng:
+Example testing a Timer recording durations:
 
 ~~~java
 import io.micrometer.core.instrument.Timer;
@@ -334,42 +334,41 @@ class DistributionRangeTest {
 }
 ~~~
 
-Kiểm thử này xác minh việc ghi nhận thời lượng và count. Nó không chứng minh percentile histogram có số bucket hoặc độ phân giải mong muốn.
+This test verifies duration recording and count. It does not prove the percentile histogram has the desired bucket count or resolution.
 
-Integration test với registry Prometheus nên xác minh:
+Integration tests with a Prometheus registry should verify:
 
-- Histogram bucket được xuất cho meter cần đo.
-- Các SLO boundary xuất hiện đúng.
-- Các giá trị gần min, trong miền và vượt max được phản ánh theo hành vi registry dự kiến.
-- Số series không vượt ngân sách.
-- Truy vấn p95/p99 hoạt động khi tổng hợp nhiều instance.
+- Histogram buckets are exported for the target meter.
+- SLO boundaries appear accurately.
+- Values near min, inside the range, and above max behave according to expected registry behavior.
+- Series count stays within budget.
+- p95/p99 queries work when aggregating across multiple instances.
 
-## 11. Các lỗi thường gặp
+## 11. Common pitfalls
 
-- **Coi min/max là validation:** chúng cấu hình miền thống kê; không tự từ chối request hoặc payload.
-- **Đặt max quá thấp:** tail latency có thể không có đủ độ chi tiết để chẩn đoán.
-- **Đặt min quá cao:** mất độ phân giải ở vùng giá trị thấp có ý nghĩa.
-- **Dùng cùng range cho mọi meter:** thời lượng, byte và số phần tử có đơn vị cùng miền khác nhau.
-- **Nhầm range với SLO:** min/max không thay thế các boundary nghiệp vụ.
-- **Bật histogram cho tất cả meter:** số bucket và time series có thể tăng đáng kể.
-- **Quên bật percentile histogram:** cấu hình min/max không tự bảo đảm backend có bucket để tính quantile.
-- **Không thống nhất đơn vị:** baseUnit mô tả số đo, không tự chuyển đổi dữ liệu đã ghi.
-- **Chỉ kiểm thử bằng SimpleMeterRegistry:** không xác minh được đầy đủ định dạng bucket của backend thực tế.
-- **Sửa range sau khi meter đã đăng ký:** builder hoặc filter mới không cấu hình lại meter đang tồn tại; cần cấu hình trước đăng ký hoặc triển khai thay đổi có kiểm soát.
+- **Treating min/max as validation:** they configure the statistical domain; they do not reject requests or payloads.
+- **Setting max too low:** tail latency may lack sufficient granularity for diagnosis.
+- **Setting min too high:** loses resolution in meaningful low-value regions.
+- **Using the same range for every meter:** durations, bytes, and item counts have different units and ranges.
+- **Confusing range with SLOs:** min/max do not replace business boundaries.
+- **Enabling histograms on all meters:** bucket and time series counts can grow substantially.
+- **Forgetting to enable percentile histograms:** setting min/max alone does not guarantee the backend receives buckets for quantile calculation.
+- **Inconsistent units:** `baseUnit` describes the measurement; it does not automatically convert recorded data.
+- **Testing only with `SimpleMeterRegistry`:** does not fully verify the bucket format of the real backend.
+- **Modifying range after meter registration:** a new builder or filter does not reconfigure an already-registered meter; configure prior to registration or roll out changes cleanly.
 
-## 12. Checklist lựa chọn và triển khai
+## 12. Selection and implementation checklist
 
-- [ ] Xác định đại lượng và đơn vị của meter.
-- [ ] Bật histogram khi thực sự cần phân tích phân vị trên backend.
-- [ ] Chọn minimumExpectedValue đủ thấp cho vùng quan sát quan trọng.
-- [ ] Chọn maximumExpectedValue đủ cao cho tail cần chẩn đoán.
-- [ ] Bổ sung SLO boundary riêng cho ngưỡng nghiệp vụ.
-- [ ] Ước lượng số bucket và time series theo cardinality tag.
-- [ ] Cấu hình range trước khi meter được đăng ký.
-- [ ] Kiểm tra hành vi của giá trị nằm ngoài khoảng kỳ vọng trên registry thực tế.
-- [ ] Dùng Duration cho Timer và cùng đơn vị số cho DistributionSummary.
-- [ ] Xác minh bucket, SLO và truy vấn p95/p99 trong integration test.
-- [ ] Theo dõi chi phí scrape, bộ nhớ và lưu trữ sau triển khai.
+- [ ] Identify the meter's quantity and unit.
+- [ ] Enable histograms only when quantile analysis on the backend is genuinely needed.
+- [ ] Choose `minimumExpectedValue` low enough for important observation regions.
+- [ ] Choose `maximumExpectedValue` high enough for tails requiring diagnosis.
+- [ ] Add separate SLO boundaries for business thresholds.
+- [ ] Estimate bucket and time series counts based on tag cardinality.
+- [ ] Configure the range before meters are registered.
+- [ ] Verify behavior of values outside the expected range on the real registry.
+- [ ] Use `Duration` for `Timer` and the same numeric unit for `DistributionSummary`.
+- [ ] Verify buckets, SLOs, and p95/p99 queries in integration tests.
+- [ ] Monitor scrape, memory, and storage costs after deployment.
 
-Chọn minimumExpectedValue và maximumExpectedValue dựa trên phân phối quan sát và vùng cần chẩn đoán. Khoảng hợp lý giúp histogram tập trung tài nguyên vào các giá trị có ý nghĩa, trong khi SLO boundary diễn đạt các ngưỡng vận hành cụ thể. Kết hợp range, tag và kiểm thử backend sẽ giúp metrics vừa đủ chi tiết vừa kiểm soát được chi phí.
-
+Choose `minimumExpectedValue` and `maximumExpectedValue` based on observed distributions and the regions requiring diagnosis. A reasonable range helps histograms focus resources on meaningful values, while SLO boundaries express concrete operational thresholds. Combining range, tags, and backend testing keeps metrics sufficiently detailed while keeping costs controlled.

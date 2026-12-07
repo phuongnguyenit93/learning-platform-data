@@ -1,39 +1,39 @@
-# Khi nào dùng phép đo đọc từ bộ thống kê có sẵn của đối tượng
+# When to Use Meters That Read from an Object's Existing Statistics
 
-## Function meter đọc số liệu đã được đối tượng duy trì
+## Function meters read metrics already maintained by an object
 
-Micrometer cung cấp **function meter** để lấy số liệu từ các hàm đọc trên một đối tượng có sẵn. Thay vì gọi Micrometer mỗi khi một sự kiện xảy ra, registry đọc các bộ thống kê mà đối tượng nguồn đã tích lũy khi thu thập metrics.
+Micrometer provides **function meters** to retrieve metrics from reader functions on an existing object. Instead of calling Micrometer every time an event occurs, the registry reads the statistics that the source object has already accumulated when collecting metrics.
 
-Hai loại function meter thường dùng là:
+The two commonly used function meter types are:
 
-- **FunctionCounter:** đọc một giá trị đếm tích lũy, chẳng hạn tổng số cache hit, số message đã nhận hoặc số lần một thư viện thực hiện thao tác.
-- **FunctionTimer:** đọc số lần hoàn tất và tổng thời gian tích lũy của các thao tác từ một đối tượng đã tự thống kê.
+- **FunctionCounter:** reads a cumulative count value, such as the total number of cache hits, the number of messages received, or the number of times a library performs an operation.
+- **FunctionTimer:** reads the completion count and cumulative total time of operations from an object that already tracks its own statistics.
 
-Cách này hữu ích khi thư viện hoặc thành phần nền tảng đã cung cấp số liệu thống kê đáng tin cậy, nhưng không phát callback cho từng sự kiện để ứng dụng ghi vào Counter hoặc Timer thông thường. Ứng dụng chỉ cần cung cấp đối tượng nguồn và các hàm đọc giá trị.
+This approach is useful when a library or underlying component already provides reliable statistical metrics, but does not emit per-event callbacks for the application to record into a standard Counter or Timer. The application only needs to provide the source object and the value-reader functions.
 
-Function meter phù hợp với mô hình **đọc thống kê có sẵn**. Nó không tạo ra lịch sử sự kiện mới, không lưu từng observation vào Micrometer và không thay thế đối tượng nguồn chịu trách nhiệm cập nhật số liệu.
+Function meters fit the model of **reading existing statistics**. They do not create a new event history, do not store individual observations in Micrometer, and do not replace the source object responsible for updating the metrics.
 
-## Khi nào nên chọn function meter?
+## When should you choose a function meter?
 
-Nên cân nhắc function meter khi có đủ các điều kiện sau:
+Consider a function meter when all of the following conditions are met:
 
-1. Đối tượng nguồn đã duy trì thống kê tích lũy trong quá trình hoạt động.
-2. Ứng dụng có thể đọc các giá trị đó qua những hàm ổn định, nhẹ và an toàn khi thu thập.
-3. Các giá trị có ngữ nghĩa phù hợp với FunctionCounter hoặc FunctionTimer.
-4. Giá trị đếm và tổng thời gian không giảm trong vòng đời của meter.
-5. Đối tượng nguồn được giữ sống đủ lâu để registry tiếp tục đọc.
+1. The source object already maintains cumulative statistics during operation.
+2. The application can read those values through stable, lightweight, and collection-safe functions.
+3. The values have semantics compatible with FunctionCounter or FunctionTimer.
+4. The count and total time values do not decrease over the lifetime of the meter.
+5. The source object is kept alive long enough for the registry to continue reading it.
 
-Ví dụ, một thư viện cache có thể cung cấp tổng số hit và miss; một client thư viện có thể cung cấp số lần gọi và tổng thời gian gọi; một bộ xử lý có thể duy trì tổng số bản ghi đã hoàn tất. Nếu những thống kê đó đã tồn tại, function meter giúp xuất chúng mà không phải duy trì một bộ đếm Micrometer song song.
+For example, a cache library may provide total hit and miss counts; a client library may provide call count and total call duration; a processor may maintain the total number of completed records. If those statistics already exist, function meters help export them without maintaining a parallel Micrometer counter.
 
-Không nên dùng function meter chỉ vì có thể đọc được một số nguyên từ đối tượng. Nếu giá trị biểu diễn trạng thái hiện tại và có thể tăng giảm, Gauge phù hợp hơn. Nếu ứng dụng kiểm soát trực tiếp từng sự kiện hoặc thời lượng, Counter và Timer thông thường thường rõ ràng hơn.
+Do not use a function meter just because an integer can be read from an object. If the value represents current state and can both increase and decrease, a Gauge is more appropriate. If the application directly controls each event or duration, a standard Counter and Timer are usually clearer.
 
-## FunctionCounter: đọc bộ đếm tích lũy
+## FunctionCounter: reading a cumulative counter
 
-### Nguyên lý
+### Principle
 
-**FunctionCounter** đọc một giá trị số từ đối tượng nguồn và biểu diễn nó như một bộ đếm tăng đơn điệu. Micrometer lấy giá trị qua hàm được cung cấp khi registry thu thập metrics.
+**FunctionCounter** reads a numeric value from a source object and represents it as a monotonically increasing counter. Micrometer retrieves the value through the supplied function when the registry collects metrics.
 
-Ví dụ, đối tượng thống kê đã có tổng số request:
+For example, a statistics object already tracks the total number of requests:
 
 ~~~java
 public final class RequestStats {
@@ -49,7 +49,7 @@ public final class RequestStats {
 }
 ~~~
 
-Đăng ký FunctionCounter trên đối tượng đó:
+Register a FunctionCounter on that object:
 
 ~~~java
 RequestStats stats = new RequestStats();
@@ -59,48 +59,48 @@ FunctionCounter.builder(
         stats,
         RequestStats::totalRequests
     )
-    .description("Tong so request da tiep nhan")
+    .description("Total number of requests received")
     .baseUnit("requests")
     .register(registry);
 ~~~
 
-Khi request đến, thành phần sở hữu RequestStats cập nhật số liệu bằng requestReceived. Micrometer không cần nhận thêm một lệnh increment cho mỗi request. Khi scrape hoặc collect, function meter đọc totalRequests từ đối tượng nguồn.
+When a request arrives, the component owning RequestStats updates the metric via requestReceived. Micrometer does not need an additional increment call per request. During scraping or collection, the function meter reads totalRequests from the source object.
 
-Nếu giá trị tăng từ 100 lên 125 giữa hai lần thu thập, backend nhận được các giá trị tích lũy tương ứng. Backend có thể tính tốc độ dựa trên chênh lệch giữa các mẫu theo thời gian.
+If the value increases from 100 to 125 between two collections, the backend receives the corresponding cumulative values. The backend can calculate the rate based on the difference between samples over time.
 
-### Giá trị phải tăng đơn điệu
+### Values must increase monotonically
 
-FunctionCounter có semantics của một bộ đếm tích lũy. Giá trị trả về phải không giảm trong vòng đời của meter. Nếu hàm đọc trả về 100 ở lần thu thập trước rồi 20 ở lần sau do đối tượng bị reset, dữ liệu không còn tuân thủ semantics counter.
+FunctionCounter has the semantics of a cumulative counter. The returned value must not decrease over the lifetime of the meter. If the reader function returns 100 on the previous collection and 20 on the next because the object was reset, the data no longer adheres to counter semantics.
 
-Một số backend có thể xem mức giảm là counter reset, nhưng việc reset đối tượng giữa vòng đời meter có thể khiến rate, tổng số hoặc cảnh báo trở nên khó diễn giải. Không nên dựa vào backend để sửa một nguồn dữ liệu có semantics không nhất quán.
+Some backends may treat a decrease as a counter reset, but resetting the object mid-meter-lifetime can make rates, totals, or alerts difficult to interpret. You should not rely on the backend to fix a data source with inconsistent semantics.
 
-Nếu đối tượng nguồn có thể reset, có các lựa chọn:
+If the source object can reset, there are several options:
 
-- Dùng Gauge nếu giá trị thực sự là trạng thái hiện tại có thể tăng và giảm.
-- Tạo một vòng đời meter mới với danh tính phù hợp khi một bộ thống kê mới thực sự bắt đầu, đồng thời kiểm soát tag để không tạo cardinality không giới hạn.
-- Giữ bộ đếm tích lũy qua các lần reset của thành phần nếu nghiệp vụ yêu cầu tổng số liên tục.
-- Dùng Counter thông thường nếu ứng dụng có thể ghi nhận từng sự kiện và cần kiểm soát rõ lifecycle của bộ đếm.
+- Use a Gauge if the value is truly current state that can increase and decrease.
+- Create a new meter lifecycle with an appropriate identity when a new statistics set actually begins, while controlling tags so you do not create unbounded cardinality.
+- Keep the cumulative counter across component resets if business requirements call for a continuous total.
+- Use a standard Counter if the application can record each event and needs explicit control over the counter's lifecycle.
 
-Không đưa ID ngẫu nhiên hoặc generation duy nhất vào tag mỗi lần reset chỉ để né vấn đề counter giảm. Cách đó có thể tạo ra vô số time series.
+Do not put random IDs or unique generations into tags on every reset just to work around a decreasing counter. That approach can create an unbounded number of time series.
 
-### Không gọi increment trên FunctionCounter
+### Do not call increment on FunctionCounter
 
-FunctionCounter được cập nhật thông qua đối tượng nguồn. Ứng dụng không tăng trực tiếp FunctionCounter bằng increment như Counter thông thường.
+FunctionCounter is updated through the source object. The application does not directly increment a FunctionCounter with increment like a standard Counter.
 
-Nếu vừa cập nhật đối tượng nguồn vừa tăng một Counter khác cho cùng một sự kiện, hai số liệu có thể bị ghi trùng hoặc lệch nhau khi một nhánh xử lý quên cập nhật. Hãy chọn một nguồn sự thật cho số đếm.
+If you both update the source object and increment another Counter for the same event, the two metrics may be double-counted or drift out of sync if a code branch forgets to update one. Choose a single source of truth for the count.
 
-## FunctionTimer: đọc count và tổng thời gian tích lũy
+## FunctionTimer: reading cumulative count and total time
 
-### Nguyên lý
+### Principle
 
-**FunctionTimer** lấy hai thống kê từ một đối tượng nguồn:
+**FunctionTimer** retrieves two statistics from a source object:
 
-- Số lần thao tác đã hoàn tất.
-- Tổng thời gian tích lũy của những thao tác đó.
+- The number of completed operations.
+- The cumulative total time of those operations.
 
-Đối tượng nguồn phải tự cập nhật hai giá trị này. Micrometer đọc chúng khi registry thu thập metrics, sau đó registry chuyển đổi và xuất theo quy ước của backend.
+The source object must update both values itself. Micrometer reads them when the registry collects metrics, and the registry then converts and exports them according to the backend's conventions.
 
-Ví dụ, một thư viện xử lý tác vụ có bộ thống kê riêng:
+For example, a task-processing library has its own statistics object:
 
 ~~~java
 public final class OperationStats {
@@ -122,7 +122,7 @@ public final class OperationStats {
 }
 ~~~
 
-Đăng ký FunctionTimer:
+Register the FunctionTimer:
 
 ~~~java
 OperationStats stats = new OperationStats();
@@ -134,59 +134,59 @@ FunctionTimer.builder(
         OperationStats::totalTimeNanos,
         TimeUnit.NANOSECONDS
     )
-    .description("So lan va tong thoi gian thao tac storage")
+    .description("Count and total time of storage operations")
     .register(registry);
 ~~~
 
-Khi thao tác hoàn tất, thành phần sở hữu stats gọi completed với thời lượng đã đo. FunctionTimer không cần được gọi record cho từng thao tác; nó đọc count và totalTime từ stats.
+When an operation completes, the component owning stats calls completed with the measured duration. FunctionTimer does not need record to be called for each operation; it reads count and totalTime from stats.
 
-Đơn vị truyền vào builder phải đúng với đơn vị mà hàm totalTime trả về. Trong ví dụ, hàm trả về nano giây nên đơn vị được khai báo là NANOSECONDS. Nếu đối tượng nguồn trả mili giây, phải khai báo MILLISECONDS. Không khai báo đơn vị khác với đơn vị dữ liệu thực tế.
+The unit passed to the builder must match the unit returned by the totalTime function. In the example, the function returns nanoseconds, so the unit is declared as NANOSECONDS. If the source object returns milliseconds, you must declare MILLISECONDS. Never declare a unit different from the actual data unit.
 
-### Có thể suy ra thời gian trung bình
+### Mean duration can be derived
 
-Từ count và total time, hệ thống có thể suy ra thời gian trung bình:
+From count and total time, the system can derive the mean duration:
 
 ~~~text
 mean duration = total time / count
 ~~~
 
-Ví dụ, đối tượng nguồn báo count là 200 và tổng thời gian là 10 giây. Thời gian trung bình là 50 mili giây.
+For example, if the source object reports a count of 200 and a total time of 10 seconds, the mean duration is 50 milliseconds.
 
-FunctionTimer không giữ lại thời lượng của từng thao tác. Vì vậy, chỉ từ count và tổng thời gian không thể khôi phục chính xác max, p95, p99 hoặc histogram của các thời lượng riêng lẻ. Nếu cần phân tích phân phối độ trễ, hãy dùng Timer có record từng observation hoặc một nguồn thống kê có histogram phù hợp.
+FunctionTimer does not retain the duration of individual operations. Therefore, from count and total time alone, it is not possible to accurately reconstruct max, p95, p99, or a histogram of individual durations. If latency distribution analysis is needed, use a Timer that records each observation or a statistics source with an appropriate histogram.
 
-### Count và total time cần cùng vòng đời
+### Count and total time must share the same lifecycle
 
-Hai giá trị của FunctionTimer phải mô tả cùng một tập thao tác đã hoàn tất. Nếu count tăng trước khi total time được cập nhật, một lần scrape đúng vào khoảng giữa có thể đọc được trạng thái chưa nhất quán. Khi tính toán trung bình, sự không đồng bộ này có thể làm số liệu dao động.
+Both values of a FunctionTimer must describe the same set of completed operations. If count increments before total time is updated, a scrape occurring right in between can read an inconsistent state. When computing the average, this desynchronization can cause the metric to fluctuate.
 
-Nên cập nhật count và total time theo một cơ chế đồng bộ phù hợp với nguồn dữ liệu. Nếu thư viện cung cấp snapshot nhất quán hoặc một đối tượng stats chuyên dụng, hãy ưu tiên API đó. Nếu hai hàm đọc độc lập trên các biến nguyên tử, cần hiểu rằng chúng vẫn có thể được đọc ở hai thời điểm hơi khác nhau.
+Update count and total time using a synchronization mechanism appropriate for the data source. If the library provides a consistent snapshot or a dedicated stats object, prefer that API. If two independent reader functions read atomic variables, understand that they may still be read at slightly different instants.
 
-Cả count và total time cần có tính tích lũy, không giảm trong vòng đời meter. Nếu thư viện reset bộ thống kê hoặc tái tạo đối tượng, hãy xác định cách chuyển đổi vòng đời đó trước khi đưa FunctionTimer vào dashboard.
+Both count and total time must be cumulative and non-decreasing over the lifetime of the meter. If the library resets statistics or recreates the object, define how that lifecycle transition is handled before putting the FunctionTimer on a dashboard.
 
-## Function meter khác Counter, Timer và Gauge thế nào?
+## How do function meters differ from Counter, Timer, and Gauge?
 
-| Nhu cầu | Meter phù hợp | Ai cập nhật số liệu? |
+| Need | Suitable Meter | Who updates the metric? |
 |---|---|---|
-| Ghi nhận mỗi sự kiện mới | Counter | Mã ứng dụng gọi increment |
-| Đọc tổng sự kiện đã được đối tượng khác tích lũy | FunctionCounter | Đối tượng nguồn cập nhật; Micrometer đọc hàm |
-| Ghi thời lượng từng thao tác hoàn tất | Timer | Mã ứng dụng gọi record hoặc sample.stop |
-| Đọc count và tổng thời gian từ thống kê sẵn có | FunctionTimer | Đối tượng nguồn cập nhật; Micrometer đọc hai hàm |
-| Đọc trạng thái hiện tại có thể tăng và giảm | Gauge | Đối tượng nguồn cung cấp giá trị hiện tại |
+| Record each new event | Counter | Application code calls increment |
+| Read event total already accumulated by another object | FunctionCounter | Source object updates; Micrometer calls the reader function |
+| Record the duration of each completed operation | Timer | Application code calls record or sample.stop |
+| Read count and total time from existing statistics | FunctionTimer | Source object updates; Micrometer calls two reader functions |
+| Read current state that can increase and decrease | Gauge | Source object provides the current value |
 
-Chọn theo nơi sở hữu dữ liệu:
+Choose based on where the data is owned:
 
-- Nếu ứng dụng kiểm soát từng sự kiện, Counter là lựa chọn trực tiếp.
-- Nếu một thư viện đã có bộ đếm tích lũy và chỉ cung cấp hàm đọc, FunctionCounter tránh việc duy trì một bộ đếm trùng lặp.
-- Nếu ứng dụng đo từng thời lượng, Timer cung cấp các phép đo trực tiếp và có thể cấu hình histogram/percentile.
-- Nếu thư viện đã tổng hợp count và total time, FunctionTimer có thể xuất các thống kê đó.
-- Nếu giá trị là trạng thái hiện tại, Gauge phản ánh đúng semantics hơn một counter.
+- If the application controls each event, Counter is the direct choice.
+- If a library already maintains a cumulative counter and only exposes a reader function, FunctionCounter avoids maintaining a duplicate counter.
+- If the application measures each duration, Timer provides direct measurements and supports configuring histograms/percentiles.
+- If a library already aggregates count and total time, FunctionTimer can export those statistics.
+- If the value represents current state, Gauge reflects the semantics better than a counter.
 
-FunctionCounter và FunctionTimer vẫn là meter được registry thu thập theo chu kỳ. Chúng không làm cho số liệu xuất hiện ngay tại thời điểm đối tượng nguồn thay đổi; giá trị mới sẽ được quan sát ở lần collect hoặc scrape tiếp theo.
+FunctionCounter and FunctionTimer are still meters collected periodically by the registry. They do not cause metrics to appear immediately at the moment the source object changes; new values are observed at the next collection or scrape.
 
-## Đối tượng nguồn và tham chiếu mạnh
+## Source object and strong references
 
-Function meter thường giữ tham chiếu yếu đến đối tượng nguồn, tương tự một số meter đọc hàm từ object. Ứng dụng phải giữ tham chiếu mạnh đến đối tượng đó trong suốt vòng đời cần đo.
+Function meters typically hold a weak reference to the source object, similar to some other meters that read functions from an object. The application must hold a strong reference to that object throughout the desired measurement lifecycle.
 
-Ví dụ, nên giữ stats trong field của component:
+For example, keep stats in a component field:
 
 ~~~java
 @Component
@@ -211,27 +211,27 @@ public class StorageMetrics {
 }
 ~~~
 
-Field stats giữ đối tượng nguồn sống cùng component. Nếu chỉ tạo một object tạm thời trong lúc đăng ký rồi không còn tham chiếu mạnh nào khác, garbage collector có thể thu hồi object. Khi đó function meter không còn đọc được dữ liệu; backend có thể nhận giá trị không hợp lệ hoặc không có mẫu tùy registry.
+The stats field keeps the source object alive along with the component. If you only create a temporary object during registration and retain no other strong reference, the garbage collector may reclaim the object. When that happens, the function meter can no longer read data; the backend may receive invalid values or no samples depending on the registry.
 
-Không nên lưu đối tượng nguồn trong một biến cục bộ chỉ tồn tại trong constructor rồi giả định registry sẽ giữ nó sống. Hãy để component, thư viện hoặc một đối tượng quản lý vòng đời sở hữu tham chiếu mạnh.
+Do not store the source object in a local variable that only exists inside a constructor and assume the registry will keep it alive. Let the owning component, library, or a lifecycle-managing object hold the strong reference.
 
-## Hàm đọc phải nhẹ và an toàn
+## Reader functions must be lightweight and safe
 
-Function meter gọi các hàm đọc khi registry thu thập metrics. Các hàm này nên:
+Function meters invoke reader functions when the registry collects metrics. These functions should:
 
-- Trả về nhanh từ bộ thống kê đã có.
-- Không gọi HTTP hoặc truy vấn cơ sở dữ liệu.
-- Không chờ lock dài hoặc thực hiện thao tác I/O.
-- Không làm thay đổi số liệu khi được đọc.
-- An toàn khi được gọi đồng thời với luồng cập nhật của đối tượng nguồn.
+- Return quickly from existing statistics.
+- Not make HTTP calls or database queries.
+- Not wait on long locks or perform I/O operations.
+- Not mutate the metrics when read.
+- Be safe when called concurrently with the source object's update threads.
 
-Không thực hiện công việc nặng bên trong function đọc. Nếu thư viện chỉ cung cấp API lấy snapshot tốn kém, hãy cân nhắc cập nhật snapshot định kỳ ở một luồng riêng rồi để function meter đọc giá trị đã chuẩn bị, đồng thời tài liệu hóa độ trễ của snapshot.
+Do not perform heavy work inside a reader function. If a library only provides an expensive snapshot API, consider updating a snapshot periodically on a separate thread and having the function meter read the prepared value, while documenting the snapshot staleness.
 
-Hàm đọc phải có tính quan sát thuần túy. Nếu mỗi lần scrape lại làm tăng count hoặc reset thống kê, kết quả sẽ phụ thuộc tần suất scrape và không còn phản ánh sự kiện nghiệp vụ.
+Reader functions must be purely observational. If every scrape increments the count or resets statistics, the results will depend on scrape frequency and will no longer reflect business events.
 
-## Tích hợp function meter trong Spring Boot
+## Integrating function meters in Spring Boot
 
-Trong Spring Boot, nên inject MeterRegistry và đăng ký function meter một lần trong component quản lý đối tượng thống kê:
+In Spring Boot, inject MeterRegistry and register function meters once in the component managing the statistics object:
 
 ~~~java
 @Component
@@ -247,7 +247,7 @@ public class CacheMetrics {
                 stats,
                 CacheStats::hitCount
             )
-            .description("Tong so cache hit")
+            .description("Total number of cache hits")
             .baseUnit("hits")
             .register(registry);
 
@@ -256,32 +256,32 @@ public class CacheMetrics {
                 stats,
                 CacheStats::missCount
             )
-            .description("Tong so cache miss")
+            .description("Total number of cache misses")
             .baseUnit("misses")
             .register(registry);
     }
 }
 ~~~
 
-CacheStats đại diện cho đối tượng thống kê do cache hoặc component quản lý. Khi cache xử lý hit hoặc miss, chính đối tượng đó cập nhật bộ đếm. FunctionCounter chỉ đọc hai giá trị tích lũy để xuất metrics.
+CacheStats represents the statistics object managed by the cache or component. When the cache handles a hit or miss, that object updates the counters itself. FunctionCounter only reads the two cumulative values to export metrics.
 
-Nếu dùng thư viện bên ngoài, hãy kiểm tra semantics và lifecycle của thống kê mà thư viện cung cấp. Một số thống kê có thể chỉ được bật khi cấu hình cụ thể; một số có thể reset khi cache bị invalidate hoặc thay thế. Không giả định tên phương thức có chữ count đồng nghĩa với counter tích lũy không reset.
+If using an external library, check the semantics and lifecycle of the statistics the library provides. Some statistics may only be enabled under specific configuration; some may reset when the cache is invalidated or replaced. Do not assume a method name containing `count` guarantees a non-resetting cumulative counter.
 
-Với Spring Boot, dependency injection giúp giữ đối tượng nguồn và registry trong cùng application context. Cách này cũng giúp thay thế nguồn thống kê bằng fake hoặc fixture khi kiểm thử.
+With Spring Boot, dependency injection helps keep the source object and registry in the same application context. This approach also makes it easier to swap the statistics source with a fake or fixture during testing.
 
-## Cardinality và danh tính meter
+## Cardinality and meter identity
 
-Function meter vẫn tuân theo quy tắc định danh meter bằng tên và tag. Nếu đăng ký một FunctionCounter cho từng object với tag chứa ID duy nhất, số time series sẽ tăng theo số đối tượng.
+Function meters still follow meter identity rules based on name and tags. If you register a FunctionCounter per object with a tag containing a unique ID, the number of time series grows with the number of objects.
 
-Nên dùng tag biểu diễn nhóm hữu hạn như cache_name, storage_type, operation hoặc region. Không dùng user ID, request ID, file path đầy đủ hoặc ID của từng task làm tag chỉ để phân biệt đối tượng nguồn.
+Use tags that represent bounded groups such as `cache_name`, `storage_type`, `operation`, or `region`. Do not use user ID, request ID, full file path, or individual task ID as a tag just to distinguish source objects.
 
-Nếu cần đo riêng từng đối tượng có vòng đời ngắn, metrics thường không phải lựa chọn thích hợp. Có thể dùng log, trace hoặc một hệ thống lưu trạng thái chuyên biệt để tra cứu chi tiết.
+If you need to measure individual short-lived objects separately, metrics are usually not the right tool. Consider using logs, traces, or a dedicated state-storage system for detailed lookup.
 
-Cũng cần tránh đăng ký nhiều function meter có cùng tên và tag nhưng trỏ đến các object khác nhau. Registry định danh meter theo tên, loại và tag; đăng ký trùng danh tính không tạo ra các series độc lập theo ý muốn. Nếu nhiều nguồn cần được tổng hợp, hãy tạo một đối tượng tổng hợp có semantics rõ ràng hoặc phân biệt bằng tag có tập giá trị được kiểm soát.
+Also avoid registering multiple function meters with the same name and tags pointing to different objects. The registry identifies meters by name, type, and tags; registering duplicate identities does not create independent series as intended. If multiple sources need to be aggregated, create an aggregate object with clear semantics or distinguish them with tags that have a controlled set of values.
 
-## Kiểm thử FunctionCounter và FunctionTimer
+## Testing FunctionCounter and FunctionTimer
 
-### Kiểm tra FunctionCounter đọc giá trị nguồn
+### Testing that FunctionCounter reads the source value
 
 ~~~java
 SimpleMeterRegistry registry = new SimpleMeterRegistry();
@@ -301,9 +301,9 @@ sourceCount.addAndGet(5);
 assertThat(counter.count()).isEqualTo(15.0);
 ~~~
 
-Kiểm thử này xác nhận FunctionCounter đọc giá trị mới từ đối tượng nguồn. Không gọi increment trên FunctionCounter; thay đổi sourceCount mới là hành động làm số liệu thay đổi.
+This test verifies that FunctionCounter reads the updated value from the source object. Do not call increment on FunctionCounter; mutating sourceCount is what changes the metric.
 
-### Kiểm tra FunctionTimer đọc count và total time
+### Testing that FunctionTimer reads count and total time
 
 ~~~java
 SimpleMeterRegistry registry = new SimpleMeterRegistry();
@@ -326,56 +326,56 @@ assertThat(timer.totalTime(TimeUnit.MILLISECONDS))
     .isEqualTo(400.0);
 ~~~
 
-Kiểm thử này xác nhận FunctionTimer đọc count và tổng thời gian từ cùng nguồn stats, đồng thời chuyển đổi thời gian theo đơn vị yêu cầu khi đọc.
+This test verifies that FunctionTimer reads count and total time from the same stats source, while converting time to the requested unit when read.
 
-Ngoài kiểm thử đơn vị, cần kiểm tra exporter thực tế để xác nhận tên metric, đơn vị và kiểu dữ liệu mà backend nhận được. FunctionTimer có thể được biểu diễn thành count và total time theo quy ước của registry; không giả định mọi backend đều xuất tên hoặc hậu tố giống nhau.
+Beyond unit tests, check the actual exporter to confirm the metric name, unit, and data type received by the backend. FunctionTimer may be represented as count and total time according to the registry's conventions; do not assume every backend exports identical names or suffixes.
 
-Nên có các trường hợp kiểm thử cho:
+Include test cases for:
 
-1. Nguồn thống kê ban đầu bằng 0.
-2. Giá trị tăng sau khi có thao tác mới.
-3. Không có thao tác mới giữa hai lần scrape.
-4. Đối tượng nguồn còn được giữ sống trong suốt vòng đời meter.
-5. Nguồn không reset hoặc giảm giá trị bất ngờ.
-6. Count và total time được cập nhật nhất quán.
-7. Hàm đọc không thực hiện I/O hoặc tác dụng phụ.
-8. Exporter xuất đúng đơn vị và dữ liệu mà dashboard truy vấn.
+1. Statistics source initially at 0.
+2. Values increasing after new operations occur.
+3. No new operations between two scrapes.
+4. Source object remaining alive throughout the meter's lifecycle.
+5. Source not resetting or decreasing unexpectedly.
+6. Count and total time updated consistently.
+7. Reader functions performing no I/O or side effects.
+8. Exporter outputting the exact unit and data queried by the dashboard.
 
-## Những sai lầm thường gặp
+## Common mistakes
 
-**Dùng FunctionCounter cho giá trị có thể giảm.** FunctionCounter đại diện cho bộ đếm tích lũy đơn điệu. Với trạng thái hiện tại, dùng Gauge.
+**Using FunctionCounter for values that can decrease.** FunctionCounter represents a monotonically cumulative counter. For current state, use Gauge.
 
-**Dùng FunctionTimer khi chỉ có một giá trị thời gian trung bình.** FunctionTimer cần count và total time tích lũy từ cùng tập thao tác. Một giá trị trung bình đơn lẻ không đủ để biểu diễn hai thống kê này.
+**Using FunctionTimer when only a single average duration is available.** FunctionTimer requires cumulative count and total time from the same set of operations. A single average value is insufficient to represent these two statistics.
 
-**Vừa đọc thống kê nguồn vừa tăng Counter riêng cho cùng sự kiện.** Điều này có thể tạo số liệu trùng hoặc lệch. Chọn một nguồn sự thật.
+**Both reading source statistics and incrementing a separate Counter for the same event.** This can produce duplicated or skewed metrics. Choose a single source of truth.
 
-**Reset đối tượng nguồn trong khi meter vẫn tồn tại.** Giá trị FunctionCounter hoặc FunctionTimer có thể giảm, phá vỡ semantics tích lũy. Xác định lifecycle hoặc chọn loại meter khác.
+**Resetting the source object while the meter still exists.** FunctionCounter or FunctionTimer values may decrease, breaking cumulative semantics. Define the lifecycle clearly or choose a different meter type.
 
-**Không giữ tham chiếu mạnh đến đối tượng nguồn.** Garbage collector có thể thu hồi object khiến function meter không đọc được dữ liệu. Giữ object trong field hoặc component quản lý.
+**Failing to hold a strong reference to the source object.** The garbage collector may reclaim the object, leaving the function meter unable to read data. Keep the object in a field or managing component.
 
-**Đưa thao tác nặng vào hàm đọc.** Scrape có thể bị chậm hoặc tạo tải phụ. Hàm đọc nên nhẹ, nhanh và không có tác dụng phụ.
+**Putting heavy work inside reader functions.** Scrapes can slow down or create extra load. Reader functions should be lightweight, fast, and side-effect-free.
 
-**Kỳ vọng FunctionTimer có percentile hoặc max của từng thao tác.** Nó chỉ đọc count và total time. Muốn histogram hoặc percentile, cần nguồn phân phối phù hợp hoặc Timer ghi từng observation.
+**Expecting FunctionTimer to provide per-operation percentiles or max.** It only reads count and total time. If you need histograms or percentiles, use an appropriate distribution source or a Timer recording individual observations.
 
-**Đăng ký meter cho từng object với tag duy nhất.** Cardinality tăng nhanh. Ưu tiên meter theo nhóm và dùng log/trace cho định danh chi tiết.
+**Registering a meter per object with a unique tag.** Cardinality grows rapidly. Prefer grouped meters and use logs/traces for granular identifiers.
 
-## Checklist lựa chọn function meter
+## Function meter selection checklist
 
-Trước khi đăng ký function meter, hãy xác minh:
+Before registering a function meter, verify:
 
-1. Đối tượng nguồn đã duy trì thống kê cần thiết chưa?
-2. Hàm đọc có trả về count hoặc total time tích lũy đúng semantics không?
-3. FunctionCounter có giá trị không giảm trong vòng đời meter không?
-4. FunctionTimer có count và total time từ cùng tập thao tác không?
-5. Đơn vị của total time có được khai báo đúng không?
-6. Đối tượng nguồn có được giữ bằng tham chiếu mạnh không?
-7. Hàm đọc có nhẹ, an toàn đa luồng và không có tác dụng phụ không?
-8. Có tránh ghi trùng bằng Counter hoặc Timer khác cho cùng sự kiện không?
-9. Tag có tập giá trị hữu hạn và danh tính meter có ổn định không?
-10. Kiểm thử có xác nhận cả giá trị nguồn lẫn dữ liệu sau khi xuất không?
+1. Does the source object already maintain the required statistics?
+2. Do the reader functions return cumulative count or total time with proper semantics?
+3. Does FunctionCounter have a non-decreasing value over the meter's lifecycle?
+4. Does FunctionTimer have count and total time from the same set of operations?
+5. Is the unit of total time declared accurately?
+6. Is the source object held by a strong reference?
+7. Are the reader functions lightweight, thread-safe, and free of side effects?
+8. Is duplicate recording with another Counter or Timer for the same event avoided?
+9. Do tags have a finite value set and is the meter identity stable?
+10. Do tests verify both the source values and the exported data?
 
-## Kết luận
+## Conclusion
 
-FunctionCounter và FunctionTimer phù hợp khi một đối tượng hoặc thư viện đã duy trì thống kê tích lũy và Micrometer chỉ cần đọc chúng khi thu thập metrics. FunctionCounter đọc một bộ đếm không giảm; FunctionTimer đọc số lần hoàn tất và tổng thời gian tích lũy.
+FunctionCounter and FunctionTimer are suitable when an object or library already maintains cumulative statistics and Micrometer only needs to read them when collecting metrics. FunctionCounter reads a non-decreasing counter; FunctionTimer reads the completion count and cumulative total time.
 
-Hãy chọn function meter khi nguồn dữ liệu đã có sẵn và có semantics phù hợp. Giữ đối tượng nguồn sống đủ lâu, bảo đảm hàm đọc nhẹ và an toàn, không reset số liệu trong vòng đời meter, đồng thời chuẩn hóa đơn vị và tag. Nếu ứng dụng cần ghi từng sự kiện hoặc từng thời lượng, Counter và Timer thông thường sẽ rõ ràng hơn; nếu cần trạng thái có thể tăng giảm, Gauge là lựa chọn phù hợp.
+Choose a function meter when the data source already exists and has matching semantics. Keep the source object alive long enough, ensure reader functions are lightweight and safe, do not reset metrics during the meter's lifecycle, and standardize units and tags. If the application needs to record individual events or individual durations, standard Counter and Timer are clearer; if you need state that can increase and decrease, Gauge is the right choice.

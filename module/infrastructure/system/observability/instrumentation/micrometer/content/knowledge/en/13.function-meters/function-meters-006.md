@@ -1,24 +1,24 @@
-# Vòng đời đối tượng, đặt lại thống kê và việc thay nguồn theo dõi
+# Object Lifecycle, Resetting Statistics, and Replacing the Observed Source
 
-## Function meter gắn với một đối tượng nguồn cụ thể
+## Function meters are bound to a specific source object
 
-Function meter đọc số liệu thông qua các hàm trên một đối tượng nguồn đã được cung cấp lúc đăng ký. Với **FunctionCounter**, hàm đọc trả về một bộ đếm tích lũy; với **FunctionTimer**, các hàm đọc trả về số lần hoàn tất và tổng thời gian tích lũy.
+Function meters read metrics through functions on a source object supplied at registration time. With **FunctionCounter**, the reader function returns a cumulative counter; with **FunctionTimer**, the reader functions return completion count and cumulative total time.
 
-Khi đăng ký meter, Micrometer tạo danh tính meter từ tên, loại và tag, đồng thời giữ tham chiếu đến đối tượng nguồn theo cơ chế của function meter. Các lần thu thập sau đó tiếp tục gọi hàm đọc trên đối tượng đã đăng ký.
+When registering a meter, Micrometer creates the meter identity from its name, type, and tags, while holding a reference to the source object according to the function meter mechanism. Subsequent collections continue invoking the reader functions on that registered object.
 
-Điều này có hệ quả quan trọng đối với vòng đời đối tượng: nếu ứng dụng thay object đang được lưu trong một biến bằng object mới, function meter đã đăng ký không tự động chuyển sang object mới. Nó vẫn đọc object cũ mà builder đã nhận. Việc thay biến tham chiếu ở tầng ứng dụng không thay đổi nguồn của meter.
+This has an important consequence for object lifecycle: if the application reassigns a variable holding an object to a new object, the already-registered function meter does not automatically switch to the new object. It continues reading the old object passed to the builder. Reassigning a reference variable at the application layer does not change the meter's source.
 
-Vì vậy, khi dùng function meter, cần thiết kế rõ ai sở hữu đối tượng nguồn, đối tượng tồn tại bao lâu, khi nào thống kê được reset và cách thay thế nguồn mà vẫn giữ được semantics của số liệu.
+Therefore, when using function meters, you must explicitly design who owns the source object, how long the object lives, when statistics are reset, and how to replace the source while preserving metric semantics.
 
-## Vòng đời của đối tượng nguồn
+## Source object lifecycle
 
-### Giữ tham chiếu mạnh trong suốt thời gian meter cần đọc
+### Keep a strong reference as long as the meter needs to read
 
-Function meter thường sử dụng tham chiếu yếu đến object nguồn. Điều này tránh việc registry vô tình giữ sống một object chỉ vì object đó được đo lường.
+Function meters typically use a weak reference to the source object. This prevents the registry from accidentally keeping an object alive solely because it is being measured.
 
-Ứng dụng phải giữ tham chiếu mạnh đến object nguồn trong suốt thời gian meter cần hoạt động. Cách phổ biến là lưu object trong field của component hoặc trong một đối tượng quản lý vòng đời.
+The application must keep a strong reference to the source object for the entire time the meter needs to operate. A common approach is to store the object in a component field or in a lifecycle-managing object.
 
-Ví dụ:
+For example:
 
 ~~~java
 @Component
@@ -39,13 +39,13 @@ public class CacheMetrics {
 }
 ~~~
 
-Field stats giữ object nguồn sống cùng CacheMetrics. Nếu chỉ tạo object tạm trong constructor, đăng ký function meter rồi không giữ tham chiếu ở đâu khác, garbage collector có thể thu hồi object. Khi đó hàm đọc không còn nguồn dữ liệu; tùy loại function meter và registry, giá trị có thể trở thành NaN hoặc không được xuất như một mẫu hợp lệ.
+The `stats` field keeps the source object alive alongside `CacheMetrics`. If you only create a temporary object in the constructor, register the function meter, and keep no reference anywhere else, the garbage collector may reclaim the object. Then the reader function loses its data source; depending on the function meter type and registry, the value may become NaN or fail to export as a valid sample.
 
-Không nên dựa vào registry để quản lý vòng đời object nghiệp vụ. Component hoặc thư viện sở hữu thống kê phải chịu trách nhiệm giữ object sống đủ lâu.
+Do not rely on the registry to manage the lifecycle of business objects. The component or library owning the statistics must be responsible for keeping the object alive long enough.
 
-### Meter đã đăng ký vẫn gắn với object ban đầu
+### Registered meters remain bound to the original object
 
-Ví dụ sau minh họa một lỗi thường gặp:
+The following example illustrates a common mistake:
 
 ~~~java
 CacheStats currentStats = cache.stats();
@@ -57,51 +57,51 @@ FunctionCounter.builder(
     )
     .register(registry);
 
-// Sau này cache được thay thế.
+// Later, the cache is replaced.
 currentStats = replacementCache.stats();
 ~~~
 
-Sau phép gán cuối, biến currentStats trỏ đến object mới. Tuy nhiên, FunctionCounter đã đăng ký vẫn gắn với object cũ được truyền vào builder. Nếu object cũ còn sống, meter tiếp tục đọc số liệu cũ; nếu object cũ bị thu hồi, meter có thể không còn đọc được giá trị.
+After the final assignment, `currentStats` points to the new object. However, the registered `FunctionCounter` remains bound to the old object passed into the builder. If the old object is still alive, the meter keeps reading the old metrics; if the old object is garbage-collected, the meter may stop reading any value.
 
-Điều này khác với việc một Gauge đọc một field thông qua supplier đóng trên một holder ổn định. Với function meter, cần chủ động cung cấp một đối tượng trung gian ổn định nếu nguồn có thể thay đổi.
+This differs from a `Gauge` reading a field through a supplier that closes over a stable holder. With function meters, you must actively provide a stable intermediate object if the source can change.
 
-## Không reset bộ đếm tích lũy trong cùng vòng đời meter
+## Do not reset cumulative counters within the same meter lifecycle
 
-### FunctionCounter cần giá trị không giảm
+### FunctionCounter requires non-decreasing values
 
-FunctionCounter đại diện cho bộ đếm tích lũy. Giá trị mà hàm đọc trả về cần không giảm trong vòng đời của meter.
+FunctionCounter represents a cumulative counter. The value returned by the reader function must not decrease during the meter's lifecycle.
 
-Giả sử một cache có 1.000 hit. FunctionCounter đọc 1.000. Sau khi cache bị invalidate, thư viện tạo lại thống kê và hit count bắt đầu từ 0. Lần thu thập tiếp theo, FunctionCounter đọc 0. Giá trị đã giảm từ 1.000 xuống 0, phá vỡ semantics của một bộ đếm tích lũy.
+Suppose a cache has 1,000 hits. FunctionCounter reads 1,000. After the cache is invalidated, the library recreates its statistics and the hit count starts from 0. On the next collection, FunctionCounter reads 0. The value dropped from 1,000 to 0, breaking cumulative counter semantics.
 
-Backend có thể xem mức giảm là counter reset, nhưng không phải backend nào cũng diễn giải giống nhau và dashboard có thể cho kết quả khó hiểu. Đặc biệt, nếu reset xảy ra mà không có ranh giới vòng đời rõ ràng, tốc độ và tổng số có thể bị sai.
+The backend may treat the decrease as a counter reset, but not all backends interpret this identically and dashboards can produce confusing results. In particular, if resets occur without clear lifecycle boundaries, rates and totals can become inaccurate.
 
-Nếu cần đo số hit kể từ khi cache mới được tạo, hãy xem đó là một meter theo vòng đời cache. Nếu cần tổng số hit xuyên suốt nhiều lần thay cache, phải duy trì một bộ đếm tích lũy ở lớp quản lý cao hơn.
+If you need to measure hits since a new cache was created, treat that as a meter scoped to the cache lifecycle. If you need total hits across multiple cache replacements, maintain a cumulative counter at a higher management layer.
 
-### FunctionTimer cũng cần count và total time tích lũy
+### FunctionTimer also requires cumulative count and total time
 
-FunctionTimer đọc count và tổng thời gian từ cùng một đối tượng thống kê. Cả hai giá trị phải phản ánh cùng tập thao tác và không giảm trong vòng đời meter.
+FunctionTimer reads count and total time from the same statistics object. Both values must reflect the same set of operations and must not decrease during the meter's lifecycle.
 
-Nếu count bị reset về 0 nhưng total time vẫn giữ tổng cũ, trung bình suy ra từ hai giá trị trở nên vô nghĩa. Nếu total time bị reset nhưng count không reset, thời lượng trung bình có thể giảm đột ngột. Nếu cả hai reset cùng lúc, backend vẫn có thể nhận một counter giảm và xem đó là reset.
+If count is reset to 0 while total time keeps its old total, the mean derived from the two values becomes meaningless. If total time is reset while count is not, average duration can drop suddenly. If both reset simultaneously, the backend still sees a decreasing counter and treats it as a reset.
 
-Vì vậy, không nên reset bộ thống kê của FunctionTimer trong khi meter cùng danh tính vẫn được sử dụng, trừ khi đã thiết kế rõ cách biểu diễn vòng đời mới.
+Therefore, do not reset FunctionTimer statistics while a meter with the same identity is still in use, unless you have explicitly designed how to represent the new lifecycle.
 
-## Các chiến lược khi thống kê cần được đặt lại
+## Strategies when statistics need to be reset
 
-Khi đối tượng nguồn cần reset hoặc thay thế, chọn chiến lược dựa trên câu hỏi mà metrics cần trả lời.
+When a source object needs to be reset or replaced, choose a strategy based on the question the metrics need to answer.
 
-### 1. Giữ bộ tích lũy liên tục ở bên ngoài đối tượng có thể reset
+### 1. Keep a continuous accumulator outside the resettable object
 
-Nếu dashboard cần tổng số xuyên suốt vòng đời ứng dụng, hãy duy trì một accumulator ổn định. Đối tượng cache hoặc client có thể được thay thế, nhưng accumulator tiếp tục cộng dồn các giá trị từ từng thế hệ nguồn.
+If the dashboard needs a total spanning the application's lifetime, maintain a stable accumulator. The cache or client object can be replaced, while the accumulator continues adding values from each generation of the source.
 
-Ví dụ, một lớp quản lý có thể nhận sự kiện hit/miss từ các cache instance và cập nhật bộ đếm tích lũy của chính nó. FunctionCounter đọc bộ đếm này thay vì đọc trực tiếp thống kê của cache đang thay đổi.
+For example, a management layer can receive hit/miss events from cache instances and update its own cumulative counter. FunctionCounter reads this counter instead of reading the changing cache's statistics directly.
 
-Cách này phù hợp khi ứng dụng kiểm soát được các sự kiện hoặc có thể lấy snapshot cuối cùng của nguồn cũ trước khi thay thế.
+This approach works well when the application controls the events or can take a final snapshot of the old source before replacing it.
 
-### 2. Dùng holder ổn định để trỏ đến nguồn hiện tại
+### 2. Use a stable holder pointing to the current source
 
-Nếu cần function meter luôn đọc thống kê của object hiện hành, hãy đăng ký meter trên một holder sống lâu. Các hàm đọc của function meter nhận holder và truy cập nguồn hiện tại thông qua holder.
+If the function meter needs to always read statistics from the currently active object, register the meter on a long-lived holder. The function meter's reader functions take the holder and access the current source through it.
 
-Một holder đơn giản:
+A simple holder:
 
 ~~~java
 public final class CacheStatsHolder {
@@ -125,7 +125,7 @@ public final class CacheStatsHolder {
 }
 ~~~
 
-Đăng ký function meter trên holder:
+Register the function meter on the holder:
 
 ~~~java
 FunctionCounter.builder(
@@ -137,17 +137,17 @@ FunctionCounter.builder(
     .register(registry);
 ~~~
 
-Meter luôn giữ cùng một holder; khi holder chuyển sang CacheStats mới, hàm đọc lấy giá trị từ nguồn hiện tại.
+The meter always keeps the same holder; when the holder switches to a new `CacheStats`, the reader function reads values from the current source.
 
-Tuy nhiên, holder đơn giản này chỉ an toàn về mặt thay nguồn nếu giá trị mới vẫn tuân thủ semantics tích lũy. Nếu cache mới bắt đầu hit count từ 0, FunctionCounter sẽ đọc một giá trị nhỏ hơn trước đó. Holder đã giải quyết việc đổi object, nhưng chưa giải quyết việc reset số liệu.
+However, this simple holder is only safe for source replacement if the new values still adhere to cumulative semantics. If the new cache starts its hit count at 0, FunctionCounter will read a smaller value than before. The holder solved swapping the object, but did not solve resetting the metric.
 
-Để giữ counter đơn điệu, holder cần cộng dồn phần cuối của nguồn cũ và phần tăng của nguồn mới, hoặc nguồn mới phải tiếp tục một bộ đếm tích lũy từ giá trị trước đó.
+To keep the counter monotonic, the holder must accumulate the final total of the old source plus the increments of the new source, or the new source must continue a cumulative counter from the previous value.
 
-### 3. Giữ offset khi thay thế nguồn
+### 3. Preserve an offset when replacing the source
 
-Nếu cần tổng số xuyên suốt nhiều thế hệ object, có thể lưu offset đã tích lũy từ các nguồn cũ. Khi nguồn cũ ngừng nhận cập nhật, chụp giá trị cuối của nó, cộng vào offset, rồi chuyển holder sang nguồn mới.
+If you need a total across multiple object generations, you can store an offset accumulated from previous sources. When the old source stops receiving updates, capture its final value, add it to the offset, and switch the holder to the new source.
 
-Ví dụ minh họa cho một nguồn thống kê có count tích lũy:
+Illustrative example for a statistics source with a cumulative count:
 
 ~~~java
 public final class CumulativeStatsHolder {
@@ -169,59 +169,59 @@ public final class CumulativeStatsHolder {
 }
 ~~~
 
-Phương thức replaceAfterQuiescence chỉ được gọi sau khi nguồn cũ đã ngừng nhận cập nhật. Điều kiện này tránh bỏ sót một hit đến đúng lúc chụp giá trị cuối. Trong hệ thống đồng thời, cần cơ chế quiesce, khóa hoặc snapshot nhất quán do thư viện cung cấp trước khi thay thế.
+The `replaceAfterQuiescence` method must only be called after the old source has stopped receiving updates. This condition avoids missing a hit that arrives right as the final value is captured. In a concurrent system, you need quiescing, locking, or a consistent snapshot provided by the library before replacing.
 
-Với FunctionTimer, cần giữ offset cho cả count và total time. Cả hai offset phải được cộng từ cùng một thế hệ nguồn và cùng tập thao tác đã hoàn tất. Nếu yêu cầu snapshot count và total time nhất quán tuyệt đối, nguồn thống kê cần cung cấp cơ chế snapshot phù hợp; hai hàm đọc riêng có thể được gọi ở hai thời điểm thu thập khác nhau.
+With FunctionTimer, offsets must be preserved for both count and total time. Both offsets must be added from the same source generation and the same set of completed operations. If a strictly consistent snapshot of count and total time is required, the statistics source must provide an appropriate snapshot mechanism; two separate reader functions may be called at different collection moments.
 
-Không dùng offset để che giấu việc nguồn thống kê bị cập nhật sai. Offset chỉ có ý nghĩa khi có ranh giới vòng đời rõ và có thể lấy snapshot cuối đáng tin cậy.
+Do not use offsets to mask bugs in how the statistics source is updated. Offsets only make sense when there are clear lifecycle boundaries and a reliable final snapshot can be taken.
 
-### 4. Dùng Gauge khi giá trị được phép reset
+### 4. Use a Gauge when values are allowed to reset
 
-Nếu điều cần quan sát là số hit kể từ lần reset gần nhất, giá trị hiện tại của một thế hệ cache hoặc số tác vụ đang hoạt động, và việc giảm về 0 là một phần của nghiệp vụ, Gauge có thể đúng semantics hơn FunctionCounter.
+If what needs to be observed is hits since the last reset, the current value of a cache generation, or the number of active tasks—and dropping back to 0 is part of the business logic—a Gauge may match the semantics better than FunctionCounter.
 
-Gauge mô tả trạng thái hiện tại; nó không hứa hẹn giá trị tăng đơn điệu. Dashboard phải diễn giải số đo là trạng thái của nguồn hiện tại, không phải tổng tích lũy qua toàn bộ vòng đời ứng dụng.
+Gauge describes current state; it does not promise monotonically increasing values. Dashboards must interpret the measurement as the state of the current source, not a cumulative total over the entire application lifecycle.
 
-### 5. Tạo meter riêng cho từng vòng đời có giới hạn
+### 5. Create separate meters for each bounded lifecycle
 
-Đôi khi nghiệp vụ thực sự cần phân biệt các thế hệ nguồn. Có thể dùng một chiều tag biểu diễn tập thế hệ hữu hạn, chẳng hạn active/standby hoặc primary/secondary, nếu các giá trị đó có ý nghĩa ổn định.
+Sometimes business needs genuinely require distinguishing between source generations. You can use a tag dimension representing a finite set of generations, such as `active`/`standby` or `primary`/`secondary`, if those values have stable meaning.
 
-Không dùng UUID, timestamp hoặc số thứ tự tăng mãi làm tag cho từng lần thay object. Mỗi giá trị tag mới tạo ra một time series mới và có thể làm cardinality tăng không giới hạn.
+Do not use a UUID, timestamp, or ever-increasing sequence number as a tag for each object replacement. Every new tag value creates a new time series and can cause cardinality to grow without bound.
 
-Nếu meter cũ không còn cần thiết, có thể gỡ meter khỏi registry theo API và lifecycle phù hợp rồi đăng ký lại meter mới. Cách này làm thay đổi vòng đời time series; backend có thể thấy counter bắt đầu lại và dashboard phải xử lý reset hoặc khoảng trống dữ liệu. Chỉ dùng khi chủ đích là bắt đầu một chuỗi đo mới và đã kiểm soát việc gỡ, đăng ký lại cũng như truy vấn.
+If the old meter is no longer needed, you can remove it from the registry using the appropriate API and lifecycle and re-register a new meter. This alters the time series lifecycle; the backend may observe the counter restarting and dashboards must handle resets or data gaps. Only do this when intentionally starting a new measurement series and when removal, re-registration, and querying are all controlled.
 
-## Thay nguồn theo dõi mà không làm sai danh tính meter
+## Replacing the observed source without corrupting meter identity
 
-### Đăng ký trùng tên và tag không tự thay nguồn
+### Re-registering with the same name and tags does not replace the source
 
-Meter trong registry được định danh bằng tên, loại và tag. Nếu đăng ký một FunctionCounter mới với cùng danh tính như meter cũ, registry thường trả về meter đã có thay vì thay thế function đọc và object nguồn.
+Meters in a registry are identified by name, type, and tags. If you register a new FunctionCounter with the same identity as an existing meter, the registry usually returns the existing meter instead of replacing the reader function and source object.
 
-Do đó, gọi builder lần nữa với object mới nhưng cùng tên/tag không phải cơ chế cập nhật nguồn. Meter cũ có thể tiếp tục đọc object cũ.
+Therefore, calling the builder again with a new object under the same name and tags is not a mechanism for updating the source. The old meter may continue reading the old object.
 
-Nếu nguồn thay đổi theo vòng đời ứng dụng, hãy chọn một trong hai cách:
+If the source changes over the application lifecycle, choose one of two approaches:
 
-- Giữ một holder ổn định và để function đọc truy cập nguồn hiện tại, đồng thời bảo toàn giá trị tích lũy nếu semantics yêu cầu.
-- Quản lý rõ việc remove meter cũ và đăng ký meter mới như một vòng đời mới, chấp nhận reset series và cập nhật dashboard tương ứng.
+- Hold a stable holder and have the reader function access the current source, while preserving cumulative values if semantics require it.
+- Explicitly manage removing the old meter and registering a new meter as a new lifecycle, accepting series resets and updating dashboards accordingly.
 
-Không đăng ký meter mới cho mỗi lần thay object mà không kiểm soát danh tính. Điều đó có thể tạo meter trùng, hoặc registry bỏ qua nguồn mới vì meter cùng ID đã tồn tại.
+Do not register a new meter on every object replacement without controlling identity. That can create duplicate meters, or cause the registry to ignore the new source because a meter with the same ID already exists.
 
-### Thay thế object và giữ nguyên ý nghĩa đo
+### Replacing the object while preserving measurement meaning
 
-Trước khi thay nguồn, cần xác định:
+Before replacing a source, determine:
 
-1. Object mới có đại diện cho cùng đại lượng nghiệp vụ không?
-2. Giá trị ban đầu của object mới là 0 hay một snapshot đã có?
-3. Các cập nhật vào object cũ đã dừng hoàn toàn chưa?
-4. Có cần cộng giá trị cũ vào tổng tích lũy không?
-5. Function meter có tiếp tục giữ cùng tên và tag không?
-6. Backend có nhìn thấy một counter reset hay một series mới không?
+1. Does the new object represent the same business quantity?
+2. Is the new object's initial value 0 or an existing snapshot?
+3. Have updates to the old object completely stopped?
+4. Does the old value need to be added to the cumulative total?
+5. Will the function meter continue using the same name and tags?
+6. Will the backend see a counter reset or a new series?
 
-Nếu không trả lời được các câu hỏi này, việc thay object có thể làm dashboard hiển thị một chuỗi số liệu sai ngữ nghĩa dù code vẫn chạy bình thường.
+If you cannot answer these questions, replacing the object can cause dashboards to display a semantically wrong metric series even though the code runs cleanly.
 
-## Vòng đời trong Spring Boot
+## Lifecycle in Spring Boot
 
-Trong Spring Boot, component thường giữ đối tượng thống kê và đăng ký function meter trong constructor hoặc phương thức khởi tạo phù hợp. Khi application context dừng, component và registry cũng kết thúc vòng đời.
+In Spring Boot, a component usually holds the statistics object and registers the function meter in its constructor or an appropriate initialization method. When the application context stops, the component and registry also end their lifecycle.
 
-Ví dụ:
+For example:
 
 ~~~java
 @Component
@@ -242,33 +242,33 @@ public class StorageStatsMetrics {
                 OperationStats::totalTimeNanos,
                 TimeUnit.NANOSECONDS
             )
-            .description("So lan va tong thoi gian thao tac storage")
+            .description("Count and total time of storage operations")
             .register(registry);
     }
 }
 ~~~
 
-Field stats giữ object nguồn sống cùng component. Nếu StorageStats là bean singleton, object thường tồn tại cùng application context. Nếu bean có scope ngắn hoặc được thay thế động, phải kiểm soát rõ thời điểm meter ngừng đọc nguồn cũ và chuyển sang nguồn mới.
+The `stats` field keeps the source object alive alongside the component. If `StorageStats` is a singleton bean, the object normally lives as long as the application context. If the bean has a shorter scope or is replaced dynamically, explicitly control when the meter stops reading the old source and switches to the new one.
 
-Không nên đăng ký function meter mỗi khi một request hoặc một tác vụ bắt đầu. Đăng ký meter một lần cho mỗi danh tính ổn định; các lần cập nhật thống kê thuộc về object nguồn.
+Do not register a function meter every time a request or task starts. Register the meter once per stable identity; updating statistics belongs to the source object.
 
-Khi application context dừng, cần để Spring quản lý lifecycle của exporter và các thành phần thống kê. Nếu nguồn được đóng hoặc reset trước khi registry ngừng scrape, function meter có thể đọc một object đã kết thúc hoặc số liệu đã bị reset. Thứ tự shutdown nên dừng thu thập hoặc ngừng cập nhật nguồn theo cách có kiểm soát trước khi giải phóng object.
+When the application context shuts down, let Spring manage the lifecycle of exporters and statistics components. If a source is closed or reset before the registry stops scraping, the function meter may read a terminated object or reset metrics. Shutdown ordering should stop collection or stop source updates in a controlled manner before releasing objects.
 
-## Đồng bộ khi cập nhật và thay thế nguồn
+## Synchronization when updating and replacing sources
 
-Function meter có thể đọc đồng thời với luồng nghiệp vụ cập nhật object. Các hàm đọc cần nhanh, an toàn đa luồng và không có tác dụng phụ.
+Function meters may read concurrently with business threads updating the object. Reader functions must be fast, thread-safe, and free of side effects.
 
-Với count và total time, cập nhật hai giá trị phải mô tả cùng một tập thao tác. Nếu count tăng nhưng total time chưa cộng xong, scrape có thể quan sát một trạng thái trung gian. Dùng snapshot hoặc cơ chế đồng bộ thích hợp nếu yêu cầu nhất quán cao.
+For count and total time, updating both values must describe the same set of operations. If count increments before total time finishes adding, a scrape can observe an intermediate state. Use a snapshot or appropriate synchronization mechanism if strict consistency is required.
 
-Khi thay nguồn, không chỉ đồng bộ phép gán reference. Cần đồng bộ cả việc ngừng cập nhật object cũ, lấy snapshot cuối, cập nhật offset và chuyển sang object mới. Nếu có thao tác vẫn đang chạy trên nguồn cũ, phải quyết định chúng thuộc thế hệ cũ hay mới và bảo đảm chỉ cộng đúng một lần.
+When replacing the source, do not synchronize only the reference assignment. You must also synchronize stopping updates to the old object, taking the final snapshot, updating the offset, and switching to the new object. If operations are still running on the old source, decide whether they belong to the old or new generation and ensure they are counted exactly once.
 
-Tránh gọi hàm đọc thực hiện lock dài, I/O hoặc tính toán tốn kém. Registry có thể thu thập nhiều meter trong một chu kỳ; một function đọc chậm có thể làm ảnh hưởng toàn bộ quá trình scrape.
+Avoid reader functions that take long locks, perform I/O, or do expensive computation. A registry may collect many meters in a single cycle; one slow reader function can degrade the entire scrape process.
 
-## Kiểm thử reset và thay nguồn
+## Testing resets and source replacement
 
-### Xác minh FunctionCounter không giảm khi thay thế
+### Verifying FunctionCounter does not decrease on replacement
 
-Kiểm thử cần chứng minh giá trị mà function meter đọc vẫn tăng hoặc giữ nguyên khi chuyển nguồn. Với holder có offset, có thể kiểm tra logic tích lũy sau khi nguồn cũ đã ngừng cập nhật:
+Tests should prove that the value read by the function meter continues increasing or remains unchanged when switching sources. With an offset-tracking holder, you can test cumulative logic after the old source has stopped receiving updates:
 
 ~~~java
 CacheStatsHolder holder = new CacheStatsHolder(firstStats);
@@ -288,11 +288,11 @@ secondStats.recordHits(3);
 assertThat(counter.count()).isEqualTo(13.0);
 ~~~
 
-Đoạn test minh họa giả định holder cộng giá trị cuối của nguồn cũ vào offset khi thay thế. Không dùng holder chỉ gán current nếu nguồn mới reset về 0 mà vẫn kỳ vọng FunctionCounter giữ tổng tích lũy.
+This illustrative test assumes the holder adds the old source's final value to the offset upon replacement. Do not use a holder that merely reassigns `current` if the new source resets to 0 and you still expect FunctionCounter to preserve the cumulative total.
 
-### Kiểm tra FunctionTimer qua nhiều thế hệ
+### Checking FunctionTimer across multiple generations
 
-Với FunctionTimer, kiểm tra cả count và total time sau khi thay nguồn:
+With FunctionTimer, check both count and total time after replacing the source:
 
 ~~~java
 assertThat(functionTimer.count()).isEqualTo(expectedCount);
@@ -300,62 +300,62 @@ assertThat(functionTimer.totalTime(TimeUnit.MILLISECONDS))
     .isEqualTo(expectedTotalMillis);
 ~~~
 
-Nếu nguồn được thay thế, expectedCount và expectedTotalMillis phải bao gồm các giá trị cuối đã chốt của nguồn cũ cộng với các giá trị của nguồn mới. Không chỉ kiểm tra count vì total time có thể bị reset độc lập và làm trung bình sai.
+If the source was replaced, `expectedCount` and `expectedTotalMillis` must include the finalized old source values plus the new source values. Do not check count alone because total time could reset independently and corrupt the mean.
 
-Các tình huống cần bao phủ:
+Scenarios to cover:
 
-1. Nguồn ban đầu có count và total time bằng 0.
-2. Nguồn tích lũy tăng sau mỗi thao tác.
-3. Nguồn cũ ngừng cập nhật trước khi lấy snapshot cuối.
-4. Thay nguồn mới có giá trị ban đầu bằng 0.
-5. Giá trị function meter không giảm sau khi chuyển nguồn nếu vẫn dùng cùng meter tích lũy.
-6. Count và total time được cộng dồn cùng tập thao tác.
-7. Object cũ được thu hồi sau khi holder chuyển nguồn mà meter vẫn đọc được holder.
-8. Reset được biểu diễn bằng Gauge hoặc một vòng đời meter riêng khi phù hợp.
-9. Không tạo time series không giới hạn từ tag generation.
-10. Exporter và dashboard diễn giải đúng reset hoặc series mới.
+1. Initial source has count and total time equal to 0.
+2. Cumulative source increases after each operation.
+3. Old source stops receiving updates before taking the final snapshot.
+4. Replacing with a new source whose initial value is 0.
+5. Function meter value does not decrease after switching sources if the same cumulative meter is kept.
+6. Count and total time are accumulated over the same set of operations.
+7. Old object is garbage-collected after the holder switches sources while the meter can still read the holder.
+8. Resets are represented with a Gauge or a separate meter lifecycle when appropriate.
+9. No unbounded time series are created from generation tags.
+10. Exporter and dashboard interpret resets or new series accurately.
 
-Có thể dùng SimpleMeterRegistry để kiểm tra logic nguồn và holder. Với registry exporter, cần kiểm tra backend nhìn thấy counter reset, series mới hoặc giá trị tích lũy theo đúng thiết kế.
+You can use `SimpleMeterRegistry` to test source and holder logic. With exporter registries, verify that the backend sees counter resets, new series, or cumulative values as designed.
 
-## Những sai lầm thường gặp
+## Common mistakes
 
-**Chỉ gán biến sang object mới.** Function meter vẫn đọc object đã truyền lúc đăng ký. Dùng holder ổn định hoặc quản lý lại meter theo lifecycle.
+**Merely reassigning a variable to a new object.** The function meter still reads the object passed at registration. Use a stable holder or manage the meter lifecycle explicitly.
 
-**Reset count trong cùng vòng đời FunctionCounter.** Giá trị giảm phá vỡ semantics tích lũy và có thể làm rate hoặc tổng số khó hiểu. Dùng accumulator liên tục hoặc Gauge nếu cần giá trị có thể reset.
+**Resetting count within the same FunctionCounter lifecycle.** Decreasing values break cumulative semantics and can make rates or totals confusing. Use a continuous accumulator, or a Gauge if resettable values are needed.
 
-**Reset count và total time không cùng lúc.** FunctionTimer có thể đọc hai thống kê thuộc hai tập thao tác khác nhau. Cần một lifecycle và snapshot nhất quán.
+**Resetting count and total time at different times.** FunctionTimer may read two statistics belonging to two different sets of operations. Maintain a consistent lifecycle and snapshot.
 
-**Đăng ký lại cùng tên/tag để thay source.** Registry thường tái sử dụng meter cùng danh tính; object mới không tự thay object cũ. Phải dùng holder hoặc remove/register có chủ đích.
+**Re-registering the same name/tags to replace the source.** The registry usually reuses the meter with the same identity; the new object does not automatically replace the old one. Use a holder or intentional remove/register.
 
-**Để object cũ tiếp tục nhận cập nhật sau khi đã chốt offset.** Các cập nhật đó có thể bị mất khỏi tổng tích lũy. Quiesce nguồn cũ trước khi snapshot và chuyển nguồn.
+**Allowing the old object to keep receiving updates after finalizing the offset.** Those updates may be lost from the cumulative total. Quiesce the old source before snapshotting and switching.
 
-**Không giữ tham chiếu mạnh đến holder hoặc object nguồn.** Function meter có thể mất khả năng đọc khi object bị garbage collector thu hồi. Giữ holder trong component quản lý.
+**Not holding a strong reference to the holder or source object.** The function meter may lose the ability to read when the object is reclaimed by the garbage collector. Keep the holder in a managing component.
 
-**Dùng tag generation tăng mãi.** Mỗi thế hệ tạo một time series mới và cardinality tăng không giới hạn. Chỉ dùng chiều thế hệ hữu hạn nếu có ý nghĩa nghiệp vụ.
+**Using ever-increasing generation tags.** Every generation creates a new time series and cardinality grows unboundedly. Only use a bounded generation dimension if it has business meaning.
 
-**Coi backend tự xử lý mọi reset.** Cách backend nhận diện và xử lý counter reset khác nhau. Nguồn vẫn phải có semantics rõ ràng.
+**Assuming the backend automatically handles every reset.** Backends differ in how they detect and process counter resets. The source must still maintain clear semantics.
 
-**Đọc thống kê bằng hàm nặng hoặc có tác dụng phụ.** Scrape có thể chậm hoặc làm thay đổi số liệu. Hàm đọc phải nhẹ và chỉ quan sát.
+**Reading statistics with heavy or side-effecting functions.** Scrapes can slow down or alter the metrics. Reader functions must be lightweight and purely observational.
 
-## Checklist quản lý vòng đời function meter
+## Function meter lifecycle management checklist
 
-Trước khi dùng function meter với object có thể thay thế hoặc reset, hãy xác minh:
+Before using a function meter with replaceable or resettable objects, verify:
 
-1. Ai sở hữu object nguồn và giữ nó sống trong suốt vòng đời meter?
-2. Function meter đang gắn với object nào?
-3. Biến ứng dụng có thể được gán sang object mới mà meter vẫn đọc object cũ không?
-4. Giá trị nguồn có giảm hoặc reset trong vòng đời meter không?
-5. Nếu reset, số đo cần biểu diễn trạng thái hiện tại hay tổng tích lũy?
-6. Có holder hoặc accumulator ổn định để bảo toàn tổng qua các thế hệ không?
-7. Nguồn cũ đã ngừng cập nhật trước khi lấy snapshot cuối chưa?
-8. FunctionTimer có giữ count và total time cùng một tập thao tác không?
-9. Việc thay nguồn có yêu cầu remove/register và chấp nhận counter reset không?
-10. Tag generation có tập giá trị hữu hạn không?
-11. Hàm đọc có nhẹ, an toàn đa luồng và không có tác dụng phụ không?
-12. Kiểm thử có xác nhận giá trị sau reset, thay nguồn và dữ liệu exporter không?
+1. Who owns the source object and keeps it alive throughout the meter's lifecycle?
+2. Which object is the function meter bound to?
+3. Could an application variable be reassigned to a new object while the meter still reads the old one?
+4. Can the source value decrease or reset during the meter's lifecycle?
+5. If reset, should the measurement represent current state or a cumulative total?
+6. Is there a stable holder or accumulator to preserve totals across generations?
+7. Has the old source stopped receiving updates before taking the final snapshot?
+8. Does FunctionTimer keep count and total time aligned on the same set of operations?
+9. Does replacing the source require remove/register and accepting a counter reset?
+10. Do generation tags have a finite value set?
+11. Are reader functions lightweight, thread-safe, and free of side effects?
+12. Do tests verify values after resets, source replacement, and exporter output?
 
-## Kết luận
+## Conclusion
 
-FunctionCounter và FunctionTimer gắn với đối tượng nguồn đã được truyền khi đăng ký. Thay object trong biến ứng dụng không tự chuyển function meter sang object mới; reset thống kê trong cùng vòng đời cũng có thể làm bộ đếm hoặc tổng thời gian giảm, phá vỡ semantics tích lũy.
+FunctionCounter and FunctionTimer remain bound to the source object passed at registration time. Reassigning a variable in application code to a new object does not automatically move the function meter to the new object; resetting statistics within the same lifecycle can also make counts or total times decrease, breaking cumulative semantics.
 
-Hãy giữ nguồn sống đủ lâu, không reset số liệu tích lũy nếu meter vẫn giữ cùng danh tính, và xác định rõ chiến lược khi thay object. Một holder ổn định có thể chuyển sang nguồn hiện tại; nếu cần tổng liên tục, hãy cộng dồn snapshot cuối của nguồn cũ vào offset trước khi chuyển. Với dữ liệu có thể tăng giảm theo bản chất, dùng Gauge hoặc bắt đầu một vòng đời meter mới có chủ đích. Kiểm thử cả count, total time, tham chiếu đối tượng và đầu ra backend để bảo đảm dashboard tiếp tục phản ánh đúng ý nghĩa nghiệp vụ.
+Keep the source alive long enough, do not reset cumulative metrics while the meter retains the same identity, and establish a clear strategy when replacing objects. A stable holder can point to the current source; if a continuous total is required, add the old source's final snapshot to an offset before switching. For data that naturally increases and decreases, use a Gauge or intentionally start a new meter lifecycle. Test count, total time, object references, and backend output to ensure dashboards continue reflecting accurate business meaning.

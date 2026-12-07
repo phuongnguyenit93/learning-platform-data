@@ -1,75 +1,75 @@
-# Thiết kế metric từ câu hỏi nghiệp vụ hoặc vận hành
+# Designing a Metric from a Business or Operational Question
 
-Một custom metric có giá trị khi giúp trả lời một câu hỏi và dẫn tới một quyết định. “Cần thêm metrics thanh toán” còn quá rộng. “Tỷ lệ lỗi kỹ thuật của các lần gọi thanh toán có tăng đủ để cần điều tra không?” đã chỉ ra điều muốn đo, phạm vi và hành động có thể xảy ra.
+A custom metric is valuable when it helps answer a question and leads to a decision. "We need more payment metrics" is too broad. "Has the technical error rate of payment calls increased enough to warrant investigation?" identifies what to measure, the scope, and the potential action.
 
-Trong Datadog, việc gửi được một con số chỉ là một phần của thiết kế. Cần định nghĩa con số được tạo lúc nào, biểu diễn điều gì, thuộc nhóm nào và được tổng hợp ra sao. Nếu những điều này chưa rõ, dashboard có thể rất đẹp nhưng mỗi nhóm lại hiểu một nghĩa.
+In Datadog, sending a number is only part of the design. You need to define when the number is generated, what it represents, which group it belongs to, and how it is aggregated. If these are unclear, a dashboard may look polished while each team interprets it differently.
 
-Bài học đưa ra quy trình từ câu hỏi đến hợp đồng metric, dùng các ví dụ thanh toán và hàng đợi. Mục tiêu là tạo dữ liệu đủ để quan sát và hành động, với ngữ nghĩa có thể kiểm chứng cùng chi phí thu thập có kiểm soát.
+This lesson walks through a process from question to metric contract, using payment and queue examples. The goal is to produce data that is observable and actionable, with verifiable semantics and controlled collection cost.
 
-## 1. Bắt đầu bằng quyết định cần hỗ trợ
+## 1. Start with the Decision to Support
 
-Một câu hỏi tốt nên có bốn phần:
+A good question should have four parts:
 
 ```text
-Đối tượng + hiện tượng + phạm vi + quyết định
+Subject + phenomenon + scope + decision
 ```
 
-Ví dụ:
+Examples:
 
-| Câu hỏi ban đầu | Câu hỏi có thể thiết kế phép đo |
+| Initial question | Question suitable for measurement design |
 | --- | --- |
-| Thanh toán có ổn không? | Trong production, lỗi kỹ thuật ở các lần gọi thanh toán có tăng so với mức chấp nhận để cần điều tra không? |
-| Queue có vấn đề không? | Công việc đã sẵn sàng có phải chờ quá lâu trước khi được xử lý không? |
-| Job có chạy tốt không? | Tốc độ hoàn tất có đáp ứng lượng việc đến và giữ thời gian chờ trong giới hạn không? |
-| Phiên bản mới có nhanh hơn không? | Với loại request và tải tương đương, phân bố thời lượng có thay đổi giữa hai phiên bản không? |
+| Is payment working fine? | In production, have technical errors on payment calls increased above the acceptable level to require investigation? |
+| Is the queue having issues? | Are ready jobs waiting too long before being processed? |
+| Are jobs running well? | Does completion throughput keep up with incoming work and keep wait time within limits? |
+| Is the new version faster? | For comparable request types and load, has the duration distribution changed between the two versions? |
 
-Sau đó hỏi người sẽ dùng dữ liệu: khi con số thay đổi, họ sẽ làm gì? Một metric không có người dùng hoặc mục đích có thể chưa cần thu ngay.
+Then ask the people who will use the data: when the number changes, what will they do? A metric without a consumer or purpose may not need to be collected right away.
 
-### Phân biệt câu hỏi về trạng thái, sự kiện và phân bố
+### Distinguish Questions About State, Events, and Distributions
 
-- Trạng thái: hiện có bao nhiêu công việc đang chờ?
-- Sự kiện: trong khoảng vừa qua có bao nhiêu công việc hoàn tất?
-- Phân bố: mỗi công việc phải chờ lâu đến mức nào?
+- State: how many jobs are currently waiting?
+- Event: how many jobs completed during the recent interval?
+- Distribution: how long did each job have to wait?
 
-Ba câu hỏi không nên dùng chung một metric chỉ vì đều liên quan đến queue.
+The three questions should not share a single metric just because they all relate to a queue.
 
-## 2. Quy trình từ câu hỏi đến metric
+## 2. Process from Question to Metric
 
 ```mermaid
 flowchart LR
-    Q[Câu hỏi và quyết định] --> S[Định nghĩa phạm vi cùng mốc đo]
-    S --> T[Chọn kiểu và đơn vị]
-    T --> C[Chọn tags và cách tổng hợp]
-    C --> P[Chọn đường phát dữ liệu]
-    P --> V[Kiểm chứng bằng tình huống hữu hạn]
-    V --> U[Dashboard, monitor hoặc báo cáo]
-    U --> R[Xem lại giá trị và chi phí]
+    Q[Question and decision] --> S[Define scope and measurement boundaries]
+    S --> T[Choose type and unit]
+    T --> C[Choose tags and aggregation]
+    C --> P[Choose submission path]
+    P --> V[Verify with a finite scenario]
+    V --> U[Dashboard, monitor, or report]
+    U --> R[Review value and cost]
 ```
 
-Không nhất thiết một câu hỏi chỉ cần một metric. Tỷ lệ lỗi cần cả tử số và mẫu số; khả năng xử lý queue thường cần lưu lượng vào, lưu lượng ra, backlog và tuổi công việc.
+One question does not necessarily require only one metric. An error rate needs both a numerator and a denominator; queue processing capacity often needs inflow, outflow, backlog, and job age.
 
-Ngược lại, một metric có thể phục vụ nhiều góc nhìn khi hợp đồng rõ và các chiều phân nhóm phù hợp.
+Conversely, a single metric can serve multiple views when its contract is clear and its grouping dimensions are appropriate.
 
-## 3. Viết hợp đồng trước khi instrument
+## 3. Write the Contract Before Instrumenting
 
-Một hợp đồng metric tối thiểu nên có:
+A minimal metric contract should include:
 
-| Mục | Câu hỏi cần trả lời |
+| Item | Question to answer |
 | --- | --- |
-| Tên | Metric được truy vấn dưới tên nào? |
-| Ý nghĩa | Đại lượng chính xác là gì? |
-| Đơn vị quan sát | Một request, một lần thử, một checkout hay một job? |
-| Kiểu | Gauge, count/rate hoặc phân bố? |
-| Đơn vị giá trị | Job, request, byte, giây, mili giây...? |
-| Mốc đo | Khi nào bắt đầu/kết thúc hoặc phát giá trị? |
-| Phạm vi | Một queue, một instance, một service hay toàn hệ thống? |
-| Tags | Những chiều nào cần để điều tra hoặc ra quyết định? |
-| Thiếu dữ liệu | Khi nào không có điểm, khi nào phải gửi 0? |
-| Đường phát | DogStatsD, API, custom check hoặc cơ chế phù hợp? |
-| Chủ sở hữu | Ai duy trì định nghĩa và xử lý lỗi? |
-| Kiểm chứng | Tình huống nào chứng minh đúng nghĩa? |
+| Name | Under what name is the metric queried? |
+| Meaning | What is the exact quantity? |
+| Observation unit | One request, one attempt, one checkout, or one job? |
+| Type | Gauge, count/rate, or distribution? |
+| Value unit | Job, request, byte, second, millisecond...? |
+| Measurement boundary | When does it start/end or emit a value? |
+| Scope | One queue, one instance, one service, or the entire system? |
+| Tags | Which dimensions are needed for investigation or decision-making? |
+| Missing data | When should there be no point, and when should 0 be sent? |
+| Submission path | DogStatsD, API, custom check, or another appropriate mechanism? |
+| Owner | Who maintains the definition and handles failures? |
+| Verification | Which scenario proves the intended meaning? |
 
-Ví dụ tài liệu thiết kế:
+Example design document:
 
 ```yaml
 metric_contract:
@@ -91,323 +91,323 @@ metric_contract:
     - technical_error
 ```
 
-Đây là hợp đồng khái niệm, không phải schema API Datadog. Nó cần được chuyển thành cơ chế instrument và thu thập cụ thể.
+This is a conceptual contract, not a Datadog API schema. It must be translated into concrete instrumentation and collection mechanisms.
 
-## 4. Chọn đơn vị quan sát đúng
+## 4. Choose the Right Observation Unit
 
-### 4.1. Request, attempt và kết quả nghiệp vụ khác nhau
+### 4.1. Request, Attempt, and Business Outcome Are Different
 
-Một checkout người dùng có thể gọi thanh toán hai lần do retry. Khi đó có thể có:
+A user checkout may call payment twice due to a retry. In that case, you might have:
 
 ```text
 1 checkout
 2 payment attempts
-1 kết quả checkout cuối cùng
+1 final checkout outcome
 ```
 
-Nếu metric cần đo lỗi giao tiếp đến dịch vụ thanh toán, các attempt là đơn vị hữu ích. Nếu cần biết người dùng hoàn tất checkout hay không, kết quả cuối cùng là đại lượng khác.
+If the metric needs to measure communication errors to the payment service, attempts are a useful unit. If you need to know whether the user completed checkout, the final outcome is a different quantity.
 
-Không đặt tên `checkout.completed` nhưng tăng nó cho mỗi lần gọi thành công bên trong nếu một checkout có thể tạo nhiều lần gọi. Điều đó làm số liệu không còn cùng đơn vị với câu hỏi.
+Do not name a metric `checkout.completed` and increment it on every internal successful call if one checkout can trigger multiple calls. That breaks unit alignment with the question.
 
-### 4.2. Lỗi kỹ thuật khác từ chối nghiệp vụ
+### 4.2. Technical Errors Differ from Business Declines
 
-Một thanh toán bị từ chối do điều kiện nghiệp vụ không luôn là lỗi hệ thống. Nên phân biệt các nhóm kết quả có nghĩa, ví dụ:
+A payment declined due to business rules is not always a system error. You should separate meaningful outcome groups, for example:
 
-| Outcome | Ví dụ ý nghĩa |
+| Outcome | Example meaning |
 | --- | --- |
-| `success` | Lần thử kết thúc thành công theo hợp đồng |
-| `declined` | Bị từ chối theo nghiệp vụ đã định nghĩa |
-| `technical_error` | Không hoàn thành do lỗi kỹ thuật theo phân loại của hệ thống |
+| `success` | Attempt finished successfully per the contract |
+| `declined` | Rejected according to defined business rules |
+| `technical_error` | Did not complete due to a technical error per system classification |
 
-Định nghĩa cụ thể phải phù hợp nguồn. Timeout có thể khiến trạng thái giao dịch thực tế còn chưa biết; cần quy trình xác định kết quả cuối cùng riêng khi hệ thống có đặc điểm đó.
+Specific definitions must match the source. A timeout may leave the actual transaction state unknown; a separate process is needed to determine the final outcome when the system has that behavior.
 
-Không dùng HTTP status làm thay thế hoàn toàn cho kết quả nghiệp vụ nếu hai lớp có ngữ nghĩa khác nhau.
+Do not use HTTP status as a complete substitute for business outcomes if the two layers have different semantics.
 
-### 4.3. Một ví dụ kiểm đếm hữu hạn
+### 4.3. A Finite Counting Example
 
-Giả sử ba checkout đã có kết quả trong cùng lượt thử:
+Suppose three checkouts reached a final outcome within the same test run:
 
-| Checkout | Các attempt | Kết quả cuối |
+| Checkout | Attempts | Final outcome |
 | --- | --- | --- |
-| A | Thành công ngay | Thành công |
-| B | Lỗi kỹ thuật, sau đó retry thành công | Thành công |
-| C | Bị từ chối nghiệp vụ | Không hoàn tất theo lý do từ chối |
+| A | Succeeded immediately | Succeeded |
+| B | Technical error, then retry succeeded | Succeeded |
+| C | Business decline | Did not complete due to decline |
 
-Theo hợp đồng đếm attempt:
-
-```text
-Tổng attempt hoàn tất = 4
-Success attempt = 2
-Technical error attempt = 1
-Declined attempt = 1
-```
-
-Theo kết quả checkout:
+Under the attempt-counting contract:
 
 ```text
-Checkout có kết quả cuối = 3
-Checkout thành công = 2
+Total completed attempts = 4
+Success attempts = 2
+Technical error attempts = 1
+Declined attempts = 1
 ```
 
-Tỷ lệ lỗi kỹ thuật trên attempt là 1/4 = 25%. Tỷ lệ checkout thành công trong tập thử là 2/3. Hai tỷ lệ không mâu thuẫn; chúng dùng đơn vị quan sát khác nhau.
+Under checkout outcomes:
 
-## 5. Chọn loại metric theo câu hỏi
+```text
+Checkouts with a final outcome = 3
+Successful checkouts = 2
+```
 
-### 5.1. Count cho sự kiện theo định nghĩa
+The technical error rate per attempt is 1/4 = 25%. The checkout success rate in the test set is 2/3. The two ratios do not contradict each other; they use different observation units.
 
-Dùng đại lượng đếm khi muốn biết số lần một sự kiện xảy ra, ví dụ attempt kết thúc hoặc job hoàn tất.
+## 5. Choose the Metric Type Based on the Question
 
-Cần phân biệt giá trị tăng thêm với tổng tích lũy tại nguồn. Đường gửi quyết định cách chuyển thành count/rate trong Datadog. Không gửi tổng từ lúc khởi động như thể đó là số mới của mỗi khoảng nếu không có cơ chế xử lý tương ứng.
+### 5.1. Count for Defined Events
 
-### 5.2. Gauge cho trạng thái
+Use a count quantity when you want to know how many times an event occurred, such as a finished attempt or a completed job.
 
-Dùng gauge cho queue depth, số worker đang bận hoặc số kết nối hiện tại. Giá trị mô tả trạng thái tại lần đo theo hợp đồng.
+Distinguish incremental values from cumulative totals at the source. The submission path determines how they are converted into count/rate in Datadog. Do not send a cumulative total since startup as if it were the new count for each interval unless an appropriate handling mechanism is in place.
 
-Nếu queue trống, gửi 0 khi nguồn đo được điều đó. Nếu không đọc được nguồn, không giả vờ gửi 0. Có thể cần tín hiệu riêng cho sức khỏe thu thập.
+### 5.2. Gauge for State
 
-Một gauge được cập nhật bằng tăng/giảm trong ứng dụng có thể lệch nếu tiến trình dừng giữa hai mốc. Với trạng thái cần tin cậy, xem xét cách đo lại hoặc đối chiếu từ nguồn thực thay vì chỉ dựa vào các cập nhật trong bộ nhớ.
+Use a gauge for queue depth, busy workers, or current connections. The value describes state at the time of measurement per the contract.
 
-### 5.3. Phân bố cho thời lượng hoặc kích thước
+If the queue is empty, send 0 when the source actually measures that state. If the source cannot be read, do not pretend and send 0. You may need a separate signal for collection health.
 
-Khi cần hiểu sự khác nhau giữa các request, dùng dữ liệu phân bố phù hợp. Ví dụ thời lượng checkout hoặc thời gian chờ trước khi job bắt đầu.
+A gauge updated via in-app increments/decrements can drift if a process stops between two points. For state that requires reliability, consider re-measuring or reconciling against the actual source instead of relying solely on in-memory updates.
 
-Nếu cần percentile toàn service qua nhiều nguồn, chọn cơ chế có thể hợp nhất phân bố phù hợp, chẳng hạn distribution được cấu hình đúng. Trung bình các p95 cục bộ không tạo p95 toàn service.
+### 5.3. Distribution for Duration or Size
 
-### 5.4. Một câu hỏi có thể cần nhiều loại
+When you need to understand differences across requests, use appropriate distribution data—for example, checkout duration or wait time before a job starts.
 
-| Câu hỏi | Bộ đại lượng có thể cần |
+If you need service-wide percentiles across multiple sources, choose a mechanism that can merge distributions properly, such as a properly configured distribution. Averaging local p95 values does not produce a service-wide p95.
+
+### 5.4. One Question May Need Multiple Types
+
+| Question | Set of quantities that may be needed |
 | --- | --- |
-| Queue có xử lý kịp không? | Lượng việc vào/ra, depth gauge, tuổi công việc sẵn sàng lâu nhất |
-| Request có bị kẹt không? | Phân bố thời lượng hoàn tất, số đang xử lý, tuổi công việc đang chờ |
-| Lỗi có ảnh hưởng người dùng không? | Attempt outcome, kết quả cuối cùng, lưu lượng và độ trễ |
+| Is the queue keeping up? | Inflow/outflow volume, depth gauge, age of oldest ready job |
+| Are requests getting stuck? | Completion duration distribution, in-flight count, age of waiting jobs |
+| Are errors impacting users? | Attempt outcomes, final outcome, traffic volume, and latency |
 
-Chọn bộ nhỏ đủ kiểm tra câu hỏi. Không tạo thêm nhiều metric gần nghĩa chỉ vì có thể phát được.
+Pick a minimal set sufficient to test the question. Do not create many near-duplicate metrics just because they are easy to emit.
 
-## 6. Thiết kế mốc đo và tránh khoảng mù
+## 6. Design Measurement Boundaries and Avoid Blind Spots
 
-### 6.1. Thời lượng đo từ đâu đến đâu?
+### 6.1. Where Does Duration Start and End?
 
-`checkout.duration` có thể đo:
+`checkout.duration` could measure:
 
-- Từ khi nhận request đến trước lúc trả response.
-- Chỉ phần xử lý sau khi được lấy khỏi queue.
-- Toàn bộ hành trình bất đồng bộ đến kết quả cuối cùng.
-- Một lần gọi phụ thuộc, chưa gồm retry tổng thể.
+- From receiving the request until just before returning the response.
+- Only the processing part after being dequeued.
+- The entire asynchronous journey to the final outcome.
+- A single dependency call, excluding overall retries.
 
-Các đại lượng đều có thể hữu ích nhưng cần tên và hợp đồng phân biệt. Hai nguồn khác mốc không nên bị gộp thành một phân bố chỉ vì cùng đơn vị mili giây.
+Each measurement can be useful, but they require distinct names and contracts. Two sources with different boundaries should not be merged into one distribution simply because both use milliseconds.
 
-### 6.2. Chỉ đo công việc hoàn tất có thể bỏ sót công việc bị kẹt
+### 6.2. Measuring Only Completed Work Can Miss Stuck Work
 
-Nếu latency chỉ được phát khi request hoàn thành, các request đang treo chưa đóng góp vào phân bố đó. Một biểu đồ đẹp không loại trừ nhiều công việc đang chờ vô hạn.
+If latency is emitted only when a request completes, hanging requests do not contribute to that distribution. A clean-looking chart does not rule out many jobs waiting indefinitely.
 
-Có thể bổ sung số công việc đang xử lý hoặc tuổi công việc cũ nhất khi điều đó trả lời một khoảng mù quan trọng. Với queue, phân bố thời gian chờ của các job đã bắt đầu không mô tả những job chưa bao giờ được lấy ra.
+You can add in-flight work count or oldest job age when that addresses an important blind spot. For queues, the wait-time distribution of jobs that have started does not describe jobs that are never picked up.
 
-### 6.3. Định nghĩa tuổi công việc trong queue
+### 6.3. Defining Job Age in a Queue
 
-Một metric như `shop.queue.oldest_ready_age` cần nói rõ:
+A metric such as `shop.queue.oldest_ready_age` should state clearly:
 
 ```text
-now - thời điểm sẵn sàng của job sẵn sàng lâu nhất chưa được lấy
+now - ready timestamp of the oldest ready job not yet picked up
 ```
 
-Nếu queue có job được lên lịch trong tương lai, không trộn chúng vào backlog đã sẵn sàng nếu câu hỏi là khả năng đáp ứng công việc hiện tại.
+If a queue holds jobs scheduled for the future, do not mix them into the ready backlog if the question is about capacity to handle current work.
 
-Khi không có job sẵn sàng, giá trị 0 có thể là trạng thái hợp lệ theo hợp đồng. Khi không đọc được queue, dữ liệu thiếu phải được xử lý riêng.
+When there are no ready jobs, a value of 0 can be a valid state under the contract. When the queue cannot be read, missing data must be handled separately.
 
-## 7. Tử số, mẫu số và cửa sổ thời gian
+## 7. Numerator, Denominator, and Time Windows
 
-### 7.1. Tỷ lệ lỗi cần cùng tập quan sát
+### 7.1. Error Rates Require the Same Observation Set
 
-Với attempt đã có kết quả:
+For attempts with a terminal outcome:
 
 ```text
 technical_error_ratio =
     technical_error_attempts / all_completed_attempts
 ```
 
-Tử số và mẫu số cần cùng service, môi trường, region nếu đang phân vùng, khoảng thời gian và đơn vị quan sát.
+The numerator and denominator must share the same service, environment, region if partitioned, time window, and observation unit.
 
-Nếu hai nhóm có lượng request khác nhau, không lấy trung bình tỷ lệ lỗi không trọng số của từng nhóm để gọi là tỷ lệ toàn hệ thống. Tổng lỗi chia tổng attempt phù hợp thường là cơ sở đúng cho câu hỏi đó.
+If two groups have different request volumes, do not take an unweighted average of each group's error rate and call it the system-wide rate. Total errors divided by total matching attempts is usually the right basis for that question.
 
-### 7.2. Mẫu số bằng 0 cần một chính sách
+### 7.2. A Zero Denominator Needs a Policy
 
-Không có attempt trong khoảng khác với không có lỗi trong một tập có traffic. Cần xác định cách dashboard và monitor xử lý mẫu số bằng 0, dữ liệu thiếu hoặc traffic quá ít.
+Having no attempts in an interval is different from having zero errors in a set with traffic. You need to define how dashboards and monitors handle a zero denominator, missing data, or very low traffic.
 
-Không tự điền một tỷ lệ 0% để mọi trường hợp đều trông khỏe. Có thể cần hiển thị không đủ dữ liệu hoặc theo dõi traffic/sức khỏe thu thập riêng.
+Do not automatically fill in a 0% rate so everything looks healthy. You may need to show insufficient data or track traffic and collection health separately.
 
-### 7.3. Started và completed theo cùng phút không tự là conversion của cùng cohort
+### 7.3. Started and Completed in the Same Minute Do Not Automatically Form Cohort Conversion
 
-Giả sử checkout bắt đầu lúc 11:59:59 và hoàn tất lúc 12:00:05. Nó nằm ở phút khác khi đếm started và completed.
+Suppose a checkout starts at 11:59:59 and finishes at 12:00:05. It falls into different minutes when counting started versus completed.
 
-Chia completed trong một phút cho started trong cùng phút có thể phản ánh tốc độ vào/ra của hệ thống, nhưng không tự là tỷ lệ hoàn tất của đúng nhóm checkout bắt đầu trong phút đó. Khi có backlog hoặc thời gian xử lý dài, tỷ lệ theo khoảng có thể vượt 100% hoặc dao động mạnh mà không có lỗi đếm.
+Dividing completed in a minute by started in the same minute may reflect the system's inflow/outflow rate, but it is not automatically the completion rate of the exact checkout group that started in that minute. When there is a backlog or long processing time, interval ratios can exceed 100% or fluctuate sharply without any counting bug.
 
-Nếu câu hỏi cần conversion của một cohort xác định, phải dùng nguồn và phương pháp giữ được quan hệ của các phần tử trong cohort. Metrics tổng hợp theo thời gian có thể chưa đủ để tái tạo quan hệ đó.
+If the question requires conversion for a specific cohort, you must use sources and methods that preserve item relationships within the cohort. Time-aggregated metrics may not be enough to reconstruct that relationship.
 
-## 8. Chọn tags từ nhu cầu phân tích
+## 8. Choose Tags from Analysis Needs
 
-Một tag nên có lý do: cần để xác định phạm vi, phân nhóm hoặc tìm chủ sở hữu.
+A tag should have a reason: it is needed to scope, group, or identify ownership.
 
-| Tag | Mục đích có thể có | Lưu ý |
+| Tag | Potential purpose | Notes |
 | --- | --- | --- |
-| `service` | Danh tính ứng dụng | Giữ nhất quán giữa các tín hiệu |
-| `env` | Tách lab/test/prod | Dùng tập giá trị chuẩn |
-| `outcome` | Phân biệt kết quả | Nhóm hữu hạn, định nghĩa rõ |
-| `region` | So sánh nơi triển khai | Chỉ gán khi quan hệ nguồn có cơ sở |
-| `queue` | Xác định hàng đợi | Quản lý danh mục và vòng đời |
-| `route` hoặc chiều tương ứng | So sánh loại endpoint | Chuẩn hóa route, tránh URL riêng từng tài nguyên |
-| `version` | Đánh giá thay đổi phát hành | Cân nhắc nhu cầu và phạm vi hợp lý |
+| `service` | Application identity | Keep consistent across signals |
+| `env` | Separate lab/test/prod | Use a standard set of values |
+| `outcome` | Distinguish outcomes | Finite set, clearly defined |
+| `region` | Compare deployment locations | Assign only when source relationship is grounded |
+| `queue` | Identify queue | Manage catalog and lifecycle |
+| `route` or equivalent dimension | Compare endpoint types | Normalize routes, avoid per-resource URLs |
+| `version` | Evaluate release changes | Weigh necessity and reasonable scope |
 
-### 8.1. Chọn nhóm lỗi ổn định
+### 8.1. Choose Stable Error Classes
 
-Không đưa toàn bộ exception message vào tag. Một message có thể chứa ID, dữ liệu đầu vào hoặc nội dung thay đổi liên tục.
+Do not put an entire exception message into a tag. A message can contain IDs, input data, or continuously changing text.
 
-Có thể dùng một `reason_class` với danh mục hữu hạn nếu nó phục vụ điều tra. Các lỗi chưa phân loại cần một chính sách rõ và nguồn chi tiết ở logs/traces để xem thêm.
+You can use a `reason_class` with a finite list if it aids investigation. Unclassified errors need a clear policy and detailed source context in logs/traces for deeper inspection.
 
-### 8.2. Giữ định danh chi tiết ở tín hiệu phù hợp
+### 8.2. Keep Granular Identifiers in the Right Signals
 
-Request ID, trace ID, customer ID và mã đơn hàng thường không cần trong metric tags. Chúng có thể tạo cardinality cao hoặc chứa dữ liệu không cần thiết.
+Request IDs, trace IDs, customer IDs, and order codes usually do not belong in metric tags. They can create high cardinality or carry unnecessary data.
 
-Metrics giúp đo quy mô; logs và traces giữ chi tiết của một tình huống theo thiết kế tương ứng. Liên hệ service/env/version giúp chuyển giữa các lớp mà không biến mọi ID thành một chuỗi metric.
+Metrics measure scale; logs and traces retain the details of an individual execution by design. Shared `service`/`env`/`version` dimensions help pivot across layers without turning every ID into a metric series.
 
-### 8.3. Ước lượng tổ hợp thực tế
+### 8.3. Estimate Realistic Combinations
 
-Không chỉ đếm số khóa. Hãy xem mỗi khóa có bao nhiêu giá trị và những tổ hợp nào thực sự xuất hiện. Một chiều có giá trị mới cho mỗi request có thể chi phối số chuỗi dù chỉ thêm một tag.
+Do not just count the number of keys. Look at how many values each key has and which combinations actually occur. A dimension with a new value per request can dominate series count even when only a single tag is added.
 
-Các chiều có quan hệ phụ thuộc không cần nhân máy móc như thể mọi kết hợp đều tồn tại. Dùng ước lượng ban đầu rồi đối chiếu với dữ liệu sử dụng sau triển khai.
+Dependent dimensions do not need to be multiplied mechanically as if every combination existed. Use an initial estimate and then verify against actual usage data after rollout.
 
-## 9. Chọn đường phát và hiểu độ tin cậy
+## 9. Choose a Submission Path and Understand Reliability
 
-| Đường | Điều cần xác nhận |
+| Path | What to verify |
 | --- | --- |
-| DogStatsD đến Agent | Địa chỉ đầu nhận, kiểu dữ liệu, gom lô, flush và mức bảo đảm của phương tiện truyền |
-| API trực tiếp | Xác thực, schema, timestamp, giới hạn, batch/retry và bản sao |
-| Custom Agent check | Nguồn trạng thái, lịch đọc, timeout, lỗi schema và tín hiệu thu thập |
-| Metric suy từ logs/traces khi được hỗ trợ | Tập nguồn có đầy đủ không, có lọc/lấy mẫu và định nghĩa chọn/tổng hợp gì |
+| DogStatsD to Agent | Receiver address, data type, batching, flush, and transport delivery guarantees |
+| Direct API | Authentication, schema, timestamp, limits, batch/retry, and duplicates |
+| Custom Agent check | State source, collection schedule, timeout, schema errors, and collection signals |
+| Metrics derived from logs/traces where supported | Whether the source set is complete, any filtering/sampling, and selection/aggregation definitions |
 
-Một metric được suy từ log lỗi không tự đại diện tổng số request lỗi nếu log có thể nhiều dòng mỗi request hoặc bị lọc. Tập trace ưu tiên giữ lỗi/chậm cũng không nên được dùng như mẫu đại diện nếu không hiểu cơ chế nguồn.
+A metric derived from error logs does not automatically represent total failed requests if logs can emit multiple lines per request or are filtered. A trace set biased toward keeping errors or slow requests should also not be treated as a representative sample without understanding the source mechanism.
 
-### 9.1. Ranh giới với giao dịch bền vững
+### 9.1. Boundaries with Durable Transactions
 
-Nếu phát metric trước khi một giao dịch được commit, giao dịch rollback có thể để lại một lần đếm không tương ứng kết quả thật. Nếu phát sau commit, tiến trình có thể dừng trước khi gửi.
+If a metric is emitted before a transaction commits, a rollback can leave behind a count that does not match the real outcome. If it is emitted after commit, the process may stop before sending.
 
-Đây là vấn đề của ranh giới giữa kết quả nghiệp vụ và telemetry. Cần chọn mức chính xác phù hợp và cơ chế đối chiếu. Nếu cần thiết kế phát sự kiện bền vững hoặc xử lý idempotency, giải quyết trong kiến trúc nguồn tương ứng; pipeline metrics không tự tạo bảo đảm đúng một lần cho mọi giao dịch.
+This is a boundary issue between business outcomes and telemetry. Choose an appropriate level of accuracy and a reconciliation mechanism. If durable event emission or idempotency handling is needed, solve it in the source architecture; a metrics pipeline does not automatically provide exactly-once guarantees for every transaction.
 
-### 9.2. Timestamp cần theo cùng hợp đồng
+### 9.2. Timestamps Must Follow the Same Contract
 
-Một nguồn có thể đo theo thời điểm sự kiện, một nguồn gửi theo thời điểm được collector đọc. Nếu dữ liệu đến muộn, truy vấn có thể không trùng kỳ vọng.
+One source may measure at event time, while another sends at the time the collector reads it. If data arrives late, queries may not match expectations.
 
-Xác định timestamp và giới hạn của đường tiếp nhận. Đồng hồ, đơn vị timestamp và cửa sổ truy vấn là một phần của kiểm chứng metric.
+Define timestamps and ingestion path limits. Clocks, timestamp units, and query windows are part of metric verification.
 
-## 10. Thiết kế truy vấn trước để kiểm tra hợp đồng
+## 10. Design Queries Up Front to Test the Contract
 
-Giả sử `commerce.payment.attempts` được phát theo loại đếm phù hợp với outcome đã định nghĩa. Có thể cần xem tổng attempt trong phạm vi:
+Suppose `commerce.payment.attempts` is emitted using an appropriate count type with defined outcomes. You may want to view total attempts in scope:
 
 ```text
 sum:commerce.payment.attempts{env:prod,service:checkout-api}.as_count()
 ```
 
-Nếu metric đi qua cơ chế count/rate tương ứng, phép biểu diễn count giúp xem số lượng theo khoảng. Cần dùng đúng loại dữ liệu thực tế, không áp dụng máy móc cho một gauge.
+If the metric goes through the corresponding count/rate mechanism, the count representation lets you view volume per interval. Use the actual data type—do not apply this mechanically to a gauge.
 
-Tử số lỗi kỹ thuật lọc thêm:
+The technical error numerator filters further:
 
 ```text
 sum:commerce.payment.attempts{env:prod,service:checkout-api,outcome:technical_error}.as_count()
 ```
 
-Sau đó tỷ lệ được tính từ hai đại lượng phù hợp theo cửa sổ và cơ chế công thức được dùng. Truy vấn trước giúp phát hiện thiếu tag, outcome mâu thuẫn hoặc metric chưa có mẫu số cần thiết.
+The ratio is then computed from the two matching quantities according to the window and formula mechanism used. Designing queries up front helps catch missing tags, conflicting outcomes, or metrics missing the required denominator.
 
-Với queue gauge:
+For a queue gauge:
 
 ```text
 avg:shop.queue.depth{env:prod,service:checkout-worker} by {queue}
 ```
 
-`avg` chỉ là lựa chọn minh họa. Nếu nhiều nguồn đo cùng queue hoặc các queue độc lập, phải chọn phép tổng hợp theo nguồn thực tế để tránh đếm lặp hoặc làm mất quy mô.
+`avg` is only an illustrative choice. If multiple sources measure the same queue or independent queues, you must choose an aggregation aligned with the actual sources to avoid double counting or losing scale.
 
-## 11. Kiểm chứng bằng tình huống nhỏ
+## 11. Verify with a Small Scenario
 
-Một bài kiểm tra tốt có đầu vào hữu hạn và kỳ vọng rõ, như ba checkout A/B/C ở trên.
+A good test has finite inputs and clear expectations, like the three checkouts A/B/C above.
 
-| Tình huống | Kỳ vọng về nghĩa dữ liệu |
+| Scenario | Expected data meaning |
 | --- | --- |
-| Một attempt thành công | Đếm một kết quả attempt success |
-| Lỗi kỹ thuật rồi retry thành công | Hai attempt, một kết quả checkout thành công |
-| Từ chối nghiệp vụ | Outcome declined, không tự nhập vào lỗi kỹ thuật |
-| Queue có 0 job | Gauge 0 nếu nguồn đo hợp lệ |
-| Không đọc được queue | Không tạo gauge 0 giả |
-| Request đang kẹt | Chưa có latency hoàn tất; tín hiệu trạng thái cần phản ánh nếu đã thiết kế |
-| Tiến trình khởi động lại | Đọc đúng reset/vòng đời theo loại metric và nguồn |
+| One successful attempt | Counts one `success` attempt outcome |
+| Technical error then successful retry | Two attempts, one successful checkout outcome |
+| Business decline | `declined` outcome, not folded into technical errors |
+| Queue has 0 jobs | Gauge 0 if source measures validly |
+| Unable to read queue | Do not emit a fake gauge 0 |
+| Stuck request | No completion latency yet; state signals reflect it if designed |
+| Process restart | Handle resets/lifecycle correctly per metric type and source |
 
-Các kỳ vọng trên nói về hợp đồng logic. Khi kiểm tra đầu cuối, còn cần xác nhận buffer, truyền tải, lấy mẫu và dữ liệu thực sự được giữ có ảnh hưởng không.
+These expectations describe the logical contract. In end-to-end verification, also confirm whether buffering, transport, sampling, and actual retained data affect results.
 
-### Cách ghi kết quả
+### How to Record Results
 
-1. Ghi thời gian, service/env/version và thay đổi thử.
-2. Xác nhận logic nguồn phát đúng sự kiện hoặc trạng thái.
-3. Kiểm tra Agent/collector hoặc phản hồi API phù hợp.
-4. Tìm dữ liệu mới trong Datadog.
-5. Đối chiếu tên, tag, đơn vị, kiểu và phép tổng hợp.
-6. Ghi chỗ không khớp theo ranh giới cuối cùng đã có bằng chứng.
+1. Record the time, `service`/`env`/`version`, and test change.
+2. Confirm the source logic emits the right event or state.
+3. Check the Agent/collector or appropriate API response.
+4. Locate the new data in Datadog.
+5. Reconcile name, tags, unit, type, and aggregation.
+6. Note any mismatch at the last boundary with confirmed evidence.
 
-Không tăng số lượt thử vô hạn để “hy vọng thấy dữ liệu”. Một lượt nhỏ có dấu nhận diện và hợp đồng rõ giúp chẩn đoán tốt hơn.
+Do not increase test volume indefinitely just hoping to see data. A small run with an identifying marker and a clear contract makes diagnosis much better.
 
-## 12. Chuyển metric thành đối tượng vận hành
+## 12. Turn Metrics into Operational Objects
 
 ### Dashboard
 
-Đặt tên widget theo đại lượng và đơn vị. Hiển thị tỷ lệ cùng lưu lượng phù hợp; latency cùng số mẫu hoặc traffic; queue depth cùng tuổi công việc khi đó là câu hỏi cần giải đáp.
+Name widgets by quantity and unit. Show rates alongside appropriate traffic; latency alongside sample count or traffic; and queue depth alongside job age when that is the question being answered.
 
 ### Monitor
 
-Xác định mức ảnh hưởng cần hành động, cửa sổ, ngưỡng, phạm vi nhóm và cách xử lý thiếu dữ liệu. Không lấy ngưỡng từ các giá trị tổng hợp trong lab làm ngưỡng production.
+Define the impact threshold requiring action, evaluation window, threshold, grouping scope, and missing-data handling. Do not use thresholds from aggregated lab values as production thresholds.
 
-### Thông báo và trách nhiệm
+### Notifications and Ownership
 
-Thông báo cần cho biết service, môi trường, điều kiện và nơi bắt đầu điều tra. Tag team hỗ trợ metadata nhưng không tự bảo đảm định tuyến; cần cấu hình cùng phép thử nơi nhận.
+Notifications should state the service, environment, condition, and where to start investigating. Team tags help with metadata but do not guarantee routing on their own; configure routing alongside a destination test.
 
-### Báo cáo
+### Reports
 
-Nếu metric được dùng cho báo cáo, ghi rõ giới hạn độ chính xác, định nghĩa kỳ và cohort. Không làm một biểu đồ vận hành trở thành nguồn số liệu giao dịch chỉ bằng cách đổi tên báo cáo.
+If a metric is used for reporting, document accuracy limits, period definitions, and cohorts. Do not turn an operational chart into a source of transaction figures simply by renaming the report.
 
-## 13. Vòng đời và chi phí của custom metric
+## 13. Lifecycle and Cost of a Custom Metric
 
-Sau triển khai, xem metric có được dùng và còn trả lời đúng câu hỏi không. Kiểm tra số chuỗi, tags, khối lượng và những thay đổi bất thường.
+After deployment, check whether the metric is used and still answers the right question. Inspect series count, tags, volume, and unusual changes.
 
-Một tên metric có thể có nhiều ngữ cảnh; histogram có thể phát nhiều thống kê; distribution có các cấu hình tổng hợp/percentile và cách sử dụng riêng. Cách ghi nhận chi phí cần được kiểm tra trong tài khoản thực tế.
+A single metric name can have many contexts; histograms can emit multiple statistics; distributions have their own aggregation/percentile configurations and usage behavior. Cost accounting should be verified in the actual account.
 
-Khi đổi ý nghĩa, đơn vị hoặc kiểu không tương thích, cân nhắc tên mới và kế hoạch chuyển đối tượng phụ thuộc. Không để cùng một tên mang hai nghĩa mà người đọc lịch sử không nhận biết được.
+When changing meaning, units, or types incompatibly, consider a new name and a migration plan for dependents. Do not let the same name carry two meanings in a way that readers of historical data cannot recognize.
 
-Khi metric không còn nguồn hoặc người dùng, xem lại collector, monitor và tài liệu. Một nguồn lỗi lặp hoặc một metric không ai hiểu là dấu hiệu cần dọn vòng đời, không phải dữ liệu cần giữ mãi.
+When a metric no longer has a source or consumer, review the collector, monitors, and documentation. A repeatedly failing source or a metric no one understands is a sign for lifecycle cleanup, not data to keep forever.
 
-## 14. Những lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | How to improve |
 | --- | --- | --- |
-| Bắt đầu bằng tên metric trước câu hỏi | Có dữ liệu nhưng chưa biết dùng làm gì | Viết quyết định và phạm vi cần hỗ trợ |
-| Trộn attempt với kết quả nghiệp vụ | Tỷ lệ và số lượng sai nghĩa | Tách đơn vị quan sát và mốc đo |
-| Xem mọi decline là lỗi hệ thống | Cảnh báo không phản ánh đúng vấn đề | Phân loại outcome theo nghiệp vụ và kỹ thuật |
-| Chỉ đo công việc hoàn tất | Không thấy công việc đang kẹt | Bổ sung trạng thái/tuổi công việc khi cần |
-| Dùng completed/started cùng phút làm conversion cohort | Tỷ lệ lệch do độ trễ và backlog | Chọn phương pháp phù hợp câu hỏi cohort |
-| Thiếu nguồn bị điền 0 | Tạo tín hiệu khỏe giả | Phân biệt giá trị đo với lỗi thu thập |
-| Precompute tỷ lệ từng máy rồi lấy trung bình | Bỏ qua lưu lượng khác nhau | Giữ tử số/mẫu số và gộp phù hợp |
-| Gắn ID từng request vào tags | Cardinality và dữ liệu chi tiết tăng mạnh | Giữ các chiều ổn định, dùng logs/traces cho chi tiết |
-| Không có chủ sở hữu | Định nghĩa và đối tượng phụ thuộc dần lệch | Có hợp đồng và quy trình thay đổi |
+| Starting with a metric name before the question | Data exists with no clear use | Write down the decision and scope to support |
+| Mixing attempts with business outcomes | Misleading rates and counts | Separate observation units and measurement boundaries |
+| Treating every decline as a system error | Alerts do not reflect real issues | Classify outcomes by business vs. technical |
+| Measuring only completed work | Stuck work goes unseen | Add state/job-age signals when needed |
+| Using same-minute completed/started as cohort conversion | Ratios skew due to latency and backlog | Pick a method suited to cohort questions |
+| Filling missing source reads with 0 | Creates false healthy signals | Separate measured values from collection errors |
+| Precomputing per-host rates then averaging | Ignores differing traffic volumes | Keep numerator/denominator and aggregate properly |
+| Attaching per-request IDs to tags | Sharp rise in cardinality and granular data | Keep stable dimensions; use logs/traces for detail |
+| Having no owner | Definitions and dependents drift over time | Maintain a contract and change process |
 
-## 15. Bài thực hành thiết kế từ một câu hỏi
+## 15. Design Exercise from a Question
 
-Chọn một câu hỏi thật hoặc một tình huống tổng hợp được phép dùng:
+Choose a real question or an approved synthetic scenario:
 
-1. Viết đối tượng, hiện tượng, phạm vi và quyết định.
-2. Xác định đơn vị quan sát cùng mốc bắt đầu/kết thúc.
-3. Chọn bộ metric nhỏ đủ trả lời câu hỏi.
-4. Viết hợp đồng tên, ý nghĩa, kiểu, đơn vị và nguồn.
-5. Xác định tag cần thiết cùng tập giá trị.
-6. Kiểm tra tử số/mẫu số hoặc phép tổng hợp nếu có.
-7. Nêu cách xử lý retry, dữ liệu thiếu và công việc chưa kết thúc.
-8. Chọn đường phát cùng giới hạn độ tin cậy.
-9. Thiết kế một lượt thử hữu hạn với kỳ vọng đếm/giá trị cụ thể.
-10. Phác thảo dashboard hoặc monitor và chủ sở hữu.
-11. Đánh giá cardinality và cách theo dõi sử dụng sau triển khai.
-12. Ghi một câu hỏi mà bộ metric chưa thể trả lời, cùng tín hiệu bổ sung cần có.
+1. Write the subject, phenomenon, scope, and decision.
+2. Define the observation unit and start/end boundaries.
+3. Choose a small set of metrics sufficient to answer the question.
+4. Write the contract for name, meaning, type, unit, and source.
+5. Identify required tags and their value sets.
+6. Check numerator/denominator or aggregation if applicable.
+7. State how retries, missing data, and unfinished work are handled.
+8. Select the submission path and its reliability limits.
+9. Design a finite test run with concrete count/value expectations.
+10. Sketch the dashboard or monitor and assign an owner.
+11. Assess cardinality and how usage will be tracked post-rollout.
+12. Record one question the metric set cannot answer yet, along with the additional signal needed.
 
-Thiết kế đạt yêu cầu khi người khác có thể đọc hợp đồng và tạo ra cùng một ý nghĩa dữ liệu. Khi câu hỏi, điểm đo, ngữ cảnh và cách tổng hợp thống nhất, custom metrics trong Datadog trở thành công cụ hỗ trợ quyết định thay vì chỉ là các con số do ứng dụng phát ra.
+A design meets the standard when someone else can read the contract and produce the exact same data meaning. When the question, measurement point, context, and aggregation align, custom metrics in Datadog become a decision-support tool rather than just numbers emitted by an application.

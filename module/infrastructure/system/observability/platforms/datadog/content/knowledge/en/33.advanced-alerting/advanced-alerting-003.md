@@ -1,77 +1,77 @@
-# Outlier monitor và so sánh giữa các thành viên cùng nhóm
+# Outlier Monitors and Comparing Across Peers in the Same Group
 
-Một worker có thể đáng chú ý vì khác phần còn lại dù chưa vượt một mốc cố định. Ngược lại, cả cụm có thể cùng chậm nhưng không thành viên nào nổi bật so với đồng nghiệp. Outlier monitor giúp trả lời câu hỏi thứ nhất: **thành viên nào đang có hành vi khác nhóm so sánh phù hợp?**
+A worker may stand out because it differs from the rest even without crossing a fixed threshold. Conversely, an entire cluster may slow down together with no single member standing out from its peers. An Outlier monitor helps answer the first question: **which member is behaving differently from an appropriate peer group?**
 
-Bài học thuộc chương **Cảnh báo nâng cao**, hướng dẫn thiết kế nhóm so sánh, hiểu các thuật toán Datadog cung cấp và kiểm chứng kết quả trước khi dùng để vận hành. Tên metric, tag, con số và tình huống trong bài đều tự dựng cho lab. Bài viết không chạy thuật toán, phát telemetry, tạo/sửa monitor hoặc gửi thông báo thật.
+This lesson belongs to the **Advanced Alerting** chapter, guiding how to design comparison cohorts, understand the algorithms Datadog provides, and validate results before using them in operations. Metric names, tags, numbers, and scenarios in this lesson are all created for lab purposes. This article does not execute algorithms, emit telemetry, create/edit monitors, or send real notifications.
 
-## 1. Phân biệt outlier, threshold và anomaly theo câu hỏi
+## 1. Distinguish Outlier, Threshold, and Anomaly by the Question Asked
 
-| Câu hỏi cần trả lời | Cơ chế thích hợp để cân nhắc | Mốc so sánh chính |
+| Question to answer | Mechanism to consider | Primary comparison reference |
 |---|---|---|
-| CPU đã vượt giới hạn cần xử lý chưa? | Metric threshold | Một điều kiện số được định nghĩa |
-| Một host khác những host tương đương thế nào? | Outlier | Các thành viên cùng tập query |
-| Một chuỗi khác hành vi lịch sử kỳ vọng của nó thế nào? | Anomaly | Mô hình hành vi dựa trên lịch sử |
+| Has CPU exceeded an actionable limit? | Metric threshold | A defined numeric condition |
+| How does one host differ from equivalent hosts? | Outlier | Peers in the same query set |
+| How does a series differ from its expected historical behavior? | Anomaly | Behavior model based on history |
 
-Datadog mô tả các loại phát hiện này tại [Metric Monitor](https://docs.datadoghq.com/monitors/types/metric/). Chọn theo mục đích; một cơ chế không tự thay thế mọi câu hỏi còn lại.
+Datadog describes these detection types in [Metric Monitor](https://docs.datadoghq.com/monitors/types/metric/). Choose by purpose; one mechanism does not automatically replace the other questions.
 
-Ví dụ CPU 55% trên một host có thể khác rõ các host còn lại ở 15–20%, dù chưa vượt một threshold 85% của lab. Có thể đó là lệch tải, workload hợp lệ hoặc lỗi cục bộ; outlier là tín hiệu để điều tra, không tự là chẩn đoán nguyên nhân.
+For example, 55% CPU on one host may stand out clearly from other hosts at 15–20%, even without crossing a lab threshold of 85%. It could be load skew, valid workload, or a local issue; an outlier is a signal to investigate, not a root-cause diagnosis on its own.
 
-Nếu tất cả host đều lên 95%, một kiểm tra tương đối có thể không thấy thành viên khác nhóm. Một threshold về mức nguy hiểm hoặc tín hiệu tác động ứng dụng có thể vẫn cần thiết cho câu hỏi khác đó.
+If all hosts rise to 95%, a relative check may not see any member differing from the group. A threshold on dangerous levels or an application-impact signal may still be necessary for that separate question.
 
-Không gọi mọi outlier là “host hỏng”. Điều đã quan sát được là khác biệt theo metric, query, thuật toán và cửa sổ đã chọn. Kết luận vận hành cần context về công việc, tài nguyên và tác động.
+Do not call every outlier a "broken host." What has been observed is a difference under the chosen metric, query, algorithm, and window. Operational conclusions require context on workload, resources, and impact.
 
-## 2. Điều kiện đầu vào quan trọng hơn việc chọn thuật toán trước
+## 2. Input Prerequisites Matter More Than Picking an Algorithm First
 
-Tài liệu Datadog yêu cầu metric được group thành tập có **ít nhất ba thành viên** và hành vi vốn tương đồng. Xem [Outlier Monitor — Define the metric](https://docs.datadoghq.com/monitors/types/outlier/#define-the-metric).
+Datadog documentation requires the metric to be grouped into a set with **at least three members** that have inherently similar behavior. See [Outlier Monitor — Define the metric](https://docs.datadoghq.com/monitors/types/outlier/#define-the-metric).
 
-Những thành viên cần có lý do được so với nhau:
+Members need a valid reason to be compared against each other:
 
-- Cùng vai trò công việc hoặc lớp phục vụ.
-- Tài nguyên/capacity có thể so được, hoặc metric đã được chuẩn hóa có ý nghĩa.
-- Tải đầu vào và lịch hoạt động có quan hệ đủ tương đồng.
-- Cùng đơn vị, cách instrument và cadence phù hợp.
-- Tags/group keys thực tồn tại và có dữ liệu trong khoảng xét.
+- Same job role or serving tier.
+- Comparable resources/capacity, or a meaningfully normalized metric.
+- Sufficiently similar incoming load and operating schedule.
+- Same unit, instrumentation method, and suitable cadence.
+- Tags/group keys actually exist and have data within the evaluated interval.
 
-“Cùng là host” chưa đủ. Worker batch, API worker và database node có thể có CPU rất khác nhau ngay khi tất cả khỏe.
+"Both are hosts" is not enough. Batch workers, API workers, and database nodes can have very different CPU levels even when all are healthy.
 
-Một tập có ba thành viên đáp ứng điều kiện số tối thiểu vẫn chưa chứng minh baseline đáng tin. Nếu hai thành viên đổi vai trò hoặc cùng gặp lỗi, phần còn lại có thể bị nhìn như nhóm khác thường. Cần hiểu số thành viên và tỷ lệ mỗi loại công việc theo thời gian.
+A set of three members meets the minimum count yet does not prove a reliable baseline. If two members change roles or fail together, the remaining one may look like the unusual group. You need to understand member counts and the mix of work types over time.
 
-Bắt đầu bằng graph các series chưa áp thuật toán. Nếu chúng vốn tạo thành các dải ổn định khác nhau, hãy làm rõ nguyên nhân trước khi tăng tolerance để làm biến mất kết quả không mong muốn.
+Start by graphing the series before applying any algorithm. If they naturally form distinct steady bands, clarify why before raising tolerance to make unwanted results disappear.
 
-## 3. Thiết kế nhóm so sánh bằng filter và grouping
+## 3. Design the Comparison Group Using Filters and Grouping
 
-Giả sử `lab.worker.cpu_pct` là GAUGE 0–100. Mỗi worker có tags `env`, `service`, `pool`, `region` và `host`. Một nhóm lab được thiết kế là API workers cùng pool, cùng region:
+Suppose `lab.worker.cpu_pct` is a GAUGE from 0–100. Each worker has `env`, `service`, `pool`, `region`, and `host` tags. A lab group is designed as API workers in the same pool and region:
 
 ```text
 avg:lab.worker.cpu_pct{env:lab,service:checkout,pool:api,region:lab-a} by {host}
 ```
 
-Đọc query thành hai quyết định:
+Read the query as two decisions:
 
-| Phần | Vai trò trong ví dụ |
+| Part | Role in the example |
 |---|---|
-| Filter | Chọn cohort checkout API ở lab-a |
-| `by {host}` | Giữ mỗi host thành một series để so |
+| Filter | Selects the checkout API cohort in `lab-a` |
+| `by {host}` | Keeps each host as a separate series to compare |
 
-Nếu bỏ `by {host}`, các host có thể bị tổng hợp thành một series và mất đối tượng thành viên cần so. Nếu bỏ filter `pool:api`, batch workers có thể lọt vào nhóm so sánh.
+Dropping `by {host}` can aggregate hosts into a single series, losing the individual members to compare. Dropping the `pool:api` filter can let batch workers slip into the comparison group.
 
-Thêm nhiều tag vào `by` tạo các series theo các tổ hợp tag; đừng mặc định nó tự chia thuật toán thành các cohort độc lập theo mọi tag đó. Nếu cần mỗi region là một nhóm đồng nghiệp riêng, thiết kế query/filter và monitor tương ứng rồi kiểm tra tập series thực được so.
+Adding multiple tags to `by` creates series per tag combination; do not assume it automatically splits the algorithm into independent cohorts for every one of those tags. If each region must be its own peer group, design the corresponding queries/filters and monitors, then verify the actual set of series being compared.
 
-Ví dụ kế hoạch tự dựng:
+Self-constructed plan example:
 
 ```text
 Cohort A: env:lab, service:checkout, pool:api, region:lab-a
 Cohort B: env:lab, service:checkout, pool:api, region:lab-b
 
-Thành viên so trong mỗi cohort: host
-Không trộn pool:batch với pool:api nếu chưa có lý do so sánh
+Comparison members in each cohort: host
+Do not mix pool:batch with pool:api without a reason to compare them
 ```
 
-Không chọn cohort chỉ để kết quả bớt cảnh báo. Cohort phải thể hiện các thành viên dự kiến có hành vi có thể so được. Nếu mục tiêu là phát hiện lệch **giữa region**, region lại là thành viên cần giữ, và câu hỏi/cách chuẩn hóa phải được thiết kế khác.
+Do not choose a cohort just to get fewer alerts. A cohort must represent members expected to have comparable behavior. If the goal is detecting skew **between regions**, then region becomes the member to keep, and the question/normalization must be designed differently.
 
-## 4. Ví dụ năm worker: dữ liệu gợi ý khác biệt, chưa phải kết quả thuật toán
+## 4. Five-Worker Example: Data Suggests a Difference, Not Yet an Algorithm Result
 
-Bảng CPU tự dựng cho năm API worker cùng capacity và cùng kiểu tải theo giả định lab:
+Self-constructed CPU table for five API workers with identical capacity and workload type under lab assumptions:
 
 | Host | T1 | T2 | T3 | T4 |
 |---|---:|---:|---:|---:|
@@ -81,40 +81,40 @@ Bảng CPU tự dựng cho năm API worker cùng capacity và cùng kiểu tải
 | worker-d | 40 | 42 | 42 | 43 |
 | worker-e | 40 | 75 | 80 | 82 |
 
-Có cơ sở đặt câu hỏi vì sao worker-e khác phần còn lại từ T2. Chưa có cơ sở ghi “Datadog chắc chắn alert” chỉ từ bảng này: kết quả còn phụ thuộc thuật toán, cửa sổ, aggregation, tolerance và dữ liệu thực đưa vào.
+There is reason to ask why `worker-e` differs from the rest starting at T2. There is not yet a basis to say "Datadog will definitely alert" from this table alone: the outcome still depends on algorithm, window, aggregation, tolerance, and the actual ingested data.
 
-Các bước điều tra có thể gồm:
+Investigation steps might include:
 
-1. Xem request rate theo host: worker-e có nhận nhiều việc hơn không?
-2. Kiểm tra role/capacity/version: cohort có còn đồng nhất không?
-3. Đối chiếu logs/traces của phạm vi liên quan nếu được phép.
-4. Kiểm tra cadence, timestamp và dữ liệu thiếu có tạo hình dạng giả không?
-5. Sau đó mới diễn giải kết quả outlier cùng tác động vận hành.
+1. Check request rate per host: is `worker-e` receiving more work?
+2. Check role/capacity/version: is the cohort still homogeneous?
+3. Cross-check logs/traces in the relevant scope if authorized.
+4. Check whether cadence, timestamps, or missing data created a false shape.
+5. Only then interpret the outlier result alongside operational impact.
 
-Nếu worker-e đang được giao một tác vụ đặc biệt hợp lệ, khác biệt có thể là dự kiến. Khi đó cần điều chỉnh mô hình nhóm so hoặc mục đích cảnh báo, thay vì coi thuật toán sai chỉ vì nó nhận ra khác biệt có thật.
+If `worker-e` was legitimately assigned a special task, the difference may be expected. In that case, adjust the peer-group model or alert purpose rather than treating the algorithm as wrong simply for spotting a real difference.
 
-## 5. Hai họ thuật toán và các phiên bản scaled
+## 5. Two Algorithm Families and Scaled Variants
 
-Datadog cung cấp DBSCAN, MAD, scaledDBSCAN và scaledMAD; % là tùy chọn của họ MAD. Cú pháp hàm và tham số được mô tả trong [Algorithms — Outliers](https://docs.datadoghq.com/dashboards/functions/algorithms/#outliers).
+Datadog provides DBSCAN, MAD, scaledDBSCAN, and scaledMAD; `%` is an option for the MAD family. Function syntax and parameters are described in [Algorithms — Outliers](https://docs.datadoghq.com/dashboards/functions/algorithms/#outliers).
 
-| Lựa chọn | Góc nhìn chính để người vận hành hiểu | Điều cần thử với lịch sử |
+| Option | Main perspective for operators to understand | What to test against history |
 |---|---|---|
-| DBSCAN | Gom các chuỗi có hình dạng/giá trị gần nhau trong cửa sổ | Khác biệt hình dạng, lệch pha và nhóm lớn nhất |
-| MAD | Độ lệch của điểm so với median và tỷ lệ điểm bị đánh dấu trong series | Độ phân tán tự nhiên và mức kéo dài của khác biệt |
-| scaledDBSCAN | Biến thể xét thêm quy mô của dữ liệu khi xác định khoảng gần | Chênh lệch nhỏ so với magnitude có đáng hành động không? |
-| scaledMAD | Biến thể scaled của cách tiếp cận MAD | Những khác biệt nhỏ tương đối có bị bỏ qua ngoài ý muốn không? |
+| DBSCAN | Clusters series with close shapes/values within the window | Shape differences, phase shifts, and largest cluster |
+| MAD | Point deviation from the median and percentage of flagged points in a series | Natural spread and how long differences persist |
+| scaledDBSCAN | Variant that factors data magnitude when determining closeness | Are small differences relative to magnitude actionable? |
+| scaledMAD | Scaled variant of the MAD approach | Are small relative differences unintentionally ignored? |
 
-Bảng là cách đặt câu hỏi vận hành, không phải công thức triển khai đầy đủ của Datadog. Không dùng một nhãn thuật toán như cam kết chắc chắn bắt được mọi kiểu lỗi.
+This table is a way to frame operational questions, not Datadog's complete implementation formula. Do not treat an algorithm name as a guarantee to catch every failure mode.
 
-Tài liệu hiện hành chọn DBSCAN làm mặc định và hướng dẫn thử/tinh chỉnh khi kết quả chưa phù hợp. Giữ baseline thuật toán đó để đối chiếu thay vì thay mọi tham số và thuật toán cùng lúc mà không biết yếu tố nào làm kết quả đổi.
+Current documentation defaults to DBSCAN and guides testing/tuning when results do not fit. Keep that algorithm baseline as a reference rather than changing every parameter and algorithm at once without knowing what changed the result.
 
-## 6. DBSCAN trong Datadog so các chuỗi trong cửa sổ
+## 6. DBSCAN in Datadog Compares Series Within the Window
 
-Datadog mô tả biến thể DBSCAN của mình bằng cách xem mỗi series như một điểm nhiều chiều, với các phần tử là giá trị theo thời gian. Các series gần nhau tạo cluster; series không thuộc cluster lớn nhất được xem là outlier theo cơ chế đó. Tolerance điều chỉnh khoảng cách được chấp nhận. Xem phần giải thích kỹ thuật của Datadog tại [Outlier detection algorithms](https://www.datadoghq.com/blog/outlier-detection-algorithms-at-datadog/).
+Datadog describes its DBSCAN variant by treating each series as a multidimensional point whose coordinates are values over time. Nearby series form clusters; series not belonging to the largest cluster are considered outliers under that mechanism. Tolerance adjusts the accepted distance. See Datadog's technical explanation at [Outlier detection algorithms](https://www.datadoghq.com/blog/outlier-detection-algorithms-at-datadog/).
 
-Hệ quả thực hành là không chỉ so một average của từng host rồi chọn host có average cao nhất. Hai chuỗi có cùng average vẫn có thể khác về lúc tăng/giảm; một chuỗi lệch thời gian có thể khác phần còn lại trong cả cửa sổ.
+A practical consequence is that it does not just compare one average per host and pick the host with the highest average. Two series with the same average can still differ in when they rise or fall; a time-shifted series can differ from the rest across the window.
 
-Ví dụ tự dựng:
+Self-constructed example:
 
 ```text
 worker-a: 20, 20, 60, 60
@@ -122,334 +122,334 @@ worker-b: 20, 20, 60, 60
 worker-c: 20, 20, 60, 60
 worker-d: 60, 60, 20, 20
 
-Average của mỗi chuỗi = 40
-Hình dạng theo cùng thời điểm không giống nhau
+Average of each series = 40
+Shapes at the same timestamps do not match
 ```
 
-Nếu workload phải chạy đồng bộ, khác biệt thời điểm có thể đáng chú ý. Nếu các worker được thiết kế chạy luân phiên, khác biệt đó có thể hợp lệ. Câu hỏi về đồng bộ phải được trả lời từ hệ thống, không từ tên thuật toán.
+If workloads are supposed to run synchronously, a timing difference may be noteworthy. If workers are designed to run on alternating schedules, that difference can be valid. Questions about synchronization must be answered from the system, not from the algorithm's name.
 
-Tolerance lớn hơn cho phép khác biệt nhiều hơn trong cơ chế DBSCAN được tài liệu mô tả. Nó không phải một ngưỡng CPU cố định: giá trị tolerance 3 không có nghĩa CPU được phép khác đúng 3 điểm phần trăm hoặc gấp đúng ba lần peer.
+A larger tolerance allows more difference under the documented DBSCAN mechanism. It is not a fixed CPU threshold: a tolerance value of 3 does not mean CPU is allowed to differ by exactly 3 percentage points or exactly 3× peers.
 
-Trước khi đổi tolerance, xem series ở cùng khoảng thời gian, số peer và thay đổi cohort. Không dùng nó để che sự khác nhau có hệ thống do trộn các loại worker.
+Before changing tolerance, inspect the series over the same timeframe, peer count, and cohort changes. Do not use it to mask systematic differences caused by mixing worker types.
 
-## 7. MAD: hiểu độ lệch và phần trăm điểm bị đánh dấu
+## 7. MAD: Understand Deviation and Percentage of Flagged Points
 
-MAD là median absolute deviation, một đại lượng mô tả độ phân tán dựa trên median. Trực giác thống kê có thể được thấy qua bộ số tự dựng:
+MAD stands for median absolute deviation, a measure of spread based on the median. Statistical intuition can be seen through a self-constructed set of numbers:
 
 ```text
-Giá trị:                   40, 41, 42, 43, 85
+Values:                    40, 41, 42, 43, 85
 Median:                    42
-Độ lệch tuyệt đối:          2, 1, 0, 1, 43
-MAD của bộ số minh họa:     1
+Absolute deviations:        2, 1, 0, 1, 43
+MAD of the illustrative set: 1
 ```
 
-Điểm 85 khác xa phần còn lại theo ví dụ này. Nhưng không lấy phép tính tay rồi tuyên bố Datadog sẽ alert tại đúng một khoảng cách cố định: thuật toán sản phẩm xét dữ liệu trong cửa sổ, hệ số chuẩn hóa và cấu hình liên quan.
+The point 85 is far from the rest in this example. Still, do not take a hand calculation and claim Datadog will alert at one exact fixed distance: the product algorithm evaluates data over the window, normalization factors, and related settings.
 
-Trong cách Datadog mô tả MAD, tolerance liên quan số độ lệch của một điểm so với median; sau đó tỷ lệ điểm outlying trong một series được dùng để đánh dấu cả series. Xem [Outlier detection algorithms](https://www.datadoghq.com/blog/outlier-detection-algorithms-at-datadog/).
+In Datadog's description of MAD, tolerance relates to how many deviations a point is from the median; then the percentage of outlying points in a series is used to flag the whole series. See [Outlier detection algorithms](https://www.datadoghq.com/blog/outlier-detection-algorithms-at-datadog/).
 
-Tham số `%` thuộc MAD/scaledMAD, không phải tỷ lệ host cần hỏng trong cohort; xem [Algorithms — Outliers](https://docs.datadoghq.com/dashboards/functions/algorithms/#outliers).
+The `%` parameter belongs to MAD/scaledMAD, not the percentage of hosts needing to fail in a cohort; see [Algorithms — Outliers](https://docs.datadoghq.com/dashboards/functions/algorithms/#outliers).
 
-Ví dụ số học tự dựng: nếu 5 trong 20 điểm của một series đã được bước nhận diện điểm đánh dấu, tỷ lệ là 25%. Đây là tỷ lệ **điểm theo series trong cửa sổ đang xét**, không phải “25% số host đang gặp sự cố”. Cách xác định 5 điểm đó và kết quả monitor thực vẫn cần được kiểm chứng.
+Self-constructed arithmetic example: if 5 out of 20 points of a series were flagged by the point-identification step, the ratio is 25%. This is the percentage of **points per series within the evaluated window**, not "25% of hosts are experiencing an incident." How those 5 points are determined and the actual monitor outcome still require verification.
 
-Tăng tolerance có thể làm ít điểm bị coi khác thường hơn; tăng % yêu cầu khác biệt xuất hiện trên phần lớn hơn của series trước khi cả series bị đánh dấu theo cơ chế tương ứng. Hai cách thay đổi không có ý nghĩa giống nhau và có thể làm khác thời gian phát hiện.
+Raising tolerance can make fewer points count as unusual; raising `%` requires the difference to appear across a larger fraction of the series before the entire series is flagged under that mechanism. The two changes do not mean the same thing and can alter detection time differently.
 
-Nếu bình thường workload có nhiều đỉnh đơn lẻ, cần thử với lịch sử chứa cả đỉnh hợp lệ và tình trạng cần phát hiện. Không chỉnh % chỉ trên một sự cố đã biết rồi kết luận mức kéo dài mới phù hợp mọi ca.
+If normal workloads have frequent single-point spikes, test against history containing both valid spikes and the conditions you want to detect. Do not tune `%` on a single known incident and conclude the new persistence level fits all cases.
 
-## 8. Scaled variants giúp xét quy mô, không sửa một cohort sai
+## 8. Scaled Variants Account for Magnitude, Not Fix a Broken Cohort
 
-Một nhóm có magnitude lớn nhưng các giá trị rất sát nhau có thể vẫn có khác biệt thống kê đáng kể theo thuật toán thường. ScaledMAD/scaledDBSCAN đưa quy mô dữ liệu vào cách xác định độ khác biệt tương ứng; Datadog giải thích tại [Introducing new scaled algorithms](https://www.datadoghq.com/blog/scaling-outlier-algorithms/).
+A group with large magnitude whose values sit very close together can still show statistically significant differences under unscaled algorithms. ScaledMAD/scaledDBSCAN incorporate data scale into how difference is measured; Datadog explains this at [Introducing new scaled algorithms](https://www.datadoghq.com/blog/scaling-outlier-algorithms/).
 
-Ví dụ tự dựng, bộ nhớ đã dùng ở các host quanh 10000 MiB và chênh khoảng vài MiB. Người vận hành cần quyết định chênh nhỏ đó có đáng hành động không. Chỉ nhìn trục 0–magnitude lớn có thể khó thấy khác biệt; phóng to trục lại có thể làm nó trông rất lớn.
+Self-constructed example: memory used across hosts hovers around 10,000 MiB and differs by a few MiB. Operators must decide whether that small difference warrants action. Looking at a 0–large-magnitude axis can hide differences; zooming the axis can make them look huge.
 
-Scaled không phải một cách mặc định làm mọi cảnh báo “chính xác hơn”. Một chênh lệch nhỏ tương đối vẫn có thể có ý nghĩa trong một metric nhạy với mức gần giới hạn.
+Scaled is not a default way to make every alert "more accurate." A small relative difference can still matter in a metric sensitive to proximity to a limit.
 
-Ví dụ tỷ lệ cache hit tự dựng:
+Self-constructed cache-hit ratio example:
 
 ```text
-Peer:        99,7% hit → 0,3% miss
-Một member:  98,7% hit → 1,3% miss
+Peers:       99.7% hit → 0.3% miss
+One member:  98.7% hit → 1.3% miss
 ```
 
-Chênh hit chỉ 1 điểm phần trăm, nhưng miss theo các số này tăng hơn bốn lần. Cần hiểu mục đích metric trước khi quyết định rằng chênh nhỏ theo magnitude không quan trọng.
+The hit difference is just 1 percentage point, yet misses under these numbers rose more than fourfold. Understand the metric's purpose before deciding a small difference in magnitude is unimportant.
 
-Về thiết kế, không xem scaled như bước tự chuẩn hóa CPU theo số vCPU hoặc request count theo tải phân bổ. Nếu host có capacity/workload khác nhau, chọn metric/cách chuẩn hóa hoặc cohort phù hợp từ trước. Thuật toán không thay phần định nghĩa “các thành viên có thể so được”.
+By design, do not treat scaled as an automatic normalization of CPU by vCPU count or request count by distributed load. If hosts have different capacities or workloads, choose an appropriate metric, normalization, or cohort upfront. The algorithm does not replace defining "comparable members."
 
-Khi chuyển sang scaled, ghi những tình huống được giảm nhiễu và những tình huống có thể không còn nổi bật. Giữ cùng tập lịch sử để thấy trade-off thay vì chỉ nhìn một ảnh sau chỉnh.
+When switching to scaled, record which scenarios see reduced noise and which may no longer stand out. Keep the same historical dataset to observe trade-offs rather than inspecting a single post-change snapshot.
 
-## 9. Cấu hình outlier monitor theo một cohort cụ thể
+## 9. Configure an Outlier Monitor for a Specific Cohort
 
-Luồng UI tài liệu mô tả là **Monitors → New Monitor → Outlier**, chọn metric có grouping, window, algorithm và tham số phù hợp. API khuyến nghị bắt đầu từ JSON export của monitor đã được cấu hình; xem [Outlier Monitor](https://docs.datadoghq.com/monitors/types/outlier/).
+The UI flow documented is **Monitors → New Monitor → Outlier**, choosing a grouped metric, window, algorithm, and suitable parameters. For the API, starting from a JSON export of a configured monitor is recommended; see [Outlier Monitor](https://docs.datadoghq.com/monitors/types/outlier/).
 
-Query lab tham khảo dựa trên dạng outlier query được [Create a monitor](https://docs.datadoghq.com/api/latest/monitors/create-a-monitor/) mô tả:
+Reference lab query based on the outlier query format described in [Create a monitor](https://docs.datadoghq.com/api/latest/monitors/create-a-monitor/):
 
 ```text
 avg(last_15m):outliers(avg:lab.worker.cpu_pct{env:lab,service:checkout,pool:api,region:lab-a} by {host}, 'dbscan', 3) > 0
 ```
 
-Các lựa chọn trong ví dụ:
+Choices in the example:
 
-| Thành phần | Ý nghĩa cần kiểm tra |
+| Component | Meaning to verify |
 |---|---|
-| Filter cohort | Checkout API workers trong region lab-a |
-| `by {host}` | Giữ từng host là thành viên so sánh |
-| `last_15m` | Cửa sổ phân tích tham khảo của lab |
-| `'dbscan'` | Thuật toán được chọn trong biểu thức |
-| `3` | Tolerance lab, không phải phần trăm CPU |
-| `> 0` ngoài hàm | Điều kiện của biểu thức outlier, không phải CPU lớn hơn 0 |
+| Cohort filter | Checkout API workers in region `lab-a` |
+| `by {host}` | Keeps each host as a comparison member |
+| `last_15m` | Lab reference analysis window |
+| `'dbscan'` | Algorithm selected in the expression |
+| `3` | Lab tolerance, not CPU percentage |
+| `> 0` outside function | Condition on the outlier expression, not CPU greater than 0 |
 
-Đây là query minh họa chưa chạy/validate. Metric, tags và số peer phải có thật tại nơi thử. Không chép nó vào production với giả định tolerance 3 hay window 15 phút là tiêu chuẩn phù hợp mọi pool.
+This is an unexecuted/unvalidated illustrative query. The metric, tags, and peer count must genuinely exist where tested. Do not copy it into production assuming tolerance 3 or a 15-minute window is a standard suited to every pool.
 
-Đừng thay hàm outlier bằng một threshold CPU rồi giữ title “Outlier”. Cũng không chép % của MAD vào vị trí tolerance DBSCAN chỉ vì cả hai cùng là tham số số.
+Do not swap the outlier function for a CPU threshold while keeping the title "Outlier." Nor copy MAD's `%` into DBSCAN's tolerance slot just because both are numeric parameters.
 
-Nếu triển khai bằng mã, giữ query/options được export hoặc đối chiếu theo schema hiện hành, cùng context cohort và kết quả thử. Không tự thêm trường `algorithm` hoặc `peer_group` vào payload như thể mọi tên trong tài liệu thiết kế đều là API field được nhận.
+If deploying as code, keep the exported query/options or cross-check against the current schema, along with cohort context and test results. Do not invent fields like `algorithm` or `peer_group` in the payload as if every name in a design doc were an accepted API field.
 
-## 10. Cửa sổ, aggregation và độ phủ series đều tác động kết quả
+## 10. Window, Aggregation, and Series Coverage All Affect Results
 
-Window quá ngắn có thể nhạy với đỉnh nhất thời; window dài có thể làm phản ứng muộn hoặc trộn nhiều giai đoạn vai trò/tải. Chọn theo kiểu khác biệt cần phát hiện và thử lịch sử, không chỉ theo kích thước graph.
+A window that is too short can be sensitive to transient spikes; a long window can delay reactions or blend multiple role/load phases. Choose based on the type of difference to detect and test against history, not just graph size.
 
-Một số câu hỏi cần giữ:
+Questions to keep in mind:
 
-- Query dùng average, sum hay đại lượng nào cho từng member?
-- Mỗi series đại diện một host, một partition hay một region?
-- Cadence và timestamp có đủ tương thích để so trong cùng cửa sổ không?
-- Metric đang dùng unit/type gì và có thay đổi cách thu không?
-- Có rollup/interpolation làm hình dạng khác với mẫu nguồn không?
-- Trong cửa sổ có bao nhiêu peer thực còn báo?
+- Does the query use `average`, `sum`, or another aggregation per member?
+- Does each series represent a host, a partition, or a region?
+- Are cadence and timestamps compatible enough to compare within the same window?
+- What unit/type does the metric use, and has collection changed?
+- Do rollups or interpolation alter the shape compared to source samples?
+- How many peers actually report within the window?
 
-Nếu một member báo rất thưa, interpolation hoặc khoảng trống có thể làm cách nhìn khác các peer báo đều. Nếu điền thiếu thành 0, có thể tạo ra một “member thấp bất thường” do xử lý dữ liệu thay vì do workload.
+If one member reports very sparsely, interpolation or gaps can make it look different from steady peers. Filling missing values with 0 can manufacture an "unusually low member" due to data handling rather than workload.
 
-Kiểm tra missing-data behavior theo loại monitor/cấu hình và đường thu. Nhìn một đường phẳng ở 0 không đủ để biết host ít CPU hay mất phép đo. Tham khảo các cơ chế liên quan tại [Configure Monitors](https://docs.datadoghq.com/monitors/configuration/).
+Check missing-data behavior by monitor type/configuration and ingestion path. Seeing a flat line at 0 is not enough to tell whether a host has low CPU or lost measurements. Refer to related mechanisms at [Configure Monitors](https://docs.datadoghq.com/monitors/configuration/).
 
-Không xem điều kiện tối thiểu ba thành viên như được đáp ứng mãi vì có ba tên trong danh sách inventory. Tập query đang nhìn thấy trong cửa sổ có thể khác khi autoscale, deploy hoặc nguồn ngừng báo.
+Do not treat the minimum three-member requirement as permanently satisfied just because three names sit in an inventory list. The active query set in the window can change during autoscale, deploy, or when a source stops reporting.
 
-## 11. Banding: các dải ổn định là dấu hiệu phải xem lại nhóm so
+## 11. Banding: Steady Bands Are a Sign to Revisit the Comparison Group
 
-Một metric có thể tạo nhiều dải tự nhiên: shard nhiều dữ liệu hơn, worker nhiều core hơn hoặc region nhận nhiều traffic hơn. Datadog hướng dẫn tách các band bằng tag và theo dõi từng tập phù hợp trong phần [Outlier Monitor — Troubleshooting](https://docs.datadoghq.com/monitors/types/outlier/#troubleshooting).
+A metric can naturally form multiple bands: shards holding more data, workers with more cores, or regions receiving more traffic. Datadog guides splitting bands by tag and monitoring each appropriate set in [Outlier Monitor — Troubleshooting](https://docs.datadoghq.com/monitors/types/outlier/#troubleshooting).
 
-Ví dụ CPU tự dựng:
+Self-constructed CPU example:
 
-| Pool thực | Các giá trị thường thấy | Nếu trộn chung |
+| Actual pool | Typical values | If mixed together |
 |---|---|---|
-| API workers | 20–30% | Một dải thấp |
-| Batch workers | 65–75% | Một dải cao ổn định |
+| API workers | 20–30% | A low band |
+| Batch workers | 65–75% | A steady high band |
 
-Cả hai pool có thể khỏe theo công việc của mình. Kết quả chỉ phản ánh dải ít thành viên khác dải lớn chưa chắc tạo giá trị hành động.
+Both pools may be healthy for their respective work. Results that merely reflect the smaller band differing from the larger band are unlikely to be actionable.
 
-Một cách xử lý có chủ đích:
+An intentional way to handle this:
 
-1. Xác định thuộc tính giải thích dải: role, capacity, shard hoặc tải.
-2. Kiểm tra thuộc tính/tag đó có ổn định và được query được không.
-3. Chọn cohort riêng nếu mục tiêu là tìm member khác đồng nghiệp trong mỗi dải.
-4. Nếu mục tiêu thực là lệch tải giữa các dải, dùng câu hỏi và metric phù hợp cho cấp đó.
-5. Thử lại trên các giai đoạn deploy/scale để thấy cohort còn hợp lý không.
+1. Identify the attribute explaining the bands: role, capacity, shard, or load.
+2. Check whether that attribute/tag is stable and queryable.
+3. Select separate cohorts if the goal is finding members differing from peers within each band.
+4. If the actual goal is load skew between bands, use a question and metric suited to that level.
+5. Retest across deploy/scale periods to verify whether cohorts remain sensible.
 
-Không tách cohort tới mức mỗi tập chỉ còn một hoặc hai thành viên rồi kỳ vọng vẫn có cơ sở so outlier như trước. Có thể cần cách kiểm tra khác khi topology không đủ peer tương đồng.
+Do not split cohorts so finely that each set only has one or two members and then expect outlier comparison to work as before. Another check mechanism may be needed when topology lacks enough comparable peers.
 
-## 12. Giới hạn khi cả nhóm cùng lỗi hoặc đa số đã đổi hành vi
+## 12. Limits When the Whole Group Fails or the Majority Changes Behavior
 
-Outlier là so sánh tương đối. Nếu mọi member cùng tăng latency hoặc CPU với hình dạng tương tự, chúng có thể tiếp tục giống nhau dù hệ thống có vấn đề nghiêm trọng.
+Outlier detection is a relative comparison. If every member increases in latency or CPU with a similar shape, they can keep looking alike even while the system has a serious problem.
 
-Ví dụ tự dựng:
+Self-constructed example:
 
 ```text
-Bình thường: tất cả member quanh 30% CPU
-Một giai đoạn: tất cả member quanh 95% CPU
+Normal: all members around 30% CPU
+One period: all members around 95% CPU
 
-Câu hỏi outlier:
-  Có member nào khác phần còn lại?
+Outlier question:
+  Is any member different from the rest?
 
-Câu hỏi mức tuyệt đối/tác động:
-  Cả pool có đang ở mức cần hành động không?
+Absolute level / impact question:
+  Is the entire pool at an actionable level?
 ```
 
-Hai câu hỏi cần bằng chứng khác nhau. Dùng thêm cơ chế phù hợp cho mức tuyệt đối hoặc tác động ứng dụng nếu đó là nhu cầu; không làm outlier monitor gánh một câu hỏi nó không được thiết kế để trả lời.
+The two questions need different evidence. Use an additional mechanism suited for absolute levels or application impact if needed; do not make an outlier monitor carry a question it was not designed to answer.
 
-Với DBSCAN dựa cluster lớn nhất theo mô tả sản phẩm, đa số không đồng nghĩa “khỏe”. Nếu một tập member cùng đổi hành vi và trở thành cluster lớn, các member còn lại có thể là phía khác biệt. Cần đối chiếu deploy, routing và triệu chứng để biết bên nào có vấn đề.
+With DBSCAN relying on the largest cluster per product description, majority does not mean "healthy." If a subset of members shifts behavior together and becomes the largest cluster, the remaining members may be seen as the differing side. Cross-check deploys, routing, and symptoms to know which side has the problem.
 
-Thành viên bị đánh dấu cũng có thể thấp hơn peer: ít nhận traffic do routing lỗi, hoặc ngừng xử lý công việc. Đừng mặc định chỉ đường cao mới đáng điều tra.
+A flagged member can also be lower than peers: receiving less traffic due to broken routing, or stuck not processing work. Do not assume only high lines deserve investigation.
 
-Một outlier không phải bằng chứng nguyên nhân gốc. CPU khác có thể là hậu quả của nhiều request, retry, cache miss hoặc thay đổi capacity. Kết nối metrics với logs/APM ở phạm vi được phép để kiểm tra giả thuyết.
+An outlier is not proof of root cause. Differing CPU may result from extra requests, retries, cache misses, or capacity changes. Connect metrics with logs/APM within authorized scope to test hypotheses.
 
-## 13. Tinh chỉnh bằng lịch sử có nhãn thay vì một ảnh graph
+## 13. Tune Using Labeled History Instead of a Single Graph Screenshot
 
-Chuẩn bị lịch sử có nhiều dạng liên quan mục tiêu: nền bình thường, một member lệch thật, deploy/khởi động, banding hợp lệ, thiếu dữ liệu và cả nhóm cùng thay đổi. Với mỗi đoạn, ghi cohort thực còn bao nhiêu member và thuộc tính có thể giải thích khác biệt.
+Prepare history covering multiple patterns relevant to the goal: normal baseline, one genuinely skewed member, deploys/startups, valid banding, missing data, and whole-group shifts. For each segment, record how many members the cohort actually had and which attributes could explain differences.
 
-Dùng preview của outlier monitor để nhìn lại các cửa sổ và candidate tham số. Tài liệu hướng dẫn cách lùi thời gian trong preview để tinh chỉnh tại [Outlier Monitor — Set alert conditions](https://docs.datadoghq.com/monitors/types/outlier/#set-alert-conditions).
+Use the outlier monitor preview to look back over windows and parameter candidates. Documentation explains stepping backward in preview for tuning at [Outlier Monitor — Set alert conditions](https://docs.datadoghq.com/monitors/types/outlier/#set-alert-conditions).
 
-Một quy trình do nhóm có thể áp dụng:
+A workflow a team can follow:
 
-1. Giữ query/filter/group và metric contract làm baseline.
-2. Chọn algorithm và window ban đầu có lý do.
-3. Đọc các member bị đánh dấu và các member không bị đánh dấu trên cùng tập lịch sử.
-4. So với bằng chứng ngoài monitor về khác biệt cần hành động.
-5. Chỉ thay một nhóm tham số có mục đích để dễ giải thích kết quả.
-6. Ghi phát hiện đúng, báo thừa, bỏ sót và độ trễ theo tình huống.
-7. Thử một đoạn lịch sử khác hoặc dữ liệu mới sau khi chọn candidate.
+1. Keep query/filter/grouping and metric contract as the baseline.
+2. Choose an initial algorithm and window with a clear rationale.
+3. Read both flagged and unflagged members across the same historical set.
+4. Compare against evidence outside the monitor for actionable differences.
+5. Change only one purposeful group of parameters so results stay explainable.
+6. Record true detections, excess alerts, misses, and latency by scenario.
+7. Test another historical segment or fresh data after choosing a candidate.
 
-Một ảnh không có outlier sau khi tăng tolerance chỉ chứng minh candidate không đánh dấu trong ảnh/đoạn đó. Nó không tự chứng minh đã giảm báo thừa mà vẫn giữ được phát hiện quan trọng.
+A screenshot showing zero outliers after raising tolerance only proves the candidate did not flag in that screenshot/segment. It does not prove noise dropped while keeping critical detections.
 
-Tương tự, một member bị đánh dấu không tự là “true positive”. Nhãn tình huống cần dựa vào vai trò, tải, triệu chứng và hành động có ý nghĩa với nhóm vận hành.
+Similarly, a flagged member is not automatically a "true positive." Scenario labels must rest on role, load, symptoms, and actions meaningful to the operations team.
 
-Nếu preview và lịch sử runtime khác nhau, ghi cấu hình đang xét, dữ liệu backfill và tập member ở từng thời điểm. Không suy một candidate mới đã từng gửi thông báo trong quá khứ chỉ vì preview hiện đánh dấu một series.
+If preview and runtime history differ, record the configuration under review, backfilled data, and member sets at each point in time. Do not assume a new candidate would have sent notifications in the past just because preview currently highlights a series.
 
-## 14. Capacity, tải và denominator cần được đưa vào ý nghĩa phép so
+## 14. Capacity, Load, and Denominators Must Be Part of Comparison Meaning
 
-Hai host cùng role có thể vẫn khác capacity hoặc tải. Chọn metric phù hợp với câu hỏi thay vì kỳ vọng thuật toán tự hiểu mọi thuộc tính hạ tầng.
+Two hosts with the same role can still differ in capacity or load. Pick a metric matching the question instead of expecting the algorithm to infer every infrastructure attribute.
 
-| Đại lượng | Có thể gây hiểu nhầm khi | Câu hỏi cần thêm |
+| Quantity | Can mislead when | Additional question needed |
 |---|---|---|
-| CPU percent | Cách tính theo core/capacity khác nhau | Unit/type và capacity có tương đương không? |
-| Request count | Routing cố ý phân tải không đều | Số request cao/thấp có đúng vai trò không? |
-| Error count | Member nhận lượng request rất khác nhau | Tỷ lệ và tác động tương ứng thế nào? |
-| Error ratio | Denominator rất nhỏ hoặc thiếu | Có đủ quan sát để diễn giải khác biệt không? |
-| Queue depth | Shard có dung lượng/lịch xử lý khác | Có nên so trong cùng shard class không? |
-| Latency summary | Tập request hoặc aggregation khác nhau | Đang so cùng operation và cùng cách tổng hợp không? |
+| CPU percent | Calculation across cores/capacity differs | Are unit/type and capacity equivalent? |
+| Request count | Routing intentionally distributes load unevenly | Is high/low request count right for the role? |
+| Error count | Members receive vastly different request volumes | What are the corresponding rate and impact? |
+| Error ratio | Denominator is tiny or missing | Are there enough observations to interpret differences? |
+| Queue depth | Shards have different capacity/processing schedules | Should comparison stay within the same shard class? |
+| Latency summary | Request sets or aggregations differ | Are we comparing the same operation and aggregation? |
 
-Ví dụ tự dựng: 1 lỗi trên 10 request là 10%, còn 10 lỗi trên 10000 request là 0,1%. Một tỷ lệ cao ở traffic nhỏ có thể rất khác về tác động và độ ổn định so với member nhiều request. Không bỏ denominator khỏi điều tra chỉ vì đã có một con số percent.
+Self-constructed example: 1 error out of 10 requests is 10%, while 10 errors out of 10,000 requests is 0.1%. A high ratio at tiny traffic can differ markedly in impact and stability from a high-request member. Do not drop the denominator from investigation just because you already have a percentage number.
 
-Nếu chuẩn hóa, ghi phép tính và đơn vị kết quả. Đừng cộng thêm một hằng số vào denominator hoặc đổi count thành rate chỉ để giảm outlier mà không xem ý nghĩa mới.
+If normalizing, document the formula and resulting unit. Do not add a constant to the denominator or turn counts into rates just to reduce outliers without reviewing the new meaning.
 
-Cũng không loại member vừa có vấn đề khỏi cohort chỉ để phần còn lại trông đồng đều. Nếu loại vì vai trò/capacity thực khác, ghi thuộc tính và chính sách; nếu loại sau khi thấy kết quả để làm thống kê đẹp, baseline mất giá trị kiểm chứng.
+Nor remove a member that just developed an issue from the cohort merely to make the remainder look uniform. If excluding due to a genuinely different role/capacity, document the attribute and policy; if removing after seeing results to make statistics look neat, the baseline loses validation value.
 
-## 15. Đọc kết quả và viết runbook giữ nguyên ngữ cảnh nhóm so
+## 15. Read Results and Write Runbooks Preserving Peer-Group Context
 
-Khi một group bị đánh dấu, người nhận cần biết nó được so với ai, trên đại lượng nào và trong cửa sổ nào. “Host bất thường” quá rộng để bắt đầu điều tra hiệu quả.
+When a group is flagged, recipients need to know who it was compared against, on which quantity, and in which window. "Abnormal host" is too broad to start an effective investigation.
 
-Mẫu nội dung lab không có người nhận hoặc lệnh gửi:
+Lab content template without recipients or send commands:
 
 ```text
-Phát hiện khác biệt giữa các peer trong checkout API pool ở lab-a.
+Difference detected among peers in the checkout API pool in lab-a.
 
-Member bị đánh dấu:
-  Ghi group/host theo context monitor thực có.
+Flagged member:
+  Record group/host from actual monitor context.
 
 Cohort:
   env:lab, service:checkout, pool:api, region:lab-a
 
-Metric/cửa sổ:
-  CPU percent theo contract lab, cấu hình outlier đã ghi nhận.
+Metric/window:
+  CPU percent per lab contract, recorded outlier configuration.
 
-Bước đầu:
-  So request rate, role/capacity/version và dữ liệu thiếu của member với peer.
-  Kiểm tra tác động ứng dụng trước khi kết luận nguyên nhân.
+First steps:
+  Compare request rate, role/capacity/version, and missing data of the member against peers.
+  Verify application impact before concluding root cause.
 ```
 
-Đối với runbook thực, dùng tag variables đúng group có trong query và kiểm chứng nội dung theo loại monitor. Không dán raw logs hoặc dữ liệu riêng vào thông báo chỉ để thêm context nếu người nhận không cần hoặc không có quyền phù hợp.
+For real runbooks, use tag variables matching the groups actually present in the query and validate message content by monitor type. Do not paste raw logs or private data into notifications just to add context if recipients do not need or lack permission for it.
 
-Tài liệu [Notifications](https://docs.datadoghq.com/monitors/notify/) hỗ trợ Test Notifications cho Outlier; Run Test gửi tới người/dịch vụ đã cấu hình. Đó là đường kiểm chứng thông báo riêng, không chứng minh thuật toán đã phát hiện đúng dữ liệu nguồn. Bài không gửi test notification.
+The [Notifications](https://docs.datadoghq.com/monitors/notify/) documentation supports Test Notifications for Outlier; Run Test sends to configured people/services. That is a separate notification-delivery test and does not prove the algorithm correctly detected source data. This lesson does not send test notifications.
 
-Về giao diện trạng thái, tài liệu hiện hành liệt kê Outlier trong nhóm chưa hỗ trợ bởi provisional status page. Xem [Status Graphs — Restrictions](https://docs.datadoghq.com/monitors/status/graphs/#restrictions-of-source-data-graph). Dùng trải nghiệm thực hỗ trợ loại monitor và preview tương ứng; không mặc định mọi graph ở một bài metric monitor đều có sẵn ở đây.
+Regarding the status UI, current documentation lists Outlier among types not yet supported by the provisional status page. See [Status Graphs — Restrictions](https://docs.datadoghq.com/monitors/status/graphs/#restrictions-of-source-data-graph). Use the actual experience supported for this monitor type and its preview; do not assume every graph shown in a metric monitor guide is available here.
 
-Một lần outlier hết được đánh dấu cần được đọc theo cấu hình và cohort hiện tại. Nó có thể là member đã giống peer hơn hoặc peer đã cùng thay đổi; đối chiếu tín hiệu ứng dụng nếu mục tiêu là xác nhận hồi phục dịch vụ.
+When an outlier stops being flagged, read it under the current configuration and cohort. The member may have become more like its peers, or peers may have shifted together; cross-check application signals if the goal is confirming service recovery.
 
-## 16. Ma trận tình huống nên kiểm chứng trước khi dùng vận hành
+## 16. Scenario Matrix to Verify Before Operational Use
 
-| Tình huống lab | Điều cần xác minh, không phải kết quả thuật toán được hứa trước |
+| Lab scenario | What to verify, not a pre-promised algorithm outcome |
 |---|---|
-| Một member cao kéo dài so với peer | Member có được đánh dấu phù hợp mục tiêu và thời gian không? |
-| Một member thấp khác peer | Có nhìn thấy lệch giảm như routing/worker không nhận việc không? |
-| Đỉnh ngắn của một member | Window/tolerance/% có phù hợp loại nhiễu được chấp nhận không? |
-| Các member cùng tăng | Giới hạn tương đối có được hiểu và có tín hiệu tác động bổ sung không? |
-| Nhiều band vốn hợp lệ | Query đã tách theo thuộc tính đúng chưa? |
-| Lệch pha nhưng average giống nhau | Timing có phải yêu cầu của workload không? |
-| Một member thiếu điểm/được điền 0 | Marker xuất phát từ workload hay xử lý dữ liệu? |
-| Thêm/bớt peer do autoscale | Cohort và số member thực thay đổi ra sao? |
-| Đa số đổi version/hành vi | Cluster lớn nhất có còn là baseline cần so không? |
-| Chênh nhỏ trên magnitude lớn | Scaled và thường có khác biệt nào đáng hành động? |
+| One member stays high vs. peers | Is the member flagged in line with target and timing? |
+| One member drops low vs. peers | Is downward skew visible (e.g., routing/stuck worker)? |
+| Brief spike on one member | Do window/tolerance/% filter out acceptable noise? |
+| All members rise together | Are relative limits understood and impact signals added? |
+| Multiple naturally valid bands | Has the query split by the right attribute? |
+| Phase-shifted with identical averages | Is timing an actual workload requirement? |
+| One member lacks points/filled with 0 | Did the marker come from workload or data handling? |
+| Peers added/removed by autoscale | How do cohort and actual member count change? |
+| Majority changes version/behavior | Is the largest cluster still the baseline to compare against? |
+| Small gap on large magnitude | Which of scaled vs. unscaled surfaces actionable gaps? |
 
-Với mỗi ca, ghi query, window, số peer, algorithm, tolerance, % nếu có và nhãn tình huống. Không chỉ lưu ảnh các đường màu vì người xem sau sẽ thiếu context để diễn giải.
+For each case, record query, window, peer count, algorithm, tolerance, `%` if applicable, and scenario label. Do not save only screenshots of colored lines because later readers will lack context to interpret them.
 
-Bản ghi thực hành:
+Practice log:
 
 ```text
 Candidate version:
 Cohort filter / group key:
-Metric contract và source:
-Khoảng lịch sử, múi giờ:
-Số member thực được nhìn thấy:
-Algorithm / tolerance / % nếu áp dụng:
+Metric contract and source:
+Historical range, time zone:
+Actual number of visible members:
+Algorithm / tolerance / % if applicable:
 
-Tình huống và bằng chứng độc lập:
-Member bị đánh dấu / không bị đánh dấu:
-Thời điểm bắt đầu khác biệt và lúc phát hiện:
-Trạng thái khi member hoặc peer thay đổi:
-Missing data, deploy hoặc can thiệp liên quan:
-Kết quả mong muốn / quan sát thực:
-Phần chưa kiểm chứng:
+Scenario and independent evidence:
+Flagged / unflagged members:
+Time difference started and time detected:
+Status when member or peers changed:
+Missing data, deploys, or related interventions:
+Expected vs. actual observed outcome:
+Unverified parts:
 ```
 
-Các trường trên hỗ trợ việc kiểm thử monitor mà người học thực hiện trong lab. Chúng không ghi nhận một vòng Content QA chuyên môn của bài học đã được chạy.
+These fields support monitor testing carried out by learners in the lab. They do not record that an expert Content QA pass of the lesson has been run.
 
-## 17. Tình huống điều tra: một worker có CPU khác nhóm
+## 17. Investigation Scenario: One Worker's CPU Differs from the Group
 
-Giả sử một outlier candidate đánh dấu worker-e trong cohort API lab. Các dữ liệu sau là tình huống tự dựng để luyện cách suy luận.
+Suppose an outlier candidate flags `worker-e` in the lab API cohort. The following data is a self-constructed scenario to practice reasoning.
 
-**Bước 1 — Xác nhận tập peer.** Kiểm tra query còn giữ filter pool/region và số host có dữ liệu đáp ứng điều kiện. Xem worker-e có cùng capacity/role và đang cùng version công việc cần so không.
+**Step 1 — Confirm the peer set.** Verify the query still keeps the pool/region filters and how many hosts have data meeting conditions. Check whether `worker-e` has the same capacity/role and is running the same job version to compare.
 
-**Bước 2 — Xác nhận dữ liệu.** So cadence và timestamp, xem có interval thiếu hay phép điền không. Nếu worker-e chỉ có một vài điểm trong cả window, ghi giới hạn thay vì kết luận nó đã tải cao liên tục.
+**Step 2 — Confirm the data.** Compare cadence and timestamps, checking for missing intervals or fill behavior. If `worker-e` only has a few points in the entire window, note the limitation rather than concluding it ran under sustained high load.
 
-**Bước 3 — So workload.** Nếu request rate của worker-e cũng cao hơn, kiểm tra phân tải. Nếu traffic tương đương nhưng CPU cao, xem logs/APM/profiling hoặc tín hiệu được cấp phép để hình thành giả thuyết tiếp.
+**Step 3 — Compare workload.** If `worker-e`'s request rate is also higher, inspect load distribution. If traffic is comparable yet CPU is high, review logs/APM/profiling or authorized signals to form further hypotheses.
 
-**Bước 4 — Xem tác động.** Độ trễ, lỗi hoặc backlog có thay đổi không? Một khác biệt tài nguyên không tự xác định tác động người dùng hoặc mức ưu tiên xử lý.
+**Step 4 — Check impact.** Have latency, errors, or backlog changed? A resource difference alone does not determine user impact or triage priority.
 
-**Bước 5 — Kiểm tra baseline.** Các peer còn lại có cùng đang gặp tình trạng khác không? Có một đợt deploy làm phần lớn host đổi hành vi và worker-e là member chưa đổi không?
+**Step 5 — Check the baseline.** Are the remaining peers experiencing a different condition together? Did a deployment change most hosts' behavior while `worker-e` is the member that has not changed yet?
 
-**Bước 6 — Ghi kết luận đúng mức.** Có thể kết luận “worker-e khác cohort trên CPU trong cửa sổ này, cần điều tra phân tải” trước khi có bằng chứng nói “worker-e hỏng”. Ghi điều thấy và giả thuyết riêng.
+**Step 6 — Record conclusions at the right level.** You can conclude "`worker-e` differs from the cohort on CPU in this window, requiring load-distribution investigation" before having evidence to say "`worker-e` is broken." Keep observations and hypotheses separate.
 
-Nếu khác biệt là hợp lệ lâu dài do worker-e đổi vai trò, cập nhật mô hình cohort theo thuộc tính ổn định. Nếu khác biệt là vấn đề, giữ tín hiệu và sửa hệ thống theo quy trình được giao thay vì tăng tolerance chỉ để tắt cảnh báo.
+If the difference is validly long-term because `worker-e` changed roles, update the cohort model using a stable attribute. If the difference is a problem, keep the signal and fix the system per assigned process rather than raising tolerance merely to silence the alert.
 
-## 18. Bài thực hành chọn cohort và thuật toán
+## 18. Lab Exercise: Choosing Cohort and Algorithm
 
-**Bước 1 — Viết câu hỏi.** Chọn host, AZ, partition hoặc đối tượng phù hợp làm member. Ghi kiểu khác biệt nào cần nhóm hành động và kiểu nào là hợp lệ.
+**Step 1 — Write the question.** Choose hosts, AZs, partitions, or suitable targets as members. Record what kind of difference requires team action and what kind is valid.
 
-**Bước 2 — Xác nhận dữ liệu đầu vào.** Chọn metric có unit/type rõ, tags cần thiết và ít nhất ba member thực tương đồng theo điều kiện sản phẩm. Nếu không có đủ peer, ghi giới hạn và xem cách giám sát phù hợp khác.
+**Step 2 — Verify input data.** Pick a metric with clear unit/type, necessary tags, and at least three genuinely comparable members per product prerequisites. If there are not enough peers, note the limitation and explore other suitable monitoring approaches.
 
-**Bước 3 — Graph các series trước thuật toán.** Nhìn banding, lệch pha, thiếu dữ liệu, deploy và sự khác nhau về tải/capacity. Chọn hoặc sửa cohort có lý do.
+**Step 3 — Graph series before the algorithm.** Look for banding, phase shifts, missing data, deploys, and load/capacity differences. Select or refine the cohort with clear reasoning.
 
-**Bước 4 — Chuẩn bị candidate.** Dùng UI/định nghĩa được hỗ trợ cho algorithm/window/parameters. Query ở mục 9 chỉ là mẫu tham khảo; chưa có monitor thật được tạo khi soạn bài.
+**Step 4 — Prepare a candidate.** Use supported UI/definitions for algorithm/window/parameters. The query in Section 9 is a reference template only; no real monitor was created when authoring this lesson.
 
-**Bước 5 — Đọc preview/lịch sử được phép.** Chọn cả đoạn bình thường và tình huống cần phát hiện. Giữ nhãn độc lập và ghi member count thực để biết baseline đã đổi hay chưa.
+**Step 5 — Inspect authorized preview/history.** Include both normal segments and target scenarios. Keep independent labels and record actual member counts to know whether the baseline shifted.
 
-**Bước 6 — So candidate có kiểm soát.** Thử thay tolerance hoặc window, hoặc so họ thuật toán theo câu hỏi cụ thể. Với MAD, hiểu % là tỷ lệ điểm của series; với scaled, đọc phần khác biệt tương đối có thể bị giảm nhấn mạnh.
+**Step 6 — Compare candidates in a controlled way.** Try varying tolerance or window, or compare algorithm families against the specific question. For MAD, understand `%` is the ratio of points in the series; for scaled, check whether relative differences get de-emphasized.
 
-**Bước 7 — Kiểm chứng thông báo nếu được giao.** Tách message/routing/delivery khỏi thử thuật toán. Không bấm Run Test tới người hoặc kênh thật ngoài phạm vi lab.
+**Step 7 — Verify notifications if assigned.** Separate message/routing/delivery checks from algorithm testing. Do not click Run Test to real people or channels outside lab scope.
 
-**Bước 8 — Ghi phần đã làm và phần còn thiếu.** Có thể hoàn tất thiết kế và bảng kỳ vọng mà chưa triển khai. Không ghi “đã phát hiện đúng outlier” nếu chỉ mới tính median/MAD bằng tay hoặc có một query chưa chạy.
+**Step 8 — Document what was done and what remains.** You can complete the design and expectation table without deploying. Do not write "correctly detected outliers" if you only computed median/MAD by hand or have an unexecuted query.
 
-Một kết quả đủ cụ thể có dạng: “Đã xác định cohort API cùng region và graph lịch sử được phép; phát hiện band riêng do role batch nên loại khỏi câu hỏi peer API. Candidate DBSCAN chưa triển khai; cần so window khác trên một đoạn deploy và kiểm tra trường hợp thiếu dữ liệu.”
+A sufficiently concrete output looks like: "Defined the API cohort in the same region and graphed authorized history; discovered a separate band from the batch role and excluded it from the API peer question. DBSCAN candidate is not yet deployed; still need to compare a different window across a deploy segment and test missing-data cases."
 
-Bài thực hành hướng dẫn cách tiến tới một monitor có thể giải thích được, không yêu cầu tạo lỗi production hoặc thêm telemetry chỉ để có dữ liệu demo.
+This exercise guides you toward an explainable monitor and does not require causing production errors or emitting telemetry just for demo data.
 
-## 19. Mẫu bàn giao outlier monitor
+## 19. Outlier Monitor Handover Template
 
 ```text
-Mục tiêu khác biệt cần phát hiện:
-Người sở hữu và hành động tiếp:
+Target difference to detect:
+Owner and next action:
 
-Metric/source, type và unit:
+Metric/source, type, and unit:
 Cohort filter:
 Member/group key:
-Lý do các member tương đồng:
-Số member kỳ vọng và số thực có dữ liệu:
-Capacity, tải và chuẩn hóa nếu có:
-Cadence, timestamp, rollup/interpolation:
+Why members are comparable:
+Expected vs. actual reporting member count:
+Capacity, load, and normalization if any:
+Cadence, timestamps, rollup/interpolation:
 
 Algorithm:
 Window:
-Tolerance và lý do chọn:
-% nếu dùng MAD/scaledMAD:
-Baseline/candidate version và query đã đối chiếu:
+Tolerance and selection rationale:
+% if using MAD/scaledMAD:
+Baseline/candidate version and cross-checked query:
 
-Các ca lịch sử và nhãn độc lập:
-Member phát hiện đúng / báo thừa / ca bỏ sót:
-Độ trễ và tác động khi đổi peer:
-Giới hạn banding / common-mode failure / missing data:
-Cơ chế khác theo dõi mức tuyệt đối hoặc tác động:
+Historical cases and independent labels:
+True detections / excess alerts / missed cases:
+Latency and impact when peers change:
+Banding / common-mode failure / missing-data limits:
+Other mechanisms monitoring absolute levels or impact:
 
-Message/runbook theo cohort:
-Routing/delivery đã kiểm chứng hay chưa:
-Trạng thái triển khai:
-Giới hạn còn lại / cách khôi phục cấu hình:
+Cohort-scoped message/runbook:
+Whether routing/delivery has been verified:
+Deployment status:
+Remaining limitations / configuration rollback method:
 ```
 
-Outlier monitor hữu ích khi sự khác biệt giữa các thành viên có ý nghĩa vận hành và nhóm so được thiết kế đúng. Giữ metric contract, cohort và tham số cùng một mục đích; kiểm chứng bằng lịch sử có context và xem phần còn lại của hệ thống trước khi chẩn đoán member bị đánh dấu. Kết quả đáng tin là một khác biệt có thể giải thích và dẫn tới hành động phù hợp.
+An Outlier monitor is valuable when differences across members carry operational meaning and the comparison group is designed properly. Keep the metric contract, cohort, and parameters aligned with one goal; validate against history with context and check the rest of the system before diagnosing a flagged member. A trustworthy result is an explainable difference that leads to appropriate action.

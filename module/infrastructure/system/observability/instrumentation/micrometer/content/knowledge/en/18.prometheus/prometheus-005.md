@@ -1,31 +1,31 @@
-# Các chuỗi count, sum, max và bucket từ một Timer
+# Count, sum, max, and bucket series from a Timer
 
-## Một Timer được Prometheus biểu diễn thành nhiều chuỗi
+## One Timer is represented by Prometheus as multiple series
 
-Micrometer cung cấp Timer để đo thời lượng và số lần một thao tác được thực hiện. Khi dùng Prometheus registry, một Timer không nhất thiết xuất hiện dưới dạng một metric duy nhất. Registry ánh xạ dữ liệu của Timer thành nhiều chuỗi Prometheus, mỗi chuỗi phục vụ một phép phân tích khác nhau.
+Micrometer provides Timer to measure the duration and count of an operation's executions. When using the Prometheus registry, a single Timer does not necessarily appear as a single metric. The registry maps a Timer's data into multiple Prometheus series, each serving a different kind of analysis.
 
-Với Timer tên là checkout.payment, Prometheus thường nhận các chuỗi có dạng:
+For a Timer named checkout.payment, Prometheus typically receives series of the form:
 
-| Chuỗi | Ý nghĩa | Kiểu dữ liệu thường gặp |
+| Series | Meaning | Common data type |
 |---|---|---|
-| checkout_payment_seconds_count | Số lần thao tác đã được ghi nhận | Counter tích lũy |
-| checkout_payment_seconds_sum | Tổng thời gian của các lần ghi nhận, tính bằng giây | Counter tích lũy |
-| checkout_payment_seconds_max | Thời lượng lớn nhất theo thống kê max của Micrometer | Gauge |
-| checkout_payment_seconds_bucket | Số quan sát nằm trong bucket có giới hạn le | Histogram bucket, các bucket tích lũy |
+| checkout_payment_seconds_count | Number of recorded operations | Cumulative counter |
+| checkout_payment_seconds_sum | Total duration of recorded operations, in seconds | Cumulative counter |
+| checkout_payment_seconds_max | Maximum duration per Micrometer max statistics | Gauge |
+| checkout_payment_seconds_bucket | Number of observations falling within the le boundary | Histogram bucket, cumulative buckets |
 
-Tên thực tế phụ thuộc tên Timer, NamingConvention và phiên bản registry. Dấu chấm trong tên meter thường được chuyển thành dấu gạch dưới; Timer dùng đơn vị thời gian cơ sở là giây trong Prometheus. Vì vậy, một Timer được ghi bằng mili giây trong mã Java vẫn thường được xuất theo giây ở Prometheus.
+Actual names depend on the Timer name, NamingConvention, and registry version. Dots in the meter name are typically converted to underscores; Timer uses seconds as its base time unit in Prometheus. Therefore, a Timer recorded in milliseconds in Java code is still typically exported in seconds in Prometheus.
 
-Không nên coi bốn chuỗi này là bốn cách viết khác nhau của cùng một giá trị. Count cho biết có bao nhiêu lần ghi nhận; sum cho biết tổng thời gian; max phản ánh cực đại theo cửa sổ thống kê của Micrometer; bucket mô tả phân phối thời lượng theo các ngưỡng. Mỗi chuỗi có semantics và cách truy vấn riêng.
+Do not treat these four series as four different ways of writing the same value. Count tells how many recordings occurred; sum tells total duration; max reflects the maximum over Micrometer's statistics window; buckets describe duration distribution across thresholds. Each series has its own semantics and query pattern.
 
-## Đăng ký Timer cho Prometheus
+## Registering a Timer for Prometheus
 
-### Tạo Timer trong ứng dụng
+### Creating a Timer in the application
 
-Có thể đăng ký Timer thông qua MeterRegistry được Spring Boot inject:
+A Timer can be registered via the MeterRegistry injected by Spring Boot:
 
 ~~~java
 Timer paymentTimer = Timer.builder("checkout.payment")
-    .description("Thoi gian xu ly thanh toan")
+    .description("Payment processing duration")
     .tag("outcome", "success")
     .publishPercentileHistogram()
     .serviceLevelObjectives(
@@ -36,21 +36,21 @@ Timer paymentTimer = Timer.builder("checkout.payment")
     .register(registry);
 ~~~
 
-Sau đó ghi thời lượng:
+Then record the duration:
 
 ~~~java
 paymentTimer.record(() -> paymentService.charge(command));
 ~~~
 
-Timer tự đo thời gian thực thi và ghi nhận một observation khi khối lệnh kết thúc. Có thể dùng Timer.Sample nếu cần tách thời điểm bắt đầu và kết thúc hoặc chỉ biết tag outcome sau khi xử lý.
+The Timer automatically measures execution time and records one observation when the block finishes. You can use Timer.Sample if you need to separate start and end times or only know the outcome tag after processing.
 
-Trong ví dụ, publishPercentileHistogram yêu cầu registry xuất histogram phù hợp để Prometheus có thể tính percentile từ bucket. Các ngưỡng serviceLevelObjectives bổ sung các ranh giới bucket phục vụ mục tiêu dịch vụ. Cấu hình cụ thể và khả năng xuất còn phụ thuộc phiên bản Micrometer Prometheus registry.
+In the example, publishPercentileHistogram asks the registry to export a histogram suitable for Prometheus to calculate percentiles from buckets. The serviceLevelObjectives thresholds add bucket boundaries serving service objectives. Specific configuration and export capabilities also depend on the Micrometer Prometheus registry version.
 
-Không cần gọi increment riêng cho count hoặc cộng sum bằng tay. Timer quản lý count và tổng thời gian từ các lần record.
+There is no need to separately increment count or manually sum durations. Timer manages count and total duration from record calls.
 
 ### Prometheus scrape endpoint
 
-Với Spring Boot Actuator và dependency Prometheus registry tương ứng, ứng dụng thường cung cấp endpoint metrics để Prometheus scrape, ví dụ:
+With Spring Boot Actuator and the corresponding Prometheus registry dependency, the application typically provides a metrics endpoint for Prometheus to scrape, for example:
 
 ~~~yaml
 management:
@@ -63,9 +63,9 @@ management:
       access: read-only
 ~~~
 
-Cấu hình cụ thể phụ thuộc phiên bản Spring Boot. Prometheus scrape endpoint được expose bởi Actuator; cần bảo vệ endpoint theo chính sách mạng và bảo mật của môi trường triển khai.
+Specific configuration depends on the Spring Boot version. The Prometheus scrape endpoint is exposed by Actuator; secure the endpoint according to the deployment environment's network and security policies.
 
-Ví dụ cấu hình scrape ở Prometheus:
+Example scrape configuration in Prometheus:
 
 ~~~yaml
 scrape_configs:
@@ -75,21 +75,21 @@ scrape_configs:
       - targets: ["checkout-service:8080"]
 ~~~
 
-Khi endpoint được scrape, registry xuất các chuỗi đã ánh xạ từ Timer. Hãy truy cập dữ liệu exposition thực tế để xác nhận tên, đơn vị, tag/label và sự hiện diện của histogram bucket trước khi viết dashboard hoặc alert.
+When the endpoint is scraped, the registry exports the series mapped from the Timer. Access the actual exposition data to confirm names, units, tags/labels, and the presence of histogram buckets before writing dashboards or alerts.
 
-## Chuỗi count: số lần thao tác được ghi nhận
+## The count series: number of recorded operations
 
-### Count là bộ đếm tích lũy
+### Count is a cumulative counter
 
-Chuỗi _count biểu diễn tổng số lần Timer đã ghi nhận. Với Prometheus registry, đây là một counter tích lũy. Mỗi lần Timer record hoàn tất, count tăng một.
+The _count series represents the total number of times the Timer has recorded. With the Prometheus registry, this is a cumulative counter. Each time a Timer record completes, count increases by one.
 
-Ví dụ, nếu ứng dụng ghi nhận 120 lần thanh toán, chuỗi checkout_payment_seconds_count có giá trị 120. Sau 30 lần tiếp theo, giá trị trở thành 150.
+For example, if the application records 120 payments, the checkout_payment_seconds_count series has value 120. After 30 more payments, the value becomes 150.
 
-Nếu không có thao tác mới, count cumulative giữ nguyên ở lần scrape tiếp theo. Điều này không có nghĩa ứng dụng vẫn đang xử lý request; nó chỉ là tổng số quan sát đã được ghi nhận trong vòng đời series.
+If there are no new operations, the cumulative count stays the same at the next scrape. This does not mean the application is still processing requests; it is simply the total number of observations recorded over the series' lifetime.
 
-### Tính throughput bằng rate
+### Calculating throughput with rate
 
-Để tính tốc độ hoàn tất thao tác trung bình mỗi giây trong 5 phút gần nhất:
+To calculate the average rate of completed operations per second over the last 5 minutes:
 
 ~~~promql
 sum by (service) (
@@ -97,9 +97,9 @@ sum by (service) (
 )
 ~~~
 
-rate tính tốc độ từ mức tăng của counter trong cửa sổ và xử lý counter reset theo semantics của Prometheus. Khi tổng hợp nhiều instance, nên tính rate trên từng series trước rồi mới sum theo service. Nếu sum counter trước khi rate, một instance restart có thể làm mức giảm của nó bị che khuất bởi mức tăng của instance khác.
+rate calculates the speed from the counter's increase within the window and handles counter resets according to Prometheus semantics. When aggregating across multiple instances, compute rate on each series first before summing by service. If you sum counters before calling rate, one instance restarting can have its decrease masked by increases on other instances.
 
-Để ước lượng số lần hoàn tất trong một giờ:
+To estimate the number of completions over an hour:
 
 ~~~promql
 sum by (service) (
@@ -107,27 +107,27 @@ sum by (service) (
 )
 ~~~
 
-increase trả về mức tăng ước lượng trong cửa sổ, có tính đến reset. Kết quả có thể là số thực do Prometheus nội suy theo khoảng mẫu; không nhất thiết là số nguyên chính xác của một bộ đếm sự kiện.
+increase returns the estimated increase over the window, accounting for resets. The result can be a floating-point number because Prometheus extrapolates across sample boundaries; it is not necessarily an exact integer of an event counter.
 
-### Count không phải số thao tác đang chạy
+### Count is not the number of in-flight operations
 
-Count chỉ tăng khi Timer ghi nhận observation. Với Timer.record, điều đó thường xảy ra khi khối xử lý kết thúc. Nó không cho biết số thao tác đang chạy ở thời điểm hiện tại.
+Count only increases when the Timer records an observation. With Timer.record, this typically happens when the processing block finishes. It does not tell you how many operations are currently running.
 
-Nếu cần số request đang hoạt động, hãy dùng Gauge hoặc instrumentation chuyên biệt cho active requests. Nếu cần theo dõi tác vụ dài đang chạy, cân nhắc LongTaskTimer. Không dùng _count để trả lời câu hỏi về concurrency hiện tại.
+If you need the number of active requests, use a Gauge or specialized instrumentation for active requests. If you need to track long-running tasks currently in progress, consider LongTaskTimer. Do not use _count to answer questions about current concurrency.
 
-## Chuỗi sum: tổng thời gian đã ghi nhận
+## The sum series: total recorded duration
 
-### Sum được xuất theo giây
+### Sum is exported in seconds
 
-Chuỗi _sum biểu diễn tổng thời gian của tất cả observation Timer đã ghi nhận. Trong Prometheus, thời gian thường được chuẩn hóa về giây.
+The _sum series represents the total duration of all observations recorded by the Timer. In Prometheus, time is typically normalized to seconds.
 
-Ví dụ, ba lần xử lý mất 100 ms, 200 ms và 700 ms có tổng thời gian là 1 giây. Count bằng 3, sum bằng 1.0 giây.
+For example, three operations taking 100 ms, 200 ms, and 700 ms have a total duration of 1 second. Count equals 3, sum equals 1.0 second.
 
-Nếu ứng dụng ghi một Duration bằng mili giây, Micrometer chuyển đổi sang đơn vị xuất của registry. Không tự nhân hoặc chia giá trị ở truy vấn nếu metric đã được chuẩn hóa thành giây.
+If the application records a Duration in milliseconds, Micrometer converts it to the registry's export unit. Do not manually multiply or divide values in queries if the metric is already normalized to seconds.
 
-### Tính tổng thời gian xử lý trong một cửa sổ
+### Calculating total processing time in a window
 
-Để ước lượng tổng thời gian xử lý được ghi nhận trong 5 phút gần nhất:
+To estimate the total processing time recorded in the last 5 minutes:
 
 ~~~promql
 sum by (service) (
@@ -135,11 +135,11 @@ sum by (service) (
 )
 ~~~
 
-Đây là tổng mức tăng của sum counter trong cửa sổ. Nó có đơn vị giây. Giá trị có thể lớn hơn độ dài cửa sổ nếu nhiều thao tác chạy đồng thời, vì sum cộng thời lượng của từng thao tác, không phải thời gian tường đồng hồ của toàn hệ thống.
+This is the total increase of the sum counter in the window. Its unit is seconds. The value can exceed the window length if multiple operations run concurrently, because sum adds the duration of each operation, not the wall-clock time of the overall system.
 
-### Tính thời gian trung bình
+### Calculating average duration
 
-Mean duration trong 5 phút gần nhất có thể được tính bằng rate của sum chia cho rate của count:
+Mean duration over the last 5 minutes can be calculated as the rate of sum divided by the rate of count:
 
 ~~~promql
 sum by (service) (
@@ -151,11 +151,11 @@ sum by (service) (
 )
 ~~~
 
-Tử số có đơn vị giây mỗi giây; mẫu số có đơn vị thao tác mỗi giây. Tỷ số có đơn vị giây mỗi thao tác, tức thời lượng trung bình của một thao tác trong cửa sổ.
+The numerator has units of seconds per second; the denominator has units of operations per second. The ratio has units of seconds per operation, i.e., the average duration of an operation in the window.
 
-Cần xử lý trường hợp không có thao tác hoàn tất trong cửa sổ. Khi rate của count bằng 0 hoặc không có series, phép chia không tạo ra mean có ý nghĩa. Dashboard nên hiển thị không có dữ liệu hoặc trạng thái phù hợp, không diễn giải thành latency bằng 0.
+Handle the case where no operations completed in the window. When the count rate is 0 or no series exist, division does not produce a meaningful mean. Dashboards should display no data or an appropriate state rather than interpreting it as 0 latency.
 
-Nếu cần nhóm theo outcome hoặc route, hãy giữ cùng các label trong cả tử số và mẫu số:
+If grouping by outcome or route is needed, keep the same labels in both numerator and denominator:
 
 ~~~promql
 sum by (service, outcome) (
@@ -167,21 +167,21 @@ sum by (service, outcome) (
 )
 ~~~
 
-Hai phía của phép chia phải được tổng hợp theo cùng tập chiều để mỗi nhóm được chia với đúng count tương ứng.
+Both sides of the division must be aggregated over the exact same set of dimensions so each group is divided by its corresponding count.
 
-## Chuỗi max: cực đại theo thống kê của Micrometer
+## The max series: maximum per Micrometer statistics
 
-### Max không phải counter tích lũy
+### Max is not a cumulative counter
 
-Chuỗi _max thường được Prometheus registry xuất dưới dạng Gauge. Nó biểu diễn giá trị lớn nhất trong phạm vi thống kê max mà Micrometer duy trì, thường gắn với expiry và buffer length của distribution statistics.
+The _max series is typically exported by the Prometheus registry as a Gauge. It represents the maximum value within the max statistics scope maintained by Micrometer, typically tied to the expiry and buffer length of distribution statistics.
 
-Khác với count và sum, max không tăng đơn điệu. Khi observation lớn nhất cũ hết hạn khỏi cửa sổ thống kê, max có thể giảm hoặc trở về 0 nếu không còn observation trong cửa sổ. Giá trị này không nhất thiết là max lifetime của mọi thao tác kể từ khi tiến trình khởi động.
+Unlike count and sum, max does not increase monotonically. When an older maximum observation expires out of the statistics window, max can drop or return to 0 if no observations remain in the window. This value is not necessarily the lifetime maximum of all operations since process startup.
 
-Ví dụ, nếu một request mất 2 giây và đó là observation lớn nhất trong cửa sổ, _max có thể là 2.0. Sau khi cửa sổ hết hạn mà không có observation mới, max có thể trở về 0. Điều đó không có nghĩa ứng dụng vừa ghi nhận một request mất 0 giây; nó có nghĩa cửa sổ hiện không còn mẫu đóng góp cho max.
+For example, if a request took 2 seconds and was the largest observation in the window, _max may be 2.0. After the window expires with no new observations, max may return to 0. That does not mean the application just recorded a request taking 0 seconds; it means the window currently has no remaining samples contributing to max.
 
-### Truy vấn max theo service
+### Querying max by service
 
-Nếu cần xem max hiện tại trong từng service, có thể dùng:
+If you need to view the current max per service, you can use:
 
 ~~~promql
 max by (service) (
@@ -189,15 +189,15 @@ max by (service) (
 )
 ~~~
 
-Phép max ở đây lấy giá trị lớn nhất của các Gauge max từ những series thuộc cùng service tại thời điểm truy vấn. Nó không tạo ra max lifetime nếu từng instance chỉ giữ max theo cửa sổ.
+The max operator here takes the largest value among the max Gauges from series belonging to the same service at query time. It does not yield a lifetime max if each instance only retains a windowed max.
 
-Không dùng rate hoặc increase trên _max vì đây là Gauge, không phải counter. Cũng không dùng sum để biểu diễn độ trễ lớn nhất. Nếu cần cực đại của các observation trong một khoảng truy vấn, cần dữ liệu phù hợp cho phép tính đó, thường là histogram hoặc một metric max có semantics cửa sổ được hiểu rõ.
+Do not use rate or increase on _max because it is a Gauge, not a counter. Also do not use sum to represent maximum latency. If you need the maximum of observations over a query range, you need data suited to that calculation, typically a histogram or a max metric whose window semantics are well understood.
 
-### Cấu hình expiry và buffer length
+### Configuring expiry and buffer length
 
-Micrometer có các tùy chọn như distributionStatisticExpiry và distributionStatisticBufferLength để điều chỉnh thời gian thống kê phân phối giữ ảnh hưởng của observation cũ. Cửa sổ xấp xỉ bằng expiry nhân buffer length.
+Micrometer has options like distributionStatisticExpiry and distributionStatisticBufferLength to tune how long distribution statistics retain the influence of old observations. The window is approximately expiry multiplied by buffer length.
 
-Ví dụ:
+Example:
 
 ~~~java
 Timer timer = Timer.builder("checkout.payment")
@@ -206,15 +206,15 @@ Timer timer = Timer.builder("checkout.payment")
     .register(registry);
 ~~~
 
-Cấu hình này giữ thống kê theo cửa sổ xấp xỉ ba phút. Thời gian chính xác và cách áp dụng phụ thuộc implementation của Micrometer và registry. Không nhầm expiry với scrape interval của Prometheus: expiry điều khiển thống kê nội bộ của meter, còn scrape interval điều khiển thời điểm Prometheus đọc endpoint.
+This configuration keeps statistics over a window of roughly three minutes. Exact timing and how it is applied depend on the Micrometer and registry implementation. Do not confuse expiry with Prometheus's scrape interval: expiry controls the meter's internal statistics, whereas scrape interval controls when Prometheus reads the endpoint.
 
-## Histogram bucket: phân phối số lần quan sát theo ngưỡng
+## Histogram buckets: observation count distribution across thresholds
 
-### Bucket biểu diễn số quan sát không vượt quá ngưỡng
+### Buckets represent observations not exceeding a threshold
 
-Khi histogram được bật, Prometheus nhận các chuỗi có hậu tố _bucket và label đặc biệt le (less than or equal). Giá trị bucket là số observation có thời lượng nhỏ hơn hoặc bằng ngưỡng le.
+When histograms are enabled, Prometheus receives series suffixed with _bucket and a special label le (less than or equal). The bucket value is the number of observations with duration less than or equal to the le threshold.
 
-Ví dụ minh họa một histogram:
+Illustrative example of a histogram:
 
 ~~~text
 checkout_payment_seconds_bucket{le="0.1"}  40
@@ -224,20 +224,20 @@ checkout_payment_seconds_bucket{le="+Inf"} 100
 checkout_payment_seconds_count             100
 ~~~
 
-Diễn giải:
+Interpretation:
 
-- 40 observation có thời lượng không quá 0,1 giây.
-- 85 observation có thời lượng không quá 0,3 giây.
-- 98 observation có thời lượng không quá 1 giây.
-- 100 observation có thời lượng bất kỳ, vì bucket +Inf bao phủ toàn bộ mẫu.
+- 40 observations had duration at most 0.1 seconds.
+- 85 observations had duration at most 0.3 seconds.
+- 98 observations had duration at most 1 second.
+- 100 observations had any duration, since the +Inf bucket covers all samples.
 
-Bucket của histogram Prometheus là bucket tích lũy. Giá trị ở ngưỡng 0,3 giây đã bao gồm các observation nằm trong bucket 0,1 giây. Không cộng 40 và 85 để suy ra số observation dưới 0,3 giây; số đó đã là 85.
+Prometheus histogram buckets are cumulative buckets. The value at the 0.3-second threshold already includes observations in the 0.1-second bucket. Do not add 40 and 85 to derive the number of observations under 0.3 seconds; that number is already 85.
 
-Với histogram cổ điển, bucket +Inf phải tương ứng tổng số observation và khớp với _count. Nếu dữ liệu không khớp, hãy kiểm tra cách exporter ánh xạ histogram hoặc dữ liệu bị thiếu trong pipeline.
+With a classic histogram, the +Inf bucket must correspond to the total number of observations and match _count. If the data does not match, inspect how the exporter maps histograms or look for missing data in the pipeline.
 
-### Bật histogram cho Timer
+### Enabling histograms for a Timer
 
-Có thể yêu cầu Micrometer xuất histogram:
+You can instruct Micrometer to export a histogram:
 
 ~~~java
 Timer timer = Timer.builder("checkout.payment")
@@ -245,7 +245,7 @@ Timer timer = Timer.builder("checkout.payment")
     .register(registry);
 ~~~
 
-Có thể bổ sung SLO boundaries:
+You can add SLO boundaries:
 
 ~~~java
 Timer timer = Timer.builder("checkout.payment")
@@ -257,13 +257,13 @@ Timer timer = Timer.builder("checkout.payment")
     .register(registry);
 ~~~
 
-Các ngưỡng SLO giúp có bucket tại những ranh giới nghiệp vụ quan trọng. Nếu bật percentile histogram, registry có thể xuất thêm các bucket dựa trên dải cấu hình của Micrometer; tập bucket và số lượng chuỗi phụ thuộc registry và cấu hình.
+SLO thresholds provide buckets at important business boundaries. If percentile histogram is enabled, the registry may export additional buckets based on Micrometer's configured range; the bucket set and number of series depend on the registry and configuration.
 
-Histogram hữu ích khi cần tổng hợp phân phối giữa nhiều instance. Các bucket cùng ngưỡng có thể được cộng theo label còn lại rồi dùng histogram_quantile để ước lượng percentile toàn hệ thống.
+Histograms are useful when you need to aggregate distributions across multiple instances. Buckets with matching thresholds can be summed across remaining labels and then fed to histogram_quantile to estimate system-wide percentiles.
 
-### Tính p95 từ histogram
+### Calculating p95 from a histogram
 
-Ví dụ tính p95 độ trễ theo service:
+Example calculating latency p95 by service:
 
 ~~~promql
 histogram_quantile(
@@ -274,13 +274,13 @@ histogram_quantile(
 )
 ~~~
 
-Trình tự quan trọng:
+Important order of operations:
 
-1. rate tính tốc độ tăng của từng bucket cumulative trong cửa sổ 5 phút.
-2. sum cộng các bucket tương ứng giữa các instance theo le và service.
-3. histogram_quantile ước lượng phân vị 95 từ histogram đã tổng hợp.
+1. rate computes the rate of increase of each cumulative bucket over a 5-minute window.
+2. sum aggregates corresponding buckets across instances by le and service.
+3. histogram_quantile estimates the 95th percentile from the aggregated histogram.
 
-Không bỏ label le trước khi gọi histogram_quantile, vì le chứa ranh giới bucket cần thiết để nội suy phân vị. Nếu muốn phân vị theo outcome, thêm outcome vào nhóm tổng hợp:
+Do not drop the le label before calling histogram_quantile, because le contains the bucket boundaries required for quantile interpolation. If you want quantiles by outcome, add outcome to the grouping:
 
 ~~~promql
 histogram_quantile(
@@ -291,19 +291,19 @@ histogram_quantile(
 )
 ~~~
 
-Kết quả là ước lượng từ các bucket, không phải percentile chính xác tuyệt đối của từng observation. Độ chính xác phụ thuộc ranh giới bucket và phân phối dữ liệu. Nếu bucket quá thưa quanh vùng p95, sai số nội suy có thể lớn.
+The result is an estimate from buckets, not the exact percentile of individual observations. Accuracy depends on bucket boundaries and data distribution. If buckets are too sparse around the p95 region, interpolation error can be large.
 
-### Bucket phải tương thích giữa các instance
+### Buckets must be compatible across instances
 
-Để tổng hợp histogram giữa nhiều instance, chúng cần có cùng ranh giới bucket và cùng đơn vị. Nếu một instance xuất bucket 0,1; 0,3; 1,0 giây nhưng instance khác dùng các ngưỡng khác, phép cộng theo le có thể tạo ra histogram sai hoặc thiếu bucket.
+To aggregate histograms across multiple instances, they need the same bucket boundaries and the same unit. If one instance exports 0.1, 0.3, 1.0 second buckets while another uses different thresholds, summing by le can produce an incorrect histogram or missing buckets.
 
-Cần cấu hình thống nhất percentile histogram và SLO boundaries trên mọi instance thuộc cùng dịch vụ. Cũng cần kiểm tra khi rollout phiên bản mới để tránh một khoảng thời gian các instance dùng cấu hình bucket khác nhau.
+Configure percentile histograms and SLO boundaries consistently across all instances of the same service. Also verify during rollouts of new versions to avoid periods where instances use different bucket configurations.
 
-## Percentile phía client khác histogram bucket
+## Client-side percentiles differ from histogram buckets
 
-Micrometer có thể xuất percentile được tính ở phía ứng dụng bằng publishPercentiles(...). Những giá trị này thường được xuất dưới dạng series có tag quantile.
+Micrometer can export percentiles calculated on the application side using publishPercentiles(...). These values are typically exported as series with a quantile tag.
 
-Ví dụ:
+Example:
 
 ~~~java
 Timer timer = Timer.builder("checkout.payment")
@@ -311,21 +311,21 @@ Timer timer = Timer.builder("checkout.payment")
     .register(registry);
 ~~~
 
-Percentile phía client được tính riêng ở từng instance. Không thể cộng hoặc lấy trung bình p95 của các instance để có p95 toàn hệ thống. Một instance có ít request và một instance có nhiều request không đóng góp ngang nhau; hơn nữa percentile không phải đại lượng cộng được.
+Client-side percentiles are computed separately on each instance. You cannot sum or average each instance's p95 to get a system-wide p95. An instance with few requests and an instance with many requests do not contribute equally; moreover, percentiles are not additive quantities.
 
-Histogram bucket khác ở chỗ dữ liệu bucket có thể được cộng giữa các instance nếu ranh giới bucket tương thích. Sau đó Prometheus tính percentile từ histogram đã tổng hợp.
+Histogram buckets differ in that bucket data can be summed across instances if bucket boundaries are compatible. Prometheus then calculates percentiles from the aggregated histogram.
 
-| Đặc điểm | Percentile phía client | Histogram bucket |
+| Characteristic | Client-side percentiles | Histogram buckets |
 |---|---|---|
-| Nơi tính percentile | Trong ứng dụng/registry | Trong Prometheus qua truy vấn |
-| Tổng hợp nhiều instance | Không thể cộng percentile để ra percentile toàn hệ thống | Có thể cộng bucket tương thích |
-| Độ chính xác | Phụ thuộc thuật toán và cấu hình client | Ước lượng theo ranh giới bucket |
-| Chi phí | Tính toán và lưu thống kê trong ứng dụng | Tăng số chuỗi dữ liệu và chi phí backend |
-| Phù hợp | Quan sát phân vị cục bộ | Phân vị tổng hợp và SLO toàn dịch vụ |
+| Where percentile is computed | Inside the application/registry | In Prometheus via query |
+| Multi-instance aggregation | Cannot sum percentiles to get system-wide percentile | Can sum compatible buckets |
+| Accuracy | Depends on client algorithm and configuration | Estimated from bucket boundaries |
+| Cost | Computes and stores statistics in the application | Increases time series count and backend cost |
+| Suitable for | Observing local quantiles | Aggregated quantiles and service-wide SLOs |
 
-Không bật cả percentile phía client và histogram nếu dashboard không sử dụng cả hai. Mỗi chiều thống kê bổ sung có thể làm tăng bộ nhớ và số chuỗi dữ liệu.
+Do not enable both client-side percentiles and histograms if dashboards do not use both. Each additional statistical dimension increases memory usage and time series count.
 
-## Tổng hợp đúng các chuỗi Timer
+## Aggregating Timer series properly
 
 ### Throughput
 
@@ -335,7 +335,7 @@ sum by (service) (
 )
 ~~~
 
-Cho biết số thao tác hoàn tất trung bình mỗi giây trong cửa sổ 5 phút.
+Shows the average number of completed operations per second over a 5-minute window.
 
 ### Mean latency
 
@@ -349,7 +349,7 @@ sum by (service) (
 )
 ~~~
 
-Cho biết thời lượng trung bình của các thao tác hoàn tất trong cửa sổ. Đơn vị là giây mỗi thao tác.
+Shows the average duration of completed operations in the window. The unit is seconds per operation.
 
 ### p95 latency
 
@@ -362,7 +362,7 @@ histogram_quantile(
 )
 ~~~
 
-Cho biết p95 ước lượng từ histogram bucket đã tổng hợp. Cần bật histogram và giữ bucket tương thích.
+Shows the p95 estimated from aggregated histogram buckets. Requires enabling histograms and keeping compatible buckets.
 
 ### Current max window
 
@@ -372,9 +372,9 @@ max by (service) (
 )
 ~~~
 
-Cho biết giá trị max đang được từng instance công bố, sau đó lấy max giữa các instance. Phạm vi thời gian phụ thuộc expiry và buffer length của Micrometer.
+Shows the max value currently published by each instance, then takes the max across instances. The time scope depends on Micrometer's expiry and buffer length.
 
-### Tổng số thao tác trong một giờ
+### Total operations in an hour
 
 ~~~promql
 sum by (service) (
@@ -382,15 +382,15 @@ sum by (service) (
 )
 ~~~
 
-Cho biết mức tăng count ước lượng trong một giờ, có xử lý reset của counter theo Prometheus.
+Shows the estimated count increase in one hour, handling counter resets per Prometheus semantics.
 
-Không dùng một truy vấn duy nhất cho tất cả các chuỗi. Count và sum là cumulative counter; max là gauge; bucket là các bộ đếm tích lũy theo từng ngưỡng. Viết query theo đúng loại dữ liệu giúp tránh rate sai, cộng nhầm hoặc diễn giải sai cửa sổ.
+Do not use a single query pattern for all series. Count and sum are cumulative counters; max is a gauge; buckets are cumulative counts per threshold. Writing queries according to each data type prevents wrong rates, invalid sums, or misinterpreting windows.
 
-## Xử lý counter reset và vòng đời tiến trình
+## Handling counter resets and process lifecycles
 
-Count và sum của Timer trong Prometheus được xuất theo semantics counter tích lũy. Khi tiến trình restart, giá trị có thể bắt đầu lại. Prometheus rate và increase được thiết kế để xử lý counter reset trong một series.
+Timer count and sum in Prometheus are exported with cumulative counter semantics. When a process restarts, values may start over. Prometheus rate and increase are designed to handle counter resets within a series.
 
-Khi tổng hợp nhiều instance, nên áp dụng rate hoặc increase cho từng series trước khi sum. Ví dụ:
+When aggregating across multiple instances, apply rate or increase to each series before summing. Example:
 
 ~~~promql
 sum by (service) (
@@ -398,32 +398,32 @@ sum by (service) (
 )
 ~~~
 
-Cách này giữ khả năng nhận diện reset của từng instance. Nếu sum raw counter trước rồi mới rate, một instance giảm về 0 có thể bị mức tăng ở instance khác che khuất.
+This preserves per-instance reset detection. If you sum raw counters first and then call rate, one instance dropping to 0 can be masked by increases on other instances.
 
-Nếu instance label thay đổi sau restart, Prometheus có thể coi đó là series mới. Khi instance identity được tái sử dụng, cần hiểu cách backend nhận diện reset. Không dùng _max để phát hiện reset vì max là gauge và có thể giảm tự nhiên khi cửa sổ thống kê hết hạn.
+If the instance label changes after a restart, Prometheus may treat it as a new series. When instance identities are reused, understand how the backend detects resets. Do not use _max to detect resets because max is a gauge and can drop naturally when the statistics window expires.
 
-## Tag, label và cardinality của Timer
+## Tags, labels, and Timer cardinality
 
-Mỗi tag của Timer trở thành một chiều label trong Prometheus. Ví dụ outcome=success hoặc outcome=failure tạo các series riêng cho count, sum, max và từng bucket.
+Each Timer tag becomes a label dimension in Prometheus. For example, outcome=success or outcome=failure creates separate series for count, sum, max, and each bucket.
 
-Số chuỗi có thể tăng nhanh khi kết hợp nhiều chiều. Nếu Timer có 5 giá trị method, 4 giá trị outcome, 8 giá trị region và 20 bucket, histogram có thể tạo số series lớn theo tích các chiều này, cộng thêm các chuỗi count/sum/max.
+The series count can grow rapidly when combining multiple dimensions. If a Timer has 5 method values, 4 outcome values, 8 region values, and 20 buckets, the histogram can generate a large number of series proportional to the product of these dimensions, plus the count/sum/max series.
 
-Nên dùng tag có tập giá trị hữu hạn:
+Use tags with a finite set of values:
 
 - method: GET, POST, PUT, DELETE.
 - outcome: success, failure, timeout.
-- region: các vùng triển khai được cấu hình.
-- operation: nhóm thao tác nghiệp vụ ổn định.
+- region: configured deployment regions.
+- operation: stable business operation groups.
 
-Tránh request ID, user ID, order ID, session ID, URL đầy đủ hoặc exception message. Các giá trị duy nhất làm cardinality tăng theo từng request và có thể gây quá tải Prometheus.
+Avoid request IDs, user IDs, order IDs, session IDs, full URLs, or exception messages. Unique values increase cardinality with every request and can overload Prometheus.
 
-Khi dùng histogram, cần tính cả số bucket trong ngân sách cardinality. Bật percentile histogram cho một Timer có nhiều tag không giới hạn có thể tạo ra lượng time series rất lớn.
+When using histograms, include the bucket count in your cardinality budget. Enabling percentile histograms on a Timer with unbounded tags can generate a very large number of time series.
 
-## Kiểm tra dữ liệu exposition thực tế
+## Inspecting actual exposition data
 
-Tên và chuỗi cụ thể có thể thay đổi theo phiên bản Micrometer, Prometheus registry, NamingConvention và cấu hình histogram. Vì vậy, sau khi tích hợp cần kiểm tra endpoint exposition.
+Exact names and series can vary by Micrometer version, Prometheus registry, NamingConvention, and histogram configuration. Therefore, after integrating, inspect the exposition endpoint.
 
-Ví dụ một phần dữ liệu có thể trông như sau:
+Example of a portion of data might look like:
 
 ~~~text
 # HELP checkout_payment_seconds Timer duration histogram
@@ -439,23 +439,23 @@ checkout_payment_seconds_sum{outcome="success",service="checkout"} 8.42
 checkout_payment_seconds_max{outcome="success",service="checkout"} 0.31
 ~~~
 
-Đây là ví dụ minh họa hình dạng dữ liệu. Trong exposition thực tế, HELP/TYPE và tên metric histogram có thể được nhóm hoặc xuất theo định dạng cụ thể của registry. Hãy dùng chính dữ liệu tại endpoint của ứng dụng để xác nhận.
+This is an illustrative example of data shape. In actual exposition, HELP/TYPE and histogram metric names may be grouped or output according to the registry's specific format. Use the data from the application's own endpoint for confirmation.
 
-Kiểm tra ít nhất:
+Check at least:
 
-1. Count tăng một lần cho mỗi lần Timer ghi nhận.
-2. Sum tăng theo tổng thời lượng đã chuẩn hóa thành giây.
-3. Max phản ánh thống kê max hiện hành và có thể giảm khi dữ liệu hết hạn.
-4. Bucket có label le và giá trị tích lũy không giảm theo ngưỡng.
-5. Bucket +Inf khớp count của histogram.
-6. Các label có tập giá trị đúng và cardinality được kiểm soát.
-7. Query rate, mean và histogram_quantile trả về kết quả có đơn vị và phạm vi đúng.
+1. Count increases by one for each Timer recording.
+2. Sum increases by the total duration normalized to seconds.
+3. Max reflects current max statistics and can decrease when data expires.
+4. Buckets have the le label and cumulative values that do not decrease across thresholds.
+5. The +Inf bucket matches the histogram's count.
+6. Labels have valid value sets and controlled cardinality.
+7. Rate, mean, and histogram_quantile queries return results with the right units and ranges.
 
-## Tích hợp kiểm thử với Prometheus registry
+## Integration testing with the Prometheus registry
 
-Có thể tạo PrometheusMeterRegistry trong kiểm thử và đọc exposition để xác minh các chuỗi được xuất. Cách khởi tạo cụ thể phụ thuộc phiên bản Micrometer Prometheus registry đang dùng.
+You can create a PrometheusMeterRegistry in tests and read the exposition to verify the exported series. Exact initialization depends on the version of the Micrometer Prometheus registry in use.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 PrometheusMeterRegistry registry = new PrometheusMeterRegistry(
@@ -477,52 +477,52 @@ assertThat(exposition)
     .contains("checkout_payment_seconds_bucket");
 ~~~
 
-Test này xác nhận các chuỗi quan trọng xuất hiện trong exposition. Để xác minh giá trị chính xác, nên parse exposition hoặc kiểm tra mẫu có label cụ thể thay vì chỉ tìm chuỗi con.
+This test verifies that the key series appear in the exposition. To verify exact values, parse the exposition or check samples with specific labels instead of only searching for substrings.
 
-Không nên phụ thuộc thứ tự dòng trong exposition vì registry có thể sắp xếp hoặc nhóm output khác nhau giữa các phiên bản. Nếu kiểm tra histogram, xác nhận bucket boundary và count thực tế, đồng thời kiểm tra cấu hình SLO có được phản ánh như mong đợi.
+Do not rely on line ordering in the exposition, as the registry can sort or group output differently across versions. When testing histograms, verify actual bucket boundaries and counts, and check that SLO configuration is reflected as expected.
 
-## Những sai lầm thường gặp
+## Common mistakes
 
-**Coi count và sum là gauge.** Đây là các counter tích lũy trong Prometheus exposition. Dùng rate hoặc increase để tính mức tăng theo thời gian.
+**Treating count and sum as gauges.** These are cumulative counters in Prometheus exposition. Use rate or increase to calculate increases over time.
 
-**Dùng rate trên max.** _max là gauge có thể giảm khi cửa sổ hết hạn. Truy vấn trực tiếp hoặc tổng hợp max theo chiều phù hợp.
+**Using rate on max.** _max is a gauge that can decrease when the window expires. Query it directly or aggregate max across suitable dimensions.
 
-**Coi max là max lifetime.** Max của Micrometer thường chịu expiry và buffer length. Cần đọc đúng phạm vi thống kê.
+**Treating max as lifetime max.** Micrometer's max is typically subject to expiry and buffer length. Read the right statistics scope.
 
-**Cộng các percentile phía client giữa nhiều instance.** Percentile không cộng được. Dùng histogram bucket tương thích để tính percentile tổng hợp.
+**Summing client-side percentiles across multiple instances.** Percentiles are not additive. Use compatible histogram buckets to compute aggregated percentiles.
 
-**Quên bật histogram nhưng vẫn truy vấn _bucket.** Nếu không cấu hình publishPercentileHistogram hoặc SLO phù hợp, bucket có thể không được xuất. Kiểm tra exposition trước khi viết histogram_quantile.
+**Forgetting to enable histograms while still querying _bucket.** Without publishPercentileHistogram or appropriate SLO configuration, buckets may not be exported. Inspect the exposition before writing histogram_quantile.
 
-**Cộng các bucket khác ranh giới.** Bucket giữa các instance phải tương thích. Nếu không, histogram tổng hợp không còn đáng tin cậy.
+**Summing buckets with different boundaries.** Buckets across instances must be compatible. Otherwise, the aggregated histogram is no longer reliable.
 
-**Nhầm le là bucket rời rạc.** Bucket Prometheus là tích lũy: bucket 0,3 giây đã bao gồm bucket 0,1 giây.
+**Mistaking le for discrete buckets.** Prometheus buckets are cumulative: the 0.3-second bucket already includes the 0.1-second bucket.
 
-**Tính mean bằng sum lifetime chia count của cửa sổ.** Tử số và mẫu số phải cùng phạm vi thời gian. Dùng rate của sum chia rate của count cho mean trong cửa sổ.
+**Calculating mean as lifetime sum divided by window count.** Numerator and denominator must share the same time scope. Use the rate of sum divided by the rate of count for the mean within a window.
 
-**Sum counter trước khi rate.** Việc này có thể che giấu reset của một instance. Tính rate từng series rồi mới sum.
+**Summing counters before rate.** This can mask an instance reset. Calculate rate per series first, then sum.
 
-**Không tính cardinality của histogram.** Mỗi tổ hợp label nhân với nhiều bucket tạo ra nhiều time series. Giữ tag hữu hạn và chỉ bật histogram khi cần.
+**Ignoring histogram cardinality.** Every label combination multiplied by many buckets creates many time series. Keep tags finite and only enable histograms when needed.
 
-## Checklist khi đọc Timer trên Prometheus
+## Checklist when reading Timer in Prometheus
 
-Trước khi tạo dashboard hoặc alert, hãy xác minh:
+Before creating dashboards or alerts, verify:
 
-1. Timer được xuất với tên metric thực tế nào?
-2. Đơn vị thời gian ở Prometheus là giây hay đơn vị khác?
-3. _count và _sum có phải cumulative counter không?
-4. _max có phải gauge và expiry/buffer length được cấu hình thế nào?
-5. Histogram bucket đã được bật chưa?
-6. Bucket có label le và +Inf khớp count không?
-7. Các instance có cùng bucket boundaries và đơn vị không?
-8. Query rate/increase có xử lý counter reset đúng không?
-9. Query mean dùng count và sum cùng cửa sổ không?
-10. Query p95 dùng histogram_quantile trên bucket đã tổng hợp không?
-11. Có tránh cộng percentile phía client không?
-12. Tag có cardinality hữu hạn và histogram có nằm trong ngân sách series không?
-13. Exposition thực tế đã được kiểm tra sau khi nâng phiên bản registry chưa?
+1. Under what actual metric name is the Timer exported?
+2. Is the time unit in Prometheus seconds or another unit?
+3. Are _count and _sum cumulative counters?
+4. Is _max a gauge, and how are expiry/buffer length configured?
+5. Are histogram buckets enabled?
+6. Do buckets have the le label and does +Inf match count?
+7. Do instances have the same bucket boundaries and units?
+8. Do rate/increase queries handle counter resets properly?
+9. Do mean queries use count and sum over the same window?
+10. Do p95 queries use histogram_quantile on aggregated buckets?
+11. Are you avoiding summing client-side percentiles?
+12. Do tags have finite cardinality and do histograms fit within the series budget?
+13. Was the actual exposition checked after upgrading the registry version?
 
-## Kết luận
+## Conclusion
 
-Prometheus registry thường biểu diễn một Timer thành các chuỗi count, sum, max và, khi bật histogram, các bucket. Count cho biết số lần hoàn tất; sum cho biết tổng thời gian theo giây; max là gauge phản ánh cực đại theo cửa sổ thống kê; bucket mô tả số quan sát không vượt quá từng ngưỡng.
+The Prometheus registry typically represents a Timer as count, sum, max series and, when histograms are enabled, bucket series. Count indicates the number of completions; sum indicates total duration in seconds; max is a gauge reflecting the maximum over a statistics window; buckets describe the number of observations not exceeding each threshold.
 
-Hãy dùng rate hoặc increase cho count và sum, đọc max như gauge, và dùng histogram_quantile trên bucket tương thích để tính percentile tổng hợp. Giữ đơn vị và label nhất quán, kiểm soát cardinality, xác minh endpoint exposition thực tế và viết truy vấn theo đúng semantics từng chuỗi. Khi hiểu rõ cách Timer được ánh xạ, dashboard và cảnh báo Prometheus sẽ phản ánh đúng throughput, mean latency, p95 và trạng thái độ trễ cực đại của dịch vụ.
+Use rate or increase for count and sum, read max as a gauge, and use histogram_quantile on compatible buckets to compute aggregated percentiles. Keep units and labels consistent, control cardinality, inspect the actual exposition endpoint, and write queries according to each series' semantics. Once you understand how Timers are mapped, Prometheus dashboards and alerts will accurately reflect throughput, mean latency, p95, and peak latency state of the service.

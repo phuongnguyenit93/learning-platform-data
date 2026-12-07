@@ -1,91 +1,91 @@
-# Cấu trúc truy vấn metrics và bộ lọc theo tags
+# Metric Query Structure and Tag Filtering
 
-Một truy vấn metric tốt phải trả lời được: đang đo đại lượng nào, lấy dữ liệu của những nguồn nào và gộp chúng theo cách nào. Cú pháp hợp lệ mới là bước đầu; một biểu đồ có đường dữ liệu vẫn có thể trả lời sai câu hỏi nếu chọn nhầm phạm vi hoặc phép tổng hợp.
+A good metric query must answer: what quantity is being measured, which sources data is taken from, and how they are aggregated. Valid syntax is only the first step; a graph with a data line can still answer the wrong question if the wrong scope or aggregation is chosen.
 
-Bài này hướng dẫn đọc cấu trúc truy vấn metric của Datadog, lọc bằng tag, sử dụng điều kiện Boolean và wildcard, rồi kiểm chứng kết quả bằng một bộ dữ liệu nhỏ. Các metric bắt đầu bằng `learning.` là tên giả định để học; chúng chỉ có dữ liệu khi bạn đã tạo nguồn tương ứng trong môi trường thử nghiệm.
+This lesson walks through reading Datadog metric query structure, filtering by tags, using Boolean conditions and wildcards, and verifying results with a small dataset. Metrics starting with `learning.` are hypothetical names for learning; they only have data if you have created the corresponding sources in a test environment.
 
-## 1. Bắt đầu từ một câu hỏi cụ thể
+## 1. Start from a Concrete Question
 
-Giả sử đội vận hành cần biết: “Mỗi region đang có bao nhiêu tác vụ chờ xử lý của checkout trong production?”. Câu hỏi đã chứa các quyết định cần thiết:
+Suppose the operations team needs to know: "How many pending checkout tasks are in each region in production?". The question already contains the necessary decisions:
 
-| Thành phần của câu hỏi | Quyết định truy vấn |
+| Question component | Query decision |
 |---|---|
-| Số tác vụ đang chờ | Metric về độ dài hàng đợi |
-| Checkout | Lọc `service:checkout-api` |
-| Production | Lọc `env:prod` |
-| Mỗi region | Chia nhóm theo `region` |
-| Tổng các hàng đợi riêng của worker | Dùng tổng theo các nguồn trong nhóm |
+| Number of pending tasks | Queue depth metric |
+| Checkout | Filter `service:checkout-api` |
+| Production | Filter `env:prod` |
+| Each region | Group by `region` |
+| Total of separate worker queues | Use sum across sources within each group |
 
-Một truy vấn tương ứng:
+A corresponding query:
 
 ```text
 sum:learning.work.queue.depth{env:prod,service:checkout-api} by {region}
 ```
 
-Ví dụ giả định mỗi worker đo một hàng đợi riêng. Nếu các worker cùng báo lại độ dài của **một hàng đợi dùng chung**, cộng các số đó sẽ đếm lặp. Muốn chọn đúng phép tổng hợp, phải hiểu metric do nguồn nào tạo và các nguồn có chồng lấn hay không.
+The example assumes each worker measures a separate queue. If workers all report the length of **a single shared queue**, summing those numbers would double-count. To choose the right aggregation, you must understand which sources produce the metric and whether the sources overlap.
 
-Cùng tên `queue.depth` chưa đủ để quyết định nên dùng `sum`, `avg` hay `max`. Ý nghĩa dữ liệu và câu hỏi vận hành mới quyết định lựa chọn.
+The name `queue.depth` alone is not enough to decide whether to use `sum`, `avg`, or `max`. The meaning of the data and the operational question determine the choice.
 
-## 2. Đọc bộ khung truy vấn
+## 2. Reading the Query Skeleton
 
-Một bộ khung thường gặp là:
+A common skeleton is:
 
 ```text
 <space_aggregator>:<metric_name>{<tag_filter>} by {<group_keys>}<optional_functions>
 ```
 
-Đây là khung giải thích cho các truy vấn timeseries thông thường; không phải mọi loại metric hoặc mọi sản phẩm đều có cùng tập phép toán.
+This is an explanatory skeleton for typical timeseries queries; not every metric type or every product has the same set of operations.
 
-Ví dụ đầy đủ hơn:
+A fuller example:
 
 ```text
 avg:system.cpu.user{env:prod,service:checkout-api} by {host}.rollup(avg,60)
 ```
 
-| Phần | Ý nghĩa trong ví dụ |
+| Part | Meaning in the example |
 |---|---|
-| `avg:` | Phép gộp các chuỗi nguồn trong từng nhóm |
-| `system.cpu.user` | Tên metric cần lấy |
-| `{env:prod,service:checkout-api}` | Phạm vi nguồn dữ liệu |
-| `by {host}` | Một nhóm kết quả cho từng giá trị host phù hợp |
-| `.rollup(avg,60)` | Yêu cầu tổng hợp theo thời gian bằng trung bình trong bucket 60 giây, theo giới hạn truy vấn |
-| Khoảng thời gian của giao diện | Quyết định giai đoạn cần xem; không nằm trong bộ lọc tag ở ví dụ |
+| `avg:` | Aggregation of source series within each group |
+| `system.cpu.user` | Name of the metric to retrieve |
+| `{env:prod,service:checkout-api}` | Data source scope |
+| `by {host}` | One result group for each matching host value |
+| `.rollup(avg,60)` | Requests time aggregation by average in 60-second buckets, subject to query limits |
+| UI time range | Determines the period to view; not inside the tag filter in the example |
 
-Trong Metrics Explorer hoặc trình chỉnh sửa biểu đồ, bạn có thể chọn metric, phạm vi, phép gộp và nhóm bằng giao diện. Chế độ code giúp đọc lại biểu thức cuối cùng. [Querying trong Datadog](https://docs.datadoghq.com/dashboards/querying/).
+In Metrics Explorer or the graph editor, you can select the metric, scope, aggregation, and grouping via the UI. Code mode helps you review the final expression. [Querying in Datadog](https://docs.datadoghq.com/dashboards/querying/).
 
-Hai dấu ngoặc nhọn có trách nhiệm khác nhau. Ngoặc ngay sau tên metric chứa điều kiện chọn dữ liệu; ngoặc sau `by` chứa tên các khóa dùng chia nhóm. Trong phần chia nhóm, viết `region`, không viết `region:us-east-1`.
+The two pairs of curly braces have different responsibilities. The braces right after the metric name contain the conditions selecting data; the braces after `by` contain the key names used for grouping. In the grouping section, write `region`, not `region:us-east-1`.
 
-## 3. Tên metric và phạm vi tag
+## 3. Metric Names and Tag Scope
 
-Một metric có thể có nhiều chuỗi thời gian từ các host, container hoặc bộ tag khác nhau. Tên metric chọn đại lượng, còn tag giúp chọn phần dữ liệu liên quan.
+A metric can have many time series from different hosts, containers, or tag sets. The metric name selects the quantity, while tags select the relevant slice of data.
 
 ```text
 avg:system.cpu.user{*}
 ```
 
-`{*}` là phạm vi không giới hạn bằng tag trong biểu thức này. Nó không chứng minh rằng mọi host của tổ chức đều đang báo metric hoặc bạn đang xem đúng organization.
+`{*}` is a scope not restricted by tags in this expression. It does not prove that every host in the organization is reporting the metric or that you are viewing the right organization.
 
-Thu hẹp theo một tag:
+Narrowing by one tag:
 
 ```text
 avg:system.cpu.user{env:prod}
 ```
 
-Thêm tag thứ hai:
+Adding a second tag:
 
 ```text
 avg:system.cpu.user{env:prod,service:checkout-api}
 ```
 
-Hai điều kiện dương phân cách bằng dấu phẩy yêu cầu nguồn phù hợp với cả hai. Đây là phạm vi production của checkout, không phải hợp của toàn bộ production với toàn bộ checkout.
+Two positive conditions separated by a comma require a source to match both. This is the production scope of checkout, not the union of all production and all checkout.
 
-Cần xác minh metric thực tế có các tag đó. Một service được biết trong APM không tự bảo đảm mọi host metric có tag `service` tương ứng. Một tag gắn trên dashboard hoặc monitor như metadata của tài sản cũng không tự gắn vào các điểm metric mà tài sản đang truy vấn.
+You need to verify that the actual metric has those tags. A service known in APM does not automatically guarantee every host metric has a corresponding `service` tag. A tag attached to a dashboard or monitor as asset metadata is also not automatically attached to the metric points the asset queries.
 
-Trước khi thêm một bộ lọc, hãy xem tên metric, nguồn, loại dữ liệu, đơn vị và các tag hiện có trong Metrics Catalog hoặc phần chọn metric. Không suy ra tag chỉ từ cấu trúc tên máy.
+Before adding a filter, check the metric name, sources, data type, unit, and existing tags in the Metrics Catalog or the metric selector. Do not infer tags solely from machine naming conventions.
 
-## 4. Bộ dữ liệu để tự kiểm tra kết quả
+## 4. A Dataset to Verify Results Yourself
 
-Giả sử tại một bucket thời gian, mỗi host dưới đây có đúng một giá trị gauge hợp lệ cho `learning.work.queue.depth`:
+Suppose at a given time bucket, each host below has exactly one valid gauge value for `learning.work.queue.depth`:
 
 | Host | env | service | region | queue depth |
 |---|---|---|---|---:|
@@ -95,337 +95,337 @@ Giả sử tại một bucket thời gian, mỗi host dưới đây có đúng m
 | worker-d | staging | checkout-api | us-east-1 | 10 |
 | worker-e | prod | payment-api | us-east-1 | 6 |
 
-Các hàng đợi là độc lập trong ví dụ này. Không có dữ liệu thiếu, nội suy hoặc nhiều mẫu trong bucket để làm phức tạp phép tính.
+The queues are independent in this example. There is no missing data, interpolation, or multiple samples in the bucket to complicate the calculation.
 
-Truy vấn thứ nhất:
+First query:
 
 ```text
 sum:learning.work.queue.depth{env:prod,service:checkout-api}
 ```
 
-Phạm vi còn worker-a, worker-b và worker-c. Kết quả là `4 + 8 + 2 = 14`.
+The scope leaves worker-a, worker-b, and worker-c. The result is `4 + 8 + 2 = 14`.
 
-Truy vấn thứ hai:
+Second query:
 
 ```text
 avg:learning.work.queue.depth{env:prod,service:checkout-api}
 ```
 
-Cùng phạm vi nhưng lấy trung bình các nguồn, kết quả là `14 / 3`, xấp xỉ `4,67`. Đây là độ dài hàng đợi trung bình của các worker được chọn.
+Same scope, but averaging across sources, the result is `14 / 3`, approximately `4.67`. This is the average queue depth of the selected workers.
 
-Truy vấn thứ ba:
+Third query:
 
 ```text
 sum:learning.work.queue.depth{env:prod,service:checkout-api} by {region}
 ```
 
-Kết quả có hai nhóm: `us-east-1 = 12` và `eu-west-1 = 2`.
+The result has two groups: `us-east-1 = 12` and `eu-west-1 = 2`.
 
-Truy vấn thứ tư:
+Fourth query:
 
 ```text
 sum:learning.work.queue.depth{env:prod} by {service}
 ```
 
-Kết quả có `checkout-api = 14` và `payment-api = 6`. Worker staging không được chọn.
+The result has `checkout-api = 14` and `payment-api = 6`. The staging worker is not selected.
 
-Những phép tính nhỏ này là cách kiểm tra ý nghĩa truy vấn. Khi làm với dữ liệu thật, cần xét thêm bucket thời gian, nguồn vắng mặt và cách metric được thu thập.
+These small calculations are a way to check query meaning. When working with real data, you also need to consider time buckets, absent sources, and how the metric is collected.
 
-## 5. Lọc và chia nhóm là hai thao tác khác nhau
+## 5. Filtering and Grouping Are Two Different Operations
 
-So sánh:
+Compare:
 
 ```text
 sum:learning.work.queue.depth{env:prod,service:checkout-api}
 ```
 
-với:
+with:
 
 ```text
 sum:learning.work.queue.depth{env:prod,service:checkout-api} by {region}
 ```
 
-Hai truy vấn chọn cùng tập nguồn. Truy vấn đầu gộp chúng thành một kết quả; truy vấn sau giữ kết quả riêng theo region.
+Both queries select the same set of sources. The first query combines them into one result; the second keeps separate results by region.
 
-Nếu thêm bộ lọc region:
+If you add a region filter:
 
 ```text
 sum:learning.work.queue.depth{env:prod,service:checkout-api,region:us-east-1} by {region}
 ```
 
-Phạm vi chỉ còn region đã chọn. `by {region}` không kéo region khác trở lại; nó chỉ chia nhóm các dữ liệu còn trong phạm vi.
+The scope only leaves the selected region. `by {region}` does not pull other regions back in; it only groups the data remaining in scope.
 
-Có thể chia nhóm bằng nhiều khóa:
+You can group by multiple keys:
 
 ```text
 sum:learning.work.queue.depth{env:prod} by {service,region}
 ```
 
-Mỗi tổ hợp service và region có dữ liệu tạo thành một nhóm. Với bảng giả định, có ba nhóm: checkout/us-east-1, checkout/eu-west-1 và payment/us-east-1.
+Each service and region combination that has data forms a group. With the hypothetical table, there are three groups: checkout/us-east-1, checkout/eu-west-1, and payment/us-east-1.
 
-Đây không phải yêu cầu tạo mọi tổ hợp có thể có của hai tag. Không có dữ liệu cho payment/eu-west-1 thì không nên tự hiểu rằng hệ thống đã xác nhận hàng đợi ở tổ hợp đó bằng 0.
+This is not a request to generate every possible combination of the two tags. Having no data for payment/eu-west-1 should not be assumed to mean the system confirmed the queue in that combination is 0.
 
-Datadog gọi việc gộp và nhóm theo các nguồn là space aggregation. Các phép thông thường gồm `avg`, `sum`, `min` và `max`; tùy loại metric, lựa chọn có thể khác. [Metrics Explorer](https://docs.datadoghq.com/metrics/explorer/).
+Datadog calls combining and grouping across sources space aggregation. Common functions include `avg`, `sum`, `min`, and `max`; depending on the metric type, the options may differ. [Metrics Explorer](https://docs.datadoghq.com/metrics/explorer/).
 
-## 6. Điều kiện Boolean: AND, OR, NOT và IN
+## 6. Boolean Conditions: AND, OR, NOT, and IN
 
-Với bộ lọc dài, dùng từ khóa Boolean và dấu ngoặc để ý định dễ đọc. Các ví dụ sau dùng một cách viết nhất quán trong mỗi bộ lọc.
+For long filters, use Boolean keywords and parentheses to make the intent easy to read. The following examples use one consistent style within each filter.
 
-### Kết hợp bằng AND
+### Combining with AND
 
 ```text
 sum:learning.work.queue.depth{env:prod AND service:checkout-api}
 ```
 
-Bộ lọc này có cùng ý định với hai điều kiện dương phân cách bằng dấu phẩy ở các ví dụ trước.
+This filter has the same intent as two positive conditions separated by a comma in the previous examples.
 
-### Chọn một trong nhiều giá trị bằng OR
+### Selecting One of Multiple Values with OR
 
 ```text
 sum:learning.work.queue.depth{env:prod AND (service:checkout-api OR service:payment-api)}
 ```
 
-Dấu ngoặc cho biết điều kiện production áp dụng cho cả hai service. Khi bộ lọc chứa nhiều toán tử, viết dấu ngoặc thay vì dựa vào việc người đọc nhớ thứ tự ưu tiên.
+Parentheses indicate that the production condition applies to both services. When a filter contains multiple operators, write parentheses instead of relying on the reader remembering operator precedence.
 
-Một biểu thức khác:
+Another expression:
 
 ```text
 sum:learning.work.queue.depth{(env:prod AND service:checkout-api) OR (env:staging AND service:payment-api)}
 ```
 
-Biểu thức chọn checkout trong production hoặc payment trong staging. Nó không tương đương với việc lấy cả hai service trong cả hai môi trường.
+The expression selects checkout in production or payment in staging. It is not equivalent to taking both services in both environments.
 
-### Chọn nhiều giá trị cùng khóa bằng IN
+### Selecting Multiple Values for the Same Key with IN
 
 ```text
 sum:learning.work.queue.depth{env:prod AND service IN (checkout-api,payment-api)}
 ```
 
-`IN` giúp diễn đạt một tập giá trị của cùng khóa mà không lặp lại nhiều điều kiện OR.
+`IN` expresses a set of values for the same key without repeating multiple OR conditions.
 
-### Loại trừ bằng NOT hoặc NOT IN
+### Excluding with NOT or NOT IN
 
 ```text
 sum:learning.work.queue.depth{env:prod AND NOT service:payment-api}
 ```
 
-Hoặc loại nhiều region:
+Or excluding multiple regions:
 
 ```text
 sum:learning.work.queue.depth{env:prod AND region NOT IN (eu-west-1,ap-southeast-1)}
 ```
 
-Datadog hỗ trợ các toán tử Boolean này cho bộ lọc metric. Với cách viết ký hiệu, `!` dùng loại trừ và dấu phẩy kết hợp điều kiện. Giữ biểu thức rõ ràng và kiểm tra truy vấn mà trình soạn thảo tạo ra. [Advanced Filtering](https://docs.datadoghq.com/metrics/advanced-filtering/).
+Datadog supports these Boolean operators for metric filters. With symbol syntax, `!` is used for exclusion and commas combine conditions. Keep expressions clear and check the query generated by the editor. [Advanced Filtering](https://docs.datadoghq.com/metrics/advanced-filtering/).
 
-Một lỗi quan trọng là viết:
+An important mistake is writing:
 
 ```text
 sum:learning.work.queue.depth{env:prod,env:staging}
 ```
 
-với mong muốn lấy production hoặc staging. Với nguồn có một giá trị env, hai điều kiện dương đó đòi cùng lúc cả hai giá trị. Dùng `env IN (prod,staging)` để diễn đạt ý định chọn một trong hai.
+intending to get production or staging. For a source with a single env value, those two positive conditions require both values at the same time. Use `env IN (prod,staging)` to express the intent of choosing either one.
 
-Tag có thể tồn tại với nhiều giá trị trong một số luồng thu thập. Vì vậy, đừng dùng kết quả lạ để kết luận rằng dấu phẩy tự biến thành OR; hãy kiểm tra tập tag thực tế của nguồn.
+A tag can exist with multiple values in certain collection pipelines. Therefore, do not use a strange result to conclude that commas automatically turn into OR; check the actual tag set of the source.
 
-## 7. Wildcard lọc theo mẫu giá trị
+## 7. Wildcards for Filtering by Value Patterns
 
-Wildcard `*` hữu ích khi các giá trị tag tuân theo quy ước đặt tên.
+The wildcard `*` is useful when tag values follow a naming convention.
 
-| Bộ lọc giá trị | Ý định |
+| Value filter | Intent |
 |---|---|
-| `service:checkout-*` | Giá trị service bắt đầu bằng checkout- |
-| `service:*-canary` | Giá trị kết thúc bằng -canary |
-| `region:*east*` | Giá trị chứa east |
+| `service:checkout-*` | Service value starting with checkout- |
+| `service:*-canary` | Value ending with -canary |
+| `region:*east*` | Value containing east |
 
-Ví dụ:
+Example:
 
 ```text
 sum:learning.work.queue.depth{env:prod AND service:checkout-*} by {service}
 ```
 
-Nếu sau này xuất hiện `service:checkout-batch`, truy vấn này có thể bao gồm service mới. Wildcard giảm công bảo trì nhưng đồng thời làm phạm vi có thể thay đổi theo cách đặt tag.
+If `service:checkout-batch` appears later, this query may include the new service. Wildcards reduce maintenance effort, but at the same time allow the scope to change depending on how tags are named.
 
-Muốn so sánh đúng hai service đã xác định, chọn `IN` với tập giá trị rõ ràng. Muốn theo dõi toàn bộ một họ service được quản trị bằng quy ước tên, wildcard có thể phù hợp.
+If you want to compare two specific defined services, choose `IN` with an explicit value set. If you want to track an entire family of services governed by a naming convention, a wildcard may be appropriate.
 
-Không dùng wildcard như một cách che lỗi tag. Nếu có cả `checkout-api`, `checkout_api` và `checkoutapi` do cấu hình không nhất quán, một biểu thức quá rộng có thể làm dashboard trông ổn nhưng khiến phạm vi khó giải thích. Sửa quy ước tại nguồn khi cần.
+Do not use wildcards as a way to hide tag errors. If `checkout-api`, `checkout_api`, and `checkoutapi` all exist due to inconsistent configuration, an overly broad expression can make the dashboard look fine while making the scope hard to explain. Fix the convention at the source when needed.
 
-Giá trị wildcard của metric tag không đồng nghĩa với biểu thức chính quy tùy ý. Kiểm tra các giá trị thực tế được chọn trong giao diện, đặc biệt trước khi đưa truy vấn vào cảnh báo.
+Metric tag value wildcards are not synonymous with arbitrary regular expressions. Check the actual selected values in the UI, especially before putting a query into an alert.
 
-## 8. Chọn phép gộp theo ý nghĩa dữ liệu
+## 8. Choosing the Aggregation Based on Data Meaning
 
-Vẫn dùng phạm vi ba worker checkout production:
+Still using the scope of three production checkout workers:
 
-| Phép gộp | Giá trị giả định | Câu hỏi phù hợp |
+| Aggregation | Hypothetical value | Appropriate question |
 |---|---:|---|
-| `sum` | 14 | Tổng bao nhiêu tác vụ đang chờ trong các hàng đợi riêng? |
-| `avg` | 4,67 | Mỗi worker có trung bình bao nhiêu tác vụ chờ? |
-| `max` | 8 | Worker đông tác vụ nhất có bao nhiêu? |
-| `min` | 2 | Worker ít tác vụ nhất có bao nhiêu? |
+| `sum` | 14 | How many total tasks are waiting across separate queues? |
+| `avg` | 4.67 | How many tasks are waiting on average per worker? |
+| `max` | 8 | How many tasks does the busiest worker have? |
+| `min` | 2 | How many tasks does the least busy worker have? |
 
-Một đường trung bình có thể che một nguồn bất thường. Nếu nhiều worker có hàng đợi bằng 0 và một worker có hàng đợi rất lớn, trung bình không thay thế việc nhìn max hoặc tách theo host.
+An average line can hide an anomalous source. If many workers have a queue of 0 and one worker has a very large queue, the average does not replace looking at max or splitting by host.
 
-Ngược lại, cộng các phần trăm sử dụng CPU của nhiều host thường không trả lời câu hỏi “đội máy sử dụng trung bình bao nhiêu phần trăm CPU?”. Ngay cả trung bình đơn giản cũng có thể không phản ánh tỷ lệ theo năng lực khi các host khác số CPU. Cần biết đơn vị và trọng số trước khi diễn giải.
+Conversely, summing CPU usage percentages across multiple hosts usually does not answer "what average percentage of CPU is the fleet using?". Even a simple average may not reflect capacity-weighted utilization when hosts have different CPU counts. You must know the unit and weights before interpreting.
 
-Với count hoặc rate, phép `sum:` đầu biểu thức gộp các nguồn trong nhóm. Nó không tự có nghĩa là “tổng mọi sự kiện trong khoảng thời gian đang xem”. Việc muốn tốc độ hay tổng theo cửa sổ còn liên quan loại metric, modifier và tổng hợp thời gian.
+For count or rate, the `sum:` at the start of the expression aggregates sources within each group. It does not automatically mean "total of all events in the viewed time range". Whether you want a rate or a window sum also depends on the metric type, modifiers, and time aggregation.
 
-Với latency, trung bình các giá trị trung bình của instance không mặc định bằng latency trung bình theo mọi request. Instance xử lý 10 request và instance xử lý 10.000 request có trọng số khác nhau. Bộ lọc tag đúng là điều kiện cần; mô hình thống kê vẫn phải đúng.
+For latency, the average of instance averages is not by default equal to the average latency across all requests. An instance handling 10 requests and an instance handling 10,000 requests have different weights. A correct tag filter is a necessary condition; the statistical model must still be right.
 
-## 9. Phân biệt gộp theo thời gian và gộp theo nguồn
+## 9. Distinguishing Time Aggregation from Source Aggregation
 
-Trong biểu thức:
+In the expression:
 
 ```text
 sum:learning.work.queue.depth{env:prod,service:checkout-api} by {region}.rollup(avg,60)
 ```
 
-`sum:` mô tả cách gộp các nguồn theo nhóm region. `.rollup(avg,60)` mô tả cách gộp các điểm theo thời gian. Hai phép này không thay thế nhau.
+`sum:` describes how sources are aggregated by region group. `.rollup(avg,60)` describes how points are aggregated over time. These two operations do not replace each other.
 
-Datadog thực hiện tổng hợp thời gian trong truy vấn, sau đó tổng hợp theo nguồn và nhóm theo cấu trúc truy vấn. Một đường trên biểu đồ không có nghĩa mỗi điểm là một mẫu thô gửi từ ứng dụng. [Cấu trúc truy vấn metric](https://docs.datadoghq.com/metrics/).
+Datadog performs time aggregation in the query, then space aggregation and grouping according to the query structure. A line on a graph does not mean each point is a raw sample sent from the application. [Metric Query Structure](https://docs.datadoghq.com/metrics/).
 
-Ví dụ một host báo 2, 10 và 3 trong một bucket. Trung bình bucket và cực đại bucket trả lời hai câu hỏi khác nhau:
+For example, a host reports 2, 10, and 3 in one bucket. Bucket average and bucket maximum answer two different questions:
 
-- Trung bình mô tả mức điển hình trong bucket theo các mẫu có mặt.
-- Cực đại giữ giá trị lớn nhất được quan sát trong bucket.
+- Average describes the typical level in the bucket based on present samples.
+- Maximum keeps the largest value observed in the bucket.
 
-Khi chọn khoảng thời gian dài hơn, Datadog có thể dùng rollup thô hơn để hiển thị. Yêu cầu 60 giây không ép hệ thống vượt giới hạn rollup của truy vấn. [Rollup](https://docs.datadoghq.com/dashboards/functions/rollup/).
+When selecting a longer time range, Datadog may use a coarser rollup for display. Requesting 60 seconds does not force the system past the query's rollup limits. [Rollup](https://docs.datadoghq.com/dashboards/functions/rollup/).
 
-Trong bài thực hành đầu tiên, giữ nguyên time range, loại biểu đồ và rollup khi so sánh bộ lọc. Nếu đồng thời thay khoảng thời gian từ 15 phút sang một tháng, rất khó phân biệt thay đổi do scope hay do độ phân giải.
+In your first practice exercises, keep the time range, graph type, and rollup unchanged when comparing filters. If you simultaneously change the time range from 15 minutes to one month, it is very hard to tell whether a change came from scope or from resolution.
 
-## 10. Lọc tag không phải lọc giá trị số
+## 10. Tag Filtering Is Not Numeric Value Filtering
 
-Điều kiện trong `{...}` chọn chuỗi theo tag. Nó không phải nơi viết một phép so sánh tùy ý với số đo:
+Conditions inside `{...}` select series by tag. It is not a place to write an arbitrary comparison against the measurement:
 
 ```text
 sum:learning.work.queue.depth{env:prod} by {host}
 ```
 
-Biểu thức này có thể dùng để xem hàng đợi theo host. Để tìm nguồn có giá trị lớn hoặc đặt ngưỡng cảnh báo, dùng khả năng hiển thị, hàm hoặc cấu hình monitor phù hợp sau khi đã chọn đúng metric và scope.
+This expression can be used to view queue depth by host. To find sources with large values or set alert thresholds, use the appropriate visualization capability, function, or monitor configuration after selecting the right metric and scope.
 
-Không đặt một điều kiện như `queue_depth>100` vào ngoặc tag rồi mong Datadog hiểu đó là giá trị hiện tại của metric. Tag `queue_depth:100`, nếu có, cũng chỉ là một nhãn đã được gửi, không phải phép so sánh với điểm đo.
+Do not put a condition like `queue_depth>100` inside tag braces expecting Datadog to interpret it as the current metric value. A tag `queue_depth:100`, if it exists, is just a submitted label, not a comparison against the measured point.
 
-Bộ lọc trong biểu đồ chỉ ảnh hưởng dữ liệu được truy vấn và hiển thị. Nó không gỡ tag tại nguồn, không dừng Agent thu thập và không tự giảm dữ liệu đã được ingest.
+A filter in a graph only affects the queried and displayed data. It does not remove tags at the source, does not stop the Agent from collecting, and does not automatically reduce ingested data.
 
-## 11. Biến dashboard và phạm vi được chọn
+## 11. Dashboard Variables and Selected Scope
 
-Dashboard có thể khai báo biến template, chẳng hạn biến `env` gắn với khóa tag env và biến `service` gắn với khóa service. Khi các biến đó đã tồn tại, một truy vấn thường có dạng:
+A dashboard can declare template variables, such as an `env` variable bound to the env tag key and a `service` variable bound to the service key. When those variables exist, a query often looks like:
 
 ```text
 sum:learning.work.queue.depth{$env,$service} by {region}
 ```
 
-Các tên `$env` và `$service` tham chiếu biến dashboard, không phải tên biến môi trường của hệ điều hành. Chúng không hoạt động như một bộ lọc đã được định nghĩa ở mọi nơi chỉ vì bạn gõ dấu `$`.
+The names `$env` and `$service` reference dashboard variables, not operating system environment variables. They do not work as a pre-defined filter everywhere just because you type a `$` sign.
 
-Template variables có thể áp dụng cho các widget được chọn và có giá trị mặc định. Khi xem hoặc chia sẻ dashboard, kiểm tra các lựa chọn hiện tại cùng time range; hai người nhìn cùng dashboard nhưng chọn scope khác nhau có thể thấy kết quả khác. [Template Variables](https://docs.datadoghq.com/dashboards/template_variables/).
+Template variables can apply to selected widgets and have default values. When viewing or sharing a dashboard, check the current selections along with the time range; two people looking at the same dashboard with different scopes selected can see different results. [Template Variables](https://docs.datadoghq.com/dashboards/template_variables/).
 
-Thử cả giá trị cụ thể và lựa chọn rộng như `*`. Tên widget “Production queue” không đủ bảo đảm nó chỉ lấy production nếu biến env hiện đang chọn mọi môi trường.
+Test both specific values and broad selections like `*`. A widget title "Production queue" is not enough to guarantee it only fetches production if the env variable currently selects all environments.
 
-Khi sao chép truy vấn vào một nơi không có các biến đó, thay chúng bằng bộ lọc tường minh hoặc tạo cấu hình tương ứng. Đọc lại biểu thức hiệu lực thay vì chỉ dựa vào nhãn hiển thị.
+When copying a query to a place without those variables, replace them with explicit filters or create the corresponding configuration. Read back the effective expression rather than relying solely on the displayed label.
 
-## 12. Cùng nền tảng nhưng khác ngữ cảnh truy vấn
+## 12. Same Platform, Different Query Contexts
 
-Ba thao tác dưới đây không cùng cú pháp hoàn chỉnh:
+The three operations below do not share the same full syntax:
 
-| Ngữ cảnh | Đầu vào chính |
+| Context | Primary inputs |
 |---|---|
-| Truy vấn timeseries metric | Tên metric, scope, phép gộp, nhóm và hàm |
-| Tìm log hoặc trace | Cú pháp tìm kiếm sự kiện và thuộc tính tương ứng |
-| Metric monitor | Biểu thức metric kèm cửa sổ đánh giá, phép đánh giá và ngưỡng theo loại monitor |
+| Timeseries metric query | Metric name, scope, aggregation, grouping, and functions |
+| Log or trace search | Event search syntax and corresponding attributes |
+| Metric monitor | Metric expression with evaluation window, evaluation method, and threshold by monitor type |
 
-Ví dụ, bộ lọc log dạng `@http.status_code:500` không tự trở thành tag metric có cùng tên. Muốn lọc metric theo mã trạng thái, phải có tag thích hợp trên metric và dùng tên khóa thực tế của nó.
+For example, a log filter like `@http.status_code:500` does not automatically become a metric tag with the same name. To filter a metric by status code, the appropriate tag must exist on the metric and you must use its actual key name.
 
-Datadog có các nhóm cú pháp khác nhau cho metrics và các sản phẩm dựa trên sự kiện. Tra đúng tài liệu cho nơi đang thao tác. [Product-Specific Search](https://docs.datadoghq.com/getting_started/search/product_specific_reference/).
+Datadog has different syntax families for metrics and event-based products. Consult the right documentation for where you are working. [Product-Specific Search](https://docs.datadoghq.com/getting_started/search/product_specific_reference/).
 
-Một biểu đồ hoạt động cũng chưa phải monitor hoàn chỉnh. Khi chuyển sang cảnh báo, còn phải chọn cửa sổ đánh giá, cách tổng hợp trong cửa sổ, nhóm cảnh báo và xử lý dữ liệu thiếu. Giữ bài truy vấn cơ bản tập trung vào dữ liệu đúng trước khi thêm các quyết định đó.
+A working graph is also not yet a complete monitor. When moving to alerting, you also have to choose the evaluation window, how to aggregate within the window, alert grouping, and missing data handling. Keep basic querying focused on getting the right data before adding those decisions.
 
-## 13. Điều tra khi truy vấn không có dữ liệu
+## 13. Investigating When a Query Has No Data
 
-Bắt đầu bằng một biểu thức đơn giản:
+Start with a simple expression:
 
 ```text
 avg:learning.work.queue.depth{*}
 ```
 
-Sau đó thêm từng điều kiện. Mỗi bước nên trả lời rõ điều gì đã thay đổi.
+Then add one condition at a time. Each step should clearly answer what changed.
 
-| Kết quả quan sát | Điều cần xác minh |
+| Observed result | What to verify |
 |---|---|
-| Không có dữ liệu ngay từ scope rộng | Đúng tên metric, organization, time range và nguồn có gửi không |
-| Có dữ liệu khi rộng nhưng mất sau `env:prod` | Metric có env không, giá trị là prod hay production |
-| Mất sau `service:checkout-api` | Service tag của metric có đúng và có trên giai đoạn đang xem không |
-| Có khi dùng tag riêng, mất khi kết hợp | Các tag có cùng tồn tại trên một nguồn không |
-| Group theo tag không ra nhóm kỳ vọng | Tag đó có trên metric, có được giữ để truy vấn và có dữ liệu trong scope không |
-| Wildcard lấy quá nhiều nguồn | Mẫu giá trị rộng hơn ý định hoặc có service mới |
-| Hai widget khác nhau | Query, biến template, time range, rollup, đơn vị và loại hiển thị |
-| Biểu đồ trống sau thay đổi quản trị tag | Kiểm tra cấu hình tag queryable của metric |
+| No data even at broad scope | Correct metric name, organization, time range, and whether sources are sending |
+| Has data when broad, disappears after `env:prod` | Does the metric have env, is the value prod or production |
+| Disappears after `service:checkout-api` | Is the metric's service tag right and present in the viewed period |
+| Present when using tags individually, disappears when combined | Do the tags coexist on a single source |
+| Grouping by tag does not yield expected groups | Is that tag on the metric, retained as queryable, and present with data in scope |
+| Wildcard pulls too many sources | Value pattern broader than intended or a new service appeared |
+| Two widgets differ | Query, template variables, time range, rollup, unit, and display type |
+| Graph empty after tag governance change | Check the metric's queryable tag configuration |
 
-Một tag đã được gửi vào hệ thống chưa chắc vẫn là tag có thể truy vấn nếu metric có cấu hình Metrics without Limits loại bỏ chiều đó khỏi indexing. Phân biệt tag được ingest với tag được giữ để query; không chỉ sửa biểu thức tìm kiếm. [Metrics without Limits](https://docs.datadoghq.com/metrics/metrics-without-limits/).
+A tag sent into the system is not guaranteed to remain a queryable tag if the metric has a Metrics without Limits configuration excluding that dimension from indexing. Distinguish ingested tags from tags retained for querying; do not only edit the search expression. [Metrics without Limits](https://docs.datadoghq.com/metrics/metrics-without-limits/).
 
-Không xem No Data là giá trị 0 nếu chưa xác định ý nghĩa của việc thiếu dữ liệu. Nguồn có thể đã dừng gửi, tag có thể thay đổi hoặc bộ lọc có thể loại hết dữ liệu. Mỗi trường hợp dẫn đến quyết định vận hành khác nhau.
+Do not treat No Data as a value of 0 without first determining what the missing data means. The source may have stopped sending, tags may have changed, or the filter may have excluded all data. Each case leads to a different operational decision.
 
-Khi cần đối chiếu, ghi một bộ thông tin nhỏ: biểu thức đầy đủ, thời điểm tuyệt đối, organization, các giá trị biến dashboard và một nguồn mẫu đã biết. Thông tin này hữu ích hơn ảnh chụp một đường biểu đồ mà không có scope.
+When you need to cross-check, record a small set of information: full expression, absolute timestamp, organization, dashboard variable values, and a known sample source. This information is more useful than a screenshot of a graph line without scope.
 
-## 14. Bài thực hành đọc và sửa truy vấn
+## 14. Practice Exercises: Reading and Fixing Queries
 
-Dùng bộ dữ liệu giả định ở mục 4 hoặc một metric lab có cấu trúc tag tương tự.
+Use the hypothetical dataset in section 4 or a lab metric with a similar tag structure.
 
-### Bài 1: Chọn đúng môi trường
+### Exercise 1: Select the Right Environment
 
-Viết truy vấn lấy tổng độ dài hàng đợi checkout trong production.
+Write a query to get the total checkout queue depth in production.
 
 ```text
 sum:learning.work.queue.depth{env:prod AND service:checkout-api}
 ```
 
-Kết quả theo bảng là 14.
+The result from the table is 14.
 
-### Bài 2: So sánh region
+### Exercise 2: Compare Regions
 
-Giữ scope trên, tách theo region.
+Keep the scope above, split by region.
 
 ```text
 sum:learning.work.queue.depth{env:prod AND service:checkout-api} by {region}
 ```
 
-Kết quả là us-east-1 bằng 12 và eu-west-1 bằng 2.
+The result is us-east-1 equals 12 and eu-west-1 equals 2.
 
-### Bài 3: Chọn hai môi trường đúng ý định
+### Exercise 3: Select Two Environments as Intended
 
-Sửa ý định “production hoặc staging” bằng `IN`:
+Fix the intent "production or staging" using `IN`:
 
 ```text
 sum:learning.work.queue.depth{env IN (prod,staging) AND service:checkout-api} by {env}
 ```
 
-Kết quả là prod bằng 14 và staging bằng 10.
+The result is prod equals 14 and staging equals 10.
 
-### Bài 4: Bỏ một region
+### Exercise 4: Exclude One Region
 
 ```text
 sum:learning.work.queue.depth{env:prod AND service:checkout-api AND NOT region:eu-west-1}
 ```
 
-Kết quả còn 12.
+The result leaves 12.
 
-### Bài 5: Tìm nguồn lớn nhất
+### Exercise 5: Find the Largest Source
 
 ```text
 max:learning.work.queue.depth{env:prod AND service:checkout-api}
 ```
 
-Kết quả bằng 8, nhưng không giữ tên host trong đầu ra. Để biết nguồn nào có giá trị đó, chia theo host và so sánh các nhóm hoặc dùng cách hiển thị phù hợp.
+The result equals 8, but does not preserve the host name in the output. To know which source has that value, split by host and compare groups or use an appropriate visualization.
 
-Sau mỗi bài, diễn giải bằng một câu gồm đại lượng, scope, phép gộp và nhóm. Nếu không diễn giải được, chưa nên dùng biểu thức làm nền tảng cho monitor quan trọng.
+After each exercise, state in one sentence the quantity, scope, aggregation, and grouping. If you cannot explain it, do not yet use the expression as the basis for a critical monitor.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-- `sum:` và `.rollup(sum,60)` khác nhau ở chiều tổng hợp nào?
-- Dấu phẩy giữa hai điều kiện tag dương diễn đạt AND hay OR?
-- Vì sao `by {region}` không thay thế `region:us-east-1`?
-- Một truy vấn có tag env và service riêng lẻ đều ra dữ liệu nhưng kết hợp lại trống có thể có nguyên nhân gì?
-- Vì sao tổng độ dài các hàng đợi độc lập có ý nghĩa, còn tổng nhiều bản sao cùng báo một hàng đợi có thể sai?
-- Wildcard có thể làm scope tự mở rộng khi hệ thống thêm service mới như thế nào?
-- Vì sao No Data không tự chứng minh hệ thống không có tác vụ chờ?
-- Khi một tag tồn tại trong log nhưng không lọc được metric, cần kiểm tra điều gì?
-- Trước khi chia sẻ một dashboard, cần ghi lại những lựa chọn nào để người khác thấy cùng phạm vi?
+- In what aggregation dimension do `sum:` and `.rollup(sum,60)` differ?
+- Does a comma between two positive tag conditions express AND or OR?
+- Why does `by {region}` not replace `region:us-east-1`?
+- What could cause a query to return data with env and service tags individually, yet return empty when combined?
+- Why does summing the lengths of independent queues make sense, while summing multiple replicas reporting the same queue can be wrong?
+- How can a wildcard cause scope to expand automatically when the system adds a new service?
+- Why does No Data not automatically prove the system has no pending tasks?
+- When a tag exists in logs but cannot filter a metric, what needs to be checked?
+- Before sharing a dashboard, what selections need to be noted so others see the same scope?
 
-Một truy vấn có thể tin cậy cần được đọc thành câu hỏi vận hành rõ ràng và được kiểm chứng bằng một phạm vi nhỏ đã biết trước. Sau đó mới mở rộng scope, thêm nhóm và đưa kết quả vào dashboard hoặc cảnh báo.
+A reliable query needs to be readable as a clear operational question and verified against a small known scope. Only then should you expand the scope, add grouping, and put the result into a dashboard or alert.

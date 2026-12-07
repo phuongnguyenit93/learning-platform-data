@@ -1,38 +1,38 @@
-# Liên kết dữ liệu mạng với APM, logs và hạ tầng
+# Correlating Network Data with APM, Logs, and Infrastructure
 
-Khi một request chậm, dữ liệu mạng có thể cho thấy RTT hoặc kết nối bất thường, APM cho biết đoạn xử lý nào kéo dài, logs giải thích lỗi cụ thể, còn metrics hạ tầng mô tả tình trạng tài nguyên. Mỗi nguồn chỉ nhìn một phần hệ thống. Liên kết đúng giúp biến các biểu đồ cùng tăng thành một giả thuyết có thể kiểm tra, thay vì quy mọi độ trễ cho mạng hoặc cho ứng dụng.
+When a request is slow, network data can reveal abnormal RTT or connections, APM shows which processing segment stretched out, logs explain specific errors, and infrastructure metrics describe resource state. Each source sees only one part of the system. Proper correlation turns co-rising charts into a testable hypothesis instead of blaming every delay on either the network or the application.
 
-Bài học thuộc chương **Mạng và phụ thuộc**, hướng dẫn kết hợp Datadog Cloud Network Monitoring (CNM), APM, logs và hạ tầng theo định danh, phạm vi và thời gian. Các tên dịch vụ, ID, timeline và số liệu là ví dụ tự dựng. Không có thao tác cài đặt, sửa ứng dụng hay tạo tải thật được thực hiện trong bài.
+This lesson belongs to the **Network and Dependencies** chapter, guiding how to combine Datadog Cloud Network Monitoring (CNM), APM, logs, and infrastructure by identity, scope, and time. Service names, IDs, timelines, and figures are constructed examples. No installations, application edits, or live load tests were performed while authoring this lesson.
 
-## 1. Xác định mỗi nguồn trả lời điều gì
+## 1. Define what each source answers
 
-| Nguồn | Đối tượng quan sát chính | Câu hỏi điển hình | Giới hạn quan trọng |
-| --- | --- | --- | --- |
-| CNM | Giao tiếp giữa endpoint/workload | Luồng nào thay đổi, kết nối nào bất thường? | Không đồng nhất với từng request nghiệp vụ |
-| APM | Trace và span được instrument/thu | Request chậm ở bước nào, dependency nào? | Có thể thiếu span hoặc không giữ mọi trace |
-| Logs | Sự kiện do ứng dụng/nền tảng ghi | Lỗi, attempt và quyết định nào đã xảy ra? | Nội dung phụ thuộc cách ghi và pipeline |
-| Host/container metrics | Tài nguyên theo đối tượng và thời gian | CPU, memory, I/O hoặc giới hạn có vấn đề không? | Tổng hợp không chỉ ra nguyên nhân từng request |
-| Device/cloud telemetry | Thiết bị hoặc tài nguyên được quản lý | Đường mạng, interface, quota hoặc trạng thái nào đổi? | Phạm vi và độ trễ khác dữ liệu ứng dụng |
+| Source | Primary observation target | Typical question | Important limitation |
+|---|---|---|---|
+| CNM | Communication between endpoints/workloads | Which flows changed, which connections are abnormal? | Does not map one-to-one with business requests |
+| APM | Instrumented/captured traces and spans | Which step or dependency slowed the request? | May lack spans or retain only sampled traces |
+| Logs | Events emitted by apps/platforms | Which errors, attempts, and decisions occurred? | Contents depend on logging and pipelines |
+| Host/container metrics | Resources by object and time | Are CPU, memory, I/O, or limits strained? | Aggregates do not pinpoint per-request causes |
+| Device/cloud telemetry | Managed devices or resources | Which network paths, interfaces, quotas, or states changed? | Scope and latency differ from app data |
 
-Mục tiêu không phải tìm một màn hình chứa mọi thứ. Cần chọn được đường chuyển từ triệu chứng sang nguồn giải thích tiếp theo, giữ đúng đối tượng trong mỗi lần chuyển.
+The goal is not finding one screen containing everything. You need a reliable path to pivot from a symptom to the next explanatory source while preserving the exact target across every pivot.
 
-Ví dụ một span HTTP mất hai giây chưa cho biết hai giây đó là DNS, connect, chờ server hay đọc body. Một CPU chart cao cùng lúc cũng chưa chứng minh CPU gây ra hai giây ấy. Liên kết tạo ngữ cảnh để kiểm tra, không tự hoàn thành suy luận nguyên nhân.
+For example, a two-second HTTP span alone does not say whether those two seconds were DNS, connect, server wait, or body read. A high CPU chart at the same minute also does not prove CPU caused those two seconds. Correlation builds context for testing; it does not finish causal proof by itself.
 
-## 2. Phân biệt liên kết bằng ID với tương quan theo ngữ cảnh
+## 2. Distinguish ID-based linking from contextual correlation
 
-**Liên kết theo request** dùng context như trace ID/span ID đã được tạo và truyền đúng. Một log nằm trong span đang hoạt động có thể mang ID để tìm về trace ấy.
+**Request-level linking** uses context such as trace ID/span ID generated and propagated accurately. A log emitted inside an active span can carry IDs pointing back to that exact trace.
 
-**Tương quan theo ngữ cảnh** dùng service, endpoint, pod/host, thời gian và các chiều khác. Một flow mạng được tổng hợp có thể liên quan nhiều request, nhiều connection hoặc nhiều replica. Một điểm CPU trong một phút cũng có thể bao gồm nhiều công việc.
+**Contextual correlation** uses service, endpoint, pod/host, time, and other dimensions. An aggregated network flow may span multiple requests, connections, or replicas. One CPU data point in a minute can likewise encompass many jobs.
 
-Không biến kiểu thứ hai thành khẳng định chính xác kiểu thứ nhất. Việc sidepanel đưa ra một tập trace liên quan không có nghĩa mỗi byte hoặc retransmit đã được ánh xạ duy nhất tới một span. Phải đọc phạm vi của dữ liệu và cách sản phẩm cung cấp liên kết.
+Never turn the second type into a precise claim of the first type. A sidepanel listing related traces does not mean every byte or retransmit maps uniquely to one span. Inspect data scope and how the product links signals.
 
-Khi báo cáo, dùng câu rõ mức bằng chứng: “log này thuộc trace X”, “nhóm flow của cùng pod và cửa sổ có bất thường”, hoặc “CPU của host chứa pod đó tăng”. Ba câu đều hữu ích nhưng không có cùng độ chính xác.
+In reports, state confidence precisely: "this log belongs to trace X," "the flow group for the same pod and window shows anomalies," or "CPU on the host running that pod rose." All three are useful, yet carry different precision.
 
-## 3. Chuẩn bị định danh chung
+## 3. Prepare shared identities
 
-Datadog Unified Service Tagging dùng `env`, `service`, `version` để tạo ngữ cảnh nhất quán giữa các loại telemetry được hỗ trợ. Version nên phân biệt các bản ứng dụng để có thể đọc tác động rollout. [Datadog: Unified Service Tagging](https://docs.datadoghq.com/getting_started/tagging/unified_service_tagging/).
+Datadog Unified Service Tagging uses `env`, `service`, and `version` to create consistent context across supported telemetry types. `version` should distinguish application builds so rollout impact can be read clearly. [Datadog: Unified Service Tagging](https://docs.datadoghq.com/getting_started/tagging/unified_service_tagging/).
 
-Một hồ sơ tự thiết kế cho app thử nghiệm:
+A self-designed profile for a test app:
 
 ```text
 env: staging
@@ -44,53 +44,53 @@ pod: orders-api-demo-1
 host/node: node-demo-a
 ```
 
-Tên field trong từng nguồn không nhất thiết giống cách ghi hồ sơ này. Log có reserved `service`, CNM có chiều client/server, metrics host có identity host và tag riêng. Kiểm tra dữ liệu mẫu rồi lập cách đối chiếu.
+Field names across sources do not necessarily match this profile verbatim. Logs have reserved `service`, CNM has client/server dimensions, and host metrics have host identity and separate tags. Inspect sample data and build a mapping table.
 
-Không kỳ vọng một biến môi trường trên app tự gắn mọi tag vào metric router hoặc cloud database. Tag chỉ được áp dụng nếu nguồn thu và cấu hình tương ứng hỗ trợ. Giữ định danh tài nguyên thật bên cạnh service logic để tránh nối nhầm các đối tượng cùng tên.
+Do not expect an environment variable on an app to automatically tag router metrics or cloud databases. Tags apply only where the collector and configuration support them. Keep real resource identifiers beside logical service names to avoid linking unrelated objects that share a name.
 
-## 4. Khóa phạm vi client và server
+## 4. Lock client and server scope
 
-Một request outbound có ít nhất hai phía: service gọi và service/endpoint được gọi. Trên CNM, lọc cặp tương ứng, ví dụ:
+An outbound request involves at least two sides: the calling service and the called service/endpoint. In CNM, filter the matching pair, for example:
 
 ```text
 client_service:orders-api server_service:inventory-api
 ```
 
-Cú pháp trên minh họa tìm kiếm trong CNM, không phải query phổ quát của Logs Explorer hoặc metrics monitor. Khi chuyển nguồn, chuyển ý nghĩa bộ lọc sang field thực tế của nguồn ấy.
+This syntax illustrates CNM search, not a universal query for Logs Explorer or metric monitors. When switching sources, translate filter intent into the target source's actual fields.
 
-Ghi cả account/region/cluster khi cần phân biệt. Một `inventory-api` ở staging không phải instance production cùng tên. Một pod có thể đổi IP qua vòng đời; IP lịch sử cần được đối chiếu với metadata ở thời điểm sự cố.
+Include account/region/cluster when disambiguation is needed. An `inventory-api` in staging is not the production instance sharing that name. A pod's IP can change across its lifecycle; historical IPs must be matched against metadata from the incident timeframe.
 
-Với phía đích, host của span client thường gắn với nơi app gọi đang chạy, không phải chứng minh đó là host database hay server từ xa. Xác định remote endpoint bằng thông tin phù hợp và metadata được thu, tránh gán tài nguyên client sang server chỉ vì nó xuất hiện trong cùng panel.
+For the destination side, a client span's host typically attaches to where the caller runs, not proof of the remote database or server host. Identify remote endpoints using appropriate attributes and collected metadata, avoiding assigning client resources to the server merely because both appear in the same panel.
 
-## 5. Đồng bộ thời gian trước khi so biểu đồ
+## 5. Synchronize time before comparing charts
 
-Chọn cửa sổ tuyệt đối, ghi múi giờ và mốc sự cố. Kiểm tra timestamp thực của log đã được parser/remapper xử lý đúng. Nếu timestamp hiển thị là thời gian intake thay vì sự kiện, log có thể bị đặt muộn hơn request thực tế. [Datadog: Logs Not Showing the Expected Timestamp](https://docs.datadoghq.com/logs/guide/logs-not-showing-expected-timestamp/).
+Choose an absolute window, noting timezone and incident timestamps. Verify log timestamps are parsed/remapped accurately. If displayed timestamps reflect intake time instead of event time, logs can appear later than the actual request. [Datadog: Logs Not Showing the Expected Timestamp](https://docs.datadoghq.com/logs/guide/logs-not-showing-expected-timestamp/).
 
-Clock lệch giữa host còn có thể làm thứ tự sự kiện nhìn không hợp lý. Không lấy timestamp client trừ timestamp server để tính một chiều latency khi chưa có cơ sở đồng bộ clock phù hợp. Ưu tiên duration do cơ chế đo cùng phạm vi cung cấp.
+Clock skew across hosts can also make event ordering look nonsensical. Never subtract client timestamp from server timestamp to compute one-way latency without verified clock synchronization. Prefer durations measured within a single scope.
 
-CNM, APM, logs và cloud metrics có độ phân giải/độ trễ khác nhau. Một spike ngắn có thể bị gom vào bucket rộng, còn cloud data có thể được bổ sung vào quá khứ sau đó. [Datadog: Cloud Metric Delay](https://docs.datadoghq.com/integrations/guide/cloud-metric-delay/).
+CNM, APM, logs, and cloud metrics have differing granularities and ingestion latencies. A brief spike may smooth out in wide buckets, while cloud metrics may backfill retroactively. [Datadog: Cloud Metric Delay](https://docs.datadoghq.com/integrations/guide/cloud-metric-delay/).
 
-Lúc điều tra cảnh báo, lưu cả trạng thái từng thấy lúc sự cố và dữ liệu lịch sử đã tới đủ sau đó. Một biểu đồ mở lại trông bình thường không chứng minh monitor đã có đủ dữ liệu vào lúc chạy.
+When investigating alerts, save both what was visible during the alert and historical data that settled afterward. A chart looking normal when reopened later does not prove the monitor had complete data when it fired.
 
-## 6. Nghiệm thu log–trace correlation bằng một request
+## 6. Validate log–trace correlation with a single request
 
-Log correlation cần trace/span context thực từ tracer hoặc instrumentation phù hợp. Log phải được gửi có cấu trúc hoặc parse thành attribute mà Datadog dùng để nối. Thấy ID dưới dạng một chuỗi trong message chưa đủ nếu pipeline không nhận đúng field. [Datadog: Correlate Logs and Traces](https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/).
+Log correlation requires real trace/span context from an appropriate tracer or instrumentation. Logs must be emitted structured or parsed into attributes Datadog uses to link. Seeing an ID inside a plain message string is insufficient if pipelines do not extract the right fields. [Datadog: Correlate Logs and Traces](https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/).
 
-Quy trình nghiệm thu nhỏ:
+Small validation workflow:
 
-1. Gửi một request lab có thể nhận diện, không chứa dữ liệu nhạy cảm.
-2. Tìm trace và span của service đang kiểm tra.
-3. Tìm log phát trong span ấy, kiểm tra ID, env/service/version đã parse.
-4. Chuyển log→trace và trace→log theo khả năng UI có sẵn.
-5. Xác nhận đang xem cùng request, không chỉ cùng một service.
+1. Send one identifiable lab request containing no sensitive data.
+2. Locate the trace and span for the service under test.
+3. Locate logs emitted in that span; check parsed IDs and `env`/`service`/`version`.
+4. Pivot `log→trace` and `trace→log` using available UI links.
+5. Confirm you are viewing the exact same request, not merely the same service.
 
-Các option injection và logging framework khác nhau theo ngôn ngữ/tracer. Chọn hướng dẫn tương thích với ứng dụng thực, không bật một biến môi trường rồi mặc định mọi logger đã phát context.
+Injection options and logging frameworks vary by language/tracer. Pick instructions matching the real app instead of setting one env var and assuming every logger injects context.
 
-Trace và log có thể có chính sách giữ dữ liệu khác nhau. Log chứa trace ID nhưng không tìm được trace không tự chứng minh lỗi injection; có thể trace không được ingest hoặc giữ lại. Kiểm tra điều đó trước khi thay ID.
+Traces and logs may have different retention policies. A log carrying a trace ID without a matching trace does not automatically prove an injection bug; the trace may have been dropped before ingestion or retention. Check that before altering IDs.
 
-## 7. Không tự tạo hoặc biến đổi ID tùy ý
+## 7. Do not fabricate or mutate IDs arbitrarily
 
-Ví dụ JSON thể hiện **hình dạng mong muốn**, với placeholder phải được tracer thay bằng giá trị thực:
+JSON example showing the **target shape**, where placeholders must be populated by the tracer with real values:
 
 ```json
 {
@@ -99,8 +99,8 @@ Ví dụ JSON thể hiện **hình dạng mong muốn**, với placeholder phả
   "service": "orders-api",
   "env": "staging",
   "version": "2026.11.29.1",
-  "dd.trace_id": "<TRACE_ID_DO_TRACER_CHEN>",
-  "dd.span_id": "<SPAN_ID_DO_TRACER_CHEN>",
+  "dd.trace_id": "<TRACE_ID_INJECTED_BY_TRACER>",
+  "dd.span_id": "<SPAN_ID_INJECTED_BY_TRACER>",
   "dependency": "inventory-api",
   "stage": "connect",
   "attempt": 1,
@@ -108,255 +108,255 @@ Ví dụ JSON thể hiện **hình dạng mong muốn**, với placeholder phả
 }
 ```
 
-Tên field ID, format và mapping phải theo integration Datadog/OpenTelemetry đang dùng; JSON trên không phải cấu hình injection hoàn chỉnh. Giữ ID theo kiểu chuỗi và quy tắc của thư viện để tránh mất độ chính xác hoặc đổi sai biểu diễn.
+ID field names, formatting, and mappings must follow the Datadog/OpenTelemetry integration in use; the JSON above is not a complete injection configuration. Keep IDs as strings per library rules to avoid precision loss or wrong representations.
 
-Không dùng UUID tự sinh để gán vào `dd.trace_id` rồi mong nối tới trace có thật. Nếu ứng dụng có business request ID riêng, giữ field riêng và giải thích phạm vi của nó. Với async, log cần context của tác vụ đang chạy; không giữ nhầm context request trước trong thread hoặc logger dùng lại.
+Do not generate a random UUID into `dd.trace_id` expecting it to link to real traces. If the app has a business request ID, keep it in a separate field and document its scope. For async work, logs need the active task's context; avoid leaking a prior request's context across reused threads or loggers.
 
-Không đưa trace ID, span ID hay request ID thành tag của custom metric. Các giá trị gần như duy nhất tạo cardinality lớn; dùng chúng để tra cứu sự kiện cụ thể trong nguồn phù hợp.
+Never add trace IDs, span IDs, or request IDs as custom metric tags. Near-unique values create high cardinality; use them to look up individual events in appropriate sources.
 
-## 8. Bắt đầu từ tác động ứng dụng khi có request lỗi
+## 8. Start from application impact when requests fail
 
-Khoanh service, endpoint, version và khoảng thời gian. Đọc error rate, latency và lượng request từ nguồn phù hợp. Sau đó mở một số trace đại diện: thành công bình thường, thành công chậm và thất bại.
+Scope service, endpoint, version, and time window. Check error rate, latency, and request volume from fitting sources. Then open representative traces: normal healthy, slow successful, and failed.
 
-Một trace mẫu dài không đại diện toàn bộ hệ thống. Kiểm tra số lượng, phân phối và cơ chế giữ trace; tránh chọn duy nhất outlier rồi quy nguyên nhân cho mọi request. Cũng không chỉ xem trace thành công nếu timeout có thể làm span cuối thiếu hoặc không được xuất.
+One long sample trace does not represent the entire system. Inspect counts, distributions, and trace retention rules; avoid grabbing one outlier and generalizing it to all requests. Also do not inspect only successful traces if timeouts leave final spans missing or unexported.
 
-Đọc đường găng và ranh giới span: root kéo dài vì nhiều lời gọi nối tiếp, một dependency chậm, retry hay khoảng chưa có span? Nếu lời gọi song song, tổng duration span con có thể lớn hơn duration request; không cộng để kết luận mạng đã tiêu hết ngần ấy thời gian.
+Read critical paths and span boundaries: did the root stretch due to sequential calls, one slow dependency, retries, or uninstrumented gaps? With parallel calls, summed child durations can exceed request duration; do not add them up and claim the network spent that much time.
 
-Từ đây chọn một dependency và nhóm tài nguyên cụ thể để chuyển sang CNM, thay vì mở toàn bản đồ mạng rồi tìm bằng mắt trong hàng nghìn cạnh.
+From there, pick one specific dependency and resource group to pivot into CNM, instead of opening the entire network map and visually hunting through thousands of edges.
 
-## 9. Chuyển từ trace sang dữ liệu mạng theo dependency
+## 9. Pivot from traces to network data by dependency
 
-Giữ service gọi, endpoint đích, host/pod liên quan và cửa sổ. Trong CNM, tìm cặp giao tiếp tương ứng; nếu đích chưa gắn service, dùng metadata/IP/domain được xác minh thay vì tự gán tên.
+Keep calling service, target endpoint, related host/pod, and time window consistent. In CNM, locate the matching communication pair; if the target lacks a service tag, use verified metadata/IP/domain rather than inventing a name.
 
-CNM sidepanel có các góc nhìn Flows, Logs, Traces và Processes để hỗ trợ chuyển giữa ngữ cảnh mạng và ứng dụng/hạ tầng. Tập trace liên quan phải được kiểm tra theo phạm vi thực tế và dữ liệu có sẵn. [Datadog: Network Analytics sidepanel](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/network_analytics/#sidepanel).
+The CNM sidepanel provides Flows, Logs, Traces, and Processes views to pivot between network and app/infra context. Related traces must still be checked against actual scope and available data. [Datadog: Network Analytics sidepanel](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/network_analytics/#sidepanel).
 
-Đọc volume, throughput, RTT, retransmits và lỗi kết nối có được. So nhóm chậm với nhóm bình thường cùng workload nếu có thể. Một chart toàn service có thể che vài pod lỗi; đi xuống pod/host để kiểm tra mức tập trung.
+Inspect available volume, throughput, RTT, retransmits, and connection errors. Compare slow groups against healthy groups under the same workload if possible. A service-wide chart can hide a few bad pods; drill down to pod/host to check concentration.
 
-Không thấy bất thường mạng không loại trừ mọi vấn đề mạng. Có thể mất coverage, thiếu kết nối mới, bucket quá rộng hoặc vấn đề nằm ngoài metric đang xem. Ghi mức bằng chứng: “không thấy trong phạm vi này”, không viết “mạng hoàn toàn bình thường”.
+Seeing no network anomaly does not rule out all network problems. Coverage gaps, lack of fresh connections, overly wide buckets, or issues outside watched metrics can all hide symptoms. State evidence conservatively: "not observed in this scope," never "network is completely normal."
 
-## 10. Bắt đầu từ mạng khi có một luồng bất thường
+## 10. Start from the network when a flow is anomalous
 
-Nếu triệu chứng đầu là RTT/retransmits tăng hoặc connection failures trên một cặp endpoint, khoanh client/server, host/pod và thời gian. Kiểm tra lượng traffic để biết bất thường có xuất hiện cùng thay đổi nhu cầu hay không.
+If the initial symptom is rising RTT/retransmits or connection failures on an endpoint pair, scope client/server, host/pod, and time. Check traffic volume to see whether the anomaly coincides with demand changes.
 
-Sau đó mở trace liên quan để xem ứng dụng có latency/lỗi cùng phạm vi. Nếu không có APM, dùng logs và metric ứng dụng được thu, đồng thời ghi rõ chưa có ngữ cảnh từng request.
+Then open related traces to see whether the app shows latency/errors in the same scope. Without APM, use collected logs and app metrics while noting the lack of per-request context.
 
-Một dependency có kết nối lỗi có thể là health check cũ, tác vụ nền hoặc retry sau khi traffic nghiệp vụ đã chuyển. Xác nhận nó nằm trên đường tác động thực tế trước khi ưu tiên như sự cố người dùng.
+A dependency showing connection errors might be a stale health check, background task, or lingering retry after business traffic shifted elsewhere. Confirm it lies on the active impact path before prioritizing it as a user-facing incident.
 
-Khi phát hiện nhiều cặp cùng lỗi, nhóm theo host, zone hoặc đích chung để tìm phạm vi. Không coi nhiều edge đỏ là nhiều root cause; cũng không ép chúng thành một root cause nếu thời gian và điều kiện khác nhau.
+When multiple pairs fail together, group by host, zone, or shared destination to find the common scope. Do not treat multiple red edges as multiple root causes; nor force them into one root cause if timings and conditions differ.
 
-## 11. Tách DNS, connect, TLS và thời gian ứng dụng
+## 11. Separate DNS, connect, TLS, and application time
 
-| Giai đoạn | Bằng chứng phù hợp | Dữ liệu dễ bị dùng sai |
-| --- | --- | --- |
-| Resolve tên | Resolver logs, DNS Monitoring, timing client | Chỉ nhìn HTTP timeout chung |
-| Kết nối | TCP failures, connect timing, listener/policy | Coi HTTP 500 luôn là connect lỗi |
-| TLS | Handshake timing, certificate/exception | Coi RTT TCP thấp là TLS chắc chắn tốt |
-| Chờ/phản hồi app | Server span, dependency span, logs | Gán mọi thời gian client span cho mạng |
-| Đọc/chuyển đổi dữ liệu | Client body processing, payload, CPU | Chỉ nhìn thời điểm server tạo response |
+| Stage | Appropriate evidence | Easily misused data |
+|---|---|---|
+| Name resolution | Resolver logs, DNS Monitoring, client timings | Looking only at generic HTTP timeouts |
+| Connect | TCP failures, connect timing, listener/policy | Treating HTTP 500 as always a connect failure |
+| TLS | Handshake timing, certificate/exceptions | Assuming low TCP RTT means TLS is healthy |
+| App wait/response | Server spans, dependency spans, logs | Attributing all client span time to the network |
+| Data read/transform | Client body processing, payload, CPU | Looking only at when the server built the response |
 
-Connection pooling và keepalive có thể khiến nhiều request không tạo DNS/connect/TLS mới. HTTP multiplexing còn có thể cho nhiều request dùng chung một connection. Không chia connection count cho request count rồi mặc định ra một tỷ lệ thành công có ý nghĩa.
+Connection pooling and keepalive can allow many requests without new DNS/connect/TLS steps. HTTP multiplexing can also run many requests over one connection. Never divide connection count by request count expecting a meaningful success ratio.
 
-Với timeout, ghi tầng nào đặt deadline và bước nào đã hoàn tất. SDK hết tổng ngân sách khác TCP timeout do hệ điều hành. Một downstream write cũng có thể hoàn tất sau khi caller bỏ cuộc, nên kiểm tra kết quả nghiệp vụ và retry/idempotency khi cần.
+For timeouts, record which layer enforced the deadline and which step completed. An SDK exhausting its overall budget differs from an OS TCP timeout. A downstream write may also finish after the caller gave up, so verify downstream state and retry/idempotency where needed.
 
-## 12. Không quy đổi RTT thành latency request
+## 12. Do not convert RTT into request latency
 
-TCP RTT mô tả round trip theo cơ chế đo TCP; request còn có queue, scheduling, xử lý ứng dụng, dependency và truyền dữ liệu nhiều vòng. Một API có thể mất một giây trong khi RTT chỉ vài mili giây.
+TCP RTT measures round trips per TCP's mechanism; requests also involve queuing, scheduling, app processing, dependencies, and multi-round data transfer. An API can take one second while RTT sits at just a few milliseconds.
 
-Ví dụ giả định: client span 900ms, server span 820ms, RTT nhóm kết nối khoảng 2ms và retransmits không thay đổi. Bằng chứng hướng ưu tiên vào thời gian server/dependency, nhưng chưa xác định nguyên nhân CPU hay database. Cần xem breakdown và dữ liệu tài nguyên.
+Hypothetical example: client span 900ms, server span 820ms, connection-group RTT around 2ms, and retransmits unchanged. Evidence prioritizes server/dependency time, yet has not distinguished CPU from database. Inspect span breakdowns and resource data.
 
-Không lấy `client duration - server duration` rồi gọi toàn bộ chênh lệch là latency mạng. Hai span có ranh giới đo khác, có thể thiếu context, clock hoặc gồm proxy/queue khác nhau.
+Never compute `client duration - server duration` and label the entire difference "network latency." The two spans have different measurement boundaries and may involve missing context, clock skew, or proxies/queues.
 
-Nếu RTT và lỗi TCP tăng rõ trong nhóm bị ảnh hưởng, đó là bằng chứng bổ sung cho hướng mạng. Vẫn cần đối chiếu route, phạm vi host, traffic và dữ liệu thiết bị/đường đi để khoanh nguyên nhân cụ thể.
+If RTT and TCP errors climb clearly in the affected group, that strengthens network evidence. Still cross-check routing, host scope, traffic, and device/path data to pinpoint the specific cause.
 
-## 13. Nối pod, container, host và process đúng thời điểm
+## 13. Tie pods, containers, hosts, and processes to the exact time
 
-Từ endpoint đáng chú ý, lấy pod/container/host thực ở giai đoạn sự cố. Một service logic có thể chạy trên nhiều node; một node có nhiều workload không liên quan. Phải xác định phía client hay server đang được kiểm tra.
+From a notable endpoint, retrieve the actual pod/container/host during the incident window. One logical service can span many nodes; one node can run unrelated workloads. Clarify whether you are checking the client side or server side.
 
-Ví dụ sơ đồ định danh:
+Identity diagram example:
 
 ```mermaid
 flowchart TB
     A[orders-api version B] --> B[Pod orders-b1]
-    B --> C[Container app và sidecar]
+    B --> C[App container and sidecar]
     B --> D[Host node-7]
     D --> E[Zone-b]
-    B -->|Giao tiếp được quan sát| F[inventory endpoint]
+    B -->|Observed communication| F[inventory endpoint]
 ```
 
-Sơ đồ là quan hệ context, không phải đường hop packet. Sidecar, host networking, NAT và endpoint quản lý có thể đổi cách attribution hiển thị. Xác nhận metadata thay vì ghép chỉ theo tên.
+This diagram shows contextual relationships, not packet hop paths. Sidecars, host networking, NAT, and managed endpoints alter how attribution displays. Verify metadata rather than matching by name alone.
 
-Khi IP được tái sử dụng hoặc pod tạo lại, inventory hiện tại có thể chỉ đối tượng mới. Ghi timestamp, container identity hoặc UID phù hợp nếu nguồn cung cấp. PID cũng có phạm vi host và vòng đời, không phải định danh toàn hệ thống.
+When IPs are reused or pods recreated, current inventory may point to a new object. Record timestamps, container IDs, or UIDs where provided. PIDs are also host-scoped and ephemeral, not system-wide identifiers.
 
-## 14. Đọc metrics hạ tầng theo giả thuyết
+## 14. Read infrastructure metrics around hypotheses
 
-Chọn metric có khả năng kiểm tra một cơ chế cụ thể:
+Pick metrics capable of testing a concrete mechanism:
 
-| Giả thuyết | Dữ liệu nên đối chiếu | Giới hạn cần giữ |
-| --- | --- | --- |
-| Server bị CPU hạn chế | CPU usage/throttling, process và latency server | Host tổng thấp vẫn có thể có container bị limit |
-| Memory/GC gây gián đoạn | Memory, GC/runtime, restart và logs | Một memory peak không đủ chứng minh leak |
-| I/O chậm | Disk latency/queue, DB/storage metrics | Có thể do workload khác trên tài nguyên chung |
-| Pool/thread queue | Queue/pool metrics, trace và log giai đoạn | Không phải mọi thời gian chờ đều là network |
-| Host/network bị áp lực | Interface, connections, tài nguyên và lỗi cùng host | Metric tổng không ánh xạ từng request |
+| Hypothesis | Data to cross-check | Limitation to retain |
+|---|---|---|
+| Server is CPU-constrained | CPU usage/throttling, processes, and server latency | Low host total can still hide a container hitting limits |
+| Memory/GC causing pauses | Memory, GC/runtime, restarts, and logs | One memory peak does not prove a leak |
+| Slow I/O | Disk latency/queue, DB/storage metrics | May stem from noisy neighbors on shared resources |
+| Pool/thread queuing | Queue/pool metrics, traces, and stage logs | Not all wait time is network |
+| Host/network under pressure | Interfaces, connections, resources, and host errors | Aggregate metrics do not map to single requests |
 
-Metric hạ tầng không nhất thiết mang `service`. Nếu query theo service trả rỗng, xác minh bằng host/container identity thay vì tự gắn tag rộng vào mọi metric để “nối cho được”.
+Infrastructure metrics do not always carry `service`. If a query by service returns empty, check via host/container identity rather than slapping broad tags onto every metric just to force a join.
 
-Giữ workload chung trong tầm nhìn. Một batch trên cùng node có thể làm API chậm; correlation theo service đơn lẻ có thể không thấy batch ấy. Process view hoặc metric phù hợp giúp tìm công việc chia sẻ tài nguyên, nếu đã được thu và có quyền xem.
+Keep co-located workloads in view. A batch job on the same node can slow an API; correlating by a single service alone can miss that batch. Process views or matching metrics help spot resource-sharing jobs when collected and accessible.
 
-## 15. Managed service, proxy và load balancer tạo các đoạn khác nhau
+## 15. Managed services, proxies, and load balancers create distinct segments
 
-Đường ứng dụng có thể là client→proxy→load balancer→backend. APM có thể giữ một span logic cho dependency, còn CNM thấy các kết nối cụ thể ở vị trí được quan sát. Không ép số edge bằng số span.
+The application path may look like `client→proxy→load balancer→backend`. APM may hold one logical dependency span, while CNM sees concrete connections at observed points. Do not force edge count to match span count.
 
-Với managed database, CPU của host Agent bên cạnh nó không phải CPU database. Dùng đúng cloud/database integration hoặc DBM để đọc tài nguyên đích. Tương tự, thấy tag zone của load balancer không chứng minh backend xử lý cùng zone.
+For a managed database, CPU on a nearby Agent host is not database CPU. Use the proper cloud/database integration or DBM to inspect target resources. Likewise, seeing a load balancer's zone tag does not prove backends process requests in the same zone.
 
-Nếu CNM chưa phân giải endpoint, kiểm tra cloud metadata/đường phân giải được hỗ trợ và cấu hình của môi trường. Không coi unknown là một service tên “unknown” có owner xác định; giữ nó thành khoảng trống cần xử lý.
+If CNM has not resolved an endpoint, check supported cloud metadata/resolution paths and environment config. Never treat `unknown` as a service literally named "unknown" with an owner; keep it as a gap to address.
 
-Với đoạn mạng vật lý hoặc thiết bị, NDM/flow export/Network Path có thể bổ sung bằng chứng. Bản đồ phụ thuộc workload không tự chứng minh switch port nào đã chuyển packet của request.
+For physical network hops or devices, NDM/flow exports/Network Path can add evidence. A workload dependency map does not prove which switch port forwarded a request's packets.
 
-## 16. Dùng logs để xác nhận điều ứng dụng thực sự quyết định
+## 16. Using logs to confirm what the application actually decided
 
-Logs hữu ích cho attempt, deadline còn lại, lỗi thư viện, target được chọn và kết quả nghiệp vụ. Ghi các mốc có ý nghĩa thay vì toàn bộ payload. Một trường stage phải được đo từ code/runtime, không điền theo suy đoán sau incident.
+Logs excel at recording attempts, remaining budgets, library errors, selected targets, and business outcomes. Log meaningful milestones rather than full payloads. A `stage` field must reflect runtime instrumentation, not post-incident guesswork.
 
-Ví dụ một request thất bại gồm ba attempt. APM có thể hiện retry thành các span riêng hoặc một span dài tùy instrumentation. Log attempt giúp xác nhận thời gian nào thuộc chờ/backoff và endpoint nào đã được chọn.
+Suppose one failed request made three attempts. APM might show retries as separate spans or one long span depending on instrumentation. Attempt logs clarify which time went to waits/backoff and which endpoint was chosen.
 
-Một dòng “request sent” không chứng minh server đã nhận. Một dòng “response received” cũng cần mã/trạng thái và kết quả đúng để nói nghiệp vụ thành công. Nếu timeout xảy ra sau thao tác ghi, đối chiếu trạng thái downstream trước khi kết luận cần retry an toàn.
+A log line "request sent" does not prove the server received it. "Response received" also needs status codes and valid results before declaring business success. If a timeout follows a write operation, reconcile downstream state before assuming safe retry.
 
-Logs không nên trở thành kênh thu bí mật. Tránh Authorization header, URL có credential, query parameter nhạy cảm và hostname chứa dữ liệu cá nhân. Correlation cần ID và metadata vừa đủ, không cần toàn bộ request body.
+Logs must never become a secret-leaking channel. Omit `Authorization` headers, URLs with credentials, sensitive query parameters, and hostnames embedding personal data. Correlation needs IDs and just enough metadata, not full request bodies.
 
-## 17. Missing link khác sự cố của hệ thống được quan sát
+## 17. A missing link differs from a fault in the observed system
 
-| Tình huống | Cần kiểm tra |
-| --- | --- |
-| Log có trace ID nhưng không có trace | Trace có được ingest/retained, thời gian và quyền xem |
-| Trace có service nhưng không có flow mong đợi | Coverage CNM, endpoint/proxy, thời gian và group |
-| CNM có flow nhưng không có APM | App đã instrument, trace được giữ, giao thức hỗ trợ |
-| Service metrics có nhưng host query rỗng | Metric có service tag thật hay cần host/container filter |
-| Log xuất hiện muộn | Timestamp parsing, buffering, ingestion và timezone |
-| Dữ liệu chỉ thiếu với một nhóm pod | Collector/tag/runtime và vòng đời pod |
+| Situation | What to check |
+|---|---|
+| Log has trace ID yet no trace exists | Trace ingestion/retention, timestamps, and view permissions |
+| Trace shows service yet expected flow missing | CNM coverage, endpoint/proxy, timing, and grouping |
+| CNM has flow yet no APM | App instrumented, trace retained, supported protocol |
+| Service metrics exist yet host query empty | Does metric carry real service tag or need host/container filter? |
+| Logs appear delayed | Timestamp parsing, buffering, ingestion, and timezone |
+| Data missing only for one pod group | Collector/tags/runtime and pod lifecycle |
 
-Đừng thay định dạng ID hoặc xóa bộ lọc ngẫu nhiên chỉ vì link không hiện. Kiểm tra theo chuỗi: phát dữ liệu, thu, parse/tag, ingest, giữ lại, quyền truy cập và điều kiện tìm kiếm.
+Never alter ID formats or drop filters randomly just because a link disappears. Trace the pipeline: emission, collection, parsing/tagging, ingestion, retention, access permissions, and search criteria.
 
-Khi một nguồn thiếu, vẫn có thể làm điều tra với các nguồn còn lại nhưng cần giới hạn kết luận. Không tự điền zero hoặc gọi không có lỗi để làm bảng đầy đủ.
+When one source is missing, you can still investigate with remaining sources while bounding conclusions. Never fill zeros or claim zero errors just to make a table look complete.
 
-Với dữ liệu đã bị loại trước ingest, việc đổi query sau đó không tái tạo được quá khứ. Chuẩn bị các đường correlation quan trọng trước incident và nghiệm thu lại khi đổi tracer, logger hoặc pipeline.
+For data dropped prior to ingestion, changing queries later cannot recover the past. Prepare critical correlation paths ahead of incidents and re-validate whenever changing tracers, loggers, or pipelines.
 
-## 18. Tình huống: API chậm do xử lý ở server
+## 18. Scenario: API slow due to server-side processing
 
-Dữ liệu giả định trong cùng cửa sổ và cặp dependency:
+Hypothetical data within the same window and dependency pair:
 
-| Nguồn | Quan sát |
-| --- | --- |
-| APM client | Calls tới inventory tăng từ 100ms lên gần 900ms |
-| APM server | Thời gian xử lý inventory tăng cùng nhóm request |
-| Logs | Cùng trace có bước tính toán kéo dài, không có connect error |
-| CNM | RTT và retransmits không tăng trong phạm vi đã phủ |
-| Container metrics | CPU throttling tăng ở nhóm pod inventory mới |
+| Source | Observation |
+|---|---|
+| APM client | Calls to `inventory` rise from 100ms to nearly 900ms |
+| APM server | `inventory` processing time rises for the same request slice |
+| Logs | Same traces show extended compute steps, zero connect errors |
+| CNM | RTT and retransmits stay flat within covered scope |
+| Container metrics | CPU throttling rises on new `inventory` pods |
 
-Giả thuyết mạnh hơn là nhóm server bị giới hạn CPU hoặc công việc tính toán tăng; chưa có bằng chứng mạng là phần gây tăng chính. Kiểm tra version, workload và đoạn tính toán, rồi thử một thay đổi được phép trong lab/canary.
+The stronger hypothesis is CPU throttling or heavier compute on the server group; there is no evidence the network drives the slowdown. Inspect version, workload, and compute section, then test an authorized change in lab/canary.
 
-Không chỉ nâng CPU rồi tuyên bố root cause. Có thể bản mới tạo thuật toán tốn hơn, lượng dữ liệu lớn hơn hoặc một limit được đặt sai. Đo lại thời gian từng bước, request volume và tài nguyên để biết cơ chế nào được xác nhận.
+Do not merely bump CPU and declare root cause. The new build might run a costlier algorithm, larger dataset, or misconfigured limit. Re-measure per-step timings, request volume, and resources to confirm the mechanism.
 
-Kết luận giữ phạm vi: “chưa thấy mạng bất thường ở nhóm đã quan sát” không phải bảo đảm mọi request hay đường mạng khác đều tốt.
+Keep conclusions bounded: "no network anomaly observed in monitored slice" does not guarantee every other request or network path is healthy.
 
-## 19. Tình huống: lỗi tập trung theo host/đường mạng
+## 19. Scenario: failures concentrated by host/network path
 
-Dữ liệu giả định khác: nhiều service trên node-7 đồng thời tăng connect timeout tới các đích, CNM có failures/retransmits liên quan nhóm kết nối ấy, trong khi cùng service ở node khác ổn. APM server ở các đích không cho thấy xử lý chậm tương ứng ở phần request đã nhận.
+Another hypothetical dataset: multiple services on `node-7` simultaneously experience rising connect timeouts to targets, CNM shows failures/retransmits on that connection group, while identical services on other nodes remain stable. Server APM on targets shows no corresponding slowdown for received requests.
 
-Ưu tiên kiểm tra phạm vi node-7 và đường đi: policy/config, tài nguyên host, route, interface hoặc thành phần mạng liên quan. Logs xác nhận giai đoạn connect và endpoint. Dữ liệu NDM/Network Path có thể bổ sung nếu hệ thống có và đang phủ đúng đoạn.
+Prioritize inspecting `node-7` scope and its path: policies/configs, host resources, routes, interfaces, or linked network components. Logs confirm the connect stage and endpoints. NDM/Network Path data can supplement if available and covering that segment.
 
-Một node tập trung lỗi chưa xác định ngay thiết bị hỏng. Workload trên node có thể dùng một resolver, proxy hoặc nhóm địa chỉ riêng. Cần phản chứng bằng các nguồn/destinations và phân bố workload tương đương.
+Errors concentrated on one node do not immediately diagnose broken hardware. Workloads on that node may share a specific resolver, proxy, or address pool. Test falsifying controls across equivalent sources/destinations and workload distributions.
 
-Nếu thực hiện chuyển traffic hoặc thử thay cấu hình theo quyền được giao, ghi trước giả thuyết, phạm vi và điều kiện dừng. Lỗi giảm sau chuyển node vẫn cần xét việc tải, cache và đường đi cùng thay đổi trước khi kết luận tuyệt đối.
+If draining traffic or testing config changes within granted authority, record hypothesis, scope, and stop conditions beforehand. Errors dropping after a node drain still require checking shifted load, caches, and paths before claiming absolute certainty.
 
-## 20. Tình huống: traffic tăng vì retry
+## 20. Scenario: traffic spikes due to retries
 
-Sau deploy, throughput mạng và connection churn tăng, CPU đích cũng tăng. Nếu chỉ đọc volume, có thể nghĩ nhu cầu người dùng tăng. APM/logs cho biết mỗi request phát nhiều attempt hơn và deadline thường bị chạm.
+After a deploy, network throughput and connection churn rise alongside destination CPU. Looking at volume alone might suggest rising user demand. APM/logs reveal each request fires more attempts and frequently hits deadlines.
 
-Đếm request nghiệp vụ, số attempt và volume cùng phạm vi. Một retry loop có thể tự khuếch đại tải rồi làm dependency chậm hơn, tiếp tục sinh retry. Mối quan hệ giữa các đường chart có hai chiều chứ không nhất thiết một nguyên nhân đơn giản.
+Count business requests, attempt counts, and volume within the same scope. A retry loop can self-amplify load, slowing the dependency further and triggering more retries. Chart curves interact bidirectionally rather than following one simple linear cause.
 
-Kiểm tra chính sách retry, backoff, deadline và idempotency của thao tác. Tăng connection pool hoặc timeout toàn cục có thể chỉ làm giữ nhiều công việc chờ hơn. Thử thay đổi đúng cơ chế trong phạm vi kiểm soát và quan sát tỷ lệ hoàn tất, latency, attempts, tải đích cùng mạng.
+Review retry policies, backoff, deadlines, and operation idempotency. Expanding connection pools or global timeouts may simply hold more queued work. Test targeted mechanism changes in controlled scope while watching completion rates, latency, attempts, target load, and network.
 
-Không dùng số span được giữ làm số request toàn hệ thống nếu sampling không cho phép suy như vậy. Chọn metric đầy đủ phù hợp hoặc ghi giới hạn của số đếm.
+Never use retained span counts as total system request counts if sampling precludes it. Choose full-count metrics or state the count's limitations.
 
-## 21. Xây một timeline bằng chứng và phản chứng
+## 21. Building a timeline of evidence and counter-evidence
 
-Một bảng điều tra có thể dùng cấu trúc:
+An investigation table can follow this structure:
 
-| Thời gian | Nguồn/đối tượng | Quan sát | Liên kết và mức chắc chắn |
-| --- | --- | --- | --- |
-| 10:00 | Deploy orders B | B bắt đầu nhận traffic | Mốc thay đổi xác nhận |
-| 10:02 | APM endpoint | Lỗi tăng ở B | Theo metric/version được thu |
-| 10:02–10:05 | CNM nhóm pod B→đích | Kết nối thất bại tăng | Tương quan theo nhóm/thời gian |
-| 10:03 | Log trong trace X | Attempt connect timeout | Liên kết request bằng ID |
-| 10:03–10:05 | Host liên quan | Một điều kiện tài nguyên đổi | Tương quan, cần kiểm tra cơ chế |
+| Time | Source/target | Observation | Link and confidence |
+|---|---|---|---|
+| 10:00 | Deploy `orders` B | B begins receiving traffic | Confirmed change marker |
+| 10:02 | APM endpoint | Errors rise on B | Per collected metrics/version |
+| 10:02–10:05 | CNM pod group `B→target` | Connection failures rise | Contextual correlation by group/time |
+| 10:03 | Log in trace X | Connect timeout attempt | Request-linked via ID |
+| 10:03–10:05 | Related host | One resource condition shifts | Correlated; mechanism needs checking |
 
-Cần cả điều làm giả thuyết yếu đi: host khác có cùng tài nguyên nhưng không lỗi, một đích cùng đường vẫn tốt, hoặc latency đã tăng trước deploy. Những quan sát đó giúp tránh chọn một câu chuyện thuận mắt.
+Include evidence that weakens hypotheses too: another host with identical resources showed no errors, a target on the same path stayed healthy, or latency began rising prior to the deploy. Such checks keep you from latching onto a convenient narrative.
 
-Phân biệt sự kiện đo được, suy luận và bước kiểm chứng. Không viết “do network” chỉ vì network panel nằm cạnh error chart. Một kết luận tốt có thể nói rõ đang nghi phạm vi network/client nhưng chưa xác định được đoạn gây thất bại.
+Separate measured facts, inferences, and verification steps. Never write "caused by network" just because a network panel sits next to an error chart. A strong conclusion may explicitly state you suspect network/client scope yet have not isolated the failing segment.
 
-## 22. Chuẩn bị dashboard và đường chuyển có chủ đích
+## 22. Preparing dashboards and intentional pivot paths
 
-Một dashboard điều tra gọn có thể đặt tác động ứng dụng ở trên, dependency/network ở giữa và tài nguyên hai phía ở dưới. Mốc deploy/config giúp định hướng nhưng cần ghi lúc có hiệu lực thực.
+A lean investigation dashboard can place application impact at the top, dependency/network in the middle, and resources for both ends at the bottom. Deploy/config markers orient timelines, though record when changes actually took effect.
 
-Giữ bộ lọc chung có thể đối chiếu, nhưng cho phép từng widget dùng đúng field nguồn. Nếu một widget là tổng database instance còn widget APM là một version app, phải chú thích rõ. Không gắn bộ lọc version vào mọi nguồn rồi bỏ các widget rỗng khỏi view.
+Keep shared filters comparable while allowing each widget to use its source's exact fields. If one widget covers the whole database instance while an APM widget scopes one app version, annotate clearly. Never force a version filter onto all sources and hide empty widgets from view.
 
-Chuẩn bị đường mở từ service/trace sang logs, CNM và host tương ứng. Kiểm chứng link giữ được thời gian và identity; một link mở đúng trang nhưng mất hết scope vẫn làm người trực dễ xem nhầm.
+Build pivot links from services/traces to matching logs, CNM, and hosts. Verify links preserve time ranges and identities; a link opening the right page without scope still misleads on-call responders.
 
-Theo dõi chất lượng telemetry như phần riêng: missing data, parse/tag lỗi và collector coverage. Đừng để dashboard toàn màu xanh chỉ vì các nguồn không còn báo hoặc monitor đang giữ trạng thái cũ.
+Monitor telemetry quality separately: missing data, parse/tag errors, and collector coverage. Never leave a dashboard all green simply because sources stopped reporting or monitors hold stale states.
 
-## 23. Thực hành liên kết trên môi trường lab
+## 23. Lab practice for correlating signals
 
-Chuẩn bị hai service thử có APM, logs có cấu trúc và CNM/hạ tầng đã được phép thu. Dùng dữ liệu giả, số request giới hạn và không gửi thông báo tới kênh vận hành thật nếu chưa được giao.
+Prepare two test services with APM, structured logs, and authorized CNM/infrastructure collection. Use synthetic data, bounded request counts, and never notify live operational channels unless assigned.
 
-### Bước 1: Nghiệm thu identity và thời gian
+### Step 1: Validate identity and timing
 
-Gửi một request bình thường. Xác nhận env/service/version, trace/log IDs, pod/host và timestamp. Ghi nguồn nào đã có correlation chính xác, nguồn nào chỉ có context theo nhóm.
+Send one normal request. Verify `env`/`service`/`version`, trace/log IDs, pod/host, and timestamps. Record which sources have exact ID correlation versus group-level contextual correlation.
 
-### Bước 2: Lấy đường cơ sở
+### Step 2: Capture baseline
 
-Lưu một trace bình thường, log liên quan, flow dependency và metrics hai phía trong cùng cửa sổ. Chỉ kiểm tra lượng dữ liệu đủ đại diện, không bật debug hoặc payload capture rộng.
+Save a healthy trace, matching log, dependency flow, and metrics from both sides in the same window. Inspect just enough representative data without turning on broad debug or payload captures.
 
-### Bước 3: Tạo chậm ở tầng ứng dụng có kiểm soát
+### Step 3: Induce controlled application-layer slowness
 
-Trong lab, dùng endpoint giả lập delay nhỏ hoặc công việc thử có hạn mức. Quan sát span server/client, log stage và network. Ghi metric nào thay đổi, metric nào không đủ dữ liệu và giới hạn diễn giải.
+In the lab, use a small simulated delay endpoint or bounded test work. Observe server/client spans, stage logs, and network signals. Record which metrics move, which lack data, and interpretation bounds.
 
-### Bước 4: Quan sát một lỗi kết nối lab
+### Step 4: Observe a lab connection failure
 
-Dùng endpoint thử có trạng thái connect được kiểm soát, không chặn traffic production. So exception/stage ở app với dữ liệu CNM và host. Không mặc định mọi công cụ đo cùng deadline hoặc cùng số lỗi.
+Use a test endpoint with a controlled connection state without blocking production traffic. Compare app exceptions/stages with CNM and host data. Never assume all tools share identical deadlines or error counts.
 
-### Bước 5: Đặt hai giả thuyết cạnh nhau
+### Step 5: Place two hypotheses side by side
 
-Ví dụ chậm do server xử lý hay do connect. Viết bằng chứng ủng hộ, phản chứng và phép thử tiếp. Mục tiêu là kiểm tra chuỗi suy luận, không chọn nhãn root cause càng sớm càng tốt.
+For example, slow server processing versus slow connect. Write supporting evidence, falsifying evidence, and the next test. The goal is testing reasoning chains, not slapping a root-cause label on as fast as possible.
 
-### Bước 6: Kết thúc
+### Step 6: Wrap up
 
-Dừng nguồn request, khôi phục endpoint/cấu hình lab và tắt debug bổ sung. Lưu query, mốc thời gian, link context và kết luận. Nếu một nguồn thiếu, ghi rõ phần chưa nghiệm thu thay vì cố làm mọi link trông hoàn chỉnh.
+Stop request generators, restore lab endpoints/configs, and disable extra debug. Save queries, timestamps, context links, and conclusions. If a source is missing, document it as unverified rather than trying to make every link appear complete.
 
-## 24. Mẫu bàn giao cuộc điều tra
+## 24. Investigation handoff template
 
 ```text
-Tác động:
-  Service/endpoint/version, thời gian và mức ảnh hưởng:
+Impact:
+  Service/endpoint/version, time, and severity:
 
-Phạm vi chung:
+Shared scope:
   Client/server, account/region/cluster:
-  Pod/container/host và vòng đời liên quan:
+  Pod/container/host and related lifecycle:
 
-Bằng chứng từng nguồn:
-  APM: trace/span và ranh giới duration:
-  Logs: ID, stage, attempt và lỗi đã parse:
-  CNM: cặp endpoint, metric, hướng, grouping và coverage:
-  Hạ tầng: identity, tài nguyên và nguồn đo:
+Evidence per source:
+  APM: traces/spans and duration boundaries:
+  Logs: IDs, stage, attempts, and parsed errors:
+  CNM: endpoint pair, metrics, direction, grouping, and coverage:
+  Infrastructure: identity, resources, and measurement sources:
 
-Chất lượng liên kết:
-  Nối chính xác bằng ID ở đâu:
-  Chỉ tương quan theo context/thời gian ở đâu:
-  Sampling, độ trễ, clock và dữ liệu thiếu:
+Correlation quality:
+  Where linked precisely by ID:
+  Where correlated only by context/time:
+  Sampling, latency, clock skew, and missing data:
 
-Kết luận:
-  Điều xác nhận, giả thuyết, phản chứng:
-  Bước kiểm chứng/thay đổi tiếp, phạm vi và owner:
-  Tiêu chí thành công và cách thu hồi:
+Conclusion:
+  Confirmed findings, hypotheses, falsifying evidence:
+  Next verification/change step, scope, and owner:
+  Success criteria and rollback plan:
 ```
 
-Liên kết dữ liệu đạt yêu cầu khi giữ được cùng đối tượng và giai đoạn, đồng thời không che ranh giới của từng nguồn. APM khoanh tác động request, logs giải thích sự kiện cụ thể, CNM mô tả giao tiếp và hạ tầng giúp kiểm tra cơ chế tài nguyên. Kết hợp các bằng chứng ấy với phản chứng và phép thử có kiểm soát để đưa ra quyết định vận hành có thể kiểm tra lại.
+Data correlation meets requirements when targets and stages remain consistent across pivots without blurring each source's boundaries. APM narrows request impact, logs explain discrete events, CNM describes communications, and infrastructure tests resource mechanisms. Combine that evidence with falsifying checks and controlled probes to drive verifiable operational decisions.

@@ -1,12 +1,12 @@
-# Data Streams Monitoring và quan sát ứng dụng hướng sự kiện
+# Data Streams Monitoring and Observing Event-Driven Applications
 
-Trong ứng dụng hướng sự kiện, API có thể trả lời rất nhanh trong khi công việc vẫn nằm trong queue nhiều phút. Broker còn sống không có nghĩa dữ liệu đã tới consumer; consumer đang đọc cũng không có nghĩa tác động nghiệp vụ đã hoàn tất. Để vận hành dựa trên dữ liệu, cần theo dõi cả đường đi của event lẫn các mốc xử lý mà người dùng thực sự quan tâm.
+In an event-driven application, an API can respond very quickly while work still sits in a queue for minutes. A live broker does not mean data has reached the consumer; a reading consumer also does not mean business impact has completed. To operate based on data, you need to track both the path of an event and the processing milestones that users actually care about.
 
-Datadog Data Streams Monitoring (DSM) giúp quan sát pipeline qua producer, queue/topic và consumer, từ đó tìm nơi tăng latency, backlog hoặc thay đổi throughput. Bài này giải thích mô hình dữ liệu, giới hạn diễn giải và cách kiểm chứng một pipeline Kafka lab có instrumentation ở hai đầu.
+Datadog Data Streams Monitoring (DSM) helps observe pipelines across producers, queues/topics, and consumers, making it possible to find where latency, backlog, or throughput changes occur. This lesson explains the data model, interpretation boundaries, and how to verify a lab Kafka pipeline instrumented on both ends.
 
-## 1. Bắt đầu từ câu hỏi về công việc
+## 1. Start from Questions About the Work
 
-Giả sử hệ thống nhận đơn rồi xử lý bất đồng bộ:
+Suppose a system accepts orders and processes them asynchronously:
 
 ```mermaid
 flowchart LR
@@ -16,162 +16,162 @@ flowchart LR
     R --> C[notification-worker]
 ```
 
-Những câu hỏi vận hành khác nhau cần bằng chứng khác nhau:
+Different operational questions require different evidence:
 
-| Câu hỏi | Tín hiệu phù hợp |
+| Question | Appropriate signal |
 |---|---|
-| Event đang đi qua những service và topic nào? | Topology/checkpoints của pipeline |
-| Mất bao lâu từ producer tới consumer? | Latency có mốc đầu/cuối rõ ràng |
-| Consumer có đang theo kịp lượng vào? | Throughput, lag/backlog và tài nguyên |
-| Vì sao worker xử lý chậm? | Traces, logs, profiling hoặc dependency metrics |
-| Đơn hàng đã hoàn tất đúng một lần chưa? | Trạng thái nghiệp vụ, idempotency và bằng chứng xử lý |
+| Which services and topics is the event passing through? | Pipeline topology/checkpoints |
+| How long does it take from producer to consumer? | Latency with clear start/end milestones |
+| Is the consumer keeping up with incoming volume? | Throughput, lag/backlog, and resources |
+| Why is the worker processing slowly? | Traces, logs, profiling, or dependency metrics |
+| Has the order completed exactly once? | Business state, idempotency, and processing evidence |
 
-DSM bổ sung góc nhìn pipeline, không thay hệ thống lưu kết quả nghiệp vụ. Một edge có dữ liệu cho biết đã quan sát một phần luồng theo instrumentation; nó không phải cam kết every event đã xử lý thành công hoặc dữ liệu payload đúng.
+DSM adds a pipeline perspective; it does not replace the system that stores business results. An edge with data indicates that part of the stream was observed via instrumentation; it is not a guarantee that every event was processed successfully or that the payload data is valid.
 
-Mục tiêu observability nên viết rõ: “theo dõi dữ liệu từ orders-api đến điểm nhận ở fulfillment-worker” hoặc “đo tới lúc kết quả xử lý đã được phát sang results-lab”. Hai mục tiêu dùng mốc kết thúc khác nhau.
+An observability objective should be written explicitly: "track data from orders-api to the receive point at fulfillment-worker" or "measure until the processing result has been emitted to results-lab." The two objectives use different end milestones.
 
-## 2. DSM bổ sung cho broker metrics và APM
+## 2. DSM Complements Broker Metrics and APM
 
-| Nguồn dữ liệu | Góc nhìn | Giới hạn cần nhớ |
+| Data source | Perspective | Limitations to remember |
 |---|---|---|
-| Broker/queue integration | Tài nguyên, queue/topic và trạng thái nền tảng | Chưa chắc biết service nào tạo toàn bộ đường đi |
-| DSM | Quan hệ producer–queue–consumer và dữ liệu đường truyền event | Phụ thuộc checkpoints, context và tổ hợp hỗ trợ |
-| APM | Thao tác ứng dụng trong những lần thực thi được instrument | Không thay metric backlog tổng thể |
-| Logs | Mốc và lỗi cụ thể do ứng dụng phát | Cần đúng schema, phạm vi và thời gian tìm |
-| Custom business metric | Kết quả như đơn hoàn tất, thất bại cuối cùng | Cần định nghĩa đơn vị và cơ chế đếm đáng tin cậy |
+| Broker/queue integration | Resources, queues/topics, and platform status | May not show which services form the entire path |
+| DSM | Producer–queue–consumer relationships and event delivery data | Depends on checkpoints, context, and supported combinations |
+| APM | Application operations within instrumented executions | Does not replace overall backlog metrics |
+| Logs | Specific milestones and errors emitted by the application | Requires the right schema, scope, and search time window |
+| Custom business metric | Outcomes such as completed orders or final failures | Requires reliable unit definitions and counting mechanisms |
 
-Datadog DSM cung cấp topology và khả năng theo dõi latency qua pipeline, đồng thời hỗ trợ đi sang tín hiệu ứng dụng/hạ tầng liên quan. Các ngôn ngữ, thư viện và công nghệ được hỗ trợ cần đối chiếu trong ma trận setup. [Data Streams Monitoring](https://docs.datadoghq.com/data_streams/).
+Datadog DSM provides topology and latency tracking across pipelines, and supports pivoting to related application and infrastructure signals. Supported languages, libraries, and technologies should be checked against the setup matrix. [Data Streams Monitoring](https://docs.datadoghq.com/data_streams/).
 
-Có Kafka broker metrics trong Datadog chưa chứng minh DSM đã instrument producer/consumer. Có trace cho thao tác gửi message cũng chưa chứng minh context DSM đã đi qua mọi adapter giữa các chặng.
+Having Kafka broker metrics in Datadog does not prove DSM has instrumented the producer or consumer. Having a trace for a message-send operation also does not prove DSM context has passed through every adapter between hops.
 
-DSM còn khác pipeline xử lý telemetry: ở đây đối tượng đang quan sát là event của ứng dụng và luồng công việc qua queue/stream, không phải mọi bước ingest logs hoặc metrics vào Datadog.
+DSM is also distinct from telemetry processing pipelines: here the observed subject is application events and work flowing through queues/streams, not every step of ingesting logs or metrics into Datadog.
 
-## 3. Context đi cùng event để nối các checkpoint
+## 3. Context Travels with the Event to Connect Checkpoints
 
-Có thể hình dung đường tối thiểu như sau:
+You can picture the minimal path as follows:
 
 ```text
-Producer tạo/phát event
-  -> produce checkpoint và metadata context
-  -> queue/topic giữ message cùng metadata phù hợp
-  -> consumer nhận event và extract context
+Producer creates/emits event
+  -> produce checkpoint and context metadata
+  -> queue/topic holds message along with appropriate metadata
+  -> consumer receives event and extracts context
   -> consume checkpoint
-  -> xử lý rồi có thể produce event tiếp theo
+  -> processes and may produce the next event
 ```
 
-Ở đường được hỗ trợ tự động, SDK ghi nhận và truyền thông tin cần thiết qua integration của message client. Với đường không có auto-instrumentation phù hợp, cần thiết kế manual checkpoints và carrier tương ứng. [DSM manual instrumentation](https://docs.datadoghq.com/data_streams/manual_instrumentation/).
+On automatically supported paths, the SDK records and propagates the required information through the message client integration. For paths without suitable auto-instrumentation, you need to design manual checkpoints and an appropriate carrier. [DSM manual instrumentation](https://docs.datadoghq.com/data_streams/manual_instrumentation/).
 
-Metadata cần theo đúng message qua những bước trung gian. Một adapter chỉ lấy body rồi dựng message mới có thể bỏ context, làm pipeline thành các đoạn rời dù business payload vẫn đúng.
+Metadata must stay attached to the right message across intermediate steps. An adapter that only takes the body and constructs a new message can drop context, splitting the pipeline into disconnected segments even though the business payload remains intact.
 
-Không tự dùng event ID thay context DSM. Business ID phục vụ đối soát công việc; metadata của công cụ phục vụ liên kết đường quan sát. Hai loại ID có vòng đời và cách diễn giải khác nhau.
+Do not use an event ID in place of DSM context. Business IDs serve work reconciliation; tool metadata serves linking the observation path. The two ID types have different lifecycles and interpretations.
 
-Với fan-out, một event tạo nhiều nhánh. Với fan-in, một thao tác có thể chịu ảnh hưởng từ nhiều event. Không ép mọi quan hệ thành một chuỗi tuyến tính nếu mô hình xử lý thực tế không như vậy. Khi thêm concurrency hoặc batch, kiểm tra cách context được duy trì cho từng đơn vị xử lý.
+With fan-out, one event creates multiple branches. With fan-in, one operation may be influenced by multiple events. Do not force every relationship into a linear chain if the actual processing model is not linear. When adding concurrency or batching, verify how context is preserved for each unit of work.
 
-## 4. Định nghĩa latency trước khi đọc số
+## 4. Define Latency Before Reading Numbers
 
-Cùng metric latency có thể mang ý nghĩa khác theo tags và mốc đo. Các loại pathway được DSM phân biệt gồm:
+The same latency metric can carry different meanings depending on tags and measurement milestones. The pathway types distinguished by DSM include:
 
-| Loại | Ý nghĩa khái quát |
+| Type | General meaning |
 |---|---|
-| `full` | Từ nguồn dữ liệu được theo dõi tới một điểm phía sau |
-| `edge` | Từ produce của upstream tới consume của downstream |
-| `partial_edge` | Một phần quan hệ khi thiếu producer hoặc consumer được instrument |
-| `internal` | Từ consume tới thao tác produce tiếp theo trong service |
+| `full` | From the tracked data source to a downstream point |
+| `edge` | From upstream produce to downstream consume |
+| `partial_edge` | A partial relationship when either the producer or consumer is not instrumented |
+| `internal` | From consume to the next produce operation inside a service |
 
-Chọn đúng `start`, `end`, `pathway_type` và scope khi truy vấn. `full` bắt đầu tại nguồn của pathway, không có nghĩa tùy chọn một service giữa đường rồi coi nó là nguồn mới. [DSM metrics and tags](https://docs.datadoghq.com/data_streams/metrics_and_tags/).
+Choose the right `start`, `end`, `pathway_type`, and scope when querying. `full` starts at the origin of the pathway; it does not mean picking any mid-stream service and treating it as a new origin. [DSM metrics and tags](https://docs.datadoghq.com/data_streams/metrics_and_tags/).
 
-Xét timeline giả định, đơn vị ms từ khi event được phát:
+Consider a hypothetical timeline, in ms from when the event is emitted:
 
 ```text
-0      orders-api produce order.created
-1200   fulfillment-worker consume
-1700   fulfillment-worker produce result
-1900   notification-worker consume result
-2100   thông báo nghiệp vụ hoàn tất
+0      orders-api produces order.created
+1200   fulfillment-worker consumes
+1700   fulfillment-worker produces result
+1900   notification-worker consumes result
+2100   business notification completes
 ```
 
-Trong ví dụ này:
+In this example:
 
-- Edge đầu tới fulfillment-worker khoảng 1.200 ms.
-- Khoảng consume → produce trong fulfillment-worker khoảng 500 ms.
-- Tới điểm nhận ở notification-worker khoảng 1.900 ms từ nguồn.
-- Hoàn tất thông báo ở mốc 2.100 ms là một mốc nghiệp vụ khác.
+- The first edge to `fulfillment-worker` is about 1,200 ms.
+- The consume → produce interval inside `fulfillment-worker` is about 500 ms.
+- To the receive point at `notification-worker` is about 1,900 ms from the origin.
+- Completing the notification at 2,100 ms is a separate business milestone.
 
-Không gọi metric tới mốc consume là “thời gian hoàn tất đơn hàng” nếu chưa đo phần xử lý sau consume. Consumer chỉ đọc message rồi còn chờ API bên ngoài có thể làm người dùng chờ lâu dù edge latency thấp.
+Do not call a metric ending at consume "order completion time" if post-consume processing is not measured. A consumer that reads a message quickly and then waits on an external API can still make users wait a long time despite low edge latency.
 
-Các percentile ở những chặng khác nhau cũng không được cộng tùy ý: p95 của edge A và p95 của edge B có thể thuộc những event khác nhau. Dùng pathway phù hợp để đánh giá độ trễ toàn đoạn và giữ distribution đúng scope.
+Percentiles across different segments cannot be summed arbitrarily either: p95 of edge A and p95 of edge B may belong to different events. Use the appropriate pathway to evaluate end-to-end latency and keep distributions within the right scope.
 
-## 5. Throughput, lag và payload size trả lời câu hỏi riêng
+## 5. Throughput, Lag, and Payload Size Answer Distinct Questions
 
-| Tín hiệu | Câu hỏi | Sai lầm cần tránh |
+| Signal | Question | Mistake to avoid |
 |---|---|---|
-| Throughput theo message | Có bao nhiêu thao tác produce/consume? | Đồng nhất với số công việc nghiệp vụ duy nhất |
-| Throughput theo bytes | Dữ liệu truyền lớn tới mức nào? | Coi volume lớn chắc chắn là lỗi |
-| Lag/backlog | Consumer đang ở sau dữ liệu nguồn ra sao? | Coi offset lag bằng thời gian hoàn tất nghiệp vụ |
-| Latency | Dữ liệu mất bao lâu giữa các mốc theo dõi? | Không xem mốc đầu/cuối |
-| Payload size | Kích thước message thay đổi thế nào? | Coi đây là nội dung payload đã được xem |
-| Lỗi/retry/DLQ | Có công việc cần xử lý lại hoặc đã rời đường chính không? | Dùng mỗi lỗi invocation để đếm record thất bại |
+| Throughput by message | How many produce/consume operations occurred? | Equating this with the number of unique business jobs |
+| Throughput by bytes | How large is the data being transferred? | Assuming high volume is necessarily an error |
+| Lag/backlog | How far behind the source data is the consumer? | Equating offset lag with business completion time |
+| Latency | How long does data take between tracked milestones? | Ignoring start and end milestones |
+| Payload size | How does message size vary? | Assuming the payload contents have been inspected |
+| Errors/retries/DLQ | Is work being retried or leaving the main path? | Using invocation errors alone to count failed records |
 
-Trong Kafka, nhiều consumer groups có thể đọc cùng topic độc lập. Lag phải được hiểu theo group và partition, không chỉ theo tên topic. Một group theo kịp không chứng minh group khác cũng theo kịp.
+In Kafka, multiple consumer groups can read the same topic independently. Lag must be interpreted per group and partition, not merely by topic name. One group keeping up does not prove another group is keeping up.
 
-Ví dụ tổng hợp: producer phát 120 events/s, consumer xử lý bền vững 100 events/s. Nếu các điều kiện giữ nguyên, tồn đọng có xu hướng tăng khoảng 20 events/s. Sau 60 giây là khoảng 1.200 events thêm, trước khi xét retry, filtering, batching hoặc thay đổi capacity.
+Synthetic example: a producer emits 120 events/s, and a consumer sustainably processes 100 events/s. If conditions stay the same, backlog tends to grow by about 20 events/s. After 60 seconds, that is roughly 1,200 additional events, before accounting for retries, filtering, batching, or capacity changes.
 
-Khi input dừng, latency của các event còn trong backlog vẫn có thể cao dù throughput đầu vào bằng 0. Nếu consumer đã ngừng hoàn toàn, không có mẫu latency mới cũng không có nghĩa pipeline khỏe. Xem lag/backlog, nhịp hoạt động và outcome cùng nhau.
+When input stops, the latency of events still in the backlog can remain high even when input throughput is 0. If the consumer has stopped completely, having no new latency samples also does not mean the pipeline is healthy. Look at lag/backlog, activity cadence, and outcomes together.
 
-## 6. Chọn tổ hợp triển khai có thể kiểm chứng
+## 6. Choose a Verifiable Deployment Combination
 
-DSM instrument message clients; hỗ trợ phụ thuộc ngôn ngữ, thư viện, Agent và công nghệ. Với Python/Kafka, `confluent-kafka` là một đường hỗ trợ được liệt kê; cần chọn phiên bản SDK và client tương thích, cố định trong môi trường lab. [DSM for Kafka](https://docs.datadoghq.com/data_streams/setup/technologies/kafka/).
+DSM instruments message clients; support depends on language, library, Agent, and technology. For Python/Kafka, `confluent-kafka` is a listed supported path; choose compatible SDK and client versions and pin them in the lab environment. [DSM for Kafka](https://docs.datadoghq.com/data_streams/setup/technologies/kafka/).
 
-Không tự suy ra một thư viện có APM integration thì cũng có DSM auto-instrumentation. Không mặc định upstream OpenTelemetry SDK cung cấp DSM giống Datadog SDK; đối chiếu đường instrumentation được sản phẩm hỗ trợ trước khi chọn kiến trúc.
+Do not assume that because a library has an APM integration it also has DSM auto-instrumentation. Do not assume an upstream OpenTelemetry SDK provides the same DSM behavior as the Datadog SDK; check the product-supported instrumentation path before choosing an architecture.
 
-Bản ghi preflight có thể gồm:
+A preflight record can include:
 
 ```text
-Datadog site và khả năng sử dụng DSM:
+Datadog site and DSM availability:
 Runtime / SDK / message client:
-Agent version và đường gửi dữ liệu:
-Broker/queue technology và cách hosting:
+Agent version and telemetry submission path:
+Broker/queue technology and hosting model:
 Producer / consumer services:
-Topics/queues và consumer groups:
-Adapter, batch, concurrency và retry:
-Mốc nghiệp vụ cần quan sát:
+Topics/queues and consumer groups:
+Adapters, batching, concurrency, and retries:
+Business milestones to observe:
 ```
 
-Giữ phạm vi nhỏ ở lần thử đầu: một producer, một topic, một consumer, xử lý tuần tự. Sau khi kiểm chứng mới mở rộng nhiều nhánh hoặc worker song song.
+Keep the scope small on the first run: one producer, one topic, one consumer, sequential processing. Only expand to multiple branches or parallel workers after verification.
 
-## 7. Chuẩn bị Kafka lab và bật DSM ở ứng dụng
+## 7. Prepare the Kafka Lab and Enable DSM in the Applications
 
-Lab dùng một topic riêng, ban đầu rỗng, chẳng hạn `dsm-orders-lab`, và consumer group riêng `dsm-lab-worker`. Dùng Kafka lab đã được cấu hình; không nối ví dụ vào topic production hoặc thay offsets của group phục vụ nghiệp vụ thật.
+The lab uses a dedicated, initially empty topic, such as `dsm-orders-lab`, and a dedicated consumer group `dsm-lab-worker`. Use an already configured lab Kafka cluster; do not connect examples to production topics or alter offsets of groups serving real business workloads.
 
-Chuẩn bị các điều kiện:
+Prepare the prerequisites:
 
-1. Producer và consumer tới được bootstrap servers cùng advertised endpoints của Kafka.
-2. Credentials/ACL chỉ phục vụ phạm vi topic/group lab cần dùng.
-3. Agent và đường gửi DSM telemetry hoạt động.
-4. Dependencies Python gồm `ddtrace` và `confluent-kafka` được pin tương thích.
-5. Đồng hồ các máy đúng và quy tắc đặt service/environment nhất quán.
+1. Producer and consumer can reach Kafka's bootstrap servers and advertised endpoints.
+2. Credentials/ACLs are scoped only to the lab topic/group needed.
+3. The Agent and DSM telemetry submission path are operational.
+4. Python dependencies including `ddtrace` and `confluent-kafka` are pinned compatibly.
+5. Machine clocks are accurate and service/environment naming conventions are consistent.
 
-Ở cả producer và consumer, cấp cấu hình trước khi khởi động process:
+For both producer and consumer, provide configuration before starting the process:
 
 ```text
 DD_DATA_STREAMS_ENABLED=true
 DD_ENV=lab
 DD_VERSION=1.0
 LAB_KAFKA_TOPIC=dsm-orders-lab
-LAB_KAFKA_CLIENT_CONFIG=<JSON_KAFKA_CLIENT_CONFIG_DO_MOI_TRUONG_LAB_CAP>
+LAB_KAFKA_CLIENT_CONFIG=<LAB_ENVIRONMENT_PROVIDED_KAFKA_CLIENT_CONFIG_JSON>
 ```
 
-Producer dùng `DD_SERVICE=dsm-order-producer`. Consumer dùng `DD_SERVICE=dsm-order-worker` và `LAB_KAFKA_GROUP=dsm-lab-worker`. Hai service giữ danh tính riêng để đọc được quan hệ producer–consumer.
+The producer uses `DD_SERVICE=dsm-order-producer`. The consumer uses `DD_SERVICE=dsm-order-worker` and `LAB_KAFKA_GROUP=dsm-lab-worker`. The two services keep distinct identities so the producer–consumer relationship can be read clearly.
 
-Python DSM dùng auto-instrumentation để inject/extract metadata; Kafka dùng message headers để truyền context. Đối chiếu yêu cầu message format và thư viện của đường đang dùng. [Setup DSM for Python](https://docs.datadoghq.com/data_streams/setup/language/python/).
+Python DSM uses auto-instrumentation to inject/extract metadata; Kafka uses message headers to carry context. Check the message format and library requirements for the path you use. [Setup DSM for Python](https://docs.datadoghq.com/data_streams/setup/language/python/).
 
-`LAB_KAFKA_CLIENT_CONFIG` là cấu hình client được cấp an toàn cho lab, có thể gồm bootstrap servers cùng TLS/SASL cần thiết. Hai script đọc nó nhưng không in giá trị. Đây là ký hiệu thiết kế cấp cấu hình, không phải lời khuyên lưu credentials trong repository.
+`LAB_KAFKA_CLIENT_CONFIG` is a client configuration supplied securely for the lab, which may include bootstrap servers along with required TLS/SASL settings. Both scripts read it without printing its value. This is a configuration-injection design pattern, not advice to store credentials in a repository.
 
-Không chỉ đặt `DD_DATA_STREAMS_ENABLED` trên broker hoặc Agent rồi mặc định các process ứng dụng đã nhận được. Kiểm tra cấu hình hiệu lực của cả hai phía và khởi tạo instrumentation trước khi message client được dùng.
+Do not set `DD_DATA_STREAMS_ENABLED` only on the broker or Agent and assume application processes have picked it up. Verify the effective configuration on both sides and initialize instrumentation before the message client is used.
 
-## 8. Producer gửi một đợt event có giới hạn
+## 8. Producer Sends a Bounded Batch of Events
 
-Ví dụ tạo 30 messages tổng hợp. `event_id` giúp đối soát lab, còn DSM context do instrumentation của client xử lý.
+The example creates 30 synthetic messages. `event_id` aids lab reconciliation, while DSM context is handled by client instrumentation.
 
 ```python
 # producer_lab.py
@@ -234,19 +234,19 @@ if __name__ == "__main__":
     main()
 ```
 
-`produce` có thể đưa message vào hàng đợi nội bộ của client; callback và `flush` giúp kiểm tra kết quả delivery theo cơ chế producer được cấu hình. Nó chưa chứng minh consumer xử lý thành công. [Confluent Python Producer API](https://docs.confluent.io/platform/current/clients/confluent-kafka-python/html/index.html#producer).
+`produce` may enqueue messages into the client's internal queue; callbacks and `flush` help verify delivery results according to the configured producer semantics. It does not prove the consumer processed them successfully. [Confluent Python Producer API](https://docs.confluent.io/platform/current/clients/confluent-kafka-python/html/index.html#producer).
 
-Khởi động bằng đường auto-instrumentation đã chọn:
+Start using the chosen auto-instrumentation path:
 
 ```sh
 ddtrace-run python producer_lab.py
 ```
 
-Chỉ chạy sau khi topic/configuration lab đã sẵn sàng. Với topic cũ có dữ liệu, lập một kế hoạch offset/group rõ ràng thay vì coi 30 event đầu consumer đọc chắc chắn là đợt vừa gửi.
+Run only after the lab topic and configuration are ready. For an older topic that already contains data, establish a clear offset/group plan instead of assuming the first 30 events the consumer reads are definitely the batch just sent.
 
-## 9. Consumer xử lý tuần tự và ghi mốc hoàn tất riêng
+## 9. Consumer Processes Sequentially and Logs a Separate Completion Milestone
 
-Consumer sau dùng group lab, tắt auto commit và commit sau xử lý tổng hợp. Thời gian xử lý có thể tăng bằng cấu hình lab để tạo tồn đọng nhỏ.
+The consumer below uses the lab group, disables auto-commit, and commits after synthetic processing. Processing time can be increased via lab configuration to create a small backlog.
 
 ```python
 # consumer_lab.py
@@ -289,7 +289,7 @@ def main():
             }))
 
             time.sleep(delay)
-            # Không gọi thanh toán, gửi thư hoặc ghi dữ liệu thật.
+            # Do not call payments, send emails, or write real data.
             print(json.dumps({
                 "stage": "processing_completed",
                 "event_id": event["event_id"],
@@ -308,167 +308,167 @@ if __name__ == "__main__":
     main()
 ```
 
-Chạy consumer trong process/terminal riêng với service identity của worker:
+Run the consumer in a separate process/terminal with the worker's service identity:
 
 ```sh
 ddtrace-run python consumer_lab.py
 ```
 
-`auto.offset.reset=earliest` chỉ áp dụng khi group chưa có offset hợp lệ theo điều kiện của client; nó không tự tua lại mọi group đã chạy trước. Quy trình commit phải được hiểu riêng với xử lý nghiệp vụ và delivery lặp. [Confluent Python Consumer API](https://docs.confluent.io/platform/current/clients/confluent-kafka-python/html/index.html#consumer).
+`auto.offset.reset=earliest` only applies when the group does not yet have a valid committed offset under client rules; it does not automatically rewind every group that has previously run. Commit handling must be understood separately from business processing and duplicate delivery. [Confluent Python Consumer API](https://docs.confluent.io/platform/current/clients/confluent-kafka-python/html/index.html#consumer).
 
-Code chỉ phục vụ lab tuần tự. Nó chưa triển khai idempotency, dead-letter routing hoặc bảo đảm side effects và offset commit là một giao dịch nguyên tử. Không dùng một log completed hay commit offset như lời cam kết exactly-once cho hệ thống thực tế.
+This code is only for a sequential lab. It does not implement idempotency, dead-letter routing, or guarantee that side effects and offset commits form an atomic transaction. Do not use a completed log or offset commit as an exactly-once guarantee for a real system.
 
-### Chạy baseline và đợt xử lý chậm
+### Running Baseline and Slow-Processing Batches
 
-Với topic lab ban đầu rỗng, khởi động consumer rồi producer. Xác nhận cả producer delivery và 30 mốc consumer completed theo run ID. Sau đó chạy đợt khác, giữ group/topic đã hiểu offsets, đặt `LAB_PROCESS_DELAY=0.4` cho process consumer mới rồi gửi thêm 30 event.
+With an initially empty lab topic, start the consumer and then the producer. Confirm both producer deliveries and 30 consumer completed milestones by run ID. Next, run another batch keeping the group/topic with known offsets, set `LAB_PROCESS_DELAY=0.4` on a new consumer process, and send 30 more events.
 
-Producer phát nhanh hơn khả năng xử lý tuần tự 0,4 giây/event nên backlog ngắn có thể hình thành. Đây là tải nhỏ có giới hạn, không phải bài kiểm thử sức chịu tải của Kafka.
+The producer emits faster than sequential 0.4-second-per-event processing can handle, so a short backlog can build up. This is a small bounded load, not a Kafka stress test.
 
-Quan sát một điểm quan trọng: delay xảy ra sau consume. Edge latency của message vừa được nhận không tự bao gồm phần sleep sau đó. Nhưng các message tới sau có thể phải đợi lâu hơn trước lần poll tiếp theo, nên latency tới consume và lag có thể tăng dần.
+Observe an important detail: the delay happens after consume. The edge latency of the message just received does not include the subsequent sleep. However, later messages may have to wait longer before the next poll, so latency to consume and lag can gradually rise.
 
-## 10. Đọc topology và metric của đợt thử
+## 10. Reading Topology and Metrics from the Test Run
 
-Trong DSM, chọn environment `lab` và cửa sổ thời gian của đợt chạy. Tìm producer, topic và consumer theo tên thực tế. Không bắt đầu bằng một filter topic/service chưa có dữ liệu mà chưa xác nhận giá trị đã xuất hiện.
+In DSM, select the `lab` environment and the time window of the run. Look up the producer, topic, and consumer by their actual names. Do not start with a topic/service filter that has no data yet without confirming the values have appeared.
 
-Kiểm tra:
+Verify:
 
-| Bằng chứng | Kỳ vọng lab |
+| Evidence | Lab expectation |
 |---|---|
-| Producer service | Có activity phát tới topic lab |
-| Topic/queue node | Danh tính khớp cấu hình và cluster thực tế |
-| Consumer service | Có activity nhận từ đúng topic/group |
-| Edge/pathway | Phản ánh đoạn được instrument, không tự kéo dài tới kết quả nghiệp vụ |
-| Throughput | Có đợt vào và ra phù hợp thời gian thử |
-| Logs | Run ID/event ID cho thấy xử lý tổng hợp hoàn tất |
+| Producer service | Activity emitting to the lab topic |
+| Topic/queue node | Identity matches actual configuration and cluster |
+| Consumer service | Activity receiving from the right topic/group |
+| Edge/pathway | Reflects the instrumented segment; does not automatically extend to business outcomes |
+| Throughput | Inbound and outbound burst matching the test window |
+| Logs | Run ID / event ID showing synthetic processing completed |
 
-Nếu topic có nhiều cluster cùng tên, xác định cluster endpoint và metadata liên quan. Nếu consumer group cũ còn worker khác, messages có thể được phân phối sang instance khác; hãy kiểm soát group lab thay vì coi đó là mất message.
+If multiple clusters have a topic with the same name, identify the cluster endpoint and related metadata. If an old consumer group still has another worker running, messages may be distributed to another instance; keep control of the lab group instead of treating that as lost messages.
 
-Tìm pathway latency phù hợp mốc producer → consumer. Khi xem metric `data_streams.latency`, luôn giữ loại pathway và hai điểm đúng trong filter; không trộn nhiều đoạn có ý nghĩa khác nhau vào một đường trung bình.
+Find the pathway latency matching the producer → consumer milestones. When inspecting `data_streams.latency`, always keep the pathway type and both endpoints in the filter; do not mix multiple segments with different meanings into one average line.
 
-Nếu cần đo thời gian tới hoàn tất nghiệp vụ trong lab này, dùng mốc ứng dụng đã thiết kế riêng. Log completed giúp kiểm chứng thứ tự và kết quả tổng hợp; muốn định lượng end-to-end đáng tin cậy cần thêm định nghĩa clock, mốc nguồn, retry và cách tập hợp kết quả. Không chỉ đổi tên chart DSM thành “order completed latency”.
+If you need to measure time to business completion in this lab, use a specifically designed application milestone. The completed log helps verify order and synthetic outcome; reliably quantifying end-to-end latency requires defining the clock, origin milestone, retries, and aggregation method. Do not simply rename a DSM chart to "order completed latency."
 
-## 11. Chẩn đoán pathway thiếu hoặc bị tách
+## 11. Diagnosing Missing or Disconnected Pathways
 
-Khi chỉ thấy một đầu, phân biệt lỗi nghiệp vụ với khoảng trống telemetry:
+When only one end appears, distinguish business failures from telemetry gaps:
 
-| Hiện tượng | Khả năng cần kiểm tra | Probe tiếp theo |
+| Symptom | Possibilities to check | Next probe |
 |---|---|---|
-| Không thấy producer | DSM flag hoặc instrumentation chưa hiệu lực | Process config, driver và kết quả delivery |
-| Producer có, consumer thiếu | Consumer chưa chạy, sai group/topic hoặc thiếu telemetry | Logs poll, assignment, SDK và đường gửi |
-| Hai service có nhưng pathway rời | Context không qua adapter hoặc thiếu checkpoint | Carrier/header và các bước chuyển đổi message |
-| Topic có tên khác dự kiến | Alias, cluster khác hoặc cấu hình thực tế khác | Endpoint, cluster và giá trị topic thực tế |
-| Latency có vẻ rất thấp | Sai mốc, thiếu đoạn hoặc chỉ thấy events mới | Pathway type, origin/end và coverage |
-| Lag cao nhưng worker không bận | Poll/assignment, group hoặc lỗi upstream | Broker/group evidence và logs |
-| Không có latency mới | Không có events được quan sát hoặc collector lỗi | Throughput, backlog và positive control |
+| Producer not visible | DSM flag or instrumentation not effective | Process config, driver, and delivery results |
+| Producer present, consumer missing | Consumer not running, wrong group/topic, or missing telemetry | Poll logs, assignment, SDK, and submission path |
+| Both services present, pathway disconnected | Context dropped across adapter or missing checkpoint | Carrier/headers and message transformation steps |
+| Topic name differs from expected | Alias, different cluster, or different effective config | Actual endpoint, cluster, and topic value |
+| Latency appears suspiciously low | Wrong milestones, missing segment, or only recent events visible | Pathway type, origin/end, and coverage |
+| High lag while worker is idle | Poll/assignment, group, or upstream error | Broker/group evidence and logs |
+| No new latency samples | No observed events or collector failure | Throughput, backlog, and positive control |
 
-Bắt đầu từ bằng chứng delivery/consume của event lab. Nếu producer chưa xác nhận gửi, chưa cần sửa metadata DSM. Nếu consumer đã log hoàn tất nhưng topology thiếu, kiểm tra instrumentation và đường gửi dữ liệu riêng.
+Start from delivery/consume evidence for the lab events. If the producer has not confirmed delivery, do not troubleshoot DSM metadata yet. If the consumer has logged completion but topology is missing, inspect instrumentation and the telemetry submission path separately.
 
-Không tự tạo manual checkpoints chồng lên integration tự động chỉ để làm map xuất hiện. Đếm trùng hoặc đặt checkpoint sai vị trí có thể làm metric khó hiểu hơn. Xác định đoạn nào chưa được hỗ trợ rồi mới dùng API và hướng dẫn manual đúng runtime.
+Do not add manual checkpoints on top of an automatic integration just to make the map appear. Double counting or misplaced checkpoints can make metrics harder to interpret. Identify which segment lacks support first, then apply the manual API and guide for the right runtime.
 
-Với middleware tùy biến, kiểm tra context có được chuyển khi message được serialize lại, đổi queue hoặc gom batch không. Không chép context của record đầu cho toàn bộ batch nhiều nguồn. Nếu chưa biểu diễn được quan hệ đầy đủ, ghi nhận đoạn ước lượng hoặc coverage chưa đạt.
+With custom middleware, check whether context is transferred when messages are re-serialized, moved between queues, or batched. Do not copy the first record's context to an entire multi-source batch. If the full relationship cannot be represented yet, document the approximated segment or incomplete coverage.
 
-## 12. Những giới hạn quan trọng ở pipeline thực tế
+## 12. Important Limitations in Real Pipelines
 
-### Xử lý nhiều luồng và batch
+### Multi-Threaded and Batch Processing
 
-Một service có thể poll nhiều messages rồi đẩy vào thread pool. Nếu context của message không đi đúng task, produce tiếp theo có thể bị gán sai nguồn. Datadog ghi nhận các pathway nhiều luồng có thể cần manual instrumentation để latency chính xác; một số view sẽ thể hiện độ trễ xấp xỉ. [DSM latency troubleshooting](https://docs.datadoghq.com/data_streams/#troubleshooting).
+A service may poll multiple messages and dispatch them to a thread pool. If message context does not follow the right task, a subsequent produce may be attributed to the wrong origin. Datadog notes that multi-threaded pathways may require manual instrumentation for accurate latency; some views will display approximated latency. [DSM latency troubleshooting](https://docs.datadoghq.com/data_streams/#troubleshooting).
 
-Bắt đầu bằng xử lý tuần tự trong lab giúp tạo baseline. Khi đưa lại concurrency, kiểm chứng context và throughput theo partition/group, không chỉ xem tổng toàn service. Một partition nóng có thể tồn đọng dù trung bình CPU và throughput toàn nhóm trông ổn.
+Starting with sequential processing in the lab establishes a baseline. When reintroducing concurrency, verify context and throughput per partition/group rather than looking only at service-wide totals. One hot partition can accumulate backlog even when group-wide average CPU and throughput look fine.
 
-### Fan-out, fan-in và chuyển đổi event
+### Fan-Out, Fan-In, and Event Transformation
 
-Một input có thể tạo hai output cho hai nhánh, hoặc nhiều input hợp thành một output. Vì vậy input throughput không luôn bằng output throughput. Chênh lệch còn có thể do filtering hợp lệ, batching, lỗi hoặc retry.
+One input can produce two outputs for two branches, or many inputs can merge into one output. Therefore, input throughput does not always equal output throughput. Differences can also come from legitimate filtering, batching, errors, or retries.
 
-Ghi cardinality nghiệp vụ mong đợi: “mỗi order tạo một fulfillment event và một audit event” khác với “mỗi input phải tạo một output”. DSM hỗ trợ tìm nơi luồng thay đổi, còn kiểm tra tính đầy đủ/đúng đắn của nghiệp vụ cần luật và dữ liệu ứng dụng.
+Document expected business cardinality: "each order produces one fulfillment event and one audit event" differs from "every input must produce one output." DSM helps locate where the flow changes, while verifying business completeness and correctness requires application rules and data.
 
-### Retry, replay và dead-letter
+### Retries, Replays, and Dead-Letter Queues
 
-Một message bị nhận lại có thể làm tăng số thao tác quan sát mà số công việc duy nhất không tăng. Replay có thể mang dữ liệu cũ đi qua pathway mới trong thời gian hiện tại. Hãy ghi cả mục đích replay, nguồn và cách phân biệt lần thử.
+A redelivered message can increase the count of observed operations without increasing unique business work. A replay can carry old data through a new pathway in current wall-clock time. Record the replay's purpose, source, and how attempts are distinguished.
 
-Queue chính giảm backlog vì messages chuyển sang DLQ không có nghĩa hệ thống đã hoàn tất công việc. Đọc lượng tồn và lỗi của đường xử lý thất bại cùng với kết quả nghiệp vụ. Trước khi replay, sửa nguyên nhân và xác định side effects/idempotency.
+A main queue's backlog dropping because messages moved to a DLQ does not mean the system finished the work. Read backlog and errors on the failure path alongside business outcomes. Before replaying, fix the root cause and determine side effects and idempotency.
 
-### Công nghệ khác có carrier và giới hạn khác
+### Different Technologies Have Different Carriers and Limits
 
-Không chuyển nguyên giả định Kafka headers sang mọi công nghệ. Ví dụ SQS DSM sử dụng message attribute và cần chừa dung lượng thuộc tính theo giới hạn dịch vụ. [DSM for Amazon SQS](https://docs.datadoghq.com/data_streams/setup/technologies/sqs/).
+Do not carry Kafka header assumptions over unchanged to every technology. For example, SQS DSM uses a message attribute and must leave attribute capacity within service limits. [DSM for Amazon SQS](https://docs.datadoghq.com/data_streams/setup/technologies/sqs/).
 
-Một số đường có cách xấp xỉ hoặc yêu cầu riêng khi thiếu nơi truyền context. Lập ma trận theo technology, thư viện và phiên bản ở từng chặng; thấy một node trên topology chưa chứng minh toàn pathway có cùng mức chính xác.
+Some paths have approximations or special requirements when a context carrier is unavailable. Build a matrix by technology, library, and version at each hop; seeing a node on the topology does not prove the entire pathway has the same level of accuracy.
 
-### Lag không đồng nghĩa thời gian hoàn tất nghiệp vụ
+### Lag Is Not Synonymous with Business Completion Time
 
-Offset/consumer lag gắn với những vị trí mà nguồn metric theo dõi. Client có thể prefetch hoặc ứng dụng có buffer; chính sách commit cũng ảnh hưởng cách đọc từng loại lag. Kiểm tra metric cụ thể và điểm xử lý mà nó đại diện.
+Offset/consumer lag reflects the positions tracked by the metric source. Clients may prefetch or applications may buffer; commit policies also affect how each lag type is read. Check the exact metric and the processing point it represents.
 
-Tương tự, `data_streams.payload_size` mô tả distribution kích thước bytes của messages được quan sát. Muốn suy ra volume hoặc throughput, dùng đúng phép tổng hợp và đơn vị của dữ liệu đang có; không đặt tên một distribution size thành rate mà chưa có phép tính phù hợp.
+Similarly, `data_streams.payload_size` describes the byte-size distribution of observed messages. To derive volume or throughput, use the proper aggregation and unit for the available data; do not label a size distribution as a rate without the appropriate calculation.
 
-## 13. Từ một đường chậm tới nguyên nhân có thể sửa
+## 13. From a Slow Path to a Fixable Cause
 
-Xét một pipeline giả định:
+Consider a hypothetical pipeline:
 
 ```text
 order-api -> orders-topic -> worker -> results-topic -> notifier
 ```
 
-Người dùng báo nhận kết quả chậm. Đừng tăng tất cả consumer replicas ngay từ đầu. Kiểm tra theo chuỗi:
+Users report receiving results slowly. Do not immediately increase all consumer replicas. Check in sequence:
 
-1. Chậm tới checkpoint nào: worker consume, worker produce hay notifier consume?
-2. Throughput đầu vào có tăng hoặc payload lớn hơn không?
-3. Lag tập trung ở topic/group/partition nào?
-4. Worker có lỗi, retry, CPU/memory hoặc dependency bất thường không?
-5. Broker/queue integration có giới hạn nền tảng liên quan không?
-6. Tính năng quan sát có bỏ lỡ adapter hoặc xử lý nhiều luồng không?
+1. Up to which checkpoint is it slow: worker consume, worker produce, or notifier consume?
+2. Did input throughput increase or did payloads grow larger?
+3. On which topic/group/partition is lag concentrated?
+4. Does the worker show errors, retries, CPU/memory pressure, or abnormal dependencies?
+5. Are there relevant platform limits in the broker/queue integration?
+6. Did observability miss an adapter or multi-threaded processing?
 
-Các kiểu bằng chứng dẫn tới hành động khác nhau:
+Different patterns of evidence lead to different actions:
 
-| Bằng chứng | Giả thuyết | Hành động cần đánh giá |
+| Evidence | Hypothesis | Action to evaluate |
 |---|---|---|
-| Input tăng, worker xử lý ổn nhưng không theo kịp | Thiếu capacity cho mức tải mới | Scale trong giới hạn partition và dependency |
-| Internal segment tăng cùng HTTP call chậm | Dependency sau consumer gây nghẽn | Điều tra API bên ngoài và retry budget |
-| Một partition lag cao, phần khác ổn | Key skew hoặc hot partition | Phân bố key và khả năng song song |
-| Consume vẫn đều, completed logs thiếu | Lỗi xử lý sau checkpoint | Code/error handling và kết quả nghiệp vụ |
-| Backlog giảm, DLQ tăng | Đang đẩy lỗi khỏi đường chính | Lỗi payload/logic và kế hoạch xử lý DLQ |
+| Input increases, worker handles items steadily but cannot keep up | Insufficient capacity for the new load | Scale within partition and dependency limits |
+| Internal segment rises alongside slow HTTP calls | Post-consumer dependency bottleneck | Investigate external API and retry budget |
+| One partition has high lag, others are healthy | Key skew or hot partition | Key distribution and parallelism options |
+| Consumes remain steady, completed logs are missing | Post-checkpoint processing failures | Code/error handling and business outcomes |
+| Backlog drops while DLQ rises | Errors are being shunted off the main path | Payload/logic errors and DLQ handling plan |
 
-Kafka broker/consumer integration hoặc managed-service integration bổ sung sức khỏe nền tảng; khả năng lag và các metric khác cần được kiểm tra theo đường thu thực tế. DSM app instrumentation không thay mọi integration của broker. [Kafka deployment integrations](https://docs.datadoghq.com/data_streams/setup/technologies/kafka/#supported-kafka-deployments).
+Kafka broker/consumer integrations or managed-service integrations add platform health visibility; lag availability and other metrics should be verified against the actual collection path. DSM app instrumentation does not replace every broker integration. [Kafka deployment integrations](https://docs.datadoghq.com/data_streams/setup/technologies/kafka/#supported-kafka-deployments).
 
-Sau thay đổi, xác nhận dữ liệu đang tiếp tục hoàn tất, latency về baseline và backlog được xử lý đúng. Throughput về 0 có thể làm một chart nhìn yên, nhưng không phải tiêu chí phục hồi nếu hệ thống ngừng tiêu thụ.
+After making a change, verify that data continues completing, latency returns to baseline, and backlog drains properly. Throughput dropping to 0 can make a chart look quiet, but it is not a recovery criterion if the system has stopped consuming.
 
-## 14. Cảnh báo, quyền dữ liệu và chi phí
+## 14. Alerting, Data Access, and Cost
 
-Chọn mốc đầu/cuối trước khi đặt ngưỡng pathway latency. Nếu mục tiêu là thời gian từ lúc nhận yêu cầu đến khi dữ liệu sẵn sàng cho người dùng, một DSM checkpoint tới consume có thể chỉ bao một phần mục tiêu. Bổ sung metric kết quả nghiệp vụ cho phần còn lại.
+Choose start and end milestones before setting pathway latency thresholds. If the goal is time from request acceptance until data is ready for the user, a DSM checkpoint ending at consume may cover only part of the objective. Supplement with business outcome metrics for the remainder.
 
-Một bộ cảnh báo có ích có thể bao gồm:
+A useful set of alerts may include:
 
-- Latency của pathway quan trọng vượt baseline đủ lâu.
-- Lag/backlog tăng bền vững trong group/queue cần theo dõi.
-- Consumer không hoạt động trong khi vẫn có input hoặc backlog.
-- Lỗi cuối cùng hoặc DLQ tăng cần người xử lý.
+- Critical pathway latency exceeding baseline for long enough.
+- Lag/backlog growing steadily in a monitored group/queue.
+- Consumer inactive while input or backlog remains present.
+- Final failures or DLQ growth requiring human intervention.
 
-Dùng templates và metric hiện có làm điểm xuất phát, rồi chỉnh scope, cửa sổ, missing-data behavior và lượng traffic tối thiểu cho pipeline. Một threshold cho mọi topic có thể tạo nhiều cảnh báo không có hành động rõ ràng.
+Use existing templates and metrics as a starting point, then tune scope, evaluation windows, missing-data behavior, and minimum traffic thresholds for the pipeline. A single threshold across every topic can generate noisy alerts with no clear action.
 
-Giữ tags có tập giá trị hữu hạn như `env`, `service`, technology, topic/group được quản lý. Event ID, run ID, customer ID và payload đầy đủ phù hợp hơn với dữ liệu điều tra có chọn lọc; không đưa chúng thành service name hoặc metric dimensions tăng vô hạn.
+Keep tags to bounded value sets such as `env`, `service`, technology, and managed topic/group names. Event IDs, run IDs, customer IDs, and full payloads belong in selective investigation data; do not turn them into service names or unbounded metric dimensions.
 
-Không cần bật tính năng xem/capture message body chỉ để quan sát topology, kích thước và độ trễ. Kiểm tra các tính năng thu payload riêng nếu được sử dụng, cùng quyền xem và vòng đời dữ liệu. Tên topic, group hoặc metadata cũng không nên chứa secret hay thông tin khách hàng.
+You do not need to enable message body capture/viewing just to observe topology, payload size, and latency. Review dedicated payload-collection features separately if used, along with viewing permissions and data retention. Topic names, group names, and metadata should also not contain secrets or customer information.
 
-Context observability làm thay đổi metadata vận chuyển; xem giới hạn kích thước, schema và adapter cần bảo toàn nó. Đo overhead và telemetry volume khi mở rộng từ lab sang pipeline lớn. Thay đổi sampling/collection tạm thời cần được ghi lại và khôi phục theo mục tiêu vận hành.
+Observability context modifies transport metadata; check size limits, schemas, and adapters that must preserve it. Measure overhead and telemetry volume when scaling from a lab to a large pipeline. Temporary sampling or collection changes should be documented and reverted according to operational goals.
 
-## 15. Hoàn thành bài thực hành bằng một hợp đồng quan sát
+## 15. Completing the Lab with an Observability Contract
 
-Với lab Kafka, lưu cả cấu hình và bằng chứng:
+For the Kafka lab, record both configuration and evidence:
 
 ```text
-Môi trường / Datadog site:
+Environment / Datadog site:
 Runtime / SDK / client / Agent versions:
-Producer và consumer service identities:
-Cluster endpoint, topic và group lab:
-Số event phát và delivery đã xác nhận:
-Số event completed theo run ID:
-Mốc produce/consume/complete được định nghĩa:
-Pathway type, start và end đang xem:
-Throughput, lag và latency đã quan sát:
-Khác biệt baseline với worker delay:
-Những phần chưa có metric hoặc đang xấp xỉ:
-Tín hiệu logs/traces/broker dùng để đối chiếu:
-Cấu hình tạm thời và tài nguyên cần dọn:
+Producer and consumer service identities:
+Lab cluster endpoint, topic, and group:
+Events emitted and confirmed deliveries:
+Events completed by run ID:
+Defined produce/consume/complete milestones:
+Pathway type, start, and end observed:
+Observed throughput, lag, and latency:
+Difference between baseline and worker delay run:
+Segments lacking metrics or approximated:
+Logs/traces/broker signals used for correlation:
+Temporary configurations and resources to clean up:
 ```
 
-Kết thúc bằng việc dừng đúng process lab, kiểm tra offsets/backlog theo phạm vi thử và gỡ tài nguyên do bạn sở hữu khi không dùng nữa. Không xóa topic hoặc reset group dùng chung để làm dashboard trở về 0.
+Finish by cleanly stopping the lab processes, verifying offsets/backlog within the test scope, and removing resources you own when no longer needed. Do not delete shared topics or reset shared groups just to make a dashboard return to 0.
 
-Bạn đạt mục tiêu khi đọc được đường producer–queue–consumer, giải thích đúng latency giữa các checkpoint và dùng lag/throughput để chọn chặng điều tra tiếp. Kết quả nghiệp vụ, retry và thời điểm hoàn tất vẫn có bằng chứng riêng; nhờ đó một pipeline trông “đang chạy” không bị nhầm với một hệ thống đã giao công việc đúng hạn cho người dùng.
+You have met the objective when you can read the producer–queue–consumer path, accurately explain latency between checkpoints, and use lag/throughput to choose the next segment to investigate. Business outcomes, retries, and completion times still have their own evidence; keeping that distinction prevents mistaking a pipeline that looks "running" for a system delivering work on time to users.

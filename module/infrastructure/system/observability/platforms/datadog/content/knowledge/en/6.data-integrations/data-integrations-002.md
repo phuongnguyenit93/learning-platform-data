@@ -1,98 +1,98 @@
-# Kích hoạt integration và xác minh dữ liệu thực sự được nhận
+# Activating an Integration and Verifying Data Is Actually Received
 
-Một integration có thể đã được thêm vào organization nhưng chưa thu được dữ liệu. Dashboard đi kèm cũng có thể xuất hiện trước khi nguồn được cấu hình đúng. Vì vậy, cần phân biệt trạng thái cài đặt hoặc kết nối với bằng chứng telemetry mới đã đến Datadog.
+An integration may already be added to an organization without collecting any data yet. Accompanying dashboards can also appear before the source is properly configured. Therefore, you must distinguish installation or connection status from evidence that fresh telemetry has arrived in Datadog.
 
-Bài học xây dựng một quy trình chung, sau đó áp dụng vào HTTP Check: Agent gọi một endpoint được giao, tạo tín hiệu về khả năng đáp ứng và thời gian phản hồi, rồi bạn kiểm chứng đúng dữ liệu ở Datadog.
+This lesson builds a general workflow, then applies it to HTTP Check: the Agent calls an assigned endpoint, generates availability and response time signals, and you verify the exact data in Datadog.
 
-## 1. Xác định loại integration trước khi kích hoạt
+## 1. Identify the integration type before activating
 
-Datadog có những kiểu kết nối khác nhau, gồm Agent-based integrations, integrations dùng xác thực với dịch vụ bên ngoài và integrations thông qua thư viện. Cách cài và cấu hình phụ thuộc kiểu kết nối. [Introduction to Integrations](https://docs.datadoghq.com/getting_started/integrations/)
+Datadog has different connection types, including Agent-based integrations, integrations using authentication with external services, and integrations via libraries. Installation and configuration depend on the connection type. [Introduction to Integrations](https://docs.datadoghq.com/getting_started/integrations/)
 
-| Loại đường thu | Nơi cần chú ý | Ví dụ câu hỏi |
+| Collection path type | Where to pay attention | Example question |
 |---|---|---|
-| Qua Agent | Gói check, cấu hình instance, nguồn mà Agent truy cập | Agent có đọc được trạng thái dịch vụ không? |
-| Qua tài khoản hoặc API nhà cung cấp | Kết nối, quyền, phạm vi tài khoản và tài nguyên | Tích hợp có quyền đọc đúng tài nguyên không? |
-| Qua thư viện ứng dụng | Cài thư viện, khởi tạo, cấu hình và đường xuất | Tiến trình có thực sự phát telemetry không? |
+| Via Agent | Check package, instance config, source accessed by Agent | Can the Agent read the service status? |
+| Via provider account or API | Connection, permissions, account and resource scope | Does the integration have permission to read the right resources? |
+| Via application library | Library install, initialization, config, and export path | Is the process actually emitting telemetry? |
 
-Không áp dụng quy trình sửa tệp conf.d cho mọi integration. Ngược lại, bấm một mục trong giao diện không tự cấu hình một endpoint riêng mà chỉ Agent trong mạng nội bộ tiếp cận được.
+Do not apply the `conf.d` file-editing workflow to every integration. Conversely, clicking an item in the UI does not automatically configure a private endpoint reachable only by an Agent on an internal network.
 
-## 2. “Đã bật” có thể chỉ là một chặng
+## 2. "Enabled" may be only one stage
 
-Một chuỗi kiểm chứng hữu ích:
+A useful verification chain:
 
 ```mermaid
 flowchart LR
-    A[Chọn integration] --> B[Cài hoặc kết nối thành phần cần thiết]
-    B --> C[Cấu hình đúng nguồn]
-    C --> D[Truy cập và thu được tín hiệu]
-    D --> E[Xuất dữ liệu]
-    E --> F[Truy vấn dữ liệu mới trong Datadog]
+    A[Select integration] --> B[Install or connect required components]
+    B --> C[Configure the right source]
+    C --> D[Access and collect signals]
+    D --> E[Export data]
+    E --> F[Query fresh data in Datadog]
 ```
 
-Mỗi chặng có một loại bằng chứng:
+Each stage has a type of evidence:
 
-| Chặng | Bằng chứng |
+| Stage | Evidence |
 |---|---|
-| Thành phần đã có | Gói, thư viện hoặc kết nối phù hợp được xác nhận |
-| Cấu hình được nhận | Instance hoặc phạm vi nguồn xuất hiện đúng |
-| Thu thành công | Kết quả thực thi và trạng thái nguồn |
-| Gửi thành công | Không có lỗi chặn ở tuyến xuất liên quan |
-| Nhận đúng | Có dữ liệu mới trong đúng site, organization và phạm vi truy vấn |
+| Component present | Appropriate package, library, or connection is confirmed |
+| Configuration recognized | Instance or source scope appears correctly |
+| Collection succeeded | Execution result and source status |
+| Sending succeeded | No blocking errors in the relevant export path |
+| Received properly | Fresh data present in the right site, organization, and query scope |
 
-Một tài nguyên giao diện được tạo không tự chứng minh các chặng sau đã hoàn tất.
+A UI resource being created does not by itself prove subsequent stages have completed.
 
-## 3. Đọc trang integration theo mục tiêu
+## 3. Read the integration page with a goal
 
-Trước khi cấu hình, xác định từ tài liệu chính thức:
+Before configuring, determine from the official documentation:
 
-1. **Installation:** thành phần đã đi kèm Agent hay cần cài thêm?
-2. **Configuration:** nguồn nào cần khai báo và quyền nào cần có?
-3. **Data Collected:** metrics, events hoặc service checks nào được tạo?
-4. **Validation:** cách kiểm tra tại nguồn thu?
-5. **Troubleshooting:** lỗi thường nằm ở đâu?
+1. **Installation:** Is the component bundled with the Agent or does it need separate installation?
+2. **Configuration:** Which source must be declared and which permissions are required?
+3. **Data Collected:** Which metrics, events, or service checks are produced?
+4. **Validation:** How to verify at the collector?
+5. **Troubleshooting:** Where do common errors lie?
 
-Ghi tên check và tên tín hiệu dự kiến. Tên sản phẩm hiển thị trong danh mục có thể khác tên dùng ở CLI.
+Record the check name and expected signal names. The product name displayed in the catalog may differ from the name used in the CLI.
 
-Không đoán metric từ tên integration. Nếu integration tạo service check, việc tìm một metric không tồn tại sẽ dẫn bạn sang hướng điều tra sai.
+Do not guess metric names from the integration name. If the integration produces a service check, searching for a non-existent metric will lead your investigation in the wrong direction.
 
-## 4. Tình huống thực hành: HTTP Check
+## 4. Hands-on scenario: HTTP Check
 
-HTTP Check kiểm tra endpoint HTTP cục bộ hoặc từ xa và có thể gửi thời gian phản hồi. Check này đi kèm gói Agent; cấu hình instance được đặt trong http_check.d/conf.yaml, sau đó xác minh http_check trong trạng thái Agent. [HTTP Check](https://docs.datadoghq.com/integrations/http_check/)
+HTTP Check tests local or remote HTTP endpoints and can submit response times. This check comes bundled with the Agent package; instance configuration is placed in `http_check.d/conf.yaml`, then `http_check` is verified in Agent status. [HTTP Check](https://docs.datadoghq.com/integrations/http_check/)
 
-### 4.1. Điều kiện đầu vào
+### 4.1. Input prerequisites
 
-Chuẩn bị:
+Prepare:
 
-- Một Agent đã gửi được dữ liệu cơ bản.
-- Một endpoint kiểm tra được phép truy cập định kỳ.
-- Địa chỉ có thể tiếp cận từ môi trường Agent.
-- Quyền chỉnh integration trên host hoặc nguồn quản lý tương ứng.
-- Quyền xem dữ liệu ở organization đích.
-- Một tên và tag riêng cho instance thử.
+- An Agent already sending baseline data.
+- A test endpoint permitted to be accessed periodically.
+- An address reachable from the Agent's environment.
+- Permission to edit integrations on the host or corresponding management source.
+- Permission to view data in the destination organization.
+- A dedicated name and tag for the test instance.
 
-Ví dụ dùng:
+Example used:
 
 ```text
 http://127.0.0.1:8080/health
 ```
 
-Địa chỉ này chỉ phù hợp khi endpoint thực sự nằm trong không gian mạng mà Agent hiểu là localhost. Nếu Agent ở container hoặc trên máy khác, thay bằng địa chỉ phù hợp từ chính nơi Agent chạy.
+This address is only appropriate when the endpoint truly resides in the network namespace that the Agent understands as `localhost`. If the Agent is in a container or on another machine, substitute the appropriate address from where the Agent actually runs.
 
-### 4.2. Chọn endpoint không gây thay đổi nghiệp vụ
+### 4.2. Choose an endpoint that causes no business state changes
 
-Health endpoint nên là đường đọc trạng thái phù hợp với mục tiêu kiểm tra. Không chọn một URL tạo đơn hàng, xóa dữ liệu hoặc gửi thông báo rồi gọi lặp để kiểm chứng integration.
+A health endpoint should be a status-reading path suited to the test goal. Do not pick a URL that creates orders, deletes data, or sends notifications and call it repeatedly to verify an integration.
 
-Cũng cần hiểu endpoint đang kiểm tra điều gì. Một phản hồi khỏe của tiến trình chưa chắc xác nhận toàn bộ hành trình đăng ký khóa học hoặc mọi dịch vụ phụ thuộc.
+You also need to understand what the endpoint is checking. A healthy process response does not necessarily confirm the entire course enrollment journey or all dependent services.
 
-## 5. Khai báo cấu hình có phạm vi rõ
+## 5. Declare configuration with a clear scope
 
-Trên Linux, ví dụ tệp:
+On Linux, example file:
 
 ```text
 /etc/datadog-agent/conf.d/http_check.d/conf.yaml
 ```
 
-Nội dung minh họa:
+Illustrative content:
 
 ```yaml
 init_config:
@@ -109,276 +109,276 @@ instances:
       - probe:learning-api-health-lab
 ```
 
-Các tùy chọn timeout, mã phản hồi mong đợi, thu thời gian và tags được mô tả trong mẫu cấu hình chính thức. Tùy chọn phải phù hợp phiên bản integration đang dùng. [HTTP Check Configuration Example](https://github.com/DataDog/integrations-core/blob/master/http_check/datadog_checks/http_check/data/conf.yaml.example)
+Options for timeout, expected status code, response time collection, and tags are described in the official configuration example. Options must match the integration version in use. [HTTP Check Configuration Example](https://github.com/DataDog/integrations-core/blob/master/http_check/datadog_checks/http_check/data/conf.yaml.example)
 
-Đây là cấu hình cho một endpoint thực hành; thay URL theo nguồn được giao. Không thêm bản sao nếu đã có một instance kiểm tra cùng nguồn.
+This is configuration for a practice endpoint; replace the URL with your assigned source. Do not add a duplicate if an instance checking the same source already exists.
 
-### 5.1. Ý nghĩa các quyết định
+### 5.1. Meaning of the decisions
 
-| Thành phần | Mục đích |
+| Field | Purpose |
 |---|---|
-| name | Nhận diện instance cấu hình |
-| url | Nguồn thực sự được Agent gọi |
-| timeout | Giới hạn chờ của lần kiểm tra |
-| http_response_status_code | Tiêu chí phản hồi phù hợp bài thử |
-| collect_response_time | Thu tín hiệu thời gian phản hồi |
-| env và service | Đặt kết quả vào ngữ cảnh vận hành |
-| probe | Phân biệt nguồn kiểm tra thực hành |
+| `name` | Identifies the configured instance |
+| `url` | Actual source called by the Agent |
+| `timeout` | Wait limit for the check attempt |
+| `http_response_status_code` | Expected response criterion for the test |
+| `collect_response_time` | Collects the response time signal |
+| `env` and `service` | Places results in operational context |
+| `probe` | Distinguishes the practice check source |
 
-Probe là tag do bài học đặt để truy vấn rõ phạm vi, không phải một trường bắt buộc của HTTP Check.
+`probe` is a tag defined by this lesson to query a clear scope, not a mandatory field of HTTP Check.
 
-Nếu kiểm tra một dịch vụ từ xa, host của metric có thể là máy chạy Agent kiểm tra. Không suy ra máy gửi phép đo chính là máy cung cấp endpoint; hãy dùng ngữ cảnh probe và nguồn để đọc đúng ý nghĩa.
+If checking a remote service, the metric's host may be the machine running the checking Agent. Do not infer that the machine submitting the measurement is the machine providing the endpoint; use the `probe` and source context to read the meaning accurately.
 
-### 5.2. Thông tin xác thực và TLS
+### 5.2. Credentials and TLS
 
-Nếu endpoint dùng xác thực hoặc HTTPS, cần cấu hình theo tài liệu và yêu cầu của môi trường. Không đưa bí mật vào tên instance, URL có thể hiển thị rộng hoặc tag.
+If the endpoint uses authentication or HTTPS, configure according to documentation and environment requirements. Do not put secrets into instance names, widely visible URLs, or tags.
 
-Một lỗi TLS cần được điều tra về chứng chỉ, tên truy cập và chuỗi tin cậy. Không mặc định bỏ kiểm tra TLS là cách hoàn tất integration.
+A TLS error should be investigated across certificate, hostname, and trust chain. Do not default to disabling TLS verification as a way to complete an integration.
 
-## 6. Áp dụng rồi kiểm tra tại Agent
+## 6. Apply and verify at the Agent
 
-Trên Linux dùng systemd:
+On Linux using systemd:
 
 ```bash
 sudo systemctl restart datadog-agent
 sudo datadog-agent status
 ```
 
-Để xem cấu hình và thử check, với tài khoản Agent đã xác nhận là dd-agent:
+To view configuration and test the check, with the Agent account confirmed as `dd-agent`:
 
 ```bash
 sudo -u dd-agent -- datadog-agent configcheck
 sudo -u dd-agent -- datadog-agent check http_check
 ```
 
-Dùng lệnh quản lý dịch vụ và danh tính phù hợp với nền tảng thực tế.
+Use service management commands and identities suited to the actual platform.
 
-Status, configcheck và check phục vụ các mục tiêu khác nhau: xem trạng thái, xem cấu hình đã nạp và thực thi check được chỉ định. [Agent Commands](https://docs.datadoghq.com/agent/configuration/agent-commands/)
+`status`, `configcheck`, and `check` serve different purposes: viewing status, viewing loaded configuration, and executing the specified check. [Agent Commands](https://docs.datadoghq.com/agent/configuration/agent-commands/)
 
-### 6.1. Cấu hình có được nhận không?
+### 6.1. Was the configuration picked up?
 
-Trong kết quả liên quan, xác nhận:
+In the relevant output, confirm:
 
-- Có http_check.
-- Đúng instance.
-- URL đúng.
-- Tag đúng.
-- Không có instance trùng ngoài dự định.
-- Không có lỗi cấu hình chặn.
+- `http_check` is present.
+- Correct instance.
+- Correct URL.
+- Correct tags.
+- No unintended duplicate instances.
+- No blocking configuration errors.
 
-Nếu cấu hình chưa được nhận, chưa cần điều tra metric tại dashboard. Hãy sửa đúng nguồn cấu hình và cách áp dụng.
+If the configuration has not been picked up, do not investigate metrics in dashboards yet. Fix the configuration source and how it is applied.
 
-### 6.2. Check thực thi được không?
+### 6.2. Can the check execute?
 
-Đọc kết quả theo từng instance.
+Read results per instance.
 
-Có hai loại kết luận cần tách:
+There are two types of conclusions to separate:
 
-- Collector chạy được và tạo một kết quả báo endpoint không đáp ứng yêu cầu.
-- Collector không chạy được do lỗi cấu hình hoặc thành phần.
+- The collector ran and produced a result reporting that the endpoint did not meet requirements.
+- The collector could not run due to a configuration or component error.
 
-Một service check báo trạng thái xấu có thể là dữ liệu đúng về nguồn, không phải bằng chứng integration chưa hoạt động.
+A service check reporting a bad status can be accurate data about the source, not proof that the integration is not working.
 
-### 6.3. Thử thủ công có giới hạn gì?
+### 6.3. What are the limits of a manual test?
 
-Một lần check thủ công không chứng minh dịch vụ đã chạy đúng theo lịch. Tiến trình thử có thể khác ngữ cảnh quyền hoặc thời điểm với dịch vụ.
+A manual check run does not prove the service runs properly on schedule. The test process may differ in permission context or timing from the service.
 
-Sau khi thử, quay lại status của Agent đang chạy và xác nhận dữ liệu mới tại Datadog.
+After testing, return to the running Agent's `status` and confirm fresh data in Datadog.
 
-Không chạy một check có nhiều instance ngoài phạm vi được giao chỉ để xem có gì xảy ra. Lần thực thi có thể tạo yêu cầu đến các nguồn đã khai báo.
+Do not run a check that has many instances outside your assigned scope just to see what happens. Execution can send requests to all declared sources.
 
-## 7. Xác minh dữ liệu mới trong Datadog
+## 7. Verify fresh data in Datadog
 
-### 7.1. Chọn đúng phạm vi
+### 7.1. Choose the right scope
 
-Mở đúng site và organization. Chọn thời gian bao quanh lúc áp dụng cấu hình, với múi giờ rõ ràng.
+Open the right site and organization. Select a time range around when the configuration was applied, with a clear timezone.
 
-Bắt đầu từ tên tín hiệu đã xác định trong Data Collected, không từ một dashboard tổng quát chưa rõ bộ lọc.
+Start from the signal name identified in Data Collected, not from a general dashboard with unclear filters.
 
-### 7.2. Xem thời gian phản hồi
+### 7.2. View response time
 
-HTTP Check cung cấp metric network.http.response_time với đơn vị giây. Khi không nhận được phản hồi, không nên mặc định metric thời gian phản hồi vẫn có một giá trị mới để xem. [HTTP Check](https://docs.datadoghq.com/integrations/http_check/)
+HTTP Check provides the metric `network.http.response_time` in seconds. When no response is received, you should not assume the response time metric still has a fresh value to view. [HTTP Check](https://docs.datadoghq.com/integrations/http_check/)
 
-Truy vấn minh họa:
+Illustrative query:
 
 ```text
 avg:network.http.response_time{env:staging,service:learning-api,probe:learning-api-health-lab}
 ```
 
-Nếu có nhiều Agent cùng kiểm tra, có thể cần nhóm hoặc lọc thêm host để phân biệt vị trí đo.
+If multiple Agents perform the check, you may need to group or filter by `host` to distinguish measurement locations.
 
-Kiểm tra:
+Check:
 
-1. Có điểm dữ liệu sau mốc triển khai.
-2. Tag probe đúng.
-3. Giá trị có đơn vị phù hợp.
-4. Dữ liệu tiếp tục cập nhật theo thiết kế.
-5. Không vô tình trộn một probe cũ có tên gần giống.
+1. There are data points after the deployment timestamp.
+2. The `probe` tag is correct.
+3. Values have the expected unit.
+4. Data continues updating as designed.
+5. You did not accidentally mix in an old probe with a similar name.
 
-### 7.3. Xem service check
+### 7.3. View the service check
 
-HTTP Check có service check http.can_connect. Hãy tìm nó trong công cụ xem hoặc cấu hình cảnh báo phù hợp, rồi giới hạn theo tag của instance thực hành.
+HTTP Check has the service check `http.can_connect`. Find it in the appropriate viewer or alert configuration, then scope it by the tag of the practice instance.
 
-Không nhầm:
-
-```text
-http.can_connect          -> service check
-network.http.response_time -> metric thời gian
-```
-
-Tên gần nhau không đồng nghĩa cùng loại dữ liệu. Cách truy vấn và cách dùng trong monitor cần phù hợp với từng loại.
-
-### 7.4. Có dữ liệu xấu vẫn có thể là nhận dữ liệu thành công
-
-Giả sử endpoint trả mã ngoài tiêu chí đã cấu hình. Service check có thể phản ánh trạng thái không đạt.
-
-Khi đó, kết luận đúng có thể là:
-
-- Integration đã nhận và gửi kết quả.
-- Endpoint chưa đạt điều kiện kiểm tra.
-- Cần xử lý nguyên nhân ở nguồn hoặc sửa tiêu chí nếu tiêu chí không đúng mục tiêu.
-
-Không sửa trạng thái bằng cách mở rộng mọi mã phản hồi được chấp nhận mà chưa hiểu hành vi endpoint.
-
-## 8. Xác nhận tính liên tục và độ mới
-
-Một metric có trong danh sách gợi ý chưa chứng minh lần triển khai hiện tại hoạt động. Đó có thể là dữ liệu từ cấu hình cũ.
-
-Quy trình đề xuất:
-
-1. Ghi thời điểm áp dụng.
-2. Xác định điểm mới trong phạm vi đó.
-3. Quan sát ở một thời điểm tiếp theo.
-4. Xác nhận dữ liệu tiến lên.
-5. Đối chiếu Agent và tag nguồn.
-
-Không yêu cầu một con số phải thay đổi rõ mới coi là dữ liệu mới. Endpoint nhẹ có thể có thời gian phản hồi tương đối ổn định.
-
-Ngược lại, đừng coi đường biểu đồ còn được hiển thị là bằng chứng nguồn còn hoạt động; cần hiểu thời gian điểm dữ liệu và cách trình bày khoảng trống.
-
-## 9. Nếu integration dùng API cloud thay vì Agent
-
-Quy trình kiểm chứng vẫn có cùng logic nhưng bằng chứng đổi vị trí.
-
-| Với Agent-based integration | Với tích hợp tài khoản hoặc API |
-|---|---|
-| Xem cấu hình instance | Xem tài khoản, dự án và phạm vi nguồn |
-| Kiểm tra quyền truy cập của Agent | Kiểm tra quyền của kết nối nhà cung cấp |
-| Chạy check có mục tiêu | Xem trạng thái đồng bộ hoặc thông báo lỗi được cung cấp |
-| Xem trạng thái collector | Xem trạng thái kết nối và thu dữ liệu |
-| Truy vấn dữ liệu mới | Truy vấn đúng tài nguyên, vùng và loại tín hiệu |
-
-Không tự mở rộng quyền đến toàn bộ tài khoản cloud khi chỉ thiếu một tín hiệu. Cần biết dữ liệu yêu cầu quyền gì, nguồn nào đang thiếu và giới hạn của sản phẩm.
-
-Một tài nguyên xuất hiện trong inventory chưa chắc có mọi metric được mong đợi. Đọc phạm vi dữ liệu thực sự của integration.
-
-## 10. Dashboard có sẵn là công cụ hỗ trợ
-
-Một dashboard đi kèm integration có thể giúp khám phá dữ liệu nhanh, nhưng thường chứa những giả định về metric, tag và nguồn.
-
-Nếu dashboard trống:
-
-1. Kiểm tra dữ liệu bằng truy vấn tối thiểu.
-2. Đối chiếu bộ lọc môi trường, instance và host.
-3. Xem metric đó có thuộc phạm vi đã bật không.
-4. Kiểm tra khoảng thời gian.
-5. Kiểm tra quyền của người xem.
-
-Không đổi nguồn thu chỉ vì một widget có bộ lọc không phù hợp. Cũng không coi việc mở được dashboard là bằng chứng integration đã nhận dữ liệu.
-
-Sau khi xác minh tuyến cơ bản, có thể lưu góc nhìn phù hợp và tạo monitor có mục tiêu vận hành riêng.
-
-## 11. Bảng chẩn đoán
-
-| Dấu hiệu | Lớp nên kiểm tra |
-|---|---|
-| Không thấy check trong Agent | Thành phần cài, tên check, cấu hình nạp |
-| Có cấu hình nhưng sai endpoint | Nguồn quản lý và giá trị được triển khai |
-| Connection refused | Địa chỉ, cổng, trạng thái nguồn và không gian mạng |
-| Timeout | Kết nối, nguồn chậm, proxy và giới hạn chờ |
-| Lỗi xác thực | Bí mật và quyền phía nguồn |
-| Kết quả check báo nguồn không đạt | Tiêu chí và trạng thái thực của endpoint |
-| Check tốt nhưng không thấy metric | Đường gửi, tên metric, tag, thời gian và quyền |
-| Có metric nhưng thiếu service check | Loại tín hiệu, bộ lọc và vị trí tìm |
-| Có dữ liệu nhưng thuộc môi trường sai | Cấu hình tag tại các lớp |
-| Có hai nguồn giống nhau | Instance trùng hoặc nhiều Agent cùng đo |
-
-Đi từ bằng chứng cụ thể. Một lỗi trên endpoint nguồn khác với lỗi kết nối từ Agent đến Datadog.
-
-## 12. Tránh thu trùng và đo sai ý nghĩa
-
-Nếu nhiều Agent kiểm tra cùng một URL, kết quả có thể phản ánh nhiều vị trí đo hợp lệ. Nhưng nếu không biết điều đó, một phép trung bình có thể trộn các điều kiện mạng khác nhau.
-
-Trước khi nhân rộng, xác định:
-
-- Cần một hay nhiều vị trí kiểm tra?
-- Tag nào phân biệt vị trí?
-- Ai sở hữu các instance?
-- Dashboard cần tổng hợp theo cách nào?
-- Monitor cần phản ứng với một vị trí hay toàn bộ?
-
-Không gỡ một nguồn chỉ vì thấy cùng URL nếu hai nguồn được thiết kế để quan sát hai đường mạng khác nhau. Ngược lại, không giữ các bản sao ngoài dự định mà không có trách nhiệm vận hành.
-
-Với một integration nhiều metrics, chỉ bật những tùy chọn phục vụ câu hỏi cần trả lời. Mở rộng dữ liệu cần đi cùng quản lý quyền, tài nguyên và phạm vi.
-
-## 13. Tiêu chí nghiệm thu một integration
-
-| Tiêu chí | Bằng chứng cần có |
-|---|---|
-| Đúng mục tiêu | Nguồn và câu hỏi vận hành được mô tả |
-| Đúng cách kết nối | Agent, API hoặc thư viện phù hợp |
-| Cấu hình có hiệu lực | Instance hoặc tài khoản nguồn được xác nhận |
-| Quyền đủ | Thu được dữ liệu bằng danh tính thực tế |
-| Dữ liệu mới | Có điểm hoặc sự kiện sau mốc triển khai |
-| Ngữ cảnh đúng | Host, tài nguyên, môi trường và sở hữu phù hợp |
-| Ý nghĩa đúng | Phân biệt trạng thái nguồn với trạng thái collector |
-| Duy trì được | Có nguồn quản lý, người phụ trách và cách thay bí mật |
-| Giới hạn rõ | Nêu loại dữ liệu hoặc chức năng chưa triển khai |
-
-Một kết quả “integration đã installed” chưa đủ cho bảng này.
-
-## 14. Bài tập thực hành
-
-1. Chọn HTTP Check hoặc một integration được giao.
-2. Đọc cách cài, cấu hình, dữ liệu tạo và bước validation.
-3. Ghi nguồn, vị trí collector và tên tín hiệu dự kiến.
-4. Thiết lập một instance có tag riêng.
-5. Áp dụng cấu hình.
-6. Kiểm tra cấu hình và thực thi tại nguồn thu.
-7. Truy vấn dữ liệu mới ở Datadog.
-8. Đối chiếu ít nhất hai thời điểm.
-9. Ghi trạng thái nguồn và giới hạn kết luận.
-10. Bàn giao cấu hình và trách nhiệm.
-
-Nếu có yêu cầu thử trạng thái lỗi, chỉ dùng nguồn thử được phép và phương pháp đã được giao. Không làm gián đoạn một endpoint nghiệp vụ để chứng minh integration có thể báo lỗi.
-
-Báo cáo đề xuất:
+Do not confuse:
 
 ```text
-Integration và kiểu kết nối:
-Nguồn hoặc instance:
-Vị trí thu thập:
-Thông tin cấu hình không chứa bí mật:
-Thời điểm áp dụng:
-Bằng chứng cấu hình:
-Bằng chứng thực thi:
-Tín hiệu và truy vấn kiểm chứng:
-Dữ liệu mới:
-Trạng thái nguồn:
-Chủ sở hữu và giới hạn:
+http.can_connect           -> service check
+network.http.response_time -> time metric
 ```
 
-## 15. Tự kiểm tra kiến thức
+Similar names do not mean the same data type. Querying and usage in monitors must match each type.
 
-1. Vì sao thêm integration trong giao diện chưa đủ chứng minh có dữ liệu?
-2. Ba kiểu đường thu phổ biến khác nhau ở vị trí cấu hình nào?
-3. Data Collected giúp tránh lỗi điều tra nào?
-4. Vì sao localhost phải được hiểu từ nơi Agent chạy?
-5. Một check thực thi thành công nhưng báo endpoint không khỏe có phải là lỗi cài integration không?
-6. Service check khác metric thời gian phản hồi ở đâu?
-7. Vì sao cần điểm dữ liệu mới sau mốc triển khai?
-8. Dashboard trống cần được kiểm tra bằng những bước nào?
-9. Khi nào nhiều Agent kiểm tra cùng URL là hợp lệ?
-10. Những bằng chứng nào đủ để nghiệm thu một integration?
+### 7.4. Bad data can still mean successful data reception
 
-Kích hoạt integration là bắt đầu một tuyến dữ liệu. Chỉ khi bạn xác nhận được cấu hình, thực thi, ngữ cảnh và dữ liệu mới tại đích, tuyến đó mới có cơ sở để phục vụ dashboard, điều tra và cảnh báo.
+Suppose the endpoint returns a status code outside the configured criterion. The service check may reflect a failing state.
+
+In that case, the right conclusions may be:
+
+- The integration received and sent the result.
+- The endpoint has not met the check condition.
+- You need to address the cause at the source or fix the criterion if the criterion does not match the goal.
+
+Do not fix the status by widening accepted response codes to everything without understanding endpoint behavior.
+
+## 8. Confirm continuity and freshness
+
+A metric appearing in the autocomplete list does not prove the current deployment is working. That could be data from an old configuration.
+
+Recommended workflow:
+
+1. Record the time of application.
+2. Identify fresh points within that scope.
+3. Observe at a subsequent point in time.
+4. Confirm data progresses forward.
+5. Cross-check Agent and source tags.
+
+Do not require a number to change visibly to count as fresh data. A lightweight endpoint may have relatively stable response times.
+
+Conversely, do not treat a still-rendered chart line as proof the source is still active; understand data point timestamps and gap rendering.
+
+## 9. If the integration uses a cloud API instead of an Agent
+
+The verification workflow follows the same logic, though the evidence moves location.
+
+| For Agent-based integration | For account or API integration |
+|---|---|
+| Inspect instance configuration | Inspect account, project, and source scope |
+| Check Agent access permissions | Check provider connection permissions |
+| Run a targeted check | Check sync status or provided error messages |
+| Check collector status | Check connection and data collection status |
+| Query fresh data | Query the right resource, region, and signal type |
+
+Do not automatically expand permissions to the entire cloud account just because one signal is missing. Know what permission the data requires, which source is missing, and product limitations.
+
+A resource appearing in inventory does not guarantee it has every expected metric. Read the integration's actual data scope.
+
+## 10. Out-of-the-box dashboards are a supporting tool
+
+A dashboard bundled with an integration helps explore data quickly, but often contains assumptions about metrics, tags, and sources.
+
+If a dashboard is empty:
+
+1. Verify data using a minimal query.
+2. Cross-check environment, instance, and host filters.
+3. Check whether that metric is within the enabled scope.
+4. Check the time range.
+5. Check viewer permissions.
+
+Do not alter the collection source just because a widget has an unsuitable filter. Also do not treat being able to open the dashboard as proof the integration has received data.
+
+Once the baseline path is verified, you can save an appropriate view and create monitors with specific operational goals.
+
+## 11. Diagnostic table
+
+| Symptom | Layer to inspect |
+|---|---|
+| Check not visible in Agent | Installed component, check name, loaded configuration |
+| Configuration present but wrong endpoint | Management source and deployed values |
+| Connection refused | Address, port, source state, and network namespace |
+| Timeout | Connectivity, slow source, proxy, and timeout limit |
+| Authentication error | Secrets and source-side permissions |
+| Check result reports failing source | Criterion and actual endpoint status |
+| Check healthy but metric missing | Sending path, metric name, tags, time, and permissions |
+| Metric present but service check missing | Signal type, filters, and search location |
+| Data present but in wrong environment | Tag configuration across layers |
+| Two identical sources present | Duplicate instances or multiple Agents measuring |
+
+Follow specific evidence. An error on the source endpoint differs from a connectivity error from the Agent to Datadog.
+
+## 12. Avoid duplicate collection and mismeasuring semantics
+
+If multiple Agents check the same URL, results may validly reflect multiple measurement locations. However, without knowing that, an average can blend different network conditions.
+
+Before scaling out, determine:
+
+- Are one or multiple check locations needed?
+- Which tag distinguishes locations?
+- Who owns the instances?
+- How should dashboards aggregate?
+- Should monitors react to one location or all?
+
+Do not remove a source just because you see the same URL if two sources are designed to observe two different network paths. Conversely, do not keep unintended duplicates without operational ownership.
+
+For an integration with many metrics, enable only options serving the questions you need to answer. Expanding data must go hand in hand with managing permissions, resources, and scope.
+
+## 13. Acceptance criteria for an integration
+
+| Criterion | Required evidence |
+|---|---|
+| Right goal | Source and operational question are described |
+| Right connection method | Appropriate Agent, API, or library |
+| Effective configuration | Instance or source account is confirmed |
+| Sufficient permissions | Data collected using the actual identity |
+| Fresh data | Data points or events exist after deployment timestamp |
+| Right context | Host, resource, environment, and ownership match |
+| Accurate meaning | Source status distinguished from collector status |
+| Maintainable | Has management source, owner, and secret rotation method |
+| Clear limits | States data types or features not yet deployed |
+
+An "integration installed" status is insufficient for this table.
+
+## 14. Practice exercise
+
+1. Choose HTTP Check or an assigned integration.
+2. Read installation, configuration, data collected, and validation steps.
+3. Record the source, collector location, and expected signal names.
+4. Set up an instance with a dedicated tag.
+5. Apply the configuration.
+6. Check configuration and execution at the collector.
+7. Query fresh data in Datadog.
+8. Cross-check at least two timestamps.
+9. Record source status and conclusion limits.
+10. Hand over configuration and ownership.
+
+If asked to test a failure state, only use an authorized test source and assigned method. Do not disrupt a business endpoint to prove an integration can report errors.
+
+Suggested report:
+
+```text
+Integration and connection type:
+Source or instance:
+Collection location:
+Non-secret configuration details:
+Time applied:
+Configuration evidence:
+Execution evidence:
+Signals and verification queries:
+Fresh data:
+Source status:
+Owner and limits:
+```
+
+## 15. Self-check questions
+
+1. Why is adding an integration in the UI not enough to prove data exists?
+2. Where do the three common collection path types differ in configuration location?
+3. What investigation mistake does Data Collected help avoid?
+4. Why must `localhost` be understood from where the Agent runs?
+5. Is a check executing successfully but reporting an unhealthy endpoint an integration installation error?
+6. How does a service check differ from a response time metric?
+7. Why are fresh data points after the deployment timestamp required?
+8. What steps should be used to inspect an empty dashboard?
+9. When is having multiple Agents check the same URL valid?
+10. What evidence is sufficient to accept an integration?
+
+Activating an integration starts a data pipeline. Only when you have verified configuration, execution, context, and fresh data at the destination does that path have a solid basis for dashboards, investigations, and alerts.

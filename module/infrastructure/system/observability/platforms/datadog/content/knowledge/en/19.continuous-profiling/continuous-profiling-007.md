@@ -1,45 +1,45 @@
-# Liên kết profile với service, version và trace
+# Connecting Profiles to Services, Versions, and Traces
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Một profile có thể chỉ ra đoạn code tiêu thụ nhiều CPU, nhưng để dùng phát hiện đó trong vận hành, bạn cần biết nó thuộc dịch vụ nào, phiên bản nào và hoạt động nào đang được điều tra. Nếu gán nhầm phiên bản hoặc toàn bộ profile của process cho một request, bạn có thể sửa đúng một hotspot nhưng sai nguyên nhân sự cố.
+A profile can point to code consuming high CPU, yet to use that finding operationally, you must know which service, which version, and which operation is under investigation. Attributing the wrong version or attributing an entire process profile to a single request can lead you to fix a real hotspot that is not the incident's cause.
 
-Liên kết profiles với APM trong Datadog bắt đầu từ định danh nhất quán, sau đó là phạm vi thời gian và khả năng tích hợp của runtime. Mục tiêu không chỉ là mở được hai màn hình cạnh nhau; bạn cần biết mỗi mối liên hệ chứng minh được điều gì.
+Connecting profiles with APM in Datadog starts with consistent identity tags, followed by time windows and runtime integration capabilities. The goal is not merely opening two screens side by side; you need to know what each link actually proves.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Thiết kế `service`, `env`, `version` để đối chiếu profiles với traces và metrics.
-- Phân biệt đối chiếu theo metadata với liên kết dựa trên context của trace/span.
-- Chọn đúng span và đúng version trong một distributed trace có nhiều dịch vụ.
-- Giải thích vì sao có profile nhưng không có trace tương ứng, hoặc có trace nhưng thiếu dữ liệu profiling.
-- Điều tra metadata sai, thiếu version, cửa sổ thời gian lệch và dữ liệu chưa đủ để quy thuộc.
-- Đánh giá một thay đổi bằng profile của đúng bản triển khai, cùng workload và kết quả vận hành.
+- Design `service`, `env`, and `version` tags to correlate profiles with traces and metrics.
+- Distinguish metadata-based correlation from trace/span context-based linking.
+- Select the right span and version inside a multi-service distributed trace.
+- Explain why a profile exists without a matching trace, or why a trace lacks profiling data.
+- Troubleshoot mismatched metadata, missing versions, misaligned time windows, and insufficient attribution data.
+- Evaluate a change using profiles from the exact deployed version, matching workload, and operational outcomes.
 
-Khả năng liên kết trực tiếp và mức chi tiết phụ thuộc ngôn ngữ, runtime, phiên bản tracer/profiler và cấu hình đang dùng. Bài này không giả định mọi ứng dụng có một cơ chế liên kết giống nhau.
+Direct linking capabilities and granularity depend on language, runtime, tracer/profiler versions, and configuration. This lesson does not assume every application shares the same linking mechanism.
 
-## 2. Ba mức liên hệ cần phân biệt
+## 2. Three Levels of Correlation to Distinguish
 
-Có thể xem việc liên kết theo ba mức bằng chứng:
+Correlation can be viewed as three levels of evidence:
 
-| Mức | Dữ liệu chung | Điều có thể nói | Điều chưa thể nói |
+| Level | Shared data | What you can state | What you cannot yet state |
 |---|---|---|---|
-| Cùng phạm vi logic | Service, env, version, thời gian | Profile và trace thuộc nhóm workload cần điều tra | Mọi CPU trong profile thuộc request đó |
-| Cùng phạm vi thực thi | Thêm process, instance hoặc metadata phù hợp nếu có | Đã thu hẹp đến tiến trình hoặc tài nguyên liên quan | Tất cả công việc trong process cùng thuộc một trace |
-| Liên kết được integration hỗ trợ | Context hoặc association theo khả năng runtime | Có dữ liệu profiling gắn với hoạt động theo cơ chế cụ thể | Đã ghi đầy đủ mọi stack của mọi lần thực thi |
+| Same logical scope | Service, env, version, time | Profile and trace belong to the workload group under investigation | All CPU in the profile belongs to that request |
+| Same execution scope | Also process, instance, or matching metadata if present | Narrowed to the relevant process or resource | All work in that process belongs to one trace |
+| Integration-supported linking | Context or association per runtime capability | Profiling data is tied to an operation via a specific mechanism | Every stack of every execution was recorded |
 
-Cùng tag và cùng thời gian là bằng chứng hữu ích để tìm khu vực cần xem. Nó không tự tạo ra quan hệ nhân quả cho từng mẫu CPU. Một process có thể đồng thời xử lý nhiều request, consumer, scheduler và công việc nền.
+Sharing tags and timestamps is useful evidence for narrowing where to look. It does not automatically establish causality for every CPU sample. One process can concurrently serve many requests, consumers, schedulers, and background tasks.
 
-Ngược lại, có liên kết trực tiếp từ APM không làm mất các giới hạn sampling. Hãy hiểu association đang áp dụng cho dữ liệu nào, cửa sổ nào và đơn vị nào trước khi diễn giải.
+Conversely, having a direct link from APM does not remove sampling limits. Understand which data, time window, and unit the association covers before interpreting it.
 
-## 3. Định danh ổn định giúp các tín hiệu gặp nhau
+## 3. Stable Identities Bring Signals Together
 
-Ba chiều quan trọng thường được dùng để đối chiếu telemetry là:
+Three dimensions commonly used to align telemetry are:
 
-- `service`: ứng dụng hoặc dịch vụ logic đang được quan sát.
-- `env`: môi trường vận hành, chẳng hạn môi trường thử nghiệm hoặc production.
-- `version`: phiên bản phần mềm đang chạy trong phạm vi được định danh.
+- `service`: the logical application or service being observed.
+- `env`: the operating environment, such as staging or production.
+- `version`: the software version running within the identified scope.
 
-Ví dụ một instance có cấu hình dự kiến:
+Example of an instance with intended configuration:
 
 ```text
 service = checkout-api
@@ -47,71 +47,71 @@ env     = staging
 version = checkout-2026.11.29.1
 ```
 
-Các giá trị phải phản ánh cùng workload trong profiles, spans và metrics liên quan. Không chỉ nhìn một dashboard có tên “checkout” rồi giả định tất cả dữ liệu phía sau đã có định danh giống nhau.
+Values must reflect the same workload across profiles, spans, and relevant metrics. Do not just look at a dashboard named “checkout” and assume all underlying telemetry carries identical identity tags.
 
-| Thành phần | Giá trị dự kiến trong ví dụ |
+| Component | Expected value in example |
 |---|---|
-| Span của ứng dụng checkout | Service checkout-api, env staging, version checkout-2026.11.29.1 |
-| Profile của process checkout | Cùng service, env và version cho process đó |
-| Metrics dùng để đối chiếu | Có cách chọn đúng workload và môi trường tương ứng |
-| Thông tin deploy | Artifact thực sự khớp version đã khai báo |
+| Spans from checkout app | Service `checkout-api`, env `staging`, version `checkout-2026.11.29.1` |
+| Profile from checkout process | Same service, env, and version for that process |
+| Metrics used for comparison | Able to select the matching workload and environment |
+| Deployment metadata | Running artifact actually matches the declared version |
 
-Đây là hợp đồng định danh để kiểm chứng, không phải cam kết mọi nguồn dữ liệu tự thừa kế tag như nhau. Cần xác nhận dữ liệu thực tế đã gửi về.
+This is an identity contract to verify, not a guarantee that every telemetry source inherits tags identically. Confirm what data was actually emitted.
 
-## 4. Service là tên logic, không phải tên instance
+## 4. Service Is a Logical Name, Not an Instance Name
 
-Nếu mỗi pod hoặc mỗi lần restart tạo một `service` mới, bạn sẽ khó xem xu hướng và đối chiếu profile của cùng ứng dụng. Tên instance, hostname, pod hoặc container thuộc lớp định danh tài nguyên riêng.
+If every pod or restart generates a new `service` name, viewing trends and comparing profiles of the same application becomes difficult. Instance names, hostnames, pods, or containers belong to a separate resource-identity layer.
 
-Ví dụ nên phân biệt:
+Example distinction:
 
 ```text
-Service logic: checkout-api
-Instance: một pod hoặc process cụ thể
+Logical service: checkout-api
+Instance: a specific pod or process
 Version: checkout-2026.11.29.1
 ```
 
-Nhiều instance của cùng service và version có thể được tổng hợp để hiểu workload. Khi một instance bất thường, bạn thu hẹp bằng metadata tài nguyên phù hợp thay vì đổi service name.
+Multiple instances of the same service and version can be aggregated to understand workload behavior. When one instance is anomalous, narrow down with appropriate resource metadata instead of changing the service name.
 
-Một process cũng có thể tạo spans cho nhiều loại dependency hoặc có cấu hình đổi tên service ở một số integration. Không nên mặc định mọi tên service xuất hiện trong distributed trace đều có một process profiler độc lập cùng tên.
+One process can also emit spans for multiple dependency types or have integration rules that rename services on client spans. Do not assume every service name appearing in a distributed trace has a separate profiler-instrumented process of that same name.
 
-Ví dụ JDBC span biểu diễn lời gọi tới database không có nghĩa database server được profiling bằng profiler của JVM ứng dụng. Profile JVM có thể cho thấy phần code client và xử lý trong JVM; để hiểu tài nguyên database server cần dữ liệu phù hợp từ phía database.
+For instance, a JDBC span representing a database call does not mean the database server is profiled by the application JVM's profiler. The JVM profile shows client-side code and in-JVM work; understanding database server resources requires appropriate database-side telemetry.
 
-## 5. Env ngăn việc đối chiếu nhầm môi trường
+## 5. Env Prevents Cross-Environment Contamination
 
-Cùng service name có thể tồn tại ở development, staging và production. Nếu thiếu hoặc dùng `env` không nhất quán, một profile từ load test có thể bị đưa vào phép phân tích sự cố production.
+The same service name can exist across development, staging, and production. If `env` is missing or inconsistent, a profile from a load test can slip into a production incident analysis.
 
-Một lỗi thường gặp là ứng dụng khai báo `env=prod`, còn một nguồn dữ liệu khác dùng `env=production`. Hai giá trị có thể cùng ý định nhưng vẫn là hai giá trị khác nhau khi lọc. Hãy chọn quy ước và kiểm tra cấu hình thực tế.
+A common mistake is the app setting `env=prod` while another telemetry source uses `env=production`. Both intend the same thing yet behave as two distinct values when filtering. Standardize on a convention and verify actual configuration.
 
-Khi điều tra, ghi rõ:
+When investigating, record clearly:
 
 ```text
-Service đang xem:
-Env đang xem:
-Khoảng thời gian:
-Nguồn nào xác nhận đây là đúng môi trường?
+Service being viewed:
+Env being viewed:
+Time range:
+Which source confirms this is the intended environment?
 ```
 
-Không sửa metadata cũ bằng suy đoán chỉ để phép lọc trả về dữ liệu. Nếu dữ liệu đã gửi sai định danh, cần ghi nhận giới hạn của phân tích lịch sử và sửa nguồn cấu hình cho các lần chạy tiếp theo.
+Do not guess and alter queries to force old metadata to match. If historical data was sent with wrong identity tags, document the historical limitation and fix the configuration source for future runs.
 
-## 6. Version cần khớp artifact đang chạy
+## 6. Version Must Match the Running Artifact
 
-`version` có ích nhất khi nó chỉ rõ một bản phần mềm có thể đối chiếu với artifact và thay đổi code. Có thể dùng số release hoặc một định danh build bất biến theo quy ước của tổ chức.
+`version` is most useful when it pinpoints a specific software build tied to artifacts and code changes. You can use a release number or an immutable build identifier per organizational convention.
 
-Các cách đặt dễ gây nhầm:
+Pitfalls to avoid:
 
-- Dùng `latest` cho nhiều artifact khác nhau.
-- Dùng cùng version cho hai bản build có code khác nhau.
-- Lấy thời điểm request làm version.
-- Đưa pod ID hoặc user ID vào version.
-- Deploy artifact mới nhưng giữ biến cấu hình version cũ.
+- Reusing `latest` for different artifacts.
+- Reusing the same version across two builds with different code.
+- Using request timestamps as version.
+- Putting pod IDs or user IDs into version.
+- Deploying a new artifact while leaving an old version config variable in place.
 
-Nếu profile ghi version mới nhưng process vẫn chạy artifact cũ, mọi kết luận về regression có thể sai từ đầu. Xác nhận từ pipeline triển khai và thông tin runtime được phép quan sát, không chỉ từ giá trị muốn có trong file cấu hình.
+If profiles report the new version while the process still runs the old artifact, any regression conclusion starts off wrong. Verify from deployment pipelines and observable runtime details, not just intended values in config files.
 
-Version không nhất thiết mô tả toàn bộ điều kiện thực thi. Hai instance cùng artifact vẫn có thể khác feature flag, cấu hình, quota hoặc traffic. Khi các yếu tố đó ảnh hưởng hành vi, cần ghi nhận thêm để giải thích phép so sánh.
+Version does not necessarily describe every execution condition. Two instances running the same artifact may differ in feature flags, configuration, quotas, or traffic. When such factors affect behavior, document them to explain comparisons.
 
-## 7. Một nguồn cấu hình nhất quán
+## 7. A Single Consistent Configuration Source
 
-Với những triển khai dùng biến môi trường tương ứng, ba giá trị thường được biểu diễn như sau:
+In deployments using standard environment variables, the three values are often expressed as:
 
 ```text
 DD_SERVICE=checkout-api
@@ -119,45 +119,45 @@ DD_ENV=staging
 DD_VERSION=checkout-2026.11.29.1
 ```
 
-Đoạn này minh họa định danh, không phải một hướng dẫn bật profiler hoàn chỉnh. Việc profiling được bật, runtime có tương thích và dữ liệu có gửi thành công hay không là các điều kiện cần kiểm tra riêng.
+This snippet illustrates identity tags, not a complete profiler activation guide. Whether profiling is enabled, the runtime is compatible, and data uploads successfully are separate checks.
 
-Nguồn cấu hình có thể là deployment manifest, tham số runtime, công cụ triển khai hoặc cơ chế tích hợp khác. Nếu có nhiều nguồn cùng đặt giá trị, cần biết thứ tự ưu tiên của đúng tracer/profiler đang dùng. Đừng giả định một biến môi trường luôn thắng mọi cấu hình khác.
+Configuration sources can include deployment manifests, runtime arguments, deployment tooling, or other integrations. When multiple sources set values, know the precedence order of the exact tracer/profiler in use. Do not assume an environment variable always overrides every other source.
 
-Một quy trình triển khai tốt là lấy service, env và version từ nguồn đã thống nhất rồi đưa tới các thành phần cần thiết. Sau khi process khởi động, kiểm chứng bằng một số trường cấu hình được phép và dữ liệu nhận thực tế.
+A sound deployment workflow pulls `service`, `env`, and `version` from a unified source and passes them to all necessary components. After process startup, verify via permitted configuration checks and actual received telemetry.
 
-Không dump toàn bộ environment ra logs để kiểm tra ba tag. Environment có thể chứa API key, token hoặc mật khẩu. Chỉ đọc và ghi nhận các trường định danh cần thiết, theo cách vận hành cho phép.
+Do not dump the entire process environment into logs just to check three tags. Environments can hold API keys, tokens, or passwords. Read and record only the required identity fields through permitted operational methods.
 
-## 8. Metadata của profile và spans có thể đến từ đường khác nhau
+## 8. Profile and Span Metadata Can Travel Different Paths
 
-Một hệ thống có thể đồng thời có:
+A system may simultaneously involve:
 
 ```mermaid
 flowchart LR
-    D[Thông tin deploy] --> R[Cấu hình runtime]
-    R --> T[Tracer tạo spans]
-    R --> P[Profiler tạo profiles]
+    D[Deploy metadata] --> R[Runtime configuration]
+    R --> T[Tracer creates spans]
+    R --> P[Profiler creates profiles]
     T --> A[APM]
-    P --> F[Phân tích profile]
-    A -. đối chiếu hoặc association được hỗ trợ .-> F
+    P --> F[Profile analysis]
+    A -. correlation or supported association .-> F
 ```
 
-Sơ đồ mô tả nguồn định danh và đường dữ liệu ở mức khái niệm, không mô tả một phép join nội bộ của Datadog.
+The diagram shows identity sources and data paths conceptually, not an internal Datadog join mechanism.
 
-Một Agent nhìn thấy host tag không chứng minh profile process đã nhận đúng application version. Tương tự, span có version đúng không tự chứng minh cấu hình profiler và quá trình gửi profiles đã hoạt động.
+An Agent seeing a host tag does not prove the profiled process received the right application version. Likewise, a span having the right version does not automatically prove profiler configuration and profile uploads are working.
 
-Cần kiểm tra độc lập:
+Verify independently:
 
-1. Runtime thực sự chạy artifact nào?
-2. Span của ứng dụng có định danh nào?
-3. Profile nhận được có định danh nào?
-4. Những tag tài nguyên nào giúp thu hẹp cùng instance hoặc process nếu cần?
-5. Khả năng liên kết trực tiếp có được hỗ trợ và bật đúng không?
+1. Which artifact is the runtime actually running?
+2. Which identity tags do application spans carry?
+3. Which identity tags do received profiles carry?
+4. Which resource tags narrow down the same instance or process if needed?
+5. Is direct linking supported and properly enabled?
 
-Giữ các câu hỏi riêng giúp tránh sửa nhầm chỗ. Nếu span đúng mà profile thiếu version, không nên đổi toàn bộ service name để ép hai tập dữ liệu xuất hiện gần nhau.
+Keeping these questions separate avoids fixing the wrong layer. If spans are right while profiles lack `version`, do not rename the entire `service` just to force the two datasets near each other.
 
-## 9. Chọn span đúng trong distributed trace
+## 9. Choose the Right Span in a Distributed Trace
 
-Một distributed trace có thể đi qua nhiều dịch vụ, mỗi dịch vụ có version khác nhau:
+A distributed trace can cross multiple services, each running a different version:
 
 ```text
 gateway       version gateway-12
@@ -166,269 +166,269 @@ gateway       version gateway-12
         database client span
 ```
 
-Nếu đang điều tra CPU của checkout, hãy chọn span hoặc phần xử lý của checkout và profile của process checkout. Version của gateway không phải version của mọi service trong trace.
+If investigating CPU in `checkout`, select `checkout`'s span or processing segment and the profile from the `checkout` process. `gateway`'s version is not the version of every service in the trace.
 
-Trong một đợt rollout, cùng service còn có thể có nhiều version hoạt động đồng thời. Một request mới có thể đi vào instance checkout-42, trong khi request khác đi vào checkout-41. Không gán toàn bộ trace có root ở version mới cho tất cả downstream version mới.
+During a rollout, the same service can also run multiple active versions simultaneously. One incoming request may hit `checkout-42`, while another hits `checkout-41`. Do not attribute every trace rooted at a new version to new versions on all downstream hops.
 
-APM cho biết quan hệ gọi giữa các hoạt động; metadata của từng service hoặc span liên quan giúp chọn đúng bản triển khai. Profile cần được lọc theo workload thật sự đang muốn phân tích.
+APM reveals call relationships among operations; metadata on each service or relevant span helps select the right deployment. Profiles must be filtered to the actual workload under analysis.
 
-Nếu một span dependency có tên service do integration đặt, hãy hiểu nó biểu diễn client call hay một ứng dụng có process riêng. Việc nhìn thấy tên đó không tự có nghĩa bạn đã thu profiling phía server.
+If a dependency span carries a service name assigned by an integration, check whether it represents a client call or an application with its own process. Seeing that name does not automatically mean server-side profiling is collected.
 
-## 10. Quy trình đi từ trace đến profile
+## 10. Workflow from Trace to Profile
 
-Một trình tự thực hành có thể là:
+A practical sequence:
 
-1. Chọn trace hoặc nhóm request có triệu chứng rõ: chậm, lỗi hoặc tốn tài nguyên.
-2. Xác định span/service cần giải thích, thay vì mặc định chọn root span.
-3. Ghi lại service, env, version và thời gian của hoạt động đó.
-4. Nếu có association trực tiếp được hỗ trợ, dùng nó và đọc phạm vi dữ liệu được liên kết.
-5. Nếu chưa có, tìm profile bằng metadata và cửa sổ thời gian phù hợp, ghi rõ đây là đối chiếu theo phạm vi.
-6. Chọn loại profile đúng câu hỏi: CPU, allocation hoặc dữ liệu chờ phù hợp nếu có.
-7. Kiểm tra process, thread hoặc các bộ lọc hiện tại có đúng workload không.
-8. Đối chiếu metrics và logs trước khi kết luận nguyên nhân.
+1. Select a trace or request group with clear symptoms: slow, errored, or resource-heavy.
+2. Identify the span/service needing explanation instead of defaulting to the root span.
+3. Note `service`, `env`, `version`, and timing of that operation.
+4. If direct supported association exists, use it and read the linked data scope.
+5. If not, search profiles using metadata and a matching time window, noting clearly that this is scope-based correlation.
+6. Select the profile type matching your question: CPU, allocations, or supported wait data.
+7. Confirm process, threads, or active filters match the intended workload.
+8. Cross-check metrics and logs before concluding the cause.
 
-Không cần giữ nguyên một khoảng thời gian quá hẹp nếu profile được gom theo cửa sổ rộng hơn. Nhưng mở rộng cửa sổ cũng đưa thêm công việc vào phân tích, nên cần ghi rõ điều đó.
+You do not need to force an overly narrow time range if profiles are aggregated over a wider window. However, widening the window brings additional work into the analysis, so document that explicitly.
 
-Nếu không có đủ mẫu để giải thích một request ngắn, có thể phân tích nhóm request tương tự của cùng endpoint/version. Khi làm vậy, kết luận là về nhóm workload, không phải chứng minh từng stack của đúng request ban đầu.
+If there are too few samples to explain one brief request, you can analyze a group of similar requests on the same endpoint/version. When doing so, conclusions apply to the workload group rather than proving every stack of the original individual request.
 
-## 11. Quy trình đi từ profile đến APM
+## 11. Workflow from Profile to APM
 
-Đôi khi bạn phát hiện CPU tăng trước, rồi thấy một stack lớn trong profile. Hãy đi theo hướng ngược:
+Sometimes you spot a CPU increase first and see a large stack in the profile. Work in the reverse direction:
 
 ```text
-Profile có hotspot
-    → service/env/version nào?
-    → process và thời gian nào?
-    → công việc ứng dụng hay background?
-    → endpoint hoặc hoạt động APM nào có thể liên quan?
-    → latency, lỗi và throughput có thay đổi tương ứng không?
+Profile has hotspot
+    → which service/env/version?
+    → which process and time window?
+    → application request work or background work?
+    → which APM endpoint or operation could relate?
+    → did latency, errors, and throughput change correspondingly?
 ```
 
-Một nhánh serialize rộng có thể do số request tăng, payload lớn hơn hoặc cùng dữ liệu bị xử lý lặp. Profile chỉ cho vị trí tài nguyên; APM cùng workload giúp phân biệt các giả thuyết.
+A wide serialization branch might come from higher request volume, larger payloads, or reprocessing the same data. Profiles show only where resources go; APM and workload data help distinguish those hypotheses.
 
-Nếu stack thuộc scheduler hoặc consumer nền, không cần ép nó vào trace HTTP để tiếp tục điều tra. Công việc nền có thể cạnh tranh CPU với API dù không có quan hệ parent-child với request API.
+If a stack belongs to a background scheduler or consumer, do not force it into an HTTP trace to continue investigating. Background work can compete for CPU with an API without having any parent-child relationship with API requests.
 
-Trong trường hợp đó, xem lịch chạy, throughput của job, CPU process và latency API cùng thời gian. Đây là tương tác tài nguyên giữa workload, khác với việc một request trực tiếp gọi một dependency chậm.
+In that case, inspect job schedules, job throughput, process CPU, and API latency over the same period. That is resource contention between workloads, unlike a request directly calling a slow dependency.
 
-## 12. Một profile có thể chứa nhiều công việc
+## 12. One Profile Can Contain Multiple Kinds of Work
 
-Một process trong khoảng thu thập có thể đồng thời thực hiện:
+During a collection window, one process can concurrently execute:
 
-- Nhiều request của nhiều endpoint.
-- Các callback bất đồng bộ.
-- Consumer hoặc scheduler.
-- Cache refresh và công việc quản trị.
-- GC, runtime và thread thư viện.
+- Multiple requests across many endpoints.
+- Asynchronous callbacks.
+- Consumers or schedulers.
+- Cache refreshes and administrative tasks.
+- GC, runtime threads, and library threads.
 
-Do đó, tổng CPU trong profile không tự thuộc một trace đang mở. Nếu cơ chế association cho phép lọc hoặc gắn trọng số với một hoạt động, cần hiểu nó bao gồm những mẫu nào và còn thiếu gì.
+Therefore, total CPU in a profile does not automatically belong to an open trace. If an association mechanism filters or attributes weight to an operation, understand which samples it includes and what it omits.
 
-Đặc biệt với công việc bất đồng bộ, span có thể kết thúc trước khi công việc nền hoàn tất, hoặc context chưa được tiếp nối đúng qua ranh giới lập lịch. Phần CPU vẫn tồn tại ở process, nhưng liên kết với request có thể khác kỳ vọng.
+Especially with asynchronous work, a span may finish before background work completes, or context might not propagate cleanly across scheduling boundaries. CPU still exists in the process, yet request association may differ from expectations.
 
-Không sửa bằng cách chép trace ID vào mọi nhãn profile hoặc giữ một active span toàn cục. Liên kết context cần tuân theo cơ chế được hỗ trợ, đúng vòng đời và không rò giữa các request dùng lại worker.
+Do not fix this by copying trace IDs into every profile label or keeping a global active span. Context linking must follow supported mechanisms with proper lifecycles so context does not leak across reused worker threads.
 
-## 13. Liên kết không đồng nghĩa ghi lại toàn bộ thực thi
+## 13. Linking Does Not Mean Recording Every Execution
 
-Profiler có thể lấy mẫu hoặc dùng sự kiện runtime. Một request rất ngắn có thể không có mẫu CPU rõ trong khoảng bạn xem. Một request chờ I/O lâu cũng có thể tạo ít CPU dù span duration dài.
+Profilers may use sampling or runtime events. A very short request may have no clear CPU samples in the window you inspect. A request waiting long on I/O may also produce little CPU despite a long span duration.
 
-Vì vậy:
+Therefore:
 
-| Quan sát | Diễn giải thận trọng |
+| Observation | Cautious interpretation |
 |---|---|
-| Trace dài, ít mẫu CPU liên quan | Có thể phần lớn là chờ hoặc số mẫu chưa đủ |
-| Profile có CPU nhưng trace không thấy | Có thể là workload khác, sampling/retention hoặc thiếu context |
-| Link từ trace mở profile rộng hơn | Cần xem cửa sổ và phạm vi association |
-| Stack xuất hiện trong profile cùng phút | Có tương quan thời gian, chưa tự quy cho request |
-| Không thấy method sau khi lọc | Có thể do dữ liệu ít hoặc nằm ngoài phạm vi lọc |
+| Long trace, few related CPU samples | Likely mostly waiting or insufficient samples |
+| Profile has CPU, trace not found | Possibly different workload, sampling/retention, or missing context |
+| Link from trace opens a wider profile | Check window and association scope |
+| Stack appears in profile in the same minute | Temporal correlation, not automatic per-request attribution |
+| Method missing after filtering | Possibly sparse data or outside filter scope |
 
-Một flame graph tổng hợp thường không phải timeline. Vị trí bên trái không có nghĩa thực thi trước, và chiều rộng là trọng số của tài nguyên được chọn. Đừng dùng hình dạng đó để dựng lại thứ tự chính xác của từng hàm trong trace.
+An aggregated flame graph is generally not a timeline. Leftward position does not mean earlier execution, and width represents weight of the selected resource. Do not use that shape to reconstruct exact call ordering within a trace.
 
-## 14. Sampling và retention là các cửa kiểm tra riêng
+## 14. Sampling and Retention Are Separate Checkpoints
 
-Traces và profiles có đường thu thập, chọn dữ liệu, gửi và lưu riêng theo sản phẩm cùng cấu hình. Không nên giả định thấy một loại dữ liệu là đủ bảo đảm loại còn lại tồn tại trong cùng khoảng lịch sử.
+Traces and profiles have separate collection, selection, transport, and storage pipelines depending on product and settings. Do not assume seeing one data type guarantees the other exists in the same historical window.
 
-Một số câu hỏi cần tách:
+Questions to separate:
 
 ```text
-Ứng dụng có tạo hoạt động/span không?
-Tracer có ghi và gửi dữ liệu liên quan không?
-Trace có còn tìm được trong phạm vi truy vấn và lưu giữ không?
-Profiler có đang hoạt động không?
-Profile của thời gian đó đã gửi và còn truy cập được không?
-Association có được runtime và cấu hình hỗ trợ không?
+Did the application generate the operation/span?
+Did the tracer record and send the relevant data?
+Is the trace still findable within query and retention limits?
+Is the profiler active?
+Was that period's profile sent and is it still accessible?
+Is association supported by the runtime and configuration?
 ```
 
-Một trace bị thiếu do chính sách thu thập hoặc lưu không có nghĩa ứng dụng không chạy. Một profile vẫn có dữ liệu cũng không chứng minh trace của từng request được lưu đầy đủ.
+A trace missing due to collection or retention policy does not mean the app didn't run. A profile having data also does not prove every individual request's trace was retained.
 
-Nếu liên kết không có, hãy kiểm tra từng cửa bằng bằng chứng cấu hình và dữ liệu. Không tăng toàn bộ sampling hoặc thời gian lưu chỉ để che sự không nhất quán của metadata. Trước hết xác định lý do thật sự và phạm vi cần thay đổi.
+When linking is absent, check each checkpoint using configuration and telemetry evidence. Do not blindly crank up all sampling or retention just to mask metadata inconsistency. First find the true cause and minimal required change.
 
-## 15. Cửa sổ thời gian và độ trễ dữ liệu
+## 15. Time Windows and Data Latency
 
-Span có mốc bắt đầu/kết thúc, profile có cửa sổ thu thập hoặc tổng hợp, metrics có chu kỳ thu và độ phân giải. Các khoảng này có thể không trùng tuyệt đối.
+Spans have start/end timestamps, profiles have collection or aggregation windows, and metrics have collection intervals and resolution. These intervals may not align exactly.
 
-Khi đối chiếu, xác nhận:
+When correlating, verify:
 
-- Múi giờ và khoảng thời gian trên từng giao diện.
-- Profile đã đến backend hay còn trong quá trình thu/gửi.
-- Có restart hoặc khoảng thiếu dữ liệu không.
-- Bộ lọc đang bao cả trước và sau deploy hay chỉ một phía.
-- Request hoặc task có kéo dài qua nhiều cửa sổ không.
+- Time zones and time ranges across each UI screen.
+- Whether the profile has reached the backend or is still being collected/sent.
+- Whether restarts or collection gaps occurred.
+- Whether filters span both before and after a deploy instead of just one side.
+- Whether requests or tasks span multiple windows.
 
-Ví dụ trace xuất hiện ngay sau request nhưng profile liên quan chưa hiển thị không đủ để kết luận profiling hỏng. Ngược lại, chờ rất lâu mà không có dữ liệu vẫn cần điều tra trạng thái thu thập và gửi, không chỉ mở rộng khoảng tìm kiếm mãi.
+For instance, a trace appearing immediately after a request while its related profile is not yet visible is not enough to conclude profiling is broken. Conversely, waiting very long with no data requires checking collection and transport state rather than endlessly expanding the search range.
 
-Khi dùng timestamps giữa nhiều host, cần hiểu độ đồng bộ thời gian và cách công cụ biểu diễn dữ liệu. Không ghép bằng cách so các giá trị đồng hồ đơn điệu cục bộ của hai process.
+When comparing timestamps across hosts, understand clock synchronization and how the tool renders timestamps. Never join data by comparing local monotonic clock values between two processes.
 
-## 16. So sánh version trong đợt rollout
+## 16. Comparing Versions During a Rollout
 
-Trong rollout, version mới có thể nhận traffic khác version cũ. Canary đôi khi chỉ nhận một nhóm user, region hoặc endpoint. Một profile khác nhau chưa chắc là regression code.
+During a rollout, the new version may receive different traffic from the old version. A canary sometimes serves only a subset of users, regions, or endpoints. A different profile is not automatically a code regression.
 
-Ví dụ:
+Example:
 
-| Yếu tố | Version cũ | Version mới |
+| Factor | Old version | New version |
 |---|---|---|
-| Traffic | Phần lớn request nhỏ | Nhóm canary có payload lớn |
-| Cache | Đã warm | Mới khởi động |
-| Tài nguyên | Quota cao hơn | Quota thấp hơn |
-| Feature flag | Tắt tính năng mới | Bật tính năng mới |
+| Traffic | Mostly small requests | Canary group has large payloads |
+| Cache | Already warm | Newly started |
+| Resources | Higher quota | Lower quota |
+| Feature flags | New feature off | New feature on |
 
-Các khác biệt này có thể giải thích CPU và latency trước khi quy cho một method. Hãy chọn nhóm workload tương đương hoặc ghi rõ giới hạn.
+These differences can explain CPU and latency before blaming a method. Pick comparable workload groups or explicitly document limitations.
 
-Đối chiếu ít nhất:
+Compare at least:
 
-1. Cùng service và env.
-2. Version thật sự khớp artifact.
-3. Cùng loại profile, đơn vị và bộ lọc.
-4. Request mix, kích thước dữ liệu, concurrency và cache.
-5. CPU hoặc tài nguyên trên đơn vị công việc, cùng latency, lỗi, throughput.
+1. Same `service` and `env`.
+2. `version` genuinely matching the artifact.
+3. Same profile type, unit, and filters.
+4. Request mix, payload sizes, concurrency, and cache state.
+5. CPU or resources per unit of work, plus latency, errors, and throughput.
 
-Nếu version mới có CPU tổng cao hơn nhưng throughput tăng nhiều hơn, hiệu quả trên đơn vị công việc có thể đã tốt hơn. Ngược lại, phần trăm hotspot giảm không bảo đảm chi phí tuyệt đối giảm khi tổng tài nguyên tăng.
+If the new version has higher total CPU while throughput grew even more, per-unit efficiency may actually be better. Conversely, a hotspot's percentage dropping does not guarantee absolute cost dropped when total resources grew.
 
-## 17. Tình huống: gán nhầm hotspot cho bản mới
+## 17. Scenario: Misattributing a Hotspot to the New Release
 
-Một trace chậm đi qua gateway version 12, checkout version 42 và pricing version 18. Người điều tra chọn cửa sổ rộng, mở CPU profile của checkout nhưng không lọc version. Kết quả gồm cả checkout 41 và 42 trong đợt rollout.
+A slow trace traverses `gateway` version 12, `checkout` version 42, and `pricing` version 18. The investigator picks a wide window, opens `checkout`'s CPU profile, and omits a `version` filter. Results mix both `checkout-41` and `checkout-42` during the rollout.
 
-Một nhánh parse quy tắc rất rộng được kết luận là lỗi của checkout 42. Tuy nhiên, kiểm tra lại cho thấy phần lớn trọng số ở checkout 41, nơi một job nền còn dùng đường xử lý cũ. Trace chậm của checkout 42 lại chủ yếu chờ pricing.
+A very wide rule-parsing branch is blamed as a bug in `checkout-42`. Upon re-checking, however, most of that weight belongs to `checkout-41`, where a background job still ran the old path. Meanwhile, the slow `checkout-42` trace was mostly waiting on `pricing`.
 
-Sai sót gồm ba lớp:
+The mistake has three layers:
 
-- Profile chưa tách version.
-- Profile process có công việc nền không thuộc trace.
-- Trace đã cho thấy dependency chờ dài nhưng bị bỏ qua.
+- The profile was not separated by `version`.
+- The process profile contained background work outside the trace.
+- The trace already showed a long dependency wait that was overlooked.
 
-Quy trình sửa là chọn đúng span checkout, đọc thời gian của dependency, lọc profile theo đúng version và hiểu workload nền. Kết quả có thể là hai vấn đề riêng: CPU của job ở version cũ và latency pricing của request mới.
+The fix is choosing the right `checkout` span, reading dependency durations, filtering profiles by the exact `version`, and understanding background workloads. The outcome may be two separate issues: job CPU on the old version and `pricing` latency on the new request.
 
-Không cần ép mọi tín hiệu vào một nguyên nhân duy nhất. Mục tiêu là mỗi kết luận có phạm vi và bằng chứng phù hợp.
+Do not force every signal into a single root cause. The goal is for each conclusion to match its scope and evidence.
 
-## 18. Tình huống: profiles đúng service nhưng thiếu version
+## 18. Scenario: Profiles Have the Right Service but Missing Version
 
-Đội vận hành thấy profiles dưới service checkout-api và env production, nhưng version trống hoặc không phân biệt được bản triển khai. APM spans lại có version rõ.
+Operations sees profiles under service `checkout-api` and env `production`, yet `version` is empty or cannot distinguish deployments. Meanwhile, APM spans show clear versions.
 
-Hướng điều tra:
+Investigation path:
 
-1. Xác nhận profiler và tracer đang dùng nguồn cấu hình nào.
-2. Kiểm tra cấu hình runtime thực tế có khác với deployment mong muốn không.
-3. Xem có wrapper, tham số hoặc nguồn ưu tiên khác ghi đè giá trị không.
-4. Xác nhận profile đang xem thuộc process mới hay process cũ còn chạy.
-5. Kiểm chứng phiên bản integration và cách metadata được hỗ trợ.
+1. Confirm which configuration source the profiler and tracer are using.
+2. Check whether actual runtime config differs from the intended deployment.
+3. Check if wrappers, arguments, or higher-precedence sources override the value.
+4. Confirm whether viewed profiles come from new processes or lingering old processes.
+5. Verify integration version and how metadata is supported.
 
-Sau khi sửa nguồn cấu hình, khởi động lại hoặc áp dụng theo cơ chế cần thiết của môi trường, rồi xác nhận dữ liệu mới. Đừng tự giả định dữ liệu lịch sử thiếu version đã thuộc toàn bộ bản mới.
+After fixing the configuration source, restart or apply as required by the environment, then verify new incoming data. Do not assume historical versionless data belonged entirely to the new release.
 
-Trong lúc chưa có version đáng tin cậy, vẫn có thể phân tích profile theo phạm vi hẹp hơn nếu metadata instance và thời gian đủ rõ. Nhưng cần ghi đây là phương pháp đối chiếu có giới hạn, không thay thế cho định danh đúng ở nguồn.
+While reliable `version` is still missing, you can analyze profiles in a narrower scope if instance metadata and timestamps are clear. However, mark this as a limited correlation workaround, not a replacement for proper identity at the source.
 
-## 19. Bảng xử lý các trường hợp không liên kết được
+## 19. Troubleshooting Table for Unlinked Cases
 
-| Hiện tượng | Kiểm tra đầu tiên | Điều cần tránh |
+| Symptom | First check | What to avoid |
 |---|---|---|
-| Có trace, không có profile | Profiling được bật và gửi dữ liệu chưa; runtime có hỗ trợ không | Kết luận trace sampling là nguyên nhân duy nhất |
-| Có profile, không tìm được trace | Thời gian, env, trace collection, retention và workload nền | Kết luận toàn bộ CPU là request bị mất trace |
-| Service khác nhau | Nguồn cấu hình, service override, process hay dependency span | Đổi tên hàng loạt khi chưa hiểu nguồn |
-| Env khác nhau | Quy ước giá trị và deployment thực tế | Gộp production với load test |
-| Version khác nhau | Artifact, rollout, process cũ, cấu hình ưu tiên | Dùng version root span cho mọi downstream |
-| Cùng tag nhưng link trực tiếp vắng | Khả năng integration, context, cấu hình và loại hoạt động | Gắn ID thủ công vào nhãn để ép liên kết |
-| Chỉ một số trace có dữ liệu hữu ích | Sampling, thời gian CPU, cửa sổ và workload | Coi mỗi request phải có cùng số mẫu |
-| Profile có nhánh không thấy trong trace | Background work, runtime, instrumentation và phạm vi | Tạo span cho mọi frame để làm hai hình giống nhau |
-| Dữ liệu đến không cùng lúc | Chu kỳ thu/gửi, trạng thái vận chuyển và khoảng thời gian | Đổi tag ngay khi dữ liệu chưa đến |
+| Trace present, no profile | Is profiling enabled and uploading; is runtime supported? | Blaming trace sampling as the only cause |
+| Profile present, trace not found | Time range, env, trace collection, retention, and background load | Assuming all CPU came from dropped traces |
+| Different service names | Config sources, service overrides, process vs. dependency span | Bulk-renaming without understanding the source |
+| Different envs | Naming conventions and actual deployment | Merging production with load tests |
+| Different versions | Artifact, rollout, old processes, config precedence | Applying root span version to all downstream hops |
+| Same tags, direct link missing | Integration support, context, config, and operation type | Manually stuffing IDs into labels to force linking |
+| Only some traces have useful data | Sampling, CPU time, window, and workload | Expecting every request to have identical sample counts |
+| Profile shows branch absent in trace | Background work, runtime, instrumentation, and scope | Creating spans for every frame to make views match |
+| Data arrives at different times | Collection/send intervals, transport status, and time ranges | Changing tags immediately before data arrives |
 
-Bảng giúp chọn câu hỏi tiếp theo, không phải danh sách nguyên nhân chắc chắn. Ghi lại bằng chứng trước và sau mỗi thay đổi để tránh nhiều sửa đổi cùng lúc làm mất khả năng xác định nguyên nhân.
+This table helps choose the next question, not a guaranteed list of causes. Record evidence before and after each change to avoid multiple simultaneous edits obscuring the root cause.
 
-## 20. Bài thực hành kiểm chứng định danh và liên kết
+## 20. Lab Exercise: Verify Identity and Correlation
 
-Dùng một service thử nghiệm với dữ liệu giả. Chọn hai version có hành vi khác nhau một cách nhỏ, kiểm soát được. Mỗi version phải có định danh artifact rõ và cùng quy ước service/env.
+Use a test service with synthetic data. Pick two versions with small, controllable behavioral differences. Each version must have a clear artifact identifier and follow the same `service`/`env` convention.
 
-Thực hiện các bước:
+Steps:
 
-1. Chạy version A, tạo một số request có đường xử lý biết trước.
-2. Xác nhận span và profile nhận được cùng service/env/version dự kiến.
-3. Ghi lại khoảng thời gian, loại profile và process đang xem.
-4. Đi từ một trace tới profile theo association được hỗ trợ, hoặc đối chiếu metadata nếu chưa có.
-5. Ghi rõ phạm vi liên kết và điều chưa thể quy thuộc cho request.
-6. Chạy version B với workload tương đương và lặp lại.
-7. Khi hai version cùng tồn tại, lọc riêng rồi kiểm tra tổng hợp có làm thay đổi kết luận không.
-8. Tạo một công việc nền nhỏ để nhận ra profile process có thể chứa việc ngoài request.
+1. Run version A and generate requests along a known path.
+2. Confirm received spans and profiles share the expected `service`/`env`/`version`.
+3. Record the time window, profile type, and process under inspection.
+4. Navigate from a trace to a profile via supported association, or correlate by metadata if unavailable.
+5. Document the linking scope and what cannot be attributed to the request.
+6. Run version B with an equivalent workload and repeat.
+7. While both versions coexist, filter separately and verify how aggregating both alters conclusions.
+8. Add a small background job to observe that process profiles can contain non-request work.
 
-Không cần tạo tải lớn để đạt mục tiêu. Mục tiêu là chứng minh định danh và ranh giới phân tích rõ ràng. Nếu không có kiểu association mong muốn trong runtime, ghi nhận giới hạn thay vì coi bài thực hành thất bại hoàn toàn.
+Large load is unnecessary to meet the goal. The aim is proving clear identity and analytical boundaries. If the desired association mode is unavailable in your runtime, document the limitation rather than treating the lab as a complete failure.
 
-Kết quả nên có bằng chứng nhận thực tế, không chỉ ảnh cấu hình mong muốn. Một trường version xuất hiện trong manifest chưa chứng minh profile đã mang version đó.
+Results should include actual received evidence, not only screenshots of intended configs. A `version` field in a manifest does not prove profiles carry that version.
 
-## 21. Quản lý tag, quyền truy cập và chi phí
+## 21. Tag Governance, Access Control, and Cost
 
-Service cần ổn định theo ứng dụng; version thay đổi theo bản triển khai. Tránh biến chúng thành định danh theo từng request. Các chiều có quá nhiều giá trị không cần thiết làm khó tìm kiếm và có thể gây cardinality lớn ở các tín hiệu được tổng hợp.
+`service` should stay stable per application; `version` changes per deployment. Avoid turning them into per-request identifiers. Dimensions with unnecessary high cardinality hinder search and can inflate cardinality across aggregated telemetry.
 
-Trace ID và span ID là định danh của hoạt động, khác với tag nhóm workload. Nếu hệ thống có cơ chế liên kết chính thức, dùng cơ chế đó thay vì tự thêm các ID vào mọi metric hoặc profile label.
+Trace IDs and span IDs identify individual executions, unlike workload-grouping tags. When the platform provides an official linking mechanism, use it rather than injecting IDs into every metric or profile label.
 
-Thông tin profile có thể chứa tên lớp, method, thư viện và metadata ứng dụng. Chọn quyền truy cập, phạm vi dữ liệu và thời gian lưu phù hợp. Không đưa secret, body, token hoặc dữ liệu cá nhân vào nhãn để tiện tìm kiếm.
+Profile data can contain class names, methods, libraries, and application metadata. Set appropriate access permissions, data scope, and retention. Do not place secrets, request bodies, tokens, or personal data into labels for search convenience.
 
-Khi mở rộng profiling hoặc tăng thu thập traces để cải thiện điều tra, theo dõi cả overhead và lượng sử dụng sản phẩm. Không suy ra chi phí chỉ từ số liên kết hoặc số flame graph. Cần đối chiếu cấu hình thu thập, phạm vi workload và cách tính đang áp dụng cho tổ chức.
+When expanding profiling or increasing trace collection to aid investigations, monitor both overhead and product usage. Do not infer cost solely from link count or flame graph count. Check collection configuration, workload scope, and the billing model applied to your organization.
 
-Mục tiêu là có đủ dữ liệu để trả lời câu hỏi vận hành với phạm vi rõ. Thu nhiều dữ liệu nhưng định danh sai thường khó sử dụng hơn một phạm vi nhỏ đã được kiểm chứng.
+The goal is having sufficient data to answer operational questions with a clear scope. Collecting lots of misidentified data is usually harder to use than a smaller, verified scope.
 
-## 22. Mẫu ghi nhận một lần điều tra
+## 22. Template for Recording an Investigation
 
 ```text
-Triệu chứng và mục tiêu:
+Symptom and goal:
 Service / env:
-Version và artifact đã xác nhận:
-Khoảng thời gian:
+Confirmed version and artifact:
+Time window:
 
 APM:
-Trace hoặc nhóm request:
-Span/service đang cần giải thích:
-Version của span đó:
-Latency/dependency quan trọng:
+Trace or request group:
+Span/service needing explanation:
+Version of that span:
+Notable latency/dependencies:
 
 Profile:
-Loại profile và đơn vị:
-Service/env/version thực tế:
-Process/instance hoặc bộ lọc bổ sung:
-Cửa sổ profile:
+Profile type and unit:
+Actual service/env/version:
+Process/instance or extra filters:
+Profile window:
 Hotspot/call path:
 
-Mức liên hệ:
-Đối chiếu tag/thời gian hay association được hỗ trợ:
-Phạm vi dữ liệu được quy thuộc:
-Background work hoặc dữ liệu khác có thể lẫn:
+Correlation level:
+Tag/time correlation or supported association:
+Scope of attributed data:
+Background work or other data possibly mixed in:
 
-Đối chiếu metrics/logs:
-Sampling/retention hoặc khoảng thiếu dữ liệu:
-Giả thuyết:
-Phép kiểm chứng:
-Kết quả và giới hạn:
+Cross-check metrics/logs:
+Sampling/retention or data gaps:
+Hypothesis:
+Verification test:
+Result and limitations:
 ```
 
-Mẫu làm rõ “profile này liên quan đến trace này” theo nghĩa nào. Người khác có thể đánh giá bằng chứng mà không cần đoán bạn đã lọc những gì.
+The template clarifies in what sense “this profile relates to this trace.” Others can evaluate the evidence without guessing what filters you applied.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-1. Cùng service/env/version và cùng phút có đủ quy toàn bộ profile cho một request không?
-2. Vì sao service name không nên thay đổi theo pod hoặc mỗi lần restart?
-3. Nếu spans có version đúng mà profiles thiếu version, cần kiểm tra những nguồn nào?
-4. Trong trace qua ba service, version của root span có đại diện cho cả ba không?
-5. Một database client span có bảo đảm profiler JVM đang đo tài nguyên database server không?
-6. Một trace dài nhưng có ít mẫu CPU liên quan có thể được giải thích như thế nào?
-7. Vì sao có profile không bảo đảm trace của mọi request còn được tìm thấy?
-8. Khi đi từ profile đến APM, bạn sẽ nhận ra công việc nền bằng cách nào?
-9. Cần giữ điều kiện gì khi so sánh hai version trong đợt canary?
-10. Nếu profile mở từ trace có cửa sổ rộng hơn trace, kết luận nào cần thận trọng?
-11. Vì sao không nên chép trace ID vào mọi metric tag để tự xây liên kết?
-12. Bằng chứng nào xác nhận metadata đã tới dữ liệu thực tế, thay vì chỉ tồn tại trong cấu hình mong muốn?
+1. Are matching `service`/`env`/`version` and the same minute enough to attribute an entire profile to one request?
+2. Why shouldn't `service` name change per pod or per restart?
+3. If spans have the right version while profiles lack version, which sources should be checked?
+4. In a trace spanning three services, does the root span's version represent all three?
+5. Does a database client span guarantee the JVM profiler is measuring database server resources?
+6. How can a long trace with very few related CPU samples be explained?
+7. Why does having profiles not guarantee every request's trace can still be found?
+8. When going from a profile to APM, how do you recognize background work?
+9. What conditions must be kept when comparing two versions during a canary?
+10. If a profile opened from a trace covers a wider window than the trace, what conclusions require caution?
+11. Why shouldn't you copy trace IDs into every metric tag to build custom linking?
+12. What evidence confirms metadata reached actual telemetry rather than existing only in intended config?
 
-Hãy bắt đầu mỗi lần điều tra bằng đúng service, env, version và thời gian, rồi xác định mức liên hệ giữa profile với hoạt động APM. Liên kết có giá trị khi bạn biết phần dữ liệu nào hỗ trợ giả thuyết, phần nào thuộc workload khác và phép kiểm chứng nào có thể xác nhận kết luận.
+Start every investigation with the right `service`, `env`, `version`, and time range, then determine the correlation level between profiles and APM operations. Linking is valuable when you know which data supports a hypothesis, which belongs to other workloads, and which verification test can confirm the conclusion.

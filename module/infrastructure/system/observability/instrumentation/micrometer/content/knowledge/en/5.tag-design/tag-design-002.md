@@ -1,44 +1,44 @@
-# Số giá trị của từng tag và số tổ hợp meter được tạo
+# Number of Values per Tag and Number of Meter Combinations Created
 
-Khi thiết kế metrics bằng Micrometer, số tag riêng lẻ chưa cho biết đầy đủ chi phí dữ liệu. Điều quyết định số meter được tạo cho một tên metric là **số tổ hợp tag khác nhau thực sự xuất hiện**. Nếu một metric có nhiều chiều phân loại, số tổ hợp tối đa tăng theo tích số giá trị của từng chiều.
+When designing metrics with Micrometer, the number of individual tags alone does not tell the full data cost. What determines how many meters are created for a metric name is **the number of distinct tag combinations that actually occur**. If a metric has multiple classification dimensions, the maximum number of combinations grows as the product of each dimension's value count.
 
-Ví dụ, một metric có 4 giá trị `method`, 5 giá trị `route` và 3 giá trị `status` có thể tạo tối đa 4 × 5 × 3 = 60 danh tính meter. Khi thêm một tag có 1.000 giá trị, giới hạn lý thuyết tăng lên 60.000. Vì vậy, thiết kế tag cần xem xét cả cardinality của từng tag lẫn tích số tổ hợp của tất cả tag trên cùng metric.
+For example, a metric with 4 `method` values, 5 `route` values, and 3 `status` values can create up to 4 × 5 × 3 = 60 meter identities. Adding a tag with 1,000 values raises the theoretical limit to 60,000. Therefore, tag design must consider both the cardinality of each individual tag and the combinatorial product of all tags on the same metric.
 
-Trong module OBSERVABILITY_INSTRUMENTATION_MICROMETER, phần này giúp bạn ước lượng số meter và chuỗi thời gian trước khi triển khai instrumentation, chọn chiều phân loại có ích, giới hạn tập giá trị và kiểm thử cardinality trong ứng dụng Java/Spring Boot.
+In the OBSERVABILITY_INSTRUMENTATION_MICROMETER module, this section helps you estimate meter and time series counts before implementing instrumentation, select useful classification dimensions, bound value sets, and test cardinality in Java/Spring Boot applications.
 
-## 1. Cardinality của một tag là gì?
+## 1. What is the cardinality of a tag?
 
-Cardinality của một tag là số giá trị phân biệt mà tag đó có thể nhận trong phạm vi đang xét. Ví dụ, tag `method` có các giá trị `GET`, `POST`, `PUT`, `DELETE` thì cardinality là 4.
+The cardinality of a tag is the number of distinct values that the tag can take within the scope under consideration. For example, if the `method` tag has values `GET`, `POST`, `PUT`, `DELETE`, its cardinality is 4.
 
-| Tag | Các giá trị được phép | Cardinality |
+| Tag | Allowed values | Cardinality |
 | --- | --- | ---: |
 | `method` | GET, POST, PUT, DELETE | 4 |
 | `status_class` | 2xx, 3xx, 4xx, 5xx | 4 |
 | `result` | success, rejected, error | 3 |
 | `channel` | web, mobile, partner, other | 4 |
 
-Cardinality đếm số giá trị khác nhau, không phải số lần metric được ghi nhận. Một triệu request đều có `method=GET` vẫn chỉ đóng góp một giá trị cho tag `method` trong tập dữ liệu đó.
+Cardinality counts distinct values, not how many times the metric is recorded. One million requests all having `method=GET` still contribute only one value to the `method` tag in that dataset.
 
-Cardinality cần được tính sau khi chuẩn hóa giá trị. Nếu ứng dụng nhận `WEB`, `web`, `Web` nhưng không chuẩn hóa, hệ thống có thể xem chúng là ba giá trị khác nhau. Nếu mọi biến thể được chuyển về `web`, chúng chỉ còn một giá trị.
+Cardinality must be calculated after value normalization. If the application receives `WEB`, `web`, `Web` without normalizing them, the system may treat them as three distinct values. If all variants are mapped to `web`, they remain a single value.
 
-## 2. Từ cardinality từng tag đến số tổ hợp
+## 2. From individual tag cardinality to combination count
 
-Giả sử một meter có tên `shop.orders.created` và hai tag:
+Suppose a meter is named `shop.orders.created` and has two tags:
 
 ```text
 channel = web | mobile | partner
 result  = success | rejected | error
 ```
 
-Tag `channel` có 3 giá trị, tag `result` có 3 giá trị. Nếu mọi tổ hợp đều có thể xuất hiện, số danh tính meter tối đa là:
+The `channel` tag has 3 values and the `result` tag has 3 values. If all combinations can occur, the maximum number of meter identities is:
 
 \[
 N_{max} = 3 \times 3 = 9
 \]
 
-Các tổ hợp có thể có:
+The possible combinations are:
 
-| `channel` | `result` | Danh tính |
+| `channel` | `result` | Identity |
 | --- | --- | --- |
 | web | success | 1 |
 | web | rejected | 2 |
@@ -50,106 +50,106 @@ Các tổ hợp có thể có:
 | partner | rejected | 8 |
 | partner | error | 9 |
 
-Mỗi tổ hợp tên metric và tập tag khác nhau tương ứng với một danh tính trong `MeterRegistry`. Hai lần đăng ký có cùng tên và cùng tag sẽ dùng chung meter trong registry đó; thay đổi một tag value tạo danh tính khác.
+Each distinct combination of metric name and tag set corresponds to one identity in `MeterRegistry`. Two registrations with the same name and same tags share the same meter in that registry; changing one tag value creates a different identity.
 
-### 2.1. Công thức tổng quát
+### 2.1. General formula
 
-Với một metric có `k` tag, gọi `C_i` là số giá trị được phép của tag thứ `i`. Số tổ hợp tối đa là:
+For a metric with `k` tags, let `C_i` be the number of allowed values for the `i`-th tag. The maximum number of combinations is:
 
 \[
 N_{max} = \prod_{i=1}^{k} C_i = C_1 \times C_2 \times \cdots \times C_k
 \]
 
-Ví dụ một metric HTTP có:
+For example, an HTTP metric with:
 
-| Tag | Cardinality giả định |
+| Tag | Assumed cardinality |
 | --- | ---: |
 | `method` | 4 |
 | `route` | 8 |
 | `status_class` | 4 |
 | `outcome` | 3 |
-| **Tổ hợp tối đa** | **4 × 8 × 4 × 3 = 384** |
+| **Max combinations** | **4 × 8 × 4 × 3 = 384** |
 
-Nếu thêm `region` với 6 giá trị, giới hạn mới là 384 × 6 = 2.304 tổ hợp. Một chiều phân loại mới có thể làm số meter tăng theo cấp số nhân khi nhiều chiều được kết hợp.
+If `region` with 6 values is added, the new limit is 384 × 6 = 2,304 combinations. A single new classification dimension can multiply the meter count exponentially when multiple dimensions are combined.
 
-### 2.2. Số tổ hợp thực tế có thể thấp hơn giới hạn
+### 2.2. Actual combinations may be lower than the limit
 
-Tích số ở trên là giới hạn trên khi mọi tổ hợp đều có thể xuất hiện. Trong ứng dụng thực tế, một số tổ hợp có thể không hợp lệ hoặc không xảy ra. Ví dụ, một route chỉ hỗ trợ `GET`, còn route khác chỉ hỗ trợ `POST`; khi đó không phải mọi cặp `route` và `method` đều xuất hiện.
+The product above is the upper bound when every combination can occur. In a real application, some combinations may be invalid or never happen. For example, one route only supports `GET` while another only supports `POST`; in that case, not every `(route, method)` pair will occur.
 
-Gọi `N_observed` là số tổ hợp đã được đăng ký hoặc quan sát thực tế:
+Let `N_observed` be the number of combinations actually registered or observed:
 
 \[
 0 \leq N_{observed} \leq N_{max}
 \]
 
-Không nên dựa vào mối tương quan giữa các tag để đặt ngân sách quá sát. Sau này luồng nghiệp vụ có thể thay đổi và làm xuất hiện những tổ hợp trước đây chưa có. Hãy dùng tích cardinality như một ước lượng bảo thủ để thiết kế giới hạn.
+Do not rely on correlations between tags to set an overly tight budget. Later, business flows may change and introduce combinations that did not previously exist. Use the product of cardinalities as a conservative estimate when designing limits.
 
-### 2.3. Tag tùy chọn cũng tạo thêm trạng thái
+### 2.3. Optional tags also create an extra state
 
-Nếu một tag đôi khi không có mặt, hãy tính cả trạng thái “không có tag” như một trạng thái bổ sung khi ước lượng. Ví dụ `region` có 5 giá trị và có thể vắng mặt ở một số call site thì có thể phát sinh tối đa 6 trạng thái liên quan đến chiều đó: 5 value và trạng thái không có tag.
+If a tag is sometimes absent, count the "tag absent" state as an additional state when estimating. For example, if `region` has 5 values and may be missing at some call sites, it can produce up to 6 states for that dimension: 5 values plus the absent-tag state.
 
-Tuy nhiên, với một metric, nên giữ tập key nhất quán giữa các call site. Nếu muốn biểu diễn chưa xác định, hãy cân nhắc một value dự phòng có giới hạn như `unknown`, và dùng nhất quán. Tag bị thiếu, tag có value `unknown` và tag có value rỗng có thể tạo các danh tính khác nhau.
+However, for a given metric, keep the key set consistent across call sites. To represent an unknown value, consider a bounded fallback value such as `unknown` and use it consistently. A missing tag, a tag with value `unknown`, and a tag with an empty value can create different identities.
 
-## 3. Phân biệt số meter với số chuỗi thời gian backend
+## 3. Distinguishing meter count from backend time series count
 
-Số tổ hợp tag giúp ước lượng số danh tính meter trong một registry. Số chuỗi thời gian mà backend lưu có thể lớn hơn vì còn phụ thuộc cách registry xuất meter và cấu hình của hệ thống giám sát.
+The number of tag combinations helps estimate the number of meter identities in a registry. The number of time series stored by the backend can be larger because it also depends on how the registry exports meters and how the monitoring system is configured.
 
-Một số yếu tố cần tính riêng:
+Several factors must be accounted for separately:
 
-- **Nhiều tên metric:** nếu một service có nhiều metric name, cộng số tổ hợp của từng metric name để ước lượng tổng meter.
-- **Nhiều instance:** mỗi instance được scrape thường có nhãn đích như `instance` hoặc `pod`. Cùng một tổ hợp tag ở 10 instance có thể trở thành 10 chuỗi thời gian riêng trong backend.
-- **Histogram:** timer hoặc distribution summary xuất histogram có thể tạo nhiều chuỗi bucket, cùng các chuỗi `_count` và `_sum` cho mỗi tổ hợp tag. Số chuỗi phụ thuộc cấu hình bucket và registry.
-- **Percentile:** một số cấu hình percentile xuất thêm chuỗi số liệu theo percentile. Đây là chi phí bổ sung ngoài số danh tính meter.
-- **Tag chung:** tag gắn ở cấp registry hoặc được thêm bởi hạ tầng scrape cũng làm phân tách chuỗi thời gian trong backend.
+- **Multiple metric names:** if a service has multiple metric names, sum the combination counts across each metric name to estimate total meters.
+- **Multiple instances:** each scraped instance typically carries target labels such as `instance` or `pod`. The same tag combination across 10 instances can become 10 separate time series in the backend.
+- **Histograms:** a timer or distribution summary exporting a histogram can create multiple bucket series along with `_count` and `_sum` series for each tag combination. The exact series count depends on bucket and registry configuration.
+- **Percentiles:** some percentile configurations export additional series per percentile. This is extra cost beyond the meter identity count.
+- **Common tags:** tags attached at the registry level or added by the scraping infrastructure also split time series in the backend.
 
-Ví dụ, nếu một metric có 384 tổ hợp tag và được scrape từ 12 instance, riêng phần nhãn instance có thể tạo tối đa 384 × 12 = 4.608 chuỗi cơ sở trong backend. Nếu metric là histogram, số chuỗi thực tế còn tăng theo bucket và các chuỗi tổng hợp đi kèm.
+For example, if a metric has 384 tag combinations and is scraped from 12 instances, the instance label alone can create up to 384 × 12 = 4,608 base series in the backend. If the metric is a histogram, the actual series count increases further with buckets and accompanying summary series.
 
-Vì thế, không đồng nhất `registry.getMeters().size()` với số chuỗi thời gian cuối cùng trong Prometheus hoặc backend khác. Một phép đo trong Micrometer có thể được biểu diễn thành nhiều chuỗi khi xuất.
+Therefore, do not equate `registry.getMeters().size()` with the final time series count in Prometheus or another backend. One measurement in Micrometer can be represented as multiple series when exported.
 
-## 4. Ví dụ tính cardinality trong API HTTP
+## 4. Cardinality calculation example in an HTTP API
 
-Giả sử dịch vụ đơn hàng đo `http.server.requests` với các tag đã được chuẩn hóa:
+Suppose an order service measures `http.server.requests` with normalized tags:
 
-| Tag | Tập giá trị | Cardinality |
+| Tag | Value set | Cardinality |
 | --- | --- | ---: |
 | `method` | GET, POST, PUT, DELETE | 4 |
 | `route` | `/orders`, `/orders/{id}`, `/payments`, `/payments/{id}`, `/health`, `other` | 6 |
 | `status_class` | 2xx, 3xx, 4xx, 5xx | 4 |
 | `outcome` | SUCCESS, CLIENT_ERROR, SERVER_ERROR | 3 |
-| **Tổ hợp tối đa** | **4 × 6 × 4 × 3** | **288** |
+| **Max combinations** | **4 × 6 × 4 × 3** | **288** |
 
-Nếu có 20 instance, backend có thể có đến 288 × 20 = 5.760 tổ hợp chuỗi cơ sở cho metric này, trước khi tính đến histogram hoặc các nhãn khác.
+With 20 instances, the backend could have up to 288 × 20 = 5,760 base series combinations for this metric, before accounting for histograms or other labels.
 
-Giả sử nhóm phát triển thêm tag `exception` với 12 loại exception. Giới hạn tăng thành 288 × 12 = 3.456 tổ hợp trên mỗi instance. Nếu exception message được dùng trực tiếp thay vì tên class hoặc nhóm lỗi cố định, cardinality có thể không còn giới hạn thực tế.
+Suppose the development team adds an `exception` tag with 12 exception types. The upper bound increases to 288 × 12 = 3,456 combinations per instance. If the exception message were used directly instead of a class name or fixed error group, cardinality could effectively become unbounded.
 
-Trước khi thêm một tag, hãy tự hỏi:
+Before adding a tag, ask yourself:
 
-1. Tag này giúp phân tích hoặc hành động vận hành nào?
-2. Có thể liệt kê đầy đủ các value hợp lệ không?
-3. Số value tối đa là bao nhiêu trong production?
-4. Tag có tương quan hoặc trùng ý nghĩa với chiều đã có không?
-5. Tích số sau khi thêm tag có nằm trong ngân sách của service không?
+1. Which operational analysis or action does this tag enable?
+2. Can all valid values be enumerated completely?
+3. What is the maximum number of values in production?
+4. Does the tag correlate or overlap in meaning with an existing dimension?
+5. Does the product after adding the tag stay within the service's budget?
 
-Nếu không thể xác định tập value hoặc không có câu hỏi vận hành cần chiều dữ liệu đó, không nên thêm tag.
+If the value set cannot be bounded or there is no operational question needing that dimension, do not add the tag.
 
-## 5. Chọn cardinality phù hợp cho từng loại tag
+## 5. Choosing appropriate cardinality for each tag type
 
-Không phải mọi tag đều cần cùng một giới hạn. Hãy chọn tập giá trị dựa trên ý nghĩa nghiệp vụ và cách dùng số liệu.
+Not every tag needs the same limit. Choose value sets based on business semantics and how the data is used.
 
-| Nhóm tag | Ví dụ | Thiết kế nên dùng |
+| Tag group | Examples | Recommended design |
 | --- | --- | --- |
-| HTTP method | GET, POST, PUT, DELETE | Danh sách method cố định; không nhận chuỗi tùy ý. |
-| HTTP status | 200, 201, 400, 404, 500 | Có thể nhóm theo status class nếu không cần phân tích từng mã. |
-| Route | `/orders/{id}` | Route template hoặc tên route đã đăng ký, không dùng URL thực tế có ID. |
-| Kết quả nghiệp vụ | success, rejected, error | Enum hoặc danh sách value do ứng dụng kiểm soát. |
-| Kênh bán hàng | web, mobile, partner | Danh sách cấu hình rõ ràng và value dự phòng `other`. |
-| Vùng triển khai | ap-southeast, eu-west | Danh sách vùng triển khai được quản lý. |
-| Người dùng/đơn hàng | user ID, order ID | Không dùng làm tag; dùng log hoặc trace để điều tra từng thực thể. |
-| Nội dung tự do | email, query, exception message | Không dùng làm tag. Chuẩn hóa thành nhóm lỗi hoặc loại sự kiện hữu hạn. |
+| HTTP method | GET, POST, PUT, DELETE | Fixed list of methods; do not accept arbitrary strings. |
+| HTTP status | 200, 201, 400, 404, 500 | Group by status class if per-code analysis is not needed. |
+| Route | `/orders/{id}` | Route template or registered route name; do not use actual URLs with IDs. |
+| Business outcome | success, rejected, error | Enum or application-controlled value list. |
+| Sales channel | web, mobile, partner | Explicit configured list and `other` fallback value. |
+| Deployment region | ap-southeast, eu-west | Managed list of deployment regions. |
+| User/order | user ID, order ID | Do not use as a tag; use logs or traces to investigate individual entities. |
+| Free-form content | email, query, exception message | Do not use as a tag. Normalize into finite error groups or event types. |
 
-### 5.1. Nhóm hóa giá trị có quá nhiều biến thể
+### 5.1. Grouping values that have too many variants
 
-Nếu status code có nhiều giá trị nhưng dashboard chỉ cần nhận biết thành công hay lỗi, có thể nhóm theo lớp:
+If status codes have many values but dashboards only need to distinguish success from errors, group them by class:
 
 ```java
 private String statusClass(int status) {
@@ -161,11 +161,11 @@ private String statusClass(int status) {
 }
 ```
 
-Nhóm hóa làm giảm số value từ hàng chục mã status xuống một vài nhóm có ý nghĩa. Nếu cần phân tích từng mã cụ thể, có thể giữ tag status code với tập giá trị hữu hạn đã xác định; hãy chọn theo câu hỏi cần trả lời.
+Grouping reduces dozens of status codes down to a handful of meaningful classes. If specific codes need analysis, you can keep a status code tag with a defined finite value set; choose based on the question to answer.
 
-### 5.2. Chuẩn hóa giá trị đầu vào
+### 5.2. Normalizing input values
 
-Với tag kênh bán hàng, có thể chuyển đầu vào tự do thành tập value được phép:
+For a sales channel tag, normalize free-form input into the allowed value set:
 
 ```java
 import java.util.Locale;
@@ -184,7 +184,7 @@ private String normalizeChannel(String rawChannel) {
 }
 ```
 
-Khi ghi nhận:
+When recording:
 
 ```java
 registry.counter(
@@ -193,35 +193,35 @@ registry.counter(
 ).increment();
 ```
 
-Mọi đầu vào ngoài danh sách đều được gộp về `other`, vì vậy tag `channel` chỉ có tối đa bốn giá trị. Việc chuẩn hóa cần được dùng chung ở mọi nơi đăng ký cùng metric để tránh một call site tạo `WEB` trong khi nơi khác tạo `web`.
+Any input outside the list is collapsed into `other`, so the `channel` tag has at most four values. Normalization must be shared everywhere the same metric is registered to avoid one call site producing `WEB` while another produces `web`.
 
-## 6. Tính ngân sách cardinality trước khi triển khai
+## 6. Calculating a cardinality budget before implementation
 
-Một cách thực tế là lập bảng cho từng metric quan trọng trước khi viết instrumentation:
+A practical approach is to build a table for each key metric before writing instrumentation:
 
-| Metric name | Tag | Cardinality dự kiến | Ghi chú |
+| Metric name | Tag | Expected cardinality | Notes |
 | --- | --- | ---: | --- |
 | `shop.orders.created` | channel | 4 | web, mobile, partner, other |
 | `shop.orders.created` | result | 3 | success, rejected, error |
-| `shop.orders.processing` | channel | 4 | Dùng cùng quy ước channel |
-| `shop.orders.processing` | result | 3 | Chỉ dùng nếu timer thực sự phân loại theo kết quả |
+| `shop.orders.processing` | channel | 4 | Reuse the same channel convention |
+| `shop.orders.processing` | result | 3 | Only include if the timer genuinely splits by outcome |
 
-Với `shop.orders.created`, giới hạn tổ hợp là 4 × 3 = 12. Với `shop.orders.processing`, nếu dùng hai chiều đó thì cũng tối đa 12. Hai metric name tạo tối đa 24 danh tính meter trong một registry, giả sử mọi tổ hợp đều xuất hiện.
+For `shop.orders.created`, the combination limit is 4 × 3 = 12. For `shop.orders.processing`, if using those two dimensions, it is also at most 12. Two metric names create at most 24 meter identities in one registry, assuming all combinations occur.
 
-Bạn có thể đặt ngân sách ở nhiều cấp:
+You can set budgets at multiple levels:
 
-- **Mỗi tag:** giới hạn số value riêng lẻ, ví dụ `channel` tối đa 4.
-- **Mỗi metric:** giới hạn tích số tổ hợp tag, ví dụ một metric không vượt quá 100 tổ hợp.
-- **Mỗi service:** cộng ngân sách của các metric, đồng thời tính các metric tự động do thư viện tạo ra.
-- **Toàn backend:** tính thêm số instance, môi trường, histogram bucket và các nhãn do hệ thống scrape bổ sung.
+- **Per tag:** limit individual value counts, e.g., `channel` max 4.
+- **Per metric:** limit the product of tag combinations, e.g., one metric does not exceed 100 combinations.
+- **Per service:** sum the budgets of all metrics, while also accounting for auto-configured library metrics.
+- **Backend-wide:** additionally factor in instance count, environments, histogram buckets, and labels added by the scraping system.
 
-Ngân sách nên dựa trên khả năng lưu trữ và truy vấn của hệ thống giám sát, số instance dự kiến, tần suất scrape và thời gian lưu dữ liệu. Đừng chỉ đặt một ngưỡng cho một tag rồi bỏ qua tích số của tất cả tag còn lại.
+Budgets should be grounded in the monitoring system's storage and query capacity, expected instance count, scrape interval, and data retention period. Do not simply set a limit on one tag and ignore the product of all remaining tags.
 
-## 7. Bảo vệ registry bằng MeterFilter
+## 7. Protecting the registry with MeterFilter
 
-Chuẩn hóa ở điểm tạo tag là biện pháp chính. Có thể bổ sung `MeterFilter` để giới hạn số giá trị tag được chấp nhận cho các meter khớp một prefix.
+Normalizing where tags are created is the primary measure. You can add a `MeterFilter` to cap the number of tag values accepted for meters matching a prefix.
 
-Ví dụ cấu hình giới hạn tag `channel` của các metric bắt đầu bằng `shop.orders` tối đa 4 giá trị:
+Example configuration capping the `channel` tag of metrics starting with `shop.orders` to at most 4 values:
 
 ```java
 import io.micrometer.core.instrument.config.MeterFilter;
@@ -242,15 +242,15 @@ public class MetricsConfiguration {
 }
 ```
 
-Trong cấu hình Spring Boot hỗ trợ `MeterFilter` bean, filter này được áp dụng vào registry do auto-configuration quản lý. Hãy xác nhận phiên bản Micrometer/Spring Boot của dự án và cách registry được tạo trước khi áp dụng.
+In Spring Boot configurations that support `MeterFilter` beans, this filter is applied to the auto-configured registry. Verify the project's Micrometer/Spring Boot version and how the registry is constructed before applying.
 
-`maximumAllowableTags` giới hạn số value phân biệt của một tag trên các meter khớp prefix. Khi vượt ngưỡng, filter từ chối đăng ký meter mới phù hợp với điều kiện vượt giới hạn. Đây là lớp bảo vệ để hạn chế phát sinh không kiểm soát; nó không tự chuyển value lạ về `other` và cũng không đảm bảo tổng số tổ hợp của mọi tag nằm dưới một ngân sách cụ thể.
+`maximumAllowableTags` limits the number of distinct values for a tag across meters matching the prefix. Once the threshold is exceeded, the filter denies registration of new meters matching the overflow condition. This is a guardrail to curb uncontrolled growth; it does not automatically map unknown values to `other`, nor does it guarantee the total combinations across all tags stay under a specific budget.
 
-Ví dụ, `channel` có tối đa 4 value nhưng nếu metric còn có `route` 100 value và `result` 5 value, số tổ hợp vẫn có thể đạt 4 × 100 × 5 = 2.000. Hãy kết hợp filter với thiết kế tập value và việc tính ngân sách trước triển khai.
+For instance, `channel` has at most 4 values, but if the metric also has `route` with 100 values and `result` with 5 values, combinations can still reach 4 × 100 × 5 = 2,000. Combine filters with value-set design and pre-implementation budget calculations.
 
-## 8. Kiểm thử số tổ hợp trong SimpleMeterRegistry
+## 8. Testing combination counts in SimpleMeterRegistry
 
-`SimpleMeterRegistry` giúp kiểm tra số meter được tạo trong một test mà không cần backend. Ví dụ sau đăng ký ba tổ hợp khác nhau cho cùng một metric:
+`SimpleMeterRegistry` lets you verify how many meters are created in a test without needing a backend. The following example registers three distinct combinations for the same metric:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -275,9 +275,9 @@ class TagCardinalityTest {
 }
 ```
 
-Test này xác minh mỗi tổ hợp tag khác nhau tạo một meter. Nếu gọi lại `counter()` với cùng tên và cùng tag, registry dùng lại meter hiện có và số lượng meter không tăng.
+This test verifies that each distinct tag combination creates one meter. Calling `counter()` again with the same name and same tags reuses the existing meter and does not increase the meter count.
 
-Có thể kiểm tra filter giới hạn số value bằng test riêng:
+You can test the tag-limit filter in a separate test:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -304,54 +304,54 @@ class MeterTagLimitTest {
 }
 ```
 
-Test filter giúp phát hiện thay đổi ngoài dự kiến trong tập value. Hãy kiểm tra hành vi filter theo phiên bản Micrometer mà ứng dụng đang dùng, đặc biệt nếu registry có customizer hoặc filter khác được áp dụng cùng lúc.
+Filter tests help catch unexpected changes in value sets. Check filter behavior against the exact Micrometer version your application uses, especially if the registry has customizers or other filters applied concurrently.
 
-Ngoài số lượng meter, nên kiểm tra trực tiếp tập tag được tạo:
+Beyond meter counts, directly inspect the created tag sets:
 
-- Value có được chuẩn hóa đúng không?
-- Có xuất hiện `null`, chuỗi rỗng hoặc biến thể chữ hoa-thường không?
-- Có tag ID hoặc dữ liệu tự do bị thêm vào không?
-- Khi thêm một chiều mới, tích cardinality có vượt ngân sách không?
+- Are values normalized properly?
+- Do `null`, empty strings, or casing variants appear?
+- Are ID tags or free-form data being added?
+- When adding a new dimension, does the cardinality product exceed the budget?
 
-## 9. Theo dõi cardinality sau khi triển khai
+## 9. Monitoring cardinality after deployment
 
-Ước lượng trước triển khai giúp tránh thiết kế có rủi ro cao, nhưng cần tiếp tục quan sát sau khi chạy production. Tập value có thể thay đổi do cấu hình, route mới, tích hợp đối tác hoặc phiên bản ứng dụng.
+Pre-deployment estimation avoids high-risk designs, but you must continue observing in production. Value sets can change due to configuration, new routes, partner integrations, or application versions.
 
-Nên theo dõi:
+Monitor:
 
-1. Số meter đang được đăng ký theo metric name.
-2. Số value phân biệt của từng tag quan trọng.
-3. Số tổ hợp tag thực tế so với ngân sách dự kiến.
-4. Số chuỗi thời gian của backend theo service, job và instance.
-5. Số chuỗi tăng bất thường sau một lần release hoặc thay đổi cấu hình.
+1. Registered meter count by metric name.
+2. Distinct value count of each critical tag.
+3. Actual tag combinations compared to the expected budget.
+4. Backend time series count by service, job, and instance.
+5. Unusual spikes in series count after a release or configuration change.
 
-Khi cardinality tăng đột ngột, hãy xác định metric name và tag nào đóng góp nhiều tổ hợp nhất. Kiểm tra các giá trị mới có phải route template, exception class, tenant code hay dữ liệu tự do vô tình được gắn vào tag. Sau đó chuẩn hóa hoặc loại bỏ chiều không cần thiết, đồng thời xem lại truy vấn và dashboard phụ thuộc vào tag đó.
+When cardinality spikes suddenly, identify which metric name and tag contribute the most combinations. Check whether new values are route templates, exception classes, tenant codes, or free-form data accidentally attached to tags. Then normalize or remove unnecessary dimensions, and review queries and dashboards that depend on that tag.
 
-Không nên chỉ quan sát tổng số chuỗi thời gian. Tổng có thể tăng do số instance tăng, histogram thay đổi hoặc metric mới được thêm. Cần phân biệt nguồn tăng đến từ số target, số metric name, tổ hợp tag hay số chuỗi được tạo bởi histogram.
+Do not observe only total time series count. The total can grow because instance count increased, histograms changed, or new metrics were added. Distinguish whether the growth comes from target count, metric names, tag combinations, or histogram-generated series.
 
-## 10. Những sai lầm thường gặp
+## 10. Common mistakes
 
-- **Cộng cardinality thay vì nhân:** với nhiều tag độc lập, số tổ hợp tối đa là tích số value của từng tag.
-- **Chỉ giới hạn từng tag:** từng chiều có thể nhỏ nhưng tích số của nhiều chiều vẫn rất lớn.
-- **Dùng ID làm tag:** mỗi thực thể mới tạo value mới, khiến cardinality tăng theo dữ liệu nghiệp vụ.
-- **Dựa vào tổ hợp hiện tại:** một số tổ hợp chưa xuất hiện hôm nay có thể xuất hiện sau release hoặc thay đổi luồng xử lý.
-- **Không chuẩn hóa value:** `web`, `WEB` và `Web` bị tính thành các giá trị khác nhau.
-- **Dùng URL đầy đủ làm route:** path variable và query string làm số value tăng theo request.
-- **Quên số instance:** một tổ hợp ở nhiều target tạo nhiều chuỗi thời gian ở backend.
-- **Đồng nhất meter với time series:** timer histogram có thể xuất nhiều chuỗi cho một meter identity.
-- **Dựa hoàn toàn vào MeterFilter:** filter giới hạn value mới nhưng không thay thế thiết kế tag có cardinality thấp và không tự nhóm dữ liệu.
+- **Adding cardinalities instead of multiplying:** with multiple independent tags, maximum combinations equal the product of each tag's value count.
+- **Limiting only individual tags:** each dimension may be small, yet the product of many dimensions can still be huge.
+- **Using IDs as tags:** every new entity creates a new value, causing cardinality to grow with business data.
+- **Relying on current combinations:** combinations that do not occur today may appear after a release or flow change.
+- **Not normalizing values:** `web`, `WEB`, and `Web` are counted as separate values.
+- **Using full URLs as route:** path variables and query strings make value counts grow per request.
+- **Forgetting instance counts:** one combination across many targets creates many time series in the backend.
+- **Equating meters with time series:** a histogram timer can export many series for a single meter identity.
+- **Relying solely on MeterFilter:** filters cap new values but do not replace low-cardinality tag design and do not automatically group data.
 
-## 11. Checklist trước khi thêm tag
+## 11. Checklist before adding a tag
 
-- [ ] Xác định câu hỏi vận hành mà tag mới giúp trả lời.
-- [ ] Liệt kê tập value hợp lệ và cardinality tối đa của tag.
-- [ ] Chuẩn hóa đầu vào về tập value hữu hạn.
-- [ ] Tính tích cardinality của tất cả tag trên metric.
-- [ ] Tính thêm số metric name, instance và chi phí histogram khi ước lượng backend.
-- [ ] Tránh ID, trace ID, URL động, exception message và dữ liệu tự do.
-- [ ] Đặt ngân sách cardinality cho metric và service.
-- [ ] Thêm kiểm thử số meter và giá trị tag trong `SimpleMeterRegistry`.
-- [ ] Cân nhắc `MeterFilter` làm lớp bảo vệ bổ sung.
-- [ ] Theo dõi số chuỗi thời gian sau khi triển khai và sau mỗi release.
+- [ ] Identify the operational question the new tag helps answer.
+- [ ] Enumerate the valid value set and maximum cardinality of the tag.
+- [ ] Normalize inputs into a finite value set.
+- [ ] Calculate the cardinality product across all tags on the metric.
+- [ ] Factor in metric name count, instance count, and histogram cost when estimating backend series.
+- [ ] Avoid IDs, trace IDs, dynamic URLs, exception messages, and free-form data.
+- [ ] Set a cardinality budget per metric and per service.
+- [ ] Add tests for meter counts and tag values in `SimpleMeterRegistry`.
+- [ ] Consider `MeterFilter` as an additional guardrail.
+- [ ] Monitor time series counts after deployment and after every release.
 
-Khi tính được cardinality từng tag và tích số tổ hợp, bạn có thể dự đoán chi phí của một thiết kế instrumentation trước khi đưa vào production. Mỗi tag nên đại diện cho một chiều phân tích có ích, có tập value rõ ràng và nằm trong ngân sách số tổ hợp mà hệ thống giám sát có thể vận hành ổn định.
+By calculating per-tag cardinality and the combination product, you can predict the cost of an instrumentation design before shipping to production. Each tag should represent a useful analytical dimension, have a well-defined value set, and fit within a combination budget that the monitoring system can operate reliably.

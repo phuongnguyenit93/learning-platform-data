@@ -1711,7 +1711,7 @@ blankKnowledge:
   filledFiles: 0
 - location: learning-platform-data/module/infrastructure/system/observability/instrumentation/opentelemetry
   CURRENT_STEP: '3'
-  SERVICE_NAME: OBSERVABILITY_INSTRUMENTATION_OPENTELEMETRY
+  SERVICE_NAME: OBSERVABILITY_INSTRUMENTATION_OPEN_TELEMETRY
   totalFiles: 375
   blankFiles: 375
   filledFiles: 0

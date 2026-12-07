@@ -1,12 +1,12 @@
-# `Observation.Context` để giữ trạng thái phục vụ quá trình quan sát
+# `Observation.Context` to Hold State for Observation
 
-Trong module `OBSERVABILITY_INSTRUMENTATION_MICROMETER`, Micrometer Observation mô tả một thao tác đang được theo dõi và phát các sự kiện theo vòng đời của thao tác đó. `Observation.Context` là vùng trạng thái mutable gắn với một Observation. Code instrumentation có thể đặt dữ liệu vào context; các `ObservationHandler` đọc lại dữ liệu đó ở những thời điểm như start, error, event hoặc stop.
+In the `OBSERVABILITY_INSTRUMENTATION_MICROMETER` module, Micrometer Observation describes an operation being monitored and emits events along that operation's lifecycle. `Observation.Context` is a mutable state container attached to an Observation. Instrumentation code can put data into the context; `ObservationHandler` instances read that data back at points such as start, error, event, or stop.
 
-Context giúp truyền dữ liệu giữa phần code thực thi và các handler mà không cần tự tạo biến static hoặc dùng ThreadLocal cho từng giá trị. Nó cũng là nơi chứa metadata chuẩn của Observation như name, contextual name, error và các key value. Cần phân biệt dữ liệu nội bộ trong context với low-cardinality/high-cardinality key values: dữ liệu nội bộ không tự động trở thành metric tag, còn key values được handler sử dụng theo chính sách của từng loại tín hiệu.
+The context helps pass data between executing code and handlers without manually creating static variables or using `ThreadLocal` for individual values. It also holds standard Observation metadata such as name, contextual name, error, and key values. Internal data in the context must be distinguished from low-cardinality/high-cardinality key values: internal data does not automatically become a metric tag, whereas key values are used by handlers according to each signal type's policy.
 
-## 1. Observation.Context nằm ở đâu?
+## 1. Where Does Observation.Context Live?
 
-Một Observation được tạo từ `ObservationRegistry` cùng với một `Observation.Context`. Khi Observation phát ra sự kiện vòng đời, registry gọi các handler hỗ trợ loại context đó và truyền cùng context vào handler. Vì vậy, dữ liệu được thêm trước hoặc trong quá trình quan sát có thể được đọc ở giai đoạn sau.
+An Observation is created from an `ObservationRegistry` together with an `Observation.Context`. When the Observation emits lifecycle events, the registry invokes handlers supporting that context type and passes the same context to the handlers. Therefore, data added before or during observation can be read at a later stage.
 
 ```mermaid
 flowchart TD
@@ -25,22 +25,22 @@ flowchart TD
     H --> I
 ```
 
-`Observation.Context` là một đối tượng mutable có cấu trúc giống map. Nó được gắn với một Observation cụ thể và được truyền cho handler trong suốt vòng đời. Một handler có thể đọc dữ liệu do instrumentation đặt vào context mà không cần biết chi tiết cách code nghiệp vụ lấy dữ liệu đó.
+`Observation.Context` is a mutable object with a map-like structure. It is attached to a specific Observation and passed to handlers throughout the lifecycle. A handler can read data placed into the context by instrumentation without needing to know how business code obtained that data.
 
-## 2. Context lưu những loại thông tin nào?
+## 2. What Kinds of Information Does Context Store?
 
-Có thể chia thông tin trong context thành hai nhóm lớn:
+Information in the context can be divided into two broad groups:
 
-1. **Trạng thái phục vụ instrumentation/handler:** object nghiệp vụ, kết quả đã chuẩn hóa, cờ trạng thái, thông tin request đã rút gọn hoặc dữ liệu tạm cần dùng ở callback sau.
-2. **Metadata của Observation:** tên Observation, contextual name, lỗi, Observation cha và các low/high-cardinality key values.
+1. **State for instrumentation/handlers:** business objects, normalized results, status flags, summarized request information, or temporary data needed in later callbacks.
+2. **Observation metadata:** Observation name, contextual name, error, parent Observation, and low/high-cardinality key values.
 
-Ví dụ, khi đo thao tác xử lý đơn hàng, code có thể lưu một `OrderSummary` vào context để handler ghi audit hoặc bổ sung metadata khi Observation kết thúc. Handler không cần truy cập repository lần nữa.
+For example, when measuring an order processing operation, code can store an `OrderSummary` in the context so a handler can write an audit entry or add metadata when the Observation ends. The handler does not need to access the repository again.
 
-Context không phải kho lưu trữ bền vững. Nó chỉ tồn tại trong vòng đời Observation và phục vụ phối hợp giữa instrumentation với các handler. Không dùng context để lưu dữ liệu cần tồn tại sau khi request kết thúc hoặc làm nguồn dữ liệu nghiệp vụ chính thức.
+The context is not a durable data store. It exists only for the Observation lifecycle and serves coordination between instrumentation and handlers. Do not use the context to store data that needs to survive after the request finishes or as an authoritative business data source.
 
-## 3. Dùng put/get để truyền trạng thái nội bộ
+## 3. Using put/get to Pass Internal State
 
-`Observation.Context` cung cấp các thao tác map-like như `put(key, value)`, `get(key)`, `getRequired(key)` và `remove(key)`. Key có thể là một object; cách dùng class làm key giúp hạn chế va chạm tên và giữ kiểu dữ liệu rõ ràng.
+`Observation.Context` provides map-like operations such as `put(key, value)`, `get(key)`, `getRequired(key)`, and `remove(key)`. Keys can be objects; using a class as a key helps reduce name collisions and keeps data types clear.
 
 ```java
 import io.micrometer.observation.Observation;
@@ -51,21 +51,21 @@ Observation.Context context = new Observation.Context()
 OrderSummary summary = context.get(OrderSummary.class);
 ```
 
-`get()` trả về `null` nếu key chưa tồn tại. `getRequired()` phù hợp khi thiếu dữ liệu là lỗi lập trình và cần fail rõ ràng. `remove()` loại bỏ giá trị khỏi context khi không còn cần thiết.
+`get()` returns `null` if the key does not exist yet. `getRequired()` is suitable when missing data is a programming error and should fail explicitly. `remove()` removes a value from the context when it is no longer needed.
 
-Nên ưu tiên key có kiểu rõ ràng, chẳng hạn `OrderSummary.class` hoặc một enum nội bộ. Nếu dùng string làm key, tập trung định nghĩa hằng số để tránh lỗi chính tả và xung đột giữa các thành phần.
+Prefer strongly typed keys, such as `OrderSummary.class` or an internal enum. If using strings as keys, centralize constant definitions to avoid typos and collisions between components.
 
-## 4. Phân biệt dữ liệu put/get với key values
+## 4. Distinguishing put/get Data from Key Values
 
-Đây là khác biệt quan trọng nhất khi sử dụng `Observation.Context`:
+This is the most important distinction when using `Observation.Context`:
 
-| Cách lưu | Mục đích | Tự động thành metric tag? | Handler đọc được? |
+| Storage method | Purpose | Automatically becomes a metric tag? | Readable by handler? |
 | --- | --- | --- | --- |
-| `context.put(key, value)` | Trạng thái nội bộ hoặc object cần truyền giữa các callback | Không | Có, qua `get()` |
-| `addLowCardinalityKeyValue(...)` | Metadata có tập giá trị hữu hạn | Thường được dùng làm metric tag | Có |
-| `addHighCardinalityKeyValue(...)` | Metadata có thể có nhiều giá trị duy nhất, phù hợp tra cứu trace | Không được dùng làm metric tag mặc định | Có |
+| `context.put(key, value)` | Internal state or objects passed between callbacks | No | Yes, via `get()` |
+| `addLowCardinalityKeyValue(...)` | Metadata with a finite set of values | Typically used as a metric tag | Yes |
+| `addHighCardinalityKeyValue(...)` | Metadata that can have many unique values, suited for trace lookup | Not used as a metric tag by default | Yes |
 
-Ví dụ:
+Example:
 
 ```java
 Observation.Context context = new Observation.Context()
@@ -78,11 +78,11 @@ observation.lowCardinalityKeyValue("order.type", "standard");
 observation.highCardinalityKeyValue("order.id", summary.id());
 ```
 
-`OrderSummary` là dữ liệu nội bộ cho handler. `order.type` là low-cardinality metadata có thể trở thành metric tag. `order.id` là high-cardinality metadata, có thể hữu ích trong trace nhưng không nên trở thành label metrics. Chỉ gọi `put()` không làm giá trị tự xuất hiện trên dashboard.
+`OrderSummary` is internal data for handlers. `order.type` is low-cardinality metadata that can become a metric tag. `order.id` is high-cardinality metadata, which can be useful in traces but should not become a metric label. Merely calling `put()` does not make values appear on dashboards automatically.
 
-## 5. Tạo context riêng cho từng loại Observation
+## 5. Creating a Dedicated Context for Each Observation Type
 
-Khi một instrumentation cần nhiều trường có ý nghĩa nghiệp vụ, có thể tạo lớp con của `Observation.Context` thay vì dùng một map không có cấu trúc:
+When instrumentation needs multiple fields with business meaning, you can subclass `Observation.Context` instead of using an unstructured map:
 
 ```java
 import io.micrometer.observation.Observation;
@@ -115,13 +115,13 @@ public final class OrderObservationContext extends Observation.Context {
 }
 ```
 
-Các field typed giúp instrumentation và handler giao tiếp qua API rõ ràng. `orderType` và `channel` có thể là dữ liệu để convention tạo low-cardinality key values; `result` có thể được cập nhật khi thao tác hoàn tất rồi đọc trong `onStop`.
+Typed fields allow instrumentation and handlers to communicate through a clear API. `orderType` and `channel` can serve as data for a convention to create low-cardinality key values; `result` can be updated when the operation completes and then read in `onStop`.
 
-Context nên được tạo mới cho mỗi Observation. Không tái sử dụng cùng một instance cho nhiều request hoặc nhiều Observation đồng thời, vì các field mutable có thể bị ghi đè và khiến handler đọc nhầm dữ liệu của thao tác khác.
+A new context should be created for each Observation. Do not reuse the same instance across multiple concurrent requests or Observations, because mutable fields can be overwritten and cause handlers to read data from another operation by mistake.
 
-## 6. Gắn context khi tạo Observation
+## 6. Attaching Context When Creating an Observation
 
-Có thể truyền context bằng supplier vào `Observation.createNotStarted(...)`. Supplier giúp context được tạo đúng lúc Observation được tạo và làm rõ object context thuộc về lần quan sát đó:
+You can pass a context via a supplier to `Observation.createNotStarted(...)`. The supplier ensures the context is created right when the Observation is created and makes clear that the context object belongs to that observation instance:
 
 ```java
 import io.micrometer.observation.Observation;
@@ -159,13 +159,13 @@ public class OrderProcessor {
 }
 ```
 
-Handler nhận đúng `OrderObservationContext` và có thể đọc `result` sau khi logic hoàn tất. Nếu repository ném exception trước khi gán `result`, handler sẽ thấy giá trị `null`; có thể bổ sung trạng thái lỗi trong nhánh catch hoặc để handler dựa vào `context.getError()`.
+Handlers receive the exact `OrderObservationContext` and can read `result` after logic completes. If the repository throws an exception before `result` is set, handlers will see `null`; you can set an error status in a catch branch or let handlers rely on `context.getError()`.
 
-Không cần mở scope thủ công nếu chỉ muốn bao quanh một khối code: `observe(...)` quản lý start, scope, error và stop cho khối đó. Khi cần kiểm soát lifecycle chi tiết, có thể dùng `start()`, `openScope()` và `stop()`.
+There is no need to open a scope manually if you only want to wrap a code block: `observe(...)` manages start, scope, error, and stop for that block. When fine-grained lifecycle control is needed, you can use `start()`, `openScope()`, and `stop()`.
 
-## 7. Handler đọc dữ liệu từ custom context
+## 7. Handlers Reading Data from a Custom Context
 
-`ObservationHandler` nhận context trong các callback vòng đời. Handler có thể giới hạn loại context bằng `supportsContext(...)` để chỉ xử lý Observation phù hợp:
+`ObservationHandler` receives the context in lifecycle callbacks. A handler can restrict the context type via `supportsContext(...)` to process only matching Observations:
 
 ```java
 import io.micrometer.observation.Observation;
@@ -176,17 +176,17 @@ public final class OrderAuditHandler
 
     @Override
     public void onStart(OrderObservationContext context) {
-        // Có thể đọc orderType/channel khi Observation bắt đầu.
+        // Can read orderType/channel when Observation starts.
     }
 
     @Override
     public void onError(OrderObservationContext context) {
-        // context.getError() chứa exception đã được báo cho Observation.
+        // context.getError() contains the exception reported to the Observation.
     }
 
     @Override
     public void onStop(OrderObservationContext context) {
-        // Có thể đọc result và dữ liệu nội bộ được cập nhật trong lúc xử lý.
+        // Can read result and internal data updated during processing.
     }
 
     @Override
@@ -196,33 +196,33 @@ public final class OrderAuditHandler
 }
 ```
 
-Đăng ký handler với registry:
+Registering the handler with the registry:
 
 ```java
 observationRegistry.observationConfig()
     .observationHandler(new OrderAuditHandler());
 ```
 
-`supportsContext` giúp một registry chứa nhiều handler mà mỗi handler chỉ xử lý loại context mình hiểu. Không nên để handler ép kiểu mọi context sang một custom class; điều đó có thể làm hỏng các Observation do thư viện khác tạo ra.
+`supportsContext` allows one registry to hold many handlers while each handler only processes the context types it understands. Never cast every context to a custom class in a handler; that can break Observations created by other libraries.
 
-## 8. Context được dùng xuyên suốt vòng đời như thế nào?
+## 8. How Context Is Used Throughout the Lifecycle
 
-Các handler nhận context ở những thời điểm khác nhau:
+Handlers receive the context at different points in time:
 
-| Callback | Khi nào được gọi? | Dữ liệu thường cần |
+| Callback | When is it called? | Data typically needed |
 | --- | --- | --- |
-| `onStart` | Observation bắt đầu | Metadata đã có trước khi start, thông tin cần khởi tạo timer/span |
-| `onScopeOpened` | Scope của Observation được mở | Thiết lập context hiện tại cho code chạy trong scope |
-| `onEvent` | Observation phát một event | Trạng thái hoặc event name và dữ liệu bổ sung |
-| `onError` | Observation được báo có lỗi | Exception và trạng thái nghiệp vụ trước khi lỗi |
-| `onScopeClosed` | Scope được đóng | Dọn context gắn với scope/thread |
-| `onStop` | Observation kết thúc | Kết quả cuối cùng, duration và dữ liệu đã được hoàn thiện |
+| `onStart` | Observation starts | Metadata already available before start, information needed to initialize timer/span |
+| `onScopeOpened` | Observation's scope is opened | Setting up the current context for code running inside the scope |
+| `onEvent` | Observation emits an event | Status or event name and additional data |
+| `onError` | Observation has an error reported | Exception and business state prior to the error |
+| `onScopeClosed` | Scope is closed | Cleaning up scope/thread-bound context |
+| `onStop` | Observation ends | Final outcome, duration, and finalized data |
 
-Thứ tự thường gặp là start, mở/đóng scope quanh phần thực thi, có thể phát event hoặc error, rồi stop. `onError` không thay thế `onStop`; code vẫn phải kết thúc Observation. Với `observe(...)`, API quản lý phần này. Với lifecycle thủ công, phải gọi `error(exception)` và `stop()` đúng cách.
+The usual sequence is start, open/close scope around execution, optionally emit events or errors, and then stop. `onError` does not replace `onStop`; code must still end the Observation. With `observe(...)`, the API manages this part. With a manual lifecycle, you must call `error(exception)` and `stop()` properly.
 
-## 9. Context không đồng nghĩa với Observation Scope hoặc ThreadLocal
+## 9. Context Is Not the Same as Observation Scope or ThreadLocal
 
-`Observation.Context` là vùng dữ liệu gắn với Observation. `Observation.Scope` là cơ chế đặt Observation hiện tại vào context thực thi trong một khoảng thời gian, thường để các instrumentation con tìm được Observation cha hiện tại.
+`Observation.Context` is the data container attached to an Observation. `Observation.Scope` is the mechanism for placing the current Observation into the execution context for a period of time, typically so child instrumentations can find the current parent Observation.
 
 ```java
 Observation observation = Observation.start(
@@ -240,13 +240,13 @@ finally {
 }
 ```
 
-Scope thường dựa vào cơ chế context hiện tại theo thread. Context object không phải ThreadLocal và có thể được truyền trực tiếp cho handler. Mở scope không có nghĩa mọi field trong context sẽ tự động được truyền sang một thread khác.
+Scopes usually rely on thread-based current context mechanisms. The context object is not a `ThreadLocal` and can be passed directly to handlers. Opening a scope does not mean every field in the context will automatically propagate to another thread.
 
-Khi tác vụ chuyển qua executor, scheduler hoặc reactive boundary, cần cơ chế context propagation phù hợp nếu muốn giữ Observation hiện tại hoặc trace parent. Không dùng `Observation.Context` như một cách truyền dữ liệu xuyên thread không có đồng bộ; hãy truyền dữ liệu cần thiết qua tham số task hoặc cơ chế context propagation có chủ đích.
+When tasks cross an executor, scheduler, or reactive boundary, an appropriate context propagation mechanism is needed if you want to preserve the current Observation or trace parent. Do not use `Observation.Context` as an unsynchronized way to pass data across threads; pass needed data via task arguments or intentional context propagation mechanisms.
 
-## 10. ObservationConvention đọc context để tạo tên và key values
+## 10. ObservationConvention Reads Context to Produce Names and Key Values
 
-`ObservationConvention` tách metadata khỏi logic lifecycle. Convention nhận custom context và quyết định tên Observation, contextual name cùng low/high-cardinality key values. Nhờ vậy instrumentation chỉ tạo context với dữ liệu cần thiết; quy tắc đặt tên và tag có thể được tùy chỉnh riêng.
+`ObservationConvention` separates metadata from lifecycle logic. The convention receives a custom context and determines the Observation name, contextual name, and low/high-cardinality key values. Thus, instrumentation only creates the context with necessary data; naming and tagging rules can be customized separately.
 
 ```java
 import io.micrometer.common.KeyValue;
@@ -288,7 +288,7 @@ public final class OrderObservationConvention
 }
 ```
 
-Instrumentation có thể dùng convention khi tạo Observation:
+Instrumentation can use the convention when creating the Observation:
 
 ```java
 OrderObservationContext context =
@@ -301,11 +301,11 @@ Observation.createNotStarted(
     .observe(() -> repository.save(Order.from(command)));
 ```
 
-Overload này nhận convention, supplier tạo context và registry. Nếu muốn registry chọn một `GlobalObservationConvention` đã đăng ký khi không truyền convention tùy chỉnh, dùng overload có cả custom convention và default convention. Hãy dùng đúng API của phiên bản Micrometer được Spring Boot quản lý. Nguyên tắc vẫn là context cung cấp dữ liệu, convention chuyển dữ liệu đó thành metadata ổn định cho Observation.
+This overload accepts a convention, a supplier creating the context, and the registry. If you want the registry to select a registered `GlobalObservationConvention` when no custom convention is passed, use the overload taking both a custom convention and a default convention. Use the exact API of the Micrometer version managed by Spring Boot. The principle remains that the context supplies data, and the convention turns that data into stable metadata for the Observation.
 
-## 11. ObservationFilter và ObservationPredicate tác động đến context
+## 11. How ObservationFilter and ObservationPredicate Affect Context
 
-`ObservationFilter` được gọi trước khi Observation dừng và có thể biến đổi context. Nó phù hợp để bổ sung metadata chung hoặc chuẩn hóa giá trị dựa trên context:
+`ObservationFilter` is invoked before the Observation stops and can transform the context. It is suited for adding common metadata or normalizing values based on the context:
 
 ```java
 import io.micrometer.common.KeyValue;
@@ -320,43 +320,43 @@ observationRegistry.observationConfig()
     });
 ```
 
-`ObservationPredicate` quyết định có tạo Observation thật hay dùng no-op Observation dựa trên tên và context. Ví dụ có thể bỏ qua một nhóm thao tác không cần theo dõi trong môi trường test. Predicate không nên thay thế kiểm soát truy cập hoặc logic nghiệp vụ; nó chỉ quyết định việc instrument.
+`ObservationPredicate` decides whether to create a real Observation or use a no-op Observation based on name and context. For example, it can skip a group of operations that do not need monitoring in a test environment. Predicates should not replace access control or business logic; they only decide whether to instrument.
 
-Filter chạy gần thời điểm stop nên metadata được thêm ở đó có thể dùng cho handler khi stop. Tuy nhiên, nếu handler tạo một LongTaskTimer ngay ở `onStart`, tag được thêm sau start sẽ không có trong meter active đã khởi tạo. Metadata cần cho handler `onStart` phải sẵn sàng trước khi gọi `start()`.
+Filters run near stop time, so metadata added there can be used by handlers on stop. However, if a handler creates a `LongTaskTimer` right in `onStart`, tags added after start will not appear in the already-initialized active meter. Metadata needed by `onStart` handlers must be ready before calling `start()`.
 
-## 12. Low-cardinality và high-cardinality vẫn phải được phân loại đúng
+## 12. Low-Cardinality and High-Cardinality Must Still Be Classified Properly
 
-Custom context có thể chứa nhiều dữ liệu hơn những gì nên xuất ra metrics. Không phải mọi field trong context đều nên chuyển thành tag.
+A custom context can contain more data than what should be exported to metrics. Not every field in the context should become a tag.
 
-| Dữ liệu | Nơi lưu phù hợp | Lý do |
+| Data | Appropriate storage place | Reason |
 | --- | --- | --- |
-| `orderType=standard|express` | Low-cardinality key value | Tập giá trị được kiểm soát |
-| `channel=web|mobile|partner` | Low-cardinality key value | Hữu ích để nhóm dashboard |
-| `orderId` | High-cardinality key value hoặc log/trace | Mỗi đơn có thể có giá trị riêng |
-| Object `OrderSummary` | `context.put(...)` | Handler cần đọc object nội bộ; không phải metric label |
-| Exception object | `context.setError(...)` qua `observation.error(...)` | Handler có thể phân loại lỗi; không gắn message làm tag |
+| `orderType=standard\|express` | Low-cardinality key value | Controlled set of values |
+| `channel=web\|mobile\|partner` | Low-cardinality key value | Useful for dashboard grouping |
+| `orderId` | High-cardinality key value or log/trace | Each order can have a unique value |
+| `OrderSummary` object | `context.put(...)` | Handler needs to read internal object; not a metric label |
+| Exception object | `context.setError(...)` via `observation.error(...)` | Handler can classify errors; do not attach message as tag |
 
-`DefaultMeterObservationHandler` sử dụng low-cardinality key values để tạo metric tags. High-cardinality key values không được đưa vào metrics mặc định vì có thể làm bùng nổ số time series. Các handler tracing có thể dùng high-cardinality metadata theo cách riêng, nhưng vẫn cần tránh dữ liệu nhạy cảm.
+`DefaultMeterObservationHandler` uses low-cardinality key values to create metric tags. High-cardinality key values are excluded from default metrics because they can cause an explosion in the number of time series. Tracing handlers can use high-cardinality metadata in their own way, while still avoiding sensitive data.
 
-## 13. Những lỗi thường gặp khi dùng Context
+## 13. Common Mistakes When Using Context
 
-| Hiện tượng | Nguyên nhân nên kiểm tra |
+| Symptom | Cause to check |
 | --- | --- |
-| Handler không đọc thấy dữ liệu | Dữ liệu được put sau callback cần đọc, dùng sai key hoặc context khác instance |
-| `getRequired()` ném lỗi | Key chưa được đặt ở mọi nhánh xử lý |
-| Giá trị context bị ghi đè giữa request | Tái sử dụng một context mutable cho nhiều Observation đồng thời |
-| Dữ liệu `put()` không xuất hiện trên Prometheus | `put/get` chỉ là state nội bộ, không tự thành low-cardinality tag |
-| Metric có quá nhiều series | Đưa ID hoặc giá trị duy nhất vào low-cardinality key value |
-| Handler chạy với context không đúng loại | `supportsContext()` quá rộng hoặc ép kiểu không an toàn |
-| Handler `onStop` không được gọi | Observation chưa được stop hoặc lifecycle thủ công thiếu `finally` |
-| Context không có ở worker thread | Nhầm context object với scope/context propagation xuyên thread |
-| LongTaskTimer thiếu tag cuối cùng | Tag chỉ được thêm sau `start`, trong khi active meter đã tạo ở `onStart` |
+| Handler cannot read the data | Data was put after the callback that needed to read it, wrong key used, or different context instance |
+| `getRequired()` throws an error | Key was not set on all execution branches |
+| Context values overwritten across requests | Reusing a mutable context across multiple concurrent Observations |
+| `put()` data does not appear in Prometheus | `put/get` is only internal state, does not automatically become a low-cardinality tag |
+| Metric has too many series | Putting IDs or unique values into low-cardinality key values |
+| Handler runs with wrong context type | `supportsContext()` is too broad or unsafe cast |
+| Handler `onStop` is not called | Observation was never stopped or manual lifecycle lacked `finally` |
+| Context missing on worker thread | Confusing the context object with cross-thread scope/context propagation |
+| `LongTaskTimer` missing final tags | Tags were only added after `start`, while the active meter was already created in `onStart` |
 
-Khi điều tra, kiểm tra nơi tạo context, thời điểm `put()` hoặc thêm key value, điều kiện `supportsContext`, thứ tự lifecycle và handler thực sự được đăng ký trong `ObservationRegistry`.
+When investigating, check where the context is created, when `put()` or key values are added, `supportsContext` conditions, lifecycle order, and which handlers are actually registered in `ObservationRegistry`.
 
-## 14. Kiểm thử dữ liệu Context và handler
+## 14. Testing Context Data and Handlers
 
-Có thể kiểm tra context độc lập bằng một `ObservationRegistry` và handler thử nghiệm. Ví dụ dưới đây xác minh dữ liệu được đặt trước khi bắt đầu có thể được đọc ở `onStop`:
+You can test context independently with an `ObservationRegistry` and a test handler. The example below verifies that data set before starting can be read in `onStop`:
 
 ```java
 import io.micrometer.observation.Observation;
@@ -399,19 +399,19 @@ class OrderObservationContextTest {
 }
 ```
 
-Test này kiểm tra luồng state từ instrumentation sang handler. Nếu cần xác minh metric, đăng ký thêm `DefaultMeterObservationHandler` với `SimpleMeterRegistry` và kiểm tra Timer được tạo khi Observation dừng. Nếu cần xác minh span, dùng tracing test phù hợp với bridge đang cấu hình.
+This test verifies state flow from instrumentation to the handler. If metrics need verification, additionally register `DefaultMeterObservationHandler` with `SimpleMeterRegistry` and inspect the Timer created when the Observation stops. If spans need verification, use tracing test support suited to the configured bridge.
 
-Nên có test cho cả nhánh thành công và exception, dữ liệu thiếu, predicate bỏ qua Observation và filter bổ sung key value. Không chia sẻ cùng một custom context giữa nhiều test hoặc nhiều tác vụ chạy đồng thời.
+Include tests for both success and exception paths, missing data, predicates skipping the Observation, and filters adding key values. Do not share the same custom context across multiple tests or concurrent tasks.
 
-## 15. Nguyên tắc thiết kế Context
+## 15. Context Design Principles
 
-`Observation.Context` nên chứa đúng trạng thái mà instrumentation và handler cần chia sẻ trong một lần quan sát. Dùng custom context có kiểu khi có nhiều field nghiệp vụ; dùng `put/get` cho dữ liệu nội bộ cần truyền giữa callback; dùng low/high-cardinality key values riêng cho metadata phục vụ metrics và tracing.
+`Observation.Context` should hold the exact state that instrumentation and handlers need to share during a single observation. Use a typed custom context when there are multiple business fields; use `put/get` for internal data passed between callbacks; use low/high-cardinality key values specifically for metadata serving metrics and tracing.
 
-Tạo context mới cho từng Observation, đặt dữ liệu trước callback cần đọc, giới hạn kích thước và thời gian sống của object được lưu, không đưa bí mật hoặc payload lớn vào context. Phân biệt context với scope: context giữ trạng thái, scope xác định Observation hiện tại trong đoạn thực thi. Khi qua ranh giới thread, dùng context propagation hoặc truyền dữ liệu tường minh.
+Create a new context for each Observation, set data before the callbacks that read it, limit the size and lifetime of stored objects, and do not put secrets or large payloads into the context. Distinguish context from scope: context holds state, while scope determines the current Observation in an execution block. When crossing thread boundaries, use context propagation or pass data explicitly.
 
-Cuối cùng, để `ObservationConvention` quản lý tên và key values có thể tùy chỉnh, `ObservationFilter` bổ sung metadata chung trước khi stop, `ObservationPredicate` quyết định có instrument hay không và `ObservationHandler` xử lý vòng đời. Sự phân chia này giúp `Observation.Context` trở thành điểm trao đổi trạng thái có cấu trúc mà không làm code nghiệp vụ phụ thuộc vào từng backend metrics hoặc tracing.
+Finally, let `ObservationConvention` manage customizable names and key values, `ObservationFilter` add common metadata before stopping, `ObservationPredicate` decide whether to instrument, and `ObservationHandler` handle the lifecycle. This separation makes `Observation.Context` a structured state-exchange point without coupling business code to individual metrics or tracing backends.
 
-## Tài liệu tham khảo
+## References
 
 - [Micrometer Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html)
 - [Micrometer Observation Introduction](https://docs.micrometer.io/micrometer/reference/observation/introduction.html)

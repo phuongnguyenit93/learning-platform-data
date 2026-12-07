@@ -1,39 +1,39 @@
-# Ngữ nghĩa cumulative hoặc delta và khả năng hỗ trợ phía nhận
+# Cumulative or Delta Semantics and Receiver Support
 
-## Mục tiêu
+## Objectives
 
-OTLP có thể truyền metrics theo hai cách diễn đạt dữ liệu tích lũy theo thời gian: **cumulative** và **delta**. Hai cách này có thể cùng mô tả một lượng request, byte hoặc thời gian đã ghi nhận, nhưng mỗi điểm dữ liệu mang ý nghĩa khác nhau. Nếu ứng dụng gửi delta đến backend chỉ hiểu cumulative, hoặc ngược lại, receiver có thể từ chối dữ liệu, tính sai rate hoặc cộng dồn sai.
+OTLP can transmit metrics using two ways of expressing accumulated data over time: **cumulative** and **delta**. Both approaches can describe the same volume of recorded requests, bytes, or time, but each data point carries a different meaning. If an application sends delta to a backend that only understands cumulative, or vice versa, the receiver may reject the data, compute incorrect rates, or double-count totals.
 
-Micrometer OtlpMeterRegistry cho phép chọn aggregation temporality khi xuất metrics. Giá trị mặc định là cumulative; có thể chọn delta nếu hệ thống nhận hỗ trợ đúng loại metric và semantics tương ứng. Tuy nhiên, một endpoint nhận OTLP không đồng nghĩa backend hỗ trợ mọi loại data point và mọi temporality.
+Micrometer's OtlpMeterRegistry allows selecting aggregation temporality when exporting metrics. The default value is cumulative; delta can be chosen if the receiving system supports the corresponding metric types and semantics. However, having an OTLP endpoint does not mean a backend supports every data point type and every temporality.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích sự khác nhau giữa cumulative và delta.
-- Hiểu vai trò của start timestamp, end timestamp, reset và khoảng dữ liệu bị thiếu.
-- Cấu hình aggregation temporality trong Micrometer OTLP.
-- Xác định những loại meter được chuyển thành OTLP data point nào.
-- Đánh giá receiver, OpenTelemetry Collector và backend trước khi chọn temporality.
-- Kiểm thử dữ liệu đầu vào, dữ liệu lưu trữ và truy vấn sau khi đổi temporality.
+- Explain the difference between cumulative and delta.
+- Understand the role of start timestamp, end timestamp, resets, and missing data intervals.
+- Configure aggregation temporality in Micrometer OTLP.
+- Determine which meter types map to which OTLP data points.
+- Evaluate receivers, the OpenTelemetry Collector, and backends before choosing temporality.
+- Test ingested data, stored data, and queries after changing temporality.
 
-## Aggregation temporality là gì?
+## What Is Aggregation Temporality?
 
-Aggregation temporality mô tả một data point biểu diễn lượng dữ liệu trong khoảng thời gian như thế nào. Trong OTLP, các loại dữ liệu cộng dồn như Sum, Histogram và ExponentialHistogram có thể dùng cumulative hoặc delta. Gauge biểu diễn giá trị tại một thời điểm nên không dùng hai chế độ temporality này theo cùng cách.
+Aggregation temporality describes how a data point represents the amount of data over a time interval. In OTLP, additive data types such as Sum, Histogram, and ExponentialHistogram can use cumulative or delta. Gauge represents a value at a point in time, so it does not use these two temporality modes in the same way.
 
-Giả sử một dịch vụ xử lý request và bộ đếm tăng thêm 100, 60 rồi 80 request trong ba khoảng thời gian liên tiếp:
+Suppose a service handles requests and the counter increases by 100, 60, and then 80 requests across three consecutive intervals:
 
-| Khoảng thời gian | Request mới trong khoảng | Giá trị cumulative | Giá trị delta |
+| Time interval | New requests in interval | Cumulative value | Delta value |
 |---|---:|---:|---:|
-| T0 đến T1 | 100 | 100 | 100 |
-| T1 đến T2 | 60 | 160 | 60 |
-| T2 đến T3 | 80 | 240 | 80 |
+| T0 to T1 | 100 | 100 | 100 |
+| T1 to T2 | 60 | 160 | 60 |
+| T2 to T3 | 80 | 240 | 80 |
 
-Hai chuỗi biểu diễn cùng lượng công việc. Cumulative lặp lại tổng từ mốc bắt đầu; delta chỉ chứa lượng tăng thêm trong từng khoảng không chồng lấn.
+Both series represent the same amount of work. Cumulative repeats the total from a start time; delta only contains the increment within each non-overlapping interval.
 
-## Cumulative: tổng từ một mốc bắt đầu
+## Cumulative: Total from a Start Time
 
-Với cumulative temporality, mỗi điểm dữ liệu chứa tổng lượng đã ghi nhận kể từ một start time. Các điểm tiếp theo giữ nguyên start timestamp và cập nhật end timestamp cùng giá trị tích lũy.
+With cumulative temporality, each data point contains the total amount recorded since a start time. Subsequent points keep the same start timestamp and update the end timestamp along with the accumulated value.
 
-Ví dụ:
+Example:
 
 ~~~text
 StartTime = T0, Time = T1, value = 100
@@ -41,32 +41,32 @@ StartTime = T0, Time = T2, value = 160
 StartTime = T0, Time = T3, value = 240
 ~~~
 
-Receiver có thể tính phần tăng thêm bằng cách so sánh hai điểm liên tiếp:
+The receiver can compute the increment by comparing two consecutive points:
 
-- T1 đến T2: 160 - 100 = 60 request.
-- T2 đến T3: 240 - 160 = 80 request.
+- T1 to T2: 160 - 100 = 60 requests.
+- T2 to T3: 240 - 160 = 80 requests.
 
-### Ưu điểm
+### Advantages
 
-- Khi một lần export bị bỏ lỡ, điểm cumulative tiếp theo vẫn chứa tổng mới. Receiver có thể tính phần tăng trong khoảng dài hơn nếu có đủ thông tin về start time và reset.
-- Phù hợp với mô hình counter tích lũy quen thuộc của Prometheus.
-- Có thể chuyển thành rate hoặc delta ở phía nhận nếu cần.
-- Dễ kiểm tra tổng lượng đã xảy ra kể từ khi tiến trình hoặc meter bắt đầu.
+- When an export is missed, the next cumulative point still contains the new total. The receiver can compute the increment over a longer interval if it has sufficient information about start time and resets.
+- Fits the familiar cumulative counter model of Prometheus.
+- Can be converted to rate or delta on the receiving side if needed.
+- Easy to check the total amount that occurred since the process or meter started.
 
-### Chi phí và giới hạn
+### Costs and Limitations
 
-- Nguồn phải duy trì trạng thái tích lũy cho từng chuỗi metric.
-- Bộ nhớ phía gửi tăng theo số lượng series/cardinality.
-- Receiver phải nhận biết reset khi ứng dụng khởi động lại hoặc chuỗi metric bắt đầu một vòng đời mới.
-- Với histogram cumulative, min và max có thể dần ổn định theo vòng đời dài, khiến chúng kém hữu ích để mô tả cửa sổ gần đây.
+- The source must maintain cumulative state for each metric series.
+- Sender-side memory grows with the number of series/cardinality.
+- The receiver must detect resets when an application restarts or a metric series begins a new lifecycle.
+- With cumulative histograms, min and max can gradually stabilize over a long lifetime, making them less useful for describing recent windows.
 
-Nếu tiến trình khởi động lại, cumulative value có thể trở về thấp hơn. Receiver cần dùng StartTimeUnixNano và thông tin thời gian để phân biệt reset hợp lệ với dữ liệu bị sai thứ tự. Không nên xem mọi giá trị giảm là một lượng âm.
+If a process restarts, the cumulative value can drop lower. The receiver must use StartTimeUnixNano and timing information to distinguish valid resets from out-of-order data. Do not treat every decrease in value as a negative quantity.
 
-## Delta: lượng tăng trong một khoảng không chồng lấn
+## Delta: Increment in a Non-Overlapping Interval
 
-Với delta temporality, mỗi điểm dữ liệu chỉ chứa lượng được ghi nhận trong một khoảng thời gian. Start timestamp của điểm kế tiếp nối tiếp end timestamp của điểm trước.
+With delta temporality, each data point contains only the amount recorded within a single time interval. The start timestamp of the next point follows the end timestamp of the previous point.
 
-Ví dụ:
+Example:
 
 ~~~text
 StartTime = T0, Time = T1, value = 100
@@ -74,46 +74,46 @@ StartTime = T1, Time = T2, value = 60
 StartTime = T2, Time = T3, value = 80
 ~~~
 
-Mỗi giá trị đã là phần tăng trong khoảng tương ứng. Receiver có thể cộng các delta để tạo tổng hoặc tính rate từ lượng trong từng khoảng và độ dài khoảng đó.
+Each value is already the increment for the corresponding interval. The receiver can sum deltas to build a total or compute a rate from the interval's amount and the length of that interval.
 
-Ví dụ, delta point ghi nhận 60 request trong một khoảng 30 giây. Tốc độ của khoảng đó là 60 / 30 = 2 request mỗi giây. Nếu các khoảng export có độ dài khác nhau, hãy dùng timestamp thực tế để tính thời lượng; không mặc định mọi delta point luôn đại diện cho cùng một số giây.
+For example, a delta point records 60 requests in a 30-second interval. The rate for that interval is 60 / 30 = 2 requests per second. If export intervals vary in length, use the actual timestamps to compute duration; do not assume every delta point always represents the same number of seconds.
 
-### Ưu điểm
+### Advantages
 
-- Nguồn không cần giữ một tổng cumulative cho mọi series chỉ để xuất các điểm delta.
-- Mỗi điểm thể hiện rõ lượng phát sinh trong khoảng thời gian cụ thể.
-- Receiver có thể tổng hợp các khoảng hoặc chuyển sang cumulative nếu cần.
-- Hữu ích khi muốn chuyển chi phí giữ trạng thái/cardinality từ tiến trình sang collector hoặc backend.
+- The source does not need to keep a cumulative total for every series solely to export delta points.
+- Each point clearly reflects the amount occurring in a specific time interval.
+- The receiver can aggregate across intervals or convert to cumulative if needed.
+- Useful when shifting state/cardinality maintenance costs from the process to the collector or backend.
 
-### Chi phí và giới hạn
+### Costs and Limitations
 
-- Receiver cần cộng dồn nếu backend hoặc truy vấn yêu cầu chuỗi cumulative.
-- Việc chuyển delta sang cumulative cần giữ trạng thái theo từng series ở phía nhận.
-- Nếu một delta point bị mất và không có cơ chế retry hoặc buffering, lượng của khoảng đó không thể được khôi phục chỉ từ delta point tiếp theo.
-- Các khoảng phải liên tục và không chồng lấn; dữ liệu gửi sai thứ tự hoặc trùng khoảng có thể làm tổng bị sai.
+- The receiver must accumulate if the backend or queries require cumulative series.
+- Converting delta to cumulative requires maintaining per-series state on the receiving side.
+- If a delta point is lost and there is no retry or buffering mechanism, the amount for that interval cannot be recovered from the next delta point alone.
+- Intervals must be contiguous and non-overlapping; out-of-order data or overlapping intervals can distort totals.
 
-Delta không có nghĩa là mỗi lần record() tạo một request OTLP riêng. Micrometer vẫn gom dữ liệu theo chu kỳ export; delta point mô tả lượng được tổng hợp trong khoảng giữa các lần export.
+Delta does not mean each call to record() generates a separate OTLP request. Micrometer still batches data per export interval; a delta point describes the amount aggregated during the interval between exports.
 
-## Vai trò của timestamp và reset
+## Role of Timestamps and Resets
 
-Mỗi OTLP data point có TimeUnixNano để biểu diễn thời điểm điểm dữ liệu có hiệu lực. Với Sum, Histogram và ExponentialHistogram, StartTimeUnixNano được khuyến nghị mạnh vì receiver cần biết chuỗi đã tích lũy từ khi nào để xử lý rate, restart và khoảng trống dữ liệu.
+Every OTLP data point has TimeUnixNano to represent the time at which the data point is effective. For Sum, Histogram, and ExponentialHistogram, StartTimeUnixNano is strongly recommended because the receiver needs to know when the series started accumulating to handle rates, restarts, and data gaps.
 
-Quy tắc cơ bản:
+Basic rules:
 
-- Cumulative: các điểm liên tiếp của cùng chuỗi giữ nguyên start timestamp.
-- Delta: start timestamp của điểm tiếp theo bằng end timestamp của điểm trước.
-- Khi một tiến trình bắt đầu vòng đời mới, start timestamp mới giúp receiver nhận ra reset.
-- Khi thiếu một khoảng dữ liệu, timestamp giúp receiver nhận biết chuỗi có gap thay vì giả định rằng không có sự kiện xảy ra.
+- Cumulative: consecutive points of the same series retain the same start timestamp.
+- Delta: the start timestamp of the next point equals the end timestamp of the previous point.
+- When a process starts a new lifecycle, a new start timestamp helps the receiver recognize a reset.
+- When an interval of data is missing, timestamps help the receiver detect a gap in the series instead of assuming no events occurred.
 
-Ví dụ, cumulative counter tăng từ 100 lên 160. Nếu tiến trình restart rồi gửi giá trị 5 với start timestamp mới, receiver có thể xem đây là một chuỗi mới. Nếu chỉ nhìn giá trị số, nó có thể nhầm 5 là reset bất thường hoặc một phép trừ âm.
+For example, a cumulative counter increases from 100 to 160. If the process restarts and sends value 5 with a new start timestamp, the receiver can treat this as a new series. Looking only at numeric values, it might mistake 5 for an unexpected reset or negative subtraction.
 
-Với delta, mỗi điểm cần mô tả đúng khoảng mà nó bao phủ. Hai điểm cùng đại diện cho một khoảng sẽ gây cộng trùng; một khoảng bị bỏ trống sẽ tạo mất dữ liệu nếu không được gửi lại.
+With delta, each point must accurately describe the interval it covers. Two points representing the same interval will cause double counting; an unrepresented interval creates data loss if not resent.
 
-## Cấu hình temporality trong Micrometer OTLP
+## Configuring Temporality in Micrometer OTLP
 
-### Thêm registry OTLP
+### Adding the OTLP Registry
 
-Khi dự án đã dùng BOM của Micrometer hoặc BOM của framework, có thể thêm registry mà không gán version riêng:
+When a project already uses the Micrometer BOM or framework BOM, you can add the registry without specifying a separate version:
 
 ~~~kotlin
 dependencies {
@@ -121,11 +121,11 @@ dependencies {
 }
 ~~~
 
-Micrometer OtlpMeterRegistry mặc định gửi metrics qua HTTP dưới dạng OTLP protobuf. Endpoint HTTP phổ biến của OTLP metrics có đường dẫn /v1/metrics. Nếu receiver chỉ cung cấp gRPC, cần kiểm tra sender mà ứng dụng sử dụng; Micrometer không cung cấp sẵn một implementation gRPC của OtlpMetricsSender trong tài liệu hiện hành. Có thể tích hợp sender tùy chỉnh nếu cần.
+Micrometer's OtlpMeterRegistry defaults to sending metrics over HTTP in OTLP protobuf format. The common HTTP endpoint for OTLP metrics has path /v1/metrics. If the receiver only provides gRPC, check which sender the application uses; Micrometer does not provide a built-in gRPC implementation of OtlpMetricsSender in current documentation. A custom sender can be integrated if needed.
 
-### Cấu hình Spring Boot
+### Spring Boot Configuration
 
-Ví dụ dưới đây chọn cumulative temporality và gửi metrics mỗi 30 giây đến OpenTelemetry Collector:
+The example below selects cumulative temporality and sends metrics every 30 seconds to the OpenTelemetry Collector:
 
 ~~~yaml
 management:
@@ -139,7 +139,7 @@ management:
           service.name: "orders-api"
 ~~~
 
-Để chọn delta, thay giá trị aggregationTemporality:
+To select delta, change the aggregationTemporality value:
 
 ~~~yaml
 management:
@@ -149,26 +149,26 @@ management:
         aggregationTemporality: "delta"
 ~~~
 
-Micrometer cũng hỗ trợ biến môi trường OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE với giá trị cumulative hoặc delta. Nếu không cấu hình, mặc định là cumulative.
+Micrometer also supports the OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE environment variable with values cumulative or delta. If unconfigured, the default is cumulative.
 
-### Temporality khác với step
+### Temporality vs. Step
 
-Hai cấu hình này giải quyết hai vấn đề khác nhau:
+These two settings address two different concerns:
 
-| Cấu hình | Ý nghĩa |
+| Setting | Meaning |
 |---|---|
-| aggregationTemporality | Mỗi điểm mang tổng từ start time hay lượng tăng trong một khoảng |
-| step | Khoảng thời gian Micrometer xuất dữ liệu |
+| aggregationTemporality | Whether each point carries a total from start time or an increment over an interval |
+| step | Time interval at which Micrometer exports data |
 
-Ví dụ step: 30s không tự động có nghĩa là delta. Nếu aggregationTemporality là cumulative, mỗi lần export vẫn chứa tổng từ start time. Nếu là delta, mỗi lần export chứa lượng phát sinh trong khoảng tương ứng.
+For example, step: 30s does not automatically mean delta. If aggregationTemporality is cumulative, each export still contains the total from start time. If it is delta, each export contains the amount occurring within the corresponding interval.
 
-Micrometer OTLP mặc định dùng step một phút nếu không có cấu hình khác. Hãy chọn step theo yêu cầu độ phân giải, tải export và khả năng tiếp nhận của backend.
+Micrometer OTLP defaults to a one-minute step if not configured otherwise. Choose step based on resolution requirements, export load, and backend ingestion capacity.
 
-## Những loại meter Micrometer được ánh xạ sang OTLP
+## Which Micrometer Meters Map to OTLP
 
-OTLP hỗ trợ nhiều loại metric data point. Micrometer ánh xạ meter của mình sang các loại này như sau:
+OTLP supports several metric data point types. Micrometer maps its meters to these types as follows:
 
-| OTLP data point | Meter Micrometer |
+| OTLP data point | Micrometer meter |
 |---|---|
 | Sum | Counter, FunctionCounter |
 | Gauge | Gauge, TimeGauge, MultiGauge |
@@ -176,84 +176,84 @@ OTLP hỗ trợ nhiều loại metric data point. Micrometer ánh xạ meter c�
 | ExponentialHistogram | Timer, DistributionSummary |
 | Summary | Timer, DistributionSummary, LongTaskTimer |
 
-FunctionTimer chỉ xuất sum và count trong Histogram data point, không có bucket phân bố từng mẫu. Với Timer và DistributionSummary, Micrometer mặc định ưu tiên Histogram. Cấu hình publishPercentiles có thể tạo Summary data point chứa percentile đã tính phía ứng dụng; OTLP xem Summary là dạng legacy và không khuyến nghị cho ứng dụng mới. Cấu hình percentile histogram hoặc SLO tạo Histogram data point.
+FunctionTimer exports only sum and count in a Histogram data point, without per-sample distribution buckets. For Timer and DistributionSummary, Micrometer prefers Histogram by default. Configuring publishPercentiles can produce Summary data points containing client-side calculated percentiles; OTLP considers Summary legacy and does not recommend it for new applications. Configuring percentile histograms or SLOs produces Histogram data points.
 
-Gauge là giá trị tại thời điểm đọc, không phải lượng cộng dồn. Vì vậy, không áp dụng lựa chọn cumulative/delta cho Gauge theo cùng ý nghĩa của Sum hoặc Histogram.
+Gauge is a point-in-time reading, not an additive quantity. Therefore, the cumulative/delta choice does not apply to Gauge in the same sense as Sum or Histogram.
 
-### Max của Histogram và delta
+### Histogram Max and Delta
 
-Micrometer OTLP chỉ hỗ trợ trường max của Histogram data point khi dùng delta temporality. Lý do là max cumulative có xu hướng ổn định khi càng nhiều mẫu được ghi nhận trong suốt vòng đời ứng dụng; nó không còn mô tả tốt cực đại của một cửa sổ gần đây.
+Micrometer OTLP only supports the max field on Histogram data points when using delta temporality. The reason is that cumulative max tends to plateau as more samples are recorded over an application's lifetime; it no longer describes the maximum of a recent window well.
 
-Nếu dashboard cần max theo từng khoảng export, delta histogram có thể giữ ý nghĩa đó tốt hơn. Tuy nhiên, receiver cũng phải hỗ trợ delta histogram và cách lưu trường max. Đừng chọn delta chỉ để có max nếu backend không thể tiếp nhận hoặc truy vấn đúng loại dữ liệu này.
+If dashboards need per-export-interval max, delta histograms can preserve that meaning better. However, the receiver must also support delta histograms and how the max field is stored. Do not choose delta solely for max if the backend cannot ingest or query this data type properly.
 
-## Khả năng hỗ trợ phía nhận
+## Receiver Support Capabilities
 
-OTLP là giao thức trung lập với nhà cung cấp, nhưng khả năng ingest thực tế phụ thuộc receiver, collector pipeline, exporter và hệ thống lưu trữ phía sau. Một dịch vụ có endpoint OTLP chưa chắc hỗ trợ mọi data point và temporality.
+OTLP is a vendor-neutral protocol, yet actual ingestion capabilities depend on the receiver, collector pipeline, exporter, and downstream storage system. Having an OTLP endpoint does not guarantee a service supports all data points and temporalities.
 
-Trước khi chọn cấu hình, hãy kiểm tra từng lớp:
+Before choosing a configuration, verify each layer:
 
-| Lớp | Cần xác minh |
+| Layer | What to verify |
 |---|---|
-| Transport | Receiver nhận OTLP HTTP hay gRPC; URL/path, TLS, authentication và compression có phù hợp không? |
-| Data point | Có nhận Sum, Gauge, Histogram, ExponentialHistogram và Summary mà ứng dụng xuất không? |
-| Temporality | Có hỗ trợ cumulative, delta hay cả hai cho từng loại Sum/Histogram? |
-| Reset và gap | Có xử lý start timestamp, restart, khoảng thiếu và dữ liệu gửi lại không? |
-| Aggregation | Backend lưu delta trực tiếp, tự chuyển đổi hay yêu cầu cumulative? |
-| Histogram | Có giữ bucket, sum, count và max theo đúng semantics không? |
-| Resource/attributes | Có giữ service.name, service.instance.id và các attributes cần thiết để phân biệt nguồn không? |
-| Query | Có tính rate, sum và percentile đúng theo temporality nhận được không? |
+| Transport | Does the receiver accept OTLP HTTP or gRPC; do URL/path, TLS, authentication, and compression match? |
+| Data points | Does it accept Sum, Gauge, Histogram, ExponentialHistogram, and Summary exported by the app? |
+| Temporality | Does it support cumulative, delta, or both for each Sum/Histogram type? |
+| Resets and gaps | Does it handle start timestamps, restarts, missing intervals, and resent data? |
+| Aggregation | Does the backend store delta directly, convert it automatically, or require cumulative? |
+| Histogram | Does it preserve buckets, sum, count, and max with the right semantics? |
+| Resource/attributes | Does it retain service.name, service.instance.id, and needed attributes to distinguish sources? |
+| Queries | Does it compute rates, sums, and percentiles accurately for the received temporality? |
 
-Hãy đọc tài liệu ingestion metrics của đúng phiên bản backend đang triển khai. Không suy ra hỗ trợ delta chỉ từ việc backend có thể nhận OTLP traces hoặc logs; ba tín hiệu có pipeline và khả năng khác nhau.
+Read the metrics ingestion documentation for the exact backend version being deployed. Do not infer delta support merely because the backend can receive OTLP traces or logs; the three signals have separate pipelines and capabilities.
 
-### Trường hợp receiver chỉ hỗ trợ cumulative
+### When the Receiver Only Supports Cumulative
 
-Nếu receiver hoặc hệ thống lưu trữ yêu cầu cumulative, hãy cấu hình Micrometer xuất cumulative. Nếu nguồn chỉ có delta, một collector có thể chuyển delta thành cumulative bằng cách cộng dồn trong bộ nhớ.
+If the receiver or storage system requires cumulative, configure Micrometer to export cumulative. If the source only produces delta, a collector can convert delta to cumulative by accumulating in memory.
 
-Việc chuyển đổi này có trạng thái theo từng chuỗi metric. Collector phải nhận liên tục các điểm của cùng chuỗi ở cùng một instance để giữ tổng chính xác. Khi collector restart hoặc load balancer chuyển cùng chuỗi sang collector khác, trạng thái có thể bị mất hoặc phân tán. Processor delta-to-cumulative trong OpenTelemetry Collector contrib hiện được đánh dấu alpha cho metrics; cần đánh giá độ ổn định và giới hạn state trước khi dùng production.
+This conversion is stateful per metric series. The collector must continuously receive points for the same series on the same instance to keep totals accurate. When the collector restarts or a load balancer routes the same series to a different collector, state can be lost or fragmented. The delta-to-cumulative processor in OpenTelemetry Collector contrib is currently marked alpha for metrics; evaluate stability and state limits before using it in production.
 
-Processor này tích lũy các delta trong bộ nhớ và có các giới hạn như max_stale để loại bỏ chuỗi không còn dữ liệu mới, cùng max_streams để giới hạn số chuỗi đang giữ trạng thái. Khi vượt giới hạn số stream, dữ liệu của stream mới có thể bị loại bỏ. Vì vậy, delta-to-cumulative vẫn cần một ngân sách cardinality và chiến lược định tuyến rõ ràng ở collector.
+This processor accumulates deltas in memory and has limits such as max_stale to evict inactive series and max_streams to cap the number of stateful series. When the stream limit is exceeded, data for new streams may be dropped. Thus, delta-to-cumulative still requires a clear cardinality budget and routing strategy at the collector.
 
-### Trường hợp receiver chỉ hỗ trợ delta
+### When the Receiver Only Supports Delta
 
-Nếu backend yêu cầu delta nhưng ứng dụng gửi cumulative, OpenTelemetry Collector contrib có processor cumulative-to-delta cho monotonic sums, histograms và exponential histograms. Non-monotonic sums không được chuyển đổi; các điểm vốn đã là delta được chuyển tiếp.
+If the backend requires delta while the application sends cumulative, OpenTelemetry Collector contrib has a cumulative-to-delta processor for monotonic sums, histograms, and exponential histograms. Non-monotonic sums are not converted; points that are already delta are forwarded as-is.
 
-Processor này cũng có trạng thái vì phải nhớ điểm cumulative trước đó để tính phần chênh lệch. Cùng một chuỗi phải được định tuyến đến cùng collector instance. Tài liệu Collector hiện đánh dấu processor này beta cho metrics; hãy kiểm tra version, trạng thái ổn định và giới hạn triển khai trước khi sử dụng.
+This processor is also stateful because it must remember the previous cumulative point to compute the difference. The same series must be routed to the same collector instance. Collector documentation currently marks this processor beta for metrics; check version, stability status, and deployment limits before use.
 
-Chuyển đổi temporality không phải phép đổi định dạng đơn giản. Nó cần state, timestamps và quy tắc xử lý điểm đầu tiên, reset, gap và dữ liệu đến trễ. Một pipeline có nhiều Collector cần định tuyến nhất quán theo identity của metric stream hoặc dùng kiến trúc có state được chia sẻ/đồng bộ phù hợp.
+Temporality conversion is not a simple format change. It requires state, timestamps, and rules for handling the first point, resets, gaps, and late-arriving data. A multi-Collector pipeline needs consistent routing by metric stream identity or an architecture with appropriately shared/synchronized state.
 
-## Chọn cumulative hay delta?
+## Choosing Cumulative or Delta?
 
-Không có lựa chọn đúng cho mọi backend. Hãy dựa vào khả năng nhận và chi phí vận hành:
+There is no single right choice for every backend. Base the decision on ingestion capabilities and operational cost:
 
-| Tiêu chí | Cumulative | Delta |
+| Criterion | Cumulative | Delta |
 |---|---|---|
-| Ý nghĩa mỗi điểm | Tổng từ start time | Lượng trong một khoảng không chồng lấn |
-| Xử lý lần export bị bỏ lỡ | Điểm sau có thể bao gồm phần tăng trong khoảng thiếu | Khoảng bị mất khó khôi phục nếu không retry/buffer |
-| Trạng thái phía gửi | Duy trì tổng tích lũy | Có thể giảm nhu cầu giữ tổng theo series |
-| Trạng thái phía nhận | Có thể tính delta/rate từ các điểm liên tiếp | Cần cộng dồn nếu backend muốn cumulative |
-| Max histogram | Cumulative max dần ổn định, ít hữu ích cho cửa sổ gần đây | Có thể biểu diễn max theo khoảng |
-| Phù hợp khi | Backend theo mô hình counter tích lũy, ưu tiên chịu được khoảng scrape thiếu | Receiver hỗ trợ delta và muốn chuyển chi phí aggregation xuống collector/backend |
+| Meaning of each point | Total from start time | Amount within a non-overlapping interval |
+| Handling missed exports | Later points can cover the increase across the missed interval | Lost intervals are hard to recover without retry/buffering |
+| Sender-side state | Maintains cumulative totals | Can reduce the need to maintain per-series totals |
+| Receiver-side state | Can compute delta/rate from consecutive points | Needs accumulation if backend wants cumulative |
+| Histogram max | Cumulative max plateaus, less useful for recent windows | Can represent per-interval max |
+| Best suited when | Backend follows a cumulative counter model and prioritizes resilience to missed scrapes | Receiver supports delta and you want to shift aggregation cost to collector/backend |
 
-Với một hệ thống mới chưa có yêu cầu cụ thể từ backend, cumulative là điểm khởi đầu hợp lý vì đây là mặc định của Micrometer OTLP và tương thích với mô hình counter phổ biến. Chỉ chuyển sang delta sau khi đã xác nhận receiver hỗ trợ đúng loại data point, hiểu reset/gap và có cơ chế state/aggregation phù hợp.
+For a new system without specific backend constraints, cumulative is a sensible starting point because it is Micrometer OTLP's default and aligns with the common counter model. Switch to delta only after confirming the receiver supports the right data point types, handles resets/gaps, and has appropriate state/aggregation mechanisms.
 
-## Kiểm thử khả năng tương thích end-to-end
+## Testing End-to-End Compatibility
 
-Đừng chỉ xác minh ứng dụng gửi HTTP thành công. Một request OTLP được trả về thành công chưa chứng minh dữ liệu đã được lưu và truy vấn đúng.
+Do not merely verify that the application sends HTTP successfully. A successful OTLP request response does not prove data is stored and queried accurately.
 
-Hãy kiểm thử theo trình tự:
+Test in sequence:
 
-1. Tạo một Counter tăng theo các khoảng đã biết, ví dụ 100, 60 và 80.
-2. Xuất cùng metric với cumulative; xác nhận receiver thấy các điểm 100, 160 và 240 cùng start time.
-3. Xuất với delta; xác nhận receiver thấy 100, 60 và 80 trên các khoảng không chồng lấn.
-4. Kiểm tra Timer hoặc DistributionSummary có Histogram bucket, sum và count như cấu hình.
-5. Nếu cần max theo cửa sổ, xác nhận delta Histogram được nhận và max không bị loại bỏ.
-6. Khởi động lại ứng dụng để kiểm tra receiver nhận diện start timestamp mới.
-7. Bỏ lỡ một chu kỳ export để kiểm tra cách backend xử lý gap.
-8. Chạy nhiều instance để xác nhận resource attributes và series identity không bị nhập nhằng.
-9. Nếu có processor chuyển đổi, kiểm tra định tuyến ổn định, restart collector và trạng thái state sau khi triển khai lại.
-10. Viết truy vấn rate/throughput và đối chiếu với số thao tác đã tạo trong test.
+1. Create a Counter incrementing by known intervals, e.g., 100, 60, and 80.
+2. Export the same metric with cumulative; verify the receiver sees points 100, 160, and 240 with the same start time.
+3. Export with delta; verify the receiver sees 100, 60, and 80 over non-overlapping intervals.
+4. Check that Timer or DistributionSummary has Histogram buckets, sum, and count as configured.
+5. If per-window max is needed, verify delta Histograms are received and max is not dropped.
+6. Restart the application to verify the receiver recognizes the new start timestamp.
+7. Skip an export interval to verify how the backend handles gaps.
+8. Run multiple instances to confirm resource attributes and series identities are unambiguous.
+9. If using a conversion processor, test consistent routing, collector restarts, and state behavior after redeployment.
+10. Write rate/throughput queries and compare them against the number of operations generated in the test.
 
-Ví dụ kiểm tra cumulative:
+Cumulative check example:
 
 ~~~text
 T1: count = 100, start = T0
@@ -261,7 +261,7 @@ T2: count = 160, start = T0
 T3: count = 240, start = T0
 ~~~
 
-Ví dụ kiểm tra delta:
+Delta check example:
 
 ~~~text
 T1: count = 100, interval = (T0, T1]
@@ -269,46 +269,46 @@ T2: count = 60,  interval = (T1, T2]
 T3: count = 80,  interval = (T2, T3]
 ~~~
 
-Nếu backend hiển thị tổng 400 thay vì 240, có thể delta đã bị cộng trùng hoặc cumulative bị hiểu như delta. Nếu tổng chỉ là 80, receiver có thể đang giữ điểm cuối mà không tích lũy các delta trước đó. Hãy kiểm tra temporality ở từng bước của pipeline để tìm nơi diễn giải sai.
+If the backend shows a total of 400 instead of 240, delta may have been double-counted or cumulative interpreted as delta. If the total is only 80, the receiver may be keeping only the last point without accumulating prior deltas. Inspect temporality at each stage of the pipeline to locate where it is misinterpreted.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-**Nhầm step với temporality.** Step quyết định chu kỳ export; cumulative/delta quyết định giá trị mỗi điểm đại diện cho khoảng nào.
+**Confusing step with temporality.** Step governs export frequency; cumulative/delta governs what time interval each point represents.
 
-**Cho rằng mọi OTLP receiver đều hỗ trợ delta.** OTLP có định nghĩa delta, nhưng receiver và backend có thể chỉ hỗ trợ một số loại data point hoặc temporality.
+**Assuming every OTLP receiver supports delta.** OTLP defines delta, but receivers and backends may support only certain data point types or temporalities.
 
-**Chuyển đổi delta/cumulative mà không giữ state.** Cả hai chiều chuyển đổi đều cần thông tin điểm trước hoặc tổng đã tích lũy. Collector không có state phù hợp có thể tạo sai số hoặc mất dữ liệu.
+**Converting delta/cumulative without maintaining state.** Both conversion directions require prior point data or accumulated totals. A collector without proper state can produce inaccuracies or data loss.
 
-**Chia cùng metric identity giữa nhiều collector khi conversion stateful.** Mỗi collector có lịch sử riêng, dẫn đến chênh lệch và reset giả. Hãy định tuyến ổn định hoặc chọn pipeline không cần conversion.
+**Splitting the same metric identity across multiple collectors during stateful conversion.** Each collector holds separate history, leading to discrepancies and false resets. Use consistent routing or choose a pipeline that avoids conversion.
 
-**Bỏ qua StartTimeUnixNano.** Receiver có thể không phân biệt được reset, gap và chuỗi mới, dẫn đến rate sai.
+**Ignoring StartTimeUnixNano.** Receivers may fail to distinguish resets, gaps, and new series, leading to wrong rates.
 
-**Trộn cumulative và delta giữa các instance.** Các điểm cùng metric cần temporality và identity nhất quán. Khi rollout đổi cấu hình, hãy kiểm soát chuyển đổi để backend không gộp sai hai kiểu stream.
+**Mixing cumulative and delta across instances.** Points of the same metric require consistent temporality and identity. When rolling out configuration changes, manage the transition so the backend does not improperly merge two stream types.
 
-**Kỳ vọng max cumulative phản ánh max gần đây.** Với Histogram cumulative, max ổn định dần; Micrometer chỉ xuất max Histogram trong delta temporality.
+**Expecting cumulative max to reflect recent max.** With cumulative Histograms, max plateaus over time; Micrometer only exports Histogram max under delta temporality.
 
-**Chỉ kiểm tra HTTP 2xx.** Cần kiểm tra data point thực tế được ingest, lưu trữ và truy vấn đúng.
+**Checking only HTTP 2xx.** You must verify actual data points are ingested, stored, and queried correctly.
 
-## Checklist trước khi bật OTLP trong production
+## Pre-Production Checklist for OTLP
 
-1. Xác nhận receiver nhận đúng transport và endpoint OTLP metrics.
-2. Liệt kê các meter thực tế và OTLP data point tương ứng.
-3. Xác minh cumulative/delta cho từng loại Sum, Histogram và ExponentialHistogram.
-4. Chọn temporality thống nhất cho các instance cùng service.
-5. Kiểm tra start timestamp, reset, gap và dữ liệu gửi lại.
-6. Chọn step phù hợp với độ phân giải và năng lực receiver.
-7. Xác minh resource attributes, service identity và tag/attributes.
-8. Nếu chuyển đổi tại Collector, kiểm tra statefulness, routing, restart và giới hạn cardinality.
-9. Kiểm tra histogram bucket, sum, count và max theo temporality.
-10. Đối chiếu dữ liệu đã ghi với truy vấn rate và tổng lượng trong test.
+1. Confirm the receiver accepts the OTLP metrics transport and endpoint.
+2. List actual meters and their corresponding OTLP data points.
+3. Verify cumulative/delta support for each Sum, Histogram, and ExponentialHistogram type.
+4. Choose a uniform temporality across instances of the same service.
+5. Check start timestamps, resets, gaps, and resent data.
+6. Choose a step suited to resolution and receiver capacity.
+7. Verify resource attributes, service identity, and tags/attributes.
+8. If converting at the Collector, verify statefulness, routing, restarts, and cardinality limits.
+9. Check histogram buckets, sum, count, and max per temporality.
+10. Reconcile recorded data against rate and total queries in testing.
 
-## Kết luận
+## Conclusion
 
-Cumulative và delta mô tả hai cách khác nhau để biểu diễn lượng metric theo thời gian. Cumulative lặp lại tổng từ start time; delta chỉ chứa lượng phát sinh trong từng khoảng không chồng lấn. Micrometer OTLP mặc định xuất cumulative và cho phép chọn delta bằng aggregationTemporality; step vẫn là chu kỳ export riêng. Trước khi đổi temporality, cần xác minh receiver hỗ trợ đúng loại data point, hiểu reset/gap và có thể chuyển đổi stateful nếu cần. Kiểm thử từ ứng dụng qua collector đến backend mới chứng minh được metrics đang giữ đúng ngữ nghĩa.
+Cumulative and delta describe two different ways of representing metric quantities over time. Cumulative repeats the total from a start time; delta contains only the amount generated within each non-overlapping interval. Micrometer OTLP exports cumulative by default and allows selecting delta via aggregationTemporality; step remains a separate export interval. Before changing temporality, verify the receiver supports the right data point types, understands resets/gaps, and can handle stateful conversion if required. Testing from the application through the collector to the backend is what proves metrics preserve their intended semantics.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer - OTLP](https://docs.micrometer.io/micrometer/reference/implementations/otlp.html): cấu hình aggregationTemporality, step, endpoint, mapping meter sang OTLP data point và giới hạn histogram max.
-- [OpenTelemetry - Metrics Data Model](https://opentelemetry.io/docs/specs/otel/metrics/data-model/): semantics cumulative/delta, timestamps, reset, gap, histogram và trade-off giữa state phía gửi/nhận.
-- [OpenTelemetry Collector - Cumulative to Delta Processor](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/processor/cumulativetodeltaprocessor): phạm vi chuyển đổi và cảnh báo stateful.
-- [OpenTelemetry Collector - Delta to Cumulative Processor](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/processor/deltatocumulativeprocessor): chuyển đổi bằng cách tích lũy state trong bộ nhớ và giới hạn vận hành.
+- [Micrometer - OTLP](https://docs.micrometer.io/micrometer/reference/implementations/otlp.html): configuring aggregationTemporality, step, endpoint, meter mapping to OTLP data points, and histogram max limitations.
+- [OpenTelemetry - Metrics Data Model](https://opentelemetry.io/docs/specs/otel/metrics/data-model/): cumulative/delta semantics, timestamps, resets, gaps, histograms, and sender/receiver state trade-offs.
+- [OpenTelemetry Collector - Cumulative to Delta Processor](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/processor/cumulativetodeltaprocessor): conversion scope and stateful warnings.
+- [OpenTelemetry Collector - Delta to Cumulative Processor](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/processor/deltatocumulativeprocessor): conversion by accumulating state in memory and operational limits.

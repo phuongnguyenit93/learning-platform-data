@@ -1,36 +1,36 @@
-# Điều tra trace mất context, thiếu spans và sampling ngoài dự kiến
+# Investigating traces with lost context, missing spans, and unexpected sampling
 
-Một request đi qua nhiều service nhưng trong Datadog chỉ thấy một đoạn trace có thể do context không được truyền, instrumentation không tạo đủ spans, dữ liệu bị mất trên đường gửi hoặc chỉ một phần dữ liệu còn truy vấn được. Những nguyên nhân này có thể tạo biểu hiện gần giống nhau, nhưng cách xử lý nằm ở các lớp khác nhau.
+A request traverses multiple services yet only a fragment of the trace appears in Datadog because context failed to propagate, instrumentation failed to create enough spans, data was dropped in transit, or only part of the data remains queryable. These causes produce similar symptoms, yet their fixes live at different layers.
 
-Mục tiêu điều tra là xác định chính xác ranh giới xảy ra vấn đề: trước khi tạo span, khi chuyển context, khi hoàn tất và gửi dữ liệu, khi chọn ingestion hoặc khi tìm kiếm dữ liệu đã giữ. Không cần tăng sampling toàn hệ thống để bắt đầu. Cần một luồng kiểm thử có kỳ vọng rõ và bằng chứng ở từng điểm.
+The goal of an investigation is to pinpoint the exact boundary where the break occurs: before span creation, during context handoff, on span completion and export, during ingestion selection, or when searching retained data. You do not need to raise sampling system-wide to begin. You need a repeatable test flow with explicit expectations and evidence at every checkpoint.
 
-Bài học đặt traces trong công việc quan sát ứng dụng và hạ tầng: nối được lỗi hoặc độ trễ với service liên quan, đối chiếu logs và metrics, đồng thời giữ lượng thu thập phù hợp. Các ví dụ là mô hình điều tra; tên cấu hình và hỗ trợ cụ thể phải đối chiếu với SDK, Agent và phiên bản đang triển khai.
+This lesson frames tracing within application and infrastructure observability: linking errors or latency to the right services, correlating with logs and metrics, and keeping collection volume controlled. Examples represent investigative models; exact settings and support depend on your SDK, Agent, and deployed versions.
 
-## 1. Phân biệt bốn biểu hiện thường bị gọi chung là “mất trace”
+## 1. Distinguish four symptoms often lumped together as "missing traces"
 
-| Biểu hiện | Điều đã biết | Điều cần kiểm tra tiếp |
+| Symptom | What is known | What to inspect next |
 | --- | --- | --- |
-| Một request thành hai trace riêng | Hai phía có dữ liệu | Propagation, parent và chính sách bắt đầu trace |
-| Một trace thiếu thao tác mong đợi | Có một phần cấu trúc | Instrumentation, vòng đời span và đường gửi |
-| Request có log nhưng không tìm thấy trace | Nghiệp vụ đã chạy | Có tạo span không, sampling và chế độ tìm kiếm |
-| Tỷ lệ hoặc volume khác cấu hình dự kiến | Dữ liệu thực nhận khác kỳ vọng | Điểm ra quyết định, limiter, rule và mẫu số |
+| One request splits into two traces | Both sides emit data | Propagation, parent assignment, and trace-start policy |
+| One trace lacks expected operations | Partial structure exists | Instrumentation, span lifecycle, and delivery path |
+| Request has logs, no trace found | Business logic ran | Were spans created, sampling, and search mode |
+| Kept rate or volume differs from config | Received data differs from expectation | Decision point, rate limiters, rules, and denominator |
 
-Một trace thiếu span không tự chứng minh mất context. Nếu downstream đã nối đúng Trace ID nhưng exporter bỏ dữ liệu, sửa propagator sẽ không giải quyết vấn đề.
+A trace missing spans does not automatically prove lost context. If downstream linked the right Trace ID yet its exporter dropped data, changing the propagator will not fix the problem.
 
-Ngược lại, hai service đều gửi spans thành công nhưng dùng hai Trace ID khác nhau vẫn là lỗi liên kết nếu thiết kế yêu cầu một trace liên tục. Tăng retention cũng không tự ghép lại quan hệ cha–con đã không được tạo.
+Conversely, two services both shipping spans successfully under different Trace IDs still constitute a linking bug if design requires one continuous trace. Raising retention will not reconstruct parent–child links that were never created.
 
-Trước khi thử sửa, viết một câu mô tả cụ thể: “Với request lab đi từ A sang B bằng HTTP, B tạo entry span nhưng Trace ID khác A; hiện tượng bắt đầu sau khi đổi HTTP client.” Câu này giúp ưu tiên đúng ranh giới.
+Before editing anything, write a concrete description: "For a lab request from A to B over HTTP, B creates an entry span with a different Trace ID than A; this started after upgrading the HTTP client." This pinpoints the right boundary immediately.
 
-## 2. Lập sơ đồ luồng nghiệp vụ và đường dữ liệu riêng
+## 2. Map the business flow and telemetry paths separately
 
-Sơ đồ nghiệp vụ giả định:
+Hypothetical business flow:
 
 ```text
 Client → A: checkout → B: payment → database
                     → queue → C: fulfillment
 ```
 
-Đường telemetry có thể khác:
+Telemetry paths may differ:
 
 ```text
 A + Datadog SDK → Agent A → Datadog intake
@@ -38,61 +38,61 @@ B + Datadog SDK → Agent B → Datadog intake
 C + OTel SDK → Collector → exporter → Datadog intake
 ```
 
-Không mặc định mọi service dùng cùng SDK, propagator hoặc sampling policy. Trong một hệ thống đang chuyển đổi instrumentation, hai service liền nhau có thể dùng hai đường nhập dữ liệu khác nhau.
+Do not assume every service uses the same SDK, propagator, or sampling policy. During instrumentation migrations, adjacent services can use entirely different intake paths.
 
-Ghi trên sơ đồ:
+Record on the map:
 
-- Transport tại mỗi ranh giới: HTTP, RPC, queue hoặc tác vụ cục bộ.
-- SDK, phiên bản và framework/client đang dùng.
-- Điểm inject/extract hoặc chuyển context trong tiến trình.
-- Agent/Collector và endpoint đích.
-- Điểm có quyền quyết định sampling.
-- Điểm hoàn tất và flush dữ liệu.
+- Transport at each boundary: HTTP, RPC, queue, or local async task.
+- SDK, version, and active framework/client libraries.
+- Inject/extract points or in-process context handoff points.
+- Agent/Collector and target endpoints.
+- Points authorized to make sampling decisions.
+- Span completion and flush points.
 
-Luồng request và luồng gửi span cần được điều tra song song. Request A gọi B thành công không chứng minh B đã gửi trace thành công. Agent A khỏe cũng không chứng minh đường gửi từ C qua Collector khỏe.
+Investigate the request path and span delivery path in parallel. Service A successfully calling B does not prove B exported traces successfully. Agent A being healthy does not prove C's path through its Collector is healthy.
 
-## 3. Chọn một phép thử có kỳ vọng cấu trúc
+## 3. Pick a test with explicit structural expectations
 
-Dùng endpoint hoặc luồng lab có thể lặp lại. Trước khi chạy, xác định tối thiểu:
+Use a repeatable lab endpoint or workflow. Before running, define at minimum:
 
 ```text
-Đường nghiệp vụ: A → B → database
-Kỳ vọng: entry A, client A→B, entry B, thao tác database
-Scope: env:lab, version đã ghi nhận
-Thời gian: khoảng UTC có điểm bắt đầu và kết thúc
-Đối chứng: request thành công hoặc lỗi đã biết tại nguồn
-Sampling: chính sách có hiệu lực trong phạm vi thử
+Business path: A → B → database
+Expectation: entry A, client A→B, entry B, database operation
+Scope: env:lab, recorded versions
+Time: UTC interval with start and end
+Reference: known success or error request at source
+Sampling: active policy within test scope
 ```
 
-Không đòi mọi method đều có span. Auto-instrumentation chỉ bao phủ những integration và phiên bản được hỗ trợ; span mong đợi phải gắn với một thao tác thực sự cần quan sát.
+Do not expect every internal method to produce a span. Auto-instrumentation only covers supported integrations and versions; expected spans must align with operations you actually intend to observe.
 
-Chọn một đường đồng bộ đơn giản trước khi thêm queue, retry hoặc fan-out. Khi đường đơn giản đúng, mở rộng từng ranh giới. Cách này giúp tránh nhầm một lỗi context cơ bản với nhiều biến thể của cùng lỗi.
+Pick a simple synchronous path before introducing queues, retries, or fan-out. Once the simple path passes, expand one boundary at a time. This prevents confusing one basic context bug with multiple variants of the same failure.
 
-Nếu dùng marker để nhận diện lượt thử, dùng giá trị hữu hạn và phù hợp môi trường, chẳng hạn test_case:context_boundary. Không cần đưa payload hay thông tin người dùng vào spans để nhận diện thử nghiệm.
+If adding a marker to locate test runs, use a bounded environment-appropriate value such as `test_case:context_boundary`. Never embed payloads or user data inside spans to identify tests.
 
-## 4. Thu bằng chứng trước khi đổi cấu hình
+## 4. Gather evidence before changing configuration
 
-Với mỗi lượt kiểm tra, ghi các giá trị cần thiết:
+For each test run, record required values:
 
-| Vị trí | Bằng chứng |
+| Checkpoint | Evidence |
 | --- | --- |
-| A trước khi gọi B | Trace ID, span đang active, context chuẩn bị inject |
-| Request thực sự rời A | Định dạng tracing headers hoặc carrier |
-| Trước khi B xử lý | Carrier mà B thực nhận |
-| B sau khi extract | Trace ID, parent context và entry span |
-| Sau khi hoàn tất | Span có kết thúc và được đưa vào writer/exporter không |
-| Agent/Collector | Nhận, xử lý, lỗi gửi hoặc drop trong cùng cửa sổ |
-| Datadog | Trace/span nào tìm được, ở chế độ nào và scope nào |
+| A before calling B | Trace ID, active span, context about to be injected |
+| Request actually leaving A | Tracing header format or carrier |
+| Before B processes request | Carrier actually received by B |
+| B after extract | Trace ID, parent context, and entry span |
+| Upon completion | Did span finish and enter writer/exporter? |
+| Agent/Collector | Receipt, processing, send errors, or drops in same window |
+| Datadog | Which trace/spans are found, in which mode and scope |
 
-Chỉ thu phần context phục vụ điều tra, không dump toàn bộ HTTP headers hoặc message payload. Một bảng các ID đã giới hạn phạm vi thường đủ để kiểm tra quan hệ.
+Capture only context needed for investigation; do not dump full HTTP headers or message payloads. A scoped table of IDs is usually enough to verify linkage.
 
-Tách quan sát khỏi giả thuyết. “Header tồn tại ở A nhưng không có ở B” là bằng chứng về ranh giới truyền. “Gateway làm mất header” cần kiểm tra thêm trước và sau gateway để xác nhận.
+Separate observations from hypotheses. "Header present leaving A, absent arriving at B" is boundary evidence. "Gateway stripped headers" requires checking before and after the gateway to confirm.
 
-Ghi thời điểm và phiên bản. Một output debug từ pod đã được thay thế không đại diện cho cấu hình của pod đang xử lý lượt thử mới.
+Record timestamps and versions. Debug output from a replaced pod does not represent the configuration of the pod serving your new test run.
 
-## 5. Kiểm tra Trace ID, Span ID và Parent ID
+## 5. Check Trace ID, Span ID, and Parent ID
 
-Trong mô hình trace liên tục qua HTTP:
+In a continuous trace over HTTP:
 
 ```text
 A entry:       trace=T, span=a1
@@ -101,63 +101,63 @@ B entry:       trace=T, span=b1, parent=a2
 B database:    trace=T, span=b2, parent=b1
 ```
 
-Các ký hiệu là tên minh họa, không phải ID hợp lệ để gửi lên hệ thống. Khi có client span a2, context inject ra request cần đại diện cho span đó; entry span tại B nối tới a2.
+Symbols here are illustrative names, not valid IDs for ingestion. When client span `a2` exists, context injected into the request should represent that span; B's entry span links to `a2`.
 
-Hai kiểm tra khác nhau:
+Two distinct checks:
 
-1. Trace ID có giữ liên tục theo thiết kế không?
-2. Parent ID có trỏ tới span mong đợi không?
+1. Does Trace ID remain continuous per design?
+2. Does Parent ID point to the expected parent span?
 
-Cùng Trace ID nhưng parent sai vẫn có thể làm cấu trúc khó đọc. Trace ID khác cũng chưa đủ kết luận lỗi nếu ranh giới được thiết kế chủ động bắt đầu trace mới và nối bằng span link. Hãy xác nhận mô hình kỳ vọng trước.
+Matching Trace IDs with wrong Parent IDs still produces confusing structures. Different Trace IDs may not be a bug if a boundary intentionally starts a new trace linked via span links. Verify the intended design first.
 
-Đừng so ID bằng cách nhìn vài ký tự đầu. Cần biết dạng biểu diễn và độ dài. Việc một log ghi ID dạng decimal còn một header ghi hexadecimal có thể làm hai biểu diễn của cùng giá trị trông khác nhau.
+Do not compare IDs by glancing at the first few characters. Verify encoding and bit width. One log printing decimal IDs while a header carries hexadecimal IDs makes identical values look completely different.
 
-Datadog hỗ trợ Trace ID 64 hoặc 128 bit và Span ID 64 bit. Kiểm tra định dạng mà SDK và nơi ghi log đang dùng trước khi kết luận hai ID không khớp. [Trace and Span ID Formats](https://docs.datadoghq.com/tracing/guide/span_and_trace_id_format/)
+Datadog supports 64-bit or 128-bit Trace IDs and 64-bit Span IDs. Check the formats used by your SDK and log formatter before declaring a mismatch. [Trace and Span ID Formats](https://docs.datadoghq.com/tracing/guide/span_and_trace_id_format/)
 
-## 6. Đọc tracing headers theo đúng giao thức
+## 6. Read tracing headers according to protocol
 
-W3C Trace Context version 00 có dạng:
+W3C Trace Context version 00 looks like:
 
 ```text
 traceparent: 00-7ac921f064e347e1b3d90a2c5f68e413-9b10c8e26a7f04d3-01
-             v  trace-id 32 ký tự hex          parent-id 16 hex flags
+             v  32-char hex trace-id           16-hex parent-id flags
 ```
 
-Trace ID và Parent ID toàn số không là không hợp lệ. Sampled flag truyền thông tin quyết định lấy mẫu trong context; nó không chứng minh mọi span cuối cùng đã được lưu và truy vấn được ở backend. [W3C Trace Context](https://www.w3.org/TR/trace-context/)
+All-zero Trace IDs and Parent IDs are invalid. The sampled flag propagates sampling decision metadata in context; it does not prove every downstream span was ultimately retained and queryable in the backend. [W3C Trace Context](https://www.w3.org/TR/trace-context/)
 
-Dùng propagator của SDK để inject/extract. Không tự ghép header từ log ID, không cắt Trace ID 128 bit thành một đoạn tùy ý và không sửa sampled flag bằng một middleware chung.
+Use the SDK's propagator for inject/extract. Never hand-assemble headers from log IDs, arbitrarily truncate 128-bit Trace IDs, or override sampled flags with generic middleware.
 
-Datadog có thể dùng Datadog headers hoặc W3C và các format được hỗ trợ theo SDK. Cấu hình inject/extract có thể khác nhau; cần đối chiếu cấu hình có hiệu lực và hỗ trợ theo ngôn ngữ. [Trace Context Propagation](https://docs.datadoghq.com/tracing/trace_collection/trace_context_propagation/)
+Datadog supports Datadog headers, W3C, and other formats depending on SDK. Inject and extract settings can differ; verify effective config and language support. [Trace Context Propagation](https://docs.datadoghq.com/tracing/trace_collection/trace_context_propagation/)
 
-Với hệ thống hỗn hợp, kiểm tra format mà phía gửi thực sự phát và format phía nhận thực sự đọc. Nếu có nhiều format cùng tồn tại, xem chúng có mang cùng một context không. Hai context mâu thuẫn trong cùng request có thể khiến phía nhận tiếp tục context khác với dự kiến.
+In mixed-SDK systems, verify which formats the sender emits and which formats the receiver parses. If multiple formats coexist, confirm they carry the exact same context. Conflicting contexts in one request can cause the receiver to continue an unintended trace.
 
-Không bật mọi format chỉ để thử. Chọn tập tương thích cần thiết, xác minh thứ tự xử lý theo tài liệu SDK và có kế hoạch cho các service chưa chuyển đổi.
+Do not enable every propagation format blindly just to test. Select the required compatible set, confirm precedence rules in SDK docs, and plan transitions for unmigrated services.
 
-## 7. Tìm chỗ mất context qua HTTP hoặc RPC
+## 7. Locate context loss across HTTP or RPC
 
-Đi theo ranh giới, không bắt đầu ở waterfall:
+Walk boundaries rather than starting in the waterfall view:
 
-1. A có active span khi bắt đầu request không?
-2. Client thực tế có instrumentation hoặc inject chủ động không?
-3. Request cuối cùng rời A có carrier không?
-4. Proxy/gateway có giữ carrier cần thiết không?
-5. B nhận carrier nào?
-6. B có extract trước khi tạo entry span không?
-7. B có chính sách tiếp tục hay chủ động tạo trace mới không?
+1. Does A have an active span when initiating the request?
+2. Is the actual HTTP/RPC client instrumented or injecting explicitly?
+3. Does the final request leaving A carry the carrier?
+4. Do proxies/gateways preserve required headers?
+5. Which carrier does B receive?
+6. Does B extract before creating its entry span?
+7. Does B have a policy continuing context vs. starting a fresh trace?
 
-Một HTTP client được auto-instrument không chứng minh mọi wrapper hoặc transport tùy biến đều được bao phủ. Middleware có thể tạo lại request sau điểm inject và bỏ headers trước đó. Retry cũng có thể đi qua code path khác.
+An auto-instrumented HTTP client does not guarantee custom wrappers or transport overrides are covered. Middleware can recreate request objects after injection and drop earlier headers. Retries may also take an uninstrumented code path.
 
-Nếu A có context nhưng request rời A không có, ưu tiên client/inject. Nếu request rời A có nhưng B nhận không có, kiểm tra các điểm trung gian. Nếu B nhận hợp lệ mà vẫn bắt đầu trace mới, kiểm tra extract, cấu hình propagator và thời điểm instrumentation.
+If A has active context yet outgoing requests lack headers, prioritize client instrumentation/injection. If outgoing requests carry headers yet B receives none, inspect intermediaries. If B receives valid headers yet starts a new trace, inspect extraction, propagator config, and instrumentation init timing.
 
-Với HTTP/2 hoặc RPC, đối chiếu carrier theo transport thay vì tìm một tên header ở nơi không phù hợp. Tính phân biệt chữ hoa/thường và cách thư viện trình bày metadata cũng cần được hiểu đúng theo transport.
+For HTTP/2 or RPC, inspect carriers matching that transport instead of looking for headers in the wrong metadata layer. Header case sensitivity and library metadata APIs must match transport behavior.
 
-Không sao chép nguyên các header từ một request sang request khác. Mỗi lời gọi phải inject context đang có hiệu lực tại thời điểm gọi.
+Never copy static headers from one request to another. Every call must inject the live context active at call time.
 
-## 8. Context bị mất khi chuyển thread hoặc tác vụ bất đồng bộ
+## 8. Context lost across threads or async tasks
 
-Context trên thread hiện tại không tự bảo đảm có mặt trong mọi callback, executor hoặc scheduler tùy biến. Nếu entry span đúng nhưng span trong tác vụ nền bắt đầu trace mới, kiểm tra ranh giới chuyển tác vụ trước.
+Current-thread context does not automatically survive custom callbacks, executors, or schedulers. If the entry span works while background work starts a new trace, inspect the task-handoff boundary first.
 
-Mã giả mô tả ý tưởng:
+Pseudocode illustrating the pattern:
 
 ```text
 captured = current_context()
@@ -176,355 +176,355 @@ submit_task(
 )
 ```
 
-Đây không phải API có thể chép nguyên vào một SDK. Dùng cơ chế capture/activate hoặc wrapper được hỗ trợ bởi ngôn ngữ và instrumentation đang dùng.
+This is not copy-paste API syntax for a specific SDK. Use the capture/activate primitives or wrappers supported by your language and instrumentation.
 
-Hai lỗi thường cần phân biệt:
+Distinguish two common bugs:
 
-- Không capture/activate: tác vụ không có parent mong đợi.
-- Activate nhưng không đóng scope: context cũ có thể rò sang công việc khác trong thread pool.
+- Missing capture/activate: background tasks lack the expected parent.
+- Activated without closing scope: stale context leaks into subsequent tasks on that thread pool.
 
-Kiểm tra cả đường thành công, exception, cancellation và timeout. Một finally chỉ chạy ở nhánh đồng bộ không bảo đảm span kết thúc sau callback.
+Verify success, exception, cancellation, and timeout paths. A `finally` block only guarding synchronous submission does not guarantee spans finish after async callbacks.
 
-Không giữ scope mở trên thread gốc để chờ mọi công việc nền. Xác định vòng đời công việc và mô hình parent/link phù hợp, rồi quản lý scope đúng nơi thực thi.
+Do not hold scopes open on the caller thread waiting for background jobs. Model job lifecycles and choose parent vs. span-link semantics appropriately, managing scopes inside the actual execution block.
 
-Tài liệu custom instrumentation cung cấp các cách bổ sung spans cho code chưa được tự động bao phủ; lựa chọn API phải theo runtime và provider đang dùng. [Server-Side Custom Instrumentation](https://docs.datadoghq.com/tracing/trace_collection/custom_instrumentation/)
+Custom instrumentation docs cover adding spans for uninstrumented async code; choose APIs matching your runtime and provider. [Server-Side Custom Instrumentation](https://docs.datadoghq.com/tracing/trace_collection/custom_instrumentation/)
 
-## 9. Queue, batch và fan-out cần kỳ vọng rõ
+## 9. Queues, batches, and fan-out need explicit expectations
 
-Qua queue, carrier thường nằm trong message properties hoặc headers, không tự đi theo payload nghiệp vụ. Kiểm tra cả producer, broker hoặc adapter trung gian và consumer.
+Over queues, carriers usually travel in message properties or headers rather than automatically inside the business payload. Inspect producer, broker/adapter, and consumer.
 
-Câu hỏi tại producer:
+Questions at the producer:
 
-- Có active context khi publish không?
-- Instrumentation có inject vào đúng message không?
-- Wrapper có copy properties sau khi inject không?
-- Mỗi message có giữ carrier của chính nó không?
+- Is context active at publish time?
+- Does instrumentation inject into the exact message object?
+- Does a wrapper copy properties after injection?
+- Does each message preserve its own carrier?
 
-Câu hỏi tại consumer:
+Questions at the consumer:
 
-- Carrier có còn khi nhận không?
-- Extract xảy ra trước khi tạo processing span không?
-- Context được activate trong đúng tác vụ xử lý không?
-- Có đóng scope sau mỗi message không?
+- Is the carrier still intact on receipt?
+- Does extraction occur before starting the processing span?
+- Is context activated inside the right worker unit?
+- Is the scope closed after each message?
 
-Với batch nhiều message, không ép mọi message thành con của context cuối cùng được đọc. Cần xác định parent hoặc span links theo mô hình instrumentation. Với fan-out, mỗi nhánh cần nối về quan hệ mong đợi; một nhánh đúng không chứng minh các nhánh khác đúng.
+For multi-message batches, do not force every item to inherit the last-read message's context. Define parent spans or span links per instrumentation design. For fan-out, every branch should follow expected linking; one working branch does not prove sibling branches work.
 
-Retry hoặc redelivery có thể tạo nhiều processing spans cho cùng message nghiệp vụ. Đây chưa chắc là spans trùng. Phải đối chiếu các lần xử lý thực tế và trạng thái retry trước khi loại instrumentation.
+Retries or redeliveries can emit multiple processing spans for one business message. That is not necessarily duplicate telemetry. Reconcile against real processing attempts and retry counts before disabling instrumentation.
 
-Tác vụ trì hoãn lâu cũng có thể vượt cửa sổ quan sát ban đầu. Mở rộng khoảng thời gian theo thời điểm xử lý, đồng thời xác nhận trace mới/span link có phải thiết kế chủ đích không.
+Long-delayed queue jobs can fall outside your initial search window. Widen query times around execution time and verify whether starting a new trace with span links is intentional.
 
-## 10. Thiếu span vì instrumentation chưa tạo
+## 10. Missing spans because instrumentation never created them
 
-Nếu thao tác có chạy nhưng không có bằng chứng span được tạo tại nguồn, kiểm tra:
+If an operation ran yet shows no evidence of span creation at source, check:
 
-- Integration có hỗ trợ thư viện, phiên bản và transport đang dùng không.
-- Instrumentation có được nạp trước khi thư viện cần instrument khởi tạo không.
-- Integration có bị tắt hoặc bị cấu hình loại trừ không.
-- Code path có thực sự đi qua lớp được instrument không.
-- Có provider hoặc tracer khác khiến custom span đi vào pipeline riêng không.
-- Span được kỳ vọng có thuộc mục tiêu auto-instrumentation không.
+- Does the integration support the exact library, version, and transport?
+- Did instrumentation load before the target library initialized?
+- Was the integration disabled or excluded by config?
+- Did execution actually traverse the instrumented code path?
+- Is another tracer/provider routing custom spans to a separate pipeline?
+- Was the expected span actually within auto-instrumentation scope?
 
-Ví dụ, service có HTTP entry span nhưng không có span cho một SDK database mới. Nếu phiên bản thư viện chưa được bao phủ hoặc ứng dụng dùng transport khác, đây là thiếu instrumentation, chưa phải sampling.
+For example, a service produces HTTP entry spans yet lacks spans for a new database SDK. If that library version is unsupported or uses an uninstrumented driver, that is missing instrumentation, not sampling.
 
-Tạo một custom span có phạm vi quanh thao tác cần quan sát có thể giúp kiểm tra. Tránh instrument mọi method, vì volume và overhead tăng sẽ làm điều tra khó hơn. Tên operation nên ổn định; dữ liệu biến đổi dùng attribute phù hợp thay vì tạo vô hạn operation/resource.
+Wrapping the target operation in a scoped custom span can help test. Avoid instrumenting every method, as inflated volume and overhead complicate troubleshooting. Keep operation names bounded; put variable details in attributes rather than creating unbounded operation/resource names.
 
-Nếu hai tracer/provider cùng hoạt động, lập rõ ai tạo span, ai quản lý current context và ai export. Hai bộ spans xuất hiện không bảo đảm chúng có cùng trace hoặc cùng parent.
+If two tracers/providers run concurrently, clarify which owns span creation, current context management, and export. Two sets of spans appearing does not guarantee they share a trace or parent.
 
-## 11. Span đã tạo nhưng chưa hoàn tất hoặc chưa gửi
+## 11. Span created but unfinished or unexported
 
-Một span đang mở có vòng đời khác một span đã hoàn tất và được đưa vào writer. Đối chiếu:
+An open span has a different lifecycle from a finished span handed to the writer. Trace:
 
 ```text
-start → activate → thao tác → finish → queue writer → export → nhận
+start → activate → operation → finish → writer queue → export → intake
 ```
 
-Kiểm tra các nhánh exception, cancellation và shutdown. Tiến trình ngắn hạn có thể kết thúc trước khi buffer được gửi; shutdown đột ngột có thể mất dữ liệu chưa chuyển đi. Dùng cơ chế flush/shutdown được SDK hỗ trợ thay vì sleep tùy ý để làm triệu chứng biến mất.
+Check exception, cancellation, and shutdown paths. Short-lived processes can exit before buffers flush; abrupt shutdowns drop unshipped spans. Use SDK-supported flush/shutdown hooks rather than arbitrary sleeps to mask symptoms.
 
-Với tác vụ dài, xem span nào đã xong và span nào còn mở. Không gọi toàn bộ trace “mất” chỉ vì một phần tới muộn.
+For long-running tasks, distinguish finished spans from still-open spans. Do not call an entire trace "lost" just because late spans arrive incrementally.
 
-Ví dụ Java có partial flush để gửi dần spans đã hoàn tất trong trace lớn hoặc sống lâu, với cấu hình và yêu cầu phiên bản cụ thể. Đây là cơ chế gửi theo phần, không tự đồng nghĩa trace mất context. [Configuring the Java SDK](https://docs.datadoghq.com/tracing/trace_collection/library_config/java/)
+For instance, the Java SDK supports partial flushing to ship finished spans in massive or long-lived traces under specific configs and version requirements. That is incremental shipping, not lost context. [Configuring the Java SDK](https://docs.datadoghq.com/tracing/trace_collection/library_config/java/)
 
-Không chỉnh ngưỡng partial flush cho mọi runtime dựa trên ví dụ Java. Trước khi thay, biết vấn đề là span chưa finish, writer chưa flush, payload quá lớn hay dữ liệu đang tới theo phần.
+Do not tune partial-flush thresholds across every runtime based on Java examples. First establish whether the issue is unfinished spans, unflushed writers, oversized payloads, or partial arrival.
 
-Đồng hồ lệch có thể làm waterfall gây hiểu nhầm. So parent/ID và timestamp nguồn trước khi dùng vị trí ngang trên biểu đồ để kết luận quan hệ thực thi.
+Clock skew can make waterfall views misleading. Compare parent/child IDs and source timestamps before trusting horizontal alignment to infer execution order.
 
-## 12. Tách lỗi gửi khỏi quyết định sampling
+## 12. Separate delivery failures from sampling decisions
 
-Nếu tracer có span nhưng Agent/Collector không nhận, xem endpoint, transport, socket mount, quyền và network namespace. Localhost trong container ứng dụng không mặc định là Agent trên node.
+If the tracer creates spans yet the Agent/Collector receives nothing, check endpoint, transport, socket mounts, permissions, and network namespaces. `localhost` inside an app container is not automatically the host-node Agent.
 
-Datadog hướng dẫn tìm lỗi kết nối SDK–Agent trong startup/debug logs. Với Java, diagnostic CLI có thể gửi một sample trace để kiểm tra kết nối theo cấu hình tại nơi chạy. [APM Connection Errors](https://docs.datadoghq.com/tracing/troubleshooting/connection_errors/)
+Datadog advises looking for SDK–Agent connection errors in startup/debug logs. For Java, the diagnostic CLI can emit a sample trace to verify connectivity under runtime config. [APM Connection Errors](https://docs.datadoghq.com/tracing/troubleshooting/connection_errors/)
 
-Ví dụ chỉ dùng khi phù hợp phiên bản và môi trường:
+Example only when matching your version and environment:
 
 ```shell
 java -jar /path/to/dd-java-agent.jar sampleTrace -c 1
 ```
 
-Một sample trace thành công chỉ chứng minh đường thử. Nó không xác minh mọi service, async context, sampling rule hoặc consumer.
+One successful `sampleTrace` proves only that test path. It does not verify all services, async context, sampling rules, or consumers.
 
-Tại Agent/Collector, kiểm tra bộ đếm nhận/gửi, queue, retry, drop, resource pressure và lỗi trong cùng cửa sổ. Với Collector, xem processor có lọc spans hoặc sampling không; exporter có đi đúng organization/site không.
+At the Agent/Collector, inspect receive/send counters, queues, retries, drops, resource pressure, and errors in the same window. For Collectors, check if processors drop or sample spans, and confirm exporters point to the right organization/site.
 
-Nếu A gửi qua Agent A còn B gửi sang site khác, context trên request có thể hoàn toàn đúng mà trace trong mỗi nơi vẫn chỉ có một phần. Kiểm tra đích gửi là bước cần thiết trước khi thay propagation.
+If A ships to Agent A while B ships to a different site, request context can be completely accurate while each org sees only half a trace. Verify destination settings before changing propagators.
 
-## 13. Hiểu sampling theo điểm ra quyết định
+## 13. Understand sampling by decision point
 
-Datadog head-based sampling quyết định ở đầu trace và truyền quyết định qua context. Cơ chế SDK có thể ghi đè thiết lập Agent; ingestion reason giúp nhận diện cơ chế đưa dữ liệu vào. Agent target sampling dành cho Datadog SDK không điều khiển OpenTelemetry SDK. [Ingestion Mechanisms](https://docs.datadoghq.com/tracing/trace_pipeline/ingestion_mechanisms/)
+Datadog head-based sampling decides at the start of a trace and propagates that decision through context. SDK rules can override Agent settings; ingestion reasons identify which mechanism admitted data. Agent target sampling for Datadog SDKs does not govern OpenTelemetry SDKs. [Ingestion Mechanisms](https://docs.datadoghq.com/tracing/trace_pipeline/ingestion_mechanisms/)
 
-Điều tra cần hỏi:
+Investigation questions:
 
-| Câu hỏi | Vì sao quan trọng |
+| Question | Why it matters |
 | --- | --- |
-| Service nào bắt đầu trace? | Có thể là nơi quyết định cho downstream |
-| Có remote parent không? | Local rule chưa chắc là điểm quyết định |
-| Runtime dùng Datadog hay OTel SDK? | Chính sách áp dụng có thể khác |
-| Rule nào match thực tế? | Cấu hình dự kiến có thể không match |
-| Có limiter hoặc policy ở chặng sau không? | Sample rate chưa mô tả toàn pipeline |
-| Có giữ riêng spans không? | Có thể thấy một phần trace có chủ đích |
-| Dữ liệu đang xét là ingested hay indexed? | Hai lớp có quyết định khác nhau |
+| Which service starts the trace? | Likely owns sampling decision for downstream |
+| Is there a remote parent? | Local rules may not control the decision |
+| Datadog SDK or OTel SDK? | Applicable policies and knobs differ |
+| Which rule actually matched? | Expected rule may not match live attributes |
+| Are downstream limiters or policies active? | Sample rate alone ignores pipeline caps |
+| Are single spans retained separately? | Partial traces may be intentional |
+| Inspecting ingested or indexed data? | Two layers have different retention rules |
 
-Một rule “giữ toàn bộ” ở downstream không tự bảo đảm phục hồi được các spans đã bị bỏ ở upstream. Trước khi sửa rule, xác định ai đang sở hữu quyết định và context truyền quyết định gì.
+A "keep 100%" rule downstream will not restore spans already dropped upstream. Before editing rules, verify who owns the decision and what decision context carried.
 
-Không suy rằng mỗi service đều tự lấy mẫu độc lập theo cùng tỷ lệ. Mục tiêu của propagation là giữ quan hệ và quyết định nhất quán theo cơ chế hỗ trợ.
+Do not assume every service samples independently at identical rates. Propagation exists to preserve coherent decisions and trace graphs across supported mechanisms.
 
-## 14. Lập bảng cấu hình sampling có hiệu lực
+## 14. Inventory effective sampling configuration
 
-Một file cấu hình trong repository chưa đủ mô tả runtime. Thu thập:
+A config file in a repository does not fully describe runtime state. Collect:
 
 ```text
 Service / instance / version:
-Datadog SDK hay OTel SDK:
-Remote parent và quyết định nhận được:
+Datadog SDK or OTel SDK:
+Remote parent and received sampling decision:
 Local sampling rules:
-Remote configuration nếu dùng:
-Limiter/target liên quan:
-Manual keep/drop nếu có:
-Single-span rules nếu có:
-Collector processors nếu có:
-Retention filters liên quan:
-Thời điểm và nguồn bằng chứng cấu hình:
+Remote configuration if enabled:
+Relevant rate limiters/targets:
+Manual keep/drop if used:
+Single-span rules if used:
+Collector processors if used:
+Relevant retention filters:
+Timestamp and source of config evidence:
 ```
 
-Phân biệt cấu hình đã khai báo với cấu hình đã được runtime nạp. Xem startup diagnostics hoặc công cụ quan sát thích hợp; không chỉ đọc manifest của một bản rollout khác.
+Separate declared config from runtime-loaded config. Inspect startup diagnostics or appropriate runtime telemetry instead of reading manifests from a different rollout.
 
-Rule có thể lọc theo service, resource hoặc attribute. Kiểm tra giá trị tại đúng thời điểm quyết định. Một attribute chỉ được thêm sau khi thao tác kết thúc không thể dùng như thể nó đã có ở thời điểm head sampling.
+Rules can filter by service, resource, or attributes. Verify attribute values at decision time. An attribute added only after an operation finishes cannot act as if present during head sampling.
 
-Nếu dùng remote configuration, ghi phiên bản hoặc mốc áp dụng và đối chiếu với cấu hình cục bộ. Không mặc định env var luôn là nguồn thắng cuối cùng trong mọi SDK.
+If using remote configuration, record version/revision timestamps and compare against local config. Do not assume environment variables always override everything in every SDK.
 
-Đổi một nơi trong phạm vi thử rồi xác minh runtime đã nhận. Nếu đồng thời đổi Agent, SDK và Collector, sẽ khó quy nguyên nhân của kết quả.
+Edit one scoped place and confirm runtime picked it up. Changing Agent, SDK, and Collector simultaneously makes attributing outcomes nearly impossible.
 
-## 15. Vì sao tỷ lệ giữ khác con số cấu hình?
+## 15. Why does the kept rate differ from the configured number?
 
-Trước tiên, ghi tử số và mẫu số. Các phép chia sau không cùng nghĩa:
+First, record numerator and denominator. These ratios do not mean the same thing:
 
 ```text
-Số trace ingested / số request nghiệp vụ
-Số spans ingested / số spans tạo tại nguồn
-Số spans indexed / số spans ingested
-Số trace tìm được / số request có log
+Ingested traces / business requests
+Ingested spans / spans created at source
+Indexed spans / ingested spans
+Searchable traces / requests with logs
 ```
 
-Một request có thể tạo nhiều spans; retry có thể tạo nhiều lần gọi; batch có thể gom nhiều đơn vị nghiệp vụ. Không dùng spans/request rồi gọi đó là trace sample rate.
+One request can emit many spans; retries generate extra calls; batches combine multiple business units. Never divide spans by requests and call it a trace sample rate.
 
-Các nguyên nhân cần kiểm tra gồm:
+Causes to inspect:
 
-- Mẫu quá nhỏ hoặc cửa sổ quá ngắn.
-- Tải và tập service bắt đầu trace thay đổi.
-- Rule chỉ match một phần traffic.
-- Có parent decision từ upstream.
-- Limiter, target động hoặc chính sách khác có hiệu lực.
-- Dữ liệu đi qua nhiều pipeline.
-- Chỉ một phần được index hoặc query đã lọc.
-- Spans nhiều hơn, payload lớn hơn dù số trace tương tự.
+- Sample size too small or window too brief.
+- Traffic volume or trace-root service mix shifted.
+- Rules only match a subset of traffic.
+- Upstream parent decisions override local rules.
+- Rate limiters, dynamic targets, or other policies apply.
+- Data traverses multiple pipelines.
+- Only a subset is indexed, or queries filter further.
+- More spans or heavier payloads despite stable trace count.
 
-Ví dụ giả định một cơ chế chọn độc lập với xác suất 10% trên 20 lượt thử. Số giữ quan sát được không bắt buộc bằng hai ở từng lần chạy. Cần đủ mẫu phù hợp, cửa sổ đầy đủ và đúng mẫu số để đánh giá khác biệt.
+Hypothetical example: independent selection at 10% across 20 trials. Observed kept count is not guaranteed to be 2 on every trial. Sufficient sample sizes, complete windows, and matching denominators are required to evaluate variance.
 
-Ngược lại, khác biệt lớn kéo dài ở tải ổn định cần bằng chứng runtime; không giải thích mọi thứ bằng ngẫu nhiên.
+Conversely, large persistent gaps under steady traffic require runtime evidence; never shrug off everything as random variance.
 
-## 16. Limiter, manual decision và single-span sampling
+## 16. Limiters, manual decisions, and single-span sampling
 
-Một tỷ lệ 100% mô tả một quyết định lấy mẫu, chưa mô tả toàn bộ giới hạn gửi, chất lượng pipeline và retention. Kiểm tra limiter của cơ chế đang dùng thay vì coi “100%” là bảo đảm cuối cùng.
+A 100% rate expresses one sampling rule, not unlimited delivery capacity, pipeline health, or full retention. Inspect limiters for your active mechanism instead of treating "100%" as a guarantee.
 
-Manual keep cần đặt đúng thời điểm trước khi context được truyền nếu muốn quyết định có ảnh hưởng xuyên service. Datadog cũng có single-span sampling để giữ spans mục tiêu khi không cần giữ toàn trace. [Ingestion Mechanisms](https://docs.datadoghq.com/tracing/trace_pipeline/ingestion_mechanisms/)
+Manual keep must be set before context propagates if it is meant to persist across services. Datadog also offers single-span sampling to retain targeted spans without keeping full traces. [Ingestion Mechanisms](https://docs.datadoghq.com/tracing/trace_pipeline/ingestion_mechanisms/)
 
-Nếu thấy span con mà không thấy đầy đủ cha–con, kiểm tra ingestion reason và single-span rules trước khi kết luận propagator bị lỗi. Đó có thể là tập dữ liệu được giữ có chủ đích.
+If you see isolated child spans without full parent–child trees, check ingestion reasons and single-span rules before blaming propagators. That may be intentional partial retention.
 
-Đừng dùng manual keep rộng như biện pháp chẩn đoán lâu dài. Nếu cần tăng khả năng quan sát cho một luồng thử, giới hạn service/resource/môi trường, owner, thời gian và theo dõi volume. Kết thúc thử phải khôi phục hoặc chốt chính sách mới có căn cứ.
+Do not leave broad manual keep enabled as a permanent troubleshooting crutch. When boosting visibility for a test flow, bound service/resource/env, owner, duration, and usage monitoring. Afterward, revert or ratify a justified policy.
 
-Không áp một cấu hình limiter của ngôn ngữ này cho SDK khác chỉ vì tên biến gần giống. Đọc tài liệu runtime và kiểm tra cấu hình thực nhận.
+Never apply one language's limiter variable to another SDK purely because names look similar. Read runtime docs and verify effective settings.
 
-## 17. Với OTel, kiểm tra cả head và tail sampling nếu có
+## 17. For OTel, check both head and tail sampling if present
 
-Head sampling quyết định sớm; tail sampling xem toàn bộ hoặc phần lớn trace trước khi quyết định và cần thành phần xử lý có trạng thái. Nếu dữ liệu đã bị head sampler loại trước đó, tail sampler không có lại phần đã mất để xem xét. [OpenTelemetry Sampling](https://opentelemetry.io/docs/concepts/sampling/)
+Head sampling decides early; tail sampling inspects complete or near-complete traces before deciding and requires stateful processing. Data dropped earlier by a head sampler never reaches the tail sampler for reconsideration. [OpenTelemetry Sampling](https://opentelemetry.io/docs/concepts/sampling/)
 
-Với Collector có tail sampling, thêm các câu hỏi:
+For Collectors performing tail sampling, add these checks:
 
-- Spans của cùng trace có tới nơi ra quyết định theo topology cần thiết không?
-- Chờ đủ thời gian cho các nhánh dài và spans tới muộn chưa?
-- Thành phần sampling có đủ bộ nhớ và năng lực xử lý không?
-- Policy có match theo dữ liệu thực nhận không?
-- Có một processor khác lọc trước nó không?
-- Scale hoặc load balancing có thay đổi đường đi của cùng trace không?
+- Do all spans of the same trace route to the same decision node per required topology?
+- Is the wait window long enough for slow branches and late spans?
+- Does the sampling node have sufficient memory and CPU capacity?
+- Do policies match actual received attributes?
+- Does an earlier processor drop spans before tail sampling?
+- Did scaling or load balancing split traces across Collector instances?
 
-Không coi cấu hình “giữ lỗi” là bảo đảm giữ mọi lỗi nếu spans chứa lỗi chưa tới sampler, tới quá muộn hoặc đã bị bỏ trước đó. Kiểm tra tập dữ liệu mà policy có cơ hội nhìn thấy.
+Do not assume an "error-keeping" policy keeps all errors if error spans fail to reach the sampler, arrive too late, or get dropped upstream. Inspect the exact dataset entering the policy.
 
-Nếu hệ thống dùng Datadog SDK/Agent thuần, không tự suy rằng có tail sampler chỉ vì retention giữ được một số trace lỗi. Ingestion và retention cần đọc theo kiến trúc thực tế.
+In pure Datadog SDK/Agent setups, do not assume a tail sampler exists simply because retention keeps error traces. Interpret ingestion and retention according to your actual architecture.
 
-## 18. Phân biệt Live Search với dữ liệu đã index
+## 18. Distinguish Live Search from indexed data
 
-Trace Explorer có Live Search cho mọi spans đã ingested trong cửa sổ 15 phút cuốn chiếu, khác với tìm kiếm trên spans đã index. Live Search không có nghĩa mọi spans ứng dụng tạo đều đã ingested. [Trace Explorer](https://docs.datadoghq.com/tracing/trace_explorer/)
+Trace Explorer provides Live Search over all ingested spans in a rolling 15-minute window, distinct from querying indexed spans. Live Search does not mean every span emitted by applications was ingested. [Trace Explorer](https://docs.datadoghq.com/tracing/trace_explorer/)
 
-Với lượt thử mới:
+For a new test run:
 
-1. Chọn đúng site/org và khoảng thời gian.
-2. Xác nhận đang ở chế độ Live hay Indexed.
-3. Bắt đầu bằng scope tối thiểu đủ tìm lượt thử.
-4. Xem có đang chỉ liệt kê root/entry spans hay mọi spans.
-5. Mở trace để xem cấu trúc, không chỉ đếm dòng trong danh sách.
-6. Ghi Trace ID và dữ liệu quan trọng trước khi đổi cửa sổ.
+1. Select the right site/org and time range.
+2. Confirm whether you are viewing Live or Indexed mode.
+3. Start with a minimal scope sufficient to locate the test run.
+4. Check whether the view lists root/entry spans only or all spans.
+5. Open the full trace to inspect structure rather than counting list rows.
+6. Save Trace IDs and key fields before the window shifts.
 
-Nếu span thấy ở Live nhưng sau đó không tìm theo attribute, xem retention/indexing trước khi sửa SDK.
+If a span appears in Live Search yet cannot be queried later by attribute, inspect retention/indexing before editing SDKs.
 
-Retention filters xử lý sau ingestion và không thay đổi dữ liệu đã gửi vào. Thứ tự filter có tác động. Span hiện trong context khi mở trace không nhất thiết được index để tìm độc lập. [Trace Retention](https://docs.datadoghq.com/tracing/trace_pipeline/trace_retention/)
+Retention filters execute post-ingestion and do not modify ingested traffic. Filter order matters. A span visible inside an open trace waterfall is not necessarily indexed for standalone attribute search. [Trace Retention](https://docs.datadoghq.com/tracing/trace_pipeline/trace_retention/)
 
-Không dùng retention để chữa dữ liệu chưa tạo hoặc đã bị loại trước ingestion. Không gọi một trace “mất context” chỉ vì query trên span chưa được index không trả kết quả.
+Never adjust retention to recover data never generated or dropped pre-ingestion. Never call a trace "lost context" simply because an attribute query on unindexed spans returns nothing.
 
-## 19. Đối chiếu volume theo đúng service và cơ chế
+## 19. Reconcile volume by the right service and mechanism
 
-Datadog cung cấp estimated usage cho ingested bytes, spans, traces và indexed spans. Với ingested bytes, sampling_service quy phần dữ liệu về service ra quyết định sampling, khác service phát span; ingestion_reason giúp phân tích cơ chế ingestion. [APM Usage Metrics](https://docs.datadoghq.com/tracing/trace_pipeline/metrics/)
+Datadog provides estimated usage metrics for ingested bytes, spans, traces, and indexed spans. For ingested bytes, `sampling_service` attributes volume to the service making the sampling decision rather than the span-emitting service; `ingestion_reason` breaks down ingestion paths. [APM Usage Metrics](https://docs.datadoghq.com/tracing/trace_pipeline/metrics/)
 
-Do đó, nếu B phát nhiều spans nhưng phần quyết định được quy về A, thay rule ở B có thể không tác động như dự kiến. Theo dõi cả nơi phát sinh và nơi quyết định khi nguồn hỗ trợ các dimension đó.
+Thus, if B emits heavy spans whose sampling decision belongs to A, changing rules on B may not take effect as expected. Track both emitting and deciding services where dimensions support them.
 
-Dùng Ingestion Controls để xem cấu hình và volume theo service/origin, đồng thời kiểm tra vấn đề giới hạn tài nguyên hoặc cơ chế sampling liên quan. [Ingestion Controls](https://docs.datadoghq.com/tracing/trace_pipeline/ingestion_controls/)
+Use Ingestion Controls to inspect settings and volume by service/origin alongside resource limits or sampling mechanisms. [Ingestion Controls](https://docs.datadoghq.com/tracing/trace_pipeline/ingestion_controls/)
 
-Đây là tín hiệu tổng hợp để chọn nơi điều tra. Nó không thay thế việc đối chiếu một trace qua từng ranh giới.
+These are aggregate clues to target deeper checks. They do not replace tracing one request across every boundary.
 
-Trước và sau thay đổi, giữ cùng scope, độ dài cửa sổ và nhịp tải. Byte tăng có thể do nhiều spans hơn hoặc attributes lớn hơn; không suy trực tiếp sample rate chỉ từ byte.
+Before and after changes, hold scope, window length, and traffic mix steady. Byte increases can reflect larger attributes or extra spans; never deduce trace sample rate directly from bytes alone.
 
-Với trace metrics, custom span-based metrics và số kết quả tìm kiếm, cần xác định tập dữ liệu của từng loại trước khi so. Không dùng chênh lệch giữa hai tập khác nhau như bằng chứng duy nhất rằng trace đã mất.
+When comparing trace metrics, custom span-based metrics, and search counts, confirm the underlying dataset for each before comparing. Never use divergence between two different datasets as sole proof that traces were lost.
 
-## 20. Ba tình huống điều tra hoàn chỉnh
+## 20. Three complete investigation scenarios
 
-### A. Trace đứt ở HTTP client mới
+### A. Trace breaks at a new HTTP client
 
-A có entry span và client span; request rời A không có context. B vẫn tạo entry span nhưng dùng Trace ID mới. Hiện tượng bắt đầu khi thay client.
+A shows an entry span and client span; outgoing requests from A lack context headers. B creates an entry span with a brand-new Trace ID. The symptom began when replacing the HTTP client.
 
-Giả thuyết ưu tiên là integration/inject ở client mới. Phép thử có phạm vi xác nhận client cũ có carrier, client mới không có; phía nhận và gateway giữ nguyên.
+Priority hypothesis is missing instrumentation/injection in the new client. A scoped test confirms the old client emits headers while the new client omits them; receiver and gateway stay untouched.
 
-Biện pháp là cấu hình instrumentation tương thích hoặc inject theo SDK ở đúng điểm, rồi kiểm tra request thực rời A và entry B. Không chỉ thay header ở gateway từ một log ID.
+Fix by configuring compatible instrumentation or SDK injection at the exact call boundary, then verifying outgoing requests from A and entry spans in B. Never patch headers in a gateway from a log ID.
 
-Hoàn tất khi Trace ID liên tục, parent của B trỏ đúng span gửi, các nhánh retry cũng đạt và không tạo spans trùng.
+Done when Trace IDs stay continuous, B's parent points to A's client span, retry paths also link cleanly, and no duplicate spans appear.
 
-### B. Tác vụ nền bắt đầu trace khác
+### B. Background task starts a separate trace
 
-Request đồng bộ đúng nhưng công việc trong executor có Trace ID mới. Context trước submit có, context tại task không có. Auto-instrumentation không bao phủ executor tùy biến đang dùng.
+Synchronous requests link properly, while work inside an executor gets a new Trace ID. Context exists before `submit` and vanishes inside the task. Auto-instrumentation does not cover the custom executor in use.
 
-Đội dùng cơ chế capture/activate được hỗ trợ, đóng scope tại task và kiểm tra success, exception, cancellation. Họ cũng chạy hai tác vụ khác request trên cùng pool để kiểm tra không rò context.
+The team applies supported capture/activate primitives, closes scopes inside the task, and tests success, exception, and cancellation paths. They also run two tasks from different requests on the same thread pool to verify zero context leakage.
 
-Hoàn tất khi mỗi task nối đúng context theo thiết kế, vòng đời span đầy đủ và không gắn nhầm request.
+Done when every task inherits designed context, span lifecycles complete cleanly, and no request contexts cross-contaminate.
 
-### C. Sampling dự kiến cao nhưng tìm được rất ít
+### C. Expected high sampling yet very few searchable results
 
-Service downstream có cấu hình dự kiến giữ nhiều, nhưng request mang quyết định từ upstream. Ngoài ra, người điều tra đang tìm trên dữ liệu indexed sau khi cửa sổ Live đã qua.
+A downstream service expects high retention, yet incoming requests carry upstream sampling decisions. Furthermore, the investigator queries Indexed mode after the 15-minute Live Search window passed.
 
-Đội tách hai câu hỏi: dữ liệu được ingest theo quyết định nào, và spans nào được index để query. Họ đối chiếu context, runtime rules, ingestion reason và chế độ tìm kiếm.
+The team separates two questions: by what decision is data ingested, and which spans are indexed for search. They inspect context propagation, runtime rules, ingestion reasons, and search mode.
 
-Biện pháp được chọn theo bằng chứng: thay chính sách đúng nơi quyết định nếu nhu cầu yêu cầu; cấu hình retention có phạm vi cho nhu cầu tìm kiếm. Không tăng mọi service lên 100%.
+Evidence-driven fixes: update policy at the actual decision point if needed, and add scoped retention filters for search needs. Avoid cranking every service to 100%.
 
-Hoàn tất khi hiểu rõ hai tỷ lệ, luồng cần bảo vệ quan sát được và tác động usage nằm trong kế hoạch.
+Done when both rates are clear, critical flows remain observable, and usage stays within plan.
 
-## 21. Thử nghiệm có đối chứng và tiêu chí dừng
+## 21. Controlled tests and stop conditions
 
-Một thử nghiệm tốt ghi rõ:
+A sound test plan states:
 
 ```text
-Phạm vi: service/resource/môi trường cụ thể
-Kỳ vọng: cấu trúc và quan hệ parent/link
-Số lượt và cửa sổ: đủ cho giả thuyết cần kiểm tra
-Cấu hình trước/sau: một thay đổi chính
-Bằng chứng: nguồn, carrier, tracer, pipeline, Datadog
-Chất lượng: lỗi hiếm, trace chậm, nhánh async cần bảo vệ
-Volume: ingestion/indexing và tài nguyên liên quan
-Owner, thời hạn, cách khôi phục
-Điều kiện dừng: gắn nhầm context, mất luồng, overhead hoặc volume ngoài dự kiến
+Scope: specific service/resource/environment
+Expectation: span structure and parent/link relationships
+Trials and window: sufficient for the hypothesis under test
+Pre/post config: one primary change
+Evidence: source, carrier, tracer, pipeline, Datadog
+Quality: rare errors, slow traces, critical async branches preserved
+Volume: ingestion/indexing and resource impact
+Owner, duration, rollback procedure
+Stop conditions: context leaks, lost flows, unexpected overhead or volume
 ```
 
-Không tạo lỗi lên production chỉ để hoàn thành một phép kiểm chứng. Dùng tình huống được phép trong môi trường phù hợp hoặc luồng lỗi đã biết.
+Never induce errors in production just to verify instrumentation. Use authorized scenarios in suitable environments or known test traffic.
 
-Một phép thử forced keep có thể giúp quan sát một mẫu nhưng không xác minh chính sách sampling bình thường. Sau phép thử, kiểm tra lại điều kiện runtime thực và kết quả trên traffic phù hợp.
+A forced-keep test confirms observability on one sample, not normal sampling behavior. After testing, verify real runtime conditions and outcomes on representative traffic.
 
-Khôi phục cấu hình chỉ tác động dữ liệu tiếp theo; nó không tạo lại spans đã không được thu thập. Vì vậy, cần thu bằng chứng của lượt thử trước khi thay đổi làm mất khả năng đối chiếu.
+Reverting config only affects future data; it cannot recreate spans never collected. Gather test evidence before reverting changes that would erase comparison data.
 
-## 22. Mẫu hồ sơ điều tra
+## 22. Investigation record template
 
 ```text
-Hiện tượng và thời điểm bắt đầu:
-Site / organization / môi trường:
-Đường nghiệp vụ và transport:
-SDK/Agent/Collector cùng phiên bản:
-Trace ID và dạng biểu diễn:
-Span/parent/link mong đợi:
-Spans thực thấy và chế độ tìm kiếm:
+Symptom and start time:
+Site / organization / environment:
+Business flow and transports:
+SDK/Agent/Collector versions:
+Trace ID and representation format:
+Expected spans/parents/links:
+Observed spans and search mode:
 
-Context trước gửi:
-Carrier rời nguồn:
-Carrier tới đích:
-Context sau extract:
-Vòng đời span:
-Kết quả writer/exporter:
-Bằng chứng Agent/Collector:
+Context before send:
+Carrier leaving source:
+Carrier arriving at target:
+Context after extract:
+Span lifecycle:
+Writer/exporter outcome:
+Agent/Collector evidence:
 
-Sampling tại điểm bắt đầu:
-Rule/limiter/remote config có hiệu lực:
-Collector policy nếu có:
-Retention và scope query:
-Giả thuyết:
-Phép thử:
-Kết quả:
-Nguyên nhân được xác nhận:
-Thay đổi, owner, thời hạn:
-Kiểm chứng cấu trúc/chất lượng/usage:
-Giới hạn còn lại:
+Sampling at trace root:
+Effective rules/limiters/remote config:
+Collector policy if present:
+Retention and query scope:
+Hypothesis:
+Test:
+Result:
+Confirmed root cause:
+Change, owner, expiration:
+Structure/quality/usage verification:
+Remaining limitations:
 ```
 
-Nếu cần hỗ trợ, cung cấp khoảng thời gian, phiên bản, sơ đồ tối thiểu, ID theo đúng định dạng và lỗi có liên quan. Lược bỏ bí mật và payload không cần thiết. Không tự động gửi toàn bộ debug logs hoặc gói chẩn đoán ra ngoài.
+If escalating, supply time range, versions, minimal topology diagram, properly formatted IDs, and relevant errors. Redact secrets and unnecessary payloads. Never auto-export full debug logs or diagnostic bundles externally.
 
-## 23. Kiểm chứng sau khi sửa
+## 23. Post-fix verification
 
-| Trục | Bằng chứng đạt |
+| Axis | Passing evidence |
 | --- | --- |
-| Propagation | Context qua ranh giới theo thiết kế |
-| Quan hệ | Parent hoặc link đúng, không chỉ cùng Trace ID |
-| Instrumentation | Thao tác mong đợi thực sự tạo span |
-| Vòng đời | Finish và scope được quản lý ở mọi nhánh |
-| Delivery | Pipeline liên quan nhận/gửi, không có lỗi chưa giải thích |
-| Sampling | Biết điểm quyết định và cơ chế có hiệu lực |
-| Search | Phân biệt được ingested, indexed và span context |
-| Chất lượng | Lỗi hiếm, trace chậm và nhánh quan trọng còn điều tra được |
-| Usage | Volume và tài nguyên không tăng ngoài dự kiến |
+| Propagation | Context crosses boundaries per design |
+| Relationships | Parents or links are accurate, not merely shared Trace IDs |
+| Instrumentation | Expected operations actually emit spans |
+| Lifecycle | Finish and scopes handled across all branches |
+| Delivery | Relevant pipelines receive/ship with no unexplained errors |
+| Sampling | Decision point and active mechanisms are verified |
+| Search | Ingested, indexed, and span-in-context properly distinguished |
+| Quality | Rare errors, slow traces, and critical branches remain investigable |
+| Usage | Volume and resources stay within expectations |
 
-Một trace đẹp chưa chứng minh mọi đường đi đều đúng. Kiểm tra thêm nhánh retry, async hoặc queue liên quan, và ít nhất một rollout/restart nếu giả thuyết gắn với vòng đời.
+One clean trace does not prove every path works. Test retries, async/queue paths, and at least one rollout/restart if hypotheses tie to lifecycle.
 
-Không dùng số lượng trace tăng làm tiêu chí duy nhất. Có thể đang tạo nhiều trace rời rạc hơn, nhiều spans trùng hoặc thêm instrumentation mà vẫn mất parent.
+Never use rising trace counts as the sole success metric. You might just be emitting fragmented traces, duplicate spans, or extra instrumentation still missing parents.
 
-Kết quả điều tra cần nối được từ triệu chứng tới bằng chứng ranh giới, nguyên nhân, thay đổi và kiểm chứng. Nếu nguyên nhân chỉ là đọc nhầm chế độ tìm kiếm, ghi rõ cách đọc đúng và bổ sung runbook thay vì thay chính sách thu thập.
+Investigation results should connect symptoms to boundary evidence, root cause, fix, and verification. If the cause was misreading search mode, document proper search usage and update runbooks instead of altering collection policies.
 
-## 24. Bài thực hành
+## 24. Lab exercise
 
-Dùng sơ đồ A → B → queue → C trong môi trường lab hoặc trên giấy. Vẽ cấu trúc kỳ vọng và ghi cho mỗi ranh giới: carrier, propagator, active context, parent/link, đường gửi và điểm sampling.
+Use the flow `A → B → queue → C` in a lab environment or on paper. Sketch expected structure and document per boundary: carrier, propagator, active context, parent/link, delivery path, and sampling point.
 
-Phân tích các tình huống:
+Analyze these scenarios:
 
-1. A có context nhưng request rời A không có header.
-2. Header rời A có nhưng B không nhận.
-3. B nhận hợp lệ nhưng chủ động tạo trace mới theo cấu hình.
-4. B nối đúng, tác vụ executor mất context.
-5. C nhận message có carrier nhưng chỉ một callback giữ parent.
-6. Span được tạo nhưng chưa finish khi process kết thúc.
-7. Một span thấy ở Live nhưng không tìm lại theo attribute trong Indexed.
-8. Downstream rule khác kỳ vọng vì quyết định đến từ upstream.
-9. Chỉ một số spans được giữ bởi cơ chế single-span.
-10. Collector có policy sampling ở giữa nhưng chưa được đưa vào sơ đồ.
+1. A holds context, yet requests leaving A lack headers.
+2. Headers leave A intact, yet B receives none.
+3. B receives valid headers yet intentionally starts a new trace by config.
+4. B links cleanly, while an executor task drops context.
+5. C consumes messages with carriers, yet only one callback preserves the parent.
+6. Span is created yet remains unfinished when the process exits.
+7. Span appears in Live Search, yet attribute queries in Indexed return nothing.
+8. Downstream rule behaves unexpectedly because upstream made the decision.
+9. Only selected spans are retained via single-span sampling.
+10. An intermediate Collector runs sampling policies missing from the diagram.
 
-Với mỗi tình huống, viết một quan sát xác nhận, một giả thuyết, một phép thử nhỏ và tiêu chí hoàn tất. Không chọn “tăng tất cả sampling” làm câu trả lời chung.
+For each case, write one confirming observation, one hypothesis, one narrow test, and completion criteria. Never answer "raise all sampling to 100%" as a generic fix.
 
-Sản phẩm của bài tập là một quy trình có thể giao cho người trực khác thực hiện. Khi biết context đứt ở đâu, spans chưa được tạo hay chưa được giữ ở đâu, đội mới có thể sửa đúng lớp và duy trì khả năng điều tra mà không tăng thu thập một cách thiếu căn cứ.
+The deliverable is a workflow another on-call engineer can execute directly. Once the team knows where context breaks, spans go uncreated, or spans get dropped, they can fix the right layer and maintain observability without unjustified collection growth.

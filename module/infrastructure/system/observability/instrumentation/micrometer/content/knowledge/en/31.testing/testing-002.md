@@ -1,14 +1,14 @@
-# MockClock để điều khiển thời gian mà không cần chờ thật
+# MockClock for Controlling Time Without Real Waiting
 
-Các meter đo thời lượng và trạng thái theo thời gian thường khó kiểm thử nếu dựa vào đồng hồ thật. Một test dùng `Thread.sleep()` có thể chạy chậm, dao động theo tải máy và thất bại ngẫu nhiên khi CI bị quá tải. Micrometer cung cấp `MockClock` để test chủ động tiến thời gian, nhờ đó kiểm tra timer, long task timer và các hành vi phụ thuộc clock một cách nhanh, lặp lại được.
+Meters that measure duration and time-based state are often difficult to test when relying on the real clock. A test using `Thread.sleep()` can run slowly, fluctuate with machine load, and fail randomly when CI is overloaded. Micrometer provides `MockClock` so tests can actively advance time, making tests for timers, long task timers, and clock-dependent behavior fast and repeatable.
 
-`MockClock` là một implementation của `Clock` trong `micrometer-core`. Khi truyền clock này vào registry, các meter lấy thời gian từ clock đó. Test có thể gọi `clock.add(...)` để tiến cả thời gian wall-clock và monotonic-clock theo một lượng xác định mà không phải chờ thread ngủ.
+`MockClock` is a `Clock` implementation in `micrometer-core`. When this clock is passed to a registry, meters obtain time from it. Tests can call `clock.add(...)` to advance both wall-clock and monotonic-clock time by a deterministic amount without sleeping threads.
 
-Trong module `OBSERVABILITY_INSTRUMENTATION_MICROMETER`, đây là kỹ thuật quan trọng để kiểm thử `Timer.Sample`, `Timer.record(...)`, `LongTaskTimer`, cửa sổ thống kê và các instrumentation có đo thời gian. Bài viết tập trung vào cách đưa cùng một clock giả vào registry và cách xác minh kết quả bằng số liệu cụ thể.
+In the `OBSERVABILITY_INSTRUMENTATION_MICROMETER` module, this is an important technique for testing `Timer.Sample`, `Timer.record(...)`, `LongTaskTimer`, statistical windows, and timed instrumentation. This article focuses on passing the same mock clock into a registry and verifying results with concrete numbers.
 
-## 1. Vì sao không nên dùng Thread.sleep() trong test?
+## 1. Why Should You Avoid Thread.sleep() in Tests?
 
-Một cách kiểm thử đơn giản thường thấy là:
+A common naive test approach looks like this:
 
 ```java
 Timer.Sample sample = Timer.start(registry);
@@ -16,11 +16,11 @@ Thread.sleep(250);
 sample.stop(registry.timer("job.duration"));
 ```
 
-Test này phụ thuộc vào bộ lập lịch của hệ điều hành. Lệnh `sleep(250)` chỉ yêu cầu thread không chạy trong ít nhất khoảng thời gian đó; nó không bảo đảm thức dậy chính xác sau 250 ms. Trên máy CI đang tải cao, thời gian thực tế có thể dài hơn đáng kể.
+This test depends on the operating system scheduler. `sleep(250)` only requests that the thread not run for at least that duration; it does not guarantee waking up after exactly 250 ms. On a heavily loaded CI machine, actual elapsed time can be significantly longer.
 
-Ngoài ra, mỗi test có thể phải chờ hàng trăm mili giây hoặc nhiều giây. Khi có nhiều test về timeout, expiry, retry và long-running task, thời gian suite tăng nhanh.
+In addition, each test may have to wait hundreds of milliseconds or several seconds. When there are many tests for timeouts, expiry, retries, and long-running tasks, suite execution time grows rapidly.
 
-Với `MockClock`, test diễn đạt trực tiếp điều cần kiểm tra:
+With `MockClock`, the test directly expresses what it wants to verify:
 
 ```java
 Timer.Sample sample = Timer.start(registry);
@@ -28,20 +28,20 @@ clock.add(250, TimeUnit.MILLISECONDS);
 sample.stop(registry.timer("job.duration"));
 ```
 
-Clock tiến đúng 250 ms theo yêu cầu của test. Không có thread nào phải chờ và kết quả không phụ thuộc tải máy.
+The clock advances by exactly 250 ms as requested by the test. No thread has to wait and the result is independent of machine load.
 
-## 2. Clock của Micrometer có hai loại thời gian
+## 2. Micrometer's Clock Has Two Time Concepts
 
-Interface `io.micrometer.core.instrument.Clock` cung cấp hai khái niệm:
+The `io.micrometer.core.instrument.Clock` interface provides two concepts:
 
-| API | Đơn vị | Mục đích |
+| API | Unit | Purpose |
 | --- | --- | --- |
-| `wallTime()` | milliseconds | Thời điểm theo đồng hồ lịch, thường dùng cho timestamp |
-| `monotonicTime()` | nanoseconds | Đo khoảng thời gian đã trôi qua |
+| `wallTime()` | milliseconds | Calendar-clock point in time, usually used for timestamps |
+| `monotonicTime()` | nanoseconds | Measuring elapsed duration |
 
-Để đo duration, Micrometer dùng monotonic time vì nó không bị điều chỉnh theo giờ hệ thống như wall clock. Ví dụ, đồng hồ máy có thể được đồng bộ NTP hoặc người quản trị thay đổi; thời lượng một thao tác vẫn cần tăng đều và không bị âm chỉ vì giờ lịch thay đổi.
+To measure duration, Micrometer uses monotonic time because it is not adjusted according to system wall clock changes. For example, the machine clock may be NTP-synced or changed by an administrator; an operation's duration still needs to increase steadily and not turn negative just because calendar time changed.
 
-`MockClock.add(amount, unit)` tiến thời gian giả theo lượng chỉ định. Cách gọi thường dùng:
+`MockClock.add(amount, unit)` advances the mock clock by the specified amount. Typical usage:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -62,11 +62,11 @@ assertThat(clock.monotonicTime() - monotonicBefore)
         .isEqualTo(TimeUnit.MILLISECONDS.toNanos(500));
 ```
 
-Không tự lấy `System.currentTimeMillis()` hoặc `System.nanoTime()` ở giữa một test đang dùng `MockClock`, vì như vậy phép đo sẽ trộn hai nguồn thời gian khác nhau.
+Do not call `System.currentTimeMillis()` or `System.nanoTime()` in the middle of a test that uses `MockClock`, because doing so mixes two different time sources.
 
-## 3. Tạo registry sử dụng MockClock
+## 3. Creating a Registry Using MockClock
 
-Tạo `MockClock` rồi truyền nó vào constructor của registry. Ví dụ với `SimpleMeterRegistry`:
+Create a `MockClock` and pass it into the registry constructor. Example with `SimpleMeterRegistry`:
 
 ```java
 import io.micrometer.core.instrument.MockClock;
@@ -79,22 +79,22 @@ SimpleMeterRegistry registry = new SimpleMeterRegistry(
         clock);
 ```
 
-Điểm quan trọng là meter và `Timer.Sample` phải dùng clock lấy từ cùng registry. Khi gọi `Timer.start(registry)`, sample sử dụng clock của registry. Nếu test tạo sample từ một clock khác rồi ghi vào timer thuộc registry này, thời gian đo sẽ không còn nhất quán.
+The key point is that meters and `Timer.Sample` must use the clock obtained from the same registry. When calling `Timer.start(registry)`, the sample uses the registry's clock. If the test creates a sample from a different clock and then records to a timer belonging to this registry, measured times will no longer be consistent.
 
-Trong test, đóng registry sau khi sử dụng:
+In tests, close the registry after use:
 
 ```java
 try (SimpleMeterRegistry registry = new SimpleMeterRegistry(
         SimpleConfig.DEFAULT, clock)) {
-    // Đăng ký meter và thực hiện assertion.
+    // Register meters and perform assertions.
 }
 ```
 
-`SimpleMeterRegistry` phù hợp cho unit test vì meter được cập nhật ngay trong bộ nhớ, không cần scrape endpoint hay kết nối backend. Nếu đang kiểm thử một registry adapter cụ thể, hãy truyền cùng `MockClock` vào registry adapter đó nếu constructor/config của adapter cho phép.
+`SimpleMeterRegistry` is well suited for unit tests because meters are updated immediately in memory without needing a scrape endpoint or backend connection. If you are testing a specific registry adapter, pass the same `MockClock` into that registry adapter if its constructor/config permits.
 
-## 4. Kiểm thử Timer.Sample mà không chờ thật
+## 4. Testing Timer.Sample Without Real Waiting
 
-`Timer.Sample` ghi nhận monotonic time tại thời điểm bắt đầu. Khi gọi `stop(timer)`, sample tính thời gian đã trôi qua và ghi một lần vào timer.
+`Timer.Sample` records the starting monotonic time from the `MeterRegistry`'s clock. When `stop(timer)` is called, Micrometer reads the current time from the clock, computes the elapsed duration, and records one observation into the passed timer.
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -127,18 +127,18 @@ class TimerSampleTest {
 }
 ```
 
-Test chứng minh:
+The test proves:
 
-1. Timer chưa ghi nhận lần nào trước khi sample dừng.
-2. `clock.add(250, MILLISECONDS)` làm monotonic time tiến đúng 250 ms.
-3. `sample.stop(timer)` ghi một observation vào timer.
-4. `count` bằng 1 và tổng thời lượng bằng 250 ms.
+1. The timer has no recordings before the sample stops.
+2. `clock.add(250, MILLISECONDS)` advances monotonic time by exactly 250 ms.
+3. `sample.stop(timer)` records one observation into the timer.
+4. `count` equals 1 and total duration equals 250 ms.
 
-Không cần đặt assertion vào thời gian thực thi của test. Kết quả hoàn toàn do clock giả điều khiển.
+There is no need to place assertions on actual test execution time. The outcome is completely controlled by the mock clock.
 
-## 5. Kiểm thử Timer.record(Runnable)
+## 5. Testing Timer.record(Runnable)
 
-Nếu chỉ cần đo một đoạn code đồng bộ, `Timer.record(Runnable)` có thể đo thời lượng trực tiếp. Trong test, đoạn công việc có thể tiến `MockClock`:
+If you only need to measure a synchronous block of code, `Timer.record(Runnable)` can measure the duration directly. In a test, the work block can advance `MockClock`:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -167,9 +167,9 @@ void recordRunnableMeasuresMockClockDuration() {
 }
 ```
 
-`Timer.record(...)` lấy thời điểm trước và sau khi chạy lambda từ clock của registry. Khi lambda tiến mock clock, khoảng chênh lệch được ghi vào timer.
+`Timer.record(...)` reads timestamps before and after running the lambda from the registry's clock. When the lambda advances the mock clock, the difference is recorded into the timer.
 
-Nếu công việc ném exception, timer vẫn cần ghi nhận thời gian đã trôi qua. Có thể kiểm tra điều này bằng một test riêng:
+If the work throws an exception, the timer must still record the elapsed time. This can be verified with a dedicated test:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -201,11 +201,11 @@ void recordRunnableRecordsDurationWhenWorkFails() {
 }
 ```
 
-Test vừa xác nhận duration được ghi ở đường lỗi, vừa xác nhận exception gốc vẫn được truyền ra ngoài. Không nên bắt exception trong production chỉ để timer có thể ghi nhận; API `record` chịu trách nhiệm ghi duration trong quá trình hoàn tất lời gọi.
+The test verifies both that the duration is recorded on the error path and that the original exception still propagates outward. Do not catch exceptions in production just so the timer can record; the `record` API is responsible for recording duration during call completion.
 
-## 6. Kiểm thử LongTaskTimer đang hoạt động
+## 6. Testing an Active LongTaskTimer
 
-`LongTaskTimer` đo các tác vụ vẫn đang chạy. Khác với Timer thông thường, nó có thể cung cấp số tác vụ active và tổng thời lượng hiện tại trước khi task kết thúc.
+`LongTaskTimer` measures tasks that are still running. Unlike a regular Timer, it can provide the count of active tasks and their current total duration before the task finishes.
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -240,13 +240,13 @@ void tracksActiveTaskDuration() {
 }
 ```
 
-Trong lúc sample chưa dừng, `activeTasks()` bằng 1 và `duration(...)` phản ánh thời gian đã trôi qua. Sau `sample.stop()`, tác vụ không còn active. MockClock giúp kiểm thử chính xác trạng thái đang chạy mà không phải giữ test thread ngủ trong ba giây.
+While the sample has not stopped, `activeTasks()` is 1 and `duration(...)` reflects the elapsed time. After `sample.stop()`, the task is no longer active. MockClock enables testing the in-flight state accurately without keeping the test thread asleep for three seconds.
 
-Với nhiều task đồng thời, `LongTaskTimer.duration(unit)` biểu diễn tổng thời lượng của các task đang active theo đơn vị yêu cầu. Hãy kiểm tra `activeTasks()` và duration trong một thời điểm đã được test điều khiển rõ ràng.
+With multiple concurrent tasks, `LongTaskTimer.duration(unit)` represents the sum of durations of active tasks in the requested unit. Verify `activeTasks()` and duration at a point in time explicitly controlled by the test.
 
-## 7. Kiểm thử Observation tạo Timer bằng MockClock
+## 7. Testing an Observation Creating a Timer with MockClock
 
-Khi dùng `DefaultMeterObservationHandler`, observation được chuyển thành timer khi dừng. Nếu registry dùng `MockClock`, test có thể chủ động tiến thời gian giữa lúc bắt đầu và dừng observation:
+When using `DefaultMeterObservationHandler`, an observation is converted into a timer upon stopping. If the registry uses `MockClock`, the test can actively advance time between starting and stopping the observation:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -287,15 +287,15 @@ void observationTimerUsesRegistryMockClock() {
 }
 ```
 
-Điều kiện quan trọng là `MockClock` phải được truyền vào `MeterRegistry` được metrics handler sử dụng. ObservationRegistry không có clock riêng để đo Timer trong ví dụ này; handler dùng registry nhận vào để ghi duration.
+The crucial requirement is that `MockClock` must be passed into the `MeterRegistry` used by the metrics handler. ObservationRegistry does not have its own clock for measuring Timers in this example; the handler uses the provided registry to record duration.
 
-Nếu ứng dụng dùng tracing handler cùng lúc, trace có thể dùng clock hoặc tracer riêng. Một test về metrics duration không tự động điều khiển timestamp của mọi span exporter. Hãy cấu hình clock của tracer riêng nếu cần kiểm thử timestamp tracing.
+If the application uses a tracing handler at the same time, traces may use a separate clock or tracer. A metrics duration test does not automatically control timestamps for all span exporters. Configure the tracer's clock separately if you need to test tracing timestamps.
 
-## 8. MockClock và thời gian hết hạn của thống kê
+## 8. MockClock and Statistics Expiration Time
 
-Một số thống kê phân phối của Timer và DistributionSummary sử dụng cửa sổ thời gian để tính `max` hoặc duy trì dữ liệu theo cấu hình. Khi cần kiểm tra hành vi hết hạn, có thể cấu hình `expiry` và tiến MockClock vượt qua cửa sổ đó.
+Some distribution statistics on Timer and DistributionSummary use a time window to compute `max` or retain data per configuration. When you need to test expiration behavior, you can configure `expiry` and advance MockClock past that window.
 
-Ví dụ khai báo Timer có thời gian tồn tại của thống kê max ngắn:
+Example declaring a Timer with a short max statistic lifetime:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -328,13 +328,13 @@ void timeWindowMaxExpiresWhenMockClockAdvances() {
 }
 ```
 
-Với cấu hình cửa sổ một buffer và expiry hai giây, khi clock tiến vượt cửa sổ, max cũ hết hiệu lực. Nếu dùng buffer length lớn hơn một, dữ liệu có thể tồn tại qua nhiều cửa sổ; thời điểm hết hạn phụ thuộc `expiry × bufferLength` và cách registry triển khai rolling window.
+With a single-buffer configuration and a two-second expiry, once the clock advances beyond the window, the old max expires. If using a buffer length greater than one, data may persist across multiple windows; expiration time depends on `expiry × bufferLength` and how the registry implements the rolling window.
 
-Đây là phép thử cho thống kê time-window như max, không phải phép thử xóa toàn bộ lịch sử Timer. `count` và `totalTime` là số liệu tích lũy của timer; chúng không trở về zero chỉ vì max của cửa sổ cũ hết hạn.
+This is a test for time-window statistics like max, not a test that clears the entire Timer history. `count` and `totalTime` are cumulative timer metrics; they do not reset to zero just because the old window's max expired.
 
-## 9. Phân biệt thời gian ghi trực tiếp và thời gian đo từ clock
+## 9. Distinguishing Directly Recorded Duration from Clock-Measured Duration
 
-Các API Timer có hai cách ghi khác nhau:
+Timer APIs offer two different ways to record:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -356,7 +356,7 @@ void recordsKnownDurationWithoutAdvancingClock() {
 }
 ```
 
-Lệnh này ghi một duration đã biết; nó không cần chờ clock tiến. Đây là lựa chọn tốt khi test một nhánh logic nhận duration từ bên ngoài.
+This call records a known duration; it does not need to wait for the clock to advance. This is a good choice when testing a logic branch that receives a duration from an external source.
 
 ```java
 Timer.Sample sample = Timer.start(registry);
@@ -364,54 +364,54 @@ clock.add(250, TimeUnit.MILLISECONDS);
 sample.stop(timer);
 ```
 
-Cách này kiểm tra chính xác cơ chế đo elapsed time dựa trên clock của registry. Dùng khi cần xác minh instrumentation start/stop hoặc code đo thời gian thực thi.
+This approach tests the exact elapsed-time measurement mechanism based on the registry's clock. Use it when you need to verify start/stop instrumentation or execution-time measurement code.
 
-Không dùng `timer.record(250, MILLISECONDS)` để khẳng định `Timer.Sample` đang dùng đúng clock; hai đường code kiểm tra hai hành vi khác nhau.
+Do not use `timer.record(250, MILLISECONDS)` to claim that `Timer.Sample` is using the right clock; the two code paths test two different behaviors.
 
-## 10. Kiểm thử step registry cần điều khiển cả clock và publisher
+## 10. Testing Step Registries Requires Controlling Both Clock and Publisher
 
-Các registry dạng step như Datadog hoặc Influx gom số liệu theo chu kỳ và gửi batch. `MockClock` có thể điều khiển thời gian mà registry đọc, nhưng việc tiến clock không tự động bảo đảm scheduler thực hiện tác vụ publish.
+Step registries such as Datadog or Influx aggregate metrics periodically and send batches. `MockClock` can control the time read by the registry, but advancing the clock does not automatically ensure the scheduler runs the publish task.
 
-Khi test step registry, cần kiểm soát cả hai yếu tố:
+When testing a step registry, you need to control both factors:
 
-1. Clock được truyền vào registry để xác định ranh giới step.
-2. Lời gọi publish/scheduler được điều khiển để test biết chính xác khi nào batch được xuất.
+1. The clock passed into the registry to determine step boundaries.
+2. Publish/scheduler invocations controlled so the test knows precisely when a batch is exported.
 
-Một test có thể tạo subclass registry trong test để expose phương thức publish, hoặc inject scheduler/test executor nếu adapter hỗ trợ. Sau khi tiến MockClock qua ranh giới step, gọi publisher theo cách test kiểm soát rồi xác minh batch được gửi. Không dùng `Thread.sleep(step)` để chờ scheduler vì nó khiến test chậm và không ổn định.
+A test can subclass the registry in test code to expose the publish method, or inject a scheduler/test executor if the adapter supports it. After advancing MockClock across a step boundary, invoke the publisher under test control and verify the sent batch. Do not use `Thread.sleep(step)` to wait for the scheduler because it makes tests slow and unstable.
 
-MockClock chỉ điều khiển nguồn thời gian được registry sử dụng; nó không giả lập network, không tự chạy scheduled task và không thay thế fake HTTP server. Hãy tách test clock/aggregation khỏi test giao tiếp HTTP nếu mục tiêu là xác minh riêng từng lớp.
+MockClock only controls the time source used by the registry; it does not simulate the network, automatically run scheduled tasks, or replace a fake HTTP server. Separate clock/aggregation tests from HTTP communication tests when the goal is to verify each layer individually.
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | Fix |
 | --- | --- | --- |
-| Tiến MockClock nhưng Timer không đổi | Registry đang dùng `Clock.SYSTEM` hoặc clock khác | Truyền MockClock vào constructor/config của registry |
-| Timer.Sample đo thời gian gần bằng 0 | Sample và registry dùng clock khác nhau hoặc test chưa tiến clock | Dùng `Timer.start(registry)` và tiến đúng clock đã inject |
-| Vẫn dùng `Thread.sleep()` trong test | Chưa chuyển phép đo sang MockClock | Dùng `clock.add(amount, unit)` |
-| Counter không đổi khi clock tiến | Counter không phụ thuộc thời gian | Gọi `increment()`; clock không làm counter tự tăng |
-| LongTaskTimer không còn active | Sample đã stop hoặc test lấy nhầm timer | Giữ sample hoạt động đến assertion và kiểm tra đúng meter |
-| Max chưa hết hạn sau khi tiến clock | Expiry/buffer length tạo cửa sổ dài hơn dự kiến | Tính `expiry × bufferLength` và cấu hình rõ ràng |
-| Step registry không publish sau `clock.add()` | Scheduler chưa chạy | Điều khiển publisher/test scheduler riêng |
-| Timestamp test khác thời gian hệ thống | Code dùng `Instant.now()` thay vì registry clock | Inject `Clock` vào logic tạo timestamp hoặc tách khỏi test meter |
-| Test dùng chung MockClock giữa nhiều test | Thời gian bị giữ từ test trước | Tạo MockClock mới cho từng test |
+| Advanced MockClock but Timer did not change | Registry is using `Clock.SYSTEM` or a different clock | Pass MockClock into the registry's constructor/config |
+| Timer.Sample measures near 0 duration | Sample and registry use different clocks or test did not advance clock | Use `Timer.start(registry)` and advance the injected clock |
+| Still using `Thread.sleep()` in tests | Measurements not yet switched to MockClock | Use `clock.add(amount, unit)` |
+| Counter does not change when clock advances | Counter does not depend on time | Call `increment()`; clock does not auto-increment counters |
+| LongTaskTimer is no longer active | Sample already stopped or test looked up the wrong timer | Keep sample active until assertion and check the right meter |
+| Max has not expired after advancing clock | Expiry/buffer length creates a longer window than expected | Compute `expiry × bufferLength` and configure explicitly |
+| Step registry does not publish after `clock.add()` | Scheduler has not run | Control publisher/test scheduler separately |
+| Test timestamp differs from system time | Code uses `Instant.now()` instead of registry clock | Inject `Clock` into timestamp logic or separate from meter tests |
+| Tests share MockClock across multiple tests | Time is carried over from previous test | Create a new MockClock for each test |
 
-## 12. Quy trình viết test thời gian xác định
+## 12. Workflow for Writing Deterministic Time Tests
 
-Khi kiểm thử meter có phụ thuộc thời gian, hãy làm theo trình tự:
+When testing time-dependent meters, follow this sequence:
 
-1. Xác định API đang đo elapsed time, wall-clock timestamp hay rolling window.
-2. Tạo một `MockClock` mới cho test.
-3. Truyền clock đó vào registry trước khi tạo meter.
-4. Bắt đầu sample hoặc task sau khi registry đã được tạo.
-5. Dùng `clock.add(amount, unit)` để tiến thời gian theo kịch bản.
-6. Dừng sample/task hoặc kích hoạt publish theo đúng lifecycle.
-7. Assert count, total time, active task, max hoặc output cần kiểm tra.
-8. Đóng registry và không chia sẻ clock mutable giữa các test.
-9. Nếu kiểm thử step registry, điều khiển publisher/scheduler riêng ngoài clock.
+1. Identify whether the API measures elapsed time, wall-clock timestamp, or rolling window.
+2. Create a new `MockClock` for the test.
+3. Pass that clock into the registry before creating meters.
+4. Start the sample or task after the registry has been created.
+5. Use `clock.add(amount, unit)` to advance time according to the scenario.
+6. Stop the sample/task or trigger publish according to the lifecycle.
+7. Assert count, total time, active tasks, max, or expected output.
+8. Close the registry and do not share mutable clocks across tests.
+9. If testing a step registry, control the publisher/scheduler separately from the clock.
 
-`MockClock` làm cho thời gian trở thành dữ liệu do test điều khiển. Bằng cách truyền nó vào registry, test có thể kiểm tra Timer, LongTaskTimer, Observation và thống kê theo cửa sổ mà không cần chờ thật. Hãy dùng clock giả cho unit test về thời gian; giữ integration test riêng cho scheduler, network và backend export để mỗi test xác minh đúng một trách nhiệm.
+`MockClock` turns time into test-controlled data. By passing it into the registry, tests can verify Timer, LongTaskTimer, Observation, and windowed statistics without real waiting. Use mock clocks for unit tests of timing; keep separate integration tests for schedulers, networking, and backend export so each test verifies one clear responsibility.
 
-## Tài liệu tham khảo
+## References
 
 - [Micrometer 1.18: Testing](https://docs.micrometer.io/micrometer/reference/concepts/testing.html)
 - [Micrometer 1.18: Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html)

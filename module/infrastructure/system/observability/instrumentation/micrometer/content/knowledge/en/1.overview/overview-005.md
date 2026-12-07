@@ -1,74 +1,74 @@
-# Phạm vi của Micrometer Metrics, Observation, Tracing và Context Propagation
+# Scope of Micrometer Metrics, Observation, Tracing, and Context Propagation
 
-Micrometer cung cấp các API và cơ chế tích hợp để ứng dụng Java phát ra tín hiệu quan sát được khi chạy. Hệ sinh thái này gồm nhiều phần có nhiệm vụ liên quan nhưng khác nhau: **Metrics** ghi nhận số liệu tổng hợp, **Observation** mô tả vòng đời của một hoạt động, **Tracing** theo dấu một lần thực thi qua nhiều thành phần, còn **Context Propagation** chuyển ngữ cảnh đi cùng công việc khi luồng thực thi thay đổi.
+Micrometer provides APIs and integrations for Java applications to emit observable signals at runtime. This ecosystem consists of multiple parts with related yet distinct roles: **Metrics** record aggregated measurements, **Observation** describes the lifecycle of an operation, **Tracing** tracks an execution across multiple components, and **Context Propagation** carries context along with work when the execution flow changes threads or models.
 
-Hiểu đúng ranh giới giữa các phần giúp chọn API phù hợp, tránh tạo dữ liệu trùng lặp và thiết kế instrumentation có thể dùng được cả trong môi trường đồng bộ lẫn bất đồng bộ. Phạm vi của module này là cách đo lường ứng dụng Java bằng Micrometer, tích hợp với Spring Boot, xuất dữ liệu đến hệ thống giám sát, kiểm soát cardinality, kiểm thử instrumentation và diễn giải số đo vận hành.
+Understanding the boundaries between these parts helps choose the right API, avoid producing duplicate data, and design instrumentation that works in both synchronous and asynchronous environments. The scope of this module covers instrumenting Java applications with Micrometer, integrating with Spring Boot, exporting data to monitoring systems, controlling cardinality, testing instrumentation, and interpreting operational measurements.
 
-## 1. Bốn khái niệm giải quyết bốn nhu cầu khác nhau
+## 1. Four Concepts Solving Four Different Needs
 
-| Thành phần | Câu hỏi chính | Dữ liệu điển hình | Vai trò |
+| Component | Primary question | Typical data | Role |
 |---|---|---|---|
-| Micrometer Metrics | Hệ thống đang hoạt động ở mức nào theo thời gian? | Số lần gọi, số tác vụ đang chạy, thời gian xử lý, kích thước dữ liệu | Thu thập số liệu tổng hợp để quan sát xu hướng, so sánh và đặt cảnh báo |
-| Micrometer Observation | Một hoạt động được bắt đầu, diễn ra và kết thúc như thế nào? | Tên hoạt động, thời điểm, trạng thái, lỗi và các key-value gắn với hoạt động | Cung cấp mô hình instrumentation thống nhất và điểm mở rộng cho nhiều loại tín hiệu |
-| Micrometer Tracing | Một yêu cầu cụ thể đã đi qua những thành phần nào và mất thời gian ở đâu? | Trace, span, quan hệ cha-con, thuộc tính và thông tin truyền tiếp | Theo dấu đường đi của một lần thực thi, đặc biệt qua ranh giới dịch vụ |
-| Micrometer Context Propagation | Ngữ cảnh hiện tại được giữ lại ra sao khi công việc chuyển thread hoặc chuyển sang mô hình reactive? | Trace context, observation context, thông tin gắn với ThreadLocal hoặc Reactor Context | Khôi phục ngữ cảnh đúng tại nơi công việc tiếp tục chạy |
+| Micrometer Metrics | How is the system performing over time? | Call counts, active task counts, processing duration, data size | Collect aggregated measurements to observe trends, compare, and set alerts |
+| Micrometer Observation | How does an operation start, execute, and finish? | Operation name, timestamps, status, errors, and key-values attached to the operation | Provide a unified instrumentation model and extension points for multiple signal types |
+| Micrometer Tracing | Which components did a specific request pass through and where did it spend time? | Traces, spans, parent-child relationships, attributes, and propagation data | Track the path of an execution, especially across service boundaries |
+| Micrometer Context Propagation | How is the current context preserved when work switches threads or moves to a reactive model? | Trace context, observation context, data attached to ThreadLocal or Reactor Context | Restore the right context wherever work resumes executing |
 
-Có thể hình dung một yêu cầu HTTP đi vào ứng dụng, gọi cơ sở dữ liệu rồi gửi thông điệp sang dịch vụ khác. Metrics cho biết trong một phút có bao nhiêu yêu cầu, độ trễ phân vị ra sao và có bao nhiêu lỗi. Observation bao quanh các hoạt động như xử lý HTTP, truy vấn cơ sở dữ liệu hoặc xử lý nghiệp vụ. Tracing liên kết các span để xem một yêu cầu cụ thể đã đi qua những bước nào. Context Propagation giúp trace hoặc observation context vẫn hiện diện khi ứng dụng chuyển từ thread nhận yêu cầu sang executor hay pipeline reactive.
+Imagine an HTTP request entering the application, calling a database, and then sending a message to another service. Metrics tell you how many requests arrived in a minute, what percentile latencies look like, and how many errors occurred. Observation wraps operations such as HTTP handling, database queries, or business processing. Tracing links spans to show the steps a specific request went through. Context Propagation keeps trace or observation context present when the application switches from the request-receiving thread to an executor or reactive pipeline.
 
-Các phần này phối hợp với nhau nhưng không thay thế lẫn nhau. Một biểu đồ metrics không cho biết chi tiết từng yêu cầu. Một trace không tự cung cấp phép tổng hợp ổn định cho toàn bộ lưu lượng. Context propagation không tự tạo metrics hay span; nó chỉ hỗ trợ chuyển ngữ cảnh mà các cơ chế khác sử dụng.
+These parts collaborate but do not replace one another. A metrics chart does not show details of individual requests. A trace does not inherently provide stable aggregation across all traffic. Context propagation does not generate metrics or spans on its own; it only assists in transferring context used by other mechanisms.
 
-## 2. Micrometer Metrics: đo lường và tổng hợp
+## 2. Micrometer Metrics: Measuring and Aggregating
 
-Metrics là các phép đo được ghi nhận theo thời gian. Trong Micrometer, mã ứng dụng tạo meter và đăng ký chúng vào một MeterRegistry. Registry quản lý meter, nhận các lần cập nhật và chuyển dữ liệu đến hệ thống đích thông qua implementation tương ứng.
+Metrics are measurements recorded over time. In Micrometer, application code creates meters and registers them in a MeterRegistry. The registry manages meters, receives updates, and transfers data to the target system via the corresponding implementation.
 
-Các loại meter thường gặp gồm:
+Common meter types include:
 
-- **Counter** đếm số sự kiện tăng dần, chẳng hạn số đơn hàng được tạo hoặc số lần xử lý thất bại.
-- **Gauge** quan sát giá trị tại thời điểm đọc, chẳng hạn số phần tử đang nằm trong hàng đợi hoặc số kết nối đang được sử dụng.
-- **Timer** đo thời lượng và số lần một hoạt động được thực hiện. Tùy cấu hình registry, timer còn cung cấp phân phối hoặc histogram để phân tích độ trễ.
-- **DistributionSummary** ghi nhận phân phối của các giá trị không nhất thiết là thời gian, chẳng hạn kích thước payload hoặc số bản ghi trong một lô.
-- **LongTaskTimer** theo dõi những tác vụ có thể chạy lâu và vẫn đang diễn ra.
+- **Counter** counts monotonically increasing events, such as orders created or failed processing attempts.
+- **Gauge** observes a value at read time, such as items currently in a queue or active connections in use.
+- **Timer** measures duration and how many times an operation is executed. Depending on registry configuration, timers also provide distributions or histograms for latency analysis.
+- **DistributionSummary** records the distribution of values that are not necessarily durations, such as payload size or records in a batch.
+- **LongTaskTimer** tracks tasks that may run for a long time and are still in progress.
 
-Một meter thường được xác định bởi tên cùng tập tag. Ví dụ, meter có tên **orders.process** với tag **result=success** là một chuỗi số liệu khác với cùng meter có tag **result=failure**. Thiết kế tên và tag vì thế là một phần của thiết kế dữ liệu vận hành.
+A meter is typically identified by a name together with a set of tags. For example, a meter named **orders.process** with tag **result=success** is a different metric series from the same meter with tag **result=failure**. Designing names and tags is therefore part of designing operational data.
 
 ~~~java
 Timer timer = Timer.builder("orders.process")
-    .description("Thời gian xử lý đơn hàng")
+    .description("Order processing time")
     .tag("result", "success")
     .register(meterRegistry);
 
 timer.record(() -> orderService.process(order));
 ~~~
 
-Đoạn mã trên ghi nhận thời lượng mỗi lần gọi **process**. Trong ứng dụng thực tế, nhãn **result** cần phản ánh kết quả thực tế; nếu thao tác có thể thất bại, nên ghi nhận nhánh thất bại riêng hoặc dùng Observation để các handler thu thập trạng thái một cách nhất quán.
+The snippet above records the duration of each call to **process**. In a real application, the **result** label should reflect the actual outcome; if the operation can fail, record the failure branch separately or use Observation so handlers collect status consistently.
 
-Metrics phù hợp với câu hỏi tổng hợp: lưu lượng tăng hay giảm, độ trễ có vượt ngưỡng không, tỷ lệ lỗi đang thay đổi thế nào, hàng đợi có bị dồn ứ không. Metrics thường được lưu thành chuỗi thời gian và truy vấn bằng hệ thống giám sát. Chúng không nên mang một định danh mới cho từng request hoặc từng người dùng, vì mỗi tổ hợp tag mới có thể tạo thêm một chuỗi thời gian.
+Metrics are suited for aggregated questions: whether traffic is rising or falling, whether latency exceeds thresholds, how error rates are changing, and whether queues are backing up. Metrics are typically stored as time series and queried by a monitoring system. They should not carry a new identifier per request or per user, because each new tag combination can create another time series.
 
-### Cardinality là ràng buộc thiết kế
+### Cardinality Is a Design Constraint
 
-Cardinality là số lượng tổ hợp giá trị tag khác nhau của một meter. Tag như **method=GET**, **result=success** hoặc **region=ap-southeast** thường có tập giá trị hữu hạn và dễ kiểm soát. Tag như **user.id**, **order.id**, request ID, địa chỉ URL chứa ID thực hoặc thông điệp lỗi tùy biến có thể sinh ra số lượng giá trị rất lớn.
+Cardinality is the number of distinct tag value combinations for a meter. Tags such as **method=GET**, **result=success**, or **region=ap-southeast** usually have finite, easily controlled value sets. Tags such as **user.id**, **order.id**, request ID, URLs containing actual IDs, or custom error messages can produce very large numbers of values.
 
-Nếu mỗi request tạo một tổ hợp tag riêng, lượng chuỗi thời gian sẽ tăng nhanh, làm tăng chi phí lưu trữ và truy vấn, đồng thời khiến dashboard khó đọc. Vì vậy:
+If every request generates a separate tag combination, the number of time series grows rapidly, increasing storage and query cost while making dashboards hard to read. Therefore:
 
-- Dùng giá trị hữu hạn như loại thao tác, phương thức HTTP, trạng thái hoặc nhóm kết quả.
-- Dùng route template như **/orders/{id}** thay vì đường dẫn chứa ID thực.
-- Đưa định danh của một lần thực thi vào trace khi có nhu cầu điều tra chi tiết, thay vì biến nó thành tag metrics.
-- Xem xét cả cardinality kết hợp: nhiều tag riêng lẻ có ít giá trị vẫn có thể tạo ra rất nhiều tổ hợp.
+- Use bounded values such as operation type, HTTP method, status, or outcome group.
+- Use route templates such as **/orders/{id}** rather than paths containing actual IDs.
+- Put individual execution identifiers into traces when detailed investigation is needed, rather than turning them into metric tags.
+- Consider combined cardinality as well: several tags with small individual value sets can still create many combinations.
 
-## 3. Micrometer Observation: mô tả vòng đời hoạt động
+## 3. Micrometer Observation: Describing Operation Lifecycle
 
-Observation là mô hình instrumentation xoay quanh một hoạt động có điểm bắt đầu, quá trình thực hiện và điểm kết thúc. Một observation có tên, context và vòng đời; context có thể chứa trạng thái, lỗi cùng các key-value mô tả hoạt động.
+Observation is an instrumentation model centered on an operation that has a start, execution process, and end. An observation has a name, context, and lifecycle; the context can hold state, errors, and key-values describing the operation.
 
-Ứng dụng thường tạo observation tại ranh giới có ý nghĩa vận hành, ví dụ:
+Applications usually create observations at operationally meaningful boundaries, for example:
 
-- Một HTTP request được tiếp nhận và xử lý.
-- Một lời gọi HTTP client hoặc truy vấn cơ sở dữ liệu được thực hiện.
-- Một tác vụ nền bắt đầu và hoàn tất.
-- Một bước nghiệp vụ như tính phí, giữ hàng hoặc xác nhận đơn hàng được thực hiện.
+- An HTTP request is received and handled.
+- An HTTP client call or database query is executed.
+- A background job starts and completes.
+- A business step such as charging, reserving inventory, or confirming an order executes.
 
-ObservationRegistry là nơi quản lý observation và các ObservationHandler được đăng ký. Handler nhận các sự kiện trong vòng đời observation và chuyển chúng thành dạng tín hiệu mà nó phụ trách. Khi cấu hình phù hợp, một observation có thể tạo metrics thông qua handler metrics và tạo span thông qua handler tracing. Nếu chỉ có một nhóm handler được cấu hình, observation chỉ tạo ra những tín hiệu mà nhóm đó hỗ trợ.
+ObservationRegistry manages observations and registered ObservationHandlers. Handlers receive lifecycle events from an observation and translate them into the signal types they are responsible for. When configured appropriately, one observation can produce metrics via a metrics handler and spans via a tracing handler. If only one group of handlers is configured, the observation only produces the signals that group supports.
 
-Đây là điểm khác biệt quan trọng: Observation mô tả hoạt động và cung cấp điểm tích hợp; nó không phải kho lưu trữ metrics, không phải backend tracing và cũng không tự bảo đảm rằng mọi phương thức trong ứng dụng đều được đo. Hoạt động cần được instrumentation trực tiếp hoặc thông qua tích hợp framework.
+This is an important distinction: Observation describes the operation and provides an integration point; it is not a metrics store, not a tracing backend, and does not automatically ensure every method in the application is measured. Operations must be instrumented directly or through framework integrations.
 
 ~~~java
 Observation.createNotStarted("inventory.reserve", observationRegistry)
@@ -77,124 +77,123 @@ Observation.createNotStarted("inventory.reserve", observationRegistry)
     .observe(() -> inventoryService.reserve(orderId));
 ~~~
 
-Ví dụ này tạo observation cho thao tác giữ hàng. **operation=reserve** có tập giá trị nhỏ nên phù hợp với low-cardinality key-value. **order.id** có thể có rất nhiều giá trị nên được đặt ở nhóm high-cardinality. Handler metrics thường sử dụng các giá trị low-cardinality làm tag; handler tracing có thể sử dụng cả hai nhóm làm thuộc tính span. Cách xử lý chính xác phụ thuộc vào handler và cấu hình tích hợp.
+This example creates an observation for the inventory reservation operation. **operation=reserve** has a small value set, so it fits low-cardinality key-values. **order.id** can have very many values, so it is placed in the high-cardinality group. Metrics handlers typically use low-cardinality values as tags; tracing handlers can use both groups as span attributes. Exact handling depends on the handlers and integration configuration.
 
-Observation hỗ trợ các điểm mở rộng để chuẩn hóa instrumentation:
+Observation supports extension points to standardize instrumentation:
 
-- **ObservationConvention** quyết định tên và các key-value chuẩn cho một loại observation. Convention giúp nhiều nơi trong ứng dụng phát ra dữ liệu nhất quán.
-- **ObservationFilter** cho phép điều chỉnh context sau khi observation được tạo, trước khi các handler xử lý.
-- **ObservationHandler** nhận sự kiện vòng đời và tạo tín hiệu tương ứng, chẳng hạn cập nhật meter hoặc tạo span.
-- **ObservationRegistry** tập hợp cấu hình và handler để ứng dụng sử dụng observation.
+- **ObservationConvention** determines the standard name and key-values for an observation type. Conventions help multiple places in an application emit consistent data.
+- **ObservationFilter** allows modifying the context after an observation is created, before handlers process it.
+- **ObservationHandler** receives lifecycle events and creates corresponding signals, such as updating meters or creating spans.
+- **ObservationRegistry** brings together configuration and handlers for the application to use observations.
 
-Nên ưu tiên Observation khi một hoạt động có ý nghĩa vận hành và có thể cần nhiều loại tín hiệu cùng lúc. Với một phép đo đơn giản chỉ phục vụ metrics, đăng ký Counter, Gauge hoặc Timer trực tiếp vẫn là lựa chọn hợp lý. Không cần tạo observation cho mọi dòng mã; hãy chọn các ranh giới có thể giải thích được trong vận hành.
+Prefer Observation when an operation has operational significance and may need multiple signal types simultaneously. For a simple measurement serving only metrics, registering a Counter, Gauge, or Timer directly remains a sensible choice. You do not need to create an observation for every line of code; choose boundaries that are explainable operationally.
 
-## 4. Micrometer Tracing: theo dấu một lần thực thi
+## 4. Micrometer Tracing: Tracking an Execution
 
-Tracing trả lời câu hỏi về đường đi của một lần thực thi. Một trace bao gồm một hoặc nhiều span. Mỗi span đại diện cho một hoạt động trong trace, có thời điểm bắt đầu và kết thúc, tên, thuộc tính, trạng thái và quan hệ với span khác. Quan hệ cha-con thể hiện việc một hoạt động gọi hoặc khởi tạo hoạt động khác.
+Tracing answers questions about the path of a single execution. A trace consists of one or more spans. Each span represents an operation within the trace, with start and end times, name, attributes, status, and relationships with other spans. Parent-child relationships show how one operation calls or initiates another.
 
-Ví dụ, trace của một request đặt hàng có thể gồm:
+For example, a trace for an order placement request might include:
 
-1. Span tiếp nhận request tại HTTP server.
-2. Span kiểm tra thông tin khách hàng.
-3. Span truy vấn tồn kho.
-4. Span gọi dịch vụ thanh toán.
-5. Span ghi kết quả đơn hàng.
+1. Span receiving the request at the HTTP server.
+2. Span checking customer information.
+3. Span querying inventory.
+4. Span calling the payment service.
+5. Span persisting the order result.
 
-Tổng thời gian của trace cho biết thời gian quan sát được từ đầu đến cuối; các span con giúp xác định thành phần nào đóng góp nhiều vào độ trễ. Trace ID liên kết các span thuộc cùng một lần thực thi. Span ID xác định từng span. Context được truyền qua ranh giới dịch vụ để span ở dịch vụ tiếp theo có thể nối vào trace đang tồn tại.
+Total trace duration indicates observed end-to-end time; child spans help identify which component contributes most to latency. Trace ID links spans belonging to the same execution. Span ID identifies each individual span. Context is propagated across service boundaries so spans in downstream services can attach to the existing trace.
 
-Micrometer Tracing cung cấp API trừu tượng cho các thao tác tracing như tạo span, lấy span hiện tại, quản lý scope và truyền trace context. Việc tích hợp với thư viện tracing cụ thể được thực hiện qua bridge, chẳng hạn bridge cho Brave hoặc OpenTelemetry. Thành phần bridge kết nối API Micrometer với implementation tracing; exporter hoặc tích hợp tương ứng chịu trách nhiệm gửi dữ liệu đến hệ thống nhận trace.
+Micrometer Tracing provides an abstract API for tracing operations such as creating spans, getting the current span, managing scopes, and propagating trace context. Integration with a concrete tracing library is done through a bridge, such as a bridge for Brave or OpenTelemetry. The bridge connects Micrometer's API to the tracing implementation; the corresponding exporter or integration sends data to the trace backend.
 
-Tracing và metrics bổ sung cho nhau:
+Tracing and metrics complement each other:
 
-- Metrics cho biết phân phối độ trễ của toàn bộ nhóm request trong một khoảng thời gian.
-- Trace cho biết chi tiết các bước của một request được chọn để ghi nhận.
-- Metrics phù hợp với dashboard và cảnh báo liên tục.
-- Trace phù hợp với điều tra một request chậm, lỗi hoặc có hành vi bất thường.
+- Metrics show the latency distribution of the entire group of requests over a time period.
+- Traces show step-by-step details of an individual request selected for recording.
+- Metrics are suited for continuous dashboards and alerting.
+- Traces are suited for investigating a slow, failed, or anomalous request.
 
-Tracing thường áp dụng sampling để giới hạn lượng trace được lưu. Do đó, không nên giả định mọi request đều có trace đầy đủ. Dữ liệu thuộc tính trong span có thể chi tiết hơn tag metrics, nhưng vẫn cần kiểm soát kích thước, độ nhạy và chính sách dữ liệu. Không đưa bí mật, token, thông tin xác thực hoặc dữ liệu cá nhân không cần thiết vào span hay baggage.
+Tracing usually applies sampling to limit stored traces. Therefore, do not assume every request has a full trace. Span attributes can be more detailed than metric tags, yet size, sensitivity, and data policies still need control. Do not put secrets, tokens, credentials, or unnecessary personal data into spans or baggage.
 
-## 5. Context Propagation: giữ ngữ cảnh qua ranh giới thực thi
+## 5. Context Propagation: Preserving Context Across Execution Boundaries
 
-Nhiều thư viện Java lưu ngữ cảnh hiện tại trong ThreadLocal. Cách này hoạt động thuận tiện khi toàn bộ thao tác chạy trên cùng một thread. Tuy nhiên, ứng dụng hiện đại thường chuyển công việc sang executor, thread pool, callback hoặc pipeline reactive. ThreadLocal không tự chuyển giá trị từ thread ban đầu sang thread thực thi tiếp theo.
+Many Java libraries store the current context in ThreadLocal. This works conveniently when the entire operation runs on the same thread. However, modern applications frequently offload work to executors, thread pools, callbacks, or reactive pipelines. ThreadLocal does not automatically carry values from the originating thread to the next executing thread.
 
-Micrometer Context Propagation cung cấp cơ chế chụp, chuyển và khôi phục những giá trị ngữ cảnh đã đăng ký. Nó kết nối các mô hình lưu context khác nhau, đặc biệt là ThreadLocal và Reactor Context.
+Micrometer Context Propagation provides mechanisms to capture, transfer, and restore registered context values. It bridges different context storage models, especially ThreadLocal and Reactor Context.
 
-Các khái niệm chính gồm:
+Main concepts include:
 
-- **ThreadLocalAccessor** mô tả cách đọc, ghi và xóa một giá trị ngữ cảnh trong ThreadLocal.
-- **ContextRegistry** quản lý các accessor để thư viện biết loại ngữ cảnh nào có thể được chuyển.
-- **ContextSnapshot** đại diện cho ảnh chụp của các giá trị ngữ cảnh tại một thời điểm và có thể được dùng để khôi phục chúng khi chạy một tác vụ.
-- **ContextSnapshotFactory** tạo snapshot theo các accessor và quy tắc đã cấu hình.
+- **ThreadLocalAccessor** describes how to read, write, and clear a context value in ThreadLocal.
+- **ContextRegistry** manages accessors so the library knows which context types can be transferred.
+- **ContextSnapshot** represents a snapshot of context values at a point in time and can be used to restore them when running a task.
+- **ContextSnapshotFactory** creates snapshots according to configured accessors and rules.
 
-Ví dụ, khi một request tạo tác vụ gửi sang executor, ứng dụng có thể chụp context hiện tại rồi bọc tác vụ bằng snapshot. Khi tác vụ chạy, các giá trị đã đăng ký được khôi phục trong phạm vi thực thi và được dọn lại sau đó. Với Reactor, cơ chế tích hợp có thể chuyển giá trị giữa Reactor Context và ThreadLocal tại các điểm thực thi phù hợp.
+For example, when a request submits a task to an executor, the application can capture the current context and wrap the task with the snapshot. When the task runs, registered values are restored for the execution scope and cleaned up afterward. With Reactor, integration mechanisms can transfer values between Reactor Context and ThreadLocal at appropriate execution points.
 
-Context Propagation không tự sinh trace, không ghi meter và không quyết định nội dung observation. Nó chỉ giúp các thành phần đã đăng ký tiếp tục nhìn thấy đúng ngữ cảnh khi luồng thực thi thay đổi. Nếu không đăng ký accessor hoặc không bật cơ chế tích hợp tương ứng, một giá trị tùy ý trong ThreadLocal sẽ không tự động được chuyển.
+Context Propagation does not generate traces, record meters, or decide observation contents. It merely ensures registered components continue seeing the right context when execution flow switches threads. Without registering an accessor or enabling the corresponding integration mechanism, an arbitrary value in ThreadLocal will not be transferred automatically.
 
-Khi sử dụng context propagation, cần chú ý ba điều. Thứ nhất, chỉ chuyển những giá trị thật sự cần cho công việc tiếp theo. Thứ hai, bảo đảm giá trị được khôi phục trong đúng phạm vi và được dọn sau khi tác vụ kết thúc để tránh rò rỉ giữa các request dùng chung thread. Thứ ba, kiểm thử cả trường hợp thành công, ngoại lệ và thực thi bất đồng bộ, vì lỗi context thường chỉ xuất hiện khi thread thay đổi hoặc khi tác vụ chạy lại trên thread pool.
+When using context propagation, pay attention to three things. First, only transfer values truly needed by downstream work. Second, ensure values are restored within the proper scope and cleaned up after the task finishes to prevent leaks across requests sharing a thread. Third, test success, exception, and asynchronous execution cases, because context bugs often appear only when threads switch or when tasks reuse a thread pool.
 
-## 6. Cách các thành phần kết nối trong ứng dụng
+## 6. How Components Connect in an Application
 
-Luồng khái niệm dưới đây cho thấy nơi mỗi thành phần tham gia. Mã nghiệp vụ có thể ghi meter trực tiếp hoặc tạo observation. Các handler của observation chuyển hoạt động thành metrics và/hoặc span. Context propagation hỗ trợ duy trì context trong khi công việc đi qua các ranh giới thực thi.
+The conceptual flow below shows where each component participates. Business code can record meters directly or create observations. Observation handlers convert operations into metrics and/or spans. Context propagation helps preserve context as work crosses execution boundaries.
 
 ~~~mermaid
 flowchart TD
-    A["Mã ứng dụng và framework"] --> B["Micrometer Metrics API"]
+    A["Application code and framework"] --> B["Micrometer Metrics API"]
     A --> C["Observation API"]
     B --> D["MeterRegistry"]
-    D --> E["Hệ thống metrics"]
+    D --> E["Metrics system"]
     C --> F["ObservationRegistry"]
-    F --> G["ObservationHandler cho metrics"]
-    F --> H["ObservationHandler cho tracing"]
+    F --> G["ObservationHandler for metrics"]
+    F --> H["ObservationHandler for tracing"]
     G --> D
     H --> I["Micrometer Tracing"]
-    I --> J["Bridge và exporter tracing"]
-    J --> K["Hệ thống tracing"]
-    A -. "đổi thread / reactive" .-> L["Context Propagation"]
-    L -. "khôi phục context" .-> A
+    I --> J["Tracing bridge and exporter"]
+    J --> K["Tracing system"]
+    A -. "thread switch / reactive" .-> L["Context Propagation"]
+    L -. "restore context" .-> A
 ~~~
 
-Sơ đồ cũng thể hiện rằng Metrics API và Observation API có thể cùng tồn tại. Một ứng dụng có thể dùng meter trực tiếp cho số liệu đơn giản và dùng observation cho những hoạt động cần được xử lý thống nhất bởi metrics hoặc tracing. Việc dùng cả hai cần có chủ đích để tránh đo trùng cùng một hoạt động và tạo ra các meter có tên hoặc ý nghĩa không nhất quán.
+The diagram also shows that the Metrics API and Observation API can coexist. An application can use meters directly for simple measurements and use observations for operations that need uniform handling by metrics or tracing. Using both should be deliberate to avoid measuring the same operation twice and creating meters with inconsistent names or meanings.
 
-## 7. Tích hợp với Spring Boot
+## 7. Integrating with Spring Boot
 
-Spring Boot Actuator và các dependency Micrometer giúp ứng dụng bật instrumentation và xuất dữ liệu với ít cấu hình thủ công hơn. Tùy dependency trên classpath và cấu hình, Spring Boot có thể tự cấu hình MeterRegistry, ObservationRegistry, các handler và instrumentation cho những thành phần phổ biến như HTTP server, HTTP client hoặc truy cập dữ liệu.
+Spring Boot Actuator and Micrometer dependencies help applications enable instrumentation and export data with less manual configuration. Depending on classpath dependencies and configuration, Spring Boot can auto-configure MeterRegistry, ObservationRegistry, handlers, and instrumentation for common components such as HTTP servers, HTTP clients, or data access.
 
-Một cấu hình điển hình cần xác định rõ các phần sau:
+A typical setup needs to clarify the following parts:
 
-1. **Actuator và registry**: thêm Actuator cùng registry phù hợp với hệ thống metrics đích. Registry quyết định định dạng và cách xuất số liệu.
-2. **Observation**: sử dụng ObservationRegistry và các handler tương ứng. Với instrumentation tùy chỉnh, chọn tên, convention và key-value có ý nghĩa.
-3. **Tracing**: thêm Micrometer Tracing, bridge tương ứng và cấu hình xuất trace. Cần thống nhất cách truyền trace context giữa các dịch vụ.
-4. **Context Propagation**: bật tích hợp phù hợp với executor hoặc reactive stack khi công việc có thể đổi thread.
-5. **Endpoint và quyền truy cập**: chỉ mở các endpoint quản trị cần thiết. Endpoint xem metrics của Actuator phục vụ kiểm tra; endpoint xuất dữ liệu cho một registry là cơ chế tích hợp riêng, tùy backend.
+1. **Actuator and registry**: add Actuator alongside the registry appropriate for the target metrics system. The registry determines data format and export mechanism.
+2. **Observation**: use ObservationRegistry and corresponding handlers. For custom instrumentation, choose meaningful names, conventions, and key-values.
+3. **Tracing**: add Micrometer Tracing, the corresponding bridge, and trace export configuration. Standardize trace context propagation across services.
+4. **Context Propagation**: enable integration appropriate for executors or reactive stacks when work can switch threads.
+5. **Endpoints and access control**: only enable necessary management endpoints. Actuator's metrics inspection endpoint serves diagnostics; a registry's export endpoint is a separate integration mechanism, depending on the backend.
 
-Trong quá trình triển khai, cần xác minh auto-configuration thực tế của phiên bản Spring Boot và các dependency đang dùng. Có mặt một thư viện trên classpath không đồng nghĩa mọi loại tín hiệu đều đã được xuất đến backend. Ví dụ, tạo observation không bảo đảm có span nếu chưa có tracing handler và bridge phù hợp; có meter trong registry cũng không bảo đảm backend nhận được dữ liệu nếu registry chưa được cấu hình đúng.
+During deployment, verify the actual auto-configuration of the Spring Boot version and dependencies in use. Having a library on the classpath does not mean every signal type is already exported to a backend. For instance, creating an observation does not guarantee spans appear without an appropriate tracing handler and bridge; having meters in a registry does not guarantee the backend receives data if the registry is not configured properly.
 
-## 8. Kiểm thử và diễn giải kết quả
+## 8. Testing and Interpreting Results
 
-Instrumentation cần được kiểm thử như một phần của hành vi ứng dụng. Kiểm thử không chỉ xác nhận mã chạy mà còn xác nhận dữ liệu phát ra có tên, tag, trạng thái và vòng đời đúng.
+Instrumentation must be tested as part of application behavior. Tests should verify not only that the code runs, but also that emitted data has the right name, tags, status, and lifecycle.
 
-- Với metrics, dùng registry trong bộ nhớ như SimpleMeterRegistry để kiểm tra counter tăng đúng, timer ghi nhận số lần và thời lượng, gauge quan sát đúng nguồn dữ liệu, và tag có giá trị mong đợi.
-- Với observation, kiểm tra observation được tạo, bắt đầu, kết thúc và ghi nhận lỗi đúng. Kiểm tra convention và filter nếu ứng dụng có tùy biến.
-- Với tracing, kiểm tra quan hệ cha-con, trạng thái lỗi, thuộc tính cần thiết và việc truyền trace context qua ranh giới dịch vụ.
-- Với context propagation, kiểm tra giá trị xuất hiện trong tác vụ chạy ở thread khác, được khôi phục đúng sau ngoại lệ và không rò rỉ sang tác vụ tiếp theo trên cùng thread.
+- For metrics, use an in-memory registry like SimpleMeterRegistry to verify counters increment properly, timers record counts and durations, gauges observe the right data source, and tags hold expected values.
+- For observations, verify observations are created, started, stopped, and record errors properly. Test conventions and filters if the application customizes them.
+- For tracing, verify parent-child relationships, error status, required attributes, and trace context propagation across service boundaries.
+- For context propagation, verify values appear in tasks running on another thread, are restored properly after exceptions, and do not leak to subsequent tasks on the same thread.
 
-Khi đọc dashboard, hãy liên hệ metric với hành vi hệ thống. Counter tăng nhanh có thể phản ánh lưu lượng tăng, nhưng cũng có thể là retry hoặc lỗi lặp. Timer tăng ở percentile cao có thể cho thấy một nhóm request chậm dù giá trị trung bình vẫn thấp. Gauge chỉ có ý nghĩa khi hiểu cách lấy giá trị và vòng đời đối tượng được quan sát. Khi metrics chỉ ra một khoảng thời gian bất thường, trace có thể giúp tìm bước gây chậm nếu trace tương ứng đã được sampling và lưu lại.
+When reading dashboards, relate metrics to system behavior. A rapidly rising counter may reflect growing traffic, but can also indicate retries or repeated errors. A timer rising at high percentiles can show a subset of slow requests even while the average remains low. A gauge is only meaningful when you understand how the value is read and the observed object's lifecycle. When metrics point to an abnormal time window, traces can help locate the slow step if corresponding traces were sampled and retained.
 
-Không nên diễn giải một chỉ số đơn lẻ tách khỏi ngữ cảnh. Hãy đối chiếu lưu lượng, độ trễ, tỷ lệ lỗi, mức sử dụng tài nguyên và các trace đại diện. Cũng cần phân biệt số liệu của ứng dụng với số liệu do registry hoặc backend tổng hợp, vì cách lấy mẫu, bucket histogram, đơn vị và khoảng thời gian truy vấn có thể ảnh hưởng đến kết quả hiển thị.
+Do not interpret a single metric in isolation from context. Cross-reference traffic, latency, error rate, resource utilization, and representative traces. Also distinguish application-side numbers from numbers aggregated by the registry or backend, because sampling, histogram buckets, units, and query windows can affect displayed results.
 
-## 9. Ranh giới phạm vi của module
+## 9. Module Scope Boundaries
 
-Module tập trung vào năng lực instrumentation và quan sát ứng dụng Java bằng Micrometer:
+The module focuses on instrumenting and observing Java applications with Micrometer:
 
-- Thiết kế và sử dụng Counter, Gauge, Timer, DistributionSummary cùng các meter phù hợp.
-- Tổ chức MeterRegistry, cấu hình registry và xuất metrics đến hệ thống giám sát.
-- Hiểu Observation, vòng đời, context, convention, filter và handler.
-- Phân biệt metrics với tracing; tạo và truyền span context qua các thành phần.
-- Duy trì context qua executor, thread pool và luồng reactive.
-- Tích hợp với Spring Boot, kiểm soát cardinality và bảo vệ chất lượng dữ liệu quan sát.
-- Kiểm thử instrumentation và diễn giải số đo để hỗ trợ vận hành.
+- Designing and using Counter, Gauge, Timer, DistributionSummary, and appropriate meters.
+- Organizing MeterRegistry, configuring registries, and exporting metrics to monitoring systems.
+- Understanding Observation, lifecycle, context, conventions, filters, and handlers.
+- Distinguishing metrics from tracing; creating and propagating span context across components.
+- Preserving context across executors, thread pools, and reactive streams.
+- Integrating with Spring Boot, controlling cardinality, and safeguarding observability data quality.
+- Testing instrumentation and interpreting measurements to support operations.
 
-Việc lựa chọn, cài đặt và vận hành một sản phẩm backend cụ thể có thể khác nhau theo môi trường. Module cần giúp người học hiểu hợp đồng API, cấu trúc dữ liệu và điểm tích hợp của Micrometer để có thể áp dụng chúng với backend phù hợp. Các chi tiết truy vấn, dashboard, cảnh báo và lưu trữ chuyên biệt của từng sản phẩm được xem xét theo hệ thống đích.
+Choosing, installing, and operating a concrete backend product can vary by environment. The module aims to help learners understand Micrometer's API contracts, data structures, and integration points so they can apply them with an appropriate backend. Product-specific query, dashboard, alerting, and storage details are addressed according to the target system.
 
-Khi thiết kế instrumentation, hãy bắt đầu từ câu hỏi vận hành cần trả lời, chọn tín hiệu phù hợp, đặt tên và nhãn có quy ước, rồi xác minh dữ liệu qua kiểm thử và backend. Metrics cho bức tranh tổng hợp, Observation cung cấp vòng đời hoạt động thống nhất, Tracing giải thích đường đi của từng lần thực thi, còn Context Propagation giữ ngữ cảnh nhất quán khi công việc di chuyển giữa các thread và mô hình thực thi.
-
+When designing instrumentation, start from the operational question to answer, pick the appropriate signal, establish naming and labeling conventions, and verify data via tests and the backend. Metrics provide the aggregated picture, Observation provides a unified operation lifecycle, Tracing explains the path of each execution, and Context Propagation keeps context consistent as work moves across threads and execution models.

@@ -1,65 +1,65 @@
-# Phạm vi nhãn có sẵn lúc bắt đầu so với lúc kết thúc
+# Scope of Labels Available at Start vs. at Stop
 
-Một Observation thường bắt đầu trước khi ứng dụng biết kết quả cuối cùng của thao tác. Khi nhận request, ứng dụng đã biết method, route template, loại nghiệp vụ hoặc nhà cung cấp được chọn. Nhưng HTTP status, kết quả thanh toán, số bản ghi xử lý thành công hay loại lỗi có thể chỉ được xác định sau khi công việc hoàn tất.
+An Observation typically starts before the application knows the final outcome of the operation. Upon receiving a request, the application already knows the method, route template, business type, or chosen provider. However, the HTTP status, payment outcome, number of processed records, or error type may only be known after the work completes.
 
-Thời điểm một giá trị trở nên sẵn có ảnh hưởng đến cách gắn nó vào Observation và handler nào có thể sử dụng nó. Giá trị đã biết trước khi bắt đầu nên được đưa vào context trước `start()`. Giá trị chỉ biết khi xử lý xong có thể được bổ sung trong quá trình chạy, trước `stop()`; tuy nhiên, chỉ những handler đọc context ở thời điểm đó mới nhìn thấy giá trị mới. Handler chụp dữ liệu ngay tại `onStart` sẽ không tự cập nhật bản snapshot cũ.
+When a value becomes available affects how it is attached to the Observation and which handlers can use it. Values known before starting should be added to the context before `start()`. Values known only when processing finishes can be added during execution, before `stop()`; however, only handlers that read the context at that later point will see the new values. A handler that snapshots data right at `onStart` will not automatically update its earlier snapshot.
 
-Cần đồng thời phân biệt **thời điểm có dữ liệu** với **cardinality của dữ liệu**. Low-cardinality key-value phù hợp làm chiều metrics; high-cardinality key-value dành cho tracing hoặc tín hiệu có thể xử lý từng lần thực hiện. Một giá trị được biết ở cuối thao tác không tự động trở thành high-cardinality, và một giá trị có sẵn lúc bắt đầu cũng không mặc nhiên an toàn để làm metric tag.
+At the same time, distinguish **when data becomes available** from **data cardinality**. Low-cardinality key-values are suitable as metric dimensions; high-cardinality key-values are intended for tracing or signals that can handle per-execution data. A value known at the end of an operation does not automatically become high-cardinality, and a value available at start is not inherently safe as a metric tag.
 
-## 1. Một thao tác có dữ liệu đầu vào và kết quả đầu ra
+## 1. An Operation Has Input Data and Output Results
 
-Xét thao tác xác nhận thanh toán:
+Consider a payment authorization operation:
 
-- Trước khi bắt đầu, ứng dụng biết thao tác là `authorize`, provider là `pay-gateway-a`, channel là `web`.
-- Trong khi xử lý, ứng dụng gọi provider và chờ phản hồi.
-- Khi kết thúc, ứng dụng mới biết kết quả là `approved`, `declined`, `timeout` hoặc `error`.
+- Before starting, the application knows the operation is `authorize`, the provider is `pay-gateway-a`, and the channel is `web`.
+- During processing, the application calls the provider and waits for a response.
+- At completion, the application learns the outcome is `approved`, `declined`, `timeout`, or `error`.
 
-Có thể chia dữ liệu thành hai nhóm theo thời điểm:
+Data can be grouped by availability timing:
 
-| Thời điểm | Thông tin thường có | Ví dụ |
+| Timing | Commonly available information | Example |
 |---|---|---|
-| Trước `start()` | Loại thao tác, route template, method, provider đã chọn, channel | `operation=authorize`, `provider=gateway-a` |
-| Trong khi chạy | Các bước đã thực hiện, retry count hiện tại, trạng thái trung gian | `retry.count=1` |
-| Khi hoàn tất | Status, outcome, exception category, số bản ghi xử lý được | `outcome=declined`, `status=502` |
+| Before `start()` | Operation type, route template, method, selected provider, channel | `operation=authorize`, `provider=gateway-a` |
+| During execution | Completed steps, current retry count, intermediate states | `retry.count=1` |
+| At completion | Status, outcome, exception category, processed record count | `outcome=declined`, `status=502` |
 
-Thông tin có sẵn từ đầu có thể được dùng ngay khi handler nhận callback bắt đầu. Thông tin chỉ xuất hiện khi kết thúc cần được bổ sung trước khi Observation dừng và cần hiểu thời điểm handler đọc context.
+Information available upfront can be used immediately when handlers receive the start callback. Information appearing only at completion must be added before the Observation stops and requires knowing when handlers read the context.
 
-## 2. Vòng đời Observation và thời điểm handler đọc context
+## 2. Observation Lifecycle and When Handlers Read Context
 
-Một Observation có các callback chính:
+An Observation has the following primary callbacks:
 
-- `onStart(context)`: được gọi khi Observation bắt đầu.
-- `onError(context)`: được gọi khi ứng dụng báo lỗi bằng `error(...)`.
-- `onStop(context)`: được gọi khi Observation kết thúc.
-- `onScopeOpened(context)` và `onScopeClosed(context)`: phản ánh việc mở và đóng scope.
-- `onEvent(event, context)`: nhận sự kiện được phát trong vòng đời Observation.
+- `onStart(context)`: called when the Observation starts.
+- `onError(context)`: called when the application reports an error via `error(...)`.
+- `onStop(context)`: called when the Observation stops.
+- `onScopeOpened(context)` and `onScopeClosed(context)`: reflect opening and closing a scope.
+- `onEvent(event, context)`: receives an event emitted during the Observation lifecycle.
 
-Handler có thể đọc context ở một hoặc nhiều callback. Do đó, không có một quy tắc duy nhất rằng mọi nhãn đều phải có trước `start()` hoặc đều có thể thêm tùy ý đến `stop()`.
+A handler can read the context in one or multiple callbacks. Therefore, there is no single rule that all labels must be present before `start()` or that all labels can be added arbitrarily up until `stop()`.
 
 ```mermaid
 sequenceDiagram
-    participant App as Ứng dụng
+    participant App as Application
     participant Obs as Observation
     participant H as ObservationHandler
 
-    App->>Obs: tạo Observation
-    App->>Obs: thêm dữ liệu đã biết
+    App->>Obs: create Observation
+    App->>Obs: add already-known data
     App->>Obs: start()
     Obs->>H: onStart(context)
     App->>Obs: openScope()
-    App->>Obs: thực hiện thao tác
-    App->>Obs: thêm outcome đã biết khi kết thúc
-    App->>Obs: error(error) nếu thất bại
+    App->>Obs: execute operation
+    App->>Obs: add outcome known at completion
+    App->>Obs: error(error) if failed
     Obs->>H: onError(context)
     App->>Obs: stop()
     Obs->>H: onStop(context)
 ```
 
-Một handler có thể chụp low-cardinality key-values tại `onStart` để tạo span hoặc khởi tạo trạng thái riêng. Handler metrics có thể tạo hoặc hoàn tất meter ở `onStop`, khi duration và outcome đã có. Handler tùy chỉnh có thể có chiến lược khác. Vì vậy, phải biết callback nào sử dụng thuộc tính nào và kiểm thử trên đúng handler/version của ứng dụng.
+A handler may snapshot low-cardinality key-values at `onStart` to create a span or initialize private state. A metrics handler may create or finalize a meter in `onStop`, once duration and outcome are available. Custom handlers may follow different strategies. Thus, know which callback uses which attribute and test against your application's actual handlers and version.
 
-## 3. Đưa dữ liệu đã biết vào context trước start()
+## 3. Putting Already-Known Data into Context Before start()
 
-Các thuộc tính đầu vào ổn định nên được thêm trước khi gọi `start()`. Khi đó, handler nào đọc context tại `onStart` đều có thể thấy chúng.
+Stable input attributes should be added before calling `start()`. Any handler reading the context in `onStart` will then see them.
 
 ```java
 import io.micrometer.observation.Observation;
@@ -102,13 +102,13 @@ public class PaymentService {
 }
 ```
 
-Trong ví dụ, `operation`, `provider` và `channel` đều có sẵn trước khi gọi provider. Chúng có thể được convention hoặc handler dùng ngay khi Observation bắt đầu.
+In the example, `operation`, `provider`, and `channel` are all available before calling the provider. Conventions or handlers can use them as soon as the Observation starts.
 
-Các giá trị như provider và channel phải được chuẩn hóa về tập hữu hạn. Nếu `request.provider()` có thể nhận chuỗi tùy ý từ người gọi, hãy map về enum hoặc nhóm provider đã cấu hình trước khi dùng làm low-cardinality key.
+Values like `provider` and `channel` must be normalized to a bounded set. If `request.provider()` can accept arbitrary caller strings, map it to an enum or configured provider group before using it as a low-cardinality key.
 
-## 4. Thêm outcome chỉ biết khi thao tác kết thúc
+## 4. Adding Outcomes Known Only When the Operation Ends
 
-Status hoặc outcome thường chỉ được biết sau khi nhận kết quả. Có thể thêm low-cardinality key-value khi thao tác đã chạy nhưng trước khi Observation dừng:
+Status or outcome is usually known only after receiving a response. Low-cardinality key-values can be added after the operation runs, before the Observation stops:
 
 ```java
 public PaymentResult authorize(PaymentRequest request) {
@@ -149,47 +149,47 @@ public PaymentResult authorize(PaymentRequest request) {
 }
 ```
 
-Đây là mẫu lifecycle minh họa: outcome được thêm trước `stop()`, còn `error(...)` được gọi khi có exception. Với handler metrics lấy key-values ở giai đoạn hoàn tất, các tag này có thể tham gia tạo meter. Với handler chụp attributes ở `onStart`, chúng không thể xuất hiện trong snapshot lúc bắt đầu; cần handler hỗ trợ cập nhật span hoặc một cơ chế bổ sung thuộc tính sau khi có kết quả.
+This illustrates the lifecycle pattern: `outcome` is added before `stop()`, while `error(...)` is called on exception. For metrics handlers reading key-values at completion, these tags can participate in meter creation. For handlers that snapshot attributes in `onStart`, those late tags cannot appear in the start-time snapshot; either a handler supporting span attribute updates or a post-result attribute mechanism is needed.
 
-Nếu cần một thuộc tính phải có ngay trên span từ lúc bắt đầu, chỉ dùng dữ liệu đã biết trước `start()`. Nếu thuộc tính chỉ biết khi kết thúc, xác minh tracing handler đang dùng có cập nhật thuộc tính cuối vòng đời hay không.
+If an attribute must exist on the span right from start, use only data known before `start()`. If an attribute is known only at completion, verify whether your tracing handler updates attributes at the end of the lifecycle.
 
-## 5. Không đồng nhất thời điểm với cardinality
+## 5. Do Not Equate Timing with Cardinality
 
-Low-cardinality và high-cardinality mô tả số lượng giá trị khác nhau có thể xuất hiện, không mô tả thời điểm giá trị được biết.
+Low-cardinality and high-cardinality describe how many distinct values can occur, not when a value becomes known.
 
-| Thuộc tính | Thời điểm có thể biết | Cardinality thường phù hợp |
+| Attribute | When it can be known | Typically appropriate cardinality |
 |---|---|---|
-| `operation=authorize` | Trước start | Low |
-| `provider=gateway-a` | Trước start | Low nếu provider list hữu hạn |
-| `channel=web` | Trước start | Low |
-| `outcome=approved` | Cuối thao tác | Low nếu outcome thuộc enum hữu hạn |
-| `http.status=502` | Cuối thao tác | Thường low nếu dùng mã status có tập giới hạn |
-| `payment.reference=...` | Cuối thao tác | High; thường không nên export nếu nhạy cảm |
-| `request.id=...` | Đầu hoặc cuối | High |
-| `exception.message=...` | Khi lỗi | High và có thể chứa dữ liệu nhạy cảm |
+| `operation=authorize` | Before start | Low |
+| `provider=gateway-a` | Before start | Low if provider list is bounded |
+| `channel=web` | Before start | Low |
+| `outcome=approved` | End of operation | Low if outcome belongs to a finite enum |
+| `http.status=502` | End of operation | Usually low if using bounded status codes |
+| `payment.reference=...` | End of operation | High; generally should not be exported if sensitive |
+| `request.id=...` | Start or end | High |
+| `exception.message=...` | On error | High and may contain sensitive data |
 
-Một outcome chỉ có bốn giá trị vẫn là low-cardinality dù chỉ biết ở cuối. Ngược lại, request ID đã có sẵn từ đầu vẫn là high-cardinality.
+An outcome with only four possible values is still low-cardinality even though it is known only at the end. Conversely, a request ID known upfront is still high-cardinality.
 
-Không dùng high-cardinality key-value cho metric tags. Các giá trị này có thể tạo một chuỗi thời gian cho mỗi request hoặc giao dịch. Chỉ đưa dữ liệu vào tracing nếu backend, quyền truy cập và chính sách bảo vệ dữ liệu cho phép.
+Do not use high-cardinality key-values for metric tags. Those values can create a separate time series for every request or transaction. Include sensitive or high-cardinality data in tracing only when your backend, access controls, and data protection policies allow it.
 
-## 6. Low-cardinality key-value có thể được bổ sung trong lifecycle
+## 6. Low-Cardinality Key-Values Can Be Added During the Lifecycle
 
-Observation giữ key-values trong context. Ứng dụng có thể bổ sung low-cardinality key-value khi có kết quả, miễn là thực hiện trước thời điểm handler cần đọc chúng.
+Observation holds key-values in the context. The application can add low-cardinality key-values when results arrive, provided this happens before the handler needs to read them.
 
-Ví dụ với Timer handler tiêu chuẩn, meter hoàn tất khi Observation dừng nên các low-cardinality values có trong context ở thời điểm đó có thể được dùng để xác định Timer. Tuy nhiên, convention hoặc handler tùy chỉnh có thể lấy snapshot sớm hơn. Không nên dựa vào giả định chung cho mọi handler.
+For example, with the standard Timer handler, the meter is finalized when the Observation stops, so low-cardinality values present in the context at that point can be used to define the Timer. However, a convention or custom handler might take an earlier snapshot. Do not rely on a universal assumption for every handler.
 
-Nguyên tắc thực hành:
+Practical guidelines:
 
-- Thuộc tính cần cho `onStart`: thêm trước `start()`.
-- Thuộc tính chỉ cần cho meter được tạo/hoàn tất ở `onStop`: thêm trước `stop()`.
-- Thuộc tính cần cho cả span bắt đầu sớm và meter cuối vòng đời: thêm trước `start()` nếu đã biết; nếu chỉ biết cuối, xác minh tracing handler hỗ trợ cập nhật sau start.
-- Thuộc tính không có cardinality giới hạn: không đưa thành low-cardinality key-value.
+- Attributes needed in `onStart`: add before `start()`.
+- Attributes needed only for meters created/finalized in `onStop`: add before `stop()`.
+- Attributes needed for both an early-started span and end-of-lifecycle metrics: add before `start()` if already known; if known only at the end, verify the tracing handler supports post-start updates.
+- Attributes without bounded cardinality: do not add as low-cardinality key-values.
 
-## 7. ObservationConvention cung cấp dữ liệu mặc định ở thời điểm bắt đầu
+## 7. ObservationConvention Provides Default Data at Start Time
 
-`ObservationConvention` chuẩn hóa tên, contextual name và các key-values theo loại context. Convention thường được hỏi khi Observation được khởi tạo/bắt đầu theo luồng của instrumentation. Vì vậy, các thuộc tính convention trả về cần dựa trên thông tin đã có trong context tại thời điểm đó.
+`ObservationConvention` standardizes names, contextual names, and key-values by context type. Conventions are usually queried when the Observation is initialized/started in the instrumentation flow. Therefore, attributes returned by a convention should rely on information already present in the context at that time.
 
-Ví dụ một context tùy chỉnh giữ provider và channel đã biết từ request:
+Example of a custom context holding provider and channel already known from the request:
 
 ```java
 import io.micrometer.common.KeyValues;
@@ -238,15 +238,15 @@ class PaymentObservationConvention
 }
 ```
 
-Đoạn code minh họa convention cho dữ liệu đầu vào. Outcome chưa có trong context ở thời điểm tạo; có thể bổ sung sau khi gọi provider. Khi dùng convention tùy chỉnh trong ứng dụng thực tế, cần kiểm tra API của phiên bản Micrometer đang dùng và cách instrumentation tạo Observation từ convention.
+The snippet illustrates a convention for input data. `outcome` is not yet in the context at creation time; it can be added after calling the provider. When using custom conventions in real applications, check the API of your Micrometer version and how instrumentation creates Observations from conventions.
 
-Không nên đặt một giá trị mặc định như `outcome=success` trong convention nếu thao tác chưa chạy. Điều đó có thể làm một request timeout hoặc thất bại bị gắn nhãn thành công nếu kết quả không được cập nhật đúng.
+Do not hardcode a default value such as `outcome=success` in the convention before the operation runs. That can cause a timed-out or failed request to be labeled successful if the outcome is not properly updated.
 
-## 8. Dùng context tùy chỉnh để lưu dữ liệu đầu ra
+## 8. Using a Custom Context to Store Output Data
 
-Với thao tác phức tạp, có thể tạo context chứa cả dữ liệu đầu vào và kết quả cuối cùng. Convention hoặc handler có thể đọc dữ liệu đó ở callback thích hợp.
+For complex operations, you can build a context containing both input data and final results. Conventions or handlers can read that data in the appropriate callback.
 
-Ví dụ context lưu status và outcome:
+Example context storing `status` and `outcome`:
 
 ```java
 class PaymentContext extends Observation.Context {
@@ -285,13 +285,13 @@ class PaymentContext extends Observation.Context {
 }
 ```
 
-Context được tạo với provider và channel trước start. Sau khi provider phản hồi, ứng dụng gọi `result(...)` để lưu outcome và status. Handler đọc context ở `onStop` có thể sử dụng dữ liệu cuối cùng.
+The context is constructed with `provider` and `channel` before start. After the provider responds, the application calls `result(...)` to store `outcome` and `status`. A handler reading the context in `onStop` can use the final data.
 
-Nếu handler cần outcome ở `onStart`, dữ liệu đó chưa tồn tại và không thể suy đoán. Handler có thể chụp input ban đầu ở start, rồi bổ sung outcome khi stop nếu API đích hỗ trợ.
+If a handler needs `outcome` in `onStart`, that data does not exist yet and cannot be guessed. The handler can capture initial inputs on start, then attach `outcome` on stop if the target API supports it.
 
-## 9. Handler đọc context ở các callback khác nhau
+## 9. Handlers Reading Context in Different Callbacks
 
-Một handler tùy chỉnh có thể cần dữ liệu tại nhiều thời điểm. Ví dụ, handler kiểm tra có thể lưu snapshot lúc bắt đầu và snapshot cuối lúc dừng:
+A custom handler may need data at multiple points. For example, an inspection handler can record a snapshot at start and a final snapshot at stop:
 
 ```java
 import io.micrometer.observation.Observation;
@@ -307,7 +307,7 @@ class LifecycleAuditHandler
 
     @Override
     public void onStart(Observation.Context context) {
-        // Chỉ ghi nhận những key-values đã có tại thời điểm bắt đầu.
+        // Records only key-values already present at start time.
         System.out.println(
             "start keys=" + context.getLowCardinalityKeyValues()
         );
@@ -315,7 +315,7 @@ class LifecycleAuditHandler
 
     @Override
     public void onStop(Observation.Context context) {
-        // Có thể thấy các key-values được bổ sung trước khi stop.
+        // Can see key-values added before stop.
         System.out.println(
             "stop keys=" + context.getLowCardinalityKeyValues()
         );
@@ -323,13 +323,13 @@ class LifecycleAuditHandler
 }
 ```
 
-Handler này chỉ minh họa việc đọc context; không nên in dữ liệu nhạy cảm trong production. Nếu một handler sao chép key-values vào cấu trúc riêng tại `onStart`, việc thay đổi context sau đó không tự sửa snapshot đã lưu.
+This handler merely demonstrates reading context; do not print sensitive data in production. If a handler copies key-values into its own structure during `onStart`, later mutations to the context will not retroactively update the stored snapshot.
 
-Đối với handler tracing, cần xem cách handler tạo span và cập nhật attributes. Đối với handler metrics, cần xem khi nào nó tạo Timer, Counter hoặc meter khác. Đừng suy luận hành vi của một handler từ callback của handler khác.
+For tracing handlers, check how the handler creates spans and updates attributes. For metrics handlers, check when they create Timers, Counters, or other meters. Do not infer one handler's behavior from another handler's callbacks.
 
-## 10. Xử lý lỗi: outcome và exception có thời điểm riêng
+## 10. Error Handling: Outcome and Exception Have Distinct Timing
 
-Khi thao tác ném exception, ứng dụng có thể biết ngay exception category và outcome. Hãy gắn outcome có cardinality hữu hạn trước khi báo lỗi và dừng Observation:
+When an operation throws an exception, the application immediately knows the exception category and outcome. Attach a bounded-cardinality `outcome` before reporting the error and stopping the Observation:
 
 ```java
 try (Observation.Scope scope = observation.openScope()) {
@@ -351,46 +351,46 @@ try (Observation.Scope scope = observation.openScope()) {
 }
 ```
 
-Không dùng exception message làm low-cardinality tag. Message có thể chứa order ID, URL, SQL, dữ liệu người dùng hoặc nội dung động. Nếu cần phân loại lỗi, map về enum hữu hạn như `timeout`, `declined`, `provider_error`, `validation_error`.
+Do not use exception messages as low-cardinality tags. Messages can include order IDs, URLs, SQL, user data, or dynamic text. To classify errors, map them to a finite enum such as `timeout`, `declined`, `provider_error`, `validation_error`.
 
-Việc gọi `error(...)` thường kích hoạt `onError` ngay tại thời điểm gọi. Vì vậy, nếu handler `onError` cần đọc outcome, hãy đặt outcome trước `error(...)`. Sau đó vẫn cần `stop()` để kết thúc Observation.
+Calling `error(...)` normally triggers `onError` at the exact time of the call. Thus, if an `onError` handler needs to read `outcome`, set `outcome` before calling `error(...)`. Afterwards, `stop()` is still required to end the Observation.
 
-## 11. Status HTTP chỉ có khi response đã được tạo
+## 11. HTTP Status Is Available Only Once the Response Is Produced
 
-Trong HTTP server instrumentation, method và route có thể biết khi request bắt đầu; status code chỉ biết khi response được tạo hoặc khi exception được xử lý.
+In HTTP server instrumentation, method and route may be known when the request begins; status code is known only once the response is created or an exception is handled.
 
-Một Observation HTTP có thể cần các thuộc tính:
+An HTTP Observation may need the following attributes:
 
-| Thuộc tính | Thời điểm có thể biết |
+| Attribute | When it can be known |
 |---|---|
-| Method | Khi nhận request |
-| Route template | Sau khi routing hoàn tất; có thể chưa biết ngay tại socket accept |
-| URI template | Khi framework xác định handler |
-| Status code | Khi response hoàn tất |
-| Outcome | Sau khi status/exception được xác định |
-| Exception category | Khi lỗi xảy ra |
+| Method | When the request arrives |
+| Route template | After routing completes; may not yet be known at socket accept |
+| URI template | When the framework resolves the handler |
+| Status code | When the response completes |
+| Outcome | Once status/exception is determined |
+| Exception category | When an error occurs |
 
-Không nên gắn URL thô chứa ID vào tag. Với status và outcome, dùng tập giá trị hữu hạn. Nếu framework tự quản lý HTTP Observation, hãy sử dụng convention và handler tích hợp thay vì tự tạo Observation trùng lặp quanh cùng request.
+Do not put raw URLs containing IDs into tags. For status and outcome, use bounded value sets. If the framework already manages the HTTP Observation, use its built-in conventions and handlers rather than creating duplicate Observations around the same request.
 
-## 12. Dữ liệu đầu vào chưa chắc đã sẵn sàng ngay khi nhận request
+## 12. Input Data May Not Be Ready Immediately When a Request Arrives
 
-Không phải mọi thuộc tính “đầu vào” đều có ngay trước start. Ví dụ route template chỉ được biết sau bước routing; tenant hoặc loại nghiệp vụ có thể chỉ xác định sau authentication hay phân giải request.
+Not every "input" attribute is available before start. For example, a route template is known only after the routing step; tenant or business type may be known only after authentication or request parsing.
 
-Cần xác định chính xác ranh giới bắt đầu Observation:
+Define the Observation start boundary carefully:
 
-- Nếu Observation bắt đầu tại socket/server entry, route có thể chưa được biết.
-- Nếu Observation bắt đầu quanh controller handler, route và method có thể đã có.
-- Nếu Observation bắt đầu ở application service, loại nghiệp vụ và channel có thể đã được xác định.
+- If the Observation starts at socket/server entry, the route may not be known yet.
+- If the Observation starts around the controller handler, route and method may already be available.
+- If the Observation starts at the application service, business type and channel may already be resolved.
 
-Nếu một thuộc tính low-cardinality chỉ có sau bước định tuyến, có thể bổ sung sau start trước stop cho handler đọc ở cuối; nếu handler cần nó ngay tại start, hãy chọn ranh giới Observation phù hợp hơn hoặc dùng convention/context được cập nhật trước khi span được tạo.
+If a low-cardinality attribute becomes available only after routing, it can be added after start and before stop for handlers reading at completion; if a handler needs it right at start, pick a better Observation boundary or use a convention/context updated before the span is created.
 
-Không trì hoãn start chỉ để chờ một thuộc tính không thiết yếu nếu việc đó làm sai thời gian đo. Ranh giới Observation cần phản ánh đúng thời gian của thao tác mà hệ thống muốn quan sát.
+Do not delay `start()` solely to wait for a non-essential attribute if doing so distorts timing measurements. Observation boundaries should reflect the true duration of the operation the system wants to observe.
 
-## 13. Với async, dữ liệu cuối cùng và lifecycle phải kết thúc cùng nhau
+## 13. With Async, Final Data and Lifecycle Must End Together
 
-Trong thao tác bất đồng bộ, response hoặc kết quả chỉ có khi future hoàn tất. Nếu Observation dừng ngay khi phương thức trả về future, các giá trị outcome chưa có và thời gian đo chỉ bao gồm thời gian khởi tạo.
+In asynchronous operations, the response or result arrives only when the future completes. If the Observation stops as soon as the method returns the future, outcome values are missing and measured duration covers only initiation time.
 
-Ví dụ lifecycle cần hoàn tất trong callback:
+Example where lifecycle must complete inside the callback:
 
 ```java
 Observation observation = Observation.createNotStarted(
@@ -427,26 +427,26 @@ return future.whenComplete((result, error) -> {
 });
 ```
 
-Đây là phác thảo lifecycle. Trong ứng dụng thật, phải xử lý cả cancellation, callback chạy đúng một lần và context propagation qua executor. Không mở một Observation.Scope trên thread khởi tạo rồi để nó mở cho đến khi callback chạy ở thread khác.
+This is a lifecycle outline. In real applications, also handle cancellation, ensuring callbacks run once, and context propagation across executors. Never open an `Observation.Scope` on the initiating thread and leave it open until a callback runs on a different thread.
 
-## 14. Không biến mọi giá trị cuối thao tác thành tag
+## 14. Do Not Turn Every End-of-Operation Value into a Tag
 
-Một số dữ liệu chỉ xuất hiện khi kết thúc nhưng không phù hợp làm metrics:
+Some data appears only at completion yet is unsuitable for metrics:
 
 - Transaction ID.
 - Payment reference.
 - Customer ID.
 - Exception message.
 - Response body.
-- SQL hoặc câu lệnh có tham số động.
+- SQL or statements with dynamic parameters.
 
-Chúng có thể có giá trị khi điều tra một lần thực hiện, nhưng thường có cardinality cao hoặc chứa dữ liệu nhạy cảm. Chỉ thêm chúng vào tracing/log khi chính sách cho phép và backend có kiểm soát truy cập, retention phù hợp. Không ghi dữ liệu thẻ thanh toán, token, mật khẩu hoặc payload nhạy cảm vào Observation context.
+These may be useful when investigating a single execution, but they typically have high cardinality or contain sensitive data. Add them to tracing/logging only when policy permits and the backend has proper access control and retention. Never put payment card details, tokens, passwords, or sensitive payloads into the Observation context.
 
-Đối với metrics, chuyển thông tin cuối thành nhóm hữu hạn, ví dụ `outcome=approved|declined|timeout|error`, `status=2xx|4xx|5xx` hoặc `error.category=provider|validation|network`.
+For metrics, turn completion information into bounded groups, such as `outcome=approved|declined|timeout|error`, `status=2xx|4xx|5xx`, or `error.category=provider|validation|network`.
 
-## 15. Kiểm thử thời điểm có sẵn của key-value
+## 15. Testing Key-Value Availability Timing
 
-Một test hữu ích cần xác minh handler nhìn thấy giá trị nào ở `onStart` và giá trị nào ở `onStop`. Ví dụ dưới đây dùng handler kiểm thử để lưu hai snapshot:
+A useful test verifies which values a handler sees in `onStart` and which in `onStop`. The example below uses a test handler to capture two snapshots:
 
 ```java
 import io.micrometer.observation.Observation;
@@ -506,59 +506,58 @@ public class ObservationTimingTestExample {
 }
 ```
 
-Snapshot ở start được tạo trước khi thêm `outcome`; snapshot ở stop đọc context sau khi thêm. Test này minh họa thời điểm handler quan sát context, không chứng minh mọi handler metrics/tracing đều dùng cùng thời điểm.
+The start snapshot is captured before adding `outcome`; the stop snapshot reads the context after adding it. This test illustrates when a handler observes the context, without proving that all metrics/tracing handlers use the exact same timing.
 
-Trong test thực tế, nên kiểm tra thêm Timer được tạo với tag nào và tracing span có nhận attribute được thêm sau start hay không. Kết quả phụ thuộc handler cụ thể và phiên bản Micrometer/tracing bridge đang dùng.
+In real tests, also check which tags are created on the Timer and whether tracing spans receive attributes added after start. Results depend on the specific handlers and Micrometer/tracing bridge versions in use.
 
-## 16. Ma trận quyết định: thêm trước start hay trước stop?
+## 16. Decision Matrix: Add Before Start or Before Stop?
 
-| Trường hợp | Thời điểm thêm | Lý do |
+| Case | When to add | Reason |
 |---|---|---|
-| Observation name, contextual name | Trước start | Handler cần tên khi khởi tạo |
-| Operation, method, provider đã chọn | Trước start | Có sẵn và hữu ích cho handler start-time |
-| Route template chỉ biết sau routing | Khi route đã xác định, trước callback cần dùng | Không thể gắn chính xác trước khi framework biết route |
-| Status code | Khi response hoàn tất, trước stop | Chỉ có ở cuối thao tác |
-| Outcome success/declined/timeout | Khi có kết quả, trước stop | Cần phản ánh kết quả thật |
-| Exception category | Khi lỗi xảy ra, trước onError/stop | Handler onError có thể đọc ngay lúc được gọi |
-| Request ID hoặc transaction reference | Khi có, chỉ cho tracing/log nếu được phép | High-cardinality, không dùng làm metric tag |
-| Exception message/payload | Tránh đưa vào metrics; cân nhắc tracing/log có kiểm soát | Có thể động và nhạy cảm |
+| Observation name, contextual name | Before start | Handlers need names during initialization |
+| Operation, method, selected provider | Before start | Already available and useful for start-time handlers |
+| Route template known only after routing | Once route is resolved, before the callback needing it | Cannot be attached accurately before the framework knows the route |
+| Status code | When response completes, before stop | Available only at the end of the operation |
+| Outcome success/declined/timeout | When result arrives, before stop | Needs to reflect the true result |
+| Exception category | When error occurs, before onError/stop | `onError` handlers can read it immediately when called |
+| Request ID or transaction reference | When available, tracing/logging only if allowed | High-cardinality; do not use as metric tag |
+| Exception message/payload | Avoid in metrics; consider controlled tracing/logging | Can be dynamic and sensitive |
 
-## 17. Những lỗi thường gặp
+## 17. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | How to handle |
 |---|---|---|
-| Thêm provider hoặc operation sau start dù đã biết từ đầu | Handler chụp context ở onStart có thể bỏ lỡ | Thêm các giá trị đầu vào trước start |
-| Thêm outcome sau stop | Handler đã hoàn tất, giá trị không tham gia tín hiệu | Gắn outcome trước stop |
-| Gọi error() trước khi gắn outcome | Handler onError không thấy outcome | Gắn outcome trước error() |
-| Giả định mọi handler đọc context cùng thời điểm | Tag xuất hiện ở metrics nhưng thiếu trên span hoặc ngược lại | Kiểm tra callback và test từng handler |
-| Dùng exception message làm low-cardinality key | Cardinality tăng và có thể lộ dữ liệu | Map sang error category hữu hạn |
-| Cho rằng giá trị biết ở cuối phải là high-cardinality | Mất chiều metrics hữu ích như status/outcome | Chọn cardinality theo số giá trị, không theo thời điểm |
-| Dùng ID có sẵn từ đầu làm low-cardinality | Tạo series theo từng request/entity | Đưa ID vào trace/log nếu được phép |
-| Dừng Observation ngay sau khi tạo future | Thiếu thời gian và outcome cuối cùng | Kết thúc trong callback hoàn tất |
-| Dùng convention mặc định outcome=success | Request lỗi có thể bị gắn nhãn sai | Chỉ gắn outcome sau khi có kết quả |
-| Test chỉ kiểm tra Observation được tạo | Không phát hiện handler bỏ lỡ key-value | Chụp context ở start/stop và kiểm tra exporter |
+| Adding provider or operation after start despite knowing upfront | Handlers snapshotting context in `onStart` may miss them | Add input values before start |
+| Adding outcome after stop | Handlers have already finished; value is omitted from signals | Attach outcome before stop |
+| Calling `error()` before attaching outcome | `onError` handlers do not see outcome | Attach outcome before `error()` |
+| Assuming all handlers read context at the same time | Tag appears in metrics but is missing on span or vice versa | Inspect callbacks and test each handler |
+| Using exception message as a low-cardinality key | Cardinality grows and data may leak | Map to a finite error category |
+| Assuming end-of-operation values must be high-cardinality | Loses useful metric dimensions like status/outcome | Choose cardinality by distinct value count, not timing |
+| Using an upfront ID as low-cardinality | Creates per-request/entity time series | Put IDs in traces/logs if permitted |
+| Stopping Observation right after creating a future | Missing duration and final outcome | Finish inside the completion callback |
+| Using default convention `outcome=success` | Failed requests may be mislabeled | Attach outcome only after obtaining the result |
+| Tests checking only that Observation was created | Misses handlers dropping key-values | Capture context at start/stop and inspect exporter |
 
-## 18. Checklist thiết kế nhãn theo lifecycle
+## 18. Lifecycle-Aligned Label Design Checklist
 
-- [ ] Xác định ranh giới bắt đầu và kết thúc của Observation.
-- [ ] Liệt kê dữ liệu có sẵn trước start.
-- [ ] Thêm tên, contextual name và input low-cardinality trước start.
-- [ ] Xác định dữ liệu chỉ có khi thao tác hoàn tất.
-- [ ] Thêm outcome/status trước stop và trước onError nếu handler cần đọc tại onError.
-- [ ] Xác minh handler nào chụp context ở onStart, onError hoặc onStop.
-- [ ] Không giả định mọi handler tự cập nhật snapshot sau khi context thay đổi.
-- [ ] Chọn low/high cardinality theo số lượng giá trị, không theo thời điểm xuất hiện.
-- [ ] Không đưa ID, message, payload hoặc dữ liệu nhạy cảm thành metric tag.
-- [ ] Với async, giữ Observation đến khi công việc thực sự hoàn tất.
-- [ ] Kiểm thử riêng metrics handler và tracing handler.
-- [ ] Kiểm tra tag cuối cùng trên backend sau khi export.
+- [ ] Define start and end boundaries for the Observation.
+- [ ] List data already available before start.
+- [ ] Add name, contextual name, and low-cardinality inputs before start.
+- [ ] Identify data available only upon operation completion.
+- [ ] Add outcome/status before stop and before `onError` if handlers read it in `onError`.
+- [ ] Verify which handlers snapshot context in `onStart`, `onError`, or `onStop`.
+- [ ] Do not assume every handler refreshes snapshots after context changes.
+- [ ] Choose low/high cardinality by distinct value count, not by timing.
+- [ ] Do not turn IDs, messages, payloads, or sensitive data into metric tags.
+- [ ] For async, keep the Observation alive until work truly completes.
+- [ ] Test metrics handlers and tracing handlers separately.
+- [ ] Inspect final tags on the backend after export.
 
-Thời điểm một thuộc tính có sẵn quyết định handler nào có thể sử dụng nó; cardinality quyết định thuộc tính có phù hợp làm chiều metrics hay không. Hãy thêm dữ liệu đầu vào trước `start()`, bổ sung outcome và status trước `stop()`, đồng thời đặt outcome trước `error(...)` nếu callback lỗi cần đọc nó. Vì handler có thể chụp context ở các thời điểm khác nhau, cần xác minh hành vi trên đúng registry, tracing bridge và phiên bản đang chạy thay vì giả định mọi handler xử lý nhãn giống nhau.
+When an attribute becomes available determines which handlers can use it; cardinality determines whether an attribute fits as a metric dimension. Add input data before `start()`, add outcome and status before `stop()`, and set outcome before `error(...)` if error callbacks need to read it. Because handlers can snapshot the context at different points, verify behavior on the exact registry, tracing bridge, and version in production rather than assuming every handler processes labels identically.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer Observation Concepts](https://docs.micrometer.io/micrometer/reference/observation.html) — lifecycle, context và low/high-cardinality key-values.
-- [Micrometer Observation Instrumentation](https://docs.micrometer.io/micrometer/reference/observation/instrumenting.html) — tạo Observation, thêm key-values và quản lý start/stop.
-- [Micrometer Observation API](https://javadoc.io/doc/io.micrometer/micrometer-observation/latest/io/micrometer/observation/Observation.html) — các phương thức lifecycle và key-value.
-- [Spring Boot Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html) — tích hợp Observation, metrics và tracing.
-
+- [Micrometer Observation Concepts](https://docs.micrometer.io/micrometer/reference/observation.html) — lifecycle, context, and low/high-cardinality key-values.
+- [Micrometer Observation Instrumentation](https://docs.micrometer.io/micrometer/reference/observation/instrumenting.html) — creating Observations, adding key-values, and managing start/stop.
+- [Micrometer Observation API](https://javadoc.io/doc/io.micrometer/micrometer-observation/latest/io/micrometer/observation/Observation.html) — lifecycle and key-value methods.
+- [Spring Boot Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html) — integrating Observations, metrics, and tracing.

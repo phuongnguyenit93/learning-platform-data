@@ -1,140 +1,140 @@
-# Thu thập diagnostic và flare sau khi rà soát dữ liệu nhạy cảm
+# Collecting diagnostics and flares after reviewing sensitive data
 
-Một sự cố mất logs hoặc thiếu traces thường cần nhiều hơn ảnh chụp dashboard. Đội hỗ trợ cần biết Agent nào gửi dữ liệu, cấu hình nào có hiệu lực, lỗi xuất hiện lúc nào và thành phần nào thất bại. Diagnostic và flare giúp thu những bằng chứng đó, nhưng chúng cũng có thể chứa thông tin cấu hình, định danh hạ tầng hoặc nội dung logs cần được xem xét trước khi chia sẻ.
+A log-loss or missing-trace incident usually demands more than a dashboard screenshot. Support teams need to know which Agent sends the data, which configuration is effective, when errors began, and which component failed. Diagnostics and flares capture that evidence, yet they can also contain configuration parameters, infrastructure identifiers, or log snippets requiring review before sharing.
 
-Quy trình tốt giữ được hai điều cùng lúc: **đủ bằng chứng để điều tra và có phạm vi dữ liệu rõ ràng**. Thu đúng Agent, đúng thành phần và đúng cửa sổ thời gian; rà soát trước khi gửi; sau đó bàn giao file đã được kiểm tra cùng mô tả sự cố có thể tái hiện.
+A sound workflow achieves two goals at once: **sufficient evidence to investigate and clear data-sharing boundaries**. Capture from the right Agent, component, and time window; review before sending; then hand off the inspected file alongside a reproducible problem statement.
 
-Bài học hướng dẫn quy trình cho Datadog Agent, container và Kubernetes. Các lệnh là ví dụ để áp dụng theo phiên bản và môi trường của người học, không phải yêu cầu gửi dữ liệu thật ngay khi đọc. Tên service, đường dẫn làm việc và nội dung tình huống là giả định.
+This lesson outlines workflows for the Datadog Agent, containers, and Kubernetes. Commands are examples to adapt to your installed versions and environment, not instructions to transmit live data immediately while reading. Service names, working paths, and scenario details are hypothetical.
 
-## 1. Diagnostic và flare trả lời những câu hỏi khác nhau
+## 1. Diagnostics and flares answer different questions
 
-| Loại bằng chứng | Câu hỏi phù hợp | Giới hạn cần ghi |
+| Evidence type | Appropriate question | Limitation to record |
 | --- | --- | --- |
-| Version và thông tin triển khai | Thành phần nào, phiên bản nào đang chạy? | Chưa chứng minh chức năng đang hoạt động |
-| Agent status | Checks, nguồn dữ liệu và thành phần đang có trạng thái gì? | Là ảnh chụp tại thời điểm chạy |
-| Diagnose | Những kiểm tra kết nối được công cụ thực hiện có kết quả gì? | Không tự chứng minh mọi đường ứng dụng đã hoạt động |
-| Agent/check/tracer logs | Lỗi diễn ra theo chuỗi thời gian nào? | Phụ thuộc log level, rotation và cửa sổ còn giữ |
-| Cấu hình đã nạp | Tham số có hiệu lực là gì? | Có thể chứa thông tin cần rà soát |
-| Flare | Tập hợp thông tin chẩn đoán để trao đổi với Datadog Support | Vẫn cần xác nhận đúng nguồn, nội dung và phiên bản file gửi |
+| Version and deployment metadata | Which component and version are running? | Does not prove functionality works |
+| Agent status | What state do checks, sources, and modules report? | Point-in-time snapshot when executed |
+| Diagnose | What did built-in connectivity checks observe? | Does not prove every app path works |
+| Agent/check/tracer logs | In what timeline did errors occur? | Bound by log level, rotation, and retention |
+| Loaded configuration | What parameters took effect? | May contain details requiring review |
+| Flare | Diagnostic bundle for Datadog Support | Still requires verifying source, contents, and exact uploaded archive |
 
-Tài liệu Datadog mô tả flare thu configuration và logs vào archive, có scrubbing cho một số dữ liệu như passwords, API keys và proxy credentials. Archive có thể được xem trước khi xác nhận upload. [Tài liệu Agent Flare](https://docs.datadoghq.com/agent/troubleshooting/send_a_flare/).
+Datadog documentation describes flare as bundling configs and logs into an archive while scrubbing items such as passwords, API keys, and proxy credentials. Archives can be inspected before confirming upload. [Agent Flare](https://docs.datadoghq.com/agent/troubleshooting/send_a_flare/).
 
-Scrubbing giúp giảm dữ liệu nhạy cảm, không thay cho việc người sở hữu hệ thống xem nội dung theo bối cảnh. Một hostname hoặc đường dẫn không phải mật khẩu nhưng vẫn có thể là thông tin nội bộ mà đội cần xử lý trước khi gửi.
+Automated scrubbing reduces exposed secrets, yet does not replace contextual review by the system owner. Hostnames or internal paths are not passwords, yet may still count as internal details needing redaction before external sharing.
 
-### 1.1. Tách việc tạo dữ liệu khỏi việc chia sẻ
+### 1.1. Separate generation from sharing
 
 ```mermaid
 flowchart TD
-    A[Xác định câu hỏi và phạm vi sự cố] --> B[Rà soát nguồn và kế hoạch thu]
-    B --> C[Thu bằng chứng cơ bản]
-    C --> D{Đã đủ giải thích chưa?}
-    D -->|Chưa đủ| E[Thu thêm diagnostic hoặc debug có giới hạn]
-    D -->|Đủ| F[Chuẩn bị kết quả cần chia sẻ]
+    A[Define question and incident scope] --> B[Review sources and collection plan]
+    B --> C[Collect baseline evidence]
+    C --> D{Enough to explain?}
+    D -->|Not enough| E[Collect targeted diagnostics or scoped debug]
+    D -->|Enough| F[Prepare shareable output]
     E --> F
-    F --> G[Tạo archive và kiểm tra nội dung]
-    G --> H{Còn thông tin cần xử lý?}
-    H -->|Có| I[Tạo bản chia sẻ phù hợp và rà lại]
+    F --> G[Build archive and inspect contents]
+    G --> H{Sensitive items remain?}
+    H -->|Yes| I[Create redacted share copy and re-inspect]
     I --> G
-    H -->|Đã kiểm tra| J[Gửi đúng file qua kênh hỗ trợ được chọn]
-    J --> K[Ghi nhận bàn giao và khôi phục debug settings]
+    H -->|Verified| J[Send exact file via chosen support channel]
+    J --> K[Log handoff and revert debug settings]
 ```
 
-Đây là quy trình làm việc được đề xuất trong bài, không phải một sơ đồ nội bộ của Datadog. Điểm quan trọng là lần kiểm tra cuối phải áp dụng cho đúng file được gửi, không chỉ cho file được tạo đầu tiên.
+This is a recommended workflow in this lesson, not an internal Datadog diagram. Crucially, final inspection must apply to the exact file transmitted, not merely the initial draft archive.
 
-## 2. Viết câu hỏi hỗ trợ trước khi thu file
+## 2. Write the support question before collecting files
 
-Một yêu cầu cụ thể:
+A focused request:
 
-> Từ 03:10 đến 03:25 UTC, Logs Agent trên node A báo retry tới intake. Metrics cùng node vẫn cập nhật. Cần xác định lỗi nằm ở đường gửi logs hay cấu hình proxy của thành phần này.
+> From 03:10 to 03:25 UTC, Logs Agent on node A logged intake retries. Metrics on the same node stayed current. Need to determine whether failure sits in logs delivery or this component's proxy configuration.
 
-Thông tin đó giúp chọn diagnostic và Agent logs phù hợp. “Datadog lỗi, gửi mọi thứ” dễ tạo một gói lớn nhưng không có mốc để người nhận đối chiếu.
+That framing selects the right diagnostics and Agent logs. Saying "Datadog is broken, sending everything" produces a bloated archive lacking anchors for the recipient.
 
-Mẫu phạm vi:
+Scope template:
 
 ```text
-Triệu chứng và tín hiệu bị ảnh hưởng:
-Site / organization / môi trường:
-Service, host hoặc pod/container đại diện:
-Khoảng lỗi và timezone:
-Thành phần cần điều tra:
-Phiên bản và phương thức triển khai:
-Lần cuối còn hoạt động:
-Thay đổi gần mốc lỗi:
-Giả thuyết cần xác minh:
-Bằng chứng đã có và phần còn thiếu:
+Symptom and affected signals:
+Site / organization / environment:
+Representative service, host, or pod/container:
+Failure window and timezone:
+Component to investigate:
+Version and deployment method:
+Last known healthy time:
+Changes near onset:
+Hypotheses to verify:
+Evidence already gathered and gaps:
 ```
 
-Không đưa API key hay credentials vào mẫu. Ghi nguồn cấp phát hoặc reference cần đối chiếu; người hỗ trợ thường không cần giá trị bí mật để hiểu cấu hình site, proxy hoặc check.
+Never put API keys or credentials into this template. Record secret sources or references to inspect; responders rarely need live secrets to diagnose site, proxy, or check settings.
 
-### 2.1. Chọn đúng nguồn trước khi tăng mức thu
+### 2.1. Pick the right source before increasing verbosity
 
-| Sự cố | Nguồn nên bắt đầu |
+| Issue | Starting source |
 | --- | --- |
-| Agent không khởi động | Service manager/installation logs và cấu hình startup liên quan |
-| Một check không chạy | Status của đúng Agent và check instance |
-| Logs bị retry | Logs Agent và lỗi gửi trong cửa sổ sự cố |
-| Traces thiếu từ một service | Tracer của service cùng Trace Agent đang nhận nó |
-| Kubernetes state/events thiếu | Cluster Agent, Node Agent liên quan và phạm vi RBAC |
-| Agent CPU cao | Trạng thái, logs và profiling theo câu hỏi đã khoanh vùng |
+| Agent fails to start | Service manager/install logs and startup config |
+| One check not running | Status of exact Agent and check instance |
+| Logs retrying | Logs Agent status and send errors in incident window |
+| Traces missing from one service | Service tracer plus Trace Agent receiving it |
+| Kubernetes state/events missing | Cluster Agent, related Node Agents, and RBAC scope |
+| High Agent CPU | Status, logs, and profiling tied to isolated symptom |
 
-Không thu tất cả nodes chỉ vì một pod ứng dụng thiếu traces. Chọn một nguồn bị ảnh hưởng và một nguồn so sánh phù hợp khi cần. Nếu mở rộng phạm vi, ghi rõ giả thuyết mới khiến việc đó cần thiết.
+Do not collect from all nodes just because one app pod lacks traces. Pick one affected source and, when needed, one healthy comparison source. If broadening scope, document the new hypothesis requiring it.
 
-### 2.2. Giữ lại bằng chứng trước restart
+### 2.2. Preserve evidence before restarting
 
-Restart có thể thay PID, counters, runtime state và vị trí trong chuỗi lỗi. Nếu điều kiện vận hành cho phép, lấy trạng thái và logs liên quan trước khi restart. Nếu đã restart để khôi phục dịch vụ, ghi chính xác mốc và điều đã thay đổi.
+Restarts alter PIDs, counters, runtime state, and error context. Whenever operations permit, capture status and logs before restarting. If you already restarted to restore service, record the exact timestamp and what changed.
 
-Một flare tạo sau khi lỗi hết có thể vẫn hữu ích nhưng chưa chắc chứa đủ trạng thái lúc lỗi. Gắn mỗi artifact với thời gian thu và trạng thái hệ thống lúc đó để tránh diễn giải nhầm.
+A flare captured after errors cleared may still help, yet may lack live state from the incident. Tag every artifact with capture time and system state to avoid misreading.
 
-## 3. Rà soát dữ liệu nguồn trước khi thu mở rộng
+## 3. Audit source data before expanded collection
 
-Trước debug, stream logs hoặc profile, xác định dữ liệu nào có thể đi vào artifact. Câu hỏi ở bước này là “sẽ thu từ đâu và có khả năng chứa gì?”, chưa phải chỉ tìm một chuỗi `password` trong file ZIP cuối cùng.
+Before enabling debug logging, streaming logs, or profiling, consider what data could enter the artifact. The question here is "where will collection pull from and what might it contain?", not merely grepping for `password` inside the final ZIP.
 
-| Nhóm thông tin | Ví dụ cần xem xét | Cách giữ giá trị điều tra |
+| Information class | Examples to inspect | How to preserve diagnostic value |
 | --- | --- | --- |
-| Bí mật xác thực | API/application keys, tokens, proxy user/password, private keys | Giữ tên trường và cấu trúc, loại giá trị thật |
-| Dữ liệu người dùng | Email, định danh khách hàng, nội dung request hoặc URL query | Dùng mẫu giả hoặc thay thế nhất quán |
-| Thông tin hạ tầng | Hostname, IP nội bộ, cluster/resource IDs, paths | Giữ quan hệ giữa các thành phần theo nhu cầu |
-| Nội dung ứng dụng/database | SQL, payload, stack trace có dữ liệu động | Giữ loại lỗi, kiểu dữ liệu và format cần tái hiện |
-| Manifests và môi trường | Annotations, env, commands, mounts | Chỉ giữ cấu hình liên quan đã kiểm tra |
-| File nhị phân/profile/capture | Heap, CPU profile, packet capture hoặc dump bổ sung | Xác định rõ loại dữ liệu và người có thể xem xét |
+| Auth secrets | API/app keys, tokens, proxy credentials, private keys | Keep field names and structure; strip real values |
+| User data | Emails, customer IDs, request bodies, URL queries | Substitute dummy values or consistent placeholders |
+| Infrastructure info | Hostnames, internal IPs, cluster/resource IDs, paths | Preserve component relationships where needed |
+| App/DB content | SQL, payloads, dynamic data inside stack traces | Keep error type, data shapes, and reproducible format |
+| Manifests and env | Annotations, env vars, commands, mounts | Keep only reviewed relevant configuration |
+| Binaries/profiles/captures | Heap, CPU profiles, packet captures, dumps | Clearly classify data type and approved reviewers |
 
-Không mặc định tên file vô hại thì nội dung cũng vô hại. Một log cài đặt hoặc message lỗi có thể chứa URL với credential, và một ảnh màn hình có thể để lộ thông tin ngoài vùng cần điều tra.
+Do not assume an innocent filename guarantees harmless contents. Install logs or error messages can embed credential-bearing URLs, and screenshots can expose unrelated tabs.
 
-Datadog có obfuscation cho một số keywords/patterns trong local Agent logs. [Tài liệu Agent Data Security](https://docs.datadoghq.com/data_security/agent/#agent-logs-obfuscation). Các dữ liệu đính kèm thủ công hoặc thông tin mang nghĩa riêng của tổ chức vẫn cần được rà theo ngữ cảnh.
+Datadog obfuscates certain keywords and patterns in local Agent logs. [Agent Data Security](https://docs.datadoghq.com/data_security/agent/#agent-logs-obfuscation). Manual attachments or organization-specific conventions still require contextual human review.
 
-### 3.1. Thiết kế thay thế nhất quán
+### 3.1. Design consistent replacements
 
-Thay dữ liệu bằng nhãn có ý nghĩa, ví dụ `HOST_A`, `HOST_B`, `CUSTOMER_1`, `<REDACTED_API_KEY>`. Nếu cùng một host xuất hiện trong nhiều files, giữ cùng nhãn để người đọc nối được timeline.
+Replace values with meaningful labels such as `HOST_A`, `HOST_B`, `CUSTOMER_1`, `<REDACTED_API_KEY>`. When the same host spans multiple files, preserve the exact same label so readers can correlate timelines.
 
-Ví dụ giả:
+Hypothetical example:
 
 ```text
-Trước xử lý:
+Before redaction:
 proxy=https://demo-user:demo-password@proxy.internal.example:8443
 service=checkout-api node=node-customer-demo-1
 request_url=/pay?session=DEMO_SESSION_VALUE
 
-Bản chia sẻ:
+Shareable version:
 proxy=https://<PROXY_USER>:<REDACTED>@PROXY_A:8443
 service=checkout-api node=NODE_A
 request_url=/pay?session=<REDACTED_SESSION>
 ```
 
-Các chuỗi trước xử lý ở đây đều là dữ liệu giả. Bản chia sẻ vẫn giữ scheme, port, loại query parameter và quan hệ service/node để phục vụ chẩn đoán.
+The pre-redaction strings above are synthetic. The shareable version retains scheme, port, query parameter type, and service/node relationship for troubleshooting.
 
-Đừng thay toàn bộ mỗi dòng bằng một nhãn. Nếu mất hostname đích, lỗi HTTP, timestamp hoặc quan hệ giữa instance IDs, người nhận có thể không còn đủ thông tin để phân biệt giả thuyết.
+Do not overwrite an entire log line with one blank label. Losing target hostnames, HTTP errors, timestamps, or instance relationships strips away the evidence needed to distinguish hypotheses.
 
-### 3.2. Chọn nơi lưu và người xử lý
+### 3.2. Choose secure storage and clear handling ownership
 
-Dùng một thư mục làm việc có quyền truy cập phù hợp với quy trình của đội, tách khỏi thư mục tự đồng bộ công khai hoặc nơi nhiều người không liên quan có thể đọc. Ghi owner và thời gian cần giữ dữ liệu để xử lý hỗ trợ.
+Use a working directory with team-appropriate access controls, separate from public auto-sync folders or broad shared drives. Record the owner and retention period for support handling.
 
-Bản gốc nội bộ, bản đã xử lý và file cuối gửi cần được phân biệt bằng tên/trạng thái rõ ràng. Nếu có bảng ánh xạ định danh giả, lưu riêng theo nhu cầu nội bộ; không gắn vào gói chia sẻ rồi làm mất mục đích che định danh.
+Keep original internal copies, working drafts, and final shareable archives clearly named and separated. If keeping a mapping table of pseudonyms internally, store it separately; never accidentally include it in the shared bundle and defeat redaction.
 
-## 4. Thu diagnostic cơ bản theo đúng nền tảng
+## 4. Collect baseline diagnostics per platform
 
-### 4.1. Host Agent trên Linux và Windows
+### 4.1. Host Agent on Linux and Windows
 
-Bắt đầu từ các lệnh đọc version/status/help:
+Start with read-only version/status/help commands:
 
 ```shell
 sudo datadog-agent version
@@ -143,7 +143,7 @@ sudo datadog-agent diagnose --help
 sudo datadog-agent flare --help
 ```
 
-Trên Windows, ví dụ đường cài mặc định:
+On Windows, example with default install path:
 
 ```powershell
 & "$env:ProgramFiles\Datadog\Datadog Agent\bin\agent.exe" version
@@ -152,253 +152,253 @@ Trên Windows, ví dụ đường cài mặc định:
 & "$env:ProgramFiles\Datadog\Datadog Agent\bin\agent.exe" flare --help
 ```
 
-`status`, `diagnose`, `configcheck` và `flare` có vai trò khác nhau; dùng help để xác nhận flags của phiên bản đã cài. [Tài liệu Agent Commands](https://docs.datadoghq.com/agent/configuration/agent-commands/).
+`status`, `diagnose`, `configcheck`, and `flare` serve distinct purposes; run `--help` to confirm flags for your installed version. [Agent Commands](https://docs.datadoghq.com/agent/configuration/agent-commands/).
 
-Chỉ chạy các nhóm lệnh phù hợp nền tảng. Lưu timestamp thực thi cùng kết quả. Với `diagnose`, đọc những kiểm tra nó thực hiện và chạy trong phạm vi được phép; đây có thể là các phép kiểm tra kết nối, không chỉ đọc một file tĩnh.
+Run only commands suited to your platform. Save execution timestamps alongside outputs. For `diagnose`, review which checks it runs and stay within authorized scope; it can perform live network connectivity tests rather than reading static files.
 
-### 4.2. Cấu hình và checks cần được xem như dữ liệu có nội dung
+### 4.2. Configurations and checks carry sensitive context
 
-`configcheck` cho biết configurations đã được nạp/resolved; không xuất toàn bộ ra ticket chỉ để chứng minh một check có tồn tại. Trích phần instance/source cần thiết và rà trước khi chia sẻ.
+`configcheck` prints loaded and resolved configurations; do not paste the entire dump into a ticket just to prove one check exists. Extract the specific instance/source block and review before sharing.
 
-Nếu cần chạy thử một check, xác nhận tên check từ tài liệu integration. Datadog có hướng dẫn `datadog-agent check <CHECK_NAME>` với user phù hợp. [Tài liệu Troubleshoot an Agent Check](https://docs.datadoghq.com/agent/troubleshooting/agent_check_status/).
+When manually testing a check, confirm the exact check name from integration docs. Datadog documents `datadog-agent check <CHECK_NAME>` under the appropriate user. [Troubleshoot an Agent Check](https://docs.datadoghq.com/agent/troubleshooting/agent_check_status/).
 
-Một check có thể gọi endpoint hoặc thực hiện truy vấn vào hệ thống được giám sát. Chọn phép thử và số lần thực thi có chủ đích, không chạy lặp liên tục để tạo log.
+Running a check may hit live endpoints or run database queries. Run targeted invocations deliberately rather than looping repeatedly just to generate logs.
 
-### 4.3. Thu đúng Agent log files
+### 4.3. Collect the right Agent log files
 
-Datadog công bố thư mục logs phổ biến là `/var/log/datadog/` trên Linux và `C:\ProgramData\Datadog\logs` trên Windows, với files theo thành phần như `agent.log`, `trace-agent.log`, `process-agent.log`. [Tài liệu Agent Log Files](https://docs.datadoghq.com/agent/configuration/agent-log-files/).
+Datadog lists standard log directories as `/var/log/datadog/` on Linux and `C:\ProgramData\Datadog\logs` on Windows, with per-component files like `agent.log`, `trace-agent.log`, and `process-agent.log`. [Agent Log Files](https://docs.datadoghq.com/agent/configuration/agent-log-files/).
 
-Chọn file theo triệu chứng và cửa sổ. Khi cần lỗi startup trên systemd, có thể đọc journal của service theo hướng dẫn troubleshooting. [Tài liệu Agent Check và Systemd](https://docs.datadoghq.com/agent/troubleshooting/agent_check_status/#systemd).
+Select files matching the symptom and window. For systemd startup failures, inspect the service journal per troubleshooting guidance. [Agent Check and Systemd](https://docs.datadoghq.com/agent/troubleshooting/agent_check_status/#systemd).
 
-Ghi rõ log nào là Agent log và log nào là ứng dụng. Một flare của Agent không mặc định thay thế mọi raw application sample cần để điều tra parsing hoặc một request riêng.
+Label clearly which logs are Agent logs versus application logs. An Agent flare does not automatically substitute for raw application samples needed to debug parsing or a specific request.
 
-## 5. Chỉ tăng mức thu khi đã có câu hỏi cần trả lời
+## 5. Escalate collection verbosity only with a clear question
 
-Nếu status đã chỉ rõ sai site hoặc một endpoint không resolve được, trước hết ghi lại lỗi và xác minh cấu hình liên quan. Debug logs có ích khi bằng chứng hiện có chưa phân biệt được các nguyên nhân, chẳng hạn cần thấy chuỗi retry trước khi queue ngừng tiến triển.
+If `status` already pinpoints a wrong site or an unresolvable endpoint, record that error and verify configuration first. Debug logs are warranted when current evidence cannot distinguish competing causes—such as needing to observe retry sequences before a queue stalls.
 
-Kế hoạch tăng mức thu nên có năm nội dung:
+An escalation plan should cover five items:
 
-1. Thành phần và instance được chọn.
-2. Giả thuyết hoặc sự kiện cần quan sát.
-3. Mốc bắt đầu, mốc kết thúc và người theo dõi.
-4. Dung lượng trống cùng tác động chấp nhận được.
-5. Cách trả về cấu hình ban đầu.
+1. Exact target component and instance.
+2. Hypothesis or event to observe.
+3. Start time, stop time, and person monitoring.
+4. Free disk space and acceptable runtime impact.
+5. Exact method to revert settings.
 
-Một cửa sổ vài phút trong môi trường kiểm thử có thể đủ cho lỗi tái hiện đều. Lỗi xuất hiện thưa cần kế hoạch khác; không kéo dài debug trên toàn fleet chỉ để chờ tình cờ thấy lại.
+A few minutes in a test environment often suffices for consistently reproducible errors. Rare intermittent issues need a different plan; never leave debug logging running fleet-wide hoping to catch a stray occurrence.
 
-### 5.1. Phân biệt Agent debug và tracer debug
+### 5.1. Distinguish Agent debug from tracer debug
 
-Datadog hướng dẫn bật `DEBUG` trong khoảng giới hạn rồi trả về `INFO`. Với Agent hỗ trợ runtime settings, có thể dùng `config set log_level`; một dedicated trace-agent container vẫn cần phương thức cấu hình riêng. [Tài liệu Debug Mode](https://docs.datadoghq.com/agent/troubleshooting/debug_mode/).
+Datadog instructs enabling `DEBUG` for a bounded window and reverting to `INFO`. On Agents supporting runtime overrides, `config set log_level` can apply changes; dedicated `trace-agent` containers may require separate config mechanisms. [Debug Mode](https://docs.datadoghq.com/agent/troubleshooting/debug_mode/).
 
-Ví dụ minh họa trên Linux có Agent hỗ trợ lệnh này, khi mức ban đầu là `INFO`:
+Illustrative Linux example on a supporting Agent when baseline level is `INFO`:
 
 ```shell
 sudo datadog-agent config set log_level debug
-# Tái hiện một lần theo kế hoạch và ghi thời gian.
+# Reproduce once per plan and note timestamps.
 sudo datadog-agent config set log_level info
 ```
 
-Đọc help và xác minh cơ chế áp dụng trước khi dùng. Nếu mức ban đầu khác `INFO`, trả về đúng mức đã ghi nhận. Nếu đã sửa file cấu hình hoặc cấu hình deployment, thay đổi runtime đơn lẻ chưa chứng minh lần restart sau sẽ dùng mức mong muốn.
+Check `--help` and verify active behavior before use. If baseline differed from `INFO`, revert to that exact recorded level. If editing config files or deployment specs, remember a runtime command alone does not persist across restarts—and vice versa.
 
-Debug của thư viện tracing trong tiến trình ứng dụng là một nguồn khác. Nó cần hướng dẫn đúng ngôn ngữ, phiên bản và cách triển khai; tăng Agent log level không có nghĩa tracer đã ghi debug. [Tài liệu Tracer Debug Logs](https://docs.datadoghq.com/tracing/troubleshooting/tracer_debug_logs/).
+Application tracing library debug logging is an entirely separate source. Follow docs for your exact language, version, and deployment; raising Agent log level does not enable tracer debug logs. [Tracer Debug Logs](https://docs.datadoghq.com/tracing/troubleshooting/tracer_debug_logs/).
 
-Ví dụ, với triệu chứng tracer không gửi được tới Agent, hãy khoanh vùng một instance ứng dụng và receiver tương ứng. Ghi cả hai mốc thời gian, cách bật/tắt và nơi lưu output để người nhận có thể ghép sự kiện từ hai phía.
+For instance, when a tracer cannot reach the Agent, isolate one app instance and its receiving Agent. Record timestamps, enable/disable steps, and output paths on both sides so responders can align events.
 
-### 5.2. Profile và stream logs là dữ liệu bổ sung có mục đích
+### 5.2. Profiles and stream logs are purposeful additions
 
-Một profile có thể giúp khi Agent CPU cao. Một đoạn stream logs có thể giúp khi cần thấy dữ liệu đầu vào trước xử lý. Cả hai làm thay đổi tập dữ liệu thu được, vì vậy kế hoạch rà soát phải tính tới chúng ngay từ đầu.
+A CPU profile helps investigate high Agent CPU. A stream-logs capture helps inspect raw incoming logs before processing. Both expand what data enters the bundle, so plan their redaction upfront.
 
-Không coi file profile như một log văn bản có thể đọc bằng editor rồi kết luận đã loại hết thông tin nhạy cảm. Nếu cần phân tích nhị phân hoặc hiểu cấu trúc profile, chọn người và công cụ phù hợp trước khi đưa nó ra ngoài phạm vi nội bộ.
+Do not open a binary profile in a text editor and assume no sensitive information remains. Where binary analysis or specialized viewers are needed, engage authorized reviewers and tools before external sharing.
 
-Quyết định thu thêm nên được mô tả bằng câu cụ thể: “Cần quan sát CPU của process Agent trong khoảng tái hiện để phân biệt busy loop với tải check tăng”, thay cho “bật mọi tùy chọn để Support có đủ”.
+State additions concisely: "Need Agent process CPU profile during reproduction to distinguish a busy loop from check-load growth" instead of "enable every flag so Support has everything."
 
-### 5.3. Thu xong thì khôi phục ngay phần không còn cần
+### 5.3. Revert temporary settings immediately afterward
 
-Kết thúc cửa sổ tái hiện, tắt debug/streaming bổ sung theo phương thức đã bật và xác nhận hệ thống trở lại trạng thái dự kiến. Không chờ ticket đóng mới trả log level về trước đó.
+Once the reproduction window ends, turn off extra debug or streaming using the matching method and verify the system returns to normal state. Never wait until ticket closure to revert log levels.
 
-Nếu cần giữ debug thêm, ghi một mốc kết thúc mới và người chịu trách nhiệm. Mỗi lần kéo dài cũng cần xem lại dung lượng, rotation và tính hữu ích của dữ liệu mới.
+If debug must stay active longer, set a new deadline and owner. Each extension requires re-checking disk space, log rotation, and data usefulness.
 
-## 6. Tạo flare bằng CLI và giữ bước rà soát trước upload
+## 6. Generate flares via CLI while keeping a pre-upload review stop
 
-Flare là một gói chẩn đoán được tạo tại thời điểm cụ thể. Cần ghi rõ nó lấy từ instance nào, với flags nào, trong trạng thái nào. Có tên file ZIP chưa đủ để kết luận gói đã thu thành công mọi dữ liệu cần thiết.
+A flare is a point-in-time diagnostic bundle. Document which instance produced it, with which flags, and in what state. Merely having a ZIP filename does not prove every required file was collected cleanly.
 
-### 6.1. Chạy tương tác, quan sát kết quả và chưa xác nhận gửi
+### 6.1. Run interactively, check output, and decline immediate upload
 
-Ví dụ cho Linux:
+Linux example:
 
 ```shell
 sudo datadog-agent flare <CASE_ID>
 ```
 
-Ví dụ cho Windows với đường cài mặc định:
+Windows example with default install path:
 
 ```powershell
 & "$env:ProgramFiles\Datadog\Datadog Agent\bin\agent.exe" flare <CASE_ID>
 ```
 
-`<CASE_ID>` là chỗ giữ chỗ, phải thay bằng mã case thực tế nếu đã có; không chép nguyên dấu ngoặc vào shell. Chọn lệnh đúng nền tảng và đọc các prompt của phiên bản đang chạy. Datadog công bố các lệnh nền tảng và quy trình manual submission trong [tài liệu Agent Flare](https://docs.datadoghq.com/agent/troubleshooting/send_a_flare/).
+`<CASE_ID>` is a placeholder to replace with your real case ID if assigned; do not paste angle brackets into the shell. Pick your platform's command and read interactive prompts for your running version. Datadog documents platform commands and manual submission steps in [Agent Flare](https://docs.datadoghq.com/agent/troubleshooting/send_a_flare/).
 
-Trong quy trình cần kiểm tra archive trước khi chia sẻ:
+To enforce review before sharing:
 
-1. Chạy trong terminal tương tác và ghi mốc bắt đầu.
-2. Đọc cảnh báo, lỗi thu thập và đường dẫn archive thực tế mà CLI trả về.
-3. Tới câu hỏi xác nhận upload, chọn **không gửi**; không trả lời `y` trước khi rà soát.
-4. Kiểm tra file còn tồn tại, đưa tới nơi rà soát theo quy trình của đội.
-5. Chỉ bàn giao bản cuối đã được kiểm tra qua kênh hỗ trợ phù hợp.
+1. Run in an interactive terminal and note the start timestamp.
+2. Read any warnings, collection failures, and the exact archive path printed by the CLI.
+3. At the upload confirmation prompt, choose **do not send**; never answer `y` prior to review.
+4. Confirm the file exists and move it to the team's designated review location.
+5. Transmit only the verified final copy through the approved support channel.
 
-Có thể xem câu hỏi upload là điểm dừng để kiểm tra, nhưng đừng để thao tác đó phụ thuộc vào trí nhớ của một người đang xử lý nhiều sự cố. Ghi rõ lựa chọn “chưa gửi” trong kế hoạch thu và thông báo cho người thao tác terminal.
+The prompt acts as a review stop, yet never rely solely on muscle memory during high-stress incidents. Write "do not upload yet" explicitly into the collection plan and notify the terminal operator.
 
-### 6.2. Không hiểu nhầm `--local` thành chế độ không upload
+### 6.2. Do not mistake `--local` for a no-upload flag
 
-Trong mã nguồn CLI hiện hành, `--local` ép cách tạo flare qua tiến trình CLI; `--send` tự xác nhận gửi. Nhánh upload vẫn có thể chạy sau khi tạo local. Khi từ chối prompt upload, CLI giữ đường dẫn archive để dùng tiếp. `--profile` và `--with-stream-logs` bổ sung các loại dữ liệu tương ứng. [Mã nguồn flare command của Datadog Agent](https://raw.githubusercontent.com/DataDog/datadog-agent/main/cmd/agent/subcommands/flare/command.go).
+In current Agent CLI source code, `--local` forces flare creation through the CLI process, while `--send` auto-confirms upload. The upload branch can still execute after local creation. Declining the upload prompt preserves the archive path for manual handling. `--profile` and `--with-stream-logs` attach those respective artifacts. [Datadog Agent Flare CLI Source](https://raw.githubusercontent.com/DataDog/datadog-agent/main/cmd/agent/subcommands/flare/command.go).
 
-Vì thế, **không dùng `--local` như một cam kết dữ liệu sẽ không được gửi**. Cũng không thêm `--send` hoặc đưa tự động câu trả lời `y` vào pipeline khi quy trình yêu cầu rà soát trước upload.
+Therefore, **never rely on `--local` as a guarantee data will not be uploaded**. Nor pass `--send` or pipe `y` into scripts when policy requires pre-upload review.
 
-Đây là cách đọc hành vi từ mã nguồn hiện hành; phiên bản đã cài có thể khác. Ghi version, kiểm tra `flare --help` và đối chiếu tài liệu tương ứng trước khi chọn flags. Nếu CLI thực tế không thể giữ được điểm dừng cần thiết, dừng quy trình chia sẻ và thống nhất phương thức thu thủ công với người hỗ trợ.
+This describes current upstream CLI source behavior; your installed version may differ. Record version, run `flare --help`, and check matching docs before picking flags. If your installed CLI cannot enforce the required pause, stop and coordinate manual diagnostic collection with support.
 
-Một lệnh được gọi là “local” cũng không có nghĩa toàn bộ hoạt động của lệnh đều là xử lý offline. Phạm vi kết nối chẩn đoán và việc upload archive là hai điều cần xác định riêng.
+Calling a command "local" also does not make all its operations offline. Diagnostic connectivity checks and archive uploading are separate concerns.
 
-### 6.3. Giữ nguyên quan hệ giữa lần tạo và lần kiểm tra
+### 6.3. Keep strict identity between created and reviewed files
 
-Giả sử đã rà `flare-A.zip`, sau đó chạy lại `agent flare` và đồng ý gửi. Lần chạy sau tạo dữ liệu mới; kết quả rà file A không áp dụng tự động cho file mới.
+Suppose you reviewed `flare-A.zip`, then re-ran `agent flare` and confirmed upload. The second run creates brand-new files; your review of file A does not cover the new upload.
 
-Sau khi từ chối upload để rà, dùng luồng gửi thủ công để đính kèm **đúng bản cuối đã kiểm tra**, theo hướng dẫn Support. Nếu cần tạo flare mới vì sự cố thay đổi, đặt nó thành một lần thu mới và rà lại.
+After declining upload to inspect, use manual attachment workflows to submit **the exact reviewed final archive** per Support instructions. If incident state changes and a fresh flare is required, treat it as a separate collection and re-review it completely.
 
-Ghi nhật ký tối thiểu:
+Keep a minimal collection log:
 
 ```text
 Collection ID: COLLECT-20261130-01
-Nguồn: NODE_A / Agent chính
-Version và phương thức triển khai: đã ghi trong hồ sơ
-Bắt đầu / kết thúc thu: kèm timezone
-Lệnh và tùy chọn: không chứa credential
-Kết quả thu: thành công / thiếu một phần, mô tả rõ
-Đường dẫn nội bộ của archive gốc:
-Archive cuối để chia sẻ:
-Người rà soát và thời điểm:
-Case nhận file:
+Source: NODE_A / main Agent
+Version and deployment method: recorded in case notes
+Collection start / end: with timezone
+Command and flags (no credentials):
+Outcome: success / partial (describe gaps)
+Internal path of original archive:
+Final archive cleared for sharing:
+Reviewer and review timestamp:
+Target support case:
 ```
 
-Mẫu này là hồ sơ nội bộ được đề xuất. Không cần đưa đường dẫn máy cá nhân, thông tin không liên quan hoặc bảng ánh xạ nhạy cảm vào nội dung ticket.
+This is a recommended internal tracking record. Omit personal workstation paths, unrelated system details, or sensitive mapping tables from the external ticket.
 
-### 6.4. Đọc lỗi thu thập trước khi gửi
+### 6.4. Read collection errors before sending
 
-Nếu CLI báo không lấy được một phần dữ liệu, ghi nguyên loại lỗi đã xử lý nhạy cảm và thành phần bị thiếu. Không mô tả flare là đầy đủ chỉ vì có ZIP và exit code cuối cùng không gây chú ý.
+If the CLI warns that parts could not be gathered, record the redacted error type and missing component. Never call a flare complete simply because a ZIP exists and the command exited cleanly.
 
-Một số trường hợp cần xử lý riêng:
+Cases requiring explicit checks:
 
-| Kết quả | Việc cần xác minh |
+| Outcome | What to verify |
 | --- | --- |
-| Không tạo được archive | Quyền, đường dẫn, dung lượng và lỗi CLI trước đó |
-| Có archive nhưng thiếu logs quanh mốc lỗi | Chọn đúng thành phần, cửa sổ giữ logs và thời điểm rotation |
-| Không lấy được dữ liệu từ process đang chạy | Ghi tình trạng process và giới hạn của gói hiện có |
-| Tạo được file nhưng upload lỗi | Giữ file, lỗi gửi và phương thức bàn giao được Support xác nhận |
-| File chuyển máy bị lỗi mở | Kiểm tra truyền file, dung lượng và checksum trước khi thu lại |
+| Archive creation failed | Permissions, paths, disk space, and prior CLI errors |
+| Archive created, incident logs missing | Exact component selected, log retention window, and rotation timing |
+| Failed to query running process data | Process state and constraints of available packages |
+| File built, upload failed | Preserve file, error text, and Support-approved handoff channel |
+| Transferred file corrupted | Verify transfer mechanism, size, and checksum before re-collecting |
 
-Không mở rộng ngay quyền filesystem hoặc quyền mạng trên cả hệ thống chỉ vì một bước thu lỗi. Cần xác định chính xác thao tác và tài nguyên bị từ chối, rồi chọn cách thu phù hợp.
+Never loosen filesystem or network permissions system-wide because one collection step failed. Pinpoint the exact denied operation and resource, then choose a safe collection path.
 
-## 7. Container, Kubernetes và thu từ xa cần chọn đúng đích
+## 7. Containers, Kubernetes, and remote collection require exact targeting
 
-### 7.1. Ghi rõ namespace, pod và container
+### 7.1. Specify namespace, pod, and container
 
-Một Agent pod có thể có nhiều containers. Lệnh chạy thành công trong container mặc định chưa chắc đã thu thành phần đang lỗi. Đối chiếu cấu trúc deployment hiện tại và chọn tên container rõ ràng.
+An Agent pod can hold multiple containers. Running successfully inside the default container may miss the failing component. Check deployment manifests and target the exact container name.
 
-Ví dụ cho container Agent chính:
+Example for main Agent container:
 
 ```shell
 kubectl exec -n <DD_NAMESPACE> -it <AGENT_POD> -c <AGENT_CONTAINER> -- agent flare <CASE_ID>
 ```
 
-Ví dụ cho Cluster Agent:
+Example for Cluster Agent:
 
 ```shell
 kubectl exec -n <DD_NAMESPACE> -it <CLUSTER_AGENT_POD> -- datadog-cluster-agent flare <CASE_ID>
 ```
 
-Các placeholder phải được thay bằng giá trị đã xác minh. Nếu Cluster Agent pod có nhiều containers, bổ sung lựa chọn container phù hợp. Chọn đúng Kubernetes context trước khi chạy, và vẫn giữ bước chưa xác nhận upload nếu cần rà soát.
+Replace placeholders with verified names. If the Cluster Agent pod contains multiple containers, add `-c <CONTAINER>`. Confirm your Kubernetes context first, and still decline upload until reviewed.
 
-Datadog có hướng dẫn riêng cho dedicated containers; ví dụ process/trace có thể dùng `--local`, còn system-probe được thu qua container logs thay cho flare. [Hướng dẫn flare cho dedicated containers và Cluster Agent](https://docs.datadoghq.com/agent/troubleshooting/send_a_flare/#dedicated-containers).
+Datadog documents dedicated container workflows: e.g., process/trace containers may use `--local`, while `system-probe` is collected via container logs rather than flare. [Flares for Dedicated Containers and Cluster Agent](https://docs.datadoghq.com/agent/troubleshooting/send_a_flare/#dedicated-containers).
 
-Đừng chạy cả hai ví dụ chỉ vì chúng nằm cạnh nhau. Lỗi Cluster Agent không được giải thích chỉ bằng flare Node Agent; lỗi một receiver trên node cũng không tự yêu cầu flare toàn cluster.
+Do not blindly run both examples just because they sit side by side. Cluster Agent failures are not explained by Node Agent flares; single-node receiver errors do not call for cluster-wide flares.
 
-### 7.2. Sao chép đúng archive được CLI tạo
+### 7.2. Copy the exact archive created by the CLI
 
-Sau khi chưa gửi và đã biết đường dẫn thực tế, có thể chuyển file về nơi rà soát. Ví dụ dưới đây minh họa cấu trúc lệnh, không khẳng định đường dẫn file nào tồn tại:
+Once upload is declined and the printed path is known, copy the file for review. The command below shows syntax only and does not claim any path exists:
 
 ```shell
 kubectl cp -n <DD_NAMESPACE> -c <AGENT_CONTAINER> <AGENT_POD>:/actual/path/flare.zip <LOCAL_ARCHIVE_PATH>
 ```
 
-Dùng đường dẫn do lần chạy của bạn trả về, chọn lại đúng container nguồn và kiểm tra file đích mở được. Không lấy tên file từ một bài hướng dẫn cũ rồi giả định đó là archive vừa tạo.
+Use the exact path printed by your run, re-specify the right container, and verify the copied file opens intact. Never copy an outdated filename from an old guide assuming it matches your new flare.
 
-Nếu không sao chép được, ghi lỗi công cụ/quyền và phối hợp cách lấy file được hỗ trợ. Chạy lặp flare để thử tên file khác có thể tạo thêm nhiều bản chưa được quản lý mà vẫn chưa giải quyết nguyên nhân truyền file.
+If copy fails, record tool/permission errors and arrange a supported extraction path. Repeatedly running flare to try different filenames only litters un-managed archives without fixing file transfer.
 
-### 7.3. Fleet Automation là một luồng gửi từ xa
+### 7.3. Fleet Automation is a remote upload workflow
 
-Luồng remote flare phụ thuộc Fleet Automation và Remote Configuration; quyền `Agent Flare Collection` điều khiển thao tác thu flare từ xa. [Thiết lập Remote Configuration cho Agent](https://docs.datadoghq.com/agent/guide/setup_remote_config/), [quyền trong Fleet Automation](https://docs.datadoghq.com/agent/fleet_automation/access_control/).
+Remote flares rely on Fleet Automation and Remote Configuration; the `Agent Flare Collection` permission governs remote flare triggers. [Setup Remote Configuration](https://docs.datadoghq.com/agent/guide/setup_remote_config/), [Fleet Automation Access Control](https://docs.datadoghq.com/agent/fleet_automation/access_control/).
 
-Đừng coi việc thấy một host trong danh sách là bằng chứng mọi điều kiện remote collection đã sẵn sàng. Đối chiếu tính năng, site, phiên bản và quyền theo tài liệu của môi trường đang dùng.
+Seeing a host listed does not prove all remote-collection prerequisites are met. Verify feature flags, site, versions, and RBAC against environment docs.
 
-Một hành động gửi từ xa không mặc định cung cấp cùng điểm dừng rà archive như quy trình CLI tương tác ở trên. Nếu đội cần xem từng file trước chia sẻ, chọn phương thức tạo và bàn giao thủ công có thể đáp ứng yêu cầu đó trước khi kích hoạt luồng gửi.
+Remote submission does not automatically provide the same pre-upload local review pause as interactive CLI runs. If policy mandates file-by-file inspection before sharing, use manual generation and handoff rather than triggering remote upload.
 
-Với môi trường có hạn chế kênh hỗ trợ theo site, dùng hướng dẫn tương ứng của Datadog; không đổi site chỉ để làm cho nút gửi hoạt động. Người điều tra cần biết luồng nào đã dùng, ai thực hiện và dữ liệu đi tới case nào.
+In site-restricted support setups, follow matching Datadog instructions; never change sites just to make an upload button work. Investigators must track which path ran, who triggered it, and which case received the data.
 
-## 8. Rà soát archive theo hai vòng: cấu trúc và nội dung
+## 8. Review archives in two passes: structure and content
 
-Vòng thứ nhất xác minh gói có đúng nguồn và đủ dữ liệu phục vụ câu hỏi. Vòng thứ hai xem những dữ liệu đó có phù hợp để chia sẻ không. Nếu chỉ tìm secrets mà không kiểm tra nguồn, bạn có thể gửi một file rất sạch nhưng từ nhầm pod hoặc từ sau khi lỗi đã hết.
+Pass one checks that the bundle came from the right source and contains data answering your question. Pass two checks whether contents are safe to share. Scanning only for secrets without verifying source risks sending a spotless archive from the wrong pod or from after the outage ended.
 
-### 8.1. Kiểm tra cấu trúc trước khi đọc sâu
+### 8.1. Inspect structure before deep reading
 
-Làm việc trong thư mục nội bộ đã chọn, giữ bản gốc theo quy trình và tạo một bản làm việc để xem xét. Kiểm tra danh sách file, tên thành phần, cửa sổ logs, các cảnh báo collection và những file bổ sung thủ công.
+Work inside your isolated review directory, keep the untouched original per policy, and unpack a working copy. Check file inventory, component names, log timestamps, collection warnings, and any manually added attachments.
 
-Ví dụ trên Windows với file và thư mục giả định:
+Windows example with hypothetical file and directory:
 
 ```powershell
 Expand-Archive -LiteralPath 'C:\SupportReview\agent-flare.zip' -DestinationPath 'C:\SupportReview\inspect-01'
 ```
 
-`Expand-Archive` hỗ trợ giải nén ZIP bằng `LiteralPath` và `DestinationPath`. Chọn thư mục đích riêng cho mỗi lần kiểm tra; ví dụ không dùng `-Force` để ghi đè một lần rà trước. [Tài liệu Microsoft Expand-Archive](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.archive/expand-archive).
+`Expand-Archive` extracts ZIP archives via `LiteralPath` and `DestinationPath`. Use a fresh target directory per inspection; omit `-Force` here to avoid overwriting a prior review. [Microsoft Expand-Archive](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.archive/expand-archive).
 
-Không chạy script hoặc binary trong archive để “xem thử”. Nội dung cấu hình và logs là dữ liệu cần đọc, không phải một tập lệnh cần thực thi. Nếu có file hỏng hoặc không mở được bằng công cụ phù hợp, ghi rõ giới hạn thay vì bỏ qua âm thầm.
+Never execute scripts or binaries found inside an archive "to inspect them." Configs and logs are data to read, not code to run. If a file is corrupted or unreadable, document the limitation explicitly instead of skipping silently.
 
-Câu hỏi kiểm tra cấu trúc:
+Structural checklist:
 
-- Archive thuộc đúng Agent và đúng lần thu nào?
-- Timestamp trong logs có bao phủ sự cố và có timezone rõ không?
-- Thành phần cần điều tra có dữ liệu hay chỉ có file trống/lỗi collection?
-- Có file nào do người thao tác thêm bên ngoài quy trình flare không?
-- Có dữ liệu của nguồn khác nằm trong thư mục làm việc hoặc gói cuối không?
+- Does the archive match the right Agent and collection timestamp?
+- Do log timestamps cover the incident window with clear timezones?
+- Does the target component have real logs rather than empty files or errors?
+- Were any manual files placed outside standard flare structure?
+- Did unrelated source files sneak into the working folder or final bundle?
 
-### 8.2. Tìm dấu hiệu nhạy cảm mà không in giá trị ra terminal chung
+### 8.2. Search for sensitive markers without printing secrets to shared terminals
 
-Công cụ tìm kiếm văn bản giúp khoanh vùng file cần xem, nhưng không thể tự quyết định mọi thông tin có được phép chia sẻ hay chưa. Mẫu tìm kiếm sau chỉ là bước hỗ trợ, dùng khi máy có `rg`:
+Text search helps pinpoint files to inspect, yet cannot autonomously certify an archive safe to share. The pattern below is merely an aid when `rg` is available:
 
 ```powershell
 rg --files-with-matches --hidden '(?i)(api[_-]?key|password|token|authorization|client[_-]?secret|private[ _-]?key)' 'C:\SupportReview\inspect-01'
 ```
 
-Lựa chọn này yêu cầu in tên các file khớp, giúp người rà mở chúng trong nơi làm việc phù hợp mà không chủ động in cả giá trị credential ra màn hình hoặc terminal history chia sẻ. Tên file cũng có thể mang thông tin nội bộ, nên output vẫn cần được quản lý.
+Printing only matching filenames lets reviewers open files safely without echoing live credential strings into screen shares or terminal histories. Filenames themselves can expose internal info, so handle output carefully.
 
-Có kết quả khớp không chứng minh secret đã lộ: một file có thể chỉ chứa tên tham số và giá trị đã che. Không có kết quả cũng không chứng minh toàn bộ archive an toàn: dữ liệu có thể nằm trong field khác, binary, encoding khác hoặc file mà lệnh không đọc được.
+A match does not automatically mean a leak: the file may already show a scrubbed placeholder. Zero matches also does not prove the entire archive is clean: sensitive data may sit under other field names, binaries, differing encodings, or skipped files.
 
-Ngoài keywords, cần rà các đường dữ liệu theo bối cảnh:
+Beyond keywords, inspect contextually across categories:
 
-| Vị trí | Điều cần xem |
+| Location | What to inspect |
 | --- | --- |
-| URL và headers | Credential, authorization, query parameters động |
-| Log messages | Payload, email, mã khách hàng, lỗi có nội dung request |
-| Environment/configuration | Giá trị secret được resolve, connection strings, paths |
-| Metadata hạ tầng | Hostnames, IPs, account/project/cluster identifiers |
-| File bổ sung | Ảnh, command output, application logs, captures |
-| Profiles và dumps | Loại dữ liệu, công cụ đọc và người có khả năng kiểm tra |
+| URLs and headers | Credentials, authorization headers, dynamic query parameters |
+| Log messages | Payloads, emails, customer IDs, error bodies holding requests |
+| Environment/config | Resolved secret values, connection strings, internal paths |
+| Infrastructure metadata | Hostnames, IPs, account/project/cluster identifiers |
+| Manual attachments | Screenshots, CLI outputs, app logs, captures |
+| Profiles and dumps | Data classification, viewer tools, and approved reviewers |
 
-Rà cả phần đã được công cụ scrubbing xử lý. Một trường được che đúng không chứng minh các biểu diễn khác của cùng dữ liệu cũng đã được nhận diện.
+Inspect sections already touched by automated scrubbing too. One properly masked field does not guarantee every representation of that data elsewhere was caught.
 
-### 8.3. Giữ thông tin cần thiết khi tạo bản chia sẻ
+### 8.3. Preserve diagnostic value while redacting
 
-Đánh dấu mỗi thay đổi có ảnh hưởng tới cách đọc bằng chứng. Ví dụ thay hostname giữ nhãn nhất quán; loại payload ghi rõ đã loại payload; rút ngắn log ghi cửa sổ và lý do. Người nhận cần biết đâu là lỗi thật, đâu là nội dung đã được người gửi chỉnh.
+Mark every redaction affecting how evidence reads. Note consistent host replacements; note removed payloads; note truncated log windows and reasons. Recipients must know what came from live logs versus what reviewers redacted.
 
-Ví dụ giả về một dòng lỗi:
+Hypothetical error line example:
 
 ```text
 2026-11-30T03:14:27Z component=logs-agent host=NODE_A
@@ -406,169 +406,169 @@ endpoint=PROXY_A:8443 error="connect timeout" attempt=3
 customer=<REDACTED_CUSTOMER> query=<REMOVED_QUERY_VALUES>
 ```
 
-Dòng này vẫn giữ thời gian, thành phần, quan hệ host/đích và loại lỗi. Nếu mục tiêu là phân tích timeout, các phần đó quan trọng hơn định danh khách hàng thật.
+This line retains timestamp, component, host/destination relationship, and error type. For timeout analysis, those details matter far more than real customer IDs.
 
-Nếu câu hỏi liên quan DNS hoặc certificate hostname, thay toàn bộ đích bằng một nhãn có thể làm mất bằng chứng cần thiết. Nêu giới hạn và trao đổi trường tối thiểu cần giữ; không hứa đã giữ đủ mọi chi tiết chỉ vì dòng còn trông giống log.
+If the question involves DNS or certificate hostnames, replacing the entire destination with an opaque label can erase vital evidence. Note that limitation and agree on minimal required fields; never claim all diagnostic fidelity survived if key hostnames were stripped.
 
-Không sửa binary/profile bằng cách thay chuỗi ngẫu nhiên rồi nén lại. Nếu không có cách xử lý phù hợp, loại file đó khỏi bản chia sẻ và ghi phần bằng chứng còn thiếu, hoặc thống nhất cách chia sẻ được kiểm soát hơn với người có trách nhiệm.
+Never edit binary profiles by replacing strings randomly and re-zipping. If no safe redaction exists, exclude that file and document the missing evidence, or arrange an approved restricted sharing channel.
 
-### 8.4. Rà lại chính archive cuối
+### 8.4. Re-inspect the exact final archive
 
-Sau khi chỉnh bản làm việc và đóng gói, mở lại archive cuối vào một thư mục kiểm tra riêng. Xác minh nội dung thực sự bên trong, không chỉ nhìn thư mục nguồn đã xử lý. Một file gốc bị thêm nhầm hoặc một bản cũ cùng tên có thể xuất hiện ở bước đóng gói.
+After editing the working copy and re-archiving, extract that final ZIP into another fresh folder. Inspect what is actually packaged inside rather than trusting the staging folder. Accidental inclusion of an original copy or stale file happens easily during zipping.
 
-Đừng đặt bản gốc bên trong thư mục sẽ được nén làm bản chia sẻ. Tách đường dẫn và tên file đủ rõ để thao tác đính kèm không dựa vào việc nhớ “bản mới nhất”.
+Never store the unredacted original inside the folder being compressed. Keep paths and filenames unmistakable so attachment never relies on guessing "latest."
 
-Có thể ghi SHA-256 của file cuối:
+You can record the SHA-256 hash of the final bundle:
 
 ```powershell
 Get-FileHash -LiteralPath 'C:\SupportReview\flare-reviewed-01.zip' -Algorithm SHA256
 ```
 
-Microsoft mô tả `Get-FileHash` tính hash từ nội dung file. Hash giúp đối chiếu file đã rà với file được sao chép hoặc bàn giao; nó không xác nhận nội dung đã được che dữ liệu đúng. [Tài liệu Microsoft Get-FileHash](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.utility/get-filehash).
+Microsoft documents `Get-FileHash` as computing file hashes from contents. Hashes verify that the transmitted file matches the reviewed file; they do not verify that contents were properly redacted. [Microsoft Get-FileHash](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.utility/get-filehash).
 
-Nếu file còn thay đổi sau khi ghi hash, cần rà phần thay đổi và ghi lại hash mới. Không dùng hash của bản gốc để mô tả bản đã xử lý; hai file có nội dung khác nhau phải được quản lý như hai artifact khác nhau.
+If anything edits the archive after hashing, re-review the change and recompute the hash. Never cite the original file's hash to describe a redacted copy; two files with different contents are distinct artifacts.
 
-## 9. Bàn giao để người nhận có thể điều tra ngay
+## 9. Hand off so recipients can investigate immediately
 
-Một gói đã rà cần đi cùng mô tả ngắn về sự cố, câu hỏi còn mở và giới hạn bằng chứng. Không để người nhận phải suy mục tiêu từ hàng nghìn dòng logs hoặc tự đoán timezone của ảnh chụp.
+A reviewed bundle should travel with a concise incident summary, open questions, and evidence limits. Do not force recipients to reverse-engineer your goal from thousands of log lines or guess screenshot timezones.
 
-### 9.1. Mẫu nội dung case
+### 9.1. Case handoff template
 
 ```text
-Triệu chứng:
-Logs của service checkout-api trên NODE_A không xuất hiện trong cửa sổ đã ghi.
-Metrics cùng node vẫn cập nhật.
+Symptom:
+Logs for service checkout-api on NODE_A do not appear in the recorded window.
+Metrics from the same node continue updating.
 
-Thời gian:
-Khoảng lỗi: 2026-11-30 03:10–03:25 UTC.
-Thu diagnostic/flare: 03:18–03:21 UTC, trong lúc lỗi còn tái hiện.
+Timeline:
+Outage window: 2026-11-30 03:10–03:25 UTC.
+Diagnostics/flare collected: 03:18–03:21 UTC while issue was reproducing.
 
-Nguồn và phiên bản:
-Agent chính trên NODE_A; ghi version, nền tảng và cách triển khai.
-Site và môi trường: ghi giá trị đã được xác nhận.
+Source and versions:
+Main Agent on NODE_A; record version, OS/platform, and deployment method.
+Site and environment: record confirmed values.
 
-Thay đổi gần sự cố:
-Có thay đổi proxy lúc 03:05 UTC; chưa kết luận đây là nguyên nhân.
+Recent changes:
+Proxy change occurred at 03:05 UTC; not yet confirmed as root cause.
 
-Bằng chứng gửi:
-Bản flare đã rà, status cần thiết và một log excerpt có timezone.
-Host/proxy đã đổi thành nhãn nhất quán.
-Không gửi payload ứng dụng và bảng ánh xạ nội bộ.
+Evidence attached:
+Reviewed flare, required status excerpts, and one timezone-tagged log excerpt.
+Host/proxy replaced with consistent labels.
+App payloads and internal mapping tables omitted.
 
-Điều đã kiểm tra:
-Status ghi retry; lỗi timeout nằm trong cửa sổ sự cố.
-Mô tả kết quả diagnostic thực tế, không suy từ triệu chứng.
+Checks already run:
+Status logs retries; timeout errors occur inside the outage window.
+Describe actual diagnostic output without inferring beyond it.
 
-Câu hỏi cần hỗ trợ:
-Cần phân biệt cấu hình proxy với đường kết nối logs intake.
+Support question:
+Need help distinguishing proxy config from logs-intake connectivity.
 
-Giới hạn:
-Không có diagnostic của các nodes khác.
-Chưa có bằng chứng đủ để quy lỗi cho backend hoặc kết luận mất dữ liệu vĩnh viễn.
+Limitations:
+No diagnostics from other nodes.
+Insufficient evidence to blame backend or conclude permanent data loss.
 ```
 
-Đây là tình huống giả để minh họa cách bàn giao. Khi áp dụng, thay bằng kết quả quan sát thực tế; không giữ một câu “đã kiểm tra” chỉ vì nó có trong mẫu.
+This scenario is hypothetical to illustrate handoff structure. In practice, populate only actual observations; never leave a "checked" line just because it sits in a template.
 
-### 9.2. Gửi đúng nơi và ghi nhận kết quả
+### 9.2. Deliver to the right destination and confirm receipt
 
-Đối chiếu case, organization/site, người nhận và phương thức đính kèm theo hướng dẫn Support đang dùng. Đường dẫn file hoặc tên một room hỗ trợ không tự chứng minh người nhận đúng hoặc có quyền xem nội dung.
+Verify case ID, organization/site, recipient, and upload method per Support workflow. A local file path or chat room name does not confirm the right recipient has access or received it.
 
-Trước khi gửi, xác nhận file được chọn là bản đã rà cuối. Sau khi gửi, ghi thời gian, tên artifact và xác nhận nhận file. Chỉ có lệnh chạy xong hoặc tiến trình upload kết thúc chưa chứng minh người hỗ trợ đã có đủ dữ liệu để mở và điều tra.
+Before sending, confirm the selected file is the final reviewed copy. After sending, record timestamp, artifact filename, and delivery confirmation. A CLI or upload progress bar finishing does not prove Support can open and inspect the archive.
 
-Nếu upload thất bại, giữ archive và lỗi tương ứng. Khi chuyển sang kênh khác, dùng đúng bản đã kiểm tra; không lấy nhanh một file cùng tên trong thư mục tạm mà chưa đối chiếu.
+If upload fails, keep the exact reviewed archive and error text. When switching channels, transmit that exact reviewed file rather than grabbing an unverified temp file.
 
-### 9.3. Ghi kết luận theo mức bằng chứng
+### 9.3. Frame conclusions strictly by evidence level
 
-Một flare có timeout không tự chứng minh Datadog intake đang lỗi. Một diagnostic thành công sau khi restart cũng không phủ nhận lỗi xảy ra trước đó. Giữ riêng ba nội dung: điều đã quan sát, điều suy ra và điều còn cần xác minh.
+A flare showing timeouts does not prove Datadog intake is down. A clean diagnostic after restarting does not disprove prior errors. Separate observations, inferences, and open unknowns.
 
-Ví dụ:
+Example:
 
-| Loại phát biểu | Cách viết |
+| Statement type | Phrasing |
 | --- | --- |
-| Quan sát | Logs Agent ghi timeout tới đích đã chỉ định lúc 03:14 UTC |
-| Giả thuyết | Thay đổi proxy trước đó có thể liên quan |
-| Chưa biết | Chưa có phép thử phân biệt firewall, proxy và DNS ở thời điểm lỗi |
-| Bước tiếp theo | Thu một phép thử phù hợp từ đúng nguồn khi lỗi tái hiện |
+| Observation | Logs Agent recorded timeout to designated target at 03:14 UTC |
+| Hypothesis | Preceding proxy change may be related |
+| Unknown | No test yet distinguishing firewall, proxy, and DNS at failure time |
+| Next step | Run scoped test from the exact source if the error recurs |
 
-Cách ghi này giúp ticket tiếp tục được điều tra ngay cả khi người trực đã đổi ca.
+This phrasing lets investigation continue seamlessly across on-call handoffs.
 
-## 10. Những tình huống thường làm giảm chất lượng bằng chứng
+## 10. Scenarios that commonly degrade evidence quality
 
-### 10.1. Debug đã bật nhưng logs cần thiết bị rotation
+### 10.1. Debug enabled, yet required logs rolled over
 
-Đội bật debug rộng rồi chờ lâu mới thu file. Archive cuối có nhiều dòng mới nhưng mất đoạn lỗi ban đầu. Vấn đề là kế hoạch thời gian và dung lượng, không phải cứ tạo flare mới là khôi phục được dữ liệu cũ.
+The team enabled broad debug logging and waited too long to collect. The final archive holds plenty of recent lines while missing the original outage. This is a timing and disk-budget planning flaw; generating another flare cannot recover rotated-away logs.
 
-Đặt cửa sổ thu rõ, theo dõi log volume và chuyển bằng chứng cần thiết tới nơi giữ phù hợp trong lúc còn tồn tại. Ghi phần đã mất; không ghép một đoạn tái hiện khác rồi mô tả như lần lỗi đầu tiên.
+Set tight capture windows, watch log growth, and copy critical evidence out while it exists. Note lost intervals clearly rather than pasting a later synthetic reproduction as if it were the original incident.
 
-### 10.2. Flare lấy nhầm thành phần trong pod
+### 10.2. Flare taken from the wrong container in a pod
 
-Ứng dụng thiếu traces nhưng flare chỉ có Agent chính, còn dedicated Trace Agent là container khác. Người nhận không thấy lỗi receiver và khó phân biệt tracer với Agent.
+The app lacks traces, yet the flare came only from the main Agent while a dedicated Trace Agent ran in a sibling container. Recipients see zero receiver logs and cannot separate tracer issues from Agent issues.
 
-Đối chiếu đường gửi từ application instance tới receiver cụ thể, rồi thu đúng thành phần theo deployment. Chỉ mở rộng sang Node/Cluster Agent khác khi có câu hỏi về đường đó.
+Trace the delivery path from app instance to its exact receiver container, then collect from that component per deployment structure. Expand to Node/Cluster Agents only when questions reach those layers.
 
-### 10.3. Rà kỹ archive nhưng đính kèm thêm raw log chưa kiểm tra
+### 10.3. Thoroughly reviewed flare paired with unreviewed raw app log
 
-Flare đã được xử lý, nhưng người gửi đính kèm thêm một log ứng dụng để minh họa. Log này có request URL và customer identifier chưa được xem xét.
+The flare passed careful redaction, yet the sender attached an extra raw app log to illustrate an error. That raw log held unredacted request URLs and customer IDs.
 
-Đưa tất cả attachments vào cùng quy trình rà. Một gói đã kiểm tra không tạo ra đảm bảo cho file được thêm sau. Nếu bổ sung dữ liệu trong một trao đổi tiếp theo, xem đó là một lần bàn giao mới.
+Put every single attachment through the exact same review pipeline. A clean flare grants no exemption to files added alongside it. Treat any follow-up attachment as a fresh handoff requiring full review.
 
-### 10.4. Che quá nhiều khiến không thể phân biệt hai giả thuyết
+### 10.4. Over-redaction prevents distinguishing two hypotheses
 
-Cả proxy, hostname và certificate name đều bị thay thành cùng nhãn `REDACTED`. Support không còn biết hai dòng đang nói tới một hay nhiều đích.
+Proxy, target hostname, and certificate CN were all replaced with identical `REDACTED` strings. Support can no longer tell whether two log lines refer to the same endpoint or two different ones.
 
-Dùng nhãn có quan hệ nhất quán và giữ port, loại lỗi, timestamp theo mục tiêu điều tra. Nếu phải bỏ một trường quan trọng, ghi giới hạn để người nhận biết cần đặt câu hỏi nào tiếp theo.
+Use consistent relational placeholders and preserve ports, error messages, and timestamps per investigation goal. If sensitive constraints force stripping a key field, document that limit so responders know what follow-up question to ask.
 
-### 10.5. Archive bị thay sau khi người khác đã phê duyệt nội bộ
+### 10.5. Archive modified after internal approval
 
-Một người rà bản A, người khác thêm profile rồi dùng cùng tên file. Hồ sơ nói “đã rà” nhưng không còn chỉ tới cùng nội dung.
+Person A reviewed version A; person B added a profile afterward and saved over the same filename. Ticket records say "reviewed," yet no longer describe the file transmitted.
 
-Tạo phiên bản artifact mới và rà phần mới cùng gói cuối. Dùng tên, mốc thời gian và hash để đối chiếu nội dung, không dùng việc file có cùng tên như bằng chứng đồng nhất.
+Version new artifacts distinctly and re-review additions plus the final re-packed archive. Match contents via filenames, timestamps, and hashes rather than trusting matching filenames.
 
-## 11. Bài thực hành: thu đủ bằng chứng, giữ một ranh giới chia sẻ rõ ràng
+## 11. Lab exercise: gather sufficient evidence with clear sharing boundaries
 
-Thực hành trong môi trường kiểm thử có Agent và dữ liệu giả. Nếu chưa có môi trường để chạy lệnh, có thể thực hành phần lập kế hoạch và rà một gói mẫu nội bộ đã chuẩn bị cho học tập; không dùng archive sản xuất để thay thế chỉ vì dễ lấy.
+Practice inside a test environment using an Agent and synthetic data. If lacking a live environment, practice planning and reviewing a synthetic training bundle; never grab a production archive purely out of convenience.
 
-### 11.1. Đề bài
+### 11.1. Prompt
 
-Service `checkout-demo` vẫn phục vụ, nhưng một nguồn logs trên `NODE_A` xuất hiện chậm sau thay đổi proxy. Metrics tiếp tục cập nhật. Bạn cần bàn giao bằng chứng cho một người hỗ trợ khác mà không đưa credentials, định danh người dùng hoặc payload thật vào bản chia sẻ.
+Service `checkout-demo` remains up, yet one log source on `NODE_A` shows delayed delivery after a proxy change. Metrics continue updating. You need to hand off evidence to another responder without leaking credentials, user IDs, or real payloads in the shared package.
 
-Sản phẩm thực hành gồm một hồ sơ thu, một bản bằng chứng đã rà và nội dung case ngắn. Không cần upload ra ngoài để hoàn thành bài tập.
+Deliverables include a collection log, a reviewed evidence bundle, and a concise case summary. You do not need to upload anything externally to finish the exercise.
 
-### 11.2. Thực hiện theo thứ tự
+### 11.2. Step-by-step execution
 
-1. Viết triệu chứng, cửa sổ sự cố, timezone, nguồn và giả thuyết còn mở.
-2. Ghi version, lấy status và xem help của diagnostic/flare trên Agent được chọn.
-3. Lập danh sách dữ liệu có thể đi vào gói; chọn cách thay thế giữ được quan hệ giữa host và proxy.
-4. Chỉ thu diagnostic hoặc debug bổ sung nếu status hiện có chưa trả lời câu hỏi.
-5. Nếu bật debug, ghi mức ban đầu, cửa sổ thu và cách khôi phục; kết thúc thu thì khôi phục.
-6. Tạo flare qua luồng có thể giữ điểm dừng trước upload; không dùng tự xác nhận gửi.
-7. Rà cấu trúc, logs, cấu hình, metadata và mọi file bổ sung.
-8. Tạo bản chia sẻ, mở lại archive cuối và đối chiếu các thay đổi.
-9. Ghi hash nếu dùng để quản lý bàn giao; soạn case nêu rõ quan sát và giới hạn.
-10. Kiểm tra lại trạng thái Agent và những thay đổi debug sau thực hành.
+1. Write the symptom, outage window, timezone, source, and open hypotheses.
+2. Record version, collect `status`, and read `diagnose`/`flare` help on the chosen Agent.
+3. List what data could enter the archive; design placeholders preserving host–proxy relationships.
+4. Collect extra diagnostics or debug only if current `status` leaves questions unanswered.
+5. If enabling debug, log baseline level, capture window, and revert steps; revert immediately when done.
+6. Run flare via a path preserving a pre-upload pause; never auto-confirm upload.
+7. Inspect archive structure, logs, config, metadata, and every attachment.
+8. Build the redacted share copy, unpack the final archive elsewhere, and verify every edit.
+9. Record SHA-256 hash if used for handoff tracking; draft the case note stating observations and limits.
+10. Re-check Agent status and temporary debug settings post-exercise.
 
-Không cần tạo lỗi trên toàn hệ thống để có một bài thực hành. Một phép thử có kiểm soát với dữ liệu giả và một instance đại diện đủ để học cách thu, rà và bàn giao.
+You do not need to break an entire cluster to practice. One controlled test with synthetic data on one representative instance teaches collection, review, and handoff cleanly.
 
-### 11.3. Tiêu chí hoàn thành
+### 11.3. Completion criteria
 
-| Tiêu chí | Bằng chứng người học cần trình bày |
+| Criterion | Evidence to present |
 | --- | --- |
-| Đúng phạm vi | Chỉ rõ nguồn, thành phần, thời gian và mục tiêu điều tra |
-| Đúng công cụ | Giải thích vì sao chọn status, diagnose, logs hoặc flare |
-| Rà trước chia sẻ | Nêu loại dữ liệu đã xem và giới hạn của scrubbing/tìm kiếm |
-| Giữ giá trị chẩn đoán | Còn timeline, loại lỗi và quan hệ nguồn/đích cần thiết |
-| Đúng file cuối | Archive đã mở lại, tên/version và hash nếu có khớp hồ sơ |
-| Khôi phục vận hành | Debug và cấu hình tạm đã trở về trạng thái dự kiến |
-| Bàn giao rõ | Người nhận biết điều đã thấy, điều chưa biết và bước cần hỗ trợ |
+| Right scope | Identifies source, component, timestamps, and investigation goal |
+| Right tools | Explains why status, diagnose, logs, or flare were selected |
+| Pre-share review | Lists inspected data types and scrubbing/search limitations |
+| Preserved value | Retains timeline, error class, and required source/target links |
+| Verified final file | Unpacked final archive; name/version/hash match records |
+| Restored operations | Debug and temp settings confirmed reverted |
+| Clear handoff | Recipient knows observations, unknowns, and needed next steps |
 
-Nếu chưa giải thích được `--local` khác quyết định upload ở đâu, hoặc chưa biết file nào thực sự đã được rà, tiếp tục phần lập quy trình trước khi thực hiện một lần gửi thật.
+If you cannot yet explain how `--local` differs from upload decisions, or cannot tell which exact file was reviewed, revisit the workflow steps before running any live transmission.
 
-## 12. Kết thúc thu thập và quản lý dữ liệu còn lại
+## 12. Conclude collection and manage leftover artifacts
 
-Sau bàn giao, xác nhận những thay đổi tạm không tiếp tục tạo dữ liệu ngoài kế hoạch. Kiểm tra log level, cấu hình tracer, các phiên stream/capture và những deployment settings đã thay đổi. Ghi kết quả vào hồ sơ sự cố để ca trực sau không phải đoán.
+After handoff, confirm temporary overrides do not continue emitting unplanned data. Verify log levels, tracer settings, stream/capture sessions, and modified deployment specs. Record those checks in the incident log so the next shift never has to guess.
 
-Quản lý bản gốc, bản làm việc, bản cuối và các bản sao theo quy định lưu giữ của đội. Xác định file nào còn cần cho case đang mở và file nào đã hết mục đích; không để thư mục tạm trở thành kho diagnostic không có owner. Việc dọn file phải theo phạm vi đã xác minh, tránh xóa bằng mẫu tên rộng khi có nhiều lần thu.
+Manage originals, working folders, final bundles, and copies per team retention policy. Identify which files remain needed for active cases and which can be purged; never let temporary folders turn into unowned diagnostic dumps. Clean up strictly by verified paths rather than broad wildcard deletes across multiple captures.
 
-Nếu trong quá trình rà phát hiện credential thật đã đi tới nơi không phù hợp, dừng việc chia sẻ tiếp bản đó và báo người chịu trách nhiệm theo quy trình xử lý của tổ chức. Chỉ xóa một chuỗi trong lần gửi tiếp theo không làm thay đổi những bản đã được chia sẻ trước đó.
+If review ever discovers a real credential already left internal boundaries, halt further distribution of that bundle and alert responsible owners per your organization's security incident process. Scrubbing a string in the next upload does not retract previously shared copies.
 
-Một lần thu hoàn chỉnh giúp người nhận nối được câu hỏi với đúng bằng chứng và biết giới hạn của nó. Giá trị của flare nằm ở dữ liệu cần thiết, thời gian đúng, nguồn đúng và bản bàn giao đã được kiểm tra.
+A complete collection lets recipients connect your exact question to exact evidence while understanding its bounds. The value of a flare rests on relevant data, accurate timing, exact source targeting, and a verified handoff.

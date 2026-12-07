@@ -1,78 +1,78 @@
-# Phân biệt registry lấy mẫu chủ động với registry gửi dữ liệu định kỳ
+# Distinguishing Active Sampling Registries from Periodic Push Registries
 
-Micrometer cung cấp API instrumentation thống nhất, nhưng cách dữ liệu rời khỏi ứng dụng phụ thuộc vào loại registry và backend. Với mô hình **pull**, hệ thống giám sát chủ động gọi endpoint của ứng dụng để lấy số đo theo chu kỳ scrape. Với mô hình **push**, ứng dụng hoặc registry chủ động gửi số đo đến backend theo một lịch xuất dữ liệu, thường được cấu hình bằng một khoảng thời gian step.
+Micrometer provides a unified instrumentation API, but how data leaves the application depends on the registry type and backend. With the **pull** model, the monitoring system actively calls an application endpoint to fetch measurements on a scrape interval. With the **push** model, the application or registry actively sends measurements to the backend on an export schedule, typically configured with a step interval.
 
-Hai mô hình khác nhau về hướng kết nối, thời điểm thu thập, cách xử lý khi mất kết nối và ngữ nghĩa của số liệu theo thời gian. Hiểu rõ khác biệt này giúp chọn đúng registry, đặt chu kỳ phù hợp và tránh tính tốc độ sai từ dữ liệu đã được tổng hợp theo từng khoảng.
+The two models differ in connection direction, collection timing, failure handling, and the semantics of metrics over time. Understanding these differences helps you choose the right registry, set appropriate intervals, and avoid computing incorrect rates from interval-aggregated data.
 
-## Hai luồng thu thập dữ liệu
+## Two data collection flows
 
-Trong cả hai mô hình, mã nghiệp vụ vẫn ghi nhận số đo qua `Counter`, `Timer`, `Gauge` hoặc `DistributionSummary`. Khác biệt nằm ở cách registry cung cấp dữ liệu cho hệ thống giám sát.
+In both models, business code still records measurements via `Counter`, `Timer`, `Gauge`, or `DistributionSummary`. The difference lies in how the registry delivers data to the monitoring system.
 
 ```mermaid
 flowchart TD
-    subgraph Pull[Pull - hệ thống giám sát lấy mẫu]
-        A[Ứng dụng Java] --> B[Micrometer MeterRegistry]
-        B --> C[Endpoint scrape]
-        D[Prometheus hoặc scraper] -->|HTTP GET theo chu kỳ| C
+    subgraph Pull[Pull - monitoring system scrapes]
+        A[Java application] --> B[Micrometer MeterRegistry]
+        B --> C[Scrape endpoint]
+        D[Prometheus or scraper] -->|Periodic HTTP GET| C
         D --> E[Time-series database]
     end
-    subgraph Push[Push - ứng dụng gửi định kỳ]
-        F[Ứng dụng Java] --> G[Micrometer Step/Push Registry]
-        G --> H[Publisher theo chu kỳ]
-        H -->|Gửi metric| I[Backend nhận dữ liệu]
+    subgraph Push[Push - application sends periodically]
+        F[Java application] --> G[Micrometer Step/Push Registry]
+        G --> H[Periodic publisher]
+        H -->|Send metrics| I[Receiving backend]
         I --> J[Time-series database]
     end
 ```
 
-### Pull: backend chủ động scrape
+### Pull: backend actively scrapes
 
-Ứng dụng mở một endpoint chứa metric. Prometheus hoặc một scraper tương thích định kỳ gửi HTTP request đến endpoint đó, đọc toàn bộ số đo được registry cung cấp rồi lưu thành các chuỗi thời gian.
+The application exposes an endpoint containing metrics. Prometheus or a compatible scraper periodically sends HTTP requests to that endpoint, reads all measurements provided by the registry, and stores them as time series.
 
-Trong mô hình này:
+In this model:
 
-- Ứng dụng không cần biết chính xác thời điểm scraper sẽ gọi endpoint.
-- Backend kiểm soát danh sách target, chu kỳ scrape và timeout.
-- Registry cung cấp giá trị hiện tại của meter khi endpoint được đọc.
-- Nếu một lần scrape thất bại, backend thường ghi nhận trạng thái scrape lỗi hoặc bỏ lỡ mẫu ở thời điểm đó; lần scrape tiếp theo có thể lấy được dữ liệu mới.
+- The application does not need to know the exact moment the scraper will call the endpoint.
+- The backend controls the target list, scrape interval, and timeout.
+- The registry provides the current values of meters when the endpoint is read.
+- If a scrape fails, the backend typically records a failed scrape status or misses the sample at that point in time; the next scrape can retrieve new data.
 
-Prometheus là ví dụ phổ biến của mô hình pull. Với Spring Boot Actuator và Prometheus registry, endpoint thường dùng là `/actuator/prometheus`.
+Prometheus is a common example of the pull model. With Spring Boot Actuator and the Prometheus registry, the commonly used endpoint is `/actuator/prometheus`.
 
-### Push: ứng dụng chủ động gửi metric
+### Push: application actively sends metrics
 
-Với registry kiểu push, ứng dụng giữ cấu hình kết nối đến backend và publisher gửi metric theo lịch. Nhiều registry push của Micrometer sử dụng cơ chế step: số liệu được tổng hợp trong một khoảng, sau đó được xuất khi khoảng đó kết thúc hoặc theo chu kỳ publisher.
+With a push registry, the application holds connection configuration to the backend and a publisher sends metrics on a schedule. Many Micrometer push registries use a step mechanism: measurements are aggregated over an interval, then exported when that interval ends or according to the publisher schedule.
 
-Trong mô hình này:
+In this model:
 
-- Ứng dụng chủ động mở kết nối ra hệ thống nhận dữ liệu.
-- Chu kỳ xuất thường do cấu hình registry quyết định.
-- Backend không cần scrape trực tiếp từng instance của ứng dụng.
-- Khi gửi thất bại, việc retry, buffering, bỏ mẫu hoặc phục hồi dữ liệu phụ thuộc registry và backend cụ thể.
+- The application actively opens outbound connections to the data-receiving system.
+- The export interval is usually determined by the registry configuration.
+- The backend does not need to scrape each application instance directly.
+- When sending fails, retry, buffering, sample dropping, or data recovery depends on the specific registry and backend.
 
-Các registry gửi dữ liệu đến dịch vụ giám sát như Datadog hoặc một hệ thống nhận OTLP có thể hoạt động theo mô hình push. Hãy kiểm tra tài liệu registry tương ứng để biết dữ liệu được gửi theo step, theo batch hay theo cơ chế khác.
+Registries that send data to monitoring services such as Datadog or an OTLP receiver can operate in a push model. Check the documentation of the corresponding registry to see whether data is sent by step, by batch, or by another mechanism.
 
-Không phải mọi `MeterRegistry` đều thuộc một trong hai mô hình. `SimpleMeterRegistry` chỉ giữ số liệu trong bộ nhớ của tiến trình, không mở endpoint scrape và cũng không tự gửi dữ liệu đến backend. Nó hữu ích cho unit test hoặc ví dụ độc lập. `CompositeMeterRegistry` cũng không tự quyết định pull hay push; nó chuyển tiếp meter đến các registry con, và mỗi registry con giữ cơ chế xuất riêng.
+Not every `MeterRegistry` belongs to one of these two models. `SimpleMeterRegistry` only keeps measurements in process memory, neither exposing a scrape endpoint nor automatically sending data to a backend. It is useful for unit tests or standalone examples. `CompositeMeterRegistry` also does not decide pull or push by itself; it forwards meters to child registries, and each child registry retains its own export mechanism.
 
-## Phân biệt thời điểm ghi nhận và thời điểm thu thập
+## Distinguishing recording time from collection time
 
-Instrumentation ghi nhận sự kiện khi nghiệp vụ xảy ra. Việc scrape hoặc push chỉ quyết định lúc số liệu được chuyển đến hệ thống giám sát.
+Instrumentation records events when business operations occur. Scraping or pushing only determines when measurements are transferred to the monitoring system.
 
-Ví dụ, một request hoàn tất ở giây thứ 7:
+For example, a request completes at second 7:
 
-| Thời điểm | Sự kiện |
+| Time | Event |
 |---:|---|
-| 0 giây | Bắt đầu một khoảng quan sát |
-| 7 giây | Request hoàn tất; `Timer` ghi nhận count và duration |
-| 15 giây | Scraper pull lấy mẫu endpoint |
-| 30 giây | Publisher push kết thúc step 0–30 giây và gửi dữ liệu của step đó |
-| 45 giây | Lần scrape tiếp theo nếu chu kỳ pull là 30 giây tính từ giây 15 |
+| 0s | An observation interval starts |
+| 7s | Request completes; `Timer` records count and duration |
+| 15s | Pull scraper samples the endpoint |
+| 30s | Push publisher finishes the 0–30s step and sends that step's data |
+| 45s | Next scrape if the pull interval is 30 seconds starting from second 15 |
 
-Trong ví dụ, sự kiện được ghi nhận ở giây 7 nhưng dữ liệu chỉ đến backend khi có lần thu thập phù hợp. Với pull, thời điểm lấy mẫu phụ thuộc lịch scraper. Với push theo step, publisher thường gửi số liệu đã tổng hợp khi step kết thúc. Thời điểm backend nhận và lưu dữ liệu còn có thể muộn hơn do mạng và xử lý ingest.
+In the example, the event is recorded at second 7, but the data reaches the backend only when a matching collection occurs. With pull, sampling time depends on the scraper schedule. With step-based push, the publisher usually sends aggregated measurements when the step ends. The time the backend receives and stores data can be even later due to network and ingestion processing.
 
-Không nên dùng thời điểm backend nhận dữ liệu để suy ra chính xác thời điểm nghiệp vụ xảy ra. Metric là dữ liệu tổng hợp theo ngữ nghĩa của meter và registry; khi cần điều tra một sự kiện cụ thể, log hoặc trace có timestamp và ID tương quan phù hợp hơn.
+Do not use the time the backend receives data to infer the exact moment a business event occurred. Metrics are aggregated data according to the semantics of the meter and registry; when investigating a specific event, logs or traces with timestamps and correlation IDs are more appropriate.
 
-## Counter trong mô hình pull và push
+## Counters in pull and push models
 
-Với registry pull như Prometheus, counter thường được xuất dưới dạng giá trị tích lũy tăng dần trong vòng đời tiến trình. Backend lưu các điểm theo thời gian và có thể tính tốc độ hoặc số lượng tăng trong cửa sổ:
+With a pull registry like Prometheus, counters are typically exported as cumulative values that increase over the process lifetime. The backend stores points over time and can calculate the rate or increase over a window:
 
 ```promql
 sum by (service) (
@@ -80,21 +80,21 @@ sum by (service) (
 )
 ```
 
-Truy vấn trên minh họa cách tính request mỗi giây từ chuỗi count của Timer theo cửa sổ 5 phút. Tên metric thực tế phụ thuộc tên meter, đơn vị và quy tắc chuẩn hóa của Prometheus registry.
+The query above illustrates calculating requests per second from the Timer count series over a 5-minute window. The actual metric name depends on the meter name, unit, and normalization rules of the Prometheus registry.
 
-Với registry push kiểu step, một số implementation xuất số liệu đã tổng hợp trong từng step. Counter có thể được biểu diễn dưới dạng số tăng trong step hoặc tốc độ đã chuẩn hóa, tùy registry và backend. Không được mặc định mọi push registry đều xuất cùng một dạng dữ liệu.
+With a step-based push registry, some implementations export data already aggregated per step. A counter may be represented as the increment within the step or a normalized rate, depending on the registry and backend. Never assume all push registries export the same data format.
 
-Trước khi viết truy vấn hoặc dashboard, xác định backend đang nhận:
+Before writing queries or dashboards, determine what the backend is receiving:
 
-- Giá trị counter tích lũy từ lúc tiến trình khởi động.
-- Delta của counter trong một step.
-- Rate đã được registry tính theo đơn vị thời gian.
+- Cumulative counter value since process startup.
+- Counter delta within a step.
+- Rate already calculated by the registry per unit of time.
 
-Nếu dữ liệu đã là delta hoặc rate, áp dụng thêm phép `rate()` như với counter tích lũy có thể làm kết quả sai. Ngữ nghĩa chính xác phải lấy từ tài liệu exporter và kiểm tra trên metric thực tế.
+If the data is already a delta or rate, applying `rate()` as you would for a cumulative counter can produce incorrect results. Exact semantics must be obtained from the exporter documentation and verified against actual metrics.
 
-## Timer và phân phối thời lượng
+## Timers and duration distributions
 
-`Timer` ghi nhận số lần thực hiện và tổng thời gian, cùng histogram hoặc percentile nếu được cấu hình. Với registry pull có định dạng Prometheus, count và sum thường là các chuỗi tích lũy. Prometheus có thể dùng `rate()` để tính throughput và thời gian trung bình trong cửa sổ.
+`Timer` records execution count and total time, along with histograms or percentiles if configured. With a Prometheus-formatted pull registry, count and sum are typically cumulative series. Prometheus can use `rate()` to compute throughput and average duration over a window.
 
 ```promql
 sum by (service) (
@@ -106,21 +106,21 @@ sum by (service) (
 )
 ```
 
-Với registry push theo step, dữ liệu có thể được tổng hợp và gửi theo khoảng. Một số backend nhận count, sum hoặc percentile theo từng step; cách tính mean hoặc percentile phải phù hợp với loại giá trị được xuất. Đừng cộng các giá trị trung bình của từng instance nếu cần trung bình toàn dịch vụ; hãy dùng tổng thời gian và tổng số lần khi backend cung cấp hai đại lượng đó.
+With a step-based push registry, data may be aggregated and sent by interval. Some backends receive count, sum, or percentiles per step; the calculation of mean or percentiles must match the type of value exported. Do not average per-instance averages if you need a service-wide average; use total time and total count when the backend provides those two quantities.
 
-Percentile phía client được tính riêng trong từng tiến trình. Không thể lấy trung bình p95 của các instance để tạo p95 toàn cụm. Nếu cần percentile có thể gộp, hãy xuất histogram bucket tương thích và để backend tổng hợp theo đúng định dạng mà registry hỗ trợ.
+Client-side percentiles are computed independently in each process. You cannot average per-instance p95 values to produce a cluster-wide p95. If you need aggregatable percentiles, export compatible histogram buckets and let the backend aggregate them according to the format supported by the registry.
 
-## Gauge và giới hạn của lấy mẫu định kỳ
+## Gauges and the limits of periodic sampling
 
-Gauge phản ánh trạng thái tại thời điểm đọc, chẳng hạn độ dài queue, số kết nối đang mở hoặc bộ nhớ đang sử dụng. Cả pull và push theo chu kỳ đều có thể bỏ lỡ một biến động ngắn xảy ra giữa hai lần thu thập.
+A gauge reflects state at read time, such as queue length, open connections, or memory in use. Both periodic pull and push can miss a brief fluctuation that happens between two collections.
 
-Ví dụ, queue tăng từ 0 lên 100 rồi trở về 0 trong vòng 3 giây, trong khi scraper lấy mẫu mỗi 15 giây. Nếu không có lần scrape nào rơi vào khoảng queue đang cao, backend có thể chỉ thấy giá trị 0. Với push theo step, nếu registry chỉ xuất giá trị gauge tại thời điểm publisher đọc nó, biến động ngắn cũng có thể không xuất hiện.
+For example, a queue spikes from 0 to 100 and drops back to 0 within 3 seconds, while the scraper samples every 15 seconds. If no scrape falls within the period when the queue is high, the backend may only see 0. With step-based push, if the registry only exports the gauge value at the moment the publisher reads it, the brief spike may also not appear.
 
-Nếu cần biết mọi lần sự kiện xảy ra, hãy dùng counter hoặc timer phù hợp thay vì dựa vào gauge. Nếu cần quan sát số tác vụ còn chạy giữa các lần scrape, có thể dùng `LongTaskTimer` và chọn chu kỳ lấy mẫu đủ phù hợp; tuy nhiên một tác vụ bắt đầu và kết thúc giữa hai lần scrape vẫn có thể không được nhìn thấy ở trạng thái active.
+If you need to know every time an event occurs, use an appropriate counter or timer instead of relying on a gauge. If you need to observe the number of tasks still running between scrapes, you can use `LongTaskTimer` and choose an appropriate sampling interval; however, a task that starts and finishes between two scrapes may still not be observed in the active state.
 
-## Cấu hình pull với Spring Boot và Prometheus
+## Configuring pull with Spring Boot and Prometheus
 
-Một ứng dụng Spring Boot thường cần Actuator và Prometheus registry:
+A Spring Boot application typically needs Actuator and the Prometheus registry:
 
 ```kotlin
 dependencies {
@@ -129,19 +129,19 @@ dependencies {
 }
 ```
 
-Ví dụ `application.properties` để expose endpoint Prometheus:
+Example `application.properties` to expose the Prometheus endpoint:
 
 ```properties
 management.endpoints.web.exposure.include=health,prometheus
 ```
 
-Sau khi ứng dụng chạy, scraper truy cập endpoint:
+After the application starts, the scraper accesses the endpoint:
 
 ```text
 GET /actuator/prometheus
 ```
 
-Phía Prometheus cấu hình target và chu kỳ scrape, ví dụ:
+On the Prometheus side, configure the targets and scrape interval, for example:
 
 ```yaml
 scrape_configs:
@@ -154,13 +154,13 @@ scrape_configs:
           - checkout-2:8080
 ```
 
-`scrape_interval` thuộc cấu hình Prometheus, không phải cấu hình `MeterRegistry`. `metrics_path` cần khớp với management base path và endpoint thực tế của ứng dụng. Trong môi trường triển khai thật, cần bảo vệ endpoint bằng mạng nội bộ, xác thực hoặc chính sách truy cập phù hợp; không expose metric công khai chỉ để tiện scrape.
+`scrape_interval` belongs to the Prometheus configuration, not the `MeterRegistry` configuration. `metrics_path` must match the application's actual management base path and endpoint. In production environments, protect the endpoint using an internal network, authentication, or appropriate access policies; do not expose metrics publicly just for scrape convenience.
 
-## Cấu hình push registry theo step
+## Configuring a step-based push registry
 
-Với push registry, dependency và cấu hình phụ thuộc backend. Spring Boot thường auto-configure registry khi implementation tương ứng có trên classpath và cấu hình export được bật. Các thuộc tính như endpoint, API key, step và timeout có tên riêng theo từng backend và phiên bản Spring Boot/Micrometer.
+With a push registry, dependencies and configuration depend on the backend. Spring Boot usually auto-configures the registry when the corresponding implementation is on the classpath and export configuration is enabled. Properties such as endpoint, API key, step, and timeout have names specific to each backend and Spring Boot/Micrometer version.
 
-Ví dụ cấu hình minh họa cho một registry push có step 30 giây:
+Illustrative configuration example for a push registry with a 30-second step:
 
 ```yaml
 management:
@@ -169,103 +169,103 @@ management:
       example-backend:
         enabled: true
         step: 30s
-        # endpoint và thông tin xác thực dùng thuộc tính riêng của registry
+        # endpoint and authentication credentials use registry-specific properties
 ```
 
-`example-backend` là chỗ giữ chỗ, không phải tên property có thể dùng nguyên văn. Hãy thay bằng prefix cấu hình thực tế của registry được chọn và tra metadata cấu hình tương ứng. Không ghi API key trực tiếp vào file cấu hình được commit; lấy từ biến môi trường hoặc secret store.
+`example-backend` is a placeholder, not a property name to use literally. Replace it with the actual configuration prefix of the chosen registry and look up the corresponding configuration metadata. Do not write API keys directly into committed configuration files; retrieve them from environment variables or a secret store.
 
-Nếu tạo registry độc lập bằng Java, cần quản lý vòng đời publisher và scheduler đúng cách. Khi ứng dụng dừng, cho registry thời gian hoàn tất việc gửi dữ liệu cuối nếu implementation hỗ trợ shutdown/close; không giả định mọi registry đều tự flush toàn bộ số liệu chưa gửi.
+If creating a standalone registry in Java, manage the lifecycle of the publisher and scheduler properly. When the application shuts down, give the registry time to finish sending the final data if the implementation supports shutdown/close; do not assume every registry automatically flushes all unsent measurements.
 
-## Chọn chu kỳ scrape hoặc step
+## Choosing a scrape or step interval
 
-Chu kỳ thu thập ảnh hưởng độ trễ hiển thị, độ phân giải biểu đồ, lượng dữ liệu và chi phí hệ thống.
+The collection interval affects display latency, chart resolution, data volume, and system overhead.
 
-| Chu kỳ | Ưu điểm | Đánh đổi |
+| Interval | Advantages | Trade-offs |
 |---|---|---|
-| Ngắn, ví dụ 5 giây | Phát hiện biến động nhanh hơn | Tăng số lần scrape hoặc push, tải mạng và lượng mẫu |
-| Trung bình, ví dụ 15–30 giây | Cân bằng độ trễ và chi phí cho nhiều hệ thống | Có thể bỏ lỡ biến động ngắn hơn chu kỳ |
-| Dài, ví dụ 1–5 phút | Giảm tần suất gửi và lượng mẫu | Dashboard, cảnh báo phản ứng chậm; chi tiết biến động bị làm mờ |
+| Short, e.g. 5 seconds | Detects fluctuations faster | Increases scrape or push frequency, network load, and sample volume |
+| Medium, e.g. 15–30 seconds | Balances latency and cost for many systems | May miss fluctuations shorter than the interval |
+| Long, e.g. 1–5 minutes | Reduces send frequency and sample volume | Dashboards and alerts react slowly; fluctuation details are smoothed out |
 
-Khi chọn chu kỳ, hãy cân nhắc:
+When choosing an interval, consider:
 
-1. Mức nhanh mà đội vận hành cần phát hiện sự cố.
-2. Số instance và số metric/tag mà mỗi lần thu thập phải xử lý.
-3. Backend cần dữ liệu theo step hay cần mẫu chi tiết hơn.
-4. Thời gian giữ dữ liệu và chi phí ingest.
-5. Cửa sổ truy vấn và thời gian đánh giá cảnh báo.
+1. How quickly operations teams need to detect incidents.
+2. The number of instances and metrics/tags each collection must process.
+3. Whether the backend needs step-based data or finer-grained samples.
+4. Data retention duration and ingestion cost.
+5. Query windows and alert evaluation intervals.
 
-Chu kỳ scrape và step của registry không nhất thiết phải bằng nhau. Với pull, backend điều khiển scrape interval. Với push, registry điều khiển step hoặc lịch gửi. Nếu hai khoảng này không đồng bộ, có thể xuất hiện độ trễ hoặc cửa sổ dữ liệu khó đối chiếu; cần hiểu cách backend đóng dấu thời gian và tổng hợp mẫu.
+The scrape interval and registry step do not necessarily have to be equal. With pull, the backend controls the scrape interval. With push, the registry controls the step or sending schedule. If these two intervals are out of sync, delays or hard-to-correlate data windows can appear; understand how the backend timestamps and aggregates samples.
 
-## Điều gì xảy ra khi thu thập thất bại?
+## What happens when collection fails?
 
-### Pull thất bại
+### Pull failure
 
-Nếu scraper không kết nối được endpoint, mẫu ở lần scrape đó bị thiếu và trạng thái scrape có thể báo lỗi. Ứng dụng vẫn có thể tiếp tục ghi nhận meter; lần scrape sau sẽ lấy giá trị hiện tại. Với counter tích lũy, backend thường vẫn có thể tính mức tăng qua khoảng bị gián đoạn nếu có mẫu trước và sau, nhưng không thể tái tạo chính xác diễn biến bên trong khoảng trống.
+If the scraper cannot connect to the endpoint, the sample for that scrape is missing and the scrape status may report an error. The application can continue recording meters; the next scrape will fetch current values. With cumulative counters, the backend can usually still compute the increase across the interrupted period if samples exist before and after, though it cannot reconstruct the exact activity inside the gap.
 
-### Push thất bại
+### Push failure
 
-Nếu publisher không gửi được dữ liệu, kết quả phụ thuộc registry: có thể retry, giữ batch, bỏ dữ liệu của step hoặc báo lỗi. Không nên giả định mọi push registry đều có durable queue. Hãy kiểm tra log, metric sức khỏe exporter, retry policy, timeout và hành vi shutdown của implementation.
+If the publisher fails to send data, the outcome depends on the registry: it may retry, retain batches, drop the step's data, or report an error. Do not assume every push registry has a durable queue. Check logs, exporter health metrics, retry policy, timeouts, and shutdown behavior of the implementation.
 
-Với push, cần đặc biệt quan tâm backpressure. Nếu backend chậm hoặc không sẵn sàng trong thời gian dài, việc retry hoặc buffer không giới hạn có thể ảnh hưởng bộ nhớ và luồng ứng dụng. Registry nên có giới hạn và chính sách gửi phù hợp với mức độ quan trọng của metric.
+With push, pay special attention to backpressure. If the backend is slow or unavailable for an extended period, unbounded retries or buffering can affect application memory and threads. The registry should have limits and sending policies appropriate to the criticality of the metrics.
 
-## Chọn pull hay push?
+## Choosing pull or push?
 
-| Tiêu chí | Pull | Push |
+| Criterion | Pull | Push |
 |---|---|---|
-| Hướng kết nối | Backend kết nối vào ứng dụng | Ứng dụng kết nối ra backend |
-| Ai quản lý chu kỳ? | Scraper/backend | Registry hoặc publisher của ứng dụng |
-| Khả năng phát hiện target | Backend thường quản lý service discovery và target health | Ứng dụng cần biết endpoint đích và trạng thái gửi |
-| Mạng | Backend phải truy cập được endpoint của ứng dụng | Ứng dụng cần outbound access đến backend |
-| Khi thu thập lỗi | Mất mẫu scrape; lần sau có thể lấy giá trị mới | Retry/buffer/drop tùy implementation |
-| Ngữ nghĩa dữ liệu | Thường là giá trị tích lũy được scrape | Có thể là dữ liệu theo step hoặc batch; phụ thuộc registry |
-| Tình huống thường gặp | Prometheus scrape ứng dụng trong mạng có thể truy cập | Ứng dụng gửi đến dịch vụ giám sát tập trung hoặc môi trường khó scrape |
+| Connection direction | Backend connects to the application | Application connects out to the backend |
+| Who manages the interval? | Scraper/backend | Application's registry or publisher |
+| Target discovery | Backend typically manages service discovery and target health | Application needs to know the destination endpoint and delivery status |
+| Networking | Backend must be able to reach the application's endpoint | Application needs outbound access to the backend |
+| On collection error | Missed scrape sample; next scrape can fetch new values | Retry/buffer/drop depending on implementation |
+| Data semantics | Usually cumulative values scraped | May be step-based or batched data; depends on registry |
+| Common scenarios | Prometheus scraping applications in a reachable network | Applications sending to centralized monitoring services or hard-to-scrape environments |
 
-Không có mô hình nào luôn tốt hơn. Pull thuận tiện khi backend có thể khám phá và truy cập các instance, đồng thời cần kiểm soát target health từ phía scraper. Push hữu ích khi ứng dụng chỉ có outbound connectivity hoặc backend cung cấp API nhận metric định kỳ. Một hệ thống có thể dùng nhiều registry cho các backend khác nhau, nhưng cần tính đến chi phí, cardinality và việc cùng một sự kiện có thể xuất hiện ở nhiều nơi.
+Neither model is universally better. Pull is convenient when the backend can discover and reach instances while controlling target health from the scraper side. Push is useful when applications only have outbound connectivity or the backend provides a periodic metric ingestion API. A system can use multiple registries for different backends, but you must account for cost, cardinality, and the fact that the same event may appear in multiple places.
 
-## Kiểm thử đường đi của metric
+## Testing the metric pipeline
 
-Unit test với `SimpleMeterRegistry` có thể xác nhận mã nghiệp vụ gọi `increment()` hoặc `record(...)` đúng lúc. Tuy nhiên, nó không kiểm tra scrape endpoint, lịch step, giao thức gửi hoặc backend ingest.
+Unit tests with `SimpleMeterRegistry` can confirm that business code calls `increment()` or `record(...)` at the right time. However, they do not test the scrape endpoint, step schedule, sending protocol, or backend ingestion.
 
-Với pull, kiểm thử tích hợp nên:
+For pull, integration tests should:
 
-1. Khởi động ứng dụng cùng Prometheus registry.
-2. Gọi endpoint nghiệp vụ để tạo metric.
-3. Đọc `/actuator/prometheus` và xác nhận tên, tag, đơn vị, count hoặc bucket.
-4. Kiểm tra Prometheus có scrape target thành công và truy vấn nhìn thấy chuỗi tương ứng.
+1. Start the application with the Prometheus registry.
+2. Call business endpoints to generate metrics.
+3. Read `/actuator/prometheus` and verify names, tags, units, counts, or buckets.
+4. Verify that Prometheus successfully scrapes the target and queries see the corresponding series.
 
-Với push, kiểm thử tích hợp nên:
+For push, integration tests should:
 
-1. Dùng backend thử nghiệm hoặc HTTP receiver giả lập theo giao thức exporter.
-2. Ghi nhận một số sự kiện vào meter.
-3. Chờ hoặc kích hoạt chu kỳ publish theo khả năng của registry.
-4. Xác nhận payload, timestamp, đơn vị và tag được gửi đúng.
-5. Mô phỏng backend tạm ngừng để quan sát retry, timeout, buffering hoặc drop.
+1. Use a test backend or a mock HTTP receiver following the exporter protocol.
+2. Record several events into meters.
+3. Wait for or trigger the publish cycle according to the registry's capabilities.
+4. Verify that payload, timestamp, units, and tags are sent correctly.
+5. Simulate temporary backend downtime to observe retries, timeouts, buffering, or drops.
 
-Không dùng thời gian `Thread.sleep(...)` ngắn cố định để khẳng định publisher đã chạy; hãy dùng cấu hình step có thể kiểm soát, latch hoặc receiver ghi nhận request và timeout rõ ràng. Test cần đóng registry và executor sau khi hoàn tất để tránh tác vụ nền còn chạy.
+Do not use short fixed `Thread.sleep(...)` durations to assert that the publisher has run; use controllable step configurations, latches, or request-recording receivers with explicit timeouts. Tests must close registries and executors when finished to prevent background tasks from continuing to run.
 
-## Những lỗi thường gặp
+## Common mistakes
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | How to handle |
 |---|---|---|
-| Pull endpoint có metric nhưng backend không thấy | Target sai, endpoint chưa expose, scrape lỗi hoặc bị chặn mạng | Kiểm tra target health, path, port, auth và log scrape |
-| Push registry không gửi ngay sau `increment()` | Dữ liệu được xuất theo step hoặc lịch batch | Kiểm tra step, publisher schedule và ngữ nghĩa registry |
-| Tốc độ counter sai | Áp dụng `rate()` cho dữ liệu vốn đã là delta/rate hoặc hiểu sai kiểu metric | Xác định temporality của exporter trước khi viết query |
-| Gauge bỏ lỡ spike ngắn | Biến động xảy ra giữa hai lần lấy mẫu | Giảm chu kỳ nếu cần hoặc dùng metric sự kiện phù hợp |
-| Dữ liệu push bị thiếu khi backend gián đoạn | Registry không buffer bền vững hoặc retry đã hết | Kiểm tra chính sách retry, queue, log và metric sức khỏe exporter |
-| Dashboard có độ trễ cao | Chu kỳ scrape/step dài hoặc backend ingest chậm | Đo riêng thời gian thu thập và ingest, điều chỉnh chu kỳ phù hợp |
-| Dữ liệu giữa các backend khác nhau | Khác đơn vị, step, filter, timestamp hoặc cách tổng hợp | So sánh exposition, cấu hình và ngữ nghĩa metric từng registry |
+| Pull endpoint has metrics but backend does not see them | Wrong target, unexposed endpoint, scrape error, or network block | Check target health, path, port, auth, and scrape logs |
+| Push registry does not send immediately after `increment()` | Data is exported on a step or batch schedule | Check step, publisher schedule, and registry semantics |
+| Incorrect counter rate | Applying `rate()` to data that is already delta/rate or misunderstanding metric type | Determine exporter temporality before writing queries |
+| Gauge misses short spikes | Fluctuations occur between two samples | Shorten the interval if needed or use an appropriate event metric |
+| Push data missing during backend outage | Registry lacks durable buffering or retries were exhausted | Check retry policy, queue, logs, and exporter health metrics |
+| High dashboard latency | Long scrape/step interval or slow backend ingestion | Measure collection and ingestion times separately; tune interval accordingly |
+| Data differs across backends | Different units, steps, filters, timestamps, or aggregation methods | Compare exposition, configuration, and metric semantics of each registry |
 
-## Checklist triển khai
+## Implementation checklist
 
-- [ ] Đã xác định registry đang dùng pull, push hay cơ chế khác.
-- [ ] Biết thành phần nào điều khiển chu kỳ: scraper hay publisher.
-- [ ] Đã xác định metric được xuất dưới dạng cumulative, delta hay rate.
-- [ ] Đã phân biệt thời điểm nghiệp vụ ghi nhận với thời điểm backend thu thập.
-- [ ] Endpoint pull được bảo vệ và scraper truy cập được.
-- [ ] Push registry có endpoint, xác thực, timeout và step phù hợp.
-- [ ] Đã xem xét retry, buffering, backpressure và shutdown.
-- [ ] Chu kỳ thu thập phù hợp với độ trễ cảnh báo và chi phí ingest.
-- [ ] Đã kiểm thử đường đi dữ liệu ở mức exporter/backend, không chỉ unit test meter.
-- [ ] Tag và histogram được kiểm soát để tránh cardinality quá lớn.
+- [ ] Identified whether the registry uses pull, push, or another mechanism.
+- [ ] Know which component controls the interval: scraper or publisher.
+- [ ] Identified whether metrics are exported as cumulative, delta, or rate.
+- [ ] Distinguished business recording time from backend collection time.
+- [ ] Pull endpoint is protected and accessible to the scraper.
+- [ ] Push registry has appropriate endpoint, authentication, timeout, and step.
+- [ ] Reviewed retry, buffering, backpressure, and shutdown behavior.
+- [ ] Collection interval aligns with alert latency and ingestion cost.
+- [ ] Tested the data path at the exporter/backend level, not only meter unit tests.
+- [ ] Tags and histograms are controlled to avoid excessive cardinality.
 
-Pull và push khác nhau chủ yếu ở bên khởi tạo việc chuyển dữ liệu và cách chu kỳ thu thập được quản lý. Pull để backend scrape giá trị registry tại thời điểm lấy mẫu; push để ứng dụng gửi dữ liệu theo lịch của registry, thường qua các step hoặc batch. Trước khi phân tích tốc độ, trung bình hay percentile, hãy xác định chính xác dạng dữ liệu mà exporter gửi để truy vấn phù hợp với ngữ nghĩa của backend.
+Pull and push differ primarily in which side initiates the data transfer and how the collection interval is managed. Pull lets the backend scrape registry values at sampling time; push lets the application send data on the registry's schedule, usually via steps or batches. Before analyzing rates, averages, or percentiles, determine the exact data format sent by the exporter so your queries match backend semantics.

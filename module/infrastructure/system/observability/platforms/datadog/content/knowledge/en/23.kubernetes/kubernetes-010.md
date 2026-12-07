@@ -1,41 +1,41 @@
-# Kubernetes Explorer và điều tra restart, pending, OOMKilled
+# Kubernetes Explorer and Troubleshooting Restarts, Pending, and OOMKilled
 
-Kubernetes Explorer giúp bắt đầu từ một workload bị ảnh hưởng, tìm đúng pod/container và đối chiếu trạng thái với metrics, logs, traces cùng Kubernetes events. Giá trị của công cụ nằm ở việc nối các bằng chứng đó theo cùng đối tượng và thời gian.
+Kubernetes Explorer lets you start from an affected workload, locate the exact pod/container, and correlate its status with metrics, logs, traces, and Kubernetes events. Its value lies in tying those pieces of evidence together for the same object and timeframe.
 
-Ba triệu chứng thường gặp là container restart, pod Pending và container có lý do kết thúc OOMKilled. Chúng thuộc những lớp trạng thái khác nhau và có thể xuất hiện nối tiếp trong cùng một sự cố. Bài học hướng dẫn phân loại, điều tra và kiểm chứng nguyên nhân trước khi thay đổi hệ thống.
+Three common symptoms are container restarts, Pending pods, and containers terminating with `OOMKilled`. They belong to different state layers and can appear sequentially in a single incident. This lesson explains how to classify, investigate, and verify root causes before changing the system.
 
-## 1. Bắt đầu bằng ảnh hưởng dịch vụ
+## 1. Start with Service Impact
 
-Trước khi lọc trạng thái pod, ghi nhận triệu chứng người vận hành cần giải quyết:
+Before filtering pod states, record the operational symptom you need to resolve:
 
-- Số replicas sẵn sàng giảm.
-- Deployment không hoàn thành rollout.
-- Request tăng lỗi hoặc độ trễ.
-- Job không chạy đúng hạn.
-- Queue backlog tăng.
-- Một nhóm node hoặc namespace bị ảnh hưởng.
+- Ready replica count dropped.
+- Deployment fails to finish rolling out.
+- Request errors or latency increased.
+- Jobs fail to run on schedule.
+- Queue backlog grew.
+- A group of nodes or a namespace is impacted.
 
-Một pod restart một lần sau nhiều ngày và một pod restart liên tục trong năm phút có mức ưu tiên khác nhau. Một pod Pending trong quá trình scale-up ngắn cũng khác pod Pending kéo dài khiến thiếu năng lực phục vụ.
+A pod restarting once after several days and a pod restarting continuously over five minutes carry different urgency. A pod Pending briefly during scale-up differs from prolonged Pending starving serving capacity.
 
-Ghi rõ:
+Record clearly:
 
-| Thông tin | Ví dụ |
+| Info | Example |
 |---|---|
 | Cluster | learning-staging |
 | Namespace | payments |
 | Workload | checkout |
-| Khoảng sự cố | Trước, trong và sau rollout |
-| Container cần điều tra | app hoặc sidecar cụ thể |
-| Version/image | Phiên bản đang gặp triệu chứng |
-| Ảnh hưởng | Ready replicas giảm và latency tăng |
+| Incident window | Before, during, and after rollout |
+| Target container | Specific `app` or sidecar |
+| Version/image | Version showing symptoms |
+| Impact | Ready replicas dropped and latency rose |
 
-Không bắt đầu bằng thao tác xóa pod chỉ để trạng thái chuyển màu. Pod mới khỏe tạm thời có thể che bằng chứng mà chưa giải quyết nguyên nhân.
+Do not start by deleting pods just to turn status indicators green. A temporarily healthy replacement pod can erase evidence without fixing the cause.
 
-## 2. Bảo đảm Explorer có đúng dữ liệu
+## 2. Ensure Explorer Has the Right Data
 
-Kubernetes Explorer hiển thị tài nguyên và ngữ cảnh mà hệ thống đã thu thập. Resource inventory, events, metrics, logs và traces là các nguồn cần xác nhận riêng.
+Kubernetes Explorer displays resources and context collected by the system. Resource inventory, events, metrics, logs, and traces must each be verified separately.
 
-Trong triển khai Agent thông thường, kiểm tra cluster name, Agent/Cluster Agent health và cấu hình Orchestrator Explorer. Ví dụ fragment Operator:
+In standard Agent deployments, check cluster name, Agent/Cluster Agent health, and Orchestrator Explorer settings. Operator fragment example:
 
 ```yaml
 spec:
@@ -46,7 +46,7 @@ spec:
       enabled: true
 ```
 
-Với chart Agent:
+With the Agent chart:
 
 ```yaml
 datadog:
@@ -55,11 +55,11 @@ datadog:
     enabled: true
 ```
 
-Các fragment được hợp nhất vào cấu hình hiện có; không thay toàn bộ cấu hình credentials hoặc workload. Tài liệu hiện hành mô tả Explorer mặc định bật trong nhiều triển khai Operator/Helm, nhưng vẫn cần xác nhận cấu hình hiệu lực. [Kubernetes Explorer](https://docs.datadoghq.com/containers/monitoring/kubernetes_explorer/).
+Merge fragments into existing config; do not replace credentials or workload settings. Current docs note Explorer is enabled by default in many Operator/Helm setups, though verifying effective config remains essential. [Kubernetes Explorer](https://docs.datadoghq.com/containers/monitoring/kubernetes_explorer/).
 
-### Events cần đường thu thập phù hợp
+### Events Require the Proper Collection Path
 
-Ví dụ fragment Operator:
+Operator fragment example:
 
 ```yaml
 spec:
@@ -68,7 +68,7 @@ spec:
       collectKubernetesEvents: true
 ```
 
-Với chart và Cluster Agent:
+With the chart and Cluster Agent:
 
 ```yaml
 datadog:
@@ -79,63 +79,63 @@ clusterAgent:
     create: true
 ```
 
-Kiểm tra quyền thực tế theo cách nền tảng quản lý RBAC. Không thêm các khóa này vào sai schema hoặc tạo thêm Agent chỉ để bật events. [Kubernetes event collection](https://docs.datadoghq.com/containers/kubernetes/configuration/#enable-kubernetes-event-collection).
+Verify actual permissions according to how your platform manages RBAC. Do not place these keys into the wrong schema or deploy another Agent just to enable events. [Kubernetes event collection](https://docs.datadoghq.com/containers/kubernetes/configuration/#enable-kubernetes-event-collection).
 
-Nếu Explorer có pod nhưng tab Logs trống, có thể log collection chưa bật hoặc không thu nguồn đó. Điều này khác với việc pod chưa từng ghi log.
+If Explorer shows the pod yet its Logs tab is empty, log collection may be disabled or not collecting that source. That differs from the pod never having emitted logs.
 
-## 3. Dùng Explorer để thu hẹp phạm vi
+## 3. Using Explorer to Narrow Scope
 
-Trong Kubernetes Explorer:
+In Kubernetes Explorer:
 
-1. Chọn loại tài nguyên cần xem, thường bắt đầu từ Pods hoặc workload.
-2. Lọc cluster và namespace.
-3. Thu hẹp bằng workload, labels hoặc tags thực tế.
-4. Group theo node, workload hoặc version để tìm mẫu chung.
-5. Chọn pod/container cần điều tra.
-6. Đối chiếu trạng thái với Events, Metrics và Logs.
+1. Select the resource type to inspect, usually starting from Pods or workloads.
+2. Filter by cluster and namespace.
+3. Narrow by workload, labels, or live tags.
+4. Group by node, workload, or version to spot common patterns.
+5. Select the pod/container to investigate.
+6. Correlate state with Events, Metrics, and Logs.
 
-Explorer có bảng tài nguyên, cluster map và panel chi tiết; panel có các đường xem YAML, events cùng telemetry liên quan khi dữ liệu được thu. [Explorer usage](https://docs.datadoghq.com/containers/monitoring/kubernetes_explorer/#usage).
+Explorer provides resource tables, a cluster map, and detail panels offering YAML, events, and linked telemetry when collected. [Explorer usage](https://docs.datadoghq.com/containers/monitoring/kubernetes_explorer/#usage).
 
-Ví dụ filter theo metadata đã có:
+Filter example using existing metadata:
 
 ```text
 kube_cluster_name:learning-staging kube_namespace:payments
 label#app:checkout
 ```
 
-Không giả định mọi cluster dùng đúng các tag hoặc label trong ví dụ. Chọn facets sẵn có và xác nhận danh sách kết quả.
+Do not assume every cluster uses the exact tags or labels in the example. Pick available facets and verify the result list.
 
-### Grouping để phân biệt phạm vi sự cố
+### Grouping to Isolate Incident Scope
 
-| Mẫu quan sát | Giả thuyết ban đầu |
+| Observed Pattern | Initial Hypothesis |
 |---|---|
-| Chỉ version mới có lỗi | Thay đổi image/cấu hình của rollout |
-| Nhiều workload cùng lỗi trên một node | Vấn đề node hoặc tài nguyên dùng chung |
-| Chỉ container app lỗi, proxy khỏe | Ưu tiên ứng dụng |
-| Chỉ init container lỗi | Ứng dụng chính có thể chưa chạy |
-| Nhiều pod Pending cùng lý do scheduling | Giới hạn năng lực hoặc ràng buộc placement |
+| Only new version fails | Rollout image/config change |
+| Multiple workloads fail on one node | Node issue or shared resource contention |
+| Only `app` container fails, proxy healthy | Focus on application |
+| Only init container fails | Main application may never have started |
+| Multiple pods Pending with same scheduling reason | Capacity limits or placement constraints |
 
-Đây là cách chọn hướng điều tra. Cần bằng chứng chi tiết trước khi chốt nguyên nhân.
+This selects an investigation direction. Detailed evidence is still needed before concluding root cause.
 
-## 4. Phân biệt pod phase, container state và reason
+## 4. Distinguish Pod Phase, Container State, and Reason
 
-Không đọc mọi từ trong cột Status như cùng một trường của Kubernetes API.
+Do not read every word in a `Status` column as the same Kubernetes API field.
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 |---|---|---|
-| Pod phase | Pending, Running, Succeeded, Failed | Tóm tắt vòng đời pod |
-| Pod condition | PodScheduled, Ready | Một điều kiện cụ thể |
-| Container state | Waiting, Running, Terminated | Trạng thái container hiện tại |
-| Waiting reason | CrashLoopBackOff, ImagePullBackOff | Lý do đang chờ |
-| Termination reason | OOMKilled, Error, Completed | Lý do container kết thúc |
-| Last state | Lần kết thúc trước | Bối cảnh trước khi container chạy lại |
-| Restart count | Số lần restart của container | Dấu hiệu lịch sử trong vòng đời được quan sát |
+| Pod phase | Pending, Running, Succeeded, Failed | High-level pod lifecycle summary |
+| Pod condition | PodScheduled, Ready | Specific condition status |
+| Container state | Waiting, Running, Terminated | Current container state |
+| Waiting reason | CrashLoopBackOff, ImagePullBackOff | Reason it is waiting |
+| Termination reason | OOMKilled, Error, Completed | Reason the container terminated |
+| Last state | Prior termination | Context before the container restarted |
+| Restart count | Container restart tally | Historical count within observed lifecycle |
 
-Kubernetes xác định pod phase là tóm tắt cấp cao, không phải toàn bộ trạng thái. CrashLoopBackOff hoặc Terminating có thể xuất hiện trong cột Status của kubectl nhưng không phải pod phase. [Pod lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/).
+Kubernetes defines pod phase as a high-level summary, not complete state. `CrashLoopBackOff` or `Terminating` can appear in `kubectl`'s Status column without being a pod phase. [Pod lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/).
 
-### Một trạng thái có thể mang nhiều thông tin
+### One Status Snapshot Can Carry Multiple Clues
 
-Ví dụ rút gọn:
+Condensed example:
 
 ```yaml
 status:
@@ -154,19 +154,19 @@ status:
           finishedAt: "2026-11-29T02:15:55Z"
 ```
 
-Ở thời điểm này:
+At this moment:
 
-- Pod có phase Running.
-- Container app đang chạy lại.
-- Container chưa Ready.
-- Lần chạy trước kết thúc với reason OOMKilled.
-- Restart count cho thấy cần điều tra lịch sử.
+- The Pod phase is Running.
+- Container `app` is running again.
+- The container is not Ready yet.
+- The prior run ended with reason `OOMKilled`.
+- Restart count signals historical restarts worth investigating.
 
-Không lọc duy nhất “container hiện đang Terminated” rồi kết luận không có OOM trước đó. Container có thể đã restart và đang chạy.
+Do not filter exclusively for "container currently Terminated" and conclude no prior OOM occurred. The container may already have restarted and be running again.
 
-## 5. Ghi identity trước khi mở nhiều màn hình
+## 5. Record Identity Before Opening Many Views
 
-Một bộ định danh nên gồm:
+An identity set should include:
 
 ```text
 cluster
@@ -174,293 +174,293 @@ namespace
 pod name
 pod UID
 container name
-container ID hoặc vòng đời khi có
+container ID or lifecycle if available
 node
 owner workload
 image/version
-thời gian quan sát
+observation timestamp
 ```
 
-Pod name không phải luôn đủ để nối dữ liệu lâu dài. Controller có thể tạo pod mới; StatefulSet có thể dùng lại tên trong một vòng đời khác. UID giúp phân biệt object.
+Pod name is not always enough to link long-lived history. Controllers create new pods; a StatefulSet can reuse the same name across a different lifetime. UID distinguishes objects.
 
-### Restart khác với thay pod
+### Restart Differs from Pod Replacement
 
-| Hiện tượng | Điều xảy ra |
+| Phenomenon | What Happens |
 |---|---|
-| Container restart trong pod | Pod UID có thể giữ nguyên, container có vòng đời mới |
-| Deployment tạo replacement pod | Có pod object/UID mới |
-| Rollout tạo ReplicaSet mới | Nhóm pod và version thay đổi |
-| Node mất và workload được tạo lại | Cần xét cả node events và owner |
+| Container restarts inside pod | Pod UID stays same; container gets a new lifecycle |
+| Deployment creates replacement pod | New pod object/UID created |
+| Rollout creates new ReplicaSet | Pod group and version change |
+| Node lost and workload recreated | Check both node events and owner |
 
-Restart count không phải bộ đếm mọi lần deployment từng tạo pod mới. Nếu pod cũ bị thay, nhìn pod mới có count 0 không có nghĩa workload không từng gặp lỗi.
+Restart count does not count every time a Deployment created a new pod. If an old pod was replaced, seeing `0` on the new pod does not mean the workload never failed.
 
-Events, logs và metric cũng có thời gian lưu/độ phân giải riêng. Thu thập bằng chứng sớm trong lúc object và lần chạy trước còn truy cập được.
+Events, logs, and metrics each have their own retention/resolution. Gather early evidence while the object and prior run remain accessible.
 
-## 6. Một cây quyết định chung
+## 6. A Unified Decision Tree
 
 ```mermaid
 flowchart TD
-    A[Workload không khỏe] --> B{Pod đã được gán node?}
-    B -- Chưa --> C[PodScheduled và FailedScheduling]
-    B -- Rồi --> D{Container đã chạy?}
-    D -- Chưa --> E[Image, volume, Secret, init container]
-    D -- Đã chạy --> F{Restart hoặc kết thúc?}
-    F -- Có --> G[Last state, reason, exit code, logs trước]
-    F -- Chưa --> H[Readiness, dependency và hiệu năng]
+    A[Workload unhealthy] --> B{Pod assigned to a node?}
+    B -- No --> C[PodScheduled and FailedScheduling]
+    B -- Yes --> D{Container started?}
+    D -- No --> E[Image, volume, Secret, init container]
+    D -- Yes --> F{Restarted or terminated?}
+    F -- Yes --> G[Last state, reason, exit code, previous logs]
+    F -- No --> H[Readiness, dependencies, and performance]
     G --> I{OOMKilled?}
-    I -- Có --> J[Memory usage/limit, runtime và node]
-    I -- Không --> K[Ứng dụng, probes, cấu hình hoặc node events]
+    I -- Yes --> J[Memory usage/limit, runtime, and node]
+    I -- No --> K[Application, probes, config, or node events]
 ```
 
-Cây quyết định giúp tránh tìm log ứng dụng khi app container chưa từng khởi động, hoặc tăng memory khi nguyên nhân thực tế là liveness probe cấu hình sai.
+This decision tree stops you from hunting application logs when the app container never started, or raising memory when the actual cause is a misconfigured liveness probe.
 
-Trong Explorer, kiểm tra container cụ thể. Một pod nhiều container có thể hiển thị trạng thái tổng hợp từ container khác với app bạn đang xem.
+In Explorer, inspect the exact container. A multi-container pod may surface summary status from a different container than the app you are examining.
 
-## 7. Nhánh restart: xác định container nào và lúc nào
+## 7. Restart Branch: Identify Which Container and When
 
-Bắt đầu từ:
+Start with:
 
 1. Container name.
-2. Restart count và thời điểm tăng.
-3. Current state và last state.
-4. Termination reason, exit code, started/finished time.
-5. Events cùng khoảng.
-6. Logs của lần chạy hiện tại và trước đó.
-7. Thay đổi workload gần thời điểm bắt đầu.
+2. Restart count and when it rose.
+3. Current state and last state.
+4. Termination reason, exit code, started/finished times.
+5. Events in the same window.
+6. Logs from current and previous runs.
+7. Workload changes near the onset time.
 
-### Những nguyên nhân cần phân biệt
+### Causes to Separate
 
-| Bằng chứng | Hướng điều tra |
+| Evidence | Investigation Path |
 |---|---|
-| Error, exit code khác 0 | Ứng dụng thoát hoặc lỗi startup |
-| OOMKilled | Nhánh bộ nhớ |
-| Events nói liveness/startup probe failed | Health check và thời gian khởi động |
-| Completed rồi restart | Entry point và restart policy của workload |
-| Nhiều pod cùng node mất kết nối | Node hoặc runtime |
-| Chỉ version mới lỗi | Image, dependencies, cấu hình |
-| Init container lặp lỗi | Điều kiện trước khi app chạy |
+| Error, non-zero exit code | Application exited or startup failure |
+| OOMKilled | Memory branch |
+| Events mention liveness/startup probe failed | Health checks and startup duration |
+| Completed then restarted | Entrypoint and workload restartPolicy |
+| Multiple pods on same node disconnected | Node or runtime |
+| Only new version fails | Image, dependencies, configuration |
+| Init container looping | Preconditions before app runs |
 
-CrashLoopBackOff mô tả cơ chế backoff khi container thất bại lặp lại. Nó không phải tên nguyên nhân gốc. Truy ngược lần kết thúc và log để biết vì sao container thoát.
+`CrashLoopBackOff` describes the backoff mechanism when a container fails repeatedly. It is not a root-cause name. Trace back to the termination record and logs to learn why the container exited.
 
-### Đọc restart count theo thời gian
+### Reading Restart Count Over Time
 
-Một giá trị count bằng 20 tại thời điểm hiện tại không cho biết cả 20 lần xảy ra trong năm phút vừa qua. Cần nhìn mức tăng theo cửa sổ và giữ identity phù hợp.
+A count of `20` right now does not tell you all 20 happened in the last five minutes. Inspect the delta over a window while keeping matching identity.
 
-Không cộng các mẫu count của cùng container qua thời gian rồi gọi kết quả là “số lần restart mới”. Một giá trị tích lũy quan sát nhiều lần sẽ bị đếm lặp.
+Do not sum cumulative count samples of the same container over time and call the result "new restarts." Repeatedly observing a cumulative counter double-counts.
 
-Nếu công cụ cho số tăng theo cửa sổ, kiểm tra cách xử lý reset, pod mới và dữ liệu mất.
+If a tool shows increments over a window, check how it handles resets, new pods, and missing data.
 
-## 8. Logs của lần chạy trước thường quan trọng hơn log mới
+## 8. Previous Run Logs Matter More Than Current Logs
 
-Các lệnh trong bài là ví dụ đọc dữ liệu của môi trường bạn được phép quản lý. Thay tên bằng pod/container đã xác định.
+Commands below are examples for reading environments you are authorized to manage. Replace names with your identified pod/container.
 
 ```bash
 kubectl logs checkout-example -n payments -c app --since=15m
 kubectl logs checkout-example -n payments -c app --previous --timestamps=true
 ```
 
-`--previous` yêu cầu logs của instance container trước khi nó restart, nếu dữ liệu đó còn có sẵn. Đây không phải kho lưu mọi vòng đời lịch sử. [kubectl logs](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_logs/).
+`--previous` requests logs from the container instance prior to restart, if still available. It is not an archive of every historical lifetime. [kubectl logs](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_logs/).
 
-Nếu Pod có init container, chỉ rõ đúng tên:
+If the Pod has an init container, specify its exact name:
 
 ```bash
 kubectl logs checkout-example -n payments -c init-config --timestamps=true
 ```
 
-Kubernetes có trường status và cách lấy logs riêng cho init containers. [Debug init containers](https://kubernetes.io/docs/tasks/debug/debug-application/debug-init-containers/).
+Kubernetes tracks init container statuses and log access separately. [Debug init containers](https://kubernetes.io/docs/tasks/debug/debug-application/debug-init-containers/).
 
-### Cần tìm gì?
+### What to Look For
 
-- Exception hoặc lỗi cấu hình ngay trước kết thúc.
-- Không đọc được file/Secret/dependency.
-- Port, command hoặc arguments không đúng.
-- Thời gian warm-up.
-- Shutdown do signal hoặc health check.
-- Mã build/version thực tế.
+- Exceptions or config errors right before exit.
+- Unreadable files/Secrets/dependencies.
+- Wrong port, command, or arguments.
+- Warm-up duration.
+- Shutdown caused by signals or health checks.
+- Actual build/version identifier.
 
-Startup log của lần chạy mới có thể chỉ nói ứng dụng đang khởi động bình thường. Đó chưa phải bằng chứng giải thích lần crash trước.
+Startup logs from the new run may simply show normal startup. They do not explain the previous crash.
 
-Không kỳ vọng OOM kill luôn có exception cuối trong logs. Process có thể bị kết thúc trước khi flush.
+Do not expect an OOM kill to always leave a final exception in logs. The process can be killed before flushing buffers.
 
-## 9. Probes: readiness không có cùng tác động với liveness
+## 9. Probes: Readiness Does Not Have the Same Impact as Liveness
 
-| Probe | Câu hỏi | Khi thất bại theo cấu hình |
+| Probe | Question | When Failing per Config |
 |---|---|---|
-| Readiness | Có sẵn sàng nhận traffic không? | Ảnh hưởng khả năng được coi là Ready |
-| Liveness | Có cần restart container không? | Có thể dẫn đến restart |
-| Startup | Khởi động đã hoàn thành chưa? | Bảo vệ giai đoạn startup theo cấu hình, có thể dẫn đến restart nếu thất bại |
+| Readiness | Ready to receive traffic? | Affects whether considered Ready |
+| Liveness | Should container be restarted? | Can trigger a restart |
+| Startup | Has startup completed? | Protects startup phase per config; can trigger restart on failure |
 
-Kubernetes phân biệt vai trò các probes. Khi startup probe được dùng, liveness/readiness chờ startup thành công theo cơ chế của kubelet. [Configure liveness, readiness and startup probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
+Kubernetes separates probe roles. When a startup probe is used, liveness/readiness wait for startup success per kubelet mechanics. [Configure liveness, readiness and startup probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
 
-Ví dụ ứng dụng mất khoảng 70 giây để warm-up nhưng liveness bắt đầu quá sớm và fail liên tục. Events có thể cho thấy kubelet restart trước khi app hoàn tất khởi động.
+For instance, an app takes roughly 70 seconds to warm up, yet liveness begins too early and keeps failing. Events may show the kubelet restarting the container before initialization finishes.
 
-Trước khi chỉnh probe, xác nhận:
+Before tuning probes, confirm:
 
-- Endpoint và port có đúng không.
-- Timeout và failure threshold phù hợp quan sát thực tế không.
-- Probe có phụ thuộc vào một dịch vụ ngoài khiến nhiều pod bị restart dây chuyền không.
-- CPU throttling hoặc startup load có làm phản hồi chậm không.
-- Readiness failure có đang bị hiểu nhầm là nguyên nhân restart không.
+- Endpoint and port are right.
+- Timeout and failureThreshold match observed behavior.
+- The probe does not depend on an external service that causes cascading restarts across many pods.
+- CPU throttling or startup load is slowing responses.
+- Readiness failures are not being mistaken for restart causes.
 
-Không tắt mọi probe để làm pod “xanh”. Cần giữ mục đích kiểm tra sức khỏe và điều chỉnh theo hành vi ứng dụng.
+Do not disable all probes just to turn pods "green." Preserve health-checking intent and tune to real application behavior.
 
-## 10. Nhánh Pending: trước hết kiểm tra đã schedule hay chưa
+## 10. Pending Branch: First Check Whether Scheduled or Not
 
-Pending bao gồm thời gian trước scheduling và một số bước chuẩn bị container sau đó, như tải image. Không kết luận mọi Pending đều do thiếu CPU. [Pod API: phase](https://kubernetes.io/docs/reference/kubernetes-api/core/pod-v1/).
+Pending covers both pre-scheduling time and post-scheduling container setup steps like pulling images. Do not conclude every Pending pod is short on CPU. [Pod API: phase](https://kubernetes.io/docs/reference/kubernetes-api/core/pod-v1/).
 
-### Chưa được gán node
+### Not Yet Assigned to a Node
 
-Xem PodScheduled condition, node assignment và FailedScheduling events.
+Check `PodScheduled` condition, node assignment, and `FailedScheduling` events.
 
-| Lý do có thể gặp | Điều cần đối chiếu |
+| Common Reason | What to Cross-Check |
 |---|---|
-| Insufficient cpu/memory | Requests, allocatable và workload đã đặt |
-| Node selector/affinity không khớp | Labels node và constraints |
-| Taints chưa được tolerate | Taints và tolerations mong muốn |
-| Pod anti-affinity/topology constraints | Phạm vi placement có thể đáp ứng không |
-| Volume binding hoặc topology | PVC, storage class, zone |
-| Host port hoặc giới hạn khác | Tài nguyên/ràng buộc mà scheduler đang báo |
+| Insufficient cpu/memory | Requests, allocatable, and placed workloads |
+| Node selector/affinity mismatch | Node labels and constraints |
+| Untolerated taints | Taints and intended tolerations |
+| Pod anti-affinity/topology constraints | Can placement constraints actually be satisfied? |
+| Volume binding or topology | PVC, storage class, zone |
+| Host port or other limits | Exact resource/constraint reported by scheduler |
 
-Thông báo scheduler là bằng chứng cụ thể hơn việc thấy CPU cluster trung bình thấp. [Debug running pods: Pending example](https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/).
+Scheduler messages are more concrete evidence than seeing low cluster-wide average CPU. [Debug running pods: Pending example](https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/).
 
-### Đã có node nhưng container chưa bắt đầu
+### Assigned to Node Yet Container Has Not Started
 
-Xem waiting reason và events:
+Check waiting reasons and events:
 
-- ImagePullBackOff hoặc ErrImagePull.
-- ContainerCreating kéo dài.
+- `ImagePullBackOff` or `ErrImagePull`.
+- Prolonged `ContainerCreating`.
 - Volume mount/attach.
-- Secret hoặc ConfigMap thiếu key.
-- Init container chưa hoàn tất.
-- Lỗi runtime/network setup.
+- Missing Secret or ConfigMap key.
+- Init container incomplete.
+- Runtime/network setup errors.
 
-Trong nhánh này, việc tăng số node chưa chắc giải quyết được một image sai tên hoặc Secret bị thiếu.
+In this sub-branch, adding nodes will not fix a misspelled image name or a missing Secret.
 
-## 11. Requests và usage trả lời khác nhau trong scheduling
+## 11. Requests and Usage Answer Different Questions in Scheduling
 
-Ví dụ một node có 4 CPU allocatable. Requests hiện đã đặt là 3,5 CPU. Pod mới yêu cầu thêm 1 CPU, trong khi usage hiện tại chỉ 0,8 CPU.
+Suppose a node has 4 allocatable CPUs. Existing requests total 3.5 CPUs. A new pod requests 1 CPU, while current usage is only 0.8 CPU.
 
 ```text
-Theo requests:
-3,5 + 1 = 4,5 CPU > 4 CPU allocatable
+By requests:
+3.5 + 1 = 4.5 CPU > 4 allocatable CPU
 
-Theo usage tức thời:
-chỉ mới dùng 0,8 CPU
+By instantaneous usage:
+only 0.8 CPU currently used
 ```
 
-CPU rảnh lúc này không tự làm pod mới vừa với ràng buộc requests. Kubernetes dùng requests khi quyết định placement. [Resource management for Pods and containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/).
+Currently idle CPU does not automatically fit the new pod against request constraints. Kubernetes evaluates requests when making placement decisions. [Resource management for Pods and containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/).
 
-Đây là ví dụ số học, không phải lời khuyên giảm requests xuống bằng usage một thời điểm.
+This is an arithmetic illustration, not advice to lower requests down to a single-point usage reading.
 
-### Chọn hướng xử lý theo bằng chứng
+### Choose Action Based on Evidence
 
-- Nếu requests quá lớn so với nhu cầu đã đo, đánh giá right-sizing.
-- Nếu workload cần đúng lượng đó, xem năng lực/node pool.
-- Nếu constraints sai, sửa tại nguồn quản lý workload.
-- Nếu volume topology không khớp, xử lý storage/placement.
-- Nếu autoscaler không đáp ứng, xem events và giới hạn của cơ chế đó.
+- If requests far exceed measured needs, evaluate right-sizing.
+- If the workload truly needs that capacity, check pool capacity/node pools.
+- If constraints are wrong, fix them at the workload's management source.
+- If volume topology mismatches, address storage/placement.
+- If an autoscaler is not responding, inspect its events and limits.
 
-Không gỡ taint hoặc affinity trên toàn cluster chỉ để một pod được schedule. Những constraints đó có thể bảo vệ một yêu cầu vận hành thật.
+Do not remove taints or affinity cluster-wide just to get one pod scheduled. Those constraints often protect real operational boundaries.
 
-Sau thay đổi, kiểm tra pod được schedule, app bắt đầu và Ready; không dừng ở việc FailedScheduling event không tăng nữa.
+After changes, confirm the pod is scheduled, starts, and turns Ready—do not stop merely because `FailedScheduling` events stopped incrementing.
 
-## 12. Nhánh OOMKilled: đọc lần kết thúc và phạm vi bộ nhớ
+## 12. OOMKilled Branch: Read Termination Record and Memory Scope
 
-Kubernetes có thể ghi `reason: OOMKilled` trong trạng thái kết thúc hiện tại hoặc `lastState.terminated` sau restart. Tài liệu thực hành memory thể hiện ví dụ container bị kill rồi chạy lại, vì vậy status hiện tại có thể đã trở về Running. [Assign memory resources](https://kubernetes.io/docs/tasks/configure-pod-container/assign-memory-resource/).
+Kubernetes can record `reason: OOMKilled` in current terminated state or `lastState.terminated` after a restart. Memory labs show containers killed and restarted, leaving current status back in `Running`. [Assign memory resources](https://kubernetes.io/docs/tasks/configure-pod-container/assign-memory-resource/).
 
-Cần xác nhận:
+Confirm:
 
-1. Container nào bị kết thúc.
-2. Thời gian kết thúc.
-3. Reason và exit code.
-4. Memory limit có hiệu lực ở thời điểm đó.
-5. Memory usage trước sự kiện.
+1. Which container was terminated.
+2. Termination timestamp.
+3. Reason and exit code.
+4. Effective memory limit at that time.
+5. Memory usage prior to the event.
 6. Node memory pressure/events.
-7. Hành vi runtime và tải ứng dụng.
+7. Runtime behavior and application load.
 
-Exit code 137 có thể xuất hiện khi process bị SIGKILL, nhưng riêng mã đó chưa chứng minh nguyên nhân là OOM. Dùng reason và bằng chứng hệ điều hành/Kubernetes để củng cố.
+Exit code 137 appears when a process receives SIGKILL, yet that code alone does not prove OOM. Use the reason and OS/Kubernetes evidence to corroborate.
 
-### Những phép đo không đồng nhất
+### Non-Uniform Measurements
 
-| Phép đo | Mục đích |
+| Measurement | Purpose |
 |---|---|
-| Container memory usage | Accounting trong ranh giới container |
-| Working set/RSS | Các góc nhìn bộ nhớ theo nguồn đo |
-| Heap used/max | Phần bộ nhớ runtime quản lý |
-| Native/direct buffers/threads | Những phần có thể nằm ngoài heap |
-| Node available memory | Bối cảnh toàn node |
-| Memory events/termination | Bằng chứng đã có sự kiện |
+| Container memory usage | Accounting within container boundary |
+| Working set/RSS | Memory perspectives per metric source |
+| Heap used/max | Memory managed by the runtime |
+| Native/direct buffers/threads | Allocations outside heap |
+| Node available memory | Node-wide context |
+| Memory events/termination | Proof an event occurred |
 
-Một JVM heap chưa đầy vẫn có thể đi cùng container OOM nếu footprint ngoài heap hoặc phần accounting khác tạo áp lực. Host còn RAM cũng không loại trừ memory limit của container.
+An unfull JVM heap can still coincide with container OOM if off-heap footprint or other accounting creates pressure. Available host RAM also does not override a container memory limit.
 
-Không lấy một biểu đồ heap làm đại diện cho mọi bộ nhớ của process/container.
+Do not treat a heap graph as representing all process/container memory.
 
-## 13. Không thấy đỉnh memory không loại trừ OOM
+## 13. Not Seeing a Memory Spike Does Not Rule Out OOM
 
-Ví dụ container có limit 1 GiB. Mẫu gần nhất ghi 850 MiB, sau đó container bị OOM kill và restart. Mẫu tiếp theo của process mới chỉ 250 MiB.
+Suppose a container has a 1 GiB limit. The last sample recorded 850 MiB, then the container was OOM killed and restarted. The next sample from the new process is only 250 MiB.
 
-Có thể spike xảy ra giữa các lần lấy mẫu hoặc dữ liệu cuối chưa kịp gửi. Đường đồ thị không nhất thiết đi đúng đến 1 GiB.
+A spike could have occurred between sampling intervals or final samples never flushed before termination. Graphs do not have to visibly touch 1 GiB.
 
-Đối chiếu:
+Cross-check:
 
-- Timestamp của termination.
+- Termination timestamp.
 - Metric interval/rollup.
-- Vòng đời container cũ và mới.
-- Bằng chứng OOM/events trên node.
-- Logs/runtime metrics trước kết thúc.
-- Thay đổi concurrency, payload hoặc batch size.
+- Old vs. new container lifetimes.
+- Node OOM/events evidence.
+- Logs/runtime metrics before termination.
+- Changes in concurrency, payload, or batch size.
 
-### Đừng suy leak từ một sự kiện
+### Do Not Assume a Leak from One Event
 
-Các nguyên nhân có thể gồm:
+Possible causes include:
 
-- Memory leak thật.
-- Batch hoặc payload lớn.
-- Số công việc đồng thời tăng.
+- Actual memory leak.
+- Large batch or payload.
+- Higher concurrency.
 - Cache/warm-up.
-- Runtime heap và container limit không có headroom phù hợp.
-- Native memory hoặc buffers tăng.
-- Node pressure hoặc vấn đề dùng chung.
+- Runtime heap and container limit lacking headroom.
+- Growing native memory or buffers.
+- Node pressure or shared contention.
 
-Tăng limit có thể là một hành động giảm ảnh hưởng khi phù hợp, nhưng cần xem node capacity, requests và tổng replicas. Đo lại không chỉ restart count mà cả footprint và sức khỏe dịch vụ.
+Raising the limit can mitigate impact when appropriate, yet consider node capacity, requests, and total replicas. Re-measure not only restart counts, but footprint and service health.
 
-## 14. OOMKilled khác với Evicted
+## 14. OOMKilled Differs from Evicted
 
-Kubelet có thể evict pod khi node chịu áp lực memory, disk hoặc inode. Đây là cơ chế node-pressure eviction, khác với việc một container cụ thể bị OOM kill trong vòng đời của nó. [Node-pressure eviction](https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/).
+Kubelet can evict pods when a node faces memory, disk, or inode pressure. This is node-pressure eviction, distinct from a single container being OOM killed within its cgroup limit. [Node-pressure eviction](https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/).
 
-| Dấu hiệu | Hướng phân tích |
+| Symptom | Analysis Direction |
 |---|---|
-| Container last termination OOMKilled | Container/process, limit và node OOM context |
-| Pod reason Evicted với message memory | Node pressure và workload placement |
-| Evicted với disk/inode pressure | Storage/node filesystem |
-| Nhiều workload cùng node bị ảnh hưởng | Tài nguyên hoặc tình trạng node |
-| Chỉ app mới bị lỗi | Phiên bản/cấu hình/tải của app |
+| Container last termination `OOMKilled` | Container/process, limit, and node OOM context |
+| Pod reason `Evicted` with memory message | Node pressure and workload placement |
+| `Evicted` with disk/inode pressure | Storage/node filesystem |
+| Multiple workloads on same node affected | Node resources or node health |
+| Only new app fails | App version/config/load |
 
-Các cơ chế có thể liên quan về bối cảnh, nhưng không được gộp thành cùng một nguyên nhân chỉ vì đều làm giảm replicas sẵn sàng.
+These mechanisms can share context, yet must not be lumped into a single cause simply because both reduce ready replicas.
 
-Không kết luận mọi OOMKilled đều do một heap leak, hoặc mọi eviction đều sửa được bằng tăng memory limit container.
+Do not conclude every `OOMKilled` is a heap leak, or every eviction can be fixed by raising container memory limits.
 
-## 15. Dùng YAML history để tìm thay đổi, không thay timeline trạng thái
+## 15. Use YAML History for Changes, Not as a Status Timeline
 
-Explorer có YAML definition history trong phạm vi tính năng/phiên bản hỗ trợ. Tài liệu mô tả bảy ngày lịch sử từ Agent 7.44, với thời điểm thay đổi mang tính xấp xỉ. Các cập nhật chỉ thuộc status bị loại khỏi phần lịch sử định nghĩa đó. [Explorer information panel](https://docs.datadoghq.com/containers/monitoring/kubernetes_explorer/#information-panel).
+Explorer includes YAML definition history within supported features/versions. Docs describe seven days of history from Agent 7.44 with approximate change timestamps, excluding status-only updates from that definition history. [Explorer information panel](https://docs.datadoghq.com/containers/monitoring/kubernetes_explorer/#information-panel).
 
-Do đó, dùng history để so:
+Therefore, use history to compare:
 
-- Image hoặc version.
+- Image or version.
 - Requests/limits.
 - Command/args.
 - Environment references.
 - Probe settings.
 - Affinity, tolerations, volumes.
-- Labels và annotation ảnh hưởng instrumentation.
+- Labels and annotations affecting instrumentation.
 
-Không dùng nó như nhật ký đầy đủ mọi restart hoặc mọi lần Ready đổi trạng thái. Events, metrics và container status phục vụ phần đó.
+Do not use it as a full log of every restart or Ready transition. Events, metrics, and container status cover that.
 
-Nếu ứng dụng lỗi ngay sau rollout, tương quan thời gian là điểm bắt đầu. Cần chứng minh thay đổi nào gây cơ chế lỗi thay vì kết luận mọi sự cố gần deploy đều do code mới.
+If an app fails right after a rollout, time correlation is a starting point. Prove which change triggered the failure mode rather than assuming every incident near a deploy is caused by new code.
 
-## 16. Một bộ lệnh đọc bổ sung khi cần đối chiếu cluster
+## 16. Additional Read Commands for Cluster Cross-Checking
 
-Ví dụ dưới dùng tên giả để bạn thay bằng tài nguyên đã xác định:
+Examples below use mock names to swap with your identified resources:
 
 ```bash
 kubectl get pod checkout-example -n payments -o wide
@@ -469,155 +469,155 @@ kubectl get deployment checkout -n payments
 kubectl get replicasets -n payments -l app=checkout
 ```
 
-Để xem các trường trạng thái thay vì xuất toàn bộ manifest:
+To read status fields instead of dumping full manifests:
 
 ```bash
 kubectl get pod checkout-example -n payments -o jsonpath='{.metadata.uid}{"\n"}{.status.phase}{"\n"}{range .status.containerStatuses[*]}{.name}{"\t"}{.restartCount}{"\t"}{.state}{"\t"}{.lastState}{"\n"}{end}'
 ```
 
-Với events, thu hẹp theo object khi có UID:
+For events, narrow by object when you have the UID:
 
 ```bash
 kubectl get events -n payments --field-selector involvedObject.uid="<POD_UID>" --sort-by=.metadata.creationTimestamp
 ```
 
-Thay UID placeholder bằng UID thật. Events có thể được gộp thành bản ghi lặp kèm count; thứ tự creation timestamp của object event không thay thế việc đọc thời điểm và count bên trong sự kiện.
+Replace the UID placeholder with the real UID. Events can be grouped into repeated records with counts; event creation timestamp ordering does not replace reading timestamps and counts inside the event.
 
-Nếu cần kiểm tra node:
+If node inspection is needed:
 
 ```bash
 kubectl describe node "<NODE_NAME>"
 ```
 
-Các lệnh chỉ cung cấp dữ liệu đang có. Không giả định events hoặc logs lịch sử tồn tại mãi sau khi tài nguyên bị xóa.
+Commands only show currently retained data. Do not assume historical events or logs persist forever after resources are deleted.
 
-Khi chia sẻ output, che command arguments, environment literals hoặc chi tiết nhạy cảm. Một lỗi scheduling không yêu cầu gửi credentials của pod cho người hỗ trợ.
+When sharing output, redact command arguments, literal environments, or sensitive details. A scheduling failure does not require sending pod credentials to support.
 
-## 17. Metrics hỗ trợ theo dõi nhưng cần đúng ngữ nghĩa
+## 17. Metrics Help Track Trends, Yet Require Exact Semantics
 
-Datadog Kubernetes State Metrics Core cung cấp các metric về restart, readiness, running/waiting/terminated và reason của trạng thái hiện tại. Ví dụ `kubernetes_state.container.restarts` được mô tả là số restarts theo container; các metric status-report phân biệt waiting và terminated. [Kubernetes State Metrics Core](https://docs.datadoghq.com/integrations/kubernetes_state_core/).
+Datadog Kubernetes State Metrics Core provides metrics for restarts, readiness, running/waiting/terminated states, and current state reasons. For example, `kubernetes_state.container.restarts` tracks container restarts; status-report metrics distinguish waiting and terminated. [Kubernetes State Metrics Core](https://docs.datadoghq.com/integrations/kubernetes_state_core/).
 
-Kubelet integration cũng có metric như `kubernetes.containers.restarts` và dữ liệu trạng thái liên quan. [Kubelet integration](https://docs.datadoghq.com/integrations/kubelet/).
+The kubelet integration also provides metrics such as `kubernetes.containers.restarts` and related state data. [Kubelet integration](https://docs.datadoghq.com/integrations/kubelet/).
 
-### Chọn tín hiệu theo câu hỏi
+### Choose Signals by Question
 
-| Câu hỏi | Tín hiệu phù hợp |
+| Question | Suitable Signal |
 |---|---|
-| Container có restart mới gần đây không? | Mức tăng count theo identity/cửa sổ |
-| Hiện có bao nhiêu container đang waiting? | State metric theo phạm vi |
-| Workload có thiếu Ready replicas không? | Workload/pod readiness |
-| Đã từng OOM trong khoảng nào? | Termination history/events và dữ liệu được lưu |
-| Pending kéo dài do đâu? | Conditions, events và scheduling context |
-| Có ảnh hưởng người dùng không? | Errors, latency, throughput, queue |
+| Did the container restart recently? | Count increase by identity/window |
+| How many containers are currently waiting? | Scoped state metric |
+| Is the workload short on Ready replicas? | Workload/pod readiness |
+| Were there OOMs in a time range? | Termination history/events and retained data |
+| Why is Pending prolonged? | Conditions, events, and scheduling context |
+| Are users impacted? | Errors, latency, throughput, queues |
 
-Không thay “đang terminated với reason OOMKilled” bằng “mọi OOM đã xảy ra trong giờ qua”. Container có thể đã chạy lại và current-state metric đổi.
+Do not substitute "currently terminated with reason OOMKilled" for "all OOMs that happened over the past hour." A container may have restarted and changed current-state metrics.
 
-Không bật đồng thời nhiều nguồn metric rồi cộng chúng nếu chúng đang đo cùng số restart của cùng container.
+Do not enable multiple metric sources simultaneously and sum them if they measure the same restart count on the same container.
 
-### Cảnh báo có thể hành động
+### Actionable Alerts
 
-Thiết kế monitor cần scope, grouping, cửa sổ, điều kiện dữ liệu thiếu và mức ảnh hưởng. Một alert tổng toàn cluster có thể che workload nhỏ đang crash liên tục.
+Monitor design needs scope, grouping, window, missing-data behavior, and impact threshold. One cluster-wide aggregate alert can hide a small workload crashing continuously.
 
-Đừng gắn mọi pod UID vào metric dài hạn nếu chỉ cần xu hướng workload. Giữ khả năng drill-down phục vụ điều tra và quản lý cardinality theo mục tiêu.
+Do not attach every pod UID to long-lived metrics when only workload trends are needed. Keep drill-down capability for investigation while managing cardinality purposefully.
 
-## 18. Lập timeline để kiểm chứng giả thuyết
+## 18. Building a Timeline to Test Hypotheses
 
-Ví dụ timeline giả định:
+Illustrative hypothetical timeline:
 
-| Thời điểm | Bằng chứng |
+| Time | Evidence |
 |---|---|
-| 02:00 | Deployment version mới bắt đầu |
-| 02:03 | Container app khởi động |
-| 02:04 | Memory tăng theo batch đầu tiên |
-| 02:05 | Last termination ghi OOMKilled |
-| 02:05–02:07 | Restart count tăng, Ready replicas giảm |
-| 02:06 | Errors/queue của dịch vụ tăng |
-| 02:10 | Thử cấu hình canary có kiểm soát |
-| Sau thử | Đối chiếu memory, restart và ảnh hưởng |
+| 02:00 | New Deployment version starts |
+| 02:03 | App container starts |
+| 02:04 | Memory climbs during first batch |
+| 02:05 | Last termination records OOMKilled |
+| 02:05–02:07 | Restart count rises, Ready replicas drop |
+| 02:06 | Service errors/queue grow |
+| 02:10 | Controlled canary config tested |
+| After test | Compare memory, restarts, and impact |
 
-Mỗi dòng cần nguồn: YAML change, status, event, log, metric hoặc trace. Ghi rõ quan sát và suy luận.
+Every row needs a source: YAML change, status, event, log, metric, or trace. Separate observations from inferences.
 
-Một giả thuyết tốt có dạng:
+A strong hypothesis reads:
 
 ```text
-Giả thuyết:
-Version mới xử lý batch đồng thời nhiều hơn,
-làm footprint container vượt khả năng cấp hiện tại.
+Hypothesis:
+The new version processes more concurrent batches,
+pushing container footprint past current allocation limits.
 
-Bằng chứng cần:
-- Thay đổi concurrency hoặc hành vi batch.
-- Mức tăng memory theo tải/batch.
-- OOM termination cùng vòng đời.
-- Kết quả thử giảm concurrency hoặc sửa nguồn cấp phát.
+Evidence needed:
+- Change in concurrency or batch behavior.
+- Memory growth correlating with load/batch.
+- OOM termination in the same lifetime.
+- Outcome of testing lower concurrency or adjusted allocation.
 ```
 
-Đừng chỉ đặt cạnh hai biểu đồ cùng tăng rồi kết luận nhân quả.
+Do not put two rising graphs side by side and call it causation.
 
-## 19. Case study: rollout không hoàn thành vì hai nhánh lỗi khác nhau
+## 19. Case Study: Rollout Stalled by Two Different Failure Branches
 
-Deployment checkout cần 6 replicas. Sau rollout, nhóm thấy 3 Ready, 2 Pending và 1 container restart liên tục.
+Deployment `checkout` requires 6 replicas. After a rollout, the team sees 3 Ready, 2 Pending, and 1 container restarting continuously.
 
-### Điều tra Pending
+### Investigating Pending
 
-Hai pod chưa có node. Events báo insufficient memory theo requests. Đây là nhánh scheduling; app chưa chạy nên không có application logs là điều có thể dự kiến.
+Two pods lack nodes. Events report insufficient memory against requests. This is the scheduling branch; because the app has not started, absent application logs are expected.
 
-Nhóm xem requests và năng lực node pool, đồng thời kiểm tra rollout có tạo thêm pod theo chiến lược triển khai hay không.
+The team checks requests and node pool capacity, while checking whether the rollout strategy created extra surge pods.
 
-### Điều tra restart
+### Investigating Restarts
 
-Pod đã chạy trên node, lastState app ghi OOMKilled. Memory trước lỗi tăng khi xử lý batch; sidecar không có cùng biểu hiện.
+The pod ran on a node; `app` `lastState` records `OOMKilled`. Memory climbed before failure while processing batches; the sidecar shows no similar pattern.
 
-Đây là nhánh riêng với Pending. Việc thêm node có thể giúp placement cho hai pod nhưng chưa chứng minh sửa được hành vi memory của container app.
+This is a separate branch from Pending. Adding nodes may place the two Pending pods, yet does not prove it fixes the `app` container's memory behavior.
 
-### Phương án kiểm chứng
+### Verification Plan
 
-1. Giữ bằng chứng identity và timeline.
-2. Xác định mức ảnh hưởng dịch vụ.
-3. Xử lý năng lực placement theo owner nền tảng.
-4. Thử điều chỉnh hoặc sửa nguồn tăng bộ nhớ trên canary.
-5. Đánh giá số Ready, restart, memory và hành vi dịch vụ.
-6. Chỉ mở rộng sau khi giải thích được cả hai nhánh.
+1. Preserve identity and timeline evidence.
+2. Quantify service impact.
+3. Address placement capacity with the platform owner.
+4. Test tuning or fixing the memory-growth source on a canary.
+5. Evaluate Ready count, restarts, memory, and service behavior.
+6. Expand only after explaining both branches.
 
-Một trạng thái rollout “chưa xong” có thể là tổng của nhiều nguyên nhân, không phải một lỗi duy nhất áp cho mọi pod.
+A "stalled" rollout state can be the sum of multiple causes, not a single bug affecting every pod.
 
-## 20. Chọn hành động và điều kiện hoàn thành
+## 20. Choosing Actions and Completion Criteria
 
-| Nguyên nhân được củng cố | Hành động có thể xem xét | Điều kiện kiểm chứng |
+| Corroborated Cause | Action to Consider | Verification Criterion |
 |---|---|---|
-| Config/entrypoint sai | Sửa cấu hình hoặc artifact | Container chạy và xử lý được công việc |
-| Probe không phù hợp | Điều chỉnh theo thời gian/hành vi thật | Không restart giả, readiness đúng |
-| Scheduling thiếu chỗ theo requests | Right-size hoặc thêm năng lực phù hợp | Pod được schedule và hệ thống ổn định |
-| Image/registry lỗi | Sửa image/pull configuration | Container bắt đầu với đúng image |
-| Memory theo tải vượt ranh giới | Sửa allocation/concurrency hoặc cấp phát | Không OOM dưới tải đại diện |
-| Node pressure | Xử lý nguồn áp lực và placement | Node/workloads phục hồi |
-| Dependency gây lỗi startup | Sửa dependency hoặc logic khởi động | Startup và phục vụ ổn định |
+| Wrong config/entrypoint | Fix config or artifact | Container runs and handles work |
+| Misconfigured probe | Tune to real startup/behavior | No false restarts, accurate readiness |
+| Insufficient placement space for requests | Right-size or add suitable capacity | Pod schedules and system stabilizes |
+| Image/registry error | Fix image/pull configuration | Container starts with right image |
+| Load memory exceeds boundary | Fix allocation/concurrency or limits | No OOM under representative load |
+| Node pressure | Address pressure source and placement | Node/workloads recover |
+| Dependency breaks startup | Fix dependency or startup logic | Startup and serving stabilize |
 
-Các hành động cần theo quyền và quy trình của môi trường. Đặc biệt với StatefulSet, jobs hoặc dữ liệu bền, xóa pod không phải thao tác thay thế cho phân tích vòng đời.
+Actions must follow environment permissions and workflows. Especially for StatefulSets, jobs, or stateful data, deleting pods is not a substitute for lifecycle analysis.
 
-Sau sửa, kiểm chứng đủ một chu kỳ có thể tái hiện lỗi: warm-up, batch, peak hoặc rollout. Một phút Running không chứng minh sự cố xuất hiện sau 30 phút đã được giải quyết.
+After fixing, verify across a full cycle capable of reproducing the bug: warm-up, batch, peak, or rollout. One minute of `Running` does not prove an incident appearing after 30 minutes is solved.
 
-## 21. Bài tập vận dụng
+## 21. Practice Exercise
 
-Bạn nhận được ba pod của cùng workload:
+You receive three pods from the same workload:
 
-| Pod | Quan sát |
+| Pod | Observation |
 |---|---|
-| A | Running, Ready false, restart count tăng |
-| B | Pending, chưa có node |
-| C | Running sau restart, lastState OOMKilled |
+| A | Running, Ready false, restart count climbing |
+| B | Pending, no node assigned |
+| C | Running after restart, lastState OOMKilled |
 
-Thực hiện:
+Tasks:
 
-1. Xác định cluster, namespace, UID, container và node/owner.
-2. Với A, lấy lastState, events và logs trước.
-3. Với B, đọc PodScheduled và scheduler message.
-4. Với C, đối chiếu memory limit, usage, runtime và node pressure.
-5. Tạo timeline cùng một cửa sổ thời gian.
-6. Nêu ít nhất hai giả thuyết cho mỗi nhánh.
-7. Chỉ ra dữ liệu nào còn thiếu và cách xác minh.
-8. Chọn một hành động canary cùng điều kiện rollback.
-9. Định nghĩa hoàn thành bằng sức khỏe workload và ảnh hưởng dịch vụ.
+1. Identify cluster, namespace, UID, container, and node/owner.
+2. For A, gather `lastState`, events, and previous logs.
+3. For B, read `PodScheduled` and scheduler messages.
+4. For C, compare memory limit, usage, runtime, and node pressure.
+5. Build a timeline within one unified time window.
+6. State at least two hypotheses for each branch.
+7. Identify missing data and how to verify it.
+8. Select one canary action along with rollback criteria.
+9. Define completion via workload health and service impact.
 
-Không cần tạo OOM hoặc gây gián đoạn production để học. Có thể dùng trạng thái mẫu và bài lab riêng với giới hạn rõ.
+You do not need to trigger real OOMs or disrupt production to learn. Use sample states and isolated labs with clear boundaries.
 
-Kết quả tốt là một bộ bằng chứng nối được trạng thái Kubernetes với vòng đời container, ranh giới tài nguyên và hành vi ứng dụng. Mỗi kết luận cần thể hiện điều đã thấy, điều suy luận và phép kiểm chứng giúp xác nhận nguyên nhân.
+A strong outcome is an evidence set connecting Kubernetes state to container lifecycles, resource boundaries, and application behavior. Each conclusion should clearly state what was observed, what was inferred, and which verification confirms the root cause.

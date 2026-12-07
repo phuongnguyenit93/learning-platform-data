@@ -1,346 +1,346 @@
-# Kiểm tra quyền sử dụng sản phẩm và mức khả dụng theo site
+# Checking product entitlements and availability by site
 
-Một hướng dẫn giới thiệu tính năng phân tích rất hữu ích, nhưng tài khoản của bạn không có màn hình tương ứng. Một thành viên mở được trang sản phẩm còn thành viên khác bị từ chối. Một integration đã gửi dữ liệu nhưng kết quả mong đợi vẫn chưa xuất hiện. Các hiện tượng này có thể liên quan đến những lớp điều kiện khác nhau, không thể giải thích chỉ bằng câu “chưa có quyền”.
+A guide introduces a very useful analytics feature, yet your account does not have the corresponding screen. One member can open the product page while another member is denied. An integration has sent data yet the expected results have not appeared. These symptoms can involve different layers of conditions and cannot be explained simply by "no permission yet."
 
-Khi học và triển khai Datadog, cần phân biệt **sản phẩm hoặc tính năng có khả dụng trên site hay không**, **organization có quyền sử dụng theo phạm vi đã được cấp hay không**, **người dùng hoặc chương trình có quyền thao tác hay không**, và **dữ liệu đã được cấu hình đúng hay chưa**.
+When learning and deploying Datadog, distinguish **whether the product or feature is available on the site**, **whether the organization is entitled to use it under its provisioned scope**, **whether the user or program has permission to operate**, and **whether data has been configured properly**.
 
-Bài học cung cấp một quy trình kiểm tra trước khi dựa vào sản phẩm để xây dựng dashboard, cảnh báo hoặc quy trình điều tra. Nội dung không đưa ra danh sách sản phẩm khả dụng hiện thời hay mức giá; những thông tin đó cần được xác nhận cho đúng site, organization và thời điểm triển khai.
+This lesson provides a verification workflow before relying on a product to build dashboards, alerts, or investigation procedures. It does not provide a list of currently available products or pricing; such details must be verified for the exact site, organization, and deployment time.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Tách mức khả dụng của sản phẩm khỏi quyền thương mại và quyền thao tác tài khoản.
-- Kiểm tra đúng site, organization, sản phẩm và tính năng đang cần dùng.
-- Phân biệt trang trống do thiếu dữ liệu với tính năng chưa được cấp quyền.
-- Thu thập bằng chứng đủ để người quản trị hoặc người hỗ trợ xử lý.
-- Đưa ra quyết định triển khai có căn cứ và ghi rõ những điều kiện chưa xác nhận.
-- Nhận diện thay đổi có thể ảnh hưởng đến chi phí, dữ liệu và luồng vận hành.
+- Separate product availability from commercial entitlements and account operational permissions.
+- Check the exact site, organization, product, and feature needed.
+- Distinguish an empty page due to missing data from an unentitled feature.
+- Collect sufficient evidence for an administrator or support person to act on.
+- Make grounded deployment decisions and clearly record unverified conditions.
+- Identify changes that can affect cost, data, and operational workflows.
 
-Bạn nên biết Datadog site là nơi triển khai tương ứng với organization, còn tag `env` mô tả môi trường ứng dụng. Không cần có quyền quản trị hay tạo dữ liệu thật để làm bài tập.
+You should know that a Datadog site is the deployment matching the organization, while the `env` tag describes the application environment. You do not need admin privileges or real data generation to complete the exercises.
 
-## 2. “Có sản phẩm” gồm nhiều điều kiện
+## 2. "Having the product" consists of multiple conditions
 
-Một sản phẩm có thể được Datadog cung cấp nhưng chưa thể dùng trong một trường hợp cụ thể. Hãy tách việc kiểm tra thành các lớp sau:
+A product may be offered by Datadog yet not yet usable in a specific case. Separate verification into the following layers:
 
-| Lớp điều kiện | Câu hỏi cần trả lời | Bằng chứng phù hợp |
+| Condition layer | Question to answer | Appropriate evidence |
 | --- | --- | --- |
-| Khả dụng theo site | Sản phẩm và tính năng cần dùng có được hỗ trợ trên site này không? | Tài liệu hoặc xác nhận chính thức cho đúng site và tính năng |
-| Quyền sử dụng của organization | Organization đã được cấp phạm vi sử dụng tương ứng chưa? | Thông tin subscription, hợp đồng, trial hoặc xác nhận của người phụ trách |
-| Quyền thao tác | Người dùng hoặc chương trình có quyền thực hiện hành động này không? | Vai trò, quyền hiệu lực, scope hoặc kết quả kiểm tra được phép |
-| Điều kiện kỹ thuật | Có cần phiên bản, cấu hình, integration hoặc instrumentation cụ thể không? | Cấu hình có hiệu lực và yêu cầu của tính năng |
-| Dữ liệu sẵn có | Dữ liệu phù hợp đã đến và còn trong phạm vi có thể truy vấn không? | Dữ liệu mẫu, trạng thái nguồn, khoảng thời gian và bộ lọc đúng |
+| Availability by site | Are the needed product and feature supported on this site? | Official documentation or official confirmation for the exact site and feature |
+| Organization entitlement | Has the organization been provisioned the corresponding usage scope? | Subscription details, contract, trial, or confirmation from the person in charge |
+| Operational permission | Does the user or program have permission to perform this action? | Role, effective permissions, scopes, or authorized test results |
+| Technical conditions | Are specific versions, configurations, integrations, or instrumentation required? | Effective configuration and feature requirements |
+| Data availability | Has matching data arrived and is it within queryable scope? | Sample data, source status, time range, and correct filters |
 
-Một điều kiện đúng không thay thế các điều kiện còn lại. Ví dụ, site hỗ trợ sản phẩm không có nghĩa organization đã được cấp mọi khả năng của sản phẩm. Tài khoản có quyền xem không có nghĩa dữ liệu đã được gửi tới đúng organization.
+One satisfied condition does not replace the remaining conditions. For example, a site supporting a product does not mean the organization has been provisioned every capability of that product. An account having view permission does not mean data has been sent to the right organization.
 
-### Phân biệt hai nghĩa của “quyền”
+### Distinguish two meanings of "entitlement / permission"
 
-Trong bài này:
+In this lesson:
 
-- **Quyền sử dụng của organization** nói về phạm vi sản phẩm, gói hoặc thỏa thuận mà organization được sử dụng.
-- **Quyền thao tác** nói về hành động mà một người dùng hoặc chương trình được phép thực hiện.
+- **Organization entitlement** refers to the product scope, plan, or agreement that the organization is entitled to use.
+- **Operational permission** refers to the actions a user or program is permitted to perform.
 
-Người có quyền quản trị một số cấu hình không tự động làm cho một sản phẩm chưa được cấp trở nên khả dụng. Ngược lại, organization có sản phẩm cũng không có nghĩa mọi thành viên đều được sửa cấu hình của sản phẩm đó.
+A person having administrative permission over some configurations does not automatically make an unprovisioned product available. Conversely, an organization having a product does not mean every member is allowed to edit that product's configurations.
 
-## 3. Xác định đúng đối tượng kiểm tra
+## 3. Identify the exact subject of verification
 
-Trước khi tìm tài liệu hoặc gửi yêu cầu hỗ trợ, viết một câu mô tả rõ nhu cầu:
+Before searching documentation or submitting a support request, write one sentence clearly describing the need:
 
 ```text
-Trong organization nào, thuộc site nào,
-ai cần thực hiện hành động gì,
-trên sản phẩm và tính năng cụ thể nào,
-với loại dữ liệu nào?
+In which organization, on which site,
+who needs to perform which action,
+on which specific product and feature,
+with which type of data?
 ```
 
-Ví dụ:
+Example:
 
 ```text
-Nhóm vận hành cần xem traces của order-api ở production
-trong organization thương mại điện tử,
-trên site đang được organization sử dụng,
-để điều tra các request tạo đơn hàng chậm.
+The operations team needs to view traces of order-api in production
+in the e-commerce organization,
+on the site used by the organization,
+to investigate slow order-creation requests.
 ```
 
-Câu “cần dùng APM” vẫn có thể quá rộng nếu nhu cầu thực tế liên quan một khả năng bổ sung, một loại runtime hoặc một phương thức thu thập riêng. Cần xác định tính năng cụ thể và các điều kiện kỹ thuật của nó.
+Saying "need to use APM" can still be too broad if the real need involves an add-on capability, a specific runtime, or a distinct collection method. Identify the exact feature and its technical prerequisites.
 
-### Sản phẩm, tính năng và cách triển khai là ba chiều khác nhau
+### Product, feature, and deployment method are three different dimensions
 
-Một sản phẩm có thể gồm nhiều khả năng. Một tính năng có thể yêu cầu một cách triển khai hoặc một phiên bản cụ thể. Vì vậy, việc xác nhận “sản phẩm có trên site” chưa chắc trả lời được mọi câu hỏi của dự án.
+One product can consist of many capabilities. One feature may require a specific deployment method or version. Therefore, confirming "the product exists on the site" does not necessarily answer every project question.
 
-Ví dụ về cách đặt câu hỏi chính xác hơn:
+Examples of phrasing questions more precisely:
 
-- Thay vì “có logs không?”, hỏi “người dùng này có thể tìm dữ liệu log thuộc phạm vi nào và trong khoảng lưu giữ nào?”.
-- Thay vì “có APM không?”, hỏi “luồng instrumentation của runtime đang dùng có đáp ứng thao tác điều tra cần thực hiện không?”.
-- Thay vì “có cảnh báo không?”, hỏi “loại dữ liệu và kiểu monitor cần dùng có được hỗ trợ và cấp quyền trong organization này không?”.
+- Instead of "do we have logs?", ask "which scope of log data and within which retention window can this user search?".
+- Instead of "do we have APM?", ask "does the instrumentation flow for the runtime in use support the investigation action needed?".
+- Instead of "do we have alerting?", ask "are the data type and monitor type needed supported and provisioned in this organization?".
 
-Các câu hỏi này là ví dụ phương pháp kiểm tra, không phải cam kết rằng mọi khả năng nêu trên có cùng phạm vi cung cấp.
+These questions are examples of verification methodology, not a guarantee that every capability mentioned above shares the same provisioning scope.
 
-## 4. Kiểm tra site và organization trước tiên
+## 4. Check site and organization first
 
-Nếu tài khoản có nhiều organization, hãy xác nhận organization đang được chọn. Cùng site và cùng tên dịch vụ không có nghĩa cùng dữ liệu hay cùng phạm vi sản phẩm.
+If an account has multiple organizations, confirm which organization is selected. Same site and same service name do not mean same data or same product scope.
 
-Ghi lại:
+Record:
 
 ```text
-Organization đích:
+Target organization:
 Site:
-Miền giao diện đang sử dụng:
-Môi trường dữ liệu cần xem:
-Người dùng hoặc chủ thể chương trình:
-Thời điểm kiểm tra:
+UI domain currently in use:
+Data environment to view:
+User or program principal:
+Time of verification:
 ```
 
-Khi dùng API, endpoint cần khớp site của organization. Một request gửi sai site có thể thất bại trước khi bạn kiểm tra được quyền sản phẩm. Nếu dùng thông tin xác thực của organization khác, kết quả cũng không thể dùng làm bằng chứng cho organization đích.
+When using the API, the endpoint must match the organization's site. A request sent to the wrong site can fail before you can verify product entitlements. If credentials from another organization are used, the result also cannot serve as evidence for the target organization.
 
-Tag như `env:production` không đổi organization, không thay site và không cấp sản phẩm. Đây là thông tin để lọc hoặc phân nhóm dữ liệu sau khi dữ liệu đã đi vào đúng phạm vi.
+Tags like `env:production` do not change the organization, do not change the site, and do not provision products. They are metadata for filtering or grouping data once data has entered the right scope.
 
-### Không chọn site dựa trên menu sản phẩm của một tài khoản khác
+### Do not choose a site based on another account's product menu
 
-Một tài khoản mẫu hoặc bài hướng dẫn có thể dùng site, organization hoặc điều kiện cấp quyền khác. Không suy ra rằng việc tạo organization ở một site khác sẽ tự giải quyết mọi khác biệt.
+A sample account or tutorial may use a different site, organization, or entitlement conditions. Do not infer that creating an organization on another site will automatically resolve all differences.
 
-Nếu nhu cầu liên quan thay đổi site, phải đánh giá cả organization đích, luồng thu thập, dữ liệu lịch sử, cấu hình và quyền truy cập. Đây là quyết định triển khai có phạm vi rộng hơn việc bật một menu.
+If the need involves changing sites, you must evaluate the target organization, collection pipelines, historical data, configurations, and access permissions. That is a deployment decision with a broader scope than toggling a menu.
 
-## 5. Kiểm tra mức khả dụng theo site
+## 5. Check availability by site
 
-Nguồn xác nhận cần phù hợp với câu hỏi và đủ mới cho thời điểm quyết định. Ưu tiên tài liệu chính thức của sản phẩm, thông tin khả dụng theo site, ghi chú phát hành hoặc xác nhận chính thức áp dụng cho organization khi cần.
+Verification sources must fit the question and be current for the time of decision. Prioritize official product documentation, site availability details, release notes, or official confirmation applicable to the organization when needed.
 
-Khi đọc, tìm các yếu tố:
+When reading, look for:
 
-- Site cụ thể có nằm trong phạm vi được hỗ trợ không?
-- Đang nói về sản phẩm nói chung hay đúng tính năng cần dùng?
-- Tính năng đã được cung cấp rộng rãi hay có điều kiện tham gia riêng?
-- Có yêu cầu phiên bản, nền tảng, runtime hoặc phương thức thu thập không?
-- Có khác biệt giữa các cách triển khai được mô tả không?
+- Is the specific site within the supported scope?
+- Is it referring to the product in general or the exact feature needed?
+- Is the feature generally available or subject to separate participation conditions?
+- Are specific versions, platforms, runtimes, or collection methods required?
+- Are differences across deployment methods described?
 
-Không dùng một bài giới thiệu hoặc ảnh chụp màn hình làm bằng chứng duy nhất cho mọi site. Nội dung giới thiệu có thể không mô tả đầy đủ điều kiện và phạm vi triển khai.
+Do not use an introductory post or screenshot as sole proof for every site. Introductory content may not fully describe deployment conditions and scope.
 
-### Ghi lại ngày và phạm vi của bằng chứng
+### Record the date and scope of evidence
 
-Một kết luận hữu ích cần có dạng:
+A useful conclusion has the form:
 
 ```text
-Đã xác nhận tính năng X cho site Y,
-theo nguồn Z, vào thời điểm T,
-với các điều kiện A và B.
+Confirmed feature X for site Y,
+per source Z, at time T,
+with conditions A and B.
 ```
 
-Nếu nguồn không nêu rõ site hoặc tính năng, ghi là chưa xác nhận thay vì điền “có” theo suy đoán. Một thông tin về kế hoạch tương lai cũng chưa phải bằng chứng tính năng đã sẵn sàng cho hệ thống đang triển khai.
+If a source does not clearly state the site or feature, record it as unverified rather than filling in "yes" by guesswork. Information about future plans is also not proof that a feature is ready for a system being deployed now.
 
-Bài học không cung cấp ma trận khả dụng hiện thời. Người triển khai cần lập ma trận dựa trên nhu cầu và bằng chứng đang có.
+This lesson does not provide a current availability matrix. Implementers must build a matrix based on current needs and evidence.
 
-## 6. Kiểm tra quyền sử dụng của organization
+## 6. Check organization entitlement
 
-Sau khi xác nhận site hỗ trợ nhu cầu, kiểm tra organization thực tế đã được cấp gì. Thông tin này có thể cần người có quyền xem subscription, thông tin sử dụng hoặc người phụ trách hợp đồng xác nhận.
+Once you confirm the site supports the need, check what the actual organization has been provisioned. This information may require confirmation from someone with permission to view subscriptions, usage details, or contract owners.
 
-Các câu hỏi nên làm rõ:
+Questions to clarify:
 
-- Sản phẩm hoặc khả năng này đã được cấp cho organization chưa?
-- Có đang trong thời gian trial hoặc chương trình thử nghiệm không?
-- Có giới hạn hoặc điều kiện sử dụng nào liên quan đến nhu cầu không?
-- Điều gì xảy ra khi thời gian hoặc điều kiện đó kết thúc?
-- Việc bật hoặc mở rộng sử dụng có tạo thêm chi phí không?
+- Has this product or capability been provisioned for the organization?
+- Is it in a trial period or experimental program?
+- Are there any limits or usage conditions relevant to the need?
+- What happens when that period or condition ends?
+- Does enabling or expanding usage incur additional cost?
 
-Không đồng nhất “đã nhìn thấy nút bắt đầu” với “đã được phê duyệt để sử dụng trong production”. Một lựa chọn trên giao diện có thể mở đầu một thay đổi về sử dụng hoặc thương mại, chứ chưa chứng minh organization đã có đầy đủ điều kiện vận hành.
+Do not equate "saw a start button" with "approved for use in production." An option in the UI may initiate a usage or commercial change, rather than proving the organization already meets all operational conditions.
 
-### Trial không phải cam kết vận hành dài hạn
+### A trial is not a long-term operational commitment
 
-Nếu đang đánh giá bằng trial, ghi rõ thời gian, phạm vi và điều kiện. Dashboard, cảnh báo hoặc quy trình trực vận hành dựa trên tính năng đó có thể bị ảnh hưởng khi điều kiện sử dụng thay đổi.
+If evaluating via a trial, clearly record duration, scope, and conditions. Dashboards, alerts, or on-call procedures relying on that feature may be affected when usage terms change.
 
-Trước khi đưa vào đường vận hành quan trọng, cần xác nhận phương án sử dụng sau đánh giá và kế hoạch xử lý nếu không tiếp tục. Không chờ tới lúc dữ liệu hoặc chức năng cần dùng biến mất mới xác định ai chịu trách nhiệm.
+Before placing it into a critical operational path, confirm the post-evaluation usage plan and contingency plan if not continuing. Do not wait until needed data or functionality disappears to determine who is responsible.
 
-## 7. Kiểm tra quyền của người dùng hoặc chương trình
+## 7. Check user or program permissions
 
-Quyền truy cập giao diện và quyền gọi API là hai luồng cần kiểm tra theo chủ thể tương ứng.
+UI access and API access are two streams that must be checked per the corresponding principal.
 
-### Người dùng giao diện
+### UI users
 
-Kiểm tra hành động cần thực hiện, chẳng hạn xem dữ liệu, sửa cấu hình hoặc quản lý tài nguyên. Một người được xem dashboard chưa chắc được sửa monitor; một người đọc logs chưa chắc được thay đổi cấu hình xử lý hoặc lưu giữ.
+Check the action to be performed, such as viewing data, editing configurations, or managing resources. Someone allowed to view dashboards may not be allowed to edit monitors; someone reading logs may not be allowed to change processing or retention configurations.
 
-Nếu đồng nghiệp làm được còn bạn không làm được, đó là manh mối về khác biệt quyền hoặc phạm vi. Cần so sánh trong cùng organization, cùng tài nguyên và cùng hành động trước khi kết luận.
+If a colleague can do it while you cannot, that is a clue about a difference in permissions or scope. Compare within the same organization, same resource, and same action before concluding.
 
-Không lấy tài khoản có quyền rộng làm cấu hình lâu dài chỉ để vượt qua lỗi. Mục tiêu là xác định quyền cần thiết và cấp cho đúng chủ thể theo phạm vi công việc.
+Do not adopt an over-privileged account as a permanent configuration just to bypass errors. The goal is to identify needed permissions and grant them to the right principal according to work scope.
 
-### Chương trình gọi API
+### Programs calling the API
 
-Kiểm tra cơ chế xác thực của endpoint, organization của thông tin xác thực, chủ thể liên quan và scope hoặc quyền cần thiết. Một API key được chấp nhận cho luồng gửi dữ liệu không tự cấp quyền đọc hoặc quản lý mọi tài nguyên.
+Check the endpoint's authentication mechanism, the credentials' organization, the relevant principal, and required scopes or permissions. An API key accepted for data ingestion does not automatically grant permission to read or manage all resources.
 
-Nếu API yêu cầu application key, cần kiểm tra cả quyền của chủ thể và phạm vi của key. Không dùng client token thay cho thông tin xác thực API quản lý.
+If the API requires an application key, check both the principal's permissions and the key's scopes. Do not use a client token in place of management API credentials.
 
-### Quyền dữ liệu có thể hẹp hơn việc mở trang
+### Data permissions can be narrower than opening a page
 
-Một trang có thể mở nhưng tập dữ liệu người dùng được xem không bao phủ nguồn đang tìm. Vì vậy, cần kiểm tra quyền trên hành động và phạm vi dữ liệu liên quan, thay vì chỉ kiểm tra quyền đăng nhập.
+A page may open while the dataset the user can view does not cover the source being searched. Therefore, check permissions on the relevant action and data scope rather than only checking login access.
 
-Không yêu cầu chia sẻ secret để so sánh quyền. Sử dụng tên chủ thể, tên vai trò, tham chiếu thông tin xác thực và kết quả kiểm tra đã che dữ liệu nhạy cảm.
+Do not ask people to share secrets to compare permissions. Use principal names, role names, credential references, and redacted test outputs.
 
-## 8. Kiểm tra điều kiện kỹ thuật và dữ liệu
+## 8. Check technical conditions and data
 
-Khi site, quyền sử dụng và quyền thao tác đã được xác nhận, tiếp tục kiểm tra pipeline. Sản phẩm khả dụng nhưng chưa có dữ liệu vẫn có thể hiện màn hình trống hoặc hướng dẫn tích hợp.
+Once site, entitlement, and operational permissions are confirmed, continue checking the pipeline. An available product without data yet can still show an empty screen or integration instructions.
 
-### Đường dữ liệu
+### Data path
 
 ```mermaid
 flowchart LR
-    A[Nguồn phát] --> B[Thu thập / instrumentation]
-    B --> C[Chuyển tiếp tới đúng site]
-    C --> D[Organization đích]
-    D --> E[Xử lý và lưu dữ liệu]
-    E --> F[Truy vấn với quyền và bộ lọc phù hợp]
+    A[Emission source] --> B[Collection / instrumentation]
+    B --> C[Forwarding to right site]
+    C --> D[Target organization]
+    D --> E[Data processing and storage]
+    E --> F[Query with appropriate permissions and filters]
 ```
 
-Các điểm cần kiểm tra:
+Points to check:
 
-- Nguồn có thực sự tạo ra loại dữ liệu mong muốn không?
-- Agent, SDK hoặc integration có đáp ứng yêu cầu không?
-- Cấu hình có hiệu lực có gửi tới đúng đích không?
-- Bộ lọc, sampling hoặc pipeline có làm thay đổi dữ liệu không?
-- Khoảng thời gian tìm kiếm, múi giờ và tag có đúng không?
-- Dữ liệu còn trong phạm vi lưu giữ hoặc truy vấn tương ứng không?
+- Is the source actually generating the desired data type?
+- Do the Agent, SDK, or integration meet requirements?
+- Is the effective configuration sending to the right destination?
+- Are filters, sampling, or pipelines altering the data?
+- Are the search time window, time zone, and tags right?
+- Is the data still within the corresponding retention or query window?
 
-Với APM, ứng dụng cần instrumentation phù hợp để tạo các thao tác cần quan sát. Với logs, bản ghi có thể cần được thu thập và xử lý đúng cấu trúc. Với metrics, cần hiểu tên, đơn vị và cách phân nhóm. Việc organization có sản phẩm không thay thế các công việc này.
+For APM, the application needs appropriate instrumentation to generate the operations to observe. For logs, records may need to be collected and parsed in the right structure. For metrics, you need to understand names, units, and grouping. An organization having the product does not replace these tasks.
 
-### Một kiểm tra nhỏ cần trả lời câu hỏi cụ thể
+### A small test must answer a specific question
 
-Chọn nguồn hoặc dữ liệu mẫu được phép, có ngữ cảnh dễ nhận diện và đủ nhỏ để đánh giá. Tránh gửi dữ liệu nhạy cảm hoặc mở rộng thu thập chỉ để thử một giả định chưa rõ.
+Choose an authorized sample source or data with an easily identifiable context and small enough to evaluate. Avoid sending sensitive data or expanding collection just to test an unclear assumption.
 
-Ví dụ, để kiểm tra khả năng điều tra request chậm, cần chứng minh rằng có thể tìm dữ liệu của đúng dịch vụ và khoảng thời gian, xem được thao tác cần thiết và chuyển tới dữ liệu liên quan nếu đã cấu hình. Chỉ nhìn thấy tên sản phẩm trong menu là chưa đủ.
+For example, to verify slow-request investigation capability, prove that you can find data for the right service and time window, inspect the needed operations, and pivot to related data if configured. Merely seeing the product name in the menu is not enough.
 
-Không xem việc gửi thử thành công một loại dữ liệu là bằng chứng cho mọi loại dữ liệu khác. Các pipeline có thể có yêu cầu riêng.
+Do not treat a successful test send of one data type as proof for every other data type. Pipelines can have their own requirements.
 
-## 9. Phân loại hiện tượng thay vì đoán nguyên nhân
+## 9. Classify symptoms instead of guessing causes
 
-| Hiện tượng | Những lớp cần kiểm tra | Bằng chứng tiếp theo hữu ích |
+| Symptom | Layers to check | Useful next evidence |
 | --- | --- | --- |
-| Không thấy mục sản phẩm | Site, quyền sử dụng, quyền người dùng, ngữ cảnh giao diện | Organization, tính năng cụ thể, nguồn khả dụng và quyền hiệu lực |
-| Thấy nút bắt đầu hoặc đăng ký | Quyền sử dụng và quy trình cấp quyền | Xác nhận subscription hoặc điều kiện đánh giá |
-| Mở trang nhưng bị từ chối một thao tác | Quyền hành động hoặc tài nguyên, quyền API nếu dùng chương trình | Chủ thể, hành động, scope và nội dung lỗi đã che secret |
-| Mở trang nhưng không có dữ liệu | Pipeline, thời gian, bộ lọc, quyền trên dữ liệu | Trạng thái nguồn và một mẫu dữ liệu có phạm vi rõ |
-| Có metrics nhưng không có traces | Điều kiện APM và pipeline traces | Instrumentation, chặng gửi và dữ liệu trace thực tế |
-| Đồng nghiệp xem được nhưng bạn không xem được | Khác biệt quyền hoặc ngữ cảnh | So sánh cùng organization, cùng tài nguyên và cùng thời gian |
-| Tính năng có trên tài khoản mẫu nhưng không có ở dự án | Khác site, organization, điều kiện cấp quyền hoặc phiên bản | Đối chiếu từng lớp với bằng chứng hiện thời |
+| Product menu item not visible | Site, entitlement, user permissions, UI context | Organization, specific feature, availability source, and effective permissions |
+| See a start or sign-up button | Entitlement and provisioning workflow | Subscription confirmation or evaluation conditions |
+| Page opens but an action is denied | Action or resource permissions, API permissions if programmatic | Principal, action, scopes, and redacted error message |
+| Page opens but has no data | Pipeline, time range, filters, data permissions | Source status and a sample of data with clear scope |
+| Have metrics but no traces | APM prerequisites and trace pipeline | Instrumentation, forwarding hops, and actual trace data |
+| Colleague can view it but you cannot | Permission or context difference | Compare same organization, same resource, and same time range |
+| Feature exists in sample account but not in project | Different site, organization, entitlement conditions, or version | Cross-check each layer with current evidence |
 
-Mỗi dòng là danh sách hướng kiểm tra, không phải phép ánh xạ chắc chắn từ biểu hiện sang nguyên nhân. Một hiện tượng có thể có nhiều yếu tố đồng thời.
+Each row is a checklist of investigation directions, not a deterministic mapping from symptom to cause. One symptom can involve multiple factors simultaneously.
 
-Ví dụ, người dùng vừa thiếu quyền xem, vừa lọc sai môi trường. Sửa một yếu tố có thể chưa làm dữ liệu xuất hiện, nên cần xác nhận sau mỗi thay đổi.
+For example, a user both lacks view permissions and filters the wrong environment. Fixing one factor may not immediately make data appear, so verify after each change.
 
-## 10. Ví dụ điều tra: thấy metrics nhưng không có dữ liệu APM
+## 10. Investigation example: seeing metrics but no APM data
 
-Nhóm vận hành đã thấy CPU của các máy chạy `order-api`, nhưng trang APM chưa có traces của dịch vụ. Một thành viên kết luận rằng site không hỗ trợ APM.
+The operations team already sees CPU for machines running `order-api`, yet the APM page has no traces for the service. One member concludes that the site does not support APM.
 
-Kết luận này đi xa hơn bằng chứng hiện có. Việc nhận metrics hạ tầng chỉ chứng minh một luồng dữ liệu đang hoạt động.
+This conclusion goes beyond available evidence. Receiving infrastructure metrics only proves one data stream is working.
 
-### Bước 1: định nghĩa chính xác nhu cầu
+### Step 1: precisely define the need
 
-Nhóm cần xem đường xử lý của `POST /orders` ở production, trong organization đã xác định, để tìm thao tác gây độ trễ.
+The team needs to see the execution path of `POST /orders` in production, in the identified organization, to find the operation causing latency.
 
-### Bước 2: xác nhận các điều kiện cấp nền tảng
+### Step 2: confirm platform-level prerequisites
 
-Kiểm tra mức khả dụng của nhu cầu trên site và quyền sử dụng của organization. Sau đó kiểm tra người điều tra có quyền cần thiết để xem dữ liệu liên quan.
+Check availability of the need on the site and the organization's entitlement. Then check whether investigators have the necessary permissions to view the related data.
 
-Nếu chưa có bằng chứng ở một lớp, ghi rõ điều còn thiếu. Không bỏ qua lớp đó chỉ vì thành viên khác có kinh nghiệm với một organization khác.
+If evidence is missing at a layer, clearly record what is missing. Do not skip that layer just because another member has experience with a different organization.
 
-### Bước 3: kiểm tra instrumentation và đường gửi
+### Step 3: check instrumentation and sending path
 
-Giả sử ứng dụng chưa được tích hợp instrumentation APM. Khi đó, metrics từ Agent không thể tự thay thế traces của request. Cần triển khai đúng luồng instrumentation và chuyển tiếp trước khi kỳ vọng thấy đường đi request.
+Suppose the application does not yet have APM instrumentation integrated. In that case, metrics from the Agent cannot automatically substitute for request traces. Deploy the right instrumentation and forwarding flow before expecting to see request paths.
 
-Nếu instrumentation đã có, tiếp tục kiểm tra ứng dụng gửi tới đúng bộ thu nhận, bộ thu nhận gửi tới đúng site và dữ liệu được gắn đúng môi trường cùng dịch vụ.
+If instrumentation already exists, continue checking that the application sends to the right receiver, the receiver sends to the right site, and data is tagged with the right environment and service.
 
-### Bước 4: xác nhận khả năng sử dụng thực tế
+### Step 4: confirm practical usability
 
-Sau khi cấu hình phù hợp, dùng một thao tác được phép để tạo dữ liệu mẫu, rồi tìm theo thời gian và ngữ cảnh đã ghi nhận. Xem dữ liệu có đủ chi tiết cho câu hỏi điều tra không.
+After appropriate configuration, use an authorized operation to generate sample data, then search by the recorded timestamp and context. Check whether the data has enough detail for the investigation question.
 
-Nếu có trace nhưng thiếu thao tác cơ sở dữ liệu cần phân tích, kết quả là “đã có dữ liệu, còn thiếu độ bao phủ cho nhu cầu”, không phải “mọi điều kiện đã hoàn tất”.
+If traces exist yet lack the database operation needed for analysis, the result is "data present, lacking coverage for the need," not "all conditions completed."
 
-Ví dụ này cho thấy cần tách quyền sản phẩm khỏi mức sẵn sàng của telemetry.
+This example shows why product entitlement must be separated from telemetry readiness.
 
-## 11. Lập ma trận quyết định trước triển khai
+## 11. Build a pre-deployment decision matrix
 
-Có thể dùng bảng sau để tổng hợp. Các dòng là mẫu cần điền bằng bằng chứng của hệ thống thực tế, không phải thông tin khả dụng đã được xác nhận.
+You can use the following table to summarize. Rows are templates to fill with evidence from the real system, not already-confirmed availability information.
 
-| Nhu cầu cụ thể | Site đã xác nhận | Quyền organization | Quyền chủ thể | Điều kiện dữ liệu | Kết luận |
+| Specific need | Confirmed site | Org entitlement | Principal permissions | Data conditions | Conclusion |
 | --- | --- | --- | --- | --- | --- |
-| Xem metrics của dịch vụ A | Điền nguồn và ngày | Điền xác nhận | Điền quyền cần thiết | Có dữ liệu đúng phạm vi? | Sẵn sàng / Còn điều kiện / Chưa xác nhận |
-| Điều tra traces của thao tác B | Điền nguồn và ngày | Điền xác nhận | Điền quyền cần thiết | Đủ instrumentation? | Sẵn sàng / Còn điều kiện / Chưa xác nhận |
-| Tìm logs cho sự kiện C | Điền nguồn và ngày | Điền xác nhận | Điền quyền cần thiết | Dữ liệu còn truy vấn được? | Sẵn sàng / Còn điều kiện / Chưa xác nhận |
+| View metrics of service A | Fill source and date | Fill confirmation | Fill needed permissions | Data in right scope? | Ready / Conditional / Unverified |
+| Investigate traces of operation B | Fill source and date | Fill confirmation | Fill needed permissions | Sufficient instrumentation? | Ready / Conditional / Unverified |
+| Search logs for event C | Fill source and date | Fill confirmation | Fill needed permissions | Data still queryable? | Ready / Conditional / Unverified |
 
-Cách hiểu kết luận:
+How to interpret conclusions:
 
-- **Sẵn sàng:** các điều kiện của nhu cầu cụ thể đã được xác nhận bằng bằng chứng phù hợp.
-- **Còn điều kiện:** đã biết cần hoàn tất điều gì, ai phụ trách và cách kiểm tra sau đó.
-- **Chưa xác nhận:** thiếu bằng chứng để kết luận ở ít nhất một lớp quan trọng.
+- **Ready:** conditions for the specific need have been confirmed with appropriate evidence.
+- **Conditional:** what needs to be completed, who is responsible, and how to verify afterward are known.
+- **Unverified:** evidence is missing to conclude on at least one important layer.
 
-Không để ô trống được hiểu mặc định là “có”. Khi cần quyết định đầu tư hoặc triển khai, nêu rõ mức chắc chắn và điều kiện còn mở.
+Do not let blank cells be interpreted by default as "yes." When investment or deployment decisions are needed, clearly state confidence level and open conditions.
 
-### Theo dõi bằng chứng cùng kết luận
+### Track evidence alongside conclusions
 
-Mỗi kết luận nên có người xác nhận, thời điểm, nguồn và phạm vi. Thay đổi site, organization, gói, chủ thể hoặc phương thức thu thập có thể khiến một phần bằng chứng cũ không còn áp dụng.
+Each conclusion should record who verified, timestamp, source, and scope. Changes in site, organization, plan, principal, or collection method may invalidate part of older evidence.
 
-Không cần kiểm tra lại mọi thứ liên tục. Hãy xác định những thay đổi nào làm phát sinh nhu cầu xác minh lại, chẳng hạn trước triển khai production hoặc sau một thay đổi quan trọng về quyền và sản phẩm.
+You do not need to re-verify everything continuously. Identify which changes trigger a need to re-verify, such as before production deployment or after a significant change in permissions or products.
 
-## 12. Chuẩn bị yêu cầu hỗ trợ có thể xử lý được
+## 12. Prepare an actionable support request
 
-Một yêu cầu hiệu quả nên mô tả nhu cầu, hiện tượng và những điều đã kiểm tra:
+An effective request should describe the need, symptoms, and what has already been checked:
 
 ```text
-Organization và site:
-Sản phẩm / tính năng cụ thể:
-Hành động muốn thực hiện:
-Người dùng hoặc chủ thể chương trình:
-Môi trường / dịch vụ liên quan:
-Thời gian kiểm tra và múi giờ:
+Organization and site:
+Specific product / feature:
+Action attempted:
+User or program principal:
+Related environment / service:
+Verification timestamp and time zone:
 
-Hiện tượng thực tế:
-Kết quả mong đợi:
-Loại lỗi hoặc thông báo đã che thông tin nhạy cảm:
+Actual symptom:
+Expected result:
+Error type or message with sensitive info redacted:
 
-Đã xác nhận khả dụng theo site:
-Đã xác nhận quyền organization:
-Đã kiểm tra quyền chủ thể:
-Đã kiểm tra pipeline và bộ lọc:
+Site availability confirmed:
+Organization entitlement confirmed:
+Principal permissions checked:
+Pipeline and filters checked:
 
-Bằng chứng hoặc mã tham chiếu phù hợp:
-Điểm cần được xác nhận tiếp:
+Appropriate evidence or reference ID:
+Next point needing confirmation:
 ```
 
-Không gửi API key, application key, token, payload nhạy cảm hoặc dữ liệu người dùng không cần thiết. Nếu cần ảnh chụp, che thông tin không liên quan và giữ lại đủ ngữ cảnh để hiểu hiện tượng.
+Do not send API keys, application keys, tokens, sensitive payloads, or unnecessary user data. If screenshots are needed, redact unrelated information and keep enough context to understand the symptom.
 
-Câu “không hoạt động” không giúp phân biệt khả dụng, quyền và pipeline. Một mô tả có cấu trúc giảm số vòng trao đổi và giúp đúng người tiếp nhận.
+Saying "it doesn't work" does not help distinguish availability, permissions, and pipeline issues. A structured description reduces back-and-forth exchanges and reaches the right recipient.
 
-## 13. Chi phí và thay đổi vận hành
+## 13. Cost and operational changes
 
-Việc kiểm tra thông tin khác với việc bật sản phẩm, bắt đầu trial, thay đổi lưu giữ hoặc mở rộng dữ liệu thu thập. Những thao tác sau có thể tác động tới chi phí, quyền truy cập và lượng dữ liệu gửi đi.
+Checking information differs from enabling a product, starting a trial, changing retention, or expanding data collection. The latter actions can impact cost, access permissions, and outbound data volume.
 
-Trước một thay đổi thực tế, người triển khai cần biết phạm vi được giao, người chịu trách nhiệm và tiêu chí kiểm tra. Không sử dụng việc “thử xem có được không” làm lý do bỏ qua đánh giá tác động.
+Before an actual change, implementers need to know the assigned scope, owner, and verification criteria. Do not use "let's try and see if it works" as a reason to skip impact assessment.
 
-Đặc biệt, mở rộng logs, tăng độ bao phủ traces hoặc thêm nhiều chiều metric có thể làm lượng dữ liệu tăng. Cần chọn dữ liệu theo câu hỏi điều tra, giữ thời gian lưu phù hợp và theo dõi mức sử dụng theo cơ chế của sản phẩm.
+In particular, expanding logs, increasing trace coverage, or adding many metric dimensions can increase data volume. Choose data according to investigation questions, keep appropriate retention, and monitor usage through product mechanisms.
 
-Một sản phẩm khả dụng về kỹ thuật nhưng chưa có phương án chi phí hoặc trách nhiệm vận hành chưa chắc đã sẵn sàng để trở thành phụ thuộc quan trọng của hệ thống.
+A product that is technically available without a cost plan or operational ownership is not necessarily ready to become a critical system dependency.
 
-## 14. Bài tập thực hành tư duy
+## 14. Thinking practice exercise
 
-Một nhóm muốn dùng một tính năng phân tích mới để điều tra lỗi production. Trong tài khoản mẫu của một thành viên, tính năng có sẵn. Ở organization dự án, một người không thấy menu; người khác mở được trang nhưng không có dữ liệu.
+A team wants to use a new analytics feature to investigate production errors. In one member's sample account, the feature is available. In the project organization, one person does not see the menu; another person can open the page yet sees no data.
 
-Hãy lập kế hoạch kiểm tra:
+Create a verification plan:
 
-1. Viết lại nhu cầu bằng tên tính năng, hành động, site và organization cụ thể.
-2. Nêu bằng chứng cần có để xác nhận mức khả dụng theo site.
-3. Chỉ ra cách kiểm tra phạm vi sử dụng của organization và điều kiện trial nếu có.
-4. Nêu cách so sánh quyền hai người trong cùng phạm vi.
-5. Liệt kê các chặng dữ liệu cần kiểm tra trước khi kết luận tính năng không hoạt động.
-6. Điền một dòng ma trận quyết định, ghi rõ ô nào đã xác nhận và ô nào còn thiếu.
-7. Viết một yêu cầu hỗ trợ ngắn mà không chứa secret.
+1. Rewrite the need using the specific feature name, action, site, and organization.
+2. State the evidence needed to confirm availability by site.
+3. Point out how to check the organization's usage scope and trial conditions if any.
+4. State how to compare two people's permissions within the same scope.
+5. List the data hops to check before concluding the feature is not working.
+6. Fill one row of the decision matrix, clearly noting which cells are verified and which are missing.
+7. Write a short support request containing no secrets.
 
-Bài làm đạt yêu cầu khi không coi tài khoản mẫu là bằng chứng đủ cho dự án, không gộp “không thấy menu” với “không có dữ liệu”, và chỉ rõ bước kiểm tra tiếp theo cho từng lớp.
+A satisfactory answer does not treat the sample account as sufficient evidence for the project, does not conflate "menu not visible" with "no data," and specifies the next verification step for each layer.
 
-## 15. Tự kiểm tra
+## 15. Self-check
 
-1. Khả dụng theo site khác quyền sử dụng của organization như thế nào?
-2. Vì sao có sản phẩm không có nghĩa mọi người đều có quyền sửa cấu hình?
-3. Vì sao nhìn thấy menu hoặc nút bắt đầu chưa đủ để xác nhận sẵn sàng production?
-4. Một màn hình trống có thể đến từ những lớp nguyên nhân nào?
-5. Khi API từ chối thao tác, cần kiểm tra gì ngoài API key?
-6. Bằng chứng về khả dụng cần ghi ngày và phạm vi để làm gì?
-7. Một kết luận “sẵn sàng” cần gắn với sản phẩm nói chung hay một nhu cầu cụ thể?
-8. Vì sao bật thêm dữ liệu để thử tính năng cần được xem xét cả chi phí và quyền riêng tư?
+1. How does site availability differ from organization entitlement?
+2. Why does having a product not mean everyone has permission to edit configurations?
+3. Why is seeing a menu or start button not enough to confirm production readiness?
+4. From which layers of causes can an empty screen originate?
+5. When an API rejects an operation, what must be checked besides the API key?
+6. Why must availability evidence record date and scope?
+7. Should a "ready" conclusion be tied to a product in general or a specific need?
+8. Why must enabling extra data to test a feature be evaluated for both cost and privacy?
 
-Hãy trả lời bằng chuỗi điều kiện đã được kiểm chứng. Cách tiếp cận này giúp biết chính xác phần nào sẵn sàng, phần nào cần cấu hình và phần nào cần người có trách nhiệm xác nhận thêm.
+Answer using the chain of verified conditions. This approach helps pinpoint exactly what is ready, what needs configuration, and what needs further confirmation from someone responsible.

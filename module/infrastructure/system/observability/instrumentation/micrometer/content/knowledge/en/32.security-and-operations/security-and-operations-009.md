@@ -1,252 +1,252 @@
-# Tài liệu tên meter, đơn vị, tag, chủ sở hữu và cách diễn giải
+# Documenting Meter Names, Units, Tags, Owners, and Interpretation
 
-## Vì sao cần một catalog metric?
+## Why Do You Need a Metric Catalog?
 
-Một metric chỉ hữu ích khi người khác hiểu chính xác nó đo điều gì. Tên meter có thể dễ đọc nhưng vẫn gây hiểu nhầm nếu không biết sự kiện nào làm nó tăng, thời điểm ghi nhận, đơn vị, tag, phạm vi tổng hợp hoặc cách diễn giải.
+A metric is only useful when others understand exactly what it measures. A meter name can look readable yet still mislead if you do not know which event increments it, when it is recorded, its unit, tags, aggregation scope, or how to interpret it.
 
-Trong ứng dụng Java dùng Micrometer, Counter, Gauge, Timer, DistributionSummary và các meter khác có thể được đăng ký ở nhiều component. Spring Boot có thể tự động thêm binder; thư viện bên thứ ba cũng có thể tạo meter; nhóm nghiệp vụ có thể tự instrument. Nếu mỗi nhóm đặt tên và tag theo cách riêng, dashboard và alert sẽ khó duy trì, các metric cùng tên có thể mang semantics khác nhau và người trực vận hành không biết liên hệ ai khi số liệu bất thường.
+In a Java application using Micrometer, `Counter`, `Gauge`, `Timer`, `DistributionSummary`, and other meters can be registered across many components. Spring Boot can auto-register binders; third-party libraries can create meters; business teams can add custom instrumentation. If each team names and tags things its own way, dashboards and alerts become hard to maintain, identically named metrics can carry different semantics, and on-call engineers do not know whom to contact when numbers look abnormal.
 
-Catalog metric là tài liệu mô tả hợp đồng của từng meter. Nó giúp người phát triển, reviewer, người vận hành và chủ sở hữu nghiệp vụ hiểu:
+A metric catalog documents the contract of each meter. It helps developers, reviewers, operators, and business owners understand:
 
-- Metric đo đại lượng hoặc sự kiện nào.
-- Meter được tạo ở component và code path nào.
-- Loại meter, đơn vị và quy tắc ghi nhận.
-- Tag nào được phép, giá trị nào có thể xuất hiện và cardinality dự kiến.
-- Ai chịu trách nhiệm về instrumentation và cách diễn giải.
-- Truy vấn, dashboard, alert hoặc SLO nào sử dụng metric.
-- Những giới hạn, sai lệch và thay đổi tương thích cần lưu ý.
+- Which quantity or event the metric measures.
+- Which component and code path create the meter.
+- The meter type, unit, and recording rules.
+- Which tags are allowed, which values can appear, and expected cardinality.
+- Who owns the instrumentation and its interpretation.
+- Which queries, dashboards, alerts, or SLOs use the metric.
+- Known limitations, caveats, and compatibility changes to keep in mind.
 
-Trong module OBSERVABILITY_INSTRUMENTATION_MICROMETER, tài liệu này áp dụng cho metrics được tạo bằng Micrometer, tích hợp Spring Boot và xuất đến hệ thống giám sát. Một catalog tốt không chỉ liệt kê tên metric; nó giải thích ý nghĩa của số đo để tránh diễn giải sai khi xử lý sự cố.
+In the `OBSERVABILITY_INSTRUMENTATION_MICROMETER` module, this documentation applies to metrics created with Micrometer, integrated with Spring Boot, and exported to monitoring systems. A good catalog does not merely list metric names; it explains the meaning of measurements to prevent misinterpretation during incidents.
 
-## Một metric cần có những trường thông tin nào?
+## What Fields Should a Metric Entry Contain?
 
-Một bản ghi catalog nên có tối thiểu các nhóm thông tin sau:
+A catalog entry should include at minimum the following information groups:
 
-| Nhóm | Nội dung cần ghi | Câu hỏi được trả lời |
+| Group | What to document | Question answered |
 |---|---|---|
-| Identity | Tên meter, tên hiển thị, loại | Đang xem metric nào? |
-| Semantics | Định nghĩa sự kiện/đại lượng, điểm ghi nhận | Con số thực sự đại diện cho điều gì? |
-| Unit | Base unit, quy tắc chuyển đổi | Giá trị được tính bằng đơn vị nào? |
-| Dimensions | Tag key, allow-list, giá trị mặc định | Có thể phân tích theo chiều nào? |
-| Cardinality | Số giá trị dự kiến, giới hạn, histogram | Chi phí time series là bao nhiêu? |
-| Ownership | Service, team, component, người chịu trách nhiệm | Ai duy trì và giải thích metric? |
-| Source | Binder, class, method hoặc thư viện tạo meter | Dữ liệu được ghi ở đâu? |
-| Interpretation | Công thức, aggregation, query, caveat | Nên đọc số liệu như thế nào? |
-| Operations | Dashboard, alert, SLO, runbook | Metric phục vụ quy trình vận hành nào? |
-| Lifecycle | Trạng thái, phiên bản, kế hoạch thay đổi | Metric còn được hỗ trợ không? |
-| Security | Dữ liệu bị cấm, quyền truy cập, retention | Có rủi ro lộ thông tin không? |
+| Identity | Meter name, display name, type | Which metric am I looking at? |
+| Semantics | Event/quantity definition, recording point | What does the number actually represent? |
+| Unit | Base unit, conversion rules | In what unit is the value measured? |
+| Dimensions | Tag keys, allow-list, default/fallback values | Along which dimensions can it be broken down? |
+| Cardinality | Expected value counts, limits, histogram config | What is the time-series cost? |
+| Ownership | Service, team, component, responsible owner | Who maintains and explains the metric? |
+| Source | Binder, class, method, or library creating the meter | Where is the data recorded? |
+| Interpretation | Formulas, aggregation, queries, caveats | How should the numbers be read? |
+| Operations | Dashboards, alerts, SLOs, runbooks | Which operational workflows does it support? |
+| Lifecycle | State, version, change plan | Is the metric still supported? |
+| Security | Prohibited data, access controls, retention | Is there an information exposure risk? |
 
-Không phải metric nào cũng cần một tài liệu dài. Tuy nhiên, những trường về semantics, unit, owner, tags và cách diễn giải phải đủ rõ để một người không viết instrumentation ban đầu vẫn sử dụng đúng.
+Not every metric needs a lengthy document. However, the fields covering semantics, unit, owner, tags, and interpretation must be clear enough that someone who did not write the original instrumentation can still use it accurately.
 
-## Đặt tên meter ổn định và có ý nghĩa
+## Choosing Stable and Meaningful Meter Names
 
-### Tên mô tả đại lượng, không mô tả chi tiết triển khai
+### Names Describe the Quantity, Not Implementation Details
 
-Tên meter nên ngắn, ổn định, viết thường và thể hiện đại lượng hoặc hoạt động được đo. Với Micrometer, cách đặt tên dạng phân cấp bằng dấu chấm thường dễ đọc trong code:
+Meter names should be short, stable, lowercase, and express the measured quantity or activity. In Micrometer, dot-separated hierarchical naming is typically easy to read in code:
 
-- orders.completed
-- orders.processing
-- http.server.requests
-- jobs.queue.depth
-- cache.requests
-- payment.authorization
+- `orders.completed`
+- `orders.processing`
+- `http.server.requests`
+- `jobs.queue.depth`
+- `cache.requests`
+- `payment.authorization`
 
-Tên nên giữ ổn định qua các lần refactor nội bộ nếu semantics không đổi. Không đưa tên class, method implementation, hostname, pod ID, request ID hoặc giá trị tag vào tên.
+Names should remain stable across internal refactorings as long as semantics do not change. Do not include class names, implementation method names, hostnames, pod IDs, request IDs, or tag values in the name.
 
-Ví dụ, nếu đổi tên class OrderCompletionService thành CheckoutFinalizer nhưng metric vẫn đo số đơn hàng đã hoàn tất, không cần đổi tên meter chỉ vì tên class thay đổi.
+For example, if you rename `OrderCompletionService` to `CheckoutFinalizer` while the metric still counts completed orders, there is no need to rename the meter just because the class name changed.
 
-### Tên meter và tên xuất ra backend có thể khác nhau
+### Meter Names and Backend-Exported Names Can Differ
 
-Micrometer dùng NamingConvention của registry để ánh xạ tên và tag sang định dạng backend. Một tên logic có dấu chấm có thể được chuẩn hóa thành dấu gạch dưới ở Prometheus. Timer còn có thể được biểu diễn bằng các sample liên quan đến seconds, count, sum, max hoặc histogram bucket.
+Micrometer uses the registry's `NamingConvention` to map names and tags to the backend's format. A logical dot-separated name can be normalized to underscores in Prometheus. A `Timer` can also be represented by samples related to `seconds`, `count`, `sum`, `max`, or histogram buckets.
 
-Vì vậy, catalog nên ghi cả:
+Therefore, the catalog should document both:
 
-- **Micrometer name:** tên dùng trong code và registry.
-- **Backend representation:** tên sample hoặc dạng dữ liệu mà backend nhận, nếu cần tra cứu trực tiếp.
+- **Micrometer name:** the name used in code and the registry.
+- **Backend representation:** sample names or data shapes received by the backend, if direct lookup is needed.
 
-Không giả định mọi registry tạo cùng một tên xuất. Khi thay registry hoặc phiên bản, kiểm tra exposition thực tế trước khi cập nhật dashboard và alert.
+Do not assume every registry produces the same exported name. When changing registries or versions, inspect the actual exposition before updating dashboards and alerts.
 
-### Không nhúng đơn vị vào tên một cách tùy tiện
+### Do Not Arbitrarily Embed Units in Names
 
-Đơn vị nên được mô tả bằng base unit của meter và metadata trong catalog. Một số registry tự chuẩn hóa hoặc thêm đơn vị vào tên xuất, đặc biệt với Timer. Nếu tên logic đã có hậu tố đơn vị nhưng registry lại thêm đơn vị lần nữa, tên backend có thể khó đọc hoặc lặp nghĩa.
+Units should be described by the meter's base unit and catalog metadata. Some registries automatically normalize or append units to exported names, especially for `Timer`. If the logical name already has a unit suffix and the registry appends the unit again, the backend name can become awkward or redundant.
 
-Chọn một quy ước nhất quán cho module và xác minh kết quả của registry đang dùng. Ví dụ, Timer có thể dùng tên logic orders.processing và đơn vị thời gian do Micrometer/registry quản lý; catalog ghi rõ thời lượng được xuất theo seconds nếu backend quy định như vậy.
+Pick a consistent convention for the module and verify the output of the registry in use. For example, a `Timer` can use the logical name `orders.processing` with time units managed by Micrometer/the registry; the catalog notes that durations are exported in `seconds` if the backend specifies it.
 
-### Không dùng cùng tên cho hai semantics khác nhau
+### Do Not Reuse the Same Name for Different Semantics
 
-Nếu một Counter đo số lần handler được gọi và một Counter khác đo số đơn hàng commit, chúng không nên dùng cùng tên. Một tên metric phải có một định nghĩa duy nhất trong cùng phạm vi hệ thống.
+If one `Counter` measures handler invocations and another `Counter` measures committed orders, they must not share the same name. A metric name must have one unique definition within the same system scope.
 
-Tương tự, không thay đổi một meter từ đếm attempt sang đếm business completion mà vẫn giữ tên, tag và dashboard cũ. Đây là thay đổi semantics, ngay cả khi kiểu meter vẫn là Counter.
+Similarly, do not change a meter from counting attempts to counting business completions while keeping the old name, tags, and dashboards. That is a semantic change, even though the meter type remains `Counter`.
 
-## Ghi rõ loại meter và ngữ nghĩa
+## Documenting Meter Type and Semantics
 
 ### Counter
 
-Counter biểu diễn một đại lượng tích lũy tăng theo sự kiện. Catalog cần nêu rõ sự kiện làm counter tăng và liệu mỗi business operation có thể được đếm nhiều lần do retry hay không.
+A `Counter` represents a cumulative quantity that increases with events. The catalog must specify which event increments the counter and whether a single business operation can be counted multiple times due to retries.
 
-Ví dụ:
+Examples:
 
-- orders.completed: tăng sau khi đơn hàng được commit thành công.
-- payments.failed: tăng cho mỗi lần xử lý thanh toán thất bại.
-- messages.consumed: tăng khi consumer nhận message, không nhất thiết khi xử lý thành công.
+- `orders.completed`: incremented after an order commits successfully.
+- `payments.failed`: incremented for each failed payment attempt.
+- `messages.consumed`: incremented when the consumer receives a message, not necessarily when processing succeeds.
 
-Không dùng Counter cho trạng thái có thể tăng rồi giảm, như số kết nối hiện tại hoặc số job đang chờ. Những đại lượng đó phù hợp với Gauge.
+Do not use a `Counter` for state that can go up and down, such as active connections or pending jobs. Those quantities fit a `Gauge`.
 
-Khi diễn giải Counter, thường quan tâm rate hoặc increase trong một khoảng thời gian. Giá trị tuyệt đối có thể reset khi process restart hoặc meter được tạo lại.
+When interpreting a `Counter`, you normally examine `rate` or `increase` over a time range. The absolute value can reset when the process restarts or the meter is recreated.
 
 ### Gauge
 
-Gauge biểu diễn giá trị hiện tại tại thời điểm được đọc, ví dụ:
+A `Gauge` represents the current value at the moment it is read, for example:
 
-- jobs.queue.depth: số job đang chờ.
-- worker.active: số worker đang hoạt động.
-- database.connections.active: số connection đang được sử dụng.
+- `jobs.queue.depth`: number of pending jobs.
+- `worker.active`: number of active workers.
+- `database.connections.active`: number of connections currently in use.
 
-Catalog cần chỉ ra nguồn dữ liệu, thời điểm cập nhật, cách đồng bộ và liệu phép đọc có an toàn đa luồng hay không. Gauge không phải bộ đếm sự kiện; không cộng các snapshot theo thời gian để suy ra tổng số sự kiện.
+The catalog must identify the data source, update timing, synchronization, and whether reading is thread-safe. A `Gauge` is not an event counter; do not sum snapshots over time to infer total events.
 
-Với Gauge dựa trên object, cần giữ strong reference đến nguồn trong suốt vòng đời cần đo vì Micrometer Gauge thường giữ weak reference. Callback đọc Gauge phải nhẹ và không thực hiện I/O blocking.
+For object-backed gauges, retain a strong reference to the source throughout the measurement lifecycle because a Micrometer `Gauge` typically holds a weak reference. The gauge callback must be lightweight and perform no blocking I/O.
 
 ### Timer
 
-Timer đo thời lượng của các lần thực thi và cung cấp count cùng total time; tùy cấu hình, nó còn có max, histogram bucket hoặc percentile.
+A `Timer` measures execution durations and provides `count` and `total time`; depending on configuration, it may also provide `max`, histogram buckets, or percentiles.
 
-Catalog cần ghi:
+The catalog should record:
 
-- Đo từ thời điểm nào đến thời điểm nào.
-- Count gồm success, failure hay cả hai.
-- Đơn vị thời gian.
-- Histogram/SLO boundaries và percentile được bật.
-- Backend dùng count/sum/bucket hoặc cấu trúc tương ứng nào.
+- From which point to which point measurement occurs.
+- Whether `count` includes successes, failures, or both.
+- The time unit.
+- Enabled histogram/SLO boundaries and percentiles.
+- Which `count`/`sum`/`bucket` or equivalent structure the backend uses.
 
-Không mặc định Timer chỉ đếm thành công. Nếu Timer bao quanh method và method ném exception, lần thực thi đó vẫn có thể được ghi nhận. Nếu cần phân loại, dùng tag outcome có tập giá trị hữu hạn hoặc tách meter theo semantics rõ ràng.
+Do not assume a `Timer` counts only successes. If a `Timer` wraps a method and the method throws an exception, that execution can still be recorded. To distinguish outcomes, use a bounded `outcome` tag or separate meters with clear semantics.
 
 ### DistributionSummary
 
-DistributionSummary ghi nhận phân phối của giá trị số như payload size, batch size hoặc số bản ghi mỗi batch. Catalog cần ghi đơn vị của giá trị được record và cách diễn giải count, total amount, max, histogram hoặc percentile.
+A `DistributionSummary` records the distribution of numeric values such as payload size, batch size, or records per batch. The catalog must specify the unit of recorded values and how to interpret `count`, `total amount`, `max`, histograms, or percentiles.
 
-Không dùng tag để lưu giá trị đo. Ví dụ payload size 100, 200 và 500 bytes là các observation của cùng DistributionSummary; không tạo tag size=100, size=200, size=500 nếu mục tiêu là đo phân phối.
+Do not use tags to store measured values. For example, payload sizes of 100, 200, and 500 bytes are observations of the same `DistributionSummary`; do not create tags `size=100`, `size=200`, `size=500` when the goal is measuring a distribution.
 
-### FunctionCounter, FunctionTimer và LongTaskTimer
+### FunctionCounter, FunctionTimer, and LongTaskTimer
 
-Nếu meter đọc một bộ đếm hoặc thống kê do thư viện khác quản lý, catalog cần chỉ rõ nguồn dữ liệu và semantics của function. Với FunctionCounter, nguồn thường là một giá trị tích lũy đơn điệu. Với FunctionTimer, nguồn cung cấp count và total time đã tích lũy.
+If a meter reads a counter or statistic managed by another library, the catalog must specify the data source and the function's semantics. For `FunctionCounter`, the source is typically a monotonically increasing cumulative value. For `FunctionTimer`, the source provides cumulative count and total time.
 
-LongTaskTimer phù hợp với tác vụ kéo dài đang hoạt động, nơi cần quan sát số tác vụ hiện tại và thời lượng của những tác vụ chưa hoàn tất. Không thay thế Timer thông thường nếu mục tiêu là đo từng operation sau khi kết thúc.
+`LongTaskTimer` fits active long-running tasks where you need to observe how many tasks are currently running and the duration of unfinished tasks. Do not substitute it for a regular `Timer` when the goal is measuring completed operations.
 
-Loại meter quyết định cách diễn giải và aggregation. Ghi rõ loại trong catalog để người dùng không áp dụng rate lên Gauge hoặc cộng các snapshot như Counter.
+The meter type governs interpretation and aggregation. State the type clearly in the catalog so users do not apply `rate` to a `Gauge` or sum snapshots like a `Counter`.
 
-## Đơn vị: ghi rõ đại lượng và quy tắc chuyển đổi
+## Units: Specify the Quantity and Conversion Rules
 
-Đơn vị phải mô tả đại lượng thực sự được đo, không chỉ định dạng hiển thị trên dashboard.
+Units must describe the quantity actually measured, not merely the display format on dashboards.
 
-| Đại lượng | Đơn vị gợi ý | Ví dụ |
+| Quantity | Suggested unit | Example |
 |---|---|---|
-| Thời gian | seconds | Timer đo thời gian xử lý |
-| Dung lượng | bytes | DistributionSummary đo payload |
-| Số phần tử | items, jobs, orders | Gauge queue depth hoặc Counter completion |
-| Tỷ lệ | ratio hoặc percent theo quy ước thống nhất | CPU usage |
-| Kích thước batch | records | DistributionSummary ghi số bản ghi |
-| Kết nối | connections | Gauge số connection active |
+| Duration | `seconds` | `Timer` measuring processing time |
+| Size | `bytes` | `DistributionSummary` measuring payloads |
+| Item count | `items`, `jobs`, `orders` | Queue depth `Gauge` or completion `Counter` |
+| Ratio | `ratio` or `percent` by consistent convention | CPU usage |
+| Batch size | `records` | `DistributionSummary` recording record count |
+| Connections | `connections` | Active connection `Gauge` |
 
-Dùng đơn vị chuẩn và thống nhất giữa các component. Tránh để một meter ghi milliseconds ở instance này nhưng seconds ở instance khác. Micrometer Timer nhận duration và chuyển đổi theo base time unit của registry; code nên dùng API có đơn vị rõ như record(duration, TimeUnit) hoặc Duration.
+Use standard units consistently across components. Avoid having one meter record milliseconds on one instance and seconds on another. Micrometer `Timer` accepts durations and converts them to the registry's base time unit; code should use unit-explicit APIs such as `record(duration, TimeUnit)` or `Duration`.
 
-Với Gauge và DistributionSummary, cần ghi rõ giá trị nguồn là bytes, kilobytes, records hay một đại lượng khác. Backend không thể suy ra unit nếu code và catalog không khai báo đúng.
+For `Gauge` and `DistributionSummary`, document whether the source value is bytes, kilobytes, records, or another unit. The backend cannot infer units if code and the catalog do not declare them accurately.
 
-Nếu dashboard đổi đơn vị để hiển thị, ghi rõ phép chuyển đổi. Ví dụ, backend lưu seconds nhưng dashboard hiển thị milliseconds; người đọc không nên so trực tiếp số trên dashboard với giá trị thô trong exposition.
+If dashboards convert units for display, document the conversion formula. For example, if the backend stores seconds while dashboards display milliseconds, readers must not compare dashboard numbers directly against raw values in exposition.
 
-## Thiết kế tag và allow-list
+## Tag Design and Allow-Lists
 
-### Tag là dimension để tổng hợp
+### Tags Are Dimensions for Aggregation
 
-Tag cho phép phân tích cùng một meter theo các nhóm có ý nghĩa. Ví dụ orders.completed có thể phân loại theo channel hoặc region nếu số giá trị được kiểm soát.
+Tags allow slicing the same meter by meaningful groups. For example, `orders.completed` can break down by `channel` or `region` if value counts are controlled.
 
-Tag key nên ổn định và có tên rõ ràng:
+Tag keys should be stable and clearly named:
 
-- channel
-- outcome
-- operation
-- region
-- provider
-- cache
-- pool
+- `channel`
+- `outcome`
+- `operation`
+- `region`
+- `provider`
+- `cache`
+- `pool`
 
-Catalog cần ghi từng tag, ý nghĩa, giá trị được phép và giá trị fallback. Không chỉ ghi rằng tag là string; cần mô tả tập giá trị có thể xuất hiện.
+The catalog must list each tag, its meaning, allowed values, and fallback value. Do not merely state that a tag is a string; document the bounded set of values that can appear.
 
-### Ghi allow-list cụ thể
+### Document Concrete Allow-Lists
 
-Ví dụ catalog cho metric đơn hàng:
+Example catalog table for an order metric:
 
-| Tag key | Ý nghĩa | Giá trị được phép | Giá trị ngoài tập |
+| Tag key | Meaning | Allowed values | Out-of-set value |
 |---|---|---|---|
-| channel | Kênh tạo đơn | web, mobile, partner | other |
-| outcome | Kết quả xử lý | success, failure, rejected | unknown |
-| region | Vùng triển khai | ap-southeast-1, eu-west-1 | other |
+| channel | Order creation channel | `web`, `mobile`, `partner` | `other` |
+| outcome | Processing result | `success`, `failure`, `rejected` | `unknown` |
+| region | Deployment region | `ap-southeast-1`, `eu-west-1` | `other` |
 
-Giá trị fallback giúp tránh tạo series mới khi upstream gửi một giá trị không nhận diện. Tuy nhiên, fallback phải được dùng có chủ đích và có thể cần một metric/log riêng để phát hiện dữ liệu không hợp lệ.
+Fallback values prevent creating new series when upstream sends an unrecognized value. However, fallbacks must be used deliberately and may warrant a separate metric/log to detect invalid data.
 
-Chuẩn hóa chữ hoa/thường, khoảng trắng, alias và giá trị null trước khi ghi meter. Nếu cùng một outcome xuất hiện dưới các dạng SUCCESS, success và ok, dashboard có thể tách thành nhiều series dù chúng cùng ý nghĩa.
+Normalize casing, whitespace, aliases, and null values before recording meters. If the same outcome appears as `SUCCESS`, `success`, and `ok`, dashboards can split into multiple series despite identical meaning.
 
-### Không đưa ID hoặc dữ liệu tự do vào tag
+### Do Not Put IDs or Free-Form Data in Tags
 
-Không dùng các giá trị sau làm metric tag:
+Do not use the following values as metric tags:
 
 - request ID, trace ID, span ID.
 - user ID, order ID, payment reference.
-- URL đầy đủ chứa resource ID.
-- SQL statement hoặc exception message.
-- Tên file, message ID hoặc key tùy ý.
-- Email, token, session cookie hoặc dữ liệu cá nhân.
+- full URLs containing resource IDs.
+- SQL statements or exception messages.
+- arbitrary filenames, message IDs, or keys.
+- emails, tokens, session cookies, or personal data.
 
-Các giá trị duy nhất làm cardinality tăng nhanh và có thể lộ thông tin. Dùng route template thay cho URL đầy đủ, error type đã chuẩn hóa thay cho exception message và exemplar/log/trace correlation thay cho trace ID tag.
+Unique values drive rapid cardinality growth and can leak sensitive information. Use route templates instead of full URLs, normalized error types instead of exception messages, and exemplars/log/trace correlation instead of trace ID tags.
 
-High-cardinality attribute trong trace cũng cần chính sách bảo vệ dữ liệu; không phải vì nó không phải metric tag mà có thể gửi mọi nội dung.
+High-cardinality attributes in traces also require data protection policies; simply not being a metric tag does not allow sending arbitrary contents.
 
-## Ước tính cardinality trước khi thêm tag
+## Estimate Cardinality Before Adding Tags
 
-Số series có thể tăng theo tích số giá trị của các tag. Nếu một meter có 4 method, 3 outcome, 5 region và 2 provider, số tổ hợp tối đa là:
+Series count grows with the product of tag value counts. If a meter has 4 methods, 3 outcomes, 5 regions, and 2 providers, the maximum combinations are:
 
 ~~~text
-4 x 3 x 5 x 2 = 120 series cho một meter identity cơ sở
+4 x 3 x 5 x 2 = 120 series per base meter identity
 ~~~
 
-Với histogram, mỗi tổ hợp tag có thể tạo nhiều bucket và các chuỗi count/sum liên quan. Khi nhân với số instance và số metric, tổng số series tăng nhanh.
+With histograms, each tag combination can generate multiple buckets plus associated count/sum series. Multiplied across instances and metrics, total series counts grow quickly.
 
-Catalog nên ghi cardinality dự kiến, nguồn của mỗi tập giá trị và ngân sách cho histogram. Nếu không thể ước lượng vì một tag có giá trị không giới hạn, tag đó không phù hợp cho metrics.
+The catalog should document expected cardinality, the source of each value set, and histogram budgets. If cardinality cannot be estimated because a tag has unbounded values, that tag is unsuitable for metrics.
 
-Resource attributes như service.name, service.instance.id và deployment environment có thể được thêm ở tầng registry/exporter. Catalog cần ghi rõ chúng đến từ đâu và được áp dụng ở phạm vi resource hay meter tag để tránh nhầm lẫn khi aggregation.
+Resource attributes such as `service.name`, `service.instance.id`, and deployment environment may be added at the registry/exporter layer. The catalog should clarify where they originate and whether they apply at resource scope or as meter tags to avoid confusion during aggregation.
 
-## Chủ sở hữu và nguồn tạo metric
+## Ownership and Metric Sources
 
-### Owner phải là một nhóm chịu trách nhiệm thực tế
+### Owners Must Be an Accountable Group
 
-Mỗi metric nên có owner có thể trả lời khi semantics thay đổi hoặc dashboard báo bất thường. Tối thiểu cần ghi:
+Every metric should have an owner able to answer when semantics change or dashboards show anomalies. At minimum, document:
 
-- Service hoặc module sở hữu.
-- Team chịu trách nhiệm instrumentation.
-- Component/binder tạo meter.
-- Code location hoặc tên convention.
-- Kênh hỗ trợ hoặc runbook nội bộ nếu có.
-- Người/nhóm phê duyệt thay đổi semantics.
+- Owning service or module.
+- Team responsible for instrumentation.
+- Component/binder creating the meter.
+- Code location or convention name.
+- Support channel or internal runbook if available.
+- Person/group approving semantic changes.
 
-Không dùng tên một cá nhân làm owner duy nhất nếu việc bàn giao không được quản lý. Ownership nên gắn với nhóm vận hành hoặc nhóm phát triển duy trì service.
+Do not list a single individual as sole owner unless handoffs are managed. Ownership should be tied to the operations or development team maintaining the service.
 
-### Ghi nguồn instrumentation
+### Document the Instrumentation Source
 
-Nguồn có thể là:
+Sources can include:
 
-- Spring Boot auto-configured binder.
-- Micrometer MeterBinder do ứng dụng viết.
-- ObservationConvention hoặc ObservationHandler.
-- @Timed/@Counted qua AOP.
-- Client/server instrumentation của thư viện.
-- Code nghiệp vụ gọi Counter, Timer hoặc Gauge trực tiếp.
+- Spring Boot auto-configured binders.
+- Application-authored Micrometer `MeterBinder`.
+- `ObservationConvention` or `ObservationHandler`.
+- `@Timed`/`@Counted` via AOP.
+- Library client/server instrumentation.
+- Business code calling `Counter`, `Timer`, or `Gauge` directly.
 
-Catalog cần nêu điểm ghi nhận cụ thể, chẳng hạn sau transaction commit, khi consumer nhận message, khi message xử lý xong hoặc khi request kết thúc. Đây là phần quyết định metric đếm attempt hay business outcome.
+The catalog must state the exact recording point—for example, after transaction commit, when a consumer receives a message, when message processing completes, or when a request finishes. This determines whether the metric counts attempts or business outcomes.
 
-Với binder tự động, ghi dependency và điều kiện bean quan trọng. Với meter nghiệp vụ, ghi class/method hoặc sự kiện phát sinh để reviewer tìm được nơi cập nhật.
+For auto-configured binders, note key dependencies and bean conditions. For business meters, note the class/method or triggering event so reviewers can find where updates occur.
 
-## Mẫu catalog cho một metric
+## Catalog Template for a Metric
 
-Ví dụ dưới đây là cấu trúc tài liệu minh họa, không phải file cấu hình Micrometer bắt buộc:
+The example below is an illustrative documentation structure, not a mandatory Micrometer configuration file:
 
 ~~~yaml
 metric:
@@ -290,15 +290,15 @@ metric:
     prohibited_attributes: [order_id, user_id, payment_reference]
 ~~~
 
-Tên team, service, version, dashboard và contact trong ví dụ chỉ là giá trị minh họa. Khi áp dụng, thay bằng thông tin thực của hệ thống. Không sao chép nguyên ví dụ thành metric tag hoặc cấu hình runtime.
+Team names, service names, versions, dashboards, and contacts in this example are illustrative values only. When applying this template, replace them with real system details. Do not copy the example verbatim into metric tags or runtime configuration.
 
-## Cách diễn giải theo từng loại meter
+## Interpretation Rules by Meter Type
 
-### Counter: rate, increase và reset
+### Counter: Rate, Increase, and Resets
 
-Counter tích lũy theo thời gian. Với Prometheus, thường dùng rate để tính tốc độ trung bình trên cửa sổ hoặc increase để ước lượng mức tăng trong cửa sổ.
+Counters accumulate over time. With Prometheus, you typically use `rate` for average speed over a window or `increase` to estimate total growth in the window.
 
-Ví dụ:
+Example:
 
 ~~~promql
 sum by (channel) (
@@ -306,23 +306,23 @@ sum by (channel) (
 )
 ~~~
 
-Query này tổng hợp throughput theo channel. Tên sample thực tế phụ thuộc naming convention và registry. Catalog cần ghi metric có phải counter cumulative không, tag channel có allow-list nào và query có nên loại bỏ instance dimension trước hay sau rate.
+This query aggregates throughput by channel. Actual sample names depend on naming conventions and the registry. The catalog should note whether the metric is a cumulative counter, which allow-list applies to `channel`, and whether queries should drop the `instance` dimension before or after `rate`.
 
-Counter có thể reset khi process restart hoặc meter được tạo lại. Dùng rate/increase theo từng series trước khi tổng hợp để hệ thống nhận biết reset đúng cách. Không so raw counter giữa hai lần restart như thể nó là tổng lịch sử bền vững.
+Counters can reset on process restarts or meter re-creation. Apply `rate`/`increase` per series before aggregating so the system detects resets properly. Do not compare raw counters across restarts as if they were durable historical totals.
 
-### Gauge: snapshot, không phải tốc độ
+### Gauge: Snapshots, Not Rates
 
-Gauge biểu diễn giá trị tại thời điểm scrape/export. Ví dụ queue depth bằng 12 có nghĩa tại thời điểm đọc có khoảng 12 job đang chờ theo nguồn Gauge.
+A `Gauge` represents a value at scrape/export time. For example, queue depth equal to 12 means at read time there were approximately 12 pending jobs according to the Gauge source.
 
-Không dùng rate trên Gauge nếu đại lượng không được định nghĩa như một tín hiệu có ý nghĩa theo thời gian. Không cộng các snapshot của cùng một queue qua nhiều lần scrape để tính tổng job đã xử lý.
+Do not apply `rate` to a `Gauge` unless the quantity is specifically defined as a time-meaningful signal. Do not sum snapshots of the same queue across multiple scrapes to compute total processed jobs.
 
-Khi tổng hợp nhiều instance, quyết định dùng sum, max, min hoặc average theo semantics. Queue depth toàn hệ thống có thể dùng sum nếu mỗi job chỉ nằm trong một queue; max có thể giúp phát hiện một instance bị nghẽn.
+When aggregating across multiple instances, choose `sum`, `max`, `min`, or `avg` based on semantics. System-wide queue depth can use `sum` if each job lives in only one queue; `max` helps detect a single congested instance.
 
-### Timer: count, total time và latency distribution
+### Timer: Count, Total Time, and Latency Distribution
 
-Timer ghi count và total time của các observation. Mean có thể tính bằng total time chia count, nhưng mean không thay thế percentile khi cần hiểu tail latency.
+A `Timer` records observation `count` and `total time`. Mean can be calculated as total time divided by count, though mean cannot replace percentiles when understanding tail latency.
 
-Nếu histogram được bật, có thể dùng bucket để tính percentile tổng hợp:
+If histograms are enabled, buckets can be used to compute aggregated percentiles:
 
 ~~~promql
 histogram_quantile(
@@ -333,120 +333,120 @@ histogram_quantile(
 )
 ~~~
 
-Catalog phải ghi route/status/outcome dimensions, histogram boundaries và cách query tổng hợp. Không tính percentile bằng cách lấy trung bình các p95 của từng instance; cần tổng hợp bucket đúng cách trước khi tính quantile.
+The catalog must document route/status/outcome dimensions, histogram boundaries, and aggregation queries. Do not compute percentiles by averaging per-instance p95s; aggregate buckets properly before computing quantiles.
 
-### DistributionSummary: phân phối của giá trị số
+### DistributionSummary: Distribution of Numeric Values
 
-DistributionSummary ghi count, total amount và thống kê phân phối cho đại lượng như bytes hoặc records. Catalog cần chỉ rõ giá trị được record là payload size, batch size hay số item; không nhầm tổng amount với số operation.
+A `DistributionSummary` records `count`, `total amount`, and distribution statistics for quantities such as bytes or records. The catalog must clarify whether recorded values are payload sizes, batch sizes, or item counts; do not confuse total amount with operation count.
 
-Nếu đo payload size bằng bytes, total amount là tổng bytes của các observation trong chu kỳ/temporality tương ứng. Mean là total amount chia count. Max hoặc percentile phụ thuộc cấu hình và cửa sổ thống kê.
+If measuring payload size in bytes, total amount is total bytes across observations within the corresponding interval/temporality. Mean is total amount divided by count. Max or percentiles depend on configuration and statistical windows.
 
-## Tài liệu truy vấn, dashboard và alert
+## Documenting Queries, Dashboards, and Alerts
 
-Metric catalog nên liên kết đến nơi metric được sử dụng. Một metric không cần dashboard riêng, nhưng nếu nó phục vụ SLO hoặc cảnh báo thì phải ghi cách truy vấn và điều kiện diễn giải.
+The metric catalog should link to where the metric is used. A metric does not need its own dashboard, but if it supports an SLO or alert, its query and interpretation rules must be documented.
 
-Với mỗi dashboard/alert, tài liệu nên nêu:
+For each dashboard/alert, documentation should specify:
 
-- Query hoặc biểu thức chính.
-- Khoảng thời gian và aggregation.
-- Các tag được giữ hoặc loại khi group.
-- Ngưỡng cảnh báo và lý do.
-- Điều kiện thiếu dữ liệu hoặc không có traffic.
-- Runbook cần mở khi cảnh báo kích hoạt.
+- Primary query or expression.
+- Time window and aggregation.
+- Tags kept or dropped when grouping.
+- Alert thresholds and rationale.
+- Conditions for missing data or zero traffic.
+- Runbook to open when the alert fires.
 
-Không tạo alert chỉ dựa trên một giá trị metric mà không hiểu traffic baseline. Ví dụ, rate bằng 0 có thể là sự cố hoặc đơn giản là không có request trong cửa sổ. Alert nên kết hợp điều kiện availability, traffic hoặc business schedule phù hợp.
+Do not create alerts on a single metric value without understanding traffic baselines. For example, a zero rate could be an outage or simply zero requests during that window. Alerts should incorporate availability, traffic, or business schedule conditions as appropriate.
 
-Nếu metric được dùng để tính SLO, catalog phải nêu numerator, denominator, outcome được tính và cách xử lý request bị loại. Người vận hành cần biết chính xác tỷ lệ đang đo request thành công, operation hoàn tất hay transaction commit.
+If a metric calculates an SLO, the catalog must define the numerator, denominator, counted outcomes, and handling of excluded requests. Operators need to know precisely whether the ratio measures successful requests, completed operations, or committed transactions.
 
-## Bảo mật và quyền riêng tư trong metric metadata
+## Security and Privacy in Metric Metadata
 
-Tag và resource attributes có thể được gửi đến backend, lưu lâu dài, lập chỉ mục và chia sẻ cho nhiều nhóm. Catalog cần liệt kê dữ liệu không được phép thu thập:
+Tags and resource attributes can be shipped to backends, retained long-term, indexed, and shared across groups. The catalog must list prohibited data:
 
-- Credential, token, cookie hoặc secret.
-- Payload request/response.
-- Email, số điện thoại, địa chỉ hoặc dữ liệu cá nhân không cần thiết.
-- User/order/payment identifier nếu không có use case và chính sách phê duyệt.
-- SQL literal hoặc exception message có thể chứa dữ liệu đầu vào.
+- Credentials, tokens, cookies, or secrets.
+- Request/response payloads.
+- Emails, phone numbers, addresses, or unnecessary personal data.
+- User/order/payment identifiers without an approved use case and policy.
+- SQL literals or exception messages that may contain input data.
 
-Không dùng hash đơn giản để mặc định biến dữ liệu nhạy cảm thành an toàn. Hash ổn định vẫn có thể cho phép liên kết hoặc suy ra giá trị, đặc biệt khi miền đầu vào nhỏ. Nếu thật sự cần correlation, dùng định danh giả danh được thiết kế và quản lý theo chính sách bảo mật.
+Do not assume a simple hash makes sensitive data safe by default. Stable hashes can still permit linkage or value inference, especially over small input domains. If correlation is truly required, use pseudonymous identifiers designed and governed under security policy.
 
-Catalog nên chỉ rõ metric backend nào có thể truy cập bởi ai, retention bao lâu và dữ liệu nào được phép index. Dữ liệu high-cardinality trong trace cũng cần đánh giá tương tự vì nó có thể được lưu và tìm kiếm.
+The catalog should specify which metric backends are accessible by whom, retention durations, and which data is allowed to be indexed. High-cardinality trace data requires similar assessment because it can also be stored and searched.
 
-## Versioning, thay đổi và ngừng metric
+## Versioning, Changes, and Deprecating Metrics
 
-### Khi nào thay đổi được xem là breaking?
+### When Is a Change Considered Breaking?
 
-Các thay đổi sau có thể phá vỡ dashboard, alert hoặc consumer:
+The following changes can break dashboards, alerts, or consumers:
 
-- Đổi tên meter.
-- Đổi loại meter hoặc semantics.
-- Đổi đơn vị hoặc scale.
-- Đổi tên tag key.
-- Thay allow-list hoặc cách chuẩn hóa tag.
-- Đổi thời điểm ghi nhận sự kiện.
-- Đổi histogram bucket hoặc temporality.
-- Thay đổi phạm vi tổng hợp hoặc resource identity.
+- Renaming a meter.
+- Changing meter type or semantics.
+- Changing unit or scale.
+- Renaming a tag key.
+- Changing a tag allow-list or normalization logic.
+- Changing the event recording point.
+- Changing histogram buckets or temporality.
+- Changing aggregation scope or resource identity.
 
-Ngay cả khi code compile, thay đổi semantics vẫn có thể làm biểu đồ mất tính liên tục. Không đổi tên hoặc semantics âm thầm.
+Even when code compiles, semantic changes can cause chart discontinuities. Never rename or alter semantics silently.
 
-### Quy trình deprecate
+### Deprecation Process
 
-Khi cần thay metric:
+When a metric must change:
 
-1. Tạo metric mới với định nghĩa và catalog rõ ràng.
-2. Trong giai đoạn chuyển tiếp, có thể ghi cả metric cũ và mới nếu chi phí cho phép.
-3. Cập nhật dashboard, alert, SLO và truy vấn consumer.
-4. Thông báo owner và nhóm phụ thuộc.
-5. Xác minh metric mới đủ dữ liệu qua một chu kỳ vận hành phù hợp.
-6. Đánh dấu metric cũ deprecated với ngày ngừng dự kiến.
-7. Xóa instrumentation cũ sau khi consumer đã chuyển.
-8. Giữ ghi chú về tên cũ và metric thay thế để tra cứu lịch sử.
+1. Create the new metric with a clear definition and catalog entry.
+2. During transition, optionally record both old and new metrics if cost permits.
+3. Update dashboards, alerts, SLOs, and consumer queries.
+4. Notify owners and dependent teams.
+5. Verify the new metric produces adequate data across an appropriate operational cycle.
+6. Mark the old metric deprecated with a planned retirement date.
+7. Remove the old instrumentation after consumers have migrated.
+8. Keep notes referencing the old name and replacement metric for historical lookup.
 
-Không tái sử dụng tên cũ cho một semantics khác sau khi deprecate. Người dùng có thể vẫn truy vấn dữ liệu lịch sử trong retention window và hiểu sai nếu tên đó đổi nghĩa.
+Do not reuse an old name for different semantics after deprecation. Users may still query historical data within the retention window and misinterpret it if the name changed meaning.
 
-### Review định kỳ
+### Periodic Reviews
 
-Catalog cần được review khi thêm tag, bật histogram, thay exporter, đổi owner hoặc thay đổi nghiệp vụ. Có thể kiểm tra định kỳ các metric không còn được truy vấn, không có owner, có tag vượt allow-list hoặc có series tăng bất thường.
+The catalog should be reviewed when adding tags, enabling histograms, changing exporters, changing owners, or modifying business workflows. Periodically audit for unqueried metrics, ownerless metrics, tags exceeding allow-lists, or abnormally growing series.
 
-Metric không còn được dùng nên được deprecate có kiểm soát, không xóa tùy tiện trong một lần refactor. Trước khi loại bỏ, kiểm tra dashboard, alert, SLO và các consumer ngoài service.
+Unused metrics should be deprecated in a controlled manner rather than deleted arbitrarily during a refactor. Before removal, check dashboards, alerts, SLOs, and consumers outside the service.
 
-## Checklist review một metric mới
+## Review Checklist for a New Metric
 
-Trước khi merge instrumentation, reviewer nên xác minh:
+Before merging instrumentation, reviewers should verify:
 
-1. Tên meter có ổn định và mô tả đúng đại lượng không?
-2. Loại meter có phù hợp với semantics không?
-3. Đơn vị và phép chuyển đổi có rõ ràng không?
-4. Sự kiện ghi nhận và thời điểm ghi có được mô tả chính xác không?
-5. Counter có phân biệt attempt với business outcome không?
-6. Timer có định nghĩa rõ ranh giới start/stop và tập operation được đếm không?
-7. Gauge có nguồn dữ liệu ổn định, an toàn và callback nhẹ không?
-8. Tag key/value có allow-list và fallback không?
-9. Có ID duy nhất hoặc dữ liệu nhạy cảm trong tên/tag không?
-10. Cardinality và histogram bucket có nằm trong ngân sách không?
-11. Service, component và team owner đã được ghi chưa?
-12. Có query, dashboard, alert hoặc runbook liên quan không?
-13. Resource attributes có bị nhầm với meter tags không?
-14. Metric có được kiểm thử về semantics, tags và exporter không?
-15. Có quy trình versioning/deprecation nếu thay đổi không?
+1. Is the meter name stable and descriptive of the measured quantity?
+2. Does the meter type match the semantics?
+3. Are the unit and conversion rules clear?
+4. Are the recorded event and recording point accurately described?
+5. Do counters distinguish attempts from business outcomes?
+6. Do timers clearly define start/stop boundaries and the counted operation set?
+7. Do gauges have stable, thread-safe sources and lightweight callbacks?
+8. Do tag keys/values have allow-lists and fallbacks?
+9. Are there any unique IDs or sensitive data in names or tags?
+10. Are cardinality and histogram buckets within budget?
+11. Are the service, component, and owning team documented?
+12. Are related queries, dashboards, alerts, or runbooks linked?
+13. Are resource attributes kept distinct from meter tags?
+14. Is the metric tested for semantics, tags, and exporter output?
+15. Is there a versioning/deprecation plan if changing an existing metric?
 
-## Checklist vận hành và đọc metric
+## Operations and Metric Reading Checklist
 
-Khi dùng metric trong dashboard hoặc điều tra sự cố, hãy xác minh:
+When using a metric in a dashboard or incident investigation, verify:
 
-1. Đang xem đúng service, environment và instance scope chưa?
-2. Tên backend có tương ứng với Micrometer name trong catalog không?
-3. Đơn vị hiển thị có đúng với base unit không?
-4. Counter đang được đọc bằng rate/increase hay raw value?
-5. Gauge có được hiểu là snapshot tại thời điểm scrape không?
-6. Timer count/sum/bucket có cùng phạm vi và temporality không?
-7. Histogram percentile được tính sau khi tổng hợp bucket đúng cách không?
-8. Tag values có đúng allow-list và không bị tách do khác cách viết không?
-9. Metric có reset hoặc mất dữ liệu do instance restart không?
-10. Owner và runbook có còn đúng với service hiện tại không?
+1. Are you looking at the right service, environment, and instance scope?
+2. Does the backend name match the Micrometer name in the catalog?
+3. Does the displayed unit match the base unit?
+4. Is a `Counter` read via `rate`/`increase` or as a raw value?
+5. Is a `Gauge` interpreted as a snapshot at scrape time?
+6. Do `Timer` count/sum/buckets share the same scope and temporality?
+7. Are histogram percentiles calculated after proper bucket aggregation?
+8. Do tag values follow the allow-list without splitting due to casing/formatting differences?
+9. Did the metric reset or lose data due to an instance restart?
+10. Are the owner and runbook still accurate for the current service?
 
-## Kết luận
+## Conclusion
 
-Tài liệu metric phải mô tả hợp đồng đo lường, không chỉ liệt kê tên meter. Mỗi metric cần có tên ổn định, loại phù hợp, đơn vị rõ ràng, định nghĩa sự kiện, tag có allow-list, cardinality dự kiến, nguồn instrumentation, owner và cách diễn giải. Những thông tin này giúp người phát triển ghi đúng dữ liệu và người vận hành đọc đúng tín hiệu.
+Metric documentation must describe a measurement contract, not merely list meter names. Every metric needs a stable name, appropriate type, clear unit, event definition, allow-listed tags, expected cardinality, instrumentation source, owner, and interpretation guidance. This information helps developers record the right data and helps operators read signals accurately.
 
-Hãy ghi riêng semantics của Counter, Gauge, Timer và DistributionSummary; phân biệt Micrometer name với tên xuất ở backend; mô tả resource attributes và meter tags; đồng thời liên kết query, dashboard, alert và runbook. Catalog cũng cần có quy tắc bảo mật, review, versioning và deprecation để thay đổi instrumentation không âm thầm phá vỡ hệ thống giám sát. Khi metric có hợp đồng rõ ràng và owner cụ thể, dashboard và cảnh báo trở thành công cụ vận hành đáng tin cậy thay vì những con số khó giải thích.
+Document the semantics of `Counter`, `Gauge`, `Timer`, and `DistributionSummary` separately; distinguish Micrometer names from backend-exported names; clarify resource attributes vs. meter tags; and link queries, dashboards, alerts, and runbooks. The catalog also needs security, review, versioning, and deprecation rules so instrumentation changes do not silently break monitoring. When metrics have clear contracts and concrete owners, dashboards and alerts become reliable operational tools rather than hard-to-explain numbers.

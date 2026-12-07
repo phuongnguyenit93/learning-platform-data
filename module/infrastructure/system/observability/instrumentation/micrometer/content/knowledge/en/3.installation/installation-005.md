@@ -1,42 +1,42 @@
-# Khởi tạo SimpleMeterRegistry trong chương trình Java độc lập
+# Initializing SimpleMeterRegistry in a Standalone Java Program
 
-Micrometer cung cấp một API đo lường thống nhất cho ứng dụng Java. Bạn có thể tạo `Counter`, `Gauge`, `Timer` hoặc `DistributionSummary` mà không phải gắn mã nghiệp vụ với một hệ thống giám sát cụ thể. Khi muốn thử nghiệm API đó trong một chương trình Java độc lập, `SimpleMeterRegistry` là điểm bắt đầu gọn nhẹ: nó giữ các meter và giá trị đo ngay trong bộ nhớ của tiến trình.
+Micrometer provides a unified measurement API for Java applications. You can create a `Counter`, `Gauge`, `Timer`, or `DistributionSummary` without coupling business code to a specific monitoring system. When you want to experiment with that API in a standalone Java program, `SimpleMeterRegistry` is a lightweight starting point: it keeps meters and measured values right inside the process's memory.
 
-Bài học này hướng dẫn thêm thư viện Micrometer Core, tạo một `SimpleMeterRegistry` trong `main`, đăng ký và cập nhật các meter, sau đó đọc những giá trị đã ghi nhận. Ví dụ không cần Spring Boot, Actuator, Prometheus hay một máy chủ metrics. Đây là cách thuận tiện để học mô hình meter, viết thử instrumentation và kiểm tra logic đo lường trước khi tích hợp registry xuất dữ liệu.
+This lesson walks through adding the Micrometer Core library, creating a `SimpleMeterRegistry` in `main`, registering and updating meters, and reading back the recorded values. The example does not require Spring Boot, Actuator, Prometheus, or a metrics server. It is a convenient way to learn the meter model, prototype instrumentation, and test measurement logic before integrating an export registry.
 
-## Kết quả mong đợi
+## Expected Outcomes
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Thêm dependency `micrometer-core` vào một dự án Java.
-- Khởi tạo `SimpleMeterRegistry` trực tiếp trong chương trình.
-- Tạo và cập nhật `Counter`, `Gauge`, `Timer` và `DistributionSummary`.
-- Đọc giá trị đo bằng API Micrometer và duyệt các `Measurement`.
-- Giải thích giới hạn của registry lưu dữ liệu trong bộ nhớ và biết khi nào cần registry khác.
+- Add the `micrometer-core` dependency to a Java project.
+- Instantiate `SimpleMeterRegistry` directly in a program.
+- Create and update `Counter`, `Gauge`, `Timer`, and `DistributionSummary`.
+- Read measured values using the Micrometer API and iterate over `Measurement` instances.
+- Explain the limitations of an in-memory registry and know when another registry is needed.
 
-## `SimpleMeterRegistry` nằm ở đâu trong kiến trúc?
+## Where Does `SimpleMeterRegistry` Fit in the Architecture?
 
-Micrometer tách phần ghi nhận số đo khỏi cách dữ liệu được chuyển đến hệ thống nhận. Ứng dụng gọi API chung trên `MeterRegistry`; một registry cụ thể quyết định cách giữ hoặc xuất số đo.
+Micrometer separates recording measurements from how data is delivered to a receiving system. The application calls the common API on `MeterRegistry`; a concrete registry decides how to store or export measurements.
 
 ~~~mermaid
 flowchart LR
-    A[Chương trình Java] --> B[Micrometer API]
+    A[Java Program] --> B[Micrometer API]
     B --> C[SimpleMeterRegistry]
-    C --> D[Meter và Measurement trong bộ nhớ]
-    D --> E[Đọc giá trị bằng Java API]
+    C --> D[In-Memory Meters and Measurements]
+    D --> E[Read Values via Java API]
 ~~~
 
-`SimpleMeterRegistry` là một implementation đơn giản của `MeterRegistry`. Khi chương trình gọi `counter.increment()` hoặc `timer.record(...)`, registry cập nhật trạng thái meter tương ứng. Chương trình có thể truy cập lại meter và đọc giá trị trong cùng tiến trình.
+`SimpleMeterRegistry` is a simple implementation of `MeterRegistry`. When the program calls `counter.increment()` or `timer.record(...)`, the registry updates the state of the corresponding meter. The program can access the meter again and read its value within the same process.
 
-Điểm cần nhớ là `SimpleMeterRegistry` không phải một metrics exporter. Nó không mở HTTP endpoint cho Prometheus scrape và cũng không tự gửi dữ liệu đến một collector. Dữ liệu nằm trong bộ nhớ của ứng dụng; khi tiến trình kết thúc, dữ liệu đó không còn được lưu giữ. Vì vậy registry này phù hợp cho ví dụ độc lập, thử nghiệm cục bộ và một số kiểm thử đơn vị. Khi cần quan sát một ứng dụng đang chạy ở môi trường thật, hãy chọn registry tích hợp với hệ thống nhận metrics.
+Keep in mind that `SimpleMeterRegistry` is not a metrics exporter. It does not open an HTTP endpoint for Prometheus scraping, nor does it push data to a collector. Data lives in application memory; when the process exits, that data is no longer retained. Therefore, this registry is well suited for standalone examples, local experiments, and certain unit tests. When you need to observe an application running in a real environment, choose a registry that integrates with your metrics ingestion system.
 
-## Thêm Micrometer Core vào dự án
+## Adding Micrometer Core to the Project
 
-`SimpleMeterRegistry` thuộc thư viện `micrometer-core`. Một chương trình Java độc lập chỉ cần dependency này để sử dụng API cơ bản; không cần kéo Spring Boot vào dự án.
+`SimpleMeterRegistry` belongs to the `micrometer-core` library. A standalone Java program only needs this dependency to use the core API; there is no need to pull Spring Boot into the project.
 
-### Với Gradle
+### With Gradle
 
-Trong `build.gradle.kts`, khai báo plugin ứng dụng, repository và dependency. Đặt phiên bản Micrometer trong `gradle.properties` để dễ quản lý:
+In `build.gradle.kts`, declare the application plugin, repository, and dependency. Put the Micrometer version in `gradle.properties` for easy management:
 
 ~~~properties
 micrometerVersion=REPLACE_WITH_COMPATIBLE_MICROMETER_VERSION
@@ -62,19 +62,19 @@ application {
 }
 ~~~
 
-Thay giá trị placeholder bằng phiên bản Micrometer tương thích với JDK và quy ước quản lý dependency của dự án. Nếu dự án đã dùng một BOM quản lý phiên bản Micrometer, hãy theo phiên bản do BOM đó cung cấp thay vì khai báo một phiên bản độc lập.
+Replace the placeholder value with a Micrometer version compatible with your JDK and project dependency management conventions. If the project already uses a BOM that manages Micrometer versions, follow the version provided by that BOM instead of declaring an independent version.
 
-Đặt mã nguồn ở `src/main/java/example/MetricsDemo.java`, sau đó chạy:
+Place the source code at `src/main/java/example/MetricsDemo.java`, then run:
 
 ~~~bash
 ./gradlew run
 ~~~
 
-Trên Windows có thể dùng `gradlew.bat run`.
+On Windows, you can use `gradlew.bat run`.
 
-### Với Maven
+### With Maven
 
-Thêm dependency sau vào phần `dependencies` trong `pom.xml`:
+Add the following dependency to the `dependencies` section in `pom.xml`:
 
 ~~~xml
 <dependency>
@@ -84,19 +84,19 @@ Thêm dependency sau vào phần `dependencies` trong `pom.xml`:
 </dependency>
 ~~~
 
-Thay `REPLACE_WITH_COMPATIBLE_MICROMETER_VERSION` bằng phiên bản phù hợp với JDK và dependency management của dự án. Nếu phiên bản đã được quản lý qua BOM, có thể bỏ thẻ `version` tại dependency và import BOM tương ứng trong `dependencyManagement`.
+Replace `REPLACE_WITH_COMPATIBLE_MICROMETER_VERSION` with a version matching your JDK and project dependency management. If the version is already managed via a BOM, you can omit the `version` tag on the dependency and import the corresponding BOM in `dependencyManagement`.
 
-Sau khi khai báo dependency, đồng bộ hoặc build lại dự án để IDE và trình biên dịch nhận được các lớp Micrometer.
+After declaring the dependency, sync or rebuild the project so your IDE and compiler recognize the Micrometer classes.
 
-## Khởi tạo registry và đăng ký meter
+## Initializing the Registry and Registering Meters
 
-Lớp `SimpleMeterRegistry` nằm trong package `io.micrometer.core.instrument.simple`. Bạn có thể tạo instance trực tiếp:
+The `SimpleMeterRegistry` class resides in the `io.micrometer.core.instrument.simple` package. You can instantiate it directly:
 
 ~~~java
 SimpleMeterRegistry registry = new SimpleMeterRegistry();
 ~~~
 
-Biến `registry` là nơi đăng ký và tìm các meter. Ví dụ, tạo một counter theo kênh bán hàng:
+The `registry` variable is where meters are registered and looked up. For example, create a counter by sales channel:
 
 ~~~java
 Counter webOrders = registry.counter(
@@ -105,18 +105,18 @@ Counter webOrders = registry.counter(
 );
 ~~~
 
-Tên meter là `orders.created`; cặp tag `channel=web` bổ sung chiều phân tích cho số đơn hàng. Khi cần tăng số đếm, gọi:
+The meter name is `orders.created`; the tag pair `channel=web` adds an analytical dimension for order counts. To increment the count, call:
 
 ~~~java
 webOrders.increment();
 webOrders.increment(2);
 ~~~
 
-Micrometer nhận diện meter dựa trên tên và tập tag. Nếu gọi `registry.counter("orders.created", "channel", "web")` lần nữa, registry tìm và tái sử dụng meter tương ứng. Nếu đổi tag thành `channel=store`, registry đăng ký một meter ID khác. Vì vậy, hãy chọn tag có tập giá trị nhỏ, ổn định và có ý nghĩa; không dùng ID người dùng, ID đơn hàng hay request ID làm tag vì chúng có thể tạo cardinality rất lớn.
+Micrometer identifies meters by their name and tag set. Calling `registry.counter("orders.created", "channel", "web")` again finds and reuses the same meter. Changing the tag to `channel=store` registers a different meter ID. Therefore, choose tags with a small, stable, meaningful set of values; never use user IDs, order IDs, or request IDs as tags because they can create very high cardinality.
 
-## Chương trình hoàn chỉnh
+## Complete Program
 
-Ví dụ dưới đây tạo bốn loại meter thường gặp trong instrumentation ứng dụng. Chương trình ghi nhận số đơn hàng, số tác vụ đang chờ, thời gian xử lý và kích thước payload. Sau đó nó đọc giá trị trực tiếp và duyệt các measurement mà registry đang giữ.
+The example below creates the four meter types commonly seen in application instrumentation. The program records order counts, pending task counts, processing duration, and payload sizes. It then reads values directly and iterates through the measurements held by the registry.
 
 ~~~java
 package example;
@@ -139,7 +139,7 @@ public class MetricsDemo {
         MeterRegistry registry = new SimpleMeterRegistry();
 
         try {
-            // 1. Counter: đếm số đơn hàng được tạo.
+            // 1. Counter: count the number of orders created.
             Counter orders = registry.counter(
                 "orders.created",
                 "channel", "web"
@@ -147,27 +147,27 @@ public class MetricsDemo {
             orders.increment();
             orders.increment(2);
 
-            // 2. Gauge: quan sát số tác vụ đang chờ tại thời điểm đọc.
+            // 2. Gauge: observe the number of pending tasks at read time.
             AtomicInteger queueSize = new AtomicInteger(4);
             Gauge queueGauge = Gauge.builder(
                     "worker.queue.size",
                     queueSize,
                     AtomicInteger::get
                 )
-                .description("Số tác vụ đang chờ xử lý")
+                .description("Number of tasks waiting to be processed")
                 .register(registry);
 
             queueSize.set(2);
 
-            // 3. Timer: đo thời lượng của một thao tác.
+            // 3. Timer: measure the duration of an operation.
             Timer processingTimer = Timer.builder("checkout.processing")
-                .description("Thời gian xử lý checkout")
+                .description("Checkout processing time")
                 .tag("operation", "authorize")
                 .register(registry);
 
             processingTimer.record(MetricsDemo::simulateWork);
 
-            // 4. DistributionSummary: đo phân phối kích thước payload.
+            // 4. DistributionSummary: measure payload size distribution.
             DistributionSummary payloadSize = DistributionSummary
                 .builder("message.payload.size")
                 .baseUnit("bytes")
@@ -177,7 +177,7 @@ public class MetricsDemo {
             payloadSize.record(1024);
             payloadSize.record(2048);
 
-            // Đọc từng meter qua API chuyên biệt.
+            // Read each meter through its specialized API.
             System.out.println("Orders: " + orders.count());
             System.out.println("Queue size: " + queueGauge.value());
             System.out.println("Timer count: " + processingTimer.count());
@@ -188,7 +188,7 @@ public class MetricsDemo {
             System.out.println("Payload count: " + payloadSize.count());
             System.out.println("Payload total: " + payloadSize.totalAmount());
 
-            // Duyệt tất cả meter và các measurement của chúng.
+            // Iterate over all meters and their measurements.
             for (Meter meter : registry.getMeters()) {
                 System.out.println("Meter ID: " + meter.getId());
 
@@ -211,7 +211,7 @@ public class MetricsDemo {
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException(
-                "Thao tác mô phỏng bị gián đoạn",
+                "Simulated operation was interrupted",
                 exception
             );
         }
@@ -219,96 +219,95 @@ public class MetricsDemo {
 }
 ~~~
 
-Kết quả cụ thể của thời gian xử lý thay đổi theo máy chạy chương trình. Các giá trị đếm trong ví dụ có thể dự đoán được: counter có giá trị `3`, gauge trả về `2`, timer có count bằng `1`, còn summary có count bằng `3` và tổng amount bằng `3584`.
+The exact processing duration varies depending on the machine running the program. The counts in the example are predictable: the counter has value `3`, the gauge returns `2`, the timer has a count of `1`, and the summary has a count of `3` with a total amount of `3584`.
 
-Thứ tự các meter khi duyệt `registry.getMeters()` không nên được xem là thứ tự cố định. Hãy dựa vào `Meter.Id` hoặc tên và tag để nhận diện meter.
+The order of meters when iterating `registry.getMeters()` should not be assumed to be fixed. Rely on `Meter.Id` or the name and tags to identify meters.
 
-## Hiểu từng loại meter trong ví dụ
+## Understanding Each Meter Type in the Example
 
-| Meter | Cách ghi nhận | Giá trị đọc thường dùng |
+| Meter | How to Record | Commonly Read Values |
 |---|---|---|
-| `Counter` | `increment()` hoặc `increment(n)` | `count()` |
-| `Gauge` | Đọc một đối tượng hoặc trạng thái hiện tại | `value()` |
-| `Timer` | `record(...)` hoặc `record(amount, unit)` | `count()`, `totalTime(unit)` |
+| `Counter` | `increment()` or `increment(n)` | `count()` |
+| `Gauge` | Reads an object or current state | `value()` |
+| `Timer` | `record(...)` or `record(amount, unit)` | `count()`, `totalTime(unit)` |
 | `DistributionSummary` | `record(value)` | `count()`, `totalAmount()` |
 
-### Counter: đếm sự kiện tích lũy
+### Counter: Counting Cumulative Events
 
-`Counter` phù hợp với các sự kiện chỉ tăng như đơn hàng được tạo, email được gửi hoặc tác vụ hoàn tất. Mỗi lần sự kiện xảy ra, gọi `increment()`. Có thể tăng nhiều đơn vị trong một lần bằng `increment(amount)` với amount không âm.
+`Counter` fits monotonically increasing events such as orders created, emails sent, or tasks completed. Each time the event happens, call `increment()`. You can add multiple units at once with `increment(amount)` using a non-negative amount.
 
-Counter trong ví dụ được gắn tag `channel=web`. Nếu cần đếm đơn hàng ở cửa hàng, hãy đăng ký một counter cùng tên nhưng có tag `channel=store`. Khi truy vấn hoặc xuất dữ liệu, hai tập tag này được phân biệt thành hai meter ID.
+The counter in the example has the tag `channel=web`. If you need to count in-store orders, register a counter with the same name and the tag `channel=store`. When querying or exporting data, those two tag sets are distinguished as two separate meter IDs.
 
-Không dùng counter để biểu diễn một giá trị có thể tăng và giảm, chẳng hạn số kết nối hiện tại. Trường hợp đó phù hợp với `Gauge`.
+Do not use a counter to represent a value that can go both up and down, such as the current number of active connections. That case calls for a `Gauge`.
 
-### Gauge: quan sát giá trị hiện tại
+### Gauge: Observing Current Values
 
-`Gauge` đọc giá trị từ một đối tượng mà bạn cung cấp. Trong ví dụ, `AtomicInteger` giữ số tác vụ đang chờ. Khi gọi `queueSize.set(2)`, lần đọc tiếp theo qua gauge sẽ thấy giá trị mới.
+`Gauge` reads a value from an object you provide. In the example, `AtomicInteger` holds the number of pending tasks. When `queueSize.set(2)` is called, the next read through the gauge reflects the new value.
 
-Giữ một tham chiếu mạnh đến đối tượng được gauge quan sát trong suốt thời gian cần đo. Micrometer sử dụng tham chiếu yếu cho đối tượng được quan sát để tránh việc registry vô tình giữ vòng đời của đối tượng ứng dụng. Nếu đối tượng không còn được giữ ở nơi khác, nó có thể bị garbage collector thu hồi và gauge không còn đọc được giá trị hữu ích.
+Keep a strong reference to the observed object for as long as you need to measure it. Micrometer uses weak references to observed objects so the registry does not inadvertently retain application object lifecycles. If the object is no longer referenced elsewhere, it may be collected by the garbage collector and the gauge can no longer read a useful value.
 
-Gauge biểu diễn trạng thái tại thời điểm đọc. Nó không ghi lại mọi thay đổi trung gian. Nếu cần đếm số lần một sự kiện xảy ra, hãy dùng counter.
+A gauge represents the state at read time. It does not capture every intermediate change. If you need to count how many times an event happens, use a counter.
 
-### Timer: đo thời lượng và số lần thực hiện
+### Timer: Measuring Duration and Execution Count
 
-`Timer` ghi nhận thời lượng của một thao tác và số lần thao tác được thực hiện. `record(Runnable)` thực thi đoạn mã rồi ghi thời gian chạy của đoạn mã đó. Trong ví dụ, `simulateWork` ngủ khoảng 30 mili giây để tạo một thao tác có thời lượng quan sát được.
+`Timer` records the duration of an operation and the number of times it executes. `record(Runnable)` executes the block of code and records how long it took. In the example, `simulateWork` sleeps for roughly 30 milliseconds to create an operation with an observable duration.
 
-`count()` trả về số lần đã ghi nhận. `totalTime(TimeUnit.MILLISECONDS)` trả về tổng thời gian đã ghi nhận theo đơn vị yêu cầu. Timer thích hợp cho thời gian xử lý request, truy vấn cơ sở dữ liệu hoặc gọi dịch vụ ngoài.
+`count()` returns the number of recorded executions. `totalTime(TimeUnit.MILLISECONDS)` returns the total recorded duration in the requested unit. Timers are suitable for request processing time, database queries, or external service calls.
 
-Nên đo đúng vùng công việc cần quan sát. Nếu đặt cả thời gian khởi tạo ứng dụng vào timer đo thời gian xử lý đơn hàng, số đo sẽ không phản ánh đúng độ trễ nghiệp vụ.
+Measure only the exact scope of work you want to observe. Including application startup time inside an order-processing timer would prevent the measurement from reflecting true business latency.
 
-### DistributionSummary: đo phân phối của giá trị số
+### DistributionSummary: Measuring Numeric Value Distributions
 
-`DistributionSummary` ghi nhận các giá trị số như kích thước payload, số bản ghi trong một batch hoặc dung lượng dữ liệu. Mỗi lần có giá trị mới, gọi `record(value)`. Trong ví dụ, summary ghi nhận ba payload có kích thước 512, 1024 và 2048 bytes.
+`DistributionSummary` records numeric values such as payload size, number of records in a batch, or data volume. Each time a new value arrives, call `record(value)`. In the example, the summary records three payloads of 512, 1024, and 2048 bytes.
 
-`count()` cho biết số giá trị đã ghi nhận; `totalAmount()` trả về tổng các giá trị đó. Khi cần theo dõi phân phối, có thể cấu hình histogram hoặc percentile theo khả năng của registry được sử dụng. Ví dụ hiện tại chỉ minh họa cách khởi tạo và đọc các số đo cơ bản từ `SimpleMeterRegistry`.
+`count()` gives the number of recorded values; `totalAmount()` returns their sum. When you need to track distributions, you can configure histograms or percentiles depending on the capabilities of the registry in use. This example only demonstrates initializing and reading basic measurements from `SimpleMeterRegistry`.
 
-## Đọc Measurement và Meter ID
+## Reading Measurements and Meter IDs
 
-Các meter có API đọc riêng, chẳng hạn `Counter.count()` hoặc `Timer.totalTime(...)`. Ngoài ra, `Meter.measure()` cung cấp các `Measurement` mà meter đang công bố. Mỗi measurement gồm một loại thống kê và một giá trị.
+Meters have specialized read APIs, such as `Counter.count()` or `Timer.totalTime(...)`. In addition, `Meter.measure()` provides the `Measurement` objects that a meter exposes. Each measurement consists of a statistic type and a value.
 
-Trong vòng lặp của chương trình, `meter.getId()` giúp xem danh tính meter, bao gồm tên và tag; `meter.measure()` giúp xem các thống kê đang có. Đây là cách hữu ích để khám phá meter khi viết ví dụ hoặc debug instrumentation. Tập measurement cụ thể phụ thuộc vào loại meter và cấu hình.
+In the program's loop, `meter.getId()` inspects the meter's identity, including its name and tags; `meter.measure()` inspects the available statistics. This is a helpful way to explore meters when writing examples or debugging instrumentation. The exact set of measurements depends on the meter type and configuration.
 
-Không nên giả định mỗi meter luôn có đúng một measurement. Một timer có thể cung cấp count, total time và các thống kê phân phối khác. Đây cũng là lý do một meter trong ứng dụng không nhất thiết tương ứng với một chuỗi dữ liệu duy nhất khi được xuất sang backend giám sát.
+Do not assume every meter always has exactly one measurement. A timer can provide count, total time, and additional distribution statistics. This is also why a single meter in the application does not necessarily map to a single time series when exported to a monitoring backend.
 
-## Đóng registry và vòng đời chương trình
+## Closing the Registry and Program Lifecycle
 
-Khi kết thúc công việc, gọi `registry.close()` để đóng registry. Với một ví dụ nhỏ, việc này có thể trông không cần thiết, nhưng nó giúp thể hiện rõ vòng đời tài nguyên và giữ cách viết nhất quán khi sau này thay registry đơn giản bằng implementation có tài nguyên hoặc tác vụ nền cần giải phóng.
+When finished, call `registry.close()` to close the registry. In a small example this may seem unnecessary, yet it makes the resource lifecycle explicit and maintains a consistent pattern for when you later replace the simple registry with an implementation that holds resources or background tasks to release.
 
-Trong ví dụ, `try/finally` đảm bảo registry được đóng kể cả khi thao tác ghi nhận hoặc đọc số đo phát sinh lỗi. Nếu ứng dụng dùng registry tồn tại trong suốt vòng đời tiến trình, hãy quản lý nó ở phạm vi phù hợp và đóng khi ứng dụng dừng.
+In the example, `try/finally` ensures the registry closes even if recording or reading measurements throws an exception. If an application uses a registry that lives for the entire process lifetime, manage it at the appropriate scope and close it during application shutdown.
 
-## Kiểm tra lỗi thường gặp
+## Troubleshooting Common Issues
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Cause | How to Check |
 |---|---|---|
-| Không import được `SimpleMeterRegistry` | Chưa thêm `micrometer-core` hoặc IDE chưa đồng bộ dependency | Kiểm tra dependency và chạy lại build |
-| Counter luôn bằng `0` | Chưa gọi `increment()` hoặc đang đọc meter khác tag | Kiểm tra tên và toàn bộ tag khi đăng ký |
-| Hai counter cùng tên có số khác nhau | Tập tag khác nhau tạo meter ID khác | In `meter.getId()` để xem tag |
-| Gauge trả về giá trị không mong đợi | Đang quan sát nhầm đối tượng hoặc đối tượng không còn được giữ tham chiếu | Giữ đối tượng sống và kiểm tra hàm đọc |
-| Timer có count bằng `0` | Đoạn code chưa được ghi nhận hoặc đang đọc timer khác tag | Kiểm tra lời gọi `record(...)` và meter ID |
-| Không thấy metrics ở Prometheus | `SimpleMeterRegistry` không cung cấp endpoint scrape hay exporter | Cấu hình registry Prometheus hoặc registry xuất phù hợp |
+| Cannot import `SimpleMeterRegistry` | Missing `micrometer-core` or IDE has not synced dependencies | Check dependencies and rebuild |
+| Counter stays at `0` | `increment()` was not called or reading a meter with different tags | Check the name and all tags used at registration |
+| Two counters with the same name have different counts | Different tag sets create different meter IDs | Print `meter.getId()` to inspect tags |
+| Gauge returns unexpected values | Observing the wrong object or object is no longer strongly referenced | Keep the object alive and verify the reader function |
+| Timer count is `0` | Code block was not recorded or reading a timer with different tags | Check `record(...)` calls and meter ID |
+| No metrics visible in Prometheus | `SimpleMeterRegistry` provides no scrape endpoint or exporter | Configure Prometheus registry or an export registry |
 
-Nếu chương trình không biên dịch, hãy kiểm tra dependency `io.micrometer:micrometer-core`, phiên bản thư viện tương thích với JDK và các import trong ví dụ. Nếu chương trình chạy nhưng số đo không đúng, hãy kiểm tra meter ID, tên và tập tag trước khi xem xét backend.
+If the program does not compile, check the `io.micrometer:micrometer-core` dependency, library compatibility with your JDK, and the imports in the example. If the program runs but numbers look wrong, inspect the meter ID, name, and tag set before looking at any backend.
 
-## Khi nào chuyển sang registry khác?
+## When to Switch to Another Registry?
 
-`SimpleMeterRegistry` phù hợp để học và kiểm thử vì không cần cấu hình dịch vụ bên ngoài. Khi yêu cầu thay đổi, hãy chọn registry theo cách hệ thống nhận dữ liệu:
+`SimpleMeterRegistry` is well suited for learning and testing because it requires no external services. When requirements change, choose a registry according to how your system ingests data:
 
-- Dùng `PrometheusMeterRegistry` khi Prometheus sẽ scrape endpoint metrics của ứng dụng.
-- Dùng registry OTLP khi muốn gửi metrics theo OpenTelemetry Protocol đến collector hoặc endpoint tương thích.
-- Dùng registry tương ứng với nhà cung cấp giám sát nếu hệ thống đã chuẩn hóa theo một backend cụ thể.
-- Dùng `CompositeMeterRegistry` khi có nhu cầu phát cùng instrumentation đến nhiều registry.
+- Use `PrometheusMeterRegistry` when Prometheus will scrape your application's metrics endpoint.
+- Use the OTLP registry when sending metrics via OpenTelemetry Protocol to a collector or compatible endpoint.
+- Use a monitoring vendor's registry if your organization standardizes on a specific backend.
+- Use `CompositeMeterRegistry` when you need to emit the same instrumentation to multiple registries.
 
-Dù chuyển registry, phần lớn mã tạo `Counter`, `Gauge`, `Timer` và `DistributionSummary` vẫn dùng API Micrometer chung. Đây là lợi ích quan trọng của việc viết instrumentation qua `MeterRegistry`: mã nghiệp vụ không phải phụ thuộc trực tiếp vào giao thức xuất dữ liệu.
+Even when switching registries, most code creating `Counter`, `Gauge`, `Timer`, and `DistributionSummary` continues to use the common Micrometer API. This is a key benefit of instrumenting through `MeterRegistry`: business code does not need to depend directly on export protocols.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Thêm `io.micrometer:micrometer-core` để dùng Micrometer trong chương trình Java độc lập.
-- Tạo `new SimpleMeterRegistry()` để có registry lưu meter trong bộ nhớ.
-- Dùng `Counter`, `Gauge`, `Timer` và `DistributionSummary` theo đúng ý nghĩa của đại lượng cần đo.
-- Dùng tên và tag ổn định để phân biệt meter; tránh tag có cardinality cao.
-- Đọc số đo qua API chuyên biệt hoặc `Meter.measure()`.
-- Đóng registry khi kết thúc vòng đời sử dụng.
-- Chuyển sang registry xuất dữ liệu khi cần gửi metrics đến hệ thống giám sát.
+- Add `io.micrometer:micrometer-core` to use Micrometer in a standalone Java program.
+- Create `new SimpleMeterRegistry()` for an in-memory registry.
+- Use `Counter`, `Gauge`, `Timer`, and `DistributionSummary` according to the semantics of the quantity being measured.
+- Use stable names and tags to distinguish meters; avoid high-cardinality tags.
+- Read measurements via specialized APIs or `Meter.measure()`.
+- Close the registry at the end of its usage lifecycle.
+- Switch to an export registry when metrics need to be sent to a monitoring system.
 
-Một chương trình Java độc lập với `SimpleMeterRegistry` giúp bạn kiểm tra instrumentation ngay tại nơi tạo ra số đo. Khi đã hiểu cách đăng ký, cập nhật và đọc meter, bạn có thể giữ nguyên phần lớn mã đo lường và thay registry phù hợp với môi trường triển khai sau này.
-
+A standalone Java program with `SimpleMeterRegistry` lets you verify instrumentation right where measurements are produced. Once you understand how to register, update, and read meters, you can keep most of your measurement code intact and swap in a registry suitable for your deployment environment later.

@@ -1,14 +1,14 @@
-# Thêm span, tag, lỗi và sự kiện tại điểm nghiệp vụ
+# Adding Spans, Tags, Errors, and Events at Business Points
 
-Instrumentation tự động có thể quan sát HTTP, database hoặc các thư viện được hỗ trợ, nhưng thường không biết “đã kiểm tra giỏ hàng”, “đã quyết định từ chối” hay “đã hoàn tất bước lưu đơn”. Những mốc này thuộc logic ứng dụng.
+Automatic instrumentation can observe HTTP, databases, or supported libraries, yet usually does not know "cart validated," "decline decided," or "order persistence completed." Those milestones belong to application logic.
 
-Custom spans, thuộc tính, trạng thái lỗi và span events bổ sung ngữ cảnh tại điểm nghiệp vụ. Mục tiêu là giúp người điều tra hiểu công việc nào đang diễn ra và kết quả có nghĩa gì, đồng thời giữ trace dễ đọc và overhead phù hợp.
+Custom spans, attributes, error statuses, and span events add context at business points. The goal is to help investigators understand what work is happening and what outcomes mean, while keeping traces readable and overhead appropriate.
 
-Bài học dùng checkout tổng hợp làm ví dụ. API, cách ánh xạ tags/status/events và những khả năng hiển thị trong Datadog phụ thuộc tracer cùng phiên bản. Đoạn Java sử dụng OpenTelemetry API để minh họa vòng đời chuẩn; nó cần một implementation/đường tích hợp tương thích đã được cấu hình gửi dữ liệu đến Datadog.
+This lesson uses a synthetic checkout flow as an example. APIs, tag/status/event mappings, and Datadog UI capabilities depend on tracer and version. The Java snippet uses the OpenTelemetry API to illustrate standard lifecycle; it requires a compatible implementation/integration path configured to send data to Datadog.
 
-## 1. Chọn khoảng mù cần bổ sung
+## 1. Selecting Blind Spots to Fill
 
-Giả sử trace hiện có:
+Suppose an existing trace shows:
 
 ```text
 POST /checkout: 900 ms
@@ -17,112 +17,112 @@ POST /checkout: 900 ms
 └─ Database query: 80 ms
 ```
 
-Những span con cho thấy một số lời gọi, nhưng chưa giải thích các đoạn xử lý nghiệp vụ bên trong request. Không cộng/trừ mọi duration để kết luận chính xác phần thiếu là CPU: spans có thể lồng nhau, chồng lấp hoặc chưa bao phủ mọi nguồn chờ.
+The child spans reveal several calls, yet do not explain internal business processing segments inside the request. Do not add/subtract all durations to conclude the remaining gap is CPU: spans can nest, overlap, or omit other wait sources.
 
-Một câu hỏi bổ sung có thể là:
+A supplemental question might be:
 
 ```text
-Bước quyết định và hoàn tất checkout mất bao lâu,
-đi theo loại xử lý nào và kết thúc với outcome nào?
+How long did the checkout decision and completion step take,
+which processing flow did it follow, and with what outcome did it end?
 ```
 
-Custom span cần trả lời câu hỏi này, không chỉ thêm một lớp bao có cùng tên với HTTP span mà không thêm thông tin.
+A custom span should answer that question rather than merely wrapping the HTTP span under a duplicate layer that adds no information.
 
-### Chọn ranh giới có nghĩa
+### Choose meaningful boundaries
 
-Các ranh giới thường hữu ích:
+Commonly useful boundaries:
 
-- Kiểm tra một nhóm điều kiện nghiệp vụ.
-- Tính toán giá hoặc tổng hợp kết quả.
-- Thực hiện một bước workflow.
-- Chờ/tương tác với một thành phần chưa được instrument.
-- Chạy một tác vụ nền có đơn vị công việc rõ.
+- Evaluating a set of business conditions.
+- Computing pricing or aggregating results.
+- Executing a workflow step.
+- Waiting on or interacting with an uninstrumented component.
+- Running a background task with a clear unit of work.
 
-Không cần tạo span cho mọi getter, vòng lặp hoặc dòng code. Quá nhiều spans nhỏ làm khó đọc và tăng lượng dữ liệu mà chưa chắc thêm bằng chứng.
+There is no need to create a span for every getter, loop, or line of code. Too many tiny spans reduce readability and increase data volume without necessarily adding evidence.
 
-## 2. Span, tag, lỗi và sự kiện khác nhau thế nào?
+## 2. How Spans, Tags, Errors, and Events Differ
 
-| Thành phần | Dùng để mô tả | Ví dụ |
+| Element | Used to Describe | Example |
 | --- | --- | --- |
-| Span | Một thao tác có thời điểm bắt đầu/kết thúc | `checkout.submit` |
-| Tag/attribute | Thuộc tính của thao tác | `checkout.flow=standard` |
-| Trạng thái lỗi | Thao tác thất bại theo hợp đồng quan sát | Không hoàn tất do lỗi kỹ thuật |
-| Span event | Một mốc xảy ra trong vòng đời span | `checkout.validation.completed` |
-| Log liên quan | Thông điệp chi tiết có context phù hợp | Thông tin chẩn đoán được phép giữ |
+| Span | An operation with start and end timestamps | `checkout.submit` |
+| Tag/attribute | A property of the operation | `checkout.flow=standard` |
+| Error status | Operation failed per observability contract | Failed to complete due to technical error |
+| Span event | A milestone occurring during a span's lifecycle | `checkout.validation.completed` |
+| Correlated log | Detailed message with appropriate context | Permitted diagnostic details |
 
-Tag là ngữ cảnh, event là mốc thời gian, còn span là khoảng hoạt động. Event không có duration riêng như một child span.
+Tags provide context, events mark timestamps, and spans represent active intervals. Events do not carry their own duration like child spans.
 
-Trong các API chuẩn, từ attribute có thể được dùng; trong giao diện Datadog thường gặp cách gọi tag. Cần kiểm tra cách dữ liệu thật được ánh xạ để tìm và phân tích đúng.
+Standard APIs may use the term attribute; Datadog UI commonly refers to tags. Check how actual data is mapped so you search and analyze accurately.
 
-## 3. Viết hợp đồng cho custom span
+## 3. Writing a Contract for a Custom Span
 
-Ví dụ thiết kế:
+Design example:
 
-| Mục | Quy ước |
+| Item | Convention |
 | --- | --- |
-| Span name/operation | `checkout.submit`, một tên ổn định |
-| Điểm bắt đầu | Khi bắt đầu orchestration nghiệp vụ theo hợp đồng |
-| Điểm kết thúc | Khi có kết quả của thao tác đồng bộ này |
-| Parent | Current span hợp lệ của request hoặc công việc |
+| Span name/operation | `checkout.submit`, a stable name |
+| Start point | When business orchestration starts per contract |
+| End point | When this synchronous operation produces an outcome |
+| Parent | Valid current span of the request or task |
 | Outcome | `approved`, `declined`, `technical_error` |
-| Thuộc tính | Flow hoặc loại phương thức đã được phân nhóm có chủ đích |
-| Sự kiện | Một số mốc hữu ích, không ghi mọi item |
-| Lỗi | Theo định nghĩa của thao tác, khác lỗi của attempt bên trong |
+| Attributes | Purposefully categorized flow or method type |
+| Events | A few useful milestones, not every item |
+| Error | Defined for this operation, distinct from inner attempt errors |
 
-Một span đồng bộ kết thúc không tự chứng minh mọi xử lý bất đồng bộ sau đó đã hoàn thành. Nếu cần đo workflow dài hơn, thiết kế ranh giới và liên kết công việc theo mô hình hỗ trợ.
+A synchronous span ending does not automatically prove subsequent async processing finished. If a longer workflow needs measurement, design boundaries and work links per supported models.
 
-### Tên span/resource phải ổn định
+### Span/resource names must be stable
 
-Không đặt:
+Do not set:
 
 ```text
-checkout.submit.order-<mã riêng từng đơn>
+checkout.submit.order-<per-order-id>
 ```
 
-làm operation mới cho mỗi lần thực hiện. Dùng tên thao tác ổn định và chỉ giữ định danh chi tiết ở thuộc tính/tín hiệu được phép khi thực sự cần.
+as a new operation for every execution. Use a stable operation name and keep detailed identifiers in permitted attributes/signals only when genuinely needed.
 
-Resource name trong Datadog có cách xác định theo instrumentation. Không mặc định một attribute bất kỳ tự thay đổi resource; nếu cần custom resource, dùng cơ chế tracer hỗ trợ và kiểm chứng.
+Resource names in Datadog are determined per instrumentation rules. Do not assume an arbitrary attribute automatically updates resource; if a custom resource is needed, use a tracer-supported mechanism and verify it.
 
-## 4. Giữ quan hệ với trace hiện có
+## 4. Keeping Relationships With the Existing Trace
 
-Custom span thông thường nên kế thừa current context của thao tác đang xử lý, thay vì tự tạo trace mới không cần thiết.
+Custom spans should normally inherit the current context of the ongoing operation rather than starting an unnecessary new trace.
 
 ```mermaid
 flowchart TD
-    H[Span HTTP request] --> B[Custom span checkout.submit]
-    B --> I[Span gọi inventory đã có]
-    B --> P[Span gọi payment đã có]
-    B --> D[Span database đã có]
+    H[HTTP request span] --> B[Custom span checkout.submit]
+    B --> I[Existing inventory call span]
+    B --> P[Existing payment call span]
+    B --> D[Existing database span]
 ```
 
-Đây là cấu trúc mong muốn khi các lời gọi chạy trong context của custom span và instrumentation tự động tương thích. Kết quả thực tế cần được kiểm tra.
+This is the expected structure when calls execute inside the custom span's context and automatic instrumentation is compatible. Actual output must be verified.
 
-### 4.1. Tạo span và làm current là hai bước
+### 4.1. Creating a span and making it current are two steps
 
-Một API có thể tạo span nhưng chưa đưa nó thành current. Nếu không kích hoạt context phù hợp, lời gọi con có thể tiếp tục nằm dưới span khác hoặc không có quan hệ như thiết kế.
+An API may create a span without making it current. Without activating the appropriate context, child calls may attach under another span or lack the intended relationship.
 
-### 4.2. Đóng scope khác kết thúc span
+### 4.2. Closing scope differs from ending a span
 
-Scope quản lý context hiện hành. End/finish quản lý vòng đời span. Dùng đúng cơ chế của thư viện để khôi phục context trước và kết thúc span trong mọi nhánh xử lý.
+Scope manages the current context. End/finish manages the span lifecycle. Use the library's proper mechanisms to restore prior context and end the span across all execution branches.
 
-Đừng chỉ kết thúc span ở đường thành công. Exception hoặc early return cũng phải đi qua cơ chế đóng phù hợp.
+Do not end spans only on the success path. Exceptions or early returns must also pass through appropriate closing logic.
 
-### 4.3. Không chia sẻ current span qua biến global
+### 4.3. Do not share current span via a global variable
 
-Nhiều request có thể chạy đồng thời. Một biến “span gần nhất” dùng chung có thể gắn tags/events của request này vào request khác.
+Multiple requests may run concurrently. A shared "latest span" variable can attach tags/events from one request onto another.
 
-Truyền context theo cơ chế được runtime/tracer hỗ trợ, đặc biệt qua thread pool hoặc công việc bất đồng bộ.
+Pass context through mechanisms supported by the runtime/tracer, especially across thread pools or asynchronous work.
 
-## 5. Ví dụ Java dùng OpenTelemetry API
+## 5. Java Example Using the OpenTelemetry API
 
-Giả định trước khi dùng đoạn mã:
+Assumptions before using this snippet:
 
-- Service có một tracing implementation phù hợp, được khởi tạo đúng.
-- Đường dữ liệu tới Datadog đã được kiểm chứng.
-- Nếu dùng Datadog tracer kết hợp API OpenTelemetry, tính tương thích và cấu hình cầu nối được xác nhận theo phiên bản.
-- Không tự thêm một SDK/exporter thứ hai tạo spans trùng với đường đang hoạt động.
+- The service has an appropriate tracing implementation initialized properly.
+- The data path to Datadog has been verified.
+- If combining Datadog tracer with the OpenTelemetry API, compatibility and bridge configuration are verified per version.
+- No second SDK/exporter is added that emits duplicate spans alongside the active path.
 
-Chỉ có dependency API không tự bảo đảm tạo trace có thể tìm. Một API chưa có implementation phù hợp có thể không xuất dữ liệu.
+Having only an API dependency does not guarantee searchable traces. An API without a compatible implementation may export nothing.
 
 ```java
 import java.util.Locale;
@@ -178,11 +178,11 @@ public final class CheckoutObservation {
 }
 ```
 
-Đây là wrapper cho một thao tác đồng bộ. Callback phải trả kết quả khi đơn vị công việc đã kết thúc theo hợp đồng. Nếu callback chỉ trả một future đang chạy, wrapper trên sẽ kết thúc quá sớm; cần cơ chế async tương ứng.
+This wraps a synchronous operation. The callback must return a result once the unit of work finishes per contract. If the callback returns an in-flight future immediately, this wrapper ends too early; use corresponding async lifecycle hooks instead.
 
-### 5.1. Cách thử bằng dữ liệu tổng hợp
+### 5.1. How to test with synthetic data
 
-Có thể gọi wrapper trong một request lab đã được instrument:
+You can invoke the wrapper inside an instrumented lab request:
 
 ```java
 CheckoutObservation.observe(
@@ -190,7 +190,7 @@ CheckoutObservation.observe(
 );
 ```
 
-Trường hợp từ chối nghiệp vụ:
+Business decline case:
 
 ```java
 CheckoutObservation.observe(
@@ -198,7 +198,7 @@ CheckoutObservation.observe(
 );
 ```
 
-Trường hợp lỗi kỹ thuật tổng hợp:
+Synthetic technical error case:
 
 ```java
 CheckoutObservation.observe(() -> {
@@ -206,80 +206,80 @@ CheckoutObservation.observe(() -> {
 });
 ```
 
-Đoạn cuối cố ý ném exception. Test qua môi trường lab với cơ chế xử lý request phù hợp, không tạo lỗi tùy ý trên production.
+The last snippet intentionally throws an exception. Test in a lab environment with appropriate request handling; do not inject arbitrary faults in production.
 
-### 5.2. Code không thay đổi kết quả nghiệp vụ
+### 5.2. Code must not alter business outcomes
 
-Wrapper trả lại outcome và ném lại exception để logic gọi xử lý theo hợp đồng. Không nuốt lỗi chỉ để trace trông thành công, và không ném thêm lỗi nghiệp vụ chỉ để tạo span đỏ.
+The wrapper returns the outcome and rethrows exceptions so calling logic handles them per contract. Do not swallow errors just to make traces look successful, and do not throw extra business errors just to make red spans.
 
-Instrumentation phải quan sát hành vi có nghĩa, không tự thay quyết định của ứng dụng.
+Instrumentation must observe meaningful behavior without altering application decisions.
 
-### 5.3. Ghi exception cần kiểm tra nội dung
+### 5.3. Inspect recorded exception contents
 
-`recordException` có thể đưa message/stack trace và metadata lỗi vào telemetry theo implementation. Ví dụ dùng exception tổng hợp không có dữ liệu thật.
+`recordException` may place error messages/stack traces and error metadata into telemetry depending on implementation. The example uses a synthetic exception containing no real data.
 
-Trước khi dùng với nguồn thật, kiểm tra exception message và chính sách capture/scrub. Không mặc định mọi exception đều chỉ chứa thông tin an toàn; URL, câu truy vấn hoặc dữ liệu đầu vào có thể xuất hiện trong đó.
+Before running on real inputs, inspect exception messages and capture/scrubbing policies. Do not assume every exception contains only safe strings; URLs, queries, or input data can appear inside them.
 
-## 6. Phân biệt declined với technical error
+## 6. Distinguishing Declined From Technical Error
 
-Một thanh toán bị từ chối theo nghiệp vụ và một timeout kỹ thuật là hai kết quả khác nhau.
+A business-declined payment and a technical timeout are two different outcomes.
 
-| Tình huống | Outcome minh họa | Có nhất thiết đánh dấu span ERROR không? |
+| Scenario | Illustrative Outcome | Must Span Be Marked ERROR? |
 | --- | --- | --- |
-| Hoàn tất thành công | `approved` | Không theo hợp đồng ví dụ |
-| Từ chối hợp lệ theo nghiệp vụ | `declined` | Không trong ví dụ; cần chính sách của hệ thống |
-| Không hoàn tất do lỗi kỹ thuật | `technical_error` | Có theo hợp đồng ví dụ |
-| Attempt lỗi rồi phục hồi | Outcome cuối cùng tùy kết quả | Đọc span attempt và span cha riêng |
+| Completed successfully | `approved` | No per example contract |
+| Valid business rejection | `declined` | No in example; requires system policy |
+| Incomplete due to technical fault | `technical_error` | Yes per example contract |
+| Attempt failed then recovered | Final outcome depends on result | Read attempt span and parent span separately |
 
-Không có một quy tắc chung rằng mọi outcome không approved đều là lỗi kỹ thuật. Nhưng cũng không nên bỏ error flag của sự cố thật chỉ để giảm tỷ lệ lỗi hiển thị.
+There is no universal rule that every non-approved outcome is a technical error. Equally, do not drop error flags on real faults just to lower displayed error rates.
 
-### Lỗi ở đâu thì ghi ở đó
+### Record errors where they happen
 
-Một attempt payment timeout có thể có child span lỗi. Nếu retry sau thành công, span orchestration có thể kết thúc thành công theo hợp đồng. Người điều tra cần thấy cả chi phí retry và kết quả cuối.
+A timed-out payment attempt may have an error child span. If a subsequent retry succeeds, the orchestration span may finish successfully per contract. Investigators need to see both retry cost and final outcome.
 
-Nếu callback chỉ ghi log lỗi rồi trả approved dù thao tác thực thất bại, wrapper không tự biết sự thật. Định nghĩa kết quả phải được thực thi ở logic nghiệp vụ.
+If the callback merely logs an error and returns `approved` even though the real operation failed, the wrapper cannot infer the truth on its own. Outcome definitions must be enforced in business logic.
 
-### Record exception và set status là hai ý nghĩa
+### Record exception and set status have two meanings
 
-Trong API của ví dụ, ghi exception bổ sung thông tin lỗi; đặt status thể hiện trạng thái thao tác. Không giả định một API luôn tự thực hiện bước kia.
+In the example API, recording an exception adds error details while setting status marks operation state. Do not assume one API call always implies the other.
 
-Cách Datadog ánh xạ status/error fields cần được kiểm tra trên span thật, không chỉ dựa vào màu sắc kỳ vọng của code mẫu.
+How Datadog maps status/error fields must be verified on real spans rather than relying solely on expected colors from sample code.
 
-## 7. Chọn tags có giá trị điều tra
+## 7. Choosing Tags With Investigative Value
 
-Những thuộc tính thường có ích khi định nghĩa rõ:
+Attributes that are commonly useful when clearly defined:
 
-| Thuộc tính | Câu hỏi |
+| Attribute | Question |
 | --- | --- |
-| `checkout.flow` | Thao tác theo quy trình nào? |
-| `checkout.outcome` | Kết quả cuối của đơn vị công việc là gì? |
-| Nhóm phương thức thanh toán | Có tập trung ở một loại xử lý không? |
-| Nhóm lý do từ chối | Có phân loại nghiệp vụ hữu hạn cần xem không? |
-| Số lượng item | Quy mô công việc có liên quan duration không? |
+| `checkout.flow` | Which flow did the operation follow? |
+| `checkout.outcome` | What was the final result of the unit of work? |
+| Payment method group | Is behavior concentrated on one processing type? |
+| Decline reason class | Is there a bounded business category to inspect? |
+| Item count | Does work scale correlate with duration? |
 
-Các tên ngoài ví dụ cần theo schema tổ chức và tracer. Không thêm mọi field của request vào span chỉ vì API cho phép.
+Names outside the example should follow organization and tracer schemas. Do not attach every request field onto spans simply because the API permits it.
 
-### 7.1. Danh mục hữu hạn thay cho nội dung tự do
+### 7.1. Bounded categories instead of free-form text
 
-`decline_reason_class=validation` dễ nhóm hơn toàn bộ message lỗi. Một thông điệp chứa mã riêng liên tục sẽ tạo nhiều giá trị và có thể mang dữ liệu không cần thiết.
+`decline_reason_class=validation` is easier to group than full error messages. Messages containing unique codes produce high cardinality and may expose unwanted data.
 
-Giữ thông tin chi tiết được phép ở logs khi cần, với tương quan phù hợp.
+Keep authorized details in logs when needed, with proper correlation.
 
-### 7.2. Định danh chi tiết không phải chiều metric mặc định
+### 7.2. Granular identifiers are not default metric dimensions
 
-Order ID hoặc request ID có thể cần cho điều tra một tình huống nhưng không cần đưa thành tag của mọi metric tạo từ spans.
+An order ID or request ID may be needed to investigate a single case, yet does not need to become a tag on every span-generated metric.
 
-Cardinality của dữ liệu tracing, indexing và metric có cách quản lý riêng. Một attribute có trên span không tự có nghĩa nên được dùng làm chiều nhóm cho mọi sản phẩm downstream.
+Tracing, indexing, and metric cardinality each have separate management rules. An attribute existing on a span does not automatically mean it should serve as a grouping dimension in every downstream product.
 
-### 7.3. Service/env/version có nguồn chuẩn riêng
+### 7.3. Service/env/version have dedicated canonical sources
 
-Không đặt lại service hoặc env cho từng custom span bằng giá trị ngẫu nhiên. Giữ danh tính từ cấu hình triển khai theo cơ chế supported.
+Do not override `service` or `env` per custom span with arbitrary values. Keep identities from deployment configuration via supported mechanisms.
 
-Nếu custom span vô tình có tên service khác, trace có thể trông như một thành phần mới dù code vẫn trong cùng ứng dụng. Kiểm tra mapping trước khi dùng dữ liệu cho dashboard.
+If a custom span accidentally carries a different service name, the trace may appear to touch a new component even though the code runs inside the same application. Verify mappings before using the data on dashboards.
 
-## 8. Dùng span events cho mốc có nghĩa
+## 8. Using Span Events for Meaningful Milestones
 
-Events phù hợp cho một số mốc trong vòng đời thao tác:
+Events fit selected milestones during an operation's lifecycle:
 
 ```text
 checkout.validation.completed
@@ -287,145 +287,145 @@ checkout.inventory.reserved
 checkout.persistence.completed
 ```
 
-Chỉ ghi khi mốc thực sự xảy ra. Không thêm sự kiện “persisted” trước khi kết quả lưu đã được xác nhận theo hợp đồng.
+Record only when the milestone actually happened. Do not add a "persisted" event before persistence confirmation per contract.
 
-### 8.1. Event không thay child span có duration
+### 8.1. Events do not replace child spans that have duration
 
-Nếu cần biết bước reserve inventory mất bao lâu, một child span có ranh giới phù hợp có thể hữu ích hơn một event đơn lẻ.
+If you need to know how long inventory reservation took, a properly bounded child span can be more useful than a single event.
 
-Hai events start/end có thể cung cấp mốc, nhưng không tự có mọi ngữ nghĩa, quan hệ và phép phân tích của một span. Chọn loại dữ liệu theo câu hỏi.
+Two start/end events provide timestamps, yet do not automatically provide all semantics, relationships, and analytics of a span. Choose the data type based on the question.
 
-### 8.2. Giới hạn số events
+### 8.2. Bound the number of events
 
-Không tạo một event cho mỗi phần tử của một batch lớn nếu mục đích chỉ là ghi tổng số item. Trace có thể trở nên rất lớn và implementation có giới hạn/lựa chọn dữ liệu.
+Do not emit one event per item in a large batch if the goal is only to record total item count. Traces can grow very large and implementations impose limits or truncation.
 
-Có thể ghi số lượng cùng một số mốc quan trọng. Nếu cần chi tiết từng item, thiết kế nguồn khác hoặc phạm vi riêng có mục đích.
+You can record item count along with a few key milestones. If per-item detail is needed, design a separate source or targeted scope purposefully.
 
-### 8.3. Xác nhận khả năng xuất và hiển thị
+### 8.3. Confirm export and display support
 
-Tracer/API, exporter hoặc đường cầu nối, intake và giao diện đều có điều kiện hỗ trợ. Nếu event không xuất hiện, kiểm tra toàn tuyến và phiên bản trước khi thay nó bằng một tag có timestamp ở mỗi request.
+Tracers/APIs, exporters or bridges, intake, and UI each have support conditions. If an event does not appear, inspect the full pipeline and versions before replacing it with a timestamped tag on every request.
 
-Một span có thể hiện ra đúng trong Datadog nhưng một phần event attributes không được thể hiện theo kỳ vọng. Ghi khả năng đã kiểm chứng, không suy mọi trường đều được giữ như nhau.
+A span may render properly in Datadog while some event attributes do not display as expected. Document verified capabilities rather than assuming all fields are retained identically.
 
-## 9. Custom spans và instrumentation tự động
+## 9. Custom Spans and Automatic Instrumentation
 
-### 9.1. Tránh đo trùng một thao tác
+### 9.1. Avoid measuring the same operation twice
 
-Nếu thư viện HTTP đã tạo span cho payment call, thường không cần thêm một custom span có cùng ranh giới và không thêm nghĩa gì. Có thể bổ sung ngữ cảnh nghiệp vụ ở span orchestration hoặc vị trí phù hợp.
+If the HTTP library already creates a span for a payment call, there is usually no need to add a custom span with the exact same boundaries and no added meaning. Business context can go on the orchestration span or another appropriate spot.
 
-Nếu tạo thêm một lớp để mô tả retry tổng thể, đặt tên và hợp đồng rõ: lớp bao là toàn quá trình thử, child spans là từng lần gọi.
+If adding a layer to represent an overall retry loop, make names and contracts explicit: the outer span covers the full retry process, and child spans represent individual attempts.
 
-### 9.2. Không sửa mọi span đang active tùy ý
+### 9.2. Do not mutate whichever span happens to be active
 
-Active span có thể là một thao tác hạ tầng hoặc child span khác với điểm nghiệp vụ muốn mô tả. Gắn outcome checkout lên một span database chỉ vì nó đang active có thể làm người đọc hiểu sai.
+The active span might be an infrastructure call or a different child span than the business point you want to describe. Attaching a checkout outcome onto a database span merely because it was active can mislead readers.
 
-Chọn đúng span sở hữu ngữ nghĩa đó. Khi cần, tạo custom span có ranh giới riêng và giữ tham chiếu trong phạm vi an toàn theo API.
+Select the span that owns that semantics. When needed, create a custom span with dedicated boundaries and keep its reference safely scoped per the API.
 
-### 9.3. Kế thừa context phải được kiểm tra
+### 9.3. Context inheritance must be verified
 
-Kiểm tra trace cuối: custom span có parent mong muốn không, những lời gọi bên trong có nằm dưới nó theo thiết kế không và có duplicate spans không.
+Inspect the resulting trace: does the custom span have the expected parent, do inner calls sit beneath it by design, and are there duplicate spans?
 
-Một cấu trúc đúng trên giấy chưa bảo đảm hai instrumentation libraries phối hợp như mong muốn ở runtime.
+A structure that looks right on paper does not guarantee two instrumentation libraries coordinate as intended at runtime.
 
-## 10. Xử lý bất đồng bộ và retry
+## 10. Handling Asynchronous Work and Retries
 
-### 10.1. Không kết thúc span trước công việc
+### 10.1. Do not finish a span before the work
 
-Nếu một phương thức submit trả future ngay, span đồng bộ bao quanh việc submit chỉ đo thời gian xếp lịch, không đo toàn bộ tác vụ.
+If a submit method returns a future immediately, a synchronous span around submit measures only queueing/scheduling time, not the full task.
 
-Muốn đo hoàn tất async, cần gắn end/error vào vòng đời completion theo cơ chế hỗ trợ, truyền context đúng và bảo đảm kết thúc một lần.
+To measure async completion, hook end/error into completion callbacks per supported mechanisms, propagate context properly, and ensure the span ends once.
 
-### 10.2. Context có thể sống khác phạm vi gọi
+### 10.2. Context may outlive the call scope
 
-Đừng giữ scope của request mở trên một thread sau khi request đã trả để chờ công việc không liên quan. Điều đó có thể làm các thao tác sau nhận sai parent.
+Do not leave a request's scope open on a thread after the request returns to wait on unrelated work. That can give subsequent operations the wrong parent.
 
-Dùng context propagation hoặc span links/parenting theo ngữ nghĩa của công việc và mức hỗ trợ, thay vì truyền một span qua mọi nơi theo cách thủ công.
+Use context propagation or span links/parenting per work semantics and support levels instead of manually passing a span object everywhere.
 
-### 10.3. Retry cần phân biệt tổng và lần thử
+### 10.3. Retries must separate total from attempts
 
-Một thiết kế có thể gồm:
+A design might look like:
 
 ```text
-checkout.submit: kết quả orchestration
-└─ payment.authorize: quá trình thanh toán theo hợp đồng
-   ├─ attempt 1: lỗi
-   └─ attempt 2: thành công
+checkout.submit: orchestration outcome
+└─ payment.authorize: payment process per contract
+   ├─ attempt 1: error
+   └─ attempt 2: succeeded
 ```
 
-Không bắt buộc tạo đủ mọi lớp cho mọi ứng dụng. Chọn ranh giới hữu ích và để instrumentation hiện có cung cấp các spans phù hợp.
+You do not have to create all layers in every application. Pick useful boundaries and let existing instrumentation supply the appropriate spans.
 
-## 11. Sampling và dữ liệu downstream
+## 11. Sampling and Downstream Data
 
-Custom span/tag/event không bảo đảm trace đó chắc chắn được giữ để tìm. Cơ chế lấy mẫu, tiếp nhận, lưu giữ, giới hạn và quyền vẫn có thể ảnh hưởng.
+Custom spans/tags/events do not guarantee the trace will be retained for search. Sampling, ingestion, retention, limits, and permissions still apply.
 
-Không dùng count custom spans được giữ làm tổng số checkout nếu tập đó không có tính đầy đủ hoặc phương pháp thống kê phù hợp. Metrics nghiệp vụ cần hợp đồng cùng tuyến dữ liệu riêng khi dùng để đo quy mô.
+Do not use retained custom span counts as total checkout volume unless that dataset has verified completeness or appropriate statistical methodology. Business metrics require their own contracts and pipelines when measuring scale.
 
-Nếu tạo metrics từ spans, xác định quy tắc nhìn tập nào, nằm trước/sau lựa chọn dữ liệu và dùng thuộc tính nào làm tags. Một thay đổi outcome hoặc span name có thể thay tập metric đầu vào.
+If generating metrics from spans, determine which dataset the rules inspect, whether they sit before or after data selection, and which attributes serve as tags. Changing an outcome or span name can alter metric inputs.
 
-Giữ đồng nhất đơn vị nếu duration được đưa ra nhiều tín hiệu. Một trường numeric milliseconds trên log không tự tương đương duration chuẩn của span theo mọi API.
+Keep units consistent if duration is emitted across multiple signals. A numeric milliseconds field in logs does not automatically match standard span duration units across all APIs.
 
-## 12. Kiểm chứng bằng tình huống biết trước
+## 12. Verification With Known Scenarios
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to Observe |
 | --- | --- |
-| Approved | Có span đúng parent, outcome approved, event hoàn tất và thời lượng hợp lý |
-| Declined | Outcome declined theo hợp đồng, không nhầm thành lỗi kỹ thuật ngoài thiết kế |
-| Exception tổng hợp | Có chi tiết lỗi được phép, trạng thái ERROR và span đã kết thúc |
-| Early return trong logic | Span vẫn kết thúc qua cơ chế vòng đời |
-| Retry phục hồi | Attempt lỗi có ngữ cảnh, outcome cuối không bị đánh đồng |
-| Async | Ranh giới span phản ánh đúng việc submit hay hoàn tất đã chọn |
-| Trường có ID riêng | Không nằm trong operation/resource hoặc metric tags ngoài ý định |
-| Event không thấy | Kiểm tra khả năng thư viện/export/intake cùng chính sách dữ liệu |
+| Approved | Span has right parent, `approved` outcome, completion event, reasonable duration |
+| Declined | `declined` outcome per contract, not misclassified as unintended technical error |
+| Synthetic exception | Permitted error details, ERROR status, and span finished |
+| Early return in logic | Span still finishes via lifecycle construct |
+| Recovered retry | Failed attempt has context, final outcome not conflated |
+| Async | Span boundaries match chosen submit or completion target |
+| Field with unique ID | Excluded from operation/resource and unintended metric tags |
+| Missing event | Verify library/export/intake support and data policies |
 
-### Các bước đầu cuối
+### End-to-end steps
 
-1. Ghi service/env/version, tracer/API version và thời gian thử.
-2. Xác nhận implementation tracing hoạt động trước khi xét custom code.
-3. Tạo một số thao tác hữu hạn với kết quả đã biết.
-4. Kiểm tra Agent/collector cùng đường gửi khi cần.
-5. Mở trace mới trong Datadog, xác nhận parent, operation/resource, tags, lỗi và events.
-6. Đối chiếu logs hoặc kết quả request để bảo đảm instrumentation không đổi hành vi.
-7. Ghi giới hạn sampling, phiên bản và dữ liệu chưa xác nhận.
+1. Record `service`/`env`/`version`, tracer/API versions, and test timestamp.
+2. Confirm the tracing implementation works before evaluating custom code.
+3. Trigger a finite set of operations with known outcomes.
+4. Check Agent/collector and sending paths as needed.
+5. Open the fresh trace in Datadog and verify parent, operation/resource, tags, errors, and events.
+6. Cross-check logs or request responses to confirm instrumentation did not alter behavior.
+7. Document sampling limits, versions, and unverified details.
 
-Không thấy một trace riêng không đủ kết luận code không chạy; cũng không dùng một trace thành công để xác nhận mọi nhánh lỗi đều đúng.
+Not seeing one individual trace does not prove the code failed to run; equally, one successful trace does not verify every error branch works properly.
 
-## 13. Theo dõi overhead và chất lượng
+## 13. Monitoring Overhead and Quality
 
-Sau khi mở rộng instrumentation, theo dõi số spans mỗi request, kích thước dữ liệu, CPU/RAM ứng dụng, độ trễ gửi và thông tin bị bỏ nếu có.
+After expanding instrumentation, monitor spans per request, payload size, application CPU/RAM, export latency, and dropped data if any.
 
-Một span quá rộng có thể khó định vị; quá nhiều spans nhỏ có thể tạo nhiễu. Events và attributes cũng có giới hạn cùng chi phí xử lý, không phải một kho dữ liệu tùy ý vô hạn.
+An overly broad span can be hard to localize; too many tiny spans create noise. Events and attributes also incur processing costs and limits rather than serving as an unlimited arbitrary data store.
 
-Giữ chủ sở hữu cho tên span, outcome và danh mục thuộc tính. Khi refactor code, kiểm tra các query, metric từ spans hoặc monitor phụ thuộc vào tên/field đó.
+Maintain ownership over span names, outcomes, and attribute catalogs. When refactoring code, check queries, span-based metrics, or monitors relying on those names/fields.
 
-Đổi ngữ nghĩa không nên chỉ đổi một giá trị trong code mà bỏ mặc người đọc lịch sử. Ghi thời điểm và phạm vi thay đổi khi nó ảnh hưởng kết luận vận hành.
+Changing semantics should not mean quietly changing a string in code and leaving historical readers confused. Record timestamps and change scope whenever operational conclusions are affected.
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Thêm API nhưng chưa có tracing implementation | Không có dữ liệu xuất | Xác nhận runtime và đường tích hợp |
-| Tạo span nhưng không quản lý scope | Quan hệ child không như ý định | Dùng cơ chế current context đúng |
-| Chỉ end ở đường thành công | Span không kết thúc khi lỗi | Vòng đời có finally/completion phù hợp |
-| Dùng ID làm operation/resource | Tên phân mảnh, cardinality tăng | Tên ổn định và chi tiết ở thuộc tính phù hợp |
-| Mọi declined đều bị đánh dấu technical error | Sai đánh giá kết quả hệ thống | Hợp đồng outcome/error rõ |
-| Record exception được coi là tự đủ mọi trạng thái | Lỗi không ánh xạ như kỳ vọng | Kiểm tra status và trường lỗi thật |
-| Span async kết thúc lúc submit | Đo sai ranh giới | Theo vòng đời công việc đã chọn |
-| Event mỗi item trong batch lớn | Trace nặng và khó đọc | Mốc hữu hạn, số lượng tổng hợp có nghĩa |
-| Ghi toàn exception/input không xem nội dung | Đưa dữ liệu không cần vào trace | Schema/capture policy và fixture tổng hợp |
+| Adding API without a tracing implementation | No exported data | Confirm runtime and integration path |
+| Creating span without managing scope | Child relationships not as intended | Use proper current-context mechanism |
+| Ending span only on success path | Span never closes on errors | Proper `finally`/completion lifecycle |
+| Using IDs in operation/resource | Fragmented names, rising cardinality | Stable names and details in appropriate attributes |
+| Marking every declined branch as technical error | Skewed system reliability assessment | Clear outcome/error contract |
+| Assuming `recordException` alone sets all states | Errors do not map as expected | Verify status and actual error fields |
+| Async span ending at submit | Measures wrong boundary | Match chosen work lifecycle |
+| Emitting event per item in large batch | Heavy, unreadable traces | Bounded milestones, meaningful aggregate counts |
+| Recording full exceptions/inputs uninspected | Leaks unwanted data into traces | Schema/capture policies and synthetic fixtures |
 
-## 15. Bài thực hành instrument một điểm nghiệp vụ
+## 15. Practice Exercise: Instrumenting a Business Point
 
-Trong môi trường được phép:
+In an authorized environment:
 
-1. Chọn một khoảng mù trong trace hiện có.
-2. Viết hợp đồng span: tên, ranh giới, parent và outcome.
-3. Chọn API/tracer tương thích với đường Datadog đang dùng.
-4. Tạo span với scope và vòng đời đầy đủ.
-5. Thêm một số tags hữu hạn có câu hỏi sử dụng rõ.
-6. Thêm hai mốc event thực sự có nghĩa hoặc giải thích vì sao cần child span thay thế.
-7. Ghi lỗi kỹ thuật đúng nơi, tách khỏi từ chối nghiệp vụ.
-8. Thử approved, declined, exception và retry/async nếu thuộc phạm vi.
-9. Xem trace mới, đối chiếu hành vi ứng dụng cùng các giới hạn dữ liệu.
-10. Ghi chủ sở hữu, thuộc tính không được thu và đối tượng downstream phụ thuộc.
+1. Pick one blind spot in an existing trace.
+2. Write the span contract: name, boundaries, parent, and outcomes.
+3. Choose an API/tracer compatible with your Datadog path.
+4. Create the span with full scope and lifecycle handling.
+5. Add a few bounded tags tied to clear investigative questions.
+6. Add two genuinely meaningful event milestones or explain why a child span is needed instead.
+7. Record technical errors in the right place, separated from business declines.
+8. Test approved, declined, exception, and retry/async cases if in scope.
+9. Inspect the new trace and cross-check application behavior along with data limits.
+10. Document owner, prohibited attributes, and downstream dependents.
 
-Bài học hoàn tất khi custom instrumentation làm rõ một câu hỏi nghiệp vụ mà không đổi nghĩa kết quả hoặc phá quan hệ trace. Span, tag, lỗi và events được đặt đúng ranh giới giúp Datadog nối đường thực thi kỹ thuật với công việc thực tế của ứng dụng để điều tra có căn cứ hơn.
+This lesson is complete when custom instrumentation clarifies a business question without changing outcome semantics or breaking trace relationships. Placing spans, tags, errors, and events at the right boundaries helps Datadog connect technical execution paths with actual application work for evidence-based investigation.

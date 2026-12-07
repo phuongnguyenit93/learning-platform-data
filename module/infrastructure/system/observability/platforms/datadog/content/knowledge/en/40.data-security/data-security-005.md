@@ -1,686 +1,686 @@
-# SSO, service account và vòng đời quyền truy cập
+# SSO, Service Accounts, and Access Lifecycle
 
-## 1. Mục tiêu của bài học
+## 1. Lesson Goal
 
-Quyền truy cập Datadog thay đổi khi một kỹ sư gia nhập nhóm, chuyển nhiệm vụ, tham gia ứng cứu hoặc rời tổ chức. Automation cũng có vòng đời riêng: được tạo, cấp quyền, thay credential, chuyển người phụ trách và ngừng sử dụng. Thiết kế tốt phải xử lý được các thay đổi đó trong khi nhóm vẫn quan sát được metrics, logs, traces, dashboard và cảnh báo cần cho vận hành.
+Datadog access changes when an engineer joins a team, changes duties, participates in incident response, or leaves the organization. Automation also has its own lifecycle: created, granted permissions, rotated credentials, transferred ownership, and retired. A good design handles those transitions while teams continue observing metrics, logs, traces, dashboards, and alerts needed for operations.
 
-Bài thuộc chương **Bảo mật dữ liệu**, hướng dẫn kết nối ba phần:
+This lesson belongs to the **Data Security** chapter and guides connecting three parts:
 
-- **SSO**: người dùng xác thực qua hệ thống danh tính.
-- **Provisioning và phân quyền**: tài khoản, role và membership được tạo hoặc cập nhật như thế nào.
-- **Service account và credential**: automation dùng danh tính nào, ai chịu trách nhiệm và thu hồi bằng cách nào.
+- **SSO**: users authenticate through an identity system.
+- **Provisioning and authorization**: how accounts, roles, and memberships are created or updated.
+- **Service accounts and credentials**: which identity automation uses, who is accountable, and how revocation works.
 
-Sau bài học, bạn cần mô tả được quy trình gia nhập, chuyển nhiệm vụ và rời tổ chức; chọn danh tính phù hợp cho một automation; lập kế hoạch thay credential và kiểm chứng quyền hiệu lực. Một lần đăng nhập thành công hoặc một job chạy thành công chỉ là một bằng chứng trong quy trình đó.
+After this lesson, you should be able to describe onboarding, role-change, and offboarding workflows; choose an appropriate identity for an automation; plan credential rotation; and verify effective permissions. A single successful login or a single successful job run is only one piece of evidence in that workflow.
 
-Tên người, nhóm, automation và thời điểm trong bài là **ví dụ giả lập**. Tính năng được đối chiếu với tài liệu Datadog ngày 29/11/2026; hãy kiểm tra site, plan và giao diện thực tế trước khi triển khai.
+Names of people, teams, automations, and timestamps in this lesson are **simulated examples**. Features were checked against Datadog documentation as of 2026-11-29; verify actual site, plan, and UI before deploying.
 
-## 2. Tách xác thực, vòng đời tài khoản và quyền hiệu lực
+## 2. Separate Authentication, Account Lifecycle, and Effective Permissions
 
-Ba câu hỏi sau cần câu trả lời riêng:
+The following three questions require separate answers:
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 | --- | --- | --- |
-| Xác thực | Danh tính này có đăng nhập được bằng phương thức được cho phép không? | SAML qua IdP, phương thức dự phòng được quản lý |
-| Vòng đời tài khoản | Ai tạo, cập nhật hoặc vô hiệu hóa tài khoản Datadog? | SCIM, quy trình quản trị đã chọn |
-| Phân quyền | Sau khi xác thực, danh tính được thao tác và xem dữ liệu nào? | Role, quyền tài nguyên, giới hạn telemetry |
+| Authentication | Can this identity sign in via an approved method? | SAML via IdP, managed fallback method |
+| Account lifecycle | Who creates, updates, or disables Datadog accounts? | SCIM, selected administrative workflow |
+| Authorization | After authenticating, what actions and data can the identity access? | Roles, resource permissions, telemetry restrictions |
 
-IdP là **Identity Provider**, nơi tổ chức quản lý danh tính. Trong luồng SAML, Datadog là Service Provider nhận thông tin xác thực. Datadog hỗ trợ SAML để người dùng đăng nhập bằng danh tính do IdP của tổ chức quản lý. [Single Sign On With SAML](https://docs.datadoghq.com/account_management/saml/)
+An IdP is an **Identity Provider**, where the organization manages identities. In a SAML flow, Datadog acts as the Service Provider receiving authentication assertions. Datadog supports SAML so users sign in using identities managed by the organization's IdP. [Single Sign On With SAML](https://docs.datadoghq.com/account_management/saml/)
 
-Một mô hình cần ghi rõ:
+A model should clearly capture:
 
 ```mermaid
 flowchart LR
-    A["Nguồn thông tin nhân sự và nhiệm vụ"] --> B["IdP: tài khoản và nhóm"]
-    B --> C["SAML: xác thực đăng nhập"]
-    B --> D["SCIM hoặc quy trình provisioning đã chọn"]
-    C --> E["Người dùng trong Datadog"]
+    A["HR and duty information source"] --> B["IdP: accounts and groups"]
+    B --> C["SAML: login authentication"]
+    B --> D["SCIM or selected provisioning workflow"]
+    C --> E["Users in Datadog"]
     D --> E
-    E --> F["Role, membership, tài nguyên và dữ liệu"]
-    G["Service account của automation"] --> H["Credential và scope"]
+    E --> F["Roles, memberships, resources, and data"]
+    G["Automation service account"] --> H["Credentials and scopes"]
     H --> F
 ```
 
-Sơ đồ là mô hình quản lý của bài học, không diễn tả đầy đủ mọi sự kiện hoặc thứ tự xử lý nội bộ của Datadog.
+This diagram is a management model for the lesson, not an exhaustive depiction of every event or Datadog's internal processing order.
 
-Một yêu cầu “tắt quyền của nhân viên A” chưa đủ cụ thể. Cần biết có phải chặn đăng nhập mới, vô hiệu hóa tài khoản Datadog, thu hồi credential cá nhân, chuyển ownership automation hay tất cả các việc đó. Người thực hiện cần có tiêu chí xác nhận cho từng phần.
+A request to "disable employee A's access" is not specific enough. You must know whether to block new logins, disable the Datadog account, revoke personal credentials, transfer automation ownership, or all of these. Implementers need verification criteria for each piece.
 
-## 3. Thiết lập SAML theo đúng organization và IdP
+## 3. Configure SAML for the Exact Organization and IdP
 
-Tài liệu Datadog yêu cầu có IdP và quyền quản trị phù hợp. Luồng cấu hình dùng metadata Service Provider của Datadog cho IdP, sau đó vào **Organization Settings > Login Methods**, cấu hình SAML và tải IdP metadata lên. Khi SAML chưa có sẵn, cần đối chiếu hướng dẫn bật tính năng theo site. [Configuring Single Sign-On With SAML](https://docs.datadoghq.com/account_management/saml/configuration/)
+Datadog documentation requires an IdP and appropriate administrative permissions. The setup flow uses Datadog's Service Provider metadata in the IdP, then goes to **Organization Settings > Login Methods**, configures SAML, and uploads IdP metadata. If SAML is not yet available, consult the feature enablement guidance for your site. [Configuring Single Sign-On With SAML](https://docs.datadoghq.com/account_management/saml/configuration/)
 
-Trước thay đổi, chuẩn bị một bảng cấu hình:
+Before making changes, prepare a configuration table:
 
-| Thông tin | Điều cần xác nhận |
+| Information | What to Confirm |
 | --- | --- |
-| Datadog organization và site | Đúng nơi người dùng cần truy cập |
-| IdP application | Đúng ứng dụng đại diện cho organization này |
-| Metadata hai phía | Đúng nguồn và phiên bản đang sử dụng |
-| Danh tính người dùng | Thuộc tính nào khớp tài khoản Datadog |
-| Role và team mapping | Ai quản lý và có nguồn đồng bộ khác không |
-| Người kiểm tra | Có tài khoản đại diện cho các nhóm cần hỗ trợ |
-| Đường phục hồi | Ai xử lý nếu đăng nhập hoặc mapping bị lỗi |
+| Datadog organization and site | Exact target users need to access |
+| IdP application | Exact app representing this organization |
+| Metadata on both sides | Exact source and version in use |
+| User identity | Which attribute matches the Datadog account |
+| Role and team mapping | Who manages it and whether other sync sources exist |
+| Testers | Representative accounts for groups requiring support |
+| Recovery path | Who resolves login or mapping failures |
 
-Datadog có luồng đăng nhập bắt đầu từ Datadog và luồng bắt đầu từ portal của IdP. Assertions phải được ký; các thuộc tính danh tính cần phù hợp với cấu hình của IdP và Datadog. [Luồng đăng nhập và assertions](https://docs.datadoghq.com/account_management/saml/)
+Datadog supports both Datadog-initiated and IdP-portal-initiated login flows. Assertions must be signed; identity attributes must match both IdP and Datadog configurations. [Login flows and assertions](https://docs.datadoghq.com/account_management/saml/)
 
-Trong thực hành, kiểm tra ít nhất một luồng sẽ được người dùng sử dụng hằng ngày. Nếu tổ chức hỗ trợ cả hai luồng, kiểm tra riêng cả hai. Không dùng việc một quản trị viên đang có phiên hoạt động để chứng minh một người dùng mới đăng nhập được.
+In practice, test at least the flow users will use daily. If the organization supports both flows, test each separately. Do not use an administrator's active session to prove a new user can log in.
 
-Không sao chép nguyên assertion thật vào ticket công khai hoặc bài học. Khi cần chẩn đoán, ghi phần tên thuộc tính và kết quả khớp đã được xử lý theo quy định của tổ chức; assertion có thể chứa thông tin danh tính hoặc dữ liệu phục vụ xác thực.
+Do not copy raw real assertions into public tickets or lessons. When troubleshooting, record attribute names and match outcomes sanitized per organizational policy; assertions can contain identity data or authentication-related material.
 
-## 4. Phương thức đăng nhập, ngoại lệ và truy cập dự phòng
+## 4. Login Methods, Exceptions, and Fallback Access
 
-Login Methods cho phép quản lý các phương thức như username/password, Google và SAML. Có thể đặt mặc định theo organization và override theo người dùng; không thể tắt mọi phương thức mặc định. Thiết lập MFA cho đăng nhập email/password được quản lý riêng với lựa chọn phương thức mặc định. [Configuring Login Methods](https://docs.datadoghq.com/account_management/login_methods/)
+Login Methods lets you manage methods such as username/password, Google, and SAML. You can set organization defaults and per-user overrides; you cannot disable all default methods. MFA settings for email/password login are managed separately from default login method choices. [Configuring Login Methods](https://docs.datadoghq.com/account_management/login_methods/)
 
-Khi yêu cầu dùng SSO, cần kiểm tra cả cấu hình mặc định lẫn ngoại lệ. Một tài khoản có override có thể có đường đăng nhập khác với người dùng thông thường.
+When SSO is required, check both default settings and exceptions. An account with an override may have a different login path than regular users.
 
-Mẫu sổ ngoại lệ tự soạn:
+Self-authored exception ledger template:
 
 ```text
-Danh tính: emergency-observability-admin
-Mục đích: Khôi phục truy cập khi IdP gặp sự cố.
-Phương thức được phép: Theo cấu hình được tổ chức phê duyệt.
-Người chịu trách nhiệm: Nhóm nền tảng.
-Nơi quản lý credential: Hệ thống quản lý secret của tổ chức.
-Quy trình sử dụng: Ghi nhận lý do, người thực hiện và thời gian.
-Lần kiểm tra gần nhất: Chưa điền trong ví dụ.
-Mốc rà soát: Theo quy trình nội bộ.
+Identity: emergency-observability-admin
+Purpose: Recover access during an IdP outage.
+Allowed method: Per organization-approved configuration.
+Accountable party: Platform team.
+Credential storage: Organization secret management system.
+Usage procedure: Record reason, operator, and timestamp.
+Last tested: Blank in example.
+Review milestone: Per internal process.
 ```
 
-Đây là mẫu thiết kế, không phải yêu cầu tạo một tài khoản dùng chung trên môi trường thật. Nếu tổ chức có cơ chế dự phòng khác, ghi và kiểm tra cơ chế đó.
+This is a design template, not a requirement to create a shared account in a real environment. If the organization uses another fallback mechanism, document and test that mechanism.
 
-Hai mục tiêu cần được cân bằng trong kế hoạch thay đổi:
+Two goals must be balanced in change plans:
 
-- Người dùng bình thường đi qua phương thức được quản lý tập trung.
-- Nhóm có trách nhiệm vẫn có đường phục hồi đã được kiểm tra khi cấu hình danh tính gặp lỗi.
+- Regular users go through centrally managed methods.
+- Accountable teams still have a tested recovery path if identity configuration fails.
 
-Một ngoại lệ không có chủ sở hữu hoặc không còn mục đích sử dụng dễ tồn tại lâu hơn nhu cầu ban đầu. Khi rà soát, cần biết vì sao ngoại lệ còn cần, ai được sử dụng và đã kiểm chứng lần cuối khi nào.
+An exception lacking an owner or remaining purpose easily outlives its original need. During reviews, verify why the exception is still needed, who may use it, and when it was last tested.
 
-## 5. Mapping SAML: kiểm tra thuộc tính thực sự được gửi
+## 5. SAML Mapping: Inspect Attributes Actually Sent
 
-Datadog có thể map thuộc tính SAML sang role và team; cặp key-value phân biệt chữ hoa, chữ thường. Role mapping được áp dụng khi đăng nhập; mất thuộc tính sẽ làm mất role tương ứng trừ khi mapping khác vẫn cấp. Khi bật role mapping mà người dùng không khớp mapping nào, họ có thể mất các role và không đăng nhập được bằng SAML vào organization. Team mapping không quyết định việc đăng nhập theo cùng cách đó. [SAML Group Mapping](https://docs.datadoghq.com/account_management/saml/mapping/)
+Datadog can map SAML attributes to roles and teams; key-value pairs are case-sensitive. Role mapping applies at login; losing an attribute removes the corresponding role unless another mapping still grants it. When role mapping is enabled and a user matches no mapping, they can lose roles and fail to log in via SAML into the organization. Team mapping does not govern login in that same way. [SAML Group Mapping](https://docs.datadoghq.com/account_management/saml/mapping/)
 
-Ví dụ mapping giả lập:
+Simulated mapping example:
 
-| Thuộc tính IdP quan sát được | Giá trị | Kết quả dự kiến |
+| Observed IdP Attribute | Value | Expected Outcome |
 | --- | --- | --- |
-| `dd_access` | `checkout-observer` | Role quan sát checkout |
-| `dd_access` | `checkout-maintainer` | Role vận hành checkout được giao |
-| `dd_team` | `checkout` | Team checkout |
+| `dd_access` | `checkout-observer` | Checkout observation role |
+| `dd_access` | `checkout-maintainer` | Assigned checkout operations role |
+| `dd_team` | `checkout` | Checkout team |
 
-Tên key trong ví dụ là do bài học đặt. Không giả định IdP thật gửi cùng tên hoặc cùng kiểu giá trị. Một IdP có thể gửi object ID, một IdP khác gửi nhãn nhóm; cần xem dữ liệu thực tế được phép kiểm tra.
+Key names in the example are authored by this lesson. Do not assume a real IdP sends the same names or value types. One IdP might send object IDs, while another sends group labels; inspect actual authorized data.
 
-Tình huống cần làm rõ:
+Scenario requiring clarification:
 
 ```text
-Nhóm trong giao diện IdP: Checkout-Maintainer
-Giá trị thực sự trong assertion: group-object-8421
-Mapping dự kiến đang dùng: Checkout-Maintainer
+Group in IdP UI: Checkout-Maintainer
+Actual value in assertion: group-object-8421
+Expected mapping currently configured: Checkout-Maintainer
 
-Câu hỏi:
-Mapping có đang so với nhãn hiển thị thay vì giá trị được gửi không?
+Question:
+Is the mapping comparing against the display label instead of the value actually sent?
 ```
 
-Trước bật mapping cho diện rộng, kiểm tra:
+Before enabling mappings broadly, test:
 
-1. Một tài khoản chỉ có nhóm quan sát.
-2. Một tài khoản có nhóm vận hành.
-3. Một tài khoản không khớp nhóm được cấp.
-4. Một tài khoản ở nhiều nhóm liên quan.
-5. Một tài khoản vừa được chuyển khỏi nhóm cũ.
+1. An account with only the observer group.
+2. An account with the maintainer group.
+3. An account matching no granted group.
+4. An account in multiple relevant groups.
+5. An account recently removed from an old group.
 
-Với mỗi tài khoản, ghi expected và actual về role, membership và tác vụ được phép. Đừng chỉ kiểm tra thông báo “SSO success”.
+For each account, record expected and actual roles, memberships, and allowed tasks. Do not only check for an "SSO success" message.
 
-## 6. JIT và SCIM: chọn nguồn quản lý vòng đời
+## 6. JIT and SCIM: Choose the Source of Lifecycle Management
 
-JIT tạo người dùng Datadog ở lần đăng nhập đầu tiên. Khi role mapping được bật, mapping ưu tiên hơn role đặt bởi JIT; thiếu thuộc tính phù hợp có thể gây mất quyền. [JIT provisioning](https://docs.datadoghq.com/account_management/saml/#just-in-time-jit-provisioning)
+JIT creates Datadog users on first login. When role mapping is enabled, mapping takes precedence over JIT-assigned roles; missing appropriate attributes can cause permission loss. [JIT provisioning](https://docs.datadoghq.com/account_management/saml/#just-in-time-jit-provisioning)
 
-SCIM tự động tạo, cập nhật và deprovision người dùng theo IdP, đồng bộ team và role theo khả năng hỗ trợ. Datadog hỗ trợ rõ ràng Microsoft Entra ID và Okta; plan cần được kiểm tra. Khi dùng SAML cùng SCIM, Datadog khuyến nghị tắt SAML JIT và dùng SCIM cho provisioning. SCIM role provisioning là nguồn ưu tiên so với SAML role mapping. [User Provisioning with SCIM](https://docs.datadoghq.com/account_management/scim/)
+SCIM automatically creates, updates, and deprovisions users from the IdP, syncing teams and roles per supported capabilities. Datadog explicitly supports Microsoft Entra ID and Okta; plan support must be checked. When using SAML with SCIM, Datadog recommends disabling SAML JIT and using SCIM for provisioning. SCIM role provisioning takes precedence over SAML role mapping. [User Provisioning with SCIM](https://docs.datadoghq.com/account_management/scim/)
 
-Ghi quyết định nguồn quản lý:
+Document management source decisions:
 
-| Đối tượng | Nguồn quản lý được chọn | Điều cần tránh |
+| Object | Chosen Management Source | What to Avoid |
 | --- | --- | --- |
-| Tạo và vô hiệu hóa người dùng | SCIM hoặc quy trình được tổ chức chọn | Hai quy trình tự tạo lại cùng quyền ngoài ý định |
-| Role | Nguồn đồng bộ và quy tắc đã xác nhận | Sửa tay bị đồng bộ thay lại mà không biết |
-| Team membership | Nguồn provisioning đã cấu hình | Nhầm membership hiển thị với trạng thái nguồn |
-| Ngoại lệ khẩn cấp | Quy trình có chủ sở hữu | Ngoại lệ bị bỏ quên |
-| Service account | Quy trình quản trị automation | Nhầm với danh tính nhân viên |
+| Create and disable users | SCIM or organization-selected workflow | Two workflows re-creating identical unintended permissions |
+| Roles | Sync source and confirmed rules | Manual edits overwritten by sync unnoticed |
+| Team membership | Configured provisioning source | Mistaking displayed membership for source state |
+| Emergency exceptions | Owner-backed procedure | Forgotten exceptions |
+| Service accounts | Automation governance workflow | Mixing with employee identities |
 
-Không cần mọi tổ chức có cùng mô hình. Điều quan trọng là biết nguồn nào có thẩm quyền cho từng trường và cách kiểm tra sau khi nguồn đó thay đổi.
+Not every organization needs the same model. What matters is knowing which source is authoritative for each field and how to verify after that source changes.
 
-Tài liệu SCIM còn nêu: nếu role gửi lên không khớp role trong organization, có hành vi fallback cần được đánh giá; trường hợp không role nào khớp có thể về default Standard. Vì vậy mapping role sai không nên được giả định là luôn từ chối cấp quyền. [SCIM role provisioning behavior](https://docs.datadoghq.com/account_management/scim/#role-provisioning-behavior)
+SCIM documentation also notes: if a sent role does not match a role in the organization, fallback behavior must be evaluated; when no role matches, it may default to Standard. Therefore, a misconfigured role mapping must not be assumed to always deny access. [SCIM role provisioning behavior](https://docs.datadoghq.com/account_management/scim/#role-provisioning-behavior)
 
-Ví dụ kiểm tra tự soạn:
-
-```text
-Đầu vào thử:
-- Role đúng tên/ID theo hướng dẫn IdP.
-- Role không tồn tại.
-- Người dùng chuyển từ nhóm A sang B.
-- Người dùng bị gỡ khỏi phạm vi provisioning.
-
-Cần xác minh:
-- Trạng thái user tại Datadog.
-- Role thực tế và lý do được cấp.
-- Membership thực tế.
-- Sự kiện hoặc lỗi đồng bộ.
-- Kết quả thao tác bằng danh tính đó.
-```
-
-## 7. Gia nhập: cấp quyền theo nhiệm vụ và kiểm chứng đầu ra
-
-Một hồ sơ gia nhập nên bắt đầu từ nhiệm vụ cụ thể. “Tham gia nhóm observability” có thể bao gồm xem dashboard, điều tra traces hoặc quản lý cấu hình; các việc này không mặc nhiên cần cùng mức quyền.
-
-Mẫu giả lập:
+Self-authored verification example:
 
 ```text
-Người dùng: Linh
-Nhóm: Checkout
-Nhiệm vụ:
-- Điều tra lỗi và latency checkout.
-- Xem dashboard nền tảng chung.
-- Chưa quản lý quyền organization.
-- Chưa có nhiệm vụ quản lý credential automation.
+Test inputs:
+- Role with exact name/ID per IdP guide.
+- Non-existent role.
+- User moves from group A to B.
+- User removed from provisioning scope.
 
-Nguồn provisioning: Theo quyết định ở mục 6.
-Role và team dự kiến: Ghi rõ trước khi thực hiện.
-Người xác nhận nhu cầu: Chủ nhóm Checkout.
+Must verify:
+- User status in Datadog.
+- Actual roles and why granted.
+- Actual memberships.
+- Sync events or errors.
+- Outcome of actions under that identity.
 ```
 
-Bộ kiểm tra sau gia nhập:
+## 7. Onboarding: Grant by Duty and Verify Output
 
-| Kiểm tra | Kết quả cần ghi |
+An onboarding record should start from concrete duties. "Joining the observability team" might involve viewing dashboards, investigating traces, or managing configurations; these tasks do not automatically require the same permission level.
+
+Simulated template:
+
+```text
+User: Linh
+Team: Checkout
+Duties:
+- Investigate checkout errors and latency.
+- View shared platform dashboards.
+- Does not yet manage organization permissions.
+- Not yet tasked with managing automation credentials.
+
+Provisioning source: Per decision in section 6.
+Expected roles and teams: Specified before execution.
+Requirement approver: Checkout team lead.
+```
+
+Post-onboarding checklist:
+
+| Check | Result to Record |
 | --- | --- |
-| Đăng nhập bằng phương thức dự kiến | Thành công hoặc lỗi cụ thể |
-| Role hiệu lực | Danh sách role thực tế |
-| Team membership | Có khớp nguồn quản lý không |
-| Tác vụ được giao | Mở dữ liệu và tài nguyên giả được phép |
-| Tác vụ ngoài nhiệm vụ | Không có quyền vượt dự kiến |
-| Thông tin hỗ trợ | Người liên hệ khi mất truy cập |
+| Login via expected method | Success or specific error |
+| Effective roles | Actual role list |
+| Team membership | Matches management source |
+| Assigned tasks | Opens permitted mock data and resources |
+| Out-of-scope tasks | No permissions exceeding expectations |
+| Support info | Contact when access is lost |
 
-Ví dụ, Linh mở được dashboard không chứng minh Linh mở được trace checkout hoặc không xem được log payment. Những quyền cần thiết và giới hạn dữ liệu phải được kiểm tra tại đúng sản phẩm.
+For instance, Linh opening a dashboard does not prove Linh can open checkout traces or cannot view payment logs. Required permissions and data restrictions must be tested in the actual products.
 
-Kết thúc gia nhập bằng một bản ghi đủ để người trực khác hiểu vì sao quyền được cấp. Không lưu secret hoặc assertion nguyên vẹn trong hồ sơ này.
+Close onboarding with a record sufficient for another responder to understand why permissions were granted. Do not store secrets or raw assertions in this record.
 
-## 8. Chuyển nhiệm vụ: kiểm tra quyền cũ trước khi thêm quyền mới
+## 8. Role Transfer: Check Old Permissions Before Adding New Ones
 
-Khi người dùng chuyển nhóm, chỉ thêm quyền nhóm mới có thể để lại quyền nhóm cũ. Datadog cộng dồn permission từ nhiều role, nên cần xem toàn bộ assignment. [Role based access control](https://docs.datadoghq.com/account_management/rbac/#role-based-access-control)
+When a user transfers teams, merely adding the new team's permissions can leave the old team's permissions behind. Datadog adds permissions across multiple roles, so all assignments must be reviewed. [Role based access control](https://docs.datadoghq.com/account_management/rbac/#role-based-access-control)
 
-Ví dụ Linh chuyển từ Checkout sang Platform:
+Example of Linh transferring from Checkout to Platform:
 
-| Thành phần | Trước chuyển | Sau chuyển cần quyết định |
+| Component | Before Transfer | Post-Transfer Decision Needed |
 | --- | --- | --- |
-| Nhóm IdP | Checkout | Platform hoặc nhóm theo nhiệm vụ mới |
-| Role Datadog | Quan sát và vận hành checkout | Bộ quyền phù hợp công việc Platform |
-| Team membership | Checkout | Platform; xem có cần giữ Checkout tạm thời không |
-| Quyền tài nguyên | Editor dashboard checkout | Có còn nhiệm vụ chỉnh không |
-| Quyền dữ liệu | Theo phạm vi checkout | Phạm vi dữ liệu mới được giao |
-| Quyền tạm | Quyền hỗ trợ sự cố cũ | Thu hồi hoặc xác nhận còn cần |
-| Automation cá nhân | Script do Linh phụ trách | Chuyển chủ nhiệm nếu nhiệm vụ đổi |
+| IdP group | Checkout | Platform or groups for new duties |
+| Datadog roles | Checkout observation and ops | Permission set suited for Platform work |
+| Team membership | Checkout | Platform; decide if temporary Checkout retention is needed |
+| Resource permissions | Checkout dashboard editor | Still tasked with editing? |
+| Data permissions | Checkout scope | Newly assigned data scope |
+| Temporary permissions | Old incident support permissions | Revoke or confirm still needed |
+| Personal automation | Scripts managed by Linh | Transfer ownership if duties change |
 
-Lập một kế hoạch có mốc:
+Build a timeline-based plan:
 
 ```text
-Sự kiện: Linh chuyển nhóm ngày 2026-12-01.
-Quyền mới cần có: Để nhận nhiệm vụ Platform.
-Quyền cũ cần bỏ: Những phần không còn nhiệm vụ.
-Ngoại lệ bàn giao: Nếu cần, ghi mục đích và thời hạn.
-Nguồn thay đổi: IdP/SCIM hoặc cơ chế đã chọn.
-Người xác nhận hoàn tất: Chủ nhóm cũ và mới.
+Event: Linh transfers teams on 2026-12-01.
+New permissions needed: To take on Platform duties.
+Old permissions to remove: Parts no longer part of duties.
+Handover exception: If needed, record purpose and deadline.
+Change source: IdP/SCIM or selected mechanism.
+Completion approvers: Old and new team leads.
 ```
 
-Sau đồng bộ, thử một tác vụ mới được phép và một tác vụ cũ đáng lẽ không còn được phép. Cũng kiểm tra resource policy, membership và credential liên quan; việc role đã đổi trên một màn hình chưa đủ chứng minh mọi đường cấp quyền cũ đã hết.
+After syncing, test one newly permitted task and one old task that should no longer be permitted. Also inspect resource policies, memberships, and related credentials; seeing roles change on one screen is not proof all old grant paths ended.
 
-Nếu một quyền cần giữ để bàn giao, ghi thành ngoại lệ có chủ sở hữu. Không để sự chậm trễ bàn giao biến thành quyền không có thời hạn.
+If a permission must stay for handover, record it as an owner-backed exception. Do not let handover delays turn into indefinite permissions.
 
-## 9. Rời tổ chức: thu hồi danh tính người dùng và tìm phụ thuộc
+## 9. Offboarding: Revoke User Identity and Find Dependencies
 
-Datadog cho phép disable user thay vì xóa vĩnh viễn để giữ lịch sử tác giả và hành động. Disable user thu hồi application keys và PATs của họ; các workflow hoặc integration đang dùng credential đó sẽ dừng. [Disable existing members](https://docs.datadoghq.com/account_management/users/#disable-existing-members)
+Datadog supports disabling users rather than permanent deletion to preserve author and action history. Disabling a user revokes their application keys and PATs; workflows or integrations using those credentials stop. [Disable existing members](https://docs.datadoghq.com/account_management/users/#disable-existing-members)
 
-Một điểm cần phân biệt: API keys do người đó tạo không tự bị xóa và vẫn còn hợp lệ khi tài khoản bị disable. Application keys không được chuyển từ người này sang người khác; automation dùng chung nên dùng danh tính phù hợp. [API and Application Keys](https://docs.datadoghq.com/account_management/api-app-keys/#disabling-a-user-account)
+An important distinction: API keys created by that person are not automatically deleted and remain valid when the account is disabled. Application keys cannot be transferred from one person to another; shared automation should use an appropriate identity. [API and Application Keys](https://docs.datadoghq.com/account_management/api-app-keys/#disabling-a-user-account)
 
-Với trường hợp rời tổ chức đã được lập kế hoạch:
+For planned offboarding:
 
-1. Xác định các organization và nguồn cấp quyền liên quan.
-2. Kiểm kê automation và tài nguyên mà người đó đang phụ trách.
-3. Chuyển các phụ thuộc hợp lệ sang danh tính và chủ sở hữu phù hợp.
-4. Thực hiện thay đổi ở IdP và Datadog theo nguồn quản lý đã chọn.
-5. Kiểm tra trạng thái người dùng, role, membership và ngoại lệ đăng nhập.
-6. Kiểm tra credential cá nhân không còn dùng được.
-7. Xác nhận automation hợp lệ vẫn chạy bằng danh tính mới.
-8. Lưu bằng chứng và các phần còn cần xử lý.
+1. Identify relevant organizations and grant sources.
+2. Inventory automations and resources that person manages.
+3. Transfer valid dependencies to appropriate identities and owners.
+4. Execute changes in IdP and Datadog via the chosen management source.
+5. Check user status, roles, memberships, and login exceptions.
+6. Confirm personal credentials no longer work.
+7. Confirm valid automations continue running under new identities.
+8. Save evidence and remaining follow-up items.
 
-Nếu đang xử lý truy cập cần chấm dứt khẩn cấp, ưu tiên chặn truy cập theo quy trình ứng cứu của tổ chức. Việc chờ hoàn thành chuyển automation không nên trở thành lý do duy trì quyền của danh tính cần bị thu hồi.
+If handling urgent access termination, prioritize blocking access per the organization's incident response workflow. Waiting to finish automation migration should not become a reason to preserve access for an identity that must be revoked.
 
-Bảng kiểm kê giả lập:
+Simulated inventory table:
 
-| Phụ thuộc | Danh tính hiện tại | Việc cần làm |
+| Dependency | Current Identity | Action Needed |
 | --- | --- | --- |
-| Báo cáo monitor hằng ngày | Application key của người rời tổ chức | Chuyển sang automation identity được giao |
-| Provisioning SCIM | Credential cần xác định chủ | Xác nhận không phụ thuộc người rời tổ chức |
-| Agent gửi telemetry | API key của organization | Xác định nơi dùng, chủ quản lý và nhu cầu thay |
-| Dashboard do người đó tạo | Tài nguyên vẫn cần vận hành | Chỉ định nhóm chịu trách nhiệm |
-| Ngoại lệ đăng nhập | Tài khoản cá nhân | Rà soát và loại bỏ theo quyết định thu hồi |
+| Daily monitor report | Departing user's application key | Migrate to assigned automation identity |
+| SCIM provisioning | Credential needing owner check | Confirm no dependency on departing user |
+| Telemetry-sending Agents | Organization API key | Identify usage locations, owner, and rotation need |
+| Dashboards created by user | Assets still needed in operations | Assign responsible team |
+| Login exceptions | Personal account | Review and remove per revocation decision |
 
-Không suy rằng “đã khóa IdP” đồng nghĩa mọi credential API đã được thu hồi. Ghi từng bước và kiểm chứng trực tiếp bằng danh tính hoặc credential kiểm tra được phép sử dụng. Với phiên đang mở, xác nhận hành vi theo cấu hình hiện hành thay vì giả định đăng xuất ở một nơi đã kết thúc mọi phiên ở nơi khác.
+Do not assume "locked in IdP" means all API credentials have been revoked. Record each step and verify directly using authorized test identities or credentials. For active sessions, confirm behavior under current settings rather than assuming signing out in one place terminated every session elsewhere.
 
-## 10. Service account: danh tính của automation có chủ sở hữu
+## 10. Service Accounts: Automation Identities with Owners
 
-Service account Datadog là tài khoản không tương tác để sở hữu credential và tài nguyên dùng chung. Có thể tạo tại **Organization Settings > Service Accounts**, nhập tên, email và gán role. Tạo cần quyền Service Account Write; disable còn cần quyền quản lý truy cập tương ứng. [Service Accounts](https://docs.datadoghq.com/account_management/org_settings/service_accounts/)
+A Datadog service account is a non-interactive account for owning shared credentials and resources. You can create one at **Organization Settings > Service Accounts**, entering name, email, and assigning roles. Creating requires Service Account Write permission; disabling also requires corresponding access management permissions. [Service Accounts](https://docs.datadoghq.com/account_management/org_settings/service_accounts/)
 
-Một service account cần hồ sơ giống một thành phần vận hành:
+A service account needs a record just like an operational component:
 
-| Trường | Ví dụ giả lập |
+| Field | Simulated Example |
 | --- | --- |
-| Tên | checkout-monitor-reporting |
-| Mục đích | Đọc trạng thái monitor checkout để lập báo cáo |
-| Nhóm sở hữu | Checkout Platform |
-| Người liên hệ | Nhóm trực hoặc địa chỉ được theo dõi |
-| Quyền | Các thao tác cần cho báo cáo |
-| Phạm vi dữ liệu và tài nguyên | Phần đã được giao |
-| Credential đang dùng | ID quản lý và nơi lưu, không ghi secret |
-| Nơi triển khai | Job hoặc workflow đã xác định |
-| Mốc rà soát | Theo quy trình nội bộ |
-| Điều kiện ngừng | Báo cáo không còn được dùng hoặc được thay thế |
+| Name | checkout-monitor-reporting |
+| Purpose | Read checkout monitor statuses for reporting |
+| Owning team | Checkout Platform |
+| Contact | On-call team or monitored address |
+| Permissions | Actions needed for reporting |
+| Data and resource scope | Assigned portions |
+| Active credentials | Management ID and storage location, no secret recorded |
+| Deployment location | Identified job or workflow |
+| Review milestone | Per internal process |
+| Decommission condition | Report no longer used or replaced |
 
-Đừng dùng một service account rộng cho mọi automation chỉ vì tiện vận hành. Khi một tài khoản phục vụ nhiều mục đích không liên quan, khó biết credential bị thu hồi sẽ làm hỏng phần nào và khó thu hẹp quyền cho từng công việc.
+Do not use one broad service account for all automations merely for convenience. When one account serves unrelated tasks, it is hard to know what revoking a credential will break and hard to narrow permissions per job.
 
-Một cách phân chia hợp lý trong ví dụ:
+A sensible split in the example:
 
 ```text
-checkout-monitor-reporting → đọc phục vụ báo cáo checkout
-observability-deployer    → cập nhật tài nguyên được quản lý
-identity-scim-provisioner → đồng bộ danh tính theo cấu hình SCIM
+checkout-monitor-reporting → read for checkout reporting
+observability-deployer    → update managed resources
+identity-scim-provisioner → sync identities per SCIM config
 ```
 
-Tên gọi không tự giới hạn quyền. Kiểm tra role, scope, resource và dữ liệu thực tế của mỗi danh tính.
+Names do not restrict permissions. Inspect actual roles, scopes, resources, and data of each identity.
 
-Service account giúp automation tiếp tục tồn tại khi thành viên nhóm thay đổi. Nó vẫn cần người hoặc nhóm chịu trách nhiệm. Việc người tạo rời tổ chức phải kích hoạt bàn giao ownership vận hành, rà soát quyền quản lý secret và xác nhận các thông báo vẫn đến nơi được theo dõi.
+Service accounts keep automation running when team members change. They still need an accountable person or team. The creator leaving the organization must trigger operational ownership handover, secret management permission review, and confirmation that notifications still reach monitored destinations.
 
-## 11. PAT, SAT, application key và API key
+## 11. PAT, SAT, Application Key, and API Key
 
-Lựa chọn credential cần dựa vào danh tính, công việc và cơ chế mà integration hỗ trợ.
+Credential selection should be based on identity, task, and what the integration supports.
 
-| Loại | Danh tính hoặc chức năng | Điểm cần nhận diện |
+| Type | Identity or Function | Points to Recognize |
 | --- | --- | --- |
-| PAT | Người dùng cá nhân | Có scope và thời hạn bắt buộc |
-| SAT | Service account | Có scope; thời hạn có thể cấu hình |
-| Application key | Người dùng hoặc service account | Theo quyền chủ sở hữu và scope nếu được đặt |
-| API key | Organization, phục vụ gửi telemetry và các luồng yêu cầu key phù hợp | Không phải một role dành cho người dùng |
+| PAT | Individual user | Has mandatory scopes and expiration |
+| SAT | Service account | Has scopes; configurable expiration |
+| Application key | User or service account | Follows owner permissions and scopes if set |
+| API key | Organization, serving telemetry ingestion and flows needing the key | Not a user-level role |
 
-PAT dùng độc lập, không cần ghép API key; thời hạn từ 24 giờ đến một năm theo tài liệu hiện hành. Secret chỉ hiện lúc tạo; TTL không chỉnh được sau tạo, muốn đổi thời hạn cần tạo token mới. [Personal Access Tokens](https://docs.datadoghq.com/account_management/personal-access-tokens/)
+PATs work standalone without pairing an API key; expiration ranges from 24 hours to one year per current documentation. The secret appears only at creation; TTL cannot be edited afterward—changing expiration requires creating a new token. [Personal Access Tokens](https://docs.datadoghq.com/account_management/personal-access-tokens/)
 
-SAT thuộc service account, dùng độc lập và bắt buộc có scope. Tài liệu hiện khuyến nghị SAT cho API từ service account; tùy khả năng integration mà lựa chọn credential được hỗ trợ. [Service Access Tokens](https://docs.datadoghq.com/account_management/service-access-tokens/), [Service Accounts](https://docs.datadoghq.com/account_management/org_settings/service_accounts/)
+SATs belong to service accounts, work standalone, and require scopes. Current documentation recommends SATs for service-account APIs; choose supported credentials depending on integration capabilities. [Service Access Tokens](https://docs.datadoghq.com/account_management/service-access-tokens/), [Service Accounts](https://docs.datadoghq.com/account_management/org_settings/service_accounts/)
 
-Application key có quyền của chủ sở hữu và có thể thu hẹp bằng scope; scope không cấp thêm quyền mà chủ không có. API key được dùng để Agent gửi metrics và events. [API and Application Keys](https://docs.datadoghq.com/account_management/api-app-keys/)
+Application keys inherit their owner's permissions and can be narrowed via scopes; scopes do not grant permissions the owner lacks. API keys are used by Agents to send metrics and events. [API and Application Keys](https://docs.datadoghq.com/account_management/api-app-keys/)
 
-Mẫu quyết định tự soạn:
-
-```text
-Công việc: Một kỹ sư chạy truy vấn API phục vụ nhiệm vụ cá nhân.
-Cân nhắc: Danh tính cá nhân, scope cần, thời hạn và khả năng công cụ.
-
-Công việc: Job báo cáo chạy lâu dài cho nhóm.
-Cân nhắc: Service account, credential được hỗ trợ, chủ vận hành.
-
-Công việc: IdP gọi provisioning SCIM.
-Cân nhắc: Credential theo hướng dẫn SCIM cụ thể, không tự thay
-bằng một loại token chỉ vì token đó phù hợp API khác.
-
-Công việc: Agent gửi telemetry.
-Cân nhắc: API key của organization và quản lý nơi sử dụng.
-```
-
-Không cần chép secret vào hồ sơ. Ghi loại, ID, owner, scope, thời hạn và tham chiếu tới nơi lưu được quản lý. Người vận hành cần biết cách thay hoặc thu hồi mà không cần xem toàn bộ secret trong một báo cáo.
-
-## 12. SCIM là một automation quản lý quyền cần được bảo vệ riêng
-
-Tài liệu SCIM hiện yêu cầu application key để kết nối IdP với Datadog và khuyến nghị service account riêng, tránh credential của nhân viên bị thu hồi làm hỏng provisioning. Service account cần các quyền phù hợp, tối thiểu được nêu gồm `user_access_invite` và `user_access_manage`; phải đối chiếu đầy đủ với hướng dẫn SCIM đang dùng. [Using a service account with SCIM](https://docs.datadoghq.com/account_management/scim/#using-a-service-account-with-scim)
-
-Đây là automation có khả năng thay đổi người dùng và quyền. Không gộp nó với job chỉ đọc monitor.
-
-Hồ sơ giả lập:
+Self-authored decision template:
 
 ```text
-Danh tính: identity-scim-provisioner
-Chủ vận hành: Nhóm Identity
-Mục đích: Provision/deprovision người dùng và cập nhật quyền theo IdP
-Nguồn cấu hình: Ứng dụng SCIM tại IdP
-Credential: Application key của service account theo hướng dẫn SCIM
-Nơi lưu secret: Hệ thống được tổ chức quản lý
-Người thay credential: Nhóm Identity có quyền được giao
-Quan sát sức khỏe: Lỗi đồng bộ, trạng thái user và assignment thực tế
+Task: An engineer runs API queries for an individual task.
+Consider: Personal identity, needed scopes, expiration, and tool capability.
+
+Task: Long-running reporting job for a team.
+Consider: Service account, supported credential, operational owner.
+
+Task: IdP calling SCIM provisioning.
+Consider: Credential per specific SCIM guide, do not swap
+for another token type just because it works for other APIs.
+
+Task: Agent sending telemetry.
+Consider: Organization API key and tracking usage locations.
 ```
 
-Nếu provisioning hỏng, người dùng hiện tại có thể vẫn làm việc trong một số đường truy cập trong khi người mới không được tạo hoặc người rời tổ chức chưa được cập nhật như dự kiến. Vì thế, không dùng “vẫn đăng nhập được” làm chỉ báo duy nhất cho sức khỏe SCIM.
+Do not copy secrets into records. Record type, ID, owner, scopes, expiration, and a reference to managed storage. Operators need to know how to replace or revoke without viewing raw secrets in a report.
 
-Một phép kiểm tra tổng hợp phù hợp cần có:
+## 12. SCIM Is a Privilege-Managing Automation That Needs Separate Protection
 
-- Người dùng giả được thêm vào phạm vi quản lý.
-- Chuyển nhóm hoặc role giả.
-- Gỡ người dùng giả khỏi phạm vi.
-- Đối chiếu kết quả tại Datadog cùng sự kiện đồng bộ.
-- Kiểm tra không có thay đổi ngoài mẫu được giao.
+Current SCIM documentation requires an application key to connect the IdP to Datadog and recommends a dedicated service account so revoking an employee's credential does not break provisioning. The service account needs appropriate permissions, including at minimum `user_access_invite` and `user_access_manage` as noted; verify fully against the active SCIM guide. [Using a service account with SCIM](https://docs.datadoghq.com/account_management/scim/#using-a-service-account-with-scim)
 
-Chỉ chạy các thay đổi này trong môi trường và danh tính thực hành được phép. Kết quả mẫu trong bài chưa được thực thi trên tài khoản thật.
+This is automation capable of modifying users and permissions. Do not merge it with a monitor-reading job.
 
-## 13. Thay credential mà biết phụ thuộc nào sẽ bị ảnh hưởng
+Simulated record:
 
-Thay credential là một thay đổi vận hành. Cần biết nơi dùng trước khi thu hồi credential cũ trong trường hợp thay định kỳ hoặc chuyển ownership đã được lập kế hoạch.
+```text
+Identity: identity-scim-provisioner
+Operational owner: Identity team
+Purpose: Provision/deprovision users and update permissions from IdP
+Config source: SCIM app in IdP
+Credential: Service account application key per SCIM guide
+Secret storage: Organization-managed system
+Credential rotator: Identity team with delegated permissions
+Health observation: Sync errors, user statuses, and actual assignments
+```
 
-Quy trình đề xuất:
+If provisioning breaks, existing users may keep working via some access paths while new hires are not created or leavers are not updated as expected. Therefore, do not use "can still log in" as the sole health indicator for SCIM.
 
-1. Liệt kê consumer đang dùng credential cũ.
-2. Chốt danh tính, scope và thời hạn của credential mới.
-3. Tạo và lưu secret mới tại nơi được quản lý.
-4. Cập nhật consumer trong phạm vi nhỏ.
-5. Xác nhận thao tác hợp lệ chạy được và thao tác ngoài nhu cầu bị giới hạn.
-6. Mở rộng sang các consumer còn lại.
-7. Thu hồi credential cũ theo kế hoạch.
-8. Xác nhận không còn phụ thuộc vào credential cũ.
-9. Ghi kết quả và mốc rà soát tiếp theo.
+An appropriate synthetic check should include:
 
-Với token bị lộ hoặc truy cập cần thu hồi khẩn cấp, dùng quy trình ứng cứu; thứ tự có thể ưu tiên thu hồi trước để chấm dứt truy cập.
+- Adding a mock user to the managed scope.
+- Switching mock groups or roles.
+- Removing the mock user from scope.
+- Cross-checking Datadog outcomes alongside sync events.
+- Verifying no unintended changes outside the assigned sample.
 
-Mẫu sổ chuyển:
+Only run these changes in authorized practice environments and identities. Sample outcomes in this lesson have not been executed on a real account.
 
-| Consumer | Credential cũ | Credential mới | Kết quả chuyển |
+## 13. Rotate Credentials Knowing Which Dependencies Are Affected
+
+Credential rotation is an operational change. Know usage locations before revoking the old credential in planned rotations or ownership transfers.
+
+Suggested procedure:
+
+1. List consumers using the old credential.
+2. Finalize identity, scopes, and expiration for the new credential.
+3. Create and store the new secret in a managed location.
+4. Update consumers in a small scope.
+5. Confirm valid actions work and out-of-scope actions are restricted.
+6. Expand to remaining consumers.
+7. Revoke the old credential per plan.
+8. Confirm no dependencies remain on the old credential.
+9. Record results and the next review milestone.
+
+For exposed tokens or urgent revocations, follow incident response; order may prioritize revoking first to terminate access.
+
+Transition ledger template:
+
+| Consumer | Old Credential | New Credential | Transition Outcome |
 | --- | --- | --- | --- |
-| Job monitor-report | ID giả OLD-01 | ID giả NEW-01 | Chưa kiểm tra |
-| Workflow deployment | ID giả OLD-02 | ID giả NEW-02 | Chưa kiểm tra |
-| SCIM connector | ID giả OLD-03 | ID giả NEW-03 | Theo quy trình SCIM riêng |
+| monitor-report job | Mock ID OLD-01 | Mock ID NEW-01 | Not tested |
+| deployment workflow | Mock ID OLD-02 | Mock ID NEW-02 | Not tested |
+| SCIM connector | Mock ID OLD-03 | Mock ID NEW-03 | Per separate SCIM process |
 
-SAT đã revoke không còn xác thực được; thay đổi có thể cần vài giây để có hiệu lực. Tài liệu cũng ghi SAT không được chỉnh ngày hết hạn sau tạo. [Quản lý SAT](https://docs.datadoghq.com/account_management/service-access-tokens/#manage-service-access-tokens)
+Revoked SATs can no longer authenticate; changes may take a few seconds to take effect. Documentation also notes SAT expiration dates cannot be edited after creation. [Manage SATs](https://docs.datadoghq.com/account_management/service-access-tokens/#manage-service-access-tokens)
 
-Trong tiêu chí xác nhận, phân biệt lỗi xác thực, lỗi quyền, lỗi endpoint và lỗi công việc. Một credential mới xác thực được nhưng thiếu scope vẫn chưa hoàn thành chuyển đổi. Một job trả HTTP thành công nhưng không tạo ra báo cáo đúng cũng chưa đạt mục tiêu vận hành.
+In verification criteria, separate authentication errors, permission errors, endpoint errors, and task errors. A new credential that authenticates yet lacks scopes has not completed cutover. A job returning HTTP success without generating the right report also fails operational goals.
 
-## 14. Chứng chỉ SAML và thay đổi IdP cũng có vòng đời
+## 14. SAML Certificates and IdP Changes Also Have Lifecycles
 
-Datadog tự gia hạn chứng chỉ SAML, nhưng khi chứng chỉ phía Datadog thay đổi, có thể cần cập nhật chứng chỉ lưu trong IdP. Tài liệu hướng dẫn lấy metadata mới, cập nhật chứng chỉ phù hợp và kiểm tra lại đăng nhập. Nếu quản lý nhiều ứng dụng SAML riêng, cần xem từng cấu hình liên quan. [Renewing SAML Certificates](https://docs.datadoghq.com/account_management/saml/renewing/)
+Datadog automatically renews SAML certificates, yet when Datadog's certificate changes, the certificate stored in the IdP may need updating. Documentation guides fetching new metadata, updating the appropriate certificate, and re-testing login. When managing multiple separate SAML apps, inspect each relevant configuration. [Renewing SAML Certificates](https://docs.datadoghq.com/account_management/saml/renewing/)
 
-Một kế hoạch gia hạn cần có:
+A renewal plan needs:
 
-| Nội dung | Cần ghi |
+| Item | What to Record |
 | --- | --- |
-| Cấu hình liên quan | IdP application, Datadog org và site |
-| Chứng chỉ nào | Phía IdP hay phía Datadog, mục đích sử dụng |
-| Người cập nhật | Nhóm có quyền với cấu hình tương ứng |
-| Mốc thay đổi | Trước thời điểm hết hạn đủ để kiểm tra |
-| Tiêu chí xác nhận | Đăng nhập bằng tài khoản đại diện thành công |
-| Phục hồi | Cấu hình và người xử lý nếu thất bại |
-| Bằng chứng | Metadata version hoặc dấu vết thay đổi được quản lý |
+| Related configuration | IdP application, Datadog org, and site |
+| Which certificate | IdP-side or Datadog-side, intended use |
+| Updater | Team with permissions on the corresponding config |
+| Change milestone | Sufficiently before expiration to test |
+| Verification criteria | Login succeeds with representative accounts |
+| Rollback | Configuration and handler if failure occurs |
+| Evidence | Metadata version or managed change trail |
 
-Không dùng câu “chứng chỉ đã renew” để kết luận cả hai phía đều có cấu hình khớp. Cần kiểm tra luồng thực tế mà người dùng sử dụng.
+Do not use "certificate renewed" to conclude both sides match. Test the actual login flow users use.
 
-Nếu chuyển IdP hoặc thêm IdP, xem lại tên và giá trị attributes để mapping tiếp tục đúng. Datadog có khả năng nhiều SAML provider cho Enterprise theo giới hạn được công bố; các mapping của provider mới cần phù hợp thuộc tính thực tế. [Multiple SAML providers](https://docs.datadoghq.com/account_management/saml/configuration/#configuring-multiple-saml-providers)
+When switching IdPs or adding an IdP, re-check attribute names and values so mappings stay accurate. Datadog supports multiple SAML providers for Enterprise within published limits; new provider mappings must match actual attributes. [Multiple SAML providers](https://docs.datadoghq.com/account_management/saml/configuration/#configuring-multiple-saml-providers)
 
-Tình huống giả lập:
+Simulated scenario:
 
 ```text
-IdP cũ gửi: dd_access=checkout-observer
-IdP mới gửi: groups=object-9137
-Mapping cũ vẫn so: dd_access=checkout-observer
+Old IdP sends: dd_access=checkout-observer
+New IdP sends: groups=object-9137
+Old mapping still checks: dd_access=checkout-observer
 
-Kết quả cần kiểm tra:
-- Xác thực có thành công không?
-- Role và team có còn đúng không?
-- Tài khoản không có nhiệm vụ có bị cấp nhầm không?
+Outcomes to check:
+- Does authentication succeed?
+- Are roles and teams still right?
+- Are accounts without duties mistakenly granted access?
 ```
 
-Chuyển IdP là thay đổi cả đường xác thực và có thể cả đầu vào phân quyền. Kiểm tra hai phần độc lập giúp tránh tình huống người dùng đăng nhập được nhưng nhận bộ quyền khác dự kiến.
+Switching IdPs changes both authentication paths and potentially authorization inputs. Testing both independently avoids situations where users can sign in yet receive unexpected permission sets.
 
-## 15. Ngừng automation và vô hiệu hóa service account
+## 15. Retire Automation and Disable Service Accounts
 
-Khi một job không còn dùng, credential của nó không nên tiếp tục tồn tại chỉ vì chưa hết hạn. Ngược lại, trước khi disable service account dùng chung, cần xác định những job hợp lệ còn phụ thuộc.
+When a job is retired, its credentials should not remain active merely because they have not expired. Conversely, before disabling a shared service account, identify valid jobs still depending on it.
 
-Quy trình đề xuất:
+Suggested procedure:
 
-1. Xác nhận automation đã được thay thế hoặc không còn nhiệm vụ.
-2. Liệt kê credential, consumer, quyền và tài nguyên liên quan.
-3. Chuyển các phần còn cần sang chủ sở hữu hoặc danh tính phù hợp.
-4. Dừng lịch chạy hoặc workflow cũ theo kế hoạch.
-5. Thu hồi credential đã hết nhu cầu.
-6. Vô hiệu hóa service account khi không còn nhiệm vụ.
-7. Kiểm tra không có consumer hợp lệ bị bỏ sót.
-8. Lưu kết quả để người khác không vô tình khôi phục automation cũ.
+1. Confirm automation was replaced or no longer has duties.
+2. List related credentials, consumers, permissions, and resources.
+3. Move remaining needed pieces to appropriate owners or identities.
+4. Stop old schedules or workflows per plan.
+5. Revoke unneeded credentials.
+6. Disable the service account when no duties remain.
+7. Verify no valid consumer was missed.
+8. Save results so others do not accidentally restore old automation.
 
-Mẫu hồ sơ:
+Record template:
 
 ```text
 Service account: checkout-monitor-reporting
-Lý do ngừng: Báo cáo được chuyển sang workflow mới.
-Consumer đã xác định:
-- Job báo cáo hằng ngày.
-- Một script kiểm tra cũ cần xác minh còn dùng hay không.
+Retirement reason: Reporting migrated to new workflow.
+Identified consumers:
+- Daily reporting job.
+- One legacy check script needing verification of whether still used.
 
-Credential:
-- ID token và key cần được liệt kê.
-- Ghi nơi dùng và nơi lưu secret, không ghi secret.
+Credentials:
+- Token and key IDs must be listed.
+- Record usage locations and secret storage, not secrets.
 
-Kết quả cần xác nhận:
-- Workflow mới chạy bằng danh tính được giao.
-- Lịch chạy cũ đã dừng.
-- Credential cũ không còn xác thực.
-- Không có phần việc hợp lệ bị phụ thuộc tài khoản cũ.
+Results to confirm:
+- New workflow runs under assigned identity.
+- Old schedule stopped.
+- Old credentials no longer authenticate.
+- No valid tasks depend on the old account.
 ```
 
-Không dùng “không thấy request gần đây” làm bằng chứng duy nhất rằng automation đã hết nhiệm vụ. Một job có thể chạy theo tháng, chỉ chạy khi sự cố hoặc đang lỗi trước khi gửi request.
+Do not use "no recent requests seen" as sole proof an automation has no duties. A job may run monthly, trigger only during incidents, or fail before sending requests.
 
-Sau disable, giữ hồ sơ mục đích và lý do thu hồi. Nếu cần khôi phục một công việc cũ, đánh giá lại quyền và credential theo nhu cầu hiện tại thay vì khôi phục toàn bộ quyền lịch sử theo thói quen.
+After disabling, keep a record of purpose and revocation reason. If an old job ever needs restoring, re-evaluate permissions and credentials against current needs rather than restoring historical permissions out of habit.
 
-## 16. Tình huống giả lập: nhân viên rời tổ chức nhưng automation vẫn cần chạy
+## 16. Simulated Scenario: Employee Leaves While Automation Must Keep Running
 
-Giả sử Nam chuẩn bị rời nhóm. Tổ chức muốn thu hồi quyền cá nhân đúng mốc và duy trì báo cáo monitor checkout cùng provisioning danh tính.
+Suppose Nam is preparing to leave the team. The organization wants to revoke personal access on schedule while maintaining checkout monitor reporting and identity provisioning.
 
-Thông tin ban đầu:
+Initial state:
 
-| Mã | Thành phần | Hiện trạng giả lập |
+| ID | Component | Simulated Current State |
 | --- | --- | --- |
-| H1 | User Nam | Đăng nhập qua SAML, nhận quyền từ nguồn đồng bộ |
-| A1 | Báo cáo monitor checkout | Dùng application key cá nhân của Nam |
-| A2 | SCIM connector | Đã dùng service account Identity riêng |
-| K1 | API key gửi telemetry | Được Nam tạo, nhiều Agent đang sử dụng |
-| R1 | Dashboard checkout | Nam là người tạo, nhóm vẫn cần vận hành |
-| E1 | Ngoại lệ đăng nhập | Cần kiểm tra có tồn tại hay không |
+| H1 | User Nam | Logs in via SAML, receives permissions from sync source |
+| A1 | Checkout monitor report | Uses Nam's personal application key |
+| A2 | SCIM connector | Already uses a dedicated Identity service account |
+| K1 | Telemetry API key | Created by Nam, used by many Agents |
+| R1 | Checkout dashboard | Created by Nam, team still needs to operate it |
+| E1 | Login exception | Needs checking for existence |
 
-Mục tiêu đích:
-
-```text
-- Nam không còn truy cập cá nhân theo thời điểm thu hồi được giao.
-- A1 chạy bằng danh tính automation do nhóm Checkout quản lý.
-- A2 tiếp tục đồng bộ; không phụ thuộc credential của Nam.
-- K1 có chủ quản lý rõ và quyết định riêng về vòng đời.
-- R1 có nhóm chịu trách nhiệm.
-- Ngoại lệ hoặc quyền tạm cũ được xử lý rõ.
-```
-
-### Bước A: Tìm và chuyển phụ thuộc của A1
-
-Liệt kê endpoint A1 dùng, loại dữ liệu báo cáo và nơi lưu credential. Chuẩn bị service account phù hợp, credential được integration hỗ trợ và scope cho đúng công việc.
-
-Định nghĩa kiểm chứng:
-
-| Trường hợp | Expected |
-| --- | --- |
-| Đọc monitor checkout được giao | Thành công |
-| Thao tác ngoài nhu cầu báo cáo | Bị giới hạn theo cấu hình đích |
-| Chạy báo cáo | Có nội dung đúng và được gửi đúng nơi |
-| Bỏ credential cũ khỏi A1 | Job vẫn chạy bằng danh tính mới |
-| Thu hồi credential cũ | Không còn đường phụ thuộc vào key cá nhân |
-
-Trong bài tập, đây là kết quả mong muốn, chưa phải kết quả đã chạy thật.
-
-### Bước B: Kiểm tra A2 và K1 riêng
-
-A2 có service account riêng nhưng vẫn cần xác nhận role, credential và người sở hữu. Không coi tên “Identity” là bằng chứng connector đã cấu hình đúng.
-
-K1 là API key của organization; việc Nam rời tổ chức không tự quyết định phải dừng mọi Agent đang dùng nó. Ghi nơi sử dụng, người có quyền quản lý và kế hoạch thay nếu cần. Nếu có nghi ngờ lộ secret, xử lý theo quy trình ứng cứu thay vì chỉ làm bàn giao thông thường.
-
-### Bước C: Thu hồi H1 và các quyền liên quan
-
-Thực hiện thay đổi ở nguồn provisioning đã chọn và xác nhận kết quả tại Datadog. Kiểm tra login override, credential cá nhân và các organization liên quan. Đối chiếu trạng thái, thay vì chỉ ghi “đã gửi yêu cầu”.
-
-### Bước D: Xác nhận trạng thái đích
+Target state:
 
 ```text
-H1: Truy cập cá nhân đã bị thu hồi theo kế hoạch.
-A1: Báo cáo chạy bằng service account mới.
-A2: Một thay đổi thử được đồng bộ đúng trong phạm vi được phép.
-K1: Có chủ sở hữu và quyết định vòng đời được ghi.
-R1: Nhóm Checkout chịu trách nhiệm.
-E1: Đã xác nhận có/không và xử lý nếu có.
+- Nam loses personal access at the assigned revocation time.
+- A1 runs under an automation identity managed by the Checkout team.
+- A2 continues syncing; no dependency on Nam's credentials.
+- K1 has a clear owner and separate lifecycle decision.
+- R1 has an accountable team.
+- Old exceptions or temporary grants are explicitly resolved.
 ```
 
-Trong hồ sơ thật, thay các dòng trên bằng actual cùng bằng chứng và thời điểm. Nếu một phần chưa hoàn tất, ghi rõ người xử lý và tác động; không đánh dấu toàn bộ hoàn thành chỉ vì H1 đã disable.
+### Step A: Find and Migrate A1 Dependencies
 
-## 17. Rà soát định kỳ và bằng chứng cần lưu
+List endpoints A1 calls, report data types, and credential storage. Prepare an appropriate service account, integration-supported credential, and scopes fitted to the job.
 
-Một lần cấp quyền đúng có thể trở nên không phù hợp sau khi nhiệm vụ thay đổi. Cần có mốc rà soát theo quy trình tổ chức cho cả người dùng và service account.
+Define verification:
 
-| Đối tượng | Câu hỏi rà soát |
+| Case | Expected |
 | --- | --- |
-| Người dùng | Còn nhiệm vụ cần quyền hiện tại không? |
-| Nhóm IdP và mapping | Có còn phản ánh chức năng thực tế không? |
-| Role | Có permission được thêm nhưng chưa được đánh giá lại không? |
-| Team membership | Nguồn đồng bộ có khớp và còn cần membership không? |
-| Login override | Còn lý do và người chịu trách nhiệm không? |
-| PAT | Còn phục vụ nhiệm vụ cá nhân nào, còn cần scope đó không? |
-| Service account | Còn automation, nhóm sở hữu và người nhận thông báo không? |
-| SAT hoặc application key | Consumer nào dùng và có thể thu hồi phần nào? |
-| SCIM | Đồng bộ có hoạt động và xử lý lỗi đúng không? |
-| Chứng chỉ SAML | Ai theo dõi và kiểm tra trước hết hạn? |
+| Read assigned checkout monitors | Succeeds |
+| Actions outside reporting needs | Restricted per target config |
+| Run report | Accurate content delivered to right destination |
+| Remove old credential from A1 | Job still runs under new identity |
+| Revoke old credential | No dependency path back to personal key |
 
-Khi Audit Trail được bật, tài liệu token mô tả các sự kiện tạo, sử dụng và thu hồi PAT/SAT; hoạt động SAT được quy cho service account sở hữu. [PAT Audit Trail](https://docs.datadoghq.com/account_management/personal-access-tokens/#audit-trail), [SAT Audit Trail](https://docs.datadoghq.com/account_management/service-access-tokens/#audit-trail)
+In the exercise, these are desired outcomes, not live test results.
 
-Bằng chứng tốt nối được ba điểm:
+### Step B: Check A2 and K1 Separately
+
+A2 has a dedicated service account, yet roles, credentials, and owners still need confirmation. Do not treat the name "Identity" as proof the connector is properly configured.
+
+K1 is an organization API key; Nam leaving does not automatically dictate stopping every Agent using it. Record usage locations, managing owners, and rotation plan if needed. If secret exposure is suspected, follow incident response instead of routine handover.
+
+### Step C: Revoke H1 and Related Access
+
+Apply changes in the chosen provisioning source and verify outcomes in Datadog. Check login overrides, personal credentials, and relevant organizations. Cross-check state instead of just writing "request submitted."
+
+### Step D: Confirm Target State
 
 ```text
-Quyết định:
-Vì nhiệm vụ X, danh tính Y cần quyền Z trong phạm vi P.
-
-Thay đổi:
-Ai đã thay ở nguồn nào, lúc nào, với cấu hình nào.
-
-Kiểm chứng:
-Danh tính Y thực hiện được việc cần và không thực hiện được
-trường hợp ngoài phạm vi đã định nghĩa.
+H1: Personal access revoked per plan.
+A1: Report runs under new service account.
+A2: Test change syncs accurately within authorized scope.
+K1: Owner and lifecycle decision recorded.
+R1: Checkout team accountable.
+E1: Confirmed present/absent and handled if present.
 ```
 
-Không cần đưa toàn bộ lịch sử cá nhân vào hồ sơ quyền. Giữ thông tin đủ để giải thích assignment và xác nhận trạng thái. Secret không phải bằng chứng cần lưu trong ticket.
+In real records, replace these lines with actuals, evidence, and timestamps. If any piece is incomplete, record the handler and impact; do not mark the whole checklist done merely because H1 was disabled.
 
-Một báo cáo rà soát có thể có các trạng thái: còn cần, cần thu hẹp, cần chuyển ownership, cần thu hồi, hoặc chưa đủ thông tin. Đây là quy ước quản lý của bài học, không phải nhãn giao diện Datadog.
+## 17. Periodic Reviews and Evidence to Retain
 
-## 18. Chẩn đoán lỗi theo đúng lớp
+An accurate grant can become inappropriate after duties change. Reviews need an organizational cadence for both users and service accounts.
 
-Khi mất truy cập hoặc automation dừng, hãy xác định lớp đang lỗi trước khi thay quyền.
-
-| Triệu chứng | Điều cần kiểm tra |
+| Object | Review Question |
 | --- | --- |
-| Không vào được qua SSO | IdP assignment, organization, metadata, chứng chỉ, phương thức đăng nhập |
-| Xác thực được nhưng không có role đúng | Thuộc tính thực tế, mapping, nguồn SCIM và kết quả đồng bộ |
-| Người mới không được tạo | JIT/SCIM được chọn, lỗi provisioning, credential connector |
-| Role sửa tay bị đổi lại | Nguồn quản lý đang đồng bộ và thứ tự ưu tiên |
-| Job dừng sau khi nhân viên bị disable | Job có dùng PAT hoặc application key cá nhân không |
-| Token mới xác thực nhưng thao tác lỗi | Scope, quyền owner, resource, site và endpoint |
-| Báo cáo chạy nhưng thiếu dữ liệu | Phạm vi query, quyền dữ liệu và nội dung đầu ra |
-| Đã thu hồi ở IdP nhưng chưa rõ trạng thái Datadog | Kiểm tra deprovisioning và trạng thái đích |
-| Service account không rõ chủ | Consumer, nhóm vận hành và lịch sử thay đổi |
-| Thay chứng chỉ xong vẫn lỗi | Metadata, ứng dụng IdP liên quan và luồng đăng nhập thực tế |
+| Users | Still have duties requiring current permissions? |
+| IdP groups and mappings | Still reflect actual functions? |
+| Roles | Were permissions added without re-evaluation? |
+| Team membership | Sync source matches and membership still needed? |
+| Login overrides | Still have reason and accountable owner? |
+| PATs | Still serve personal tasks, still need those scopes? |
+| Service accounts | Automation, owning team, and alert recipients still active? |
+| SATs or application keys | Which consumers use them and which parts can be revoked? |
+| SCIM | Sync healthy and errors handled properly? |
+| SAML certificates | Who monitors and checks before expiration? |
 
-Không tự coi một mã HTTP là chẩn đoán đầy đủ. Ghi endpoint, danh tính, credential ID, thời điểm và phần thông báo lỗi được phép chia sẻ. Không ghi header chứa secret vào ticket.
+When Audit Trail is enabled, token documentation describes creation, usage, and revocation events for PATs/SATs; SAT activity is attributed to the owning service account. [PAT Audit Trail](https://docs.datadoghq.com/account_management/personal-access-tokens/#audit-trail), [SAT Audit Trail](https://docs.datadoghq.com/account_management/service-access-tokens/#audit-trail)
 
-Một trình tự thực hành:
-
-1. Xác nhận đây là người dùng hay automation.
-2. Xác định site, organization và danh tính thực thi.
-3. Kiểm tra phương thức xác thực hoặc loại credential.
-4. Xác nhận tài khoản đang active và credential còn hiệu lực theo cấu hình.
-5. Kiểm tra nguồn role, membership và sự kiện đồng bộ.
-6. Kiểm tra permission, scope, resource và giới hạn dữ liệu.
-7. Dùng tác vụ nhỏ được phép để xác minh giả thuyết.
-8. Ghi thay đổi tối thiểu và kiểm tra lại công việc thực tế.
-
-Không gán quyền Admin để thay cho bước chẩn đoán. Nó có thể làm một thao tác thành công nhưng đồng thời che nguyên nhân và cấp rộng hơn nhiệm vụ.
-
-Nếu connector đang dùng credential của người đã rời tổ chức, việc tạo lại credential cá nhân khác chỉ chuyển phụ thuộc sang người tiếp theo. Cần giải quyết danh tính và ownership của automation.
-
-## 19. Bài thực hành và mẫu hồ sơ hoàn tất
-
-### Bài tập A: Phân biệt các cơ chế
-
-Điền mục đích và bằng chứng kiểm tra cho từng dòng:
-
-| Thành phần | Cần trả lời |
-| --- | --- |
-| SAML | Đăng nhập bằng danh tính nào, qua luồng nào? |
-| Role mapping | Thuộc tính nào cấp role nào? |
-| JIT | Tài khoản được tạo khi nào, nguồn role là gì? |
-| SCIM | Ai tạo, cập nhật và deprovision user? |
-| Service account | Automation nào dùng, nhóm nào sở hữu? |
-| PAT/SAT/application key | Owner, scope, thời hạn và cách thu hồi? |
-| API key | Consumer gửi telemetry và người quản lý? |
-
-### Bài tập B: Xử lý chuyển nhóm
-
-Linh có role CheckoutMaintainer, chuyển sang PlatformObserver nhưng vẫn được sửa dashboard checkout. Hãy liệt kê các đường cấp quyền cần kiểm tra: role khác, mapping, membership, resource policy và ngoại lệ bàn giao. Viết expected cho quyền cũ và quyền mới trước khi đề xuất sửa.
-
-### Bài tập C: Bàn giao trước ngày rời tổ chức
-
-Dùng H1, A1, A2, K1, R1, E1 ở mục 16. Lập kế hoạch có người phụ trách cho từng thành phần. Chỉ rõ việc nào cần hoàn tất trước khi disable theo kế hoạch và việc nào phải được kiểm tra sau đó. Thêm nhánh xử lý nếu cần thu hồi khẩn cấp.
-
-### Bài tập D: Thay credential
-
-Chuẩn bị sổ consumer cho một job giả; chọn danh tính và credential theo khả năng integration, scope và thời hạn phù hợp. Viết điều kiện kiểm tra thành công và cách xác nhận credential cũ đã hết dùng. Không tạo hoặc công bố secret thật để làm bài.
-
-### Mẫu hồ sơ
+Good evidence connects three points:
 
 ```text
-SỰ KIỆN
-Gia nhập / chuyển nhiệm vụ / rời tổ chức / thay credential / ngừng automation
+Decision:
+Because of duty X, identity Y needs permission Z within scope P.
 
-PHẠM VI
-Organization, site, người dùng hoặc service account liên quan
+Change:
+Who changed what at which source, when, and with what configuration.
 
-NHU CẦU
-Công việc cần thực hiện và phần quyền cần thu hồi
-
-NGUỒN QUẢN LÝ
-IdP, SAML mapping, SCIM hoặc quy trình được chọn
-
-TRẠNG THÁI ĐÍCH
-Role, membership, login method, resource và data access
-
-PHỤ THUỘC
-Job, connector, credential ID, nơi lưu secret, người sở hữu
-
-THAY ĐỔI
-Ai thực hiện, thay ở đâu, thời điểm và phạm vi
-
-KIỂM CHỨNG
-Expected và actual cho trường hợp được phép
-Expected và actual cho trường hợp ngoài phạm vi
-Kết quả đăng nhập hoặc API
-Kết quả công việc vận hành
-
-CÒN LẠI
-Khoảng trống, người xử lý và mốc cập nhật
+Verification:
+Identity Y performs needed tasks and fails
+out-of-scope cases defined.
 ```
 
-Người hoàn thành bài cần phân biệt được “đã yêu cầu thu hồi”, “đã thay ở nguồn”, “đã cập nhật tại Datadog” và “đã kiểm chứng quyền hiệu lực”. Với automation, cần thêm “công việc hợp lệ vẫn chạy bằng danh tính đích”.
+There is no need to place full personal histories into permission records. Keep enough detail to explain assignments and confirm status. Secrets are not evidence to store in tickets.
 
-## 20. Tài liệu đối chiếu
+A review report may use statuses: still needed, needs narrowing, needs ownership transfer, needs revocation, or insufficient information. These are lesson management conventions, not Datadog UI labels.
 
-Các trang chính thức để kiểm tra tính năng và hành vi hiện hành:
+## 18. Diagnose Errors at the Right Layer
 
-- [Single Sign On With SAML](https://docs.datadoghq.com/account_management/saml/): đăng nhập, assertions và JIT.
-- [Configuring SAML](https://docs.datadoghq.com/account_management/saml/configuration/): metadata và cấu hình IdP.
-- [SAML Group Mapping](https://docs.datadoghq.com/account_management/saml/mapping/): mapping role và team.
-- [Configuring Login Methods](https://docs.datadoghq.com/account_management/login_methods/): phương thức mặc định và override.
-- [User Provisioning with SCIM](https://docs.datadoghq.com/account_management/scim/): nguồn provisioning và credential connector.
-- [User Management](https://docs.datadoghq.com/account_management/users/): quản lý user và tác động khi disable.
-- [Service Accounts](https://docs.datadoghq.com/account_management/org_settings/service_accounts/): danh tính automation.
-- [Personal Access Tokens](https://docs.datadoghq.com/account_management/personal-access-tokens/): token cá nhân có scope và thời hạn.
-- [Service Access Tokens](https://docs.datadoghq.com/account_management/service-access-tokens/): token của service account.
-- [API and Application Keys](https://docs.datadoghq.com/account_management/api-app-keys/): key, scope và tác động vòng đời user.
-- [Renewing SAML Certificates](https://docs.datadoghq.com/account_management/saml/renewing/): gia hạn và kiểm tra SSO.
+When access breaks or automation stops, pinpoint the failing layer before changing permissions.
 
-Lưu lại nhu cầu truy cập, nguồn quản lý, danh tính thực thi, credential liên quan và bằng chứng trạng thái đích. Hồ sơ này giúp thu hồi đúng quyền cá nhân, duy trì automation hợp lệ và giữ khả năng điều tra hệ thống trong suốt vòng đời vận hành.
+| Symptom | What to Check |
+| --- | --- |
+| Cannot sign in via SSO | IdP assignment, organization, metadata, certificate, login method |
+| Authenticates yet lacks right roles | Actual attributes, mappings, SCIM source, and sync outcome |
+| New hire not created | Chosen JIT/SCIM, provisioning errors, connector credentials |
+| Manually edited role reverts | Active sync source and precedence order |
+| Job stops after employee disabled | Does job use a personal PAT or application key? |
+| New token authenticates yet action fails | Scopes, owner permissions, resources, site, and endpoint |
+| Report runs yet lacks data | Query scope, data permissions, and output content |
+| Revoked in IdP yet Datadog status unclear | Check deprovisioning and target status |
+| Service account lacks clear owner | Consumers, ops team, and change history |
+| Still fails after certificate renewal | Metadata, relevant IdP app, and actual login flow |
+
+Do not treat an HTTP status code alone as a full diagnosis. Record endpoint, identity, credential ID, timestamp, and shareable error message portions. Do not log headers containing secrets into tickets.
+
+A practical sequence:
+
+1. Confirm whether this is a user or automation.
+2. Identify site, organization, and execution identity.
+3. Check authentication method or credential type.
+4. Confirm account is active and credential valid per configuration.
+5. Check role source, memberships, and sync events.
+6. Check permissions, scopes, resources, and data restrictions.
+7. Run an authorized small action to verify the hypothesis.
+8. Record minimal fix and re-test actual work.
+
+Do not assign Admin permissions to bypass diagnostics. Doing so may make one action succeed while hiding the cause and over-privileging beyond duties.
+
+If a connector uses credentials of someone who left, creating another person's credential only shifts the dependency to the next person. Resolve automation identity and ownership.
+
+## 19. Practice Exercises and Completion Record Template
+
+### Exercise A: Distinguish the Mechanisms
+
+Fill in purpose and verification evidence for each row:
+
+| Component | Question to Answer |
+| --- | --- |
+| SAML | Which identity signs in, via which flow? |
+| Role mapping | Which attribute grants which role? |
+| JIT | When is the account created, what is the role source? |
+| SCIM | Who creates, updates, and deprovisions users? |
+| Service account | Which automation uses it, which team owns it? |
+| PAT/SAT/application key | Owner, scopes, expiration, and revocation method? |
+| API key | Telemetry-sending consumers and manager? |
+
+### Exercise B: Handle a Team Transfer
+
+Linh had role CheckoutMaintainer, transferred to PlatformObserver, yet still can edit the checkout dashboard. List grant paths to check: other roles, mappings, memberships, resource policies, and handover exceptions. Write expected outcomes for old and new permissions before proposing fixes.
+
+### Exercise C: Handover Before Offboarding Date
+
+Use H1, A1, A2, K1, R1, E1 from section 16. Build a plan with owners for each component. Specify which tasks must finish before planned disabling and which must be verified afterward. Add a branch for urgent revocation.
+
+### Exercise D: Rotate a Credential
+
+Prepare a consumer ledger for a mock job; choose identity and credential matching integration capabilities, scopes, and appropriate expiration. Write success verification criteria and how to confirm the old credential is no longer used. Do not create or publish real secrets for the exercise.
+
+### Record Template
+
+```text
+EVENT
+Onboarding / role transfer / offboarding / credential rotation / automation retirement
+
+SCOPE
+Relevant organization, site, users, or service accounts
+
+NEEDS
+Tasks to perform and permissions to revoke
+
+MANAGEMENT SOURCE
+IdP, SAML mapping, SCIM, or selected workflow
+
+TARGET STATE
+Roles, memberships, login method, resource, and data access
+
+DEPENDENCIES
+Jobs, connectors, credential IDs, secret storage, owners
+
+CHANGES
+Who executed, where changed, timestamp, and scope
+
+VERIFICATION
+Expected and actual for permitted cases
+Expected and actual for out-of-scope cases
+Login or API outcomes
+Operational task outcomes
+
+REMAINING
+Gaps, handlers, and update milestones
+```
+
+Someone completing this lesson must distinguish "revocation requested," "changed at source," "updated in Datadog," and "effective permissions verified." For automation, add "valid work still runs under target identity."
+
+## 20. Reference Documentation
+
+Official pages to verify current features and behavior:
+
+- [Single Sign On With SAML](https://docs.datadoghq.com/account_management/saml/): login, assertions, and JIT.
+- [Configuring SAML](https://docs.datadoghq.com/account_management/saml/configuration/): metadata and IdP setup.
+- [SAML Group Mapping](https://docs.datadoghq.com/account_management/saml/mapping/): role and team mappings.
+- [Configuring Login Methods](https://docs.datadoghq.com/account_management/login_methods/): default methods and overrides.
+- [User Provisioning with SCIM](https://docs.datadoghq.com/account_management/scim/): provisioning source and connector credentials.
+- [User Management](https://docs.datadoghq.com/account_management/users/): user management and effects of disabling.
+- [Service Accounts](https://docs.datadoghq.com/account_management/org_settings/service_accounts/): automation identities.
+- [Personal Access Tokens](https://docs.datadoghq.com/account_management/personal-access-tokens/): personal tokens with scopes and expiration.
+- [Service Access Tokens](https://docs.datadoghq.com/account_management/service-access-tokens/): service account tokens.
+- [API and Application Keys](https://docs.datadoghq.com/account_management/api-app-keys/): keys, scopes, and user lifecycle impact.
+- [Renewing SAML Certificates](https://docs.datadoghq.com/account_management/saml/renewing/): renewal and SSO verification.
+
+Save access requirements, management sources, execution identities, related credentials, and target-state evidence. This record helps revoke personal permissions cleanly, keep valid automation running, and preserve system investigation capability throughout the operational lifecycle.

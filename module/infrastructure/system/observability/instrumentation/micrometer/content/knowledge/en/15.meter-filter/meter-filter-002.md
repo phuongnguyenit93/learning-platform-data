@@ -1,40 +1,40 @@
-# Ý nghĩa của ACCEPT, DENY, NEUTRAL và meter không ghi nhận dữ liệu
+# Meaning of ACCEPT, DENY, NEUTRAL, and Meters That Do Not Record Data
 
-`MeterFilter` cho phép kiểm soát meter trước khi `MeterRegistry` đăng ký và xuất chúng. Một filter có thể chấp nhận meter, từ chối meter hoặc để filter tiếp theo quyết định. Ba kết quả `ACCEPT`, `DENY` và `NEUTRAL` vì vậy ảnh hưởng trực tiếp đến việc một meter có được tạo trong registry hay không.
+`MeterFilter` lets you control meters before `MeterRegistry` registers and exports them. A filter can accept a meter, deny a meter, or let the next filter decide. The three outcomes `ACCEPT`, `DENY`, and `NEUTRAL` therefore directly affect whether a meter is created in the registry.
 
-Điểm cần phân biệt là **meter được chấp nhận** không đồng nghĩa với **meter đã ghi nhận observation** hoặc **backend đã nhận dữ liệu**. `ACCEPT` chỉ cho phép meter được đăng ký; ứng dụng vẫn phải cập nhật meter hoặc cung cấp nguồn dữ liệu hợp lệ, exporter phải xuất dữ liệu và backend phải thu thập được nó. Ngược lại, `DENY` khiến meter bị từ chối và các thao tác ghi qua meter trả về thường trở thành no-op.
+An important distinction is that an **accepted meter** is not synonymous with a **meter that has recorded observations** or a **backend that has received data**. `ACCEPT` only allows the meter to be registered; the application must still update the meter or provide a valid data source, the exporter must export the data, and the backend must ingest it. Conversely, `DENY` causes the meter to be rejected, and recording operations on the returned meter typically become no-ops.
 
-## Ba kết quả quyết định của MeterFilter
+## The Three Decision Outcomes of MeterFilter
 
-Khi registry đánh giá một meter, phương thức `accept(Meter.Id)` của filter trả về một trong ba giá trị:
+When the registry evaluates a meter, a filter's `accept(Meter.Id)` method returns one of three values:
 
-| Kết quả | Ý nghĩa | Điều gì xảy ra tiếp theo? |
+| Outcome | Meaning | What happens next? |
 |---|---|---|
-| `ACCEPT` | Chấp nhận meter | Kết thúc quá trình đánh giá accept filter cho meter đó; các accept filter tiếp theo không được hỏi |
-| `DENY` | Từ chối meter | Dừng đánh giá và không đăng ký meter vào registry |
-| `NEUTRAL` | Chưa đưa ra quyết định | Tiếp tục hỏi filter tiếp theo; nếu tất cả đều neutral, registry mặc định chấp nhận meter |
+| `ACCEPT` | Accept the meter | Ends accept-filter evaluation for that meter; subsequent accept filters are not consulted |
+| `DENY` | Deny the meter | Stops evaluation and does not register the meter into the registry |
+| `NEUTRAL` | No decision made yet | Continues asking the next filter; if all are neutral, the registry accepts the meter by default |
 
-Có thể hình dung quá trình như sau:
+You can visualize the process as follows:
 
 ```mermaid
 flowchart TD
-    A[Meter được yêu cầu đăng ký] --> B[Filter thứ nhất]
-    B --> C{Kết quả?}
-    C -->|DENY| D[Từ chối, trả meter no-op]
-    C -->|ACCEPT| E[Chấp nhận, dừng xét accept filter]
-    C -->|NEUTRAL| F[Filter tiếp theo]
-    F --> G{Còn filter?}
-    G -->|Có| B
-    G -->|Không| H[Mặc định chấp nhận]
-    E --> I[Meter được đăng ký]
+    A[Meter requested for registration] --> B[First filter]
+    B --> C{Result?}
+    C -->|DENY| D[Deny, return no-op meter]
+    C -->|ACCEPT| E[Accept, stop checking accept filters]
+    C -->|NEUTRAL| F[Next filter]
+    F --> G{More filters?}
+    G -->|Yes| B
+    G -->|No| H[Accept by default]
+    E --> I[Meter is registered]
     H --> I
 ```
 
-`NEUTRAL` không có nghĩa là bỏ qua meter hay từ chối meter. Nó chỉ có nghĩa filter hiện tại không quyết định. Đây là kết quả phù hợp cho filter chỉ quản lý một nhóm tên hoặc một điều kiện cụ thể, để các meter còn lại được đánh giá bởi filter khác.
+`NEUTRAL` does not mean ignoring the meter or denying the meter. It simply means the current filter is not making a decision. This is the right outcome for a filter that only governs a specific name group or condition, allowing remaining meters to be evaluated by other filters.
 
-## Dùng filter dựng sẵn
+## Using Built-in Filters
 
-Micrometer cung cấp một số factory method để tạo filter thông dụng:
+Micrometer provides several factory methods for creating common filters:
 
 ```java
 import io.micrometer.core.instrument.config.MeterFilter;
@@ -49,13 +49,13 @@ MeterFilter acceptBillingMeters = MeterFilter.accept(id ->
         id.getName().startsWith("billing."));
 ```
 
-`accept()` luôn trả về `ACCEPT`; `deny()` luôn trả về `DENY`. Các biến thể nhận predicate chỉ đưa ra quyết định khi predicate khớp: `accept(predicate)` trả `ACCEPT` khi đúng và `NEUTRAL` khi sai; `deny(predicate)` trả `DENY` khi đúng và `NEUTRAL` khi sai.
+`accept()` always returns `ACCEPT`; `deny()` always returns `DENY`. Variants accepting a predicate only make a decision when the predicate matches: `accept(predicate)` returns `ACCEPT` when true and `NEUTRAL` when false; `deny(predicate)` returns `DENY` when true and `NEUTRAL` when false.
 
-Trong ví dụ, `denyNameStartsWith("debug.")` từ chối các meter có tên bắt đầu bằng `debug.`. Những meter khác tiếp tục được đánh giá. `acceptBillingMeters` chấp nhận meter thuộc nhóm `billing.` và kết thúc chuỗi quyết định accept filter cho các meter đó.
+In the example, `denyNameStartsWith("debug.")` denies meters whose names start with `debug.`. Other meters continue to be evaluated. `acceptBillingMeters` accepts meters in the `billing.` group and ends the accept-filter decision chain for those meters.
 
-## Đăng ký filter và thứ tự đánh giá
+## Registering Filters and Evaluation Order
 
-Filter được thêm vào cấu hình của registry bằng `registry.config().meterFilter(...)`. Ví dụ, từ chối meter debug trước, rồi chấp nhận nhóm billing:
+Filters are added to the registry configuration with `registry.config().meterFilter(...)`. For example, denying debug meters first, then accepting the billing group:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -71,9 +71,9 @@ public class MetricsConfiguration {
 }
 ```
 
-Các accept filter được xét theo thứ tự thêm vào registry. Khi một filter trả `ACCEPT` hoặc `DENY`, quyết định đã kết thúc; chỉ `NEUTRAL` mới cho phép đi tiếp. Vì vậy, filter từ chối những meter cần loại bỏ nên được đặt trước một filter chấp nhận rộng.
+Accept filters are evaluated in the order they are added to the registry. Once a filter returns `ACCEPT` or `DENY`, the decision is final; only `NEUTRAL` allows evaluation to proceed. Therefore, filters that deny unwanted meters should be placed before broad acceptance filters.
 
-Ví dụ sau có thể làm mất tác dụng của giới hạn được thêm sau:
+The following example can render a later limit ineffective:
 
 ```java
 registry.config()
@@ -81,9 +81,9 @@ registry.config()
         .meterFilter(MeterFilter.maximumAllowableMetrics(500));
 ```
 
-Filter `accept()` đầu tiên chấp nhận mọi meter và kết thúc quá trình đánh giá accept filter. Filter giới hạn số meter phía sau không còn cơ hội từ chối chúng. Nếu cần kết hợp filter từ chối, giới hạn và chấp nhận có điều kiện, hãy sắp xếp thứ tự có chủ đích; tránh `accept()` toàn cục trừ khi thực sự muốn bỏ qua các quyết định accept filter tiếp theo.
+The first `accept()` filter accepts every meter and ends accept-filter evaluation. The meter-count limit filter after it never gets a chance to deny them. If you need to combine deny filters, limits, and conditional acceptance, order them deliberately; avoid a global `accept()` unless you truly intend to bypass subsequent accept-filter decisions.
 
-Trong ứng dụng Spring Boot, có thể khai báo `MeterFilter` dưới dạng bean để auto-configuration áp dụng cho registry phù hợp:
+In a Spring Boot application, you can declare `MeterFilter` as a bean so auto-configuration applies it to the appropriate registry:
 
 ```java
 import io.micrometer.core.instrument.config.MeterFilter;
@@ -99,13 +99,13 @@ public class MetricsFilterConfiguration {
 }
 ```
 
-Đặt filter trong giai đoạn cấu hình registry, trước khi các binder hoặc bean nghiệp vụ đăng ký meter. Thêm filter sau khi meter đã được đăng ký không tự đánh giá lại hay xóa những meter hiện có; filter được áp dụng khi registry xử lý đăng ký meter.
+Place filters during the registry configuration phase, before binders or business beans register meters. Adding a filter after meters are already registered does not automatically re-evaluate or remove existing meters; filters are applied when the registry handles meter registration.
 
-## DENY và meter không ghi nhận dữ liệu
+## DENY and Meters That Do Not Record Data
 
-Khi filter trả `DENY`, registry không đăng ký meter đó như một meter hoạt động. API đăng ký vẫn có thể trả về một meter no-op để mã ứng dụng tiếp tục gọi `increment()`, `record(...)` hoặc các phương thức tương ứng mà không cần kiểm tra kết quả từ chối ở mọi nơi. Các thao tác trên no-op meter không tạo số liệu trong registry và không được xuất tới backend.
+When a filter returns `DENY`, the registry does not register that meter as an active meter. The registration API may still return a no-op meter so application code can keep calling `increment()`, `record(...)`, or corresponding methods without checking for denial everywhere. Operations on a no-op meter produce no metrics in the registry and are not exported to the backend.
 
-Ví dụ:
+Example:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -126,13 +126,13 @@ assertThat(registry.find("debug.events").counter()).isNull();
 registry.close();
 ```
 
-Counter trả về vẫn có thể được gọi, nhưng nó không lưu giá trị. `registry.find(...)` không tìm thấy meter đã đăng ký. Đây là hành vi có chủ đích của filter, không phải lỗi của `Counter.increment()`.
+The returned Counter can still be called, but it does not store values. `registry.find(...)` finds no registered meter. This is intentional filter behavior, not a bug in `Counter.increment()`.
 
-Không nên dùng `DENY` chỉ để che một metric đang có giá trị bất thường nếu đội vận hành vẫn cần điều tra nó. Từ chối meter làm mất dữ liệu ở nguồn instrumentation. Nếu chỉ muốn bỏ một số tag hoặc đổi tên meter, hãy xem xét các filter mapping tương ứng thay vì từ chối toàn bộ meter.
+Do not use `DENY` just to hide a metric with abnormal values if operations still need to investigate it. Denying a meter drops data at the instrumentation source. If you only want to drop certain tags or rename the meter, consider the corresponding mapping filters instead of denying the whole meter.
 
-## NEUTRAL không làm mất dữ liệu
+## NEUTRAL Does Not Drop Data
 
-Một filter có thể chỉ quan tâm đến một nhóm meter. Với các meter ngoài nhóm đó, trả `NEUTRAL` để registry tiếp tục đánh giá:
+A filter may only care about one group of meters. For meters outside that group, return `NEUTRAL` so the registry continues evaluating:
 
 ```java
 import io.micrometer.core.instrument.Meter;
@@ -150,26 +150,26 @@ MeterFilter applicationFilter = new MeterFilter() {
 };
 ```
 
-Filter trên chỉ từ chối meter debug nội bộ. Với meter khác, nó không quyết định; nếu không có filter tiếp theo từ chối thì registry mặc định chấp nhận. Trả `NEUTRAL` là cách an toàn để filter chuyên biệt không vô tình chặn toàn bộ metric còn lại.
+The filter above only denies internal debug meters. For other meters, it makes no decision; if no subsequent filter denies them, the registry accepts them by default. Returning `NEUTRAL` is the safe way for a specialized filter to avoid accidentally blocking all remaining metrics.
 
-Nếu filter trả `ACCEPT` cho một meter, các accept filter sau không được xét cho meter đó. Vì vậy, không dùng `ACCEPT` như cách diễn đạt “filter này không phản đối”; ý nghĩa đó thuộc về `NEUTRAL`.
+If a filter returns `ACCEPT` for a meter, subsequent accept filters are not evaluated for that meter. Therefore, do not use `ACCEPT` as a way of saying "this filter does not object"; that meaning belongs to `NEUTRAL`.
 
-## ACCEPT không đảm bảo có observation
+## ACCEPT Does Not Guarantee Observations
 
-`ACCEPT` chỉ xác nhận meter được phép đăng ký. Meter có thể vẫn không ghi nhận dữ liệu vì những nguyên nhân khác:
+`ACCEPT` only confirms that a meter is allowed to be registered. A meter may still record no data for other reasons:
 
-1. Mã nghiệp vụ chưa đi qua nhánh gọi `increment()` hoặc `record(...)`.
-2. Tác vụ chưa chạy hoặc chưa hoàn tất nên Timer chưa có observation.
-3. Function meter đọc một nguồn tích lũy chưa thay đổi.
-4. Gauge phản ánh giá trị hiện tại bằng 0 hoặc đối tượng nguồn không còn hợp lệ.
-5. Meter được đăng ký nhưng exporter chưa được cấu hình, endpoint chưa được scrape hoặc backend loại bỏ dữ liệu ở bước ingest.
-6. Dashboard truy vấn sai tên metric, tag, đơn vị hoặc cửa sổ thời gian.
+1. Business code has not executed the branch calling `increment()` or `record(...)`.
+2. The task has not run or has not completed yet, so a Timer has no observations.
+3. A function meter reads a cumulative source that has not changed.
+4. A Gauge reflects a current value of 0, or its source object is no longer valid.
+5. The meter is registered, but the exporter is not configured, the endpoint is not scraped, or the backend drops data during ingestion.
+6. The dashboard queries the wrong metric name, tag, unit, or time window.
 
-Do đó, khi thấy metric bằng 0 hoặc không xuất hiện, hãy phân biệt ba trạng thái: meter bị filter từ chối; meter đã đăng ký nhưng chưa có observation có giá trị; và meter có dữ liệu trong registry nhưng chưa đến được backend.
+Therefore, when seeing a metric at 0 or missing, distinguish three states: the meter was denied by a filter; the meter is registered but has no non-zero/recorded observations yet; and the meter has data in the registry but has not reached the backend.
 
-## Phân biệt meter bị từ chối với meter chưa được cập nhật
+## Distinguishing a Denied Meter from an Unupdated Meter
 
-Có thể kiểm tra registry trong JVM để thu hẹp nguyên nhân:
+You can inspect the registry inside the JVM to narrow down the cause:
 
 ```java
 Counter counter = registry.find("orders.created")
@@ -177,23 +177,23 @@ Counter counter = registry.find("orders.created")
         .counter();
 
 if (counter == null) {
-    // Không tìm thấy meter có tên và tag này trong registry.
+    // No meter with this name and tag found in the registry.
 } else if (counter.count() == 0.0) {
-    // Meter tồn tại nhưng chưa ghi nhận lần tăng nào.
+    // Meter exists but has not recorded any increments yet.
 } else {
-    // Meter có số liệu tích lũy trong tiến trình hiện tại.
+    // Meter has accumulated data in the current process.
 }
 ```
 
-`find(...)` trả về meter phù hợp với tên và tag đã chỉ định, hoặc `null` nếu không có meter tương ứng trong registry. Kết quả `null` có thể do filter từ chối, code chưa đăng ký meter, hoặc tên/tag không khớp. Không nên kết luận ngay rằng `DENY` là nguyên nhân duy nhất.
+`find(...)` returns a meter matching the specified name and tags, or `null` if no corresponding meter exists in the registry. A `null` result can be caused by a filter denial, code not registering the meter yet, or a mismatched name/tag. Do not immediately conclude that `DENY` is the only cause.
 
-Nếu meter tồn tại nhưng count bằng 0, hãy kiểm tra điểm gọi `increment()`, điều kiện nghiệp vụ, retry, transaction và vòng đời tác vụ. Với Timer, kiểm tra `count()` thay vì chỉ xem `totalTime()`: timer chưa có observation thường có cả count và tổng thời gian bằng 0.
+If the meter exists but count is 0, check the `increment()` call site, business conditions, retries, transactions, and task lifecycle. For a Timer, check `count()` rather than only looking at `totalTime()`: a timer with no observations usually has both count and total time equal to 0.
 
-Nếu meter có số liệu trong registry nhưng backend không thấy, kiểm tra endpoint exposition, cấu hình exporter, scrape target, relabel/filter ở backend và tên metric sau khi chuẩn hóa.
+If the meter has data in the registry but the backend does not show it, check the exposition endpoint, exporter configuration, scrape targets, backend relabeling/filtering, and metric name after normalization.
 
-## Kết hợp quyết định với giới hạn cardinality
+## Combining Decisions with Cardinality Limits
 
-MeterFilter thường được dùng cùng các giới hạn số meter và số giá trị tag:
+MeterFilter is often used alongside limits on meter counts and tag values:
 
 ```java
 registry.config()
@@ -206,15 +206,15 @@ registry.config()
                 MeterFilter.deny()));
 ```
 
-Ví dụ từ chối meter debug, giới hạn số meter được chấp nhận và giới hạn tối đa 100 giá trị tag `uri` cho meter `http.server.requests`. Khi vượt giới hạn tag, filter cuối cùng từ chối meter mới có giá trị tag vượt ngưỡng. Những meter đã đăng ký trước khi đạt ngưỡng vẫn tồn tại.
+The example denies debug meters, caps accepted meters, and caps `uri` tag values at 100 for the `http.server.requests` meter. When the tag limit is exceeded, the last filter denies new meters whose tag values exceed the threshold. Meters already registered before reaching the threshold continue to exist.
 
-Các giới hạn này bảo vệ registry khỏi số meter hoặc tổ hợp tag tăng quá mức. Chúng không thay thế thiết kế tag có cardinality thấp. Nếu một metric tạo hàng trăm giá trị route hợp lệ nhưng không cần thiết, hãy chuẩn hóa route về template trước khi đăng ký meter.
+These limits protect the registry from excessive growth in meters or tag combinations. They do not replace low-cardinality tag design. If a metric produces hundreds of valid but unnecessary route values, normalize routes to templates before registering the meter.
 
-Chú ý thứ tự: không đặt filter `accept()` toàn cục trước các filter giới hạn. Với filter chấp nhận có điều kiện, đặt các filter từ chối và giới hạn quan trọng trước filter có thể trả `ACCEPT`.
+Pay attention to order: do not place a global `accept()` filter before limiting filters. For conditional acceptance filters, place important deny and limiting filters before filters that can return `ACCEPT`.
 
-## Kiểm thử ACCEPT, DENY và NEUTRAL
+## Testing ACCEPT, DENY, and NEUTRAL
 
-Unit test có thể dùng `SimpleMeterRegistry` để xác nhận kết quả quyết định:
+Unit tests can use `SimpleMeterRegistry` to verify decision outcomes:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -271,31 +271,31 @@ class MeterFilterTest {
 }
 ```
 
-Ba test minh họa ba trường hợp: `DENY` khiến meter không được đăng ký; `NEUTRAL` cho phép filter tiếp theo quyết định và cuối cùng được mặc định chấp nhận; `ACCEPT` kết thúc chuỗi accept filter nên filter từ chối thêm sau nó không được gọi. Trong test của dự án, có thể bổ sung trường hợp filter trả `DENY` sau một hoặc nhiều `NEUTRAL` để xác nhận quyết định từ chối được áp dụng.
+The three tests illustrate the three cases: `DENY` prevents the meter from being registered; `NEUTRAL` lets subsequent filters decide and defaults to acceptance; `ACCEPT` terminates the accept-filter chain so deny filters added after it are not called. In project tests, you can add a case where a filter returns `DENY` after one or more `NEUTRAL` results to confirm the deny decision is applied.
 
-## Lỗi thường gặp
+## Common Pitfalls
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Cause | How to Check |
 |---|---|---|
-| Metric không xuất hiện trong registry | Một filter trả `DENY`, meter chưa được đăng ký hoặc tên/tag truy vấn sai | Kiểm tra filter, `registry.find(...)` và định danh meter |
-| Gọi `increment()` nhưng count vẫn bằng 0 | API trả về no-op meter do bị từ chối | Kiểm tra filter `DENY` và meter có xuất hiện trong registry không |
-| Filter từ chối không có tác dụng | Filter `ACCEPT` rộng hơn được thêm trước và kết thúc đánh giá | Sắp xếp filter từ chối trước filter chấp nhận |
-| `NEUTRAL` bị hiểu là từ chối | Nhầm nghĩa “không quyết định” với “deny” | Nhớ rằng tất cả neutral thì registry mặc định chấp nhận |
-| ACCEPT nhưng backend không có dữ liệu | Chưa có observation hoặc exporter/backend chưa nhận | Kiểm tra lần ghi nhận, exposition, scrape và ingest |
-| Thêm filter nhưng meter cũ vẫn xuất | Filter không áp dụng hồi tố cho meter đã đăng ký | Cấu hình filter trước khi binder và bean tạo meter |
-| Một số meter biến mất sau khi chạm giới hạn | `maximumAllowableMetrics` hoặc `maximumAllowableTags` từ chối meter mới | Theo dõi giới hạn và chuẩn hóa tag |
+| Metric does not appear in registry | A filter returned `DENY`, meter was not registered, or query name/tag is wrong | Check filters, `registry.find(...)`, and meter identifier |
+| `increment()` is called but count stays 0 | API returned a no-op meter due to denial | Check `DENY` filters and whether the meter appears in the registry |
+| Deny filter has no effect | A broader `ACCEPT` filter was added earlier and ended evaluation | Order deny filters before accept filters |
+| `NEUTRAL` interpreted as deny | Confusing "no decision" with "deny" | Remember that if all return neutral, the registry accepts by default |
+| ACCEPT but backend has no data | No observations yet, or exporter/backend has not received it | Check recording calls, exposition, scrape, and ingestion |
+| Filter added but old meters still exported | Filters do not apply retroactively to already-registered meters | Configure filters before binders and beans create meters |
+| Some meters disappear after hitting a limit | `maximumAllowableMetrics` or `maximumAllowableTags` denied new meters | Monitor limits and normalize tags |
 
-## Checklist triển khai
+## Implementation Checklist
 
-- [ ] Mỗi filter có phạm vi rõ ràng và chỉ quyết định cho nhóm meter nó quản lý.
-- [ ] Dùng `NEUTRAL` khi filter không có ý kiến; không dùng `ACCEPT` thay cho neutral.
-- [ ] Đặt filter từ chối và giới hạn trước filter có thể trả `ACCEPT`.
-- [ ] Hiểu rằng `ACCEPT` chỉ cho phép đăng ký meter, không tạo observation.
-- [ ] Hiểu rằng `DENY` có thể trả về no-op meter và không xuất dữ liệu.
-- [ ] Cấu hình filter trước khi các meter được đăng ký.
-- [ ] Kiểm tra meter bằng `registry.find(...)` và giá trị count/measurement trong JVM.
-- [ ] Kiểm tra riêng endpoint exporter và dữ liệu ở backend.
-- [ ] Kiểm thử các nhánh ACCEPT, DENY, NEUTRAL và thứ tự filter.
-- [ ] Theo dõi giới hạn meter/tag để tránh mất metric quan trọng do cardinality.
+- [ ] Each filter has a clear scope and only decides for the group of meters it governs.
+- [ ] Return `NEUTRAL` when the filter has no opinion; do not use `ACCEPT` in place of neutral.
+- [ ] Place deny and limiting filters before filters that can return `ACCEPT`.
+- [ ] Understand that `ACCEPT` only allows meter registration, not observation creation.
+- [ ] Understand that `DENY` can return a no-op meter and export no data.
+- [ ] Configure filters before meters are registered.
+- [ ] Inspect meters with `registry.find(...)` and check count/measurement values in the JVM.
+- [ ] Separately verify the exporter endpoint and data in the backend.
+- [ ] Test ACCEPT, DENY, NEUTRAL branches and filter ordering.
+- [ ] Monitor meter/tag limits to avoid losing critical metrics due to cardinality.
 
-`ACCEPT`, `DENY` và `NEUTRAL` là các quyết định về việc đăng ký meter. `ACCEPT` chấp nhận và kết thúc đánh giá, `DENY` loại meter khỏi registry, còn `NEUTRAL` chuyển quyền quyết định cho filter tiếp theo. Khi meter không có dữ liệu, cần xác định nó đã bị từ chối, chưa được cập nhật hay chưa được exporter/backend thu thập trước khi thay đổi instrumentation.
+`ACCEPT`, `DENY`, and `NEUTRAL` are decisions about meter registration. `ACCEPT` accepts and ends evaluation, `DENY` excludes the meter from the registry, and `NEUTRAL` delegates the decision to the next filter. When a meter has no data, determine whether it was denied, has not been updated, or has not been collected by the exporter/backend before changing instrumentation.

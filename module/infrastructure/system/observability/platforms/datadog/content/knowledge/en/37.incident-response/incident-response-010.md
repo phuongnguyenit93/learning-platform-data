@@ -1,153 +1,153 @@
-# Workflow Automation cho tác vụ lặp lại với quyền được kiểm soát
+# Workflow Automation for repeatable tasks with controlled permissions
 
-Trong lúc ứng phó sự cố, nhiều thao tác thường lặp lại: lấy thông tin service, mở cửa sổ metrics, tìm log liên quan, gom bằng chứng, ghi kết quả vào incident hoặc thực hiện một bước giảm tác động đã có runbook.
+During incident response, many tasks repeat: fetching service metadata, opening metric windows, searching related logs, gathering evidence, posting findings to incidents, or running a runbook-defined mitigation step.
 
-Workflow Automation giúp chuẩn hóa chuỗi thao tác đó. Giá trị của tự động hóa không chỉ là giảm số lần bấm. Một workflow cần xác định rõ khi nào được chạy, chạy dưới danh tính nào, được tác động đến đâu và bằng chứng nào xác nhận kết quả.
+Workflow Automation standardizes that sequence. Automation's value is not merely fewer clicks. A workflow must specify clearly when it runs, under which identity it runs, what it can touch, and which evidence confirms results.
 
-Bài học này trình bày cách thiết kế tác vụ lặp lại trong Datadog với phạm vi quyền có thể kiểm tra. Hai tình huống xuyên suốt là thu thập bằng chứng cho incident và đề xuất tăng số worker trong một giới hạn đã định. Các tên tài nguyên, ngưỡng và đoạn mô tả cấu hình dưới đây là ví dụ học tập; chúng không phải bản workflow có thể nhập và chạy trực tiếp.
+This lesson covers designing repeatable tasks in Datadog with auditable permission boundaries. Two running scenarios are gathering evidence for an incident and proposing a worker-count increase within fixed limits. Resource names, thresholds, and config snippets below are study examples; they are not ready-to-import runnable workflows.
 
-## 1. Chọn tác vụ có đầu vào và kết quả rõ
+## 1. Pick tasks with clear inputs and outcomes
 
-Một quy trình phù hợp để tự động hóa thường có:
+A workflow-ready procedure usually has:
 
-- Đầu vào xác định được từ monitor, incident hoặc người chạy.
-- Các bước đã được hiểu qua runbook.
-- Điều kiện trước khi thực hiện có thể kiểm tra.
-- Kết quả đầu ra có thể xác nhận.
-- Phạm vi hệ thống đích có thể giới hạn.
-- Cách xử lý lỗi và chuyển người tiếp nhận rõ ràng.
+- Inputs identifiable from a monitor, incident, or operator.
+- Steps already understood via a runbook.
+- Verifiable preconditions before execution.
+- Confirmable outputs.
+- Boundable target system scope.
+- Clear error handling and escalation to human owners.
 
-So sánh các ví dụ:
+Comparing examples:
 
-| Tác vụ | Phù hợp để bắt đầu? | Điều phải làm rõ |
-| --- | --- | --- |
-| Lấy metrics trong cửa sổ quanh cảnh báo | Có, nếu query và phạm vi rõ | Service, env, time range |
-| Tạo bản tổng hợp bằng chứng vào incident đã chọn | Có, với quyền ghi phù hợp | Incident đích và chống ghi trùng |
-| Mở một yêu cầu thay đổi theo mẫu | Có, nếu quy trình đã xác định | Đối tượng và người tiếp nhận |
-| Tăng worker theo một bước đã có runbook | Cần kiểm soát thêm | Phạm vi, giới hạn, trạng thái hiện tại, xác minh |
-| “Tự sửa mọi lỗi production” | Chưa đủ cụ thể | Thiếu tiêu chí chọn hành động và giới hạn |
-| Phát lại toàn bộ đơn hàng lỗi | Chưa phù hợp nếu chưa rõ ngữ nghĩa | Tính lặp an toàn và tác dụng nghiệp vụ |
+| Task | Good starting point? | What needs clarifying |
+|---|---|---|
+| Fetch metrics around an alert window | Yes, if query and scope are explicit | Service, env, time range |
+| Post evidence summary into chosen incident | Yes, with right write permissions | Target incident and deduplication |
+| Open a templated change request | Yes, if workflow is defined | Target and intake owner |
+| Scale workers per runbook step | Needs extra guardrails | Scope, limits, current state, verification |
+| "Auto-fix all production errors" | Too vague | Missing action criteria and boundaries |
+| Replay all failed orders | Unsuitable without clear semantics | Idempotency and business side effects |
 
-Đừng bắt đầu bằng một danh sách action thật dài. Viết trước một câu:
+Do not start with a huge action list. Write one sentence first:
 
-> Khi incident của service được chọn được khai báo, thu thập bộ bằng chứng đã xác định trong cửa sổ cố định và ghi một bản tổng hợp vào đúng incident.
+> When an incident for the selected service is declared, gather the defined evidence set over a fixed window and post one summary into that exact incident.
 
-Câu này đã nêu trigger, phạm vi, hành vi và kết quả. Nó giúp quyết định quyền cần cấp cho từng bước.
+That sentence states trigger, scope, behavior, and outcome. It guides deciding permissions for each step.
 
-## 2. Phân biệt workflow, action, trigger và connection
+## 2. Distinguish workflow, action, trigger, and connection
 
-Trong bài học:
+In this lesson:
 
-| Khái niệm | Vai trò |
-| --- | --- |
-| Workflow | Toàn bộ luồng xử lý |
-| Trigger | Sự kiện hoặc thao tác bắt đầu một lần chạy |
-| Action | Một thao tác trong luồng |
-| Input | Dữ liệu được đưa vào lần chạy |
-| Output | Dữ liệu hoặc kết quả của bước/lần chạy |
-| Connection | Cấu hình xác thực để action truy cập hệ thống liên quan |
-| Run | Một lần thực thi cụ thể |
+| Concept | Role |
+|---|---|
+| Workflow | The end-to-end execution flow |
+| Trigger | Event or manual action starting a run |
+| Action | A single operation within the flow |
+| Input | Data passed into the run |
+| Output | Data or result from a step or run |
+| Connection | Auth config allowing actions to access target systems |
+| Run | One specific execution instance |
 
-Datadog cung cấp Action Catalog cho các thao tác dùng trong Workflow Automation và App Builder. Chọn action theo hệ thống và thao tác cần làm; tên trường và yêu cầu xác thực phụ thuộc action cụ thể. [Action Catalog](https://docs.datadoghq.com/actions/actions_catalog/).
+Datadog provides the Action Catalog for operations in Workflow Automation and App Builder. Pick actions by system and operation; field names and auth requirements depend on each action. [Action Catalog](https://docs.datadoghq.com/actions/actions_catalog/)
 
-Không nên coi mọi action mang tên “get” là đủ an toàn hoặc mọi action mang tên “update” có cùng mức tác động. Đọc đối tượng đích, dữ liệu trả về và side effect thực tế.
+Do not assume every action named "get" is harmless or every action named "update" carries equal impact. Read the target object, returned payload, and real side effects.
 
-Ví dụ, bước tìm log chủ yếu đọc dữ liệu nhưng có thể đưa nội dung nhạy cảm vào output. Bước ghi note không thay đổi hạ tầng nhưng vẫn thay đổi hồ sơ incident. Bước gọi HTTP nội bộ có thể làm bất kỳ việc gì mà endpoint đó hỗ trợ.
+For instance, log search mostly reads yet can expose sensitive contents in outputs. Posting a note leaves infrastructure untouched yet alters the incident record. Calling an internal HTTP endpoint can do anything that endpoint supports.
 
-## 3. Vẽ chuỗi quyền của một lần chạy
+## 3. Map the permission chain of a single run
 
-Một mô hình hữu ích:
+A helpful model:
 
 ```mermaid
 flowchart LR
-    A[Người hoặc sự kiện kích hoạt] --> B[Quyền dùng workflow]
-    B --> C[Danh tính Run as]
-    C --> D[Quyền truy cập connection hoặc tài nguyên]
-    D --> E[Credentials tại hệ thống đích]
-    E --> F[Thao tác trên tài nguyên cụ thể]
-    F --> G[Xác minh và ghi kết quả]
+    A[Triggering user or event] --> B[Permission to run workflow]
+    B --> C[Run-as identity]
+    C --> D[Connection or resource access rights]
+    D --> E[Credentials at target system]
+    E --> F[Action on specific resource]
+    F --> G[Verify and record result]
 ```
 
-Không phải tất cả các khối đều dùng cùng một danh tính. Người bấm Run có thể khác danh tính workflow sử dụng; credentials của một connection đến cloud hoặc API nội bộ cũng có phạm vi riêng.
+Not every box uses the same identity. The person clicking Run can differ from the workflow's execution identity; credentials inside a connection to a cloud or internal API also carry their own scope.
 
-Do đó, với mỗi luồng cần trả lời ba câu hỏi tách biệt:
+Therefore answer three separate questions for each flow:
 
-1. Ai được khởi chạy hoặc sửa workflow?
-2. Lần chạy dùng danh tính Datadog nào?
-3. Hệ thống đích nhận credentials nào và cho phép làm gì?
+1. Who can trigger or edit the workflow?
+2. Which Datadog identity does the run use?
+3. Which credentials does the target system receive, and what do they allow?
 
-Một lỗi phổ biến là chỉ kiểm tra câu đầu. Quyền bấm Run có thể trở thành quyền sử dụng một quy trình được ủy quyền mạnh hơn quyền trực tiếp của người bấm.
+A common mistake is checking only the first question. Permission to click Run can turn into permission to execute a workflow holding much broader authority than the caller holds directly.
 
-Một lỗi khác là cấp quyền rất hẹp trong Datadog nhưng dùng connection có quyền rộng ở hệ thống đích. Bộ lọc trong canvas không thay thế được chính sách thực thi của hệ thống đó.
+Another mistake is setting tight Datadog permissions while pointing to an over-privileged connection at the target system. Canvas filters do not replace enforcement policies on the target system itself.
 
-## 4. Hiểu Run as và quyền trên tài sản workflow
+## 4. Understand Run as and permissions on workflow assets
 
-Datadog hỗ trợ Run as Owner, Initiator hoặc Service Account. Initiator dùng danh tính người kích hoạt và cần trigger có end user; Owner và Service Account dùng danh tính cố định tương ứng. Run as được chọn trong Settings → Edit permissions. Workflow có quyền Viewer, Runner, Editor; connection có Viewer, Resolver, Editor. Resolve bao gồm lấy connection và secret liên quan. Với service account, tài liệu nêu cần `workflows_run`, `connections_resolve` và Resolver trên connection dùng tới. [Access and Authentication](https://docs.datadoghq.com/actions/workflows/access_and_auth/).
+Datadog supports Run as Owner, Initiator, or Service Account. Initiator uses the caller's identity and requires triggers with an end user; Owner and Service Account use those respective fixed identities. Run as is chosen under Settings → Edit permissions. Workflows have Viewer, Runner, Editor permissions; connections have Viewer, Resolver, Editor. Resolve includes fetching the connection and related secrets. For service accounts, docs state `workflows_run`, `connections_resolve`, and Resolver on used connections are required. [Access and Authentication](https://docs.datadoghq.com/actions/workflows/access_and_auth/)
 
-Từ mô hình này, chọn danh tính theo nhu cầu của tác vụ:
+From this model, choose identities to fit task needs:
 
-| Nhu cầu thiết kế | Lựa chọn cần xem xét | Điều cần kiểm tra trong môi trường thật |
-| --- | --- | --- |
-| Chạy thủ công theo quyền cá nhân | Initiator | Trigger hỗ trợ, tài nguyên và connection người đó được dùng |
-| Tác vụ chung của đội, chạy ổn định khi thay người | Service account dành riêng | Vai trò và credentials đúng phạm vi |
-| Thử nghiệm tác vụ dưới quyền tác giả | Owner nếu phù hợp | Có vô tình dùng quyền rộng hơn dự kiến không? |
-| Chạy từ sự kiện không gắn người dùng | Danh tính phù hợp trigger | Không mặc định có initiator là người dùng |
+| Design need | Option to consider | What to verify in live env |
+|---|---|---|
+| Manual run using personal rights | Initiator | Supported trigger, resources and connections the user may access |
+| Shared team task, stable across staff changes | Dedicated service account | Appropriately scoped roles and credentials |
+| Testing task under author's rights | Owner if fitting | Could it accidentally use broader rights than intended? |
+| Event-triggered run without user | Trigger-compatible identity | Do not assume a human initiator exists |
 
-Bảng là hướng dẫn lựa chọn, không phải quy tắc bắt buộc cho mọi workflow.
+This table guides selection, not a mandatory rule for all workflows.
 
-Đặc biệt, Initiator không tự biến một request tới API ngoài thành request bằng tài khoản cá nhân của người đó. Cần đọc connection và cách action xác thực tại hệ thống đích. Nếu nhiều người dùng cùng một connection được phép, bên ngoài có thể vẫn thấy cùng một tài khoản kỹ thuật.
+Notably, Initiator does not automatically turn an external API call into a request authenticated as that person's personal account. Check the connection and how the action authenticates at the target system. If multiple people share one permitted connection, the target may still see the same service identity.
 
-Với Owner hoặc service account, việc ủy quyền cho người chạy phải được hiểu là khả năng chạy đúng quy trình đã công bố, trong phạm vi đầu vào được kiểm soát. Nó không nên trở thành một đường gọi API tùy ý.
+With Owner or service accounts, authorizing runners must mean letting them run a published procedure within controlled input bounds—never becoming an arbitrary API proxy.
 
-## 5. Thiết kế quyền dựa trên danh sách thao tác
+## 5. Design permissions from an action inventory
 
-Trước khi cấp quyền, lập bảng cho workflow thu thập bằng chứng:
+Before granting permissions, tabulate the evidence-gathering workflow:
 
-| Bước | Thao tác cần thiết | Đích | Quyền không cần cho bước này |
-| --- | --- | --- | --- |
-| Đọc incident | Lấy ngữ cảnh incident | Incident được xác định | Sửa mọi thuộc tính incident |
-| Lấy metrics | Đọc series theo preset | Service và cửa sổ đã chuẩn hóa | Sửa monitor hoặc dashboard |
-| Tìm log | Đọc tập kết quả có giới hạn | Nguồn log liên quan | Thay đổi pipeline hoặc retention |
-| Lấy thông tin triển khai | Đọc metadata | Nguồn triển khai được chọn | Triển khai phiên bản mới |
-| Ghi tổng hợp | Ghi nội dung theo mẫu | Incident hoặc tài liệu đích | Thay đổi hạ tầng |
-| Ghi kết quả chạy | Lưu trạng thái và liên kết | Hồ sơ vận hành | Xuất secret hoặc toàn bộ payload |
+| Step | Needed operation | Target | Permissions NOT needed for step |
+|---|---|---|---|
+| Read incident | Fetch incident context | Identified incident | Edit all incident properties |
+| Fetch metrics | Read preset series | Standardized service and window | Edit monitors or dashboards |
+| Search logs | Read bounded result set | Relevant log source | Alter pipelines or retention |
+| Fetch deploy info | Read metadata | Selected deploy source | Deploy new releases |
+| Write summary | Post templated content | Target incident or doc | Modify infrastructure |
+| Log run outcome | Save status and links | Operations record | Dump secrets or raw payloads |
 
-Đây là mô hình yêu cầu của ví dụ. Tên permission cụ thể phải đối chiếu action, RBAC và hệ thống đích. Không phải mọi nền tảng đều có quyền chi tiết đến từng dòng trong bảng.
+This is an example requirement model. Concrete permission names must be checked against actions, RBAC, and target systems. Not every platform offers granularity matching every row.
 
-Nếu một API chỉ cấp quyền ở phạm vi rộng hơn yêu cầu, ghi rõ giới hạn đó. Có thể cần tách connection, tách môi trường, dùng một endpoint trung gian có kiểm tra phạm vi hoặc chọn cách triển khai khác. Không ghi “đã giới hạn theo incident” chỉ vì query có incident ID nếu hệ thống quyền thực tế không bảo đảm điều đó.
+If an API only grants broader permissions than desired, record that limitation. You may need separate connections, separate environments, a scoped intermediary endpoint, or a different design. Never claim "scoped to incident" just because a query passes an incident ID if permissions do not enforce it.
 
-Quyền sửa workflow cũng cần được xem là quyền quan trọng. Người sửa có thể thay action, connection, điểm nhận dữ liệu hoặc logic kiểm tra. Vì vậy, việc chỉ giới hạn ai được chạy nhưng cho quá nhiều người sửa vẫn không tạo được quy trình có phạm vi ổn định.
+Edit permissions on workflows are also sensitive. Anyone able to edit can swap actions, connections, destinations, or validation logic. Restricting who can run while letting too many edit still fails to keep workflow boundaries stable.
 
-## 6. Tách connection theo mục đích
+## 6. Separate connections by purpose
 
-Connections có thể được dùng khi cần credentials riêng cho action hoặc API tùy chỉnh. Datadog khuyến nghị chỉ cấp quyền cần thiết và dùng connection riêng có phạm vi phù hợp cho các mục đích khác nhau. [Connections](https://docs.datadoghq.com/actions/connections/).
+Connections apply when dedicated credentials are needed for actions or custom APIs. Datadog recommends granting only needed permissions and using separate appropriately scoped connections per purpose. [Connections](https://docs.datadoghq.com/actions/connections/)
 
-Trong tình huống học tập, có thể thiết kế:
+In the study scenario, design:
 
 ```text
 Connection A:
-Đọc telemetry và metadata phục vụ điều tra.
+Read telemetry and metadata for investigation.
 
 Connection B:
-Ghi bản tổng hợp vào công cụ đích đã chọn.
+Write summary entries to chosen target tools.
 
 Connection C:
-Thực hiện một thao tác worker được giới hạn trong môi trường thử nghiệm.
+Execute bounded worker actions in test environment.
 ```
 
-Các tên A, B, C chỉ minh họa sự tách biệt về mục đích. Một action có thể dùng integration credentials thay cho connection riêng; hãy kiểm tra cấu hình thực tế.
+Names A, B, and C illustrate separation of purpose. Some actions use integration credentials instead of standalone connections; inspect actual configurations.
 
-Một connection đọc log không cần quyền scale worker. Một connection dùng để thử nghiệm staging không nên mặc định truy cập production.
+A log-reading connection needs no worker-scaling rights. A staging testing connection should not default to touching production.
 
-Không truyền secret dưới dạng input workflow thông thường hoặc ghi nó vào output để kiểm tra action. Chỉ truyền dữ liệu nghiệp vụ cần thiết; credentials nằm trong cơ chế xác thực phù hợp.
+Never pass secrets via regular workflow inputs or print them into outputs to inspect actions. Pass only needed business inputs; credentials belong inside proper auth mechanisms.
 
-Nếu credentials đổi hoặc hết hiệu lực, workflow cần báo rõ bước nào không thể tiếp tục. Đừng tự chuyển sang một connection quyền rộng hơn chỉ để lần chạy thành công.
+If credentials rotate or expire, the workflow should clearly report which step cannot proceed. Never fall back to a broader-scoped connection just to make a run pass.
 
-## 7. Chuẩn hóa đầu vào trước khi chạm hệ thống đích
+## 7. Validate and normalize inputs before touching targets
 
-Trigger có thể cung cấp dữ liệu, nhưng dữ liệu đó vẫn cần được xác thực. Một trường trong monitor message không trở thành một quyền truy cập chỉ vì workflow nhận được nó.
+Triggers supply data that still needs validation. A field inside a monitor message does not become authorization just because the workflow received it.
 
-Contract đầu vào minh họa:
+Illustrative input contract:
 
 ```json
 {
@@ -161,39 +161,39 @@ Contract đầu vào minh họa:
 }
 ```
 
-Đây là contract do bài học đề xuất, không phải schema API của Datadog.
+This is a lesson-proposed contract, not a Datadog API schema.
 
-Các kiểm tra nên có:
+Checks to include:
 
-| Trường | Kiểm tra thiết kế |
-| --- | --- |
-| Incident ID | Có tồn tại và thuộc luồng công việc dự kiến? |
-| Service | Nằm trong danh sách service workflow phục vụ? |
-| Environment | Giá trị được phép cho phiên bản workflow này? |
-| Region | Nằm trong phạm vi hỗ trợ? |
-| Time range | Hợp lệ, không đảo đầu/cuối, không quá rộng? |
-| Operation | Thuộc danh sách tác vụ đã định, không phải lệnh tùy ý? |
-| Target | Được ánh xạ từ cấu hình tin cậy thay vì URL tự do? |
+| Field | Design check |
+|---|---|
+| Incident ID | Exists and belongs to expected workflow? |
+| Service | On the allowlist of services this workflow serves? |
+| Environment | Permitted value for this workflow version? |
+| Region | Within supported scope? |
+| Time range | Valid, non-inverted, not overly wide? |
+| Operation | In defined task list, not arbitrary command? |
+| Target | Mapped from trusted config rather than freeform URL? |
 
-Nếu đầu vào yêu cầu production trong khi workflow chỉ dành cho staging, kết quả phù hợp là từ chối trước action thay đổi. Không tự sửa thành production connection hoặc bỏ điều kiện vì “incident đang gấp”.
+If an input requests production while the workflow is strictly for staging, reject before any mutating action. Do not switch to a production connection or skip checks because "the incident is urgent."
 
-Datadog có input/output parameters và context variables để truyền dữ liệu giữa các bước. Khi cấu hình, chọn biến từ context thực tế mà editor cung cấp; không tự đoán mọi trigger đều có cùng đường dẫn dữ liệu. [Variables and parameters](https://docs.datadoghq.com/actions/workflows/variables/).
+Datadog supports input/output parameters and context variables to pass data between steps. When configuring, pick variables from the live context shown by the editor; do not assume every trigger shares identical data paths. [Variables and parameters](https://docs.datadoghq.com/actions/workflows/variables/)
 
-## 8. Không để đầu vào trở thành lệnh tùy ý
+## 8. Prevent inputs from becoming arbitrary commands
 
-Một workflow có quyền giới hạn có thể mất giới hạn nếu nhận các input như:
+A bounded workflow loses its bounds if it accepts inputs such as:
 
 ```text
-api_url = URL bất kỳ
-http_method = phương thức bất kỳ
-body = nội dung bất kỳ
-command = lệnh bất kỳ
-connection_name = connection bất kỳ
+api_url = any URL
+http_method = any method
+body = any payload
+command = any command
+connection_name = any connection
 ```
 
-Nếu mục tiêu chỉ là lấy bằng chứng, không cần cho người chạy định nghĩa toàn bộ HTTP request.
+If the goal is gathering evidence, callers do not need to supply full HTTP requests.
 
-Thiết kế tốt hơn là nhận ý định có cấu trúc:
+A better design accepts structured intent:
 
 ```text
 operation = collect_evidence
@@ -202,102 +202,102 @@ environment = staging
 region = region-a
 ```
 
-Sau đó ánh xạ tới target, query preset và connection đã được cấu hình. Giá trị input chỉ chọn trong phạm vi quy trình được thiết kế.
+Then map that to preconfigured targets, preset queries, and connections. Input values only select within the designed workflow bounds.
 
-Tương tự, một nhánh “scale worker” nên nhận số lượng mong muốn có giới hạn hoặc một lựa chọn đã định, thay vì một script được gửi từ monitor.
+Likewise, a "scale worker" branch should accept a bounded desired count or preset choice rather than a script string from a monitor.
 
-Không ghép trực tiếp chuỗi input vào shell command hoặc query nhạy cảm. Nếu cần HTTP nội bộ, endpoint nên kiểm tra lại đối tượng và quyền phía server. Validation trong workflow giúp chuẩn hóa dữ liệu; chính sách tại hệ thống đích giúp thực thi ranh giới quyền.
+Never concatenate raw input strings into shell commands or sensitive queries. For internal HTTP calls, the server endpoint should re-verify target objects and permissions. Workflow validation normalizes inputs; target-system policies enforce permission boundaries.
 
-## 9. Luồng đầu tiên: thu thập bằng chứng tự động
+## 9. First flow: automated evidence collection
 
-Bắt đầu với tác vụ điều tra có đầu ra rõ:
+Start with an investigation task that has clear outputs:
 
 ```mermaid
 flowchart TD
-    A[Incident hoặc yêu cầu thủ công] --> B[Chuẩn hóa đầu vào]
-    B --> C{Phạm vi hợp lệ?}
-    C -->|Không| D[Ghi lý do từ chối]
-    C -->|Có| E[Đọc ngữ cảnh incident]
-    E --> F[Lấy metrics theo preset]
-    F --> G[Tìm log có giới hạn]
-    G --> H[Lấy thay đổi liên quan]
-    H --> I[Tạo bản tổng hợp]
-    I --> J[Ghi vào incident đích]
-    J --> K[Trả run ID và liên kết]
+    A[Incident or manual request] --> B[Normalize inputs]
+    B --> C{Scope valid?}
+    C -->|No| D[Log rejection reason]
+    C -->|Yes| E[Read incident context]
+    E --> F[Fetch preset metrics]
+    F --> G[Search bounded logs]
+    G --> H[Fetch related changes]
+    H --> I[Build summary]
+    I --> J[Write to target incident]
+    J --> K[Return run ID and links]
 ```
 
-Một bản tổng hợp có ích:
+A useful summary:
 
 ```text
 Service: queue-worker
-Môi trường: staging
-Cửa sổ: 10:00–10:15 UTC
+Environment: staging
+Window: 10:00–10:15 UTC
 
-Quan sát:
-- Lượng công việc đến và hoàn tất.
-- Độ dài queue và tuổi tác vụ lâu nhất.
-- Nhóm lỗi đã tìm thấy trong phạm vi truy vấn.
-- Thay đổi gần thời gian triệu chứng, nếu có nguồn dữ liệu.
+Observations:
+- Incoming and completed job rates.
+- Queue depth and oldest task age.
+- Error groups found within query scope.
+- Changes near symptom time, if data source available.
 
-Bằng chứng:
-- Liên kết graph với time range cố định.
-- Liên kết log view đã chọn bộ lọc.
-- Liên kết change cụ thể.
+Evidence:
+- Graph links with fixed time ranges.
+- Log view links with chosen filters.
+- Specific change links.
 
-Giới hạn:
-- Nguồn không có dữ liệu hoặc bước đọc bị lỗi.
-- Chưa kết luận nguyên nhân và chưa thực hiện thay đổi hạ tầng.
+Limitations:
+- Missing data sources or failed read steps.
+- No root cause concluded and no infrastructure changed.
 ```
 
-Nếu bước log thất bại nhưng metrics thành công, bản tổng hợp phải nêu rõ. Không điền “không có lỗi” cho một bước không đọc được dữ liệu.
+If the log step fails while metrics succeed, the summary must state that explicitly. Do not write "no errors" for a step that failed to read data.
 
-Một workflow thu thập bằng chứng vẫn có phần ghi ra incident hoặc tài liệu. Hãy cấp quyền cho phần ghi đó một cách có chủ đích thay vì mô tả toàn bộ workflow là chỉ đọc.
+An evidence-gathering workflow still writes to an incident or doc. Grant that write permission deliberately instead of labeling the whole workflow read-only.
 
-## 10. Chọn trigger theo điểm cần hỗ trợ
+## 10. Choose triggers matching where assistance is needed
 
-Datadog có thể kích hoạt workflow thủ công, từ monitor, dashboard và incident; một workflow có thể có nhiều trigger. Trigger không có end user, như schedule hoặc webhook, cần Owner hoặc service account. [Trigger a workflow](https://docs.datadoghq.com/actions/workflows/trigger/).
+Datadog can trigger workflows manually, from monitors, dashboards, and incidents; a workflow can support multiple triggers. Triggers without an end user, such as schedules or webhooks, require Owner or service account. [Trigger a workflow](https://docs.datadoghq.com/actions/workflows/trigger/)
 
-Với tác vụ điều tra, lựa chọn có thể là:
+For investigation tasks, options include:
 
-| Trigger | Phù hợp khi | Điều phải kiểm tra |
-| --- | --- | --- |
-| Thủ công | Người trực chọn đúng service và cửa sổ | Input có đủ và được kiểm tra không? |
-| Monitor | Có một loại cảnh báo lặp lại đã hiểu | Group và trạng thái nào cần kích hoạt? |
-| Incident | Muốn gắn bằng chứng vào hồ sơ đang ứng phó | Tránh tự kích hoạt lại do chính note tạo ra |
-| Dashboard | Người vận hành đang xem ngữ cảnh | Không nhầm bộ lọc hiển thị với quyền thực thi |
-| Lịch định kỳ | Có tác vụ đã chuẩn hóa theo lịch | Có cần chạy khi không có incident không? |
+| Trigger | Fits when | What to check |
+|---|---|---|
+| Manual | On-call selects right service and window | Are inputs validated and complete? |
+| Monitor | Repeated, well-understood alert type | Which groups and transitions should trigger? |
+| Incident | Want evidence attached to active record | Avoid re-triggering on its own posted notes |
+| Dashboard | Operator already viewing context | Do not confuse display filters with execution rights |
+| Schedule | Standardized periodic task | Should it run when no incident exists? |
 
-Không bắt đầu bằng việc gắn một workflow thay đổi hạ tầng vào mọi monitor. Chọn một trigger và phạm vi trước để hiểu tần suất, đầu vào và kết quả.
+Do not start by wiring an infra-mutating workflow to every monitor. Pick one trigger and scope first to observe frequency, inputs, and outputs.
 
-Đặc biệt, một incident update do workflow tạo có thể liên quan tới điều kiện trigger khác. Thiết kế để không tạo vòng lặp chỉ vì “có cập nhật incident”.
+In particular, an incident update written by a workflow can satisfy another trigger condition. Design so "incident updated" never loops on itself.
 
-## 11. Giới hạn tác động của một luồng thay đổi
+## 11. Limit the blast radius of a mutating flow
 
-Sau khi luồng điều tra ổn định, có thể thiết kế một luồng tác động trong môi trường học tập.
+Once the investigation flow is stable, design a mutating flow in the learning environment.
 
-Ví dụ: queue-worker có 12 worker, cần tăng lên 14 theo runbook khi backlog tăng và capacity dependency cho phép.
+Example: `queue-worker` has 12 workers and needs scaling to 14 per runbook when backlog grows and dependency capacity allows.
 
-Giới hạn thiết kế minh họa:
+Illustrative design bounds:
 
 ```text
-Service duy nhất: queue-worker
+Single service: queue-worker
 Environment: staging
 Region: region-a
-Thao tác: đặt số worker mong muốn
-Giới hạn mỗi lần: tăng tối đa 2 worker
-Giới hạn tổng: không vượt 18 worker
-Điều kiện đầu: trạng thái hiện tại được đọc và xác nhận
-Thời gian chờ giữa lần tác động: theo chính sách đã định
-Kết quả cần xác minh: worker sẵn sàng và backlog có xu hướng phù hợp
+Operation: set desired worker count
+Per-run limit: increase by at most 2 workers
+Total cap: never exceed 18 workers
+Precondition: current state read and confirmed
+Cooldown between actions: per defined policy
+Verification outcome: workers ready and backlog trending appropriately
 ```
 
-Những giới hạn này là chính sách do ví dụ đặt ra, không phải tính năng tự động được Datadog áp dụng chỉ vì ghi trong description.
+These limits are policies set by the example, not features Datadog enforces automatically just because they are written in a description.
 
-Cần ánh xạ chúng thành kiểm tra có hiệu lực: logic workflow, API trung gian, quyền tại hệ thống đích hoặc cơ chế phối hợp phù hợp. Nếu nền tảng không hỗ trợ một ràng buộc, nêu rõ thay vì coi một chú thích trong canvas là hàng rào thực thi.
+Translate them into effective checks: workflow logic, intermediary APIs, target permissions, or coordination locks. If the platform lacks a constraint, state that clearly instead of treating a canvas comment as an enforcement guardrail.
 
-## 12. Tạo kế hoạch cụ thể trước bước tác động
+## 12. Build a concrete plan before the mutating step
 
-Một bước thay đổi nên có một kế hoạch đủ rõ để kiểm tra:
+A change step needs a plan clear enough to inspect:
 
 ```json
 {
@@ -309,429 +309,429 @@ Một bước thay đổi nên có một kế hoạch đủ rõ để kiểm tra
   "observed_count": 12,
   "desired_count": 14,
   "maximum_allowed_count": 18,
-  "reason": "Backlog vượt điều kiện của runbook thử nghiệm",
+  "reason": "Backlog exceeded test runbook threshold",
   "incident_id": "incident-example",
   "plan_revision": "plan-example-1"
 }
 ```
 
-Đây là dữ liệu kế hoạch minh họa, không phải payload của một API scale cụ thể.
+This is illustrative plan data, not a payload for a specific scaling API.
 
-Kế hoạch cần thể hiện:
+The plan must show:
 
-- Tài nguyên chính xác.
-- Trạng thái đã quan sát.
-- Giá trị dự kiến sau hành động.
-- Phạm vi và giới hạn.
-- Lý do chọn bước đó.
-- Cách xác nhận kết quả.
-- Điều kiện dừng hoặc chuyển người tiếp nhận.
+- Exact target resource.
+- Observed current state.
+- Intended post-action value.
+- Scope and bounds.
+- Reason for picking that step.
+- How results will be verified.
+- Stop or escalation conditions.
 
-Không chỉ ghi “scale service” vì người xem sẽ không biết scale tài nguyên nào, tới mức nào và bằng danh tính nào.
+Avoid writing just "scale service," which hides which resource, how much, and under whose identity.
 
-Nếu một quy trình yêu cầu người có trách nhiệm quyết định trước bước thay đổi, trình bày chính kế hoạch này. Thông tin cần được review là hành động cụ thể, không phải một câu chung “cho phép tự động sửa”.
+If policy requires human decision before mutating, present this exact plan. Reviewers should approve concrete actions, not a vague "allow auto-remediation."
 
-## 13. Đặt quyết định của con người tại nơi chính sách yêu cầu
+## 13. Place human decisions where policy requires them
 
-Không phải mọi workflow đều cần một bước phê duyệt cho từng lần chạy. Một luồng thu thập bằng chứng trong phạm vi đã cấp quyền có thể chạy tự động. Với bước thay đổi, chọn cơ chế quyết định theo tác động và chính sách của đội.
+Not every workflow needs an approval step on every run. Evidence collection inside authorized bounds can run automatically. For mutating steps, pick decision gates matching impact and team policy.
 
-Có thể thiết kế các cấp:
+Levels you can design:
 
-| Cấp | Hành vi | Ví dụ |
-| --- | --- | --- |
-| Thu thập | Đọc và tổng hợp trong phạm vi đã định | Gom metrics, logs, changes |
-| Đề xuất | Tạo kế hoạch, chưa tác động | Đề xuất tăng từ 12 lên 14 worker |
-| Có người quyết định | Thực hiện sau quyết định đúng vai trò | Bước can thiệp cần kiểm tra ngữ cảnh |
-| Tự động có giới hạn | Thực hiện khi toàn bộ điều kiện đã được chuẩn hóa và cho phép | Một thao tác lặp lại đã được vận hành kiểm chứng |
+| Level | Behavior | Example |
+|---|---|---|
+| Gather | Read and summarize within set scope | Pull metrics, logs, changes |
+| Propose | Produce plan without mutating | Propose scaling 12 to 14 workers |
+| Human decision | Execute after role-appropriate approval | Intervention needing context check |
+| Bounded automatic | Execute when all preconditions are standardized and permitted | Repeated task verified in operations |
 
-Nếu dùng bước tương tác hoặc hệ thống quản lý thay đổi, kiểm tra action hỗ trợ, danh tính người quyết định, trạng thái từ chối và thời gian chờ theo tích hợp thực tế. Không giả định một tin nhắn “OK” bất kỳ trong chat là một quyết định có hiệu lực.
+When using interactive steps or change-management systems, verify supported actions, approver identities, rejection states, and timeouts per live integration. Do not treat a casual "OK" in chat as a valid approval.
 
-Một yêu cầu quyết định nên chứa:
-
-```text
-Incident và service:
-Tài nguyên, environment, region:
-Trạng thái vừa đọc:
-Thay đổi mong muốn:
-Giới hạn:
-Bằng chứng:
-Danh tính sẽ thực thi:
-Cách xác minh:
-Thời điểm hết hiệu lực của kế hoạch theo chính sách:
-```
-
-Quyết định phải gắn với đúng kế hoạch. Nếu từ 12→14 đổi thành 12→18, đó là nội dung khác cần xử lý theo chính sách, không tái sử dụng một quyết định cũ một cách ngầm định.
-
-Các cơ chế approval có ngữ nghĩa riêng. Chẳng hạn, với một action thay đổi feature flag yêu cầu approval, tài liệu Datadog mô tả action có thể tạo suggested change rồi trả lỗi kèm review link; workflow không tự tiếp tục sau khi approval được cấp. [Feature Flags và Workflow Automation](https://docs.datadoghq.com/feature_flags/concepts/workflow_automation/).
-
-Ví dụ này cho thấy “đã có approval” và “workflow sẽ tự tiếp tục” là hai điều cần kiểm tra riêng ở từng action.
-
-## 14. Kiểm tra lại trạng thái trước lúc ghi
-
-Thời gian có thể trôi qua giữa lúc đọc trạng thái, tạo kế hoạch và thực hiện. Trong lúc đó, autoscaler hoặc người khác đã thay đổi số worker.
-
-Tình huống:
+A decision request should include:
 
 ```text
-10:00:00 — Workflow đọc 12 worker.
-10:00:10 — Tạo kế hoạch 12→14.
-10:01:00 — Hệ thống khác đổi lên 16.
-10:01:20 — Workflow chuẩn bị thực hiện kế hoạch cũ.
+Incident and service:
+Resource, environment, region:
+Freshly read state:
+Desired change:
+Limits:
+Evidence:
+Executing identity:
+Verification plan:
+Plan expiration time per policy:
 ```
 
-Nếu workflow chỉ đặt về 14 mà không xem lại, nó có thể giảm tài nguyên ngoài ý định ban đầu.
+Approvals must bind to the exact plan. Changing 12→14 into 12→18 makes a different plan needing fresh review, never silently reusing an old approval.
 
-Trước action thay đổi:
+Approval mechanisms carry specific semantics. For instance, with a feature-flag change action requiring approval, Datadog docs explain the action may create a suggested change and return an error with a review link; the workflow does not auto-resume after approval is granted. [Feature Flags and Workflow Automation](https://docs.datadoghq.com/feature_flags/concepts/workflow_automation/)
 
-1. Xác nhận target vẫn đúng.
-2. Xác nhận incident và triệu chứng còn liên quan.
-3. Đọc hoặc kiểm tra trạng thái hiện tại.
-4. Kiểm tra phiên bản, revision hoặc điều kiện tương đương nếu API hỗ trợ.
-5. Nếu trạng thái lệch khỏi kế hoạch, dừng và đánh giá lại.
+This example shows "approval granted" and "workflow auto-resumes" are two separate things to verify per action.
 
-Một lần “đọc lại rồi ghi” vẫn có thể có race condition. Khi hệ thống đích hỗ trợ cập nhật có điều kiện theo revision, sử dụng cơ chế đó. Nếu không hỗ trợ, cần cơ chế phối hợp phía thực thi phù hợp, thay vì tuyên bố hai bước riêng là một giao dịch nguyên tử.
+## 14. Re-check state right before writing
 
-Các giới hạn phải được kiểm tra tại thời điểm tác động, không chỉ khi workflow bắt đầu. Kế hoạch càng chờ lâu, khả năng ngữ cảnh thay đổi càng lớn.
+Time passes between reading state, building a plan, and executing. Meanwhile an autoscaler or another engineer may have changed worker count.
 
-## 15. Chống chạy trùng và thiết kế hành động có thể lặp an toàn
+Scenario:
 
-Một monitor có thể phát nhiều thông báo. Người trực có thể bấm Run hai lần. Một bước có thể retry sau timeout. Cần giả định yêu cầu có thể tới hơn một lần.
+```text
+10:00:00 — Workflow reads 12 workers.
+10:00:10 — Builds plan 12→14.
+10:01:00 — Another system scales up to 16.
+10:01:20 — Workflow prepares to execute stale plan.
+```
 
-Ba vấn đề khác nhau:
+Blindly setting 14 without re-checking would unintentionally scale down resources.
 
-| Vấn đề | Ví dụ | Cơ chế cần xem xét |
-| --- | --- | --- |
-| Trigger trùng | Cùng cảnh báo tạo hai run | Khóa chống trùng theo sự kiện và phạm vi |
-| Run đồng thời | Hai run cùng sửa một tài nguyên | Phối hợp hoặc khóa theo tài nguyên |
-| Retry một action | Request timeout rồi gửi lại | Idempotency hoặc kiểm tra trạng thái đích |
+Before a mutating action:
 
-Một khóa thiết kế có thể dựa trên:
+1. Confirm target is still right.
+2. Confirm incident and symptom remain relevant.
+3. Read or verify current state.
+4. Check version, revision, or optimistic concurrency condition if supported by the API.
+5. If state drifted from the plan, stop and re-evaluate.
+
+A "read then write" pair still has a race window. When targets support conditional updates by revision, use them. Otherwise use proper execution-side coordination instead of calling two separate calls an atomic transaction.
+
+Bounds must be enforced at execution time, not solely at workflow start. The longer a plan waits, the more likely context shifts.
+
+## 15. Prevent duplicate runs and design idempotent actions
+
+A monitor can emit multiple alerts. On-call might click Run twice. A step might retry after timing out. Design assuming requests can arrive more than once.
+
+Three distinct problems:
+
+| Issue | Example | Mechanism to consider |
+|---|---|---|
+| Duplicate triggers | Same alert spawns two runs | Deduplication key by event and scope |
+| Concurrent runs | Two runs edit same resource | Coordination or per-resource lock |
+| Retried action | Request times out and resends | Idempotency or target state check |
+
+A design lock key could combine:
 
 ```text
 incident + service + environment + region + operation + plan_revision
 ```
 
-Không dùng mỗi service làm khóa nếu nhiều tác vụ hợp lệ khác nhau cần hoạt động độc lập. Cũng không dùng run ID mới làm khóa chống trùng cho cùng một ý định, vì mỗi run sẽ có khóa khác.
+Do not key solely on service if distinct valid tasks must run independently. Nor should you use a fresh run ID as the dedup key for the same intent, since every run gets a new ID.
 
-Đặt trạng thái mong muốn “worker count = 14” thường dễ suy luận hơn “tăng thêm 2” khi có retry. Tuy vậy, nó chỉ lặp an toàn trong ngữ cảnh phù hợp; vấn đề trạng thái cũ ở phần trước vẫn cần được xử lý.
+Setting desired state "worker count = 14" is usually easier to reason about under retries than "add 2." Even then, it is only safe in the right context; stale-state checks from the prior section still apply.
 
-Nếu dùng idempotency key hoặc khóa, xác nhận hệ thống nào lưu và thực thi nó. Không mặc định Datadog tự cung cấp xử lý exactly-once cho mọi action bên ngoài.
+When using idempotency keys or locks, verify which system stores and enforces them. Never assume Datadog automatically provides exactly-once semantics for every external action.
 
-Lưu trạng thái đủ để trả lời:
+Track state clearly enough to answer:
 
 ```text
-Chưa bắt đầu.
-Đang thực hiện.
-Đã xác nhận thành công.
-Thất bại đã biết.
-Kết quả chưa rõ, cần đọc lại hệ thống đích.
+Not started.
+In progress.
+Confirmed succeeded.
+Known failed.
+Outcome unknown; re-read target system.
 ```
 
-Trạng thái “chưa rõ” đặc biệt quan trọng khi request có thể đã được nhận nhưng response không trở lại.
+The "unknown" state is vital when a request may have been accepted while the response dropped.
 
-## 16. Dùng retry theo ngữ nghĩa của thao tác
+## 16. Configure retries according to operation semantics
 
-Datadog hỗ trợ cấu hình Interval và Max retries cho step, cùng error path tùy chọn. Không có error path thì workflow kết thúc sau khi hết retry. [Error handling](https://docs.datadoghq.com/actions/workflows/build/).
+Datadog supports configuring Interval and Max retries per step, plus an optional error path. Without an error path, the workflow ends once retries exhaust. [Error handling](https://docs.datadoghq.com/actions/workflows/build/)
 
-Cấu hình retry cần phụ thuộc loại lỗi và side effect:
+Retry config must match error kind and side effects:
 
-| Tình huống | Cách xử lý thiết kế |
-| --- | --- |
-| Đọc metrics gặp lỗi tạm thời | Retry có giới hạn, giữ cùng cửa sổ |
-| API trả rate limit | Tôn trọng hướng dẫn của API và giảm tần suất phù hợp |
-| Sai input | Báo lỗi input; không gửi lại cùng dữ liệu vô hạn |
-| Thiếu quyền | Ghi rõ action và danh tính; không tự nâng quyền |
-| Timeout sau yêu cầu thay đổi | Kiểm tra trạng thái thực trước khi quyết định gửi lại |
-| Đã tạo note nhưng mất response | Tìm dấu nhận diện để tránh tạo trùng |
-| Tác vụ được nhận bất đồng bộ | Theo dõi trạng thái tác vụ thay vì gọi lại thao tác tạo |
+| Scenario | Design handling |
+|---|---|
+| Transient metric read failure | Bounded retry over same window |
+| API returns rate limit | Respect API guidance and back off appropriately |
+| Invalid input | Fail on input; do not resend identical bad data endlessly |
+| Insufficient permissions | Log failing action and identity; never auto-escalate rights |
+| Timeout after mutating request | Check real target state before deciding to resend |
+| Note posted but response lost | Look up markers to avoid duplicate posts |
+| Async job accepted | Poll job status instead of re-calling creation |
 
-Với action có side effect, “lỗi ở phía client” không đồng nghĩa “hệ thống đích chưa làm gì”.
+For actions with side effects, "client-side error" does not mean "target system did nothing."
 
-Một error path có ích cần:
+A useful error path must:
 
-- Ghi bước nào thất bại.
-- Giữ target và run ID.
-- Phân biệt lỗi xác định với kết quả chưa rõ.
-- Nêu hành động đã có thể xảy ra.
-- Chuyển đầu việc cần kiểm tra tới đúng cơ chế vận hành đã được cấu hình.
+- Record which step failed.
+- Keep target and run ID.
+- Distinguish definite failure from unknown outcome.
+- State changes that may already have occurred.
+- Route follow-up checks to configured operational channels.
 
-Không gộp mọi lỗi thành một note “workflow failed” nếu người tiếp nhận còn cần biết hạ tầng đã thay đổi hay chưa.
+Never collapse every error into one "workflow failed" note if responders still need to know whether infrastructure changed.
 
-## 17. Phân biệt thành công của action với thành công vận hành
+## 17. Distinguish action success from operational success
 
-Một API trả về “accepted” có thể chỉ xác nhận đã nhận yêu cầu. Worker mới có thể còn đang khởi động; backlog chưa chắc đã giảm.
+An API returning "accepted" may mean only the request entered a queue. New workers might still be booting; backlog might not have shrunk yet.
 
-Luồng tăng worker nên có các bước xác minh:
+A worker-scaling flow needs verification steps:
 
 ```text
-Gửi yêu cầu đặt số worker
-→ xác nhận yêu cầu được nhận
-→ theo dõi trạng thái tài nguyên
-→ xác nhận worker sẵn sàng
-→ quan sát tốc độ xử lý và backlog
-→ ghi kết quả cùng giới hạn
+Send set-worker-count request
+→ confirm request accepted
+→ watch resource status
+→ confirm workers ready
+→ observe processing rate and backlog
+→ log outcomes alongside limits
 ```
 
-Tiêu chí minh họa:
+Illustrative criteria:
 
-| Lớp kết quả | Câu hỏi |
-| --- | --- |
-| Action | API có nhận và trả kết quả hợp lệ không? |
-| Tài nguyên | Số worker thực tế đã đạt giá trị mong muốn chưa? |
-| Sức khỏe | Worker có sẵn sàng và không lỗi khởi động không? |
-| Hệ thống | Throughput có tăng và dependency còn chịu được tải không? |
-| Người dùng | Tác vụ có hoàn tất trong thời gian mong đợi không? |
+| Result layer | Question |
+|---|---|
+| Action | Did the API accept and return a valid response? |
+| Resource | Did actual worker count reach desired value? |
+| Health | Are workers ready without startup errors? |
+| System | Did throughput rise and can dependencies sustain load? |
+| User | Are tasks finishing within expected time? |
 
-Nếu worker tăng nhưng database trở thành điểm nghẽn, không tiếp tục tăng vô hạn chỉ vì backlog còn cao. Điều kiện ban đầu của runbook cần được đánh giá lại.
+If scaling workers turns the database into a bottleneck, do not keep scaling upward endlessly just because backlog stays high. Revisit the runbook's preconditions.
 
-Không tự đóng incident chỉ vì step cuối của workflow thành công. Một bản ghi phù hợp:
+Never auto-close an incident just because the final workflow step succeeded. A calibrated entry reads:
 
-> Action tăng worker đã hoàn tất và số worker sẵn sàng đạt 14. Backlog đang giảm trong cửa sổ quan sát. Chưa xác minh toàn bộ tác vụ cũ đạt trạng thái cuối.
+> Worker scaling action completed and ready workers reached 14. Backlog is draining within the observation window. Not all older tasks confirmed in terminal state yet.
 
-Kết luận này giữ rõ ranh giới giữa tự động hóa một thao tác và xác nhận phục hồi.
+That conclusion preserves the boundary between automating a step and confirming recovery.
 
-## 18. Xây dựng trên giao diện với phạm vi nhỏ
+## 18. Build incrementally in the UI with a small scope
 
-Có thể bắt đầu từ blueprint hoặc workflow mới. Trong builder, thêm trigger, thêm step và cấu hình input bằng context của lần chạy. [Build workflows](https://docs.datadoghq.com/actions/workflows/build/).
+Start from a blueprint or blank workflow. In the builder, add triggers, steps, and map inputs using run context. [Build workflows](https://docs.datadoghq.com/actions/workflows/build/)
 
-Trình tự thực hành gợi ý:
+Suggested practice sequence:
 
-1. Đặt tên mô tả tác vụ, service và môi trường.
-2. Ghi chủ sở hữu và mục đích.
-3. Chọn danh tính Run as phù hợp.
-4. Thêm trigger thủ công trước cho tình huống học tập.
-5. Thêm bước chuẩn hóa và kiểm tra đầu vào.
-6. Thêm một bước đọc dữ liệu.
-7. Thêm bước tạo đầu ra có cấu trúc.
-8. Kiểm tra kết quả và quyền thực tế.
-9. Sau đó mới bổ sung nhánh thay đổi có giới hạn nếu nằm trong phạm vi đã được phép.
+1. Name it clearly with task, service, and environment.
+2. Document owner and purpose.
+3. Pick appropriate Run as identity.
+4. Add a manual trigger first for learning tests.
+5. Add input normalization and validation.
+6. Add one data-reading step.
+7. Add a structured output step.
+8. Verify outputs and actual permissions.
+9. Only then add a bounded mutating branch if within permitted scope.
 
-Blueprint là điểm xuất phát cho cấu trúc, không phải bằng chứng rằng permissions, target và thông báo đã phù hợp với tổ chức.
+A blueprint is a structural starting point, not proof that permissions, targets, and notifications fit your organization.
 
-Khi map biến, dùng dữ liệu mà trigger thực tế có. Input từ incident và input từ monitor có thể cần được chuẩn hóa về một contract chung trước khi dùng chung các bước.
+When mapping variables, rely on fields the actual trigger emits. Incident inputs and monitor inputs may need normalizing into one shared contract before sharing downstream steps.
 
-## 19. Hiểu đúng test, draft và publish
+## 19. Understand test, draft, and publish accurately
 
-Datadog có thể test riêng một step, với dữ liệu test cho output của bước trước; branching và logic actions có giới hạn về test độc lập. Run History cho xem inputs, outputs, execution context và thông báo lỗi của step. [Test and debug](https://docs.datadoghq.com/actions/workflows/test_and_debug/).
+Datadog allows testing individual steps with mock outputs from prior steps; branching and logic actions have limits on standalone testing. Run History shows inputs, outputs, execution context, and step error messages. [Test and debug](https://docs.datadoghq.com/actions/workflows/test_and_debug/)
 
-Điểm quan trọng khi thiết kế bài thực hành: test một action có thể thực sự gọi hệ thống đích. Thay input không tự tạo ra một môi trường giả lập.
+Key point for exercise design: testing an action can truly call the target system. Passing test inputs does not automatically create a simulated sandbox.
 
-Với workflow đã publish, sửa đổi tạo draft; draft không thay đổi live version cho tới Publish Changes. Tuy vậy, draft chạy các step đã cấu hình như một workflow bình thường. Scheduled và triggered workflows cần publish để tự kích hoạt. [Publish và drafts](https://docs.datadoghq.com/actions/workflows/build/).
+For published workflows, edits create a draft; drafts do not alter the live version until Publish Changes. Yet drafts still execute configured steps like a normal workflow. Scheduled and triggered workflows require publishing to auto-trigger. [Publish and drafts](https://docs.datadoghq.com/actions/workflows/build/)
 
-Vì vậy, phân biệt:
+Therefore distinguish:
 
-| Khái niệm | Điều có thể suy ra | Điều không được mặc định |
-| --- | --- | --- |
-| Draft | Thay đổi chưa thay live version | Mọi action đều không có side effect |
-| Test step | Chạy kiểm tra step đã chọn | Chỉ mô phỏng, không gọi API thật |
-| Test input | Dữ liệu cung cấp để kiểm tra | Credentials đã bị vô hiệu hóa |
-| Chưa publish | Chưa cho tự kích hoạt theo cấu hình yêu cầu publish | Không thể chạy từ editor |
-| Dry-run do đội tự thiết kế | Có thể trả kế hoạch nếu logic thực thi đúng | Chỉ thêm boolean đã đủ chặn mọi action ghi |
+| Concept | What can be inferred | What must NOT be assumed |
+|---|---|---|
+| Draft | Edits have not replaced live version | Actions have zero side effects |
+| Test step | Runs check on selected step | Simulated only, no real API calls |
+| Test input | Supplied test payload | Credentials are disabled |
+| Unpublished | Will not auto-trigger per publish rules | Cannot run from editor |
+| Team-built dry-run | Can return a plan if logic enforces it | Adding a boolean alone blocks write actions |
 
-Nếu cần dry-run, thiết kế nhánh có hiệu lực: kiểm tra đầu vào, đọc dữ liệu, tạo kế hoạch rồi kết thúc trước mọi bước ghi hoặc tác động ngoài phạm vi cho phép. Với nhánh có side effect, dùng target và credentials thử nghiệm tương ứng.
+If dry-run is needed, implement an effective branch: validate inputs, read state, output plan, then stop before any writes or out-of-scope mutations. For side-effecting branches, use dedicated test targets and credentials.
 
-Một input `dry_run=true` chỉ có ý nghĩa khi toàn bộ đường đi thực thi thực sự tôn trọng nó.
+A `dry_run=true` input only means something when every execution path genuinely honors it.
 
-## 20. Kiểm tra các trường hợp ngoài đường thành công
+## 20. Test failure and off-happy paths
 
-Một workflow có quyền ghi cần được thử cả trường hợp từ chối và lỗi, trong môi trường đã được phép.
+A workflow with write rights must be tested for rejections and errors inside a permitted environment.
 
-| Trường hợp kiểm tra | Kết quả mong đợi của thiết kế |
-| --- | --- |
-| Input hợp lệ cho thu thập | Tạo đúng bản tổng hợp và liên kết |
-| Environment không được phép | Dừng trước action tác động |
-| Thiếu incident ID cần thiết | Báo lỗi rõ, không ghi nhầm hồ sơ |
-| URL hoặc operation ngoài danh sách | Từ chối, không gọi endpoint tự do |
-| Tài nguyên đã thay đổi sau khi lập kế hoạch | Đánh giá lại theo chính sách |
-| Hai yêu cầu cùng kế hoạch | Cơ chế chống trùng hoạt động theo thiết kế |
-| Request thay đổi timeout | Đọc lại trạng thái, không tự lặp mù |
-| Connection không đủ quyền | Báo đúng bước lỗi, không chuyển sang quyền rộng |
-| Một nguồn telemetry không có dữ liệu | Tổng hợp nói rõ nguồn thiếu |
-| Bước xác minh không đạt | Không ghi “đã phục hồi” |
-| Quyết định bị từ chối hoặc hết hạn | Không đi vào nhánh thay đổi cần quyết định |
-| Step cuối ghi note lỗi sau khi hạ tầng đã đổi | Kết quả phản ánh thay đổi đã xảy ra và lỗi ghi hồ sơ |
+| Test case | Expected design outcome |
+|---|---|
+| Valid collection input | Builds accurate summary and links |
+| Disallowed environment | Stops prior to mutating action |
+| Missing required incident ID | Clear error; does not update wrong record |
+| Unlisted URL or operation | Rejects; never calls arbitrary endpoints |
+| Resource changed after planning | Re-evaluates per policy |
+| Two requests for same plan | Deduplication mechanism behaves as designed |
+| Mutating request times out | Re-reads state; avoids blind resend |
+| Connection lacks permissions | Reports failing step accurately; never upgrades rights |
+| One telemetry source lacks data | Summary explicitly flags missing source |
+| Verification step fails | Never logs "recovered" |
+| Approval rejected or expired | Skips decision-gated mutating branch |
+| Final note-post fails after infra changed | Output reflects infra changed plus logging failure |
 
-Không cần giả lập mọi lỗi của Internet. Chọn các trường hợp có thể làm thay đổi phạm vi quyền, lặp side effect hoặc khiến người vận hành hiểu sai kết quả.
+No need to simulate every Internet failure. Pick cases able to breach permission boundaries, repeat side effects, or mislead operators on outcomes.
 
-Đầu ra kiểm thử nên ghi target đã dùng, danh tính, action nào thực sự được gọi và kết quả. Điều này giúp phân biệt “logic cho ra kế hoạch đúng” với “luồng có quyền và credentials đúng”.
+Test logs should record target used, identity, which actions actually fired, and outcomes. That separates "logic generated a good plan" from "flow has accurate permissions and credentials."
 
-## 21. Theo dõi workflow như một thành phần vận hành
+## 21. Monitor workflows as operational components
 
-Datadog có Workflows Overview dashboard và Audit Trail cho workflow edits/runs. Các metrics được tài liệu liệt kê gồm `datadog.workflows.executions.started` và `datadog.workflows.executions.completed`. [Track workflows](https://docs.datadoghq.com/actions/workflows/track/).
+Datadog provides a Workflows Overview dashboard and Audit Trail for workflow edits/runs. Documented metrics include `datadog.workflows.executions.started` and `datadog.workflows.executions.completed`. [Track workflows](https://docs.datadoghq.com/actions/workflows/track/)
 
-Một bộ quan sát của đội có thể theo dõi:
+A team observability set can watch:
 
-- Số lần chạy theo nguồn và tác vụ.
-- Tỷ lệ lỗi và bước thường thất bại.
-- Thời gian từ trigger đến kết quả.
-- Số lần bị từ chối vì input hoặc phạm vi.
-- Số kết quả chưa rõ cần người kiểm tra.
-- Số hành động trùng đã ngăn được theo thiết kế.
-- Tỷ lệ có kết quả xác minh vận hành sau action.
+- Run counts by trigger source and task.
+- Failure rates and most-failing steps.
+- Latency from trigger to outcome.
+- Rejections due to invalid input or scope.
+- Unknown outcomes needing human inspection.
+- Duplicate actions prevented as designed.
+- Share of actions with confirmed post-action operational verification.
 
-Các chỉ số này là đề xuất thiết kế. Không mặc định mọi chỉ số đều có sẵn với đúng tên; đối chiếu metrics và output thực tế trước khi tạo monitor.
+These metrics are design suggestions. Do not assume all exist with these exact names; inspect real metrics and outputs before building monitors.
 
-Trong run record, giữ các định danh phục vụ truy vết:
+In run records, keep identifiers for traceability:
 
 ```text
-Workflow và phiên bản cấu hình được dùng.
+Workflow and configuration version used.
 Run ID.
-Nguồn kích hoạt.
-Danh tính thực thi.
-Incident và tài nguyên đích.
-Kế hoạch và quyết định liên quan nếu có.
-Thời điểm action và kết quả xác minh.
+Trigger source.
+Executing identity.
+Target incident and resource.
+Plan and related approvals, if any.
+Action timestamps and verification outcomes.
 ```
 
-Không đưa secret vào output hoặc log để làm hồ sơ đầy đủ hơn. Run History giúp debug, nhưng người có quyền xem dữ liệu chạy cũng cần được xét khi chọn nội dung input/output.
+Never place secrets into outputs or logs just to make records fuller. Run History aids debugging, yet who holds permission to view run data must factor into what goes into inputs/outputs.
 
-Run ID nên dùng cho liên kết chi tiết; không nhất thiết đưa mỗi run ID làm tag cho mọi custom metric.
+Run IDs belong in detail links; avoid tagging every custom metric with every run ID.
 
-## 22. Gắn kết quả vào hồ sơ incident
+## 22. Tie outcomes back into the incident record
 
-Một workflow hỗ trợ ứng phó nên để lại câu chuyện đủ hiểu:
+A response-assisting workflow should leave a clear story:
 
 ```text
-Tác vụ:
-Thu thập bằng chứng hoặc can thiệp đã xác định.
+Task:
+Evidence gathering or defined intervention.
 
 Trigger:
-Nguồn và thời điểm kích hoạt.
+Source and firing timestamp.
 
-Phạm vi:
-Service, environment, region, tài nguyên.
+Scope:
+Service, environment, region, resource.
 
-Danh tính:
-Danh tính thực thi và connection theo cấu hình, không ghi secret.
+Identity:
+Executing identity and configured connection, no secrets.
 
-Kết quả:
-Bước nào đã hoàn tất, bước nào lỗi hoặc chưa rõ.
+Outcome:
+Which steps completed, failed, or ended unknown.
 
-Xác minh:
-Trạng thái tài nguyên và dữ liệu sau hành động.
+Verification:
+Post-action resource state and data.
 
-Liên kết:
-Run History, bằng chứng, thay đổi hoặc kế hoạch liên quan.
+Links:
+Run History, evidence, changes, or plans.
 
-Còn lại:
-Việc cần người tiếp nhận kiểm tra.
+Remaining:
+What the incoming responder must check.
 ```
 
-Với Incident Automations, tài liệu Datadog mô tả run xuất hiện trên timeline kèm tên, timestamp, link chi tiết và trạng thái. Đây là luồng tích hợp trong Incident Management; không nên suy ra mọi workflow từ mọi nguồn đều tự ghi đủ nội dung giải thích vào incident. [Incident Automations](https://docs.datadoghq.com/incident_response/incident_management/setup_and_configuration/automations/).
+With Incident Automations, Datadog docs describe runs appearing on the timeline with name, timestamp, detail link, and status. That is an Incident Management integration flow; do not assume every workflow triggered elsewhere automatically posts full explanatory text into incidents. [Incident Automations](https://docs.datadoghq.com/incident_response/incident_management/setup_and_configuration/automations/)
 
-Nếu dùng một workflow thông thường, thiết kế rõ bước liên kết với incident phù hợp. Tránh tạo vòng lặp: workflow ghi incident update, update lại kích hoạt chính workflow và tiếp tục ghi.
+When using standard workflows, design an explicit incident-linking step. Avoid loops where a workflow posts an incident update, that update retriggers the same workflow, and posting repeats.
 
-Một run thành công nhưng không có bản tổng hợp dễ hiểu vẫn có thể làm người trực tốn thời gian. Nội dung cuối nên phản ánh kết quả vận hành, không chỉ tên action kỹ thuật.
+A passing run without a readable summary still wastes on-call time. Final content should describe operational outcomes, not just technical action names.
 
-## 23. Đưa vào sử dụng theo từng phạm vi
+## 23. Roll out progressively by scope
 
-Một lộ trình triển khai có thể là:
+A rollout path can follow:
 
-| Giai đoạn | Phạm vi |
-| --- | --- |
-| Thử nghiệm | Input cố định, target thử nghiệm, đọc và lập kế hoạch |
-| Thu thập dùng thật | Nguồn incident đã chọn, quyền đọc và ghi hồ sơ phù hợp |
-| Can thiệp thủ công có kiểm soát | Người vận hành chọn chạy một tác vụ giới hạn |
-| Tự động có giới hạn | Trigger và điều kiện đã được kiểm chứng cho một phạm vi cụ thể |
-| Mở rộng | Thêm service hoặc environment sau khi đánh giá lại quyền và hành vi |
+| Phase | Scope |
+|---|---|
+| Trial | Fixed inputs, test targets, read and plan only |
+| Live collection | Selected incident sources, appropriate read and record-write rights |
+| Controlled manual intervention | Operator manually triggers one bounded task |
+| Bounded automatic | Verified triggers and conditions for one explicit scope |
+| Expansion | Add services or environments after re-auditing rights and behavior |
 
-Mỗi lần mở rộng cần xem lại connection, target, quyền và tần suất. Việc một workflow chạy tốt trên staging không tự chứng minh an toàn cho production.
+Every expansion requires reviewing connections, targets, permissions, and run frequency. Passing on staging does not prove production safety.
 
-Xác định cách dừng tự kích hoạt và cách chuyển sang runbook thủ công. Dừng trigger không đồng nghĩa một action bên ngoài đã được hoàn tác; một request đã gửi có thể vẫn tiếp tục ở hệ thống đích.
+Define how to halt auto-triggers and fall back to manual runbooks. Stopping triggers does not undo an already-sent external action; an issued request may keep running on the target system.
 
-Nếu cần dừng một run, xác nhận trạng thái action thực tế trước khi đưa ra kết luận. Hủy orchestration và hoàn nguyên tác động là hai việc khác nhau.
+When cancelling a run, confirm real action status before concluding. Cancelling orchestration and rolling back impact are two different operations.
 
-Khi đổi workflow, đọc thay đổi của quyền, target và action quan trọng như đọc thay đổi mã vận hành. Một chỉnh sửa nhỏ ở connection có thể thay đổi tài khoản hoặc phạm vi hệ thống bị tác động.
+Treat workflow edits to permissions, targets, and actions as seriously as production code changes. One small connection tweak can change which account or infrastructure scope gets touched.
 
-## 24. Kiểm soát tần suất và chi phí chạy
+## 24. Control run frequency and execution cost
 
-Một workflow giúp tiết kiệm thao tác có thể tạo tải đáng kể nếu trigger lặp hoặc query quá rộng.
+A click-saving workflow can generate significant load if triggers loop or queries are too wide.
 
-Ví dụ các nguồn tạo nhiều lần chạy:
+Examples causing high run counts:
 
-- Monitor nhiều group.
-- Thông báo lặp lại theo chính sách.
-- Incident cập nhật liên tục.
-- Một run lỗi tự tạo sự kiện kích hoạt run khác.
-- Nhiều người chạy cùng tác vụ vì không thấy trạng thái hiện có.
+- Multi-group monitors.
+- Repeated notifications per policy.
+- Rapidly updating incidents.
+- Failed runs generating events that trigger new runs.
+- Multiple responders triggering the same task unaware of existing runs.
 
-Kiểm soát bằng phạm vi trigger, logic chống trùng, giới hạn thời gian truy vấn và nguồn kết quả chung. Với tác vụ thu thập, ưu tiên preset query đúng câu hỏi thay vì lấy toàn bộ log của một ngày.
+Control via trigger scoping, deduplication logic, query time bounds, and shared output records. For collection, prefer targeted preset queries over pulling a full day's logs.
 
-Billing Workflow Automation phụ thuộc số workflow runs và nguồn kích hoạt theo cơ chế hiện hành; cần đối chiếu chính sách billing của tổ chức khi đưa vào sử dụng. [Workflow Automation billing](https://docs.datadoghq.com/account_management/billing/workflow_automation/).
+Workflow Automation billing depends on workflow run counts and trigger types under current pricing rules; check your organization's billing policies before scaling usage. [Workflow Automation billing](https://docs.datadoghq.com/account_management/billing/workflow_automation/)
 
-Không suy ra chi phí chỉ từ số step nhìn thấy trong canvas. Một run còn có thể phát sinh hoạt động ở hệ thống đích, như truy vấn, tài nguyên được tạo hoặc worker bổ sung.
+Do not infer cost purely from step count on the canvas. Runs also trigger work in target systems—queries, provisioned resources, or added workers.
 
-Ghi service, team, môi trường và mục đích theo quy ước quản lý của đội để giải thích ai sở hữu workflow và tác vụ nào đang tạo giá trị.
+Tag or document service, team, environment, and purpose per team conventions so everyone knows who owns each workflow and what value it delivers.
 
-## 25. Khi hệ thống đích ở mạng riêng
+## 25. When target systems sit inside private networks
 
-Nếu action cần chạy tới tài nguyên private, lựa chọn đường thực thi phải phù hợp kiến trúc. Datadog có Execution Policies cho private actions và Slack actions để kiểm soát ai chạy action nào và ở đâu. [Execution Policies](https://docs.datadoghq.com/actions/execution_policies/).
+If actions must hit private resources, execution paths must match network architecture. Datadog provides Execution Policies for private actions and Slack actions to control who runs which actions where. [Execution Policies](https://docs.datadoghq.com/actions/execution_policies/)
 
-Không mặc định mọi workflow đều cần Private Action Runner. Chỉ thêm khi có nhu cầu mạng, credentials hoặc mô hình thực thi tương ứng.
+Do not assume every workflow needs a Private Action Runner. Add one only when network access, credentials, or execution models require it.
 
-Với hệ thống riêng, xác định:
+For private systems, clarify:
 
-- Action nào cần truy cập mạng nội bộ.
-- Runner hoặc endpoint nào thực hiện.
-- Credentials nào được sử dụng.
-- Ai có thể sửa hoặc chọn đường thực thi.
-- Hệ thống đích có kiểm tra lại target và operation không.
-- Log kết quả nằm ở đâu khi một thành phần bị lỗi.
+- Which actions need internal network access.
+- Which runner or endpoint executes them.
+- Which credentials are used.
+- Who can edit or pick execution paths.
+- Whether the target system re-validates targets and operations.
+- Where logs land when a component fails.
 
-Một action được đưa vào mạng nội bộ không tự trở thành một action có quyền giới hạn. Cần phối hợp quyền Datadog với quyền của runner, endpoint và hệ thống đích.
+Moving an action into an internal network does not make it least-privilege. Align Datadog permissions with runner, endpoint, and target-system permissions.
 
-## 26. Bài thực hành: tự động hóa một tác vụ trước
+## 26. Exercise: automate one task first
 
-Thực hiện trong môi trường học tập đã được phép, với credentials và tài nguyên thử nghiệm.
+Run inside a permitted learning environment using test credentials and resources.
 
-### Bước 1: Chọn một tác vụ thu thập
+### Step 1: Pick a collection task
 
-Ví dụ, gom metrics và log view của queue-worker trong cửa sổ 15 phút. Viết đầu vào, đầu ra và nguồn dữ liệu.
+For example, collect `queue-worker` metrics and log views over a 15-minute window. Write inputs, outputs, and data sources.
 
-### Bước 2: Lập bảng quyền
+### Step 2: Build a permission table
 
-Với mỗi action, chỉ ra danh tính Datadog, connection hoặc integration credentials và thao tác tại hệ thống đích. Nêu rõ bước nào đọc và bước nào ghi.
+For each action, identify Datadog identity, connection or integration credentials, and target-system operation. Mark clearly which steps read and which write.
 
-### Bước 3: Tạo contract đầu vào
+### Step 3: Define the input contract
 
-Giới hạn service, env, region, operation và time range. Dùng target được ánh xạ từ cấu hình đáng tin cậy.
+Constrain service, env, region, operation, and time range. Map targets from trusted configs.
 
-### Bước 4: Xây luồng thu thập
+### Step 4: Build the collection flow
 
-Tạo workflow, map context đúng trigger, đọc dữ liệu và trả bản tổng hợp. Nếu ghi vào incident thử nghiệm, xác nhận đúng hồ sơ và tránh ghi trùng.
+Create the workflow, map trigger context, read data, and return a summary. If writing to a test incident, verify the right record and prevent duplicate posts.
 
-### Bước 5: Thử trường hợp từ chối
+### Step 5: Test rejection cases
 
-Đưa environment sai, thiếu input hoặc operation ngoài danh sách. Xác nhận luồng dừng trước bước không được phép.
+Pass a bad environment, missing input, or unlisted operation. Confirm the flow stops before unauthorized steps.
 
-### Bước 6: Thiết kế nhánh can thiệp dưới dạng kế hoạch
+### Step 6: Design the mutating branch as a plan
 
-Mô tả 12→14 worker, giới hạn và cách xác minh. Nếu chưa có quyền hoặc môi trường để thực thi, kết quả bài thực hành vẫn có thể dừng ở kế hoạch cụ thể; không gắn credentials rộng hơn để vượt giới hạn.
+Describe 12→14 workers, bounds, and verification plan. If lacking permissions or environment to execute, the exercise deliverable can stop at a concrete plan; never attach broader credentials just to bypass limits.
 
-### Bước 7: Kiểm tra xử lý lỗi
+### Step 7: Check error handling
 
-Chọn một lỗi đọc và một tình huống kết quả chưa rõ để mô tả error path. Nêu cách tránh retry gây tác động trùng.
+Pick one read failure and one unknown-outcome scenario to design error paths. Explain how retries avoid duplicate side effects.
 
-### Bước 8: Viết note kết quả
+### Step 8: Write an outcome note
 
-Liên kết run, input, phạm vi và quan sát. Phân biệt step thành công với kết quả vận hành đã được xác minh.
+Link run, inputs, scope, and observations. Distinguish step success from verified operational outcomes.
 
-Sản phẩm bài thực hành gồm contract, bảng quyền, sơ đồ luồng, kết quả các trường hợp đã kiểm tra và một bản tổng hợp đọc được.
+Exercise deliverables include contract, permission table, flow diagram, tested case outputs, and one readable summary.
 
-## 27. Dấu hiệu thiết kế cần được điều chỉnh
+## 27. Design smells needing correction
 
-| Dấu hiệu | Vấn đề cần giải quyết |
-| --- | --- |
-| Một connection dùng cho mọi tác vụ và môi trường | Khó giới hạn phạm vi credentials |
-| Người chạy được nhập URL hoặc lệnh tùy ý | Quy trình có thể trở thành cổng thực thi ngoài ý định |
-| Chỉ kiểm tra quyền người bấm Run | Chưa hiểu danh tính thực thi |
-| Cho mọi người sửa workflow dùng quyền cao | Logic và đường dữ liệu có thể bị đổi |
-| Retry mọi lỗi giống nhau | Có thể lặp side effect hoặc che lỗi quyền |
-| Không đọc lại trạng thái trước thay đổi | Có thể thực hiện kế hoạch đã cũ |
-| Coi draft là dry-run | Có thể gọi action thật trong lúc thử |
-| Step thành công thì tự ghi “incident resolved” | Chưa xác minh ảnh hưởng người dùng |
-| Chỉ có log “failed” | Không biết tài nguyên đã thay đổi hay chưa |
-| Không biết ai sở hữu workflow | Khó sửa credentials, logic và runbook khi cần |
-| Trigger liên tục tạo run giống nhau | Tăng tải, chi phí và nhiễu hồ sơ |
+| Smell | Issue to fix |
+|---|---|
+| One connection shared across all tasks and environments | Hard to bound credential scope |
+| Callers allowed to supply arbitrary URLs or commands | Workflow can become an unintended execution gateway |
+| Checking only who can click Run | Execution identity remains unexamined |
+| Letting everyone edit high-privilege workflows | Logic and data flows can be altered |
+| Retrying all errors identically | Can repeat side effects or mask permission failures |
+| Not re-reading state before mutating | Can apply stale plans |
+| Treating drafts as dry-runs | Can hit live actions while testing |
+| Auto-marking "incident resolved" when step succeeds | User impact remains unverified |
+| Logging only "failed" | Unclear whether target resources changed |
+| Unknown workflow owner | Hard to maintain credentials, logic, and runbooks |
+| Noisy triggers spawning identical runs | Increases load, cost, and record clutter |
 
-Một workflow có quyền được kiểm soát cần giữ được mối liên hệ giữa mục đích, đầu vào, danh tính và tài nguyên đích. Khi xảy ra lỗi hoặc thay đổi ngữ cảnh, nó phải tạo ra một kết quả đủ rõ để người vận hành tiếp tục, thay vì chỉ cố chạy cho đến khi có một trạng thái thành công.
+A permission-controlled workflow must preserve the link among intent, inputs, identity, and target resources. When errors occur or context shifts, it must produce an outcome clear enough for operators to continue rather than blindly retrying until a green state appears.

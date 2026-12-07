@@ -1,116 +1,116 @@
-# Phạm vi dữ liệu giữa site, organization và môi trường ứng dụng
+# Data scope across site, organization, and application environment
 
-Khi mở một dashboard trong Datadog, bạn không nhìn vào toàn bộ dữ liệu của mọi hệ thống mà tổ chức từng triển khai. Dữ liệu xuất hiện phụ thuộc vào nơi dữ liệu được gửi đến, organization đang sử dụng, quyền của người xem và phạm vi truy vấn.
+When you open a dashboard in Datadog, you are not looking at all the data from every system your organization has ever deployed. What data appears depends on where the data was sent, which organization is being used, the viewer's permissions, and the query scope.
 
-Ba khái niệm dễ bị trộn lẫn là **site**, **organization** và **môi trường ứng dụng**. Site xác định cụm dịch vụ Datadog mà bạn kết nối. Organization là không gian tài khoản và quản trị dữ liệu trong Datadog. Môi trường ứng dụng mô tả bối cảnh chạy như production, staging hoặc development, thường được thể hiện bằng tag.
+Three concepts that are easily conflated are **site**, **organization**, and **application environment**. The site determines the Datadog service cluster you connect to. The organization is the account and data governance space in Datadog. The application environment describes the running context such as production, staging, or development, typically represented by tags.
 
-Hiểu ba phạm vi này giúp định tuyến telemetry đúng nơi, tránh dashboard thiếu dữ liệu và không nhầm bộ lọc môi trường với một ranh giới kiểm soát truy cập.
+Understanding these three scopes helps route telemetry to the right place, avoid dashboards missing data, and prevent mistaking an environment filter for an access control boundary.
 
-## 1. Ba lớp phạm vi khác nhau
+## 1. Three distinct layers of scope
 
-| Khái niệm | Câu hỏi nó trả lời | Ví dụ khái niệm |
+| Concept | Question it answers | Conceptual example |
 |---|---|---|
-| Site | Dữ liệu đang được gửi đến và truy vấn ở cụm dịch vụ Datadog nào? | Site A, Site B |
-| Organization | Dữ liệu thuộc không gian quản trị Datadog nào? | Organization của công ty hoặc một đơn vị |
-| Môi trường ứng dụng | Dữ liệu mô tả workload đang chạy trong bối cảnh nào? | production, staging, development |
+| Site | Which Datadog service cluster is data being sent to and queried in? | Site A, Site B |
+| Organization | Which Datadog governance space does the data belong to? | Company or business unit organization |
+| Application environment | Which running context is the workload's data describing? | production, staging, development |
 
-Các ví dụ Site A và Site B trong bài là tên minh họa, không phải giá trị cấu hình hợp lệ.
+The examples Site A and Site B in this lesson are illustrative names, not valid configuration values.
 
-Một tổ chức kinh doanh có thể dùng nhiều organization Datadog. Một organization Datadog có thể nhận dữ liệu từ nhiều tài khoản cloud và nhiều môi trường ứng dụng. Ngược lại, việc hai dịch vụ cùng nằm trong một tài khoản cloud không tự khiến dữ liệu của chúng đi vào cùng một organization Datadog.
+A business organization can use multiple Datadog organizations. One Datadog organization can receive data from multiple cloud accounts and multiple application environments. Conversely, two services being in the same cloud account does not automatically cause their data to go into the same Datadog organization.
 
-Cần phân biệt rõ:
+Clearly distinguish:
 
-- Công ty hoặc đơn vị kinh doanh là khái niệm quản lý con người.
-- Tài khoản cloud là phạm vi của nhà cung cấp hạ tầng.
-- Organization Datadog là phạm vi của nền tảng quan sát.
-- Môi trường ứng dụng là bối cảnh triển khai workload.
+- A company or business unit is a people-management concept.
+- A cloud account is an infrastructure provider scope.
+- A Datadog organization is an observability platform scope.
+- An application environment is a workload deployment context.
 
-Chúng có thể được thiết kế để tương ứng với nhau, nhưng không có quan hệ một đối một bắt buộc.
+They can be designed to correspond to one another, but there is no mandatory one-to-one relationship.
 
-## 2. Site: nơi kết nối tới dịch vụ Datadog
+## 2. Site: where you connect to the Datadog service
 
-### 2.1. Site là một lựa chọn ở lớp nền tảng
+### 2.1. Site is a platform-layer choice
 
-Datadog có các site phục vụ những vùng triển khai khác nhau của dịch vụ. Khi cấu hình nguồn gửi, tích hợp hoặc công cụ gọi API, cần chọn đích phù hợp với site mà organization sử dụng.
+Datadog has sites serving different deployment regions of the service. When configuring senders, integrations, or API-calling tools, you must select the destination matching the site used by the organization.
 
-Không nên coi site chỉ là một nhãn hiển thị trên giao diện. Nó liên quan đến địa chỉ tiếp nhận dữ liệu, địa chỉ API và điểm truy cập dịch vụ phù hợp.
+A site should not be treated merely as a display label in the UI. It ties into the data ingestion address, API address, and appropriate service access points.
 
-Một organization được sử dụng tại một site cụ thể không mặc định trở thành cùng một organization tại site khác chỉ vì người dùng đăng nhập bằng cùng địa chỉ email.
+An organization used on one specific site does not by default become the same organization on another site just because a user logs in with the same email address.
 
-### 2.2. Site ảnh hưởng đường đi của dữ liệu
+### 2.2. Site affects the data path
 
-Một đường gửi khái niệm:
-
-```text
-Ứng dụng hoặc Agent
-  -> đích tiếp nhận thuộc Site A
-  -> organization được xác định bởi cơ chế xác thực tương ứng
-  -> dữ liệu có thể được phân tích trong phạm vi đó
-```
-
-Để đường gửi hoạt động, đích tiếp nhận và thông tin xác thực phải phù hợp với nhau. Một khóa không nên được xem là thông tin có thể sử dụng tùy ý tại mọi site.
-
-Nếu dữ liệu không xuất hiện, một trong những câu hỏi đầu tiên là: “Nguồn này đang gửi đến đúng site chưa?”
-
-### 2.3. Không suy ra yêu cầu dữ liệu chỉ từ tên site
-
-Lựa chọn site có liên quan đến kiến trúc dữ liệu và nơi tiếp nhận, xử lý của dịch vụ. Tuy nhiên, đáp ứng một yêu cầu cụ thể về dữ liệu cần xem xét đầy đủ sản phẩm, loại dữ liệu, cấu hình và điều kiện sử dụng liên quan.
-
-Không nên dùng câu “đã chọn site phù hợp” để thay thế toàn bộ đánh giá yêu cầu của tổ chức.
-
-Trong bài thực hành, chỉ cần nắm nguyên tắc kỹ thuật: xác định site chính xác, dùng đích gửi đúng và không giả định dữ liệu tự xuất hiện ở một site khác.
-
-## 3. Organization: không gian quản trị và dữ liệu
-
-### 3.1. Organization đặt telemetry vào một phạm vi cụ thể
-
-Organization là nơi dữ liệu và nhiều cấu hình sử dụng Datadog được quản trị: người dùng, quyền, nguồn kết nối, dashboard, monitor và các thiết lập liên quan theo khả năng được sử dụng.
-
-Khi nguồn dữ liệu dùng thông tin xác thực của một organization để gửi dữ liệu, telemetry được tiếp nhận theo phạm vi tương ứng. Tên dịch vụ hay tag môi trường không thay thế cơ chế chọn organization.
-
-Ví dụ, cả hai nguồn cùng gửi tag `env:production`:
+A conceptual transmission path:
 
 ```text
-Nguồn 1 -> thông tin xác thực Organization A -> dữ liệu production ở A
-Nguồn 2 -> thông tin xác thực Organization B -> dữ liệu production ở B
+Application or Agent
+  -> ingestion destination belonging to Site A
+  -> organization identified by corresponding authentication mechanism
+  -> data can be analyzed within that scope
 ```
 
-Tag giống nhau không làm hai bộ dữ liệu tự gộp lại.
+For the transmission path to work, the ingestion destination and authentication credentials must match each other. A key should not be treated as a credential that can be used arbitrarily across any site.
 
-### 3.2. Người dùng không đồng nhất với organization
+If data does not appear, one of the first questions is: "Is this source sending to the right site?"
 
-Một người có thể được cấp quyền vào nhiều organization. Việc chuyển organization trong giao diện thay đổi phạm vi làm việc của người đó; nó không tự cập nhật cấu hình của Agent đang chạy trên máy chủ.
+### 2.3. Do not infer data requirements solely from the site name
 
-Tương tự, một người thấy được dashboard ở Organization A không có nghĩa người đó có quyền xem dữ liệu ở Organization B.
+Choosing a site relates to data architecture and where the service ingests and processes data. However, meeting a specific data requirement requires fully reviewing the product, data types, configuration, and relevant terms of use.
 
-Cần xác nhận riêng:
+You should not use the statement "selected the right site" as a substitute for a full evaluation of the organization's requirements.
 
-1. Người dùng đang ở site nào?
-2. Organization nào đang được chọn?
-3. Người dùng có quyền gì trong phạm vi đó?
-4. Nguồn dữ liệu đang gửi đến đâu?
+In hands-on exercises, you only need to grasp the technical principle: identify the exact site, use the right destination, and do not assume data automatically appears on another site.
 
-Những câu hỏi này thường giải thích được trường hợp hai kỹ sư mở “cùng một dashboard” nhưng nhìn thấy kết quả khác nhau.
+## 3. Organization: governance and data space
 
-### 3.3. Quan hệ quản trị không mặc định đồng nghĩa chia sẻ dữ liệu
+### 3.1. Organization places telemetry into a specific scope
 
-Một mô hình nhiều organization có thể có các khả năng quản trị hoặc phối hợp theo cấu hình của tổ chức. Không nên vì có cùng người quản trị, cùng công ty hoặc cùng cơ chế đăng nhập mà mặc định mọi dữ liệu đã có thể được truy vấn chung.
+An organization is where data and many Datadog usage configurations are governed: users, permissions, connected sources, dashboards, monitors, and related settings according to enabled capabilities.
 
-Nếu có nhu cầu xem xuyên organization, phải xác định cơ chế được hỗ trợ và đã cấu hình, quyền truy cập và phạm vi thực sự của từng loại dữ liệu. Một truy vấn bình thường trong một organization không nên được hiểu là tự tìm khắp mọi organization liên quan.
+When a data source uses an organization's credentials to send data, telemetry is ingested into the corresponding scope. Service names or environment tags do not replace the organization selection mechanism.
 
-## 4. Môi trường ứng dụng: ngữ cảnh của workload
+For example, both sources send the tag `env:production`:
 
-### 4.1. Môi trường thường được thể hiện bằng tag
+```text
+Source 1 -> Organization A credentials -> production data in A
+Source 2 -> Organization B credentials -> production data in B
+```
 
-Một dịch vụ có thể được triển khai trong:
+Having the same tag does not cause the two datasets to merge automatically.
 
-- `development`: phục vụ phát triển.
-- `staging`: kiểm thử trước khi phát hành.
-- `production`: phục vụ hoạt động thật.
+### 3.2. Users are not identical to organizations
 
-Trong Datadog, tag `env` thường được dùng để mô tả môi trường. Cùng với `service` và `version`, nó giúp thống nhất danh tính dịch vụ qua nhiều nguồn telemetry.
+One person can be granted access to multiple organizations. Switching organizations in the UI changes that person's working scope; it does not automatically update the configuration of an Agent running on a server.
 
-Ví dụ:
+Similarly, a person being able to see dashboards in Organization A does not mean that person has permission to view data in Organization B.
+
+Confirm separately:
+
+1. Which site is the user on?
+2. Which organization is selected?
+3. What permissions does the user have in that scope?
+4. Where is the data source sending?
+
+These questions often explain cases where two engineers open "the same dashboard" yet see different results.
+
+### 3.3. Administrative relationships do not by default imply data sharing
+
+A multi-organization model may have governance or coordination capabilities depending on the organization's configuration. Having the same administrator, the same company, or the same login mechanism should not be assumed to mean all data can already be queried together.
+
+If cross-organization viewing is needed, you must identify the supported and configured mechanism, access permissions, and actual scope of each data type. A normal query inside one organization should not be understood as automatically searching across all related organizations.
+
+## 4. Application environment: workload context
+
+### 4.1. Environment is typically represented by tags
+
+A service can be deployed in:
+
+- `development`: for development.
+- `staging`: pre-release testing.
+- `production`: serving live operations.
+
+In Datadog, the `env` tag is commonly used to describe the environment. Together with `service` and `version`, it helps unify service identity across multiple telemetry sources.
+
+Example:
 
 ```text
 env:production
@@ -118,311 +118,311 @@ service:learning-api
 version:2026.11.29.1
 ```
 
-Đây là các giá trị minh họa. Tổ chức cần chọn quy ước nhất quán với cách triển khai thực tế.
+These are illustrative values. Organizations need to choose conventions consistent with actual deployment.
 
-### 4.2. Tag không tạo một organization mới
+### 4.2. Tags do not create a new organization
 
-Nếu production và staging cùng gửi vào một organization, hai bộ dữ liệu vẫn nằm trong organization đó. Tag giúp phân biệt và truy vấn, nhưng tự nó không tạo ra hai không gian quản trị độc lập.
+If production and staging both send into one organization, both datasets remain inside that organization. Tags help distinguish and query them, but by themselves they do not create two independent governance spaces.
 
-Một dashboard có thể lọc `env:production`. Nếu bộ lọc bị bỏ, truy vấn có thể bao gồm dữ liệu từ các môi trường khác trong phạm vi mà người dùng được phép truy cập.
+A dashboard can filter `env:production`. If the filter is removed, the query may include data from other environments within the scope the user is permitted to access.
 
-Do đó, bộ lọc dashboard là công cụ phân tích. Nó không nên được dùng như bằng chứng duy nhất rằng người dùng không thể xem dữ liệu của môi trường khác.
+Therefore, dashboard filters are an analysis tool. They should not be used as sole proof that a user cannot view data from another environment.
 
-### 4.3. Tag và kiểm soát truy cập cần được phân biệt
+### 4.3. Tags and access control must be distinguished
 
-Một chính sách truy cập có thể sử dụng thuộc tính dữ liệu trong những cơ chế được nền tảng hỗ trợ. Tuy nhiên, điều đó đòi hỏi cấu hình kiểm soát truy cập thực tế và kiểm chứng theo loại dữ liệu.
+An access policy may use data attributes within mechanisms supported by the platform. However, that requires actual access control configuration and verification per data type.
 
-Sự tồn tại của tag `env:production` không tự áp dụng chính sách bảo vệ nào.
+The existence of the `env:production` tag does not automatically enforce any protection policy.
 
-Khi có yêu cầu tách quyền, cần mô tả:
+When access separation is required, describe:
 
-- Ai được xem loại dữ liệu nào?
-- Ai được thay đổi cấu hình thu thập hoặc monitor?
-- Phạm vi hạn chế được thực thi ở đâu?
-- Cách xác minh bằng một tài khoản có quyền tương ứng?
+- Who can view which data types?
+- Who can modify collection configurations or monitors?
+- Where is the restriction scope enforced?
+- How is it verified using an account with corresponding permissions?
 
-Không dựa vào một biến dashboard được đặt sẵn là staging để bảo vệ production.
+Do not rely on a dashboard variable preset to staging to protect production.
 
-## 5. Mô hình tổng thể của phạm vi dữ liệu
+## 5. Overall model of data scope
 
 ```mermaid
 flowchart TB
     subgraph SITEA[Site A]
         subgraph ORGA[Organization A]
-            PROD[Telemetry production]
-            STAGE[Telemetry staging]
-            DEV[Telemetry development]
+            PROD[Production telemetry]
+            STAGE[Staging telemetry]
+            DEV[Development telemetry]
         end
         subgraph ORGB[Organization B]
-            OTHER[Telemetry của B]
+            OTHER[Telemetry of B]
         end
     end
     subgraph SITEB[Site B]
         ORGC[Organization C]
     end
-    AP[Ứng dụng production] -->|đích và xác thực của A| PROD
-    AS[Ứng dụng staging] -->|đích và xác thực của A| STAGE
-    AB[Workload khác] -->|đích và xác thực của B| OTHER
+    AP[Production application] -->|destination and credentials of A| PROD
+    AS[Staging application] -->|destination and credentials of A| STAGE
+    AB[Other workload] -->|destination and credentials of B| OTHER
 ```
 
-Sơ đồ cho thấy:
+The diagram shows:
 
-- Nhiều môi trường có thể cùng tồn tại trong một organization.
-- Cùng một site có thể có nhiều organization.
-- Một site khác không tự chứa dữ liệu đã gửi vào Site A.
-- Đường đi của dữ liệu do cấu hình gửi và cơ chế xác thực quyết định.
-- Tag mô tả dữ liệu bên trong phạm vi nhận, không quyết định thay cho toàn bộ đường định tuyến.
+- Multiple environments can coexist inside one organization.
+- The same site can have multiple organizations.
+- Another site does not automatically contain data sent to Site A.
+- The data path is determined by sending configuration and authentication mechanisms.
+- Tags describe data inside the receiving scope; they do not decide in place of the entire routing path.
 
-Đây là sơ đồ để hiểu phạm vi, không mô tả chi tiết mọi khả năng chia sẻ hoặc quản trị nhiều organization.
+This is a diagram for understanding scope, not a detailed description of every multi-organization sharing or governance capability.
 
-## 6. Bốn điều kiện để thấy đúng dữ liệu
+## 6. Four conditions to see the right data
 
-Một truy vấn hữu ích cần thỏa mãn ít nhất bốn nhóm điều kiện:
+A useful query needs to satisfy at least four groups of conditions:
 
-| Nhóm điều kiện | Cần xác nhận |
+| Condition group | What to confirm |
 |---|---|
-| Đích tiếp nhận | Dữ liệu thực sự được gửi đến đúng site và organization |
-| Quyền và phạm vi làm việc | Người xem ở đúng organization và được phép xem dữ liệu |
-| Ngữ cảnh truy vấn | Chọn đúng dịch vụ, môi trường và các bộ lọc liên quan |
-| Thời gian và trạng thái dữ liệu | Chọn khoảng thời gian phù hợp; dữ liệu đã được tiếp nhận và còn khả dụng |
+| Ingestion destination | Data is actually being sent to the right site and organization |
+| Permissions and working scope | The viewer is in the right organization and authorized to view the data |
+| Query context | The right service, environment, and relevant filters are selected |
+| Time and data state | An appropriate time range is selected; data has been ingested and is still available |
 
-Nếu một trong các điều kiện sai, dashboard có thể trống dù ứng dụng vẫn chạy.
+If one of the conditions is wrong, a dashboard can be empty even while the application is running.
 
-Cũng có thể gặp tình huống ngược lại: dashboard có dữ liệu nhưng phạm vi rộng hơn dự định. Ví dụ, biểu đồ lỗi không lọc môi trường đã tổng hợp cả lỗi thử nghiệm trong staging và lỗi của production.
+The reverse situation can also occur: a dashboard has data, but the scope is broader than intended. For example, an error chart without an environment filter aggregates both test errors in staging and errors in production.
 
-Vì vậy, “có dữ liệu” và “đúng dữ liệu cần xem” là hai tiêu chí riêng.
+Therefore, "has data" and "is the right data to view" are two separate criteria.
 
-## 7. Ví dụ: một nền tảng học trực tuyến
+## 7. Example: an online learning platform
 
-Giả sử công ty có:
+Suppose a company has:
 
-- Một tài khoản cloud chạy production.
-- Một tài khoản cloud khác chạy staging.
-- Hai dịch vụ `learning-api` và `notification-worker`.
-- Một organization Datadog dùng cho nhóm sản phẩm.
+- One cloud account running production.
+- Another cloud account running staging.
+- Two services `learning-api` and `notification-worker`.
+- One Datadog organization used for the product team.
 
-Cả hai tài khoản cloud có thể được cấu hình gửi telemetry vào organization này, nhưng cần giữ ngữ cảnh môi trường khác nhau.
+Both cloud accounts can be configured to send telemetry into this organization, while keeping environment context distinct.
 
-| Workload | Organization nhận | env | service |
+| Workload | Receiving organization | env | service |
 |---|---|---|---|
-| API production | Organization Learning | production | learning-api |
-| Worker production | Organization Learning | production | notification-worker |
-| API staging | Organization Learning | staging | learning-api |
-| Worker staging | Organization Learning | staging | notification-worker |
+| Production API | Organization Learning | production | learning-api |
+| Production Worker | Organization Learning | production | notification-worker |
+| Staging API | Organization Learning | staging | learning-api |
+| Staging Worker | Organization Learning | staging | notification-worker |
 
-Nhờ đó, cùng một tên dịch vụ có thể được so sánh giữa môi trường, còn một truy vấn production có thể bao gồm nhiều dịch vụ.
+As a result, the same service name can be compared across environments, while a production query can include multiple services.
 
-Tài khoản cloud giúp quản trị tài nguyên hạ tầng. Tag môi trường giúp mô tả bối cảnh triển khai trong Datadog. Organization quyết định phạm vi nhận và quản trị dữ liệu quan sát. Không nên hoán đổi ba vai trò này trong tài liệu thiết kế.
+Cloud accounts help govern infrastructure resources. Environment tags help describe deployment context in Datadog. The organization determines the scope of telemetry ingestion and governance. Do not swap these three roles in design documents.
 
-### Một lỗi cấu hình có thể xảy ra
+### A possible misconfiguration
 
-API production gửi traces với `env:production`, nhưng tuyến thu log lại gắn `env:staging`.
+The production API sends traces with `env:production`, while the log collection pipeline attaches `env:staging`.
 
-Kết quả có thể là:
+The result may be:
 
-- Traces xuất hiện khi lọc production.
-- Logs bị thiếu trong cùng bộ lọc.
-- Logs lại xuất hiện dưới staging.
-- Người điều tra kết luận sai rằng production không ghi log.
+- Traces appear when filtering production.
+- Logs are missing under the same filter.
+- Logs appear under staging instead.
+- An investigator wrongly concludes that production is not logging.
 
-Dữ liệu đã đến đúng organization nhưng ngữ cảnh môi trường không nhất quán. Cách xử lý cần tập trung vào cấu hình tag của các tuyến liên quan, không mặc định thay khóa hay chuyển site.
+The data reached the right organization, but the environment context is inconsistent. Remediation should focus on tag configuration of the relevant pipelines, rather than defaulting to rotating keys or switching sites.
 
-## 8. Định tuyến telemetry và những gì không thay đổi đích gửi
+## 8. Telemetry routing and what does not change the destination
 
-### 8.1. Đích và thông tin xác thực cần được xem cùng nhau
+### 8.1. Destination and authentication credentials must be viewed together
 
-Một cấu hình định tuyến khái niệm gồm:
+A conceptual routing configuration consists of:
 
 ```yaml
-# Mô hình minh họa, không phải cấu hình triển khai Datadog.
+# Illustrative model, not a Datadog deployment configuration.
 destination:
-  site: "<site mà organization sử dụng>"
-  credentials_reference: "<tham chiếu bí mật cho organization nhận>"
+  site: "<site used by the organization>"
+  credentials_reference: "<secret reference for the receiving organization>"
 context:
   env: "production"
   service: "learning-api"
   version: "2026.11.29.1"
 ```
 
-Không sao chép đoạn trên vào Agent hoặc SDK như cấu hình thật. Nó chỉ tách rõ hai trách nhiệm:
+Do not copy the snippet above into an Agent or SDK as real configuration. It only separates two responsibilities:
 
-- `destination` trả lời dữ liệu đi đâu và dùng danh tính gửi nào.
-- `context` mô tả dữ liệu thuộc workload nào.
+- `destination` answers where data goes and which sender identity is used.
+- `context` describes which workload the data belongs to.
 
-### 8.2. Thay tag không di chuyển dữ liệu
+### 8.2. Changing tags does not move data
 
-Đổi `env:staging` thành `env:production` trong nguồn phát thay đổi ngữ cảnh của dữ liệu mới được phát theo cấu hình mới. Nó không phải thao tác di chuyển organization và không tự sửa toàn bộ dữ liệu lịch sử.
+Changing `env:staging` to `env:production` at the emission source changes the context of newly emitted data under the new configuration. It is not an organization migration operation and does not automatically modify all historical data.
 
-Tương tự, đổi tên dịch vụ không chuyển dữ liệu sang một site khác.
+Similarly, renaming a service does not move data to a different site.
 
-### 8.3. Chuyển giao diện không đổi cấu hình nguồn
+### 8.3. Switching in the UI does not change source configuration
 
-Một kỹ sư chuyển từ Organization A sang Organization B trong trình duyệt. Agent vẫn dùng cấu hình đang chạy cho đến khi có thay đổi được triển khai thực tế.
+An engineer switches from Organization A to Organization B in the browser. The Agent still uses its running configuration until an actual change is deployed.
 
-Giao diện điều khiển phạm vi làm việc của người dùng; đường gửi của nguồn dữ liệu có cấu hình riêng.
+The UI controls the user's working scope; a data source's outbound path has its own configuration.
 
-### 8.4. Thay đích gửi không tự sao chép lịch sử
+### 8.4. Changing destination does not automatically copy history
 
-Nếu một workload chuyển sang gửi dữ liệu vào organization hoặc site mới, dữ liệu mới đi theo cấu hình đã triển khai. Không nên giả định lịch sử, dashboard, monitor, integration và quyền truy cập tự được chuyển theo.
+If a workload switches to sending data into a new organization or site, new data follows the deployed configuration. You should not assume history, dashboards, monitors, integrations, and access permissions transfer automatically.
 
-Một dự án chuyển phạm vi cần có kế hoạch riêng cho từng loại dữ liệu và cấu hình. Khả năng chuyển hoặc tái tạo cụ thể cần được xác định theo công cụ và chức năng được sử dụng.
+A scope-migration project needs a separate plan for each data type and configuration. Specific migration or recreation capabilities must be determined according to the tools and features used.
 
-## 9. Chọn chung hay tách organization
+## 9. Choosing shared vs. separate organizations
 
-Đây là quyết định về kiến trúc quản trị, không chỉ là quyết định đặt tên tag.
+This is a governance architecture decision, not merely a tag-naming decision.
 
-### Dùng chung organization có thể thuận lợi khi
+### Sharing an organization can be advantageous when
 
-- Các nhóm cần điều tra chung một chuỗi dịch vụ.
-- Quy ước danh tính và tag được thống nhất.
-- Mô hình quyền có thể đáp ứng phạm vi truy cập cần thiết.
-- Có cơ chế phối hợp quản trị, monitor và chi phí dữ liệu.
-- Các nguồn có thể sử dụng cùng site theo yêu cầu của tổ chức.
+- Teams need to jointly investigate a chain of services.
+- Identity and tag conventions are standardized.
+- The permission model can satisfy required access scopes.
+- There are coordination mechanisms for governance, monitors, and data costs.
+- Sources can use the same site according to organizational requirements.
 
-### Tách organization có thể cần được xem xét khi
+### Separating organizations may need to be considered when
 
-- Có yêu cầu quản trị và phạm vi dữ liệu độc lập.
-- Các đơn vị có trách nhiệm vận hành và cơ chế cấp quyền khác nhau.
-- Nhu cầu tách biệt không thể giải quyết phù hợp bằng cơ chế quyền đang được sử dụng.
-- Có kế hoạch chuyển giao, tách đơn vị hoặc yêu cầu triển khai riêng.
+- There are independent governance and data scope requirements.
+- Units have different operational responsibilities and authorization mechanisms.
+- Isolation needs cannot be adequately addressed by the permission mechanisms in use.
+- There are plans for handover, unit spin-off, or separate deployment requirements.
 
-Không nên quyết định chỉ dựa vào tên môi trường. Production và staging không bắt buộc phải là hai organization; nhưng một yêu cầu cách ly cụ thể cũng không thể được đáp ứng chỉ bằng cách thêm tag.
+Do not decide solely based on environment names. Production and staging do not have to be two organizations; however, a specific isolation requirement also cannot be met simply by adding a tag.
 
-### Đánh đổi cần ghi nhận
+### Trade-offs to record
 
-| Lựa chọn | Điểm thuận lợi | Công việc cần quản lý |
+| Option | Advantage | Work to manage |
 |---|---|---|
-| Chung organization | Dễ xây góc nhìn chung trong cùng phạm vi | Quyền truy cập, chuẩn tag, nhiễu giữa môi trường, trách nhiệm chi phí |
-| Nhiều organization | Tách phạm vi quản trị rõ hơn | Cấu hình lặp, phân quyền từng nơi, điều tra qua ranh giới, duy trì chuẩn chung |
-| Nhiều site | Phù hợp một số nhu cầu triển khai theo vùng của dịch vụ | Đích gửi, khả năng truy cập, cấu hình và kế hoạch dữ liệu tại từng nơi |
+| Shared organization | Easy to build a shared view within the same scope | Access permissions, tag standards, cross-environment noise, cost accountability |
+| Multiple organizations | Clearer separation of governance scopes | Duplicate configuration, per-org permissions, cross-boundary investigation, maintaining shared standards |
+| Multiple sites | Suits certain regional service deployment needs | Destinations, accessibility, configuration, and data plans at each location |
 
-Không có một lựa chọn đúng cho mọi hệ thống. Cần bắt đầu bằng yêu cầu dữ liệu và vận hành, rồi xác nhận cơ chế thực thi đáp ứng được yêu cầu đó.
+There is no single right choice for every system. Start with data and operational requirements, then verify that the enforcement mechanism meets those requirements.
 
-## 10. Xử lý trường hợp không thấy dữ liệu
+## 10. Troubleshooting when data is not visible
 
-### Trường hợp A: đồng nghiệp thấy, bạn không thấy
+### Case A: a colleague sees it, you do not
 
-Kiểm tra:
+Check:
 
-1. Có đang truy cập cùng site không?
-2. Có chọn cùng organization không?
-3. Quyền truy cập có tương đương với nhu cầu xem không?
-4. Có cùng bộ lọc thời gian, dịch vụ và môi trường không?
-5. Có bộ lọc cá nhân hoặc biến dashboard nào khác không?
+1. Are you accessing the same site?
+2. Is the same organization selected?
+3. Are your access permissions equivalent for viewing needs?
+4. Are the time range, service, and environment filters the same?
+5. Are there any different personal filters or dashboard variables?
 
-Không cần thay cấu hình Agent trước khi xác nhận phạm vi xem của hai người.
+There is no need to change Agent configuration before confirming the viewing scope of both people.
 
-### Trường hợp B: có metrics nhưng thiếu logs hoặc traces
+### Case B: metrics exist but logs or traces are missing
 
-Các loại tín hiệu có thể dùng cấu hình và đường thu thập khác nhau. Một tuyến hoạt động không chứng minh tất cả tuyến còn lại dùng cùng đích và cùng ngữ cảnh.
+Signal types can use different configurations and collection paths. One working pipeline does not prove all other pipelines use the same destination and context.
 
-Cần xác nhận riêng cho mỗi tín hiệu:
+Confirm separately for each signal:
 
-- Có phát dữ liệu không?
-- Có đến đúng đích không?
-- Có mang đúng `env` và `service` không?
-- Có bị lọc hoặc giảm tại một chặng nào không?
-- Người xem có quyền và bộ lọc phù hợp không?
+- Is it emitting data?
+- Is it reaching the right destination?
+- Does it carry the right `env` and `service`?
+- Is it being filtered or dropped at any hop?
+- Does the viewer have appropriate permissions and filters?
 
-### Trường hợp C: tất cả nguồn mới đều không có dữ liệu
+### Case C: no new sources have data
 
-Kiểm tra cấu hình dùng chung như site, tham chiếu bí mật, mạng và cách triển khai cấu hình. Nếu dữ liệu cũ vẫn xuất hiện, cần phân biệt lịch sử còn hiển thị với việc điểm dữ liệu mới đang được tiếp nhận.
+Check shared configuration such as site, secret references, network, and configuration deployment method. If old data still appears, distinguish historical data still displayed from new data points being ingested.
 
-Không in bí mật ra terminal hoặc log chỉ để chứng minh nguồn dùng cùng thông tin xác thực. Có thể kiểm tra tham chiếu cấu hình và trạng thái xác thực bằng cơ chế chẩn đoán thích hợp.
+Do not print secrets to a terminal or log just to prove a source uses the same credentials. You can check configuration references and authentication status using appropriate diagnostic mechanisms.
 
-### Trường hợp D: dữ liệu xuất hiện ở môi trường sai
+### Case D: data appears in the wrong environment
 
-Kiểm tra nơi gắn tag tại ứng dụng, Agent, integration và tuyến log. Cần xác định nguồn nào đang gán hoặc ghi đè giá trị.
+Check where tags are applied in the application, Agent, integrations, and log pipelines. Identify which source is assigning or overriding the value.
 
-Đừng chỉ sửa bộ lọc dashboard để che vấn đề. Nếu ngữ cảnh nguồn sai, monitor và các truy vấn khác vẫn có thể chịu ảnh hưởng.
+Do not just edit dashboard filters to hide the issue. If the source context is wrong, monitors and other queries can still be affected.
 
-## 11. Môi trường ảnh hưởng trực tiếp tới cảnh báo
+## 11. Environment directly affects alerting
 
-Giả sử một monitor đếm lỗi của `learning-api` nhưng không giới hạn môi trường. Một bài kiểm thử lỗi ở staging có thể làm số lỗi tăng và gây cảnh báo cho nhóm production.
+Suppose a monitor counts errors for `learning-api` without restricting the environment. An error test in staging can increase the error count and trigger an alert for the production team.
 
-Một monitor production cần thể hiện rõ phạm vi:
+A production monitor needs to state its scope clearly:
 
-- Loại dữ liệu và dịch vụ.
-- Môi trường hoặc phạm vi workload.
-- Khoảng thời gian đánh giá.
-- Điều kiện và cách xử lý khi không có dữ liệu.
-- Chủ sở hữu và người nhận.
+- Data type and service.
+- Environment or workload scope.
+- Evaluation window.
+- Condition and handling when data is missing.
+- Owner and recipients.
 
-Bộ lọc môi trường cũng có thể quá hẹp. Nếu một phần workload production gắn nhầm tag, monitor không nhìn thấy phần đó.
+An environment filter can also be too narrow. If part of the production workload is mistagged, the monitor will not see that part.
 
-Do vậy, chuẩn tag và kiểm chứng độ bao phủ là điều kiện để cảnh báo đáng tin cậy. Cấu hình monitor đúng về cú pháp chưa đủ nếu dữ liệu nguồn bị phân loại sai.
+Thus, tag standards and coverage verification are prerequisites for reliable alerting. Syntactically valid monitor configuration is not enough if source data is misclassified.
 
-## 12. Chi phí cũng có phạm vi
+## 12. Cost also has scope
 
-Organization nhận dữ liệu là một phạm vi quan trọng khi quản trị việc sử dụng Datadog. Bên trong phạm vi đó, tag giúp phân tích theo nhóm, dịch vụ hoặc môi trường khi nguồn dữ liệu và công cụ liên quan hỗ trợ.
+The receiving organization is an important scope when governing Datadog usage. Within that scope, tags help break down by team, service, or environment when supported by the data source and relevant tools.
 
-Tuy nhiên:
+However:
 
-- Thêm tag không tự tạo ngân sách riêng.
-- Đặt dashboard theo môi trường không tự ngăn nguồn khác tiếp tục gửi dữ liệu.
-- Không thấy dữ liệu do bộ lọc không đồng nghĩa dữ liệu đó không được thu.
-- Đổi organization nhận có thể thay đổi nơi cần theo dõi việc sử dụng, nhưng không tự làm khối lượng dữ liệu giảm.
+- Adding a tag does not automatically create a separate budget.
+- Setting a dashboard by environment does not automatically stop other sources from continuing to send data.
+- Not seeing data due to a filter does not mean that data is not being collected.
+- Changing the receiving organization can change where usage must be tracked, but does not automatically reduce data volume.
 
-Ví dụ, staging ghi log debug liên tục có thể tạo lượng lớn dữ liệu trong cùng organization với production. Nếu mục tiêu là giảm khối lượng, cần điều chỉnh nguồn phát hoặc tuyến thu thập thích hợp; chỉ loại staging khỏi dashboard không giải quyết công việc thu và gửi đã xảy ra.
+For example, staging writing continuous debug logs can generate large data volumes in the same organization as production. If the goal is to reduce volume, you need to adjust the emission source or appropriate collection pipeline; merely excluding staging from a dashboard does not undo collection and transmission that already occurred.
 
-Các điều kiện tính phí cụ thể cần được xem theo sản phẩm và thỏa thuận sử dụng. Trong thiết kế, cần xác định chủ sở hữu dữ liệu và cách theo dõi phạm vi phát sinh.
+Specific billing terms must be reviewed according to the product and usage agreement. In design, identify the data owner and how to track the scope of generation.
 
-## 13. Thực hành thiết kế phạm vi
+## 13. Scope design practice
 
-### Bối cảnh
+### Context
 
-Một nhóm có production và staging cho `learning-api`. Hai môi trường chạy ở hai tài khoản cloud. Nhóm phát triển cần so sánh hiệu năng, nhóm trực cần cảnh báo riêng cho production, và một số người chỉ được xem dữ liệu theo phạm vi được giao.
+A team has production and staging for `learning-api`. The two environments run in two cloud accounts. The development team needs to compare performance, the on-call team needs alerts specifically for production, and some people may only view data within their assigned scope.
 
-### Bước 1: Vẽ các ranh giới
+### Step 1: Draw the boundaries
 
-Vẽ tài khoản cloud, site, organization và hai môi trường trên cùng sơ đồ. Không dùng một hộp “production” để đại diện đồng thời cho cả tài khoản cloud lẫn organization.
+Draw the cloud accounts, site, organization, and two environments on the same diagram. Do not use a single "production" box to represent both the cloud account and the organization simultaneously.
 
-### Bước 2: Ghi đường gửi
+### Step 2: Record transmission paths
 
-Với metrics, logs và traces, ghi rõ:
+For metrics, logs, and traces, record clearly:
 
-| Tín hiệu | Nguồn | Thành phần thu thập | Site nhận | Organization nhận | env |
+| Signal | Source | Collection component | Receiving site | Receiving organization | env |
 |---|---|---|---|---|---|
-| Metrics | Workload hoặc hạ tầng | Theo thiết kế | Cần xác định | Cần xác định | Cần xác định |
-| Logs | Ứng dụng | Theo thiết kế | Cần xác định | Cần xác định | Cần xác định |
-| Traces | Instrumentation ứng dụng | Theo thiết kế | Cần xác định | Cần xác định | Cần xác định |
+| Metrics | Workload or infrastructure | Per design | To be determined | To be determined | To be determined |
+| Logs | Application | Per design | To be determined | To be determined | To be determined |
+| Traces | Application instrumentation | Per design | To be determined | To be determined | To be determined |
 
-Nếu một loại dữ liệu đi theo tuyến khác, cần ghi riêng. Không mặc định rằng tất cả nguồn kế thừa cấu hình của cùng một Agent.
+If a data type takes a different pipeline, record it separately. Do not assume all sources inherit the configuration of the same Agent.
 
-### Bước 3: Xác định quyền xem
+### Step 3: Define viewing permissions
 
-Ghi yêu cầu quyền thành câu cụ thể, ví dụ: “Vai trò X được xem loại dữ liệu Y trong phạm vi Z”.
+Write permission requirements as concrete statements, for example: "Role X may view data type Y within scope Z."
 
-Sau đó xác định cơ chế kiểm soát thực tế đáp ứng yêu cầu. Một dashboard có sẵn bộ lọc không phải là mô tả cơ chế quyền.
+Then identify the actual control mechanism that satisfies the requirement. A dashboard with preset filters is not a description of a permission mechanism.
 
-### Bước 4: Kiểm chứng bằng dữ liệu thử
+### Step 4: Verify with test data
 
-Trong môi trường được giao, tạo một hoạt động thử và xác nhận:
+In the assigned environment, generate test activity and confirm:
 
-1. Dữ liệu mới đến đúng site và organization.
-2. `env`, `service` và `version` có giá trị mong đợi.
-3. Metrics, logs và traces dùng ngữ cảnh nhất quán theo thiết kế.
-4. Dashboard production không gộp hoạt động thử của staging.
-5. Vai trò cần hạn chế được kiểm chứng bằng quyền thực tế.
-6. Monitor và người nhận phản ánh đúng phạm vi vận hành.
+1. New data arrives at the right site and organization.
+2. `env`, `service`, and `version` have the expected values.
+3. Metrics, logs, and traces use consistent context according to the design.
+4. Production dashboards do not merge staging test activity.
+5. Restricted roles are verified with actual permissions.
+6. Monitors and recipients reflect the right operational scope.
 
-### Bước 5: Mô tả tình huống chuyển phạm vi
+### Step 5: Describe a scope migration scenario
 
-Giả sử workload cần chuyển sang Organization B. Liệt kê các thành phần phải xem xét: đích gửi, bí mật, integration, dashboard, monitor, quyền, quy ước tag và lịch sử dữ liệu.
+Suppose the workload needs to move to Organization B. List the components that must be reviewed: destination, secrets, integrations, dashboards, monitors, permissions, tag conventions, and data history.
 
-Phân biệt rõ điều gì áp dụng cho dữ liệu mới và điều gì cần một kế hoạch riêng. Không xem việc đổi khóa gửi là một phương án chuyển toàn bộ hệ thống quan sát.
+Clearly distinguish what applies to new data and what requires a separate plan. Do not treat swapping a sending key as a migration plan for the entire observability system.
 
-## 14. Tự kiểm tra kiến thức
+## 14. Knowledge self-check
 
-1. Site, organization và `env` khác nhau ở trách nhiệm nào?
-2. Hai nguồn có cùng `env:production` nhưng gửi vào hai organization có tự trở thành một bộ dữ liệu chung không?
-3. Chuyển organization trong trình duyệt có thay đổi đích gửi của Agent không?
-4. Vì sao cùng một người dùng có thể thấy dữ liệu khác nhau khi đổi organization?
-5. Tài khoản cloud có bắt buộc tương ứng một đối một với organization Datadog không?
-6. Vì sao biến môi trường trên dashboard không đủ để chứng minh việc tách quyền?
-7. Đổi đích gửi mới có tự chuyển lịch sử, monitor và integration không?
-8. Nếu traces là production còn logs là staging, cần điều tra những cấu hình nào?
-9. Tại sao bỏ staging khỏi dashboard không tự giảm lượng log staging được thu?
-10. Những bằng chứng nào đủ để xác nhận một tuyến telemetry đã vào đúng phạm vi?
+1. In what responsibilities do site, organization, and `env` differ?
+2. Do two sources with the same `env:production` sending into two organizations automatically become a shared dataset?
+3. Does switching organizations in the browser change the Agent's sending destination?
+4. Why might the same user see different data when switching organizations?
+5. Must cloud accounts correspond one-to-one with Datadog organizations?
+6. Why is an environment variable on a dashboard not enough to prove permission separation?
+7. Does switching to a new sending destination automatically migrate history, monitors, and integrations?
+8. If traces are production while logs are staging, which configurations need to be investigated?
+9. Why does removing staging from a dashboard not automatically reduce the volume of staging logs collected?
+10. What evidence is sufficient to confirm a telemetry pipeline has entered the right scope?
 
-Khi thiết kế hoặc điều tra Datadog, hãy luôn ghi rõ ba thông tin: dữ liệu đi vào site nào, thuộc organization nào và được mô tả bằng ngữ cảnh môi trường nào. Từ đó mới đánh giá quyền truy cập, truy vấn, cảnh báo và chi phí trên đúng phạm vi.
+When designing or investigating Datadog, always state three pieces of information clearly: which site data goes into, which organization it belongs to, and which environment context describes it. Only from there should access permissions, queries, alerts, and costs be evaluated within the right scope.

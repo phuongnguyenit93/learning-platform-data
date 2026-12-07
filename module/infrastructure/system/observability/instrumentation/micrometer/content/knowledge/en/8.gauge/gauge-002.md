@@ -1,19 +1,19 @@
-# Biến động giữa hai lần lấy mẫu và thông tin không được lưu lại
+# Fluctuations Between Two Samples and Unretained Information
 
-Gauge trong Micrometer dùng để quan sát **giá trị hiện tại của một trạng thái có thể tăng hoặc giảm**. Ví dụ: số phần tử đang chờ trong hàng đợi, số kết nối đang mở, số tác vụ đang chạy hoặc dung lượng bộ nhớ đang được sử dụng.
+A Gauge in Micrometer is used to observe **the current value of a state that can increase or decrease**. Examples include the number of items waiting in a queue, the number of open connections, the number of running tasks, or the amount of memory currently in use.
 
-Gauge được đọc tại thời điểm registry hoặc backend lấy mẫu. Nó không ghi lại từng lần biến đổi của đối tượng và không lưu lịch sử mọi giá trị đã đi qua. Vì vậy, nếu một giá trị tăng rồi giảm hoàn toàn giữa hai lần lấy mẫu, hệ thống giám sát có thể không nhìn thấy biến động đó.
+A Gauge is read at the moment the registry or backend samples. It does not record every individual change to the object and does not store a history of every value it passed through. Therefore, if a value rises and falls completely between two samples, the monitoring system may not see that fluctuation.
 
-Hiểu giới hạn này giúp chọn đúng meter: Gauge phù hợp để quan sát trạng thái hiện tại; Counter, Timer và DistributionSummary phù hợp hơn khi cần ghi nhận sự kiện, thời lượng hoặc phân bố của các giá trị đã xảy ra.
+Understanding this limitation helps choose the right meter: a Gauge is suited for observing current state; Counter, Timer, and DistributionSummary are better suited when you need to record events, durations, or the distribution of values that occurred.
 
-## 1. Gauge phản ánh giá trị tại thời điểm lấy mẫu
+## 1. A Gauge Reflects the Value at Sampling Time
 
-Một Gauge thường được gắn với một đối tượng hoặc một hàm đọc trạng thái. Khi backend lấy metrics, registry gọi hàm đó để đọc giá trị tại thời điểm tương ứng.
+A Gauge is typically attached to an object or a state-reading function. When the backend collects metrics, the registry invokes that function to read the value at that moment.
 
-Ví dụ, hàng đợi có độ sâu thay đổi theo thời gian:
+For example, a queue whose depth changes over time:
 
 ```text
-Thời điểm       Độ sâu hàng đợi
+Time            Queue depth
 t0              2
 t0 + 1s         8
 t0 + 2s         15
@@ -21,40 +21,40 @@ t0 + 3s         4
 t0 + 4s         2
 ```
 
-Nếu backend chỉ lấy mẫu tại `t0` và `t0 + 4s`, dữ liệu nhận được có thể chỉ là:
+If the backend only samples at `t0` and `t0 + 4s`, the data received may only be:
 
 ```text
 t0              2
 t0 + 4s         2
 ```
 
-Các giá trị 8, 15 và 4 đã xuất hiện trong ứng dụng, nhưng không được ghi nhận bởi lần lấy mẫu nào. Gauge không có bộ đệm nội bộ để phát lại các giá trị trung gian đó.
+The values 8, 15, and 4 occurred in the application, but were not captured by any sample. A Gauge has no internal buffer to replay those intermediate values.
 
 ```mermaid
 flowchart LR
-    A["Trạng thái thay đổi liên tục<br/>2 → 8 → 15 → 4 → 2"]
-    B["Lần lấy mẫu 1<br/>đọc được 2"]
-    C["Lần lấy mẫu 2<br/>đọc được 2"]
-    D["Metrics backend<br/>chỉ lưu các mẫu đã nhận"]
+    A["State changes continuously<br/>2 → 8 → 15 → 4 → 2"]
+    B["Sample 1<br/>reads 2"]
+    C["Sample 2<br/>reads 2"]
+    D["Metrics backend<br/>stores only received samples"]
     A --> B
     A --> C
     B --> D
     C --> D
 ```
 
-Gauge không sai khi chỉ xuất hiện hai giá trị 2. Nó đã trả lời đúng câu hỏi của nó: tại thời điểm lấy mẫu, độ sâu hàng đợi là bao nhiêu? Câu hỏi "độ sâu đã từng đạt đỉnh bao nhiêu giữa hai lần lấy mẫu?" là một yêu cầu khác và cần cách ghi nhận khác.
+The Gauge is not wrong when only two values of 2 appear. It answered its exact question: at sampling time, what is the queue depth? The question "what peak depth did the queue reach between two samples?" is a different requirement and needs a different recording mechanism.
 
-## 2. Chu kỳ scrape hoặc publish quyết định thời điểm quan sát
+## 2. Scrape or Publish Interval Determines Observation Timing
 
-Tần suất quan sát Gauge phụ thuộc cơ chế thu thập của registry và backend:
+Gauge observation frequency depends on the collection mechanism of the registry and backend:
 
-- Với hệ thống pull như Prometheus, backend chủ động scrape endpoint metrics theo một chu kỳ cấu hình.
-- Với registry push, registry thường gửi metrics theo lịch publish của cấu hình registry.
-- Trong test hoặc khi đọc trực tiếp từ registry, mã kiểm thử có thể gọi `gauge.value()` tại thời điểm mình chọn.
+- With pull-based systems like Prometheus, the backend actively scrapes the metrics endpoint on a configured interval.
+- With push registries, the registry typically sends metrics on the schedule configured for the registry.
+- In tests or when reading directly from the registry, test code can call `gauge.value()` at a time of its choosing.
 
-Ứng dụng có thể thay đổi trạng thái hàng nghìn lần giữa hai lần scrape. Các thay đổi đó không tự động tạo ra hàng nghìn mẫu metrics. Backend chỉ nhận giá trị mà Gauge trả về tại các thời điểm thu thập.
+The application can change state thousands of times between two scrapes. Those changes do not automatically produce thousands of metric samples. The backend only receives the value the Gauge returns at collection times.
 
-Ví dụ cấu hình scrape của Prometheus có thể đặt chu kỳ 15 giây:
+For example, a Prometheus scrape configuration may set a 15-second interval:
 
 ```yaml
 scrape_configs:
@@ -66,13 +66,13 @@ scrape_configs:
           - order-service:8080
 ```
 
-Nếu hàng đợi tăng lên 500 phần tử rồi trở về 20 trong 15 giây giữa hai lần scrape, Prometheus có thể chỉ ghi nhận 20 ở cả hai lần. Giảm chu kỳ scrape có thể tăng khả năng bắt được biến động ngắn, nhưng không bảo đảm mọi thay đổi đều được quan sát và làm tăng số lần thu thập, lưu trữ cùng tải hệ thống.
+If a queue spikes to 500 items and returns to 20 during the 15 seconds between two scrapes, Prometheus may only record 20 on both occasions. Reducing the scrape interval can increase the chance of catching short fluctuations, but it does not guarantee every change is observed and increases collection count, storage, and system load.
 
-Do đó, không nên coi việc tăng tần suất scrape là cách thay thế cho instrumentation sự kiện. Trước hết cần xác định câu hỏi cần trả lời: trạng thái hiện tại, mức cao nhất, số lần vượt ngưỡng hay toàn bộ lịch sử sự kiện.
+Therefore, do not treat increasing scrape frequency as a substitute for event instrumentation. First determine the question to answer: current state, peak level, number of threshold breaches, or full event history.
 
-## 3. Ví dụ Gauge theo dõi độ sâu hàng đợi
+## 3. Example Gauge Tracking Queue Depth
 
-Có thể đăng ký Gauge theo dõi một đối tượng giữ trạng thái hiện tại. Ví dụ dưới đây dùng `AtomicInteger` để biểu diễn số tác vụ đang chờ:
+You can register a Gauge to track an object holding current state. The example below uses `AtomicInteger` to represent the number of pending tasks:
 
 ```java
 import io.micrometer.core.instrument.Gauge;
@@ -111,65 +111,65 @@ public class WorkerQueueMetrics {
 }
 ```
 
-Gauge đọc `pendingJobs.get()` khi được lấy mẫu. Các phương thức enqueue và dequeue cập nhật trạng thái trong ứng dụng; chúng không yêu cầu Gauge ghi lại từng giá trị.
+The Gauge reads `pendingJobs.get()` when sampled. The enqueue and dequeue methods update state in the application; they do not ask the Gauge to record every value.
 
-Trong ví dụ này, đối tượng `pendingJobs` được giữ bằng field của bean để nó còn tồn tại trong suốt vòng đời component. Đây là điểm quan trọng: Gauge thường giữ tham chiếu yếu đến đối tượng được theo dõi. Nếu ứng dụng chỉ truyền một đối tượng tạm thời vào Gauge rồi không còn giữ tham chiếu mạnh nào khác, đối tượng có thể bị garbage collector thu hồi và Gauge có thể trả về `NaN`.
+In this example, the `pendingJobs` object is held in a bean field so it remains alive throughout the component's lifecycle. This is an important point: a Gauge typically holds a weak reference to the tracked object. If the application only passes a temporary object to the Gauge and retains no other strong reference, the object may be reclaimed by the garbage collector and the Gauge may return `NaN`.
 
-Với hàng đợi thực tế, nên đo chính cấu trúc hàng đợi hoặc một bộ đếm trạng thái được cập nhật tại đúng thời điểm enqueue/dequeue thành công. Nếu tăng bộ đếm trước khi enqueue thành công hoặc giảm nó khi dequeue thất bại, Gauge sẽ phản ánh sai trạng thái.
+For a real queue, measure the queue structure itself or a state counter updated at the exact moment enqueue/dequeue succeeds. Incrementing the counter before enqueue succeeds or decrementing it when dequeue fails will cause the Gauge to reflect an inaccurate state.
 
-## 4. Biến động ngắn có thể biến mất hoàn toàn
+## 4. Short Fluctuations Can Disappear Completely
 
-Xét một worker xử lý hàng đợi. Backend scrape mỗi 10 giây:
+Consider a worker processing a queue. The backend scrapes every 10 seconds:
 
-| Thời điểm | Sự kiện | Độ sâu |
+| Time | Event | Depth |
 |---|---|---:|
 | 00:00:00 | Backend scrape | 5 |
-| 00:00:02 | Nhiều job đến | 40 |
-| 00:00:04 | Worker xử lý nhanh | 8 |
-| 00:00:06 | Hàng đợi tạm thời rỗng | 0 |
-| 00:00:08 | Job mới đến | 12 |
+| 00:00:02 | Many jobs arrive | 40 |
+| 00:00:04 | Worker processes quickly | 8 |
+| 00:00:06 | Queue temporarily empty | 0 |
+| 00:00:08 | New jobs arrive | 12 |
 | 00:00:10 | Backend scrape | 5 |
 
-Backend chỉ lưu hai mẫu:
+The backend only stores two samples:
 
-| Thời điểm | Giá trị được quan sát |
+| Time | Observed value |
 |---|---:|
 | 00:00:00 | 5 |
 | 00:00:10 | 5 |
 
-Từ hai mẫu này, dashboard không thể kết luận hàng đợi luôn ổn định ở 5. Nó cũng không thể khôi phục được đỉnh 40 hay thời điểm hàng đợi về 0. Các giá trị đó không có trong chuỗi mẫu đã lưu.
+From these two samples, the dashboard cannot conclude that the queue stayed steady at 5. Nor can it recover the peak of 40 or the moment the queue dropped to 0. Those values do not exist in the stored sample series.
 
-Nếu mục tiêu là cảnh báo khi hàng đợi từng vượt 30 dù chỉ trong thời gian ngắn, chỉ dựa vào Gauge scrape mỗi 10 giây có thể bỏ lỡ tình huống. Cần ghi nhận thêm sự kiện vượt ngưỡng hoặc lưu giữ high-water mark để backend có cơ hội quan sát.
+If the goal is to alert whenever the queue ever exceeds 30 even briefly, relying solely on a Gauge scraped every 10 seconds can miss the situation. You need to additionally record threshold-breach events or maintain a high-water mark so the backend has an opportunity to observe it.
 
-## 5. Gauge khác Counter, Timer và DistributionSummary
+## 5. How Gauge Differs from Counter, Timer, and DistributionSummary
 
-Các meter khác nhau trả lời những câu hỏi khác nhau:
+Different meters answer different questions:
 
-| Meter | Ghi nhận | Có lưu từng biến động ứng dụng không? | Câu hỏi phù hợp |
+| Meter | Records | Stores every application fluctuation? | Appropriate question |
 |---|---|---|---|
-| **Gauge** | Giá trị hiện tại tại lúc lấy mẫu | Không | Hiện có bao nhiêu job đang chờ? |
-| **Counter** | Số sự kiện tích lũy | Ghi nhận mỗi lần tăng counter | Có bao nhiêu job đã hoàn tất? |
-| **Timer** | Số lần thao tác và thời lượng | Ghi nhận từng lần record | Các lần xử lý mất bao lâu? |
-| **DistributionSummary** | Các mẫu số được record | Ghi nhận từng lần record | Kích thước payload đã được ghi nhận phân bố ra sao? |
+| **Gauge** | Current value at sampling time | No | How many jobs are waiting right now? |
+| **Counter** | Cumulative event count | Records each counter increment | How many jobs have completed? |
+| **Timer** | Operation count and duration | Records each recording | How long do processing runs take? |
+| **DistributionSummary** | Recorded numeric samples | Records each recording | How are recorded payload sizes distributed? |
 
-Ví dụ:
+Examples:
 
-- Muốn biết số job đang chờ hiện tại: Gauge `worker.queue.depth`.
-- Muốn biết tổng số job đã hoàn tất: Counter `worker.jobs.completed`.
-- Muốn biết thời gian xử lý từng job: Timer `worker.job.processing`.
-- Muốn biết phân bố kích thước payload: DistributionSummary `worker.payload.size`.
+- Want to know how many jobs are currently waiting: Gauge `worker.queue.depth`.
+- Want to know total completed jobs: Counter `worker.jobs.completed`.
+- Want to know processing time per job: Timer `worker.job.processing`.
+- Want to know payload size distribution: DistributionSummary `worker.payload.size`.
 
-Nếu chỉ dùng Gauge để quan sát số job hoàn tất tại một biến đếm có thể tăng liên tục, những thay đổi giữa hai lần scrape sẽ không được giữ lại như từng sự kiện. Counter được thiết kế cho số sự kiện tích lũy và backend có thể tính tốc độ tăng của nó theo thời gian.
+If you only use a Gauge to observe completed job counts on a continuously increasing counter variable, changes between two scrapes will not be preserved as individual events. A Counter is designed for cumulative event counts and the backend can compute its rate of increase over time.
 
-Tương tự, nếu muốn biết thời gian xử lý của từng tác vụ hoặc phân vị độ trễ, hãy ghi nhận bằng Timer. Gauge đo thời gian của một tác vụ đang chạy tại thời điểm lấy mẫu không thể thay thế lịch sử thời lượng của các tác vụ đã kết thúc.
+Similarly, if you want to know the processing time of individual tasks or latency percentiles, record them with a Timer. A Gauge measuring the elapsed time of a currently running task at sampling time cannot replace the duration history of completed tasks.
 
-## 6. Khi cần giữ lại thông tin biến động
+## 6. When You Need to Retain Fluctuation Information
 
-Trước tiên hãy xác định loại thông tin cần lưu:
+First determine the type of information that needs to be stored:
 
-### Đếm số lần xảy ra
+### Counting Occurrences
 
-Dùng Counter để ghi nhận mỗi sự kiện khi nó xảy ra:
+Use a Counter to record each event when it happens:
 
 ```java
 Counter queueSaturationEvents = Counter.builder(
@@ -183,11 +183,11 @@ void onQueueSaturated() {
 }
 ```
 
-Mỗi lần hàng đợi đạt điều kiện bão hòa, ứng dụng tăng counter. Backend có thể tính số sự kiện trong một cửa sổ thời gian hoặc tốc độ xảy ra sự kiện. Nếu cần đếm chính xác số lần vượt ngưỡng, hãy định nghĩa rõ một lần vượt ngưỡng là gì; tránh tăng counter liên tục trong mọi lần kiểm tra khi trạng thái vẫn đang ở trên ngưỡng.
+Each time the queue reaches the saturation condition, the application increments the counter. The backend can compute the event count in a time window or the event rate. If you need to count threshold crossings accurately, clearly define what constitutes a single crossing; avoid incrementing the counter continuously on every check while the state remains above the threshold.
 
-### Ghi nhận phân bố của các giá trị đã quan sát
+### Recording the Distribution of Observed Values
 
-Dùng DistributionSummary khi ứng dụng chủ động ghi nhận từng mẫu số:
+Use a `DistributionSummary` when the application actively records individual numeric samples:
 
 ```java
 DistributionSummary observedQueueDepth = DistributionSummary.builder(
@@ -201,13 +201,13 @@ void recordQueueDepth(int depth) {
 }
 ```
 
-Ở đây, mỗi lời gọi `recordQueueDepth(...)` ghi nhận một mẫu vào DistributionSummary. Điều này khác Gauge: DistributionSummary giữ thông tin thống kê của các giá trị đã được record, trong khi Gauge chỉ đọc trạng thái hiện tại khi được lấy mẫu.
+Here, each call to `recordQueueDepth(...)` records a sample into `DistributionSummary`. This differs from a Gauge: `DistributionSummary` retains statistical information about the recorded values, whereas a Gauge only reads the current state when sampled.
 
-Chỉ ghi mẫu ở những thời điểm có ý nghĩa, ví dụ sau khi xử lý một batch hoặc khi có sự kiện chuyển trạng thái. Ghi một mẫu ở mỗi vòng lặp quá nhanh có thể làm tăng chi phí instrumentation và thay đổi ý nghĩa phân bố.
+Only record samples at meaningful points, such as after processing a batch or upon a state transition event. Recording a sample on every tight loop iteration can increase instrumentation overhead and skew the distribution meaning.
 
-### Theo dõi thời lượng
+### Tracking Duration
 
-Dùng Timer khi cần ghi nhận thời gian của mỗi thao tác:
+Use a `Timer` when you need to record the duration of each operation:
 
 ```java
 Timer processingTimer = Timer.builder("worker.job.processing")
@@ -217,11 +217,11 @@ Timer processingTimer = Timer.builder("worker.job.processing")
 processingTimer.record(() -> processJob(job));
 ```
 
-Timer ghi nhận mỗi lần xử lý và thời lượng tương ứng. Có thể cấu hình histogram hoặc percentile phù hợp để phân tích phân bố độ trễ.
+A Timer records each execution and its corresponding duration. Histograms or percentiles can be configured as appropriate to analyze latency distribution.
 
-### Giữ lại mức cao nhất
+### Retaining the Highest Level
 
-Nếu câu hỏi là "hàng đợi đã từng đạt mức cao nhất bao nhiêu trong khoảng thời gian này?", ứng dụng có thể duy trì một high-water mark riêng:
+If the question is "what is the highest level the queue reached during this period?", the application can maintain a separate high-water mark:
 
 ```java
 private final AtomicInteger queueHighWaterMark = new AtomicInteger();
@@ -234,64 +234,63 @@ void updateQueueDepth(int currentDepth) {
 }
 ```
 
-Sau đó đăng ký Gauge cho `queueHighWaterMark`. Tuy nhiên, để giữ đỉnh theo từng cửa sổ thời gian, ứng dụng cần quy định rõ lúc bắt đầu và kết thúc cửa sổ, cách reset hoặc chuyển giá trị đỉnh. Nếu reset ngay sau một lần scrape nhưng backend không scrape kịp, đỉnh vẫn có thể bị mất. Có thể dùng cửa sổ do ứng dụng quản lý hoặc record các giá trị quan sát vào DistributionSummary tùy câu hỏi phân tích.
+Then register a Gauge for `queueHighWaterMark`. However, to retain peaks per time window, the application must clearly define when a window starts and ends, and how the peak value is reset or rolled over. If it resets immediately after a scrape but the backend misses a scrape, the peak can still be lost. You can use an application-managed window or record observed values into a `DistributionSummary` depending on the analytical question.
 
-## 7. Cấu hình và diễn giải chuỗi thời gian
+## 7. Configuring and Interpreting Time Series
 
-Gauge xuất ra các mẫu giá trị theo thời gian. Backend lưu những mẫu đã nhận, vì vậy khả năng phân tích phụ thuộc vào chu kỳ scrape/publish và retention của backend.
+A Gauge outputs value samples over time. The backend stores the samples it received, so analytical capability depends on the scrape/publish interval and backend retention.
 
-Một số cách phân tích thường gặp:
+Common analytical approaches:
 
-- Xem giá trị hiện tại để biết trạng thái ngay lúc này.
-- Xem xu hướng theo thời gian để nhận biết trạng thái đang tăng hay giảm.
-- Tìm giá trị lớn nhất trong các mẫu đã lưu để phát hiện mức cao nhất mà backend thực sự quan sát được.
-- So sánh với ngưỡng để cảnh báo khi một mẫu được thu thập vượt ngưỡng.
+- Viewing the current value to know the state right now.
+- Viewing trends over time to recognize whether the state is rising or falling.
+- Finding the maximum value among stored samples to detect the highest level the backend actually observed.
+- Comparing against a threshold to alert when a collected sample exceeds the threshold.
 
-Ví dụ PromQL với metric Gauge đã export:
+Example PromQL with an exported Gauge metric:
 
 ```promql
 worker_queue_depth
 ```
 
-Tìm mức lớn nhất trong 5 phút của các mẫu đã thu thập:
+Find the maximum over 5 minutes among collected samples:
 
 ```promql
 max_over_time(worker_queue_depth[5m])
 ```
 
-Biểu thức này chỉ tính max trên những mẫu Prometheus đã lưu. Nếu giá trị 40 xuất hiện rồi biến mất giữa hai lần scrape, `max_over_time` không thể tái tạo giá trị 40 đó.
+This expression only computes the max over samples Prometheus has stored. If the value 40 appeared and disappeared between two scrapes, `max_over_time` cannot reconstruct that value 40.
 
-Đây là khác biệt quan trọng giữa **max của các mẫu đã quan sát** và **max thực sự của trạng thái trong ứng dụng**. Muốn có max thực, ứng dụng phải tự giữ lại hoặc ghi nhận mức đỉnh trước khi nó biến mất.
+This is an important distinction between **the max of observed samples** and **the true max of state in the application**. To get the true max, the application itself must retain or record the peak before it disappears.
 
-## 8. Những lỗi thường gặp khi dùng Gauge
+## 8. Common Mistakes When Using Gauge
 
-- **Mong đợi Gauge ghi lại mọi thay đổi:** Gauge chỉ được đọc khi lấy mẫu; thay đổi trung gian có thể biến mất.
-- **Dùng Gauge để đếm sự kiện:** Counter phù hợp hơn khi mỗi sự kiện cần được ghi nhận.
-- **Dùng Gauge để đo thời lượng đã hoàn tất:** Timer phù hợp hơn cho từng lần thực hiện.
-- **Không giữ tham chiếu mạnh đến đối tượng được theo dõi:** đối tượng có thể bị garbage collector thu hồi, khiến Gauge không còn giá trị hợp lệ.
-- **Đọc một trạng thái không đại diện cho dữ liệu cần đo:** chọn đúng nguồn trạng thái và bảo đảm cập nhật ở đúng thời điểm.
-- **Tăng scrape interval mà không xét chi phí:** thu thập thường xuyên hơn tăng tải và dung lượng dữ liệu nhưng vẫn không bảo đảm bắt được mọi biến động.
-- **Nhầm max_over_time với mức đỉnh tuyệt đối:** truy vấn chỉ nhìn thấy các mẫu backend đã nhận.
+- **Expecting a Gauge to record every change:** A Gauge is only read when sampled; intermediate changes can be lost.
+- **Using a Gauge to count events:** A Counter is more appropriate when each event needs to be recorded.
+- **Using a Gauge to measure completed durations:** A Timer is more appropriate for individual executions.
+- **Not holding a strong reference to the tracked object:** The object may be reclaimed by the garbage collector, causing the Gauge to no longer have a valid value.
+- **Reading a state that does not represent the intended data:** Choose the right state source and ensure updates happen at the right time.
+- **Increasing scrape frequency without considering cost:** More frequent collection increases load and data volume while still not guaranteeing every fluctuation is captured.
+- **Confusing `max_over_time` with the absolute peak:** Queries only see the samples the backend has received.
 
-## 9. Checklist lựa chọn cách đo
+## 9. Measurement Selection Checklist
 
-- [ ] Câu hỏi cần trả lời là trạng thái hiện tại hay lịch sử sự kiện?
-- [ ] Nếu là trạng thái hiện tại, Gauge có phản ánh đúng nguồn dữ liệu không?
-- [ ] Nếu cần đếm sự kiện, đã dùng Counter chưa?
-- [ ] Nếu cần thời lượng, đã dùng Timer chưa?
-- [ ] Nếu cần phân bố các giá trị đã quan sát, đã dùng DistributionSummary chưa?
-- [ ] Đã hiểu chu kỳ scrape hoặc publish của registry chưa?
-- [ ] Đã chấp nhận rằng thay đổi giữa hai lần lấy mẫu có thể không được quan sát chưa?
-- [ ] Đối tượng được Gauge theo dõi có còn được giữ tham chiếu mạnh không?
-- [ ] Nếu cần mức đỉnh, ứng dụng có duy trì high-water mark hoặc ghi nhận mẫu phù hợp không?
-- [ ] Đã kiểm tra cảnh báo và truy vấn dựa trên dữ liệu thực sự được thu thập chưa?
+- [ ] Is the question to answer current state or event history?
+- [ ] If it is current state, does the Gauge reflect the right data source?
+- [ ] If counting events is needed, is a Counter used?
+- [ ] If duration is needed, is a Timer used?
+- [ ] If the distribution of observed values is needed, is a DistributionSummary used?
+- [ ] Is the registry's scrape or publish interval understood?
+- [ ] Is it accepted that changes between two samples may not be observed?
+- [ ] Is a strong reference still held to the object tracked by the Gauge?
+- [ ] If peak levels are needed, does the application maintain a high-water mark or record appropriate samples?
+- [ ] Are alerts and queries tested against the data actually collected?
 
-Gauge là công cụ đo trạng thái hiện tại, không phải nhật ký biến động. Khi một giá trị thay đổi nhiều lần giữa hai lần lấy mẫu, các giá trị trung gian có thể không xuất hiện trong metrics backend. Hãy kết hợp Gauge với Counter, Timer, DistributionSummary hoặc trạng thái high-water mark tùy thông tin cần bảo toàn. Cách chọn meter đúng ngay từ đầu giúp dashboard phản ánh trung thực những gì ứng dụng đo được và tránh kết luận sai từ các mẫu thưa.
+A Gauge is a tool for measuring current state, not a change log. When a value changes multiple times between two samples, intermediate values may not appear in the metrics backend. Combine Gauge with Counter, Timer, DistributionSummary, or high-water mark state depending on the information that needs to be preserved. Choosing the right meter from the start helps dashboards truthfully reflect what the application measures and prevents wrong conclusions from sparse samples.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer Gauges](https://docs.micrometer.io/micrometer/reference/concepts/gauges.html) — cách Gauge quan sát trạng thái và lưu ý về tham chiếu yếu.
-- [Micrometer Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html) — ghi nhận số sự kiện tích lũy.
-- [Micrometer Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html) — ghi nhận số lần thực hiện và thời lượng.
-- [Micrometer Distribution Summaries](https://docs.micrometer.io/micrometer/reference/concepts/distribution-summaries.html) — ghi nhận phân bố của các giá trị số.
-
+- [Micrometer Gauges](https://docs.micrometer.io/micrometer/reference/concepts/gauges.html) — how a Gauge observes state and notes on weak references.
+- [Micrometer Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html) — recording cumulative event counts.
+- [Micrometer Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html) — recording execution counts and durations.
+- [Micrometer Distribution Summaries](https://docs.micrometer.io/micrometer/reference/concepts/distribution-summaries.html) — recording distributions of numeric values.

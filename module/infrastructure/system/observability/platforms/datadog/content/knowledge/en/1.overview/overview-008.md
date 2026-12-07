@@ -1,204 +1,204 @@
-# Ranh giới giữa năng lực quan sát và các sản phẩm bảo mật mở rộng
+# Boundaries Between Observability Capabilities and Extended Security Products
 
-Datadog có thể giúp nhóm vận hành hiểu độ trễ, lỗi và sức khỏe hạ tầng, đồng thời cung cấp những khả năng phục vụ công việc bảo mật. Hai hướng sử dụng này cùng dựa vào dữ liệu về hệ thống, nhưng khác nhau về câu hỏi, cách phân tích, quyền truy cập và hành động sau khi phát hiện vấn đề.
+Datadog can help operations teams understand latency, errors, and infrastructure health, while also providing capabilities serving security work. These two use cases rely on the same underlying system data, yet differ in questions, analysis methods, access permissions, and actions after an issue is detected.
 
-Một dashboard hiển thị số lần đăng nhập thất bại có ích cho cả vận hành và bảo mật. Tuy nhiên, việc có dashboard đó chưa chứng minh rằng tổ chức đã có quy tắc phát hiện tấn công, quy trình xử lý sự kiện bảo mật hoặc cơ chế ngăn chặn. Hiểu ranh giới này giúp triển khai đúng mục tiêu và tránh nhầm lẫn giữa “đã nhìn thấy tín hiệu” với “đã có biện pháp bảo vệ”.
+A dashboard showing failed login counts is useful for both operations and security. However, having that dashboard does not prove an organization has attack detection rules, security event handling procedures, or prevention mechanisms. Understanding this boundary helps deploy toward the right goals and avoid confusing "seeing a signal" with "having protection in place."
 
-Bài học tập trung vào cách xác định phạm vi quan sát, nhận diện những nhóm chức năng bảo mật mở rộng và thiết kế điểm phối hợp giữa chúng. Các nhóm chức năng trong bài mang ý nghĩa kiến trúc; phạm vi sản phẩm, điều kiện sử dụng và cách triển khai cụ thể cần được xác định theo môi trường của tổ chức.
+This lesson focuses on defining observability scope, recognizing extended security capability groups, and designing coordination points between them. The capability groups in this lesson carry architectural meaning; specific product scope, usage conditions, and concrete implementation must be defined per the organization's environment.
 
-## 1. Hai nhóm câu hỏi khác nhau
+## 1. Two different sets of questions
 
-### 1.1. Câu hỏi của vận hành và độ tin cậy
+### 1.1. Operations and reliability questions
 
-Một nhóm sử dụng Datadog để quan sát ứng dụng thường cần biết:
+A team using Datadog to observe applications typically needs to know:
 
-- Người dùng có thực hiện được chức năng chính không?
-- Dịch vụ nào đang có lỗi hoặc độ trễ tăng?
-- Hạ tầng có thiếu tài nguyên không?
-- Đợt triển khai mới ảnh hưởng đến hành vi hệ thống như thế nào?
-- Bước xử lý hoặc dịch vụ phụ thuộc nào đang gây chậm?
+- Can users perform key functions?
+- Which service has rising errors or latency?
+- Is infrastructure running short on resources?
+- How did a new deployment affect system behavior?
+- Which processing step or dependent service is causing slowness?
 
-Metrics, logs và traces cung cấp các góc nhìn bổ sung để trả lời những câu hỏi này. Kết quả thường dẫn đến hành động như rollback, điều chỉnh tài nguyên, sửa truy vấn, khắc phục cấu hình hoặc xử lý dịch vụ phụ thuộc.
+Metrics, logs, and traces provide complementary views to answer these questions. Outcomes typically lead to actions like rollbacks, resource adjustments, query fixes, configuration remediation, or addressing downstream services.
 
-### 1.2. Câu hỏi của bảo mật
+### 1.2. Security questions
 
-Nhóm bảo mật có thể quan tâm đến những câu hỏi khác:
+Security teams may focus on different questions:
 
-- Hoạt động truy cập có phù hợp với danh tính và quyền đã cấp không?
-- Có dấu hiệu thử thông tin xác thực, thực thi bất thường hoặc thay đổi đáng ngờ không?
-- Một cấu hình hạ tầng có làm tài nguyên bị lộ quá mức không?
-- Một thành phần phần mềm có điểm yếu cần xử lý không?
-- Một sự kiện có thể liên quan đến hành vi tấn công hay tài khoản bị chiếm quyền không?
+- Does access activity align with granted identities and permissions?
+- Are there signs of credential stuffing, abnormal execution, or suspicious changes?
+- Does an infrastructure configuration expose resources overly broadly?
+- Does a software component contain a vulnerability needing remediation?
+- Could an event relate to attack behavior or account compromise?
 
-Các câu hỏi này có thể cần dữ liệu định danh, audit logs, trạng thái cấu hình, thông tin về thành phần phần mềm và quy tắc phát hiện chuyên biệt. Chỉ nhìn CPU, độ trễ và tỷ lệ lỗi thường chưa đủ.
+These questions may require identity data, audit logs, configuration state, software component inventories, and specialized detection rules. Looking solely at CPU, latency, and error rates is usually insufficient.
 
-### 1.3. Tại sao phải phân biệt?
+### 1.3. Why distinguish them?
 
-Một cuộc tấn công có thể làm tăng lỗi, nhưng cũng có thể diễn ra với lưu lượng nhỏ và không làm dịch vụ chậm rõ rệt. Ngược lại, một đợt tăng lỗi có thể do cấu hình sai hoặc thay đổi nghiệp vụ hợp lệ.
+An attack can cause errors to spike, yet it can also occur at low traffic without noticeably slowing the service. Conversely, an error spike may stem from misconfiguration or legitimate business changes.
 
-Do đó:
+Therefore:
 
-- Dữ liệu vận hành có thể cung cấp đầu mối bảo mật.
-- Đầu mối chưa phải kết luận về nguyên nhân hay ý đồ.
-- Năng lực phát hiện bảo mật cần dữ liệu, quy tắc và quy trình phù hợp riêng với mục tiêu đó.
+- Operational data can provide security leads.
+- A lead is not yet a conclusion about cause or intent.
+- Security detection capability requires data, rules, and workflows tailored specifically to that goal.
 
-## 2. Cùng dữ liệu, khác ngữ cảnh phân tích
+## 2. Same data, different analytical context
 
-Xét một đợt tăng phản hồi đăng nhập thất bại.
+Consider a surge in failed login responses.
 
-| Góc nhìn | Câu hỏi trọng tâm | Dữ liệu bổ sung hữu ích |
+| Perspective | Core question | Useful additional data |
 |---|---|---|
-| Vận hành | Tính năng đăng nhập có bị lỗi sau triển khai không? | Phiên bản ứng dụng, traces, lỗi từ dịch vụ danh tính |
-| Hiệu năng | Kiểm tra mật khẩu hoặc gọi dịch vụ xác thực có bị chậm không? | Độ trễ từng bước, tài nguyên, thời gian chờ kết nối |
-| Nghiệp vụ | Có nhiều người dùng quên mật khẩu hoặc thay đổi luồng đăng nhập không? | Phân loại kết quả và ngữ cảnh thay đổi sản phẩm |
-| Bảo mật | Có nhiều lần thử bất thường theo tài khoản, nguồn truy cập hoặc mẫu hành vi không? | Sự kiện xác thực, danh tính, đặc điểm truy cập và quy tắc phát hiện |
+| Operations | Is the login feature failing after a deployment? | Application version, traces, errors from identity service |
+| Performance | Is password checking or calling the auth service slow? | Per-step latency, resources, connection wait times |
+| Business | Are many users forgetting passwords or did the login flow change? | Outcome categorization and product change context |
+| Security | Are there abnormal attempts by account, source IP/origin, or behavioral pattern? | Auth events, identities, access attributes, and detection rules |
 
-Số lần thất bại là dữ liệu chung. Ý nghĩa của nó phụ thuộc ngữ cảnh.
+The failure count is shared data. Its meaning depends on context.
 
-Ví dụ, ứng dụng vừa thay đổi cách chuẩn hóa tên đăng nhập có thể gây hàng loạt lỗi hợp lệ. Trong một tình huống khác, các lần thử dồn vào một nhóm tài khoản có thể là dấu hiệu cần điều tra bảo mật. Không nên kết luận chỉ từ một biểu đồ tổng.
+For example, an application that just changed username normalization rules can produce waves of legitimate user errors. In another situation, attempts concentrated on a group of accounts may signal an issue needing security investigation. Do not draw conclusions from a single aggregate chart alone.
 
-Đồng thời, thông tin được dùng để phân tích bảo mật có thể nhạy cảm hơn dữ liệu hiệu năng tổng hợp. Quyền xem dữ liệu phải đi cùng mục đích sử dụng.
+At the same time, information used for security analysis can be more sensitive than aggregated performance data. Data viewing permissions must align with intended use.
 
-## 3. Những nhóm năng lực thường thuộc quan sát
+## 3. Capabilities typically belonging to observability
 
-Trong phạm vi học Datadog để vận hành hạ tầng và ứng dụng, các năng lực nền tảng gồm:
+Within the scope of learning Datadog for infrastructure and application operations, foundational capabilities include:
 
-| Năng lực | Đầu ra điển hình | Ví dụ sử dụng |
+| Capability | Typical output | Usage example |
 |---|---|---|
-| Quan sát hạ tầng | Metrics và ngữ cảnh tài nguyên | Phát hiện node chịu áp lực bộ nhớ |
-| APM và distributed tracing | Trace và span của hoạt động ứng dụng | Xác định cuộc gọi cơ sở dữ liệu chiếm nhiều thời gian |
-| Quản lý và phân tích logs | Tìm kiếm, tổng hợp, liên kết sự kiện | Tìm thông báo lỗi gắn với một yêu cầu |
-| Dashboard | Góc nhìn tổng hợp theo câu hỏi vận hành | Theo dõi lỗi, độ trễ và lưu lượng theo dịch vụ |
-| Monitor và cảnh báo | Thông báo khi điều kiện được đánh giá thỏa mãn | Báo tỷ lệ lỗi vượt ngưỡng trong một cửa sổ thời gian |
-| Phân tích trải nghiệm hoặc kiểm tra từ bên ngoài khi được sử dụng | Góc nhìn về hành trình và khả năng truy cập | Phát hiện một luồng người dùng không hoàn tất |
+| Infrastructure monitoring | Metrics and resource context | Detecting a node under memory pressure |
+| APM and distributed tracing | Traces and spans of application activity | Identifying a database call consuming significant time |
+| Log management and analysis | Searching, aggregating, correlating events | Finding an error message tied to a request |
+| Dashboards | Aggregated views tailored to operational questions | Tracking errors, latency, and traffic by service |
+| Monitors and alerting | Notifications when evaluated conditions are met | Alerting when error rate exceeds threshold over a window |
+| Experience analytics or external checks when used | Visibility into journeys and availability | Detecting a user flow that fails to complete |
 
-Những khả năng này có thể hỗ trợ bảo mật. Chẳng hạn, logs ghi nhận một thay đổi quyền truy cập có thể được tìm kiếm trong hệ thống quản lý logs. Tuy nhiên, việc lưu và tìm được sự kiện chưa tự bao gồm phân tích rủi ro hay quy trình ứng phó bảo mật.
+These capabilities can support security. For instance, logs recording a permission change can be searched in log management. However, storing and searching an event does not automatically include risk analysis or security incident response workflows.
 
-Một monitor về số lượng phản hồi lỗi vẫn là một quy tắc vận hành, trừ khi tổ chức thiết kế rõ ngữ cảnh bảo mật và cách xử lý tương ứng. Tên của monitor không tự thay đổi độ tin cậy của kết luận.
+A monitor on error response counts remains an operational rule unless the organization explicitly designs security context and corresponding handling procedures. A monitor's name alone does not change the confidence of its conclusions.
 
-## 4. Những nhóm chức năng bảo mật mở rộng
+## 4. Extended security capability groups
 
-Các chức năng bảo mật có thể được xây dựng trên dữ liệu quan sát, dữ liệu chuyên biệt hoặc kết hợp cả hai. Cần phân biệt theo mục tiêu thay vì coi mọi chức năng có từ “security” là cùng một lớp.
+Security capabilities can be built on observability data, specialized data, or a combination of both. Distinguish them by objective rather than treating every feature containing the word "security" as the same layer.
 
-| Nhóm chức năng | Câu hỏi chính | Loại dữ liệu hoặc ngữ cảnh có thể cần |
+| Capability group | Primary question | Types of data or context potentially needed |
 |---|---|---|
-| Phân tích sự kiện và phát hiện bảo mật | Có chuỗi hoạt động hoặc mẫu sự kiện đáng ngờ không? | Logs bảo mật, audit events, danh tính, quy tắc tương quan |
-| Đánh giá cấu hình và mức độ phơi lộ | Tài nguyên có đang được cấu hình theo yêu cầu an toàn của tổ chức không? | Cấu hình tài nguyên, quyền truy cập, quan hệ tài nguyên |
-| Phát hiện hành vi khi chạy | Tiến trình, tệp hoặc hoạt động hệ thống có dấu hiệu đáng ngờ không? | Tín hiệu runtime và ngữ cảnh workload |
-| Phân tích bảo mật ứng dụng | Yêu cầu hoặc hành vi đi qua ứng dụng có mẫu cần điều tra hay không? | Ngữ cảnh request, thành phần ứng dụng, cơ chế phân tích phù hợp |
-| Quản lý điểm yếu của thành phần | Thành phần phần mềm hoặc hình ảnh triển khai có điểm yếu đã được nhận diện không? | Danh sách thành phần, phiên bản và thông tin điểm yếu |
-| Hỗ trợ điều tra và ứng phó | Phát hiện liên quan đến tài nguyên, chủ sở hữu và hành động nào? | Bằng chứng, mức ưu tiên, người phụ trách, quy trình xử lý |
+| Security event analysis and detection | Is there a suspicious sequence of activities or event pattern? | Security logs, audit events, identities, correlation rules |
+| Configuration and exposure assessment | Are resources configured per the organization's security requirements? | Resource configs, access permissions, resource relationships |
+| Runtime behavior detection | Do processes, files, or system activity show suspicious signs? | Runtime signals and workload context |
+| Application security analysis | Do requests or behavior passing through the app show patterns needing investigation? | Request context, application components, appropriate analysis mechanisms |
+| Component vulnerability management | Do software components or deployment images have known vulnerabilities? | Component inventory, versions, and vulnerability advisories |
+| Investigation and response support | Which resources, owners, and actions relate to a finding? | Evidence, priority levels, owners, remediation workflows |
 
-Không nên suy ra rằng bật một chức năng sẽ tự bật toàn bộ nhóm còn lại. Đánh giá cấu hình khác với quan sát tiến trình đang chạy. Phát hiện một thư viện có điểm yếu khác với xác nhận điểm yếu đó đã bị khai thác. Phát hiện một mẫu request đáng ngờ cũng khác với việc request đã bị chặn.
+Do not infer that enabling one capability automatically turns on all the rest. Configuration assessment differs from observing running processes. Detecting a vulnerable library differs from confirming that vulnerability was exploited. Detecting a suspicious request pattern also differs from that request being blocked.
 
-Một bản thiết kế cần ghi rõ chức năng được sử dụng, nguồn dữ liệu, cấu hình kích hoạt, điều kiện phát hiện và hành động sau phát hiện.
+A design document should explicitly specify which capabilities are used, data sources, activation settings, detection conditions, and post-detection actions.
 
-## 5. Nhìn thấy, phát hiện và ngăn chặn là ba việc khác nhau
+## 5. Visibility, detection, and prevention are three different things
 
-### 5.1. Nhìn thấy
+### 5.1. Visibility
 
-Hệ thống có dữ liệu đủ để người dùng xem một hoạt động.
+The system has enough data for users to inspect an activity.
 
-Ví dụ: một log ghi nhận việc đăng nhập thất bại, có thời gian, tên dịch vụ, loại kết quả và định danh tham chiếu phù hợp.
+For example: a log recording a failed login, containing timestamp, service name, outcome type, and an appropriate reference identifier.
 
-Việc có log giúp điều tra, nhưng chưa bảo đảm có ai được thông báo khi sự kiện quan trọng xuất hiện.
+Having logs aids investigation, yet does not guarantee anyone is notified when a critical event occurs.
 
-### 5.2. Phát hiện
+### 5.2. Detection
 
-Một cơ chế đánh giá dữ liệu theo quy tắc hoặc mô hình, rồi tạo tín hiệu cần xem xét.
+A mechanism evaluates data against rules or models, then produces a signal requiring review.
 
-Ví dụ: nhiều lần xác thực thất bại theo một phạm vi nhất định tạo một phát hiện cần điều tra.
+For example: multiple failed authentications within a specific scope generate a finding needing investigation.
 
-Chất lượng phát hiện phụ thuộc độ bao phủ dữ liệu, cách chuẩn hóa, ngưỡng, ngữ cảnh và việc kiểm chứng quy tắc. Một phát hiện có thể là dương tính giả hoặc có thể thiếu sự kiện liên quan. “Không có phát hiện” chưa đủ để chứng minh không có rủi ro.
+Detection quality depends on data coverage, normalization, thresholds, context, and rule validation. A finding can be a false positive or may miss related events. "No detections" is insufficient to prove no risk exists.
 
-### 5.3. Ngăn chặn hoặc ứng phó
+### 5.3. Prevention or response
 
-Một hành động thay đổi trạng thái hoặc luồng xử lý, chẳng hạn hạn chế truy cập, thu hồi một thông tin xác thực hoặc áp dụng một chính sách đã được thiết kế.
+An action that alters state or execution flow, such as restricting access, revoking a credential, or enforcing a designed policy.
 
-Không được mặc định rằng dữ liệu đã xuất hiện trong Datadog thì yêu cầu đã bị chặn. Nếu có cơ chế bảo vệ chủ động, cần xác định thành phần nào thực thi, điều kiện nào cho phép thực thi và cách kiểm chứng kết quả.
+Do not assume that because data appeared in Datadog, a request was blocked. If active protection mechanisms exist, identify which component enforces them, which conditions permit enforcement, and how outcomes are verified.
 
-Ứng phó thủ công cũng là hành động thay đổi hệ thống. Cần có người chịu trách nhiệm và quyền phù hợp, đặc biệt khi hành động có thể làm gián đoạn người dùng hợp lệ.
+Manual response is also an action that modifies the system. It requires an accountable owner and appropriate permissions, especially when an action might disrupt legitimate users.
 
-## 6. Sơ đồ phối hợp giữa quan sát và bảo mật
+## 6. Coordination diagram between observability and security
 
 ```mermaid
 flowchart TB
-    APP[Ứng dụng và workload] --> TEL[Metrics, logs, traces]
-    CLOUD[Cấu hình và sự kiện nền tảng] --> SEC[Audit events và dữ liệu bảo mật phù hợp]
-    TEL --> OBS[Phân tích vận hành]
-    TEL --> DET[Phân tích bảo mật khi được cấu hình]
+    APP[Applications and workloads] --> TEL[Metrics, logs, traces]
+    CLOUD[Platform configs and events] --> SEC[Audit events and relevant security data]
+    TEL --> OBS[Operational analysis]
+    TEL --> DET[Security analysis when configured]
     SEC --> DET
-    OBS --> OP[Phát hiện ảnh hưởng và điều tra hiệu năng]
-    DET --> TRIAGE[Đánh giá phát hiện và bằng chứng]
-    OP --> JOINT[Phối hợp theo quy trình sự cố]
+    OBS --> OP[Impact detection and performance investigation]
+    DET --> TRIAGE[Finding triage and evidence review]
+    OP --> JOINT[Coordinate per incident workflow]
     TRIAGE --> JOINT
-    JOINT --> ACT[Hành động bởi thành phần và người được giao trách nhiệm]
+    JOINT --> ACT[Action by assigned components and owners]
 ```
 
-Sơ đồ thể hiện khả năng dùng chung tín hiệu, đồng thời giữ rõ hai tuyến phân tích. Một phần dữ liệu có thể phục vụ cả hai tuyến; một phần chỉ xuất hiện khi đã thiết lập thu thập chuyên biệt.
+The diagram shows the ability to share signals while keeping the two analysis tracks clear. Part of the data can serve both tracks; part appears only when specialized collection is established.
 
-Datadog có thể là nơi tập hợp và phân tích những tín hiệu được cấu hình gửi đến. Cơ chế thực thi một biện pháp kiểm soát có thể nằm trong ứng dụng, hạ tầng, hệ thống danh tính hoặc công cụ bảo vệ tương ứng. Phải xác định rõ vị trí thực thi thay vì suy ra từ việc có một dashboard.
+Datadog can serve as the plane aggregating and analyzing signals configured to be sent to it. Enforcement mechanisms for a control may reside in the application, infrastructure, identity system, or corresponding protection tools. Explicitly identify where enforcement lives instead of inferring it from the presence of a dashboard.
 
-## 7. Tình huống 1: số lần đăng nhập thất bại tăng
+## 7. Scenario 1: failed login attempts increase
 
-### Bằng chứng ban đầu
+### Initial evidence
 
-Một monitor vận hành báo số lần đăng nhập thất bại tăng từ sau một đợt triển khai. Traces cho thấy thời gian gọi dịch vụ danh tính tăng, đồng thời logs ghi nhiều lỗi timeout.
+An operational monitor alerts that failed login attempts rose following a deployment. Traces show call duration to the identity service increased, while logs record numerous timeout errors.
 
-Giả thuyết ban đầu hợp lý là một vấn đề trong đường xác thực. Từ dữ liệu hiện có, chưa thể kết luận đó là một cuộc tấn công.
+A reasonable initial hypothesis is an issue in the authentication path. From the available data, you cannot conclude it is an attack.
 
-### Tuyến vận hành
+### Operations track
 
-Nhóm vận hành có thể:
+The operations team can:
 
-1. Xác định phạm vi ảnh hưởng theo môi trường và phiên bản.
-2. Kiểm tra dịch vụ danh tính và kết nối phụ thuộc.
-3. So sánh hành vi trước và sau thay đổi.
-4. Thực hiện biện pháp khắc phục theo runbook của dịch vụ.
+1. Determine impact scope by environment and version.
+2. Inspect the identity service and dependency connectivity.
+3. Compare behavior before and after the change.
+4. Execute remediation per the service's runbook.
 
-### Tuyến bảo mật
+### Security track
 
-Nếu có thêm dấu hiệu đáng ngờ, nhóm bảo mật có thể đánh giá mẫu truy cập và sự kiện xác thực trong phạm vi được phép.
+If additional suspicious indicators exist, the security team can evaluate access patterns and authentication events within authorized scope.
 
-Dữ liệu cần thiết có thể khác với traces hiệu năng. Chẳng hạn, cần phân biệt lỗi thông tin xác thực với lỗi phụ thuộc, thay vì gộp mọi thất bại thành một con số.
+Required data may differ from performance traces. For example, invalid-credential errors must be distinguished from dependency errors, rather than lumping all failures into one count.
 
-### Bài học về ranh giới
+### Boundary takeaway
 
-Quan sát xác định hệ thống đang gây ảnh hưởng và cung cấp bằng chứng kỹ thuật. Phân tích bảo mật đánh giá liệu có hành vi cần xử lý theo góc nhìn bảo vệ tài khoản và hệ thống. Hai việc có thể diễn ra đồng thời mà không cần vội kết luận chung một nguyên nhân.
+Observability identifies that the system is experiencing impact and supplies technical evidence. Security analysis assesses whether there is behavior requiring handling from an account and system protection perspective. Both can proceed concurrently without prematurely forcing a single shared root cause.
 
-## 8. Tình huống 2: ứng dụng khỏe nhưng cấu hình có rủi ro
+## 8. Scenario 2: healthy application with risky configuration
 
-Một dịch vụ trả lời nhanh, tỷ lệ lỗi thấp và tài nguyên ổn định. Tuy nhiên, một tài nguyên lưu trữ được cấu hình cho phép truy cập rộng hơn dự kiến.
+A service responds quickly, has a low error rate, and shows stable resources. However, a storage resource is configured to permit broader access than intended.
 
-Metrics và traces có thể không cho thấy vấn đề hiệu năng nào. Nếu chỉ nhìn dashboard vận hành, hệ thống trông khỏe mạnh.
+Metrics and traces may show no performance problems at all. Looking only at operational dashboards, the system looks healthy.
 
-Đánh giá cấu hình và quyền truy cập mới là góc nhìn trực tiếp vào vấn đề này. Một phát hiện cấu hình cần được kiểm tra về phạm vi, mục đích sử dụng và yêu cầu thực tế trước khi xử lý.
+Configuration and access review is the direct lens for this issue. A configuration finding must be checked against scope, intended purpose, and actual requirements before remediation.
 
-Bài học là: **khỏe về vận hành không đồng nghĩa đã đáp ứng mọi yêu cầu bảo mật**. Tương tự, một phát hiện cấu hình không tự chứng minh đã có truy cập trái phép. Muốn đánh giá hoạt động đã xảy ra, cần bằng chứng sự kiện phù hợp.
+The takeaway is: **operational health does not mean all security requirements are met**. Likewise, a configuration finding does not automatically prove unauthorized access occurred. Assessing past activity requires appropriate event evidence.
 
-## 9. Tình huống 3: một thư viện có điểm yếu
+## 9. Scenario 3: a vulnerable library
 
-Một công cụ phân tích cho biết ứng dụng chứa một thư viện có điểm yếu đã được nhận diện.
+An analysis tool reports that an application contains a library with a known vulnerability.
 
-Thông tin này có ích cho việc ưu tiên và khắc phục, nhưng cần phân biệt:
+This information helps with prioritization and remediation, yet requires distinguishing:
 
-- Thành phần có tồn tại trong ứng dụng hay hình ảnh triển khai không?
-- Phiên bản nào đang thực sự chạy?
-- Điều kiện liên quan có áp dụng với cách ứng dụng sử dụng thành phần không?
-- Có bằng chứng về hành vi khai thác hoặc ảnh hưởng không?
-- Nhóm nào chịu trách nhiệm cập nhật và kiểm chứng?
+- Does the component exist inside the application or deployment image?
+- Which version is actually running?
+- Do the relevant conditions apply to how the application uses that component?
+- Is there evidence of exploitation or impact?
+- Which team is responsible for updating and verifying?
 
-APM có thể cung cấp ngữ cảnh về dịch vụ và phiên bản đang chạy, giúp gắn một phát hiện với chủ sở hữu. Nó không tự thay thế việc xác minh thành phần hoặc sửa điểm yếu.
+APM can provide context about running services and versions, helping tie a finding to an owner. It does not replace component verification or vulnerability patching.
 
-Sau khi cập nhật, nhóm vận hành có thể dùng metrics, logs và traces để kiểm tra ứng dụng vẫn hoạt động đúng. Việc xác nhận khắc phục bảo mật cần dựa trên tiêu chí kiểm tra phù hợp với phát hiện ban đầu.
+After updating, the operations team can use metrics, logs, and traces to verify the application still functions properly. Confirming security remediation must rely on verification criteria matching the original finding.
 
-## 10. Thu thập dữ liệu có mục đích
+## 10. Purposeful data collection
 
-### 10.1. Đừng giả định dữ liệu vận hành luôn đủ
+### 10.1. Do not assume operational data is always sufficient
 
-Một log lỗi chung chung như “request failed” ít giúp cả vận hành lẫn bảo mật. Một log có cấu trúc giúp phân biệt loại sự kiện và loại kết quả.
+A generic error log like "request failed" helps neither operations nor security much. A structured log distinguishes event types and outcome categories.
 
-Ví dụ minh họa bằng dữ liệu giả:
+Illustrative example with synthetic data:
 
 ```json
 {
@@ -212,175 +212,175 @@ Ví dụ minh họa bằng dữ liệu giả:
 }
 ```
 
-Đây là mẫu sự kiện để thảo luận thiết kế, không phải cấu hình quy tắc phát hiện hoặc schema bắt buộc của Datadog.
+This is an event template for design discussion, not a detection rule configuration or mandatory Datadog schema.
 
-Các điểm cần chú ý:
+Points to note:
 
-- Loại kết quả phải phân biệt lỗi nghiệp vụ với lỗi phụ thuộc khi có thể.
-- Định danh tham chiếu phải được thiết kế theo mục đích và quyền sử dụng dữ liệu.
-- Không ghi mật khẩu, token truy cập hoặc nội dung bí mật vào sự kiện.
-- Cần tuần tự hóa dữ liệu đúng cấu trúc, thay vì nối trực tiếp dữ liệu đầu vào thành một dòng log tùy ý.
+- Outcome categories should separate business errors from dependency errors where possible.
+- Reference identifiers must be designed around purpose and data usage permissions.
+- Do not log passwords, access tokens, or secret payloads in events.
+- Serialize data with proper structure rather than concatenating raw input directly into arbitrary log strings.
 
-### 10.2. Thu đủ không có nghĩa thu mọi thứ
+### 10.2. Collecting enough does not mean collecting everything
 
-Ghi toàn bộ request body, headers hoặc dữ liệu người dùng có thể làm tăng rủi ro và khối lượng dữ liệu mà vẫn không trả lời đúng câu hỏi điều tra.
+Recording full request bodies, headers, or user data can increase risk and data volume while still failing to answer the exact investigative question.
 
-Một thiết kế tốt chọn trường dựa trên nhu cầu:
+Good design selects fields based on need:
 
-| Câu hỏi | Thông tin cần cân nhắc |
+| Question | Information to consider |
 |---|---|
-| Đây là lỗi kỹ thuật hay lỗi xác thực hợp lệ? | Loại kết quả và nhóm nguyên nhân |
-| Sự kiện thuộc dịch vụ và môi trường nào? | Danh tính dịch vụ và môi trường |
-| Có liên quan đến một request được trace không? | Ngữ cảnh tương quan được cấu hình phù hợp |
-| Ai chịu trách nhiệm xử lý? | Chủ sở hữu dịch vụ hoặc tài nguyên |
-| Có cần thông tin danh tính chi tiết không? | Mục đích điều tra, quyền xem và chính sách dữ liệu |
+| Is this a technical error or a legitimate auth failure? | Outcome type and reason category |
+| Which service and environment does the event belong to? | Service identity and environment |
+| Is it related to a traced request? | Properly configured correlation context |
+| Who is responsible for handling it? | Service or resource owner |
+| Is detailed identity info required? | Investigative purpose, viewing permissions, and data policy |
 
-Một định danh đã thay đổi hoặc rút gọn không nên được mặc định là dữ liệu vô danh. Vẫn cần xem xét khả năng liên kết với cá nhân hoặc tài khoản.
+An altered or truncated identifier should not be assumed anonymous. Re-identification risk with individuals or accounts must still be evaluated.
 
-### 10.3. Cơ chế lấy mẫu có hệ quả khác nhau
+### 10.3. Sampling mechanisms have different consequences
 
-Traces thường được quản lý với cơ chế lấy mẫu hoặc giữ lại theo chính sách. Một số logs vận hành cũng có thể bị lọc để giảm nhiễu.
+Traces are commonly governed by sampling or policy-based retention. Some operational logs may also be filtered to reduce noise.
 
-Nếu một tuyến điều tra bảo mật cần độ bao phủ cụ thể, phải đánh giá tác động của những cơ chế đó. Không nên tự giả định dữ liệu đã lấy mẫu cho mục tiêu hiệu năng vẫn phù hợp với mọi mục tiêu phát hiện bảo mật.
+If a security investigation path requires specific coverage, the impact of those mechanisms must be evaluated. Do not assume data sampled for performance goals still satisfies every security detection objective.
 
-Cần xác định rõ nguồn nào phải có, nguồn nào có thể giảm, trường nào bắt buộc và cách phát hiện mất dữ liệu.
+Specify clearly which sources are mandatory, which can be reduced, which fields are required, and how data loss is detected.
 
-## 11. Quyền truy cập và thông tin xác thực
+## 11. Access permissions and credentials
 
-Quan sát và bảo mật có thể dùng chung nền tảng nhưng không cần dùng chung mọi quyền.
+Observability and security can share a platform without sharing every permission.
 
-Ví dụ:
+For example:
 
-- Một kỹ sư ứng dụng cần xem traces của dịch vụ mình phụ trách.
-- Nhóm trực vận hành cần xem dashboard và logs để xử lý ảnh hưởng.
-- Một người điều tra bảo mật có thể cần phạm vi sự kiện rộng hơn.
-- Người quản trị integration có thể cần thay đổi kết nối và quyền thu thập.
+- An application engineer needs to view traces for the service they own.
+- On-call operations needs to view dashboards and logs to handle impact.
+- A security investigator may need a broader scope of events.
+- Integration administrators may need to modify connections and collection permissions.
 
-Cần phân biệt quyền xem dữ liệu, thay đổi cấu hình thu thập, chỉnh quy tắc phát hiện và thực hiện hành động ứng phó.
+Distinguish permissions to view data, modify collection settings, edit detection rules, and execute response actions.
 
-Cấp thêm quyền để thu một loại tín hiệu phải có lý do gắn với chức năng đó. Không nên nâng quyền của Agent hoặc tài khoản integration lên phạm vi rộng chỉ vì muốn “bật hết bảo mật”.
+Granting additional permissions to collect a signal type must have a reason tied to that capability. Do not elevate an Agent or integration account to broad privileges just to "turn on all security."
 
-Nếu một chức năng cần quyền bổ sung, bản thiết kế phải mô tả:
+If a capability requires extra permissions, the design document must specify:
 
-1. Quyền được yêu cầu và nguồn tài nguyên liên quan.
-2. Dữ liệu được lấy từ quyền đó.
-3. Thành phần sử dụng quyền.
-4. Chủ sở hữu cấu hình.
-5. Cách quản lý thông tin xác thực và thay đổi quyền.
+1. Requested permissions and related target resources.
+2. Data retrieved via those permissions.
+3. Component utilizing the permissions.
+4. Configuration owner.
+5. How credentials and permission changes are managed.
 
-Không đưa thông tin xác thực vào dashboard, log chẩn đoán hoặc tài liệu chia sẻ.
+Do not place credentials in dashboards, diagnostic logs, or shared documentation.
 
-## 12. Monitor vận hành và phát hiện bảo mật cần quy trình riêng
+## 12. Operational monitors and security detections need separate workflows
 
-Một cảnh báo tốt cần có ngữ cảnh hành động. Nhưng tiêu chí xử lý có thể khác nhau.
+A good alert needs actionable context, yet handling criteria can differ.
 
-| Khía cạnh | Cảnh báo vận hành | Phát hiện bảo mật |
+| Aspect | Operational alert | Security detection |
 |---|---|---|
-| Mục tiêu | Giảm ảnh hưởng đến tính sẵn sàng và hiệu năng | Đánh giá, hạn chế và xử lý rủi ro bảo mật |
-| Điểm bắt đầu thường gặp | Lỗi, độ trễ, tài nguyên, mất tín hiệu | Sự kiện, cấu hình, hành vi hoặc điểm yếu |
-| Bằng chứng bổ sung | Traces, logs, thay đổi triển khai, metrics phụ thuộc | Danh tính, audit events, quan hệ tài nguyên, ngữ cảnh phát hiện |
-| Người nhận | Nhóm trực và chủ dịch vụ | Nhóm phụ trách bảo mật và chủ tài nguyên |
-| Hành động | Khắc phục dịch vụ, rollback, điều chỉnh cấu hình | Điều tra, xác minh và thực hiện biện pháp theo quyền được giao |
+| Goal | Reduce impact on availability and performance | Assess, contain, and remediate security risk |
+| Typical starting point | Errors, latency, resources, signal loss | Events, configurations, behaviors, or vulnerabilities |
+| Additional evidence | Traces, logs, deployment changes, dependency metrics | Identities, audit events, resource relationships, detection context |
+| Recipients | On-call responders and service owners | Security team and resource owners |
+| Actions | Service recovery, rollback, configuration adjustment | Investigation, verification, and measures per granted authority |
 
-Một sự cố có thể cần cả hai tuyến. Chẳng hạn, lưu lượng đáng ngờ gây cạn tài nguyên vừa có ảnh hưởng vận hành vừa cần đánh giá bảo mật.
+An incident may engage both tracks. For example, suspicious traffic exhausting resources causes operational impact and requires security evaluation.
 
-Để phối hợp tốt, nên chia sẻ cùng mốc thời gian, tài nguyên và bằng chứng, đồng thời xác định rõ người điều phối. Không nên để hai nhóm thực hiện thay đổi mâu thuẫn mà không biết nhau.
+To coordinate well, share common timestamps, resources, and evidence while identifying a clear coordinator. Do not allow two teams to apply conflicting changes unknowingly.
 
-Tự động hóa hành động có ảnh hưởng cần được thiết kế và kiểm chứng theo phạm vi được giao. Việc một quy tắc tạo được thông báo chưa đủ cơ sở để cho nó thay đổi quyền truy cập hoặc chặn người dùng.
+Automating impactful actions must be designed and validated within authorized boundaries. Just because a rule generates a notification is not enough basis for it to alter access permissions or block users.
 
-## 13. Chi phí và phạm vi triển khai
+## 13. Cost and deployment scope
 
-Các khả năng bảo mật mở rộng có thể yêu cầu thêm dữ liệu, thêm thành phần chạy trong môi trường hoặc thêm xử lý ở nền tảng. Không nên suy ra mọi chức năng đã được bao gồm chỉ vì tổ chức đang dùng Datadog cho metrics hoặc APM.
+Extended security capabilities may require extra data, additional in-environment components, or extra platform processing. Do not assume every capability is already included simply because the organization uses Datadog for metrics or APM.
 
-Khi xác định phạm vi, cần xem xét:
+When scoping, review:
 
-- Chức năng nào thực sự phục vụ mục tiêu hiện tại?
-- Cần thêm nguồn logs, audit events hoặc tín hiệu runtime nào?
-- Thành phần thu thập có thêm chi phí tài nguyên không?
-- Phạm vi tài khoản, workload và dịch vụ nào cần được bao phủ?
-- Chính sách lưu giữ và quyền tìm kiếm có phù hợp không?
-- Ai chịu trách nhiệm điều chỉnh quy tắc và xử lý phát hiện?
+- Which capabilities actually serve current objectives?
+- What extra logs, audit events, or runtime signals are needed?
+- Do collection components add resource overhead?
+- Which accounts, workloads, and services must be covered?
+- Are retention policies and search permissions appropriate?
+- Who is responsible for tuning rules and handling findings?
 
-Các yếu tố tính phí cụ thể phụ thuộc sản phẩm và thỏa thuận sử dụng. Trong thiết kế kiến trúc, cần ghi nhận những yếu tố làm tăng khối lượng và phạm vi dữ liệu, thay vì dựa vào một giả định rằng mọi telemetry đều có cùng chi phí.
+Specific billing factors depend on products and usage agreements. In architectural design, document factors that increase data volume and scope rather than relying on an assumption that all telemetry carries identical cost.
 
-Đồng thời, tránh chỉ tối ưu chi phí bằng cách loại dữ liệu mà chưa đánh giá tác động đến khả năng điều tra. Một nguồn ít được mở xem vẫn có thể quan trọng trong một tình huống đặc biệt.
+At the same time, avoid optimizing cost solely by dropping data without evaluating its investigative impact. A rarely opened source can still prove vital in a special situation.
 
-## 14. Cách xác định phạm vi cho một dự án Datadog
+## 14. How to scope a Datadog project
 
-Giả sử mục tiêu dự án là “quan sát hệ thống học trực tuyến”.
+Suppose the project goal is "observe the online learning system."
 
-### Bước 1: Chuyển mục tiêu thành câu hỏi
+### Step 1: Turn goals into questions
 
-Ví dụ:
+For example:
 
-- Người học có đăng ký khóa học thành công không?
-- API nào có độ trễ cao?
-- Worker nào xử lý chậm?
-- Dịch vụ dữ liệu nào gây lỗi?
-- Có cần phát hiện hoạt động đăng nhập đáng ngờ không?
+- Are learners enrolling in courses successfully?
+- Which APIs have high latency?
+- Which workers process slowly?
+- Which data services cause errors?
+- Is there a need to detect suspicious login activity?
 
-Bốn câu hỏi đầu chủ yếu dẫn đến phạm vi vận hành. Câu hỏi cuối cần xác định yêu cầu dữ liệu và phân tích bảo mật riêng.
+The first four questions primarily drive operational scope. The last question requires defining separate security data and analysis requirements.
 
-### Bước 2: Ghi rõ năng lực được triển khai
+### Step 2: Explicitly document deployed capabilities
 
-Một phạm vi minh họa:
+An illustrative scope:
 
 ```text
-Phạm vi vận hành:
-- Metrics hạ tầng và dịch vụ.
-- APM cho các API chính.
-- Thu và phân tích logs cần thiết.
-- Dashboard và cảnh báo theo ảnh hưởng.
+Operational scope:
+- Infrastructure and service metrics.
+- APM for core APIs.
+- Collection and analysis of necessary logs.
+- Impact-based dashboards and alerts.
 
-Phạm vi bảo mật cần xác định riêng:
-- Nguồn sự kiện xác thực.
-- Quy tắc và tiêu chí đánh giá hoạt động đáng ngờ.
-- Người nhận, quyền điều tra và quy trình xử lý.
-- Cơ chế thực thi nếu có yêu cầu bảo vệ chủ động.
+Security scope to define separately:
+- Authentication event sources.
+- Rules and criteria for evaluating suspicious activity.
+- Recipients, investigation permissions, and handling workflows.
+- Enforcement mechanisms if active protection is required.
 ```
 
-Đây là cách mô tả trách nhiệm. Không cần triển khai mọi nhóm chức năng ngay từ đầu nếu chúng chưa thuộc mục tiêu được giao.
+This describes responsibilities. You do not need to deploy every capability group upfront if they do not belong to assigned goals.
 
-### Bước 3: Xác định bằng chứng hoàn thành
+### Step 3: Define evidence of completion
 
-Không dùng tiêu chí “đã bật chức năng” làm tiêu chí duy nhất.
+Do not use "feature enabled" as the sole criterion.
 
-Với quan sát, có thể kiểm chứng một yêu cầu thử tạo được tín hiệu đúng dịch vụ và môi trường, rồi điều tra được một lỗi có kiểm soát.
+For observability, verify that a test request produces signals under the right service and environment, and that a controlled error can be investigated.
 
-Với một quy tắc phát hiện bảo mật, cần kiểm chứng bằng dữ liệu thử được phép, trong môi trường và phạm vi được giao, rằng sự kiện được nhận, quy tắc phản ứng đúng và người phụ trách có đủ ngữ cảnh để đánh giá.
+For a security detection rule, verify using authorized test data, within the assigned environment and scope, that events are ingested, the rule reacts accurately, and owners receive sufficient context to evaluate.
 
-Kiểm chứng cơ chế ngăn chặn, nếu có, phải có tiêu chí riêng về hành vi thực thi và ảnh hưởng đến hoạt động hợp lệ.
+Verifying prevention mechanisms, if present, must have separate criteria covering enforcement behavior and impact on legitimate activity.
 
-## 15. Bài tập phân loại yêu cầu
+## 15. Request classification exercise
 
-Với từng yêu cầu dưới đây, hãy xác định: câu hỏi chính, loại dữ liệu cần có, nhóm năng lực phù hợp và người chịu trách nhiệm.
+For each request below, identify: primary question, required data types, appropriate capability group, and responsible owner.
 
-| Yêu cầu | Hướng phân tích ban đầu |
+| Request | Initial analysis direction |
 |---|---|
-| API đăng ký có p95 tăng sau triển khai | Quan sát hiệu năng và đối chiếu phiên bản |
-| Nhiều phản hồi đăng nhập thất bại | Cần phân loại nguyên nhân; có thể liên quan cả vận hành và bảo mật |
-| Một tài nguyên có quyền truy cập rộng hơn dự kiến | Đánh giá cấu hình và quyền |
-| Một container sử dụng bộ nhớ tăng dần | Quan sát tài nguyên và hành vi ứng dụng |
-| Một thành phần phần mềm có điểm yếu được báo cáo | Xác minh thành phần, phạm vi ảnh hưởng và phương án khắc phục |
-| Muốn biết một request đáng ngờ đã bị chặn chưa | Kiểm tra bằng chứng thực thi của cơ chế bảo vệ được cấu hình |
+| Enrollment API p95 rises after deployment | Performance observability and version comparison |
+| Many failed login responses | Needs cause categorization; may involve both operations and security |
+| A resource has broader access permissions than expected | Configuration and permission assessment |
+| A container shows steadily rising memory usage | Resource observability and application behavior |
+| A software component has a reported vulnerability | Component verification, impact scope, and remediation plan |
+| Want to know if a suspicious request was blocked | Check enforcement evidence of the configured protection mechanism |
 
-Chọn hai yêu cầu và vẽ đường dữ liệu từ nguồn đến nơi phân tích. Sau đó, trả lời:
+Pick two requests and draw the data path from source to analysis. Then answer:
 
-1. Có thể dùng dữ liệu vận hành hiện tại đến đâu?
-2. Cần thêm dữ liệu hoặc ngữ cảnh nào?
-3. Dữ liệu nào cần giới hạn truy cập?
-4. Kết quả là một quan sát, một phát hiện hay bằng chứng về hành động đã thực thi?
-5. Tiêu chí nào đủ để xác nhận công việc đã hoàn thành?
+1. How far can existing operational data go?
+2. What additional data or context is needed?
+3. Which data requires restricted access?
+4. Is the result an observation, a detection, or evidence of an enforced action?
+5. What criteria suffice to confirm the work is complete?
 
-## 16. Tự kiểm tra kiến thức
+## 16. Knowledge self-check
 
-1. Vì sao hệ thống có độ trễ thấp và tỷ lệ lỗi nhỏ vẫn có thể có rủi ro bảo mật?
-2. Vì sao số lần đăng nhập thất bại tăng chưa đủ chứng minh một cuộc tấn công?
-3. Thu logs và có quy tắc phát hiện bảo mật khác nhau như thế nào?
-4. Phát hiện điểm yếu của một thư viện khác với xác nhận hành vi khai thác ở đâu?
-5. Khi nào một cơ chế lấy mẫu phục vụ hiệu năng có thể làm thiếu dữ liệu cho mục tiêu khác?
-6. Cần xác minh điều gì trước khi kết luận một request đã bị chặn?
-7. Vì sao quyền xem dữ liệu và quyền thay đổi cơ chế thu thập nên được phân biệt?
-8. Một dự án chỉ triển khai metrics, logs và APM nên mô tả phạm vi bảo mật của mình như thế nào?
+1. Why can a system with low latency and a small error rate still carry security risk?
+2. Why are rising failed login counts insufficient to prove an attack?
+3. How do collecting logs and having security detection rules differ?
+4. How does detecting a library vulnerability differ from confirming exploitation behavior?
+5. When can a sampling mechanism designed for performance leave data gaps for other objectives?
+6. What must be verified before concluding a request was blocked?
+7. Why should data viewing permissions and collection configuration permissions be separated?
+8. How should a project deploying only metrics, logs, and APM describe its security scope?
 
-Datadog có thể hỗ trợ nhiều nhóm cùng làm việc trên ngữ cảnh hệ thống. Giá trị đó rõ nhất khi từng mục tiêu được gắn với đúng nguồn dữ liệu, cơ chế phân tích, người chịu trách nhiệm và bằng chứng hoàn thành.
+Datadog can enable multiple teams to collaborate on system context. That value is clearest when each goal is tied to the right data sources, analysis mechanisms, accountable owners, and completion evidence.

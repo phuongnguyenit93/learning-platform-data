@@ -1,12 +1,12 @@
-# Nguy cơ đưa user_id, request_id hoặc thông báo lỗi nguyên văn vào tag
+# Risks of Putting `user_id`, `request_id`, or Verbatim Error Messages into Tags
 
-Tag giúp phân tách metrics theo những chiều có ý nghĩa, chẳng hạn HTTP method, kết quả xử lý hoặc kênh bán hàng. Nhưng mỗi tổ hợp tag có thể tạo một meter ID riêng trong Micrometer và một time series riêng ở backend như Prometheus. Nếu đưa `user_id`, `request_id` hoặc thông báo lỗi nguyên văn vào tag, số lượng giá trị có thể tăng gần như theo từng người dùng, từng request hoặc từng lỗi. Hệ quả là cardinality tăng mạnh, chi phí lưu trữ và truy vấn tăng, dashboard khó tổng hợp, đồng thời dữ liệu định danh hoặc thông tin nhạy cảm có thể bị phát tán qua hệ thống metrics.
+Tags help slice metrics along meaningful dimensions, such as HTTP method, processing outcome, or sales channel. However, each tag combination can create a distinct meter ID in Micrometer and a distinct time series in a backend like Prometheus. If `user_id`, `request_id`, or verbatim error messages are placed into tags, the number of values can grow nearly proportionally to each user, request, or error. As a result, cardinality spikes, storage and query costs increase, dashboards become hard to aggregate, and identifying or sensitive information can leak through the metrics system.
 
-Quy tắc thiết kế quan trọng là: **tag mô tả nhóm có miền giá trị nhỏ và ổn định; dữ liệu nhận diện một cá thể hoặc một sự kiện cụ thể thuộc về log và trace**. Bài học này phân tích rủi ro, minh họa cách viết instrumentation an toàn hơn và chỉ ra những lớp bảo vệ có thể áp dụng trong Micrometer.
+The key design rule is: **tags describe groups with small, stable value domains; data identifying a specific individual or event belongs in logs and traces**. This lesson analyzes the risks, demonstrates safer instrumentation patterns, and shows the protective layers available in Micrometer.
 
-## Tag ảnh hưởng đến danh tính meter như thế nào?
+## How do tags affect meter identity?
 
-Một meter được đăng ký bằng tên và tập tag. Ví dụ:
+A meter is registered with a name and a set of tags. For example:
 
 ~~~java
 Counter.builder("payment.failures")
@@ -15,43 +15,43 @@ Counter.builder("payment.failures")
     .register(registry);
 ~~~
 
-Tên `payment.failures` cùng hai cặp tag tạo thành danh tính của meter. Khi giá trị tag thay đổi, một meter ID khác có thể được đăng ký. Ở backend time series, tên metric cùng toàn bộ label cũng xác định một chuỗi dữ liệu riêng.
+The name `payment.failures` together with the two tag pairs form the meter's identity. When a tag value changes, a different meter ID can be registered. In a time-series backend, the metric name along with the complete set of labels also defines a separate data series.
 
-Với các tag có miền giá trị nhỏ, số meter có thể dự đoán được:
+With tags that have small value domains, the number of meters is predictable:
 
 - `dependency`: `gateway`, `database`, `inventory`.
 - `outcome`: `success`, `client_error`, `server_error`.
 - `method`: `GET`, `POST`, `PUT`, `DELETE`.
 
-Ngược lại, nếu tag nhận một giá trị mới cho mỗi request, số meter và time series có thể tăng theo lưu lượng thực tế. Khác biệt này là cốt lõi của cardinality.
+Conversely, if a tag takes a new value for every request, meter and time series counts can grow with actual traffic volume. This difference is the essence of cardinality.
 
-## Rủi ro 1: đưa `user_id` vào tag
+## Risk 1: putting `user_id` into tags
 
-Một cách triển khai có vẻ tiện lợi là gắn ID người dùng vào counter để xem ai tạo nhiều request hoặc ai thường gặp lỗi:
+An implementation that looks convenient is attaching a user ID to a counter to see who generates the most requests or who encounters errors frequently:
 
 ~~~java
-// Không nên: mỗi user_id có thể tạo một meter ID riêng.
+// Do not do this: each user_id can create a separate meter ID.
 registry.counter(
     "api.requests",
     "user_id", user.getId()
 ).increment();
 ~~~
 
-Nếu hệ thống có một triệu người dùng hoạt động, metric này có thể tạo đến một triệu giá trị tag `user_id`. Nếu cùng metric còn có `method`, `status` và `instance`, số tổ hợp tiềm năng còn tăng theo tích các chiều đó.
+If the system has one million active users, this metric can generate up to one million `user_id` tag values. If the same metric also has `method`, `status`, and `instance`, potential combinations grow by the product of those dimensions.
 
-### Hệ quả về vận hành
+### Operational consequences
 
-- **Cardinality tăng cao:** backend phải quản lý nhiều time series riêng, tiêu tốn bộ nhớ, chỉ mục, dung lượng lưu trữ và tài nguyên truy vấn.
-- **Series churn:** người dùng mới hoặc người dùng hoạt động theo thời điểm làm phát sinh các chuỗi mới. Ngay cả khi mỗi chuỗi chỉ tồn tại ngắn, việc tạo và loại bỏ liên tục vẫn gây tải cho hệ thống nhận.
-- **Dashboard mất ý nghĩa tổng hợp:** biểu đồ bị chia thành quá nhiều series, khó đọc và khó tạo cảnh báo ổn định.
-- **Dễ chạm giới hạn backend:** một số hệ thống giới hạn số series, số label hoặc kích thước dữ liệu. Khi vượt giới hạn, dữ liệu có thể bị từ chối, loại bỏ hoặc làm ảnh hưởng đến khả năng thu thập của workload khác.
-- **Rủi ro riêng tư:** ID có thể liên kết ngược đến tài khoản hoặc hồ sơ người dùng. Metrics thường được chia sẻ rộng trong tổ chức, lưu giữ lâu và sao chép sang nhiều hệ thống.
+- **High cardinality:** the backend must manage many separate time series, consuming memory, index space, storage capacity, and query resources.
+- **Series churn:** new users or intermittently active users spawn new series. Even if each series is short-lived, continuous creation and eviction put load on the ingestion system.
+- **Dashboards lose aggregation value:** charts break down into too many series, making them hard to read and difficult to build stable alerts on.
+- **Easy to hit backend limits:** some systems limit series counts, label counts, or data size. Exceeding limits can cause data rejection, drops, or degraded collection for other workloads.
+- **Privacy risk:** IDs can be linked back to user accounts or profiles. Metrics are often widely shared across an organization, retained for long periods, and replicated to multiple systems.
 
-Mã hóa hoặc băm `user_id` không giải quyết được cardinality. Nếu mỗi người dùng vẫn tạo một giá trị băm khác nhau, backend vẫn phải lưu gần như cùng số lượng chuỗi. Hash cũng không tự động biến dữ liệu thành vô danh; nó có thể vẫn liên kết được với một cá nhân khi có dữ liệu đối chiếu.
+Encrypting or hashing `user_id` does not solve cardinality. If each user still produces a distinct hash value, the backend must still store nearly the same number of series. Hashing also does not automatically render data anonymous; it can still be linked to an individual when cross-referenced with other datasets.
 
-### Nên làm gì?
+### What should you do instead?
 
-Nếu mục tiêu là so sánh mức sử dụng theo nhóm, hãy dùng một phân loại có miền giá trị được kiểm soát, chẳng hạn loại gói dịch vụ:
+If the goal is to compare usage across groups, use a classification with a controlled value domain, such as service plan tier:
 
 ~~~java
 private static String normalizePlan(String plan) {
@@ -71,42 +71,42 @@ registry.counter(
 ).increment();
 ~~~
 
-Ở đây tag `plan` chỉ nhận bốn giá trị: `free`, `pro`, `enterprise` hoặc `other`. Bạn vẫn có thể so sánh hành vi ở cấp phân khúc mà không tạo một chuỗi riêng cho từng tài khoản. Chỉ đưa chiều phân tích này vào metrics nếu nó phục vụ một câu hỏi vận hành hoặc sản phẩm cụ thể và được phép theo chính sách dữ liệu của hệ thống.
+Here the `plan` tag takes only four values: `free`, `pro`, `enterprise`, or `other`. You can still compare behavior at the segment level without creating a separate series for each account. Only include this analytical dimension in metrics if it serves a specific operational or product question and is permitted under the system's data policy.
 
-Nếu cần tìm chính xác người dùng nào tạo request, hãy dùng log hoặc công cụ phân tích được thiết kế cho truy vấn sự kiện và áp dụng kiểm soát truy cập, thời hạn lưu giữ phù hợp.
+If you need to find the exact user who made a request, use logs or analytics tools designed for event queries and apply appropriate access controls and retention periods.
 
-## Rủi ro 2: đưa `request_id` vào tag
+## Risk 2: putting `request_id` into tags
 
-Request ID thường được tạo riêng cho từng request để lần theo một yêu cầu xuyên suốt nhiều thành phần. Vì giá trị gần như duy nhất cho mỗi request, nó là một ví dụ điển hình của tag có cardinality rất cao.
+A request ID is typically generated uniquely per request to follow a single call across multiple components. Because its value is nearly unique per request, it is a classic example of a very high-cardinality tag.
 
 ~~~java
-// Không nên: request_id gần như thay đổi ở mỗi lần gọi.
+// Do not do this: request_id changes on almost every call.
 registry.timer(
     "http.server.request",
     "request_id", request.getRequestId()
 ).record(() -> handler.handle(request));
 ~~~
 
-Với 10.000 request mỗi phút, metric có thể phát sinh hàng nghìn giá trị `request_id` mới trong một khoảng thời gian ngắn. Nếu mỗi request còn đi qua nhiều route hoặc instance, số series có thể tăng thêm. Thêm `request_id` cũng không giúp dashboard đo độ trễ tổng thể tốt hơn; nó chia phân phối thời gian thành những mảnh nhỏ, mỗi mảnh thường chỉ có một quan sát.
+At 10,000 requests per minute, the metric can generate thousands of new `request_id` values in a short time window. If requests also traverse multiple routes or instances, series counts climb even higher. Adding `request_id` does not help dashboards measure overall latency better either; it fragments the latency distribution into tiny shards, each typically containing just one observation.
 
-### Phân chia trách nhiệm giữa metrics, logs và traces
+### Separation of responsibilities among metrics, logs, and traces
 
-| Loại dữ liệu | Câu hỏi phù hợp | Ví dụ trường |
+| Data type | Appropriate questions | Example fields |
 |---|---|---|
-| Metrics | Hệ thống đang khỏe đến mức nào? Xu hướng lỗi và độ trễ ra sao? | `route`, `method`, `status_class`, `outcome` |
-| Logs | Request cụ thể đã ghi lại sự kiện gì? | `request_id`, mã lỗi, thông tin xử lý đã được lọc |
-| Traces | Request đi qua những service/span nào và mất thời gian ở đâu? | trace ID, span ID, span attributes phù hợp |
+| Metrics | How healthy is the system? What are error and latency trends? | `route`, `method`, `status_class`, `outcome` |
+| Logs | What events did a specific request record? | `request_id`, error code, filtered processing details |
+| Traces | Which services/spans did the request traverse and where was time spent? | trace ID, span ID, appropriate span attributes |
 
-Metrics nên dùng các chiều tổng hợp. Request ID nên được giữ trong log có cấu trúc hoặc context của trace để kỹ sư có thể lần theo một request cụ thể. Hệ thống tracing có thể hỗ trợ liên kết giữa trace và log; cách liên kết cụ thể phụ thuộc nền tảng triển khai.
+Metrics should use aggregated dimensions. Request IDs should live in structured logs or trace context so engineers can trace a specific request. Tracing systems can support linking traces and logs; the exact correlation mechanism depends on the deployment platform.
 
-Không nên đưa request ID vào tag chỉ để tạo liên kết giữa metrics và trace. Hãy dùng khả năng correlation sẵn có của logging/tracing, đồng thời giữ các label của metrics ổn định.
+Do not put request IDs into tags merely to link metrics with traces. Use the built-in correlation capabilities of logging/tracing while keeping metric labels stable.
 
-### Ví dụ instrumentation HTTP với tag hữu hạn
+### Example of HTTP instrumentation with finite tags
 
-Thay vì ID request và URL thực tế, dùng route template, method và nhóm trạng thái:
+Instead of request IDs and concrete URLs, use route templates, methods, and status classes:
 
 ~~~java
-String route = request.getRouteTemplate(); // Ví dụ: /orders/{id}
+String route = request.getRouteTemplate(); // For example: /orders/{id}
 String method = request.getMethod();
 String statusClass = switch (response.getStatusCode() / 100) {
     case 2 -> "2xx";
@@ -124,13 +124,13 @@ Timer.builder("http.server.requests")
     .record(() -> handler.handle(request));
 ~~~
 
-Các hàm `normalizeRoute` và `normalizeMethod` nên ánh xạ đầu vào vào danh sách route/method được hỗ trợ, trả về `other` hoặc `unmatched` khi không nhận diện được. Đặc biệt, `route` phải là route template do framework cung cấp hoặc được ứng dụng chuẩn hóa; không lấy URL đầy đủ đã chứa ID thực tế làm tag.
+`normalizeRoute` and `normalizeMethod` should map inputs to supported routes/methods, returning `other` or `unmatched` when unrecognized. In particular, `route` must be a route template provided by the framework or normalized by the application; never use a full URL containing concrete IDs as a tag.
 
-Request ID vẫn có thể xuất hiện trong log hoặc trace nếu chính sách bảo mật và quyền truy cập cho phép. Tránh ghi token, cookie, thông tin xác thực hoặc dữ liệu cá nhân vào bất kỳ trường nào.
+Request IDs can still appear in logs or traces if security and access policies permit. Avoid logging tokens, cookies, credentials, or personal data in any field.
 
-## Rủi ro 3: đưa thông báo lỗi nguyên văn vào tag
+## Risk 3: putting verbatim error messages into tags
 
-Thông báo lỗi thường được tạo từ dữ liệu động. Ví dụ:
+Error messages are often built from dynamic data. For example:
 
 - `User 92831 was not found`.
 - `Connection to 10.0.4.17 timed out after 3000ms`.
@@ -138,13 +138,13 @@ Thông báo lỗi thường được tạo từ dữ liệu động. Ví dụ:
 - `Duplicate order 7f83...`.
 - `SQL constraint failed for value ...`.
 
-Nếu dùng nội dung này làm tag, mỗi lần lỗi có thể tạo một giá trị mới. Một message có thể chứa user ID, email, địa chỉ IP, dữ liệu đầu vào, câu truy vấn, tên bảng hoặc thông tin từ dịch vụ bên ngoài. Vì vậy, tag bằng thông báo lỗi nguyên văn vừa làm cardinality tăng, vừa có thể đưa dữ liệu nhạy cảm vào metrics.
+If used as tags, every error occurrence can generate a new value. A message may contain user IDs, emails, IP addresses, input data, queries, table names, or details from external services. Consequently, tagging with verbatim error messages both increases cardinality and risks leaking sensitive data into metrics.
 
 ~~~java
 try {
     paymentGateway.charge(command);
 } catch (RuntimeException exception) {
-    // Không nên: message thay đổi theo request và có thể chứa dữ liệu nhạy cảm.
+    // Do not do this: message varies per request and may contain sensitive data.
     registry.counter(
         "payment.failures",
         "error", exception.getMessage()
@@ -154,11 +154,11 @@ try {
 }
 ~~~
 
-Không nên thay thông báo bằng `exception.toString()` hoặc toàn bộ stack trace; các dạng này vẫn có thể chứa nội dung động và dữ liệu đầu vào. Dùng tên class exception cũng cần cân nhắc: một hệ thống plugin hoặc mã ứng dụng có thể sinh nhiều loại exception. Phân loại về một tập nhóm lỗi hữu hạn thường dễ kiểm soát hơn.
+Do not replace the message with `exception.toString()` or a full stack trace; those forms can still contain dynamic content and input data. Using exception class names also warrants caution: a plugin system or application codebase can emit many exception types. Mapping to a finite set of error categories is usually easier to control.
 
-### Phân loại lỗi thành nhóm ổn định
+### Classifying errors into stable groups
 
-Ví dụ sau chuyển exception sang một tập category đã định nghĩa:
+The following example maps exceptions to a predefined set of categories:
 
 ~~~java
 import java.net.ConnectException;
@@ -178,7 +178,7 @@ private static String classifyError(Throwable error) {
 }
 ~~~
 
-Sử dụng category khi ghi nhận metric:
+Use the category when recording the metric:
 
 ~~~java
 try {
@@ -194,68 +194,68 @@ try {
 }
 ~~~
 
-Tag `error_category` chỉ có các giá trị `timeout`, `connection`, `invalid_argument` và `unexpected`. Có thể mở rộng danh sách khi có một nhóm lỗi mới thực sự hữu ích cho vận hành, nhưng cần xem xét miền giá trị trước khi triển khai.
+The `error_category` tag only has values `timeout`, `connection`, `invalid_argument`, and `unexpected`. The list can be extended when a new error group is genuinely useful operationally, but review the value domain before deploying.
 
-Thông báo đầy đủ và stack trace có thể được ghi vào log theo cấu trúc, với dữ liệu nhạy cảm đã được loại bỏ hoặc che theo chính sách. Metric trả lời câu hỏi “nhóm lỗi nào đang tăng?”, còn log cung cấp ngữ cảnh để điều tra một sự kiện cụ thể.
+Full messages and stack traces can be written to structured logs, with sensitive data stripped or masked per policy. Metrics answer "which error category is rising?", while logs provide context to investigate a specific event.
 
-## Cardinality tăng theo tổ hợp tag
+## Cardinality grows across tag combinations
 
-Giả sử một metric HTTP có các chiều sau:
+Suppose an HTTP metric has the following dimensions:
 
-| Tag | Số giá trị được quan sát |
+| Tag | Observed value count |
 |---|---:|
 | `route` | 40 |
 | `method` | 4 |
 | `status_class` | 5 |
 | `instance` | 12 |
 
-Số tổ hợp tối đa theo tích các miền giá trị là:
+The maximum combinations by product of value domains is:
 
 ~~~text
-40 × 4 × 5 × 12 = 9.600 chuỗi thời gian
+40 × 4 × 5 × 12 = 9,600 time series
 ~~~
 
-Đây là ước lượng tối đa khi mọi tổ hợp đều xuất hiện. Số thực tế phụ thuộc dữ liệu và cách thu thập. Nếu thêm `user_id` với 100.000 giá trị, không gian tổ hợp lý thuyết tăng lên 960 triệu. Nếu thêm `request_id`, số giá trị mới có thể tiếp tục tăng theo lưu lượng.
+This is the maximum estimate when every combination occurs. Actual counts depend on traffic and collection setup. Adding `user_id` with 100,000 values raises the theoretical combination space to 960 million. Adding `request_id` causes new values to keep growing with traffic.
 
-Với `Timer` hoặc `DistributionSummary` bật histogram, mỗi meter ID còn có thể xuất nhiều chuỗi thống kê như bucket, count và sum. Vì thế chi phí của một tag không chỉ là số meter ID mà còn có thể nhân lên theo số chuỗi được xuất cho từng meter.
+With a `Timer` or `DistributionSummary` that has histograms enabled, each meter ID can also export multiple statistical series such as buckets, count, and sum. Hence the cost of a tag is not just the number of meter IDs, but can also multiply by the number of exported series per meter.
 
-Cardinality cũng khác với tốc độ ghi sample. Một metric có ít series vẫn có thể có tần suất scrape cao; ngược lại, metric có nhiều series có thể gây áp lực lên bộ nhớ và chỉ mục ngay cả khi mỗi series ít sample. Khi đánh giá chi phí, cần xem cả số series đồng thời, số series mới theo thời gian và tần suất ghi dữ liệu.
+Cardinality also differs from sample ingestion rate. A metric with few series can still have a high scrape frequency; conversely, a metric with many series can pressure memory and indexes even if each series has few samples. When evaluating cost, consider concurrent series count, new series over time, and sample write rate.
 
-## Thiết kế tag an toàn và hữu ích
+## Designing safe and useful tags
 
-Trước khi thêm tag, hãy xác định câu hỏi mà dashboard hoặc alert cần trả lời. Nếu không có câu hỏi cụ thể, tag mới có thể chỉ làm tăng chi phí và độ phức tạp.
+Before adding a tag, identify the question that dashboards or alerts need to answer. Without a specific question, a new tag may only add cost and complexity.
 
-### Chọn tag theo nhóm ổn định
+### Choose tags from stable groups
 
-| Nhu cầu phân tích | Tag nên cân nhắc | Giá trị ví dụ |
+| Analytical need | Tag to consider | Example values |
 |---|---|---|
-| Phân biệt thao tác HTTP | `method` | `GET`, `POST`, `PUT`, `DELETE` |
-| Phân biệt endpoint | `route` | `/orders`, `/orders/{id}` |
-| Nhóm kết quả HTTP | `status_class` | `2xx`, `3xx`, `4xx`, `5xx` |
-| Nhóm kết quả nghiệp vụ | `outcome` | `success`, `rejected`, `failed` |
-| Nhóm lỗi | `error_category` | `timeout`, `connection`, `validation`, `unexpected` |
-| Phân biệt loại phụ thuộc | `dependency` | `database`, `gateway`, `inventory` |
-| Phân khúc tài khoản có kiểm soát | `plan` | `free`, `pro`, `enterprise`, `other` |
+| Distinguish HTTP operation | `method` | `GET`, `POST`, `PUT`, `DELETE` |
+| Distinguish endpoint | `route` | `/orders`, `/orders/{id}` |
+| Group HTTP outcomes | `status_class` | `2xx`, `3xx`, `4xx`, `5xx` |
+| Group business outcomes | `outcome` | `success`, `rejected`, `failed` |
+| Group errors | `error_category` | `timeout`, `connection`, `validation`, `unexpected` |
+| Distinguish dependency type | `dependency` | `database`, `gateway`, `inventory` |
+| Controlled account segmentation | `plan` | `free`, `pro`, `enterprise`, `other` |
 
-Các giá trị trong bảng là ví dụ. Ứng dụng cần chuẩn hóa đầu vào theo enum hoặc allowlist riêng để tránh biến thể như `ServerError`, `server_error`, `SERVER_ERROR` cùng xuất hiện như các giá trị khác nhau.
+Values in this table are examples. Applications should normalize inputs via enums or explicit allow-lists to prevent variants such as `ServerError`, `server_error`, and `SERVER_ERROR` from appearing as distinct values.
 
-### Danh sách kiểm tra trước khi thêm tag
+### Pre-tag checklist
 
-1. **Có mục đích truy vấn rõ ràng không?** Tag phải hỗ trợ dashboard, alert hoặc phân tích vận hành cụ thể.
-2. **Miền giá trị có hữu hạn không?** Liệt kê các giá trị hợp lệ và ước lượng số tổ hợp với những tag hiện có.
-3. **Giá trị có thay đổi theo từng request hoặc cá thể không?** Nếu có, không nên dùng làm tag metrics.
-4. **Có chứa dữ liệu cá nhân hoặc bí mật không?** Không đưa ID tài khoản, email, token, cookie, nội dung request hay thông báo lỗi nguyên văn vào tag.
-5. **Có thể chuẩn hóa không?** Ánh xạ đầu vào vào enum, route template hoặc category ổn định.
-6. **Có cần thêm tag này ở mọi meter không?** Tag chung làm tăng cardinality của nhiều metric cùng lúc.
-7. **Đã xem tác động của histogram chưa?** Histogram có thể nhân số chuỗi cho mỗi meter ID.
+1. **Is there a clear query purpose?** The tag must support a specific dashboard, alert, or operational analysis.
+2. **Is the value domain finite?** List valid values and estimate combinations against existing tags.
+3. **Does the value vary per request or individual?** If so, do not use it as a metrics tag.
+4. **Does it contain personal data or secrets?** Never put account IDs, emails, tokens, cookies, request bodies, or verbatim error messages in tags.
+5. **Can it be normalized?** Map inputs to an enum, route template, or stable category.
+6. **Does this tag belong on every meter?** Common tags increase cardinality across many metrics simultaneously.
+7. **Have histogram effects been considered?** Histograms can multiply series per meter ID.
 
-Một nguyên tắc thực tế là ưu tiên số ít chiều phân tích có giá trị cao. Mỗi tag bổ sung cần có lý do và ước lượng cardinality trước khi phát hành.
+A practical rule is to favor a small number of high-value analytical dimensions. Every added tag requires a rationale and cardinality estimate before release.
 
-## Phòng vệ bổ sung bằng MeterFilter
+## Additional defense with MeterFilter
 
-Thiết kế tag ở nơi tạo meter là lớp kiểm soát đầu tiên. `MeterFilter` có thể bổ sung giới hạn để giảm tác động khi một tag ngoài dự kiến xuất hiện.
+Designing tags where meters are created is the first line of control. `MeterFilter` can add limits to reduce the blast radius when an unexpected tag appears.
 
-Ví dụ dưới đây giới hạn số giá trị `uri` cho metric HTTP server:
+The example below caps the number of `uri` values for the HTTP server metric:
 
 ~~~java
 registry.config().meterFilter(
@@ -268,25 +268,25 @@ registry.config().meterFilter(
 );
 ~~~
 
-Khi số giá trị `uri` vượt giới hạn, filter cuối cùng từ chối các meter mới tương ứng. Đây là hàng rào bảo vệ, không phải cách thay thế chuẩn hóa route. Nếu filter từ chối meter, dashboard có thể thiếu dữ liệu cho route mới. Hãy theo dõi việc từ chối, chọn giới hạn có căn cứ và kiểm thử trong môi trường phù hợp.
+Once the count of `uri` values exceeds the limit, the final filter denies corresponding new meters. This is a guardrail, not a replacement for route normalization. If the filter denies meters, dashboards may miss data for new routes. Monitor rejections, choose justified limits, and test in an appropriate environment.
 
-Có thể dùng filter để từ chối một meter hoặc chuẩn hóa tên/tag theo quy tắc của ứng dụng. Tuy nhiên, filter không thể biến một thiết kế có vô số giá trị thành thiết kế tốt nếu dữ liệu đầu vào vẫn không được kiểm soát. Đừng dựa hoàn toàn vào giới hạn ở registry để xử lý `user_id`, `request_id` hoặc thông báo lỗi động.
+Filters can deny meters or normalize names/tags according to application rules. However, filters cannot turn a design with unbounded values into a good design if input data remains uncontrolled. Do not rely entirely on registry limits to handle `user_id`, `request_id`, or dynamic error messages.
 
-## Điều tra một request cụ thể mà không làm bẩn metrics
+## Investigating a specific request without polluting metrics
 
-Một nhu cầu phổ biến là muốn biết request nào gây ra spike độ trễ hoặc lỗi. Hãy kết hợp các lớp quan sát:
+A common need is wanting to know which request caused a latency spike or error. Combine the observability layers:
 
-1. Metrics cho thấy `http.server.requests` tăng độ trễ p95 hoặc tỷ lệ `5xx` ở route cụ thể.
-2. Trace cho biết request đi qua service nào, span nào chậm hoặc thất bại.
-3. Log có cấu trúc chứa correlation ID hoặc trace ID cho phép tìm các sự kiện liên quan, sau khi áp dụng kiểm soát dữ liệu và quyền truy cập.
+1. Metrics show `http.server.requests` experiencing increased p95 latency or `5xx` rate on a specific route.
+2. Traces show which services the request visited and which span was slow or failed.
+3. Structured logs containing correlation IDs or trace IDs locate related events, subject to data controls and access permissions.
 
-Cách làm này giữ metrics ở mức tổng hợp nhưng vẫn cho phép điều tra sâu. Đừng thêm request ID vào mọi metric để giải quyết bài toán liên kết; hãy dùng trace context và correlation trong logging.
+This approach keeps metrics aggregated while still enabling deep investigation. Do not add request IDs to every metric just to solve correlation; use trace context and correlation in logging.
 
-Khi thiết kế luồng log/trace, cũng cần tránh ghi nguyên dữ liệu nhạy cảm. Chuyển một trường từ metrics sang logs không có nghĩa là có thể lưu mọi giá trị tùy ý. Hãy giới hạn quyền truy cập, thời hạn lưu, che dữ liệu và tuân thủ chính sách dữ liệu của hệ thống.
+When designing log/trace pipelines, also avoid recording raw sensitive data. Moving a field from metrics to logs does not mean arbitrary values can be stored unrestrictedly. Restrict access, set retention limits, mask data, and follow the system's data policies.
 
-## Ví dụ kiểm thử để phát hiện tag không an toàn
+## Test example to detect unsafe tags
 
-Có thể kiểm tra instrumentation bằng `SimpleMeterRegistry` mà không cần kết nối backend. Ví dụ sau minh họa rằng nhiều request khác nhau vẫn được gom vào một số category hữu hạn:
+You can test instrumentation with `SimpleMeterRegistry` without connecting to a backend. The example below demonstrates that multiple distinct calls are grouped into a finite set of categories:
 
 ~~~java
 SimpleMeterRegistry registry = new SimpleMeterRegistry();
@@ -320,19 +320,18 @@ assertEquals(
 );
 ~~~
 
-Kiểm thử này xác nhận hai lần timeout dùng chung meter ID và category `connection` tạo meter ID thứ hai. Có thể mở rộng kiểm thử với hàm chuẩn hóa để bảo đảm mọi đầu vào lạ đều được ánh xạ về `other` hoặc `unexpected`.
+This test confirms that two timeouts share the same meter ID and the `connection` category creates a second meter ID. You can extend the test with normalization functions to ensure any unknown input maps to `other` or `unexpected`.
 
-Một kiểm tra bổ sung có thể duyệt các meter và xác nhận tag keys không chứa các tên bị cấm như `user_id`, `request_id`, `email` hoặc `error_message`. Với hệ thống lớn, hãy đưa quy tắc này vào code review hoặc kiểm thử kiến trúc để mọi module instrumentation tuân theo cùng tiêu chuẩn.
+An additional check can iterate over meters and assert that tag keys do not contain prohibited names such as `user_id`, `request_id`, `email`, or `error_message`. In larger systems, codify this rule into code reviews or architecture tests so every instrumentation module follows the same standard.
 
-## Ghi nhớ
+## Key takeaways
 
-- `user_id` và `request_id` thường có miền giá trị gần như không giới hạn; đưa chúng vào tag sẽ làm cardinality tăng theo người dùng hoặc request.
-- Thông báo lỗi nguyên văn có thể thay đổi liên tục, chứa dữ liệu nhạy cảm và không phù hợp làm tag.
-- Băm ID không làm giảm số giá trị duy nhất và không tự động loại bỏ rủi ro riêng tư.
-- Metrics dùng tag ổn định, hữu hạn để phân nhóm; log và trace dùng correlation ID để điều tra từng request.
-- Chuẩn hóa route, method, outcome và error category bằng enum hoặc allowlist.
-- Histogram có thể nhân số chuỗi theo từng meter ID, vì vậy phải tính cả cấu hình phân phối khi ước lượng cardinality.
-- `MeterFilter` là hàng rào bổ sung; nó không thay thế việc thiết kế tag đúng ngay từ đầu.
+- `user_id` and `request_id` generally have nearly unbounded value domains; putting them in tags causes cardinality to grow with users or requests.
+- Verbatim error messages vary continuously, may contain sensitive data, and are unsuitable as tags.
+- Hashing IDs does not reduce unique value counts and does not automatically eliminate privacy risks.
+- Metrics use stable, finite tags for grouping; logs and traces use correlation IDs to investigate individual requests.
+- Normalize routes, methods, outcomes, and error categories via enums or allow-lists.
+- Histograms can multiply series per meter ID, so distribution configuration must be included in cardinality estimates.
+- `MeterFilter` is an additional guardrail; it does not replace proper tag design from the start.
 
-Khi một tag được đề xuất, hãy hỏi liệu giá trị của nó có giúp trả lời một câu hỏi vận hành ở mức tổng hợp hay chỉ nhận diện một người dùng, request hoặc thông báo cụ thể. Nếu là trường hợp thứ hai, hãy giữ dữ liệu đó trong log hoặc trace với biện pháp bảo vệ phù hợp. Metrics sẽ nhẹ hơn, dễ tổng hợp hơn và đáng tin cậy hơn cho dashboard cùng cảnh báo.
-
+Whenever a tag is proposed, ask whether its value helps answer an aggregated operational question or merely identifies a specific user, request, or message. If it is the latter, keep that data in logs or traces with appropriate safeguards. Metrics will stay lighter, easier to aggregate, and more reliable for dashboards and alerting.

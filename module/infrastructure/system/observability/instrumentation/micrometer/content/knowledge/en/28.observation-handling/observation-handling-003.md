@@ -1,41 +1,41 @@
-# Giữ dữ liệu giữa onStart, onError, onEvent và onStop
+# Retaining Data Across onStart, onError, onEvent, and onStop
 
-## ObservationHandler xử lý một lifecycle qua nhiều callback
+## ObservationHandler Processes a Lifecycle Across Multiple Callbacks
 
-Micrometer Observation mô tả một hoạt động có vòng đời, chẳng hạn xử lý đơn hàng, thanh toán, nhận message hoặc chạy một tác vụ nền. ObservationRegistry chuyển các sự kiện lifecycle đến các ObservationHandler đã đăng ký.
+Micrometer Observation models an activity with a lifecycle—such as processing an order, making a payment, receiving a message, or running a background job. `ObservationRegistry` delivers lifecycle events to registered `ObservationHandler` instances.
 
-Một handler có thể nhận nhiều callback trong cùng một Observation:
+A handler can receive multiple callbacks within the same Observation:
 
-- **onStart:** được gọi khi Observation bắt đầu.
-- **onEvent:** được gọi khi Observation phát sinh một event.
-- **onError:** được gọi khi Observation ghi nhận lỗi.
-- **onStop:** được gọi khi Observation kết thúc.
+- **onStart:** invoked when the Observation begins.
+- **onEvent:** invoked when the Observation emits an event.
+- **onError:** invoked when the Observation records an error.
+- **onStop:** invoked when the Observation ends.
 
-Một handler có thể cần nhớ dữ liệu được tạo ở callback trước để xử lý ở callback sau. Ví dụ, onStart khởi tạo bộ đếm event; onEvent tăng bộ đếm; onError đánh dấu operation thất bại; onStop tổng hợp trạng thái và ghi metrics cuối cùng.
+A handler may need to remember data created in an earlier callback for use in a later callback. For instance, `onStart` initializes an event counter; `onEvent` increments the counter; `onError` marks the operation as failed; `onStop` aggregates the state and records final metrics.
 
-Câu hỏi quan trọng là lưu dữ liệu đó ở đâu. Handler thường là bean dùng chung cho toàn ứng dụng và có thể nhận callback từ nhiều Observation đồng thời. Nếu lưu trạng thái của một operation vào field mutable của handler, các operation có thể ghi đè dữ liệu của nhau. Cách phù hợp là lưu state riêng vào **Observation.Context** của chính Observation đó.
+The critical question is where to store that data. Handlers are usually application-wide shared beans and can receive callbacks from multiple concurrent Observations. Storing an operation's state in a mutable handler field risks concurrent operations overwriting each other's data. The proper approach is to store per-operation state inside that Observation's own **Observation.Context**.
 
-Trong module **OBSERVABILITY_INSTRUMENTATION_MICROMETER**, cách tổ chức này giúp custom handler phối hợp metrics, traces và event mà vẫn giữ đúng ranh giới của từng operation.
+In the **OBSERVABILITY_INSTRUMENTATION_MICROMETER** module, this organization lets custom handlers coordinate metrics, traces, and events while preserving the boundary of each operation.
 
-## Vai trò của Observation.Context
+## Role of Observation.Context
 
-### Context thuộc về một Observation
+### A Context Belongs to One Observation
 
-Mỗi Observation có một context đi kèm. Context giữ metadata và trạng thái của chính lần thực thi đó, ví dụ:
+Every Observation has an associated context. The context holds metadata and state for that specific execution, such as:
 
-- Tên Observation và contextual name.
-- Low-cardinality và high-cardinality key-values.
-- Error được ghi nhận.
-- Các event được gắn vào Observation.
-- Dữ liệu bổ sung do ứng dụng hoặc handler lưu.
+- Observation name and contextual name.
+- Low-cardinality and high-cardinality key-values.
+- Recorded error.
+- Events attached to the Observation.
+- Additional data stored by the application or handlers.
 
-Handler có thể dùng context để trao đổi trạng thái giữa các callback mà không cần một map toàn cục keyed theo trace ID hoặc một ThreadLocal tự quản lý.
+Handlers can use the context to exchange state across callbacks without needing a global map keyed by trace ID or a manually managed `ThreadLocal`.
 
-Ví dụ, một tác vụ xử lý message có thể lưu thời điểm bắt đầu, số lần phát event và cờ lỗi vào context. Khi onStop được gọi, handler đọc lại đúng state của tác vụ đó để ghi kết quả.
+For example, a message-processing job can store its start time, event count, and error flag in the context. When `onStop` is invoked, the handler reads back the exact state of that job to record the outcome.
 
-### Dùng key riêng cho dữ liệu của handler
+### Using Private Keys for Handler Data
 
-Observation.Context cho phép lưu dữ liệu theo key. Nên dùng một key riêng, thường là một static final Object không public, để tránh xung đột với key của handler khác.
+`Observation.Context` allows storing data by key. Use a private key—typically a non-public `static final Object`—to avoid colliding with keys from other handlers.
 
 ~~~java
 private static final Object STATE_KEY = new Object();
@@ -45,13 +45,13 @@ ProcessingState state = context.get(STATE_KEY);
 context.remove(STATE_KEY);
 ~~~
 
-Key riêng giúp handler quản lý đúng dữ liệu do chính nó sở hữu. Không dùng tên chuỗi chung chung như "state" nếu nhiều thư viện hoặc handler cùng ghi vào context.
+A private key lets the handler manage only the data it owns. Avoid generic string keys such as `"state"` if multiple libraries or handlers write to the context.
 
-State nên nhỏ và chỉ chứa thông tin cần cho callback tiếp theo. Tránh giữ toàn bộ request, entity lớn, payload hoặc object nghiệp vụ lâu hơn vòng đời cần thiết.
+State should be small and contain only the information needed for subsequent callbacks. Avoid holding entire requests, large entities, payloads, or business objects longer than their required lifecycle.
 
-## Thứ tự và ý nghĩa của các callback
+## Order and Meaning of Callbacks
 
-Một lifecycle phổ biến có dạng:
+A common lifecycle looks like:
 
 ~~~text
 create Observation
@@ -67,48 +67,48 @@ create Observation
     onStop
 ~~~
 
-onEvent và onError có thể xuất hiện trong quá trình operation đang chạy. onStop là điểm kết thúc để tổng hợp state và giải phóng dữ liệu handler đã lưu.
+`onEvent` and `onError` can appear while the operation is running. `onStop` is the terminal point to aggregate state and release data stored by the handler.
 
-Không nên xem callback là bốn bước luôn xuất hiện đúng một lần theo cùng một mẫu. Một Observation có thể không có event hoặc error. Một operation thành công thường không gọi onError. Việc một Observation có event hay lỗi phụ thuộc code nghiệp vụ và cách instrumentation phát tín hiệu.
+Do not assume the callbacks always appear once each in a fixed template. An Observation may have no events or errors. A successful operation normally does not invoke `onError`. Whether an Observation emits events or errors depends on business code and how instrumentation emits signals.
 
-### onStart: khởi tạo state
+### onStart: initializing state
 
-onStart là thời điểm thích hợp để tạo state ban đầu cho Observation. Handler có thể lưu Timer.Sample, timestamp, bộ đếm event hoặc trạng thái phân loại ban đầu.
+`onStart` is the right time to create initial state for the Observation. A handler can store a `Timer.Sample`, timestamp, event counter, or initial classification status.
 
-Không nên khởi tạo state của mọi Observation nếu handler chỉ hỗ trợ một nhóm context. Hãy triển khai supportsContext để handler chỉ nhận loại context mà nó xử lý.
+Do not initialize state for every Observation if the handler only supports a specific group of contexts. Implement `supportsContext` so the handler receives only the context types it handles.
 
-### onEvent: cập nhật state theo event
+### onEvent: updating state on events
 
-onEvent nhận Observation.Event và context tương ứng. Handler có thể tăng số event, đánh dấu một mốc đã xảy ra hoặc cập nhật state theo loại event.
+`onEvent` receives an `Observation.Event` and the corresponding context. A handler can increment an event count, mark that a milestone occurred, or update state by event type.
 
-Nếu event name được dùng để phân loại metrics, tập tên cần ổn định và hữu hạn. Không biến nội dung động như message ID hoặc request path đầy đủ thành tag.
+If event names are used to categorize metrics, the name set must be stable and bounded. Do not turn dynamic content like a message ID or full request path into a tag.
 
-### onError: ghi nhận trạng thái lỗi
+### onError: recording error status
 
-onError được gọi khi Observation ghi nhận một Throwable. Handler có thể đặt cờ thất bại hoặc chuẩn hóa loại lỗi thành một nhóm giới hạn như timeout, validation, dependency hoặc internal.
+`onError` is called when the Observation records a `Throwable`. A handler can set a failure flag or normalize the error type into a bounded set such as `timeout`, `validation`, `dependency`, or `internal`.
 
-Không cần giữ toàn bộ Throwable trong state của handler nếu context đã giữ error. Đặc biệt, không đưa exception message hoặc stack trace vào metric tag; chúng có thể chứa dữ liệu động và thông tin nhạy cảm.
+There is no need to retain the entire `Throwable` in handler state when the context already holds the error. In particular, never place exception messages or stack traces into metric tags; they can contain dynamic values and sensitive information.
 
-### onStop: tổng hợp và hoàn tất
+### onStop: aggregating and finalizing
 
-onStop là nơi phù hợp để ghi kết quả tổng hợp dựa trên state đã tích lũy. Handler có thể ghi số event, số operation thất bại, thời lượng hoặc một metric kết thúc.
+`onStop` is the proper place to record summary results based on accumulated state. A handler can record event counts, failed operation counts, duration, or a completion metric.
 
-Sau khi xử lý xong, nên xóa key riêng khỏi context nếu state không còn cần thiết. Việc cleanup rõ ràng giúp tránh giữ tham chiếu không cần thiết khi context được lưu hoặc truyền sang phần khác của hệ thống.
+After processing completes, remove the private key from the context if the state is no longer needed. Explicit cleanup prevents retaining unnecessary references if the context is kept or passed elsewhere in the system.
 
-## Ví dụ: giữ số event và trạng thái lỗi đến onStop
+## Example: Keeping Event Count and Error Status Until onStop
 
-Ví dụ sau tạo một handler cho nhóm Observation xử lý job. Handler lưu state trong context, cộng số event ở onEvent, đánh dấu lỗi ở onError và ghi hai Counter khi onStop.
+The following example builds a handler for a group of job-processing Observations. The handler stores state in the context, increments the event count in `onEvent`, flags errors in `onError`, and records two Counters in `onStop`.
 
-### Context riêng cho nhóm job
+### Dedicated context for the job group
 
 ~~~java
 public final class JobObservationContext extends Observation.Context {
 }
 ~~~
 
-Context riêng giúp handler chỉ xử lý Observation được tạo với loại context này. Các Observation khác trong ứng dụng không bị handler can thiệp.
+A dedicated context ensures the handler only processes Observations created with this context type. Other Observations in the application are untouched by this handler.
 
-### State riêng cho từng lần thực thi
+### Per-execution state
 
 ~~~java
 final class ProcessingState {
@@ -134,9 +134,9 @@ final class ProcessingState {
 }
 ~~~
 
-State dùng LongAdder để cộng event và AtomicBoolean để đánh dấu lỗi. Cách này an toàn hơn nếu nhiều luồng cùng cập nhật hai giá trị trong cùng một Observation. Nếu lifecycle bảo đảm mọi callback chạy tuần tự trên một luồng, có thể dùng cấu trúc đơn giản hơn; khi có context propagation hoặc callback từ nhiều luồng, cần xác định rõ quy tắc đồng bộ.
+The state uses `LongAdder` to increment events and `AtomicBoolean` to flag failures. This is safer if multiple threads update both values on the same Observation. If the lifecycle guarantees all callbacks execute sequentially on one thread, a simpler structure works; when context propagation or multi-threaded callbacks are present, define clear synchronization rules.
 
-### Handler đọc và cập nhật context
+### Handler reading and updating the context
 
 ~~~java
 public final class JobLifecycleHandler
@@ -203,15 +203,15 @@ public final class JobLifecycleHandler
 }
 ~~~
 
-State được tạo ở onStart và được lấy lại bằng cùng key trong các callback sau. Mỗi Observation có context riêng nên event của job A không bị cộng vào job B. onStop ghi tổng số event và số operation thất bại, rồi xóa state.
+The state is created in `onStart` and retrieved via the same key in subsequent callbacks. Each Observation has its own context, so events from job A do not get added to job B. `onStop` records the total events and failed operations, then removes the state.
 
-Handler không lưu ProcessingState vào field instance. Field của handler chỉ giữ Counter dùng chung, vốn được thiết kế để ghi nhận đồng thời. Dữ liệu thay đổi theo từng operation nằm trong context.
+The handler does not store `ProcessingState` in an instance field. Handler fields hold only shared `Counter` instances, which are designed for concurrent recording. Per-operation mutable data lives in the context.
 
-Ví dụ này cố ý chỉ ghi hai Counter bổ sung. Nếu ứng dụng đã đăng ký metrics handler mặc định để tạo Timer từ Observation, không nên tạo thêm một Timer trùng ý nghĩa trong custom handler. Chỉ thêm metric riêng khi nó đo một khía cạnh khác mà handler mặc định không cung cấp.
+This example intentionally records only two supplemental Counters. If the application already registers the default metrics handler to create a Timer from the Observation, do not create a duplicate Timer with the same meaning in a custom handler. Add custom metrics only when measuring another aspect not provided by the default handler.
 
-## Tạo Observation với context riêng và phát event
+## Creating an Observation with a Custom Context and Emitting Events
 
-Có thể tạo Observation bằng context supplier để handler nhận đúng loại context:
+You can create an Observation with a context supplier so the handler receives the matching context type:
 
 ~~~java
 Observation observation = Observation.createNotStarted(
@@ -231,15 +231,15 @@ observation.observe(() -> {
 });
 ~~~
 
-Khi Observation bắt đầu, handler hỗ trợ JobObservationContext nhận onStart. Mỗi lần event được phát, handler nhận onEvent và tăng bộ đếm. Nếu validate hoặc process ném lỗi và lỗi được ghi vào Observation, onError đánh dấu state. Khi observe kết thúc, onStop ghi kết quả cuối.
+When the Observation starts, handlers supporting `JobObservationContext` receive `onStart`. Each time an event is emitted, the handler receives `onEvent` and increments the counter. If `validate` or `process` throws an error and it is recorded on the Observation, `onError` flags the state. When `observe` finishes, `onStop` records the final outcome.
 
-Event name trong ví dụ là hằng số. Không thêm job ID vào event name hoặc metric tag. Nếu cần tìm một job cụ thể trong trace, hãy dùng thuộc tính trace phù hợp, đã được kiểm tra an toàn và không làm lộ dữ liệu nhạy cảm.
+The event names in the example are constants. Do not include a job ID in event names or metric tags. To locate a specific job in a trace, use an appropriate trace attribute that has been vetted as safe and does not expose sensitive data.
 
-## Đăng ký ObservationHandler
+## Registering ObservationHandler
 
-### Với Spring Boot
+### With Spring Boot
 
-Có thể đăng ký custom handler dưới dạng bean:
+A custom handler can be registered as a bean:
 
 ~~~java
 @Configuration(proxyBeanMethods = false)
@@ -254,28 +254,28 @@ public class JobObservationConfiguration {
 }
 ~~~
 
-Spring Boot có thể phát hiện các ObservationHandler bean và thêm chúng vào ObservationRegistry được auto-configure. Hành vi cụ thể cần được xác minh theo phiên bản Spring Boot và cấu hình ứng dụng.
+Spring Boot can discover `ObservationHandler` beans and add them to the auto-configured `ObservationRegistry`. Exact behavior should be verified against your Spring Boot version and application configuration.
 
-Nếu ứng dụng tự tạo ObservationRegistry ngoài Spring Boot, cần đăng ký handler rõ ràng:
+If the application creates its own `ObservationRegistry` outside Spring Boot, register the handler explicitly:
 
 ~~~java
 observationRegistry.observationConfig()
     .observationHandler(jobLifecycleHandler);
 ~~~
 
-Chọn một đường đăng ký phù hợp. Không thêm cùng handler hai lần vì callback có thể được gọi lặp và metrics bị ghi trùng.
+Pick one appropriate registration path. Do not add the same handler twice, or callbacks may be invoked repeatedly and metrics recorded twice.
 
-### supportsContext giới hạn phạm vi handler
+### supportsContext restricts handler scope
 
-Một ObservationRegistry có thể có nhiều handler. Mỗi handler nên triển khai supportsContext để xác định context mà nó hiểu.
+An `ObservationRegistry` can contain many handlers. Each handler should implement `supportsContext` to declare the contexts it understands.
 
-Ví dụ JobLifecycleHandler chỉ hỗ trợ JobObservationContext. Handler này không nên xử lý mọi Observation trong ứng dụng, vì có thể đọc nhầm state hoặc ghi metrics cho các operation không thuộc nhóm job.
+For example, `JobLifecycleHandler` supports only `JobObservationContext`. This handler should not process every Observation in the application, because it could misread state or record metrics for non-job operations.
 
-Nếu cần handler chung cho mọi context, phải thiết kế state và key sao cho an toàn với tất cả loại Observation. Tuy nhiên, handler chuyên biệt thường dễ hiểu và dễ kiểm thử hơn.
+If a handler must apply to all contexts, design its state and keys to be safe across all Observation types. However, specialized handlers are typically easier to understand and test.
 
-## Không lưu state theo từng Observation vào field của handler
+## Never Store Per-Observation State in Handler Fields
 
-ObservationHandler thường là singleton hoặc được chia sẻ bởi nhiều luồng. Ví dụ sau là sai:
+`ObservationHandler` instances are typically singletons or shared across threads. The following example is wrong:
 
 ~~~java
 public final class UnsafeHandler
@@ -295,77 +295,77 @@ public final class UnsafeHandler
 }
 ~~~
 
-Nếu hai Observation chạy đồng thời, onStart của B có thể ghi đè currentState được tạo bởi A. Khi A nhận onError hoặc onStop, handler có thể cập nhật state của B. Kết quả là metrics sai và lỗi khó tái hiện.
+If two Observations run concurrently, B's `onStart` can overwrite `currentState` created by A. When A receives `onError` or `onStop`, the handler updates B's state instead. The result is corrupted metrics and hard-to-reproduce bugs.
 
-Cũng không nên dùng một ThreadLocal tự quản lý làm kho state chính. Observation có thể đi qua nhiều scope hoặc thread nếu ứng dụng có context propagation; ThreadLocal dễ bị rò rỉ giữa tác vụ trên thread pool nếu không cleanup đúng cách.
+Nor should you use a self-managed `ThreadLocal` as the primary state store. An Observation can span multiple scopes or threads if the application uses context propagation; `ThreadLocal` easily leaks between tasks on thread pools if not cleaned up properly.
 
-Hãy dùng Observation.Context để gắn state với đúng lifecycle. Dùng scope chỉ để truy cập current observation trong phạm vi thực thi, không dùng scope thay cho nơi lưu state bền qua các callback.
+Use `Observation.Context` to bind state to the exact lifecycle. Use scopes only to access the current observation within an execution boundary—not as durable storage across callbacks.
 
-## Phân biệt lifecycle callback với scope callback
+## Distinguishing Lifecycle Callbacks from Scope Callbacks
 
-ObservationHandler còn có callback liên quan đến scope như onScopeOpened, onScopeClosed và onScopeReset. Chúng không thay thế onStart, onError, onEvent hoặc onStop.
+`ObservationHandler` also has scope-related callbacks such as `onScopeOpened`, `onScopeClosed`, and `onScopeReset`. They do not replace `onStart`, `onError`, `onEvent`, or `onStop`.
 
-- onStart và onStop mô tả vòng đời Observation.
-- onError và onEvent cập nhật thông tin của Observation.
-- onScopeOpened và onScopeClosed mô tả lúc Observation trở thành hoặc rời khỏi current scope trên thread.
-- onScopeReset phục vụ việc khôi phục scope theo cơ chế context.
+- `onStart` and `onStop` describe the Observation lifecycle.
+- `onError` and `onEvent` update information on the Observation.
+- `onScopeOpened` and `onScopeClosed` describe when the Observation enters or leaves the current scope on a thread.
+- `onScopeReset` serves scope restoration in context mechanisms.
 
-Một Observation có thể được start, mở scope, đóng scope, rồi tiếp tục hoạt động và mở scope lại trước khi stop. Vì vậy, không xóa state của handler trong onScopeClosed. Nếu xóa ở đó, onStop có thể không còn dữ liệu đã tích lũy.
+An Observation can be started, have a scope opened and closed, continue executing, and have another scope opened before stopping. Therefore, do not delete handler state in `onScopeClosed`. Deleting it there can leave `onStop` without the accumulated data.
 
-Đóng Scope đúng cách bằng try-with-resources. State thuộc context chỉ nên được cleanup khi lifecycle kết thúc hoặc theo một quy tắc sở hữu rõ ràng.
+Close `Scope` properly with `try-with-resources`. Context-owned state should be cleaned up only when the lifecycle ends or according to clear ownership rules.
 
-## Giữ dữ liệu nào trong context?
+## What Data Should Be Kept in Context?
 
-Context phù hợp với state nhỏ, gắn với một lần thực thi:
+The context fits small state tied to a single execution:
 
-- Thời điểm bắt đầu hoặc Timer.Sample.
-- Số event đã phát.
-- Cờ có lỗi hay không.
-- Nhóm outcome đã chuẩn hóa.
-- Một reference an toàn cần cho handler.
-- Kết quả trung gian mà callback sau cần đọc.
+- Start timestamp or `Timer.Sample`.
+- Number of emitted events.
+- Error flag.
+- Normalized outcome category.
+- A safe reference needed by the handler.
+- Intermediate results a later callback needs to read.
 
-Tránh lưu:
+Avoid storing:
 
-- Toàn bộ request/response body.
-- Entity graph hoặc object lớn.
-- Credential, token, password hay dữ liệu thanh toán.
-- Một collection không giới hạn theo số event.
-- Thread, Executor hoặc tài nguyên phải đóng nhưng không có lifecycle quản lý.
-- Throwable hoặc stack trace nếu chỉ cần cờ lỗi hay error type.
+- Full request/response bodies.
+- Entity graphs or large objects.
+- Credentials, tokens, passwords, or payment data.
+- An unbounded collection growing with event count.
+- Threads, Executors, or closeable resources without lifecycle management.
+- `Throwable` or stack traces when only an error flag or error type is needed.
 
-Nếu cần giữ nhiều event, đặt giới hạn hoặc chỉ lưu thống kê cần thiết. Một Observation có thể tồn tại lâu; collection tăng không giới hạn sẽ biến context thành vùng giữ bộ nhớ khó kiểm soát.
+If multiple events must be kept, set a bound or store only required statistics. An Observation can be long-lived; an unbounded collection turns the context into an uncontrolled memory retention area.
 
-## Đồng bộ và tính an toàn đa luồng
+## Synchronization and Multithreaded Safety
 
-Observation.Context gắn với một Observation, nhưng điều đó không tự bảo đảm mọi callback hoặc thao tác cập nhật state luôn diễn ra trên cùng thread. Với ứng dụng đồng bộ đơn giản, callback thường theo thứ tự trên luồng thực thi. Với async, executor hoặc context propagation, cần hiểu nơi event và error được phát.
+`Observation.Context` belongs to one Observation, but that does not automatically guarantee all callbacks or state updates happen on the same thread. In simple synchronous code, callbacks normally run sequentially on the executing thread. With async, executors, or context propagation, you must understand where events and errors are emitted.
 
-Một số nguyên tắc:
+Some guidelines:
 
-1. Handler dùng chung không giữ mutable state của operation trong field.
-2. State trong context dùng cấu trúc thread-safe nếu có thể được cập nhật từ nhiều luồng.
-3. Không giả định callback sau stop là hợp lệ.
-4. Không cho phép event mới đến sau khi onStop đã tổng hợp state.
-5. Nếu nhiều tác vụ con cập nhật cùng Observation, cần chờ chúng hoàn tất trước khi stop hoặc đồng bộ rõ ràng.
-6. Không giữ lock dài trong callback vì handler có thể chạy trên đường xử lý request.
+1. Shared handlers do not hold per-operation mutable state in fields.
+2. State inside the context uses thread-safe structures if it can be updated from multiple threads.
+3. Do not assume callbacks after `stop` are valid.
+4. Do not allow new events to arrive after `onStop` has aggregated the state.
+5. If multiple subtasks update the same Observation, wait for them to finish before stopping or synchronize explicitly.
+6. Do not hold long locks inside callbacks since handlers can run on the request path.
 
-LongAdder phù hợp cho bộ đếm được cập nhật đồng thời khi không cần snapshot tuyến tính tuyệt đối ở từng thời điểm. Nếu cần một snapshot nhất quán giữa nhiều trường, dùng synchronization hoặc một cấu trúc state có giao thức cập nhật rõ ràng.
+`LongAdder` fits concurrently updated counters when a strict linearizable snapshot at every instant is not required. When a consistent snapshot across multiple fields is needed, use synchronization or a state structure with a clear update protocol.
 
-## Hiệu năng và hành vi của handler
+## Performance and Handler Behavior
 
-Callback của Observation nằm trên đường thực thi của instrumentation. Handler nên nhanh, không blocking và không thực hiện I/O mạng hoặc truy vấn database.
+Observation callbacks run on the instrumentation execution path. Handlers should be fast, non-blocking, and free of network I/O or database queries.
 
-Không gửi HTTP request, ghi file lớn hoặc gọi service bên ngoài trong onEvent hay onStop. Nếu cần xử lý nặng, chỉ đưa một tín hiệu nhỏ vào cơ chế bất đồng bộ có giới hạn và có chính sách backpressure. Bản thân handler không nên làm chậm operation được quan sát.
+Do not send HTTP requests, write large files, or call external services inside `onEvent` or `onStop`. If heavy work is necessary, submit only a small signal into a bounded asynchronous mechanism with backpressure. The handler itself should not slow down the observed operation.
 
-Các thao tác Counter.increment thường nhẹ và thread-safe. Tuy nhiên, việc tạo meter mới theo giá trị event hoặc error động có thể gây cardinality tăng không kiểm soát. Đăng ký meter ổn định từ trước và dùng tag có tập giá trị hữu hạn.
+`Counter.increment` calls are typically lightweight and thread-safe. However, creating new meters keyed by dynamic event or error values can cause unbounded cardinality growth. Register stable meters upfront and use tags with bounded value sets.
 
-Không để exception từ logic phụ trong handler làm thay đổi kết quả nghiệp vụ. Handler nên xử lý state null hoặc context không đầy đủ một cách an toàn và không dựa vào thứ tự đăng ký không được bảo đảm giữa các handler.
+Do not let exceptions from auxiliary handler logic alter business outcomes. Handlers should safely tolerate null state or incomplete contexts and should not depend on unguaranteed registration ordering across independent handlers.
 
-## Kiểm thử state qua các callback
+## Testing State Across Callbacks
 
-### Kiểm tra đường thành công có nhiều event
+### Testing a happy path with multiple events
 
-Tạo một Observation với JobObservationContext, phát hai event và kết thúc thành công. Kỳ vọng event counter tăng hai, failure counter không tăng.
+Create an Observation with `JobObservationContext`, emit two events, and finish successfully. Expect the event counter to increment by two and the failure counter not to increment.
 
 ~~~java
 Observation observation = Observation.createNotStarted(
@@ -385,11 +385,11 @@ assertThat(registry.counter("jobs.observation.failures").count())
     .isZero();
 ~~~
 
-Test cần dùng registry và handler đã được đăng ký. Nếu ObservationRegistry không có JobLifecycleHandler, Counter sẽ không được cập nhật.
+The test must use a registry with the handler registered. If `ObservationRegistry` does not have `JobLifecycleHandler`, the Counters will not be updated.
 
-### Kiểm tra onError trước onStop
+### Testing onError before onStop
 
-Tạo một Observation mà khối mã ném exception. Xác minh lỗi được truyền đến caller, failure counter tăng đúng một và state được cleanup.
+Create an Observation whose code block throws an exception. Verify the error propagates to the caller, the failure counter increments by exactly one, and the state is cleaned up.
 
 ~~~java
 assertThrows(IllegalStateException.class, () ->
@@ -407,65 +407,65 @@ assertThat(registry.counter("jobs.observation.failures").count())
     .isEqualTo(1.0);
 ~~~
 
-Không so exception message thành metric tag. Test chỉ xác minh trạng thái lỗi và kết quả handler.
+Do not assert exception messages as metric tags. The test only verifies the error status and handler outcome.
 
-### Kiểm tra không rò state giữa hai Observation
+### Testing no state leakage between two Observations
 
-Chạy hai Observation riêng với số event khác nhau và một Observation thất bại. Xác minh:
+Run two separate Observations with different event counts and one Observation failing. Verify:
 
-- Event count của mỗi Observation được tổng hợp độc lập.
-- Lỗi của Observation A không làm Observation B bị đánh dấu lỗi.
-- onStop của mỗi Observation chỉ đọc state gắn với context của nó.
-- State key được remove sau khi xử lý.
-- Handler vẫn đúng khi hai Observation chạy đồng thời.
+- Each Observation's event count is aggregated independently.
+- Observation A's error does not mark Observation B as failed.
+- Each Observation's `onStop` reads only the state attached to its own context.
+- The state key is removed after processing.
+- The handler remains accurate when two Observations run concurrently.
 
-Có thể dùng ExecutorService và CountDownLatch trong test concurrency để buộc hai operation chồng thời gian. Không dùng sleep tùy ý nếu có thể điều phối thứ tự bằng latch.
+You can use `ExecutorService` and `CountDownLatch` in concurrency tests to force two operations to overlap in time. Avoid arbitrary sleeps when ordering can be coordinated with latches.
 
-### Kiểm tra callback và scope
+### Testing callbacks and scopes
 
-Nếu handler còn xử lý scope callback, viết test riêng để xác minh đóng/mở scope không xóa state. Một Observation có thể rời current scope rồi được mở lại trước khi stop. State cần tồn tại xuyên suốt khoảng này.
+If the handler also handles scope callbacks, write a dedicated test verifying that closing/opening scopes does not erase state. An Observation can leave the current scope and be re-opened before stopping. State must survive across that interval.
 
-## Những sai lầm thường gặp
+## Common Pitfalls
 
-**Lưu state trong field của handler.** Handler dùng chung cho nhiều Observation nên dữ liệu có thể ghi đè lẫn nhau. Lưu state trong context.
+**Storing state in handler fields.** Handlers are shared across Observations, so data can overwrite itself. Store state in the context.
 
-**Dùng ThreadLocal thay cho context.** Observation có thể đi qua scope và thread khác. Dùng context propagation và Observation.Context đúng mục đích.
+**Using ThreadLocal instead of context.** Observations can cross scopes and threads. Use context propagation and `Observation.Context` for their intended purpose.
 
-**Xóa state trong onScopeClosed.** Scope có thể đóng trước khi Observation kết thúc. Cleanup state ở onStop.
+**Deleting state in onScopeClosed.** Scopes can close before the Observation finishes. Clean up state in `onStop`.
 
-**Chỉ ghi nhận lỗi mà không tổng hợp ở onStop.** Nếu metrics cuối cùng cần count theo outcome, giữ cờ lỗi hoặc loại lỗi đã chuẩn hóa rồi ghi ở điểm kết thúc.
+**Recording errors without aggregating in onStop.** If final metrics need counts by outcome, store an error flag or normalized error type and record at completion.
 
-**Giữ toàn bộ Throwable hoặc payload.** Context có thể sống lâu hơn dự kiến và giữ nhiều object lớn. Lưu cờ lỗi hoặc error category cần thiết.
+**Keeping full Throwable or payloads.** Contexts may live longer than expected and retain large objects. Store the needed error flag or error category.
 
-**Tạo meter theo event name động.** Giá trị động tạo nhiều series. Dùng event count tổng hoặc nhóm event có tập giá trị hữu hạn.
+**Creating meters with dynamic event names.** Dynamic values create many series. Use a total event count or event groups with bounded values.
 
-**Đăng ký handler hai lần.** Callback lặp có thể làm metrics tăng gấp đôi. Kiểm tra bean và đăng ký thủ công trước khi thêm handler.
+**Registering a handler twice.** Duplicate callbacks can double metrics. Check beans and manual registrations before adding a handler.
 
-**Không kiểm tra supportsContext.** Handler có thể xử lý context không đúng loại. Giới hạn handler theo context mà nó hiểu.
+**Skipping supportsContext checks.** Handlers may process contexts of the wrong type. Restrict handlers to contexts they understand.
 
-**Làm I/O trong callback.** Handler làm chậm request và tăng độ trễ. Giữ callback ngắn, không blocking.
+**Doing I/O in callbacks.** Handlers slow requests and increase latency. Keep callbacks short and non-blocking.
 
-**Cho phép event đến sau stop.** State đã được tổng hợp và cleanup. Đồng bộ lifecycle để mọi công việc con hoàn tất trước khi stop.
+**Allowing events to arrive after stop.** State has already been aggregated and cleaned up. Synchronize lifecycles so all subtasks finish before stopping.
 
-## Checklist thiết kế ObservationHandler
+## ObservationHandler Design Checklist
 
-Trước khi triển khai handler giữ state qua nhiều callback, hãy xác minh:
+Before implementing a handler that retains state across callbacks, verify:
 
-1. Handler hỗ trợ loại Observation.Context nào?
-2. State có được lưu trong context riêng của Observation không?
-3. Key lưu state có private và duy nhất không?
-4. onStart khởi tạo state đúng một lần không?
-5. onEvent cập nhật state mà không tạo tag động không?
-6. onError lưu trạng thái lỗi đã chuẩn hóa không?
-7. onStop tổng hợp state và cleanup trong mọi trường hợp không?
-8. Handler có tránh mutable state dùng chung và ThreadLocal không?
-9. State có thread-safe nếu callback có thể chạy đồng thời không?
-10. Scope callback có bị nhầm với lifecycle callback không?
-11. Handler có nhanh, không blocking và không làm thay đổi kết quả nghiệp vụ không?
-12. Kiểm thử có bao phủ success, error, nhiều event, concurrency và cleanup không?
+1. Which `Observation.Context` types does the handler support?
+2. Is state stored in each Observation's own context?
+3. Is the state storage key private and unique?
+4. Does `onStart` initialize state exactly once?
+5. Does `onEvent` update state without creating dynamic tags?
+6. Does `onError` store a normalized error status?
+7. Does `onStop` aggregate state and clean up in all cases?
+8. Does the handler avoid shared mutable state and `ThreadLocal`?
+9. Is state thread-safe if callbacks can run concurrently?
+10. Are scope callbacks kept distinct from lifecycle callbacks?
+11. Is the handler fast, non-blocking, and unable to alter business outcomes?
+12. Do tests cover success, error, multiple events, concurrency, and cleanup?
 
-## Kết luận
+## Conclusion
 
-Muốn giữ dữ liệu giữa onStart, onError, onEvent và onStop, hãy gắn state vào Observation.Context của chính Observation. onStart tạo state; onEvent tích lũy event; onError đánh dấu lỗi; onStop đọc state để ghi metrics cuối cùng rồi xóa key do handler sở hữu.
+To preserve data across `onStart`, `onError`, `onEvent`, and `onStop`, attach state to the Observation's own `Observation.Context`. `onStart` creates the state; `onEvent` accumulates events; `onError` flags failures; `onStop` reads the state to record final metrics and then removes the handler-owned key.
 
-ObservationHandler thường được chia sẻ giữa nhiều luồng, vì vậy không lưu state theo từng operation trong field mutable hoặc ThreadLocal. Dùng supportsContext để giới hạn phạm vi, cấu trúc thread-safe khi cần, giữ context nhỏ và không chứa dữ liệu nhạy cảm. Phân biệt lifecycle callback với scope callback, đăng ký handler đúng một lần và kiểm thử cả thành công, lỗi, nhiều event lẫn concurrency để bảo đảm dữ liệu của mỗi Observation không bị trộn lẫn.
+`ObservationHandler` instances are typically shared across threads, so avoid storing per-operation state in mutable fields or `ThreadLocal`. Use `supportsContext` to limit scope, use thread-safe structures when needed, keep contexts small and free of sensitive data, distinguish lifecycle callbacks from scope callbacks, register handlers once, and test success, errors, multiple events, and concurrency to guarantee each Observation's data remains isolated.

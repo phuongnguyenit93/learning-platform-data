@@ -1,63 +1,63 @@
-# Số lần quan sát đã có trong Timer hoặc DistributionSummary
+# Observation Counts Already Included in Timer or DistributionSummary
 
-## Mục tiêu
+## Objective
 
-Khi đo thời gian xử lý hoặc phân bố kích thước dữ liệu, Micrometer không chỉ lưu giá trị trung bình hay tổng cộng. Cả Timer và DistributionSummary đều ghi nhận số lần quan sát thông qua thuộc tính count. Điều này cho phép trả lời những câu hỏi như:
+When measuring processing duration or data size distribution, Micrometer does not just store an average or a total. Both Timer and DistributionSummary record the number of observations via the count property. This allows answering questions such as:
 
-- Có bao nhiêu request đã được đo thời gian?
-- Có bao nhiêu đơn hàng đã được ghi nhận kích thước?
-- Trong năm phút gần nhất, tốc độ xử lý là bao nhiêu lần mỗi giây?
-- Một giờ qua có bao nhiêu lần ghi nhận payload?
+- How many requests have been timed?
+- How many orders have had their size recorded?
+- Over the last five minutes, what is the processing rate per second?
+- Over the past hour, how many payloads were recorded?
 
-Điểm dễ nhầm là count không phải tổng thời gian và cũng không phải tổng giá trị được ghi. Count đếm số lần gọi phương thức record thành công để ghi nhận một observation. Giá trị của observation được tổng hợp riêng:
+A common point of confusion is that count is neither total time nor the sum of recorded values. Count counts the number of successful calls to record an observation. Observation values are aggregated separately:
 
-- Timer có count và total time.
-- DistributionSummary có count và total amount.
+- Timer has count and total time.
+- DistributionSummary has count and total amount.
 
-Vì vậy, khi đã ghi nhận mỗi sự kiện bằng Timer hoặc DistributionSummary, ứng dụng thường đã có số lần quan sát mà không cần tạo thêm Counter chỉ để đếm lại chính những lần đó.
+Therefore, when each event is already recorded with a Timer or DistributionSummary, the application usually already has the observation count without needing to create an additional Counter just to recount those exact same occurrences.
 
-Sau bài này, bạn có thể giải thích count của hai meter, chọn đúng loại phép đo, đọc số liệu count ở registry/backend, tính tốc độ và tổng số lần quan sát theo khoảng thời gian, đồng thời kiểm thử để phát hiện việc đếm thiếu hoặc đếm trùng.
+After this lesson, you will be able to explain the count of both meters, choose the right measurement type, read count metrics from the registry/backend, calculate rates and total observations over a time interval, and write tests to detect undercounting or double counting.
 
-## Count là gì?
+## What Is Count?
 
-Trong Micrometer, một observation là một lần một meter nhận dữ liệu. Với Timer, mỗi lần ghi nhận một thời lượng là một observation. Với DistributionSummary, mỗi lần ghi nhận một giá trị số là một observation.
+In Micrometer, an observation is one instance of a meter receiving data. For a Timer, each recording of a duration is one observation. For a DistributionSummary, each recording of a numeric value is one observation.
 
-Ví dụ, ứng dụng xử lý ba đơn hàng với thời gian lần lượt là 120 ms, 180 ms và 250 ms. Nếu mỗi lần xử lý được ghi vào cùng một Timer:
+For example, an application processes three orders with durations of 120 ms, 180 ms, and 250 ms respectively. If each execution is recorded into the same Timer:
 
-| Lần ghi nhận | Thời lượng |
+| Recording # | Duration |
 |---:|---:|
 | 1 | 120 ms |
 | 2 | 180 ms |
 | 3 | 250 ms |
 
-Timer có:
+The Timer has:
 
-- count = 3 lần quan sát.
+- count = 3 observations.
 - total time = 550 ms.
-- mean = 550 / 3, xấp xỉ 183,33 ms.
+- mean = 550 / 3, approximately 183.33 ms.
 
-Count trả lời câu hỏi “đã ghi nhận bao nhiêu lần?”. Total time trả lời “tổng thời lượng được ghi nhận là bao nhiêu?”. Hai đại lượng có đơn vị và ý nghĩa khác nhau.
+Count answers "how many times was it recorded?". Total time answers "what is the total recorded duration?". The two quantities have different units and meanings.
 
-Tương tự, nếu ứng dụng ghi kích thước ba payload là 100, 200 và 300 bytes vào DistributionSummary:
+Similarly, if the application records the sizes of three payloads—100, 200, and 300 bytes—into a DistributionSummary:
 
-- count = 3 payload.
+- count = 3 payloads.
 - total amount = 600 bytes.
 - mean amount = 200 bytes.
 
-Count vẫn là 3, dù tổng kích thước là 600. Nếu một payload có kích thước 300 bytes, lời gọi record(300) chỉ thêm một observation, không làm count tăng 300 lần.
+Count is still 3, even though the total size is 600. If a payload has a size of 300 bytes, calling record(300) adds only one observation; it does not increment count by 300.
 
-## Count có sẵn trong Timer
+## Built-in Count in Timer
 
-### Timer ghi nhận điều gì?
+### What Does a Timer Record?
 
-Timer được dùng để đo thời lượng của một thao tác. Ngoài phân bố thời gian, Timer còn theo dõi:
+Timer is used to measure the duration of an operation. In addition to time distribution, Timer also tracks:
 
-- Count: số lần ghi nhận thời lượng.
-- Total time: tổng thời gian của các lần ghi nhận.
-- Max: thời lượng lớn nhất trong cửa sổ thống kê được cấu hình.
-- Percentile hoặc histogram: phân bố thời lượng nếu được bật và registry hỗ trợ.
+- Count: number of duration recordings.
+- Total time: sum of durations across recordings.
+- Max: largest duration within the configured statistical window.
+- Percentiles or histogram: duration distribution if enabled and supported by the registry.
 
-Ví dụ:
+Example:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -72,7 +72,7 @@ public class PaymentService {
 
     public PaymentService(MeterRegistry registry) {
         this.paymentTimer = Timer.builder("business.payment.processing")
-                .description("Thời gian xử lý một lần thanh toán")
+                .description("Processing duration of a payment")
                 .tag("provider", "primary")
                 .register(registry);
     }
@@ -82,7 +82,7 @@ public class PaymentService {
     }
 
     private void callPaymentProvider(Payment payment) {
-        // Gọi hệ thống thanh toán.
+        // Call the payment system.
     }
 
     public long recordedPayments() {
@@ -95,9 +95,9 @@ public class PaymentService {
 }
 ~~~
 
-Mỗi lần gọi charge và đi qua paymentTimer.record(...) sẽ tạo một lần ghi nhận. Sau ba lần gọi, paymentTimer.count() trả về 3. Tổng thời gian được truy xuất bằng totalTime(TimeUnit.SECONDS), còn count không có đơn vị thời gian.
+Each call to charge that executes paymentTimer.record(...) produces one recording. After three calls, paymentTimer.count() returns 3. Total duration is retrieved via totalTime(TimeUnit.SECONDS), while count has no time unit.
 
-Đối với thao tác cần gắn tag kết quả sau khi hoàn tất, có thể dùng Timer.Sample:
+For operations that need an outcome tag attached after completion, you can use Timer.Sample:
 
 ~~~java
 Timer.Sample sample = Timer.start(registry);
@@ -116,41 +116,41 @@ try {
 }
 ~~~
 
-Lệnh sample.stop(...) ghi thời lượng vào Timer được chọn và làm count của Timer đó tăng thêm một. Việc chọn Timer ở thời điểm kết thúc giúp tag outcome phản ánh kết quả cuối cùng. Tập giá trị outcome phải được kiểm soát, ví dụ success và error.
+Calling sample.stop(...) records the duration into the selected Timer and increments that Timer's count by one. Selecting the Timer at completion time ensures the outcome tag reflects the final result. The outcome value set must be controlled, such as success and error.
 
-### Count của Timer không nhất thiết là số request toàn hệ thống
+### Timer Count Is Not Necessarily Total System Requests
 
-Count chỉ đếm những thao tác thực sự đi qua điểm instrumentation. Nó bằng số request chỉ khi mỗi request thuộc phạm vi cần đo đều tạo đúng một lần record.
+Count only counts operations that actually pass through the instrumentation point. It equals the request count only when every in-scope request produces exactly one record call.
 
-Một số tình huống làm count khác số request:
+Situations where count differs from request count include:
 
-- Một số request bị bỏ qua trước khi đến đoạn instrumentation.
-- Một thao tác được retry và mỗi lần retry đều được đo riêng.
-- Một request xử lý nhiều công việc con nhưng chỉ có một Timer bao quanh toàn bộ request.
-- Một batch gồm 100 phần tử được đo bằng một Timer cho cả batch.
-- Một thao tác có nhiều Timer ở các tầng khác nhau.
+- Some requests are rejected or skipped before reaching the instrumentation point.
+- An operation is retried and each retry is timed separately.
+- One request executes multiple subtasks, but only one Timer wraps the whole request.
+- A batch of 100 items is measured by a single Timer for the entire batch.
+- An operation has multiple Timers across different layers.
 
-Hãy viết rõ định nghĩa của metric. Ví dụ, business.payment.processing đo số lần gọi provider, còn http.server.requests đo số request HTTP được server quan sát. Hai count có thể khác nhau và điều đó không nhất thiết là lỗi.
+Write the metric definition clearly. For example, business.payment.processing measures provider calls, while http.server.requests measures HTTP requests observed by the server. The two counts can differ, and that is not necessarily a bug.
 
-## Count có sẵn trong DistributionSummary
+## Built-in Count in DistributionSummary
 
-### DistributionSummary ghi nhận điều gì?
+### What Does a DistributionSummary Record?
 
-DistributionSummary được dùng để đo phân bố của một đại lượng số không phải thời gian. Ví dụ:
+DistributionSummary is used to measure the distribution of a non-time numeric quantity. For example:
 
-- Số item trong một đơn hàng.
-- Kích thước payload.
-- Số bản ghi trong một batch.
-- Số byte đọc hoặc ghi trong một thao tác.
+- Number of items in an order.
+- Payload size.
+- Number of records in a batch.
+- Number of bytes read or written in an operation.
 
-Mỗi lần gọi record(amount) là một observation. DistributionSummary cung cấp:
+Each call to record(amount) is one observation. DistributionSummary provides:
 
-- Count: số giá trị đã được ghi nhận.
-- Total amount: tổng các giá trị được ghi nhận.
-- Max: giá trị lớn nhất theo cửa sổ thống kê.
-- Percentile hoặc histogram: phân bố giá trị nếu được cấu hình.
+- Count: number of values recorded.
+- Total amount: sum of recorded values.
+- Max: maximum value in the statistical window.
+- Percentiles or histogram: value distribution if configured.
 
-Ví dụ:
+Example:
 
 ~~~java
 import io.micrometer.core.instrument.DistributionSummary;
@@ -164,7 +164,7 @@ public class OrderMetrics {
     public OrderMetrics(MeterRegistry registry) {
         this.itemsPerOrder = DistributionSummary
                 .builder("business.orders.items")
-                .description("Số mặt hàng trong mỗi đơn hàng")
+                .description("Number of items in each order")
                 .baseUnit("items")
                 .register(registry);
     }
@@ -183,43 +183,43 @@ public class OrderMetrics {
 }
 ~~~
 
-Giả sử ba đơn hàng lần lượt có 2, 5 và 8 mặt hàng. Sau khi gọi recordOrder cho mỗi đơn:
+Suppose three orders have 2, 5, and 8 items respectively. After calling recordOrder for each order:
 
-| Đơn hàng | Số mặt hàng được ghi |
+| Order | Number of items recorded |
 |---|---:|
 | A | 2 |
 | B | 5 |
 | C | 8 |
 
-DistributionSummary có count = 3 và totalAmount = 15. Count là số đơn hàng được quan sát; totalAmount là tổng số mặt hàng của các đơn đó. Trung bình số mặt hàng mỗi đơn có thể tính bằng totalAmount / count = 5.
+DistributionSummary has count = 3 and totalAmount = 15. Count is the number of observed orders; totalAmount is the total number of items across those orders. The average items per order can be calculated as totalAmount / count = 5.
 
-Nếu ứng dụng ghi một batch chứa 100 bản ghi bằng summary.record(100), count tăng một và totalAmount tăng 100. Nếu câu hỏi cần trả lời là “đã xử lý bao nhiêu bản ghi”, tổng amount có thể phù hợp hơn count. Nếu cần “đã xử lý bao nhiêu batch”, count mới là đại lượng phù hợp. Nếu cần cả hai, hãy định nghĩa rõ hai câu hỏi và cách đo.
+If the application records a batch containing 100 records with summary.record(100), count increments by one and totalAmount increments by 100. If the question to answer is "how many records were processed?", total amount may be more appropriate than count. If the question is "how many batches were processed?", count is the right metric. If both are needed, clearly define both questions and how they are measured.
 
-## So sánh count giữa Counter, Timer và DistributionSummary
+## Comparing Count Across Counter, Timer, and DistributionSummary
 
-Ba meter có thể đều cung cấp một giá trị tích lũy tăng dần, nhưng ngữ nghĩa khác nhau:
+All three meters can provide a monotonically increasing cumulative value, but their semantics differ:
 
-| Meter | Count hoặc giá trị chính | Mỗi lần ghi nhận có nghĩa là | Đại lượng bổ sung |
+| Meter | Primary count or value | What each recording means | Additional quantities |
 |---|---|---|---|
-| Counter | Tổng sự kiện đã tăng | Một sự kiện được increment | Không có tổng amount hay thời lượng |
-| Timer | Số lần đo thời gian | Một thao tác được ghi nhận thời lượng | Tổng thời gian, max, percentile/histogram |
-| DistributionSummary | Số lần ghi nhận số liệu | Một giá trị số được record | Tổng amount, max, percentile/histogram |
+| Counter | Total incremented events | One event incremented | No total amount or duration |
+| Timer | Number of duration measurements | One operation duration recorded | Total time, max, percentiles/histogram |
+| DistributionSummary | Number of value recordings | One numeric value recorded | Total amount, max, percentiles/histogram |
 
-Không nên tạo Counter riêng chỉ để đếm đúng những thao tác mà Timer hoặc DistributionSummary đã ghi nhận. Ví dụ, nếu mọi lần thanh toán đều đi qua paymentTimer.record(...), paymentTimer.count() đã là số lần thanh toán được đo.
+Do not create a separate Counter just to count the exact operations that a Timer or DistributionSummary already records. For example, if every payment goes through paymentTimer.record(...), paymentTimer.count() is already the number of measured payments.
 
-Counter riêng vẫn có ích khi sự kiện cần đếm độc lập với phép đo thời gian hoặc phân bố. Ví dụ:
+A separate Counter remains useful when the event needs to be counted independently of timing or distribution measurements. For example:
 
-- Đếm số lần một thông điệp bị loại bỏ, trong khi chỉ các thông điệp được xử lý mới được đo Timer.
-- Đếm số lần người dùng nhấn nút, dù không phải lần nào cũng tạo một thao tác cần đo thời lượng.
-- Đếm số lần một điều kiện nghiệp vụ xảy ra ở nhiều nhánh code khác nhau.
+- Counting dropped messages, while only processed messages are timed with a Timer.
+- Counting user button clicks, even when not every click triggers a timed operation.
+- Counting occurrences of a business condition across different code branches.
 
-Nếu cùng một sự kiện được ghi vào cả Counter và Timer, hãy xác định đó là chủ ý. Nếu hai meter được kỳ vọng có cùng phạm vi, cùng thời điểm và cùng tag nhưng số đếm khác nhau, cần kiểm tra đường code có bỏ sót hoặc ghi trùng.
+If the same event is recorded in both a Counter and a Timer, confirm that doing so is intentional. If two meters are expected to have the same scope, timing, and tags yet their counts diverge, check the code paths for omissions or duplicate recordings.
 
-## Đọc count từ registry
+## Reading Count from the Registry
 
-### Truy vấn trong ứng dụng
+### Querying Inside the Application
 
-Timer và DistributionSummary đều cung cấp count() để truy vấn số lần quan sát:
+Both Timer and DistributionSummary expose count() to query the number of observations:
 
 ~~~java
 Timer timer = registry.get("business.payment.processing")
@@ -235,13 +235,13 @@ long orderCount = summary.count();
 double itemTotal = summary.totalAmount();
 ~~~
 
-Các giá trị trên là số liệu tích lũy mà meter hiện đang giữ. Chúng hữu ích cho kiểm thử hoặc chẩn đoán nội bộ, nhưng không nên dùng việc đọc count từ request path để tự xây dựng dashboard. Hãy để registry export dữ liệu cho backend giám sát.
+These values are the cumulative totals currently held by the meters. They are useful for tests or internal diagnostics, but you should not read count on the request path to build your own dashboard. Let the registry export data to the monitoring backend.
 
-### Đọc count trong Prometheus
+### Reading Count in Prometheus
 
-Với Prometheus registry, Timer được xuất dưới dạng metric có count và sum. Tên metric được chuyển theo quy tắc Prometheus và có thể thêm đơn vị, ví dụ Timer có tên http.server.requests thường xuất hiện với hậu tố seconds_count và seconds_sum. DistributionSummary cũng xuất count và sum; tên cuối cùng phụ thuộc tên metric, base unit và quy tắc đặt tên của registry.
+With the Prometheus registry, a Timer is exported as metrics with count and sum. Metric names are converted according to Prometheus rules and may include units; for instance, a Timer named http.server.requests usually appears with seconds_count and seconds_sum suffixes. DistributionSummary also exports count and sum; the final name depends on the metric name, base unit, and registry naming rules.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 http_server_requests_seconds_count{uri="/orders/{orderId}",status="200"} 42
@@ -251,18 +251,18 @@ business_orders_items_count{channel="web"} 10
 business_orders_items_sum{channel="web"} 27
 ~~~
 
-Trong ví dụ đầu, 42 là số lần request được ghi nhận vào Timer; 3.8 là tổng thời gian tính bằng giây. Trong ví dụ thứ hai, 10 là số đơn hàng được ghi nhận; 27 là tổng số mặt hàng của các đơn đó.
+In the first example, 42 is the number of requests recorded by the Timer; 3.8 is the total duration in seconds. In the second example, 10 is the number of recorded orders; 27 is the total number of items across those orders.
 
-Tên thực tế cần được xác nhận tại endpoint metrics của ứng dụng hoặc trong Prometheus. Không giả định mọi registry đều dùng cùng hậu tố hoặc cùng cách biểu diễn.
+Actual names must be confirmed at the application's metrics endpoint or in Prometheus. Do not assume every registry uses the same suffixes or representations.
 
-### Count tích lũy, rate và increase
+### Cumulative Count, rate, and increase
 
-Giá trị count export thường là bộ đếm tích lũy từ khi tiến trình khởi động hoặc từ khi meter được tạo. Để phân tích trong một khoảng thời gian, cần dùng phép tính trên chuỗi counter:
+Exported count values are typically cumulative counters since process startup or meter creation. To analyze over a time interval, use counter-series functions:
 
-- Rate: tốc độ số lần quan sát trên mỗi giây trong cửa sổ.
-- Increase: số lần quan sát tăng thêm trong cửa sổ thời gian.
+- Rate: observations per second within the window.
+- Increase: growth in observations within the time window.
 
-Ví dụ PromQL với metric Timer đã được Prometheus export:
+PromQL example for a Timer metric exported by Prometheus:
 
 ~~~promql
 sum by (uri) (
@@ -270,7 +270,7 @@ sum by (uri) (
 )
 ~~~
 
-Truy vấn này tính tốc độ request trung bình mỗi giây trong cửa sổ năm phút và cộng theo URI. Để xem số request tăng thêm trong một giờ:
+This query computes the average requests per second over a five-minute window and sums by URI. To see the increase in requests over one hour:
 
 ~~~promql
 sum by (uri) (
@@ -278,7 +278,7 @@ sum by (uri) (
 )
 ~~~
 
-Với DistributionSummary, có thể dùng count để đếm số observation:
+With DistributionSummary, count can be used to count observations:
 
 ~~~promql
 sum by (channel) (
@@ -286,40 +286,40 @@ sum by (channel) (
 )
 ~~~
 
-Khi dùng Prometheus, rate và increase xử lý việc counter reset khi tiến trình khởi động lại. Nên áp dụng rate/increase cho từng chuỗi trước khi tổng hợp các instance để tránh che khuất reset của từng tiến trình. Tên metric và label trong ví dụ phải được thay bằng tên thực tế của hệ thống.
+When using Prometheus, rate and increase handle counter resets upon process restart. Apply rate/increase to each series before aggregating across instances to avoid hiding per-process resets. Metric names and labels in examples must be replaced with your system's actual names.
 
-## Tránh đếm trùng hoặc đếm thiếu
+## Avoiding Double Counting or Undercounting
 
-### Đếm trùng do ghi ở nhiều lớp
+### Double Counting from Recording at Multiple Layers
 
-Giả sử một request đi qua controller, service và repository. Nếu cả ba lớp đều ghi cùng một metric có cùng ý nghĩa “số request”, count sẽ tăng ba lần cho một request. Hãy chọn một ranh giới đo cho mỗi khái niệm:
+Suppose a request flows through controller, service, and repository. If all three layers record the same metric with the same meaning ("number of requests"), count will increase three times for one request. Choose one measurement boundary per concept:
 
-- HTTP request count ở lớp server instrumentation.
-- Business operation count ở lớp service nghiệp vụ.
-- Database call count ở lớp client/repository instrumentation.
+- HTTP request count at the server instrumentation layer.
+- Business operation count at the business service layer.
+- Database call count at the client/repository instrumentation layer.
 
-Các metric này có thể cùng tăng trong một luồng xử lý nhưng đo các loại thao tác khác nhau, nên tên và mô tả phải nói rõ phạm vi.
+These metrics can all increment within one processing flow while measuring different types of operations, so names and descriptions must clearly state their scope.
 
-### Đếm retry
+### Counting Retries
 
-Nếu một lần thanh toán được thử lại ba lần, có hai câu hỏi hợp lệ:
+If a payment is retried three times, there are two valid questions:
 
-- Số yêu cầu thanh toán của người dùng: đếm một lần cho một business operation.
-- Số lần gọi payment provider: đếm ba lần cho ba lần attempt.
+- Number of user payment requests: count once per business operation.
+- Number of payment provider calls: count three times for three attempts.
 
-Không gộp hai định nghĩa vào cùng một metric. Có thể đặt metric riêng như business.payment.operations và business.payment.attempts, hoặc thêm tag attempt outcome với tập giá trị hữu hạn. Timer cũng cần được đặt đúng phạm vi: đo toàn bộ operation nếu muốn biết thời gian người dùng chờ, hoặc đo từng attempt nếu muốn biết latency của provider.
+Do not mix both definitions into the same metric. You can define separate metrics such as business.payment.operations and business.payment.attempts, or add an attempt outcome tag with a bounded value set. The Timer must also be scoped properly: wrap the entire operation if you want to know user wait time, or wrap each attempt if you want to know provider latency.
 
-### Đếm batch
+### Counting Batches
 
-Với một batch gồm N phần tử, Timer bao quanh toàn batch có count tăng một lần và phản ánh thời lượng của cả batch. DistributionSummary.record(N) có count tăng một lần, totalAmount tăng N. Nếu cần biết tổng số phần tử, dùng totalAmount hoặc một Counter chuyên đếm phần tử đã xử lý. Hãy không diễn giải count của batch thành số phần tử.
+For a batch of N items, a Timer wrapping the whole batch has count incremented once and reflects the duration of the entire batch. DistributionSummary.record(N) increments count once and increases totalAmount by N. If you need the total number of items, use totalAmount or a dedicated Counter for processed items. Do not interpret batch count as item count.
 
-### Đếm lỗi
+### Counting Errors
 
-Timer.record(...) có thể ghi nhận thời lượng ngay cả khi thao tác kết thúc bằng exception, miễn là đoạn code đo được kết thúc và dừng Timer. Nếu chỉ ghi Timer ở nhánh thành công, count sẽ không bao gồm thao tác thất bại. Hãy quyết định metric cần đo mọi lần thử hay chỉ những lần thành công, rồi đặt điểm ghi nhận và tag outcome nhất quán.
+Timer.record(...) can record duration even if the operation ends with an exception, provided the measured code finishes and stops the Timer. If you only record the Timer on the success branch, count will exclude failed operations. Decide whether the metric should measure all attempts or only successful ones, then place the recording point and outcome tag consistently.
 
-## Kiểm thử count
+## Testing Count
 
-Kiểm thử nên xác minh cả số observation lẫn đại lượng được ghi. SimpleMeterRegistry phù hợp cho unit test vì giữ dữ liệu trong bộ nhớ:
+Tests should verify both the observation count and the recorded quantities. SimpleMeterRegistry is suitable for unit tests because it keeps data in memory:
 
 ~~~java
 import io.micrometer.core.instrument.DistributionSummary;
@@ -369,23 +369,23 @@ class ObservationCountTest {
 }
 ~~~
 
-Test đầu xác minh ba thời lượng tạo ra count bằng 3 và tổng thời gian bằng 600 ms. Test thứ hai xác minh ba giá trị mẫu tạo ra count bằng 3, còn tổng amount bằng 15. Hai assertion riêng biệt giúp tránh nhầm số lần ghi nhận với tổng giá trị.
+The first test verifies that three durations produce a count of 3 and a total time of 600 ms. The second test verifies that three sample values produce a count of 3 while totalAmount is 15. Two separate assertions prevent confusing the number of recordings with the sum of values.
 
-Ngoài unit test, kiểm thử tích hợp nên xác nhận endpoint export có metric count tương ứng, tag được chuẩn hóa và mỗi request tạo đúng số observation theo định nghĩa. Với Prometheus, có thể scrape endpoint hai lần và kiểm tra count tăng theo số thao tác mới; trong môi trường có nhiều instance, cần phân biệt count từng instance với tổng count đã aggregate.
+Beyond unit tests, integration tests should verify that the export endpoint includes the corresponding count metric, tags are normalized, and each request produces the defined number of observations. With Prometheus, you can scrape the endpoint twice and verify count increases by the number of new operations; in multi-instance environments, distinguish per-instance count from aggregated total count.
 
-## Checklist thiết kế metric có count
+## Checklist for Designing Metrics with Count
 
-1. Xác định một observation tương ứng với sự kiện hoặc thao tác nào.
-2. Dùng Timer khi cần đo thời lượng; count của Timer là số lần đo.
-3. Dùng DistributionSummary khi cần đo phân bố số; count là số mẫu, totalAmount là tổng các giá trị.
-4. Không diễn giải count của batch thành số phần tử trong batch.
-5. Không thêm Counter riêng nếu chỉ lặp lại count đã có cùng phạm vi trong Timer hoặc Summary.
-6. Nếu cần cả số operation và số attempt, định nghĩa hai metric riêng.
-7. Đặt ranh giới instrumentation để tránh ghi trùng ở controller, service và repository.
-8. Xác định request thất bại có được ghi vào Timer hay không.
-9. Dùng rate hoặc increase để phân tích khoảng thời gian; không so sánh trực tiếp hai giá trị count tích lũy ở thời điểm khác nhau.
-10. Kiểm thử count cùng totalTime hoặc totalAmount và kiểm tra dữ liệu export.
+1. Define which event or operation corresponds to one observation.
+2. Use a Timer when measuring duration; the Timer's count is the number of measurements.
+3. Use a DistributionSummary when measuring numeric distributions; count is the number of samples and totalAmount is the sum of values.
+4. Do not interpret a batch count as the number of items in the batch.
+5. Do not add a separate Counter if it merely repeats a count already available with the same scope in a Timer or Summary.
+6. If both operation count and attempt count are needed, define two separate metrics.
+7. Set instrumentation boundaries to avoid duplicate recording across controller, service, and repository.
+8. Decide whether failed requests are recorded in the Timer.
+9. Use rate or increase to analyze time intervals; do not directly compare two cumulative count values at different points in time.
+10. Test count together with totalTime or totalAmount and inspect the exported data.
 
-## Kết luận
+## Conclusion
 
-Timer và DistributionSummary đã tích hợp số lần quan sát qua count(). Timer.count() là số lần ghi nhận thời lượng; DistributionSummary.count() là số mẫu số học đã ghi. Tổng thời gian và tổng amount được theo dõi riêng, nên một lần ghi giá trị lớn vẫn chỉ là một observation. Hãy tận dụng count có sẵn khi nó khớp với định nghĩa sự kiện, dùng Counter riêng cho sự kiện độc lập và kiểm tra ranh giới instrumentation để tránh đếm trùng. Khi export sang Prometheus, dùng rate hoặc increase trên chuỗi _count để phân tích tốc độ và số lần quan sát trong một khoảng thời gian.
+Timer and DistributionSummary already include observation counts via count(). Timer.count() is the number of duration recordings; DistributionSummary.count() is the number of numeric samples recorded. Total duration and total amount are tracked separately, so recording a large value once is still a single observation. Leverage the built-in count when it matches your event definition, use a separate Counter for independent events, and check instrumentation boundaries to avoid double counting. When exporting to Prometheus, use rate or increase on the _count series to analyze rates and observation counts over a time interval.

@@ -1,729 +1,729 @@
-# Gắn graphs, logs, traces và thay đổi vào timeline
+# Attaching graphs, logs, traces, and changes to the timeline
 
-Một incident timeline hữu ích cho phép người tiếp nhận hiểu được hệ thống đã biểu hiện điều gì, đội ứng phó đã biết gì ở từng thời điểm và vì sao đã chọn một hành động. Chỉ đính kèm nhiều đường dẫn chưa tạo ra một hồ sơ điều tra rõ ràng.
+A useful incident timeline lets someone taking over understand what the system exhibited, what the response team knew at each point, and why an action was chosen. Merely attaching many links does not create a clear investigation record.
 
-Trong Datadog, timeline ghi lại hoạt động của incident theo thời gian. Responder note có thể chứa graph, link hoặc code; các cập nhật incident và hoạt động tích hợp cũng có loại ô riêng. [Incident Timeline](https://docs.datadoghq.com/incident_response/incident_management/investigate/timeline/).
+In Datadog, the timeline records incident activity chronologically. Responder notes can contain graphs, links, or code; incident updates and integration activity also have dedicated cells. [Incident Timeline](https://docs.datadoghq.com/incident_response/incident_management/investigate/timeline/)
 
-Bài học này hướng dẫn gắn graphs, logs, traces và thay đổi vào timeline với đủ ngữ cảnh để đọc lại. Tình huống xuyên suốt là checkout-api gặp lỗi khi tạo đơn hàng. Mọi số liệu, định danh và mốc thời gian của tình huống đều là ví dụ giả định; không có thao tác nào ở đây thay đổi một hệ thống thật.
+This lesson walks through attaching graphs, logs, traces, and changes to the timeline with enough context to re-read later. The running scenario is `checkout-api` failing during order creation. All numbers, identifiers, and timestamps in the scenario are hypothetical examples; no steps here alter a real system.
 
-## 1. Xem mỗi mục timeline như một phát biểu có bằng chứng
+## 1. Treat each timeline entry as an evidence-backed statement
 
-Một mục timeline tốt có thể trả lời năm câu hỏi:
+A good timeline entry answers five questions:
 
-1. Điều gì đã xảy ra hoặc đã được quan sát?
-2. Nó xảy ra khi nào, và người ghi biết điều đó khi nào?
-3. Phạm vi nào chịu ảnh hưởng?
-4. Bằng chứng nào hỗ trợ phát biểu?
-5. Điều gì vẫn chưa được xác nhận hoặc cần kiểm tra tiếp?
+1. What happened or was observed?
+2. When did it happen, and when did the writer learn about it?
+3. What scope is affected?
+4. Which evidence supports the statement?
+5. What remains unconfirmed or needs checking next?
 
-Ví dụ thiếu ngữ cảnh:
+Example lacking context:
 
-> Lỗi tăng. Xem dashboard.
+> Errors up. Check dashboard.
 
-Ví dụ có thể sử dụng:
+Usable example:
 
-> 09:07 UTC: Trong checkout-api/prod/region-a, tỷ lệ lỗi của thao tác tạo đơn tăng từ khoảng 0,2% lên 4,8% ở cửa sổ 09:02–09:07. Lượng yêu cầu vẫn xấp xỉ baseline. Graph G1 thể hiện tử số, mẫu số và tỷ lệ; chưa xác định nguyên nhân.
+> 09:07 UTC: In checkout-api/prod/region-a, order-creation error rate rose from ~0.2% to 4.8% in window 09:02–09:07. Request volume remains near baseline. Graph G1 shows numerator, denominator, and rate; cause undetermined.
 
-Ví dụ thứ hai chưa đưa ra kết luận nguyên nhân. Nó giúp người khác hiểu phát hiện và biết cần mở bằng chứng nào.
+The second example does not jump to a causal conclusion. It helps others understand the finding and know which evidence to open.
 
-Tên G1 trong bài là nhãn do đội tự đặt để tham chiếu. Datadog không bắt buộc một hệ thống mã bằng chứng như vậy. Với incident nhỏ, một tiêu đề mô tả rõ đã đủ; với nhiều người điều tra, nhãn ngắn giúp tránh nhầm lẫn.
+The name G1 in this lesson is a team-chosen reference label. Datadog does not require such an evidence numbering scheme. For small incidents, a clear descriptive title suffices; with multiple investigators, short labels prevent confusion.
 
-## 2. Chọn đúng vai trò cho từng loại bằng chứng
+## 2. Pick the right role for each evidence type
 
-| Bằng chứng | Câu hỏi chính | Thông tin phải đi kèm | Giới hạn thường gặp |
-| --- | --- | --- | --- |
-| Graph | Biến động lớn đến đâu, bắt đầu khoảng nào? | Query, bộ lọc, cửa sổ, đơn vị, phép tổng hợp | Có thể che khuất khác biệt giữa các nhóm |
-| Log | Ứng dụng hoặc thành phần ghi nhận gì? | Timestamp, service, loại lỗi, định danh liên quan | Một log không đại diện cho mọi yêu cầu |
-| Trace | Một request đi qua đâu và mất thời gian ở đâu? | Trace ID, thời điểm, đường thực thi, span liên quan | Chỉ mô tả request và phần trace quan sát được |
-| Thay đổi | Điều gì trong hệ thống đã được điều chỉnh? | Đối tượng, môi trường, giá trị trước/sau, nguồn | Gần triệu chứng không tự chứng minh nguyên nhân |
-| Ghi chú hành động | Đội đã làm gì, tại sao? | Người thực hiện, phạm vi, thời điểm, kết quả | Cần tách dự định với việc đã hoàn tất |
+| Evidence | Main question | Must be accompanied by | Common limitation |
+|---|---|---|---|
+| Graph | How large is the shift, and roughly when did it start? | Query, filters, window, unit, aggregation | Can hide differences across groups |
+| Log | What did the application or component record? | Timestamp, service, error type, related identifiers | One log does not represent all requests |
+| Trace | Where did a request travel and spend time? | Trace ID, timestamp, execution path, relevant spans | Describes only observed requests and retained spans |
+| Change | What in the system was modified? | Target, environment, before/after values, source | Proximity to symptoms does not prove causation |
+| Action note | What did the team do, and why? | Executor, scope, timestamp, outcome | Must separate intent from completed work |
 
-Trong một ca thực tế, các loại này bổ sung nhau:
+In a real investigation, these types complement each other:
 
 ```text
-Graph: tỷ lệ lỗi bắt đầu tăng.
-Log: timeout xuất hiện ở thao tác đặt giữ hàng.
-Trace: phần lớn thời gian nằm trong lời gọi inventory-api.
-Thay đổi: cấu hình timeout được điều chỉnh trước đó.
-Ghi chú: đội chọn kiểm tra cấu hình thực sự đang được nạp.
+Graph: error rate started increasing.
+Log: timeouts appear in the inventory-reservation step.
+Trace: most duration sits inside the inventory-api call.
+Change: timeout config was adjusted earlier.
+Note: team chooses to check what configuration is actually loaded.
 ```
 
-Chuỗi trên là một hướng điều tra. Đừng viết thành kết luận “cấu hình timeout gây lỗi” khi chưa xác nhận thời điểm áp dụng, phạm vi và cơ chế.
+That sequence is an investigation trail. Do not write it as a conclusion "timeout config caused errors" before confirming when it took effect, its scope, and the mechanism.
 
-## 3. Chốt ngữ cảnh chung trước khi thu thập
+## 3. Lock shared context before gathering
 
-Nếu bốn bằng chứng đến từ bốn phạm vi khác nhau, chúng có thể tạo ra một câu chuyện hợp lý nhưng sai.
+If four pieces of evidence come from four different scopes, they can weave a plausible yet wrong story.
 
-Trong tình huống của bài, chọn ngữ cảnh ban đầu:
+In this lesson's scenario, choose initial context:
 
 ```text
-Incident học tập: [TEST] Lỗi tạo đơn tăng
+Learning incident: [TEST] Order creation errors increasing
 Service: checkout-api
-Môi trường: prod
-Khu vực: region-a
-Thao tác: POST /orders
-Cửa sổ: 2026-11-29 08:50–09:30 UTC
-Múi giờ ghi timeline: UTC
-Triệu chứng: lỗi timeout và độ trễ tăng
+Environment: prod
+Region: region-a
+Operation: POST /orders
+Window: 2026-11-29 08:50–09:30 UTC
+Timeline recording timezone: UTC
+Symptom: timeout errors and increased latency
 ```
 
-Các tag và tên thao tác ở trên chỉ là ví dụ. Khi làm với dữ liệu thật, sử dụng tên và thuộc tính đang có. Đặc biệt, trường khu vực hoặc tên endpoint có thể khác giữa metrics, logs và traces.
+Tags and operation names above are examples only. When working with real data, use actual existing names and attributes. In particular, region fields or endpoint names may differ across metrics, logs, and traces.
 
-Mỗi lần chuyển sang công cụ khác, đối chiếu lại:
+Every time you switch tools, cross-check again:
 
-- Service có cùng ý nghĩa và cách đặt tên không?
-- Môi trường có còn là production không?
-- Khoảng thời gian có còn là cửa sổ cố định không?
-- Bộ lọc endpoint hoặc version có bị mất không?
-- Có vô tình chuyển từ một region sang toàn hệ thống không?
+- Does service carry the same meaning and naming?
+- Is environment still production?
+- Is the time range still a fixed window?
+- Were endpoint or version filters dropped?
+- Did scope accidentally widen from one region to the whole system?
 
-Nếu cần mở rộng phạm vi, ghi lý do vào timeline. Ví dụ: “Mở rộng sang inventory-api vì trace T1 cho thấy thời gian chờ tập trung ở lời gọi này”. Người đọc sẽ hiểu vì sao bằng chứng tiếp theo thuộc một service khác.
+If expanding scope is needed, note the reason on the timeline. For instance: "Expanding to inventory-api because trace T1 shows wait time concentrated in this call." Readers then understand why subsequent evidence belongs to another service.
 
-## 4. Phân biệt thời điểm xảy ra, phát hiện và ghi nhận
+## 4. Distinguish occurrence time, detection time, and record time
 
-Một ghi chú được tạo lúc 09:12 có thể mô tả lỗi bắt đầu từ 09:03. Nếu chỉ thấy 09:12, người đọc có thể hiểu sai thời điểm ảnh hưởng.
+A note created at 09:12 may describe errors starting at 09:03. Seeing only 09:12 can mislead readers about when impact began.
 
-Nên phân biệt:
+Separate:
 
-| Thời gian | Ý nghĩa | Ví dụ |
-| --- | --- | --- |
-| Thời điểm sự kiện hoặc quan sát | Khi hệ thống tạo ra tín hiệu đang nói tới | Request lỗi lúc 09:03:18 |
-| Thời điểm phát hiện | Khi đội hoặc công cụ nhận ra điều đáng chú ý | Người trực thấy graph lúc 09:07 |
-| Thời điểm ghi nhận | Khi thông tin được thêm vào incident | Note được nhập lúc 09:12 |
-| Thời điểm có hiệu lực | Khi thay đổi bắt đầu tác động | Cấu hình được tiến trình nạp lúc 09:01 |
-| Khoảng chưa xác định chính xác | Khi chỉ biết sự kiện xảy ra trong một khoảng | Schema khác giữa hai lần thu |
+| Time | Meaning | Example |
+|---|---|---|
+| Event or observation time | When the system produced the signal being discussed | Failed request at 09:03:18 |
+| Detection time | When the team or tool noticed something notable | On-call saw graph at 09:07 |
+| Record time | When info was added to the incident | Note entered at 09:12 |
+| Effective time | When a change actually started taking effect | Process loaded config at 09:01 |
+| Imprecise range | When event is only known within a span | Schema differed between two collections |
 
-Datadog cho phép tùy chỉnh timestamp của responder note khi tạo; tác giả có thể chỉnh nội dung, timestamp của note mình viết và sao chép liên kết tới một ô. [Responder notes](https://docs.datadoghq.com/incident_response/incident_management/investigate/timeline/).
+Datadog allows customizing a responder note's timestamp on creation; authors can edit their note's content and timestamp and copy a link to a cell. [Responder notes](https://docs.datadoghq.com/incident_response/incident_management/investigate/timeline/)
 
-Khi đặt một note về quá khứ, giữ rõ ngữ nghĩa:
+When backdating a note about the past, keep semantics clear:
 
 ```text
-Timestamp của mục: 09:03 UTC
+Entry timestamp: 09:03 UTC
 
-Nội dung:
-Quan sát hồi cứu, ghi nhận lúc 09:12 UTC.
-Graph G1 cho thấy lỗi bắt đầu tăng trong bucket 09:03–09:04.
-Chưa xác định chính xác request đầu tiên bị ảnh hưởng.
+Content:
+Retrospective observation, recorded at 09:12 UTC.
+Graph G1 shows errors began rising in the 09:03–09:04 bucket.
+Exact first affected request not yet identified.
 ```
 
-Không chỉnh thời gian để làm cho câu chuyện trông gọn hơn. Nếu chỉ biết theo bucket một phút, ghi độ chính xác đó. Nếu một bản ghi đến muộn, thời điểm tiếp nhận không thay thế thời điểm sự kiện.
+Do not tweak times just to make the story look neat. If only one-minute bucket granularity is known, note that precision. If a record arrives late, ingestion time does not replace event time.
 
-Đối với mọi phép so sánh, dùng một múi giờ chính có nhãn rõ. Một thời điểm 16:03 giờ Việt Nam và 09:03 UTC là cùng một thời điểm; để cả hai không nhãn dễ tạo ra một khoảng trễ giả.
+For all comparisons, use one primary timezone with clear labels. `16:03` Vietnam time and `09:03 UTC` are the same instant; leaving both unlabeled easily creates a fake delay.
 
-## 5. Gắn graph đang chứng minh một điều cụ thể
+## 5. Attach graphs that prove a specific point
 
-### 5.1. Chuẩn bị graph trước khi thêm
+### 5.1. Prepare the graph before adding
 
-Chọn graph trả lời một câu hỏi cụ thể. Với lỗi tạo đơn, bộ ba ban đầu có thể là:
+Pick graphs answering concrete questions. For order-creation errors, an initial trio could be:
 
-| Nhãn | Nội dung | Điều cần đọc |
-| --- | --- | --- |
-| G1 | Tỷ lệ lỗi cùng số request | Lỗi tăng có đi kèm thay đổi lưu lượng không? |
-| G2 | Độ trễ theo endpoint hoặc nhóm phù hợp | Request nào bị chậm? |
-| G3 | Thời gian hoặc lỗi tại dependency nghi vấn | Chờ tập trung ở thành phần nào? |
+| Label | Content | What to read |
+|---|---|---|
+| G1 | Error rate alongside request count | Do errors rise alongside traffic changes? |
+| G2 | Latency by endpoint or relevant group | Which requests are slow? |
+| G3 | Duration or errors at suspected dependency | Which component holds the wait? |
 
-Trước khi thêm, xem lại đơn vị và phép tổng hợp. Một biểu đồ đếm lỗi không phải tỷ lệ lỗi. Một p95 của toàn service không phải p95 của riêng endpoint tạo đơn.
+Before adding, check units and aggregations. An error count chart is not an error rate. Service-wide p95 is not p95 for the order-creation endpoint alone.
 
-Nếu graph chỉ hiển thị tỷ lệ, hãy thêm thông tin mẫu số trong note hoặc một graph phù hợp đi kèm. Từ 1 lỗi trên 10 request đến 10 lỗi trên 100 request có cùng tỷ lệ nhưng có ý nghĩa khác nhau về khối lượng ảnh hưởng.
+If a graph shows only a rate, include denominator details in the note or an accompanying graph. Going from 1 error in 10 requests to 10 errors in 100 requests shares the same rate but means very different affected volume.
 
-### 5.2. Thêm graph vào đúng incident
+### 5.2. Add the graph to the right incident
 
-Ở graph trên dashboard, mở menu Export rồi chọn Add to incident để thêm vào incident đã có. Tùy chọn Declare incident dùng để khai báo incident từ graph; hãy chọn theo công việc đang thực hiện. [Widget graph menus](https://docs.datadoghq.com/dashboards/widgets/configuration/).
+In a dashboard graph, open the Export menu and select Add to incident to attach to an existing incident. The Declare incident option starts a new incident from the graph; choose according to your task. [Widget graph menus](https://docs.datadoghq.com/dashboards/widgets/configuration/)
 
-Sau khi chọn incident đích, mở timeline để xác nhận graph nằm đúng chỗ. Khi đang xử lý một incident đã được khai báo, việc chọn nhầm thao tác khai báo mới sẽ phân tán bằng chứng sang hai hồ sơ.
+After choosing the target incident, open the timeline to confirm the graph landed in the right place. While handling an already-declared incident, accidentally picking declare new scatters evidence across two records.
 
-Trong note đi kèm, ghi phát hiện thay vì lặp lại tiêu đề widget:
+In the accompanying note, state the finding instead of repeating the widget title:
 
 ```text
-G1 — Lỗi tạo đơn tăng trong region-a
+G1 — Order creation errors rising in region-a
 
-Phạm vi: checkout-api / prod / POST /orders.
-Cửa sổ: 08:50–09:15 UTC; quan sát hồi cứu.
-Tín hiệu: tỷ lệ lỗi tăng từ khoảng 0,2% lên 4,8%.
-Mẫu số: lượng request trong khoảng tăng lỗi vẫn gần baseline.
-Diễn giải: xác nhận triệu chứng; chưa quy cho deployment.
+Scope: checkout-api / prod / POST /orders.
+Window: 08:50–09:15 UTC; retrospective observation.
+Signal: error rate rose from ~0.2% to 4.8%.
+Denominator: request volume during error spike stayed near baseline.
+Interpretation: symptom confirmed; not yet attributed to a deployment.
 ```
 
-Graph có thể được thêm thành một ô riêng. Note giải thích có thể đứng cạnh đó và tham chiếu bằng tiêu đề hoặc liên kết ô, không cần giả định mọi giao diện đều đặt nội dung vào cùng một ô.
+A graph can be added as its own cell. An explanatory note can sit next to it and reference it by title or cell link without assuming every UI packs all content into one cell.
 
-### 5.3. Chú ý thời gian và bộ lọc riêng của widget
+### 5.3. Watch per-widget time and filters
 
-Dashboard có thể chứa widget dùng Global Time và widget có khoảng thời gian riêng. Global time selector chỉ đồng bộ các widget sử dụng Global Time. [Time configuration của widget](https://docs.datadoghq.com/dashboards/widgets/configuration/).
+Dashboards can mix widgets using Global Time with widgets having independent time ranges. The global time selector syncs only widgets using Global Time. [Widget time configuration](https://docs.datadoghq.com/dashboards/widgets/configuration/)
 
-Vì vậy, trước khi so hai graph cạnh nhau, đọc phạm vi thực sự của từng graph. Không dùng vị trí nằm cạnh nhau làm bằng chứng rằng chúng đang hiển thị cùng cửa sổ.
+Therefore, before comparing two adjacent graphs, read each graph's actual range. Do not treat side-by-side placement as proof they display the same window.
 
-Tương tự, bộ lọc trên dashboard và điều kiện trong query có thể tạo ra phạm vi hẹp hơn điều người xem tưởng. Ghi lại những bộ lọc có ý nghĩa với kết luận thay vì chỉ nói “xem dashboard production”.
+Similarly, dashboard template filters and in-query conditions can create a narrower scope than a viewer expects. Record filters meaningful to the conclusion rather than writing "see production dashboard."
 
-## 6. Dùng Clipboard để gom nhiều tín hiệu có chọn lọc
+## 6. Use Clipboard to selectively collect multiple signals
 
-Datadog Clipboard là vùng thu thập cá nhân cho graph và link. Có thể sao chép graph qua menu Copy, mở Clipboard bằng Ctrl/Cmd + Shift + K, thêm URL bằng Add current page rồi xuất lựa chọn sang incident mới hoặc hiện có. Clipboard không tự sao chép query text hay event JSON; giới hạn hiện tại là 20 tín hiệu. [Datadog Clipboard](https://docs.datadoghq.com/dashboards/guide/datadog_clipboard/).
+Datadog Clipboard is a personal staging area for graphs and links. You can copy graphs via the Copy menu, open Clipboard with Ctrl/Cmd + Shift + K, add URLs with Add current page, then export selections to a new or existing incident. Clipboard does not automatically copy query text or event JSON; its current limit is 20 signals. [Datadog Clipboard](https://docs.datadoghq.com/dashboards/guide/datadog_clipboard/)
 
-Quy trình dùng trong ca điều tra:
+Workflow during an investigation:
 
-1. Chốt cửa sổ và bộ lọc của graph cần giữ.
-2. Sao chép graph có ý nghĩa với phát hiện.
-3. Thêm liên kết trang nguồn khi cần mở lại ngữ cảnh rộng hơn.
-4. Chọn các tín hiệu cần đưa vào incident.
-5. Chọn đúng incident đích và xác nhận kết quả trên timeline.
-6. Viết một note giải thích mối liên hệ giữa các tín hiệu.
+1. Lock the window and filters on the graph to keep.
+2. Copy graphs meaningful to findings.
+3. Add source page links when broader context needs reopening.
+4. Select signals to send to the incident.
+5. Choose the right target incident and verify on the timeline.
+6. Write a note explaining how the signals connect.
 
-Clipboard là bước gom tạm. Hồ sơ chung của đội vẫn cần nằm trong incident hoặc tài liệu điều tra được liên kết rõ ràng.
+Clipboard is temporary staging. The team's shared record still belongs inside the incident or a clearly linked investigation doc.
 
-Không gom mọi graph đã mở. Một số graph chỉ phục vụ thử bộ lọc hoặc đã bị loại khỏi giả thuyết. Đưa tất cả vào timeline khiến người đến sau phải lặp lại chính quá trình chọn lọc.
+Do not collect every graph opened. Some graphs only tested filters or ruled out hypotheses. Dumping everything into the timeline forces the next reader to repeat the exact same filtering work.
 
-Nếu một bằng chứng bị loại vẫn có ý nghĩa, ghi một note ngắn về kết quả âm tính: “Không thấy mức tăng CPU trong cùng phạm vi; giảm ưu tiên giả thuyết CPU saturation”. Đây là kết quả điều tra, khác với việc lưu toàn bộ thao tác duyệt.
+If a ruled-out check still matters, write a short note on the negative finding: "No CPU rise seen in same scope; deprioritizing CPU saturation hypothesis." That is an investigation finding, different from saving every browsing step.
 
-## 7. Gắn log dưới dạng tập kết quả và bản ghi đại diện
+## 7. Attach logs as both a result set and representative records
 
-Một log riêng giúp đọc chi tiết; một tập kết quả giúp hiểu mẫu lặp lại. Khi có thể, gắn cả hai vai trò với nhãn rõ.
+An individual log shows details; a result set shows repeating patterns. When possible, attach both roles with clear labels.
 
-### 7.1. Chuẩn bị truy vấn có thể tái hiện
+### 7.1. Prepare a reproducible query
 
-Ví dụ truy vấn ban đầu trong Log Explorer:
+Initial Log Explorer query example:
 
 ```text
 service:checkout-api env:prod status:error
 ```
 
-Các thuộc tính reserved như `service` và `status` không cần tiền tố `@`; thuộc tính tùy chỉnh có quy tắc truy vấn riêng. Kiểm tra tên trường thực tế trước khi thêm điều kiện cho endpoint hoặc loại exception. [Log Search Syntax](https://docs.datadoghq.com/logs/explorer/search_syntax/).
+Reserved attributes such as `service` and `status` do not need an `@` prefix; custom attributes follow separate query rules. Check actual field names before adding conditions for endpoint or exception type. [Log Search Syntax](https://docs.datadoghq.com/logs/explorer/search_syntax/)
 
-Đặt cửa sổ cố định của ca điều tra. Sau đó thu hẹp theo lỗi đã quan sát, endpoint hoặc định danh liên quan. Không giả định log nào cũng có cùng tên thuộc tính.
+Set the investigation's fixed window. Then narrow by observed error, endpoint, or relevant ID. Do not assume all logs share identical attribute names.
 
-Truy vấn rộng có thể trộn lỗi nền vốn có với lỗi mới. Truy vấn quá hẹp có thể bỏ sót lỗi nếu chỉ dùng một chuỗi thông báo đã thay đổi giữa các version. Note cần nói rõ điều kiện đang dùng.
+Broad queries can mix normal background errors with new errors. Overly narrow queries can miss errors if filtering on a message string that changed across versions. Notes must state the exact conditions used.
 
-### 7.2. Lưu liên kết view và log tiêu biểu
+### 7.2. Save view links and notable logs
 
-Log Explorer hỗ trợ Share View cho liên kết đến góc nhìn hiện tại. Một log riêng cũng có thể lưu vào notebook bằng Save to notebook; phần hiển thị dễ đọc được giữ trong notebook ngay cả khi log gốc hết retention. [Export Logs](https://docs.datadoghq.com/logs/explorer/export/).
+Log Explorer supports Share View to link to the current view. An individual log can also be saved to a notebook via Save to notebook; the readable display stays in the notebook even after original logs expire retention. [Export Logs](https://docs.datadoghq.com/logs/explorer/export/)
 
-Có thể dùng liên kết view trong responder note và liên kết tới log tiêu biểu nếu giao diện cung cấp. Nếu dùng notebook để giữ log, liên kết notebook và chỉ rõ ô chứa bằng chứng.
+Use view links in responder notes and link notable logs where the UI provides them. If using a notebook to preserve logs, link the notebook and identify the cell holding the evidence.
 
-Đừng coi thao tác sao chép ở mọi nơi là cùng loại dữ liệu. Trong log side panel, Copy to clipboard sao chép JSON của log; Share Event là chức năng chia sẻ log cùng view. [Log Side Panel](https://docs.datadoghq.com/logs/explorer/side_panel/).
+Do not assume copy actions everywhere produce the same data type. In the log side panel, Copy to clipboard copies log JSON; Share Event shares the log along with its view. [Log Side Panel](https://docs.datadoghq.com/logs/explorer/side_panel/)
 
-Khi mục tiêu là thêm bằng chứng vào timeline, xác định bạn đang có URL, JSON hay hình ảnh. Dán một khối JSON dài vào note không tự tạo ra liên kết có thể mở lại Log Explorer.
+When adding evidence to a timeline, check whether you hold a URL, JSON, or an image. Pasting a huge JSON block into a note does not create a clickable link back to Log Explorer.
 
-### 7.3. Mẫu note về log
-
-```text
-L1 — Mẫu lỗi timeout khi tạo đơn
-
-Thời điểm log đại diện: 09:03:18 UTC.
-Ghi nhận vào incident: 09:09 UTC.
-Phạm vi tìm kiếm: checkout-api / prod, 09:00–09:10 UTC.
-Truy vấn nền: service:checkout-api env:prod status:error
-Bộ lọc bổ sung: theo các trường thực tế đã xác nhận trong Log Explorer.
-
-Quan sát:
-- Nhiều bản ghi có cùng nhóm timeout ở lời gọi inventory-api.
-- Log đại diện có trace ID để kiểm tra request liên quan.
-- Chưa dùng log count làm tổng số request lỗi của service.
-
-Bằng chứng:
-- Liên kết view đã cố định thời gian.
-- Liên kết log hoặc ô notebook giữ bản ghi đại diện.
-```
-
-Một request có thể tạo nhiều log. Retry có thể tạo thêm bản ghi. Nếu cần số request lỗi, phải chọn nguồn đếm phù hợp và nêu định nghĩa thay vì mặc định số log bằng số request.
-
-## 8. Gắn trace để giải thích đường thực thi
-
-Trace View trình bày spans và metadata của một trace. Header có thông tin như trace ID, thời điểm bắt đầu và thời gian toàn trace; Open Full Page cho phép lấy URL trực tiếp để tham chiếu. Flame Graph hỗ trợ xem đường thực thi và nơi thời gian được sử dụng. [Trace View](https://docs.datadoghq.com/tracing/trace_explorer/trace_view/).
-
-### 8.1. Chọn trace có lý do
-
-Một trace lỗi được chọn nên phù hợp với câu hỏi:
-
-- Nằm trong cửa sổ tăng lỗi.
-- Thuộc service, môi trường và thao tác đang điều tra.
-- Có loại lỗi hoặc độ trễ tương ứng với triệu chứng.
-- Có đủ spans để đọc phần đường thực thi liên quan.
-
-Nếu có thể, chọn thêm trace thành công có điều kiện tương đối giống. Hai trace không tạo ra một phép thử thống kê, nhưng giúp hình dung sự khác biệt cần kiểm tra trên phạm vi rộng hơn.
-
-Không chọn trace chỉ vì nó dài nhất rồi gọi nó là “request điển hình”. Hãy mô tả lý do chọn: “mẫu timeout có đường gọi tương tự nhóm lỗi đang quan sát”.
-
-### 8.2. Ghi rõ span nào hỗ trợ phát hiện
-
-Mẫu note:
+### 7.3. Log note template
 
 ```text
-T1 — Request timeout có thời gian chờ ở inventory-api
+L1 — Timeout error pattern during order creation
 
-Trace bắt đầu: 09:03:18 UTC.
-Ngữ cảnh: checkout-api / prod / POST /orders.
-Thời gian request quan sát được: 5,2 giây.
-Span liên quan: lời gọi inventory-api, khoảng 4,9 giây.
+Representative log timestamp: 09:03:18 UTC.
+Recorded in incident: 09:09 UTC.
+Search scope: checkout-api / prod, 09:00–09:10 UTC.
+Base query: service:checkout-api env:prod status:error
+Additional filters: per actual fields verified in Log Explorer.
 
-Quan sát:
-- Phần lớn thời gian request nằm trong lời gọi này.
-- Có retry ở đường xử lý được ghi nhận.
-- Chưa xác định inventory-api chậm do xử lý hay chờ dependency khác.
+Observations:
+- Multiple entries share timeout group calling inventory-api.
+- Representative log contains trace ID for inspecting the linked request.
+- Not using log count as total failed service request count.
 
-Bằng chứng:
-- URL trace ở chế độ full page.
-- Định danh span hoặc mô tả rõ span cần xem.
-- Liên kết L1 nếu đã xác nhận cùng trace ID.
+Evidence:
+- Time-locked view link.
+- Log link or notebook cell preserving the representative record.
 ```
 
-Các giá trị 5,2 và 4,9 giây là số minh họa. Không lấy tổng thời gian mọi span để suy ra thời gian request, vì spans có thể chạy đồng thời hoặc lồng nhau.
+One request can emit multiple logs. Retries can generate extra entries. If failed request counts are needed, pick an appropriate counting source and state its definition instead of equating log count with request count.
 
-### 8.3. Phân biệt trace không tìm thấy với không có lỗi
+## 8. Attach traces to explain execution paths
 
-Log có trace ID nhưng trace liên quan có thể không được ingest hoặc không còn được giữ do sampling. Logs và traces được lấy mẫu độc lập, nên liên kết thiếu không nhất thiết là lỗi cấu hình. [Logs và APM correlation](https://docs.datadoghq.com/logs/explorer/side_panel/).
+Trace View presents a trace's spans and metadata. The header contains info such as trace ID, start time, and total trace duration; Open Full Page gives a direct URL for reference. Flame Graph helps inspect the execution path and where time was spent. [Trace View](https://docs.datadoghq.com/tracing/trace_explorer/trace_view/)
 
-Khi đó, ghi rõ:
+### 8.1. Choose traces with a reason
 
-> L1 có trace ID nhưng chưa mở được trace trong phạm vi lưu giữ đang có. Chưa thể xác nhận đường thực thi của request này từ APM.
+A selected error trace should fit the question:
 
-Tiếp tục điều tra bằng những nguồn còn khả dụng. Không sửa note thành “request không có trace nên không có lỗi” và không dựng đường thực thi từ suy đoán.
+- Falls inside the error spike window.
+- Belongs to the service, environment, and operation under investigation.
+- Exhibits error type or latency matching the symptom.
+- Contains enough spans to read the relevant execution segment.
 
-## 9. Gắn thay đổi với đầy đủ đối tượng và ý nghĩa thời gian
+When possible, also pick a successful trace under roughly similar conditions. Two traces do not make a statistical test, yet they illustrate differences worth checking across wider scope.
 
-Một change note cần đủ thông tin để xác định điều gì thực sự đổi:
+Do not pick a trace solely because it is the longest and call it a "typical request." State why it was picked: "timeout sample showing call path similar to the observed error group."
 
-| Thành phần | Ví dụ trong tình huống |
-| --- | --- |
-| Đối tượng | inventory-api |
-| Môi trường | prod |
-| Loại thay đổi | Cấu hình thời gian chờ tới database |
-| Giá trị trước/sau | 2 giây → 500 mili giây |
-| Nguồn xác nhận | Hệ thống quản lý cấu hình hoặc pipeline |
-| Thời điểm thao tác | 09:00 UTC |
-| Thời điểm có hiệu lực | Chưa xác nhận đầy đủ ở mọi instance |
-| Người hoặc hệ thống thực hiện | Theo bản ghi nguồn |
-| Liên kết | Change/event hoặc bản triển khai cụ thể |
+### 8.2. Name which span supports the finding
 
-Change Tracking có thể đưa thay đổi của service và dependency vào ngữ cảnh điều tra; bấm dấu mốc để mở chi tiết. Các nguồn và điều kiện thu thập khác nhau theo loại thay đổi. [Change Tracking](https://docs.datadoghq.com/change_tracking/), [Tracked Change Types](https://docs.datadoghq.com/change_tracking/change_types/).
-
-Trong note, gắn liên kết tới thay đổi cụ thể nếu nguồn có URL ổn định. Có thể thêm link qua responder note thay vì giả định mọi loại change đều có một nút xuất trực tiếp sang incident.
-
-Mẫu:
+Note template:
 
 ```text
-C1 — Điều chỉnh timeout của inventory-api
+T1 — Timeout request waiting on inventory-api
 
-Theo nguồn cấu hình, thao tác được ghi nhận lúc 09:00 UTC.
-Phạm vi khai báo: inventory-api / prod / region-a.
-Giá trị: 2 giây → 500 mili giây.
-Chưa xác nhận thời điểm tất cả instance nạp cấu hình.
+Trace start: 09:03:18 UTC.
+Context: checkout-api / prod / POST /orders.
+Observed request duration: 5.2s.
+Relevant span: inventory-api call, ~4.9s.
 
-Liên quan đang kiểm tra:
-- Triệu chứng bắt đầu sau mốc thao tác.
-- Trace T1 cho thấy chờ và retry ở lời gọi inventory-api.
-- Cần xác nhận giá trị runtime và lỗi phía dependency.
+Observations:
+- Most of the request duration falls inside this call.
+- Retries observed along the recorded execution path.
+- Not yet determined whether inventory-api is slow processing or waiting on another dependency.
 
-Kết luận hiện tại:
-Thay đổi là một giả thuyết cần kiểm tra, chưa phải nguyên nhân đã xác nhận.
+Evidence:
+- Full-page trace URL.
+- Span identifier or clear description of which span to inspect.
+- Link to L1 if matching trace ID is confirmed.
 ```
 
-Nếu chỉ nhìn thấy thời điểm phát hiện qua thu thập định kỳ, ghi như vậy. Một mốc phát hiện không tự thay thế cho thời điểm thao tác hoặc thời điểm có hiệu lực.
+Values 5.2s and 4.9s are illustrative. Do not sum all span durations to infer request duration, as spans can run concurrently or nested.
 
-## 10. Nối các bằng chứng bằng điều đã xác nhận
+### 8.3. Distinguish missing trace from no error
 
-Giữa hai bằng chứng có thể có nhiều mức liên hệ:
+A log can carry a trace ID whose trace was not ingested or is no longer retained due to sampling. Logs and traces are sampled independently, so a missing link is not necessarily a config bug. [Logs and APM correlation](https://docs.datadoghq.com/logs/explorer/side_panel/)
 
-| Cách nối | Mức liên hệ | Cách ghi |
-| --- | --- | --- |
-| Cùng trace ID đã xác nhận | Cùng tác vụ được định danh | “L1 thuộc trace T1” |
-| Cùng service, endpoint và cửa sổ | Cùng phạm vi điều tra | “L1 phù hợp nhóm lỗi trong G1” |
-| Cùng thời gian nhưng khác đối tượng | Gợi ý cần xem xét | “C1 xuất hiện gần triệu chứng; chưa xác nhận đường tác động” |
-| Có cơ chế và kết quả can thiệp nhất quán | Hỗ trợ giải thích mạnh hơn | “Kết quả sau hoàn nguyên phù hợp giả thuyết về timeout” |
+In that case, record explicitly:
 
-Đừng dùng cùng một cách diễn đạt cho mọi mức. Hai bản ghi xuất hiện trong một phút không đồng nghĩa chúng thuộc cùng request.
+> L1 has a trace ID, but the trace could not be opened within current retention scope. Unable to confirm this request's execution path from APM.
 
-Với dữ liệu có định danh, giữ nguyên giá trị từ nguồn. Không tự rút ngắn trace ID trong truy vấn hoặc tự chuyển dạng số nếu chưa xác nhận cách hệ thống biểu diễn. Trong nội dung note có thể dùng nhãn T1 cho dễ đọc, nhưng liên kết phải trỏ tới đúng bằng chứng gốc.
+Continue investigating with available sources. Do not rewrite the note to say "request has no trace so there was no error," and do not reconstruct an execution path from guesswork.
 
-Nếu hai nguồn không có khóa liên kết chung, diễn đạt phép ghép theo phạm vi:
+## 9. Attach changes with full targets and time semantics
 
-> Trong cùng service, endpoint và cửa sổ, log timeout tăng cùng tỷ lệ lỗi. Chưa ghép được từng log với từng request lỗi.
+A change note needs enough information to verify what actually changed:
 
-Câu này vẫn hữu ích. Nó cho người tiếp nhận biết điều đã quan sát và điều còn thiếu mà không tạo ra một quan hệ giả.
+| Component | Scenario example |
+|---|---|
+| Target | inventory-api |
+| Environment | prod |
+| Change type | Database timeout configuration |
+| Before/after values | 2 seconds → 500 milliseconds |
+| Verification source | Config management system or pipeline |
+| Action timestamp | 09:00 UTC |
+| Effective timestamp | Not yet fully confirmed across all instances |
+| Actor or system | Per source record |
+| Link | Specific change/event or deployment record |
 
-## 11. Ghép một timeline mẫu từ phát hiện đến giảm tác động
+Change Tracking can surface service and dependency changes in investigation context; click markers to open details. Sources and collection conditions vary by change type. [Change Tracking](https://docs.datadoghq.com/change_tracking/), [Tracked Change Types](https://docs.datadoghq.com/change_tracking/change_types/)
 
-Bảng sau minh họa hồ sơ mà đội có thể xây dựng. Cột “Ghi nhận” giữ lại lúc đội có thông tin; cột “Thời điểm nội dung” thể hiện thời gian được mô tả. Đây là cách trình bày học tập, không phải các field bắt buộc của Datadog.
+In notes, link the specific change if the source has a stable URL. Links can be added via responder notes instead of assuming every change type has a direct export button to incidents.
 
-| Thời điểm nội dung UTC | Ghi nhận UTC | Loại | Nội dung ngắn | Bằng chứng |
-| --- | --- | --- | --- | --- |
-| 09:00 | 09:14 | Thay đổi hồi cứu | Nguồn cấu hình ghi thao tác đổi timeout inventory-api | C1 |
-| 09:03–09:04 | 09:07 | Quan sát | Lỗi tạo đơn bắt đầu tăng theo bucket graph | G1 |
-| 09:06 | 09:07 | Phát hiện | Monitor cảnh báo cho group đang điều tra | Liên kết monitor |
-| 09:07 | 09:07 | Điều phối | Incident học tập được khai báo | Bản ghi incident |
-| 09:03:18 | 09:09 | Log hồi cứu | Timeout có định danh liên quan request | L1 |
-| 09:03:18 | 09:11 | Trace hồi cứu | Request chờ ở lời gọi inventory-api | T1 |
-| 09:15 | 09:15 | Xác nhận bổ sung | Đã xác nhận runtime ở nhóm instance bị ảnh hưởng dùng giá trị mới | Bằng chứng cấu hình runtime phù hợp |
-| 09:16 | 09:16 | Quyết định | Chọn hoàn nguyên theo quyền và runbook của môi trường học tập | Note quyết định |
-| 09:18 | 09:18 | Hành động | Hoàn nguyên được báo hoàn tất ở phạm vi đã xác định | Bản ghi thực hiện |
-| 09:20–09:25 | 09:26 | Kết quả | Lỗi và độ trễ giảm trong khi lượng request còn tương đương | G4 |
-| 09:26 | 09:26 | Đánh giá | Chuyển sang theo dõi kết quả, còn việc xác minh cơ chế chi tiết | Note tổng hợp |
+Template:
 
-Thay đổi lúc 09:00 chỉ được tìm thấy lúc 09:14. Việc bổ sung hồi cứu là bình thường; hãy giữ dấu vết này trong nội dung thay vì viết như thể đội đã biết từ đầu.
+```text
+C1 — inventory-api timeout adjustment
 
-Có thể minh họa hai chuỗi song song:
+Per config source, action recorded at 09:00 UTC.
+Declared scope: inventory-api / prod / region-a.
+Value: 2 seconds → 500 milliseconds.
+Not confirmed when all instances loaded the configuration.
+
+Relations being checked:
+- Symptoms began after action timestamp.
+- Trace T1 shows wait and retries on inventory-api call.
+- Need to verify runtime value and downstream dependency errors.
+
+Current conclusion:
+Change is a hypothesis to test, not a confirmed cause.
+```
+
+If only periodic collection detection time is visible, note it as such. A detection time does not substitute for action time or effective time.
+
+## 10. Link evidence using only what is confirmed
+
+Between two pieces of evidence, multiple link strengths exist:
+
+| Linking basis | Strength of link | How to state |
+|---|---|---|
+| Confirmed matching trace ID | Same identified execution | "L1 belongs to trace T1" |
+| Same service, endpoint, and window | Same investigation scope | "L1 aligns with error group in G1" |
+| Same timeframe, different objects | Clue worth reviewing | "C1 appeared near symptom; impact path unconfirmed" |
+| Consistent mechanism and intervention result | Stronger supporting explanation | "Post-revert outcome aligns with timeout hypothesis" |
+
+Do not use the same phrasing for every level. Two records occurring in the same minute do not mean they belong to the same request.
+
+For identifier data, keep exact values from the source. Do not truncate trace IDs in queries or alter numeric formatting without verifying how the system represents them. In note prose, labels like T1 improve readability, while links must point to the exact original evidence.
+
+If two sources share no join key, state correlation by scope:
+
+> In the same service, endpoint, and window, timeout logs rose alongside error rate. Individual logs have not been paired one-to-one with failed requests.
+
+This sentence remains valuable. It tells the next responder what was seen and what is missing without inventing a fake relation.
+
+## 11. Assemble a sample timeline from detection to mitigation
+
+The table below illustrates a record a team can build. The "Recorded" column retains when the team gained the info; "Event time" shows the time described. This is a teaching layout, not mandatory Datadog fields.
+
+| Event time UTC | Recorded UTC | Type | Brief content | Evidence |
+|---|---|---|---|---|
+| 09:00 | 09:14 | Retrospective change | Config source logs inventory-api timeout change action | C1 |
+| 09:03–09:04 | 09:07 | Observation | Order creation errors start rising per graph bucket | G1 |
+| 09:06 | 09:07 | Detection | Monitor alerts for group under investigation | Monitor link |
+| 09:07 | 09:07 | Coordination | Learning incident declared | Incident record |
+| 09:03:18 | 09:09 | Retrospective log | Timeout with request-related identifier | L1 |
+| 09:03:18 | 09:11 | Retrospective trace | Request waiting on inventory-api call | T1 |
+| 09:15 | 09:15 | Additional check | Confirmed runtime on affected instances uses new value | Matching runtime config evidence |
+| 09:16 | 09:16 | Decision | Chose revert per learning-env permissions and runbook | Decision note |
+| 09:18 | 09:18 | Action | Revert reported complete in defined scope | Execution record |
+| 09:20–09:25 | 09:26 | Outcome | Errors and latency drop while request volume remains comparable | G4 |
+| 09:26 | 09:26 | Assessment | Moving to monitor results; detailed mechanism verification remains | Summary note |
+
+The 09:00 change was only discovered at 09:14. Retrospective additions are normal; preserve that trail in the content rather than writing as if the team knew from the start.
+
+Two parallel threads can be illustrated:
 
 ```mermaid
 flowchart LR
-    C[Cấu hình thay đổi] --> S[Triệu chứng trong dữ liệu]
-    S --> M[Monitor phát hiện]
-    M --> D[Incident được khai báo]
-    D --> L[Tìm log]
-    L --> T[Đọc trace]
-    T --> H[Kiểm tra giả thuyết]
-    H --> A[Hành động theo runbook]
-    A --> R[Đo kết quả]
+    C[Configuration change] --> S[Symptom in data]
+    S --> M[Monitor detects]
+    M --> D[Incident declared]
+    D --> L[Search logs]
+    L --> T[Read traces]
+    T --> H[Test hypothesis]
+    H --> A[Act per runbook]
+    A --> R[Measure outcome]
 
-    C -. Phát hiện hồi cứu .-> H
+    C -. Retrospective discovery .-> H
 ```
 
-Mũi tên trong sơ đồ thể hiện trình tự làm việc của ví dụ. Nó không thay thế việc chứng minh cơ chế giữa thay đổi và triệu chứng.
+Arrows in the diagram show the workflow order of the example. They do not replace proving the mechanism between change and symptom.
 
-## 12. Ghi quyết định và hành động để người khác không làm trùng
+## 12. Record decisions and actions so others do not duplicate work
 
-Giữa “đang cân nhắc hoàn nguyên” và “đã hoàn nguyên” có thể là nhiều phút, nhiều bước và nhiều người. Timeline cần phân biệt rõ các trạng thái đó.
+Between "considering revert" and "reverted," many minutes, steps, and people can be involved. The timeline must keep those states distinct.
 
-Mẫu note quyết định:
+Decision note template:
 
 ```text
-09:16 UTC — Quyết định giảm tác động
+09:16 UTC — Mitigation decision
 
-Quan sát:
-G1 xác nhận lỗi tăng; L1 và T1 cùng hướng tới inventory-api.
-C1 đã được đối chiếu với giá trị runtime ở nhóm bị ảnh hưởng.
+Observations:
+G1 confirms rising errors; L1 and T1 both point toward inventory-api.
+C1 matched against runtime values on affected instances.
 
-Giả thuyết được ưu tiên:
-Timeout mới có thể làm tăng lỗi và retry ở đường tạo đơn.
+Prioritized hypothesis:
+New timeout may increase errors and retries on order creation path.
 
-Hành động dự kiến:
-Hoàn nguyên cấu hình trong phạm vi đã xác nhận, theo runbook được phép.
+Planned action:
+Revert config within confirmed scope, per authorized runbook.
 
-Người thực hiện:
-Theo phân công của incident.
+Executor:
+Per incident assignment.
 
-Cách đánh giá:
-Theo dõi số request, tỷ lệ lỗi, p95 và lỗi dependency cùng phạm vi.
-Chưa coi đây là nguyên nhân gốc cuối cùng.
+Evaluation plan:
+Watch request count, error rate, p95, and dependency errors in same scope.
+Not yet considered final root cause.
 ```
 
-Mẫu note thực hiện:
+Execution note template:
 
 ```text
-09:18 UTC — Hoàn nguyên được báo hoàn tất
+09:18 UTC — Revert reported complete
 
-Đối tượng: inventory-api / prod / region-a trong tình huống học tập.
-Giá trị sau hành động: theo bản ghi thực hiện.
-Nguồn xác nhận: liên kết thay đổi và xác nhận áp dụng runtime.
-Việc tiếp theo: quan sát cửa sổ sau hành động; chưa kết luận phục hồi.
+Target: inventory-api / prod / region-a in learning scenario.
+Post-action value: per execution record.
+Verification source: change link and runtime application check.
+Next step: observe post-action window; not yet concluding recovery.
 ```
 
-Nếu hành động chỉ hoàn tất ở một phần instance, ghi rõ phần đó. Cụm từ “đã rollback” quá rộng có thể khiến người tiếp nhận tưởng toàn bộ fleet đã quay lại trạng thái trước.
+If an action completed on only part of instances, specify that subset. A broad phrase "rolled back" can mislead someone taking over into thinking the entire fleet returned to its prior state.
 
-Nếu hành động thất bại, giữ kết quả thất bại trong timeline và ghi bước tiếp theo. Đó là thông tin cần thiết để tránh người khác thử lại cùng thao tác mà không biết đã có vấn đề.
+If an action fails, keep the failure outcome on the timeline and note next steps. That info is vital so others do not blindly retry the same step unaware of issues.
 
-## 13. Gắn graph sau hành động để chứng minh kết quả
+## 13. Attach post-action graphs to prove outcomes
 
-Hành động hoàn tất không tự chứng minh tác động đã giảm. Cần thêm bằng chứng sau hành động.
+A completed action does not itself prove impact subsided. Post-action evidence is needed.
 
-Ví dụ số liệu tổng hợp theo các cửa sổ:
+Example summary figures across windows:
 
-| Cửa sổ UTC | Tổng request tạo đơn | Request lỗi | Tỷ lệ lỗi | p95 minh họa |
-| --- | ---: | ---: | ---: | ---: |
-| 08:55–09:00 | 6.000 | 12 | 0,20% | 450 ms |
-| 09:02–09:07 | 6.250 | 300 | 4,80% | 4.800 ms |
-| 09:20–09:25 | 6.120 | 18 | Khoảng 0,29% | 520 ms |
+| Window UTC | Total order requests | Failed requests | Error rate | Illustrative p95 |
+|---|---:|---:|---:|---:|
+| 08:55–09:00 | 6,000 | 12 | 0.20% | 450 ms |
+| 09:02–09:07 | 6,250 | 300 | 4.80% | 4,800 ms |
+| 09:20–09:25 | 6,120 | 18 | ~0.29% | 520 ms |
 
-Các giá trị của bảng là dữ liệu giả định. Mỗi phân vị là giá trị của chính cửa sổ và phạm vi đang xét; không lấy trung bình các p95 để tạo p95 tổng hợp.
+Table values are hypothetical data. Each percentile belongs to its specific window and scope; do not average p95 values to produce an aggregate p95.
 
-Từ bảng, có thể ghi:
+From the table, you can write:
 
-> Trong cửa sổ 09:20–09:25 UTC, tỷ lệ lỗi giảm về khoảng 0,29% với 6.120 request. Độ trễ p95 giảm còn 520 ms. Kết quả phù hợp với việc giảm tác động sau hoàn nguyên; tiếp tục theo dõi để xác nhận độ ổn định.
+> In window 09:20–09:25 UTC, error rate dropped to ~0.29% across 6,120 requests. p95 latency fell to 520 ms. Outcome aligns with mitigation after revert; continuing to monitor to confirm stability.
 
-Không nên ghi “đã hết lỗi” khi vẫn còn 18 lỗi, hoặc “đã trở lại hoàn toàn baseline” khi chỉ có một cửa sổ quan sát và giá trị còn khác trước.
+Do not write "zero errors" when 18 errors remain, or "fully back to baseline" from a single observation window whose numbers still differ from before.
 
-Một graph G4 cho phần sau hành động nên giữ:
+A post-action graph G4 should preserve:
 
-- Cùng service, môi trường và endpoint với G1.
-- Cửa sổ thể hiện cả trước và sau hành động.
-- Mốc hành động được giải thích rõ trong note.
-- Lượng request để đánh giá mẫu số.
-- Định nghĩa lỗi và phép tổng hợp nhất quán.
+- Same service, environment, and endpoint as G1.
+- Window showing both before and after the action.
+- Action timestamp clearly explained in the note.
+- Request volume to evaluate denominator.
+- Consistent error definition and aggregation.
 
-Nếu đổi bộ lọc giữa trước và sau, ghi lý do và giới hạn. Một biểu đồ toàn service trước hành động và một biểu đồ chỉ nhóm request thành công sau hành động không tạo ra phép so sánh hợp lệ.
+If filters changed between before and after, document the reason and limitation. A service-wide chart before an action and a success-only chart afterward do not form a valid comparison.
 
-## 14. Giữ timeline ngắn đủ đọc mà vẫn có chiều sâu
+## 14. Keep the timeline brief enough to read while preserving depth
 
-Timeline cần diễn biến chính; chi tiết có thể nằm trong graph, trace, notebook hoặc hệ thống nguồn được liên kết.
+The timeline needs the main progression; details can live in linked graphs, traces, notebooks, or source systems.
 
-Một cách tổ chức:
+One way to organize:
 
-| Nơi lưu | Nội dung phù hợp |
-| --- | --- |
-| Timeline | Phát hiện, quyết định, hành động và kết quả theo thời gian |
-| Graph hoặc explorer | Truy vấn và góc nhìn dữ liệu cần mở lại |
-| Trace | Đường thực thi của request được chọn |
-| Notebook điều tra | Phân tích dài, nhiều mẫu hoặc phép so sánh |
-| Hệ thống thay đổi | Artifact, diff, pipeline và thông tin áp dụng |
+| Storage place | Suitable content |
+|---|---|
+| Timeline | Detections, decisions, actions, and outcomes over time |
+| Graph or explorer | Queries and data views needing reopening |
+| Trace | Execution path of selected requests |
+| Investigation notebook | Longer analysis, multiple samples, or comparisons |
+| Change system | Artifacts, diffs, pipelines, and rollout info |
 
-Khi một note quá dài, chia theo mục đích. Ví dụ, note đầu nêu quan sát và bằng chứng; note tiếp ghi kết quả kiểm tra giả thuyết. Tránh chia chỉ để tạo nhiều mục nhưng không có thêm thông tin.
+When a note grows too long, split by purpose. For example, the first note gives observations and evidence; the next records hypothesis test results. Avoid splitting solely to create many entries with no added information.
 
-Nếu có mười trace giống nhau, một note có thể giải thích mẫu chung và liên kết vài trace đại diện, đồng thời lưu tập truy vấn để mở rộng. Không nhất thiết thêm mười mục riêng làm gián đoạn dòng sự kiện.
+If ten traces look identical, one note can explain the common pattern and link a few representative traces while saving the search query to expand later. No need to add ten separate entries breaking the event flow.
 
-Khi một giả thuyết bị loại, thêm lý do:
+When a hypothesis is ruled out, add why:
 
 ```text
-09:13 UTC — Giảm ưu tiên giả thuyết CPU saturation
+09:13 UTC — Deprioritized CPU saturation hypothesis
 
-Trong cùng service và cửa sổ, chưa thấy mức tăng CPU phù hợp triệu chứng.
-T1 tập trung thời gian ở lời gọi dependency.
-Tiếp tục kiểm tra timeout và dependency; chưa loại mọi vấn đề tài nguyên.
+In same service and window, no CPU rise matching symptoms observed.
+T1 concentrates time in dependency calls.
+Continuing to check timeout and dependency; not ruling out all resource issues.
 ```
 
-Kết quả âm tính có giá trị khi nó giúp đội tránh điều tra lại một hướng đã được kiểm tra trong cùng điều kiện.
+Negative results have value when they keep the team from re-investigating a direction already checked under the same conditions.
 
-## 15. Hiểu bằng chứng được giữ lại theo hình thức nào
+## 15. Understand how evidence is retained by format
 
-Một liên kết, một hình ảnh và dữ liệu gốc không có cùng khả năng sử dụng.
+A link, an image, and raw data do not have the same usability.
 
-| Hình thức | Giữ được | Không nên mặc định |
-| --- | --- | --- |
-| URL tới graph hoặc explorer | Điểm mở lại ngữ cảnh | Dữ liệu gốc tồn tại vô thời hạn |
-| Ảnh graph | Hình dạng đã chụp | Có thể drill down như dữ liệu sống |
-| URL trace | Định danh và đường mở trace | Trace luôn còn đủ spans |
-| Trích log trong notebook | Phần hiển thị được lưu | Toàn bộ chỉ mục và mọi bản ghi liên quan đã được lưu |
-| Note tóm tắt | Quan sát và cách diễn giải | Tự thay thế nguồn dữ liệu chi tiết |
+| Format | Preserved | Must not assume |
+|---|---|---|
+| URL to graph or explorer | Entry point to reopen context | Underlying data lives indefinitely |
+| Graph image | Captured visual shape | Can drill down like live data |
+| Trace URL | Trace ID and path to open trace | Trace will always retain all spans |
+| Log excerpt in notebook | Saved display view | Entire index and all related records were saved |
+| Summary note | Observations and interpretation | Automatically replaces detailed data sources |
 
-Theo tài liệu Datadog, graph cell có tương tác đầy đủ trong 24 giờ sau khi thêm; sau đó được thay bằng ảnh tĩnh. Lưu graph qua share URL phụ thuộc thiết lập tổ chức. Timeline cũng hỗ trợ thêm ảnh. [Graph cells và images](https://docs.datadoghq.com/incident_response/incident_management/investigate/timeline/).
+Per Datadog docs, graph cells remain fully interactive for 24 hours after addition; afterward they turn into static images. Saving graphs via share URLs depends on org settings. Timelines also support adding images. [Graph cells and images](https://docs.datadoghq.com/incident_response/incident_management/investigate/timeline/)
 
-Vì vậy, ghi lại những thông tin đọc được có ý nghĩa ngay trong note: cửa sổ, bộ lọc, giá trị nổi bật và giới hạn. Đừng để kết luận phụ thuộc hoàn toàn vào thao tác hover sẽ không còn như lúc điều tra.
+Therefore, record meaningful readable info right inside the note: window, filters, notable values, and limits. Do not leave conclusions dependent purely on hover tooltips that won't exist later.
 
-Nếu lưu ảnh, giữ nhãn trục, đơn vị, chú giải và khoảng thời gian. Một ảnh chỉ chứa đường biểu diễn có thể đẹp nhưng khó hiểu sau vài ngày.
+If saving images, keep axis labels, units, legends, and time ranges. A chart showing only plotted lines may look clean yet become unreadable days later.
 
-Với log tiêu biểu, có thể dùng tính năng lưu vào notebook khi phù hợp chính sách dữ liệu. Việc giữ một bản ghi đại diện phục vụ phân tích không có nghĩa phải xuất toàn bộ log của một service.
+For notable logs, save-to-notebook features can be used where data policies allow. Keeping a representative record for analysis does not mean exporting an entire service's logs.
 
-Không đổi cấu hình thu thập hoặc retention chỉ để mọi bằng chứng đều “đẹp”. Nếu dữ liệu cần thiết chưa có, ghi rõ khoảng trống và đề xuất bổ sung có mục tiêu sau khi hiểu câu hỏi.
+Do not alter collection or retention settings solely to make every piece of evidence look neat. If required data is absent, note the gap and propose targeted instrumentation once the question is clear.
 
-## 16. Khi một liên kết không mở được
+## 16. When a link fails to open
 
-Có nhiều nguyên nhân khác nhau:
+There are several different causes:
 
-- Người xem thiếu quyền đối với nguồn.
-- Liên kết trỏ sai site hoặc sai tài nguyên.
-- Cửa sổ tương đối đã trôi khỏi thời điểm sự cố.
-- Dữ liệu chi tiết đã hết thời gian lưu giữ.
-- Truy vấn phụ thuộc bộ lọc không được giữ trong URL.
-- Trace không còn được giữ hoặc không có đủ phần dữ liệu cần xem.
+- Viewer lacks permissions for the source.
+- Link points to the wrong site or resource.
+- Relative window drifted past the incident time.
+- Detailed data expired retention.
+- Query relied on filters not preserved in the URL.
+- Trace is no longer retained or lacks required span detail.
 
-Cách ghi vào hồ sơ phụ thuộc điều đã xác nhận:
+How to record it depends on what is confirmed:
 
 ```text
 L1:
-Người ghi đã đọc được log lúc 09:09 UTC.
-Liên kết hiện không trả về bản ghi trong phạm vi truy cập đang có.
-Còn phần trích phù hợp trong notebook N1.
-Chưa xác định do retention hay quyền truy cập.
+Author read the log at 09:09 UTC.
+Link currently returns no records under current access scope.
+Relevant excerpt preserved in notebook N1.
+Undetermined whether due to retention or access permissions.
 ```
 
-Đừng ghi “log đã bị xóa” nếu chưa có bằng chứng về việc xóa. Đừng kết luận “không có sự kiện” chỉ vì một URL không trả kết quả.
+Do not write "logs were deleted" without evidence of deletion. Do not conclude "no event occurred" just because a URL returns no results.
 
-Khi người tiếp nhận có quyền khác, note mô tả trở nên quan trọng hơn. Nó cho phép hiểu phát hiện, còn việc cấp quyền hoặc tìm nguồn thay thế được xử lý theo cơ chế của tổ chức.
+When the next responder has different permissions, descriptive notes become even more important. They explain the finding, while granting access or finding alternative sources follows organizational processes.
 
-Trước khi kết thúc phiên điều tra của mình, mở lại liên kết từ timeline để kiểm tra nó trỏ đúng đối tượng và thời gian. Đây là xác nhận khả năng sử dụng của hồ sơ, không phải yêu cầu mỗi người phải tải lại toàn bộ dữ liệu.
+Before ending your investigation session, reopen links from the timeline to verify they point to the right target and timeframe. That validates record usability, not a requirement for everyone to reload all data.
 
-## 17. Sửa thông tin sai mà không làm mất quá trình nhận biết
+## 17. Correct wrong info without erasing the learning path
 
-Trong incident đang diễn ra, giả thuyết thay đổi là bình thường. Điều quan trọng là người đọc phân biệt “đội từng nghĩ” với “đội đã xác nhận”.
+During an active incident, hypotheses naturally shift. What matters is helping readers distinguish "what the team once thought" from "what the team confirmed."
 
-Ví dụ một note lúc 09:10 ghi:
+Suppose a 09:10 note reads:
 
-> Nghi ngờ bản triển khai checkout-api mới gây tăng lỗi.
+> Suspect new checkout-api deployment is causing error spike.
 
-Sau đó tìm được bằng chứng timeout của inventory-api. Nên thêm mục:
+Later evidence points to inventory-api timeouts. Add an entry:
 
 ```text
-09:15 UTC — Cập nhật giả thuyết
+09:15 UTC — Hypothesis update
 
-Note lúc 09:10 là giả thuyết ban đầu.
-Hiện ưu tiên kiểm tra thay đổi timeout inventory-api vì C1 và T1.
-Chưa xác nhận bản triển khai checkout-api là nguyên nhân.
+09:10 note was an initial hypothesis.
+Now prioritizing inventory-api timeout change due to C1 and T1.
+checkout-api deployment not confirmed as cause.
 ```
 
-Nếu sửa lỗi đánh máy hoặc URL nhầm trong note mình viết, giữ cho nội dung cuối chính xác. Nếu sửa một khẳng định có ý nghĩa với quyết định đã đưa ra, nên mô tả rõ việc đính chính để người đến sau hiểu diễn biến nhận thức.
+If fixing typos or wrong URLs in a note you wrote, keep final text accurate. If correcting a claim meaningful to prior decisions, describe the correction explicitly so newcomers follow how understanding evolved.
 
-Không viết lại toàn bộ timeline như thể đội biết nguyên nhân từ phút đầu. Một hồ sơ như vậy làm mất thông tin về phát hiện, phối hợp và lý do các bước trước đó được chọn.
+Do not rewrite the entire timeline as if the team knew the cause from minute one. Such a record erases info about detection, coordination, and why earlier steps were taken.
 
-Cũng không dùng timestamp của note để điều chỉnh một cách ngầm định thời gian ảnh hưởng khách hàng. Phát biểu về ảnh hưởng, trạng thái incident và một ghi chú hồi cứu có thể là những khía cạnh khác nhau; mỗi loại cần được cập nhật đúng nơi khi có bằng chứng.
+Also do not use note timestamps to implicitly adjust customer impact duration. Impact statements, incident status, and retrospective notes can describe different aspects; update each in its proper place when backed by evidence.
 
-## 18. Ghi nhận dữ liệu tối thiểu đủ cho câu hỏi
+## 18. Record minimum data sufficient for the question
 
-Bằng chứng nên đủ chi tiết để điều tra mà không chứa dữ liệu không cần thiết.
+Evidence should be detailed enough to investigate without holding unnecessary data.
 
-Thông tin thường có giá trị:
+Information usually valuable:
 
-- Service, env, version và phạm vi hạ tầng liên quan.
-- Timestamp, cửa sổ và đơn vị đo.
-- Loại lỗi hoặc nhóm thông báo đã được xử lý phù hợp.
-- Trace ID hoặc định danh kỹ thuật cần thiết để mở nguồn.
-- Link đến cấu hình hoặc artifact có quyền truy cập thích hợp.
-- Kết quả kiểm tra và điều chưa xác nhận.
+- Service, env, version, and relevant infrastructure scope.
+- Timestamp, window, and measurement unit.
+- Error type or suitably sanitized message group.
+- Trace ID or technical identifier needed to open the source.
+- Link to config or artifact with appropriate access controls.
+- Verification results and unconfirmed points.
 
-Thông tin thường không giúp cho note về một timeout:
+Information usually unhelpful in a timeout note:
 
-- Token truy cập hoặc thông tin xác thực.
-- Toàn bộ request body của khách hàng.
-- Payload lớn không liên quan đến đường lỗi.
-- Bản sao mọi biến môi trường chỉ để chứng minh một giá trị timeout.
-- Nhiều log trùng lặp không bổ sung điều quan sát mới.
+- Access tokens or credentials.
+- Full customer request bodies.
+- Large payloads unrelated to the error path.
+- Copies of all environment variables just to show one timeout setting.
+- Many duplicate logs adding no new observations.
 
-Nếu một hình ảnh hoặc log có dữ liệu cần hạn chế, dùng hình thức lưu và truy cập phù hợp quy trình tổ chức. Đừng tạo link công khai chỉ để người khác xem nhanh một graph nội bộ.
+If an image or log holds restricted data, use storage and access methods per organizational policy. Do not generate public links just so others can quickly view an internal graph.
 
-Về chi phí quan sát, hãy ưu tiên câu hỏi cụ thể. Nếu cần phân biệt hai đường thực thi, có thể cần một thuộc tính có kiểm soát hoặc một mẫu log đủ ngữ cảnh; không nhất thiết bật log debug cho toàn bộ hệ thống hoặc thêm định danh request làm tag cho mọi metric.
+Regarding observability cost, prioritize specific questions. Telling two execution paths apart might need a controlled attribute or a context-rich log sample; you do not necessarily need debug logging system-wide or request IDs tagged onto every metric.
 
-Timeline tốt còn giúp chỉ ra phần dữ liệu nào thực sự được dùng để quyết định. Đây là cơ sở thiết thực để điều chỉnh instrumentation sau sự cố.
+A good timeline also highlights which data actually drove decisions. That forms a practical basis for tuning instrumentation post-incident.
 
-## 19. Mẫu note có thể dùng lại
+## 19. Reusable note templates
 
-Mẫu dưới đây là quy ước nội dung gợi ý, không phải schema API.
+Templates below are suggested content conventions, not API schemas.
 
-### Mẫu quan sát
+### Observation template
 
 ```text
-[Thời điểm hoặc khoảng] — [Phát hiện]
+[Timestamp or range] — [Finding]
 
-Ghi nhận lúc:
-Phạm vi:
-Nguồn:
-Bộ lọc và cửa sổ:
-Quan sát:
-Bằng chứng:
-Giới hạn:
-Bước tiếp:
+Recorded at:
+Scope:
+Source:
+Filters and window:
+Observations:
+Evidence:
+Limitations:
+Next step:
 ```
 
-### Mẫu thay đổi
+### Change template
 
 ```text
-[Thời điểm] — [Thay đổi ở đối tượng]
+[Timestamp] — [Change on target]
 
-Đối tượng và môi trường:
-Trạng thái hoặc giá trị trước/sau:
-Thời điểm thao tác:
-Thời điểm có hiệu lực:
-Nguồn xác nhận:
-Người hoặc hệ thống thực hiện:
-Liên quan đang kiểm tra:
-Điều chưa xác nhận:
+Target and environment:
+Before/after state or value:
+Action timestamp:
+Effective timestamp:
+Verification source:
+Actor or system:
+Relations under check:
+Unconfirmed points:
 ```
 
-### Mẫu hành động và kết quả
+### Action and outcome template
 
 ```text
-[Thời điểm] — [Dự kiến / bắt đầu / hoàn tất / thất bại]
+[Timestamp] — [Planned / started / completed / failed]
 
-Mục đích:
-Người thực hiện:
-Phạm vi:
-Thao tác theo runbook:
-Nguồn xác nhận:
-Thời điểm hoàn tất thực tế:
-Tín hiệu cần theo dõi:
-Kết quả trong cửa sổ sau hành động:
-Hạn chế của kết luận:
+Goal:
+Executor:
+Scope:
+Runbook action:
+Verification source:
+Actual completion time:
+Signals to watch:
+Post-action window outcome:
+Conclusion limitations:
 ```
 
-Không bắt buộc điền mọi dòng cho mỗi note. Chọn các dòng giúp người tiếp nhận hiểu phát biểu. Một mục đơn giản về link trace có thể ngắn; một quyết định ảnh hưởng nhiều service cần thêm ngữ cảnh.
+Filling every line on every note is not mandatory. Pick lines helping the next person understand the statement. A simple trace-link entry can stay brief; a decision spanning services needs more context.
 
-## 20. Những lỗi làm timeline khó sử dụng
+## 20. Mistakes that make timelines hard to use
 
-| Lỗi | Hậu quả | Cách cải thiện |
-| --- | --- | --- |
-| Chỉ dán URL không mô tả | Người đọc phải mở từng link mới hiểu | Viết một câu về điều link đang chứng minh |
-| Dùng last 15 minutes cho hồ sơ lịch sử | Cửa sổ thay đổi khi mở lại | Cố định thời gian và ghi rõ trong note |
-| Gắn graph khác region với log đang xem | Ghép sai phạm vi | Giữ service, env và group nhất quán |
-| Ghi tổng số log thành số request lỗi | Sai đơn vị đếm | Nêu nguồn và định nghĩa số liệu |
-| Dùng trace dài nhất làm đại diện toàn service | Phóng đại một mẫu | Ghi lý do chọn và đối chiếu số liệu tổng hợp |
-| Đặt change gần lỗi thành nguyên nhân chắc chắn | Bỏ qua thay đổi đồng thời | Ghi giả thuyết và bằng chứng phân biệt |
-| Ghi “đã xử lý” khi mới giao người thực hiện | Người khác hiểu nhầm trạng thái | Tách dự định, bắt đầu và hoàn tất |
-| Ảnh không có trục thời gian hoặc đơn vị | Khó diễn giải sau đó | Giữ chú giải, bộ lọc và cửa sổ |
-| Ghi hồi cứu mà không nói lúc phát hiện | Làm sai diễn biến nhận biết | Nêu thời điểm sự kiện và lúc ghi nhận |
-| Lưu quá nhiều mục trùng nhau | Che mất quyết định chính | Chọn mẫu đại diện và liên kết phân tích dài |
+| Mistake | Consequence | How to improve |
+|---|---|---|
+| Pasting bare URLs without description | Readers must open every link to understand | Write one sentence on what the link proves |
+| Using "last 15 minutes" for historical records | Window shifts on reopen | Lock absolute time and write it in the note |
+| Attaching a graph from a different region than logs | Mismatched scope | Keep service, env, and group consistent |
+| Recording total log lines as failed requests | Wrong counting unit | Name source and metric definition |
+| Using the longest trace as service representative | Exaggerates one sample | Note why chosen and cross-check aggregate metrics |
+| Treating a nearby change as certain cause | Misses concurrent changes | State hypothesis and distinguishing evidence |
+| Writing "handled" when only just assigned | Others misread status | Separate planned, started, and completed |
+| Images lacking time axis or units | Hard to interpret later | Keep legends, filters, and windows |
+| Backdating without stating discovery time | Distorts timeline of awareness | State both event time and record time |
+| Saving many duplicate entries | Buries key decisions | Pick representative samples and link long analysis |
 
-Một timeline dễ đọc không nhất thiết ngắn tuyệt đối. Nó cần đủ cấu trúc để người đọc lần theo diễn biến mà không phải đoán đâu là quan sát, đâu là diễn giải.
+A readable timeline need not be minimally short. It needs enough structure so readers follow events without guessing what is observation versus interpretation.
 
-## 21. Thực hành xây dựng một timeline có thể bàn giao
+## 21. Practice building a handoff-ready timeline
 
-Thực hiện trong môi trường học tập đã được phép sử dụng. Nếu cần incident thật trong Datadog để thực hành giao diện, đặt tên rõ có nhãn TEST theo quy ước của đội, tránh làm người theo dõi hiểu là sự cố sản xuất. Tài liệu bắt đầu của Datadog cũng sử dụng incident TEST cho bài hướng dẫn. [Getting Started with Incident Management](https://docs.datadoghq.com/getting_started/incident_management/).
+Perform in a permitted learning environment. If a real Datadog incident is needed to practice UI actions, name it clearly with a TEST label per team convention so observers do not mistake it for a production outage. Datadog's getting-started docs also use a TEST incident for walkthroughs. [Getting Started with Incident Management](https://docs.datadoghq.com/getting_started/incident_management/)
 
-### Bước 1: Xác định phạm vi
+### Step 1: Define scope
 
-Chọn một service có metrics, logs và traces khả dụng. Ghi môi trường, một thao tác cụ thể và một cửa sổ cố định. Nêu nguồn nào chưa có, thay vì giả định dữ liệu đầy đủ.
+Choose a service with available metrics, logs, and traces. Note environment, one specific operation, and a fixed window. Note any missing sources rather than assuming complete data.
 
-### Bước 2: Chọn một graph và một phát hiện
+### Step 2: Pick one graph and one finding
 
-Gắn graph vào incident đích bằng chức năng phù hợp. Viết note có giá trị quan sát, đơn vị, cửa sổ và mẫu số nếu nói về tỷ lệ.
+Attach the graph to the target incident using the appropriate action. Write a note containing observed values, unit, window, and denominator if discussing a rate.
 
-Không cần tạo ra một sự cố để làm bước này. Có thể dùng một biến động đã biết hoặc một tập dữ liệu thử nghiệm.
+You do not need to trigger a real outage for this step. Use a known past fluctuation or test dataset.
 
-### Bước 3: Gắn một log và góc nhìn tìm kiếm
+### Step 3: Attach a log and search view
 
-Chọn một bản ghi liên quan, giữ liên kết view và mô tả bộ lọc. Nếu cần lưu log trong notebook, ghi rõ đó là bản ghi đại diện, không phải toàn bộ dữ liệu.
+Select a relevant entry, preserve the view link, and describe filters. If saving a log in a notebook, note clearly it is a representative record, not the full dataset.
 
-### Bước 4: Gắn một trace
+### Step 4: Attach a trace
 
-Mở trace ở chế độ full page, thêm liên kết và ghi span nào hỗ trợ quan sát. Nếu không tìm được trace, ghi giới hạn thay vì tạo ra mối liên hệ giả.
+Open the trace in full-page mode, add the link, and note which span supports the observation. If no trace is found, note the limitation instead of fabricating links.
 
-### Bước 5: Gắn một thay đổi
+### Step 5: Attach a change
 
-Chọn thay đổi có nguồn xác nhận. Ghi đối tượng, môi trường, thời điểm thao tác và thời điểm có hiệu lực nếu biết. Nếu thay đổi chỉ nằm gần triệu chứng, nói rõ đó là ứng viên để điều tra.
+Choose a change with a verified source. Record target, environment, action time, and effective time if known. If the change only sits near the symptom, state explicitly it is an investigation candidate.
 
-### Bước 6: Thêm một note tổng hợp
+### Step 6: Add a synthesis note
 
-Tách ba phần:
+Separate three parts:
 
 ```text
-Đã quan sát:
-Những điều dữ liệu trực tiếp thể hiện.
+Observed:
+What the data directly shows.
 
-Đang giả thuyết:
-Giải thích cần kiểm tra.
+Hypothesizing:
+Explanations to test.
 
-Bước tiếp:
-Phép kiểm tra hoặc hành động được phép, cùng cách đo kết quả.
+Next steps:
+Permitted check or action, with how outcomes are measured.
 ```
 
-### Bước 7: Thử đọc như người tiếp nhận
+### Step 7: Test reading as an incoming responder
 
-Từ timeline, mở lại bằng chứng và xác nhận đúng đối tượng, bộ lọc, thời gian. Xem note có giúp hiểu phát hiện ngay cả trước khi mở link không.
+From the timeline, reopen evidence and confirm matching targets, filters, and times. Check whether notes make findings understandable even before opening links.
 
-Kết quả bài thực hành nên có ít nhất một graph, một nguồn log, một trace hoặc ghi chú rõ về việc thiếu trace, một thay đổi có nguồn và một note tổng hợp. Chất lượng nằm ở sự liên kết và độ rõ của bằng chứng, không ở số lượng mục.
+The exercise deliverable should contain at least one graph, one log source, one trace or explicit note on missing trace, one sourced change, and one synthesis note. Quality lies in linkage and evidence clarity, not entry count.
 
-## 22. Bàn giao bằng một điểm neo trên timeline
+## 22. Hand off using a timeline anchor
 
-Trước khi chuyển người phụ trách, thêm một mục tổng hợp ngắn:
+Before handing off ownership, add a short summary entry:
 
 ```text
-Bàn giao lúc 09:30 UTC
+Handoff at 09:30 UTC
 
-Phạm vi:
-checkout-api / prod / region-a / tạo đơn hàng.
+Scope:
+checkout-api / prod / region-a / order creation.
 
-Tình trạng quan sát:
-G4 cho thấy tỷ lệ lỗi đã giảm trong cửa sổ sau hành động,
-lượng request còn tương đương; cần tiếp tục theo dõi.
+Observed status:
+G4 shows error rate dropped in the post-action window,
+request volume remains comparable; continuing to monitor.
 
-Bằng chứng chính:
-G1: triệu chứng trước hành động.
-L1 và T1: timeout và đường thực thi liên quan inventory-api.
-C1: thay đổi cấu hình đã được đối chiếu.
-G4: kết quả sau hoàn nguyên.
+Key evidence:
+G1: pre-action symptom.
+L1 and T1: timeouts and execution path involving inventory-api.
+C1: cross-checked config change.
+G4: post-revert outcome.
 
-Điều chưa xác nhận:
-Cơ chế retry và ảnh hưởng chi tiết của timeout mới.
-Chưa kết luận đây là nguyên nhân gốc cuối cùng.
+Unconfirmed:
+Retry mechanism and exact impact of new timeout.
+Not concluded as final root cause.
 
-Việc tiếp:
-Theo dõi cùng bộ lọc; kiểm tra cơ chế với chủ sở hữu dependency.
-Điểm mở lại:
-Liên kết các mục timeline và notebook điều tra.
+Next work:
+Monitor with same filters; verify mechanism with dependency owner.
+Re-entry points:
+Links to timeline cells and investigation notebook.
 ```
 
-Điểm neo này giúp người nhận biết nơi bắt đầu mà vẫn giữ các bằng chứng gốc ở đúng trình tự. Người tiếp nhận có thể đọc từ phát hiện đến quyết định, kiểm tra kết quả và tiếp tục phần chưa xong.
+This anchor tells the incoming person where to start while preserving original evidence in proper sequence. The recipient can read from detection to decision, verify outcomes, and continue unfinished threads.
 
-Khi graphs, logs, traces và thay đổi được gắn cùng thời gian, phạm vi và cách diễn giải rõ ràng, timeline trở thành hồ sơ làm việc chung của đội. Nó giữ lại cả dữ liệu và lý do hành động, đủ để điều tra tiếp trong lúc ứng phó và phân tích lại sau đó.
+When graphs, logs, traces, and changes are attached with explicit times, scope, and clear interpretation, the timeline becomes the team's shared working record. It preserves both data and decision rationale—enough to continue investigating during response and analyze afterward.

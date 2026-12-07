@@ -1,35 +1,35 @@
-# Tách kiểm thử phép đo đơn vị với kiểm thử tích hợp qua hệ thống nhận
+# Separating Unit Measurement Tests from Integration Tests Through Receiving Systems
 
-## Vì sao cần tách hai loại kiểm thử?
+## Why Separate These Two Types of Tests?
 
-Một phép đo Micrometer có thể đúng trong registry của ứng dụng nhưng vẫn không đến được hệ thống giám sát. Ngược lại, endpoint có thể trả về dữ liệu nhưng meter lại đếm sai sự kiện nghiệp vụ. Hai vấn đề này nằm ở hai lớp khác nhau và cần cách kiểm thử khác nhau.
+A Micrometer measurement can be accurate inside the application's registry and still fail to reach the monitoring system. Conversely, an endpoint can return data while the meter miscounts business events. These two issues live at different layers and require different testing strategies.
 
-**Kiểm thử đơn vị phép đo** tập trung vào instrumentation trong tiến trình: meter có được đăng ký đúng tên, loại, đơn vị và tag không; Counter có tăng đúng; Timer có ghi đúng count và duration; Gauge có phản ánh đúng trạng thái; filter có chặn meter ngoài phạm vi không.
+**Unit measurement tests** focus on in-process instrumentation: whether meters are registered with the right name, type, unit, and tags; whether Counters increment properly; whether Timers record counts and durations accurately; whether Gauges reflect state; and whether filters block out-of-scope meters.
 
-**Kiểm thử tích hợp qua hệ thống nhận** xác minh dữ liệu đi qua cấu hình ứng dụng, registry exporter, transport, receiver và backend. Ví dụ, Prometheus có scrape endpoint và lưu series; OpenTelemetry Collector nhận OTLP metrics rồi chuyển đến backend; hệ thống nhận có thể truy vấn được giá trị đã gửi.
+**Integration tests through receiving systems** verify that data flows through application configuration, registry exporters, transport, receivers, and backends. For instance, Prometheus scrapes the endpoint and stores series; OpenTelemetry Collector receives OTLP metrics and forwards them to a backend; the receiving system can query the delivered values.
 
-Trong module OBSERVABILITY_INSTRUMENTATION_MICROMETER, các meter như Counter, Gauge, Timer và DistributionSummary được dùng để đo ứng dụng Java, tích hợp Spring Boot và xuất dữ liệu đến hệ giám sát. Một chiến lược kiểm thử tốt phải chứng minh cả hai điều: instrumentation ghi đúng trong ứng dụng và pipeline chuyển dữ liệu đến nơi tiêu thụ hoạt động đúng.
+In the `OBSERVABILITY_INSTRUMENTATION_MICROMETER` module, meters such as Counter, Gauge, Timer, and DistributionSummary instrument Java applications, integrate with Spring Boot, and export metrics to monitoring systems. A sound testing strategy must prove both: instrumentation records properly inside the application, and the pipeline delivering data to consumers works properly.
 
-Không nên dùng một bài test có mock toàn bộ MeterRegistry để tuyên bố đã kiểm tra exporter. Cũng không cần khởi động cả Prometheus hoặc Collector cho mọi test Counter đơn giản. Mỗi tầng nên kiểm tra đúng trách nhiệm của nó.
+Do not mock the entire `MeterRegistry` in a single test and claim the exporter has been tested. Nor is it necessary to spin up both Prometheus and a Collector for every simple Counter test. Each layer should verify its own responsibility.
 
-## Bản đồ các tầng kiểm thử
+## Map of Testing Layers
 
-| Tầng | Thành phần được kiểm tra | Công cụ thường dùng | Kết luận có thể rút ra |
+| Layer | Components under test | Typical tools | Conclusion supported |
 |---|---|---|---|
-| Unit test | Logic ghi meter và semantics của meter | SimpleMeterRegistry | Code instrumentation đăng ký và cập nhật meter đúng |
-| Spring integration test | Auto-configuration, binder, Observation/AOP và endpoint Actuator | Spring Boot Test, MockMvc, WebTestClient | Ứng dụng cấu hình registry và công bố exposition đúng |
-| Exporter integration test | Gửi payload qua HTTP/gRPC hoặc scrape contract | Mock HTTP receiver, test server, registry thật | Exporter tạo request đúng protocol, path và payload |
-| End-to-end test | Receiver, Collector, backend và truy vấn dữ liệu | Prometheus/Collector/backend trong container hoặc môi trường test | Hệ thống nhận thực sự lưu và truy vấn được metric |
+| Unit test | Meter recording logic and meter semantics | `SimpleMeterRegistry` | Instrumentation code registers and updates meters properly |
+| Spring integration test | Auto-configuration, binders, Observation/AOP, and Actuator endpoints | Spring Boot Test, `MockMvc`, `WebTestClient` | Application configures registry and publishes exposition properly |
+| Exporter integration test | Payload delivery via HTTP/gRPC or scrape contract | Mock HTTP receiver, test server, real registry | Exporter constructs requests with right protocol, path, and payload |
+| End-to-end test | Receiver, Collector, backend, and data querying | Prometheus/Collector/backend in containers or test environment | Receiving system actually stores and queries the metric |
 
-Các tầng có thể dùng chung một fixture nhưng không thay thế nhau. Unit test nhanh và ổn định nên chạy thường xuyên; integration test kiểm tra cấu hình framework; end-to-end test ít hơn nhưng cần xác nhận pipeline thực tế trước khi phát hành hoặc thay đổi cấu hình quan trọng.
+Layers can share fixtures, yet they do not replace each other. Fast, stable unit tests should run frequently; integration tests verify framework configuration; end-to-end tests are fewer in number but essential to confirm the real pipeline before releases or major configuration changes.
 
-## Unit test với SimpleMeterRegistry
+## Unit Testing with SimpleMeterRegistry
 
-### Kiểm tra Counter
+### Testing Counters
 
-SimpleMeterRegistry lưu meter trong bộ nhớ và không gửi dữ liệu ra ngoài. Nó phù hợp để kiểm tra code instrumentation mà không cần network hoặc backend.
+`SimpleMeterRegistry` stores meters in memory and sends nothing externally. It fits testing instrumentation code without networking or backends.
 
-Ví dụ component:
+Example component:
 
 ~~~java
 public final class OrderMetrics {
@@ -59,7 +59,7 @@ public final class OrderMetrics {
 }
 ~~~
 
-Unit test xác minh số lần ghi:
+Unit test verifying recorded counts:
 
 ~~~java
 @Test
@@ -79,15 +79,15 @@ void recordsOrderOutcomes() {
 }
 ~~~
 
-Test này xác nhận component ghi đúng số lần vào registry. Nó chưa xác nhận Counter được xuất thành tên metric nào ở Prometheus hoặc payload OTLP ra sao.
+This test confirms the component records the right counts into the registry. It does not confirm what metric name the Counter is exported under in Prometheus or what the OTLP payload looks like.
 
-Nên tạo registry riêng cho từng test và đóng registry sau khi dùng nếu implementation có tài nguyên cần giải phóng. Không chia sẻ một global registry giữa các test độc lập vì count và meter cũ có thể làm kết quả bị nhiễm.
+Create a separate registry for each test and close it after use if the implementation manages resources requiring cleanup. Do not share a global registry across independent tests because old counts and meters can pollute results.
 
-### Kiểm tra Timer bằng dữ liệu xác định
+### Testing Timers with Deterministic Data
 
-Không nên đo thời gian thực của một đoạn code rất ngắn rồi khẳng định kết quả phải bằng chính xác một con số. Scheduler, JIT, GC và độ phân giải clock làm thời lượng thay đổi.
+Do not time a very short block of code in real time and assert the result must equal an exact number. The scheduler, JIT, GC, and clock resolution cause actual durations to fluctuate.
 
-Để kiểm tra phép ghi và chuyển đổi đơn vị, ghi duration xác định trực tiếp:
+To verify recording and unit conversion, record deterministic durations directly:
 
 ~~~java
 @Test
@@ -105,13 +105,13 @@ void recordsTimerCountAndTotalTime() {
 }
 ~~~
 
-Test này xác minh count và total time của Timer. Một test khác có thể gọi method nghiệp vụ qua Timer.record(Runnable) để xác nhận khối mã được thực thi và Timer được cập nhật, nhưng chỉ nên kiểm tra count và duration lớn hơn 0 hoặc nằm trong khoảng hợp lý.
+This test verifies the Timer's count and total time. Another test can invoke the business method via `Timer.record(Runnable)` to verify the code block ran and the Timer updated, checking only count and that duration is greater than 0 or within a reasonable range.
 
-Nếu cần kiểm thử thời gian một cách hoàn toàn xác định, dùng clock giả hoặc công cụ thời gian được hỗ trợ bởi phiên bản Micrometer đang dùng. Tránh phụ thuộc vào sleep dài để tạo duration.
+If completely deterministic timing tests are needed, use a mock clock or time-control utilities supported by the Micrometer version in use. Avoid relying on long sleeps to generate durations.
 
-### Kiểm tra DistributionSummary
+### Testing DistributionSummary
 
-DistributionSummary phù hợp với giá trị như payload size, batch size hoặc số bản ghi trong một lô:
+`DistributionSummary` fits values such as payload size, batch size, or record count in a batch:
 
 ~~~java
 @Test
@@ -132,11 +132,11 @@ void recordsDistributionValues() {
 }
 ~~~
 
-Test này xác minh dữ liệu ghi nhận trong registry đơn giản. Nó không kiểm tra histogram bucket hoặc percentile được exporter tạo ra. Những phần đó cần kiểm tra ở registry có cấu hình distribution phù hợp hoặc ở tầng exposition/exporter.
+This test verifies recorded values in a simple registry. It does not inspect histogram buckets or percentiles produced by an exporter. Those must be checked in a registry configured for distributions or at the exposition/exporter layer.
 
-### Kiểm tra Gauge và vòng đời nguồn dữ liệu
+### Testing Gauges and Data Source Lifecycles
 
-Gauge thường giữ weak reference đến object được quan sát. Test phải giữ strong reference đến nguồn trong suốt thời gian kiểm tra:
+Gauges typically hold a weak reference to the observed object. Tests must keep a strong reference to the source throughout verification:
 
 ~~~java
 @Test
@@ -160,13 +160,13 @@ void gaugeReflectsCurrentQueueDepth() {
 }
 ~~~
 
-Test này xác nhận Gauge đọc trạng thái hiện tại từ object nguồn. Nếu object nguồn bị garbage collection, test có thể thất bại hoặc Gauge không còn giá trị hữu ích. Trong ứng dụng, component sở hữu Gauge phải giữ nguồn sống đủ lâu.
+This test confirms the Gauge reads current state from the source object. If the source object is garbage collected, the test may fail or the Gauge will cease providing useful values. In the application, the component owning the Gauge must keep the source alive long enough.
 
-### Kiểm tra tag và cardinality
+### Checking Tags and Cardinality
 
-Test cần xác nhận tag mang ý nghĩa phân loại và có tập giá trị hữu hạn. Không tạo tag theo request ID, user ID hoặc order ID chỉ để test dễ truy vấn.
+Tests must verify that tags carry categorical meaning and have a finite set of values. Do not create tags from request IDs, user IDs, or order IDs merely to make test lookups convenient.
 
-Có thể kiểm tra số meter sau nhiều lần ghi cùng một danh tính:
+You can check the meter count after repeated updates to the same identity:
 
 ~~~java
 @Test
@@ -185,11 +185,11 @@ void repeatedUpdatesReuseTheSameMeter() {
 }
 ~~~
 
-Một test khác có thể tạo meter với các tag value hợp lệ và xác nhận số meter nằm trong ngân sách dự kiến. Nếu test cố tình đưa ID duy nhất vào tag để chứng minh cardinality tăng, chỉ thực hiện trong registry cô lập và không đưa quy ước đó vào production.
+Another test can create meters across valid tag values and assert the meter count fits within the expected budget. If a test deliberately puts unique IDs into tags to demonstrate cardinality growth, do so strictly inside an isolated registry and never carry that convention into production.
 
-### Kiểm tra MeterFilter
+### Testing MeterFilter
 
-MeterFilter có thể được kiểm tra bằng registry đơn giản:
+`MeterFilter` can be tested with a simple registry:
 
 ~~~java
 @Test
@@ -210,13 +210,13 @@ void deniesMetersOutsideTheAllowedGroup() {
 }
 ~~~
 
-Test này xác nhận filter áp dụng tại registry. Nếu chính sách filter được Spring Boot cấu hình bằng property, cần thêm Spring integration test để xác nhận property thực sự được bind và filter được đăng ký.
+This test verifies that the filter applies to the registry. If the filter policy is configured by Spring Boot via properties, add a Spring integration test to confirm properties bind properly and the filter is registered.
 
-## Unit test instrumentation của service
+## Unit Testing Service Instrumentation
 
-Một service có thể nhận MeterRegistry qua constructor và gọi Counter/Timer ở đúng điểm nghiệp vụ. Test có thể dùng SimpleMeterRegistry thật để kiểm tra cả kết quả nghiệp vụ lẫn meter.
+A service can accept `MeterRegistry` via constructor and invoke Counters/Timers at the right business points. Tests can use a real `SimpleMeterRegistry` to assert both business outcomes and meters.
 
-Ví dụ:
+For example:
 
 ~~~java
 class CheckoutServiceTest {
@@ -241,17 +241,17 @@ class CheckoutServiceTest {
 }
 ~~~
 
-Ví dụ này minh họa cách kiểm tra điểm ghi metric gắn với kết quả nghiệp vụ. Trong test thực tế, dependency database hoặc repository nên được thay bằng fake/in-memory fixture nếu mục tiêu chỉ là logic service. Nếu cần xác minh transaction commit, phải có integration test với transaction manager và database phù hợp.
+This example demonstrates testing metric recording tied to business outcomes. In real tests, database or repository dependencies should be replaced by fakes or in-memory fixtures when testing service logic alone. If transaction commit behavior must be verified, write an integration test with the appropriate transaction manager and database.
 
-Không dùng metric làm nguồn sự thật cho dữ liệu nghiệp vụ. Counter có thể nằm trong bộ nhớ và không có tính bền vững như transaction database. Test nghiệp vụ vẫn phải xác minh kết quả chuẩn từ service hoặc repository.
+Do not use metrics as the source of truth for business data. Counters reside in memory and lack database transaction durability. Business tests must still assert authoritative results from the service or repository.
 
-## Spring Boot integration test
+## Spring Boot Integration Tests
 
-### Kiểm tra auto-configuration và binder
+### Testing Auto-Configuration and Binders
 
-Spring Boot có thể tự đăng ký meter cho JVM, HTTP server, DataSource, cache, executor và các thành phần được hỗ trợ. Integration test cần khởi tạo ApplicationContext thật để xác minh dependency, bean condition và property.
+Spring Boot can automatically register meters for the JVM, HTTP server, DataSource, caches, executors, and other supported components. Integration tests must boot a real `ApplicationContext` to verify dependencies, bean conditions, and properties.
 
-Ví dụ:
+For example:
 
 ~~~java
 @SpringBootTest
@@ -268,13 +268,13 @@ class BuiltInMetricsIntegrationTest {
 }
 ~~~
 
-Tên và loại meter cần xác minh theo phiên bản Spring Boot/Micrometer và cấu hình test. Không giả định mọi ứng dụng đều có cùng binder hoặc meter; điều kiện classpath và bean quyết định danh sách thực tế.
+Meter names and types must be verified against the Spring Boot/Micrometer version and test setup. Do not assume all applications share identical binders or meters; classpath and bean conditions determine the actual set.
 
-Nếu test cần xác minh DataSource hoặc cache metrics, hãy tạo bean tương ứng trong context và xác nhận binder đã bind. Không chỉ kiểm tra class dependency có trong classpath.
+If a test needs to verify DataSource or cache metrics, create the corresponding bean in the context and confirm the binder bound it. Do not check only whether the dependency class is on the classpath.
 
-### Kiểm tra cấu hình bật/tắt
+### Testing Enable/Disable Configuration
 
-Có thể tạo context với property cụ thể:
+You can create a context with specific properties:
 
 ~~~java
 @SpringBootTest(properties = {
@@ -293,21 +293,21 @@ class DisabledMetricIntegrationTest {
 }
 ~~~
 
-Ví dụ minh họa; tên property, meter name và loại meter cần đúng với phiên bản ứng dụng. Cũng cần xác minh filter hoặc registry khác không làm thay đổi kết quả.
+Illustrative example; property names, meter names, and meter types must match the application version. Also verify that filters or other registries do not alter the outcome.
 
-### Kiểm tra Observation và AOP
+### Testing Observation and AOP
 
-Nếu instrumentation dùng Observation, test cần inject ObservationRegistry từ Spring context và xác minh handler metrics được cấu hình. Gọi Observation trong một registry rỗng không tự tạo Timer.
+If instrumentation uses `Observation`, tests must inject `ObservationRegistry` from the Spring context and verify the metrics handler is configured. Recording an Observation in an empty registry does not automatically create a Timer.
 
-Nếu dùng @Timed hoặc @Counted, test phải gọi Spring bean qua proxy. Không tạo service bằng new khi mục tiêu là xác minh AOP. Cần kiểm tra aspect bean, proxy type, self-invocation và meter sau lời gọi.
+If using `@Timed` or `@Counted`, tests must invoke the Spring bean through its proxy. Do not instantiate the service with `new` when verifying AOP. Inspect aspect beans, proxy type, self-invocation, and post-call meters.
 
-Những test này xác nhận tích hợp bên trong ứng dụng. Chúng chưa chứng minh exporter đã gửi dữ liệu đến receiver bên ngoài.
+These tests verify integration inside the application. They do not prove the exporter delivered data to an external receiver.
 
-## Kiểm tra exposition của ứng dụng
+## Testing Application Exposition
 
-### PrometheusMeterRegistry.scrape()
+### `PrometheusMeterRegistry.scrape()`
 
-Với Prometheus registry, có thể kiểm tra exposition được tạo ra:
+With a Prometheus registry, you can inspect the generated exposition:
 
 ~~~java
 @Test
@@ -329,13 +329,13 @@ void exposesPrometheusSamples() {
 }
 ~~~
 
-Tên metric cụ thể phụ thuộc naming convention và phiên bản registry. Nên kiểm tra nội dung theo sample và label có ý nghĩa, tránh phụ thuộc toàn bộ chuỗi exposition nếu định dạng có thể thay đổi.
+Exact metric names depend on the naming convention and registry version. Inspect meaningful samples and labels rather than depending on the entire exposition string when formatting can vary.
 
-scrape() xác nhận PrometheusMeterRegistry có thể tạo exposition. Nó không khởi động Prometheus server, không scrape endpoint của ứng dụng và không lưu series trong Prometheus TSDB.
+`scrape()` confirms `PrometheusMeterRegistry` can produce exposition text. It does not start a Prometheus server, scrape the application endpoint, or store series in Prometheus TSDB.
 
-### Kiểm tra Actuator endpoint
+### Testing Actuator Endpoints
 
-Với Spring Boot, endpoint Prometheus thường được expose bằng cấu hình web exposure và dependency registry tương ứng:
+With Spring Boot, the Prometheus endpoint is typically exposed via web exposure configuration and the matching registry dependency:
 
 ~~~yaml
 management:
@@ -345,7 +345,7 @@ management:
         include: health,metrics,prometheus
 ~~~
 
-Một integration test có thể gọi endpoint bằng MockMvc hoặc WebTestClient:
+An integration test can call the endpoint with `MockMvc` or `WebTestClient`:
 
 ~~~java
 @SpringBootTest
@@ -366,64 +366,64 @@ class PrometheusEndpointTest {
 }
 ~~~
 
-Trước khi gọi endpoint, test cần tạo một sự kiện nghiệp vụ hoặc đăng ký meter có giá trị xác định. Nếu endpoint không được expose hoặc dependency Prometheus registry không có, test cần phản ánh đúng cấu hình ứng dụng.
+Before calling the endpoint, the test must trigger a business event or register a meter with a known value. If the endpoint is unexposed or the Prometheus registry dependency is absent, the test should reflect the actual application configuration.
 
-MockMvc kiểm tra endpoint trong ứng dụng. Nó không chứng minh Prometheus server bên ngoài đã scrape endpoint này thành công.
+`MockMvc` tests the endpoint inside the application. It does not prove an external Prometheus server scraped this endpoint successfully.
 
-## Kiểm thử exporter với receiver giả lập
+## Testing Exporters with a Mock Receiver
 
-### Khi nào dùng mock HTTP receiver?
+### When to Use a Mock HTTP Receiver
 
-Với registry push như OTLP/HTTP, một mock HTTP server có thể xác nhận exporter gửi request đến đúng endpoint, dùng đúng method, content type và payload. Cách này hữu ích để kiểm tra cấu hình URL, header, TLS test hoặc lỗi HTTP mà không cần backend đầy đủ.
+For push registries such as OTLP/HTTP, a mock HTTP server can confirm the exporter sends requests to the right endpoint using the right method, content type, and payload. This is useful for verifying URL settings, headers, test TLS, or HTTP errors without a full backend.
 
-Các điều cần xác minh:
+Items to verify:
 
-- Request được gửi đến đúng path, thường là /v1/metrics cho OTLP metrics.
-- Transport đúng với cấu hình: OTLP/HTTP hay OTLP/gRPC.
-- Content type và encoding phù hợp với exporter.
-- Resource attributes như service.name có trong payload.
-- Metric name, unit, attributes và data point có đúng.
-- Histogram hoặc temporality phù hợp với cấu hình.
-- Exporter xử lý response lỗi và timeout theo chính sách của nó.
+- Requests are sent to the right path, typically `/v1/metrics` for OTLP metrics.
+- Transport matches configuration: OTLP/HTTP vs. OTLP/gRPC.
+- Content type and encoding match the exporter.
+- Resource attributes such as `service.name` appear in the payload.
+- Metric names, units, attributes, and data points are right.
+- Histograms or temporality match configuration.
+- Exporter handles error responses and timeouts according to its policy.
 
-Nếu dùng mock HTTP receiver, việc chỉ xác nhận request đến không chứng minh payload được Collector hoặc backend chấp nhận. Nếu cần kiểm tra cấu trúc payload, giải mã OTLP protobuf hoặc dùng receiver có khả năng parse và xác minh metric data.
+With a mock HTTP receiver, merely verifying a request arrived does not prove the payload is accepted by a Collector or backend. If you need to verify payload structure, decode OTLP protobuf or use a receiver capable of parsing and validating metric data.
 
-### Chú ý chu kỳ export
+### Note the Export Interval
 
-OTLP MeterRegistry thường export theo step/chu kỳ. Test cần cấu hình chu kỳ phù hợp và chờ request đến receiver bằng cơ chế await có giới hạn. Không giả định increment xong thì HTTP request được gửi đồng bộ ngay lập tức.
+`OtlpMeterRegistry` typically exports on a step/interval schedule. Tests must configure an appropriate interval and await requests arriving at the receiver with bounded waiting. Do not assume incrementing immediately sends a synchronous HTTP request.
 
-Tránh dùng một Thread.sleep ngắn cố định rồi kết luận exporter không hoạt động. Dùng Awaitility hoặc polling có timeout để chờ điều kiện quan sát được, đồng thời giữ test duration có giới hạn.
+Avoid using a short fixed `Thread.sleep` and concluding the exporter failed. Use Awaitility or bounded-timeout polling to await an observable condition while keeping test duration bounded.
 
-Không đóng registry trước khi chu kỳ export cần kiểm tra đã diễn ra, trừ khi implementation và test đang chủ đích kiểm tra hành vi shutdown. Cần xác minh cách phiên bản registry flush hoặc dừng scheduler khi close.
+Do not close the registry before the expected export cycle has occurred, unless the test specifically targets shutdown behavior. Verify how your registry version flushes or stops its scheduler upon `close`.
 
-## End-to-end test qua hệ thống nhận
+## End-to-End Tests Through Receiving Systems
 
-### Prometheus pull pipeline
+### Prometheus Pull Pipeline
 
-Với Prometheus, ứng dụng expose endpoint metrics và Prometheus chủ động scrape. End-to-end test nên chạy cả ứng dụng và Prometheus trong môi trường test:
+With Prometheus, the application exposes a metrics endpoint and Prometheus actively scrapes it. End-to-end tests should run both the application and Prometheus in a test environment:
 
-1. Khởi động ứng dụng với Prometheus registry và endpoint được expose.
-2. Khởi động Prometheus với scrape target trỏ đến endpoint ứng dụng.
-3. Gửi một workload xác định vào ứng dụng.
-4. Chờ ít nhất một scrape thành công sau khi workload hoàn tất.
-5. Truy vấn Prometheus HTTP API cho metric và label dự kiến.
-6. Xác minh giá trị phù hợp với workload và semantics của meter.
+1. Start the application with the Prometheus registry and exposed endpoint.
+2. Start Prometheus with a scrape target pointing to the application endpoint.
+3. Send a deterministic workload to the application.
+4. Wait for at least one successful scrape after the workload finishes.
+5. Query the Prometheus HTTP API for expected metrics and labels.
+6. Verify values match the workload and meter semantics.
 
-Có thể dùng Testcontainers hoặc môi trường container test riêng. Khi truy vấn, phân biệt metric counter cumulative với rate/increase theo cửa sổ. Một scrape chưa xảy ra hoặc target down không phải lỗi instrumentation trong code; đó là lỗi pipeline scrape.
+You can use Testcontainers or a dedicated test container setup. When querying, distinguish cumulative counter metrics from windowed `rate`/`increase` functions. A missed scrape or downed target is not a code instrumentation bug; it is a scrape pipeline issue.
 
-### OTLP push qua OpenTelemetry Collector
+### OTLP Push Through OpenTelemetry Collector
 
-Với OTLP, ứng dụng gửi metrics đến Collector. Một end-to-end test có thể:
+With OTLP, the application sends metrics to the Collector. An end-to-end test can:
 
-1. Khởi động Collector với OTLP receiver đúng protocol và port.
-2. Cấu hình pipeline metrics và exporter đến backend test có thể truy vấn.
-3. Khởi động ứng dụng với Micrometer OTLP registry trỏ đến Collector.
-4. Phát workload có số lượng và outcome xác định.
-5. Chờ registry export và Collector xử lý dữ liệu.
-6. Truy vấn backend để xác minh metric, resource attributes, tags và giá trị.
-7. Kiểm tra lỗi export hoặc receiver nếu dữ liệu không xuất hiện.
+1. Start the Collector with an OTLP receiver matching the protocol and port.
+2. Configure the metrics pipeline and an exporter to a queryable test backend.
+3. Start the application with the Micrometer OTLP registry pointing to the Collector.
+4. Drive a workload with deterministic counts and outcomes.
+5. Wait for the registry to export and the Collector to process data.
+6. Query the backend to verify metrics, resource attributes, tags, and values.
+7. Inspect export or receiver errors if data fails to appear.
 
-Ví dụ cấu hình receiver OTLP/HTTP tối giản trong Collector:
+Example minimal OTLP/HTTP receiver configuration in Collector:
 
 ~~~yaml
 receivers:
@@ -447,103 +447,103 @@ service:
       exporters: [debug]
 ~~~
 
-Debug exporter phù hợp để smoke test hoặc xem payload trong log. Với assertion tự động, nên chuyển tiếp sang test exporter/backend có thể truy vấn dữ liệu hoặc dùng receiver test chuyên biệt. Chỉ thấy log debug không chứng minh metric đã được lưu trong backend production tương tự.
+The debug exporter is suitable for smoke tests or viewing payloads in logs. For automated assertions, forward to a queryable test exporter/backend or use a dedicated test receiver. Simply seeing debug logs does not prove metrics were persisted in a production-like backend.
 
-Nếu dùng OTLP/gRPC, Collector phải mở protocol gRPC và exporter phải dùng cùng transport. Không trỏ HTTP exporter vào cổng gRPC hoặc nhầm endpoint traces với metrics.
+If using OTLP/gRPC, the Collector must open the gRPC protocol and the exporter must use the same transport. Do not point an HTTP exporter at a gRPC port or confuse the traces endpoint with the metrics endpoint.
 
-### Backend nhận là tiêu chuẩn cuối cùng của pipeline
+### The Receiving Backend Is the Final Standard of the Pipeline
 
-Một integration test có thể xác nhận request HTTP được gửi, nhưng backend vẫn có thể từ chối dữ liệu vì schema, resource, label hoặc temporality. Với thay đổi quan trọng về exporter, Collector hoặc backend, cần ít nhất một test end-to-end có thể truy vấn dữ liệu đã nhận.
+An integration test may confirm HTTP requests were sent, yet the backend can still reject data due to schema, resource, label, or temporality issues. For critical changes to exporters, Collectors, or backends, run at least one end-to-end test that can query received data.
 
-Nếu backend không có API query thuận tiện, dùng test receiver có thể parse payload và assert metric data. Mục tiêu là xác minh dữ liệu đến đúng ranh giới nhận và được diễn giải đúng, không chỉ xác minh socket đã mở.
+If the backend lacks a convenient query API, use a test receiver capable of parsing payloads and asserting metric data. The goal is confirming data reaches the receiving boundary and is interpreted properly, not merely confirming a socket opened.
 
-## Kiểm tra histogram, unit và resource attributes
+## Checking Histograms, Units, and Resource Attributes
 
-Một test exporter hoặc backend cần kiểm tra nhiều hơn tên metric:
+An exporter or backend test must verify more than metric names:
 
-- **Metric name:** tên sau NamingConvention có đúng không?
-- **Unit:** Timer có xuất thời gian theo đơn vị mà backend mong đợi không?
-- **Attributes/tags:** key và value có đúng, không chứa ID duy nhất không?
-- **Resource:** service.name, service.instance.id và environment có đúng không?
-- **Histogram:** bucket boundaries, count và sum có khớp không?
-- **Temporality:** cumulative hoặc delta có phù hợp với backend không?
-- **Timestamp:** dữ liệu có nằm trong khoảng test run không?
-- **Exemplar:** nếu bật, liên kết trace có xuất đúng mà không tạo metric tag không?
+- **Metric name:** is the name after `NamingConvention` right?
+- **Unit:** does Timer export durations in the unit expected by the backend?
+- **Attributes/tags:** are keys and values accurate without containing unique IDs?
+- **Resource:** are `service.name`, `service.instance.id`, and `environment` accurate?
+- **Histogram:** do bucket boundaries, count, and sum match?
+- **Temporality:** does cumulative or delta match what the backend expects?
+- **Timestamp:** do timestamps fall within the test run window?
+- **Exemplars:** if enabled, are trace links exported properly without creating metric tags?
 
-Không so sánh raw exposition giữa các registry khác nhau như thể chúng có cùng naming convention. Prometheus có thể chuẩn hóa tên và đơn vị; OTLP dùng cấu trúc metric data riêng. So sánh theo semantics của meter và dữ liệu sau khi backend diễn giải.
+Do not compare raw exposition across different registries as though they share the same naming convention. Prometheus may normalize names and units; OTLP uses its own metric data structure. Compare based on meter semantics and post-ingestion backend data.
 
-## Kiểm thử lỗi và độ bền của pipeline
+## Testing Pipeline Failures and Resilience
 
-Một hệ thống quan sát cần được kiểm tra cả khi receiver hoặc backend gặp sự cố. Các tình huống nên có:
+An observability system must also be tested when receivers or backends experience failures. Scenarios to include:
 
-- Receiver không chạy hoặc DNS không phân giải.
-- HTTP 4xx/5xx hoặc gRPC status lỗi.
-- TLS certificate hoặc authentication sai.
-- Network timeout hoặc kết nối bị reset.
-- Collector quá tải hoặc queue đầy.
-- Backend tạm thời không nhận dữ liệu.
-- Ứng dụng shutdown trong lúc còn dữ liệu chờ export.
+- Receiver not running or DNS unresolvable.
+- HTTP 4xx/5xx or gRPC error status.
+- Invalid TLS certificates or authentication.
+- Network timeouts or connection resets.
+- Collector overloaded or queue full.
+- Backend temporarily rejecting data.
+- Application shutting down while data is waiting to export.
 
-Mục tiêu là xác nhận lỗi telemetry được xử lý theo chính sách mà ứng dụng chọn và không làm hỏng nghiệp vụ. Với exporter bất đồng bộ, lỗi có thể được ghi log hoặc retry mà không truyền trực tiếp về request thread; hành vi cụ thể phụ thuộc registry/exporter.
+The goal is confirming telemetry failures follow the application's chosen policy and do not break business operations. With asynchronous exporters, errors may be logged or retried without propagating to request threads; exact behavior depends on the registry/exporter.
 
-Không khẳng định mọi exporter luôn retry hoặc luôn fail-open. Hãy kiểm tra implementation, cấu hình retry/queue/timeout và quan sát log/health trong phiên bản đang dùng. Nếu yêu cầu nghiệp vụ là không phụ thuộc backend metrics, test cần chứng minh request vẫn hoàn tất khi receiver metrics ngừng hoạt động.
+Do not claim that every exporter always retries or always fails open. Check the implementation, retry/queue/timeout configuration, and inspect logs/health in the version in use. If business requirements demand independence from the metrics backend, tests must prove requests still complete when the metrics receiver is down.
 
-Cũng cần kiểm tra shutdown: dữ liệu cuối cùng có được export theo lifecycle của registry hay không, thời gian chờ shutdown có phù hợp không và ứng dụng có dừng scheduler/exporter đúng cách không.
+Also test shutdown: whether final data exports per the registry's lifecycle, whether shutdown timeouts are appropriate, and whether the application cleanly stops schedulers/exporters.
 
-## Tránh test dễ sai hoặc khó bảo trì
+## Avoiding Flaky or Hard-to-Maintain Tests
 
-| Cách làm | Vấn đề | Cách thay thế |
+| Practice | Problem | Alternative |
 |---|---|---|
-| Mock toàn bộ MeterRegistry | Không kiểm tra semantics registry, filter hay meter | Dùng SimpleMeterRegistry cho unit test |
-| Dùng SimpleMeterRegistry để tuyên bố OTLP hoạt động | Registry không gửi network | Test exporter với receiver |
-| Chỉ kiểm tra Prometheus scrape() | Chưa có Prometheus server scrape và lưu dữ liệu | Chạy Prometheus và truy vấn API |
-| Assert toàn bộ chuỗi exposition | Dễ vỡ khi format/naming thay đổi | Parse sample hoặc kiểm tra tên/label cần thiết |
-| Dùng sleep cố định cho OTLP step | Test chập chờn theo máy và scheduler | Await condition có timeout |
-| Dùng registry global giữa test | Meter/count bị rò giữa test | Registry riêng cho từng test |
-| So Timer với thời gian test tuyệt đối | Scheduler và GC làm kết quả dao động | Ghi duration xác định hoặc dùng tolerance |
-| Đưa run ID vào metric tag | Cardinality tăng theo từng lần chạy | Dùng DB fixture, log hoặc test context |
-| Chỉ test HTTP request được gửi | Backend có thể từ chối payload | Test Collector/backend có thể truy vấn |
-| Không test receiver down | Không biết tác động đến nghiệp vụ | Test timeout, lỗi receiver và shutdown |
+| Mocking the entire `MeterRegistry` | Fails to test registry semantics, filters, or meters | Use `SimpleMeterRegistry` for unit tests |
+| Using `SimpleMeterRegistry` to claim OTLP works | Registry sends nothing over network | Test exporter with a receiver |
+| Checking only Prometheus `scrape()` | No Prometheus server scraping and storing data | Run Prometheus and query API |
+| Asserting entire exposition string | Fragile when formatting/naming changes | Parse samples or assert required names/labels |
+| Fixed sleep for OTLP step | Test flakes with machine speed and scheduler | Await condition with timeout |
+| Shared global registry across tests | Meters/counts leak across tests | Separate registry per test |
+| Comparing Timer to absolute test wall time | Scheduler and GC make results fluctuate | Record deterministic durations or use tolerance |
+| Putting run ID into metric tags | Cardinality grows on every run | Use DB fixtures, logs, or test context |
+| Testing only that HTTP request was sent | Backend may reject payload | Test Collector/queryable backend |
+| Never testing receiver down | Unknown impact on business logic | Test timeouts, receiver errors, and shutdown |
 
-## Quy trình lựa chọn tầng kiểm thử
+## Workflow for Selecting Testing Layers
 
-Với mỗi thay đổi instrumentation, có thể đi theo quy trình:
+For each instrumentation change, follow this workflow:
 
-1. **Xác định hợp đồng meter:** tên, loại, đơn vị, tag và sự kiện được đo.
-2. **Unit test:** dùng SimpleMeterRegistry để kiểm tra count, duration, value và filter.
-3. **Service test:** xác minh meter được ghi ở đúng nhánh nghiệp vụ, kể cả success/failure.
-4. **Spring integration test:** xác minh binder, Observation/AOP, property và registry auto-configuration.
-5. **Endpoint test:** kiểm tra Actuator hoặc Prometheus exposition của ứng dụng.
-6. **Exporter test:** xác nhận protocol, path, headers, resource và payload đến receiver giả lập.
-7. **End-to-end test:** chạy Prometheus hoặc Collector/backend và truy vấn metric đã nhận.
-8. **Failure test:** ngắt receiver hoặc tạo timeout để xác minh hành vi khi pipeline lỗi.
-9. **Cleanup:** đóng registry, container và server test để tránh rò thread hoặc port.
-10. **Report:** ghi phiên bản dependency, cấu hình registry, workload, thời gian chờ export và kết quả đối chiếu.
+1. **Define the meter contract:** name, type, unit, tags, and measured events.
+2. **Unit tests:** use `SimpleMeterRegistry` to verify counts, durations, values, and filters.
+3. **Service tests:** verify meters record on the right business branches, including success/failure.
+4. **Spring integration tests:** verify binders, Observation/AOP, properties, and registry auto-configuration.
+5. **Endpoint tests:** test the application's Actuator or Prometheus exposition.
+6. **Exporter tests:** confirm protocol, path, headers, resource, and payload reaching a mock receiver.
+7. **End-to-end tests:** run Prometheus or Collector/backend and query received metrics.
+8. **Failure tests:** stop the receiver or induce timeouts to verify behavior when the pipeline fails.
+9. **Cleanup:** close test registries, containers, and servers to avoid thread or port leaks.
+10. **Report:** record dependency versions, registry config, workload, export wait times, and reconciliation results.
 
-Không cần chạy toàn bộ backend stack cho mỗi lần sửa một Counter đơn giản. Nhưng thay đổi exporter, endpoint, resource attributes, temporality hoặc cấu hình Collector cần kiểm thử tích hợp ở tầng tương ứng.
+There is no need to run the full backend stack for every simple Counter edit. However, changes to exporters, endpoints, resource attributes, temporality, or Collector settings require integration testing at the appropriate layer.
 
-## Checklist tách unit test và integration test
+## Checklist for Separating Unit Tests and Integration Tests
 
-Trước khi hoàn tất kiểm thử metrics, hãy xác minh:
+Before completing metrics testing, confirm:
 
-1. Unit test dùng registry thật trong bộ nhớ thay vì mock toàn bộ API không?
-2. Counter, Timer, Gauge và DistributionSummary có test theo semantics riêng không?
-3. Timer test dùng duration xác định hoặc tolerance hợp lý không?
-4. Gauge test giữ strong reference đến nguồn dữ liệu không?
-5. Tag và cardinality được kiểm tra bằng tập giá trị hữu hạn không?
-6. MeterFilter và binder được kiểm tra ở đúng registry/context không?
-7. Spring integration test khởi tạo ApplicationContext thật không?
-8. Observation/AOP test gọi bean qua context/proxy khi cần không?
-9. Endpoint test có phân biệt exposition của ứng dụng với server scrape thật không?
-10. Exporter test xác minh protocol, path, payload và resource attributes không?
-11. End-to-end test truy vấn được metric ở hệ thống nhận không?
-12. Test có chờ step/export/scrape bằng điều kiện có timeout không?
-13. Có kiểm tra histogram, unit, temporality và label semantics không?
-14. Có kiểm tra receiver lỗi và tác động đến nghiệp vụ không?
-15. Registry, server và container test có được cleanup không?
+1. Do unit tests use a real in-memory registry rather than mocking the entire API?
+2. Are Counter, Timer, Gauge, and DistributionSummary tested per their own semantics?
+3. Do Timer tests use deterministic durations or reasonable tolerances?
+4. Do Gauge tests maintain strong references to data sources?
+5. Are tags and cardinality tested using bounded value sets?
+6. Are `MeterFilter` and binders tested on the right registry/context?
+7. Do Spring integration tests boot a real `ApplicationContext`?
+8. Do Observation/AOP tests invoke beans via context/proxies when needed?
+9. Do endpoint tests distinguish application exposition from real server scraping?
+10. Do exporter tests verify protocol, path, payload, and resource attributes?
+11. Do end-to-end tests query metrics in the receiving system?
+12. Do tests await step/export/scrape using bounded-timeout conditions?
+13. Are histograms, units, temporality, and label semantics verified?
+14. Are receiver failures and their impact on business operations tested?
+15. Are test registries, servers, and containers cleaned up?
 
-## Kết luận
+## Conclusion
 
-Unit test và integration test trả lời hai câu hỏi khác nhau. Unit test với SimpleMeterRegistry xác nhận instrumentation đăng ký và ghi meter đúng trong ứng dụng. Integration test qua Spring Boot, endpoint, exporter, receiver và backend xác nhận dữ liệu được chuyển và diễn giải đúng ở hệ thống nhận.
+Unit tests and integration tests answer two different questions. Unit tests with `SimpleMeterRegistry` confirm instrumentation registers and records meters properly inside the application. Integration tests through Spring Boot, endpoints, exporters, receivers, and backends confirm data is transported and interpreted accurately in the receiving system.
 
-Hãy dùng registry trong bộ nhớ để kiểm tra nhanh Counter, Timer, Gauge, DistributionSummary, tag và filter; dùng Spring context để kiểm tra binder, Observation/AOP và Actuator; dùng receiver giả lập để kiểm tra contract exporter; và dùng Prometheus hoặc OpenTelemetry Collector cùng backend có thể truy vấn cho end-to-end test. Chờ export/scrape theo điều kiện có timeout, kiểm tra lỗi receiver và cleanup tài nguyên test. Tách đúng tầng giúp test nhanh, ổn định và vẫn chứng minh được toàn bộ đường đi của telemetry khi cần.
+Use the in-memory registry to quickly verify Counters, Timers, Gauges, DistributionSummaries, tags, and filters; use the Spring context to verify binders, Observation/AOP, and Actuator; use a mock receiver to verify the exporter contract; and use Prometheus or OpenTelemetry Collector with a queryable backend for end-to-end tests. Wait for exports/scrapes using bounded-timeout conditions, test receiver errors, and clean up test resources. Separating layers properly keeps tests fast and stable while still proving the entire telemetry path when needed.

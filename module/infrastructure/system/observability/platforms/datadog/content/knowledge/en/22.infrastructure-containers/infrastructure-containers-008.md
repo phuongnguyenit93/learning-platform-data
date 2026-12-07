@@ -1,80 +1,80 @@
-# Cấu hình volume, socket và quyền truy cập host
+# Configuring Volumes, Sockets, and Host Access Permissions
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Datadog Agent chạy trong container vẫn phải đọc một số nguồn bên ngoài container để quan sát host và các workload khác. Một đường dẫn tồn tại trên host chưa chắc xuất hiện trong Agent. Một socket đã được mount chưa chắc process có quyền kết nối. Một mount read-only cũng không tự biến giao thức phía sau socket thành giao thức chỉ đọc.
+The Datadog Agent running inside a container still has to read several sources outside the container to observe the host and other workloads. A path existing on the host does not guarantee it appears inside the Agent. A mounted socket does not guarantee the process has permission to connect. Nor does a read-only mount automatically make the protocol behind a socket read-only.
 
-Cấu hình tốt bắt đầu từ tính năng cần thu, xác định nguồn dữ liệu và cấp đúng quyền cho đúng thành phần. Điều này vừa giúp dữ liệu chính xác, vừa làm việc chẩn đoán dễ hơn khi một phần metrics, logs hoặc traces bị thiếu.
+Good configuration starts with the feature to collect, identifies the data source, and grants the right permissions to the right component. This keeps data accurate and makes troubleshooting easier when part of metrics, logs, or traces goes missing.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt bind mount, volume, namespace, quyền filesystem và quyền của API.
-- Lập bảng nguồn host → đường dẫn trong container → thành phần sử dụng.
-- Tách runtime socket khỏi APM/DogStatsD socket và xác định chiều kết nối.
-- Kiểm tra UID/GID, quyền thư mục, cgroup/proc visibility và chính sách nền tảng.
-- Nhận ra lỗi đường dẫn, socket không có listener, cấu hình read-only hoặc mount che mất dữ liệu.
-- Kiểm chứng cấu hình trong lab mà không mở rộng quyền một cách mù quáng.
+- Distinguish bind mounts, volumes, namespaces, filesystem permissions, and API permissions.
+- Map host source → container path → consuming component.
+- Separate the runtime socket from APM/DogStatsD sockets and determine connection direction.
+- Check UID/GID, directory permissions, cgroup/proc visibility, and platform policies.
+- Spot path errors, sockets without listeners, read-only issues, or mounts masking existing data.
+- Verify configuration in a lab without blindly widening permissions.
 
-Ví dụ tập trung vào Linux Docker Engine. Windows named pipes, rootless runtime, Kubernetes, Docker Desktop và nền tảng được quản lý cần phương án tương thích riêng. Đối chiếu cấu hình theo Agent/runtime/version thực tế.
+Examples focus on Linux Docker Engine. Windows named pipes, rootless runtimes, Kubernetes, Docker Desktop, and managed platforms require dedicated compatibility approaches. Verify configuration against your actual Agent/runtime/version.
 
-## 2. Đi từ capability tới quyền cần thiết
+## 2. Work from capability to required permissions
 
 ```mermaid
 flowchart LR
-    A[Tính năng cần quan sát] --> B[Nguồn dữ liệu hoặc endpoint]
-    B --> C[Mount và namespace phù hợp]
-    C --> D[Quyền của process và chính sách nền tảng]
-    D --> E[Thành phần thu hoặc nhận dữ liệu]
-    E --> F[Bằng chứng dữ liệu đúng]
+    A[Feature to observe] --> B[Data source or endpoint]
+    B --> C[Appropriate mount and namespace]
+    C --> D[Process permissions and platform policy]
+    D --> E[Component collecting or receiving data]
+    E --> F[Evidence of accurate data]
 ```
 
-Ví dụ:
+Examples:
 
-| Mục tiêu | Nguồn hoặc endpoint cần xác định |
+| Goal | Source or endpoint to identify |
 |---|---|
-| Container inventory/metadata | Runtime API hoặc cơ chế nền tảng |
-| CPU/memory container | Runtime/kernel/cgroup theo integration |
-| Process/host visibility | Proc view và namespaces theo khả năng cần dùng |
-| Logs dạng file | Đường log thật, symlink và quyền đọc |
-| Traces qua UDS | Socket nhận traces do Agent tạo |
-| DogStatsD qua UDS | Socket nhận metrics do thành phần tương ứng tạo |
-| Tính năng kernel/network chuyên sâu | Component, kernel support và quyền riêng theo tính năng |
+| Container inventory/metadata | Runtime API or platform mechanism |
+| Container CPU/memory | Runtime/kernel/cgroup per integration |
+| Process/host visibility | Proc view and namespaces per required capability |
+| File-based logs | Real log path, symlinks, and read permissions |
+| Traces via UDS | Trace receiver socket created by the Agent |
+| DogStatsD via UDS | Metrics receiver socket created by the corresponding component |
+| Advanced kernel/network features | Dedicated component, kernel support, and permissions per feature |
 
-Không phải hàng nào cũng cần bật. Chọn chức năng trước, sau đó ghi vì sao từng mount hoặc quyền tồn tại.
+Not every row needs to be enabled. Choose the features first, then document why each mount or permission exists.
 
-## 3. Bind mount, volume và namespace
+## 3. Bind mounts, volumes, and namespaces
 
-| Khái niệm | Vai trò | Điều nó không tự giải quyết |
+| Concept | Role | What it does not solve by itself |
 |---|---|---|
-| Bind mount | Đưa một file/thư mục từ máy chạy daemon vào container | Không tự cấp UID/GID hoặc API authorization |
-| Docker volume | Cung cấp vùng lưu do runtime quản lý | Không tự là nội dung host proc/cgroup cần đọc |
-| PID namespace | Phạm vi nhìn thấy tiến trình | Không thay thế mount cần thiết hoặc quyền đọc |
-| Cgroup namespace/view | Phạm vi nhìn thấy cấu trúc cgroup | Không tự bảo đảm đủ dữ liệu mọi controller |
-| Network namespace | Phạm vi interface, route và listener | Không thay thế đường UDS shared filesystem |
+| Bind mount | Exposes a file/directory from the daemon host into the container | Does not grant UID/GID or API authorization |
+| Docker volume | Provides runtime-managed storage | Is not automatically the host proc/cgroup contents to read |
+| PID namespace | Scope of visible processes | Does not replace required mounts or read permissions |
+| Cgroup namespace/view | Scope of visible cgroup hierarchy | Does not guarantee data from all controllers |
+| Network namespace | Scope of interfaces, routes, and listeners | Does not replace shared-filesystem UDS paths |
 
-Bind source thuộc máy chạy Docker daemon. Nếu Docker CLI ở laptop kết nối daemon từ xa, đường source không tự lấy từ filesystem laptop. Mount cũng có thể che nội dung đã có sẵn trong image ở target. [Docker Bind Mounts](https://docs.docker.com/engine/storage/bind-mounts/).
+Bind sources belong to the machine running the Docker daemon. If a Docker CLI on a laptop connects to a remote daemon, the source path is not taken from the laptop's filesystem. Mounts can also hide content already built into the image at the target path. [Docker Bind Mounts](https://docs.docker.com/engine/storage/bind-mounts/).
 
-Do đó, “mount thành công” chỉ xác nhận một phần cấu hình. Vẫn phải biết source là đúng đối tượng và process đọc nó theo đúng namespace.
+Therefore, "mount succeeded" only verifies part of the configuration. You still must ensure the source is the right object and the process reads it under the right namespace.
 
-## 4. Bảng mount cho container metrics cơ bản
+## 4. Mount table for baseline container metrics
 
-Trong mô hình Agent container trên Linux Docker Engine, thường cần đối chiếu các nguồn sau:
+In a containerized Agent model on Linux Docker Engine, you typically verify the following sources:
 
-| Source trên host lab | Target trong Agent | Ý nghĩa |
+| Source on lab host | Target in Agent | Purpose |
 |---|---|---|
-| `/var/run/docker.sock` | `/var/run/docker.sock` | Kết nối runtime Docker theo cách triển khai |
-| `/proc` | `/host/proc` | Host proc view phục vụ khả năng thu được cấu hình |
-| `/sys/fs/cgroup` | `/host/sys/fs/cgroup` | Cgroup view cho tài nguyên container |
+| `/var/run/docker.sock` | `/var/run/docker.sock` | Connect to Docker runtime per deployment setup |
+| `/proc` | `/host/proc` | Host proc view for configured collection capabilities |
+| `/sys/fs/cgroup` | `/host/sys/fs/cgroup` | Cgroup view for container resources |
 
-Bản cài chuẩn Linux còn dùng host PID/cgroup namespace theo hướng dẫn. Đường mount và flags phải đi cùng topology, không chỉ copy riêng từng dòng. [Datadog Docker Agent](https://docs.datadoghq.com/containers/docker/).
+Standard Linux installs also use host PID/cgroup namespaces per the guide. Mount paths and flags must go together with the topology rather than copying isolated lines. [Datadog Docker Agent](https://docs.datadoghq.com/containers/docker/).
 
-Một runtime khác có thể dùng endpoint khác. Không tạo file tên `docker.sock` để làm cho một cấu hình Docker có vẻ hợp lệ trên host chỉ dùng containerd.
+Other runtimes may use different endpoints. Do not create a file named `docker.sock` just to make a Docker config look valid on a containerd-only host.
 
-Nếu Agent nhìn thấy containers nhưng thiếu usage, runtime API có thể hoạt động trong khi proc/cgroup visibility chưa đủ. Nếu thấy metrics của riêng Agent, cần xem phạm vi host view và process đang được đọc.
+If the Agent sees containers yet lacks usage, the runtime API may be working while proc/cgroup visibility is incomplete. If only the Agent's own metrics appear, check the host view and process scope being read.
 
-## 5. Ví dụ lab với source rõ ràng
+## 5. Lab example with explicit sources
 
-Giả định lab đã chọn một image Agent tương thích trong `DD_AGENT_IMAGE`; `DD_API_KEY` và `DD_SITE` đã được cấp cho môi trường chạy theo cơ chế quản lý cấu hình. Không ghi giá trị key vào source hoặc logs.
+Assume the lab selected a compatible Agent image in `DD_AGENT_IMAGE`; `DD_API_KEY` and `DD_SITE` are supplied to the execution environment via configuration management. Never write key values into source code or logs.
 
 ```sh
 docker run --detach \
@@ -89,96 +89,96 @@ docker run --detach \
   "$DD_AGENT_IMAGE"
 ```
 
-Đây là ví dụ nền cho lab Linux rootful Docker, chưa bật mọi tính năng logs/APM hoặc kernel probe. Nếu host đã có Agent quản lý, mở rộng bản cài có chủ sở hữu rõ thay vì tạo thêm bộ thu trùng.
+This is a baseline example for rootful Linux Docker labs without enabling all logs/APM or kernel probe features. If a managed Agent already exists on the host, extend the clearly owned installation rather than creating a duplicate collector.
 
-Dùng source tồn tại và đúng kiểu. Một typo có thể làm đường mong là socket thành thư mục trong một số cách khai báo mount. Đừng tự tạo source rỗng để bỏ qua lỗi: cần tìm endpoint thật của runtime.
+Use existing sources of the correct type. A typo can turn an intended socket path into a directory under certain mount syntaxes. Never create an empty source just to bypass errors: locate the runtime's real endpoint.
 
-Khi vận hành có kiểm soát, ghi version hoặc digest image đã chọn, cùng flags và mounts hiệu lực. Một tag image thay đổi có thể làm hành vi khác dù file cấu hình không đổi.
+For controlled operations, record the chosen image version or digest along with active flags and mounts. A mutable image tag can change behavior even when config files remain unchanged.
 
-## 6. Mount read-only có ý nghĩa gì?
+## 6. What does a read-only mount mean?
 
-Read-only bind mount giới hạn ghi filesystem qua mount đó theo semantics của nền tảng. Nó không tự hạn chế các lệnh gửi qua một Unix domain socket.
+A read-only bind mount restricts filesystem writes through that mount according to platform semantics. It does not automatically restrict commands sent over a Unix domain socket.
 
-Ví dụ, process kết nối được Docker socket vẫn tương tác với Docker API theo quyền daemon/authorization cho phép. Mount `:ro` không có nghĩa process chỉ được gọi các API đọc. Datadog cũng nêu sự khác biệt này trong hướng dẫn về [Docker socket access](https://docs.datadoghq.com/security/default_rules/j9z-sms-f3m/).
+For instance, a process able to connect to the Docker socket still interacts with the Docker API according to daemon/authorization permissions. A `:ro` mount does not mean the process can only call read APIs. Datadog highlights this distinction in its guide on [Docker socket access](https://docs.datadoghq.com/security/default_rules/j9z-sms-f3m/).
 
-Vì vậy cần phân biệt:
-
-```text
-Quyền sửa file hoặc thư mục được mount.
-Quyền kết nối vào socket.
-Quyền thực hiện thao tác của giao thức phía sau socket.
-```
-
-Nếu kiến trúc dùng proxy hoặc cơ chế hạn chế API, xác nhận nó cho phép đủ thao tác Agent thực sự cần và bảo vệ endpoint theo thiết kế. Không coi mọi proxy có nhãn read-only là tương thích sẵn với tất cả integrations.
-
-Application container gửi traces không cần runtime management socket chỉ vì Agent dùng socket đó để thu metadata.
-
-## 7. UID, GID và quyền thư mục
-
-Mount không tự thay chủ sở hữu file. Process vẫn có UID, primary group và supplementary groups, với mapping theo runtime/user namespace.
-
-Khi gặp permission denied, kiểm tra:
-
-- UID/GID thật của process truy cập.
-- UID/GID và mode của source, socket hoặc file.
-- Quyền đi qua từng thư mục cha.
-- ACL hoặc chính sách bổ sung nếu có.
-- User namespace/rootless mapping.
-- Những nhóm process thực sự có lúc khởi động.
-
-Tên group giống nhau ở host và container không bảo đảm cùng numeric GID. Thêm tên group trong image cũng chưa chứng minh process có group ID của socket host.
-
-Không sửa bằng `chmod` mở rộng toàn bộ thư mục/socket cho mọi người. Chọn quyền nhóm hoặc cơ chế triển khai phù hợp và kiểm chứng đúng process. Một cấu hình chạy được khi đổi mọi thứ sang root chưa giải thích quyền nào thực sự cần.
-
-Cũng không giả định UID 0 trong mọi container luôn có toàn bộ quyền host. User namespaces, capabilities và chính sách hệ thống có thể thay đổi kết quả.
-
-## 8. Chính sách hệ thống và nền tảng
-
-Ngay cả khi mode Unix có vẻ đủ, SELinux, AppArmor, seccomp, capabilities, mount policy hoặc chính sách orchestrator có thể ảnh hưởng thao tác.
-
-Cách điều tra là tìm thao tác bị từ chối và component cần thực hiện nó. Ví dụ đọc một file host, truy cập socket hoặc dùng một khả năng kernel là các yêu cầu khác nhau.
-
-Không tắt toàn bộ cơ chế bảo vệ hoặc relabel rộng các thư mục hệ thống như một bước thử mặc định. Dùng hướng dẫn của nền tảng và bản cài được hỗ trợ để điều chỉnh đúng phạm vi.
-
-Trong Kubernetes, RBAC đọc metadata qua API khác với quyền filesystem đọc hostPath. ServiceAccount có quyền xem Pods không tự cho phép container đọc cgroup host. Ngược lại, hostPath mount có dữ liệu không tự tạo quyền truy vấn Kubernetes API.
-
-Nếu nền tảng không cho phép host access, chọn đường tích hợp được hỗ trợ và ghi giới hạn coverage. Không cố giả lập một host đầy đủ bằng đường dẫn rỗng.
-
-## 9. Proc và cgroup: đúng đường chưa đủ
-
-Một target `/host/proc` cần thật sự chứa view host mong muốn. Cgroup view phải phù hợp cgroup version và cách runtime bố trí container.
-
-Các câu hỏi cần trả lời:
+Therefore, distinguish:
 
 ```text
-Source có thuộc đúng node không?
-Agent có nhìn host PID/cgroup theo topology đã chọn không?
-Cgroup v1/v2 và các controller cần thiết có sẵn không?
-Quyền đọc có bị giới hạn ở một nhánh không?
-Identity container có ghép được với nguồn metrics không?
+Permission to modify mounted files or directories.
+Permission to connect to the socket.
+Permission to execute protocol operations behind the socket.
 ```
 
-Đừng thêm một mount cgroup v1 theo tên thư mục quen thuộc trên một host v2 rồi suy ra đủ dữ liệu. Đừng so Agent trong VM với host vật lý nếu chúng không cùng phạm vi.
+If an architecture uses a proxy or API-restriction mechanism, verify it allows all operations the Agent truly needs while protecting the endpoint as designed. Do not assume any proxy labeled read-only is automatically compatible with every integration.
 
-Một số metric có thể không áp dụng với controller hoặc OS hiện tại. Thiếu metric cần được phân loại là không hỗ trợ, thiếu quyền, không có hoạt động hay dữ liệu chưa tới; không phải mọi trường hợp đều sửa bằng thêm mount.
+Application containers sending traces do not need the runtime management socket merely because the Agent uses it to collect metadata.
 
-## 10. Runtime socket và APM socket là hai endpoint khác nhau
+## 7. UID, GID, and directory permissions
 
-| Socket | Bên phục vụ | Bên kết nối điển hình | Mục đích |
+Mounting does not change file ownership. A process still has a UID, primary group, and supplementary groups mapped per runtime/user namespace.
+
+When encountering permission denied, check:
+
+- Actual UID/GID of the accessing process.
+- UID/GID and mode of the source, socket, or file.
+- Execute/traverse permissions on every parent directory.
+- ACLs or additional policies if present.
+- User namespace/rootless mappings.
+- Which groups the process actually holds at startup.
+
+Identical group names on host and container do not guarantee the same numeric GID. Adding a group name inside the image does not prove the process holds the host socket's numeric group ID.
+
+Do not fix this with `chmod` opening directories/sockets to everyone. Choose appropriate group permissions or deployment mechanisms and verify with the actual process. A setup that works after switching everything to root does not explain which permissions were actually needed.
+
+Nor should you assume UID 0 inside every container always holds full host privileges. User namespaces, capabilities, and system policies can alter the outcome.
+
+## 8. System and platform policies
+
+Even when Unix modes appear sufficient, SELinux, AppArmor, seccomp, capabilities, mount policies, or orchestrator policies can affect operations.
+
+The way to investigate is finding the denied operation and which component needs to perform it. For instance, reading a host file, accessing a socket, or using a kernel capability are separate requirements.
+
+Do not disable all security controls or broadly relabel system directories as a default troubleshooting step. Use platform guidelines and supported installation methods to adjust the exact scope.
+
+In Kubernetes, RBAC for reading metadata via the API differs from filesystem permissions for reading `hostPath`. A ServiceAccount allowed to list Pods does not automatically allow a container to read host cgroups. Conversely, a populated `hostPath` mount does not grant Kubernetes API query permissions.
+
+If the platform disallows host access, pick a supported integration path and document coverage limits. Never try to fake a full host using empty paths.
+
+## 9. Proc and cgroup: the right path is not enough
+
+A `/host/proc` target must actually contain the expected host view. The cgroup view must match the cgroup version and how the runtime lays out containers.
+
+Questions to answer:
+
+```text
+Does the source belong to the right node?
+Does the Agent see host PID/cgroup per the chosen topology?
+Are cgroup v1/v2 and required controllers available?
+Are read permissions restricted on a subtree?
+Can container identity be correlated with metric sources?
+```
+
+Do not add a cgroup v1 mount using familiar folder names on a v2 host and assume data is complete. Do not compare an Agent inside a VM against a physical host if they do not share the same scope.
+
+Some metrics may not apply to the current controller or OS. Missing metrics should be classified as unsupported, lacking permissions, no activity, or delayed data—not every case is fixed by adding mounts.
+
+## 10. Runtime socket and APM socket are two different endpoints
+
+| Socket | Server side | Typical client side | Purpose |
 |---|---|---|---|
-| Docker/runtime API | Runtime daemon | Agent hoặc client được cấp quyền | Metadata và thao tác runtime theo API |
-| APM UDS | Agent Trace Agent theo cấu hình | Tracer ứng dụng | Gửi traces |
-| DogStatsD UDS | Thành phần DogStatsD Agent | Client ứng dụng | Gửi metrics/events theo giao thức được hỗ trợ |
+| Docker/runtime API | Runtime daemon | Agent or authorized client | Runtime metadata and API operations |
+| APM UDS | Agent Trace Agent per config | Application tracer | Sending traces |
+| DogStatsD UDS | Agent DogStatsD component | Application client | Sending metrics/events per supported protocol |
 
-Tên cùng kết thúc `.socket` hoặc `.sock` không làm chúng tương đương. Không trỏ `DD_TRACE_AGENT_URL` tới Docker socket. Không mount Docker socket vào application container chỉ để nó gửi metrics/traces.
+Ending in `.socket` or `.sock` does not make them equivalent. Never point `DD_TRACE_AGENT_URL` at the Docker socket. Never mount the Docker socket into an application container just so it can send metrics/traces.
 
-Với APM UDS, Agent cần tạo/listen endpoint, ứng dụng cần thấy cùng socket qua filesystem shared và có quyền kết nối. Với TCP, lại cần listener, network route và cấu hình endpoint; một mount UDS không sửa lỗi đường TCP mà tracer vẫn đang dùng.
+For APM UDS, the Agent must create/listen on the endpoint, and the application must see the same socket via shared filesystem and hold connect permissions. For TCP, you instead need a listener, network route, and endpoint config; a UDS mount will not fix a broken TCP path the tracer is still using.
 
-## 11. Ví dụ chia sẻ thư mục APM socket
+## 11. Example sharing an APM socket directory
 
-Giả định host lab có thư mục `/run/datadog-lab` được chuẩn bị với quyền phù hợp cho Agent và ứng dụng. Các fragments sau chỉ mô tả phần APM, phải ghép vào bản cài đúng cho môi trường.
+Assume the lab host has `/run/datadog-lab` prepared with appropriate permissions for Agent and application. These fragments describe only the APM piece and must be merged into a proper environment setup.
 
-Phía Agent:
+Agent side:
 
 ```yaml
 environment:
@@ -190,7 +190,7 @@ volumes:
     target: /var/run/datadog
 ```
 
-Phía ứng dụng dùng tracer hỗ trợ cấu hình tương ứng:
+Application side using a tracer supporting the corresponding config:
 
 ```yaml
 environment:
@@ -202,96 +202,96 @@ volumes:
     read_only: true
 ```
 
-Agent cần quyền tạo và quản lý socket trong thư mục. Ứng dụng cần quyền kết nối socket theo ownership/mode/policy; mount read-only không tự cấp quyền đó. Kiểm chứng cơ chế này trên runtime đang dùng. Cấu hình UDS của Datadog được mô tả tại [Tracing Docker Applications](https://docs.datadoghq.com/containers/docker/apm/).
+The Agent needs permission to create and manage the socket inside the directory. The application needs permission to connect to the socket per ownership/mode/policy; a read-only mount does not grant connect permissions by itself. Verify this mechanism on your running runtime. Datadog UDS config is documented at [Tracing Docker Applications](https://docs.datadoghq.com/containers/docker/apm/).
 
-Không mở port host cho UDS chỉ để làm socket hoạt động. Nếu chọn TCP thay thế, thiết kế listener và mạng riêng theo yêu cầu đường đó.
+Do not expose a host port for UDS just to make a socket work. If choosing TCP instead, design the listener and dedicated network according to that path's requirements.
 
-## 12. Mount thư mục hay mount một socket file?
+## 12. Mount a directory or mount a single socket file?
 
-Một socket do Agent tạo có vòng đời: tạo, đóng và có thể được tạo lại khi Agent restart. Bind trực tiếp vào một file socket có thể giữ tham chiếu tới đối tượng cũ trong một số bố trí, làm client không thấy endpoint mới như mong muốn.
+An Agent-created socket has a lifecycle: created, closed, and potentially recreated when the Agent restarts. Bind-mounting a single socket file directly can retain a reference to the old inode/object in some setups, leaving clients unable to see the new endpoint as expected.
 
-Chia sẻ thư mục chứa socket giúp các bên thấy file mới theo đường dẫn, nhưng cần quản lý quyền thư mục và phạm vi các socket đặt trong đó. Không chia sẻ một thư mục rộng hơn cần thiết chỉ vì tiện.
+Sharing the parent directory holding the socket lets both sides see the new file by path, while requiring management of directory permissions and which sockets reside inside. Do not share a broader directory than necessary merely for convenience.
 
-Kiểm chứng sau Agent restart là một phần của bài lab:
-
-```text
-Agent tạo lại listener được không?
-Ứng dụng có nhìn endpoint hiện tại không?
-Client có retry/reconnect theo khả năng hỗ trợ không?
-Có lỗi permission do ownership/mode mới không?
-```
-
-Không coi việc `ls` thấy một file socket là bằng chứng có process đang lắng nghe. Một path còn tồn tại có thể là endpoint cũ hoặc không đúng namespace.
-
-## 13. Logs dạng file cần đúng source và symlinks
-
-Thu container logs qua file cần Agent nhìn được đường log thật. Với Docker Linux, đường chuẩn thường liên quan `/var/lib/docker/containers`, nhưng data root và logging driver có thể khác.
-
-Datadog hướng dẫn mount vùng container logs khi dùng file-based collection; ứng dụng có custom log file cần đặt file ở nơi Agent có thể truy cập. [Docker Log Collection](https://docs.datadoghq.com/containers/docker/log/).
-
-Kiểm tra:
-
-- Ứng dụng ghi stdout/stderr hay file riêng?
-- Runtime dùng logging driver nào?
-- Source trên host thực sự ở đâu?
-- File có xoay vòng hoặc đi qua symlink không?
-- Target của symlink có còn nằm trong các paths Agent nhìn thấy không?
-- Agent có quyền đọc file mới sau rotation không?
-
-Không mount toàn bộ host root để giải quyết một đường log chưa tìm đúng. Cũng không coi mount file đơn lẻ luôn đủ khi ứng dụng rotate bằng đổi tên và tạo file mới.
-
-Mount giúp nhìn file nhưng vẫn cần cấu hình Logs Agent, selection và parser. Metrics hoạt động không tự chứng minh logs đã bật.
-
-## 14. Root filesystem read-only và đường ghi của Agent
-
-Read-only root filesystem của container khác các mounts read-only từ host. Agent vẫn có một số nhu cầu ghi cho cấu hình được xử lý, runtime state, sockets hoặc chẩn đoán theo cách triển khai.
-
-Tài liệu Datadog chỉ ra các paths như `/etc/datadog-agent`, `/opt/datadog-agent/run` và `/var/run/datadog` trong thiết kế ROFS, cùng các đường log/tmp tùy nhu cầu. Dùng cấu hình writable volumes được hỗ trợ thay vì chỉ bật rootfs read-only rồi bỏ qua lỗi. [Agent with Read-Only Root Filesystem](https://docs.datadoghq.com/containers/guide/readonly-root-filesystem/).
-
-Nếu mount một thư mục cấu hình rỗng đè lên path có sẵn trong image, có thể che các checks mặc định. Chuẩn bị nội dung hoặc cơ chế khởi tạo theo thiết kế; đừng suy ra Agent start thành công là mọi check vẫn còn.
-
-State của log tailing hoặc buffer cũng cần được hiểu trước khi thay volume. Xóa state để “dọn” có thể làm thay đổi việc đọc lại hoặc mất vị trí theo dõi theo cơ chế nguồn.
-
-## 15. Tính năng cần quyền bổ sung
-
-Một số khả năng quan sát process, kernel hoặc network có component và quyền riêng. Không coi cấu hình container metrics cơ bản là đủ cho mọi chức năng đó.
-
-Lập một bảng yêu cầu:
+Verifying after an Agent restart is part of the lab:
 
 ```text
-Tính năng cụ thể:
-Component cần chạy:
-OS/kernel/runtime được hỗ trợ:
-Capability, mount hoặc namespace cần thêm:
-Nguồn xác nhận và version:
-Bằng chứng đầu ra:
-Cách gỡ phần bổ sung khi không dùng:
+Can the Agent recreate the listener?
+Does the application see the current endpoint?
+Does the client retry/reconnect as supported?
+Are there permission errors due to new ownership/mode?
 ```
 
-Bật `privileged` có thể làm một phép thử vượt qua giới hạn nhưng không chỉ ra yêu cầu tối thiểu. Nó cũng có thể không sửa được sai endpoint, thiếu feature hoặc không tương thích kernel.
+Do not treat `ls` showing a socket file as proof a process is listening. A leftover path may be a stale endpoint or belong to a different namespace.
 
-Chọn hướng dẫn của đúng tính năng và môi trường. Nếu một component phụ không chạy, không tự mở quyền của mọi application container; xác định process nào thực sự thực hiện thao tác.
+## 13. File-based logs need exact sources and symlinks
 
-## 16. Rootless, containerd, Windows và Docker Desktop
+Collecting container logs from files requires the Agent to see the real log path. On Linux Docker, standard paths typically involve `/var/lib/docker/containers`, though data root and logging drivers may differ.
 
-Các môi trường này không nên dùng bản cài Linux rootful nguyên trạng:
+Datadog documents mounting the container logs area for file-based collection; applications writing custom log files must place them where the Agent can access them. [Docker Log Collection](https://docs.datadoghq.com/containers/docker/log/).
 
-| Môi trường | Điều cần xác nhận |
+Check:
+
+- Does the application write to stdout/stderr or a dedicated file?
+- Which logging driver does the runtime use?
+- Where is the source actually located on the host?
+- Do files rotate or go through symlinks?
+- Does the symlink target still lie within paths visible to the Agent?
+- Does the Agent have permission to read new files after rotation?
+
+Do not mount the entire host root to solve an unlocated log path. Nor should you assume mounting a single file is always sufficient when applications rotate logs by renaming and creating new files.
+
+Mounting lets the Agent see files, yet you still need Logs Agent config, source selection, and parsers. Working metrics do not automatically prove logs are enabled.
+
+## 14. Read-only root filesystem and Agent write paths
+
+A read-only container root filesystem differs from read-only host mounts. The Agent still has write needs for processed configs, runtime state, sockets, or diagnostics depending on deployment.
+
+Datadog documentation identifies paths such as `/etc/datadog-agent`, `/opt/datadog-agent/run`, and `/var/run/datadog` in ROFS designs, along with log/tmp paths as needed. Use supported writable volumes rather than just enabling read-only rootfs and ignoring errors. [Agent with Read-Only Root Filesystem](https://docs.datadoghq.com/containers/guide/readonly-root-filesystem/).
+
+Mounting an empty config directory over a path pre-populated in the image can mask default checks. Prepare contents or initialization per design; do not assume "Agent started" means every default check remains intact.
+
+Log-tailing state or buffers must also be understood before swapping volumes. Deleting state "to clean up" can change re-reading behavior or lose tracking offsets depending on source mechanics.
+
+## 15. Features requiring extra privileges
+
+Certain process, kernel, or network observability capabilities have dedicated components and permissions. Do not treat baseline container metrics config as sufficient for all of them.
+
+Build a requirement sheet:
+
+```text
+Specific feature:
+Component required to run:
+Supported OS/kernel/runtime:
+Additional capability, mount, or namespace needed:
+Verification source and version:
+Output evidence:
+How to remove extra privileges when unused:
+```
+
+Enabling `privileged` may let a test bypass limits without revealing minimum requirements. It also cannot fix a wrong endpoint, missing feature, or kernel incompatibility.
+
+Follow the guide for the exact feature and environment. If an auxiliary component fails to run, do not open permissions on all application containers; identify which process actually performs the operation.
+
+## 16. Rootless, containerd, Windows, and Docker Desktop
+
+These environments must not reuse the rootful Linux template verbatim:
+
+| Environment | What to verify |
 |---|---|
-| Rootless/user namespace | Socket theo user, UID mapping, quyền và coverage cgroup |
-| containerd | Endpoint và integration tương ứng, không giả có Docker daemon |
-| Windows containers | Named pipe, host paths, isolation mode và Agent support |
-| Docker Desktop | Daemon và containers chạy ở lớp VM/WSL nào, bind source được cung cấp ra sao |
-| Kubernetes | HostPath/node access, RBAC, security context và rollout theo chart/operator |
-| Nền tảng managed/serverless | Có cho host mount không và dùng tích hợp thay thế nào |
+| Rootless/user namespace | Per-user socket, UID mapping, permissions, and cgroup coverage |
+| containerd | Corresponding endpoint and integration, do not assume a Docker daemon |
+| Windows containers | Named pipes, host paths, isolation mode, and Agent support |
+| Docker Desktop | Which VM/WSL layer runs daemon and containers, how bind sources are exposed |
+| Kubernetes | HostPath/node access, RBAC, security context, and chart/operator rollout |
+| Managed/serverless platforms | Whether host mounts are allowed and which alternative integrations apply |
 
-Không hard-code socket path tìm được trên laptop cho tất cả nodes. Một path tồn tại nhưng thuộc runtime khác vẫn có thể trả về danh sách sai workload.
+Do not hardcode a socket path found on a laptop across all nodes. A path that exists yet belongs to another runtime can still return the wrong workload list.
 
-Ghi giới hạn dữ liệu khi nền tảng không cho access. Một đường thu ít quyền hơn có thể đáp ứng mục tiêu cụ thể, nhưng cần kiểm chứng chức năng còn lại thay vì gọi nó là tương đương toàn bộ host Agent.
+Document data limitations when a platform restricts access. A lower-privilege collection path can still satisfy specific goals, provided you verify remaining capabilities rather than calling it equivalent to a full host Agent.
 
-## 17. Kiểm tra source, target và quyền bằng dữ liệu đọc
+## 17. Inspecting sources, targets, and permissions with read commands
 
-Một vài lệnh đọc có thể giúp lab Linux Docker, nếu các công cụ tương ứng có sẵn:
+A few read commands can assist a Linux Docker lab when the tools are available:
 
 ```sh
 stat -c '%F %u %g %a %n' /var/run/docker.sock
@@ -303,125 +303,125 @@ docker exec dd-agent-hostlab id
 docker exec dd-agent-hostlab agent status
 ```
 
-Kết quả cần trả lời:
+Outputs should answer:
 
-- Source là socket hay thư mục/file khác?
-- Source/target và read-only flag hiệu lực có đúng kế hoạch không?
-- Process hoặc người chạy lệnh có UID/GID nào? Thành phần con thực tế có khác không?
-- Check hoặc receiver liên quan có báo lỗi cụ thể không?
+- Is the source a socket or a directory/other file?
+- Do effective source/target and read-only flags match the plan?
+- Which UID/GID does the running process or command have? Do actual subcomponents differ?
+- Do relevant checks or receivers report specific errors?
 
-Lệnh `id` trong một phiên exec chỉ là bằng chứng cho context được chạy; vẫn cần hiểu user của thành phần Agent thật. Không suy ra tất cả subprocess dùng cùng quyền nếu chưa xác nhận.
+Running `id` inside an exec session only proves context for that command; you still need to know the user of the actual Agent component. Do not assume all subprocesses run with identical permissions without checking.
 
-Tránh in toàn bộ `docker inspect` hoặc environment khi chỉ cần mounts, vì có thể lộ secret. Thông tin source paths cũng nên chỉ chia sẻ trong phạm vi cần điều tra.
+Avoid printing full `docker inspect` or environment dumps when you only need mounts, as secrets could leak. Source path details should also be shared only within the needed investigation scope.
 
-## 18. Phân loại thông báo lỗi
+## 18. Categorizing error messages
 
-| Hiện tượng | Giả thuyết cần kiểm tra |
+| Symptom | Hypothesis to check |
 |---|---|
-| No such file or directory | Sai target/path, source chưa được mount, socket chưa được tạo |
-| Source là directory thay vì socket | Typo hoặc cách mount đã tạo thư mục; endpoint runtime sai |
-| Permission denied | UID/GID, thư mục cha, ACL hoặc policy |
-| Connection refused | Path có nhưng listener không phục vụ tại thời điểm đó, hoặc endpoint sai |
-| Read-only file system | Thành phần cần tạo state/socket nhưng path không có quyền ghi |
-| Inventory có nhưng usage thiếu | Runtime access có, proc/cgroup hoặc integration còn thiếu |
-| Metrics có nhưng traces không | Receiver/tracer/socket path là đường riêng |
-| Hoạt động trước restart, sau đó lỗi | Socket được tạo lại, ownership đổi, mount tham chiếu cũ hoặc reconnect |
-| Check biến mất sau mount config | Mount che nội dung mặc định hoặc cấu hình không được nạp |
-| Chỉ một node lỗi | Source paths, GID, runtime hoặc policy khác giữa nodes |
+| No such file or directory | Wrong target/path, source unmounted, socket not created yet |
+| Source is directory instead of socket | Typo or mount syntax created a folder; wrong runtime endpoint |
+| Permission denied | UID/GID, parent directories, ACL, or policy |
+| Connection refused | Path exists but no listener serving at that time, or wrong endpoint |
+| Read-only file system | Component needs to write state/socket on a non-writable path |
+| Inventory exists but usage missing | Runtime access works, proc/cgroup or integration still missing |
+| Metrics exist but no traces | Receiver/tracer/socket path is a separate channel |
+| Worked before restart, failed after | Socket recreated, ownership changed, stale file mount, or reconnect |
+| Checks vanished after config mount | Mount masked default image content or config not loaded |
+| Only one node fails | Source paths, GID, runtime, or policies differ between nodes |
 
-Một thông báo có thể có nhiều nguyên nhân. Tìm bước cuối đã có bằng chứng và kiểm tra bước kế tiếp, không đổi cùng lúc path, quyền, image và endpoint.
+One error message can have multiple causes. Locate the last step with verified evidence and test the next step—never change path, permissions, image, and endpoint simultaneously.
 
-## 19. Tình huống: socket có nhưng Agent không kết nối được
+## 19. Scenario: socket exists but Agent cannot connect
 
-Host có `/var/run/docker.sock`; Agent cũng thấy path cùng tên nhưng báo permission denied. Người vận hành muốn đổi mode socket cho mọi user.
+The host has `/var/run/docker.sock`; the Agent sees the path of the same name yet reports permission denied. An operator wants to open socket mode to all users.
 
-Điều tra có thứ tự có thể cho thấy numeric GID của socket khác nhóm mà process Agent nhận, hoặc policy nền tảng chặn thao tác. Việc thấy path không giải quyết hai lớp đó.
+Step-by-step investigation may reveal the socket's numeric GID differs from groups held by the Agent process, or a platform policy blocks the call. Merely seeing the path resolves neither layer.
 
-Hướng xử lý là xác nhận đúng process, source và cơ chế quyền được môi trường hỗ trợ. Nếu dùng supplementary group, phải gắn đúng GID theo deployment và kiểm tra hiệu lực sau khởi động; không chỉ tạo một group cùng tên trong image.
+The right approach is verifying the actual process, source, and environment-supported permission mechanism. If using supplementary groups, attach the exact numeric GID in deployment config and verify after startup rather than merely creating a group with the same name inside the image.
 
-Sau sửa, kiểm chứng API cần dùng cùng metadata/metrics mong muốn. Một lần ping runtime thành công chưa chứng minh mọi thao tác thu thập hoặc cgroup visibility đều đủ.
+After fixing, verify the required API calls along with expected metadata/metrics. A single successful runtime ping does not prove all collection operations or cgroup visibility are complete.
 
-## 20. Tình huống: APM mất sau Agent restart
+## 20. Scenario: APM lost after Agent restart
 
-Traces gửi được qua UDS trong lần chạy đầu. Sau Agent restart, ứng dụng lỗi kết nối dù socket path nhìn có vẻ vẫn tồn tại.
+Traces succeeded over UDS during the first run. After an Agent restart, the application fails to connect even though the socket path still appears to exist.
 
-Các lớp cần kiểm tra:
+Layers to inspect:
 
-1. Agent có tạo listener hiện tại và không báo lỗi ghi thư mục không?
-2. Agent/app có thật sự chia sẻ cùng backing directory không?
-3. Có bind trực tiếp socket file từ lần tồn tại cũ không?
-4. Ownership/mode của socket mới có cho app process kết nối không?
-5. Tracer có đang dùng UDS URL hay bị nguồn cấu hình khác đổi sang TCP?
-6. Client đã thử reconnect và dữ liệu đang gửi tới đúng instance chưa?
+1. Did the Agent recreate the current listener without directory write errors?
+2. Do Agent and app actually share the same backing directory?
+3. Was a single socket file from the old lifetime bind-mounted directly?
+4. Do ownership/mode of the new socket allow the app process to connect?
+5. Is the tracer still using the UDS URL or did another config source switch it to TCP?
+6. Did the client attempt to reconnect and send data to the current instance?
 
-Không xóa socket thủ công trong lúc producer còn hoạt động để thử may rủi. Sửa source/target, lifecycle hoặc quyền theo cơ chế hỗ trợ rồi kiểm chứng bằng một request lab.
+Do not manually delete the socket while producers are still running as a gamble. Fix source/target, lifecycle, or permissions via supported mechanisms, then verify with a lab request.
 
-## 21. Bài thực hành theo từng capability
+## 21. Capability-by-capability lab practice
 
-Dùng host lab hoặc môi trường cô lập, dữ liệu giả và phạm vi quyền đã xác định.
+Use a lab host or isolated environment, synthetic data, and defined permission boundaries.
 
-Một trình tự:
+A sequence:
 
-1. Ghi runtime, cgroup, Agent version và bản mount/quyền mong muốn.
-2. Bật phần container metrics cơ bản, kiểm tra inventory và usage của hai containers.
-3. Ghi source/target cùng identity process để giải thích vì sao dữ liệu đọc được.
-4. Nếu mục tiêu có APM UDS, thêm thư mục socket theo cấu hình riêng và gửi một request.
-5. Kiểm tra listener, trace nhận được và quyền app không cần runtime management socket.
-6. Restart Agent theo kế hoạch lab, xác nhận socket được tạo lại và đường gửi phục hồi.
-7. Nếu mục tiêu có file logs, thêm đúng nguồn log lab cùng cấu hình thu, kiểm tra rotation có giới hạn.
-8. Ghi mount/quyền nào phục vụ từng capability; loại phần lab không còn dùng theo quy trình quản lý của môi trường.
+1. Record runtime, cgroup, Agent version, and intended mounts/permissions.
+2. Enable baseline container metrics; verify inventory and usage of two containers.
+3. Document sources/targets along with process identity to explain why data is readable.
+4. If APM UDS is in scope, add the socket directory per separate config and send a request.
+5. Verify the listener, received trace, and that the app needs no runtime management socket.
+6. Restart the Agent per lab plan; confirm the socket recreates and the submission path recovers.
+7. If file logs are in scope, add the exact lab log source and collection config; test bounded rotation.
+8. Document which mount/permission serves each capability; remove unused lab parts per environment policy.
 
-Không dùng host production để thử một quyền quá rộng rồi quan sát xem có hoạt động không. Mục tiêu bài thực hành là giải thích từng yêu cầu và bằng chứng, không phải làm mọi tính năng chạy bằng mọi quyền.
+Do not use a production host to test an overly broad permission and see if it works. The lab goal is explaining every requirement and piece of evidence, not making everything run under maximum privileges.
 
-## 22. Mẫu hợp đồng truy cập host
+## 22. Host access contract template
 
 ```text
-Capability và dữ liệu cần có:
+Capability and required data:
 OS / runtime / cgroup / Agent version:
-Topology host/container/node:
+Host/container/node topology:
 
-Mỗi nguồn:
-Source trên host hoặc endpoint nền tảng:
-Target trong container:
-Loại file/directory/socket:
-Bên tạo/listen:
-Bên đọc/connect:
-Mount read-only hay read-write và lý do:
-Namespace liên quan:
-UID/GID/groups/policy cần thiết:
-Đường cấu hình tham chiếu target:
+Per source:
+Host source or platform endpoint:
+Target inside container:
+Type (file/directory/socket):
+Creator/listener side:
+Reader/connector side:
+Read-only or read-write mount and reason:
+Relevant namespaces:
+Required UID/GID/groups/policy:
+Config key referencing target:
 
-Kiểm chứng:
-Source đúng kiểu và đúng node:
-Mount hiệu lực:
-Quyền của process thực tế:
-Check/receiver/listener hoạt động:
-Dữ liệu nhận trong Datadog:
+Verification:
+Source is right type and on right node:
+Mount active:
+Actual process permissions:
+Check/receiver/listener operating:
+Data received in Datadog:
 Restart/rotation/lifecycle:
-Giới hạn hoặc capability chưa được xác nhận:
+Unconfirmed limitations or capabilities:
 
-Vận hành:
-Nguồn quản lý cấu hình:
-Secret được cấp ở đâu, không ghi giá trị:
-Thay đổi quyền/mount và cách quay lại:
-Phạm vi cần dọn sau lab:
+Operations:
+Configuration management source:
+Where secrets are provisioned, without values:
+Permission/mount changes and rollback plan:
+Scope to clean up after lab:
 ```
 
-Mẫu giúp người vận hành biết một đường dẫn có mặt vì mục tiêu nào. Nó cũng ngăn việc thêm quyền để sửa một lỗi thực chất nằm ở cấu hình endpoint hoặc lifecycle.
+This template helps operators know why every path is present. It also prevents adding permissions to patch a bug that actually lies in endpoint configuration or lifecycle.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-check questions
 
-1. Bind mount có tự cấp quyền UID/GID cho process không?
-2. Source bind mount thuộc máy chạy Docker CLI hay Docker daemon?
-3. Mount một thư mục rỗng lên cấu hình Agent có thể ảnh hưởng gì?
-4. Read-only Docker socket mount có giới hạn mọi API call thành chỉ đọc không?
-5. Vì sao numeric GID quan trọng hơn chỉ tên group giống nhau?
-6. RBAC Kubernetes có thay thế hostPath filesystem permissions không?
-7. Runtime socket và APM socket có bên phục vụ cùng mục đích không?
-8. Vì sao app gửi traces không cần được mount Docker management socket?
-9. Mount thư mục socket giúp xử lý vòng đời khác mount file socket thế nào?
-10. Thấy file socket có đủ chứng minh listener đang hoạt động không?
-11. Read-only root filesystem của Agent cần phối hợp writable paths ra sao?
-12. Khi thiếu container usage nhưng inventory vẫn có, cần kiểm tra nguồn nào tiếp theo?
+1. Does a bind mount automatically grant UID/GID permissions to a process?
+2. Does a bind source belong to the machine running Docker CLI or the Docker daemon?
+3. What effect can mounting an empty directory over Agent config have?
+4. Does a read-only Docker socket mount restrict all API calls to read-only?
+5. Why does numeric GID matter more than merely having identical group names?
+6. Does Kubernetes RBAC replace `hostPath` filesystem permissions?
+7. Do the runtime socket and APM socket serve the same purpose?
+8. Why does an app sending traces not need the Docker management socket mounted?
+9. How does mounting a socket directory handle lifecycle differently from mounting a socket file?
+10. Is seeing a socket file sufficient proof that a listener is active?
+11. How must an Agent read-only root filesystem pair with writable paths?
+12. When container usage is missing while inventory exists, which sources should you check next?
 
-Hãy gắn mỗi mount, socket và quyền với một capability cụ thể, rồi kiểm chứng bằng process thật cùng dữ liệu nhận. Khi nguồn host, target container, namespace, UID/GID và lifecycle đều rõ, bạn có thể quan sát hạ tầng bằng Datadog mà vẫn giữ cấu hình truy cập có phạm vi và dễ chẩn đoán.
+Tie every mount, socket, and permission to a specific capability, then verify with the real process and ingested data. When host sources, container targets, namespaces, UID/GID, and lifecycles are clear, you can observe infrastructure with Datadog while keeping access configuration scoped and diagnosable.

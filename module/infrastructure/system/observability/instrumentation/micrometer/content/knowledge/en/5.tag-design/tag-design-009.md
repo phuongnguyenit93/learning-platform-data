@@ -1,102 +1,102 @@
-# Chính sách dữ liệu nhạy cảm và ngân sách số chuỗi cho từng nhóm phép đo
+# Sensitive Data Policy and Series Budgets by Measurement Group
 
-Micrometer giúp ứng dụng Java ghi nhận metrics để quan sát hiệu năng và tình trạng vận hành. Tuy nhiên, mỗi tổ hợp tên meter và tag có thể tạo ra một chuỗi thời gian riêng trong hệ thống giám sát. Nếu tag chứa dữ liệu nhận dạng cá nhân, thông tin xác thực hoặc giá trị thay đổi liên tục, metrics vừa có nguy cơ làm lộ dữ liệu vừa có thể tăng cardinality ngoài dự kiến.
+Micrometer helps Java applications record metrics to observe performance and operational health. However, every combination of meter name and tags can create a separate time series in the monitoring system. If tags contain personally identifiable information, credentials, or continuously changing values, metrics both risk exposing data and can inflate cardinality unexpectedly.
 
-Thiết kế tag vì vậy cần hai chính sách đi cùng nhau: chính sách dữ liệu quy định loại thông tin nào được phép xuất hiện trong tag; ngân sách cardinality quy định mỗi nhóm phép đo được phép tạo tối đa bao nhiêu chuỗi thời gian. Chính sách phải được áp dụng từ lúc thiết kế instrumentation, được bảo vệ thêm ở MeterRegistry và được theo dõi trong vận hành.
+Tag design therefore requires two companion policies: a data policy defining what kinds of information are permitted in tags; and a cardinality budget defining the maximum number of time series each measurement group is allowed to generate. Policies must be applied from instrumentation design onward, reinforced at `MeterRegistry`, and monitored in operations.
 
-Bài học thuộc module OBSERVABILITY_INSTRUMENTATION_MICROMETER. Module này hướng dẫn sử dụng Micrometer để đo lường ứng dụng Java bằng counter, gauge, timer, distribution summary và nhãn có kiểm soát; tích hợp Spring Boot, xuất metrics đến hệ giám sát, kiểm soát cardinality, kiểm thử instrumentation và diễn giải số đo vận hành.
+This lesson belongs to the OBSERVABILITY_INSTRUMENTATION_MICROMETER module. This module teaches how to use Micrometer to instrument Java applications with counters, gauges, timers, distribution summaries, and controlled labels; integrate with Spring Boot, export metrics to monitoring systems, control cardinality, test instrumentation, and interpret operational measurements.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện dữ liệu nhạy cảm và dữ liệu có nguy cơ tạo cardinality cao trong tag.
-- Xây dựng allow-list cho key và value của tag theo từng nhóm phép đo.
-- Ước tính số chuỗi thời gian từ số meter, các chiều tag, histogram và số instance.
-- Phân bổ ngân sách cardinality cho HTTP, database, cache, nghiệp vụ và tài nguyên nền tảng.
-- Dùng MeterFilter để giới hạn số meter và số giá trị tag.
-- Thiết kế quy trình review, kiểm thử và giám sát ngân sách theo thời gian.
+- Identify sensitive data and data carrying high-cardinality risk in tags.
+- Build allow-lists for tag keys and values by measurement group.
+- Estimate time series counts from meter count, tag dimensions, histograms, and instance count.
+- Allocate cardinality budgets across HTTP, database, cache, business, and platform resource groups.
+- Use `MeterFilter` to cap total meters and tag value counts.
+- Design review, testing, and ongoing budget-monitoring processes.
 
-## 1. Vì sao phải quản lý dữ liệu tag?
+## 1. Why must tag data be governed?
 
-Tag là các cặp key-value gắn với Meter.Id. Chúng cho phép chia nhỏ số đo theo những chiều có ích cho phân tích, chẳng hạn HTTP method, route template, status class, channel hoặc tên connection pool.
+Tags are key-value pairs attached to `Meter.Id`. They allow slicing measurements along analytically useful dimensions, such as HTTP method, route template, status class, channel, or connection pool name.
 
-Ví dụ, meter `http.server.requests` có thể được phân loại bằng các tag:
+For example, the `http.server.requests` meter can be classified with tags:
 
 - `method=GET`
 - `uri=/orders/{id}`
 - `status=2xx`
 
-Mỗi tổ hợp giá trị tag có thể tạo một chuỗi thời gian riêng. Nếu thêm tag `userId` và mỗi request có một user ID khác nhau, số chuỗi thời gian có thể tăng theo số người dùng. Nếu giá trị tag chứa email hoặc token, thông tin đó còn được chuyển đến hệ thống metrics, dashboard, bộ lưu trữ và các thành phần có quyền truy cập tương ứng.
+Every tag-value combination can create a separate time series. If a `userId` tag is added and each request has a different user ID, time series counts can grow with the number of users. If tag values contain emails or tokens, that information is also transmitted to the metrics backend, dashboards, storage, and any component with corresponding read access.
 
-Hai rủi ro chính cần kiểm soát:
+Two primary risks to control:
 
-| Rủi ro | Nguyên nhân | Hệ quả |
+| Risk | Cause | Consequence |
 | --- | --- | --- |
-| Lộ dữ liệu nhạy cảm | Tag chứa thông tin cá nhân, định danh tài khoản, token, dữ liệu thanh toán hoặc nội dung request | Dữ liệu có thể xuất hiện trong backend metrics, dashboard, truy vấn, bản sao lưu hoặc hệ thống nhận dữ liệu |
-| Cardinality tăng cao | Tag có nhiều giá trị hoặc nhiều chiều được kết hợp với nhau | Tăng bộ nhớ, dung lượng lưu trữ, chi phí ingest, độ trễ truy vấn và tải cho hệ thống giám sát |
+| Sensitive data exposure | Tags contain personal info, account identifiers, tokens, payment data, or request payloads | Data can appear in the metrics backend, dashboards, queries, backups, or ingestion pipelines |
+| High cardinality | Tags have many values or multiple dimensions combined together | Increases memory, storage capacity, ingestion cost, query latency, and monitoring system load |
 
-Không thể xem metrics là nơi lưu dữ liệu nghiệp vụ chi tiết. Metrics nên mô tả hành vi tổng hợp của ứng dụng. Thông tin cần truy vết đến một cá nhân hoặc một request cụ thể phải được xử lý trong hệ thống log hoặc tracing có chính sách phân quyền, lọc dữ liệu và thời hạn lưu giữ phù hợp.
+Metrics cannot be treated as a store for detailed business data. Metrics should describe aggregated application behavior. Information needed to trace a specific individual or request must be handled in logging or tracing systems with appropriate authorization, data filtering, and retention policies.
 
-## 2. Phân loại dữ liệu trước khi đưa vào tag
+## 2. Classifying data before putting it into tags
 
-Trước khi thêm một tag, hãy xác định nguồn dữ liệu, mức độ nhạy cảm, tập giá trị có thể xuất hiện và mục đích truy vấn. Có thể dùng ba nhóm chính sách sau làm điểm khởi đầu:
+Before adding a tag, identify the data source, sensitivity level, possible value set, and query purpose. You can use these three policy categories as a starting point:
 
-| Nhóm dữ liệu | Ví dụ | Chính sách với metrics tag |
+| Data category | Examples | Policy for metric tags |
 | --- | --- | --- |
-| Giá trị vận hành có tập hữu hạn | HTTP method, status class, channel, kết quả xử lý | Có thể cho phép theo allow-list và giới hạn cardinality |
-| Dữ liệu nội bộ cần kiểm soát | Tên pool, tên queue, tên dependency, region nội bộ | Chỉ cho phép nếu có danh mục được duyệt, số lượng hữu hạn và không tiết lộ kiến trúc ngoài phạm vi cần thiết |
-| Dữ liệu nhạy cảm hoặc định danh cá nhân | Email, số điện thoại, user ID, session ID, access token, API key, cookie, số thẻ, địa chỉ, nội dung request | Không đưa vào metric name, tag, description hoặc exemplar nếu chưa có cơ chế bảo vệ và phê duyệt phù hợp |
+| Finite operational values | HTTP method, status class, channel, processing outcome | May be permitted via allow-list and cardinality limits |
+| Controlled internal data | Pool name, queue name, dependency name, internal region | Permitted only with an approved catalog, finite count, and no unnecessary architecture disclosure |
+| Sensitive data or personal identifiers | Email, phone number, user ID, session ID, access token, API key, cookie, card number, address, request body | Do not put in metric names, tags, descriptions, or exemplars without appropriate safeguards and approvals |
 
-Chính sách an toàn nên dựa trên bản chất dữ liệu, không chỉ dựa vào tên key. Một key tên `customer` có thể chứa mã khách hàng; một key tên `value` cũng có thể vô tình chứa email hoặc token. Cần xem xét cả nguồn dữ liệu và cách giá trị được tạo ra.
+Safety policies should be based on the nature of the data, not merely the key name. A key named `customer` might contain a customer ID; a key named `value` could inadvertently contain an email or token. Inspect both the data source and how values are produced.
 
-### Những giá trị không nên trở thành tag
+### Values that should not become tags
 
-Không dùng các giá trị sau làm tag:
+Do not use the following values as tags:
 
-- Định danh cá nhân hoặc tài khoản: email, số điện thoại, tên đăng nhập, user ID, customer ID.
-- Định danh phiên hoặc request: session ID, request ID, correlation ID, trace ID.
-- Thông tin xác thực: mật khẩu, access token, refresh token, API key, cookie, authorization header.
-- Thông tin thanh toán hoặc tài chính: số thẻ, tài khoản ngân hàng, mã giao dịch cá nhân hoặc dữ liệu thanh toán có thể nhận diện khách hàng.
-- Nội dung động: raw URL có ID, query string, exception message, SQL chứa tham số, payload hoặc dữ liệu do người dùng nhập.
-- Giá trị tự do không có danh mục: tên file do người dùng gửi, tên tenant tùy ý, chuỗi lỗi hoặc tên class được tạo động.
+- Personal or account identifiers: email, phone number, username, user ID, customer ID.
+- Session or request identifiers: session ID, request ID, correlation ID, trace ID.
+- Credentials: passwords, access tokens, refresh tokens, API keys, cookies, authorization headers.
+- Payment or financial data: card numbers, bank accounts, personal transaction codes, or payment data that can identify a customer.
+- Dynamic content: raw URLs with IDs, query strings, exception messages, parameterized SQL, payloads, or user-supplied input.
+- Uncataloged free-form values: user-uploaded filenames, arbitrary tenant names, error strings, or dynamically generated class names.
 
-Ngay cả khi một giá trị được băm hoặc mã hóa, nó vẫn có thể là định danh ổn định, có thể đối chiếu giữa các hệ thống và vẫn tạo cardinality cao. Hash email hoặc user ID không biến chúng thành tag an toàn. Hãy loại bỏ chiều định danh hoặc thay bằng một nhóm tổng hợp đã được duyệt.
+Even if a value is hashed or encrypted, it can remain a stable identifier that can be correlated across systems and still produces high cardinality. Hashing an email or user ID does not make it a safe tag. Remove the identifying dimension or replace it with an approved aggregated group.
 
-### Metrics nên giữ thông tin ở mức tổng hợp
+### Metrics should retain information at an aggregated level
 
-Thay vì gắn một user ID vào meter, hãy đếm số sự kiện theo một nhóm đã được phê duyệt như `channel=web`. Thay vì gắn exception message, hãy phân loại lỗi vào tập nhỏ như `error_type=validation`, `dependency_timeout` hoặc `unknown`. Thay vì dùng URL thực tế, hãy dùng route template do framework hoặc router cung cấp.
+Instead of attaching a user ID to a meter, count events by an approved group such as `channel=web`. Instead of attaching an exception message, classify errors into a small set such as `error_type=validation`, `dependency_timeout`, or `unknown`. Instead of using concrete URLs, use route templates supplied by the framework or router.
 
-Việc phân nhóm phải diễn ra trước khi đăng ký meter. Không đợi exporter hoặc dashboard xử lý dữ liệu nhạy cảm sau khi tag đã được tạo.
+Grouping must take place before registering the meter. Do not wait for the exporter or dashboard to sanitize sensitive data after tags have been created.
 
-## 3. Allow-list cho tag key và tag value
+## 3. Allow-lists for tag keys and tag values
 
-Allow-list xác định rõ key nào được dùng và mỗi key được nhận những value nào. Cách này giúp người viết instrumentation biết giới hạn trước khi meter được tạo.
+An allow-list explicitly specifies which keys are allowed and which values each key may take. This lets instrumentation authors know the boundaries before meters are created.
 
-Ví dụ với HTTP server:
+Example for an HTTP server:
 
-| Tag key | Giá trị được phép | Giá trị không được phép |
+| Tag key | Allowed values | Disallowed values |
 | --- | --- | --- |
-| `method` | GET, POST, PUT, PATCH, DELETE, OTHER | Method tự do do client gửi |
-| `status` | 1xx, 2xx, 3xx, 4xx, 5xx | Mã lỗi hoặc chuỗi trạng thái không chuẩn không được giới hạn |
-| `uri` | Route template như /orders/{id}, /health, /checkout | Raw URL, query string, ID thực tế |
-| `outcome` | SUCCESS, CLIENT_ERROR, SERVER_ERROR, UNKNOWN | Exception message hoặc nội dung response |
-| `exception` | Một danh mục lớp lỗi nhỏ đã được duyệt, hoặc NONE/OTHER | Stack trace, message, tên lớp tùy biến không giới hạn |
+| `method` | GET, POST, PUT, PATCH, DELETE, OTHER | Arbitrary client-sent methods |
+| `status` | 1xx, 2xx, 3xx, 4xx, 5xx | Unbounded non-standard error codes or status strings |
+| `uri` | Route templates like `/orders/{id}`, `/health`, `/checkout` | Raw URLs, query strings, concrete IDs |
+| `outcome` | SUCCESS, CLIENT_ERROR, SERVER_ERROR, UNKNOWN | Exception messages or response content |
+| `exception` | A small approved error-class catalog, or NONE/OTHER | Stack traces, messages, unbounded custom class names |
 
-Ví dụ với nghiệp vụ checkout:
+Example for checkout business metrics:
 
-| Tag key | Giá trị được phép | Ghi chú |
+| Tag key | Allowed values | Notes |
 | --- | --- | --- |
-| `channel` | web, mobile, partner, other | Nguồn kênh có tập hữu hạn |
-| `result` | success, rejected, failed, unknown | Không dùng lý do lỗi tự do |
-| `payment_method` | card, bank_transfer, wallet, other | Chỉ dùng loại phương thức, không dùng thông tin thẻ |
-| `region` | Danh sách vùng đã chuẩn hóa | Không dùng địa chỉ hoặc vị trí chính xác của khách hàng |
+| `channel` | web, mobile, partner, other | Channel source with finite set |
+| `result` | success, rejected, failed, unknown | Do not use free-form failure reasons |
+| `payment_method` | card, bank_transfer, wallet, other | Use method type only; no card details |
+| `region` | Normalized region list | Do not use customer addresses or exact locations |
 
-Một allow-list cần có chủ sở hữu. Khi thêm giá trị mới, người thay đổi phải nêu mục đích phân tích, số lượng giá trị tối đa và ảnh hưởng đến ngân sách. Không cho phép một tag nhận chuỗi bất kỳ chỉ vì API builder chấp nhận String.
+An allow-list requires an owner. When adding a new value, the requester must state the analytical purpose, maximum value count, and budget impact. Do not allow a tag to take arbitrary strings simply because the builder API accepts `String`.
 
-### Chuẩn hóa giá trị đầu vào
+### Normalizing input values
 
-Ví dụ dưới đây chuyển giá trị kênh về một tập hữu hạn trước khi sử dụng làm tag:
+The example below coerces channel values into a finite set before using them as a tag:
 
 ```java
 enum Channel {
@@ -117,112 +117,112 @@ static String metricChannel(String rawChannel) {
 }
 ```
 
-Mã instrumentation chỉ nhận giá trị đã chuẩn hóa:
+Instrumentation code receives only normalized values:
 
 ```java
 Counter.builder("checkout.completed")
-        .description("Số lượt checkout hoàn tất")
+        .description("Number of completed checkouts")
         .tag("channel", metricChannel(channel))
         .register(registry)
         .increment();
 ```
 
-Không đưa rawChannel vào một tag khác để phục vụ debug. Nếu cần biết giá trị gốc của một request, hãy ghi nhận theo cơ chế log hoặc tracing đã được kiểm soát.
+Do not put `rawChannel` into another tag for debugging purposes. If you need the original request value, record it through controlled logging or tracing mechanisms.
 
-### Chuẩn hóa route
+### Normalizing routes
 
-Với HTTP, tag route nên là route template như `/orders/{id}` thay vì đường dẫn thực tế như `/orders/839201`. Ưu tiên lấy route pattern từ framework sau khi route đã được xác định. Nếu không có route template, có thể ánh xạ vào một nhóm như `NOT_FOUND`, `UNMATCHED` hoặc `OTHER`.
+For HTTP, the route tag should be a route template such as `/orders/{id}` instead of a concrete path like `/orders/839201`. Prefer obtaining the route pattern from the framework once the route is resolved. If no route template is available, map to a group such as `NOT_FOUND`, `UNMATCHED`, or `OTHER`.
 
-Không tự cắt chuỗi URL theo một quy tắc đơn giản rồi cho rằng đã loại bỏ dữ liệu nhạy cảm. Query string, segment động và dữ liệu mã hóa có thể vẫn chứa thông tin cá nhân.
+Do not slice URL strings with a naive rule and assume sensitive data has been stripped. Query strings, dynamic segments, and encoded payloads can still contain personal information.
 
-## 4. Cardinality là gì và tăng như thế nào?
+## 4. What is cardinality and how does it grow?
 
-Cardinality của một meter là số tổ hợp định danh khác nhau được tạo từ tên meter và các giá trị tag. Trong hệ thống time-series, mỗi tổ hợp label khác nhau thường tương ứng với một chuỗi thời gian riêng.
+A meter's cardinality is the number of distinct identity combinations formed from the meter name and tag values. In a time-series system, each distinct label combination typically corresponds to a separate time series.
 
-Giả sử một meter có ba chiều tag:
+Suppose a meter has three tag dimensions:
 
-- `method` có 5 giá trị.
-- `status` có 5 giá trị.
-- `uri` có 40 route template.
+- `method` has 5 values.
+- `status` has 5 values.
+- `uri` has 40 route templates.
 
-Số tổ hợp label tối đa theo lý thuyết là **5 × 5 × 40 = 1.000**.
+The theoretical maximum label combinations is **5 × 5 × 40 = 1,000**.
 
-Nếu thêm tag `channel` có 4 giá trị, số tổ hợp tăng thành **5 × 5 × 40 × 4 = 4.000**.
+Adding a `channel` tag with 4 values raises combinations to **5 × 5 × 40 × 4 = 4,000**.
 
-Một tag mới có vẻ nhỏ nhưng có thể nhân số chuỗi thời gian lên nhiều lần. Nếu tag nhận giá trị tùy ý, số tổ hợp không còn giới hạn rõ ràng.
+A seemingly small new tag can multiply the time series count several times over. If a tag takes arbitrary values, combinations no longer have a clear bound.
 
-### Ước tính số chuỗi theo nhóm meter
+### Estimating series per meter group
 
-Với một nhóm meter, có thể ước tính bằng công thức:
+For a group of meters, you can estimate using the formula:
 
 **S_group ≈ Σ(j=1..M) [(Π(i=1..n_j) C_j,i) × F_j]**
 
-Trong đó:
+Where:
 
-- **M** là số meter family trong nhóm.
-- **n_j** là số chiều tag của meter family thứ j.
-- **C_j,i** là số giá trị tối đa được phép của tag thứ i.
-- **F_j** là số chuỗi backend có thể tạo ra cho mỗi tổ hợp tag của meter đó.
+- **M** is the number of meter families in the group.
+- **n_j** is the number of tag dimensions on the `j`-th meter family.
+- **C_j,i** is the maximum allowed values for the `i`-th tag.
+- **F_j** is the number of backend series each tag combination of that meter can generate.
 
-Đây là ước tính theo trường hợp tối đa; số tổ hợp thực tế có thể thấp hơn nếu các giá trị tag không xuất hiện cùng nhau. Với Counter hoặc Gauge đơn giản, **F_j** thường gần 1. Với histogram dạng classic, mỗi tổ hợp tag có thể tạo nhiều chuỗi như bucket, sum và count. Nếu có **B** bucket, số chuỗi thường ít nhất xấp xỉ **B + 2**, chưa tính các chuỗi bổ sung tùy exporter hoặc cấu hình. Summary, percentile và các kiểu export khác có quy tắc riêng, vì vậy phải kiểm tra định dạng thực tế của backend.
+This is a worst-case estimate; actual combinations may be lower if tag values do not all co-occur. For a simple `Counter` or `Gauge`, **F_j** is usually close to 1. For a classic histogram, each tag combination can emit multiple series such as buckets, sum, and count. With **B** buckets, the series count is typically at least around **B + 2**, excluding extra series depending on exporter or configuration. Summaries, percentiles, and other export formats follow their own rules, so inspect the actual backend format.
 
-Tổng quy mô triển khai còn phụ thuộc số instance: **S_deployment ≈ S_per-instance × R**.
+Total deployment scale also depends on instance count: **S_deployment ≈ S_per-instance × R**.
 
-Trong đó **R** là số target hoặc instance được scrape độc lập. Một dịch vụ có 20.000 chuỗi trên mỗi instance và 10 instance có thể tạo khoảng 200.000 chuỗi trên toàn deployment, trước khi tính các job hoặc môi trường khác.
+Where **R** is the number of independently scraped targets or instances. A service with 20,000 series per instance across 10 instances can produce roughly 200,000 series for the whole deployment, before counting other jobs or environments.
 
-Đây là công thức ước tính để lập ngân sách. Số chuỗi thực tế cần được xác minh bằng dữ liệu exporter và backend, vì registry, histogram, percentile và naming convention có thể làm thay đổi số lượng.
+This formula is an estimation tool for budgeting. Actual series counts must be verified using exporter and backend data, since registries, histograms, percentiles, and naming conventions can change the final numbers.
 
-## 5. Lập ngân sách cardinality theo nhóm phép đo
+## 5. Setting cardinality budgets by measurement group
 
-Không nên đặt một con số duy nhất cho toàn hệ thống rồi để các nhóm metric tự cạnh tranh. Hãy chia theo miền quan sát và xác định chủ sở hữu cho từng nhóm. Ngân sách dưới đây chỉ là ví dụ minh họa cho một dịch vụ; cần điều chỉnh theo số route, dependency, histogram, số instance và khả năng của backend.
+Do not set a single global number for the entire system and let metric groups compete for it. Partition by observability domain and assign an owner to each group. The budgets below are merely illustrative examples for one service; adjust them according to routes, dependencies, histograms, instance counts, and backend capacity.
 
-| Nhóm phép đo | Các chiều thường dùng | Ngân sách chuỗi / instance (ví dụ) | Nguyên tắc |
+| Measurement group | Common dimensions | Series budget / instance (example) | Principles |
 | --- | --- | ---: | --- |
-| HTTP server | route, method, status class, outcome | 25.000 | Route template có allow-list; không có raw URL |
-| Database và connection pool | pool, operation, result | 5.000 | Pool và operation lấy từ danh mục cấu hình |
-| Cache | cache name, operation, result | 1.500 | Không dùng cache key hoặc tenant ID |
-| Checkout nghiệp vụ | channel, result, payment method | 1.000 | Giá trị enum hữu hạn, không chứa định danh thanh toán |
-| Queue và worker | queue name, operation, result | 1.000 | Queue name được cấu hình trước; không dùng message ID |
-| JVM và process | area, state, pool | 3.000 | Tận dụng binder chuẩn; tránh tag động |
-| External dependency | dependency, operation, result | 2.500 | Dependency là tên dịch vụ đã đăng ký |
+| HTTP server | route, method, status class, outcome | 25,000 | Allow-listed route templates; no raw URLs |
+| Database and connection pool | pool, operation, result | 5,000 | Pools and operations from config catalog |
+| Cache | cache name, operation, result | 1,500 | Do not use cache keys or tenant IDs |
+| Checkout business | channel, result, payment method | 1,000 | Finite enum values; no payment identifiers |
+| Queue and worker | queue name, operation, result | 1,000 | Pre-configured queue names; no message IDs |
+| JVM and process | area, state, pool | 3,000 | Leverage standard binders; avoid dynamic tags |
+| External dependency | dependency, operation, result | 2,500 | Dependency is a registered service name |
 
-Ngân sách ví dụ không phải giới hạn mặc định của Micrometer. Nhóm vận hành cần xác định ngân sách dựa trên mục tiêu quan sát, mức tải, cấu hình histogram và chi phí backend. Một nhóm ít phép đo nhưng dùng histogram với nhiều bucket có thể tạo nhiều chuỗi hơn một nhóm có nhiều Counter đơn giản.
+Example budgets are not Micrometer defaults. Operations teams must define budgets based on observability goals, traffic levels, histogram configs, and backend costs. A group with few measurements but multi-bucket histograms can generate more series than a group with many simple Counters.
 
-### Chia ngân sách cho từng chiều tag
+### Allocating budgets to individual tag dimensions
 
-Trong mỗi nhóm, ghi rõ giới hạn giá trị tối đa của từng tag:
+Within each group, specify the maximum expected values for each tag:
 
-| Meter group | Tag key | Giá trị tối đa dự kiến | Nguồn giá trị |
+| Meter group | Tag key | Expected max values | Value source |
 | --- | --- | ---: | --- |
-| HTTP server | uri | 40 | Route template đã đăng ký |
+| HTTP server | uri | 40 | Registered route templates |
 | HTTP server | method | 6 | HTTP method allow-list |
-| HTTP server | status | 5 | Status class |
-| HTTP server | outcome | 4 | Enum kết quả |
-| Checkout | channel | 4 | Enum Channel |
-| Checkout | result | 4 | Enum kết quả |
-| Checkout | payment_method | 4 | Danh mục phương thức |
-| Database | pool | 8 | Tên pool cấu hình |
+| HTTP server | status | 5 | Status classes |
+| HTTP server | outcome | 4 | Outcome enum |
+| Checkout | channel | 4 | Channel enum |
+| Checkout | result | 4 | Outcome enum |
+| Checkout | payment_method | 4 | Method catalog |
+| Database | pool | 8 | Configured pool names |
 | Database | operation | 6 | SELECT, INSERT, UPDATE, DELETE, COMMIT, OTHER |
 
-Các giới hạn trên giúp ước tính tích số chiều tag, nhưng không thay thế ngân sách chuỗi tổng thể. Giới hạn riêng từng tag không ngăn tích số của nhiều chiều tăng lớn. Ví dụ, bốn tag mỗi tag có 20 giá trị vẫn có thể tạo tới **20^4 = 160.000** tổ hợp cho một meter family.
+These caps help estimate the product of tag dimensions, but do not replace an overall series budget. Limiting each tag individually does not stop the product of multiple dimensions from growing large. For example, four tags with 20 values each can still yield up to **20^4 = 160,000** combinations for a single meter family.
 
-### Phân bổ ngân sách có dự phòng
+### Allocating budgets with headroom
 
-Không nên dùng hết ngân sách ngay từ đầu. Hãy để khoảng dự phòng cho route mới, dependency mới và nhu cầu vận hành hợp lệ. Có thể thiết lập:
+Do not consume the entire budget from day one. Leave headroom for new routes, new dependencies, and legitimate operational needs. You can establish:
 
-- Mức mục tiêu: khoảng 60–70% ngân sách.
-- Ngưỡng cảnh báo: khoảng 80%.
-- Ngưỡng chặn: 100% ngân sách đã được duyệt.
+- Target level: around 60–70% of budget.
+- Warning threshold: around 80%.
+- Blocking threshold: 100% of approved budget.
 
-Các tỷ lệ này là gợi ý quản trị, không phải hằng số kỹ thuật. Với nhóm ít thay đổi, ngưỡng có thể chặt hơn. Với nhóm có thay đổi theo release, cần có quy trình cập nhật ngân sách trước khi triển khai.
+These percentages are governance guidelines, not technical constants. For groups that rarely change, thresholds can be tighter. For groups changing with releases, establish a process to update budgets prior to deployment.
 
-## 6. Bảo vệ bằng MeterFilter
+## 6. Guardrails with MeterFilter
 
-Micrometer cung cấp MeterFilter để áp dụng chính sách khi meter được đăng ký vào MeterRegistry. Có thể dùng filter để giới hạn tổng số meter và giới hạn số giá trị của một tag cho một nhóm tên meter.
+Micrometer provides `MeterFilter` to enforce policies when meters are registered into `MeterRegistry`. Filters can cap total meters and cap the number of values for a tag across a group of meter names.
 
-### Giới hạn số giá trị của một tag
+### Limiting the number of values for a tag
 
-Ví dụ sau giới hạn số giá trị tag `uri` của meter có tên bắt đầu bằng `http.server.requests`:
+The following example caps `uri` tag values for meters whose names start with `http.server.requests`:
 
 ```java
 import io.micrometer.core.instrument.config.MeterFilter;
@@ -244,9 +244,9 @@ public class MetricsPolicyConfiguration {
 }
 ```
 
-Khi số giá trị tag khác nhau vượt giới hạn, filter cuối cùng từ chối meter mới vượt ngưỡng. Ví dụ này bảo vệ nhóm HTTP khỏi việc route template phát sinh quá nhiều giá trị. Tên meter và tag key cần khớp với instrumentation thực tế của ứng dụng; Spring Boot hoặc thư viện khác có thể sử dụng tên và tag khác theo phiên bản hoặc cấu hình.
+Once distinct tag values exceed the cap, the final filter denies new meters over the threshold. This example protects the HTTP group against route templates spawning too many values. Meter names and tag keys must match the application's actual instrumentation; Spring Boot or other libraries may use different names and tags depending on version or configuration.
 
-Có thể áp dụng giới hạn riêng cho các nhóm khác:
+Separate limits can be applied to other groups:
 
 ```java
 @Bean
@@ -270,11 +270,11 @@ MeterFilter databasePoolLimit() {
 }
 ```
 
-Các filter này giới hạn số giá trị của từng key đối với meter name prefix tương ứng. Hãy kiểm tra tên metric và tag key thực tế trước khi đưa cấu hình vào production.
+These filters cap the value count of each key for the corresponding meter name prefix. Verify actual metric names and tag keys before shipping configurations to production.
 
-### Giới hạn tổng số meter trong registry
+### Limiting total meters in the registry
 
-Có thể thêm giới hạn toàn cục để bảo vệ registry khỏi việc tạo quá nhiều meter:
+You can add a global cap to protect the registry from excessive meter creation:
 
 ```java
 @Bean
@@ -283,19 +283,19 @@ MeterFilter registryMeterLimit() {
 }
 ```
 
-Giới hạn này kiểm soát số meter được đăng ký trong registry. Nó không đồng nghĩa với giới hạn tổng số chuỗi thời gian ở backend. Một Timer hoặc histogram có thể được xuất thành nhiều chuỗi cho mỗi Meter.Id. Vì vậy, cần kết hợp giới hạn meter, giới hạn tag và đo cardinality thực tế tại backend.
+This cap controls the number of registered meters in the registry. It does not equate to capping total time series at the backend. A `Timer` or histogram can export multiple series per `Meter.Id`. Therefore, combine meter limits, tag limits, and actual backend cardinality measurements.
 
-### Hiểu đúng giới hạn của MeterFilter
+### Understanding the limits of MeterFilter
 
-MeterFilter là lớp bảo vệ bổ sung, không phải cơ chế làm sạch dữ liệu nhạy cảm. Nếu một tag chứa email, token hoặc user ID, filter giới hạn cardinality không tự xóa hay che giá trị đó. Các giá trị đầu tiên vẫn có thể được chấp nhận và xuất đi.
+`MeterFilter` is an additional guardrail, not a sensitive-data sanitization mechanism. If a tag contains an email, token, or user ID, a cardinality-limiting filter will not automatically strip or mask that value. The first batch of values can still be accepted and exported.
 
-Một số filter có thể bỏ hoặc ánh xạ tag, nhưng không nên dựa vào chúng để xử lý dữ liệu nhạy cảm không được phép thu thập. Hãy loại bỏ hoặc chuẩn hóa dữ liệu tại nguồn trước khi tạo meter. Filter chỉ nên là hàng rào thứ hai để giới hạn các trường hợp vượt chính sách.
+Some filters can drop or remap tags, yet you should not rely on them to handle sensitive data that is prohibited from collection. Remove or normalize data at the source before creating meters. Filters should only serve as a second line of defense to cap policy violations.
 
-Cũng cần nhớ rằng filter được áp dụng khi đăng ký meter. Khi meter đã được tạo, việc thay đổi filter không tự động sửa metadata của meter đã tồn tại. Cấu hình chính sách ngay từ lúc khởi tạo registry.
+Also remember that filters run at meter registration time. Once a meter has been created, changing filters does not automatically update metadata on existing meters. Configure policies right when the registry is initialized.
 
-## 7. Tổ chức chính sách trong Spring Boot
+## 7. Organizing policies in Spring Boot
 
-Trong Spring Boot, các bean MeterFilter có thể được auto-configuration áp dụng vào MeterRegistry. Có thể tập trung các chính sách vào một lớp cấu hình:
+In Spring Boot, `MeterFilter` beans can be auto-configured onto `MeterRegistry`. You can centralize policies in a single configuration class:
 
 ```java
 import io.micrometer.core.instrument.config.MeterFilter;
@@ -332,9 +332,9 @@ public class MetricsPolicyConfiguration {
 }
 ```
 
-Đây là ví dụ minh họa. Trước khi dùng, cần xác nhận các metric prefix, tag key và số lượng giá trị phù hợp với phiên bản Micrometer, Spring Boot và instrumentation đang triển khai. Không sao chép nguyên ngưỡng ví dụ vào mọi môi trường.
+This is an illustrative example. Before using it, confirm that metric prefixes, tag keys, and value counts match the deployed Micrometer, Spring Boot, and instrumentation versions. Do not copy example thresholds verbatim into every environment.
 
-Nếu ứng dụng tự tạo registry, cần gắn filter vào cấu hình registry trước khi đăng ký meter:
+If the application constructs its own registry, attach filters to the registry configuration before registering meters:
 
 ```java
 registry.config()
@@ -346,64 +346,64 @@ registry.config()
         ));
 ```
 
-Không tạo một registry riêng cho từng request hoặc từng component chỉ để áp dụng ngân sách. Các component cần dùng registry được quản lý theo vòng đời ứng dụng để chính sách được áp dụng nhất quán.
+Do not create a separate registry per request or per component just to enforce a budget. Components should share a registry managed by the application lifecycle so policies apply consistently.
 
-## 8. Thiết kế tag an toàn cho từng nhóm phép đo
+## 8. Safe tag design per measurement group
 
 ### HTTP server
 
-Nên dùng:
+Recommended:
 
-- `method`: HTTP method từ allow-list.
-- `uri`: route template, không phải URL thực.
-- `status`: status code hoặc status class theo quy ước thống nhất.
-- `outcome`: kết quả đã chuẩn hóa.
+- `method`: HTTP method from allow-list.
+- `uri`: route template, not concrete URL.
+- `status`: status code or status class per consistent convention.
+- `outcome`: normalized result.
 
-Không dùng:
+Avoid:
 
-- Raw URL hoặc query string.
+- Raw URLs or query strings.
 - User ID, session ID, request ID.
-- Header, cookie hoặc nội dung request.
-- Exception message hoặc stack trace.
+- Headers, cookies, or request bodies.
+- Exception messages or stack traces.
 
-### Database và connection pool
+### Database and connection pool
 
-Nên dùng tên pool cấu hình trước, operation đã chuẩn hóa và kết quả thành công/thất bại. Không đưa SQL có tham số, tên schema do người dùng nhập, connection ID hoặc transaction ID vào tag.
+Use pre-configured pool names, normalized operations, and success/failure results. Do not put parameterized SQL, user-supplied schema names, connection IDs, or transaction IDs into tags.
 
-Nếu cần phân biệt câu lệnh, hãy phân nhóm theo operation như SELECT, INSERT, UPDATE, DELETE hoặc OTHER. Không dùng nguyên văn SQL làm label.
+If you need to distinguish statements, categorize by operation such as `SELECT`, `INSERT`, `UPDATE`, `DELETE`, or `OTHER`. Do not use verbatim SQL as a label.
 
 ### Cache
 
-Có thể dùng cache name, operation và result khi danh sách cache được cấu hình hữu hạn. Không dùng cache key, user ID hoặc tenant ID làm tag. Cache key thường có số lượng rất lớn và có thể chứa thông tin nghiệp vụ nhạy cảm.
+You can use cache name, operation, and result when the cache list is finitely configured. Do not use cache keys, user IDs, or tenant IDs as tags. Cache keys typically have massive volume and can contain sensitive business details.
 
-### Queue và worker
+### Queue and worker
 
-Có thể dùng queue name, operation và result nếu queue name đến từ cấu hình. Không dùng message ID, job ID, payload, tên file người dùng gửi hoặc nội dung lỗi tự do.
+You can use queue name, operation, and result if queue names come from configuration. Do not use message IDs, job IDs, payloads, user-uploaded filenames, or free-form error content.
 
-### Nghiệp vụ checkout
+### Checkout business domain
 
-Dùng channel, result, payment method ở mức loại phương thức. Không dùng số thẻ, mã giao dịch, customer ID, email hoặc token thanh toán. Khi cần điều tra một giao dịch, sử dụng mã tham chiếu trong hệ thống nghiệp vụ hoặc tracing đã được bảo vệ, không biến nó thành metric label.
+Use `channel`, `result`, and `payment_method` at the method-type level. Do not use card numbers, transaction IDs, customer IDs, emails, or payment tokens. When investigating a single transaction, use reference IDs inside business systems or secured tracing rather than turning them into metric labels.
 
-### JVM và process
+### JVM and process
 
-Ưu tiên binder chuẩn của Micrometer để ghi nhận bộ nhớ, garbage collection, thread và process. Tag như area, pool hoặc state cần có tập giá trị giới hạn. Không gắn thread name tùy ý, tên tác vụ do người dùng tạo hoặc ID của request vào meter hệ thống.
+Prefer Micrometer's standard binders for recording memory, garbage collection, threads, and process metrics. Tags like `area`, `pool`, or `state` should have bounded value sets. Do not attach arbitrary thread names, user-created task names, or request IDs to system meters.
 
-## 9. Kiểm thử chính sách dữ liệu và cardinality
+## 9. Testing data and cardinality policies
 
-Kiểm thử cần xác nhận cả dữ liệu đầu vào và kết quả đăng ký meter. Không chỉ kiểm tra Counter tăng đúng một đơn vị.
+Tests should verify both input handling and meter registration results. Do not merely check that a Counter increments by one.
 
-### Kiểm thử chuẩn hóa tag
+### Testing tag normalization
 
-Với hàm chuẩn hóa channel, kiểm tra:
+For the channel normalization function, verify:
 
-- Giá trị hợp lệ được giữ nguyên.
-- Giá trị không nằm trong allow-list trở thành OTHER.
-- Giá trị null hoặc rỗng không gây lỗi và không tạo tag mới.
-- Dữ liệu gốc không được truyền vào meter dưới một key khác.
+- Valid values are preserved.
+- Values outside the allow-list become `OTHER`.
+- `null` or empty values do not throw errors and do not create new tags.
+- Raw input data is not passed to the meter under a different key.
 
-### Kiểm thử MeterFilter
+### Testing MeterFilter
 
-Có thể dùng SimpleMeterRegistry để kiểm tra giới hạn tag. Ví dụ:
+You can use `SimpleMeterRegistry` to test tag caps. Example:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -455,82 +455,82 @@ class MetricsCardinalityPolicyTest {
 }
 ```
 
-Bài kiểm thử này minh họa việc filter từ chối giá trị tag mới sau khi đạt ngưỡng. Khi áp dụng vào dự án, hãy xác nhận API và hành vi của phiên bản Micrometer đang dùng. Với filter giới hạn tổng meter, hãy kiểm thử riêng trường hợp dưới ngưỡng và vượt ngưỡng.
+This test demonstrates the filter denying new tag values after reaching the threshold. When applying to a project, verify the API and behavior of the Micrometer version in use. For total-meter limit filters, test both below-threshold and over-threshold scenarios separately.
 
-Kiểm thử SimpleMeterRegistry không thay thế kiểm thử exporter. Cần xác minh thêm số chuỗi thực tế ở endpoint hoặc backend, nhất là với Timer, histogram và các registry có quy tắc chuyển đổi riêng.
+Testing with `SimpleMeterRegistry` does not replace exporter testing. Also verify actual series counts at the endpoint or backend, especially for Timers, histograms, and registries with custom naming/conversion rules.
 
-### Kiểm thử không rò rỉ dữ liệu nhạy cảm
+### Testing against sensitive data leakage
 
-Tạo dữ liệu thử đại diện như email giả, token giả, user ID và URL có query string. Gọi instrumentation rồi kiểm tra:
+Create representative test inputs such as synthetic emails, fake tokens, user IDs, and URLs with query strings. Invoke the instrumentation and verify:
 
-- Meter name không chứa dữ liệu đầu vào.
-- Tag keys và values chỉ thuộc allow-list.
-- Description không chứa nội dung request hoặc dữ liệu định danh.
-- Exported metrics không chứa chuỗi nhạy cảm giả lập.
-- Khi dữ liệu không hợp lệ, instrumentation dùng nhóm OTHER hoặc bỏ chiều tag theo chính sách.
+- Meter names contain no input data.
+- Tag keys and values belong strictly to the allow-list.
+- Descriptions contain no request content or identifying data.
+- Exported metrics contain none of the synthetic sensitive strings.
+- On invalid inputs, instrumentation uses the `OTHER` group or omits the tag dimension per policy.
 
-Không dùng dữ liệu thật của khách hàng để kiểm thử chính sách. Có thể dùng chuỗi giả có cấu trúc giống dữ liệu thật để phát hiện việc vô tình đưa dữ liệu vào tag.
+Never use real customer data to test policies. Synthetic strings structured like real data can detect accidental leakage into tags.
 
-## 10. Theo dõi ngân sách trong vận hành
+## 10. Monitoring budgets in operations
 
-Ngân sách cardinality phải được theo dõi liên tục vì route, dependency, cache, tenant và instrumentation có thể thay đổi qua từng release.
+Cardinality budgets must be monitored continuously because routes, dependencies, caches, tenants, and instrumentation can change across releases.
 
-Nên theo dõi:
+Monitor:
 
-- Tổng số chuỗi thời gian đang hoạt động theo job, service và môi trường.
-- Số chuỗi theo nhóm metric hoặc prefix.
-- Số giá trị khác nhau của các tag quan trọng như uri, pool, queue, channel.
-- Tốc độ tăng cardinality sau mỗi release.
-- Số meter bị từ chối do MeterFilter.
-- Mức sử dụng bộ nhớ và chi phí ingest của backend.
+- Total active time series by job, service, and environment.
+- Series count by metric group or prefix.
+- Distinct value counts of critical tags such as `uri`, `pool`, `queue`, and `channel`.
+- Rate of cardinality growth after each release.
+- Number of meters denied by `MeterFilter`.
+- Backend memory utilization and ingestion costs.
 
-Khi backend hỗ trợ, hãy tạo dashboard hoặc cảnh báo cho mức sử dụng ngân sách. Nếu chỉ có giới hạn ở MeterFilter mà không quan sát số liệu bị từ chối, ứng dụng có thể âm thầm mất metrics của các giá trị mới. Cần có cách nhận biết filter đã chặn meter, chẳng hạn metric nội bộ, log cấu hình có kiểm soát hoặc kiểm tra trong test triển khai.
+Where supported by the backend, build dashboards or alerts for budget consumption. If you only enforce limits in `MeterFilter` without observing denied meters, the application may silently lose metrics for new values. Have a mechanism to detect when filters block meters, such as internal metrics, controlled configuration logging, or deployment test checks.
 
-Một quy trình xử lý khi vượt ngân sách:
+A procedure when a budget is exceeded:
 
-1. Xác định nhóm metric và tag key gây tăng.
-2. Kiểm tra giá trị mới đến từ route, dependency hay dữ liệu đầu vào nào.
-3. Xác định giá trị đó có cần cho truy vấn vận hành hay không.
-4. Nếu cần, chuẩn hóa hoặc thêm vào allow-list sau khi đánh giá ngân sách.
-5. Nếu không cần, loại bỏ chiều tag hoặc gộp vào nhóm OTHER.
-6. Cập nhật kiểm thử và tài liệu chính sách trước khi phát hành.
-7. Theo dõi lại cardinality sau triển khai.
+1. Identify the metric group and tag key driving the increase.
+2. Check which route, dependency, or input data produced the new values.
+3. Determine whether those values are genuinely needed for operational queries.
+4. If needed, normalize or add them to the allow-list after evaluating the budget.
+5. If not needed, remove the tag dimension or collapse values into `OTHER`.
+6. Update tests and policy documentation before release.
+7. Re-verify cardinality after deployment.
 
-Không tăng giới hạn chỉ để làm cảnh báo biến mất. Trước tiên phải hiểu nguyên nhân và chứng minh giá trị mới cần thiết.
+Do not raise limits merely to silence alerts. First understand the root cause and justify why the new values are necessary.
 
-## 11. Quy trình quản trị thay đổi tag
+## 11. Tag change governance process
 
-Mỗi nhóm meter cần có người sở hữu và ngân sách được ghi nhận. Khi thêm hoặc đổi tag, review cần trả lời:
+Each meter group needs an owner and a documented budget. When adding or modifying tags, reviews must answer:
 
-| Nội dung review | Bằng chứng cần có |
+| Review item | Required evidence |
 | --- | --- |
-| Mục đích | Truy vấn, dashboard hoặc cảnh báo nào cần chiều mới? |
-| Nguồn dữ liệu | Tag lấy từ enum, route template, cấu hình hay input tự do? |
-| Phân loại dữ liệu | Có chứa dữ liệu cá nhân, bí mật hoặc thông tin nghiệp vụ nhạy cảm không? |
-| Cardinality | Số giá trị tối đa và tích số với các tag khác là bao nhiêu? |
-| Phạm vi | Áp dụng cho một meter family hay toàn bộ registry? |
-| Export | Histogram, percentile hoặc exporter có làm tăng số chuỗi không? |
-| Kiểm thử | Có test allow-list, giá trị vượt giới hạn và dữ liệu nhạy cảm không? |
-| Chủ sở hữu | Ai chịu trách nhiệm khi ngân sách vượt ngưỡng? |
+| Purpose | Which query, dashboard, or alert requires the new dimension? |
+| Data source | Does the tag come from an enum, route template, config, or free-form input? |
+| Data classification | Does it contain personal data, secrets, or sensitive business information? |
+| Cardinality | What is the max value count and product with other tags? |
+| Scope | Does it apply to one meter family or the entire registry? |
+| Export | Do histograms, percentiles, or exporters multiply the series count? |
+| Testing | Are there tests for allow-lists, limit overflow, and sensitive data? |
+| Owner | Who is accountable when the budget is exceeded? |
 
-Một tag mới phải có lý do vận hành cụ thể. Nếu không thể chỉ ra truy vấn hoặc quyết định nào cần tag đó, không nên thêm nó.
+A new tag must have a concrete operational rationale. If you cannot point to the specific query or decision requiring that tag, do not add it.
 
-## 12. Những sai lầm thường gặp
+## 12. Common mistakes
 
-| Sai lầm | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Đưa email hoặc user ID vào tag | Lộ dữ liệu cá nhân và cardinality cao | Bỏ định danh, chỉ giữ số liệu tổng hợp |
-| Băm user ID rồi dùng làm tag | Giá trị vẫn có thể liên kết và số lượng vẫn lớn | Không dùng định danh đã băm làm tag |
-| Dùng raw URL làm uri | Mỗi resource ID tạo một chuỗi mới | Dùng route template |
-| Dùng exception message làm error tag | Nội dung lỗi có thể chứa dữ liệu nhạy cảm và không giới hạn | Ánh xạ sang error category hữu hạn |
-| Chỉ giới hạn số giá trị của từng tag | Tích số nhiều chiều vẫn có thể rất lớn | Ước tính và theo dõi ngân sách theo tổ hợp |
-| Chỉ giới hạn tổng số Meter | Histogram có thể tạo nhiều chuỗi cho một meter | Kiểm tra series ở backend |
-| Tăng giới hạn khi bị từ chối | Có thể che giấu thiết kế tag sai | Điều tra nguồn và mục đích của giá trị mới |
-| Chỉ kiểm thử tên và giá trị Counter | Không phát hiện rò rỉ dữ liệu hoặc tăng cardinality | Kiểm thử allow-list, filter và dữ liệu export |
-| Chỉ cấu hình filter sau khi meter đã đăng ký | Meter hiện có có thể không chịu chính sách mới | Cấu hình filter trước khi đăng ký meter |
+| Putting emails or user IDs in tags | Exposes personal data and causes high cardinality | Remove identifiers; keep only aggregated counts |
+| Hashing user IDs for use as tags | Values can still be linked and counts remain high | Do not use hashed identifiers as tags |
+| Using raw URLs as `uri` | Every resource ID creates a new series | Use route templates |
+| Using exception messages as error tags | Error content may contain sensitive data and is unbounded | Map to a finite error category |
+| Limiting only value counts per tag | The product across dimensions can still be huge | Estimate and monitor budgets by combinations |
+| Limiting only total Meter count | Histograms can generate many series for one meter | Check series at the backend |
+| Raising limits when meters get denied | Can mask flawed tag design | Investigate the source and purpose of new values |
+| Testing only Counter names and counts | Misses data leaks or cardinality spikes | Test allow-lists, filters, and exported data |
+| Configuring filters only after meters register | Existing meters may bypass the new policy | Configure filters before registering meters |
 
-## Kết luận
+## Conclusion
 
-Tag chỉ nên chứa những chiều phân tích cần thiết, có nguồn dữ liệu rõ ràng và tập giá trị được kiểm soát. Dữ liệu cá nhân, thông tin xác thực, định danh request và nội dung đầu vào không thuộc metric label. Hash hoặc đổi tên các giá trị đó không giải quyết được rủi ro về quyền riêng tư và cardinality.
+Tags should contain only necessary analytical dimensions with clear data sources and controlled value sets. Personal data, credentials, request identifiers, and raw inputs do not belong in metric labels. Hashing or renaming those values does not eliminate privacy and cardinality risks.
 
-Ngân sách cardinality cần được tính theo từng nhóm phép đo, có xét tích số các chiều tag, số meter family, histogram và số instance. MeterFilter cung cấp hàng rào giới hạn ở registry; allow-list và chuẩn hóa dữ liệu ở nguồn mới là lớp bảo vệ chính. Kết hợp review, kiểm thử và theo dõi backend giúp metrics duy trì giá trị quan sát mà không tạo chi phí hoặc rủi ro dữ liệu ngoài dự kiến.
+Cardinality budgets must be calculated per measurement group, accounting for tag dimension products, meter families, histograms, and instance counts. `MeterFilter` provides registry-level guardrails; allow-lists and source normalization remain the primary defense. Combining reviews, testing, and backend monitoring preserves the observability value of metrics without incurring unexpected costs or data risks.

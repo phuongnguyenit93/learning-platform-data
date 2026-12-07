@@ -1,747 +1,747 @@
-# Phát hiện flaky tests và kiểm thử làm chậm pipeline
+# Detecting Flaky Tests and Tests That Slow Down Pipelines
 
-Một pipeline thất bại rồi thành công sau khi chạy lại có thể làm đội mất niềm tin vào kiểm thử. Một bộ test luôn thành công nhưng kéo dài thời gian phản hồi cũng làm chậm phát triển. Hai vấn đề này liên quan nhưng cần được đo và xử lý theo cách khác nhau.
+A pipeline that fails and then passes on rerun erodes a team's trust in testing. A test suite that always passes yet stretches feedback time also slows development. These two problems are related, but must be measured and addressed differently.
 
-Flaky test trong Datadog là test có cả kết quả pass và fail qua nhiều lần chạy trên cùng commit. Đây là dấu hiệu kết quả kiểm thử không ổn định, chưa tự xác định lỗi nằm ở test, ứng dụng hay môi trường. [Working with Flaky Tests](https://docs.datadoghq.com/tests/flaky_tests/).
+In Datadog, a flaky test is a test that exhibits both pass and fail outcomes across multiple runs on the same commit. This indicates unstable test results without automatically determining whether the fault lies in the test, application, or environment. [Working with Flaky Tests](https://docs.datadoghq.com/tests/flaky_tests/).
 
-Bài học này hướng dẫn dùng dữ liệu test và pipeline để tìm test không ổn định, xác định test chậm có tác động thực tế, rồi kiểm chứng cách xử lý. Các bảng số liệu và tên test đều là ví dụ giả định phục vụ học tập.
+This lesson shows how to use test and pipeline data to find unstable tests, identify slow tests with real impact, and verify fixes. All metric tables and test names are hypothetical examples for learning purposes.
 
-## 1. Phân biệt ba loại vấn đề trước khi điều tra
+## 1. Distinguish Three Problem Types Before Investigating
 
-| Vấn đề | Biểu hiện | Câu hỏi cần trả lời |
+| Issue | Symptom | Question to Answer |
 | --- | --- | --- |
-| Lỗi ổn định | Cùng điều kiện, test lặp lại đều fail | Có regression hoặc kỳ vọng sai nào? |
-| Flaky test | Cùng commit có pass và fail | Điều kiện nào làm kết quả thay đổi? |
-| Test chậm | Thời gian cao hoặc tăng so với baseline | Phần nào mất thời gian và có làm chậm pipeline không? |
+| Deterministic failure | Under same conditions, test repeatedly fails | Is there a regression or wrong expectation? |
+| Flaky test | Same commit produces both pass and fail | Which condition causes results to change? |
+| Slow test | High duration or increase relative to baseline | Which part takes time and does it slow the pipeline? |
 
-Một test có thể vừa chậm vừa flaky. Ví dụ, test chờ một tác vụ bất đồng bộ có lúc hoàn tất trong hai giây, có lúc timeout sau ba mươi giây. Retry khiến nó thường kết thúc bằng pass nhưng pipeline vẫn tốn nhiều thời gian.
+A test can be both slow and flaky. For instance, a test waiting on an asynchronous task might sometimes finish in two seconds and other times time out after thirty seconds. Retries make it usually end in a pass, yet the pipeline still wastes substantial time.
 
-Ngược lại, một test luôn mất hai phút có thể đang kiểm tra một hành trình cần thiết. Chậm không mặc nhiên là sai; cần so với mục đích và ngân sách thời gian của luồng CI.
+Conversely, a test that consistently takes two minutes may be verifying a critical user journey. Slow is not automatically wrong; evaluate against the purpose and time budget of the CI workflow.
 
-Bắt đầu bằng phát biểu có phạm vi:
+Start with a scoped problem statement:
 
-> Test xác nhận hoàn tất đơn hàng có pass và fail ở cùng commit trong cấu hình Linux/JDK đã chọn. Các lần fail chủ yếu timeout khi chờ sự kiện. Cần tìm điều kiện gây bất ổn và đo phần thời gian retry tạo thêm.
+> The order completion verification test has both passes and failures on the same commit in the selected Linux/JDK configuration. Failures mostly time out waiting for an event. We need to find the condition causing instability and measure the extra time added by retries.
 
-Phát biểu này có thể kiểm tra. “Test suite không đáng tin” quá rộng để chọn bước xử lý.
+This statement is testable. "The test suite is unreliable" is too broad to choose next steps.
 
-## 2. Xác nhận đã có dữ liệu ở mức test
+## 2. Confirm Test-Level Data Exists
 
-Pipeline Visibility cho biết workflow hoặc job đã diễn ra thế nào. Để nhận diện test case cụ thể, cần dữ liệu kiểm thử phù hợp với ngôn ngữ, framework và môi trường.
+Pipeline Visibility tells how a workflow or job progressed. To identify specific test cases, you need test data suited to the language, framework, and environment.
 
-Với Java, Datadog có hướng dẫn tương thích và setup theo framework/build system. Auto-instrumentation trên CI executor không tự áp dụng cho tests trong một container riêng. [Java Tests](https://docs.datadoghq.com/tests/setup/java/).
+For Java, Datadog documents compatibility and setup by framework/build system. Auto-instrumentation on a CI executor does not automatically apply to tests running inside a separate container. [Java Tests](https://docs.datadoghq.com/tests/setup/java/).
 
-Trước khi đọc danh sách flaky tests, xác nhận:
+Before reading the flaky tests list, confirm:
 
-- Test service và repository đúng.
-- Có test runs của commit cần điều tra.
-- Có tên suite và test phù hợp nguồn.
-- Có trạng thái và duration ở mức cần phân tích.
-- Metadata branch, commit và cấu hình đủ để so sánh.
-- Biết retries do framework, công cụ Datadog hay job rerun tạo ra.
+- Test service and repository are right.
+- Test runs exist for the commit under investigation.
+- Suite and test names match the source.
+- Status and duration exist at the needed level of detail.
+- Branch, commit, and configuration metadata suffice for comparison.
+- Know whether retries come from the framework, Datadog tools, or job reruns.
 
-Nếu chỉ thấy job `integration-tests` thất bại mà không có test case, chưa đủ dữ liệu để nói test nào flaky. Có thể bắt đầu từ báo cáo test hoặc log của job, nhưng cần ghi rõ giới hạn này.
+If you only see the `integration-tests` job failing without test cases, there is not enough data to state which test is flaky. You can start from test reports or job logs, while noting this limitation.
 
-Không bật thêm toàn bộ logs hoặc tăng sampling của mọi nguồn chỉ vì chưa thấy một test. Trước hết kiểm tra tiến trình test nào được instrument, chạy ở đâu và dữ liệu có đến đúng tổ chức/site không.
+Do not enable full verbose logs or raise sampling across all sources just because one test is missing. First verify which test process is instrumented, where it runs, and whether data arrives at the right organization/site.
 
-## 3. Giữ danh tính test nhất quán
+## 3. Keep Test Identity Consistent
 
-Hai lần chạy có cùng tên ngắn chưa chắc là cùng test. Một test tham số hóa có thể chạy với nhiều bộ dữ liệu hoặc cấu hình.
+Two runs sharing a short name are not guaranteed to be the same test. A parameterized test can run across multiple datasets or configurations.
 
-Một định danh điều tra nên có:
+An investigation identifier should include:
 
 ```text
 Repository
 Test service
 Module
 Suite
-Tên test đầy đủ
-Tham số/cấu hình có liên quan
+Full test name
+Relevant parameters/configuration
 Commit
 Branch
-Runtime và nền tảng cần so sánh
+Runtime and platform to compare
 ```
 
-Ví dụ:
+Example:
 
 ```text
 Repository: checkout-service
 Suite: OrderCompletionTest
 Test: completes_order_after_inventory_event
-Cấu hình: Linux / JDK đã chọn / database thử nghiệm
-Tham số: phương thức thanh toán được xác định
-Commit: SHA cụ thể
+Configuration: Linux / selected JDK / test database
+Parameter: specified payment method
+Commit: specific SHA
 ```
 
-Các tên và cấu hình trên do bài học giả định. Trong dữ liệu thật, dùng những thuộc tính đã có và có ý nghĩa.
+The names and configurations above are assumed by the lesson. In real data, use attributes that exist and carry meaning.
 
-Đừng gộp một test pass trên Linux với test fail trên một hệ điều hành khác rồi bỏ qua chiều môi trường. Quan sát đó có thể chỉ ra vấn đề phụ thuộc nền tảng. Nó vẫn quan trọng nhưng cần được mô tả đúng.
+Do not merge a test passing on Linux with the test failing on another operating system and overlook the environment dimension. That observation may point to a platform-dependent issue. It remains important, but must be described accurately.
 
-Tương tự, nếu cùng tên test nhưng dữ liệu đầu vào thay đổi mỗi lần, ghi lại seed hoặc định danh bộ dữ liệu thích hợp để biết các lần chạy có thực sự so được không.
+Likewise, if the same test name runs with input data changing each time, record an appropriate seed or dataset identifier to know whether runs are truly comparable.
 
-## 4. Tìm test runs trong Datadog
+## 4. Find Test Runs in Datadog
 
-Mở Software Delivery → Test Optimization → Test Runs. Explorer hỗ trợ các mức Session, Module, Suite và Test, cùng facets như trạng thái, duration, test service và test full name. [Test Optimization Explorer](https://docs.datadoghq.com/tests/explorer/).
+Open Software Delivery → Test Optimization → Test Runs. The explorer supports Session, Module, Suite, and Test levels, along with facets such as status, duration, test service, and test full name. [Test Optimization Explorer](https://docs.datadoghq.com/tests/explorer/).
 
-Một trình tự thực hành:
+A practical sequence:
 
-1. Chọn cửa sổ thời gian chứa những lần chạy cần điều tra.
-2. Lọc đúng repository và test service.
-3. Chọn mức Test khi cần tìm test case.
-4. Thu hẹp theo commit hoặc branch đã xác nhận.
-5. Xem cả pass và fail của cùng test.
-6. Mở các lần chạy đại diện và liên kết về CI nguồn.
+1. Select a time window containing the runs to investigate.
+2. Filter to the exact repository and test service.
+3. Choose the Test level when searching for test cases.
+4. Narrow down by verified commit or branch.
+5. View both passes and failures of the same test.
+6. Open representative runs and follow links back to the CI source.
 
-Đừng chỉ xem lần fail mới nhất. Flakiness nằm ở mối quan hệ giữa các kết quả. Cần biết lần pass diễn ra với điều kiện nào và có thay đổi gì giữa hai lần.
+Do not inspect only the latest failure. Flakiness lies in the relationship between outcomes. You need to know under what conditions the passing run occurred and what differed between the two runs.
 
-Cũng không dùng dữ liệu toàn lịch sử của mọi branch để kết luận một commit mới gây flaky. Tách rõ “đã biết có bất ổn trước đó” với “lần đầu được phát hiện trong phạm vi hiện tại”.
+Also do not use full historical data across all branches to conclude a new commit caused flakiness. Separate "already known unstable beforehand" from "first detected within the current scope".
 
-## 5. Từ tín hiệu flaky đến hồ sơ điều tra
+## 5. From Flaky Signal to Investigation Profile
 
-Datadog phân biệt các nhãn Flaky, New Flaky và Known Flaky. Danh sách flaky có thông tin như first/last flaked, commits flaked, failure rate và duration để hỗ trợ ưu tiên. [Flaky test tags và thông tin ưu tiên](https://docs.datadoghq.com/tests/flaky_tests/).
+Datadog distinguishes Flaky, New Flaky, and Known Flaky tags. The flaky list includes information such as first/last flaked, commits flaked, failure rate, and duration to aid prioritization. [Flaky Test Tags and Prioritization Info](https://docs.datadoghq.com/tests/flaky_tests/).
 
-Nhãn là điểm bắt đầu điều tra, không phải lời giải thích nguyên nhân. Đặc biệt:
+A tag is a starting point for investigation, not an explanation of the root cause. Specifically:
 
-- “New” là mới được phát hiện theo phạm vi và lịch sử có sẵn.
-- “Known flaky” không chứng minh mọi failure tiếp theo đều vô hại.
-- Test từng flaky vẫn có thể bắt một regression thật.
-- Không có nhãn flaky không chứng minh test ổn định nếu chưa có đủ lần chạy.
+- "New" means newly detected within available scope and history.
+- "Known flaky" does not prove every subsequent failure is harmless.
+- A previously flaky test can still catch a real regression.
+- Not having a flaky tag does not prove a test is stable if enough runs have not occurred.
 
-Tạo hồ sơ ngắn:
+Create a brief profile:
 
 ```text
 Test:
-Commit và phạm vi:
-Kết quả pass:
-Kết quả fail:
-Các lần retry hoặc rerun:
-Loại lỗi:
-Thời gian:
-Khác biệt môi trường đã biết:
-Giả thuyết:
-Bước kiểm tra tiếp:
+Commit and scope:
+Passing runs:
+Failing runs:
+Retries or reruns:
+Error type:
+Timing:
+Known environment differences:
+Hypothesis:
+Next verification step:
 ```
 
-Nếu dữ liệu thiếu một chiều quan trọng, ghi “chưa xác nhận”. Không điền một cấu hình chung theo trí nhớ rồi coi mọi lần chạy đều dùng cấu hình đó.
+If data lacks an important dimension, record "unconfirmed". Do not fill in a generic configuration from memory and treat all runs as sharing that configuration.
 
-## 6. Đọc chuỗi attempts thay vì chỉ kết quả cuối
+## 6. Read Attempt Sequences Instead of Final Results Alone
 
-Giả sử có 100 lần chạy logic của một test trên cùng commit và cùng cấu hình được chọn:
+Suppose there are 100 logical runs of a test on the same commit and selected configuration:
 
-| Kết quả | Số lần |
+| Outcome | Count |
 | --- | ---: |
-| Pass ngay lần đầu | 82 |
-| Fail lần đầu | 18 |
-| Trong 18 lần fail: retry một lần rồi pass | 15 |
-| Trong 18 lần fail: retry một lần vẫn fail | 3 |
+| Passed on first attempt | 82 |
+| Failed on first attempt | 18 |
+| Out of 18 failures: retried once and passed | 15 |
+| Out of 18 failures: retried once and still failed | 3 |
 
-Đây là tập dữ liệu minh họa. Mỗi lần fail đầu được retry đúng một lần.
+This is an illustrative dataset. Every initial failure is retried exactly once.
 
-Có nhiều cách đếm, trả lời các câu hỏi khác nhau:
-
-```text
-Tỷ lệ fail lần đầu = 18 / 100 = 18%
-
-Tỷ lệ thất bại cuối sau retry = 3 / 100 = 3%
-
-Số attempts tổng cộng = 100 + 18 = 118
-
-Số attempts fail = 18 + 3 = 21
-Tỷ lệ fail theo attempts = 21 / 118 ≈ 17,8%
-```
-
-Nếu chỉ báo 3%, đội có thể bỏ qua 15 lần phải chạy thêm mới xanh. Nếu báo 17,8% mà không nói mẫu số là attempts, người đọc có thể tưởng gần 18% pipeline cuối cùng thất bại.
-
-Với 15 chuỗi fail→pass, có bằng chứng kết quả thay đổi trong phạm vi đã chọn. Ba chuỗi fail→fail chưa đủ để kết luận test luôn fail; chúng chỉ chưa pass trong những attempts đó.
-
-Một dashboard nên phân biệt ít nhất:
-
-| Chỉ số | Mục đích |
-| --- | --- |
-| First-attempt failure rate | Độ ổn định của lần chạy đầu |
-| Final failure rate | Kết quả sau chính sách retry |
-| Số retry | Công việc bổ sung |
-| Thời gian retry | Chi phí và độ trễ phát sinh |
-| Test/commit có cả pass và fail | Bằng chứng bất ổn |
-
-Tên chỉ số ở đây là quy ước phân tích của bài. Đối chiếu dữ liệu và metrics thực tế trước khi tạo dashboard.
-
-## 7. Cùng commit chưa có nghĩa mọi điều kiện đều giống nhau
-
-Commit giữ nguyên mã trong repository, nhưng hệ thống test còn phụ thuộc nhiều yếu tố:
-
-| Yếu tố | Ví dụ cần kiểm tra |
-| --- | --- |
-| Dependency | Phiên bản hoặc dịch vụ bên ngoài thay đổi |
-| Dữ liệu | Fixture dùng chung, dữ liệu tồn từ lần trước |
-| Thứ tự | Test trước đó làm thay đổi state |
-| Song song | Nhiều test tranh tài nguyên |
-| Thời gian | Múi giờ, thời điểm sát nửa đêm, timeout |
-| Randomness | Seed hoặc dữ liệu ngẫu nhiên |
-| Runner | CPU, memory, IO, loại máy |
-| Network | Độ trễ, lỗi kết nối, giới hạn phía dịch vụ |
-| Cache | Trạng thái nóng/lạnh |
-| Cấu hình | Flag, biến môi trường, locale |
-
-Vì vậy, phát hiện flakiness là tìm tính không ổn định của kết quả; tìm nguyên nhân cần đối chiếu những điều kiện trên.
-
-Không gán toàn bộ vấn đề cho “test code kém”. Một race condition trong ứng dụng có thể là lỗi thật được test bộc lộ. Một dependency dùng chung thiếu ổn định cũng có thể ảnh hưởng nhiều test cùng lúc.
-
-Cách phân loại hữu ích:
+There are multiple ways to count, answering different questions:
 
 ```text
-Test hoặc assertion chưa đúng.
-Ứng dụng có hành vi không xác định.
-Môi trường hoặc dependency không ổn định.
-Cấu hình/metadata làm hai nhóm khác nhau bị gộp.
-Chưa đủ bằng chứng để phân loại.
+First-attempt failure rate = 18 / 100 = 18%
+
+Final failure rate after retry = 3 / 100 = 3%
+
+Total attempts = 100 + 18 = 118
+
+Failed attempts = 18 + 3 = 21
+Attempt failure rate = 21 / 118 ≈ 17.8%
 ```
 
-Phân loại giúp chọn chủ sở hữu, nhưng có thể cập nhật khi bằng chứng thay đổi.
+If you only report 3%, the team may overlook the 15 runs that required extra execution to turn green. If you report 17.8% without stating the denominator is attempts, readers might think nearly 18% of pipelines ultimately failed.
 
-## 8. Đặt hai lần pass và fail cạnh nhau
+With 15 fail→pass sequences, there is evidence outcomes vary within the chosen scope. Three fail→fail sequences are not enough to prove the test always fails; they simply did not pass in those attempts.
 
-Chọn một cặp cùng test/commit/cấu hình quan trọng. So sánh:
+A dashboard should distinguish at least:
 
-| Dữ liệu | Lần pass | Lần fail | Câu hỏi |
+| Metric | Purpose |
+| --- | --- |
+| First-attempt failure rate | Stability of the initial run |
+| Final failure rate | Outcome after retry policy |
+| Retry count | Additional work performed |
+| Retry time | Generated cost and latency |
+| Tests/commits with both pass and fail | Evidence of instability |
+
+Metric names here are analytical conventions of this lesson. Check actual data and metrics before building dashboards.
+
+## 7. Same Commit Does Not Mean Identical Conditions
+
+A commit fixes the code in the repository, yet test execution still depends on many factors:
+
+| Factor | Examples to Check |
+| --- | --- |
+| Dependencies | Versions or external services changed |
+| Data | Shared fixtures, leftover state from prior runs |
+| Ordering | Earlier test mutated state |
+| Parallelism | Multiple tests competing for resources |
+| Timing | Time zones, midnight boundaries, timeouts |
+| Randomness | Seeds or randomized inputs |
+| Runner | CPU, memory, I/O, machine type |
+| Network | Latency, connection errors, service rate limits |
+| Cache | Warm vs. cold state |
+| Configuration | Flags, environment variables, locales |
+
+Thus, detecting flakiness means finding unstable outcomes; finding the root cause requires cross-checking those conditions.
+
+Do not blame everything on "bad test code". A race condition in the application can be a real bug exposed by the test. An unstable shared dependency can also affect many tests at once.
+
+A useful classification:
+
+```text
+Test or assertion is incorrect.
+Application has non-deterministic behavior.
+Environment or dependency is unstable.
+Configuration/metadata caused two different groups to merge.
+Insufficient evidence to classify.
+```
+
+Classification helps select an owner, and can be updated as evidence evolves.
+
+## 8. Place a Pass and a Fail Side by Side
+
+Pick a pair sharing the same important test/commit/configuration. Compare:
+
+| Data | Passing Run | Failing Run | Question |
 | --- | --- | --- | --- |
-| Assertion | Kỳ vọng đạt | Kỳ vọng nào không đạt? | Sai dữ liệu hay chưa có kết quả? |
-| Duration | Theo nguồn | Theo nguồn | Fail có chạm timeout không? |
-| Log | Mốc hoàn tất | Mốc lỗi cuối | Có thiếu sự kiện trung gian không? |
-| Dependency | Phản hồi bình thường | Chậm/lỗi nếu có | Có cùng nguyên nhân ngoài test không? |
-| Runner | Loại và tải | Loại và tải | Có khác biệt tài nguyên? |
-| Thứ tự/parallelism | Theo run | Theo run | Có state dùng chung? |
-| Dữ liệu/seed | Theo ghi nhận | Theo ghi nhận | Có tái hiện được trường hợp? |
-| Retry | Không/có | Không/có | Mỗi attempt có dọn state không? |
+| Assertion | Expectation met | Which expectation failed? | Wrong data or result not ready yet? |
+| Duration | Per source | Per source | Did the failure hit a timeout? |
+| Logs | Completion milestone | Last error milestone | Are intermediate events missing? |
+| Dependencies | Normal response | Slow/errors if any | Same external cause outside the test? |
+| Runner | Type and load | Type and load | Resource differences? |
+| Ordering/parallelism | Per run | Per run | Shared state? |
+| Data/seed | Per record | Per record | Can the case be reproduced? |
+| Retries | Yes/no | Yes/no | Does each attempt clean up state? |
 
-Một mẫu log hoặc trace chỉ đại diện cho lần chạy cụ thể. Sau khi có giả thuyết, xem nó lặp lại trên nhiều lần fail và có vắng mặt phù hợp ở nhóm pass không.
+One sample log or trace represents only that specific run. Once you form a hypothesis, check whether it repeats across multiple failures and is appropriately absent in passing runs.
 
-Nếu test có kết nối đến service được instrument, trace có thể giúp phân biệt thời gian xử lý với chờ dependency. Nếu không có trace, dùng log mốc thời gian hoặc thông tin framework đã thu được. Không tự dựng đường thực thi chỉ từ tên test.
+If the test calls an instrumented service, traces can separate processing time from dependency wait time. Without traces, use timestamped logs or collected framework info. Do not invent an execution path solely from the test name.
 
-## 9. Tình huống: chờ bất đồng bộ bằng thời gian cố định
+## 9. Scenario: Fixed-Delay Waiting for Asynchronous Work
 
-Giả sử test gửi yêu cầu tạo đơn rồi chờ 500 ms trước khi kiểm tra trạng thái:
-
-```text
-Tạo dữ liệu riêng cho test.
-Gửi tác vụ.
-Ngủ 500 ms.
-Khẳng định tác vụ đã hoàn tất.
-```
-
-Trong môi trường ít tải, xử lý mất 200 ms. Khi runner hoặc dependency chậm, xử lý mất 800 ms. Test fail dù kết quả cuối có thể đúng.
-
-Đổi thành ngủ năm giây có thể giảm fail nhưng tăng thời gian mọi lần chạy và vẫn không giải quyết được điều kiện hoàn tất.
-
-Thiết kế thường phù hợp hơn:
+Suppose a test submits an order creation request and waits 500 ms before checking status:
 
 ```text
-Tạo dữ liệu riêng cho test.
-Gửi tác vụ và giữ định danh cần thiết.
-
-Đến khi hết deadline:
-    Đọc trạng thái liên quan đúng tác vụ.
-    Nếu đạt trạng thái hoàn tất mong đợi:
-        Kết thúc bước chờ.
-    Nếu đạt trạng thái lỗi cuối:
-        Fail với nguyên nhân và trạng thái.
-    Chờ theo nhịp polling phù hợp.
-
-Nếu hết deadline:
-    Fail với trạng thái cuối quan sát được và bằng chứng cần thiết.
+Create isolated test data.
+Submit async task.
+Sleep 500 ms.
+Assert task completed.
 ```
 
-Đây là pseudocode về ý tưởng, không phải API của Datadog hoặc một test framework.
+Under light load, processing takes 200 ms. When the runner or dependency is busy, processing takes 800 ms. The test fails even though the eventual outcome may be right.
 
-Deadline vẫn phải phản ánh yêu cầu cần kiểm tra. Nếu yêu cầu sản phẩm là hoàn tất dưới một giây, tăng deadline lên một phút chỉ để test pass có thể làm mất khả năng phát hiện lỗi hiệu năng.
+Changing the sleep to five seconds may reduce failures, yet increases duration on every run and still fails to verify completion conditions cleanly.
 
-Nếu cần kiểm thử tính đúng đắn và hiệu năng theo hai mục tiêu khác nhau, thiết kế tiêu chí riêng cho từng loại. Đừng âm thầm nới một assertion đang bảo vệ yêu cầu người dùng.
-
-## 10. Tình huống: state dùng chung và thứ tự test
-
-Hai test cùng dùng một tài khoản thử nghiệm hoặc một bản ghi database:
+A generally better design:
 
 ```text
-Test A: thay đổi cấu hình tài khoản.
-Test B: giả định tài khoản vẫn có cấu hình ban đầu.
+Create isolated test data.
+Submit task and retain required identifier.
+
+Until deadline expires:
+    Read status relevant to that exact task.
+    If expected completion state is reached:
+        Exit wait loop.
+    If terminal error state is reached:
+        Fail with cause and status.
+    Wait using an appropriate polling interval.
+
+If deadline expires:
+    Fail with last observed status and required evidence.
 ```
 
-B chạy riêng thì pass; chạy sau A thì fail. Retry B có thể pass nếu môi trường đã được reset hoặc thứ tự thay đổi.
+This is conceptual pseudocode, not an API of Datadog or a specific test framework.
 
-Hướng kiểm tra:
+The deadline must still reflect the requirement under test. If a product requirement is completing under one second, raising the deadline to one minute just so the test passes can erase the ability to catch performance bugs.
 
-1. Xác nhận dữ liệu được tạo và dọn ở mức nào.
-2. Chạy trong cùng môi trường với thứ tự được ghi lại.
-3. So run đơn lẻ và run cả suite.
-4. Kiểm tra mức song song và namespace của dữ liệu.
-5. Tìm thao tác chưa hoàn tất trước teardown.
-6. Kiểm tra resource leak hoặc transaction chưa được xử lý đúng.
+If you need to test correctness and performance as two distinct goals, design separate criteria for each. Do not quietly relax an assertion protecting user requirements.
 
-Hướng sửa phụ thuộc hệ thống, có thể gồm fixture riêng, state reset xác định hoặc tách tài nguyên theo test. Không mặc định chạy toàn bộ suite tuần tự là cách sửa cuối cùng: nó có thể giảm biểu hiện nhưng làm pipeline chậm đáng kể.
+## 10. Scenario: Shared State and Test Ordering
 
-Nếu serialize là biện pháp tạm thời cần thiết, ghi rõ phạm vi, chủ sở hữu và chi phí thời gian để có kế hoạch xử lý nguyên nhân.
+Two tests share one test account or one database record:
 
-## 11. Tìm kiểm thử chậm theo nhiều thước đo
+```text
+Test A: mutates account configuration.
+Test B: assumes account still has initial configuration.
+```
 
-Test có duration cao nhất chưa chắc là ưu tiên cao nhất.
+Running B alone passes; running after A fails. Retrying B might pass if the environment was reset or order changed.
 
-| Thước đo | Câu hỏi |
+Investigation steps:
+
+1. Confirm at what level data is created and cleaned up.
+2. Run in the same environment with recorded order.
+3. Compare single-test runs and full-suite runs.
+4. Check parallelism levels and data namespacing.
+5. Look for operations incomplete before teardown.
+6. Check for resource leaks or improperly handled transactions.
+
+The fix depends on the system and may include isolated fixtures, deterministic state resets, or per-test resource partitioning. Do not default to running the entire suite sequentially as the final fix: it may reduce symptoms while severely slowing the pipeline.
+
+If serialization is a necessary temporary measure, document scope, owner, and time cost so there is a plan to fix the root cause.
+
+## 11. Find Slow Tests Using Multiple Measures
+
+The test with the highest duration is not necessarily the highest priority.
+
+| Measure | Question |
 | --- | --- |
-| Median duration | Một lần điển hình mất bao lâu? |
-| Tail duration | Những lần chậm có vượt xa thông thường không? |
-| Tổng thời gian test | Test tiêu tốn bao nhiêu công việc cộng dồn? |
-| Tần suất chạy | Test xuất hiện trong bao nhiêu pipeline? |
-| Retry time | Bất ổn tạo thêm công việc bao nhiêu? |
-| Thời gian setup/teardown | Thời gian nằm ngoài thân test ở đâu? |
-| Critical path | Test/job có kéo dài thời gian hoàn tất pipeline không? |
-| Lượng tài nguyên | Thời gian máy và concurrency phải trả giá thế nào? |
+| Median duration | How long does a typical run take? |
+| Tail duration | Do slow runs far exceed normal? |
+| Total test time | How much cumulative work does the test consume? |
+| Run frequency | How many pipelines does the test appear in? |
+| Retry time | How much extra work does instability create? |
+| Setup/teardown time | Where is time spent outside the test body? |
+| Critical path | Does the test/job extend pipeline completion time? |
+| Resource volume | What machine time and concurrency price is paid? |
 
-Một test 40 giây chạy 1.000 lần có thể tiêu thụ nhiều hơn test 5 phút chạy vài lần. Nhưng test 5 phút có thể đang chặn mọi PR quan trọng. Cần phân biệt mục tiêu giảm chi phí máy với mục tiêu giảm thời gian phản hồi.
+A 40-second test running 1,000 times can consume more total compute than a 5-minute test running a few times. Yet the 5-minute test might block every critical PR. Distinguish reducing machine cost from reducing feedback time.
 
-Trong Explorer, sử dụng duration và các góc nhìn tổng hợp phù hợp để tìm ứng viên, rồi mở test runs và pipeline nguồn. Không suy ra tổng thời gian pipeline bằng cách cộng tất cả test durations khi chúng chạy song song.
+In the Explorer, use duration and suitable aggregate views to find candidates, then open test runs and source pipelines. Do not compute total pipeline time by summing all test durations when they run in parallel.
 
-## 12. Tạo baseline có điều kiện tương đồng
+## 12. Build a Baseline Under Comparable Conditions
 
-Một baseline nên giữ những yếu tố có thể làm duration thay đổi:
+A baseline should hold constant factors that alter duration:
 
 ```text
-Test identity và tham số.
+Test identity and parameters.
 Runtime/OS.
-Loại runner.
-Số worker và mức song song.
-Cấu hình dependency.
-Trạng thái cache nếu có ý nghĩa.
-Kiểu pipeline: PR, nightly hoặc release.
-Đơn vị đếm: attempt đầu hay gồm retry.
+Runner type.
+Worker count and parallelism level.
+Dependency configuration.
+Cache state if significant.
+Pipeline type: PR, nightly, or release.
+Counting unit: initial attempt or including retries.
 ```
 
-Ví dụ giả định:
+Hypothetical example:
 
-| Nhóm | Median | p95 | Số lần chạy | Diễn giải |
+| Group | Median | p95 | Run Count | Interpretation |
 | --- | ---: | ---: | ---: | --- |
-| Baseline cùng cấu hình | 1,8 s | 3,0 s | 500 | Mẫu tham chiếu |
-| Sau thay đổi, cùng cấu hình | 4,5 s | 11,0 s | 480 | Có dấu hiệu regression |
-| Nightly khác dữ liệu | 9,0 s | 18,0 s | 30 | Không so trực tiếp với PR |
+| Baseline same config | 1.8 s | 3.0 s | 500 | Reference sample |
+| After change, same config | 4.5 s | 11.0 s | 480 | Sign of regression |
+| Nightly different data | 9.0 s | 18.0 s | 30 | Do not compare directly with PR |
 
-Các phân vị phải được tính từ nguồn phân bố của nhóm đang xét. Không lấy trung bình các p95 của nhiều nhóm rồi gọi đó là p95 tổng.
+Percentiles must be computed from the distribution source of the group under review. Do not average p95 values across multiple groups and call that the overall p95.
 
-Nếu một khoảng chỉ có vài test runs, ghi lượng mẫu. Nếu trước/sau thay đổi cả loại runner và mã test, không quy toàn bộ khác biệt cho commit mà chưa phân tách các yếu tố.
+If a period has only a few test runs, note the sample size. If both runner type and test code changed before/after, do not attribute the entire difference to the commit without separating factors.
 
-## 13. Đặt test chậm trong critical path của pipeline
+## 13. Place Slow Tests on the Pipeline Critical Path
 
-Critical path là chuỗi jobs dài nhất quyết định thời gian thực thi pipeline. Datadog hỗ trợ các facets `@ci.on_critical_path` và `@ci.critical_path.exclusive_time` ở mức `ci_level:job` cho dữ liệu có hỗ trợ. [Identify CI Jobs on the Critical Path](https://docs.datadoghq.com/continuous_integration/guides/identify_highest_impact_jobs_with_critical_path/).
+The critical path is the longest chain of jobs determining pipeline execution time. Datadog supports `@ci.on_critical_path` and `@ci.critical_path.exclusive_time` facets at the `ci_level:job` level for supported data. [Identify CI Jobs on the Critical Path](https://docs.datadoghq.com/continuous_integration/guides/identify_highest_impact_jobs_with_critical_path/).
 
-Ví dụ pipeline giả định, bỏ qua thời gian xếp hàng và overhead để dễ tính:
+Hypothetical pipeline example, omitting queue time and overhead for simplicity:
 
 ```mermaid
 flowchart LR
-    B[Build: 2 phút] --> U[Unit tests: 6 phút]
-    B --> I[Integration tests: 10 phút]
-    B --> L[Lint: 3 phút]
-    U --> P[Package: 1 phút]
+    B[Build: 2 min] --> U[Unit tests: 6 min]
+    B --> I[Integration tests: 10 min]
+    B --> L[Lint: 3 min]
+    U --> P[Package: 1 min]
     I --> P
     L --> P
 ```
 
-Ba nhánh sau Build chạy song song. Package cần cả ba hoàn tất.
+Three branches after Build run in parallel. Package requires all three to finish.
 
 ```text
-Thời gian pipeline
+Pipeline duration
 = 2 + max(6, 10, 3) + 1
-= 13 phút
+= 13 min
 ```
 
-Nếu giảm Unit tests từ sáu xuống ba phút, thời gian pipeline trong mô hình vẫn là 13 phút vì Integration tests còn mười phút.
+If Unit tests drop from six to three minutes, pipeline duration in the model remains 13 minutes because Integration tests still take ten minutes.
 
-Nếu giảm Integration tests từ mười xuống bảy phút:
+If Integration tests drop from ten to seven minutes:
 
 ```text
-2 + max(6, 7, 3) + 1 = 10 phút
+2 + max(6, 7, 3) + 1 = 10 min
 ```
 
-Đây là mức cải thiện ba phút trong mô hình. Tổng thời gian máy có thể thay đổi theo cách khác.
+This is a three-minute improvement in the model. Total machine time may change differently.
 
-Khi một nhánh đã được rút ngắn, nhánh khác có thể trở thành critical path. Vì vậy, ưu tiên cần được cập nhật sau mỗi thay đổi thay vì cố tối ưu mãi một job ban đầu.
+Once one branch is shortened, another branch can become the critical path. Therefore, priorities must be updated after each change instead of endlessly optimizing the initial job.
 
-Datadog cũng mô tả exclusive time để thể hiện phần thời gian của job trên critical path không bị chồng bởi jobs chạy song song. Duration của job không đồng nghĩa toàn bộ phần đó đều chuyển thành mức giảm pipeline. [Critical path và exclusive time](https://docs.datadoghq.com/continuous_integration/guides/identify_highest_impact_jobs_with_critical_path/).
+Datadog also defines exclusive time to show the portion of a job's time on the critical path not overlapped by parallel jobs. A job's duration does not mean all of it translates directly into pipeline time reduction. [Critical Path and Exclusive Time](https://docs.datadoghq.com/continuous_integration/guides/identify_highest_impact_jobs_with_critical_path/).
 
-## 14. Từ job chậm tìm về test và setup
+## 14. Trace from a Slow Job to Tests and Setup
 
-Giả sử Integration tests trên critical path mất mười phút. Cần phân rã:
+Suppose Integration tests on the critical path takes ten minutes. Break it down:
 
-| Phần | Ví dụ câu hỏi |
+| Part | Example Question |
 | --- | --- |
-| Chuẩn bị runner/container | Image pull hoặc khởi động có chậm không? |
-| Dependency setup | Database hoặc broker thử nghiệm sẵn sàng khi nào? |
-| Test discovery | Framework mất bao lâu tìm test? |
-| Fixture | Dữ liệu được tạo lại ở mức test hay suite? |
-| Test body | Test nào thực sự lâu? |
-| Chờ bất đồng bộ | Đang chờ điều kiện nào? |
-| Retry | Bao nhiêu lần test được chạy thêm? |
-| Teardown/report | Dọn tài nguyên hoặc upload report có kéo dài job không? |
+| Runner/container prep | Is image pull or startup slow? |
+| Dependency setup | When are the test database or broker ready? |
+| Test discovery | How long does the framework take to discover tests? |
+| Fixtures | Is data recreated per test or per suite? |
+| Test body | Which tests are genuinely long? |
+| Async waits | What condition is being waited on? |
+| Retries | How many extra times did tests run? |
+| Teardown/report | Does resource cleanup or report upload lengthen the job? |
 
-Nếu tổng test durations chỉ giải thích một phần nhỏ job, không tiếp tục sửa assertion như thể đó là toàn bộ vấn đề.
+If total test durations explain only a small fraction of the job, do not keep editing assertions as if they were the whole issue.
 
-Một ví dụ:
+Example:
 
 ```text
-Job mất 10 phút.
-Các tests chạy trong khoảng 4 phút wall-clock.
-Dependency setup mất 4 phút.
-Report và teardown mất 2 phút.
+Job takes 10 minutes.
+Tests run in about 4 minutes wall-clock.
+Dependency setup takes 4 minutes.
+Reporting and teardown take 2 minutes.
 ```
 
-Trong trường hợp này, giảm một test từ 10 xuống 5 giây có thể không tạo ra cải thiện đáng kể. Hướng ưu tiên có thể là setup hoặc cách dùng fixture, nhưng vẫn cần xác nhận chúng có cần thiết và có thể thay đổi an toàn.
+In this case, cutting one test from 10 to 5 seconds may not produce meaningful improvement. Priority might be setup or fixture usage, while still verifying they are necessary and safe to modify.
 
-Nếu dùng shard, tìm shard chậm nhất và phân bố test trên từng shard. Một test dài có thể làm một shard trở thành đuôi cuối trong khi các runner khác đã rảnh.
+If using shards, inspect the slowest shard and test distribution across shards. One long test can leave one shard as a trailing tail while other runners sit idle.
 
-Không tăng số shard chỉ từ tổng duration. Cần tính overhead khởi động, cạnh tranh dependency, queue time và chi phí concurrency.
+Do not increase shard count based solely on total duration. Account for startup overhead, dependency contention, queue time, and concurrency cost.
 
-## 15. Ưu tiên theo tác động thay vì chỉ theo nhãn
+## 15. Prioritize by Impact Rather Than Tags Alone
 
-Một danh sách ứng viên giả định:
+A hypothetical candidate list:
 
-| Test hoặc nhóm | Dấu hiệu | Tác động nổi bật | Hướng ưu tiên |
+| Test or Group | Symptom | Notable Impact | Priority Direction |
 | --- | --- | --- | --- |
-| Order completion | Fail→pass và timeout | Retry làm chậm job trên critical path | Điều tra sớm cả ổn định và thời gian |
-| Report export | Chạy lâu nhưng ổn định | Tốn tài nguyên, chạy ít | Đánh giá mục tiêu chi phí |
-| Price rounding | Fail không thường xuyên | Bảo vệ tính đúng đắn quan trọng | Không hạ ưu tiên chỉ vì chạy nhanh |
-| Image snapshot | Nhiều lỗi theo OS | Nhiễu khi trộn môi trường | Tách cấu hình và xem kỳ vọng |
-| Fixture initialization | Setup dài cho nhiều test | Ảnh hưởng toàn suite | Tìm cơ hội giảm lặp nhưng giữ isolation |
+| Order completion | Fail→pass and timeouts | Retries slow job on critical path | Investigate both stability and speed early |
+| Report export | Long but stable | Resource heavy, runs infrequently | Evaluate cost goal |
+| Price rounding | Infrequent failures | Protects critical correctness | Do not deprioritize just because it runs fast |
+| Image snapshot | Many OS-specific errors | Noise when mixing environments | Separate configurations and check expectations |
+| Fixture initialization | Long setup for many tests | Affects entire suite | Look for deduplication while keeping isolation |
 
-Các chiều cần cân nhắc:
+Dimensions to weigh:
 
-- Tần suất first-attempt failure.
-- Số pipeline hoặc developer bị ảnh hưởng.
-- Thời gian retry và thời gian phản hồi.
-- Tầm quan trọng của hành vi đang được kiểm thử.
-- Độ mới của vấn đề.
-- Khả năng tái hiện và sửa.
-- Chủ sở hữu rõ ràng.
-- Giới hạn dữ liệu hiện có.
+- Frequency of first-attempt failure.
+- Number of pipelines or developers affected.
+- Retry time and feedback time.
+- Importance of the behavior under test.
+- Recency of the issue.
+- Reproducibility and ease of fixing.
+- Clear ownership.
+- Current data limitations.
 
-Không biến một công thức chấm điểm thành sự thật tuyệt đối. Có thể dùng thứ tự ưu tiên có giải thích: “Test này ảnh hưởng nhiều PR, nằm trong job chặn release và có bằng chứng timeout rõ nên được xử lý trước”.
+Do not treat a scoring formula as absolute truth. You can use an explained priority order: "This test affects many PRs, sits in a release-blocking job, and has clear timeout evidence, so handle it first."
 
-Một test có tần suất flaky thấp nhưng bảo vệ thanh toán hoặc phân quyền vẫn cần được đánh giá theo ảnh hưởng chức năng.
+A test with low flaky frequency that guards payments or authorization still deserves evaluation based on functional impact.
 
-## 16. Tính công việc phát sinh do retry
+## 16. Calculate Extra Work Caused by Retries
 
-Trong ví dụ 100 lần chạy logic, có 18 attempts bổ sung. Nếu mỗi attempt đều mất ba giây, chưa tính setup và teardown:
+In the 100-logical-runs example, there are 18 additional attempts. If each attempt takes three seconds, excluding setup and teardown:
 
 ```text
-Công việc gốc = 100 × 3 = 300 giây
-Công việc retry = 18 × 3 = 54 giây
-Tổng công việc = 354 giây
+Original work = 100 × 3 = 300 seconds
+Retry work = 18 × 3 = 54 seconds
+Total work = 354 seconds
 ```
 
-Phần tăng là 18% theo thời gian thực thi test trong giả định đơn giản này.
+The increase is 18% in test execution time under this simplified assumption.
 
-Thực tế, fail có thể chạm timeout lâu hơn pass; retry cả job có thể chạy lại nhiều test đã thành công. Vì vậy, chi phí thực tế có thể khác đáng kể.
+In reality, failures can hit timeouts longer than passes; job-level retries can rerun many tests that already passed. Thus, actual cost can differ substantially.
 
-Phân biệt:
+Distinguish:
 
-| Retry ở đâu | Có thể chạy lại |
+| Where Retry Happens | What Can Rerun |
 | --- | --- |
-| Test framework | Test hoặc cấu trúc do framework quy định |
-| Công cụ test optimization | Test case theo khả năng hỗ trợ |
-| CI job rerun | Các bước và tests thuộc job được chạy lại |
-| Pipeline rerun | Nhiều jobs và setup liên quan |
-| Lệnh thủ công | Phụ thuộc thao tác của người vận hành |
+| Test framework | Tests or structures governed by framework |
+| Test optimization tool | Test cases per supported capabilities |
+| CI job rerun | Steps and tests belonging to that job |
+| Pipeline rerun | Multiple jobs and associated setup |
+| Manual command | Depends on operator action |
 
-Nếu nhiều tầng retry cùng bật, tổng công việc có thể tăng theo cách khó thấy. Ghi cấu hình từng tầng trước khi phân tích “số lần test chạy”.
+If multiple retry layers are enabled simultaneously, total work can grow in hard-to-see ways. Document each layer's configuration before analyzing "test execution counts".
 
-Chỉ số final pass tăng sau khi thêm retry không tự chứng minh chất lượng test tăng. Đối chiếu first-attempt failure, số attempts, thời gian và hành vi được kiểm thử.
+A higher final pass metric after adding retries does not prove test quality improved. Cross-check first-attempt failures, attempt counts, timing, and tested behavior.
 
-## 17. Dùng Early Flake Detection để phát hiện sớm
+## 17. Use Early Flake Detection for Early Discovery
 
-Early Flake Detection chạy lại tests mới nhằm phát hiện bất ổn trước khi chúng vào default branch. Tính năng cần Test Optimization và cấu hình phù hợp ngôn ngữ/thư viện; có thể cấu hình ở phạm vi organization, repository hoặc test service theo hỗ trợ. [Early Flake Detection](https://docs.datadoghq.com/tests/flaky_tests/early_flake_detection/).
+Early Flake Detection reruns new tests to catch instability before they enter the default branch. The feature requires Test Optimization and language/library-compatible setup; it can be configured at the organization, repository, or test service level as supported. [Early Flake Detection](https://docs.datadoghq.com/tests/flaky_tests/early_flake_detection/).
 
-Khi dùng, xác định:
+When using it, verify:
 
-- Thế nào là “test mới” theo nhận diện thực tế.
-- Test name và tham số có ổn định không.
-- Mức hỗ trợ của framework.
-- Những attempts nào do cơ chế phát hiện tạo ra.
-- Ảnh hưởng tới thời gian job.
-- Cách xử lý khi test bị phát hiện bất ổn.
+- What counts as a "new test" under actual identification rules.
+- Whether test names and parameters are stable.
+- Framework support level.
+- Which attempts are generated by the detection mechanism.
+- Impact on job duration.
+- How to handle tests detected as unstable.
 
-Đổi tên một test có thể ảnh hưởng cách nối lịch sử. Khi refactor tên hoặc tham số hóa, giữ ghi chú về thay đổi định danh để người điều tra hiểu vì sao có một nhóm mới.
+Renaming a test can affect history linking. When refactoring names or parameterization, keep notes on identity changes so investigators understand why a new group appeared.
 
-Nếu một test không bộc lộ lỗi trong các lần chạy phát hiện sớm, không suy ra test tuyệt đối ổn định. Một số vấn đề chỉ xuất hiện theo tải, thứ tự hoặc dependency hiếm gặp.
+If a test shows no errors during early detection runs, do not infer the test is absolutely stable. Some issues only emerge under load, specific ordering, or rare dependencies.
 
-Tính năng phát hiện sớm giúp tăng cơ hội tìm lỗi; quy trình sửa vẫn cần bằng chứng về cơ chế và xác nhận sau sửa.
+Early detection improves chances of finding issues; fixing still requires evidence of the mechanism and post-fix verification.
 
-## 18. Dùng Auto Test Retries như biện pháp có mục tiêu
+## 18. Use Auto Test Retries as a Targeted Measure
 
-Auto Test Retries của Datadog chạy lại test fail tới giới hạn hoặc tới khi pass, nhằm giảm build thất bại do flaky tests. Setup và cấu hình phụ thuộc ngôn ngữ, phiên bản và framework. [Auto Test Retries](https://docs.datadoghq.com/tests/flaky_tests/auto_test_retries/).
+Datadog Auto Test Retries reruns failing tests up to a limit or until passing, reducing build failures caused by flaky tests. Setup and configuration depend on language, version, and framework. [Auto Test Retries](https://docs.datadoghq.com/tests/flaky_tests/auto_test_retries/).
 
-Trước khi bật hoặc đổi chính sách:
+Before enabling or changing policy:
 
-1. Chọn phạm vi test service/repository.
-2. Hiểu retry hiện có trong framework và CI.
-3. Xác định giới hạn attempts.
-4. Theo dõi first-attempt failure riêng.
-5. Kiểm tra test có side effect cần isolation không.
-6. Xác định ai chịu trách nhiệm sửa test.
-7. Đo thời gian và công việc tăng thêm.
+1. Select repository/test service scope.
+2. Understand existing retries in the framework and CI.
+3. Define attempt limits.
+4. Track first-attempt failures separately.
+5. Check whether tests have side effects needing isolation.
+6. Identify who is responsible for fixing tests.
+7. Measure added time and extra work.
 
-Không coi retry là một bản sửa. Nếu race condition hoặc dữ liệu dùng chung vẫn còn, test có thể tiếp tục bất ổn và làm mất khả năng phát hiện regression.
+Do not treat retries as a fix. If race conditions or shared data remain, tests can keep flapping and lose the ability to detect regressions.
 
-Nếu test kiểm tra giao dịch có tác dụng phụ, mỗi attempt cần có ngữ cảnh dữ liệu phù hợp. Việc retry mà không hiểu state có thể tạo ra kết quả khó diễn giải hoặc làm lần chạy sau phụ thuộc lần trước.
+If a test checks transactions with side effects, each attempt needs clean data context. Retrying without understanding state can yield hard-to-interpret results or make later attempts depend on earlier ones.
 
-Một chính sách có thể nói:
+A team policy might state:
 
-> Retry có giới hạn để giảm tác động tạm thời; mọi test đã xác định bất ổn vẫn có owner và việc sửa. Dashboard giữ riêng lỗi lần đầu và kết quả cuối.
+> Bounded retries reduce temporary disruption; every test identified as unstable still has an owner and a fix task. Dashboards keep first-attempt failures and final outcomes separate.
 
-Đó là quy ước của đội, không phải một mặc định tự được áp dụng khi bật tính năng.
+That is a team convention, not a default automatically enforced when turning on the feature.
 
-## 19. Phân biệt quarantine, disable và fixed
+## 19. Distinguish Quarantine, Disable, and Fixed
 
-Flaky Management của Datadog có các trạng thái Active, Quarantined, Disabled và Fixed. Quarantined giữ test chạy nhưng failure không làm hỏng trạng thái CI; Disabled bỏ qua test. Các thao tác trạng thái có yêu cầu tương thích thư viện theo ngôn ngữ. [Flaky Management](https://docs.datadoghq.com/tests/flaky_management/).
+Datadog Flaky Management includes Active, Quarantined, Disabled, and Fixed states. Quarantined keeps the test running without failures breaking CI status; Disabled skips the test. State transitions have language library compatibility requirements. [Flaky Management](https://docs.datadoghq.com/tests/flaky_management/).
 
-Ba quyết định có ý nghĩa khác nhau:
+Three decisions carry different meanings:
 
-| Quyết định | Mục đích | Điều cần theo dõi |
+| Decision | Purpose | What to Monitor |
 | --- | --- | --- |
-| Quarantine | Giảm việc test không ổn định chặn pipeline | Test vẫn còn chạy, lỗi và độ bao phủ còn giá trị gì? |
-| Disable | Tạm hoặc lâu dài không thực thi test | Khoảng trống kiểm thử được bù thế nào? |
-| Fixed | Ghi nhận vấn đề đã được xử lý theo tiêu chí | Có bằng chứng trước/sau và tái diễn không? |
+| Quarantine | Reduce unstable tests blocking pipelines | Test still runs; what value do failures and coverage still offer? |
+| Disable | Temporarily or permanently skip executing the test | How is the coverage gap compensated? |
+| Fixed | Record issue resolved per criteria | Is there before/after evidence and recurrence tracking? |
 
-Nếu đội quyết định quarantine, ghi rõ:
+If the team decides to quarantine, record clearly:
 
 ```text
-Test và cấu hình:
-Bằng chứng bất ổn:
-Hành vi được bảo vệ:
-Lý do giảm tác động:
+Test and configuration:
+Evidence of instability:
+Behavior protected:
+Reason for reducing impact:
 Owner:
-Việc sửa:
-Thời điểm xem lại:
-Điều kiện đưa trở lại vai trò chặn CI:
+Fix task:
+Review date:
+Criteria to restore CI-blocking role:
 ```
 
-Quarantine không nên khiến test biến mất khỏi mọi báo cáo. Nếu không còn ai xem lỗi của nó, cơ chế này dễ trở thành bỏ kiểm thử ngầm.
+Quarantining should not make a test disappear from all reports. If nobody watches its failures anymore, this mechanism easily turns into silent test abandonment.
 
-Disable cũng không tạo bằng chứng đã sửa. Một test không chạy sẽ không cung cấp quan sát pass/fail mới. Không dùng “không còn fail sau disable” làm tiêu chí thành công.
+Disabling also produces no evidence of a fix. A test that does not run provides no fresh pass/fail observations. Do not use "no more failures after disabling" as a success criterion.
 
-## 20. Sửa nguyên nhân với tiêu chí giữ nguyên ý nghĩa kiểm thử
+## 20. Fix Root Causes While Preserving Test Meaning
 
-Một số hướng sửa thường gặp:
+Common fix directions:
 
-| Bằng chứng nguyên nhân | Hướng sửa có thể phù hợp |
+| Cause Evidence | Potentially Suitable Fix Direction |
 | --- | --- |
-| Chờ thời gian cố định | Chờ điều kiện đúng với deadline có ý nghĩa |
-| Dữ liệu dùng chung | Fixture riêng và reset xác định |
-| Thứ tự collection không được bảo đảm | Assertion phản ánh đúng quy ước thứ tự hoặc tập giá trị |
-| Thời gian/múi giờ | Clock được kiểm soát và kỳ vọng rõ |
-| Random input không tái hiện | Ghi seed và bảo đảm dữ liệu hợp lệ theo test |
-| Dependency ngoài không ổn định | Chọn lớp test và dependency strategy phù hợp |
-| Rò rỉ resource | Dọn tài nguyên và xác nhận vòng đời |
-| Race condition thực trong ứng dụng | Sửa đồng bộ hoặc mô hình state của ứng dụng |
+| Fixed time wait | Wait for exact condition with meaningful deadline |
+| Shared data | Isolated fixtures and deterministic resets |
+| Un-guaranteed collection order | Assertions reflecting actual ordering contract or set equality |
+| Time/timezone | Controlled clock and explicit expectations |
+| Non-reproducible random input | Record seed and ensure test-valid data |
+| Unstable external dependency | Choose right test layer and dependency strategy |
+| Resource leak | Clean up resources and verify lifecycle |
+| Real race condition in application | Fix synchronization or application state model |
 
-Bảng là hướng phân tích, không phải quy tắc sửa tự động. Một assertion so thứ tự có thể hoàn toàn đúng nếu sản phẩm cam kết thứ tự đó. Sửa thành so tập hợp trong trường hợp này sẽ làm mất kiểm tra cần thiết.
+This table is an analysis guide, not automatic fix rules. An order-sensitive assertion can be completely right if the product guarantees that order. Changing it to set comparison in that case would drop a required check.
 
-Tương tự, thay một dependency thật bằng mock có thể phù hợp unit test nhưng làm mất giá trị của integration test nếu mục tiêu vốn là kiểm tra giao tiếp thật.
+Similarly, replacing a real dependency with a mock may fit a unit test yet defeat the value of an integration test whose goal is testing real communication.
 
-Trước khi sửa, viết:
+Before editing, write down:
 
 ```text
-Hành vi mà test cần bảo vệ:
-Điều kiện làm test fail hiện tại:
-Phần nào là sai giả định:
-Thay đổi dự kiến:
-Điều gì vẫn phải fail nếu ứng dụng có regression:
+Behavior the test must protect:
+Condition causing test failure currently:
+Which assumption is wrong:
+Planned change:
+What must still fail if the application has a regression:
 ```
 
-Câu cuối giúp tránh cách “sửa” bằng xóa assertion, bỏ test hoặc tăng timeout vô hạn.
+The last line prevents "fixing" by deleting assertions, dropping the test, or raising timeouts indefinitely.
 
-## 21. Giảm thời gian mà không che vấn đề ổn định
+## 21. Reduce Time Without Masking Stability Issues
 
-Các hướng tối ưu cần được kiểm chứng:
+Optimization directions to verify:
 
-- Giảm setup lặp lại khi vẫn giữ isolation.
-- Phân bố shard theo workload thực thay vì chỉ số test.
-- Loại bỏ chờ cố định không có ý nghĩa.
-- Tạo dữ liệu thử nhỏ nhưng vẫn bao phủ điều kiện cần kiểm tra.
-- Kiểm tra cache đúng mục tiêu.
-- Tách loại test để phản hồi phù hợp quy trình.
-- Xử lý dependency hoặc runner bottleneck đã xác nhận.
+- Reduce repeated setup while preserving isolation.
+- Balance shards by actual workload rather than test count alone.
+- Remove meaningless fixed sleeps.
+- Create small test data that still covers boundary conditions.
+- Verify targeted caching.
+- Split test types so feedback fits workflow stages.
+- Address confirmed dependency or runner bottlenecks.
 
-Không tăng parallelism vô hạn. Nếu nhiều test dùng chung database, thêm worker có thể tăng lock contention, timeout và flakiness.
+Do not increase parallelism unboundedly. If multiple tests share a database, adding workers can increase lock contention, timeouts, and flakiness.
 
-Không giảm thời gian bằng cách bỏ các trường hợp biên quan trọng mà không có quyết định rõ về độ bao phủ. Mục tiêu là phản hồi nhanh hơn với khả năng phát hiện lỗi vẫn phù hợp.
+Do not save time by dropping important edge cases without an explicit coverage decision. The goal is faster feedback while maintaining appropriate bug-detection capability.
 
-Khi đổi fixture dùng chung để tiết kiệm setup, kiểm tra nguy cơ order dependency mới. Một tối ưu thời gian có thể tạo ra loại flaky test mà trước đó chưa có.
+When switching to shared fixtures to save setup time, check for new order dependency risks. A speed optimization can introduce a new kind of flaky test that did not exist before.
 
-Đo cả hai trục sau thay đổi:
+Measure both axes after changes:
 
 ```text
-Độ tin cậy:
-first-attempt failure, lỗi theo cấu hình, kết quả tái hiện.
+Reliability:
+first-attempt failures, failures by configuration, reproducibility.
 
-Hiệu năng:
-test duration, job wall-clock, critical path và tổng công việc.
+Performance:
+test duration, job wall-clock, critical path, and total work.
 ```
 
-## 22. Xác minh bản sửa với bằng chứng trước và sau
+## 22. Verify Fixes with Before-and-After Evidence
 
-Một kế hoạch xác minh nên giữ:
+A verification plan should retain:
 
-1. Commit trước và sau.
-2. Test identity/cấu hình tương ứng.
-3. Mẫu pass/fail trước sửa.
-4. Cơ chế đã được tái hiện hoặc bằng chứng mạnh nhất.
-5. Số lần chạy sau sửa và điều kiện chạy.
-6. Trạng thái retry và quarantine.
-7. Duration và tác động pipeline.
-8. Kiểm tra hành vi được bảo vệ vẫn có ý nghĩa.
+1. Before and after commits.
+2. Corresponding test identity/configuration.
+3. Pass/fail pattern before the fix.
+4. Reproduced mechanism or strongest evidence.
+5. Run count after the fix and execution conditions.
+6. Retry and quarantine status.
+7. Duration and pipeline impact.
+8. Confirmation that protected behavior remains meaningful.
 
-Ví dụ:
+Example:
 
 ```text
-Trước:
-Test fail khi hoàn tất tác vụ vượt 500 ms.
-Có fail→pass trên cùng commit.
-Một số attempts fail do kiểm tra trước khi trạng thái hoàn tất.
+Before:
+Test fails when task completion exceeds 500 ms.
+Fail→pass observed on same commit.
+Several attempts fail by checking before completion state.
 
-Thay đổi:
-Chờ đúng điều kiện với deadline theo yêu cầu kiểm thử.
-Dữ liệu mỗi test được tách riêng.
-Giữ assertion về kết quả cuối.
+Change:
+Wait on exact condition with deadline per test requirement.
+Isolate data per test.
+Preserve assertion on final outcome.
 
-Sau:
-Ghi số lần chạy ở cấu hình đã chọn.
-Ghi first-attempt failures, attempts bổ sung và duration.
-Kiểm tra lại trong toàn suite và mức parallelism có liên quan.
+After:
+Record run count in selected configuration.
+Record first-attempt failures, extra attempts, and duration.
+Retest inside full suite at relevant parallelism level.
 ```
 
-Không chỉ chạy riêng một test rồi kết luận đã sửa order dependency. Nếu nguyên nhân xuất hiện khi chạy cùng suite, xác minh trong bối cảnh đó.
+Do not run a test in isolation once and conclude an order dependency is fixed. If the cause appears when running with the suite, verify within that context.
 
-Cũng không chỉ xem final pass khi retry vẫn bật. Cần biết lần đầu có còn fail và kết quả được cứu nhờ retry hay không.
+Nor should you inspect only final pass while retries remain active. You need to know whether the first attempt still fails and gets rescued by retries.
 
-## 23. Diễn giải “không còn lỗi” theo lượng dữ liệu
+## 23. Interpret "No More Failures" by Data Volume
 
-Không có số lần chạy hữu hạn nào chứng minh test tuyệt đối không bao giờ flaky. Mục tiêu là có bằng chứng phù hợp cơ chế và mức rủi ro.
+No finite number of runs proves a test is absolutely never flaky. The goal is having evidence suited to the mechanism and risk level.
 
-Minh họa toán học: nếu giả định mỗi lần chạy độc lập có xác suất fail 5%, xác suất không thấy fail trong 30 lần là:
+Mathematical illustration: assuming each run independently has a 5% failure probability, the probability of seeing zero failures across 30 runs is:
 
 ```text
-(1 − 0,05)^30 ≈ 21,5%
+(1 − 0.05)^30 ≈ 21.5%
 ```
 
-Đây là ví dụ về giới hạn mẫu, không phải ước lượng xác suất lỗi thật của một test.
+This illustrates sample size limits, not an estimate of a real test's failure probability.
 
-Nếu 30 lần sau sửa đều pass, có thể ghi:
+If 30 post-fix runs all pass, you can state:
 
-> Chưa thấy failure trong 30 lần chạy ở cấu hình được nêu. Giả thuyết chờ bất đồng bộ đã được xử lý và đã kiểm tra lại trong suite; tiếp tục theo dõi các điều kiện chưa bao phủ.
+> No failures observed across 30 runs in the stated configuration. Async wait hypothesis has been addressed and retested within the suite; continuing to monitor uncovered conditions.
 
-Câu này mạnh hơn một lời hứa tuyệt đối vì nó cho biết điều đã kiểm tra.
+This statement is stronger than an absolute promise because it tells what was checked.
 
-Giá trị của bản sửa còn đến từ việc cơ chế đã được hiểu và assertion vẫn bảo vệ đúng hành vi. Nhiều lần chạy may mắn không thay thế cho một giải thích nguyên nhân có thể kiểm chứng.
+The value of a fix also comes from understanding the mechanism and keeping assertions protecting the right behavior. Many lucky runs do not replace a verifiable root-cause explanation.
 
-## 24. Theo dõi xu hướng để giữ niềm tin vào CI
+## 24. Track Trends to Maintain Confidence in CI
 
-Một bộ báo cáo của đội có thể gồm:
+A team reporting set can include:
 
-| Nhóm | Chỉ số gợi ý |
+| Group | Suggested Metrics |
 | --- | --- |
-| Độ ổn định | First-attempt failure, test có pass/fail cùng commit |
-| Kết quả cuối | Final failure theo chính sách retry |
-| Công việc bổ sung | Attempts và thời gian retry |
-| Hiệu năng | Median/tail duration, job trên critical path |
-| Quản lý | Test có owner, trạng thái và thời điểm xem lại |
-| Khắc phục | Thời gian từ phát hiện đến sửa được xác nhận |
-| Độ bao phủ | Test bị quarantine/disable và hành vi liên quan |
+| Stability | First-attempt failures, tests with pass/fail on same commit |
+| Final outcome | Final failures under retry policy |
+| Extra work | Retries and retry duration |
+| Performance | Median/tail duration, jobs on critical path |
+| Governance | Tests with owners, states, and review timestamps |
+| Remediation | Time from detection to verified fix |
+| Coverage | Quarantined/disabled tests and affected behaviors |
 
-Các chỉ số là đề xuất phân tích; sử dụng trường và dữ liệu thực tế để triển khai.
+Metrics are analytical suggestions; use actual fields and data for implementation.
 
-Chọn tag có mục đích như repository, test service, cấu hình hoặc team. Không thêm log lỗi đầy đủ hay dữ liệu khách hàng vào tag để tìm kiếm cho tiện.
+Choose purposeful tags like repository, test service, configuration, or team. Do not put full error logs or customer data into tags just for search convenience.
 
-Nếu chỉ số flaky giảm vì tests bị disable hoặc dữ liệu ngừng gửi, đó không phải cải thiện độ tin cậy đã xác minh. Cần xem số tests được chạy, dữ liệu mới và thay đổi chính sách cùng lúc.
+If flaky counts drop because tests were disabled or data stopped arriving, that is not a verified reliability improvement. Inspect executed test counts, data freshness, and policy changes together.
 
-Nếu thời gian pipeline giảm nhờ bỏ retry trong khi final failure tăng, đội cần đánh giá tradeoff dựa trên hành vi thực tế, không chỉ một biểu đồ duration.
+If pipeline duration drops by removing retries while final failures rise, the team must weigh trade-offs based on real behavior, not just a duration chart.
 
-## 25. Tình huống tổng hợp: test vừa flaky vừa kéo dài PR
+## 25. Comprehensive Scenario: A Test That Is Both Flaky and Slows PRs
 
-Một đội có pipeline theo sơ đồ ở trên. Integration tests mất mười phút và nằm trên critical path. Test `completes_order_after_inventory_event` có nhiều attempts fail→pass.
+A team has a pipeline matching the diagram above. Integration tests takes ten minutes and sits on the critical path. Test `completes_order_after_inventory_event` has multiple fail→pass attempts.
 
-Hồ sơ điều tra giả định:
+Hypothetical investigation profile:
 
-| Quan sát | Cách diễn giải ban đầu |
+| Observation | Initial Interpretation |
 | --- | --- |
-| Lỗi thường chạm deadline chờ ngắn | Có thể kiểm tra trạng thái quá sớm |
-| Run riêng ít lỗi hơn run cả suite | Cần xem tải và state dùng chung |
-| Retry làm final failure thấp | Chưa giải quyết lỗi lần đầu |
-| Fixture cùng một tài khoản | Có khả năng giao thoa giữa tests |
-| Job chặn Package | Cải thiện ở đây có thể giảm thời gian phản hồi |
+| Failures often hit a short wait deadline | May be checking status too early |
+| Isolated runs fail less than full suite runs | Check load and shared state |
+| Retries keep final failures low | First-attempt errors remain unsolved |
+| Fixtures share one account | Possible cross-test interference |
+| Job blocks Package | Improvements here can reduce feedback time |
 
-Đội kiểm tra thêm và xác nhận test vừa dùng delay cố định vừa chia sẻ dữ liệu. Thay đổi được chọn là tách dữ liệu và chờ đúng điều kiện với deadline có ý nghĩa.
+The team investigates further and confirms the test both used a fixed delay and shared data. The chosen change isolates data and waits for the exact condition with a meaningful deadline.
 
-Kết quả cần đo sau sửa:
+Post-fix measurements to collect:
 
-- Lỗi lần đầu có giảm không?
-- Có còn fail theo thứ tự hoặc parallelism không?
-- Số attempts bổ sung có giảm không?
-- Duration của test và job có thay đổi thế nào?
-- Critical path mới thuộc job nào?
-- Assertion có còn bắt được trường hợp tác vụ không hoàn tất không?
+- Did first-attempt failures decrease?
+- Do ordering or parallelism failures still occur?
+- Did extra attempts decrease?
+- How did test and job durations change?
+- Which job is on the new critical path?
+- Does the assertion still catch incomplete tasks?
 
-Không ghi “đã sửa flaky” chỉ vì pipeline đầu tiên sau thay đổi xanh. Ghi kết quả thực tế cùng phạm vi đã kiểm tra.
+Do not mark "flakiness fixed" simply because the first pipeline after the change is green. Record actual results alongside the verified scope.
 
-Nếu job giảm còn bảy phút, pipeline trong mô hình giảm từ 13 xuống mười phút. Nếu queue time ở CI vẫn tăng, thời gian phản hồi người dùng có thể cải thiện ít hơn ba phút; cần đối chiếu thời gian đầu-cuối ngoài mô hình thực thi.
+If the job drops to seven minutes, the model pipeline drops from 13 to ten minutes. If CI queue time still rises, developer feedback time may improve by less than three minutes; verify end-to-end timing outside the execution model.
 
-## 26. Bài thực hành trên dữ liệu có sẵn
+## 26. Exercise on Available Data
 
-Không cần tạo sự cố sản xuất hoặc làm test ngẫu nhiên chỉ để có nhãn flaky. Có thể dùng dữ liệu lịch sử hoặc repository học tập được phép sử dụng.
+You do not need to create a production outage or make tests random just to get a flaky tag. Use historical data or a permitted learning repository.
 
-### Bước 1: Chọn phạm vi
+### Step 1: Choose Scope
 
-Ghi repository, test service, commit/branch và cấu hình cần phân tích. Xác nhận có test-level data.
+Record repository, test service, commit/branch, and configuration to analyze. Confirm test-level data exists.
 
-### Bước 2: Chọn hai ứng viên
+### Step 2: Pick Two Candidates
 
-Một test nghi flaky và một test hoặc nhóm chậm. Chúng có thể là cùng một đối tượng.
+One suspected flaky test and one slow test or group. They may be the same target.
 
-### Bước 3: Lập chuỗi attempts
+### Step 3: Build Attempt Sequences
 
-Liệt kê kết quả đầu, retry và kết quả cuối. Ghi rõ đơn vị đếm và nguồn tạo retry.
+List initial outcomes, retries, and final outcomes. Note counting units and retry sources.
 
-### Bước 4: So cặp pass/fail
+### Step 4: Compare Pass/Fail Pairs
 
-Chọn cùng commit và cấu hình phù hợp. Đối chiếu assertion, duration, log, dependency, runner và dữ liệu.
+Pick the same commit and appropriate configuration. Cross-check assertions, durations, logs, dependencies, runners, and data.
 
-### Bước 5: Tìm tác động thời gian
+### Step 5: Find Time Impact
 
-Tìm job chứa test và quan hệ phụ thuộc. Xác định critical path nếu dữ liệu hỗ trợ hoặc vẽ đồ thị đơn giản từ pipeline nguồn.
+Locate the job containing the test and dependency relationships. Identify the critical path if supported, or sketch a simple graph from the source pipeline.
 
-### Bước 6: Đặt giả thuyết và bước phân biệt
+### Step 6: Formulate Hypotheses and Distinguishing Steps
 
-Ví dụ: delay cố định, order dependency, tài nguyên hoặc regression thật. Với mỗi giả thuyết, nêu quan sát có thể làm nó mạnh lên hoặc yếu đi.
+Examples: fixed delay, order dependency, resources, or real regression. For each hypothesis, note observations that strengthen or weaken it.
 
-### Bước 7: Đề xuất xử lý
+### Step 7: Propose Actions
 
-Tách biện pháp tạm thời như retry/quarantine với bản sửa nguyên nhân. Ghi tác động tới độ bao phủ và thời gian.
+Separate temporary mitigations like retries/quarantine from root-cause fixes. Document impact on coverage and timing.
 
-### Bước 8: Viết kế hoạch xác minh
+### Step 8: Write a Verification Plan
 
-Nêu số liệu cần so, cấu hình phải giữ, ngữ cảnh suite và tiêu chí assertion còn hiệu lực. Nếu chưa sửa mã, kết quả bài thực hành vẫn có thể là hồ sơ đủ rõ để chủ sở hữu tiếp tục.
+Specify metrics to compare, configurations to keep constant, suite context, and criteria showing assertions stay valid. Even without editing code, the exercise deliverable can be a clear profile ready for the owner to continue.
 
-Sản phẩm gồm bảng attempts, cặp bằng chứng pass/fail, sơ đồ pipeline, thứ tự ưu tiên và kế hoạch xác minh.
+Deliverables include the attempts table, pass/fail evidence pair, pipeline diagram, priority order, and verification plan.
 
-## 27. Các bẫy cần tránh khi kết luận
+## 27. Pitfalls to Avoid When Concluding
 
-| Cách kết luận | Điều cần sửa |
+| Conclusion | Correction Needed |
 | --- | --- |
-| “Chạy lại pass nên lỗi không quan trọng” | Có bất ổn cần tìm cơ chế; có thể là lỗi ứng dụng thật |
-| “Known flaky thì mọi fail đều bỏ qua được” | Test vẫn có thể bắt regression mới |
-| “Cùng tên là cùng test” | Kiểm tra suite, tham số và cấu hình |
-| “Flaky nghĩa là code test sai” | Xem cả ứng dụng, dependency và môi trường |
-| “Test lâu nhất phải sửa đầu tiên” | Xem tần suất, critical path và mục tiêu tối ưu |
-| “Cộng mọi test duration là thời gian pipeline” | Xét parallelism, setup, queue và phụ thuộc |
-| “Retry giảm failure rate nên test tốt hơn” | Giữ chỉ số lỗi lần đầu và công việc bổ sung |
-| “Quarantine là đã sửa” | Đây là thay đổi vai trò chặn CI, cần owner và việc sửa |
-| “Disable xong không còn lỗi” | Test không chạy thì thiếu bằng chứng mới |
-| “Tăng sleep/timeout là đủ” | Giữ yêu cầu hiệu năng và điều kiện hoàn tất có ý nghĩa |
-| “Một lần chạy riêng đủ xác nhận” | Kiểm tra bối cảnh gây lỗi như suite và song song |
-| “Không thấy flaky mới là CI đáng tin” | Xác nhận độ bao phủ và dữ liệu vẫn được thu |
+| "Rerun passed so the error doesn't matter" | Instability needs a root mechanism; it could be a real app bug |
+| "Known flaky means every failure can be ignored" | The test can still catch new regressions |
+| "Same name means same test" | Check suite, parameters, and configuration |
+| "Flaky means bad test code" | Also inspect app, dependencies, and environment |
+| "Longest test must be fixed first" | Consider frequency, critical path, and optimization goal |
+| "Sum of test durations equals pipeline time" | Account for parallelism, setup, queue, and dependencies |
+| "Retries lowered failure rate so tests improved" | Keep first-attempt failures and extra work visible |
+| "Quarantine means fixed" | It only changes CI-blocking role; owner and fix still required |
+| "Disabled so no more errors" | An unexecuted test yields no fresh evidence |
+| "Increasing sleep/timeout is enough" | Keep meaningful performance and completion criteria |
+| "One isolated run is enough verification" | Test in the failure-inducing context like suite and parallelism |
+| "No new flaky tags means CI is trustworthy" | Verify coverage and confirm data is still collected |
 
-Một quy trình tốt giúp đội đọc đúng kết quả kiểm thử: biết thất bại nào ổn định, bất ổn nào còn tồn tại và phần thời gian nào thực sự chặn phản hồi. Datadog cung cấp dữ liệu để tìm và theo dõi vấn đề; việc xác nhận nguyên nhân, giữ ý nghĩa kiểm thử và đo tác động sau sửa làm cho dữ liệu đó trở thành quyết định có căn cứ.
+A sound process helps teams read test results accurately: knowing which failures are deterministic, which instabilities remain, and which time intervals actually block feedback. Datadog supplies data to locate and track issues; confirming root causes, preserving test meaning, and measuring post-fix impact turn that data into evidence-based decisions.

@@ -1,43 +1,43 @@
-# Lựa chọn Gauge cho độ sâu hàng đợi, số kết nối hoặc tác vụ đang chạy
+# Choosing Gauge for Queue Depth, Connection Counts, or Running Tasks
 
-Gauge phù hợp khi cần quan sát một giá trị trạng thái có thể tăng hoặc giảm theo thời gian. Trong ứng dụng Java, các ví dụ thường gặp là số phần tử đang chờ trong hàng đợi, số kết nối đang được sử dụng trong connection pool hoặc số tác vụ đang chạy đồng thời.
+A Gauge is suitable when you need to observe a state value that can increase or decrease over time. In Java applications, common examples are the number of items waiting in a queue, the number of connections currently in use in a connection pool, or the number of concurrently running tasks.
 
-Gauge cho biết giá trị hiện tại tại thời điểm registry thu thập hoặc xuất metrics. Nó không lưu lại mọi lần giá trị thay đổi. Vì vậy, cần chọn một đối tượng trạng thái có vòng đời phù hợp, bảo đảm đối tượng còn được tham chiếu và cung cấp cách đọc giá trị an toàn. Gauge hữu ích để nhìn thấy mức tải tức thời; Counter và Timer phù hợp hơn khi cần đếm sự kiện hoặc đo thời gian đã xảy ra.
+A Gauge shows the current value at the time the registry collects or exports metrics. It does not record every time the value changes. Therefore, you need to choose a state object with an appropriate lifecycle, ensure the object remains referenced, and provide a safe way to read the value. A Gauge is useful for seeing instantaneous load; Counter and Timer are better suited when you need to count events or measure elapsed time.
 
-## 1. Gauge đo trạng thái hiện tại
+## 1. A Gauge Measures Current State
 
-Gauge là meter dùng để quan sát một giá trị có thể tăng hoặc giảm. Ví dụ:
+A Gauge is a meter used to observe a value that can rise or fall. Examples:
 
-- Độ sâu hàng đợi: số phần tử đang chờ được xử lý.
-- Kết nối đang hoạt động: số kết nối hiện đang được mượn hoặc sử dụng.
-- Tác vụ đang chạy: số công việc đã bắt đầu nhưng chưa hoàn tất.
-- Bộ nhớ đang được sử dụng hoặc số phiên đang mở, nếu nguồn dữ liệu cung cấp giá trị trạng thái phù hợp.
+- Queue depth: the number of items waiting to be processed.
+- Active connections: the number of connections currently borrowed or in use.
+- Running tasks: the number of jobs that have started but not yet finished.
+- Memory currently in use or open session counts, if the data source provides an appropriate state value.
 
 ~~~mermaid
 flowchart LR
-    A["Trạng thái trong ứng dụng"] --> B["Gauge"]
+    A["State in application"] --> B["Gauge"]
     B --> C["MeterRegistry"]
-    C --> D["Thu thập / export"]
-    D --> E["Backend metrics"]
-    E --> F["Dashboard và cảnh báo"]
+    C --> D["Collection / export"]
+    D --> E["Metrics backend"]
+    E --> F["Dashboards and alerts"]
 ~~~
 
-Giả sử queue có 12 phần tử ở lần thu thập thứ nhất, 7 phần tử ở lần thứ hai và 20 phần tử ở lần thứ ba. Gauge xuất các giá trị hiện tại tương ứng với những thời điểm đó. Nó không tự lưu lại toàn bộ quá trình queue đã tăng từ 7 lên 20 qua những thao tác enqueue/dequeue nào.
+Suppose a queue has 12 items on the first collection, 7 items on the second, and 20 items on the third. The Gauge exports the current values corresponding to those moments. It does not automatically record the entire history of how the queue grew from 7 to 20 across individual enqueue/dequeue operations.
 
-| Câu hỏi vận hành | Meter phù hợp |
+| Operational question | Appropriate meter |
 | --- | --- |
-| Hiện tại có bao nhiêu phần tử đang chờ? | Gauge |
-| Hiện tại có bao nhiêu kết nối đang được sử dụng? | Gauge |
-| Hiện tại có bao nhiêu tác vụ chưa hoàn tất? | Gauge |
-| Có bao nhiêu tác vụ đã hoàn tất từ khi tiến trình chạy? | Counter |
-| Mỗi tác vụ mất bao lâu? | Timer |
-| Kích thước payload của các tác vụ có phân phối ra sao? | DistributionSummary |
+| How many items are currently waiting? | Gauge |
+| How many connections are currently in use? | Gauge |
+| How many tasks are currently incomplete? | Gauge |
+| How many tasks have completed since the process started? | Counter |
+| How long does each task take? | Timer |
+| How are task payload sizes distributed? | DistributionSummary |
 
-Không dùng Gauge để thay thế Counter cho số sự kiện tích lũy. Một giá trị tăng đơn điệu như tổng số đơn đã tạo thường được biểu diễn bằng Counter; số đơn đang nằm trong hàng đợi hoặc số đơn đang xử lý mới là trạng thái phù hợp với Gauge.
+Do not use a Gauge to replace a Counter for cumulative event counts. A monotonically increasing value like total orders created is typically represented with a Counter; orders currently in the queue or orders currently being processed represent state appropriate for a Gauge.
 
-## 2. Đăng ký Gauge bằng Gauge.builder
+## 2. Registering a Gauge with Gauge.builder
 
-API phổ biến là Gauge.builder(name, stateObject, valueFunction). Hàm valueFunction đọc giá trị từ stateObject khi registry cần thu thập số đo.
+The common API is `Gauge.builder(name, stateObject, valueFunction)`. The `valueFunction` reads a value from `stateObject` when the registry needs to collect measurements.
 
 ~~~java
 import io.micrometer.core.instrument.Gauge;
@@ -58,27 +58,27 @@ public class QueueMetrics {
         this.queue = queue;
 
         Gauge.builder("jobs.queue.depth", queue, BlockingQueue::size)
-            .description("Số công việc hiện đang chờ trong hàng đợi")
+            .description("Number of jobs currently waiting in the queue")
             .tag("queue", "default")
             .register(registry);
     }
 }
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- queue là đối tượng đang giữ trạng thái thực tế.
-- BlockingQueue::size là hàm đọc số phần tử tại thời điểm thu thập.
-- jobs.queue.depth là tên meter thể hiện độ sâu hàng đợi.
-- tag queue=default giúp nhận diện hàng đợi trong ứng dụng.
+- `queue` is the object holding the actual state.
+- `BlockingQueue::size` is the function that reads the element count at collection time.
+- `jobs.queue.depth` is the meter name representing queue depth.
+- The tag `queue=default` helps identify the queue in the application.
 
-Gauge không sao chép giá trị size vào một bộ đếm riêng. Nó giữ liên kết tới đối tượng được quan sát và gọi hàm đọc khi cần lấy giá trị. Vì vậy, đối tượng được đo phải có vòng đời đủ dài để Gauge tiếp tục truy cập.
+The Gauge does not copy the `size` value into a separate counter. It keeps a link to the observed object and invokes the reader function when a value is needed. Therefore, the measured object must have a sufficiently long lifecycle so the Gauge can continue accessing it.
 
-Nếu queue là bean do Spring quản lý và được giữ trong field của component, vòng đời này thường phù hợp với vòng đời ứng dụng. Không đăng ký Gauge với một queue tạm chỉ tồn tại trong biến cục bộ rồi để biến đó hết phạm vi sau khi khởi tạo.
+If `queue` is a Spring-managed bean and stored in a component field, this lifecycle usually aligns with the application lifecycle. Do not register a Gauge with a temporary queue that only exists in a local variable and goes out of scope after initialization.
 
-## 3. Chọn Gauge cho độ sâu hàng đợi
+## 3. Choosing Gauge for Queue Depth
 
-Queue depth cho biết lượng công việc đang chờ, giúp phát hiện worker xử lý chậm hoặc tốc độ tiếp nhận lớn hơn tốc độ tiêu thụ. Một ví dụ với queue có giới hạn:
+Queue depth shows the amount of pending work, helping detect slow workers or an ingestion rate higher than the consumption rate. An example with a bounded queue:
 
 ~~~java
 import io.micrometer.core.instrument.Gauge;
@@ -96,7 +96,7 @@ public class JobQueue {
 
     public JobQueue(MeterRegistry registry) {
         Gauge.builder("jobs.queue.depth", queue, BlockingQueue::size)
-            .description("Số công việc đang chờ")
+            .description("Number of jobs waiting")
             .tag("queue", "email")
             .register(registry);
     }
@@ -111,33 +111,33 @@ public class JobQueue {
 }
 ~~~
 
-Khi worker lấy một phần tử bằng poll(), độ sâu queue giảm. Khi submit thêm phần tử thành công, độ sâu tăng. Gauge đọc trạng thái đó tại thời điểm thu thập mà không cần gọi increment hoặc decrement trong từng thao tác.
+When a worker retrieves an item with `poll()`, queue depth decreases. When `submit` successfully adds an item, depth increases. The Gauge reads that state at collection time without needing to call increment or decrement in each operation.
 
-### Diễn giải queue depth
+### Interpreting Queue Depth
 
-Queue depth cần được đọc cùng với giới hạn queue và tốc độ xử lý:
+Queue depth should be read alongside queue capacity and processing rate:
 
-- Queue nhỏ và ổn định có thể là trạng thái bình thường.
-- Queue tăng liên tục có thể cho thấy worker thiếu năng lực hoặc phụ thuộc phía sau đang chậm.
-- Queue thường xuyên gần giới hạn có thể dẫn đến từ chối công việc hoặc backpressure.
-- Queue bằng 0 không nhất thiết có nghĩa hệ thống khỏe; có thể không có tải hoặc worker đang không nhận được công việc.
+- A small, steady queue can be normal state.
+- A continuously growing queue may indicate insufficient worker capacity or slow downstream dependencies.
+- A queue frequently near its limit can lead to job rejections or backpressure.
+- A queue at 0 does not necessarily mean the system is healthy; there may be no load or workers may not be receiving work.
 
-Nên xem queue depth cùng counter số công việc được nhận/từ chối, timer thời gian chờ hoặc thời gian xử lý và các metrics lỗi. Gauge cung cấp ảnh chụp trạng thái, còn những meter khác giải thích nguyên nhân và xu hướng.
+View queue depth alongside counters of accepted/rejected jobs, timers for wait or processing duration, and error metrics. A Gauge provides a snapshot of state, while those other meters explain causes and trends.
 
-Lưu ý hiệu năng: chi phí gọi size() phụ thuộc loại queue. Một số cấu trúc dữ liệu cung cấp size nhanh, trong khi một số implementation có thể phải duyệt phần tử. Chọn nguồn đọc trạng thái có chi phí phù hợp với tần suất scrape/export; tránh tính toán nặng trong hàm đọc Gauge.
+Performance note: the cost of calling `size()` depends on the queue type. Some data structures provide fast `size`, while some implementations may have to traverse elements. Choose a state-reading source whose cost fits the scrape/export frequency; avoid heavy computation inside the Gauge reader function.
 
-## 4. Chọn Gauge cho số kết nối
+## 4. Choosing Gauge for Connection Counts
 
-Connection pool thường có các trạng thái như:
+Connection pools typically expose states such as:
 
-- active: số kết nối đang được sử dụng.
-- idle: số kết nối đang rảnh trong pool.
-- pending: số yêu cầu đang chờ một kết nối.
-- maximum: giới hạn kết nối tối đa.
+- `active`: number of connections currently in use.
+- `idle`: number of connections currently idle in the pool.
+- `pending`: number of requests waiting for a connection.
+- `maximum`: maximum connection limit.
 
-Nếu thư viện pool đã tích hợp Micrometer hoặc Spring Boot Actuator cung cấp metrics, nên ưu tiên binder/tích hợp sẵn. Cách này giúp dùng đúng nguồn trạng thái mà thư viện quản lý và tránh đăng ký metric trùng tên.
+If the pool library already integrates with Micrometer or Spring Boot Actuator provides metrics, prefer the built-in binder/integration. This ensures you use the exact state source managed by the library and avoid registering duplicate metric names.
 
-Khi cần tự instrument một pool, có thể dùng Gauge đọc trực tiếp các getter của đối tượng pool:
+When you need to instrument a pool yourself, you can use Gauges reading the pool object's getters directly:
 
 ~~~java
 import io.micrometer.core.instrument.Gauge;
@@ -157,7 +157,7 @@ public class ConnectionPoolMetrics {
             "app.db.connections.active",
             pool,
             ConnectionPool::activeConnections
-        ).description("Số kết nối database đang được sử dụng")
+        ).description("Number of database connections currently in use")
          .tag("pool", "primary")
          .register(registry);
 
@@ -165,7 +165,7 @@ public class ConnectionPoolMetrics {
             "app.db.connections.idle",
             pool,
             ConnectionPool::idleConnections
-        ).description("Số kết nối database hiện đang rảnh")
+        ).description("Number of database connections currently idle")
          .tag("pool", "primary")
          .register(registry);
 
@@ -173,24 +173,24 @@ public class ConnectionPoolMetrics {
             "app.db.connections.pending",
             pool,
             ConnectionPool::pendingRequests
-        ).description("Số yêu cầu đang chờ kết nối database")
+        ).description("Number of requests waiting for a database connection")
          .tag("pool", "primary")
          .register(registry);
     }
 }
 ~~~
 
-ConnectionPool ở đây là kiểu đại diện cho thư viện pool của ứng dụng; tên getter thực tế phụ thuộc thư viện. Chỉ đăng ký những trạng thái mà pool cung cấp một cách đáng tin cậy. Nếu thư viện đã có meter tương đương, hãy dùng meter sẵn có thay vì tạo thêm một bộ đo trùng lặp.
+`ConnectionPool` here represents the application's pool library type; actual getter names depend on the library. Only register states that the pool provides reliably. If the library already has equivalent meters, use the existing ones instead of creating a duplicate set of measurements.
 
-### Đọc các chỉ số pool cùng nhau
+### Reading Pool Metrics Together
 
-Active connections gần bằng maximum trong thời gian dài có thể báo hiệu pool đang bão hòa. Pending requests tăng cho thấy các luồng cần kết nối đang phải chờ. Idle connections bằng 0 không phải lúc nào cũng là lỗi; cần xem cùng tải, thời gian chờ và giới hạn pool.
+Active connections staying near maximum for a long time can signal pool saturation. Rising pending requests indicate threads needing connections are having to wait. Idle connections equal to 0 is not always an error; check it alongside load, wait times, and pool limits.
 
-Không chỉ dựa vào active connections để kết luận database chậm. Kết nối có thể đang được giữ bởi code ứng dụng quá lâu, transaction kéo dài hoặc tải tăng đột biến. Kết hợp Gauge với Timer đo thời gian lấy kết nối và thời gian query để tìm nguyên nhân.
+Do not rely solely on active connections to conclude the database is slow. Connections might be held too long by application code, long-running transactions, or sudden load spikes. Combine Gauges with Timers measuring connection acquisition time and query duration to find the root cause.
 
-## 5. Chọn Gauge cho tác vụ đang chạy
+## 5. Choosing Gauge for Running Tasks
 
-Số tác vụ đang chạy là trạng thái có thể tăng khi bắt đầu và giảm khi hoàn tất. Có thể dùng AtomicInteger làm nguồn trạng thái:
+Running task count is a state that can increase when starting and decrease upon completion. You can use `AtomicInteger` as the state source:
 
 ~~~java
 import io.micrometer.core.instrument.Gauge;
@@ -210,7 +210,7 @@ public class TaskMetrics {
             "jobs.running",
             runningTasks,
             AtomicInteger::get
-        ).description("Số tác vụ hiện đang thực thi")
+        ).description("Number of tasks currently executing")
          .register(registry);
     }
 
@@ -225,13 +225,13 @@ public class TaskMetrics {
 }
 ~~~
 
-AtomicInteger cung cấp phép cập nhật và đọc an toàn khi nhiều thread cùng thay đổi số tác vụ. Khối finally bảo đảm giảm số lượng cả khi task trả về bình thường lẫn khi ném exception.
+`AtomicInteger` provides safe updates and reads when multiple threads change the task count concurrently. The `finally` block ensures the count is decremented both when the task returns normally and when it throws an exception.
 
-Không dùng một biến int thông thường rồi tăng/giảm từ nhiều thread mà không đồng bộ. Cập nhật đồng thời có thể làm mất thay đổi và khiến Gauge hiển thị số lượng sai.
+Do not use a plain `int` variable and increment/decrement it from multiple threads without synchronization. Concurrent updates can lose changes and cause the Gauge to display an inaccurate count.
 
-### Với tác vụ bất đồng bộ
+### With Asynchronous Tasks
 
-Nếu công việc được submit và hoàn tất ở các thread khác nhau, phải giữ bộ đếm tăng cho đến khi callback hoàn tất. Đồng thời cần xử lý trường hợp executor từ chối công việc:
+If work is submitted and completed on different threads, keep the counter incremented until the completion callback runs. Also handle cases where the executor rejects the work:
 
 ~~~java
 public CompletableFuture<Result> submit(Callable<Result> task) {
@@ -248,25 +248,25 @@ public CompletableFuture<Result> submit(Callable<Result> task) {
             }
         }, executor);
     } catch (RejectedExecutionException ex) {
-        // Công việc chưa chạy nên cần hoàn lại số lượng đã tăng.
+        // Work did not run, so revert the incremented count.
         runningTasks.decrementAndGet();
         throw ex;
     }
 }
 ~~~
 
-Ví dụ cần các field executor và runningTasks được quản lý trong cùng component. Trong luồng thực tế, hãy bảo đảm mỗi tác vụ chỉ tăng một lần và chỉ giảm một lần. Nếu có nhiều nhánh timeout, cancellation hoặc retry, xác định rõ nhánh nào chịu trách nhiệm kết thúc để không giảm bộ đếm hai lần.
+The example requires the `executor` and `runningTasks` fields to be managed in the same component. In real flows, ensure each task increments once and decrements once. If there are multiple timeout, cancellation, or retry branches, clearly define which branch is responsible for finishing so the counter is not decremented twice.
 
-## 6. Vòng đời đối tượng được Gauge quan sát
+## 6. Lifecycle of the Object Observed by a Gauge
 
-Gauge thường giữ tham chiếu yếu (weak reference) đến đối tượng được quan sát. Điều này tránh việc chỉ vì đăng ký Gauge mà Micrometer giữ một đối tượng không còn được ứng dụng sử dụng. Tuy nhiên, nếu không còn tham chiếu mạnh nào đến state object, garbage collector có thể thu hồi đối tượng đó.
+A Gauge typically holds a weak reference to the observed object. This prevents Micrometer from retaining an object no longer used by the application merely because a Gauge was registered. However, if no strong reference to the state object remains, the garbage collector can reclaim that object.
 
-Khi đối tượng đã bị thu hồi, Gauge có thể trả về NaN vì không còn đọc được giá trị. Backend có thể hiển thị khoảng trống hoặc giá trị không hợp lệ tùy định dạng và cách xử lý.
+Once the object is reclaimed, the Gauge may return `NaN` because it can no longer read a value. The backend may display gaps or invalid values depending on formatting and handling rules.
 
-Ví dụ không nên làm:
+Example to avoid:
 
 ~~~java
-// Không giữ lại AtomicInteger sau khi đăng ký.
+// Do not drop the AtomicInteger after registering.
 Gauge.builder(
     "jobs.running",
     new AtomicInteger(),
@@ -274,7 +274,7 @@ Gauge.builder(
 ).register(registry);
 ~~~
 
-Đối tượng AtomicInteger chỉ được tạo inline. Sau khi không còn tham chiếu mạnh, nó có thể bị garbage collector thu hồi. Thay vào đó, lưu state object trong field của bean hoặc một đối tượng có vòng đời đủ dài:
+The `AtomicInteger` object is created inline. With no remaining strong reference, it can be reclaimed by the garbage collector. Instead, store the state object in a bean field or an object with a sufficiently long lifecycle:
 
 ~~~java
 private final AtomicInteger runningTasks = new AtomicInteger();
@@ -288,53 +288,53 @@ public TaskMetrics(MeterRegistry registry) {
 }
 ~~~
 
-Đối với queue hoặc connection pool, component giữ queue/pool trong field thường đã cung cấp tham chiếu mạnh cần thiết. Không tạo Gauge trên đối tượng tạm thời nếu không có chủ thể nào giữ đối tượng đó.
+For a queue or connection pool, the component holding the queue/pool in a field usually already provides the necessary strong reference. Do not create a Gauge on a temporary object if no owner retains that object.
 
-## 7. Gauge và tính nhất quán khi đọc trạng thái đồng thời
+## 7. Gauges and Consistency When Reading Concurrent State
 
-Hàm đọc Gauge có thể được gọi trong khi ứng dụng đang thay đổi trạng thái. Nguồn dữ liệu nên cung cấp cách đọc an toàn theo concurrency model của nó:
+The Gauge reader function can be invoked while the application is mutating state. The data source should provide a safe read mechanism suited to its concurrency model:
 
-- Dùng AtomicInteger hoặc AtomicLong cho một giá trị đếm được cập nhật từ nhiều thread.
-- Dùng collection concurrent hoặc queue phù hợp khi quan sát kích thước hàng đợi.
-- Dùng getter chính thức của connection pool thay vì duy trì một bộ đếm song song dễ lệch với pool thật.
-- Giữ hàm đọc đơn giản, nhanh và không có side effect.
+- Use `AtomicInteger` or `AtomicLong` for a count updated from multiple threads.
+- Use concurrent collections or an appropriate queue when observing queue size.
+- Use official getters of the connection pool rather than maintaining a parallel counter that can easily drift from the real pool.
+- Keep the reader function simple, fast, and free of side effects.
 
-Gauge không bảo đảm snapshot nguyên tử của nhiều trường trạng thái độc lập. Ví dụ, active, idle và pending được đọc ở những thời điểm rất gần nhau nhưng không nhất thiết tạo thành một snapshot đồng bộ tuyệt đối. Không nên giả định phép cộng các Gauge riêng lẻ luôn bằng một tổng chính xác tại cùng một thời điểm.
+A Gauge does not guarantee an atomic snapshot across multiple independent state fields. For example, `active`, `idle`, and `pending` are read very close together in time, yet do not necessarily form a strictly synchronized snapshot. Do not assume that summing individual Gauges always equals an exact total at the same instant.
 
-Với một trạng thái được tính từ nhiều trường, hãy dùng API snapshot nhất quán nếu thư viện cung cấp. Nếu không, chấp nhận sai khác nhỏ do concurrency và giải thích rõ cách diễn giải metric.
+For a state computed from multiple fields, use a consistent snapshot API if the library provides one. Otherwise, accept minor discrepancies due to concurrency and clearly document how to interpret the metrics.
 
-## 8. Tags và cardinality của Gauge
+## 8. Tags and Gauge Cardinality
 
-Gauge vẫn chịu ảnh hưởng của cardinality như mọi meter khác. Mỗi tổ hợp tên và tags có thể tạo một meter/chuỗi thời gian riêng. Chọn tags có tập giá trị nhỏ và ổn định:
+A Gauge is subject to cardinality just like any other meter. Each combination of name and tags can create a distinct meter/time series. Choose tags with small, stable value sets:
 
-| Nên dùng | Tránh dùng |
+| Recommended | Avoid |
 | --- | --- |
-| queue=email, queue=report | queue_id duy nhất cho từng request |
-| pool=primary, pool=replica | connection_id |
-| worker_group=thumbnail, worker_group=export | task_id hoặc user_id |
-| region=ap-southeast-1 | request_id hoặc session_id |
+| `queue=email`, `queue=report` | Unique `queue_id` per request |
+| `pool=primary`, `pool=replica` | `connection_id` |
+| `worker_group=thumbnail`, `worker_group=export` | `task_id` or `user_id` |
+| `region=ap-southeast-1` | `request_id` or `session_id` |
 
-Nếu ứng dụng có hàng nghìn queue động được tạo theo từng khách hàng, không đăng ký Gauge riêng cho mỗi queue nếu không có giới hạn rõ ràng. Có thể đo tổng số phần tử, nhóm theo loại queue hoặc chỉ instrument các pool/queue quan trọng.
+If the application has thousands of dynamic queues created per customer, do not register a separate Gauge for each queue without an explicit bound. You can measure the total element count, group by queue type, or only instrument critical pools/queues.
 
-## 9. Không dùng Gauge cho mọi đại lượng
+## 9. Do Not Use Gauge for Every Quantity
 
-Gauge phù hợp với trạng thái hiện tại, nhưng một số câu hỏi cần meter khác:
+A Gauge fits current state, but some questions require other meters:
 
-| Nhu cầu | Lựa chọn | Lý do |
+| Need | Choice | Reason |
 | --- | --- | --- |
-| Số tác vụ hiện đang chạy | Gauge | Giá trị có thể tăng/giảm theo vòng đời tác vụ |
-| Tổng số tác vụ đã chạy | Counter | Đại lượng tích lũy |
-| Tốc độ hoàn tất tác vụ | Counter kết hợp phép tính rate ở backend | Cần theo dõi số sự kiện theo thời gian |
-| Thời gian chờ trong queue | Timer | Đo khoảng thời gian mỗi tác vụ chờ |
-| Kích thước payload xử lý | DistributionSummary | Quan sát phân phối của các giá trị |
-| Số kết nối đang hoạt động | Gauge | Trạng thái hiện tại của pool |
-| Tổng số kết nối được tạo | Counter | Sự kiện tạo kết nối tích lũy |
+| Number of tasks currently running | Gauge | Value can rise/fall with task lifecycle |
+| Total number of tasks run | Counter | Cumulative quantity |
+| Task completion rate | Counter combined with backend rate calculation | Need to track events over time |
+| Queue wait time | Timer | Measures duration each task waits |
+| Processed payload size | DistributionSummary | Observes value distribution |
+| Number of active connections | Gauge | Current pool state |
+| Total connections created | Counter | Cumulative connection creation events |
 
-Không tạo Gauge bằng cách giữ một biến tổng số sự kiện đã xảy ra nếu Counter thể hiện đúng semantics hơn. Counter có thể được backend xử lý đúng theo quy tắc reset và tính rate; Gauge thì được hiểu là giá trị có thể lên xuống.
+Do not create a Gauge by holding a total-events-occurred variable when a Counter expresses the semantics better. A Counter can be handled properly by the backend for resets and rate calculations; a Gauge is understood as a value that can go up and down.
 
-## 10. Kiểm thử Gauge với SimpleMeterRegistry
+## 10. Testing Gauges with SimpleMeterRegistry
 
-Có thể dùng SimpleMeterRegistry để kiểm tra Gauge đọc đúng trạng thái hiện tại:
+You can use `SimpleMeterRegistry` to verify a Gauge reads the right current state:
 
 ~~~java
 import io.micrometer.core.instrument.Gauge;
@@ -369,27 +369,27 @@ class GaugeMetricsTest {
 }
 ~~~
 
-Kiểm thử chứng minh Gauge đọc giá trị mới từ cùng state object thay vì giữ một bản sao tại thời điểm đăng ký. Có thể bổ sung các tình huống:
+The test proves the Gauge reads the new value from the same state object instead of retaining a copy at registration time. Additional scenarios can be covered:
 
-- Queue tăng sau khi submit và giảm sau khi poll.
-- Bộ đếm tác vụ trở về 0 sau khi task hoàn tất hoặc ném exception.
-- Executor từ chối task thì bộ đếm không bị tăng mãi.
-- Gauge của connection pool phản ánh các getter hiện tại.
-- State object được giữ tham chiếu mạnh trong suốt vòng đời meter.
-- Tags không chứa định danh có cardinality cao.
+- Queue grows after `submit` and shrinks after `poll`.
+- Task counter returns to 0 after a task finishes or throws an exception.
+- When an executor rejects a task, the counter does not stay inflated.
+- Connection pool Gauges reflect current getters.
+- State objects retain strong references throughout the meter's lifecycle.
+- Tags do not contain high-cardinality identifiers.
 
-Kiểm thử đơn vị với SimpleMeterRegistry xác nhận hàm đọc và cách cập nhật trạng thái. Để xác minh metrics thực sự được export, cần kiểm tra endpoint hoặc registry đích trong integration test.
+Unit tests with `SimpleMeterRegistry` confirm the reader function and state update logic. To verify metrics are actually exported, test the endpoint or target registry in an integration test.
 
-## 11. Cách chọn nguồn dữ liệu Gauge
+## 11. How to Choose a Gauge Data Source
 
-Trước khi đăng ký Gauge, hãy xác định:
+Before registering a Gauge, determine:
 
-1. Đại lượng có thực sự là trạng thái hiện tại, có thể tăng hoặc giảm không?
-2. Đối tượng nào là nguồn dữ liệu đáng tin cậy nhất?
-3. Đối tượng đó có vòng đời dài hơn Gauge và được giữ tham chiếu mạnh không?
-4. Hàm đọc có an toàn khi nhiều thread cập nhật đồng thời không?
-5. Việc đọc giá trị có nhanh và không gây side effect không?
-6. Tags có tập giá trị hữu hạn và hữu ích cho truy vấn không?
-7. Có metrics Counter hoặc Timer bổ sung để giải thích xu hướng không?
+1. Is the quantity genuinely a current state that can increase or decrease?
+2. Which object is the most reliable data source?
+3. Does that object live longer than the Gauge and have a strong reference?
+4. Is the reader function safe when multiple threads update concurrently?
+5. Is reading the value fast and free of side effects?
+6. Do tags have a bounded value set and are they useful for queries?
+7. Are there complementary Counter or Timer metrics to explain trends?
 
-Với queue depth, hãy quan sát queue thực tế. Với connection count, ưu tiên getter hoặc binder của connection pool. Với số tác vụ đang chạy, dùng một bộ đếm trạng thái thread-safe và bảo đảm tăng/giảm đúng một lần. Khi nguồn dữ liệu và vòng đời được chọn đúng, Gauge cung cấp ảnh chụp trạng thái đáng tin cậy để phát hiện tắc nghẽn, bão hòa và biến động tải trong ứng dụng Java.
+For queue depth, observe the actual queue. For connection counts, prefer the connection pool's getters or binder. For running task counts, use a thread-safe state counter and ensure increments/decrements occur exactly once. When the data source and lifecycle are chosen properly, a Gauge provides a reliable state snapshot to detect bottlenecks, saturation, and load fluctuations in Java applications.

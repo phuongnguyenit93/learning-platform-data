@@ -1,113 +1,113 @@
-# Datadog là gì và giải quyết bài toán quan sát hệ thống nào
+# What Is Datadog and What Observability Problems Does It Solve
 
-Một hệ thống thương mại điện tử có thể vẫn trả về mã HTTP thành công trong khi khách hàng phải đợi tám giây để hoàn tất thanh toán. Máy chủ vẫn chạy, CPU trung bình không cao, nhưng trải nghiệm người dùng đã xấu đi. Nếu mỗi nhóm chỉ xem một màn hình riêng của máy chủ, ứng dụng hoặc cơ sở dữ liệu, việc xác định nơi phát sinh độ trễ sẽ tốn nhiều thời gian.
+An e-commerce system may still return HTTP success codes while customers have to wait eight seconds to complete checkout. Servers are still running and average CPU is not high, yet user experience has degraded. If each team only looks at a separate screen for servers, applications, or databases, identifying where latency originates will take a lot of time.
 
-Datadog là một nền tảng quan sát hệ thống, thường được sử dụng dưới dạng dịch vụ SaaS, giúp thu thập và phân tích dữ liệu từ hạ tầng cùng ứng dụng. Trong phạm vi module này, chúng ta tập trung vào metrics, logs, APM traces, dashboard và cảnh báo; đồng thời học cách kết nối các tín hiệu, điều tra lỗi và độ trễ, quản lý tag và kiểm soát chi phí thu thập.
+Datadog is an observability platform, commonly used as a SaaS service, that helps collect and analyze data from infrastructure and applications. Within the scope of this module, we focus on metrics, logs, APM traces, dashboards, and alerts, while learning how to correlate signals, investigate errors and latency, manage tags, and control ingestion costs.
 
-Giá trị thực tế của nền tảng nằm ở khả năng hỗ trợ một chuỗi câu hỏi: **Hệ thống đang có vấn đề gì? Ai đang bị ảnh hưởng? Vấn đề bắt đầu khi nào? Cần kiểm tra thành phần nào tiếp theo?** Dữ liệu quan sát hỗ trợ việc trả lời các câu hỏi đó; người vận hành vẫn cần kiểm chứng giả thuyết trước khi kết luận nguyên nhân.
+The practical value of the platform lies in its ability to support a chain of questions: **What is wrong with the system? Who is affected? When did the issue start? Which component should be checked next?** Observability data helps answer those questions; operators still need to verify hypotheses before concluding the cause.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích Datadog giải quyết sự phân tán dữ liệu vận hành như thế nào.
-- Phân biệt mục đích sử dụng của metrics, logs và traces.
-- Mô tả đường đi cơ bản từ nguồn phát dữ liệu đến dashboard và cảnh báo.
-- Chọn tín hiệu để bắt đầu điều tra một sự cố chậm hoặc lỗi.
-- Nhận diện vai trò của tag, chất lượng dữ liệu, bảo mật và chi phí trong một triển khai quan sát.
+- Explain how Datadog addresses the fragmentation of operational data.
+- Distinguish the intended uses of metrics, logs, and traces.
+- Describe the basic path from data sources to dashboards and alerts.
+- Choose which signal to start investigating a latency or error incident.
+- Identify the roles of tags, data quality, security, and cost in an observability deployment.
 
-Bạn chưa cần cài đặt Agent hay viết truy vấn Datadog để học bài này. Kiến thức cơ bản về HTTP, ứng dụng backend và máy chủ sẽ giúp bạn liên hệ ví dụ dễ hơn.
+You do not need to install the Agent or write Datadog queries to take this lesson. Basic knowledge of HTTP, backend applications, and servers will help you relate to the examples more easily.
 
-## 2. Từ monitoring đến observability
+## 2. From monitoring to observability
 
-### Monitoring: theo dõi điều kiện đã biết
+### Monitoring: tracking known conditions
 
-Monitoring, hay giám sát, thường bắt đầu bằng một điều kiện mà đội vận hành đã xác định trước:
+Monitoring usually begins with a condition that the operations team has predefined:
 
-- Dung lượng đĩa còn dưới ngưỡng cho phép.
-- Tỷ lệ request lỗi vượt ngưỡng trong một khoảng thời gian.
-- Một thành phần không còn gửi tín hiệu hoạt động.
+- Available disk space falls below an allowed threshold.
+- The error request rate exceeds a threshold over a period of time.
+- A component stops sending heartbeat signals.
 
-Mục đích là nhận biết sự thay đổi đáng chú ý và thông báo cho người có trách nhiệm. Một cảnh báo tốt giúp người trực biết cần hành động khi nào và bắt đầu kiểm tra ở đâu.
+The goal is to detect notable changes and notify the responsible person. A good alert helps the on-call responder know when to act and where to begin checking.
 
-### Observability: suy luận trạng thái bên trong từ dữ liệu phát ra
+### Observability: inferring internal state from emitted data
 
-Observability, hay khả năng quan sát, nhấn mạnh việc sử dụng dữ liệu mà hệ thống phát ra để hiểu hành vi bên trong, kể cả khi câu hỏi điều tra chưa được dự đoán trước.
+Observability emphasizes using the data a system emits to understand its internal behavior, even when the investigative question was not anticipated in advance.
 
-Ví dụ, sau khi thấy độ trễ thanh toán tăng, bạn có thể cần trả lời:
+For example, after seeing checkout latency rise, you may need to answer:
 
-- Chỉ môi trường production chậm hay cả staging cũng chậm?
-- Phiên bản ứng dụng mới có chậm hơn phiên bản trước không?
-- Bước gọi dịch vụ thanh toán hay bước truy vấn cơ sở dữ liệu đang mất thời gian?
-- Vấn đề xuất hiện trên mọi instance hay chỉ một nhóm instance?
+- Is only the production environment slow, or is staging slow as well?
+- Is the new application version slower than the previous version?
+- Is the payment service call or the database query step taking the time?
+- Does the issue appear on all instances or only a subset of instances?
 
-Monitoring và observability bổ sung cho nhau. Cảnh báo có thể mở đầu một cuộc điều tra; các tín hiệu có ngữ cảnh giúp thu hẹp phạm vi và kiểm tra giả thuyết.
+Monitoring and observability complement each other. An alert can initiate an investigation; contextualized signals help narrow the scope and test hypotheses.
 
-Một dashboard đẹp chưa đủ để tạo khả năng quan sát. Nếu dữ liệu thiếu tên dịch vụ, không phân biệt môi trường hoặc không có instrumentation ở đoạn mã quan trọng, việc điều tra vẫn có thể bế tắc.
+A good-looking dashboard alone is not enough to create observability. If data lacks service names, does not distinguish environments, or lacks instrumentation in critical code paths, the investigation can still hit a dead end.
 
-## 3. Datadog giải quyết những bài toán nào?
+## 3. What problems does Datadog solve?
 
-### 3.1. Dữ liệu vận hành nằm rải rác
+### 3.1. Fragmented operational data
 
-Trong một hệ thống có nhiều dịch vụ, dữ liệu có thể xuất hiện ở nhiều nơi: chỉ số máy ảo, thông tin container, log ứng dụng, số liệu cơ sở dữ liệu và thời gian xử lý request. Khi các nguồn này được thu thập về một nền tảng chung, người vận hành có thể chuyển từ dấu hiệu tổng quát sang dữ liệu chi tiết trong cùng phạm vi thời gian và dịch vụ.
+In a system with many services, data can appear in many places: virtual machine metrics, container info, application logs, database statistics, and request processing times. When these sources are collected into a shared platform, operators can move from high-level symptoms to detailed data within the same time range and service scope.
 
-Điều kiện là các nguồn phải có ngữ cảnh nhất quán. Hai biểu đồ đặt cạnh nhau chưa mặc nhiên nói về cùng một môi trường hoặc cùng một nhóm request.
+The prerequisite is that sources must have consistent context. Two charts placed side by side do not automatically refer to the same environment or the same group of requests.
 
-### 3.2. Hạ tầng khỏe nhưng ứng dụng vẫn chậm
+### 3.2. Healthy infrastructure while the application is still slow
 
-CPU và RAM cho biết trạng thái tài nguyên, nhưng không mô tả đầy đủ trải nghiệm người dùng. Một request có thể chậm do chờ kết nối cơ sở dữ liệu, chờ dịch vụ phụ thuộc, khóa tranh chấp hoặc retry.
+CPU and RAM indicate resource state, but they do not fully describe user experience. A request can be slow due to waiting for a database connection, waiting on a downstream dependency, lock contention, or retries.
 
-Datadog hỗ trợ kết hợp tín hiệu hạ tầng với tín hiệu ứng dụng. Người điều tra có thể đối chiếu thời điểm độ trễ tăng với các thay đổi ở tài nguyên và đường đi request. Sự trùng thời điểm là manh mối, chưa phải bằng chứng đủ để kết luận quan hệ nhân quả.
+Datadog supports combining infrastructure signals with application signals. Investigators can correlate the timestamp when latency increased with changes in resources and request paths. Coincidence in time is a clue, not sufficient proof to conclude causality.
 
-### 3.3. Không biết lỗi bắt đầu từ đâu
+### 3.3. Not knowing where errors originate
 
-Trong hệ thống phân tán, một request có thể đi qua API gateway, dịch vụ đặt hàng, dịch vụ thanh toán và cơ sở dữ liệu. Nếu chỉ có tổng thời gian xử lý ở đầu vào, bạn khó biết đoạn nào chiếm nhiều thời gian.
+In a distributed system, a request may pass through an API gateway, an order service, a payment service, and a database. If you only have total processing time at the entry point, it is hard to tell which segment consumes most of the time.
 
-APM và distributed tracing giúp biểu diễn các thao tác được instrument trong vòng đời request. Logs bổ sung thông tin về trạng thái nghiệp vụ hoặc lỗi tại một thời điểm cụ thể. Kết hợp hai nguồn có thể giúp giải thích vì sao một thao tác kéo dài, miễn là dữ liệu cần thiết đã được ghi nhận.
+APM and distributed tracing represent instrumented operations across a request's lifecycle. Logs add information about business state or errors at a specific point in time. Combining the two sources can help explain why an operation took long, provided the necessary data was recorded.
 
-### 3.4. Cảnh báo nhiều nhưng khó hành động
+### 3.4. Too many alerts that are hard to act on
 
-Nếu mọi biến động nhỏ đều gửi thông báo, người trực dễ mất tập trung. Một nền tảng cảnh báo có ích khi đội vận hành chọn được tín hiệu phản ánh tác động thực, xác định cửa sổ đánh giá phù hợp và gắn cảnh báo với trách nhiệm xử lý.
+If every minor fluctuation sends a notification, on-call responders easily lose focus. An alerting platform is useful when the operations team selects signals that reflect real impact, defines appropriate evaluation windows, and ties alerts to ownership.
 
-Datadog cung cấp khả năng xây dựng các monitor dựa trên dữ liệu quan sát. Chính đội vận hành phải thiết kế điều kiện, phạm vi, cách xử lý thiếu dữ liệu và nội dung thông báo phù hợp với dịch vụ của mình.
+Datadog provides the ability to build monitors on top of observability data. The operations team itself must design the conditions, scope, missing-data handling, and notification content appropriate for their service.
 
-### 3.5. Thu thập quá nhiều dữ liệu nhưng thiếu câu trả lời
+### 3.5. Collecting too much data without getting answers
 
-Tăng lượng log hoặc gắn mọi thuộc tính vào metric có thể làm chi phí tăng mà không giúp điều tra tốt hơn. Một triển khai hiệu quả cần ưu tiên câu hỏi vận hành quan trọng, chọn dữ liệu phù hợp và kiểm tra khả năng sử dụng dữ liệu đó trong thực tế.
+Increasing log volume or attaching every attribute to a metric can drive up costs without improving investigations. An effective implementation needs to prioritize key operational questions, select appropriate data, and verify the practical usability of that data.
 
-## 4. Ba nhóm tín hiệu cốt lõi
+## 4. Three core signal groups
 
-Metrics, logs và traces là ba nhóm tín hiệu quan trọng trong phạm vi bài học. Chúng biểu diễn các khía cạnh khác nhau của cùng một hệ thống.
+Metrics, logs, and traces are three key signal groups within the scope of this lesson. They represent different aspects of the same system.
 
-| Tín hiệu | Biểu diễn điều gì? | Câu hỏi phù hợp | Giới hạn cần nhớ |
+| Signal | What does it represent? | Suitable questions | Limits to keep in mind |
 | --- | --- | --- | --- |
-| Metrics | Giá trị hoặc phân bố số liệu theo thời gian, có thể phân nhóm bằng tag | Bao nhiêu request? Tỷ lệ lỗi thay đổi ra sao? Độ trễ tăng từ khi nào? | Dữ liệu tổng hợp thường không giữ toàn bộ chi tiết từng request |
-| Logs | Bản ghi sự kiện với thời gian, thông điệp và các thuộc tính liên quan | Ứng dụng ghi nhận lỗi gì? Trạng thái nào xuất hiện quanh thời điểm sự cố? | Khó nối các sự kiện nếu thiếu cấu trúc hoặc thiếu ngữ cảnh |
-| Traces | Các thao tác được instrument trong quá trình xử lý một request hoặc công việc | Request đi qua đâu? Thao tác nào mất thời gian? | Chỉ phản ánh phần được instrument và dữ liệu thực sự được thu thập, giữ lại |
+| Metrics | Numerical values or distributions over time, groupable by tags | How many requests? How does the error rate change? When did latency increase? | Aggregated data usually does not retain full details of individual requests |
+| Logs | Event records with timestamp, message, and related attributes | What error did the application record? What state appeared around the incident time? | Difficult to correlate events if lacking structure or context |
+| Traces | Instrumented operations during the processing of a request or job | Where did the request go? Which operation took time? | Reflects only instrumented parts and data actually collected and retained |
 
-### 4.1. Metrics: nhìn hình dạng của vấn đề
+### 4.1. Metrics: seeing the shape of the problem
 
-Ví dụ metric có thể là số request, số request lỗi, mức sử dụng CPU hoặc phân bố thời gian xử lý.
+Example metrics include request count, failed request count, CPU usage, or processing time distribution.
 
-Giả sử trong năm phút có 10.000 request và 200 request bị lỗi theo định nghĩa của đội vận hành:
+Suppose in five minutes there are 10,000 requests and 200 requests fail according to the operations team's definition:
 
 ```text
-Tỷ lệ lỗi = số request lỗi / tổng số request
-          = 200 / 10.000
-          = 2%
+Error rate = failed requests / total requests
+           = 200 / 10,000
+           = 2%
 ```
 
-Cần xác định rõ thế nào là lỗi. Chỉ đếm HTTP 5xx có thể chưa phản ánh đầy đủ lỗi nghiệp vụ; ngược lại, một HTTP 4xx có thể là phản hồi hợp lệ trước đầu vào không đúng. Định nghĩa phải phù hợp với câu hỏi đang theo dõi.
+It is necessary to clearly define what counts as an error. Counting only HTTP 5xx may not fully reflect business errors; conversely, an HTTP 4xx may be a valid response to invalid input. The definition must match the question being tracked.
 
-Với độ trễ, số trung bình có thể che khuất một nhóm người dùng gặp trải nghiệm xấu. P95 là một phân vị: khoảng 95% giá trị quan sát nằm ở mức bằng hoặc thấp hơn giá trị đó, theo tập dữ liệu và cách tính đang sử dụng. Nếu P95 thời gian xử lý là 1,2 giây, điều đó không có nghĩa mọi request đều mất 1,2 giây.
+For latency, an average can mask a group of users experiencing poor performance. P95 is a percentile: roughly 95% of observed values lie at or below that value, depending on the dataset and calculation method in use. If P95 processing time is 1.2 seconds, that does not mean every request takes 1.2 seconds.
 
-Khi so sánh độ trễ, phải thống nhất đơn vị, cửa sổ thời gian và tập request. Không lấy trung bình các P95 của nhiều instance rồi coi đó là P95 của toàn dịch vụ.
+When comparing latency, units, time windows, and request sets must be consistent. Do not average the P95 values of multiple instances and treat that as the P95 of the entire service.
 
-### 4.2. Logs: đọc sự kiện với ngữ cảnh
+### 4.2. Logs: reading events with context
 
-Một log chỉ ghi `payment failed` sẽ khó sử dụng hơn một log có cấu trúc cho biết môi trường, dịch vụ, phiên bản và loại lỗi.
+A log that only says `payment failed` is harder to use than a structured log indicating environment, service, version, and error type.
 
-Ví dụ dưới đây là **dữ liệu minh họa**, không phải cấu hình bắt buộc hay bằng chứng rằng tính năng liên kết đã được bật:
+The example below is **illustrative data**, not a mandatory configuration or proof that correlation features are enabled:
 
 ```json
 {
@@ -123,68 +123,68 @@ Ví dụ dưới đây là **dữ liệu minh họa**, không phải cấu hình
 }
 ```
 
-Từ bản ghi này, người điều tra có thể đặt giả thuyết rằng một lần gọi dịch vụ thanh toán đã hết thời gian chờ. Bản ghi chưa chứng minh dịch vụ thanh toán là nguyên nhân cuối cùng: vấn đề cũng có thể liên quan đến mạng, cấu hình timeout hoặc tài nguyên của bên gọi.
+From this record, an investigator can form the hypothesis that a call to the payment service timed out. The record does not yet prove the payment service is the ultimate cause: the issue could also involve networking, timeout configuration, or caller-side resources.
 
-Việc chuyển từ log sang trace phụ thuộc vào cấu hình thu thập, định dạng ID tương thích và việc trace tương ứng còn sẵn để truy vấn. Thêm một trường tên `trace_id` tùy ý chưa đảm bảo nền tảng tự liên kết được.
+Jumping from a log to a trace depends on collection configuration, compatible ID formats, and whether the corresponding trace is still available for querying. Adding an arbitrary field named `trace_id` does not guarantee the platform can correlate them automatically.
 
-### 4.3. Traces: nhìn đường đi của công việc
+### 4.3. Traces: seeing the path of work
 
-Một trace gồm các span. Mỗi span mô tả một thao tác với thời điểm bắt đầu, thời lượng và ngữ cảnh liên quan. Quan hệ giữa các span giúp biểu diễn các bước của request.
+A trace consists of spans. Each span describes an operation with a start time, duration, and related context. Relationships between spans represent the steps of a request.
 
 ```text
 Request: POST /checkout
-└─ checkout-api: xử lý thanh toán
-   ├─ database: đọc giỏ hàng
-   ├─ payment-api: gửi yêu cầu thanh toán
-   └─ database: lưu kết quả
+└─ checkout-api: process checkout
+   ├─ database: read cart
+   ├─ payment-api: send payment request
+   └─ database: save result
 ```
 
-Một span dài ở thao tác gọi `payment-api` là điểm bắt đầu điều tra hợp lý. Bạn cần xem thêm span con, lỗi, log, retry và tín hiệu của dịch vụ phụ thuộc để hiểu phần thời gian đó được sử dụng vào đâu.
+A long span on the `payment-api` call is a reasonable starting point for investigation. You need to examine child spans, errors, logs, retries, and signals from the downstream dependency to understand where that time was spent.
 
-Trong thực tế, các thao tác có thể chạy song song hoặc lồng nhau. Không cộng đơn giản mọi thời lượng span để suy ra tổng thời gian request.
+In practice, operations can run in parallel or be nested. Do not simply sum all span durations to infer total request time.
 
-Traces cũng không mặc nhiên bao phủ toàn bộ request. Instrumentation, propagation ngữ cảnh, sampling và chính sách giữ dữ liệu ảnh hưởng đến những gì có thể tìm thấy. Không tìm được một trace không đồng nghĩa request đó chưa từng xảy ra.
+Traces also do not automatically cover every request. Instrumentation, context propagation, sampling, and retention policies affect what can be found. Not finding a trace does not mean that request never occurred.
 
-## 5. Dữ liệu đi qua Datadog như thế nào?
+## 5. How does data flow through Datadog?
 
-Có thể hình dung luồng cơ bản như sau:
+The basic flow can be visualized as follows:
 
 ```mermaid
 flowchart LR
-    A[Hạ tầng và nền tảng đám mây] --> C[Thu thập và chuyển tiếp]
-    B[Ứng dụng đã instrument] --> C
-    C --> D[Datadog: tiếp nhận và xử lý dữ liệu]
-    D --> E[Truy vấn và dashboard]
-    D --> F[Monitor và thông báo]
-    E --> G[Điều tra và quyết định vận hành]
+    A[Infrastructure and cloud platforms] --> C[Collection and forwarding]
+    B[Instrumented applications] --> C
+    C --> D[Datadog: ingestion and data processing]
+    D --> E[Queries and dashboards]
+    D --> F[Monitors and notifications]
+    E --> G[Investigation and operational decisions]
     F --> G
 ```
 
-### Nguồn phát dữ liệu
+### Data sources
 
-Nguồn có thể là máy chủ, container, nền tảng đám mây, cơ sở dữ liệu hoặc mã ứng dụng. Mỗi nguồn có cách tích hợp riêng. Một số tín hiệu cần Agent; một số đi qua integration, thư viện instrumentation hoặc cơ chế chuyển tiếp khác.
+Sources can be servers, containers, cloud platforms, databases, or application code. Each source has its own integration mechanism. Some signals require the Agent; some go through integrations, instrumentation libraries, or other forwarding mechanisms.
 
-### Thu thập và chuyển tiếp
+### Collection and forwarding
 
-Datadog Agent là một thành phần thường gặp để thu thập dữ liệu từ môi trường chạy. Tuy vậy, không nên hiểu rằng chỉ cần cài Agent là mọi tín hiệu ứng dụng sẽ tự xuất hiện đầy đủ.
+The Datadog Agent is a common component for collecting data from the runtime environment. However, one should not assume that simply installing the Agent will make all application signals appear automatically and completely.
 
-Ví dụ, muốn quan sát đường đi chi tiết của request, ứng dụng thường cần instrumentation phù hợp và truyền ngữ cảnh trace qua các thành phần. Muốn khai thác log tốt, ứng dụng cần phát log có ích và pipeline cần nhận đúng các trường cần dùng.
+For example, to observe the detailed path of a request, the application typically needs appropriate instrumentation and trace context propagation across components. To make good use of logs, the application must emit useful logs and the pipeline must parse the required fields properly.
 
-### Tiếp nhận, xử lý và lưu giữ
+### Ingestion, processing, and retention
 
-Dữ liệu cần được diễn giải đúng kiểu, thời gian và thuộc tính. Một timestamp sai hoặc một trường được parse không đúng có thể làm việc tìm kiếm và đối chiếu thời gian trở nên khó khăn.
+Data must be interpreted with the right types, timestamps, and attributes. An incorrect timestamp or an improperly parsed field can make searching and time correlation difficult.
 
-Chính sách lọc, sampling và lưu giữ tác động đến cả khả năng điều tra lẫn chi phí. Cần biết dữ liệu nào được gửi, dữ liệu nào thực sự có thể tìm lại và dữ liệu đó sẵn trong bao lâu.
+Filtering, sampling, and retention policies affect both investigative capability and cost. You need to know what data is sent, what data can actually be retrieved, and how long that data remains available.
 
-### Truy vấn, hiển thị và cảnh báo
+### Querying, visualization, and alerting
 
-Dashboard giúp xem trạng thái và xu hướng của nhiều tín hiệu. Monitor đánh giá một điều kiện để phát hiện trạng thái cần chú ý. Cùng một metric có thể được dùng trên dashboard và trong monitor, nhưng biểu đồ có dữ liệu không có nghĩa cảnh báo đã được thiết kế đúng.
+Dashboards help view the state and trends of multiple signals. Monitors evaluate a condition to detect states that require attention. The same metric can be used on a dashboard and in a monitor, but a chart having data does not mean the alert is designed properly.
 
-## 6. Tag là nền tảng của việc kết nối tín hiệu
+## 6. Tags are the foundation for correlating signals
 
-Tag là thuộc tính mô tả dữ liệu theo các chiều như môi trường, dịch vụ, phiên bản, vùng chạy hoặc nhóm sở hữu. Trong Datadog, bộ tag `env`, `service`, `version` thường được sử dụng để thống nhất ngữ cảnh dịch vụ.
+Tags are attributes describing data across dimensions such as environment, service, version, region, or owning team. In Datadog, the `env`, `service`, and `version` tag set is commonly used to unify service context.
 
-Ví dụ:
+For example:
 
 ```text
 env:production
@@ -194,175 +194,175 @@ team:commerce
 region:ap-southeast-1
 ```
 
-Nếu metric ghi `service:checkout-api` nhưng log lại dùng `service:checkout`, cùng một dịch vụ có thể bị chia thành những tập dữ liệu khó đối chiếu. Tương tự, trộn production với staging có thể làm chỉ số tổng hợp không phản ánh đúng trải nghiệm thật.
+If metrics record `service:checkout-api` while logs use `service:checkout`, the same service can be split into datasets that are difficult to correlate. Similarly, mixing production with staging can cause aggregated indicators not to reflect the real user experience.
 
-Một quy ước tag nên trả lời được:
+A tagging convention should answer:
 
-- Tên dịch vụ chuẩn là gì?
-- Môi trường có những giá trị hợp lệ nào?
-- Phiên bản có thể liên hệ với lần triển khai nào?
-- Nhóm nào chịu trách nhiệm xử lý?
-- Những thuộc tính nào được phép dùng để phân nhóm metric?
+- What is the canonical service name?
+- What valid values exist for environment?
+- Which deployment does a version correspond to?
+- Which team is responsible for handling issues?
+- Which attributes are permitted for grouping metrics?
 
-### Cardinality và lý do không gắn mọi thứ thành tag metric
+### Cardinality and why not to attach everything as metric tags
 
-Cardinality thể hiện số lượng giá trị hoặc tổ hợp giá trị khác nhau của các chiều dữ liệu. Với metric, nhiều tổ hợp tag có thể tạo ra nhiều chuỗi dữ liệu riêng biệt.
+Cardinality represents the number of distinct values or value combinations across data dimensions. For metrics, many tag combinations can generate many separate time series.
 
-Giả sử một metric được tách theo 3 môi trường, 20 dịch vụ và 4 vùng chạy. Nếu mọi tổ hợp đều tồn tại, riêng ba chiều đó đã có thể tạo 240 tổ hợp. Thêm một chiều `user_id` có rất nhiều giá trị có thể làm không gian tổ hợp tăng mạnh.
+Suppose a metric is split by 3 environments, 20 services, and 4 regions. If every combination exists, those three dimensions alone can create 240 combinations. Adding a `user_id` dimension with very many values can cause the combination space to grow sharply.
 
-Đây là ví dụ tư duy về số tổ hợp, không phải công thức tính hóa đơn Datadog. Cách tính chi phí thực tế phụ thuộc sản phẩm, loại dữ liệu, cấu hình và điều khoản sử dụng.
+This is a conceptual example of combination counts, not a Datadog billing formula. Actual billing depends on products, data types, configuration, and terms of use.
 
-Các giá trị thay đổi theo từng request như request ID thường thích hợp để tìm sự kiện chi tiết trong logs hoặc traces hơn là làm chiều phân nhóm cho mọi metric. Dù đặt ở đâu, vẫn phải đánh giá độ nhạy cảm, quyền truy cập và chi phí.
+Values that change per request, such as request IDs, are generally better suited for finding specific events in logs or traces rather than serving as grouping dimensions for every metric. Regardless of where they are placed, sensitivity, access permissions, and cost must still be evaluated.
 
-## 7. Ví dụ điều tra: thanh toán chậm sau triển khai
+## 7. Investigation example: slow checkout after deployment
 
-Giả sử hệ thống có ba thành phần:
+Suppose the system has three components:
 
 ```text
-Người dùng → checkout-api → payment-api → cổng thanh toán
-                    └────→ cơ sở dữ liệu
+User → checkout-api → payment-api → payment gateway
+               └────→ database
 ```
 
-Các số liệu dưới đây chỉ phục vụ minh họa. Chúng không phải ngưỡng khuyến nghị chung.
+The numbers below are for illustration only. They are not general recommended thresholds.
 
-| Chỉ số | Trước triển khai | Sau triển khai |
+| Metric | Before deployment | After deployment |
 | --- | --- | --- |
-| Lưu lượng checkout | Khoảng 120 request/giây | Khoảng 125 request/giây |
-| P95 độ trễ checkout | 350 ms | 2.400 ms |
-| Tỷ lệ lỗi checkout | 0,2% | 0,3% |
-| CPU trung bình nhóm máy chủ | 40% | 43% |
+| Checkout throughput | About 120 requests/sec | About 125 requests/sec |
+| Checkout P95 latency | 350 ms | 2,400 ms |
+| Checkout error rate | 0.2% | 0.3% |
+| Host group average CPU | 40% | 43% |
 
-### Bước 1: xác định tác động và phạm vi
+### Step 1: determine impact and scope
 
-Tỷ lệ lỗi chỉ tăng nhẹ nhưng độ trễ tăng mạnh. Người dùng có thể đang phải đợi lâu dù phần lớn request vẫn thành công. Vì vậy, chỉ nhìn số lỗi sẽ bỏ sót một phần tác động.
+The error rate rose only slightly, but latency increased sharply. Users may be waiting a long time even though most requests still succeed. Therefore, looking only at error counts will miss part of the impact.
 
-Trước hết, xác nhận dữ liệu thuộc production, đúng dịch vụ, đúng route và đúng cửa sổ thời gian. So sánh với mức nền trong điều kiện lưu lượng tương đương nếu có thể.
+First, verify that the data belongs to production, the right service, the right route, and the right time window. Compare against the baseline under similar traffic conditions if possible.
 
-### Bước 2: tìm thay đổi liên quan
+### Step 2: look for related changes
 
-Kiểm tra thời điểm độ trễ bắt đầu tăng so với mốc triển khai. Nếu có dữ liệu theo `version`, so sánh phiên bản mới với phiên bản cũ.
+Check the timestamp when latency began rising against the deployment marker. If data by `version` is available, compare the new version against the old version.
 
-Việc độ trễ tăng sau triển khai khiến thay đổi phần mềm trở thành một giả thuyết đáng kiểm tra. Nó chưa đủ để khẳng định triển khai là nguyên nhân, vì dịch vụ phụ thuộc hoặc lưu lượng cũng có thể thay đổi cùng thời điểm.
+Latency increasing after a deployment makes the software change a hypothesis worth testing. It is not enough to confirm the deployment is the cause, because dependencies or traffic could also have changed at the same time.
 
-### Bước 3: dùng traces để thu hẹp vị trí
+### Step 3: use traces to narrow down the location
 
-Chọn một số trace chậm có cùng ngữ cảnh với metric đang xem. Giả sử chúng cho thấy thao tác gọi `payment-api` mất nhiều thời gian hơn trước.
+Select several slow traces with the same context as the metric under inspection. Suppose they show that the `payment-api` call operation is taking much longer than before.
 
-Tiếp tục xem thao tác phía `payment-api` nếu dữ liệu đã được thu thập và ngữ cảnh được truyền qua. Đồng thời kiểm tra các thao tác chạy song song, retry và khoảng thời gian không được instrument.
+Continue inspecting operations on the `payment-api` side if data has been collected and context propagated. Also check for parallel operations, retries, and uninstrumented gaps.
 
-Một trace chậm là một mẫu điều tra. Cần kiểm tra thêm các mẫu và số liệu tổng hợp trước khi suy rộng cho toàn bộ dịch vụ.
+One slow trace is a single investigative sample. Additional samples and aggregated metrics must be checked before generalizing to the entire service.
 
-### Bước 4: dùng logs và tín hiệu phụ thuộc để kiểm chứng
+### Step 4: use logs and dependency signals to verify
 
-Tìm logs trong cùng khoảng thời gian, cùng dịch vụ và cùng trace khi có thể. Nếu nhiều log ghi nhận timeout, đối chiếu với độ trễ dịch vụ phụ thuộc, tình trạng pool kết nối và dữ liệu mạng sẵn có.
+Search logs in the same time range, same service, and same trace when possible. If many logs record timeouts, cross-check with downstream service latency, connection pool status, and available network data.
 
-CPU trung bình gần như không đổi không loại trừ việc thiếu tài nguyên ở một instance hoặc một thành phần khác. Giá trị trung bình toàn nhóm có thể che khuất điểm nóng.
+Nearly unchanged average CPU does not rule out resource exhaustion on a single instance or another component. A group-wide average can hide hot spots.
 
-### Bước 5: chọn hành động và xác nhận kết quả
+### Step 5: choose an action and confirm the result
 
-Đội vận hành có thể cân nhắc rollback, điều chỉnh cấu hình hoặc giảm tải tùy bằng chứng và quy trình thay đổi. Sau hành động, tiếp tục theo dõi độ trễ, tỷ lệ lỗi và lưu lượng trong khoảng thời gian đủ để đánh giá tác động.
+The operations team may consider rolling back, adjusting configuration, or shedding load depending on evidence and change procedures. After the action, continue monitoring latency, error rate, and traffic for long enough to evaluate the impact.
 
-Nếu P95 trở lại mức bình thường, đó là bằng chứng về hiệu quả giảm tác động. Việc xác định nguyên nhân gốc vẫn có thể cần thêm phân tích. Ghi lại giả thuyết, bằng chứng, hành động và kết quả để tránh nhầm một biện pháp khôi phục với lời giải thích đầy đủ.
+If P95 returns to normal levels, that is evidence of impact mitigation. Determining the root cause may still require further analysis. Record the hypotheses, evidence, actions, and results to avoid mistaking a recovery measure for a complete explanation.
 
-## 8. Dashboard và cảnh báo phục vụ hai nhu cầu khác nhau
+## 8. Dashboards and alerts serve two different needs
 
-Dashboard thường giúp trả lời “trạng thái hiện tại và xu hướng là gì?”. Với một API, bộ góc nhìn ban đầu có thể gồm:
+Dashboards generally help answer "what are the current state and trends?". For an API, an initial set of views might include:
 
-- Lưu lượng request.
-- Tỷ lệ hoặc số lượng lỗi theo định nghĩa đã thống nhất.
-- Phân bố độ trễ, chẳng hạn P50 và P95 khi dữ liệu hỗ trợ.
-- Tài nguyên và tín hiệu của các phụ thuộc quan trọng.
-- Mốc triển khai hoặc thay đổi cấu hình có liên quan.
+- Request throughput.
+- Error rate or error count according to an agreed definition.
+- Latency distribution, such as P50 and P95 when supported by the data.
+- Resources and signals of critical dependencies.
+- Relevant deployment markers or configuration changes.
 
-Monitor giúp quyết định khi nào một điều kiện cần được chú ý. Ví dụ, đội vận hành có thể muốn biết khi độ trễ cao kéo dài trong lúc dịch vụ có lưu lượng đủ lớn. Mức ngưỡng và thời gian đánh giá phải dựa trên yêu cầu dịch vụ, mức nền và tác động đến người dùng.
+Monitors help decide when a condition requires attention. For example, an operations team may want to know when high latency persists while the service has sufficient traffic. Thresholds and evaluation windows must be based on service requirements, baselines, and user impact.
 
-Một cảnh báo có thể hành động nên có tên dịch vụ, môi trường, mô tả ảnh hưởng, người hoặc nhóm phụ trách và hướng kiểm tra ban đầu. Đường dẫn tới dashboard hoặc tài liệu xử lý giúp rút ngắn thời gian tìm dữ liệu.
+An actionable alert should include the service name, environment, impact description, owning person or team, and initial troubleshooting steps. Links to dashboards or runbooks help shorten the time to find data.
 
-Thiếu dữ liệu cần được xem xét riêng. Nó có thể xuất phát từ dịch vụ ngừng chạy, đường thu thập bị lỗi hoặc giai đoạn không có lưu lượng. Không nên tự động diễn giải mọi trường hợp thiếu dữ liệu thành trạng thái khỏe hoặc trạng thái lỗi mà chưa xét bối cảnh.
+Missing data needs to be considered separately. It can stem from a stopped service, a broken collection pipeline, or a period with zero traffic. Do not automatically interpret every missing-data case as a healthy state or an error state without considering context.
 
-## 9. Chi phí và an toàn dữ liệu là một phần của thiết kế
+## 9. Cost and data safety are part of the design
 
-### Thu thập để phục vụ câu hỏi cụ thể
+### Collect to serve specific questions
 
-Trước khi mở rộng dữ liệu, hãy xác định câu hỏi cần trả lời. Ví dụ:
+Before expanding data collection, define the questions that need answers. For example:
 
-| Câu hỏi | Dữ liệu tối thiểu cần xem xét |
+| Question | Minimum data to consider |
 | --- | --- |
-| Người dùng có đang chờ lâu hơn không? | Phân bố độ trễ theo dịch vụ, môi trường và thao tác |
-| Lỗi tăng ở phiên bản nào? | Số liệu lỗi có ngữ cảnh phiên bản và định nghĩa lỗi rõ ràng |
-| Một request chậm ở bước nào? | Trace có instrumentation cho các bước liên quan |
-| Ứng dụng đã ghi nhận loại lỗi gì? | Log có cấu trúc, timestamp đúng và thuộc tính lỗi hữu ích |
+| Are users waiting longer? | Latency distribution by service, environment, and operation |
+| Which version has increased errors? | Error metrics with version context and a clear error definition |
+| Which step is a request slow in? | Traces with instrumentation for the relevant steps |
+| What type of error did the application record? | Structured logs with accurate timestamps and useful error attributes |
 
-“Mức tối thiểu” ở đây là điểm bắt đầu thiết kế, không đảm bảo đủ cho mọi sự cố. Cần thử một tình huống điều tra thực tế để biết còn thiếu dữ liệu gì.
+"Minimum" here is a design starting point, not a guarantee that it suffices for every incident. You need to test against a realistic investigation scenario to discover what data is still missing.
 
-### Kiểm soát khối lượng và thời gian lưu
+### Control volume and retention
 
-Các lựa chọn như mức độ log, sampling, retention, số chiều metric và số nguồn thu thập đều ảnh hưởng đến lượng dữ liệu có thể khai thác và chi phí. Giảm dữ liệu có thể tiết kiệm tài nguyên nhưng cũng có thể làm mất bằng chứng hiếm gặp.
+Choices such as log level, sampling, retention, metric dimensionality, and number of collection sources all affect queryable data volume and cost. Reducing data can save resources, but it can also lose rare evidence.
 
-Đội vận hành cần biết tác động của từng chính sách trước khi áp dụng. Không coi sampling hoặc lọc dữ liệu là biện pháp luôn giữ nguyên khả năng điều tra.
+Operations teams need to understand the impact of each policy before applying it. Do not treat sampling or data filtering as measures that always preserve full investigative capability.
 
-### Tránh gửi dữ liệu nhạy cảm không cần thiết
+### Avoid sending unnecessary sensitive data
 
-Không đưa mật khẩu, API key, token truy cập, số thẻ hoặc dữ liệu cá nhân không cần thiết vào log và các thuộc tính telemetry. Ưu tiên hạn chế dữ liệu tại nguồn, sau đó áp dụng cơ chế xử lý và quyền truy cập phù hợp.
+Do not put passwords, API keys, access tokens, card numbers, or unnecessary personal data into logs and telemetry attributes. Prioritize limiting data at the source, then apply appropriate processing mechanisms and access permissions.
 
-Nếu cần định danh một giao dịch để điều tra, sử dụng mã tham chiếu được thiết kế cho mục đích đó. Việc dữ liệu xuất hiện trong công cụ quan sát không làm mất đi yêu cầu bảo vệ dữ liệu của tổ chức.
+If a transaction needs an identifier for investigation, use a reference ID designed for that purpose. Data appearing in an observability tool does not remove the organization's data protection requirements.
 
-## 10. Datadog hỗ trợ điều gì và còn phụ thuộc điều gì?
+## 10. What does Datadog support and what does it still depend on?
 
-| Nhu cầu | Datadog hỗ trợ | Điều kiện đội triển khai cần chuẩn bị |
+| Need | What Datadog supports | Prerequisites the implementation team must prepare |
 | --- | --- | --- |
-| Nhìn trạng thái hệ thống tập trung | Thu thập, truy vấn và hiển thị nhiều nguồn dữ liệu | Kết nối nguồn đúng và kiểm tra dữ liệu đến đầy đủ |
-| Điều tra lỗi, độ trễ | Khai thác metrics, logs và APM traces | Instrumentation phù hợp, ngữ cảnh nhất quán và dữ liệu còn sẵn |
-| Phát hiện bất thường cần xử lý | Monitor và luồng thông báo | Điều kiện hợp lý, người chịu trách nhiệm và quy trình phản ứng |
-| So sánh các phiên bản | Lọc và phân nhóm theo thuộc tính có sẵn | Tag phiên bản chính xác và cách so sánh cùng phạm vi |
-| Quản lý hiệu quả thu thập | Cấu hình và theo dõi dữ liệu theo khả năng sản phẩm sử dụng | Hiểu mô hình chi phí, kiểm tra mức sử dụng và đánh đổi dữ liệu |
+| Centralized view of system state | Collecting, querying, and visualizing multiple data sources | Connecting sources properly and verifying complete data arrival |
+| Investigating errors and latency | Exploring metrics, logs, and APM traces | Appropriate instrumentation, consistent context, and retained data |
+| Detecting anomalies needing action | Monitors and notification workflows | Reasonable conditions, ownership, and response procedures |
+| Comparing versions | Filtering and grouping by available attributes | Accurate version tags and scoped comparisons |
+| Managing collection efficiency | Configuring and tracking data per product capabilities used | Understanding cost models, checking usage, and data trade-offs |
 
-Nền tảng quan sát không tự đảm bảo ứng dụng được instrument đầy đủ, dữ liệu được diễn giải đúng hay nguyên nhân gốc được xác định chính xác. Những yếu tố đó đến từ thiết kế telemetry, quy ước chung và năng lực điều tra của đội vận hành.
+An observability platform does not automatically ensure that an application is adequately instrumented, that data is interpreted correctly, or that root causes are accurately identified. Those factors come from telemetry design, shared conventions, and the investigative capability of the operations team.
 
-## 11. Bài tập tư duy: thiết kế một góc nhìn cho dịch vụ
+## 11. Thought exercise: design a view for a service
 
-Chọn một dịch vụ mà bạn hiểu, chẳng hạn API đăng nhập, xử lý đơn hàng hoặc gửi email. Chưa cần kết nối dịch vụ đó với Datadog. Viết một ghi chú ngắn theo mẫu:
+Pick a service you understand, such as a login API, order processing, or email sending. You do not need to connect that service to Datadog yet. Write a short note following this template:
 
 ```text
-Dịch vụ:
-Môi trường cần theo dõi:
-Nhóm phụ trách:
+Service:
+Environment to monitor:
+Owning team:
 
-Một trải nghiệm người dùng cần bảo vệ:
-Một dấu hiệu cho thấy trải nghiệm đó xấu đi:
+One user experience to protect:
+One sign indicating that experience has degraded:
 
-Metric để nhận biết phạm vi và xu hướng:
-Log để giải thích một sự kiện cụ thể:
-Các thao tác quan trọng cần có span:
+Metric to identify scope and trend:
+Log to explain a specific event:
+Key operations that need spans:
 
-Các tag cần thống nhất:
-Dữ liệu nhạy cảm phải loại bỏ:
-Một lựa chọn thu thập có thể làm tăng chi phí:
+Tags to standardize:
+Sensitive data to exclude:
+One collection choice that could increase cost:
 
-Khi thấy cảnh báo, ba bước kiểm tra đầu tiên:
+When an alert fires, the first three check steps:
 ```
 
-Ví dụ với dịch vụ gửi email, “request API trả về thành công” có thể chưa đủ để xác nhận email đã được gửi. Bạn cần phân biệt việc tiếp nhận yêu cầu, xử lý hàng đợi và kết quả gửi thực tế. Cách xác định thành công quyết định loại telemetry cần có.
+For example, with an email-sending service, "API request returned success" may not be enough to confirm the email was sent. You need to distinguish request acceptance, queue processing, and actual delivery outcome. How success is defined determines the telemetry required.
 
-Hoàn thành bài tập khi ghi chú của bạn cho phép một người khác hiểu tác động cần theo dõi, biết tín hiệu bắt đầu điều tra và chỉ ra ít nhất một giới hạn dữ liệu còn tồn tại.
+Complete the exercise when your note allows someone else to understand the impact to monitor, know which signal starts an investigation, and identify at least one remaining data limitation.
 
-## 12. Các lỗi tư duy thường gặp
+## 12. Common misconceptions
 
-- **Chỉ theo dõi CPU và RAM:** dễ bỏ qua request chậm do chờ dịch vụ phụ thuộc hoặc tài nguyên dùng chung.
-- **Cho rằng có nhiều log là quan sát tốt:** log thiếu cấu trúc, thiếu thời gian chính xác hoặc thiếu ngữ cảnh vẫn khó khai thác.
-- **Xem một trace là đại diện cho mọi request:** một mẫu cần được đối chiếu với các mẫu khác và dữ liệu tổng hợp.
-- **Đồng nhất trùng thời điểm với nguyên nhân:** thay đổi cùng lúc là manh mối cần kiểm chứng.
-- **Đặt cùng một ngưỡng cho mọi dịch vụ:** yêu cầu về độ trễ, lưu lượng và tác động kinh doanh có thể khác nhau.
-- **Gắn định danh từng người dùng vào mọi metric:** có thể làm số tổ hợp tag tăng mạnh và tạo thêm rủi ro dữ liệu.
-- **Coi thiếu dữ liệu là không có lỗi:** đường thu thập cũng có thể gặp sự cố.
+- **Monitoring only CPU and RAM:** easily misses requests that are slow due to waiting on dependencies or shared resources.
+- **Assuming lots of logs means good observability:** unstructured logs, inaccurate timestamps, or missing context remain hard to use.
+- **Treating a single trace as representative of all requests:** one sample must be cross-checked against other samples and aggregated data.
+- **Equating time coincidence with causation:** simultaneous changes are clues that require verification.
+- **Setting the same threshold for every service:** latency requirements, traffic, and business impact can differ.
+- **Attaching individual user identifiers to every metric:** can sharply increase tag combinations and introduce additional data risks.
+- **Treating missing data as no errors:** the collection pipeline itself can fail.
 
-## 13. Tự kiểm tra
+## 13. Self-check
 
-1. Vì sao hệ thống có tỷ lệ HTTP 5xx thấp vẫn có thể cần xử lý sự cố?
-2. Khi P95 độ trễ tăng, metrics, logs và traces hỗ trợ ba phần nào của cuộc điều tra?
-3. Vì sao tag `env` và `service` cần nhất quán giữa các tín hiệu?
-4. Một span gọi cơ sở dữ liệu kéo dài có đủ để kết luận cơ sở dữ liệu là nguyên nhân gốc không?
-5. Nếu không tìm được trace của một request, bạn cần kiểm tra những giả định nào?
-6. Một quy tắc thu thập mới có thể ảnh hưởng đồng thời đến chi phí và khả năng điều tra như thế nào?
+1. Why can a system with a low HTTP 5xx rate still require incident handling?
+2. When P95 latency increases, which three parts of an investigation do metrics, logs, and traces support?
+3. Why must `env` and `service` tags be consistent across signals?
+4. Is a long database call span sufficient to conclude the database is the root cause?
+5. If you cannot find a trace for a request, what assumptions do you need to check?
+6. How can a new collection rule simultaneously affect cost and investigative capability?
 
-Một câu trả lời tốt cần liên hệ dữ liệu với phạm vi và giới hạn của nó. Chẳng hạn, câu 4 nên nêu được rằng span dài chỉ ra nơi thời gian được quan sát, còn nguyên nhân có thể liên quan đến truy vấn, chờ kết nối, mạng hoặc các yếu tố khác cần kiểm chứng.
+A good answer should relate data to its scope and limitations. For example, question 4 should state that a long span points to where time was observed, while the cause could involve queries, connection waiting, networking, or other factors requiring verification.

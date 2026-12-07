@@ -1,62 +1,62 @@
-# Thiết kế phép đo kích thước dữ liệu với DistributionSummary
+# Design Data Size Measurement with DistributionSummary
 
-Trong bài thực hành này, bạn sẽ instrument một luồng upload để đo phân phối kích thước payload bằng Micrometer DistributionSummary. Kết quả cần cho biết có bao nhiêu payload được tiếp nhận, tổng dung lượng đã quan sát, kích thước trung bình, giá trị lớn nhất trong cửa sổ thống kê và phân phối theo các ngưỡng kích thước.
+In this hands-on exercise, you will instrument an upload flow to measure the distribution of payload sizes using Micrometer DistributionSummary. The results need to show how many payloads were accepted, total observed size, average size, maximum value within the statistics window, and distribution across size thresholds.
 
-DistributionSummary phù hợp khi cần ghi nhận phân phối của một đại lượng số không phải thời gian, chẳng hạn kích thước request, kích thước file, số item trong batch hoặc số byte được xử lý. Timer dành cho thời lượng; Counter chỉ đếm số lần hoặc tổng số lượng tăng thêm. Trong bài này, mỗi lần upload ghi nhận một mẫu kích thước vào DistributionSummary.
+DistributionSummary is suitable when recording the distribution of a non-time numeric quantity, such as request size, file size, number of items in a batch, or bytes processed. Timer is for durations; Counter only counts occurrences or total increments. In this exercise, each upload records one size sample into DistributionSummary.
 
-## 1. Kết quả cần đạt
+## 1. Expected Outcomes
 
-Sau bài thực hành, bạn có thể:
+After this exercise, you will be able to:
 
-- Xác định chính xác đại lượng và ranh giới cần đo.
-- Phân biệt DistributionSummary với Timer và Counter.
-- Tạo meter có tên, description, base unit và tags rõ ràng.
-- Cấu hình histogram và các ngưỡng SLO theo byte.
-- Ghi nhận payload size đúng một lần tại ranh giới đã chọn.
-- Kiểm thử count, total amount, max và dữ liệu đầu vào không hợp lệ.
-- Đọc dữ liệu được xuất ra Prometheus và viết query cho average/p95.
-- Kiểm soát cardinality bằng tags có tập giá trị hữu hạn.
+- Precisely identify the quantity and boundary to measure.
+- Distinguish DistributionSummary from Timer and Counter.
+- Create a meter with a clear name, description, base unit, and tags.
+- Configure histograms and SLO boundaries in bytes.
+- Record payload size exactly once at the chosen boundary.
+- Test count, total amount, max, and invalid input data.
+- Read data exported to Prometheus and write queries for average/p95.
+- Control cardinality using tags with a bounded set of values.
 
-*Thời lượng gợi ý: 60–90 phút.*
+*Suggested duration: 60–90 minutes.*
 
-## 2. Bối cảnh và yêu cầu nghiệp vụ
+## 2. Context and Business Requirements
 
-Một dịch vụ nhận file từ ứng dụng web và đối tác. Nhóm vận hành muốn biết:
+A service receives files from a web application and partners. The operations team wants to know:
 
-1. Kích thước file được tiếp nhận thường nằm trong khoảng nào?
-2. Payload trung bình và p95 có tăng sau một lần release không?
-3. Có bao nhiêu payload vượt ngưỡng 1 MiB?
-4. Luồng upload từ web và partner có phân phối kích thước khác nhau không?
+1. What size range do accepted files typically fall into?
+2. Have average and p95 payload sizes increased after a release?
+3. How many payloads exceed the 1 MiB threshold?
+4. Do web and partner upload flows have different size distributions?
 
-Ta chọn metric contract sau:
+We choose the following metric contract:
 
-| Thuộc tính | Giá trị |
+| Attribute | Value |
 | --- | --- |
 | Meter name | app.upload.payload.size |
 | Meter type | DistributionSummary |
 | Base unit | bytes |
-| Mỗi sample | Kích thước của một payload được tiếp nhận |
-| Tag cố định | operation=upload |
-| Tag tùy chọn | channel=web hoặc channel=partner |
+| Each sample | Size of one accepted payload |
+| Fixed tag | operation=upload |
+| Optional tag | channel=web or channel=partner |
 | Histogram/SLO boundaries | 1 KiB, 10 KiB, 100 KiB, 1 MiB |
 
-Trong bài này, phép đo được ghi sau khi payload đã qua kiểm tra đầu vào cơ bản và được chấp nhận vào use case upload. Nó phản ánh kích thước payload được tiếp nhận, kể cả khi bước lưu trữ phía sau thất bại. Nếu sản phẩm cần thống kê riêng dung lượng lưu thành công, hãy tạo metric có semantics riêng và chỉ ghi sau khi storage xác nhận thành công.
+In this exercise, the measurement is recorded after the payload passes basic input validation and is accepted into the upload use case. It reflects accepted payload size, even if the downstream storage step fails. If the product needs separate statistics for successfully stored size, create a metric with its own semantics and only record it after storage confirms success.
 
-### Xác định chính xác byte nào được đo
+### Identify Exactly Which Bytes Are Measured
 
-Trước khi viết code, phải chốt ranh giới:
+Before writing code, lock down the boundary:
 
-- byte[] chứa body đã được ứng dụng nhận: đo payload.length.
-- String.length(): đo số đơn vị UTF-16 trong chuỗi, không phải số byte UTF-8.
-- Multipart file: MultipartFile.getSize() đo kích thước phần file, không bao gồm toàn bộ multipart boundary và header.
-- HTTP body có content encoding: quyết định đo số byte trên wire hay số byte sau giải nén.
-- Streaming body: cộng số byte thực sự đọc được và ghi một sample khi stream hoàn tất.
+- `byte[]` containing the body received by the application: measure `payload.length`.
+- `String.length()`: measures UTF-16 code units in the string, not UTF-8 byte count.
+- Multipart file: `MultipartFile.getSize()` measures the file part size, excluding full multipart boundaries and headers.
+- HTTP body with content encoding: decide whether to measure bytes on the wire or bytes after decompression.
+- Streaming body: sum the actual bytes read and record one sample when the stream completes.
 
-Không trộn các cách đo khác nhau dưới cùng một metric name. Ví dụ, kích thước file sau giải nén và kích thước body trên wire là hai đại lượng khác nhau nếu compression được bật.
+Do not mix different measurement methods under the same metric name. For example, decompressed file size and wire body size are two different quantities when compression is enabled.
 
-## 3. Chuẩn bị project
+## 3. Project Setup
 
-Ví dụ sử dụng Spring Boot và Micrometer. Nếu project đã có Actuator, registry và MeterRegistry được cấu hình, có thể bỏ qua phần dependency tương ứng.
+The example uses Spring Boot and Micrometer. If the project already has Actuator, registry, and MeterRegistry configured, you can skip the corresponding dependency section.
 
 Gradle:
 
@@ -90,13 +90,13 @@ Maven:
 </dependencies>
 ~~~
 
-spring-boot-starter-actuator cung cấp tích hợp Micrometer cho ứng dụng Spring Boot. Trong test, SimpleMeterRegistry thuộc Micrometer core và có thể dùng để kiểm tra dữ liệu trong bộ nhớ. Để xuất Prometheus, cần registry Prometheus tương ứng với dòng Spring Boot/Micrometer đang dùng.
+`spring-boot-starter-actuator` provides Micrometer integration for Spring Boot applications. In tests, `SimpleMeterRegistry` belongs to Micrometer core and can be used to inspect data in memory. To export to Prometheus, include the Prometheus registry matching your Spring Boot/Micrometer line.
 
-Không tự đặt version riêng cho các artifact Micrometer nếu Spring Boot BOM đã quản lý chúng.
+Do not set separate versions for Micrometer artifacts if the Spring Boot BOM already manages them.
 
-## 4. Thiết kế DistributionSummary
+## 4. Design the DistributionSummary
 
-Tạo một lớp chuyên trách ghi nhận kích thước payload:
+Create a dedicated class to record payload sizes:
 
 ~~~java
 package com.example.upload.metrics;
@@ -115,7 +115,7 @@ public class UploadPayloadMetrics {
     public UploadPayloadMetrics(MeterRegistry registry) {
         this.payloadSize = DistributionSummary
             .builder("app.upload.payload.size")
-            .description("Kích thước payload upload được tiếp nhận")
+            .description("Accepted upload payload size")
             .baseUnit("bytes")
             .tag("operation", "upload")
             .publishPercentileHistogram()
@@ -145,39 +145,39 @@ public class UploadPayloadMetrics {
 }
 ~~~
 
-Giải thích cấu hình:
+Configuration explanation:
 
-- app.upload.payload.size mô tả đại lượng cần đo, không chứa ID của một file cụ thể.
-- description giải thích semantics để người vận hành hiểu sample đại diện cho điều gì.
-- baseUnit("bytes") khai báo đơn vị dữ liệu.
-- operation=upload là tag cố định với một giá trị hữu hạn.
-- publishPercentileHistogram() yêu cầu histogram phù hợp với registry hỗ trợ.
-- serviceLevelObjectives(...) thêm các ranh giới quan trọng cho bài toán vận hành.
-- register(registry) lấy meter từ registry; các lần gọi với cùng tên và tags trong cùng registry dùng chung meter identity.
+- `app.upload.payload.size` describes the measured quantity, containing no specific file ID.
+- `description` explains the semantics so operators understand what each sample represents.
+- `baseUnit("bytes")` declares the data unit.
+- `operation=upload` is a fixed tag with a single bounded value.
+- `publishPercentileHistogram()` requests histograms suitable for supporting registries.
+- `serviceLevelObjectives(...)` adds important boundaries for operational needs.
+- `register(registry)` retrieves the meter from the registry; calls with the same name and tags in the same registry share the meter identity.
 
-DistributionSummary.record(double) nhận giá trị số. Lớp wrapper kiểm tra số âm trước khi gọi Micrometer để dữ liệu sai không bị âm thầm bỏ qua. Kích thước bằng 0 vẫn có thể là một mẫu hợp lệ, ví dụ payload rỗng được chấp nhận.
+`DistributionSummary.record(double)` accepts a numeric value. The wrapper class checks for negative numbers before calling Micrometer so bad data is not silently ignored. A size of 0 can still be a valid sample, such as an accepted empty payload.
 
-## 5. Vì sao dùng DistributionSummary?
+## 5. Why Use DistributionSummary?
 
-| Công cụ | Đại lượng phù hợp | Ví dụ |
+| Instrument | Suitable quantity | Example |
 | --- | --- | --- |
-| Counter | Số lần sự kiện hoặc tổng lượng tăng đơn điệu | Số upload được tiếp nhận |
-| Timer | Thời lượng của một operation | Thời gian lưu file |
-| DistributionSummary | Phân phối của các giá trị số | Kích thước payload theo byte |
-| Gauge | Trạng thái tại thời điểm đọc | Số upload đang hoạt động |
+| Counter | Event counts or monotonically increasing totals | Number of accepted uploads |
+| Timer | Duration of an operation | Time to store a file |
+| DistributionSummary | Distribution of numeric values | Payload size in bytes |
+| Gauge | State at read time | Number of active uploads |
 
-DistributionSummary cung cấp các thống kê như count, total amount và max; cấu hình phân phối có thể bổ sung histogram hoặc percentile tùy registry. Với payload size:
+DistributionSummary provides statistics such as count, total amount, and max; distribution configuration can add histograms or percentiles depending on the registry. For payload size:
 
-- count() là số payload đã ghi nhận.
-- totalAmount() là tổng kích thước của các payload đã ghi nhận.
-- max() là kích thước lớn nhất trong cửa sổ thống kê mà implementation đang duy trì.
-- Trung bình có thể tính bằng totalAmount / count khi count lớn hơn 0.
+- `count()` is the number of recorded payloads.
+- `totalAmount()` is the sum of sizes of recorded payloads.
+- `max()` is the maximum size within the statistics window maintained by the implementation.
+- Average can be calculated as `totalAmount / count` when count is greater than 0.
 
-max() không nên được hiểu là giá trị lớn nhất vĩnh viễn. Một số registry/implementation duy trì max theo cửa sổ thời gian; sau khi cửa sổ hết hạn, max có thể giảm hoặc trở về 0.
+`max()` should not be interpreted as an all-time maximum. Some registries/implementations maintain max over a time window; after the window expires, max may decrease or return to 0.
 
-## 6. Gắn phép đo vào use case upload
+## 6. Wire Measurement into the Upload Use Case
 
-Lớp nghiệp vụ gọi metrics component tại đúng ranh giới đã thống nhất:
+The business layer calls the metrics component at the agreed-upon boundary:
 
 ~~~java
 package com.example.upload;
@@ -210,24 +210,24 @@ public class UploadService {
             throw new UploadTooLargeException();
         }
 
-        // Ghi một sample sau khi payload được chấp nhận.
+        // Record one sample after the payload is accepted.
         payloadMetrics.record(payload);
 
-        // Storage có thể thất bại; metric này vẫn mô tả payload đã tiếp nhận.
+        // Storage may fail; this metric still describes the accepted payload.
         return storage.store(payload);
     }
 }
 ~~~
 
-ObjectStorage, UploadReceipt và UploadTooLargeException là các kiểu thuộc ứng dụng minh họa. Trong project thật, thay bằng abstraction storage và exception hiện có.
+`ObjectStorage`, `UploadReceipt`, and `UploadTooLargeException` are illustrative application types. In a real project, replace them with your existing storage abstraction and exceptions.
 
-Không ghi sample ở cả controller lẫn service cho cùng một payload. Nếu cả hai nơi cùng gọi record, một file sẽ được tính hai lần. Chọn một owner cho measurement boundary, thường là use case service vì nó biết chính xác payload nào đã được chấp nhận.
+Do not record samples in both the controller and the service for the same payload. If both places call `record`, a single file will be counted twice. Pick one owner for the measurement boundary, usually the use case service because it knows exactly which payload was accepted.
 
-Nếu muốn đo dung lượng upload lưu thành công, chuyển lời gọi metrics đến sau storage.store(payload) hoặc tạo một meter khác với tên thể hiện rõ stored. Không đổi semantics của meter hiện tại một cách âm thầm.
+If you want to measure successfully stored upload size, move the metrics call after `storage.store(payload)` or create another meter whose name clearly reflects `stored`. Do not silently change the semantics of the existing meter.
 
-## 7. Kiểm thử với SimpleMeterRegistry
+## 7. Test with SimpleMeterRegistry
 
-Test xác minh số lượng sample, tổng kích thước và max:
+Tests verify sample count, total size, and max:
 
 ~~~java
 package com.example.upload.metrics;
@@ -299,23 +299,23 @@ class UploadPayloadMetricsTest {
 }
 ~~~
 
-Test dùng registry mới cho từng trường hợp để không chia sẻ state giữa các test. SimpleMeterRegistry phù hợp để kiểm tra aggregation cơ bản; nó không thay thế test cho Prometheus naming convention hoặc histogram exposition.
+Each test uses a fresh registry so state is not shared across tests. `SimpleMeterRegistry` is suitable for verifying basic aggregation; it does not replace testing Prometheus naming conventions or histogram exposition.
 
-### Kiểm thử tại service boundary
+### Testing at the Service Boundary
 
-Ngoài test metrics component, test UploadService nên xác minh:
+In addition to testing the metrics component, `UploadService` tests should verify:
 
-- Payload hợp lệ được ghi đúng một sample.
-- Payload vượt giới hạn bị từ chối trước khi ghi sample theo contract của bài.
-- Storage thất bại vẫn giữ semantics “payload đã được tiếp nhận”.
-- Một request không bị ghi ở cả controller và service.
-- Payload rỗng được xử lý theo chính sách nghiệp vụ đã định nghĩa.
+- Valid payloads record exactly one sample.
+- Oversized payloads are rejected before recording a sample according to the exercise contract.
+- Storage failures preserve the "payload accepted" semantics.
+- A single request is not recorded in both the controller and service.
+- Empty payloads are handled according to the defined business policy.
 
-Có thể inject SimpleMeterRegistry vào test service, gọi upload rồi kiểm tra count(). Với storage, dùng fake hoặc mock để chủ động mô phỏng thành công và thất bại.
+You can inject `SimpleMeterRegistry` into the service test, call upload, and verify `count()`. For storage, use a fake or mock to deterministically simulate success and failure.
 
-## 8. Thêm chiều channel nhưng giữ cardinality thấp
+## 8. Add the Channel Dimension While Keeping Cardinality Low
 
-Nếu cần so sánh nguồn upload web và partner, có thể thêm tag channel. Giá trị phải được chuẩn hóa thành một tập hữu hạn:
+If you need to compare web and partner upload sources, you can add a `channel` tag. Values must be normalized into a bounded set:
 
 ~~~java
 public enum UploadChannel {
@@ -334,7 +334,7 @@ public enum UploadChannel {
 }
 ~~~
 
-Có thể tạo một DistributionSummary cho mỗi channel khi khởi tạo component:
+You can create a `DistributionSummary` per channel when initializing the component:
 
 ~~~java
 private final Map<UploadChannel, DistributionSummary> summaries;
@@ -346,7 +346,7 @@ public UploadPayloadMetrics(MeterRegistry registry) {
     for (UploadChannel channel : UploadChannel.values()) {
         DistributionSummary summary = DistributionSummary
             .builder("app.upload.payload.size")
-            .description("Kích thước payload upload được tiếp nhận")
+            .description("Accepted upload payload size")
             .baseUnit("bytes")
             .tag("operation", "upload")
             .tag("channel", channel.metricValue())
@@ -368,22 +368,22 @@ public void record(long sizeInBytes, UploadChannel channel) {
 }
 ~~~
 
-Đoạn code là phần mở rộng thay cho field payloadSize đơn lẻ ở ví dụ trước. Cần thêm import EnumMap, Map và Objects. Việc tạo meter theo enum giới hạn trước số lượng tag value.
+This snippet is an extension replacing the single `payloadSize` field in the earlier example. Add imports for `EnumMap`, `Map`, and `Objects`. Creating meters from an enum pre-limits the number of tag values.
 
-Không dùng các giá trị sau làm tag:
+Do not use the following values as tags:
 
-- Tên file hoặc object key.
-- User ID, tenant ID hoặc customer ID.
-- Request ID, trace ID hoặc UUID.
-- URL đầy đủ hoặc exception message.
+- File names or object keys.
+- User ID, tenant ID, or customer ID.
+- Request ID, trace ID, or UUID.
+- Full URL or exception messages.
 
-Các giá trị đó có thể khác nhau theo từng request và làm cardinality tăng theo lượng traffic. Nếu cần điều tra một file cụ thể, dùng log hoặc trace có correlation ID theo chính sách bảo mật.
+These values can differ per request and cause cardinality to grow with traffic volume. If you need to investigate a specific file, use logs or traces with correlation IDs according to security policies.
 
-## 9. Kiểm tra Prometheus exposition
+## 9. Verify Prometheus Exposition
 
-Để xem histogram trong Prometheus, registry cần hỗ trợ histogram và meter phải được cấu hình publish histogram hoặc SLO boundaries. Ví dụ cấu hình ở bài này đã gọi publishPercentileHistogram() và serviceLevelObjectives(...).
+To view histograms in Prometheus, the registry must support histograms and the meter must be configured to publish histograms or SLO boundaries. The configuration in this exercise already calls `publishPercentileHistogram()` and `serviceLevelObjectives(...)`.
 
-Trong Spring Boot, bật endpoint Prometheus theo cấu hình của ứng dụng:
+In Spring Boot, enable the Prometheus endpoint per your application configuration:
 
 ~~~yaml
 management:
@@ -393,13 +393,13 @@ management:
         include: health,prometheus
 ~~~
 
-Dependency micrometer-registry-prometheus phải có trong runtime classpath và được quản lý version bởi BOM đang dùng. Endpoint cần được bảo vệ phù hợp với môi trường triển khai. Khi ứng dụng chạy, truy cập:
+The `micrometer-registry-prometheus` dependency must be on the runtime classpath and have its version managed by the BOM in use. The endpoint must be secured appropriately for the deployment environment. When the application is running, visit:
 
 ~~~text
 GET /actuator/prometheus
 ~~~
 
-Với meter canonical app.upload.payload.size và base unit bytes, exposition Prometheus thường có các series tương ứng như:
+With the canonical meter `app.upload.payload.size` and base unit `bytes`, Prometheus exposition typically contains corresponding series such as:
 
 ~~~text
 app_upload_payload_size_bytes_count
@@ -407,21 +407,21 @@ app_upload_payload_size_bytes_sum
 app_upload_payload_size_bytes_bucket
 ~~~
 
-Tên chính xác và tập series phụ thuộc phiên bản registry, NamingConvention và cấu hình histogram. Hãy kiểm tra endpoint thực tế thay vì giả định hậu tố luôn giống ví dụ.
+Exact names and series sets depend on the registry version, NamingConvention, and histogram configuration. Inspect the actual endpoint rather than assuming suffixes always match the example.
 
-## 10. Viết PromQL để đọc phân phối kích thước
+## 10. Write PromQL to Read Size Distribution
 
-Các query dưới đây giả định metric được xuất theo tên minh họa ở phần trước.
+The queries below assume the metric is exported using the illustrative names from the previous section.
 
-### Số payload mỗi giây
+### Payloads per Second
 
 ~~~promql
 sum(rate(app_upload_payload_size_bytes_count[5m]))
 ~~~
 
-Query dùng count của DistributionSummary để tính tốc độ payload được ghi nhận.
+The query uses the DistributionSummary's count to compute the rate of recorded payloads.
 
-### Kích thước trung bình theo byte
+### Average Size in Bytes
 
 ~~~promql
 sum(rate(app_upload_payload_size_bytes_sum[5m]))
@@ -429,9 +429,9 @@ sum(rate(app_upload_payload_size_bytes_sum[5m]))
 sum(rate(app_upload_payload_size_bytes_count[5m]))
 ~~~
 
-Đây là tổng tốc độ byte chia cho tốc độ sample trong cùng cửa sổ. Cần xử lý trường hợp không có sample để tránh kết quả rỗng hoặc NaN trong dashboard.
+This is the total byte rate divided by the sample rate over the same window. Handle the case with zero samples to avoid empty results or NaN in dashboards.
 
-### p95 kích thước payload
+### p95 Payload Size
 
 ~~~promql
 histogram_quantile(
@@ -442,7 +442,7 @@ histogram_quantile(
 )
 ~~~
 
-Histogram được tổng hợp trước khi tính quantile. Nếu có tag channel, có thể giữ chiều đó:
+The histogram is aggregated before computing the quantile. If you have a `channel` tag, you can preserve that dimension:
 
 ~~~promql
 histogram_quantile(
@@ -453,11 +453,11 @@ histogram_quantile(
 )
 ~~~
 
-Không tính p95 riêng từng instance rồi lấy trung bình để suy ra p95 toàn service. Histogram buckets cho phép tổng hợp các quan sát trước khi tính quantile.
+Do not compute p95 per instance and average them to derive a service-wide p95. Histogram buckets allow aggregating observations before computing quantiles.
 
-### Tỷ lệ payload không vượt 1 MiB
+### Percentage of Payloads Not Exceeding 1 MiB
 
-Nếu bucket 1 MiB được xuất do SLO boundary, hãy dùng đúng giá trị le hiển thị trong exposition. Ví dụ dưới đây giả định registry xuất giá trị le là 1048576:
+If the 1 MiB bucket is exported via SLO boundaries, use the exact `le` value shown in the exposition. The example below assumes the registry exports the `le` value as `1048576`:
 
 ~~~promql
 sum(rate(app_upload_payload_size_bytes_bucket{le="1048576"}[5m]))
@@ -465,83 +465,83 @@ sum(rate(app_upload_payload_size_bytes_bucket{le="1048576"}[5m]))
 sum(rate(app_upload_payload_size_bytes_count[5m]))
 ~~~
 
-Query cho tỷ lệ sample có kích thước không vượt 1 MiB trong cửa sổ. Kiểm tra bucket có thực sự được xuất và label le có giá trị mong đợi.
+The query yields the ratio of samples whose size does not exceed 1 MiB within the window. Verify that the bucket is actually exported and that the `le` label has the expected value.
 
-## 11. Thực hành mở rộng
+## 11. Extension Practice
 
-Sau khi hoàn thành phần cơ bản, thực hiện các thay đổi sau:
+After finishing the basics, make the following changes:
 
-### Bài tập A — So sánh hai channel
+### Exercise A — Compare Two Channels
 
-Thêm tag channel chỉ nhận web hoặc partner. Gửi một nhóm payload khác nhau qua mỗi channel và kiểm tra:
+Add the `channel` tag accepting only `web` or `partner`. Send a different set of payloads through each channel and verify:
 
-- Có đúng hai meter identity theo channel.
-- Count của mỗi channel đúng với số payload.
-- p95 theo channel được tính từ histogram tương ứng.
-- Không xuất tag chứa user ID hoặc file name.
+- There are exactly two meter identities by channel.
+- Each channel's count matches the number of payloads.
+- p95 per channel is calculated from its corresponding histogram.
+- No tags containing user IDs or file names are exported.
 
-### Bài tập B — Phân biệt bytes nhận và bytes lưu
+### Exercise B — Distinguish Received Bytes and Stored Bytes
 
-Tạo hai metric với semantics rõ ràng:
+Create two metrics with clear semantics:
 
-- app.upload.payload.received.size: payload đã được tiếp nhận.
-- app.upload.payload.stored.size: payload được lưu thành công.
+- `app.upload.payload.received.size`: payload has been accepted.
+- `app.upload.payload.stored.size`: payload was successfully stored.
 
-Mô phỏng storage thất bại và xác nhận count của hai metric khác nhau đúng theo contract. Không ghi cùng một tên metric cho hai trạng thái khác nhau.
+Simulate a storage failure and verify that the counts of the two metrics differ properly according to the contract. Do not record the same metric name for two different states.
 
-### Bài tập C — Đo streaming payload
+### Exercise C — Measure Streaming Payloads
 
-Nếu upload được đọc theo stream, không cần ghép toàn bộ dữ liệu vào một byte[] chỉ để đo. Cộng readableByteCount của từng chunk và ghi một sample khi stream hoàn tất.
+If uploads are read as a stream, there is no need to buffer all data into a single `byte[]` just to measure it. Sum the `readableByteCount` of each chunk and record one sample when the stream completes.
 
-Thiết kế cần xử lý riêng:
+The design needs to explicitly handle:
 
-- Complete: ghi một sample tổng kích thước.
-- Error: quyết định có ghi một metric riêng cho kích thước đã nhận trước lỗi hay không.
-- Cancel: không ghi như một upload hoàn tất nếu semantics yêu cầu hoàn tất.
-- Duplicate terminal signal: bảo đảm chỉ ghi sample một lần.
+- Complete: record one sample of the total size.
+- Error: decide whether to record a separate metric for bytes received before the error.
+- Cancel: do not record as a completed upload if semantics require completion.
+- Duplicate terminal signal: guarantee the sample is recorded only once.
 
-Không ghi một sample cho mỗi chunk vào cùng metric nếu mục tiêu là kích thước của toàn bộ payload; cách đó sẽ biến phân phối payload thành phân phối chunk.
+Do not record one sample per chunk into the same metric if the goal is the size of the entire payload; doing so turns the payload distribution into a chunk distribution.
 
-### Bài tập D — Chọn SLO boundary theo sản phẩm
+### Exercise D — Choose SLO Boundaries Based on Product Needs
 
-Thay các ngưỡng ví dụ bằng ngưỡng thực tế của hệ thống. Giải thích vì sao cần bucket 1 MiB hoặc một ngưỡng khác, rồi kiểm tra query tỷ lệ payload dưới ngưỡng đó.
+Replace the example thresholds with real system thresholds. Explain why a 1 MiB bucket or another threshold is needed, and test the query for the ratio of payloads below that threshold.
 
-## 12. Các lỗi cần tránh
+## 12. Common Mistakes to Avoid
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Remedy |
 | --- | --- | --- |
-| Dùng String.length() làm byte size | Đo số đơn vị ký tự thay vì số byte | Đo từ byte array hoặc byte stream |
-| Dùng Timer cho payload size | Sai semantics và đơn vị | Dùng DistributionSummary |
-| Ghi ở controller và service | Một payload bị tính hai lần | Chọn một measurement owner |
-| Dùng file name làm tag | Cardinality tăng theo số file | Dùng log/trace cho định danh |
-| Đổi base unit nhưng không đổi giá trị | Dữ liệu sai scale | Chuyển đổi cả input và contract |
-| Chỉ bật percentile client-side | Không thể tổng hợp percentile chính xác giữa instance | Dùng histogram buckets khi cần service-level quantile |
-| Không cấu hình histogram/SLO | Không có bucket phù hợp để tính p95 hoặc tỷ lệ theo ngưỡng | Bật histogram và chọn boundaries |
-| Ghi một sample cho từng chunk | Đo kích thước chunk thay vì payload | Cộng bytes và ghi một lần khi hoàn tất |
-| Ghi metric sau mọi retry | Một payload có thể bị tính nhiều lần | Xác định logical upload và attempt semantics |
+| Using `String.length()` as byte size | Measures character units instead of bytes | Measure from byte array or byte stream |
+| Using Timer for payload size | Wrong semantics and unit | Use DistributionSummary |
+| Recording in both controller and service | A single payload is counted twice | Pick one measurement owner |
+| Using file name as tag | Cardinality grows with file count | Use logs/traces for identifiers |
+| Changing base unit without converting values | Wrong data scale | Convert both inputs and contract |
+| Enabling only client-side percentiles | Cannot accurately aggregate percentiles across instances | Use histogram buckets when service-level quantiles are needed |
+| Not configuring histogram/SLO | Missing appropriate buckets for p95 or threshold ratios | Enable histograms and choose boundaries |
+| Recording one sample per chunk | Measures chunk size instead of payload size | Sum bytes and record once on completion |
+| Recording metrics after every retry | One payload may be counted multiple times | Define logical upload vs. attempt semantics |
 
-## 13. Tiêu chí hoàn thành
+## 13. Completion Criteria
 
-- [ ] Có metric app.upload.payload.size dùng DistributionSummary.
-- [ ] Meter có description và base unit bytes.
-- [ ] Có histogram/SLO boundaries phù hợp.
-- [ ] Payload hợp lệ được ghi đúng một sample tại ranh giới đã chọn.
-- [ ] Payload âm bị từ chối trước khi ghi.
-- [ ] Test xác minh count, total amount và max.
-- [ ] Payload rỗng được xử lý theo chính sách đã chọn.
-- [ ] Tags chỉ chứa các giá trị có cardinality thấp.
-- [ ] Prometheus exposition có series count, sum và bucket khi registry hỗ trợ.
-- [ ] Có query tính average và p95 từ histogram.
-- [ ] Không ghi cùng một payload hai lần ở nhiều tầng.
+- [ ] Metric `app.upload.payload.size` exists using DistributionSummary.
+- [ ] Meter has a description and `bytes` base unit.
+- [ ] Appropriate histogram/SLO boundaries are present.
+- [ ] Valid payloads record exactly one sample at the chosen boundary.
+- [ ] Negative payloads are rejected before recording.
+- [ ] Tests verify count, total amount, and max.
+- [ ] Empty payloads are handled according to the chosen policy.
+- [ ] Tags contain only low-cardinality values.
+- [ ] Prometheus exposition contains count, sum, and bucket series when supported by the registry.
+- [ ] Queries exist to calculate average and p95 from histograms.
+- [ ] The same payload is not recorded twice across multiple layers.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Vì sao DistributionSummary phù hợp hơn Timer khi đo kích thước payload?
-2. count() và totalAmount() trả lời hai câu hỏi khác nhau nào?
-3. Vì sao String.length() không phải cách đáng tin cậy để đo số byte?
-4. Điều gì xảy ra nếu thêm fileName làm tag?
-5. Vì sao cần tổng hợp histogram buckets trước khi tính p95 toàn service?
-6. Nếu storage thất bại, metric “payload received” có nên được ghi không? Hãy trả lời theo measurement contract đã chọn.
-7. Với stream bị cancel sau khi đọc một phần payload, có nên ghi sample vào metric hoàn tất không?
+1. Why is DistributionSummary more suitable than Timer for measuring payload size?
+2. Which two different questions do `count()` and `totalAmount()` answer?
+3. Why is `String.length()` not a reliable way to measure byte count?
+4. What happens if `fileName` is added as a tag?
+5. Why must histogram buckets be aggregated before computing service-wide p95?
+6. If storage fails, should the "payload received" metric still be recorded? Answer according to the chosen measurement contract.
+7. For a stream cancelled after reading part of a payload, should a sample be recorded into the completed metric?
 
-Một phép đo kích thước hữu ích bắt đầu từ định nghĩa rõ ràng về byte nào được tính và khi nào một payload được xem là đã tiếp nhận. DistributionSummary ghi nhận từng kích thước thành một sample, cung cấp count, total amount và phân phối để theo dõi average, p95 hoặc tỷ lệ theo ngưỡng. Khi kết hợp base unit, histogram boundaries, tags hữu hạn và test tại đúng measurement boundary, dữ liệu có thể dùng để so sánh tải upload qua các instance và phiên bản mà không làm sai semantics hoặc tăng cardinality ngoài kiểm soát.
+A useful size measurement starts with a clear definition of which bytes are counted and when a payload is considered accepted. DistributionSummary records each size as a sample, providing count, total amount, and a distribution to track average, p95, or threshold ratios. When combined with a base unit, histogram boundaries, bounded tags, and tests at the exact measurement boundary, the data can be used to compare upload loads across instances and releases without distorting semantics or growing cardinality out of control.

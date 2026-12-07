@@ -1,95 +1,95 @@
-# Giám sát Agent, integration và đường vận chuyển telemetry
+# Monitoring the Agent, integrations, and telemetry delivery pipeline
 
-Một máy chủ vẫn hoạt động, tiến trình Datadog Agent vẫn chạy, nhưng dashboard không có dữ liệu mới. Ở một hệ thống khác, host metrics vẫn đến trong khi logs ngừng gửi hoặc SDK không kết nối được tới đường nhận traces. Chỉ kiểm tra tiến trình Agent sẽ không phát hiện đầy đủ những tình huống này.
+A server is still up, the Datadog Agent process is still running, yet the dashboard has no new data. On another system, host metrics keep arriving while logs stop sending or the SDK cannot connect to the traces intake path. Checking only the Agent process will not reliably detect these situations.
 
-Để tin vào metrics, logs và APM khi điều tra lỗi hoặc độ trễ, đội vận hành cần giám sát cả hệ thống tạo và vận chuyển telemetry. Bài học thuộc chương **Vận hành và khắc phục**, trình bày cách quan sát Agent, các integration và từng chặng dữ liệu, thiết kế cảnh báo có hành động, rồi kiểm chứng sau khắc phục.
+To trust metrics, logs, and APM when investigating errors or latency, operations teams need to monitor the entire telemetry generation and delivery system. This lesson is part of the **Operations and Troubleshooting** chapter and covers how to observe the Agent, integrations, and each data hop, design actionable alerts, and verify recovery after remediation.
 
-Các sơ đồ, tình huống, số liệu và ngưỡng trong bài là mô hình học tập. Các lệnh chỉ là ví dụ chẩn đoán cho môi trường được cấp quyền; bài học không yêu cầu chạy chúng trên máy đang sử dụng hoặc thay đổi production.
+The diagrams, scenarios, numbers, and thresholds in this lesson are learning models. The commands are diagnostic examples for authorized environments; the lesson does not require running them on your current machine or making production changes.
 
-## 1. Tách bốn trạng thái sức khỏe
+## 1. Separate four health states
 
-“Agent khỏe” cần được diễn giải thành các câu hỏi cụ thể:
+"Agent is healthy" should be broken down into concrete questions:
 
-| Lớp | Câu hỏi | Bằng chứng cần tìm |
+| Layer | Question | Evidence to look for |
 |---|---|---|
-| Tiến trình và tài nguyên | Agent có được khởi chạy và đủ tài nguyên không? | Trạng thái service, restart, CPU, memory và giới hạn hệ thống |
-| Thu thập | Integration hoặc nguồn có tạo dữ liệu cần thiết không? | Check đã nạp, kết quả chạy, đầu vào và lỗi đọc |
-| Vận chuyển | Dữ liệu có được gửi qua đúng đường không? | Lỗi gửi, retry, queue, drop và phản hồi kết nối |
-| Đầu cuối | Dữ liệu mới có đến nơi người vận hành sử dụng không? | Điểm đo hoặc sự kiện mẫu với định danh và thời gian biết trước |
+| Process and resources | Is the Agent started and provisioned with sufficient resources? | Service status, restarts, CPU, memory, and system limits |
+| Collection | Is the integration or source producing the required data? | Loaded checks, execution results, inputs, and read errors |
+| Delivery | Is data being sent along the right path? | Send errors, retries, queues, drops, and connection responses |
+| End-to-end | Is new data arriving where operators use it? | Sample data points or events with a known identifier and timestamp |
 
-Một trạng thái tốt ở lớp trước không chứng minh lớp sau tốt. Check chạy không lỗi nhưng không tạo dữ liệu có thể là hợp lệ hoặc là cấu hình sai phạm vi. Gửi payload thành công cũng chưa chứng minh mọi truy vấn đang chọn đúng tổ chức, tags hoặc cửa sổ thời gian.
+A healthy state at an earlier layer does not prove the next layer is healthy. A check running without errors while producing zero data can be valid behavior or a misconfigured scope. Successfully sending a payload also does not prove that every query is selecting the right organization, tags, or time window.
 
-Hãy viết yêu cầu bằng hành vi:
+Write requirements in terms of behavior:
 
-> Trong các node được kỳ vọng thu thập checkout, cần phát hiện node không còn gửi telemetry, integration thiết yếu ngừng hoạt động và độ trễ dữ liệu vượt mức đội trực chấp nhận.
+> Among nodes expected to collect checkout telemetry, detect nodes that stop sending telemetry, essential integrations that stop working, and data latency that exceeds the on-call team's acceptable threshold.
 
-Câu này giúp chọn chỉ tiêu và cảnh báo. Nó cũng yêu cầu một danh sách node kỳ vọng; nếu chỉ nhìn các Agent đang còn gửi, những Agent biến mất có thể không xuất hiện để được so sánh.
+This statement helps drive indicator and alert selection. It also requires a list of expected nodes; if you only look at Agents currently reporting, vanished Agents may never appear for comparison.
 
-Một dashboard giám sát đường telemetry nên trả lời ít nhất: thiếu ở đâu, thiếu loại dữ liệu nào, bắt đầu khi nào và ai chịu trách nhiệm.
+A telemetry pipeline monitoring dashboard should answer at least: where data is missing, which data type is missing, when it started, and who owns it.
 
-## 2. Vẽ bản đồ đường dữ liệu trước khi chọn monitor
+## 2. Map the data path before choosing monitors
 
-Mỗi loại telemetry có đường đi riêng. Sơ đồ sau là mô hình khái niệm, không mô tả mọi thành phần nội bộ:
+Each telemetry type has its own path. The following diagram is a conceptual model and does not depict every internal component:
 
 ```mermaid
 flowchart LR
-    A[Hạ tầng và ứng dụng] --> B[Agent checks]
+    A[Infrastructure and applications] --> B[Agent checks]
     A --> C[Log source]
-    A --> D[SDK hoặc client]
-    B --> E[Thu thập và tổng hợp]
-    C --> F[Logs Agent hoặc collector]
-    D --> G[Điểm nhận tương ứng]
-    E --> H[Đường gửi]
+    A --> D[SDK or client]
+    B --> E[Collection and aggregation]
+    C --> F[Logs Agent or collector]
+    D --> G[Corresponding receiver]
+    E --> H[Delivery path]
     F --> H
     G --> H
-    H --> I[Endpoint theo sản phẩm và site]
-    I --> J[Dữ liệu có thể sử dụng trong Datadog]
+    H --> I[Endpoint by product and site]
+    I --> J[Usable data in Datadog]
 ```
 
-Trong triển khai cụ thể, có thể có proxy, collector trung gian, cluster component hoặc dịch vụ cloud nhận dữ liệu theo cơ chế khác. Cần vẽ đúng những thành phần đang dùng.
+In a specific deployment, there may be proxies, intermediate collectors, cluster components, or cloud services ingesting data through other mechanisms. Draw the exact components actually in use.
 
-Mỗi mũi tên nên có:
+Each arrow should include:
 
 ```text
-Nguồn và đích:
-Giao thức hoặc cơ chế:
-Cấu hình địa chỉ:
-Danh tính hoặc quyền cần thiết:
-Tín hiệu nhận/gửi:
-Nơi xem lỗi:
-Chủ sở hữu:
+Source and destination:
+Protocol or mechanism:
+Address configuration:
+Required identity or permissions:
+Send/receive signals:
+Where to inspect errors:
+Owner:
 ```
 
-Ví dụ, việc host metrics đến không chứng minh đường Logs cũng kết nối được tới đích. Hai loại dữ liệu có thể dùng endpoint hoặc thành phần khác nhau.
+For example, host metrics arriving does not prove the Logs path can also reach its destination. Two data types may use different endpoints or components.
 
-Đối với một đoạn có collector trung gian, cần quan sát cả phía vào và phía ra. Chỉ đo số lượng nhận ở đầu collector sẽ bỏ sót trường hợp queue tăng ở đầu ra.
+For a hop with an intermediate collector, observe both the input and output sides. Measuring only the ingested count at the collector input misses cases where the outbound queue is growing.
 
-Bản đồ cũng cần chỉ ra điểm dữ liệu có thể bị lọc hoặc lấy mẫu theo chủ đích. Nếu không, đội trực có thể coi một thay đổi chính sách là lỗi vận chuyển, hoặc coi lỗi vận chuyển là hiệu quả giảm thu thập.
+The map should also indicate where data can be intentionally filtered or sampled. Otherwise, the on-call team might mistake a policy change for a delivery failure, or mistake a delivery failure for successful collection reduction.
 
-## 3. Theo dõi Agent đang báo dữ liệu và các lần khởi động
+## 3. Track reporting Agents and restarts
 
-Datadog cung cấp `datadog.agent.running` với giá trị 1 khi Agent đang chạy và báo về Datadog; `datadog.agent.started` phản ánh các lần khởi động. Service check `datadog.agent.up` và các cơ chế giám sát tương ứng hỗ trợ quan sát kết nối. Cần phân biệt tín hiệu nhận được ở nền tảng với trạng thái tiến trình tại máy. [Tài liệu Getting Started with the Agent](https://docs.datadoghq.com/getting_started/agent/).
+Datadog provides `datadog.agent.running` with a value of 1 when the Agent is running and reporting to Datadog; `datadog.agent.started` reflects startup events. The `datadog.agent.up` service check and corresponding monitoring mechanisms support observing connectivity. Distinguish the signal received at the platform from the process state on the host. [Getting Started with the Agent](https://docs.datadoghq.com/getting_started/agent/).
 
-Các câu hỏi vận hành có thể đặt ra:
+Operational questions to ask:
 
-| Tín hiệu | Câu hỏi cần đánh giá |
+| Signal | Question to evaluate |
 |---|---|
-| Không còn heartbeat ở một node kỳ vọng | Node ngừng hoạt động, Agent ngừng gửi hay metadata đã đổi? |
-| Khởi động lặp lại | Có rollout, lỗi tiến trình hoặc giới hạn tài nguyên không? |
-| Chỉ một nhóm node mất tín hiệu | Có cùng phiên bản, subnet, cluster hoặc cấu hình không? |
-| Toàn bộ một môi trường mất tín hiệu | Có thay đổi đường mạng, quyền hoặc nguồn giám sát chung không? |
+| No heartbeat from an expected node | Is the node down, did the Agent stop sending, or did metadata change? |
+| Repeated restarts | Is there a rollout, process crash, or resource limit? |
+| Only one group of nodes loses signal | Do they share a version, subnet, cluster, or configuration? |
+| An entire environment loses signal | Was there a shared network path, permission, or monitoring source change? |
 
-Đừng suy ra “tiến trình đã chết” chỉ từ no-data ở nền tảng. Mất mạng cũng có thể làm heartbeat không đến.
+Do not infer "the process is dead" solely from no-data on the platform. Network loss can also prevent heartbeats from arriving.
 
-Ngược lại, kiểm tra service tại node cho thấy running chỉ chứng minh supervisor hoặc hệ điều hành đang thấy tiến trình. Cần thêm bằng chứng thu thập và vận chuyển.
+Conversely, checking the service on the node and seeing `running` only proves the supervisor or operating system sees the process. You still need collection and delivery evidence.
 
-Với môi trường co giãn, phải tách node đã chủ động kết thúc khỏi node vẫn được kỳ vọng. Quy tắc này cần dựa trên inventory hoặc vòng đời hạ tầng phù hợp, không dựa duy nhất vào danh sách Agent còn xuất hiện trong Datadog.
+In elastic environments, separate intentionally terminated nodes from nodes that are still expected. This rule should rely on an appropriate inventory or infrastructure lifecycle source, not solely on the list of Agents still visible in Datadog.
 
-Một cảnh báo thiếu Agent nên có danh tính ổn định, môi trường, vai trò và đường truy cập runbook. Group theo quá nhiều định danh tạm thời có thể tạo nhiều nhóm khó xử lý, nên chọn chiều phù hợp với trách nhiệm vận hành.
+A missing-Agent alert should include a stable identity, environment, role, and runbook link. Grouping by too many ephemeral identifiers can create excessive noisy groups, so choose dimensions aligned with operational ownership.
 
-## 4. Lấy snapshot trạng thái trước khi thay đổi
+## 4. Take a status snapshot before making changes
 
-Ví dụ lệnh Linux khi đã có quyền trên host đích:
+Example Linux commands when you already have authorized access on the target host:
 
 ```bash
 sudo systemctl status datadog-agent
@@ -97,512 +97,512 @@ sudo datadog-agent status
 sudo datadog-agent health
 ```
 
-Lệnh service status xem lớp tiến trình; các subcommand của Agent cung cấp trạng thái và health theo phiên bản. Docker, Kubernetes và Windows có cách gọi phù hợp với môi trường, nên cần dùng hướng dẫn nền tảng tương ứng. [Tài liệu Agent Commands](https://docs.datadoghq.com/agent/configuration/agent-commands/), [Tài liệu Troubleshoot an Agent Check](https://docs.datadoghq.com/agent/troubleshooting/agent_check_status/).
+The service status command inspects the process layer; Agent subcommands provide status and health according to your version. Docker, Kubernetes, and Windows have environment-specific ways to invoke these commands, so follow the corresponding platform guide. [Agent Commands](https://docs.datadoghq.com/agent/configuration/agent-commands/), [Troubleshoot an Agent Check](https://docs.datadoghq.com/agent/troubleshooting/agent_check_status/).
 
-Không cần chạy mọi lệnh một cách máy móc. Chọn câu hỏi rồi lấy bằng chứng đủ để trả lời.
+Do not run every command mechanically. Pick the question first, then gather enough evidence to answer it.
 
-Snapshot nên ghi:
+A snapshot should record:
 
-- Thời điểm lấy, cùng timezone hoặc UTC.
-- Host, node, pod hoặc container đang kiểm tra.
-- Agent version và thời điểm khởi động.
-- Cấu hình đang nạp và đường dữ liệu liên quan.
-- Trạng thái integration, lỗi và queue ở thời điểm đó.
-- Thay đổi gần nhất có thể liên quan.
+- Capture timestamp, including timezone or UTC.
+- Host, node, pod, or container being inspected.
+- Agent version and start time.
+- Loaded configuration and relevant data paths.
+- Integration status, errors, and queues at that moment.
+- Most recent potentially related changes.
 
-Agent Status Page cung cấp các phần như Running Checks, lỗi cấu hình hoặc nạp check, Forwarder và Logs Agent; cách hiển thị có thể khác giữa phiên bản. Các số tích lũy phải được đọc cùng thời điểm Agent khởi động. [Tài liệu Agent Status Page](https://docs.datadoghq.com/agent/configuration/agent-status-page/).
+The Agent Status Page provides sections such as Running Checks, configuration or check loading errors, Forwarder, and Logs Agent; exact presentation may vary across versions. Cumulative counters must be read alongside the Agent start time. [Agent Status Page](https://docs.datadoghq.com/agent/configuration/agent-status-page/).
 
-Không restart trước khi lấy bằng chứng chỉ vì đó là thao tác quen thuộc. Restart có thể đổi trạng thái queue hoặc bộ đếm, làm mất một phần dấu vết cần giải thích. Nếu cần restart để khắc phục, ghi rõ căn cứ và cách xác nhận sau đó.
+Do not restart before capturing evidence just out of habit. A restart can reset queue state or counters, erasing part of the trace needed to explain what happened. If a restart is required for remediation, document the rationale and how you will verify afterward.
 
-Khi so hai snapshot, hãy kiểm tra Agent có khởi động lại giữa hai lần không. Một counter giảm về nhỏ hơn không tự chứng minh hệ thống đã xử lý hết công việc; nó có thể đã bắt đầu một chu kỳ mới.
+When comparing two snapshots, check whether the Agent restarted between them. A counter dropping to a lower value does not by itself prove the system finished draining work; it may have started a new cycle.
 
-## 5. Giám sát integration theo instance và theo dữ liệu mong đợi
+## 5. Monitor integrations per instance and by expected data
 
-Một integration có thể có nhiều instance. Một instance thu thập thành công không chứng minh mọi đích đều thành công.
+An integration can have multiple instances. One instance collecting successfully does not prove every target is succeeding.
 
-Tập bằng chứng nên gồm:
+Your evidence set should include:
 
-| Câu hỏi | Thông tin cần xem |
+| Question | Information to inspect |
 |---|---|
-| Cấu hình đã được nạp chưa? | Instance hoặc check có thực sự tồn tại trong cấu hình chạy |
-| Check có được lập lịch không? | Dấu hiệu đã chạy và thời gian liên quan |
-| Có lỗi kết nối hoặc xác thực không? | Lỗi cụ thể của instance |
-| Có dữ liệu phù hợp không? | Số mẫu và metric hoặc service check kỳ vọng |
-| Thời gian chạy có bất thường không? | So sánh với nhịp chạy và baseline |
-| Dữ liệu đã tới nơi dùng chưa? | Truy vấn với tags và cửa sổ đúng |
+| Is the configuration loaded? | Whether the instance or check actually exists in the running configuration |
+| Is the check scheduled? | Signs of execution and associated timestamps |
+| Are there connection or authentication errors? | Instance-specific error messages |
+| Is appropriate data produced? | Sample counts and expected metrics or service checks |
+| Is execution time abnormal? | Comparison against cadence and baseline |
+| Has data reached the consumer? | Query with the right tags and time window |
 
-Ví dụ lệnh chẩn đoán check trên Linux theo tài liệu Datadog:
+Example check diagnostic command on Linux from Datadog documentation:
 
 ```bash
 sudo -u dd-agent datadog-agent check <CHECK_NAME>
 ```
 
-Cần thay tên check bằng tên được tài liệu integration xác nhận. Một lần chạy thủ công có thể truy cập hệ thống đích và tạo đầu ra chẩn đoán; hãy sử dụng trong phạm vi được phép, thay vì xem nó chỉ là đọc một tệp có sẵn. [Tài liệu Troubleshoot an Agent Check](https://docs.datadoghq.com/agent/troubleshooting/agent_check_status/).
+Replace the check name with the exact name confirmed in the integration documentation. A manual run may connect to the target system and produce diagnostic output; use it within authorized scope rather than treating it as merely reading a static file. [Troubleshoot an Agent Check](https://docs.datadoghq.com/agent/troubleshooting/agent_check_status/).
 
-Đừng coi 0 mẫu luôn là lỗi. Một integration theo sự kiện hoặc một đối tượng đã hết công việc có thể không tạo dữ liệu mới. Cần biết “không có dữ liệu” là trạng thái hợp lệ hay vi phạm kỳ vọng của nguồn đó.
+Do not treat 0 samples as always being an error. An event-driven integration or an idle object with no pending work may emit no new data. You need to know whether "no data" is a valid state or a violation of that source's expectations.
 
-Với dịch vụ thiết yếu, có thể định nghĩa một dữ liệu kiểm tra dự kiến hoặc một metric ổn định phù hợp. Câu hỏi quan trọng là liệu kiểm tra ấy chứng minh đúng chức năng đang cần giám sát hay chỉ chứng minh đích trả lời được một kết nối.
+For essential services, you can define an expected test data point or an appropriate stable metric. The key question is whether that check proves the actual function you need to monitor or merely proves the target answers a connection.
 
-## 6. Phân loại lỗi thu thập trước khi đổ lỗi cho mạng
+## 6. Classify collection failures before blaming the network
 
-Khi một integration thiếu dữ liệu, hãy kiểm tra từ nơi tạo dữ liệu tới chặng gần nhất đã có bằng chứng:
+When an integration is missing data, inspect from the data source toward the most recent hop with evidence:
 
-| Nhóm lỗi giả định | Dấu hiệu | Bước làm rõ |
+| Suspected failure category | Symptoms | Clarification step |
 |---|---|---|
-| Không có cấu hình instance | Không thấy đối tượng dự kiến trong trạng thái | Kiểm tra cấu hình hiệu lực và cơ chế phát hiện |
-| Cấu hình không nạp được | Có lỗi parse hoặc loading | Xem lỗi cụ thể cùng phiên bản check |
-| Sai quyền hoặc credentials | Đích từ chối thao tác cần thiết | Kiểm tra quyền của danh tính đang dùng |
-| Đích không có dữ liệu phù hợp | Check chạy nhưng không có mẫu kỳ vọng | Đối chiếu đối tượng, query và khoảng thời gian |
-| Quá chậm hoặc timeout | Thời gian thực thi tăng | Kiểm tra tải đích, đường kết nối và phạm vi thu thập |
-| Dữ liệu có nhưng sai tags | Thấy ở phạm vi khác | Xác định nơi gắn và biến đổi metadata |
+| No instance configured | Expected target missing from status | Check effective configuration and discovery mechanism |
+| Configuration failed to load | Parse or loading errors | Inspect the specific error and check version |
+| Invalid permissions or credentials | Target rejects required operations | Verify permissions of the active identity |
+| Target has no matching data | Check runs without expected samples | Verify target object, query, and time range |
+| Too slow or timing out | Execution duration increases | Check target load, connection path, and collection scope |
+| Data exists with wrong tags | Visible under a different scope | Identify where metadata is attached and transformed |
 
-Một kiểm tra cấu hình có thể dùng:
+One configuration check you can use:
 
 ```bash
 sudo datadog-agent configcheck
 ```
 
-Đầu ra cần được xử lý như thông tin cấu hình: xem đúng instance và che thông tin không cần thiết trước khi chia sẻ. Tài liệu Agent mô tả `configcheck` cho cấu hình đã được nạp và giải quyết của Agent đang chạy. [Tài liệu Agent Commands](https://docs.datadoghq.com/agent/configuration/agent-commands/).
+Treat the output as configuration data: inspect the relevant instance and redact unnecessary sensitive details before sharing. Agent documentation describes `configcheck` as showing configurations loaded and resolved by the running Agent. [Agent Commands](https://docs.datadoghq.com/agent/configuration/agent-commands/).
 
-Nếu một người quản trị chạy thử thành công nhưng Agent thất bại, hãy kiểm tra sự khác biệt về user, môi trường, namespace mạng, file mount và nguồn credentials. Một lệnh thành công ngoài container không chứng minh đường trong container tương ứng cũng hoạt động.
+If an administrator's manual test succeeds while the Agent fails, check differences in user, environment, network namespace, file mounts, and credential sources. A command succeeding outside a container does not prove the corresponding path inside the container works.
 
-Sau khi sửa, cần xác nhận instance chạy trở lại và dữ liệu mới có đúng tags. Hết dòng lỗi trong log chỉ là một phần của tiêu chí khôi phục.
+After fixing, confirm the instance runs again and new data carries the right tags. Error lines disappearing from logs is only part of the recovery criteria.
 
-## 7. Dùng telemetry nội bộ đúng phiên bản integration
+## 7. Use internal telemetry matching the integration version
 
-Integration **Datadog Agent** hiện thu telemetry nội bộ qua OpenMetrics và thay thế integration Agent Metrics cũ dựa trên `go_expvar`. Tên, type và tags có khác biệt; một số counter mới dùng hậu tố `.count`. Cần kiểm tra phiên bản, tập metric có sẵn và mapping trước khi dùng lại dashboard cũ. [Tài liệu Datadog Agent integration](https://docs.datadoghq.com/integrations/datadog-agent-openmetrics/).
+The current **Datadog Agent** integration collects internal telemetry via OpenMetrics and replaces the legacy `go_expvar`-based Agent Metrics integration. Metric names, types, and tags differ; several new counters use the `.count` suffix. Check the version, available metric set, and mapping before reusing old dashboards. [Datadog Agent integration](https://docs.datadoghq.com/integrations/datadog-agent-openmetrics/).
 
-Một số metric hiện hành để bắt đầu đánh giá:
+Some current metrics to start evaluating:
 
-| Metric | Ý nghĩa cần đọc đúng |
+| Metric | Meaning to read accurately |
 |---|---|
-| `datadog.agent.forwarder.transactions.success.count` | Transactions gửi thành công |
-| `datadog.agent.forwarder.transactions.errors.count` | Transactions lỗi, phân loại theo error type |
-| `datadog.agent.forwarder.transactions.retry_queue_size` | Số transactions đang chờ retry |
-| `datadog.agent.forwarder.transactions.dropped.count` | Transactions bị drop |
-| `datadog.agent.logs_agent.logs_sent.count` | Log entries được gửi |
-| `datadog.agent.logs_agent.destination_errors.count` | Lỗi mạng của đường Logs Agent |
+| `datadog.agent.forwarder.transactions.success.count` | Successfully sent transactions |
+| `datadog.agent.forwarder.transactions.errors.count` | Failed transactions, categorized by error type |
+| `datadog.agent.forwarder.transactions.retry_queue_size` | Number of transactions waiting for retry |
+| `datadog.agent.forwarder.transactions.dropped.count` | Dropped transactions |
+| `datadog.agent.logs_agent.logs_sent.count` | Log entries sent |
+| `datadog.agent.logs_agent.destination_errors.count` | Network errors on the Logs Agent path |
 
-Nguồn tên và ngữ nghĩa metric: [Datadog Agent integration](https://docs.datadoghq.com/integrations/datadog-agent-openmetrics/).
+Source of metric names and semantics: [Datadog Agent integration](https://docs.datadoghq.com/integrations/datadog-agent-openmetrics/).
 
-Bảng không phải danh sách mọi metric cần bật. Chỉ chọn những gì phục vụ đường dữ liệu đang giám sát, rồi xác nhận chúng thực sự có điểm và tags ở hệ thống.
+This table is not a list of every metric you must enable. Select only what serves the data paths you monitor, then verify they actually have points and tags in your system.
 
-Một transaction không bằng một log, một span hoặc một metric sample. Payload có thể gom nhiều đơn vị dữ liệu. Vì vậy, không lấy số transactions thành công trừ số log gửi rồi coi chênh lệch là dữ liệu mất.
+One transaction does not equal one log, one span, or one metric sample. A payload can batch many data units. Therefore, do not subtract logs sent from successful transactions and treat the difference as lost data.
 
-Type cũng quan trọng. Gauge queue biểu diễn trạng thái tại thời điểm; count lỗi biểu diễn một lượng theo cách gửi và truy vấn của metric. Cần chọn cách hiển thị rate hoặc tổng phù hợp, tránh biến gauge thành “tổng queue trong ngày” không có ý nghĩa vận hành.
+Metric type also matters. A queue gauge represents state at a point in time; an error count represents an amount according to the metric's submission and query semantics. Choose an appropriate rate or sum display, and avoid turning a gauge into a "daily sum of queue" that has no operational meaning.
 
-Nếu nâng Agent hoặc đổi integration, kiểm tra lại các truy vấn quan trọng trước khi mở rộng rollout. Một monitor ngừng có dữ liệu sau đổi tên metric có thể trông giống đường thu thập bị hỏng; cần phân biệt hai trường hợp bằng bằng chứng tại nguồn.
+If you upgrade the Agent or switch integrations, re-verify critical queries before expanding the rollout. A monitor going no-data after a metric rename can look like a broken collection pipeline; distinguish the two cases with evidence at the source.
 
-## 8. Đọc queue, retry và drop cùng với throughput
+## 8. Read queue, retry, and drop alongside throughput
 
-Queue tăng là dấu hiệu có chênh lệch giữa tốc độ vào và tốc độ xử lý, nhưng chưa tự chỉ ra nguyên nhân. Một đợt tải ngắn có thể tạo queue rồi tự được xử lý; một đường gửi bị chặn có thể khiến queue tăng kéo dài.
+A growing queue signals a mismatch between incoming rate and processing rate, but does not by itself reveal the root cause. A brief load burst can build a queue that drains on its own; a blocked delivery path can cause sustained queue growth.
 
-Mô hình đơn giản để suy luận:
+Simple model for reasoning:
 
 ```text
-Q: số đơn vị đang chờ trong mô hình
-λ: tốc độ vào
-μ: tốc độ xử lý ra
+Q: number of queued units in the model
+λ: arrival rate
+μ: outbound processing rate
 
-Nếu λ > μ trong một khoảng, queue có xu hướng tăng.
-Nếu μ > λ và các giả định giữ nguyên:
-  thời gian xả phần queue hiện tại xấp xỉ Q / (μ - λ).
+If λ > μ over an interval, the queue tends to grow.
+If μ > λ and assumptions hold:
+  time to drain the current queue is approximately Q / (μ - λ).
 ```
 
-Đây là mô hình toán học, không phải công thức của từng queue trong Datadog Agent. Đơn vị và cách đo λ, μ phải tương thích.
+This is a mathematical model, not a formula for every individual queue inside the Datadog Agent. Units and measurement methods for λ and μ must be compatible.
 
-Ví dụ giả định: Q = 1.200 đơn vị, vào 80 đơn vị/phút, ra 100 đơn vị/phút. Phần xử lý dư là 20 đơn vị/phút, nên mô hình dự báo khoảng 60 phút để xả queue nếu tốc độ giữ nguyên.
+Hypothetical example: Q = 1,200 units, arrival 80 units/minute, outbound 100 units/minute. Net excess processing capacity is 20 units/minute, so the model predicts roughly 60 minutes to drain the queue if rates remain constant.
 
-Từ đó có thể thiết kế cách đọc:
+From there, you can structure how to read signals:
 
-| Quan sát | Giả thuyết cần xem |
+| Observation | Hypothesis to examine |
 |---|---|
-| Queue tăng, lỗi gửi tăng | Đích hoặc đường kết nối có vấn đề |
-| Queue tăng, không thấy lỗi nhưng nguồn tăng mạnh | Năng lực xử lý có thể chưa theo kịp tải |
-| Queue giảm, throughput ra tăng | Có thể đang phục hồi và xả backlog |
-| Queue giảm, drop tăng | Chưa đủ căn cứ nói dữ liệu đã được giao |
-| Queue không có dữ liệu | Cần phân biệt không tồn tại, không thu hoặc đường tự giám sát bị mất |
+| Queue rising, send errors rising | Destination or connection path has an issue |
+| Queue rising, no errors seen, source surging | Processing capacity may not keep up with load |
+| Queue falling, outbound throughput rising | Likely recovering and draining backlog |
+| Queue falling, drops rising | Insufficient grounds to claim data was delivered |
+| Queue has no data | Distinguish non-existent, not collecting, or self-monitoring path lost |
 
-Trạng thái Forwarder trong Agent hiển thị các counters và queue liên quan; cần phân biệt retries, errors và drops khi đọc snapshot. [Tài liệu Agent Status Page](https://docs.datadoghq.com/agent/configuration/agent-status-page/#forwarder).
+The Agent Forwarder status displays related counters and queues; distinguish retries, errors, and drops when reading a snapshot. [Agent Status Page](https://docs.datadoghq.com/agent/configuration/agent-status-page/#forwarder).
 
-Không tăng buffer hoặc timeout một cách tự động. Cần biết nút thắt, giới hạn tài nguyên và ảnh hưởng tới độ trễ. Queue lớn có thể giữ thêm công việc chờ nhưng không sửa một endpoint sai hoặc credentials không hợp lệ.
+Do not increase buffers or timeouts automatically. You need to understand the bottleneck, resource limits, and latency impact. A larger queue can hold more pending work, but it cannot fix a wrong endpoint or invalid credentials.
 
-Sau khi kết nối phục hồi, vẫn phải theo dõi backlog và dữ liệu đến muộn. Hết lỗi kết nối không có nghĩa độ trễ đã trở lại bình thường.
+After connectivity recovers, keep monitoring backlog and late-arriving data. Send errors stopping does not mean latency has returned to normal.
 
-## 9. Kiểm tra mạng theo đúng đích và đúng nơi chạy
+## 9. Check networking for the right destination and runtime location
 
-Agent khởi tạo kết nối ra Datadog; đích phụ thuộc sản phẩm và Datadog site. Vì vậy, cần đối chiếu endpoint của đường dữ liệu đang lỗi, không dùng một phép thử tới tên miền bất kỳ để đại diện cho mọi sản phẩm. [Tài liệu Network Traffic](https://docs.datadoghq.com/agent/configuration/network/).
+The Agent initiates outbound connections to Datadog; destinations depend on product and Datadog site. Therefore, verify the endpoint of the failing data path rather than using a test to an arbitrary domain to represent all products. [Network Traffic](https://docs.datadoghq.com/agent/configuration/network/).
 
-Một chuỗi kiểm tra khái niệm:
+A conceptual verification sequence:
 
-| Lớp | Câu hỏi |
+| Layer | Question |
 |---|---|
-| Cấu hình đích | Site và endpoint hiệu lực có đúng tổ chức không? |
-| DNS | Tên đích có được phân giải từ nơi Agent chạy không? |
-| Đường kết nối | Có route, firewall hoặc policy phù hợp không? |
-| Proxy | Agent có đang đi qua đúng proxy và cấu hình không? |
-| TLS | Chuỗi chứng chỉ, tên đích và thời gian hệ thống có phù hợp không? |
-| Phản hồi dịch vụ | Đích trả lời gì và lỗi thuộc lớp nào? |
-| Payload | Đường gửi có chấp nhận dữ liệu cần vận chuyển không? |
+| Target configuration | Do the effective site and endpoint match the organization? |
+| DNS | Does the target name resolve from where the Agent runs? |
+| Connection path | Are appropriate routes, firewalls, or policies in place? |
+| Proxy | Is the Agent going through the right proxy and configuration? |
+| TLS | Are the certificate chain, target hostname, and system clock valid? |
+| Service response | What does the target respond, and which layer owns the error? |
+| Payload | Does the delivery path accept the data being transported? |
 
-Một ví dụ subcommand chẩn đoán:
+An example diagnostic subcommand:
 
 ```bash
 sudo datadog-agent diagnose
 ```
 
-Chức năng và tùy chọn cần được đọc theo `--help` của phiên bản cài đặt. [Tài liệu Agent Commands](https://docs.datadoghq.com/agent/configuration/agent-commands/).
+Read features and options via `--help` on the installed version. [Agent Commands](https://docs.datadoghq.com/agent/configuration/agent-commands/).
 
-Kiểm tra từ cùng host hoặc namespace mạng liên quan. Một laptop truy cập được Datadog không chứng minh Agent trong pod dùng proxy khác cũng truy cập được.
+Test from the same host or relevant network namespace. A laptop reaching Datadog does not prove an Agent inside a pod using a different proxy can reach it.
 
-Đừng dùng ping thành công làm bằng chứng duy nhất rằng đường HTTPS của telemetry hoạt động. Tương tự, một lỗi TLS cần được giải thích bằng cấu hình và bằng chứng; tắt kiểm tra chứng chỉ không phải tiêu chí khôi phục một đường gửi đáng tin.
+Do not use a successful ping as sole proof that the telemetry HTTPS path works. Likewise, a TLS error must be explained with configuration and evidence; disabling certificate verification is not an acceptable criterion for restoring a trustworthy delivery path.
 
-Nếu cấu hình site hoặc API key là giả thuyết, đối chiếu giá trị hiệu lực qua cơ chế được phép mà không chép secrets vào phiếu điều tra. Tài liệu troubleshooting của Datadog cũng yêu cầu kiểm tra site, key và proxy cùng trạng thái Agent. [Tài liệu Agent Troubleshooting](https://docs.datadoghq.com/agent/troubleshooting/).
+If site or API key configuration is a hypothesis, verify the effective value through authorized mechanisms without copying secrets into investigation tickets. Datadog troubleshooting documentation also requires checking site, key, and proxy alongside Agent status. [Agent Troubleshooting](https://docs.datadoghq.com/agent/troubleshooting/).
 
-Một thay đổi mạng dùng chung có thể tạo nhiều cảnh báo dữ liệu cùng lúc. Hãy nhóm theo đích, site, subnet hoặc proxy để tìm phần phụ thuộc chung trước khi xử lý từng host riêng.
+A shared network change can trigger many data-loss alerts simultaneously. Group by destination, site, subnet, or proxy to find shared dependencies before investigating individual hosts.
 
-## 10. Giám sát Logs từ nguồn mới ghi tới bản ghi có thể tìm
+## 10. Monitor Logs from newly written source to searchable record
 
-Với Logs, đường đầu vào có thể hỏng dù core Agent còn báo host metrics.
+For Logs, the input path can fail even while the core Agent still reports host metrics.
 
-Các bằng chứng cần nối lại:
-
-```text
-Ứng dụng ghi log mới
-  -> file/stdout hoặc nguồn tương ứng
-  -> collector phát hiện và đọc được
-  -> log được xử lý
-  -> đường gửi hoạt động
-  -> dữ liệu xuất hiện trong phạm vi sử dụng đã thiết kế
-```
-
-Tài liệu Datadog lưu ý phải có log mới để kiểm tra collection; quyền đọc file và quyền đi qua thư mục cũng cần đúng với user của Agent. Log rotation có thể làm thay đổi quyền hoặc đối tượng mà đường thu thập đọc. [Tài liệu Log Collection Troubleshooting Guide](https://docs.datadoghq.com/logs/guide/log-collection-troubleshooting-guide/).
-
-Một tình huống giả định:
-
-- Trước rotation, log mới đến bình thường.
-- Sau rotation, ứng dụng vẫn ghi nhưng collector báo không đọc được đích.
-- Host metrics và heartbeat vẫn đến.
-- Lỗi tập trung ở một nguồn file.
-
-Trong tình huống này, nên kiểm tra path, mount và quyền sau rotation trước khi đổi endpoint cloud.
-
-Nếu collector đọc và gửi có bằng chứng nhưng truy vấn vẫn rỗng, cần chuyển sang kiểm tra phạm vi sau vận chuyển: tổ chức, site, thời gian, tags, parser, chính sách lưu và quyền xem. Không kết luận mất mạng chỉ từ màn hình tìm kiếm.
-
-Dùng một log lab có định danh biết trước giúp kiểm tra đường đầu cuối. Nội dung nên tối giản, không mang dữ liệu khách hàng và không tạo thêm tải đáng kể.
-
-Cũng cần kiểm tra log bị gộp dòng hoặc biến đổi: số dòng file không luôn bằng số log events ở đầu ra. Khi đối chiếu lượng, hãy nêu đơn vị và bước xử lý liên quan.
-
-## 11. Giám sát APM và dữ liệu ứng dụng trên đường riêng
-
-Nếu ứng dụng dùng SDK gửi tới Agent, có ít nhất hai chặng cần phân biệt:
-
-1. Ứng dụng hoặc SDK tới điểm nhận trong môi trường.
-2. Thành phần nhận tới Datadog.
-
-Host metrics có mặt chỉ hỗ trợ hiểu một phần đường thứ hai; nó không chứng minh SDK đã kết nối được tới điểm nhận traces.
-
-Datadog hướng dẫn tìm lỗi kết nối SDK–Agent trong tracer startup logs hoặc debug logs của ứng dụng. Các bằng chứng này giúp phân biệt ứng dụng chưa gửi được tới Agent với tình huống Agent nhận nhưng đường sau có vấn đề. [Tài liệu APM Connection Errors](https://docs.datadoghq.com/tracing/troubleshooting/connection_errors/).
-
-Câu hỏi nên kiểm tra:
-
-| Phần | Câu hỏi |
-|---|---|
-| Instrumentation | SDK có được bật và chạy trong tiến trình cần quan sát không? |
-| Địa chỉ nhận | SDK dùng host, socket hoặc URL nào trong cấu hình hiệu lực? |
-| Namespace | `localhost` đang trỏ tới container hoặc môi trường nào? |
-| Điểm nhận | Thành phần nhận có bật đúng cơ chế và tiếp cận được không? |
-| Phạm vi dữ liệu | Có request hoặc công việc mới để tạo tín hiệu không? |
-| Chính sách | Sampling hoặc lựa chọn giữ có giải thích dữ liệu thiếu không? |
-| Phạm vi tìm | Service, env và thời gian có đúng không? |
-
-Bảng không yêu cầu mở mọi cổng hoặc bật mọi listener. Cần theo kiến trúc triển khai thực tế.
-
-Nếu dùng OpenTelemetry hoặc collector trung gian, thêm từng chặng vào bản đồ và quan sát đầu vào/đầu ra tương ứng. Đừng áp tên metric nội bộ Agent cho một collector khác mà chưa kiểm tra ngữ nghĩa của nó.
-
-Đối với DogStatsD hoặc đường nhận metric ứng dụng, nguyên tắc tương tự: xác minh client thực sự phát dữ liệu, đúng địa chỉ và định dạng, rồi mới kiểm tra bước gửi tiếp. Một cổng có listener chưa chứng minh mọi payload đã được parse và dùng đúng.
-
-## 12. Đo độ mới dữ liệu và tính sẵn dùng đầu cuối
-
-Liveness trả lời một thành phần còn hoạt động hay không. Freshness trả lời dữ liệu mới nhất có đủ gần hiện tại để sử dụng hay không.
-
-Có thể định nghĩa chỉ tiêu nội bộ cho một nguồn:
+Evidence to connect end-to-end:
 
 ```text
-Tuổi dữ liệu sử dụng =
-  thời điểm kiểm tra
-  - thời điểm nguồn của dữ liệu mới nhất đã xác minh
-
-Độ trễ của sự kiện kiểm tra =
-  thời điểm quan sát được tại đích
-  - thời điểm phát sự kiện kiểm tra
+Application writes new log
+  -> file/stdout or corresponding source
+  -> collector discovers and reads it
+  -> log is processed
+  -> delivery path operates
+  -> data appears in the designed usage scope
 ```
 
-Cần ghi rõ timestamp nào được dùng. Timestamp trong payload, thời điểm đọc và thời điểm xử lý không phải luôn cùng nhau.
+Datadog documentation notes that new logs must be generated to test collection; file read permissions and directory traversal permissions must also match the Agent user. Log rotation can change permissions or the target object the collection path reads. [Log Collection Troubleshooting Guide](https://docs.datadoghq.com/logs/guide/log-collection-troubleshooting-guide/).
 
-Ví dụ giả định: một nguồn phát mỗi phút. Agent vẫn gửi nhưng queue làm sự kiện mới nhất tại đích chậm 15 phút. Nếu đội trực cần điều tra biến động trong vài phút, heartbeat xanh chưa đáp ứng yêu cầu của họ.
+A hypothetical scenario:
 
-Một kiểm tra đầu cuối có thể dùng tín hiệu lab định kỳ với:
+- Before rotation, new logs arrive normally.
+- After rotation, the application keeps writing, but the collector reports inability to read the target.
+- Host metrics and heartbeat still arrive.
+- Errors are isolated to one file source.
 
-| Thuộc tính do đội thiết kế | Mục đích |
+In this scenario, inspect path, mount, and permissions after rotation before changing cloud endpoints.
+
+If collector reading and sending have evidence yet queries remain empty, shift to post-delivery scope checks: organization, site, time range, tags, parser, retention policy, and view permissions. Do not conclude network loss from the search screen alone.
+
+Using a lab log with a known identifier helps verify the end-to-end path. Keep its content minimal, free of customer data, and negligible in volume.
+
+Also check for multi-line aggregation or transformation: the number of file lines does not always equal the number of output log events. When reconciling counts, state the unit and the processing step involved.
+
+## 11. Monitor APM and application data on their separate paths
+
+If an application uses an SDK sending to the Agent, there are at least two hops to distinguish:
+
+1. Application or SDK to the local receiver in the environment.
+2. Receiver component to Datadog.
+
+Host metrics being present only helps partially understand the second hop; it does not prove the SDK connected to the trace receiver.
+
+Datadog advises looking for SDK–Agent connection errors in tracer startup logs or application debug logs. This evidence helps distinguish an application failing to reach the Agent from an Agent receiving data but failing downstream. [APM Connection Errors](https://docs.datadoghq.com/tracing/troubleshooting/connection_errors/).
+
+Questions to verify:
+
+| Area | Question |
 |---|---|
-| Định danh nguồn kiểm tra | Biết đường nào được thử |
-| Sequence hoặc mã sự kiện | Phân biệt lần phát |
-| Thời điểm phát | Tính độ trễ có căn cứ |
-| Env và service | Tìm đúng phạm vi |
-| Thời điểm quan sát tại đích | Chứng minh có thể sử dụng |
+| Instrumentation | Is the SDK enabled and running inside the observed process? |
+| Receiver address | Which host, socket, or URL is the SDK using in effective config? |
+| Namespace | Which container or environment does `localhost` resolve to? |
+| Receiver | Is the receiving component enabled with the right mechanism and reachable? |
+| Data scope | Are there new requests or jobs generating signals? |
+| Policy | Do sampling or retention rules explain missing data? |
+| Search scope | Are service, env, and time range correct? |
 
-Đây là hợp đồng kiểm tra nội bộ, không phải fields mặc định của Datadog.
+This table does not ask you to open every port or enable every listener. Follow your actual deployment architecture.
 
-Không cần đưa một sequence duy nhất vào tag metric tạo chuỗi mới liên tục. Có thể thiết kế tín hiệu có các chiều ổn định và giữ định danh chi tiết ở dạng phù hợp với loại telemetry.
+If using OpenTelemetry or an intermediate collector, add each hop to the map and observe its corresponding input and output. Do not apply internal Agent metric names to a different collector without checking its semantics.
 
-Đồng hồ cũng cần được kiểm tra. Nếu nguồn và nơi quan sát lệch giờ, phép trừ có thể tạo độ trễ âm hoặc rất lớn. Agent status có thông tin clock hỗ trợ đối chiếu, nhưng vẫn cần hiểu đồng hồ của chính nguồn ứng dụng. [Tài liệu Agent Status Page](https://docs.datadoghq.com/agent/configuration/agent-status-page/#clocks).
+For DogStatsD or application metric intake paths, the same principle applies: verify the client actually emits data to the right address and format before checking the downstream forwarder. An open listening port does not prove every payload was parsed and used properly.
 
-Đối với nguồn vốn không phát liên tục, freshness cần gắn với nhịp nghiệp vụ. Không cảnh báo chỉ vì một nguồn theo lịch chưa tạo dữ liệu trước lịch dự kiến.
+## 12. Measure data freshness and end-to-end availability
 
-## 13. Thiết kế cảnh báo theo tác động và xử lý no-data
+Liveness answers whether a component is still running. Freshness answers whether the newest data is recent enough to be usable.
 
-Không nên tạo một cảnh báo riêng cho mọi counter. Hãy chọn các tình huống làm đội vận hành mất khả năng sử dụng telemetry:
+You can define internal indicators for a source:
 
-| Tình huống cần phát hiện | Căn cứ có thể dùng | Hành động đầu tiên |
+```text
+Usable data age =
+  check time
+  - source timestamp of newest verified data
+
+Test event latency =
+  time observed at destination
+  - time test event was emitted
+```
+
+Specify clearly which timestamp is used. Payload timestamp, read time, and processing time are not always identical.
+
+Hypothetical example: a source emits once per minute. The Agent keeps sending, but a queue delays the newest event at the destination by 15 minutes. If on-call needs to investigate fluctuations within a few minutes, a green heartbeat does not meet their requirement.
+
+An end-to-end check can use a periodic lab signal with:
+
+| Team-designed attribute | Purpose |
+|---|---|
+| Test source identifier | Know which path is being tested |
+| Sequence or event ID | Distinguish emissions |
+| Emission timestamp | Calculate latency reliably |
+| Env and service | Query the right scope |
+| Observation timestamp at destination | Prove usability |
+
+This is an internal test contract, not default Datadog fields.
+
+Do not put a unique sequence ID into a metric tag that continuously creates new time series. Design signals with stable dimensions and keep detailed identifiers in a form suited to the telemetry type.
+
+Clocks must also be checked. If source and observer clocks drift, subtraction can produce negative or huge latencies. Agent status includes clock information to aid comparison, though you still need to understand the application source's own clock. [Agent Status Page](https://docs.datadoghq.com/agent/configuration/agent-status-page/#clocks).
+
+For sources that do not emit continuously, freshness must tie to business cadence. Do not alert simply because a scheduled source has not emitted data ahead of its expected schedule.
+
+## 13. Design impact-based alerts and handle no-data
+
+Do not create a separate alert for every counter. Pick the situations where operations lose the ability to use telemetry:
+
+| Situation to detect | Possible basis | First action |
 |---|---|---|
-| Agent kỳ vọng không còn báo | Inventory cùng heartbeat hoặc host monitor | Xác nhận node còn tồn tại và phạm vi mất tín hiệu |
-| Integration thiết yếu lỗi kéo dài | Trạng thái instance và dữ liệu kỳ vọng | Xem lỗi cụ thể, quyền và đích |
-| Đường gửi suy giảm | Lỗi gửi cùng queue hoặc throughput | Xác định endpoint và nhóm bị ảnh hưởng |
-| Có drop | Bộ đếm hoặc dấu hiệu drop đúng loại | Ghi khoảng rủi ro mất bằng chứng và xử lý nút thắt |
-| Dữ liệu đến chậm | Kiểm tra freshness đầu cuối | Phân biệt backlog, clock và nhịp nguồn |
-| Mất tự giám sát | Tín hiệu nội bộ không còn trong khi inventory còn | Dùng đường quan sát độc lập |
+| Expected Agent stops reporting | Inventory paired with heartbeat or host monitor | Confirm whether node still exists and scope of signal loss |
+| Essential integration fails persistently | Instance status and expected data | Inspect specific error, permissions, and target |
+| Delivery path degraded | Send errors paired with queue or throughput | Identify affected endpoint and cohort |
+| Drops occurring | Drop counter or drop signal of the right type | Record evidence-loss risk window and address bottleneck |
+| Data arriving late | End-to-end freshness check | Distinguish backlog, clock skew, and source cadence |
+| Self-monitoring lost | Internal signal missing while inventory shows active | Use an independent observation path |
 
-Host monitor của Datadog có thể theo dõi việc host có còn gửi dữ liệu dựa trên service check Agent; cần chọn phạm vi và điều kiện phù hợp nền tảng. Nó bổ sung cho việc kiểm tra integration và dữ liệu đầu cuối, không thay thế các kiểm tra đó. [Tài liệu Host Monitor](https://docs.datadoghq.com/monitors/types/host/).
+Datadog Host Monitors can track whether a host is still reporting based on the Agent service check; choose scope and conditions appropriate to the platform. They complement integration and end-to-end data checks rather than replacing them. [Host Monitor](https://docs.datadoghq.com/monitors/types/host/).
 
-Với mỗi cảnh báo, xác định:
+For each alert, define:
 
 ```text
-Đối tượng kỳ vọng:
-Nhịp dữ liệu:
-Cửa sổ đánh giá:
-Thời gian chờ khi khởi tạo:
-Cách xử lý no-data:
-Điều kiện khôi phục:
-Nhóm nhận:
-Runbook và dữ liệu cần xem:
+Expected target:
+Data cadence:
+Evaluation window:
+Startup grace period:
+No-data handling:
+Recovery condition:
+Receiving team:
+Runbook and data to inspect:
 ```
 
-No-data không phải số 0. Nếu không còn quan sát lỗi gửi vì Agent mất kết nối, biến phần thiếu thành 0 sẽ tạo cảm giác đường gửi không có lỗi. Cần giữ trạng thái “không biết” khi chưa đủ bằng chứng.
+No-data is not zero. If you stop seeing send errors because the Agent lost connectivity, turning missing values into 0 creates the illusion of an error-free delivery path. Keep an "unknown" state when evidence is insufficient.
 
-Đối với máy co giãn hoặc job ngắn, cảnh báo cần hiểu vòng đời. Một nhóm mới cần thời gian khởi tạo hợp lý; một node đã được xóa có chủ đích không nên tạo cảnh báo kéo dài như node quan trọng đang mất telemetry.
+For autoscaling hosts or short-lived jobs, alerts must understand lifecycle. A new group needs a reasonable initialization window; an intentionally terminated node should not fire prolonged alerts like a critical node losing telemetry.
 
-Khi nhiều host cùng mất một đường gửi, nhóm theo phụ thuộc chung có thể giúp giảm nhiều thông báo trùng nhau. Tuy vậy, cần giữ được danh sách phạm vi bị ảnh hưởng để biết những hệ thống nào đang thiếu bằng chứng.
+When many hosts lose the same delivery path, grouping by shared dependency can reduce duplicate notifications. Still, preserve the list of affected scopes so you know which systems lack evidence.
 
-Điều kiện khôi phục nên đòi hỏi tín hiệu có ích trở lại qua cửa sổ phù hợp. Một điểm heartbeat đơn lẻ chưa đủ chứng minh backlog, drop và freshness đã ổn định.
+Recovery conditions should require useful signals to return across an appropriate window. A single heartbeat data point does not prove backlog, drops, and freshness have stabilized.
 
-## 14. Theo dõi tài nguyên, thay đổi cấu hình và chi phí tự giám sát
+## 14. Track resources, configuration changes, and self-monitoring cost
 
-Agent cũng dùng tài nguyên. Khi CPU, memory, file handles hoặc giới hạn container trở thành nút thắt, hoạt động thu thập có thể bị ảnh hưởng.
+The Agent also consumes resources. When CPU, memory, file handles, or container limits become bottlenecks, collection can suffer.
 
-Một bảng điều tra theo triệu chứng:
+Symptom-driven investigation table:
 
-| Quan sát | Phần cần xem |
+| Observation | Area to inspect |
 |---|---|
-| Restart đi cùng memory tăng | Giới hạn tài nguyên, nguyên nhân kết thúc và cấu hình thu thập |
-| Check chạy chậm sau thêm instance | Số đối tượng, phạm vi query và tải đích |
-| Queue tăng khi traffic tăng | Khả năng xử lý, mạng và kích thước dữ liệu |
-| Nhiều context metric mới | Tags hoặc cardinality phát sinh |
-| Debug tạo lượng lớn log nội bộ | Phạm vi và hạn kết thúc debug |
-| Chỉ phiên bản mới gặp lỗi | Khác biệt cấu hình, metric và hành vi qua rollout |
+| Restarts accompanied by rising memory | Resource limits, termination reason, and collection config |
+| Checks slowing down after adding instances | Object count, query scope, and target load |
+| Queue rising when traffic rises | Processing capacity, network, and payload size |
+| Many new metric contexts | Generated tags or cardinality |
+| Debug generating high internal log volume | Debug scope and expiration |
+| Errors only on new version | Config, metric, and behavior differences across rollout |
 
-Bảng định hướng điều tra, không suy ra một nguyên nhân chỉ từ một dấu hiệu.
+This table guides investigation; do not infer a single cause from one symptom alone.
 
-Nên ghi phiên bản Agent, phiên bản check, cách cài đặt và thay đổi cấu hình cùng thời điểm. Khi dữ liệu biến động sau rollout, nhóm theo cohort phiên bản có thể giúp tìm phần ảnh hưởng.
+Record Agent version, check version, installation method, and configuration changes with timestamps. When data fluctuates after a rollout, grouping by version cohort helps isolate the affected subset.
 
-Việc giám sát Agent cũng cần kiểm soát dữ liệu tạo thêm. Thu mọi metric nội bộ và group theo mọi định danh tạm có thể tăng chi phí mà không tăng khả năng hành động. Chọn tập chỉ tiêu nhỏ có câu hỏi rõ ràng, bổ sung chi tiết khi điều tra có phạm vi.
+Monitoring the Agent must also control the extra data it generates. Collecting every internal metric and grouping by every ephemeral identifier can raise cost without improving actionability. Pick a small indicator set tied to clear questions, adding detail only during scoped investigations.
 
-Một cấu hình debug tạm thời cần có:
+A temporary debug configuration requires:
 
-- Mục tiêu điều tra.
-- Nhóm host hoặc component áp dụng.
-- Thời điểm bắt đầu và hạn kết thúc.
-- Người chịu trách nhiệm.
-- Nơi lưu cùng quyền truy cập.
-- Cách trở lại mức log thông thường.
+- Investigation objective.
+- Target host group or component.
+- Start time and expiration deadline.
+- Owner.
+- Storage location and access permissions.
+- Method to revert to normal log level.
 
-Không chỉnh nhiều giới hạn cùng lúc để làm biểu đồ đẹp hơn. Mỗi thay đổi cần có giả thuyết, kết quả mong đợi và bằng chứng xác nhận. Nếu không, đội có thể làm lỗi tạm biến mất nhưng không hiểu rủi ro tái diễn.
+Do not tune multiple limits simultaneously just to make charts look cleaner. Every change needs a hypothesis, expected outcome, and verification evidence. Otherwise, the team may temporarily hide a symptom without understanding recurrence risk.
 
-## 15. Runbook: tìm chặng hỏng bằng bằng chứng gần nhất
+## 15. Runbook: find the broken hop using nearest evidence
 
-Khi nhận cảnh báo thiếu dữ liệu, dùng một trình tự ưu tiên phạm vi và bằng chứng.
+When receiving a missing-data alert, follow a sequence prioritizing scope and evidence.
 
-### Bước 1: xác định tác động
+### Step 1: determine impact
 
-Ghi loại telemetry, dịch vụ, môi trường, thời điểm dữ liệu cuối cùng và phần hạ tầng kỳ vọng. Hỏi dữ liệu có thiếu toàn bộ hay chỉ một nhóm.
+Record the telemetry type, service, environment, timestamp of last seen data, and expected infrastructure. Ask whether data is missing everywhere or only in one cohort.
 
-Không dùng câu “Datadog đang lỗi” làm kết luận ban đầu; đó chỉ là mô tả nơi đang nhìn thấy triệu chứng.
+Do not use "Datadog is down" as an initial conclusion; that only describes where the symptom is being viewed.
 
-### Bước 2: xác định chặng cuối đã được chứng minh
+### Step 2: identify the last proven hop
 
-Một bảng ngắn có thể dùng:
+A short table you can use:
 
-| Chặng | Có bằng chứng mới không? | Bằng chứng |
+| Hop | Recent evidence present? | Evidence |
 |---|---|---|
-| Nguồn phát | Có / không / chưa biết | Sự kiện hoặc điểm đo mẫu |
-| Thu thập | Có / không / chưa biết | Trạng thái nguồn và instance |
-| Xử lý | Có / không / chưa biết | Dữ liệu hoặc lỗi liên quan |
-| Gửi | Có / không / chưa biết | Trạng thái, counters và phản hồi |
-| Sử dụng tại đích | Có / không / chưa biết | Truy vấn đúng phạm vi |
+| Emitting source | Yes / No / Unknown | Sample event or data point |
+| Collection | Yes / No / Unknown | Source and instance status |
+| Processing | Yes / No / Unknown | Relevant data or errors |
+| Delivery | Yes / No / Unknown | Status, counters, and responses |
+| Consumption at destination | Yes / No / Unknown | Properly scoped query |
 
-Đi tới đoạn giữa “đã biết có” và “chưa chứng minh có” để chọn kiểm tra tiếp theo. Cách này thu hẹp điều tra hơn việc chạy mọi lệnh có sẵn.
+Go to the segment between "known present" and "not yet proven present" to choose your next check. This narrows the investigation faster than running every available command.
 
-### Bước 3: so sánh với nhóm không bị ảnh hưởng
+### Step 3: compare with an unaffected group
 
-Nếu cùng một service chỉ lỗi ở một subnet, so cấu hình mạng và phiên bản. Nếu cùng một node chỉ logs lỗi, so các đường sản phẩm thay vì xem mọi thành phần Agent như một khối.
+If the same service fails only in one subnet, compare network configuration and versions. If only logs fail on a single node, compare product pipelines instead of treating every Agent component as a single monolith.
 
-Một nhóm đối chứng hữu ích cần có điều kiện đủ giống; không so máy lab chưa có tải với production rồi kết luận khác biệt là lỗi.
+A useful control group needs sufficiently similar conditions; do not compare an idle lab machine with production and conclude the difference is a bug.
 
-### Bước 4: kiểm chứng giả thuyết và thay đúng một phạm vi
+### Step 4: test the hypothesis and change a single scope
 
-Ví dụ giả thuyết: sau rotation, Agent không đọc được file mới. Kiểm tra user, path và quyền của chính file mới. Nếu bằng chứng phù hợp, sửa theo quyền hạn và quy trình, rồi tạo hoặc chờ dữ liệu mới để xác nhận.
+Example hypothesis: after rotation, the Agent cannot read the new file. Check the user, path, and permissions of the new file itself. If the evidence matches, remediate according to authorization and process, then generate or wait for new data to confirm.
 
-Nếu giả thuyết sai, ghi kết quả loại trừ để người khác không lặp lại cùng bước.
+If the hypothesis is disproven, record the ruled-out result so others do not repeat the same step.
 
-### Bước 5: khôi phục khả năng sử dụng
+### Step 5: restore usability
 
-Kiểm tra dữ liệu mới tới, tags đúng, queue xử lý được và độ trễ về mức chấp nhận. Ghi riêng khoảng dữ liệu cũ có thể thiếu; không tuyên bố đã khôi phục lịch sử chỉ vì luồng mới hoạt động.
+Verify new data arrives, tags are right, queues drain, and latency returns to acceptable levels. Record any older gap that may remain missing; do not declare history restored simply because the live stream works.
 
-Một runbook tốt kết thúc bằng kết quả có thể chứng minh, không chỉ bằng thao tác restart hoặc thay cấu hình.
+A good runbook ends with provable outcomes, not merely a restart or configuration edit.
 
-## 16. Ba tình huống luyện phân biệt nguyên nhân
+## 16. Three scenarios to practice isolating root causes
 
-### Tình huống A: host metrics đến, integration cơ sở dữ liệu thiếu
+### Scenario A: host metrics arrive, database integration missing
 
-Dữ liệu giả định:
+Hypothetical data:
 
-| Quan sát | Kết quả |
+| Observation | Result |
 |---|---|
-| Heartbeat Agent | Có điểm mới |
-| Host metrics | Có điểm mới |
-| Một integration instance | Báo lỗi xác thực |
-| Forwarder | Không có dấu hiệu suy giảm tương ứng |
-| Nhóm instance khác | Vẫn có dữ liệu |
+| Agent heartbeat | New points present |
+| Host metrics | New points present |
+| One integration instance | Reports authentication error |
+| Forwarder | No corresponding degradation |
+| Other instance group | Still producing data |
 
-Hướng ưu tiên là danh tính, quyền hoặc credentials của instance đó. Chưa có căn cứ cho rằng toàn bộ đường gửi tới Datadog đã hỏng.
+The priority direction is the identity, permissions, or credentials of that instance. There is no basis to conclude the entire delivery path to Datadog is broken.
 
-Tiêu chí xác nhận: instance chạy phù hợp, dữ liệu mới có đúng phạm vi và không cần thay đổi các đường đang hoạt động.
+Verification criteria: the instance runs properly, new data has the expected scope, and working paths require no changes.
 
-### Tình huống B: queue tăng sau đổi proxy
+### Scenario B: queue grows after proxy change
 
-Dữ liệu giả định:
+Hypothetical data:
 
-| Thời điểm | Lỗi gửi trong cửa sổ | Queue cuối cửa sổ | Dữ liệu đầu cuối |
+| Time | Send errors in window | End-of-window queue | End-to-end data |
 |---|---:|---:|---|
-| Trước thay đổi | Thấp theo baseline | Nhỏ theo baseline | Đúng nhịp |
-| Sau thay đổi | Tăng | Tăng liên tục | Chậm dần |
-| Sau sửa đường kết nối | Giảm | Đang giảm | Còn đến muộn |
+| Before change | Low per baseline | Small per baseline | On cadence |
+| After change | Increasing | Continuously rising | Increasingly delayed |
+| After fixing connection path | Decreasing | Decreasing | Still arriving late |
 
-Bảng không dùng tên metric hay ngưỡng mặc định; nó minh họa quan hệ cần kiểm tra.
+This table avoids specific metric names or default thresholds; it illustrates the relationships to check.
 
-Sau khi sửa, chưa nên đóng sự cố ở dòng thứ ba chỉ vì lỗi đã giảm. Cần xác nhận queue xả và dữ liệu sử dụng đủ mới. Nếu có drop, cần ghi nhận khoảng bằng chứng bị ảnh hưởng.
+After the fix, do not close the incident at the third row simply because errors dropped. Confirm the queue drains and usable data is sufficiently fresh. If drops occurred, document the affected evidence window.
 
-### Tình huống C: logs mất sau rotation nhưng core Agent còn tốt
+### Scenario C: logs lost after rotation while core Agent stays healthy
 
-Dữ liệu giả định:
+Hypothetical data:
 
-- Ứng dụng vẫn ghi file mới.
-- Agent status cho nguồn log có lỗi đọc.
-- Host metrics và heartbeat vẫn có.
-- Vấn đề bắt đầu đúng đợt rotation.
-- File cũ và mới có cấu hình quyền khác nhau.
+- The application keeps writing to the new file.
+- Agent status shows a read error for the log source.
+- Host metrics and heartbeat are still present.
+- The issue started right at a rotation event.
+- Old and new files have different permission settings.
 
-Hướng ưu tiên là path, mount, quyền và cơ chế rotation. Không cần đổi site hoặc tăng timeout cloud để giải quyết một lỗi đọc tại nguồn đã có bằng chứng.
+The priority direction is path, mount, permissions, and the rotation mechanism. There is no need to change sites or raise cloud timeouts to solve a source read error backed by evidence.
 
-Sau khắc phục, kiểm tra bằng log mới có định danh biết trước, đồng thời xác nhận rotation tiếp theo giữ đúng quyền. Một lần đọc được hiện tại chưa đủ để ngăn lỗi tái diễn ở lần xoay file sau.
+After remediation, test with a new log carrying a known identifier, and confirm the next rotation preserves proper permissions. Being able to read the current file once does not prevent recurrence on the next file rollover.
 
-Cả ba tình huống đều dùng cùng nguyên tắc: tìm chặng cuối có bằng chứng, chọn giả thuyết giải thích được phạm vi và xác nhận kết quả ở đường sử dụng.
+All three scenarios follow the same principle: find the last hop with evidence, choose a hypothesis that explains the scope, and verify the result at the consumption path.
 
-## 17. Thực hành thiết kế giám sát cho một nhóm lab
+## 17. Lab exercise: design monitoring for a lab group
 
-Bài thực hành có thể hoàn thành bằng thiết kế trên giấy. Nếu có môi trường thử nghiệm được cấp quyền, chỉ kiểm chứng trong phạm vi đó; không cần cố làm hỏng đường production.
+This exercise can be completed on paper. If you have an authorized test environment, verify only within that scope; do not attempt to break production pipelines.
 
-### Phạm vi giả định
+### Hypothetical scope
 
-Có năm node lab dự kiến chạy Agent. Mỗi node có host metrics; một nhóm có integration ứng dụng; một dịch vụ tạo logs và traces.
+Five lab nodes are expected to run the Agent. Every node has host metrics; one group has an application integration; one service emits logs and traces.
 
-Lập bảng:
+Build a table:
 
-| Node | Được kỳ vọng hoạt động? | Vai trò | Chủ sở hữu | Đường telemetry cần có |
+| Node | Expected active? | Role | Owner | Required telemetry paths |
 |---|---|---|---|---|
-| lab-1 | Có | Checkout | Team ứng dụng | Host, logs, traces |
-| lab-2 | Có | Checkout | Team ứng dụng | Host, logs, traces |
-| lab-3 | Có | Database lab | Team dữ liệu | Host, integration |
-| lab-4 | Có | Worker | Team ứng dụng | Host, metrics ứng dụng |
-| lab-5 | Có | Worker | Team ứng dụng | Host, metrics ứng dụng |
+| lab-1 | Yes | Checkout | App team | Host, logs, traces |
+| lab-2 | Yes | Checkout | App team | Host, logs, traces |
+| lab-3 | Yes | Database lab | Data team | Host, integration |
+| lab-4 | Yes | Worker | App team | Host, application metrics |
+| lab-5 | Yes | Worker | App team | Host, application metrics |
 
-Đây là inventory của bài tập, không phải dữ liệu khám phá từ tài khoản.
+This is an exercise inventory, not discovery data from an account.
 
-### Thiết kế tín hiệu
+### Signal design
 
-Với mỗi đường, ghi:
+For each path, record:
 
 ```text
-Tín hiệu tại nguồn:
-Tín hiệu thu thập:
-Tín hiệu gửi:
-Kiểm tra đầu cuối:
-Nhịp bình thường:
-Trạng thái no-data hợp lệ:
-Điều kiện cảnh báo:
-Điều kiện khôi phục:
+Source signal:
+Collection signal:
+Delivery signal:
+End-to-end check:
+Normal cadence:
+Valid no-data state:
+Alert condition:
+Recovery condition:
 ```
 
-Ví dụ, lab-3 cần có một integration instance đúng đích, không chỉ một heartbeat Agent. Checkout cần một dấu hiệu cho chặng SDK đến Agent và một bằng chứng có thể tìm ở đích.
+For example, lab-3 needs an integration instance pointing to the right target, not just an Agent heartbeat. Checkout needs an indicator for the SDK-to-Agent hop and searchable evidence at the destination.
 
-### Xử lý tình huống inventory
+### Inventory scenario handling
 
-Giả định chỉ bốn trong năm node có heartbeat mới. Chưa kết luận coverage là tốt vì dashboard chỉ hiển thị bốn node xanh.
+Suppose only four of five nodes have fresh heartbeats. Do not conclude coverage is good just because the dashboard shows four green nodes.
 
-Cần hỏi node còn lại có thực sự vẫn được kỳ vọng không. Nếu có, ghi thiếu 1/5 đối tượng kỳ vọng trong mô hình. Nếu node được chủ động kết thúc, cập nhật inventory theo quy trình và nêu thời điểm hiệu lực.
+Ask whether the fifth node is truly still expected. If yes, record 1/5 expected targets missing in the model. If the node was intentionally terminated, update the inventory per procedure and note the effective timestamp.
 
-Không xóa node khỏi mẫu số chỉ để cảnh báo tự hết khi chưa có căn cứ vòng đời.
+Do not remove a node from the denominator just to clear an alert without lifecycle evidence.
 
-### Kiểm chứng trên lab nếu được phép
+### Verify in lab if authorized
 
-Có thể chọn một kiểm tra có phạm vi, như quan sát một integration với dữ liệu biết trước hoặc gửi một sự kiện lab tối giản theo đường đã có. Ghi thời điểm, định danh, cấu hình và kết quả ở từng chặng.
+You can pick a scoped test, such as observing an integration with known data or sending a minimal lab event along an existing path. Record the timestamp, identifier, configuration, and outcome at each hop.
 
-Nếu thử nghiệm có thay đổi, cần có phương án trở lại cấu hình phù hợp và tiêu chí kết thúc. Bài học không yêu cầu chạy các lệnh thay đổi hoặc tạo sự cố thực tế.
+If the test makes changes, include a rollback plan to restore proper config and clear exit criteria. This lesson does not require running mutating commands or inducing real incidents.
 
-Sản phẩm hoàn thành gồm bản đồ đường dữ liệu, inventory kỳ vọng, tập monitor đề xuất và một runbook có bằng chứng đầu cuối. Không cần tạo thật mọi monitor để chứng minh đã hiểu thiết kế.
+Completed deliverables include a data-path map, expected inventory, proposed monitor set, and a runbook with end-to-end evidence. You do not need to create every monitor live to demonstrate understanding of the design.
 
-## 18. Xác nhận phục hồi và lưu bằng chứng vận hành
+## 18. Verify recovery and preserve operational evidence
 
-Trước khi đóng một vấn đề telemetry, cần trả lời:
+Before closing a telemetry issue, answer:
 
-| Nội dung | Bằng chứng mong muốn |
+| Item | Expected evidence |
 |---|---|
-| Thành phần hoạt động | Trạng thái tiến trình và health phù hợp |
-| Integration phục hồi | Instance và dữ liệu mới đáp ứng kỳ vọng |
-| Đường gửi phục hồi | Kết nối, throughput và lỗi được giải thích |
-| Backlog được xử lý | Queue và freshness trở lại mức cần dùng |
-| Không che phần mất | Drop hoặc khoảng thiếu dữ liệu được ghi nhận |
-| Metadata đúng | Host, service, env và định danh nguồn phù hợp |
-| Cảnh báo phục hồi đúng | Điều kiện hết cảnh báo có căn cứ |
-| Ngăn tái diễn | Có thay đổi cấu hình, quyền hoặc runbook cần theo dõi |
+| Component running | Process status and health are appropriate |
+| Integration recovered | Instance and new data meet expectations |
+| Delivery path recovered | Connectivity, throughput, and errors are explained |
+| Backlog drained | Queue and freshness return to usable levels |
+| No hidden loss | Drops or data gaps are recorded |
+| Metadata accurate | Host, service, env, and source identifiers match |
+| Alert recovered properly | Alert clearance is well-grounded |
+| Recurrence prevention | Config, permission, or runbook changes tracked for follow-up |
 
-Nếu cần chuyển cho bộ phận hỗ trợ, gói thông tin nên có phạm vi, timeline, phiên bản, topology rút gọn, lỗi đã che thông tin không cần thiết và các kiểm tra đã làm.
+If escalation to support is needed, the package should include scope, timeline, versions, simplified topology, redacted errors, and checks already run.
 
-Agent Flare là cơ chế gom cấu hình và logs chẩn đoán để gửi Datadog Support; công cụ có bước kiểm tra trước khi upload. Việc tạo hoặc gửi cần nằm trong quy trình được phép của tổ chức, với nội dung được xem xét phù hợp trước khi chia sẻ. [Tài liệu Agent Flare](https://docs.datadoghq.com/agent/troubleshooting/send_a_flare/).
+Agent Flare is the mechanism for bundling configuration and diagnostic logs for Datadog Support; the tool includes a review prompt before upload. Generating or sending a flare must follow your organization's authorized workflow, with contents properly reviewed prior to sharing. [Agent Flare](https://docs.datadoghq.com/agent/troubleshooting/send_a_flare/).
 
-Không cần đưa toàn bộ secrets hoặc dữ liệu ứng dụng vào phiếu sự cố để giải thích đường vận chuyển. Chọn bằng chứng đủ để xác định thành phần, thời điểm và lỗi.
+You do not need to put raw secrets or full application data into an incident ticket to explain a delivery path. Select evidence sufficient to identify the component, timestamp, and error.
 
-Một ghi chú kết thúc có thể viết:
+A closing note can be written as:
 
 ```text
-Nguyên nhân đã xác minh:
-Phạm vi ảnh hưởng:
-Khoảng thời gian:
-Thay đổi khắc phục:
-Bằng chứng luồng mới:
-Trạng thái backlog và độ trễ:
-Dữ liệu lịch sử còn thiếu hoặc chưa xác minh:
-Hành động tiếp theo và chủ sở hữu:
+Verified root cause:
+Affected scope:
+Time range:
+Remediation change:
+Evidence of new stream:
+Backlog and latency status:
+Historical data still missing or unverified:
+Next actions and owner:
 ```
 
-Giám sát telemetry đạt mục tiêu khi đội vận hành biết tín hiệu nào còn tin cậy, đoạn nào đang thiếu bằng chứng và cách chứng minh dữ liệu đã trở lại trạng thái sử dụng được.
+Telemetry monitoring succeeds when the operations team knows which signals remain trustworthy, which segments lack evidence, and how to prove data has returned to a usable state.

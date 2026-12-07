@@ -1,358 +1,358 @@
-# Phân biệt monitor alert, case và incident
+# Distinguishing monitor alert, case, and incident
 
-Một monitor báo đỏ có thể dẫn đến một cuộc điều tra nhỏ, một công việc xử lý trong ngày hoặc một sự cố cần nhiều người phối hợp ngay. Nếu coi tất cả là incident, đội vận hành dễ bị quá tải bởi những cuộc ứng phó không cần thiết. Nếu chỉ để mọi việc ở thông báo monitor, những vấn đề cần người chịu trách nhiệm và những ảnh hưởng khẩn cấp lại có thể bị bỏ sót.
+A red monitor can lead to a small investigation, a task handled during the day, or an outage requiring immediate coordination from multiple people. If everything is treated as an incident, the operations team easily gets overloaded by unnecessary responses. If everything is left at monitor notifications, issues needing an owner and urgent impacts can be missed.
 
-Cách phân biệt hữu ích là theo câu hỏi mà mỗi đối tượng trả lời:
+A useful way to distinguish them is by the question each object answers:
 
-- **Monitor alert:** điều kiện quan sát nào vừa hoặc đang bị vi phạm?
-- **Case/work item:** ai đang điều tra hoặc xử lý vấn đề này, và công việc tiến triển đến đâu?
-- **Incident:** tác động hoặc nguy cơ nào cần phối hợp ứng phó, ai điều phối và tình trạng ảnh hưởng hiện tại là gì?
+- **Monitor alert:** which observed condition was just or is currently violated?
+- **Case/work item:** who is investigating or handling this issue, and how far has the work progressed?
+- **Incident:** what impact or risk requires coordinated response, who is coordinating, and what is the current impact status?
 
-Trong tài liệu Datadog hiện tại, **Work Management** là tên mới của **Case Management**; API và quyền vẫn dùng một số thuật ngữ `case`. Bài này dùng “case/work item” để người đọc nhận ra cùng bối cảnh sản phẩm khi gặp tài liệu hoặc giao diện khác nhau. [Work Management](https://docs.datadoghq.com/incident_response/work_management/)
+In current Datadog documentation, **Work Management** is the new name for **Case Management**; APIs and permissions still use some `case` terminology. This lesson uses "case/work item" so readers recognize the same product context when encountering different docs or UI views. [Work Management](https://docs.datadoghq.com/incident_response/work_management/)
 
-Ví dụ xuyên suốt là service `checkout-api` ở `env:prod`. Ngưỡng, thời gian và tên công việc trong bài là dữ liệu minh họa, không phải chính sách mức độ nghiêm trọng mặc định của mọi tổ chức.
+The running example is the `checkout-api` service in `env:prod`. Thresholds, durations, and task names in this lesson are illustrative data, not default severity policies for every organization.
 
-## 1. So sánh theo mục đích, vòng đời và trách nhiệm
+## 1. Comparing by purpose, lifecycle, and responsibility
 
-| Khía cạnh | Monitor alert | Case/work item | Incident |
+| Aspect | Monitor alert | Case/work item | Incident |
 |---|---|---|---|
-| Điểm xuất phát | Monitor đánh giá dữ liệu theo điều kiện cấu hình | Một vấn đề hoặc công việc cần triage, điều tra, theo dõi | Ảnh hưởng hoặc tình huống cần quy trình ứng phó khẩn cấp |
-| Phạm vi | Query, nhóm và cửa sổ đánh giá của monitor | Nội dung công việc, tín hiệu và người xử lý được chọn | Phạm vi ảnh hưởng, dịch vụ, người tham gia và hành động ứng phó |
-| Trạng thái trả lời | Điều kiện kỹ thuật đang được đánh giá ra sao? | Công việc đang mở, đang làm hay đã đóng? | Ảnh hưởng và quá trình ứng phó đang ở giai đoạn nào? |
-| Người chịu trách nhiệm | Theo cấu hình sở hữu và thông báo của monitor | Assignee hoặc nhóm xử lý theo quy trình | Incident commander và các responder theo vai trò |
-| Dữ liệu quan trọng | Giá trị, threshold, query, group, time range | Mô tả, ưu tiên, owner, bằng chứng và bước tiếp theo | Tác động, severity, timeline, điều phối, thông báo và khắc phục |
-| Điều không được suy ra | Có alert chưa chứng minh có người đang xử lý | Đã tạo case chưa chứng minh cần khẩn cấp | Đã khai báo incident chưa chứng minh biết nguyên nhân gốc |
+| Starting point | A monitor evaluates data against configured conditions | An issue or task needing triage, investigation, and tracking | An impact or situation requiring an emergency response workflow |
+| Scope | The monitor's query, group, and evaluation window | Selected work content, signals, and assignees | Impact scope, services, participants, and response actions |
+| Status answered | How is the technical condition being evaluated? | Is the work open, in progress, or closed? | What stage are the impact and response process in? |
+| Responsible party | Per monitor ownership and notification configuration | Assignee or handling group per workflow | Incident commander and responders by role |
+| Key data | Value, threshold, query, group, time range | Description, priority, owner, evidence, and next steps | Impact, severity, timeline, coordination, communications, and remediation |
+| What must not be inferred | Having an alert does not prove someone is handling it | Having a case created does not prove it is urgent | Having an incident declared does not prove root cause is known |
 
-Một issue của ứng dụng hoặc một báo cáo từ người dùng có thể tạo case mà không đi qua monitor. Một tình huống ảnh hưởng rõ cũng có thể được khai báo incident trực tiếp, không cần tạo case trước. Mô hình ba lớp không phải quy trình bắt buộc đi qua từng ô.
+An application issue or a user report can create a case without going through a monitor. A situation with clear impact can also be declared an incident directly without creating a case first. The three-layer model is not a mandatory workflow that passes through every box.
 
 ```mermaid
 flowchart LR
-    A[Monitor alert hoặc tín hiệu khác] --> B[Triage: kiểm tra và đánh giá tác động]
-    B --> C[Case: theo dõi điều tra hoặc công việc]
-    B --> D[Incident: phối hợp ứng phó]
-    C -->|Nếu cần ứng phó khẩn cấp| D
-    D --> E[Việc khắc phục và cải tiến còn lại]
+    A[Monitor alert or other signal] --> B[Triage: check and assess impact]
+    B --> C[Case: track investigation or task]
+    B --> D[Incident: coordinate response]
+    C -->|If urgent response needed| D
+    D --> E[Remaining remediation and improvement work]
 ```
 
-Các đường trong sơ đồ là quyết định vận hành. Tự động hóa có thể hỗ trợ tạo và liên kết đối tượng, nhưng phải được cấu hình; một monitor alert không tự mang toàn bộ ngữ cảnh công việc hoặc incident.
+The arrows in the diagram represent operational decisions. Automation can assist in creating and linking objects, but it must be configured; a monitor alert does not automatically carry the full work or incident context.
 
-## 2. Monitor alert là kết quả đánh giá một điều kiện
+## 2. A monitor alert is the evaluation result of a condition
 
-Monitor là cấu hình đánh giá. Alert là tín hiệu từ việc điều kiện của monitor hoặc một nhóm của nó đạt trạng thái cần chú ý. Cần phân biệt cấu hình monitor, trạng thái hiện tại, sự kiện chuyển trạng thái và thông báo gửi tới người nhận.
+A monitor is an evaluation configuration. An alert is a signal from the monitor's condition or one of its groups reaching a state requiring attention. Distinguish between monitor configuration, current status, state transition events, and notifications sent to recipients.
 
-Ví dụ một monitor theo dõi độ trễ checkout:
+Example of a monitor tracking checkout latency:
 
 ```text
-Phạm vi: service checkout-api, môi trường prod
-Dữ liệu: thống kê latency theo hợp đồng query
-Điều kiện: vượt ngưỡng đã chọn trong cửa sổ đánh giá
-Nhóm: từng region nếu cấu hình group theo region
+Scope: service checkout-api, environment prod
+Data: latency statistics per query contract
+Condition: exceeds selected threshold within evaluation window
+Grouping: per region if configured to group by region
 ```
 
-Đây là mô tả logic, không phải query có thể chạy trực tiếp. Khi monitor báo, kết luận ban đầu là điều kiện này bị vi phạm trên dữ liệu được tính. Nó chưa tự kết luận mọi người dùng không đặt được hàng hoặc database là nguyên nhân.
+This is a logical description, not a runnable query. When the monitor alerts, the initial conclusion is that this condition was violated on the evaluated data. It does not automatically conclude that all users cannot place orders or that the database is the cause.
 
-### Đọc đúng nhóm và cửa sổ
+### Read groups and windows properly
 
-Monitor có thể có nhiều nhóm với trạng thái khác nhau. Datadog hiển thị lịch sử và dữ liệu theo group, với các trạng thái thường gặp như `ALERT`, `WARN`, `NO DATA`, `OK`. [Status Graphs](https://docs.datadoghq.com/monitors/status/graphs/)
+A monitor can have multiple groups with different statuses. Datadog displays history and data by group, with common statuses such as `ALERT`, `WARN`, `NO DATA`, `OK`. [Status Graphs](https://docs.datadoghq.com/monitors/status/graphs/)
 
-Nếu chỉ vùng A báo alert, đừng dùng tên monitor chung để nói toàn bộ service đã ngừng hoạt động. Ngược lại, vùng A có thể chứa một nhóm người dùng quan trọng nên không được bỏ qua chỉ vì tổng lưu lượng toàn hệ thống vẫn tốt.
+If only region A reports an alert, do not use the general monitor name to say the entire service is down. Conversely, region A may contain a critical user group and must not be ignored just because total system-wide traffic still looks fine.
 
-Một thông báo nhắc lại không tự là một sự cố mới. Khi nhận nhiều tin, kiểm tra monitor ID, group, thời điểm chuyển trạng thái và phạm vi ảnh hưởng để biết chúng là cùng một tín hiệu đang kéo dài hay các tín hiệu khác nhau.
+A repeated notification is not automatically a new outage. When receiving multiple messages, check the monitor ID, group, state transition time, and impact scope to know whether they are the same ongoing signal or different signals.
 
-### `NO DATA` không có một ý nghĩa tác động duy nhất
+### `NO DATA` does not have a single impact meaning
 
-Mất dữ liệu có thể đến từ service ngừng chạy, Agent ngừng gửi, tag đổi hoặc nguồn metric chỉ phát khi có sự kiện. Cách monitor phản ứng còn phụ thuộc cấu hình missing data: có thể giữ trạng thái, đánh giá zero, hiển thị no data hoặc trạng thái khác theo lựa chọn được hỗ trợ. [Configure Monitors](https://docs.datadoghq.com/monitors/configuration/)
+Missing data can come from a stopped service, an Agent that stopped sending, a tag change, or a metric source that only emits on events. How the monitor reacts also depends on its missing data configuration: it may hold state, evaluate zero, display no data, or another supported option. [Configure Monitors](https://docs.datadoghq.com/monitors/configuration/)
 
-Vì vậy, cần đọc dữ liệu nguồn và biết tín hiệu này có được kỳ vọng phát liên tục không. Một monitor `OK` do chính sách xử lý dữ liệu thiếu cũng chưa tự chứng minh trải nghiệm người dùng đã bình thường.
+Therefore, read the source data and know whether this signal is expected to emit continuously. A monitor showing `OK` due to a missing-data handling policy also does not automatically prove user experience is normal.
 
-### Alert, thông báo và việc tiếp nhận không phải một
+### Alert, notification, and acknowledgment are not the same
 
-Có thể có alert nhưng không có thông báo đến một kênh cụ thể do downtime hoặc cấu hình notification. Có thông báo không chứng minh đã có người tiếp nhận. Việc tiếp nhận cũng chưa chứng minh ảnh hưởng đã hết.
+An alert can exist without a notification reaching a specific channel due to a downtime or notification configuration. Having a notification does not prove someone has taken ownership. Taking ownership also does not prove the impact is over.
 
-Đọc trạng thái monitor để hiểu điều kiện dữ liệu; dùng cơ chế phân công hoặc quy trình trực để biết ai đang xử lý. Không dùng thao tác ép monitor về `OK` để thay cho việc ghi nhận “tôi đã nhận”.
+Read monitor status to understand the data condition; use assignment mechanisms or on-call workflows to know who is handling it. Do not use forcing a monitor back to `OK` as a substitute for recording "I have acknowledged it."
 
-## 3. Case/work item giữ công việc và người chịu trách nhiệm
+## 3. A case/work item holds work and ownership
 
-Một case/work item phù hợp khi cần điều tra, đánh giá hoặc xử lý có người phụ trách và có lịch sử. Nó giúp vấn đề không biến mất sau khi tin nhắn monitor trôi khỏi kênh.
+A case/work item is appropriate when investigation, assessment, or handling needs an owner and a history. It prevents issues from disappearing after monitor messages scroll out of a channel.
 
-Work Management cho phép tập hợp telemetry, gán người xử lý và duy trì activity timeline cho công việc. Case vì thế có thể tồn tại qua nhiều lần monitor đổi trạng thái. [Work Management](https://docs.datadoghq.com/incident_response/work_management/)
+Work Management lets you gather telemetry, assign a handler, and maintain an activity timeline for the work. A case can therefore persist across multiple monitor state transitions. [Work Management](https://docs.datadoghq.com/incident_response/work_management/)
 
-Ví dụ case:
+Example case:
 
-> Điều tra độ trễ checkout tăng theo đợt ở vùng A, chưa xác nhận ảnh hưởng vượt tiêu chí incident.
+> Investigate intermittent checkout latency spikes in region A; impact not yet confirmed to exceed incident criteria.
 
-Nội dung cần có:
+Content that should be present:
 
-| Thành phần | Giá trị cần làm rõ |
+| Component | Value to clarify |
 |---|---|
-| Vấn đề | Hiện tượng nào cần giải thích hoặc khắc phục? |
-| Phạm vi | Service, environment, nhóm và khoảng thời gian nào? |
-| Assignee | Ai sẽ thực hiện bước tiếp theo? |
-| Priority | Thứ tự xử lý theo quy tắc của team |
-| Bằng chứng | Monitor/group, graph, logs, traces và các phát hiện đã biết |
-| Bước tiếp theo | Việc cụ thể và thời điểm xem lại |
-| Điều kiện đóng | Kết quả nào cho biết công việc đã được xử lý đủ? |
+| Issue | Which phenomenon needs explanation or remediation? |
+| Scope | Which service, environment, group, and time range? |
+| Assignee | Who will perform the next step? |
+| Priority | Handling order per team rules |
+| Evidence | Monitor/group, graphs, logs, traces, and known findings |
+| Next step | Specific action and review time |
+| Closing criteria | What outcome shows the work has been sufficiently handled? |
 
-Theo tài liệu hiện tại, work item mặc định mở và chưa được gán người; priority cũng cần được đặt khi cần. Có thể chuyển sang đang xử lý và đóng theo tiến trình. [View and Manage Work Items](https://docs.datadoghq.com/incident_response/work_management/view_and_manage/)
+Per current documentation, a work item is open and unassigned by default; priority also needs to be set when needed. It can move to in progress and closed as work advances. [View and Manage Work Items](https://docs.datadoghq.com/incident_response/work_management/view_and_manage/)
 
-Tạo một case rồi để unassigned không giải quyết được khoảng trống trách nhiệm. Một case nên có người hoặc cơ chế tiếp nhận rõ ràng, cùng bước tiếp theo để người khác hiểu tiến triển.
+Creating a case and leaving it unassigned does not solve the accountability gap. A case should have a clear owner or intake mechanism, along with next steps so others understand progress.
 
-## 4. Incident tổ chức việc ứng phó với ảnh hưởng khẩn cấp
+## 4. An incident organizes response to urgent impact
 
-Incident phù hợp khi vấn đề đang hoặc có thể ảnh hưởng người dùng, hoặc một vấn đề nội bộ cần được xử lý như tình huống khẩn cấp. Không cần đợi xác định nguyên nhân gốc rồi mới khai báo. Datadog nêu rõ khả năng ảnh hưởng khách hàng và tính khẩn cấp là cơ sở để mở incident. [Declare an Incident](https://docs.datadoghq.com/incident_response/incident_management/investigate/declare/)
+An incident is appropriate when an issue is currently or potentially impacting users, or an internal issue needs to be handled as an emergency. You do not need to wait until root cause is identified to declare. Datadog explicitly states potential customer impact and urgency as grounds for opening an incident. [Declare an Incident](https://docs.datadoghq.com/incident_response/incident_management/investigate/declare/)
 
-Incident tạo một ngữ cảnh chung cho điều tra, giảm ảnh hưởng và cập nhật thông tin. Nội dung thường cần:
+An incident creates a shared context for investigation, mitigation, and status updates. Content typically needed:
 
-- Điều gì đang xảy ra và ai có thể bị ảnh hưởng.
-- Service, environment, khu vực hoặc hành trình liên quan.
-- Mức nghiêm trọng theo chính sách tổ chức.
-- Người điều phối và các responder cần tham gia.
-- Timeline bằng chứng, hành động và kết quả.
-- Tình trạng ảnh hưởng hiện tại, mốc bắt đầu/kết thúc và công việc còn lại.
+- What is happening and who may be affected.
+- Related service, environment, region, or journey.
+- Severity per organizational policy.
+- Coordinator and responders needed to participate.
+- Timeline of evidence, actions, and results.
+- Current impact status, start/end timestamps, and remaining work.
 
-Trang Incident Details của Datadog tập hợp properties, signals, tasks, tài liệu, responder và thông báo. Đây là không gian phối hợp, không chỉ là một bản sao nội dung monitor. [Incident Investigation](https://docs.datadoghq.com/incident_response/incident_management/investigate/)
+Datadog's Incident Details page brings together properties, signals, tasks, documents, responders, and notifications. It is a coordination space, not just a copy of monitor content. [Incident Investigation](https://docs.datadoghq.com/incident_response/incident_management/investigate/)
 
-### Assignee của case khác vai trò incident commander
+### Case assignee differs from incident commander
 
-Một case có thể được giao cho một kỹ sư điều tra. Incident commander chịu trách nhiệm giữ hướng ứng phó chung: xác định ưu tiên, phân vai, theo dõi tác động, tổ chức cập nhật và tránh các hành động xung đột. Người điều phối không nhất thiết trực tiếp thực hiện mọi thay đổi kỹ thuật.
+A case can be assigned to an investigating engineer. The incident commander is responsible for holding the overall response direction: setting priorities, assigning roles, tracking impact, organizing updates, and preventing conflicting actions. The coordinator does not necessarily execute every technical change directly.
 
-Trong một team nhỏ, một người có thể kiêm nhiều vai trò. Dù vậy, vẫn cần biết đang ai điều phối, ai thực hiện biện pháp giảm ảnh hưởng và ai cập nhật thông tin. Thêm nhiều người vào danh sách không tự tạo ra sự phối hợp.
+In a small team, one person may wear multiple hats. Even so, it must remain clear who is coordinating, who is executing mitigation, and who is updating information. Adding more people to a list does not automatically create coordination.
 
-### Severity của incident không phải bản dịch màu monitor
+### Incident severity is not a translation of monitor color
 
-Monitor `ALERT` nói rằng điều kiện kỹ thuật đã đạt ngưỡng. Severity của incident nói về mức nghiêm trọng của tình huống theo tác động và chính sách tổ chức. Một monitor cảnh báo tài nguyên ở ngưỡng cao chưa chắc là incident nghiêm trọng; một vấn đề người dùng báo chưa có monitor lại có thể cần phản ứng ngay.
+A monitor `ALERT` says a technical condition hit a threshold. Incident severity speaks to how serious the situation is based on impact and organizational policy. A high-resource warning monitor is not necessarily a severe incident; a user-reported issue with no monitor yet may need immediate reaction.
 
-Datadog cho phép tùy chỉnh mức severity và mô tả. Khi khai báo, dùng định nghĩa của tổ chức, ghi những gì đã biết và cập nhật khi có bằng chứng mới. [Declare an Incident](https://docs.datadoghq.com/incident_response/incident_management/investigate/declare/)
+Datadog allows customizing severity levels and descriptions. When declaring, use your organization's definitions, record what is known, and update as new evidence arrives. [Declare an Incident](https://docs.datadoghq.com/incident_response/incident_management/investigate/declare/)
 
-Không đặt một quy tắc chung như “mọi `WARN` là SEV-3” hoặc “case P1 bằng incident SEV-1” nếu tổ chức chưa định nghĩa ánh xạ đó. Priority của công việc, severity của incident và trạng thái monitor có mục đích khác nhau.
+Do not set a blanket rule like "every `WARN` is SEV-3" or "a P1 case equals a SEV-1 incident" if the organization has not defined that mapping. Work priority, incident severity, and monitor status serve different purposes.
 
-### Dịch vụ bị ảnh hưởng và nguyên nhân là hai thông tin riêng
+### Affected service and cause are two separate pieces of information
 
-Ví dụ, người dùng không xác nhận được đơn ở checkout, nhưng dependency nào gây lỗi vẫn đang được kiểm tra. Có thể ghi service checkout bị ảnh hưởng và root cause chưa xác định. Đừng điền tên một dependency thành nguyên nhân chỉ vì thấy nó chậm trong một trace.
+For example, users cannot confirm orders at checkout, but which dependency is causing errors is still under check. You can record the checkout service as affected and root cause as undetermined. Do not fill in a dependency's name as the cause just because it looked slow in one trace.
 
-Incident có các field mặc định như Services, Teams, Summary, Detection Method và Root Cause. Khi APM được cấu hình, field Services dùng tên APM service; Teams dùng team của tổ chức. [Property Fields](https://docs.datadoghq.com/incident_response/incident_management/setup_and_configuration/property_fields/)
+Incidents have default fields such as Services, Teams, Summary, Detection Method, and Root Cause. When APM is configured, the Services field uses APM service names; Teams uses the organization's teams. [Property Fields](https://docs.datadoghq.com/incident_response/incident_management/setup_and_configuration/property_fields/)
 
-Giữ môi trường và phạm vi ảnh hưởng rõ trong các field hoặc mô tả phù hợp. Tên `checkout-api` có thể dùng ở cả staging và prod, nên chỉ có service name chưa mô tả đầy đủ tình huống.
+Keep environment and impact scope clear in appropriate fields or descriptions. The name `checkout-api` may exist in both staging and prod, so a service name alone does not fully describe the situation.
 
-## 5. Quyết định tạo case hay khai báo incident dựa trên tác động
+## 5. Decide between creating a case or declaring an incident based on impact
 
-Triage là bước đọc tín hiệu, kiểm tra phạm vi và chọn cách phản ứng. Mục tiêu của triage không phải giải thích xong nguyên nhân; đó là xác định việc nào cần theo dõi và việc nào cần tổ chức ứng phó ngay.
+Triage is the step of reading signals, checking scope, and choosing how to react. The goal of triage is not to finish explaining the cause; it is to determine what needs tracking and what needs immediate response coordination.
 
-Có thể đặt năm câu hỏi theo thứ tự:
+Five questions can be asked in order:
 
-1. **Tín hiệu đang nói về cái gì?** Xác định monitor/group, service, env, time range và độ mới dữ liệu.
-2. **Có bằng chứng về ảnh hưởng hoặc nguy cơ khẩn cấp nào?** Xem tỷ lệ lỗi, độ trễ, dữ liệu người dùng, SLI và hoạt động quan trọng bị gián đoạn.
-3. **Vấn đề có cần nhiều người phối hợp hoặc ra quyết định nhanh không?** Xem dependency, ranh giới team và mức rủi ro khi tiếp tục trì hoãn.
-4. **Đã có đối tượng theo dõi hoặc incident cho cùng tình huống chưa?** Nối bằng chứng vào đúng ngữ cảnh thay vì tạo các bản ghi rời.
-5. **Ai chịu trách nhiệm bước tiếp theo và khi nào xem lại?** Dù chọn case hay incident, vẫn phải có tiếp nhận rõ ràng.
+1. **What is the signal talking about?** Identify monitor/group, service, env, time range, and data freshness.
+2. **What evidence of impact or urgent risk exists?** Check error rate, latency, user data, SLI, and disrupted critical operations.
+3. **Does the issue require multi-person coordination or fast decision-making?** Check dependencies, team boundaries, and risk of further delay.
+4. **Is there already a tracking item or incident for the same situation?** Attach evidence to the right context instead of creating disconnected records.
+5. **Who owns the next step and when is the review?** Whether choosing a case or an incident, clear intake ownership is still required.
 
-| Tình huống minh họa | Cách xử lý có thể phù hợp | Lý do cần giữ trong quyết định |
+| Illustrative situation | Potentially suitable handling | Reason to keep in the decision |
 |---|---|---|
-| CPU tăng ngắn, request vẫn ổn, chưa có nguy cơ khẩn cấp | Kiểm tra tín hiệu; tạo case nếu cần điều tra tiếp | Chưa có bằng chứng đủ để coi là tình huống cần ứng phó chung |
-| Queue tăng dần, job chưa trễ hạn nhưng có nguy cơ | Case có owner và thời điểm xem lại; đánh giá escalation | Có việc cần xử lý trước khi thành ảnh hưởng rõ |
-| Nhiều người dùng không gửi được đơn production | Incident theo chính sách team | Cần giảm ảnh hưởng và phối hợp ngay |
-| Người dùng báo lỗi giao dịch quan trọng nhưng monitor còn OK | Điều tra và có thể khai báo incident ngay | Không đợi monitor đổi màu nếu tác động đã đáng kể |
-| Mất telemetry của service quan trọng, không biết còn phục vụ không | Điều tra khẩn theo nguy cơ; có thể cần incident | Chưa biết tác động không đồng nghĩa không có tác động |
-| Monitor báo trùng tình huống đang có incident | Thêm signal vào incident hiện có nếu cùng phạm vi | Giữ điều phối tập trung thay vì tạo cuộc ứng phó song song |
+| Brief CPU spike, requests still healthy, no urgent risk | Check signal; create case if further investigation needed | Not enough evidence yet to treat as needing shared response |
+| Queue growing steadily, jobs not overdue yet but risky | Case with owner and review time; assess escalation | Work needed before it becomes visible impact |
+| Many users unable to submit production orders | Incident per team policy | Needs immediate mitigation and coordination |
+| Users report critical transaction errors while monitor is still OK | Investigate and potentially declare incident immediately | Do not wait for monitor color change if impact is already significant |
+| Telemetry lost for critical service, unknown if still serving | Investigate urgently by risk; may need incident | Unknown impact does not mean no impact |
+| Monitor alerts matching an active incident's situation | Add signal to existing incident if same scope | Keep coordination centralized instead of creating parallel responses |
 
-Bảng là khung thảo luận, không phải quy định sản phẩm về severity. Ví dụ CPU thấp nhưng dữ liệu trả sai vẫn có thể là incident nghiêm trọng. Ngược lại, một lỗi nhỏ đã được giải thích đúng và không cần công việc tiếp theo có thể chỉ cần ghi kết quả triage theo quy trình team.
+This table is a discussion framework, not a product specification for severity. For example, low CPU with corrupted returned data can still be a severe incident. Conversely, a minor error already properly explained that needs no follow-up work may only need its triage outcome noted per team workflow.
 
-### Không bắt buộc đi qua case rồi mới mở incident
+### You do not have to go through a case before opening an incident
 
-Nếu ảnh hưởng đang diễn ra và cần phối hợp, khai báo incident trực tiếp từ monitor hoặc nguồn bằng chứng phù hợp. Không để việc hoàn thành biểu mẫu case làm chậm tiếp nhận tình huống khẩn cấp.
+If impact is ongoing and needs coordination, declare an incident directly from the monitor or appropriate evidence source. Do not let filling out a case form slow down urgent intake.
 
-Nếu ban đầu chưa cần khẩn cấp, case giúp giữ người phụ trách và lịch sử. Khi phát hiện tác động lớn hơn, có thể escalate case thành incident và mang theo các liên kết, kết quả đã có. Ngược lại, sau khi incident ổn định, những việc cải tiến còn lại có thể được theo dõi bằng work item hoặc công cụ công việc của tổ chức.
+If urgency is not initially needed, a case keeps an owner and history. When larger impact is discovered, the case can be escalated into an incident bringing along existing links and findings. Conversely, after an incident stabilizes, remaining improvement work can be tracked in a work item or the organization's work tool.
 
-## 6. Quan hệ giữa alert, case và incident không phải một-một
+## 6. Relationships among alerts, cases, and incidents are not one-to-one
 
-Một sự cố mạng chung có thể làm nhiều monitor cùng báo: checkout error, payment latency, queue backlog và Synthetic thất bại. Bốn tín hiệu không mặc nhiên là bốn incident. Chúng có thể là bằng chứng của một tình huống cần cùng một người điều phối.
+A shared network issue can trigger multiple monitors at once: checkout error, payment latency, queue backlog, and Synthetic failures. Four signals do not automatically mean four incidents. They may be evidence of one situation needing a single coordinator.
 
-Một case cũng có thể chứa nhiều lần xuất hiện của một vấn đề cần tìm mẫu lặp lại. Ví dụ monitor độ trễ báo mỗi ngày trong giờ cao điểm có thể tạo công việc điều tra capacity. Nếu mỗi lần nhắc lại mở một công việc mới không liên kết, kết quả điều tra sẽ bị phân tán.
+A case can also hold multiple occurrences of an issue when looking for a recurring pattern. For instance, a latency monitor alerting daily during peak hours might create capacity investigation work. If every recurrence opens a new unlinked task, investigation results become fragmented.
 
-Tuy nhiên, cùng một monitor không đảm bảo mọi lần báo đều thuộc một incident. Một sự cố mới hôm sau có thể có nguyên nhân, người dùng và hành động khác hẳn. Cần giữ cả định danh monitor lẫn group, thời gian và ngữ cảnh tác động.
+However, the same monitor does not guarantee every alert belongs to one incident. A new outage the next day can have a completely different cause, users, and actions. Keep monitor identity as well as group, time, and impact context.
 
-Một bảng quan hệ thực hành có thể dùng:
+A practical relationship table you can use:
 
-| Đối tượng | Định danh cần giữ | Quan hệ cần giải thích |
+| Object | Identifiers to keep | Relationship to explain |
 |---|---|---|
-| Tín hiệu monitor | Monitor ID, group, timestamp của sự kiện | Tín hiệu này hỗ trợ kết luận nào? |
-| Case/work item | ID, project và URL | Công việc nào đang được theo dõi, ai làm? |
-| Incident | Incident ID và URL | Tình huống ứng phó nào, phạm vi và người điều phối là gì? |
-| Bằng chứng | URL/ảnh chụp phù hợp, query, time range | Dữ liệu nào được dùng ở thời điểm quyết định? |
+| Monitor signal | Monitor ID, group, event timestamp | Which conclusion does this signal support? |
+| Case/work item | ID, project, and URL | What work is being tracked, and who is doing it? |
+| Incident | Incident ID and URL | Which response situation, what scope, and who is coordinating? |
+| Evidence | Appropriate URL/snapshot, query, time range | Which data was used at the time of the decision? |
 
-Đừng chỉ sao chép tiêu đề giống nhau. Tên có thể đổi hoặc trùng; ID, phạm vi và time range giúp người đọc quay đúng bản ghi và hiểu vì sao chúng được nối.
+Do not just copy identical titles. Names can change or collide; ID, scope, and time range help readers return to the exact record and understand why they are linked.
 
-## 7. Ba vòng đời phải được đọc riêng
+## 7. The three lifecycles must be read separately
 
-Một tình huống có thể đồng thời có monitor `OK`, case đang xử lý và incident đã hết ảnh hưởng nhưng còn điều tra. Không cần ép các trạng thái phải đổi cùng lúc để nhìn nhất quán.
+A situation can simultaneously have an `OK` monitor, an in-progress case, and an incident whose impact has ended while investigation continues. Do not force statuses to change together just to look consistent.
 
-| Thay đổi | Điều nó xác nhận | Điều còn cần kiểm tra |
+| Change | What it confirms | What still needs checking |
 |---|---|---|
-| Monitor recover về `OK` | Điều kiện được đánh giá không còn ở trạng thái báo theo cấu hình | Người dùng có thực sự phục hồi, dữ liệu có đầy đủ và vấn đề còn tái diễn không? |
-| Case chuyển đang xử lý | Có công việc đang được thực hiện theo quy trình | Bước tiếp theo, owner và bằng chứng mới là gì? |
-| Case đóng | Công việc được xem là kết thúc theo lý do/chính sách đóng | Có cần việc khác hoặc incident còn mở không? |
-| Incident đổi giai đoạn | Trạng thái ứng phó và ảnh hưởng được cập nhật | Các signal, phần điều tra và công việc còn lại có phù hợp không? |
+| Monitor recovers to `OK` | Evaluated condition is no longer alerting per config | Have users truly recovered, is data complete, and could the issue recur? |
+| Case moves to in progress | Work is being carried out per workflow | What are the next step, owner, and new evidence? |
+| Case closes | Work is considered finished per closing reason/policy | Is other work or an incident still open? |
+| Incident changes phase | Response and impact status updated | Do signals, investigation, and remaining work align? |
 
-### Đóng case không sửa dữ liệu monitor
+### Closing a case does not fix monitor data
 
-Nếu monitor vẫn nhận dữ liệu vượt ngưỡng, đóng case không khiến điều kiện kỹ thuật trở nên tốt. Ngược lại, monitor recover có thể xảy ra trước khi công việc tìm nguyên nhân hoặc ngăn tái phát hoàn tất.
+If a monitor still receives data exceeding the threshold, closing a case does not make the technical condition healthy. Conversely, monitor recovery can happen before work to find root cause or prevent recurrence finishes.
 
-Work Management có các tùy chọn tự động đóng trong những quy trình cụ thể. Chẳng hạn có thể đóng theo thời gian không có tương tác con người trong project, hoặc cấu hình đóng khi monitor group phục hồi với tích hợp tương ứng. Đó là chính sách vòng đời công việc, không phải chứng nhận mọi nguyên nhân đã được khắc phục. [Work Management Settings](https://docs.datadoghq.com/incident_response/work_management/settings/), [Create a Work Item](https://docs.datadoghq.com/incident_response/work_management/create_work_item/)
+Work Management has auto-close options in specific workflows. For example, it can close after inactivity without human interaction in a project, or be configured to close when a monitor group recovers with the corresponding integration. That is a work lifecycle policy, not certification that every cause has been resolved. [Work Management Settings](https://docs.datadoghq.com/incident_response/work_management/settings/), [Create a Work Item](https://docs.datadoghq.com/incident_response/work_management/create_work_item/)
 
-Trước khi dùng auto-close, xác định case đại diện cho điều gì. Nếu case chỉ ghi nhận một đợt alert để xác minh phục hồi, đóng theo group có thể phù hợp. Nếu nó đại diện công việc sửa instrumentation hoặc cải thiện capacity, việc monitor tạm recover chưa đáp ứng tiêu chí đóng.
+Before using auto-close, define what the case represents. If the case only records a single alert burst to verify recovery, closing on group recovery may fit. If it represents fixing instrumentation or improving capacity, temporary monitor recovery does not satisfy closing criteria.
 
-### Mute và Resolve không thay việc tiếp nhận hoặc sửa lỗi
+### Mute and Resolve do not replace ownership or fixing errors
 
-Mute dùng downtime để điều chỉnh việc thông báo theo scope được chọn. Resolve trên trang monitor tạm chuyển trạng thái về `OK` đến lần đánh giá tiếp theo; nếu dữ liệu vẫn thỏa điều kiện alert, monitor có thể báo trở lại. Datadog nêu rõ thao tác Resolve không dùng để xác nhận đã nhận alert. [Status Events](https://docs.datadoghq.com/monitors/status/events/)
+Mute uses downtime to adjust notifications for a selected scope. Resolve on the monitor page temporarily transitions status to `OK` until the next evaluation; if data still satisfies the alert condition, the monitor can alert again. Datadog explicitly states Resolve is not used to acknowledge an alert. [Status Events](https://docs.datadoghq.com/monitors/status/events/)
 
-Vì vậy, khi muốn thể hiện “đã có người xử lý”, dùng thông tin assignee hoặc quy trình tiếp nhận phù hợp. Khi muốn ngừng thông báo cho hoạt động bảo trì có kế hoạch, dùng cấu hình thông báo/downtime đúng phạm vi. Khi muốn chứng minh sự cố đã hết, kiểm tra dữ liệu và ảnh hưởng.
+Therefore, to show "someone is handling this," use assignee info or the appropriate acknowledgment workflow. To stop notifications for planned maintenance, use properly scoped notification/downtime settings. To prove an outage is over, verify data and impact.
 
-### Trạng thái incident theo ý nghĩa ảnh hưởng và điều tra
+### Incident statuses follow impact and investigation meaning
 
-Tài liệu Datadog hiện mô tả các trạng thái mặc định:
+Current Datadog documentation describes the default statuses:
 
-- **Active:** còn ảnh hưởng tới bên khác.
-- **Stable:** không còn ảnh hưởng nhưng điều tra chưa hoàn tất.
-- **Resolved:** không còn ảnh hưởng và điều tra hoàn tất.
-- **Completed:** tùy chọn có thể thêm cho giai đoạn mọi việc khắc phục đã hoàn tất.
+- **Active:** still impacting others.
+- **Stable:** no longer impacting, but investigation is incomplete.
+- **Resolved:** no longer impacting and investigation is complete.
+- **Completed:** optional status that can be added for the phase when all remediation work is complete.
 
-Tổ chức có thể tùy chỉnh mô tả và quy trình; đọc định nghĩa đang dùng tại tài khoản của mình khi chuyển trạng thái. [Describe an Incident](https://docs.datadoghq.com/incident_response/incident_management/investigate/describe/)
+Organizations can customize descriptions and workflows; read the definitions used in your account when changing status. [Describe an Incident](https://docs.datadoghq.com/incident_response/incident_management/investigate/describe/)
 
-Đừng đổi incident sang Resolved chỉ vì một monitor có màu xanh. Cần xem cả tín hiệu khác, kết quả người dùng và việc điều tra theo tiêu chí team. Cũng không cần giữ tác động người dùng là đang diễn ra chỉ vì vẫn còn một việc cải tiến dài hạn; ghi đúng mốc kết thúc ảnh hưởng và theo dõi việc còn lại bằng cơ chế thích hợp.
+Do not switch an incident to Resolved just because a monitor turned green. Check other signals, user outcomes, and investigation per team criteria. Likewise, do not keep user impact as ongoing solely because a long-term improvement task remains; record the actual impact end time and track remaining work with the appropriate mechanism.
 
-## 8. Tạo và liên kết đối tượng trong Datadog
+## 8. Creating and linking objects in Datadog
 
-Trên monitor status page, các action hỗ trợ tạo work item hoặc khai báo incident từ ngữ cảnh alert. Tài liệu tạo work item cho phép chọn time frame và group trước khi tạo. [Create a Work Item](https://docs.datadoghq.com/incident_response/work_management/create_work_item/)
+On the monitor status page, actions support creating a work item or declaring an incident from the alert context. Work item creation docs allow choosing time frame and group before creating. [Create a Work Item](https://docs.datadoghq.com/incident_response/work_management/create_work_item/)
 
-Một luồng thao tác thực tế nên theo ý nghĩa sau, dù vị trí nút có thể thay đổi theo phiên bản giao diện:
+A practical workflow should follow this logic, even though button positions may vary across UI versions:
 
-1. Mở monitor và đúng group đang điều tra.
-2. Chọn khoảng thời gian gồm trước và trong đợt bất thường.
-3. Đọc query, evaluated data và source data để hiểu tín hiệu.
-4. Tìm case hoặc incident hiện có cho cùng phạm vi.
-5. Nếu cần công việc theo dõi, tạo work item với mô tả, assignee và bước tiếp theo.
-6. Nếu cần ứng phó khẩn cấp, khai báo incident hoặc thêm signal vào incident đang xử lý cùng tình huống.
+1. Open the monitor and the exact group under investigation.
+2. Select a time range covering before and during the anomaly.
+3. Read the query, evaluated data, and source data to understand the signal.
+4. Search for existing cases or incidents for the same scope.
+5. If tracking work is needed, create a work item with description, assignee, and next step.
+6. If urgent response is needed, declare an incident or add the signal to an active incident for the same situation.
 
-Khai báo incident từ monitor sẽ đưa monitor vào incident như một signal. Datadog cũng cho phép mở incident từ work item hoặc những nguồn khác. [Declare an Incident](https://docs.datadoghq.com/incident_response/incident_management/investigate/declare/)
+Declaring an incident from a monitor attaches the monitor to the incident as a signal. Datadog also allows opening an incident from a work item or other sources. [Declare an Incident](https://docs.datadoghq.com/incident_response/incident_management/investigate/declare/)
 
-Sau khi tạo, đọc lại bản ghi đích. Kiểm tra service, env, title, ảnh hưởng, người phụ trách và liên kết về tín hiệu. Không mặc định việc tạo từ monitor đã cung cấp đủ mọi field về tác động hoặc đã chọn đúng owner.
+After creating, inspect the target record. Verify service, env, title, impact, owner, and link back to the signal. Do not assume creating from a monitor populated all impact fields or picked the right owner.
 
-### Tự động tạo work item cần chỉ rõ loại chuyển trạng thái
+### Automatically creating work items requires specifying transition types
 
-Project có thể bật tích hợp Monitors để lấy handle dạng `@case-<project_handle>`; tên này được giữ từ Case Management. Đưa handle vào notification của monitor cho phép tự động tạo work item theo tích hợp. Có thể dùng conditional variable để chỉ áp dụng cho chuyển trạng thái cần thiết. [Work Management Settings](https://docs.datadoghq.com/incident_response/work_management/settings/)
+A project can enable the Monitors integration to get a handle like `@case-<project_handle>`; this name is retained from Case Management. Adding the handle to a monitor notification allows automatic work item creation per the integration. Conditional variables can be used to apply only to necessary state transitions. [Work Management Settings](https://docs.datadoghq.com/incident_response/work_management/settings/)
 
-Mẫu nội dung minh họa chỉ thêm handle khi điều kiện `is_alert` áp dụng:
+Illustrative content snippet adding the handle only when `is_alert` applies:
 
 ```text
 {{#is_alert}}
-Cần triage tín hiệu checkout theo runbook và kiểm tra phạm vi ảnh hưởng.
+Triage checkout signal per runbook and check impact scope.
 @case-learning-triage
 {{/is_alert}}
 ```
 
-`learning-triage` là tên project minh họa; khi cấu hình thật cần dùng handle do project của tổ chức cung cấp. Mẫu này không tự gán severity incident, không chứng minh người đã tiếp nhận và không tạo incident chỉ vì có từ “triage”.
+`learning-triage` is an illustrative project name; in real config use the handle provided by your organization's project. This snippet does not automatically set incident severity, does not prove someone acknowledged it, and does not create an incident just because it contains the word "triage."
 
-Kiểm tra hành vi với group, recovery và các lần chuyển trạng thái; đừng giả định mỗi thông báo, renotification hay lần gửi lại tích hợp luôn tạo đúng một case theo ý định. Ghi rõ chính sách xử lý công việc trùng và điều kiện đóng để người trực hiểu bản ghi đang đại diện cho đợt tín hiệu nào.
+Verify behavior with groups, recovery, and state transitions; do not assume every notification, renotification, or integration resend always creates exactly one case as intended. Document duplicate handling policies and closing conditions so on-call responders understand which signal burst a record represents.
 
-### Tự động tạo incident là một cấu hình khác
+### Automatically creating incidents is a separate configuration
 
-Datadog có cấu hình tạo incident từ monitor thông qua phần Add Incident và các lựa chọn `@incident-` do tổ chức thiết lập. Đây là luồng khác với handle `@case-`. Chọn điều kiện và ngữ cảnh theo chính sách ứng phó, không đổi một tiền tố trong message rồi giả định mọi trường sẽ tương đương. [Declare an Incident](https://docs.datadoghq.com/incident_response/incident_management/investigate/declare/)
+Datadog provides incident creation config from monitors via the Add Incident section and `@incident-` options set up by the organization. This is a different flow from the `@case-` handle. Choose conditions and context per response policy rather than swapping a prefix in a message and assuming all fields will behave identically. [Declare an Incident](https://docs.datadoghq.com/incident_response/incident_management/investigate/declare/)
 
-Khi dùng tự động hóa, quyết định trước:
+When using automation, decide upfront:
 
-| Vấn đề thiết kế | Điều cần làm rõ |
+| Design issue | What needs clarifying |
 |---|---|
-| Chọn tín hiệu | Monitor/group nào thực sự xứng đáng tạo công việc hoặc mở quy trình khẩn cấp? |
-| Phạm vi | Service, env và thời điểm nào được đưa sang bản ghi đích? |
-| Chống phân tán | Nhiều tín hiệu của cùng tình huống được nhận diện và liên kết ra sao? |
-| Tiếp nhận | Ai được thông báo và ai sẽ chịu trách nhiệm kiểm tra bản ghi mới? |
-| Kết thúc | Recovery của signal có tác động gì đến work item hoặc incident? |
-| Lỗi tích hợp | Cách phát hiện tạo bản ghi thất bại hoặc thiếu field là gì? |
+| Signal selection | Which monitor/group truly warrants creating work or opening an emergency workflow? |
+| Scope | Which service, env, and timestamp are carried to the target record? |
+| Deduplication | How are multiple signals from the same situation recognized and linked? |
+| Intake | Who gets notified and who is responsible for checking the new record? |
+| Closure | What effect does signal recovery have on the work item or incident? |
+| Integration failure | How are failed record creations or missing fields detected? |
 
-Tạo tự động giúp giữ ngữ cảnh và giảm bước nhập, nhưng không thay bước đánh giá tác động hay quản lý trách nhiệm. Một hàng đợi đầy case unassigned và nhiều incident trùng vẫn là vấn đề vận hành dù mọi API call đều thành công.
+Auto-creation preserves context and reduces manual entry, but does not replace impact assessment or accountability management. A queue full of unassigned cases and duplicate incidents is still an operational failure even if every API call succeeds.
 
-## 9. Ví dụ: một tín hiệu trở thành công việc rồi thành incident
+## 9. Example: a signal becomes a work item and then an incident
 
-Tình huống minh họa dưới đây dùng cùng một đợt suy giảm của checkout. Các mốc được chọn để thấy rõ vòng đời của từng đối tượng, không phải thời gian phản ứng bắt buộc.
+The illustrative scenario below uses the same checkout degradation. Timestamps are chosen to make each object's lifecycle clear, not as mandatory response times.
 
-| Mốc | Bằng chứng hoặc hành động | Đối tượng cần cập nhật |
+| Milestone | Evidence or action | Object to update |
 |---|---|---|
-| 09:02 | Monitor latency vùng A báo, chưa xác nhận được phạm vi người dùng | Đọc monitor/group, tạo case triage nếu chưa có ngữ cảnh xử lý |
-| 09:04 | Kỹ sư nhận case, ghi dữ liệu đã biết và bước kiểm tra tiếp | Assignee, trạng thái và bằng chứng của case |
-| 09:06 | Có báo cáo người dùng không nhận được kết quả đơn; traces hỗ trợ hiện tượng chậm | Khai báo incident theo chính sách, liên kết case và signal |
-| 09:08 | Một monitor error rate và Synthetic test cùng báo | Thêm bằng chứng vào incident nếu cùng tình huống, không tự tạo ba incident |
-| 09:15 | Team áp dụng biện pháp giảm ảnh hưởng và ghi thời điểm | Timeline incident và kết quả kiểm tra sau hành động |
-| 09:18 | Monitor latency recover, nhưng một số công việc tồn đọng còn ảnh hưởng | Monitor về OK; tiếp tục đánh giá tác động trong incident |
-| 09:25 | Xác nhận người dùng nhận được kết quả, backlog liên quan đã xử lý | Ghi kết thúc ảnh hưởng và cập nhật trạng thái incident phù hợp |
-| Sau điều tra | Còn công việc sửa giới hạn tài nguyên để ngăn tái phát | Theo dõi bằng case/work item có owner, không ghi ảnh hưởng còn kéo dài nếu đã hết |
+| 09:02 | Region A latency monitor alerts; user scope not yet confirmed | Read monitor/group, create triage case if no handling context exists |
+| 09:04 | Engineer picks up case, records known data and next check | Case assignee, status, and evidence |
+| 09:06 | User reports of not receiving order results; traces support slowness | Declare incident per policy, link case and signal |
+| 09:08 | An error rate monitor and Synthetic test also alert | Add evidence to incident if same situation; do not auto-create three incidents |
+| 09:15 | Team applies mitigation and records timestamp | Incident timeline and post-action verification results |
+| 09:18 | Latency monitor recovers, but some queued work still causes impact | Monitor returns OK; continue assessing impact in incident |
+| 09:25 | Confirmed users receive results, related backlog processed | Record impact end and update incident status appropriately |
+| Post-investigation | Task remains to fix resource limits to prevent recurrence | Track in case/work item with owner; do not keep impact ongoing if ended |
 
-Tại 09:18, monitor xanh không khiến mốc kết thúc ảnh hưởng phải là 09:18. Tại 09:25, tác động đã hết cũng không tự đóng mọi việc kỹ thuật còn lại. Các dữ liệu phản ánh những câu hỏi khác nhau nên cần được cập nhật theo bằng chứng riêng.
+At 09:18, a green monitor does not make the impact end time 09:18. At 09:25, ended impact also does not automatically close all remaining technical work. The data answers different questions and must be updated based on separate evidence.
 
-Nếu sau kiểm tra ở 09:04 phát hiện query lọc sai tag và không có ảnh hưởng, hướng xử lý có thể là case sửa monitor. Ghi lý do và bằng chứng triage, rồi đóng công việc khi đã hoàn tất theo tiêu chí. Không cần mở incident chỉ để hợp thức hóa việc monitor từng có màu đỏ.
+If after checking at 09:04 it is found that the query filtered the wrong tag and there was no impact, the handling path can be a case to fix the monitor. Record the triage reason and evidence, then close the work item when complete per criteria. No need to open an incident just to validate that a monitor was once red.
 
-Ngược lại, nếu ngay từ 09:02 đã có bằng chứng nhiều người dùng không đặt được hàng, có thể mở incident trực tiếp. Case không phải một cổng xét duyệt bắt buộc trước ứng phó.
+Conversely, if at 09:02 there is already evidence many users cannot place orders, an incident can be opened directly. A case is not a mandatory approval gate before response.
 
-## 10. Ghi bằng chứng đủ để người khác tiếp tục xử lý
+## 10. Record enough evidence for others to continue
 
-Bất kể chọn case hay incident, cần giữ ranh giới giữa dữ kiện, giả thuyết và hành động.
+Whether choosing a case or an incident, maintain the boundary between facts, hypotheses, and actions.
 
-| Loại thông tin | Ví dụ đúng mức khẳng định |
+| Information type | Example with appropriate certainty |
 |---|---|
-| Dữ kiện | Trong khoảng 09:00–09:10, query của monitor vùng A vượt ngưỡng; request count vẫn có |
-| Dữ kiện về người dùng | Có lần gửi đơn không nhận được kết quả trước deadline theo phép đo đang dùng |
-| Giả thuyết | Connection pool hoặc một dependency có thể đang làm tăng thời gian chờ |
-| Hành động | Đã thực hiện bước giảm ảnh hưởng theo runbook lúc 09:15 |
-| Kết quả kiểm tra | Sau hành động, độ trễ giảm; vẫn cần xác minh phần công việc tồn đọng |
+| Fact | Between 09:00–09:10, region A monitor query exceeded threshold; request count remains present |
+| User fact | Order submission attempts did not receive results before deadline per current measurement |
+| Hypothesis | Connection pool or a dependency may be increasing wait time |
+| Action | Executed mitigation step per runbook at 09:15 |
+| Verification result | After action, latency decreased; remaining backlog still needs verification |
 
-Một graph không có service, env, time range và query đủ rõ có thể gây nhầm khi người khác mở lại. Thêm bối cảnh và liên kết tới dữ liệu phù hợp, thay vì chỉ sao chép một con số. Với trace hoặc log, ghi vì sao mẫu được chọn liên quan đến hiện tượng; một request lỗi riêng lẻ chưa đại diện cho toàn bộ quần thể.
+A graph without clear service, env, time range, and query can mislead others when reopened. Add context and links to appropriate data rather than copying a single number. For traces or logs, explain why the selected sample relates to the phenomenon; a single failed request does not represent the entire population.
 
-Mẫu case triage có thể là:
-
-```text
-Vấn đề: checkout-api chậm theo đợt ở prod, vùng A.
-Nguồn: monitor <MONITOR_ID>, group <GROUP>, khoảng <TIME_RANGE>.
-Đã biết: <bằng chứng đo được>.
-Chưa biết: <phạm vi hoặc nguyên nhân chưa xác định>.
-Người xử lý: <ASSIGNEE>.
-Bước tiếp theo: <hành động cụ thể>.
-Thời điểm xem lại: <MỐC_THỜI_GIAN>.
-Escalation: <dấu hiệu cần mở hoặc cập nhật incident theo chính sách>.
-Liên kết: <dashboard, log, trace, incident nếu đã có>.
-```
-
-Mẫu thông tin ban đầu của incident có thể là:
+A triage case template might look like:
 
 ```text
-Tình huống: <hành trình hoặc chức năng đang bị ảnh hưởng>.
-Phạm vi: <service, env, nhóm người dùng hoặc vùng đã xác nhận>.
-Severity: <theo định nghĩa của tổ chức>.
-Incident commander: <NGƯỜI_ĐIỀU_PHỐI>.
-Bắt đầu ảnh hưởng: <mốc đã biết hoặc ước tính kèm căn cứ>.
-Trạng thái: <giai đoạn ứng phó hiện tại>.
-Dữ kiện: <những gì đã quan sát>.
-Giả thuyết: <đang kiểm tra, chưa phải kết luận>.
-Hành động đang làm: <ai làm gì>.
-Cập nhật tiếp theo: <khi nào hoặc sau sự kiện nào>.
-Signals: <monitor, graph và các nguồn liên quan>.
+Issue: checkout-api intermittent slowness in prod, region A.
+Source: monitor <MONITOR_ID>, group <GROUP>, range <TIME_RANGE>.
+Known: <measured evidence>.
+Unknown: <unconfirmed scope or cause>.
+Handler: <ASSIGNEE>.
+Next step: <specific action>.
+Review time: <TIMESTAMP>.
+Escalation: <indicators requiring opening or updating an incident per policy>.
+Links: <dashboard, log, trace, incident if present>.
 ```
 
-Hai mẫu là tài liệu nội dung, không phải payload API hoặc biểu mẫu bắt buộc của Datadog. Chọn các trường tương ứng với cấu hình tổ chức và khả năng truy cập của người tham gia.
-
-## 11. Dùng đúng mốc thời gian và tiêu chí bàn giao
-
-Một đợt alert có thể bắt đầu sau khi tác động đã xuất hiện. Case được tạo sau khi người trực đọc thông báo. Incident có thể được khai báo sau một bước triage, còn thời điểm kết thúc ảnh hưởng có thể khác thời điểm đóng incident.
-
-Do đó, giữ riêng:
+An initial incident info template might look like:
 
 ```text
-Thời điểm tín hiệu quan sát được
-Thời điểm monitor chuyển trạng thái
-Thời điểm con người phát hiện hoặc tiếp nhận
-Thời điểm tạo case hoặc khai báo incident
-Thời điểm bắt đầu và kết thúc ảnh hưởng
-Thời điểm hoàn tất điều tra hoặc công việc khắc phục
+Situation: <affected journey or function>.
+Scope: <confirmed service, env, user group, or region>.
+Severity: <per organization definition>.
+Incident commander: <COORDINATOR>.
+Impact start: <known or estimated time with basis>.
+Status: <current response phase>.
+Facts: <what has been observed>.
+Hypotheses: <under check, not conclusions>.
+Ongoing actions: <who is doing what>.
+Next update: <when or after which event>.
+Signals: <monitors, graphs, and related sources>.
 ```
 
-Không dùng số lần thông báo làm số incident. Không dùng thời gian tồn tại của case làm thời gian downtime nếu case còn theo dõi việc ngăn tái phát. Khi làm báo cáo, định nghĩa chỉ số theo đúng đối tượng và mốc mà tổ chức muốn đánh giá.
+Both templates are content guides, not API payloads or mandatory Datadog forms. Pick fields corresponding to your organization's config and participants' access.
 
-Bàn giao một tình huống đang mở cần nói rõ hiện đang theo dõi ở đâu, ai chịu trách nhiệm và quyết định tiếp theo là gì. Người nhận phải trả lời được: monitor nào còn báo, case nào chứa công việc chưa xong, incident nào đang điều phối và bằng chứng nào xác định ảnh hưởng. Khi ba lớp được giữ đúng vai trò, dữ liệu quan sát mới chuyển thành công việc có owner và hành động ứng phó phù hợp.
+## 11. Use proper timestamps and handoff criteria
+
+An alert burst may start after impact has already begun. A case is created after on-call reads the notification. An incident may be declared after a triage step, while impact end time may differ from incident close time.
+
+Therefore, keep separate:
+
+```text
+Timestamp signal was observed
+Timestamp monitor changed state
+Timestamp human detected or acknowledged
+Timestamp case was created or incident declared
+Timestamp impact started and ended
+Timestamp investigation or remediation completed
+```
+
+Do not use notification counts as incident counts. Do not use case lifetime as downtime if the case also tracks recurrence prevention. When reporting, define metrics by the exact object and timestamp the organization wants to evaluate.
+
+Handing off an open situation requires stating clearly where it is currently tracked, who is responsible, and what the next decision is. The recipient must be able to answer: which monitors are still alerting, which case holds unfinished work, which incident is coordinating, and which evidence defines impact. When the three layers keep their proper roles, observability data turns into owned work and appropriate response actions.

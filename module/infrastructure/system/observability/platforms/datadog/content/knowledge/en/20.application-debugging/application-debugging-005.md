@@ -1,60 +1,60 @@
-# Thêm log probe, metric probe và span probe khi được hỗ trợ
+# Adding Log Probes, Metric Probes, and Span Probes When Supported
 
-Khi logs, metrics và traces hiện có chưa đủ giải thích một lỗi, có thể cần quan sát thêm ngay tại một vị trí trong code đang chạy. Probe cho phép thu thông tin có mục tiêu ở vị trí đó trong những môi trường được Datadog hỗ trợ, thay vì lập tức thêm debug code rồi triển khai lại.
+When existing logs, metrics, and traces cannot fully explain a bug, you may need extra visibility right at a specific point in running code. Probes let you collect targeted information at that location in Datadog-supported environments instead of immediately adding debug code and redeploying.
 
-Điểm quan trọng là chọn đúng loại dữ liệu, đúng phạm vi và đúng vòng đời. Một logpoint giúp đọc trạng thái cụ thể; metric giúp đo tần suất hoặc giá trị; span giúp hiểu khoảng thời gian và quan hệ trong trace. Chúng không thay thế lẫn nhau và không mặc định có cùng khả năng trên mọi runtime.
+The key is choosing the right data type, right scope, and right lifecycle. A logpoint helps inspect concrete state; a metric measures frequency or values; a span reveals duration and trace relationships. They do not replace one another and do not automatically share identical capabilities across every runtime.
 
-## 1. Hiểu tên gọi trong giao diện hiện tại
+## 1. Understanding Naming in Current Interfaces
 
-Trong tài liệu hoặc phiên bản giao diện khác nhau, có thể gặp “log probe”, “logpoint”, “metric probe” hoặc “dynamic instrumentation”. Trong bài, probe là tên khái quát cho một điểm thu telemetry được cấu hình động.
+Across documentation or UI versions, you may encounter "log probe," "logpoint," "metric probe," or "dynamic instrumentation." In this lesson, "probe" is the general term for a dynamically configured telemetry collection point.
 
-Datadog hiện phân biệt:
+Datadog currently distinguishes:
 
-| Nhu cầu | Khả năng sản phẩm tương ứng |
+| Need | Corresponding Product Capability |
 | --- | --- |
-| Thu log hoặc variable snapshot để điều tra | Logpoints trong Live Debugger |
-| Tạo metric từ một vị trí code | Dynamic Instrumentation metric |
-| Tạo span bao thao tác được hỗ trợ | Dynamic Instrumentation span |
-| Bổ sung tag vào span có sẵn | Dynamic Instrumentation span tag |
+| Capture logs or variable snapshots for investigation | Logpoints in Live Debugger |
+| Generate a metric from a code location | Dynamic Instrumentation metric |
+| Create a span wrapping a supported operation | Dynamic Instrumentation span |
+| Add a tag to an existing span | Dynamic Instrumentation span tag |
 
-Live Debugger và Dynamic Instrumentation dùng chung nền tảng instrumentation nhưng có vòng đời khác nhau. Logpoints thuộc Debug Session có thể tự hết hạn; dynamic metrics/spans/tags tồn tại tới khi được vô hiệu hóa. [Tài liệu Dynamic Instrumentation](https://docs.datadoghq.com/tracing/trace_collection/dynamic_instrumentation/).
+Live Debugger and Dynamic Instrumentation share an underlying instrumentation platform but have different lifecycles. Logpoints inside a Debug Session can auto-expire; dynamic metrics/spans/tags persist until disabled. [Dynamic Instrumentation Documentation](https://docs.datadoghq.com/tracing/trace_collection/dynamic_instrumentation/).
 
-Không tìm một mục “Log probe” trong giao diện mới rồi kết luận dịch vụ không được hỗ trợ chỉ vì tên chức năng đã khác. Ngược lại, cũng không áp nguyên hướng dẫn của một runtime hoặc giao diện cũ lên mọi môi trường.
+Do not look for an item literally named "Log probe" in a newer UI and conclude the service is unsupported merely because feature names evolved. Conversely, do not apply instructions from an older UI or different runtime verbatim to every environment.
 
-## 2. Bắt đầu từ một câu hỏi chưa có bằng chứng
+## 2. Start From an Unproven Question
 
-Ví dụ `orders-api` có request tính giá chậm nhưng trace chỉ cho thấy khoảng thời gian trong service. Nhóm nghi một nhánh fallback được dùng nhiều hơn sau release.
+For example, `orders-api` has slow pricing requests, yet traces only show total time inside the service. The team suspects a fallback branch is firing more often after a release.
 
-Ba câu hỏi dẫn tới ba cách quan sát:
+Three questions lead to three observation methods:
 
-| Câu hỏi | Loại dữ liệu phù hợp |
+| Question | Appropriate Data Type |
 | --- | --- |
-| Nhánh fallback nhận đầu vào phân loại nào? | Logpoint có message/biến được chọn |
-| Fallback chạy bao nhiêu lần trên traffic hiện tại? | Count metric tại ranh giới phù hợp |
-| Bước tính giá mất bao lâu trong request? | Dynamic span quanh phương thức được hỗ trợ |
+| What classified inputs does the fallback branch receive? | Logpoint with selected message/variables |
+| How often does fallback execute under current traffic? | Count metric at the right boundary |
+| How long does the pricing step take inside the request? | Dynamic span around a supported method |
 
-Không bật cả ba chỉ để “có thêm dữ liệu”. Chọn điểm quan sát nhỏ nhất có thể xác nhận hoặc bác bỏ giả thuyết. Nếu một span hiện tại chỉ thiếu thuộc tính phân loại, thêm span tag có thể đủ mà không cần một span mới.
+Do not turn on all three just to "have more data." Pick the smallest observation point capable of confirming or refuting the hypothesis. If an existing span merely lacks a classification attribute, adding a span tag may suffice without creating a new span.
 
-Ghi trước kết quả mong đợi: dữ liệu nào sẽ khiến nhóm chuyển hướng điều tra, và khi nào đã đủ để dừng probe.
+Write down expected outcomes beforehand: what data would shift the investigation's direction, and when evidence is sufficient to stop the probe.
 
-## 3. Kiểm tra hỗ trợ trước khi cấu hình
+## 3. Check Support Before Configuring
 
-Khả năng thêm probe phụ thuộc tổ hợp:
+Probe capability depends on the combination of:
 
 ```text
-Datadog site và quyền của tài khoản
-Language/runtime và phiên bản SDK
-Datadog Agent và Remote Configuration
-Cơ chế enablement của service/environment
-Loại probe và vị trí code
-Thông tin symbol/source của artifact đang chạy
+Datadog site and account permissions
+Language/runtime and SDK version
+Datadog Agent and Remote Configuration
+Service/environment enablement mechanism
+Probe type and code location
+Symbol/source metadata of the running artifact
 ```
 
-Không suy “đã có APM nên mọi probe đều dùng được”. Một runtime có thể hỗ trợ method instrumentation nhưng không hỗ trợ file/line tương ứng, hoặc một tính năng đang ở trạng thái giới hạn/preview.
+Do not assume "we already have APM so every probe works." A runtime may support method instrumentation without supporting corresponding file/line targets, or a capability may be limited or in preview.
 
-Với Live Debugger, kiểm tra yêu cầu của đúng ngôn ngữ, đường chuyển log và quyền đọc/ghi Debug Session. Với Dynamic Instrumentation, kiểm tra quyền quản lý instrumentation cùng phạm vi môi trường. Cấu hình đúng trong giao diện chưa đủ nếu Agent không nhận Remote Configuration hoặc SDK chưa hỗ trợ.
+For Live Debugger, verify requirements for the exact language, log delivery pipeline, and Debug Session read/write permissions. For Dynamic Instrumentation, verify instrumentation management permissions and environment scope. Valid UI configuration is insufficient if the Agent does not receive Remote Configuration or the SDK lacks support.
 
-Nếu cần bật thủ công cho một Java service theo hướng dẫn SDK phù hợp, cấu hình có thể gồm:
+If manually enabling for a Java service per applicable SDK guidance, settings might include:
 
 ```text
 DD_SERVICE=orders-api
@@ -63,41 +63,41 @@ DD_VERSION=2.7.1
 DD_DYNAMIC_INSTRUMENTATION_ENABLED=true
 ```
 
-Đây chỉ là phần khai báo minh họa cho runtime được hỗ trợ, không phải thay thế toàn bộ setup Agent/SDK/permissions. Một số phiên bản hỗ trợ bật trong ứng dụng Datadog; một số đường bật thủ công có thể cần restart/rollout ban đầu. “Thêm probe không redeploy” giả định nền tảng đã sẵn sàng.
+This is only an illustrative partial declaration for a supported runtime, not a substitute for full Agent/SDK/permission setup. Some versions support in-app enablement in Datadog; some manual paths require an initial restart/rollout. "Adding probes without redeploying" assumes the baseline platform is already ready.
 
-## 4. Chọn đúng artifact, method và vị trí
+## 4. Select the Right Artifact, Method, and Location
 
-Một probe đúng tên class nhưng trỏ sai version có thể không cài được hoặc quan sát sai code. Trước khi thêm:
+A probe with the right class name pointing at the wrong version may fail to install or observe the wrong code. Before adding:
 
-| Thông tin | Cách xác nhận |
+| Detail | How to Verify |
 | --- | --- |
-| Service/env/version | Đúng nhóm process đang có vấn đề |
-| Repository/commit | Khớp artifact đã deploy |
-| Class/module và method | Đúng tên, overload/signature nếu cần |
-| File/line | Chỉ dùng khi runtime và artifact hỗ trợ, line khớp bản deploy |
-| Entry/exit/line scope | Biến muốn đọc có tồn tại ở thời điểm đó không? |
+| `service`/`env`/`version` | Exact group of processes experiencing the issue |
+| Repository/commit | Matches deployed artifact |
+| Class/module and method | Exact name, overload/signature if needed |
+| File/line | Use only when runtime and artifact support it, with line matching deployed build |
+| Entry/exit/line scope | Do the variables you want to read exist at that point? |
 
-Source Code Integration giúp chọn vị trí và đối chiếu với code. Nếu không có source view, vẫn cần thông tin artifact/symbol đáng tin cậy; không dùng số dòng của branch đang phát triển để đặt probe vào production version cũ.
+Source Code Integration helps pick locations and inspect matching code. Without source view, you still need reliable artifact/symbol details; never use line numbers from a development branch to place a probe on an older production version.
 
-Ví dụ hợp đồng code dùng trong bài:
+Example code contract used in this lesson:
 
 ```java
 QuoteResult calculateQuote(List<LineItem> items, String channel)
 ```
 
-Giả sử:
+Assume:
 
-- `channel` là một nhãn đã kiểm soát như `web`, `mobile`, `other`.
-- `QuoteResult` có các field `fallbackUsed`, `itemCount` và `outcome`.
-- Phương thức là đồng bộ trong ví dụ.
+- `channel` is a controlled label such as `web`, `mobile`, `other`.
+- `QuoteResult` has fields `fallbackUsed`, `itemCount`, and `outcome`.
+- The method is synchronous in this example.
 
-Các field trên là dữ liệu giả định của ứng dụng, không phải thuộc tính Datadog tự sinh.
+Those fields are hypothetical application data, not auto-generated Datadog attributes.
 
-## 5. Expression language không phải trình chạy Java tùy ý
+## 5. The Expression Language Is Not an Arbitrary Java Runner
 
-Probe dùng expression language riêng để đọc context và định nghĩa điều kiện/giá trị. Không coi nó là nơi gọi bất kỳ method nào của ứng dụng hoặc chạy một đoạn script sửa trạng thái.
+Probes use a dedicated expression language to read context and define conditions/values. Never treat it as a place to call arbitrary application methods or run scripts that mutate state.
 
-Ví dụ khái niệm:
+Conceptual examples:
 
 ```text
 len(items)
@@ -106,311 +106,311 @@ channel == "web"
 @return.fallbackUsed == true
 ```
 
-`@return` và `@duration` chỉ có ý nghĩa tại những vị trí/context được hỗ trợ, thường gắn với method exit. Metric expression phải cho ra số; condition phải cho ra Boolean. Template message dùng biểu thức trong dấu ngoặc nhọn theo cú pháp sản phẩm. [Tài liệu Expression Language](https://docs.datadoghq.com/tracing/trace_collection/dynamic_instrumentation/expression-language/).
+`@return` and `@duration` are meaningful only at supported locations/contexts, typically method exit. Metric expressions must produce numbers; conditions must evaluate to Boolean. Message templates embed expressions in curly braces per product syntax. [Expression Language Documentation](https://docs.datadoghq.com/tracing/trace_collection/dynamic_instrumentation/expression-language/).
 
-Không thay `len(items)` bằng `items.size()` chỉ vì ứng dụng viết bằng Java. Cũng không tự dùng biểu thức số học hoặc syntax native nếu expression language hiện tại không hỗ trợ.
+Do not replace `len(items)` with `items.size()` simply because the application is written in Java. Likewise, do not invent arithmetic expressions or native syntax unsupported by the active expression language.
 
-Phân biệt:
+Distinguish:
 
-| Tình trạng | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| Condition false | Dữ liệu không được emit vì điều kiện không khớp |
-| Evaluation error | Biểu thức không đọc/tính được trong context |
-| Redacted/missing/truncated | Giá trị bị giới hạn hoặc che theo chính sách/capture |
-| Không có execution | Code chưa chạy qua điểm probe |
+| Condition false | Data was not emitted because the condition did not match |
+| Evaluation error | Expression could not be read/evaluated in context |
+| Redacted/missing/truncated | Value was masked or capped by policy/capture limits |
+| No execution | Code never reached the probe point |
 
-Không diễn giải cả bốn thành “biến bằng null” hoặc “nhánh không xảy ra”.
+Do not interpret all four as "variable was null" or "branch never executed."
 
-## 6. Log probe/logpoint: đọc trạng thái có mục tiêu
+## 6. Log Probe / Logpoint: Targeted State Inspection
 
-Dùng logpoint khi cần một số mẫu để hiểu dữ liệu hoặc nhánh thực thi. Với ví dụ tính giá, chọn method exit nếu runtime hỗ trợ và cần đọc kết quả.
+Use a logpoint when you need several samples to understand data or execution branches. In the pricing example, select method exit if the runtime supports it and you need the return result.
 
-Thiết kế message minh họa:
+Illustrative message design:
 
 ```text
 quote outcome={@return.outcome} fallback={@return.fallbackUsed} items={@return.itemCount} channel={channel}
 ```
 
-Điều kiện minh họa cho runtime hỗ trợ:
+Illustrative condition for a supported runtime:
 
 ```text
 @return != null && @return.fallbackUsed == true
 ```
 
-Message này chỉ hợp lệ nếu các field có trong context thật và kết quả không bị redaction/capture limit ngoài ý định. Kiểm tra evaluation errors thay vì giả định template sẽ hoạt động với mọi loại return value.
+This message is valid only if those fields exist in real context and output is not unexpectedly blocked by redaction/capture limits. Check evaluation errors rather than assuming the template works for every return value type.
 
-Quy trình trên Live Debugger:
+Live Debugger workflow:
 
-1. Tạo Debug Session cho đúng service/environment.
-2. Chọn code location tương ứng artifact.
-3. Khai message ngắn và condition phù hợp.
-4. Chỉ bật capture variables cần thiết nếu message chưa đủ.
-5. Áp dụng, chờ xác nhận instrumentation rồi chạy ca thử.
-6. Xem log events trong session hoặc Logs Explorer theo đường ingest/index đã cấu hình.
+1. Create a Debug Session for the right `service`/`environment`.
+2. Select the code location matching the artifact.
+3. Define a concise message and appropriate condition.
+4. Enable variable capture only if needed when the message alone is insufficient.
+5. Apply, wait for instrumentation confirmation, and run a test case.
+6. Inspect log events in the session or Logs Explorer per configured ingest/index path.
 
-Logpoints không dừng ứng dụng như breakpoint truyền thống. Tuy nhiên, thu/evaluate/serialize/upload vẫn là công việc runtime cần được quản lý. Live Debugger có giới hạn khác nhau giữa logpoint có capture variables và logpoint chỉ message; dữ liệu bị giới hạn không nên dùng như một bộ đếm tuyệt đối mọi lần gọi. [Tài liệu Live Debugger](https://docs.datadoghq.com/tracing/live_debugger/).
+Logpoints do not halt the application like traditional breakpoints. Still, capturing/evaluating/serializing/uploading is runtime work that must be managed. Live Debugger enforces different limits for logpoints with variable snapshots versus message-only logpoints; rate-limited data must not be treated as an exact counter of every invocation. [Live Debugger Documentation](https://docs.datadoghq.com/tracing/live_debugger/).
 
-## 7. Chọn biến thay vì capture toàn bộ object graph
+## 7. Pick Specific Variables Instead of Capturing Whole Object Graphs
 
-Một vài giá trị phân loại có thể đủ trả lời giả thuyết:
+A few categorical or numeric values often suffice to answer a hypothesis:
 
-| Nên cân nhắc | Vì sao |
+| Worth Considering | Why |
 | --- | --- |
-| `itemCount` | Kích thước công việc mà không cần payload |
-| `fallbackUsed` | Nhánh xử lý |
-| `outcome` thuộc tập giá trị đã định nghĩa | Kết quả thao tác |
-| `channel` có số giá trị giới hạn | Phân nhóm nghiệp vụ phù hợp |
+| `itemCount` | Workload size without full payload |
+| `fallbackUsed` | Execution branch taken |
+| `outcome` from defined enum/set | Operation result |
+| `channel` with bounded values | Useful business grouping |
 
-Capture toàn bộ order, customer hoặc request có thể kéo theo token, dữ liệu cá nhân, payload lớn và nhiều field không liên quan. Giới hạn depth/size hoặc redaction cũng có thể làm snapshot thiếu một phần, nên không xem snapshot là bản dump toàn bộ trạng thái ứng dụng.
+Capturing an entire order, customer, or request object can pull in tokens, personal data, large payloads, and irrelevant fields. Depth/size limits or redaction can also leave snapshots partial, so never treat a snapshot as a complete application state dump.
 
-Datadog có cơ chế scrubbing cho logs và variable snapshots. Dùng chính sách thu phù hợp và kiểm tra dữ liệu thực tế; không coi built-in redaction là bảo đảm mọi giá trị nhạy cảm với tên field bất kỳ đều được nhận diện. [Tài liệu Live Debugger Sensitive Data Scrubbing](https://docs.datadoghq.com/tracing/live_debugger/sensitive-data-scrubbing/).
+Datadog provides scrubbing for logs and variable snapshots. Apply appropriate collection policies and inspect real output; never assume built-in redaction recognizes every sensitive value regardless of arbitrary field names. [Live Debugger Sensitive Data Scrubbing Documentation](https://docs.datadoghq.com/tracing/live_debugger/sensitive-data-scrubbing/).
 
-Đừng mở ngoại lệ redaction chỉ để template hiện một trường chưa được hiểu. Trước hết kiểm tra câu hỏi có thể được trả lời bằng count, Boolean hoặc nhóm giá trị an toàn hơn không.
+Do not carve out redaction exceptions just so a template prints a poorly understood field. First check whether the question can be answered with counts, Booleans, or safer categories.
 
-## 8. Metric probe: đếm hoặc đo giá trị theo điểm code
+## 8. Metric Probe: Counting or Measuring Values at Code Points
 
-Metric phù hợp khi cần xu hướng/tần suất thay vì đọc từng mẫu. Chọn loại theo ngữ nghĩa:
+Metrics fit when you need trends/frequencies rather than individual samples. Choose the metric type by semantics:
 
-| Loại | Ví dụ nhu cầu | Cách đọc |
+| Type | Example Need | How to Read |
 | --- | --- | --- |
-| Count | Số lần đi qua nhánh fallback | Đếm event tại đúng điểm instrument |
-| Gauge | Một giá trị trạng thái được ghi nhận | Giá trị gần nhất theo series và cách tổng hợp |
-| Histogram | Phân bố số item hoặc duration | Phân tích phân bố theo metric semantics thực tế |
+| Count | How often the fallback branch runs | Counts events at the exact instrumented point |
+| Gauge | A recorded state value | Latest value per series and aggregation method |
+| Histogram | Distribution of item counts or duration | Distribution analysis per actual metric semantics |
 
-Ví dụ tạo histogram cho số item tại method entry:
+Example creating a histogram for item count at method entry:
 
 ```text
-Tên logic: orders.quote.item_count
+Logical name: orders.quote.item_count
 Metric expression: len(items)
-Vị trí: calculateQuote entry
-Phạm vi: service=orders-api, env=staging, version=2.7.1
+Location: calculateQuote entry
+Scope: service=orders-api, env=staging, version=2.7.1
 ```
 
-Datadog có prefix cho dynamic metric, hiện được tài liệu nêu là `dynamic.instrumentation.metric.probe.`. Xác nhận tên metric sau tạo để không thêm prefix lặp ngoài ý định. [Hướng dẫn tạo dynamic metrics](https://docs.datadoghq.com/tracing/trace_collection/dynamic_instrumentation/#creating-dynamic-metrics).
+Datadog applies a prefix to dynamic metrics, currently documented as `dynamic.instrumentation.metric.probe.`. Verify the resulting metric name after creation so you do not duplicate the prefix accidentally. [Creating Dynamic Metrics Guide](https://docs.datadoghq.com/tracing/trace_collection/dynamic_instrumentation/#creating-dynamic-metrics).
 
-Để đếm fallback, chọn một line trong nhánh đó nếu runtime hỗ trợ line instrumentation, hoặc một method riêng thực sự đại diện cho fallback. Không đặt count ở entry của mọi quote rồi đặt tên “fallback count”. Tên metric không làm thay đổi tập execution được đếm.
+To count fallbacks, pick a line inside that branch if the runtime supports line instrumentation, or a dedicated method that genuinely represents fallback execution. Never put a count at the entry of every quote and name it `"fallback count"`. Metric names do not change which executions get counted.
 
-Nếu đo duration bằng `@duration`, xác nhận context exit và đơn vị mà expression trả về; không tự chia/nhân bằng cú pháp số học không được hỗ trợ. Đặt đơn vị metric và công thức dashboard đúng với giá trị thực tế.
+If measuring duration with `@duration`, verify exit context and the unit returned by the expression; do not multiply/divide with unsupported arithmetic syntax. Configure metric units and dashboard formulas to match real values.
 
-## 9. Metric probe không có cùng giới hạn với log capture
+## 9. Metric Probes Do Not Share Log Capture Rate Limits
 
-Một điểm rất quan trọng trong tài liệu Dynamic Instrumentation hiện tại: metric instrumentations chạy trên mọi invocation phù hợp và không được rate limit như logpoints có capture.
+A critical note in current Dynamic Instrumentation documentation: metric instrumentations execute on every matching invocation and are not rate-limited like logpoints with capture.
 
-Vì vậy, một probe đặt vào method rất nóng có thể evaluate rất nhiều lần dù lượng dữ liệu metric được tổng hợp. Ví dụ:
+Consequently, a probe placed on a very hot method evaluates constantly even though metric data points are aggregated. For example:
 
 ```text
-5.000 lần gọi/giây/instance
-24 instance khớp phạm vi
-→ khoảng 120.000 lần thực thi điểm metric mỗi giây
+5,000 calls/sec/instance
+24 instances matching scope
+→ ~120,000 metric probe executions per second
 ```
 
-Đây là mô hình tần suất code đi qua, chưa phải số điểm dữ liệu gửi tới backend. Đừng dùng số log snapshots nhìn thấy được để ước lượng số lần metric probe chạy.
+This models code traversal frequency, not the number of metric points shipped to the backend. Never use visible log snapshot counts to estimate how often a metric probe executes.
 
-Các instrumentation có thể áp lên tất cả instance khớp service/environment/version được cấu hình. Không giả định chọn service rồi chỉ một instance nhận probe. Nếu muốn thử nhỏ, dùng phạm vi version/environment thực sự được công cụ hỗ trợ và hiểu số instance khớp.
+Instrumentations can apply across every instance matching the configured `service`/`environment`/`version`. Never assume selecting a service targets only a single instance. For small trials, use `version`/`environment` scoping actually supported by the tool and know how many instances match.
 
-Giữ metric name và tag ổn định. Không đưa order ID, request ID hoặc giá trị động vô hạn vào tên/tag metric. Việc dùng metric thay log chỉ giúp khi thiết kế series và tập giá trị có kiểm soát.
+Keep metric names and tags stable. Never put order IDs, request IDs, or unbounded dynamic values into metric names or tags. Replacing logs with metrics helps only when series and tag value cardinality remain controlled.
 
-## 10. Span probe: làm rõ một ranh giới thời gian
+## 10. Span Probe: Clarifying a Timing Boundary
 
-Dùng dynamic span khi cần nhìn một method được hỗ trợ như một bước riêng trong trace. Ví dụ `calculateQuote` nằm giữa HTTP entry và các dependency nhưng chưa có ranh giới nghiệp vụ.
+Use a dynamic span when you need to see a supported method as a distinct step inside a trace. For instance, `calculateQuote` sits between HTTP entry and dependencies without a clear business boundary yet.
 
-Cây trace mong muốn:
+Desired trace tree:
 
 ```text
 HTTP POST /orders
-└─ calculateQuote                 ← dynamic span tại method
-   ├─ HTTP pricing-provider       ← auto instrumentation nếu có
-   └─ SQL lookup                  ← auto instrumentation nếu có
+└─ calculateQuote                 ← dynamic span on method
+   ├─ HTTP pricing-provider       ← auto instrumentation if present
+   └─ SQL lookup                  ← auto instrumentation if present
 ```
 
-Quy trình:
+Workflow:
 
-1. Chọn Span trong Dynamic Instrumentation.
-2. Chọn service, environment, version và method/location được hỗ trợ.
-3. Áp dụng và kiểm tra tình trạng nhận/cài instrumentation.
-4. Tạo request mới đi qua method đó.
-5. Mở trace để kiểm tra parent/child và duration.
-6. Chạy ca lỗi có kiểm soát để kiểm tra thông tin exception theo khả năng runtime.
+1. Select Span in Dynamic Instrumentation.
+2. Select `service`, `environment`, `version`, and a supported method/location.
+3. Apply and check instrumentation delivery/installation status.
+4. Generate new requests passing through that method.
+5. Open the trace to inspect parent/child structure and duration.
+6. Run a controlled error case to verify exception capture per runtime capabilities.
 
-Dynamic span đo theo ranh giới mà instrumentation hỗ trợ. Với method trả future hoặc publisher, không mặc định duration của method bằng toàn bộ thời gian async hoàn tất. Kiểm tra hợp đồng async của tính năng/SDK trước khi dùng số đó làm end-to-end latency.
+Dynamic spans measure the boundary supported by instrumentation. For methods returning futures or publishers, do not assume method duration equals total async completion time. Check the feature/SDK async contract before treating that number as end-to-end latency.
 
-Nếu cùng method đã có `@Trace`, OpenTelemetry custom span hoặc một instrumentation khác, tránh tạo span trùng cùng ý nghĩa. Thêm probe phải giải quyết khoảng trống quan sát, không làm trace dày hơn mà khó đọc hơn.
+If the same method already has `@Trace`, an OpenTelemetry custom span, or another instrumentation, avoid creating duplicate spans with identical semantics. Adding a probe must fill an observability gap, not clutter traces and make them harder to read.
 
-## 11. Span probe và span tag probe phục vụ hai mục tiêu
+## 11. Span Probes and Span Tag Probes Serve Two Different Goals
 
-Nếu chỉ cần phân loại theo `fallbackUsed`, có thể dùng dynamic span tag trên span phù hợp thay vì thêm một span mới.
+If you only need to classify by `fallbackUsed`, you can attach a dynamic span tag to an existing span instead of adding a new span.
 
-| Lựa chọn | Khi phù hợp |
+| Option | When Appropriate |
 | --- | --- |
-| Dynamic span | Cần thêm khoảng thời gian cho một thao tác |
-| Dynamic span tag | Cần metadata cho span đã có |
+| Dynamic span | Need an added timing boundary for an operation |
+| Dynamic span tag | Need metadata on an existing span |
 
-Datadog cho phép chọn tag vào active span hoặc service entry span trong các trường hợp được hỗ trợ. Chọn đích có chủ ý:
+Datadog lets you attach tags to either the active span or the service entry span in supported scenarios. Pick the target intentionally:
 
 ```text
 Tag: orders.fallback_used
-Giá trị logic: kết quả fallbackUsed trong context phù hợp
-Đích: span cần được tìm/nhóm theo nhu cầu điều tra
+Logical value: fallbackUsed result in valid context
+Target: span that needs searching/grouping per investigation needs
 ```
 
-Nếu tag nằm trên một span con, query nhắm entry span không tự có thuộc tính đó. Ngược lại, đưa tag lên service entry có thể giúp tìm request nhưng cần bảo đảm ý nghĩa đúng cho toàn request.
+If the tag sits on a child span, queries targeting the entry span will not automatically carry that attribute. Conversely, attaching a tag to the service entry span helps locate requests, but requires ensuring its semantics hold true for the entire request.
 
-Span được tạo hoặc được bổ sung tag chưa chắc đã được retention index thành đối tượng searchable riêng. Tìm trong Live/ingested data và tìm indexed history có thể khác nhau. Xác nhận cả vị trí tag và dataset trước khi kết luận probe không hoạt động.
+Created spans or tagged spans are not necessarily indexed for retention as separate searchable objects. Searching Live/ingested data differs from searching indexed history. Verify both tag placement and dataset before concluding a probe failed.
 
-## 12. Phân biệt cấu hình được tạo, được cài và đang phát dữ liệu
+## 12. Distinguish Config Created, Installed, and Emitting Data
 
-Một thao tác lưu thành công trên giao diện chỉ là đầu chuỗi:
+Saving successfully in the UI is only the start of the chain:
 
 ```text
-Cấu hình được tạo
-    ↓ Remote Configuration/đường phân phối phù hợp
-SDK nhận cấu hình
-    ↓ kiểm tra location, symbol và khả năng instrument
-Instrumentation được cài hoặc báo lỗi
-    ↓ code thực sự chạy và điều kiện khớp
-Telemetry được emit
-    ↓ upload/ingest/index
-Người vận hành tìm được kết quả
+Configuration created
+    ↓ Remote Configuration / supported delivery path
+SDK receives configuration
+    ↓ checks location, symbols, and instrumentability
+Instrumentation installed or reports error
+    ↓ code actually executes and condition matches
+Telemetry emitted
+    ↓ upload / ingest / index
+Operator finds results
 ```
 
-Các bước có thể mất thời gian và khác nhau giữa instance. Theo dõi diagnostics/status mà sản phẩm cung cấp; không tuyên bố “đã capture” chỉ vì đã có probe ID.
+Steps take time and can vary across instances. Watch product-provided diagnostics/status; never claim "captured" just because a probe ID exists.
 
-Khi chưa thấy dữ liệu, kiểm tra tuần tự:
+When data is missing, check in sequence:
 
-| Tầng | Câu hỏi |
+| Layer | Question |
 | --- | --- |
-| Target | Đúng service/env/version và artifact không? |
-| Delivery | Agent/SDK có nhận cấu hình không? |
-| Install | Method/line có instrument được không, lỗi gì? |
-| Execution | Có traffic đi qua nhánh đó không? |
-| Expression | Condition có khớp, có evaluation error không? |
-| Capture | Giá trị có bị redacted, giới hạn hoặc không nằm trong scope không? |
-| Transport | Telemetry có đến backend không? |
-| Search | Đúng nguồn, thời gian, index hoặc retention không? |
+| Target | Are `service`/`env`/`version` and artifact exact? |
+| Delivery | Did Agent/SDK receive the configuration? |
+| Install | Is the method/line instrumentable, or what error occurred? |
+| Execution | Is traffic hitting that branch? |
+| Expression | Did condition match, or were there evaluation errors? |
+| Capture | Was the value redacted, capped, or out of scope? |
+| Transport | Did telemetry reach the backend? |
+| Search | Are source, timeframe, index, or retention settings right? |
 
-Một probe ở nhánh hiếm có thể đã cài đúng nhưng chưa emit. Trước khi tăng capture, chứng minh nhánh đã chạy bằng nguồn phù hợp.
+A probe on a rare branch may be properly installed yet silent. Before relaxing capture rules, prove the branch executed using an appropriate signal.
 
-## 13. Đọc log, metric và span cùng nhau
+## 13. Reading Logs, Metrics, and Spans Together
 
-Ví dụ sau khi triển khai bản thử:
+Example after deploying a test build:
 
-| Dữ liệu | Quan sát minh họa | Điều giúp trả lời |
+| Data | Illustrative Observation | What It Helps Answer |
 | --- | --- | --- |
-| Logpoint có điều kiện | Một số ca fallback có `itemCount` lớn | Hình dạng đầu vào trong các mẫu quan sát |
-| Count metric ở nhánh fallback | Tần suất tăng trong cửa sổ có tải tương đương | Nhánh có thực sự xảy ra nhiều hơn không |
-| Dynamic span | Thời gian calculateQuote tăng khi fallback chạy | Ranh giới thời gian liên quan |
-| Dependency spans | Provider có timeout hoặc nhiều lần gọi | Bằng chứng để điều tra nguyên nhân sâu hơn |
+| Conditional logpoint | Several fallback cases show high `itemCount` | Input shape across observed samples |
+| Count metric on fallback branch | Frequency rises during comparable-load window | Whether the branch genuinely executes more often |
+| Dynamic span | `calculateQuote` duration increases when fallback runs | Relevant timing boundary |
+| Dependency spans | Provider shows timeouts or multiple calls | Evidence for deeper cause investigation |
 
-Không lấy tỷ lệ logpoint có capture làm tỷ lệ fallback toàn traffic vì logpoint có thể bị giới hạn và có condition. Không cộng duration span cha với con để tính request latency.
+Do not treat the proportion of captured logpoints as the traffic-wide fallback ratio because logpoints can be rate-limited and conditional. Do not sum parent and child span durations to calculate request latency.
 
-Nếu muốn tính tỷ lệ fallback:
+To compute fallback ratio:
 
 ```text
-Fallback ratio = số thao tác fallback theo nguồn đếm phù hợp
-                 / số thao tác quote cùng phạm vi và cửa sổ
+Fallback ratio = fallback operations from an accurate counting source
+                 / quote operations in the same scope and window
 ```
 
-Kiểm tra mỗi quote có thể fallback nhiều lần hay không. Nếu có retry, tử số “số lần gọi fallback” không cùng đơn vị với “số quote có fallback”; cần đổi vị trí đếm hoặc đổi tên chỉ số.
+Check whether each quote can trigger fallback multiple times. With retries, a numerator of "fallback call count" differs in unit from "quotes that used fallback"; adjust where you count or rename the metric.
 
-Mỗi probe bổ sung một loại bằng chứng. Root cause vẫn cần được xác nhận bằng đường gọi, dữ liệu và logic code, không chỉ bằng ba biểu đồ cùng tăng.
+Each probe adds one type of evidence. Root cause still needs verification via call paths, data, and code logic—not merely three charts rising together.
 
-## 14. Quản lý overhead, volume và tuổi thọ probe
+## 14. Managing Overhead, Volume, and Probe Lifespan
 
-Một probe không dừng chương trình vẫn có chi phí: kiểm tra điều kiện, đọc field, serialize dữ liệu, tạo telemetry và gửi đi. Trước khi mở rộng, đo CPU/memory/latency cùng lượng dữ liệu trong workload đại diện.
+A non-breaking probe still incurs costs: evaluating conditions, reading fields, serializing data, generating telemetry, and shipping it. Before scaling up, measure CPU/memory/latency alongside data volume on representative workloads.
 
-Một ước lượng volume log đơn giản, dùng tốc độ thực sự được phép emit sau các giới hạn:
+A simple log volume estimate using the actual post-limit emission rate:
 
 ```text
-Volume ≈ log events/giây × kích thước trung bình/event × thời gian
+Volume ≈ log events/sec × average event size × duration
 ```
 
-Không xem đó là hóa đơn hoặc số bytes ingest chính xác; metadata, encoding, compression và pipeline có thể khác. Với metrics, quan tâm cả cardinality; với spans, quan tâm số lần gọi, kích thước metadata và retention.
+Do not treat this as a billing invoice or exact ingested byte count; metadata, encoding, compression, and pipelines vary. For metrics, watch cardinality too; for spans, watch call counts, metadata size, and retention.
 
-Ghi một hợp đồng vận hành ngắn:
+Write down a short operational contract:
 
 ```text
-Mục tiêu và giả thuyết
-Service/env/version cùng code location
-Loại probe và dữ liệu được phép thu
+Goal and hypothesis
+Service/env/version and code location
+Probe type and permitted capture data
 Owner
-Thời gian bắt đầu và mốc xem lại
-Điều kiện dừng
-Cách vô hiệu hóa và kiểm tra đã dừng
+Start time and review checkpoint
+Stop conditions
+Disable method and verification of stopping
 ```
 
-Ghi mốc kết thúc trong tài liệu không có nghĩa công cụ tự áp TTL cho mọi loại instrumentation. Live Debugger session có cơ chế hết hạn riêng; dynamic metric/span/tag cần được vô hiệu hóa hoặc quản lý theo lifecycle thực tế.
+Writing a stop time in documentation does not mean the tool enforces a TTL on every instrumentation type. Live Debugger sessions have their own expiration; dynamic metrics/spans/tags must be explicitly disabled or lifecycle-managed.
 
-## 15. Một ca thực hành từ giả thuyết tới gỡ probe
+## 15. End-to-End Walkthrough: From Hypothesis to Probe Removal
 
-Giả thuyết: version 2.7.1 dùng fallback nhiều hơn vì danh sách item vượt một điều kiện mà logs hiện tại không mô tả.
+Hypothesis: version `2.7.1` falls back more often because item lists exceed a condition not described by current logs.
 
-### Giai đoạn 1: Chứng minh nhánh và trạng thái
+### Phase 1: Prove the Branch and State
 
-Dùng logpoint tại vị trí phù hợp, chỉ ghi outcome, fallbackUsed và itemCount. Giới hạn phạm vi version/environment, đặt condition cho ca cần điều tra nếu runtime hỗ trợ. Kiểm tra symbol, evaluation và redaction bằng dữ liệu giả.
+Place a logpoint at the right location, recording only `outcome`, `fallbackUsed`, and `itemCount`. Scope to the target `version`/`environment` and add a condition for the investigated case if supported. Verify symbols, evaluation, and redaction using synthetic data.
 
-### Giai đoạn 2: Đo tần suất
+### Phase 2: Measure Frequency
 
-Nếu cần tỷ lệ thật, thêm count metric ở điểm có semantics rõ. So với tổng quote cùng phạm vi, kiểm tra retry và các lần method bị gọi lặp.
+If an accurate rate is needed, add a count metric at a semantically clear point. Compare against total quotes in the same scope, accounting for retries and repeated method calls.
 
-### Giai đoạn 3: Khoanh vùng latency
+### Phase 3: Isolate Latency
 
-Nếu vẫn chưa biết thời gian nằm trong bước nào, thêm span tại method chưa có ranh giới. Mở trace để xem phần xử lý nội bộ và dependency; không đổi sampling toàn service chỉ để làm một ca thử dễ tìm.
+If it is still unclear which step takes time, add a span on an uninstrumented method boundary. Open traces to inspect internal work and dependencies; do not alter service-wide sampling just to find one test run more easily.
 
-### Giai đoạn 4: Xác nhận và giữ quan sát cần thiết
+### Phase 4: Confirm and Retain Needed Observability
 
-Sau khi code và dữ liệu xác nhận nguyên nhân, triển khai fix theo quy trình. Nếu instrumentation có giá trị lâu dài, cân nhắc đưa nó thành instrumentation trong code/config được quản lý thay vì giữ một probe tạm không có owner.
+Once code and data confirm the cause, deploy a fix through standard workflows. If the instrumentation provides lasting value, consider promoting it to managed code/config instrumentation instead of leaving an unowned temporary probe behind.
 
-### Giai đoạn 5: Dừng thu và kiểm tra lại
+### Phase 5: Stop Collection and Re-Verify
 
-Disable logpoint/session và dynamic instrumentations không còn cần. Xác nhận instance nhận thay đổi và không tiếp tục emit dữ liệu mới ngoài ý định. Dữ liệu lịch sử vẫn có thể hiện theo retention; đừng nhầm nó với probe còn chạy.
+Disable unneeded logpoints/sessions and dynamic instrumentations. Confirm instances applied the change and stopped emitting new unwanted telemetry. Historical data may still show per retention; do not mistake it for an active probe.
 
-## 16. Xử lý giới hạn thay vì ép một cách làm cho mọi runtime
+## 16. Handling Limitations Instead of Forcing One Approach Everywhere
 
-| Giới hạn gặp phải | Hướng xử lý |
+| Limitation Encountered | How to Handle |
 | --- | --- |
-| Không hỗ trợ line instrumentation | Chọn method được hỗ trợ hoặc instrumentation trong code |
-| Không có local variable tại vị trí chọn | Dùng parameter/field/return có scope phù hợp hoặc đổi vị trí |
-| Expression không hỗ trợ lời gọi method | Dùng field và built-in expression hợp lệ, không tìm cách chạy code tùy ý |
-| Không hỗ trợ condition cho trường hợp cụ thể | Thu hẹp target bằng cơ chế có thật hoặc dùng hướng instrumentation khác |
-| Async lifecycle không thể hiện đúng | Dùng integration hoặc code-based instrumentation kiểm soát completion |
-| Site/runtime chưa hỗ trợ | Dùng logs/metrics/traces hiện có và triển khai bổ sung qua quy trình code |
-| Probe cài trên quá nhiều instance | Xem lại scope thực sự và số instance khớp trước khi mở rộng |
-| Metric probe làm method nóng chịu thêm chi phí | Chọn điểm đo khác hoặc đưa counter ổn định vào instrumentation được quản lý |
+| Line instrumentation unsupported | Pick a supported method or instrument in code |
+| Local variable unavailable at location | Use a scoped parameter/field/return or move location |
+| Expression language blocks method calls | Use valid fields and built-in expressions rather than arbitrary execution |
+| Specific condition unsupported | Narrow targets via supported mechanisms or use another instrumentation approach |
+| Async lifecycle poorly represented | Use supported integration or code instrumentation tracking completion |
+| Site/runtime unsupported yet | Use existing logs/metrics/traces and add instrumentation via code workflow |
+| Probe installed on too many instances | Review actual scope and matching instance count before expanding |
+| Metric probe burdens a hot method | Pick a different measurement point or add a stable managed counter |
 
-“Không redeploy” là một lợi thế khi nền tảng và use case phù hợp. Nó không phải mục tiêu cần giữ bằng mọi giá nếu một thay đổi code nhỏ có semantics rõ và vòng đời tốt hơn.
+"No redeploy" is an advantage when platform and use case fit. It is not a rule to uphold at all costs when a small code change offers clearer semantics and a cleaner lifecycle.
 
-## 17. Những sai lầm thường gặp
+## 17. Common Pitfalls
 
-| Sai lầm | Cách kiểm tra lại |
+| Mistake | How to Re-Check |
 | --- | --- |
-| Có APM nghĩa mọi probe đều dùng được | Đối chiếu runtime/site/SDK/Agent và loại probe |
-| Lưu probe thành công nghĩa đã thu dữ liệu | Kiểm tra delivery, install, execution và ingest |
-| Condition không emit nghĩa biến bằng null | Xem evaluation errors, scope và traffic |
-| Capture tất cả là cách nhanh nhất | Chọn giá trị tối thiểu trả lời giả thuyết |
-| Built-in redaction bảo đảm mọi dữ liệu đều an toàn | Kiểm tra schema, field và policy thực tế |
-| Metric probe cũng bị giới hạn như log snapshots | Đọc semantics rate limit và invocation của từng loại |
-| Gauge thay cho bộ đếm tổng | Chọn metric type theo câu hỏi |
-| Count entry method chính là số request | Một request có thể gọi nhiều lần hoặc retry |
-| Tạo span mới chỉ để thêm một tag | Dùng span tag khi đã có ranh giới phù hợp |
-| Tag trên span con tự xuất hiện trên entry span | Xác nhận đích gắn tag và query target |
-| Method trả future đo được toàn bộ async job | Kiểm tra completion lifecycle hỗ trợ |
-| Probe tạm sẽ tự hết hạn dù không đặt vòng đời | Phân biệt Debug Session với dynamic instrumentation lâu dài |
+| Having APM means all probes work | Check runtime/site/SDK/Agent and probe type |
+| Saving a probe successfully means data is flowing | Check delivery, install, execution, and ingest |
+| Condition emitted nothing so variable is null | Check evaluation errors, scope, and traffic |
+| Capturing everything is fastest | Select minimal values answering the hypothesis |
+| Built-in redaction guarantees safety for all data | Check schema, fields, and actual policies |
+| Metric probes share snapshot rate limits | Read invocation and rate-limit semantics per type |
+| Gauge instead of total counter | Match metric type to the question |
+| Method entry count equals request count | One request may call multiple times or retry |
+| Creating a new span just to add a tag | Use a span tag when a boundary already exists |
+| Tag on child span appears on entry span automatically | Check tag target and query target |
+| Future-returning method measures full async job | Check supported completion lifecycle |
+| Temporary probe auto-expires without lifecycle management | Distinguish Debug Sessions from long-lived dynamic instrumentation |
 
-## 18. Bài thực hành
+## 18. Hands-On Exercise
 
-Trong môi trường thử nghiệm được hỗ trợ, chọn một phương thức nghiệp vụ có parameter, return value và một nhánh dự phòng rõ ràng.
+In a supported test environment, pick a business method with parameters, a return value, and a clear fallback branch.
 
-Thực hiện:
+Steps:
 
-1. Ghi câu hỏi cần trả lời và khả năng probe thực tế của runtime.
-2. Xác nhận service/env/version, source/commit và method/location.
-3. Tạo logpoint chỉ ghi những field phân loại cần thiết.
-4. Kiểm tra ca condition khớp, không khớp và một expression lỗi có kiểm soát.
-5. Tạo metric phù hợp, giải thích đơn vị cùng số lần point được thực thi.
-6. Tạo span hoặc span tag nếu nó bổ sung thông tin chưa có.
-7. Chạy workload giới hạn, đối chiếu logs, metrics, trace cùng dữ liệu đầu vào đã biết.
-8. Đo overhead/volume trong phạm vi thử và kiểm tra không có dữ liệu ngoài ý định.
-9. Ghi kết luận, chuyển quan sát lâu dài vào quy trình quản lý nếu cần.
-10. Disable các probe tạm và xác nhận không tiếp tục có telemetry mới.
+1. State the question to answer and the runtime's actual probe capabilities.
+2. Verify `service`/`env`/`version`, source/commit, and method/location.
+3. Create a logpoint recording only necessary classification fields.
+4. Test condition match, non-match, and a controlled expression evaluation error.
+5. Create an appropriate metric, explaining its unit and execution frequency.
+6. Create a span or span tag if it adds missing information.
+7. Run a bounded workload and correlate logs, metrics, and traces with known input data.
+8. Measure overhead/volume in the test scope and confirm no unintended data leaked.
+9. Record conclusions and move any long-term observability into managed workflows if needed.
+10. Disable temporary probes and verify no further new telemetry emits.
 
-Bài thực hành đạt mục tiêu khi có thể chỉ ra probe nào trả lời câu hỏi nào, nó được áp dụng ở đâu, dữ liệu quan sát có giới hạn gì và việc thu bổ sung đã được dừng hoặc được quản lý vòng đời rõ ràng.
+The exercise succeeds when you can state which probe answered which question, where it was applied, what limits apply to observed data, and confirm additional collection has been stopped or placed under clear lifecycle ownership.

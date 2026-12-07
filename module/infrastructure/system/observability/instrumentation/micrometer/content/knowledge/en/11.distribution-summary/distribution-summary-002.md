@@ -1,79 +1,79 @@
-# Ứng dụng với kích thước dữ liệu, số phần tử hoặc lượng công việc mỗi lượt
+# Applications for Data Size, Item Count, or Work per Run
 
-DistributionSummary trong Micrometer dùng để ghi nhận phân phối của các giá trị số không phải thời lượng. Nó phù hợp khi ứng dụng cần biết mỗi payload lớn bao nhiêu, mỗi batch có bao nhiêu phần tử hoặc mỗi lượt xử lý đảm nhận lượng công việc nào. Từ các lần ghi nhận, Micrometer cung cấp số mẫu, tổng lượng, trung bình và giá trị lớn nhất; khi cấu hình thêm histogram hoặc percentile, hệ thống giám sát có thể phân tích hình dạng phân phối.
+DistributionSummary in Micrometer is used to record the distribution of numeric values that are not durations. It is appropriate when an application needs to know how large each payload is, how many items are in each batch, or how much work each processing run handles. From these recordings, Micrometer provides sample count, total amount, mean, and maximum value; when configured with histograms or percentiles, the monitoring system can analyze the shape of the distribution.
 
-Điểm quan trọng là mỗi lần gọi `record(amount)` đại diện cho một quan sát. Nếu ghi kích thước của từng payload, count là số payload được đo, còn totalAmount là tổng số byte của chúng. Nếu ghi số phần tử của từng batch, count là số batch, còn totalAmount là tổng số phần tử được xử lý qua các batch đã ghi nhận.
+The key point is that each call to `record(amount)` represents a single observation. If you record the size of each payload, count is the number of measured payloads, and totalAmount is their total byte count. If you record the number of items in each batch, count is the number of batches, and totalAmount is the total number of items processed across the recorded batches.
 
-Bài học thuộc module OBSERVABILITY_INSTRUMENTATION_MICROMETER. Module này hướng dẫn sử dụng Micrometer để đo lường ứng dụng Java bằng counter, gauge, timer, distribution summary và nhãn có kiểm soát; tích hợp Spring Boot, xuất metrics đến hệ giám sát, kiểm soát cardinality, kiểm thử instrumentation và diễn giải số đo vận hành.
+This lesson belongs to the OBSERVABILITY_INSTRUMENTATION_MICROMETER module. This module guides you through instrumenting Java applications with Micrometer using counters, gauges, timers, distribution summaries, and controlled labels; integrating with Spring Boot; exporting metrics to monitoring systems; controlling cardinality; testing instrumentation; and interpreting operational measurements.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn DistributionSummary cho dữ liệu số không phải thời lượng.
-- Phân biệt số lần ghi nhận với tổng lượng dữ liệu hoặc công việc.
-- Chọn base unit và bảo đảm giá trị ghi nhận dùng đúng đơn vị.
-- Instrument kích thước payload, số phần tử mỗi batch và lượng công việc mỗi lượt.
-- Kiểm chứng count, totalAmount, mean và max bằng dữ liệu đã biết.
-- Cấu hình histogram, percentile và ngưỡng phân phối phù hợp.
-- Giới hạn tag cardinality và kiểm tra chi phí metrics.
+- Choose DistributionSummary for non-duration numeric data.
+- Distinguish the number of recordings from the total amount of data or work.
+- Choose a base unit and ensure recorded values use the right unit.
+- Instrument payload size, item count per batch, and work per run.
+- Verify count, totalAmount, mean, and max using known data.
+- Configure appropriate histograms, percentiles, and distribution thresholds.
+- Bound tag cardinality and review metric costs.
 
-## 1. Khi nào dùng DistributionSummary?
+## 1. When to Use DistributionSummary?
 
-DistributionSummary ghi nhận các giá trị số độc lập theo từng lần quan sát. Nó hữu ích khi cần phân tích một tập giá trị có thể lớn nhỏ khác nhau, chẳng hạn:
+DistributionSummary records independent numeric values per observation. It is useful when you need to analyze a set of values that can vary in size, such as:
 
-- Kích thước request hoặc response tính bằng byte.
-- Số bản ghi trong mỗi batch import/export.
-- Số phần tử được xử lý trong một lượt worker.
-- Số message được gom trong một lần flush.
-- Số item được tính toán hoặc cập nhật trong một lần thao tác.
-- Lượng dữ liệu được đọc, ghi hoặc chuyển đổi trong mỗi lần xử lý.
+- Request or response size in bytes.
+- Number of records in each import/export batch.
+- Number of items processed in a worker run.
+- Number of messages grouped in a flush.
+- Number of items computed or updated in a single operation.
+- Amount of data read, written, or transformed in each processing run.
 
-Hãy dùng DistributionSummary khi giá trị cần ghi nhận là một đại lượng số có ý nghĩa và muốn phân tích phân phối của nó. Nếu chỉ cần đếm số sự kiện, Counter đơn giản hơn. Nếu cần quan sát giá trị hiện tại có thể tăng hoặc giảm, dùng Gauge. Nếu đại lượng là thời gian thực hiện, dùng Timer.
+Use DistributionSummary when the value to record is a meaningful numeric quantity and you want to analyze its distribution. If you only need to count events, Counter is simpler. If you need to observe a current value that can go up or down, use Gauge. If the quantity is execution time, use Timer.
 
-| Nhu cầu | Meter phù hợp | Ví dụ |
+| Need | Suitable Meter | Example |
 | --- | --- | --- |
-| Đếm số batch đã chạy | Counter | Một lần increment cho mỗi batch |
-| Đo số phần tử trong từng batch | DistributionSummary | Ghi 100, 200, 300 phần tử |
-| Quan sát số phần tử hiện còn trong queue | Gauge | Đọc queue size hiện tại |
-| Đo thời gian xử lý batch | Timer | Ghi duration của mỗi batch |
-| Đo kích thước từng payload | DistributionSummary | Ghi số byte của mỗi payload |
+| Count batches executed | Counter | Increment once per batch |
+| Measure items in each batch | DistributionSummary | Record 100, 200, 300 items |
+| Observe items currently remaining in a queue | Gauge | Read current queue size |
+| Measure batch processing duration | Timer | Record duration of each batch |
+| Measure size of each payload | DistributionSummary | Record byte count of each payload |
 
-Có thể dùng nhiều loại meter cùng lúc cho một thao tác. Ví dụ, một worker có thể dùng Counter để đếm số batch, DistributionSummary để đo số phần tử mỗi batch và Timer để đo thời gian xử lý mỗi batch. Mỗi meter trả lời một câu hỏi riêng.
+Multiple meter types can be used together for a single operation. For example, a worker can use a Counter to count batches, a DistributionSummary to measure items per batch, and a Timer to measure processing time per batch. Each meter answers a distinct question.
 
-## 2. Hiểu count, totalAmount, mean và max
+## 2. Understanding count, totalAmount, mean, and max
 
-Giả sử worker xử lý bốn batch, số phần tử lần lượt là 100, 200, 300 và 400.
+Suppose a worker processes four batches with item counts of 100, 200, 300, and 400.
 
-| Batch | Số phần tử |
+| Batch | Item Count |
 | ---: | ---: |
 | 1 | 100 |
 | 2 | 200 |
 | 3 | 300 |
 | 4 | 400 |
 
-Các thống kê của DistributionSummary được hiểu như sau:
+The DistributionSummary statistics are interpreted as follows:
 
-| Thống kê | Kết quả | Ý nghĩa |
+| Statistic | Result | Meaning |
 | --- | ---: | --- |
-| count | 4 | Có bốn lần ghi nhận, tức bốn batch |
-| totalAmount | 1.000 | Tổng cộng 1.000 phần tử trong các batch |
-| mean | 250 | Trung bình 250 phần tử mỗi batch |
-| max | 400 | Batch lớn nhất được quan sát có 400 phần tử |
+| count | 4 | Four recordings occurred, i.e., four batches |
+| totalAmount | 1,000 | Total of 1,000 items across the batches |
+| mean | 250 | Average of 250 items per batch |
+| max | 400 | Largest observed batch has 400 items |
 
-**Count** là số lần gọi ghi nhận hợp lệ, không phải tổng số phần tử. Trong ví dụ này, count bằng 4 vì có bốn batch.
+**Count** is the number of valid record calls, not the total number of items. In this example, count equals 4 because there are four batches.
 
-**Total amount** là tổng các giá trị được ghi. Với batch size, tổng này tương ứng tổng số phần tử qua các batch đã ghi nhận. Với payload size, tổng này tương ứng tổng byte của các payload đã ghi.
+**Total amount** is the sum of recorded values. For batch size, this sum corresponds to the total number of items across recorded batches. For payload size, this sum corresponds to the total bytes across recorded payloads.
 
-**Mean** là trung bình số học của các giá trị đã ghi:
+**Mean** is the arithmetic average of recorded values:
 
 `mean = totalAmount / count`
 
-**Max** là giá trị lớn nhất mà thống kê max đang giữ trong cửa sổ thời gian của nó. Không nên mặc định xem max là giá trị lớn nhất từ khi process khởi động; hành vi time-window phụ thuộc cấu hình thống kê.
+**Max** is the largest value currently retained by the max statistic within its time window. You should not assume max is the largest value since the process started; time-window behavior depends on statistics configuration.
 
-## 3. Ghi kích thước payload theo byte
+## 3. Recording Payload Size in Bytes
 
-Một trường hợp phổ biến là đo kích thước payload request. Nếu ứng dụng nhận một mảng byte, `payload.length` cho biết số byte của payload.
+A common use case is measuring request payload size. If the application receives a byte array, `payload.length` gives the byte count of the payload.
 
 ```java
 import io.micrometer.core.instrument.DistributionSummary;
@@ -86,7 +86,7 @@ public final class PayloadMetrics {
     public PayloadMetrics(MeterRegistry registry) {
         this.payloadSize = DistributionSummary
                 .builder("http.request.payload")
-                .description("Kích thước payload request")
+                .description("Request payload size")
                 .baseUnit("bytes")
                 .register(registry);
     }
@@ -101,16 +101,16 @@ public final class PayloadMetrics {
 }
 ```
 
-Mỗi payload được ghi nhận một lần. Ví dụ, ba payload có kích thước 512, 1.024 và 2.048 byte sẽ tạo ra:
+Each payload is recorded once. For example, three payloads with sizes 512, 1,024, and 2,048 bytes produce:
 
-- count = 3 payload.
-- totalAmount = 3.584 bytes.
-- mean = khoảng 1.194,67 bytes mỗi payload.
-- max = 2.048 bytes trong cửa sổ max hiện tại.
+- count = 3 payloads.
+- totalAmount = 3,584 bytes.
+- mean = approximately 1,194.67 bytes per payload.
+- max = 2,048 bytes in the current max window.
 
-Base unit `bytes` mô tả đơn vị của giá trị. Nó không tự chuyển đổi số đo. Nếu gọi `record(1024)`, giá trị được ghi là 1.024 byte theo quy ước của ứng dụng. Nếu muốn ghi kilobyte, cần tự chuyển đổi giá trị và khai báo base unit tương ứng.
+The base unit `bytes` describes the unit of the value. It does not convert measurements automatically. If you call `record(1024)`, the recorded value is 1,024 bytes by the application's convention. If you want to record kilobytes, you must convert the value yourself and declare the corresponding base unit.
 
-Với `byte[]`, `length` là số byte. Với `String`, `length()` trả về số đơn vị UTF-16 code unit, không phải số byte UTF-8. Nếu cần đo kích thước chuỗi khi truyền qua mạng, hãy đo byte sau khi mã hóa:
+For `byte[]`, `length` is the number of bytes. For `String`, `length()` returns the number of UTF-16 code units, not the number of UTF-8 bytes. If you need to measure string size transmitted over the network, measure bytes after encoding:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -119,11 +119,11 @@ int utf8Bytes = text.getBytes(StandardCharsets.UTF_8).length;
 payloadSize.record(utf8Bytes);
 ```
 
-Không đưa nội dung payload vào tag hoặc tên meter. Chỉ ghi số đo tổng hợp về kích thước.
+Do not put payload content into tags or meter names. Only record aggregated size measurements.
 
-## 4. Đo số phần tử trong mỗi batch
+## 4. Measuring Item Count per Batch
 
-DistributionSummary phù hợp để hiểu kích thước batch và cách hệ thống gom việc. Ví dụ, một worker đọc các bản ghi từ queue rồi xử lý theo batch.
+DistributionSummary is well suited for understanding batch sizes and how the system groups work. For example, a worker reads records from a queue and processes them in batches.
 
 ```java
 import io.micrometer.core.instrument.DistributionSummary;
@@ -136,7 +136,7 @@ public final class BatchMetrics {
     public BatchMetrics(MeterRegistry registry) {
         this.batchSize = DistributionSummary
                 .builder("worker.batch.size")
-                .description("Số phần tử trong mỗi batch")
+                .description("Number of items in each batch")
                 .baseUnit("items")
                 .register(registry);
     }
@@ -153,33 +153,33 @@ public final class BatchMetrics {
 }
 ```
 
-Giả sử worker ghi nhận các batch có 10, 20, 20, 50 và 100 phần tử:
+Suppose the worker records batches with 10, 20, 20, 50, and 100 items:
 
-- count = 5 batch.
+- count = 5 batches.
 - totalAmount = 200 items.
-- mean = 40 items mỗi batch.
-- max = 100 items trong cửa sổ max hiện tại.
+- mean = 40 items per batch.
+- max = 100 items in the current max window.
 
-Các thống kê này giúp trả lời liệu worker có thường xử lý batch quá nhỏ, có batch rất lớn hay kích thước batch thay đổi mạnh giữa các lần chạy. Khi kết hợp với Timer đo thời gian xử lý, có thể đánh giá sự đánh đổi giữa throughput và latency.
+These statistics help answer whether the worker frequently processes overly small batches, experiences very large batches, or sees batch sizes vary widely between runs. When combined with a Timer measuring processing duration, you can evaluate the trade-off between throughput and latency.
 
-Nếu batch rỗng là một lần xử lý có ý nghĩa, có thể ghi nhận giá trị 0 để phân phối thể hiện các batch rỗng. Nếu batch rỗng có nghĩa không có batch nào được tạo, hãy không ghi nhận. Điều quan trọng là thống nhất ngữ nghĩa của một lần record trong toàn bộ instrumentation.
+If an empty batch is a meaningful processing run, you can record 0 so the distribution reflects empty batches. If an empty batch means no batch was created, do not record it. What matters is keeping the semantics of a `record` call consistent across the entire instrumentation.
 
-## 5. Đo lượng công việc mỗi lượt xử lý
+## 5. Measuring Work per Processing Run
 
-Không phải lúc nào số phần tử cũng phản ánh đúng lượng công việc. Ví dụ, một batch có 10 ảnh nhỏ có thể xử lý nhanh hơn batch có 10 ảnh lớn. Một worker có thể định nghĩa đại lượng công việc theo byte, số trang, số phép tính, số record đã biến đổi hoặc một đơn vị nghiệp vụ có thể cộng được.
+Item count does not always accurately reflect the amount of work. For example, a batch of 10 small images may process faster than a batch of 10 large images. A worker can define the work quantity in bytes, page count, operation count, transformed records, or an additive business unit.
 
-Hãy chọn một đơn vị có ý nghĩa:
+Choose a meaningful unit:
 
-| Công việc | Đại lượng có thể ghi nhận | Base unit minh họa |
+| Work | Recordable Quantity | Illustrative Base Unit |
 | --- | --- | --- |
-| Nén file | Số byte đầu vào hoặc đầu ra mỗi lượt | bytes |
-| Xử lý ảnh | Số pixel hoặc số ảnh mỗi batch | pixels hoặc images |
-| Import dữ liệu | Số record được đọc hoặc ghi mỗi lượt | records |
-| Tính toán | Số phần tử hoặc operation được xử lý | items hoặc operations |
-| Đồng bộ dữ liệu | Số bản ghi được đồng bộ mỗi lượt | records |
-| Gửi message | Số message trong mỗi lần flush | messages |
+| File compression | Input or output bytes per run | bytes |
+| Image processing | Pixels or images per batch | pixels or images |
+| Data import | Records read or written per run | records |
+| Computation | Items or operations processed | items or operations |
+| Data synchronization | Records synchronized per run | records |
+| Message sending | Messages per flush | messages |
 
-Ví dụ, một lượt import có thể ghi số record thực sự được xử lý:
+For example, an import run can record the number of records actually processed:
 
 ```java
 public void importBatch(List<ImportRecord> records) {
@@ -189,18 +189,18 @@ public void importBatch(List<ImportRecord> records) {
 }
 ```
 
-Cần quyết định rõ ghi số phần tử đầu vào, số phần tử được xử lý thành công hay số phần tử đầu ra. Đây là ba đại lượng khác nhau khi có validation hoặc lỗi một phần. Nếu cần theo dõi riêng, dùng meter riêng hoặc tag kết quả với tập giá trị hữu hạn như `result=success` và `result=partial`.
+Decide clearly whether to record input items, successfully processed items, or output items. These are three distinct quantities when validation or partial failures occur. If you need to track them separately, use separate meters or a result tag with a bounded value set such as `result=success` and `result=partial`.
 
-Không cộng các đơn vị không tương thích vào cùng một DistributionSummary. Ví dụ không ghi byte, số record và thời gian vào cùng một meter chỉ vì tất cả đều là số. Name, base unit và ngữ nghĩa của một meter phải nhất quán.
+Do not mix incompatible units into the same DistributionSummary. For instance, do not record bytes, record counts, and durations into the same meter just because they are all numbers. The name, base unit, and semantics of a meter must stay consistent.
 
-## 6. Tạo và đọc DistributionSummary
+## 6. Creating and Reading DistributionSummary
 
-Có thể tạo DistributionSummary trực tiếp từ MeterRegistry:
+You can create a DistributionSummary directly from a MeterRegistry:
 
 ```java
 DistributionSummary summary = DistributionSummary
         .builder("worker.batch.size")
-        .description("Số phần tử trong mỗi batch")
+        .description("Number of items in each batch")
         .baseUnit("items")
         .register(registry);
 
@@ -215,24 +215,24 @@ double mean = summary.mean();
 double max = summary.max();
 ```
 
-Khác với Timer, DistributionSummary không nhận TimeUnit khi đọc. Giá trị được ghi theo đơn vị mà ứng dụng quy ước và base unit mô tả. Vì vậy, hãy giữ cùng đơn vị trong toàn bộ đường đi của dữ liệu.
+Unlike Timer, DistributionSummary does not take a `TimeUnit` when reading. Values are recorded in the unit agreed upon by the application and described by `baseUnit`. Therefore, keep the same unit across the entire data path.
 
-Có thể dùng builder để khai báo tag có cardinality được kiểm soát:
+You can use the builder to declare tags with controlled cardinality:
 
 ```java
 DistributionSummary.builder("worker.batch.size")
-        .description("Số phần tử trong mỗi batch")
+        .description("Number of items in each batch")
         .baseUnit("items")
         .tag("worker", "invoice")
         .tag("result", "success")
         .register(registry);
 ```
 
-Tag nên đến từ danh mục cấu hình hoặc enum hữu hạn. Không dùng batch ID, message ID, user ID hoặc tên file tùy ý làm tag.
+Tags should come from configuration catalogs or finite enums. Do not use batch IDs, message IDs, user IDs, or arbitrary file names as tags.
 
-## 7. Kiểm thử với dữ liệu đã biết
+## 7. Testing with Known Data
 
-Dùng SimpleMeterRegistry để xác minh các thống kê từ bộ dữ liệu cố định:
+Use `SimpleMeterRegistry` to verify statistics against a fixed dataset:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -265,89 +265,89 @@ class DistributionSummaryTest {
 }
 ```
 
-Bài kiểm thử xác nhận mỗi lần record được tính là một quan sát và các thống kê được tính theo đúng dữ liệu. Nên có thêm test cho:
+The test confirms that each `record` call counts as one observation and the statistics match the data. Additional tests should cover:
 
-- Một quan sát duy nhất.
-- Giá trị bằng 0 nếu đó là dữ liệu hợp lệ.
-- Nhiều lần ghi cùng một giá trị.
-- Batch size thay đổi theo từng lần.
-- Giá trị đầu vào âm hoặc không hợp lệ theo chính sách của ứng dụng.
-- Các tag khác nhau tạo thành các meter riêng.
+- A single observation.
+- A value of 0 if valid data.
+- Recording the same value multiple times.
+- Batch size varying across calls.
+- Negative or invalid inputs according to application policy.
+- Different tags creating separate meters.
 
-Không dùng thời gian chạy thật để kiểm tra DistributionSummary. Giá trị cần ghi là dữ liệu nghiệp vụ như byte hoặc số phần tử, vì vậy có thể kiểm thử bằng các con số cố định.
+Do not use real elapsed time to test DistributionSummary. The values to record are business quantities such as bytes or item counts, so you can test with fixed numbers.
 
-## 8. Histogram và percentile
+## 8. Histograms and Percentiles
 
-Count, totalAmount, mean và max chưa mô tả đầy đủ hình dạng phân phối. Hai nhóm payload có thể có cùng mean nhưng khác nhau đáng kể: nhóm thứ nhất có kích thước gần nhau, nhóm thứ hai có nhiều payload nhỏ và một số payload rất lớn.
+Count, totalAmount, mean, and max do not fully describe distribution shape. Two payload groups can have the same mean yet differ significantly: the first group has similar sizes, while the second has many small payloads and a few very large ones.
 
-Histogram và percentile giúp quan sát sự phân tán:
+Histograms and percentiles help observe dispersion:
 
-- p50 cho biết trung vị, một nửa quan sát không vượt quá ngưỡng này.
-- p90 hoặc p95 cho thấy vùng giá trị cao của phần lớn quan sát.
-- p99 giúp quan sát đuôi phân phối, nhưng cần đủ số mẫu để diễn giải ổn định.
-- Histogram cho biết số quan sát nằm trong các khoảng giá trị.
+- p50 gives the median, where half of observations do not exceed this threshold.
+- p90 or p95 shows the upper range for the majority of observations.
+- p99 helps observe the distribution tail, though it requires enough samples to interpret stably.
+- Histograms show the count of observations falling within value intervals.
 
-Có thể cấu hình percentile trên DistributionSummary:
+You can configure percentiles on a DistributionSummary:
 
 ```java
 DistributionSummary payloadSize = DistributionSummary
         .builder("http.request.payload")
-        .description("Kích thước payload request")
+        .description("Request payload size")
         .baseUnit("bytes")
         .publishPercentiles(0.50, 0.90, 0.95, 0.99)
         .register(registry);
 ```
 
-Các percentile được tính trong tiến trình và được xuất như các giá trị thống kê của meter. Chúng hữu ích khi muốn đọc percentile tại từng instance, nhưng không thể cộng hoặc lấy trung bình percentile của nhiều instance để có percentile toàn hệ thống.
+Percentiles are calculated in-process and exported as statistical values of the meter. They are useful when reading per-instance percentiles, but percentiles from multiple instances cannot be summed or averaged to obtain a system-wide percentile.
 
-Nếu backend hỗ trợ histogram, có thể cấu hình percentile histogram:
+If the backend supports histograms, you can configure percentile histograms:
 
 ```java
 DistributionSummary payloadSize = DistributionSummary
         .builder("http.request.payload")
-        .description("Kích thước payload request")
+        .description("Request payload size")
         .baseUnit("bytes")
         .publishPercentileHistogram()
         .register(registry);
 ```
 
-Histogram tạo thêm chuỗi thời gian và làm tăng chi phí lưu trữ, ingest và truy vấn. Đổi lại, backend hỗ trợ có thể tổng hợp bucket giữa các instance để tính percentile toàn cục. Cần xác nhận khả năng và quy tắc của backend đang dùng.
+Histograms create additional time series and increase storage, ingestion, and query costs. In return, a supporting backend can aggregate buckets across instances to compute global percentiles. Verify the capabilities and rules of the backend in use.
 
-### Chọn ngưỡng histogram theo miền dữ liệu
+### Choosing Histogram Thresholds by Data Domain
 
-Với kích thước payload, các ngưỡng có thể là 1 KiB, 4 KiB, 16 KiB, 64 KiB và 256 KiB. Với số phần tử batch, ngưỡng có thể là 10, 50, 100, 500 và 1.000. Ngưỡng phải phản ánh cách ứng dụng sử dụng dữ liệu và các giới hạn vận hành thực tế.
+For payload sizes, thresholds might be 1 KiB, 4 KiB, 16 KiB, 64 KiB, and 256 KiB. For batch item counts, thresholds might be 10, 50, 100, 500, and 1,000. Thresholds must reflect how the application uses data and real operational limits.
 
-Không sao chép cùng một cấu hình histogram cho mọi DistributionSummary. Payload byte và số record có miền giá trị khác nhau. Hãy cân nhắc số bucket, độ rộng khoảng và mục tiêu truy vấn trước khi bật histogram.
+Do not copy the same histogram configuration to every DistributionSummary. Payload bytes and record counts have different value ranges. Consider bucket count, interval widths, and query objectives before enabling histograms.
 
-## 9. Diễn giải số đo trong vận hành
+## 9. Interpreting Measurements in Operations
 
-Các thống kê có thể được dùng để phát hiện những thay đổi khác nhau:
+Statistics can be used to detect different changes:
 
-| Quan sát | Cách diễn giải có thể | Điều cần kiểm tra |
+| Observation | Possible Interpretation | What to Check |
 | --- | --- | --- |
-| Mean payload tăng | Request hoặc response trung bình lớn hơn | Thay đổi API, client hoặc dữ liệu đầu vào |
-| Max tăng đột biến | Có payload hoặc batch rất lớn trong cửa sổ max | Một route, tenant hoặc loại tác vụ tạo dữ liệu lớn |
-| Count tăng, totalAmount tăng tương ứng | Có nhiều payload hoặc batch hơn | Lưu lượng và tần suất công việc |
-| Count ổn định nhưng totalAmount tăng | Mỗi payload hoặc batch trung bình lớn hơn | Thay đổi kích thước dữ liệu hoặc cách gom batch |
-| p95 tăng nhưng mean ít thay đổi | Phần đuôi phân phối lớn hơn | Một nhóm dữ liệu lớn hoặc một số lượt xử lý bất thường |
-| Batch size giảm liên tục | Worker có thể đang xử lý các lô nhỏ hơn | Cấu hình batch, thời gian chờ gom dữ liệu hoặc tốc độ producer |
+| Mean payload increases | Average request or response is larger | API, client, or input data changes |
+| Max spikes sharply | A very large payload or batch occurred in the max window | A route, tenant, or task type generating large data |
+| Count increases, totalAmount increases proportionally | More payloads or batches occurred | Traffic and job frequency |
+| Count is stable but totalAmount increases | Average payload or batch is larger | Changes in data size or batching behavior |
+| p95 increases while mean changes little | Distribution tail has grown | A group of large payloads or occasional anomalous runs |
+| Batch size decreases steadily | Worker may be processing smaller batches | Batch config, aggregation wait time, or producer rate |
 
-Không kết luận nguyên nhân chỉ từ một meter. Ví dụ, payload mean tăng có thể do request lớn hơn, nhưng cũng có thể do tag hoặc cách ghi nhận thay đổi. Hãy đối chiếu với count, Timer, kết quả xử lý và các chiều tag đã được duyệt.
+Do not conclude root causes from a single meter. For example, an increase in mean payload could be due to larger requests, or due to changes in tags or recording logic. Cross-reference with count, Timer, processing outcomes, and approved tag dimensions.
 
-## 10. Ngân sách cardinality và dữ liệu an toàn
+## 10. Cardinality Budget and Safe Data
 
-Mỗi tổ hợp name và tag có thể tạo một meter riêng. Nếu dùng tag có giá trị tùy ý như batch ID, file name, user ID hoặc request ID, số meter có thể tăng nhanh.
+Every combination of name and tags can create a separate meter. Using tags with arbitrary values such as batch ID, file name, user ID, or request ID can cause the meter count to grow rapidly.
 
-Nên dùng tag như:
+Use tags such as:
 
-- `worker=invoice` nếu danh sách worker được cấu hình hữu hạn.
+- `worker=invoice` if the worker list is finitely configured.
 - `result=success|failed|partial`.
 - `format=json|csv|xml|other`.
 - `source=api|queue|scheduled`.
 
-Không dùng nội dung payload, tên file do người dùng gửi, mã batch hoặc ID của đối tượng nghiệp vụ làm tag. Với dữ liệu nhạy cảm, chỉ ghi số đo tổng hợp và tuân theo chính sách bảo vệ dữ liệu của ứng dụng.
+Do not use payload content, user-submitted file names, batch codes, or business entity IDs as tags. For sensitive data, only record aggregated measurements and comply with the application's data protection policy.
 
-Nếu cần giới hạn cardinality, có thể dùng MeterFilter:
+If you need to bound cardinality, you can use `MeterFilter`:
 
 ```java
 import io.micrometer.core.instrument.config.MeterFilter;
@@ -364,40 +364,40 @@ MeterFilter batchWorkerTagLimit() {
 }
 ```
 
-Ví dụ này giới hạn số giá trị tag `worker` cho nhóm meter có tên bắt đầu bằng `worker.batch.size`. Tên meter, tag key và giới hạn phải khớp với instrumentation thực tế. MeterFilter là lớp bảo vệ bổ sung; hãy chuẩn hóa dữ liệu trước khi tạo meter và theo dõi số meter bị từ chối.
+This example limits the number of `worker` tag values for meters whose names start with `worker.batch.size`. The meter name, tag key, and limit must match the actual instrumentation. `MeterFilter` is an additional safeguard; normalize data before creating meters and monitor rejected meter counts.
 
-## 11. Những lỗi thường gặp
+## 11. Common Pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Pitfall | Consequence | Fix |
 | --- | --- | --- |
-| Dùng Counter để ghi số phần tử mỗi batch | Chỉ biết số lần, không biết kích thước từng batch | Dùng DistributionSummary |
-| Dùng Timer cho kích thước payload | Sai ngữ nghĩa vì payload size không phải thời lượng | Dùng DistributionSummary |
-| Nhầm count với totalAmount | Diễn giải sai số batch thành số item | Đặt tên thống kê rõ ràng |
-| Ghi byte nhưng khai báo base unit khác | Dashboard hiển thị đơn vị sai | Thống nhất đơn vị ghi nhận và base unit |
-| Dùng String.length() làm số byte UTF-8 | Đánh giá sai kích thước truyền tải | Đo byte sau khi encode |
-| Trộn nhiều đại lượng vào một summary | Không thể diễn giải tổng và trung bình | Tách meter theo name và unit |
-| Dùng ID động làm tag | Cardinality tăng mạnh | Dùng enum hoặc danh mục hữu hạn |
-| Bật histogram quá rộng | Tăng số chuỗi và chi phí backend | Chọn bucket theo miền dữ liệu |
-| Lấy trung bình percentile từ nhiều instance | Kết quả tổng hợp sai | Dùng histogram có thể tổng hợp ở backend |
-| Chỉ xem mean | Bỏ qua các giá trị lớn ở đuôi phân phối | Xem thêm histogram và percentile |
+| Using Counter to record items per batch | Only know event count, not individual batch sizes | Use DistributionSummary |
+| Using Timer for payload size | Wrong semantics because payload size is not a duration | Use DistributionSummary |
+| Confusing count with totalAmount | Misinterpreting batch count as item count | Name statistics clearly |
+| Recording bytes while declaring another base unit | Dashboards display wrong units | Align recorded unit and base unit |
+| Using `String.length()` as UTF-8 byte count | Underestimating or misjudging transfer size | Measure bytes after encoding |
+| Mixing multiple quantities in one summary | Totals and averages cannot be interpreted | Split meters by name and unit |
+| Using dynamic IDs as tags | Cardinality explodes | Use enums or finite catalogs |
+| Enabling overly wide histograms | Increases series count and backend cost | Choose buckets matching the data domain |
+| Averaging percentiles across instances | Incorrect aggregated results | Use backend-aggregatable histograms |
+| Looking only at mean | Misses large values in the distribution tail | Inspect histograms and percentiles too |
 
-## 12. Checklist triển khai
+## 12. Implementation Checklist
 
-Trước khi đưa DistributionSummary vào ứng dụng, hãy kiểm tra:
+Before introducing a DistributionSummary into an application, check:
 
-1. Giá trị cần đo có phải số lượng hoặc kích thước không phải thời gian không?
-2. Một lần `record()` đại diện cho đúng một quan sát nào?
-3. Count là số payload, batch hay lượt xử lý?
-4. TotalAmount có đơn vị và ý nghĩa rõ ràng không?
-5. Base unit có khớp với giá trị thực tế được ghi không?
-6. Mean và max có được diễn giải trong đúng phạm vi thống kê không?
-7. Có cần histogram hoặc percentile để quan sát đuôi phân phối không?
-8. Histogram có ngân sách số bucket và cardinality phù hợp không?
-9. Tag có tập giá trị hữu hạn, không chứa dữ liệu nhạy cảm không?
-10. Kiểm thử có dùng dữ liệu số cố định và kiểm tra các thống kê chính không?
+1. Is the value to measure a non-time quantity or size?
+2. Does a single `record()` call represent exactly one well-defined observation?
+3. Is count the number of payloads, batches, or processing runs?
+4. Does totalAmount have a clear unit and meaning?
+5. Does `baseUnit` match the actual recorded values?
+6. Are mean and max interpreted within the right statistical scope?
+7. Are histograms or percentiles needed to observe the distribution tail?
+8. Does the histogram fit an appropriate bucket and cardinality budget?
+9. Do tags have finite value sets and contain no sensitive data?
+10. Do tests use fixed numeric data and verify the main statistics?
 
-## Kết luận
+## Conclusion
 
-DistributionSummary phù hợp để đo phân phối của các đại lượng số không phải thời lượng như kích thước payload, số phần tử mỗi batch và lượng công việc mỗi lượt. Count cho biết số quan sát, totalAmount là tổng các giá trị đã ghi, mean là giá trị trung bình và max là giá trị lớn nhất trong cửa sổ thống kê hiện tại.
+DistributionSummary is well suited for measuring the distribution of non-duration numeric quantities such as payload size, item count per batch, and work per run. Count shows the number of observations, totalAmount is the sum of recorded values, mean is the average value, and max is the largest value in the current statistics window.
 
-Hãy định nghĩa rõ một lần record đại diện cho điều gì, thống nhất đơn vị và base unit, rồi chọn histogram hoặc percentile khi cần hiểu phân phối sâu hơn. Kết hợp DistributionSummary với Counter, Gauge và Timer giúp quan sát được cả số lượt, trạng thái, kích thước công việc và thời gian xử lý mà vẫn giữ ngữ nghĩa từng metric rõ ràng.
+Define clearly what each `record` call represents, keep recorded units and base units consistent, and choose histograms or percentiles when deeper distribution insight is needed. Combining DistributionSummary with Counter, Gauge, and Timer lets you observe execution counts, state, work size, and processing time while keeping each metric's semantics clear.

@@ -1,56 +1,56 @@
-# Ý nghĩa của histogram, bucket và phân vị p50, p95 hoặc p99
+# Meaning of Histograms, Buckets, and p50, p95, or p99 Percentiles
 
-Khi đo thời gian xử lý bằng Micrometer `Timer` hoặc đo một đại lượng số bằng `DistributionSummary`, giá trị trung bình thường chưa đủ để hiểu trải nghiệm thực tế. Một dịch vụ có thể xử lý phần lớn request rất nhanh nhưng vẫn có một nhóm nhỏ request chậm bất thường. Histogram và percentile giúp mô tả phân bố của các lần đo, từ đó trả lời những câu hỏi như: 50% request hoàn tất trong bao lâu, 95% request có độ trễ thấp hơn ngưỡng nào, hay 1% request chậm nhất đang mất bao nhiêu thời gian.
+When measuring processing time with a Micrometer `Timer` or measuring a numeric quantity with a `DistributionSummary`, the average value is usually not enough to understand the real-world experience. A service may handle most requests very quickly yet still have a small group of unusually slow requests. Histograms and percentiles describe the distribution of measurements, answering questions such as: how fast do 50% of requests complete, below what threshold do 95% of requests fall, or how much time does the slowest 1% of requests take.
 
-Ba khái niệm cần phân biệt:
+Three concepts need to be distinguished:
 
-- **Histogram** lưu số lượng quan sát rơi vào các khoảng giá trị.
-- **Bucket** là một khoảng hoặc ranh giới dùng để gom các quan sát trong histogram.
-- **Percentile** là một phân vị của phân bố, chẳng hạn p50, p95 hoặc p99.
+- **Histogram**: stores the number of observations falling into value intervals.
+- **Bucket**: an interval or boundary used to group observations in a histogram.
+- **Percentile**: a quantile of the distribution, such as p50, p95, or p99.
 
-Micrometer có thể xuất histogram để backend tính percentile trên dữ liệu đã tổng hợp, hoặc tính percentile ở phía ứng dụng rồi xuất giá trị percentile. Hai cách này có đặc điểm khác nhau, đặc biệt khi cần tổng hợp metrics từ nhiều instance.
+Micrometer can export a histogram so the backend calculates percentiles on aggregated data, or calculate percentiles on the application side and export the percentile values. These two approaches have different characteristics, especially when aggregating metrics across multiple instances.
 
-## 1. Vì sao cần nhìn vào phân bố?
+## 1. Why look at distributions?
 
-Giả sử một dịch vụ xử lý 100 request. Có 95 request hoàn tất trong khoảng 100 ms, nhưng 5 request còn lại mất 2 giây. Trung bình của cả nhóm là:
+Suppose a service processes 100 requests. 95 requests complete in about 100 ms, while the remaining 5 requests take 2 seconds. The average of the whole group is:
 
 $$
-rac{95 	imes 100 + 5 	imes 2000}{100} = 195 	ext{ ms}
+\frac{95 \times 100 + 5 \times 2000}{100} = 195 \text{ ms}
 $$
 
-Con số trung bình 195 ms không cho biết phần lớn request chỉ mất 100 ms, cũng không cho biết 5 request bị chậm tới 2 giây. Khi chỉ nhìn trung bình, nhóm request chậm có thể bị che khuất.
+The average of 195 ms neither shows that most requests only take 100 ms nor reveals that 5 requests were as slow as 2 seconds. Looking only at the average can hide the slow group of requests.
 
-Percentile giúp diễn giải rõ hơn:
+Percentiles provide a clearer interpretation:
 
-- p50 cho biết giá trị ở vị trí giữa của phân bố.
-- p95 cho biết khoảng 95% quan sát có giá trị nhỏ hơn hoặc bằng ngưỡng đó.
-- p99 cho biết khoảng 99% quan sát có giá trị nhỏ hơn hoặc bằng ngưỡng đó.
+- p50 indicates the value at the middle of the distribution.
+- p95 indicates that roughly 95% of observations have a value less than or equal to that threshold.
+- p99 indicates that roughly 99% of observations have a value less than or equal to that threshold.
 
-Các phân vị cao như p95 và p99 thường được dùng để theo dõi tail latency, tức độ trễ ở phần đuôi chậm của phân bố.
+High percentiles such as p95 and p99 are commonly used to monitor tail latency—the latency at the slow tail of the distribution.
 
-## 2. Histogram và bucket hoạt động như thế nào?
+## 2. How do histograms and buckets work?
 
-Histogram chia miền giá trị thành các bucket. Mỗi quan sát được ghi nhận vào bucket tương ứng với ranh giới của nó. Histogram không cần lưu toàn bộ từng giá trị riêng lẻ; nó duy trì số lượng quan sát theo các khoảng đã định.
+A histogram divides the value range into buckets. Each observation is recorded into the bucket corresponding to its boundary. A histogram does not need to store every individual value; it maintains observation counts across predefined intervals.
 
-Ví dụ, histogram đo thời gian request với các ranh giới 100 ms, 300 ms, 500 ms và 1 giây:
+For example, a histogram measuring request duration with boundaries at 100 ms, 300 ms, 500 ms, and 1 second:
 
-| Bucket (ranh giới trên) | Số quan sát trong khoảng riêng | Ý nghĩa |
+| Bucket (upper bound) | Observations in individual interval | Meaning |
 |---|---:|---|
-| đến 100 ms | 60 | 60 request không quá 100 ms |
-| trên 100 đến 300 ms | 25 | 25 request nằm trong khoảng này |
-| trên 300 đến 500 ms | 10 | 10 request nằm trong khoảng này |
-| trên 500 ms đến 1 giây | 4 | 4 request nằm trong khoảng này |
-| trên 1 giây | 1 | 1 request vượt 1 giây |
+| up to 100 ms | 60 | 60 requests took no more than 100 ms |
+| over 100 to 300 ms | 25 | 25 requests fell in this range |
+| over 300 to 500 ms | 10 | 10 requests fell in this range |
+| over 500 ms to 1 second | 4 | 4 requests fell in this range |
+| over 1 second | 1 | 1 request exceeded 1 second |
 
-Có 100 quan sát. Nếu cần tính tỷ lệ request không quá 300 ms, cộng hai bucket đầu: 60 + 25 = 85 request, tương đương 85%.
+There are 100 observations. To calculate the ratio of requests taking no more than 300 ms, add the first two buckets: 60 + 25 = 85 requests, equivalent to 85%.
 
-### Bucket tích lũy trong Prometheus
+### Cumulative buckets in Prometheus
 
-Prometheus dùng histogram bucket có giá trị tích lũy. Nhãn `le` (less than or equal) biểu thị ranh giới trên; bucket `le="0.3"` chứa tất cả quan sát có giá trị nhỏ hơn hoặc bằng 0,3 giây, kể cả những quan sát thuộc bucket nhỏ hơn.
+Prometheus uses histogram buckets with cumulative values. The `le` (less than or equal) label represents the upper bound; the `le="0.3"` bucket contains all observations with a value less than or equal to 0.3 seconds, including observations belonging to smaller buckets.
 
-Từ ví dụ trên, số bucket tích lũy được biểu diễn như sau:
+From the example above, the cumulative bucket counts are represented as follows:
 
-| Bucket Prometheus | Số quan sát tích lũy |
+| Prometheus Bucket | Cumulative observations |
 |---|---:|
 | `le="0.1"` | 60 |
 | `le="0.3"` | 85 |
@@ -58,75 +58,75 @@ Từ ví dụ trên, số bucket tích lũy được biểu diễn như sau:
 | `le="1.0"` | 99 |
 | `le="+Inf"` | 100 |
 
-Bucket `+Inf` chứa toàn bộ quan sát và bằng tổng số mẫu. Với Prometheus, các chuỗi thường có hậu tố `_bucket`, ví dụ `http_server_requests_seconds_bucket`.
+The `+Inf` bucket contains all observations and equals the total sample count. In Prometheus, series typically have the `_bucket` suffix, for example `http_server_requests_seconds_bucket`.
 
-Không cộng các bucket tích lũy với nhau để tính tổng vì một quan sát trong bucket nhỏ cũng đã được tính vào mọi bucket có ranh giới lớn hơn. Muốn lấy số quan sát nằm riêng giữa hai ranh giới, lấy hiệu của hai bucket tích lũy liên tiếp.
+Do not sum cumulative buckets together to get a total, because an observation in a smaller bucket has already been counted in every bucket with a larger boundary. To get the number of observations strictly between two boundaries, subtract the two consecutive cumulative buckets.
 
-## 3. p50, p95 và p99 có ý nghĩa gì?
+## 3. What do p50, p95, and p99 mean?
 
-Percentile là giá trị mà một tỷ lệ phần trăm quan sát không vượt quá. Với độ trễ request:
+A percentile is a value that a given percentage of observations do not exceed. For request latency:
 
-- **p50 (median):** khoảng một nửa request có độ trễ không vượt quá p50; một nửa còn lại có thể chậm hơn.
-- **p95:** khoảng 95% request có độ trễ không vượt quá p95; 5% còn lại nằm ở phần đuôi chậm hơn.
-- **p99:** khoảng 99% request có độ trễ không vượt quá p99; 1% còn lại chậm hơn.
+- **p50 (median):** roughly half of requests have latency not exceeding p50; the other half may be slower.
+- **p95:** roughly 95% of requests have latency not exceeding p95; the remaining 5% lie in the slower tail.
+- **p99:** roughly 99% of requests have latency not exceeding p99; the remaining 1% are slower.
 
-Ví dụ dashboard hiển thị:
+For example, a dashboard displays:
 
-| Phân vị | Độ trễ |
+| Percentile | Latency |
 |---|---:|
 | p50 | 80 ms |
 | p95 | 240 ms |
 | p99 | 900 ms |
 
-Có thể diễn giải: request điển hình có độ trễ khoảng 80 ms; 95% request hoàn tất trong khoảng 240 ms; 1% request chậm nhất có độ trễ từ khoảng 900 ms trở lên.
+This can be interpreted as: a typical request has a latency of about 80 ms; 95% of requests complete within about 240 ms; the slowest 1% of requests have latency from roughly 900 ms upward.
 
-p99 cao hơn nhiều so với p95 cho thấy phần đuôi phân bố có thể có một nhóm request chậm đáng kể. Đây là dấu hiệu nên điều tra thêm bằng trace, log và các metrics thành phần như database, pool kết nối hoặc dịch vụ phụ thuộc.
+A p99 much higher than p95 indicates that the distribution tail may contain a significantly slower group of requests. This is a signal to investigate further using traces, logs, and component metrics such as databases, connection pools, or downstream dependencies.
 
-Percentile là giá trị ước lượng từ tập quan sát và cách tính cụ thể. Khi dùng histogram, độ chính xác phụ thuộc vào vị trí bucket và thuật toán nội suy giữa các ranh giới. Không nên diễn giải p95 là thời gian tối đa hoặc bảo đảm mọi request đều hoàn tất trong thời gian đó.
+Percentiles are estimated values derived from a set of observations and a specific calculation method. When using histograms, accuracy depends on bucket placement and the interpolation algorithm between boundaries. Do not interpret p95 as the maximum duration or a guarantee that every request completes within that time.
 
-## 4. Histogram giúp ước lượng percentile ra sao?
+## 4. How do histograms help estimate percentiles?
 
-Histogram cung cấp số lượng quan sát theo các bucket. Backend dùng phân bố bucket để ước lượng vị trí percentile.
+A histogram provides observation counts across buckets. The backend uses the bucket distribution to estimate percentile positions.
 
-Giả sử có 100 request và p95 cần tìm. p95 nằm quanh quan sát thứ 95 khi sắp xếp độ trễ tăng dần. Từ bảng bucket tích lũy:
+Suppose there are 100 requests and p95 needs to be found. p95 lies around the 95th observation when latencies are sorted in ascending order. From the cumulative bucket table:
 
-- Đến 300 ms có 85 request.
-- Đến 500 ms có 95 request.
-- Đến 1 giây có 99 request.
+- Up to 300 ms, there are 85 requests.
+- Up to 500 ms, there are 95 requests.
+- Up to 1 second, there are 99 requests.
 
-Vì quan sát thứ 95 nằm trong hoặc tại ranh giới bucket 500 ms, p95 được ước lượng gần 500 ms. Nếu bucket rộng, kết quả có thể kém chính xác hơn. Nếu bucket được đặt dày hơn quanh vùng quan tâm, khả năng phân giải percentile trong vùng đó tốt hơn, nhưng số bucket và lượng dữ liệu export cũng tăng.
+Because the 95th observation lies within or at the 500 ms bucket boundary, p95 is estimated near 500 ms. If buckets are wide, the result can be less accurate. If buckets are placed more densely around the region of interest, percentile resolution in that region is better, though the number of buckets and exported data volume also increase.
 
-Histogram không giữ lại chính xác từng thời lượng đã đo. Nó giữ thông tin tổng hợp theo bucket, vì vậy percentile từ histogram thường là giá trị xấp xỉ.
+A histogram does not retain each exact measured duration. It keeps aggregated counts by bucket, so percentiles derived from a histogram are typically approximate values.
 
-## 5. Hai cách xuất percentile trong Micrometer
+## 5. Two ways to publish percentiles in Micrometer
 
-Micrometer hỗ trợ hai hướng chính để xuất thông tin percentile:
+Micrometer supports two main approaches to publishing percentile information:
 
-| Cách | API cấu hình | Nơi tính percentile | Có thể tổng hợp giữa instance? |
+| Approach | Configuration API | Where percentiles are calculated | Aggregable across instances? |
 |---|---|---|---|
-| Percentile phía ứng dụng | `publishPercentiles(0.5, 0.95, 0.99)` | Trong tiến trình ứng dụng | Không thể tổng hợp chính xác các giá trị percentile riêng lẻ |
-| Histogram phía ứng dụng, tính ở backend | `publishPercentileHistogram()` | Backend truy vấn histogram | Có, nếu các bucket tương thích |
+| Client-side percentiles | `publishPercentiles(0.5, 0.95, 0.99)` | Inside the application process | Individual percentile values cannot be accurately aggregated |
+| Client-side histogram, backend calculation | `publishPercentileHistogram()` | Backend querying the histogram | Yes, if buckets are compatible |
 
-### Percentile phía ứng dụng
+### Client-side percentiles
 
-Khi dùng `publishPercentiles(...)`, Micrometer tính các phân vị trong từng instance và xuất các giá trị percentile tương ứng. Cách này thuận tiện khi chỉ quan sát một instance hoặc cần percentile cục bộ.
+When using `publishPercentiles(...)`, Micrometer computes quantiles inside each instance and exports the corresponding percentile values. This is convenient when observing a single instance or when local percentiles are needed.
 
-Tuy nhiên, percentile của các instance không thể cộng hoặc lấy trung bình để tạo percentile toàn hệ thống. Ví dụ:
+However, percentiles from individual instances cannot be summed or averaged to produce a system-wide percentile. For example:
 
-- Instance A có p95 = 100 ms.
-- Instance B có p95 = 900 ms.
+- Instance A has p95 = 100 ms.
+- Instance B has p95 = 900 ms.
 
-Trung bình hai giá trị là 500 ms, nhưng 500 ms không phải p95 của toàn bộ request từ A và B. Muốn tính percentile toàn hệ thống, cần dữ liệu phân bố có thể tổng hợp, chẳng hạn histogram bucket.
+The average of the two values is 500 ms, but 500 ms is not the p95 of all requests across A and B. Calculating a system-wide percentile requires aggregable distribution data, such as histogram buckets.
 
-### Histogram phía ứng dụng
+### Client-side histogram
 
-Khi dùng `publishPercentileHistogram()`, Micrometer xuất các bucket phù hợp với registry/backend. Backend có thể tổng hợp số đếm bucket từ nhiều instance rồi tính percentile trên phân bố chung.
+When using `publishPercentileHistogram()`, Micrometer exports buckets suitable for the registry/backend. The backend can sum bucket counts from multiple instances and then compute percentiles over the combined distribution.
 
-Cách này phù hợp khi cần dashboard p95/p99 ở cấp service, cluster hoặc region. Cần bảo đảm các instance sử dụng cùng quy ước bucket để phép tổng hợp có ý nghĩa.
+This approach is suitable when p95/p99 dashboards are needed at the service, cluster, or region level. Ensure all instances use the same bucket conventions so aggregation is meaningful.
 
-## 6. Cấu hình Timer để xuất histogram và percentile
+## 6. Configuring a Timer to publish histograms and percentiles
 
-Ví dụ dùng Timer cho độ trễ xử lý request:
+Example using a Timer for request processing latency:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -160,18 +160,18 @@ public class HttpRequestMetrics {
 }
 ```
 
-Các cấu hình có ý nghĩa:
+Configuration options explained:
 
-- `publishPercentileHistogram()`: bật histogram bucket để backend tính percentile.
-- `publishPercentiles(...)`: yêu cầu Micrometer tính và xuất các percentile ở phía ứng dụng.
-- `serviceLevelObjectives(...)`: thêm các ranh giới bucket cụ thể gắn với ngưỡng dịch vụ cần theo dõi.
-- `minimumExpectedValue(...)` và `maximumExpectedValue(...)`: giới hạn miền giá trị histogram phù hợp với đặc tính thao tác và chi phí lưu trữ.
+- `publishPercentileHistogram()`: enables histogram buckets so the backend can compute percentiles.
+- `publishPercentiles(...)`: instructs Micrometer to compute and export percentiles on the application side.
+- `serviceLevelObjectives(...)`: adds specific bucket boundaries tied to monitored service thresholds.
+- `minimumExpectedValue(...)` and `maximumExpectedValue(...)`: bound the histogram value range to match operation characteristics and storage cost.
 
-Không nhất thiết phải bật đồng thời histogram và percentile phía ứng dụng. Nếu cần percentile tổng hợp giữa nhiều instance, histogram thường là lựa chọn phù hợp. Nếu chỉ cần percentile cục bộ, có thể cân nhắc `publishPercentiles(...)`. SLO bucket có ích khi muốn đo tỷ lệ request đạt một ngưỡng cụ thể.
+You do not necessarily have to enable both histograms and client-side percentiles at the same time. If aggregated percentiles across multiple instances are needed, a histogram is usually the right choice. If only local percentiles are needed, consider `publishPercentiles(...)`. SLO buckets are useful when measuring the ratio of requests meeting a specific threshold.
 
-### Cấu hình qua Spring Boot
+### Configuration via Spring Boot
 
-Với Spring Boot Actuator và Micrometer, có thể cấu hình phân phối theo tên meter trong `application.yml`:
+With Spring Boot Actuator and Micrometer, distributions can be configured by meter name in `application.yml`:
 
 ```yaml
 management:
@@ -185,13 +185,13 @@ management:
         http.server.requests: 100ms, 300ms, 500ms, 1s
 ```
 
-Tên meter cần khớp với meter được ứng dụng hoặc instrumentation tự động đăng ký. Với HTTP server metrics mặc định, `http.server.requests` thường là tên meter trong Micrometer trước khi registry chuyển đổi sang quy ước tên của backend.
+The meter name must match the meter registered by the application or auto-instrumentation. For default HTTP server metrics, `http.server.requests` is typically the Micrometer meter name before the registry converts it to the backend's naming convention.
 
-Cấu hình histogram và percentile có thể làm tăng số chuỗi thời gian. Chỉ bật cho các meter thực sự cần phân tích phân bố.
+Configuring histograms and percentiles can increase the number of time series. Enable them only for meters that genuinely require distribution analysis.
 
-## 7. Cấu hình DistributionSummary
+## 7. Configuring DistributionSummary
 
-Histogram và percentile cũng hữu ích với các đại lượng không phải thời gian, chẳng hạn kích thước payload hoặc số bản ghi trong một batch.
+Histograms and percentiles are also useful for non-time quantities, such as payload size or the number of records in a batch.
 
 ```java
 import io.micrometer.core.instrument.DistributionSummary;
@@ -223,15 +223,15 @@ public class PayloadMetrics {
 }
 ```
 
-Ở đây, p95 của `message.payload.size` biểu thị kích thước mà 95% payload được ghi nhận không vượt quá. Với Timer, đơn vị là thời gian; với DistributionSummary, đơn vị phụ thuộc đại lượng ứng dụng ghi nhận.
+Here, the p95 of `message.payload.size` represents the size that 95% of recorded payloads do not exceed. For `Timer`, the unit is time; for `DistributionSummary`, the unit depends on the quantity recorded by the application.
 
-Nên chọn đơn vị nhất quán, đặt `baseUnit` phù hợp và ghi rõ ý nghĩa của mẫu. Không trộn byte với kilobyte hoặc số phần tử với dung lượng trong cùng một metric.
+Choose a consistent unit, set an appropriate `baseUnit`, and clearly document what each sample represents. Do not mix bytes with kilobytes or item counts with storage size within the same metric.
 
-## 8. Tính p95/p99 từ histogram bằng PromQL
+## 8. Computing p95/p99 from histograms using PromQL
 
-Với Prometheus classic histogram, mỗi bucket được xuất thành series có hậu tố `_bucket` và nhãn `le`. Hàm `histogram_quantile` ước lượng percentile từ các bucket.
+With Prometheus classic histograms, each bucket is exported as a series with the `_bucket` suffix and the `le` label. The `histogram_quantile` function estimates percentiles from these buckets.
 
-Ví dụ tính p95 độ trễ trên toàn bộ instance của một service:
+Example computing latency p95 across all instances of a service:
 
 ```promql
 histogram_quantile(
@@ -242,13 +242,13 @@ histogram_quantile(
 )
 ```
 
-Ý nghĩa:
+Meaning:
 
-1. `rate(...[5m])` tính tốc độ tăng số quan sát trong từng bucket trên cửa sổ 5 phút.
-2. `sum by (le)(...)` cộng bucket tương ứng từ các instance, giữ lại nhãn ranh giới `le`.
-3. `histogram_quantile(0.95, ...)` ước lượng p95 từ histogram đã tổng hợp.
+1. `rate(...[5m])` calculates the rate of increase of observations in each bucket over a 5-minute window.
+2. `sum by (le)(...)` sums corresponding buckets across instances while preserving the `le` boundary label.
+3. `histogram_quantile(0.95, ...)` estimates p95 from the aggregated histogram.
 
-Nếu muốn giữ phân tách theo service, nhóm theo cả `service` và `le`:
+To keep a breakdown by service, group by both `service` and `le`:
 
 ```promql
 histogram_quantile(
@@ -259,15 +259,15 @@ histogram_quantile(
 )
 ```
 
-Để tính p50 hoặc p99, thay tham số percentile lần lượt bằng `0.50` hoặc `0.99`.
+To calculate p50 or p99, change the percentile argument to `0.50` or `0.99`, respectively.
 
-Không nên tính p95 toàn hệ thống bằng cách lấy trung bình p95 của từng instance. Hãy cộng các bucket trước rồi mới gọi `histogram_quantile`. Cách làm này giữ được phân bố tổng hợp của các quan sát.
+Do not compute system-wide p95 by averaging per-instance p95 values. Sum the buckets first and then call `histogram_quantile`. This preserves the combined distribution of observations.
 
-Tên metric cụ thể phụ thuộc naming convention của Prometheus registry và meter đang dùng. Hãy kiểm tra endpoint metrics để xác nhận đúng tên series, tag và đơn vị trước khi lưu truy vấn vào dashboard.
+The exact metric name depends on the Prometheus registry naming convention and the meter in use. Inspect the metrics endpoint to confirm exact series names, tags, and units before saving queries to a dashboard.
 
-## 9. Đo tỷ lệ đáp ứng SLO bằng bucket
+## 9. Measuring SLO compliance ratio using buckets
 
-Histogram có thể được cấu hình thêm bucket tại các ngưỡng SLO. Ví dụ, yêu cầu 95% request hoàn tất trong 300 ms. Với bucket `le="0.3"`, Prometheus có thể tính tỷ lệ request không quá 300 ms:
+A histogram can be configured with additional buckets at SLO thresholds. For example, requiring 95% of requests to complete within 300 ms. With the `le="0.3"` bucket, Prometheus can calculate the ratio of requests taking no more than 300 ms:
 
 ```promql
 sum(
@@ -279,9 +279,9 @@ sum(
 )
 ```
 
-Kết quả là tỷ lệ quan sát trong 5 phút có thời lượng nhỏ hơn hoặc bằng 300 ms. Nhân với 100 để biểu diễn phần trăm.
+The result is the fraction of observations within the 5-minute window having a duration less than or equal to 300 ms. Multiply by 100 to express it as a percentage.
 
-Nếu cần phân tách theo service, thêm `by (service)` ở cả tử số và mẫu số:
+To break down by service, add `by (service)` to both the numerator and denominator:
 
 ```promql
 sum by (service) (
@@ -293,27 +293,27 @@ sum by (service) (
 )
 ```
 
-SLO bucket cho phép đo trực tiếp tỷ lệ đáp ứng một ranh giới đã định. Nó thường dễ diễn giải hơn việc chỉ nhìn p95: một SLO có thể quy định rõ tỷ lệ request phải nằm dưới một ngưỡng độ trễ trong một cửa sổ thời gian.
+SLO buckets allow direct measurement of the compliance rate against a defined boundary. This is often easier to interpret than looking at p95 alone: an SLO can explicitly specify the percentage of requests that must stay below a latency threshold over a time window.
 
-## 10. Chọn bucket và đánh đổi độ chính xác với chi phí
+## 10. Choosing buckets and balancing accuracy vs. cost
 
-Số lượng và vị trí bucket ảnh hưởng đến độ chính xác của percentile cũng như chi phí metrics.
+Bucket count and placement affect both percentile accuracy and metrics cost.
 
-- **Bucket quá rộng:** percentile được ước lượng kém chính xác trong vùng có nhiều quan sát.
-- **Bucket quá dày:** tăng số chuỗi thời gian, bộ nhớ, lưu lượng scrape và chi phí truy vấn.
-- **Bucket không bao phủ vùng quan tâm:** khó ước lượng các percentile ở phần đuôi hoặc phân tích ngưỡng SLO.
-- **Bucket không thống nhất giữa instance:** khó tổng hợp histogram nếu các instance không xuất cùng ranh giới.
-- **Giới hạn min/max không phù hợp:** các giá trị ngoài miền cấu hình có thể không được phân giải như mong muốn trong histogram.
+- **Buckets too wide:** percentiles are estimated less accurately in regions with many observations.
+- **Buckets too dense:** increases time series count, memory, scrape traffic, and query cost.
+- **Buckets not covering the region of interest:** makes tail percentiles or SLO threshold analysis difficult to estimate.
+- **Inconsistent buckets across instances:** makes histogram aggregation difficult if instances do not export the same boundaries.
+- **Inappropriate min/max bounds:** values outside the configured range may not have the desired resolution in the histogram.
 
-Hãy đặt bucket tập trung quanh vùng độ trễ hoặc giá trị có ý nghĩa vận hành. Với API cần p95 ở 300 ms, cần có bucket tại hoặc gần 300 ms. Với thao tác batch có thể kéo dài hàng phút, cần bucket ở miền thời gian dài hơn thay vì chỉ dùng các bucket nhỏ dành cho HTTP request.
+Place buckets around operationally meaningful latencies or values. For an API needing p95 at 300 ms, there should be a bucket at or near 300 ms. For batch operations that can take minutes, buckets in a longer time range are needed rather than only small buckets meant for HTTP requests.
 
-Micrometer có thể tạo các bucket histogram theo miền giá trị và cấu hình của meter. Việc thêm SLO bucket giúp cố định các ranh giới có ý nghĩa nghiệp vụ. Nên xem số lượng chuỗi thời gian sau khi bật histogram, nhất là khi meter có nhiều tag.
+Micrometer can generate histogram buckets based on value range and meter configuration. Adding SLO buckets anchors business-meaningful boundaries. Inspect the time series count after enabling histograms, especially when the meter has multiple tags.
 
-## 11. Cửa sổ thời gian và ý nghĩa của percentile
+## 11. Time windows and the meaning of percentiles
 
-Percentile không nhất thiết đại diện cho toàn bộ lịch sử từ khi ứng dụng khởi động. Với percentile tính ở phía ứng dụng, Micrometer sử dụng cấu trúc thống kê theo cửa sổ thời gian; kết quả phụ thuộc cấu hình expiry và buffer length của distribution statistics.
+Percentiles do not necessarily represent the entire history since application startup. For client-side percentiles, Micrometer uses a time-windowed statistical structure; results depend on the distribution statistics expiry and buffer length configuration.
 
-Với histogram lưu tại backend, cửa sổ được xác định bởi truy vấn. Ví dụ:
+For histograms stored on the backend, the window is determined by the query. For example:
 
 ```promql
 histogram_quantile(
@@ -324,59 +324,58 @@ histogram_quantile(
 )
 ```
 
-Truy vấn này phản ánh phân bố request trong khoảng thời gian 5 phút được tính từ rate. Nếu đổi thành `[1h]`, p95 mô tả xu hướng trên cửa sổ dài hơn và có thể ít nhạy với đột biến ngắn.
+This query reflects the request distribution over the 5-minute interval computed by `rate`. Changing it to `[1h]` makes p95 describe the trend over a longer window and be less sensitive to short spikes.
 
-Khi so sánh p95 giữa các dashboard hoặc báo cáo, cần dùng cùng cửa sổ thời gian và cùng cách tổng hợp. Nếu không, hai giá trị percentile có thể khác nhau do phạm vi quan sát chứ không phải do hệ thống thay đổi hiệu năng.
+When comparing p95 across dashboards or reports, use the same time window and aggregation method. Otherwise, two percentile values may differ due to observation scope rather than an actual performance change in the system.
 
-## 12. Cardinality và tác động của histogram
+## 12. Cardinality and histogram impact
 
-Mỗi bucket được export cho từng tổ hợp tên metric và tag. Nếu một Timer có 10 tag combinations và histogram xuất 20 bucket, số chuỗi thời gian tăng đáng kể so với chỉ xuất count và total time. Thêm percentile phía ứng dụng cũng tạo thêm series cho mỗi percentile được bật.
+Every bucket is exported for each combination of metric name and tags. If a Timer has 10 tag combinations and the histogram exports 20 buckets, the number of time series increases significantly compared to exporting only count and total time. Adding client-side percentiles also creates additional series for each enabled percentile.
 
-Để kiểm soát cardinality:
+To control cardinality:
 
-- Dùng tag có tập giá trị giới hạn như method, status group, service hoặc region.
-- Tránh request ID, user ID, URL đầy đủ có ID động và exception message.
-- Chỉ bật histogram cho các meter cần phân tích phân bố.
-- Chọn số bucket và SLO boundary theo câu hỏi vận hành.
-- Theo dõi số chuỗi thời gian trước và sau khi bật histogram.
-- Giữ quy ước tên, tag và bucket nhất quán giữa các instance.
+- Use tags with bounded value sets such as method, status group, service, or region.
+- Avoid request ID, user ID, full URLs with dynamic IDs, and exception messages.
+- Enable histograms only on meters that require distribution analysis.
+- Choose bucket counts and SLO boundaries based on operational questions.
+- Monitor time series counts before and after enabling histograms.
+- Keep naming, tag, and bucket conventions consistent across instances.
 
-Histogram là dữ liệu hữu ích nhưng không miễn phí. Thiết kế bucket và tag cần được cân nhắc cùng chi phí lưu trữ và truy vấn của backend.
+Histograms provide valuable data, but they are not free. Bucket and tag design should be weighed alongside backend storage and query costs.
 
-## 13. Những nhầm lẫn thường gặp
+## 13. Common misconceptions
 
-| Nhầm lẫn | Thực tế |
+| Misconception | Reality |
 |---|---|
-| p95 nghĩa là 95% request có đúng độ trễ p95 | Khoảng 95% quan sát không vượt quá giá trị p95 |
-| p99 là độ trễ tối đa | 1% quan sát có thể chậm hơn p99 |
-| Trung bình p95 của các instance là p95 toàn hệ thống | Cần tổng hợp histogram bucket rồi tính percentile |
-| Bucket `le="0.3"` chỉ chứa quan sát từ bucket trước đến 300 ms | Prometheus bucket là tích lũy, chứa mọi quan sát không quá 300 ms |
-| Histogram lưu lại mọi giá trị gốc | Histogram lưu số lượng theo bucket, không phải nhật ký từng quan sát |
-| Càng nhiều bucket càng tốt | Bucket nhiều làm tăng độ chính xác ở một số vùng nhưng cũng tăng cardinality và chi phí |
-| Percentile phía ứng dụng có thể cộng giữa instance | Percentile cục bộ không thể tổng hợp chính xác thành percentile toàn cục |
-| p95 không đổi nghĩa khi đổi cửa sổ thời gian | Cửa sổ 5 phút và 1 giờ có thể phản ánh hai phân bố rất khác nhau |
+| p95 means 95% of requests have latency equal to p95 | Roughly 95% of observations do not exceed the p95 value |
+| p99 is the maximum latency | 1% of observations can be slower than p99 |
+| Averaging per-instance p95 gives the system-wide p95 | Histogram buckets must be aggregated first, then percentiles calculated |
+| Bucket `le="0.3"` only holds observations from the previous bucket up to 300 ms | Prometheus buckets are cumulative, containing all observations not exceeding 300 ms |
+| Histograms store every original value | Histograms store counts per bucket, not a log of individual observations |
+| More buckets are always better | Many buckets improve accuracy in some regions but also increase cardinality and cost |
+| Client-side percentiles can be summed across instances | Local percentiles cannot be accurately aggregated into a global percentile |
+| p95 keeps the same meaning when changing the time window | A 5-minute window and a 1-hour window can reflect very different distributions |
 
-## 14. Checklist triển khai histogram và percentile
+## 14. Histogram and percentile implementation checklist
 
-- [ ] Xác định đại lượng cần phân tích là thời gian hay giá trị số.
-- [ ] Chọn Timer cho thời lượng và DistributionSummary cho đại lượng số khác.
-- [ ] Xác định p50, p95 hoặc p99 phục vụ câu hỏi vận hành nào.
-- [ ] Chọn percentile phía ứng dụng hay histogram tính ở backend.
-- [ ] Nếu cần tổng hợp nhiều instance, ưu tiên histogram bucket có thể cộng gộp.
-- [ ] Đặt SLO bucket tại các ngưỡng nghiệp vụ quan trọng.
-- [ ] Chọn min/max và bucket phù hợp với miền giá trị thực tế.
-- [ ] Xác nhận tên series và đơn vị sau khi registry export.
-- [ ] Dùng `histogram_quantile` trên bucket đã tổng hợp, không lấy trung bình percentile của instance.
-- [ ] Chọn cửa sổ thời gian nhất quán khi so sánh percentile.
-- [ ] Kiểm soát tag và số lượng bucket để hạn chế cardinality.
-- [ ] Kiểm tra dashboard và alert với dữ liệu đại diện trước khi dùng trong vận hành.
+- [ ] Identify whether the quantity to analyze is time or a numeric value.
+- [ ] Choose `Timer` for durations and `DistributionSummary` for other numeric quantities.
+- [ ] Determine which operational questions p50, p95, or p99 serve.
+- [ ] Choose between client-side percentiles and backend-computed histograms.
+- [ ] If aggregating across multiple instances is needed, prefer aggregable histogram buckets.
+- [ ] Set SLO buckets at important business thresholds.
+- [ ] Choose min/max and buckets suited to the actual value range.
+- [ ] Confirm series names and units after registry export.
+- [ ] Use `histogram_quantile` on aggregated buckets instead of averaging per-instance percentiles.
+- [ ] Use consistent time windows when comparing percentiles.
+- [ ] Control tags and bucket counts to limit cardinality.
+- [ ] Verify dashboards and alerts with representative data before operational use.
 
-Histogram, bucket và percentile giúp chuyển hàng loạt phép đo riêng lẻ thành thông tin phân bố có thể phân tích. p50 mô tả vùng giữa, p95 và p99 giúp nhìn phần đuôi chậm; bucket cung cấp dữ liệu để backend ước lượng các phân vị và tính tỷ lệ đáp ứng SLO. Khi cần tổng hợp nhiều instance, hãy xuất histogram và tính percentile sau khi cộng bucket. Chọn ranh giới bucket và tag có kiểm soát để cân bằng độ chính xác với chi phí vận hành.
+Histograms, buckets, and percentiles turn a stream of individual measurements into analyzable distribution information. p50 describes the middle region, while p95 and p99 reveal the slow tail; buckets provide the data backends need to estimate quantiles and calculate SLO compliance rates. When multi-instance aggregation is required, export histograms and compute percentiles after summing buckets. Choose bucket boundaries and tags deliberately to balance accuracy against operational cost.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html) — cách cấu hình percentile, histogram và SLO bucket.
-- [Micrometer Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html) — phân phối thời lượng, histogram và percentile cho Timer.
-- [Micrometer Distribution Summaries](https://docs.micrometer.io/micrometer/reference/concepts/distribution-summaries.html) — phân phối các giá trị số không phải thời lượng.
-- [Prometheus Histograms and Summaries](https://prometheus.io/docs/practices/histograms/) — cách đọc bucket, tính quantile và tổng hợp histogram giữa các instance.
-
+- [Micrometer Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html) — how to configure percentiles, histograms, and SLO buckets.
+- [Micrometer Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html) — duration distributions, histograms, and percentiles for Timers.
+- [Micrometer Distribution Summaries](https://docs.micrometer.io/micrometer/reference/concepts/distribution-summaries.html) — distributions of non-duration numeric values.
+- [Prometheus Histograms and Summaries](https://prometheus.io/docs/practices/histograms/) — how to read buckets, compute quantiles, and aggregate histograms across instances.

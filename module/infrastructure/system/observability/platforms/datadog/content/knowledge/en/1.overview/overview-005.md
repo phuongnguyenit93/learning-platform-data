@@ -1,479 +1,479 @@
-# Quan hệ giữa Agent, SDK, integration và nền tảng SaaS
+# Relationship Between Agent, SDK, Integrations, and the SaaS Platform
 
-Khi triển khai Datadog, câu hỏi “đã cài Datadog chưa?” thường chưa đủ rõ. Một hệ thống có thể đã cài Agent nhưng chưa thu traces ứng dụng; đã thêm SDK nhưng cấu hình sai nơi gửi; hoặc đã kết nối tài khoản cloud nhưng chưa có log của dịch vụ nghiệp vụ.
+When deploying Datadog, asking "is Datadog installed?" is usually not specific enough. A system may have the Agent installed without collecting application traces; have an SDK added but misconfigured where it sends data; or have a cloud account connected without business service logs.
 
-Để cấu hình và xử lý lỗi đúng, cần phân biệt bốn thành phần: **SDK tạo hoặc ghi nhận tín hiệu trong ứng dụng**, **Agent thu thập và chuyển tiếp tín hiệu trong môi trường chạy**, **integration kết nối với một công nghệ hoặc dịch vụ cụ thể**, còn **nền tảng SaaS tiếp nhận, xử lý và cung cấp khả năng phân tích**. Đây là các vai trò có liên hệ với nhau, không phải bốn tên gọi của cùng một phần mềm.
+To configure and troubleshoot accurately, four components must be distinguished: **the SDK creates or records signals inside the application**, **the Agent collects and forwards signals in the runtime environment**, **an integration connects to a specific technology or service**, and **the SaaS platform ingests, processes, and provides analytics**. These are interrelated roles, not four names for the same piece of software.
 
-Bài học này trình bày cách phối hợp bốn thành phần để quan sát hạ tầng và ứng dụng bằng metrics, logs và APM traces, đồng thời xác định nơi cấu hình tag, xử lý lỗi thu thập và kiểm soát lượng dữ liệu.
+This lesson explains how these four components work together to observe infrastructure and applications using metrics, logs, and APM traces, while identifying where to configure tags, troubleshoot collection failures, and control data volume.
 
-## 1. Bốn câu hỏi để nhận diện đúng thành phần
+## 1. Four questions to identify the right component
 
-Với bất kỳ đường dữ liệu nào, hãy hỏi:
+For any data path, ask:
 
-1. **Ai tạo hoặc ghi nhận dữ liệu?**
-2. **Ai đọc, nhận và chuyển tiếp dữ liệu?**
-3. **Ai hiểu cách lấy dữ liệu từ công nghệ nguồn?**
-4. **Ai xử lý, lưu và cho phép người dùng phân tích?**
+1. **Who generates or records the data?**
+2. **Who reads, receives, and forwards the data?**
+3. **Who knows how to extract data from the source technology?**
+4. **Who processes, stores, and lets users analyze it?**
 
-Các câu trả lời tương ứng thường là ứng dụng và SDK, Agent hoặc bộ thu thập, integration, và Datadog SaaS. Tuy nhiên, không phải mọi tuyến dữ liệu đều cần có cả bốn thành phần.
+The corresponding answers are typically the application and SDK, the Agent or collector, an integration, and Datadog SaaS. However, not every data pipeline requires all four components.
 
-| Thành phần | Vai trò chính | Vị trí thường gặp | Ví dụ về trách nhiệm |
+| Component | Primary role | Typical placement | Examples of responsibilities |
 |---|---|---|---|
-| SDK hoặc thư viện instrumentation | Ghi nhận hành vi ứng dụng và tạo dữ liệu theo cơ chế của thư viện | Trong tiến trình ứng dụng | Tạo span, ghi nhận phép đo nghiệp vụ, truyền ngữ cảnh trace |
-| Datadog Agent | Thu dữ liệu ở môi trường chạy và nhận telemetry theo cấu hình | Máy chủ, node hoặc mô hình triển khai phù hợp | Thu metrics host, đọc log được cấu hình, nhận traces từ ứng dụng |
-| Integration | Kết nối hoặc bổ sung hiểu biết về một công nghệ cụ thể | Có thể gắn với Agent, dịch vụ cloud hoặc nền tảng | Đọc tín hiệu PostgreSQL, kết nối tài khoản cloud, cung cấp nội dung quan sát liên quan |
-| Datadog SaaS | Tiếp nhận và cung cấp khả năng xử lý, phân tích, cảnh báo | Dịch vụ Datadog ngoài môi trường ứng dụng | Tìm logs, xem traces, xây dựng dashboard, đánh giá monitor |
+| SDK or instrumentation library | Records application behavior and generates data per library mechanisms | Inside the application process | Creates spans, records business measurements, propagates trace context |
+| Datadog Agent | Collects data in the runtime environment and receives telemetry per configuration | Host, node, or suitable deployment model | Collects host metrics, tails configured logs, receives traces from applications |
+| Integration | Connects or adds understanding of a specific technology | May attach to the Agent, cloud service, or platform | Reads PostgreSQL signals, connects cloud accounts, provides related observability content |
+| Datadog SaaS | Ingests and provides processing, analytics, and alerting | Datadog service outside the application environment | Searches logs, views traces, builds dashboards, evaluates monitors |
 
-Bảng này mô tả trách nhiệm, không khẳng định rằng mỗi thành phần luôn là một tiến trình riêng. Ví dụ, một integration chạy dưới Agent có thể được cấu hình và thực thi ngay trong môi trường của Agent.
+This table describes responsibilities; it does not assert that each component is always a separate process. For example, an integration running under the Agent can be configured and executed right inside the Agent's environment.
 
-## 2. SDK: đưa ý nghĩa ứng dụng vào dữ liệu
+## 2. SDK: bringing application meaning into data
 
-### 2.1. SDK làm việc gần mã ứng dụng
+### 2.1. The SDK works close to application code
 
-SDK là một bộ công cụ dành cho nhà phát triển. Trong quan sát ứng dụng, thuật ngữ này có thể chỉ thư viện tracing, thư viện ghi nhận metrics hoặc thư viện dành cho một nguồn dữ liệu cụ thể.
+An SDK is a developer toolkit. In application observability, this term can refer to a tracing library, a metrics recording library, or a library dedicated to a specific data source.
 
-Không nên hiểu rằng có một SDK duy nhất mà khi cài vào sẽ tự cung cấp mọi loại telemetry. Chức năng và cách cấu hình phụ thuộc ngôn ngữ, runtime và loại dữ liệu cần thu.
+Do not assume there is a single SDK that automatically provides every type of telemetry once installed. Capabilities and configuration depend on the language, runtime, and type of data to collect.
 
-Một thư viện tracing có thể:
+A tracing library can:
 
-- Ghi nhận một yêu cầu đi vào framework.
-- Tạo span cho cuộc gọi HTTP hoặc truy vấn cơ sở dữ liệu được hỗ trợ.
-- Cho phép tạo span thủ công quanh một thao tác nghiệp vụ.
-- Truyền hoặc nhận ngữ cảnh trace tại ranh giới giữa các thành phần.
+- Record an incoming request entering a framework.
+- Create spans for supported HTTP calls or database queries.
+- Allow creating manual spans around a business operation.
+- Inject or extract trace context at boundaries between components.
 
-Một thư viện metrics có thể ghi nhận số lần thanh toán thất bại hoặc thời gian xử lý một công việc. Logger của ứng dụng có thể phát logs dưới dạng văn bản hoặc JSON; việc đọc và chuyển logs ra ngoài thường là một phần cấu hình khác.
+A metrics library can record failed payment counts or job processing duration. An application logger can emit logs as text or JSON; reading and shipping those logs outward is usually a separate piece of configuration.
 
-### 2.2. SDK không thay ứng dụng quyết định ý nghĩa nghiệp vụ
+### 2.2. The SDK does not decide business meaning for the application
 
-Instrumentation tự động có thể phát hiện cuộc gọi HTTP hoặc SQL, nhưng không nhất thiết biết giao dịch đó là “đăng ký khóa học” hay “gia hạn gói dịch vụ”.
+Automatic instrumentation can detect HTTP or SQL calls, yet does not necessarily know whether a transaction is "course enrollment" or "subscription renewal."
 
-Ví dụ, ứng dụng có luồng:
+For example, an application has this flow:
 
 ```text
-Nhận yêu cầu đăng ký
-  -> Kiểm tra điều kiện học viên
-  -> Kiểm tra chỗ trống
-  -> Ghi đăng ký
-  -> Phát sự kiện
+Receive enrollment request
+  -> Check student eligibility
+  -> Check seat availability
+  -> Record enrollment
+  -> Emit event
 ```
 
-Tracing tự động có thể hiển thị các cuộc gọi dữ liệu và HTTP bên trong. Để người vận hành thấy ranh giới “kiểm tra điều kiện học viên”, nhà phát triển có thể cần bổ sung một span nghiệp vụ có tên ổn định, nếu thông tin đó có ích cho điều tra.
+Automatic tracing may show the underlying database and HTTP calls. For operators to see the "check student eligibility" boundary, developers may need to add a business span with a stable name if that information is useful for investigations.
 
-Tên span nên mô tả loại thao tác. Không dùng mã học viên hoặc mã đăng ký riêng lẻ làm tên thao tác, vì điều đó vừa làm dữ liệu khó nhóm vừa có thể đưa dữ liệu không cần thiết vào hệ thống quan sát.
+Span names should describe the operation type. Do not use individual student IDs or enrollment IDs as operation names, as that both makes data hard to group and may send unnecessary data into the observability system.
 
-### 2.3. SDK là một phần của ứng dụng đang chạy
+### 2.3. The SDK is part of the running application
 
-SDK dùng tài nguyên trong tiến trình, tương tác với vòng đời ứng dụng và cần được triển khai cùng phiên bản mã hoặc cấu hình phù hợp.
+An SDK consumes in-process resources, interacts with the application lifecycle, and must be deployed alongside matching code versions or configurations.
 
-Vì vậy:
+Therefore:
 
-- Cài gói thư viện chưa đủ; phải bảo đảm thư viện được khởi tạo đúng thời điểm và trong đúng tiến trình.
-- Cấu hình thư viện ở máy phát triển không tự xuất hiện trong môi trường production.
-- Thay đổi cấu hình có thể cần khởi động lại ứng dụng tùy cơ chế sử dụng.
-- Cần biết hành vi xuất dữ liệu khi ứng dụng dừng hoặc khi hàng đợi gửi dữ liệu đầy.
+- Installing the library package is not enough; ensure the library is initialized at the right time and in the right process.
+- Library settings on a developer machine do not automatically appear in production.
+- Configuration changes may require restarting the application depending on the mechanism used.
+- Know the export behavior when the application stops or when the export queue fills up.
 
-Một SDK không phải phần mềm “không có chi phí tài nguyên”. Mức tác động phải được đánh giá phù hợp với ứng dụng và tải thực tế.
+An SDK is not "zero-resource-cost" software. Its overhead must be evaluated appropriately for the application and real workload.
 
-## 3. Agent: đầu mối thu thập trong môi trường chạy
+## 3. Agent: the collection hub in the runtime environment
 
-### 3.1. Agent nhìn thấy môi trường mà SDK không bao quát hết
+### 3.1. The Agent sees the environment that the SDK does not fully cover
 
-Agent hoạt động gần tài nguyên cần quan sát. Nó có thể thu dữ liệu hệ thống, chạy các kiểm tra của integration, đọc nguồn log đã chỉ định và nhận telemetry từ ứng dụng khi được cấu hình.
+The Agent operates close to the resources being observed. It can collect system data, run integration checks, read designated log sources, and receive telemetry from applications when configured.
 
-Agent giúp trả lời những câu hỏi như:
+The Agent helps answer questions such as:
 
-- Máy hoặc node có đang chịu áp lực CPU hay bộ nhớ không?
-- Những container nào đang chạy trong phạm vi quan sát?
-- Log ở nguồn đã cấu hình có được đọc không?
-- Bộ thu thập có nhận dữ liệu ứng dụng và gửi ra ngoài thành công không?
+- Is the host or node under CPU or memory pressure?
+- Which containers are running within the observed scope?
+- Are logs at configured sources being read?
+- Is the collector receiving application data and shipping it out successfully?
 
-SDK nằm trong một dịch vụ cụ thể nên không tự thay thế góc nhìn này. Ngược lại, Agent không thể suy ra toàn bộ logic nghiệp vụ chỉ từ tài nguyên của máy chủ.
+An SDK lives inside a specific service and cannot replace this perspective on its own. Conversely, the Agent cannot infer full business logic solely from host resource metrics.
 
-### 3.2. Agent không tự hiểu mọi ứng dụng
+### 3.2. The Agent does not automatically understand every application
 
-Một máy chủ có Agent khỏe mạnh không đồng nghĩa rằng APM của ứng dụng đã hoạt động.
+A host with a healthy Agent does not mean application APM is already working.
 
-Để có traces theo tuyến ứng dụng gửi qua Agent, cần ít nhất các điều kiện phù hợp:
+To get traces along the application-to-Agent path, at least the appropriate conditions are required:
 
-1. Ứng dụng có instrumentation hoạt động.
-2. Thư viện tracing xuất được dữ liệu đến địa chỉ nhận đã cấu hình.
-3. Agent có thành phần nhận tương ứng hoạt động và có thể tiếp cận từ ứng dụng.
-4. Agent chuyển dữ liệu đến đúng đích tiếp nhận của Datadog.
-5. Dữ liệu được tìm bằng đúng ngữ cảnh và khoảng thời gian.
+1. The application has active instrumentation.
+2. The tracing library can export data to the configured receiver address.
+3. The Agent has the corresponding receiver active and reachable from the application.
+4. The Agent forwards data to the correct Datadog ingestion endpoint.
+5. Data is queried using the right context and time range.
 
-Nếu ứng dụng chạy trong container, “localhost” từ bên trong container không mặc định là node hoặc container Agent. Địa chỉ kết nối phải phù hợp với mô hình mạng thực tế.
+If the application runs inside a container, "localhost" from inside the container does not by default refer to the node or the Agent container. The connection address must match the actual networking topology.
 
-### 3.3. Agent cũng cần giới hạn và quyền truy cập
+### 3.3. The Agent also needs boundaries and access permissions
 
-Agent cần quyền vừa đủ để đọc những nguồn được cho phép. Chẳng hạn, thu log từ tệp yêu cầu đường dẫn đúng và quyền đọc phù hợp. Thu dữ liệu từ một dịch vụ cục bộ có thể cần thông tin xác thực hoặc quyền truy vấn riêng.
+The Agent needs just enough permissions to read authorized sources. For instance, collecting logs from files requires the right paths and read permissions. Collecting data from a local service may require separate credentials or query permissions.
 
-Mức quyền cần thiết phụ thuộc loại thu thập. Không nên cấp toàn bộ quyền quản trị chỉ để xử lý một lỗi đọc log.
+Required permission levels depend on the collection type. Do not grant full administrative privileges just to troubleshoot a log-reading error.
 
-Agent cũng cần tài nguyên để phân tích và gửi dữ liệu. Khi lượng log tăng đột biến, bộ thu thập có thể trở thành điểm chịu áp lực dù ứng dụng vẫn còn tài nguyên. Vì thế, nên theo dõi cả sức khỏe và giới hạn của đường thu thập.
+The Agent also needs resources to parse and send data. When log volume spikes, the collector can become a bottleneck even while the application still has headroom. Therefore, monitor the health and limits of the collection pipeline itself.
 
-## 4. Integration: kết nối theo công nghệ, không phải một tuyến cố định
+## 4. Integration: connecting by technology, not a single fixed route
 
-### 4.1. Integration gắn với Agent
+### 4.1. Agent-attached integrations
 
-Với một số công nghệ, integration hướng dẫn Agent lấy dữ liệu từ nguồn: truy cập một endpoint metrics, truy vấn trạng thái hoặc đọc thông tin qua cơ chế được công nghệ đó cung cấp.
+For some technologies, an integration instructs the Agent how to pull data from a source: hitting a metrics endpoint, querying status, or reading information via mechanisms provided by that technology.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
 PostgreSQL
-  -> cơ chế đọc tín hiệu được cấp quyền
-  -> integration chạy cùng Agent
-  -> dữ liệu quan sát gửi đến Datadog
+  -> authorized signal-reading mechanism
+  -> integration running with the Agent
+  -> observability data sent to Datadog
 ```
 
-Integration có thể cần:
+An integration may require:
 
-- Địa chỉ hoặc tên dịch vụ nguồn.
-- Thông tin xác thực có phạm vi phù hợp.
-- Tùy chọn về dữ liệu cần thu.
-- Tag để gắn tín hiệu với môi trường và chủ sở hữu.
+- Source service address or name.
+- Appropriately scoped credentials.
+- Options specifying which data to collect.
+- Tags tying signals to environment and owner.
 
-Đây là cấu hình cho việc quan sát dịch vụ nguồn. Nó khác với việc instrument mã ứng dụng đang gọi PostgreSQL.
+This is configuration for observing the source service. It differs from instrumenting application code that calls PostgreSQL.
 
-### 4.2. Integration với dịch vụ cloud
+### 4.2. Cloud service integrations
 
-Không phải integration nào cũng chạy qua một Agent trên máy chủ của người dùng. Một tích hợp cloud có thể sử dụng quyền đọc được cấp cho Datadog để lấy dữ liệu từ giao diện của nhà cung cấp, hoặc sử dụng một tuyến chuyển tiếp do kiến trúc triển khai quy định.
+Not every integration runs through an Agent on a user-managed host. A cloud integration may use read permissions granted to Datadog to fetch data from the provider's API, or use a forwarding path dictated by the deployment architecture.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
-Dịch vụ được quản lý
-  -> cơ chế giám sát của nhà cung cấp
-  -> tích hợp cloud
+Managed service
+  -> provider monitoring mechanism
+  -> cloud integration
   -> Datadog SaaS
 ```
 
-Trong tuyến này, người dùng không nhất thiết cài Agent vào máy chủ của dịch vụ được quản lý. Tuy nhiên, vẫn phải cấu hình kết nối, quyền truy cập và phạm vi tài nguyên đúng.
+On this route, users do not necessarily install an Agent on the managed service's hosts. However, connectivity, access permissions, and resource scope still must be configured accurately.
 
-### 4.3. Integration còn có thể cung cấp nội dung quan sát
+### 4.3. Integrations can also provide observability content
 
-Một integration có thể đi kèm ánh xạ dữ liệu, dashboard hoặc những cấu phần khác giúp sử dụng tín hiệu. Phạm vi cụ thể khác nhau giữa các integration.
+An integration may ship with data mappings, dashboards, or other components to help utilize signals. Exact scope varies across integrations.
 
-Không nên suy ra rằng:
+Do not infer that:
 
-- Bật một integration sẽ tự thu mọi metrics, logs và traces của công nghệ đó.
-- Có dashboard nghĩa là đã có dữ liệu.
-- Nhìn thấy tên tài nguyên nghĩa là đã quan sát đủ hiệu năng bên trong.
-- Tích hợp cloud có thể thay thế instrumentation của ứng dụng.
+- Enabling an integration automatically collects all metrics, logs, and traces for that technology.
+- Having a dashboard means data already exists.
+- Seeing resource names means internal performance is adequately observed.
+- Cloud integrations can replace application instrumentation.
 
-Dashboard chỉ có thể hiển thị những dữ liệu thực sự đi qua tuyến thu thập đã thiết lập.
+Dashboards can only display data that actually travels through the established collection path.
 
-## 5. Nền tảng SaaS: nơi dữ liệu được đưa vào bối cảnh vận hành
+## 5. SaaS platform: where data enters operational context
 
-SaaS là phần dịch vụ Datadog mà tổ chức sử dụng để làm việc với telemetry sau khi dữ liệu được tiếp nhận.
+SaaS is the part of the Datadog service an organization uses to work with telemetry once ingested.
 
-Các chức năng ở lớp này bao gồm tìm và phân tích dữ liệu, liên kết các tín hiệu có ngữ cảnh phù hợp, xây dựng dashboard và đánh giá điều kiện cảnh báo. Các khả năng cụ thể còn phụ thuộc sản phẩm được sử dụng và cấu hình của tổ chức.
+Functions at this layer include searching and analyzing data, linking signals with matching context, building dashboards, and evaluating alert conditions. Specific capabilities also depend on products licensed and organizational settings.
 
-SaaS không tự nhìn xuyên vào mạng riêng nếu chưa có tuyến lấy dữ liệu và quyền truy cập thích hợp. Nó cũng không thể khôi phục một trường thông tin mà ứng dụng chưa bao giờ phát ra.
+SaaS does not automatically see into private networks without an established ingestion path and appropriate access permissions. Nor can it recover a field of information the application never emitted.
 
-Ví dụ:
+For example:
 
-- Không thể tìm nội dung lỗi chi tiết nếu ứng dụng không ghi log đó và không có nguồn dữ liệu khác chứa thông tin tương đương.
-- Không thể phân tích một span chưa được tạo hoặc đã bị loại trước khi gửi.
-- Không thể phân nhóm theo phiên bản triển khai nếu dữ liệu liên quan không có ngữ cảnh phiên bản cần thiết.
+- Detailed error messages cannot be found if the application did not log them and no other source holds equivalent info.
+- A span that was never created or was dropped before sending cannot be analyzed.
+- Grouping by deployment version is impossible if the relevant data lacks the required version context.
 
-Do đó, chất lượng dashboard bắt đầu từ nguồn phát và tuyến thu thập, không chỉ từ cách sắp xếp biểu đồ.
+Therefore, dashboard quality begins at the emission source and collection pipeline, not just with how charts are arranged.
 
-## 6. Bốn đường dữ liệu thường gặp
+## 6. Four common data paths
 
 ```mermaid
 flowchart LR
-    APP[Ứng dụng và tracing SDK] -->|traces| AGENT[Datadog Agent]
-    HOST[Máy chủ hoặc node] -->|metrics hệ thống| AGENT
-    APPLOG[Log của ứng dụng] -->|nguồn log đã cấu hình| AGENT
-    DB[Cơ sở dữ liệu] -->|tín hiệu qua integration| AGENT
+    APP[Application and tracing SDK] -->|traces| AGENT[Datadog Agent]
+    HOST[Host or node] -->|system metrics| AGENT
+    APPLOG[Application logs] -->|configured log sources| AGENT
+    DB[Database] -->|signals via integration| AGENT
     AGENT -->|telemetry| SAAS[Datadog SaaS]
-    CLOUD[Dịch vụ cloud được quản lý] -->|tích hợp cloud| SAAS
-    SAAS --> USE[Điều tra, dashboard và cảnh báo]
+    CLOUD[Managed cloud service] -->|cloud integration| SAAS
+    SAAS --> USE[Investigation, dashboards, and alerts]
 ```
 
-Đây là một nhóm tuyến minh họa, không phải sơ đồ bắt buộc cho mọi môi trường. Một số nguồn sử dụng bộ thu thập hoặc cơ chế gửi khác phù hợp với nền tảng chạy.
+This is an illustrative set of routes, not a mandatory diagram for every environment. Some sources use other collectors or submission mechanisms suited to their runtime platform.
 
-### Tuyến A: metrics hạ tầng
+### Route A: infrastructure metrics
 
 ```text
-Tài nguyên máy hoặc node -> Agent -> Datadog SaaS
+Host or node resources -> Agent -> Datadog SaaS
 ```
 
-Không cần thêm SDK vào từng ứng dụng chỉ để thu một số tín hiệu cơ bản của máy chủ. Tuy vậy, các metrics nghiệp vụ như số đăng ký bị từ chối cần nguồn phát hiểu nghiệp vụ; Agent không tự suy ra chúng từ CPU.
+You do not need to add an SDK to every application just to collect basic host signals. However, business metrics like rejected enrollments require a source that understands business logic; the Agent cannot infer them from CPU.
 
-### Tuyến B: APM traces của ứng dụng
+### Route B: application APM traces
 
 ```text
-Yêu cầu -> ứng dụng có instrumentation -> Agent -> Datadog SaaS
+Request -> instrumented application -> Agent -> Datadog SaaS
 ```
 
-SDK ghi nhận thao tác và quan hệ span. Agent nhận và chuyển tiếp theo cấu hình. SaaS cung cấp nơi phân tích trace và liên hệ với những tín hiệu khác.
+The SDK records operations and span relationships. The Agent receives and forwards them per configuration. SaaS provides the plane to analyze traces and correlate them with other signals.
 
-Tuyến này cần kiểm tra cả cấu hình trong ứng dụng và cấu hình ngoài ứng dụng. Một phía hoạt động không chứng minh phía còn lại đã sẵn sàng.
+This route requires verifying both in-application and out-of-application configuration. One side working does not prove the other side is ready.
 
-### Tuyến C: logs ứng dụng
+### Route C: application logs
 
 ```text
-Ứng dụng ghi log -> nguồn log -> Agent hoặc tuyến chuyển tiếp -> Datadog SaaS
+Application writes logs -> log source -> Agent or forwarding path -> Datadog SaaS
 ```
 
-Việc ứng dụng có tracing SDK không mặc định khiến mọi log tự được thu. Ngược lại, có log trong SaaS không chứng minh APM đã hoạt động.
+Having a tracing SDK in the application does not automatically mean all logs are collected. Conversely, having logs in SaaS does not prove APM is working.
 
-Muốn liên kết logs với traces, cần đưa thông tin tương quan phù hợp vào log và giữ thông tin đó qua tuyến xử lý. Đây là một cấu hình bổ sung, không chỉ là đặt hai biểu đồ cạnh nhau.
+To link logs with traces, appropriate correlation information must be included in logs and preserved through the processing pipeline. That is an additional configuration, not merely placing two charts side by side.
 
-### Tuyến D: metrics của dịch vụ được quản lý
+### Route D: managed service metrics
 
 ```text
-Dịch vụ được quản lý -> tích hợp với nhà cung cấp -> Datadog SaaS
+Managed service -> provider integration -> Datadog SaaS
 ```
 
-Dữ liệu từ tuyến này trả lời câu hỏi về trạng thái dịch vụ phụ thuộc. Traces trong ứng dụng lại cho biết cuộc gọi đến dịch vụ đó đã diễn ra thế nào từ phía ứng dụng. Hai góc nhìn bổ sung cho nhau.
+Data from this route answers questions about dependent service state. Traces inside the application show how calls to that service behaved from the application's perspective. The two views complement each other.
 
-## 7. Phân biệt bằng một tình huống cụ thể
+## 7. Distinguishing components through a concrete scenario
 
-Một dịch vụ `enrollment-api` nhận yêu cầu đăng ký khóa học và truy vấn cơ sở dữ liệu. Người dùng phản ánh thời gian phản hồi tăng.
+An `enrollment-api` service receives course enrollment requests and queries a database. Users report increased response times.
 
-### Chỉ có Agent và metrics host
+### With only the Agent and host metrics
 
-Nhóm vận hành thấy CPU và bộ nhớ của máy. Nếu hai giá trị này bình thường, chưa thể kết luận ứng dụng không có vấn đề.
+The operations team sees host CPU and memory. If both look normal, they cannot conclude the application has no issues.
 
-Có thể ứng dụng đang chờ lấy kết nối cơ sở dữ liệu, gọi dịch vụ bên ngoài chậm hoặc giữ khóa trong tiến trình. Các hiện tượng này không nhất thiết làm CPU tăng rõ rệt.
+The application could be waiting to acquire a database connection, calling a slow external service, or holding an in-process lock. These phenomena do not necessarily raise CPU noticeably.
 
-### Có thêm integration của cơ sở dữ liệu
+### Adding the database integration
 
-Nhóm vận hành nhìn được một số trạng thái của cơ sở dữ liệu theo cấu hình integration. Điều này hỗ trợ đánh giá liệu dịch vụ dữ liệu có đang chịu áp lực.
+The operations team sees certain database states per the integration configuration. This helps assess whether the data service is under pressure.
 
-Tuy nhiên, metrics của cơ sở dữ liệu chưa tự xác định được yêu cầu HTTP nào bị ảnh hưởng, hoặc thời gian chờ xảy ra trước hay sau khi truy vấn thực sự bắt đầu.
+However, database metrics alone do not identify which HTTP requests are affected, or whether waiting occurred before or after the query actually started.
 
-### Có thêm tracing SDK trong ứng dụng
+### Adding the tracing SDK in the application
 
-Trace cho thấy đường đi của một yêu cầu được thu và bước nào chiếm thời gian. Nếu một span nghiệp vụ hoặc span truy vấn thể hiện rõ phần chậm, nhóm có thể khoanh vùng điều tra tốt hơn.
+Traces show the path of a collected request and which step took time. If a business span or query span clearly highlights the slow part, the team can narrow down the investigation better.
 
-Trace vẫn chịu giới hạn của instrumentation và dữ liệu được thu. Một khoảng trống trong trace có thể là thao tác chưa được instrument, không phải bằng chứng rằng không có công việc nào diễn ra.
+Traces remain subject to instrumentation and collection limits. A gap in a trace could be an uninstrumented operation, not proof that no work occurred.
 
-### Có logs và ngữ cảnh liên kết
+### Adding logs and correlation context
 
-Logs ghi thông báo rằng ứng dụng hết kết nối khả dụng trong pool. Nếu log mang ngữ cảnh phù hợp, người điều tra có thể chuyển từ yêu cầu chậm sang thông báo liên quan.
+Logs record messages stating the application ran out of available connections in the pool. If logs carry proper context, investigators can pivot from a slow request to the relevant message.
 
-SaaS là nơi nhóm tập hợp những bằng chứng này. Nhưng từng bằng chứng vẫn do những thành phần khác nhau tạo và đưa đến.
+SaaS is where the team aggregates this evidence. Yet each piece of evidence is still created and delivered by different components.
 
-## 8. Nơi cấu hình danh tính và tag
+## 8. Where to configure identity and tags
 
-Một vấn đề phổ biến là mỗi thành phần biết một phần ngữ cảnh:
+A common problem is that each component knows only part of the context:
 
-- SDK biết tên dịch vụ và phiên bản ứng dụng.
-- Agent biết thông tin host, container hoặc node trong phạm vi thu thập.
-- Integration biết danh tính tài nguyên nguồn.
-- SaaS dùng ngữ cảnh nhận được để hỗ trợ tìm kiếm và đối chiếu.
+- The SDK knows the service name and application version.
+- The Agent knows host, container, or node metadata within collection scope.
+- Integrations know source resource identities.
+- SaaS uses received context to support searching and correlation.
 
-Cần thiết kế cách các thông tin này hội tụ mà không mâu thuẫn.
+You must design how these pieces of information converge without conflicting.
 
-| Ngữ cảnh | Nguồn cấu hình thường phù hợp | Mục đích |
+| Context | Typically suitable configuration source | Purpose |
 |---|---|---|
-| Tên dịch vụ | Cấu hình ứng dụng và instrumentation | Nhận diện ranh giới ứng dụng |
-| Môi trường | Cấu hình triển khai nhất quán | Phân biệt production, staging và môi trường khác |
-| Phiên bản | Quy trình phát hành ứng dụng | So sánh trước và sau triển khai |
-| Host hoặc node | Agent và metadata hạ tầng | Điều tra tài nguyên cụ thể |
-| Tài nguyên dịch vụ được quản lý | Integration và metadata nhà cung cấp | Nối tín hiệu với đúng tài nguyên |
-| Chủ sở hữu | Quy ước tổ chức và cấu hình tương ứng | Phân công vận hành và quản lý dữ liệu |
+| Service name | Application and instrumentation config | Identify application boundaries |
+| Environment | Consistent deployment config | Distinguish production, staging, and other environments |
+| Version | Application release workflow | Compare before and after deployment |
+| Host or node | Agent and infrastructure metadata | Investigate specific resources |
+| Managed service resource | Integration and provider metadata | Tie signals to the right resource |
+| Owner | Organizational convention and corresponding config | Assign operations and data governance |
 
-Trong Datadog, `env`, `service` và `version` là những tag quan trọng để thống nhất nhận diện dịch vụ. Việc khai báo chúng ở một nguồn không có nghĩa tất cả nguồn khác tự động nhận cùng giá trị.
+In Datadog, `env`, `service`, and `version` are critical tags for unifying service identity. Declaring them in one source does not mean all other sources automatically receive the same values.
 
-Ví dụ, SDK gắn dịch vụ là `enrollment-api` nhưng cấu hình log gắn thành `course-registration`. Cả hai có thể vẫn gửi dữ liệu thành công, song người dùng khó tìm đủ dữ liệu khi lọc theo một tên dịch vụ.
+For example, the SDK tags the service as `enrollment-api` while the log configuration tags it as `course-registration`. Both may still ship data successfully, yet users struggle to find complete data when filtering by one service name.
 
-Cần thống nhất quy ước trước, rồi kiểm tra trên dữ liệu thực tế của từng tín hiệu.
+Standardize conventions first, then verify against actual data across each signal.
 
-## 9. Ranh giới trách nhiệm và cách phối hợp
+## 9. Responsibility boundaries and collaboration
 
-Trong một tổ chức, bốn thành phần có thể thuộc nhiều nhóm:
+Within an organization, the four components may belong to different teams:
 
-| Nhóm | Trách nhiệm điển hình |
+| Team | Typical responsibilities |
 |---|---|
-| Nhóm phát triển | Instrumentation, log có cấu trúc, ngữ cảnh nghiệp vụ, truyền trace context |
-| Nhóm nền tảng | Triển khai Agent, cấu hình mạng và tài nguyên cho bộ thu thập |
-| Nhóm quản trị dịch vụ hoặc cloud | Quyền của integration, phạm vi tài khoản và tài nguyên |
-| Nhóm vận hành hoặc chủ dịch vụ | Dashboard, monitor, runbook và tiêu chí phản ứng |
-| Nhóm phụ trách dữ liệu quan sát | Quy ước tag, giới hạn thu thập, quyền truy cập và chính sách lưu giữ |
+| Development team | Instrumentation, structured logs, business context, trace context propagation |
+| Platform team | Agent deployment, network configuration, collector resources |
+| Service or cloud admin team | Integration permissions, account and resource scope |
+| Operations or service owner team | Dashboards, monitors, runbooks, response criteria |
+| Observability data governance team | Tag conventions, collection limits, access permissions, retention policies |
 
-Đây là cách phân công minh họa, không bắt buộc mỗi dòng phải là một nhóm riêng. Trong một nhóm nhỏ, một người có thể đảm nhiệm nhiều vai trò.
+This is an illustrative split; each row does not have to be a separate team. In a small team, one person may wear multiple hats.
 
-Điều cần tránh là khoảng trống trách nhiệm. Nếu “không thấy traces”, phải xác định ai kiểm tra SDK, ai kiểm tra kết nối đến Agent và ai xác minh dữ liệu ở SaaS. Cài đặt thành công từng thành phần riêng lẻ chưa chứng minh tuyến dữ liệu hoạt động từ đầu đến cuối.
+What must be avoided is a responsibility gap. If "traces are missing," it must be clear who checks the SDK, who checks connectivity to the Agent, and who verifies data in SaaS. Successfully installing each component individually does not prove the end-to-end pipeline works.
 
-Một hợp đồng vận hành hữu ích cho một tuyến telemetry nên ghi rõ nguồn phát, đích gửi, ngữ cảnh bắt buộc, chủ sở hữu và cách phát hiện mất tín hiệu.
+A useful operational contract for a telemetry pipeline should specify the emission source, destination, mandatory context, owner, and how signal loss is detected.
 
-## 10. Chẩn đoán lỗi theo từng ranh giới
+## 10. Troubleshooting by boundary
 
-### 10.1. Có metrics host nhưng không có traces
+### 10.1. Host metrics exist but traces are missing
 
-Điều đã biết: ít nhất một phần đường Agent đến SaaS đang đưa được dữ liệu host vào hệ thống.
+What is known: at least part of the Agent-to-SaaS path is delivering host data into the system.
 
-Điều chưa biết: ứng dụng có tạo traces không, có gửi được đến Agent không và dữ liệu có mang đúng ngữ cảnh không.
+What is unknown: whether the application generates traces, whether they reach the Agent, and whether the data carries the right context.
 
-Hướng kiểm tra:
+Check sequence:
 
-1. Xác nhận đúng tiến trình ứng dụng đã có instrumentation.
-2. Kiểm tra cấu hình khởi tạo và trạng thái thư viện.
-3. Kiểm tra đích mà thư viện gửi traces đến.
-4. Kiểm tra khả năng kết nối từ môi trường ứng dụng.
-5. Kiểm tra thành phần nhận của Agent và thông báo lỗi liên quan.
-6. Kiểm tra bộ lọc thời gian, tên dịch vụ và môi trường ở nơi phân tích.
+1. Verify the right application process has instrumentation loaded.
+2. Check initialization settings and library status.
+3. Check the destination address where the library sends traces.
+4. Check network reachability from the application environment.
+5. Check the Agent's trace receiver component and related error messages.
+6. Check time filters, service name, and environment in the analysis UI.
 
-Không cần bắt đầu bằng việc cài lại toàn bộ Agent nếu chưa xác định được ranh giới hỏng.
+You do not need to start by reinstalling the entire Agent before identifying which boundary failed.
 
-### 10.2. Có traces nhưng không tìm thấy log liên quan
+### 10.2. Traces exist but related logs cannot be found
 
-Có thể đường thu log chưa được thiết lập, nguồn log không được đọc, hoặc log thiếu thông tin tương quan.
+The log collection path may not be set up, log sources may not be readable, or logs may lack correlation details.
 
-Cần tách hai câu hỏi:
+Separate two questions:
 
-- Log đã xuất hiện trong Datadog chưa?
-- Nếu có, nó có mang đúng ngữ cảnh để nối với trace không?
+- Have the logs arrived in Datadog at all?
+- If so, do they carry the right context to link with traces?
 
-Nếu không có log nào từ ứng dụng, kiểm tra đường thu trước. Nếu có log nhưng không liên kết, xem cấu trúc và thông tin tương quan trong log.
+If no logs from the application appear, check the collection path first. If logs exist without linking, inspect log structure and correlation fields.
 
-Không phải log nào cũng cần hoặc có thể gắn với trace. Log của công việc nền ngoài một ngữ cảnh xử lý cụ thể có thể đứng độc lập.
+Not every log needs to or can be attached to a trace. Logs from background tasks outside a specific request context can stand alone.
 
-### 10.3. Integration đã bật nhưng dashboard trống
+### 10.3. Integration is enabled yet dashboards are empty
 
-“Đã bật” là trạng thái cấu hình, không phải bằng chứng dữ liệu đã được lấy.
+"Enabled" is a configuration state, not proof that data has been fetched.
 
-Kiểm tra theo thứ tự phù hợp:
+Check in logical order:
 
-- Tài nguyên nguồn có thực sự nằm trong phạm vi được chọn không?
-- Cơ chế tích hợp có quyền đọc cần thiết không?
-- Nguồn có phát loại dữ liệu được mong đợi không?
-- Có thông báo lỗi xác thực hoặc truy cập không?
-- Tag và bộ lọc của dashboard có khớp dữ liệu không?
-- Khoảng thời gian được chọn có phù hợp với nguồn phát không?
+- Do source resources actually lie within the selected scope?
+- Does the integration mechanism have the required read permissions?
+- Is the source emitting the expected data types?
+- Are there authentication or access error messages?
+- Do dashboard tags and filters match the data?
+- Does the selected time range align with the emission source?
 
-Không tự mở rộng quyền đến toàn bộ tài khoản cloud để thử khắc phục khi chưa hiểu quyền còn thiếu.
+Do not blindly broaden permissions to the entire cloud account to troubleshoot without understanding which permission is missing.
 
-### 10.4. Chỉ một môi trường không có dữ liệu
+### 10.4. Only one environment lacks data
 
-So sánh cấu hình thực tế của môi trường đó với một môi trường hoạt động, tập trung vào các ranh giới:
+Compare the actual configuration of that environment against a working environment, focusing on boundaries:
 
-- Gói thư viện và cách khởi chạy ứng dụng.
-- Tên dịch vụ, môi trường và phiên bản.
-- Địa chỉ bộ thu thập.
-- Chính sách mạng.
-- Thông tin xác thực và đích tiếp nhận.
-- Nguồn log và quyền truy cập.
+- Library packages and how the application is launched.
+- Service name, environment, and version.
+- Collector address.
+- Network policies.
+- Credentials and ingestion endpoint.
+- Log sources and access permissions.
 
-Sự khác nhau về môi trường là một đầu mối để điều tra, không phải lý do sao chép toàn bộ bí mật hay cấp quyền rộng hơn.
+Differences across environments are an investigative lead, not a reason to copy all secrets or grant broader permissions.
 
-## 11. Chi phí và dữ liệu cần được kiểm soát ở nhiều lớp
+## 11. Cost and data must be controlled across layers
 
-Mỗi thành phần có một cơ hội khác nhau để điều chỉnh dữ liệu:
+Each component offers a different opportunity to tune data:
 
-| Lớp | Quyết định điển hình | Tác động cần cân nhắc |
+| Layer | Typical decisions | Impacts to weigh |
 |---|---|---|
-| Ứng dụng và SDK | Ghi gì, mức log nào, tạo span nào, lấy mẫu theo cơ chế hỗ trợ | Tài nguyên ứng dụng và mức chi tiết điều tra |
-| Agent hoặc bộ thu thập | Nguồn nào được đọc, dữ liệu nào được lọc theo cấu hình | Tài nguyên thu thập, lưu lượng gửi và dữ liệu còn lại |
-| Integration | Tài khoản, tài nguyên, loại dữ liệu được thu | Phạm vi quan sát, quyền truy cập và khối lượng |
-| SaaS | Xử lý, tìm kiếm, lưu giữ theo sản phẩm và cấu hình | Khả năng điều tra, quyền truy cập và chi phí sử dụng |
+| Application and SDK | What to log, log levels, which spans to create, sampling per supported mechanisms | Application resources and investigative granularity |
+| Agent or collector | Which sources to read, which data to filter per configuration | Collection resources, outbound bandwidth, and remaining data |
+| Integration | Accounts, resources, types of data collected | Observability scope, access permissions, and volume |
+| SaaS | Processing, indexing/search, retention per product and config | Investigative capability, access control, and usage cost |
 
-Lọc dữ liệu ở SaaS không tự loại bỏ công việc đã xảy ra tại ứng dụng hoặc băng thông đã dùng để gửi dữ liệu đó. Ngược lại, loại dữ liệu ở nguồn có thể làm mất cơ hội điều tra về sau.
+Filtering data in SaaS does not undo work already performed in the application or bandwidth already spent sending that data. Conversely, dropping data at the source can eliminate future investigative opportunities.
 
-Vì vậy, cần chọn điểm kiểm soát dựa trên mục tiêu:
+Therefore, choose control points based on objectives:
 
-- Bí mật không cần thiết nên tránh phát sinh trong telemetry ngay từ đầu.
-- Log debug có thể chỉ cần bật có giới hạn cho một đợt điều tra.
-- Metrics nên dùng nhãn phục vụ phân nhóm thay vì định danh riêng cho từng yêu cầu.
-- Traces cần mức bao phủ phù hợp với nhu cầu quan sát và cơ chế lấy mẫu.
-- Integration nên thu đúng tài nguyên cần vận hành, đồng thời có quy trình cập nhật khi kiến trúc thay đổi.
+- Avoid emitting unnecessary secrets in telemetry from the very start.
+- Debug logs can be enabled strictly on a scoped basis for an investigation.
+- Metrics should use labels suited for grouping rather than per-request identifiers.
+- Traces need coverage suited to observability needs and sampling mechanisms.
+- Integrations should collect the right operational resources, paired with a process to update them when architecture changes.
 
-Không nên coi lấy mẫu traces, lọc logs và giới hạn tag metrics là một cơ chế duy nhất. Chúng tác động đến các loại dữ liệu và khả năng điều tra khác nhau.
+Do not treat trace sampling, log filtering, and metric tag limits as a single mechanism. They impact different data types and investigative capabilities.
 
-## 12. Bảo mật tại các kết nối
+## 12. Security at every connection
 
-Mỗi mũi tên trên sơ đồ thu thập là một ranh giới cần kiểm soát.
+Every arrow on the collection diagram is a boundary requiring control.
 
-### Ứng dụng đến Agent
+### Application to Agent
 
-Nếu Agent nhận dữ liệu qua mạng, phải giới hạn phạm vi tiếp cận theo mô hình triển khai. Không mở một đầu nhận ra mạng không cần thiết chỉ vì ứng dụng đang gặp lỗi kết nối.
+If the Agent receives data over the network, restrict reachability per the deployment model. Do not expose a receiver broadly on the network unnecessarily just because the application hit a connection error.
 
-Nếu ứng dụng và Agent dùng cơ chế giao tiếp cục bộ, cần kiểm tra quyền truy cập tương ứng. “Cùng một máy” không đồng nghĩa mọi tiến trình đều nên được phép sử dụng mọi giao diện.
+If the application and Agent use a local communication mechanism, check corresponding access permissions. "On the same host" does not mean every process should be permitted to use every interface.
 
-### Agent hoặc integration đến Datadog
+### Agent or integration to Datadog
 
-Thông tin xác thực cần được quản lý qua cơ chế bí mật của môi trường, tránh ghi vào mã nguồn hoặc log chẩn đoán. Đích gửi phải đúng với cấu hình tổ chức sử dụng.
+Credentials must be managed via the environment's secret management mechanism, avoiding placing them in source code or diagnostic logs. Endpoints must match the configuration used by the organization.
 
-Thay đổi thông tin xác thực cần có quy trình cập nhật và kiểm tra tuyến dữ liệu để tránh khoảng trống quan sát.
+Rotating credentials requires an update and pipeline-verification procedure to prevent observability gaps.
 
-### Integration đến nguồn dữ liệu
+### Integration to data sources
 
-Cần cấp quyền theo dữ liệu thực sự phải đọc. Tài khoản dùng cho quan sát không nên có quyền thay đổi nghiệp vụ chỉ để lấy metrics.
+Grant permissions strictly matching the data that must be read. Accounts used for observability should not hold business-modification permissions just to fetch metrics.
 
-### Người dùng đến SaaS
+### Users to SaaS
 
-Quyền xem logs có thể đồng nghĩa quyền xem dữ liệu nhạy cảm xuất hiện trong logs. Cần phân quyền theo trách nhiệm, đồng thời kiểm soát dữ liệu từ nguồn. Chỉ phân quyền ở màn hình không bù được một quy trình phát log quá rộng.
+Permission to view logs can mean permission to view sensitive data appearing inside logs. Assign permissions by responsibility while controlling data at the source. UI-level access controls alone cannot compensate for overly permissive logging practices.
 
-## 13. Bài tập: thiết kế một tuyến thu thập hoàn chỉnh
+## 13. Exercise: design a complete collection pipeline
 
-### Bối cảnh
+### Context
 
-Một hệ thống có:
+A system has:
 
-- `enrollment-api` chạy trong container.
-- Một cơ sở dữ liệu PostgreSQL do đội nền tảng quản lý.
-- Log ứng dụng được ghi ra nguồn log của môi trường container.
-- Nhu cầu xem độ trễ API, điều tra lỗi và theo dõi trạng thái hạ tầng.
+- `enrollment-api` running in containers.
+- A PostgreSQL database managed by the platform team.
+- Application logs written to the container environment's log source.
+- Requirements to monitor API latency, investigate errors, and track infrastructure health.
 
-### Yêu cầu 1: Gắn vai trò cho từng thành phần
+### Task 1: Assign roles to each component
 
-Viết một bảng gồm bốn dòng SDK, Agent, integration và SaaS. Với mỗi dòng, ghi thành phần sẽ tạo, nhận hoặc xử lý dữ liệu gì.
+Write a four-row table for SDK, Agent, integration, and SaaS. For each row, state what data the component generates, receives, or processes.
 
-Một phương án hợp lý có thể là:
+A reasonable plan might look like:
 
-| Vai trò | Phương án minh họa |
+| Role | Illustrative plan |
 |---|---|
-| SDK | Instrument API để ghi nhận request và các cuộc gọi được hỗ trợ; bổ sung span nghiệp vụ khi cần |
-| Agent | Thu metrics môi trường container, nhận traces, đọc log theo cấu hình |
-| Integration | Thu tín hiệu PostgreSQL bằng cơ chế và quyền phù hợp |
-| SaaS | Đối chiếu metrics, logs, traces; xây dashboard và monitor |
+| SDK | Instrument the API to record requests and supported calls; add business spans when needed |
+| Agent | Collect container environment metrics, receive traces, read logs per configuration |
+| Integration | Collect PostgreSQL signals using appropriate mechanisms and permissions |
+| SaaS | Correlate metrics, logs, and traces; build dashboards and monitors |
 
-Phương án cần phù hợp môi trường thực tế. Không dùng bảng minh họa như một cấu hình có thể sao chép nguyên xi.
+The plan must fit the real environment. Do not treat the illustrative table as a configuration to copy verbatim.
 
-### Yêu cầu 2: Vẽ các đường dữ liệu riêng
+### Task 2: Draw separate data paths
 
-Vẽ ít nhất ba tuyến: traces ứng dụng, logs ứng dụng và tín hiệu cơ sở dữ liệu. Ghi nguồn, thành phần trung gian và đích.
+Draw at least three routes: application traces, application logs, and database signals. Label sources, intermediaries, and destinations.
 
-Giải thích tuyến nào không cần SDK trong ứng dụng và tuyến nào cần instrumentation ứng dụng.
+Explain which route does not need an SDK in the application and which route requires application instrumentation.
 
-### Yêu cầu 3: Chọn ngữ cảnh chung
+### Task 3: Choose shared context
 
-Thống nhất tên dịch vụ, môi trường, phiên bản và chủ sở hữu. Chỉ ra nơi mỗi giá trị được cấu hình và cách xác nhận trên dữ liệu nhận được.
+Standardize service name, environment, version, and owner. Indicate where each value is configured and how to verify it on received data.
 
-Giải thích vì sao mã đăng ký của từng học viên không phù hợp làm tag cho một metric tổng hợp về số yêu cầu.
+Explain why an individual student's enrollment ID is unsuitable as a tag on an aggregated request-count metric.
 
-### Yêu cầu 4: Mô tả kiểm chứng
+### Task 4: Describe verification
 
-Tạo một yêu cầu thử có kiểm soát và xác nhận:
+Generate a controlled test request and verify:
 
-1. Ứng dụng thực sự xử lý yêu cầu.
-2. Tín hiệu mong đợi được tạo tại nguồn.
-3. Bộ thu thập nhận được dữ liệu nếu tuyến có bộ thu thập.
-4. Dữ liệu xuất hiện ở đích với tên dịch vụ và môi trường đúng.
-5. Các tín hiệu được liên kết khi có đầy đủ ngữ cảnh tương quan.
+1. The application actually processes the request.
+2. Expected signals are generated at the source.
+3. The collector receives the data if the route uses a collector.
+4. Data appears at the destination with the right service name and environment.
+5. Signals are linked when full correlation context is present.
 
-Việc nhìn thấy một điểm CPU không thay thế cho kiểm chứng traces hoặc logs.
+Seeing a single CPU data point does not substitute for verifying traces or logs.
 
-### Yêu cầu 5: Xử lý một sự cố giả định
+### Task 5: Handle a hypothetical incident
 
-Giả sử có metrics node nhưng không có traces API. Liệt kê các ranh giới cần kiểm tra và bằng chứng cần lấy ở từng ranh giới.
+Suppose node metrics exist but API traces are missing. List the boundaries to inspect and the evidence to gather at each boundary.
 
-Câu trả lời tốt cần tận dụng điều đã biết, đồng thời không suy ra quá mức: tuyến metrics hoạt động chỉ chứng minh tuyến đó hoạt động, chưa chứng minh SDK tạo và gửi traces thành công.
+A good answer leverages what is already known without over-inferring: a working metrics pipeline only proves that pipeline works, not that the SDK successfully generates and sends traces.
 
-## 14. Tự kiểm tra kiến thức
+## 14. Knowledge self-check
 
-1. Vì sao cài Agent không đồng nghĩa ứng dụng đã có APM?
-2. Một integration cloud có bắt buộc chạy qua Agent trên máy chủ của bạn không?
-3. SDK tracing và logger ứng dụng khác nhau ở trách nhiệm nào?
-4. Nếu log đã đến SaaS nhưng không liên kết được với trace, cần kiểm tra điều gì?
-5. Vì sao dashboard được cài sẵn vẫn có thể không có dữ liệu?
-6. Thông tin phiên bản ứng dụng và danh tính node thường đến từ những lớp nào?
-7. Nếu loại log ở SaaS, tài nguyên đã dùng để phát và gửi log có tự được thu hồi không?
-8. Đối với một lỗi “không thấy dữ liệu”, làm thế nào xác định ranh giới đầu tiên cần điều tra?
+1. Why does installing the Agent not mean the application already has APM?
+2. Must a cloud integration run through an Agent on your own hosts?
+3. How do a tracing SDK and an application logger differ in responsibility?
+4. If logs have reached SaaS but cannot link to traces, what must be checked?
+5. Why can an out-of-the-box dashboard still show no data?
+6. From which layers do application version info and node identity typically originate?
+7. If logs are dropped in SaaS, are the resources already spent generating and shipping them automatically reclaimed?
+8. For a "no data visible" issue, how do you identify the first boundary to investigate?
 
-Khi đọc một sơ đồ Datadog, hãy luôn xác định nguồn phát, bộ thu thập, cơ chế tích hợp và nơi phân tích. Làm rõ bốn vai trò này giúp triển khai đúng thành phần, tìm lỗi theo bằng chứng và kiểm soát dữ liệu từ nơi nó được tạo ra.
+When reading a Datadog diagram, always identify the emission source, collector, integration mechanism, and analysis plane. Clarifying these four roles helps deploy the right components, troubleshoot with evidence, and control data from where it is created.

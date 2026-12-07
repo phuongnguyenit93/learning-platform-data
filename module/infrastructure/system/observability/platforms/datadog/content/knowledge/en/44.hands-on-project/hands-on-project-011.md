@@ -1,160 +1,160 @@
-# Giảm volume và cardinality rồi kiểm chứng khả năng điều tra
+# Reducing Volume and Cardinality While Verifying Investigation Capability
 
-Một dashboard usage giảm mạnh chưa đủ chứng minh cấu hình quan sát đã tốt hơn. Có thể bạn chỉ ngừng index một nhóm log, vẫn gửi nguyên lượng dữ liệu; cũng có thể bạn đã xóa đúng tag cần để xác định phiên bản gây lỗi. Bài thực hành này đặt hai mục tiêu cạnh nhau: giảm dữ liệu không cần thiết và giữ được những câu hỏi điều tra đã cam kết.
+A sharp drop on a usage dashboard does not prove an observability setup improved. You might have merely stopped indexing a log group while still shipping the exact same volume, or accidentally stripped the exact tag needed to identify a buggy version. This hands-on lab places two goals side by side: cutting unnecessary data and preserving committed investigation questions.
 
-Hệ thống minh họa là `checkout-api` trong môi trường `lab`, có metrics, structured logs và APM traces. Bạn sẽ lấy baseline, chuẩn hóa metric tags, giảm logs lặp, điều chỉnh indexing/sampling trong phạm vi nhỏ, rồi chạy lại cùng bộ tình huống lỗi.
+The illustrative system is `checkout-api` in the `lab` environment, emitting metrics, structured logs, and APM traces. You capture a baseline, normalize metric tags, eliminate repetitive logs, tune indexing/sampling within a small scope, and re-run the exact same fault scenarios.
 
-Các tên metric, số lượng request, ngưỡng và kết quả tính toán trong bài là thiết kế lab. Ghi kết quả đo thực tế của tài khoản; không biến phần trăm minh họa thành cam kết tiết kiệm tiền hoặc khả năng giữ đủ dữ liệu của mọi hệ thống.
+Metric names, request counts, thresholds, and calculations below are lab design values. Record real measurements from your account; never turn illustrative percentages into cost-saving promises or guarantees of retaining complete data across all systems.
 
-## 1. Xác định thành công bằng hai nhóm tiêu chí
+## 1. Defining success with two groups of criteria
 
-Một lượt tối ưu chỉ đạt khi thỏa cả tiêu chí sử dụng dữ liệu lẫn tiêu chí điều tra.
+An optimization pass succeeds only when it satisfies both data-usage criteria and investigation criteria.
 
-| Nhóm | Câu hỏi nghiệm thu |
+| Group | Acceptance question |
 | --- | --- |
-| Volume | Dữ liệu được tạo, gửi, ingest hoặc index giảm ở lớp nào? |
-| Cardinality | Những tổ hợp tên metric/tag nào giảm; chiều nào vẫn truy vấn được? |
-| Điều tra | Có xác định được service, version, request lỗi và đường gọi chậm không? |
-| Khôi phục | Dữ liệu không còn trong index có thể tìm ở đâu, với thời gian và phạm vi nào? |
-| Tính đúng | Dashboard, monitor và SLO liên quan có còn đúng đơn vị và mẫu số không? |
-| Vận hành | Ai sở hữu cấu hình, khi nào hoàn nguyên, có phát hiện mất telemetry không? |
+| Volume | At which layer did created, sent, ingested, or indexed data drop? |
+| Cardinality | Which metric-name/tag combinations dropped; which dimensions remain queryable? |
+| Investigation | Can you still identify service, version, failing requests, and slow call paths? |
+| Recovery | Where can non-indexed data be retrieved, with what latency and scope? |
+| Correctness | Do related dashboards, monitors, and SLOs keep accurate units and denominators? |
+| Operations | Who owns the config, when do we roll back, and can telemetry loss still be detected? |
 
-Đặt yêu cầu trước khi chỉnh cấu hình. Ví dụ: tìm được cả hai lỗi hiếm trong fixture lab, mở được trace chậm mục tiêu nếu nằm trong chính sách giữ đã chọn, đọc được lỗi theo phiên bản và phân biệt lỗi ứng dụng với đường thu thập bị gián đoạn.
+Define requirements before changing any config. For instance: find both rare failures in the lab fixture, open the target slow trace if covered by the chosen retention policy, slice errors by version, and distinguish application bugs from broken collection pipelines.
 
-Không yêu cầu giữ nguyên mọi chi tiết nếu mục tiêu đã đồng ý bỏ một phần dữ liệu. Thay vào đó, mô tả chính xác phần mất: chẳng hạn không còn truy vấn metric theo request ID, log debug lặp không được tạo và request thành công thông thường chỉ có mẫu trong index.
+You do not need to keep every detail if stakeholders agree to drop part of the data. Instead, specify exactly what is lost—for example, metrics are no longer queryable by request ID, repetitive debug logs are not emitted, and routine successful requests are sampled in the log index.
 
-Nếu yêu cầu là điều tra bất kỳ request nào trong quá khứ với đủ mọi log và trace, sampling có thể không đáp ứng. Khi đó phải thay đổi thiết kế lưu dữ liệu hoặc điều chỉnh mục tiêu một cách rõ ràng; không dùng một dashboard tổng hợp để tuyên bố đã giữ khả năng truy vết từng request.
+If requirements demand investigating *any* past request with all logs and traces intact, sampling may not meet that bar. In that case, revise storage design or adjust goals explicitly—never point to an aggregate dashboard and claim per-request traceability was preserved.
 
-## 2. Vẽ các lớp dữ liệu trước khi chọn nút giảm
+## 2. Mapping data layers before turning reduction knobs
 
-Một thay đổi cần được đặt vào đúng đường đi:
+Every change must be placed at the right point in the pipeline:
 
 ```mermaid
 flowchart LR
-    A[Ứng dụng tạo telemetry] --> B[Agent hoặc collector]
+    A[Application generates telemetry] --> B[Agent or collector]
     B --> C[Datadog ingestion]
-    C --> D[Dữ liệu được index và truy vấn]
-    C --> E[Archive logs nếu đã cấu hình]
-    C --> F[Metric tổng hợp nếu đã cấu hình]
-    D --> G[Dashboard và điều tra]
-    E --> H[Tìm lại hoặc rehydrate có giới hạn]
+    C --> D[Indexed and queryable data]
+    C --> E[Log archive if configured]
+    C --> F[Aggregated metrics if configured]
+    D --> G[Dashboards and investigation]
+    E --> H[Bounded lookup or rehydration]
 ```
 
-Đây là sơ đồ định hướng; mỗi loại tín hiệu có cơ chế riêng. Không giả định mọi metric/span đều có cùng một archive giống logs.
+This is a directional diagram; each signal type has its own mechanisms. Do not assume metrics and spans share the same archive path as logs.
 
-| Thay đổi | Kết quả cần kiểm tra | Điều không tự xảy ra |
+| Change | Result to verify | What does NOT happen automatically |
 | --- | --- | --- |
-| Giảm log ngay trong ứng dụng | Ít event/byte được tạo và gửi | Không thể tìm lại log chưa từng được tạo |
-| Lọc trước ingestion | Ít dữ liệu đến intake | Không tự xuất hiện trong cloud log archive ở phía sau |
-| Log index exclusion | Ít log trong index | Không tự giảm số log đã ingest |
-| Unindex metric tags | Ít chiều metric còn truy vấn được theo cấu hình | Không tự ngừng gửi các tags từ ứng dụng |
-| APM ingestion sampling | Ít trace/span được gửi vào Datadog theo cơ chế áp dụng | Retention phía sau không cứu trace chưa ingest |
-| APM retention filter | Chọn spans đã ingest để giữ cho truy vấn | Không phải cơ chế giảm ingestion |
+| Drop logs inside the app | Fewer events/bytes generated and sent | Cannot retrieve logs that were never emitted |
+| Filter before ingestion | Less data arrives at intake | Does not automatically land in downstream cloud log archives |
+| Log index exclusion | Fewer logs stored in the index | Does not automatically reduce ingested log volume |
+| Unindex metric tags | Fewer metric dimensions queryable per config | Does not stop the app from emitting those tags |
+| APM ingestion sampling | Fewer traces/spans sent to Datadog per applied rule | Downstream retention cannot rescue un-ingested traces |
+| APM retention filter | Picks ingested spans to retain for querying | Not a mechanism to reduce ingestion |
 
-Log exclusion filters làm dữ liệu rời index nhưng logs đã ingest vẫn có thể đi qua Live Tail, tạo log-based metrics hoặc archive nếu các đường đó được cấu hình. [Datadog Log Indexes](https://docs.datadoghq.com/logs/log_configuration/indexes/).
+Log exclusion filters keep data out of the index, yet ingested logs can still flow through Live Tail, feed log-based metrics, or land in archives if configured. [Datadog Log Indexes](https://docs.datadoghq.com/logs/log_configuration/indexes/).
 
-APM retention filters hoạt động sau ingestion; muốn thay đổi lượng trace gửi vào phải dùng ingestion controls phù hợp. [Datadog Trace Retention](https://docs.datadoghq.com/tracing/trace_pipeline/trace_retention/).
+APM retention filters run *after* ingestion; changing ingested trace volume requires ingestion controls. [Datadog Trace Retention](https://docs.datadoghq.com/tracing/trace_pipeline/trace_retention/).
 
-Viết mục tiêu bằng tên lớp cụ thể, ví dụ “giảm indexed logs của completion thành công” thay vì “giảm logs 90%”. Sau đó chọn chỉ số đo đúng lớp ấy.
+State goals using exact layer names—for example, "reduce indexed logs for successful completions" rather than "cut logs by 90%." Then measure at that exact layer.
 
-## 3. Dựng fixture nhỏ, hữu hạn và lặp lại được
+## 3. Building a small, bounded, repeatable fixture
 
-Dùng dữ liệu giả lập và một batch hữu hạn. Ví dụ mỗi lượt có 240 request:
+Use synthetic data and a finite batch. For example, 240 requests per run:
 
-| Loại traffic lab | Số request | Tình huống cần quan sát |
+| Lab traffic type | Request count | Scenario to observe |
 | --- | ---: | --- |
-| Thành công thông thường | 200 | Đếm traffic và lấy mẫu ngữ cảnh |
-| Health check | 20 | Phân biệt tín hiệu sống với log lặp |
-| Thành công nhưng chậm | 10 | Tìm critical path |
-| Validation thất bại | 8 | Phân biệt lỗi đầu vào và lỗi hệ thống |
-| Lỗi hiếm có chủ đích | 2 | Giữ bằng chứng để xác định nguyên nhân |
-| Tổng | 240 | Cùng tập input giữa các lượt |
+| Normal success | 200 | Count traffic and sample context |
+| Health check | 20 | Distinguish liveness probes from repetitive logs |
+| Slow success | 10 | Inspect critical path |
+| Validation failure | 8 | Distinguish input errors from system faults |
+| Intentional rare failure | 2 | Preserve evidence to pinpoint root cause |
+| Total | 240 | Identical input set across runs |
 
-Hai lỗi hiếm phải có định danh lab biết trước và điều kiện tái hiện hữu hạn. Không dùng dữ liệu khách hàng hoặc tạo lỗi liên tục để tăng xác suất thấy trong mẫu.
+The two rare failures must have known lab IDs and bounded reproduction triggers. Never use customer data or inject continuous errors just to raise sampling odds.
 
-Trong bản baseline, giả sử mỗi request có một completion log; 220 request ngoài health tạo thêm năm debug log lặp; tám validation có thêm warning và hai lỗi hiếm có thêm error stack. Theo mô hình này:
+In the baseline build, suppose each request emits one completion log; the 220 non-health requests emit five repetitive debug logs each; eight validation failures emit an extra warning; and two rare failures emit an extra error stack. Under this model:
 
 ```text
-Completion:              240
-Debug lặp:        220 × 5 = 1100
-Warning bổ sung:            8
-Error stack bổ sung:        2
-Tổng log baseline:       1350
+Completion:                 240
+Repetitive debug:   220 × 5 = 1100
+Extra warnings:               8
+Extra error stacks:           2
+Baseline log total:        1350
 ```
 
-Đây là số event kỳ vọng từ thiết kế mã lab, chưa phải số đã ingest. Agent drop, retry, timestamp, parsing và đường thu thập có thể làm kết quả thực tế khác. Dùng số thật để báo cáo.
+This is expected event count from lab code design, not yet actual ingested count. Agent drops, retries, timestamps, parsing, and transport can make live figures differ. Always report actual measured numbers.
 
-Giới hạn concurrency và thời gian batch. Chạy lượt baseline và lượt thay đổi với cùng số request, cùng input, cùng số instance và cấu hình tài nguyên tương đương. Ghi version ứng dụng/Agent/SDK, thời gian UTC và mọi lần restart.
+Bound concurrency and batch duration. Run baseline and modified passes with identical request counts, inputs, replica counts, and compute resources. Record app/Agent/SDK versions, UTC timestamps, and any restarts.
 
-Không đổi workload cùng lúc với logging. Nếu lượng request giảm một nửa, log volume giảm một nửa chưa chứng minh tác dụng của chính sách.
+Never change workload at the same time as logging config. If traffic drops by half, log volume dropping by half proves nothing about your policy.
 
-## 4. Đo baseline theo từng lớp và chuẩn hóa theo công việc
+## 4. Measuring baseline per layer and normalizing by work
 
-Lập một bảng trước thay đổi:
+Fill a pre-change table:
 
-| Đại lượng | Cách dùng trong lab |
+| Quantity | Use in this lab |
 | --- | --- |
-| Request đã xử lý | Mẫu số độc lập cho các phép so sánh |
-| Logs tạo ra | Kiểm tra số event từ thiết kế ứng dụng |
-| Logs ingested | Xác nhận dữ liệu đến Datadog |
-| Logs indexed | Đo tác dụng của routing/exclusion |
-| Log bytes | Ghi rõ đo trước/sau nén, ở nguồn hay intake |
-| Metric series/tags | Cùng metric, khoảng thời gian và chiều được xét |
-| APM ingested bytes/spans | Đo ingestion, tách khỏi indexing |
-| APM indexed spans | Đo phần còn được giữ để truy vấn |
-| Khả năng điều tra | Câu hỏi đạt/chưa đạt và bằng chứng |
+| Processed requests | Independent denominator for comparisons |
+| Generated logs | Verify event counts emitted by app design |
+| Ingested logs | Confirm data arriving at Datadog |
+| Indexed logs | Measure routing/exclusion impact |
+| Log bytes | Note before/after compression, at source or intake |
+| Metric series/tags | Same metric, timeframe, and evaluated dimensions |
+| APM ingested bytes/spans | Measure ingestion separately from indexing |
+| APM indexed spans | Measure spans retained for querying |
+| Investigation capability | Pass/fail questions and supporting evidence |
 
-Datadog có usage metrics riêng cho APM, gồm `datadog.estimated_usage.apm.ingested_bytes`, `datadog.estimated_usage.apm.ingested_spans` và `datadog.estimated_usage.apm.indexed_spans`. Chọn aggregation phù hợp metadata và khoảng thời gian khi đưa lên dashboard. [Datadog APM Usage Metrics](https://docs.datadoghq.com/tracing/trace_pipeline/metrics/).
+Datadog provides APM usage metrics including `datadog.estimated_usage.apm.ingested_bytes`, `datadog.estimated_usage.apm.ingested_spans`, and `datadog.estimated_usage.apm.indexed_spans`. Match aggregations to metadata and timeframes when charting them. [Datadog APM Usage Metrics](https://docs.datadoghq.com/tracing/trace_pipeline/metrics/).
 
-Usage là một phép đo có phạm vi và độ trễ; không dùng một giá trị tức thời làm toàn bộ kết quả. Ghi timezone, cửa sổ, nguồn và thời điểm dữ liệu đã đủ để so sánh.
+Usage metrics have scope and reporting delay; do not rely on one instantaneous point as the complete outcome. Record timezone, window, source, and when data settled for comparison.
 
-Một bộ chuẩn hóa đơn giản:
+A simple normalization set:
 
 ```text
-log events / request đã xử lý
-log bytes / request đã xử lý
-APM ingested bytes / request đã xử lý
-số tổ hợp metric tags trong cửa sổ đã chốt
-câu hỏi điều tra đạt / tổng câu hỏi bắt buộc
+log events / processed request
+log bytes / processed request
+APM ingested bytes / processed request
+metric tag combinations in fixed window
+investigation questions passed / total mandatory questions
 ```
 
-Không chia hai đại lượng ở hai cửa sổ khác nhau. Nếu request bị retry, ghi cả số yêu cầu ban đầu và số lần xử lý; mỗi mẫu số trả lời một câu hỏi.
+Never divide two quantities from different time windows. If requests retry, track both original client calls and handler executions; each denominator answers a different question.
 
-Giữ baseline như một ảnh chụp có ngữ cảnh, không chỉ chụp phần trăm. Với schema tag thay đổi, các series cũ có thể vẫn ảnh hưởng những cửa sổ đang xem. Đọc phạm vi thời gian và cơ chế tổng hợp trước khi cho rằng cấu hình chưa có tác dụng.
+Treat the baseline as a contextual snapshot rather than a bare percentage. When tag schemas change, old series can linger inside overlapping windows. Inspect time ranges and aggregation rules before concluding a change failed to take effect.
 
-## 5. Viết trước hợp đồng điều tra
+## 5. Writing the investigation contract upfront
 
-Trước khi loại dữ liệu, chọn các câu hỏi mà nhóm vẫn phải trả lời:
+Before dropping data, pick the questions the team must still answer:
 
-| Mã | Câu hỏi | Bằng chứng tối thiểu | Mức yêu cầu lab |
+| ID | Question | Minimum evidence | Lab requirement |
 | --- | --- | --- | --- |
-| Q1 | Có lỗi hiếm xảy ra không, ở version nào? | Hai error events và định danh service/version | Bắt buộc |
-| Q2 | Lỗi hiếm thất bại ở đâu? | Error stack/context và đường liên kết request/trace theo thiết kế | Bắt buộc |
-| Q3 | Vì sao một request mục tiêu chậm? | Trace đã chọn và critical path | Bắt buộc |
-| Q4 | Lượng request/lỗi thay đổi thế nào? | Metric có mẫu số đầy đủ theo thiết kế | Bắt buộc |
-| Q5 | Tìm được completion của một request thành công đã rời index không? | Archive và quy trình tìm lại đã kiểm chứng | Có điều kiện |
-| Q6 | Có tách được service, env, route template và status class không? | Các metric tags còn query được | Bắt buộc |
-| Q7 | Có phát hiện mất telemetry không? | Chỉ số thu thập/no data và mốc kiểm tra | Bắt buộc |
+| Q1 | Did the rare failures occur, and on which version? | Both error events plus `service`/`version` identity | Mandatory |
+| Q2 | Where did the rare failure fail? | Error stack/context and linked request/trace per design | Mandatory |
+| Q3 | Why was a target request slow? | Selected trace and critical path | Mandatory |
+| Q4 | How did request/error volume change? | Metric with complete denominator per design | Mandatory |
+| Q5 | Can we retrieve a normal completion log excluded from the index? | Archive and verified retrieval procedure | Conditional |
+| Q6 | Can we slice by `service`, `env`, route template, and status class? | Queryable metric tags remaining | Mandatory |
+| Q7 | Can we detect missing telemetry? | Collection/no-data indicators and verification timestamps | Mandatory |
 
-Q5 chỉ được đánh dấu đạt nếu archive đã cấu hình trước sự kiện, dữ liệu thực sự có ở đó và bạn đã kiểm tra cách lấy lại. Nếu môi trường không có archive, ghi “không thực hiện”, đồng thời chấp nhận rõ giới hạn điều tra request thành công bị bỏ khỏi index.
+Mark Q5 passed only if the archive was configured *before* the run, the data actually landed there, and you tested retrieving it. If your environment lacks an archive, mark it "not executed" and explicitly accept the limit on retrieving excluded normal completion logs.
 
-Đối với Q2/Q3, chốt một tập request phải được giữ ngay từ thiết kế lab. Chỉ thêm retention filter sau khi trace đã bị loại trước ingestion không tạo lại bằng chứng đã mất.
+For Q2/Q3, specify upfront which requests must be retained. Adding a retention filter *after* traces were dropped before ingestion cannot bring back lost evidence.
 
-Một câu hỏi có thể được trả lời bằng nguồn khác sau tối ưu. Ví dụ metric giữ xu hướng, error log giữ nguyên nhân và trace giữ đường gọi. Ghi nguồn thay thế, độ trễ truy cập và phần chi tiết không còn.
+After optimization, a question may be answered by a different signal than before—for example, metrics keep trends, error logs keep root causes, and traces keep call paths. Document the replacement source, access latency, and details no longer captured.
 
-Không lấy “dashboard vẫn xanh” làm câu trả lời cho Q1–Q7. Cần mở được những sự kiện mục tiêu và chỉ ra dữ liệu thực tế.
+Never accept "the dashboard is still green" as an answer to Q1–Q7. You must open the target events and show actual data.
 
-## 6. Tìm cardinality từ tổ hợp thực tế
+## 6. Measuring cardinality from actual tag combinations
 
-Custom metric được xác định bởi tên metric và tổ hợp tag values, bao gồm host tag. Vì vậy, cần xem cả tags do ứng dụng gửi và tags được bổ sung từ hạ tầng. [Datadog Custom Metrics](https://docs.datadoghq.com/metrics/custom_metrics/).
+A custom metric is defined by metric name plus tag-value combinations, including the `host` tag. Check both app-emitted tags and infrastructure-added tags. [Datadog Custom Metrics](https://docs.datadoghq.com/metrics/custom_metrics/).
 
-Trong lab, metric đếm request có thể đang mang:
+In the lab, a request counter might carry:
 
 ```text
 metric: lab.checkout.requests
 type: count
 
-Tags trước:
+Tags before:
 env:lab
 service:checkout-api
 route:/orders/1042
@@ -163,11 +163,11 @@ request_id:lab-0001
 customer_id:customer-17
 ```
 
-Giả sử `request_id` duy nhất cho từng request. Trong một lượt có 240 request được emit như vậy, chiều này có thể làm số tổ hợp quan sát gần số request, dù các chiều khác có ít giá trị. Số thực tế còn phụ thuộc các tags khác, đường emit và cửa sổ tính.
+Suppose `request_id` is unique per request. Across 240 emitted requests, that single dimension drives observed combinations close to request count even when other tags have few values. Actual series count also depends on other tags, emission path, and evaluation window.
 
-Không nhân số giá trị riêng của mọi tag rồi xem đó là số series chắc chắn tồn tại. Tích đó là một mức tổ hợp lý thuyết khi các chiều có thể kết hợp đầy đủ. Trong dữ liệu thật, route, status và customer có thể tương quan, nhiều tổ hợp không xuất hiện.
+Do not multiply the distinct value counts of every tag and treat that product as guaranteed live series. That product is a theoretical upper bound assuming full cross-products. In real traffic, route, status, and customer correlate so many combinations never occur.
 
-Đề xuất tags sau:
+Proposed tags after:
 
 ```text
 env:lab
@@ -176,21 +176,21 @@ route:/orders/{order_id}
 status_class:2xx
 ```
 
-Giữ request/customer identifiers trong log hoặc trace phù hợp khi câu hỏi điều tra cần đến chúng, thay vì biến mỗi request thành một chiều metric. Bỏ identifier khỏi metric không có nghĩa tự động phải xóa cùng thuộc tính khỏi mọi sự kiện.
+Keep request/customer identifiers inside structured logs or traces when investigations need them, instead of making every request a metric dimension. Dropping an identifier from metrics does not mean removing it from all event types.
 
-Chuẩn hóa route phải giữ ý nghĩa cần phân biệt. Gộp `/orders/{id}` và `/payments/{id}` thành một route duy nhất có thể làm giảm series nhưng phá Q6. Chọn template từ router/hợp đồng endpoint, không dùng một regex quá rộng rồi coi mọi path giống nhau.
+Route normalization must preserve meaningful distinctions. Collapsing `/orders/{id}` and `/payments/{id}` into one generic route shrinks series yet breaks Q6. Derive route templates from your router/API contract rather than using an overly broad regex that merges distinct endpoints.
 
-Ghi rõ những chiều bị bỏ không còn được dùng để filter/group metric. Nếu một dashboard hoặc monitor đang phụ thuộc `customer_id`, cần giải quyết nhu cầu đó trước khi loại tag; việc tag có cardinality cao không tự trả lời câu hỏi nó có giá trị hay không.
+Document which removed dimensions can no longer filter or group metrics. If an existing dashboard or monitor depends on `customer_id`, resolve that requirement before dropping the tag; high cardinality alone does not tell you whether a tag has operational value.
 
-## 7. Chuẩn hóa metric ở nguồn và giữ nguyên ý nghĩa đếm
+## 7. Normalizing metrics at the source while preserving count semantics
 
-Thực hiện thay đổi đầu tiên ở instrumentation của metric lab: giữ tên metric và loại count, bỏ request/customer identifiers, dùng một mã route ổn định đại diện cho template của router.
+Make the first change in the lab metric instrumentation: keep metric name and `count` type, drop request/customer identifiers, and emit a stable route code representing the router template.
 
-Pseudocode mô tả schema, không phụ thuộc một SDK cụ thể:
+Schema pseudocode, independent of any specific SDK:
 
 ```text
-Khi một request hoàn tất:
-  tăng lab.checkout.requests thêm 1
+When a request completes:
+  increment lab.checkout.requests by 1
 
   metric tags:
     env = lab
@@ -198,66 +198,66 @@ Khi một request hoàn tất:
     route = orders_by_id
     status_class = 2xx
 
-  ngữ cảnh sự kiện nếu cần:
-    request_id = định danh request thực
-    trace_id = context thực từ tracing SDK
+  event context if needed:
+    request_id = actual request ID
+    trace_id = actual context from tracing SDK
     route_template = /orders/{order_id}
 ```
 
-`orders_by_id` là cách mã hóa ổn định cho route template trong ví dụ. Dùng cùng một quy ước ở các producer; tránh một nơi gửi `orders_by_id`, nơi khác gửi URL đầy đủ.
+`orders_by_id` is a stable encoding for the route template in this example. Enforce the same convention across all producers rather than having one emit `orders_by_id` while another sends full URLs.
 
-Kiểm tra metric sau thay đổi:
+Verify the metric after the change:
 
-1. Có datapoint mới từ đúng service/env.
-2. Có thể group/filter theo route và status class cần giữ.
-3. Tổng request của cùng batch vẫn phù hợp số đã xử lý sau khi áp dụng đúng cách đọc count/rate.
-4. Không còn phát request/customer identifiers trên metric mới của lượt sau.
-5. Dashboard và monitor liên quan dùng schema đã được chốt.
+1. Fresh points arrive from the right `service`/`env`.
+2. You can still group/filter by the retained `route` and `status_class`.
+3. Batch totals still match processed requests using proper count/rate reading.
+4. New runs no longer emit request/customer identifiers on the metric.
+5. Related dashboards and monitors adopt the updated schema.
 
-Không thay count bằng gauge chỉ để ít datapoint hơn. Loại metric quyết định ý nghĩa đo; một ảnh chụp gauge cuối cùng không thay cho số request xảy ra trong cửa sổ.
+Never replace a `count` with a `gauge` just to send fewer datapoints. Metric type defines semantics; a last-value gauge snapshot cannot substitute for event counts across a window.
 
-Kiểm tra cả tags được thêm ngoài ứng dụng: host, container, deployment hoặc global tags. Bỏ `request_id` trong một hàm emit chưa đủ nếu wrapper khác lại thêm nó vào mọi metric.
+Audit tags injected outside app code too: host, container, deployment, or global tags. Dropping `request_id` in one helper is ineffective if another wrapper injects it across all metrics.
 
-Trong cửa sổ có cả schema cũ và mới, tổng hợp có thể chứa cả hai tập series. Chốt mốc chuyển đổi và dùng cửa sổ thích hợp; không gửi đồng thời cùng sự kiện qua instrumentation cũ lẫn mới rồi vô tình đếm hai lần.
+In windows spanning old and new schemas, aggregates can include both series sets. Mark the cutover timestamp and pick clean windows; never emit concurrently through both old and new instrumentation and accidentally double-count.
 
-Nếu một nhu cầu điều tra theo customer vẫn là bắt buộc, giải quyết bằng một thiết kế riêng có ngân sách, chẳng hạn cohort hữu hạn hoặc tìm sự kiện theo định danh. Không tự chuyển mọi customer ID sang tên metric khác vì điều đó chỉ di chuyển vấn đề.
+If per-customer investigation remains mandatory, solve it with a budgeted design—such as a bounded cohort or identifier lookup in events. Never split each customer ID into a separate metric name, which merely moves the problem.
 
-## 8. Tách tối ưu ở nguồn với Metrics without Limits
+## 8. Separating source optimization from Metrics without Limits
 
-Nếu chưa thể sửa producer ngay, có thể đánh giá cấu hình tags còn query được cho một custom metric bằng Metrics without Limits. Cơ chế này tách ingested và indexed custom metrics; tag không được index không còn dùng để query/group theo cấu hình, dù dữ liệu tag vẫn được ingest. [Datadog Metrics without Limits](https://docs.datadoghq.com/metrics/metrics-without-limits/).
+If you cannot modify the producer immediately, evaluate configuring queryable tags for a custom metric via Metrics without Limits. This decouples ingested from indexed custom metrics; unindexed tags are excluded from querying/grouping per policy while still ingested. [Datadog Metrics without Limits](https://docs.datadoghq.com/metrics/metrics-without-limits/).
 
-Đây là một lượt thử khác với mục 7. Đặt câu hỏi rõ:
+This is a separate test run from Section 7. Clarify the goals:
 
-| Phương án | Muốn giảm | Cần kiểm tra |
+| Approach | Aims to reduce | Must verify |
 | --- | --- | --- |
-| Sửa tags ở nguồn | Tổ hợp được producer gửi | Producer thực sự ngừng phát identifiers |
-| Cấu hình tags queryable | Phần metric được index theo policy | Tags phục vụ Q6 còn query được |
-| Cả hai theo từng bước | Giảm dữ liệu thừa ở nhiều lớp | Phân biệt tác động của mỗi bước |
+| Fix tags at source | Combinations emitted by producer | Producer truly stopped sending identifiers |
+| Configure queryable tags | Metric indexing per policy | Tags required for Q6 remain queryable |
+| Both step by step | Redundant data across multiple layers | Attribute impact to each step independently |
 
-Trong Metrics Catalog, xem metric mục tiêu, các tags và thông tin volume/usage hiện có. Dùng preview/estimator nếu khả dụng trước khi lưu cấu hình. Estimator có yêu cầu về độ tuổi dữ liệu; một metric lab mới có thể chưa đủ điều kiện. Khi đó ghi giới hạn thay vì bịa số ước lượng. [Datadog Metrics Catalog](https://docs.datadoghq.com/metrics/catalog/).
+In Metrics Catalog, inspect the target metric, its tags, and current volume/usage info. Use the preview/estimator if available before saving changes. Estimators require sufficient data age; a brand-new lab metric may not qualify yet. In that case, document the limit instead of inventing an estimate. [Datadog Metrics Catalog](https://docs.datadoghq.com/metrics/catalog/).
 
-Chỉ xét một metric hoặc namespace lab đã xác định. Trước khi bỏ một tag, tìm các dashboard, monitor, Notebook và SLO do nhóm biết đang phụ thuộc nó. Một tag ít được query trong vài ngày không tự chứng minh nó không cần cho điều tra lỗi hiếm.
+Scope changes only to your identified lab metric or namespace. Before dropping a tag, search for dashboards, monitors, Notebooks, and SLOs that rely on it. A tag rarely queried for a few days isn't automatically useless for rare-failure triage.
 
-Sau thay đổi, chạy lại Q6 và mở các asset liên quan. Một query trả “no data” hoặc bỏ một group không được coi là thành công chỉ vì cardinality giảm.
+After the change, re-run Q6 and open related assets. A query returning "no data" or losing a needed group is not a success just because cardinality fell.
 
-Không chuyển thẳng số series giảm thành số tiền giảm. Datadog có mô hình custom metrics theo cardinality và mô hình Metric Name pricing cho hợp đồng tương ứng; cách quy đổi khác nhau. Kết quả lab trước hết là số đo kỹ thuật, còn ảnh hưởng hóa đơn phải đối chiếu mô hình áp dụng. [Datadog Custom Metrics Billing](https://docs.datadoghq.com/account_management/billing/custom_metrics/), [Datadog Metric Name Pricing](https://docs.datadoghq.com/account_management/billing/metric_name_pricing/).
+Never convert series reduction directly into dollar savings. Datadog bills custom metrics under cardinality-based models or Metric Name pricing depending on your contract; conversion formulas differ. Lab outcomes are technical measurements first; billing impact must be checked against your actual contract model. [Datadog Custom Metrics Billing](https://docs.datadoghq.com/account_management/billing/custom_metrics/), [Datadog Metric Name Pricing](https://docs.datadoghq.com/account_management/billing/metric_name_pricing/).
 
-## 9. Giảm log lặp nhưng giữ sự kiện kết thúc có ngữ cảnh
+## 9. Cutting repetitive logs while keeping contextual completion events
 
-Đối với fixture 240 request, thay đổi ở nguồn đầu tiên là bỏ năm debug log lặp trên mỗi request ngoài health. Giữ completion log, warning của validation và error stack của lỗi hiếm.
+On the 240-request fixture, the first source change drops the five repetitive debug logs per non-health request. Keep completion logs, validation warnings, and rare-failure error stacks.
 
-Theo thiết kế lab, số event tạo ra giảm từ 1350 xuống:
+Under the lab design, generated events drop from 1,350 to:
 
 ```text
-Completion:       240
-Warning:            8
-Error stack:        2
-Tổng sau nguồn:   250
+Completion:        240
+Warnings:            8
+Error stacks:        2
+Post-source total: 250
 ```
 
-Đây là giảm 1100 event trong mô hình đã đặt ra. Số byte thực tế còn phụ thuộc kích thước mỗi event. Bỏ một payload lớn có thể giảm byte mạnh hơn bỏ nhiều dòng ngắn; đo cả hai nếu mục tiêu gồm băng thông hoặc ingestion bytes.
+This cuts 1,100 events in the modeled design. Actual byte reduction depends on per-event payload size. Dropping one bloated payload can save more bytes than dropping many short lines; measure both if bandwidth or ingestion bytes matter.
 
-Completion log cần đủ để trả lời câu hỏi đã chốt. Ví dụ schema rút gọn:
+Completion logs must retain enough detail to answer committed questions. Illustrative trimmed schema:
 
 ```json
 {
@@ -271,295 +271,295 @@ Completion log cần đủ để trả lời câu hỏi đã chốt. Ví dụ sc
   "status_code": 200,
   "duration_ms": 31,
   "request_id": "lab-0001",
-  "trace_id": "<context-thuc-tu-tracing-SDK>"
+  "trace_id": "<actual-context-from-tracing-SDK>"
 }
 ```
 
-Đây là schema minh họa. Cấu hình parsing/remapping và log correlation phải phù hợp SDK của bạn; giá trị placeholder không tạo được một trace thật.
+This schema is illustrative. Parsing/remapping and log correlation must match your SDK; placeholders cannot link to real traces.
 
-Giữ message ngắn, mã sự kiện ổn định, duration có đơn vị rõ và error code hữu hạn khi có. Không chỉ đổi mọi log thành chuỗi “request failed” rồi mất stack, route và version. Cũng không cần ghi toàn bộ payload để biết một request đã hoàn tất với status nào.
+Keep messages concise, event codes stable, duration units explicit, and error codes bounded when present. Do not collapse all logs to `"request failed"` and lose stack, route, and version. Conversely, you do not need entire request payloads just to know which status code a request returned.
 
-Chạy Q1–Q4 ngay sau thay đổi ở nguồn. Nếu Q2 cần một debug event đã bị bỏ, xem liệu có thể đưa ngữ cảnh tối thiểu vào error/completion event hoặc tạo sự kiện có điều kiện khi thất bại.
+Re-run Q1–Q4 right after the source change. If Q2 depended on a dropped debug event, move minimal needed context onto the error/completion event or emit conditional events only on failure.
 
-Thông tin đã không được tạo không thể được archive ở phía sau. Điều này khác hẳn việc event đã ingest nhưng không index. Ghi sự khác biệt vào hồ sơ để người điều tra sau này không tìm một loại log chưa từng tồn tại.
+Data never generated cannot be archived downstream. This differs fundamentally from events that are ingested yet excluded from indexing. Record that distinction so future investigators don't hunt for logs that never existed.
 
-## 10. Giảm indexing và kiểm chứng đường archive
+## 10. Reducing indexing and verifying the archive path
 
-Sau khi xác nhận bản nguồn mới, đánh giá hai rule trong index lab:
+After confirming the updated source build, evaluate two rules in the lab log index:
 
-| Tập log | Chính sách lab minh họa | Mục đích |
+| Log subset | Illustrative lab policy | Purpose |
 | --- | --- | --- |
-| Completion health | Exclude 100% khỏi index | Giảm log lặp của health |
-| Completion thành công thông thường | Exclude 90% khỏi index | Giữ một mẫu để khám phá |
-| Completion chậm, validation, lỗi hiếm | Không khớp hai rule trên | Giữ bằng chứng mục tiêu |
-| Warning/error stack | Không khớp hai rule trên | Giữ ngữ cảnh thất bại |
+| Health completions | Exclude 100% from index | Eliminate repetitive health logs |
+| Normal successful completions | Exclude 90% from index | Retain a sample for exploration |
+| Slow completions, validation, rare failures | Match neither rule above | Preserve target investigation evidence |
+| Warnings/error stacks | Match neither rule above | Preserve failure context |
 
-Chọn query hẹp, chẳng hạn kết hợp `env:lab`, service, `event_type` và `traffic_class` đã parse. Đừng dùng một rule chỉ dựa trên chuỗi “success” nếu message có thể xuất hiện trong error stack hoặc payload.
+Write narrow queries combining parsed `env:lab`, `service`, `event_type`, and `traffic_class`. Avoid rules matching raw substrings like `"success"` that might accidentally match inside error stacks or payloads.
 
-Logs vào index đầu tiên có filter khớp; exclusion filters cũng có thứ tự xử lý. Xác nhận index và rule thực sự nhận event, không chỉ xem một rule trong danh sách. [Datadog Log Indexes](https://docs.datadoghq.com/logs/log_configuration/indexes/).
+Logs enter the first matching index; exclusion filters also execute in order. Verify which index and rules actually matched your events rather than just glancing at a rule list. [Datadog Log Indexes](https://docs.datadoghq.com/logs/log_configuration/indexes/).
 
-Với fixture sau nguồn gồm 250 log, mô hình kỳ vọng indexed là khoảng 50: khoảng 20 completion thường được giữ, 10 completion chậm, 16 event validation và 4 event của hai lỗi hiếm. Số 20 là kỳ vọng sampling, không phải yêu cầu đúng từng lượt. Cách chọn mẫu hoặc grouping có thể làm số thật khác.
+With 250 post-source logs, expected indexed volume is roughly 50: ~20 sampled normal completions, 10 slow completions, 16 validation events, and 4 events from the two rare failures. `20` is a sampling expectation, not a guaranteed exact number per run. Samplers and grouping can yield slight variation.
 
-Mức exclude 90% có nghĩa mục tiêu giữ khoảng 10% của tập khớp, không phải giữ 90%. Ghi cách diễn đạt rõ để tránh cấu hình ngược.
+`Exclude 90%` means targeting ~10% kept for matching logs—not 90% kept. State phrasing unambiguously to avoid inverted rules.
 
-Nếu muốn Q5 đạt, archive phải được thiết lập trước batch và có filter bao phủ completion mục tiêu. Cloud log archive nhận logs đã ingest theo cấu hình, gồm cả log không index; nhiều archive có routing theo thứ tự. [Datadog Log Archives](https://docs.datadoghq.com/logs/log_configuration/archives/).
+For Q5 to pass, an archive must be active before the batch with filters covering target completions. Cloud log archives receive ingested logs per configuration, including unindexed logs; multiple archives route in order. [Datadog Log Archives](https://docs.datadoghq.com/logs/log_configuration/archives/).
 
-Chọn một completion đã biết không có trong index, xác nhận dữ liệu archive và thử đường tìm lại được môi trường hỗ trợ. Với rehydration, dùng time range và query hẹp, kiểm tra quyền và giới hạn scan trước lượt thử. Không cần quét cả ngày để chứng minh một event lab có thể tìm lại. [Datadog Rehydrating from Archives](https://docs.datadoghq.com/logs/log_configuration/rehydrating/).
+Pick a known completion log absent from the index, confirm it landed in the archive, and test your environment's retrieval path. For rehydration, use narrow time ranges and queries, checking permissions and scan limits before running. You do not need to scan a whole day to prove one lab event is recoverable. [Datadog Rehydrating from Archives](https://docs.datadoghq.com/logs/log_configuration/rehydrating/).
 
-Live Tail là công cụ xem luồng hiện tại, không phải archive để tìm lại mọi event sau này. Nó cũng có thể được lấy mẫu khi luồng quá lớn; không dùng số dòng trên màn hình làm tổng log ingest chính xác. [Datadog Live Tail](https://docs.datadoghq.com/logs/explorer/live_tail/).
+Live Tail inspects live streams rather than serving as an archive for arbitrary historical lookups. It can also sample under heavy load; never treat visible Live Tail line counts as exact total ingested logs. [Datadog Live Tail](https://docs.datadoghq.com/logs/explorer/live_tail/).
 
-## 11. Giữ xu hướng sau khi giảm log index
+## 11. Preserving trends after reducing log indexing
 
-Một biểu đồ đếm indexed logs có thể thay đổi vì chính sách sampling, dù số request thật không đổi. Trước khi giảm index, xác định dashboard/monitor nào đang dùng số đếm đó.
+Charts counting indexed logs shift when sampling policies change, even when real traffic stays flat. Before cutting index retention, check which dashboards or monitors rely on indexed log counts.
 
-Trong lab, dùng metric count request đã thiết kế ở nguồn làm số đo xu hướng đầy đủ theo instrumentation. Giữ các chiều hữu hạn: service, env, route và status class. Với fixture, tổng số request và phân loại lỗi phải vẫn giải thích được.
+In this lab, use the source-emitted request counter as the complete trend metric per instrumentation. Keep bounded dimensions: `service`, `env`, `route`, and `status_class`. On the fixture, total requests and error classifications must remain fully explainable.
 
-Nếu chọn metric tạo từ logs, Datadog đánh giá filter trên ingest stream; log bị bỏ ở nguồn không còn đóng góp. Log-based metrics là custom metrics, nên các group-by mới cũng cần ngân sách cardinality. [Datadog Generate Metrics from Ingested Logs](https://docs.datadoghq.com/logs/log_configuration/logs_to_metrics/).
+If generating log-based metrics instead, Datadog evaluates filters on the ingest stream; logs dropped at source never contribute. Log-based metrics count as custom metrics, so new `group-by` tags require a cardinality budget too. [Datadog Generate Metrics from Ingested Logs](https://docs.datadoghq.com/logs/log_configuration/logs_to_metrics/).
 
-Hai lựa chọn cần được phân biệt:
+Distinguish two options:
 
-| Nguồn xu hướng | Điều kiện cần đúng | Điểm cần thử |
+| Trend source | Condition required | What to test |
 | --- | --- | --- |
-| Metric từ ứng dụng | Emit một lần ở đúng thời điểm xử lý | Không double count do instrumentation |
-| Metric từ ingested logs | Completion được ingest, filter khớp schema | Không mất event vì source drop/filter sai |
+| App-emitted metric | Emitted once at the right processing point | No double-counting in instrumentation |
+| Metric from ingested logs | Completions ingested, filter matches schema | No lost events from source drops or filter mismatch |
 
-Không tạo cả hai rồi cộng vào cùng “request total”. Có thể dùng một nguồn để kiểm tra chéo, nhưng phải ghi rõ chúng đo cùng hay khác tập sự kiện.
+Never create both and add them into one "request total." You can cross-check one against the other, noting clearly whether they cover identical or distinct event sets.
 
-Nếu một log-based monitor hiện query indexed logs, đừng mặc định nó tự chuyển sang metric từ ingest. Cập nhật thiết kế có chủ đích và kiểm tra bằng fixture đã biết. Với SLO, xác nhận nguồn good/total, cách xử lý no data và các chiều scope còn giữ.
+If an existing log monitor queries indexed logs, do not assume it switches automatically to an ingest-based metric. Redesign it deliberately and test against the known fixture. For SLOs, verify `good`/`total` sources, no-data rules, and preserved scope dimensions.
 
-Không nhân số log còn index lên mười rồi coi đó là tổng chính xác cho mọi cohort. Sampling của tập log có thể không độc lập, có grouping và có nhiều rule. Một ước lượng cần nêu giả định và sai số; số đếm quan trọng nên có nguồn được thiết kế phù hợp.
+Never multiply sampled indexed log counts by ten and present that as an exact total for every cohort. Log sampling can be non-independent, grouped, or governed by multiple rules. Estimates must state assumptions and error margins; critical counts deserve dedicated sources.
 
-## 12. Điều chỉnh APM ở đúng lớp và giữ request mục tiêu
+## 12. Tuning APM at the right layer while retaining target requests
 
-Trước lượt APM, ghi ingestion mechanism đang áp dụng và service nào quyết định sampling. Quyết định ở root/upstream có thể ảnh hưởng spans downstream; giảm một service không quyết định sampling có thể không tạo tác động mong đợi. [Datadog APM Ingestion Controls](https://docs.datadoghq.com/tracing/trace_pipeline/ingestion_controls/).
+Before the APM run, record active ingestion mechanisms and which service makes sampling decisions. Upstream/root decisions affect downstream spans; dialing down a non-deciding downstream service may not achieve expected reductions. [Datadog APM Ingestion Controls](https://docs.datadoghq.com/tracing/trace_pipeline/ingestion_controls/).
 
-Đặt chính sách lab theo mục tiêu, rồi triển khai bằng cơ chế mà SDK/Agent thực sự hỗ trợ:
+Set lab goals by traffic class, then implement them via mechanisms your SDK/Agent actually support:
 
-| Nhóm request | Mục tiêu lab |
+| Request group | Lab goal |
 | --- | --- |
-| Endpoint lab tạo hai lỗi hiếm | Giữ request mục tiêu qua ingestion và retention |
-| Endpoint lab tạo request chậm | Giữ trace phục vụ Q3 |
-| Request thành công thông thường | Có thể giảm ingestion trong lượt thử riêng |
-| Health check nhiều và ít giá trị điều tra | Đánh giá giảm riêng theo nhu cầu |
+| Endpoint producing the two rare failures | Keep target requests through ingestion and retention |
+| Endpoint producing slow requests | Keep traces to answer Q3 |
+| Normal successful requests | May reduce ingestion in a separate test run |
+| High-volume, low-value health checks | Evaluate reducing separately as needed |
 
-Tên endpoint hoặc thuộc tính dùng để quyết định phải có sẵn ở giai đoạn tương ứng. Một head sampling decision được đưa ra trước khi biết request kết thúc có lỗi không; không giả định rule “giữ mọi lỗi” luôn có thể thực hiện chỉ bằng nhìn status ở thời điểm đầu.
+Endpoint names or attributes used for decisions must be available when the decision executes. Head sampling runs before knowing whether a request ends in error; do not assume a "keep all errors" rule works solely at request entry.
 
-Để lab dễ kiểm chứng, có thể dùng endpoint riêng cho lỗi hiếm/chậm, áp dụng chính sách giữ cho chúng và xác nhận từng request mục tiêu đã có trace. “Đặt 100%” là ý định cấu hình; vẫn kiểm tra rate limits, lỗi vận chuyển và dữ liệu thực tế.
+To make lab verification clean, you can route rare-failure and slow cases through dedicated endpoints, apply retention/ingestion rules to keep them, and verify each target request has a trace. Setting "100%" expresses config intent; still verify rate limits, transport errors, and live data.
 
-Sau ingestion, kiểm tra retention filters cho cùng request mục tiêu. Giữ một span phù hợp trong filter không thay thế việc xác nhận trace còn đủ đường gọi để trả lời Q2/Q3. Xem thứ tự rule và policy đang có hiệu lực.
+Post-ingestion, check retention filters for the same target requests. Keeping one matching span in a filter does not guarantee the trace retains enough call path to answer Q2/Q3. Check rule ordering and effective policies.
 
-Không dùng một retention filter mới để bù cho việc đã giảm ingestion quá mức. Không đưa `request_id` vào metric mới chỉ để thay thế mọi trace bị mất; metric không chứa cấu trúc span và error stack.
+Do not add a new retention filter hoping to recover traces dropped during overly aggressive ingestion cuts. Do not stuff `request_id` into metrics to replace lost traces; metrics lack span trees and error stacks.
 
-Nếu dùng metrics tổng hợp của APM hoặc metric từ spans làm xu hướng, kiểm tra nguồn tính của từng metric. Một metric tạo từ spans đã ingest có thể đổi tập mẫu khi ingestion đổi; không mặc định mọi biểu đồ APM đều độc lập với sampling.
+If relying on APM trace metrics or span-based metrics for trends, check each metric's calculation source. Metrics derived from ingested spans can shift sets when ingestion changes; do not assume all APM charts are sampling-independent.
 
-Chạy lại hai request lỗi hiếm và request chậm mục tiêu. Nếu không mở được bằng chứng cần thiết, lượt tối ưu APM chưa đạt dù ingested bytes đã giảm.
+Re-run the two rare failures and target slow requests. If you cannot open the required evidence, the APM optimization failed even if ingested bytes dropped.
 
-## 13. Chạy lại bài kiểm tra điều tra bằng bằng chứng thật
+## 13. Re-running investigation tests with real evidence
 
-Dùng cùng fixture và sổ request mục tiêu cho hai cấu hình. Với mỗi câu hỏi Q1–Q7, ghi truy vấn, khoảng thời gian, kết quả và liên kết. Người thực hiện phải mở được dữ liệu, không chỉ dự đoán cấu hình sẽ giữ nó.
+Use the exact same fixture and target request logbook across configurations. For each question Q1–Q7, record query, time range, outcome, and direct links. Practitioners must open live data—not predict retention from config alone.
 
-Một trình tự kiểm tra:
+A verification sequence:
 
-1. Chạy batch baseline, ghi số request đã xử lý và các request mục tiêu.
-2. Đo usage, lưu schema/tag policy và kết quả Q1–Q7.
-3. Chỉ thay đổi metric tags; chạy lại và kiểm tra Q4/Q6.
-4. Chỉ thay đổi log generation; chạy lại Q1/Q2/Q4.
-5. Áp dụng index policy lab; kiểm tra Q1/Q2/Q5 và monitor liên quan.
-6. Thử thay đổi APM trong một lượt riêng; kiểm tra Q2/Q3.
-7. Chạy batch tổng hợp trên cấu hình cuối và kiểm tra toàn bộ hợp đồng.
+1. Run baseline batch; record processed requests and target requests.
+2. Measure usage; save schema/tag policy and Q1–Q7 results.
+3. Change metric tags only; re-run and verify Q4/Q6.
+4. Change log generation only; re-run and verify Q1/Q2/Q4.
+5. Apply lab index policy; check Q1/Q2/Q5 and related monitors.
+6. Test APM changes in a separate run; check Q2/Q3.
+7. Run a final combined batch on the final config and verify the entire contract.
 
-Ví dụ query bắt đầu cho error events của fixture:
+Illustrative starter query for fixture error events:
 
 ```text
 env:lab service:checkout-api status:error @traffic_class:rare_failure
 ```
 
-Chỉ dùng query này nếu schema đã parse `traffic_class` đúng như thiết kế và error event mang thuộc tính đó. Nếu không, dùng filter thực sự khớp dữ liệu. Một query không trả kết quả có thể do sai field, sai index hoặc sai thời gian.
+Use this query only if your schema parses `traffic_class` as designed and error events carry it. Otherwise, use filters matching your actual parsed fields. Zero results can mean wrong field name, wrong index, or wrong time range.
 
-Mở từng error, xác nhận version, request context và stack. Theo trace context thực để mở trace, rồi kiểm tra span thất bại và dependency liên quan. Nếu có log correlation, kiểm tra nó dẫn đến đúng trace; một chuỗi ID xuất hiện trong message chưa tự chứng minh remapping đã đúng.
+Open each error, confirming `version`, request context, and stack. Follow real trace context to open the trace, inspecting failed spans and dependencies. If log correlation exists, verify it navigates to the right trace; an ID printed inside a text message alone does not prove remapping succeeded.
 
-Với Q3, chọn một request chậm đã giữ, chỉ ra critical path và lý do phân loại chậm. Không thay bằng một biểu đồ p95 tổng hợp khi câu hỏi yêu cầu giải thích một request cụ thể.
+For Q3, pick a retained slow request, trace its critical path, and explain why it was slow. Never substitute an aggregate p95 chart when the question asks to explain a specific request.
 
-Với Q5, ghi ba thời gian: lúc sự kiện xảy ra, lúc tìm lại bắt đầu và lúc bằng chứng sử dụng được. Archive có thể đáp ứng truy xuất lịch sử nhưng khác trải nghiệm truy vấn index trực tiếp. Giới hạn scan và quyền truy cập cũng là một phần của kết quả.
+For Q5, record three timestamps: event time, retrieval start time, and when evidence became queryable. Archives handle historical lookup differently than direct index queries. Scan quotas and access permissions are also part of the results.
 
-Với Q7, tạo một khoảng không có request mới được biết trước và so sánh với tình huống đường thu thập lỗi nếu môi trường lab hỗ trợ. Cần phân biệt “không có công việc” với “không nhìn thấy công việc”. Nếu chưa kiểm tra được tình huống mất thu thập, ghi thiếu bước đó.
+For Q7, run a known zero-traffic interval and compare it against a broken-collection simulation if the lab supports it. Distinguish "no work happened" from "work is invisible." If broken collection wasn't tested, explicitly note that gap.
 
-Bảng kết quả cần có ít nhất:
+Results table must include at least:
 
-| Câu hỏi | Baseline | Sau thay đổi | Nguồn bằng chứng | Thời gian tìm | Mất chi tiết nào |
+| Question | Baseline | After changes | Evidence source | Retrieval time | Details lost |
 | --- | --- | --- | --- | --- | --- |
-| Q1 | Đạt/chưa đạt | Đạt/chưa đạt | Link hai lỗi hiếm | Ghi thực tế | Ghi rõ |
-| Q2 | Đạt/chưa đạt | Đạt/chưa đạt | Error + request/trace | Ghi thực tế | Ghi rõ |
-| Q3 | Đạt/chưa đạt | Đạt/chưa đạt | Trace chậm mục tiêu | Ghi thực tế | Ghi rõ |
-| Q4–Q7 | Điền từng dòng | Điền từng dòng | Query/asset tương ứng | Ghi thực tế | Ghi rõ |
+| Q1 | Pass/fail | Pass/fail | Links to both rare errors | Record actual | Note explicitly |
+| Q2 | Pass/fail | Pass/fail | Error + request/trace | Record actual | Note explicitly |
+| Q3 | Pass/fail | Pass/fail | Target slow trace | Record actual | Note explicitly |
+| Q4–Q7 | Fill each row | Fill each row | Matching query/asset | Record actual | Note explicitly |
 
-Một câu hỏi bắt buộc chưa đạt là lý do sửa chính sách hoặc hoàn nguyên lượt tối ưu liên quan. Không dùng mức giảm volume lớn để bù điểm cho việc mất nguyên nhân của lỗi hiếm.
+Failing any mandatory question is grounds to revise the policy or roll back that optimization pass. Never trade away rare-failure root causes just for a big volume drop.
 
-## 14. Tính mức giảm và giới hạn của sampling
+## 14. Calculating reductions and sampling limits
 
-Với hai giá trị đo trên cùng phạm vi:
+For two measurements over the same scope:
 
 ```text
-Mức giảm (%) = (giá trị trước - giá trị sau) / giá trị trước × 100
+Reduction (%) = (before - after) / before × 100
 
-Volume chuẩn hóa = volume đo được / số request đã xử lý
+Normalized volume = measured volume / processed requests
 
-Cardinality giảm (%) = (C_trước - C_sau) / C_trước × 100
+Cardinality reduction (%) = (C_before - C_after) / C_before × 100
 ```
 
-Chỉ dùng công thức khi mẫu số trước khác 0. Nếu batch có số request khác nhau, ưu tiên so sánh các đại lượng chuẩn hóa và giải thích phần còn lại.
+Apply formulas only when the `before` denominator is non-zero. When batches differ in request counts, compare normalized ratios first and explain any remainder.
 
-Theo mô hình log của bài, giảm từ 1350 xuống 250 event được tạo là khoảng 81,5%. Nếu index còn khoảng 50 event sau policy, đó là một kết quả khác ở lớp indexing. Không báo “ingestion giảm khoảng 96%” chỉ bằng số indexed này.
+Under this lab's log model, dropping from 1,350 to 250 generated events is ~81.5%. Indexing ~50 events afterward reflects additional impact at the indexing layer. Never claim "ingestion dropped ~96%" using only the indexed count.
 
-Bảng báo cáo minh họa:
+Illustrative report table:
 
-| Chỉ số | Trước | Sau | Ý nghĩa |
+| Indicator | Before | After | Meaning |
 | --- | ---: | ---: | --- |
-| Log events được tạo theo thiết kế | 1350 | 250 | Bỏ debug lặp ở nguồn |
-| Indexed logs kỳ vọng từ policy mẫu | 1350 | Khoảng 50 | Tác động thêm của index exclusion |
-| Ingested bytes thực tế | Điền số đo | Điền số đo | Không suy từ số event |
-| Metric combinations | C0 | C1 | Cùng phạm vi, có xét tags bổ sung |
-| APM ingested bytes | Điền số đo | Điền số đo | Tách khỏi indexed spans |
-| Câu hỏi bắt buộc đạt | Điền kết quả | Điền kết quả | Phải giữ yêu cầu điều tra |
+| Designed generated log events | 1350 | 250 | Eliminated repetitive debug logs at source |
+| Expected indexed logs from sample policy | 1350 | ~50 | Additional index exclusion effect |
+| Actual ingested bytes | Fill measured | Fill measured | Do not infer solely from event count |
+| Metric combinations | C0 | C1 | Same scope, accounting for extra tags |
+| APM ingested bytes | Fill measured | Fill measured | Separated from indexed spans |
+| Mandatory questions passed | Fill result | Fill result | Must satisfy investigation contract |
 
-Sampling tạo ra giới hạn xác suất. Trong một mô hình đơn giản, nếu mỗi sự kiện được giữ độc lập với xác suất 10%, có hai sự kiện hiếm và không có cơ chế bảo vệ nào khác, xác suất không giữ được sự kiện nào là:
+Sampling introduces probabilistic limits. In a simplified independent model, if events are kept with 10% probability, two rare failures occur, and no protection rule exists, the probability of losing *both* is:
 
 ```text
-P(không giữ sự kiện nào) = (1 - 0,10)^2 = 0,81
+P(keep neither event) = (1 - 0.10)^2 = 0.81
 ```
 
-Đó là minh họa toán học dưới giả định độc lập, không phải mô tả chính xác mọi sampler Datadog. Group sampling, trace context, các rule bảo vệ và cơ chế retention có thể làm mô hình khác. Nó cho thấy vì sao lấy mẫu ngẫu nhiên thấp không tự đáp ứng yêu cầu phải tìm được cả hai lỗi hiếm.
+This is a mathematical illustration assuming independence, not an exact model of every Datadog sampler. Group sampling, trace context, protection rules, and retention change real behavior. It explains why low random sampling cannot satisfy requirements to capture both rare errors.
 
-Tương tự, không dùng phân vị tính từ một tập trace đã chọn lọc như phân vị đầy đủ của mọi request. Không lấy trung bình các p95 từ nhiều nhóm rồi gắn nhãn p95 toàn hệ thống. Giữ nguồn đo, phép tổng hợp và cohort rõ ràng.
+Similarly, never present percentiles computed from a selectively sampled trace set as full percentiles of all requests. Never average per-group p95s and call it system-wide p95. Keep sources, aggregations, and cohorts explicit.
 
-Nếu volume giảm do Agent drop hoặc mất exporter, đánh dấu đó là lỗi thu thập, không phải hiệu quả tối ưu. Nếu cardinality giảm vì metric ngừng phát hoàn toàn, Q4/Q6 phải phát hiện được.
+If volume fell due to Agent drops or broken exporters, classify it as a collection failure—not optimization savings. If cardinality fell because a metric stopped emitting entirely, Q4/Q6 must catch it.
 
-## 15. Chuẩn bị hoàn nguyên và phân biệt phần có thể khôi phục
+## 15. Preparing rollbacks and distinguishing recoverable data
 
-Mỗi lượt thay đổi cần có cấu hình trước, cấu hình sau, người phụ trách và điều kiện quay lại. Chỉ áp dụng trên scope lab đã chọn trong bài thực hành.
+Every change pass needs before/after configs, an owner, and rollback triggers. Apply changes only within the selected lab scope.
 
-Điều kiện hoàn nguyên có thể gồm:
+Rollback triggers can include:
 
-- Thiếu một trong hai lỗi hiếm bắt buộc.
-- Không mở được request/trace chậm mục tiêu.
-- Metric đếm không khớp fixture sau khi xét cửa sổ và kiểu dữ liệu.
-- Dashboard/monitor quan trọng không còn hoạt động theo scope đã chốt.
-- Archive không chứa dữ liệu mà chính sách giả định sẽ còn.
-- Mất telemetry không được phân biệt với traffic bằng 0.
+- Missing either of the two mandatory rare failures.
+- Unable to open target slow requests/traces.
+- Counter metrics fail to reconcile against the fixture after accounting for window and type.
+- Critical dashboards/monitors stop working under the committed scope.
+- Archives lack events the policy assumed were preserved.
+- Missing telemetry is indistinguishable from zero traffic.
 
-Hoàn nguyên cấu hình thường chỉ tác động các sự kiện tiếp theo. Nó không tạo lại log chưa từng được tạo, không khôi phục dữ liệu bị drop trước intake và không lấy lại trace đã không được ingest.
+Rolling back configurations generally affects only *future* events. It cannot recreate logs never emitted, recover data dropped before intake, or rescue un-ingested traces.
 
-| Loại thiếu dữ liệu | Có thể thử làm gì | Giới hạn |
+| Type of missing data | What you can try | Limits |
 | --- | --- | --- |
-| Bị loại khỏi index nhưng có archive hợp lệ | Tìm archive/rehydrate trong phạm vi đã chốt | Cần quyền, dữ liệu còn tồn tại và ngân sách truy xuất |
-| Trace đã ingest nhưng không còn truy vấn theo policy/cửa sổ | Kiểm tra khả năng tìm trong nguồn và thời gian còn hỗ trợ | Không mặc định có lưu đầy đủ mãi mãi |
-| Log bị bỏ ở nguồn | Bật lại ghi log cho các lượt tương lai | Không tái tạo quá khứ từ cấu hình |
-| Tag metric không còn query được | Kiểm tra lại policy và dữ liệu trong cửa sổ phù hợp | Không hứa phục hồi mọi chiều lịch sử |
-| Collector/exporter drop | Sửa đường thu thập, chạy lại fixture | Không coi dữ liệu mất là đã tiết kiệm thành công |
+| Excluded from index with valid archive | Search archive / rehydrate within scoped window | Needs permissions, intact archive data, and scan budget |
+| Ingested trace outside query window/policy | Check available source lookups and retention | Never assume indefinite full retention |
+| Log dropped at source | Re-enable logging for future runs | Config changes cannot reconstruct past events |
+| Metric tag no longer queryable | Review policy and inspect valid windows | Cannot guarantee restoring every historical dimension |
+| Collector/exporter drop | Fix pipeline and re-run fixture | Never count lost telemetry as successful cost reduction |
 
-Không dùng daily quota như hàng rào duy nhất nếu dữ liệu quan trọng và dữ liệu ồn cùng đi vào một index. Cần kiểm tra điều gì xảy ra khi quota đạt và bằng chứng quan trọng nằm ở đâu. Scope/routing theo giá trị điều tra giúp tránh để health/debug tiêu thụ toàn bộ dung lượng cần cho lỗi.
+Do not rely solely on a daily quota if noisy logs and critical error logs share one index. Check what happens when quotas trip and where critical evidence lands. Value-based routing/scoping prevents health/debug noise from starving error logs of quota.
 
-Lưu changelog của chính sách: mục tiêu, dữ liệu bị ảnh hưởng, các câu hỏi được giữ và kết quả thử. Người điều tra sau này cần biết một khoảng thiếu log là quyết định có chủ đích hay một sự cố thu thập.
+Maintain a policy changelog: goal, affected data, preserved questions, and test results. Future investigators must know whether a log gap was an intentional cut or a broken collector.
 
-## 16. Đưa kết quả vào dashboard usage và quản trị tags
+## 16. Putting results into a usage dashboard and tag governance
 
-Dashboard cuối không chỉ có đường usage đi xuống. Đặt ít nhất bốn nhóm cạnh nhau:
+The final dashboard must not show only downward usage curves. Place at least four groups side by side:
 
-| Nhóm | Nội dung |
+| Group | Content |
 | --- | --- |
-| Công việc của hệ thống | Request count, error rate, latency theo nguồn đã xác định |
-| Lượng telemetry | Logs ingested/indexed, bytes, APM ingested/indexed |
-| Schema metric | Series/cardinality và tags được query theo scope |
-| Chất lượng điều tra | Lỗi mục tiêu có đủ bằng chứng, no data, lần kiểm tra gần nhất |
+| System work | Request count, error rate, latency from verified sources |
+| Telemetry volume | Logs ingested/indexed, bytes, APM ingested/indexed |
+| Metric schema | Series/cardinality and queryable tags per scope |
+| Investigation quality | Evidence completeness for target errors, no-data checks, last verification |
 
-Gắn mốc đổi policy vào timeline. Nếu chỉ nhìn biểu đồ usage theo ngày mà không biết version nào thay đổi instrumentation, rất khó tách hiệu quả thật với biến động workload.
+Overlay policy-change markers onto timelines. Watching daily usage without knowing which version altered instrumentation makes separating real gains from traffic shifts nearly impossible.
 
-Chọn cảnh báo cho cả tăng bất thường lẫn giảm bất thường. Ví dụ volume tăng kèm một tag mới có thể là cardinality regression; volume rơi về 0 trong khi request vẫn tăng có thể là mất thu thập.
+Alert on both unexpected spikes *and* unexpected drops. Spiking volume alongside a new tag can signal cardinality regression; volume dropping to zero while requests keep rising points to broken collection.
 
-Một chính sách tags hữu ích cho namespace lab:
+A practical tag policy for the lab namespace:
 
 ```text
-Owner: nhóm vận hành checkout-api
+Owner: checkout-api operations team
 Metric namespace: lab.checkout.*
-Chiều bắt buộc: env, service, route, status_class
-Identifier không emit vào metrics: request_id, customer_id
-Chiều bổ sung: cần nêu câu hỏi sử dụng và số giá trị dự kiến
-Nguồn giữ định danh điều tra: structured logs / traces theo policy
-Kiểm tra lại: sau thay đổi instrumentation hoặc khi usage lệch baseline
+Mandatory dimensions: env, service, route, status_class
+Identifiers banned from metrics: request_id, customer_id
+Additional dimensions: must state usage question and expected cardinality
+Source for investigation IDs: structured logs / traces per policy
+Review cadence: after instrumentation changes or baseline usage drift
 ```
 
-Danh sách trên là quy ước học tập, không phải mọi metric trong tài khoản đều phải có cùng schema. Metric hạ tầng và metric nghiệp vụ có nhu cầu khác nhau; mỗi nhóm cần owner và ngân sách phù hợp.
+This checklist is a learning convention, not a rigid schema forced onto every metric in an account. Infrastructure and business metrics have different needs; each group needs an owner and budget.
 
-Khi tạo metric mới từ logs hoặc spans, áp dụng lại chính sách cardinality. Nếu lấy request ID làm group-by trong metric mới, bạn có thể đưa vấn đề vừa loại khỏi instrumentation trở lại bằng một đường khác.
+When building new metrics from logs or spans, apply the same cardinality policy. Grouping a log-based metric by `request_id` reintroduces the exact problem you just removed from app instrumentation.
 
-Giữ số liệu usage kỹ thuật tách với kết luận hóa đơn. Khi cần ước lượng chi phí, ghi rõ SKU/mô hình hợp đồng, lượng được bao gồm, cách tính theo thời gian và phạm vi đã xác nhận. Trong bài lab này, chỉ báo mức giảm ở các đại lượng thực sự đo được.
+Keep technical usage figures separate from billing conclusions. When estimating costs, cite exact SKUs/contract models, included volumes, time-based billing math, and verified scope. In this lab, report reductions strictly in directly measured quantities.
 
-## 17. Viết báo cáo tối ưu có thể kiểm tra lại
+## 17. Writing a verifiable optimization report
 
-Mẫu báo cáo:
+Report template:
 
 ```text
-Mục tiêu:
-Giảm log lặp và metric identifiers trong scope lab,
-giữ các câu hỏi Q1-Q7 theo hợp đồng điều tra.
+Objective:
+Cut repetitive logs and metric identifiers within lab scope,
+while preserving Q1-Q7 per the investigation contract.
 
-Ngữ cảnh:
-Service/env/version; Agent/SDK; số instance.
-Khoảng UTC; workload, số request và các request mục tiêu.
+Context:
+Service/env/version; Agent/SDK; replica count.
+UTC windows; workload, request count, and target requests.
 
 Baseline:
-Volume ở từng lớp; cardinality và tags.
-Kết quả từng câu hỏi điều tra; nguồn và cửa sổ đo.
+Per-layer volume; cardinality and tags.
+Results per investigation question; sources and measurement windows.
 
-Thay đổi:
-Metric tags ở nguồn hoặc tags queryable.
-Log generation; index rules/routing; archive.
-APM ingestion và retention; thứ tự các lượt thử.
+Changes:
+Metric tags at source or queryable tags.
+Log generation; index rules/routing; archives.
+APM ingestion and retention; order of test runs.
 
-Kết quả:
-Số đo trước/sau; phần trăm và chỉ số chuẩn hóa.
-Q1-Q7 đạt/chưa đạt; link bằng chứng; thời gian truy xuất.
+Results:
+Before/after measurements; percentage and normalized metrics.
+Q1-Q7 pass/fail; evidence links; retrieval latency.
 
-Giới hạn:
-Chi tiết đã bỏ; sampling; dữ liệu chưa kiểm tra được.
-Phân biệt số đo kỹ thuật với ảnh hưởng hóa đơn.
+Limits:
+Omitted details; sampling; untested items.
+Distinction between technical usage metrics and billing impact.
 
-Hoàn nguyên và sở hữu:
-Cấu hình trước; điều kiện quay lại; owner.
-Chính sách cuối và ngày kiểm tra tiếp theo.
+Rollback and ownership:
+Prior configs; rollback triggers; owner.
+Final policy and next review date.
 ```
 
-Ví dụ kết luận phù hợp với thiết kế lab:
+Example conclusion matching the lab design:
 
-> Sau khi bỏ debug lặp ở nguồn, số log tạo ra trong cùng fixture giảm theo số đo đã ghi. Index policy tiếp tục giảm completion thành công thông thường trong index. Hai lỗi hiếm và request chậm mục tiêu vẫn có bằng chứng đáp ứng Q1–Q3. Định danh request đã rời metric tags, nhưng còn trong những sự kiện được giữ theo policy. Chưa kết luận về mức giảm hóa đơn.
+> After removing repetitive debug logs at the source, generated logs in the identical fixture dropped per recorded measurements. The index policy further reduced normal successful completions in the index. Both rare failures and the target slow request retained evidence satisfying Q1–Q3. Request identifiers left metric tags while remaining available in policy-retained events. Billing impact was not evaluated.
 
-Nếu Q5 chưa thực hiện vì không có archive, phải ghi ngay trong kết quả. Không viết “vẫn tìm lại được mọi log” chỉ vì đã đọc một tài liệu về rehydration.
+If Q5 was skipped due to lacking an archive, state that upfront in results. Never write "all logs remain recoverable" just from reading a rehydration doc.
 
-Nếu Q2 thất bại, kết luận cần nêu rõ lượt nào đã làm mất context và quyết định khôi phục/đổi chính sách. Giảm usage là một quan sát; đạt yêu cầu điều tra là một đánh giá riêng dựa trên fixture.
+If Q2 failed, state which run dropped context and document the rollback/policy change. Usage reduction is an observation; meeting investigation requirements is a separate judgment backed by the fixture.
 
-Đính kèm query và định danh thực tế theo scope được phép dùng. Người đọc cần hiểu thế nào là “đủ bằng chứng” mà không phải hỏi lại người đã làm lab.
+Attach actual queries and identifiers within allowed scope. Readers should see what "sufficient evidence" means without having to ask the author.
 
-## 18. Nghiệm thu cuối và kết thúc môi trường thử
+## 18. Final verification and wrapping up the test environment
 
-Chạy một batch cuối với cấu hình được chọn. Kiểm tra dữ liệu mới, trạng thái collection và các câu hỏi bắt buộc. Nếu batch cuối khác điều kiện baseline, ghi rõ khác biệt thay vì gộp vào cùng phép so sánh.
+Run one final batch under the chosen configuration. Verify fresh data, collection health, and mandatory questions. If the final batch differs from baseline conditions, note the differences explicitly instead of mixing them into a direct before/after comparison.
 
-Dừng tác nhân gây lỗi/chậm, không để fixture tiếp tục phát dữ liệu. Dọn các lịch thử và monitor tạm theo quy trình của môi trường. Ghi cấu hình instrumentation, indexing, archive và APM cuối cùng; giữ các bằng chứng và changelog cần thiết.
+Stop fault/slow drivers so the fixture does not keep emitting data. Clean up test schedules and temporary monitors per environment procedures. Document final instrumentation, indexing, archive, and APM settings, and preserve required evidence and changelogs.
 
-Tự kiểm tra:
+Self-check:
 
-1. Bạn đã giảm event tạo ra, bytes gửi vào hay chỉ dữ liệu trong index?
-2. Các metric identifiers còn bị thêm lại bởi global tags/wrapper không?
-3. Số series là tổ hợp đã xuất hiện hay tích lý thuyết các giá trị tag?
-4. Count metric còn đếm đúng fixture sau thay đổi schema không?
-5. Log debug bị bỏ có chứa context nào mà error event chưa giữ?
-6. Query tìm lỗi hiếm có thực sự mở được cả hai lỗi, đúng version không?
-7. Request chậm còn có trace đủ để giải thích critical path không?
-8. Archive đã nhận sự kiện trước khi nó rời index và đã thử tìm lại chưa?
-9. Dashboard/monitor/SLO có đang dùng một tập mẫu khác trước không?
-10. Hoàn nguyên có khôi phục được dữ liệu quá khứ hay chỉ sửa các lượt tương lai?
-11. Usage giảm có thể do workload giảm hoặc đường thu thập hỏng không?
-12. Kết luận có giới hạn đúng ở số đo kỹ thuật và phạm vi điều tra đã kiểm chứng không?
+1. Did you reduce generated events, ingested bytes, or merely indexed records?
+2. Could global tags or wrappers still re-inject dropped metric identifiers?
+3. Are series counts based on actual observed combinations or theoretical tag cross-products?
+4. Do counter metrics still reconcile against the fixture after schema changes?
+5. Did dropped debug logs hold any context missing from error events?
+6. Does your rare-error query actually open both errors with the right version?
+7. Do slow requests still have traces complete enough to explain their critical paths?
+8. Did archives receive events before index exclusion, and did you test retrieval?
+9. Are dashboards/monitors/SLOs now reading a different sampled subset than before?
+10. Does rolling back recover historical data or only fix future runs?
+11. Could a usage drop stem from lower workload or broken collection?
+12. Are conclusions properly bounded to technical measurements and verified investigation scope?
 
-Bài thực hành đạt khi chính sách cuối giảm dữ liệu thừa trên lớp đã chọn, các câu hỏi bắt buộc vẫn được trả lời bằng bằng chứng và những phần chi tiết bị bỏ đã được ghi rõ.
+The lab is complete when the final policy cuts waste at the targeted layer, all mandatory questions remain answerable with real evidence, and omitted details are explicitly documented.
 
-Tối ưu telemetry có giá trị khi mỗi phần dữ liệu được giữ phục vụ một câu hỏi cụ thể và những câu hỏi quan trọng vẫn trả lời được sau thay đổi.
+Telemetry optimization delivers value when every kept piece of data answers a real question and critical questions stay answerable after the change.

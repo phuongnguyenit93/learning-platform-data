@@ -1,42 +1,42 @@
-# Đo Runnable, Callable và các khối mã có kết quả trả về
+# Measuring Runnable, Callable, and Code Blocks with Return Values
 
-Micrometer `Timer` đo thời gian thực thi của một thao tác và số lần thao tác đó được ghi nhận. Khi cần đo một đoạn mã đồng bộ, có thể truyền trực tiếp đoạn mã vào Timer thay vì tự lấy thời gian bắt đầu, thời gian kết thúc rồi tính hiệu.
+Micrometer `Timer` measures the execution time of an operation and the number of times that operation is recorded. When you need to measure a synchronous block of code, you can pass the block directly to the Timer instead of manually capturing the start time, end time, and computing the difference.
 
-Timer cung cấp các cách đo phù hợp với kiểu tác vụ Java thường gặp:
+Timer provides measurement methods matching common Java task types:
 
-- `record(Runnable)` đo đoạn mã không trả về kết quả.
-- `record(Supplier<T>)` đo đoạn mã trả về kết quả mà không khai báo checked exception.
-- `recordCallable(Callable<T>)` đo đoạn mã trả về kết quả và có thể ném checked exception.
+- `record(Runnable)` measures a code block that returns no result.
+- `record(Supplier<T>)` measures a code block that returns a result without declaring checked exceptions.
+- `recordCallable(Callable<T>)` measures a code block that returns a result and may throw checked exceptions.
 
-Các phương thức này trả lại kết quả của thao tác khi có kết quả, đồng thời ghi nhận thời lượng vào Timer. Chúng giúp giữ nguyên cách gọi nghiệp vụ và đặt ranh giới đo lường rõ ràng.
+These methods return the operation's result when one exists while simultaneously recording the duration into the Timer. They help preserve business calling patterns and establish clear measurement boundaries.
 
-## 1. Timer đo một lần thực thi như thế nào?
+## 1. How Does Timer Measure an Execution?
 
-Khi gọi một phương thức đo, Timer ghi lại thời điểm bắt đầu bằng đồng hồ monotonic, thực thi đoạn mã được truyền vào, rồi ghi thời lượng khi đoạn mã kết thúc. Thời lượng được ghi nhận kể cả khi thao tác ném exception; exception vẫn được truyền về phía gọi.
+When a measurement method is called, Timer captures the start time using a monotonic clock, executes the passed-in code block, and records the duration when the block finishes. The duration is recorded even if the operation throws an exception; the exception is still propagated to the caller.
 
-Luồng xử lý có thể mô tả như sau:
+The flow can be illustrated as follows:
 
 ```mermaid
 flowchart TD
-    A["Gọi Timer.record(...)"]
-    B["Ghi thời điểm bắt đầu"]
-    C["Thực thi Runnable / Supplier / Callable"]
-    D{"Thao tác kết thúc?"}
-    E["Ghi thời lượng và tăng count"]
-    F["Trả kết quả cho caller"]
-    G["Truyền exception cho caller"]
+    A["Call Timer.record(...)"]
+    B["Capture start timestamp"]
+    C["Execute Runnable / Supplier / Callable"]
+    D{"Operation finishes?"}
+    E["Record duration and increment count"]
+    F["Return result to caller"]
+    G["Propagate exception to caller"]
     A --> B --> C --> D
-    D -->|Hoàn tất| E --> F
-    D -->|Ném exception| E --> G
+    D -->|Completed| E --> F
+    D -->|Throws exception| E --> G
 ```
 
-Một Timer thường ghi nhận ít nhất số lần thực thi và tổng thời gian. Khi được cấu hình histogram hoặc percentile phù hợp, nó còn hỗ trợ phân tích phân bố thời lượng. Việc ghi nhận một lần thực thi không có nghĩa Timer lưu lại toàn bộ kết quả trả về hoặc stack trace của exception.
+A Timer normally records at least the execution count and total time. When configured with appropriate histograms or percentiles, it also supports duration distribution analysis. Recording an execution does not mean the Timer stores the full return value or exception stack trace.
 
-## 2. Đo Runnable không có kết quả trả về
+## 2. Measuring a Runnable Without a Return Value
 
-`Runnable` biểu diễn một thao tác không trả về giá trị. Dùng `Timer.record(Runnable)` khi cần đo một đoạn mã thực hiện hành động rồi kết thúc.
+`Runnable` represents an operation that does not return a value. Use `Timer.record(Runnable)` when you need to measure a code block that performs an action and finishes.
 
-Ví dụ đo thao tác gửi thông báo:
+Example measuring a notification-sending operation:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -67,13 +67,13 @@ public class NotificationService {
 }
 ```
 
-Lambda `()-> client.send(notification)` tương thích với `Runnable` nếu `send(...)` trả về `void`. Timer đo khoảng thời gian từ lúc bắt đầu gọi `client.send(...)` đến khi phương thức đó kết thúc.
+The lambda `() -> client.send(notification)` is compatible with `Runnable` if `send(...)` returns `void`. The Timer measures the interval from the start of calling `client.send(...)` until that method returns.
 
-Phương thức `record(Runnable)` trả về `void`. Nó không tạo ra một kết quả để gán vào biến. Nếu thao tác ném runtime exception, Timer vẫn ghi nhận thời lượng rồi exception tiếp tục được truyền ra ngoài. Vì vậy, caller vẫn có thể xử lý lỗi theo logic nghiệp vụ như trước.
+The `record(Runnable)` method returns `void`. It does not produce a result to assign to a variable. If the operation throws a runtime exception, the Timer still records the duration and the exception continues propagating outward. Therefore, the caller can still handle errors according to existing business logic.
 
-### Đo một khối lệnh gồm nhiều bước
+### Measuring a Multi-Step Code Block
 
-Có thể dùng block lambda khi thao tác gồm nhiều câu lệnh:
+You can use a block lambda when an operation consists of multiple statements:
 
 ```java
 timer.record(() -> {
@@ -83,13 +83,13 @@ timer.record(() -> {
 });
 ```
 
-Trong trường hợp này, Timer đo toàn bộ ba bước nằm bên trong block. Nếu chỉ muốn đo thời gian cập nhật database, hãy đặt Timer quanh riêng lời gọi đó. Ranh giới đo cần phản ánh đúng câu hỏi vận hành.
+In this case, the Timer measures all three steps combined inside the block. If you only want to measure database update time, place the Timer around that call alone. Measurement boundaries should reflect the exact operational question being asked.
 
-## 3. Đo thao tác trả về kết quả bằng Supplier<T>
+## 3. Measuring an Operation Returning a Result with Supplier&lt;T&gt;
 
-Khi đoạn mã trả về một giá trị và không cần khai báo checked exception, dùng `Timer.record(Supplier<T>)`. Timer trả lại chính kết quả do Supplier tạo ra.
+When a code block returns a value and does not need to declare checked exceptions, use `Timer.record(Supplier<T>)`. The Timer returns the exact result produced by the `Supplier`.
 
-Ví dụ:
+Example:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -123,9 +123,9 @@ public class ProductQueryService {
 }
 ```
 
-Giá trị trả về từ `repository.findById(...)` được Timer trả lại cho caller. Caller vẫn nhận được `Product` hoặc exception nếu thao tác thất bại.
+The value returned from `repository.findById(...)` is returned to the caller by the Timer. The caller still receives the `Product` or the exception if the operation fails.
 
-Nếu muốn code dễ đọc hơn hoặc tránh nhầm lẫn giữa các overload lambda, có thể khai báo Supplier tường minh:
+If you want more readable code or want to avoid ambiguity between lambda overloads, you can declare the `Supplier` explicitly:
 
 ```java
 import java.util.function.Supplier;
@@ -136,13 +136,13 @@ Supplier<Product> operation = () -> repository.findById(id)
 Product product = queryTimer.record(operation);
 ```
 
-Dùng `Supplier<T>` khi thao tác có kết quả và chỉ ném các exception không kiểm tra (unchecked) hoặc không cần khai báo checked exception. Nếu API được gọi có thể ném checked exception, hãy xem `Callable<T>`.
+Use `Supplier<T>` when an operation has a result and only throws unchecked exceptions or does not need to declare checked exceptions. If the called API can throw checked exceptions, look at `Callable<T>`.
 
-## 4. Đo Callable<T> có thể ném checked exception
+## 4. Measuring a Callable&lt;T&gt; That Can Throw Checked Exceptions
 
-`Callable<T>` cũng trả về một giá trị, nhưng phương thức `call()` có thể ném checked exception. Micrometer cung cấp `Timer.recordCallable(Callable<T>)` để đo loại tác vụ này.
+`Callable<T>` also returns a value, but its `call()` method can throw checked exceptions. Micrometer provides `Timer.recordCallable(Callable<T>)` to measure this kind of task.
 
-Ví dụ gọi một client cũ có thể ném `IOException`:
+Example calling a legacy client that can throw `IOException`:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -174,29 +174,29 @@ public class LegacyCatalogService {
 }
 ```
 
-`recordCallable(...)` trả lại `CatalogItem` do `call()` tạo ra. Nếu client ném `IOException`, exception được truyền ra caller; chữ ký phương thức vẫn có thể khai báo `throws IOException` như trước.
+`recordCallable(...)` returns the `CatalogItem` produced by `call()`. If the client throws `IOException`, the exception is propagated to the caller; the method signature can continue declaring `throws IOException` as before.
 
-Không cần bắt exception chỉ để Timer có thể ghi thời lượng. Nếu cần xử lý lỗi, hãy thực hiện ở lớp nghiệp vụ hoặc lớp gọi. Việc đo thời gian không nên làm thay đổi chính sách retry, fallback hay xử lý exception của ứng dụng.
+You do not need to catch exceptions just so the Timer can record the duration. If error handling is needed, perform it in the business layer or calling layer. Timing should not alter the application's retry, fallback, or exception-handling policies.
 
-## 5. Chọn đúng API cho từng kiểu thao tác
+## 5. Choosing the Right API for Each Operation Type
 
-| Kiểu thao tác | API Timer | Giá trị trả về | Exception |
+| Operation Type | Timer API | Return Value | Exception |
 |---|---|---|---|
-| Khối lệnh không trả kết quả | `record(Runnable)` | Không có | Runtime exception được truyền tiếp |
-| Hàm trả về kết quả | `record(Supplier<T>)` | Trả lại `T` | Runtime exception được truyền tiếp |
-| Hàm trả về kết quả và có checked exception | `recordCallable(Callable<T>)` | Trả lại `T` | Checked exception được truyền tiếp |
+| Block not returning a result | `record(Runnable)` | None | Runtime exceptions are propagated |
+| Function returning a result | `record(Supplier<T>)` | Returns `T` | Runtime exceptions are propagated |
+| Function returning a result with checked exceptions | `recordCallable(Callable<T>)` | Returns `T` | Checked exceptions are propagated |
 
-Có thể ghi nhớ theo kiểu hàm Java:
+You can remember this by Java functional signatures:
 
-- Dùng `Runnable` khi chữ ký thao tác là `void run()`.
-- Dùng `Supplier<T>` khi chữ ký thao tác là `T get()`.
-- Dùng `Callable<T>` khi chữ ký thao tác là `T call() throws Exception`.
+- Use `Runnable` when the operation signature is `void run()`.
+- Use `Supplier<T>` when the operation signature is `T get()`.
+- Use `Callable<T>` when the operation signature is `T call() throws Exception`.
 
-Không nên bọc checked exception thành runtime exception chỉ để dùng `Supplier<T>`. Nếu API gốc có checked exception, `Callable<T>` diễn đạt đúng hợp đồng của nó và giúp caller xử lý lỗi rõ ràng.
+Do not wrap checked exceptions into runtime exceptions just to use `Supplier<T>`. If the underlying API has checked exceptions, `Callable<T>` expresses its contract accurately and keeps error handling explicit for callers.
 
-## 6. Đo một đoạn mã trả về kết quả trong nhiều bước
+## 6. Measuring a Multi-Step Code Block That Returns a Result
 
-Timer đo toàn bộ đoạn mã được bao quanh. Có thể tận dụng điều này để đo cả một luồng xử lý có nhiều lời gọi đồng bộ:
+Timer measures the entire block it wraps. You can leverage this to measure an entire workflow consisting of multiple synchronous calls:
 
 ```java
 Order order = checkoutTimer.record(() -> {
@@ -206,9 +206,9 @@ Order order = checkoutTimer.record(() -> {
 });
 ```
 
-Timer đo thời gian tải giỏ hàng, thanh toán và tạo đơn cộng lại. Kết quả `Order` được trả lại cho caller.
+Timer measures the combined time of loading the cart, charging payment, and creating the order. The `Order` result is returned to the caller.
 
-Nếu cần phân tích riêng từng giai đoạn, tạo các Timer riêng tại từng ranh giới:
+If you need to analyze individual stages separately, create separate Timers at each boundary:
 
 ```java
 Cart cart = cartLoadTimer.record(() -> cartService.load(cartId));
@@ -222,13 +222,13 @@ Order order = orderCreateTimer.record(
 );
 ```
 
-Không nên tạo quá nhiều Timer chỉ để phân rã mọi dòng code. Chọn các giai đoạn có ý nghĩa vận hành, ví dụ gọi database, gọi dịch vụ ngoài hoặc xử lý nghiệp vụ chính.
+Do not create too many Timers just to break down every line of code. Select stages that have operational significance, such as database calls, external service calls, or major business processing steps.
 
-## 7. Đo kết quả và phân loại thành công/thất bại
+## 7. Measuring Results and Classifying Success/Failure
 
-Timer ghi nhận thời lượng và count, nhưng không tự biết kết quả nghiệp vụ là thành công hay thất bại. Nếu cần phân biệt hai loại kết quả, có thể dùng tag có tập giá trị hữu hạn.
+Timer records duration and count, but does not inherently know whether a business outcome is a success or a failure. If you need to distinguish the two outcomes, you can use a tag with a bounded set of values.
 
-Với thao tác đồng bộ, `Timer.Sample` cho phép bắt đầu đo trước, rồi chọn Timer đích khi thao tác đã có kết quả:
+For synchronous operations, `Timer.Sample` lets you start measuring first and then pick the target Timer once the operation has an outcome:
 
 ```java
 Timer.Sample sample = Timer.start(registry);
@@ -252,15 +252,15 @@ try {
 }
 ```
 
-Cách này hữu ích khi tag `outcome` chỉ biết được sau khi thao tác kết thúc. Tập giá trị tag nên hữu hạn, ví dụ `success` và `failure`; không đưa exception message, order ID hoặc request ID vào tag.
+This approach is useful when the `outcome` tag is only known after the operation completes. The set of tag values should be bounded, such as `success` and `failure`; do not put exception messages, order IDs, or request IDs into tags.
 
-Nếu chỉ cần tổng thời gian và số lần thực thi, một Timer duy nhất với `record(...)` đơn giản hơn. Dùng `Timer.Sample` khi cần quyết định Timer hoặc tag ở thời điểm kết thúc, hoặc khi ranh giới đo không thuận tiện để đặt trong một lambda.
+If you only need total time and execution count, a single Timer with `record(...)` is simpler. Use `Timer.Sample` when the Timer or tags must be decided at completion time, or when measurement boundaries do not fit cleanly inside a single lambda.
 
-## 8. Đo bất đồng bộ: thời điểm trả về khác thời điểm hoàn tất
+## 8. Asynchronous Measurement: Return Time Differs from Completion Time
 
-Các API `record(Runnable)`, `record(Supplier<T>)` và `recordCallable(Callable<T>)` đo thời gian thực thi đồng bộ của khối được truyền vào. Nếu Supplier chỉ tạo và trả về một `CompletableFuture`, Timer dừng khi future được tạo ra, không chờ công việc bất đồng bộ hoàn tất.
+The `record(Runnable)`, `record(Supplier<T>)`, and `recordCallable(Callable<T>)` APIs measure the synchronous execution time of the passed-in block. If a `Supplier` only creates and returns a `CompletableFuture`, the Timer stops when the future is created, without waiting for the asynchronous work to finish.
 
-Ví dụ không đo toàn bộ thời gian xử lý bất đồng bộ:
+Example that does not measure the full asynchronous processing time:
 
 ```java
 CompletableFuture<Response> future = timer.record(
@@ -270,7 +270,7 @@ CompletableFuture<Response> future = timer.record(
 );
 ```
 
-Đoạn trên chủ yếu đo thời gian gọi `sendAsync(...)` và nhận về future. Muốn đo đến khi future hoàn tất, hãy dùng `Timer.Sample` và dừng sample trong callback hoàn tất:
+The snippet above mainly measures the time to invoke `sendAsync(...)` and get the future back. To measure until the future completes, use `Timer.Sample` and stop the sample inside the completion callback:
 
 ```java
 Timer.Sample sample = Timer.start(registry);
@@ -287,11 +287,11 @@ return future.whenComplete((response, error) -> {
 });
 ```
 
-Trong ứng dụng thực tế, cần xử lý cả trường hợp lời gọi `sendAsync(...)` ném exception đồng bộ trước khi trả future; khi đó sample cũng phải được dừng và lỗi được truyền tiếp. Cần bảo đảm callback hoàn tất chỉ dừng sample một lần. Nếu có timeout, cancellation hoặc retry, hãy định nghĩa rõ Timer đo một lần thử, toàn bộ request logic hay thời gian đến khi có kết quả cuối cùng.
+In real applications, you also need to handle the case where `sendAsync(...)` throws a synchronous exception before returning a future; in that case, the sample must also be stopped and the error propagated. Ensure the completion callback stops the sample only once. If there are timeouts, cancellations, or retries, clearly define whether the Timer measures a single attempt, the logical request, or the time until the final result.
 
-## 9. Kiểm thử hành vi record và kết quả trả về
+## 9. Testing `record` Behavior and Return Values
 
-Có thể dùng `SimpleMeterRegistry` để kiểm tra Timer có ghi nhận count và trả đúng kết quả. Không cần phụ thuộc vào thời gian thực thi chính xác trong unit test, vì thời lượng rất nhỏ có thể thay đổi theo máy chạy test.
+You can use `SimpleMeterRegistry` to check whether a Timer records counts and returns the right results. You do not need to rely on exact execution times in unit tests, because very short durations can vary by test machine.
 
 ```java
 import io.micrometer.core.instrument.Timer;
@@ -354,44 +354,43 @@ class TimerRecordTest {
 }
 ```
 
-Các test kiểm tra:
+These tests verify:
 
-- Runnable thực sự được thực thi và Timer tăng count.
-- Supplier trả đúng giá trị mà thao tác tạo ra.
-- Callable trả đúng kết quả khi thành công.
-- Checked exception vẫn được truyền về caller và lần thực thi thất bại vẫn được tính vào Timer.
+- `Runnable` actually executes and the Timer increments `count`.
+- `Supplier` returns the exact value produced by the operation.
+- `Callable` returns the exact result on success.
+- Checked exceptions are still propagated to the caller and failed executions are still counted by the Timer.
 
-Không nên khẳng định một ngưỡng thời gian chính xác trong unit test thông thường. Nếu cần xác minh percentile, histogram hoặc cách registry export duration, hãy viết integration test phù hợp với registry thật.
+Do not assert an exact duration threshold in regular unit tests. If you need to verify percentiles, histograms, or how a registry exports durations, write an appropriate integration test using the real registry.
 
-## 10. Những lỗi thường gặp
+## 10. Common Mistakes
 
-- **Dùng Runnable cho thao tác cần trả kết quả:** chọn Supplier hoặc Callable để giữ giá trị trả về.
-- **Dùng Supplier cho API có checked exception:** chọn Callable và `recordCallable(...)` để không phải thay đổi hợp đồng exception.
-- **Bắt rồi nuốt exception trong lambda:** Timer vẫn có thể ghi thời gian nhưng caller không còn nhận được lỗi đúng như thiết kế.
-- **Đo nhầm ranh giới:** đặt Timer quanh việc tạo future khiến thời lượng bất đồng bộ bị đo thiếu.
-- **Tạo Timer ở mỗi lần gọi:** đăng ký Timer một lần và tái sử dụng field hoặc bean để tránh công việc tra cứu/đăng ký lặp lại.
-- **Đưa dữ liệu động vào tag:** outcome nên là tập hữu hạn; không dùng ID hoặc nội dung exception.
-- **Đo lồng nhau nhưng diễn giải sai:** Timer ngoài bao gồm thời gian của các Timer trong; không cộng các duration lồng nhau như thể chúng là các khoảng độc lập.
-- **Đo cả thời gian chờ không thuộc thao tác:** đặt ranh giới đo đúng phần cần đánh giá, ví dụ không bao gồm thời gian chờ người dùng nếu mục tiêu là latency của xử lý backend.
+- **Using `Runnable` for operations that need to return a result:** choose `Supplier` or `Callable` to preserve the return value.
+- **Using `Supplier` for APIs with checked exceptions:** choose `Callable` and `recordCallable(...)` so you do not have to alter the exception contract.
+- **Catching and swallowing exceptions inside the lambda:** the Timer may still record time, but the caller no longer receives the error as designed.
+- **Measuring the wrong boundary:** wrapping future creation causes asynchronous duration to be undermeasured.
+- **Creating a Timer on every call:** register the Timer once and reuse it as a field or bean to avoid repeated lookup/registration work.
+- **Putting dynamic data into tags:** `outcome` should be a bounded set; do not use IDs or exception messages.
+- **Nesting measurements but misinterpreting them:** an outer Timer includes the time of inner Timers; do not sum nested durations as if they were independent intervals.
+- **Including wait time outside the operation:** set measurement boundaries to cover only the target part—for instance, exclude user wait time if the goal is backend processing latency.
 
-## 11. Checklist lựa chọn cách đo
+## 11. Checklist for Choosing a Measurement Method
 
-- [ ] Đoạn mã có trả về kết quả không?
-- [ ] Nếu không trả kết quả, có thể dùng `record(Runnable)`.
-- [ ] Nếu trả kết quả và không có checked exception, dùng `record(Supplier<T>)`.
-- [ ] Nếu trả kết quả và có checked exception, dùng `recordCallable(Callable<T>)`.
-- [ ] Xác định rõ phần mã nằm trong ranh giới đo.
-- [ ] Giữ nguyên kết quả trả về và chính sách xử lý exception.
-- [ ] Xác định Timer đo một lần thử hay toàn bộ luồng retry.
-- [ ] Với future hoặc tác vụ async, dừng Timer khi công việc thực sự hoàn tất.
-- [ ] Dùng tag có tập giá trị hữu hạn nếu cần phân loại kết quả.
-- [ ] Kiểm thử count, kết quả trả về và exception bằng SimpleMeterRegistry.
+- [ ] Does the code block return a result?
+- [ ] If it does not return a result, `record(Runnable)` can be used.
+- [ ] If it returns a result and has no checked exceptions, use `record(Supplier<T>)`.
+- [ ] If it returns a result and has checked exceptions, use `recordCallable(Callable<T>)`.
+- [ ] Clearly identify the code included within the measurement boundary.
+- [ ] Preserve the return value and exception-handling policy.
+- [ ] Clarify whether the Timer measures a single attempt or the entire retry flow.
+- [ ] For futures or async tasks, stop the Timer when the work actually finishes.
+- [ ] Use tags with bounded value sets if outcomes need classification.
+- [ ] Test count, return values, and exceptions using `SimpleMeterRegistry`.
 
-Các API đo trực tiếp của Timer giúp instrument mã Java mà không phải viết thủ công logic tính thời gian. Dùng Runnable cho thao tác không có kết quả, Supplier cho kết quả thông thường và Callable cho kết quả có thể kèm checked exception. Giữ đúng ranh giới đo và chú ý sự khác biệt giữa lời gọi đồng bộ với hoàn tất bất đồng bộ để số liệu duration phản ánh đúng thời gian cần quan sát.
+Timer's direct measurement APIs help instrument Java code without writing manual timing logic. Use `Runnable` for operations without results, `Supplier` for normal results, and `Callable` for results that may involve checked exceptions. Keep measurement boundaries accurate and pay attention to the difference between synchronous calls and asynchronous completion so duration metrics reflect the actual time you want to observe.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html) — cách Timer ghi nhận thời lượng và số lần thực hiện.
-- [Micrometer Timer API](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/Timer.html) — các overload `record(Runnable)`, `record(Supplier)` và `recordCallable(Callable)`.
-- [Micrometer Timer.Sample API](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/Timer.Sample.html) — bắt đầu và kết thúc phép đo tại các điểm khác nhau trong luồng xử lý.
-
+- [Micrometer Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html) — how Timer records durations and execution counts.
+- [Micrometer Timer API](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/Timer.html) — the `record(Runnable)`, `record(Supplier)`, and `recordCallable(Callable)` overloads.
+- [Micrometer Timer.Sample API](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/Timer.Sample.html) — starting and ending measurements at different points in a processing flow.

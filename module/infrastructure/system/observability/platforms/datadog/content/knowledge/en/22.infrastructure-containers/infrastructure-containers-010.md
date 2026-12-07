@@ -1,268 +1,268 @@
-# Giám sát mất kết nối Agent và host ngừng gửi dữ liệu
+# Monitoring Agent Disconnections and Hosts Stopping Data Reporting
 
-Một hệ thống có thể tiếp tục phục vụ request trong khi Agent không gửi được telemetry. Tình huống ngược lại cũng xảy ra: Agent còn gửi heartbeat nhưng ứng dụng trả lỗi. Vì vậy, cảnh báo host ngừng báo dữ liệu cần mô tả đúng điều được quan sát, có phạm vi host rõ và một đường kiểm chứng sức khỏe độc lập.
+A system can keep serving requests while the Agent fails to send telemetry. The reverse happens too: the Agent still sends heartbeats while the application returns errors. Therefore, an alert for a host stopping reporting must accurately describe what is observed, have clear host scope, and include an independent health verification path.
 
-Bài này hướng dẫn thiết kế cảnh báo cho tính liên tục của dữ liệu Agent trong Datadog, phân biệt Host monitor với missing-data của metric và xây dựng một bài thử có cả mất tín hiệu lẫn khôi phục. Các thời gian dùng trong ví dụ là cấu hình lab để học, cần điều chỉnh theo nhịp thu, độ trễ và yêu cầu vận hành thật.
+This lesson guides you through designing alerts for Agent data continuity in Datadog, distinguishing Host monitors from metric missing-data checks, and running a test covering both signal loss and recovery. Durations used in examples are lab configs for learning and must be tuned to real collection intervals, latency, and operational requirements.
 
-## 1. Phân biệt bốn loại sức khỏe
+## 1. Distinguish four types of health
 
-| Lớp | Câu hỏi | Bằng chứng ví dụ |
+| Layer | Question | Example evidence |
 | --- | --- | --- |
-| Agent process | Tiến trình/bộ thu còn chạy trên máy không? | Service manager, container state, Agent status |
-| Đường gửi telemetry | Dữ liệu có tới Datadog đúng nơi và đúng hạn không? | Heartbeat, metric mới, submission errors |
-| Host | Hệ điều hành và tài nguyên máy có hoạt động không? | Cloud control plane, console, OS diagnostics |
-| Ứng dụng | Người dùng có thực hiện được thao tác không? | HTTP test, request metrics, errors và traces |
+| Agent process | Is the collector process still running on the machine? | Service manager, container state, Agent status |
+| Telemetry submission path | Does data reach Datadog at the right destination and on time? | Heartbeat, fresh metrics, submission errors |
+| Host | Are the OS and machine resources functioning? | Cloud control plane, console, OS diagnostics |
+| Application | Can users perform operations? | HTTP tests, request metrics, errors, and traces |
 
-Một cảnh báo Agent ngừng reporting trực tiếp nói rằng tính liên tục của quan sát đang mất. Nguyên nhân có thể là Agent dừng, host tắt, lỗi mạng outbound, DNS/proxy/TLS, credential sai, gửi sang site khác hoặc identity thay đổi.
+An alert that the Agent stopped reporting directly states that observation continuity is lost. Causes can include a stopped Agent, powered-off host, outbound network failure, DNS/proxy/TLS issues, invalid credentials, sending to the wrong site, or identity changes.
 
-Không tự viết thông điệp “server đã chết” nếu chỉ có bằng chứng heartbeat mất. Cách diễn đạt phù hợp hơn là “không nhận heartbeat Agent của host trong khoảng cấu hình; cần xác minh host và đường thu thập”.
+Do not write "server is dead" if your only evidence is a missing heartbeat. More accurate phrasing is "Agent heartbeat not received for host within configured window; verify host and collection pipeline".
 
-Cũng không kết luận “ứng dụng ổn” chỉ vì `datadog.agent.up` còn OK. Một integration có thể lỗi, một log source có thể ngừng đọc hoặc ứng dụng có lỗi nghiệp vụ trong khi Agent vẫn hoạt động bình thường.
+Nor should you conclude "the application is healthy" just because `datadog.agent.up` is still OK. An integration can fail, a log source can stop being read, or the application can have business errors while the Agent runs normally.
 
-## 2. Những tín hiệu liên quan không có cùng ý nghĩa
+## 2. Related signals do not carry the same meaning
 
-Datadog mô tả service check `datadog.agent.up` là heartbeat Agent báo OK khi kết nối được tới Datadog. Metric `datadog.agent.running` báo giá trị 1 khi Agent hoạt động và reporting; `datadog.agent.started` giúp nhận biết lần khởi động. [Tài liệu Getting Started with the Agent](https://docs.datadoghq.com/getting_started/agent/).
+Datadog describes the `datadog.agent.up` service check as the Agent heartbeat reporting OK when connected to Datadog. The `datadog.agent.running` metric reports 1 while the Agent is running and reporting; `datadog.agent.started` helps identify startups. [Getting Started with the Agent documentation](https://docs.datadoghq.com/getting_started/agent/).
 
-| Tín hiệu | Cách dùng trong điều tra | Giới hạn |
+| Signal | Use in investigations | Limitation |
 | --- | --- | --- |
-| `datadog.agent.up` | Cơ sở cho Host monitor theo dõi reporting | Không phải HTTP health check ứng dụng |
-| `datadog.agent.running` | Xem metric reporting theo host/thời gian | Khi Agent chết thường là mất điểm, không phải tự phát số 0 |
-| `datadog.agent.started` | Đối chiếu restart với thời điểm mất dữ liệu | Không chứng minh nguyên nhân restart |
-| System metrics | Xem các check hệ thống còn gửi không | Một metric riêng thiếu có thể là lỗi check/phạm vi |
-| Cloud metrics/state | Đối chiếu bằng nguồn khác | Có nhịp/độ trễ riêng, không thay heartbeat Agent |
-| Logs/traces | Kiểm tra phần pipeline/tín hiệu tương ứng | Có thể có sampling, buffering hoặc phạm vi khác |
+| `datadog.agent.up` | Basis for Host monitors tracking reporting | Not an application HTTP health check |
+| `datadog.agent.running` | View reporting metric by host/time | When Agent dies, points typically stop rather than emitting 0 |
+| `datadog.agent.started` | Correlate restarts with data-loss timestamps | Does not prove why the restart happened |
+| System metrics | Check whether system checks are still sending | One missing metric may be a check/scope error |
+| Cloud metrics/state | Cross-check via another source | Has its own cadence/latency; does not replace Agent heartbeat |
+| Logs/traces | Check corresponding pipeline/signal | May have different sampling, buffering, or scope |
 
-Đừng kỳ vọng Agent đã dừng vẫn gửi một trạng thái CRITICAL cuối cùng đáng tin cậy. Thiết kế cần nhận ra sự vắng mặt của tín hiệu từng được kỳ vọng xuất hiện.
+Do not expect a stopped Agent to reliably send a final CRITICAL status. Monitoring design must detect the absence of a signal that was expected to arrive.
 
-Đó là khác biệt giữa “giá trị được đo là 0” và “không có phép đo”. Hai trạng thái phải được giữ riêng trong cách đọc graph, query và alert policy.
+That is the difference between "measured value is 0" and "no measurement exists". Those two states must stay distinct in how you read graphs, queries, and alert policies.
 
-## 3. Chọn Host monitor cho bài toán reporting của Agent
+## 3. Choose a Host monitor for Agent reporting
 
-Host monitor được thiết kế để kiểm tra host có tiếp tục gửi `datadog.agent.up` hay không. Trong giao diện hiện hành, có thể tạo tại Monitors → New Monitor → Host, chọn host/tags và dùng Check Alert cho host ngừng reporting hoặc Cluster Alert cho tỷ lệ host ngừng reporting. [Tài liệu Host Monitor](https://docs.datadoghq.com/monitors/types/host/).
+A Host monitor is designed to check whether hosts continue sending `datadog.agent.up`. In the current UI, you can create one under Monitors → New Monitor → Host, select hosts/tags, and use Check Alert for hosts stopping reporting or Cluster Alert for the percentage of hosts stopping reporting. [Host Monitor documentation](https://docs.datadoghq.com/monitors/types/host/).
 
-Một thiết kế lab đơn giản:
+A simple lab design:
 
 ```text
-Mục tiêu: một host thử từng gửi heartbeat hợp lệ
-Loại: Host monitor, Check Alert
-Scope: host lab đã xác minh và tag lab nếu phù hợp
-Thời gian mất heartbeat: 3 phút, chỉ là giá trị thử
-Tên: [LAB] Agent ngừng reporting trên host thử
-Thông báo: kênh thử đã được nhóm cho phép
+Target: one test host that has already sent valid heartbeats
+Type: Host monitor, Check Alert
+Scope: verified lab host and lab tag if appropriate
+Heartbeat timeout: 3 minutes, test value only
+Name: [LAB] Agent stopped reporting on test host
+Notification: test channel approved by the team
 ```
 
-Giữ scope hẹp ở lần đầu để giải thích được mỗi lần chuyển trạng thái. Sau khi test thành công, mới mở rộng bằng tags cho một nhóm host có cùng chính sách tồn tại và cùng người chịu trách nhiệm.
+Keep scope narrow at first so every state transition is explainable. Only after testing succeeds should you expand via tags to a group of hosts sharing the same uptime policy and owners.
 
-Đọc preview của monitor trước khi lưu. Một filter không trả đúng host có thể tạo cảm giác monitor đã được thiết lập, nhưng thực tế không theo dõi đối tượng định thử.
+Check the monitor preview before saving. A filter returning no matching hosts can create the illusion a monitor is configured when in reality it watches nothing.
 
-Đừng sao chép query/service-check options của một loại monitor khác rồi giả định chúng có cùng hành vi với Host monitor. Kiểm tra các trường được UI/API của loại đang chọn hỗ trợ và xác nhận hiệu lực qua một lần mất tín hiệu có kiểm soát.
+Do not copy query/service-check options from another monitor type and assume they behave identically in a Host monitor. Check the fields supported by the selected type's UI/API and verify behavior via a controlled signal loss.
 
-## 4. Scope phải khớp tập host bạn kỳ vọng
+## 4. Scope must match your expected host inventory
 
-Độ phủ cảnh báo bắt đầu từ một câu hỏi ngoài telemetry: những host nào phải luôn tồn tại và gửi dữ liệu?
+Alert coverage starts with a question outside telemetry: which hosts must continuously exist and send data?
 
-Ví dụ quy ước tags của một tổ chức:
+Example organization tag convention:
 
-| Nhóm | Tags minh họa | Ý định |
+| Group | Illustrative tags | Intent |
 | --- | --- | --- |
-| Máy production chạy liên tục | `env:prod`, `telemetry_policy:continuous` | Mất reporting cần được điều tra |
-| Máy thử tắt sau giờ làm | `env:lab`, `telemetry_policy:scheduled` | Theo lịch, không mặc định page cả đêm |
-| Worker co giãn ngắn hạn | `workload_class:ephemeral` | Theo dõi capacity/replica thay vì từng identity mãi mãi |
-| Máy đã decommission | Trạng thái quản lý hạ tầng đã đổi | Rút khỏi tập kỳ vọng theo quy trình |
+| Always-on production machines | `env:prod`, `telemetry_policy:continuous` | Missing reporting requires investigation |
+| Test machines shut down after hours | `env:lab`, `telemetry_policy:scheduled` | Scheduled; do not page all night by default |
+| Short-lived autoscaling workers | `workload_class:ephemeral` | Monitor capacity/replicas rather than permanent identities |
+| Decommissioned machines | Infrastructure management state updated | Removed from expected inventory per process |
 
-Tên tags trên chỉ là ví dụ do nhóm tự quản lý, không phải tag mặc định Datadog tự cấp.
+These tag names are team-managed examples, not default tags supplied automatically by Datadog.
 
-Với Host monitor, include dùng logic AND giữa các điều kiện; exclude dùng OR. Xác minh trên các host thực tế, nhất là khi thêm nhiều tag hoặc ngoại lệ. [Tài liệu phạm vi Host Monitor](https://docs.datadoghq.com/monitors/types/host/#pick-hosts-by-name-or-tag).
+In Host monitors, include uses AND logic across conditions; exclude uses OR. Verify against real hosts, especially when adding multiple tags or exceptions. [Host Monitor scope documentation](https://docs.datadoghq.com/monitors/types/host/#pick-hosts-by-name-or-tag).
 
-Các lỗi phổ biến:
+Common errors:
 
 ```text
-Host cần báo động chưa được gắn tag nên nằm ngoài monitor
-Tag environment sai làm monitor theo dõi nhầm môi trường
-Exclusion quá rộng loại mất host quan trọng
-Một tag lifecycle đổi mà monitor không còn khớp đối tượng cũ
-Hostname thay sau triển khai làm mất liên kết với kỳ vọng ban đầu
+Host needing alerting lacks the tag so it falls outside the monitor
+Wrong environment tag causes monitor to watch the wrong environment
+Overly broad exclusion drops critical hosts
+A lifecycle tag changes and monitor stops matching the old object
+Hostname changes after deployment, breaking link to initial expectations
 ```
 
-Dùng một bảng inventory kỳ vọng do IaC/cloud/CMDB hoặc quy trình triển khai quản lý để đối chiếu. Không lấy đúng tập “host đang gửi dữ liệu” làm bằng chứng rằng không thiếu máy nào, vì máy chưa bao giờ gửi sẽ không tự xuất hiện trong tập đó.
+Use an expected inventory managed by IaC/cloud/CMDB or deployment workflows for reconciliation. Do not treat "currently reporting hosts" as proof no machines are missing, because a machine that never reported will never appear in that set.
 
-## 5. Host chưa từng reporting là một khoảng trống khác
+## 5. A host that never reported is a different gap
 
-Một monitor trên dữ liệu động cần biết nhóm/series để đánh giá. Datadog lưu ý monitor phải từng có dữ liệu có thể đánh giá trước khi thông báo missing data; tạo scope cho một service chưa hề báo dữ liệu không tự bảo đảm phát hiện nó. [Tài liệu Configure Monitors](https://docs.datadoghq.com/monitors/configuration/#no-data).
+A monitor over dynamic data needs known groups/series to evaluate. Datadog notes that a monitor must have previously had evaluable data before alerting on missing data; scoping a service that has never reported does not guarantee detecting it. [Configure Monitors documentation](https://docs.datadoghq.com/monitors/configuration/#no-data).
 
-Ví dụ nhóm dự kiến triển khai ba máy A, B, C. A và B đã báo heartbeat; C cài Agent sai từ đầu và chưa gửi điểm nào. Một test dừng Agent A thành công chỉ chứng minh cảnh báo cho nhóm A đã được nhận diện. Nó chưa chứng minh sẽ có cảnh báo “C thiếu” nếu C chưa từng được thấy.
+For example, the team plans to deploy three machines A, B, and C. A and B reported heartbeats; C had a broken Agent install from the start and never sent a point. A successful test stopping Agent A only proves alerting works for already-recognized group A. It does not prove an alert will fire for "C missing" if C was never seen.
 
-Vì vậy cần hai yêu cầu:
+Therefore, enforce two requirements:
 
-| Yêu cầu | Cách xác minh |
+| Requirement | How to verify |
 | --- | --- |
-| Host đã onboard không được biến mất im lặng | Kiểm tra mất reporting của host đã có heartbeat |
-| Host mới phải onboard thành công | Đối chiếu inventory/deployment expected với dữ liệu nhận được |
+| Onboarded hosts cannot vanish silently | Test reporting loss on hosts that already sent heartbeats |
+| New hosts must onboard successfully | Reconcile expected inventory/deployment against received data |
 
-Một tiêu chí rollout có thể là “mỗi máy phải có identity và dữ liệu mới trong thời gian đã quy định sau provision”. Khi không đạt, pipeline/provisioning báo onboarding lỗi, thay vì chờ một monitor có thể chưa có group để đánh giá.
+A rollout criterion could be "each machine must have identity and fresh data within a defined window after provisioning". When unmet, provisioning/pipelines fail onboarding rather than waiting on a monitor that may lack a group to evaluate.
 
-Không coi một trang monitor trống là màu xanh cho toàn bộ fleet. Cần phân biệt không có nhóm được tìm thấy với nhóm đã được đánh giá là OK.
+Do not treat a blank monitor page as green for the entire fleet. Distinguish "no groups found" from "groups evaluated as OK".
 
-## 6. Chọn thời gian mất tín hiệu theo yêu cầu vận hành
+## 6. Pick signal-loss timeouts per operational requirements
 
-Ngưỡng ngắn phát hiện nhanh hơn nhưng nhạy hơn với độ trễ/jitter. Ngưỡng dài giảm nhiễu nhưng kéo dài khoảng không nhìn thấy hệ thống.
+Short thresholds detect faster yet are more sensitive to latency/jitter. Long thresholds reduce noise yet extend the blind spot when visibility is lost.
 
-Để chọn thời gian, ghi:
-
-```text
-Nhịp phát heartbeat/metric thực tế
-Độ trễ bình thường trên đường ingest
-Khoảng gián đoạn ngắn thường gặp khi restart/update
-Thời gian phát hiện tối đa mà nhóm chấp nhận
-Tần suất đánh giá và các delay áp dụng cho monitor
-Thời gian đưa thông báo tới người trực
-```
-
-Ví dụ một lab có ngưỡng mất heartbeat 3 phút. Dừng Agent lúc 10:00 không có nghĩa thông báo chắc chắn đến đúng 10:03:00. Điểm OK cuối có thể đến trước/sau thao tác dừng do nhịp thu và đường gửi; monitor đánh giá theo lịch; notification cũng có đường xử lý riêng.
-
-Cách đo tốt là:
+To pick durations, note:
 
 ```text
-t_last_ok: thời điểm heartbeat hợp lệ cuối được dùng
- t_stop: thời điểm thao tác dừng Agent
- t_state: thời điểm monitor đổi trạng thái
- t_notify: thời điểm kênh thử nhận thông báo
+Actual heartbeat/metric cadence
+Normal latency on the ingest path
+Brief normal interruptions during restarts/updates
+Maximum detection time acceptable to the team
+Evaluation frequency and delays applied to the monitor
+Time to deliver notifications to the on-call engineer
 ```
 
-So sánh `t_state - t_last_ok` với cấu hình và `t_notify - t_stop` với nhu cầu phát hiện đầu cuối. Ghi timezone để không so hai dấu thời gian khác múi giờ.
+For example, a lab sets a 3-minute missing-heartbeat threshold. Stopping the Agent at 10:00 does not guarantee a notification arrives at exactly 10:03:00. The final OK point may land before/after stopping due to collection cadence and delivery; the monitor evaluates on schedule; notifications also have their own processing path.
 
-Không rút ngưỡng sát một lần report chỉ vì muốn bài test chạy nhanh. Một ngưỡng chỉ có ý nghĩa sau khi bạn hiểu độ mới và khoảng trống tự nhiên của dữ liệu.
+A good way to measure:
 
-## 7. Theo từng host và theo tỷ lệ fleet giải quyết hai nhu cầu
+```text
+t_last_ok: timestamp of the last valid heartbeat used
+t_stop: timestamp of stopping the Agent
+t_state: timestamp when monitor transitioned state
+t_notify: timestamp when test channel received notification
+```
 
-Check Alert phù hợp khi mỗi host cụ thể quan trọng. Cluster Alert giúp nhận ra nhiều host cùng mất reporting theo tỷ lệ và nhóm đã chọn.
+Compare `t_state - t_last_ok` with configuration and `t_notify - t_stop` with end-to-end detection needs. Record timezones so you do not compare two timestamps in different zones.
 
-Ví dụ toán học để hiểu ý nghĩa tỷ lệ:
+Do not shrink thresholds down to a single report interval just to make a test run faster. A threshold is only meaningful once you understand natural data freshness and gaps.
 
-| Tập đang so sánh | Host mất reporting | Tỷ lệ |
+## 7. Per-host and fleet-percentage solve two needs
+
+Check Alert fits when each individual host matters. Cluster Alert helps detect multiple hosts losing reporting by percentage within a chosen group.
+
+Mathematical examples to see percentage meaning:
+
+| Comparison set | Hosts missing reporting | Percentage |
 | --- | --- | --- |
-| 20 host | 1 | 5% |
-| 20 host | 3 | 15% |
-| Một nhóm 3 host | 1 | khoảng 33,3% |
+| 20 hosts | 1 | 5% |
+| 20 hosts | 3 | 15% |
+| A 3-host group | 1 | ~33.3% |
 
-Một sự cố mất một host có thể nhỏ khi nhìn toàn fleet nhưng lớn với nhóm chỉ có ba máy. Vì vậy, nhóm theo cluster, zone hoặc vai trò có thể phù hợp nếu metadata đủ tin cậy và nhóm đó thực sự có cùng chính sách.
+Losing one host looks small fleet-wide yet huge for a three-machine group. Grouping by cluster, zone, or role can therefore help if metadata is trustworthy and the group actually shares the same policy.
 
-Đừng chọn một tỷ lệ mà không hiểu mẫu số monitor đang dùng: host nào được include, loại trừ, nhóm ra sao và vòng đời có thay đổi không. Mẫu số của một tập động không tự bằng số replica mong muốn của hệ thống.
+Do not pick a percentage without understanding the denominator the monitor uses: which hosts are included, excluded, grouped, and whether lifecycles change. A dynamic group's denominator does not automatically equal your system's desired replica count.
 
-Một thiết kế thực tế có thể kết hợp cảnh báo cho host đặc biệt quan trọng và cảnh báo fleet để nhận ra lỗi chung. Cần route/correlation phù hợp để một lỗi proxy chung không tạo hàng trăm hành động xử lý độc lập giống nhau.
+A practical design can combine alerts for critical individual hosts with fleet alerts to catch shared outages. Proper routing/correlation is needed so one shared proxy failure does not trigger hundreds of identical independent pages.
 
-Nếu nhiều host mất tín hiệu cùng thời điểm, ưu tiên kiểm tra nguyên nhân chia sẻ như egress, DNS, proxy, rollout Agent hoặc cấu hình credential trước khi restart từng máy.
+If many hosts lose signal simultaneously, prioritize checking shared causes such as egress, DNS, proxy, Agent rollout, or credential configuration before restarting machines one by one.
 
-## 8. Metric monitor với missing data dùng cho một câu hỏi cụ thể
+## 8. Metric monitors with missing data serve a specific question
 
-Host monitor là lựa chọn trực tiếp cho heartbeat Agent; metric monitor hữu ích khi muốn theo dõi sự liên tục của một metric cụ thể hoặc một bộ thu khác không có heartbeat tương đương.
+Host monitors are the direct choice for Agent heartbeats; metric monitors are useful when tracking continuity of a specific metric or another collector lacking an equivalent heartbeat.
 
-Một query để quan sát, chưa phải cấu hình cảnh báo hoàn chỉnh:
+An observation query, not a complete alert configuration:
 
 ```text
 avg:datadog.agent.running{env:lab} by {host}
 ```
 
-Khi Agent dừng, series có thể không còn điểm mới. Điều kiện “giá trị thấp hơn 1” không tự thay thế missing-data policy. Query phải trả lời cả trường hợp có giá trị và trường hợp không có kết quả.
+When the Agent stops, the series may have no new points. A condition "value below 1" does not replace a missing-data policy. Queries must address both when values exist and when no results arrive.
 
-Với metric monitor, chọn rõ hành vi khi thiếu dữ liệu, chẳng hạn hiển thị NO DATA và gửi thông báo nếu mục tiêu là nhận biết khoảng trống. Một đường giữ trạng thái cũ hoặc tự resolve không có cùng ý nghĩa. Dùng các tùy chọn được loại monitor và UI hiện tại hỗ trợ. [Tài liệu Metric Monitor](https://docs.datadoghq.com/monitors/types/metric/).
+For metric monitors, choose missing-data behavior explicitly—such as displaying NO DATA and notifying if the goal is spotting gaps. Holding the last state or auto-resolving has a different meaning. Use options supported by your monitor type and current UI. [Metric Monitor documentation](https://docs.datadoghq.com/monitors/types/metric/).
 
-Tách hai câu hỏi:
+Separate two questions:
 
 ```text
-Giá trị metric có vượt ngưỡng không?
-Metric vốn phải có liên tục có còn được gửi không?
+Does the metric value cross a threshold?
+Is a metric that should be continuous still being sent?
 ```
 
-Ví dụ CPU monitor phát hiện CPU cao không tự bảo vệ bạn khi toàn bộ CPU metrics ngừng đến. Ngược lại, traffic metric bằng 0 có thể hợp lệ ở service không có request; dùng nó làm heartbeat dễ gây kết luận sai.
+For example, a CPU monitor detecting high CPU does not protect you when all CPU metrics stop arriving. Conversely, a traffic metric of 0 can be valid on a service receiving no requests; using it as a heartbeat easily causes false alarms.
 
-Nếu mục tiêu là mất một integration riêng, chọn tín hiệu/check thuộc integration đó, không chỉ dùng heartbeat của Core Agent rồi kết luận tất cả checks đều khỏe.
+If the goal is detecting loss of a specific integration, choose signals/checks belonging to that integration rather than relying solely on the Core Agent heartbeat to claim all checks are healthy.
 
-## 9. Tránh che missing data bằng công thức query
+## 9. Avoid hiding missing data with query formulas
 
-Một công thức làm graph dễ nhìn có thể làm cảnh báo khó hiểu. Ví dụ lấp mọi khoảng trống bằng 0 thay đổi vấn đề từ “dữ liệu mất” sang “giá trị bằng 0 được tính”.
+A formula that makes a graph look pretty can make an alert hard to understand. For instance, filling all gaps with 0 turns "data missing" into "zero value calculated".
 
-| Thao tác | Cần đánh giá |
+| Operation | What to evaluate |
 | --- | --- |
-| `default_zero()` | Missing-data policy có còn phản ánh sự vắng mặt dữ liệu không? |
-| Giữ giá trị cuối/interpolation | Một giá trị cũ có đang tạo cảm giác còn reporting không? |
-| Gộp mọi host thành một series | Host còn hoạt động có che host đã mất không? |
-| Công thức nhiều metric | Một thành phần thiếu có làm kết quả không đánh giá được không? |
-| Rollup lớn | Bucket có phù hợp evaluation window và độ mới cần phát hiện không? |
+| `default_zero()` | Does the missing-data policy still reflect absence of data? |
+| Carry last value / interpolation | Is a stale value creating the illusion of active reporting? |
+| Merging all hosts into one series | Are live hosts masking a lost host? |
+| Multi-metric formula | Does one missing component prevent evaluating the result? |
+| Large rollup | Does the bucket match the evaluation window and required freshness? |
 
-Nếu mười Agent gửi giá trị 1 mà query lấy average trên các điểm còn tồn tại, một Agent biến mất không nhất thiết kéo average xuống 0,9. Những host không còn điểm có thể không tham gia phép tính như bạn tưởng.
+If ten Agents send 1 and a query averages across existing points, one disappearing Agent does not necessarily pull the average down to 0.9. Hosts without points may simply drop out of the calculation contrary to what you expect.
 
-Datadog có hướng dẫn chẩn đoán missing data theo evaluation window, delay, full-window requirement, tags và rollup. Đối chiếu query nguồn ở cùng khoảng thời gian trước khi sửa ngưỡng. [Tài liệu Troubleshooting No Data in Monitors](https://docs.datadoghq.com/monitors/guide/troubleshooting-no-data/).
+Datadog provides guides for diagnosing missing data across evaluation windows, delays, full-window requirements, tags, and rollups. Inspect the source query over the same time window before adjusting thresholds. [Troubleshooting No Data in Monitors documentation](https://docs.datadoghq.com/monitors/guide/troubleshooting-no-data/).
 
-Với mục tiêu heartbeat, ưu tiên biểu thức đơn giản, group/identity rõ và policy missing data được kiểm chứng. Không dùng nhiều phép biến đổi chỉ để biểu đồ trông liên tục.
+For heartbeat goals, favor simple expressions, clear grouping/identity, and tested missing-data policies. Avoid stacking transformations just to make charts look continuous.
 
-## 10. Các delay và lifecycle có thể làm kết quả khác dự đoán
+## 10. Delays and lifecycles can alter expected outcomes
 
-Cần đọc các tùy chọn đang áp dụng cho monitor:
+Check the options active on the monitor:
 
-| Tùy chọn | Câu hỏi cần trả lời |
+| Option | Question to answer |
 | --- | --- |
-| Evaluation window | Dữ liệu trong khoảng nào được đánh giá? |
-| Evaluation delay | Monitor có nhìn lùi lại quá khứ để đợi dữ liệu đến không? |
-| New group delay | Group mới có được chờ khởi động trước khi đánh giá không? |
-| Full-window requirement | Cửa sổ thiếu điểm có làm evaluation bị bỏ qua không? |
-| Auto-resolve | Trạng thái có thể resolve mà chưa có dữ liệu mới không? |
-| Group retention | Group ngừng reporting được giữ trong status bao lâu? |
+| Evaluation window | Over which window is data evaluated? |
+| Evaluation delay | Does the monitor look further back to wait for data arrival? |
+| New group delay | Is a new group given startup wait time before evaluation? |
+| Full-window requirement | Does a window missing points skip evaluation? |
+| Auto-resolve | Can status resolve without new data arriving? |
+| Group retention | How long is a stopped-reporting group kept in status? |
 
-Không phải mọi tùy chọn đều có ở mọi monitor type. Đọc cấu hình của monitor đang kiểm tra, không áp cả bộ cài đặt từ một ví dụ khác.
+Not every option exists on every monitor type. Read the configuration of the monitor under inspection rather than copying settings wholesale from another example.
 
-Dữ liệu cloud thường có độ trễ khác Agent; hướng dẫn Datadog khuyến nghị đánh giá delay và full-window settings phù hợp dữ liệu thưa/backfilled. Không sao chép delay dài của cloud metrics sang heartbeat Agent mà không xem ảnh hưởng thời gian phát hiện. [Hướng dẫn Adjusting No Data Alerts](https://docs.datadoghq.com/monitors/guide/adjusting-no-data-alerts-for-metric-monitors/).
+Cloud data typically has different latency from the Agent; Datadog guides recommend configuring delays and full-window settings suited to sparse/backfilled data. Do not copy long cloud-metric delays onto Agent heartbeats without checking detection latency impact. [Adjusting No Data Alerts guide](https://docs.datadoghq.com/monitors/guide/adjusting-no-data-alerts-for-metric-monitors/).
 
-Một group biến mất khỏi trang status sau thời gian giữ không phải bằng chứng host đã phục hồi. Tương tự, auto-resolve là hành vi cấu hình; recovery cần được xác minh bằng tín hiệu mới nếu mục tiêu là khôi phục visibility.
+A group disappearing from the status page after its retention window is not proof the host recovered. Likewise, auto-resolve is a configured behavior; recovery must be confirmed via fresh signals if your goal is restoring visibility.
 
-Theo tài liệu, monitor groups có thể còn hiển thị sau khi ngừng gửi, và hành vi retention phụ thuộc loại/cấu hình. [Hướng dẫn monitor groups và thay đổi settings](https://docs.datadoghq.com/monitors/guide/why-did-my-monitor-settings-change-not-take-effect/).
+Per documentation, monitor groups can remain displayed after stopping reporting, and retention behavior depends on type/configuration. [Monitor groups and settings changes guide](https://docs.datadoghq.com/monitors/guide/why-did-my-monitor-settings-change-not-take-effect/).
 
-## 11. Thông báo phải dẫn tới một hành động kiểm chứng
+## 11. Notifications must point to a verification action
 
-Một alert hữu ích cần nêu host/group, scope, thời gian mất tín hiệu và bước đầu tiên. Không gửi một câu “No data” không có đối tượng hoặc một khẳng định nguyên nhân chưa được xác minh.
+A useful alert states host/group, scope, time signal was lost, and first steps. Never send a bare "No data" without a target or an unverified root-cause assertion.
 
-Mẫu nội dung để điều chỉnh trong UI:
-
-```text
-Mục tiêu monitor: tính liên tục heartbeat Agent.
-Đối tượng: host/group của lần chuyển trạng thái này.
-Scope: môi trường và nhóm host đã cấu hình.
-
-Khi mất heartbeat:
-- Đối chiếu host còn phải tồn tại hay đang bảo trì/decommission.
-- Kiểm tra process/container Agent và đường gửi tới Datadog.
-- Đối chiếu cloud state hoặc kiểm tra ứng dụng độc lập.
-
-Khi reporting trở lại:
-- Xác nhận có heartbeat và metric mới đúng identity.
-- Ghi khoảng mất visibility và nguyên nhân nếu đã biết.
-
-Runbook: đường dẫn tài liệu nội bộ được nhóm quản lý.
-Owner: nhóm chịu trách nhiệm môi trường này.
-```
-
-Dùng biến host/group mà editor hỗ trợ và preview với dữ liệu thật trước khi lưu. Nếu dùng conditional blocks, cần xử lý đúng trạng thái alert/no-data/recovery có thể xảy ra; đừng đặt mọi recipient trong một nhánh không khớp trạng thái cần gửi. [Tài liệu notification variables](https://docs.datadoghq.com/monitors/notify/variables/).
-
-Phân biệt monitor đổi trạng thái với notification được gửi. Routing sai, downtime, conditional block hoặc kênh tích hợp lỗi có thể làm người trực không nhận tin dù monitor có transition.
-
-Trong lab, chọn kênh thử được cho phép, ghi người chịu trách nhiệm và kỳ vọng cho cả alert lẫn recovery. Nút test notification giúp kiểm tra một phần đường gửi; nó không thay thế bài thử mất heartbeat thực tế.
-
-## 12. Lab: dừng riêng Agent, giữ ứng dụng hoạt động
-
-Dùng một host lab đang reporting và đã được monitor nhìn thấy. Không thử trên host production hoặc bộ thu dùng chung khi chưa có một kế hoạch thử thích hợp.
-
-Chuẩn bị:
+Template text to adapt in the UI:
 
 ```text
-Một Agent đúng identity và có dữ liệu mới
-Host monitor scope đúng host lab
-Thời gian missing heartbeat đã ghi
-Kênh thử nhận thông báo và không bị downtime ngoài ý định
-Một cách khởi động lại Agent đã được xác định trước
-Một ứng dụng/test độc lập nếu muốn chứng minh khác biệt với downtime
+Monitor goal: Agent heartbeat continuity.
+Target: host/group for this state transition.
+Scope: configured environment and host group.
+
+When heartbeat is lost:
+- Check whether the host should still exist or is under maintenance/decommission.
+- Check the Agent process/container and submission path to Datadog.
+- Cross-check cloud state or run an independent application check.
+
+When reporting resumes:
+- Confirm fresh heartbeat and metrics under the right identity.
+- Document the visibility gap and root cause if known.
+
+Runbook: internal documentation link managed by the team.
+Owner: team responsible for this environment.
 ```
 
-Đầu tiên ghi Agent version, hostname và thời gian gần nhất có dữ liệu. Với Agent Docker có tên `dd-agent` trong lab:
+Use host/group variables supported by the editor and preview with real data before saving. If using conditional blocks, handle all possible alert/no-data/recovery states properly; do not put all recipients inside a branch that fails to match the state being sent. [Notification variables documentation](https://docs.datadoghq.com/monitors/notify/variables/).
+
+Distinguish monitor state transitions from notifications sent. Wrong routing, downtimes, conditional blocks, or broken integration channels can prevent on-call engineers from receiving messages even when the monitor transitions.
+
+In the lab, pick an approved test channel, note the responsible owner, and state expectations for both alert and recovery. The "test notification" button tests part of the delivery path; it does not replace a real heartbeat-loss test.
+
+## 12. Lab: stop only the Agent, keep the application running
+
+Use a reporting lab host already visible to the monitor. Do not test on production hosts or shared collectors without an appropriate test plan.
+
+Preparation:
+
+```text
+One Agent with verified identity and fresh data
+Host monitor scoped accurately to the lab host
+Missing heartbeat duration recorded
+Test notification channel not unintentionally muted by downtime
+Predetermined way to restart the Agent
+An independent app/check if demonstrating difference from downtime
+```
+
+First record Agent version, hostname, and latest data timestamp. For a Docker Agent named `dd-agent` in the lab:
 
 ```bash
 docker context show
@@ -270,169 +270,169 @@ docker ps --filter name=dd-agent
 docker exec dd-agent agent status
 ```
 
-Lệnh status cung cấp trạng thái Agent và các checks; dùng đúng lệnh cho kiểu cài đặt thực tế. [Tài liệu Agent Commands](https://docs.datadoghq.com/agent/configuration/agent-commands/).
+The status command provides Agent and check state; use the command matching your real installation method. [Agent Commands documentation](https://docs.datadoghq.com/agent/configuration/agent-commands/).
 
-Sau khi đã xác minh đúng container, dừng riêng Agent:
+After verifying the exact container, stop only the Agent:
 
 ```bash
 docker stop dd-agent
 ```
 
-Không dừng Docker daemon hoặc toàn bộ Compose application nếu mục tiêu chỉ là kiểm tra mất reporting của Agent. Một supervisor/orchestrator có thể tạo lại Agent; nếu nó phục hồi trước ngưỡng, không có alert có thể là kết quả đúng cho bài thử đó.
+Do not stop the Docker daemon or the whole Compose application if the goal is testing Agent reporting loss. A supervisor/orchestrator may recreate the Agent; if it recovers before the threshold, no alert firing may be the accurate outcome for that test.
 
-Ghi thời điểm thao tác, heartbeat cuối, monitor transition và notification. Kiểm tra ứng dụng độc lập trong cùng khoảng nếu đã chuẩn bị. Một kết quả đáng học là ứng dụng vẫn phản hồi trong khi monitor báo mất Agent telemetry.
+Record operation time, final heartbeat, monitor transition, and notification. Run the independent application check during the same window if prepared. A valuable learning outcome is seeing the application continue responding while the monitor reports lost Agent telemetry.
 
-## 13. Khôi phục và chứng minh dữ liệu thực sự trở lại
+## 13. Recover and prove data truly returned
 
-Với container lab bị dừng ở trên:
+For the stopped lab container above:
 
 ```bash
 docker start dd-agent
 docker exec dd-agent agent status
 ```
 
-Đợi các chu kỳ thu/gửi và evaluation cần thiết, rồi kiểm tra:
+Wait for necessary collection/submission and evaluation cycles, then verify:
 
-| Mốc | Bằng chứng cần có |
+| Milestone | Required evidence |
 | --- | --- |
-| Agent chạy lại | Process/container cùng status phù hợp |
-| Identity đúng | Hostname/alias không vô tình đổi sang host khác |
-| Heartbeat trở lại | Điểm/check mới sau thời điểm start |
-| Dữ liệu phục hồi | Một metric host mới, đúng timestamp và scope |
-| Monitor phục hồi | Transition phù hợp với policy đã cấu hình |
-| Notification recovery | Kênh thử nhận nếu cấu hình yêu cầu |
+| Agent running again | Process/container and matching status |
+| Correct identity | Hostname/aliases did not accidentally switch to another host |
+| Heartbeat returned | New check/point after start timestamp |
+| Data recovered | A fresh host metric with exact timestamp and scope |
+| Monitor recovered | Transition matching configured policy |
+| Recovery notification | Received in test channel if configured |
 
-Một ô xanh do auto-resolve chưa đủ. Một metric cũ trên graph cũng chưa đủ. Cần điểm mới sau thời điểm khôi phục với identity đúng.
+A green cell caused by auto-resolve is not enough. Old metrics on a graph are not enough either. You need fresh points after recovery under the right identity.
 
-Mẫu timeline giả để tập ghi nhận, không phải SLA cố định:
+Illustrative timeline template for practicing recording, not a fixed SLA:
 
 ```text
-10:00:00  Dừng Agent lab
-10:00:xx  Xác định heartbeat OK cuối từ dữ liệu
-10:03:xx  Monitor chuyển trạng thái theo ngưỡng đã chọn
-10:04:00  Khởi động Agent lại
-10:04:xx  Có heartbeat và metric mới
-10:05:xx  Monitor/notification recovery được xác nhận
+10:00:00  Stopped lab Agent
+10:00:xx  Identified final OK heartbeat from data
+10:03:xx  Monitor transitioned per chosen threshold
+10:04:00  Restarted Agent
+10:04:xx  Heartbeat and fresh metrics arrived
+10:05:xx  Monitor/recovery notification confirmed
 ```
 
-Sau thử nghiệm, xác minh không còn container lab bị dừng, monitor test không route nhầm tới production và các thay đổi tạm đã được xử lý. Nếu bài test không ra như dự đoán, giữ timeline và điều tra cấu hình trước khi lặp lại thao tác dừng nhiều lần.
+After testing, confirm no lab container remains stopped, test monitors do not route to production by mistake, and temporary edits are cleaned up. If the test behaves unexpectedly, keep the timeline and investigate config rather than repeatedly stopping and starting.
 
-## 14. Điều tra khi Agent còn chạy nhưng dữ liệu mất
+## 14. Investigating when the Agent runs yet data is missing
 
-Dùng một cây quyết định dựa trên bằng chứng:
+Use an evidence-based decision tree:
 
 ```text
-Host còn phải tồn tại không?
-  Nếu không: đối chiếu quy trình lifecycle.
-  Nếu có: còn truy cập được host qua kênh quản lý phù hợp không?
-    Agent process/container còn chạy?
-      Không: xem lỗi startup, restart, OOM, service manager.
-      Có: đọc Agent status/logs và trạng thái submission.
-        Tất cả tín hiệu mất: kiểm tra đường gửi/site/key/identity.
-        Chỉ một integration mất: xem check và endpoint riêng.
-        Chỉ logs/traces mất: kiểm tra pipeline tương ứng.
+Should the host still exist?
+  If no: reconcile lifecycle workflow.
+  If yes: is the host reachable via an appropriate management channel?
+    Is the Agent process/container still running?
+      No: inspect startup errors, restarts, OOM, service manager.
+      Yes: read Agent status/logs and submission status.
+        All signals missing: check submission path/site/key/identity.
+        Only one integration missing: check that specific check and endpoint.
+        Only logs/traces missing: check the corresponding pipeline.
 ```
 
-Những nhóm nguyên nhân cần xem:
+Cause categories to inspect:
 
-| Nhóm | Ví dụ bằng chứng |
+| Category | Example evidence |
 | --- | --- |
-| Lifecycle host | Cloud instance đã terminate, autoscaling event, maintenance |
-| Agent lifecycle | Container Exited, restart tăng, startup error |
-| Resource pressure | OOM hoặc disk gây Agent không vận hành bình thường |
-| Egress | DNS failure, timeout, proxy lỗi, TLS trust issue |
-| Authentication/config | Key bị thu hồi, site/org sai, cấu hình mới chưa áp dụng |
-| Identity/tag | Hostname hoặc scope đổi, dữ liệu đến một group khác |
-| Một check riêng | Check có lỗi dù Core Agent vẫn reporting |
-| Backend/view | Sai timeframe, filter, dữ liệu đến trễ hoặc status chưa phản ánh |
+| Host lifecycle | Cloud instance terminated, autoscaling event, maintenance |
+| Agent lifecycle | Container Exited, rising restarts, startup errors |
+| Resource pressure | OOM or full disk preventing normal Agent operation |
+| Egress | DNS failure, timeouts, proxy errors, TLS trust issues |
+| Authentication/config | Revoked key, wrong site/org, new config not applied |
+| Identity/tags | Hostname or scope changed, data landing in another group |
+| Specific check | Check erroring while Core Agent still reports |
+| Backend/view | Wrong timeframe, filters, delayed ingestion, or status lag |
 
-Datadog hướng dẫn đối chiếu internet/proxy, API key, site, số Agent và status/logs khi xử lý lỗi. Dùng output đã loại secret khi cần trao đổi chẩn đoán. [Tài liệu Agent Troubleshooting](https://docs.datadoghq.com/agent/troubleshooting/).
+Datadog guides checking internet/proxy, API key, site, Agent count, and status/logs when troubleshooting. Use secret-redacted output when sharing diagnostics. [Agent Troubleshooting documentation](https://docs.datadoghq.com/agent/troubleshooting/).
 
-Không restart Agent trước khi ghi lỗi cần thiết nếu thao tác đó sẽ làm mất bằng chứng. Restart có thể phục hồi tạm, nhưng không xác định tại sao lỗi lặp lại hoặc liệu dữ liệu còn đang bị gửi nhầm nơi.
+Do not restart the Agent before capturing needed errors if doing so destroys evidence. Restarting can provide temporary recovery without revealing why the error recurs or whether data is still routed to the wrong place.
 
-## 15. Đối chiếu bằng nguồn độc lập
+## 15. Cross-checking with independent sources
 
-Một quan sát thứ hai giúp tránh quy nhầm mọi khoảng trống telemetry thành downtime. Nguồn độc lập cần có đường thu khác với Agent đang mất tín hiệu.
+A second observation source avoids mislabeling every telemetry gap as downtime. The independent source needs a collection path separate from the Agent losing signal.
 
-| Agent telemetry | Kiểm tra ứng dụng/cloud | Hướng suy luận |
+| Agent telemetry | App/cloud check | Inference direction |
 | --- | --- | --- |
-| Mất | Ứng dụng vẫn phản hồi đúng | Ưu tiên lỗi Agent/đường thu; vẫn đánh giá phần coverage đã mất |
-| Mất | Ứng dụng cũng không phản hồi | Có thể là host/network/workload; cần thêm bằng chứng |
-| Còn | Ứng dụng lỗi | Điều tra ứng dụng/dependency, không đóng sự cố vì Agent khỏe |
-| Mất trên nhiều host | Cloud resources còn running | Kiểm tra đường chung như proxy/egress/rollout |
+| Missing | Application still responds properly | Prioritize Agent/collection path failure; still note lost coverage |
+| Missing | Application also unresponsive | May be host/network/workload; gather more evidence |
+| Present | Application failing | Investigate app/dependencies; do not close incident because Agent is healthy |
+| Missing on many hosts | Cloud resources still running | Check shared paths like proxy/egress/rollout |
 
-Datadog HTTP tests có thể kiểm tra response, status hoặc latency từ managed/private locations. Chọn vị trí theo đường người dùng và mục tiêu cần đo. [Tài liệu Synthetic HTTP Testing](https://docs.datadoghq.com/synthetics/api_tests/http_tests/).
+Datadog HTTP tests can check response, status, or latency from managed/private locations. Choose locations matching user paths and measurement goals. [Synthetic HTTP Testing documentation](https://docs.datadoghq.com/synthetics/api_tests/http_tests/).
 
-Tuy vậy, một probe đặt cùng host với Agent không còn độc lập trước lỗi mất host. Một probe nằm sau cùng proxy lỗi cũng chia sẻ rủi ro đường mạng. Ghi rõ sự phụ thuộc thay vì chỉ đếm số công cụ theo dõi.
+However, a probe hosted on the same host as the Agent is not independent of a host outage. A probe sitting behind the same broken proxy shares network-path risk. Document dependencies explicitly instead of merely counting monitoring tools.
 
-ICMP/SSH/cloud state cũng có giới hạn: host reachable không chứng minh request nghiệp vụ thành công; cloud state running không chứng minh Agent đang gửi dữ liệu. Dùng từng tín hiệu để thu hẹp giả thuyết, không dùng nó thay mọi lớp sức khỏe.
+ICMP/SSH/cloud state also have limits: host reachability does not prove business requests succeed; cloud state "running" does not prove the Agent is sending data. Use each signal to narrow hypotheses rather than treating it as a substitute for all health layers.
 
-## 16. Bảo trì, autoscaling và decommission
+## 16. Maintenance, autoscaling, and decommissioning
 
-Các host ngắn hạn cần chính sách lifecycle rõ. Không nên page mãi cho từng hostname đã được autoscaler thay thế đúng thiết kế; cũng không nên exclude cả nhóm động khiến hệ thống thiếu capacity mà không ai biết.
+Ephemeral hosts need clear lifecycle policies. You should neither page endlessly for every hostname replaced cleanly by an autoscaler nor exclude an entire dynamic group so capacity vanishes unnoticed.
 
-Phân biệt:
+Distinguish:
 
-| Tình huống | Thiết kế cần xem |
+| Situation | Design to review |
 | --- | --- |
-| Nâng Agent có gián đoạn ngắn | Ngưỡng và rollout window phù hợp |
-| Bảo trì có lịch | Downtime đúng monitor/group và có thời điểm kết thúc |
-| Autoscaling bình thường | Theo dõi desired/available capacity cùng sức khỏe workload |
-| Host bị xóa ngoài ý định | Đối chiếu inventory/lifecycle và capacity mong muốn |
-| Decommission được phê duyệt | Cập nhật tập kỳ vọng, giữ dấu vết thay đổi |
+| Agent upgrade with brief interruption | Appropriate thresholds and rollout windows |
+| Scheduled maintenance | Downtime targeting exact monitor/group with an end time |
+| Normal autoscaling | Track desired/available capacity alongside workload health |
+| Unintended host deletion | Reconcile inventory/lifecycle and desired capacity |
+| Approved decommission | Update expected inventory, keep audit trail |
 
-Downtime của Datadog làm im alerts/notifications trong scope; monitor vẫn có thể chuyển trạng thái. Chọn đúng monitor targets và group scope, preview tác động, giới hạn thời gian. [Tài liệu Downtimes](https://docs.datadoghq.com/monitors/downtimes/).
+Datadog Downtimes mute alerts/notifications within scope; monitors can still transition state. Select exact monitor targets and group scope, preview impact, and set time bounds. [Downtimes documentation](https://docs.datadoghq.com/monitors/downtimes/).
 
-Monitor tags để chọn monitor và host/group tags để giới hạn đối tượng là hai phạm vi khác nhau. Đừng gắn một tag lên host rồi mặc định nó sẽ chọn đúng mọi monitor trong lịch mute.
+Monitor tags (for selecting monitors) and host/group tags (for scoping objects) are two different scopes. Do not slap a tag onto a host expecting it to select every relevant monitor in a mute schedule.
 
-Sau maintenance, xác minh reporting mới và downtime đã kết thúc. “Không có tin nhắn trong cửa sổ bảo trì” là hành vi mong đợi của notification, không phải bằng chứng monitoring đã khỏe.
+After maintenance, verify fresh reporting and that the downtime ended. "No messages during the maintenance window" is expected notification behavior, not proof monitoring is healthy.
 
-## 17. Tiêu chí đánh giá cảnh báo có ích
+## 17. Criteria for evaluating a useful alert
 
-Một monitor mất Agent reporting có ích khi trả lời được:
+An Agent reporting-loss monitor is useful when it can answer:
 
 ```text
-Đối tượng nào phải tiếp tục gửi dữ liệu?
-Đối tượng đã từng có dữ liệu hợp lệ chưa?
-Tín hiệu nào chứng minh reporting?
-Khoảng vắng mặt nào được chấp nhận?
-Có thể mất nhóm nào mà query vẫn trông bình thường?
-Thông báo tới ai và người đó làm gì đầu tiên?
-Recovery được chứng minh bằng dữ liệu mới hay chỉ bằng cấu hình?
-Host mới/chưa onboard và host đã decommission được xử lý ở đâu?
+Which objects must keep sending data?
+Have those objects ever sent valid data?
+Which signal proves reporting?
+What absence duration is acceptable?
+Could a group drop out while the query still looks normal?
+Who gets notified and what is their first action?
+Is recovery proven by fresh data or only by configuration?
+Where are new/un-onboarded hosts and decommissioned hosts handled?
 ```
 
-Bộ ca thử nên bao gồm:
+The test matrix should include:
 
-| Ca | Kết quả mong muốn về ý nghĩa |
+| Case | Meaningful expected outcome |
 | --- | --- |
-| Agent hoạt động bình thường | Dữ liệu mới, monitor đánh giá đúng scope |
-| Dừng riêng Agent lab | Phát hiện mất reporting theo policy |
-| Khởi động lại Agent | Dữ liệu mới đúng identity và recovery được xác nhận |
-| Scope sai hoặc thiếu tag | Nhìn ra lỗ hổng coverage trước khi rollout |
-| Host chưa từng báo dữ liệu | Quy trình onboarding phát hiện thiếu, không trông chờ group chưa tồn tại |
-| Bảo trì có downtime | State vẫn quan sát được, thông báo được mute đúng phạm vi |
-| Nhiều host mất cùng lúc | Có cách điều tra nguyên nhân chung và điều phối thông báo |
+| Agent running normally | Fresh data, monitor evaluates right scope |
+| Stop only lab Agent | Detects reporting loss per policy |
+| Restart Agent | Fresh data under right identity and recovery confirmed |
+| Wrong scope or missing tag | Coverage gap spotted before rollout |
+| Host never reported | Onboarding process catches omission rather than relying on nonexistent group |
+| Maintenance with downtime | State remains observable, notifications muted within scope |
+| Many hosts lost together | Way to investigate shared causes and coordinate notifications |
 
-Không cần thử chặn egress bằng firewall để hoàn thành bài đầu tiên. Dừng Agent trong lab đã đủ kiểm tra một đường mất heartbeat; các failure mode mạng có thể được thử riêng trong môi trường có khả năng khôi phục rõ.
+You do not need to block egress with a firewall to complete the initial exercise. Stopping the Agent in the lab suffices to test one heartbeat-loss path; network failure modes can be tested separately in an environment with clear recovery controls.
 
-Ghi kết quả thực tế thay vì chỉ đánh dấu “test passed”: timestamp cuối, transition, notification, dữ liệu hồi phục và phần chưa thử. Điều này cho phép người khác đánh giá đúng phạm vi chứng minh.
+Record actual results rather than just marking "test passed": final timestamp, transition, notification, recovery data, and untested gaps. This lets others assess the exact scope proven.
 
-## 18. Những sai lầm cần tránh
+## 18. Mistakes to avoid
 
-| Sai lầm | Cách hiểu đúng |
+| Mistake | Correct understanding |
 | --- | --- |
-| Agent mất heartbeat nghĩa server chắc chắn tắt | Chỉ khẳng định mất reporting, rồi kiểm tra nguồn độc lập |
-| Agent reporting nghĩa mọi service khỏe | Kiểm tra từng lớp ứng dụng và integration |
-| Chờ `datadog.agent.running` tự về 0 | Phân biệt mất điểm với giá trị được đo |
-| CPU monitor tự cảnh báo khi Agent chết | Cấu hình missing-data/heartbeat riêng phù hợp |
-| Lấy average toàn fleet để tìm một host mất | Giữ group/identity và hiểu aggregation |
-| Có monitor là bao phủ host chưa từng gửi | Kiểm tra onboarding và inventory kỳ vọng |
-| Dùng ngưỡng cloud delay cho mọi heartbeat | Chọn thời gian theo nguồn dữ liệu và yêu cầu phát hiện |
-| Recovery nghĩa nguyên nhân đã hết | Xác nhận dữ liệu mới và điều tra nguyên nhân khi cần |
-| Group rời trang status nghĩa host phục hồi | Xem retention và timeline |
-| Test notification thay được test missing data | Kiểm tra cả evaluation lẫn đường notification |
-| Mute toàn fleet cho một máy bảo trì | Giới hạn monitor/group và thời gian |
-| Restart hàng loạt khi nhiều Agent mất | Điều tra nguyên nhân chung trước |
+| Agent loses heartbeat means server is definitely off | Assert reporting loss only, then verify with independent sources |
+| Agent reporting means all services are healthy | Check each application layer and integration |
+| Waiting for `datadog.agent.running` to drop to 0 | Separate missing points from measured values |
+| CPU monitor automatically alerts when Agent dies | Configure dedicated missing-data/heartbeat checks |
+| Using fleet average to spot one lost host | Preserve group/identity and understand aggregation |
+| Having a monitor covers hosts that never reported | Verify onboarding and expected inventory |
+| Using cloud-delay thresholds for all heartbeats | Pick timing per data source and detection needs |
+| Recovery means root cause is gone | Confirm fresh data and investigate cause when needed |
+| Group leaving status page means host recovered | Check retention and timeline |
+| Test notification replaces missing-data test | Test both evaluation and notification delivery |
+| Muting entire fleet for one host under maintenance | Scope to specific monitor/group and time window |
+| Bulk-restarting when many Agents drop | Investigate shared causes first |
 
-Bài thực hành cuối: tạo một Host monitor cho một host lab đã reporting, ghi scope và ngưỡng, dừng riêng Agent rồi ghi timeline cảnh báo. Khởi động lại, chứng minh heartbeat cùng metric mới đã về đúng host và xác minh recovery. Sau đó giải thích một tình huống mà cảnh báo này không đủ để kết luận downtime và một cách bạn sẽ đối chiếu bằng dữ liệu độc lập.
+Final practice: create a Host monitor for one reporting lab host, record scope and threshold, stop only the Agent, and record the alert timeline. Restart it, prove fresh heartbeats and metrics returned to the right host, and confirm recovery. Then explain one scenario where this alert is insufficient to conclude downtime and one way you would cross-check with independent data.

@@ -1,96 +1,96 @@
-# Admission Controller và lựa chọn instrumentation tự động
+# Admission Controller and Automatic Instrumentation Options
 
-Cài Datadog Agent trên Kubernetes chưa tự bảo đảm mọi ứng dụng có traces. Ứng dụng cần SDK được nạp đúng, một đường gửi tới Trace Agent và cấu hình nhận diện service. Admission Controller có thể tự động bổ sung một phần cấu hình pod, còn cơ chế SDK injection hoặc Single Step Instrumentation quyết định cách thư viện tracing đi vào ứng dụng.
+Installing the Datadog Agent on Kubernetes does not automatically guarantee every application emits traces. An application needs the SDK loaded properly, a delivery path to the Trace Agent, and service identity configuration. The Admission Controller can automatically inject part of the pod configuration, while SDK injection or Single Step Instrumentation determines how the tracing library enters the application.
 
-Bài này phân biệt các lựa chọn đó và hướng dẫn rollout có phạm vi rõ trong một namespace lab. Ta đi từ cấu hình mong muốn, pod mới sau admission, SDK hoạt động đến trace thực tế; không coi một label hoặc một init container là bằng chứng APM đã hoàn tất.
+This lesson distinguishes those options and walks through a scoped rollout in a lab namespace. We progress from desired configuration to mutated new pods, active SDK, and real traces—never treating a label or an init container as proof that APM is complete.
 
-## 1. Admission Controller nằm ở đâu trong quá trình tạo pod?
+## 1. Where Does the Admission Controller Sit During Pod Creation?
 
-Kubernetes có cơ chế admission webhooks để kiểm tra hoặc sửa request trước khi object được lưu theo quy trình API. Mutating webhook trả về thay đổi cho object; nó không phải tiến trình chạy bên trong từng ứng dụng.
+Kubernetes provides admission webhooks to inspect or mutate requests before objects are persisted by the API flow. A mutating webhook returns changes to the object; it is not a process running inside each application.
 
 ```mermaid
 flowchart LR
-    D[Deployment tạo pod mới] --> A[Kubernetes API admission]
+    D[Deployment creates new pod] --> A[Kubernetes API admission]
     A --> W[Datadog mutating webhook]
-    W --> P[Pod spec sau mutation]
-    P --> K[Scheduler và kubelet]
-    K --> R[Ứng dụng khởi động với cấu hình đã nhận]
-    R --> T[SDK gửi traces tới Agent]
+    W --> P[Pod spec after mutation]
+    P --> K[Scheduler and kubelet]
+    K --> R[App starts with injected config]
+    R --> T[SDK sends traces to Agent]
     T --> B[Datadog APM]
 ```
 
-Datadog Admission Controller là thành phần của Cluster Agent, có thể bổ sung cấu hình kết nối SDK/DogStatsD và standard tags vào pod. Đây là `MutatingAdmissionWebhook`, không đồng nghĩa mọi application code đã có instrumentation. [Tài liệu Datadog Admission Controller](https://docs.datadoghq.com/containers/cluster_agent/admission_controller/).
+The Datadog Admission Controller is part of the Cluster Agent and can inject SDK/DogStatsD connection settings and standard tags into pods. It is a `MutatingAdmissionWebhook`, which does not mean every application's code already has instrumentation. [Datadog Admission Controller documentation](https://docs.datadoghq.com/containers/cluster_agent/admission_controller/).
 
-Phân biệt các lớp lỗi:
+Separate the failure layers:
 
-| Lớp | Ví dụ |
+| Layer | Example |
 | --- | --- |
-| Admission | API server không gọi được webhook hoặc object không khớp scope |
-| Mutation | Pod mới không có phần cấu hình mong đợi |
-| Startup/injection | SDK image không tải được hoặc injector khởi tạo lỗi |
-| Runtime instrumentation | Process chạy nhưng SDK không được nạp đúng |
-| Trace transport | SDK không kết nối được Trace Agent |
-| Backend/query | Traces gửi sai site/service hoặc chưa chọn đúng thời gian |
+| Admission | API server cannot call webhook or object falls outside scope |
+| Mutation | New pod lacks the expected injected spec fields |
+| Startup/injection | SDK image fails to pull or injector fails during initialization |
+| Runtime instrumentation | Process runs yet fails to load the SDK properly |
+| Trace transport | SDK cannot connect to Trace Agent |
+| Backend/query | Traces go to wrong site/service or wrong timeframe selected |
 
-Điều tra theo thứ tự giúp tránh sửa endpoint Agent khi pod còn chưa được inject SDK.
+Investigating in order prevents tuning Agent endpoints before the pod even receives SDK injection.
 
-## 2. Inject cấu hình không giống inject SDK
+## 2. Injecting Configuration Is Not Injecting the SDK
 
-Một pod có thể nhận `DD_AGENT_HOST` hoặc `DD_TRACE_AGENT_URL` để biết nơi gửi dữ liệu. Nếu application chưa có SDK tracing, các biến đó không tự tạo spans.
+A pod may receive `DD_AGENT_HOST` or `DD_TRACE_AGENT_URL` to locate where to send data. If the application lacks a tracing SDK, those variables do not create spans on their own.
 
-Tương tự, nhận `DD_SERVICE`, `DD_ENV`, `DD_VERSION` giúp đặt metadata. Nó không tự biến một process không được hỗ trợ thành ứng dụng có đầy đủ traces.
+Likewise, receiving `DD_SERVICE`, `DD_ENV`, and `DD_VERSION` sets metadata. It does not turn an unsupported process into a fully traced application.
 
-| Việc được tự động hóa | Điều nó giải quyết | Điều còn cần |
+| Automated Task | What It Solves | What Is Still Needed |
 | --- | --- | --- |
-| Agent endpoint injection | Ứng dụng biết đường tới receiver | SDK/client phải tồn tại và gửi đúng protocol |
-| Standard tag injection | Nhận diện service/env/version | Giá trị phải phản ánh workload thực tế |
-| SDK/library injection | Đưa thư viện và cơ chế nạp vào pod | Runtime/framework tương thích, process nạp thành công |
-| SSI workload targeting | Chọn workload và cấu hình instrumentation tập trung | Scope/version/rollout và kiểm chứng dữ liệu |
-| Custom instrumentation | Bổ sung span nghiệp vụ theo code | Thiết kế context, attributes và kiểm tra semantics |
+| Agent endpoint injection | App knows the path to the receiver | SDK/client must exist and speak the right protocol |
+| Standard tag injection | Identifies service/env/version | Values must reflect the actual workload |
+| SDK/library injection | Places library and loading mechanism into pod | Compatible runtime/framework, process loads it cleanly |
+| SSI workload targeting | Centrally selects workloads and instrumentation config | Scope/version/rollout and data verification |
+| Custom instrumentation | Adds business spans in code | Context design, attributes, and semantics checks |
 
-Một ví dụ dễ nhầm là thư viện đã nằm trên filesystem nhưng application process không có cơ chế nạp nó. Bằng chứng cần đi xa hơn volume hoặc init container: xem runtime và trace của một request biết trước.
+A common trap is finding library files on the filesystem while the application process has no mechanism loading them. Evidence must go beyond volumes or init containers: inspect the runtime and a trace of a known request.
 
-## 3. Chọn cách instrumentation theo quyền sở hữu
+## 3. Choosing an Instrumentation Method by Ownership
 
-| Lựa chọn | Phù hợp khi | Trách nhiệm chính |
+| Option | Fits When | Primary Responsibility |
 | --- | --- | --- |
-| SDK cài trong image/code | Nhóm ứng dụng muốn quản lý version cùng release | Build/startup của ứng dụng, endpoint và tags |
-| Admission chỉ inject cấu hình | Ứng dụng đã có SDK/client phù hợp | Endpoint/metadata và kiểm tra SDK đang nạp |
-| Local SDK Injection | Muốn cấu hình trực tiếp trên một vài pod templates | Label/annotation cùng rollout từng workload |
-| SSI với Agent-configured targets | Muốn quản lý selection/version từ cấu hình Datadog | Selectors, SDK policy và rollout tập trung |
-| `DatadogInstrumentation` theo workload | Môi trường hỗ trợ CRD và muốn resource gắn với workload | Ownership resource, version/schema và precedence |
+| SDK packaged in image/code | App team wants to manage version alongside releases | App build/startup, endpoint, and tags |
+| Admission injects config only | App already embeds a suitable SDK/client | Endpoint/metadata and verifying SDK load |
+| Local SDK Injection | Want direct config on a few pod templates | Labels/annotations and per-workload rollout |
+| SSI with Agent-configured targets | Want centralized selection/version in Datadog config | Selectors, SDK policy, and centralized rollout |
+| `DatadogInstrumentation` per workload | Environment supports CRD and wants workload-linked resources | Resource ownership, version/schema, and precedence |
 
-Không có lựa chọn loại bỏ nhu cầu kiểm tra compatibility. SDK có thể instrument framework phổ biến, nhưng không tự biết mọi giao dịch nghiệp vụ hoặc mọi thư viện nội bộ.
+No option eliminates the need to check compatibility. SDKs instrument common frameworks, yet do not automatically understand every business transaction or proprietary internal library.
 
-Một nhóm có thể chọn cách khác nhau cho các service khác nhau. Điều cần tránh là nhiều nguồn cấu hình không rõ ưu tiên cùng kiểm soát một process: SDK đã đóng trong image, Java agent flag thủ công, local annotation và SSI rule đều thay đổi nó mà không có người chịu trách nhiệm.
+A team may choose different options for different services. What to avoid is multiple sources with unclear precedence controlling the same process: an SDK baked into the image, manual Java agent flags, local annotations, and SSI rules all mutating it without a clear owner.
 
-Trước rollout, lập inventory cho workload thử: runtime/framework version, SDK/tracer hiện hữu, startup command, các biến/flags instrumentation đã có và nguồn quản lý chúng.
+Before rollout, inventory the test workload: runtime/framework version, existing SDK/tracer, startup command, existing instrumentation variables/flags, and who manages them.
 
-## 4. Compatibility là điều kiện đầu vào
+## 4. Compatibility Is an Entry Prerequisite
 
-Đối chiếu các lớp:
+Cross-check these layers:
 
 ```text
-Kubernetes và distribution
-Agent, Cluster Agent, Operator hoặc Helm chart
+Kubernetes and distribution
+Agent, Cluster Agent, Operator, or Helm chart
 SDK language/runtime/framework
-OS, architecture và libc/container base image
-Chế độ injection được chọn
-Admission/security policies và volume/image constraints
-Cơ chế instrumentation đã có trong ứng dụng
+OS, architecture, and libc/container base image
+Chosen injection mode
+Admission/security policies and volume/image constraints
+Existing instrumentation inside the application
 ```
 
-SSI có compatibility khác nhau theo môi trường và ngôn ngữ. Đọc bảng hỗ trợ hiện hành trước khi chọn workload, đặc biệt với image tối giản, kiến trúc khác hoặc runtime mới. [Tài liệu SSI Compatibility](https://docs.datadoghq.com/tracing/trace_collection/single-step-apm/compatibility/).
+SSI compatibility varies by environment and language. Consult the current support matrix before picking a workload, especially for minimal base images, different architectures, or newer runtimes. [SSI Compatibility documentation](https://docs.datadoghq.com/tracing/trace_collection/single-step-apm/compatibility/).
 
-Ví dụ trong bài dùng một ứng dụng Java lab tương thích và một triển khai hỗ trợ `targets` cùng `injectionMode`. Các fields mới không có ở mọi Agent/chart/Operator cũ. Pin các version đã chọn và dùng schema đúng version.
+This lesson's examples use a compatible Java lab app and a deployment supporting `targets` and `injectionMode`. Newer fields do not exist in every older Agent/chart/Operator release. Pin chosen versions and follow the schema for that exact version.
 
-Không nâng toàn cluster chỉ để thử một annotation từ tài liệu mới. Trước tiên xác định khả năng hiện tại, chọn phương án phù hợp hoặc kế hoạch nâng cấp có kiểm chứng.
+Do not upgrade an entire cluster just to test an annotation from newer docs. Establish current capabilities first, then choose a matching option or a verified upgrade plan.
 
-Namespace của ứng dụng lab tách khỏi namespace chạy Datadog. Cơ chế SSI có những namespace được loại trừ theo thiết kế; không đặt app cùng namespace Agent rồi chờ nó được inject giống một workload thông thường.
+Keep the lab application's namespace separate from Datadog's namespace. SSI excludes certain namespaces by design; do not place the app in the Agent's namespace and expect standard injection behavior.
 
-## 5. Bật Admission Controller ở đúng nguồn quản lý
+## 5. Enabling Admission Controller in the Right Management Source
 
-Với Operator, fragment để merge vào `DatadogAgent` đang dùng:
+With Operator, fragment to merge into the active `DatadogAgent`:
 
 ```yaml
 spec:
@@ -100,7 +100,7 @@ spec:
       mutateUnlabelled: false
 ```
 
-Với Helm, fragment values tương ứng:
+With Helm, matching values fragment:
 
 ```yaml
 clusterAgent:
@@ -110,17 +110,17 @@ clusterAgent:
     mutateUnlabelled: false
 ```
 
-Giữ các cấu hình credentials, site, cluster, RBAC và features khác của triển khai. Đây không phải manifest/values đầy đủ để ghi đè nguồn đang được quản lý.
+Preserve existing credentials, site, cluster, RBAC, and other deployment features. This is not a complete manifest/values file to overwrite managed sources.
 
-`mutateUnlabelled` liên quan phạm vi mutation của Admission Controller. Trong luồng opt-in tương ứng, label `admission.datadoghq.com/enabled: "true"` trên pod cho phép mutation; giá trị false dùng để opt out theo cơ chế được hỗ trợ. Không dùng toggle này như cách thay toàn bộ targeting rules của SSI.
+`mutateUnlabelled` governs Admission Controller mutation scope. In the corresponding opt-in flow, `admission.datadoghq.com/enabled: "true"` on a pod permits mutation; `false` opts out per supported mechanics. Do not treat this toggle as a replacement for all SSI targeting rules.
 
-Các đường lựa chọn workload có thể khác nhau theo version và precedence. Cần đọc hiệu lực trên pod thật thay vì cho rằng chỉ một cờ đã bảo đảm không workload nào khác bị tác động.
+Workload selection paths vary by version and precedence. Inspect the live effect on real pods rather than assuming one flag alone guarantees no other workload is affected.
 
-Sau thay đổi, đọc status Operator/Helm cùng Cluster Agent. Một resource được API chấp nhận chưa chứng minh webhook service có endpoint và API server gọi được nó.
+After making changes, check Operator/Helm and Cluster Agent status. API acceptance of a resource does not prove the webhook service has endpoints or the API server can reach it.
 
-## 6. Kiểm tra đường admission trước khi rollout ứng dụng
+## 6. Checking the Admission Path Before Rolling Out the App
 
-Bắt đầu bằng read-only diagnostics:
+Start with read-only diagnostics:
 
 ```bash
 kubectl config current-context
@@ -129,28 +129,28 @@ kubectl -n datadog get endpointslices
 kubectl get mutatingwebhookconfigurations
 ```
 
-Xác định đúng webhook của triển khai, không thao tác theo một tên cố định từ ví dụ khác. Kiểm tra cấu hình liên quan:
+Identify the exact webhook belonging to your deployment rather than acting on a fixed name from another example. Check related configuration:
 
-| Thành phần | Điều cần biết |
+| Component | What to Know |
 | --- | --- |
-| Webhook rules/selectors | Request/resource/namespace/object nào được gọi? |
-| Service và endpoints | Webhook có backend đang sẵn sàng? |
-| TLS/CA | API server có tin certificate của webhook? |
-| Network | Control plane có đi được tới service/port cần thiết? |
-| Timeout/failure policy | Lỗi webhook tác động việc tạo pod ra sao? |
-| Owner | Helm/Operator nào đang tạo và reconcile cấu hình? |
+| Webhook rules/selectors | Which requests/resources/namespaces/objects trigger it? |
+| Service and endpoints | Does the webhook have ready backends? |
+| TLS/CA | Does the API server trust the webhook certificate? |
+| Network | Can the control plane reach the required service/port? |
+| Timeout/failure policy | How do webhook errors affect pod creation? |
+| Owner | Which Helm/Operator creates and reconciles the config? |
 
-Kubernetes phân biệt policy bỏ qua lỗi gọi webhook và policy từ chối request khi webhook lỗi. Đọc `failurePolicy` cùng timeout thật; không mặc định luôn fail open hoặc luôn chặn rollout. [Tài liệu Dynamic Admission Control](https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/).
+Kubernetes distinguishes policies that ignore webhook call errors from policies that reject requests when the webhook fails. Inspect the real `failurePolicy` and timeout; do not assume it always fails open or always blocks rollouts. [Dynamic Admission Control documentation](https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/).
 
-Bỏ qua lỗi webhook có thể giúp pod được tạo nhưng không có instrumentation mong muốn. Ngược lại, một policy chặn khi lỗi có thể làm rollout ứng dụng bị ảnh hưởng. Cả hai đều cần được phản ánh trong theo dõi và runbook.
+Ignoring webhook errors may allow pods to start without expected instrumentation. Conversely, a failing-closed policy can impact application rollouts. Both behaviors belong in monitoring and runbooks.
 
-Không xóa mọi webhook của cluster để chữa một lỗi inject. Các webhook khác có thể quản lý security, networking hoặc chức năng ứng dụng hoàn toàn độc lập.
+Do not delete all cluster webhooks to cure an injection error. Other webhooks may manage security, networking, or independent application features.
 
-## 7. Phương án tập trung: SSI với target hẹp
+## 7. Centralized Option: SSI with Narrow Targets
 
-SSI có thể chọn workload theo namespace/pod selectors và chỉ định SDK theo language/version. Không bật phạm vi toàn cluster trong bài thử đầu chỉ vì cấu hình đó ngắn hơn. [Tài liệu SSI trên Kubernetes](https://docs.datadoghq.com/tracing/trace_collection/single-step-apm/kubernetes/).
+SSI can select workloads by namespace/pod selectors and specify SDKs by language/version. Do not enable cluster-wide scope in a first test merely because the config is shorter. [SSI on Kubernetes documentation](https://docs.datadoghq.com/tracing/trace_collection/single-step-apm/kubernetes/).
 
-Ví dụ fragment Operator, dành cho phiên bản hỗ trợ các fields này:
+Operator fragment example, for versions supporting these fields:
 
 ```yaml
 spec:
@@ -175,7 +175,7 @@ spec:
               java: default
 ```
 
-Fragment Helm tương ứng ở vị trí values:
+Corresponding Helm fragment under values:
 
 ```yaml
 datadog:
@@ -202,17 +202,17 @@ clusterAgent:
     mutateUnlabelled: false
 ```
 
-Hai selector trong ví dụ cùng giới hạn target: pod phải thuộc namespace lab và có nhãn opt-in do nhóm tự chọn. Nhãn `observability.example.com/apm` là quy ước minh họa, không phải tag Datadog tự tạo.
+Both selectors in the example constrain the target: the pod must belong to the lab namespace and carry the team-chosen opt-in label. `observability.example.com/apm` is an illustrative convention, not a tag created by Datadog.
 
-`default` là lựa chọn SDK mặc định theo hệ thống đang dùng, không phải một pin version bất biến. Khi cần tái lập, thay bằng SDK version được hỗ trợ và đã kiểm chứng; lưu version thực tế trong bản ghi rollout.
+`default` selects the system's default SDK version, not an immutable pin. When reproducibility matters, replace it with a supported, verified SDK version and record the exact version in the rollout log.
 
-Đối chiếu các rules/annotations/remote configuration hiện có trước khi dùng fragment. Một nguồn ưu tiên cao hơn có thể thay kết quả bạn suy từ target riêng lẻ này.
+Check existing rules/annotations/remote configuration before applying the fragment. A higher-precedence source can alter what you infer from this single target alone.
 
-## 8. Local SDK Injection cho lựa chọn theo pod template
+## 8. Local SDK Injection for Pod-Template Selection
 
-Nếu muốn quản lý trực tiếp ở workload thay vì target tập trung, Local SDK Injection dùng pod-level labels và language annotations. Đây là một phương án thay thế, không phải yêu cầu phải thêm bên cạnh SSI target ở trên. [Tài liệu Local SDK Injection](https://docs.datadoghq.com/tracing/guide/local_sdk_injection/).
+To manage directly on workloads rather than central targets, Local SDK Injection uses pod-level labels and language annotations. It is an alternative, not something required alongside the SSI target above. [Local SDK Injection documentation](https://docs.datadoghq.com/tracing/guide/local_sdk_injection/).
 
-Fragment cho một Java workload:
+Fragment for a Java workload:
 
 ```yaml
 spec:
@@ -227,47 +227,47 @@ spec:
         admission.datadoghq.com/java-lib.version: "<JAVA_LIBRARY_IMAGE_TAG>"
 ```
 
-Thay placeholder bằng image tag SDK phù hợp trước khi triển khai. Không lấy một tag cũ trong ví dụ làm khuyến nghị version hiện tại; annotation này và `ddTraceVersions` có thể dùng cách biểu diễn version khác nhau theo cơ chế.
+Replace the placeholder with a suitable SDK image tag before deploying. Do not treat an old tag in an example as a current version recommendation; this annotation and `ddTraceVersions` may represent versions differently depending on mechanism.
 
-Label/annotation phải nằm trong `spec.template.metadata` để đi vào pod do Deployment tạo. Metadata ở đầu Deployment không tự trở thành mọi label/annotation của pod template.
+Labels/annotations must live in `spec.template.metadata` to reach pods created by a Deployment. Top-level Deployment metadata does not automatically propagate all labels/annotations to the pod template.
 
-Chọn một nguồn quản lý cho workload thử. Khi chuyển từ local annotation sang SSI target, gỡ cấu hình xung đột theo kế hoạch và tạo pod mới để xác minh. Đừng mặc định hai cách “bổ sung cho chắc” sẽ có cùng thứ tự ưu tiên ở mọi version.
+Pick one management source for the test workload. When migrating from local annotations to an SSI target, remove conflicting config per plan and create new pods to verify. Do not assume keeping both "just to be safe" shares identical precedence across all versions.
 
-## 9. `DatadogInstrumentation` và rules từ Datadog là lựa chọn theo phiên bản
+## 9. `DatadogInstrumentation` and Datadog Rules Are Version-Dependent Options
 
-Các triển khai mới có thêm cách quản lý theo workload bằng `DatadogInstrumentation`, hoặc instrumentation rules qua Datadog/Remote Configuration khi môi trường hỗ trợ. Chúng cần CRD, permissions, Agent/Cluster Agent và Operator/chart versions phù hợp.
+Newer deployments add per-workload management via `DatadogInstrumentation`, or instrumentation rules via Datadog/Remote Configuration where supported. These require matching CRDs, permissions, and Agent/Cluster Agent and Operator/chart versions.
 
-Theo tài liệu hiện hành, nhánh SSI qua `DatadogInstrumentation` yêu cầu Agent/Cluster Agent 7.85 trở lên cùng CRD được cài bằng Operator/chart đủ mới. Resource gắn với workload trong cùng namespace; cấu hình ưu tiên có thể khác Agent targets. Không coi mọi cluster đã có `DatadogAgent` là tự có khả năng này.
+Per current docs, the SSI path via `DatadogInstrumentation` requires Agent/Cluster Agent 7.85+ and CRDs installed by a sufficiently recent Operator/chart. The resource binds to workloads in the same namespace; precedence may differ from Agent targets. Do not assume every cluster with `DatadogAgent` automatically supports this capability.
 
-Cách lựa chọn thực tế:
+Practical selection guide:
 
-| Bối cảnh | Cách cân nhắc |
+| Context | Option to Consider |
 | --- | --- |
-| Muốn app team sở hữu cấu hình theo workload | Xem local injection hoặc DDI theo khả năng môi trường |
-| Muốn platform team quản lý selectors/version tập trung | Xem Agent-configured targets |
-| Muốn quản lý selection từ Datadog | Kiểm tra Remote Configuration, quyền và tình trạng tính năng |
-| Cluster cũ chỉ có targeting legacy | Dùng tài liệu version tương ứng hoặc lập kế hoạch nâng cấp |
+| Want app teams to own per-workload config | Local injection or DDI per environment capabilities |
+| Want platform team to manage selectors/versions centrally | Agent-configured targets |
+| Want to manage selection from Datadog | Check Remote Configuration, permissions, and feature status |
+| Older cluster with only legacy targeting | Follow version-matched docs or plan an upgrade |
 
-Nếu rules đã tồn tại, ghi lại default behavior, scope cluster và precedence trước khi thay đổi. “Có target trong YAML” chưa chứng minh target là nguồn cuối đang quyết định.
+If rules already exist, record default behavior, cluster scope, and precedence before making changes. "Target exists in YAML" does not prove that target is the final deciding source.
 
-Bài lab tiếp tục dùng Agent-configured target hẹp ở mục trước để giữ một đường triển khai dễ theo dõi. Không tạo thêm DDI/rule từ một hệ thống khác cho cùng workload trong lần thử này.
+The lab continues with the narrow Agent-configured target from the previous section to keep one traceable deployment path. Do not add a DDI/rule from another system for the same workload during this exercise.
 
-## 10. Lab cần một ứng dụng tương thích có hành vi biết trước
+## 10. The Lab Needs a Compatible App with Known Behavior
 
-Chuẩn bị một image Java lab do nhóm kiểm soát, chưa có tracer/injection khác đang hoạt động và có:
+Prepare a team-controlled Java lab image with no other active tracer/injection that has:
 
 ```text
-Runtime/framework được SDK hỗ trợ
-GET /health để kiểm tra readiness
-GET /demo để tạo request thử không mang dữ liệu thật
-Cổng HTTP 8080
-Startup command bình thường của ứng dụng
-Không cần API key Datadog trong application container
+Runtime/framework supported by the SDK
+GET /health for readiness check
+GET /demo to emit test requests without real data
+HTTP port 8080
+Normal application startup command
+No Datadog API key needed inside the application container
 ```
 
-Bài này không giả định một image registry riêng của tổ chức có sẵn. Thay `REPLACE_WITH_JAVA_APP_IMAGE` bằng image đáp ứng hợp đồng trên và pin tag/digest đã chọn. Nếu ứng dụng có đường dẫn/cổng khác, điều chỉnh probe, Service và lệnh thử cùng nhau.
+This lesson does not assume a specific private registry exists. Replace `REPLACE_WITH_JAVA_APP_IMAGE` with an image satisfying the contract above and pin your chosen tag/digest. If the app uses a different path/port, adjust probe, Service, and test commands together.
 
-Manifest minh họa cho nhánh SSI target:
+Illustrative manifest for the SSI target path:
 
 ```yaml
 apiVersion: v1
@@ -319,13 +319,13 @@ spec:
       targetPort: 8080
 ```
 
-Đây là workload lab có một replica; không sao chép cấu hình replica/probe này thành chính sách production. Mục tiêu là chứng minh đúng pod được chọn và đúng request được quan sát.
+This is a single-replica lab workload; do not copy these replica/probe settings as production policy. The goal is proving the right pod gets selected and the right requests are observed.
 
-## 11. Pod đang chạy không tự nạp lại instrumentation mới
+## 11. Running Pods Do Not Reload New Instrumentation Automatically
 
-Admission/injection thường tác động khi pod mới được tạo. Thay một rule hoặc annotation trong nguồn không đồng nghĩa process đang chạy lập tức đổi SDK đã nạp.
+Admission/injection normally takes effect when new pods are created. Changing a rule or annotation in the source does not immediately swap the loaded SDK in an already running process.
 
-Sau khi hợp nhất cấu hình và thay placeholder, kiểm tra manifest rồi triển khai:
+After merging configs and replacing placeholders, validate the manifest and deploy:
 
 ```bash
 kubectl apply --dry-run=server -f orders-api-lab.yaml
@@ -334,22 +334,22 @@ kubectl -n instrumentation-lab rollout status deployment/orders-api-lab
 kubectl -n instrumentation-lab get pods -o wide
 ```
 
-Dry-run của Deployment chủ yếu kiểm tra resource đó; nó không tự khởi động pod con để chứng minh injector/runtime thành công. Cần đọc pod thật do rollout tạo.
+Deployment dry-run mainly validates that resource; it does not launch child pods to prove the injector/runtime succeeded. Inspect the actual pod created by the rollout.
 
-Nếu app lab đã chạy trước khi cấu hình injection có hiệu lực, tạo rollout có kiểm soát:
+If the lab app was already running before injection config took effect, trigger a controlled rollout:
 
 ```bash
 kubectl -n instrumentation-lab rollout restart deployment/orders-api-lab
 kubectl -n instrumentation-lab rollout status deployment/orders-api-lab
 ```
 
-Chỉ dùng trên workload thử đã xác định. Với service có nhiều replica hoặc state, lập kế hoạch rollout, readiness, capacity và disruption budget phù hợp.
+Use this only on the designated test workload. For multi-replica or stateful services, plan rollouts, readiness, capacity, and disruption budgets properly.
 
-Ghi pod UID, creation time, image ứng dụng và version instrumentation. Hai pod cùng Deployment có thể được tạo ở hai thời điểm khác nhau và mang cấu hình injection khác trong lúc rollout.
+Record pod UID, creation time, app image, and instrumentation version. Two pods of the same Deployment may be created at different times and carry different injection configs during a rollout.
 
-## 12. Kiểm tra pod đã được mutation như thế nào
+## 12. Inspecting How the Pod Was Mutated
 
-Chọn pod thật và đọc các phần cần thiết:
+Pick the real pod and inspect the required fields:
 
 ```bash
 kubectl -n instrumentation-lab get pod <APP_POD> \
@@ -358,196 +358,196 @@ kubectl -n instrumentation-lab get pod <APP_POD> \
 kubectl -n instrumentation-lab describe pod <APP_POD>
 ```
 
-Trong chế độ `init_container` của lab, kiểm tra init containers/images, kết quả khởi tạo, volumes/mounts và cấu hình nạp SDK. Tên cụ thể thay theo version; không dùng một tên cũ duy nhất làm điều kiện kết luận.
+In the lab's `init_container` mode, check init containers/images, init outcomes, volumes/mounts, and SDK loading config. Exact names vary by version; do not treat one legacy name as the pass/fail criterion.
 
-Đối chiếu:
+Cross-check:
 
-| Điều cần chứng minh | Bằng chứng |
+| What to Prove | Evidence |
 | --- | --- |
-| Pod khớp target | Namespace và labels trên pod thật |
-| Mutation có xảy ra | Phần spec được thêm đúng với cơ chế đã chọn |
-| SDK version | Image/runtime version tương ứng cấu hình |
-| Init thành công | Không kẹt pull/copy/setup |
-| App vẫn khởi động | Readiness, startup logs và response |
-| Endpoint/tags | Cấu hình cuối nhìn từ application runtime phù hợp |
+| Pod matches target | Namespace and labels on the live pod |
+| Mutation occurred | Expected spec additions per chosen mechanism |
+| SDK version | Image/runtime version matches config |
+| Init succeeded | No stuck pull/copy/setup |
+| App still starts | Readiness, startup logs, and responses |
+| Endpoint/tags | Effective final config seen by application runtime matches |
 
-Không dump toàn bộ env hoặc nội dung Secret để kiểm tra một vài biến. Đọc có chọn lọc và xử lý output theo phạm vi môi trường.
+Do not dump full environments or Secret contents just to verify a few variables. Read selectively and handle output within environment boundaries.
 
-Các biến đã tồn tại trong ứng dụng có thể có quy tắc ưu tiên riêng. Khi service tag hoặc endpoint khác dự định, tìm nguồn đã đặt giá trị đó trước khi thêm một lớp override nữa.
+Variables already defined in the application may follow specific precedence rules. When a service tag or endpoint differs from intent, locate which source set that value before adding another override layer.
 
-## 13. Injected SDK, Trace Agent và backend là ba chặng
+## 13. Injected SDK, Trace Agent, and Backend Are Three Stages
 
-Một ứng dụng đã nạp SDK cần gửi dữ liệu tới receiver hoạt động. Kubernetes APM có thể dùng Unix Domain Socket, TCP hoặc một Service theo cấu hình hỗ trợ; socket path/port/mount phải nhất quán giữa app và Agent. [Tài liệu Kubernetes APM Trace Collection](https://docs.datadoghq.com/containers/kubernetes/apm/).
+An application with a loaded SDK must send data to an active receiver. Kubernetes APM can use a Unix Domain Socket, TCP, or a Service depending on supported configuration; socket path/port/mount must match between app and Agent. [Kubernetes APM Trace Collection documentation](https://docs.datadoghq.com/containers/kubernetes/apm/).
 
-Ba chặng cần kiểm tra:
+Three stages to verify:
 
 ```text
-Application process nạp SDK
-→ SDK gửi trace qua endpoint thực tế
-→ Agent nhận và forward tới Datadog site đúng
+Application process loads SDK
+→ SDK sends traces to actual endpoint
+→ Agent receives and forwards to right Datadog site
 ```
 
-Với UDS, có biến URL nhưng thiếu mount/socket không làm kết nối thành công. Với TCP, `localhost` trong application container thường là chính container đó. Với Service, DNS/Service endpoints và đường mạng phải tương ứng thiết kế.
+With UDS, having the URL variable without the mount/socket fails to connect. With TCP, `localhost` inside an application container usually means that container itself. With a Service, DNS/Service endpoints and network paths must align with design.
 
-Kiểm tra Node Agent trên node liên quan:
+Check the Node Agent on the relevant node:
 
 ```bash
 kubectl -n datadog exec <NODE_AGENT_POD> -c agent -- agent status
 ```
 
-Đọc phần APM/Trace Agent cùng lỗi submission. Cluster Agent quản lý admission không tự thay Node Agent/receiver nhận mọi trace trong kiến trúc bạn đang dùng.
+Inspect the APM/Trace Agent section and submission errors. A Cluster Agent managing admission does not replace the Node Agent/receiver accepting traces in this architecture.
 
-Không đặt API key vào mọi pod ứng dụng để chữa lỗi app không kết nối Agent. Trong luồng Agent thông thường, Agent giữ credential gửi backend; app cần SDK cùng endpoint phù hợp.
+Do not put the API key into every application pod to work around apps failing to reach the Agent. In the standard Agent flow, the Agent holds backend credentials; apps need the SDK and a valid endpoint.
 
-## 14. Tạo request và tìm trace đúng phạm vi
+## 14. Generating Requests and Locating Scoped Traces
 
-Mở port-forward cho Service lab trong một terminal:
+Open port-forwarding to the lab Service in one terminal:
 
 ```bash
 kubectl -n instrumentation-lab port-forward service/orders-api-lab 18080:8080
 ```
 
-Từ terminal khác, tạo vài request thử đã biết:
+From another terminal, send known test requests:
 
 ```bash
 curl -fsS http://127.0.0.1:18080/demo
 ```
 
-Ghi thời gian và response. Không dùng endpoint làm thay đổi dữ liệu thật để thử tracing; `/demo` của hợp đồng lab phải là thao tác có phạm vi thử rõ.
+Record timestamps and responses. Do not test tracing against endpoints that mutate real data; `/demo` in the lab contract must be a clearly scoped test operation.
 
-Trong Datadog, chọn đúng organization/site, khoảng thời gian mới và tìm:
+In Datadog, select the right organization/site, a fresh timeframe, and search:
 
 ```text
 env:lab
 service:orders-api-lab
-version:1.0 nếu version được truyền như dự định
+version:1.0 if version propagated as intended
 ```
 
-Kiểm tra một trace cụ thể:
+Inspect a specific trace:
 
-| Thành phần | Câu hỏi |
+| Component | Question |
 | --- | --- |
-| Service/resource | Có phải request thử và service vừa rollout? |
-| Timestamp | Có nằm sau creation/startup của pod được inject? |
-| SDK/runtime metadata | Có tương ứng version đã chọn? |
-| Kubernetes identity | Có liên hệ với workload/pod/cluster đúng? |
-| Span tree | Có những thao tác được framework hỗ trợ, không duplicate bất thường? |
-| Error/status | Phản ánh response/exception được quan sát? |
+| Service/resource | Does it match the test request and newly rolled-out service? |
+| Timestamp | Is it after creation/startup of the mutated pod? |
+| SDK/runtime metadata | Does it match the selected version? |
+| Kubernetes identity | Does it link to the right workload/pod/cluster? |
+| Span tree | Are framework-supported operations present without abnormal duplicates? |
+| Error/status | Does it reflect observed responses/exceptions? |
 
-Có thể có sampling và thời gian ingest. Không khẳng định mọi lần curl đều phải thành một trace được giữ và tìm thấy. Nếu không có, đi qua từng chặng; không tăng sampling toàn tổ chức để bỏ qua lỗi SDK chưa nạp hoặc endpoint sai.
+Sampling and ingest latency may apply. Do not claim every single curl call must turn into a retained, searchable trace. If traces are missing, trace each stage; do not raise organization-wide sampling to mask an unloaded SDK or wrong endpoint.
 
-## 15. So sánh injection modes trước khi chọn
+## 15. Comparing Injection Modes Before Choosing
 
-Các triển khai hỗ trợ có thể dùng init containers hoặc CSI-based injection; chế độ auto lựa chọn theo khả năng/version. Chúng khác về cách đưa injector/library vào pod, không thay đổi nhu cầu chứng minh SDK hoạt động.
+Supported deployments may use init containers or CSI-based injection; `auto` mode picks based on capabilities/versions. They differ in how the injector/library enters the pod, without changing the requirement to prove the SDK works.
 
-| Cách đưa SDK vào pod | Cần đánh giá |
+| How SDK Enters Pod | What to Evaluate |
 | --- | --- |
-| Init container | Image pull, startup/copy time, volumes và tài nguyên khởi tạo |
-| CSI driver | Driver đã cài và hoạt động trên node, hỗ trợ môi trường và mount |
-| Auto | Lựa chọn thực tế có thể thay khi nâng version hoặc khả năng cluster |
-| SDK trong image | Image/build size, version coupling và startup command do app quản lý |
+| Init container | Image pull, startup/copy time, volumes, and init resources |
+| CSI driver | Driver installed and active on nodes, environment support, and mounts |
+| Auto | Actual selection may shift across version upgrades or cluster changes |
+| SDK in image | Image/build size, version coupling, and app-managed startup command |
 
-Lab đã chọn `init_container` để dễ quan sát đường khởi tạo. Nếu chuyển sang CSI, thêm requirements và cách kiểm tra driver theo hướng dẫn trước; không chỉ đổi một chuỗi trong values rồi suy rằng mọi node đã hỗ trợ.
+The lab chose `init_container` for straightforward startup observation. If moving to CSI, satisfy documented driver prerequisites and checks first; do not change one string in values and assume every node supports it.
 
-Với auto mode, ghi mode được dùng thực tế vào bản ghi rollout. Một lần nâng Agent làm khác phần pod spec có thể là thay đổi cơ chế lựa chọn, không nhất thiết lỗi webhook.
+With `auto` mode, record the actual mode used in rollout notes. An Agent upgrade changing part of the pod spec may reflect a change in selection mechanics rather than a webhook bug.
 
-Không tự gỡ volume hoặc init container được tạo để “làm pod gọn hơn”. Thay đổi ở nguồn cấu hình và kiểm tra toàn bộ startup/trace path.
+Do not manually strip generated volumes or init containers to "make the pod cleaner." Change the configuration source and test the full startup/trace path.
 
-## 16. Đánh giá tác động lên ứng dụng và chi phí
+## 16. Evaluating Application Impact and Cost
 
-Instrumentation chạy cùng runtime ứng dụng nên cần quan sát tác động, kể cả khi không sửa code. So sánh trên workload thử hoặc canary có traffic đại diện phù hợp.
+Instrumentation executes inside the application runtime, so measure impact even when no code changes. Compare on a test workload or canary carrying representative traffic.
 
-Các mặt cần đo:
+Aspects to measure:
 
 ```text
-Thời gian pod khởi động và đạt Ready
+Pod startup time and time to Ready
 Image pull/init time
-CPU/memory của application sau instrumentation
-Latency/error của request thử hoặc workload canary
-Số spans/trace volume theo phạm vi đã chọn
-Chất lượng service/env/version và resource naming
-Lỗi SDK hoặc tương tác với thư viện khác
+Application CPU/memory after instrumentation
+Latency/errors of test requests or canary workload
+Span count/trace volume within selected scope
+Quality of service/env/version and resource naming
+SDK errors or interactions with other libraries
 ```
 
-Không dùng một phép so sánh trước/sau khi đồng thời đổi app version, resource limits, SDK version và traffic rồi quy mọi khác biệt cho injection. Giữ bản ghi các thay đổi để giải thích được kết quả.
+Do not run a before/after comparison while simultaneously changing app version, resource limits, SDK version, and traffic, then blame every difference on injection. Keep a change log so results can be explained.
 
-Tự động instrumentation không tự đặt sampling, retention hoặc mọi tính năng SDK đúng với ngân sách. Trước khi mở rộng, chọn lượng dữ liệu cần cho điều tra, tránh cardinality cao và kiểm tra sản phẩm nào đang được bật bởi cấu hình SDK hiện hữu.
+Automatic instrumentation does not automatically tune sampling, retention, or every SDK feature to your budget. Before expanding, decide what data is needed for troubleshooting, avoid high cardinality, and verify which products are enabled by existing SDK settings.
 
-Một trace đầy đủ cũng có thể thiếu span nghiệp vụ quan trọng. Khi cần custom spans, phối hợp app team theo convention của SDK/context đang dùng, tránh thêm một tracer khác chỉ vì chưa thấy thao tác nội bộ trên UI.
+Even a complete trace may lack key business spans. When custom spans are needed, collaborate with app teams under the active SDK/context conventions instead of adding a second tracer just because an internal operation is missing in the UI.
 
-## 17. Tránh nhiều tracer và nhiều nguồn cấu hình xung đột
+## 17. Avoiding Multiple Tracers and Conflicting Config Sources
 
-Các tình huống cần kiểm kê:
+Scenarios to inventory:
 
-| Tình huống | Rủi ro cần xem |
+| Scenario | Risk to Review |
 | --- | --- |
-| Image đã có Datadog SDK rồi thêm injection | Runtime version/entrypoint có thể khác dự định |
-| JVM có nhiều `-javaagent` | Tương tác instrumentation, startup và span semantics |
-| OTel auto-instrumentation và Datadog injection cùng process | Ai tạo spans, ai export và context có bị chồng? |
-| Local annotation cùng SSI/DDI/rule | Precedence và nguồn quản lý khó giải thích |
-| Env/tag do app tự đặt khác giá trị platform | Query/correlation sai scope |
+| Image already includes Datadog SDK plus injection | Runtime version/entrypoint may differ from intent |
+| JVM has multiple `-javaagent` flags | Instrumentation conflicts, startup, and span semantics |
+| OTel auto-instrumentation and Datadog injection in one process | Who creates spans, who exports, and does context collide? |
+| Local annotations alongside SSI/DDI/rules | Unclear precedence and management source |
+| App-set env/tags differ from platform values | Queries/correlation land in wrong scope |
 
-Không mặc định mọi xung đột đều dẫn tới duplicate, hoặc mọi hệ thống tự xử lý được. Cần xác minh cơ chế nạp và version thực tế của runtime.
+Do not assume every conflict causes duplicates, or that systems always resolve them automatically. Verify loading mechanics and actual runtime versions.
 
-Chọn một nguồn chịu trách nhiệm SDK/version cho từng workload. Giữ các overrides có lý do và lưu trong manifest/values do nhóm quản lý. Khi gặp một service có hai version tracer ngoài dự định, điều tra trước khi mở rộng rollout.
+Pick one authoritative owner for SDK/version per workload. Document intentional overrides in team-managed manifests/values. If a service ends up with two unintended tracer versions, investigate before expanding rollout.
 
-Nếu cần migration giữa OTel và Datadog hoặc đổi cách injection, thiết kế đường dữ liệu và propagation riêng. Gắn thêm labels không thay thế kế hoạch migration instrumentation.
+When migrating between OTel and Datadog or changing injection modes, design data paths and propagation explicitly. Adding labels does not substitute for an instrumentation migration plan.
 
-## 18. Quay lại cấu hình cũ theo đúng nguồn
+## 18. Rolling Back via the Right Source
 
-Rollback gồm ít nhất hai phần: nguồn quyết định mutation cho pod mới và pods đang chạy với SDK đã nạp.
+Rollback involves at least two parts: the source controlling mutation for new pods and running pods already carrying a loaded SDK.
 
-Ví dụ với lab dùng SSI target:
+Example for the lab using an SSI target:
 
 ```text
-Dừng mở rộng rollout
-Khôi phục target/SDK version/config trước đó trong nguồn quản lý
-Xác nhận Cluster Agent nhận cấu hình mới
-Rollout lại đúng workload lab khi cần thay runtime instrumentation
-Kiểm tra readiness, app response và trace behavior
+Stop expanding rollout
+Restore prior target/SDK version/config in management source
+Confirm Cluster Agent picks up updated configuration
+Roll out the target lab workload again when runtime instrumentation must change
+Verify readiness, app responses, and trace behavior
 ```
 
-Tắt instrumentation rule không gỡ SDK khỏi một process đã chạy. Xóa opt-in label trên Deployment ở sai vị trí cũng không thay metadata pod template.
+Disabling an instrumentation rule does not unload an SDK from an already running process. Deleting an opt-in label in the wrong place on a Deployment also does not update pod template metadata.
 
-Nếu dùng local injection, gỡ/điều chỉnh annotations và labels trong template theo ý định, rồi tạo pod mới để kiểm tra. Nếu dùng DDI/rules, áp thay đổi ở đúng nguồn cùng precedence; đừng giữ một annotation ưu tiên cao rồi chờ rule thấp hơn thắng.
+If using local injection, remove/adjust annotations and labels in the template as intended and create new pods to verify. If using DDI/rules, apply changes at the right source respecting precedence; do not leave a high-precedence annotation behind and expect a lower-precedence rule to win.
 
-Một rollout undo chỉ khôi phục pod template của Deployment theo history; nếu policy tập trung vẫn inject lại pod mới, nó có thể không đưa instrumentation về trạng thái cũ. Đó là lý do cần lưu cả application revision lẫn platform instrumentation configuration.
+A `rollout undo` only reverts the Deployment's pod template history; if a central policy still injects new pods, it may not return instrumentation to the old state. That is why both application revisions and platform instrumentation configs must be tracked.
 
-Không xóa webhook toàn cluster để rollback một service. Nếu lab đã dùng một cấu hình chung, khôi phục có kiểm soát và xác nhận workload khác không bị thay đổi ngoài ý định.
+Do not delete a cluster-wide webhook to roll back one service. If the lab touched shared configuration, revert carefully and confirm unrelated workloads remain unaffected.
 
-## 19. Chẩn đoán theo triệu chứng
+## 19. Troubleshooting by Symptom
 
-| Triệu chứng | Kiểm tra trước |
+| Symptom | Check First |
 | --- | --- |
-| Pod không được mutation | Scope/labels/namespace, API rules, config version và webhook reachability |
-| Deployment có label nhưng pod không có | Label có nằm trong `spec.template.metadata`? |
-| Có endpoint env nhưng không có SDK | Chỉ bật config injection hay đã chọn library/SSI? |
-| Có SDK files nhưng không có trace | Runtime loading, framework support, request và endpoint |
-| Pod kẹt init | Image pull, permissions, volumes và injector logs |
-| Pod startup chậm sau rollout | Image/init/runtime overhead và readiness policy |
-| Có trace nhưng sai service/env | Env có sẵn, labels, overrides và precedence |
-| Đổi target nhưng pod cũ không đổi | Pod lifecycle và runtime đã nạp từ trước |
-| Tắt một rule vẫn bị inject | Nguồn ưu tiên khác, annotations, DDI hoặc policy còn tồn tại |
-| Rollout fail khi webhook lỗi | Failure policy, service endpoints, TLS và network |
-| Workload ngoài lab bị inject | Target/default behavior và nguồn cấu hình hiện hữu |
-| Span tree có dấu hiệu duplicate | Tracer đã cài, nhiều startup hooks và các exporters |
+| Pod not mutated | Scope/labels/namespace, API rules, config version, and webhook reachability |
+| Deployment has label yet pod lacks it | Is the label inside `spec.template.metadata`? |
+| Endpoint env present yet no SDK | Was only config injection enabled, or library/SSI too? |
+| SDK files present yet no traces | Runtime loading, framework support, traffic, and endpoint |
+| Pod stuck in init | Image pull, permissions, volumes, and injector logs |
+| Pod startup slow after rollout | Image/init/runtime overhead and readiness policy |
+| Traces present yet wrong service/env | Pre-existing env, labels, overrides, and precedence |
+| Changed target yet old pods unchanged | Pod lifecycle and already-loaded runtime |
+| Disabled one rule yet still injected | Higher-priority source, annotations, DDI, or lingering policy |
+| Rollout fails on webhook error | Failure policy, service endpoints, TLS, and network |
+| Non-lab workload gets injected | Target/default behavior and existing config sources |
+| Span tree shows duplicates | Pre-installed tracer, multiple startup hooks, and exporters |
 
-Ghi component/version, pod UID, thời gian tạo, source config và lỗi liên quan đã loại secret. Đối chiếu pod thật thay vì chỉ chụp một đoạn values.
+Record component/version, pod UID, creation time, source config, and redacted errors. Inspect live pods rather than taking a screenshot of a values snippet.
 
-Một kiểm tra âm cũng hữu ích: một workload lab không mang opt-in label không nên được target ở ví dụ này. Nếu nó vẫn được instrument, điều tra nguồn chọn khác trước khi tiếp tục rollout. Đây là kiểm tra phạm vi, không chỉ kiểm tra một service có trace.
+A negative test is also valuable: a lab workload without the opt-in label should not be targeted in this example. If it still gets instrumented, investigate other selection sources before expanding rollout. This tests scope, not just whether one service emits traces.
 
-## 20. Tiêu chí hoàn thành bài thực hành
+## 20. Exercise Completion Criteria
 
-Bài thử hoàn thành khi bạn có thể chứng minh:
+The exercise is complete when you can prove:
 
-- Đã chọn một cách quản lý instrumentation phù hợp versions và quyền sở hữu.
-- Webhook có đường hoạt động, scope và failure behavior được hiểu.
-- Pod mới của workload opt-in nhận đúng cấu hình/SDK theo cách đã chọn.
-- Ứng dụng vẫn Ready và trả request thử.
-- Có trace mới đúng service/env/version cùng workload lab.
-- Workload ngoài scope không bị instrument qua target này.
-- Có bản ghi SDK version, startup behavior và cách quay lại cấu hình cũ.
+- You chose an instrumentation management method aligned with versions and ownership.
+- Webhook operation, scope, and failure behavior are understood.
+- New pods of the opt-in workload receive the right config/SDK per chosen method.
+- The app remains Ready and serves test requests.
+- Fresh traces appear with the right service/env/version and lab workload.
+- Workloads outside scope are not instrumented by this target.
+- SDK version, startup behavior, and rollback steps are documented.
 
-Sau bài, dừng port-forward và dọn đúng Deployment/Service lab nếu không dùng tiếp. Chỉ xóa namespace khi chắc chắn nó dành riêng cho thử nghiệm và không có tài nguyên khác cần giữ. Khôi phục những thay đổi tạm trong cấu hình Datadog theo nguồn quản lý.
+After finishing, stop port-forwarding and clean up the lab Deployment/Service if no longer needed. Delete the namespace only when certain it is dedicated to testing and holds no other resources to keep. Revert any temporary Datadog config changes through the management source.
 
-Điều quan trọng cần giải thích là chuỗi bằng chứng: cấu hình chọn workload nào, admission thay pod ra sao, runtime nạp SDK nào và trace đã đi tới đâu. Khi tách được bốn phần đó, bạn có thể dùng instrumentation tự động mà vẫn kiểm soát được phạm vi và chẩn đoán lỗi rollout.
+What matters most to explain is the chain of evidence: which config selects which workload, how admission mutates the pod, which SDK the runtime loads, and where traces travel. Separating those four links lets you use automatic instrumentation while keeping scope controlled and rollout failures diagnosable.

@@ -1,14 +1,14 @@
-# Công thức nhiều truy vấn và tính tỷ lệ lỗi đúng mẫu số
+# Multi-Query Formulas and Computing Error Rates with the Right Denominator
 
-Một metric cho biết số lỗi chưa đủ để mô tả mức độ ảnh hưởng. Mười lỗi trong một triệu request khác mười lỗi trong hai mươi request. Công thức kết hợp nhiều truy vấn giúp đặt các đại lượng vào cùng bối cảnh, nhưng kết quả chỉ có nghĩa khi tử số, mẫu số, đơn vị và phạm vi phù hợp.
+A metric showing error count alone is not enough to describe impact. Ten errors out of one million requests differs from ten errors out of twenty requests. Formulas combining multiple queries put quantities into a shared context, yet the result is only meaningful when numerator, denominator, units, and scope align.
 
-Tỷ lệ lỗi là ví dụ quan trọng vì dễ sai theo nhiều cách: chia lỗi cho request thành công, trộn các môi trường, lấy trung bình các tỷ lệ của nhóm có traffic khác nhau hoặc xem dữ liệu thiếu như không có lỗi.
+Error rate is an important example because it is easy to get wrong in many ways: dividing errors by successful requests, mixing environments, averaging rates across groups with different traffic, or treating missing data as zero errors.
 
-Bài học thiết kế công thức trong Datadog từ hợp đồng nguồn đến truy vấn, group by và cửa sổ đánh giá. Các metric ứng dụng là ví dụ; cần dùng tên cùng định nghĩa thực tế trong môi trường.
+This lesson designs formulas in Datadog from the source contract to queries, group by, and evaluation windows. Application metrics are illustrative; use the actual names and definitions in your environment.
 
-## 1. Công thức là một phép toán trên các tập dữ liệu
+## 1. A Formula Is an Operation on Datasets
 
-Trong dashboard hoặc khả năng truy vấn hỗ trợ formulas, có thể đặt các truy vấn như `a`, `b`, rồi dùng biểu thức:
+In dashboards or query capabilities supporting formulas, you can label queries like `a`, `b`, and use expressions:
 
 ```text
 a + b
@@ -16,71 +16,71 @@ a / b
 100 * b / a
 ```
 
-Trước khi tính, cần biết mỗi biến là gì:
+Before computing, you must know what each variable is:
 
-| Thuộc tính | Câu hỏi |
+| Property | Question |
 | --- | --- |
-| Đại lượng | Request, lỗi, byte, thời gian hay công suất? |
-| Kiểu/đơn vị | Count, rate, gauge, giây hay phần trăm? |
-| Phạm vi | Service, môi trường, region, version nào? |
-| Nhóm | Có những chiều group by nào? |
-| Thời gian | Cửa sổ, rollup và độ trễ dữ liệu có phù hợp không? |
-| Tập đầu vào | Có sampling, lọc hoặc nguồn không đầy đủ không? |
+| Quantity | Requests, errors, bytes, duration, or capacity? |
+| Type/unit | Count, rate, gauge, seconds, or percent? |
+| Scope | Which service, environment, region, version? |
+| Grouping | Which group by dimensions exist? |
+| Time | Do window, rollup, and data latency match? |
+| Input set | Is there sampling, filtering, or incomplete sources? |
 
-Cú pháp hợp lệ không tự bảo đảm phép toán có nghĩa. Chia lỗi của production cho traffic gồm cả test tạo ra một tỷ lệ số học nhưng không phải tỷ lệ lỗi production.
+Valid syntax does not automatically guarantee the operation makes sense. Dividing production errors by traffic that includes tests produces an arithmetic ratio, not a production error rate.
 
-## 2. Định nghĩa tỷ lệ lỗi trước truy vấn
+## 2. Defining Error Rate Before Querying
 
-Một định nghĩa thông dụng:
+A common definition:
 
 ```text
 error_ratio = failed_requests / all_requests_in_the_same_population
 error_percent = 100 × error_ratio
 ```
 
-Trong bài, giả sử nguồn phát một counter tên `shop.http.requests` cho mỗi request kết thúc theo hợp đồng của service, với outcome hữu hạn:
+In this lesson, assume the source emits a counter named `shop.http.requests` for each completed request according to the service contract, with finite outcomes:
 
 ```text
 outcome:success
 outcome:error
 ```
 
-Request có kết thúc được ghi nhận là lỗi nằm trong cả tập tổng và tập lỗi. Việc phân loại lỗi, bao gồm những timeout hoặc trường hợp đặc biệt nào, phải do hợp đồng nguồn quy định.
+A completed request recorded as an error belongs to both the total set and the error set. Error classification, including which timeouts or special cases count, must be specified by the source contract.
 
-### 2.1. Mẫu số phải bao gồm tử số
+### 2.1. The Denominator Must Include the Numerator
 
-Với 90 request thành công và 10 request lỗi:
-
-```text
-Tỷ lệ lỗi = 10 / (90 + 10) = 10%
-```
-
-Nếu chia lỗi cho thành công:
+With 90 successful requests and 10 error requests:
 
 ```text
-10 / 90 ≈ 11,11%
+Error rate = 10 / (90 + 10) = 10%
 ```
 
-Đó là tỷ số lỗi trên thành công, không phải tỷ lệ lỗi trên mọi request. Khi lỗi nhiều hơn thành công, tỷ số này có thể vượt 100% mà phép toán vẫn thực hiện được.
+If you divide errors by successes:
 
-Đừng sửa bằng cách giới hạn trục ở 100%. Cần sửa định nghĩa mẫu số nếu mục tiêu là error rate.
+```text
+10 / 90 ≈ 11.11%
+```
 
-### 2.2. Đơn vị quan sát phải giống nhau
+That is the ratio of errors to successes, not the error rate over all requests. When errors outnumber successes, this ratio can exceed 100% while the calculation still executes.
 
-Một request có thể tạo nhiều lần gọi phụ thuộc hoặc nhiều log lỗi. Không lấy lỗi của mọi child span chia số request vào rồi gọi kết quả là tỷ lệ request thất bại.
+Do not fix it by capping the axis at 100%. Fix the denominator definition if the goal is error rate.
 
-Các cặp cần phân biệt:
+### 2.2. Observation Units Must Match
 
-- Request lỗi / request tổng.
-- Attempt lỗi / attempt tổng.
-- Job thất bại / job có kết quả theo hợp đồng.
-- Log lỗi / mọi log trong tập được chọn.
+One request can generate multiple dependency calls or multiple error logs. Do not take errors from all child spans divided by incoming requests and call the result the failed request rate.
 
-Mỗi cặp có thể hữu ích nhưng trả lời câu hỏi khác nhau.
+Pairs to distinguish:
 
-## 3. Thiết kế hai truy vấn từ cùng nguồn
+- Failed requests / total requests.
+- Failed attempts / total attempts.
+- Failed jobs / jobs with a contractual outcome.
+- Error logs / all logs in the selected set.
 
-Nếu `shop.http.requests` là metric đếm có ngữ nghĩa count/rate phù hợp, có thể định nghĩa:
+Each pair can be useful, yet each answers a different question.
+
+## 3. Designing Two Queries from the Same Source
+
+If `shop.http.requests` is a counting metric with appropriate count/rate semantics, you can define:
 
 ```text
 a = sum:shop.http.requests{env:prod,service:checkout-api}.as_count()
@@ -88,63 +88,63 @@ a = sum:shop.http.requests{env:prod,service:checkout-api}.as_count()
 b = sum:shop.http.requests{env:prod,service:checkout-api,outcome:error}.as_count()
 ```
 
-Công thức phần trăm:
+Percentage formula:
 
 ```text
 100 * b / a
 ```
 
-`a` là tập tổng; `b` chỉ thêm điều kiện lỗi. Service, môi trường và các điều kiện còn lại giữ cùng nghĩa.
+`a` is the total set; `b` only adds the error condition. Service, environment, and the remaining conditions keep the same meaning.
 
-Tên metric phải tồn tại và mọi outcome cần nằm trong tập tổng theo định nghĩa. Không áp `.as_count()` máy móc cho một gauge snapshot hoặc một tổng tích lũy chưa được chuyển đúng.
+The metric name must exist and every outcome must be included in the total set by definition. Do not mechanically apply `.as_count()` to a gauge snapshot or an unconverted cumulative total.
 
-### 3.1. Vì sao cùng một nguồn có lợi?
+### 3.1. Why Is a Single Source Advantageous?
 
-Một counter theo outcome có thể giúp giữ cùng điểm đo, đơn vị, nhịp và pipeline. Tử số là một tập con của mẫu số theo một chiều rõ ràng.
+A counter tagged by outcome helps keep the same measurement point, unit, cadence, and pipeline. The numerator is a subset of the denominator along a clear dimension.
 
-Vẫn cần kiểm tra nguồn không phát trùng hoặc bỏ outcome. Dùng cùng tên metric không tự chứng minh logic ứng dụng đúng, nhưng giúp giảm một số khác biệt giữa hai đường độc lập.
+You still need to verify that the source does not double-emit or drop outcomes. Using the same metric name does not automatically prove application logic is correct, but it reduces discrepancies between two independent pipelines.
 
-### 3.2. Nếu dùng hai metric khác tên
+### 3.2. If Using Two Differently Named Metrics
 
-Có thể có `shop.http.errors` và `shop.http.requests`. Khi đó cần xác nhận chúng có cùng:
+You may have `shop.http.errors` and `shop.http.requests`. Then you must confirm they share the same:
 
-- Ranh giới request.
-- Mốc hoàn tất hoặc thời điểm đếm.
-- Định nghĩa scope, bao gồm health checks hoặc traffic nội bộ.
-- Cơ chế sampling và tính đầy đủ.
-- Tags và định danh nguồn.
-- Đơn vị count/rate cùng khả năng xử lý reset.
+- Request boundaries.
+- Completion milestone or counting timestamp.
+- Scope definition, including health checks or internal traffic.
+- Sampling mechanism and completeness.
+- Tags and source identity.
+- Count/rate units and reset handling.
 
-Một metric lỗi từ logs và tổng request từ một integration khác không nên được ghép chỉ vì chúng cùng nhắc tới service.
+An error metric from logs and total requests from a different integration should not be combined merely because both mention the service.
 
-## 4. Scope phải khớp ở mọi chiều cần thiết
+## 4. Scope Must Match Across All Necessary Dimensions
 
-Một bảng đối chiếu đơn giản:
+A simple comparison table:
 
-| Chiều | Truy vấn tổng | Truy vấn lỗi | Yêu cầu |
+| Dimension | Total query | Error query | Requirement |
 | --- | --- | --- | --- |
-| Service | `checkout-api` | `checkout-api` | Cùng đơn vị dịch vụ |
-| Env | `prod` | `prod` | Cùng môi trường |
-| Region | Cùng phạm vi | Cùng phạm vi | Không trộn một phần với toàn bộ |
-| Version | Cùng nhóm nếu đang phân tích version | Cùng nhóm | Không lấy lỗi bản mới chia traffic mọi bản |
-| Source/type | Theo hợp đồng | Theo hợp đồng | Cùng quần thể và đơn vị |
-| Thời gian | Cùng khoảng phù hợp | Cùng khoảng phù hợp | Không chia hai kỳ khác nhau ngoài chủ đích |
+| Service | `checkout-api` | `checkout-api` | Same service unit |
+| Env | `prod` | `prod` | Same environment |
+| Region | Same scope | Same scope | Do not mix part with whole |
+| Version | Same group if analyzing version | Same group | Do not divide new-version errors by all-version traffic |
+| Source/type | Per contract | Per contract | Same population and unit |
+| Time | Same matching range | Same matching range | Do not divide two different periods unintentionally |
 
-### Ví dụ một version bị che khuất
+### Example of a Masked Version
 
-Phiên bản mới có 10 request, trong đó 5 lỗi. Toàn service có 1.000 request trong cùng khoảng.
+A new version has 10 requests, 5 of which are errors. The entire service has 1,000 requests in the same interval.
 
 ```text
-Lỗi version mới / traffic toàn service = 5 / 1000 = 0,5%
+New version errors / all-service traffic = 5 / 1000 = 0.5%
 
-Lỗi version mới / traffic version mới = 5 / 10 = 50%
+New version errors / new-version traffic = 5 / 10 = 50%
 ```
 
-Hai tỷ lệ có mục đích khác nhau. Nếu câu hỏi là sức khỏe của version mới, mẫu số toàn service làm giảm mức lỗi mà nhóm đó thực sự gặp.
+The two ratios serve different purposes. If the question is the health of the new version, a service-wide denominator masks the error level that group actually experiences.
 
-## 5. Group by: ghép những nhóm tương ứng
+## 5. Group By: Pairing Corresponding Groups
 
-Nếu muốn tỷ lệ theo region, cả hai truy vấn nên cùng chia nhóm phù hợp:
+If you want the rate by region, both queries should group appropriately in the same way:
 
 ```text
 a = sum:shop.http.requests{env:prod,service:checkout-api} by {region}.as_count()
@@ -154,172 +154,172 @@ b = sum:shop.http.requests{env:prod,service:checkout-api,outcome:error} by {regi
 formula = 100 * b / a
 ```
 
-Cần xác nhận cách engine kết hợp các series theo nhóm trong khả năng đang dùng. Không mặc định đây là một SQL join có mọi kiểu ghép tùy ý.
+You need to verify how the engine pairs series by group in the capability you are using. Do not assume this is an arbitrary SQL join with every join mode.
 
-### 5.1. Tránh numerator theo region, denominator toàn bộ
+### 5.1. Avoid Per-Region Numerator, Whole-Service Denominator
 
-Nếu `b` có nhiều region còn `a` chỉ có một tổng toàn service, việc kết hợp có thể được xử lý hoặc hiển thị theo cách khác tùy khả năng công thức. Nó chưa phải tỷ lệ lỗi của từng region theo ý định.
+If `b` has multiple regions while `a` has only one service-wide total, how they combine may be handled or displayed differently depending on formula capabilities. It is not yet the per-region error rate as intended.
 
-Thiết kế nhóm của hai vế cùng cấp, rồi kiểm tra kết quả với dữ liệu có thể tính bằng tay.
+Design both sides' grouping at the same level, then verify the result against hand-calculable data.
 
-### 5.2. Không group mẫu số theo outcome nếu muốn tổng mọi outcome
+### 5.2. Do Not Group the Denominator by Outcome If You Want Total Across All Outcomes
 
-Nếu mẫu số cũng bị chia riêng thành nhóm success/error, nó không còn là tổng request của region/service theo câu hỏi ban đầu.
+If the denominator is also split into separate success/error groups, it is no longer the total requests of the region/service for the original question.
 
-Một kết quả lỗi chia chính tập lỗi có thể tiến tới 100% dù tỷ lệ lỗi thực tế thấp. Cần xem nhóm đầu ra của từng query, không chỉ chuỗi tên metric.
+An error result divided by the error group itself can approach 100% even when the real error rate is low. Inspect the output groups of each query, not just the metric name string.
 
-### 5.3. Nhóm thiếu có thể làm kết quả thiếu
+### 5.3. Missing Groups Can Make Results Missing
 
-Một region có traffic nhưng không phát một series outcome:error trong khoảng có thể khác với region có một count lỗi bằng 0 theo cách nguồn/query biểu diễn.
+A region with traffic that does not emit an `outcome:error` series during an interval can behave differently from a region with a 0 error count depending on how the source/query represents it.
 
-Cần kiểm tra cách dữ liệu count, phép căn chỉnh và thiếu series được xử lý. Không tự gán 0 cho mọi trường hợp thiếu nếu chưa chứng minh đường thu lỗi vẫn hoạt động.
+Check how count data, alignment, and missing series are handled. Do not assign 0 to every missing case without proving the error collection path is still working.
 
-## 6. Trung bình các tỷ lệ không bằng tỷ lệ của tập gộp
+## 6. Average of Rates Does Not Equal Rate of the Combined Set
 
-Giả sử hai nguồn:
+Suppose two sources:
 
-| Nguồn | Request | Lỗi | Tỷ lệ lỗi |
+| Source | Requests | Errors | Error rate |
 | --- | --- | --- | --- |
-| A | 1.000 | 10 | 1% |
+| A | 1,000 | 10 | 1% |
 | B | 10 | 5 | 50% |
 
-Trung bình không trọng số:
+Unweighted average:
 
 ```text
-(1% + 50%) / 2 = 25,5%
+(1% + 50%) / 2 = 25.5%
 ```
 
-Tỷ lệ trên toàn bộ request:
+Rate across all requests:
 
 ```text
-(10 + 5) / (1000 + 10) ≈ 1,49%
+(10 + 5) / (1000 + 10) ≈ 1.49%
 ```
 
-Câu hỏi “một request trong tập gộp có khả năng lỗi đến đâu?” cần số thứ hai. Câu hỏi “trung bình tỷ lệ lỗi của hai nguồn với trọng số bằng nhau?” là một câu khác.
+The question "how likely is a request in the combined set to fail?" needs the second number. The question "what is the average error rate of the two sources with equal weight?" is a different question.
 
-### Quy tắc thực hành
+### Rule of Thumb
 
-Nếu muốn tỷ lệ lỗi toàn service, gộp các số lỗi và các số request theo cùng phạm vi trước khi chia theo ngữ nghĩa phù hợp. Không lấy trung bình một metric phần trăm đã tính sẵn trên từng instance nếu chưa có trọng số đúng.
+If you want the service-wide error rate, aggregate error counts and request counts over the same scope before dividing according to the right semantics. Do not average a pre-computed percentage metric from each instance without proper weighting.
 
-Có thể dùng trọng số theo request để gộp tỷ lệ trong điều kiện biết đầy đủ dữ liệu, nhưng giữ tử số/mẫu số thường dễ kiểm chứng hơn.
+Request-weighted averaging can combine rates under complete data conditions, yet keeping numerator/denominator is usually easier to verify.
 
-## 7. Cửa sổ thời gian cũng tạo bài toán trọng số
+## 7. Time Windows Also Create a Weighting Problem
 
-Không chỉ các host có traffic khác nhau. Các phút trong cùng cửa sổ cũng có thể khác lưu lượng.
+Not only hosts have different traffic. Minutes within the same window can also differ in volume.
 
-| Khoảng | Request | Lỗi | Tỷ lệ |
+| Interval | Requests | Errors | Rate |
 | --- | --- | --- | --- |
-| Phút 1 | 10 | 1 | 10% |
-| Phút 2 | 990 | 9 | Khoảng 0,91% |
+| Minute 1 | 10 | 1 | 10% |
+| Minute 2 | 990 | 9 | About 0.91% |
 
-Trung bình hai tỷ lệ khoảng 5,45%. Tỷ lệ cả hai phút là:
+The average of the two rates is about 5.45%. The rate across both minutes is:
 
 ```text
 (1 + 9) / (10 + 990) = 1%
 ```
 
-Do đó, “trung bình đường error rate trong cửa sổ” và “tổng lỗi chia tổng request của cửa sổ” không phải cùng phép tính.
+Therefore, "average of the error rate line in the window" and "total errors divided by total requests of the window" are not the same calculation.
 
-### 7.1. Xác định đại lượng của widget
+### 7.1. Determine the Widget's Quantity
 
-Một timeseries có thể tính tỷ lệ theo từng bucket. Một query value hoặc monitor có thể tổng hợp trên toàn cửa sổ theo quy tắc riêng.
+A timeseries can compute the ratio per bucket. A query value or monitor can aggregate over the entire window by its own rules.
 
-Cần biết kết quả đang là:
+Know whether the result is:
 
-- Tỷ lệ từng điểm thời gian.
-- Trung bình các tỷ lệ.
-- Tỷ lệ từ tổng số đếm trong cả cửa sổ.
-- Giá trị lớn nhất của các tỷ lệ theo bucket.
+- Ratio at each point in time.
+- Average of ratios.
+- Ratio from total counts over the whole window.
+- Maximum value of per-bucket ratios.
 
-Đặt tên và ngưỡng theo đúng đại lượng, tránh dùng một tên “error rate 5 phút” cho nhiều phép tính khác nhau mà không giải thích.
+Name widgets and set thresholds according to the exact quantity; avoid using one label "5-minute error rate" for different calculations without explanation.
 
-### 7.2. Đường đánh giá as_count trong metric monitor
+### 7.2. The as_count Evaluation Path in Metric Monitors
 
-Datadog có đường đánh giá cho công thức monitor sử dụng `.as_count()` theo ngữ nghĩa được hỗ trợ, trong đó tổng hợp theo thời gian được thực hiện trước phép số học tương ứng. Điều này phù hợp với ý định tổng lỗi chia tổng request trong cửa sổ khi dùng các số đếm và tổng hợp sum đúng.
+Datadog has an evaluation path for monitor formulas using `.as_count()` under supported semantics, where time aggregation is performed before the corresponding arithmetic operation. This matches the intent of total errors divided by total requests in the window when using valid counts and sum aggregation.
 
-Một biểu thức monitor minh họa cho tỷ lệ, chưa nhân 100:
+An illustrative monitor expression for the ratio, not yet multiplied by 100:
 
 ```text
 sum(last_5m):sum:shop.http.requests{env:prod,service:checkout-api,outcome:error}.as_count() / sum:shop.http.requests{env:prod,service:checkout-api}.as_count() > 0.05
 ```
 
-Ngưỡng `0.05` tương ứng 5% cho công thức tỷ lệ này. Ví dụ không phải ngưỡng nên dùng cho mọi service.
+The threshold `0.05` corresponds to 5% for this ratio formula. The example is not a threshold to use for every service.
 
-Cần xác nhận query được loại monitor thực tế hỗ trợ và xem giá trị được đánh giá bằng dữ liệu thử. Không suy từ một đường dashboard có cấu hình khác rằng monitor chắc chắn tính cùng đại lượng.
+Confirm that the query is supported by the actual monitor type and inspect evaluated values using test data. Do not infer from a differently configured dashboard line that the monitor certainly computes the same quantity.
 
-### 7.3. Đừng đổi as_count/as_rate chỉ để biểu đồ khớp kỳ vọng
+### 7.3. Do Not Swap as_count/as_rate Just to Match Expectations
 
-Các phép biến đổi này liên quan kiểu dữ liệu, biểu diễn theo thời gian và cách đánh giá. Chọn theo hợp đồng metric cùng câu hỏi, rồi kiểm chứng bằng một tập số biết trước.
+These transformations relate to data type, time representation, and evaluation behavior. Choose based on the metric contract and the question, then verify with a known set of numbers.
 
-Không dùng một hàm để che việc nguồn gửi sai loại hoặc tử số/mẫu số khác tập.
+Do not use a function to hide a source emitting the wrong type or mismatched numerator/denominator populations.
 
-## 8. Đơn vị của công thức và ngưỡng
+## 8. Formula Units and Thresholds
 
-Nếu `b` và `a` cùng là request count hoặc rate tương thích, `b/a` không có đơn vị và nằm ở dạng tỷ lệ theo mô hình đúng.
+If `b` and `a` are both compatible request counts or rates, `b/a` is dimensionless and in ratio form under the right model.
 
 ```text
-b/a = 0,02
+b/a = 0.02
 100*b/a = 2%
 ```
 
-Ngưỡng phải tương ứng:
+Thresholds must correspond:
 
-| Công thức | Ngưỡng biểu diễn 5% |
+| Formula | Threshold representing 5% |
 | --- | --- |
 | `b/a` | `0.05` |
 | `100*b/a` | `5` |
 
-Một nhãn phần trăm trong giao diện không nên được coi là tự nhân/chia giá trị theo mọi cách. Kiểm tra định dạng hiển thị và con số tính thật.
+A percent display label in the UI should not be assumed to automatically multiply/divide values in every context. Check display formatting and actual computed numbers.
 
-Cũng cần giữ đơn vị ở những công thức khác. Chia byte cho request cho ra byte/request; chia tổng thời lượng cho số request có thể cho ra thời lượng trung bình nếu hai vế cùng tập và cùng cửa sổ. Cộng mili giây với phần trăm không có ý nghĩa vận hành.
+Units must also be preserved in other formulas. Dividing bytes by requests gives bytes/request; dividing total duration by request count can give average duration if both sides share the same population and window. Adding milliseconds to percentages has no operational meaning.
 
-## 9. Mẫu số bằng 0, traffic thấp và dữ liệu thiếu
+## 9. Zero Denominator, Low Traffic, and Missing Data
 
-### 9.1. Không có request khác với request không lỗi
+### 9.1. No Requests Differs from Zero-Error Requests
 
-Với 100 request và 0 lỗi, tỷ lệ đúng theo tập là 0%. Với 0 request, phép chia 0/0 không có cùng ý nghĩa.
+With 100 requests and 0 errors, the true rate over the population is 0%. With 0 requests, the division 0/0 does not carry the same meaning.
 
-Chọn cách xử lý rõ: không đủ dữ liệu, một trạng thái không có traffic, hoặc chính sách khác phù hợp. Không âm thầm biến mọi mẫu số 0 thành tỷ lệ khỏe.
+Choose a clear handling rule: insufficient data, a no-traffic state, or another suitable policy. Do not silently turn every 0 denominator into a healthy rate.
 
-### 9.2. Dữ liệu thiếu cần kiểm tra đường thu
+### 9.2. Missing Data Needs Collection Path Verification
 
-Nếu metric tổng mất dữ liệu nhưng lỗi vẫn có điểm, công thức có thể rỗng hoặc bất thường. Nếu lỗi mất dữ liệu, một phép điền 0 tùy ý có thể che sự cố thu thập.
+If the total metric loses data while errors still have points, the formula may be empty or abnormal. If errors lose data, an arbitrary zero fill can hide a collection failure.
 
-Chỉ dùng cơ chế điền/căn chỉnh dữ liệu khi đã hiểu loại metric, nguồn và hành vi của hàm trong sản phẩm đang dùng. Một hàm điền không tự tái tạo toàn bộ một series chưa từng tồn tại hoặc xác nhận nguồn còn hoạt động.
+Only use fill/alignment mechanisms when you understand the metric type, source, and function behavior in the product you are using. A fill function does not reconstruct an entire series that never existed or prove the source is still active.
 
-Có thể cần tín hiệu riêng về traffic, heartbeat hoặc sức khỏe pipeline để phân biệt “không có lỗi” với “không có dữ liệu”.
+You may need separate signals for traffic, heartbeats, or pipeline health to distinguish "no errors" from "no data".
 
-### 9.3. Traffic thấp làm tỷ lệ dao động
+### 9.3. Low Traffic Makes Ratios Volatile
 
-Một lỗi trên một request là 100%. Điều đó có thể quan trọng nhưng cũng có tính thống kê khác một nghìn lỗi trên một nghìn request.
+One error out of one request is 100%. That may matter, yet it also has different statistical properties from a thousand errors out of a thousand requests.
 
-Monitor có thể cần xem đồng thời tỷ lệ, số lượng lỗi và lưu lượng tối thiểu theo mức ảnh hưởng thực tế. Cơ chế kết hợp điều kiện phụ thuộc khả năng monitor được dùng.
+A monitor may need to inspect ratio, error count, and minimum volume together according to real impact. How conditions are combined depends on monitor capabilities.
 
-Đừng đặt điều kiện traffic tối thiểu quá cao để làm mọi cảnh báo biến mất. Một service ít request nhưng rất quan trọng vẫn có thể cần hành động khi có lỗi hiếm.
+Do not set the minimum traffic condition so high that all alerts disappear. A low-volume yet critical service may still need action on rare errors.
 
-## 10. Tập đầu vào có đại diện cùng một quần thể không?
+## 10. Do the Input Sets Represent the Same Population?
 
-### 10.1. Logs và spans có thể không đầy đủ
+### 10.1. Logs and Spans Can Be Incomplete
 
-Tử số từ log error có thể có nhiều dòng cho mỗi request. Mẫu số từ spans được giữ có thể chịu sampling khác. Ghép hai nguồn như vậy có thể tạo tỷ lệ không đại diện traffic thật.
+A numerator from error logs can have multiple lines per request. A denominator from retained spans can undergo different sampling. Combining two such sources can yield a rate unrepresentative of real traffic.
 
-Nếu tạo metrics từ logs/spans, xác định vị trí lấy dữ liệu, điểm sampling và quy tắc chọn. Tập tiếp nhận, tập được lập chỉ mục và toàn bộ traffic không phải lúc nào cũng giống nhau.
+If generating metrics from logs/spans, identify where data is captured, sampling points, and selection rules. Ingested, indexed, and total traffic sets are not always the same.
 
-### 10.2. Sampling ưu tiên lỗi có thể làm tỷ lệ cao hơn
+### 10.2. Error-Biased Sampling Can Inflate Rates
 
-Nếu thành công chỉ được giữ một phần còn lỗi được giữ đầy đủ, tỷ lệ trong tập được giữ sẽ cao hơn tỷ lệ toàn traffic nếu tính từ số thô.
+If successes are only partially retained while errors are kept in full, the rate in the retained set will be higher than the all-traffic rate if computed from raw counts.
 
-Không nhân ngược bằng một hệ số chung khi cơ chế chọn khác nhau giữa các nhóm. Cần nguồn thống kê hoặc cơ chế trọng số phù hợp với câu hỏi.
+Do not multiply back by a single uniform factor when selection mechanisms differ across groups. Use statistical sources or weighting mechanisms appropriate to the question.
 
-### 10.3. Retry cần đúng đơn vị
+### 10.3. Retries Need the Right Unit
 
-Nếu một request có hai attempt lỗi rồi thành công, tỷ lệ attempt lỗi khác tỷ lệ request cuối cùng lỗi. Khi xây metric, ghi rõ mốc và phân loại kết quả.
+If one request has two failed attempts and then succeeds, the failed attempt rate differs from the final failed request rate. When building metrics, document the milestone and outcome classification.
 
-Không dùng công thức để giải quyết một hợp đồng nguồn mơ hồ. Cần sửa cách định nghĩa hoặc tách metrics.
+Do not use a formula to resolve an ambiguous source contract. Fix the definition or separate the metrics.
 
-## 11. Kiểm tra các bất biến trước khi tin kết quả
+## 11. Check Invariants Before Trusting Results
 
-Với một tỷ lệ lỗi trên tập có mẫu số phù hợp, có thể kiểm tra:
+For an error rate over a population with a matching denominator, you can check:
 
 ```text
 error_count >= 0
@@ -327,107 +327,107 @@ request_count >= 0
 error_count <= request_count
 ```
 
-Khi có traffic và dữ liệu đầy đủ theo hợp đồng:
+When there is traffic and complete data per contract:
 
 ```text
 0 <= error_ratio <= 1
 ```
 
-Nếu vượt 100%, không tự cắt về 100%. Hãy tìm:
+If it exceeds 100%, do not cap it at 100%. Look for:
 
-- Lỗi bị đếm nhiều lần.
-- Tử số và mẫu số khác scope hoặc thời gian.
-- Một bên là rate, bên kia là count.
-- Reset hoặc loại metric bị xử lý sai.
-- Group by không tương ứng.
-- Sampling hoặc dữ liệu thiếu không đồng nhất.
+- Errors counted multiple times.
+- Numerator and denominator differing in scope or time.
+- One side being a rate and the other a count.
+- Mishandled resets or metric types.
+- Mismatched group by.
+- Inconsistent sampling or missing data.
 
-Các bất biến giúp phát hiện dữ liệu sai nghĩa, nhưng không thay cho kiểm chứng nguồn. Một tỷ lệ nằm trong 0–100% vẫn có thể sai nếu cả hai vế cùng bị lệch.
+Invariants help catch semantically wrong data, but do not replace source verification. A ratio between 0 and 100% can still be wrong if both sides are skewed together.
 
-## 12. Quy trình xây công thức có thể kiểm chứng
+## 12. Workflow for Building a Verifiable Formula
 
 ```mermaid
 flowchart LR
-    Q[Câu hỏi và đơn vị quan sát] --> P[Tử số là tập con nào của mẫu số?]
-    P --> S[Đồng nhất scope, thời gian và đầu vào]
-    S --> G[Đồng nhất group by]
-    G --> F[Chọn công thức cùng đơn vị]
-    F --> Z[Thiết kế zero/no-data/traffic thấp]
-    Z --> T[Kiểm chứng bằng số biết trước]
-    T --> M[Dashboard hoặc monitor]
+    Q[Question and observation unit] --> P[Which subset of denominator is numerator?]
+    P --> S[Align scope, time, and inputs]
+    S --> G[Align group by]
+    G --> F[Choose formula with consistent units]
+    F --> Z[Design zero/no-data/low-traffic]
+    Z --> T[Verify with known numbers]
+    T --> M[Dashboard or monitor]
 ```
 
-### Bước 1: viết câu hỏi
+### Step 1: Write the Question
 
-Ví dụ: “Tỷ lệ request kết thúc lỗi của checkout trong production, tính theo mọi request có kết quả trong cửa sổ.”
+Example: "Rate of checkout requests ending in error in production, over all requests with an outcome in the window."
 
-### Bước 2: kiểm tra hợp đồng nguồn
+### Step 2: Check the Source Contract
 
-Metric đếm tại đâu, mỗi request có thể phát bao nhiêu lần và outcome có bao phủ tập tổng không?
+Where does the metric count, how many times can each request emit, and do outcomes cover the total set?
 
-### Bước 3: viết từng query riêng
+### Step 3: Write Each Query Separately
 
-Mở `a` và `b` trước khi thêm công thức. Kiểm tra giá trị, nhóm và cửa sổ. Nếu từng query chưa hiểu rõ, công thức sẽ làm khó chẩn đoán hơn.
+Open `a` and `b` before adding the formula. Check values, groups, and windows. If individual queries are not clearly understood, a formula makes diagnosis harder.
 
-### Bước 4: thêm phép chia và đơn vị hiển thị
+### Step 4: Add Division and Display Unit
 
-Xác nhận ratio hay percent. Đặt tên widget và ngưỡng tương ứng.
+Confirm ratio or percent. Name widgets and thresholds accordingly.
 
-### Bước 5: kiểm tra thời gian và nhóm
+### Step 5: Check Time and Groups
 
-Dùng dữ liệu lệch traffic giữa hai nhóm hoặc hai khoảng để phân biệt ratio of sums với average of ratios.
+Use traffic-skewed data across two groups or two intervals to distinguish ratio of sums from average of ratios.
 
-### Bước 6: kiểm tra thiếu/không có traffic
+### Step 6: Check Missing/Zero Traffic
 
-Xác nhận cách công thức và monitor phản ứng, đồng thời biết tín hiệu nào giúp xác định pipeline còn khỏe.
+Confirm how the formula and monitor react, and know which signal confirms the pipeline is still healthy.
 
-### Bước 7: xác nhận đường thông báo nếu có
+### Step 7: Verify Notification Path If Any
 
-Một giá trị monitor đúng chưa chứng minh người chịu trách nhiệm đã nhận thông báo. Dùng nơi nhận thử theo quy trình được phép.
+A correct monitor value does not prove the responsible person received the notification. Use test destinations per authorized procedure.
 
-## 13. Bộ tình huống thử tối thiểu
+## 13. Minimum Test Case Suite
 
-| Tình huống | Kỳ vọng hoặc điều cần xác nhận |
+| Scenario | Expectation or item to confirm |
 | --- | --- |
-| 100 request, 2 lỗi | 2% trên tập có nghĩa tương ứng |
-| 100 request, 0 lỗi | 0% khi nguồn đã chứng minh đủ dữ liệu và cách biểu diễn zero phù hợp |
-| 0 request | Hành vi không có traffic được thiết kế, không mặc định như 0 lỗi trên traffic |
-| Hai nguồn 1.000/10 request | Tỷ lệ gộp theo tổng, không trung bình không trọng số |
-| Lỗi version mới, tổng mọi version | Phát hiện mẫu số sai cho câu hỏi version mới |
-| Numerator thiếu một region | Kiểm tra nhóm và dữ liệu thiếu thay vì im lặng coi bằng 0 |
-| Nhiều log lỗi cho một request | Không dùng count log thô làm request lỗi khi hợp đồng không cho phép |
-| Dữ liệu đến muộn | Xem cửa sổ/độ trễ đánh giá có phù hợp không |
+| 100 requests, 2 errors | 2% on the corresponding meaningful set |
+| 100 requests, 0 errors | 0% when source proved complete data and zero representation fits |
+| 0 requests | Designed no-traffic behavior, not assumed to be 0 errors on traffic |
+| Two sources 1,000/10 requests | Combined rate by sums, not unweighted average |
+| New-version errors, all-version total | Detect wrong denominator for the new-version question |
+| Numerator missing one region | Check groups and missing data rather than silently treating as 0 |
+| Multiple error logs per request | Do not use raw log count as failed requests when contract disallows |
+| Late-arriving data | Check whether evaluation window/delay fits |
 
-Kỳ vọng phải được đối chiếu với hợp đồng nguồn và pipeline. Một tập thử logic biết trước vẫn có thể mất dữ liệu ở đường vận chuyển; cần ghi ranh giới đã xác nhận.
+Expectations must be cross-checked against the source contract and pipeline. A known test logic set can still lose data in transit; record verified boundaries.
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | How to improve |
 | --- | --- | --- |
-| Lỗi chia thành công | Mẫu số không phải tập tổng | Dùng lỗi/tổng theo cùng đơn vị |
-| Khác filter giữa hai query | Tỷ lệ không cùng quần thể | So sánh scope ngoài điều kiện lỗi |
-| Group by khác cấp | Các nhóm không còn đối ứng theo ý định | Đồng nhất nhóm và kiểm thử kết quả |
-| Mẫu số group thêm outcome | Có thể chia lỗi cho chính nhóm lỗi | Giữ tổng mọi outcome cần thiết |
-| Trung bình các tỷ lệ | Bỏ qua traffic khác nhau | Tổng tử số/tổng mẫu số khi đó là câu hỏi |
-| Nhầm ratio với percent | Ngưỡng lệch hệ số 100 | Kiểm tra giá trị và định dạng |
-| Điền 0 cho mọi dữ liệu thiếu | Tạo tín hiệu khỏe giả | Thiết kế no-data dựa trên nguồn |
-| Dùng công thức trên dữ liệu sampled không hiểu | Tỷ lệ lệch | Xác định tập đầu vào và cơ chế thống kê |
-| Dashboard và monitor được coi là cùng phép tính | Cảnh báo khác mong đợi | Kiểm tra cửa sổ, rollup và đường đánh giá |
-| Giới hạn trục để che giá trị >100% | Dữ liệu sai vẫn tồn tại | Kiểm tra bất biến và nguồn |
+| Dividing errors by successes | Denominator is not total set | Use errors/total in the same unit |
+| Different filters between two queries | Ratio not over same population | Compare scopes excluding error condition |
+| Grouping at different levels | Groups no longer correspond as intended | Align groups and test output |
+| Grouping denominator by outcome too | Can divide errors by error group itself | Keep total of all necessary outcomes |
+| Averaging rates | Ignores differing traffic | Sum numerators/sum denominators when that is the question |
+| Confusing ratio with percent | Threshold off by factor of 100 | Check values and formatting |
+| Filling 0 for all missing data | Creates false healthy signal | Design no-data based on source |
+| Applying formula on misunderstood sampled data | Skewed rate | Identify input set and statistical mechanism |
+| Assuming dashboard and monitor compute the same thing | Alerts differ from expectation | Check window, rollup, and evaluation path |
+| Capping axis to hide values >100% | Bad data persists | Check invariants and source |
 
-## 15. Bài thực hành xây công thức tỷ lệ lỗi
+## 15. Practice Exercise: Building an Error Rate Formula
 
-Trong môi trường lab hoặc với dữ liệu được phép:
+In a lab environment or with authorized data:
 
-1. Viết câu hỏi và định nghĩa request lỗi.
-2. Chọn tử số và mẫu số có cùng hợp đồng.
-3. Mở từng query riêng, xác nhận scope và đơn vị.
-4. Tạo công thức ratio rồi percent, kiểm tra hệ số 100.
-5. Chia theo region hoặc service với group by tương ứng ở hai vế.
-6. Dùng một tình huống lệch traffic để chứng minh cách gộp.
-7. So sánh tỷ lệ từng bucket với tỷ lệ từ tổng của cả cửa sổ.
-8. Nếu tạo monitor, xác nhận đường đánh giá cùng ngưỡng và hành vi traffic thấp/no-data.
-9. Kiểm tra bất biến lỗi không lớn hơn tổng theo hợp đồng.
-10. Ghi dữ liệu nguồn, query, công thức, giới hạn và chủ sở hữu.
+1. Write the question and definition of a failed request.
+2. Select numerator and denominator sharing the same contract.
+3. Open each query separately, verify scope and units.
+4. Create the ratio formula then percent formula, verifying the factor of 100.
+5. Split by region or service with matching group by on both sides.
+6. Use a traffic-skewed scenario to prove how values aggregate.
+7. Compare per-bucket ratio with the ratio from whole-window sums.
+8. If creating a monitor, confirm the evaluation path along with thresholds and low-traffic/no-data behavior.
+9. Check the invariant that errors do not exceed total per contract.
+10. Document source data, queries, formula, limits, and owner.
 
-Bài học hoàn tất khi người học có thể giải thích từng thành phần của mẫu số và vì sao nó đúng với câu hỏi. Công thức nhiều truy vấn trong Datadog trở nên đáng tin khi các tập dữ liệu cùng đơn vị, cùng phạm vi, cùng cách hiểu thời gian và được kiểm chứng bằng những trường hợp có thể tính bằng tay.
+The lesson is complete when the learner can explain every component of the denominator and why it fits the question. Multi-query formulas in Datadog become trustworthy when datasets share units, scope, and time interpretation, and are verified by hand-calculable cases.

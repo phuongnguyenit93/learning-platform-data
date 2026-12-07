@@ -1,16 +1,16 @@
-# Phạm vi tích hợp cần biết trước khi học sâu truyền ngữ cảnh hoặc tracing
+# Integration Scope to Know Before Diving Deep into Context Propagation or Tracing
 
-Micrometer cung cấp một lớp instrumentation thống nhất để ứng dụng Java ghi nhận metrics và tạo Observation. Khi tích hợp tracing, Observation có thể được xử lý thêm bởi tracing handler để tạo span, truyền trace context qua các service và liên kết log với trace. Trước khi đi sâu vào propagation hoặc tracing backend, cần phân biệt rõ vai trò của Micrometer Metrics, Micrometer Observation, Micrometer Tracing, context propagation và hệ thống export.
+Micrometer provides a unified instrumentation layer for Java applications to record metrics and create Observations. When integrated with tracing, Observations can also be processed by a tracing handler to create spans, propagate trace context across services, and correlate logs with traces. Before diving deep into propagation or tracing backends, it is necessary to clearly distinguish the roles of Micrometer Metrics, Micrometer Observation, Micrometer Tracing, context propagation, and the export system.
 
-Các thành phần này liên kết với nhau nhưng không phải một API duy nhất. Metrics trả lời câu hỏi định lượng như có bao nhiêu request và latency phân bố ra sao. Tracing cho biết một request đi qua những service và dependency nào. Observation là điểm instrumentation chung để một operation có thể tạo metrics, span hoặc các tín hiệu khác thông qua handler.
+These components work together, yet they are not a single API. Metrics answer quantitative questions such as request volume and latency distribution. Tracing shows which services and dependencies a request passed through. Observation is the common instrumentation point so a single operation can produce metrics, spans, or other signals through handlers.
 
-## Bản đồ các lớp tích hợp
+## Integration Layer Map
 
-Một ứng dụng thường có luồng dữ liệu như sau:
+An application typically has the following data flow:
 
 ~~~mermaid
 flowchart TD
-    A[Mã nghiệp vụ và instrumentation tự động] --> B[Micrometer Observation]
+    A[Business code and auto-instrumentation] --> B[Micrometer Observation]
     B --> C[ObservationRegistry]
     C --> D[Metrics handler]
     C --> E[Tracing handler]
@@ -22,39 +22,39 @@ flowchart TD
     H --> K[Metrics backend]
     J --> L[Trace backend]
     B -.-> M[Context propagation]
-    M -.-> N[Thread, executor, Reactor hoặc network boundary]
+    M -.-> N[Thread, executor, Reactor, or network boundary]
 ~~~
 
-Vai trò của từng lớp:
+Role of each layer:
 
-| Thành phần | Trách nhiệm | Ví dụ |
+| Component | Responsibility | Examples |
 |---|---|---|
-| Micrometer Metrics | API meter và registry cho số đo định lượng | Counter, Gauge, Timer, DistributionSummary |
-| Micrometer Observation | Mô tả operation và phát lifecycle signal | Observation, ObservationRegistry, ObservationHandler |
-| Micrometer Tracing | API tracing độc lập với tracing implementation | Tracer, Span, Baggage |
-| Tracing bridge | Nối Micrometer Tracing với thư viện tracing cụ thể | OpenTelemetry bridge hoặc Brave bridge |
-| Context Propagation | Chuyển context qua ranh giới thread hoặc execution model | ThreadLocalAccessor, ContextSnapshot, Reactor Context |
-| Exporter và backend | Gửi, nhận, lưu trữ và truy vấn telemetry | OTLP Collector, Prometheus, Tempo, Jaeger, Zipkin hoặc nền tảng quan sát khác |
+| Micrometer Metrics | Meter API and registry for quantitative measurements | Counter, Gauge, Timer, DistributionSummary |
+| Micrometer Observation | Describes operations and emits lifecycle signals | Observation, ObservationRegistry, ObservationHandler |
+| Micrometer Tracing | Tracing API independent of a specific tracing implementation | Tracer, Span, Baggage |
+| Tracing bridge | Connects Micrometer Tracing to a concrete tracing library | OpenTelemetry bridge or Brave bridge |
+| Context Propagation | Transfers context across thread or execution-model boundaries | ThreadLocalAccessor, ContextSnapshot, Reactor Context |
+| Exporter and backend | Sends, receives, stores, and queries telemetry | OTLP Collector, Prometheus, Tempo, Jaeger, Zipkin, or another observability platform |
 
-Observation không phải backend tracing. Nó là API instrumentation và lifecycle. Tracing bridge không thay thế metrics registry. Context propagation không tự tạo span; nó giúp context đang hoạt động tiếp tục có mặt khi execution chuyển sang thread hoặc scheduler khác.
+Observation is not a tracing backend. It is an instrumentation and lifecycle API. A tracing bridge does not replace a metrics registry. Context propagation does not create spans by itself; it keeps active context available when execution moves to another thread or scheduler.
 
-## Phân biệt Metrics, Observation và Tracing
+## Distinguishing Metrics, Observation, and Tracing
 
-Ba lớp thường xuất hiện cùng nhau nhưng trả lời các câu hỏi khác nhau:
+These three layers often appear together but answer different questions:
 
-| Khái niệm | Câu hỏi | Dữ liệu điển hình |
+| Concept | Question | Typical data |
 |---|---|---|
-| Metrics | Hệ thống đang hoạt động ở mức tổng thể ra sao? | Request/second, error rate, p95 latency, queue depth |
-| Observation | Operation nào đang được instrument và lifecycle của nó ra sao? | Tên operation, low/high-cardinality key values, start, event, error, stop |
-| Tracing | Một lần thực thi cụ thể đã đi qua những bước nào? | Trace ID, span ID, parent span, duration, attributes, events |
+| Metrics | How is the system behaving overall? | Requests/second, error rate, p95 latency, queue depth |
+| Observation | Which operation is being instrumented and what is its lifecycle? | Operation name, low/high-cardinality key-values, start, event, error, stop |
+| Tracing | Which steps did one specific execution pass through? | Trace ID, span ID, parent span, duration, attributes, events |
 
-Một Observation có thể được xử lý bởi nhiều handler. Metrics handler tạo Timer hoặc Counter; tracing handler tạo span. Nhờ vậy, instrumentation nghiệp vụ có thể khai báo một lần rồi phục vụ nhiều tín hiệu telemetry.
+One Observation can be processed by multiple handlers. A metrics handler creates a Timer or Counter; a tracing handler creates a span. Consequently, business instrumentation can be declared once and serve multiple telemetry signals.
 
-Không phải mọi Observation đều nhất thiết tạo span hoặc metric. Predicate có thể loại một số Observation; handler có thể không hỗ trợ context; tracing sampler có thể quyết định không ghi span. Cấu hình và handler đang hoạt động quyết định tín hiệu nào được tạo.
+Not every Observation necessarily creates a span or a metric. A predicate may reject certain Observations; a handler may not support a context; a tracing sampler may decide not to record a span. Active configuration and handlers determine which signals are produced.
 
-## Observation là điểm tích hợp chung
+## Observation Is the Shared Integration Point
 
-Khi viết instrumentation thủ công, có thể tạo Observation quanh một operation nghiệp vụ:
+When writing manual instrumentation, you can create an Observation around a business operation:
 
 ~~~java
 import io.micrometer.observation.Observation;
@@ -91,38 +91,38 @@ public class CheckoutService {
 }
 ~~~
 
-Ví dụ cho thấy hai loại metadata có mục đích khác nhau:
+The example shows two metadata categories with different purposes:
 
-- Low-cardinality key value provider có tập giá trị hữu hạn, phù hợp làm chiều phân nhóm metric.
-- High-cardinality key value payment.id có thể hữu ích trong trace để tìm một operation cụ thể, nhưng không được đưa thành metric label bởi metrics handler mặc định.
+- Low-cardinality key-value provider has a finite value set, suitable as a metric grouping dimension.
+- High-cardinality key-value payment.id can be useful in traces to locate a specific operation, but is not turned into a metric label by the default metrics handler.
 
-Không đưa ID, email, token hoặc dữ liệu thanh toán nhạy cảm vào metric tag. High-cardinality cũng không có nghĩa là dữ liệu đó mặc nhiên an toàn để gửi đi; trace backend, quyền truy cập và retention vẫn cần được kiểm soát.
+Do not put IDs, emails, tokens, or sensitive payment data into metric tags. High-cardinality also does not mean data is automatically safe to transmit; trace backends, access control, and retention still need governance.
 
-## Tích hợp tự động và instrumentation thủ công
+## Auto-Integration vs. Manual Instrumentation
 
-Spring Boot Actuator cùng các thư viện tích hợp có thể tự động instrument một số ranh giới phổ biến:
+Spring Boot Actuator along with integration libraries can auto-instrument several common boundaries:
 
-- HTTP server request trong Spring MVC hoặc WebFlux.
-- HTTP client được hỗ trợ như RestClient, RestTemplate hoặc WebClient tùy phiên bản và dependency.
-- Một số client database, messaging và thư viện khác khi có instrumentation tương ứng.
-- Meter hệ thống và runtime như JVM, process, executor hoặc web server khi binder phù hợp được bật.
+- HTTP server requests in Spring MVC or WebFlux.
+- Supported HTTP clients such as RestClient, RestTemplate, or WebClient depending on versions and dependencies.
+- Certain database clients, messaging systems, and other libraries when corresponding instrumentation is present.
+- System and runtime meters such as JVM, process, executor, or web server when matching binders are enabled.
 
-Phạm vi tự động phụ thuộc Spring Boot, Micrometer, web stack và dependency có trong ứng dụng. Không giả định chỉ thêm Actuator là mọi thư viện đều tự tạo span hoặc metric.
+The scope of auto-instrumentation depends on Spring Boot, Micrometer, the web stack, and dependencies in the application. Do not assume that adding Actuator alone makes every library create spans or metrics automatically.
 
-Instrumentation thủ công phù hợp với ranh giới nghiệp vụ mà framework không biết, chẳng hạn checkout, import file hoặc xử lý một batch. Trước khi thêm, kiểm tra framework đã instrument cùng operation chưa để tránh đo trùng. Có thể giữ HTTP Observation cho toàn request và tạo Observation riêng cho thao tác payment bên trong request vì chúng có ranh giới khác nhau.
+Manual instrumentation suits business boundaries unknown to the framework, such as checkout, file import, or processing a batch. Before adding it, check whether the framework already instruments the same operation to avoid duplicate measurement. You can keep an HTTP Observation for the overall request and create a dedicated Observation for a payment call inside that request because they represent distinct boundaries.
 
-## Các lựa chọn tracing bridge và exporter
+## Tracing Bridge and Exporter Choices
 
-Micrometer Tracing cung cấp API chung; bridge nối API đó với một implementation cụ thể. Trong hệ sinh thái Spring Boot, hai lựa chọn phổ biến là:
+Micrometer Tracing provides a common API; a bridge connects that API to a concrete implementation. In the Spring Boot ecosystem, the two common choices are:
 
-| Bridge | Nền tảng tracing | Thành phần export thường đi kèm |
+| Bridge | Tracing platform | Typical export component |
 |---|---|---|
-| micrometer-tracing-bridge-otel | OpenTelemetry | OpenTelemetry OTLP exporter hoặc exporter tương ứng |
-| micrometer-tracing-bridge-brave | Brave | Zipkin reporter hoặc thành phần export tương ứng |
+| micrometer-tracing-bridge-otel | OpenTelemetry | OpenTelemetry OTLP exporter or corresponding exporter |
+| micrometer-tracing-bridge-brave | Brave | Zipkin reporter or corresponding export component |
 
-Chọn một tracing bridge phù hợp với kiến trúc và backend. Không thêm nhiều bridge chỉ để thử; chúng có thể tạo cấu hình tracing không nhất quán hoặc nhiều handler cùng tham gia ngoài ý muốn.
+Choose one tracing bridge that fits your architecture and backend. Do not add multiple bridges just to experiment; they can produce inconsistent tracing configuration or unintended multiple active handlers.
 
-Ví dụ dependency Gradle cho Spring Boot và OpenTelemetry bridge:
+Example Gradle dependencies for Spring Boot with the OpenTelemetry bridge:
 
 ~~~kotlin
 dependencies {
@@ -132,19 +132,19 @@ dependencies {
 }
 ~~~
 
-Phiên bản nên được quản lý bởi Spring Boot dependency management hoặc BOM tương thích. Không tự ghép các phiên bản Micrometer Tracing, OpenTelemetry API và exporter khác dòng nếu chưa kiểm tra ma trận tương thích.
+Versions should be managed by Spring Boot dependency management or a compatible BOM. Do not mix Micrometer Tracing, OpenTelemetry API, and exporter versions from different release lines without checking the compatibility matrix.
 
-Nếu ứng dụng chỉ cần metrics, không cần thêm tracing bridge. Nếu cần tracing, phải có bridge và cấu hình exporter/reporter phù hợp; chỉ có ObservationRegistry không tự gửi span đến backend.
+If the application only needs metrics, do not add a tracing bridge. If tracing is needed, both a bridge and proper exporter/reporter configuration are required; having ObservationRegistry alone does not send spans to a backend.
 
-## Cấu hình export là một phần riêng
+## Export Configuration Is a Separate Part
 
-Có ba quyết định khác nhau:
+There are three distinct decisions:
 
-1. Instrumentation nào tạo Observation hoặc meter?
-2. Handler nào chuyển Observation thành metrics hoặc span?
-3. Exporter gửi tín hiệu đến endpoint nào và bằng giao thức nào?
+1. Which instrumentation creates Observations or meters?
+2. Which handlers convert Observations into metrics or spans?
+3. To which endpoint and over which protocol do exporters send signals?
 
-Ví dụ, metrics có thể được scrape qua Prometheus endpoint trong khi traces được push qua OTLP đến Collector. Hai tín hiệu có thể dùng cùng Observation nhưng có đường export khác nhau.
+For instance, metrics can be scraped via a Prometheus endpoint while traces are pushed via OTLP to a Collector. Both signals can share the same Observation yet use different export paths.
 
 ~~~yaml
 management:
@@ -157,15 +157,15 @@ management:
       probability: 1.0
 ~~~
 
-Đây là cấu hình minh họa cho môi trường phát triển: expose endpoint Prometheus và lấy mẫu toàn bộ trace để thuận tiện kiểm tra. Không nên mặc định dùng sampling probability 1.0 trong production có lưu lượng lớn; chọn sampling policy dựa trên throughput, chi phí, yêu cầu điều tra và khả năng backend.
+This is an illustrative development configuration: exposing the Prometheus endpoint and sampling all traces for easier inspection. Do not default to sampling probability 1.0 in high-traffic production; choose a sampling policy based on throughput, cost, investigation needs, and backend capacity.
 
-Để gửi trace qua OTLP, cấu hình endpoint tracing exporter theo phiên bản Spring Boot và tracing bridge đang dùng. Endpoint OTLP trace thường kết thúc bằng /v1/traces khi dùng OTLP/HTTP; OTLP/gRPC dùng endpoint và protocol tương ứng. Không dùng endpoint metrics /v1/metrics cho trace.
+To send traces over OTLP, configure the tracing exporter endpoint according to your Spring Boot version and tracing bridge. An OTLP trace endpoint typically ends with /v1/traces when using OTLP/HTTP; OTLP/gRPC uses its corresponding endpoint and protocol. Do not use the /v1/metrics endpoint for traces.
 
-## Trace context và quan hệ parent-child
+## Trace Context and Parent-Child Relationships
 
-Trace mô tả một hành trình phân tán. Trace ID nhận diện toàn bộ trace; span ID nhận diện một đoạn công việc; parent span ID liên kết span con với span đã khởi tạo nó.
+A trace describes a distributed journey. Trace ID identifies the entire trace; span ID identifies a unit of work; parent span ID links a child span to the span that initiated it.
 
-Ví dụ một request checkout đi qua gateway, order service và payment service:
+Example of a checkout request passing through gateway, order service, and payment service:
 
 ~~~mermaid
 flowchart TD
@@ -175,27 +175,27 @@ flowchart TD
     D --> E[Payment provider client span]
 ~~~
 
-Các span cùng trace ID nhưng có span ID riêng. Quan hệ cha-con thể hiện luồng gọi. Khi context được truyền đúng qua network boundary, service tiếp theo có thể tạo span con thuộc cùng trace thay vì bắt đầu trace độc lập.
+Spans share the same trace ID while having distinct span IDs. The parent-child hierarchy represents the call flow. When context is propagated properly across network boundaries, the next service can create a child span under the same trace rather than starting an independent trace.
 
-Không tự tạo trace ID hoặc span ID bằng UUID trong business code. Dùng tracing API và propagator của implementation để tạo, trích xuất và inject context theo chuẩn.
+Do not generate trace IDs or span IDs using UUIDs in business code. Use the tracing API and the implementation's propagator to create, extract, and inject standard context.
 
-## Truyền context qua ranh giới mạng
+## Propagating Context Across Network Boundaries
 
-Khi service A gọi service B qua HTTP, tracing instrumentation thường inject trace context vào request header. Với W3C Trace Context, các header phổ biến là:
+When service A calls service B over HTTP, tracing instrumentation normally injects trace context into request headers. With W3C Trace Context, common headers are:
 
-| Header | Vai trò |
+| Header | Role |
 |---|---|
-| traceparent | Mang trace ID, parent span ID và trace flags |
-| tracestate | Mang thông tin vendor-specific bổ sung theo chuẩn |
-| baggage | Mang các cặp key/value cần truyền xuyên service nếu được cấu hình |
+| traceparent | Carries trace ID, parent span ID, and trace flags |
+| tracestate | Carries additional vendor-specific information per the standard |
+| baggage | Carries key/value pairs to propagate across services if configured |
 
-Service nhận trích xuất context từ header và dùng nó làm parent cho span tiếp theo. Khi dùng HTTP client được instrument tự động, việc inject/extract thường do instrumentation đảm nhiệm. Với client tự viết hoặc protocol riêng, cần cấu hình propagator hoặc instrumentation tương ứng.
+The receiving service extracts context from headers and uses it as the parent for the next span. With auto-instrumented HTTP clients, inject/extract is typically handled by instrumentation. With custom clients or proprietary protocols, configure the appropriate propagator or instrumentation.
 
-Không tự copy toàn bộ header tùy tiện giữa các request. Hãy dùng propagator chuẩn để tránh làm sai parent span, trace flags hoặc định dạng header. Cũng cần quyết định có tin cậy trace context đến từ bên ngoài hay không; hệ thống public có thể cần tạo trace mới tại trust boundary hoặc lọc baggage không được phép.
+Do not blindly copy all headers between requests. Use standard propagators to avoid corrupting parent spans, trace flags, or header formats. Also decide whether external trace context should be trusted; public systems may need to start new traces at trust boundaries or filter disallowed baggage.
 
-## Truyền context trong cùng tiến trình
+## Propagating Context Within the Same Process
 
-Trong một thread đồng bộ, Observation có thể mở Scope để đặt Observation hiện tại vào execution context:
+In a synchronous thread, an Observation can open a Scope to place the current Observation into the execution context:
 
 ~~~java
 Observation observation = Observation.createNotStarted(
@@ -209,9 +209,9 @@ try (Observation.Scope scope = observation.openScope()) {
 }
 ~~~
 
-Scope thường dựa trên ThreadLocal. Nó có hiệu lực trong thread đang mở và phải được đóng đúng cách. Không giữ Scope mở rồi chuyển sang thread khác; ThreadLocal của thread ban đầu không tự đi theo task được submit vào executor.
+Scope is typically ThreadLocal-based. It is active on the opening thread and must be closed properly. Do not keep a Scope open and hand work off to another thread; the originating thread's ThreadLocals do not automatically follow tasks submitted to an executor.
 
-Context Propagation của Micrometer cung cấp cơ chế capture và restore các context đã đăng ký accessor. Với executor thủ công, có thể dùng ContextSnapshot để bọc Runnable hoặc Callable:
+Micrometer Context Propagation provides capture and restore for contexts with registered accessors. With a manual executor, you can use ContextSnapshot to wrap a Runnable or Callable:
 
 ~~~java
 import io.micrometer.context.ContextSnapshot;
@@ -222,92 +222,92 @@ ContextSnapshotFactory snapshotFactory =
 ContextSnapshot snapshot = snapshotFactory.captureAll();
 
 executor.execute(snapshot.wrap(() -> {
-    // Observation/trace context đã được khôi phục trong task
+    // Observation/trace context has been restored inside the task
     reportGenerator.generate();
 }));
 ~~~
 
-Ví dụ giả định các ThreadLocal cần truyền đã có ThreadLocalAccessor đăng ký trong ContextRegistry. Nếu accessor không được đăng ký, captureAll không thể tự biết cách đọc và khôi phục ThreadLocal tùy ý. Trong Spring Boot, một số tích hợp có thể tự cấu hình context propagation; tránh đăng ký accessor lặp và kiểm tra phiên bản đang dùng.
+The example assumes ThreadLocals needing propagation already have ThreadLocalAccessors registered in ContextRegistry. Without a registered accessor, captureAll cannot automatically know how to read and restore arbitrary ThreadLocals. In Spring Boot, some integrations configure context propagation automatically; avoid duplicate accessor registration and verify your active version.
 
-Khi task kết thúc, wrapper khôi phục context trước đó để tránh rò rỉ context giữa các task chạy trên cùng worker thread. Nếu tự quản lý snapshot thủ công, phải bảo đảm scope/snapshot được đóng trong mọi nhánh.
+When the task ends, the wrapper restores previous context to prevent context leaks across tasks running on the same worker thread. If managing snapshots manually, ensure scopes/snapshots are closed on all execution paths.
 
-## Context propagation trong Reactor
+## Context Propagation in Reactor
 
-Reactive pipeline có thể đổi thread giữa các operator. Reactor Context là cơ chế gắn dữ liệu với subscription, trong khi nhiều thư viện quan sát truyền trạng thái hiện tại qua ThreadLocal. Micrometer Context Propagation cung cấp cầu nối giữa các context đã đăng ký và Reactor Context.
+Reactive pipelines can switch threads between operators. Reactor Context binds data to a subscription, whereas many observability libraries pass current state via ThreadLocal. Micrometer Context Propagation provides the bridge between registered contexts and Reactor Context.
 
-Điều cần nhớ:
+Key points to remember:
 
-- ThreadLocal không phải nguồn context đáng tin cậy xuyên suốt reactive chain.
-- Reactor Context gắn với subscription và đi theo pipeline qua các operator.
-- Context Propagation chỉ chuyển những giá trị có accessor phù hợp.
-- Chế độ automatic context propagation và behavior của operator phụ thuộc phiên bản Reactor/Spring Boot.
-- Không tự bật nhiều cơ chế propagation chồng lấn nếu chưa hiểu thứ tự capture/restore.
+- ThreadLocal is not a reliable context source across a reactive chain.
+- Reactor Context is bound to the subscription and follows the pipeline across operators.
+- Context Propagation transfers only values that have matching accessors.
+- Automatic context propagation mode and operator behavior depend on Reactor/Spring Boot versions.
+- Do not enable multiple overlapping propagation mechanisms without understanding capture/restore order.
 
-Khi dùng WebFlux, WebClient hoặc Reactor, ưu tiên tích hợp được Spring Boot hỗ trợ. Với custom scheduler hoặc operator, kiểm thử trace parent và MDC ở cả trước/sau thread switch. Đừng chỉ kiểm tra một log line trên cùng thread rồi kết luận propagation đã đúng.
+When using WebFlux, WebClient, or Reactor, prefer Spring Boot-supported integrations. With custom schedulers or operators, test trace parent and MDC both before and after thread switches. Do not inspect a single log line on the same thread and conclude propagation works.
 
-## Baggage, span attributes và MDC không giống nhau
+## Baggage, Span Attributes, and MDC Are Not the Same
 
-Các khái niệm này thường bị dùng lẫn:
+These concepts are frequently conflated:
 
-| Khái niệm | Phạm vi | Dùng cho |
+| Concept | Scope | Used for |
 |---|---|---|
-| Span attribute | Thuộc một span cụ thể | Mô tả operation hoặc dependency |
-| Baggage | Context có thể truyền xuyên nhiều service | Truyền metadata được cho phép giữa các service |
-| MDC | Ngữ cảnh logging của thread | Đưa trace ID/span ID hoặc correlation field vào log |
-| Metric tag | Nhãn của time series | Nhóm dữ liệu với tập giá trị hữu hạn |
+| Span attribute | Belongs to a specific span | Describing an operation or dependency |
+| Baggage | Context propagatable across multiple services | Passing permitted metadata between services |
+| MDC | Thread logging context | Putting trace ID/span ID or correlation fields into logs |
+| Metric tag | Time-series label | Grouping data with a finite value set |
 
-Baggage có thể được truyền qua network header nếu propagator và cấu hình cho phép. Điều này khiến baggage có chi phí và rủi ro dữ liệu lớn hơn một span attribute chỉ lưu ở một service. Chỉ truyền những key thật sự cần thiết; không dùng baggage để mang payload nghiệp vụ hoặc bí mật.
+Baggage can be transmitted via network headers if the propagator and configuration allow it. This gives baggage higher cost and data-exposure risk than a span attribute stored in one service. Propagate only strictly necessary keys; never use baggage to carry business payloads or secrets.
 
-MDC thường được đồng bộ từ tracing context để log có trace ID và span ID. Vì MDC thường gắn với thread, nó cũng cần context propagation khi chuyển executor hoặc reactive scheduler. MDC không phải cơ chế truyền trace context qua HTTP; việc đó do propagator thực hiện.
+MDC is typically synchronized from tracing context so logs contain trace ID and span ID. Because MDC is usually thread-bound, it also needs context propagation when crossing executors or reactive schedulers. MDC is not a mechanism for propagating trace context over HTTP; propagators handle that.
 
-Không đưa baggage tùy ý thành metric tag. Một baggage value có thể thay đổi theo từng request và tạo cardinality không giới hạn. Nếu cần phân nhóm metrics, ánh xạ metadata thành một tập low-cardinality values được kiểm soát.
+Do not turn arbitrary baggage into metric tags. A baggage value can vary per request and cause unbounded cardinality. To group metrics, map metadata to a controlled set of low-cardinality values.
 
-## Sampling của trace không đồng nghĩa sampling metrics
+## Trace Sampling Does Not Mean Metric Sampling
 
-Tracing sampler quyết định span nào được ghi/export. Metrics handler là một pipeline khác và thường vẫn ghi metrics cho Observation ngay cả khi trace không được lấy mẫu, miễn là Observation không bị predicate loại bỏ và meter handler hoạt động.
+The tracing sampler decides which spans are recorded/exported. The metrics handler is a separate pipeline and normally continues recording metrics for Observations even when traces are not sampled, provided the Observation is not rejected by a predicate and the meter handler is active.
 
-Điều này quan trọng khi phân tích dữ liệu:
+This matters when analyzing data:
 
-- Dashboard metrics có thể cho thấy toàn bộ request hoặc phần lớn request theo meter instrumentation.
-- Trace backend chỉ lưu một mẫu request theo sampling policy.
-- Không nên kỳ vọng mỗi điểm tăng counter đều có một trace tương ứng.
-- Khi điều tra sự cố, sampling policy có thể ưu tiên error, latency cao hoặc một nhóm operation theo khả năng của tracing implementation.
+- Metrics dashboards can reflect all or most requests per meter instrumentation.
+- The trace backend stores only a sample of requests per the sampling policy.
+- Do not expect every counter increment to have a corresponding trace.
+- During incident investigation, sampling policies can prioritize errors, high latency, or specific operations depending on tracing implementation capabilities.
 
-Nếu dùng ObservationPredicate để loại operation, predicate có thể ảnh hưởng đến cả handler metrics và tracing cho Observation đó. Đừng nhầm predicate với trace sampler. Một bên quyết định có tạo Observation hay không; bên kia quyết định có ghi trace hay không.
+If using ObservationPredicate to exclude operations, the predicate can affect both metrics and tracing handlers for that Observation. Do not confuse predicates with trace samplers. One decides whether an Observation is created; the other decides whether a trace is recorded.
 
-## Kiểm soát cardinality và dữ liệu nhạy cảm
+## Controlling Cardinality and Sensitive Data
 
-Metrics và tracing có khả năng chịu cardinality khác nhau. Trace có thể mang các span attribute có độ chi tiết cao hơn metric, nhưng vẫn phải kiểm soát kích thước, retention và dữ liệu nhạy cảm. Metrics nên dùng low-cardinality dimensions.
+Metrics and tracing tolerate cardinality differently. Traces can carry higher-detail span attributes than metrics, yet size, retention, and sensitive data still require control. Metrics should use low-cardinality dimensions.
 
-Ví dụ:
+Examples:
 
-| Giá trị | Metric tag | Span attribute hoặc log |
+| Value | Metric tag | Span attribute or log |
 |---|---|---|
-| provider = bank-a | Phù hợp nếu số provider hữu hạn | Có thể dùng |
-| operation = authorize | Phù hợp | Có thể dùng |
-| payment.id = p-123 | Không phù hợp | Chỉ dùng nếu chính sách dữ liệu cho phép |
-| customer.email | Không phù hợp | Không nên đưa vào telemetry |
-| trace ID | Không phù hợp làm metric tag | Có thể dùng correlation field trong log/trace |
+| provider = bank-a | Appropriate if provider count is bounded | Usable |
+| operation = authorize | Appropriate | Usable |
+| payment.id = p-123 | Not appropriate | Use only if data policy permits |
+| customer.email | Not appropriate | Should not be placed into telemetry |
+| trace ID | Not appropriate as a metric tag | Usable as a correlation field in logs/traces |
 
-Không đưa password, access token, session cookie, số thẻ hoặc nội dung request vào Observation metadata, baggage, span attribute hay log. Dữ liệu được gửi sang Collector/backend có thể được lưu trữ và truy cập bởi nhiều thành phần vận hành.
+Do not put passwords, access tokens, session cookies, card numbers, or raw request bodies into Observation metadata, baggage, span attributes, or logs. Data sent to a Collector/backend may be stored and accessed by multiple operational components.
 
-## Kiểm tra tích hợp theo từng ranh giới
+## Verifying Integration Boundary by Boundary
 
-Không cần bắt đầu bằng một hệ thống tracing lớn. Có thể xác minh từng lớp theo thứ tự:
+You do not need to start with a massive tracing setup. You can verify each layer in order:
 
-1. **Observation:** dùng SimpleMeterRegistry hoặc test handler để xác nhận operation tạo đúng meter và lifecycle callback.
-2. **Metrics handler:** xác nhận Timer/Counter được tạo từ Observation.
-3. **Tracing handler:** xác nhận span được tạo và có trace ID/span ID.
-4. **Context propagation:** chuyển operation qua executor hoặc reactive scheduler rồi xác nhận span con giữ đúng trace ID và parent.
-5. **Network propagation:** gọi một service khác và xác nhận request header được inject/extract theo chuẩn.
-6. **Exporter:** xác nhận Collector hoặc backend nhận đúng signal.
-7. **Log correlation:** xác nhận log ở các thread/service có trace ID/span ID tương ứng nếu MDC integration được bật.
+1. **Observation:** use SimpleMeterRegistry or a test handler to verify the operation creates expected meters and lifecycle callbacks.
+2. **Metrics handler:** verify Timers/Counters are created from Observations.
+3. **Tracing handler:** verify spans are created and have trace ID/span ID.
+4. **Context propagation:** move the operation across an executor or reactive scheduler and confirm the child span keeps the right trace ID and parent.
+5. **Network propagation:** call another service and verify request headers are injected/extracted per standard.
+6. **Exporter:** verify the Collector or backend receives the expected signals.
+7. **Log correlation:** verify logs across threads/services carry matching trace ID/span ID when MDC integration is enabled.
 
-Một test context propagation nên kiểm tra cả task thành công và task ném exception để xác nhận context được khôi phục/dọn dẹp sau khi callback kết thúc. Với test reactive, thêm bước đổi scheduler để kiểm tra context không phụ thuộc thread hiện tại.
+A context propagation test should cover both successful tasks and tasks throwing exceptions to verify context is restored/cleaned up after callback completion. For reactive tests, include a scheduler switch to ensure context does not rely on the current thread.
 
-## Ví dụ kiểm thử Observation cơ bản
+## Basic Observation Test Example
 
-Test metrics độc lập có thể xác nhận Observation tạo Timer mà không cần tracing backend:
+An independent metrics test can verify an Observation creates a Timer without a tracing backend:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -330,7 +330,7 @@ class ObservationMetricsIntegrationTest {
         Observation.createNotStarted("checkout.payment", observations)
                 .lowCardinalityKeyValue("provider", "bank-a")
                 .observe(() -> {
-                    // Thực hiện operation giả lập.
+                    // Perform simulated operation.
                 });
 
         Timer timer = meters.get("checkout.payment")
@@ -344,52 +344,52 @@ class ObservationMetricsIntegrationTest {
 }
 ~~~
 
-Test này chỉ xác nhận Observation-to-metrics path. Nó không chứng minh tracing bridge, context propagation hoặc exporter đã hoạt động. Các lớp đó cần test riêng theo ranh giới tương ứng.
+This test verifies only the Observation-to-metrics path. It does not prove the tracing bridge, context propagation, or exporter works. Those layers require separate tests for their respective boundaries.
 
-## Lỗi tích hợp thường gặp
+## Common Integration Issues
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common cause | How to check |
 |---|---|---|
-| Có metric nhưng không có trace | Chưa thêm tracing bridge/exporter, sampler loại span hoặc tracing handler chưa được cấu hình | Kiểm tra dependency, ObservationRegistry và sampling |
-| Có span ở service đầu nhưng trace bị tách ở service sau | Trace context không được inject/extract hoặc client không được instrument | Kiểm tra traceparent và HTTP client instrumentation |
-| Trace ID mất sau khi submit executor | ThreadLocal không được truyền sang worker | Dùng Context Propagation/accessor hoặc executor được cấu hình |
-| MDC trống sau thread switch | Logging context không được propagate | Kiểm tra MDC accessor và context propagation |
-| Baggage không đến service đích | Key chưa được cấu hình để propagate hoặc propagator không hỗ trợ | Kiểm tra baggage configuration và header |
-| Metrics cardinality tăng đột biến | Trace ID, user ID hoặc baggage được đưa vào metric tag | Chuyển về low-cardinality key values |
-| Span bị tạo trùng | Auto instrumentation và manual span cùng bọc một operation | Kiểm tra ranh giới instrumentation và handler |
-| Không thấy trace ở backend | Exporter sai endpoint, protocol, TLS hoặc Collector pipeline | Kiểm tra log exporter và Collector receiver |
-| Metrics thiếu khi trace bị sample out | Nhầm trace sampler với ObservationPredicate hoặc meter handler không chạy | Kiểm tra từng pipeline riêng |
+| Metrics exist without traces | Missing tracing bridge/exporter, sampler drops spans, or tracing handler unconfigured | Check dependencies, ObservationRegistry, and sampling |
+| Spans exist in first service but trace splits in next service | Trace context not injected/extracted or client not instrumented | Check traceparent and HTTP client instrumentation |
+| Trace ID lost after submitting to executor | ThreadLocal not propagated to worker | Use Context Propagation/accessors or a configured executor |
+| MDC empty after thread switch | Logging context not propagated | Check MDC accessor and context propagation |
+| Baggage does not reach target service | Key not configured for propagation or unsupported by propagator | Check baggage configuration and headers |
+| Metrics cardinality spikes | Trace ID, user ID, or baggage placed into metric tags | Switch back to low-cardinality key-values |
+| Duplicate spans created | Auto-instrumentation and manual spans wrap the same operation | Check instrumentation boundaries and handlers |
+| Traces missing in backend | Wrong exporter endpoint, protocol, TLS, or Collector pipeline | Check exporter logs and Collector receiver |
+| Metrics missing when traces are sampled out | Confusing trace sampler with ObservationPredicate, or meter handler not running | Check each pipeline separately |
 
-## Phạm vi nên học tiếp
+## Scope to Study Next
 
-Sau khi nắm bản đồ tích hợp, có thể đi sâu theo thứ tự:
+Once you understand the integration map, you can dive deeper in this order:
 
-1. **Tracing model:** trace, span, parent-child, link, status và event.
-2. **Propagation:** W3C Trace Context, baggage, inject/extract và trust boundary.
-3. **In-process context:** Observation.Scope, ThreadLocalAccessor, ContextSnapshot và executor.
-4. **Reactive context:** Reactor Context, scheduler switch và context propagation mode.
-5. **Sampling:** probability sampling, parent-based sampling và policy theo lỗi/latency nếu implementation hỗ trợ.
-6. **Export pipeline:** OTLP, Collector, retry, queue, TLS, authentication và backend.
-7. **Correlation:** liên kết metrics, traces và logs mà không làm tăng cardinality hoặc rò rỉ dữ liệu.
+1. **Tracing model:** traces, spans, parent-child relationships, links, statuses, and events.
+2. **Propagation:** W3C Trace Context, baggage, inject/extract, and trust boundaries.
+3. **In-process context:** Observation.Scope, ThreadLocalAccessor, ContextSnapshot, and executors.
+4. **Reactive context:** Reactor Context, scheduler switches, and context propagation modes.
+5. **Sampling:** probability sampling, parent-based sampling, and error/latency-based policies where supported by the implementation.
+6. **Export pipeline:** OTLP, Collector, retries, queues, TLS, authentication, and backends.
+7. **Correlation:** linking metrics, traces, and logs without inflating cardinality or leaking data.
 
-Mỗi chủ đề nên được kiểm thử độc lập trước khi kết hợp. Khi trace bị mất sau executor, không cần điều chỉnh exporter trước khi xác nhận context còn tồn tại ở worker. Khi có span nhưng backend không thấy, kiểm tra exporter và Collector. Chia theo ranh giới giúp tìm đúng lớp gây lỗi.
+Each topic should be tested independently before combining them. When a trace is lost after an executor, do not tune the exporter before verifying context still exists on the worker. When spans exist yet do not appear in the backend, check the exporter and Collector. Breaking things down by boundary helps pinpoint the exact failing layer.
 
-## Checklist tích hợp
+## Integration Checklist
 
-- [ ] Đã phân biệt Metrics, Observation và Tracing.
-- [ ] Đã xác định instrumentation tự động nào đang hoạt động.
-- [ ] Chỉ thêm instrumentation thủ công cho operation chưa được đo hoặc có ranh giới riêng.
-- [ ] Chọn một tracing bridge và exporter tương thích với phiên bản Spring Boot.
-- [ ] Metrics và traces có cấu hình export riêng, đúng endpoint và protocol.
-- [ ] Trace context được inject/extract qua network bằng propagator chuẩn.
-- [ ] Context được truyền đúng qua executor và reactive boundary.
-- [ ] Scope/ThreadLocal được đóng hoặc khôi phục sau task.
-- [ ] Baggage và span attributes không chứa bí mật hoặc dữ liệu nhạy cảm.
-- [ ] Metric tags chỉ dùng giá trị có cardinality thấp.
-- [ ] Trace sampling được phân biệt với ObservationPredicate và metrics pipeline.
-- [ ] Đã kiểm thử riêng metrics, tracing, context propagation và exporter.
+- [ ] Distinguished Metrics, Observation, and Tracing.
+- [ ] Identified which auto-instrumentation is active.
+- [ ] Added manual instrumentation only for unmeasured operations or distinct boundaries.
+- [ ] Selected one tracing bridge and exporter compatible with the Spring Boot version.
+- [ ] Configured metrics and trace exports separately with the right endpoints and protocols.
+- [ ] Trace context is injected/extracted over the network using standard propagators.
+- [ ] Context is propagated properly across executor and reactive boundaries.
+- [ ] Scopes/ThreadLocals are closed or restored after tasks.
+- [ ] Baggage and span attributes contain no secrets or sensitive data.
+- [ ] Metric tags use only low-cardinality values.
+- [ ] Trace sampling is kept distinct from ObservationPredicate and the metrics pipeline.
+- [ ] Tested metrics, tracing, context propagation, and exporters separately.
 
-## Tài liệu tham khảo
+## References
 
 - [Micrometer Tracing Reference](https://docs.micrometer.io/tracing/reference/)
 - [Micrometer Context Propagation Reference](https://docs.micrometer.io/context-propagation/reference/)
@@ -397,4 +397,4 @@ Mỗi chủ đề nên được kiểm thử độc lập trước khi kết h�
 - [Spring Boot Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html)
 - [W3C Trace Context](https://www.w3.org/TR/trace-context/)
 
-Micrometer Observation là điểm instrumentation chung; metrics và tracing là hai cách xử lý tín hiệu từ điểm đó. Tracing bridge kết nối API tracing với implementation, exporter chuyển span đến backend, còn context propagation giữ liên kết khi execution chuyển thread, reactive scheduler hoặc service khác. Nắm rõ từng ranh giới này giúp chọn đúng dependency, cấu hình và phép kiểm thử trước khi học sâu tracing hoặc propagation.
+Micrometer Observation is the common instrumentation point; metrics and tracing are two ways of processing signals from that point. A tracing bridge connects the tracing API to an implementation, an exporter sends spans to a backend, and context propagation preserves links when execution moves across threads, reactive schedulers, or other services. Understanding each boundary helps you choose the right dependencies, configuration, and tests before going deep into tracing or propagation.

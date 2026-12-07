@@ -1,366 +1,366 @@
-# Vị trí của Datadog trong kiến trúc ứng dụng và hạ tầng
+# Datadog's Position in Application and Infrastructure Architecture
 
-Datadog nằm trong lớp quan sát và vận hành của hệ thống: nó nhận dữ liệu từ hạ tầng, ứng dụng và các dịch vụ phụ thuộc, rồi giúp người vận hành hiểu hệ thống đang làm gì, gặp vấn đề ở đâu và ảnh hưởng đến người dùng như thế nào. Để dùng Datadog hiệu quả, cần phân biệt kiến trúc chạy nghiệp vụ với kiến trúc thu thập tín hiệu về nghiệp vụ đó.
+Datadog sits in the observability and operations layer of a system: it receives data from infrastructure, applications, and dependencies, then helps operators understand what the system is doing, where issues occur, and how users are affected. To use Datadog effectively, it is necessary to separate the architecture that executes business logic from the architecture that collects signals about that business logic.
 
-Bài học này tập trung vào vị trí của Datadog trong một hệ thống thực tế, cách metrics, logs và traces đi từ nguồn phát đến nơi phân tích, cùng những quyết định kiến trúc liên quan đến độ tin cậy, tag và chi phí thu thập.
+This lesson focuses on Datadog's position in a real-world system, how metrics, logs, and traces travel from emission sources to analysis, and architectural decisions regarding reliability, tags, and collection cost.
 
-## 1. Hai luồng cần tách biệt trong sơ đồ hệ thống
+## 1. Two flows to separate in a system diagram
 
-Hãy xét một ứng dụng đặt hàng:
+Consider an ordering application:
 
-- Người dùng mở giao diện, đăng nhập và gửi yêu cầu đặt hàng.
-- API kiểm tra dữ liệu, gọi dịch vụ tồn kho và ghi đơn hàng vào cơ sở dữ liệu.
-- Một worker xử lý thanh toán hoặc gửi thông báo thông qua hàng đợi.
+- A user opens the interface, logs in, and submits an order request.
+- The API validates the data, calls the inventory service, and writes the order to the database.
+- A worker processes payment or sends notifications via a queue.
 
-Đó là **luồng nghiệp vụ**. Hệ thống phải tiếp tục cung cấp các chức năng này ngay cả khi dashboard quan sát tạm thời không truy cập được.
+That is the **business flow**. The system must continue providing these functions even if the observability dashboard is temporarily inaccessible.
 
-Song song với luồng nghiệp vụ là **luồng telemetry**, tức dữ liệu mô tả hoạt động của hệ thống:
+Running alongside the business flow is the **telemetry flow**, which is data describing system activity:
 
-- Metrics cho biết số yêu cầu, mức sử dụng CPU, độ dài hàng đợi hoặc phân bố thời gian phản hồi.
-- Logs ghi nhận những sự kiện cụ thể như một yêu cầu thất bại hoặc một lần kết nối cơ sở dữ liệu bị lỗi.
-- Traces ghi lại các bước thực thi của một yêu cầu hoặc một công việc, cùng quan hệ giữa các bước đó.
+- Metrics indicate request counts, CPU usage, queue depth, or response time distributions.
+- Logs record specific events such as a failed request or a failed database connection.
+- Traces capture the execution steps of a request or job, along with relationships between those steps.
 
-Datadog nhận các tín hiệu này để xây dựng góc nhìn vận hành. Trong kiến trúc thông thường, API của ứng dụng không cần gọi Datadog để quyết định một đơn hàng có được tạo hay không. Việc thêm instrumentation không biến Datadog thành dịch vụ xử lý đơn hàng.
+Datadog receives these signals to build an operational view. In a typical architecture, the application API does not need to call Datadog to decide whether an order should be created. Adding instrumentation does not turn Datadog into an order-processing service.
 
-> Nguyên tắc thiết kế: telemetry cần hỗ trợ vận hành, nhưng sự cố ở đường xuất telemetry không nên trở thành điều kiện làm nghiệp vụ thất bại.
+> Design principle: telemetry must support operations, but a failure in the telemetry export path should not become a condition that causes business operations to fail.
 
-Điều đó không có nghĩa instrumentation hoàn toàn không có tác động. Thư viện tracing, hàng đợi xuất dữ liệu, agent và xử lý logs đều dùng tài nguyên. Cần đặt giới hạn phù hợp và quan sát chính cơ chế thu thập.
+That does not mean instrumentation has zero impact. Tracing libraries, export queues, agents, and log processing all consume resources. Appropriate limits must be set, and the collection mechanism itself should be observed.
 
-## 2. Sơ đồ vị trí tổng thể
+## 2. Overall placement diagram
 
 ```mermaid
 flowchart LR
-    U[Người dùng] --> FE[Giao diện]
-    FE --> API[API ứng dụng]
-    API --> DB[(Cơ sở dữ liệu)]
-    API --> Q[Hàng đợi]
+    U[User] --> FE[Frontend]
+    FE --> API[Application API]
+    API --> DB[(Database)]
+    API --> Q[Queue]
     Q --> W[Worker]
 
-    API -. logs, metrics, traces .-> COL[Agent hoặc bộ thu thập]
+    API -. logs, metrics, traces .-> COL[Agent or collector]
     W -. logs, metrics, traces .-> COL
-    HOST[Máy chủ hoặc node] -. metrics, logs .-> COL
-    DB -. tín hiệu giám sát đã cấu hình .-> COL
-    COL -. xuất telemetry .-> DD[Datadog]
-    CLOUD[Nền tảng cloud] -. tích hợp dịch vụ .-> DD
-    DD --> VIEW[Dashboard và điều tra]
-    DD --> ALERT[Cảnh báo và xử lý sự cố]
+    HOST[Host or node] -. metrics, logs .-> COL
+    DB -. configured monitoring signals .-> COL
+    COL -. export telemetry .-> DD[Datadog]
+    CLOUD[Cloud platform] -. service integration .-> DD
+    DD --> VIEW[Dashboards and investigation]
+    DD --> ALERT[Alerting and incident response]
 ```
 
-Mũi tên liền giữa các thành phần nghiệp vụ thể hiện đường xử lý của ứng dụng. Mũi tên nét đứt thể hiện đường xuất dữ liệu quan sát. Đây là sơ đồ khái niệm; cách triển khai cụ thể có thể dùng Datadog Agent, bộ thu thập tương thích, tích hợp dịch vụ hoặc đường gửi dữ liệu trực tiếp.
+Solid arrows between business components represent the application's processing path. Dashed arrows represent the observability data export path. This is a conceptual diagram; concrete implementations may use the Datadog Agent, compatible collectors, service integrations, or direct ingestion paths.
 
-Không phải mọi nguồn dữ liệu đều phải đi qua một Agent duy nhất. Chẳng hạn, tín hiệu từ một dịch vụ cloud được quản lý có thể được lấy thông qua tích hợp với nền tảng cloud; log ứng dụng có thể đi qua một tuyến thu thập riêng; dữ liệu trình duyệt có cơ chế thu thập riêng. Điều cần giữ nhất quán là danh tính dịch vụ và ngữ cảnh liên kết giữa các tín hiệu.
+Not every data source has to pass through a single Agent. For example, signals from a managed cloud service may be fetched via a cloud platform integration; application logs may go through a separate collection pipeline; browser data has its own collection mechanism. What must remain consistent is service identity and correlation context across signals.
 
-## 3. Datadog thuộc lớp nào trong kiến trúc?
+## 3. Which architectural layer does Datadog belong to?
 
-Có thể chia hệ thống thành bốn lớp để xác định trách nhiệm:
+A system can be divided into four layers to clarify responsibilities:
 
-| Lớp | Thành phần ví dụ | Vai trò đối với quan sát |
+| Layer | Example components | Role in observability |
 |---|---|---|
-| Nghiệp vụ | API, frontend, worker, dịch vụ thanh toán | Thực thi chức năng và phát sinh tín hiệu về hành vi |
-| Nền tảng chạy | Máy ảo, container, Kubernetes, mạng, cơ sở dữ liệu | Cung cấp tài nguyên và tín hiệu về trạng thái hạ tầng |
-| Thu thập và chuyển tiếp | Instrumentation, Agent, bộ thu thập, tích hợp cloud | Nhận tín hiệu, thêm ngữ cảnh, xử lý và chuyển tiếp theo cấu hình |
-| Phân tích và vận hành | Datadog, dashboard, monitor, công cụ điều tra | Tập hợp tín hiệu để phát hiện, giải thích và hỗ trợ ứng phó sự cố |
+| Business | API, frontend, worker, payment service | Executes functions and emits behavioral signals |
+| Runtime platform | VMs, containers, Kubernetes, network, database | Provides resources and infrastructure state signals |
+| Collection and forwarding | Instrumentation, Agent, collectors, cloud integrations | Receives signals, adds context, processes, and forwards as configured |
+| Analysis and operations | Datadog, dashboards, monitors, investigation tools | Aggregates signals to detect, explain, and support incident response |
 
-Một thành phần có thể tham gia nhiều lớp. Agent chạy trên máy chủ là một phần của cơ chế quan sát nhưng vẫn tiêu thụ CPU, bộ nhớ và băng thông của nền tảng đó. Thư viện tracing nằm trong tiến trình ứng dụng, nên cấu hình của nó cần được xem xét cùng việc triển khai ứng dụng.
+A single component may participate in multiple layers. An Agent running on a host is part of the observability mechanism, yet still consumes CPU, memory, and bandwidth on that platform. A tracing library resides inside the application process, so its configuration must be reviewed alongside application deployment.
 
-Cách phân lớp này giúp tránh hai nhầm lẫn:
+This layering helps avoid two misconceptions:
 
-1. Cài Agent không đồng nghĩa đã quan sát đầy đủ hành vi bên trong mã ứng dụng.
-2. Có traces ứng dụng không đồng nghĩa đã nhìn thấy mọi giới hạn tài nguyên của máy chủ, node, cơ sở dữ liệu hay mạng.
+1. Installing the Agent does not mean internal application code behavior is fully observed.
+2. Having application traces does not mean every resource limit of the host, node, database, or network is visible.
 
-Để điều tra tốt, thường cần kết hợp tín hiệu từ cả ứng dụng và hạ tầng.
+Effective investigation usually requires combining signals from both the application and infrastructure.
 
-## 4. Các thành phần đưa dữ liệu vào Datadog
+## 4. Components that feed data into Datadog
 
-### 4.1. Instrumentation ở trong hoặc gần ứng dụng
+### 4.1. Instrumentation inside or near the application
 
-Instrumentation là việc bổ sung cơ chế ghi nhận hoạt động. Nó có thể đến từ thư viện tracing, tích hợp tự động với framework, đoạn mã đo nghiệp vụ hoặc logger của ứng dụng.
+Instrumentation is adding mechanisms to record activity. It can come from tracing libraries, automatic framework integrations, business measurement code, or the application logger.
 
-Ví dụ, khi API nhận yêu cầu tạo đơn hàng, instrumentation có thể ghi nhận:
+For example, when an API receives an order creation request, instrumentation can record:
 
-- Thời điểm bắt đầu và kết thúc xử lý.
-- Các bước gọi cơ sở dữ liệu và dịch vụ tồn kho.
-- Trạng thái thành công hoặc lỗi của từng bước.
-- Ngữ cảnh giúp liên kết các bước trong cùng một trace.
+- Processing start and end times.
+- Calls to the database and inventory service.
+- Success or error status of each step.
+- Context that links steps within the same trace.
 
-Instrumentation tự động có thể giúp nhìn thấy nhiều hoạt động phổ biến, nhưng các ranh giới nghiệp vụ quan trọng đôi khi vẫn cần được mô tả rõ trong mã. Ví dụ, một bước kiểm tra hạn mức tín dụng không nhất thiết được hiểu đầy đủ chỉ từ các cuộc gọi HTTP và SQL bên dưới.
+Automatic instrumentation can reveal many common operations, but important business boundaries sometimes still need to be described explicitly in code. For instance, a credit-limit check is not necessarily fully understood solely from the underlying HTTP and SQL calls.
 
-Cần tránh đưa bí mật hoặc dữ liệu cá nhân không cần thiết vào tên span, log hay thuộc tính được xuất ra. Việc quan sát nên được thiết kế từ nguồn phát, không chỉ xử lý ở màn hình tìm kiếm.
+Avoid putting secrets or unnecessary personal data into span names, logs, or exported attributes. Observability should be designed from the emission source, not only handled on the search screen.
 
-### 4.2. Agent hoặc bộ thu thập
+### 4.2. Agent or collector
 
-Agent hoặc bộ thu thập thường nằm gần nguồn dữ liệu. Tùy cách triển khai, nó có thể thu metrics của máy chủ, nhận telemetry từ ứng dụng, đọc log đã cấu hình và chuyển dữ liệu ra ngoài môi trường chạy.
+An Agent or collector usually sits close to data sources. Depending on the deployment, it can collect host metrics, receive telemetry from applications, read configured logs, and forward data outside the runtime environment.
 
-Vai trò chính của lớp này là:
+The main roles of this layer are:
 
-- Tập trung một số cấu hình thu thập tại vị trí phù hợp.
-- Bổ sung thông tin về host, container hoặc môi trường triển khai.
-- Chuyển dữ liệu đến đích quan sát theo tuyến được cấu hình.
-- Áp dụng những xử lý được hỗ trợ và đã cấu hình, chẳng hạn lọc hoặc loại bỏ dữ liệu không cần thiết.
+- Centralizing certain collection configurations at an appropriate location.
+- Enriching data with host, container, or deployment environment metadata.
+- Forwarding data to the observability destination along configured routes.
+- Applying supported and configured processing, such as filtering or dropping unnecessary data.
 
-Không nên coi bộ thu thập là kho lưu trữ vô hạn. Khả năng đệm, giới hạn hàng đợi, thời gian thử lại và hành vi khi mất kết nối phụ thuộc thành phần cùng cấu hình triển khai. Nếu cần đảm bảo lưu log theo yêu cầu riêng, phải thiết kế đường lưu trữ và cơ chế phục hồi tương ứng.
+A collector should not be treated as an infinite storage buffer. Buffering capacity, queue limits, retry duration, and behavior during connection loss depend on the component and deployment configuration. If log retention is required for specific compliance or operational needs, corresponding storage paths and recovery mechanisms must be designed.
 
-### 4.3. Tích hợp với dịch vụ cloud và dịch vụ được quản lý
+### 4.3. Integration with cloud and managed services
 
-Với cơ sở dữ liệu được quản lý, load balancer hoặc dịch vụ hàng đợi, tổ chức có thể không truy cập được máy chủ bên dưới. Khi đó, tín hiệu thường đến từ giao diện giám sát của nhà cung cấp hoặc tích hợp phù hợp.
+For managed databases, load balancers, or queue services, an organization may not have access to the underlying hosts. In such cases, signals typically come from the provider's monitoring interface or an appropriate integration.
 
-Một tích hợp cần được xem như một kết nối có phạm vi quyền và phạm vi dữ liệu rõ ràng:
+An integration should be treated as a connection with clear permission scope and data scope:
 
-- Nó được phép đọc tài khoản, dự án hoặc tài nguyên nào?
-- Nó thu những loại tín hiệu nào?
-- Nó gắn ngữ cảnh tài nguyên vào dữ liệu bằng cách nào?
-- Khi không có dữ liệu, nguyên nhân là dịch vụ không hoạt động hay kết nối thu thập gặp lỗi?
+- Which accounts, projects, or resources is it allowed to read?
+- Which types of signals does it collect?
+- How does it attach resource context to the data?
+- When data is missing, is the service down or is the collection connection failing?
 
-Tích hợp hạ tầng cho biết trạng thái của dịch vụ phụ thuộc, nhưng không tự thay thế instrumentation trong ứng dụng gọi đến dịch vụ đó. Chẳng hạn, metrics cơ sở dữ liệu và span truy vấn từ ứng dụng trả lời những câu hỏi khác nhau.
+Infrastructure integrations reveal the state of dependent services, but they do not replace instrumentation inside the application calling those services. For example, database metrics and query spans from the application answer different questions.
 
-### 4.4. Các nguồn bổ sung
+### 4.4. Additional sources
 
-Kiến trúc quan sát còn có thể bao gồm dữ liệu trải nghiệm trình duyệt, kiểm tra tổng hợp, sự kiện triển khai và metrics nghiệp vụ. Các nguồn này giúp đặt câu hỏi từ phía người dùng hoặc từ một mốc thay đổi, thay vì chỉ bắt đầu bằng CPU và bộ nhớ.
+An observability architecture can also include browser experience data, synthetic checks, deployment events, and business metrics. These sources enable asking questions from the user's perspective or from a change marker, rather than starting solely with CPU and memory.
 
-Ví dụ, việc gắn một đợt phát hành với thời điểm độ trễ tăng giúp khoanh vùng điều tra. Tuy nhiên, hai sự kiện xuất hiện gần nhau chưa đủ để khẳng định quan hệ nhân quả; vẫn phải kiểm tra đường xử lý và các tín hiệu hỗ trợ.
+For instance, correlating a release with the time latency rose helps narrow the investigation. However, two events appearing close together are not enough to establish causality; processing paths and supporting signals must still be checked.
 
-## 5. Vị trí triển khai trong các kiểu hệ thống phổ biến
+## 5. Deployment placement in common system architectures
 
-### 5.1. Ứng dụng trên máy ảo
+### 5.1. Applications on virtual machines
 
-Một mô hình đơn giản là ứng dụng và Agent cùng chạy trên máy ảo. Ứng dụng ghi log, phát metrics hoặc traces theo cơ chế đã cấu hình; Agent thu dữ liệu của máy và chuyển telemetry đến Datadog.
+A simple model is running the application and Agent together on a virtual machine. The application writes logs and emits metrics or traces using configured mechanisms; the Agent collects host data and forwards telemetry to Datadog.
 
-Các điểm cần thiết kế:
+Design considerations:
 
-- Agent đọc được đúng nguồn log mà không được cấp quyền quá rộng.
-- Tiến trình ứng dụng biết nơi gửi telemetry khi cần một bộ thu thập cục bộ.
-- Có đường kết nối ra ngoài đến đích thu thập phù hợp.
-- Tài nguyên dành cho Agent đủ để hoạt động mà không gây tranh chấp đáng kể với ứng dụng.
+- The Agent can read the intended log sources without being granted overly broad permissions.
+- The application process knows where to send telemetry when a local collector is required.
+- Outbound connectivity exists to the appropriate ingestion endpoint.
+- Resources allocated to the Agent are sufficient to run without causing significant contention with the application.
 
-Nhờ kết hợp dữ liệu host và ứng dụng, nhóm vận hành có thể kiểm tra liệu độ trễ tăng có đi kèm CPU bão hòa, áp lực bộ nhớ hay vấn đề ở dịch vụ phụ thuộc hay không.
+By combining host and application data, the operations team can verify whether increased latency is accompanied by CPU saturation, memory pressure, or downstream dependency issues.
 
-### 5.2. Ứng dụng trên Kubernetes
+### 5.2. Applications on Kubernetes
 
-Trong Kubernetes, một cách triển khai phổ biến là có Agent tại các node và một số thành phần thu thập ngữ cảnh ở cấp cluster tùy cấu hình. Ứng dụng vẫn cần instrumentation phù hợp để có traces và các tín hiệu bên trong tiến trình.
+In Kubernetes, a common deployment uses an Agent on nodes along with components collecting cluster-level context depending on configuration. Applications still require appropriate instrumentation for traces and in-process signals.
 
-Các tên pod thường thay đổi qua mỗi lần triển khai. Vì thế, quan sát chỉ dựa trên một pod cụ thể dễ mất tính liên tục. Cần giữ được cả hai góc nhìn:
+Pod names frequently change across deployments. Therefore, observing solely by a specific pod easily loses continuity. Both perspectives must be preserved:
 
-- **Góc nhìn dịch vụ:** cùng một dịch vụ hoạt động ra sao qua nhiều pod và phiên bản?
-- **Góc nhìn tài nguyên:** pod hoặc node nào đang bất thường trong thời điểm điều tra?
+- **Service perspective:** how does the same service behave across multiple pods and versions?
+- **Resource perspective:** which pod or node is anomalous at the time of investigation?
 
-Tag và metadata đóng vai trò nối hai góc nhìn này. Một node gặp vấn đề có thể ảnh hưởng nhiều dịch vụ; một dịch vụ gặp lỗi có thể chạy trên nhiều node khỏe mạnh. Datadog hỗ trợ tập hợp và đối chiếu tín hiệu, nhưng kiến trúc thu thập phải cung cấp đủ ngữ cảnh để làm điều đó.
+Tags and metadata connect these two perspectives. A troubled node can affect multiple services; a failing service can run across multiple healthy nodes. Datadog supports aggregating and correlating signals, but the collection architecture must supply sufficient context to do so.
 
-### 5.3. Serverless và môi trường có vòng đời ngắn
+### 5.3. Serverless and short-lived environments
 
-Không phải môi trường nào cũng có máy chủ lâu dài để đặt Agent theo mô hình truyền thống. Với workload có vòng đời ngắn, cần chọn cơ chế instrumentation và xuất telemetry phù hợp với thời điểm khởi tạo, thực thi và kết thúc.
+Not every environment has long-lived servers where an Agent can be placed in the traditional model. For short-lived workloads, instrumentation and telemetry export mechanisms must align with startup, execution, and termination lifecycles.
 
-Câu hỏi kiến trúc quan trọng là: dữ liệu được xuất vào lúc nào, có còn trong bộ đệm khi tiến trình dừng hay không, và ứng dụng chịu thêm bao nhiêu tài nguyên cho việc ghi nhận? Không nên sao chép nguyên cấu hình của máy ảo sang môi trường này.
+Key architectural questions are: when is data exported, does anything remain buffered when the process exits, and how much resource overhead does the application incur for recording? Do not copy a VM configuration directly into this environment.
 
-### 5.4. Hệ thống hybrid hoặc nhiều tài khoản cloud
+### 5.4. Hybrid systems or multiple cloud accounts
 
-Một ứng dụng có thể chạy ở nhiều trung tâm dữ liệu, vùng hoặc tài khoản cloud. Datadog tạo một nơi phân tích chung cho các tín hiệu được gửi vào, nhưng không tự làm cho mạng giữa các hệ thống kết nối được và không thay thế cơ chế quản lý danh tính của từng nền tảng.
+An application may run across multiple data centers, regions, or cloud accounts. Datadog provides a shared analysis plane for incoming signals, but it does not connect networks between systems on its own and does not replace each platform's identity management.
 
-Cần thống nhất cách đặt tên môi trường, dịch vụ và chủ sở hữu. Nếu một phía dùng tên môi trường là `prod`, phía khác dùng `production` mà không có quy ước chung, việc truy vấn và đối chiếu sẽ dễ thiếu dữ liệu.
+Naming conventions for environment, service, and owner must be standardized. If one side uses `prod` for the environment while another uses `production` without a shared convention, queries and comparisons will easily miss data.
 
-## 6. Ba tín hiệu nhìn cùng một sự cố như thế nào?
+## 6. How do the three signals view the same incident?
 
-Giả sử người dùng phản ánh rằng chức năng đặt hàng chậm sau một đợt triển khai.
+Suppose users report that checkout is slow after a deployment.
 
-| Tín hiệu | Câu hỏi có thể trả lời | Giới hạn cần nhớ |
+| Signal | Questions it can answer | Limits to keep in mind |
 |---|---|---|
-| Metrics | Độ trễ bắt đầu tăng khi nào? Tỷ lệ lỗi và lưu lượng có thay đổi không? | Dữ liệu tổng hợp thường không giải thích đầy đủ một yêu cầu cụ thể |
-| Traces | Yêu cầu dành thời gian ở bước nào? Dịch vụ hoặc truy vấn nào nằm trên đường chậm? | Những yêu cầu không được thu hoặc giữ lại có thể không còn để xem chi tiết |
-| Logs | Mã lỗi, thông báo hoặc ngữ cảnh nào xuất hiện ở bước lỗi? | Log thiếu cấu trúc hoặc thiếu ngữ cảnh liên kết làm điều tra khó hơn |
+| Metrics | When did latency start rising? Did error rate and throughput change? | Aggregated data usually cannot fully explain an individual request |
+| Traces | Which step did the request spend time on? Which service or query is on the slow path? | Requests not collected or retained may no longer be available for detail inspection |
+| Logs | What error code, message, or context appeared at the failing step? | Unstructured logs or missing correlation context make investigation harder |
 
-Một tiến trình điều tra hợp lý:
+A reasonable investigation progression:
 
-1. Xác định khoảng thời gian và dịch vụ bị ảnh hưởng qua metrics.
-2. Đối chiếu theo môi trường và phiên bản triển khai.
-3. Tìm traces có độ trễ cao trong phạm vi đó.
-4. Xác định bước chậm hoặc lỗi nằm trong ứng dụng, truy vấn cơ sở dữ liệu hay cuộc gọi sang dịch vụ khác.
-5. Tìm logs liên quan để hiểu thông báo và ngữ cảnh của bước đó.
-6. Kiểm tra metrics của tài nguyên liên quan để đánh giá giả thuyết.
+1. Identify the affected time window and service using metrics.
+2. Compare across environments and deployment versions.
+3. Find high-latency traces within that scope.
+4. Determine whether the slow or failing step is inside the application, a database query, or a call to another service.
+5. Search related logs to understand the message and context of that step.
+6. Check resource metrics of related components to evaluate hypotheses.
 
-Ví dụ, traces cho thấy phần lớn thời gian nằm ở truy vấn cơ sở dữ liệu. Logs lại ghi nhận thời gian chờ lấy kết nối tăng. Metrics cơ sở dữ liệu chưa cho thấy tải tăng tương ứng. Những bằng chứng này gợi ý cần kiểm tra pool kết nối trong ứng dụng, thay vì kết luận ngay rằng máy chủ cơ sở dữ liệu thiếu CPU.
+For example, traces show most of the time is spent in a database query. Logs record rising wait times to acquire a connection. Database metrics do not show a corresponding load spike. This evidence suggests inspecting the application's connection pool, rather than immediately concluding the database server is out of CPU.
 
-Kết luận ở mỗi bước vẫn là giả thuyết cho đến khi có bằng chứng phù hợp. Datadog giúp rút ngắn hành trình nối bằng chứng; nó không tự biến sự trùng thời điểm thành nguyên nhân.
+Conclusions at each step remain hypotheses until supported by appropriate evidence. Datadog shortens the path to connecting evidence; it does not turn time coincidence into causation.
 
-## 7. Ngữ cảnh chung là điều kiện để liên kết dữ liệu
+## 7. Shared context is the prerequisite for correlating data
 
-### 7.1. Danh tính dịch vụ và môi trường
+### 7.1. Service identity and environment
 
-Một bộ ngữ cảnh hữu ích thường mô tả:
+A useful context set typically describes:
 
-| Thuộc tính | Ví dụ minh họa | Mục đích |
+| Attribute | Illustrative example | Purpose |
 |---|---|---|
-| Dịch vụ | `order-api` | Nhóm tín hiệu theo ranh giới ứng dụng |
-| Môi trường | `production` | Tách dữ liệu vận hành thật với thử nghiệm |
-| Phiên bản | `2026.11.29.1` | Đối chiếu hành vi giữa các đợt phát hành |
-| Chủ sở hữu | `commerce` | Hỗ trợ phân công điều tra và quản lý |
-| Vùng triển khai | `region-a` | Phát hiện vấn đề chỉ xảy ra ở một khu vực |
+| Service | `order-api` | Group signals by application boundary |
+| Environment | `production` | Separate real operational data from testing |
+| Version | `2026.11.29.1` | Compare behavior across releases |
+| Owner | `commerce` | Support investigation assignment and governance |
+| Deployment region | `region-a` | Detect issues occurring in a single area |
 
-Trong Datadog, `env`, `service` và `version` là các tag quan trọng để thống nhất nhận diện dịch vụ. Các giá trị cần được áp dụng nhất quán tại nguồn và trong cấu hình thu thập; việc điền đúng tag ở một nơi không bảo đảm mọi loại dữ liệu khác đã tự có cùng tag.
+In Datadog, `env`, `service`, and `version` are important tags for unifying service identity. Values must be applied consistently at the source and in collection configurations; setting tags properly in one place does not guarantee all other data types automatically receive the same tags.
 
-### 7.2. Ngữ cảnh theo yêu cầu
+### 7.2. Per-request context
 
-Để nối các bước xử lý qua nhiều dịch vụ, tracing cần truyền ngữ cảnh giữa các thành phần. Khi dịch vụ A gọi dịch vụ B, nếu ngữ cảnh không được truyền hoặc không được trích xuất đúng, hai phần xử lý có thể xuất hiện như các trace rời nhau.
+To connect processing steps across services, tracing must propagate context between components. When service A calls service B, if context is not propagated or extracted properly, the two parts may appear as disconnected traces.
 
-Với hàng đợi, cần xem xét cả phía gửi và phía nhận. Việc có trace của producer không tự bảo đảm worker nhận được ngữ cảnh tương ứng.
+For queues, both producer and consumer sides must be considered. Having a producer trace does not automatically ensure the worker receives the corresponding context.
 
-Đối với logs, cần cấu hình phù hợp để ghi thông tin liên kết với trace khi ứng dụng đang xử lý trong ngữ cảnh đó. Một log nền không thuộc yêu cầu nào không nhất thiết có trace tương ứng. Không nên tạo một định danh giả chỉ để làm mọi dòng log trông như đã liên kết.
+For logs, proper configuration is needed to include trace correlation info when the application is processing within that context. A background log unrelated to any request does not necessarily have a corresponding trace. Do not generate fake identifiers just to make every log line appear linked.
 
-### 7.3. Tag không thay thế định danh sự kiện
+### 7.3. Tags do not replace event identifiers
 
-Một tag cho metrics nên phục vụ phân nhóm ổn định. Nếu gắn từng mã đơn hàng hoặc từng mã yêu cầu thành một giá trị tag, số tổ hợp có thể tăng rất nhanh.
+A metric tag should serve stable grouping. Attaching individual order IDs or request IDs as tag values can cause the number of combinations to grow very rapidly.
 
-Ví dụ, một metric có 4 môi trường, 20 dịch vụ và 3 kết quả đã có thể tạo nhiều tổ hợp. Nếu thêm mã đơn hàng với hàng triệu giá trị, không gian tổ hợp tăng mạnh. Số chuỗi thời gian thực tế còn phụ thuộc những tổ hợp thực sự xuất hiện và cách dữ liệu được thu, nhưng hướng tác động là rõ ràng: nhãn có quá nhiều giá trị làm việc quản lý dữ liệu khó hơn.
+For example, a metric with 4 environments, 20 services, and 3 outcomes can already produce many combinations. Adding an order ID with millions of values expands the combination space dramatically. Actual time series counts still depend on which combinations actually occur and how data is collected, but the direction of impact is clear: labels with too many values make data management harder.
 
-Thông tin chi tiết của một sự kiện thường phù hợp hơn với log hoặc thuộc tính trace, kèm chính sách dữ liệu và bảo mật phù hợp. Điều này không có nghĩa các thuộc tính đó miễn phí hoặc không cần giới hạn; mỗi loại tín hiệu vẫn có cách thu, xử lý và lưu riêng.
+Detailed information about a single event is usually better suited for logs or trace attributes, accompanied by appropriate data and security policies. This does not mean those attributes are free or unlimited; each signal type still has its own collection, processing, and retention characteristics.
 
-## 8. Datadog không thay thế các thành phần nào?
+## 8. Which components does Datadog NOT replace?
 
-Đặt đúng ranh giới giúp đưa ra quyết định khi có sự cố:
+Setting clear boundaries helps make sound decisions during incidents:
 
-| Thành phần hoặc trách nhiệm | Quan hệ với Datadog |
+| Component or responsibility | Relationship with Datadog |
 |---|---|
-| Cơ sở dữ liệu nghiệp vụ | Datadog quan sát hành vi và sức khỏe; dữ liệu nghiệp vụ vẫn nằm trong hệ thống lưu trữ được thiết kế cho nó |
-| Load balancer và service discovery | Đường định tuyến yêu cầu vẫn do nền tảng ứng dụng đảm nhiệm |
-| CI/CD | Datadog có thể nhận ngữ cảnh triển khai; quy trình xây dựng và phát hành vẫn có hệ thống thực thi riêng |
-| Sao lưu và phục hồi | Có cảnh báo về sự cố không đồng nghĩa đã có bản sao lưu hoặc phương án phục hồi |
-| Runbook và người chịu trách nhiệm | Monitor cần gắn với hành động và chủ sở hữu; dashboard tự nó không giải quyết sự cố |
-| Kiểm soát truy cập và quản lý bí mật | Cơ chế quan sát cần tuân theo quyền truy cập của tổ chức và không được trở thành nơi phát tán bí mật |
+| Business database | Datadog observes behavior and health; business data remains in the storage system designed for it |
+| Load balancer and service discovery | Request routing paths remain the responsibility of the application platform |
+| CI/CD | Datadog can receive deployment context; build and release pipelines still have their own execution systems |
+| Backup and recovery | Having an alert about an incident does not mean backups or recovery procedures exist |
+| Runbooks and owners | Monitors need to be tied to actions and owners; dashboards alone do not resolve incidents |
+| Access control and secrets management | Observability mechanisms must follow organizational access controls and must not become a channel for leaking secrets |
 
-Một thông báo cảnh báo chỉ có giá trị vận hành khi người nhận hiểu ảnh hưởng, biết kiểm tra ở đâu và có khả năng hành động.
+An alert notification only has operational value when the recipient understands the impact, knows where to look, and has the ability to act.
 
-## 9. Thiết kế đường telemetry khi xảy ra lỗi
+## 9. Designing the telemetry path for failures
 
-### 9.1. Đường thu thập phải có giới hạn
+### 9.1. Collection paths must have limits
 
-Nếu mạng tới đích thu thập gián đoạn, cần biết thành phần xuất dữ liệu sẽ thử lại, đệm hay loại bỏ theo cách nào. Các lựa chọn này đánh đổi giữa khả năng giữ dữ liệu và tài nguyên tiêu thụ.
+If the network to the ingestion destination is interrupted, you must know how the exporting component retries, buffers, or drops data. These choices trade off data retention against resource consumption.
 
-Một thiết kế cần trả lời được:
+A design must answer:
 
-- Bộ đệm dùng bộ nhớ hay đĩa và có giới hạn bao nhiêu?
-- Khi đầy, tín hiệu nào bị giảm hoặc loại bỏ?
-- Mất telemetry có làm request nghiệp vụ chờ lâu không?
-- Khi kết nối phục hồi, lưu lượng gửi bù có gây áp lực lên mạng hoặc máy chủ không?
+- Does the buffer use memory or disk, and what is its limit?
+- When full, which signals are throttled or dropped?
+- Does losing telemetry cause business requests to wait longer?
+- When connectivity recovers, does catch-up traffic put pressure on the network or servers?
 
-Không mặc định rằng mọi loại telemetry đều được gửi bất đồng bộ hoặc không thể bị mất. Phải xác nhận hành vi của thành phần thực tế khi triển khai.
+Do not assume all telemetry types are sent asynchronously or cannot be lost. Actual component behavior must be verified during deployment.
 
-### 9.2. Không có dữ liệu khác với giá trị bằng không
+### 9.2. Missing data is different from zero
 
-Nếu biểu đồ số lỗi về 0, có thể ứng dụng đã hết lỗi. Nhưng cũng có thể ứng dụng hoặc đường thu thập đã dừng nên không còn điểm dữ liệu.
+If an error chart drops to 0, the application may have stopped producing errors. However, the application or collection pipeline may also have stopped, leaving no data points.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Giá trị 0:** có dữ liệu đo cho biết không phát sinh lỗi trong phạm vi đo.
-- **Không có dữ liệu:** chưa đủ bằng chứng để kết luận hệ thống khỏe.
+- **Zero value:** measurement data exists indicating no errors occurred within the measured scope.
+- **No data:** insufficient evidence to conclude the system is healthy.
 
-Một hệ thống quan sát nên có cách phát hiện việc mất tín hiệu quan trọng, phù hợp với chu kỳ hoạt động của nguồn phát. Workload chạy theo lịch không thể dùng cùng giả định về tính liên tục với API phục vụ liên tục.
+An observability system should have a way to detect loss of critical signals, tailored to the emission cadence of the source. Scheduled workloads cannot use the same continuity assumptions as continuously serving APIs.
 
-### 9.3. Quan sát chính hệ thống quan sát
+### 9.3. Observing the observability system itself
 
-Khi ứng dụng vẫn chạy nhưng Datadog không nhận đủ dữ liệu, cần kiểm tra từng chặng:
+When the application is still running but Datadog is not receiving enough data, check stage by stage:
 
-1. Nguồn có phát tín hiệu không?
-2. Instrumentation có hoạt động trong tiến trình đúng không?
-3. Agent hoặc bộ thu thập có nhận được dữ liệu không?
-4. Có lỗi quyền đọc, cấu hình đích gửi, mạng hoặc xác thực không?
-5. Dữ liệu có bị lọc, lấy mẫu hoặc gắn sai ngữ cảnh không?
-6. Truy vấn có chọn đúng thời gian, môi trường và dịch vụ không?
+1. Is the source emitting signals?
+2. Is instrumentation active in the right process?
+3. Is the Agent or collector receiving the data?
+4. Are there read permission errors, destination configuration issues, or network/authentication errors?
+5. Is data being filtered, sampled, or tagged with the wrong context?
+6. Is the query selecting the right time range, environment, and service?
 
-Việc mất một loại tín hiệu không chứng minh rằng mọi loại khác cũng mất. Logs, traces và metrics có thể đi qua các tuyến khác nhau.
+Losing one signal type does not prove all other types are lost. Logs, traces, and metrics may travel along different routes.
 
-## 10. Ranh giới bảo mật và quyền sở hữu dữ liệu
+## 10. Security boundaries and data ownership
 
-Telemetry đi qua một ranh giới dữ liệu khi rời ứng dụng hoặc môi trường hạ tầng. Kiến trúc cần xác định dữ liệu nào được phép gửi, ai được phép xem và ai chịu trách nhiệm cấu hình.
+Telemetry crosses a data boundary when it leaves an application or infrastructure environment. The architecture must define what data is allowed to be sent, who is allowed to view it, and who is responsible for configuration.
 
-Các quyết định cơ bản gồm:
+Basic decisions include:
 
-- Loại bỏ hoặc che thông tin nhạy cảm càng sớm càng phù hợp, ưu tiên tránh phát sinh dữ liệu không cần thiết.
-- Giới hạn quyền của tích hợp cloud theo nhu cầu thu thập.
-- Bảo vệ thông tin xác thực dùng để gửi và truy vấn dữ liệu.
-- Tách quyền cấu hình thu thập, quản lý cảnh báo và xem dữ liệu theo vai trò thực tế.
-- Xác định nơi tiếp nhận, chính sách lưu giữ và phạm vi truy cập theo yêu cầu của tổ chức.
+- Stripping or masking sensitive information as early as appropriate, prioritizing avoiding emitting unnecessary data.
+- Restricting cloud integration permissions to collection needs.
+- Protecting credentials used to send and query data.
+- Separating permissions for collection configuration, alert management, and data viewing according to actual roles.
+- Defining ingestion regions, retention policies, and access scope per organizational requirements.
 
-Không đưa khóa gửi dữ liệu hoặc khóa truy vấn dành cho hệ thống tin cậy vào mã frontend công khai. Với cơ chế thu thập ở phía trình duyệt, cần dùng đúng loại cấu hình được thiết kế cho môi trường đó và giới hạn phù hợp.
+Do not place submission keys or query keys intended for trusted systems into public frontend code. For browser-side collection mechanisms, use the appropriate configuration type designed for that environment with suitable restrictions.
 
-Tag như tên dịch vụ hoặc môi trường cũng cần được quản lý: nếu chứa dữ liệu cá nhân hoặc bí mật, chúng có thể xuất hiện trên nhiều màn hình và trong nhiều truy vấn.
+Tags such as service names or environments also need governance: if they contain personal data or secrets, they can appear across many screens and queries.
 
-## 11. Chi phí thu thập là một phần của kiến trúc
+## 11. Collection cost is part of the architecture
 
-Một hệ thống tạo ra lượng telemetry lớn có thể gây chi phí ở nhiều chặng: CPU của ứng dụng, tài nguyên bộ thu thập, băng thông, lượng dữ liệu gửi vào, xử lý và lưu giữ. Các yếu tố tính phí cụ thể phụ thuộc sản phẩm và thỏa thuận sử dụng; không nên suy ra ngân sách từ số lượng máy chủ đơn thuần.
+A system generating large volumes of telemetry can incur costs at multiple stages: application CPU, collector resources, bandwidth, ingestion volume, processing, and retention. Specific billing factors depend on products and usage agreements; budgets should not be inferred solely from host counts.
 
-Những quyết định kiến trúc thường ảnh hưởng trực tiếp đến lượng dữ liệu:
+Architectural decisions that commonly affect data volume directly:
 
-| Quyết định | Giá trị đem lại | Điểm cần kiểm soát |
+| Decision | Value provided | What needs control |
 |---|---|---|
-| Ghi log chi tiết mọi yêu cầu | Nhiều ngữ cảnh để điều tra | Khối lượng lớn, dữ liệu nhạy cảm và log lặp |
-| Thu traces với độ bao phủ cao | Dễ tìm yêu cầu cụ thể hơn | Tài nguyên thu thập và lượng dữ liệu cần xử lý |
-| Thêm tag hoặc thuộc tính | Lọc và liên kết tốt hơn | Số lượng giá trị, tính nhất quán và nhu cầu thực tế |
-| Giữ dữ liệu lâu hơn | Điều tra hồi cứu và so sánh theo thời gian | Chi phí, yêu cầu truy cập và chính sách lưu giữ |
-| Thu tín hiệu từ mọi môi trường | Phát hiện lỗi sớm hơn | Nhiễu từ thử nghiệm và tài nguyên không còn cần thiết |
+| Verbose logging for every request | Rich context for investigation | High volume, sensitive data, and repetitive logs |
+| Collecting traces with high coverage | Easier to find specific requests | Collection resources and volume of data to process |
+| Adding tags or attributes | Better filtering and correlation | Value counts, consistency, and actual need |
+| Retaining data longer | Retrospective investigation and trend comparison | Cost, access requirements, and retention policies |
+| Collecting signals from all environments | Earlier defect detection | Noise from testing and unneeded resources |
 
-Cần phân biệt lấy mẫu traces, lọc logs và giảm số chuỗi metrics. Đây là những cơ chế khác nhau, tác động lên những khả năng điều tra khác nhau. Giảm một loại dữ liệu không tự giảm tương ứng các loại còn lại.
+Distinguish trace sampling, log filtering, and metric series reduction. These are different mechanisms affecting different investigative capabilities. Reducing one data type does not automatically reduce the others proportionately.
 
-Một quy trình hợp lý là xác định câu hỏi vận hành trước, chọn tín hiệu đủ để trả lời, rồi điều chỉnh mức chi tiết theo rủi ro và nhu cầu thực tế. Không nên tăng thu thập chỉ vì chưa hiểu đang thiếu câu hỏi nào.
+A sound workflow is to define operational questions first, choose sufficient signals to answer them, then tune granularity based on risk and actual need. Do not increase collection simply because you do not yet know which questions are missing.
 
-## 12. Bài tập thiết kế: dịch vụ đặt hàng
+## 12. Design exercise: ordering service
 
-### Bối cảnh
+### Context
 
-Một hệ thống có frontend, `order-api`, cơ sở dữ liệu, hàng đợi và `payment-worker`. API và worker chạy trên Kubernetes. Cơ sở dữ liệu và hàng đợi là dịch vụ được quản lý. Nhóm vận hành cần biết khi nào việc tạo đơn chậm và điều tra được một trường hợp lỗi.
+A system has a frontend, `order-api`, a database, a queue, and `payment-worker`. The API and worker run on Kubernetes. The database and queue are managed services. The operations team needs to know when order creation is slow and be able to investigate a failure case.
 
-### Bước 1: Vẽ đường nghiệp vụ
+### Step 1: Draw the business path
 
-Viết lại đường xử lý:
+Write out the processing path:
 
 ```text
-Người dùng -> Frontend -> order-api -> Cơ sở dữ liệu
-                                  -> Hàng đợi -> payment-worker
+User -> Frontend -> order-api -> Database
+                              -> Queue -> payment-worker
 ```
 
-Ghi rõ bước nào đồng bộ và bước nào xử lý sau. Nếu worker thanh toán xử lý bất đồng bộ, độ trễ của API và thời gian hoàn tất thanh toán là hai phép đo khác nhau; một phép đo không thay thế phép đo kia.
+Specify which steps are synchronous and which are processed asynchronously. If the payment worker runs asynchronously, API latency and payment completion time are two different measurements; one does not replace the other.
 
-### Bước 2: Gắn nguồn tín hiệu
+### Step 2: Attach signal sources
 
-- API: số yêu cầu, tỷ lệ lỗi, độ trễ, traces của các bước xử lý và logs có cấu trúc.
-- Worker: số công việc hoàn tất, lỗi xử lý, thời gian xử lý và tín hiệu về công việc tồn đọng khi có thể đo được.
-- Kubernetes: trạng thái và tài nguyên của pod, node theo phạm vi thu thập.
-- Cơ sở dữ liệu và hàng đợi: tín hiệu qua tích hợp phù hợp với dịch vụ được quản lý.
-- Đợt triển khai: thông tin phiên bản để đối chiếu thay đổi hành vi.
+- API: request count, error rate, latency, traces of processing steps, and structured logs.
+- Worker: completed jobs, processing errors, processing duration, and backlog signals where measurable.
+- Kubernetes: pod and node status and resource usage within collection scope.
+- Database and queue: signals via integrations suitable for the managed services.
+- Deployments: version info to correlate behavioral changes.
 
-### Bước 3: Chọn vị trí thu thập
+### Step 3: Choose collection placement
 
-Đặt bộ thu thập phù hợp ở lớp Kubernetes, cấu hình instrumentation cho API và worker, thiết lập tích hợp cho dịch vụ được quản lý. Xác định riêng đường log nếu log không đi cùng đường traces.
+Place appropriate collectors at the Kubernetes layer, configure instrumentation for the API and worker, and set up integrations for the managed services. Define a separate log path if logs do not share the trace path.
 
-Sơ đồ phải cho thấy các mũi tên telemetry đến Datadog mà không chèn Datadog vào đường phê duyệt đơn hàng hoặc thanh toán.
+The diagram must show telemetry arrows going to Datadog without inserting Datadog into the order approval or payment path.
 
-### Bước 4: Thống nhất ngữ cảnh
+### Step 4: Standardize context
 
-Chọn giá trị nhất quán cho môi trường, dịch vụ, phiên bản và chủ sở hữu. Thiết kế truyền ngữ cảnh tracing qua HTTP và hàng đợi khi cơ chế sử dụng hỗ trợ. Không dùng mã đơn hàng làm tag của metric.
+Choose consistent values for environment, service, version, and owner. Design trace context propagation over HTTP and queues where supported by the mechanisms used. Do not use order IDs as metric tags.
 
-### Bước 5: Mô tả một tình huống mất telemetry
+### Step 5: Describe a telemetry loss scenario
 
-Giả sử Agent không gửi được dữ liệu trong một khoảng thời gian. Mô tả hệ thống nghiệp vụ tiếp tục hoạt động như thế nào, giới hạn tài nguyên của bộ thu thập ra sao và nhóm vận hành phát hiện mất tín hiệu bằng cách nào.
+Suppose the Agent cannot send data for a period of time. Describe how the business system continues operating, what the collector's resource limits are, and how the operations team detects the signal loss.
 
-Không cần giả định rằng dữ liệu chắc chắn sẽ được gửi bù đầy đủ; đáp án phải gắn với cơ chế đệm và xuất dữ liệu đã chọn.
+Do not assume all buffered data will definitely be flushed completely later; the answer must tie back to the chosen buffering and export mechanisms.
 
-### Kết quả mong đợi
+### Expected outcome
 
-Một bản thiết kế đạt yêu cầu cần chỉ ra được:
+A satisfactory design must demonstrate:
 
-- Ranh giới giữa xử lý nghiệp vụ và xuất telemetry.
-- Nguồn phát của từng loại tín hiệu cùng vị trí thu thập.
-- Ngữ cảnh dùng để nối dữ liệu giữa ứng dụng và hạ tầng.
-- Cách tìm nguyên nhân cho một yêu cầu chậm hoặc một công việc thất bại.
-- Hành vi khi đường quan sát gặp sự cố.
-- Những dữ liệu cần giới hạn để kiểm soát tài nguyên, bảo mật và chi phí.
+- The boundary between business processing and telemetry export.
+- The emission source of each signal type along with collection placement.
+- The context used to connect data between applications and infrastructure.
+- How to find the cause of a slow request or a failed job.
+- Behavior when the observability pipeline encounters an issue.
+- Which data needs to be bounded to control resources, security, and cost.
 
-## 13. Tự kiểm tra kiến thức
+## 13. Knowledge self-check
 
-1. Vì sao cài Agent trên mọi node vẫn có thể chưa thấy các bước xử lý bên trong ứng dụng?
-2. Nếu API hoạt động bình thường nhưng không thấy log mới, bạn sẽ kiểm tra các chặng nào?
-3. Vì sao một biểu đồ trống không đủ chứng minh tỷ lệ lỗi đang bằng 0?
-4. Khi nào cần nhìn theo dịch vụ, và khi nào cần nhìn theo pod hoặc node?
-5. Mã đơn hàng phù hợp với loại dữ liệu nào hơn là tag của một metric tổng hợp? Vì sao?
-6. Nếu trace bị tách tại hàng đợi, cần xem xét phần nào ở producer và consumer?
-7. Sự cố ở đường gửi telemetry có thể ảnh hưởng ứng dụng qua những tài nguyên hoặc cơ chế nào?
-8. Với một yêu cầu điều tra mới, làm thế nào quyết định nên thêm metric, log hay span?
+1. Why might installing the Agent on every node still fail to show processing steps inside an application?
+2. If the API is operating normally but no new logs appear, which stages will you check?
+3. Why is an empty chart insufficient to prove the error rate is 0?
+4. When should you look by service, and when should you look by pod or node?
+5. Which data type is an order ID better suited for than as a tag on an aggregated metric? Why?
+6. If a trace breaks at a queue, what needs to be examined on the producer and consumer sides?
+7. Through which resources or mechanisms can an issue in the telemetry export path affect an application?
+8. For a new investigative requirement, how do you decide whether to add a metric, a log, or a span?
 
-Sau bài học, bạn nên có thể đặt Datadog đúng vào sơ đồ hệ thống: nguồn dữ liệu nằm ở ứng dụng và hạ tầng, lớp thu thập đưa tín hiệu ra ngoài, còn Datadog cung cấp nơi liên kết, phân tích và chuyển tín hiệu thành hành động vận hành.
+After this lesson, you should be able to place Datadog accurately in a system diagram: data sources live in applications and infrastructure, the collection layer moves signals outward, and Datadog provides the plane to correlate, analyze, and turn signals into operational action.

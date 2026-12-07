@@ -1,46 +1,46 @@
-# Chọn hỗ trợ Micrometer của Reactor theo phiên bản đang dùng
+# Choosing Reactor's Micrometer Support Based on Your Version
 
-Project Reactor có tích hợp metrics cho Flux, Mono và Scheduler. Cách tích hợp đã thay đổi từ Reactor 3.5.0: các API cũ nằm trong reactor-core được đánh dấu deprecated và module riêng reactor-core-micrometer cung cấp API mới dựa trên tap, registry truyền tường minh và Micrometer Observation.
+Project Reactor includes metrics integration for Flux, Mono, and Scheduler. The integration changed starting with Reactor 3.5.0: legacy APIs inside reactor-core were deprecated, and a separate module reactor-core-micrometer introduced new APIs based on tap, an explicitly passed registry, and Micrometer Observation.
 
-Vì vậy, trước khi thêm dependency hoặc sao chép ví dụ, cần xác định phiên bản reactor-core thực tế mà ứng dụng đang chạy. Chọn sai API có thể khiến code không biên dịch, tiếp tục dùng API deprecated hoặc tạo hai lớp instrumentation cùng đo một pipeline.
+Therefore, before adding dependencies or copying examples, determine the actual reactor-core version your application runs at runtime. Choosing the wrong API can cause compilation failures, continued use of deprecated APIs, or two instrumentation layers measuring the same pipeline simultaneously.
 
-## 1. Xác định phiên bản Reactor trước tiên
+## 1. Determine the Reactor version first
 
-Phiên bản được khai báo trực tiếp trong pom.xml hoặc build.gradle chưa chắc là phiên bản cuối cùng trên runtime classpath. Spring Boot, Reactor BOM hoặc một dependency khác có thể quản lý và ghi đè phiên bản.
+The version declared directly in pom.xml or build.gradle is not necessarily the final version on the runtime classpath. Spring Boot, the Reactor BOM, or another dependency can manage and override the version.
 
-Hãy kiểm tra dependency đã được resolve:
+Inspect the resolved dependencies:
 
 ~~~bash
 mvn dependency:tree -Dincludes=io.projectreactor:reactor-core,io.projectreactor:reactor-core-micrometer,io.micrometer
 ~~~
 
-Với Gradle:
+With Gradle:
 
 ~~~bash
 ./gradlew dependencyInsight --dependency reactor-core --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency reactor-core-micrometer --configuration runtimeClasspath
 ~~~
 
-Trên Windows PowerShell, dùng .\gradlew thay cho ./gradlew nếu cần. Kiểm tra runtimeClasspath vì compile classpath có thể khác cấu hình đóng gói hoặc chạy ứng dụng.
+On Windows PowerShell, use .\gradlew instead of ./gradlew if needed. Check runtimeClasspath because the compile classpath may differ from the packaging or runtime configuration.
 
-Không chỉ nhìn phiên bản Spring Boot rồi suy ra Reactor. Hãy đọc kết quả dependency resolution để biết chính xác reactor-core và reactor-core-micrometer nào được đưa vào ứng dụng.
+Do not look only at the Spring Boot version and guess the Reactor version. Read the dependency resolution output to know the exact reactor-core and reactor-core-micrometer versions included in the application.
 
-## 2. Bảng chọn API theo phiên bản
+## 2. Version-based API selection table
 
-| Phiên bản Reactor Core | Hướng tích hợp | API chính | Khuyến nghị |
+| Reactor Core version | Integration approach | Main APIs | Recommendation |
 | --- | --- | --- | --- |
-| 3.4.x và cũ hơn | Tích hợp cũ nằm trong reactor-core. | Flux.metrics(), Mono.metrics(), Schedulers.enableMetrics(), Metrics.MicrometerConfiguration. | Dùng để duy trì ứng dụng cũ; Micrometer phải có trên classpath. |
-| 3.5.0 | Module reactor-core-micrometer được giới thiệu. | tap(Micrometer.metrics(registry)), tap(Micrometer.observation(observationRegistry)), Micrometer.timedScheduler(...). | Chọn module mới cho instrumentation mới; API cũ đã deprecated. |
-| 3.6.x trở lên | Tiếp tục dùng module reactor-core-micrometer. | Micrometer.metrics, Micrometer.observation và Micrometer.timedScheduler. | Không thiết kế code mới dựa trên API cũ; kiểm tra Javadoc đúng phiên bản. |
-| Các bản Reactor hiện hành | Module mới vẫn là hướng tích hợp được tài liệu khuyến nghị. | API trong reactor-core-micrometer tương ứng release train. | Dùng BOM và kiểm tra API thực tế khi nâng cấp. |
+| 3.4.x and older | Legacy integration inside reactor-core. | Flux.metrics(), Mono.metrics(), Schedulers.enableMetrics(), Metrics.MicrometerConfiguration. | Use to maintain legacy applications; Micrometer must be on the classpath. |
+| 3.5.0 | The reactor-core-micrometer module is introduced. | tap(Micrometer.metrics(registry)), tap(Micrometer.observation(observationRegistry)), Micrometer.timedScheduler(...). | Choose the new module for new instrumentation; legacy APIs are deprecated. |
+| 3.6.x and later | Continue using the reactor-core-micrometer module. | Micrometer.metrics, Micrometer.observation, and Micrometer.timedScheduler. | Do not design new code around legacy APIs; check Javadoc for your exact version. |
+| Current Reactor releases | The new module remains the recommended integration path in the docs. | APIs in reactor-core-micrometer corresponding to the release train. | Use the BOM and verify actual APIs when upgrading. |
 
-Module reactor-core-micrometer được giới thiệu cùng release train 2022.0 và Reactor 3.5.0. Từ mốc này, Flux.metrics(), Mono.metrics(), Schedulers.enableMetrics() và reactor.util.Metrics được đánh dấu deprecated để chuyển sang API mới.
+The reactor-core-micrometer module was introduced with the 2022.0 release train and Reactor 3.5.0. From that point onward, Flux.metrics(), Mono.metrics(), Schedulers.enableMetrics(), and reactor.util.Metrics were deprecated in favor of the new APIs.
 
-Một số Javadoc vẫn liệt kê API cũ ở các phiên bản mới hơn dù đã ghi chú dự kiến loại bỏ từ sớm nhất ở 3.6.0. Vì vậy, không nên khẳng định các phương thức đó chắc chắn đã bị xóa trong mọi phiên bản 3.6 trở lên. Hãy kiểm tra Javadoc và compile với đúng phiên bản ứng dụng đang dùng; dù còn tồn tại, API deprecated vẫn không phải lựa chọn cho code mới.
+Some Javadocs still list the legacy APIs in newer versions even while noting planned removal as early as 3.6.0. Therefore, do not claim those methods are guaranteed to be removed in every 3.6+ release. Check the Javadoc and compile against the exact version your application uses; even if still present, deprecated APIs are not the choice for new code.
 
-## 3. Reactor 3.4.x: tích hợp cũ trong reactor-core
+## 3. Reactor 3.4.x: legacy integration in reactor-core
 
-Ở các phiên bản trước 3.5.0, Reactor cung cấp operator metrics trực tiếp trên Flux và Mono. Ví dụ:
+In versions prior to 3.5.0, Reactor provides metrics operators directly on Flux and Mono. Example:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -56,11 +56,11 @@ public class LegacyReactorMetrics {
 }
 ~~~
 
-Operator name đặt tên cho sequence; metrics bật việc thu thập các phép đo tại vị trí đó. Nếu không đặt name, Reactor dùng tiền tố mặc định reactor.
+The name operator names the sequence; metrics enables collecting measurements at that position. If name is not set, Reactor uses the default prefix reactor.
 
-Tích hợp cũ dựa vào Micrometer facade có mặt trên classpath. Nếu thiếu Micrometer, operator metrics có thể hoạt động như no-op: pipeline vẫn chạy nhưng không có metric được ghi nhận. Vì vậy, chỉ nhìn thấy code .metrics() không chứng minh rằng dữ liệu đang được xuất.
+The legacy integration relies on the Micrometer facade being present on the classpath. If Micrometer is missing, the metrics operator may behave as a no-op: the pipeline still runs, but no metrics are recorded. Thus, merely seeing .metrics() in code does not prove data is being exported.
 
-Trong phiên bản cũ, registry được cấu hình qua global registry của Reactor:
+In legacy versions, the registry is configured via Reactor's global registry:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -74,11 +74,11 @@ public class LegacyRegistryConfiguration {
 }
 ~~~
 
-Cách này dùng cấu hình tĩnh toàn cục. Nó khiến việc kiểm soát registry theo từng pipeline hoặc từng ứng dụng khó rõ ràng hơn, đặc biệt trong test và ứng dụng có nhiều registry.
+This approach uses global static configuration. It makes controlling registries per pipeline or per application less explicit, especially in tests and applications with multiple registries.
 
-### Metric của Scheduler trong phiên bản cũ
+### Scheduler metrics in legacy versions
 
-Với Reactor 3.4.x, scheduler metrics được bật bằng:
+In Reactor 3.4.x, scheduler metrics are enabled with:
 
 ~~~java
 import reactor.core.scheduler.Schedulers;
@@ -91,13 +91,13 @@ public class LegacySchedulerMetrics {
 }
 ~~~
 
-Nên gọi phương thức này trước khi các Scheduler cần đo được tạo. Cơ chế cũ áp dụng decorator lên các ExecutorService đứng sau nhiều Scheduler. Nó có phạm vi toàn cục và có thể công bố dữ liệu từ các scheduler không cần theo dõi.
+This method should be called before the Schedulers to be measured are created. The legacy mechanism applies a decorator to the ExecutorService instances backing many Schedulers. It has global scope and can publish data from schedulers you did not intend to monitor.
 
-Nếu ứng dụng đang ở Reactor 3.4.x, hãy dùng API được tài liệu đúng phiên bản hỗ trợ. Khi có kế hoạch nâng lên 3.5+, chuyển dần sang reactor-core-micrometer thay vì mang cách cấu hình global registry sang phiên bản mới.
+If the application is on Reactor 3.4.x, use the API supported by that version's documentation. When planning an upgrade to 3.5+, migrate gradually to reactor-core-micrometer instead of carrying global registry configuration forward into newer versions.
 
-## 4. Reactor 3.5.0+: thêm module reactor-core-micrometer
+## 4. Reactor 3.5.0+: add the reactor-core-micrometer module
 
-Từ Reactor 3.5.0, phần hỗ trợ Micrometer được tách thành artifact riêng:
+Starting with Reactor 3.5.0, Micrometer support is split into a separate artifact:
 
 ~~~xml
 <dependency>
@@ -106,9 +106,9 @@ Từ Reactor 3.5.0, phần hỗ trợ Micrometer được tách thành artifact 
 </dependency>
 ~~~
 
-Module này cung cấp entry point Micrometer và yêu cầu truyền registry tường minh. Nó không dựa vào một global MeterRegistry được cấu hình ẩn bên trong Reactor.
+This module provides the Micrometer entry point and requires passing a registry explicitly. It does not rely on a hidden global MeterRegistry configured inside Reactor.
 
-Với Maven, có thể dùng Reactor BOM để quản lý các artifact tương thích:
+With Maven, you can use the Reactor BOM to manage compatible artifacts:
 
 ~~~xml
 <dependencyManagement>
@@ -135,9 +135,9 @@ Với Maven, có thể dùng Reactor BOM để quản lý các artifact tương 
 </dependencies>
 ~~~
 
-Khai báo property reactor.bom.version trong pom.xml hoặc thay placeholder bằng release train GA đã chọn. Trong ví dụ Gradle, khai báo reactorBomVersion trong gradle.properties hoặc thay bằng version cụ thể. Không dùng snapshot/milestone trong production nếu chưa có chủ đích.
+Declare the reactor.bom.version property in pom.xml or replace the placeholder with your chosen GA release train. In the Gradle example, declare reactorBomVersion in gradle.properties or replace it with a specific version. Do not use snapshots or milestones in production unless intentional.
 
-Với Gradle:
+With Gradle:
 
 ~~~kotlin
 dependencies {
@@ -147,13 +147,13 @@ dependencies {
 }
 ~~~
 
-Thay reactorBomVersion bằng release train tương thích với phiên bản Reactor mà dự án chọn. BOM quản lý một nhóm artifact có thể mang số phiên bản khác nhau; không giả định reactor-core-micrometer luôn có cùng số version với reactor-core.
+Replace reactorBomVersion with a release train compatible with your project's Reactor version. A BOM manages a group of artifacts that may have different version numbers; do not assume reactor-core-micrometer always has the exact same version number as reactor-core.
 
-Nếu ứng dụng đã dùng Spring Boot dependency management, kiểm tra xem BOM hiện tại có quản lý artifact reactor-core-micrometer hay không. Không thêm một BOM thứ hai một cách máy móc vì nó có thể ghi đè phiên bản Reactor mà Spring Boot đã chọn. Có thể dùng dependency management hiện có nếu nó quản lý đầy đủ; nếu không, chọn version tương thích có chủ đích và xác minh bằng dependency tree.
+If the application already uses Spring Boot dependency management, check whether the existing BOM manages the reactor-core-micrometer artifact. Do not blindly add a second BOM because it may override the Reactor version selected by Spring Boot. You can rely on existing dependency management if it covers the artifact; otherwise, choose a compatible version intentionally and verify via the dependency tree.
 
-## 5. Đo Publisher bằng Micrometer.metrics
+## 5. Instrumenting Publishers with Micrometer.metrics
 
-API Micrometer.metrics dùng tap để gắn SignalListener vào reactive sequence:
+The Micrometer.metrics API uses tap to attach a SignalListener to a reactive sequence:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -177,15 +177,15 @@ public class ReactorPublisherMetrics {
 }
 ~~~
 
-Tên và tag được đặt trước tap để listener có thể nhận diện metadata của sequence. Nếu không đặt name, module dùng tiền tố mặc định reactor. Với hệ thống metrics yêu cầu schema tag nhất quán, hãy đặt tên rõ ràng và giữ cùng tập tag cho mọi series có cùng tên.
+The name and tag are placed before tap so the listener can read the sequence metadata. If name is omitted, the module uses the default prefix reactor. For metrics systems requiring a consistent tag schema, set clear names and keep the same tag set for all series sharing a name.
 
-MeterRegistry được truyền trực tiếp vào Micrometer.metrics. Điều này làm rõ metric được ghi vào registry nào, thuận tiện cho ứng dụng có nhiều backend và cho kiểm thử với SimpleMeterRegistry.
+MeterRegistry is passed directly into Micrometer.metrics. This makes it explicit which registry receives the metrics, which is convenient for applications with multiple backends and for testing with SimpleMeterRegistry.
 
-Các metric do listener tạo ra mô tả vòng đời và tín hiệu của sequence, ví dụ thời lượng từ subscription đến termination/cancellation, độ trễ giữa các onNext và lượng request. Tên và kiểu meter cụ thể phụ thuộc phiên bản module; tham khảo danh sách meters của đúng phiên bản thay vì hard-code dashboard theo tài liệu khác release.
+The metrics produced by the listener describe sequence lifecycle and signals, such as duration from subscription to termination/cancellation, latency between onNext emissions, and request counts. Specific meter names and types depend on the module version; consult the meter list for your exact version rather than hard-coding dashboards from another release's documentation.
 
-### Đặt tap đúng phạm vi cần đo
+### Placing tap at the right scope to measure
 
-tap quan sát các tín hiệu đi qua vị trí của nó trong pipeline. Vì vậy, vị trí đặt tap quyết định đoạn sequence mà listener quan sát.
+tap observes signals passing through its position in the pipeline. Therefore, where you place tap determines which segment of the sequence the listener observes.
 
 ~~~java
 Flux<Order> flow = orderSource()
@@ -196,18 +196,18 @@ Flux<Order> flow = orderSource()
         .flatMap(this::persist);
 ~~~
 
-Trong ví dụ, instrumentation được gắn ở một vị trí cụ thể của chuỗi. Nếu mục tiêu là đo toàn bộ quá trình enrich và persist, hãy đặt tap tại vị trí bao quanh đúng phạm vi đó theo chiều tín hiệu của Reactor. Có thể dùng nhiều tên sequence cho các giai đoạn khác nhau, nhưng cần kiểm soát số meter và ý nghĩa từng phạm vi.
+In the example, instrumentation is attached at a specific point in the chain. If the goal is to measure the entire enrichment and persistence process, place tap at a position encompassing that exact scope according to Reactor signal flow. You can use multiple sequence names for different stages, but keep meter counts and the meaning of each scope under control.
 
-## 6. Chọn Micrometer.metrics hay Micrometer.observation
+## 6. Choosing Micrometer.metrics vs. Micrometer.observation
 
-Module mới có hai cách gắn instrumentation phổ biến:
+The new module offers two common ways to attach instrumentation:
 
-| API | Đầu vào | Mục tiêu | Đặc điểm |
+| API | Input | Goal | Characteristics |
 | --- | --- | --- | --- |
-| Micrometer.metrics(registry) | MeterRegistry | Thu thập bộ metrics cụ thể của Reactor publisher. | Cung cấp các meter về tín hiệu và vòng đời sequence. |
-| Micrometer.observation(observationRegistry) | ObservationRegistry | Quan sát vòng đời một reactive chain theo mô hình Micrometer Observation. | Có thể tạo metrics, tracing span hoặc các handler khác tùy cấu hình. |
+| Micrometer.metrics(registry) | MeterRegistry | Collect Reactor publisher-specific metrics. | Provides meters on signals and sequence lifecycle. |
+| Micrometer.observation(observationRegistry) | ObservationRegistry | Observe the lifecycle of a reactive chain using the Micrometer Observation model. | Can produce metrics, tracing spans, or other handler outputs depending on configuration. |
 
-Ví dụ dùng Observation:
+Example using Observation:
 
 ~~~java
 import io.micrometer.observation.ObservationRegistry;
@@ -230,15 +230,15 @@ public class ReactorObservation {
 }
 ~~~
 
-ObservationRegistry là registry của Micrometer Observation, không phải MeterRegistry. Đừng truyền MeterRegistry vào phương thức observation hoặc ngược lại.
+ObservationRegistry is the registry for Micrometer Observation, not MeterRegistry. Do not pass a MeterRegistry to the observation method or vice versa.
 
-Observation phù hợp khi ứng dụng muốn dùng một điểm quan sát chung cho metrics, tracing và các handler liên quan. Việc nó tạo timer, span hoặc dữ liệu khác phụ thuộc ObservationHandler và cấu hình runtime. Chỉ thêm tap observation không tự động bảo đảm backend tracing hay metrics đã được cấu hình.
+Observation fits when the application wants a single observation point for metrics, tracing, and related handlers. Whether it creates timers, spans, or other outputs depends on registered ObservationHandlers and runtime configuration. Simply adding tap observation does not automatically guarantee tracing or metrics backends are configured.
 
-Micrometer.metrics và Micrometer.observation không tạo cùng một tập meter. Metrics tap cung cấp góc nhìn chi tiết về tín hiệu; Observation tập trung vào vòng đời của toàn bộ operation được quan sát. Chọn theo câu hỏi vận hành và tránh gắn cả hai vào cùng phạm vi chỉ vì muốn có nhiều metric hơn.
+Micrometer.metrics and Micrometer.observation do not produce the same set of meters. The metrics tap provides detailed signal-level visibility; Observation focuses on the lifecycle of the overall observed operation. Choose based on your operational question and avoid attaching both to the same scope just to get more metrics.
 
-## 7. Theo dõi Scheduler bằng Micrometer.timedScheduler
+## 7. Monitoring Schedulers with Micrometer.timedScheduler
 
-Scheduler là thành phần quan trọng trong ứng dụng Reactor vì nó quyết định công việc bất đồng bộ được lập lịch và thực thi ở đâu. Module mới cung cấp Micrometer.timedScheduler để bọc một Scheduler cụ thể:
+A Scheduler is a key component in a Reactor application because it determines where asynchronous work is scheduled and executed. The new module provides Micrometer.timedScheduler to wrap a specific Scheduler:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -261,27 +261,27 @@ public class SchedulerInstrumentation {
 }
 ~~~
 
-Đối số đầu là Scheduler cần bọc; đối số thứ hai là MeterRegistry; đối số thứ ba là prefix của các meter; đối số cuối là tag bổ sung tùy chọn.
+The first argument is the Scheduler to wrap; the second is the MeterRegistry; the third is the prefix for the meters; the last is optional extra tags.
 
-Chỉ các task được submit thông qua Scheduler wrapper trả về từ timedScheduler mới được đo. Nếu code tiếp tục submit trực tiếp vào original Scheduler, các task đó không đi qua wrapper và sẽ không được tính bởi instrumentation này.
+Only tasks submitted through the Scheduler wrapper returned by timedScheduler are measured. If code continues submitting directly to the original Scheduler, those tasks bypass the wrapper and will not be counted by this instrumentation.
 
-Đây là lựa chọn có chủ đích: ứng dụng chọn Scheduler nào cần theo dõi và registry nào nhận dữ liệu. Nó tránh việc bật metrics toàn cục cho mọi executor như cách cũ.
+This is a deliberate design choice: the application selects which Scheduler to monitor and which registry receives the data. It avoids enabling metrics globally for every executor as the legacy approach did.
 
-Giữ reference đến Scheduler wrapper và quản lý dispose theo vòng đời của ứng dụng. Nếu wrapper dùng chung một Scheduler gốc, cần thống nhất component nào sở hữu và đóng Scheduler để không dispose tài nguyên khi nơi khác còn sử dụng.
+Keep a reference to the Scheduler wrapper and manage its disposal according to the application lifecycle. If wrappers share a single underlying Scheduler, agree on which component owns and closes the Scheduler so resources are not disposed while still in use elsewhere.
 
-## 8. Thay Schedulers.enableMetrics bằng timedScheduler
+## 8. Replacing Schedulers.enableMetrics with timedScheduler
 
-Trong code cũ, ứng dụng có thể gọi:
+In legacy code, an application might call:
 
 ~~~java
 Schedulers.enableMetrics();
 ~~~
 
-Phương thức này đã deprecated từ Reactor 3.5.0. Hướng thay thế là bọc riêng Scheduler bằng Micrometer.timedScheduler và truyền MeterRegistry cùng prefix.
+This method has been deprecated since Reactor 3.5.0. The replacement is to wrap individual Schedulers with Micrometer.timedScheduler and pass a MeterRegistry and prefix.
 
-Không thay bằng một wrapper rồi vẫn gọi Schedulers.enableMetrics ở nơi khác cho cùng mục đích. Làm vậy có thể tạo hai cơ chế instrumentation, khó phân biệt nguồn meter và tăng số series hoặc ghi nhận trùng.
+Do not replace it with a wrapper while still calling Schedulers.enableMetrics elsewhere for the same purpose. Doing so can create two instrumentation mechanisms, obscure meter sources, and increase time series counts or produce duplicate recordings.
 
-Nếu cần theo dõi nhiều Scheduler, tạo wrapper cho từng Scheduler với prefix và tag riêng:
+If you need to monitor multiple Schedulers, create a wrapper for each Scheduler with a distinct prefix and tags:
 
 ~~~java
 Scheduler ioScheduler = Micrometer.timedScheduler(
@@ -297,11 +297,11 @@ Scheduler cpuScheduler = Micrometer.timedScheduler(
         Tags.of("workload", "cpu"));
 ~~~
 
-Prefix và tag nên phản ánh vai trò ổn định. Không tạo prefix từ request ID, tenant ID hoặc tên người dùng.
+Prefixes and tags should reflect stable roles. Do not construct prefixes from request IDs, tenant IDs, or usernames.
 
-## 9. Tên sequence và tag phải ổn định
+## 9. Sequence names and tags must be stable
 
-Reactor có thể phát hiện metadata từ name và tag operators ở upstream của tap. Ví dụ:
+Reactor can extract metadata from name and tag operators upstream of tap. Example:
 
 ~~~java
 source()
@@ -311,7 +311,7 @@ source()
         .tap(Micrometer.metrics(registry));
 ~~~
 
-Nên dùng tên biểu diễn operation hoặc pipeline, chẳng hạn:
+Use names that represent an operation or pipeline, such as:
 
 - orders.load
 - orders.enrichment
@@ -319,48 +319,48 @@ Nên dùng tên biểu diễn operation hoặc pipeline, chẳng hạn:
 - inventory.reserve
 - events.consume
 
-Tag phù hợp thường có tập giá trị hữu hạn:
+Suitable tags usually have a finite set of values:
 
 - provider: primary, backup.
 - operation: authorize, capture, refund.
 - source: api, scheduler, message.
 - result: success, error, cancelled.
 
-Không đưa URL đầy đủ, order ID, user ID, request ID hoặc nội dung exception vào tag. Các giá trị đó tạo cardinality cao và làm backend metrics tăng chi phí lưu trữ.
+Do not put full URLs, order IDs, user IDs, request IDs, or exception contents into tags. Those values create high cardinality and increase storage costs in the metrics backend.
 
-Một số backend yêu cầu tất cả series có cùng tên metric phải có tập label nhất quán. Nếu pipeline cùng dùng tên nhưng một nhánh thêm tag khác nhánh còn lại, dữ liệu có thể khó tổng hợp hoặc bị backend từ chối. Hãy chuẩn hóa tag schema theo operation.
+Some backends require all series with the same metric name to share a consistent set of labels. If pipelines share a name but one branch adds different tags from another branch, data can be hard to aggregate or be rejected by the backend. Standardize tag schemas per operation.
 
-## 10. Phân biệt metrics và Observation trong kiến trúc Spring
+## 10. Distinguishing metrics and Observation in Spring architecture
 
-Trong ứng dụng Spring Boot, MeterRegistry thường được cấu hình cùng Micrometer registry exporter. ObservationRegistry có thể được cấu hình bởi Spring Boot Actuator và Observation auto-configuration nếu các dependency tương ứng có mặt.
+In a Spring Boot application, MeterRegistry is usually configured alongside Micrometer registry exporters. ObservationRegistry may be configured by Spring Boot Actuator and Observation auto-configuration when the corresponding dependencies are present.
 
-Hãy kiểm tra bean thực tế thay vì tự tạo một registry toàn cục:
+Inspect the actual beans rather than manually creating a global registry:
 
-- Dùng MeterRegistry được inject cho Micrometer.metrics.
-- Dùng ObservationRegistry được inject cho Micrometer.observation.
-- Giữ cấu hình naming/tag nhất quán giữa các reactive pipeline.
-- Kiểm tra ObservationHandler nếu muốn Observation tạo timer hoặc tracing span.
-- Kiểm tra exporter và endpoint để xác nhận meter thực sự được xuất.
+- Use the injected MeterRegistry for Micrometer.metrics.
+- Use the injected ObservationRegistry for Micrometer.observation.
+- Keep naming and tag configurations consistent across reactive pipelines.
+- Check ObservationHandlers if you want Observation to produce timers or tracing spans.
+- Check exporters and endpoints to verify meters are actually exported.
 
-Không cần tự gọi Metrics.MicrometerConfiguration.useRegistry trong code mới. API đó thuộc tích hợp cũ và không cấu hình registry cho reactor-core-micrometer.
+Do not manually call Metrics.MicrometerConfiguration.useRegistry in new code. That API belongs to the legacy integration and does not configure the registry for reactor-core-micrometer.
 
-## 11. Quản lý phiên bản Micrometer đi cùng Reactor
+## 11. Managing the Micrometer version paired with Reactor
 
-reactor-core-micrometer có dependency vào Micrometer. Hãy để dependency management của dự án chọn các phiên bản tương thích giữa Reactor, Micrometer Core và Micrometer Observation.
+reactor-core-micrometer depends on Micrometer. Let your project's dependency management select compatible versions across Reactor, Micrometer Core, and Micrometer Observation.
 
-Các nguyên tắc:
+Guidelines:
 
-1. Dùng Reactor BOM phù hợp với release train của reactor-core.
-2. Không tự suy ra version của reactor-core-micrometer từ version reactor-core.
-3. Không nâng riêng Micrometer lên một major/minor khác nếu chưa kiểm tra compatibility với Reactor và Spring Boot.
-4. Kiểm tra dependency tree để phát hiện nhiều phiên bản Micrometer hoặc Reactor cùng xuất hiện.
-5. Nếu dùng Spring Boot, ưu tiên bộ phiên bản mà Boot quản lý trừ khi có lý do rõ ràng để override.
+1. Use a Reactor BOM matching the release train of reactor-core.
+2. Do not guess the reactor-core-micrometer version from the reactor-core version.
+3. Do not upgrade Micrometer independently to another major/minor version without checking compatibility with Reactor and Spring Boot.
+4. Inspect the dependency tree to detect multiple versions of Micrometer or Reactor appearing together.
+5. If using Spring Boot, prefer the version set managed by Boot unless you have a clear reason to override.
 
-Khi gặp lỗi NoSuchMethodError hoặc NoClassDefFoundError trong Micrometer/Reactor instrumentation, hãy kiểm tra runtime dependency resolution trước. Lỗi có thể do compile với API của một version nhưng runtime lại nạp version khác.
+When encountering NoSuchMethodError or NoClassDefFoundError in Micrometer/Reactor instrumentation, check runtime dependency resolution first. The error can occur when compiling against one version's API while loading another version at runtime.
 
-## 12. Kiểm thử publisher instrumentation
+## 12. Testing publisher instrumentation
 
-Có thể dùng SimpleMeterRegistry để xác minh tap tạo meter sau khi sequence được subscribe và kết thúc:
+You can use SimpleMeterRegistry to verify tap creates meters after the sequence is subscribed and terminates:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -391,76 +391,76 @@ class ReactorMetricsTest {
 }
 ~~~
 
-Test cần dependency reactor-test ở test scope. Nếu tên hoặc loại meter thay đổi giữa các phiên bản module, kiểm tra meter thực tế được đăng ký và cập nhật assertion theo Javadoc của đúng version. Mục tiêu của test là xác nhận pipeline được subscribe và instrumentation ghi dữ liệu, không khóa test vào toàn bộ danh sách meter nội bộ.
+The test requires the reactor-test dependency in test scope. If meter names or types change across module versions, check the actual registered meters and update assertions per the Javadoc of that exact version. The goal of the test is to verify the pipeline is subscribed and instrumentation records data, not to lock the test onto the entire internal meter list.
 
-Có thể dùng StepVerifier để kiểm tra cả completion, error và cancellation. Các kết thúc này có thể được phân biệt bằng tag status trong bộ metric Reactor. Đừng chỉ test luồng hoàn tất bình thường nếu ứng dụng có nhiều cancellation hoặc retry.
+You can use StepVerifier to test completion, error, and cancellation alike. These terminations may be distinguished by a status tag in Reactor's metric set. Do not test only the normal completion flow if your application sees frequent cancellations or retries.
 
-## 13. Kiểm thử Scheduler instrumentation
+## 13. Testing Scheduler instrumentation
 
-Với Scheduler wrapper, kiểm tra rằng task được submit qua wrapper tạo meter, trong khi task submit trực tiếp vào Scheduler gốc không được wrapper đo. Có thể dùng Scheduler nhỏ dành riêng cho test và đảm bảo dispose sau khi test kết thúc.
+For a Scheduler wrapper, verify that tasks submitted through the wrapper produce meters while tasks submitted directly to the original Scheduler are not measured by the wrapper. You can use a small test-dedicated Scheduler and ensure it is disposed after the test ends.
 
-Khi kiểm thử, tránh dùng common Scheduler toàn cục rồi thay đổi trạng thái hoặc dispose nó. Dùng Scheduler riêng để test không ảnh hưởng các test khác.
+When testing, avoid mutating or disposing global common Schedulers. Use a dedicated Scheduler so tests do not interfere with other tests.
 
-Các trường hợp nên kiểm tra:
+Cases to check:
 
-- Task submit qua wrapper được ghi nhận.
-- Task hoàn tất và task lỗi có trạng thái phù hợp.
-- Prefix và tag được áp dụng đúng.
-- Scheduler được dispose khi test kết thúc.
-- Không có hai wrapper cùng đo một đường thực thi ngoài ý muốn.
+- Tasks submitted via the wrapper are recorded.
+- Completed tasks and failed tasks receive appropriate states.
+- Prefixes and tags are applied correctly.
+- The Scheduler is disposed when the test ends.
+- No two wrappers unintentionally measure the same execution path.
 
-## 14. Quy trình chuyển từ API cũ sang API mới
+## 14. Migration steps from legacy APIs to the new APIs
 
-Khi nâng từ Reactor 3.4.x lên 3.5.0 hoặc cao hơn, thực hiện theo thứ tự:
+When upgrading from Reactor 3.4.x to 3.5.0 or higher, follow this sequence:
 
-1. Kiểm tra phiên bản reactor-core thực tế trong runtime.
-2. Chọn reactor-core-micrometer tương thích thông qua Reactor BOM.
-3. Thêm dependency module mới.
-4. Thay Flux.metrics hoặc Mono.metrics bằng tap(Micrometer.metrics(registry)).
-5. Thay Schedulers.enableMetrics bằng Micrometer.timedScheduler cho các Scheduler cần đo.
-6. Nếu cần tracing/Observation, cấu hình ObservationRegistry và dùng Micrometer.observation.
-7. Chuẩn hóa name và tag trước tap.
-8. Loại bỏ cấu hình global registry cũ sau khi không còn API legacy sử dụng.
-9. Kiểm tra dependency tree và compile.
-10. So sánh tên meter, tag và dashboard trước/sau migration; các tên metric có thể thay đổi nên cần cập nhật PromQL và alert.
+1. Check the actual reactor-core version at runtime.
+2. Select a compatible reactor-core-micrometer version via the Reactor BOM.
+3. Add the new module dependency.
+4. Replace Flux.metrics or Mono.metrics with tap(Micrometer.metrics(registry)).
+5. Replace Schedulers.enableMetrics with Micrometer.timedScheduler for the Schedulers you want to measure.
+6. If tracing/Observation is needed, configure ObservationRegistry and use Micrometer.observation.
+7. Standardize name and tag before tap.
+8. Remove legacy global registry configuration once no legacy APIs remain in use.
+9. Check the dependency tree and compile.
+10. Compare meter names, tags, and dashboards before and after migration; metric names may change, requiring updates to PromQL and alerts.
 
-Không bật đồng thời API cũ và mới trên cùng một pipeline để cố giữ dashboard cũ. Hai API có thể công bố tập meter và tên khác nhau; hãy lập kế hoạch migration cho dashboard thay vì đếm cùng một pipeline hai lần.
+Do not enable both legacy and new APIs simultaneously on the same pipeline just to keep old dashboards working. The two APIs can publish different meter sets and names; plan a dashboard migration rather than double-counting the same pipeline.
 
-## 15. Những lỗi thường gặp
+## 15. Common pitfalls
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Error | Cause | Resolution |
 | --- | --- | --- |
-| Không tìm thấy class Micrometer | Chưa thêm reactor-core-micrometer hoặc chọn sai version. | Kiểm tra dependency tree và thêm artifact tương thích. |
-| Code .metrics() biên dịch nhưng không thấy metric | Micrometer không có trên classpath trong tích hợp cũ hoặc pipeline chưa được subscribe. | Kiểm tra classpath, subscription và registry. |
-| API mới không tìm thấy | reactor-core cũ hơn 3.5.0 hoặc thiếu module mới. | Nâng version theo kế hoạch hoặc dùng API legacy đúng phiên bản. |
-| Meter ghi vào registry khác | Code legacy dùng global registry hoặc API mới nhận nhầm registry. | Inject và truyền rõ MeterRegistry/ObservationRegistry. |
-| Scheduler không có metric | Task vẫn submit vào Scheduler gốc thay vì wrapper. | Submit qua Scheduler trả về từ timedScheduler. |
-| Có metric trùng | Bật cả legacy và instrumentation mới cho cùng pipeline. | Chỉ giữ một cơ chế cho mỗi phạm vi đo. |
-| Dashboard đổi tên metric sau migration | Module mới chuẩn hóa tên và tag khác API cũ. | Kiểm tra exposition, cập nhật query và alert. |
-| Build chạy nhưng runtime lỗi linkage | Version Reactor/Micrometer compile và runtime không tương thích. | Dùng BOM, kiểm tra dependencyInsight/dependency:tree. |
-| Cardinality tăng nhanh | Dùng tag động hoặc name được tạo theo request. | Dùng operation name và tag-value hữu hạn. |
-| Observation không tạo trace/span | ObservationHandler hoặc tracing bridge chưa được cấu hình. | Kiểm tra ObservationRegistry và handler tương ứng. |
+| Micrometer class not found | reactor-core-micrometer has not been added or wrong version chosen. | Check dependency tree and add a compatible artifact. |
+| .metrics() compiles but no metrics appear | Micrometer is missing from classpath in legacy integration or pipeline was never subscribed. | Check classpath, subscription, and registry. |
+| New APIs not found | reactor-core is older than 3.5.0 or the new module is missing. | Upgrade per plan or use legacy APIs matching the version. |
+| Meters written to the wrong registry | Legacy code uses global registry or new API receives the wrong registry. | Inject and explicitly pass MeterRegistry/ObservationRegistry. |
+| Scheduler has no metrics | Tasks are still submitted to the original Scheduler instead of the wrapper. | Submit via the Scheduler returned by timedScheduler. |
+| Duplicate metrics | Both legacy and new instrumentation are enabled for the same pipeline. | Keep only one mechanism per measurement scope. |
+| Dashboard metric names changed after migration | The new module standardizes names and tags differently from legacy APIs. | Inspect exposition and update queries and alerts. |
+| Build succeeds but runtime linkage fails | Compile and runtime Reactor/Micrometer versions are incompatible. | Use a BOM and inspect dependencyInsight/dependency:tree. |
+| Cardinality grows rapidly | Dynamic tags or request-scoped names are used. | Use operation names and finite tag values. |
+| Observation produces no traces/spans | ObservationHandler or tracing bridge is not configured. | Inspect ObservationRegistry and corresponding handlers. |
 
-## 16. Checklist chọn hỗ trợ Reactor
+## 16. Checklist for choosing Reactor support
 
-- [ ] Đã xác định phiên bản reactor-core thực tế ở runtime.
-- [ ] Nếu dùng Reactor 3.4.x hoặc cũ hơn, đã hiểu giới hạn của API legacy và yêu cầu Micrometer trên classpath.
-- [ ] Nếu dùng Reactor 3.5.0 trở lên, đã thêm reactor-core-micrometer tương thích.
-- [ ] Dùng Reactor BOM hoặc dependency management rõ ràng để chọn version.
-- [ ] Không giả định version reactor-core-micrometer bằng version reactor-core.
-- [ ] Dùng Micrometer.metrics với MeterRegistry cho publisher metrics.
-- [ ] Dùng Micrometer.observation với ObservationRegistry khi cần Observation/tracing.
-- [ ] Dùng Micrometer.timedScheduler cho Scheduler cần đo.
-- [ ] Task cần theo dõi được submit qua Scheduler wrapper.
-- [ ] Name và tag được đặt trước tap, có schema ổn định và cardinality thấp.
-- [ ] Không bật legacy và API mới cùng lúc cho một phạm vi đo.
-- [ ] Đã kiểm tra runtime dependency tree và compile.
-- [ ] Đã kiểm thử completion, error, cancellation và Scheduler lifecycle.
-- [ ] Đã cập nhật dashboard/alert nếu meter name hoặc tag thay đổi.
+- [ ] Determined the actual runtime reactor-core version.
+- [ ] If using Reactor 3.4.x or older, understood legacy API limitations and the classpath requirement for Micrometer.
+- [ ] If using Reactor 3.5.0 or later, added a compatible reactor-core-micrometer.
+- [ ] Used the Reactor BOM or explicit dependency management to pick versions.
+- [ ] Did not assume the reactor-core-micrometer version equals the reactor-core version.
+- [ ] Used Micrometer.metrics with MeterRegistry for publisher metrics.
+- [ ] Used Micrometer.observation with ObservationRegistry when Observation/tracing is needed.
+- [ ] Used Micrometer.timedScheduler for Schedulers that need measurement.
+- [ ] Submitted tracked tasks through the Scheduler wrapper.
+- [ ] Placed name and tag before tap with a stable schema and low cardinality.
+- [ ] Did not enable legacy and new APIs together for the same measurement scope.
+- [ ] Verified the runtime dependency tree and compilation.
+- [ ] Tested completion, error, cancellation, and Scheduler lifecycle.
+- [ ] Updated dashboards/alerts if meter names or tags changed.
 
-Việc chọn hỗ trợ Micrometer của Reactor bắt đầu từ phiên bản reactor-core đã resolve. Với Reactor cũ, hiểu và duy trì API legacy trong phạm vi cần thiết; từ Reactor 3.5.0, ưu tiên reactor-core-micrometer với registry truyền tường minh. Chọn đúng giữa metrics, Observation và scheduler instrumentation giúp số liệu phản ánh đúng reactive pipeline mà không phụ thuộc vào cấu hình global ẩn.
+Choosing Reactor's Micrometer support starts from the resolved reactor-core version. On older Reactor releases, understand and maintain the legacy APIs where needed; from Reactor 3.5.0 onward, prefer reactor-core-micrometer with an explicitly passed registry. Choosing appropriately between metrics, Observation, and scheduler instrumentation ensures data accurately reflects reactive pipelines without relying on hidden global configuration.
 
-## Tài liệu tham khảo
+## References
 
 - [Reactor Reference Guide - Exposing Reactor metrics](https://projectreactor.io/docs/core/release/reference/metrics.html)
 - [Reactor Migration Guide - 3.4.x to 3.5.0](https://github.com/reactor/reactor-core/wiki/Migration-Guides)

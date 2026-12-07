@@ -1,75 +1,75 @@
-# Agent Observability cho ứng dụng LLM và tác nhân AI
+# Agent Observability for LLM Applications and AI Agents
 
-Một ứng dụng AI có thể trả HTTP 200 trong khi câu trả lời sai tài liệu, gọi công cụ không cần thiết hoặc dùng nhiều token hơn dự kiến. Một agent cũng có thể hoàn tất lời gọi model nhưng lặp lại cùng thao tác, không đạt mục tiêu của người dùng. Theo dõi ứng dụng này cần nhìn cả đường xử lý, chi phí và chất lượng kết quả.
+An AI application can return HTTP 200 while producing an answer that contradicts documentation, invokes unnecessary tools, or consumes more tokens than expected. An agent can also complete model calls yet repeat the same operation without achieving the user's goal. Monitoring such applications requires visibility into the execution path, cost, and output quality.
 
-Bài học thuộc chương **Quan sát ứng dụng AI**, giới thiệu Datadog Agent Observability cho ứng dụng LLM, workflow có mô hình và tác nhân AI. Nội dung nối các khái niệm trace/span với metrics, logs, APM, đánh giá chất lượng và quản lý dữ liệu thu thập. Các ứng dụng, model, tình huống và số liệu trong bài là ví dụ tự dựng. Bài viết không gọi model, không chạy SDK, không gửi prompt hoặc telemetry tới dịch vụ bên ngoài.
+This lesson belongs to the **AI Application Observability** chapter and introduces Datadog Agent Observability for LLM applications, model-driven workflows, and AI agents. The content connects trace and span concepts with metrics, logs, APM, quality evaluations, and ingested data governance. The applications, models, scenarios, and figures in this lesson are self-constructed examples. This article does not invoke models, run SDKs, or send prompts or telemetry to external services.
 
-## 1. Agent Observability là gì trong Datadog
+## 1. What Agent Observability Is in Datadog
 
-Tài liệu hiện hành dùng tên **Agent Observability** cho khả năng theo dõi, điều tra và đánh giá ứng dụng LLM cùng agent workflows. Nhiều đường dẫn tài liệu và tên API/SDK vẫn chứa `llm_observability` hoặc `LLMObs`. Xem [Agent Observability Overview](https://docs.datadoghq.com/llm_observability/).
+Current documentation uses the name **Agent Observability** for the capability to monitor, investigate, and evaluate LLM applications and agent workflows. Many documentation URLs and API/SDK identifiers still contain `llm_observability` or `LLMObs`. See [Agent Observability Overview](https://docs.datadoghq.com/llm_observability/).
 
-“Agent” trong tên sản phẩm không đồng nghĩa với **Datadog Agent**, thành phần thu thập telemetry được triển khai trên hạ tầng. Một bên nói về quan sát ứng dụng AI; bên kia là một thành phần trong kiến trúc thu nhận dữ liệu.
+"Agent" in the product name is not synonymous with the **Datadog Agent**, the telemetry collection component deployed on infrastructure. One refers to observing AI applications; the other is a component in the data ingestion architecture.
 
-Ứng dụng AI được quan sát có thể là chatbot, trợ lý tìm kiếm tài liệu, workflow RAG hoặc agent quyết định gọi công cụ. Mức dữ liệu thấy được phụ thuộc instrumentation, framework, SDK và đường gửi dữ liệu đã cấu hình.
+The AI application being observed may be a chatbot, a document search assistant, a RAG workflow, or an agent that decides when to call tools. The level of observable data depends on the instrumentation, framework, SDK, and configured ingestion path.
 
-Trace không phải cửa sổ nhìn đầy đủ vào mọi hoạt động bên trong model. Nó ghi các thao tác và dữ liệu mà integration hoặc ứng dụng cung cấp, chẳng hạn model call, tool call, input/output được phép thu và kết quả xử lý. Không coi một cây span là bản ghi toàn bộ suy nghĩ nội bộ của LLM.
+A trace is not a complete window into everything happening inside a model. It records the operations and data provided by the integration or application, such as model calls, tool calls, permitted input/output, and processing outcomes. Do not treat a span tree as a record of all internal reasoning inside an LLM.
 
-## 2. Những câu hỏi APM truyền thống chưa đủ để trả lời
+## 2. Questions Traditional APM Cannot Fully Answer
 
-APM, logs và metrics hạ tầng vẫn hữu ích: request có lỗi không, database chậm ở đâu, tài nguyên có cạn không. Agent Observability thêm ngữ cảnh của các thao tác AI để nối vận hành với kết quả.
+APM, logs, and infrastructure metrics remain useful: did the request error, where is the database slow, are resources exhausted? Agent Observability adds context for AI operations to connect runtime behavior with outcomes.
 
-| Câu hỏi vận hành | Câu hỏi bổ sung cho ứng dụng AI |
+| Operational question | Additional question for AI applications |
 | --- | --- |
-| Request mất bao lâu? | Bao nhiêu thời gian cho retrieval, model, tool và vòng lặp? |
-| Server có trả lỗi không? | Trả được câu nhưng có đáp ứng yêu cầu và dựa đúng nguồn không? |
-| Có bao nhiêu request? | Một yêu cầu người dùng tạo bao nhiêu model/tool calls? |
-| Tài nguyên dùng bao nhiêu? | Token và chi phí ước tính thay đổi theo model/workflow nào? |
-| Deploy có hồi quy không? | Prompt, model, dữ liệu retrieval hoặc tool schema nào đổi? |
-| Có lỗi truy cập không? | Agent có gọi đúng công cụ trong phạm vi quyền được cấp không? |
+| How long did the request take? | How much time went to retrieval, model calls, tools, and loops? |
+| Did the server return an error? | Was an answer returned that meets requirements and relies on the right sources? |
+| How many requests were there? | How many model/tool calls does one user request generate? |
+| How many resources were used? | How do tokens and estimated cost vary by model/workflow? |
+| Did a deploy cause a regression? | Which prompt, model, retrieval data, or tool schema changed? |
+| Were there access errors? | Did the agent invoke the right tools within its granted permissions? |
 
-Ví dụ, HTTP 200 và độ trễ thấp chưa chứng minh trợ lý trích đúng chính sách. Ngược lại, câu trả lời đúng nhưng mất nhiều vòng gọi model vẫn có thể không đạt ngân sách thời gian hoặc chi phí.
+For example, HTTP 200 and low latency do not prove that an assistant cited the right policy. Conversely, a correct answer that requires many rounds of model calls can still exceed time or cost budgets.
 
-Tổ chức phép đo theo mục tiêu sản phẩm: người dùng muốn nhận kết quả gì, ứng dụng được phép làm gì và đội vận hành cần bằng chứng nào khi không đạt.
+Organize measurements around product goals: what outcome the user wants to receive, what the application is permitted to do, and what evidence operators need when those goals are not met.
 
-## 3. Mô hình một agent tra cứu tài liệu
+## 3. Model of a Document Lookup Agent
 
-Ví dụ lab là `lab-docs-assistant`, chỉ trả lời trên một tập tài liệu giả, không gửi email, sửa hệ thống hay thao tác tài khoản thật.
+The lab example is `lab-docs-assistant`, which only answers from a synthetic document set and does not send emails, modify systems, or act on real accounts.
 
 ```mermaid
 flowchart LR
-    U[Yêu cầu từ người dùng lab] --> A[Agent điều phối]
-    A --> L1[LLM chọn hướng xử lý]
-    L1 --> R[Retrieval tài liệu giả]
-    R --> L2[LLM tạo câu trả lời có nguồn]
-    L2 --> V[Kiểm tra kết quả theo hợp đồng]
-    V --> O[Trả kết quả]
-    L1 -. khi cần .-> T[Tool chỉ đọc trong lab]
-    T -. kết quả .-> L2
+    U[Request from lab user] --> A[Orchestrating agent]
+    A --> L1[LLM chooses execution path]
+    L1 --> R[Retrieval of synthetic documents]
+    R --> L2[LLM generates sourced answer]
+    L2 --> V[Validate result against contract]
+    V --> O[Return result]
+    L1 -. when needed .-> T[Read-only tool in lab]
+    T -. result .-> L2
 ```
 
-Một request có thể đi qua ít hoặc nhiều bước. Nếu câu hỏi đã đủ dữ liệu, agent có thể không gọi tool. Nếu cần thêm thông tin, nó có thể gọi retrieval hoặc một API đọc được phép.
+A request may go through fewer or more steps. If the question already has sufficient data, the agent may skip calling a tool. If more information is needed, it may invoke retrieval or an authorized read API.
 
-Khi điều tra, cần hiểu đường đi thực của request đó: tool nào được chọn, đầu vào được kiểm soát ra sao, có retry hay fallback không và cuối cùng trả gì. Không áp một sơ đồ cố định lên mọi trace của agent có hành vi động.
+When investigating, you need to understand the actual path of that request: which tool was selected, how inputs were validated, whether retries or fallbacks occurred, and what was ultimately returned. Do not force a fixed diagram onto every trace of an agent with dynamic behavior.
 
-Sơ đồ là kiến trúc minh họa, không phải tuyên bố mọi framework sẽ tự sinh đủ spans tương ứng. Các bước riêng của ứng dụng có thể cần manual instrumentation.
+The diagram illustrates the architecture and does not imply that every framework will automatically emit all corresponding spans. Application-specific steps may require manual instrumentation.
 
-## 4. Trace và các span kinds
+## 4. Traces and Span Kinds
 
-Datadog dùng span để biểu diễn một đơn vị công việc và trace để nhóm các thao tác xử lý một request. Các span kinds gồm LLM, Workflow, Agent, Tool, Task, Embedding và Retrieval. Xem [Agent Observability Terms and Concepts](https://docs.datadoghq.com/llm_observability/quickstart/terms/).
+Datadog uses a span to represent a unit of work and a trace to group the operations that process a request. Span kinds include LLM, Workflow, Agent, Tool, Task, Embedding, and Retrieval. See [Agent Observability Terms and Concepts](https://docs.datadoghq.com/llm_observability/quickstart/terms/).
 
-| Span kind | Cách dùng trong ví dụ tự dựng |
+| Span kind | Usage in the self-constructed example |
 | --- | --- |
-| Agent | Lượt agent điều phối yêu cầu tra cứu |
-| Workflow | Chuỗi RAG đã định trước nằm trong lượt xử lý |
-| LLM | Một lần gọi model để chọn hành động hoặc tạo câu trả lời |
-| Retrieval | Lấy các tài liệu liên quan từ kho kiến thức |
-| Embedding | Tạo vector cho thao tác cần embedding |
-| Tool | Lời gọi công cụ do agent chọn theo contract |
-| Task | Một bước xử lý nội bộ như chuẩn hóa dữ liệu |
+| Agent | The agent turn orchestrating the lookup request |
+| Workflow | A predefined RAG chain within the processing turn |
+| LLM | A model invocation to choose an action or generate an answer |
+| Retrieval | Fetching relevant documents from the knowledge base |
+| Embedding | Generating vectors for operations that require embeddings |
+| Tool | A tool call selected by the agent under its contract |
+| Task | An internal processing step such as data normalization |
 
-Chọn kind theo ngữ nghĩa, không chỉ theo tên hàm. Một thao tác database nội bộ hoặc bước tiền xử lý không tự trở thành LLM call. Không gắn nhãn mọi span là LLM để làm chúng xuất hiện cùng nhóm metric.
+Choose the kind based on semantics, not just function names. An internal database operation or preprocessing step does not become an LLM call on its own. Do not label every span as LLM just to make them appear in the same metric group.
 
-Một cấu trúc trace minh họa:
+An illustrative trace structure:
 
 ```text
 agent: answer_document_question
@@ -81,85 +81,85 @@ agent: answer_document_question
   task: validate_output_shape
 ```
 
-Root cần phù hợp loại thao tác và khả năng SDK; tài liệu phân biệt kinds có thể làm root với kinds dùng làm bước con. Giữ parent-child theo thực thi thực tế, tránh tạo span tách rời khiến một workflow trông như nhiều request không liên quan.
+The root must match the operation type and SDK capabilities; documentation distinguishes kinds that can act as roots from kinds used as child steps. Keep parent-child relationships aligned with actual execution, and avoid creating detached spans that make one workflow look like multiple unrelated requests.
 
-## 5. Request, trace và session là các phạm vi khác nhau
+## 5. Requests, Traces, and Sessions Are Different Scopes
 
-Một cuộc hội thoại có thể gồm nhiều request và nhiều trace. Session giúp nhóm các tương tác khi ứng dụng có định danh phiên phù hợp; nó không thay thế trace ID của từng lần xử lý.
+A conversation may consist of multiple requests and multiple traces. Sessions group interactions when the application provides an appropriate session identifier; they do not replace the trace ID of each individual processing turn.
 
-Ví dụ người dùng lab hỏi ba lượt: tìm tài liệu, yêu cầu giải thích rồi hỏi lại một ngoại lệ. Mỗi lượt có đường model/tool khác nhau, nhưng đánh giá sự nhất quán có thể cần bối cảnh cả phiên.
+For example, a lab user asks three turns: searching for a document, asking for an explanation, and following up on an exception. Each turn follows a different model/tool path, yet evaluating consistency may require context across the entire session.
 
-Định nghĩa ranh giới trước khi instrument:
+Define boundaries before instrumenting:
 
 ```text
-Một trace: Một lượt xử lý yêu cầu theo thiết kế ứng dụng
-Một span: Một thao tác có tên và ranh giới thời gian rõ
-Một session: Nhóm nhiều tương tác theo phiên đã được ứng dụng xác định
-Một business task: Mục tiêu có thể trải qua một hoặc nhiều lượt
+One trace: One request processing turn as designed by the application
+One span: One operation with a clear name and time boundary
+One session: Group of multiple interactions under an application-defined session
+One business task: A goal that may span one or more turns
 ```
 
-Khi chạy bất đồng bộ hoặc gọi dịch vụ khác, giữ context theo cơ chế SDK/instrumentation được hỗ trợ. Không truyền một trace ID cố định cho mọi người dùng hoặc mọi phiên.
+When running asynchronously or calling other services, preserve context using the mechanism supported by the SDK/instrumentation. Do not pass a single static trace ID for all users or all sessions.
 
-Dùng định danh phiên đã giảm nhạy cảm, có vòng đời rõ. Không dùng email hoặc raw user prompt làm session ID, tên span hay tag metric chỉ để dễ tìm dữ liệu.
+Use sanitized session identifiers with a clear lifecycle. Do not use email addresses or raw user prompts as session IDs, span names, or metric tags merely to make data easier to search.
 
-## 6. Ba chiều cần quan sát cùng nhau
+## 6. Three Dimensions to Observe Together
 
-| Chiều | Ví dụ tín hiệu | Điều không thể suy ra chỉ từ nó |
+| Dimension | Example signals | What cannot be inferred from it alone |
 | --- | --- | --- |
-| Vận hành | Latency, exception, timeout, tool failure | Câu trả lời đúng mục tiêu người dùng |
-| Chất lượng | Đúng dữ liệu, dựa nguồn, hoàn thành nhiệm vụ | Hệ thống luôn nhanh và tiết kiệm |
-| Chi phí và sử dụng | Token, model calls, tool calls, estimated cost | Chi phí thấp nghĩa là chất lượng đủ tốt |
+| Operations | Latency, exception, timeout, tool failure | That the answer satisfies the user's goal |
+| Quality | Factual accuracy, grounded in sources, task completion | That the system is always fast and cost-efficient |
+| Cost and usage | Tokens, model calls, tool calls, estimated cost | That low cost means quality is good enough |
 
-An toàn dữ liệu và quyền thực thi cắt ngang cả ba chiều. Cần biết có nội dung nhạy cảm hoặc hành vi ngoài phạm vi không, nhưng quan sát/đánh giá không thay thế xác thực và giới hạn quyền trong ứng dụng.
+Data safety and execution permissions cut across all three dimensions. You need to know whether sensitive content or out-of-scope behavior occurred, but observability/evaluation does not replace authentication and permission boundaries in the application.
 
-Ví dụ, một tool trả lỗi nhưng agent fallback thành công là trạng thái khác với agent tuyên bố đã làm việc mà tool chưa thực hiện. Một evaluator chấm output tốt cũng chưa chứng minh một thay đổi ở hệ thống ngoài đã xảy ra.
+For instance, a tool returning an error while the agent falls back successfully is a different state from an agent claiming it performed work that the tool never executed. Similarly, an evaluator scoring an output well does not prove that a change in an external system actually took place.
 
-Giữ tiêu chí đạt cụ thể: câu trả lời có nguồn hợp lệ, tool chỉ đọc đúng phạm vi, số vòng lặp có giới hạn và độ trễ trong ngân sách lab. Sau đó chọn telemetry để kiểm chứng từng tiêu chí.
+Keep pass criteria concrete: the answer has valid sources, the tool only performs read operations within scope, loop counts are bounded, and latency stays within the lab budget. Then choose telemetry to verify each criterion.
 
-## 7. Chọn đường instrumentation phù hợp
+## 7. Choosing the Right Instrumentation Path
 
-Datadog có automatic instrumentation cho thư viện/framework được hỗ trợ, SDK để bổ sung spans, OpenTelemetry theo conventions được hỗ trợ và HTTP API cho tích hợp tùy chỉnh. Xem [Agent Observability Instrumentation](https://docs.datadoghq.com/llm_observability/instrument/).
+Datadog provides automatic instrumentation for supported libraries/frameworks, SDKs for adding spans, OpenTelemetry following supported conventions, and an HTTP API for custom integrations. See [Agent Observability Instrumentation](https://docs.datadoghq.com/llm_observability/instrument/).
 
-Không cần áp mọi đường cùng lúc. Nếu ứng dụng đã có một SDK hoặc pipeline phù hợp, xác định độ phủ hiện tại trước khi bổ sung một lớp khác có thể tạo dữ liệu trùng.
+You do not need to apply every path at once. If the application already has a suitable SDK or pipeline, assess current coverage before adding another layer that could produce duplicate data.
 
-Ví dụ cấu hình định hướng cho lab gửi trực tiếp, chỉ là nội dung minh họa để nạp vào process phía server qua workflow cấu hình/secret hiện có:
+An illustrative configuration snippet for direct agentless submission in the lab, intended only as an example to load into the server-side process via existing configuration/secret workflows:
 
 ```text
 DD_LLMOBS_ENABLED=true
 DD_LLMOBS_AGENTLESS_ENABLED=true
 DD_LLMOBS_ML_APP=lab-docs-assistant
-DD_SITE=<DATADOG_SITE_CUA_TO_CHUC>
-DD_API_KEY=<NAP_TU_CO_CHE_SECRET_PHIA_SERVER>
+DD_SITE=<ORGANIZATION_DATADOG_SITE>
+DD_API_KEY=<LOADED_FROM_SERVER_SIDE_SECRET_MECHANISM>
 ```
 
-Tài liệu nêu agentless gửi trực tiếp và đường qua Datadog Agent là hai cấu hình khác nhau. Các biến trên chưa tự cài/khởi tạo SDK và không chứng minh dữ liệu đã gửi thành công. Chọn đúng ngôn ngữ, startup và phiên bản theo hướng dẫn.
+Documentation specifies that direct agentless submission and routing through the Datadog Agent are two different configurations. These variables do not install or initialize the SDK by themselves and do not prove data was successfully sent. Choose the right language, startup sequence, and version according to the guide.
 
-API key gửi telemetry là secret phía server, khác với credential gọi model và không được đưa vào frontend. Chọn site của tổ chức và kiểm tra hỗ trợ của sản phẩm tại site đó; không suy site từ vị trí địa lý người dùng.
+The API key for sending telemetry is a server-side secret, distinct from model invocation credentials, and must not be exposed in the frontend. Select your organization's site and verify product support in that site; do not infer the site from user geographic location.
 
-## 8. Automatic instrumentation không bao phủ mọi logic riêng
+## 8. Automatic Instrumentation Does Not Cover All Custom Logic
 
-Automatic instrumentation theo dõi những calls/frameworks được integration hỗ trợ; thao tác khác có thể cần manual spans. Xem [Automatic Instrumentation](https://docs.datadoghq.com/llm_observability/instrument/auto_instrumentation/).
+Automatic instrumentation traces calls/frameworks supported by integrations; other operations may require manual spans. See [Automatic Instrumentation](https://docs.datadoghq.com/llm_observability/instrument/auto_instrumentation/).
 
-Đối chiếu một request lab với kiến trúc ứng dụng:
+Cross-check a lab request against the application architecture:
 
-| Thao tác dự kiến | Dữ liệu cần xác nhận trong trace |
+| Expected operation | Data to verify in the trace |
 | --- | --- |
-| Root agent/workflow | Có ranh giới request và tên có ý nghĩa |
-| Model invocation | Có model/provider và các số liệu thực được cung cấp |
-| Retrieval tùy chỉnh | Có bước truy xuất với phạm vi dữ liệu được phép thu |
-| Tool nội bộ | Có lời gọi, trạng thái và kết quả cần thiết |
-| Retry/fallback | Thấy lần thử và quan hệ thực thi hợp lý |
-| Bước validate kết quả | Có bằng chứng theo hợp đồng ứng dụng nếu đã instrument |
+| Root agent/workflow | Has request boundaries and a meaningful name |
+| Model invocation | Includes model/provider and actual reported figures |
+| Custom retrieval | Includes retrieval step within the permitted data scope |
+| Internal tool | Includes invocation, status, and necessary result |
+| Retry/fallback | Shows attempts and coherent execution relationships |
+| Result validation step | Includes evidence per the application contract if instrumented |
 
-Không mặc định SDK tự biết version của kho tri thức, chính sách prompt hay tiêu chí thành công. Đó có thể là metadata và phép đánh giá phải được ứng dụng bổ sung.
+Do not assume the SDK automatically knows your knowledge base version, prompt policy, or success criteria. Those may be metadata and evaluations that the application must supply.
 
-Cũng tránh tạo một LLM span thủ công cho cùng model call đã được auto-instrument nếu không có mục đích rõ. Dữ liệu trùng có thể làm một request trông nhiều lần gọi hơn thực tế và làm sai cách đọc tokens, latency hoặc usage.
+Also avoid creating a manual LLM span for the same model call that is already auto-instrumented unless there is a clear purpose. Duplicate data can make a single request appear to have more calls than it actually did and distort tokens, latency, or usage readings.
 
-SDK và ngôn ngữ có độ phủ khác nhau; kiểm tra đúng phần tài liệu cho phiên bản đang dùng. Không sao chép một tính năng từ tab Python sang mọi runtime rồi cho rằng hành vi giống nhau.
+SDKs and languages differ in coverage; check the exact documentation section for the version you use. Do not copy a feature from the Python tab to every runtime and assume identical behavior.
 
-## 9. Gắn định danh đủ để so sánh các lần thay đổi
+## 9. Attaching Enough Identifiers to Compare Changes
 
-Một tập metadata thiết kế cho lab có thể là:
+A design metadata set for the lab might look like:
 
 ```text
 ml_app: lab-docs-assistant
@@ -169,139 +169,139 @@ version: app-v2
 prompt_version: prompt-v3
 knowledge_version: docs-snapshot-v5
 workflow_variant: retrieve_then_answer
-model_provider/model_name: Giá trị thực của lời gọi model
+model_provider/model_name: Actual values from the model call
 ```
 
-Các trường ngoài cấu hình chuẩn là nhãn thiết kế của ví dụ, không phải tất cả đều được tạo tự động. Giữ version ứng dụng, prompt, model và retrieval độc lập để biết yếu tố nào đã đổi.
+Fields outside standard configuration are design labels in this example; not all of them are generated automatically. Keep application, prompt, model, and retrieval versions independent so you know which factor changed.
 
-Tên span nên ổn định như `retrieve_documents` hoặc `compose_answer`. Không đặt tên span bằng toàn bộ câu hỏi, nội dung tài liệu, session ID hoặc một chuỗi duy nhất cho từng request.
+Span names should be stable, such as `retrieve_documents` or `compose_answer`. Do not name spans using the full question, document text, session ID, or a unique string per request.
 
-Không giả định mọi span tag đều có thể dùng làm tag trên mọi metric. Danh sách tags của metric được quy định riêng, với các khả năng bổ sung cho một số nhóm dữ liệu; xem [Agent Observability Metrics](https://docs.datadoghq.com/llm_observability/investigate/metrics/).
+Do not assume every span tag can be used as a tag on every metric. Metric tag lists are defined separately, with additional capabilities for certain data groups; see [Agent Observability Metrics](https://docs.datadoghq.com/llm_observability/investigate/metrics/).
 
-Khi so rollout, chọn cohort theo những dimension thực sự có sẵn. Nếu trace giữ prompt version nhưng metric không hỗ trợ dimension đó theo cách hiện tại, chọn truy vấn hoặc thiết kế thu thập phù hợp thay vì viết một metric query trông đúng nhưng không có dữ liệu.
+When comparing rollouts, select cohorts using dimensions that actually exist. If a trace stores prompt version but a metric does not currently support that dimension, choose the right query or collection design instead of writing a metric query that looks right but returns no data.
 
-## 10. Metrics vận hành cần đúng mẫu số
+## 10. Operational Metrics Need the Right Denominator
 
-Một số metrics được Datadog cung cấp gồm:
+Some metrics provided by Datadog include:
 
-| Metric | Ý nghĩa chính |
+| Metric | Primary meaning |
 | --- | --- |
-| `ml_obs.span` | Số spans theo kind và dimensions được hỗ trợ |
-| `ml_obs.span.error` | Số lỗi trên spans |
-| `ml_obs.span.duration` | Phân phối duration, đơn vị giây |
-| `ml_obs.span.time_to_first_token` | Thời gian tới output đầu của streaming LLM span khi có dữ liệu hợp lệ |
+| `ml_obs.span` | Span count by kind and supported dimensions |
+| `ml_obs.span.error` | Error count on spans |
+| `ml_obs.span.duration` | Duration distribution, in seconds |
+| `ml_obs.span.time_to_first_token` | Time to first output of a streaming LLM span when valid data is present |
 
-Đối chiếu tên, type, đơn vị và tags trong [Agent Observability Metrics](https://docs.datadoghq.com/llm_observability/investigate/metrics/), vì số liệu ở từng span và metric tổng hợp là hai lớp dữ liệu khác nhau.
+Verify names, types, units, and tags in [Agent Observability Metrics](https://docs.datadoghq.com/llm_observability/investigate/metrics/), because per-span fields and aggregated metrics are two different data layers.
 
-Định nghĩa tỷ lệ trước khi tạo dashboard. Ví dụ công thức logic tự dựng:
+Define ratios before building dashboards. Example self-constructed logical formulas:
 
 ```text
-Tỷ lệ lỗi của LLM calls
-  = số LLM spans có lỗi trong cohort
-    / số LLM spans trong cùng cohort
+Error rate of LLM calls
+  = number of LLM spans with errors in cohort
+    / number of LLM spans in the same cohort
 
-Tỷ lệ request không đạt mục tiêu
-  = số request được đánh giá là không đạt
-    / số request đã được đánh giá theo cùng tiêu chí
+Rate of requests failing the goal
+  = number of requests evaluated as failing
+    / number of requests evaluated under the same criteria
 ```
 
-Hai tỷ lệ không tương đương. Một request có nhiều model calls; một call fail có thể được retry; một request có tất cả calls thành công vẫn có output sai.
+The two rates are not equivalent. One request can have multiple model calls; one failed call can be retried; and a request where all calls succeed can still produce a wrong output.
 
-Giữ `không có dữ liệu`, `chưa được đánh giá` và `0 lỗi` khác nhau. Trên cohort nhỏ, hiển thị số mẫu cùng tỷ lệ. Khi tính percentile, dùng phân phối phù hợp, không lấy trung bình các p95 của nhiều nhóm để gọi là p95 toàn ứng dụng.
+Keep `no data`, `not yet evaluated`, and `0 errors` distinct. On small cohorts, display sample counts alongside rates. When computing percentiles, use appropriate distributions rather than averaging p95 values across multiple groups and calling that the application-wide p95.
 
-## 11. Latency: tổng lượt xử lý, model call và streaming
+## 11. Latency: End-to-End Turn, Model Call, and Streaming
 
-Người dùng chờ câu trả lời cuối hoặc phần output hữu ích đầu tiên, còn một span chỉ đo thao tác trong ranh giới của nó. Xác định từng khoảng:
+Users wait for the final answer or the first useful output, whereas a span only measures the operation within its boundary. Identify each interval:
 
-- Thời gian toàn request theo ứng dụng.
-- Thời gian retrieval và từng tool call.
-- Thời gian từng model invocation.
-- Thời gian tới output đầu và quá trình streaming khi được đo.
-- Thời gian đợi retry, backoff hoặc xử lý sau model.
+- Total request duration from the application's perspective.
+- Retrieval and individual tool call durations.
+- Individual model invocation durations.
+- Time to first output and streaming duration when measured.
+- Time spent waiting on retries, backoff, or post-model processing.
 
-TTFT ở một LLM span không tự bằng thời gian người dùng nhìn thấy chữ đầu tiên trên UI. Trước model có thể còn auth, retrieval hoặc queue; sau điểm đo có thể còn buffering và truyền dữ liệu tới frontend.
+TTFT on an LLM span does not automatically equal the time until the user sees the first character in the UI. Before the model call there may be auth, retrieval, or queueing; after the measurement point there may be buffering and network delivery to the frontend.
 
-Streaming metric cần timing hợp lệ từ integration. Nếu không có mẫu, không điền 0 rồi kết luận model phản hồi ngay. Nếu provider/runtime không cung cấp usage hoặc timing cuối trong một stream bị hủy, ghi giới hạn quan sát thay vì chế tạo giá trị đầy đủ.
+Streaming metrics require valid timing from the integration. If samples are missing, do not fill in 0 and conclude the model responded instantaneously. If the provider/runtime does not supply usage or final timing during a cancelled stream, note the observation limit rather than fabricating complete values.
 
-Khi xem waterfall, đọc đường thực thi và các nhánh song song. Hai retrieval cùng kéo dài 300 ms có thể chạy đồng thời; cộng mọi span duration sẽ làm một request trông chậm hơn thực tế.
+When reading a waterfall, inspect the execution path and parallel branches. Two retrievals each lasting 300 ms may run concurrently; summing every span duration will make a request look slower than it actually is.
 
-Nếu tổng request lâu nhưng model span ngắn, kiểm tra phần ngoài model. Không nâng cấp model chỉ vì nó là thành phần AI nổi bật trong dashboard.
+If total request duration is long while model spans are short, inspect everything outside the model. Do not upgrade the model simply because it is the most prominent AI component on the dashboard.
 
-## 12. Token và estimated cost cần dữ liệu đúng
+## 12. Tokens and Estimated Cost Require Accurate Data
 
-Datadog tính estimated cost dựa trên token counts cùng giá công khai của provider được hỗ trợ, hoặc giá trị cost do người dùng cung cấp theo cách hỗ trợ. Xem [Agent Observability Cost](https://docs.datadoghq.com/llm_observability/investigate/cost/).
+Datadog calculates estimated cost based on token counts and public pricing for supported providers, or user-supplied cost values in supported ways. See [Agent Observability Cost](https://docs.datadoghq.com/llm_observability/investigate/cost/).
 
-Với một request agent, tổng chi phí model có thể gồm nhiều calls: chọn hành động, xử lý tool output, tạo câu trả lời và retry. Một câu hỏi ngắn không bảo đảm tổng input nhỏ nếu lịch sử hội thoại và tài liệu retrieval được gửi lại nhiều lần.
+For an agent request, total model cost may include multiple calls: choosing an action, processing tool output, generating the answer, and retries. A short question does not guarantee small total input if conversation history and retrieved documents are resent multiple times.
 
-Quan sát ít nhất model/provider thực, số calls, input/output tokens và mức độ đầy đủ của usage. Không coi token thiếu là 0. Không suy token chính xác từ số ký tự nếu provider đã có định nghĩa usage riêng.
+Observe at least the actual model/provider, call count, input/output tokens, and usage completeness. Do not treat missing tokens as 0. Do not infer exact tokens from character counts if the provider defines its own usage reporting.
 
-Các nhóm cache và reasoning cần theo schema thực. Chẳng hạn reasoning tokens có thể là thành phần của output, không phải khoản luôn cộng thêm vào total một lần nữa. Chi phí ước tính cũng có thể khác hóa đơn do hợp đồng giá, dữ liệu thiếu hoặc thành phần chưa được mô hình chi phí bao phủ.
+Cache and reasoning groups must follow the actual schema. For example, reasoning tokens may be a subset of output tokens rather than an item always added to the total a second time. Estimated cost may also differ from billing invoices due to contract pricing, missing data, or components not covered by the cost model.
 
-Có hai loại chi phí cần giữ riêng:
+Keep two types of cost separate:
 
 ```text
-Chi phí chạy ứng dụng AI
-  -> model/provider, tool, retrieval và hạ tầng theo thực tế
+Cost of running the AI application
+  -> model/provider, tools, retrieval, and actual infrastructure
 
-Chi phí quan sát trên Datadog
-  -> sản phẩm, dữ liệu thu nhận/lưu và chính sách gói liên quan
+Cost of observability on Datadog
+  -> products, ingested/retained data, and relevant plan policies
 ```
 
-Tài liệu hiện hành nêu Agent Observability được tính theo LLM spans ingested; một workflow có thể sinh nhiều LLM spans. Xem [Agent Observability Overview](https://docs.datadoghq.com/llm_observability/). Bài học không đưa giá cụ thể hoặc coi estimated model cost là tổng hóa đơn quan sát.
+Current documentation states that Agent Observability is billed based on LLM spans ingested; a single workflow can generate multiple LLM spans. See [Agent Observability Overview](https://docs.datadoghq.com/llm_observability/). This lesson does not quote specific prices or treat estimated model cost as the total observability bill.
 
-## 13. Evaluations đo tiêu chí, không tạo một chân lý chung
+## 13. Evaluations Measure Criteria, Not a Single Universal Truth
 
-Datadog hỗ trợ managed evaluators, code evaluators, LLM-as-a-judge, feedback và external evaluations theo khả năng hiện có. Xem [Evaluations](https://docs.datadoghq.com/llm_observability/investigate/evaluations/).
+Datadog supports managed evaluators, code evaluators, LLM-as-a-judge, feedback, and external evaluations based on available capabilities. See [Evaluations](https://docs.datadoghq.com/llm_observability/investigate/evaluations/).
 
-Chọn tiêu chí theo mục đích, ví dụ:
+Choose criteria by purpose, for example:
 
-| Tiêu chí tự dựng | Cách kiểm tra phù hợp |
+| Self-constructed criterion | Appropriate check |
 | --- | --- |
-| Output đúng schema | Kiểm tra cấu trúc có đáp án xác định |
-| Citation trỏ tài liệu lab hợp lệ | Đối chiếu ID nguồn được phép |
-| Câu trả lời dựa đúng nội dung retrieval | Rubric đánh giá có nguồn tham chiếu |
-| Tool nhận đối số trong phạm vi | Kiểm tra contract và bằng chứng lời gọi |
-| Request đạt mục tiêu người dùng | Đánh giá theo kết quả cần thiết của nhiệm vụ |
+| Output matches schema | Structural check with deterministic pass/fail |
+| Citations point to valid lab docs | Cross-check against permitted source IDs |
+| Answer is grounded in retrieved content | Evaluation rubric with reference sources |
+| Tool receives in-scope arguments | Contract check and invocation evidence |
+| Request achieves user goal | Evaluation against required task outcome |
 
-Code check thích hợp cho điều kiện xác định; LLM judge hữu ích cho tiêu chí ngữ nghĩa nhưng vẫn có sai số và phụ thuộc rubric, model, dữ liệu được xem. Một score cao không tự chứng minh mọi yêu cầu đã hoàn thành.
+Code checks suit deterministic conditions; LLM judges are useful for semantic criteria, yet they have error margins and depend on the rubric, judge model, and visible data. A high score does not by itself prove every requirement was met.
 
-Ghi version evaluator, tập được chọn đánh giá và phạm vi span/trace/session. Một evaluator chỉ xem câu trả lời cuối có thể thiếu bằng chứng tool đã thực hiện hành động; một evaluator xem cả trace vẫn chỉ biết dữ liệu trace được cung cấp.
+Record the evaluator version, the selected evaluation set, and the span/trace/session scope. An evaluator that only sees the final answer may lack evidence of whether a tool actually executed an action; an evaluator that sees the whole trace still only knows the trace data provided to it.
 
-Feedback người dùng là tín hiệu bổ sung, có thể thiên lệch theo ai chọn phản hồi. Giữ feedback, lỗi kỹ thuật và kết quả đánh giá tự động là các bằng chứng riêng khi phân tích.
+User feedback is a supplementary signal and can be biased by who chooses to respond. Keep feedback, technical errors, and automated evaluation results as separate lines of evidence during analysis.
 
-## 14. Offline experiments và quan sát production phục vụ hai thời điểm
+## 14. Offline Experiments and Production Observability Serve Two Moments
 
-Offline experiments chạy workflow trên dataset và dùng evaluators để so sánh cấu hình. Quan sát production theo dõi tương tác thực trong phạm vi đã instrument và thu thập. Xem [Agent Observability Offline Experiments](https://docs.datadoghq.com/llm_observability/guide/offline_experiments/).
+Offline experiments run a workflow over a dataset and use evaluators to compare configurations. Production observability monitors real interactions within the instrumented and collected scope. See [Agent Observability Offline Experiments](https://docs.datadoghq.com/llm_observability/guide/offline_experiments/).
 
-“Offline” trong tên thí nghiệm không có nghĩa mọi model/tool call đều diễn ra cục bộ hoặc không phát sinh chi phí. Nếu task gọi dịch vụ ngoài, nó vẫn cần quyền, dữ liệu phù hợp và ngân sách tương ứng.
+"Offline" in the experiment name does not mean every model/tool call runs locally or incurs zero cost. If a task calls external services, it still needs appropriate permissions, data, and budget.
 
-Một bộ dữ liệu lab có thể gồm câu hỏi có nguồn rõ, câu thiếu dữ kiện, câu không có đáp án trong kho và trường hợp tool trả lỗi. Dùng cùng tập có version để so prompt hoặc workflow, đồng thời ghi cấu hình model và evaluator.
+A lab dataset may include questions with clear sources, questions missing facts, questions with no answer in the knowledge base, and cases where tools return errors. Use the same versioned dataset to compare prompts or workflows while recording model and evaluator configurations.
 
-Production giúp phát hiện chủ đề hoặc đường đi không có trong bộ lab. Không dùng kết quả offline tốt để bỏ theo dõi production; cũng không đem raw production conversations vào dataset dùng chung mà chưa xử lý quyền và dữ liệu nhạy cảm.
+Production reveals topics or execution paths absent from the lab dataset. Do not rely on good offline results to stop monitoring production; likewise, do not copy raw production conversations into shared datasets without addressing permissions and sensitive data.
 
-Khi thay một yếu tố, đo cả chất lượng, latency và cost. Một prompt giảm tokens nhưng làm citation sai là tradeoff cần biết, không phải cải tiến chỉ vì một biểu đồ giảm.
+When changing one factor, measure quality, latency, and cost together. A prompt that reduces tokens while breaking citations is a tradeoff you need to see, not an improvement just because one chart went down.
 
-## 15. Tình huống: trả lời nhanh nhưng không dựa đúng nguồn
+## 15. Scenario: Fast Answer Not Grounded in Sources
 
-Giả sử trợ lý lab nhận câu hỏi về một quy tắc có trong tài liệu giả. HTTP trả 200, trace không có exception và model span hoàn tất nhanh. Tuy nhiên, câu trả lời khẳng định một điều không xuất hiện trong nguồn.
+Suppose the lab assistant receives a question about a rule present in the synthetic documents. HTTP returns 200, the trace has no exceptions, and the model span completes quickly. However, the answer asserts something that does not appear in the sources.
 
-Tìm đúng trace của lượt hỏi, rồi kiểm tra theo thứ tự:
+Locate the exact trace for that turn, then check in order:
 
-1. Retrieval có được thực thi không, hay agent đi thẳng tới generation?
-2. Các tài liệu được chọn có chứa nội dung cần thiết không?
-3. Context thực được đưa vào model có tương ứng với retrieval không?
-4. Câu trả lời có citation và diễn đạt dựa vào context đã cung cấp không?
-5. Evaluator đang đánh giá với nguồn nào và có version/rubric phù hợp không?
+1. Did retrieval execute, or did the agent jump straight to generation?
+2. Do the selected documents contain the necessary information?
+3. Does the actual context passed to the model match what retrieval returned?
+4. Does the answer cite sources and phrase claims based on the provided context?
+5. Which source is the evaluator checking against, and does it have the right version/rubric?
 
-Một retrieval span “thành công” có thể chỉ nói thao tác query hoàn tất. Nó không tự chứng minh tài liệu có liên quan hoặc generation đã sử dụng đúng tài liệu.
+A "successful" retrieval span may only indicate that the query operation finished. It does not prove the documents were relevant or that generation actually used them.
 
-Nếu dữ liệu bị redacted nên không còn nội dung cần đánh giá, ghi giới hạn thay vì kết luận model chắc chắn đã bỏ qua context. Dùng bộ lab có dữ liệu giả đủ quan sát để kiểm chứng cơ chế.
+If data was redacted so the content needed for assessment is missing, record that limitation instead of concluding the model definitely ignored context. Use a lab dataset with sufficient observable synthetic data to verify the mechanism.
 
-Thay đổi đề xuất cần theo bằng chứng: sửa retrieval filter, context assembly, prompt hoặc cách xử lý thiếu nguồn. Chọn một thay đổi, chạy lại bộ câu hỏi cùng version và so cả chất lượng lẫn latency/cost trước khi quyết định áp dụng rộng.
+Proposed changes must follow evidence: fix the retrieval filter, context assembly, prompt, or missing-source handling. Pick one change, rerun the same versioned question set, and compare both quality and latency/cost before deciding on broader rollout.
 
-## 16. Tình huống: agent lặp tool và chi phí tăng
+## 16. Scenario: Agent Loops on Tool Calls and Cost Rises
 
-Một trace lab tự dựng có đường đi:
+A self-constructed lab trace shows the path:
 
 ```text
 agent: find_document_answer
@@ -314,134 +314,134 @@ agent: find_document_answer
   llm: compose_answer
 ```
 
-Không có exception, nhưng tool được gọi lại nhiều lần và model liên tục nhận context tăng. Cần phân biệt retry có chủ đích với agent lặp do không hiểu tool output hoặc điều kiện dừng.
+There are no exceptions, yet the tool is called repeatedly and the model continually receives growing context. You need to distinguish intentional retries from an agent looping because it cannot interpret tool output or stopping conditions.
 
-Kiểm tra tool arguments, response shape được phép quan sát, kết quả có rỗng không, xử lý lỗi có nhất quán không và agent có biết khi nào đủ dữ liệu để trả lời không. Với nhiều agents, xem handoff hoặc orchestration có quay lại cùng nhiệm vụ thiếu tiến triển không.
+Inspect tool arguments, the observable response shape, whether results are empty, whether error handling is consistent, and whether the agent knows when it has enough data to answer. With multiple agents, check whether handoffs or orchestration cycle back to the same task without progress.
 
-Giới hạn vòng lặp, timeout hoặc quyền tool phải được thực thi trong ứng dụng theo thiết kế. Một dashboard thấy số calls tăng không tự dừng các tool calls đã được cấp quyền.
+Loop limits, timeouts, or tool permissions must be enforced in the application by design. A dashboard showing rising call counts does not automatically stop authorized tool calls.
 
-Khi tối ưu, đo mục tiêu hoàn thành thay vì chỉ cắt số calls. Chặn agent sau một bước có thể giảm tokens nhưng khiến mọi câu khó thất bại. Ngân sách là một phần contract, cần đi cùng tiêu chí chất lượng và cách trả lời khi chưa đủ thông tin.
+When optimizing, measure task completion rather than just cutting call counts. Stopping an agent after one step might reduce tokens while causing every hard question to fail. Budgets are part of the contract and must be paired with quality criteria and rules for how to answer when information is insufficient.
 
-Theo dõi số vòng, số model/tool calls và kết quả nhiệm vụ trong cùng cohort. Trace một lần giải thích đường đi, còn phân phối nhiều lần giúp biết vấn đề có lặp lại rộng hay chỉ một trường hợp riêng.
+Track loop counts, model/tool call counts, and task outcomes within the same cohort. A single trace explains an execution path, while distributions across many runs show whether the issue is widespread or an isolated case.
 
-## 17. Nối Agent Observability với APM, logs và hạ tầng
+## 17. Connecting Agent Observability with APM, Logs, and Infrastructure
 
-Agent Observability tập trung các thao tác AI; APM bổ sung bối cảnh HTTP, database và dịch vụ bao quanh. Datadog mô tả điều hướng giữa các spans khi đã cấu hình hai đường dữ liệu phù hợp trong [Correlating Agent Observability and APM](https://docs.datadoghq.com/llm_observability/instrument/agent_observability_and_apm/).
+Agent Observability focuses on AI operations; APM adds surrounding HTTP, database, and service context. Datadog describes navigating between spans when both data pipelines are configured appropriately in [Correlating Agent Observability and APM](https://docs.datadoghq.com/llm_observability/instrument/agent_observability_and_apm/).
 
-Với mẫu agentless ở phần đầu, không mặc định đã có tương ứng APM đầy đủ. Nếu mục tiêu cần APM correlation, chọn kiến trúc được hỗ trợ, instrumentation của service và đường thu nhận APM qua Datadog Agent theo hướng dẫn; kiểm chứng bằng request lab cụ thể.
+With the agentless example shown earlier, do not assume full APM correlation is automatically present. If your goal requires APM correlation, choose a supported architecture, service instrumentation, and APM ingestion via the Datadog Agent per the docs, then verify with a concrete lab request.
 
-Ví dụ một tool gọi API danh mục chậm. Từ span tool hoặc request có liên kết, kiểm tra APM để xem API chờ database, downstream hay tài nguyên nào. Khi có log theo context, đọc log tương ứng; khi chưa có correlation, ghi rõ cách đối chiếu và giới hạn.
+For example, suppose a tool calls a slow catalog API. From the tool span or linked request, check APM to see which database, downstream dependency, or resource the API is waiting on. When correlated logs exist, inspect the matching logs; when correlation is absent, document the cross-referencing method and its limits.
 
-Không yêu cầu mọi tín hiệu có cùng tên. `ml_app` nhóm ứng dụng AI, `service` mô tả service, còn model/provider mô tả lời gọi model. Các chiều này có thể liên quan nhưng không thay thế nhau.
+Do not require every signal to share the exact same name. `ml_app` groups the AI application, `service` describes the service, and model/provider describes the model call. These dimensions may relate, but they do not replace one another.
 
-Nếu dùng model tự host, metrics GPU/CPU/memory có thể cần để kiểm tra giả thuyết hạ tầng. Nếu model là dịch vụ bên ngoài, trace phía ứng dụng không tự cung cấp toàn bộ nội bộ hạ tầng của provider.
+If using self-hosted models, GPU/CPU/memory metrics may be needed to test infrastructure hypotheses. If the model is an external service, application-side traces do not expose the provider's full internal infrastructure.
 
-Giữ ID và context theo SDK/propagation hỗ trợ. Không nối các sự kiện chỉ vì thời gian gần nhau rồi coi đó là một trace end-to-end đã được chứng minh.
+Preserve IDs and context via supported SDK/propagation mechanisms. Do not link events merely because their timestamps are close and treat that as a proven end-to-end trace.
 
-## 18. Sampling, độ phủ và retention có ý nghĩa riêng
+## 18. Sampling, Coverage, and Retention Have Distinct Meanings
 
-Không thấy một request trong explorer có thể do chưa instrument, gửi thất bại, bị lọc hoặc không còn trong tập trace được giữ lại. Những nguyên nhân này khác nhau và cần bằng chứng riêng.
+Not seeing a request in the explorer could mean it was uninstrumented, failed to send, was filtered out, or aged out of retained traces. These causes are different and each requires its own evidence.
 
-Tài liệu SDK hiện hành mô tả `DD_LLMOBS_SAMPLE_RATE` cho trace sampling; việc bỏ trace không được chọn diễn ra sau ingestion, nên operational metrics vẫn dựa trên traffic đã instrument theo cơ chế đó. Sampling cũng khác APM sampling. Xem [SDK Reference, Trace Sampling](https://docs.datadoghq.com/llm_observability/instrument/sdk/).
+Current SDK documentation describes `DD_LLMOBS_SAMPLE_RATE` for trace sampling; dropping unselected traces happens after ingestion, so operational metrics remain based on instrumented traffic under that mechanism. This sampling also differs from APM sampling. See [SDK Reference, Trace Sampling](https://docs.datadoghq.com/llm_observability/instrument/sdk/).
 
-Do đó, giảm tỷ lệ trace giữ lại không tự chứng minh đã giảm cùng tỷ lệ dữ liệu tính phí ingestion. Đối chiếu semantics của sampling, pricing và usage đang áp dụng trước khi xem một tham số là cách giảm toàn bộ chi phí.
+Therefore, lowering the trace retention/sample rate does not prove that ingested data billed for ingestion dropped by the same percentage. Verify the semantics of sampling, pricing, and usage in effect before treating a parameter as a way to cut all costs.
 
-Metrics aggregate, raw traces và evaluation results có phạm vi dữ liệu cũng như retention khác nhau. Đối chiếu [Data Governance](https://docs.datadoghq.com/llm_observability/data_governance/) khi lên kế hoạch điều tra lịch sử; một biểu đồ còn dữ liệu không có nghĩa mọi raw span tương ứng vẫn mở được.
+Aggregate metrics, raw traces, and evaluation results have different data scopes and retention periods. Consult [Data Governance](https://docs.datadoghq.com/llm_observability/data_governance/) when planning historical investigations; a chart still showing data does not mean every corresponding raw span can still be opened.
 
-Khi báo cáo chất lượng, ghi số tương tác được đánh giá và cách chọn mẫu. Nếu evaluator chỉ chạy trên một nhóm request, tỷ lệ pass của nhóm đó không tự đại diện toàn bộ người dùng.
+When reporting quality, record the number of evaluated interactions and how samples were selected. If an evaluator only runs on a subset of requests, that group's pass rate does not automatically represent all users.
 
-Khi xác minh telemetry, dùng những request lab biết rõ đường đi, rồi so cấu trúc thực với kỳ vọng. Không tuyên bố độ phủ đầy đủ chỉ vì một trace đầu tiên đã xuất hiện.
+When verifying telemetry, use lab requests with known paths and compare actual trace structure against expectations. Do not claim full coverage simply because the first trace showed up.
 
-## 19. Prompt, output và tool data cần quản lý từ nguồn
+## 19. Prompt, Output, and Tool Data Need Source-Side Governance
 
-Input/output có thể chứa dữ liệu cá nhân, tài liệu nội bộ, secret hoặc đối số tool nhạy cảm. Quyết định trường nào cần quan sát trước khi gửi dữ liệu, thay vì thu mọi thứ rồi trông cậy một lớp che hiển thị.
+Inputs and outputs can contain personal data, internal documents, secrets, or sensitive tool arguments. Decide which fields should be observed before sending data, rather than collecting everything and relying on a UI masking layer.
 
-Datadog hỗ trợ kiểm soát truy cập theo dữ liệu ứng dụng và span processors để sửa/redact hoặc ngăn span được emit theo khả năng SDK. Xem [Data Governance](https://docs.datadoghq.com/llm_observability/data_governance/).
+Datadog supports application-level data access control and span processors to modify/redact or drop spans depending on SDK capabilities. See [Data Governance](https://docs.datadoghq.com/llm_observability/data_governance/).
 
-Một chính sách lab có thể là:
+A lab policy might look like:
 
 ```text
-Được thu: Tên bước, thời gian, trạng thái, model/provider, usage thực
-Được thu có điều kiện: Prompt/output và tài liệu giả để điều tra cơ chế
-Không thu: API keys, mật khẩu, cookie, tài liệu hoặc định danh khách hàng thật
-Được gắn metadata: Version ứng dụng/prompt/knowledge và nhãn lab ổn định
-Quyền: Người được giao quan sát ứng dụng lab và dữ liệu tương ứng
+Collected: Step names, timing, status, model/provider, actual usage
+Conditionally collected: Synthetic prompts/outputs and docs to investigate behavior
+Not collected: API keys, passwords, cookies, real customer docs or identifiers
+Attached metadata: App/prompt/knowledge versions and stable lab labels
+Permissions: Users assigned to observe the lab app and corresponding data
 ```
 
-Đây là chính sách minh họa, không phải mặc định Datadog. Kiểm tra cách redaction hoạt động với cấu trúc dữ liệu và loại span của SDK đang dùng, gồm cả lỗi, nested fields và tool responses.
+This is an illustrative policy, not a Datadog default. Test how redaction behaves with the data structures and span types of your SDK, including errors, nested fields, and tool responses.
 
-Phát hiện prompt injection hoặc chấm một lời gọi tool không phù hợp là tín hiệu quan sát/đánh giá. Việc chặn trước khi một hành động được thực hiện cần control trong đường thực thi và quyền tool phù hợp; không coi một nhãn đánh giá là bằng chứng hành động đã bị ngăn.
+Detecting prompt injection or flagging an inappropriate tool call is an observability/evaluation signal. Blocking an action before execution requires controls in the execution path and appropriate tool permissions; do not treat an evaluation label as proof that an action was prevented.
 
-Giảm dữ liệu cũng làm giảm một phần khả năng điều tra hoặc đánh giá ngữ nghĩa. Ghi tradeoff rõ và dùng dữ liệu giả đủ bối cảnh trong lab để học cách đọc trace mà không cần nội dung production nhạy cảm.
+Reducing data also reduces some investigative or semantic evaluation capability. Document tradeoffs clearly and use synthetic data with enough context in the lab to learn trace reading without sensitive production content.
 
-## 20. Dashboard và cảnh báo theo cohort có hành động
+## 20. Actionable Cohort-Based Dashboards and Alerts
 
-Một dashboard mở đầu nên trả lời bốn câu hỏi:
+An initial dashboard should answer four questions:
 
-| Nhóm quan sát | Nội dung thiết kế |
+| Observation group | Design contents |
 | --- | --- |
-| Traffic và độ phủ | Số request/calls theo định nghĩa, số mẫu và dữ liệu thiếu |
-| Vận hành | Latency phân phối, lỗi model/tool, timeout và đường retry |
-| Sử dụng | Tokens, calls mỗi request, estimated cost và độ đầy đủ usage |
-| Chất lượng | Kết quả tiêu chí, số tương tác được đánh giá và version evaluator |
+| Traffic and coverage | Request/call counts by definition, sample counts, and missing data |
+| Operations | Latency distribution, model/tool errors, timeouts, and retry paths |
+| Usage | Tokens, calls per request, estimated cost, and usage completeness |
+| Quality | Criterion outcomes, evaluated interaction count, and evaluator version |
 
-Chọn cohort theo `ml_app`, env, service, version và model/provider khi dimension đó được loại metric/truy vấn hỗ trợ. Đừng trộn một model chuyên trả câu dài với một model phân loại ngắn rồi kết luận tỷ lệ tokens toàn hệ thống đã hồi quy.
+Select cohorts by `ml_app`, env, service, version, and model/provider when those dimensions are supported by the metric/query type. Do not mix a long-form generation model with a short classification model and conclude that system-wide token rates regressed.
 
-Các tỷ lệ phải có mẫu số cùng phạm vi; request success khác LLM call success. Nếu muốn đếm root requests, chọn dữ liệu và điều kiện nhận diện root theo instrumentation, không dùng tổng mọi spans làm số người dùng được phục vụ.
+Ratios must share a same-scope denominator; request success differs from LLM call success. If you want to count root requests, choose data and root identification conditions according to instrumentation rather than using total spans as the number of users served.
 
-Cảnh báo cần owner và hướng kiểm tra: model error rate tăng, tool lỗi lặp lại, chi phí mỗi lượt tăng hoặc chất lượng trên cohort quan trọng giảm. Đặt điều kiện số mẫu/độ mới phù hợp để tránh xem một evaluator chưa chạy là chất lượng bằng 0.
+Alerts need an owner and an investigation direction: rising model error rate, repeated tool failures, rising cost per turn, or quality drops on key cohorts. Configure sample-size and freshness conditions to avoid treating an evaluator that has not run as zero quality.
 
-Theo dõi version và thời điểm thay đổi prompt, retrieval hoặc SDK bên cạnh deploy ứng dụng. Khi một biểu đồ đổi, câu hỏi đầu tiên là cohort và phép đo có còn so sánh được không.
+Track versions and timestamps of prompt, retrieval, or SDK changes alongside application deployments. When a chart shifts, the first question is whether the cohort and measurement remain comparable.
 
-Không tự động sửa prompt, đổi model hoặc mở rộng quyền tool chỉ vì một cảnh báo. Chuẩn bị giả thuyết, thí nghiệm có kiểm soát và bằng chứng cần thiết cho thay đổi được owner cho phép.
+Do not automatically rewrite prompts, swap models, or expand tool permissions solely because an alert fired. Prepare a hypothesis, a controlled experiment, and the evidence needed for an owner-approved change.
 
-## 21. Thực hành lab không cần dữ liệu người dùng thật
+## 21. Lab Practice Without Real User Data
 
-Các bước sau là hướng dẫn cho học viên, chưa phải kết quả đã chạy. Dùng ứng dụng lab, tài liệu giả, quyền quan sát phù hợp và ngân sách đã được xác định trước khi gọi dịch vụ thật.
+The following steps are instructions for learners, not already-executed results. Use a lab application, synthetic documents, appropriate observability permissions, and a budget defined before calling real services.
 
-1. **Chọn một hành trình nhỏ.** Ví dụ trả lời câu hỏi trên ba tài liệu giả bằng retrieval và generation, với tool chỉ đọc nếu cần. Ghi tiêu chí đạt và dữ liệu được phép thu.
-2. **Vẽ spans mong đợi.** Xác định root, model, retrieval, tool và các bước nội bộ. Chọn một đường instrumentation phù hợp với ngôn ngữ/framework hiện có.
-3. **Chuẩn bị cấu hình.** Xác định ml_app, service, env, version, site và cơ chế secret phía server. Chưa có key/đường gửi đúng thì không ghi đã thu telemetry thành công.
-4. **Dùng ít request nhận diện được.** Nếu dùng mock, gắn nhãn rõ và không trình bày latency/token giả như số liệu model thật. Nếu gọi model, tuân theo phạm vi dữ liệu và ngân sách lab.
-5. **Đọc một trace đầy đủ.** Đối chiếu thứ tự, parent-child, tên bước, kết quả và dữ liệu còn thiếu. Kiểm tra không có double instrumentation cùng model call.
-6. **Tạo hai tình huống có kiểm soát.** Một nguồn không có thông tin để trả lời và một tool lab trả lỗi hoặc rỗng. Xem khác biệt giữa lỗi kỹ thuật, fallback và chất lượng kết quả.
-7. **Đặt một tiêu chí đánh giá rõ.** Chẳng hạn output có citation thuộc tập tài liệu giả; ghi scope, version và số mẫu được đánh giá. Nếu dùng LLM judge, ghi giới hạn và đối chiếu một phần bằng người đọc.
-8. **So sánh một thay đổi.** Giữ bộ dữ liệu/cấu hình còn lại tương đương, đo chất lượng cùng latency/cost. Không tối ưu một chỉ số bằng cách che lỗi hoặc bỏ mất bước cần thiết.
-9. **Kết thúc thí nghiệm.** Thu hồi cấu hình gửi dữ liệu, key hoặc lịch thử theo thỏa thuận lab; giữ ghi chép và artifacts đã giảm dữ liệu nhạy cảm.
+1. **Choose a small journey.** For example, answer questions over three synthetic documents using retrieval and generation, with a read-only tool if needed. Record pass criteria and permitted data to collect.
+2. **Sketch expected spans.** Define root, model, retrieval, tool, and internal steps. Choose an instrumentation path suited to your language/framework.
+3. **Prepare configuration.** Define ml_app, service, env, version, site, and server-side secret mechanism. Without valid keys/export paths, do not mark telemetry collection as verified.
+4. **Use a few identifiable requests.** If using mocks, label them clearly and do not present synthetic latency/tokens as real model metrics. If calling a real model, stay within lab data scope and budget.
+5. **Read a complete trace.** Check ordering, parent-child links, step names, outcomes, and missing data. Verify there is no double instrumentation of the same model call.
+6. **Create two controlled cases.** One where sources lack information to answer, and one where a lab tool returns an error or empty result. Compare technical errors, fallbacks, and output quality.
+7. **Define one clear evaluation criterion.** For example, output includes a citation from the synthetic document set; record scope, version, and evaluated sample count. If using an LLM judge, note its limits and cross-check a sample manually.
+8. **Compare one change.** Hold the rest of the dataset/configuration equivalent and measure quality alongside latency/cost. Do not optimize one metric by hiding errors or dropping necessary steps.
+9. **Wrap up the experiment.** Revoke temporary telemetry configs, keys, or test schedules per lab agreement; keep notes and artifacts free of sensitive data.
 
-Bằng chứng hoàn thành là giải thích được đường xử lý của một request và chỉ ra tín hiệu nào hỗ trợ từng kết luận. Một dashboard có số hoặc một evaluation pass riêng lẻ chưa chứng minh toàn ứng dụng đáng tin trong mọi tình huống.
+Evidence of completion is being able to explain a request's execution path and point out which signals support each conclusion. A dashboard with numbers or a single passing evaluation does not prove the entire application is reliable in every situation.
 
-## 22. Mẫu bàn giao quan sát ứng dụng AI
+## 22. AI Application Observability Handoff Template
 
 ```text
-Ứng dụng và mục tiêu:
+Application and goal:
   ml_app, service, env, version:
-  Hành trình và tiêu chí hoàn thành:
-  Model/provider, prompt và knowledge version:
+  Journey and completion criteria:
+  Model/provider, prompt, and knowledge versions:
 
 Instrumentation:
-  SDK/framework/runtime và đường gửi dữ liệu:
-  Root/span kinds, auto/manual và độ phủ đã kiểm tra:
-  Context qua async/service và liên kết APM nếu có:
+  SDK/framework/runtime and export path:
+  Root/span kinds, auto/manual, and verified coverage:
+  Context across async/services and APM links if present:
 
-Tín hiệu:
-  Latency, lỗi, retry và tool calls:
-  Tokens/cost, đơn vị và dữ liệu thiếu:
-  Metrics/cohort/mẫu số đang dùng:
+Signals:
+  Latency, errors, retries, and tool calls:
+  Tokens/cost, units, and missing data:
+  Metrics/cohorts/denominators in use:
 
-Đánh giá:
-  Tiêu chí, scope và evaluator version:
-  Dataset hoặc nhóm production đã được đánh giá:
-  Kết quả, số mẫu, giới hạn và feedback liên quan:
+Evaluation:
+  Criteria, scope, and evaluator version:
+  Dataset or production slice evaluated:
+  Results, sample counts, limits, and related feedback:
 
-Dữ liệu và vận hành:
-  Input/output được phép thu, redaction và quyền xem:
-  Sampling/retention, usage và owner:
-  Trace/request cụ thể cùng log/metrics bổ sung:
-  Giả thuyết, thử nghiệm tiếp và điều kiện thu hồi:
+Data and operations:
+  Permitted input/output collection, redaction, and view access:
+  Sampling/retention, usage, and owner:
+  Specific traces/requests with supporting logs/metrics:
+  Hypotheses, next experiments, and teardown conditions:
 
-Tình trạng thực hành:
-  Phần đã chạy thật, mock và phần mới thiết kế:
+Practice status:
+  Actually executed parts, mocked parts, and design-only parts:
 ```
 
-Quan sát ứng dụng AI bắt đầu từ một hợp đồng có thể kiểm chứng: hệ thống cần đạt mục tiêu nào, bằng đường gọi nào và trong ngân sách nào. Agent Observability cung cấp bối cảnh AI để đọc cùng APM, logs và metrics, còn chất lượng cần tiêu chí đánh giá phù hợp. Giữ độ phủ, vòng đời dữ liệu và giới hạn kết luận rõ sẽ giúp đội vận hành cải tiến ứng dụng dựa trên bằng chứng.
+AI application observability starts from a verifiable contract: what goal the system must meet, along which execution path, and within what budget. Agent Observability provides the AI context to read alongside APM, logs, and metrics, while quality requires appropriate evaluation criteria. Keeping coverage, data lifecycle, and conclusion limits clear enables operations teams to improve applications based on evidence.

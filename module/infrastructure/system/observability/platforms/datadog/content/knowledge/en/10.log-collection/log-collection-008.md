@@ -1,112 +1,112 @@
-# Thu thập Kubernetes logs theo workload
+# Collecting Kubernetes Logs by Workload
 
-Trong Kubernetes, một dịch vụ có thể thay pod sau rollout, chạy nhiều replica và có sidecar. Nếu chỉ chọn log theo tên pod cố định, cấu hình dễ hỏng khi pod được tạo lại. Nếu thu mọi container mà không chọn lọc, khối lượng tăng và dữ liệu có thể vượt nhu cầu điều tra.
+In Kubernetes, a single service can replace Pods across rollouts, run multiple replicas, and include sidecars. Selecting logs by fixed Pod names breaks whenever Pods are recreated. Collecting every container indiscriminately inflates volume and pulls in data beyond investigative needs.
 
-Thu thập theo workload nghĩa là quản lý lựa chọn nguồn cùng cấu hình triển khai: container nào cần lấy log, service và source là gì, môi trường được xác định ở đâu, và Agent nào có trách nhiệm đọc dữ liệu trên node.
+Workload-based collection means managing source selection alongside deployment configuration: which containers emit logs to collect, what `service` and `source` apply, where environment identity is defined, and which Agent reads data on each node.
 
-Bài học giải thích mô hình đó và dùng một Deployment lab tạo log JSON qua stdout. Agent đã được triển khai bằng cơ chế hỗ trợ của tổ chức là điều kiện đầu vào; bài không cung cấp một manifest Agent có quyền rộng để thay cho thiết kế nền tảng.
+This lesson explains that model and uses a lab Deployment writing JSON logs to stdout. It assumes the Datadog Agent is already deployed using your organization's supported mechanism; it does not provide an over-privileged Agent manifest to replace platform design.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả đường container stdout/stderr tới Agent và Datadog.
-- Chọn thu toàn bộ hoặc chọn nguồn theo workload với phạm vi rõ.
-- Đặt annotation vào pod template thay vì chỉ metadata của controller.
-- Dùng đúng tên container trong annotation Autodiscovery logs.
-- Giữ service, môi trường và version nhất quán qua rollout.
-- Kiểm tra log tại pod, node Agent và organization đích.
-- Tránh thu trùng giữa stdout, file và sidecar.
+- Describe the path of container stdout/stderr through the Agent to Datadog.
+- Choose between broad collection and workload-scoped selection with clear boundaries.
+- Place annotations on the Pod template instead of only outer controller metadata.
+- Use exact container names in Autodiscovery log annotations.
+- Keep `service`, environment, and `version` consistent across rollouts.
+- Inspect logs at the Pod, node Agent, and target organization.
+- Prevent duplicate collection across stdout, files, and sidecars.
 
-Chuẩn bị một cluster lab được phép sử dụng, `kubectl` đúng context, namespace riêng, Datadog Agent hỗ trợ runtime đang dùng, quyền đọc trạng thái liên quan và quyền xem logs trong organization. Việc thu logs có thể phát sinh mức sử dụng.
+Prepare an authorized lab cluster, `kubectl` pointed at the right context, a dedicated namespace, a Datadog Agent supporting your runtime, permissions to inspect relevant status, and access to view logs in the target organization. Collecting logs can incur usage.
 
-## 2. Đường log trong một mô hình phổ biến
+## 2. Log path in a common deployment model
 
 ```mermaid
 flowchart LR
-    A[Container ứng dụng: stdout / stderr] --> B[Container runtime và log trên node]
-    B --> C[Agent phụ trách node theo triển khai]
+    A[Application container: stdout / stderr] --> B[Container runtime and node logs]
+    B --> C[Node-assigned Agent per deployment]
     D[Pod labels / annotations / metadata] --> C
-    C --> E[Thu thập và xử lý nguồn]
-    E --> F[Datadog site và organization đích]
+    C --> E[Source collection and processing]
+    E --> F[Target Datadog site and organization]
 ```
 
-Một mô hình phổ biến là Agent theo node đọc logs của các container trên node đó. Các nền tảng đặc thù hoặc serverless có thể dùng đường thu thập khác; cần theo mô hình được hỗ trợ của môi trường.
+A common pattern is a per-node Agent reading container logs on that node. Specialized or serverless platforms may use different collection paths; follow your environment's supported architecture.
 
-Không suy ra rằng một pod điều phối ở control plane tự đọc được mọi file container trên mọi node. Kiểm tra thành phần thực sự thu thập tại nơi workload chạy.
+Never assume a single control-plane pod automatically reads container files across every node. Always verify the component actually collecting logs where the workload runs.
 
-### Stdout/stderr khác file bên trong container
+### Stdout/stderr vs. files inside containers
 
-Ứng dụng ghi ra stdout/stderr được runtime xử lý theo cơ chế Kubernetes. Một file tùy ý bên trong container không tự trở thành log runtime.
+Application output to stdout/stderr is handled by the runtime under Kubernetes conventions. Arbitrary files inside a container do not automatically become runtime logs.
 
-Nếu chọn nguồn file, cần thiết kế đường Agent hoặc thành phần chuyển tiếp đọc được file. Nếu dùng sidecar để chuyển file ra stdout, phải kiểm tra có đang đồng thời thu file gốc và output sidecar hay không.
+If you need file collection, design a supported path for the Agent or forwarding component to read those files. If a sidecar tails a file to stdout, verify you are not simultaneously collecting both the original file and the sidecar's output.
 
-## 3. Bật pipeline và chọn chiến lược phạm vi
+## 3. Enable the pipeline and choose a scoping strategy
 
-Agent cần được bật log collection qua cấu hình triển khai, ví dụ những giá trị môi trường được hỗ trợ:
+The Agent needs log collection enabled through deployment configuration, such as supported environment variables:
 
 ```text
 DD_LOGS_ENABLED=true
 ```
 
-Có thể gặp lựa chọn thu container logs toàn bộ:
+You may see broad container log collection enabled:
 
 ```text
 DD_LOGS_CONFIG_CONTAINER_COLLECT_ALL=true
 ```
 
-Hoặc giữ lựa chọn đó là false và khai báo những nguồn cần thu theo workload, tùy cơ chế triển khai.
+Or leave that false and declare selected sources per workload, depending on deployment design.
 
-Đây là các giá trị logic cần được cung cấp cho đúng Agent, không phải hướng dẫn sửa thủ công mọi pod Agent. Nếu Agent do Helm, Operator hoặc hệ thống quản lý cấu hình điều khiển, thay đổi ở nguồn quản lý tương ứng và kiểm tra cấu hình có hiệu lực.
+These are logical values supplied to the Agent, not instructions to manually edit live Agent Pods. When the Agent is managed via Helm, Operator, or configuration management, update the authoritative source and inspect the active configuration.
 
-### So sánh hai chiến lược
+### Comparing the two strategies
 
-| Chiến lược | Lợi ích | Điều cần quản lý |
+| Strategy | Benefit | What must be managed |
 | --- | --- | --- |
-| Thu rộng theo chính sách nền tảng | Có độ bao phủ cho nhiều workload | Nguồn không cần thiết, dữ liệu nhạy cảm, khối lượng và loại trừ |
-| Chọn nguồn theo workload | Phạm vi rõ và cấu hình đi cùng ứng dụng | Workload mới hoặc đổi tên container phải được cấu hình đúng |
+| Broad collection via platform policy | Coverage across many workloads | Unneeded sources, sensitive data, volume, and exclusions |
+| Workload-based source selection | Clear scope and config travels with the app | New workloads or renamed containers must stay configured |
 
-Các bộ lọc include/exclude toàn cục hoặc riêng logs có thể ảnh hưởng kết quả. Một annotation đúng chưa đủ nếu nguồn bị loại ở lớp khác. Kiểm tra quy tắc có hiệu lực và thứ tự áp dụng của phiên bản đang dùng.
+Global or log-specific include/exclude filters can affect outcomes. A valid annotation is insufficient if the source is excluded at another layer. Check active rules and precedence for your Agent version.
 
-## 4. Annotation cần dùng tên container chính xác
+## 4. Annotations require exact container names
 
-Hình dạng annotation Kubernetes thường gặp cho Autodiscovery logs:
+Common Kubernetes annotation shape for Autodiscovery logs:
 
 ```yaml
 ad.datadoghq.com/app.logs: >-
   [{"source":"python","service":"k8s-log-lab"}]
 ```
 
-`app` trong key là tên container được chọn trong pod, không phải tên Deployment, image hoặc namespace.
+`app` in the key is the target container name inside the Pod, not the Deployment name, image name, or namespace.
 
-Nếu container đổi từ `app` thành `api`, annotation tương ứng cũng cần được đánh giá và cập nhật. Giữ key cũ có thể làm nguồn không được chọn theo thiết kế.
+If a container is renamed from `app` to `api`, its annotation key must be reviewed and updated as well. Leaving the old key prevents the source from matching by design.
 
-Giá trị là JSON được chứa trong YAML. Cần đồng thời đúng cú pháp YAML và JSON. Không đưa object YAML vào nơi cơ chế yêu cầu chuỗi JSON rồi mặc định chúng tương đương.
+The value is JSON embedded inside YAML. Both YAML and JSON syntax must be valid. Do not put a raw YAML object where the mechanism expects a JSON string and assume they behave identically.
 
-### Pod có nhiều container
+### Multi-container Pods
 
-Với chiến lược chọn nguồn, có thể khai báo cấu hình cho từng container cần lấy. Sidecar không nhất thiết cùng service hoặc source với ứng dụng chính.
+With source selection, you can configure each container that needs collection. Sidecars do not necessarily share the main application's `service` or `source`.
 
-Không gán tên dịch vụ của API cho mọi container chỉ vì chúng ở cùng pod. Service mô tả thành phần phát log, còn pod là đơn vị triển khai có thể gồm nhiều vai trò.
+Do not assign the API's service name to every container simply because they share a Pod. `service` describes the log-emitting component, whereas a Pod is a deployment unit that can host multiple roles.
 
-## 5. Đặt annotation vào pod template
+## 5. Place annotations in the Pod template
 
-Nếu dùng Deployment, metadata cấp ngoài mô tả Deployment. Metadata trong pod template mới được áp dụng cho các pod mà controller tạo.
+For a Deployment, top-level metadata describes the Deployment itself. Metadata inside the Pod template is what gets applied to Pods created by the controller.
 
-| Loại đối tượng | Vị trí metadata nguồn cần kiểm tra |
+| Object type | Metadata location to check |
 | --- | --- |
-| Pod trực tiếp | `metadata` của pod |
+| Standalone Pod | Pod `metadata` |
 | Deployment, StatefulSet, DaemonSet | `spec.template.metadata` |
 | Job | `spec.template.metadata` |
 | CronJob | `spec.jobTemplate.spec.template.metadata` |
 
-Chỉ đặt annotation ở `metadata.annotations` cấp ngoài của Deployment chưa đủ để kết luận pod có annotation đó.
+Placing annotations only in the Deployment's outer `metadata.annotations` does not attach them to Pods.
 
-Thay pod template thường đi cùng việc tạo pod mới theo cơ chế controller. Kiểm tra pod thực tế sau rollout, không chỉ file manifest đã lưu.
+Updating a Pod template normally triggers new Pod creation per controller mechanics. Inspect live Pods after rollout, not only the saved YAML manifest.
 
-## 6. Labels, service và môi trường
+## 6. Labels, service, and environment
 
-Các labels theo quy ước unified service tagging có thể hỗ trợ ngữ cảnh:
+Unified Service Tagging labels enrich context:
 
 ```yaml
 labels:
@@ -115,21 +115,21 @@ labels:
   tags.datadoghq.com/version: "1.0.0"
 ```
 
-Cần áp dụng ở đúng lớp và xác nhận enrichment của Agent đang dùng. Không mặc định mọi label tùy ý đều trở thành tag Datadog; mapping có thể cần cấu hình riêng.
+Apply them at the right level and verify Agent tag enrichment. Do not assume arbitrary Kubernetes labels automatically become Datadog tags; explicit mapping configuration may be needed.
 
-### Namespace không tự đồng nghĩa env
+### Namespace does not automatically equal `env`
 
-Namespace tên `staging` có thể giúp tổ chức tài nguyên nhưng không tự chứng minh mọi dữ liệu có `env:staging`. Hãy cấu hình quy ước và kiểm tra tag thực tế.
+A namespace named `staging` organizes cluster resources but does not automatically tag every log with `env:staging`. Configure explicit conventions and verify actual tags.
 
-### Version phải theo đúng workload
+### Version must track the workload
 
-Pod mới có thể chạy version mới. Giá trị version trong metadata và trong log ứng dụng cần cùng nguồn triển khai hoặc được quản lý nhất quán.
+New Pods may run new versions. The `version` value in metadata and inside application logs should come from the same deployment source or remain aligned.
 
-Một node có nhiều dịch vụ hoặc nhiều môi trường không nên làm mọi log bị gắn cùng danh tính ứng dụng ở cấp host. Giữ thuộc tính về đúng phạm vi.
+When a node hosts multiple services or environments, host-level configuration must not stamp a single application identity onto all logs. Keep attributes scoped accurately.
 
-## 7. Manifest lab: một ứng dụng chỉ tạo log khi được gọi
+## 7. Lab manifest: an app that logs only on demand
 
-Tạo file lab riêng, ví dụ `lab-workload.yaml`:
+Create a dedicated lab file, such as `lab-workload.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -220,15 +220,15 @@ spec:
               memory: 128Mi
 ```
 
-Image và tài nguyên là ví dụ cho lab nhỏ, không phải cấu hình production hoặc cam kết phù hợp với mọi chính sách cluster. Dùng phiên bản hoặc digest đã được môi trường phê duyệt khi cần tái hiện.
+The image and resource specs are small lab examples, not production sizing or guaranteed compliant with every cluster policy. Use environment-approved image versions or digests when reproducibility is required.
 
-Ứng dụng ghi một dòng JSON cho mỗi `/probe`, không ghi query string hay header. `/health` không tạo record probe nên readiness không làm tăng số log thử.
+The app prints one JSON line per `/probe` request without logging query strings or headers. `/health` emits no probe record so readiness checks do not pollute test log counts.
 
-API key Datadog không nằm trong pod ứng dụng. Agent được quản lý riêng giữ thông tin xác thực để chuyển tiếp.
+No Datadog API key resides in the application Pod. The separately managed Agent holds forwarding credentials.
 
-## 8. Triển khai và xác định pod cùng node
+## 8. Deploy and identify the Pod and node
 
-Trước khi áp dụng, kiểm tra context và namespace mục tiêu bằng quy trình cluster của bạn. Những lệnh dưới đây chỉ dành cho môi trường lab đã được giao.
+Before applying, check target context and namespace per cluster procedures. The commands below apply only to your assigned lab environment.
 
 ```bash
 kubectl apply -f lab-workload.yaml
@@ -236,25 +236,25 @@ kubectl rollout status deployment/k8s-log-lab -n datadog-log-lab
 kubectl get pods -n datadog-log-lab -l app.kubernetes.io/name=k8s-log-lab -o wide
 ```
 
-Ghi tên pod và node. Chúng giúp tìm Agent phụ trách nơi workload đang chạy.
+Note the Pod name and node name. These identify which Agent handles the node running your workload.
 
-Kiểm tra pod thực tế có labels, annotations và container tên `app` đúng không. Nếu không giống template mong muốn, kiểm tra rollout hoặc chính sách biến đổi workload.
+Inspect the live Pod to verify labels, annotations, and container name `app`. If they differ from the template, check rollout progress or mutating cluster policies.
 
-### Readiness không xác nhận telemetry
+### Readiness does not verify telemetry
 
-Readiness của ứng dụng chỉ cho biết endpoint được khai báo phản hồi theo phép kiểm tra. Nó không xác nhận Agent đã discovery nguồn hoặc gửi logs thành công.
+Application readiness only confirms the probed HTTP endpoint responds as expected. It does not confirm the Agent discovered the source or shipped logs successfully.
 
-Trước khi tạo dữ liệu dùng làm bằng chứng, kiểm tra Agent trên node và cấu hình nguồn theo khả năng của triển khai.
+Before generating probe evidence, check the node Agent and source configuration as supported by your deployment.
 
-## 9. Tạo ba log sau khi nguồn đã sẵn sàng
+## 9. Emit three logs once the source is ready
 
-Mở port-forward chỉ trên loopback:
+Start a loopback-only port-forward:
 
 ```bash
 kubectl port-forward -n datadog-log-lab deployment/k8s-log-lab 18083:8080 --address 127.0.0.1
 ```
 
-Giữ phiên đó chạy. Trong terminal khác, ví dụ PowerShell:
+Keep that session running. In another terminal, e.g., PowerShell:
 
 ```powershell
 Get-Date -Format o
@@ -264,193 +264,193 @@ Get-Date -Format o
 Get-Date -Format o
 ```
 
-Ghi lại khoảng thời gian. Ba request tạo ba record có cùng dấu mốc `k8s-log-probe` và sequence tăng trong vòng đời tiến trình.
+Record the timeframe. Three requests generate three records sharing the `k8s-log-probe` marker and incrementing sequences within that process lifecycle.
 
-Xem log tại workload:
+Inspect logs at the workload:
 
 ```bash
 kubectl logs -n datadog-log-lab deployment/k8s-log-lab -c app --tail=20
 ```
 
-Lab chỉ có một replica nên lựa chọn qua Deployment dễ kiểm soát. Với nhiều pod, chọn đúng pod hoặc cách truy vấn có phạm vi rõ; không dùng log của một replica để xác nhận tất cả replica.
+This lab uses one replica so targeting via Deployment is unambiguous. With multiple Pods, select a specific Pod or use an appropriately scoped query; never treat one replica's logs as proof for all replicas.
 
-### kubectl exec không tự ghi vào stdout chính của ứng dụng
+### `kubectl exec` does not write to the app's main stdout
 
-Output của một lệnh chạy qua phiên exec không nên được mặc định là log của tiến trình chính mà runtime đang lưu cho container. Vì vậy, lab dùng request tới ứng dụng để chính tiến trình ứng dụng ghi stdout.
+Output from commands executed inside a `kubectl exec` session should not be assumed to enter the main process stdout captured by the runtime for that container. That is why this lab sends HTTP requests so the main process itself writes to stdout.
 
-Không cần ghi vào file hệ thống hoặc sửa stream bằng cách khác chỉ để tạo probe.
+There is no need to write to filesystem paths or manipulate streams otherwise to generate probes.
 
-## 10. Kiểm tra Agent trên đúng node
+## 10. Check the Agent on the exact node
 
-Theo mô hình triển khai, tìm Agent phụ trách node đã ghi nhận. Kiểm tra:
+Based on your deployment model, locate the Agent responsible for the recorded node. Verify:
 
-- Agent có chạy và đáp ứng điều kiện scheduling của node đó không?
-- Pipeline logs có bật không?
-- Có thể đọc nguồn runtime logs theo nền tảng không?
-- Metadata pod và annotation có được nhận không?
-- Có bộ lọc nào loại namespace hoặc container không?
-- Có lỗi đọc, xử lý hoặc chuyển tiếp không?
+- Is the Agent running and scheduled properly on that node?
+- Is the logs pipeline enabled?
+- Can it read runtime log sources per platform requirements?
+- Are Pod metadata and annotations recognized?
+- Do any filters exclude the namespace or container?
+- Are there read, processing, or forwarding errors?
 
-Một hình dạng lệnh xem trạng thái khi có pod Agent phù hợp:
+Typical status command shape when an Agent Pod is accessible:
 
 ```bash
 kubectl exec -n <agent-namespace> <agent-pod> -c <agent-container> -- agent status
 ```
 
-Thay placeholder bằng đối tượng thực tế và chỉ dùng quyền đã được cấp. Tên container cùng executable tùy triển khai.
+Substitute placeholders with actual objects using authorized permissions only. Container and binary names depend on the deployment.
 
-Không chọn ngẫu nhiên một Agent ở node khác rồi kết luận nguồn lab không tồn tại. Cũng không dùng metrics CPU trên node làm bằng chứng pipeline logs của container đã hoạt động.
+Never pick a random Agent on a different node and conclude the lab source is missing. Similarly, never treat node CPU metrics as proof that container log collection works.
 
-### Quyền metadata khác quyền đọc log trên node
+### Metadata permissions differ from node log read permissions
 
-Agent có thể cần thông tin Kubernetes để nhận diện pod và nguồn, đồng thời cần đường truy cập runtime logs theo mô hình được hỗ trợ. Có metadata không tự chứng minh đọc được file, và ngược lại.
+The Agent may need Kubernetes API access to discover Pods and read metadata, while also needing access to runtime logs on the node per supported architecture. Having metadata does not guarantee file read access, and vice versa.
 
-Nếu thiếu quyền, xác định đúng thao tác hoặc nguồn trước khi điều chỉnh. Không cấp cluster-admin như biện pháp mặc định để giải quyết một lỗi thu thập chưa được khoanh vùng.
+If permissions are missing, isolate the exact operation or source before adjusting roles. Never grant `cluster-admin` as a blanket fix for an undiagnosed collection issue.
 
-## 11. Xác nhận dữ liệu ở Datadog
+## 11. Verify data in Datadog
 
-Mở đúng organization, site và khoảng thời gian vừa tạo probe. Bắt đầu với:
+Open the right organization, site, and timeframe covering your probes. Start with:
 
 ```text
 service:k8s-log-lab env:lab
 ```
 
-Tìm chuỗi `k8s-log-probe`. Nếu JSON đã được xử lý thành thuộc tính phù hợp, có thể lọc theo trường tương ứng; trước hết raw message vẫn là bằng chứng nội dung cần đối chiếu.
+Search for the `k8s-log-probe` string. If JSON fields were parsed into attributes, filter by those attributes too; first, raw messages remain primary content evidence.
 
-Kiểm tra:
+Check:
 
-- Có ba record theo phép thử trong vòng đời đã biết không?
-- Timestamp và sequence có phù hợp không?
-- Service và source có đúng không?
-- Namespace, pod, container và node được gắn theo cơ chế mong muốn không?
-- Version có khớp workload không?
+- Are all three test records from the known lifecycle present?
+- Do timestamps and sequences match?
+- Are `service` and `source` accurate?
+- Are namespace, Pod, container, and node attached as expected?
+- Does `version` match the workload?
 
-Tên tag hoặc trường metadata cụ thể có thể phụ thuộc pipeline và cấu hình. Xem dữ liệu thực tế thay vì chỉ giả định từ tên label trong manifest.
+Exact tag or metadata field names depend on pipelines and configuration. Inspect live ingested records rather than assuming names from manifest labels alone.
 
-Một record tới nơi chứng minh một đường đi tại thời điểm đó. Sau rollout hoặc reschedule, cần xác nhận pod mới tiếp tục được thu theo chính sách workload.
+Seeing a record arrive proves the path worked at that moment. After rollouts or rescheduling, confirm newly created Pods continue to be collected under workload policies.
 
-## 12. Kiểm tra rollout, replica và vòng đời pod
+## 12. Check rollouts, replicas, and Pod lifecycles
 
-Workload thay pod là hoạt động bình thường. Cấu hình trên pod template giúp nguồn mới tiếp tục mang lựa chọn thu thập, nhưng vẫn cần kiểm tra những điều kiện của node và runtime.
+Replacing Pods is normal in Kubernetes. Placing config on the Pod template keeps collection settings across new Pods, though node and runtime prerequisites still need checking.
 
-Các tình huống cần xem xét:
+Scenarios to verify:
 
-- Replica mới được tạo trên node có Agent phù hợp không?
-- Tên container có đổi trong bản phát hành không?
-- Annotation và service có được giữ đúng không?
-- Version mới có được phát nhất quán vào metadata cùng log không?
-- Pod cũ đã dừng có còn dữ liệu lịch sử cần phân biệt không?
+- Are new replicas scheduled on nodes with a healthy Agent?
+- Did container names change in the new release?
+- Were annotations and `service` preserved accurately?
+- Is the new `version` emitted consistently in both metadata and logs?
+- Do stopped old Pods still have historical logs that must be distinguished?
 
-Sequence trong lab được reset khi tiến trình mới khởi động. Không dùng riêng sequence để nhận diện toàn cục qua nhiều pod. Khi cần điều tra record cụ thể, kết hợp metadata và thời gian phù hợp.
+The lab's sequence resets whenever the process restarts. Never rely on `sequence` alone as a global identifier across multiple Pods. Combine metadata and timestamps when tracing specific records.
 
-Không đưa tên pod thay đổi nhanh vào service name chỉ để phân biệt replica. Giữ danh tính dịch vụ ổn định và dùng metadata để đi sâu.
+Never embed fast-changing Pod names inside `service` just to tell replicas apart. Keep service identity stable and use metadata facets to drill down.
 
-## 13. Tránh thu trùng stdout, file và sidecar
+## 13. Avoid duplicate collection across stdout, files, and sidecars
 
-Một ứng dụng có thể vừa ghi stdout vừa ghi cùng nội dung vào file. Sidecar có thể tiếp tục tail file ra stdout. Nếu mọi đường đều được thu, một sự kiện có thể xuất hiện nhiều lần.
+An application might write both to stdout and to a file. A sidecar might also tail that file to stdout. Collecting all paths duplicates events.
 
-Vẽ nguồn thực tế:
+Map the real paths:
 
 ```text
-Sự kiện ứng dụng
+Application event
 ├─ stdout → runtime → Agent
 └─ file → sidecar stdout → runtime → Agent
 ```
 
-Chọn đường có trách nhiệm rõ ràng cho từng nhu cầu. Nếu cần hai đường vì mục tiêu riêng, phải biết cách phân biệt và cách các truy vấn đếm dữ liệu.
+Assign clear ownership per requirement. If two routes are intentionally kept for distinct purposes, document how to distinguish them and how queries count events.
 
-Thêm tag không tự khử trùng. Hai record giống nội dung nhưng khác metadata cũng không tự trở thành một sự kiện duy nhất trong mọi pipeline.
+Adding extra tags does not deduplicate records. Two records with identical payloads and differing metadata will not automatically merge into a single event across pipelines.
 
-Kiểm tra cả cấu hình collect-all, annotation và nguồn file thủ công để tránh lựa chọn chồng nhau.
+Audit `container_collect_all`, annotations, and manual file configs together to prevent unintended overlaps.
 
-## 14. Ranh giới record và dữ liệu nhạy cảm
+## 14. Record boundaries and sensitive data
 
-JSON một dòng giúp lab có ranh giới rõ. Ứng dụng Java hoặc một số framework có stack trace nhiều dòng cần cấu hình multiline phù hợp tại đúng nguồn thu thập.
+Single-line JSON gives the lab clean boundaries. Java applications or frameworks with multiline stack traces need appropriate multiline configs on the collection source.
 
-Runtime cũng có thể có cách chia hoặc đóng gói dữ liệu riêng. Phân biệt lớp runtime với multiline của ứng dụng trước khi thêm quy tắc.
+Runtimes can also chunk or wrap records per their own rules. Distinguish runtime framing from application multiline rules before adding processing rules.
 
-Không ghi secret, token, header xác thực hoặc dữ liệu người dùng không cần thiết vào log. Namespace riêng không làm dữ liệu đã gửi lên hệ quan sát tự mất yêu cầu bảo vệ.
+Never log secrets, auth headers, tokens, or unnecessary user data. Using an isolated namespace does not exempt telemetry sent to an observability platform from data protection policies.
 
-Metadata như pod UID hoặc container ID hữu ích để điều tra vòng đời, nhưng khi sinh custom metrics từ logs cần đánh giá cardinality riêng. Việc một trường xuất hiện trong log không có nghĩa nên dùng nó làm tag cho mọi metric.
+Metadata like Pod UID or container ID helps investigate lifecycles, though turning high-cardinality IDs into custom log-based metric tags requires separate cardinality review. Just because a field appears in a log does not mean it belongs as a metric tag.
 
-## 15. Khối lượng và chính sách workload
+## 15. Volume and workload policies
 
-Khối lượng tăng theo số replica, mức log, kích thước record và hoạt động ứng dụng. Một cấu hình lab nhỏ không phản ánh ngay mức sử dụng khi triển khai hàng trăm pod.
+Volume scales with replica count, log level, record size, and traffic. A small lab manifest does not reflect usage across hundreds of Pods.
 
-Trước khi mở rộng:
+Before scaling up:
 
-- Xác định container và loại record thực sự cần thu.
-- Kiểm tra debug hoặc access log có tạo quá nhiều dữ liệu không.
-- Định nghĩa service, source và ownership nhất quán.
-- Kiểm tra chính sách lọc, lưu giữ và khả năng tìm kiếm.
-- Theo dõi nguồn không được thu do filter hoặc thiếu Agent.
+- Identify which containers and record types truly require collection.
+- Check whether debug or access logs generate excessive volume.
+- Standardize `service`, `source`, and ownership definitions.
+- Review filtering, retention, and searchability policies.
+- Monitor sources dropped by filters or missing an Agent.
 
-Chính sách giảm index hoặc lưu giữ có thể khác giảm dữ liệu ngay tại nguồn. Kiểm tra mô hình sử dụng của sản phẩm, không suy ra chi phí từ số pod hoặc số dòng đơn lẻ.
+Policies reducing indexing or retention differ from dropping data at the source. Check product billing models rather than estimating costs from Pod count or raw lines alone.
 
-## 16. Bảng khoanh vùng lỗi
+## 16. Troubleshooting table
 
-| Hiện tượng | Kiểm tra tiếp |
+| Symptom | What to check next |
 | --- | --- |
-| Pod có log nhưng Datadog trống | Agent đúng node, log pipeline, nguồn runtime và chuyển tiếp |
-| Annotation nằm trong manifest nhưng pod không có | Vị trí pod template, rollout và biến đổi workload |
-| Container đổi tên rồi mất log | Key `ad.datadoghq.com/<container>.logs` có khớp tên mới không? |
-| Chỉ một số replica có dữ liệu | Node placement, Agent scheduling và filter theo nguồn |
-| Agent có metadata nhưng không đọc log | Quyền hoặc đường truy cập runtime logs |
-| Có record nhưng service sai | Annotation, labels và pipeline có hiệu lực |
-| Không có env mong muốn | Mapping hoặc unified tagging đã áp dụng đúng chưa? Namespace có bị hiểu nhầm thành env không? |
-| Probe xuất hiện nhiều lần | Nguồn stdout/file/sidecar, collect-all và nguồn thủ công |
-| JSON hoặc stack trace bị tách sai | Ranh giới ứng dụng, runtime và cấu hình multiline |
-| Agent đã gửi nhưng tìm kiếm không có | Organization, thời gian, quyền và chính sách dữ liệu |
+| Pod has logs, Datadog is empty | Node Agent, logs pipeline, runtime source, and forwarding |
+| Annotation in manifest, missing on Pod | Pod template placement, rollout, and admission/mutation policies |
+| Container renamed, logs vanish | Does `ad.datadoghq.com/<container>.logs` match the new name? |
+| Only some replicas report logs | Node placement, Agent scheduling, and source filters |
+| Agent has metadata, cannot read logs | Runtime log access path or permissions |
+| Records arrive with wrong `service` | Active annotations, labels, and pipeline remappers |
+| Missing expected `env` | Mapping or Unified Service Tagging; was namespace mistaken for `env`? |
+| Probe appears multiple times | Overlapping stdout/file/sidecar, `collect_all`, or static file rules |
+| JSON or stack traces split badly | App boundaries, runtime wrapping, and multiline config |
+| Agent shipped logs, search returns nothing | Organization, time window, permissions, and data policies |
 
-Mỗi dòng là hướng kiểm tra, không phải kết luận tự động. Ghi chặng cuối đã có bằng chứng trước khi thay quyền hoặc mở rộng thu thập.
+Each row points to an investigation direction, not an automatic conclusion. Record the last verified hop with evidence before widening permissions or collection scopes.
 
-## 17. Mẫu ghi nhận một workload
+## 17. Workload documentation template
 
 ```text
 Cluster / namespace / workload:
-Container cần thu:
-Agent và mô hình triển khai:
-Node / pod trong lần thử:
+Containers to collect:
+Agent and deployment model:
+Node / Pod in test run:
 
-Chiến lược: collect-all hoặc chọn nguồn
-Annotation và nơi đặt:
-Filter có hiệu lực:
+Strategy: collect-all or source-selected
+Annotation and placement:
+Effective filters:
 Service / source / env / version:
-Cách ứng dụng phát log:
-Nguồn file hoặc sidecar có chồng không?
+How the app emits logs:
+Any overlapping file or sidecar sources?
 
-Khoảng thời gian và dấu mốc probe:
-Bằng chứng kubectl logs:
-Bằng chứng Agent nhận nguồn:
-Bằng chứng tại Datadog:
-Kết quả sau rollout hoặc reschedule nếu đã thử:
-Giới hạn còn tồn tại:
+Timeframe and probe marker:
+kubectl logs evidence:
+Agent source-discovery evidence:
+Datadog search evidence:
+Post-rollout or reschedule test result (if tested):
+Known limitations:
 ```
 
-Không ghi API key, token Kubernetes hoặc toàn bộ thông tin xác thực vào báo cáo. Giữ đủ metadata để người có quyền tìm đúng nguồn.
+Never record API keys, Kubernetes tokens, or credentials in reports. Include enough metadata for authorized engineers to trace the exact source.
 
-## 18. Dừng và dọn lab
+## 18. Stop and clean up the lab
 
-Dừng phiên port-forward khi kết thúc. Xóa đúng Deployment lab:
+Stop the port-forward session when finished. Delete only the lab Deployment:
 
 ```bash
 kubectl delete deployment k8s-log-lab -n datadog-log-lab
 ```
 
-Namespace có thể còn tồn tại. Chỉ xóa namespace nếu đã xác nhận nó dành riêng cho bài học và không chứa tài nguyên cần giữ.
+The namespace may remain. Delete the namespace only after confirming it is dedicated to this lesson and holds no resources that must be kept.
 
-Dữ liệu đã gửi lên Datadog tiếp tục chịu chính sách lưu giữ của organization. Không thay hoặc xóa Agent dùng chung để dọn một workload lab.
+Logs already shipped to Datadog remain governed by organization retention policies. Never alter or delete a shared Agent just to clean up a lab workload.
 
-## 19. Tự kiểm tra
+## 19. Self-check
 
-1. Log stdout/stderr đi qua những lớp nào trước khi tới Datadog?
-2. File tùy ý bên trong container có tự trở thành runtime log không?
-3. Tên trong annotation Autodiscovery phải khớp đối tượng nào?
-4. Vì sao annotation cấp ngoài Deployment chưa đủ cho pod?
-5. Namespace và env khác nhau như thế nào?
-6. Readiness hoặc `kubectl logs` thành công chưa chứng minh những chặng nào?
-7. Vì sao cần kiểm tra đúng Agent trên node của pod?
-8. Các đường stdout, file và sidecar có thể gây thu trùng ra sao?
-9. Sau rollout cần xác nhận những phần nào để chính sách thu workload tiếp tục đúng?
+1. What layers do stdout/stderr logs traverse before reaching Datadog?
+2. Do arbitrary files inside a container automatically become runtime logs?
+3. Which object must match the name inside an Autodiscovery annotation key?
+4. Why is placing an annotation on the outer Deployment metadata insufficient for Pods?
+5. How do Kubernetes namespaces differ from `env`?
+6. Which hops remain unproven even when readiness and `kubectl logs` succeed?
+7. Why must you inspect the Agent on the exact node hosting the Pod?
+8. How can stdout, files, and sidecars cause duplicate collection?
+9. What must be verified after a rollout to ensure workload collection rules still hold?
 
-Hãy trả lời bằng pod template, container, node Agent và một record có thời gian rõ ràng. Cách tiếp cận này giúp log collection đi theo vòng đời workload và giữ khả năng điều tra khi Kubernetes thay đổi các thực thể chạy bên dưới.
+Answer in terms of Pod templates, containers, node Agents, and a timestamped record. This approach keeps log collection aligned with workload lifecycles and preserves diagnostic visibility as Kubernetes replaces underlying instances.

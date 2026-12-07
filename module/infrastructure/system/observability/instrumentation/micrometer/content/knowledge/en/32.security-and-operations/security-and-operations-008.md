@@ -1,18 +1,18 @@
-# Đối chiếu dữ liệu giữa các instance, phiên bản và môi trường
+# Comparing Data Across Instances, Versions, and Environments
 
-Metrics chỉ có thể so sánh khi chúng mô tả cùng một đại lượng theo cùng một quy ước. Hai instance có thể cùng chạy một service nhưng dùng cấu hình histogram khác nhau; hai phiên bản có thể đổi tên meter hoặc tag; môi trường staging và production có thể dùng đơn vị, tải hoặc scrape interval khác nhau. Nếu không chuẩn hóa những yếu tố này, dashboard dễ tạo ra kết luận sai dù dữ liệu từng instance đều hợp lệ.
+Metrics can only be compared when they describe the same quantity using the same conventions. Two instances may run the same service yet use different histogram configurations; two versions may rename meters or tags; staging and production environments may have different units, loads, or scrape intervals. Without standardizing these factors, dashboards easily lead to wrong conclusions even when every instance's data is valid.
 
-Đối chiếu metrics cần ba lớp định danh: service đang được đo, instance cụ thể và môi trường/phiên bản triển khai. Sau đó phải bảo đảm metric schema, đơn vị, tags, temporality và cách tổng hợp có cùng semantics. Micrometer cung cấp meter và tags; registry/exporter cùng hệ thống thu thập quyết định cách các thông tin đó được biểu diễn và lưu trữ.
+Comparing metrics requires three layers of identity: the service being measured, the specific instance, and the deployment environment/version. Next, ensure the metric schema, units, tags, temporality, and aggregation methods share the same semantics. Micrometer provides meters and tags; the registry/exporter and collection system determine how that information is represented and stored.
 
-## 1. Ba cấp độ cần phân biệt
+## 1. Three Levels to Distinguish
 
-| Cấp độ | Ý nghĩa | Ví dụ định danh |
+| Level | Meaning | Example identifiers |
 | --- | --- | --- |
-| Service | Một năng lực hoặc ứng dụng logic | service=order-service |
-| Instance | Một tiến trình/container cụ thể đang chạy service | instance=10.0.4.21:8080 |
-| Deployment context | Môi trường, phiên bản, vùng hoặc cụm triển khai | environment=production, version=2.8.1, region=ap-southeast-1 |
+| Service | A logical capability or application | `service=order-service` |
+| Instance | A specific running process/container of the service | `instance=10.0.4.21:8080` |
+| Deployment context | Environment, version, region, or deployment cluster | `environment=production, version=2.8.1, region=ap-southeast-1` |
 
-Một service có thể có nhiều instance và nhiều phiên bản cùng tồn tại trong thời gian rolling deployment. Khi cần so sánh hiệu năng giữa các instance, giữ chiều instance. Khi cần xem toàn service, tổng hợp qua instance nhưng giữ các chiều service, environment và version cần phân tích.
+A service can have multiple instances and multiple versions coexisting during a rolling deployment. When comparing performance across instances, keep the `instance` dimension. When viewing the whole service, aggregate across instances while keeping the `service`, `environment`, and `version` dimensions needed for analysis.
 
 ~~~mermaid
 flowchart TD
@@ -27,25 +27,25 @@ flowchart TD
     G --> H
 ~~~
 
-Trong lúc triển khai phiên bản mới, dữ liệu của 2.8.1 và 2.9.0 có thể cùng tồn tại. Đây là điều cần thiết để so sánh hành vi trước và sau release. Nếu chỉ gắn nhãn service mà bỏ version, dashboard không thể tách hai nhóm dữ liệu trong giai đoạn rollout.
+During a new version rollout, data from `2.8.1` and `2.9.0` can coexist. This is necessary to compare behavior before and after release. If only `service` is labeled without `version`, dashboards cannot separate the two data groups during the rollout window.
 
-## 2. Xác định bộ nhãn định danh ổn định
+## 2. Define a Stable Identity Label Set
 
-Một bộ nhãn thường hữu ích cho metrics của service:
+A commonly useful label set for service metrics:
 
-| Key | Ví dụ | Quy tắc |
+| Key | Example | Rule |
 | --- | --- | --- |
-| service | order-service | Tên logic ổn định của service |
-| environment | production, staging | Tập giá trị hữu hạn theo môi trường |
-| version | 2.9.0 | Phiên bản phát hành có ý nghĩa so sánh |
-| region | ap-southeast-1 | Vùng triển khai, nếu cần đối chiếu địa lý |
-| instance | pod-7f9d hoặc target address | Định danh instance, thường do hệ thống scrape/collector bổ sung |
+| service | `order-service` | Stable logical name of the service |
+| environment | `production`, `staging` | Bounded value set per environment |
+| version | `2.9.0` | Meaningful release version for comparison |
+| region | `ap-southeast-1` | Deployment region, if geographic comparison is needed |
+| instance | `pod-7f9d` or target address | Instance identifier, usually added by the scrape/collector system |
 
-Tên key nên nhất quán giữa các service và môi trường. Không để service A dùng env, service B dùng environment, service C dùng deployment cho cùng một khái niệm nếu backend cần truy vấn chung.
+Key names should be consistent across services and environments. Do not let Service A use `env`, Service B use `environment`, and Service C use `deployment` for the same concept if the backend needs unified queries.
 
-### Service, version và environment trong Micrometer
+### Service, Version, and Environment in Micrometer
 
-Có thể thêm common tags vào registry bằng MeterRegistryCustomizer trong Spring Boot:
+You can add common tags to the registry using `MeterRegistryCustomizer` in Spring Boot:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -70,7 +70,7 @@ class MetricsIdentityConfiguration {
 }
 ~~~
 
-Cấu hình tương ứng:
+Corresponding configuration:
 
 ~~~yaml
 app:
@@ -80,59 +80,59 @@ app:
     version: 2.9.0
 ~~~
 
-Giá trị phải đến từ cấu hình triển khai hoặc metadata build đáng tin cậy. Không hardcode production trong mã vì cùng artifact cần có thể chạy ở staging và môi trường test.
+Values must come from deployment configuration or trusted build metadata. Do not hard-code `production` in code, because the same artifact must run in staging and test environments.
 
-MeterRegistryCustomizer áp dụng common tags cho meter trong registry được cấu hình. Nếu ứng dụng có nhiều registry, xác minh customizer được áp dụng cho từng registry cần export.
+`MeterRegistryCustomizer` applies common tags to meters in the configured registry. If the application has multiple registries, verify the customizer is applied to every registry that needs exporting.
 
-### Instance label nên được quản lý ở đâu?
+### Where Should the Instance Label Be Managed?
 
-Với Prometheus pull model, Prometheus thường tự gắn label instance từ scrape target. Cách này giúp phân biệt target mà không phải thêm instance ID vào mọi meter trong code. Service, environment và version có thể là common tags hoặc target labels tùy kiến trúc discovery.
+In the Prometheus pull model, Prometheus typically attaches the `instance` label automatically from the scrape target. This differentiates targets without adding an instance ID to every meter in code. `service`, `environment`, and `version` can be common tags or target labels depending on discovery architecture.
 
-Với hệ thống push/OTLP, định danh instance thường được truyền dưới dạng resource attribute như service.instance.id. Hãy chọn một nguồn authoritative và tránh gắn hai giá trị instance khác nhau vào cùng dữ liệu.
+In push/OTLP systems, instance identity is typically passed as a resource attribute such as `service.instance.id`. Choose one authoritative source and avoid attaching two different instance values to the same data.
 
-Không dùng request ID, user ID, order ID hoặc job ID làm định danh chung của metrics. Những giá trị này thay đổi theo từng sự kiện và làm số time series tăng không giới hạn.
+Do not use request ID, user ID, order ID, or job ID as shared metric identifiers. These values change per event and cause unbounded time-series growth.
 
-## 3. Metric schema phải giữ cùng semantics
+## 3. Metric Schemas Must Preserve Semantics
 
-Để so sánh hai tập metrics, cần kiểm tra các thuộc tính sau:
+To compare two sets of metrics, verify the following properties:
 
-- Tên meter và ý nghĩa nghiệp vụ.
-- Loại meter: Counter, Gauge, Timer hoặc DistributionSummary.
-- Đơn vị đo và quy tắc chuyển đổi.
-- Tên tag, kiểu giá trị và tập giá trị có thể xuất hiện.
-- Histogram bucket/SLO boundaries nếu cần tổng hợp phân phối.
-- Cách exporter biểu diễn cumulative hoặc delta.
-- Khoảng thời gian scrape/flush và chính sách lưu trữ.
+- Meter name and business meaning.
+- Meter type: `Counter`, `Gauge`, `Timer`, or `DistributionSummary`.
+- Unit of measurement and conversion rules.
+- Tag names, value types, and possible value sets.
+- Histogram bucket/SLO boundaries if distributions must be aggregated.
+- How the exporter represents cumulative or delta values.
+- Scrape/flush intervals and retention policies.
 
-Ví dụ, orders.created là số đơn hàng được tạo thành công. Nếu phiên bản mới đổi thành orders.accepted nhưng semantics vẫn giống nhau, dashboard cần một giai đoạn tương thích hoặc phép chuyển đổi. Nếu semantics thay đổi, không nên gộp hai metric như thể chúng giống nhau.
+For example, `orders.created` is the number of orders successfully created. If a new version renames it to `orders.accepted` with the same semantics, dashboards need a transition period or conversion expression. If the semantics changed, do not merge the two metrics as if they were identical.
 
-### Đơn vị phải nhất quán
+### Units Must Be Consistent
 
-Micrometer Timer ghi thời gian bằng Duration hoặc các đơn vị thời gian được hỗ trợ, nhưng registry có thể xuất theo đơn vị chuẩn của backend. Prometheus thường biểu diễn Timer theo giây với hậu tố _seconds. DistributionSummary có thể khai báo base unit như bytes.
+A Micrometer `Timer` records duration using `Duration` or supported time units, yet registries may export in the backend's standard unit. Prometheus typically represents `Timer` in seconds with the `_seconds` suffix. `DistributionSummary` can declare a base unit such as `bytes`.
 
-Không so sánh trực tiếp:
+Do not compare directly:
 
-- Millisecond với second.
-- Byte với kilobyte nếu chưa chuyển đổi.
-- Số request với số operation nghiệp vụ nếu phạm vi đếm khác nhau.
-- Một Timer đo toàn bộ use case với Timer chỉ đo một dependency.
+- Milliseconds with seconds.
+- Bytes with kilobytes without conversion.
+- Request counts with business operation counts if their counting scopes differ.
+- A `Timer` measuring an entire use case with a `Timer` measuring only a single dependency.
 
-Khi đổi unit hoặc phạm vi đo, hãy coi đó là thay đổi metric contract và cập nhật dashboard/query có kiểm soát.
+When changing units or measurement scope, treat it as a metric contract change and update dashboards/queries in a controlled manner.
 
-## 4. So sánh Counter giữa các instance và phiên bản
+## 4. Comparing Counters Across Instances and Versions
 
-Counter biểu diễn tổng tích lũy và thường reset khi process khởi động lại. Vì vậy, raw counter value của hai instance không phản ánh trực tiếp tốc độ xử lý.
+A `Counter` represents a cumulative total and typically resets when a process restarts. Therefore, raw counter values from two instances do not directly reflect processing rate.
 
-Ví dụ:
+Example:
 
-| Instance | Counter hiện tại |
+| Instance | Current counter |
 | --- | ---: |
-| A | 1.200.000 |
-| B | 80.000 |
+| A | 1,200,000 |
+| B | 80,000 |
 
-Không thể kết luận A xử lý nhanh hơn B chỉ từ hai con số này. Instance A có thể chạy lâu hơn nhiều. Hãy dùng tốc độ tăng theo thời gian hoặc mức tăng trong một cửa sổ quan sát.
+You cannot conclude A processes faster than B from these two numbers alone. Instance A may simply have been running much longer. Use the rate of increase over time or the increase within an observation window.
 
-Với Prometheus:
+With Prometheus:
 
 ~~~promql
 sum by (service, environment, version) (
@@ -140,9 +140,9 @@ sum by (service, environment, version) (
 )
 ~~~
 
-Query này tính tốc độ tăng trung bình trong cửa sổ 5 phút rồi tổng hợp qua các instance, giữ lại service, environment và version để so sánh.
+This query computes the average rate of increase over a 5-minute window and sums across instances, keeping `service`, `environment`, and `version` for comparison.
 
-Để xem từng instance:
+To inspect each instance:
 
 ~~~promql
 sum by (service, environment, version, instance) (
@@ -150,7 +150,7 @@ sum by (service, environment, version, instance) (
 )
 ~~~
 
-rate() xử lý counter reset theo semantics của Prometheus. Không lấy raw value của counter để so sánh giữa process có uptime khác nhau. Nếu muốn tổng số event trong một khoảng thời gian, dùng increase():
+`rate()` handles counter resets under Prometheus semantics. Do not compare raw counter values across processes with different uptimes. If you want total events over a time range, use `increase()`:
 
 ~~~promql
 sum by (environment, version) (
@@ -158,17 +158,17 @@ sum by (environment, version) (
 )
 ~~~
 
-Khi rollout, hãy so sánh rate trên cùng cửa sổ và cùng nhóm workload. Phiên bản mới có thể nhận ít traffic hơn nên tổng số request thấp hơn dù latency tốt hơn.
+During a rollout, compare rates over the same window and workload group. A new version may receive less traffic and therefore have fewer total requests even with better latency.
 
-## 5. So sánh latency bằng histogram tương thích
+## 5. Comparing Latency Using Compatible Histograms
 
-Timer có thể xuất count, sum, max và histogram buckets tùy cấu hình registry. Histogram cho phép tổng hợp quan sát từ nhiều instance rồi tính quantile trên phân phối chung.
+A `Timer` can export count, sum, max, and histogram buckets depending on registry configuration. Histograms allow aggregating observations from multiple instances and computing quantiles over the combined distribution.
 
-Ví dụ cấu hình Timer:
+Example `Timer` configuration:
 
 ~~~java
 Timer checkout = Timer.builder("business.checkout.duration")
-    .description("Thời gian hoàn thành checkout")
+    .description("Duration to complete checkout")
     .publishPercentileHistogram()
     .serviceLevelObjectives(
         Duration.ofMillis(100),
@@ -178,9 +178,9 @@ Timer checkout = Timer.builder("business.checkout.duration")
     .register(registry);
 ~~~
 
-Các bucket/SLO ở đây chỉ là ví dụ. Chọn boundaries dựa trên yêu cầu sản phẩm và giữ cấu hình tương thích giữa các instance/phiên bản cần so sánh.
+These buckets/SLOs are only examples. Choose boundaries based on product requirements and keep configurations compatible across instances/versions being compared.
 
-Với Prometheus classic histogram, bucket là bộ đếm tích lũy theo label le. Có thể tính p95 toàn service theo version:
+With Prometheus classic histograms, buckets are cumulative counters under the `le` label. You can compute service-wide p95 by version:
 
 ~~~promql
 histogram_quantile(
@@ -191,33 +191,33 @@ histogram_quantile(
 )
 ~~~
 
-Query tổng hợp bucket từ các instance có cùng schema trước khi tính quantile. Nếu muốn xem từng instance, thêm instance vào by (...).
+The query aggregates buckets across instances sharing the same schema before computing the quantile. To inspect per instance, add `instance` to `by (...)`.
 
-### Bucket boundaries phải tương thích
+### Bucket Boundaries Must Be Compatible
 
-Nếu version cũ có bucket 100 ms, 300 ms, 1 s nhưng version mới dùng 200 ms, 500 ms, 2 s, không nên coi hai histogram là cùng một schema. Có thể so sánh trong một khoảng rollout nếu backend vẫn có các bucket tương thích chung, nhưng độ chính xác và cách diễn giải phải được kiểm tra.
+If an old version has buckets `100 ms, 300 ms, 1 s` while a new version uses `200 ms, 500 ms, 2 s`, do not treat the two histograms as sharing the same schema. You may compare during a rollout if the backend retains shared compatible buckets, but accuracy and interpretation must be verified.
 
-Thay đổi bucket có thể làm dashboard percentile hoặc SLO bị sai trong giai đoạn có nhiều version. Hãy triển khai schema mới có kế hoạch, giữ bucket chung cần thiết hoặc tách query theo schema/version.
+Changing buckets can break percentile dashboards or SLOs while multiple versions coexist. Roll out schema changes carefully, keep necessary shared buckets, or split queries by schema/version.
 
-### Không tổng hợp percentile đã tính sẵn theo instance
+### Do Not Aggregate Pre-Computed Per-Instance Percentiles
 
-Percentile client-side được tính riêng trên từng instance thường không thể cộng hoặc lấy trung bình để ra percentile toàn service. Ví dụ trung bình p95 của A và B không phải p95 của toàn bộ request A+B.
+Client-side percentiles computed individually on each instance generally cannot be summed or averaged to produce a service-wide percentile. For example, the average of A's p95 and B's p95 is not the p95 of all requests across A+B.
 
-Nếu cần percentile toàn service, ưu tiên histogram buckets có thể tổng hợp rồi dùng histogram_quantile. Chỉ so sánh percentile per-instance khi mục tiêu thực sự là phát hiện instance lệch chuẩn.
+When a service-wide percentile is needed, prefer aggregatable histogram buckets with `histogram_quantile`. Compare per-instance percentiles only when the goal is specifically to spot outlier instances.
 
-## 6. So sánh throughput, latency và error rate cùng nhau
+## 6. Compare Throughput, Latency, and Error Rate Together
 
-Một phiên bản có latency thấp hơn chưa chắc tốt hơn nếu nó xử lý ít request hơn hoặc trả lỗi nhiều hơn. Khi đánh giá release, cần xem nhiều tín hiệu:
+A version with lower latency is not necessarily better if it handles fewer requests or returns more errors. When evaluating a release, inspect multiple signals:
 
-| Chỉ số | Câu hỏi |
+| Metric | Question |
 | --- | --- |
-| Throughput | Phiên bản xử lý bao nhiêu request/operation mỗi giây? |
-| p50/p95/p99 latency | Người dùng chờ bao lâu, đặc biệt ở phần đuôi phân phối? |
-| Error rate | Tỷ lệ request lỗi có tăng không? |
-| Saturation | CPU, memory, thread pool, connection pool có gần giới hạn không? |
-| Instance count | Hai version đang chạy bao nhiêu instance và nhận bao nhiêu traffic? |
+| Throughput | How many requests/operations per second does the version process? |
+| p50/p95/p99 latency | How long do users wait, especially in the distribution tail? |
+| Error rate | Did the error request ratio increase? |
+| Saturation | Are CPU, memory, thread pools, or connection pools near limits? |
+| Instance count | How many instances are running and how much traffic does each version receive? |
 
-Ví dụ throughput HTTP theo version:
+Example HTTP throughput by version:
 
 ~~~promql
 sum by (service, environment, version) (
@@ -225,7 +225,7 @@ sum by (service, environment, version) (
 )
 ~~~
 
-Ví dụ tỷ lệ response 5xx:
+Example 5xx response ratio:
 
 ~~~promql
 sum by (service, environment, version) (
@@ -237,113 +237,113 @@ sum by (service, environment, version) (
 )
 ~~~
 
-Tên metric và tag status ở đây là ví dụ phổ biến của Prometheus naming từ HTTP server Timer; hãy xác minh exposition thực tế của ứng dụng trước khi dùng query. Cần xử lý trường hợp mẫu số bằng 0 và không có series.
+Metric names and the `status` tag here are common Prometheus naming examples from the HTTP server `Timer`; verify your application's actual exposition before using these queries. Handle zero denominators and missing series appropriately.
 
-## 7. Đối chiếu giữa môi trường
+## 7. Comparing Across Environments
 
-Production, staging, test và development thường có tải, tài nguyên và cấu hình khác nhau. So sánh raw metrics giữa chúng có thể dẫn đến kết luận sai.
+Production, staging, test, and development normally differ in load, resources, and configuration. Comparing raw metrics across them can lead to false conclusions.
 
-Trước khi so sánh, ghi nhận:
+Before comparing, note:
 
-- CPU/memory request và limit của container.
-- Số instance và chiến lược autoscaling.
-- JDK, framework, Micrometer và exporter versions.
-- Database, cache, connection pool và dependency endpoint.
-- Traffic volume, request mix, payload size và concurrency.
-- Sampling, scrape interval, step/flush interval và retention.
-- Feature flags hoặc cấu hình nghiệp vụ có ảnh hưởng thời gian xử lý.
+- Container CPU/memory requests and limits.
+- Instance counts and autoscaling strategies.
+- JDK, framework, Micrometer, and exporter versions.
+- Databases, caches, connection pools, and dependency endpoints.
+- Traffic volume, request mix, payload sizes, and concurrency.
+- Sampling, scrape intervals, step/flush intervals, and retention.
+- Feature flags or business configurations affecting processing time.
 
-Ví dụ, staging có p95 40 ms và production có p95 180 ms chưa chứng minh production code chậm hơn. Production có thể có payload lớn hơn, nhiều tenant hơn, dependency ở vùng khác hoặc tải cạnh tranh cao hơn.
+For example, staging having a p95 of 40 ms while production has a p95 of 180 ms does not prove production code is slower. Production may have larger payloads, more tenants, cross-region dependencies, or higher contention.
 
-### Chuẩn hóa theo workload
+### Normalize by Workload
 
-Khi có thể, so sánh các nhóm request tương đương:
+Whenever possible, compare equivalent request groups:
 
-- Cùng route hoặc operation.
-- Cùng HTTP method và status/outcome.
-- Cùng loại workload hoặc kích thước payload.
-- Cùng khoảng thời gian và vùng địa lý.
-- Cùng mức tải hoặc cùng throughput range.
+- Same route or operation.
+- Same HTTP method and status/outcome.
+- Same workload type or payload size.
+- Same time window and geographic region.
+- Same load level or throughput range.
 
-Không gom mọi request vào một p95 nếu cơ cấu traffic giữa các môi trường khác nhau đáng kể. Một môi trường có nhiều request cache hit có thể có latency thấp hơn dù đường cache miss không thay đổi.
+Do not lump all requests into a single p95 if traffic composition differs significantly across environments. An environment with many cache-hit requests can show lower latency even when the cache-miss path is unchanged.
 
-## 8. Rollout nhiều version và kiểm tra tương thích
+## 8. Multi-Version Rollouts and Compatibility Checks
 
-Trong rolling deployment, dữ liệu của nhiều version cùng tồn tại. Hãy gắn version vào metrics từ lúc process bắt đầu để mỗi sample được phân loại nhất quán.
+During a rolling deployment, data from multiple versions coexists. Attach `version` to metrics from process startup so every sample is classified consistently.
 
-Quy trình rollout:
+Rollout procedure:
 
-1. Xác nhận version hiện tại và version mới đều xuất cùng metric names hoặc có migration query.
-2. So sánh common labels và metric units.
-3. So sánh histogram boundaries và tag dimensions.
-4. Deploy một phần traffic vào version mới.
-5. So sánh throughput, latency, errors và saturation theo version.
-6. Kiểm tra instance count và traffic share để tránh so sánh nhóm quá nhỏ.
-7. Tăng traffic nếu các tín hiệu đạt tiêu chí release.
-8. Sau rollout, bỏ query tương thích tạm thời khi dữ liệu version cũ đã hết retention.
+1. Confirm current and new versions emit the same metric names or have migration queries.
+2. Compare common labels and metric units.
+3. Compare histogram boundaries and tag dimensions.
+4. Route a portion of traffic to the new version.
+5. Compare throughput, latency, errors, and saturation by version.
+6. Check instance counts and traffic share to avoid comparing overly small sample groups.
+7. Increase traffic if signals meet release criteria.
+8. After rollout, remove temporary compatibility queries once old-version data expires from retention.
 
-Không thay đổi ý nghĩa của một metric name giữa các version. Nếu metric mới đo một khái niệm khác, dùng tên mới. Nếu chỉ đổi cách đặt tên nhưng semantics giữ nguyên, có thể duy trì cả hai trong một giai đoạn và chuẩn hóa ở dashboard/recording rule.
+Do not change the meaning of a metric name across versions. If a new metric measures a different concept, use a new name. If only the naming style changes while semantics stay identical, you can emit both during a transition period and normalize in dashboards/recording rules.
 
-### Thay đổi tag schema
+### Tag Schema Changes
 
-Thêm tag mới làm tăng số series và có thể khiến query cũ bỏ sót dữ liệu nếu đang group hoặc filter theo schema cố định. Đổi tag key, ví dụ từ env sang environment, có thể tạo hai nhóm series riêng.
+Adding a new tag increases series counts and can cause legacy queries to miss data if they group or filter by a fixed schema. Renaming a tag key—for example from `env` to `environment`—creates two separate series groups.
 
-Khi đổi schema:
+When changing schemas:
 
-- Ưu tiên thêm nhãn mới theo cách tương thích trước khi loại bỏ nhãn cũ.
-- Không đổi tag value format giữa chừng nếu dashboard phụ thuộc giá trị.
-- Cập nhật recording rules, alerts và dashboards.
-- Theo dõi cardinality sau rollout.
-- Ghi rõ mốc version bắt đầu schema mới.
+- Prefer adding new labels in a compatible way before removing old labels.
+- Do not change tag value formats mid-stream if dashboards depend on the values.
+- Update recording rules, alerts, and dashboards.
+- Monitor cardinality after rollout.
+- Document the exact version where the new schema starts.
 
-## 9. Temporality và khoảng lấy mẫu phải tương thích
+## 9. Temporality and Sampling Intervals Must Be Compatible
 
-Không phải backend nào cũng biểu diễn counter và distribution theo cùng một cách:
+Not every backend represents counters and distributions the same way:
 
-| Cơ chế | Đặc điểm | Khi đối chiếu |
+| Mechanism | Characteristics | When comparing |
 | --- | --- | --- |
-| Prometheus scrape | Thu thập snapshot định kỳ; counter thường là cumulative | Dùng rate()/increase() và cùng scrape interval |
-| Micrometer step registry | Có thể xuất thống kê theo cửa sổ step | Căn chỉnh step interval và thời điểm quan sát |
-| OTLP cumulative temporality | Giá trị tích lũy từ điểm bắt đầu của series | Xử lý reset và resource identity |
-| OTLP delta temporality | Giá trị chỉ cho khoảng thời gian vừa qua | Cộng các delta theo đúng cửa sổ, tránh coi như cumulative |
-| StatsD aggregation | Agent có thể gom dữ liệu theo flush interval | Căn chỉnh flush interval và semantics từng metric type |
+| Prometheus scrape | Periodic snapshot collection; counters are usually cumulative | Use `rate()`/`increase()` and matching scrape intervals |
+| Micrometer step registry | Can export statistics per step window | Align step intervals and observation timing |
+| OTLP cumulative temporality | Cumulative value since the series start time | Handle resets and resource identity |
+| OTLP delta temporality | Value covering only the elapsed interval | Sum deltas over aligned windows; do not treat as cumulative |
+| StatsD aggregation | Agent may aggregate data per flush interval | Align flush intervals and per-metric-type semantics |
 
-Không so sánh trực tiếp một delta sample với một cumulative counter. Exporter hoặc collector có thể chuyển đổi temporality, nhưng phải xác minh cấu hình và semantics sau chuyển đổi.
+Do not directly compare a delta sample with a cumulative counter. Exporters or collectors may convert temporality, so verify configuration and post-conversion semantics.
 
-Scrape interval, step interval và flush interval cũng ảnh hưởng độ mịn của dữ liệu. Nếu staging scrape mỗi 15 giây còn production scrape mỗi 60 giây, các spike ngắn có thể xuất hiện khác nhau. Dùng cùng cửa sổ truy vấn và hiểu độ phân giải dữ liệu trước khi kết luận.
+Scrape intervals, step intervals, and flush intervals also affect data granularity. If staging scrapes every 15 seconds while production scrapes every 60 seconds, short spikes will look different. Use aligned query windows and understand data resolution before drawing conclusions.
 
-## 10. Gauge, max và dữ liệu theo thời điểm
+## 10. Gauges, Max Values, and Point-in-Time Data
 
-Gauge thường biểu diễn trạng thái tại thời điểm đọc, ví dụ số connection active hoặc queue depth. Nó không có semantics tích lũy như Counter.
+A `Gauge` typically represents state at the moment it is read, such as active connections or queue depth. It does not have cumulative semantics like a `Counter`.
 
-Khi so sánh gauge:
+When comparing gauges:
 
-- Cùng đơn vị và cùng nguồn trạng thái.
-- Cùng thời điểm hoặc cùng cửa sổ lấy mẫu.
-- Cùng định nghĩa thời điểm cập nhật.
-- Phân biệt giá trị hiện tại, trung bình và max trong một cửa sổ.
+- Same unit and same state source.
+- Same timestamp or same sampling window.
+- Same update-timing definition.
+- Distinguish current, average, and max values within a window.
 
-Timer max có thể được giữ theo cửa sổ hoặc implementation cụ thể của registry. Không giả định max của hai backend có cùng cửa sổ thống kê. Khi cần so sánh tail latency, histogram thường cung cấp semantics rõ ràng hơn.
+`Timer` max values may be tracked over a rolling window or implementation-specific registry decay. Do not assume `max` from two backends shares the same statistical window. When comparing tail latency, histograms usually provide clearer semantics.
 
-Nếu một Gauge không có sample ở một thời điểm, đó không nhất thiết là giá trị 0. Có thể meter chưa được đăng ký, instance không scrape được hoặc dữ liệu đã stale.
+If a `Gauge` has no sample at a given moment, that does not necessarily mean zero. The meter may not be registered yet, the instance may be unscrapeable, or the data may be stale.
 
-## 11. Phân biệt zero, missing và stale series
+## 11. Distinguishing Zero, Missing, and Stale Series
 
-Ba tình trạng này có ý nghĩa khác nhau:
+These three states have different meanings:
 
-- Zero: series tồn tại và giá trị được ghi nhận là 0.
-- Missing: không có series trong kết quả query, có thể do meter chưa tạo, label không khớp hoặc không có sample.
-- Stale: series từng tồn tại nhưng target hoặc meter không còn được thu thập; backend có thể đánh dấu stale theo cơ chế riêng.
+- Zero: the series exists and its recorded value is 0.
+- Missing: no series appears in query results, possibly because the meter was not created, labels do not match, or no samples exist.
+- Stale: the series previously existed, but the target or meter is no longer being collected; the backend may mark it stale per its own mechanism.
 
-Không thay missing bằng zero trong dashboard mà không có chủ đích. Nếu version mới không xuất metric do đổi tên, query có thể trả về rỗng; hiển thị 0 sẽ che giấu lỗi schema.
+Do not intentionally replace missing with zero on dashboards without good reason. If a new version stops emitting a metric due to a rename, queries may return empty; displaying 0 hides the schema bug.
 
-Khi query theo version, dùng inventory/deployment metrics để xác nhận version đó thực sự có instance đang chạy. Nếu có instance nhưng không có metric, kiểm tra instrumentation và exporter.
+When querying by version, use inventory/deployment metrics to verify that the version actually has running instances. If instances exist without the metric, inspect instrumentation and the exporter.
 
-## 12. PromQL để đối chiếu nhiều chiều
+## 12. PromQL for Multi-Dimensional Comparison
 
-Các ví dụ sau giả định Prometheus exposition có các tên và labels minh họa. Luôn xác minh tên thực tế tại /actuator/prometheus.
+The following examples assume Prometheus exposition with illustrative names and labels. Always verify actual names at `/actuator/prometheus`.
 
-### Throughput theo version, bỏ qua instance
+### Throughput by Version, Ignoring Instance
 
 ~~~promql
 sum by (service, environment, version) (
@@ -351,7 +351,7 @@ sum by (service, environment, version) (
 )
 ~~~
 
-### Throughput từng instance
+### Throughput per Instance
 
 ~~~promql
 sum by (service, environment, version, instance) (
@@ -359,7 +359,7 @@ sum by (service, environment, version, instance) (
 )
 ~~~
 
-### p95 theo version từ histogram
+### p95 by Version from Histogram
 
 ~~~promql
 histogram_quantile(
@@ -370,7 +370,7 @@ histogram_quantile(
 )
 ~~~
 
-### So sánh error rate theo môi trường
+### Comparing Error Rate Across Environments
 
 ~~~promql
 sum by (service, environment, version) (
@@ -382,7 +382,7 @@ sum by (service, environment, version) (
 )
 ~~~
 
-### Số instance đang xuất dữ liệu
+### Number of Instances Emitting Data
 
 ~~~promql
 count by (service, environment, version) (
@@ -390,68 +390,68 @@ count by (service, environment, version) (
 )
 ~~~
 
-Query up phụ thuộc cấu hình scrape job và labels của Prometheus. Nó cho biết target scrape có phản hồi, không chứng minh từng meter nghiệp vụ đang được tạo.
+The `up` query depends on Prometheus scrape job configuration and labels. It tells you whether scrape targets are responding, not whether individual business meters are being created.
 
-## 13. Tránh so sánh sai do tổng hợp nhãn
+## 13. Avoiding Bad Comparisons from Label Aggregation
 
-Aggregation phải giữ lại các chiều cần so sánh và bỏ các chiều không cần thiết.
+Aggregation must preserve dimensions being compared and drop dimensions that are not needed.
 
-| Mục tiêu | Giữ lại | Thường bỏ |
+| Goal | Keep | Usually drop |
 | --- | --- | --- |
-| Toàn service theo version | service, environment, version | instance |
-| So sánh instance trong một version | service, environment, version, instance | Không bỏ instance |
-| So sánh region | service, environment, region | instance nếu cần tổng hợp vùng |
-| So sánh route | service, environment, version, uri/route | instance nếu xem toàn service |
+| Whole service by version | `service`, `environment`, `version` | `instance` |
+| Comparing instances within a version | `service`, `environment`, `version`, `instance` | Do not drop `instance` |
+| Comparing regions | `service`, `environment`, `region` | `instance` when aggregating by region |
+| Comparing routes | `service`, `environment`, `version`, `uri`/`route` | `instance` when viewing whole service |
 
-Nếu bỏ version khi tổng hợp, dữ liệu version cũ và mới sẽ bị trộn. Nếu giữ instance khi muốn p95 toàn service, query sẽ tạo p95 riêng từng instance thay vì p95 của toàn bộ traffic.
+Dropping `version` during aggregation mixes old- and new-version data. Keeping `instance` when you want service-wide p95 produces separate per-instance p95s instead of the p95 across all traffic.
 
-Với histogram, tổng hợp bucket trước khi tính quantile. Với counter, tính rate trước rồi mới tổng hợp để mỗi instance được xử lý reset đúng. Không lấy trung bình raw counter hoặc trung bình p95 của các instance để suy ra service-level value.
+For histograms, aggregate buckets before computing quantiles. For counters, compute rates before aggregating so resets are handled accurately per instance. Never average raw counters or average per-instance p95s to approximate a service-level value.
 
-## 14. Kiểm soát cardinality của nhãn định danh
+## 14. Controlling Cardinality of Identity Labels
 
-Nhãn service, environment, version và region thường có tập giá trị hữu hạn và phù hợp để phân tích. Nhãn instance có thể tăng theo autoscaling nhưng phản ánh target đang scrape; cần theo dõi số lượng series và retention.
+Labels such as `service`, `environment`, `version`, and `region` typically have bounded value sets and are suitable for analysis. The `instance` label scales with autoscaling and reflects scraped targets; monitor series count and retention.
 
-Tránh các nhãn có giá trị thay đổi theo từng request hoặc bản ghi:
+Avoid labels whose values change per request or record:
 
 - user ID, customer ID, order ID.
 - request ID, trace ID, span ID.
-- URL thô có path parameter.
-- exception message hoặc SQL query động.
-- timestamp, UUID hoặc build UUID mới cho từng process.
+- raw URLs with path parameters.
+- exception messages or dynamic SQL queries.
+- timestamps, UUIDs, or a new build UUID per process.
 
-Version label nên đại diện cho release có ý nghĩa vận hành, không phải chuỗi ngẫu nhiên thay đổi mỗi lần process restart. Nếu dùng commit SHA, hãy cân nhắc retention và số lượng release cùng tồn tại.
+The `version` label should represent an operationally meaningful release, not a random string that changes on every process restart. If using commit SHAs, consider retention and how many concurrent releases coexist.
 
-Mỗi nhãn bổ sung nhân số series theo số giá trị của nhãn đó. Ví dụ 4 environment × 5 version × 3 region × 20 instance đã tạo đến 1.200 tổ hợp cho mỗi metric/tag combination trước khi tính các tags nghiệp vụ khác.
+Every additional label multiplies series count by its number of values. For example, 4 environments × 5 versions × 3 regions × 20 instances already create up to 1,200 combinations per metric/tag combination before counting other business tags.
 
-## 15. Bảo mật khi đối chiếu giữa môi trường
+## 15. Security When Comparing Across Environments
 
-Metrics từ production và non-production có thể chứa metadata về service topology, version, dependency, tải và lỗi. Chỉ cấp quyền truy cập dashboard/query theo vai trò.
+Metrics from production and non-production can contain metadata about service topology, versions, dependencies, load, and errors. Grant dashboard/query access strictly by role.
 
-Một số nguyên tắc:
+Principles:
 
-- Không đưa token, password, email hoặc dữ liệu cá nhân vào tag/label.
-- Không expose /actuator/prometheus công khai nếu endpoint chứa thông tin nội bộ.
-- Dùng authentication/network policy cho scrape endpoint hoặc collector.
-- Giới hạn quyền truy cập giữa môi trường nếu dữ liệu production cần tách biệt.
-- Không gửi baggage hoặc high-cardinality attributes nhạy cảm sang hệ thống telemetry dùng chung.
-- Không dùng metrics làm kênh truyền dữ liệu nghiệp vụ chi tiết.
+- Do not put tokens, passwords, emails, or personal data into tags/labels.
+- Do not expose `/actuator/prometheus` publicly if the endpoint contains internal information.
+- Use authentication/network policies for scrape endpoints or collectors.
+- Restrict access across environments if production data must be isolated.
+- Do not send sensitive baggage or high-cardinality attributes into shared telemetry systems.
+- Do not use metrics as a channel for transmitting detailed business data.
 
-Nếu dùng chung Prometheus/collector cho nhiều môi trường, labels phải phân biệt rõ environment và quyền truy cập phải được áp dụng ở lớp backend hoặc gateway hỗ trợ.
+If sharing a Prometheus/collector instance across multiple environments, labels must clearly distinguish `environment` and access controls must be enforced at a supporting backend or gateway layer.
 
-## 16. Kiểm thử metric contract trước khi release
+## 16. Testing the Metric Contract Before Release
 
-Khi thay đổi code, dependency hoặc phiên bản Micrometer, nên kiểm tra metric contract ở cả lớp registry và lớp export:
+When changing code, dependencies, or Micrometer versions, verify the metric contract at both the registry layer and the export layer:
 
-1. Xác nhận meter name và type.
-2. Xác nhận base unit.
-3. Xác nhận tag keys và giá trị đại diện.
-4. Xác nhận common tags service/environment/version.
-5. Xác nhận histogram boundaries nếu dùng percentile/SLO.
-6. Xác nhận tên exposition sau NamingConvention.
-7. Xác nhận không có collision sau chuẩn hóa.
-8. Xác nhận query/recording rule còn đọc được schema mới.
+1. Verify meter name and type.
+2. Verify base unit.
+3. Verify tag keys and representative values.
+4. Verify `service`/`environment`/`version` common tags.
+5. Verify histogram boundaries if percentiles/SLOs are used.
+6. Verify exposition names after `NamingConvention`.
+7. Verify no collisions occur after normalization.
+8. Verify queries/recording rules can still read the new schema.
 
-Ví dụ kiểm tra common tags trong registry:
+Example verifying common tags in the registry:
 
 ~~~java
 Counter counter = registry.counter(
@@ -467,7 +467,7 @@ assertThat(counter.getId().getTag("version"))
     .isEqualTo("2.9.0");
 ~~~
 
-Với Prometheus, kiểm tra exposition:
+With Prometheus, verify exposition:
 
 ~~~java
 String exposition = prometheusRegistry.scrape();
@@ -479,41 +479,41 @@ assertThat(exposition)
     .contains("version=\"2.9.0\"");
 ~~~
 
-Test nên dùng giá trị fixture rõ ràng và kiểm tra đúng registry/exporter đang chạy. Một test SimpleMeterRegistry không xác minh Prometheus naming hoặc bucket exposition.
+Tests should use explicit fixture values and verify the actual registry/exporter in use. A `SimpleMeterRegistry` test does not verify Prometheus naming or bucket exposition.
 
-## 17. Quy trình đối chiếu khi phát hành phiên bản mới
+## 17. Comparison Workflow When Releasing a New Version
 
-Khi cần xác định version mới có làm thay đổi chất lượng service:
+When determining whether a new version changed service quality:
 
-1. Chọn cùng service, environment và khoảng thời gian so sánh.
-2. Xác nhận hai version đang có instance healthy và nhận traffic.
-3. Kiểm tra metric names, units, tags và histogram schema tương thích.
-4. So sánh throughput theo version bằng rate/increase.
-5. So sánh p50/p95/p99 từ histogram tương thích.
-6. So sánh error rate và outcome distribution.
-7. Kiểm tra CPU, memory, thread pool, connection pool và queue depth.
-8. Chuẩn hóa theo route/workload mix và traffic volume.
-9. Kiểm tra scrape gap, counter reset, stale series và sampling.
-10. Chỉ kết luận khi có đủ mẫu và nhóm traffic tương đương.
-11. Ghi nhận thay đổi schema nếu version mới đổi semantics.
+1. Select the same service, environment, and comparison window.
+2. Confirm both versions have healthy instances receiving traffic.
+3. Verify metric names, units, tags, and histogram schemas are compatible.
+4. Compare throughput by version using `rate`/`increase`.
+5. Compare p50/p95/p99 from compatible histograms.
+6. Compare error rates and outcome distributions.
+7. Check CPU, memory, thread pools, connection pools, and queue depth.
+8. Normalize for route/workload mix and traffic volume.
+9. Check for scrape gaps, counter resets, stale series, and sampling.
+10. Draw conclusions only with sufficient samples and equivalent traffic groups.
+11. Document schema changes if the new version alters semantics.
 
-Nếu version mới nhận quá ít traffic hoặc chỉ chạy trên một instance, percentile có thể không ổn định. Hãy xem sample count và traffic share trước khi kết luận.
+If the new version receives too little traffic or runs on only one instance, percentiles may be unstable. Inspect sample counts and traffic share before concluding.
 
 ## 18. Checklist
 
-- [ ] Mỗi metric có tên, type, unit và semantics được định nghĩa.
-- [ ] Service identity nhất quán giữa instance.
-- [ ] Environment và version được gắn từ nguồn cấu hình đáng tin cậy.
-- [ ] Instance identity được quản lý nhất quán bởi scrape target hoặc resource attribute.
-- [ ] Không có request ID/user ID/order ID trong metric labels.
-- [ ] Counter được so sánh bằng rate/increase, có xét reset.
-- [ ] Histogram buckets tương thích trước khi tổng hợp quantile.
-- [ ] Percentile được tính từ histogram tổng hợp, không lấy trung bình percentile instance.
-- [ ] Temporality, scrape interval, step/flush interval đã được đối chiếu.
-- [ ] Workload mix và số instance được xem xét khi so sánh môi trường/version.
-- [ ] Missing, zero và stale series được phân biệt.
-- [ ] Dashboard, alert và recording rules đã được cập nhật khi schema thay đổi.
-- [ ] Endpoint và dữ liệu metrics được bảo vệ theo môi trường.
-- [ ] Integration test xác nhận metric contract và exposition.
+- [ ] Every metric has a defined name, type, unit, and semantics.
+- [ ] Service identity is consistent across instances.
+- [ ] Environment and version are attached from trusted configuration sources.
+- [ ] Instance identity is managed consistently by scrape targets or resource attributes.
+- [ ] No request IDs/user IDs/order IDs in metric labels.
+- [ ] Counters are compared using `rate`/`increase`, accounting for resets.
+- [ ] Histogram buckets are verified compatible before aggregating quantiles.
+- [ ] Percentiles are computed from aggregated histograms, never averaged from instance percentiles.
+- [ ] Temporality, scrape intervals, and step/flush intervals have been aligned.
+- [ ] Workload mix and instance counts are considered when comparing environments/versions.
+- [ ] Missing, zero, and stale series are distinguished.
+- [ ] Dashboards, alerts, and recording rules are updated when schemas change.
+- [ ] Endpoints and metrics data are protected per environment.
+- [ ] Integration tests verify the metric contract and exposition.
 
-Đối chiếu metrics có ý nghĩa khi mọi nhóm dữ liệu cùng nói về một đại lượng, cùng đơn vị và cùng quy ước nhãn. Hãy giữ định danh service, instance, environment và version rõ ràng; so sánh counter bằng rate, percentile bằng histogram tương thích và luôn xét workload cùng khoảng lấy mẫu. Khi metric schema được quản lý như một hợp đồng qua các lần release, dashboard mới có thể so sánh instance, version và môi trường mà không trộn những dữ liệu khác semantics.
+Comparing metrics is meaningful when all data groups refer to the same quantity, same unit, and same label conventions. Keep service, instance, environment, and version identities clear; compare counters with rates, percentiles with compatible histograms, and always account for workload and sampling intervals. When metric schemas are managed like a contract across releases, dashboards can compare instances, versions, and environments without mixing data with different semantics.

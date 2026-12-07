@@ -1,62 +1,62 @@
-# Thứ tự cấu hình registry, bộ lọc và đăng ký meter
+# Ordering Registry Configuration, Filters, and Meter Registration
 
-MeterRegistry là điểm trung tâm để ứng dụng đăng ký và truy cập các meter của Micrometer. Registry cũng là nơi nhận các cấu hình chung như tag mặc định, quy tắc chấp nhận hoặc từ chối meter, chuẩn hóa tên/tag và cấu hình phân phối. Thứ tự thực hiện các bước này ảnh hưởng đến danh tính meter, số lượng chuỗi thời gian và dữ liệu cuối cùng được xuất đến hệ thống giám sát.
+`MeterRegistry` is the central point for an application to register and access Micrometer meters. The registry is also where global settings such as default tags, rules for accepting or denying meters, name/tag normalization, and distribution settings are applied. The order in which these steps are performed affects meter identities, time series counts, and the final data exported to the monitoring system.
 
-Một nguyên tắc quan trọng khi xây dựng instrumentation là **khởi tạo registry, áp dụng cấu hình và filter, rồi mới bind binder hoặc đăng ký meter**. Nếu đăng ký meter trước, các quy tắc được thêm sau thường chỉ có tác dụng với meter đăng ký về sau; chúng không tự động viết lại hay loại bỏ meter đã tồn tại. Bài học này giải thích trình tự đó, cách tổ chức cấu hình trong Java độc lập và cách áp dụng tương tự với Spring Boot.
+A key principle when building instrumentation is to **initialize the registry, apply configuration and filters, and only then bind binders or register meters**. If meters are registered first, rules added afterward generally apply only to meters registered later; they do not automatically rewrite or remove already-existing meters. This lesson explains that sequence, how to organize configuration in standalone Java, and how to apply the same approach in Spring Boot.
 
-## Vai trò của MeterRegistry
+## Role of MeterRegistry
 
-Micrometer cung cấp API chung để tạo và cập nhật Counter, Gauge, Timer, DistributionSummary cùng các loại meter khác. MeterRegistry quản lý việc đăng ký và cho phép tìm lại meter theo danh tính của nó. Registry cụ thể quyết định cách giữ hoặc xuất các số đo.
+Micrometer provides a common API to create and update Counter, Gauge, Timer, DistributionSummary, and other meter types. MeterRegistry manages registration and allows looking up meters by their identity. The concrete registry decides how measurements are held or exported.
 
-Một meter ID về cơ bản được nhận diện bởi tên và tập tag. Ví dụ, hai meter sau có cùng tên nhưng là hai meter ID khác nhau:
+A meter ID is fundamentally identified by its name and tag set. For example, the two meters below share the same name but are two distinct meter IDs:
 
 ~~~java
 registry.counter("orders.created", "channel", "web");
 registry.counter("orders.created", "channel", "store");
 ~~~
 
-Registry có thể tái sử dụng meter khi cùng tên và cùng tập tag được đăng ký nhiều lần. Vì thế, thời điểm áp dụng common tags hoặc filter có ảnh hưởng đến ID cuối cùng được đăng ký.
+The registry can reuse a meter when the same name and tag set are registered multiple times. Therefore, when common tags or filters are applied affects the final ID that gets registered.
 
-## Trình tự cấu hình khuyến nghị
+## Recommended Configuration Sequence
 
 ~~~mermaid
 flowchart TD
-    A[Tạo MeterRegistry] --> B[Thiết lập common tags]
-    B --> C[Thêm MeterFilter]
-    C --> D[Cấu hình phân phối]
-    D --> E[Bind MeterBinder]
-    E --> F[Đăng ký meter ứng dụng]
-    F --> G[Ghi nhận số đo]
-    G --> H[Registry xuất hoặc cung cấp metrics]
+    A[Create MeterRegistry] --> B[Set common tags]
+    B --> C[Add MeterFilters]
+    C --> D[Configure distributions]
+    D --> E[Bind MeterBinders]
+    E --> F[Register application meters]
+    F --> G[Record measurements]
+    G --> H[Registry exports or exposes metrics]
 ~~~
 
-Trình tự trên thể hiện cách tổ chức an toàn, dễ đọc và dễ kiểm thử:
+The sequence above represents a safe, readable, and testable organization:
 
-1. **Tạo registry:** chọn implementation phù hợp với mục đích chạy ứng dụng.
-2. **Thiết lập tag chung:** thêm các chiều áp dụng cho phần lớn meter như application, environment hoặc region.
-3. **Thêm filter:** định nghĩa meter nào được chấp nhận, từ chối hoặc chuẩn hóa; giới hạn miền giá trị của tag.
-4. **Cấu hình phân phối:** xác định histogram, percentile hoặc SLO cho meter phân phối khi cần.
-5. **Bind các binder:** đăng ký nhóm meter có sẵn như JVM, class loader, processor hoặc system metrics.
-6. **Đăng ký meter nghiệp vụ:** tạo counter, gauge, timer và summary của ứng dụng.
-7. **Ghi nhận số đo và xuất dữ liệu:** cập nhật meter trong lúc chạy; registry thực hiện cơ chế lưu hoặc export của implementation đang dùng.
+1. **Create the registry:** choose an implementation matching the application's execution purpose.
+2. **Set common tags:** add dimensions applicable to most meters such as `application`, `environment`, or `region`.
+3. **Add filters:** define which meters are accepted, denied, or normalized; cap tag value domains.
+4. **Configure distributions:** specify histograms, percentiles, or SLOs for distribution meters when needed.
+5. **Bind binders:** register built-in meter groups such as JVM, class loader, processor, or system metrics.
+6. **Register business meters:** create the application's counters, gauges, timers, and summaries.
+7. **Record measurements and export data:** update meters at runtime; the registry executes the storage or export mechanism of the active implementation.
 
-Trong ứng dụng thật, bước tạo registry thường do framework hoặc auto-configuration thực hiện. Khi đó, hãy dùng cơ chế customizer của framework để bảo đảm cấu hình được áp dụng khi registry được tạo và trước khi các binder hoặc meter nghiệp vụ được đăng ký.
+In real applications, registry creation is typically handled by the framework or auto-configuration. In that case, use the framework's customizer mechanism to ensure configuration is applied when the registry is created and before binders or business meters are registered.
 
-## 1. Tạo registry trước khi đăng ký meter
+## 1. Create the Registry Before Registering Meters
 
-Với chương trình Java độc lập, có thể tạo SimpleMeterRegistry để học và kiểm tra hành vi của API:
+In a standalone Java program, you can create `SimpleMeterRegistry` to learn and test API behavior:
 
 ~~~java
 MeterRegistry registry = new SimpleMeterRegistry();
 ~~~
 
-SimpleMeterRegistry lưu số đo trong bộ nhớ và không cần endpoint hoặc backend giám sát. Cùng cách dùng API MeterRegistry, ứng dụng có thể chọn registry khác khi cần xuất metrics.
+`SimpleMeterRegistry` stores measurements in memory and requires no endpoint or monitoring backend. Using the same `MeterRegistry` API, an application can select a different registry when exporting metrics.
 
-Điều quan trọng là không gọi registry.counter(...), Timer.builder(...).register(registry) hoặc MeterBinder.bindTo(registry) trước khi hoàn tất cấu hình. Những lời gọi đó có thể đăng ký meter ngay lập tức.
+Importantly, do not call `registry.counter(...)`, `Timer.builder(...).register(registry)`, or `MeterBinder.bindTo(registry)` before finishing configuration. Those calls can register meters immediately.
 
-## 2. Thiết lập common tags
+## 2. Set Common Tags
 
-Common tags là các cặp key/value được thêm vào những meter đăng ký qua registry. Chúng hữu ích để phân biệt application, môi trường và vùng triển khai:
+Common tags are key/value pairs added to meters registered through the registry. They are useful for distinguishing application, environment, and deployment region:
 
 ~~~java
 registry.config().commonTags(
@@ -66,7 +66,7 @@ registry.config().commonTags(
 );
 ~~~
 
-Sau cấu hình này, meter đăng ký về sau sẽ nhận các tag chung cùng với tag riêng do meter khai báo. Ví dụ:
+After this configuration, meters registered later receive these common tags alongside their own declared tags. For example:
 
 ~~~java
 Counter orders = registry.counter(
@@ -75,23 +75,23 @@ Counter orders = registry.counter(
 );
 ~~~
 
-Meter này có các chiều application=checkout, environment=prod, region=ap-southeast-1 và channel=web.
+This meter has the dimensions `application=checkout`, `environment=prod`, `region=ap-southeast-1`, and `channel=web`.
 
-Chỉ thêm những tag chung có giá trị ổn định. application, environment và region thường có miền giá trị nhỏ. Không dùng user ID, request ID, hostname sinh ngẫu nhiên theo từng container hoặc thông tin thay đổi theo từng request làm common tag. Một tag chung được áp dụng trên nhiều meter có thể nhân cardinality của toàn registry.
+Only add common tags with stable values. `application`, `environment`, and `region` typically have small value domains. Do not use user ID, request ID, randomly generated container hostnames, or per-request changing information as common tags. A common tag applied across many meters multiplies the cardinality of the entire registry.
 
-Common tags được áp dụng khi meter được đăng ký. Nếu một meter đã tồn tại trước khi gọi commonTags(...), không nên kỳ vọng registry tự thay đổi ID của meter đó hoặc thêm tag mới ngược về quá khứ. Vì vậy, hãy cấu hình common tags ngay sau khi tạo registry.
+Common tags are applied when a meter is registered. If a meter already existed before calling `commonTags(...)`, do not expect the registry to alter that meter's ID or retroactively add new tags. Therefore, configure common tags immediately after creating the registry.
 
-## 3. Thêm MeterFilter trước khi tạo meter
+## 3. Add MeterFilters Before Creating Meters
 
-MeterFilter cho phép kiểm soát meter trong quá trình đăng ký. Các nhóm tác vụ phổ biến gồm:
+`MeterFilter` allows controlling meters during registration. Common task categories include:
 
-| Khả năng | Mục đích | Ví dụ |
+| Capability | Purpose | Example |
 |---|---|---|
-| Accept hoặc deny | Chấp nhận hoặc từ chối meter theo điều kiện | Loại meter debug khỏi registry |
-| Map | Đổi tên meter hoặc biến đổi ID/tag | Chuẩn hóa tên/tag theo quy ước |
-| Configure | Điều chỉnh cấu hình phân phối | Áp dụng cấu hình histogram hoặc percentile |
+| Accept or deny | Accept or reject meters based on conditions | Exclude debug meters from the registry |
+| Map | Rename meters or transform IDs/tags | Normalize names/tags to conventions |
+| Configure | Adjust distribution settings | Apply histogram or percentile settings |
 
-Ví dụ, từ chối các meter dùng tiền tố debug và giới hạn số giá trị uri cho HTTP server metrics:
+For example, deny meters with a `debug.` prefix and limit the number of `uri` values for HTTP server metrics:
 
 ~~~java
 registry.config()
@@ -104,25 +104,25 @@ registry.config()
     ));
 ~~~
 
-Filter đầu tiên từ chối các meter dùng tiền tố debug. Filter thứ hai giới hạn số giá trị khác nhau của tag uri cho meter có tên bắt đầu bằng http.server.requests. Khi vượt giới hạn, filter được truyền vào làm hành động cuối sẽ từ chối meter mới tương ứng.
+The first filter rejects meters starting with `debug.`. The second filter limits the number of distinct values of the `uri` tag for meters whose names start with `http.server.requests`. When the limit is exceeded, the filter passed as the fallback action rejects corresponding new meters.
 
-Giới hạn này là hàng rào bảo vệ khi dữ liệu đầu vào không như dự kiến. Nó không thay thế việc dùng route template như /orders/{id} thay cho URL chứa ID thực tế. Nếu meter bị từ chối, dashboard hoặc alert phụ thuộc meter đó có thể thiếu dữ liệu; cần theo dõi và chọn giới hạn phù hợp.
+This limit is a safety guardrail when input data behaves unexpectedly. It does not replace using route templates such as `/orders/{id}` instead of URLs containing actual IDs. If a meter is denied, dashboards or alerts relying on it may miss data; monitor this and choose appropriate limits.
 
-### Thứ tự thêm filter có ý nghĩa
+### Filter Order Matters
 
-Khi có nhiều filter, hãy thêm chúng theo một trình tự rõ ràng và kiểm thử kết quả. Một filter có thể từ chối meter, filter khác có thể đổi tên hoặc tag, filter khác nữa có thể cấu hình phân phối. Nếu nhiều quy tắc cùng tác động đến một meter ID, thứ tự áp dụng có thể ảnh hưởng đến kết quả.
+When multiple filters exist, add them in a clear order and test the result. One filter may reject a meter, another may rename or alter tags, and another may configure distributions. If multiple rules affect the same meter ID, application order can influence the outcome.
 
-Nên gom các quy tắc liên quan vào một nơi cấu hình registry thay vì rải rác trong nhiều lớp nghiệp vụ. Khi cần biến đổi tên hoặc tag, hãy viết quy tắc có mục đích cụ thể và kiểm tra meter ID sau khi đăng ký. Không dùng filter để che giấu việc một tag có miền giá trị không giới hạn; hãy chuẩn hóa giá trị tại nơi tạo instrumentation.
+Consolidate related rules in one registry configuration location instead of scattering them across business layers. When transforming names or tags, write rules with a specific purpose and inspect the resulting meter ID after registration. Do not use filters to mask a tag with an unbounded value domain; normalize values where instrumentation is created.
 
-## 4. Cấu hình phân phối trước khi meter được đăng ký
+## 4. Configure Distributions Before Meters Are Registered
 
-Timer và DistributionSummary có thể cung cấp các thống kê phân phối như histogram, percentile hoặc SLO. Những cấu hình này ảnh hưởng đến lượng dữ liệu xuất cho mỗi meter ID.
+`Timer` and `DistributionSummary` can provide distribution statistics such as histograms, percentiles, or SLOs. These settings affect how much data is exported per meter ID.
 
-Ví dụ, một timer đo thời gian xử lý thanh toán có thể bật percentile histogram và các ngưỡng SLO:
+For example, a timer measuring payment processing duration can enable a percentile histogram and SLO thresholds:
 
 ~~~java
 Timer paymentTimer = Timer.builder("payment.processing")
-    .description("Thời gian xử lý thanh toán")
+    .description("Payment processing time")
     .tag("dependency", "gateway")
     .publishPercentileHistogram()
     .serviceLevelObjectives(
@@ -133,13 +133,13 @@ Timer paymentTimer = Timer.builder("payment.processing")
     .register(registry);
 ~~~
 
-Trong ví dụ này, tag và cấu hình phân phối được khai báo trên builder trước khi register(registry) tạo hoặc tìm meter tương ứng. Khi cần quy tắc phân phối dùng chung cho một nhóm meter, có thể áp dụng qua MeterFilter có khả năng configure. Dù dùng builder hay filter, cấu hình phải có hiệu lực khi meter được đăng ký.
+In this example, tags and distribution settings are declared on the builder before `register(registry)` creates or looks up the corresponding meter. When a shared distribution rule is needed for a group of meters, it can be applied via a `MeterFilter` that supports `configure`. Whether using a builder or a filter, the configuration must be in effect when the meter is registered.
 
-Histogram có thể tạo nhiều chuỗi dữ liệu cho một meter ID, chẳng hạn bucket, count và sum ở registry hỗ trợ Prometheus histogram. Vì vậy, chỉ bật histogram khi có nhu cầu truy vấn phân phối hoặc tính percentile ở phía backend. Chọn số bucket/SLO hợp lý và xem xét tác động đến cardinality.
+Histograms can generate multiple series for a single meter ID, such as buckets, count, and sum in registries supporting Prometheus histograms. Therefore, only enable histograms when backend distribution queries or percentile calculations are needed. Choose a reasonable number of buckets/SLOs and evaluate the impact on cardinality.
 
-## 5. Bind meter binder sau khi cấu hình registry
+## 5. Bind MeterBinders After Configuring the Registry
 
-Micrometer có các MeterBinder để đăng ký một nhóm meter có sẵn. Ví dụ, binder JVM có thể tạo metrics về bộ nhớ, garbage collection, thread và class loader. Khi gọi bindTo(registry), binder đăng ký các meter vào registry.
+Micrometer provides `MeterBinder` implementations to register built-in groups of meters. For example, JVM binders can produce metrics for memory, garbage collection, threads, and class loaders. When `bindTo(registry)` is called, the binder registers its meters into the registry.
 
 ~~~java
 new ClassLoaderMetrics().bindTo(registry);
@@ -147,22 +147,22 @@ new JvmMemoryMetrics().bindTo(registry);
 new ProcessorMetrics().bindTo(registry);
 ~~~
 
-Vì binder có thể đăng ký nhiều meter ngay trong lời gọi bindTo, hãy cấu hình common tags và filter trước đó. Nếu bind trước rồi mới thêm filter, không nên kỳ vọng những meter đã được tạo sẽ tự động bị từ chối hoặc đổi tag.
+Because a binder can register many meters inside the `bindTo` call, configure common tags and filters beforehand. If you bind first and add filters later, do not expect already-created meters to be automatically denied or re-tagged.
 
-Không phải ứng dụng nào cũng cần tất cả binder. Chọn binder theo câu hỏi vận hành và backend thực tế; thêm nhiều meter không cần thiết làm tăng số liệu phải thu thập và duy trì.
+Not every application needs every binder. Select binders based on operational questions and the real backend; adding unnecessary meters increases the volume of metrics to collect and maintain.
 
-## 6. Đăng ký meter nghiệp vụ và ghi nhận dữ liệu
+## 6. Register Business Meters and Record Data
 
-Sau khi hoàn tất cấu hình registry và binder, đăng ký meter nghiệp vụ:
+After completing registry and binder configuration, register business meters:
 
 ~~~java
 Counter orders = Counter.builder("orders.created")
-    .description("Số đơn hàng được tạo")
+    .description("Number of created orders")
     .tag("channel", "web")
     .register(registry);
 
 Timer checkout = Timer.builder("checkout.processing")
-    .description("Thời gian xử lý checkout")
+    .description("Checkout processing time")
     .tag("operation", "authorize")
     .register(registry);
 
@@ -170,13 +170,13 @@ orders.increment();
 checkout.record(() -> processCheckout());
 ~~~
 
-Khi các meter được đăng ký, registry áp dụng cấu hình và filter đã thiết lập. Việc cập nhật số đo sau đó diễn ra qua API meter, không cần lặp lại cấu hình registry ở mỗi lần ghi nhận.
+As meters are registered, the registry applies the configured settings and filters. Subsequent measurement updates go through the meter API without repeating registry configuration on every recording.
 
-Không nên tạo một registry mới cho mỗi request. Registry thường có vòng đời gắn với ứng dụng hoặc một phạm vi đo lường ổn định. Nếu mỗi request tạo registry mới, số đo bị chia cắt, tốn tài nguyên và khó xuất dữ liệu nhất quán.
+Do not create a new registry for every request. A registry typically has a lifecycle tied to the application or a stable measurement scope. Creating a new registry per request fragments measurements, wastes resources, and makes consistent data export difficult.
 
-## Ví dụ Java độc lập: cấu hình trước, đăng ký sau
+## Standalone Java Example: Configure First, Register Later
 
-Ví dụ sau gom các bước vào một phương thức khởi tạo. Các class MeterFilter, ClassLoaderMetrics, JvmMemoryMetrics và ProcessorMetrics cần được import từ Micrometer Core tương ứng.
+The following example gathers the steps into an initialization method. The `MeterFilter`, `ClassLoaderMetrics`, `JvmMemoryMetrics`, and `ProcessorMetrics` classes must be imported from Micrometer Core accordingly.
 
 ~~~java
 import io.micrometer.core.instrument.Counter;
@@ -212,7 +212,7 @@ public class RegistrySetup {
 
             orders.increment(3);
             checkout.record(() -> {
-                // Thay bằng thao tác nghiệp vụ cần đo.
+                // Replace with the business operation to measure.
             });
 
             System.out.println("Orders = " + orders.count());
@@ -226,13 +226,13 @@ public class RegistrySetup {
     private static MeterRegistry createRegistry() {
         MeterRegistry registry = new SimpleMeterRegistry();
 
-        // A. Cấu hình tag chung.
+        // A. Configure common tags.
         registry.config().commonTags(
             "application", "checkout",
             "environment", "local"
         );
 
-        // B. Thêm filter.
+        // B. Add filters.
         registry.config()
             .meterFilter(MeterFilter.denyNameStartsWith("debug."))
             .meterFilter(MeterFilter.maximumAllowableTags(
@@ -242,7 +242,7 @@ public class RegistrySetup {
                 MeterFilter.deny()
             ));
 
-        // C. Bind các nhóm meter có sẵn sau cấu hình.
+        // C. Bind built-in meter groups after configuration.
         new ClassLoaderMetrics().bindTo(registry);
         new JvmMemoryMetrics().bindTo(registry);
         new ProcessorMetrics().bindTo(registry);
@@ -252,13 +252,13 @@ public class RegistrySetup {
 }
 ~~~
 
-createRegistry() trả về registry đã được cấu hình và bind các binder. Chỉ sau khi phương thức này hoàn tất, main mới đăng ký meter nghiệp vụ. Cách tổ chức này làm rõ thứ tự và giúp tái sử dụng cấu hình ở một điểm duy nhất.
+`createRegistry()` returns the configured registry with binders already bound. Only after this method finishes does `main` register business meters. This organization makes the order explicit and allows reusing configuration from a single point.
 
-Trong ứng dụng thực tế, hãy cân nhắc việc quản lý vòng đời của từng binder theo phiên bản Micrometer đang dùng. Một số binder có thể giữ tài nguyên hoặc cần được đóng khi ứng dụng dừng; hãy làm theo API lifecycle của binder tương ứng khi sử dụng chúng.
+In real applications, consider managing each binder's lifecycle according to your Micrometer version. Some binders may hold resources or require closing when the application stops; follow the lifecycle API of the corresponding binder when using them.
 
-## Cấu hình trong Spring Boot
+## Configuration in Spring Boot
 
-Với Spring Boot Actuator, framework thường tạo và quản lý MeterRegistry. Không nên tự tạo thêm một SimpleMeterRegistry riêng chỉ để cấu hình nếu mục tiêu là cấu hình registry mà Actuator đang sử dụng. Hãy dùng MeterRegistryCustomizer để thêm common tags và filter cho registry do Spring Boot quản lý.
+With Spring Boot Actuator, the framework typically creates and manages `MeterRegistry`. Do not manually create a separate `SimpleMeterRegistry` just for configuration if the goal is to configure the registry Actuator uses. Use `MeterRegistryCustomizer` to add common tags and filters to the Spring Boot-managed registry.
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -288,41 +288,41 @@ public class MetricsConfiguration {
 }
 ~~~
 
-Spring Boot áp dụng các customizer cho registry được auto-configure. Nhờ vậy, common tags và filter có thể được thiết lập trong quá trình cấu hình registry, trước khi các meter binder được bind và meter nghiệp vụ được sử dụng. Nếu dự án có nhiều customizer, hãy kiểm soát thứ tự bằng cơ chế ordering của Spring và tránh để nhiều cấu hình mâu thuẫn cùng sửa một tag.
+Spring Boot applies customizers to the auto-configured registry. This ensures common tags and filters are established during registry configuration, before meter binders are bound and business meters are used. If a project has multiple customizers, control their order using Spring's ordering mechanism and avoid conflicting configurations modifying the same tag.
 
-Cần phân biệt cấu hình registry với cấu hình endpoint export. Ví dụ, mở endpoint Prometheus là cấu hình của Actuator và web exposure; nó không thay thế common tags hoặc MeterFilter. Tương tự, thêm dependency registry Prometheus giúp Spring Boot tạo registry phù hợp, nhưng vẫn cần cấu hình các tag/filter đúng thời điểm.
+Distinguish registry configuration from export endpoint configuration. For example, exposing the Prometheus endpoint is an Actuator and web exposure setting; it does not replace common tags or `MeterFilter`. Similarly, adding the Prometheus registry dependency lets Spring Boot create the right registry, but tags and filters still need to be configured at the right time.
 
-## Điều gì xảy ra nếu cấu hình sau khi đã đăng ký meter?
+## What Happens If Configured After Meters Are Registered?
 
-Giả sử ứng dụng đăng ký counter trước:
+Suppose the application registers a counter first:
 
 ~~~java
 Counter orders = registry.counter("orders.created", "channel", "web");
 orders.increment();
 ~~~
 
-Sau đó mới thêm common tags và filter:
+And only afterward adds common tags and filters:
 
 ~~~java
 registry.config().commonTags("application", "checkout");
 registry.config().meterFilter(MeterFilter.denyNameStartsWith("debug."));
 ~~~
 
-Không nên giả định counter orders.created đã tồn tại sẽ tự có tag application=checkout. Tương tự, một meter debug đã đăng ký sẽ không tự biến mất chỉ vì filter từ chối tên đó trong những lần đăng ký tiếp theo. Các filter tác động trong quá trình đăng ký meter; chúng không phải một cơ chế quét và sửa lại toàn bộ registry.
+Do not assume the already-existing `orders.created` counter will automatically gain `application=checkout`. Likewise, an already-registered `debug.` meter will not disappear merely because a filter later rejects that name for subsequent registrations. Filters take effect during meter registration; they are not a mechanism that scans and rewrites the entire registry retroactively.
 
-Nếu phát hiện cấu hình được thêm quá muộn:
+If you discover configuration was added too late:
 
-1. Xác định những meter nào đã được đăng ký trước cấu hình.
-2. Kiểm tra meter ID thực tế và những meter nào cần được tạo lại.
-3. Điều chỉnh thứ tự khởi tạo để cấu hình chạy trước binder và instrumentation.
-4. Trong môi trường phù hợp, tạo lại registry hoặc khởi động lại ứng dụng để toàn bộ meter được đăng ký theo quy tắc mới.
-5. Kiểm tra dữ liệu export sau khi triển khai để xác nhận tag và filter có hiệu lực.
+1. Identify which meters were registered prior to the configuration.
+2. Inspect the actual meter IDs and determine which meters need to be recreated.
+3. Adjust initialization order so configuration runs before binders and instrumentation.
+4. In an appropriate environment, recreate the registry or restart the application so all meters are registered under the new rules.
+5. Verify exported data after deployment to confirm tags and filters are active.
 
-Không nên cố sửa hậu quả bằng cách thêm tag khác hoặc tạo registry mới trong từng thành phần. Hãy đưa cấu hình về một điểm khởi tạo có thứ tự rõ ràng.
+Do not try to patch the aftermath by adding another tag or creating a new registry in each component. Bring configuration back to a single initialization point with an explicit order.
 
-## Kiểm thử thứ tự cấu hình
+## Testing Configuration Order
 
-Có thể dùng SimpleMeterRegistry để kiểm tra common tags và filter mà không cần kết nối Prometheus. Ví dụ:
+You can use `SimpleMeterRegistry` to test common tags and filters without connecting to Prometheus. Example:
 
 ~~~java
 SimpleMeterRegistry registry = new SimpleMeterRegistry();
@@ -353,40 +353,39 @@ assertEquals(
 assertNull(registry.find("debug.internal.events").meter());
 ~~~
 
-Trong kiểm thử thực tế, nên có import và assertion của JUnit tương ứng. Đồng thời kiểm thử trường hợp filter từ chối meter và trường hợp maximumAllowableTags vượt ngưỡng. Những bài kiểm thử này xác nhận hành vi của registry trong bộ nhớ; chúng không thay thế kiểm thử tích hợp cho endpoint export, giao thức mạng hoặc backend giám sát.
+In real tests, include the corresponding JUnit imports and assertions. Also test cases where a filter denies a meter and where `maximumAllowableTags` exceeds its threshold. These tests verify registry behavior in memory; they do not replace integration tests for export endpoints, network protocols, or the monitoring backend.
 
-Một checklist kiểm thử hữu ích:
+A helpful testing checklist:
 
-- Common tags xuất hiện trên meter được đăng ký sau cấu hình.
-- Meter bị deny không được đăng ký như meter hoạt động.
-- Giá trị tag được map hoặc chuẩn hóa đúng.
-- Giới hạn tag hoạt động khi vượt số giá trị cho phép.
-- Cấu hình histogram/SLO được áp dụng cho timer hoặc summary cần đo.
-- Binder được bind sau khi common tags và filter đã được cấu hình.
-- Registry được đóng đúng vòng đời.
+- Common tags appear on meters registered after configuration.
+- Denied meters are not registered as active meters.
+- Tag values are mapped or normalized accurately.
+- Tag limits trigger when exceeding the allowed number of values.
+- Histogram/SLO settings are applied to the target timers or summaries.
+- Binders are bound after common tags and filters are configured.
+- The registry is closed according to its lifecycle.
 
-## Những lỗi thiết kế thường gặp
+## Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách tổ chức tốt hơn |
+| Mistake | Consequence | Better Organization |
 |---|---|---|
-| Đăng ký meter trước rồi mới thêm common tags | Meter cũ không nhận tag chung như kỳ vọng | Cấu hình common tags trước mọi lần đăng ký |
-| Bind JVM binder trước khi thêm filter | Meter binder đã đăng ký có thể không chịu quy tắc mới | Thêm filter trước bindTo(registry) |
-| Tạo registry trong mỗi request | Dữ liệu bị chia cắt và registry tăng không cần thiết | Dùng registry có vòng đời ứng dụng |
-| Đặt cấu hình ở nhiều lớp nghiệp vụ | Khó biết filter nào đang tác động và theo thứ tự nào | Gom cấu hình vào factory hoặc customizer |
-| Dùng filter thay cho chuẩn hóa đầu vào | Meter có thể bị từ chối nhưng nguồn cardinality vẫn còn | Chuẩn hóa tag ngay nơi tạo meter |
-| Bật histogram cho mọi timer | Số chuỗi và chi phí lưu trữ tăng | Bật theo nhu cầu truy vấn và SLO |
+| Registering meters before adding common tags | Earlier meters miss expected common tags | Configure common tags before any registration |
+| Binding JVM binders before adding filters | Already-registered binder meters may bypass new rules | Add filters before `bindTo(registry)` |
+| Creating a registry per request | Data fragments and registries grow unnecessarily | Use a registry with application lifecycle |
+| Placing configuration across multiple business layers | Hard to tell which filters apply and in what order | Centralize configuration in a factory or customizer |
+| Using filters instead of normalizing inputs | Meters may be denied while the cardinality source remains | Normalize tags right where meters are created |
+| Enabling histograms on every timer | Series count and storage cost increase | Enable based on query and SLO needs |
 
-## Ghi nhớ
+## Key Takeaways
 
-- MeterRegistry cần được cấu hình trước khi meter hoặc binder được đăng ký.
-- Thiết lập common tags sớm để các meter có cùng ngữ cảnh ứng dụng.
-- Thêm MeterFilter trước registration để quy tắc accept, deny, map và configure có hiệu lực.
-- Thứ tự khai báo filter cần rõ ràng và được kiểm thử khi nhiều quy tắc cùng tác động.
-- Cấu hình histogram và SLO trước khi đăng ký timer/summary cần áp dụng.
-- Bind các meter binder sau common tags và filter.
-- Đăng ký meter nghiệp vụ sau khi registry đã sẵn sàng; không tạo registry theo từng request.
-- Trong Spring Boot, dùng MeterRegistryCustomizer để cấu hình registry do framework quản lý.
-- Filter không tự sửa meter đã tồn tại; khi cấu hình quá muộn, cần kiểm tra và tạo lại registry/meter theo vòng đời phù hợp.
+- `MeterRegistry` must be configured before meters or binders are registered.
+- Set common tags early so meters share consistent application context.
+- Add `MeterFilter` instances before registration so accept, deny, map, and configure rules take effect.
+- Filter declaration order should be explicit and tested when multiple rules interact.
+- Configure histograms and SLOs before registering the timers/summaries they apply to.
+- Bind meter binders after common tags and filters.
+- Register business meters once the registry is ready; never create a registry per request.
+- In Spring Boot, use `MeterRegistryCustomizer` to configure the framework-managed registry.
+- Filters do not retroactively rewrite existing meters; when configured too late, inspect and recreate registries/meters under the proper lifecycle.
 
-Khi tổ chức đúng thứ tự, toàn bộ meter trong ứng dụng sẽ tuân theo cùng quy tắc về tag, giới hạn cardinality và thống kê phân phối. Điều đó làm cho dữ liệu Micrometer nhất quán hơn, giảm các bất ngờ khi export và giúp nhóm vận hành tin cậy hơn vào dashboard cùng cảnh báo.
-
+When organized in the right order, all meters across the application adhere to the same tag rules, cardinality caps, and distribution statistics. This makes Micrometer data more consistent, reduces export surprises, and gives operations teams higher confidence in dashboards and alerts.

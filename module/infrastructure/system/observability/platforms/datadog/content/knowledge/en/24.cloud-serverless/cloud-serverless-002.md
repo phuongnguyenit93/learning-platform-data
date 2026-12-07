@@ -1,443 +1,443 @@
-# Phân biệt cloud API integration với Agent trên máy chủ
+# Distinguishing Cloud API Integration from the Host Agent
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Một máy chủ cloud có thể xuất hiện trong Datadog nhờ cloud integration dù chưa cài Datadog Agent. Điều đó không có nghĩa đã nhìn thấy mọi process, filesystem hoặc trạng thái bên trong hệ điều hành. Ngược lại, Agent hoạt động trên một VM không tự cung cấp đầy đủ inventory, tags và metrics của mọi dịch vụ cloud trong tài khoản.
+A cloud host can appear in Datadog through a cloud integration even without the Datadog Agent installed. That does not mean every process, filesystem, or OS-internal state is visible. Conversely, an Agent running on a VM does not automatically provide complete inventory, tags, and metrics for every cloud service in the account.
 
-Cloud API integration và Agent bổ sung hai góc nhìn. Chọn cách thu cần bắt đầu từ câu hỏi: dữ liệu nào do provider cung cấp, dữ liệu nào cần quan sát trong guest OS hoặc ứng dụng, và mỗi đường có độ trễ cùng quyền gì?
+Cloud API integration and the Agent contribute two complementary views. Choosing how to collect data should start from these questions: what data does the provider supply, what needs to be observed inside the guest OS or application, and what latency and permissions does each path carry?
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Mô tả phạm vi cloud account/subscription/project so với host/process.
-- Phân biệt nguồn tạo metric với đường API, stream hoặc Agent chuyển dữ liệu.
-- Chọn cách thu cho VM, managed service, container và serverless.
-- Đọc khác biệt độ phân giải, aggregation và độ trễ mà không kết luận vội dữ liệu sai.
-- Liên kết cloud resource identity với host và service tags.
-- Kiểm chứng coverage, tránh thu trùng và chẩn đoán riêng từng đường.
+- Describe cloud account/subscription/project scope versus host/process scope.
+- Distinguish the metric producer from the API, stream, or Agent transport path.
+- Choose collection methods for VMs, managed services, containers, and serverless.
+- Interpret differences in resolution, aggregation, and latency without prematurely concluding data is wrong.
+- Correlate cloud resource identity with host and service tags.
+- Verify coverage, avoid duplicate collection, and diagnose each path independently.
 
-Các ví dụ dùng AWS, Azure và Google Cloud để minh họa mô hình. Tập metrics, permissions, cadence và tính năng phải được xác nhận theo từng integration, dịch vụ và cấu hình thực tế.
+Examples use AWS, Azure, and Google Cloud to illustrate the model. Actual metric sets, permissions, cadences, and features must be confirmed against each specific integration, service, and configuration.
 
-## 2. Hai đường quan sát
+## 2. Two Observation Paths
 
 ```mermaid
 flowchart TD
-    RES[VM và dịch vụ cloud] --> PM[Provider monitoring và resource APIs]
-    PM --> CI[Cloud integration hoặc đường stream được cấu hình]
+    RES[VMs and cloud services] --> PM[Provider monitoring and resource APIs]
+    PM --> CI[Cloud integration or configured stream path]
     CI --> DD[Datadog]
-    OS[Guest OS process container ứng dụng] --> AG[Datadog Agent và integrations được bật]
+    OS[Guest OS processes containers applications] --> AG[Datadog Agent and enabled integrations]
     AG --> DD
-    APP[Application instrumentation] -->|Theo kiến trúc APM| AG
+    APP[Application instrumentation] -->|Per APM architecture| AG
 ```
 
-Cloud integration dùng cơ chế truy cập dịch vụ monitoring/resource của provider theo quyền đã cấp. Agent chạy trong phạm vi hệ điều hành hoặc môi trường triển khai được hỗ trợ, đọc nguồn cục bộ hay endpoints của integrations.
+Cloud integration uses mechanisms to access provider monitoring/resource services according to granted permissions. The Agent runs within the supported OS or deployment environment, reading local sources or integration endpoints.
 
-Datadog phân biệt integrations dựa trên Agent, cơ chế authentication/crawler và thư viện ứng dụng. [Introduction to Integrations](https://docs.datadoghq.com/getting_started/integrations/).
+Datadog distinguishes integrations based on the Agent, authentication/crawler mechanisms, and application libraries. [Introduction to Integrations](https://docs.datadoghq.com/getting_started/integrations/).
 
-Sơ đồ chưa bao gồm mọi đường logs hoặc serverless. Không nên hiểu cloud integration là một tunnel tự động đọc mọi file trong VM, hoặc Agent là một bản sao toàn bộ cloud control plane.
+The diagram does not include all log or serverless paths. Do not treat a cloud integration as an automatic tunnel reading every file inside a VM, or the Agent as a mirror of the entire cloud control plane.
 
-## 3. Bảng so sánh phạm vi
+## 3. Scope Comparison Table
 
-| Tiêu chí | Cloud API integration | Agent trên máy chủ |
+| Criterion | Cloud API Integration | Host Agent |
 |---|---|---|
-| Nơi truy cập chính | API/resource monitoring của provider theo cấu hình | Guest OS cùng nguồn integrations được cấp |
-| Phạm vi quản lý | Account, subscription, project, region, resource types | Các hosts hoặc workload được triển khai Agent |
-| Dữ liệu điển hình | Provider metrics, resource metadata/tags và dữ liệu dịch vụ được hỗ trợ | System metrics, integrations, logs/process/APM theo features |
-| Điều kiện chính | Cloud identity, permissions, scopes, namespace/service selection | Agent/runtime support, quyền cục bộ, config và đường gửi |
-| Managed resources | Có thể quan sát qua provider nếu dịch vụ hỗ trợ | Không tự cài vào OS provider quản lý |
-| Hệ thống ngoài cloud | Không phải phạm vi cloud account integration đó | Có thể chạy trên host được hỗ trợ ngoài cloud |
-| Độ phân giải/độ trễ | Phụ thuộc nguồn provider cùng cơ chế thu | Phụ thuộc collector/check/export và backend |
-| Vận hành | Quản lý integration, credential/role và phạm vi thu | Cài, nâng, cấu hình và theo dõi Agent trên fleet |
+| Primary access point | Provider monitoring/resource APIs per configuration | Guest OS and authorized integration sources |
+| Management scope | Account, subscription, project, region, resource types | Hosts or workloads where the Agent is deployed |
+| Typical data | Provider metrics, resource metadata/tags, and supported service data | System metrics, integrations, logs/processes/APM per features |
+| Key prerequisites | Cloud identity, permissions, scopes, namespace/service selection | Agent/runtime support, local permissions, config, and delivery path |
+| Managed resources | Observable via provider if supported by service | Cannot be arbitrarily installed on provider-managed OS |
+| Non-cloud systems | Outside that cloud account integration scope | Can run on supported hosts outside the cloud |
+| Resolution/latency | Depends on provider source and collection mechanism | Depends on collector/check/export and backend |
+| Operations | Manage integration, credentials/roles, and collection scope | Install, upgrade, configure, and monitor Agent across fleet |
 
-Bảng nói về mô hình chính, không khẳng định mọi integration chỉ có một cơ chế. Một thiết lập có thể kết hợp polling, streaming, forwarder hoặc tự động triển khai instrumentation.
+The table describes the primary model; it does not claim every integration uses only one mechanism. A setup may combine polling, streaming, forwarders, or automated instrumentation deployment.
 
-Quan trọng là vẽ đúng đường nào đã được bật thay vì chỉ ghi “đã kết nối cloud”.
+What matters is mapping which paths are actually enabled rather than only noting “cloud connected.”
 
-## 4. Provider view khác guest view
+## 4. Provider View Differs from Guest View
 
-VM vừa là một resource cloud, vừa chạy một guest OS. Provider có thể biết resource ID, instance type, trạng thái cấp phát và những metrics nền tảng được cung cấp. Guest OS có bảng process, memory subsystem, mounts và trạng thái ứng dụng.
+A VM is both a cloud resource and a running guest OS. The provider knows the resource ID, instance type, provisioning state, and exposed platform metrics. The guest OS holds process tables, memory subsystems, mounts, and application state.
 
-Ví dụ câu hỏi:
+Example questions:
 
 ```text
-Provider: VM thuộc account/region/type nào?
-Guest: process nào đang dùng CPU?
-Provider: storage volume có metric latency/IOPS nào?
-Guest: filesystem mount nào sắp hết inode?
-Ứng dụng: request nào chậm và dependency nào liên quan?
+Provider: Which account/region/type does the VM belong to?
+Guest: Which process is consuming CPU?
+Provider: What latency/IOPS metrics does the storage volume have?
+Guest: Which filesystem mount is running out of inodes?
+Application: Which request is slow and which dependency is involved?
 ```
 
-Không tự suy một lớp có đầy đủ dữ liệu của lớp kia. Metrics cloud về volume không tự tương đương filesystem free bytes trong VM. CPU VM không tự cho biết method Java nào tiêu thụ CPU.
+Do not assume one layer holds full visibility into the other. Cloud volume metrics are not automatically equivalent to filesystem free bytes inside the VM. VM CPU does not tell you which Java method consumes CPU.
 
-Cần thêm APM hoặc profiling theo runtime để đi sâu vào code; Agent được cài cũng chưa có nghĩa các tính năng đó đã được cấu hình.
+Runtime-appropriate APM or profiling is needed to look inside code; having the Agent installed does not mean those features are already configured.
 
-## 5. Ví dụ memory của EC2
+## 5. The EC2 Memory Example
 
-Các metrics EC2 tiêu chuẩn không tự là bộ metrics đầy đủ của guest memory/filesystem. Muốn có số đo OS bổ sung, phải có nguồn tạo dữ liệu phù hợp trong guest hoặc cơ chế được dịch vụ hỗ trợ.
+Standard EC2 metrics do not constitute a full guest memory/filesystem metric set. To obtain additional OS measurements, an appropriate data producer inside the guest or a service-supported mechanism is required.
 
-AWS có hướng dẫn riêng để gửi memory/disk metrics từ EC2 bằng CloudWatch Agent. Điều này minh họa rằng memory có thể tới CloudWatch nhờ một thành phần bên trong máy, chứ không phải chỉ vì VM đã có metrics EC2 mặc định. [Send memory metrics from EC2 to CloudWatch](https://repost.aws/knowledge-center/cloudwatch-memory-metrics-ec2).
+AWS provides specific guidance to send memory/disk metrics from EC2 using the CloudWatch Agent. This illustrates that memory can reach CloudWatch via an in-guest component, not simply because the VM has default EC2 metrics. [Send memory metrics from EC2 to CloudWatch](https://repost.aws/knowledge-center/cloudwatch-memory-metrics-ec2).
 
-Với Datadog Agent, system checks có thể cung cấp góc nhìn CPU, memory, filesystem và I/O theo OS/configuration. Tài liệu AWS integration của Datadog mô tả việc thêm Agent để quan sát sâu hơn EC2. [Getting Started with AWS](https://docs.datadoghq.com/getting_started/integrations/aws/).
+With the Datadog Agent, system checks provide CPU, memory, filesystem, and I/O visibility per OS/configuration. Datadog's AWS integration documentation describes adding the Agent for deeper EC2 visibility. [Getting Started with AWS](https://docs.datadoghq.com/getting_started/integrations/aws/).
 
-Không kết luận cloud API vĩnh viễn không có memory. Nếu tổ chức đã đẩy custom guest metrics lên dịch vụ monitoring, cloud integration có thể nhận chúng khi đường thu và namespace tương ứng được hỗ trợ/bật.
+Do not conclude the cloud API can never have memory metrics. If an organization pushes custom guest metrics to the cloud monitoring service, the cloud integration can receive them when the corresponding path and namespace are supported and enabled.
 
-## 6. Nguồn tạo khác đường vận chuyển
+## 6. Producer Differs from Transport Path
 
-Hai pipeline sau có thể đều đi qua cloud monitoring nhưng khác nguồn ban đầu:
+These two pipelines both pass through cloud monitoring but originate from different producers:
 
 ```text
-Provider tạo metric nền tảng
-    → dịch vụ monitoring cloud
+Provider generates platform metric
+    → cloud monitoring service
     → Datadog cloud integration
 
-Agent hoặc ứng dụng tạo metric trong guest
-    → dịch vụ monitoring cloud
-    → đường thu được cấu hình tới Datadog
+Agent or app generates metric in guest
+    → cloud monitoring service
+    → configured collection path to Datadog
 ```
 
-Pipeline thứ hai không trở thành “không có Agent trong hệ thống” chỉ vì bước cuối dùng API. Khi điều tra thiếu dữ liệu, cần tìm cả producer trong guest lẫn đường cloud phía sau.
+The second pipeline does not become “Agentless in the system” just because the final hop uses an API. When investigating missing data, check both the in-guest producer and the downstream cloud path.
 
-Đặt tên nguồn rõ trong hợp đồng:
+Name the source explicitly in the contract:
 
 ```text
 Metric producer:
 Namespace/provider service:
-Đường export:
-Điểm nhận Datadog:
-Unit và aggregation:
+Export path:
+Datadog intake point:
+Unit and aggregation:
 Tags/resource identity:
 ```
 
-Cũng phân biệt Datadog Agent với agent của provider hoặc SDK ứng dụng. Chúng có thể cùng chạy nhưng không có cùng trách nhiệm, config hoặc tập dữ liệu.
+Also distinguish the Datadog Agent from provider agents or application SDKs. They may run side by side without sharing responsibilities, configs, or datasets.
 
-## 7. Polling và streaming trong cloud integration
+## 7. Polling and Streaming in Cloud Integrations
 
-Cloud metrics có thể được lấy bằng polling APIs hoặc chuyển theo cơ chế stream được provider/integration hỗ trợ. Chọn streaming không tự biến mọi metric thành số đo OS tức thời.
+Cloud metrics can be collected via polling APIs or delivered via provider/integration-supported streams. Choosing streaming does not automatically turn every metric into an instant OS measurement.
 
-Ba thời gian cần tách:
+Separate three timings:
 
-- Khoảng dữ liệu được đo/tổng hợp ở provider.
-- Khi provider làm metric sẵn sàng.
-- Khi đường thu nhận và hiển thị dữ liệu trong Datadog.
+- The interval over which the provider measures/aggregates data.
+- When the provider makes the metric available.
+- When the collection path ingests and displays data in Datadog.
 
-Một metric tổng hợp theo phút vẫn là phép tổng hợp theo phút dù vận chuyển nhanh hơn. Một metric được xuất thưa không tạo thêm độ chi tiết chỉ bằng tăng tần suất query.
+A per-minute aggregated metric remains a per-minute aggregation even if transported faster. A sparsely emitted metric gains no extra granularity simply by increasing query frequency.
 
-Với AWS, Datadog mô tả API polling và CloudWatch Metric Streams cùng độ trễ/điều kiện khác nhau; dịch vụ nguồn còn có cadence riêng. [AWS Integration Troubleshooting](https://docs.datadoghq.com/integrations/guide/aws-integration-troubleshooting/).
+For AWS, Datadog describes API polling and CloudWatch Metric Streams with different latencies and conditions; source services also have their own cadences. [AWS Integration Troubleshooting](https://docs.datadoghq.com/integrations/guide/aws-integration-troubleshooting/).
 
-Agent cũng có collection interval, queue và network delay. Không dùng từ “real-time” để hứa dữ liệu không bao giờ trễ hoặc mất trong mọi điều kiện.
+The Agent also has collection intervals, queues, and network delays. Never use “real-time” to promise data can never be delayed or lost under any conditions.
 
-## 8. Độ phân giải khác độ trễ
+## 8. Resolution Differs from Latency
 
-Giả sử CPU ở 100% trong 6 giây, rồi 0% trong 54 giây. Average trên cả phút theo mô hình đơn giản là:
+Suppose CPU is at 100% for 6 seconds, then 0% for 54 seconds. Under a simple model, the average across the minute is:
 
 ```text
 (6 × 100 + 54 × 0) / 60 = 10%
 ```
 
-Một biểu đồ gần workload có thể thấy spike, còn một biểu đồ average một phút chỉ thấy 10%. Cả hai có thể đúng với cửa sổ của mình.
+A chart close to the workload may show a spike, whereas a one-minute average chart only shows 10%. Both can be accurate for their respective windows.
 
-Maximum, Average, Sum và các statistics khác của provider cũng không hoán đổi được. Sum bytes trong một period khác bytes/giây; phải chia đúng thời gian nếu semantics yêu cầu và chưa được integration làm sẵn.
+Maximum, Average, Sum, and other provider statistics are not interchangeable either. Sum of bytes over a period differs from bytes/second; you must divide by the proper duration if semantics require it and the integration does not already normalize it.
 
-AWS mô tả basic/detailed monitoring EC2 với các periods khác nhau. Đây là ví dụ cụ thể cho việc cadence nguồn cần được hiểu trước khi so. [Monitor EC2 using CloudWatch](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/using-cloudwatch.html).
+AWS describes basic/detailed EC2 monitoring with different periods. This is a concrete example of why source cadence must be understood before comparing. [Monitor EC2 using CloudWatch](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/using-cloudwatch.html).
 
-Khi đặt alert, chọn source có độ mới và độ chi tiết đáp ứng mục tiêu. Cửa sổ alert ngắn hơn nhiều so với độ trễ nguồn có thể tạo kết quả khó giải thích.
+When setting alerts, pick a source whose freshness and granularity meet the goal. An alert window much shorter than source latency can produce hard-to-explain results.
 
-## 9. CPU cloud và CPU Agent không nên cộng
+## 9. Cloud CPU and Agent CPU Should Not Be Summed
 
-Ví dụ hai nhóm metric:
+Consider two metric groups:
 
 ```text
 aws.ec2.cpuutilization
-system.cpu.user, system.cpu.system và các trạng thái OS liên quan
+system.cpu.user, system.cpu.system, and related OS states
 ```
 
-Chúng có thể cùng liên quan một VM nhưng khác cách đo, states, normalization, periods và aggregation. Không cộng cloud CPU với guest CPU để tính “CPU tổng”, vì có thể đang đo cùng tài nguyên qua hai góc nhìn.
+They may refer to the same VM yet differ in measurement methods, states, normalization, periods, and aggregation. Do not add cloud CPU and guest CPU together to compute “total CPU,” as you may be measuring the same resource from two perspectives.
 
-Trước khi đối chiếu:
+Before cross-checking:
 
-1. Chọn đúng VM/instance và time range.
-2. Đồng nhất unit/mẫu số trong phạm vi có thể.
-3. Xác định statistic/rollup của mỗi nguồn.
-4. Xem metadata, delay và periods.
-5. So xu hướng hoặc các cửa sổ tương đương, ghi phần khác biệt còn lại.
+1. Select the exact same VM/instance and time range.
+2. Align units/denominators where possible.
+3. Identify each source's statistic/rollup.
+4. Inspect metadata, delay, and periods.
+5. Compare trends or equivalent windows, noting remaining differences.
 
-Một chênh lệch tức thời không tự là lỗi. Ngược lại, nếu resource identity sai và hai đồ thị thuộc hai VM, mọi phân tích công thức sau đó đều không có giá trị.
+An instantaneous discrepancy is not automatically a bug. Conversely, if resource identity is wrong and the two graphs belong to two different VMs, all subsequent formula analysis is invalid.
 
-Chọn nguồn chính cho từng monitor/dashboard mục tiêu, dùng nguồn còn lại để bổ sung hoặc đối chiếu có chủ đích.
+Choose a primary source for each target monitor/dashboard, using the other source for deliberate cross-checking or supplementation.
 
-## 10. Quyền cloud và quyền trong máy
+## 10. Cloud Permissions and Host Permissions
 
-| Lớp quyền | Cho phép điều gì | Không tự cho phép |
+| Permission Layer | What It Allows | What It Does Not Automatically Allow |
 |---|---|---|
-| Cloud integration role/identity | Đọc dữ liệu cloud theo actions và scopes đã cấp | Đọc mọi file/process trong guest |
-| Agent OS/runtime permissions | Đọc nguồn cục bộ và endpoints được cấp | Xem mọi cloud service trong account |
-| Datadog API key | Gửi dữ liệu tới tổ chức/site theo đường dùng key | Truy cập cloud monitoring nếu chưa có cloud identity |
-| Integration credentials | Query database/API ứng dụng theo cấu hình | Mọi thao tác quản trị resource |
+| Cloud integration role/identity | Reading cloud data per granted actions and scopes | Reading every file/process inside the guest |
+| Agent OS/runtime permissions | Reading local sources and authorized endpoints | Viewing every cloud service in the account |
+| Datadog API key | Sending data to an organization/site via key-based intake | Accessing cloud monitoring without a cloud identity |
+| Integration credentials | Querying application databases/APIs per configuration | Arbitrary resource administration |
 
-Không dùng quyền admin tài khoản cloud làm điều kiện mặc định cho việc thu metrics. Cần policy/role theo integration và các features thực sự bật, gồm scopes account/subscription/project, regions và services.
+Do not make cloud account admin permissions the default prerequisite for metric collection. Policies/roles must match the integration and actually enabled features, including account/subscription/project scopes, regions, and services.
 
-Cũng không sao chép cloud credentials vào tất cả VMs chỉ để Agent gửi system metrics. Xác định component nào cần gọi cloud API và component nào chỉ cần đường gửi telemetry.
+Similarly, do not copy cloud credentials onto every VM just so the Agent can send system metrics. Identify which component needs to call cloud APIs and which only needs a telemetry delivery path.
 
-Quản lý credential lifecycle, rotation và người sở hữu. Một đường vẫn hoạt động không chứng minh đường còn lại có token hoặc role hợp lệ.
+Manage credential lifecycles, rotation, and ownership. One working path does not prove the other path has a valid token or role.
 
-## 11. Tự động cài instrumentation là chức năng riêng
+## 11. Automatic Instrumentation Installation Is a Separate Feature
 
-Một workflow cloud integration có thể cung cấp lựa chọn triển khai instrumentation lên các resources đủ điều kiện. Khi đó, phần tự động hóa có thể cần quyền khác phần chỉ đọc metrics.
+A cloud integration workflow may offer an option to deploy instrumentation onto eligible resources. In that case, the automation part may require different permissions from metric-only reading.
 
-Phân biệt ba trạng thái:
+Distinguish three states:
 
 ```text
-Account integration đã được kết nối.
-Quyền hoặc automation cài instrumentation đã được bật.
-Agent/SDK thực sự được cài, chạy và gửi dữ liệu trên target.
+The account integration is connected.
+Permissions or automation to install instrumentation are enabled.
+The Agent/SDK is actually installed, running, and sending data on targets.
 ```
 
-Không coi việc kết nối integration tự chứng minh mọi VM đã có Agent. Cũng không khẳng định cloud integration tuyệt đối không thể hỗ trợ cài Agent; cần đọc phần feature cụ thể đã chọn.
+Do not treat connecting the integration as proof that every VM has the Agent. Likewise, do not claim a cloud integration can never assist Agent installation; read the specific feature selected.
 
-Khi review cấu hình, tách quyền đọc monitoring/resource khỏi quyền quản lý cài đặt nếu workflow có chúng. Xác nhận tác động trên tài nguyên thực tế trước khi dùng trạng thái “đã cài” trong báo cáo coverage.
+When reviewing configuration, separate monitoring/resource read permissions from installation management permissions if the workflow includes both. Confirm impact on real resources before marking “installed” in a coverage report.
 
-## 12. Azure và Google Cloud cũng cần kiểm tra theo nguồn
+## 12. Azure and Google Cloud Also Need Source-Level Checks
 
-Mô hình tương tự áp dụng cho Azure và Google Cloud nhưng không dùng nguyên IAM, resource scopes hoặc tên metrics AWS cho chúng.
+Similar principles apply to Azure and Google Cloud, though without carrying over AWS IAM, resource scopes, or metric names directly.
 
-| Nền tảng | Phạm vi cần xác nhận |
+| Platform | Scope to Confirm |
 |---|---|
-| AWS | Accounts, regions, dịch vụ/namespaces, role cùng đường polling/stream |
-| Azure | Tenant/subscriptions/resource scopes, identity/roles và dịch vụ được tích hợp |
-| Google Cloud | Projects/resources, identity/permissions và nguồn monitoring được bật |
+| AWS | Accounts, regions, services/namespaces, role, and polling/stream path |
+| Azure | Tenant/subscriptions/resource scopes, identity/roles, and integrated services |
+| Google Cloud | Projects/resources, identity/permissions, and enabled monitoring sources |
 
-Datadog mô tả thêm Agent để có góc nhìn sâu hơn vào VMs ở cả [Azure](https://docs.datadoghq.com/getting_started/integrations/azure/) và [Google Cloud](https://docs.datadoghq.com/getting_started/integrations/google_cloud/).
+Datadog describes adding the Agent for deeper VM visibility on both [Azure](https://docs.datadoghq.com/getting_started/integrations/azure/) and [Google Cloud](https://docs.datadoghq.com/getting_started/integrations/google_cloud/).
 
-Không có một checklist permission hay một thời gian trễ cố định dùng cho mọi provider. Cùng tên khái niệm CPU/memory vẫn cần kiểm tra metric definition và nguồn tạo.
+There is no single permission checklist or fixed latency across all providers. Even concepts sharing names like CPU/memory still require checking metric definitions and producers.
 
-Với multi-cloud, thống nhất service/env/team ở tầng tổ chức, đồng thời giữ resource IDs và các tags nền tảng cần thiết để không mất khả năng điều tra.
+In multi-cloud environments, standardize `service`/`env`/`team` at the organizational layer while preserving resource IDs and platform tags needed to avoid losing investigation capability.
 
-## 13. Cloud resource identity và host aliases
+## 13. Cloud Resource Identity and Host Aliases
 
-Một VM có thể có tên hiển thị, hostname OS, instance ID, account/project/subscription và region/zone. Các giá trị đó không có cùng độ duy nhất hoặc vòng đời.
+A VM can have a display name, OS hostname, instance ID, account/project/subscription, and region/zone. Those values do not share the same uniqueness or lifecycle.
 
-Hợp đồng identity cần chỉ rõ:
+An identity contract should specify:
 
 ```text
-Provider và phạm vi tài khoản:
+Provider and account scope:
 Resource ID:
-Region/zone nếu áp dụng:
-OS hostname hoặc host identity Agent:
-Aliases/metadata dùng để liên kết:
-Service/env/version ứng dụng:
+Region/zone if applicable:
+OS hostname or Agent host identity:
+Aliases/metadata used for correlation:
+Application service/env/version:
 ```
 
-Tên hiển thị như `web-01` có thể trùng giữa hai tài khoản hoặc môi trường. Không dùng nó làm khóa duy nhất cho mọi dữ liệu nếu chưa có ranh giới khác.
+A display name like `web-01` can collide across two accounts or environments. Do not use it as a global unique key without other boundaries.
 
-Datadog có cơ chế nhận diện/đối chiếu tài nguyên theo từng cloud integration và Agent metadata. Kiểm chứng kết quả một VM cụ thể, không chỉ nhìn hai dòng có tên gần giống.
+Datadog has resource matching/identification mechanisms per cloud integration and Agent metadata. Verify the result on a specific VM rather than just seeing two rows with similar names.
 
-Đừng đặt cùng `DD_HOSTNAME` cho mọi replica để ép dữ liệu gộp. Host identity mô tả thực thể hạ tầng; service identity mô tả ứng dụng logic có thể chạy trên nhiều hosts.
+Do not set the same `DD_HOSTNAME` across all replicas to force data consolidation. Host identity describes an infrastructure entity; service identity describes a logical application that may run across many hosts.
 
-## 14. Tags tới từ những đâu?
+## 14. Where Do Tags Come From?
 
-Có thể có nhiều nguồn:
+There can be multiple sources:
 
 - Provider resource tags/labels.
-- Tags cấu hình trên Agent.
-- Deployment hoặc container metadata.
+- Tags configured on the Agent.
+- Deployment or container metadata.
 - Tracer/SDK resource attributes.
-- Pipeline processors và quy tắc mapping.
+- Pipeline processors and mapping rules.
 
-Một cloud tag mới có thể cần thời gian được lấy và gắn vào dữ liệu. Không dùng việc tag chưa xuất hiện ngay làm bằng chứng Agent đã hỏng hoặc VM không thuộc account.
+A newly added cloud tag can take time to be fetched and attached to data. Do not treat a tag not appearing immediately as proof the Agent is broken or the VM belongs to another account.
 
-Cần kiểm tra chuẩn hóa key/value và nguồn ưu tiên hoặc hợp nhất theo integration. Nếu cloud đặt `env=prod` còn tracer đặt `env=production`, hai nguồn chưa nhất quán chỉ vì chúng cùng nói về một môi trường.
+Check key/value normalization and precedence or merging behavior per integration. If the cloud sets `env=prod` while the tracer sets `env=production`, the two sources are inconsistent even though both refer to the same environment.
 
-Gắn tags có tập giá trị phù hợp để lọc account/project, region, service, env và team. Không đưa user/request IDs vào mọi host/cloud metric dimension.
+Attach tags with bounded value sets to filter account/project, region, service, env, and team. Do not put user/request IDs onto every host/cloud metric dimension.
 
-Cloud resource tags và application version cũng không tự là cùng ý nghĩa. Một VM có thể chạy nhiều services hoặc nhiều releases theo mô hình triển khai.
+Cloud resource tags and application version do not necessarily share the same meaning either. One VM may run multiple services or releases depending on the deployment model.
 
-## 15. Logs, traces và profiling là các điều kiện riêng
+## 15. Logs, Traces, and Profiling Have Separate Prerequisites
 
-Cloud metrics integration không tự kéo mọi log group, storage logs hoặc file ứng dụng vào cùng pipeline. Có thể cần routing, forwarder, stream, subscription hoặc Agent log configuration riêng theo nguồn.
+Cloud metrics integration does not automatically pull every log group, storage log, or application file into the same pipeline. Separate routing, forwarders, streams, subscriptions, or Agent log configurations may be required per source.
 
-Agent đã cài cũng không tự instrument toàn bộ code. APM cần SDK/tracer hoặc cơ chế instrumentation phù hợp, context propagation và đường export.
+An installed Agent does not automatically instrument all code either. APM requires an appropriate SDK/tracer or instrumentation mechanism, context propagation, and an export path.
 
-Một provider có trace service hoặc integration traces không đồng nghĩa dữ liệu đủ sâu cho mọi request/runtime. Sampling, semantics và khả năng liên kết cần được kiểm chứng.
+A provider offering a trace service or trace integration does not guarantee data is deep enough for every request/runtime. Sampling, semantics, and correlation capability must be verified.
 
-Profiling hoặc gỡ lỗi động còn có điều kiện runtime/capability riêng. Không đánh dấu các tính năng đó đã đạt chỉ từ một VM có CPU metrics.
+Profiling or dynamic debugging has additional runtime/capability prerequisites. Do not mark those features complete just because a VM reports CPU metrics.
 
-Lập ma trận cho workload:
+Build a matrix for the workload:
 
-| Mục tiêu | Nguồn tạo | Đường gửi | Trạng thái kiểm chứng |
+| Goal | Producer | Delivery Path | Verification Status |
 |---|---|---|---|
-| Provider resource metrics | Dịch vụ cloud | Integration/stream | Chưa biết/đã kiểm chứng |
-| Guest system metrics | Agent hoặc nguồn guest khác | Pipeline tương ứng | Chưa biết/đã kiểm chứng |
-| Logs | Nguồn cụ thể | Đường logs | Chưa biết/đã kiểm chứng |
-| APM | Application instrumentation | Traces pipeline | Chưa biết/đã kiểm chứng |
-| Profiling | Runtime profiler | Đường hỗ trợ | Chưa biết/đã kiểm chứng |
+| Provider resource metrics | Cloud service | Integration/stream | Unknown/verified |
+| Guest system metrics | Agent or other guest producer | Corresponding pipeline | Unknown/verified |
+| Logs | Specific source | Log path | Unknown/verified |
+| APM | Application instrumentation | Trace pipeline | Unknown/verified |
+| Profiling | Runtime profiler | Supported path | Unknown/verified |
 
-## 16. Managed database và dịch vụ được quản lý
+## 16. Managed Databases and Managed Services
 
-Với managed database, bạn thường không có quyền cài một host Agent tùy ý vào OS provider quản lý. Cloud integration có thể cung cấp metrics nền tảng/dịch vụ được hỗ trợ.
+With a managed database, you typically cannot install an arbitrary host Agent onto the provider-managed OS. Cloud integrations can provide supported platform/service metrics.
 
-Nếu cần góc nhìn sâu hơn, một Agent hoặc thành phần thu bên ngoài có thể chạy integration kết nối tới database theo tính năng và quyền được hỗ trợ. Nơi chạy check khác server database.
+If deeper visibility is needed, an external Agent or collector can run an integration connecting to the database according to supported features and permissions. Where the check runs differs from the database server itself.
 
-Ví dụ:
-
-```text
-Cloud API: resource configuration và provider metrics.
-Database integration: số liệu query/server được database cho phép đọc.
-APM client spans: thời gian ứng dụng chờ lời gọi database.
-```
-
-Ba nguồn có ranh giới khác nhau. Client span 500 ms không tự nghĩa database dùng CPU 500 ms; có thể còn pool wait, network hoặc công việc khác tùy instrumentation.
-
-Không gắn hostname của VM chạy check như thể đó là database server. Giữ target identity và scope rõ khi tổng hợp metrics.
-
-## 17. Container và serverless
-
-Container trên VM còn có host, runtime và cgroup. Cloud API có thể cho biết tài nguyên nền tảng, nhưng cần đường container/node/managed-platform phù hợp để quan sát usage theo workload.
-
-Với serverless, không mặc định có một host do bạn quản lý để cài Agent theo cách VM. Chọn SDK, extension, forwarder, sidecar hoặc integration nền tảng theo môi trường được hỗ trợ.
-
-Các câu hỏi cần tách:
+Example:
 
 ```text
-Provider có số lần gọi, lỗi, throttling hoặc duration nào?
-Runtime instrumentation có request/dependency/context nào?
-Logs đi qua đường nào?
-Có cold start hoặc vòng đời environment cần xem không?
-Có chỗ nào dữ liệu bị sampling hoặc tổng hợp không?
+Cloud API: resource configuration and provider metrics.
+Database integration: query/server figures exposed to the database check.
+APM client spans: time the application waits on database calls.
 ```
 
-Một số nền tảng hoặc chế độ mới có mô hình compute riêng, nên luôn xác nhận khả năng host access thay vì dùng một quy tắc chung cho mọi sản phẩm có chữ serverless.
+The three sources have different boundaries. A 500 ms client span does not automatically mean the database spent 500 ms of CPU; pool wait, network, or other work may be included depending on instrumentation.
 
-Không tự tạo host giả để làm function metrics giống VM metrics. Định danh theo function/service/version/resource phù hợp với mô hình thực tế.
+Do not attach the hostname of the VM running the check as if it were the database server. Keep target identity and scope clear when aggregating metrics.
 
-## 18. Khi dùng cả cloud integration và Agent
+## 17. Containers and Serverless
 
-Một kiến trúc phối hợp thường có giá trị:
+Containers on a VM still involve a host, runtime, and cgroups. Cloud APIs can report underlying node resources, while a container/node/managed-platform path is needed to observe usage per workload.
 
-- Cloud integration cho inventory, provider tags và managed service metrics cần thiết.
-- Agent trên hosts được quản lý để có guest/system/integration dữ liệu.
-- Instrumentation ứng dụng cho APM, logs correlation và profiling khi cần.
-- Đường serverless/container đặc thù cho workload không dùng mô hình host thông thường.
+For serverless, you do not assume a user-managed host exists for VM-style Agent installation. Choose an SDK, extension, forwarder, sidecar, or platform integration according to the supported environment.
 
-Cần kiểm soát thu trùng và query trùng. Hai metric khác namespace có thể cùng phản ánh CPU một VM; không cộng chúng. Cùng một log được forward qua cloud rồi lại tail bằng Agent có thể tạo bản ghi lặp nếu không có thiết kế rõ.
-
-Cũng không nên tắt toàn bộ cloud integration chỉ vì đã có Agent: bạn có thể mất managed resource hoặc metadata cần thiết. Chọn scopes và nguồn chính theo use case, không theo khẩu hiệu một công cụ thay mọi thứ.
-
-Khi đổi đường, kiểm tra dashboards/monitors đang dùng nguồn nào và semantics có giữ nguyên không.
-
-## 19. Kiểm chứng coverage bằng một inventory nhỏ
-
-Chuẩn bị danh sách resources lab hoặc một phạm vi đã quản lý rõ:
+Questions to separate:
 
 ```text
-VM A: cloud integration, chưa có Datadog Agent.
-VM B: cloud integration và Datadog Agent.
-Managed service C: cloud integration phù hợp.
-Application trên VM B: có hoặc chưa có APM, ghi rõ.
+What invocations, errors, throttling, or duration does the provider report?
+What requests/dependencies/context does runtime instrumentation capture?
+Which path do logs take?
+Are there cold starts or environment lifecycle factors to examine?
+Where is data sampled or aggregated?
 ```
 
-Đối chiếu:
+Newer platforms or compute modes may have distinct compute models, so always confirm host access capabilities rather than applying one blanket rule to everything labeled serverless.
 
-| Bằng chứng | Cần trả lời |
+Do not fabricate fake hosts to make function metrics resemble VM metrics. Identify by function/service/version/resource fitting the actual model.
+
+## 18. When Using Both Cloud Integration and the Agent
+
+A combined architecture is often valuable:
+
+- Cloud integration for inventory, provider tags, and required managed service metrics.
+- Agent on managed hosts for guest/system/integration data.
+- Application instrumentation for APM, log correlation, and profiling when needed.
+- Dedicated serverless/container paths for workloads outside conventional host models.
+
+Control duplicate collection and duplicate querying. Two metrics in different namespaces can both reflect CPU on one VM; do not add them. The same log forwarded via cloud and tailed by the Agent can create duplicate records without clear design.
+
+Nor should you turn off the entire cloud integration just because the Agent is present: you might lose managed resources or necessary metadata. Choose scopes and primary sources by use case, not by a slogan that one tool replaces everything.
+
+When switching paths, check which dashboards/monitors use which source and whether semantics stay consistent.
+
+## 19. Verify Coverage with a Small Inventory
+
+Prepare a small lab resource list or a clearly managed scope:
+
+```text
+VM A: cloud integration, no Datadog Agent yet.
+VM B: cloud integration and Datadog Agent.
+Managed service C: appropriate cloud integration.
+Application on VM B: APM present or absent, explicitly noted.
+```
+
+Cross-check:
+
+| Evidence | Must Answer |
 |---|---|
-| Cloud inventory | Đúng account/project/subscription và region không? |
-| Provider metrics | Resource nào có dữ liệu, metric nào, timestamp nào? |
-| Agent coverage | Host nào thực sự có Agent đang gửi? |
-| Guest data | Có memory/filesystem/process theo features không? |
-| Identity | VM cloud và host Agent có liên kết đúng không? |
-| App data | Logs/traces có cấu hình riêng và tags đúng không? |
+| Cloud inventory | Right account/project/subscription and region? |
+| Provider metrics | Which resources have data, which metrics, which timestamps? |
+| Agent coverage | Which hosts actually have an Agent reporting? |
+| Guest data | Are memory/filesystem/process metrics present per enabled features? |
+| Identity | Are the cloud VM and Agent host linked properly? |
+| App data | Are logs/traces configured separately with the right tags? |
 
-Không dùng một icon hoặc dashboard có sẵn làm bằng chứng duy nhất. Kiểm tra nguồn metric cùng một resource cụ thể và thời gian dữ liệu.
+Do not rely on a single icon or out-of-the-box dashboard as sole proof. Inspect the metric source for a specific resource and its data timestamps.
 
-Một VM có cloud metrics nhưng thiếu Agent có thể đúng thiết kế ở pha đầu, nhưng phải được ghi là coverage đó, không gọi là quan sát đầy đủ guest.
+A VM with cloud metrics but no Agent may be right by design in an initial phase, yet it must be recorded as that coverage level rather than called full guest observability.
 
-## 20. Tình huống: VM có trong Datadog nhưng không có memory
+## 20. Scenario: VM Exists in Datadog but Has No Memory Metrics
 
-Đội vận hành thấy EC2 resource cùng cloud CPU nên nghĩ Agent đã được cài. Khi tìm RAM hoặc filesystem, không có metric mong muốn.
+An operations team sees an EC2 resource and cloud CPU, assuming the Agent is installed. When searching for RAM or filesystem metrics, expected metrics are missing.
 
-Hướng kiểm tra:
+Investigation steps:
 
-1. Nguồn hiện có là cloud integration hay Agent?
-2. Metric memory cần tìm có producer nào được bật không?
-3. Nếu dùng guest metrics qua cloud, namespace/permissions/filters có phù hợp không?
-4. Nếu dùng Datadog Agent, process/check có chạy và gửi đúng site không?
-5. Host/resource identity và query scope có trùng nhau không?
+1. Is the existing source cloud integration or the Agent?
+2. Is any producer enabled for the target memory metric?
+3. If using guest metrics via cloud, are namespace/permissions/filters configured properly?
+4. If using the Datadog Agent, is the process/check running and sending to the right site?
+5. Do host/resource identity and query scope match?
 
-Không mở thêm IAM toàn quyền để sửa việc chưa có producer guest. Không cài thêm một Agent thứ hai nếu Agent đã có nhưng query đang lọc sai host.
+Do not grant full admin IAM to fix a missing guest producer. Do not install a second Agent if one already exists and the query simply filters the wrong host.
 
-Kết luận cần nêu điều kiện thiếu: nguồn tạo, đường gửi, quyền hoặc query. “Cloud integration hỏng” là quá rộng nếu provider CPU vẫn hoạt động đúng phạm vi.
+The conclusion should state the missing condition: producer, delivery path, permissions, or query. “Cloud integration broken” is overly broad if provider CPU continues working within scope.
 
-## 21. Tình huống: hai biểu đồ CPU khác nhau
+## 21. Scenario: Two CPU Charts Differ
 
-Cloud CPU có đỉnh thấp và trễ hơn guest CPU. Ban đầu đội cho rằng một nguồn tính sai.
+Cloud CPU shows a lower peak and lags behind guest CPU. Initially the team suspects one source calculates incorrectly.
 
-Đối chiếu có thể cho thấy cloud metric đang ở Average một period dài, trong khi Agent thể hiện cửa sổ ngắn hơn; hai đồ thị còn dùng query rollup khác nhau.
+Comparison may show the cloud metric is an Average over a long period, whereas the Agent displays a shorter window; the two graphs also use different query rollups.
 
-Cách kiểm chứng:
+Verification steps:
 
 ```text
-Cùng resource ID/host và thời gian.
-Cùng định nghĩa hoặc ghi rõ khác biệt states.
-Cùng đơn vị và cách chuẩn hóa.
-Cùng aggregation/cửa sổ trong phạm vi nguồn cho phép.
-Đọc độ trễ provider và pipeline.
+Same resource ID/host and timeframe.
+Same definition or documented state differences.
+Same unit and normalization.
+Same aggregation/window within source limits.
+Account for provider and pipeline latency.
 ```
 
-Nếu sau đồng nhất vẫn còn khác biệt, xem metric definition và source cụ thể. Đừng đặt một hệ số cố định để làm hai đường trùng nhau trong một ảnh chụp.
+If differences persist after alignment, check specific metric definitions and sources. Do not apply a hardcoded multiplier just to make two lines overlap on one snapshot.
 
-Chọn source phù hợp cho alert latency ngắn và source phù hợp cho theo dõi provider/capacity. Hai mục tiêu có thể cần hai biểu đồ với nhãn rõ.
+Choose the suitable source for short-latency alerts and the suitable source for provider/capacity tracking. Two goals may require two clearly labeled charts.
 
-## 22. Chẩn đoán, chi phí và phép thực hành
+## 22. Troubleshooting, Cost, and Lab Exercise
 
-| Hiện tượng | Lớp cần kiểm tra |
+| Symptom | Layer to Check |
 |---|---|
-| Không thấy một region/service | Integration scopes, service selection, permissions và resource existence |
-| Có resources nhưng thiếu metric | Provider publish, metric namespace/filter và quyền monitoring |
-| Cloud data còn nhưng guest data mất | Agent lifecycle, check, egress và host identity |
-| Agent data có nhưng cloud metadata thiếu | Cloud role/credential, crawl/tag delay và resource mapping |
-| Logs không tới dù metrics có | Pipeline logs riêng, selection và quyền nguồn |
-| Tăng delay trên nhiều resources | Provider cadence/API quota, stream/polling và export health |
-| Host bị tách hoặc gộp nhầm | Resource aliases/IDs, hostname override và scope tài khoản |
-| Dữ liệu lặp sau thêm đường thu | Producer/exporter/forwarder trùng và query tổng hợp |
+| Missing a region/service | Integration scopes, service selection, permissions, and resource existence |
+| Resources appear but metrics are missing | Provider publishing, metric namespace/filters, and monitoring permissions |
+| Cloud data remains while guest data disappears | Agent lifecycle, checks, egress, and host identity |
+| Agent data exists while cloud metadata is missing | Cloud role/credential, crawl/tag delay, and resource mapping |
+| Logs do not arrive despite metrics existing | Separate log pipeline, selection, and source permissions |
+| Increased delay across many resources | Provider cadence/API quota, stream/polling, and export health |
+| Host split or mistakenly merged | Resource aliases/IDs, hostname override, and account scope |
+| Duplicate data after adding a collection path | Overlapping producers/exporters/forwarders and aggregate queries |
 
-Chi phí có thể xuất hiện ở cả provider và Datadog: API calls, streaming, egress, custom metrics hoặc dữ liệu logs/traces tùy cách dùng. Không suy giảm số Agents là tổng chi phí luôn giảm, hoặc bật streaming không có chi phí vận hành. Đối chiếu lượng dùng cùng cơ chế tính đang áp dụng; không dùng một giá cố định cho mọi tổ chức. [AWS Integration and CloudWatch FAQ](https://docs.datadoghq.com/integrations/guide/aws-integration-and-cloudwatch-faq/).
+Costs can arise at both the provider and Datadog: API calls, streaming, egress, custom metrics, or log/trace volumes depending on usage. Do not assume fewer Agents always lowers total cost, or enabling streaming has zero operational cost. Cross-check usage against active billing mechanisms; do not apply one fixed price across all organizations. [AWS Integration and CloudWatch FAQ](https://docs.datadoghq.com/integrations/guide/aws-integration-and-cloudwatch-faq/).
 
-Bài thực hành nhỏ:
+Mini lab exercise:
 
-1. Chọn một VM/resource lab và liệt kê dữ liệu có sẵn từ cloud integration.
-2. Ghi source, unit, cadence, tags và khoảng trễ quan sát được.
-3. Nếu được quản lý theo mục tiêu lab, thêm Agent qua quy trình nền tảng rồi kiểm tra guest metrics mới.
-4. Tạo một hoạt động có giới hạn để so phạm vi và aggregation, không cần đẩy tài nguyên tới cạn.
-5. Kiểm tra identity cloud/host và logs/APM nếu chúng thuộc phạm vi đã cấu hình.
-6. Ghi dữ liệu nào còn thiếu và cần producer/đường khác.
+1. Pick one lab VM/resource and list available data from the cloud integration.
+2. Record source, unit, cadence, tags, and observed delay.
+3. If managed per lab goals, add the Agent via the platform workflow and verify new guest metrics.
+4. Generate bounded activity to compare scopes and aggregations without exhausting resources.
+5. Verify cloud/host identity and logs/APM if within configured scope.
+6. Record which data is still missing and requires another producer/path.
 
-Mẫu kết quả:
+Output template:
 
 ```text
 Provider / account-project-subscription / region:
-Resource ID và host identity:
-Cloud integration method, scopes và permissions:
+Resource ID and host identity:
+Cloud integration method, scopes, and permissions:
 Provider metric/unit/period/statistic:
-Agent version/features và metric nguồn:
-Logs/APM/profiling có cấu hình riêng không:
-Độ mới và khoảng truy vấn:
-Tags cùng mapping đã xác nhận:
-Nguồn chính cho từng dashboard/alert:
-Dữ liệu trùng/thiếu và giới hạn:
-Lượng dùng cùng chi phí cần theo dõi:
+Agent version/features and source metrics:
+Are logs/APM/profiling configured separately:
+Freshness and query window:
+Verified tags and mappings:
+Primary source for each dashboard/alert:
+Duplicate/missing data and limitations:
+Usage and costs to monitor:
 ```
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-1. Một VM xuất hiện nhờ cloud integration có chứng minh Datadog Agent đã chạy không?
-2. Provider view và guest view trả lời hai nhóm câu hỏi nào?
-3. Metric memory đi qua cloud API có nhất thiết không có producer trong guest không?
-4. Polling/streaming thay đổi gì và không tự thay đổi gì về độ phân giải nguồn?
-5. Vì sao CPU spike 6 giây có thể thành Average thấp trong cửa sổ một phút?
-6. Cloud integration role có tự cho phép đọc mọi file/process trong VM không?
-7. Agent API key có thay cloud identity dùng để đọc provider metrics không?
-8. Tự động cài instrumentation qua một cloud workflow khác việc chỉ bật metric integration thế nào?
-9. Managed database và VM chạy remote check có phải cùng host identity không?
-10. Vì sao cloud integration cùng Agent không nên bị cộng CPU thành một tổng?
-11. Logs/traces/profiling có được chứng minh chỉ bằng system CPU metric không?
-12. Những bằng chứng nào giúp xác nhận cloud resource và Agent host đã liên kết đúng?
+1. Does a VM appearing via cloud integration prove the Datadog Agent is running?
+2. What two groups of questions do the provider view and guest view answer?
+3. Does a memory metric arriving via a cloud API necessarily lack an in-guest producer?
+4. What do polling/streaming change and what do they not change regarding source resolution?
+5. Why can a 6-second CPU spike appear as a low Average over a one-minute window?
+6. Does a cloud integration role automatically allow reading every file/process inside a VM?
+7. Does an Agent API key replace the cloud identity used to read provider metrics?
+8. How does automated instrumentation deployment via a cloud workflow differ from merely enabling metric integration?
+9. Do a managed database and a VM running a remote check share the same host identity?
+10. Why should cloud integration CPU and Agent CPU not be summed into one total?
+11. Are logs/traces/profiling proven merely by a system CPU metric?
+12. What evidence helps confirm a cloud resource and Agent host are linked properly?
 
-Hãy chọn nguồn theo câu hỏi, giữ rõ producer cùng đường vận chuyển và kiểm chứng identity trên từng resource. Cloud integration cung cấp bối cảnh cùng dữ liệu provider, Agent bổ sung góc nhìn guest khi môi trường hỗ trợ, còn instrumentation ứng dụng giúp giải thích hành vi bên trong request.
+Choose sources by the question, keep producers and transport paths explicit, and verify identity per resource. Cloud integration supplies context and provider data, the Agent adds guest visibility where supported, and application instrumentation explains behavior inside requests.

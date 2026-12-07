@@ -1,76 +1,76 @@
-# Triển khai Agent và APM cho workload Kubernetes
+# Deploying the Agent and APM for Kubernetes Workloads
 
-Một Pod ứng dụng ở trạng thái `Running` chưa chứng minh telemetry đang tới Datadog. Một Agent khỏe cũng chưa chứng minh ứng dụng đã được instrument. Bài thực hành này triển khai hai service mẫu, nối tracer tới Agent trên node và kiểm tra đường đi của một request qua cả hai services.
+An application Pod in `Running` state does not prove telemetry is reaching Datadog. A healthy Agent does not prove applications are instrumented either. This hands-on lab deploys two sample services, connects tracers to the node-local Agent, and traces a request path across both services.
 
-Bạn sẽ dùng Helm để cài Agent, Unix Domain Socket để chuyển traces từ ứng dụng và thư viện `dd-trace` cho ứng dụng Node.js CommonJS. Kết quả cần quan sát là metrics của workload cùng một distributed trace có các spans thuộc `checkout-api` và `inventory-api`, sau đó phân biệt được lỗi triển khai, lỗi kết nối tracer và lỗi phía intake.
+You will use Helm to install the Agent, a Unix Domain Socket (UDS) to send traces from applications, and the `dd-trace` library for a CommonJS Node.js app. The expected outcome is workload metrics alongside a distributed trace containing spans from `checkout-api` and `inventory-api`, plus the ability to distinguish deployment errors, tracer connection errors, and intake errors.
 
-Mọi tên namespace, service và dữ liệu trả về đều dành cho lab. Các tệp được nêu trong bài là tài liệu thực hành để người học tạo trong thư mục làm việc riêng. Không có API key thật trong manifests hoặc code mẫu.
+All namespace names, service names, and responses are strictly for the lab. The files described are lab artifacts for learners to create in a dedicated working directory. No real API keys appear in manifests or sample code.
 
-## 1. Kiến trúc và phạm vi bài thực hành
+## 1. Architecture and lab scope
 
 ```mermaid
 flowchart LR
-    C[curl từ máy thực hành] --> F[kubectl port-forward]
+    C[curl from workstation] --> F[kubectl port-forward]
     F --> A[Pod checkout-api]
-    A -->|HTTP nội bộ, truyền trace context| B[Service và Pod inventory-api]
-    A -->|UDS trên node của A| N1[Node Agent / Trace Agent]
-    B -->|UDS trên node của B| N2[Node Agent / Trace Agent]
-    N1 -->|Kết nối outbound| D[Datadog intake của site đã chọn]
-    N2 -->|Kết nối outbound| D
-    CA[Cluster Agent] -->|Metadata và chức năng cấp cluster| N1
+    A -->|Internal HTTP, propagating trace context| B[Service and Pod inventory-api]
+    A -->|UDS on A's node| N1[Node Agent / Trace Agent]
+    B -->|UDS on B's node| N2[Node Agent / Trace Agent]
+    N1 -->|Outbound connection| D[Datadog intake for chosen site]
+    N2 -->|Outbound connection| D
+    CA[Cluster Agent] -->|Metadata and cluster-level features| N1
     CA --> N2
 ```
 
-Hai workload có thể ở cùng node hoặc khác nodes. Mỗi ứng dụng dùng socket của Agent trên node đang chạy nó; không chia sẻ một file socket giữa các nodes qua Service DNS.
+The two workloads may land on the same node or different nodes. Each app uses the Agent socket on the node where it runs; never share a socket file across nodes via Service DNS.
 
-| Thành phần | Vai trò trong bài |
+| Component | Role in this lab |
 | --- | --- |
-| Node Agent | Thu telemetry của node/containers theo cấu hình triển khai |
-| Trace Agent | Nhận traces từ tracers rồi gửi tới backend |
-| Cluster Agent | Hỗ trợ chức năng và metadata ở phạm vi cluster |
-| Tracer trong ứng dụng | Tạo spans và truyền context qua lời gọi được instrument |
-| Kubernetes Service | Định tuyến request nghiệp vụ giữa hai workloads |
-| Datadog UI | Xem workload, service và trace trong đúng site/phạm vi |
+| Node Agent | Collects node/container telemetry per deployment config |
+| Trace Agent | Receives traces from tracers and forwards to backend |
+| Cluster Agent | Provides cluster-wide metadata and features |
+| Application tracer | Creates spans and propagates context across instrumented calls |
+| Kubernetes Service | Routes business requests between the two workloads |
+| Datadog UI | Inspects workloads, services, and traces in the right site/scope |
 
-Traces nghiệp vụ trong bài không đi qua Kubernetes API server để tới Cluster Agent. Cần phân biệt đường metadata với đường tracer → Trace Agent → intake khi điều tra.
+Business traces in this lab do not traverse the Kubernetes API server to reach the Cluster Agent. Keep metadata paths distinct from the `tracer → Trace Agent → intake` path when troubleshooting.
 
-### 1.1. Vì sao chọn Helm và instrument trong image
+### 1.1. Why Helm and image-embedded instrumentation
 
-Bài chọn một luồng để làm rõ từng cấu hình: Helm quản lý Agent, image ứng dụng chứa tracer và tự preload tracer khi khởi động. Single Step Instrumentation và Admission Controller là các lựa chọn khác cần được quản lý như một phương thức triển khai riêng.
+This lab uses one explicit path so every configuration is visible: Helm manages the Agent, the app image bundles the tracer, and startup preloads the tracer. Single Step Instrumentation (SSI) and Admission Controller are alternative options that must be managed as their own deployment method.
 
-Không bật đồng thời nhiều cách inject thư viện vào cùng workload trong lúc thực hành mà chưa hiểu cách chúng phối hợp. Ở cấu hình mẫu, phần inject được tắt để Pod sử dụng đúng tracer đã đóng gói trong image.
+Do not simultaneously enable multiple library injection methods on the same workload without understanding how they interact. In the sample configuration, injection is disabled so Pods use the exact tracer packaged inside the image.
 
-Datadog hỗ trợ UDS, TCP và Kubernetes Service cho APM, với UDS là lựa chọn được khuyến nghị trong tài liệu Kubernetes APM. [Tài liệu Kubernetes APM Trace Collection](https://docs.datadoghq.com/containers/kubernetes/apm/).
+Datadog supports UDS, TCP, and Kubernetes Service transport for APM, with UDS recommended in Kubernetes APM documentation. [Kubernetes APM Trace Collection](https://docs.datadoghq.com/containers/kubernetes/apm/).
 
-### 1.2. Điều kiện môi trường
+### 1.2. Environment prerequisites
 
-Cần cluster lab có Linux nodes, quyền triển khai Agent bằng Helm và quyền tạo workload trong namespace riêng. Nodes cần đủ tài nguyên, kéo được images và có đường outbound tới những endpoints Datadog cần cho site đang dùng.
+You need a lab cluster with Linux nodes, permissions to install the Agent via Helm, and permissions to create workloads in a dedicated namespace. Nodes need sufficient resources, image-pull access, and outbound connectivity to the required Datadog endpoints for your site.
 
-Luồng UDS thủ công trong bài dùng `hostPath` tới thư mục socket. Nếu môi trường không cho phép cách mount này, chọn phương thức được hỗ trợ cho distribution của bạn trước khi triển khai; không hạ chính sách cluster chỉ để chép nguyên mẫu. Kubernetes lưu ý `hostPath` truy cập filesystem của node và cần được quản lý phù hợp. [Tài liệu Kubernetes hostPath](https://kubernetes.io/docs/concepts/storage/volumes/#hostpath).
+The manual UDS flow uses `hostPath` to mount the socket directory. If your environment disallows `hostPath`, select a supported mechanism for your distribution before deploying; never weaken cluster policies just to copy a lab example verbatim. Kubernetes notes that `hostPath` exposes the node's filesystem and must be managed carefully. [Kubernetes hostPath Volumes](https://kubernetes.io/docs/concepts/storage/volumes/#hostpath).
 
-Cần các công cụ `kubectl`, Helm, Docker hoặc công cụ build image tương đương, npm và runtime Node.js tương thích để chuẩn bị ứng dụng. Các lệnh shell trong bài dùng cú pháp kiểu Bash; khi dùng PowerShell, thay cách xuống dòng và gán biến tương ứng.
+You need `kubectl`, Helm, Docker (or an equivalent image builder), `npm`, and a compatible Node.js runtime to prepare the app. Shell commands below use Bash syntax; in PowerShell, adjust line continuations and variable assignments accordingly.
 
-### 1.3. Ghi phiên bản trước khi bắt đầu
+### 1.3. Recording versions before starting
 
-Không lấy từ “latest” làm hồ sơ triển khai. Chọn và ghi:
+Never record `"latest"` in a deployment inventory. Choose and record:
 
 ```text
-Kubernetes version và distribution:
+Kubernetes version and distribution:
 Helm chart version:
-Node Agent / Cluster Agent image versions sau render:
-Node.js base image tag/digest và kiến trúc:
-dd-trace version đã khóa trong package-lock.json:
+Rendered Node Agent / Cluster Agent image versions:
+Node.js base image tag/digest and architecture:
+dd-trace version pinned in package-lock.json:
 Application image digest:
-Datadog site, cluster name và môi trường:
+Datadog site, cluster name, and environment:
 ```
 
-Đối chiếu Kubernetes/Agent với bảng tương thích và hướng dẫn riêng của distribution. Datadog nêu một số tính năng cần Agent/Cluster Agent tối thiểu theo Kubernetes version. [Tài liệu cài Agent trên Kubernetes](https://docs.datadoghq.com/containers/kubernetes/installation/).
+Check Kubernetes/Agent versions against compatibility matrices and distribution-specific guides. Datadog specifies minimum Agent/Cluster Agent versions for certain Kubernetes versions. [Installing the Datadog Agent on Kubernetes](https://docs.datadoghq.com/containers/kubernetes/installation/).
 
-Với ứng dụng mẫu, chọn Node.js và `dd-trace` còn được hỗ trợ cùng nhau, đúng OS/kiến trúc của image; không suy tương thích chỉ vì package cài được. [Tài liệu Node.js Compatibility Requirements](https://docs.datadoghq.com/tracing/trace_collection/compatibility/nodejs/).
+For the sample app, choose Node.js and `dd-trace` versions supported together for your OS/architecture; do not infer compatibility simply because `npm install` succeeds. [Node.js Compatibility Requirements](https://docs.datadoghq.com/tracing/trace_collection/compatibility/nodejs/).
 
-## 2. Chuẩn bị context, namespace và credential
+## 2. Preparing context, namespaces, and credentials
 
-### 2.1. Kiểm tra đúng cluster đích
+### 2.1. Verifying the target cluster
 
 ```shell
 kubectl config current-context
@@ -78,20 +78,20 @@ kubectl get nodes -o wide
 helm version
 ```
 
-Đối chiếu context với cluster lab đã chọn. Các lệnh apply/Helm phía sau đều sử dụng context hiện tại; namespace không thay thế việc chọn đúng cluster.
+Confirm the context points to your chosen lab cluster. All subsequent `kubectl` and `helm` commands operate on the active context; namespaces do not protect against targeting the wrong cluster.
 
-Bài dùng namespace `datadog-lab` cho Agent và `apm-lab` cho ứng dụng. Chỉ tạo mới khi chúng chưa tồn tại và không thuộc một hệ thống khác:
+This lab uses `datadog-lab` for the Agent and `apm-lab` for the applications. Create them only if they do not already exist and belong to no other system:
 
 ```shell
 kubectl create namespace datadog-lab
 kubectl create namespace apm-lab
 ```
 
-Nếu môi trường đã có Datadog quản lý bằng một release/Operator khác, không cài một bộ Agent thứ hai trên cùng nodes. Ánh xạ bài sang bộ hiện có cùng người quản lý hoặc dùng cluster lab tách biệt.
+If the cluster already runs Datadog via another release or Operator, do not install a second Agent set on the same nodes. Align with the cluster administrator to map onto the existing setup, or use an isolated lab cluster.
 
-### 2.2. Đưa API key tới Agent qua Secret
+### 2.2. Providing the API key via a Secret
 
-Chuẩn bị API key hợp lệ cho đúng organization/site qua cơ chế quản lý secrets của đội. Với lab, một cách tạo Secret từ file credential riêng là:
+Provision a valid API key for the right organization/site using your team's secrets workflow. In a lab, one way to create a Secret from a separate credential file is:
 
 ```shell
 kubectl create secret generic datadog-api-key \
@@ -99,19 +99,19 @@ kubectl create secret generic datadog-api-key \
   --from-file=api-key=<API_KEY_FILE>
 ```
 
-`<API_KEY_FILE>` là đường dẫn phải thay bằng file đã chuẩn bị, chứa đúng giá trị key, không có BOM hoặc newline thừa. Không đặt file đó trong repository hay thư mục chia sẻ. Không dùng `kubectl get secret -o yaml` rồi đưa output vào hồ sơ thực hành.
+Replace `<API_KEY_FILE>` with a prepared file holding only the key value without BOM or trailing newlines. Keep that file out of repositories and shared folders. Never run `kubectl get secret -o yaml` and paste the output into lab records.
 
-Secret phải ở cùng namespace với release Agent và có field `api-key`. Ứng dụng không cần API key để gửi traces tới socket Agent trong luồng này. Không copy Secret sang namespace ứng dụng chỉ vì APM chưa có dữ liệu.
+The Secret must reside in the same namespace as the Agent release and contain the `api-key` key. Applications do not need an API key to send traces to the Agent socket in this setup. Do not copy the Secret into the application namespace just because APM shows no data.
 
-### 2.3. Chọn site một cách tường minh
+### 2.3. Setting site explicitly
 
-Site là đích gửi telemetry của tổ chức, không phải tên cluster. Trong values dưới đây, `<DATADOG_SITE>` cần được thay bằng site thực tế, ví dụ giá trị phù hợp tài khoản của bạn theo tài liệu Datadog. Không giữ một site mẫu khi API key thuộc organization ở site khác.
+`site` is your organization's Datadog intake destination, not the cluster name. In the values below, replace `<DATADOG_SITE>` with your real site per Datadog documentation. Do not leave an example site when your API key belongs to an organization on another site.
 
-Giữ API key ngoài values và command-line arguments hiển thị giá trị key. Lệnh render/diff cũng cần được xử lý như dữ liệu cấu hình nội bộ khi chia sẻ kết quả.
+Keep API keys out of values files and CLI arguments where they appear in process listings. Rendered manifests and diffs should also be treated as internal configuration artifacts when sharing outputs.
 
-## 3. Cài Agent và bật receiver APM qua UDS
+## 3. Installing the Agent and enabling the APM UDS receiver
 
-### 3.1. Lấy chart và chọn version
+### 3.1. Fetching the chart and selecting a version
 
 ```shell
 helm repo add datadog https://helm.datadoghq.com
@@ -119,15 +119,15 @@ helm repo update
 helm search repo datadog/datadog --versions
 ```
 
-Chọn `<CHART_VERSION>` sau khi đối chiếu môi trường. Đọc các giá trị của đúng version đã chọn:
+Pick `<CHART_VERSION>` after checking your environment. Inspect the values schema for that exact version:
 
 ```shell
 helm show values datadog/datadog --version <CHART_VERSION>
 ```
 
-Chỉ ghi overrides cần thiết vào `agent-values.yaml`, không chép toàn bộ defaults rồi xem chúng là cấu hình cố định của mọi phiên bản.
+Put only required overrides into `agent-values.yaml`; do not copy all defaults and treat them as fixed across chart versions.
 
-### 3.2. Values cho luồng của bài
+### 3.2. Values for this lab
 
 ```yaml
 targetSystem: linux
@@ -155,13 +155,13 @@ clusterAgent:
     enabled: false
 ```
 
-Các keys này thuộc Datadog Helm chart; kiểm tra lại chúng với version đã pin. Chart dùng `apiKeyExistingSecret` để tham chiếu Secret có key `api-key`; các flags socket/port và instrumentation là những cấu hình khác nhau. [Tham chiếu Datadog Helm Chart](https://github.com/DataDog/helm-charts/blob/main/charts/datadog/README.md).
+These keys belong to the Datadog Helm chart; verify them against your pinned version. The chart uses `apiKeyExistingSecret` to reference a Secret with key `api-key`; socket/port flags and instrumentation flags control distinct settings. [Datadog Helm Chart Reference](https://github.com/DataDog/helm-charts/blob/main/charts/datadog/README.md).
 
-Bài chưa bật container logs collection hoặc profiling. `kubectl logs` vẫn dùng được để đọc stdout/stderr của Pod, nhưng đó không có nghĩa log ứng dụng đã được lưu trên Datadog.
+This lab does not enable container log collection or profiling. `kubectl logs` still works to inspect Pod stdout/stderr, but that does not mean logs are stored in Datadog.
 
-`portEnabled: false` là lựa chọn receiver của lab dùng UDS. Không đổi sang `true` để sửa lỗi permission của socket mà chưa xác định đường kết nối ứng dụng cần dùng.
+`portEnabled: false` is an intentional receiver choice for UDS. Do not flip it to `true` just to bypass a socket permission error without confirming which transport applications should use.
 
-### 3.3. Xem cấu hình render rồi cài
+### 3.3. Rendering and installing
 
 ```shell
 helm template dd-lab datadog/datadog \
@@ -170,9 +170,9 @@ helm template dd-lab datadog/datadog \
   --values agent-values.yaml
 ```
 
-Đọc workload, service accounts/RBAC, volumes, images và receiver được render theo chart đã chọn. Nếu muốn dùng Helm dry-run/diff, kiểm tra khả năng của phiên bản Helm/plugin đang có; không mặc định dry-run chứng minh mọi admission hoặc quyền lúc chạy sẽ thành công.
+Review the rendered workloads, service accounts/RBAC, volumes, images, and receivers. If using Helm dry-run/diff, verify your Helm/plugin version behavior; do not assume dry-run guarantees admission or runtime permissions will succeed.
 
-Khi cấu hình đã phù hợp cluster lab:
+Once the configuration fits the lab cluster:
 
 ```shell
 helm upgrade --install dd-lab datadog/datadog \
@@ -182,51 +182,51 @@ helm upgrade --install dd-lab datadog/datadog \
   --wait --timeout 5m
 ```
 
-Không thêm `--reuse-values` theo thói quen khi chưa biết cấu hình cũ; overrides của lần triển khai trước có thể khiến kết quả khác bản bạn vừa đọc.
+Avoid adding `--reuse-values` out of habit if you do not know prior settings; old overrides can make live state diverge from the file you just reviewed.
 
-### 3.4. Kiểm tra Agent trước khi triển khai ứng dụng
+### 3.4. Verifying the Agent before deploying applications
 
 ```shell
 helm status dd-lab --namespace datadog-lab
 kubectl get daemonset,deployment,pods -n datadog-lab -o wide
 ```
 
-Lấy tên DaemonSet và Deployment từ output thực tế, sau đó kiểm tra rollout:
+Read actual DaemonSet and Deployment names from output, then verify rollouts:
 
 ```shell
 kubectl rollout status daemonset/<AGENT_DAEMONSET> -n datadog-lab --timeout=180s
 kubectl rollout status deployment/<CLUSTER_AGENT_DEPLOYMENT> -n datadog-lab --timeout=180s
 ```
 
-Đối chiếu số Agent Pods sẵn sàng với các nodes dự kiến được giám sát. Node có taints, node selector hoặc thiếu tài nguyên có thể chưa chạy Agent dù các Pods còn lại khỏe.
+Confirm ready Agent Pods cover all nodes expected to run workloads. Nodes with taints, node selectors, or tight resources may lack an Agent Pod even while existing Pods look healthy.
 
-Chọn một Pod Agent thực tế và đúng container:
+Select an actual Agent Pod and the exact container name:
 
 ```shell
 kubectl exec -n datadog-lab <AGENT_POD> -c agent -- agent status
 kubectl logs -n datadog-lab <AGENT_POD> -c trace-agent --since=10m
 ```
 
-Tên container cần khớp chart render. Ghi trạng thái APM receiver, lỗi thu/kết nối và thời gian kiểm tra; không đưa toàn bộ output chưa rà vào nơi chia sẻ.
+Container names must match the rendered chart. Record the APM receiver status, any collection/connection errors, and the check timestamp; do not dump unreviewed full output into shared locations.
 
-Nếu Agent chưa sẵn sàng, giải quyết lớp triển khai trước. Chưa có tracer nên chưa thấy request spans ở giai đoạn này là điều bình thường.
+If the Agent isn't ready, fix deployment first. Seeing zero request spans at this stage before deploying tracers is expected.
 
-## 4. Chuẩn bị image ứng dụng có tracer
+## 4. Preparing the instrumented application image
 
-Ứng dụng demo dùng cùng một image cho hai service names. Nó cung cấp vài routes tĩnh, không xử lý thanh toán thật hoặc dữ liệu khách hàng. Mục tiêu là có một inbound HTTP span, một outbound call và một inbound span ở service đích.
+The demo app uses one image for both service names. It exposes a few static routes with no real payment or customer data. The goal is one inbound HTTP span, one outbound call, and one inbound span on the target service.
 
-### 4.1. Tạo package và khóa tracer version
+### 4.1. Creating package and pinning tracer version
 
-Trong thư mục ứng dụng lab, chạy:
+In the lab app directory, run:
 
 ```shell
 npm init -y
 npm install --save-exact dd-trace@<TRACER_VERSION>
 ```
 
-Thay `<TRACER_VERSION>` bằng version đã chọn theo bảng tương thích. Giữ `package.json` và `package-lock.json` cùng source để lần build sau dùng cùng dependency graph. Không cài tracer bằng một lệnh khởi động container mỗi lần Pod chạy.
+Replace `<TRACER_VERSION>` with the version chosen from the compatibility matrix. Keep `package.json` and `package-lock.json` with source so future builds share the same dependency graph. Never install the tracer via a container startup command on every Pod boot.
 
-Node.js tracer cần được khởi tạo trước những modules cần instrument. Cách preload CommonJS bằng `node --require dd-trace/init ...` được Datadog mô tả trong hướng dẫn Node.js. ESM/bundled applications có yêu cầu khác, không dùng nguyên lệnh CommonJS để suy cho mọi ứng dụng. [Tài liệu Tracing Node.js Applications](https://docs.datadoghq.com/tracing/trace_collection/dd_libraries/nodejs/).
+The Node.js tracer must initialize before modules it instruments. CommonJS preloading via `node --require dd-trace/init ...` is documented in Datadog's Node.js guide. ESM and bundled apps have different requirements; do not apply the CommonJS flag blindly to every app. [Tracing Node.js Applications](https://docs.datadoghq.com/tracing/trace_collection/dd_libraries/nodejs/).
 
 ### 4.2. Source `app.cjs`
 
@@ -296,11 +296,11 @@ server.listen(3000, '0.0.0.0', () => {
 process.on('SIGTERM', () => server.close());
 ```
 
-`/checkout-slow` gọi `/inventory-slow`; delay cố định 400 ms ở service đích tạo một khác biệt dễ quan sát. `/checkout-error` nhận HTTP 500 từ inventory rồi trả cùng status ra phía gọi. Lỗi kết nối downstream được trả 502, giúp phân biệt với lỗi demo 500.
+`/checkout-slow` calls `/inventory-slow`; a fixed 400 ms delay on the target service makes an easily observable difference. `/checkout-error` receives HTTP 500 from inventory and returns the same status to the caller. Downstream connection failures return 502, distinguishing them from the demo 500 error.
 
-Code có logging tối thiểu ra stdout để đối chiếu request. Nó không tự cấu hình thu logs lên Datadog hoặc chứng minh correlation bằng trace ID. Không gửi payload hay thêm định danh người dùng vào span tags trong bài này.
+The code includes minimal stdout logging for request reconciliation. It does not configure Datadog log collection or demonstrate trace ID log correlation. Do not add user payloads or identifiers to span tags in this lab.
 
-### 4.3. Dockerfile và image
+### 4.3. Dockerfile and image
 
 ```dockerfile
 ARG NODE_IMAGE
@@ -316,9 +316,9 @@ EXPOSE 3000
 CMD ["node", "--require", "dd-trace/init", "app.cjs"]
 ```
 
-`NODE_IMAGE` phải là image Node.js tương thích đã chọn, có user `node` và npm như Dockerfile yêu cầu. Chọn image Linux đúng kiến trúc nodes; dùng tag/digest rõ ràng trong hồ sơ build. Nếu base image khác không có user đó, điều chỉnh Dockerfile và security context theo image thực tế thay vì chạy ứng dụng bằng root cho nhanh.
+`NODE_IMAGE` must be a chosen compatible Node.js image containing the `node` user and `npm` as expected by the Dockerfile. Choose a Linux image matching node architectures; record an explicit tag/digest in your build log. If another base image lacks user `node`, adapt the Dockerfile and security context to your image rather than running as root for convenience.
 
-Build và push theo registry của môi trường lab:
+Build and push to your lab registry:
 
 ```shell
 docker build \
@@ -327,25 +327,25 @@ docker build \
 docker push <REGISTRY>/apm-k8s-lab:v1
 ```
 
-Các placeholder phải được thay trước khi chạy. Nodes cần có quyền pull image; cấu hình image pull credentials bằng cơ chế của cluster nếu registry yêu cầu. Ghi digest sau push và dùng nó thay tag khi muốn cố định chính xác artifact triển khai.
+Replace placeholders before running. Nodes must be able to pull the image; configure image pull secrets if required by your registry. Record the pushed digest and use it instead of a mutable tag when you want an immutable artifact reference.
 
-Không đặt Datadog API key vào Dockerfile, build args hoặc image. Tracer trong ứng dụng chỉ cần địa chỉ receiver và các tags ở phần tiếp theo.
+Never embed Datadog API keys into Dockerfiles, build args, or images. The application tracer only needs the receiver endpoint and the tags configured next.
 
-## 5. Deploy hai workload và mount socket
+## 5. Deploying both workloads and mounting the socket
 
-### 5.1. Ba tags thống nhất ở workload, Pod và tracer
+### 5.1. Consistent tags across workload, Pod, and tracer
 
-Đặt labels `tags.datadoghq.com/env`, `service`, `version` trên Deployment và Pod template. Với tracer, lấy `DD_ENV`, `DD_SERVICE`, `DD_VERSION` từ Pod labels qua Downward API.
+Place `tags.datadoghq.com/env`, `service`, and `version` labels on both the Deployment and Pod template. For the tracer, inject `DD_ENV`, `DD_SERVICE`, and `DD_VERSION` from Pod labels via the Downward API.
 
-Datadog dùng ba tags này cho Unified Service Tagging và hướng dẫn cấu hình ở cả workload/Pod cùng các environment variables của tracer. [Tài liệu Unified Service Tagging](https://docs.datadoghq.com/getting_started/tagging/unified_service_tagging/).
+Datadog uses these three tags for Unified Service Tagging and recommends setting them on workloads/Pods as well as tracer environment variables. [Unified Service Tagging](https://docs.datadoghq.com/getting_started/tagging/unified_service_tagging/).
 
-Downward API cho phép đưa một số thông tin Pod vào environment variables, tránh phải viết lại cùng giá trị ở nhiều vị trí. [Tài liệu Kubernetes về Pod environment variables](https://kubernetes.io/docs/tasks/inject-data-application/environment-variable-expose-pod-information/).
+The Downward API exposes Pod metadata as environment variables, avoiding duplicate values across multiple places. [Kubernetes Pod Environment Variables](https://kubernetes.io/docs/tasks/inject-data-application/environment-variable-expose-pod-information/).
 
-Không đặt `service` bằng Pod name. Pod name thay đổi theo rollout/replica; service name cần ổn định để so sánh phiên bản và xem dependency.
+Never set `service` to the Pod name. Pod names change across rollouts and replicas; `service` must remain stable for version comparisons and dependency mapping.
 
 ### 5.2. Manifest `workload.yaml`
 
-Thay `<APP_IMAGE>` ở cả hai Deployment bằng cùng image đã build, tốt nhất theo digest. Mọi resources dưới đây được apply vào namespace `apm-lab` ở bước sau.
+Replace `<APP_IMAGE>` in both Deployments with the built image, preferably by digest. All resources below will be applied to namespace `apm-lab` in the next step.
 
 ```yaml
 apiVersion: apps/v1
@@ -523,25 +523,25 @@ spec:
       targetPort: http
 ```
 
-Resources ở đây là điểm bắt đầu cho ứng dụng demo, cần quan sát thực tế trong lab. Chúng không mô tả sizing của Agent hoặc workload sản xuất.
+These resource settings are a baseline for the demo app and should be observed in your lab. They do not represent Agent or production workload sizing.
 
-### 5.3. Quan hệ của hostPath và socket URL
+### 5.3. Relationship between hostPath and socket URL
 
-Có ba nơi phải khớp:
+Three places must align:
 
-| Vị trí | Giá trị của bài |
+| Location | Value in this lab |
 | --- | --- |
 | Agent host socket directory | `/var/run/datadog` |
-| Mount trong application container | `/var/run/datadog` |
-| URL tracer kết nối | `unix:///var/run/datadog/apm.socket` |
+| Mount inside application container | `/var/run/datadog` |
+| Tracer connection URL | `unix:///var/run/datadog/apm.socket` |
 
-Với Helm, Agent tạo socket trong thư mục host được cấu hình; ứng dụng mount thư mục đó và dùng `DD_TRACE_AGENT_URL` để trỏ tới socket. [Hướng dẫn cấu hình application Pod qua UDS](https://docs.datadoghq.com/containers/kubernetes/apm/#configure-your-application-pods-to-submit-traces-to-datadog-agent).
+With Helm, the Agent creates the socket inside the configured host directory; the app mounts that directory and uses `DD_TRACE_AGENT_URL` to point to the socket. [Configure Application Pods via UDS](https://docs.datadoghq.com/containers/kubernetes/apm/#configure-your-application-pods-to-submit-traces-to-datadog-agent).
 
-`type: Directory` yêu cầu thư mục host đã tồn tại, giúp phát hiện node chưa được chuẩn bị. Một thư mục rỗng do thao tác khác tạo ra cũng chưa chứng minh socket Agent đang lắng nghe. Kiểm tra file và process thực tế nếu có lỗi.
+`type: Directory` requires the host directory to exist already, catching unready nodes. Even an empty directory created manually does not prove the Agent socket is listening. Inspect the actual file and process if errors occur.
 
-Không dùng `localhost:8126` làm địa chỉ Node Agent trong Pod ứng dụng này: localhost là network namespace của Pod ứng dụng, trong khi bài không triển khai Trace Agent sidecar ở đó.
+Do not use `localhost:8126` as the Node Agent address inside this application Pod: `localhost` refers to the app Pod's network namespace, whereas this lab does not deploy a Trace Agent sidecar inside the Pod.
 
-### 5.4. Apply và kiểm tra cả hai rollout
+### 5.4. Applying and verifying both rollouts
 
 ```shell
 kubectl apply --dry-run=server -n apm-lab -f workload.yaml
@@ -551,25 +551,25 @@ kubectl rollout status deployment/inventory-api -n apm-lab --timeout=180s
 kubectl get pods,services -n apm-lab -o wide
 ```
 
-Nếu dry-run bị policy từ chối, đọc resource và lý do cụ thể. Nếu rollout timeout, xem events và container state thay vì chạy apply lặp lại không thay đổi gì.
+If dry-run is rejected by policy, inspect the exact resource and reason. If rollout times out, inspect events and container states instead of blindly re-running `apply`.
 
-Sau rollout, ghi node của từng application Pod. Đối chiếu Agent Pod trên từng node đó; việc Agent có mặt ở một node khác không cung cấp socket cho workload hiện tại.
+After rollout, record which node each app Pod runs on. Check the Agent Pod on each of those nodes; an Agent running on another node does not provide a socket to a Pod on a node without an Agent.
 
-Readiness `/healthz` chỉ cho biết tiến trình ứng dụng đang trả được phản hồi đó. Nó không kiểm tra tracer đã gửi được hoặc intake đã nhận traces; các bước xác minh APM phía sau vẫn cần làm.
+Readiness `/healthz` only reports that the app process answers that route. It does not check whether the tracer can send or whether intake received traces; the APM checks below are still required.
 
-## 6. Tạo traffic có giới hạn và biết kết quả mong đợi
+## 6. Generating bounded traffic and knowing expected outcomes
 
-### 6.1. Mở port-forward tới checkout
+### 6.1. Opening port-forward to checkout
 
-Trong một terminal riêng:
+In a separate terminal:
 
 ```shell
 kubectl port-forward -n apm-lab service/checkout-api 8080:3000
 ```
 
-Giữ terminal này chạy trong lúc thử. Port-forward chỉ đưa request từ máy thực hành vào service ứng dụng; nó không vận chuyển traces thay cho đường socket/Agent đã cấu hình.
+Keep this terminal running during testing. `port-forward` only routes requests from your machine to the app Service; it does not carry traces instead of the configured socket/Agent path.
 
-Trong terminal khác, gọi lần lượt:
+In another terminal, call each route once:
 
 ```shell
 curl --silent --show-error --max-time 5 \
@@ -585,19 +585,19 @@ curl --silent --show-error --max-time 5 \
   http://127.0.0.1:8080/checkout-error
 ```
 
-Kết quả mong đợi của code mẫu:
+Expected results from the sample code:
 
-| Route gọi từ máy thực hành | Route ở inventory | HTTP kết quả | Dấu hiệu cần xem |
+| Route called from workstation | Inventory route | Expected HTTP | What to check |
 | --- | --- | --- | --- |
-| `/checkout` | `/inventory` | 200 | Chuỗi call bình thường |
-| `/checkout-slow` | `/inventory-slow` | 200 | Có delay mô phỏng khoảng 400 ms ở inventory |
-| `/checkout-error` | `/inventory-error` | 500 | Có response lỗi demo ở downstream và upstream |
+| `/checkout` | `/inventory` | 200 | Normal call chain |
+| `/checkout-slow` | `/inventory-slow` | 200 | Simulated ~400 ms delay at inventory |
+| `/checkout-error` | `/inventory-error` | 500 | Demo error response at both downstream and upstream |
 
-Thời gian end-to-end còn có overhead mạng, lịch chạy CPU và port-forward; không cần bằng đúng 400 ms. Lỗi 502 cho biết đường call tới upstream không hoàn tất như bình thường, cần xem connectivity/response trước khi diễn giải nó thành lỗi demo 500.
+End-to-end timing also includes network, CPU scheduling, and port-forward overhead; it will not equal exactly 400 ms. HTTP 502 indicates the upstream call did not complete normally—check connectivity/responses before interpreting 502 as the demo 500 error.
 
-### 6.2. Phát một nhóm request ngắn
+### 6.2. Sending a short batch of requests
 
-Khi ba lời gọi đơn đã đúng, có thể tạo traffic lặp hữu hạn bằng Bash:
+Once the three single calls work, generate a bounded repeated batch in Bash:
 
 ```shell
 for i in $(seq 1 10); do
@@ -611,34 +611,34 @@ for i in $(seq 1 10); do
 done
 ```
 
-Đây là nhóm 30 request nghiệp vụ để quan sát, không phải benchmark hoặc stress test. Ghi thời điểm tuyệt đối và timezone của lần chạy. HTTP 500 ở route error là kết quả dự kiến; curl output giúp kiểm tra mà không cần in payload.
+This is a small 30-request batch for observation, not a benchmark or stress test. Record the absolute timestamps and timezone of the run. HTTP 500 on the error route is expected; `curl` output lets you verify responses without printing payloads.
 
-Readiness probes hoặc request thử khác có thể tạo thêm spans. Không so tổng mọi spans trong UI với 30 request rồi kết luận thu trùng. Một request qua hai services cũng tạo nhiều spans, còn sampling/retention ảnh hưởng dữ liệu trace chi tiết có thể tìm lại.
+Readiness probes or other test calls can produce additional spans. Do not compare total UI spans against 30 requests and conclude double-collection. A single cross-service request also creates multiple spans, and sampling/retention affect which detailed traces remain searchable.
 
-### 6.3. Xem stdout trong đúng khoảng
+### 6.3. Inspecting stdout over the matching window
 
 ```shell
 kubectl logs -n apm-lab deployment/checkout-api -c app --since=10m
 kubectl logs -n apm-lab deployment/inventory-api -c app --since=10m
 ```
 
-Dùng logs để đối chiếu route/status của demo và lỗi tracer nếu xuất hiện. Với nhiều replicas, kiểm tra đúng Pod thay vì cho rằng một lệnh theo Deployment luôn lấy đủ output từ mọi instance.
+Use logs to reconcile demo routes/statuses and spot tracer errors if any appear. With multiple replicas, inspect specific Pods instead of assuming a Deployment-level `logs` command retrieves output from every instance.
 
-Không đổi cả Agent lẫn tracer sang debug trên toàn cluster ngay khi trace chưa xuất hiện. Trước hết xác định request đã chạy, instance đang xem và chặng nào chưa có bằng chứng.
+Do not flip both the Agent and tracer to cluster-wide debug mode the moment a trace is missing. First confirm the request ran, which instance handled it, and which hop lacks evidence.
 
-## 7. Xác minh từ Kubernetes tới Datadog
+## 7. Verifying from Kubernetes to Datadog
 
-### 7.1. Bằng chứng của lớp triển khai
+### 7.1. Deployment-layer evidence
 
-Kiểm tra ba nhóm tách biệt:
+Check three distinct areas:
 
-| Nhóm | Bằng chứng cần có |
+| Area | Evidence needed |
 | --- | --- |
-| Agent | Pods và containers sẵn sàng trên các nodes chạy ứng dụng |
-| Ứng dụng | Hai rollout hoàn tất, Service có backend và requests trả đúng kết quả |
-| Instrumentation | Image chứa tracer, command thực tế preload đúng, env/socket URL đúng |
+| Agent | Pods and containers ready on all nodes running the applications |
+| Applications | Both rollouts complete, Services have endpoints, requests return expected outcomes |
+| Instrumentation | Image contains tracer, actual command preloads it, env/socket URL match |
 
-Có thể xem workload và events:
+Inspect workloads and events:
 
 ```shell
 kubectl get pods -n apm-lab -o wide
@@ -646,55 +646,55 @@ kubectl describe pod -n apm-lab <APPLICATION_POD>
 kubectl get events -n apm-lab --sort-by=.metadata.creationTimestamp
 ```
 
-`describe` có thể hiển thị cấu hình môi trường; rà nội dung trước khi chia sẻ. Không dùng một lệnh dump toàn bộ environment hoặc mọi Secrets để tìm lỗi kết nối.
+`describe` may show environment configuration; review output before sharing. Never dump all environment variables or Secrets just to debug a connection error.
 
-### 7.2. Kiểm tra cấu hình tracer được container nhận
+### 7.2. Checking tracer settings received by the container
 
-Chọn Pod cụ thể khi có nhiều replicas. Ví dụ lệnh Node chỉ in các trường đã biết của bài:
+Select a specific Pod if multiple replicas exist. Example Node one-liner printing only known lab fields:
 
 ```shell
 kubectl exec -n apm-lab <APPLICATION_POD> -c app -- node -e \
   'console.log({env:process.env.DD_ENV,service:process.env.DD_SERVICE,version:process.env.DD_VERSION,agentUrl:process.env.DD_TRACE_AGENT_URL})'
 ```
 
-Mong đợi `lab`, đúng service name của Pod, version `v1` và URL UDS đã cấu hình. Environment đúng chưa chứng minh tracer đã nạp: cần đối chiếu command của container và startup/connection logs.
+Expect `lab`, the Pod's service name, version `v1`, and the configured UDS URL. Matching env vars do not prove the tracer loaded: verify the container command and startup/connection logs.
 
-Kiểm tra loại file socket bằng runtime sẵn trong image:
+Check the socket file type using the runtime inside the image:
 
 ```shell
 kubectl exec -n apm-lab <APPLICATION_POD> -c app -- node -e \
   'const fs=require("node:fs");const s=fs.statSync("/var/run/datadog/apm.socket");console.log({isSocket:s.isSocket(),mode:(s.mode&0o777).toString(8),uid:s.uid,gid:s.gid})'
 ```
 
-`isSocket: true` xác nhận loại file nhìn thấy từ container tại thời điểm đó. Nó chưa tự chứng minh process receiver đang đọc được traces hoặc UID ứng dụng có quyền kết nối. Lỗi thực tế của tracer và trạng thái Trace Agent vẫn cần được đọc cùng nhau.
+`isSocket: true` confirms the file type visible from the container at that moment. It does not prove the receiver process is reading traces or that the app UID has permission to connect. Tracer errors and Trace Agent status still need to be checked together.
 
-Nếu file không tồn tại, đối chiếu node của ứng dụng, Agent trên node, hostPath/mount path và socket path. Nếu permission denied, đối chiếu UID/GID/mode cùng cơ chế security của môi trường; không sửa quyền rộng trên toàn `/var/run`.
+If the file does not exist, check the app's node, Agent on that node, hostPath/mount path, and socket path. If permission is denied, check UID/GID/mode and your security policies; never loosen permissions broadly across all of `/var/run`.
 
-### 7.3. Kiểm tra Agent có nhận rồi có gửi được không
+### 7.3. Checking whether the Agent receives and forwards
 
-Xem `agent status` và logs của `trace-agent` trên đúng node vừa xử lý workload. Phân biệt:
+Inspect `agent status` and `trace-agent` logs on the exact node that handled the workload. Distinguish:
 
-1. Receiver chưa hoạt động hoặc không nhận được gì từ ứng dụng.
-2. Receiver đã nhận nhưng có lỗi xử lý/giới hạn dữ liệu.
-3. Agent có dữ liệu cần gửi nhưng gặp lỗi outbound, xác thực hoặc site.
+1. Receiver is not running or receives nothing from the app.
+2. Receiver receives traces but encounters processing or limit errors.
+3. Agent has data to send but hits outbound, authentication, or site errors.
 
-Các messages/counters cụ thể có thể thay đổi theo Agent version. Ghi tên, giá trị và thời điểm thực tế trong hồ sơ thay vì dựa vào một dòng status được chép từ môi trường khác.
+Exact messages and counters can change across Agent versions. Record actual metric names, values, and timestamps in your notes instead of copying a status line from another environment.
 
-Datadog hướng dẫn tìm lỗi SDK–Agent trong tracer startup/debug logs của ứng dụng. [Tài liệu APM Connection Errors](https://docs.datadoghq.com/tracing/troubleshooting/connection_errors/).
+Datadog documents checking SDK–Agent errors in the application's tracer startup/debug logs. [APM Connection Errors](https://docs.datadoghq.com/tracing/troubleshooting/connection_errors/).
 
-Một health endpoint hoặc một lần đọc socket thành công không thay cho việc quan sát traces của request thật đi tới nơi cần đến.
+A passing health endpoint or successful socket `stat` does not replace observing traces from real requests reaching their destination.
 
-### 7.4. Xem workload và service trên Datadog
+### 7.4. Inspecting workloads and services in Datadog
 
-Mở đúng site của organization. Chọn khoảng thời gian có nhóm request vừa chạy, `env:lab`, cluster `apm-k8s-lab` và namespace `apm-lab` ở các trang hỗ trợ những filters tương ứng.
+Open your organization's exact site. Filter to the test batch window, `env:lab`, cluster `apm-k8s-lab`, and namespace `apm-lab` on pages supporting those filters.
 
-Ở phần containers/Kubernetes, tìm workload và node của nó. Đối chiếu labels/tags, tình trạng container và số liệu tài nguyên có sẵn. Sự có mặt của metrics là bằng chứng của đường thu tương ứng, không phải một kiểm tra thay thế APM.
+In Containers/Kubernetes views, find the workloads and their nodes. Verify labels/tags, container status, and available resource metrics. Presence of metrics proves the metrics pipeline works—not APM.
 
-Trong APM, tìm `checkout-api` và `inventory-api`, kiểm tra môi trường và version. Nếu một service bị đặt tên theo image hoặc giá trị mặc định, kiểm tra tags/env thực tế trước khi tạo dashboard xoay quanh tên sai đó.
+In APM, find `checkout-api` and `inventory-api`, checking `env` and `version`. If a service was named after an image or default fallback, inspect actual tags/env before building dashboards around the wrong name.
 
-### 7.5. Mở một distributed trace đại diện
+### 7.5. Opening a representative distributed trace
 
-Bắt đầu từ service và khoảng request kiểm thử, rồi mở trace phù hợp. Cần thấy quan hệ gọi tương ứng:
+Start from the service and test window, then open an appropriate trace. Expect the call structure:
 
 ```text
 checkout-api inbound request
@@ -702,60 +702,60 @@ checkout-api inbound request
        └─ inventory-api inbound request
 ```
 
-Tên operation/resource chính xác phụ thuộc tracer, plugin và phiên bản. Mục tiêu là cùng một trace có các spans đúng services, quan hệ parent/child hợp lý và HTTP status phù hợp, không phải ép UI giống hệt một ảnh minh họa.
+Exact operation and resource names depend on the tracer, plugin, and version. The goal is one trace containing spans for both services, a sensible parent/child relationship, and matching HTTP statuses—not forcing the UI to match a screenshot word-for-word.
 
-Với route slow, xem đoạn chờ nằm ở lời gọi inventory và span server phía inventory. Với route error, đối chiếu HTTP 500 và cách spans được đánh dấu lỗi theo cấu hình tracer. Nếu việc gắn error khác kỳ vọng, kiểm tra quy tắc instrumentation trước khi kết luận lỗi đã biến mất.
+For the slow route, check the wait sitting on the inventory call and inventory server span. For the error route, check HTTP 500 and how spans are marked as errors per tracer configuration. If error tagging differs from expectations, inspect instrumentation rules before assuming the error disappeared.
 
-Không cộng duration của mọi spans lồng nhau để tính tổng latency: các intervals có thể bao chứa hoặc chồng nhau. Dùng timeline và phạm vi span để xem phần thời gian nào đang cần giải thích.
+Do not sum durations of nested spans to compute total latency: intervals can overlap or nest inside parents. Use the timeline and span boundaries to see which span explains the time.
 
-Nếu chỉ có hai traces riêng rẽ, kiểm tra HTTP client/server instrumentation, propagation headers và khả năng proxy/gateway làm thay đổi headers trên đường đi. Chỉ nhìn thấy tên cả hai services chưa chứng minh trace context đã nối thành công.
+If you see two separate traces instead of one, check HTTP client/server instrumentation, propagation headers, and any proxy/gateway altering headers along the path. Seeing both service names appear in APM does not prove trace context connected them.
 
-## 8. Khắc phục theo chặng, tránh đổi nhiều thứ cùng lúc
+## 8. Troubleshooting stage by stage without changing multiple things at once
 
-| Triệu chứng | Kiểm tra đầu tiên | Hướng xử lý theo bằng chứng |
+| Symptom | First check | Evidence-based remediation |
 | --- | --- | --- |
-| Agent Pod Pending | Events, resources, taints/node selection | Điều chỉnh phạm vi/sizing phù hợp nodes được giám sát |
-| Ứng dụng ImagePullBackOff | Tên image/digest, registry, quyền pull | Sửa artifact hoặc quyền kéo image của cluster |
-| Pod lỗi mount | Host directory và node có Agent | Đối chiếu thứ tự triển khai và đường mount |
-| App chạy, socket ENOENT | URL, mount, node, socket thực tế | Sửa chỗ không khớp; xác nhận Agent tạo socket |
-| Socket permission denied | UID/GID/mode, security policy | Cấp quyền kết nối theo cách được môi trường hỗ trợ |
-| App không thấy tracer | Dependency trong image và command | Build lại đúng artifact/preload rồi rollout |
-| Có metrics, không có traces | Tracer → socket → Trace Agent | Kiểm tra riêng pipeline APM |
-| Agent nhận nhưng UI chưa thấy | Site, API key, outbound và timeframe/filter | Giữ bằng chứng lỗi gửi và sửa đúng chặng |
-| Có checkout, thiếu inventory | Traffic downstream, tracer của inventory và context | Xác minh call thật và cả hai phía instrument |
-| CPU/OOM tăng sau thêm tracer | Requests/limits, restarts và mức tải | Đo overhead, điều chỉnh trong lab có đối chiếu |
+| Agent Pod Pending | Events, resources, taints/node selection | Adjust scope/sizing to match monitored nodes |
+| App ImagePullBackOff | Image/digest name, registry, pull credentials | Fix artifact reference or cluster pull permissions |
+| Pod mount error | Host directory and Agent presence on node | Check deployment order and mount paths |
+| App running, socket `ENOENT` | URL, mount, node, actual socket path | Fix mismatch; confirm Agent created the socket |
+| Socket permission denied | UID/GID/mode, security policies | Grant connect access via environment-supported method |
+| App missing tracer | Dependency in image and startup command | Rebuild with right artifact/preload and redeploy |
+| Metrics present, traces missing | `tracer → socket → Trace Agent` | Troubleshoot APM pipeline separately |
+| Agent receives, UI missing data | Site, API key, outbound connectivity, timeframe/filters | Capture submission error evidence and fix that hop |
+| Checkout present, inventory missing | Downstream traffic, inventory tracer, context headers | Verify actual calls and instrumentation on both sides |
+| CPU/OOM spikes after adding tracer | Requests/limits, restarts, load level | Measure overhead; adjust in lab with baseline comparison |
 
-### 8.1. ENOENT khác với ECONNREFUSED hoặc timeout
+### 8.1. ENOENT differs from ECONNREFUSED or timeout
 
-Một path không tồn tại thường hướng tới mount/socket setup. Một file còn hiện diện nhưng receiver không hoạt động là tình huống khác. Lỗi network ở chặng ứng dụng → inventory cũng khác lỗi tracer → Agent; code demo trả 502 không nói được chặng telemetry đang lỗi hay không.
+A missing path usually points to mount/socket setup. An existing socket file where the receiver isn't listening is a different failure. A network failure on `app → inventory` also differs from `tracer → Agent`; demo HTTP 502 responses tell you nothing about whether telemetry is broken.
 
-Ghi nguyên loại lỗi đã rà nội dung, timestamp và process phát nó. Sửa một giả thuyết rồi tạo lại một nhóm request ngắn để xem bằng chứng thay đổi.
+Record the exact sanitized error message, timestamp, and emitting process. Fix one hypothesis, then run a short request batch to verify the evidence changes.
 
-### 8.2. Đừng dùng `localhost` hoặc mở port để thử ngẫu nhiên
+### 8.2. Do not use `localhost` or open ports at random
 
-Bài cấu hình UDS, nên tracer cần URL `unix://...` đúng mount. Một biến `DD_AGENT_HOST` được thêm tùy ý không sửa được URL UDS sai nếu `DD_TRACE_AGENT_URL` vẫn có hiệu lực.
+This lab configures UDS, so the tracer needs a `unix://...` URL matching the mount. Adding an arbitrary `DD_AGENT_HOST` variable will not fix a broken UDS URL while `DD_TRACE_AGENT_URL` remains set.
 
-Trong cấu hình Node.js, `DD_TRACE_AGENT_URL` ghi đè host/port khi được đặt. [Tài liệu cấu hình Node.js SDK](https://docs.datadoghq.com/tracing/trace_collection/library_config/nodejs/).
+In Node.js configuration, `DD_TRACE_AGENT_URL` overrides host/port when set. [Node.js SDK Configuration](https://docs.datadoghq.com/tracing/trace_collection/library_config/nodejs/).
 
-Nếu chọn TCP thay UDS, cần thiết kế lại cả receiver và Pod configuration theo hướng dẫn của môi trường: địa chỉ Agent/node, port và đường mạng phải khớp. Đó là một phương thức kết nối khác, không phải thêm vài biến song song rồi chờ tracer tự chọn đúng.
+If choosing TCP instead of UDS, redesign both the receiver and Pod configuration per environment guidance: Agent/node address, port, and network path must align. That is a different transport design, not adding several env vars side-by-side hoping the tracer picks the right one.
 
-### 8.3. Cluster dùng hạn chế riêng
+### 8.3. Clusters with special restrictions
 
-GKE Autopilot, Fargate, Windows nodes, OpenShift hoặc môi trường dùng chính sách chặt có mô hình quyền/mount khác. Quay về hướng dẫn distribution và phương thức thu được hỗ trợ; bài Linux hostPath không chứng minh khả năng triển khai nguyên trạng trên các môi trường đó.
+GKE Autopilot, Fargate, Windows nodes, OpenShift, or strict security policies have different permission and mount models. Follow distribution-specific guides and supported collection modes; a Linux `hostPath` lab does not prove verbatim portability to those platforms.
 
-Nếu cần dùng Admission Controller/SSI, kiểm tra điều kiện, namespace mục tiêu, thư viện được inject và Pod đã được tạo lại hay chưa. Không giữ tracer cài tay trong image rồi mặc định việc inject bổ sung sẽ có hành vi giống bài này.
+If using Admission Controller / SSI, verify prerequisites, target namespaces, injected libraries, and whether Pods were recreated. Do not leave a manually installed tracer inside the image and assume extra injection will behave identically to this lab.
 
-### 8.4. Debug có cửa sổ và kết thúc rõ
+### 8.4. Time-boxed debug mode with explicit cleanup
 
-Khi cần debug, chỉ chọn service/instance liên quan, ghi mốc bắt đầu và cách trả cấu hình trước đó. Logs có thể chứa cấu hình, địa chỉ và nội dung cần rà; chỉ chia sẻ phần phục vụ câu hỏi hỗ trợ.
+When debug logs are needed, enable them only on the relevant service/instance, recording start time and how to restore prior settings. Logs may include config, addresses, and sensitive details; share only what is needed for troubleshooting.
 
-Sau khi thu đủ bằng chứng, tắt debug và kiểm tra lại workload. Không để mức thu cao vô thời hạn chỉ vì lab đã chạy được.
+Once sufficient evidence is gathered, turn off debug mode and re-verify the workload. Never leave verbose collection running indefinitely just because the lab worked.
 
-## 9. Thử rollout và thay đổi node một cách có kiểm soát
+## 9. Controlled rollout and node-placement tests
 
-### 9.1. Xác minh lại sau khi thay Pod
+### 9.1. Re-verifying after Pod changes
 
-Có thể scale checkout trong lab khi đủ tài nguyên:
+You can scale checkout in the lab if resources allow:
 
 ```shell
 kubectl scale deployment/checkout-api -n apm-lab --replicas=2
@@ -763,85 +763,85 @@ kubectl rollout status deployment/checkout-api -n apm-lab --timeout=180s
 kubectl get pods -n apm-lab -o wide
 ```
 
-Hai replicas không bảo đảm nằm ở hai nodes; kiểm tra placement thực tế. Không drain node dùng chung chỉ để hoàn thành bài. Nếu muốn kiểm tra đa node, lập kế hoạch placement trên cluster lab và xác minh Agent trên từng node được dùng.
+Two replicas are not guaranteed to land on two different nodes; inspect actual placement. Never drain shared nodes just to complete an exercise. To test multi-node behavior, plan placement on a lab cluster and verify the Agent on every used node.
 
-Port-forward qua Service có thể gắn vào một Pod được chọn trong phiên hiện tại. Vì vậy, một nhóm curls qua port-forward chưa chứng minh mọi replica đã nhận traffic. Để xác minh từng replica, chọn Pod cụ thể cho phiên port-forward riêng hoặc dùng cách tạo traffic nội bộ đã được chuẩn bị cho lab.
+`port-forward` to a Service pins to one Pod selected for that session. Thus, a batch of curls through `port-forward` does not prove every replica received traffic. To test each replica, target specific Pods with separate `port-forward` sessions or use an internal lab traffic driver.
 
-Mỗi instance được kiểm tra cần cho thấy tags đúng, thấy socket của node của nó và có bằng chứng gửi traces. Nếu chỉ instance ở một node thất bại, tập trung cấu hình/Agent/security của node đó trước.
+Each tested instance must show accurate tags, see its node's socket, and show trace submission evidence. If only an instance on one node fails, inspect that node's config, Agent, and security policies first.
 
-### 9.2. Phiên bản ứng dụng và rollback
+### 9.2. Application versions and rollback
 
-Khi tạo image v2, đổi image/digest cùng labels version trên workload và Pod template. Environment của tracer lấy từ labels của Pod mới; kiểm tra `DD_VERSION` sau rollout, không suy từ tên tag của image.
+When building a `v2` image, update both the image/digest and `version` labels on the Deployment and Pod template. Tracer env vars pull from the new Pod's labels; verify `DD_VERSION` after rollout rather than inferring from an image tag name.
 
-Trước thay đổi, ghi revision:
+Before making changes, check revision history:
 
 ```shell
 kubectl rollout history deployment/checkout-api -n apm-lab
 ```
 
-Nếu cần rollback lab, chọn đúng revision đã biết và kiểm tra cả application behavior lẫn telemetry sau rollback:
+If rolling back in the lab, pick a known revision and verify both app behavior and telemetry afterward:
 
 ```shell
 kubectl rollout undo deployment/checkout-api -n apm-lab --to-revision=<REVISION>
 kubectl rollout status deployment/checkout-api -n apm-lab --timeout=180s
 ```
 
-Không dùng rollback ứng dụng như cách sửa API key/site của Agent. Mỗi thay đổi thuộc một lớp quản lý và cần đối chiếu revision tương ứng.
+Never roll back the application to fix an Agent API key or site error. Each change belongs to its own management layer and revision history.
 
-## 10. Bằng chứng hoàn thành và quản lý phạm vi thu
+## 10. Completion evidence and managing collection scope
 
-### 10.1. Hồ sơ nghiệm thu của người học
+### 10.1. Learner verification record
 
-| Tiêu chí | Bằng chứng cần có |
+| Criterion | Required evidence |
 | --- | --- |
-| Đúng môi trường | Context, cluster name, namespaces và site đã xác nhận |
-| Agent sẵn sàng | Workloads Agent khỏe trên những nodes thực tế chạy ứng dụng |
-| Instrument đúng | Image/lockfile, preload, tags và URL receiver khớp |
-| Traffic đúng | 200, slow 200 và demo 500 được ghi nhận theo route |
-| Trace end-to-end | Một trace đại diện có cả checkout và inventory với quan hệ phù hợp |
-| Tagging | Env/service/version đúng ở những nguồn đã quan sát |
-| Định vị lỗi | Có thể phân biệt lỗi workload, SDK–Agent và Agent–intake |
-| Tài nguyên | Ghi restarts, OOM hoặc giới hạn nếu gặp, không bỏ qua overhead |
-| Dữ liệu/chi phí | Biết tính năng nào đã bật và không tăng mức thu ngoài mục tiêu |
+| Right environment | Context, cluster name, namespaces, and site confirmed |
+| Agent ready | Agent workloads healthy on the actual nodes running applications |
+| Proper instrumentation | Image/lockfile, preload, tags, and receiver URL match |
+| Expected traffic | 200, slow 200, and demo 500 recorded per route |
+| End-to-end trace | Representative trace shows both checkout and inventory with expected relationship |
+| Tagging | `env`/`service`/`version` accurate across observed sources |
+| Fault isolation | Can distinguish workload, SDK–Agent, and Agent–intake errors |
+| Resources | Restarts, OOMs, or limits recorded if hit; overhead not ignored |
+| Data/cost | Know which features are enabled and avoid unintended collection growth |
 
-Một mẫu ghi nhận ngắn:
+Short handoff template:
 
 ```text
 Context / cluster / site:
-Chart và image versions:
+Chart and image versions:
 Service names / env / version:
-Pods và nodes đã kiểm tra:
+Pods and nodes inspected:
 Socket path / tracer URL:
-Khoảng traffic, timezone và kết quả routes:
-Trace đại diện và điều đã xác minh:
-Metrics/workload đã quan sát:
-Lỗi gặp phải, bằng chứng và thay đổi đã thử:
-Giới hạn chưa kiểm tra:
-Các cấu hình tạm đã khôi phục:
+Traffic window, timezone, and route results:
+Representative trace and verified findings:
+Observed workload metrics:
+Issues encountered, evidence, and changes tested:
+Untested limitations:
+Temporary configs restored:
 ```
 
-Không đưa Secrets, full environment hoặc raw diagnostic chưa rà vào bản bàn giao. Một đường link tới trace/dashboard cũng cần quyền truy cập phù hợp và phạm vi đã ghi rõ.
+Never put Secrets, full environment dumps, or unreviewed raw diagnostics into handoff docs. Links to traces/dashboards also require proper access permissions and clearly stated scopes.
 
-### 10.2. Không dùng trace detail làm sổ đếm request tuyệt đối
+### 10.2. Do not treat trace detail as an absolute request ledger
 
-Sampling, retention, cửa sổ tìm kiếm và lựa chọn spans ảnh hưởng trace detail thấy trong Explorer. Dùng trace đại diện để giải thích đường call; khi cần RED tổng hợp, chọn nguồn thống kê có hợp đồng thu và phạm vi phù hợp.
+Sampling, retention, search windows, and span selection affect which trace details appear in Explorer. Use representative traces to explain call paths; for aggregate RED metrics, choose statistical sources with suitable collection and scope contracts.
 
-Đừng tăng sampling lên mọi request hoặc bật thu mọi logs để sửa một lỗi mount socket. Trước hết làm cho pipeline đúng, sau đó chọn mức thu cần thiết cho câu hỏi vận hành.
+Do not turn sampling up to 100% or enable all logs just to troubleshoot a socket mount error. Fix the pipeline first, then choose collection levels suited to your operational questions.
 
-### 10.3. Dọn lab theo đúng owner
+### 10.3. Cleaning up the lab according to ownership
 
-Dừng vòng tạo traffic và terminal port-forward. Nếu namespace `apm-lab` chỉ chứa tài nguyên của bài và bạn đã xác minh điều đó, có thể xóa đúng manifests đã apply:
+Stop the traffic loop and `port-forward` terminal. If namespace `apm-lab` contains only lab resources and you verified that fact, delete the applied manifests:
 
 ```shell
 kubectl delete -n apm-lab -f workload.yaml
 ```
 
-Chỉ gỡ release Agent khi đó là release riêng của lab, không đang phục vụ workloads khác:
+Uninstall the Agent release only if it is dedicated to this lab and not serving other workloads:
 
 ```shell
 helm uninstall dd-lab --namespace datadog-lab
 ```
 
-Kiểm tra tài nguyên còn lại và quản lý Secret, image, namespace hoặc dữ liệu lưu trên Datadog theo vòng đời lab của đội. Không xóa toàn namespace hoặc CRDs dùng chung chỉ vì Helm release đã kết thúc. Việc gỡ Agent cũng không tự xóa dữ liệu đã gửi trước đó.
+Check remaining resources and manage Secrets, images, namespaces, or Datadog-stored data per your team's lab lifecycle. Never delete shared namespaces or CRDs just because a Helm release ended. Uninstalling the Agent also does not erase previously ingested data.
 
-Một lần triển khai đạt mục tiêu khi bạn theo được một request từ ứng dụng qua receiver tới Datadog, giải thích được tags và vị trí các spans, đồng thời biết bằng chứng nào cần kiểm tra khi một chặng không hoạt động. Đó là cơ sở để mở rộng sang workloads thực tế với cấu hình và mức thu phù hợp.
+A deployment meets its goal when you can trace a request from the application through the receiver to Datadog, explain the tags and span hierarchy, and know which evidence to check when a hop fails. That is the foundation for scaling to real workloads with appropriate configurations and collection levels.

@@ -1,257 +1,257 @@
-# Thu thập metrics, events, tags và logs từ cloud
+# Collecting Metrics, Events, Tags, and Logs from the Cloud
 
-Một dịch vụ cloud có thể cung cấp biểu đồ CPU, thông báo bảo trì, nhãn môi trường và nhật ký lỗi. Những dữ liệu này cùng mô tả một hệ thống, nhưng chúng có cách phát sinh, đường vận chuyển và cách kiểm chứng khác nhau.
+A cloud service can provide CPU charts, maintenance notices, environment labels, and error logs. These signals describe the same system, yet they differ in how they are generated, transported, and verified.
 
-Trong Datadog, một cloud integration đã kết nối thành công không có nghĩa cả metrics, events, tags và logs đều đã đến đầy đủ. Chẳng hạn, bạn có thể thấy CPU của máy ảo nhưng chưa có logs ứng dụng; thấy một event lỗi integration nhưng chưa có event thay đổi tài nguyên; hoặc có metric mà chưa có tag nghiệp vụ mong đợi.
+In Datadog, a successfully connected cloud integration does not mean metrics, events, tags, and logs have all arrived completely. For instance, you might see VM CPU without application logs, see an integration error event without resource-change events, or have metrics without expected business tags.
 
-Bài học thuộc phần **Cloud và serverless** của chương trình học Datadog. Bạn sẽ thiết kế các đường thu thập, kiểm tra dữ liệu từ nguồn đến nơi sử dụng và liên kết tín hiệu để điều tra hệ thống. Trọng tâm là chất lượng dữ liệu vận hành: biết dữ liệu nào đã có, đến từ đâu, đến lúc nào và còn thiếu điều gì.
+This lesson belongs to the **Cloud and Serverless** section of the Datadog curriculum. You will design collection paths, verify data from source to destination, and correlate signals to investigate the system. The focus is operational data quality: knowing what data exists, where it comes from, when it arrives, and what is still missing.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt vai trò của metrics, events, tags và logs trong một tình huống điều tra cloud.
-- Vẽ đường đi riêng cho từng loại dữ liệu từ AWS, Azure hoặc Google Cloud vào Datadog.
-- Hiểu vì sao lấy metrics qua cloud API chưa tự tạo đường logs hoặc instrumentation cho ứng dụng.
-- Kiểm chứng metric, event, tag và log bằng bằng chứng tại nguồn.
-- Phân biệt không phát sinh dữ liệu với mất dữ liệu, dữ liệu đến chậm và truy vấn sai.
-- Giảm thu thập thừa, phát hiện đường gửi trùng và theo dõi sức khỏe của pipeline.
+- Distinguish the roles of metrics, events, tags, and logs in a cloud investigation scenario.
+- Map separate paths for each data type from AWS, Azure, or Google Cloud into Datadog.
+- Understand why collecting metrics via cloud APIs does not automatically create log paths or application instrumentation.
+- Verify metrics, events, tags, and logs using evidence at the source.
+- Distinguish non-emission of data from data loss, delayed data, and faulty queries.
+- Reduce redundant collection, detect duplicate delivery paths, and monitor pipeline health.
 
-Bạn có thể thực hành trên một cloud duy nhất. Những phần so sánh giữa ba cloud giúp nhận ra điểm chung mà không mặc định chúng có cùng kiến trúc hoặc cùng cú pháp cấu hình.
+You can practice on a single cloud. Comparisons across the three clouds highlight common patterns without assuming they share identical architectures or configuration syntax.
 
-## 2. Bốn loại dữ liệu trả lời bốn nhóm câu hỏi
+## 2. Four Data Types Answer Four Groups of Questions
 
-| Loại dữ liệu | Câu hỏi chính | Ví dụ | Điểm cần nhớ |
+| Data Type | Primary Question | Examples | Key Reminder |
 |---|---|---|---|
-| Metrics | Mức độ, xu hướng hoặc tần suất đang như thế nào? | CPU, độ dài hàng đợi, số lỗi, thời gian xử lý | Phải hiểu đơn vị, loại metric và cách tổng hợp |
-| Events | Thay đổi hoặc sự kiện đáng chú ý nào đã xảy ra? | Bảo trì, triển khai, thay đổi cấu hình, lỗi integration | Một event cần có nguồn, thời điểm và đối tượng rõ ràng |
-| Tags | Dữ liệu thuộc tài nguyên, môi trường hoặc đội nào? | Môi trường production, project, vùng, đội sở hữu | Là ngữ cảnh để lọc và nhóm; mức hỗ trợ khác nhau theo nguồn |
-| Logs | Chi tiết từng hoạt động hoặc lỗi là gì? | Thông báo exception, kết quả tác vụ, bản ghi truy cập | Cần nguồn sinh log, đường chuyển tiếp và cấu hình xử lý phù hợp |
+| Metrics | What is the level, trend, or rate? | CPU, queue depth, error count, processing duration | Understand unit, metric type, and aggregation |
+| Events | What notable change or occurrence happened? | Maintenance, deployment, config change, integration error | An event needs a clear source, timestamp, and target |
+| Tags | Which resource, environment, or team does the data belong to? | Production env, project, region, owning team | Provide filtering/grouping context; support varies by source |
+| Logs | What are the details of each operation or error? | Exception message, task result, access record | Need a log producer, forwarding path, and matching processing config |
 
-Giả sử hàng đợi thanh toán tăng liên tục:
+Suppose a payment queue grows continuously:
 
-- Metric cho biết độ dài hàng đợi tăng từ khi nào.
-- Event có thể cho biết một thay đổi triển khai vừa xảy ra.
-- Tags giúp khoanh vùng vào dịch vụ và môi trường liên quan.
-- Logs cho biết tác vụ bị từ chối vì lỗi quyền hoặc lỗi dữ liệu cụ thể.
+- Metrics show when queue depth started rising.
+- Events may show a deployment change just occurred.
+- Tags narrow the view to the relevant service and environment.
+- Logs reveal tasks rejected due to a specific permission or data error.
 
-Không loại dữ liệu nào tự chứng minh toàn bộ nguyên nhân. Chúng bổ sung bằng chứng cho nhau.
+No single data type proves the full root cause on its own. They corroborate one another.
 
-### 2.1. Một hoạt động có thể được biểu diễn bằng nhiều tín hiệu
+### 2.1. One Activity Can Be Represented by Multiple Signals
 
-Một lần thay đổi cấu hình có thể xuất hiện trong audit log và cũng được đưa vào Datadog dưới dạng event nếu đường event tương ứng được cấu hình.
+A configuration change can appear in an audit log and also be ingested into Datadog as an event if the corresponding event path is configured.
 
-Tuy nhiên, **bản ghi có nội dung về một sự kiện** và **một event trong Events Explorer** là hai cách lưu và sử dụng dữ liệu khác nhau. Chuyển audit logs vào Log Management không tự chứng minh rằng bạn sẽ tìm thấy từng bản ghi đó trong Events Explorer.
+However, **a log record describing an event** and **an event in Events Explorer** are two different ways of storing and using data. Forwarding audit logs into Log Management does not prove you will find each of those records in Events Explorer.
 
-Tương tự, metric đếm số lần triển khai không thay thế nội dung chi tiết của từng lần triển khai. Con số “3” không cho biết ai triển khai, phiên bản nào hoặc thay đổi nào xảy ra.
+Similarly, a metric counting deployments does not replace the details of each deployment. The number “3” does not tell you who deployed, which version, or what changed.
 
-## 3. Vẽ đường dữ liệu trước khi bật thu thập
+## 3. Map Data Paths Before Enabling Collection
 
-Sơ đồ dưới đây mô tả các nhóm đường đi, không phải cam kết rằng mọi cloud đều cung cấp tất cả nhánh theo cùng một cách:
+The diagram below shows categories of paths, not a guarantee that every cloud exposes every branch identically:
 
 ```mermaid
 flowchart LR
-    A[Tài nguyên và dịch vụ cloud] --> B[API giám sát của cloud]
+    A[Cloud resources and services] --> B[Cloud monitoring API]
     B --> C[Cloud integration]
-    C --> D[Metrics và metadata]
+    C --> D[Metrics and metadata]
 
-    A --> E[Nguồn thông báo hoặc thay đổi]
-    E --> F[Đường thu events phù hợp]
+    A --> E[Notification or change source]
+    E --> F[Appropriate event collection path]
     F --> G[Events Explorer]
 
-    A --> H[Nguồn logs]
-    H --> I[Router hoặc forwarder]
-    I --> J[Log intake và xử lý]
+    A --> H[Log source]
+    H --> I[Router or forwarder]
+    I --> J[Log intake and processing]
     J --> K[Log Management]
 
-    D --> L[Điều tra theo tài nguyên và thời gian]
+    D --> L[Investigation by resource and time]
     G --> L
     K --> L
 ```
 
-Với mỗi đường, ghi năm yếu tố:
+For each path, record five elements:
 
-1. **Nguồn:** dịch vụ nào tạo dữ liệu?
-2. **Quyền:** identity nào đọc hoặc chuyển dữ liệu?
-3. **Phạm vi:** account, subscription, project, vùng và loại tài nguyên nào được chọn?
-4. **Vận chuyển:** API polling, stream, topic, storage hay forwarder nào tham gia?
-5. **Đích kiểm chứng:** metric, event hoặc log sẽ được tìm ở đâu?
+1. **Source:** which service emits the data?
+2. **Permissions:** which identity reads or forwards the data?
+3. **Scope:** which account, subscription, project, region, and resource types are selected?
+4. **Transport:** which API polling, stream, topic, storage, or forwarder is involved?
+5. **Verification target:** where will the metric, event, or log be looked up?
 
-Ví dụ, một đường logs có thể tồn tại dù cloud metrics bị tắt, vì logs được chuyển bằng một forwarder độc lập. Ngược lại, metrics vẫn có thể hoạt động khi credential của đường logs bị sai.
+For instance, a log path can operate even if cloud metrics are disabled, because logs are forwarded by an independent forwarder. Conversely, metrics can keep working when the log path's credentials are wrong.
 
-Nếu không tách các đường này, bạn dễ dùng trạng thái của một thành phần để kết luận về cả hệ thống.
+Without separating these paths, it is easy to use one component's status to draw conclusions about the whole system.
 
-## 4. Chuẩn bị bảng nguồn và mục đích sử dụng
+## 4. Prepare a Source and Purpose Table
 
-Không cần thu mọi dữ liệu có sẵn. Hãy bắt đầu với câu hỏi vận hành.
+You do not need to collect all available data. Start from an operational question.
 
-Giả sử đội checkout cần xác định vì sao tác vụ xử lý thanh toán chậm. Một bảng lập kế hoạch có thể là:
+Suppose the checkout team needs to determine why payment-processing tasks are slow. A planning table could be:
 
-| Tín hiệu | Nguồn chọn ban đầu | Mục đích | Cách kiểm chứng |
+| Signal | Initial Selected Source | Purpose | Verification Method |
 |---|---|---|---|
-| Metrics | Dịch vụ hàng đợi và dịch vụ thực thi tác vụ | Phân biệt dồn hàng đợi với thiếu năng lực xử lý | Đối chiếu metric cùng tài nguyên tại cloud console |
-| Events | Thay đổi triển khai hoặc cấu hình liên quan | Đặt thay đổi lên cùng trục thời gian | Tạo hoặc chọn một thay đổi đã được ghi nhận |
-| Tags | Định danh cloud và nhãn vận hành | Giới hạn điều tra vào checkout production | So sánh tag tại nguồn và dữ liệu nhận |
-| Logs | Lỗi xử lý tác vụ của nhóm tài nguyên được chọn | Tìm thông báo và mã lỗi cụ thể | Phát log kiểm chứng có mã nhận diện |
+| Metrics | Queue service and worker execution service | Distinguish queue buildup from insufficient processing capacity | Cross-check resource metric in cloud console |
+| Events | Related deployment or configuration changes | Place changes on the same timeline | Trigger or pick a recorded change |
+| Tags | Cloud identifiers and operational labels | Scope investigation to checkout production | Compare source tags with received data |
+| Logs | Task execution errors for selected resource group | Find specific error messages and codes | Emit a verification log with marker ID |
 
-Bảng nên có thêm chủ sở hữu. Một identity đọc metrics và một forwarder logs có thể do hai đội khác nhau quản lý.
+The table should also include owners. A metric-reading identity and a log forwarder may be managed by two different teams.
 
-Trong đợt đầu, chọn một tài nguyên đang hoạt động và một tài nguyên đối chứng ngoài phạm vi. Điều này cho phép kiểm tra cả “đã lấy được phần cần lấy” và “không vô tình lấy thêm phần đã loại”.
+In phase one, pick one active resource and one out-of-scope control resource. This tests both “getting what is needed” and “not accidentally collecting what was excluded.”
 
-Không dùng tên hiển thị làm định danh duy nhất. Ghi account ID, subscription ID hoặc project ID cùng resource ID phù hợp với cloud.
+Do not use display names as unique identifiers. Record account ID, subscription ID, or project ID alongside the cloud-appropriate resource ID.
 
-## 5. Thu metrics: kiểm tra ý nghĩa trước khi so biểu đồ
+## 5. Collecting Metrics: Check Semantics Before Comparing Charts
 
-### 5.1. Metrics lấy từ cloud không đồng nghĩa metrics bên trong ứng dụng
+### 5.1. Cloud-Pulled Metrics Differ from In-App Metrics
 
-Cloud metrics phản ánh những gì dịch vụ cloud công bố. Chúng hữu ích với máy ảo, cơ sở dữ liệu được quản lý, hàng đợi, load balancer hoặc chức năng serverless.
+Cloud metrics reflect what the cloud service publishes. They are useful for VMs, managed databases, queues, load balancers, or serverless functions.
 
-Trong AWS, integration có thể lấy CloudWatch metrics mà chưa cài Agent lên EC2. Dữ liệu này khác với mức quan sát bên trong workload do Agent hoặc instrumentation cung cấp. AWS integration cũng cung cấp các loại events và thông tin gắn tag được hỗ trợ theo cấu hình. [AWS integration của Datadog](https://docs.datadoghq.com/integrations/amazon_web_services/).
+In AWS, the integration can collect CloudWatch metrics without installing the Agent on EC2. That data differs from in-workload observability provided by the Agent or instrumentation. The AWS integration also supplies supported event types and tagging details per configuration. [Datadog AWS Integration](https://docs.datadoghq.com/integrations/amazon_web_services/).
 
-Ví dụ, CPU do cloud công bố có thể cho biết tài nguyên chịu tải, nhưng không trực tiếp chỉ ra method Java nào tiêu tốn CPU. Muốn trả lời câu hỏi đó, cần tín hiệu bên trong ứng dụng phù hợp như tracing hoặc profiling.
+For example, cloud-published CPU can show a resource under load, yet cannot directly indicate which Java method consumes CPU. Answering that requires appropriate in-application signals such as tracing or profiling.
 
-Đối với serverless, không cần kỳ vọng lúc nào cũng có một host truyền thống để lọc dữ liệu. Hãy dùng định danh chức năng, dịch vụ, project, subscription hoặc resource ID mà đường thu thực sự cung cấp.
+For serverless, do not expect a traditional host to always exist for filtering data. Use the function, service, project, subscription, or resource ID identifiers the collection path actually supplies.
 
-### 5.2. Kiểm tra năm thuộc tính của một metric
+### 5.2. Verify Five Properties of a Metric
 
-| Thuộc tính | Câu hỏi kiểm tra |
+| Property | Verification Question |
 |---|---|
-| Tên và nguồn | Metric đại diện cho phép đo nào và đến từ integration nào? |
-| Đơn vị | Phần trăm, byte, giây, mili giây hay số lần? |
-| Loại metric | Gauge, count, rate hoặc loại khác được hiển thị là gì? |
-| Khoảng và thống kê | Giá trị trung bình, tổng, cực đại hay percentile trong khoảng nào? |
-| Dimensions/tags | Những tài nguyên và chiều dữ liệu nào tạo thành chuỗi này? |
+| Name and source | Which measurement does the metric represent and which integration produced it? |
+| Unit | Percent, bytes, seconds, milliseconds, or counts? |
+| Metric type | Is it displayed as gauge, count, rate, or another type? |
+| Interval and statistic | Average, sum, maximum, or percentile over what interval? |
+| Dimensions/tags | Which resources and dimensions make up this series? |
 
-Loại metric ảnh hưởng cách truy vấn và biểu diễn. Chẳng hạn, count mô tả số lần trong khoảng, còn rate mô tả tần suất theo thời gian. Không tự đổi metadata loại metric chỉ để biểu đồ trông giống cloud console; thay đổi loại có thể ảnh hưởng các truy vấn hiện có. [Metric Types](https://docs.datadoghq.com/metrics/types/).
+Metric type affects querying and visualization. For example, count describes occurrences in an interval, whereas rate describes frequency over time. Do not manually alter metric type metadata just to make a chart resemble the cloud console; changing the type can affect existing queries. [Metric Types](https://docs.datadoghq.com/metrics/types/).
 
-Ví dụ về lỗi so sánh:
+Example of a comparison mistake:
 
 ```text
 Cloud console:
-  tổng số request trong 5 phút
+  total requests in 5 minutes
 
 Datadog:
-  số request mỗi giây trong cùng giai đoạn
+  requests per second over the same period
 
-Kết luận đúng:
-  Phải đưa hai biểu diễn về cùng ý nghĩa trước khi so giá trị.
+Correct conclusion:
+  Bring both representations to the same meaning before comparing values.
 ```
 
-Với latency, không lấy trung bình các giá trị p95 của nhiều tài nguyên rồi gọi đó là p95 toàn hệ thống. Nếu nguồn chỉ cung cấp các thống kê đã tổng hợp, giới hạn đó phải được giữ trong cách diễn giải.
+For latency, do not average p95 values across multiple resources and call that the system-wide p95. If the source only emits pre-aggregated statistics, preserve that limitation in your interpretation.
 
-### 5.3. Độ trễ là thuộc tính của cả đường thu
+### 5.3. Latency Is a Property of the Entire Path
 
-Một điểm dữ liệu thường trải qua nhiều mốc:
+A data point typically passes through several milestones:
 
 ```text
-t0: hoạt động xảy ra
-t1: nhà cung cấp cloud công bố dữ liệu
-t2: integration hoặc stream lấy được dữ liệu
-t3: dữ liệu đến và có thể sử dụng trong Datadog
+t0: activity occurs
+t1: cloud provider publishes data
+t2: integration or stream collects data
+t3: data arrives and becomes usable in Datadog
 ```
 
-Theo tài liệu Datadog, crawler mặc định được mô tả khoảng 10 phút với AWS, riêng RDS khoảng 3 phút; Azure khoảng 2 phút và Google Cloud khoảng 5 phút. Đây là chu kỳ thu, không phải độ trễ đầu cuối được bảo đảm. Thời gian công bố tại nguồn và giới hạn API cũng ảnh hưởng dữ liệu nhìn thấy. [Cloud Metric Delay](https://docs.datadoghq.com/integrations/guide/cloud-metric-delay/).
+According to Datadog documentation, the default crawler is described as roughly 10 minutes for AWS (around 3 minutes for RDS), around 2 minutes for Azure, and around 5 minutes for Google Cloud. These are collection intervals, not guaranteed end-to-end latencies. Source publication times and API limits also affect visible data. [Cloud Metric Delay](https://docs.datadoghq.com/integrations/guide/cloud-metric-delay/).
 
-Khi kiểm tra, ghi cả thời gian mẫu và thời gian bạn thấy mẫu xuất hiện. Không coi một khoảng chưa có điểm mới là lỗi ngay sau khi lưu cấu hình.
+When testing, record both the sample timestamp and when you observe it appear. Do not treat a lack of new points seconds after saving configuration as a failure.
 
-Một metric chỉ phát khi có hoạt động cũng không phù hợp để xác nhận đường thu bằng việc chờ một hệ thống đang hoàn toàn nhàn rỗi.
+A metric emitted only during activity is also unsuitable for verifying a collection path by waiting on an idle system.
 
-## 6. Những đường thu cần biết trên từng cloud
+## 6. Key Collection Paths per Cloud
 
-### 6.1. AWS: polling và Metric Streams
+### 6.1. AWS: Polling and Metric Streams
 
-Có thể lấy CloudWatch metrics qua API polling hoặc sử dụng CloudWatch Metric Streams cùng Amazon Data Firehose. Stream có mục tiêu giảm độ trễ, nhưng không làm mất nhu cầu lấy tags và metadata qua API.
+CloudWatch metrics can be collected via API polling or CloudWatch Metric Streams with Amazon Data Firehose. Streaming aims to lower latency, yet it does not eliminate the need to pull tags and metadata via APIs.
 
-Trong quá trình chuyển từ polling sang streaming, Datadog tự phát hiện stream và điều chỉnh polling cho các namespace tương ứng. Có thể có khoảng chồng lấn dữ liệu; một số metrics công bố chậm vẫn cần polling. Vì vậy, giữ cấu hình integration theo hướng dẫn và kiểm tra giai đoạn chuyển đổi thay vì tự tắt mọi quyền API. [AWS CloudWatch Metric Streams với Amazon Data Firehose](https://docs.datadoghq.com/integrations/guide/aws-cloudwatch-metric-streams-with-kinesis-data-firehose/).
+During transition from polling to streaming, Datadog automatically detects the stream and adjusts polling for the corresponding namespaces. Overlap windows can occur; some slowly published metrics still rely on polling. Therefore, keep integration settings per guidance and verify the transition period rather than turning off all API permissions. [AWS CloudWatch Metric Streams with Amazon Data Firehose](https://docs.datadoghq.com/integrations/guide/aws-cloudwatch-metric-streams-with-kinesis-data-firehose/).
 
-Khi quyết định dùng stream, viết rõ:
+When deciding to use streams, explicitly document:
 
-- Account và region nào cần độ trễ thấp hơn.
-- Namespace hoặc metric nào cần đưa vào.
-- Cách nhận biết stream thực sự có dữ liệu đến đích.
-- Khoảng thời gian thay đổi có thể ảnh hưởng phép so sánh.
-- Người phụ trách Firehose và các thành phần liên quan.
+- Which accounts and regions need lower latency.
+- Which namespaces or metrics to include.
+- How to confirm the stream is actually delivering data to the destination.
+- Which transition period may affect comparisons.
+- Who owns Firehose and related components.
 
-Không chỉ nhìn trạng thái “running”. Một thành phần chạy được nhưng không chuyển dữ liệu thành công vẫn tạo khoảng trống quan sát.
+Do not look only at a “running” status. A component that is running yet failing to deliver data still creates an observability gap.
 
-### 6.2. Azure: metrics và metadata theo scope được cấp
+### 6.2. Azure: Metrics and Metadata by Granted Scope
 
-Azure integration khám phá tài nguyên trong phạm vi có quyền, lấy Azure Monitor metrics và metadata tương ứng, bao gồm các Azure tags được hỗ trợ. Metrics và cấu hình tài nguyên là những khía cạnh cần phân biệt khi kiểm tra kết quả thu thập. [Azure Advanced Configuration](https://docs.datadoghq.com/integrations/guide/azure-advanced-configuration/).
+The Azure integration discovers resources within permitted scope, collecting Azure Monitor metrics and corresponding metadata, including supported Azure tags. Metrics and resource configuration are separate aspects to distinguish when checking collection outcomes. [Azure Advanced Configuration](https://docs.datadoghq.com/integrations/guide/azure-advanced-configuration/).
 
-Dùng một subscription và tài nguyên mẫu để kiểm chứng. Nếu metric có nhưng tag nghiệp vụ thiếu, kiểm tra đường metadata trước khi kết luận metrics của cả subscription không hoạt động.
+Use a sample subscription and resource to verify. If metrics exist while business tags are missing, check the metadata path before concluding metrics for the entire subscription are broken.
 
-Ngoài ra, lỗi nghiêm trọng của Azure integration có thể tạo events trong Events Explorer, chẳng hạn khi việc xác thực hoặc gọi API bị ảnh hưởng. Đây là events về **sức khỏe integration**; không đồng nghĩa toàn bộ hoạt động trong Azure đã được xuất thành events. [Theo dõi trạng thái Azure integration](https://docs.datadoghq.com/getting_started/integrations/azure/#monitor-the-integration-status).
+In addition, critical Azure integration errors can generate events in Events Explorer, such as when authentication or API calls are impacted. These are **integration health** events; they do not mean all Azure activity has been exported as events. [Monitor the Azure Integration Status](https://docs.datadoghq.com/getting_started/integrations/azure/#monitor-the-integration-status).
 
-### 6.3. Google Cloud: Cloud Monitoring và đường logs độc lập
+### 6.3. Google Cloud: Cloud Monitoring and Independent Log Path
 
-Google Cloud integration lấy metrics từ Cloud Monitoring API. Các API cần thiết phải được bật ở từng project được quan sát, cùng với quyền của identity tại phạm vi đó. Logs sử dụng đường thu riêng. [Getting Started with Google Cloud](https://docs.datadoghq.com/getting_started/integrations/google_cloud/).
+The Google Cloud integration pulls metrics from the Cloud Monitoring API. Required APIs must be enabled on each observed project, along with identity permissions on that scope. Logs use a separate collection path. [Getting Started with Google Cloud](https://docs.datadoghq.com/getting_started/integrations/google_cloud/).
 
-Trong bài thực hành, không dùng “service account xác thực được” làm bằng chứng mọi project đã có metrics. Xác nhận thêm project đích, quyền đọc, API và một metric tại nguồn.
+In the lab, do not use “service account authenticates” as proof that every project has metrics. Also verify target projects, read permissions, APIs, and a source metric.
 
-Nếu một project đang tổng hợp metrics của nhiều project khác qua metrics scope, cần ghi rõ kiến trúc nguồn để tránh kết nối các đường cùng mang dữ liệu của một tài nguyên mà không nhận ra.
+If one project aggregates metrics from multiple projects via a metrics scope, document the source architecture to avoid unknowingly connecting overlapping paths carrying the same resource's data.
 
-## 7. Thu events: xác định rõ loại và chiều dữ liệu
+## 7. Collecting Events: Define Type and Direction Clearly
 
-### 7.1. Chọn event có giá trị điều tra
+### 7.1. Choose Events with Investigative Value
 
-Các nhóm sự kiện đáng quan tâm có thể gồm:
+Useful event groups can include:
 
-| Nhóm | Giá trị sử dụng |
+| Group | Operational Value |
 |---|---|
-| Bảo trì hoặc tình trạng dịch vụ | Giải thích tác động từ nền tảng cloud |
-| Thay đổi tài nguyên hoặc cấu hình | Đối chiếu với thời điểm hệ thống bắt đầu khác thường |
-| Triển khai ứng dụng | Liên hệ một phiên bản với thay đổi về lỗi hoặc độ trễ |
-| Lỗi của integration | Phát hiện khả năng quan sát đang bị ảnh hưởng |
+| Maintenance or service health | Explains impact from the cloud platform |
+| Resource or configuration changes | Correlates with when the system began behaving abnormally |
+| Application deployments | Relates a release to changes in errors or latency |
+| Integration errors | Detects when observability itself is impacted |
 
-Không giả định một integration hỗ trợ mọi nhóm. Kiểm tra mục events và đường thiết lập của dịch vụ đang dùng.
+Do not assume an integration supports all groups. Check the events section and setup path of the specific service in use.
 
-Trong bản khai, ghi tên nhóm cụ thể: “resource change events của nhóm tài nguyên A” rõ hơn “bật cloud events”.
+In the manifest, write concrete group names: “resource change events for resource group A” is clearer than “enable cloud events.”
 
-### 7.2. Ví dụ AWS: events vào Datadog khác thông báo đi ra AWS
+### 7.2. AWS Example: Events Into Datadog vs. Notifications Out to AWS
 
-Với AWS App Runner, tài liệu mô tả việc chuyển các sự kiện thay đổi trạng thái dịch vụ và thao tác từ EventBridge vào Datadog bằng API Destination và rule phù hợp. Đây là một đường event cần được cấu hình riêng. [AWS App Runner integration](https://docs.datadoghq.com/integrations/amazon-app-runner/).
+For AWS App Runner, documentation describes forwarding service state-change and operation events from EventBridge into Datadog using an API Destination and appropriate rule. This is an event path that must be configured separately. [AWS App Runner Integration](https://docs.datadoghq.com/integrations/amazon-app-runner/).
 
-Trong khi đó, integration có tên Amazon EventBridge cũng có chức năng gửi thông báo cảnh báo từ Datadog sang event bus trong AWS. Vì vậy, không suy luận chiều dữ liệu chỉ từ chữ “EventBridge”. [Amazon EventBridge integration](https://docs.datadoghq.com/integrations/amazon-event-bridge/).
+Meanwhile, the integration named Amazon EventBridge also supports sending alert notifications from Datadog to an AWS event bus. Therefore, never infer data direction solely from the word “EventBridge.” [Amazon EventBridge Integration](https://docs.datadoghq.com/integrations/amazon-event-bridge/).
 
-Khi đọc sơ đồ, luôn viết mũi tên:
+When reading diagrams, always draw the arrow:
 
 ```text
-Nguồn thay đổi trong AWS → Datadog Events Explorer
+Change source in AWS → Datadog Events Explorer
 
-hoặc
+or
 
 Datadog monitor notification → AWS EventBridge
 ```
 
-Hai mục đích có thể cùng tồn tại, nhưng nghiệm thu và quyền cần thiết của chúng khác nhau.
+Both directions can coexist, yet their acceptance checks and required permissions differ.
 
-### 7.3. Ví dụ Google Cloud: resource change events
+### 7.3. Google Cloud Example: Resource Change Events
 
-Google Cloud integration có đường thu thay đổi tài nguyên từ Cloud Asset Inventory feed qua Pub/Sub. Cần thiết lập feed, subscription theo hướng dẫn, quyền đọc subscription cho identity của integration và bật Resource Changes Collection. Events tương ứng có thể được kiểm tra với nguồn `google_cloud_asset_inventory`. Đây là thiết lập riêng cần kiểm chứng, không suy ra từ việc metrics đã có dữ liệu. [Google Cloud resource changes collection](https://docs.datadoghq.com/integrations/google_cloud_platform/#resource-changes-collection).
+The Google Cloud integration has a path to collect resource changes from a Cloud Asset Inventory feed via Pub/Sub. You must configure the feed and subscription per guidance, grant the integration identity read access on the subscription, and enable Resource Changes Collection. Corresponding events can be verified under source `google_cloud_asset_inventory`. This is a separate setup to verify, not implied by metrics arriving. [Google Cloud Resource Changes Collection](https://docs.datadoghq.com/integrations/google_cloud_platform/#resource-changes-collection).
 
-Với phạm vi thử nghiệm, chọn một loại tài nguyên hoặc nhóm tài nguyên đã xác định. Không cần mở feed cho mọi tài nguyên chỉ để chứng minh một event có thể đi qua đường thu.
+For test scope, select a specific resource type or group. You do not need to open a feed for every resource just to prove one event can traverse the pipeline.
 
-### 7.4. Kiểm chứng một event
+### 7.4. Verify an Event
 
-Một phép kiểm tra tốt có:
+A good check includes:
 
-1. Một thay đổi hoặc sự kiện biết trước.
-2. Định danh tài nguyên liên quan.
-3. Thời điểm xảy ra tại nguồn.
-4. Loại event và chiều dữ liệu mong đợi.
-5. Event nhận được ở Datadog cùng thông tin đối chiếu.
+1. A known change or event.
+2. Related resource identifier.
+3. Timestamp at the source.
+4. Expected event type and data direction.
+5. Event received in Datadog with matching verification details.
 
-Nếu chỉ thấy nhiều events nhưng chưa đối chiếu được một event cụ thể, bạn mới chứng minh “có dữ liệu event nào đó”, chưa chứng minh đường cần kiểm tra hoạt động đúng.
+Seeing many events without correlating one specific event only proves “some event data exists,” not that the path under test works properly.
 
-Sự kiện xảy ra gần thời điểm metric tăng là một giả thuyết nguyên nhân. Cần logs, kiểm tra cấu hình hoặc dữ liệu khác để củng cố kết luận.
+An event occurring near a metric spike is a causal hypothesis. Use logs, config checks, or other data to corroborate the conclusion.
 
-## 8. Thu tags: giữ ngữ cảnh đúng cho từng tín hiệu
+## 8. Collecting Tags: Keep Context Accurate per Signal
 
-### 8.1. Tag dùng để lọc, nhóm và liên kết
+### 8.1. Tags Are Used for Filtering, Grouping, and Correlation
 
-Datadog sử dụng tags như các chiều ngữ cảnh. Những khóa như `service`, `env` và `version` hỗ trợ tổ chức dữ liệu ứng dụng; `team` thể hiện quyền sở hữu. Dạng `key:value` giúp ý nghĩa rõ và thuận tiện khi nhóm dữ liệu. [Getting Started with Tags](https://docs.datadoghq.com/getting_started/tagging/).
+Datadog uses tags as contextual dimensions. Keys like `service`, `env`, and `version` organize application data; `team` denotes ownership. The `key:value` format makes meaning explicit and simplifies grouping. [Getting Started with Tags](https://docs.datadoghq.com/getting_started/tagging/).
 
-Ví dụ bộ từ vựng chung của đội:
+Illustrative shared team vocabulary:
 
 ```text
 env:production
@@ -260,105 +260,105 @@ team:payments
 cost_center:commerce
 ```
 
-Đây là quy ước minh họa, không phải lời bảo đảm mọi nguồn cloud tự tạo đủ bốn tag.
+This is an illustrative convention, not a guarantee every cloud source automatically creates all four tags.
 
-Phân biệt ba việc:
+Distinguish three activities:
 
-- Gắn tag hoặc label tại cloud.
-- Integration lấy và chuyển ngữ cảnh đó vào dữ liệu phù hợp.
-- Log pipeline hoặc instrumentation ứng dụng thiết lập các trường cần thiết cho tín hiệu của chúng.
+- Applying tags or labels in the cloud.
+- The integration fetching and attaching that context to appropriate data.
+- Log pipelines or application instrumentation setting needed fields for their signals.
 
-Hoàn thành bước đầu chưa chứng minh hai bước sau đã đúng.
+Completing the first step does not prove the latter two are right.
 
-### 8.2. Không ép các cloud có cùng tên trường nguồn
+### 8.2. Do Not Force Clouds to Share Identical Source Field Names
 
-Một hệ thống có thể có AWS account, Azure subscription và Google Cloud project. Chúng đều giúp định danh phạm vi, nhưng không phải cùng một loại đối tượng.
+A system may span an AWS account, an Azure subscription, and a Google Cloud project. All identify scope, yet they are not the same kind of object.
 
-Bạn có thể dùng quy ước nghiệp vụ chung để nhóm dữ liệu, đồng thời giữ các định danh cloud gốc để điều tra. Đừng xóa hoặc thay thế định danh nguồn chỉ để mọi màn hình trông giống nhau.
+You can use shared business conventions to group data while keeping native cloud identifiers for investigation. Do not erase or overwrite source identifiers just to make every screen look identical.
 
-Google Cloud integration bổ sung `project_id` vào metrics; các tags khác phụ thuộc loại metric và metadata có sẵn. Do đó, không mặc định metric nào cũng có toàn bộ labels của tài nguyên. [Tags của Google Cloud integration](https://docs.datadoghq.com/integrations/google_cloud_platform/#tags).
+The Google Cloud integration adds `project_id` to metrics; other tags depend on metric type and available metadata. Hence, do not assume every metric carries all resource labels. [Google Cloud Integration Tags](https://docs.datadoghq.com/integrations/google_cloud_platform/#tags).
 
-### 8.3. Kiểm tra tag bằng một thay đổi có kiểm soát
+### 8.3. Verify Tags with a Controlled Change
 
-Chọn một tài nguyên thử nghiệm, ghi lại tag hiện tại và thực hiện thay đổi nhãn đã được phép trong môi trường đó. Sau đó kiểm tra:
+Pick a test resource, note its current tags, and perform an authorized label change in that environment. Then check:
 
-| Điểm quan sát | Điều cần ghi |
+| Checkpoint | What to Record |
 |---|---|
-| Cloud console/API | Tag mới đã thực sự được lưu chưa? |
-| Metadata tài nguyên trong Datadog | Thông tin mới đã được khám phá chưa? |
-| Metric mới | Tag có xuất hiện trên dữ liệu cần sử dụng không? |
-| Logs mới | Đường logs có mang hoặc bổ sung ngữ cảnh đó không? |
-| Truy vấn | Đang lọc đúng tên khóa và giá trị thực tế không? |
+| Cloud console/API | Has the new tag actually been saved? |
+| Resource metadata in Datadog | Has the new information been discovered? |
+| New metrics | Does the tag appear on the target data? |
+| New logs | Does the log path carry or enrich that context? |
+| Queries | Are you filtering by the exact actual key name and value? |
 
-Không mặc định các đường cập nhật tag đồng thời hoặc viết lại toàn bộ lịch sử. Một tag vừa sửa không phải bằng chứng rằng logs cũ phải có tag mới.
+Do not assume paths update tags simultaneously or rewrite all history. A newly edited tag does not mean older logs must carry the new tag.
 
-Nếu tag được dùng làm bộ lọc thu thập, thay đổi tag cũng có thể làm tài nguyên được đưa vào hoặc loại khỏi đường thu. Khi đó cần xem nó là thay đổi phạm vi, không chỉ thay đổi cách trình bày.
+If a tag acts as a collection filter, changing the tag can also include or exclude the resource from collection. Treat it as a scope change, not merely a presentation tweak.
 
-## 9. Thu logs: kiểm tra cả nguồn, tuyến và xử lý
+## 9. Collecting Logs: Verify Source, Route, and Processing
 
-Một đường logs hoàn chỉnh có ít nhất các câu hỏi sau:
+A complete log path raises at least these questions:
 
-1. Dịch vụ đã được cấu hình tạo loại logs mong muốn chưa?
-2. Logs có xuất hiện tại nguồn cloud không?
-3. Router, subscription, diagnostic setting hoặc sink có chọn chúng không?
-4. Forwarder có đọc và gửi thành công không?
-5. Dữ liệu đến đúng Datadog site và organization không?
-6. Sau xử lý, timestamp, service, status và các thuộc tính có đúng không?
-7. Chính sách tìm kiếm và lưu giữ có cho phép thấy log trong cửa sổ đang xem không?
+1. Is the service configured to emit the desired log types?
+2. Do logs appear at the cloud source?
+3. Do the router, subscription, diagnostic setting, or sink select them?
+4. Does the forwarder read and send successfully?
+5. Does data reach the right Datadog site and organization?
+6. After processing, are timestamp, `service`, `status`, and attributes right?
+7. Do search and retention policies allow seeing the log in the viewed window?
 
-Tạo forwarder mà không nối nguồn không làm logs tự xuất hiện. Bật logging ở nguồn nhưng chưa có tuyến đến Datadog cũng chưa hoàn thành đường thu.
+Creating a forwarder without wiring a source will not make logs appear. Enabling logging at the source without a route to Datadog does not complete the collection path either.
 
-### 9.1. AWS logs
+### 9.1. AWS Logs
 
-Datadog Forwarder là một Lambda dùng để chuyển logs từ những nguồn được hỗ trợ như CloudWatch Logs hoặc S3. Phải có nguồn logs và trigger tương ứng. Với telemetry bên trong Lambda, hướng dẫn hiện hành ưu tiên Datadog Lambda Extension cho các khả năng serverless mới; không chọn Forwarder chỉ vì mọi dữ liệu đều có chữ “Lambda”. [Datadog Forwarder](https://docs.datadoghq.com/logs/guide/forwarder/).
+The Datadog Forwarder is a Lambda used to forward logs from supported sources such as CloudWatch Logs or S3. A log source and matching trigger must exist. For telemetry inside Lambda itself, current guidance prefers the Datadog Lambda Extension for modern serverless capabilities; do not pick the Forwarder simply because everything involves the word “Lambda.” [Datadog Forwarder](https://docs.datadoghq.com/logs/guide/forwarder/).
 
-Một phương án khác là Amazon Data Firehose với destination Datadog, phù hợp để xem xét cho CloudWatch logs có lưu lượng lớn. Cần cấu hình đúng endpoint theo site, credential, buffering và đường xử lý lỗi hoặc backup. [Gửi AWS logs qua Amazon Data Firehose](https://docs.datadoghq.com/logs/guide/send-aws-services-logs-with-the-datadog-kinesis-firehose-destination/).
+Another option is Amazon Data Firehose with the Datadog destination, worth considering for high-volume CloudWatch logs. Configure the site-specific endpoint, credentials, buffering, and error or backup handling properly. [Send AWS Services Logs with Amazon Data Firehose](https://docs.datadoghq.com/logs/guide/send-aws-services-logs-with-the-datadog-kinesis-firehose-destination/).
 
-Trong bản kê nguồn, chỉ định một đường chính cho cùng một tập logs. Nếu cả Forwarder và Firehose cùng nhận cùng nguồn, phải hiểu rõ điều kiện chia nhánh hoặc khả năng gửi trùng.
+In the source inventory, designate one primary path for the same log set. If both Forwarder and Firehose receive the same source, clearly understand branching rules or potential duplicate delivery.
 
-### 9.2. Azure logs
+### 9.2. Azure Logs
 
-Với Azure commercial cloud, luồng automated log forwarding hiện hành dùng các thành phần như Azure Container Apps jobs và storage để tổ chức chuyển logs, cùng control plane quản lý diagnostic settings và forwarders. Phương án này có thay đổi qua các thế hệ triển khai; không coi Event Hub cùng Function là kiến trúc mặc định cho mọi triển khai mới. [Azure Automated Log Forwarding Setup](https://docs.datadoghq.com/logs/guide/azure-automated-log-forwarding/).
+For Azure commercial cloud, current automated log forwarding uses components such as Azure Container Apps jobs and storage to orchestrate log forwarding, plus a control plane managing diagnostic settings and forwarders. This approach has evolved across deployment generations; do not treat Event Hub plus Function as the default architecture for every new deployment. [Azure Automated Log Forwarding Setup](https://docs.datadoghq.com/logs/guide/azure-automated-log-forwarding/).
 
-Khi nghiệm thu, kiểm tra nguồn có diagnostic settings hoặc cơ chế xuất logs phù hợp, vùng và nơi lưu trung gian đúng, cùng tài nguyên chuyển tiếp thực sự xử lý dữ liệu.
+During acceptance, check that the source has diagnostic settings or an appropriate log export mechanism, correct region and intermediate storage, and that the forwarding resource actually processes data.
 
-Nếu đã có control plane, việc cập nhật cấu hình có thể tác động đến các phạm vi đang quản lý. Ghi lại subscription và nguồn logs bị ảnh hưởng trước khi thay đổi.
+If a control plane already exists, updating configuration can affect managed scopes. Record affected subscriptions and log sources before making changes.
 
-Không suy ra mọi loại logs Azure dùng chung một thiết lập. Logs tài nguyên, logs ứng dụng và các nguồn liên quan identity có thể cần bước cấu hình riêng.
+Do not assume all Azure log types share one setup. Resource logs, application logs, and identity-related sources may need separate configuration steps.
 
-### 9.3. Google Cloud logs
+### 9.3. Google Cloud Logs
 
-Đường được tài liệu Datadog mô tả sử dụng Cloud Logging, Pub/Sub và Dataflow để đưa logs vào Datadog. Các bộ lọc bao gồm hoặc loại trừ quyết định logs nào đi vào đường đó. Dataflow thực hiện chuyển tiếp với batching và compression theo template được hỗ trợ. [Google Cloud Log Forwarding Setup](https://docs.datadoghq.com/logs/guide/google-cloud-log-forwarding/).
+The path described in Datadog documentation uses Cloud Logging, Pub/Sub, and Dataflow to bring logs into Datadog. Inclusion or exclusion filters govern which logs enter that path. Dataflow handles forwarding with batching and compression using the supported template. [Google Cloud Log Forwarding Setup](https://docs.datadoghq.com/logs/guide/google-cloud-log-forwarding/).
 
-Khi kiểm tra, tách các chặng:
+When checking, separate the stages:
 
 ```text
-Có log tại Cloud Logging?
+Do logs exist in Cloud Logging?
     ↓
-Log được chọn vào tuyến xuất?
+Are logs selected into the export sink?
     ↓
-Pub/Sub nhận dữ liệu và có consumer?
+Does Pub/Sub receive data and have a consumer?
     ↓
-Dataflow xử lý và gửi thành công?
+Does Dataflow process and send successfully?
     ↓
-Datadog nhận và hiển thị đúng?
+Does Datadog receive and display them properly?
 ```
 
-Dữ liệu bị thiếu ở chặng nào thì điều tra chặng đó. Không tạo thêm sink hoặc consumer thứ hai ngay khi chưa xác định lỗi của đường đang có.
+Investigate whichever stage shows missing data. Do not create a second sink or consumer before diagnosing the failure on the existing path.
 
-### 9.4. Dữ liệu đã đến nhưng chưa dễ tìm
+### 9.4. Data Arrived Yet Is Hard to Find
 
-Datadog có thể parse JSON logs và dùng pipelines cùng processors để xử lý, bổ sung ngữ cảnh. Nếu bộ lọc pipeline không khớp hoặc trường nằm bên trong một envelope khác dự kiến, một thuộc tính có thể chưa xuất hiện ở vị trí bạn đang tìm. [Log Pipelines](https://docs.datadoghq.com/logs/log_configuration/pipelines/).
+Datadog can parse JSON logs and use pipelines and processors to parse and enrich context. If pipeline filters do not match or fields sit inside an unexpected envelope, an attribute might not appear where you are looking. [Log Pipelines](https://docs.datadoghq.com/logs/log_configuration/pipelines/).
 
-Ngoài ra, index có cấu hình lọc, thời gian lưu và quota riêng. Không tìm thấy một log trong tập indexed logs chưa đủ chứng minh intake không nhận log đó. Cần phân biệt trạng thái nhận, xử lý và khả năng truy vấn theo chính sách hiện tại. [Log Indexes](https://docs.datadoghq.com/logs/log_configuration/indexes/).
+In addition, indexes have their own filter rules, retention, and quotas. Not finding a log in indexed logs does not prove intake never received it. Distinguish ingestion, processing, and queryability under current policy. [Log Indexes](https://docs.datadoghq.com/logs/log_configuration/indexes/).
 
-Một bản archive cũng không tự được tạo chỉ vì bạn có forwarder. Nếu cần lưu trữ và phục hồi dữ liệu, phải xác nhận kiến trúc đó riêng.
+An archive is not created automatically just because you have a forwarder either. If archiving and rehydration are needed, verify that architecture separately.
 
-## 10. Tạo dữ liệu kiểm chứng có thể truy ngược
+## 10. Generate Traceable Verification Data
 
-### 10.1. Một mẫu log có mã nhận diện
+### 10.1. A Log Sample with a Marker ID
 
-Ứng dụng thử nghiệm có thể phát một log JSON như sau:
+A test application can emit a JSON log like:
 
 ```json
 {
@@ -368,276 +368,276 @@ Một bản archive cũng không tự được tạo chỉ vì bạn có forward
   "env": "staging",
   "message": "Cloud collection probe",
   "obs_probe_id": "cloudprobe20261129a",
-  "cloud_resource_ref": "resource được chọn cho bài thử"
+  "cloud_resource_ref": "resource selected for the lab"
 }
 ```
 
-Đây là nội dung log minh họa, không phải payload API bắt buộc của một cloud. Khi thực hành, thay timestamp bằng thời gian hiện tại và dùng định danh tài nguyên thực tế không chứa thông tin nhạy cảm.
+This is an illustrative log body, not a required cloud API payload. In practice, replace timestamp with current time and use a real, non-sensitive resource identifier.
 
-Xác nhận log có tại nguồn trước. Sau đó tìm mã nhận diện trong Datadog. Nếu JSON đã được parse và `obs_probe_id` là thuộc tính có thể tìm kiếm, sử dụng:
+Confirm the log exists at the source first. Then search for the marker ID in Datadog. If JSON is parsed and `obs_probe_id` is a searchable attribute, use:
 
 ```text
 @obs_probe_id:cloudprobe20261129a
 ```
 
-Khi đã xác minh service được ánh xạ đúng, có thể thu hẹp:
+Once `service` mapping is verified, narrow with:
 
 ```text
 service:checkout @obs_probe_id:cloudprobe20261129a
 ```
 
-Cú pháp `@` dùng cho tìm theo thuộc tính log; không cần tạo facet chỉ để tìm một thuộc tính. Các trường dành riêng như `service` có cách truy vấn riêng. [Log Search Syntax](https://docs.datadoghq.com/logs/explorer/search_syntax/).
+The `@` syntax searches log attributes; you do not need to create a facet just to search an attribute. Reserved fields like `service` have their own query rules. [Log Search Syntax](https://docs.datadoghq.com/logs/explorer/search_syntax/).
 
-Nếu log nằm trong một trường văn bản chưa parse, truy vấn thuộc tính chưa có sẽ không khớp. Hãy kiểm tra bản ghi nhận được trước khi thay đổi cả đường vận chuyển.
+If the log sits inside an unparsed text field, an attribute query will not match. Inspect the received record before changing the entire transport path.
 
-### 10.2. Một mẫu metric có nguồn đối chiếu
+### 10.2. A Metric Sample with a Source Reference
 
-Chọn một metric dịch vụ cloud có dữ liệu hiện tại. Ghi:
-
-```text
-Tài nguyên:
-Cloud/account hoặc subscription/project:
-Tên metric tại nguồn:
-Tên metric trong Datadog:
-Đơn vị:
-Thống kê và khoảng tổng hợp:
-Cửa sổ thời gian:
-Tags dùng để tìm:
-Thời điểm mẫu xuất hiện ở Datadog:
-```
-
-Đây là mẫu biên bản, không phải truy vấn cần nhập nguyên văn.
-
-Bắt đầu bằng tài nguyên cụ thể. Sau khi chắc chắn đã tìm đúng chuỗi, mới nhóm nhiều tài nguyên và xây dựng dashboard.
-
-### 10.3. Một mẫu event biết trước
-
-Dùng một thay đổi nhỏ, được phép và có thể truy vết trong môi trường thử nghiệm, hoặc chọn một sự kiện đã được ghi nhận.
-
-Không thực hiện thay đổi production chỉ để có event kiểm chứng. Mục đích là kiểm tra đường event phù hợp với môi trường, không tạo thêm sự cố.
-
-Ghi loại event mong đợi, nguồn, resource ID, thời gian nguồn và event nhận được. Nếu đường mới không thu lịch sử, chọn sự kiện phát sinh sau khi đường được thiết lập thay vì chờ một thay đổi cũ tự xuất hiện.
-
-## 11. Chứng minh độ đầy đủ bằng số liệu phù hợp
-
-Không phải mọi nguồn đều có thể đối chiếu số lượng tuyệt đối đơn giản.
-
-Ví dụ:
-
-- Một log nguồn có thể chứa nhiều dòng nhưng được nhận như một bản ghi.
-- Một batch vận chuyển có thể chứa nhiều bản ghi.
-- Retry có thể tạo khả năng nhận lại dữ liệu tùy cơ chế của đường thu.
-- Một event có thể được tổng hợp hoặc lặp lại theo cách của integration.
-- Metrics thường là số liệu đã tổng hợp theo khoảng, không phải từng hoạt động riêng lẻ.
-
-Vì vậy, trước khi so sánh “100 ở nguồn” với “95 ở đích”, xác định 100 và 95 đang đếm cùng đối tượng, cùng khoảng thời gian và cùng bộ lọc hay chưa.
-
-Một bảng nghiệm thu nên tách:
-
-| Kiểm tra | Cách đánh giá |
-|---|---|
-| Có dữ liệu | Tìm thấy mẫu biết trước |
-| Đúng danh tính | Định danh cloud và tài nguyên khớp |
-| Đúng ngữ nghĩa | Đơn vị, loại dữ liệu và timestamp đúng |
-| Đúng ngữ cảnh | Tags hoặc thuộc tính cần dùng xuất hiện |
-| Đúng phạm vi | Tài nguyên đối chứng được xử lý như thiết kế |
-| Đủ độ mới | Độ trễ đo được phù hợp mục đích vận hành |
-| Không gửi trùng ngoài dự kiến | Kiểm tra các tuyến cùng nguồn và bản ghi mẫu |
-| Có người quản lý | Biết ai xử lý khi đường thu lỗi |
-
-Một phép thử thành công chỉ xác nhận đường và phạm vi đã thử. Nó không chứng minh mọi account, region hoặc loại tài nguyên khác đều hoạt động.
-
-## 12. Theo dõi sức khỏe đường thu
-
-Đường thu dữ liệu cũng là một hệ thống cần được quan sát.
-
-### 12.1. Những điểm nên theo dõi
-
-| Điểm | Tín hiệu cần xem xét |
-|---|---|
-| Cloud integration | Lỗi gọi API, xác thực, quyền và giới hạn |
-| Nguồn logs | Logging còn bật, nguồn còn phát dữ liệu |
-| Router hoặc queue | Dữ liệu vào, backlog, độ tuổi và lỗi |
-| Forwarder hoặc job | Lỗi xử lý, retry, dung lượng và trạng thái gửi |
-| Đích Datadog | Dữ liệu thực sự xuất hiện, sử dụng và kết quả kiểm chứng |
-| Ngữ cảnh | Tỷ lệ thiếu định danh hoặc tag cần thiết |
-
-Ưu tiên bằng chứng có dữ liệu đi qua thành công, không chỉ trạng thái tiến trình còn chạy.
-
-Với hệ thống nhàn rỗi, việc không có log lỗi có thể hoàn toàn bình thường. Nếu cần kiểm tra đường logs đều đặn, thiết kế một probe hoặc heartbeat phù hợp và phân biệt nó với logs nghiệp vụ.
-
-### 12.2. Không đồng nhất “không có lỗi” với “khỏe”
-
-Các tình huống sau khác nhau:
+Select a cloud service metric with current data. Record:
 
 ```text
-Có request, không có log lỗi:
-  Có thể ứng dụng hoạt động tốt.
-
-Không có request, không có log lỗi:
-  Chưa đánh giá được đường lỗi bằng dữ liệu này.
-
-Có log tại nguồn, không có log tại đích:
-  Cần kiểm tra đường thu và chính sách xử lý.
-
-Không có metric mới từ mọi tài nguyên:
-  Có thể đường integration gặp lỗi, nhưng phải kiểm tra nguồn và độ trễ.
+Resource:
+Cloud/account or subscription/project:
+Source metric name:
+Datadog metric name:
+Unit:
+Statistic and aggregation interval:
+Time window:
+Tags used to search:
+Timestamp when sample appeared in Datadog:
 ```
 
-Monitor mất dữ liệu cần dựa vào tín hiệu vốn được kỳ vọng báo đều. Không đặt điều kiện mất dữ liệu trên một loại event chỉ xảy ra vài lần mỗi tháng rồi coi đó là health check liên tục.
+This is a record template, not a literal query to enter.
 
-### 12.3. Chuẩn bị cho lỗi vận chuyển
+Start with a specific resource. Once confident you have found the right series, group multiple resources and build dashboards.
 
-Tùy kiến trúc, xác định:
+### 10.3. A Known Event Sample
 
-- Nơi dữ liệu được giữ khi đích tạm thời không nhận.
-- Retry diễn ra bao lâu và do thành phần nào thực hiện.
-- Khi nào dữ liệu bị bỏ hoặc chuyển sang nơi khác.
-- Ai kiểm tra phần dữ liệu chưa chuyển thành công.
-- Cách phát hiện gửi lại gây trùng.
-- Giới hạn thời gian có thể phục hồi theo chính sách lưu giữ.
+Use a small, authorized, traceable change in a test environment, or pick an already recorded event.
 
-Không mặc định dữ liệu trong storage backup sẽ tự được nhập lại, hoặc khôi phục forwarder sẽ tự bù toàn bộ khoảng mất. Hành vi đó phải được xác nhận trong thiết kế của đường đang dùng.
+Never make production changes just to produce a verification event. The goal is testing the event path appropriately for the environment without introducing incidents.
 
-## 13. Kiểm soát chi phí theo đúng vị trí lọc
+Record expected event type, source, resource ID, source timestamp, and received event. If the new path does not backfill history, choose an event generated after setup instead of waiting for an old change to appear.
 
-Có nhiều vị trí giảm dữ liệu, và tác động của chúng khác nhau:
+## 11. Prove Completeness Using Appropriate Metrics
 
-| Vị trí | Tác động cần hiểu |
+Not every source supports simple absolute count comparisons.
+
+For example:
+
+- A source log may span multiple lines yet be ingested as a single record.
+- A transport batch can carry multiple records.
+- Retries can cause re-delivery depending on path mechanics.
+- An event can be aggregated or repeated per integration behavior.
+- Metrics are usually interval-aggregated figures rather than individual operations.
+
+Therefore, before comparing “100 at source” with “95 at destination,” confirm whether 100 and 95 count the same object, time window, and filters.
+
+An acceptance table should separate:
+
+| Check | How to Evaluate |
 |---|---|
-| Tắt nguồn logs không cần thiết | Giảm việc tạo dữ liệu nguồn, tùy dịch vụ |
-| Bộ lọc trước khi chuyển tiếp | Giảm tập dữ liệu đi vào các chặng sau |
-| Xử lý tại forwarder hoặc pipeline trung gian | Có thể giảm payload hoặc loại bản ghi trước intake |
-| Chính sách indexing | Điều khiển phần indexed và thời gian tìm kiếm tương ứng |
-| Bộ lọc truy vấn dashboard | Chỉ giới hạn cách xem dữ liệu theo truy vấn |
+| Data present | Known sample found |
+| Right identity | Cloud and resource identifiers match |
+| Right semantics | Unit, data type, and timestamp are correct |
+| Right context | Needed tags or attributes appear |
+| Right scope | Control resource handled as designed |
+| Adequate freshness | Measured latency fits operational need |
+| No unintended duplicates | Inspected co-sourced routes and sample records |
+| Clear owner | Know who handles collection failures |
 
-Một dashboard chỉ hiển thị production không tự làm logs staging ngừng được thu.
+A successful test only verifies the tested path and scope. It does not prove every other account, region, or resource type works.
 
-Các nhóm dữ liệu nên được đánh giá theo mục đích:
+## 12. Monitor Collection Path Health
 
-- Logs lỗi và logs cần cho điều tra quan trọng.
-- Logs thông tin phục vụ truy vết hoạt động.
-- Logs debug cần giới hạn theo môi trường hoặc thời gian.
-- Events thay đổi cần đối chiếu với sự cố.
-- Metrics phục vụ vận hành với tần suất và độ trễ phù hợp.
-- Tags có giá trị nhóm dữ liệu và nhận diện chủ sở hữu.
+The data collection pipeline is itself a system that needs observability.
 
-Không đưa request ID, mã giao dịch hoặc giá trị thay đổi theo từng bản ghi thành dimensions của cloud metrics chỉ vì chúng hữu ích trong logs. Mỗi loại dữ liệu có chi phí và cách sử dụng khác nhau.
+### 12.1. Points to Monitor
 
-Đánh giá mức sử dụng ở cả cloud, thành phần vận chuyển và Datadog. Lượng logs giảm ở Datadog nhưng storage hoặc backlog tăng liên tục ở cloud có thể là dấu hiệu đường thu lỗi, không phải tối ưu thành công.
-
-## 14. Quy trình điều tra dữ liệu thiếu, chậm hoặc trùng
-
-### 14.1. Bắt đầu bằng một mẫu cụ thể
-
-Chọn một resource ID, một log probe hoặc một event biết trước. Cố định cửa sổ thời gian và ghi rõ múi giờ.
-
-Sau đó đi theo đường nguồn đến đích:
-
-1. Xác nhận dữ liệu có tại nguồn.
-2. Xác nhận nguồn nằm trong phạm vi được chọn.
-3. Xem quyền và lỗi tại chặng đọc.
-4. Kiểm tra router, queue, storage hoặc stream.
-5. Kiểm tra forwarder và đích theo site.
-6. Kiểm tra xử lý, timestamp và chính sách tìm kiếm.
-7. Kiểm tra truy vấn cuối cùng.
-
-### 14.2. Bảng phân loại nhanh
-
-| Hiện tượng | Giả thuyết cần kiểm tra |
+| Point | Signals to Watch |
 |---|---|
-| Có metrics nhưng không có logs | Đường logs chưa thiết lập, nguồn chưa bật hoặc forwarder lỗi |
-| Có logs nhưng không có events mong đợi | Log chưa được đưa qua đường event; event nguồn hoặc phạm vi không khớp |
-| Có dữ liệu nhưng thiếu tag | Metadata chưa được lấy, loại dữ liệu không hỗ trợ hoặc mapping khác dự kiến |
-| Dữ liệu có ở khoảng thời gian khác | Timestamp hoặc múi giờ bị diễn giải khác |
-| Metric khác cloud console | Khác đơn vị, thống kê, chiều dữ liệu, khoảng hoặc loại metric |
-| Đột ngột tăng số logs | Có nguồn mới, thay đổi mức logging hoặc nhiều tuyến cùng nguồn |
-| Cùng probe xuất hiện nhiều lần | Kiểm tra retry, gửi lại, nhiều subscription/sink hoặc hai forwarders |
-| Tên tài nguyên vẫn thấy sau khi loại | Phân biệt dữ liệu cũ, metadata và dữ liệu mới từ các đường khác |
-| Không có tín hiệu nào mới | Kiểm tra nguồn, identity, site, sự thay đổi gần đây và sức khỏe pipeline |
+| Cloud integration | API errors, authentication, permissions, and throttling |
+| Log source | Logging remains enabled, source still emits data |
+| Router or queue | Incoming volume, backlog, age, and errors |
+| Forwarder or job | Processing errors, retries, capacity, and delivery status |
+| Datadog destination | Data actually appearing, usage, and verification checks |
+| Context | Rate of missing identifiers or required tags |
 
-Sửa đúng chặng có bằng chứng. Nếu log đã đến intake nhưng bị tìm trong sai index hoặc sai thời gian, tạo thêm một forwarder thường chỉ làm vấn đề phức tạp hơn.
+Prefer evidence of data flowing through successfully, not just that a process is running.
 
-## 15. Tình huống thực tế: hàng đợi tăng sau một thay đổi
+On idle systems, zero error logs can be completely normal. If you need regular log-path checks, design an appropriate probe or heartbeat and keep it distinct from business logs.
 
-Giả sử dashboard checkout cho thấy độ dài hàng đợi tăng, trong khi tốc độ xử lý giảm.
+### 12.2. Do Not Equate “No Errors” with “Healthy”
 
-### 15.1. Khoanh vùng bằng metrics và tags
+These situations differ:
 
-Nhóm lọc theo môi trường và tài nguyên hàng đợi đã xác minh. Họ kiểm tra rằng metric không bị đổi đơn vị hoặc cách tổng hợp trong khoảng sự cố.
+```text
+Requests exist, no error logs:
+  Application may be operating normally.
 
-Sau đó, nhóm so dữ liệu của thành phần thực thi tác vụ với cùng cửa sổ thời gian. Các tag hoặc định danh cloud giúp tránh trộn staging với production.
+No requests, no error logs:
+  Cannot evaluate the error path from this data.
 
-### 15.2. Đặt events lên trục thời gian
+Logs at source, no logs at destination:
+  Need to inspect collection path and processing policy.
 
-Nhóm tìm thấy một event thay đổi cấu hình gần thời điểm tốc độ xử lý giảm.
+No new metrics from any resource:
+  Integration may be failing, though source and latency must be checked.
+```
 
-Đây là đầu mối. Nhóm đối chiếu resource ID và nội dung thay đổi để xác định event có liên quan đến thành phần thực thi hay chỉ là một tài nguyên khác trong cùng project.
+Missing-data monitors must rely on signals expected to report regularly. Do not place a no-data alert on an event type occurring only a few times a month and treat it as a continuous health check.
 
-### 15.3. Dùng logs để kiểm tra giả thuyết
+### 12.3. Prepare for Transport Failures
 
-Logs của thành phần thực thi chứa lỗi truy cập vào một dịch vụ phụ thuộc. Nhóm xác nhận lỗi bắt đầu sau thay đổi và xuất hiện trên đúng nhóm tài nguyên.
+Depending on architecture, determine:
 
-Lúc này, bằng chứng đã cụ thể hơn:
+- Where data is held when the destination is temporarily unavailable.
+- How long retries run and which component executes them.
+- When data is dropped or routed elsewhere.
+- Who checks undelivered data.
+- How redelivery causing duplicates is detected.
+- Time limits for recovery under retention policies.
 
-| Bằng chứng | Điều nó hỗ trợ |
+Do not assume backup storage data will auto-reingest, or that restoring a forwarder automatically backfills the entire gap. That behavior must be confirmed in your path's design.
+
+## 13. Control Cost at the Right Filtering Location
+
+There are multiple places to reduce data, with different impacts:
+
+| Location | Impact to Understand |
 |---|---|
-| Hàng đợi tăng | Tác vụ đến nhanh hơn khả năng hoàn tất |
-| Tốc độ xử lý giảm | Thành phần xử lý bị ảnh hưởng |
-| Event thay đổi cấu hình | Có một thay đổi cần kiểm tra |
-| Logs lỗi truy cập | Có lỗi cụ thể ở đường phụ thuộc |
-| Resource ID và tags khớp | Các tín hiệu thuộc cùng phạm vi điều tra |
+| Disabling unnecessary log sources | Reduces data generation at source, depending on service |
+| Pre-forwarding filters | Shrinks dataset entering downstream hops |
+| Processing at forwarder or intermediate pipeline | Can shrink payloads or drop records before intake |
+| Indexing policy | Controls indexed portion and corresponding search retention |
+| Dashboard query filters | Restricts only query-time viewing |
 
-Nếu cần biết một request bị chậm ở span nào, nhóm bổ sung APM traces theo phương án instrumentation của ứng dụng. Cloud metrics và logs chưa tự tạo ra trace.
+A dashboard displaying only production does not stop staging logs from being collected.
 
-### 15.4. Điều gì xảy ra nếu thiếu một tín hiệu?
+Data groups should be evaluated by purpose:
 
-- Thiếu events: khó xác định thay đổi nào cần ưu tiên kiểm tra.
-- Thiếu logs: metric mô tả tác động nhưng chưa có thông báo lỗi cụ thể.
-- Thiếu tags hoặc định danh: dễ liên hệ nhầm dữ liệu của hai môi trường.
-- Metrics đến quá chậm so với yêu cầu: cần điều chỉnh cách phát hiện hoặc chọn đường thu phù hợp.
+- Error logs and logs critical for investigation.
+- Informational logs supporting activity tracing.
+- Debug logs scoped tightly by environment or timeframe.
+- Change events needed for incident correlation.
+- Operational metrics at appropriate cadence and latency.
+- Tags valuable for grouping data and identifying owners.
 
-Bài học từ tình huống là chọn tín hiệu theo câu hỏi điều tra, đồng thời biết giới hạn của mỗi đường thu.
+Do not turn request IDs, transaction IDs, or per-record varying values into cloud metric dimensions just because they are useful in logs. Each data type has different cost and usage patterns.
 
-## 16. Bài thực hành và tiêu chí hoàn thành
+Evaluate usage across cloud, transport components, and Datadog. Falling log volume in Datadog alongside steadily rising cloud storage or backlog may indicate a broken collection path rather than successful optimization.
 
-### Nhiệm vụ
+## 14. Procedure for Investigating Missing, Delayed, or Duplicate Data
 
-Chọn một dịch vụ cloud đang có trong môi trường thực hành. Lập bảng sau và kiểm chứng những đường được chọn:
+### 14.1. Start with One Concrete Sample
 
-| Loại dữ liệu | Nguồn | Đường thu | Mẫu kiểm chứng | Kết quả |
+Pick one resource ID, one log probe, or one known event. Fix the time window and note the time zone.
+
+Then walk from source to destination:
+
+1. Confirm data exists at the source.
+2. Confirm the source sits inside selected scope.
+3. Inspect permissions and errors at the read stage.
+4. Check router, queue, storage, or stream.
+5. Check forwarder and destination per site.
+6. Check processing, timestamps, and search policies.
+7. Check the final query.
+
+### 14.2. Quick Triage Table
+
+| Symptom | Hypothesis to Test |
+|---|---|
+| Metrics present, no logs | Log path unconfigured, source disabled, or forwarder failing |
+| Logs present, expected events absent | Log not routed via event path; source event or scope mismatch |
+| Data present, missing tags | Metadata not yet fetched, unsupported type, or unexpected mapping |
+| Data appears in a different timeframe | Timestamp or time zone interpreted differently |
+| Metric differs from cloud console | Different unit, statistic, dimensions, interval, or metric type |
+| Sudden spike in log count | New source, logging level change, or multiple routes on same source |
+| Same probe appears multiple times | Check retries, redelivery, multiple subscriptions/sinks, or two forwarders |
+| Resource name still visible after exclusion | Distinguish historical data, metadata, and new data from other paths |
+| No fresh signals at all | Check source, identity, site, recent changes, and pipeline health |
+
+Fix the exact hop backed by evidence. If logs reached intake yet were searched in the wrong index or time range, adding another forwarder usually complicates matters further.
+
+## 15. Practical Scenario: Queue Grows After a Change
+
+Suppose the checkout dashboard shows queue depth climbing while processing throughput drops.
+
+### 15.1. Narrow Down with Metrics and Tags
+
+The team filters by verified environment and queue resource. They check that the metric did not change unit or aggregation during the incident window.
+
+Next, they compare worker execution component data over the same time window. Tags or cloud identifiers prevent mixing staging with production.
+
+### 15.2. Put Events on the Timeline
+
+The team finds a configuration change event near the time throughput dropped.
+
+This is a lead. They compare resource IDs and change contents to determine whether the event relates to the worker component or merely another resource in the same project.
+
+### 15.3. Use Logs to Test the Hypothesis
+
+Worker logs contain access errors calling a dependent service. The team confirms errors began after the change and appear on the exact resource group.
+
+At this point, evidence is more specific:
+
+| Evidence | What It Supports |
+|---|---|
+| Queue rising | Tasks arrive faster than completion capacity |
+| Throughput dropping | Processing component is impacted |
+| Configuration change event | A specific change warrants inspection |
+| Access error logs | Concrete failure along the dependency path |
+| Matching resource IDs and tags | Signals belong to the same investigation scope |
+
+If they need to know which span slowed a request, the team adds APM traces via application instrumentation. Cloud metrics and logs do not automatically produce traces.
+
+### 15.4. What Happens If a Signal Is Missing?
+
+- Missing events: hard to identify which change to inspect first.
+- Missing logs: metrics show impact without concrete error messages.
+- Missing tags or identifiers: easy to conflate data across two environments.
+- Metrics arriving too slowly for requirements: must adjust detection method or choose a suitable collection path.
+
+The scenario's takeaway is picking signals by investigative question while knowing each collection path's limits.
+
+## 16. Lab Exercise and Completion Criteria
+
+### Task
+
+Choose one cloud service available in your lab environment. Build the table below and verify selected paths:
+
+| Data Type | Source | Collection Path | Verification Sample | Result |
 |---|---|---|---|---|
-| Metrics | Dịch vụ và tài nguyên cụ thể | Polling hoặc stream | Một metric có dữ liệu nguồn | Chưa kiểm chứng/đã kiểm chứng |
-| Events | Loại sự kiện được hỗ trợ | Integration hoặc tuyến riêng | Một event biết trước | Chưa triển khai/chưa kiểm chứng/đã kiểm chứng |
-| Tags | Tags hoặc labels nguồn | Metadata/mapping tương ứng | Một khóa và giá trị đã xác nhận | Chưa kiểm chứng/đã kiểm chứng |
-| Logs | Nguồn logs cụ thể | Router và forwarder đã chọn | Log có probe ID | Chưa triển khai/chưa kiểm chứng/đã kiểm chứng |
+| Metrics | Specific service and resource | Polling or stream | One metric with source data | Unverified/verified |
+| Events | Supported event type | Integration or separate route | One known event | Undeployed/unverified/verified |
+| Tags | Source tags or labels | Corresponding metadata/mapping | One confirmed key and value | Unverified/verified |
+| Logs | Specific log source | Chosen router and forwarder | Log with probe ID | Undeployed/unverified/verified |
 
-Thực hiện theo trình tự:
+Execute in order:
 
-1. Ghi định danh cloud, tài nguyên và mục đích thu thập.
-2. Vẽ đường dữ liệu của từng tín hiệu.
-3. Xác nhận identity, quyền, scope và Datadog site.
-4. Chọn tài nguyên dương tính và tài nguyên đối chứng.
-5. Đối chiếu một metric với cloud console.
-6. Kiểm tra một tag hoặc label trên dữ liệu nhận được.
-7. Nếu có đường event, đối chiếu một event biết trước.
-8. Nếu có đường logs, tìm probe từ nguồn đến Datadog.
-9. Đo thời gian xuất hiện thay vì chỉ ghi “nhanh” hoặc “chậm”.
-10. Liệt kê khả năng gửi trùng, vị trí lọc và người phụ trách khi lỗi.
+1. Record cloud identifier, resource, and collection goal.
+2. Map the data path for each signal.
+3. Confirm identity, permissions, scope, and Datadog site.
+4. Select a positive resource and a control resource.
+5. Cross-check one metric against the cloud console.
+6. Verify one tag or label on received data.
+7. If an event path exists, cross-check one known event.
+8. If a log path exists, trace the probe from source to Datadog.
+9. Measure time to appear rather than only writing “fast” or “slow.”
+10. List duplicate-delivery risks, filter locations, and failure owners.
 
-Nếu chưa có môi trường, hoàn thành phần thiết kế và ghi rõ trạng thái “chưa kiểm chứng”. Không đổi trạng thái chỉ vì đã đọc hướng dẫn hoặc tạo được sơ đồ.
+If you lack an environment, complete the design portion and clearly mark status “unverified.” Do not change status simply from reading documentation or drawing a diagram.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-Bài thực hành hoàn thành khi:
+The lab is complete when:
 
-- Có một câu hỏi vận hành giải thích vì sao cần các tín hiệu đã chọn.
-- Mỗi tín hiệu có nguồn, đường thu và chủ sở hữu rõ ràng.
-- Metric mẫu được đối chiếu đúng đơn vị, thống kê và khoảng thời gian.
-- Tag được kiểm tra trên dữ liệu thực tế, không chỉ trên tài nguyên cloud.
-- Events và logs được nghiệm thu độc lập theo đường tương ứng.
-- Tài nguyên đối chứng giúp đánh giá phạm vi loại trừ.
-- Có cách phát hiện đường thu mất dữ liệu hoặc ngừng chuyển tiếp.
-- Có ghi chú về dữ liệu chưa triển khai và giới hạn còn lại.
+- An operational question explains why selected signals are needed.
+- Every signal has a clear source, collection path, and owner.
+- Sample metric is reconciled by unit, statistic, and time window.
+- Tags are verified on actual ingested data, not just on the cloud resource.
+- Events and logs are accepted independently along their paths.
+- Control resources evaluate exclusion scope.
+- A method exists to detect collection loss or stalled forwarding.
+- Unimplemented data and remaining limitations are noted.
 
-Kết quả này tạo nền cho dashboard, cảnh báo và điều tra: mỗi biểu đồ hay bản ghi đều có nguồn rõ ràng, ngữ cảnh đủ dùng và bằng chứng rằng đường thu đang hoạt động đúng mục đích.
+This output builds the foundation for dashboards, alerts, and investigations: every chart or record has a clear source, sufficient context, and proof the collection path works as intended.

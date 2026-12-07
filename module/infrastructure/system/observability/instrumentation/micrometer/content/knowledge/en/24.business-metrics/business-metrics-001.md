@@ -1,71 +1,71 @@
-# Chọn câu hỏi nghiệp vụ có thể trả lời bằng số liệu tổng hợp
+# Choosing Business Questions Answerable with Aggregated Metrics
 
-Micrometer không chỉ dùng để theo dõi CPU, bộ nhớ, request latency hoặc connection pool. Ứng dụng cũng có thể công bố metrics phản ánh hoạt động kinh doanh: số đơn hàng đã thanh toán, tốc độ xử lý thanh toán, tỷ lệ thanh toán thất bại, giá trị đơn hàng hoặc số tác vụ đang chờ hoàn tất.
+Micrometer is not only used for tracking CPU, memory, request latency, or connection pools. An application can also publish metrics that reflect business activity: paid order count, payment processing rate, payment failure rate, order value, or the number of tasks waiting to complete.
 
-Một business metric có ích khi nó trả lời một câu hỏi cụ thể và hỗ trợ một quyết định vận hành. Ví dụ, “Có bao nhiêu đơn hàng được thanh toán mỗi phút theo kênh bán?” có thể trả lời bằng Counter. “Giá trị đơn hàng thường nằm trong khoảng nào?” có thể dùng DistributionSummary. “Có bao nhiêu đơn hàng đang chờ giao?” có thể dùng Gauge nếu ứng dụng có trạng thái hiện tại đáng tin cậy.
+A business metric is useful when it answers a specific question and supports an operational decision. For example, "How many orders are paid per minute by sales channel?" can be answered with a Counter. "What range do order values typically fall into?" can use a DistributionSummary. "How many orders are waiting to be shipped?" can use a Gauge if the application has a reliable current state.
 
-Không phải mọi câu hỏi kinh doanh đều phù hợp với metrics. Metrics là dữ liệu tổng hợp theo thời gian và một số chiều có giới hạn. Chúng không thay thế sổ cái tài chính, kho dữ liệu phân tích, lịch sử giao dịch hoặc dữ liệu định danh từng khách hàng.
+Not every business question is suited for metrics. Metrics are aggregated data over time and a bounded set of dimensions. They do not replace a financial ledger, analytical data warehouse, transaction history, or individual customer identifying data.
 
-## 1. Bắt đầu từ quyết định, không bắt đầu từ tên metric
+## 1. Start from the decision, not from the metric name
 
-Trước khi tạo meter, hãy xác định ai sẽ sử dụng số liệu và họ cần quyết định điều gì.
+Before creating a meter, identify who will use the data and what decision they need to make.
 
-Ví dụ:
+For example:
 
-| Câu hỏi nghiệp vụ | Quyết định có thể hỗ trợ | Dạng số liệu phù hợp |
+| Business question | Decision it can support | Suitable data form |
 |---|---|---|
-| Số đơn hàng thanh toán thành công mỗi phút là bao nhiêu? | Theo dõi nhu cầu và phát hiện lưu lượng bán giảm bất thường | Counter và rate |
-| Tỷ lệ thanh toán thất bại có tăng không? | Điều tra cổng thanh toán hoặc thay đổi quy trình checkout | Counter theo kết quả |
-| Giá trị đơn hàng thường là bao nhiêu? | Theo dõi xu hướng giá trị giỏ hàng và thay đổi theo kênh | DistributionSummary |
-| Checkout mất bao lâu? | Phát hiện quy trình mua hàng chậm | Timer và percentile |
-| Có bao nhiêu đơn đang chờ đóng gói? | Điều phối nhân lực hoặc xử lý backlog | Gauge |
-| Khách hàng cụ thể nào bị tính tiền hai lần? | Điều tra một giao dịch | Log, trace và dữ liệu giao dịch |
+| How many orders are successfully paid per minute? | Monitor demand and detect abnormal drops in sales volume | Counter and rate |
+| Is the payment failure rate increasing? | Investigate payment gateways or checkout flow changes | Counter by outcome |
+| What is a typical order value? | Track cart value trends and changes by channel | DistributionSummary |
+| How long does checkout take? | Detect slow purchase workflows | Timer and percentiles |
+| How many orders are waiting to be packed? | Allocate staff or handle backlog | Gauge |
+| Which specific customer was charged twice? | Investigate a single transaction | Logs, traces, and transaction data |
 
-Một câu hỏi phù hợp với metrics thường có các đặc điểm:
+A question suitable for metrics typically has these characteristics:
 
-- Có thể diễn đạt bằng một đại lượng hoặc tỷ lệ rõ ràng.
-- Dữ liệu có thể tổng hợp theo thời gian.
-- Các chiều phân tích có tập giá trị hữu hạn.
-- Có người hoặc hệ thống sẽ hành động khi số liệu thay đổi.
-- Không cần truy xuất từng bản ghi để hiểu kết quả.
+- Can be expressed as a clear quantity or ratio.
+- Data can be aggregated over time.
+- Analysis dimensions have a bounded set of values.
+- A person or system will take action when the numbers change.
+- Individual records do not need to be retrieved to understand the result.
 
-Nếu câu hỏi cần tìm một đơn hàng, khách hàng hoặc sự kiện cụ thể, hãy dùng ID trong log, trace hoặc hệ thống dữ liệu nghiệp vụ. Không đưa ID đó vào tag của metric.
+If a question requires looking up a specific order, customer, or event, put that ID in logs, traces, or business data systems. Do not put that ID into a metric tag.
 
-## 2. Chuyển câu hỏi thành định nghĩa có thể đo
+## 2. Turn the question into a measurable definition
 
-Một business metric cần có định nghĩa thống nhất để các nhóm không diễn giải khác nhau. Trước khi viết code, hãy mô tả:
+A business metric needs a consistent definition so teams do not interpret it differently. Before writing code, describe:
 
-1. **Đối tượng được đếm:** đơn hàng, lần thử thanh toán, lần giao hàng hay phiên checkout?
-2. **Sự kiện bắt đầu:** lúc tạo đơn, gửi yêu cầu thanh toán hay khi trạng thái được xác nhận?
-3. **Sự kiện kết thúc:** lúc thanh toán thành công, thất bại hay hết thời gian chờ?
-4. **Đơn vị:** đơn hàng, lần thử, VND, giây hoặc số tác vụ.
-5. **Tử số và mẫu số:** nếu là tỷ lệ, mỗi bên đại diện cho tập sự kiện nào?
-6. **Cửa sổ thời gian hoặc cohort:** 5 phút gần nhất, một ngày hay nhóm phiên bắt đầu trong cùng ngày?
-7. **Chiều phân tích:** kênh bán, nhà cung cấp thanh toán, vùng hoặc loại sản phẩm có giới hạn.
-8. **Nguồn sự thật:** trạng thái đã commit trong cơ sở dữ liệu, event đã được xác nhận hay bộ đếm tạm thời?
-9. **Người sở hữu:** ai chịu trách nhiệm giải thích và hành động khi số liệu bất thường?
+1. **Entity being counted:** order, payment attempt, delivery attempt, or checkout session?
+2. **Start event:** when the order is created, when the payment request is sent, or when the status is confirmed?
+3. **End event:** when payment succeeds, fails, or times out?
+4. **Unit:** orders, attempts, VND, seconds, or tasks.
+5. **Numerator and denominator:** if it is a ratio, which set of events does each side represent?
+6. **Time window or cohort:** the last 5 minutes, a day, or a group of sessions started on the same day?
+7. **Analysis dimensions:** sales channel, payment provider, region, or a bounded product category.
+8. **Source of truth:** committed state in the database, confirmed event, or temporary counter?
+9. **Owner:** who is responsible for explaining and acting when the metric is abnormal?
 
-Ví dụ, định nghĩa “đơn hàng đã thanh toán” cần nói rõ chỉ đếm một lần khi đơn chuyển sang trạng thái PAID. Nếu hệ thống phát lại event hoặc retry consumer, cùng một đơn hàng không được tính thành nhiều đơn đã thanh toán.
+For example, the definition of "paid order" must state clearly that it is counted only once when the order transitions to the PAID state. If the system replays events or retries a consumer, the same order must not be counted as multiple paid orders.
 
-## 3. Chọn meter theo bản chất câu hỏi
+## 3. Choose the meter based on the nature of the question
 
-| Loại meter | Phù hợp với câu hỏi | Ví dụ nghiệp vụ |
+| Meter type | Suitable for questions like | Business examples |
 |---|---|---|
-| **Counter** | Có bao nhiêu sự kiện đã xảy ra? Tốc độ sự kiện đang tăng hay giảm? | Đơn đã thanh toán, lần thử thanh toán, số lượt hoàn tiền |
-| **Timer** | Một quy trình mất bao lâu? | Thời gian checkout, thời gian xác nhận thanh toán, thời gian xử lý đơn |
-| **DistributionSummary** | Các giá trị số phân bố như thế nào? | Giá trị đơn hàng, số mặt hàng trong giỏ, khối lượng lô nhập |
-| **Gauge** | Trạng thái hiện tại đang có giá trị bao nhiêu? | Số đơn đang chờ đóng gói, số phiên xử lý đang hoạt động |
-| **LongTaskTimer** | Các tác vụ nghiệp vụ dài nào vẫn đang chạy và đã kéo dài bao lâu? | Báo cáo doanh thu đang chạy, batch đối soát đang hoạt động |
+| **Counter** | How many events occurred? Is the event rate increasing or decreasing? | Paid orders, payment attempts, refund count |
+| **Timer** | How long does a workflow take? | Checkout duration, payment confirmation duration, order processing duration |
+| **DistributionSummary** | How are numerical values distributed? | Order value, items per cart, batch import size |
+| **Gauge** | What is the current state value right now? | Orders waiting to be packed, active processing sessions |
+| **LongTaskTimer** | Which long-running business tasks are still in progress and how long have they been running? | Running revenue report, active reconciliation batch |
 
-Không chọn Gauge để đếm số sự kiện tích lũy. Gauge chỉ đọc giá trị hiện tại và có thể giảm khi trạng thái thay đổi. Không chọn Counter cho một đại lượng cần tăng giảm theo trạng thái hiện tại. Hãy dùng meter có ngữ nghĩa phù hợp với câu hỏi.
+Do not choose a Gauge to count cumulative events. A Gauge only reads the current value and can decrease when state changes. Do not choose a Counter for a quantity that needs to rise and fall with current state. Use the meter whose semantics match the question.
 
-## 4. Đếm đơn hàng đã thanh toán bằng Counter
+## 4. Count paid orders with a Counter
 
-Giả sử câu hỏi là: “Mỗi phút có bao nhiêu đơn hàng được thanh toán thành công theo kênh bán?”
+Suppose the question is: "How many orders are successfully paid per minute by sales channel?"
 
-Định nghĩa sự kiện là một đơn hàng chuyển sang trạng thái PAID sau khi giao dịch được xác nhận. Mỗi đơn hàng chỉ được tính một lần. Tag `channel` chỉ nhận các giá trị hữu hạn như `web`, `mobile` và `store`.
+Define the event as an order transitioning to the PAID state after the transaction is confirmed. Each order is counted only once. The `channel` tag accepts only bounded values such as `web`, `mobile`, and `store`.
 
-Có thể tạo Counter theo kênh:
+You can create a Counter by channel:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -89,11 +89,11 @@ public class OrderMetrics {
 }
 ```
 
-Trong code production, `channel` phải đến từ enum hoặc danh sách giá trị đã kiểm soát. Không nhận một chuỗi tùy ý từ request rồi dùng trực tiếp làm tag.
+In production code, `channel` must come from an enum or a controlled allowlist. Do not take an arbitrary string from a request and use it directly as a tag.
 
-Counter là số tích lũy trong vòng đời meter. Khi xem tốc độ đơn hàng, dùng `rate` hoặc `increase` trên backend thay vì đọc raw count như thể nó là số đơn trong phút hiện tại.
+A Counter is a cumulative count over the meter's lifetime. When viewing the order rate, use `rate` or `increase` in the backend instead of reading the raw count as if it were the number of orders in the current minute.
 
-Ví dụ PromQL nếu series Prometheus được export với hậu tố counter thông thường:
+PromQL example if the Prometheus series is exported with the standard counter suffix:
 
 ```promql
 sum by (channel) (
@@ -101,20 +101,20 @@ sum by (channel) (
 )
 ```
 
-Kết quả là tốc độ đơn hàng thanh toán mỗi giây trong cửa sổ 5 phút, phân tách theo kênh. Nhân với 60 nếu dashboard muốn hiển thị đơn hàng mỗi phút.
+The result is the paid order rate per second over a 5-minute window, broken down by channel. Multiply by 60 if the dashboard needs to display orders per minute.
 
-Tên series thực tế phụ thuộc naming convention và phiên bản registry; hãy kiểm tra endpoint export trước khi dùng truy vấn.
+Actual series names depend on the naming convention and registry version; verify the export endpoint before using the query.
 
-## 5. Đo doanh thu và giá trị đơn hàng
+## 5. Measure revenue and order value
 
-Hai câu hỏi sau có vẻ giống nhau nhưng cần cách đo khác nhau:
+The following two questions look similar but require different measurement approaches:
 
-- Tổng giá trị tiền của các đơn hàng đã thanh toán là bao nhiêu?
-- Giá trị của một đơn hàng thường nằm ở mức nào?
+- What is the total monetary value of paid orders?
+- What level does an order's value typically fall into?
 
-Để theo dõi tổng tiền đã thanh toán theo thời gian, có thể dùng Counter tăng theo số tiền dương của từng đơn hàng. Để xem phân bố và tính giá trị đơn hàng trung bình hoặc percentile, dùng DistributionSummary.
+To track total paid amount over time, you can use a Counter incremented by the positive amount of each order. To observe the distribution and compute average order value or percentiles, use a DistributionSummary.
 
-Ví dụ sử dụng VND:
+Example using VND:
 
 ```java
 import io.micrometer.core.instrument.DistributionSummary;
@@ -148,9 +148,9 @@ public class RevenueMetrics {
 }
 ```
 
-Counter `business.revenue.vnd` cộng số tiền đã thanh toán. DistributionSummary `business.order.value.vnd` ghi từng giá trị đơn hàng để theo dõi count, sum và phân bố. Các tag channel phải có tập giá trị giới hạn.
+Counter `business.revenue.vnd` sums the paid amounts. DistributionSummary `business.order.value.vnd` records each order's value to track count, sum, and distribution. The channel tags must have a bounded set of values.
 
-Ví dụ PromQL tính tốc độ ghi nhận doanh thu:
+PromQL example to calculate the revenue recording rate:
 
 ```promql
 sum by (channel) (
@@ -158,9 +158,9 @@ sum by (channel) (
 )
 ```
 
-Tốc độ này có đơn vị VND mỗi giây. Có thể nhân 60 để hiển thị VND mỗi phút.
+This rate is in VND per second. You can multiply by 60 to display VND per minute.
 
-Giá trị đơn hàng trung bình trên cửa sổ 5 phút có thể được tính từ sum và count của DistributionSummary:
+Average order value over a 5-minute window can be computed from the sum and count of the DistributionSummary:
 
 ```promql
 sum by (channel) (
@@ -172,19 +172,19 @@ sum by (channel) (
 )
 ```
 
-Nếu cần p95 giá trị đơn hàng, bật histogram cho DistributionSummary và dùng `histogram_quantile()` trên các bucket tương thích. Không tính p95 bằng cách lấy trung bình p95 của từng instance.
+If you need p95 order value, enable histograms for the DistributionSummary and use `histogram_quantile()` over compatible buckets. Do not compute p95 by averaging per-instance p95 values.
 
-Metrics dùng số dấu phẩy động và có thể reset khi tiến trình khởi động lại. Vì vậy, Counter doanh thu chỉ là tín hiệu vận hành để theo dõi xu hướng. Sổ cái hoặc hệ thống giao dịch đã commit mới là nguồn sự thật cho báo cáo tài chính, đối soát và kiểm toán. Không dùng metrics để quyết toán tiền.
+Metrics use floating-point numbers and can reset when the process restarts. Therefore, a revenue Counter is only an operational signal for tracking trends. The ledger or committed transaction system is the source of truth for financial reporting, reconciliation, and auditing. Do not use metrics for monetary settlement.
 
-Nếu hệ thống hỗ trợ nhiều tiền tệ, không cộng các loại tiền khác nhau vào một meter như thể chúng cùng đơn vị. Có thể tách metric theo currency với tập mã tiền tệ hữu hạn hoặc quy đổi theo chính sách báo cáo đã xác định. Hoàn tiền và chargeback nên được ghi nhận thành meter riêng; net revenue có thể được tính từ gross paid trừ refunds, nhưng báo cáo chính thức vẫn phải lấy từ ledger.
+If the system supports multiple currencies, do not add different currencies into a single meter as if they shared the same unit. You can split metrics by currency with a bounded set of currency codes or convert according to a defined reporting policy. Refunds and chargebacks should be recorded in separate meters; net revenue can be derived from gross paid minus refunds, but official reporting must still come from the ledger.
 
-## 6. Tính tỷ lệ thanh toán thất bại
+## 6. Calculate payment failure rate
 
-Câu hỏi: “Trong các lần thử thanh toán, bao nhiêu phần trăm thất bại?”
+Question: "Among payment attempts, what percentage fail?"
 
-Trước hết phải định nghĩa đơn vị là *payment attempt* hay *payment intent*. Nếu một khách hàng thử thanh toán ba lần cho cùng một đơn, có thể đó là ba attempts nhưng chỉ là một intent. Hai cách đếm trả lời hai câu hỏi khác nhau.
+First, define whether the unit is a *payment attempt* or a *payment intent*. If a customer tries to pay three times for the same order, that may be three attempts but only one intent. The two ways of counting answer two different questions.
 
-Có thể dùng một Counter với tag kết quả:
+You can use a Counter with an outcome/result tag:
 
 ```java
 public void paymentAttemptFinished(
@@ -201,7 +201,7 @@ public void paymentAttemptFinished(
 }
 ```
 
-Tag `provider` cần lấy từ danh sách nhà cung cấp có kiểm soát; `result` chỉ có hai giá trị. Truy vấn tỷ lệ thất bại:
+The `provider` tag must come from a controlled provider list; `result` has only two values. Querying the failure rate:
 
 ```promql
 sum(
@@ -213,9 +213,9 @@ sum(
 )
 ```
 
-Nhân kết quả với 100 để hiển thị phần trăm. Khi không có attempts trong cửa sổ, mẫu số bằng 0 và dashboard cần thể hiện “không có dữ liệu” hoặc xử lý riêng thay vì diễn giải thành tỷ lệ lỗi bằng 0%.
+Multiply the result by 100 to display a percentage. When there are no attempts in the window, the denominator is 0, and the dashboard should show "no data" or handle it separately instead of interpreting it as a 0% error rate.
 
-Nếu muốn phân tích theo nhà cung cấp:
+To break down by provider:
 
 ```promql
 sum by (provider) (
@@ -227,18 +227,18 @@ sum by (provider) (
 )
 ```
 
-Mẫu số phải chứa cả success và failure theo cùng định nghĩa attempt. Nếu một nhánh retry được tính vào tử số nhưng không được tính vào mẫu số, tỷ lệ sẽ sai.
+The denominator must include both success and failure under the same attempt definition. If a retry branch is counted in the numerator but omitted from the denominator, the ratio will be wrong.
 
-## 7. Tỷ lệ chuyển đổi checkout và vấn đề cohort
+## 7. Checkout conversion rate and the cohort problem
 
-Một câu hỏi phổ biến là: “Bao nhiêu checkout dẫn đến thanh toán thành công?”
+A common question is: "How many checkouts lead to a successful payment?"
 
-Có thể ghi nhận hai Counter:
+You can record two Counters:
 
-- `business.checkout.started`: số checkout bắt đầu.
-- `business.checkout.completed`: số checkout hoàn tất bằng thanh toán.
+- `business.checkout.started`: number of checkouts started.
+- `business.checkout.completed`: number of checkouts completed with payment.
 
-Tỷ lệ giữa tốc độ hoàn tất và tốc độ bắt đầu trong cùng cửa sổ có thể dùng như một chỉ báo vận hành:
+The ratio between completion rate and start rate within the same window can serve as an operational indicator:
 
 ```promql
 sum(rate(business_checkout_completed_total[15m]))
@@ -246,19 +246,19 @@ sum(rate(business_checkout_completed_total[15m]))
 sum(rate(business_checkout_started_total[15m]))
 ```
 
-Tuy nhiên, tỷ lệ này không nhất thiết là conversion rate theo cohort. Một checkout bắt đầu trước cửa sổ có thể hoàn tất bên trong cửa sổ; một checkout bắt đầu trong cửa sổ có thể chỉ hoàn tất sau đó. Vì vậy, numerator và denominator không chắc thuộc cùng một nhóm phiên.
+However, this ratio is not necessarily a cohort conversion rate. A checkout started before the window can complete inside the window; a checkout started inside the window might only complete afterward. Therefore, the numerator and denominator do not necessarily belong to the same group of sessions.
 
-Nếu câu hỏi chính xác là “Trong số checkout bắt đầu hôm qua, bao nhiêu phần trăm thanh toán thành công trong vòng 24 giờ?”, cần liên kết các sự kiện theo checkout/session và thời điểm bắt đầu. Đây là phân tích cohort, thường cần event store, warehouse hoặc hệ thống analytics có khả năng giữ khóa liên kết và xử lý sự kiện đến trễ. Counter tổng hợp đơn thuần không thể tái tạo cohort đó.
+If the exact question is "Among checkouts started yesterday, what percentage paid successfully within 24 hours?", you must correlate events by checkout/session and start timestamp. This is cohort analysis, which typically requires an event store, warehouse, or analytics system capable of maintaining join keys and handling late-arriving events. Pure aggregated Counters cannot reconstruct that cohort.
 
-Khi dùng metrics cho dashboard vận hành, hãy đặt tên và mô tả rõ đây là *rolling throughput ratio* hoặc tỷ lệ hoàn tất theo cửa sổ, tránh gọi nó là cohort conversion nếu không có phép liên kết cohort thực sự.
+When using metrics for operational dashboards, clearly name and describe this as a *rolling throughput ratio* or windowed completion ratio, and avoid calling it cohort conversion without actual cohort correlation.
 
-## 8. Đo thời gian của quy trình nghiệp vụ bằng Timer
+## 8. Measure business workflow duration with a Timer
 
-Một câu hỏi khác: “Từ lúc khách bắt đầu checkout đến lúc nhận được kết quả mất bao lâu?”
+Another question: "How long does it take from when a customer starts checkout until they receive a result?"
 
-Nếu toàn bộ thao tác diễn ra đồng bộ trong một lời gọi, có thể dùng Timer quanh khối xử lý. Với quy trình kéo dài qua nhiều request hoặc nhiều service, thời gian cần được tính từ các mốc nghiệp vụ đã lưu và chỉ record khi có kết quả.
+If the entire operation occurs synchronously within a single call, you can use a Timer around the processing block. For workflows spanning multiple requests or services, duration must be calculated from persisted business timestamps and recorded only when an outcome is reached.
 
-Ví dụ đo thời gian từ lúc đơn được tạo đến khi thanh toán hoàn tất:
+Example measuring elapsed time from order creation until payment completes:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -290,15 +290,15 @@ public class CheckoutDurationMetrics {
 }
 ```
 
-Khi checkout hoàn tất, lớp nghiệp vụ tính `Duration` từ hai timestamp đáng tin cậy rồi gọi `recordCompleted`. Nếu cần percentile, bật histogram theo yêu cầu vận hành và chọn bucket quanh các ngưỡng quan trọng.
+When checkout finishes, the business layer calculates `Duration` from two reliable timestamps and calls `recordCompleted`. If percentiles are needed, enable histograms per operational requirements and choose buckets around important thresholds.
 
-Với tác vụ chạy trong cùng tiến trình và cần đo elapsed time chính xác, `System.nanoTime()` phù hợp hơn đồng hồ lịch. Với workflow kéo dài qua nhiều instance hoặc qua thời gian restart, cần dùng timestamp nghiệp vụ đã lưu và xác định rõ cách xử lý clock skew, sự kiện đến trễ và retry.
+For tasks running within the same process that need accurate elapsed time measurement, `System.nanoTime()` is more suitable than wall-clock time. For workflows spanning multiple instances or restarts, use persisted business timestamps and clearly define how to handle clock skew, late events, and retries.
 
-## 9. Theo dõi backlog hiện tại bằng Gauge
+## 9. Track current backlog with a Gauge
 
-Câu hỏi: “Hiện có bao nhiêu đơn hàng đang chờ đóng gói?”
+Question: "How many orders are currently waiting to be packed?"
 
-Đây là trạng thái hiện tại, không phải số đơn từng được tạo. Gauge phù hợp nếu ứng dụng có nguồn trạng thái đáng tin cậy và cập nhật giá trị khi đơn vào hoặc rời hàng đợi.
+This is a current state, not the number of orders ever created. A Gauge is appropriate if the application has a reliable source of state and updates the value when orders enter or leave the queue.
 
 ```java
 import io.micrometer.core.instrument.Gauge;
@@ -330,41 +330,41 @@ public class FulfillmentQueueMetrics {
 }
 ```
 
-Giữ đối tượng `AtomicInteger` trong field để Gauge có thể đọc giá trị suốt vòng đời meter. Trong ứng dụng phân tán, mỗi instance có thể chỉ biết queue cục bộ; nếu cần backlog toàn hệ thống, hãy lấy giá trị từ broker hoặc nguồn trạng thái tập trung và xác định rõ cách tổng hợp.
+Keep the `AtomicInteger` object in a field so the Gauge can read its value throughout the meter's lifetime. In a distributed application, each instance may only know its local queue; if a system-wide backlog is needed, obtain the value from a broker or centralized state store and clearly define how to aggregate it.
 
-Không tăng Gauge mỗi khi có đơn hàng mà không giảm khi đơn rời queue. Nếu mục tiêu là tổng số đơn đã vào queue, hãy dùng Counter riêng. Gauge biểu diễn số đang chờ tại thời điểm quan sát.
+Do not increment a Gauge whenever an order arrives without decrementing when it leaves the queue. If the goal is the total number of orders that entered the queue, use a separate Counter. A Gauge represents the number currently waiting at observation time.
 
-## 10. Chọn tag để phân tích mà không làm cardinality tăng cao
+## 10. Choose tags for analysis without exploding cardinality
 
-Tag cho phép phân tích business metric theo những chiều có ý nghĩa, nhưng mỗi tổ hợp tag tạo một meter/time series riêng.
+Tags allow slicing business metrics along meaningful dimensions, but each tag combination creates a separate meter/time series.
 
-Các chiều thường có thể kiểm soát:
+Commonly controllable dimensions:
 
 - `channel`: web, mobile, store.
-- `payment_provider`: các nhà cung cấp đã tích hợp.
+- `payment_provider`: integrated providers.
 - `result`: success, failure, timeout.
-- `region`: tập vùng triển khai đã định nghĩa.
+- `region`: defined deployment regions.
 - `order_type`: standard, express, subscription.
 
-Các giá trị cần tránh làm tag:
+Values to avoid using as tags:
 
 - `order_id`, `customer_id`, `checkout_id`.
-- Email, số điện thoại hoặc dữ liệu cá nhân.
-- URL chứa mã đơn hàng hoặc mã người dùng.
-- Nội dung lỗi, tên file hoặc chuỗi tự do.
-- SKU nếu danh mục có thể rất lớn và thay đổi thường xuyên.
+- Email, phone number, or personal data.
+- URLs containing order IDs or user IDs.
+- Error messages, filenames, or free-form strings.
+- SKUs if the catalog can be very large and change frequently.
 
-Nếu cần điều tra một đơn hàng cụ thể, hãy ghi ID vào log hoặc trace với chính sách bảo vệ dữ liệu phù hợp. Metrics nên giữ các chiều tổng hợp có tập giá trị nhỏ, ổn định và có người sử dụng.
+If you need to investigate a specific order, record the ID in logs or traces with appropriate data protection policies. Metrics should keep aggregate dimensions with small, stable value sets that someone actually uses.
 
-## 11. Chọn cửa sổ thời gian và cách tổng hợp
+## 11. Choose time windows and aggregation methods
 
-Business metric cần được đọc trong ngữ cảnh thời gian. Cùng một Counter có thể trả lời các câu hỏi khác nhau tùy cửa sổ:
+Business metrics must be read in a time context. The same Counter can answer different questions depending on the window:
 
-- `rate(...[5m])`: tốc độ ngắn hạn để phát hiện thay đổi gần đây.
-- `increase(...[1h])`: số tăng ước tính trong một giờ.
-- `rate(...[1d])`: xu hướng dài hơn, nếu scrape interval và retention phù hợp.
+- `rate(...[5m])`: short-term rate to detect recent changes.
+- `increase(...[1h])`: estimated increase over one hour.
+- `rate(...[1d])`: longer trend, if scrape interval and retention are suitable.
 
-Ví dụ số đơn đã thanh toán trong một giờ:
+Example of paid orders over one hour:
 
 ```promql
 sum by (channel) (
@@ -372,15 +372,15 @@ sum by (channel) (
 )
 ```
 
-Số liệu theo ngày có thể chịu ảnh hưởng của múi giờ, lịch bán hàng, ngày nghỉ và mùa vụ. Nếu dashboard cần ngày nghiệp vụ theo múi giờ địa phương, hãy xác định điều đó ở lớp truy vấn hoặc analytics; Prometheus lưu timestamp theo thời gian chuẩn UTC.
+Daily metrics can be affected by time zones, sales schedules, holidays, and seasonality. If a dashboard needs business days in a local time zone, define that in the query or analytics layer; Prometheus stores timestamps in UTC.
 
-Khi tổng hợp nhiều instance, thường dùng `sum` cho Counter throughput và các bucket histogram tương thích. Với Gauge, chọn phép tổng hợp theo ý nghĩa: `sum` nếu mỗi instance sở hữu một phần backlog không trùng lặp; `max` nếu muốn thấy instance có queue lớn nhất. Không dùng cùng một phép tổng hợp cho mọi meter.
+When aggregating across multiple instances, `sum` is typically used for throughput Counters and compatible histogram buckets. For a Gauge, choose the aggregation according to its meaning: `sum` if each instance owns a non-overlapping slice of the backlog; `max` if you want to see the instance with the largest queue. Do not use the same aggregation for every meter.
 
-## 12. Ghi metrics đúng thời điểm của event
+## 12. Record metrics at the right event moment
 
-Business metric chỉ có ý nghĩa nếu được tăng ở đúng thời điểm nghiệp vụ được xác nhận.
+A business metric is only meaningful if it is incremented at the exact moment the business outcome is confirmed.
 
-Ví dụ, nếu tăng `orders.paid` trước khi transaction lưu trạng thái PAID commit, transaction có thể rollback nhưng Counter vẫn tăng. Một cách tiếp cận trong Spring là phát domain event trong transaction và xử lý metric sau commit:
+For example, if `orders.paid` is incremented before the transaction saving the PAID state commits, the transaction could roll back while the Counter still increments. One approach in Spring is to publish a domain event inside the transaction and process the metric after commit:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -410,81 +410,81 @@ public class PaidOrderMetricsListener {
 }
 ```
 
-Listener chỉ xử lý event khi transaction chứa event đã commit. Giá trị `channel` vẫn phải được chuẩn hóa về tập giá trị hữu hạn trước khi dùng làm tag.
+The listener only processes the event when the transaction containing the event has committed. The `channel` value must still be normalized to a bounded set of values before being used as a tag.
 
-Publisher phải phát `OrderPaidEvent` trong một transaction đang hoạt động, sau khi xác định chuyển trạng thái PAID. Nếu event được phát ngoài transaction, listener `@TransactionalEventListener` mặc định sẽ không xử lý event đó.
+The publisher must emit `OrderPaidEvent` inside an active transaction after determining the PAID transition. If the event is published outside a transaction, `@TransactionalEventListener` will not process that event by default.
 
-Cách này tránh đếm một đơn bị rollback. Tuy nhiên, metric không phải sổ cái bền vững: tiến trình có thể dừng sau commit nhưng trước khi listener cập nhật Counter; hoặc event có thể được giao lại và bị đếm lặp. Nếu số liệu cần đầy đủ để đối soát, dùng transactional outbox hoặc pipeline sự kiện có idempotency và kho dữ liệu bền vững. Metrics chỉ nên là tín hiệu tổng hợp phục vụ quan sát.
+This approach avoids counting a rolled-back order. However, a metric is not a durable ledger: the process can stop after commit but before the listener updates the Counter; or an event may be redelivered and double-counted. If the figures must be complete for reconciliation, use a transactional outbox or an idempotent event pipeline and a durable data store. Metrics should only serve as aggregated observability signals.
 
-## 13. Xử lý retry, duplicate và event đến trễ
+## 13. Handle retries, duplicates, and late-arriving events
 
-Một event nghiệp vụ có thể được phát lại khi consumer retry, broker giao ít nhất một lần hoặc dịch vụ phục hồi sau sự cố. Counter không biết event đã được xử lý trước đó hay chưa.
+A business event can be replayed when a consumer retries, a broker delivers at-least-once, or a service recovers from an outage. A Counter does not know whether an event has already been processed.
 
-Cần xác định rõ:
+Be explicit about:
 
-- Đếm mỗi lần giao event hay mỗi chuyển trạng thái nghiệp vụ?
-- Retry thanh toán là một attempt mới hay tiếp tục cùng một attempt?
-- Duplicate event có được loại bằng event ID hoặc business key ở tầng xử lý không?
-- Metric ghi ở nơi phát event hay nơi consumer xác nhận kết quả?
-- Sự kiện đến trễ được tính vào thời điểm xảy ra hay thời điểm xử lý?
+- Counting per event delivery or per business state transition?
+- Is a payment retry a new attempt or a continuation of the same attempt?
+- Are duplicate events deduplicated by event ID or business key in the processing layer?
+- Is the metric recorded where the event is emitted or where the consumer confirms the result?
+- Are late-arriving events attributed to occurrence time or processing time?
 
-Nếu mục tiêu là đếm payment attempts, mỗi lần thử hợp lệ nên được ghi nhận một lần. Nếu mục tiêu là đếm đơn đã thanh toán, nhiều event retry cho cùng một order không được làm tăng số đơn. Cần idempotency ở tầng nghiệp vụ hoặc consumer trước khi cập nhật metric.
+If the goal is counting payment attempts, each valid attempt should be recorded once. If the goal is counting paid orders, multiple retry events for the same order must not increase the order count. Idempotency is required in the business or consumer layer before updating the metric.
 
-Counter được cập nhật trong bộ nhớ và có thể reset khi process restart. Prometheus có thể xử lý counter reset khi dùng `rate` hoặc `increase`, nhưng không thể khôi phục một event chưa từng được scrape hoặc đã bị mất trước khi export. Vì vậy, không dùng raw Counter làm dữ liệu kiểm toán.
+Counters are updated in memory and can reset on process restarts. Prometheus can handle counter resets when using `rate` or `increase`, but it cannot recover an event that was never scraped or was lost before export. Therefore, do not use raw Counters as audit data.
 
-## 14. Business metrics khác gì technical metrics?
+## 14. How do business metrics differ from technical metrics?
 
-Hai nhóm metrics bổ sung cho nhau:
+The two groups of metrics complement each other:
 
 | Business metrics | Technical metrics |
 |---|---|
-| Đơn đã thanh toán | HTTP request rate |
-| Tỷ lệ payment failure | HTTP 5xx rate |
-| Giá trị đơn hàng | CPU và memory |
-| Thời gian checkout | Server request latency |
-| Đơn đang chờ đóng gói | Executor queue và thread pool |
-| Doanh thu vận hành theo thời gian | Database connection pool |
+| Paid orders | HTTP request rate |
+| Payment failure rate | HTTP 5xx rate |
+| Order value | CPU and memory |
+| Checkout duration | Server request latency |
+| Orders waiting to be packed | Executor queue and thread pool |
+| Operational revenue over time | Database connection pool |
 
-Ví dụ, nếu số đơn thanh toán giảm, technical metrics giúp tìm nguyên nhân:
+For example, if paid orders drop, technical metrics help locate the cause:
 
-- HTTP request rate có giảm theo không?
-- Tỷ lệ 5xx có tăng không?
-- Payment provider latency có tăng không?
-- Database pool có pending connection không?
-- Checkout latency có vượt ngưỡng không?
+- Did the HTTP request rate drop as well?
+- Did the 5xx rate increase?
+- Did payment provider latency increase?
+- Does the database pool have pending connections?
+- Did checkout latency cross a threshold?
 
-Business metrics cho biết tác động lên hoạt động kinh doanh; technical metrics giúp xác định tình trạng hệ thống có thể gây ra tác động đó.
+Business metrics show the impact on business operations; technical metrics help identify the system conditions that may be causing that impact.
 
-## 15. Những câu hỏi không nên giải quyết chỉ bằng metrics
+## 15. Questions that should not be solved with metrics alone
 
-| Câu hỏi | Vì sao metrics tổng hợp chưa đủ | Nguồn phù hợp |
+| Question | Why aggregated metrics are insufficient | Appropriate source |
 |---|---|---|
-| Khách hàng nào bị charge hai lần? | Cần định danh và lịch sử giao dịch cụ thể | Ledger, payment record, log/trace |
-| Doanh thu ròng chính xác theo kỳ kế toán là bao nhiêu? | Cần xử lý hoàn tiền, điều chỉnh, thuế, đối soát và quy tắc kế toán | Sổ cái và hệ thống tài chính |
-| Bao nhiêu khách hàng duy nhất đã mua trong tháng? | Counter đếm sự kiện, không tự khử trùng người dùng theo cohort | Warehouse hoặc analytics có identity resolution |
-| Vì sao một nhóm khách hàng rời bỏ checkout? | Cần liên kết hành trình và ngữ cảnh người dùng | Event analytics, nghiên cứu người dùng |
-| Đơn hàng nào đang bị treo? | Gauge chỉ cho biết số lượng tổng hợp | Database, queue inspection, trace |
-| Một khách hàng đã trải qua những bước nào? | Metrics không lưu chuỗi sự kiện cá nhân | Event store hoặc audit log |
+| Which customer was charged twice? | Requires identity and specific transaction history | Ledger, payment records, logs/traces |
+| What is the exact net revenue for an accounting period? | Requires handling refunds, adjustments, taxes, reconciliation, and accounting rules | Ledger and financial systems |
+| How many unique customers purchased this month? | Counters count events, not deduplicated users per cohort | Warehouse or analytics with identity resolution |
+| Why did a group of customers abandon checkout? | Requires correlating user journeys and context | Event analytics, user research |
+| Which orders are stuck? | A Gauge only shows aggregate count | Database, queue inspection, traces |
+| What steps did a specific customer go through? | Metrics do not store individual event sequences | Event store or audit log |
 
-Metrics vẫn có thể cung cấp chỉ báo tổng quan cho những lĩnh vực này, nhưng không chứa đủ dữ liệu để trả lời câu hỏi ở cấp bản ghi hoặc cohort.
+Metrics can still provide high-level indicators for these areas, but they do not contain enough data to answer record-level or cohort-level questions.
 
-## 16. Thiết kế dashboard business metrics có thể hành động
+## 16. Design actionable business metrics dashboards
 
-Một dashboard hữu ích nên nhóm các panel theo quyết định vận hành:
+A useful dashboard should group panels by operational decision:
 
-- **Nhu cầu:** đơn đã thanh toán mỗi phút, checkout bắt đầu, số đơn theo kênh.
-- **Chất lượng giao dịch:** tỷ lệ payment failure, timeout và refund.
-- **Giá trị:** giá trị đơn hàng trung bình, p95 order value, tốc độ ghi nhận doanh thu.
-- **Hiệu suất quy trình:** checkout duration p50/p95/p99.
-- **Backlog:** đơn đang chờ đóng gói, tuổi của backlog hoặc số tác vụ fulfillment đang hoạt động.
+- **Demand:** paid orders per minute, checkouts started, orders by channel.
+- **Transaction quality:** payment failure rate, timeouts, and refunds.
+- **Value:** average order value, p95 order value, revenue recording rate.
+- **Workflow performance:** checkout duration p50/p95/p99.
+- **Backlog:** orders waiting to be packed, backlog age, or active fulfillment tasks.
 
-Mỗi panel nên có mô tả metric, đơn vị, cửa sổ thời gian và tag đang dùng. Alert chỉ nên tạo khi có hành động cụ thể, ví dụ payment failure rate tăng vượt ngưỡng trong khi traffic đủ lớn. Không tạo cảnh báo cho mọi biến động nhỏ của doanh thu hoặc số đơn vì hoạt động kinh doanh có thể có chu kỳ theo giờ và ngày.
+Each panel should state the metric description, unit, time window, and tags used. Alerts should only be created when there is a concrete action, such as payment failure rate exceeding a threshold while traffic is sufficiently high. Do not alert on every small fluctuation in revenue or order count because business activity often has hourly and daily cycles.
 
-## 17. Kiểm thử định nghĩa và instrumentation
+## 17. Test definitions and instrumentation
 
-Kiểm thử business metrics cần xác minh cả số đếm lẫn ngữ nghĩa event.
+Testing business metrics requires verifying both counts and event semantics.
 
-Ví dụ với Counter:
+Example with a Counter:
 
 ```java
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -523,58 +523,57 @@ class OrderMetricsTest {
 }
 ```
 
-Test này xác nhận phép phân nhóm theo channel. Trong production code, nên dùng enum hoặc validation để bảo đảm giá trị tag hợp lệ.
+This test verifies grouping by channel. In production code, use an enum or validation to ensure tag values are valid.
 
-Ngoài test meter, cần test luồng nghiệp vụ:
+Beyond meter tests, test the business flow:
 
-- Transaction rollback không làm tăng số đơn đã thanh toán.
-- Một order chuyển sang PAID chỉ được đếm một lần.
-- Duplicate event không làm tăng Counter lần nữa nếu định nghĩa là đơn duy nhất.
-- Refund được ghi vào metric riêng.
-- Checkout duration dùng đúng hai mốc bắt đầu và kết thúc.
-- Gauge giảm khi đơn rời hàng đợi.
-- Tag không chứa order ID hoặc customer ID.
+- A transaction rollback does not increment paid orders.
+- An order transitioning to PAID is counted only once.
+- Duplicate events do not increment the Counter again if the definition is unique orders.
+- Refunds are recorded in a separate metric.
+- Checkout duration uses the correct start and end timestamps.
+- The Gauge decreases when an order leaves the queue.
+- Tags do not contain order IDs or customer IDs.
 
-Dùng `SimpleMeterRegistry` để kiểm tra instrumentation trong unit test; dùng integration test để xác nhận event lifecycle, transaction và export schema.
+Use `SimpleMeterRegistry` to check instrumentation in unit tests; use integration tests to verify the event lifecycle, transactions, and export schema.
 
-## 18. Những lỗi thường gặp
+## 18. Common mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Đếm order created thay cho order paid | Số liệu không phản ánh doanh thu đã xác nhận | Đặt tên và event theo trạng thái nghiệp vụ |
-| Ghi Counter trước transaction commit | Rollback vẫn bị tính | Ghi sau commit hoặc qua event pipeline |
-| Đếm mỗi lần delivery của event | Duplicate làm tăng số liệu | Idempotency trước khi ghi metric |
-| Dùng Counter để biểu diễn backlog | Giá trị không giảm khi xử lý xong | Dùng Gauge cho trạng thái hiện tại |
-| Dùng ID khách hàng làm tag | Cardinality tăng rất cao và có rủi ro dữ liệu cá nhân | Dùng log/trace hoặc analytics |
-| Gọi rolling ratio là cohort conversion | Numerator và denominator có thể thuộc các nhóm khác nhau | Dùng cohort analytics có liên kết sự kiện |
-| Cộng nhiều loại tiền vào một Counter | Đơn vị không còn ý nghĩa | Tách theo currency hoặc quy đổi theo chính sách |
-| Dùng Counter làm sổ cái doanh thu | Có thể mất, reset hoặc đếm lặp | Dùng ledger làm nguồn sự thật |
-| Alert khi traffic quá thấp | Một vài event làm tỷ lệ dao động mạnh | Kết hợp điều kiện về số lượng mẫu |
-| Tổng hợp Gauge bằng sum không đúng | Có thể đếm trùng trạng thái giữa instance | Xác định quyền sở hữu và semantics trước khi aggregate |
+| Counting order created instead of order paid | Numbers do not reflect confirmed revenue | Name and trigger events according to business state |
+| Recording Counter before transaction commit | Rollbacks still get counted | Record after commit or via an event pipeline |
+| Counting every event delivery | Duplicates inflate metrics | Apply idempotency before recording metrics |
+| Using a Counter to represent backlog | Value does not decrease when items complete | Use a Gauge for current state |
+| Using customer ID as a tag | Cardinality explodes and poses PII risk | Use logs/traces or analytics |
+| Calling a rolling ratio cohort conversion | Numerator and denominator may belong to different groups | Use cohort analytics with event correlation |
+| Adding multiple currencies into one Counter | Units lose meaning | Split by currency or convert per policy |
+| Using a Counter as a revenue ledger | Can lose counts, reset, or double-count | Use a ledger as source of truth |
+| Alerting when traffic is too low | A few events cause wide rate swings | Combine with a minimum sample condition |
+| Aggregating Gauges with sum incorrectly | Can double-count state across instances | Clarify ownership and semantics before aggregating |
 
-## 19. Checklist chọn business metric
+## 19. Business metric selection checklist
 
-- [ ] Câu hỏi hỗ trợ quyết định cụ thể nào?
-- [ ] Đơn vị được đếm là event, entity, attempt hay trạng thái?
-- [ ] Đã định nghĩa thời điểm event được xác nhận?
-- [ ] Nếu là tỷ lệ, tử số và mẫu số có cùng semantics không?
-- [ ] Đây là rolling ratio hay cohort conversion?
-- [ ] Đã chọn đúng Counter, Timer, DistributionSummary, Gauge hoặc LongTaskTimer?
-- [ ] Đơn vị và currency có nhất quán không?
-- [ ] Tag có tập giá trị hữu hạn và không chứa dữ liệu định danh không?
-- [ ] Duplicate, retry, rollback và event đến trễ được xử lý thế nào?
-- [ ] Cửa sổ thời gian có phù hợp với chu kỳ nghiệp vụ không?
-- [ ] Có nguồn dữ liệu bền vững để đối soát khi cần không?
-- [ ] Có người sở hữu dashboard và hành động khi metric bất thường không?
-- [ ] Đã kiểm thử cả meter lẫn luồng nghiệp vụ tạo event chưa?
+- [ ] Which specific decision does the question support?
+- [ ] Is the counted unit an event, entity, attempt, or state?
+- [ ] Is the moment the event is confirmed clearly defined?
+- [ ] If it is a ratio, do the numerator and denominator share the same semantics?
+- [ ] Is this a rolling ratio or a cohort conversion?
+- [ ] Did you choose the right Counter, Timer, DistributionSummary, Gauge, or LongTaskTimer?
+- [ ] Are units and currency consistent?
+- [ ] Do tags have a bounded set of values and contain no identifying data?
+- [ ] How are duplicates, retries, rollbacks, and late events handled?
+- [ ] Does the time window fit the business cycle?
+- [ ] Is there a durable data source for reconciliation when needed?
+- [ ] Is there an owner for the dashboard and actions when a metric is abnormal?
+- [ ] Have both the meter and the business event flow been tested?
 
-Một business metric tốt bắt đầu từ câu hỏi và định nghĩa nghiệp vụ rõ ràng. Counter trả lời số sự kiện và tốc độ; Timer đo thời lượng quy trình; DistributionSummary mô tả phân bố giá trị; Gauge phản ánh trạng thái hiện tại. Hãy giữ tag ở mức tổng hợp, ghi nhận đúng thời điểm nghiệp vụ được xác nhận và dùng hệ thống dữ liệu bền vững cho đối soát hoặc phân tích cohort. Khi kết hợp business metrics với technical metrics, đội ngũ có thể thấy cả tác động lên hoạt động kinh doanh lẫn nguyên nhân kỹ thuật đứng phía sau.
+A good business metric starts from a clear business question and definition. Counters answer event counts and rates; Timers measure workflow duration; DistributionSummaries describe value distributions; Gauges reflect current state. Keep tags at an aggregate level, record at the exact moment a business outcome is confirmed, and rely on durable data systems for reconciliation or cohort analysis. When combining business metrics with technical metrics, teams can see both the impact on business operations and the technical causes behind it.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html) — đếm sự kiện và cách diễn giải counter.
-- [Micrometer Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html) — đo thời lượng và phân phối thời gian.
-- [Micrometer Distribution Summaries](https://docs.micrometer.io/micrometer/reference/concepts/distribution-summaries.html) — ghi nhận phân bố các giá trị số.
-- [Micrometer Gauges](https://docs.micrometer.io/micrometer/reference/concepts/gauges.html) — đo trạng thái hiện tại.
-- [Prometheus Metric Types](https://prometheus.io/docs/concepts/metric_types/) — semantics của counter, gauge, histogram và summary.
-
+- [Micrometer Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html) — event counting and interpreting counters.
+- [Micrometer Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html) — measuring duration and timing distributions.
+- [Micrometer Distribution Summaries](https://docs.micrometer.io/micrometer/reference/concepts/distribution-summaries.html) — recording distributions of numerical values.
+- [Micrometer Gauges](https://docs.micrometer.io/micrometer/reference/concepts/gauges.html) — measuring current state.
+- [Prometheus Metric Types](https://prometheus.io/docs/concepts/metric_types/) — semantics of counters, gauges, histograms, and summaries.

@@ -1,190 +1,190 @@
-# Cấu hình sampling cho RUM và Session Replay
+# Configuring Sampling for RUM and Session Replay
 
-Sampling quyết định những phiên nào được thu thập và những bản ghi nào còn có thể dùng khi điều tra. Một cấu hình quá thấp có thể bỏ lỡ lỗi hiếm; cấu hình quá rộng có thể tạo nhiều dữ liệu không được sử dụng. Cần chọn tỷ lệ dựa trên câu hỏi vận hành, lượng truy cập và ngân sách dữ liệu, đồng thời hiểu rõ mỗi tỷ lệ áp dụng ở đâu.
+Sampling determines which sessions are collected and which recordings remain available during investigations. Rates set too low can miss rare errors; rates set too high generate telemetry nobody uses. Choose rates from operational questions, traffic volume, and data budgets while understanding exactly where each rate applies.
 
-Bài thuộc chương RUM và Session Replay của module Datadog. Các ví dụ cấu hình sử dụng Browser SDK để giải thích quan hệ giữa RUM, Session Replay, retention và APM. Khái niệm có thể áp dụng khi lập kế hoạch cho mobile, nhưng tên API và điều kiện của từng SDK cần được đối chiếu riêng. Mọi tỷ lệ dưới đây là ví dụ học tập, không phải cấu hình mặc định nên áp dụng cho mọi ứng dụng.
+This lesson belongs to the RUM and Session Replay chapter of the Datadog module. Configuration examples use the Browser SDK to explain relationships among RUM, Session Replay, retention, and APM. Concepts carry over to mobile planning, though exact API names and conditions must be checked per SDK. All rates below are learning examples—not default recommendations for every application.
 
-## 1. Phân biệt các điểm chọn dữ liệu
+## 1. Distinguish the Data Selection Checkpoints
 
-Một session đi qua nhiều điều kiện trước khi có thể xem đầy đủ trong Datadog:
+A session passes through several gates before it can be viewed in full inside Datadog:
 
 ```mermaid
 flowchart TD
-    A[Phiên sử dụng ứng dụng] --> B[SDK hoạt động và được phép thu]
-    B --> C[Sampling session tại SDK]
-    C --> D[Dữ liệu RUM được gửi và ingest]
-    D --> E[Metrics từ dữ liệu ingest]
-    D --> F[Retention filters và quota]
-    F --> G[Session chi tiết có thể truy vấn]
-    C --> H[Chọn Session Replay và thời điểm ghi]
-    H --> I[Dữ liệu Replay đã thu]
+    A[Application usage session] --> B[SDK active and tracking consented]
+    B --> C[Session sampling at SDK]
+    C --> D[RUM data sent and ingested]
+    D --> E[Metrics from ingested data]
+    D --> F[Retention filters and quota]
+    F --> G[Queryable detailed sessions]
+    C --> H[Session Replay selection and start timing]
+    H --> I[Captured Replay data]
     I --> F
-    D --> J[Correlation với trace theo cấu hình]
+    D --> J[Trace correlation per config]
 ```
 
-Sơ đồ giúp phân biệt ba câu hỏi:
+The diagram separates three questions:
 
-1. **Có thu và gửi session không?** Đây là phạm vi sampling tại SDK.
-2. **Có ghi replay không, ghi từ lúc nào?** Đây là phạm vi chọn và điều khiển Replay.
-3. **Có giữ session chi tiết để tìm lại không?** Đây là phạm vi retention khi dùng mô hình tương ứng.
+1. **Is the session collected and sent?** That is SDK-level sampling.
+2. **Is replay recorded, and starting when?** That is Replay selection and recording control.
+3. **Is the detailed session retained for querying?** That is retention scope when using that model.
 
-Datadog phân biệt sampling phía client ở đầu session với sampling/retention phía server sau ingestion. Server-side retention filters thuộc RUM without Limits. [Best Practices for RUM Sampling](https://docs.datadoghq.com/real_user_monitoring/guide/best-practices-for-rum-sampling/).
+Datadog separates client-side sampling at session start from server-side retention filtering post-ingestion. Server-side retention filters belong to RUM without Limits. [Best Practices for RUM Sampling](https://docs.datadoghq.com/real_user_monitoring/guide/best-practices-for-rum-sampling/).
 
-Không thể coi mọi khoảng trống dữ liệu là sampling. SDK tải thất bại, consent, bộ chặn, mạng, cấu hình site hoặc time range sai cũng có thể làm người điều tra không thấy dữ liệu.
+Not every data gap stems from sampling. Failed SDK loads, consent, blockers, network issues, wrong site configuration, or wrong time windows can equally hide data from investigators.
 
-## 2. Hai tỷ lệ Browser RUM cần nhớ
+## 2. Two Browser RUM Rates to Know
 
-| Tham số | Ý nghĩa trong cấu hình Browser |
+| Parameter | Meaning in Browser configuration |
 | --- | --- |
-| `sessionSampleRate` | Tỷ lệ session được chọn để thu RUM tại SDK |
-| `sessionReplaySampleRate` | Tỷ lệ chọn Replay trong tập session RUM đã được lấy mẫu |
+| `sessionSampleRate` | Percentage of sessions selected for RUM collection at the SDK |
+| `sessionReplaySampleRate` | Percentage of RUM-sampled sessions selected for Replay |
 
-Hai giá trị dùng đơn vị phần trăm, từ 0 đến 100. `sessionReplaySampleRate` được áp dụng sau tỷ lệ session RUM, không phải một tỷ lệ độc lập trên toàn bộ khách truy cập. [Browser RUM & Session Replay sampling](https://docs.datadoghq.com/real_user_monitoring/guide/sampling-browser-plans/).
+Both accept percentages from 0 to 100. `sessionReplaySampleRate` applies downstream of RUM session sampling—not independently over all visitors. [Browser RUM & Session Replay Sampling](https://docs.datadoghq.com/real_user_monitoring/guide/sampling-browser-plans/).
 
-Ví dụ:
+Example:
 
 ```javascript
 datadogRum.init({
-  // Cac tham so application, site va service khac
+  // Other application, site, and service parameters
   sessionSampleRate: 40,
   sessionReplaySampleRate: 25,
 });
 ```
 
-Trong mô hình đơn giản:
+Under the simple model:
 
 ```text
-RUM:    40% số session đủ điều kiện
-Replay: 25% trong số session RUM đó
+RUM:    40% of eligible sessions
+Replay: 25% of those RUM sessions
 
-Replay so với tập ban đầu:
+Replay share of initial eligible sessions:
 40% × 25% = 10%
 ```
 
-Không phải `40% + 25% = 65%`. Replay là một khả năng bổ sung của một phần session RUM, không phải một tập session khác để cộng thẳng vào lượng RUM.
+It is not `40% + 25% = 65%`. Replay is an added capability on a subset of RUM sessions, not a separate pool added onto RUM volume.
 
-### 2.1. Một bảng tính kỳ vọng
+### 2.1. An Expectations Table
 
-Giả sử có 100.000 session đủ điều kiện và chưa xét mất dữ liệu, điều khiển ghi thủ công hay retention:
+Suppose 100,000 eligible sessions occur, ignoring data loss, manual recording controls, and retention:
 
-| RUM rate | Replay rate | RUM kỳ vọng | Replay kỳ vọng | Replay trên tập ban đầu |
+| RUM rate | Replay rate | Expected RUM | Expected Replay | Replay of initial pool |
 | ---: | ---: | ---: | ---: | ---: |
-| 100% | 0% | 100.000 | 0 | 0% |
-| 100% | 10% | 100.000 | 10.000 | 10% |
-| 50% | 10% | 50.000 | 5.000 | 5% |
-| 40% | 25% | 40.000 | 10.000 | 10% |
-| 20% | 50% | 20.000 | 10.000 | 10% |
-| 10% | 100% | 10.000 | 10.000 | 10% |
+| 100% | 0% | 100,000 | 0 | 0% |
+| 100% | 10% | 100,000 | 10,000 | 10% |
+| 50% | 10% | 50,000 | 5,000 | 5% |
+| 40% | 25% | 40,000 | 10,000 | 10% |
+| 20% | 50% | 20,000 | 10,000 | 10% |
+| 10% | 100% | 10,000 | 10,000 | 10% |
 
-Ba dòng cuối có cùng số replay kỳ vọng nhưng lượng RUM khác nhau. Chúng không tương đương về khả năng phân tích metrics, lỗi hoặc những session không có Replay.
+The last three rows produce identical expected replay counts yet very different RUM volumes. They are not equivalent for metric fidelity, error analysis, or sessions without Replay.
 
-Ví dụ nếu giữ RUM 10% và Replay 100%, bạn quan sát trực quan một phần nhỏ phiên. Nếu giữ RUM 100% và Replay 10%, bạn có phạm vi RUM rộng hơn nhưng vẫn chỉ ghi Replay cho một phần. Nên chọn theo mục tiêu thay vì chỉ nhìn số replay cuối cùng.
+For instance, keeping RUM at 10% and Replay at 100% yields visual playback for a narrow slice of traffic. Keeping RUM at 100% and Replay at 10% gives broad RUM coverage while recording Replay selectively. Choose based on goals rather than final replay counts alone.
 
-### 2.2. Công thức để lập kế hoạch
+### 2.2. Formulas for Planning
 
-Đặt:
+Let:
 
 ```text
-N = số session trong tập đủ điều kiện
+N = eligible sessions in population
 r = sessionSampleRate / 100
 q = sessionReplaySampleRate / 100
 
-RUM kỳ vọng     = N × r
-Replay kỳ vọng  = N × r × q
-RUM không Replay kỳ vọng = N × r × (1 - q)
+Expected RUM                = N × r
+Expected Replay             = N × r × q
+Expected RUM without Replay = N × r × (1 - q)
 ```
 
-Đây là công thức cho đường sampling thông thường. Phiên không tới điểm ghi thủ công, ghi cưỡng bức, sự cố SDK, retention và quota cần được xét riêng.
+These apply to standard sampling. Sessions that never reach manual recording triggers, forced recordings, SDK failures, retention, and quotas must be accounted for separately.
 
-“Đủ điều kiện” nghĩa là điều kiện thu thập đã được đáp ứng theo cấu hình ứng dụng. Không lấy toàn bộ lượt HTTP trên CDN làm N rồi kỳ vọng bằng số session RUM; một session có nhiều request và không phải request nào cũng thuộc một trình duyệt được thu.
+"Eligible" means collection conditions are satisfied per application rules. Never equate raw CDN HTTP hits with `N` and expect matching RUM session counts; one session spawns many requests, and not every request comes from a tracked browser.
 
-## 3. Sampling theo session không phải bốc thăm mỗi event
+## 3. Session Sampling Is Not a Per-Event Coin Flip
 
-### 3.1. Giữ bối cảnh của một hành trình
+### 3.1. Preserving Journey Context
 
-Trong client-side sampling, Browser SDK quyết định chọn session ở đầu phiên. Các view và telemetry liên quan của session bị loại sẽ không được thu theo đường thông thường. [Browser advanced configuration](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/advanced_configuration/).
+With client-side sampling, the Browser SDK decides whether to keep a session at its start. Views and related telemetry for dropped sessions are omitted on the standard path. [Browser Advanced Configuration](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/advanced_configuration/).
 
-Điều này khác với:
+This differs from:
 
 ```text
-Mỗi lần click → lấy ngẫu nhiên 10%
-Mỗi lỗi → lấy ngẫu nhiên 10%
-Mỗi resource → lấy ngẫu nhiên 10%
+Every click → random 10%
+Every error → random 10%
+Every resource → random 10%
 ```
 
-Nếu tự thêm một phép `Math.random()` vào mọi handler lỗi, bạn đang tạo thêm một lớp chọn event với hành vi khác. Một session được giữ có thể vẫn mất chính lỗi cần điều tra do lớp chọn tự tạo đó.
+Adding your own `Math.random()` inside error handlers introduces an extra event-level filter with different behavior. A sampled session could still drop the exact error you need to investigate.
 
-Ưu tiên cơ chế sampling được hỗ trợ để giữ hiểu biết rõ ràng về tập dữ liệu. Chỉ thêm cơ chế riêng khi có nhu cầu đã xác định và có cách đánh giá tác động.
+Prefer supported sampling mechanisms so dataset semantics remain clear. Add custom logic only for well-defined needs with clear impact evaluation.
 
-### 3.2. Reload không nhất thiết tạo một lần chọn mới
+### 3.2. Reloading Does Not Guarantee a Fresh Sampling Draw
 
-Một session có thể kéo dài qua nhiều trang hoặc lần điều hướng. Reload cùng tab không phải bằng chứng đã tạo một session độc lập và thực hiện bốc thăm mới.
+A session spans multiple page loads and navigations. Reloading the same tab does not prove an independent session started or a fresh sampling draw ran.
 
-Khi xác minh tỷ lệ trong lab, cần tạo các session độc lập theo cơ chế được hỗ trợ. Đừng reload mười lần rồi kết luận “10% phải có đúng một lần gửi”.
+When verifying sampling rates in a lab, create independent sessions via supported APIs. Never reload ten times and expect "10% must send exactly once."
 
-Datadog cung cấp API dừng session; một session mới bắt đầu ở tương tác tiếp theo. Đây có thể là công cụ kiểm chứng trong lab với phiên bản SDK hỗ trợ, không phải thao tác nên gọi liên tục trong production để ép lấy mẫu lại. [Browser SDK public API](https://datadoghq.dev/browser-sdk/interfaces/_datadog_browser-rum.DatadogRum.html).
+Datadog provides an API to stop the current session so the next interaction starts a new one. This works well for lab testing in compatible SDK versions, though it should never be called repeatedly in production to force re-sampling. [Browser SDK Public API](https://datadoghq.dev/browser-sdk/interfaces/_datadog_browser-rum.DatadogRum.html).
 
-### 3.3. Session, view, người dùng và số request có mẫu số khác nhau
+### 3.3. Sessions, Views, Users, and Requests Have Different Denominators
 
-Một session có thể có 2 view hoặc 100 view. Vì vậy, lấy 20% session không bảo đảm đúng 20% resource events, byte gửi hoặc người dùng được định danh trong từng khoảng.
+One session can have 2 views or 100 views. Sampling 20% of sessions therefore does not guarantee exactly 20% of resource events, transmitted bytes, or identified users in any given period.
 
-Ví dụ:
+Example:
 
-| Session giả định | Số resource events |
+| Hypothetical session | Resource events |
 | --- | ---: |
 | A | 10 |
 | B | 20 |
-| C | 1.000 |
+| C | 1,000 |
 
-Nếu C được chọn còn A và B không được chọn, tỷ lệ session giữ là một phần ba nhưng phần lớn resource events lại thuộc session đã giữ. Khi lập kế hoạch băng thông, cần thêm đặc điểm độ dài và mức hoạt động của phiên.
+If C is sampled while A and B are dropped, one-third of sessions were kept yet most resource events came from that single retained session. Account for session length and activity density when forecasting bandwidth.
 
-Không dùng tỷ lệ session làm công thức chính xác cho mọi loại dữ liệu hoặc hóa đơn.
+Never treat session sampling rates as exact multipliers for every telemetry type or billing dimension.
 
-## 4. Giá trị kỳ vọng không phải quota cứng
+## 4. Expected Values Are Not Hard Quotas
 
-### 4.1. Mẫu nhỏ có thể khác tỷ lệ cấu hình
+### 4.1. Small Samples Diverge from Configured Percentages
 
-Với 100 session và tỷ lệ 10%, số được chọn không bắt buộc đúng 10. Kết quả có thể thấp hơn hoặc cao hơn do việc chọn ngẫu nhiên.
+With 100 sessions at 10%, the selected count need not equal 10. Random variation produces higher or lower counts.
 
-Trong mô hình độc lập, xác suất không chọn được phiên nào trong n phiên là:
-
-```text
-P(không có mẫu) = (1 - r)^n
-```
-
-Ví dụ một lỗi chỉ ảnh hưởng 10 session, RUM rate là 10%:
+Under independent selection, the probability of capturing zero sessions out of `n` is:
 
 ```text
-P(không thu session lỗi nào)
-  = 0,9^10
-  ≈ 34,9%
+P(zero samples) = (1 - r)^n
 ```
 
-Đây là phép tính xác suất minh họa với giả thiết các quyết định độc lập và cùng tỷ lệ. Nó cho thấy một tỷ lệ trông hợp lý với tổng lưu lượng lớn vẫn có thể bỏ lỡ nhóm nhỏ.
+Suppose a bug affects only 10 sessions and RUM sampling is 10%:
 
-### 4.2. Lỗi hiếm cần được tính theo nhóm thực sự quan tâm
+```text
+P(zero failing sessions collected)
+  = 0.9^10
+  ≈ 34.9%
+```
 
-Giả sử ứng dụng có một triệu session mỗi ngày, nhưng chỉ 20 session dùng một tính năng mới. RUM 1% cho toàn ứng dụng tạo nhiều dữ liệu ở mức tổng, nhưng số session của tính năng mới kỳ vọng chỉ là 0,2.
+This illustrative calculation assumes independent, equal-rate draws. It demonstrates how a rate suited for huge total traffic can easily miss small cohorts.
 
-Các câu hỏi nên đặt trước khi hạ tỷ lệ:
+### 4.2. Size Sampling for the Smallest Critical Cohort
 
-- Nhóm ít lưu lượng quan trọng nhất có bao nhiêu session?
-- Mục tiêu là theo dõi xu hướng hay tìm ví dụ của một lỗi hiếm?
-- Cần bao nhiêu session đủ bối cảnh cho mỗi incident?
-- Có rollout/canary nào cần mức quan sát cao hơn?
-- Có thể dùng retention để giữ phiên quan trọng sau khi đã ingest không?
+Suppose an app handles one million daily sessions, yet only 20 sessions visit a new feature. App-wide 1% RUM creates plenty of aggregate data, yet expected sessions on the new feature drop to 0.2.
 
-Đừng dùng số session toàn ứng dụng để suy rằng mọi browser, phiên bản hoặc vùng đều có đủ mẫu.
+Ask these questions before lowering rates:
 
-### 4.3. Sampling không tự phát hiện lỗi trong tương lai
+- How many sessions does the smallest critical cohort generate?
+- Is the goal tracking broad trends or catching concrete examples of rare bugs?
+- How many contextualized sessions are needed per incident?
+- Do canary or rollout cohorts need higher visibility?
+- Can server-side retention keep critical sessions after broad ingestion?
 
-Head-based sampling không biết trước một session sẽ lỗi hay chậm. Nếu nó loại phiên ngay từ đầu, retention filter phía server không thể lấy lại telemetry chưa gửi.
+Never use app-wide session totals to assume every browser, release, or region receives adequate samples.
 
-Muốn ưu tiên giữ phiên lỗi sau khi biết có lỗi, cần một đường ingest đủ rộng và cơ chế retention tương ứng. Muốn có Replay trước thời điểm lỗi, còn phải bảo đảm đoạn đó đã được ghi; giữ lại RUM error không tự sinh hình ảnh của quá khứ.
+### 4.3. Head-Based Sampling Cannot Predict Future Errors
 
-## 5. Một cấu hình Browser SDK có chủ đích
+Head-based sampling does not know at session start whether the session will hit an error or slowdown. Once a session is dropped at the client, server-side retention filters cannot recover unsent events.
 
-Ví dụ cho ứng dụng lab:
+To prioritize keeping error sessions after errors occur, maintain broad ingestion paired with appropriate retention filters. To ensure Replay covers actions preceding an error, recording must already be active; keeping a RUM error cannot retroactively capture unrecorded DOM frames.
+
+## 5. An Intentional Browser SDK Configuration
+
+Lab application example:
 
 ```javascript
 import { datadogRum } from '@datadog/browser-rum';
@@ -227,46 +227,46 @@ export function applyObservabilityPreference(allowed) {
 }
 ```
 
-Đây là mẫu JavaScript cho lab đã có SDK, không phải toàn bộ tích hợp ứng dụng. Cần thay application/site/client token, khởi tạo đúng thời điểm và nối preference với lựa chọn thực tế của người dùng. [Browser client-side setup](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/setup/client/).
+This is a JavaScript snippet for a lab app with the SDK installed, not a full app integration. Supply valid application, site, and client tokens, initialize at the proper lifecycle point, and connect `applyObservabilityPreference` to real user choices. [Browser Client-Side Setup](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/setup/client/).
 
-`sampling_policy` là context tự quy ước để nhận biết chính sách của ví dụ; nó không tự thay đổi sampling hoặc retention phía Datadog.
+`sampling_policy` is a self-defined context tag identifying this example policy; it does not alter Datadog sampling or retention rules.
 
-### 5.1. Ghi rõ tỷ lệ thay vì phụ thuộc mặc định
+### 5.1. Set Rates Explicitly Instead of Relying on Defaults
 
-Tài liệu Browser SDK ghi nhận từ v5, `sessionReplaySampleRate` mặc định là 0 và session được chọn Replay tự bắt đầu ghi, trừ khi cấu hình điều khiển thủ công. Khi nâng cấp từ cấu hình cũ, cần đối chiếu hành vi theo phiên bản. [Browser SDK upgrade](https://docs.datadoghq.com/real_user_monitoring/guide/browser-sdk-upgrade/).
+Browser SDK docs note that starting in v5, `sessionReplaySampleRate` defaults to 0 and Replay-sampled sessions start recording automatically unless configured for manual start. Verify per-version behavior when upgrading older setups. [Browser SDK Upgrade](https://docs.datadoghq.com/real_user_monitoring/guide/browser-sdk-upgrade/).
 
-Một hệ thống nên quản lý rõ:
+Track these settings explicitly:
 
 ```text
 SDK version
-Application và site
+Application and site
 RUM rate
 Replay rate
-Tự động hay ghi thủ công
-Privacy/consent
-Retention/quota nếu có
-Ngày áp dụng và owner
+Automatic vs manual recording
+Privacy/consent rules
+Retention/quota if applicable
+Effective date and owner
 ```
 
-Nếu chỉ ghi “RUM sampling 10%”, người trực chưa biết đó là 10% ở SDK hay giữ 10% sau ingestion.
+Simply writing "RUM sampling 10%" leaves on-call engineers unsure whether that refers to 10% SDK collection or 10% post-ingestion retention.
 
-### 5.2. Consent và privacy không phải nút sampling
+### 5.2. Consent and Privacy Are Not Sampling Knobs
 
-`trackingConsent: 'not-granted'` và trạng thái lấy mẫu trả lời hai câu hỏi khác nhau. Browser SDK cho phép cập nhật consent qua `setTrackingConsent()`; ứng dụng cần cung cấp trạng thái đúng theo luồng của mình. [Browser advanced configuration](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/advanced_configuration/).
+`trackingConsent: 'not-granted'` and sampling percentages answer unrelated questions. The Browser SDK supports updating consent via `setTrackingConsent()`; the application must supply the right state from its flow. [Browser Advanced Configuration](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/advanced_configuration/).
 
-Sampling 1% không phải một cơ chế tự động làm an toàn nội dung của 1% đó. Replay privacy cần được cấu hình và kiểm chứng riêng; dữ liệu bị mask ở SDK không được thu nguyên dạng để mở lại sau. [Session Replay privacy options](https://docs.datadoghq.com/session_replay/privacy_options/).
+Sampling 1% does not magically make that 1% privacy-safe. Configure and test Replay privacy independently; elements masked at the SDK are never transmitted in raw form to be unmasked later. [Session Replay Privacy Options](https://docs.datadoghq.com/session_replay/privacy_options/).
 
-## 6. Điều khiển thời điểm ghi Replay
+## 6. Control When Replay Recording Starts
 
-### 6.1. Ghi toàn phiên được chọn hay chỉ từ một trạng thái?
+### 6.1. Record Full Sampled Sessions or Start at Specific States?
 
-Nếu mục tiêu là xem hành trình trước lỗi, ghi từ đầu những session được chọn có thể hữu ích. Nếu chỉ cần một luồng cụ thể như giỏ hàng, có thể bắt đầu ghi khi vào luồng đó để giảm phần không cần thiết.
+If investigating errors requires seeing earlier steps, recording sampled sessions from the start helps. If only a sensitive flow like checkout matters, start recording upon entering that flow to trim unnecessary capture.
 
-Mẫu cấu hình bổ sung cho ứng dụng lab:
+Additional config snippet for the lab app:
 
 ```javascript
 datadogRum.init({
-  // Application/site/service va cac tham so can thiet khac
+  // Application/site/service and other required options
   sessionSampleRate: 100,
   sessionReplaySampleRate: 20,
   startSessionReplayRecordingManually: true,
@@ -274,9 +274,9 @@ datadogRum.init({
 });
 ```
 
-Các tham số cần được ghép vào đúng một lần `init()` của ứng dụng; không gọi khởi tạo hai lần vì ví dụ được tách thành nhiều đoạn.
+Combine options into the single `init()` call of your application; never call `init()` twice just because snippets appear separately in documentation.
 
-Khi ứng dụng vào trạng thái đã xác định:
+When entering and leaving the target state:
 
 ```javascript
 export function onCheckoutEntered() {
@@ -288,85 +288,85 @@ export function onCheckoutLeft() {
 }
 ```
 
-`startSessionReplayRecordingManually`, start và stop là cơ chế Browser Replay được hỗ trợ. Lời gọi start thông thường không có nghĩa mọi session đều được chọn ngoài tỷ lệ đã cấu hình. [Session Replay setup](https://docs.datadoghq.com/session_replay/browser/setup_and_configuration/).
+`startSessionReplayRecordingManually`, start, and stop are supported Browser Replay APIs. Calling standard `startSessionReplayRecording()` does not override the configured Replay sampling rate for unsampled sessions. [Session Replay Setup](https://docs.datadoghq.com/session_replay/browser/setup_and_configuration/).
 
-Nếu một session không bao giờ vào checkout, nó có thể có RUM mà không có Replay. Với cùng replay rate, cách ghi theo trạng thái sẽ cho số bản ghi thực tế khác ví dụ giả định ghi tự động cho mọi session được chọn.
+If a session never enters checkout, it can have RUM telemetry without Replay. Even at the same `sessionReplaySampleRate`, state-gated recording produces fewer recordings than automatic full-session recording.
 
-### 6.2. Bắt đầu sau lỗi không khôi phục được trước lỗi
+### 6.2. Starting After an Error Cannot Recover Prior Activity
 
-Giả sử lỗi xảy ra lúc 10:05 và ứng dụng mới bắt đầu ghi Replay lúc đó. Đoạn 10:00–10:05 chưa ghi không tự xuất hiện.
+Suppose an error happens at 10:05 and the app triggers Replay recording afterward. The 10:00–10:05 window was never recorded and cannot be reconstructed.
 
-Có thể vẫn điều tra các RUM events đã thu trước lỗi, nhưng dữ liệu hình ảnh có ranh giới riêng. Hãy đặt tên chính sách đúng mục đích:
-
-```text
-Replay từ đầu một phần session
-≠ Replay từ lúc vào checkout
-≠ Replay từ lúc phát hiện vấn đề
-```
-
-Chọn phương án dựa trên nhu cầu tái hiện, không chỉ phần trăm muốn thấy trên dashboard.
-
-### 6.3. Force recording là một đường thu đặc biệt
-
-Browser SDK có tùy chọn `startSessionReplayRecording({ force: true })` để bắt đầu ghi cho phần còn lại của session kể cả khi ban đầu không được chọn Replay. Cần kiểm tra phiên bản, điều kiện và tác động của đường này trước khi sử dụng. [Browser Replay manual recording](https://docs.datadoghq.com/session_replay/setup_and_configuration/#start-or-stop-the-recording-manually).
-
-Khi dùng RUM without Limits, forced replays thuộc cơ chế giữ riêng. Vì vậy, không tính toàn bộ lượng Replay chỉ bằng `N × r × q` nếu ứng dụng còn gọi force theo các điều kiện khác.
-
-Không gắn force vào mọi click hoặc mọi lỗi mà chưa có phạm vi. Một lỗi vòng lặp hay một điều kiện quá rộng có thể làm lượng bản ghi tăng mạnh so với kế hoạch sampling nền.
-
-## 7. RUM without Limits: chọn dữ liệu giữ sau ingestion
-
-### 7.1. Phạm vi metrics và phạm vi session chi tiết
-
-RUM without Limits tách ingestion với retention của session chi tiết. Metrics trên dữ liệu đã ingest được tính trước khi giữ hoặc loại session theo retention; điều này không bao gồm session bị SDK loại ngay từ đầu. [RUM without Limits](https://docs.datadoghq.com/real_user_monitoring/rum_without_limits/), [Analyze Performance with Metrics](https://docs.datadoghq.com/real_user_monitoring/rum_without_limits/metrics/).
-
-Ví dụ:
+Earlier RUM events can still be inspected, while visual replay obeys its recording boundary. Name policies accurately:
 
 ```text
-100.000 session đủ điều kiện
-SDK giữ 50%
-→ khoảng 50.000 session đi vào đường ingest
-
-Retention giữ một phần của tập đó
-→ session chi tiết có thể ít hơn 50.000
-
-Metrics trước retention phản ánh tập ingest,
-không tự khôi phục 50.000 session SDK đã bỏ.
+Replay from start of a subset of sessions
+≠ Replay from checkout entry
+≠ Replay from incident detection
 ```
 
-Không dùng cụm “metrics 100%” mà bỏ mẫu số. Cần nói “100% dữ liệu đã ingest” khi đó là phạm vi thực tế.
+Select based on reproduction needs, not merely a clean percentage on a dashboard.
 
-### 7.2. Retention filter dựa vào event, quyết định giữ cả session
+### 6.3. Force Recording Is a Special Collection Path
 
-Retention filters xét các event theo điều kiện và tỷ lệ. Khi có quyết định giữ hợp lệ, session cùng các sự kiện được giữ; việc một event không được chọn chưa có nghĩa mọi event sau của session đều không còn cơ hội. [Retain Data with Retention Filters](https://docs.datadoghq.com/real_user_monitoring/rum_without_limits/retention_filters/).
+The Browser SDK provides `startSessionReplayRecording({ force: true })` to start recording the remainder of a session even if it was not initially sampled for Replay. Check SDK version, constraints, and volume impact before adopting it. [Browser Replay Manual Recording](https://docs.datadoghq.com/session_replay/setup_and_configuration/#start-or-stop-the-recording-manually).
 
-Một thiết kế ví dụ:
+With RUM without Limits, forced replays follow dedicated retention rules. Do not forecast total Replay solely via `N × r × q` if app code triggers forced recording on separate conditions.
 
-| Ưu tiên | Phạm vi cần giữ | Tỷ lệ minh họa |
+Never bind forced recording to every click or error without tight bounds. A tight error loop or overly broad trigger can spike recording volume far beyond baseline budgets.
+
+## 7. RUM without Limits: Selecting Data to Retain Post-Ingestion
+
+### 7.1. Ingested Metrics Scope vs. Retained Session Scope
+
+RUM without Limits decouples ingestion from detailed session retention. Metrics over ingested data are computed before retention filters keep or drop detailed sessions; sessions already dropped at the SDK are never included. [RUM without Limits](https://docs.datadoghq.com/real_user_monitoring/rum_without_limits/), [Analyze Performance with Metrics](https://docs.datadoghq.com/real_user_monitoring/rum_without_limits/metrics/).
+
+Example:
+
+```text
+100,000 eligible sessions
+SDK keeps 50%
+→ roughly 50,000 sessions enter ingestion
+
+Retention keeps a subset of those
+→ detailed sessions may be under 50,000
+
+Pre-retention metrics reflect ingested sessions,
+not the 50,000 dropped by the SDK.
+```
+
+Never say "100% metrics" without naming the denominator. State "100% of ingested data" when that is the true scope.
+
+### 7.2. Retention Filters Evaluate Events to Keep Whole Sessions
+
+Retention filters match events by condition and rate. Once a keep decision triggers, the entire session and its events are retained; an unmatched single event does not preclude later events in that session from matching. [Retain Data with Retention Filters](https://docs.datadoghq.com/real_user_monitoring/rum_without_limits/retention_filters/).
+
+Example policy design:
+
+| Priority | Scope to retain | Illustrative rate |
 | --- | --- | ---: |
-| Cao | Session có Replay cần dùng | 100% trong phạm vi được chọn |
-| Cao | Lỗi quan trọng hoặc release canary | 100% theo điều kiện đã định |
-| Trung bình | Luồng nghiệp vụ có giá trị điều tra | 50% hoặc mức đã đánh giá |
-| Nền | Session hoàn tất còn lại | 5% |
+| High | Sessions with needed Replay | 100% within selected scope |
+| High | Critical errors or canary releases | 100% per defined condition |
+| Medium | High-value investigation business flows | 50% or evaluated rate |
+| Baseline | Remaining completed sessions | 5% |
 
-Tỷ lệ ở bảng không phải khuyến nghị áp dụng nguyên vẹn. Phải ước lượng số lượng cho từng nhóm, phần giao nhau và quota trước khi bật.
+Table rates are not universal recommendations. Estimate volumes, overlap across groups, and quotas before enabling.
 
-### 7.3. Đặt filter cụ thể trước filter rộng
+### 7.3. Order Specific Filters Above Broad Fallbacks
 
-Một event dừng ở filter khớp đầu tiên cho lần đánh giá đó. Vì vậy, filter rộng ở trên có thể làm filter cụ thể phía dưới không nhận được chính event cần giữ.
+Each event stops at the first matching filter during evaluation. Placing a broad catch-all filter first prevents narrower high-value filters below it from evaluating those events.
 
-Datadog khuyến nghị filter cụ thể/tỷ lệ cao phía trên và fallback tổng quát phía dưới. Với fallback, `@session.is_active:false` giúp chờ session kết thúc để các filter quan trọng có cơ hội trước. [Retention Filter Best Practices](https://docs.datadoghq.com/real_user_monitoring/guide/retention_filter_best_practices/).
+Datadog recommends placing high-rate/specific filters at the top and broad fallbacks at the bottom. For fallbacks, `@session.is_active:false` waits until the session finishes so priority filters have first claim. [Retention Filter Best Practices](https://docs.datadoghq.com/real_user_monitoring/guide/retention_filter_best_practices/).
 
-Ví dụ kế hoạch lab:
+Example lab ordering:
 
 ```text
-1. Giữ session có replay được cần đến
-2. Giữ session có lỗi của chức năng quan trọng
-3. Giữ session của release canary đang điều tra
-4. Giữ tỷ lệ nhỏ session đã kết thúc còn lại
+1. Keep sessions with needed replay
+2. Keep sessions with errors in critical features
+3. Keep sessions from canary release under watch
+4. Keep small percentage of remaining completed sessions
 ```
 
-Các query minh họa cần được chọn đúng loại event trong UI, chẳng hạn:
+Sample queries require matching the right event scope in the UI, such as:
 
 ```text
 @session.has_replay:true
@@ -376,441 +376,441 @@ Các query minh họa cần được chọn đúng loại event trong UI, chẳn
 @type:session @session.is_active:false
 ```
 
-Không dùng `@session.error.count:<2` để đại diện chắc chắn “session không lỗi” ngay lúc bắt đầu. Bộ đếm có thể còn thay đổi trong khi phiên đang diễn ra.
+Never use `@session.error.count:<2` as a guarantee of an "error-free session" at session start—the counter can increment later while the session remains active.
 
-### 7.4. Không cộng tỷ lệ các filter
+### 7.4. Do Not Sum Filter Percentages
 
-Nếu một session vừa có replay vừa có lỗi, nó có thể nằm trong nhiều điều kiện. Không tính `100% + 50%` thành 150% hoặc nhân tất cả filter để dự báo dữ liệu.
+A single session can carry both a replay and an error, matching multiple rules. Never add `100% + 50%` into 150% or multiply across filters when forecasting volume.
 
-Lập kế hoạch theo tập hợp:
+Plan using set unions:
 
 ```text
-Session có Replay
-hợp với session lỗi
-hợp với session canary
-hợp với mẫu nền
+Sessions with Replay
+∪ sessions with errors
+∪ canary sessions
+∪ baseline sample
 ```
 
-Cần tránh đếm lặp phần giao nhau. Thứ tự event, cập nhật session và quyết định giữ làm số lượng thực tế phức tạp hơn phép cộng tỷ lệ từng dòng.
+Avoid double-counting intersections. Event arrival order, session updates, and retention evaluation make actual counts subtler than row-by-row addition.
 
-Đối chiếu ước lượng với dữ liệu sử dụng thực sau khi cấu hình để điều chỉnh chính sách.
+Compare estimates against observed usage metrics after rollout and tune policies accordingly.
 
-## 8. Replay đã ghi chưa chắc là Replay sẽ được giữ
+## 8. Recorded Replay Is Not Automatically Retained Replay
 
-### 8.1. Hai quyết định khác nhau
+### 8.1. Two Separate Decisions
 
-Ở phía browser, bạn chọn có ghi Replay không. Ở phía Datadog trong mô hình retention, bạn còn chọn giữ session nào.
+On the browser, you decide whether to record Replay. In Datadog under retention models, you decide which sessions to keep.
 
-Nếu SDK ghi Replay cho nhiều session nhưng retention không giữ các session đó, trải nghiệm tìm lại không giống kế hoạch “mọi replay đã thu đều xem được”. Cần thiết kế rõ filter liên quan Replay.
+If the SDK records Replay for many sessions while retention filters discard those sessions, search results will not match a plan assuming "every recorded replay is viewable." Configure Replay-related retention filters explicitly.
 
-Tài liệu retention mô tả việc giữ session có Replay đi kèm giữ bản ghi và tác động sử dụng tương ứng. Forced Replay có đường giữ mặc định riêng. [Retention filters và Replay](https://docs.datadoghq.com/real_user_monitoring/rum_without_limits/retention_filters/#how-retention-filters-work-with-replays).
+Retention docs detail how keeping sessions with Replay preserves recordings alongside usage impact. Forced Replays follow dedicated default retention rules. [Retention Filters and Replay](https://docs.datadoghq.com/real_user_monitoring/rum_without_limits/retention_filters/#how-retention-filters-work-with-replays).
 
-Ví dụ:
+Example:
 
 ```text
-Mục tiêu:
-Có khoảng 2.000 session Replay để điều tra/ngày
+Goal:
+Keep roughly 2,000 Replay sessions per day for investigation
 
-Không đủ nếu chỉ đặt:
-SDK dự kiến ghi 2.000 Replay/ngày
+Insufficient on its own:
+SDK configured to record ~2,000 Replays/day
 
-Còn cần:
-Kiểm tra session Replay được giữ,
-quota, điều kiện ghi và dữ liệu thực nhận.
+Also required:
+Verify Replay sessions retained,
+quotas, recording conditions, and actual received data.
 ```
 
-### 8.2. Giữ lỗi không đồng nghĩa có Replay của lỗi
+### 8.2. Retaining Errors Does Not Mean Having Replays of Errors
 
-Nếu chỉ 5% session có Replay nhưng retention giữ mọi session lỗi đã ingest, phần lớn session lỗi có thể vẫn không có dữ liệu hình ảnh.
+If only 5% of sessions record Replay while retention keeps 100% of ingested error sessions, most retained error sessions will still lack visual playback.
 
-Kết quả đó hợp lý nếu chiến lược ưu tiên metrics/error stack rộng và chỉ cần một số ví dụ Replay. Nếu mục tiêu là nhìn thao tác của mọi lỗi quan trọng, phải thiết kế đường ghi và lượng dữ liệu riêng; không kỳ vọng retention tự bổ sung đoạn chưa thu.
+That works fine when the strategy prioritizes broad metrics and error stacks alongside occasional visual samples. If visual playback is needed for every critical error, design recording coverage and budget intentionally—retention cannot invent unrecorded video.
 
-Một bảng chính sách nên có cả hai cột:
+Policy tables should pair both columns:
 
-| Nhóm | Chính sách thu Replay | Chính sách giữ chi tiết |
+| Group | Replay collection policy | Detailed retention policy |
 | --- | --- | --- |
-| Lưu lượng nền | Một tỷ lệ nhỏ | Một mẫu nền |
-| Canary mới | Tỷ lệ đã dự trù | Ưu tiên giữ theo release |
-| Luồng checkout | Ghi từ đầu hoặc từ trạng thái đã chọn | Giữ tập cần điều tra |
-| Phiên lỗi | Tùy dữ liệu đã ghi hoặc đường thu có chủ đích | Giữ theo điều kiện lỗi |
+| Baseline traffic | Small percentage | Baseline sample |
+| New canary | Budgeted rate | Priority retention by release |
+| Checkout flow | Full session or state-triggered | Keep target investigation set |
+| Error sessions | Depends on recorded traffic or intentional capture | Keep per error conditions |
 
-## 9. Quota là công cụ giữ dữ liệu, không phải giới hạn mọi chi phí
+## 9. Quotas Cap Detailed Retention, Not All Observability Costs
 
-Retention quota cấu hình số session giữ mỗi ngày cho application. Khi đạt ngưỡng, Datadog có lựa chọn dừng giữ hoặc giảm còn 10% những session lẽ ra được giữ; permanent retention filters là ngoại lệ không bị quota này áp dụng. [Retention Quotas](https://docs.datadoghq.com/real_user_monitoring/rum_without_limits/retention_quotas/).
+Retention quotas cap daily retained sessions per application. Once hit, Datadog can stop retaining or throttle to 10% of otherwise-retained sessions; permanent retention filters are exempt from this quota. [Retention Quotas](https://docs.datadoghq.com/real_user_monitoring/rum_without_limits/retention_quotas/).
 
-### 9.1. Hiểu tác động đến khả năng điều tra
+### 9.1. Understand Investigation Impact
 
-Giả sử quota đạt lúc 15:00. Nếu chọn dừng retention, một sự cố lúc 18:00 có thể có ít session chi tiết hơn cần thiết, dù SDK vẫn hoạt động theo cấu hình thu.
+Suppose the quota fills at 15:00. With stop-retaining enabled, an outage at 18:00 may lack detailed sessions even though the SDK kept collecting normally.
 
-Quota vì vậy cần gắn với:
+Every quota must document:
 
-- Giờ reset và phạm vi application.
-- Lưu lượng theo thời gian trong ngày.
-- Nhóm dữ liệu ưu tiên.
-- Cách xử lý khi tiến gần hoặc đạt quota.
-- Owner theo dõi sử dụng.
-- Khoảng trống điều tra chấp nhận được.
+- Reset time and application scope.
+- Diurnal traffic profile.
+- Priority data groups.
+- Behavior when approaching or hitting the cap.
+- Owner monitoring usage.
+- Acceptable investigation blind spots.
 
-Không đặt một quota chỉ để khớp ngân sách rồi coi mọi incident còn đủ bằng chứng.
+Never set a quota purely to match a budget figure and assume incidents remain well-evidenced afterward.
 
-### 9.2. Dừng giữ và giảm tỷ lệ có đánh đổi khác nhau
+### 9.2. Stopping vs. Throttling Carry Different Trade-Offs
 
-| Chính sách khi đạt ngưỡng | Lợi ích lập kế hoạch | Hạn chế |
+| Behavior at cap | Planning benefit | Limitation |
 | --- | --- | --- |
-| Dừng giữ | Hạn chế phần giữ thuộc phạm vi quota | Có thể tạo khoảng trống chi tiết đến khi reset |
-| Giảm retention | Tiếp tục có một phần dữ liệu | Không phải một trần cứng cho mọi dữ liệu/sản phẩm |
-| Điều chỉnh chính sách trước ngưỡng | Giữ chủ động tập quan trọng | Cần theo dõi và quy trình cập nhật |
+| Stop retaining | Hard cap on quota-scoped retention | Can leave complete detail gaps until reset |
+| Throttle retention | Keeps partial visibility flowing | Not a strict hard ceiling across all products |
+| Adjust filters pre-cap | Actively preserves high-priority cohorts | Requires active monitoring and change process |
 
-Theo dõi số session bị quota chặn; Datadog có metric `rum.measure.usage.quota_blocked_sessions` cho nhu cầu này. [Theo dõi quota usage](https://docs.datadoghq.com/real_user_monitoring/rum_without_limits/retention_quotas/#monitor-quota-usage).
+Track quota-blocked sessions using Datadog's `rum.measure.usage.quota_blocked_sessions` metric. [Monitor Quota Usage](https://docs.datadoghq.com/real_user_monitoring/rum_without_limits/retention_quotas/#monitor-quota-usage).
 
-Quota retention không tự giới hạn băng thông browser, mọi lượng APM hoặc toàn bộ chi phí quan sát. Cần xem các đường dữ liệu riêng.
+Retention quotas do not automatically limit browser bandwidth, APM volumes, or total observability bills. Govern each data stream separately.
 
-## 10. Tăng RUM rate mà không vô tình tăng Replay quá mạnh
+## 10. Raising RUM Without Accidentally Spiking Replay
 
-Giả sử cấu hình cũ:
+Suppose the prior setup was:
 
 ```text
-N = 100.000 session/ngày
+N = 100,000 sessions/day
 RUM rate = 20%
 Replay rate = 10%
 
-Replay kỳ vọng = 100.000 × 0,2 × 0,1 = 2.000
+Expected Replays = 100,000 × 0.2 × 0.1 = 2,000
 ```
 
-Bạn muốn tăng RUM lên 100% để có phạm vi metrics ingest rộng hơn. Nếu giữ Replay 10%:
+You raise RUM to 100% for broader ingested metrics. Leaving Replay at 10% produces:
 
 ```text
-Replay mới = 100.000 × 1 × 0,1 = 10.000
+New Replays = 100,000 × 1 × 0.1 = 10,000
 ```
 
-Lượng Replay kỳ vọng tăng năm lần, dù mục tiêu ban đầu chỉ là tăng RUM.
+Expected Replay jumps fivefold even though you only intended to expand RUM.
 
-Để giữ khoảng 2.000 Replay trong các giả thiết không đổi:
+To keep roughly 2,000 Replays under unchanged conditions:
 
 ```text
-q mới = r cũ × q cũ / r mới
-       = 0,2 × 0,1 / 1
-       = 0,02
+new q = old r × old q / new r
+      = 0.2 × 0.1 / 1
+      = 0.02
 
-Replay rate mới = 2%
+New Replay rate = 2%
 ```
 
-Datadog cũng hướng dẫn điều chỉnh tỷ lệ Replay khi tăng RUM trong quá trình dùng RUM without Limits. [Điều chỉnh sampling cho ứng dụng hiện có](https://docs.datadoghq.com/real_user_monitoring/rum_without_limits/).
+Datadog similarly recommends recalculating Replay rates when expanding RUM under RUM without Limits. [Adjust Sampling for Existing Apps](https://docs.datadoghq.com/real_user_monitoring/rum_without_limits/).
 
-### 10.1. Công thức giữ lượng thu ổn định cần giả thiết
+### 10.1. Constant-Volume Math Relies on Assumptions
 
-Công thức trên giả định:
+The formula assumes:
 
-- Lưu lượng N không đổi.
-- Tập đủ điều kiện không thay đổi.
-- Cơ chế ghi tự động/thủ công không đổi.
-- Không thêm force recording.
-- Độ dài session và điều kiện thu không đổi đáng kể.
+- Traffic `N` remains steady.
+- Eligible session rules stay constant.
+- Auto/manual recording modes remain unchanged.
+- No extra forced recording is added.
+- Session durations and collection rules stay comparable.
 
-Nếu traffic tăng gấp đôi trong cùng lúc rollout, Replay kỳ vọng vẫn có thể tăng gấp đôi dù tích hai tỷ lệ được giữ nguyên.
+If traffic doubles during the same rollout, Replay counts can still double even with the product of rates held fixed.
 
-### 10.2. Theo dõi cả lượng tuyệt đối và tỷ lệ
+### 10.2. Track Absolute Counts Alongside Percentages
 
-Một dashboard chỉ có “Replay rate = 2%” không cho biết đang tạo 200 hay 200.000 bản ghi. Đặt lượng session ingest/retained/replay và policy version cạnh tỷ lệ.
+A chart showing `"Replay rate = 2%"` does not reveal whether 200 or 200,000 recordings are generated. Pair ingested, retained, and Replay session counts alongside policy versions and percentages.
 
-Khi thay đổi chính sách, ghi trước/sau:
+Before and after policy updates, record:
 
 ```text
 RUM rate
 Replay rate
-Cơ chế ghi
-Retention/quota
-Traffic kỳ vọng
-APM sampling liên quan
-Mức dữ liệu mong muốn
-Mốc đánh giá lại
+Recording trigger mode
+Retention/quota rules
+Expected traffic
+Linked APM sampling
+Target data volume
+Re-evaluation date
 ```
 
-## 11. APM trace sampling là một đường khác
+## 11. APM Trace Sampling Is a Separate Pipeline
 
-### 11.1. traceSampleRate không phải Replay rate
+### 11.1. `traceSampleRate` Is Not Replay Rate
 
-Browser `traceSampleRate` điều khiển lựa chọn tracing liên quan backend; nó không thay `sessionSampleRate` của RUM. Cấu hình truyền quyết định sampling còn phụ thuộc `traceContextInjection` và phía backend. [Connect RUM and Traces](https://docs.datadoghq.com/real_user_monitoring/correlate_with_other_telemetry/apm/).
+Browser `traceSampleRate` governs backend trace selection; it does not replace RUM `sessionSampleRate`. Propagation also depends on `traceContextInjection` and backend settings. [Connect RUM and Traces](https://docs.datadoghq.com/real_user_monitoring/correlate_with_other_telemetry/apm/).
 
-Cần phân biệt:
+Keep these states distinct:
 
 ```text
-Có RUM session
-≠ có Replay
-≠ có backend trace được ingest
-≠ có backend trace được index để tìm
+Has RUM session
+≠ has Replay
+≠ has ingested backend trace
+≠ has indexed searchable backend trace
 ```
 
-Tăng RUM rate có thể làm tăng lưu lượng tracing liên quan nếu không đánh giá cấu hình còn lại. Khi chuyển từ 20% lên 100%, xem lại cả traceSampleRate và khối lượng span, không chỉ tính Replay.
+Raising RUM rates can increase linked trace traffic unless downstream tracing config is reviewed. When moving RUM from 20% to 100%, check `traceSampleRate` and span volume as well as Replay.
 
-### 11.2. Giữ trace không tạo trace chưa được thu
+### 11.2. Trace Retention Cannot Create Uncollected Traces
 
-Cross-product retention có thể hỗ trợ giữ/index các trace sẵn có theo session được giữ, nhưng không tạo lại một backend trace chưa có do instrumentation hoặc sampling.
+Cross-product retention can keep or index existing traces tied to retained sessions, but cannot materialize backend spans that were never instrumented or sampled.
 
-Ví dụ một session có error stack frontend nhưng request không thuộc URL được tracing hoặc backend chưa instrument. Tăng retention trace lên 100% không tự nối request đó với mã backend.
+If a session hits a frontend error yet the API endpoint is missing from `allowedTracingUrls` or lacks backend instrumentation, setting trace retention to 100% will never link that call to backend code.
 
-Nếu mục tiêu là điều tra xuyên frontend–backend, đặt tiêu chí đo độ phủ correlation riêng thay vì chỉ đếm số Replay.
+If end-to-end frontend–backend visibility is your goal, measure correlation coverage directly instead of just counting Replays.
 
-### 11.3. Không nhân mọi tỷ lệ thành một độ phủ duy nhất
+### 11.3. Do Not Multiply Every Rate into One Coverage Number
 
-`r × q` phù hợp cho mô hình Replay trong tập RUM thông thường. Đừng tiếp tục nhân thêm mọi tỷ lệ tracing/indexing và gọi kết quả đó là tỷ lệ khách hàng được quan sát đầy đủ nếu các quyết định có mẫu số và đơn vị khác nhau.
+`r × q` models standard Replay selection within RUM. Do not keep multiplying tracing and indexing rates together and call the result "full-stack observed users" when each decision operates on different units and denominators.
 
-Trace có thể gắn với request; session có nhiều request; chính sách backend còn giữ thêm dữ liệu theo quy tắc riêng. Hãy mô tả từng đường và kiểm chứng bằng dữ liệu thay vì suy từ một phép nhân tổng quát.
+Traces attach to requests; sessions hold multiple requests; backends apply independent retention rules. Model each path separately and verify with real data rather than one blanket multiplication.
 
-## 12. Retention có chủ đích làm thiên lệch tập session chi tiết
+## 12. Intentional Retention Biases the Detailed Session Pool
 
-Giả sử 10.000 session đã ingest:
+Suppose 10,000 sessions are ingested:
 
 ```text
-100 session lỗi
-9.900 session bình thường
+100 error sessions
+9,900 normal sessions
 ```
 
-Chính sách giữ toàn bộ lỗi và 1% session bình thường:
+A policy keeps 100% of error sessions and 1% of normal sessions:
 
 ```text
-Session lỗi giữ:           100
-Session bình thường giữ:   khoảng 99
-Tổng giữ:                 khoảng 199
+Retained error sessions:   100
+Retained normal sessions:  ~99
+Total retained:            ~199
 ```
 
-Tỷ lệ lỗi trên tập giữ là khoảng 50,25%, trong khi tỷ lệ trên tập ingest là 1%.
+The error ratio inside the retained set is roughly 50.25%, while the ingested error ratio is 1%.
 
-Đây là kết quả hợp lý của một tập được chọn để điều tra. Nó trở thành sai khi báo cáo thành “một nửa người dùng gặp lỗi”.
+This is expected behavior for an investigation-focused dataset. It becomes wrong only when reported as "half of users hit errors."
 
-### 12.1. Chọn nguồn số liệu theo câu hỏi
+### 12.1. Pick the Data Source Matching the Question
 
-| Câu hỏi | Nguồn nên kiểm tra |
+| Question | Source to inspect |
 | --- | --- |
-| Có bao nhiêu ví dụ lỗi để điều tra? | Session/event chi tiết được giữ |
-| Xu hướng hiệu năng của dữ liệu đã ingest? | Metrics trước retention phù hợp |
-| Replay còn có thể xem là bao nhiêu? | Session có Replay và khả năng truy cập thực |
-| SDK đang gửi bao nhiêu? | Dữ liệu ingestion và cấu hình nguồn |
-| Nhóm lỗi hiếm có đủ mẫu không? | Lượng mẫu theo nhóm và chính sách thu/giữ |
-| Vì sao không tìm được session? | Sampling, consent, đường gửi, retention, quota và scope |
+| How many error examples exist to inspect? | Retained detailed sessions/events |
+| What is the performance trend across ingested data? | Appropriate pre-retention metrics |
+| How many Replays can actually be viewed? | Retained Replay sessions and access checks |
+| How much is the SDK sending? | Ingestion metrics and source config |
+| Do rare error groups have enough samples? | Per-group counts and collection/retention rules |
+| Why is a session missing? | Sampling, consent, transport, retention, quota, and scope |
 
-Datadog phân biệt metrics từ dữ liệu ingest với dữ liệu chi tiết sau retention; các chỉ số cũng có thể được tính ở thời điểm khác nhau trong vòng đời session/view. Tránh so tỷ lệ giữa bộ đếm bắt đầu và kết thúc phiên trong cửa sổ quá ngắn. [RUM performance metrics](https://docs.datadoghq.com/real_user_monitoring/rum_without_limits/metrics/).
+Datadog distinguishes pre-retention metrics from post-retention details; metrics can also emit at different points in the session/view lifecycle. Avoid dividing start counters by end counters inside overly short windows. [RUM Performance Metrics](https://docs.datadoghq.com/real_user_monitoring/rum_without_limits/metrics/).
 
-### 12.2. Không suy ngược mọi chỉ số bằng phép chia sampling rate
+### 12.2. Never Scale Up Every Metric by Dividing by Sample Rate
 
-Nếu rate là 10%, nhân số lỗi quan sát được với 10 chỉ cho một ước lượng trong giả thiết phù hợp. Nó không phục hồi session đã mất, không loại được sai lệch do consent/SDK và không khôi phục chính xác percentile.
+At 10% sampling, multiplying observed errors by 10 provides only a rough estimate under ideal conditions. It cannot recover lost sessions, remove consent/SDK bias, or reconstruct exact percentiles.
 
-Không nhân p95 latency với 10. Percentile là vị trí trong phân phối, không phải một count cần quy mô lại.
+Never multiply p95 latency by 10. A percentile is a position in a distribution—not an unscaled count.
 
-Khi cần báo cáo tác động, luôn nói rõ đang mô tả dữ liệu được quan sát, dữ liệu ingest hay một ước lượng trên toàn hệ thống.
+When reporting impact, specify whether numbers describe observed samples, ingested totals, or modeled site-wide estimates.
 
-## 13. Thay đổi cấu hình cần hiểu thời điểm có hiệu lực
+## 13. Configuration Changes Take Time to Propagate
 
-### 13.1. Code đã deploy và SDK đang chạy có thể khác nhau
+### 13.1. Deployed Code and Running SDKs Can Differ
 
-Một release mới chỉ thay cấu hình cho những client thực sự tải và khởi tạo nó. Người dùng giữ tab cũ hoặc bundle trong cache có thể vẫn chạy chính sách trước.
+A new release updates sampling only for clients that load and initialize the updated bundle. Long-lived tabs and cached assets continue running the prior policy.
 
-Không gọi `init()` lại liên tục trong cùng ứng dụng để ép đổi tỷ lệ. Quản lý cấu hình tại điểm khởi tạo theo cơ chế hỗ trợ và ghi nhận version/policy đang hoạt động.
+Never invoke `init()` repeatedly inside the app to force rate updates. Manage settings cleanly at initialization via supported mechanisms and log active policy/version tags.
 
-Một quy trình thay đổi nên theo dõi:
+Track rollouts sequentially:
 
 ```text
-Đã sửa cấu hình
-→ đã deploy
-→ client mới tải được
-→ SDK khởi tạo với cấu hình mong muốn
-→ session mới phản ánh chính sách
-→ usage thay đổi trong phạm vi kỳ vọng
+Config edited
+→ deployed
+→ new clients load bundle
+→ SDK initializes with target config
+→ fresh sessions reflect new policy
+→ usage shifts within expected bounds
 ```
 
-### 13.2. Remote configuration có phạm vi hỗ trợ riêng
+### 13.2. Remote Configuration Has Its Own Support Scope
 
-RUM Remote Configuration hiện hỗ trợ các cài đặt cụ thể như Replay sample rate và trace sample rate, với điều kiện SDK/tổ chức tương ứng. Tài liệu ghi Browser SDK 7.13.0+ cho khả năng này; không giả định mọi tham số init đều có thể chỉnh từ UI. [RUM Remote Configuration](https://docs.datadoghq.com/real_user_monitoring/remote_configuration/).
+RUM Remote Configuration supports specific settings such as Replay sample rate and trace sample rate, subject to SDK and org eligibility. Docs list Browser SDK 7.13.0+ for this feature; do not assume every `init` option is UI-editable. [RUM Remote Configuration](https://docs.datadoghq.com/real_user_monitoring/remote_configuration/).
 
-SDK dùng cấu hình remote đã cache lúc khởi tạo, tải cập nhật nền cho lần khởi tạo tiếp theo và dùng cấu hình local/cache khi không lấy được remote. Cấu hình remote đã publish có thể ghi đè field được bật override.
+The SDK reads cached remote config at init, fetches updates in the background for subsequent initializations, and falls back to local/cached config if remote fetch fails. Published remote config overrides enabled fields.
 
-Do đó, “đã đổi trong UI” chưa chứng minh mọi tab đang mở lập tức có tỷ lệ mới. Kiểm tra phiên bản SDK, remote configuration ID, trạng thái publish, mạng/CSP và những field thực sự được quản lý.
+Therefore, "changed in the UI" does not mean open tabs switch rates instantly. Check SDK version, remote config ID, publish status, network/CSP access, and which fields are actually managed.
 
-### 13.3. Có kế hoạch tăng tạm thời và khôi phục
+### 13.3. Plan Temporary Increases with Explicit Rollback
 
-Khi điều tra incident, có thể cần tăng lượng dữ liệu cho release/nhánh cụ thể theo cơ chế đã được phép và hỗ trợ. Ghi:
+During an incident, you may temporarily raise sampling for a targeted release or branch using approved, supported controls. Record:
 
-- Phạm vi application/env/version.
-- Mục tiêu tăng dữ liệu.
-- Tỷ lệ trước và sau.
-- Thời điểm kết thúc hoặc điều kiện khôi phục.
-- Tác động Replay, trace và retention.
-- Người theo dõi usage.
+- Application, env, and version scope.
+- Purpose of the temporary increase.
+- Before and after rates.
+- End time or rollback trigger.
+- Impact on Replay, traces, and retention.
+- Owner monitoring usage.
 
-Không để cấu hình tạm thời trở thành mặc định lâu dài chỉ vì incident đã hết. Cũng không hứa tăng sampling sẽ lấy lại dữ liệu của incident đã qua.
+Never let temporary incident rates become permanent defaults once the outage ends. Nor should you expect higher sampling to retroactively recover telemetry from before the change.
 
-## 14. Một chiến lược mẫu cho ứng dụng web
+## 14. Sample Strategy for a Web Application
 
-Đây là ví dụ lập kế hoạch, không phải cấu hình tiêu chuẩn:
+This is a planning example, not a standard prescription:
 
-| Môi trường/tình huống | RUM tại SDK | Replay | Retention và điều kiện bổ sung |
+| Environment/scenario | SDK RUM rate | Replay | Retention and extra rules |
 | --- | --- | --- | --- |
-| Lab ít lưu lượng | 100% | 100% trong bài thử có kiểm soát | Giữ đủ để xác minh, dừng sau thử |
-| Production nền | Theo mục tiêu độ phủ ingest | Một tỷ lệ đã dự trù | Giữ lỗi/nhóm quan trọng và mẫu nền |
-| Canary release | Đủ rộng để có mẫu nhóm mới | Tăng có phạm vi nếu cần | Ưu tiên giữ theo version |
-| Luồng quan trọng ít traffic | Tránh rate quá thấp | Ghi theo mục tiêu tái hiện | Xác minh đủ ví dụ thực |
-| Sự cố đang điều tra | Tăng có kế hoạch | Xem lại cùng RUM và trace | Theo dõi usage và hạn khôi phục |
+| Low-traffic lab | 100% | 100% during controlled tests | Retain enough to verify, revert after |
+| Production baseline | Per ingest coverage target | Budgeted percentage | Keep critical errors/groups plus baseline sample |
+| Canary release | Broad enough to sample new build | Elevated selectively if needed | Prioritize retention by version |
+| Low-traffic critical flow | Avoid overly low rates | Capture per reproduction needs | Verify adequate real examples |
+| Active incident | Planned temporary bump | Review alongside RUM and traces | Monitor usage and rollback deadline |
 
-### 14.1. Bắt đầu bằng câu hỏi điều tra
+### 14.1. Start from the Investigation Question
 
-Ví dụ:
+Example:
 
 ```text
-Cần xem vì sao người dùng mobile mắc ở checkout
+Need to see why mobile users get stuck at checkout
 ```
 
-Từ đó xác định dữ liệu tối thiểu: session/view, lỗi và resource liên quan, một số Replay đủ bối cảnh, version và dữ liệu trace nếu vấn đề đi tới backend.
+Identify minimum required signals: sessions/views, related errors and resources, enough contextual Replays, version tags, and traces if issues reach the backend.
 
-Nếu chỉ cần xu hướng LCP trên phạm vi rộng, tăng RUM ingest và giữ ít session chi tiết có thể phù hợp hơn việc ghi Replay cho mọi phiên. Nếu cần tái hiện một lỗi tương tác hiếm, chỉ có metrics tổng hợp sẽ chưa đủ.
+If you only need broad LCP trends, wide RUM ingestion with lean detailed retention fits better than recording Replay on every session. If reproducing a rare interaction bug, aggregate metrics alone will fall short.
 
-### 14.2. Xem lại sau khi có dữ liệu
+### 14.2. Review After Data Arrives
 
-Các dấu hiệu cần điều chỉnh:
+Signs a policy needs tuning:
 
-- Có nhiều lỗi nhưng thiếu session có bối cảnh.
-- Nhóm người dùng quan trọng gần như không có mẫu.
-- Có nhiều Replay nhưng ít người sử dụng để điều tra.
-- Quota thường đạt quá sớm.
-- Một policy tăng lượng trace ngoài kế hoạch.
-- Usage đổi mạnh mà không tương ứng traffic.
-- Tập session giữ lại không có mẫu nền để đối chiếu.
+- Errors spike without contextualized sessions.
+- Key user cohorts have nearly zero samples.
+- Many Replays exist yet nobody uses them in investigations.
+- Quotas exhaust too early in the day.
+- A policy unexpectedly inflates trace volume.
+- Usage jumps without matching traffic growth.
+- Retained sets lack baseline error-free sessions for comparison.
 
-Điều chỉnh một lớp tại một thời điểm nếu có thể để hiểu nguyên nhân thay đổi.
+Adjust one layer at a time whenever possible so cause and effect stay clear.
 
-## 15. Bài thực hành: kiểm chứng ba lớp sampling
+## 15. Hands-On Lab: Verifying Three Sampling Layers
 
-### 15.1. Chuẩn bị
+### 15.1. Preparation
 
-Dùng ứng dụng lab với Browser SDK đã quản lý phiên bản, application đúng site và dữ liệu thử. Ghi chính sách ban đầu, privacy/consent và retention hiện có.
+Use a lab app with a pinned Browser SDK, matching application/site, and synthetic test data. Record baseline policy, privacy/consent, and active retention settings.
 
-Để tránh lẫn kết quả, mỗi lượt thử có policy ID/version riêng và khoảng thời gian được ghi lại. Đảm bảo không có remote override hoặc force recording ngoài kế hoạch làm thay đổi ví dụ.
+Assign each test run a distinct policy ID/version and time window to prevent mixing data. Verify no unintended remote overrides or forced recordings alter the run.
 
-### 15.2. Lượt A: xác minh đường thu đầy đủ trong lab
+### 15.2. Run A: Verify Full Collection in Lab
 
-Đặt RUM 100%, Replay 100% cho một phạm vi lab nhỏ đã cho phép ghi dữ liệu thử. Tạo vài session độc lập, thực hiện một hành trình và xem session/Replay.
+Set RUM to 100% and Replay to 100% in a small consented lab scope. Generate a few independent sessions running a short journey and view both sessions and Replays.
 
-Mục tiêu là kiểm tra đường SDK, gửi dữ liệu và xem lại có hoạt động không. Nếu 100/100 vẫn không có dữ liệu, chưa nên kết luận các tỷ lệ nhỏ hơn sai; cần sửa đường thu hoặc scope trước.
+Goal: confirm the SDK, transport, and viewer work. If 100/100 produces no data, fix transport or scope before testing fractional rates.
 
-Sau đó dùng Replay 0 để xác nhận session RUM vẫn có thể tồn tại mà không có bản ghi trực quan.
+Then set Replay to 0 to confirm RUM sessions still arrive without visual recordings.
 
-### 15.3. Lượt B: thử tỷ lệ lồng nhau
+### 15.3. Run B: Test Nested Rates
 
-Đặt:
+Configure:
 
 ```text
 RUM = 50%
 Replay = 20%
 ```
 
-Dự báo Replay khoảng 10% tập ban đầu trong mô hình đã nêu. Tạo nhiều session độc lập đủ cho mục đích học tập và ghi số liệu.
+Predict roughly 10% Replay across the initial pool under the baseline model. Generate enough independent sessions for learning verification and record counts.
 
-Không kỳ vọng một mẫu mười session phải có đúng năm RUM và một Replay. Nhận xét kết quả theo lượng mẫu và giá trị kỳ vọng.
+Do not expect a 10-session sample to produce strictly five RUM and one Replay. Interpret results against sample size and statistical expectation.
 
-Tránh tạo hàng loạt session hoặc tải nhân tạo trên production để “chứng minh phần trăm”. Lab có thể chỉ cần đủ để hiểu cơ chế, còn đánh giá dài hạn dùng lượng dữ liệu tự nhiên và usage phù hợp.
+Avoid generating massive synthetic loads against production just to "prove percentages." Keep lab runs small enough to verify mechanics, relying on organic traffic and usage metrics for long-term evaluation.
 
-### 15.4. Lượt C: bắt đầu Replay khi vào checkout
+### 15.4. Run C: Start Replay Upon Entering Checkout
 
-Bật chế độ manual, giữ tỷ lệ nền rõ ràng. Tạo hai nhóm session lab:
+Enable manual Replay recording while keeping a clear baseline rate. Create two lab session groups:
 
-- Nhóm chỉ xem danh mục.
-- Nhóm đi vào checkout và gọi start.
+- Group browsing only the catalog.
+- Group entering checkout and invoking start.
 
-Đối chiếu có RUM nhưng không có Replay ở nhóm chưa đi tới điểm ghi. Với Replay bắt đầu giữa hành trình, ghi rõ đoạn trước đó không được bảo đảm có hình ảnh.
+Verify RUM appears without Replay for the catalog-only group. For mid-journey Replay starts, note that earlier activity is not guaranteed to have visual playback.
 
-Không gọi force trong lượt này để tránh thay đổi cơ chế chọn Replay đang học.
+Do not call `force` in this run so standard Replay selection behavior stays clear.
 
-### 15.5. Lượt D: retention có chủ đích nếu ứng dụng hỗ trợ
+### 15.5. Run D: Intentional Retention (If Supported)
 
-Nếu lab dùng RUM without Limits:
+If your lab uses RUM without Limits:
 
-1. Xác nhận dữ liệu đã ingest.
-2. Tạo một nhóm session thử có lỗi kiểm soát và một nhóm bình thường.
-3. Thiết kế filter cụ thể trước và fallback sau.
-4. Quan sát session được giữ và metrics trước retention.
-5. Giải thích vì sao tỷ lệ lỗi trong tập giữ có thể cao hơn tập ingest.
-6. Kiểm tra policy Replay được giữ theo mục tiêu.
-7. Xem quota và ngoại lệ permanent filters.
+1. Confirm data arrived at ingestion.
+2. Generate one controlled error group and one normal group.
+3. Place specific filters above the fallback filter.
+4. Inspect retained sessions alongside pre-retention metrics.
+5. Explain why the retained error ratio exceeds the ingested error ratio.
+6. Verify Replay retention follows policy goals.
+7. Review quotas and permanent filter exemptions.
 
-Nếu ứng dụng lab chưa hỗ trợ mô hình này, dừng phần thử tại ranh giới đó và ghi rõ phạm vi. Không gắn một tính năng không có vào kết luận.
+If your lab tier lacks this model, stop at that boundary and document scope rather than attributing unavailable features.
 
-### 15.6. Kết thúc và ghi kết quả
+### 15.6. Wrap Up and Record Results
 
-| Lượt | Policy | RUM quan sát | Replay xem được | Retention/quota | Giải thích |
+| Run | Policy | Observed RUM | Viewable Replay | Retention/quota | Explanation |
 | --- | --- | --- | --- | --- | --- |
-| A | 100/100 | Ghi số | Ghi số | Ghi trạng thái | Xác minh đường thu |
-| B | 50/20 | Ghi số | Ghi số | Ghi trạng thái | So với kỳ vọng 10% Replay |
-| C | Manual | Ghi số | Ghi số | Ghi trạng thái | Liên quan điểm bắt đầu ghi |
-| D | Retention theo nhóm | Ghi số | Ghi số | Ghi filter | Phân biệt ingest và giữ |
+| A | 100/100 | Record count | Record count | Note status | Verifies collection path |
+| B | 50/20 | Record count | Record count | Note status | Compare against 10% Replay expectation |
+| C | Manual | Record count | Record count | Note status | Tied to recording start point |
+| D | Group retention | Record count | Record count | Note filters | Separates ingestion from retention |
 
-Khôi phục policy lab, dừng tải thử và lịch thay đổi tạm thời. Kết quả học tập cần cho biết dữ liệu bị loại ở lớp nào, không chỉ ghi “ít session hơn”.
+Restore lab policies, stop test traffic and temporary rules. Findings should specify which layer dropped data rather than merely saying "fewer sessions appeared."
 
-## 16. Chẩn đoán khi số lượng không giống dự kiến
+## 16. Troubleshooting Unexpected Volumes
 
-| Hiện tượng | Điều cần kiểm tra |
+| Observation | Check first |
 | --- | --- |
-| RUM có nhưng Replay không có | Replay rate, SDK, manual start, điều kiện ghi, retention và quyền xem |
-| Đặt 20% nhưng mẫu nhỏ khác 20% | Ngẫu nhiên, số session thực và tính độc lập của mẫu |
-| Reload nhiều lần không đổi kết quả | Có thể vẫn là cùng session |
-| Replay tăng mạnh sau tăng RUM | Tích RUM rate × Replay rate thay đổi |
-| Có rất nhiều Replay ngoài dự báo | Force, manual policy, traffic hoặc remote override |
-| Retained sessions ít hơn dữ liệu ingest | Retention filters, quota hoặc session chưa hoàn tất |
-| Tỷ lệ lỗi trong Explorer cao bất thường | Tập giữ ưu tiên lỗi, scope hoặc mẫu số |
-| Metrics và session count khác trong cửa sổ ngắn | Nguồn dữ liệu và thời điểm tính lifecycle |
-| Đổi UI nhưng client vẫn dùng rate cũ | SDK hỗ trợ, cache, publish, init, mạng/CSP |
-| 100% vẫn thiếu một nhóm người dùng | Consent, SDK không tải, blocker, platform hoặc ingest |
-| Có RUM/Replay nhưng không có trace | Instrumentation và tracing sampling/correlation riêng |
-| Quota không chặn mọi session mới | Kiểm tra permanent filters và hành vi quota đã chọn |
+| RUM exists without Replay | Replay rate, SDK version, manual start, recording eligibility, retention, and view permissions |
+| Set 20% yet small sample differs | Random variance, actual session count, and sample independence |
+| Repeated reloads do not change outcome | Likely still inside the same session |
+| Replay spikes after raising RUM | Product `RUM rate × Replay rate` increased |
+| Far more Replays than expected | Force recording, manual triggers, traffic spike, or remote override |
+| Retained sessions lower than ingested | Retention filters, quota cap, or active sessions still open |
+| Explorer error rate looks abnormally high | Error-biased retention, query scope, or wrong denominator |
+| Metrics and session counts differ in short window | Data source and lifecycle evaluation timing |
+| Changed UI yet clients use old rates | SDK support, caching, publish state, init order, network/CSP |
+| 100% still misses a user segment | Consent, failed SDK load, blockers, platform, or ingestion |
+| RUM/Replay exist without traces | Separate tracing instrumentation, sampling, and correlation rules |
+| Quota fails to stop all new sessions | Permanent retention filters and chosen quota behavior |
 
-Datadog có hướng dẫn kiểm tra thiếu dữ liệu từ Browser SDK, gồm cấu hình, network và yếu tố chặn phía client. Đối chiếu các yếu tố đó trước khi quy mọi chênh lệch cho sampling. [Troubleshooting Browser SDK](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/troubleshooting/).
+Datadog provides Browser SDK troubleshooting covering config, networking, and client blockers. Rule those out before blaming sampling for missing telemetry. [Troubleshooting Browser SDK](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/troubleshooting/).
 
-## 17. Dashboard và cảnh báo cho chính sách lấy mẫu
+## 17. Dashboards and Alerts for Sampling Policies
 
-Một bộ theo dõi chính sách nên có:
+A policy monitoring view should include:
 
-- Lượng session ingest theo application/env/version.
-- Lượng session chi tiết được giữ.
-- Session có Replay khả dụng.
-- Lượng bị quota chặn.
-- Tỷ lệ tương quan trace theo nhu cầu.
-- Policy/release áp dụng và mốc thay đổi.
-- Số ví dụ điều tra đủ bối cảnh cho các nhóm quan trọng.
+- Ingested sessions by application/env/version.
+- Detailed retained sessions.
+- Sessions with viewable Replay.
+- Sessions blocked by quota.
+- Trace correlation rate against needs.
+- Active policy/release tags and change annotations.
+- Count of well-contextualized sessions for critical cohorts.
 
-Với RUM without Limits, metric-based monitors có thể dựa trên dữ liệu trước retention, còn event-based phân tích có phạm vi dữ liệu chi tiết tương ứng. Chọn nguồn theo điều cần cảnh báo. [Alerting with RUM](https://docs.datadoghq.com/real_user_monitoring/guide/alerting-with-rum/).
+Under RUM without Limits, metric-based monitors evaluate pre-retention data, while event-based monitors evaluate indexed detailed events. Pick the source matching the alert's goal. [Alerting with RUM](https://docs.datadoghq.com/real_user_monitoring/guide/alerting-with-rum/).
 
-Một cảnh báo “số session lỗi giữ lại tăng” có thể phản ánh việc sửa filter chứ không phải ứng dụng lỗi hơn. Vì vậy, đặt mốc thay đổi policy cạnh mốc deploy ứng dụng.
+An alert on "retained error sessions increased" may reflect a retention filter tweak rather than a buggy app release. Display policy changes right beside deploy markers.
 
-Không dùng session giảm về 0 làm dấu hiệu hồi phục nếu đường thu vừa bị tắt. Theo dõi sức khỏe dữ liệu cùng sức khỏe sản phẩm.
+Never treat sessions dropping to zero as recovery if collection just broke. Monitor telemetry pipeline health alongside product health.
 
-## 18. Tự kiểm tra cách hiểu
+## 18. Self-Check
 
-1. **RUM 40%, Replay 25% tương ứng bao nhiêu Replay trên tập ban đầu?**  
-   Khoảng 10% theo mô hình thông thường, trước các điều kiện thu/giữ khác.
+1. **40% RUM and 25% Replay correspond to roughly what Replay percentage of the initial pool?**  
+   Roughly 10% under standard sampling, before other collection or retention conditions.
 
-2. **Replay 100% có làm tăng RUM từ 10% lên 100% không?**  
-   Không theo đường sampling nền. Nó chọn Replay trong tập RUM được thu.
+2. **Does setting Replay to 100% raise RUM from 10% to 100%?**  
+   No, not on the standard sampling path. Replay selects within already-sampled RUM sessions.
 
-3. **Giữ 100% session lỗi ở server có cứu phiên SDK đã bỏ không?**  
-   Không. Dữ liệu chưa gửi không được khôi phục bằng retention.
+3. **Does retaining 100% of error sessions on the server recover sessions dropped by the SDK?**  
+   No. Unsent telemetry cannot be restored by retention filters.
 
-4. **Tăng RUM từ 20% lên 100% và muốn giữ Replay khoảng cũ thì làm gì?**  
-   Tính lại Replay rate theo tích tỷ lệ, rồi kiểm tra traffic và các điều kiện khác.
+4. **When raising RUM from 20% to 100% while keeping Replay volume roughly steady, what should you do?**  
+   Recalculate the Replay rate from the product of rates, then monitor traffic and other triggers.
 
-5. **Tại sao mười lượt reload chưa đủ xác minh sampling 10%?**  
-   Có thể vẫn cùng session, và mẫu nhỏ không bảo đảm đúng tỷ lệ kỳ vọng.
+5. **Why are ten page reloads insufficient to verify 10% sampling?**  
+   They may stay inside one session, and tiny sample sizes vary around expected rates.
 
-6. **Giữ nhiều phiên lỗi có làm tỷ lệ lỗi trong tập giữ bị thiên lệch không?**  
-   Có. Cần dùng đúng tập dữ liệu và mẫu số khi báo cáo tác động.
+6. **Does retaining more error sessions bias the error rate seen in retained Explorer views?**  
+   Yes. Always cite the right dataset and denominator when reporting user impact.
 
-7. **Quota retention có giới hạn mọi dữ liệu và mọi chi phí không?**  
-   Không. Nó có phạm vi và ngoại lệ; các đường ingest, Replay và APM cần xem riêng.
+7. **Do retention quotas cap all data and all observability costs?**  
+   No. They have explicit scope and exemptions; ingestion, Replay, and APM require separate tracking.
 
-8. **Có thể gọi start sau lỗi rồi xem lại toàn bộ trước lỗi không?**  
-   Không nếu phần trước chưa được ghi.
+8. **Can you call start after an error and watch everything before the error?**  
+   No, if the earlier segment was never recorded.
 
-9. **Sửa Replay rate trong UI có chắc mọi tab lập tức dùng rate mới không?**  
-   Không. Cần hiểu SDK, override, cache và thời điểm khởi tạo.
+9. **Does editing Replay rate in the UI guarantee open tabs immediately adopt the new rate?**  
+   No. Account for SDK support, overrides, caching, and initialization timing.
 
-10. **Một policy tốt được đánh giá bằng gì?**  
-    Bằng lượng dữ liệu đủ phục vụ điều tra cho nhóm quan trọng, phạm vi hiểu rõ và usage phù hợp, không chỉ một phần trăm đẹp.
+10. **What defines a good sampling policy?**  
+    Sufficient contextual data for critical cohorts, transparent scope, and sustainable usage—not merely a tidy percentage number.
 
-Sampling RUM và Session Replay là thiết kế nhiều lớp: chọn session ở nguồn, chọn thời điểm và phạm vi Replay, rồi chọn dữ liệu giữ lại khi mô hình hỗ trợ. Ghi rõ mẫu số của từng tỷ lệ, kiểm chứng bằng dữ liệu và theo dõi tác động khi thay đổi sẽ giúp cân bằng khả năng điều tra với lượng dữ liệu vận hành.
+RUM and Session Replay sampling is a layered design: select sessions at the source, control Replay timing and scope, and filter retained details where supported. Defining denominators clearly, validating against real data, and monitoring usage after changes balances diagnostic depth with operational volume.

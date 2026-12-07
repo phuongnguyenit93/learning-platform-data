@@ -1,120 +1,120 @@
-# Exemplar và điều kiện liên kết phép đo với trace
+# Exemplars and conditions for correlating measurements with traces
 
-Metrics cho biết hệ thống đang hoạt động như thế nào ở mức tổng hợp: request rate, tỷ lệ lỗi, latency p95 hoặc số lượng message. Khi một biểu đồ cho thấy spike bất thường, người vận hành thường cần tìm một request cụ thể để hiểu nguyên nhân. **Exemplar** tạo cầu nối giữa hai mức quan sát này bằng cách gắn metadata tham chiếu đến trace vào một mẫu metric.
+Metrics show how a system is performing in aggregate: request rate, error rate, p95 latency, or message counts. When a chart reveals an unusual spike, operators often need to find a specific request to understand the cause. **Exemplars** bridge these two levels of observability by attaching trace-reference metadata to a metric sample.
 
-Với Micrometer và Prometheus, exemplar thường mang trace_id và span_id của một thao tác đã được tracing ghi nhận. Người vận hành có thể chọn exemplar trên biểu đồ metrics rồi mở trace tương ứng trong hệ thống tracing như Tempo, Jaeger hoặc Zipkin. Exemplar không thay thế metrics hay trace; nó giúp chuyển từ dấu hiệu tổng hợp sang một ví dụ cụ thể.
+With Micrometer and Prometheus, an exemplar typically carries the trace_id and span_id of an operation recorded by tracing. Operators can select an exemplar on a metrics chart and open the corresponding trace in a tracing system such as Tempo, Jaeger, or Zipkin. Exemplars do not replace metrics or traces; they let you pivot from an aggregate signal to a concrete example.
 
-Trong module **OBSERVABILITY_INSTRUMENTATION_MICROMETER**, việc liên kết này chỉ hoạt động khi ứng dụng có trace context tại thời điểm ghi metric, registry có thể lấy thông tin span, dữ liệu được xuất theo OpenMetrics và Prometheus được cấu hình lưu exemplar. Bài này giải thích các điều kiện đó, cách cấu hình Spring Boot, cách kiểm tra dữ liệu xuất và những nguyên nhân khiến liên kết metric–trace không xuất hiện.
+In the **OBSERVABILITY_INSTRUMENTATION_MICROMETER** module, this correlation only works when the application has a trace context at the time the metric is recorded, the registry can obtain span information, data is exported in OpenMetrics, and Prometheus is configured to store exemplars. This lesson explains those conditions, how to configure Spring Boot, how to inspect exported data, and common reasons why metric–trace links fail to appear.
 
-## 1. Exemplar là gì?
+## 1. What is an exemplar?
 
-Exemplar là metadata gắn với một mẫu của time series. Nó có thể chứa một tập label riêng, giá trị mẫu và timestamp; trường hợp phổ biến là lưu trace ID và span ID để tham chiếu đến trace bên ngoài.
+An exemplar is metadata attached to a time series sample. It can contain its own label set, sample value, and timestamp; the common case stores trace ID and span ID to reference an external trace.
 
-Ví dụ một dòng OpenMetrics có exemplar:
+Example of an OpenMetrics line with an exemplar:
 
 ~~~text
 # TYPE payment_requests_total counter
 payment_requests_total 128.0 # {trace_id="4bf92f3577b34da6a3ce929d0e0e4736",span_id="00f067aa0ba902b7"} 1.0 1713310767.908
 ~~~
 
-Phần trước dấu # là mẫu metric thông thường. Phần sau dấu # là exemplar gắn với mẫu đó. Trace ID và span ID cho phép công cụ trực quan hóa tìm trace tương ứng trong tracing backend.
+The part before the # is the normal metric sample. The part after the # is the exemplar attached to that sample. Trace ID and span ID allow visualization tools to look up the corresponding trace in the tracing backend.
 
-Exemplar là một tham chiếu đến dữ liệu khác, không chứa toàn bộ span hay trace. Trace vẫn phải được ghi và lưu bởi hệ thống tracing. Nếu exemplar có trace ID nhưng trace chưa được export, đã hết retention hoặc người dùng không có quyền truy cập, thao tác mở trace sẽ không tìm thấy dữ liệu.
+An exemplar is a reference to other data, not the full span or trace itself. The trace still has to be recorded and stored by the tracing system. If an exemplar carries a trace ID whose trace was not exported, expired past retention, or cannot be accessed due to permissions, opening the trace will find no data.
 
-## 2. Exemplar không phải tag của metric
+## 2. Exemplars are not metric tags
 
-Cần phân biệt label của time series với label của exemplar:
+Distinguish between time series labels and exemplar labels:
 
-| Đặc điểm | Metric tag/label | Exemplar metadata |
+| Characteristic | Metric tag/label | Exemplar metadata |
 |---|---|---|
-| Mục đích | Phân loại và truy vấn chuỗi thời gian | Tham chiếu một mẫu cụ thể đến trace hoặc dữ liệu ngoài |
-| Ví dụ | service, method, status | trace_id, span_id |
-| Tạo series mới? | Mỗi tổ hợp label tạo một time series riêng | Không tạo dimension/time series mới |
-| Số lượng | Phải giới hạn chặt để kiểm soát cardinality | Được lưu cho một số mẫu được chọn |
-| Cách dùng | Lọc, nhóm và tổng hợp PromQL | Chuyển từ metric sang trace cụ thể |
+| Purpose | Categorize and query time series | Reference a specific sample to a trace or external data |
+| Examples | service, method, status | trace_id, span_id |
+| Creates new series? | Each label combination creates a separate time series | Does not create new dimensions/time series |
+| Volume | Must be tightly bounded to control cardinality | Stored for selected samples only |
+| Usage | PromQL filtering, grouping, and aggregation | Pivoting from a metric to a specific trace |
 
-Không đưa trace_id hoặc span_id vào tag của Counter, Timer hay DistributionSummary. Mỗi request thường có ID riêng; nếu đưa ID đó thành label, số time series sẽ tăng theo số request và tạo cardinality rất cao.
+Do not put trace_id or span_id into tags of Counter, Timer, or DistributionSummary meters. Each request usually has its own ID; turning that ID into a label makes time series counts grow with every request and creates very high cardinality.
 
-Exemplar giải quyết nhu cầu liên kết này bằng metadata gắn với mẫu metric. Nó giữ metric labels ổn định, trong khi vẫn cho phép chọn một số mẫu có trace context để điều tra sâu.
+Exemplars solve this correlation need via metadata attached to metric samples. They keep metric labels stable while still letting you pick selected samples with trace context for deep investigation.
 
-## 3. Luồng liên kết từ metric đến trace
+## 3. Correlation flow from metric to trace
 
-Một luồng điển hình với Spring Boot, Micrometer Tracing và Prometheus:
+A typical flow with Spring Boot, Micrometer Tracing, and Prometheus:
 
 ~~~mermaid
 flowchart LR
-    A["HTTP request"] --> B["Micrometer Tracing tạo span"]
-    B --> C["Mã ứng dụng ghi Counter / Timer"]
+    A["HTTP request"] --> B["Micrometer Tracing creates span"]
+    B --> C["Application code records Counter / Timer"]
     C --> D["PrometheusMeterRegistry"]
     B --> E["Tracing exporter"]
     E --> F["Tempo / Jaeger / Zipkin"]
     D --> G["/actuator/prometheus"]
     G -->|"OpenMetrics scrape"| H["Prometheus"]
     H --> I["Metrics dashboard"]
-    I -->|"Chọn exemplar"| F
+    I -->|"Select exemplar"| F
 ~~~
 
-Các bước chính:
+Key steps:
 
-1. Request đi vào ứng dụng và tracing instrumentation tạo trace/span context.
-2. Trong lúc span còn hoạt động, mã ứng dụng ghi nhận Counter hoặc Timer.
-3. Prometheus registry lấy trace context hiện hành để gắn exemplar vào mẫu metric được hỗ trợ.
-4. Endpoint metrics xuất dữ liệu ở định dạng OpenMetrics.
-5. Prometheus scrape endpoint và lưu exemplar nếu tính năng exemplar storage đã được bật.
-6. Grafana hoặc công cụ tương đương hiển thị marker exemplar và dùng trace ID để mở trace trong tracing backend.
+1. A request enters the application and tracing instrumentation creates a trace/span context.
+2. While the span is active, application code records a Counter or Timer.
+3. The Prometheus registry retrieves the current trace context to attach an exemplar to supported metric samples.
+4. The metrics endpoint exports data in OpenMetrics format.
+5. Prometheus scrapes the endpoint and stores exemplars if exemplar storage is enabled.
+6. Grafana or an equivalent tool displays exemplar markers and uses the trace ID to open the trace in the tracing backend.
 
-Metric và trace đi theo hai luồng export khác nhau. Prometheus lưu metrics và exemplar; tracing backend lưu trace. Cả hai phải dùng cùng trace ID để liên kết.
+Metrics and traces travel along two separate export pipelines. Prometheus stores metrics and exemplars; the tracing backend stores traces. Both must share the same trace ID to link together.
 
-## 4. Điều kiện ở phía ứng dụng
+## 4. Application-side conditions
 
-Để Micrometer/Prometheus tạo exemplar có trace context, cần đáp ứng các điều kiện sau.
+For Micrometer/Prometheus to produce exemplars with trace context, the following conditions must be met.
 
-### Có tracing implementation và bridge tương thích
+### Compatible tracing implementation and bridge
 
-Ứng dụng cần có Micrometer Tracing cùng tracer implementation như OpenTelemetry hoặc Brave. Spring Boot Actuator cung cấp auto-configuration cho Micrometer Tracing. Khi Micrometer Tracing được cấu hình, Spring Boot có thể tự cung cấp SpanContext cho Prometheus registry.
+The application needs Micrometer Tracing together with a tracer implementation such as OpenTelemetry or Brave. Spring Boot Actuator provides auto-configuration for Micrometer Tracing. When Micrometer Tracing is configured, Spring Boot can automatically supply a SpanContext to the Prometheus registry.
 
-Nếu dùng Prometheus registry mới (micrometer-registry-prometheus), thành phần cung cấp context là io.prometheus.metrics.tracer.common.SpanContext. Với registry legacy dựa trên Prometheus simpleclient (micrometer-registry-prometheus-simpleclient), API tương ứng là SpanContextSupplier.
+When using the new Prometheus registry (micrometer-registry-prometheus), the context provider component is io.prometheus.metrics.tracer.common.SpanContext. With the legacy registry based on Prometheus simpleclient (micrometer-registry-prometheus-simpleclient), the corresponding API is SpanContextSupplier.
 
-Không trộn ví dụ cấu hình của registry mới và legacy. Hãy kiểm tra dependency thực tế để biết ứng dụng đang dùng loại client nào. Với Spring Boot và Micrometer Tracing được auto-configure, thường không cần tự viết SpanContext hoặc SpanContextSupplier.
+Do not mix configuration examples between the new and legacy registries. Inspect actual dependencies to see which client type the application uses. With Spring Boot and auto-configured Micrometer Tracing, you usually do not need to write SpanContext or SpanContextSupplier manually.
 
-### Có span đang hoạt động tại thời điểm ghi metric
+### Active span at the time the metric is recorded
 
-Exemplar cần trace/span context khi meter ghi nhận mẫu. Ví dụ, Timer được ghi trong một HTTP request có span đang hoạt động có thể gắn exemplar. Nếu metric được cập nhật bởi một tác vụ nền không có trace context, registry không có trace ID để gắn.
+Exemplars require a trace/span context when the meter records a sample. For example, a Timer recorded during an HTTP request with an active span can attach an exemplar. If a metric is updated by a background job without trace context, the registry has no trace ID to attach.
 
-Với xử lý bất đồng bộ, context phải được truyền qua executor, thread hoặc message boundary theo cơ chế context propagation của tracing implementation. Nếu công việc chạy trên thread khác nhưng không mang theo span context, exemplar có thể không xuất hiện dù request ban đầu đã được trace.
+With asynchronous processing, context must be propagated across executors, threads, or message boundaries via the tracing implementation's context propagation mechanism. If work runs on another thread without carrying the span context, exemplars may not appear even though the initial request was traced.
 
-### Trace phải được sampling và export
+### Trace must be sampled and exported
 
-Spring Boot mặc định chỉ đưa các trace đã được sampled vào exemplar. Nếu request không được sampler chọn, metric vẫn có thể được ghi nhận bình thường nhưng không có exemplar tương ứng.
+Spring Boot by default only includes sampled traces in exemplars. If a request is not selected by the sampler, the metric is still recorded normally, just without a corresponding exemplar.
 
-Cấu hình xác suất sampling là quyết định về chi phí và độ bao phủ tracing. Trong môi trường phát triển có thể tăng sampling để dễ kiểm tra. Trong production, chọn xác suất hoặc chính sách sampling theo tải, ngân sách lưu trữ và yêu cầu điều tra. Không bật sampling 100% một cách mặc định cho hệ thống có lưu lượng lớn mà chưa đánh giá chi phí.
+Sampling probability configuration is a cost and tracing coverage decision. In development environments, you can increase sampling for easier testing. In production, select a sampling probability or policy based on load, storage budget, and investigation requirements. Do not enable 100% sampling by default for high-traffic systems without assessing cost.
 
-Spring Boot có thuộc tính management.tracing.exemplars.include để điều khiển trace nào được đưa vào exemplar. Với Prometheus, chế độ all không được hỗ trợ; cần tuân theo giới hạn của exporter và tracing integration đang dùng.
+Spring Boot has the management.tracing.exemplars.include property to control which traces are included in exemplars. With Prometheus, the all mode is not supported; follow the constraints of the exporter and tracing integration in use.
 
-### Metric type phải hỗ trợ exemplar
+### Metric type must support exemplars
 
-Prometheus/OpenMetrics hỗ trợ exemplar trên một số loại metric như Counter và Histogram. Vì vậy, exemplar thường hữu ích với Counter và các quan sát phân phối của Timer hoặc DistributionSummary khi histogram được xuất.
+Prometheus/OpenMetrics supports exemplars on certain metric types such as Counter and Histogram. Therefore, exemplars are typically useful with Counters and distribution observations of Timers or DistributionSummaries when histograms are exported.
 
-Không nên giả định mọi Gauge hoặc mọi loại series đều có exemplar. Hãy kiểm tra metric type, registry và endpoint exposition thực tế. Với Timer, nếu cần histogram bucket để phân tích latency và gắn exemplar vào các quan sát phân phối, hãy cấu hình histogram phù hợp.
+Do not assume every Gauge or every series type supports exemplars. Verify the metric type, registry, and actual endpoint exposition. For Timers, if you want histogram buckets for latency analysis and exemplars attached to distribution observations, configure histograms appropriately.
 
-## 5. Cấu hình Spring Boot
+## 5. Spring Boot configuration
 
-Một ứng dụng Spring Boot thường cần các nhóm dependency sau:
+A Spring Boot application typically needs the following dependency groups:
 
 ~~~kotlin
 dependencies {
     implementation("org.springframework.boot:spring-boot-starter-actuator")
     runtimeOnly("io.micrometer:micrometer-registry-prometheus")
 
-    // Thêm Micrometer Tracing bridge phù hợp:
-    // OpenTelemetry hoặc Brave.
-    // Thêm exporter tương ứng để gửi trace đến tracing backend.
+    // Add the appropriate Micrometer Tracing bridge:
+    // OpenTelemetry or Brave.
+    // Add the corresponding exporter to send traces to the tracing backend.
 }
 ~~~
 
-Tên dependency và starter tracing cụ thể phụ thuộc phiên bản Spring Boot và tracer được chọn. Hãy dùng dependency management/BOM của Spring Boot để giữ các phiên bản tương thích. Spring Boot hiện hỗ trợ các lựa chọn như OpenTelemetry với OTLP và Brave với Zipkin.
+Exact dependency names and tracing starters depend on the Spring Boot version and chosen tracer. Use Spring Boot dependency management/BOM to keep versions compatible. Spring Boot currently supports options such as OpenTelemetry with OTLP and Brave with Zipkin.
 
-Ví dụ application.yml cho endpoint Prometheus và sampling:
+Example application.yml for the Prometheus endpoint and sampling:
 
 ~~~yaml
 management:
@@ -128,13 +128,13 @@ management:
       probability: 0.1
 ~~~
 
-probability là ví dụ cấu hình sampling; chọn giá trị theo yêu cầu vận hành. Khi thử nghiệm local, có thể tăng xác suất để dễ tạo trace mẫu. Trong production, sampling cần được cân nhắc cùng tải và chính sách lưu trace.
+probability is an example sampling setting; pick a value matching operational requirements. When testing locally, you can raise the probability to generate sample traces more easily. In production, sampling must be balanced against load and trace retention policies.
 
-Để trace có thể được mở từ exemplar, ứng dụng còn phải cấu hình exporter gửi span đến tracing backend. Cách cấu hình endpoint và credential phụ thuộc tracer/exporter và phiên bản Spring Boot. Chỉ tạo trace ID trong ứng dụng là chưa đủ nếu trace không được gửi và lưu ở backend.
+For traces to be openable from exemplars, the application must also configure an exporter sending spans to the tracing backend. How endpoints and credentials are configured depends on the tracer/exporter and Spring Boot version. Merely creating a trace ID in the application is not enough if the trace is not sent to and stored in the backend.
 
-## 6. Prometheus cần OpenMetrics và exemplar storage
+## 6. Prometheus requires OpenMetrics and exemplar storage
 
-Exemplar chỉ được xuất trong định dạng OpenMetrics; chúng không xuất hiện trong định dạng Prometheus text thông thường. Vì vậy, khi kiểm tra endpoint, hãy yêu cầu OpenMetrics:
+Exemplars are only exported in OpenMetrics format; they do not appear in standard Prometheus text format. Therefore, when inspecting the endpoint, request OpenMetrics:
 
 ~~~bash
 curl --silent \
@@ -142,17 +142,17 @@ curl --silent \
   http://localhost:8080/actuator/prometheus
 ~~~
 
-Endpoint /actuator/prometheus phải được expose và có thể truy cập từ máy kiểm tra. Nếu ứng dụng dùng management port hoặc base path riêng, hãy thay URL cho đúng cấu hình.
+The /actuator/prometheus endpoint must be exposed and reachable from the test machine. If the application uses a dedicated management port or custom base path, adjust the URL to match your configuration.
 
-Prometheus cũng phải bật exemplar storage. Với các phiên bản Prometheus hỗ trợ tính năng này, có thể bật feature flag:
+Prometheus must also enable exemplar storage. In Prometheus versions supporting this feature, you can enable the feature flag:
 
 ~~~bash
 prometheus --enable-feature=exemplar-storage
 ~~~
 
-Exemplar storage có giới hạn dung lượng dạng buffer vòng; nó không phải kho trace và không thay thế retention của tracing backend. Tham số max_exemplars của Prometheus điều khiển dung lượng buffer exemplar. Khi buffer đầy, exemplar cũ có thể bị loại khỏi vùng lưu trữ.
+Exemplar storage has a bounded capacity implemented as a ring buffer; it is not a trace store and does not replace tracing backend retention. Prometheus's max_exemplars parameter controls the exemplar buffer capacity. When the buffer fills, older exemplars can be evicted from storage.
 
-Cấu hình scrape vẫn trỏ đến endpoint metrics thông thường:
+Scrape configuration still points to the regular metrics endpoint:
 
 ~~~yaml
 scrape_configs:
@@ -163,11 +163,11 @@ scrape_configs:
           - checkout-service:8080
 ~~~
 
-Prometheus cần thương lượng hoặc được cấu hình để nhận OpenMetrics. Khi endpoint chỉ trả Prometheus text format, exemplar sẽ không xuất hiện dù ứng dụng đã có trace context.
+Prometheus needs to negotiate or be configured to accept OpenMetrics. When the endpoint only returns Prometheus text format, exemplars will not appear even if the application has trace context.
 
-## 7. Ví dụ ghi Timer trong một span
+## 7. Example recording a Timer inside a span
 
-Giả sử một HTTP request đã có span do Micrometer Tracing tạo. Service ghi thời gian xử lý bằng Timer:
+Suppose an HTTP request already has a span created by Micrometer Tracing. The service records processing duration with a Timer:
 
 ~~~java
 import java.util.function.Supplier;
@@ -193,15 +193,15 @@ public class CheckoutMetrics {
 }
 ~~~
 
-Đoạn code trên không truyền trace ID vào tag và cũng không tự tạo exemplar. Khi một span được tracing implementation quản lý đang hoạt động trong lúc Timer ghi nhận, Prometheus registry có thể lấy SpanContext đã được cấu hình và gắn exemplar vào mẫu được hỗ trợ.
+The code above does not pass trace ID into tags and does not manually construct exemplars. When a span managed by the tracing implementation is active while the Timer records, the Prometheus registry can retrieve the configured SpanContext and attach an exemplar to supported samples.
 
-Nếu operation được chuyển sang một thread hoặc executor khác, cần bảo đảm tracing context được propagate. Nếu context bị mất, Timer vẫn ghi nhận latency nhưng exemplar không có trace ID.
+If operation is handed off to another thread or executor, ensure the tracing context is propagated. If context is lost, the Timer still records latency, but the exemplar lacks a trace ID.
 
-Với Counter, cách sử dụng tương tự: tăng Counter trong lúc span đang hoạt động. Exemplar có thể được gắn với mẫu Counter nếu registry và metric type hỗ trợ.
+For Counters, usage is similar: increment the Counter while a span is active. Exemplars can be attached to Counter samples if the registry and metric type support it.
 
-## 8. Đọc exemplar trong OpenMetrics exposition
+## 8. Reading exemplars in OpenMetrics exposition
 
-Một exemplar trong OpenMetrics có dạng minh họa:
+An exemplar in OpenMetrics looks illustratively like:
 
 ~~~text
 # TYPE checkout_process_seconds histogram
@@ -211,86 +211,86 @@ checkout_process_seconds_count 50
 checkout_process_seconds_sum 18.4
 ~~~
 
-Dòng đầu có mẫu bucket le="0.5" và exemplar gắn với một quan sát có trace context. Dữ liệu exemplar có thể gồm:
+The first line has a bucket sample le="0.5" and an exemplar attached to an observation with trace context. Exemplar data can include:
 
-- trace_id: định danh trace.
-- span_id: định danh span liên quan.
-- Giá trị quan sát và timestamp của exemplar.
+- trace_id: trace identifier.
+- span_id: related span identifier.
+- Observed value and timestamp of the exemplar.
 
-Đây là định dạng minh họa để nhận biết vị trí exemplar; tên metric và cấu trúc series thực tế phụ thuộc registry, cấu hình histogram và quy tắc chuẩn hóa tên.
+This is an illustrative format to recognize where exemplars appear; actual metric names and series structures depend on the registry, histogram configuration, and name normalization rules.
 
-Nếu gọi endpoint với Prometheus text format, phần exemplar có thể bị bỏ qua. Hãy dùng content negotiation OpenMetrics để kiểm tra.
+If you call the endpoint using Prometheus text format, the exemplar portion may be omitted. Use OpenMetrics content negotiation to verify.
 
-## 9. Mở trace từ dashboard
+## 9. Opening a trace from a dashboard
 
-Khi Prometheus đã lưu exemplar và Grafana được cấu hình data source tracing phù hợp, người vận hành có thể chọn marker exemplar trên panel metric để mở trace tương ứng.
+Once Prometheus has stored exemplars and Grafana is configured with a matching tracing data source, operators can click an exemplar marker on a metric panel to open the corresponding trace.
 
-Để liên kết hoạt động, cần:
+For the link to work, you need:
 
-1. Panel truy vấn đúng metric có exemplar.
-2. Grafana đọc được exemplar từ Prometheus data source.
-3. Trace data source được cấu hình, chẳng hạn Tempo, Jaeger hoặc Zipkin.
-4. Quy tắc liên kết sử dụng đúng trường trace ID mà exemplar cung cấp.
-5. Tracing backend còn giữ trace đó và người dùng có quyền đọc.
+1. The panel queries the right metric containing exemplars.
+2. Grafana reads exemplars from the Prometheus data source.
+3. The trace data source is configured, such as Tempo, Jaeger, or Zipkin.
+4. The linking rule uses the exact trace ID field provided by the exemplar.
+5. The tracing backend still retains that trace and the user has read permission.
 
-Nếu exemplar xuất hiện nhưng click không mở trace, vấn đề có thể nằm ở trace data source, mapping trace ID, tenant hoặc retention. Prometheus chỉ lưu tham chiếu exemplar; nó không lưu toàn bộ span.
+If exemplars appear but clicking does not open the trace, the issue may lie in the trace data source, trace ID mapping, tenant, or retention. Prometheus only stores the exemplar reference; it does not store the full span.
 
-Một số nền tảng có thể cấu hình trace-to-logs hoặc trace-to-metrics để điều hướng hai chiều. Những liên kết đó là cấu hình của công cụ trực quan hóa và data source, không được tạo tự động chỉ bởi việc thêm Prometheus registry.
+Some platforms can configure trace-to-logs or trace-to-metrics for bidirectional navigation. Those links are configured in the visualization tool and data sources, and are not automatically created simply by adding the Prometheus registry.
 
-## 10. Exemplar không thay thế việc thiết kế metrics và traces
+## 10. Exemplars do not replace proper metric and trace design
 
-Metrics và traces có vai trò bổ sung:
+Metrics and traces play complementary roles:
 
-- Metrics cho biết xu hướng, tỷ lệ, tổng lượng và phân vị ở quy mô dịch vụ.
-- Traces cho biết đường đi của một request qua các service, thời gian từng span và quan hệ gọi nhau.
-- Exemplars nối một mẫu metric đáng chú ý với trace cụ thể để điều tra.
+- Metrics show trends, rates, totals, and quantiles at service scale.
+- Traces show a single request's path across services, per-span durations, and call relationships.
+- Exemplars connect a notable metric sample to a concrete trace for investigation.
 
-Không ghi mọi request thành một metric riêng chỉ để có liên kết trace. Hãy giữ metric name và label ổn định, còn trace ID được gắn trong exemplar. Cũng không nên coi exemplar là cơ chế đảm bảo có trace cho mọi mẫu: sampling và giới hạn lưu trữ khiến exemplar thường thưa hơn số mẫu metric.
+Do not turn every request into a separate metric just to have trace links. Keep metric names and labels stable, with trace IDs attached inside exemplars. Nor should you treat exemplars as a guarantee that every sample has a trace: sampling and storage bounds mean exemplars are typically sparser than metric samples.
 
-Exemplar hữu ích nhất khi metrics đã được thiết kế tốt: Timer có histogram cho latency, Counter cho số sự kiện, tag có cardinality thấp và dashboard có truy vấn giúp xác định thời điểm hoặc nhóm bất thường.
+Exemplars are most useful when metrics are already well designed: Timers with histograms for latency, Counters for event counts, low-cardinality tags, and dashboards with queries that identify anomalous times or groups.
 
-## 11. Nguyên nhân thường gặp khi không thấy exemplar
+## 11. Common reasons exemplars do not appear
 
-| Hiện tượng | Nguyên nhân cần kiểm tra |
+| Symptom | Causes to check |
 |---|---|
-| Metric có nhưng không có exemplar | Không có SpanContext bean/provider, không có span đang hoạt động hoặc trace không được sampled |
-| Trace được tạo nhưng exemplar không xuất hiện | Metric type hoặc registry không hỗ trợ; context bị mất ở async boundary |
-| Endpoint có metric nhưng không có exemplar | Endpoint trả Prometheus text thay vì OpenMetrics |
-| OpenMetrics có exemplar nhưng Prometheus không lưu | Exemplar storage chưa bật hoặc scrape protocol không nhận OpenMetrics |
-| Prometheus lưu exemplar nhưng Grafana không hiển thị | Phiên bản/cấu hình data source hoặc panel chưa hỗ trợ exemplar |
-| Click exemplar nhưng không tìm thấy trace | Trace chưa export, hết retention, sai trace ID mapping hoặc thiếu quyền truy cập |
-| Chỉ một số request có exemplar | Sampling chỉ chọn một phần trace; đây thường là hành vi dự kiến |
+| Metric exists but has no exemplar | No SpanContext bean/provider, no active span, or trace was not sampled |
+| Trace is created but exemplar does not appear | Metric type or registry does not support it; context lost across async boundary |
+| Endpoint has metrics but no exemplars | Endpoint returned Prometheus text instead of OpenMetrics |
+| OpenMetrics has exemplars but Prometheus does not store them | Exemplar storage not enabled or scrape protocol does not accept OpenMetrics |
+| Prometheus stores exemplars but Grafana does not display them | Data source or panel version/configuration does not yet support exemplars |
+| Clicking exemplar fails to find trace | Trace not exported, expired retention, wrong trace ID mapping, or missing access permissions |
+| Only some requests have exemplars | Sampling selects only a fraction of traces; this is usually expected behavior |
 
-Cách kiểm tra theo thứ tự:
+Order of verification:
 
-1. Xác nhận tracing implementation hoạt động và span được tạo.
-2. Xác nhận Micrometer Tracing hoặc SpanContext provider được kết nối với Prometheus registry.
-3. Ghi metric trong lúc span đang hoạt động.
-4. Kiểm tra sampling policy và trạng thái sampled của trace.
-5. Gọi endpoint với Accept header OpenMetrics và tìm exemplar.
-6. Xác nhận Prometheus bật exemplar storage và scrape đúng định dạng.
-7. Truy vấn hoặc xem exemplar trong Prometheus/Grafana.
-8. Dùng trace ID để tìm trace trực tiếp trong tracing backend.
+1. Confirm the tracing implementation is active and spans are created.
+2. Confirm Micrometer Tracing or the SpanContext provider is wired to the Prometheus registry.
+3. Record metrics while a span is active.
+4. Check the sampling policy and trace sampled status.
+5. Call the endpoint with the OpenMetrics Accept header and search for exemplars.
+6. Confirm Prometheus has exemplar storage enabled and scrapes the right format.
+7. Query or view exemplars in Prometheus/Grafana.
+8. Use the trace ID to look up the trace directly in the tracing backend.
 
-## 12. Checklist triển khai metric–trace correlation
+## 12. Metric–trace correlation implementation checklist
 
-Trước khi đưa exemplar vào production, hãy xác nhận:
+Before bringing exemplars to production, verify:
 
-- Ứng dụng có Prometheus registry tương thích.
-- Micrometer Tracing được cấu hình với tracer implementation và exporter phù hợp.
-- Prometheus registry có SpanContext; Spring Boot có thể auto-configure khi Micrometer Tracing hiện diện.
-- Metric được ghi trong lúc span context còn hoạt động.
-- Context được propagate qua các thread hoặc tác vụ bất đồng bộ cần thiết.
-- Sampling policy tạo đủ trace để điều tra nhưng vẫn phù hợp ngân sách.
-- Endpoint xuất OpenMetrics.
-- Prometheus bật exemplar storage.
-- Grafana hoặc công cụ tương đương kết nối được cả metrics backend và tracing backend.
-- Trace ID mapping, retention và quyền truy cập cho phép mở trace.
-- trace_id và span_id không bị đưa nhầm thành metric tag.
+- The application has a compatible Prometheus registry.
+- Micrometer Tracing is configured with a suitable tracer implementation and exporter.
+- The Prometheus registry has a SpanContext; Spring Boot can auto-configure it when Micrometer Tracing is present.
+- Metrics are recorded while the span context is active.
+- Context is propagated across required threads or asynchronous tasks.
+- The sampling policy produces enough traces for investigation while staying within budget.
+- The endpoint exports OpenMetrics.
+- Prometheus enables exemplar storage.
+- Grafana or an equivalent tool connects to both the metrics backend and the tracing backend.
+- Trace ID mapping, retention, and access permissions allow opening traces.
+- trace_id and span_id are not mistakenly added as metric tags.
 
-Exemplar giúp chuyển từ một dấu hiệu tổng hợp trên metrics sang một trace cụ thể để tìm nguyên nhân. Để liên kết hoạt động, ứng dụng phải có span context đúng lúc ghi metric, Prometheus registry phải lấy được context, endpoint phải xuất OpenMetrics, Prometheus phải lưu exemplar và tracing backend phải còn trace tương ứng. Khi tất cả điều kiện được đáp ứng, metrics và traces tạo thành một quy trình điều tra liền mạch mà không làm tăng cardinality của time series.
+Exemplars let you pivot from an aggregate signal on metrics to a concrete trace to find root causes. For the link to work, the application must have span context at the moment a metric is recorded, the Prometheus registry must obtain that context, the endpoint must export OpenMetrics, Prometheus must store exemplars, and the tracing backend must still retain the corresponding trace. When all conditions are met, metrics and traces form a seamless investigation workflow without increasing time series cardinality.
 
-## Tài liệu tham khảo
+## References
 
 - [Micrometer - Prometheus registry and Exemplars](https://docs.micrometer.io/micrometer/reference/implementations/prometheus)
 - [Spring Boot - Metrics and Prometheus Exemplars](https://docs.spring.io/spring-boot/reference/actuator/metrics.html)

@@ -1,16 +1,16 @@
-# Kiểm soát rủi ro số chuỗi tăng theo dữ liệu người dùng
+# Controlling the Risk of Time-Series Explosion from User Data
 
-Metrics giúp quan sát hành vi của ứng dụng qua các đại lượng như số request, thời gian xử lý, tỷ lệ lỗi và độ sâu queue. Nhưng nếu đưa dữ liệu do người dùng kiểm soát trực tiếp vào metric name hoặc tag value, mỗi request có thể tạo thêm một tổ hợp nhãn mới. Số time series tăng nhanh làm tăng bộ nhớ, CPU, lưu lượng export và chi phí lưu trữ; trong trường hợp bị khai thác có chủ đích, đây còn là một cách gây cạn tài nguyên cho ứng dụng và monitoring backend.
+Metrics help observe application behavior through quantities such as request counts, processing duration, error rates, and queue depth. However, if user-controlled data is put directly into metric names or tag values, every request can create a new label combination. Rapidly growing time series counts increase memory, CPU, export traffic, and storage costs; when deliberately exploited, this is also a way to exhaust resources on the application and the monitoring backend.
 
-Metric labels cũng là một đường dữ liệu đi ra khỏi ứng dụng. User ID, email, số điện thoại, token, URL đầy đủ hoặc nội dung lỗi có thể bị lưu lâu dài trong hệ thống metrics, được sao chép sang nhiều backend và hiển thị cho người có quyền đọc dashboard. Vì vậy, kiểm soát cardinality đồng thời là biện pháp bảo vệ tính sẵn sàng và giảm nguy cơ lộ dữ liệu.
+Metric labels are also a data egress path out of the application. User IDs, emails, phone numbers, tokens, full URLs, or error contents can be retained long-term in the metrics system, replicated across multiple backends, and displayed to anyone with dashboard read access. Therefore, controlling cardinality simultaneously protects availability and reduces data exposure risk.
 
-Trong module **OBSERVABILITY_INSTRUMENTATION_MICROMETER**, bài này tập trung vào việc kiểm soát rủi ro số chuỗi tăng theo dữ liệu người dùng: nhận diện dữ liệu không an toàn trong tag, thiết kế nhãn có tập giá trị hữu hạn, ước lượng ngân sách time series, đặt giới hạn bằng MeterFilter, bảo vệ endpoint metrics và xử lý sự cố cardinality.
+In the **OBSERVABILITY_INSTRUMENTATION_MICROMETER** module, this lesson focuses on controlling the risk of time-series growth driven by user data: identifying unsafe data in tags, designing bounded-value labels, estimating time-series budgets, setting limits with `MeterFilter`, securing metrics endpoints, and responding to cardinality incidents.
 
-## 1. Vì sao dữ liệu người dùng có thể làm tăng số time series?
+## 1. Why Can User Data Increase the Number of Time Series?
 
-Micrometer định danh một meter bằng tên và tập tag. Khi một tag value thay đổi, registry có thể đăng ký một meter riêng cho tổ hợp mới. Khi metrics được scrape hoặc export, mỗi tổ hợp label khác nhau thường trở thành một time series riêng ở backend.
+Micrometer identifies a meter by its name and tag set. When a tag value changes, the registry can register a separate meter for the new combination. When metrics are scraped or exported, each distinct label combination typically becomes a separate time series in the backend.
 
-Ví dụ:
+Example:
 
 ~~~java
 registry.counter(
@@ -24,9 +24,9 @@ registry.counter(
 ).increment();
 ~~~
 
-Hai lần ghi trên dùng cùng tên meter nhưng có hai giá trị channel khác nhau, nên tạo hai meter identity khác nhau.
+These two recordings use the same meter name with two different `channel` values, creating two distinct meter identities.
 
-Nếu đưa user ID vào tag:
+If a user ID is put into a tag:
 
 ~~~java
 registry.counter(
@@ -35,57 +35,57 @@ registry.counter(
 ).increment();
 ~~~
 
-mỗi user có thể tạo một chuỗi mới. Nếu đưa request ID vào tag, gần như mỗi request tạo một chuỗi mới. Số meter không còn bị giới hạn bởi số loại nghiệp vụ mà tăng theo lượng dữ liệu đầu vào.
+each user can create a new series. If a request ID is put into a tag, almost every request creates a new series. The number of meters is no longer bounded by the number of business categories, growing instead with input data volume.
 
-Một metric có thể được ghi hàng triệu lần mà vẫn dùng một time series nếu name và label set ổn định. Ngược lại, chỉ vài nghìn request với các ID khác nhau cũng có thể tạo ra vài nghìn series mới.
+A metric can be recorded millions of times while still using a single time series if its name and label set are stable. Conversely, even a few thousand requests with different IDs can generate thousands of new series.
 
-## 2. Dữ liệu nào không nên trở thành metric label?
+## 2. What Data Should Not Become a Metric Label?
 
-Không dùng dữ liệu định danh hoặc nội dung tự do làm metric tag:
+Do not use identifying data or free-form content as metric tags:
 
-| Dữ liệu đầu vào | Rủi ro | Nơi phù hợp hơn |
+| Input data | Risk | Better place |
 |---|---|---|
-| user ID, customer ID | Cardinality cao; có thể là dữ liệu cá nhân | Trace hoặc log có kiểm soát truy cập |
-| Email, số điện thoại, địa chỉ | Lộ thông tin cá nhân; giá trị gần như không giới hạn | Hệ thống nghiệp vụ được bảo vệ |
-| request ID, correlation ID, trace ID | Mỗi request có giá trị riêng | Trace context, log và exemplar |
-| session ID, device ID | Tăng theo số phiên hoặc thiết bị | Log/trace hoặc phân tích chuyên dụng |
-| order ID, payment ID, transaction ID | Tăng theo số giao dịch | Trace/log và kho dữ liệu nghiệp vụ |
-| URL đầy đủ, query string | Có thể chứa ID, search term hoặc token | Route template đã chuẩn hóa |
-| User-Agent, Referer, header tùy ý | Giá trị tự do và có thể bị giả mạo | Log đã lọc hoặc nhóm category |
-| Exception message, SQL có literal | Nội dung biến thiên, đôi khi chứa dữ liệu nhạy cảm | Log/trace đã redaction |
+| user ID, customer ID | High cardinality; may be personal data | Access-controlled traces or logs |
+| Email, phone number, address | Personal data exposure; practically unbounded values | Protected business systems |
+| request ID, correlation ID, trace ID | Every request has a distinct value | Trace context, logs, and exemplars |
+| session ID, device ID | Grows with sessions or devices | Logs/traces or specialized analytics |
+| order ID, payment ID, transaction ID | Grows with transactions | Traces/logs and business data stores |
+| Full URL, query string | Can contain IDs, search terms, or tokens | Normalized route template |
+| User-Agent, Referer, arbitrary headers | Free-form values and spoofable | Filtered logs or grouped categories |
+| Exception message, SQL with literals | Variable content, sometimes containing sensitive data | Redacted logs/traces |
 
-Một tag có vẻ kỹ thuật vẫn có thể chứa dữ liệu do client kiểm soát. Ví dụ path, query, header, tenant, region, client.name hoặc error cần được kiểm tra nguồn tạo và tập giá trị trước khi đưa vào metrics.
+A seemingly technical tag can still contain client-controlled data. For example, `path`, `query`, `header`, `tenant`, `region`, `client.name`, or `error` must be checked for their source and value set before being added to metrics.
 
-Không coi việc một trường có tên "technical" là bằng chứng nó an toàn. Hãy xác định ai có thể gửi giá trị đó, giá trị có thể thay đổi bao nhiêu và liệu nó có chứa thông tin nhạy cảm hay không.
+Do not treat the fact that a field has a "technical" name as proof it is safe. Determine who can send that value, how much it can vary, and whether it contains sensitive information.
 
-## 3. Hai nhóm rủi ro: cạn tài nguyên và rò rỉ dữ liệu
+## 3. Two Risk Categories: Resource Exhaustion and Data Leakage
 
-High cardinality tạo ra hai nhóm rủi ro độc lập:
+High cardinality creates two independent risk categories:
 
-**Rủi ro sẵn sàng hệ thống**
+**System availability risks**
 
-- Registry giữ thêm meter, tag và trạng thái thống kê trong heap.
-- Đăng ký và tra cứu meter tốn CPU.
-- Garbage collection chịu thêm áp lực khi liên tục tạo object.
-- Scrape/push payload lớn hơn, tăng thời gian export và băng thông.
-- Backend phải index và lưu nhiều series hơn.
-- Dashboard, query, recording rule và alert có thể chậm hoặc vượt giới hạn backend.
+- The registry retains more meters, tags, and statistical state in the heap.
+- Registering and looking up meters consumes CPU.
+- Garbage collection faces added pressure from continuous object creation.
+- Larger scrape/push payloads increase export duration and bandwidth.
+- The backend must index and store more series.
+- Dashboards, queries, recording rules, and alerts can slow down or exceed backend limits.
 
-**Rủi ro bảo mật và quyền riêng tư**
+**Security and privacy risks**
 
-- Metric labels có thể chứa user ID, email, token hoặc dữ liệu nghiệp vụ.
-- Endpoint metrics có thể để lộ tên service, route nội bộ, dependency, exception class và trạng thái hệ thống.
-- Dữ liệu metrics thường được giữ lâu và sao chép sang nhiều môi trường.
-- Người có quyền đọc metrics có thể không có quyền đọc dữ liệu nghiệp vụ gốc.
-- Một giá trị do client gửi có thể được lưu trong hệ thống observability của bên thứ ba.
+- Metric labels can contain user IDs, emails, tokens, or business data.
+- Metrics endpoints can disclose service names, internal routes, dependencies, exception classes, and system state.
+- Metrics data is often retained long-term and replicated across environments.
+- Users with permission to read metrics may not have permission to read the underlying business data.
+- A client-supplied value may end up stored in a third-party observability system.
 
-Việc loại bỏ PII khỏi metrics không thay thế kiểm soát truy cập. Ngược lại, bảo vệ endpoint không làm cho tag cardinality cao trở nên an toàn về tài nguyên.
+Removing PII from metrics does not replace access controls. Conversely, securing an endpoint does not make high-cardinality tags safe for resources.
 
-## 4. Kẻ tấn công có thể tạo cardinality bằng cách nào?
+## 4. How Can an Attacker Generate Cardinality?
 
-Một endpoint công khai có thể nhận request với đường dẫn, query parameter hoặc header tùy ý. Nếu instrumentation đưa các giá trị đó vào tag, client có thể chủ động tạo nhiều label set khác nhau.
+A public endpoint can receive requests with arbitrary paths, query parameters, or headers. If instrumentation puts those values into tags, clients can deliberately create many distinct label sets.
 
-Ví dụ đường dẫn động:
+Example dynamic paths:
 
 ~~~text
 GET /orders/8b9d...
@@ -93,9 +93,9 @@ GET /orders/41c2...
 GET /orders/f7a1...
 ~~~
 
-Nếu metric tag dùng request.getRequestURI(), mỗi order ID có thể tạo một giá trị route riêng.
+If a metric tag uses `request.getRequestURI()`, every order ID can create a separate route value.
 
-Ví dụ header do client điều khiển:
+Example client-controlled header:
 
 ~~~text
 X-Client-Name: client-000001
@@ -103,76 +103,76 @@ X-Client-Name: client-000002
 X-Client-Name: client-000003
 ~~~
 
-Nếu header được đưa thẳng vào tag, client có thể tạo series mới mà không cần tạo tài khoản mới hoặc thực hiện giao dịch thành công.
+If the header is put straight into a tag, a client can generate new series without even creating a new account or completing a transaction.
 
-Các kiểu khai thác thường gặp:
+Common exploitation patterns:
 
-- Gửi nhiều URL ngẫu nhiên hoặc path chứa UUID.
-- Gửi query parameter có giá trị ngẫu nhiên.
-- Thay đổi header hoặc User-Agent ở mỗi request.
-- Tạo nhiều tenant hoặc identifier giả nếu hệ thống cho phép.
-- Kích hoạt exception có message chứa dữ liệu đầu vào.
-- Gửi tên operation hoặc metric name được ghép từ dữ liệu client.
+- Sending many random URLs or paths containing UUIDs.
+- Sending query parameters with random values.
+- Changing headers or `User-Agent` on every request.
+- Creating many fake tenants or identifiers if the system permits it.
+- Triggering exceptions whose messages include input data.
+- Sending operation names or metric names concatenated from client data.
 
-Cardinality exhaustion có thể xảy ra do bug hoặc cấu hình sai, không nhất thiết cần có hành vi tấn công. Hãy coi mọi dữ liệu ngoài phạm vi kiểm soát của ứng dụng là không đáng tin khi thiết kế metric labels.
+Cardinality exhaustion can occur due to bugs or misconfiguration without requiring an attack. Treat all data outside the application's control as untrusted when designing metric labels.
 
-## 5. Ước lượng ngân sách time series
+## 5. Estimating Time-Series Budgets
 
-Với một metric family, số tổ hợp label tối đa có thể ước lượng bằng tích cardinality của từng label:
+For a metric family, the maximum number of label combinations can be estimated as the product of the cardinality of each label:
 
 \[
 S_{\text{per target}} \approx \prod_{i=1}^{n} C_i
 \]
 
-Trong đó C_i là số giá trị dự kiến của label thứ i. Tổng số series còn bị nhân theo số instance/target và các chiều do hệ thống scrape thêm như job hoặc instance.
+Where $C_i$ is the expected number of values for label $i$. Total series are further multiplied by the number of instances/targets and dimensions added by the scraping system such as `job` or `instance`.
 
-Ví dụ:
+Example:
 
-| Label | Số giá trị dự kiến |
+| Label | Expected value count |
 |---|---:|
 | route template | 30 |
 | method | 5 |
 | status class | 5 |
 | region | 3 |
 
-Số tổ hợp trên một instance:
+Combinations per instance:
 
 \[
-30 \times 5 \times 5 \times 3 = 2.250
+30 \times 5 \times 5 \times 3 = 2,250
 \]
 
-Nếu có 12 instance, có thể có khoảng 27.000 series cho metric family đó, trước khi tính thêm các series được sinh bởi histogram hoặc các dimension khác.
+With 12 instances, there can be roughly 27,000 series for that metric family, before accounting for additional series generated by histograms or other dimensions.
 
-Nếu thêm user.id với 100.000 giá trị, giới hạn lý thuyết tăng lên:
+If `user.id` with 100,000 values is added, the theoretical limit grows to:
 
 \[
-2.250 \times 100.000 \times 12
-= 2.700.000.000
+2,250 \times 100,000 \times 12
+= 2,700,000,000
 \]
 
-Đây là ước lượng upper bound; số thực tế phụ thuộc tổ hợp nào xuất hiện. Tuy nhiên, chỉ riêng phép tính cho thấy user ID không phù hợp với một label của metrics tổng hợp.
+This is an upper-bound estimate; the actual count depends on which combinations occur. However, the calculation alone shows that user ID is unsuitable as a label on aggregate metrics.
 
-## 6. Histogram làm tăng số series theo mỗi label set
+## 6. Histograms Multiply Series per Label Set
 
-Timer hoặc DistributionSummary có histogram có thể xuất nhiều series cho cùng một tổ hợp tag. Với Prometheus classic histogram, mỗi label set tạo các bucket series, gồm các bucket hữu hạn và bucket +Inf, cùng _sum và _count.
+A `Timer` or `DistributionSummary` with a histogram can emit multiple series for the same tag combination. With Prometheus classic histograms, each label set generates bucket series—consisting of finite buckets and the `+Inf` bucket—along with `_sum` and `_count`.
 
-Nếu histogram có 10 ranh giới bucket hữu hạn, một label set có thể tạo khoảng 13 series: 11 bucket (10 ranh giới và +Inf), _sum và _count. Số cụ thể phụ thuộc registry, cấu hình histogram và exporter.
+If a histogram has 10 finite bucket boundaries, one label set can produce around 13 series: 11 buckets (10 boundaries plus `+Inf`), `_sum`, and `_count`. Exact counts depend on the registry, histogram configuration, and exporter.
 
-Quay lại ví dụ có 27.000 label set trên 12 instance:
+Returning to the example with 27,000 label sets across 12 instances:
 
 \[
-27.000 \times 13 = 351.000
+27,000 \times 13 = 351,000
 \]
 
-Một histogram có thể làm số series lớn hơn nhiều so với số meter logic. Vì vậy, ngân sách cardinality cần tính cả label set và loại meter, không chỉ đếm số meter trong JVM.
+A histogram can make the number of series far larger than the logical meter count. Therefore, cardinality budgets must account for both label sets and meter types, not just count meters in the JVM.
 
-Tránh bật percentile/histogram cho một metric đã có nhiều chiều tag mà chưa đánh giá số bucket, số instance và giới hạn backend.
+Avoid enabling percentiles/histograms on a metric that already has many tag dimensions without evaluating bucket counts, instance counts, and backend limits.
 
-## 7. Thiết kế metric name ổn định và tag có allowlist
+## 7. Design Stable Metric Names and Allowlist-Backed Tags
 
-Metric name nên mô tả đại lượng đo; tag nên là những chiều phân loại có tập giá trị hữu hạn.
+Metric names should describe the measured quantity; tags should be categorical dimensions with bounded value sets.
 
-Ví dụ với đơn hàng:
+Example for orders:
 
 ~~~java
 private static final Set<String> ALLOWED_CHANNELS =
@@ -200,18 +200,18 @@ public void recordOrder(
             "channel", channel
     ).increment();
 
-    // rawUserId có thể được ghi vào trace/log đã được bảo vệ,
-    // nhưng không đưa vào metric tag.
+    // rawUserId can be recorded in protected traces/logs,
+    // but must not be added to metric tags.
 }
 ~~~
 
-Các request có channel không hợp lệ được gom vào other. Dữ liệu user ID không tham gia meter identity. Tập giá trị channel được định nghĩa bởi ứng dụng, nên số series có thể dự đoán.
+Requests with invalid channels are grouped into `other`. User ID data does not participate in meter identity. The set of `channel` values is defined by the application, making the series count predictable.
 
-Không dùng String.valueOf(rawValue) như một cách chuẩn hóa. Việc chuyển dữ liệu sang chuỗi không giới hạn cardinality của nó.
+Do not use `String.valueOf(rawValue)` as a form of normalization. Converting data to a string does not bound its cardinality.
 
-## 8. Dùng route template thay cho request URI
+## 8. Use Route Templates Instead of Request URIs
 
-Trong Spring MVC, có thể lấy route pattern đã được framework match thay vì URI thực tế:
+In Spring MVC, you can obtain the framework-matched route pattern instead of the raw URI:
 
 ~~~java
 Object pattern = request.getAttribute(
@@ -223,7 +223,7 @@ String route = pattern != null
         : "unmatched";
 ~~~
 
-Ví dụ:
+Examples:
 
 | Request URI | Route template |
 |---|---|
@@ -231,25 +231,25 @@ Ví dụ:
 | /orders/10002 | /orders/{id} |
 | /customers/abc-123/profile | /customers/{id}/profile |
 
-Cả hai request order sẽ dùng cùng route label. Điều này giữ được phân tích theo endpoint mà không tạo một series cho từng order.
+Both order requests will share the same route label. This preserves per-endpoint analysis without creating a series per order.
 
-Nếu framework không cung cấp route template, hãy ánh xạ URI vào một tập route đã biết. Với đường dẫn không khớp, gom về unmatched hoặc other; không dùng raw path làm fallback.
+If the framework does not provide a route template, map the URI to a known set of routes. Group unmatched paths into `unmatched` or `other`; do not use the raw path as a fallback.
 
-Với WebFlux, dùng route pattern hoặc observation convention do framework cung cấp. Không lấy raw URI hay query string rồi đưa vào tag chỉ vì nó có sẵn trong request object.
+With WebFlux, use the route pattern or observation convention provided by the framework. Do not take the raw URI or query string and put it into a tag simply because it is available on the request object.
 
-## 9. Chuẩn hóa outcome và error category
+## 9. Normalize Outcomes and Error Categories
 
-Không dùng exception message hoặc nội dung lỗi từ downstream làm tag:
+Do not use exception messages or downstream error contents as tags:
 
 ~~~java
-// Không an toàn: message có thể chứa URL, ID hoặc dữ liệu request.
+// Unsafe: message can contain URLs, IDs, or request data.
 registry.counter(
         "payment.failures",
         "error", exception.getMessage()
 ).increment();
 ~~~
 
-Thay vào đó, ánh xạ về category hữu hạn:
+Instead, map them to a bounded category:
 
 ~~~java
 private String errorCategory(Throwable error) {
@@ -266,20 +266,20 @@ private String errorCategory(Throwable error) {
 }
 ~~~
 
-Nếu cần giữ exception class để phân tích, cân nhắc dùng class name sau khi kiểm soát tập loại exception có thể xuất hiện. Một thư viện hoặc plugin có thể bổ sung class mới, vì vậy class name cũng cần được xem xét như một dimension có cardinality hữu hạn nhưng có thể tăng theo version.
+If you need to keep the exception class for analysis, consider using the class name after controlling the set of exception types that can appear. Libraries or plugins can introduce new classes, so class names should also be viewed as a dimension with bounded cardinality that can grow across versions.
 
-Không gộp tất cả lỗi nghiệp vụ và lỗi kỹ thuật thành một giá trị nếu dashboard cần phân biệt chúng. Hãy thiết kế category vừa đủ cho câu hỏi vận hành và tránh đưa nội dung tự do vào tag.
+Do not collapse all business errors and technical errors into a single value if dashboards need to distinguish them. Design categories that are just sufficient to answer operational questions while avoiding free-form content in tags.
 
-## 10. Không ghép dữ liệu đầu vào vào metric name
+## 10. Do Not Concatenate Input Data into Metric Names
 
-Metric name động cũng có thể tạo cardinality cao, ngay cả khi tag set rỗng:
+Dynamic metric names can also cause high cardinality, even with an empty tag set:
 
 ~~~java
-// Không dùng dữ liệu đầu vào để tạo metric name.
+// Do not use input data to construct metric names.
 registry.counter("user." + userId + ".login").increment();
 ~~~
 
-Tên meter nên ổn định:
+Meter names should be stable:
 
 ~~~java
 registry.counter(
@@ -288,16 +288,16 @@ registry.counter(
 ).increment();
 ~~~
 
-Một metric name động còn làm detector theo tên khó phát hiện, vì mỗi meter có thể nằm dưới một tên khác nhau. Hãy giữ tên meter là hằng số hoặc được tạo từ một tập operation đã định nghĩa trong code.
+Dynamic metric names also make name-based detectors harder to spot, because each meter may sit under a different name. Keep meter names constant or derived from a set of operations defined in code.
 
-## 11. Dùng Observation để tách metric dimension và dữ liệu chi tiết
+## 11. Use Observation to Separate Metric Dimensions from Detailed Data
 
-Observation hỗ trợ hai nhóm key-value:
+Observation supports two groups of key-values:
 
-- Low-cardinality key-value: phù hợp làm metric tags và metadata tracing.
-- High-cardinality key-value: dành cho handler có thể xử lý dữ liệu chi tiết, thường là tracing hoặc logging.
+- Low-cardinality key-values: suitable as metric tags and tracing metadata.
+- High-cardinality key-values: meant for handlers that can process detailed data, typically tracing or logging.
 
-Ví dụ:
+Example:
 
 ~~~java
 Observation observation = Observation.createNotStarted(
@@ -310,17 +310,17 @@ Observation observation = Observation.createNotStarted(
 .highCardinalityKeyValue("customer.id", customerId);
 ~~~
 
-DefaultMeterObservationHandler dùng low-cardinality key-value để tạo metric tags và bỏ qua high-cardinality key-value. Nhờ đó, metric vẫn có thể phân tích theo loại đơn hàng và kết quả mà không tạo series cho từng order/customer.
+`DefaultMeterObservationHandler` uses low-cardinality key-values to create metric tags and ignores high-cardinality key-values. This lets metrics still break down by order type and outcome without creating series for each order/customer.
 
-Tuy nhiên, high-cardinality không có nghĩa là dữ liệu đó tự động an toàn. Tracing handler có thể export các giá trị này sang tracing backend. Không đưa email, token, số điện thoại hoặc dữ liệu nhạy cảm vào high-cardinality field nếu chưa có chính sách redaction, quyền truy cập và retention phù hợp.
+However, high-cardinality does not mean the data is automatically safe. Tracing handlers can export these values to the tracing backend. Do not put emails, tokens, phone numbers, or sensitive data into high-cardinality fields without proper redaction policies, access controls, and retention.
 
-## 12. Dùng exemplar thay vì trace ID làm label
+## 12. Use Exemplars Instead of Trace IDs as Labels
 
-Khi cần chuyển từ một metric sample đến trace cụ thể, exemplar là cơ chế phù hợp hơn việc thêm trace ID vào metric tag.
+When you need to jump from a metric sample to a specific trace, exemplars are the right mechanism rather than adding a trace ID as a metric tag.
 
-Exemplar có thể gắn một trace reference với một sample mà không biến trace ID thành dimension của time series. Khả năng này phụ thuộc registry, exporter, backend và cấu hình tracing.
+An exemplar can attach a trace reference to a sample without turning the trace ID into a time-series dimension. This capability depends on the registry, exporter, backend, and tracing configuration.
 
-Ví dụ tư duy:
+Conceptual example:
 
 ~~~text
 Metric:
@@ -333,15 +333,15 @@ Exemplar:
   trace_id="..."
 ~~~
 
-Metric giữ label set ổn định. Exemplar cho phép người vận hành mở trace đại diện để xem chi tiết request mà không tạo một time series riêng cho từng trace.
+The metric keeps a stable label set. The exemplar lets operators open a representative trace to inspect request details without creating a separate time series for every trace.
 
-Không phải mọi backend đều hỗ trợ exemplar theo cùng cách. Nếu chưa có exemplar, giữ trace ID trong tracing/logging và liên kết bằng công cụ phù hợp; không đưa nó thành metric tag để thay thế.
+Not every backend supports exemplars in the same way. If exemplars are unavailable, keep trace IDs in tracing/logging and correlate with appropriate tools; do not add them as metric tags as a substitute.
 
-## 13. Dùng MeterFilter làm hàng rào bảo vệ
+## 13. Use MeterFilter as a Guardrail
 
-Chuẩn hóa đầu vào trong code là biện pháp chính. MeterFilter cung cấp thêm hàng rào ở registry để bỏ tag hoặc từ chối meter vượt giới hạn.
+Normalizing inputs in code is the primary defense. `MeterFilter` provides an additional guardrail in the registry to strip tags or deny meters exceeding limits.
 
-Loại bỏ tag không được phép:
+Drop disallowed tags:
 
 ~~~java
 registry.config()
@@ -353,7 +353,7 @@ registry.config()
         ));
 ~~~
 
-Giới hạn số giá trị của một tag key:
+Limit the number of values for a tag key:
 
 ~~~java
 registry.config().meterFilter(
@@ -366,7 +366,7 @@ registry.config().meterFilter(
 );
 ~~~
 
-Giới hạn tổng số meter trong registry:
+Limit the total number of meters in the registry:
 
 ~~~java
 registry.config().meterFilter(
@@ -374,27 +374,27 @@ registry.config().meterFilter(
 );
 ~~~
 
-Các filter nên được cấu hình trước khi meter được đăng ký. Filter không tự xóa những meter đã tồn tại trước đó.
+Filters should be configured before meters are registered. A filter does not automatically remove meters that already existed previously.
 
-maximumAllowableTags chỉ giới hạn một tag key cho các meter name khớp prefix; nó không chứng minh mọi tổ hợp tag khác đều an toàn. maximumAllowableMetrics là giới hạn tổng ở registry, không phải ngân sách riêng cho từng nghiệp vụ.
+`maximumAllowableTags` only limits a single tag key for meter names matching a prefix; it does not prove that every other tag combination is safe. `maximumAllowableMetrics` is a global registry cap, not an isolated budget per business domain.
 
-Khi filter từ chối meter, instrumentation có thể nhận một meter no-op và dữ liệu tương ứng không được ghi. Vì vậy, giới hạn quá thấp có thể làm mất metrics quan trọng. Hãy chọn ngưỡng dựa trên ngân sách đã tính, theo dõi tình trạng bị từ chối và kiểm thử hành vi khi đạt giới hạn.
+When a filter denies a meter, instrumentation may receive a no-op meter and the corresponding data is not recorded. Setting limits too low can therefore drop critical metrics. Choose thresholds based on calculated budgets, monitor denied registrations, and test behavior when limits are reached.
 
-## 14. Bảo vệ endpoint metrics
+## 14. Secure the Metrics Endpoint
 
-Endpoint như /actuator/prometheus thường chứa nhiều thông tin vận hành: tên meter, label values, route, trạng thái dependency và một phần cấu trúc nội bộ của ứng dụng. Dù endpoint chỉ đọc, nó vẫn có thể tiết lộ thông tin hữu ích cho người không được phép.
+Endpoints such as `/actuator/prometheus` often contain substantial operational detail: meter names, label values, routes, dependency states, and part of the application's internal structure. Even though the endpoint is read-only, it can still reveal useful information to unauthorized parties.
 
-Các biện pháp cần áp dụng:
+Measures to apply:
 
-- Chỉ expose endpoint metrics thực sự cần thiết.
-- Đặt endpoint trong mạng quản trị hoặc mạng scrape nội bộ.
-- Dùng authentication và authorization để chỉ scraper/monitoring agent được phép truy cập.
-- Dùng TLS khi metrics đi qua mạng không hoàn toàn tin cậy.
-- Không mở endpoint metrics trực tiếp ra Internet nếu không có lý do và lớp bảo vệ phù hợp.
-- Giới hạn quyền đọc dashboard, query API và dữ liệu lưu trữ metrics.
-- Tách quyền đọc metrics khỏi quyền truy cập log, trace và dữ liệu nghiệp vụ nếu chính sách yêu cầu.
+- Expose only the metrics endpoints that are strictly needed.
+- Place the endpoint on a management network or internal scraping network.
+- Use authentication and authorization so only scrapers/monitoring agents have access.
+- Use TLS when metrics traverse networks that are not fully trusted.
+- Do not open the metrics endpoint directly to the Internet without clear justification and appropriate protection layers.
+- Restrict read access to dashboards, query APIs, and stored metrics data.
+- Separate metrics read access from log, trace, and business data access when required by policy.
 
-Ví dụ giới hạn các endpoint được expose trong Spring Boot:
+Example restricting exposed endpoints in Spring Boot:
 
 ~~~yaml
 management:
@@ -404,39 +404,39 @@ management:
         include: health,prometheus
 ~~~
 
-Cấu hình exposure chỉ quyết định endpoint nào được đưa ra web layer; nó không tự thay thế authentication, authorization, firewall hoặc network policy. Cần cấu hình Spring Security và hạ tầng triển khai để bảo vệ endpoint theo đúng mô hình truy cập.
+Exposure configuration only decides which endpoints are exposed to the web layer; it does not replace authentication, authorization, firewalls, or network policies. Configure Spring Security and deployment infrastructure to protect the endpoint according to your access model.
 
-Không đặt credential, token hoặc dữ liệu bí mật trong metric label với giả định endpoint nội bộ sẽ luôn an toàn. Metrics có thể được chuyển qua remote write, collector, SaaS backend, dashboard export và hệ thống lưu trữ khác.
+Do not place credentials, tokens, or secret data into metric labels assuming an internal endpoint will always remain safe. Metrics can be forwarded through remote write, collectors, SaaS backends, dashboard exports, and other storage systems.
 
-## 15. Dữ liệu metrics cần tuân theo chính sách dữ liệu
+## 15. Metrics Data Must Comply with Data Policies
 
-Trước khi thêm một label, xác định:
+Before adding a label, determine:
 
-1. Dữ liệu đến từ code nội bộ, cấu hình hay request bên ngoài?
-2. Người dùng có thể tự chọn hoặc thay đổi giá trị không?
-3. Giá trị có phải dữ liệu cá nhân, bí mật xác thực hoặc thông tin nghiệp vụ nhạy cảm không?
-4. Tập giá trị có giới hạn và có thể dự đoán không?
-5. Monitoring backend nào sẽ nhận dữ liệu và ai có quyền đọc?
-6. Dữ liệu được giữ trong bao lâu và có được sao chép sang bên thứ ba không?
+1. Does the data come from internal code, configuration, or an external request?
+2. Can a user choose or modify the value?
+3. Is the value personal data, an authentication secret, or sensitive business information?
+4. Is the value set bounded and predictable?
+5. Which monitoring backends will receive the data and who has read access?
+6. How long is the data retained and is it replicated to third parties?
 
-Metric labels thường có vòng đời khác với log và trace. Chúng được index để truy vấn nhanh, nên một label chứa PII vừa làm tăng cardinality vừa tạo bản sao dữ liệu cá nhân trong hệ thống observability.
+Metric labels have a different lifecycle from logs and traces. They are indexed for fast queries, so a label containing PII both increases cardinality and creates copies of personal data inside the observability system.
 
-Hãy áp dụng data minimization: chỉ thu thập dimension cần thiết để trả lời câu hỏi vận hành. Nếu dashboard chỉ cần biết request thành công hay lỗi, không cần lưu user ID. Nếu cần điều tra một user cụ thể, dùng hệ thống có quyền truy cập và retention phù hợp.
+Apply data minimization: collect only the dimensions needed to answer operational questions. If a dashboard only needs to know whether requests succeeded or failed, there is no need to store user IDs. When investigating a specific user, use systems with appropriate access controls and retention.
 
-## 16. Đo và cảnh báo cardinality
+## 16. Measure and Alert on Cardinality
 
-Nên theo dõi cả phía ứng dụng lẫn monitoring backend.
+Monitor both the application side and the monitoring backend.
 
-| Vị trí | Tín hiệu cần quan sát | Ý nghĩa |
+| Location | Signal to observe | Meaning |
 |---|---|---|
-| MeterRegistry | Số meter đã đăng ký, meter mới theo thời gian | Phát hiện instrumentation tạo identity mới |
-| HighCardinalityTagsDetector | Tên meter có nhiều tổ hợp tag | Tìm tag value tăng bất thường |
-| Prometheus/backend | Active series và series mới | Theo dõi chi phí lưu trữ thực tế |
-| Scrape target | Scrape duration, response size, scrape errors | Phát hiện payload lớn hoặc endpoint chậm |
-| Remote write/collector | Queue, retry, dropped samples, export failures | Phát hiện áp lực chuyển tiếp dữ liệu |
-| JVM | Heap, allocation rate, GC pause | Nhận biết tác động trong ứng dụng |
+| MeterRegistry | Registered meter count, new meters over time | Detects instrumentation creating new identities |
+| HighCardinalityTagsDetector | Meter names with many tag combinations | Finds abnormally growing tag values |
+| Prometheus/backend | Active series and newly created series | Tracks actual storage cost |
+| Scrape target | Scrape duration, response size, scrape errors | Detects oversized payloads or slow endpoints |
+| Remote write/collector | Queue, retries, dropped samples, export failures | Detects forwarding pipeline pressure |
+| JVM | Heap, allocation rate, GC pauses | Identifies impact inside the application |
 
-Có thể dùng HighCardinalityTagsDetector để phát hiện nhiều meter cùng tên có tag set khác nhau:
+You can use `HighCardinalityTagsDetector` to detect many meters sharing the same name with different tag sets:
 
 ~~~java
 import java.time.Duration;
@@ -451,13 +451,13 @@ registry.config().withHighCardinalityTagsDetector(r ->
 );
 ~~~
 
-Ngưỡng 1.000 chỉ là ví dụ. Detector giúp phát hiện meter cùng tên có quá nhiều tổ hợp tag; nó không tự chặn meter và không phát hiện tốt trường hợp metric name bị tạo động. Kết hợp detector với kiểm tra tổng meter count và backend active series.
+The threshold of 1,000 is only an example. The detector helps spot meters of the same name with too many tag combinations; it does not automatically block meters and does not detect dynamically constructed metric names well. Combine the detector with total meter count checks and backend active series monitoring.
 
-Cảnh báo nên dựa trên baseline và tốc độ tăng, không chỉ một con số tuyệt đối. Ví dụ, cảnh báo khi active series tăng nhiều lần so với baseline trong thời gian ngắn hoặc scrape duration liên tục tiến sát timeout.
+Alerts should be based on baselines and growth rates, not just a single absolute number. For example, alert when active series jump by multiples over baseline in a short period or when scrape duration repeatedly approaches the timeout.
 
-## 17. Kiểm thử để chứng minh dữ liệu đầu vào không tạo series mới
+## 17. Testing to Prove Input Data Does Not Create New Series
 
-Có thể viết unit test xác nhận hàng nghìn user ID không làm tăng số meter vì user ID không được dùng làm tag:
+You can write a unit test confirming that thousands of user IDs do not increase the meter count because user IDs are not used as tags:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -489,8 +489,8 @@ class UserDataCardinalityTest {
                 "channel", channel
         ).increment();
 
-        // userId vẫn có thể phục vụ nghiệp vụ hoặc trace đã được bảo vệ,
-        // nhưng không tham gia metric identity.
+        // userId can still serve business logic or protected traces,
+        // but does not participate in meter identity.
     }
 
     @Test
@@ -516,21 +516,21 @@ class UserDataCardinalityTest {
 }
 ~~~
 
-Test kiểm tra rằng số meter không phụ thuộc số user ID. Trong dự án thực tế, không cần assert nội dung user ID; thay vào đó, truyền các giá trị khác nhau qua instrumentation public method và xác nhận chúng không xuất hiện trong meter tags.
+The test verifies that the meter count does not depend on the number of user IDs. In a real project, there is no need to assert on user ID contents; instead, pass different values through the public instrumentation method and verify they do not appear in meter tags.
 
-Kiểm thử thêm:
+Additional tests:
 
-- Các route có ID khác nhau cùng ánh xạ về một route template.
-- Channel không nằm trong allowlist được gom thành other.
-- Query string và header tùy ý không xuất hiện trong meter ID.
-- MeterFilter.maximumAllowableTags từ chối giá trị vượt giới hạn.
-- maximumAllowableMetrics không làm mất meter thiết yếu khi ứng dụng khởi động.
-- Endpoint metrics yêu cầu đúng quyền truy cập.
-- Metrics export không chứa email, token hoặc dữ liệu cá nhân đã bị cấm.
+- Routes with different IDs map to the same route template.
+- Channels outside the allowlist are grouped into `other`.
+- Arbitrary query strings and headers do not appear in meter IDs.
+- `MeterFilter.maximumAllowableTags` rejects values exceeding the limit.
+- `maximumAllowableMetrics` does not drop essential meters at application startup.
+- The metrics endpoint requires the expected access permissions.
+- Exported metrics do not contain emails, tokens, or prohibited personal data.
 
-## 18. Ví dụ kiểm thử MeterFilter giới hạn tag
+## 18. Example Test for MeterFilter Tag Limits
 
-Một test khác xác nhận registry từ chối tag value mới sau khi đạt ngưỡng:
+Another test verifies the registry denies new tag values after reaching the threshold:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -573,48 +573,48 @@ class MeterTagLimitTest {
 }
 ~~~
 
-Test xác nhận meter thứ tư không được đăng ký sau khi có ba giá trị channel. Trong code production, hãy ghi nhận và cảnh báo khi guardrail bị kích hoạt theo cơ chế không tạo thêm log flood. Không dựa vào việc từ chối meter như cách chuẩn hóa dữ liệu; giá trị ngoài allowlist vẫn cần được ánh xạ về other trước khi gọi registry.
+The test confirms the fourth meter is not registered after three channel values exist. In production code, record and alert when the guardrail triggers using a mechanism that does not cause log floods. Do not rely on denying meters as a data normalization method; out-of-allowlist values must still be mapped to `other` before calling the registry.
 
-## 19. Ứng phó khi cardinality tăng đột biến
+## 19. Responding to a Cardinality Spike
 
-Khi active series, meter count hoặc scrape payload tăng bất thường:
+When active series, meter count, or scrape payload size grows abnormally:
 
-1. Xác định metric family hoặc meter name tăng nhanh nhất.
-2. Xem label keys và các label values mới xuất hiện.
-3. Kiểm tra request path, query, header, user/tenant ID và exception message có được đưa vào tag hay không.
-4. Kiểm tra metric name có được ghép từ dữ liệu đầu vào không.
-5. Tạm thời áp dụng filter hoặc giới hạn tag phù hợp nếu cần giảm tác động.
-6. Sửa instrumentation để dùng route template, category và allowlist.
-7. Chuyển dữ liệu định danh cần điều tra sang trace/log đã được bảo vệ và redaction.
-8. Kiểm tra endpoint metrics có bị truy cập ngoài mạng scrape dự kiến không.
-9. Theo dõi meter count, active series, scrape duration, heap và GC sau khi triển khai sửa lỗi.
-10. Xem xét dữ liệu đã được gửi tới backend; áp dụng quy trình retention/deletion của tổ chức nếu phát hiện PII hoặc secret.
+1. Identify the fastest-growing metric family or meter name.
+2. Inspect the label keys and newly appearing label values.
+3. Check whether request paths, queries, headers, user/tenant IDs, or exception messages are being put into tags.
+4. Check whether metric names are concatenated from input data.
+5. Temporarily apply an appropriate filter or tag limit if needed to reduce impact.
+6. Fix instrumentation to use route templates, categories, and allowlists.
+7. Move identifying data needed for investigation into protected, redacted traces/logs.
+8. Check whether the metrics endpoint is being accessed outside the expected scraping network.
+9. Monitor meter count, active series, scrape duration, heap, and GC after deploying the fix.
+10. Review data already sent to the backend; apply the organization's retention/deletion process if PII or secrets are found.
 
-Nếu dữ liệu nhạy cảm đã được export, việc sửa code chỉ ngăn dữ liệu mới. Cần đánh giá các bản sao đã tồn tại trong collector, remote write, TSDB, dashboard export và backup theo chính sách incident/data governance.
+If sensitive data has already been exported, fixing the code only prevents new data. Evaluate existing copies in collectors, remote write, TSDB, dashboard exports, and backups under incident/data governance policies.
 
-## 20. Checklist bảo mật và vận hành
+## 20. Security and Operations Checklist
 
-Trước khi đưa metrics vào production, xác nhận:
+Before shipping metrics to production, confirm:
 
-- Metric name không chứa dữ liệu request hoặc entity.
-- Không có user ID, email, phone, token, session ID hoặc trace ID trong metric tags.
-- Route dùng template; query string và raw URL không được export thành tag.
-- Mọi giá trị do client điều khiển được chuẩn hóa qua allowlist hoặc category hữu hạn.
-- Exception message và nội dung SQL không được dùng làm tag.
-- Đã tính cardinality theo tổ hợp label, số instance và histogram buckets.
-- Đã đặt ngân sách active series phù hợp với backend.
-- MeterFilter giới hạn tag và tổng meter được cấu hình như guardrail.
-- HighCardinalityTagsDetector hoặc cơ chế tương đương được bật để phát hiện bất thường.
-- Endpoint metrics chỉ expose phần cần thiết và được bảo vệ bằng network policy, authentication, authorization và TLS phù hợp.
-- Dashboard/query API có quyền truy cập theo vai trò.
-- Tracing/logging có redaction và retention riêng cho dữ liệu định danh.
-- Exemplar được cân nhắc nếu cần liên kết metric sample với trace.
-- Test xác nhận user input không làm tăng meter count ngoài dự kiến.
-- Có cảnh báo cho active series, series churn, scrape duration, export backlog và heap/GC.
+- Metric names contain no request or entity data.
+- No user IDs, emails, phone numbers, tokens, session IDs, or trace IDs in metric tags.
+- Routes use templates; query strings and raw URLs are not exported as tags.
+- All client-controlled values are normalized via allowlists or bounded categories.
+- Exception messages and SQL contents are not used as tags.
+- Cardinality is calculated across label combinations, instance counts, and histogram buckets.
+- Active series budgets are set appropriately for the backend.
+- `MeterFilter` tag limits and total meter caps are configured as guardrails.
+- `HighCardinalityTagsDetector` or an equivalent mechanism is enabled to detect anomalies.
+- Metrics endpoints expose only what is necessary and are protected by appropriate network policies, authentication, authorization, and TLS.
+- Dashboards/query APIs enforce role-based access control.
+- Tracing/logging have separate redaction and retention for identifying data.
+- Exemplars are considered when metric samples need linking to traces.
+- Tests verify user input does not unexpectedly increase meter counts.
+- Alerts exist for active series, series churn, scrape duration, export backlog, and heap/GC.
 
-Số time series tăng theo dữ liệu người dùng là vấn đề vừa về hiệu năng vừa về bảo mật. Giữ metric name ổn định, chỉ dùng tag có tập giá trị hữu hạn, tách ID khỏi metrics, giới hạn registry và bảo vệ endpoint sẽ giảm nguy cơ cardinality exhaustion cũng như rò rỉ dữ liệu. Khi cần điều tra một request cụ thể, dùng trace/log được kiểm soát thay vì biến định danh của request thành một phần của metric identity.
+Time-series growth driven by user data is both a performance and a security issue. Keeping metric names stable, using only bounded-value tags, separating IDs from metrics, capping the registry, and protecting endpoints reduce the risk of both cardinality exhaustion and data leakage. When investigating a specific request, use controlled traces/logs rather than turning request identifiers into part of metric identity.
 
-## Tài liệu tham khảo
+## References
 
 - [Micrometer - Meter Filters](https://docs.micrometer.io/micrometer/reference/concepts/meter-filters.html)
 - [Micrometer - High Cardinality Tags Detector](https://docs.micrometer.io/micrometer/reference/concepts/high-cardinality-tags-detector.html)

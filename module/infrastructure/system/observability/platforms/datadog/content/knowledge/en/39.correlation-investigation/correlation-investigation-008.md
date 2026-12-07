@@ -1,628 +1,628 @@
-# Sử dụng Bits Investigation và đánh giá bằng chứng được cung cấp
+# Using Bits Investigation and Evaluating Provided Evidence
 
-## 1. Kết quả cần đạt
+## 1. Desired Outcomes
 
-Khi một cảnh báo xuất hiện, người trực cần biết hệ thống đang bị ảnh hưởng ở đâu, dữ liệu nào hỗ trợ cách giải thích hiện tại và bước tiếp theo có thể giảm bất định hoặc giảm tác động. Bits Investigation hỗ trợ quá trình này bằng cách tập hợp và phân tích thông tin. Giá trị của người vận hành nằm ở việc kiểm tra xem lời giải thích có đúng phạm vi, có thể truy nguyên và đủ cơ sở cho quyết định hay chưa.
+When an alert fires, the on-call engineer needs to know where the system is impacted, which data supports the current explanation, and what next step can reduce uncertainty or mitigate impact. Bits Investigation assists this workflow by gathering and analyzing information. The operator's value lies in verifying whether the explanation has the right scope, is traceable, and gives sufficient basis for decisions.
 
-Trong chương **Liên kết và điều tra** của module Datadog, bài học tập trung vào một quy trình thực hành: đưa ngữ cảnh vào cuộc điều tra, đọc các phát hiện, kiểm chứng telemetry và bàn giao kết luận. Quy trình kết nối metrics, logs, APM traces, thay đổi hệ thống và thông tin vận hành thay vì đánh giá từng tín hiệu riêng lẻ.
+Within the **Correlation and Investigation** chapter of the Datadog module, this lesson focuses on a practical workflow: supplying context to an investigation, reading findings, verifying telemetry, and handing off conclusions. The workflow connects metrics, logs, APM traces, system changes, and operational details rather than judging each signal in isolation.
 
-Sau khi học, bạn cần có khả năng:
+After completing this lesson, you should be able to:
 
-- Tạo yêu cầu điều tra có service, môi trường, thời gian và triệu chứng rõ ràng.
-- Tách quan sát, giả thuyết, kết luận và khuyến nghị trong một câu trả lời.
-- Mở dữ liệu gốc để kiểm tra các phát biểu quan trọng.
-- Nhận diện bằng chứng thiếu, không đại diện hoặc mâu thuẫn.
-- Chọn bước tiếp theo phù hợp với mức chắc chắn và mức tác động.
-- Viết hồ sơ để đồng nghiệp có thể tái kiểm tra kết quả.
+- Formulate an investigation request with clear service, environment, time range, and symptoms.
+- Separate observations, hypotheses, conclusions, and recommendations in a response.
+- Open underlying data to verify key claims.
+- Identify missing, unrepresentative, or contradictory evidence.
+- Choose next steps suited to certainty level and impact.
+- Write a record allowing colleagues to re-verify findings.
 
-Toàn bộ tên service, số liệu, mã bằng chứng và tình huống dưới đây là **ví dụ giả lập do bài học xây dựng**. Các ví dụ không phải kết quả lấy từ một organization Datadog thực tế.
+All service names, numbers, evidence IDs, and scenarios below are **simulated examples constructed by the lesson**. They are not outputs taken from a real Datadog organization.
 
-## 2. Bits Investigation tham gia vào công việc điều tra như thế nào
+## 2. How Bits Investigation Fits into Investigative Work
 
-Datadog mô tả Bits Investigation là tác nhân AI điều tra sự cố production: hình thành giả thuyết, thu thập telemetry và điều chỉnh suy luận theo thông tin tìm thấy. Tài liệu hiện ghi sản phẩm chưa được hỗ trợ trên các Datadog site chính phủ được liệt kê. Hãy kiểm tra site và khả năng có sẵn trong organization trước khi thực hành; thông tin tính năng trong bài được đối chiếu ngày 29/11/2026. [Tổng quan Bits Investigation](https://docs.datadoghq.com/bits_ai/bits_investigation/)
+Datadog describes Bits Investigation as an AI agent for investigating production incidents: forming hypotheses, collecting telemetry, and adjusting reasoning as findings emerge. Current documentation notes the product is not supported on listed government Datadog sites. Check your site and availability in your organization before practicing; feature details in this lesson were checked on 2026-11-29. [Bits Investigation Overview](https://docs.datadoghq.com/bits_ai/bits_investigation/)
 
-Một đầu ra hữu ích giúp người trực nối được chuỗi:
+Useful output helps the on-call connect the chain:
 
 ```text
-Triệu chứng được báo
-    → phạm vi bị ảnh hưởng
-    → dữ liệu đã kiểm tra
-    → giả thuyết đang được hỗ trợ
-    → khoảng trống còn lại
-    → bước tiếp theo có người phụ trách
+Reported symptom
+    → affected scope
+    → inspected data
+    → supported hypotheses
+    → remaining gaps
+    → next step with an owner
 ```
 
-Ví dụ, “request chậm vì database” chưa đủ cụ thể để ra quyết định. Một lời giải thích có ích hơn phải cho biết route nào chậm, khoảng thời gian nào, trace thể hiện đoạn chờ nào, database có dữ liệu phía server hay chưa, và còn những cách giải thích nào khác.
+For example, “requests are slow because of the database” is not specific enough for decision-making. A helpful explanation must specify which route is slow, which time window, which wait segment traces show, whether server-side database telemetry exists, and what alternative explanations remain.
 
-Trong bài này, một phát hiện được đánh giá qua ba lớp:
+In this lesson, findings are evaluated across three layers:
 
-| Lớp đánh giá | Câu hỏi |
+| Evaluation layer | Question |
 | --- | --- |
-| Đúng dữ liệu | Truy vấn và giá trị có phản ánh điều đang được nói đến không? |
-| Đúng suy luận | Dữ liệu có thực sự hỗ trợ cơ chế được nêu không? |
-| Đủ cho quyết định | Với bất định còn lại, hành động nào phù hợp và ai chịu trách nhiệm? |
+| Accurate data | Do the queries and values reflect what is being described? |
+| Valid reasoning | Does the data genuinely support the stated mechanism? |
+| Sufficient for decision | Given remaining uncertainty, which action fits and who owns it? |
 
-Ba lớp có thể cho kết quả khác nhau. Một đồ thị hoàn toàn đúng vẫn có thể được dùng để suy ra quan hệ nhân quả quá mạnh. Một nguyên nhân chưa xác định hoàn toàn vẫn có thể đi kèm biện pháp giảm tác động hợp lý.
+The three layers can yield different verdicts. A completely accurate chart can still be used to infer an overly strong causal claim. A partially unconfirmed root cause can still warrant a sensible mitigation step.
 
-## 3. Chuẩn bị quyền, nguồn dữ liệu và phạm vi thực hành
+## 3. Prepare Permissions, Data Sources, and Practice Scope
 
-Quyền `bits_investigations_read` dùng để xem; `bits_investigations_write` dùng để chạy và cấu hình điều tra. Custom Role có thể cần quản trị viên gán quyền. Cấu hình rate limit giới hạn số cuộc điều tra tự động trong cửa sổ 24 giờ; đạt giới hạn vẫn có thể khởi chạy thủ công. Các nhóm của multi alert monitor được tính vào hạn mức. [Quyền và giới hạn điều tra](https://docs.datadoghq.com/bits_ai/bits_investigation/configure/)
+The `bits_investigations_read` permission allows viewing; `bits_investigations_write` allows running and configuring investigations. Custom Roles may require an administrator to grant permissions. Rate-limit settings cap automated investigations in a 24-hour window; manual launches remain possible once reached. Multi-alert monitor groups count toward the limit. [Investigation Permissions and Limits](https://docs.datadoghq.com/bits_ai/bits_investigation/configure/)
 
-Trước buổi thực hành trên tài khoản thật, chuẩn bị:
+Before practicing on a real account, prepare:
 
-| Đầu vào | Cần xác nhận | Hệ quả nếu bỏ qua |
+| Input | What to confirm | Consequence if skipped |
 | --- | --- | --- |
-| Organization và site | Bạn đang xem đúng nơi phát sinh sự cố | Đọc nhầm một hệ thống cùng tên |
-| Danh tính service | Tên canonical và tên dùng trong từng nguồn | Bỏ sót hoặc gộp sai dữ liệu |
-| Môi trường và vùng | Các tag tương ứng đã tồn tại | Dữ liệu staging có thể lẫn vào production |
-| Thời gian | Từ, đến, timezone và baseline | So sánh các giai đoạn khác nhau |
-| Đường dẫn dữ liệu | Monitor, dashboard, logs hoặc trace liên quan | Yêu cầu thiếu điểm bắt đầu cụ thể |
-| Phạm vi hành động | Chỉ xem, chạy điều tra hay có quyền xử lý | Không rõ thao tác nào tạo thay đổi |
-| Người theo dõi | Người nhận kết quả và thời điểm cần cập nhật | Điều tra xong nhưng thiếu người ra quyết định |
+| Organization and site | You are viewing where the incident actually lives | Reading the wrong similarly named system |
+| Service identity | Canonical name and names used per source | Missing or mis-merging data |
+| Environment and region | Corresponding tags exist | Staging data leaking into production |
+| Time | Start, end, timezone, and baseline | Comparing mismatched periods |
+| Data entry points | Related monitors, dashboards, logs, or traces | Request lacks concrete starting points |
+| Action scope | View-only, run investigation, or remediation rights | Unclear which operations introduce changes |
+| Followers | Who receives results and when updates are due | Investigation ends without a decision-maker |
 
-Không cần bật mọi integration chỉ để bắt đầu. Chọn nguồn có khả năng trả lời câu hỏi đang đặt ra, sau đó ghi rõ nguồn nào chưa được kết nối hoặc không truy cập được. Một lỗi truy cập phải được ghi là giới hạn quan sát; nó không phải bằng chứng rằng hệ thống đích không có vấn đề.
+You do not need every integration enabled just to begin. Pick sources capable of answering the question asked, then note clearly which sources are disconnected or inaccessible. Access errors must be logged as observation limitations, not proof that the target system is trouble-free.
 
-## 4. Gửi một yêu cầu có thể kiểm chứng
+## 4. Submit a Verifiable Request
 
-Một yêu cầu cụ thể giúp người đọc biết cuộc điều tra có đang đi đúng hướng. Dùng cặp thời điểm tuyệt đối và tên phạm vi thay cho các từ dễ thay đổi như “vừa nãy”, “service chính” hoặc “mọi người”.
+A specific request helps readers judge whether an investigation is staying on track. Use absolute timestamps and exact scope names instead of shifting phrases like “just now,” “main service,” or “everyone.”
 
-Ví dụ yêu cầu tự soạn:
+Self-authored request example:
 
 ```text
-Điều tra checkout-api trong env:prod, region:ap-southeast-1.
-Cửa sổ sự cố: 2026-11-25 10:00–10:15 UTC.
+Investigate checkout-api in env:prod, region:ap-southeast-1.
+Incident window: 2026-11-25 10:00–10:15 UTC.
 Baseline: 2026-11-25 09:45–10:00 UTC.
 
-Triệu chứng:
-- POST /orders tăng tỷ lệ lỗi khoảng 10:02 UTC.
-- Độ trễ phía người gọi tăng cùng giai đoạn.
-- Chưa xác định tác động trên các route khác.
+Symptoms:
+- POST /orders error rate rose around 10:02 UTC.
+- Caller-side latency rose over the same period.
+- Impact on other routes not yet determined.
 
-Hãy phân biệt:
-1. Quan sát lấy trực tiếp từ dữ liệu.
-2. Giả thuyết giải thích cơ chế.
-3. Bằng chứng mâu thuẫn hoặc còn thiếu.
+Please distinguish:
+1. Observations taken directly from data.
+2. Hypotheses explaining mechanisms.
+3. Contradictory or missing evidence.
 
-Với nhận định quan trọng, cho biết nguồn, truy vấn, phạm vi và thời gian.
-Nếu mở rộng sang dependency, ghi rõ lý do và phạm vi mới.
-Có thể xem các thay đổi gần thời điểm đó như ứng viên cần kiểm chứng.
-Chưa yêu cầu thực thi biện pháp xử lý.
+For major claims, state source, query, scope, and time range.
+If expanding to a dependency, state why and specify the new scope.
+Recent changes around that time may be reviewed as candidates to verify.
+No remediation actions requested yet.
 ```
 
-Khi dùng môi trường thật, đính kèm URL thật đã kiểm tra. Không đưa URL giả vào hồ sơ vận hành. Nếu có ý kiến ban đầu của người trực, gắn nhãn “giả thuyết ban đầu”; người đọc cần biết phần nào là triệu chứng đã quan sát và phần nào là định hướng tìm kiếm.
+In a live environment, attach real verified URLs. Never place fabricated URLs into operational records. If the on-call has an initial hunch, label it “initial hypothesis”; readers must know what is an observed symptom versus a search direction.
 
-Một câu như “hãy chứng minh deploy vừa rồi làm database chậm” đặt sẵn kết quả mong muốn. Có thể đổi thành “đối chiếu deploy với thời điểm lỗi và kiểm tra cả các khả năng khác”. Câu hỏi thứ hai giúp tìm được dữ liệu có thể bác bỏ giả thuyết ban đầu.
+A prompt like “prove the recent deploy slowed down the database” presupposes the desired conclusion. Rephrase as “cross-check the deploy against error onset and examine alternative explanations too.” The second framing surfaces evidence that might refute the initial guess.
 
-## 5. Khởi chạy và đọc đường đi của cuộc điều tra
+## 5. Launch and Read the Investigation Path
 
-Từ monitor được hỗ trợ, mở trang trạng thái và chọn **Investigate with Bits Investigation**, rồi kiểm tra đúng alert và nhóm. Cũng có thể mở **New Investigation** để nhập triệu chứng, tag, thời gian và liên kết telemetry. Auto-Investigate được kích hoạt khi monitor chuyển sang Alert; Warn, No Data, renotification và test notification không kích hoạt điều tra tự động. [Khởi chạy điều tra](https://docs.datadoghq.com/bits_ai/bits_investigation/investigate_issues/)
+From a supported monitor, open its status page and click **Investigate with Bits Investigation**, then confirm the exact alert and group. You can also open **New Investigation** to enter symptoms, tags, time range, and linked telemetry. Auto-Investigate triggers when a monitor transitions to Alert; Warn, No Data, renotifications, and test notifications do not trigger auto-investigations. [Start an Investigation](https://docs.datadoghq.com/bits_ai/bits_investigation/investigate_issues/)
 
-Tài liệu mô tả hai cách xem: **Investigation Steps** theo dõi các bước, **Hypothesis Tree** biểu diễn đường đi sau khi hoàn tất. Kết quả có thể có kết luận kèm bằng chứng hoặc **inconclusive** khi dữ liệu chưa đủ. [Đọc kết quả điều tra](https://docs.datadoghq.com/bits_ai/bits_investigation/investigate_issues/)
+Documentation describes two views: **Investigation Steps** to follow steps and **Hypothesis Tree** to visualize paths after completion. Outcomes can return conclusions with evidence or **inconclusive** when data is insufficient. [Read Investigation Results](https://docs.datadoghq.com/bits_ai/bits_investigation/investigate_issues/)
 
-Trong thực hành, đọc theo thứ tự:
+In practice, read in this order:
 
-1. Kiểm tra đầu vào có khớp câu hỏi của bạn.
-2. Đọc tóm tắt để biết hướng giải thích chính.
-3. Chọn những phát biểu ảnh hưởng đến quyết định.
-4. Mở bước và dữ liệu hỗ trợ cho từng phát biểu đó.
-5. Ghi lại điều được hỗ trợ, điều còn thiếu và bước tiếp theo.
+1. Verify inputs match your question.
+2. Read the summary to grasp the main explanation path.
+3. Select claims that affect decisions.
+4. Open supporting steps and underlying data for each claim.
+5. Record what is supported, what is missing, and the next step.
 
-Không cần đọc mọi truy vấn với cùng mức ưu tiên. Nếu đề xuất xử lý dựa vào giả thuyết “pool client quá nhỏ”, hãy kiểm tra cấu hình pool và số đo chờ pool trước khi dành thời gian cho một nhánh ít liên quan.
+You do not need to read every query with equal priority. If remediation relies on the hypothesis “client pool is too small,” verify pool configuration and pool-wait metrics before spending time on a tangential branch.
 
 ```mermaid
 flowchart TD
-    A["Chốt câu hỏi và phạm vi"] --> B["Mở hoặc chạy điều tra"]
-    B --> C["Chọn phát biểu quan trọng"]
-    C --> D["Mở dữ liệu gốc"]
-    D --> E{"Đủ cơ sở cho phát biểu?"}
-    E -- "Đủ trong phạm vi đã biết" --> F["Ghi kết luận và giới hạn"]
-    E -- "Còn thiếu hoặc mâu thuẫn" --> G["Đặt câu hỏi tiếp theo"]
+    A["Lock question and scope"] --> B["Open or run investigation"]
+    B --> C["Pick key claims"]
+    C --> D["Open underlying data"]
+    D --> E{"Sufficient basis for claim?"}
+    E -- "Sufficient within known scope" --> F["Record conclusion and limits"]
+    E -- "Missing or contradictory" --> G["Ask follow-up question"]
     G --> D
-    F --> H["Chọn hành động và cách xác nhận"]
+    F --> H["Choose action and verification method"]
 ```
 
-Sơ đồ là quy trình đánh giá do bài học đề xuất. Nó không mô tả các trạng thái nội bộ của sản phẩm.
+This diagram is an evaluation workflow proposed by the lesson. It does not describe internal product states.
 
-## 6. Tách quan sát, giả thuyết, kết luận và đề xuất
+## 6. Separate Observations, Hypotheses, Conclusions, and Recommendations
 
-Một đoạn văn thường chứa nhiều cấp độ khẳng định. Tách chúng giúp phát hiện bước nhảy trong suy luận.
+A paragraph often blends multiple levels of certainty. Separating them exposes leaps in reasoning.
 
-| Loại phát biểu | Ví dụ giả lập | Điều phải kiểm tra |
+| Statement type | Simulated example | What must be checked |
 | --- | --- | --- |
-| Quan sát | Trong 15 phút có 960 request lỗi trên 12.000 request | Bộ đếm, mẫu số, khoảng thời gian |
-| Giả thuyết | Request chờ pool làm phát sinh timeout | Dấu hiệu chờ, cấu hình, chuỗi thời gian |
-| Kết luận | Pool bị giảm là ứng viên nguyên nhân mạnh nhất | Giả thuyết cạnh tranh, bằng chứng cơ chế |
-| Đề xuất | Khôi phục cấu hình cũ trên nhóm canary | Tài nguyên đích, người duyệt, cách đo kết quả |
+| Observation | Over 15 minutes there were 960 failed requests out of 12,000 requests | Counters, denominator, time range |
+| Hypothesis | Pool waiting caused timeouts | Wait signs, config, time sequence |
+| Conclusion | Reduced pool is the strongest causal candidate | Competing hypotheses, mechanism evidence |
+| Recommendation | Restore old config on canary group | Target resource, approver, how outcome is measured |
 
-Xét câu: “Deploy mới gây lỗi database, nên restart checkout”. Có ít nhất ba nhận định cần tách: deploy có liên quan; database là nơi phát sinh lỗi; restart có thể giảm tác động. Bằng chứng cho nhận định thứ nhất chưa chắc hỗ trợ hai nhận định còn lại.
+Consider the sentence: “New deploy caused database errors, so restart checkout.” There are at least three claims to unpack: the deploy is involved; the database is where errors originate; restarting mitigates impact. Evidence for the first claim does not automatically support the other two.
 
-Một ghi chú kiểm chứng có thể viết như sau:
+A verification note can be written like this:
 
 ```text
-Phát biểu cần đánh giá: Database xử lý chậm.
-Căn cứ đang được dùng: Span client gọi pricing kéo dài.
-Quan sát trực tiếp: Thời gian nhìn từ client tăng.
-Chưa biết: Thời gian chờ pool, mạng và xử lý phía server.
-Kết luận tạm: Chưa đủ để quy cho xử lý database.
-Bước tiếp: Đối chiếu client wait và telemetry phía dependency.
+Claim to evaluate: Database processing is slow.
+Basis currently cited: Client span calling pricing stretched out.
+Direct observation: Caller-observed duration increased.
+Unknown: Pool wait time, network, and server-side processing.
+Interim conclusion: Insufficient to attribute to database processing.
+Next step: Cross-check client waits and dependency-side telemetry.
 ```
 
-Các nhãn như “được hỗ trợ”, “chưa đủ” và “bị mâu thuẫn” trong ghi chú là quy ước của bài học. Đừng giả định đó là các nhãn trạng thái có sẵn trong giao diện Datadog.
+Labels like “supported,” “insufficient,” and “contradicted” in the note are lesson conventions. Do not assume they are built-in status labels in the Datadog UI.
 
-## 7. Tạo sổ bằng chứng
+## 7. Maintain an Evidence Ledger
 
-Một bằng chứng có thể tái kiểm tra cần nhiều hơn một ảnh đồ thị. Giữ cả truy vấn, phạm vi và điều kiện quan sát.
+Re-verifiable evidence needs more than a chart screenshot. Keep query, scope, and observation conditions.
 
-| Trường | Nội dung nên ghi |
+| Field | What to record |
 | --- | --- |
-| ID | E01, E02, E03 để dẫn chiếu trong hồ sơ |
-| Nguồn | Metric, log, trace, change record, cấu hình hoặc tài liệu |
-| Phạm vi | Service, env, region, route, version, host hoặc nhóm liên quan |
-| Thời gian | Từ, đến, timezone; thời điểm đọc dữ liệu |
-| Cách lấy | Filter, group, aggregation hoặc cách chọn mẫu |
-| Quan sát | Giá trị, đơn vị, mẫu số và sự kiện thực sự nhìn thấy |
-| Diễn giải | Nhận định mà dữ liệu hỗ trợ trong phạm vi đó |
-| Giới hạn | Mẫu ít, thiếu tag, dữ liệu trễ, thiếu quyền hoặc không bao phủ |
-| Liên kết | URL thật đến nguồn, nếu có |
-| Người xác minh | Người đã mở và kiểm tra dữ liệu |
+| ID | E01, E02, E03 for referencing in the brief |
+| Source | Metric, log, trace, change record, config, or doc |
+| Scope | Service, env, region, route, version, host, or cohort |
+| Time | From, to, timezone; timestamp when data was read |
+| Retrieval | Filters, grouping, aggregation, or sampling criteria |
+| Observation | Values, units, denominator, and actually observed events |
+| Interpretation | Claim supported by the data within that scope |
+| Limitations | Small sample, missing tags, late data, missing permissions, or blind spots |
+| Link | Real URL to source, if available |
+| Verifier | Person who opened and checked the data |
 
-Không cần chép mọi log vào một tài liệu. Giữ phần tối thiểu giúp giải thích nhận định và bảo toàn đường dẫn tới nguồn theo quy định của tổ chức.
+You do not need to paste every log into one document. Keep the minimum needed to support reasoning while preserving links to sources per organizational rules.
 
-Ba bài kiểm tra nhanh cho mỗi mục:
+Three quick checks for each entry:
 
-- Nếu đổi service nhưng giữ cùng con số, người đọc có phát hiện được không?
-- Nếu mở tài liệu vào ngày mai, họ có tìm lại đúng cửa sổ thời gian không?
-- Nếu truy vấn trả về rỗng, có biết đó là không có sự kiện hay không quan sát được không?
+- If you swapped the service name while keeping the same numbers, could a reader tell?
+- If someone opens the document tomorrow, can they find the exact same time window again?
+- If a query returns empty, is it clear whether zero events happened or visibility is lacking?
 
-Nếu câu trả lời còn mơ hồ, bổ sung dữ liệu mô tả trước khi nâng mức kết luận.
+If any answer is vague, add descriptive context before elevating the conclusion.
 
-## 8. Kiểm tra một nhận định dựa trên metrics
+## 8. Verify a Metric-Based Claim
 
-Giả sử cuộc điều tra nói: “Lỗi checkout tăng 16 lần”. Để đánh giá, cần tìm cả tử số và mẫu số, thay vì chỉ nhìn đường biểu diễn số lỗi.
+Suppose an investigation states: “Checkout errors jumped 16x.” To evaluate it, find both numerator and denominator rather than glancing solely at an error-count curve.
 
-Trong dữ liệu giả lập:
+In simulated data:
 
-| Giai đoạn | Tổng request | Request lỗi | Tỷ lệ lỗi |
+| Phase | Total requests | Failed requests | Error rate |
 | --- | ---: | ---: | ---: |
-| Baseline 09:45–10:00 UTC | 12.000 | 60 | 0,5% |
-| Sự cố 10:00–10:15 UTC | 12.000 | 960 | 8,0% |
+| Baseline 09:45–10:00 UTC | 12,000 | 60 | 0.5% |
+| Incident 10:00–10:15 UTC | 12,000 | 960 | 8.0% |
 
-Phép tính:
+Calculation:
 
 ```text
-Tỷ lệ lỗi baseline = 60 / 12.000 = 0,005 = 0,5%
-Tỷ lệ lỗi sự cố    = 960 / 12.000 = 0,08  = 8,0%
+Baseline error rate = 60 / 12,000 = 0.005 = 0.5%
+Incident error rate = 960 / 12,000 = 0.08  = 8.0%
 
-Mức tăng tuyệt đối = 8,0% - 0,5% = 7,5 điểm phần trăm
-Tỷ số hai tỷ lệ    = 8,0 / 0,5 = 16
+Absolute increase   = 8.0% - 0.5% = 7.5 percentage points
+Ratio of rates      = 8.0 / 0.5 = 16
 ```
 
-Trong ví dụ này, “16 lần” đúng về tỷ số tỷ lệ. Câu “tăng 7,5%” không diễn đạt cùng đại lượng với “tăng 7,5 điểm phần trăm”. Khi báo cáo, ưu tiên kèm hai tỷ lệ gốc để người đọc biết quy mô tác động.
+In this example, “16x” is accurate for the rate ratio. Saying “increased 7.5%” does not express the same quantity as “increased 7.5 percentage points.” When reporting, include both underlying rates so readers grasp impact scale.
 
-Nếu số request giai đoạn sự cố tăng gấp đôi, việc chỉ so sánh số lỗi sẽ dẫn đến cách hiểu khác. Nếu route thành phần thay đổi, tỷ lệ toàn service có thể tăng dù từng route không xấu đi. Vì thế, kiểm tra thêm group theo route, version hoặc region phù hợp với câu hỏi.
+If request counts had doubled during the incident, comparing error counts alone would mislead. If route mix shifted, service-wide rate could rise even if no individual route worsened. Therefore, also check breakdowns by route, version, or region matching the question.
 
-Với latency, ghi rõ:
+For latency, record clearly:
 
-- Metric hoặc phép tính đang đo thời gian ở lớp nào.
-- Đơn vị thực tế và đơn vị hiển thị.
-- Average hay percentile; tập request nào được tính.
-- Cửa sổ và cách gom dữ liệu.
-- Có đang gộp nhóm nhanh với nhóm chậm hay không.
+- Which layer the metric or calculation measures.
+- Actual unit and display unit.
+- Average or percentile; which request set is included.
+- Window and aggregation method.
+- Whether fast and slow cohorts are being mixed together.
 
-Không lấy p95 của nhiều nhóm rồi tính trung bình để coi là p95 của toàn bộ request. Cũng không lấy p95 thời gian chờ cộng p95 thời gian xử lý để coi là p95 tổng, vì chúng có thể thuộc những request khác nhau. Muốn phân rã một request, chọn trace cụ thể và kiểm tra các khoảng thời gian của chính request đó.
+Do not average p95s across multiple cohorts and treat that as overall p95. Also do not add p95 wait time to p95 processing time and call it total p95, because they can belong to different requests. To decompose a request, pick a concrete trace and examine that request's own intervals.
 
-Đánh dấu một nhận định là “đúng trong phạm vi route và cửa sổ đã ghi” giúp tránh việc nâng nó thành kết luận cho toàn bộ khách hàng hoặc toàn bộ ngày.
+Tagging a claim as “true within the recorded route and window” prevents it from inflating into a conclusion for all customers or the entire day.
 
-## 9. Kiểm tra logs, traces và những khoảng trống quan sát
+## 9. Verify Logs, Traces, and Observability Gaps
 
-Logs giúp xem sự kiện, traces giúp theo đường đi của request. Datadog hỗ trợ tương quan bằng trace ID, span ID cùng `env`, `service`, `version` trong log đã được parse thành thuộc tính. Logs và traces được sampling độc lập; một log có trace ID nhưng không mở được trace có thể do trace không được ingest hoặc retain. [Tương quan logs và traces](https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/)
+Logs capture events; traces follow request paths. Datadog supports correlation via trace ID, span ID, and `env`, `service`, `version` parsed into log attributes. Logs and traces are sampled independently; a log with a trace ID whose trace cannot be opened may happen because the trace was neither ingested nor retained. [Correlate Logs and Traces](https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/)
 
-Khi một phát biểu dùng log làm căn cứ, mở log gốc và kiểm tra:
+When a claim cites logs, open raw logs and check:
 
-| Câu hỏi | Ví dụ vấn đề phát hiện được |
+| Question | Example issue caught |
 | --- | --- |
-| Log thuộc service và môi trường nào? | Lỗi giống nhau nhưng đến từ staging |
-| Timestamp mô tả lúc nào? | Thời điểm nhận log bị hiểu thành thời điểm phát sinh |
-| Sự kiện có liên kết request cụ thể không? | Hai dòng gần nhau bị coi là cùng request |
-| Đây là lỗi hay một lần retry đã thành công? | Đếm log error thành số request thất bại |
-| Có lặp sự kiện hoặc nhiều log cho một lỗi không? | Một request bị đếm nhiều lần |
-| Dữ liệu có đủ bao phủ cửa sổ không? | Không có log bị coi là không có lỗi |
+| Which service and environment? | Identical error actually came from staging |
+| What does the timestamp represent? | Ingestion time mistaken for event occurrence |
+| Does the event link to a specific request? | Two nearby lines assumed to share a request |
+| Is this a failure or a retried step that succeeded? | Error logs counted as failed requests |
+| Are events duplicated or logged multiple times per fault? | Single request counted several times |
+| Does data adequately cover the window? | Missing logs treated as zero errors |
 
-Với trace, chọn ít nhất một request lỗi hoặc chậm và một request thành công phù hợp để đối chiếu. Đọc quan hệ parent–child, resource, version và thời gian; kiểm tra xem đoạn dài nằm ở client, hàng đợi hay xử lý phía dependency.
+For traces, pick at least one failed or slow request and one matching successful request to compare. Read parent–child relations, resources, versions, and timing; check whether the long segment sits in the client, a queue, or dependency processing.
 
-Retention quyết định khả năng tìm kiếm dữ liệu sau ingestion. Datadog phân biệt filter giữ span và filter giữ toàn trace; các tập giữ lại có thể có mục đích khác nhau, bao gồm lựa chọn thiên về lỗi hoặc latency cao. Retention không thay đổi dữ liệu Agent đã thu và gửi. [Trace retention](https://docs.datadoghq.com/tracing/trace_pipeline/trace_retention/)
+Retention governs searchability post-ingestion. Datadog separates span-retention filters from full-trace retention filters; retained sets can have differing criteria, including biases toward errors or high latency. Retention does not alter what the Agent collected and sent. [Trace retention](https://docs.datadoghq.com/tracing/trace_pipeline/trace_retention/)
 
-Vì vậy, “10 trong 12 trace đang xem bị chậm” chỉ mô tả tập 12 trace đã chọn. Để suy ra tỷ lệ toàn traffic, phải biết cách chọn mẫu và nguồn đếm thích hợp. Một trace đẹp giải thích được cơ chế cho request đó; nó không tự đại diện cho mức phổ biến toàn hệ thống.
+Thus, “10 of 12 viewed traces are slow” describes only those 12 selected traces. Inferring a traffic-wide rate requires knowing sampling selection and an appropriate denominator. One crisp trace explains mechanism for that request; it does not prove system-wide prevalence.
 
-Khi thiếu span của dependency, ghi “chưa quan sát được xử lý phía dependency trong trace này”. Không thay bằng “dependency không được gọi” hoặc “dependency chắc chắn bình thường”. Khoảng trống có thể do instrumentation, propagation, sampling, retention hoặc query; cần kiểm tra khả năng cụ thể trước khi kết luận.
+When a dependency span is missing, record “dependency-side processing was not observed in this trace.” Do not substitute “dependency was not called” or “dependency is definitely healthy.” Gaps may stem from instrumentation, propagation, sampling, retention, or query filters; inspect specific possibilities before concluding.
 
-## 10. Đánh giá suy luận và quan hệ nhân quả
+## 10. Evaluate Reasoning and Causality
 
-Google SRE trình bày troubleshooting như quá trình tạo giả thuyết rồi tìm bằng chứng xác nhận hoặc bác bỏ; có thể quan sát hoặc thực hiện thay đổi có kiểm soát. Tài liệu cũng cảnh báo tương quan có thể do nguyên nhân chung, trùng hợp hoặc việc bám vào sự cố từng xảy ra. Khi tác động lớn, giảm tác động và bảo toàn bằng chứng có thể diễn ra trước khi tìm xong nguyên nhân. [Effective Troubleshooting](https://sre.google/sre-book/effective-troubleshooting/)
+Google SRE presents troubleshooting as forming hypotheses and seeking confirming or refuting evidence, via observation or controlled changes. It also warns that correlation can stem from common causes, coincidence, or anchoring on past incidents. When impact is high, mitigation and evidence preservation may happen before root cause is finalized. [Effective Troubleshooting](https://sre.google/sre-book/effective-troubleshooting/)
 
-Dùng bảng câu hỏi sau để đánh giá suy luận trong bài thực hành:
+Use this question checklist to evaluate reasoning in the exercise:
 
-| Khía cạnh | Câu hỏi cần trả lời |
+| Dimension | Question to answer |
 | --- | --- |
-| Trình tự | Yếu tố nghi ngờ xuất hiện trước hay sau triệu chứng? |
-| Cơ chế | Yếu tố đó có thể gây ra triệu chứng bằng đường nào? |
-| Phạm vi | Nhóm bị ảnh hưởng có thực sự chịu yếu tố đó không? |
-| Đối chiếu | Nhóm tương tự nhưng không chịu yếu tố đó có diễn biến gì? |
-| Giả thuyết khác | Có tải tăng, thay đổi cấu hình hoặc dependency chung không? |
-| Mâu thuẫn | Có quan sát nào khó phù hợp với cách giải thích hiện tại? |
-| Can thiệp | Nếu thay đổi một yếu tố, kết quả thay đổi theo dự đoán không? |
-| Giới hạn | Có thay đổi đồng thời hoặc khác biệt traffic gây nhiễu không? |
+| Timing order | Did the suspected factor appear before or after the symptom? |
+| Mechanism | By what path could that factor cause the symptom? |
+| Scope | Was the affected cohort actually exposed to that factor? |
+| Control | What happened to a similar cohort not exposed to that factor? |
+| Alternatives | Was there a load spike, config change, or shared dependency? |
+| Contradictions | Do any observations clash with the current explanation? |
+| Intervention | If one factor changes, does the outcome shift as predicted? |
+| Confounders | Were there concurrent changes or traffic differences adding noise? |
 
-Đây là công cụ làm rõ lập luận; không phải thang điểm xác suất của Datadog. Không tự ghi “tin cậy 95%” nếu không có một phép tính và mô hình xác suất phù hợp.
+This is a tool for sharpening arguments, not a Datadog probability scoring rubric. Do not write “95% confident” without a calculation and probability model producing it.
 
-Ví dụ, deploy lúc 09:56 và lỗi tăng lúc 10:02 làm deploy trở thành ứng viên đáng kiểm tra. Tuy nhiên, một config thay đổi lúc 10:01 trên cả version cũ và mới có thể giải thích dữ liệu tốt hơn. Nếu chỉ version mới bị lỗi, đó là hướng tìm kiếm khác với việc cả hai version cùng xấu đi.
+For instance, a deploy at 09:56 followed by errors rising at 10:02 makes the deploy a worthy candidate. Yet a config change at 10:01 affecting both old and new versions may explain the data better. If only the new version errors, that points differently than both versions degrading together.
 
-Nên viết mức khẳng định gắn với bằng chứng:
+Attach certainty labels tied to evidence:
 
-- **Quan sát được:** bộ đếm và log xác nhận lỗi tăng trong phạm vi đã chọn.
-- **Được hỗ trợ:** chờ pool tăng phù hợp với timeout và cấu hình pool giảm.
-- **Chưa phân biệt được:** chưa biết phần còn lại do mạng hay server.
-- **Bị mâu thuẫn trong phạm vi đã đo:** giả thuyết “chỉ version mới lỗi” không khớp số liệu version cũ.
-- **Cần kiểm chứng thêm:** kết quả một canary chưa đủ đại diện mọi vùng.
+- **Observed:** counters and logs confirm errors increased in the selected scope.
+- **Supported:** pool wait rises in alignment with timeouts and reduced pool config.
+- **Indistinguishable:** cannot yet separate network from server for the remaining segment.
+- **Contradicted within measured scope:** “only new version fails” conflicts with old-version metrics.
+- **Needs further verification:** one canary result does not yet represent all regions.
 
-Một bằng chứng phản bác một giả thuyết cụ thể không tự xác nhận mọi giả thuyết còn lại.
+Evidence refuting one hypothesis does not automatically confirm every remaining hypothesis.
 
-## 11. Tình huống giả lập: deploy, database hay pool client
+## 11. Simulated Scenario: Deploy, Database, or Client Pool
 
-Giả sử bạn đang trực `checkout-api`. Một cuộc điều tra đưa ra nhận định giả lập ban đầu: “Bản phát hành v2.8 làm pricing database chậm; khuyến nghị restart checkout”. Đây là câu trả lời cần đánh giá trong bài, không phải trích dẫn sản phẩm.
+Suppose you are on-call for `checkout-api`. An investigation provides a simulated initial claim: “Release v2.8 slowed down the pricing database; recommend restarting checkout.” This is the response to evaluate in this exercise, not a real product quote.
 
-Phạm vi bài tập:
+Exercise scope:
 
 ```text
-Organization: môi trường thực hành giả lập
+Organization: simulated practice environment
 Service: checkout-api
 Environment: prod
 Region: ap-southeast-1
 Route: POST /orders
-Ngày: 2026-11-25
+Date: 2026-11-25
 Baseline: 09:45–10:00 UTC
-Sự cố: 10:00–10:15 UTC
+Incident: 10:00–10:15 UTC
 ```
 
-Sổ bằng chứng được cung cấp:
+Provided evidence ledger:
 
-| ID | Nguồn và phạm vi | Quan sát giả lập | Giới hạn |
+| ID | Source and scope | Simulated observation | Limitation |
 | --- | --- | --- | --- |
-| E01 | Bộ đếm request của route, cùng env và region | Baseline 60/12.000 lỗi; sự cố 960/12.000 lỗi | Tổng hợp toàn route, chưa phân loại nguyên nhân |
-| E02 | Release record và route metrics theo version | v2.8 nhận 20% traffic từ 09:56; sau 10:02 cả v2.7 và v2.8 tăng lỗi | Hai nhóm chưa được ghép hoàn toàn theo loại request |
-| E03 | Config history và cấu hình hiệu lực của hai nhóm version | 10:01 giảm giới hạn pool client gọi pricing từ 80 xuống 8; áp dụng cả hai version | Cần biết các pod đã nhận cấu hình khi nào |
-| E04 | Telemetry chờ pool phía checkout, cùng hai version | p95 chờ pool tăng từ 18 ms lên 640 ms sau 10:01 | Percentile không gắn trực tiếp mọi request lỗi |
-| E05 | Telemetry xử lý phía pricing trong vùng đang xét | p95 xử lý tăng từ 45 ms lên 47 ms; không có mức tăng tương ứng phía server | Không bao phủ thời gian trước khi request đến server |
-| E06 | Hai trace chậm được giữ lại và có span đo chờ riêng | Trace A: client 850 ms, chờ pool 710 ms; trace B: client 910 ms, chờ pool 770 ms | Hai request giúp xem cơ chế, không đại diện toàn traffic |
-| E07 | Mẫu 12 trace được chọn để điều tra | 10 trace chậm; 2 trace không có đủ span phía dependency | Cách chọn ưu tiên request chậm |
-| E08 | Kết quả canary giả lập 10:18–10:21 | Nhóm khôi phục pool 80 có 14/2.000 lỗi; nhóm pool 8 có 156/2.000 lỗi | Cần đối chiếu traffic mix và thay đổi đồng thời |
-| E09 | Route metrics 10:21–10:36 sau khi khôi phục rộng | 84/12.000 lỗi, tương đương 0,7%; chờ pool giảm | Cần xác nhận các vùng khác và lỗi còn lại |
+| E01 | Route request counters, same env and region | Baseline 60/12,000 errors; incident 960/12,000 errors | Route-wide aggregate, does not classify cause |
+| E02 | Release record and route metrics by version | v2.8 receives 20% traffic at 09:56; after 10:02 both v2.7 and v2.8 error rates rise | Both groups not fully matched by request type |
+| E03 | Config history and effective config of both versions | At 10:01 client pool limit to pricing drops from 80 to 8; applies to both versions | Need to know when pods applied the config |
+| E04 | Checkout pool-wait telemetry across both versions | Pool-wait p95 rises from 18 ms to 640 ms after 10:01 | Percentile does not directly tie to each failed request |
+| E05 | Pricing server processing telemetry in region | Processing p95 moves from 45 ms to 47 ms; no matching server jump | Does not cover time before requests reach server |
+| E06 | Two retained slow traces with dedicated wait spans | Trace A: client 850 ms, pool wait 710 ms; Trace B: client 910 ms, pool wait 770 ms | Two requests show mechanism, not all traffic |
+| E07 | Sample of 12 traces selected for investigation | 10 slow traces; 2 lack full dependency spans | Selection prioritizes slow requests |
+| E08 | Simulated canary 10:18–10:21 | Group restored to pool 80 has 14/2,000 errors; pool 8 group has 156/2,000 errors | Need to verify traffic mix and concurrent changes |
+| E09 | Route metrics 10:21–10:36 post broad restore | 84/12,000 errors, or 0.7%; pool wait dropped | Need to check other regions and remaining errors |
 
-Các số đo p95 trong bảng là những thống kê riêng. E06 cung cấp ví dụ trên request cụ thể; không dùng hiệu hai p95 trong E04 và E05 để tính thời gian của một request tưởng tượng.
+The p95 figures in the table are separate statistics. E06 provides examples on concrete requests; never subtract the two p95s in E04 and E05 to compute time for an imaginary request.
 
-Trong hồ sơ thật, mỗi E cần URL, query và người xác minh. Bảng trên dùng dữ liệu dựng sẵn nên không có URL dẫn tới tài khoản Datadog.
+In a real record, every E entry requires URL, query, and verifier. The table uses pre-built data so there are no links to a live Datadog account.
 
-## 12. Đối chiếu các giả thuyết với sổ bằng chứng
+## 12. Evaluate Hypotheses Against the Evidence Ledger
 
-### Giả thuyết H1: chỉ code v2.8 gây lỗi
+### Hypothesis H1: Only v2.8 Code Causes Errors
 
-E02 làm yếu cách phát biểu “chỉ v2.8”, vì v2.7 cũng tăng lỗi cùng giai đoạn. Tuy nhiên, còn khả năng version mới tạo áp lực lên tài nguyên dùng chung rồi ảnh hưởng version cũ. Muốn đánh giá khả năng đó, cần đối chiếu tải, đường gọi và tài nguyên chung; không loại bỏ mọi vai trò của deploy chỉ vì version cũ cũng có lỗi.
+E02 weakens “only v2.8,” because v2.7 also saw rising errors in the same window. Still, the new version could strain a shared resource and affect the old version. Evaluating that requires checking load, call paths, and shared resources; do not dismiss every role of the deploy solely because the old version also failed.
 
-Cách ghi phù hợp: “Bằng chứng hiện tại mâu thuẫn với giả thuyết lỗi chỉ nằm trong request chạy v2.8. Vai trò gián tiếp của deploy chưa được xác định.”
+Appropriate phrasing: “Current evidence contradicts the hypothesis that errors occur only in requests running v2.8. An indirect role of the deploy remains undetermined.”
 
-### Giả thuyết H2: pricing xử lý chậm ở server
+### Hypothesis H2: Pricing Processing Is Slow on the Server
 
-E05 không cho thấy mức tăng latency phía server tương ứng với latency nhìn từ client. E06 đặt phần lớn thời gian của hai request mẫu vào chờ pool phía checkout. Hai quan sát này làm giảm sức hỗ trợ cho việc quy toàn bộ sự cố cho xử lý server.
+E05 shows no server-side latency jump commensurate with client-observed latency. E06 places most of the time in both sample requests on checkout-side pool waiting. Together these weaken attributing the whole incident to server processing.
 
-Giới hạn vẫn cần ghi: E05 không đo giai đoạn request chưa đến server; E06 chỉ có hai request. Không dùng chúng để kết luận pricing chưa từng chậm ở bất kỳ thời điểm hoặc vùng nào.
+Limitations still to note: E05 does not measure time before requests reach the server; E06 has only two requests. Do not use them to conclude pricing was never slow at any time or region.
 
-### Giả thuyết H3: pool giảm gây hàng đợi ở checkout
+### Hypothesis H3: Reduced Pool Causes Queueing in Checkout
 
-E03 cho biết có thay đổi cấu hình trước khi lỗi tăng, E04 cho thấy chờ pool tăng và E06 minh họa cơ chế trên request. E08 bổ sung quan sát sau can thiệp: khôi phục pool đi cùng tỷ lệ lỗi thấp hơn trong nhóm canary. E09 cho thấy cải thiện sau khi khôi phục rộng.
+E03 shows a config change preceding the error rise, E04 shows pool wait rising, and E06 illustrates the mechanism on requests. E08 adds post-intervention observation: restoring the pool aligns with a lower error rate in the canary cohort. E09 shows improvement after broad restoration.
 
-Chuỗi này hỗ trợ H3 mạnh hơn việc chỉ có hai sự kiện gần nhau. Nhưng cần xác nhận config hiệu lực trên các pod, tính tương đương nhóm canary và thay đổi đồng thời. Kết luận nên phản ánh những điều kiện đó.
+This chain supports H3 more strongly than two events merely happening close in time. Still, confirm effective config per pod, canary comparability, and concurrent changes. Conclusions should reflect those conditions.
 
-| Nhận định ban đầu | Kết quả đánh giá trong bài |
+| Initial claim | Assessment in lesson |
 | --- | --- |
-| “v2.8 là nơi duy nhất gây lỗi” | Mâu thuẫn với E02; còn khả năng tác động gián tiếp |
-| “server pricing chậm tương ứng” | Chưa được E05 hỗ trợ; E06 hướng sang chờ client |
-| “pool client là ứng viên chính” | Được E03, E04, E06, E08 và E09 hỗ trợ |
-| “restart checkout sẽ giải quyết” | Chưa có bằng chứng riêng cho hiệu quả restart |
-| “sự cố đã hết hoàn toàn” | E09 cho thấy giảm tác động; vẫn cần xem lỗi còn lại và phạm vi khác |
+| “v2.8 is the sole source of errors” | Contradicted by E02; indirect effect remains possible |
+| “pricing server slowed proportionally” | Not supported by E05; E06 points to client wait |
+| “client pool is the leading candidate” | Supported by E03, E04, E06, E08, and E09 |
+| “restarting checkout will fix it” | No dedicated evidence for restart effectiveness |
+| “incident is completely over” | E09 shows reduced impact; remaining errors and other scopes still need checking |
 
-Một kết luận tạm có thể viết:
-
-```text
-Trong checkout-api/prod/ap-southeast-1, giới hạn pool client
-giảm từ 80 xuống 8 là ứng viên nguyên nhân được hỗ trợ mạnh nhất.
-Dữ liệu cấu hình, chờ pool và hai trace phù hợp với cơ chế request
-xếp hàng trước khi gọi pricing. Kết quả sau khôi phục cũng phù hợp.
-
-Chưa xác nhận vai trò gián tiếp của deploy v2.8, mức bao phủ ngoài
-region này và nguyên nhân phần lỗi còn lại. Cần đối chiếu pod nhận
-config, traffic mix canary và lịch thay đổi đồng thời.
-```
-
-Đoạn kết luận cho người tiếp nhận biết cả hướng điều tra chính lẫn điều chưa được xác định.
-
-## 13. Hỏi tiếp để làm rõ bằng chứng
-
-Chat trong trang điều tra chạy bằng Bits Chat. Tài liệu nêu yêu cầu **Bits Chat Access**, cùng quyền xem điều tra phù hợp; quyền viết điều tra không bắt buộc để chat. Tin nhắn được tính là sử dụng Bits Chat. Chat có thể dùng chi tiết cuộc điều tra, telemetry, thông tin incident, service và tài liệu được hỗ trợ. [Chat với Bits Investigation](https://docs.datadoghq.com/bits_ai/bits_investigation/chat_bits_investigation/)
-
-Các câu hỏi tự soạn sau giúp làm rõ điều tra giả lập:
+An interim conclusion can read:
 
 ```text
-1. Với nhận định "pricing server chậm", hãy chỉ rõ bằng chứng phía
-   server và phân biệt nó với thời gian phía client.
+In checkout-api/prod/ap-southeast-1, reducing the client pool limit
+from 80 to 8 is the most strongly supported causal candidate.
+Config history, pool wait, and two traces fit requests queueing
+before calling pricing. Post-restore outcomes also align.
 
-2. E02 cho thấy cả version cũ và mới tăng lỗi. Giả thuyết chỉ lỗi ở
-   v2.8 cần sửa như thế nào? Còn cách giải thích gián tiếp nào?
-
-3. Trong các truy vấn bạn đã dùng, truy vấn nào mở rộng sang region
-   khác hoặc bỏ filter route? Hãy nêu lý do.
-
-4. Không có span dependency ở hai trace nghĩa là chưa quan sát được
-   điều gì? Những nguyên nhân thiếu dữ liệu nào cần kiểm tra?
-
-5. Kết luận sẽ thay đổi như thế nào nếu nhóm canary có traffic mix
-   khác nhóm đối chiếu?
-
-6. Hãy liệt kê bằng chứng có thể bác bỏ giả thuyết pool client.
-   Ưu tiên các kiểm tra ít gây thay đổi hệ thống.
+Indirect role of deploy v2.8, coverage outside this region, and causes
+of remaining errors remain unconfirmed. Need to cross-check pod-level
+effective config, canary traffic mix, and concurrent change logs.
 ```
 
-Đừng đánh giá câu trả lời chỉ qua việc có nhắc lại các từ trong câu hỏi. Mở đường dẫn, xem truy vấn có đúng và xác nhận dữ liệu có hỗ trợ phần giải thích. Một lần hỏi thêm có thể tạo ra phát hiện mới, nhưng phát hiện đó vẫn cần được đưa vào sổ bằng chứng.
+This conclusion tells the recipient both the main investigation direction and what remains undetermined.
 
-Nếu câu trả lời mới khác câu trả lời trước, giữ dấu vết phiên bản: phát biểu nào được sửa, bằng chứng nào làm thay đổi và quyết định nào bị ảnh hưởng. Sự thay đổi kết luận có thể là tiến bộ khi có dữ liệu mới.
+## 13. Ask Follow-Up Questions to Clarify Evidence
 
-## 14. Làm gì khi chưa đủ dữ liệu để kết luận
+Chat on the investigation page runs on Bits Chat. Docs note it requires **Bits Chat Access** along with appropriate investigation read permissions; write permission for investigations is not required to chat. Messages count toward Bits Chat usage. Chat can leverage investigation details, telemetry, incident info, services, and supported docs. [Chat with Bits Investigation](https://docs.datadoghq.com/bits_ai/bits_investigation/chat_bits_investigation/)
 
-Một cuộc điều tra chưa đi đến kết luận vẫn có thể tạo giá trị nếu chỉ rõ điều đã loại trừ và dữ liệu cần bổ sung. Đừng ép mọi câu hỏi phải có một nguyên nhân duy nhất khi phạm vi quan sát còn thiếu.
+These self-authored questions help interrogate the simulated investigation:
 
-Phân biệt các tình huống sau:
+```text
+1. Regarding "pricing server is slow," specify the server-side evidence
+   and separate it from client-side duration.
 
-| Tình huống | Cách diễn đạt phù hợp | Bước tiếp theo |
+2. E02 shows both old and new versions saw rising errors. How must the
+   v2.8-only hypothesis be revised? What indirect explanations exist?
+
+3. Among the queries used, which expanded to other regions or dropped
+   the route filter? State why.
+
+4. What does missing dependency spans in two traces leave unobserved?
+   Which data-loss causes should be checked?
+
+5. How would the conclusion change if the canary group had a different
+   traffic mix than the control group?
+
+6. List evidence that could refute the client-pool hypothesis.
+   Prefer low-impact checks that do not alter the system.
+```
+
+Do not judge a response simply because it echoes words from your prompt. Open links, verify queries are accurate, and confirm data supports the explanation. Follow-up questions can surface new findings, which still must be entered into the evidence ledger.
+
+If a newer answer diverges from an earlier one, keep version trails: which statement changed, which evidence prompted it, and which decisions are impacted. Updating a conclusion upon new data is progress.
+
+## 14. What to Do When Data Is Insufficient to Conclude
+
+An inconclusive investigation still adds value if it clarifies what was ruled out and what data must be added. Do not force every question to yield one single cause when observational scope is missing.
+
+Distinguish these scenarios:
+
+| Scenario | Accurate phrasing | Next step |
 | --- | --- | --- |
-| Truy vấn đúng, nguồn đầy đủ, không có sự kiện khớp | Không thấy sự kiện theo điều kiện và thời gian đã ghi | Đánh giá điều kiện đó có kiểm tra đúng giả thuyết không |
-| Query sai tên service hoặc env | Chưa kiểm tra được giả thuyết do phạm vi sai | Sửa mapping rồi chạy lại |
-| Không truy cập được nguồn | Chưa quan sát nguồn này do quyền hoặc kết nối | Nhờ người có trách nhiệm xác nhận truy cập |
-| Trace thiếu span | Chưa phân rã được đoạn thời gian thiếu | Kiểm tra instrumentation và nguồn bổ sung |
-| Hai nguồn không khớp | Chưa giải thích được chênh lệch | So sánh định nghĩa, thời gian, sampling và filter |
-| Chỉ có một request mẫu | Có ví dụ cho cơ chế ở request này | Tìm thêm nguồn phù hợp để đánh giá mức phổ biến |
-| Sau can thiệp có cải thiện | Quan sát phù hợp với giả thuyết | Kiểm tra thay đổi đồng thời và độ bền của cải thiện |
+| Right query, full source, zero matches | No events seen under stated conditions and window | Evaluate whether that condition properly tests the hypothesis |
+| Query has wrong service or env name | Hypothesis untested due to wrong scope | Fix mapping and re-run |
+| Source inaccessible | Source unobserved due to permissions or connectivity | Ask responsible owner to confirm access |
+| Trace missing spans | Uninstrumented gap could not be decomposed | Check instrumentation and additional sources |
+| Two sources disagree | Discrepancy unexplained | Compare definitions, timing, sampling, and filters |
+| Only one sample request | Mechanism example on this request | Seek suitable source to assess prevalence |
+| Improvement after intervention | Observation aligns with hypothesis | Check concurrent changes and durability of improvement |
 
-Một ghi chú “cần thêm dữ liệu” nên kèm kế hoạch cụ thể:
+A “more data needed” note should include a concrete plan:
 
 ```text
-Khoảng trống: Chưa biết pod nào nhận config pool=8 trước 10:02 UTC.
-Vì sao cần: Phải kiểm tra quan hệ giữa config hiệu lực và nhóm lỗi.
-Nguồn cần thêm: Config revision theo pod, timestamp áp dụng,
-                  metrics lỗi và chờ pool theo nhóm pod.
-Người phụ trách: Chủ sở hữu checkout runtime.
-Điều có thể thay đổi kết luận:
-- Pod chưa nhận config vẫn chờ pool và lỗi tương tự.
-- Pod nhận config không xuất hiện cơ chế dự đoán.
-Mốc cập nhật: Sau khi hoàn tất đối chiếu dữ liệu lịch sử.
+Gap: Unknown which pods received pool=8 config before 10:02 UTC.
+Why needed: Must verify link between effective config and error cohort.
+Sources needed: Per-pod config revision, applied timestamp,
+                error and pool-wait metrics by pod cohort.
+Owner: Checkout runtime owner.
+What could change conclusion:
+- Pods without the config still show pool wait and similar errors.
+- Pods with the config do not exhibit the predicted mechanism.
+Update milestone: After completing historical data cross-check.
 ```
 
-Không phải khoảng trống nào cũng cần tăng thu thập ngay lập tức. Trước hết kiểm tra dữ liệu hiện có, ý nghĩa trường và phạm vi truy vấn. Nếu cần bổ sung instrumentation hoặc retention, chọn câu hỏi cần trả lời, thời hạn thu thập, người phụ trách và lượng dữ liệu dự kiến. Giữ log hoặc trace rộng hơn có thể tăng chi phí và không khôi phục được dữ liệu chưa từng được thu trong quá khứ.
+Not every gap warrants immediately increasing collection. First inspect existing data, field semantics, and query scope. If adding instrumentation or retention is needed, define the question to answer, collection duration, owner, and expected data volume. Retaining broader logs or traces raises costs and cannot recover uncollected past data.
 
-Cũng cần xác định điểm dừng: khi không còn nguồn dữ liệu lịch sử đủ để phân biệt hai giả thuyết, hãy ghi giới hạn đó và thiết kế quan sát cho lần sau. Việc chạy lại cùng câu hỏi trên cùng dữ liệu chưa chắc làm tăng hiểu biết.
+Also define a stopping point: when no historical source suffices to distinguish two hypotheses, log that limit and design observability for next time. Re-running the same question over the same data rarely yields fresh insight.
 
-## 15. Chuyển phát hiện thành hành động có thể đánh giá
+## 15. Turn Findings into Evaluable Actions
 
-Bits có thể đề xuất xử lý code, triage hoặc hạ tầng. Tài liệu hiện mô tả chế độ khuyến nghị thủ công, hành động có phê duyệt và autonomous remediation trong Preview theo guardrail. Vì vậy cần kiểm tra cấu hình thực tế, tài nguyên và chính sách đang áp dụng trước khi thao tác. Tài liệu cũng có bước **Verify Resolution**; cửa sổ monitor có thể vẫn chứa lỗi trước xử lý khiến kết quả chưa phục hồi ngay. [Bits Remediation](https://docs.datadoghq.com/bits_ai/bits_remediation/)
+Bits can suggest code, triage, or infrastructure fixes. Current docs describe manual recommendations, approval-gated actions, and autonomous remediation in Preview with guardrails. Always check actual configs, target resources, and active policies before acting. Docs also cover a **Verify Resolution** step; monitor windows may still hold pre-fix errors preventing immediate green recovery. [Bits Remediation](https://docs.datadoghq.com/bits_ai/bits_remediation/)
 
-Trong tình huống học tập, cần tách hai quyết định:
+In this learning scenario, separate two decisions:
 
-| Quyết định | Đầu vào chính | Ví dụ |
+| Decision | Key inputs | Example |
 | --- | --- | --- |
-| Làm gì để giảm tác động hiện tại? | Tác động, khả năng phục hồi, rủi ro và tính đảo ngược | Khôi phục pool đã biết phù hợp trên phạm vi canary |
-| Làm gì để ngăn tái diễn? | Cơ chế đã được kiểm chứng và điều kiện gây lỗi | Kiểm tra config, thử tải và quy trình triển khai |
+| What reduces current impact? | Impact, recoverability, risk, and reversibility | Restore known-good pool setting on canary scope |
+| What prevents recurrence? | Verified mechanism and triggering conditions | Review config, load testing, and rollout process |
 
-Một restart có thể làm hàng đợi tạm giảm rồi lỗi quay lại nếu config vẫn là 8. Việc tình trạng đỡ hơn sau restart chưa chứng minh restart xử lý được nguyên nhân bền vững. Đánh giá đề xuất theo dự đoán: hành động này thay đổi yếu tố nào và vì sao điều đó phải làm tín hiệu cụ thể cải thiện?
+A restart might temporarily clear queues only for errors to return if config remains 8. Things improving after a restart does not prove the restart addressed a durable cause. Evaluate proposals by prediction: which factor does this action change, and why should that improve specific signals?
 
-Mẫu quyết định tự soạn, chỉ dùng để phân tích bài tập:
+Self-authored decision template, for exercise analysis only:
 
 ```text
-Mục tiêu: Giảm timeout của POST /orders.
-Hành động ứng viên: Khôi phục pool từ 8 về 80 trên nhóm canary.
-Căn cứ: E03, E04, E06.
-Điều kiện trước:
-- Xác nhận dependency chịu được số kết nối dự kiến.
-- Xác nhận đúng service, env, region, nhóm tài nguyên.
-- Có người chịu trách nhiệm và cách quay lại nếu xấu đi.
+Goal: Reduce POST /orders timeouts.
+Candidate action: Restore pool from 8 to 80 on canary group.
+Basis: E03, E04, E06.
+Preconditions:
+- Confirm dependency can handle expected connection count.
+- Confirm exact service, env, region, and resource group.
+- Assign owner and rollback path if metrics degrade.
 
-Dự đoán:
-- Chờ pool giảm.
-- Tỷ lệ lỗi và latency của route cải thiện.
-- Không xuất hiện áp lực kết nối quá mức ở pricing.
+Predictions:
+- Pool wait drops.
+- Route error rate and latency improve.
+- No excessive connection pressure emerges on pricing.
 
-Xác nhận:
-- So sánh cùng loại request và cửa sổ đủ dài.
-- Theo dõi cả client lẫn dependency.
-- Ghi thay đổi đồng thời.
-- Kiểm tra lỗi còn lại và các nhóm ngoài canary.
+Verification:
+- Compare same request types over a long enough window.
+- Monitor both client and dependency.
+- Note concurrent changes.
+- Check remaining errors and groups outside canary.
 
-Điều kiện dừng hoặc quay lại:
-- Dependency có dấu hiệu quá tải.
-- Tỷ lệ lỗi xấu đi hoặc phạm vi tác động mở rộng.
+Stop or rollback criteria:
+- Dependency shows signs of overload.
+- Error rate worsens or impact scope widens.
 ```
 
-Mẫu không phải lệnh thực thi. Khi dùng tài khoản thật, quyết định áp dụng phải gắn với quy trình vận hành, quyền và chính sách hiện hành.
+This template is not an executable command. On real accounts, implementation choices must align with active operational workflows, permissions, and policies.
 
-Sau xử lý, phân biệt “lệnh chạy thành công”, “cấu hình hiệu lực”, “triệu chứng giảm” và “đạt điều kiện phục hồi”. Đây là bốn việc có thể xảy ra ở bốn thời điểm khác nhau. Đánh dấu hoàn tất hành động chỉ dựa trên exit code sẽ bỏ qua việc hệ thống thực sự có cải thiện hay chưa.
+After acting, distinguish “command succeeded,” “config took effect,” “symptoms dropped,” and “recovery criteria met.” Those four events can occur at four separate timestamps. Marking an action done based solely on exit code ignores whether the system actually improved.
 
-Với E09, có thể báo tỷ lệ lỗi giảm từ 8,0% xuống 0,7% trong vùng được đo. Baseline là 0,5%, nên cần xem phần lỗi còn lại và thời gian quan sát trước khi tuyên bố trở về bình thường hoàn toàn.
+With E09, you can report errors dropped from 8.0% to 0.7% in the measured scope. Baseline is 0.5%, so inspect remaining errors and observation time before declaring complete return to normal.
 
-## 16. Cải thiện ngữ cảnh và phản hồi cho lần sau
+## 16. Improve Context and Feedback for Next Time
 
-Tài liệu Datadog nêu ba nguồn kiến thức: runbook, `bits.md` và feedback/memories. `bits.md` được quản lý tại **Bits Investigation > Settings > Bits.md**, có lựa chọn phạm vi áp dụng cho Investigations và Chat. Những kết luận và phản hồi từ điều tra trước có thể được dùng làm memory; người dùng có thể xem và xóa memories trong Monitor Management. [Knowledge Sources](https://docs.datadoghq.com/bits_ai/bits_investigation/knowledge_sources/)
+Datadog documentation lists three knowledge sources: runbooks, `bits.md`, and feedback/memories. `bits.md` is managed under **Bits Investigation > Settings > Bits.md**, with scope options for Investigations and Chat. Conclusions and feedback from prior investigations can become memories; users can view and delete memories in Monitor Management. [Knowledge Sources](https://docs.datadoghq.com/bits_ai/bits_investigation/knowledge_sources/)
 
-Datadog khuyến nghị quy tắc cụ thể về mapping tên, nguồn telemetry và runbook; phản hồi nên chỉ rõ điều đúng hoặc sai cùng bằng chứng. Có thể dùng Bits Chat kiểm tra ngữ cảnh đã cập nhật rồi chạy lại một điều tra đã biết để đánh giá tác động. [Improve Bits Investigation Accuracy](https://docs.datadoghq.com/bits_ai/bits_investigation/improve_accuracy/)
+Datadog recommends specific rules on name mapping, telemetry sources, and runbooks; feedback should state clearly what is right or wrong with supporting evidence. You can use Bits Chat to check updated context and re-run a known investigation to assess impact. [Improve Bits Investigation Accuracy](https://docs.datadoghq.com/bits_ai/bits_investigation/improve_accuracy/)
 
-Ví dụ nội dung ngữ cảnh do bài học tự soạn, cần được chủ hệ thống xác nhận trước khi dùng:
+Lesson-authored context example, requiring system-owner sign-off before real use:
 
 ```markdown
-## Mapping phục vụ điều tra checkout
-- Tên canonical: checkout-api.
-- Monitor dùng service:checkout_api.
-- APM và logs dùng service:checkout-api.
-- Khi chuyển nguồn, ghi rõ mapping được áp dụng.
+## Mapping for checkout investigations
+- Canonical name: checkout-api.
+- Monitors use service:checkout_api.
+- APM and logs use service:checkout-api.
+- When pivoting sources, explicitly record applied mapping.
 
-## Diễn giải số đo
-- client_total_ms gồm cả thời gian chờ pool phía client.
-- pricing_server_ms chỉ đo từ lúc server nhận request.
-- Chênh lệch hai thống kê percentile không phải thời gian một request.
+## Interpreting measurements
+- client_total_ms includes client-side pool wait time.
+- pricing_server_ms measures only from server request receipt.
+- Difference between two percentile stats is not one request's duration.
 
-## Điều tra pool
-- Đối chiếu config hiệu lực theo pod trước khi suy từ config history.
-- So sánh lỗi và chờ pool theo version, region và nhóm config.
-- Nếu thiếu span chờ, ghi giới hạn quan sát.
+## Pool investigations
+- Cross-check per-pod effective config before inferring from config history.
+- Compare errors and pool waits by version, region, and config cohort.
+- If wait spans are absent, log the observation limit.
 ```
 
-Đây là ví dụ tài liệu; bài học không yêu cầu tạo file cấu hình trong hệ thống thật.
+This is a documentation example; the lesson does not require creating config files in a real system.
 
-Phản hồi kém hữu ích:
+Unhelpful feedback:
 
 ```text
-Kết luận sai. Lần sau đừng nói database.
+Wrong conclusion. Don't blame the database next time.
 ```
 
-Phản hồi rõ hơn cho tình huống giả lập:
+Clearer feedback for the simulated scenario:
 
 ```text
-Nhận định pricing server là nguyên nhân chính chưa được hỗ trợ.
-E05 cho thấy server latency không tăng tương ứng. E03 và E04
-cho thấy pool client giảm và thời gian chờ tăng ở cả v2.7 lẫn v2.8.
-E06 minh họa chờ pool trên hai request; E08 và E09 phù hợp
-với cải thiện sau khôi phục.
+Claiming pricing server is the primary cause is unsupported.
+E05 shows server latency did not rise proportionally. E03 and E04
+show client pool dropped and wait rose in both v2.7 and v2.8.
+E06 illustrates pool wait on two requests; E08 and E09 align
+with post-restore improvement.
 
-Lần sau hãy tách thời gian client, chờ pool và xử lý server,
-đồng thời kiểm tra config hiệu lực. Vai trò gián tiếp của deploy
-và tác động ngoài region này vẫn chưa xác định.
+Next time separate client duration, pool wait, and server handling,
+and check effective config. Indirect role of deploy and impact outside
+this region remain undetermined.
 ```
 
-Nếu nguyên nhân cuối cùng chưa được xác nhận, hãy phản hồi như một hiệu chỉnh có giới hạn. Tránh biến một giả thuyết đang điều tra thành “sự thật đã biết” cho lần sau. Memory cũ cũng cần đánh giá lại khi kiến trúc, tên service hoặc cấu hình đã thay đổi.
+If final cause is still unconfirmed, frame feedback as a bounded correction. Avoid turning an active hypothesis into “established fact” for future runs. Old memories should also be reviewed whenever architecture, service names, or configs change.
 
-## 17. Quản lý việc sử dụng và đánh giá hiệu quả
+## 17. Manage Usage and Evaluate Effectiveness
 
-Gỡ quyền người dùng không tự dừng các cuộc điều tra tự động đã bật trên monitor. Muốn dừng, cần kiểm tra cấu hình Auto-Investigate hoặc điều khiển tổ chức được mô tả trong tài liệu. Audit Trail có các sự kiện liên quan đến việc khởi chạy thủ công, thực thi tool và thay đổi cấu hình điều tra. [Điều khiển sử dụng](https://docs.datadoghq.com/bits_ai/bits_investigation/configure/)
+Revoking a user's permissions does not automatically stop auto-investigations already enabled on monitors. To stop them, check Auto-Investigate settings or organizational controls described in the documentation. Audit Trail captures events for manual runs, tool executions, and investigation config edits. [Usage Controls](https://docs.datadoghq.com/bits_ai/bits_investigation/configure/)
 
-Trong một nhóm vận hành, nên theo dõi các câu hỏi sau:
+In an operations team, track these questions:
 
-- Cuộc điều tra nào trả lời được câu hỏi đang cần?
-- Kết luận nào đã được người phụ trách xác minh bằng dữ liệu?
-- Bao nhiêu lần phải sửa phạm vi vì thiếu tag hoặc mapping?
-- Nguồn nào thường không truy cập được hoặc không đủ dữ liệu?
-- Khuyến nghị nào dẫn tới giảm tác động sau khi được áp dụng?
-- Chi phí phát sinh từ điều tra, chat và việc bổ sung telemetry là bao nhiêu?
+- Which investigations answered the question actually needed?
+- Which conclusions did owners verify with underlying data?
+- How often did scope have to be corrected due to missing tags or mappings?
+- Which sources were frequently inaccessible or data-poor?
+- Which recommendations led to reduced impact once applied?
+- What costs arose from investigations, chat, and added telemetry?
 
-Thời gian có kết luận ngắn là một chỉ số hữu ích, nhưng chưa đủ đánh giá độ đúng. Một kết luận nhanh mà quy nhầm dependency có thể khiến xử lý kéo dài. Khi so sánh hiệu quả giữa các giai đoạn, xem cả độ khó sự cố, lượng ngữ cảnh và thay đổi instrumentation.
+Short time-to-conclusion is a useful metric, yet insufficient to measure accuracy. A fast conclusion pointing at the wrong dependency can prolong remediation. When comparing efficiency across periods, consider incident difficulty, context volume, and instrumentation changes.
 
-Có thể dùng mẫu ghi nhận nội bộ:
+An internal tracking template:
 
-| Mục theo dõi | Ví dụ trong bài tập |
+| Tracked item | Example in exercise |
 | --- | --- |
-| Câu hỏi cần trả lời | Vì sao POST /orders tăng lỗi? |
-| Thời gian có hướng điều tra | Khi đã xác định chờ pool là ứng viên |
-| Thời gian xác minh | Khi đối chiếu config, metrics và trace |
-| Điều chỉnh của người trực | Bỏ suy luận server chậm chỉ từ client span |
-| Dữ liệu bổ sung | Config hiệu lực theo pod |
-| Kết quả vận hành | Tỷ lệ lỗi giảm trong phạm vi đã đo |
-| Khoảng trống còn lại | Ngoài region, traffic mix, lỗi còn dư |
+| Question to answer | Why did POST /orders errors rise? |
+| Time to investigation direction | When pool wait was identified as candidate |
+| Verification time | When config, metrics, and traces were cross-checked |
+| Operator correction | Dropped server-slowness inference from client span alone |
+| Supplemental data | Per-pod effective config |
+| Operational outcome | Error rate dropped within measured scope |
+| Remaining gaps | Other regions, traffic mix, residual errors |
 
-Bảng này giúp xem hoạt động AI có hỗ trợ quyết định thực tế hay chỉ tạo thêm văn bản. Không cần tăng số cuộc điều tra để cải thiện chỉ số nếu nguyên nhân khó khăn nằm ở dữ liệu đầu vào.
+This table helps evaluate whether AI workflows support real decisions or merely generate extra text. Do not increase investigation count just to game metrics if the real bottleneck lies in input data quality.
 
-## 18. Bài thực hành và hồ sơ bàn giao
+## 18. Exercise and Handoff Brief
 
-### Phần A: Đánh giá kết luận được cung cấp
+### Part A: Evaluate Provided Conclusions
 
-Dùng E01–E09 để lập một hồ sơ gồm:
+Use E01–E09 to produce a brief containing:
 
-1. Phạm vi và triệu chứng chính.
-2. Ba giả thuyết H1, H2, H3.
-3. Bằng chứng hỗ trợ, mâu thuẫn và còn thiếu cho từng giả thuyết.
-4. Kết luận hiện tại với mức khẳng định phù hợp.
-5. Một bước kiểm tra tiếp theo và một hành động giảm tác động ứng viên.
-6. Cách xác nhận hành động có hiệu quả.
+1. Scope and main symptom.
+2. Three hypotheses H1, H2, H3.
+3. Supporting, contradicting, and missing evidence for each hypothesis.
+4. Current conclusion with appropriate certainty level.
+5. One next verification step and one candidate mitigation action.
+6. How to verify the action worked.
 
-Không cần tài khoản Datadog để hoàn thành phần này. Khi có môi trường thực hành được phép sử dụng, áp dụng cùng cách ghi với dữ liệu thật và liên kết thật.
+No Datadog account is required for this part. When working in an authorized practice environment, apply the same format with real data and real links.
 
-### Phần B: Phát hiện lỗi suy luận
+### Part B: Spot Reasoning Errors
 
-Giải thích vấn đề của từng câu:
+Explain the flaw in each statement:
 
-| Câu cần đánh giá | Hướng trả lời |
+| Statement to evaluate | Answer direction |
 | --- | --- |
-| “10/12 trace chậm nghĩa là 83,3% traffic chậm” | Tập trace được chọn ưu tiên latency cao; không có cơ sở đại diện toàn traffic |
-| “Không mở được trace ID nên log correlation cấu hình sai” | Trace có thể không được ingest hoặc retain; cần kiểm tra nguồn |
-| “Deploy gần thời điểm lỗi nên rollback chắc chắn là đúng” | Cần kiểm tra phạm vi, cơ chế và các thay đổi đồng thời |
-| “Pricing p95 ổn nên dependency không thể liên quan” | Số đo có phạm vi và giới hạn; có thể không đo phần chờ trước server |
-| “Canary tốt lên chứng minh mọi vùng đã phục hồi” | Canary chỉ cung cấp quan sát cho nhóm và thời gian được đo |
-| “Hệ thống đỡ sau restart nên đã sửa nguyên nhân” | Cần kiểm tra cấu hình còn hiệu lực, độ bền và cơ chế lỗi |
-| “Kết luận có nhiều liên kết nên có thể phê duyệt ngay” | Phải mở nguồn, xác nhận phạm vi và nội dung thực sự hỗ trợ |
+| “10/12 slow traces means 83.3% of traffic is slow” | Traces selected prioritizing high latency; no basis to represent all traffic |
+| “Cannot open trace ID so log correlation is misconfigured” | Trace may not have been ingested or retained; check source |
+| “Deploy occurred near error time so rollback is definitely right” | Check scope, mechanism, and concurrent changes |
+| “Pricing p95 is stable so dependency cannot be involved” | Metric has scope and limits; may exclude pre-server wait |
+| “Canary improved proves all regions recovered” | Canary only provides observations for measured cohort and time |
+| “System improved after restart so cause is fixed” | Check effective config, durability, and fault mechanism |
+| “Conclusion has many links so it can be approved right away” | Must open sources, confirm scope, and check what content actually supports |
 
-### Phần C: Bàn giao cho ca trực sau
+### Part C: Hand Off to Next Shift
 
-Mẫu hồ sơ tự soạn:
+Self-authored brief template:
 
 ```text
-CÂU HỎI
-Vì sao POST /orders của checkout-api tăng lỗi?
+QUESTION
+Why did checkout-api POST /orders errors increase?
 
-PHẠM VI
+SCOPE
 prod / ap-southeast-1
 Baseline: 2026-11-25 09:45–10:00 UTC
-Sự cố:   2026-11-25 10:00–10:15 UTC
-Sau xử lý giả lập: 10:21–10:36 UTC
+Incident: 2026-11-25 10:00–10:15 UTC
+Post-simulated-action: 10:21–10:36 UTC
 
-QUAN SÁT ĐÃ KIỂM TRA
-E01: Tỷ lệ lỗi 0,5% → 8,0%.
-E03: Giới hạn pool 80 → 8 trước lúc triệu chứng tăng.
-E04: Chờ pool tăng ở hai version.
-E06: Hai request mẫu có phần chờ pool lớn.
-E09: Sau khôi phục, lỗi còn 0,7% trong phạm vi đo.
+VERIFIED OBSERVATIONS
+E01: Error rate 0.5% → 8.0%.
+E03: Pool limit 80 → 8 before symptom rise.
+E04: Pool wait rose across both versions.
+E06: Two sample requests show large pool wait.
+E09: Post-restore, residual errors 0.7% in measured scope.
 
-NHẬN ĐỊNH HIỆN TẠI
-Pool client giảm là ứng viên nguyên nhân được hỗ trợ mạnh nhất.
-Dữ liệu chưa hỗ trợ việc quy toàn bộ lỗi cho server pricing.
+CURRENT ASSESSMENT
+Reduced client pool is the most strongly supported causal candidate.
+Data does not support blaming pricing server for all errors.
 
-GIỚI HẠN
-Chưa kiểm tra đầy đủ config hiệu lực theo pod.
-Canary cần đối chiếu traffic mix và thay đổi đồng thời.
-Chưa xác nhận ngoài region và nguyên nhân phần lỗi còn lại.
+LIMITATIONS
+Pod-level effective config not yet fully checked.
+Canary needs traffic mix and concurrent change comparison.
+Outside regions and causes of residual errors unconfirmed.
 
-VIỆC TIẾP THEO
-Chủ checkout runtime đối chiếu config revision theo pod.
-Chủ service xem lỗi còn lại sau 10:21 UTC.
-Người trực kiểm tra các region khác trước khi cập nhật phạm vi phục hồi.
+NEXT ACTIONS
+Checkout runtime owner cross-checks pod config revisions.
+Service owner reviews residual errors after 10:21 UTC.
+On-call checks other regions before updating recovery scope.
 
-LIÊN KẾT
-Trong hồ sơ thật: URL cuộc điều tra, monitor, queries và trace.
-Trong bài này: dùng mã E vì dữ liệu hoàn toàn giả lập.
+LINKS
+In real records: investigation URL, monitor, queries, and traces.
+In this lesson: using E IDs since data is completely simulated.
 
-LỊCH SỬ KẾT LUẬN
-Ban đầu: nghi deploy làm pricing server chậm.
-Sau đối chiếu: ưu tiên giả thuyết pool client.
-Lý do sửa: E02, E03, E04, E05 và E06.
+CONCLUSION HISTORY
+Initially: suspected deploy slowed pricing server.
+After cross-check: prioritized client pool hypothesis.
+Reasons for change: E02, E03, E04, E05, and E06.
 ```
 
-Một người tiếp nhận đạt yêu cầu khi có thể chỉ ra dữ liệu nào hỗ trợ kết luận, điều gì có thể làm kết luận thay đổi và ai đang phụ trách phần việc còn lại.
+A recipient passes the check when they can point to which data supports the conclusion, what could change the conclusion, and who owns the remaining work.
 
-## 19. Tài liệu để đối chiếu khi thực hành
+## 19. Reference Documentation for Practice
 
-Các trang chính thức dưới đây phục vụ kiểm tra tính năng và cách điều tra; chúng không xác nhận dữ liệu giả lập của bài:
+The official pages below are for checking feature behavior and investigation methods; they do not validate the lesson's simulated data:
 
-- [Bits Investigation](https://docs.datadoghq.com/bits_ai/bits_investigation/): khái niệm và phạm vi sản phẩm.
-- [Investigate Issues](https://docs.datadoghq.com/bits_ai/bits_investigation/investigate_issues/): khởi chạy và đọc quá trình điều tra.
-- [Integrations and Settings](https://docs.datadoghq.com/bits_ai/bits_investigation/configure/): quyền, integrations và giới hạn sử dụng.
-- [Chat with Bits Investigation](https://docs.datadoghq.com/bits_ai/bits_investigation/chat_bits_investigation/): hỏi tiếp trong ngữ cảnh điều tra.
-- [Knowledge Sources](https://docs.datadoghq.com/bits_ai/bits_investigation/knowledge_sources/): runbook, ngữ cảnh và memories.
-- [Improve Bits Investigation Accuracy](https://docs.datadoghq.com/bits_ai/bits_investigation/improve_accuracy/): cải thiện dữ liệu và phản hồi.
-- [Bits Remediation](https://docs.datadoghq.com/bits_ai/bits_remediation/): đề xuất xử lý, chế độ hành động và xác nhận.
-- [Trace Retention](https://docs.datadoghq.com/tracing/trace_pipeline/trace_retention/): giới hạn của dữ liệu trace tìm kiếm được.
-- [Correlate Logs and Traces](https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/): liên kết tín hiệu và trường hợp trace bị thiếu.
-- [Google SRE: Effective Troubleshooting](https://sre.google/sre-book/effective-troubleshooting/): giả thuyết, kiểm chứng và giảm tác động.
+- [Bits Investigation](https://docs.datadoghq.com/bits_ai/bits_investigation/): product concepts and scope.
+- [Investigate Issues](https://docs.datadoghq.com/bits_ai/bits_investigation/investigate_issues/): launching and reading investigations.
+- [Integrations and Settings](https://docs.datadoghq.com/bits_ai/bits_investigation/configure/): permissions, integrations, and usage limits.
+- [Chat with Bits Investigation](https://docs.datadoghq.com/bits_ai/bits_investigation/chat_bits_investigation/): follow-up questions in investigation context.
+- [Knowledge Sources](https://docs.datadoghq.com/bits_ai/bits_investigation/knowledge_sources/): runbooks, context, and memories.
+- [Improve Bits Investigation Accuracy](https://docs.datadoghq.com/bits_ai/bits_investigation/improve_accuracy/): improving data and feedback.
+- [Bits Remediation](https://docs.datadoghq.com/bits_ai/bits_remediation/): remediation proposals, action modes, and verification.
+- [Trace Retention](https://docs.datadoghq.com/tracing/trace_pipeline/trace_retention/): limits of searchable trace data.
+- [Correlate Logs and Traces](https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/): signal linkage and missing-trace cases.
+- [Google SRE: Effective Troubleshooting](https://sre.google/sre-book/effective-troubleshooting/): hypotheses, verification, and mitigation.
 
-Khi rời cuộc điều tra, hãy lưu câu hỏi đã trả lời, bằng chứng đã kiểm tra, giới hạn còn lại và bước tiếp theo có người chịu trách nhiệm.
+When wrapping up an investigation, save the answered question, verified evidence, remaining limitations, and next step with an accountable owner.

@@ -1,247 +1,247 @@
-# Thu thập pipeline, job, stage và trạng thái thực thi
+# Collecting Pipelines, Jobs, Stages, and Execution States
 
-Một lần kiểm tra mã nguồn kéo dài 18 phút có thể dành 12 phút đợi runner, 4 phút chạy test và 2 phút đóng gói. Nếu chỉ ghi một dòng “CI chậm”, nhóm vận hành chưa biết cần tăng runner, sửa test hay cải thiện quá trình tạo artifact. Tương tự, một pipeline màu xanh chưa chứng minh mọi công việc bên trong đều đã chạy: một job có thể bị bỏ qua theo điều kiện hoặc được phép thất bại.
+A source code check lasting 18 minutes might spend 12 minutes waiting for a runner, 4 minutes running tests, and 2 minutes packaging. Simply recording "CI is slow" does not tell the operations team whether to add runners, fix tests, or improve artifact creation. Similarly, a green pipeline does not prove every job inside actually ran: a job might be conditionally skipped or allowed to fail.
 
-Thu thập dữ liệu CI đúng cách tạo ra lịch sử có thể đối chiếu: lần chạy nào, cho commit nào, gồm những công việc gì, chạy vào lúc nào và kết thúc ra sao. Trong Datadog, dữ liệu này giúp nhóm phát triển điều tra lỗi và độ trễ trước khi phần mềm được đưa vào môi trường vận hành. Khi cần, nhóm có thể đi tiếp từ job sang log hoặc tài nguyên runner thay vì suy đoán từ một con số tổng.
+Proper CI data collection builds a cross-referenceable history: which run, for which commit, comprising which tasks, running at what time, and ending with what outcome. In Datadog, this data helps development teams investigate failures and latency before software reaches runtime environments. When needed, teams can move from a job to logs or runner resources instead of guessing from a single aggregate number.
 
-Bài học tập trung vào CI Pipeline Visibility: nhận diện pipeline, stage, job, step và giữ đúng trạng thái của từng lần thực thi. Các ví dụ dùng tên dịch vụ `checkout-api`, repository `shop/checkout-api` và pipeline `checkout-ci`; đây là dữ liệu minh họa, không yêu cầu kết nối một tài khoản cụ thể.
+This lesson focuses on CI Pipeline Visibility: identifying pipelines, stages, jobs, and steps, and accurately preserving the status of each execution. Examples use the service name `checkout-api`, repository `shop/checkout-api`, and pipeline `checkout-ci`; these are illustrative data and do not require connecting a specific account.
 
-## 1. Phân biệt định nghĩa pipeline với lần thực thi
+## 1. Distinguish Pipeline Definitions from Executions
 
-Định nghĩa pipeline mô tả công việc sẽ làm: kiểm tra định dạng, biên dịch, chạy test, tạo artifact. Một lần thực thi là sự kiện cụ thể phát sinh từ định nghĩa đó, chẳng hạn lần chạy cho commit `a1b2c3d` lúc 09:00.
+A pipeline definition describes the work to be done: formatting checks, compilation, running tests, building artifacts. An execution is a concrete event arising from that definition, such as the run for commit `a1b2c3d` at 09:00.
 
-Ví dụ, cùng pipeline `checkout-ci` có thể xuất hiện ba lần:
+For example, the same `checkout-ci` pipeline can appear three times:
 
-| Pipeline | Lần chạy ở CI | Nhánh | Commit | Kết quả giả định |
+| Pipeline | CI Run | Branch | Commit | Hypothetical Result |
 | --- | --- | --- | --- | --- |
-| `checkout-ci` | 701, lần thử 1 | `main` | `a1b2c3d` | Thành công |
-| `checkout-ci` | 702, lần thử 1 | `feature/coupon` | `d4e5f6a` | Test thất bại |
-| `checkout-ci` | 702, lần thử 2 | `feature/coupon` | `d4e5f6a` | Thành công |
+| `checkout-ci` | 701, attempt 1 | `main` | `a1b2c3d` | Success |
+| `checkout-ci` | 702, attempt 1 | `feature/coupon` | `d4e5f6a` | Test failure |
+| `checkout-ci` | 702, attempt 2 | `feature/coupon` | `d4e5f6a` | Success |
 
-Tên pipeline cho phép phân tích một loại quy trình qua nhiều ngày. Mã lần chạy và lần thử cho phép mở đúng sự kiện cần điều tra. Commit xác định phiên bản mã được kiểm tra. Ba yếu tố này trả lời ba câu hỏi khác nhau; không dùng một yếu tố thay cho tất cả.
+The pipeline name allows analyzing one type of workflow across multiple days. The run ID and attempt allow opening the exact event to investigate. The commit identifies the version of code being checked. These three elements answer three different questions; do not use one element in place of all three.
 
-Nếu đặt tên pipeline thành `checkout-ci-702-attempt-2`, mỗi lần chạy sẽ trở thành một tên mới và việc so sánh lịch sử khó hơn. Ngược lại, nếu dùng duy nhất commit làm ID lần chạy, hai lần chạy cùng commit sẽ không còn được phân biệt. Cách thiết kế hợp lý trong ví dụ là giữ `checkout-ci` ổn định và lưu danh tính riêng cho từng lần thử.
+If you name the pipeline `checkout-ci-702-attempt-2`, every run becomes a new name and historical comparison becomes harder. Conversely, using only the commit as the run ID prevents distinguishing two runs on the same commit. A sound design in this example keeps `checkout-ci` stable and stores separate identity for each attempt.
 
-Dữ liệu quan sát cũng cần được tách khỏi kết quả kiểm thử chi tiết. “Job unit-test thất bại” cho biết vị trí trong pipeline; để biết test case nào thất bại cần dữ liệu kiểm thử hoặc log tương ứng. Pipeline hoàn tất cũng chưa xác nhận ứng dụng đang phục vụ người dùng tốt; việc đó cần tín hiệu sau triển khai như APM, logs và metrics của ứng dụng.
+Observation data must also be separated from detailed test results. "Job unit-test failed" indicates the location in the pipeline; knowing which test case failed requires test data or corresponding logs. A completed pipeline also does not confirm the application is serving users well; that requires post-deployment signals such as application APM, logs, and metrics.
 
-## 2. Nhìn pipeline dưới dạng cây thực thi
+## 2. View Pipelines as an Execution Tree
 
-Datadog mô hình hóa lần thực thi CI bằng trace; các span biểu diễn những phần của quy trình. Pipeline là gốc bắt buộc. Stage nhóm các job và có thể không tồn tại ở một nhà cung cấp. Job biểu diễn công việc trên một node; step biểu diễn thao tác trong job khi integration hỗ trợ. Mức chi tiết thực tế phụ thuộc nhà cung cấp CI. [Mô hình dữ liệu pipeline của Datadog](https://docs.datadoghq.com/continuous_integration/guides/pipeline_data_model/).
+Datadog models CI executions as traces; spans represent parts of the workflow. Pipeline is the mandatory root. Stage groups jobs and may not exist in some providers. Job represents work on a node; step represents operations inside a job when supported by the integration. Actual granularity depends on the CI provider. [Datadog Pipeline Data Model](https://docs.datadoghq.com/continuous_integration/guides/pipeline_data_model/).
 
-Ví dụ dưới đây mô tả một hệ thống CI có stage:
+The example below illustrates a CI system with stages:
 
 ```mermaid
 flowchart TD
-    P["Pipeline: checkout-ci / lần thử A"]
+    P["Pipeline: checkout-ci / attempt A"]
     P --> V["Stage: verify"]
     P --> K["Stage: package"]
     V --> L["Job: lint"]
     V --> U["Job: unit-test"]
-    U --> S1["Step: cài dependency"]
-    U --> S2["Step: chạy test"]
+    U --> S1["Step: install dependencies"]
+    U --> S2["Step: run tests"]
     K --> I["Job: build-image"]
 ```
 
-Sơ đồ là cây quan hệ dữ liệu, không biểu diễn đầy đủ thứ tự phụ thuộc. Trong kịch bản này, `lint` và `unit-test` chạy song song; stage `package` bắt đầu sau khi phần kiểm tra đáp ứng điều kiện của CI.
+The diagram is a data relationship tree, not a complete depiction of dependency ordering. In this scenario, `lint` and `unit-test` run in parallel; stage `package` starts after the verification part satisfies CI conditions.
 
-| Cấp độ | Câu hỏi mà người điều tra thường đặt ra | Ví dụ quan sát |
+| Level | Questions Investigators Typically Ask | Observation Example |
 | --- | --- | --- |
-| Pipeline | Lần kiểm tra này có hoàn tất và mất bao lâu? | `checkout-ci`, lần thử A |
-| Stage | Thời gian tập trung vào nhóm công việc nào? | `verify`, `package` |
-| Job | Công việc cụ thể nào chậm hoặc lỗi? | `unit-test` trên runner Linux |
-| Step | Trong job, thao tác nào chiếm thời gian? | Tải dependency hoặc chạy test |
-| Command được instrument | Một lệnh quan trọng thực sự chạy bao lâu? | Lệnh lint hoặc build cụ thể |
+| Pipeline | Did this check complete and how long did it take? | `checkout-ci`, attempt A |
+| Stage | Which group of tasks concentrated the time? | `verify`, `package` |
+| Job | Which specific task is slow or failing? | `unit-test` on Linux runner |
+| Step | Within the job, which operation takes time? | Dependency download or running tests |
+| Instrumented command | How long did a critical command actually run? | Specific lint or build command |
 
-Không cần tạo stage giả chỉ để cây trông đầy đủ. Chẳng hạn, integration GitHub Actions ánh xạ workflow thành pipeline, job thành job và step thành step; mô hình đó không có lớp stage riêng. Khi dùng nhiều nhà cung cấp, cần ghi rõ lớp nào có thật trước khi so sánh số lượng span. [Thiết lập GitHub Actions cho CI Visibility](https://docs.datadoghq.com/continuous_integration/pipelines/github/).
+Do not invent fake stages just to make the tree look complete. For instance, the GitHub Actions integration maps workflows to pipelines, jobs to jobs, and steps to steps; that model has no separate stage layer. When using multiple providers, note which layers truly exist before comparing span counts. [Setting Up GitHub Actions for CI Visibility](https://docs.datadoghq.com/continuous_integration/pipelines/github/).
 
-## 3. Chọn đường thu thập phù hợp
+## 3. Choose the Right Collection Path
 
-Có hai đường chính: integration dành cho nhà cung cấp CI được hỗ trợ, hoặc gửi pipeline tùy chỉnh qua API. Hãy chọn một đường làm nguồn chính cho cùng một lần thực thi. Việc vừa tự gửi toàn bộ pipeline vừa bật integration tạo pipeline tương đương có thể làm tập dữ liệu khó đối chiếu nếu hai nguồn dùng danh tính khác nhau.
+There are two main paths: an integration for a supported CI provider, or sending custom pipelines via API. Choose one path as the primary source for the same execution. Sending an entire pipeline manually while also enabling an integration that produces an equivalent pipeline can make the dataset hard to reconcile if the two sources use different identities.
 
-### 3.1. Ví dụ với integration GitHub Actions
+### 3.1. Example with the GitHub Actions Integration
 
-Theo hướng dẫn Datadog, integration thu thập workflow qua GitHub App. Quy trình gồm tạo hoặc dùng App phù hợp, cấp quyền `Actions: Read Only`, cài App vào tài khoản/tổ chức và bật CI Visibility cho tài khoản hoặc repository cần theo dõi. Giao diện thiết lập có thể nằm dưới **Software Delivery → CI/CD Optimization** hoặc CI Visibility tùy giao diện. [Hướng dẫn GitHub Actions chính thức](https://docs.datadoghq.com/continuous_integration/pipelines/github/).
+Per Datadog documentation, the integration collects workflows via a GitHub App. The process involves creating or using an appropriate App, granting `Actions: Read Only` permission, installing the App on the account/organization, and enabling CI Visibility for the account or repositories to monitor. Setup UI may sit under **Software Delivery → CI/CD Optimization** or CI Visibility depending on the interface. [Official GitHub Actions Guide](https://docs.datadoghq.com/continuous_integration/pipelines/github/).
 
-Khi áp dụng cho repository minh họa, người phụ trách cần xác định cụ thể:
+When applying to the illustrative repository, the owner needs to specify clearly:
 
-1. Datadog organization nào sẽ nhận dữ liệu của `shop/checkout-api`.
-2. GitHub App đã được cài vào đúng tài khoản và có quyền xem repository đó hay chưa.
-3. Repository đã được bật thu thập CI hay chỉ được kết nối cho một tính năng GitHub khác.
-4. Một lần chạy mẫu nào sẽ được dùng để so sánh giữa hai hệ thống.
+1. Which Datadog organization will receive data for `shop/checkout-api`.
+2. Whether the GitHub App is installed on the right account and has permission to view that repository.
+3. Whether CI collection is enabled for the repository or if it was only connected for another GitHub feature.
+4. Which sample run will be used to cross-check between the two systems.
 
-Đầu ra mong đợi là mở được một workflow cụ thể trong Datadog và quay lại đúng URL ở GitHub. Chỉ nhìn thấy tên repository trong danh sách integration chưa chứng minh dữ liệu thực thi đã được nhận.
+The expected output is opening a specific workflow in Datadog and navigating back to the exact URL in GitHub. Seeing the repository name in the integration list does not prove execution data has been received.
 
-Việc instrument một lệnh riêng là bước mở rộng khi muốn thấy chi tiết hơn trong job. Datadog cung cấp cú pháp `datadog-ci trace --name <tên> -- <lệnh>` cho các nhà cung cấp tương thích. Span lệnh giúp đo phần thực thi lệnh, tách khỏi các thao tác chuẩn bị hay dọn dẹp của job. [Custom commands trong pipeline trace](https://docs.datadoghq.com/continuous_integration/pipelines/custom_commands/).
+Instrumenting an individual command is an extension step when wanting finer detail inside a job. Datadog provides the syntax `datadog-ci trace --name <name> -- <command>` for compatible providers. Command spans help measure command execution separately from job setup or cleanup operations. [Custom Commands in Pipeline Traces](https://docs.datadoghq.com/continuous_integration/pipelines/custom_commands/).
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```shell
 datadog-ci trace --name "lint" -- npm run lint
 ```
 
-Đây là lệnh chạy trong môi trường CI đã được cấu hình theo hướng dẫn tương ứng, không phải lệnh bắt buộc để integration GitHub App nhận pipeline cơ bản. Chỉ thêm instrumentation khi có câu hỏi cần trả lời, ví dụ “lint chậm hay cài dependency chậm?”, và xác minh span lệnh được gắn vào đúng job.
+This command runs in a CI environment configured according to the relevant guide, not a mandatory command for the GitHub App integration to receive basic pipelines. Add instrumentation only when there is a question to answer, such as "is linting slow or is installing dependencies slow?", and verify the command span attaches to the right job.
 
-### 3.2. Với CI tùy chỉnh
+### 3.2. With Custom CI
 
-Nếu quy trình chưa được integration phù hợp bao phủ, có thể gửi sự kiện qua HTTP tới `POST /api/v2/ci/pipeline`, dùng API endpoint đúng Datadog site và header `DD-API-KEY`. Schema phân biệt tài nguyên pipeline, stage, job và step; cần chọn đúng cấu trúc cho từng cấp. [API gửi pipeline event](https://docs.datadoghq.com/api/latest/ci-visibility-pipelines/send-pipeline-event/).
+If a workflow is not covered by a suitable integration, events can be sent via HTTP to `POST /api/v2/ci/pipeline`, using the API endpoint for the right Datadog site and the `DD-API-KEY` header. The schema distinguishes pipeline, stage, job, and step resources; choose the right structure for each level. [Send Pipeline Event API](https://docs.datadoghq.com/api/latest/ci-visibility-pipelines/send-pipeline-event/).
 
-Trước khi viết bộ gửi, nên xây một bảng ánh xạ giữa dữ liệu nguồn và dữ liệu cần quan sát. Ví dụ:
+Before writing a sender, build a mapping table between source data and needed observability data. Example:
 
-| Dữ liệu nguồn trong CI giả định | Ý nghĩa cần giữ khi gửi |
+| Source Data in Hypothetical CI | Meaning to Preserve When Sending |
 | --- | --- |
-| Tên workflow `checkout-ci` | Tên ổn định để gom lịch sử |
-| Build 702, attempt 2 | Danh tính riêng của lần thử |
-| Job `unit-test`, biến thể `jdk=21` | Tên công việc và biến thể chạy |
-| Thời điểm runner nhận việc | Mốc bắt đầu thực thi |
-| Thời điểm job kết thúc | Mốc kết thúc thực thi |
-| Kết luận của job | Trạng thái job theo quy tắc ánh xạ đã xác định |
-| Repository, nhánh, commit | Ngữ cảnh mã nguồn |
-| URL build và URL job | Đường quay về nguồn để kiểm chứng |
+| Workflow name `checkout-ci` | Stable name for grouping history |
+| Build 702, attempt 2 | Distinct identity of the attempt |
+| Job `unit-test`, variant `jdk=21` | Task name and execution variant |
+| Time runner picks up work | Execution start timestamp |
+| Time job finishes | Execution end timestamp |
+| Job conclusion | Job status per defined mapping rules |
+| Repository, branch, commit | Source code context |
+| Build URL and job URL | Link back to source for verification |
 
-Bảng này là thiết kế ánh xạ, không phải JSON có thể gửi trực tiếp tới API. Bộ gửi thực tế phải đáp ứng các trường bắt buộc và enum của schema hiện hành; không thể thay toàn bộ yêu cầu bằng một bản log có chứa tên pipeline.
+This table is a mapping design, not JSON that can be sent directly to the API. The actual sender must satisfy required fields and enums in the current schema; a log containing the pipeline name cannot replace those requirements.
 
-## 4. Giữ đúng danh tính và quan hệ cha con
+## 4. Preserve Correct Identity and Parent-Child Relationships
 
-Với API tùy chỉnh, tên pipeline ở stage, job, step phải trùng tên pipeline cha. ID thực thi cần duy nhất trong cùng cấp. Gửi lại ID cho những lần chạy khác nhau có thể khiến dữ liệu bị ghi đè hoặc hiển thị lẫn thuộc tính. Retry toàn bộ và retry một phần cần ID pipeline mới; `previous_attempt` liên kết lần trước, còn `partial_retry` đánh dấu retry một phần. [Quy tắc ID và retry](https://docs.datadoghq.com/continuous_integration/guides/pipeline_data_model/).
+With the custom API, the pipeline name on stages, jobs, and steps must match the parent pipeline name. Execution IDs must be unique within the same level. Reusing IDs across different runs can cause data to be overwritten or attributes to mix. Full and partial retries require a new pipeline ID; `previous_attempt` links the prior run, while `partial_retry` marks a partial retry. [ID and Retry Rules](https://docs.datadoghq.com/continuous_integration/guides/pipeline_data_model/).
 
-Đối với ví dụ `checkout-ci`, có thể suy nghĩ về danh tính theo ba nhóm:
+For the `checkout-ci` example, identity can be thought of in three groups:
 
-- **Danh tính quy trình:** repository và tên pipeline. Nhóm này giúp gom các lần chạy cùng loại.
-- **Danh tính thực thi:** ID lần chạy và lần thử. Nhóm này giúp xác định một sự kiện duy nhất.
-- **Danh tính thành phần:** ID job/step của lần thử tương ứng, kèm quan hệ tới pipeline cha. Nhóm này giúp dựng lại cấu trúc bên trong.
+- **Workflow identity:** repository and pipeline name. This groups runs of the same type.
+- **Execution identity:** run ID and attempt. This identifies a single unique event.
+- **Component identity:** job/step IDs for the corresponding attempt, plus the relation to the parent pipeline. This reconstructs internal structure.
 
-Giả sử CI dùng build number `702` cho cả hai lần thử. Nếu bộ gửi lấy trực tiếp `702` làm danh tính duy nhất của cả hai, lần thất bại và lần thành công có thể bị trộn. Trong thiết kế tùy chỉnh, ứng dụng nên cấp một UUID riêng cho mỗi lần thử và duy trì bảng liên hệ với ID nguồn để có thể đối chiếu. Việc duy trì liên hệ này cũng giúp gửi lại sự kiện của cùng một lần thử mà không vô tình tạo một lần thử mới.
+Suppose CI uses build number `702` for both attempts. If the sender directly uses `702` as the sole identity for both, the failed run and the successful run can get mixed together. In a custom design, the application should assign a separate UUID to each attempt and maintain a lookup table to the source ID for reconciliation. Maintaining this link also allows resending events for the same attempt without accidentally creating a new attempt.
 
-Ví dụ thiết kế dữ liệu nội bộ, không phải payload API:
+Internal data design example, not an API payload:
 
 ```text
-Quy trình:       shop/checkout-api + checkout-ci
-Lần thử A:      build=702, attempt=1, execution_uuid=A
-  unit-test:   job_execution_uuid=A-unit-test
-  lint:        job_execution_uuid=A-lint
+Workflow:       shop/checkout-api + checkout-ci
+Attempt A:      build=702, attempt=1, execution_uuid=A
+  unit-test:    job_execution_uuid=A-unit-test
+  lint:         job_execution_uuid=A-lint
 
-Lần thử B:      build=702, attempt=2, execution_uuid=B
-  unit-test:   job_execution_uuid=B-unit-test
-  previous:    A
+Attempt B:      build=702, attempt=2, execution_uuid=B
+  unit-test:    job_execution_uuid=B-unit-test
+  previous:     A
 ```
 
-`A`, `B` và các ID trong sơ đồ chỉ là ký hiệu để đọc; khi API yêu cầu UUID phải dùng giá trị đúng định dạng. Cũng cần phân biệt việc cập nhật tiến trình của một lần chạy với retry thực thi: cập nhật trạng thái không tạo ra một lần thử mới, còn chạy lại công việc là một sự kiện thực thi khác.
+`A`, `B`, and the IDs in the diagram are only readable symbols; when the API requires UUIDs, use properly formatted values. Also distinguish progress updates of a single run from an execution retry: a status update does not create a new attempt, whereas rerunning work is a distinct execution event.
 
-Với matrix job, chẳng hạn `jdk=17` và `jdk=21`, hai job có thể có cùng tên logic `unit-test` nhưng là hai thực thi riêng. Nếu chỉ lưu tên và bỏ biến thể, người điều tra không biết lỗi xuất hiện trên cấu hình nào. Ngược lại, không nên ghép mọi giá trị động vào tên job nếu có thể lưu chúng thành thuộc tính; tên logic ổn định giúp so sánh cùng một công việc theo thời gian.
+For matrix jobs, such as `jdk=17` and `jdk=21`, two jobs can share the logical name `unit-test` yet are two separate executions. If only the name is stored and the variant is dropped, investigators will not know which configuration failed. Conversely, avoid concatenating every dynamic value into the job name if they can be stored as attributes; a stable logical name helps compare the same task over time.
 
-## 5. Ánh xạ trạng thái theo đúng ý nghĩa
+## 5. Map Statuses Accurately by Meaning
 
-Trạng thái cần gắn với đúng cấp đang xét. Pipeline thành công, job thất bại và step bị bỏ qua là ba thông tin có thể cùng tồn tại nếu CI có điều kiện hoặc cho phép một lỗi nhất định. Bộ thu thập phải phản ánh kết luận của nguồn, đồng thời giữ dữ liệu thành phần để giải thích kết luận đó.
+Statuses must be attached to the exact level under evaluation. A successful pipeline, a failed job, and a skipped step can coexist if CI has conditional logic or allows certain errors. The collector must reflect the source conclusion while keeping component data to explain that conclusion.
 
-Với pipeline tùy chỉnh, các giá trị kết thúc trong schema API gồm `success`, `error`, `canceled`, `skipped`, `blocked`; nhánh schema cho tiến trình đang chạy dùng `running`. Không lấy nhãn hiển thị `Failure` rồi tự suy ra giá trị gửi API là `failed`. Các cấp khác có schema riêng, cần kiểm tra enum tương ứng. [Schema trạng thái của API](https://docs.datadoghq.com/api/latest/ci-visibility-pipelines/send-pipeline-event/).
+For custom pipelines, terminal values in the API schema include `success`, `error`, `canceled`, `skipped`, and `blocked`; the schema branch for in-progress runs uses `running`. Do not take a display label like `Failure` and guess the API value is `failed`. Other levels have their own schemas; check the corresponding enums. [API Status Schema](https://docs.datadoghq.com/api/latest/ci-visibility-pipelines/send-pipeline-event/).
 
-Bảng sau diễn giải cách đọc tình huống, không thay thế bảng ánh xạ chính thức của từng integration:
+The following table interprets how to read scenarios and does not replace official per-integration mapping tables:
 
-| Tình huống nguồn | Cách hiểu khi điều tra | Điều không nên suy ra |
+| Source Situation | How to Interpret During Investigation | What Not to Infer |
 | --- | --- | --- |
-| Công việc hoàn tất theo điều kiện thành công | Thành công ở cấp công việc đó | Mọi test case hoặc môi trường đều đã được kiểm tra |
-| Lệnh kiểm tra trả lỗi và CI kết luận thất bại | Có thực thi nhưng không đạt điều kiện | Chắc chắn là lỗi mã nguồn; runner hoặc dependency cũng có thể gây lỗi |
-| Người dùng hủy lần chạy cũ khi có commit mới | Lần chạy bị chấm dứt trước khi hoàn tất bình thường | Các test chưa chạy đều thất bại |
-| Job không chạy vì điều kiện nhánh | Bị bỏ qua theo chính sách của CI | Job đã chạy và thành công |
-| Quy trình chờ một quyết định thủ công | Cần xác định trạng thái chờ và thời gian liên quan theo provider | CPU runner đang bận toàn bộ thời gian chờ |
-| Không có sự kiện kết thúc trong Datadog | Chưa đủ dữ liệu để kết luận | Thành công hoặc vẫn đang chạy chắc chắn |
+| Task completes under success condition | Success at that task level | Every test case or environment was checked |
+| Check command returns error and CI marks failure | Executed but failed criteria | Definitely a source code bug; runner or dependencies can also fail |
+| User cancels old run on new commit | Run terminated before normal completion | Unexecuted tests all failed |
+| Job did not run due to branch condition | Skipped per CI policy | Job ran and succeeded |
+| Workflow waits for a manual decision | Identify wait status and associated time per provider | Runner CPU was busy for the entire wait |
+| No terminal event in Datadog | Insufficient data to conclude | Definitely succeeded or still running |
 
-### 5.1. Đừng tự tính trạng thái cha bằng cách đếm màu đỏ
+### 5.1. Do Not Compute Parent Status by Counting Red Jobs
 
-Ví dụ nhóm quyết định để job `experimental-lint` được phép thất bại mà không chặn build. Job này phát hiện lỗi, trong khi `unit-test` và `build-image` đều thành công. Khi xem pipeline xanh, cần đọc chính sách CI để hiểu tại sao lỗi ở job thử nghiệm không làm pipeline thất bại.
+For example, the team decides to allow job `experimental-lint` to fail without blocking the build. This job detects errors while `unit-test` and `build-image` both succeed. When viewing the green pipeline, read the CI policy to understand why the experimental job error did not fail the pipeline.
 
-Nếu bộ gửi tự chuyển pipeline thành lỗi chỉ vì có một job đỏ, dữ liệu Datadog sẽ khác kết luận của CI. Nếu bộ gửi đổi job đó thành thành công để khớp pipeline xanh, dữ liệu lại mất bằng chứng lỗi. Thiết kế cần giữ kết quả ở từng cấp và ngữ cảnh điều kiện đủ để giải thích, thay vì ép mọi cấp có cùng trạng thái.
+If the sender converts the pipeline to error simply because one job is red, Datadog data will diverge from CI's conclusion. If the sender changes that job to success to match the green pipeline, the data loses evidence of the error. The design should preserve per-level results and enough conditional context to explain them, rather than forcing all levels to share the same status.
 
-Một ví dụ khác: job `publish` chỉ chạy trên `main`. Trên pull request, không có artifact được publish là hành vi đúng với thiết kế. Việc nghiệm thu dữ liệu phải biết trước job đó được bỏ qua; nếu coi sự vắng mặt của artifact là pipeline lỗi, quy tắc quan sát sẽ tạo báo động sai.
+Another example: job `publish` runs only on `main`. On a pull request, no artifact being published is expected behavior by design. Data acceptance must know beforehand that the job is skipped; treating the absence of an artifact as a pipeline failure creates false alarms.
 
-### 5.2. Thu thập tiến trình đang chạy và sự kiện cuối
+### 5.2. Collect Running Progress and Terminal Events
 
-API tùy chỉnh hỗ trợ sự kiện `running` rồi sự kiện kết thúc cho cùng pipeline, dùng cùng `unique_id`. Với running job, các sự kiện dùng cùng `id` và `pipeline_unique_id`; sự kiện cuối cung cấp thời điểm kết thúc. Datadog khuyến nghị bổ sung trường khi cập nhật tiến trình thay vì liên tục sửa giá trị cũ vì giao diện không luôn hiển thị giá trị mới nhất. [Gửi custom pipelines và running events](https://docs.datadoghq.com/continuous_integration/pipelines/custom/).
+The custom API supports `running` events followed by a terminal event for the same pipeline using the same `unique_id`. For running jobs, events share the same `id` and `pipeline_unique_id`; the terminal event provides the end time. Datadog recommends adding fields when updating progress rather than repeatedly modifying old values, because the UI does not always display the latest value. [Sending Custom Pipelines and Running Events](https://docs.datadoghq.com/continuous_integration/pipelines/custom/).
 
-Ví dụ dòng thời gian do bộ thu thập thiết kế:
+Example timeline designed by the collector:
 
 ```text
-09:00:00  lần thử A bắt đầu      → pipeline A: running
-09:00:05  unit-test bắt đầu     → job thuộc A: running
-09:04:12  unit-test kết thúc    → cùng job: error, có mốc end
-09:04:20  lần thử A kết thúc    → cùng pipeline A: error, có mốc end
-09:06:00  chạy lại công việc    → lần thử B, quan hệ về A
+09:00:00  attempt A starts      → pipeline A: running
+09:00:05  unit-test starts      → job under A: running
+09:04:12  unit-test finishes    → same job: error, with end timestamp
+09:04:20  attempt A finishes    → same pipeline A: error, with end timestamp
+09:06:00  rerun work            → attempt B, linked back to A
 ```
 
-Nếu báo `running` với ID A nhưng báo kết thúc bằng một ID hoàn toàn khác, người quan sát có thể nhìn thấy một bản ghi treo và một bản ghi mới. Đây là lỗi liên kết dữ liệu cần sửa ở bộ gửi, không phải bằng cách đổi tất cả bản ghi đang chạy thành thành công sau một thời gian cố định.
+If `running` is reported with ID A but completion is reported with an entirely different ID, observers may see one stuck record and one new record. That is a data-linking bug to fix in the sender, not by turning all running records into success after a fixed timeout.
 
-Không phải provider nào cũng đưa ra tiến trình theo cùng cách. Ví dụ GitHub Actions có thể hiển thị pipeline đang queued hoặc waiting bằng trạng thái Running trong Datadog. Vì vậy, để biết công việc đã được runner xử lý hay chưa cần xem thêm dữ liệu thời gian và chi tiết nguồn. [Khả năng running pipelines của GitHub Actions](https://docs.datadoghq.com/continuous_integration/pipelines/github/).
+Not every provider reports progress the same way. For example, GitHub Actions may display queued or waiting pipelines with a Running status in Datadog. Therefore, check timing data and source details to know whether a runner has actually started processing the work. [GitHub Actions Running Pipelines Capabilities](https://docs.datadoghq.com/continuous_integration/pipelines/github/).
 
-## 6. Giữ riêng thời gian chờ, thời gian chạy và tổng thời gian
+## 6. Keep Queue Time, Execution Time, and Total Time Separate
 
-Một giá trị duration chỉ hữu ích khi người đọc biết nó đo khoảng nào. Trước khi gửi hoặc sử dụng dữ liệu, hãy xác định mốc tạo yêu cầu, mốc bắt đầu chạy trên runner, mốc kết thúc công việc và khoảng chờ phê duyệt nếu có. Khi tự gửi API, `start` là thời điểm bắt đầu chạy, không cộng thời gian nằm trong hàng đợi; timestamp dùng RFC3339. `queue_time` có đơn vị mili giây. [Trường thời gian trong API](https://docs.datadoghq.com/api/latest/ci-visibility-pipelines/send-pipeline-event/).
+A duration value is only useful when readers know what interval it measures. Before sending or using data, identify the request creation timestamp, runner execution start timestamp, job end timestamp, and approval wait interval if any. When sending directly via API, `start` is when execution begins, excluding time in queue; timestamps use RFC3339. `queue_time` is measured in milliseconds. [API Time Fields](https://docs.datadoghq.com/api/latest/ci-visibility-pipelines/send-pipeline-event/).
 
-Ví dụ tự xây để phân biệt các đại lượng:
+Fabricated example to distinguish quantities:
 
-| Sự kiện | Thời điểm |
+| Event | Timestamp |
 | --- | --- |
-| CI nhận yêu cầu | 10:00 |
-| Có runner và bắt đầu pipeline | 10:03 |
-| Hai job kiểm tra bắt đầu | 10:03 |
-| `lint` kết thúc | 10:05 |
-| `unit-test` kết thúc | 10:09 |
-| `build-image` chạy sau kiểm tra | 10:09–10:13 |
+| CI receives request | 10:00 |
+| Runner acquired and pipeline starts | 10:03 |
+| Both check jobs start | 10:03 |
+| `lint` finishes | 10:05 |
+| `unit-test` finishes | 10:09 |
+| `build-image` runs after checks | 10:09–10:13 |
 
-Từ những mốc này:
+From these timestamps:
 
-- Người gửi yêu cầu đợi 13 phút từ 10:00 đến 10:13.
-- Khoảng trước khi có runner là 3 phút.
-- Khoảng thực thi pipeline trong ví dụ là 10 phút.
-- Tổng thời lượng ba job là 2 + 6 + 4 = 12 phút vì hai job đầu chạy song song.
+- The requester waited 13 minutes from 10:00 to 10:13.
+- Time before acquiring a runner was 3 minutes.
+- Pipeline execution time in the example was 10 minutes.
+- Total duration of the three jobs was 2 + 6 + 4 = 12 minutes because the first two jobs ran in parallel.
 
-Do đó, tổng duration job lớn hơn duration pipeline chưa phải bằng chứng dữ liệu sai. Lỗi sẽ rõ hơn nếu cùng một job có mốc kết thúc trước mốc bắt đầu, hoặc một lần retry bị gán thời điểm bắt đầu của lần đầu tiên. Cần kiểm tra đồng hồ, múi giờ, đơn vị và quan hệ thực thi trước khi tính toán chỉ số tổng hợp.
+Thus, total job duration exceeding pipeline duration is not proof of bad data. An error would be clearer if the same job had an end timestamp before its start timestamp, or a retry was assigned the start time of the first attempt. Check clocks, time zones, units, and execution relationships before computing aggregate metrics.
 
-Cũng không thể từ 12 phút tổng job suy ra chính xác chi phí runner. Còn thiếu loại runner, tài nguyên được cấp, thời gian được nhà cung cấp tính phí và những công việc không nằm trong tập dữ liệu. Ở bước thu thập này, ưu tiên giữ đúng sự kiện và thời gian; mô hình chi phí có thể được xây sau trên dữ liệu đã giải thích được.
+Nor can you deduce exact runner cost from 12 total job minutes. Runner types, provisioned resources, provider-billed time, and jobs outside the dataset are missing. At this collection stage, prioritize preserving accurate events and timestamps; cost models can be built later on explainable data.
 
-## 7. Thu thập retry mà vẫn giữ được lịch sử thất bại
+## 7. Collect Retries While Preserving Failure History
 
-Một lần chạy thất bại rồi chạy lại thành công là thông tin hữu ích: nhóm vừa có kết quả cuối đạt yêu cầu, vừa có bằng chứng quy trình chưa ổn định. Nếu chỉ lưu kết quả mới nhất theo commit, các thất bại trung gian biến mất và nhóm khó phân biệt cải thiện thật với việc chạy lại nhiều lần.
+A run that fails and then passes on retry is useful information: the team has both a satisfactory final outcome and evidence that the workflow is unstable. Saving only the latest result per commit erases intermediate failures and makes it hard to distinguish real improvements from repeated retries.
 
-Hãy mô tả rõ loại lần chạy đang xử lý:
+Explicitly describe the type of run being handled:
 
-| Trường hợp | Điều cần thể hiện trong thiết kế thu thập |
+| Case | What the Collection Design Must Express |
 | --- | --- |
-| Chạy bình thường | Một thực thi với thành phần và khoảng thời gian của chính nó |
-| Chạy lại toàn bộ | Một lần thử mới, giữ liên hệ với lần trước |
-| Chạy lại một phần | Phân biệt các job được chạy lại với các job không chạy lại |
-| Cập nhật tiến trình | Vẫn là cùng một thực thi, bổ sung trạng thái trước khi kết thúc |
+| Normal run | One execution with its own components and time span |
+| Full rerun | A new attempt, keeping a link to the prior attempt |
+| Partial rerun | Distinguish rerun jobs from jobs that did not rerun |
+| Progress update | Still the same execution, adding status before completion |
 
-Ví dụ lần thử A gồm `lint`, `unit-test` và `build-image`. `unit-test` lỗi nên `build-image` không chạy. Người dùng yêu cầu chỉ chạy lại phần lỗi, tạo lần thử B. Bản ghi B phải giúp người đọc nhận ra `lint` không được chạy lại, thay vì nhìn thấy một bản sao của job cũ rồi tưởng rằng cả quy trình đã được kiểm tra lần nữa.
+For example, attempt A consists of `lint`, `unit-test`, and `build-image`. `unit-test` fails so `build-image` does not run. The user requests rerunning only the failed portion, creating attempt B. Record B must let readers recognize that `lint` did not rerun, rather than showing a copy of the old job and implying the whole workflow was rechecked.
 
-Khi đối chiếu dữ liệu, ghi lại câu hỏi nghiệp vụ trước khi tổng hợp:
+When reconciling data, record the business question before aggregating:
 
-- Muốn biết số lần người dùng kích hoạt pipeline thì cần định nghĩa thế nào là một yêu cầu gốc.
-- Muốn biết lượng công việc CI phải thực hiện thì các lần thử lại vẫn tiêu tốn công việc và cần được nhìn thấy.
-- Muốn biết tỷ lệ đạt ngay lần đầu thì không thể dùng duy nhất trạng thái cuối sau retry.
+- To know how many times users triggered pipelines, define what counts as an initial request.
+- To know how much CI work had to run, retries still consume work and must remain visible.
+- To know the first-attempt pass rate, you cannot use only the final status after retries.
 
-Ba cách nhìn có thể cho các con số khác nhau mà không mâu thuẫn. Chúng trở nên khó giải thích khi dữ liệu đầu vào trộn lần thử, thiếu liên kết hoặc thay thế bản ghi cũ. Vì vậy, ở bước thu thập hãy giữ dữ liệu đủ rõ để người xây dashboard chọn mẫu số phù hợp sau này.
+Three perspectives can produce different numbers without contradiction. They become hard to explain when input data mixes attempts, lacks links, or overwrites old records. Therefore, at the collection stage, keep the data clear enough for dashboard builders to choose the right denominator later.
 
-## 8. Thiết kế đường gửi dữ liệu có thể theo dõi
+## 8. Design an Observable Data Ingestion Path
 
-Với integration có sẵn, nhóm cần theo dõi quyền truy cập, repository được bật và các thông báo lỗi của integration. Với bộ gửi tự xây, cần thêm quan sát cho chính đường gửi sự kiện. Một job chạy xong và một sự kiện được Datadog nhận là hai mốc riêng; sự cố mạng giữa hai mốc không nên bị hiểu thành công việc CI thất bại.
+With built-in integrations, teams need to monitor access permissions, enabled repositories, and integration error notifications. With custom senders, add observability for the event-sending path itself. A job finishing and Datadog receiving an event are two separate milestones; a network issue between them should not be misinterpreted as a CI job failure.
 
-Một kiến trúc thu thập tùy chỉnh có thể được thiết kế như sau:
+A custom collection architecture can be designed as follows:
 
 ```mermaid
 flowchart LR
-    A["Nguồn trạng thái trong CI"] --> B["Bộ ánh xạ sự kiện"]
-    B --> C["Lưu chờ gửi khi cần"]
-    C --> D["API CI Visibility"]
-    D --> E["Kiểm tra thực thi trong Datadog"]
-    A --> F["URL và kết luận tại CI"]
-    F -. "đối chiếu" .-> E
+    A["Status source in CI"] --> B["Event mapper"]
+    B --> C["Buffer for sending when needed"]
+    C --> D["CI Visibility API"]
+    D --> E["Verify execution in Datadog"]
+    A --> F["URL and conclusion in CI"]
+    F -. "reconcile" .-> E
 ```
 
-Đây là phương án thiết kế cho hệ thống tự xây, không phải mô tả rằng Datadog tự cung cấp hàng đợi trong sơ đồ. Khi có nhu cầu lưu chờ gửi, nhóm phải xác định thành phần nào sở hữu nó, dữ liệu tồn tại bao lâu và giới hạn tiếp nhận sự kiện của API. Không để sự kiện cũ nằm vô hạn rồi giả định có thể gửi bù mọi lúc.
+This is a design option for custom systems, not a statement that Datadog provides the queue shown in the diagram. When buffering is needed, the team must determine which component owns it, how long data persists, and API ingestion limits. Do not let old events sit indefinitely assuming they can be backfilled at any time.
 
-### 8.1. Giữ kết luận công việc độc lập với kết quả gửi
+### 8.1. Keep Task Conclusion Independent of Delivery Result
 
-Một record phục vụ vận hành bộ gửi có thể ghi các thông tin sau, với tên trường nội bộ do nhóm tự chọn:
+An operational record for the sender might store the following information, with internal field names chosen by the team:
 
 ```text
 execution_key: build-702-attempt-1
@@ -249,119 +249,119 @@ component: unit-test
 ci_result: error
 collection_result: retry_pending
 last_http_status: 503
-source_url: URL của job tại CI
+source_url: URL of the job in CI
 ```
 
-Record này nói rằng công việc CI đã thất bại và việc chuyển dữ liệu cũng chưa hoàn tất. Nó không phải payload CI Visibility. Khi HTTP nhận lại thành công, bộ gửi cập nhật kết quả chuyển dữ liệu; kết quả `unit-test` vẫn là lỗi theo nguồn CI.
+This record indicates that the CI task failed and data transfer is also incomplete. It is not a CI Visibility payload. When HTTP succeeds on retry, the sender updates the delivery result; `unit-test` remains an error per the CI source.
 
-Ở chiều ngược lại, nếu test thành công nhưng gửi telemetry gặp lỗi, bộ gửi cần để lại bằng chứng thu thập thiếu. Có chặn pipeline khi thu thập lỗi hay không là chính sách mà nhóm phải xác định rõ. Tránh vô tình thay exit code của công việc bằng exit code của một lệnh gửi chạy sau nó, vì như vậy người đọc không biết pipeline đang phản ánh chất lượng mã hay lỗi quan sát.
+Conversely, if tests succeed but telemetry delivery fails, the sender should leave evidence of missing collection. Whether to fail the pipeline on collection errors is a policy the team must define explicitly. Avoid accidentally overwriting a task's exit code with the exit code of a subsequent upload command, because readers will not know whether the pipeline reflects code quality or an observability failure.
 
-### 8.2. Chú ý hủy, timeout và runner bị mất
+### 8.2. Watch Out for Cancellations, Timeouts, and Lost Runners
 
-Một bước “gửi kết quả ở cuối job” chỉ có cơ hội chạy khi môi trường đó còn hoạt động. Runner bị dừng đột ngột có thể làm cả công việc lẫn bước gửi cuối không chạy hết. Thiết kế cần dựa vào nguồn có thể xác nhận kết luận, chẳng hạn sự kiện từ hệ thống điều phối CI, hoặc cơ chế đối chiếu sau đó với trạng thái nguồn.
+A step to "send results at the end of the job" only gets to run while that environment is still alive. A runner killed abruptly can prevent both the task and the final upload step from finishing. The design should rely on a source capable of confirming conclusions, such as events from the CI orchestrator, or a subsequent reconciliation mechanism against the source status.
 
-Nếu chỉ có dữ liệu ở runner, hãy ghi rõ giới hạn đó trong tiêu chí thu thập. Không điền `success` khi không có lỗi được báo về, cũng không điền `error` chỉ vì bộ gửi mất kết nối. “Thiếu kết luận” là vấn đề dữ liệu cần điều tra riêng.
+If data is only available on the runner, note that limitation in the collection criteria. Do not fill in `success` when no error was reported, nor fill in `error` solely because the sender lost connection. "Missing conclusion" is a data issue to investigate separately.
 
-Với integration hỗ trợ running pipelines, sự kiện trạng thái của nhà cung cấp có thể bị thiếu và một thực thi đã kết thúc vẫn còn xuất hiện như đang chạy. Khi gặp tình huống đó, kiểm tra nguồn CI và đường sự kiện trước khi kết luận pipeline treo. [Giới hạn running pipelines và xử lý sự cố](https://docs.datadoghq.com/cicd/troubleshooting/pipelines/).
+With integrations supporting running pipelines, provider status events may be missed and a finished execution can remain shown as running. When this occurs, check the CI source and event pipeline before concluding the pipeline is hung. [Running Pipelines Limitations and Troubleshooting](https://docs.datadoghq.com/cicd/troubleshooting/pipelines/).
 
-### 8.3. Chọn thuộc tính theo nhu cầu điều tra
+### 8.3. Choose Attributes Based on Investigation Needs
 
-Nên giữ một tập thuộc tính giải thích được: team sở hữu, repository, pipeline, nhánh hoặc tag Git, commit, loại runner, biến thể công việc và URL nguồn. Giá trị động như ID thực thi có vai trò truy vết; không cần biến mọi ID thành nhãn dùng để gom nhóm trên dashboard.
+Keep a set of explainable attributes: owning team, repository, pipeline, Git branch or tag, commit, runner type, task variant, and source URL. Dynamic values like execution ID serve traceability; there is no need to turn every ID into a grouping label on dashboards.
 
-Không đưa toàn bộ biến môi trường CI vào tags hoặc parameters. Chọn các giá trị có ý nghĩa cho câu hỏi điều tra, như phiên bản JDK hay nhóm runner. Token, khóa truy cập và nội dung bí mật không phải ngữ cảnh phân tích. Với nhiều repository, một quy ước chung về tên team và loại runner sẽ giúp nhóm so sánh dữ liệu mà không phải đoán các cách viết khác nhau.
+Do not dump all CI environment variables into tags or parameters. Choose values meaningful to investigation questions, such as JDK version or runner pool. Tokens, access keys, and secrets are not analysis context. Across multiple repositories, a shared convention for team names and runner types helps teams compare data without guessing spelling variations.
 
-Log, metrics runner và chi tiết kiểm thử là các lớp dữ liệu bổ sung. Việc đã nhìn thấy pipeline không tự chứng minh các lớp đó được thu thập. Khi mở rộng, xác định riêng câu hỏi cần giải đáp, phạm vi nguồn và cách liên kết về cùng job; sau đó kiểm tra dữ liệu đã nhận thay vì bật mọi nguồn cùng lúc.
+Logs, runner metrics, and test details are complementary data layers. Seeing a pipeline does not prove those layers are being collected. When expanding, define the question to answer, source scope, and how to link back to the same job; then verify received data instead of turning on all sources at once.
 
-## 9. Kiểm chứng một lần chạy trong Datadog
+## 9. Verify a Run in Datadog
 
-Một phép kiểm chứng tốt bắt đầu bằng lần chạy đã biết ở hệ thống CI. Ghi lại repository, nhánh, commit, ID/lần thử, URL và một khoảng thời gian đủ bao phủ lần chạy đó. Các giá trị này giúp tìm đúng sự kiện và tránh dùng một lần chạy khác có cùng tên để kết luận integration đã hoạt động.
+A good verification starts with a known run in the CI system. Record the repository, branch, commit, ID/attempt, URL, and a time range wide enough to cover that run. These values help find the exact event and avoid using another run with the same name to conclude the integration works.
 
-### 9.1. Tìm ở đúng màn hình và cấp độ
+### 9.1. Look in the Right Screen and Level
 
-CI Visibility Explorer cung cấp các mức Pipeline, Stage, Job, Step và Command. Có thể chọn mức, lọc theo thuộc tính rồi mở thực thi để xem trace. Các đồ thị cũng phụ thuộc mức đang chọn; số job không phải số pipeline. [CI Visibility Explorer](https://docs.datadoghq.com/continuous_integration/explorer/).
+CI Visibility Explorer provides Pipeline, Stage, Job, Step, and Command levels. You can select a level, filter by attributes, and open an execution to view its trace. Graphs also depend on the selected level; the number of jobs is not the number of pipelines. [CI Visibility Explorer](https://docs.datadoghq.com/continuous_integration/explorer/).
 
-Quy trình kiểm tra cho `checkout-ci`:
+Verification workflow for `checkout-ci`:
 
-1. Chọn đúng Datadog organization và khoảng thời gian của lần chạy mẫu.
-2. Vào phần thực thi CI, chọn cấp Pipeline rồi lọc theo provider, repository hoặc tên pipeline có trong dữ liệu.
-3. Đối chiếu ID/lần thử, commit và URL nguồn trước khi đọc kết quả.
-4. Mở chi tiết, xem các job và stage thực tế mà provider hỗ trợ.
-5. So sánh trạng thái, thứ tự thời gian và các khoảng song song với trang CI.
-6. Nếu cần xem tập job độc lập, chuyển sang cấp Job và kiểm tra bộ lọc vẫn đúng phạm vi.
+1. Select the right Datadog organization and time range of the sample run.
+2. Open CI executions, select the Pipeline level, and filter by provider, repository, or pipeline name present in the data.
+3. Cross-check ID/attempt, commit, and source URL before reading results.
+4. Open details and inspect the actual jobs and stages supported by the provider.
+5. Compare statuses, chronological order, and parallel intervals with the CI page.
+6. If inspecting jobs independently, switch to the Job level and confirm filters remain properly scoped.
 
-Dùng facets có sẵn trong giao diện giúp biết tên thuộc tính thực tế thay vì đoán tên field. Datadog không yêu cầu tạo facet cho mọi thuộc tính mới có thể tìm kiếm; facet chủ yếu hỗ trợ thao tác và phân tích thuận tiện hơn. [Pipeline Execution Facets](https://docs.datadoghq.com/continuous_integration/explorer/facets/).
+Using built-in facets in the UI helps identify actual attribute names instead of guessing field names. Datadog does not require creating a facet for every searchable attribute; facets primarily make filtering and analysis more convenient. [Pipeline Execution Facets](https://docs.datadoghq.com/continuous_integration/explorer/facets/).
 
-### 9.2. Phân biệt danh sách pipeline với danh sách thực thi
+### 9.2. Distinguish the Pipeline List from the Execution List
 
-Trang CI Pipeline List hiển thị thống kê tổng hợp trên nhánh mặc định của repository, cùng kết quả lần chạy gần nhất trong phạm vi tương ứng; pipeline không có thông tin Git cũng có thể xuất hiện. Vì vậy, một lần chạy ở nhánh tính năng cần được tìm trong tập thực thi với bộ lọc phù hợp. Không thấy nó trên danh sách tổng hợp chưa đủ để kết luận bị mất dữ liệu. [Tìm kiếm và quản lý pipeline](https://docs.datadoghq.com/continuous_integration/search/).
+The CI Pipeline List page displays aggregate statistics on the repository's default branch along with the latest run result in that scope; pipelines without Git info may also appear. Therefore, a run on a feature branch must be searched in the executions list with appropriate filters. Not seeing it on the summary list is insufficient to conclude data is lost. [Search and Manage Pipelines](https://docs.datadoghq.com/continuous_integration/search/).
 
-Ví dụ người học chạy `feature/coupon`, mở trang tổng quan và chỉ thấy hoạt động của `main`. Hành động cần làm tiếp là kiểm tra Executions với đúng thời gian và nhánh, không lập tức cấp lại khóa hoặc gửi lại toàn bộ dữ liệu.
+For example, a learner runs `feature/coupon`, opens the overview page, and only sees `main` activity. The next action is checking Executions with the right time and branch, not immediately reissuing keys or resending all data.
 
-### 9.3. Chốt bằng đối chiếu thành phần
+### 9.3. Close by Reconciling Components
 
-Một lần chạy mẫu chỉ được coi là đã quan sát đúng khi người kiểm tra có thể giải thích các thành phần cần thiết. Trong ví dụ có stage, `verify` phải chứa các job kiểm tra tương ứng. Với GitHub Actions, không có stage là điều phù hợp với mô hình, trong khi thiếu một job đã thực thi lại cần điều tra.
+A sample run is only considered properly observed when the verifier can explain the expected components. In an example with stages, `verify` must contain the corresponding verification jobs. For GitHub Actions, having no stages fits the model, whereas a missing executed job requires investigation.
 
-Không chỉ kiểm tra tổng số dòng. Hai job bị gộp chung ID vẫn có thể tạo một con số nhìn gần đúng. Bằng chứng tốt hơn gồm URL đúng, danh tính đúng, mỗi biến thể job có thực thi riêng và timestamp khớp với câu chuyện tại CI.
+Do not check only total row counts. Two jobs merged under one ID could still yield an approximately plausible number. Better evidence includes the right URL, correct identities, each job variant having its own execution, and timestamps matching the story in CI.
 
-## 10. Bài thực hành: đối chiếu các kết quả khác nhau
+## 10. Exercise: Reconcile Different Outcomes
 
-Trong repository thực hành do bạn quản lý, chọn một pipeline nhỏ, có công việc kiểm tra và công việc đóng gói. Dùng integration phù hợp hoặc bộ gửi đã được thiết kế theo API; không thực hiện hai cách để tạo cùng một pipeline mà chưa định nghĩa cách nhận diện nguồn.
+In a practice repository you control, pick a small pipeline with a check task and a packaging task. Use the appropriate integration or a sender designed to the API; do not run both ways to create the same pipeline without defining source identification.
 
-Chuẩn bị trước bảng dự kiến. Các tình huống nên thực hiện trong phạm vi thực hành, với thao tác thất bại hoặc hủy có chủ đích và không publish artifact ra môi trường vận hành:
+Prepare an expected table beforehand. Scenarios to run in practice scope, with intentional failure or cancellation and without publishing artifacts to production environments:
 
-| Tình huống | Dữ liệu nguồn cần ghi | Điều cần kiểm tra trong Datadog |
+| Scenario | Source Data to Record | What to Verify in Datadog |
 | --- | --- | --- |
-| Lần chạy thành công | ID, thời gian và URL | Pipeline cùng các job dự kiến, kết quả và thời gian khớp |
-| Một kiểm tra thất bại | Job lỗi và kết luận pipeline | Giữ đúng lỗi ở cấp job, thấy kết luận cha theo chính sách CI |
-| Một job bị bỏ qua theo điều kiện | Điều kiện nhánh hoặc phụ thuộc | Phân biệt bỏ qua với thực thi thành công; kiểm tra cách provider biểu diễn |
-| Hủy một lần chạy | Ai hoặc cơ chế nào hủy, mốc hủy | Không biến phần chưa chạy thành lỗi test |
-| Chạy lại phần lỗi | Lần thử gốc và lần thử mới | Không trộn thời gian, ID hoặc kết quả giữa hai lần thử |
-| Hai biến thể matrix | Cấu hình và ID từng job | Tìm được biến thể cụ thể khi một biến thể có lỗi |
+| Successful run | ID, timestamps, and URL | Pipeline and expected jobs, matching results and times |
+| One check fails | Failing job and pipeline conclusion | Preserve error at job level, see parent conclusion per CI policy |
+| One job conditionally skipped | Branch or dependency condition | Distinguish skipped from successful execution; check provider representation |
+| Cancel a run | Who or what canceled it, cancel timestamp | Do not turn unexecuted parts into test errors |
+| Rerun failed portion | Original attempt and new attempt | Do not mix timestamps, IDs, or results between the two attempts |
+| Two matrix variants | Configuration and ID of each job | Locate the specific variant when one variant fails |
 
-Với mỗi tình huống, lưu một bản đối chiếu ngắn trong ghi chép thực hành của bạn:
+For each scenario, save a short reconciliation record in your practice notes:
 
 ```text
-Nguồn CI:          URL, ID và lần thử
-Ngữ cảnh mã:       repository, nhánh/tag, commit
-Thành phần dự kiến: những job chạy, những job bỏ qua
-Kết quả nguồn:     kết luận pipeline và job cần điều tra
-Quan sát Datadog:  thực thi tìm thấy, quan hệ, thời gian, kết quả
-Chênh lệch:        không có / mô tả điều chưa giải thích được
+CI source:           URL, ID, and attempt
+Code context:        repository, branch/tag, commit
+Expected components: which jobs ran, which jobs skipped
+Source outcome:      pipeline conclusion and jobs to investigate
+Datadog observation: execution found, relationships, timing, outcome
+Discrepancy:         none / description of unexplained differences
 ```
 
-Không cần số liệu lớn để xác nhận mô hình ban đầu. Một tập nhỏ có kết quả đã biết giúp phát hiện sai quan hệ hoặc sai trạng thái rõ hơn hàng nghìn bản ghi chỉ được kiểm tra bằng biểu đồ tổng. Khi các trường hợp cơ bản đã khớp, mới mở rộng sang nhiều repository và biến thể.
+Large data volume is not needed to validate the initial model. A small set with known outcomes reveals broken relationships or wrong statuses more clearly than thousands of records checked only via aggregate charts. Once basic cases match, expand to more repositories and variants.
 
-Kết quả thực hành cần cho phép một người khác mở đúng lần chạy từ bản ghi Datadog, tìm đúng job và giải thích được vì sao pipeline có kết quả đó. Một ảnh chụp biểu đồ có dữ liệu nhưng thiếu ID nguồn chưa đủ để làm việc này.
+Exercise results should allow someone else to open the exact run from the Datadog record, locate the right job, and explain why the pipeline got that outcome. A chart screenshot with data but lacking source IDs is insufficient for this.
 
-## 11. Xử lý chênh lệch theo lớp
+## 11. Troubleshoot Discrepancies by Layer
 
-Khi dữ liệu chưa khớp, khoanh vùng từ phạm vi tìm kiếm đến nguồn và bộ ánh xạ. Tránh thay đồng thời quyền truy cập, tên pipeline, ID và timestamp vì sẽ khó biết thay đổi nào giải quyết vấn đề.
+When data does not match, narrow down from search scope to source and mapper. Avoid changing access permissions, pipeline names, IDs, and timestamps simultaneously, because it becomes hard to tell which change fixed the issue.
 
-| Hiện tượng | Bước kiểm tra đầu tiên | Hướng điều tra tiếp |
+| Symptom | First Check | Next Investigation Step |
 | --- | --- | --- |
-| Không thấy lần chạy | Organization, thời gian, nhánh và cấp tìm kiếm | Integration đã bật cho đúng repository; nguồn có phát sinh thực thi hay chưa |
-| Có pipeline nhưng thiếu job | Job có thực sự chạy không, provider hỗ trợ mức nào | Quan hệ ID, tên pipeline cha/con và sự kiện thành phần |
-| Hai lần thử có vẻ là một | Danh tính từng lần thử trong nguồn | Bộ ánh xạ có dùng lại ID cho các thực thi khác nhau không |
-| Thời gian dài bất thường | So sánh các mốc ở CI | Có cộng hàng đợi vào thời gian chạy, nhầm đơn vị hoặc ghép hai lần thử không |
-| Pipeline xanh nhưng có job đỏ | Chính sách cho phép lỗi và kết luận tại CI | Dữ liệu có giữ đúng từng cấp hay bị bộ gửi tự tổng hợp lại |
-| Datadog còn Running sau khi CI xong | Kết luận nguồn và sự kiện cuối | Lỗi gửi, thiếu sự kiện hoặc ID cuối không khớp ID tiến trình |
-| Thấy hai pipeline cho cùng lần thử | URL, ID và nguồn thu thập | Có hai đường tạo dữ liệu hoặc ánh xạ danh tính khác nhau không |
-| Không có log của job | Nguồn log và cấu hình thu thập riêng | Kiểm tra liên kết log với đúng thực thi sau khi xác nhận log đã nhận |
+| Run not visible | Organization, time range, branch, and search level | Is the integration enabled for the right repository; did the source actually create an execution? |
+| Pipeline exists but jobs are missing | Did the job actually run; what levels does the provider support? | ID relationships, parent/child pipeline names, and component events |
+| Two attempts look like one | Attempt identities in the source | Is the mapper reusing IDs across different executions? |
+| Unusually long duration | Compare milestones in CI | Is queue time added to execution time, units mismatched, or two attempts merged? |
+| Green pipeline with a red job | Error tolerance policy and CI conclusion | Is data kept accurately per level or re-aggregated by the sender? |
+| Datadog still shows Running after CI finishes | Source conclusion and final event | Send failure, missing event, or terminal ID mismatching progress ID |
+| Two pipelines shown for the same attempt | URL, ID, and collection source | Are two paths creating data or mapping identities differently? |
+| No job logs | Log source and separate collection config | Check log-to-execution linking after confirming logs were received |
 
-Một chi tiết được Datadog nêu trong hướng dẫn xử lý sự cố là tên pipeline không đồng nhất giữa cha và thành phần có thể khiến stage/job không xuất hiện ở bảng tổng hợp. Một provider không hỗ trợ pipeline đang chạy cũng có thể đưa dữ liệu thành phần đến trước khi thực thi cha hoàn tất. [Xử lý thiếu pipeline, stage và job](https://docs.datadoghq.com/cicd/troubleshooting/pipelines/).
+One detail Datadog highlights in troubleshooting docs is that inconsistent pipeline names between parent and components can prevent stages/jobs from appearing in the summary table. A provider that does not support running pipelines may also deliver component data before the parent execution finishes. [Troubleshooting Missing Pipelines, Stages, and Jobs](https://docs.datadoghq.com/cicd/troubleshooting/pipelines/).
 
-Sau khi tìm được nguyên nhân, dùng một lần chạy có kết quả biết trước để xác nhận phần sửa ánh xạ hoặc cấu hình. Nếu vẫn có chênh lệch chưa giải thích được, ghi rõ trường hợp đó trong phạm vi thu thập thay vì dùng dashboard để che đi phần thiếu.
+After finding the root cause, use a run with a known outcome to confirm the mapping or configuration fix. If an unexplained discrepancy remains, document that case in the collection scope rather than using dashboards to hide the gap.
 
-## 12. Tiêu chí hoàn tất việc thiết lập thu thập
+## 12. Completion Criteria for Collection Setup
 
-Một đường thu thập có thể được bàn giao khi nhóm đã xác nhận các điểm sau trong phạm vi provider và pipeline đã chọn:
+A collection path can be handed over once the team has verified the following within the chosen provider and pipeline scope:
 
-- Tên pipeline ổn định; mỗi lần thực thi và lần thử có danh tính phân biệt được.
-- Repository, nhánh hoặc tag Git, commit và URL nguồn đủ để đối chiếu.
-- Quan hệ pipeline với stage, job, step đúng với cấu trúc thực tế và mức hỗ trợ của integration.
-- Trạng thái thành công, thất bại, bị hủy và bỏ qua được hiểu theo nguồn; trường hợp thiếu dữ liệu không bị tự chuyển thành kết quả.
-- Mốc chạy, thời gian chờ và các công việc song song có thể giải thích được.
-- Retry giữ được lịch sử và không sao chép công việc cũ thành công việc mới.
-- Có người sở hữu cấu hình và có cách phát hiện sự cố trên đường thu thập.
+- Pipeline names are stable; each execution and attempt has a distinguishable identity.
+- Repository, Git branch or tag, commit, and source URL are sufficient for reconciliation.
+- Pipeline relationships to stages, jobs, and steps match actual structure and integration support level.
+- Success, failure, canceled, and skipped statuses are interpreted per the source; missing data is not auto-converted into outcomes.
+- Run timestamps, wait times, and parallel tasks are explainable.
+- Retries preserve history and do not duplicate old tasks as new work.
+- An owner is assigned to the configuration and a way exists to detect collection path failures.
 
-Từ dữ liệu này, nhóm có thể tiếp tục xây dashboard về độ trễ CI, điều tra job không ổn định hoặc liên kết sang log và tài nguyên runner. Giá trị của các bước sau phụ thuộc vào việc lần chạy ban đầu đã được ghi đúng danh tính, thời gian và kết luận của chính nó.
+From this data, teams can build CI latency dashboards, investigate unstable jobs, or link to logs and runner resources. The value of subsequent steps depends on initial runs having been recorded with their own accurate identities, timestamps, and conclusions.

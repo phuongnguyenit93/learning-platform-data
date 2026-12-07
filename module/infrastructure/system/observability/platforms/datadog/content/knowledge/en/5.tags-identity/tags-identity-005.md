@@ -1,38 +1,38 @@
-# Host name, host alias và tránh nhận diện trùng máy chủ
+# Host Name, Host Alias, and Avoiding Duplicate Host Identification
 
-Trong Datadog, một máy có thể được quan sát từ Agent, tích hợp cloud và những nguồn khác. Nếu các nguồn không cùng nhận diện được máy, một tài nguyên có thể xuất hiện dưới nhiều danh tính. Ngược lại, nếu nhiều máy dùng chung một danh tính cố định, dữ liệu có nguy cơ bị gắn vào cùng một phạm vi và làm việc điều tra sai lệch.
+In Datadog, a machine can be observed by the Agent, cloud integrations, and other sources. If the sources do not identify the machine consistently, a single resource can appear under multiple identities. Conversely, if multiple machines share a fixed identity, data risks being merged into the same scope and skewing investigations.
 
-Bài học này phân biệt hostname, host alias và các tên liên quan, sau đó xây dựng quy trình xác minh để tránh cả hai loại lỗi: **một máy bị tách thành nhiều danh tính** và **nhiều máy bị nhận diện như một máy**.
+This lesson distinguishes hostname, host alias, and related names, then builds a verification workflow to avoid both failure modes: **one machine split into multiple identities** and **multiple machines identified as one machine**.
 
-## 1. Phân biệt các loại tên
+## 1. Distinguishing name types
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 |---|---|---|
-| Tên máy của hệ điều hành | Tên được cấu hình hoặc phát hiện trong hệ điều hành | node-01 |
-| FQDN | Tên đầy đủ theo không gian DNS | node-01.prod.example.internal |
-| Danh tính tài nguyên cloud | Định danh do nhà cung cấp cấp cho instance | ID của một instance |
-| Hostname Agent sử dụng | Tên mà Agent báo để nhận diện host | Giá trị từ lệnh Agent hostname |
-| Host alias trong Datadog | Tên bổ sung mô tả cùng host | Một định danh khác của cùng instance |
-| Service | Danh tính ứng dụng chạy trên tài nguyên | learning-api |
+| Operating system hostname | Name configured or detected in the OS | node-01 |
+| FQDN | Fully qualified name in DNS space | node-01.prod.example.internal |
+| Cloud resource identity | Provider-assigned identifier for the instance | An instance's ID |
+| Hostname used by the Agent | Name the Agent reports to identify the host | Value from the Agent hostname command |
+| Host alias in Datadog | Additional name describing the same host | Another identifier for the same instance |
+| Service | Identity of an application running on the resource | learning-api |
 
-Không cần tất cả các chuỗi trên giống nhau. Điều quan trọng là chúng phải mô tả đúng quan hệ giữa tài nguyên, và các nguồn cần có ngữ cảnh phù hợp để liên hệ với cùng host.
+All the strings above do not need to be identical. What matters is that they accurately describe the relationship among resources, and that sources have appropriate context to associate with the same host.
 
-Một service chạy trên nhiều máy không thể dùng tên service làm định danh duy nhất cho từng máy.
+A service running across multiple machines cannot use the service name as the unique identifier for each machine.
 
-## 2. Agent chọn hostname như thế nào?
+## 2. How does the Agent choose a hostname?
 
-Agent có thể nhận nhiều tên từ cấu hình, hệ điều hành và môi trường cloud, rồi chọn một tên chính để báo với Datadog. Các tên khác có thể được dùng như ứng viên alias. Có thể đọc những thông tin này từ status của Agent. [How Datadog Determines the Agent Hostname](https://docs.datadoghq.com/agent/faq/how-datadog-agent-determines-the-hostname/)
+The Agent can receive multiple names from configuration, the operating system, and the cloud environment, then pick one primary name to report to Datadog. Other names can serve as alias candidates. You can inspect this information from the Agent's status. [How Datadog Determines the Agent Hostname](https://docs.datadoghq.com/agent/faq/how-datadog-agent-determines-the-hostname/)
 
-Không nên ghi nhớ một thứ tự phát hiện cứng cho mọi nền tảng và phiên bản. Khi xử lý một host cụ thể, hãy xác nhận kết quả thực tế.
+Do not memorize a rigid detection order for all platforms and versions. When handling a specific host, verify the actual result.
 
-Trên Linux:
+On Linux:
 
 ```bash
 sudo datadog-agent hostname
 sudo datadog-agent status
 ```
 
-Trên Windows với vị trí cài mặc định:
+On Windows with the default installation path:
 
 ```powershell
 $agentBinary = Join-Path $env:ProgramFiles 'Datadog\Datadog Agent\bin\agent.exe'
@@ -40,37 +40,37 @@ $agentBinary = Join-Path $env:ProgramFiles 'Datadog\Datadog Agent\bin\agent.exe'
 & $agentBinary status
 ```
 
-CLI hỗ trợ xem hostname và trạng thái; dùng cách gọi phù hợp nền tảng và đường dẫn thực tế. [Agent Commands](https://docs.datadoghq.com/agent/configuration/agent-commands/)
+The CLI supports viewing the hostname and status; use the invocation matching your platform and actual path. [Agent Commands](https://docs.datadoghq.com/agent/configuration/agent-commands/)
 
-### 2.1. Tên nhìn thấy trong cloud chưa chắc là hostname cuối cùng
+### 2.1. A name visible in the cloud is not necessarily the final hostname
 
-Một instance có thể có tên thân thiện do người dùng đặt, tên DNS và một ID tài nguyên. Agent cùng tích hợp cloud có thể bắt đầu từ các định danh khác nhau.
+An instance may have a user-assigned friendly name, a DNS name, and a resource ID. The Agent and cloud integrations may start from different identifiers.
 
-Vì vậy, tìm theo một tên người vận hành quen dùng mà không thấy kết quả chưa đủ để kết luận host chưa gửi dữ liệu.
+Therefore, searching by a name an operator is accustomed to and seeing no results is not enough to conclude the host has not sent data.
 
-### 2.2. Nhận diện từ Agent đang chạy
+### 2.2. Inspecting from the running Agent
 
-Chạy lệnh trên đúng host hoặc đúng container Agent cần điều tra. Một terminal trong container ứng dụng không tự cung cấp kết quả nhận diện của Agent ở node.
+Run commands on the exact host or Agent container being investigated. A terminal inside an application container does not automatically return the node Agent's identification result.
 
-Ghi lại thời điểm, phiên bản, hostname được báo và những định danh tài nguyên liên quan. Đây là cơ sở cho các bước đối chiếu sau.
+Record the timestamp, version, reported hostname, and related resource identifiers. This forms the basis for subsequent cross-checks.
 
-## 3. Host alias có ý nghĩa gì?
+## 3. What does a host alias mean?
 
-Một host có thể có nhiều tên nhưng vẫn là cùng một tài nguyên.
+One host can have multiple names yet still be the same resource.
 
 ```mermaid
 flowchart LR
-    A[Tên DNS của máy] --> H[Một host thực tế]
-    B[ID tài nguyên cloud] --> H
-    C[Tên quản lý nội bộ] --> H
-    H --> D[Danh tính host được nhận diện trong Datadog]
+    A[Machine DNS name] --> H[One physical/actual host]
+    B[Cloud resource ID] --> H
+    C[Internal management name] --> H
+    H --> D[Recognized host identity in Datadog]
 ```
 
-Host alias hỗ trợ mô tả những định danh bổ sung của cùng host. Nó không phải cách gom mọi máy thuộc cùng nhóm thành một máy.
+Host aliases help describe additional identifiers of the same host. They are not a way to lump all machines in the same group into one host.
 
-Trong cấu hình Agent có tùy chọn host_aliases để khai báo thêm alias bên cạnh những alias được thu tự động. [Agent Configuration Example](https://github.com/DataDog/datadog-agent/blob/main/pkg/config/example/datadog-agent_linux.yaml.example)
+Agent configuration includes the host_aliases option to declare additional aliases alongside those collected automatically. [Agent Configuration Example](https://github.com/DataDog/datadog-agent/blob/main/pkg/config/example/datadog-agent_linux.yaml.example)
 
-Ví dụ dành cho đúng một host đã được xác minh:
+Example for a single verified host:
 
 ```yaml
 hostname: node-01.prod.example.internal
@@ -78,304 +78,304 @@ host_aliases:
   - asset-learning-001
 ```
 
-Đây chỉ là phần cấu hình danh tính. Không dùng nguyên mẫu này cho nhiều máy.
+This is only the identity configuration snippet. Do not reuse this verbatim template across multiple machines.
 
-### 3.1. Alias phải nói về cùng một tài nguyên
+### 3.1. Aliases must refer to the same resource
 
-Trước khi thêm alias, cần có bằng chứng nó thuộc cùng host:
+Before adding an alias, you need evidence that it belongs to the same host:
 
-- Cùng instance ID hoặc mã tài sản được quản lý.
-- Cùng host được xác nhận từ nền tảng.
-- Cùng quan hệ tên được kiểm chứng.
-- Có nguồn cấu hình và người chịu trách nhiệm.
+- Same instance ID or managed asset ID.
+- Same host confirmed from the platform.
+- Verified naming relationship.
+- Defined configuration source and owner.
 
-Một IP trùng ở hai thời điểm hoặc một tên ngắn phổ biến chưa chắc là bằng chứng đủ. IP có thể được cấp lại, còn tên ngắn có thể lặp ở các miền khác nhau.
+A matching IP at two different times or a common short name is not necessarily sufficient proof. IPs can be reassigned, and short names can repeat across different domains.
 
-### 3.2. Alias không phải tag phân nhóm
+### 3.2. Aliases are not grouping tags
 
-Nếu có ba host cùng chạy learning-api, dùng service hoặc những tag phù hợp để nhóm. Không thêm learning-api làm một alias chung cho cả ba chỉ để dễ tìm.
+If three hosts all run learning-api, use service or appropriate tags to group them. Do not add learning-api as a shared alias on all three just to make them easy to find.
 
-| Nhu cầu | Cơ chế phù hợp về ý nghĩa |
+| Need | Semantically appropriate mechanism |
 |---|---|
-| Liên hệ nhiều tên của cùng máy | Host alias theo cấu hình và nguồn được hỗ trợ |
-| Xem nhiều máy cùng nhóm | Tag team hoặc thuộc tính sở hữu |
-| Xem nhiều máy cùng môi trường | Tag env |
-| Xem nhiều replica cùng ứng dụng | Service và ngữ cảnh workload |
-| Phân biệt từng tài nguyên | Danh tính host hoặc instance duy nhất |
+| Link multiple names of the same machine | Host alias via supported configuration and source |
+| View multiple machines of the same team | team tag or ownership attribute |
+| View multiple machines in the same environment | env tag |
+| View multiple replicas of the same application | Service and workload context |
+| Distinguish individual resources | Unique host or instance identity |
 
-## 4. Hai loại lỗi nhận diện cần tách biệt
+## 4. Two identification errors to keep separate
 
-### 4.1. Một máy, nhiều danh tính
+### 4.1. One machine, multiple identities
 
 ```text
-Một instance thực tế
-  -> Agent báo node-01
-  -> Tích hợp cloud báo instance-id-A
-  -> Giao diện có thể xuất hiện hai đối tượng chưa được liên hệ đúng
+One physical/actual instance
+  -> Agent reports node-01
+  -> Cloud integration reports instance-id-A
+  -> UI may show two objects not yet properly linked
 ```
 
-Hậu quả có thể là metrics bị tách, metadata khó đối chiếu và người vận hành tưởng có thêm tài nguyên.
+Consequences can include split metrics, hard-to-correlate metadata, and operators thinking extra resources exist.
 
-### 4.2. Nhiều máy, một danh tính
+### 4.2. Multiple machines, one identity
 
 ```text
-Máy thứ nhất -> hostname cố định learning-host
-Máy thứ hai  -> hostname cố định learning-host
-Máy thứ ba  -> hostname cố định learning-host
+First machine  -> fixed hostname learning-host
+Second machine -> fixed hostname learning-host
+Third machine  -> fixed hostname learning-host
 ```
 
-Đây thường là một lỗi trong template hoặc image. Dữ liệu từ những nguồn khác nhau có thể không còn phân biệt đúng theo host như dự định.
+This is typically an error in a template or image. Data from different sources can no longer be accurately distinguished by host as intended.
 
-Hậu quả có thể nghiêm trọng hơn việc nhìn thấy hai dòng: một biểu đồ hoặc monitor gắn với tên chung không còn đại diện rõ cho một máy cụ thể.
+The consequences can be worse than seeing two rows: a chart or monitor tied to the shared name no longer clearly represents a specific machine.
 
-### 4.3. Cách sửa khác nhau
+### 4.3. Different fixes
 
-| Loại lỗi | Mục tiêu sửa |
+| Error type | Remediation goal |
 |---|---|
-| Một tài nguyên bị tách | Khôi phục bằng chứng định danh chung và đường thu metadata |
-| Nhiều tài nguyên bị gộp | Loại cấu hình danh tính trùng, tạo nhận diện đúng cho từng tài nguyên |
-| Host cũ và mới cùng hiện sau thay đổi | Phân biệt lịch sử với nguồn đang phát dữ liệu mới |
-| Hai nguồn độc lập thực sự | Giữ tách biệt, không thêm alias chỉ vì tên gần giống |
+| One resource split apart | Restore shared identity evidence and metadata collection path |
+| Multiple resources merged | Remove duplicate identity config, establish proper per-resource identification |
+| Old and new host appear together after change | Distinguish history from the source emitting new data |
+| Two genuinely independent sources | Keep separate, do not add aliases merely for similar names |
 
-Không dùng cùng một thao tác “thêm alias” cho mọi trường hợp.
+Do not apply the same "add alias" action to every case.
 
-## 5. Nguyên nhân phổ biến
+## 5. Common causes
 
-### 5.1. Ghi hostname cố định trong image dùng chung
+### 5.1. Baking a fixed hostname into a shared image
 
-Một image hoặc template có thể chứa:
+An image or template might contain:
 
 ```yaml
 hostname: learning-node
 ```
 
-Nếu mọi máy clone giữ nguyên giá trị, chúng sẽ cùng báo một tên ngoài dự định.
+If every cloned machine keeps that value, they will all unintentionally report the same name.
 
-Thông tin định danh riêng cần được lấy từ tài nguyên thực tế hoặc được tạo theo quy tắc duy nhất ở lúc triển khai. Cấu hình chung nên chứa quy ước, không chứa một danh tính cố định áp dụng cho cả fleet.
+Unique identity information must be derived from the actual resource or generated by a unique rule at deployment time. Shared configuration should hold conventions, not a fixed identity applied to the whole fleet.
 
-### 5.2. Đổi giữa tên ngắn và FQDN
+### 5.2. Switching between short name and FQDN
 
-node-01 và node-01.prod.example.internal có thể chỉ cùng một máy, nhưng tên ngắn node-01 cũng có thể tồn tại ở nhiều miền.
+node-01 and node-01.prod.example.internal may refer to the same machine, yet the short name node-01 could also exist in multiple domains.
 
-Trước khi chuẩn hóa, xác định phạm vi duy nhất và quan hệ tên. Không cắt hậu tố trên mọi máy chỉ để tên biểu đồ ngắn hơn.
+Before normalizing, determine uniqueness scope and naming relationships. Do not strip suffixes across all machines just to make chart names shorter.
 
-### 5.3. Agent không tiếp cận được metadata cloud
+### 5.3. Agent cannot reach cloud metadata
 
-Trong Kubernetes trên AWS, Agent có thể báo một hostname trong khi tích hợp AWS nhận diện instance bằng ID. Agent thu instance ID từ metadata và báo alias để Datadog liên hệ các nguồn; khi không truy cập được metadata, có thể xuất hiện duplicate hosts. [Duplicate Hosts with Kubernetes on AWS](https://docs.datadoghq.com/containers/troubleshooting/duplicate_hosts/)
+In Kubernetes on AWS, the Agent may report one hostname while the AWS integration identifies the instance by ID. The Agent fetches the instance ID from metadata and reports aliases so Datadog correlates the sources; when metadata is unreachable, duplicate hosts can appear. [Duplicate Hosts with Kubernetes on AWS](https://docs.datadoghq.com/containers/troubleshooting/duplicate_hosts/)
 
-Cách điều tra cần tập trung vào tuyến lấy metadata, cấu hình triển khai và quyền hoặc kết nối thực sự cần thiết. Không đơn giản đổi cả fleet sang một tên chung.
+Investigation should focus on the metadata retrieval path, deployment configuration, and actually needed permissions or connectivity. Do not simply rename the entire fleet to a shared name.
 
-### 5.4. Agent trong container nhận tên của container
+### 5.4. Containerized Agent picks up container name
 
-Tên container hoặc pod thường có vòng đời khác host. Nếu Agent cần mô tả node nhưng chỉ thấy tên runtime của chính container, danh tính có thể không đúng mục tiêu.
+Container or pod names typically have a different lifecycle from the host. If the Agent needs to describe the node yet only sees its own container runtime name, the identity may miss the target.
 
-Tài liệu xử lý hostname container hướng dẫn kiểm tra Kubelet, metadata cloud và runtime API theo môi trường; trong một số trường hợp có thể cấu hình theo node name. [Hostname Detection in Containers](https://docs.datadoghq.com/agent/troubleshooting/hostname_containers/)
+Container hostname troubleshooting documentation guides inspecting Kubelet, cloud metadata, and runtime APIs by environment; in some cases it can be configured via node name. [Hostname Detection in Containers](https://docs.datadoghq.com/agent/troubleshooting/hostname_containers/)
 
-Không bật mọi quyền hoặc tắt mọi kiểm tra mạng chỉ để bỏ một lỗi nhận diện. Chọn cơ chế phù hợp với mô hình triển khai.
+Do not enable every privilege or disable all network checks just to bypass an identification error. Choose a mechanism appropriate for the deployment model.
 
-### 5.5. Thay hostname mà không cập nhật tài nguyên vận hành
+### 5.5. Changing hostname without updating operational resources
 
-Dashboard hoặc monitor lọc host cũ có thể không thấy dữ liệu mới. Trong khi đó, lịch sử với tên cũ vẫn có thể còn được xem theo phạm vi dữ liệu.
+Dashboards or monitors filtering the old host may not see new data. Meanwhile, history under the old name may still remain visible within the data retention scope.
 
-Cần quản lý thay đổi danh tính như một thay đổi ảnh hưởng truy vấn, không coi nó chỉ là chỉnh một nhãn hiển thị.
+Manage identity changes as changes that affect queries, rather than treating them as merely editing a display label.
 
-## 6. Phân biệt các tùy chọn dễ nhầm
+## 6. Distinguishing easily confused options
 
-| Tên hoặc cơ chế | Ý nghĩa cần phân biệt |
+| Name or mechanism | Meaning to distinguish |
 |---|---|
-| hostname trong cấu hình Agent | Đặt danh tính hostname của Agent theo cấu hình |
-| DD_HOSTNAME | Dạng biến môi trường của thiết lập tương ứng ở Agent |
-| host_aliases | Danh sách định danh bổ sung của cùng host |
-| DD_AGENT_HOST trong cấu hình tracer | Địa chỉ để tracer kết nối đến Agent |
-| DNS alias hoặc CNAME | Cơ chế phân giải tên mạng |
-| hostAliases trong Pod Kubernetes | Khai báo tên vào cơ chế hosts của Pod, không phải tùy chọn host_aliases của Datadog |
+| hostname in Agent configuration | Sets the Agent's hostname identity by configuration |
+| DD_HOSTNAME | Environment variable form of the corresponding Agent setting |
+| host_aliases | List of additional identifiers for the same host |
+| DD_AGENT_HOST in tracer configuration | Address for the tracer to connect to the Agent |
+| DNS alias or CNAME | Network name resolution mechanism |
+| hostAliases in Kubernetes Pod | Declares host entries for the Pod's hosts mechanism, not Datadog's host_aliases option |
 
-Biến môi trường của Agent có thể ánh xạ từ tên cấu hình, như hostname thành DD_HOSTNAME. Với dịch vụ systemd, biến export trong một shell không mặc định đến tiến trình dịch vụ. [Agent Environment Variables](https://docs.datadoghq.com/agent/guide/environment-variables/)
+Agent environment variables can map from configuration names, such as hostname to DD_HOSTNAME. For systemd services, variables exported in a shell do not reach the service process by default. [Agent Environment Variables](https://docs.datadoghq.com/agent/guide/environment-variables/)
 
-Do đó, đặt DD_AGENT_HOST không phải cách đổi hostname của máy được quan sát. Nó chủ yếu thay nơi ứng dụng gửi traces theo cấu hình tracer tương ứng.
+Therefore, setting DD_AGENT_HOST is not a way to change the observed machine's hostname. It primarily changes where the application sends traces per the corresponding tracer configuration.
 
-## 7. Quy trình chẩn đoán duplicate hosts
+## 7. Workflow for diagnosing duplicate hosts
 
-### Bước 1: Xác định hai mục có thực sự cùng tài nguyên không
+### Step 1: Determine whether two entries are truly the same resource
 
-Lập bảng đối chiếu:
+Build a comparison table:
 
-| Dấu hiệu | Mục A | Mục B |
+| Indicator | Entry A | Entry B |
 |---|---|---|
-| Tên đang hiển thị | Cần ghi | Cần ghi |
-| Nguồn dữ liệu | Agent, cloud hoặc nguồn khác | Cần ghi |
-| Instance hoặc asset ID | Cần ghi | Cần ghi |
-| Hệ điều hành | Cần ghi | Cần ghi |
-| Địa chỉ và vùng | Cần ghi | Cần ghi |
-| Thời điểm có dữ liệu mới | Cần ghi | Cần ghi |
-| Hostname từ Agent | Cần ghi | Cần ghi |
-| Alias được báo | Cần ghi | Cần ghi |
+| Displayed name | Record | Record |
+| Data source | Agent, cloud, or other source | Record |
+| Instance or asset ID | Record | Record |
+| Operating system | Record | Record |
+| Address and region | Record | Record |
+| Timestamp of recent data | Record | Record |
+| Hostname from Agent | Record | Record |
+| Reported aliases | Record | Record |
 
-Không dùng tên tương tự làm bằng chứng duy nhất. Hai máy có thể được đặt tên theo cùng một mẫu.
+Do not use similar names as sole evidence. Two machines can be named according to the same pattern.
 
-### Bước 2: Đọc cấu hình đang có hiệu lực
+### Step 2: Read the effective configuration
 
-Xem nguồn quản lý cấu hình và những giá trị liên quan:
+Check the configuration management source and relevant values:
 
-- Có hostname cố định không?
-- Có biến môi trường ghi đè không?
-- Có alias thủ công không?
-- Template có phát cùng một giá trị cho nhiều máy không?
-- Agent có nhìn thấy metadata cần thiết không?
+- Is there a hardcoded hostname?
+- Is an environment variable overriding it?
+- Are there manual aliases?
+- Does a template emit the same value to multiple machines?
+- Can the Agent see the required metadata?
 
-Không chỉ đọc một tệp trên đĩa rồi bỏ qua biến của tiến trình hoặc cấu hình triển khai.
+Do not inspect only a file on disk while ignoring process variables or deployment configuration.
 
-### Bước 3: Phân biệt dữ liệu cũ và dữ liệu mới
+### Step 3: Distinguish old data from new data
 
-Hai mục cùng có trong giao diện có thể phản ánh một giai đoạn chuyển tiếp. Kiểm tra mục nào còn phát telemetry mới và thời điểm bắt đầu khác biệt.
+Two entries appearing together in the UI may reflect a transition period. Check which entry is still emitting fresh telemetry and when the divergence started.
 
-Tài liệu AWS ghi nhận có trường hợp host hiển thị trùng tạm thời sau khi cài Agent với hostname cấu hình thủ công. Không nên coi mọi hiện tượng trùng tạm thời là cùng một lỗi kéo dài. [AWS Integration Troubleshooting](https://docs.datadoghq.com/integrations/guide/aws-integration-troubleshooting/)
+AWS documentation notes cases where hosts temporarily appear duplicated after installing the Agent with a manually configured hostname. Not every temporary duplication should be treated as the same persistent fault. [AWS Integration Troubleshooting](https://docs.datadoghq.com/integrations/guide/aws-integration-troubleshooting/)
 
-### Bước 4: Chọn nguyên nhân có bằng chứng
+### Step 4: Select the cause backed by evidence
 
-Ví dụ:
+For example:
 
-- Cùng instance ID nhưng thiếu liên kết giữa Agent và cloud: xem metadata và alias.
-- Hai instance ID khác nhau dùng cùng hostname: xem template trùng.
-- Host cũ ngừng gửi đúng lúc đổi tên: xem kế hoạch đổi danh tính.
-- Metadata cho thấy hai tài nguyên độc lập: không gộp.
+- Same instance ID but missing link between Agent and cloud: check metadata and aliases.
+- Two different instance IDs using the same hostname: check duplicate template.
+- Old host stopped sending right at rename time: check identity change plan.
+- Metadata shows two independent resources: do not merge.
 
-### Bước 5: Sửa tại nguồn quản lý
+### Step 5: Fix at the authoritative management source
 
-Áp dụng thay đổi ở template, công cụ cấu hình hoặc cấu hình triển khai thực sự được dùng. Một bản sửa thủ công có thể bị ghi đè ở lần triển khai sau.
+Apply changes in the template, configuration tool, or actual deployment configuration in use. A manual fix may be overwritten on the next deployment.
 
-Nếu cần restart, ghi thời điểm và xác nhận hostname sau khi Agent trở lại hoạt động.
+If a restart is required, record the timestamp and verify the hostname after the Agent comes back up.
 
-### Bước 6: Kiểm chứng ở Datadog
+### Step 6: Verify in Datadog
 
-Xác nhận:
+Confirm:
 
-1. Hostname mới từ Agent đúng thiết kế.
-2. Các alias chỉ mô tả cùng tài nguyên.
-3. Mỗi tài nguyên có dữ liệu mới ở phạm vi đúng.
-4. Không còn nguồn khác tiếp tục dùng danh tính sai.
-5. Dashboard và monitor quan trọng còn truy vấn đúng.
-6. Lịch sử và giai đoạn chuyển tiếp được giải thích rõ.
+1. The new hostname from the Agent matches design.
+2. Aliases describe only the same resource.
+3. Each resource has fresh data in the right scope.
+4. No other source continues using the wrong identity.
+5. Critical dashboards and monitors still query properly.
+6. History and the transition window are clearly explained.
 
-Không xóa hoặc gộp thông tin chỉ để giảm số mục nhìn thấy trước khi hiểu quan hệ tài nguyên.
+Do not delete or merge entries just to shrink the visible count before understanding resource relationships.
 
-## 8. Truy vấn để kiểm tra phạm vi
+## 8. Querying to verify scope
 
-Với một hostname đã xác minh:
+With a verified hostname:
 
 ```text
 avg:system.cpu.user{host:node-01.prod.example.internal}
 ```
 
-Để xem nhiều host theo cùng môi trường mà vẫn tách nguồn:
+To view multiple hosts in the same environment while keeping sources separate:
 
 ```text
 avg:system.cpu.user{env:staging} by {host}
 ```
 
-Dùng metric phù hợp với nền tảng và kiểm tra điểm dữ liệu mới. Chọn bộ lọc host dựa trên danh tính thực tế trên dữ liệu, không mặc định mọi alias đều dùng được giống hệt hostname trong mọi giao diện.
+Use a metric appropriate for the platform and inspect recent data points. Choose host filters based on the actual identity on the data; do not assume every alias works identically to the hostname across every view.
 
-Nếu hai mục có cùng giá trị CPU, đó chưa phải bằng chứng chúng là cùng máy. Hai máy có thể cùng nhàn rỗi, và biểu đồ có thể đã tổng hợp theo khoảng.
+If two entries show the same CPU value, that is not proof they are the same machine. Two machines can both be idle, and graphs may have aggregated over an interval.
 
-Bằng chứng nhận diện cần đến từ quan hệ tài nguyên cùng thông tin nguồn, không chỉ hình dạng biểu đồ.
+Identification evidence must come from resource relationships and source details, not just chart shapes.
 
-## 9. Thiết kế tránh trùng ngay từ đầu
+## 9. Designing to prevent duplicates from the start
 
-### 9.1. Một quy tắc cho mỗi mô hình tài nguyên
+### 9.1. One rule per resource model
 
-- Với máy quản lý thủ công, có quy ước tên hoặc mã tài sản duy nhất.
-- Với máy cloud, giữ khả năng nhận diện instance theo cơ chế triển khai phù hợp.
-- Với node Kubernetes, dùng danh tính node đúng mục tiêu quan sát.
-- Với workload ngắn hạn, phân biệt danh tính workload và host nền.
-- Với image dùng chung, tránh đóng gói giá trị riêng của một máy.
+- For manually managed machines, maintain a unique naming convention or asset ID.
+- For cloud machines, preserve instance identification via the appropriate deployment mechanism.
+- For Kubernetes nodes, use node identity matching the observation target.
+- For short-lived workloads, separate workload identity from the underlying host.
+- For shared images, avoid baking in values specific to a single machine.
 
-Không cần một chuỗi tên duy nhất áp dụng mọi nơi, nhưng cần quy tắc có thể giải thích và kiểm chứng.
+A single naming string does not have to apply everywhere, but there must be an explainable, verifiable rule.
 
-### 9.2. Tách tên dễ đọc và định danh tài nguyên
+### 9.2. Separate human-readable names from resource identifiers
 
-Tên thân thiện phục vụ con người có thể thay đổi theo vai trò. Định danh tài nguyên cần giúp xác định đúng đối tượng trong vòng đời của nó.
+Friendly names for humans can change by role. Resource identifiers need to pinpoint the right object across its lifecycle.
 
-Khi một instance bị thay thế, tài nguyên mới có thể có cùng vai trò nhưng vẫn là một tài nguyên khác. Giữ lịch sử quan sát theo service hoặc tag vai trò thay vì cố biến mọi instance thay thế thành cùng một máy.
+When an instance is replaced, the new resource may have the same role yet remain a different resource. Keep observation history by service or role tag instead of trying to turn every replacement instance into the same machine.
 
-### 9.3. Không tái sử dụng alias thiếu kiểm soát
+### 9.3. Do not reuse aliases without control
 
-Một alias từng mô tả host A không nên được đưa sang host B chỉ vì A đã dừng mà chưa xem xét quan hệ lịch sử và cơ chế nhận diện.
+An alias that once described host A should not be moved to host B merely because A stopped, without reviewing historical relationships and identification mechanisms.
 
-Alias là thông tin về danh tính, nên cần có vòng đời và chủ sở hữu giống những cấu hình vận hành khác.
+Aliases are identity information, so they need lifecycle and ownership just like other operational configurations.
 
-## 10. Ảnh hưởng đến logs, traces và cảnh báo
+## 10. Impact on logs, traces, and alerts
 
-Host identity giúp đặt telemetry vào ngữ cảnh hạ tầng. Nhận diện sai có thể làm:
+Host identity places telemetry into infrastructure context. Misidentification can cause:
 
-- Logs liên hệ với host không đúng.
-- Điều tra từ ứng dụng sang tài nguyên bị lệch.
-- Monitor group theo host thiếu hoặc trộn nguồn.
-- Dashboard đếm hoặc trình bày tài nguyên sai kỳ vọng.
-- Việc phân công theo host khó chính xác.
+- Logs to associate with the wrong host.
+- Investigations from application to resource to drift.
+- Monitors grouped by host to miss or mix sources.
+- Dashboards to count or display resources inaccurately.
+- Host-based routing or assignment to become inaccurate.
 
-Tuy nhiên, service identity vẫn là một lớp riêng. Sửa hostname không tự chuẩn hóa env, service và version của SDK hoặc logs.
+However, service identity remains a separate layer. Fixing hostname does not automatically standardize env, service, and version for SDKs or logs.
 
-Nếu JSON log tự phát một trường host, cần kiểm tra cách tuyến xử lý dùng trường đó. Dữ liệu payload có thể ảnh hưởng ngữ cảnh cuối cùng và cần được đối chiếu với Agent.
+If a JSON log emits a host field on its own, check how the processing pipeline uses that field. Payload data can affect final context and must be reconciled with the Agent.
 
-## 11. Bài tập đối chiếu hai tình huống
+## 11. Two-scenario reconciliation exercise
 
-### Tình huống A: một instance có hai mục
+### Scenario A: one instance has two entries
 
-Bạn thấy một mục theo tên node và một mục theo instance ID.
+You see one entry by node name and one entry by instance ID.
 
-Yêu cầu:
+Tasks:
 
-1. Thu thông tin từ Agent và cloud.
-2. Chứng minh cùng hoặc khác tài nguyên.
-3. Kiểm tra đường nhận metadata.
-4. Mô tả thay đổi phù hợp nếu xác định thiếu liên kết.
-5. Chỉ ra bằng chứng dữ liệu mới sau sửa.
+1. Gather information from the Agent and the cloud.
+2. Prove whether they are the same or different resources.
+3. Inspect the metadata retrieval path.
+4. Describe the appropriate change if a missing link is confirmed.
+5. Specify new-data evidence after the fix.
 
-Không bắt đầu bằng việc thêm alias thủ công khi chưa xác nhận quan hệ.
+Do not start by adding a manual alias before confirming the relationship.
 
-### Tình huống B: ba máy dùng cùng một hostname
+### Scenario B: three machines share one hostname
 
-Một template đặt hostname giống nhau trên mọi máy.
+A template sets the same hostname across all machines.
 
-Yêu cầu:
+Tasks:
 
-1. Xác định nguồn template.
-2. Chọn cách nhận diện duy nhất theo mô hình triển khai.
-3. Lập kế hoạch áp dụng và kiểm chứng từng máy.
-4. Xem lại monitor và dashboard lọc tên cũ.
-5. Giải thích dữ liệu lịch sử và giới hạn khi đối chiếu.
+1. Identify the template source.
+2. Choose a unique identification method suited to the deployment model.
+3. Plan rollout and verification for each machine.
+4. Review monitors and dashboards filtering the old name.
+5. Explain historical data and limitations during comparison.
 
-Không đổi một máy rồi kết luận toàn bộ fleet đã được sửa.
+Do not change one machine and conclude the entire fleet is fixed.
 
-### Báo cáo thực hành
+### Lab report
 
 ```text
-Tài nguyên thực tế:
-Danh tính trước thay đổi:
-Nguồn xác nhận tài nguyên:
-Hostname Agent báo:
-Alias đã xác minh:
-Nguyên nhân:
-Nguồn cấu hình đã sửa:
-Thời điểm áp dụng:
-Bằng chứng dữ liệu mới:
-Dashboard hoặc monitor đã kiểm tra:
-Giới hạn còn lại:
+Actual resource:
+Identity before change:
+Resource confirmation source:
+Agent-reported hostname:
+Verified aliases:
+Root cause:
+Fixed configuration source:
+Applied timestamp:
+New-data evidence:
+Checked dashboards or monitors:
+Remaining limitations:
 ```
 
-Giữ thông tin xác thực và dữ liệu nhạy cảm ngoài báo cáo.
+Keep credentials and sensitive data out of the report.
 
-## 12. Tự kiểm tra kiến thức
+## 12. Knowledge self-check
 
-1. Hostname hệ điều hành, hostname Agent và instance ID khác nhau như thế nào?
-2. Host alias nên biểu diễn quan hệ gì?
-3. Vì sao tên service không phù hợp làm alias chung cho mọi replica?
-4. Một host bị tách và nhiều host bị gộp cần hai cách xử lý nào khác nhau?
-5. Template có hostname cố định gây nguy cơ gì?
-6. Metadata cloud có vai trò gì trong việc nối nguồn Agent và tích hợp cloud?
-7. DD_HOSTNAME khác DD_AGENT_HOST ở mục đích nào?
-8. Vì sao biểu đồ giống nhau chưa đủ chứng minh hai mục là cùng tài nguyên?
-9. Đổi hostname có thể ảnh hưởng truy vấn và cảnh báo ra sao?
-10. Cần những bằng chứng nào trước và sau khi sửa lỗi nhận diện?
+1. How do OS hostname, Agent hostname, and instance ID differ?
+2. What relationship should a host alias represent?
+3. Why is a service name unsuitable as a shared alias for all replicas?
+4. What two different approaches are needed for one host split apart versus multiple hosts merged together?
+5. What risk does a template with a hardcoded hostname introduce?
+6. What role does cloud metadata play in linking Agent and cloud integration sources?
+7. How does DD_HOSTNAME differ in purpose from DD_AGENT_HOST?
+8. Why are matching graphs insufficient to prove two entries are the same resource?
+9. How can changing a hostname affect queries and alerts?
+10. What evidence is needed before and after fixing an identification issue?
 
-Danh tính host đáng tin cậy cần mô tả đúng tài nguyên và vòng đời của nó. Khi hostname, alias và metadata được đối chiếu bằng bằng chứng, bạn có thể kết nối dữ liệu hạ tầng mà vẫn giữ rõ ranh giới giữa từng máy và từng dịch vụ.
+Reliable host identity must accurately describe the resource and its lifecycle. When hostname, aliases, and metadata are reconciled with evidence, you can connect infrastructure data while preserving clear boundaries between individual machines and individual services.

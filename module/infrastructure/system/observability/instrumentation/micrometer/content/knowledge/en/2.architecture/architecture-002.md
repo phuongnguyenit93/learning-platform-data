@@ -1,68 +1,68 @@
-# Vai trò của Meter, MeterRegistry, MeterBinder và MeterFilter
+# Roles of Meter, MeterRegistry, MeterBinder, and MeterFilter
 
-Micrometer cung cấp một lớp API thống nhất để ứng dụng Java ghi nhận số đo vận hành mà không phải gắn chặt mã nghiệp vụ với một hệ thống giám sát cụ thể. Bốn thành phần Meter, MeterRegistry, MeterBinder và MeterFilter đảm nhiệm bốn việc khác nhau: mô tả số đo, quản lý và xuất số đo, gom nhóm việc đăng ký instrumentation, và áp dụng chính sách cho các meter.
+Micrometer provides a unified API layer so Java applications can record operational measurements without tightly coupling business code to a specific monitoring system. The four components `Meter`, `MeterRegistry`, `MeterBinder`, and `MeterFilter` handle four distinct responsibilities: describing measurements, managing and exporting measurements, grouping instrumentation registration, and applying policies to meters.
 
-Hiểu ranh giới giữa chúng giúp thiết kế instrumentation dễ kiểm thử, có thể đổi backend và kiểm soát số lượng chuỗi thời gian khi ứng dụng chạy ở quy mô lớn.
+Understanding the boundaries between them helps you design instrumentation that is testable, backend-agnostic, and able to control time series volume as the application scales.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt một Meter với MeterRegistry và backend nhận metrics.
-- Chọn Counter, Gauge, Timer hoặc DistributionSummary theo ý nghĩa của dữ liệu.
-- Dùng MeterBinder để đăng ký một nhóm meter từ trạng thái của ứng dụng.
-- Dùng MeterFilter để giới hạn, đổi tên hoặc cấu hình meter trước khi chúng được đăng ký.
-- Tổ chức các thành phần trên trong ứng dụng Spring Boot và kiểm thử bằng SimpleMeterRegistry.
+- Distinguish a `Meter` from a `MeterRegistry` and the metrics-receiving backend.
+- Choose `Counter`, `Gauge`, `Timer`, or `DistributionSummary` based on data semantics.
+- Use `MeterBinder` to register a group of meters from application state.
+- Use `MeterFilter` to limit, rename, or configure meters before they are registered.
+- Organize these components in a Spring Boot application and test them with `SimpleMeterRegistry`.
 
-## 1. Bức tranh kiến trúc
+## 1. Architectural Overview
 
-Một luồng metrics điển hình bắt đầu từ sự kiện hoặc trạng thái trong ứng dụng. Mã instrumentation biểu diễn thông tin đó bằng meter. Meter được đăng ký vào một MeterRegistry. Registry áp dụng các MeterFilter đã cấu hình khi xử lý đăng ký, sau đó dùng implementation tương ứng để lưu trữ tạm thời và xuất số đo đến hệ thống giám sát.
+A typical metrics flow starts from an event or state inside the application. Instrumentation code represents that information as a meter. The meter is registered into a `MeterRegistry`. The registry applies configured `MeterFilter` instances while processing registration, then uses the corresponding implementation to temporarily store and export measurements to the monitoring system.
 
-MeterBinder hỗ trợ bước đăng ký bằng cách gom các meter có liên quan vào một đơn vị có thể bind vào registry.
+`MeterBinder` supports the registration step by grouping related meters into a unit that can be bound to a registry.
 
 ```mermaid
 flowchart LR
-    A["Sự kiện hoặc trạng thái ứng dụng"] --> B["Meter<br/>Counter, Timer, Gauge..."]
+    A["Application event or state"] --> B["Meter<br/>Counter, Timer, Gauge..."]
     C["MeterBinder"] --> D["MeterRegistry"]
     B --> D
-    D -->|"Khi đăng ký meter"| E["MeterFilter<br/>chấp nhận, ánh xạ, cấu hình"]
+    D -->|"On meter registration"| E["MeterFilter<br/>accept, map, configure"]
     E --> F["Registry implementation"]
-    F --> G["Prometheus, OTLP hoặc backend khác"]
+    F --> G["Prometheus, OTLP, or other backend"]
 ```
 
-MeterFilter là một phần của quy trình đăng ký trong registry. Nó không nằm trên đường đi của từng lần gọi increment hoặc record sau khi meter đã được tạo. Vì vậy, cần cấu hình filter trước khi instrumentation đăng ký các meter.
+`MeterFilter` is part of the registration process inside the registry. It is not on the execution path of individual `increment` or `record` calls after a meter has been created. Therefore, filters must be configured before instrumentation registers meters.
 
-## 2. Meter: đại diện cho một phép đo
+## 2. Meter: Representing a Measurement
 
-Meter là abstraction cơ bản mà Micrometer dùng để biểu diễn một phép đo. Mỗi meter có một định danh, thường được gọi là Meter.Id, gồm tên, tập tag và thông tin mô tả như loại meter, đơn vị cơ sở hoặc description. Tên cùng tập tag xác định một meter trong registry.
+`Meter` is the fundamental abstraction Micrometer uses to represent a measurement. Each meter has an identifier, commonly called `Meter.Id`, consisting of a name, a set of tags, and descriptive metadata such as meter type, base unit, or description. The name together with the tag set uniquely identifies a meter in the registry.
 
-Ví dụ, `checkout.completed` với tag `channel=web` là một meter khác với `checkout.completed` có tag `channel=mobile`. Khi tên hoặc giá trị tag thay đổi, hệ thống giám sát có thể tạo một chuỗi thời gian riêng.
+For example, `checkout.completed` with tag `channel=web` is a different meter from `checkout.completed` with tag `channel=mobile`. When the name or tag values differ, the monitoring system may create a separate time series.
 
-Micrometer cung cấp nhiều loại meter. Hãy chọn loại dựa trên ý nghĩa của đại lượng cần đo:
+Micrometer provides several meter types. Choose the type based on the semantics of the quantity being measured:
 
-| Loại meter | Dùng khi | Ví dụ |
+| Meter Type | Use When | Example |
 | --- | --- | --- |
-| Counter | Đếm sự kiện chỉ tăng | Số đơn hàng hoàn tất, số lần xử lý lỗi |
-| Gauge | Quan sát giá trị hiện tại có thể tăng hoặc giảm | Số tác vụ đang chạy, độ sâu hàng đợi |
-| Timer | Đo thời lượng và số lần một thao tác được thực hiện | Thời gian xử lý request hoặc thanh toán |
-| DistributionSummary | Đo phân phối của một giá trị không phải thời gian | Kích thước payload, số bản ghi mỗi batch |
-| LongTaskTimer | Theo dõi thời lượng của tác vụ vẫn đang chạy | Tác vụ import hoặc báo cáo kéo dài |
-| FunctionCounter / FunctionTimer | Đọc số liệu từ một hàm hoặc đối tượng có sẵn | Bộ đếm tích lũy do thư viện khác quản lý |
-| TimeGauge | Quan sát một giá trị thời gian hiện tại | Thời điểm hoặc khoảng thời gian được biểu diễn bằng đơn vị thời gian |
+| Counter | Counting monotonically increasing events | Completed orders count, error handling count |
+| Gauge | Observing a current value that can go up or down | Active tasks count, queue depth |
+| Timer | Measuring duration and count of an operation | Request or payment processing duration |
+| DistributionSummary | Measuring the distribution of a non-time value | Payload size, records per batch |
+| LongTaskTimer | Tracking duration of tasks still in progress | Long-running import or report jobs |
+| FunctionCounter / FunctionTimer | Reading metrics from an existing function or object | Cumulative counter managed by another library |
+| TimeGauge | Observing a current time value | Timestamp or interval expressed in a time unit |
 
-### Chọn đúng loại meter
+### Choosing the right meter type
 
-**Counter** phù hợp với sự kiện tích lũy. Giá trị chỉ tăng; backend thường tính tốc độ tăng theo một khoảng thời gian. Không dùng Counter để biểu diễn số lượng hiện tại có thể giảm, chẳng hạn số kết nối đang mở. Trường hợp đó phù hợp với Gauge.
+**Counter** is suited for cumulative events. Its value only increases; the backend typically computes the rate of increase over an interval. Do not use a `Counter` to represent a current count that can decrease, such as the number of open connections. That case belongs to a `Gauge`.
 
-**Gauge** đọc giá trị tại thời điểm registry thu thập hoặc xuất metrics. Nó không phải bộ đếm sự kiện. Đối tượng được Gauge quan sát cần còn được giữ tham chiếu trong ứng dụng; nếu đối tượng bị garbage collector thu hồi, Gauge có thể không còn cung cấp giá trị hữu ích. Với trạng thái quan trọng, hãy giữ đối tượng đó trong một field hoặc một bean có vòng đời phù hợp.
+**Gauge** reads its value when the registry collects or exports metrics. It is not an event counter. The object observed by a `Gauge` must remain referenced in the application; if the object is reclaimed by the garbage collector, the `Gauge` may no longer provide useful values. For important state, keep that object in a field or bean with an appropriate lifecycle.
 
-**Timer** thường là lựa chọn tốt nhất khi đo latency. Nó ghi nhận số lần thực hiện và tổng thời lượng, đồng thời có thể cấu hình histogram hoặc percentile tùy backend và yêu cầu quan sát. Dùng Timer thay vì tự tạo một Counter cho số lần gọi và một Gauge cho thời gian xử lý.
+**Timer** is usually the best choice for measuring latency. It records both execution count and total duration, and can be configured with histograms or percentiles depending on the backend and observability requirements. Use a `Timer` instead of manually pairing a `Counter` for call counts and a `Gauge` for processing duration.
 
-**DistributionSummary** phù hợp với phân phối của các giá trị như byte, số phần tử hoặc kích thước batch. Nếu đại lượng là thời gian, ưu tiên Timer vì Timer có ngữ nghĩa và cách biểu diễn dành riêng cho thời lượng.
+**DistributionSummary** fits distributions of values such as bytes, item counts, or batch sizes. If the quantity is time, prefer `Timer` because `Timer` has semantics and representations tailored to durations.
 
-### Ví dụ ghi nhận metrics trong mã ứng dụng
+### Example of recording metrics in application code
 
-Ví dụ dưới đây tạo Counter và Timer từ MeterRegistry được Spring inject:
+The example below creates a `Counter` and a `Timer` from a `MeterRegistry` injected by Spring:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -78,12 +78,12 @@ public class CheckoutMetrics {
 
     public CheckoutMetrics(MeterRegistry registry) {
         this.completed = Counter.builder("checkout.completed")
-                .description("Số lượt checkout hoàn tất")
+                .description("Number of completed checkouts")
                 .tag("channel", "web")
                 .register(registry);
 
         this.paymentDuration = Timer.builder("checkout.payment.duration")
-                .description("Thời gian xử lý thanh toán")
+                .description("Payment processing duration")
                 .register(registry);
     }
 
@@ -97,23 +97,23 @@ public class CheckoutMetrics {
 }
 ```
 
-Tag `channel=web` trong ví dụ là giá trị cố định. Nếu cần phân biệt nhiều kênh, hãy dùng một tập giá trị hữu hạn đã được kiểm soát, chẳng hạn `web`, `mobile` và `partner`. Tránh đưa mã người dùng, mã request hoặc chuỗi URL chứa ID vào tag.
+The `channel=web` tag in this example is a fixed value. If you need to distinguish multiple channels, use a controlled finite set of values such as `web`, `mobile`, and `partner`. Avoid putting user IDs, request IDs, or URL strings containing IDs into tags.
 
-## 3. MeterRegistry: nơi quản lý meter và xuất metrics
+## 3. MeterRegistry: Managing Meters and Exporting Metrics
 
-MeterRegistry quản lý các meter được đăng ký trong một registry. Mã instrumentation tạo meter thông qua registry; registry quản lý định danh, cấu hình, tra cứu và cơ chế xuất số đo tương ứng với implementation đang dùng.
+`MeterRegistry` manages meters registered within a registry. Instrumentation code creates meters through the registry; the registry manages identities, configuration, lookup, and the export mechanism corresponding to the active implementation.
 
-Một số implementation thường gặp:
+Common implementations include:
 
-- SimpleMeterRegistry lưu số đo trong bộ nhớ, hữu ích cho kiểm thử hoặc ví dụ cục bộ.
-- PrometheusMeterRegistry cung cấp metrics theo định dạng mà Prometheus có thể scrape.
-- OtlpMeterRegistry xuất metrics theo OpenTelemetry Protocol.
-- Các registry khác có thể gửi metrics đến hệ thống giám sát tương ứng.
-- CompositeMeterRegistry có thể chuyển tiếp meter đến nhiều registry con.
+- `SimpleMeterRegistry` stores measurements in memory, useful for tests or local examples.
+- `PrometheusMeterRegistry` exposes metrics in a format Prometheus can scrape.
+- `OtlpMeterRegistry` exports metrics using the OpenTelemetry Protocol.
+- Other registries can send metrics to their respective monitoring systems.
+- `CompositeMeterRegistry` can forward meters to multiple child registries.
 
-Micrometer core định nghĩa API chung. Implementation cụ thể quyết định cách metrics được lưu và chuyển đến hệ thống nhận. Vì thế, mã nghiệp vụ nên phụ thuộc vào MeterRegistry và các abstraction của Micrometer, thay vì gọi trực tiếp API của Prometheus hay một nhà cung cấp khác.
+Micrometer core defines the common API. The concrete implementation determines how metrics are stored and delivered to the receiving system. Consequently, business code should depend on `MeterRegistry` and Micrometer abstractions rather than calling Prometheus or another vendor's API directly.
 
-Trong ứng dụng Spring Boot, khi có Actuator và dependency registry phù hợp, auto-configuration có thể tạo MeterRegistry tương ứng. Các service hoặc component có thể nhận registry qua constructor injection:
+In a Spring Boot application, when Actuator and the appropriate registry dependency are present, auto-configuration can create the corresponding `MeterRegistry`. Services or components can receive the registry via constructor injection:
 
 ```java
 @Component
@@ -131,25 +131,25 @@ public class OrderMetrics {
 }
 ```
 
-Cách này làm rõ dependency, thuận tiện thay registry trong test và tránh phụ thuộc ngầm vào global registry. Hạn chế dùng `Metrics.globalRegistry` trong mã ứng dụng nếu không có lý do cụ thể, vì nó khiến cấu hình và vòng đời metrics khó kiểm soát hơn.
+This approach makes dependencies explicit, makes it easy to swap the registry in tests, and avoids implicit reliance on a global registry. Avoid using `Metrics.globalRegistry` in application code without a specific reason, as it makes metrics configuration and lifecycle harder to control.
 
-Registry cũng cung cấp điểm cấu hình chung thông qua `registry.config()`. Tại đây có thể thêm common tags, MeterFilter và các chính sách liên quan đến việc đăng ký meter.
+The registry also provides a central configuration point via `registry.config()`. Here you can add common tags, `MeterFilter` instances, and policies related to meter registration.
 
-## 4. MeterBinder: gom nhóm việc đăng ký meter
+## 4. MeterBinder: Grouping Meter Registration
 
-MeterBinder là một interface có phương thức:
+`MeterBinder` is an interface with a single method:
 
 ```java
 void bindTo(MeterRegistry registry);
 ```
 
-Một implementation của MeterBinder nhận registry rồi đăng ký một nhóm meter vào registry đó. Đây là cách tổ chức phù hợp khi các phép đo thuộc cùng một thành phần, chẳng hạn hàng đợi, cache, client kết nối hoặc một nhóm trạng thái nghiệp vụ.
+A `MeterBinder` implementation receives a registry and registers a group of meters into that registry. This is an appropriate structure when measurements belong to the same component, such as a queue, cache, connection client, or a group of business states.
 
-Micrometer có sẵn nhiều binder cho thông tin JVM và hệ thống. Ví dụ, các binder có thể cung cấp số liệu về bộ nhớ, garbage collection, thread, class loader hoặc bộ xử lý. Nhờ binder, ứng dụng không cần tự viết lại toàn bộ phần đọc trạng thái nền tảng.
+Micrometer includes many built-in binders for JVM and system information. For example, binders can provide metrics on memory, garbage collection, threads, class loaders, or processors. Thanks to binders, applications do not need to rewrite boilerplate code to read platform state.
 
-### Tạo binder cho trạng thái của ứng dụng
+### Creating a binder for application state
 
-Giả sử ứng dụng có một đối tượng QueueState quản lý hàng đợi và cung cấp phương thức size():
+Suppose the application has a `QueueState` object managing a queue and exposing a `size()` method:
 
 ```java
 import io.micrometer.core.instrument.Gauge;
@@ -169,42 +169,42 @@ public class QueueMetrics implements MeterBinder {
     @Override
     public void bindTo(MeterRegistry registry) {
         Gauge.builder("queue.depth", queueState, QueueState::size)
-                .description("Số phần tử hiện có trong hàng đợi")
+                .description("Current number of items in the queue")
                 .register(registry);
     }
 }
 ```
 
-QueueState ở đây là thành phần của ứng dụng, không phải lớp của Micrometer. Gauge đọc trực tiếp trạng thái hiện tại thông qua hàm được cung cấp.
+Here, `QueueState` is an application component, not a Micrometer class. The `Gauge` reads the current state directly via the provided function.
 
-Trong Spring Boot, các bean triển khai MeterBinder được auto-configuration phát hiện và bind vào MeterRegistry. Khi không dùng cơ chế tự động này, ứng dụng có thể gọi `bindTo(registry)` một cách tường minh.
+In Spring Boot, beans implementing `MeterBinder` are detected by auto-configuration and bound to `MeterRegistry`. When not using this automatic mechanism, the application can call `bindTo(registry)` explicitly.
 
-Một binder nên giữ tham chiếu đến đối tượng trạng thái cần quan sát và tạo meter cho registry được truyền vào. Đừng giả định một binder chỉ luôn được gọi với duy nhất một registry: cấu hình nhiều registry hoặc composite có thể khiến binder được bind vào nhiều registry. Vì vậy, tránh lưu một meter handle gắn với registry cụ thể vào field dùng chung nếu binder có thể được tái sử dụng.
+A binder should hold a reference to the state object being observed and create meters for the passed-in registry. Do not assume a binder will always be called with only a single registry: multi-registry or composite setups may cause a binder to be bound to multiple registries. Therefore, avoid storing a meter handle tied to a specific registry in a shared field if the binder might be reused.
 
-### Khi nào nên dùng MeterBinder?
+### When should you use MeterBinder?
 
-Dùng MeterBinder khi cần đóng gói một nhóm phép đo có cùng nguồn dữ liệu hoặc cùng vòng đời. Ví dụ, QueueMetrics chịu trách nhiệm cho các số đo của hàng đợi; CacheMetrics chịu trách nhiệm cho trạng thái cache. Với một Counter hoặc Timer đơn lẻ gắn trực tiếp với một thao tác nghiệp vụ, tạo meter từ MeterRegistry trong component sở hữu thao tác đó thường dễ hiểu hơn.
+Use `MeterBinder` when you need to encapsulate a group of measurements sharing the same data source or lifecycle. For example, `QueueMetrics` is responsible for queue measurements; `CacheMetrics` is responsible for cache state. For a single `Counter` or `Timer` directly tied to a business operation, creating the meter from `MeterRegistry` inside the component owning that operation is usually clearer.
 
-## 5. MeterFilter: áp dụng chính sách khi đăng ký meter
+## 5. MeterFilter: Applying Policies During Meter Registration
 
-MeterFilter cho phép điều chỉnh meter trong quá trình đăng ký vào MeterRegistry. Filter hữu ích để:
+`MeterFilter` allows adjusting meters during registration into `MeterRegistry`. Filters are useful for:
 
-- Chấp nhận hoặc từ chối meter theo tên hay định danh.
-- Ánh xạ tên hoặc tag để thống nhất quy ước.
-- Áp dụng cấu hình phân phối như percentile hoặc histogram cho một nhóm meter.
-- Giới hạn số lượng meter hoặc số giá trị tag để kiểm soát cardinality.
+- Accepting or denying meters by name or identifier.
+- Mapping names or tags to enforce naming conventions.
+- Applying distribution configuration such as percentiles or histograms to a group of meters.
+- Limiting the number of meters or tag values to control cardinality.
 
-Ở mức interface, MeterFilter có ba điểm mở rộng chính:
+At the interface level, `MeterFilter` has three primary extension points:
 
-- `accept(Meter.Id id)` quyết định meter được chấp nhận, từ chối hay để filter khác quyết định tiếp. Kết quả thuộc nhóm ACCEPT, DENY hoặc NEUTRAL.
-- `map(Meter.Id id)` cho phép ánh xạ định danh, ví dụ điều chỉnh tên hoặc tag.
-- `configure(Meter.Id id, DistributionStatisticConfig config)` cho phép điều chỉnh cấu hình thống kê phân phối của meter.
+- `accept(Meter.Id id)` decides whether a meter is accepted, denied, or left for subsequent filters to decide. Results belong to `ACCEPT`, `DENY`, or `NEUTRAL`.
+- `map(Meter.Id id)` allows mapping the identifier, such as modifying the name or tags.
+- `configure(Meter.Id id, DistributionStatisticConfig config)` allows tuning the distribution statistics configuration of a meter.
 
-Micrometer cũng cung cấp các factory method để tạo filter phổ biến, nên phần lớn ứng dụng không cần tự triển khai interface.
+Micrometer also provides factory methods for common filters, so most applications do not need to implement the interface manually.
 
-### Từ chối một nhóm meter
+### Denying a group of meters
 
-Ví dụ sau từ chối meter có tên bắt đầu bằng `internal.debug`:
+The following example denies meters whose names start with `internal.debug`:
 
 ```java
 import io.micrometer.core.instrument.config.MeterFilter;
@@ -221,13 +221,13 @@ public class MetricsFilterConfiguration {
 }
 ```
 
-Trong Spring Boot, các bean MeterFilter được cấu hình vào registry bởi cơ chế metrics auto-configuration. Nếu tự tạo MeterRegistry, hãy thêm filter qua `registry.config().meterFilter(...)` trước khi đăng ký các meter cần chịu chính sách đó.
+In Spring Boot, `MeterFilter` beans are configured into the registry by metrics auto-configuration. If you create a `MeterRegistry` manually, add filters via `registry.config().meterFilter(...)` before registering the meters subject to that policy.
 
-### Giới hạn cardinality của tag
+### Limiting tag cardinality
 
-Cardinality là số lượng tổ hợp định danh khác nhau mà metrics tạo ra. Với meter có tên `http.server.requests`, mỗi giá trị `uri` mới có thể tạo thêm một chuỗi thời gian. Nếu tag chứa URL thô như `/orders/10001`, `/orders/10002`, mỗi order ID có thể trở thành một giá trị riêng và làm số chuỗi thời gian tăng nhanh.
+Cardinality is the number of distinct identifier combinations produced by metrics. For a meter named `http.server.requests`, each new `uri` value can create an additional time series. If the tag contains raw URLs like `/orders/10001` and `/orders/10002`, each order ID can become a distinct value and cause the number of time series to grow rapidly.
 
-Có thể đặt giới hạn cho số giá trị tag:
+You can set a limit on the number of tag values:
 
 ```java
 @Bean
@@ -241,13 +241,13 @@ MeterFilter limitUriCardinality() {
 }
 ```
 
-Ví dụ này giới hạn số giá trị `uri` được chấp nhận cho nhóm meter `http.server.requests`. Khi vượt ngưỡng, filter cuối cùng từ chối meter mới không đáp ứng giới hạn. Hãy chọn ngưỡng dựa trên số route hợp lệ của ứng dụng và theo dõi tác động của chính sách.
+This example caps the number of accepted `uri` values for the `http.server.requests` meter group. Once exceeded, the final filter denies new meters that violate the limit. Choose the threshold based on the application's valid route count and monitor the impact of the policy.
 
-Giới hạn ở filter là lớp bảo vệ bổ sung. Thiết kế tag ngay từ đầu vẫn rất quan trọng: chuẩn hóa đường dẫn thành route template như `/orders/{id}`, dùng enum hoặc tập giá trị hữu hạn cho `method`, `status`, `channel`; không dùng email, user ID, session ID, request ID, địa chỉ IP hoặc thông báo lỗi đầy đủ làm tag.
+Filter limits are an additional safeguard. Designing tags properly from the start remains essential: normalize paths to route templates like `/orders/{id}`, use enums or finite value sets for `method`, `status`, and `channel`; do not use email addresses, user IDs, session IDs, request IDs, IP addresses, or full error messages as tags.
 
-### Common tags và cấu hình phân phối
+### Common tags and distribution configuration
 
-Common tags gắn những chiều phân loại ổn định vào các meter trong một registry, chẳng hạn tên ứng dụng hoặc môi trường. Với Spring Boot, có thể dùng MeterRegistryCustomizer:
+Common tags attach stable classification dimensions to meters in a registry, such as application name or environment. With Spring Boot, you can use `MeterRegistryCustomizer`:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -268,26 +268,26 @@ public class MetricsRegistryConfiguration {
 }
 ```
 
-Trong hệ thống thực tế, các giá trị như tên ứng dụng và môi trường nên lấy từ cấu hình triển khai. Đảm bảo key common tag không xung đột với tag được thêm riêng ở từng meter.
+In production systems, values such as application name and environment should come from deployment configuration. Ensure common tag keys do not collide with tags added individually on specific meters.
 
-MeterFilter còn có thể điều chỉnh cấu hình phân phối của Timer hoặc DistributionSummary, ví dụ bật percentile histogram hoặc đặt giới hạn kỳ vọng thấp nhất và cao nhất. Cấu hình này ảnh hưởng đến lượng dữ liệu được tạo ra và khả năng tổng hợp ở backend; hãy chọn dựa trên mục tiêu quan sát và chi phí lưu trữ.
+`MeterFilter` can also adjust the distribution configuration of a `Timer` or `DistributionSummary`, such as enabling percentile histograms or setting minimum and maximum expected bounds. This configuration affects the amount of data generated and aggregation capability in the backend; choose settings based on observability goals and storage cost.
 
-## 6. Phối hợp các thành phần trong Spring Boot
+## 6. Coordinating Components in Spring Boot
 
-Một cấu hình điển hình có thể được tổ chức như sau:
+A typical setup can be organized as follows:
 
-1. Dependency Actuator và registry implementation cung cấp MeterRegistry phù hợp với backend.
-2. Các service hoặc component nghiệp vụ inject MeterRegistry để tạo Counter, Timer hoặc meter cần thiết.
-3. Các component cần công bố một nhóm trạng thái triển khai MeterBinder.
-4. MeterRegistryCustomizer thêm common tags hoặc tùy chỉnh registry.
-5. MeterFilter áp dụng chính sách chấp nhận, ánh xạ và cardinality.
-6. Registry implementation xuất metrics theo cơ chế của backend, chẳng hạn để Prometheus scrape hoặc gửi dữ liệu qua OTLP.
+1. Actuator and a registry implementation dependency provide a `MeterRegistry` suited to the backend.
+2. Business services or components inject `MeterRegistry` to create `Counter`, `Timer`, or other required meters.
+3. Components exposing a group of states implement `MeterBinder`.
+4. `MeterRegistryCustomizer` adds common tags or customizes the registry.
+5. `MeterFilter` enforces acceptance, mapping, and cardinality policies.
+6. The registry implementation exports metrics via the backend's mechanism, such as allowing Prometheus to scrape or sending data over OTLP.
 
-Không nên nhầm MeterBinder với MeterFilter. Binder tạo và đăng ký meter. Filter kiểm soát meter được đăng ký như thế nào. Cũng không nên nhầm MeterRegistry với hệ thống giám sát: registry là thành phần Micrometer trong tiến trình ứng dụng, còn backend chịu trách nhiệm thu thập, lưu trữ, truy vấn và hiển thị dữ liệu.
+Do not confuse `MeterBinder` with `MeterFilter`. A binder creates and registers meters. A filter controls how meters are registered. Also do not confuse `MeterRegistry` with the monitoring system: the registry is a Micrometer component inside the application process, whereas the backend is responsible for collecting, storing, querying, and visualizing data.
 
-## 7. Kiểm thử instrumentation
+## 7. Testing Instrumentation
 
-Có thể dùng SimpleMeterRegistry để kiểm tra hành vi instrumentation mà không cần khởi động Prometheus hoặc một backend bên ngoài:
+You can use `SimpleMeterRegistry` to verify instrumentation behavior without starting Prometheus or an external backend:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -317,30 +317,30 @@ class CheckoutMetricsTest {
 }
 ```
 
-Với instrumentation thực tế, hãy khởi tạo component bằng SimpleMeterRegistry, gọi phương thức nghiệp vụ rồi kiểm tra meter được tạo, tag đúng và giá trị thay đổi như mong đợi. Với MeterBinder, gọi bindTo(registry) rồi kiểm tra Gauge hoặc meter tương ứng. Với MeterFilter, kiểm tra cả trường hợp được chấp nhận và trường hợp bị từ chối hoặc vượt giới hạn.
+For real instrumentation, instantiate the component with `SimpleMeterRegistry`, invoke the business method, and verify that the meter is created, tags are correct, and values change as expected. For `MeterBinder`, call `bindTo(registry)` and check the corresponding `Gauge` or meters. For `MeterFilter`, test both accepted cases and denied or limit-exceeded cases.
 
-Kiểm thử ở cấp registry xác nhận instrumentation đã phát ra số đo đúng. Nó không thay thế kiểm thử cấu hình exporter, endpoint scrape, xác thực kết nối hoặc việc backend thực sự nhận dữ liệu.
+Testing at the registry level confirms that instrumentation emits the right measurements. It does not replace testing exporter configuration, scrape endpoints, connection authentication, or whether the backend actually receives the data.
 
-## 8. Lỗi thiết kế thường gặp
+## 8. Common Design Mistakes
 
-| Vấn đề | Hệ quả | Cách xử lý |
+| Issue | Consequence | Resolution |
 | --- | --- | --- |
-| Dùng Gauge để đếm sự kiện tích lũy | Giá trị có thể không phản ánh tổng số sự kiện | Dùng Counter |
-| Dùng Counter cho số lượng hiện tại | Không thể biểu diễn việc giá trị giảm | Dùng Gauge |
-| Đo latency bằng nhiều meter tự ghép | Dễ sai lệch giữa số lần gọi và thời lượng | Dùng Timer |
-| Đưa ID động vào tag | Cardinality và chi phí backend tăng mạnh | Chuẩn hóa hoặc loại bỏ tag có giá trị không giới hạn |
-| Tạo meter trong mỗi lần gọi mà tag thay đổi liên tục | Registry tích lũy nhiều meter khác nhau | Dùng tập tag hữu hạn và tạo meter có chủ đích |
-| Thêm MeterFilter sau khi meter đã đăng ký | Meter đã tồn tại có thể không chịu chính sách mới | Cấu hình filter sớm trong vòng đời registry |
-| Binder giữ meter handle của một registry trong field dùng chung | Có thể gắn nhầm handle khi bind nhiều registry | Tạo meter trên registry được truyền vào và giữ trạng thái nguồn |
-| Chỉ kiểm tra số liệu trong SimpleMeterRegistry | Chưa xác nhận đường xuất đến backend | Bổ sung kiểm thử tích hợp cho exporter và backend |
+| Using `Gauge` to count cumulative events | Value may not reflect the total event count | Use `Counter` |
+| Using `Counter` for current counts | Cannot represent decreasing values | Use `Gauge` |
+| Measuring latency by combining multiple manual meters | Easy for call counts and durations to diverge | Use `Timer` |
+| Putting dynamic IDs into tags | Cardinality and backend costs spike | Normalize or remove tags with unbounded values |
+| Creating meters on every call with constantly changing tags | Registry accumulates many distinct meters | Use a finite tag set and create meters intentionally |
+| Adding `MeterFilter` after meters are already registered | Existing meters may not be subject to the new policy | Configure filters early in the registry lifecycle |
+| Binder storing a meter handle for one registry in a shared field | May bind the wrong handle when binding multiple registries | Create meters on the passed-in registry and keep source state |
+| Checking values only in `SimpleMeterRegistry` | Export path to the backend remains unverified | Add integration tests for the exporter and backend |
 
-## 9. Cách ghi nhớ ranh giới trách nhiệm
+## 9. How to Remember Responsibility Boundaries
 
-| Thành phần | Câu hỏi nó trả lời | Trách nhiệm chính |
+| Component | Question It Answers | Primary Responsibility |
 | --- | --- | --- |
-| Meter | Đang đo điều gì? | Biểu diễn một phép đo cùng tên, tag và loại đo |
-| MeterRegistry | Meter được quản lý và xuất đi đâu? | Đăng ký, quản lý, cấu hình và xuất metrics |
-| MeterBinder | Làm sao đăng ký một nhóm meter? | Đóng gói việc bind các meter vào registry |
-| MeterFilter | Meter nào được phép và được cấu hình ra sao? | Áp dụng chính sách lên định danh và cấu hình khi đăng ký |
+| `Meter` | What is being measured? | Represents a measurement with a name, tags, and meter type |
+| `MeterRegistry` | Where are meters managed and exported? | Registers, manages, configures, and exports metrics |
+| `MeterBinder` | How is a group of meters registered? | Encapsulates binding meters into a registry |
+| `MeterFilter` | Which meters are allowed and how are they configured? | Applies policies to identifiers and configuration during registration |
 
-Khi thiết kế instrumentation, hãy bắt đầu từ đại lượng cần quan sát và chọn Meter phù hợp. Để MeterRegistry quản lý vòng đời và kết nối backend. Dùng MeterBinder khi một thành phần cần công bố nhiều phép đo liên quan. Dùng MeterFilter để áp dụng quy ước chung và bảo vệ cardinality. Phân tách đúng bốn vai trò này giúp metrics nhất quán, dễ kiểm thử và dễ vận hành khi ứng dụng mở rộng.
+When designing instrumentation, start from the quantity you want to observe and pick the appropriate `Meter`. Let `MeterRegistry` manage lifecycle and backend integration. Use `MeterBinder` when a component needs to publish multiple related measurements. Use `MeterFilter` to apply shared conventions and protect cardinality. Separating these four roles properly keeps metrics consistent, easy to test, and manageable to operate as the application grows.

@@ -1,853 +1,853 @@
-# Phân biệt tương quan, giả thuyết và nguyên nhân đã kiểm chứng
+# Distinguishing Correlation, Hypothesis, and Verified Cause
 
-Hai đường biểu đồ tăng cùng lúc, một bản triển khai xuất hiện ngay trước cảnh báo hoặc một tag chiếm phần lớn lỗi đều có giá trị điều tra. Chúng cho biết nên đặt câu hỏi ở đâu. Chúng chưa tự trả lời vì sao hệ thống có hành vi đó.
+Two chart lines rising together, a deployment appearing right before an alert, or one tag accounting for most errors all hold investigative value. They show where to ask questions. They do not by themselves answer why the system behaved that way.
 
-Một kết luận vận hành đáng tin cậy cần giữ ba lớp: điều dữ liệu trực tiếp thể hiện, cách giải thích đang được kiểm tra và cơ chế đã được củng cố bằng những phép kiểm chứng phù hợp.
+A trustworthy operational conclusion must preserve three layers: what the data directly shows, the explanation being tested, and the mechanism reinforced by appropriate verification checks.
 
-Bài học này sử dụng Datadog để tổ chức các lớp bằng chứng đó. Tình huống xuyên suốt là lỗi tạo đơn tăng gần một lần triển khai, nhưng phân tích theo khu vực và cấu hình connection pool làm thay đổi hướng điều tra. Toàn bộ tên, số liệu và mốc thời gian trong tình huống là dữ liệu giả định phục vụ học tập.
+This lesson uses Datadog to organize those layers of evidence. The running scenario involves order-creation errors increasing near a deployment, yet slicing by region and inspecting connection pool configuration shifts the investigation direction. All names, numbers, and timestamps in the scenario are hypothetical data for learning purposes.
 
-## 1. Phân biệt bốn loại phát biểu
+## 1. Distinguish Four Statement Types
 
-| Loại phát biểu | Ý nghĩa | Ví dụ |
+| Statement type | Meaning | Example |
 | --- | --- | --- |
-| Quan sát | Điều tìm thấy trong một nguồn, với phạm vi xác định | Tỷ lệ lỗi của region-b là 5% trong cửa sổ đã chọn |
-| Tương quan | Các hiện tượng biến đổi hoặc xuất hiện cùng nhau | Lỗi tăng gần thời điểm có version mới |
-| Giả thuyết | Cách giải thích có thể kiểm tra | Cấu hình pool mới làm request phải chờ connection |
-| Nguyên nhân đã kiểm chứng | Cơ chế có chuỗi bằng chứng và phép kiểm tra phù hợp | Pool bị giảm giới hạn, chờ tăng theo cơ chế được đo và giảm sau hoàn nguyên có kiểm soát |
+| Observation | What is found in a source, with defined scope | Error rate in region-b is 5% in the selected window |
+| Correlation | Phenomena changing or appearing together | Errors rose near the arrival time of a new version |
+| Hypothesis | A testable explanation | New pool config makes requests wait for connections |
+| Verified cause | A mechanism backed by a chain of evidence and suitable checks | Pool limit was lowered, wait increased per measured mechanism, and dropped after controlled revert |
 
-Không phải mọi phát biểu đều cần dùng từ “có thể”. Một số quan sát đủ rõ để nói trực tiếp. Ví dụ, nếu bộ đếm và mẫu số đúng, có thể nói “451 trên 10.000 request lỗi”. Điều cần hạn chế là bước nhảy từ con số đó sang nguyên nhân.
+Not every statement needs the word “maybe.” Some observations are clear enough to state directly. For example, if counters and denominators are right, you can state “451 out of 10,000 requests failed.” What must be restrained is leaping from that figure to causation.
 
-Một giả thuyết có thể rất hợp lý nhưng vẫn chưa được kiểm chứng. Một nguyên nhân đã kiểm chứng cũng cần phạm vi: service nào, cấu hình nào, loại tải nào và phần triệu chứng nào nó giải thích.
+A hypothesis can sound highly plausible and still remain unverified. A verified cause also requires scope: which service, which config, which load pattern, and which portion of symptoms it explains.
 
-Không cần chờ hiểu mọi điều của hệ thống mới có thể kết luận. Cần biết kết luận đang dựa trên điều gì và chưa bao phủ phần nào.
+You do not need to understand everything about the system before concluding. You need to know what the conclusion rests on and what it leaves uncovered.
 
-## 2. Bắt đầu bằng triệu chứng thay vì tên nguyên nhân
+## 2. Start from Symptoms Rather Than Naming the Cause
 
-So sánh:
+Compare:
 
 ```text
-Phát biểu A:
-Bản triển khai mới gây lỗi database.
+Statement A:
+The new deployment caused database errors.
 
-Phát biểu B:
-Từ khoảng 15:04 UTC, tỷ lệ lỗi tạo đơn ở region-b tăng.
-Một nhóm request có thời gian chờ ở thao tác dữ liệu.
-Version mới và một thay đổi cấu hình xuất hiện trong cửa sổ liên quan.
+Statement B:
+Starting around 15:04 UTC, order-creation error rate rose in region-b.
+A cohort of requests shows wait time during data operations.
+A new version and a configuration change appeared in the relevant window.
 ```
 
-B cho phép kiểm tra nhiều giải thích. A đã chọn nguyên nhân trước khi nêu bằng chứng.
+B allows testing multiple explanations. A picked a cause before stating evidence.
 
-Một mô tả ban đầu cần:
+An initial description needs:
 
-- Kết quả không đạt là gì.
-- Phạm vi service, môi trường và thao tác.
-- Nhóm bị ảnh hưởng.
-- Khoảng thời gian và độ chính xác.
-- Nguồn dữ liệu cùng giới hạn rõ.
-- Điều đội chưa biết.
+- What outcome failed.
+- Service, environment, and operation scope.
+- Affected cohort.
+- Time range and precision.
+- Data sources with clear limitations.
+- What the team does not yet know.
 
-Mẫu:
+Template:
 
 ```text
 Service: checkout-api
 Environment: prod
-Thao tác: tạo đơn hàng
-Cửa sổ: 14:45–15:30 UTC
-Triệu chứng: timeout tăng và độ trễ cao ở region-b
-Chưa biết: phần chờ nằm ở ứng dụng, database hay đường kết nối
+Operation: order creation
+Window: 14:45–15:30 UTC
+Symptom: increased timeouts and high latency in region-b
+Unknown: whether the wait sits in the app, database, or network path
 ```
 
-Không ghi “database chết” chỉ vì ứng dụng ghi một exception có chữ database. Nội dung exception mô tả điểm phát hiện lỗi, có thể khác nơi cơ chế gây lỗi bắt đầu.
+Do not write “database died” just because the application logged an exception containing the word database. Exception text describes where the error was detected, which can differ from where the causal mechanism started.
 
-## 3. Tương quan có thể xuất hiện theo nhiều cách
+## 3. Correlation Can Arise in Multiple Ways
 
-Hai đại lượng biến đổi cùng nhau có thể có những cách giải thích khác nhau:
+Two quantities moving together can have different explanations:
 
-| Khả năng | Ví dụ vận hành |
+| Possibility | Operational example |
 | --- | --- |
-| A góp phần gây B | Retry làm tăng tải dependency |
-| B góp phần gây A | Dependency chậm làm client retry nhiều |
-| C tác động lên cả A và B | Traffic tăng làm cả CPU và latency tăng |
-| A và B phản ánh cùng một nguồn | Hai dashboard dùng cùng một metric |
-| Các nhóm bị trộn | Version mới nhận nhiều traffic ở region đang lỗi |
-| Thay đổi cách đo | Instrumentation mới làm cả error count và log count tăng |
-| Trùng thời điểm | Hai hoạt động độc lập diễn ra gần nhau |
+| A contributes to B | Retries increase dependency load |
+| B contributes to A | Slow dependency causes client retries |
+| C affects both A and B | Traffic growth increases both CPU and latency |
+| A and B reflect the same source | Two dashboards query the exact same metric |
+| Cohorts are confounded | New version receives most traffic in the failing region |
+| Measurement changed | New instrumentation raises both error count and log count |
+| Time coincidence | Two independent activities happen close together |
 
-Một sơ đồ giả thuyết:
+A hypothesis diagram:
 
 ```mermaid
 flowchart LR
-    T[Lưu lượng hoặc cơ cấu request] --> C[CPU tăng]
-    T --> L[Latency tăng]
-    L --> R[Retry tăng]
-    R --> D[Tải dependency tăng]
+    T[Traffic or request mix] --> C[CPU rises]
+    T --> L[Latency rises]
+    L --> R[Retries rise]
+    R --> D[Dependency load rises]
 ```
 
-Sơ đồ không khẳng định đây là cơ chế của mọi hệ thống. Nó cho thấy vì sao thấy CPU và latency tăng chưa đủ để chọn chiều CPU → latency.
+The diagram does not claim this is every system's mechanism. It shows why seeing CPU and latency rise together is not enough to pick the direction CPU → latency.
 
-Muốn phân biệt, cần hỏi điều gì xảy ra trước, đường xử lý nào liên quan và phép so sánh nào có thể tách các khả năng.
+To distinguish them, ask what occurred first, which code path is involved, and which comparison separates those possibilities.
 
-## 4. Giả thuyết phải tạo ra dự đoán phân biệt được
+## 4. Hypotheses Must Yield Distinguishable Predictions
 
-Một giả thuyết tốt nên chứa:
+A strong hypothesis should include:
 
 ```text
-Nếu cơ chế X đang xảy ra trong điều kiện Y,
-thì sẽ quan sát dấu hiệu Z ở phạm vi đã chọn.
+If mechanism X is occurring under condition Y,
+then sign Z will be observed in the selected scope.
 
-Nếu không thấy Z trong dữ liệu có đủ khả năng đo,
-hoặc thấy một kết quả đối chứng trái với dự đoán,
-thì cần giảm ưu tiên hoặc sửa giả thuyết.
+If Z is absent in data capable of measuring it,
+or a control result contradicts the prediction,
+then deprioritize or revise the hypothesis.
 ```
 
-Ví dụ:
+Example:
 
-| Giả thuyết | Dự đoán cụ thể | Phép kiểm tra phân biệt |
+| Hypothesis | Specific prediction | Distinguishing check |
 | --- | --- | --- |
-| Version mới tự gây lỗi | Cùng region và loại request, version mới xấu hơn | So cohort version trong cùng điều kiện |
-| Query server chậm | Thời gian thực thi/wait phù hợp tăng ở DB | DBM đúng query và instance |
-| Pool quá nhỏ | Pending và thời gian lấy connection tăng | Pool metrics và đoạn instrument tương ứng |
-| Đường TCP chậm | Flow liên quan có thay đổi phù hợp | Network đúng client/server |
-| Traffic vượt năng lực | Tải hoặc cơ cấu tăng trước triệu chứng | Requests, concurrency và baseline phù hợp |
+| New version itself causes errors | Within same region and request type, new version performs worse | Compare version cohorts under identical conditions |
+| Server query is slow | Relevant execution/wait time rises on DB | DBM matching exact query and instance |
+| Pool is too small | Pending queue and connection acquisition time rise | Pool metrics and corresponding instrumented segments |
+| TCP path is slow | Relevant flows show matching shifts | Network telemetry for exact client/server |
+| Traffic exceeds capacity | Load or mix shifts before symptoms | Requests, concurrency, and matching baseline |
 
-“Có một lỗi hạ tầng đâu đó” chưa tạo ra một phép kiểm tra rõ. Hãy thu hẹp đến một cơ chế và điều kiện có thể đo.
+“There is an infrastructure fault somewhere” does not yield a crisp test. Narrow down to a measurable mechanism and condition.
 
-Google SRE mô tả troubleshooting như một vòng lặp giữa quan sát, giả thuyết và kiểm tra bằng dữ liệu hoặc thay đổi có kiểm soát. Việc giảm tác động có thể diễn ra trước khi hoàn tất phân tích nguyên nhân. [Effective Troubleshooting](https://sre.google/sre-book/effective-troubleshooting/).
+Google SRE describes troubleshooting as a loop between observation, hypothesis, and testing via data or controlled changes. Mitigation can happen before root cause analysis finishes. [Effective Troubleshooting](https://sre.google/sre-book/effective-troubleshooting/).
 
-Các bảng và tình huống trong bài là cách áp dụng phương pháp đó cho một cuộc điều tra Datadog cụ thể.
+The tables and scenario in this lesson apply that method to a concrete Datadog investigation.
 
-## 5. Kiểm tra dữ liệu trước khi tranh luận nguyên nhân
+## 5. Verify Data Before Debating Causes
 
-Một quan sát cần đủ ngữ cảnh để người khác kiểm tra:
+An observation needs enough context for others to verify:
 
-| Thành phần | Câu hỏi |
+| Component | Question |
 | --- | --- |
-| Nguồn | Metric, log, trace, profile hay event? |
-| Danh tính | Service, env, version, host, database hoặc flow nào? |
-| Thời gian | Cửa sổ cố định và múi giờ nào? |
-| Đơn vị | Request, attempt, tác vụ, giây hay phần trăm? |
-| Tổng hợp | Sum, average, percentile hoặc snapshot? |
-| Mẫu số | Tỷ lệ được tính trên tập nào? |
-| Độ bao phủ | Có sampling, dữ liệu thiếu hoặc group bị bỏ sót không? |
-| Độ mới | Điểm dữ liệu gần nhất và thời điểm tiếp nhận? |
+| Source | Metric, log, trace, profile, or event? |
+| Identity | Which service, env, version, host, database, or flow? |
+| Time | Which fixed window and timezone? |
+| Unit | Requests, attempts, tasks, seconds, or percent? |
+| Aggregation | Sum, average, percentile, or snapshot? |
+| Denominator | Over which set is the rate calculated? |
+| Coverage | Any sampling, missing data, or excluded groups? |
+| Freshness | Latest data point and ingestion time? |
 
-Hai người có thể tranh luận về nguyên nhân trong khi đang nhìn hai môi trường khác nhau. Xác nhận scope thường giải quyết được bất đồng sớm hơn việc mở thêm nhiều công cụ.
+Two people can argue over root causes while unknowingly looking at two different environments. Confirming scope usually settles disagreements sooner than opening extra tools.
 
-Một graph error rate của toàn service và một trace từ endpoint ít dùng không tự có cùng phạm vi. Nếu chọn trace để minh họa, nói rõ nó đại diện điều gì và chưa đại diện điều gì.
+A service-wide error rate graph and a trace from a rarely used endpoint do not share the same scope. If picking a trace to illustrate, state what it represents and what it does not represent.
 
-Không coi việc query trả dữ liệu là xác nhận query đã đo đúng câu hỏi.
+Never treat a query returning data as confirmation that the query measures the right question.
 
-## 6. Phân biệt thời gian thao tác, có hiệu lực và được quan sát
+## 6. Distinguish Action Time, Effective Time, and Observed Time
 
-Một deployment có thể có:
+A deployment can have:
 
-- Thời gian pipeline bắt đầu.
-- Thời gian artifact được tạo.
-- Thời gian rollout bắt đầu.
-- Thời gian instance nhận cấu hình hoặc mã mới.
-- Thời gian request đầu tiên được quan sát.
-- Thời gian dữ liệu đến nền tảng.
-- Thời gian monitor chuyển trạng thái.
+- Pipeline start time.
+- Artifact build time.
+- Rollout start time.
+- Time instances received new config or code.
+- Time the first request was observed.
+- Time telemetry reached the platform.
+- Time a monitor changed state.
 
-Trong Datadog Deployment Tracking, first/last seen của version dựa trên traces quan sát được. Chỉ báo error types mới phản ánh lỗi chưa thấy ở version trước, không chứng minh version mới đã đưa lỗi đó vào. [Deployment Tracking](https://docs.datadoghq.com/tracing/services/deployment_tracking/).
+In Datadog Deployment Tracking, a version's first/last seen relies on observed traces. New error-type indicators reflect errors not seen in prior versions; they do not prove the new version introduced that error. [Deployment Tracking](https://docs.datadoghq.com/tracing/services/deployment_tracking/).
 
-Vì vậy, “version xuất hiện lúc 15:00” phải nói rõ nguồn đang mô tả mốc nào.
+Therefore, “the version appeared at 15:00” must clarify which timestamp the source describes.
 
-Nếu metric theo bucket một phút và event đến trễ, khoảng cách vài giây trên giao diện chưa đủ để xếp thứ tự chắc chắn. Ghi khoảng thời gian chưa xác định chính xác thay vì tạo một timeline có độ chính xác giả.
+With one-minute metric buckets and late-arriving events, a gap of a few seconds in the UI is not enough to enforce strict ordering. Record the uncertain interval rather than constructing a timeline with false precision.
 
-Trình tự thời gian đúng là điều kiện quan trọng cho một cơ chế, nhưng chỉ “A trước B” chưa đủ chứng minh “A gây B”.
+Accurate chronological order is an important condition for a mechanism, yet “A before B” alone does not prove “A caused B.”
 
-## 7. Dùng Change Tracking để tìm ứng viên, rồi kiểm tra cơ chế
+## 7. Use Change Tracking to Spot Candidates, Then Verify Mechanism
 
-Change Tracking hiển thị thay đổi liên quan service và dependencies, có thể xem trong ngữ cảnh monitor, service hoặc dashboard theo điều kiện thiết lập. [Change Tracking](https://docs.datadoghq.com/change_tracking/).
+Change Tracking surfaces changes related to services and dependencies, viewable in monitor, service, or dashboard context depending on setup. [Change Tracking](https://docs.datadoghq.com/change_tracking/).
 
-Khi một thay đổi nằm gần triệu chứng, ghi nó thành một ứng viên:
-
-```text
-Ứng viên C1:
-Thay đổi cấu hình pool của checkout-api tại region-b.
-
-Điều đã biết:
-Có bản ghi thay đổi trong cửa sổ.
-
-Chưa biết:
-Giá trị runtime đã áp dụng ở instance nào.
-Thời điểm có hiệu lực.
-Điều kiện tải có đủ làm giới hạn mới gây chờ không.
-```
-
-Đừng chọn thay đổi gần nhất chỉ vì nó gần nhất. Một thay đổi trước đó có thể cần thời gian tích lũy mới gây biểu hiện; một thay đổi mới có thể hoàn toàn độc lập.
-
-Không thấy change event cũng chưa chứng minh hệ thống không đổi. Cần biết nguồn nào được thu thập và tên đối tượng có khớp không.
-
-## 8. Tình huống: version mới có tỷ lệ lỗi tổng cao hơn
-
-Đội quan sát:
+When a change sits near symptoms, log it as a candidate:
 
 ```text
-15:00: rollout version v63 bắt đầu.
-15:02: cấu hình pool ở region-b được cập nhật.
-Khoảng 15:04: lỗi tạo đơn bắt đầu tăng trong dữ liệu.
-15:09: monitor cảnh báo.
+Candidate C1:
+Pool configuration change on checkout-api in region-b.
+
+Known:
+Change record exists within the window.
+
+Unknown:
+Which instances applied the runtime value.
+When it took effect.
+Whether load conditions suffice for the new limit to cause waiting.
 ```
 
-Trong cùng một cửa sổ, tổng theo version:
+Do not pick the closest change solely because it is closest. An earlier change might need accumulation time before symptoms emerge; a recent change might be completely independent.
 
-| Version | Request | Request lỗi | Tỷ lệ lỗi |
+Not seeing a change event also does not prove the system stayed unchanged. Know which sources are collected and whether object names match.
+
+## 8. Scenario: New Version Has a Higher Overall Error Rate
+
+The team observes:
+
+```text
+15:00: rollout of version v63 starts.
+15:02: pool config in region-b is updated.
+Around 15:04: order-creation errors begin rising in data.
+15:09: monitor alerts.
+```
+
+In the same window, totals by version:
+
+| Version | Requests | Failed requests | Error rate |
 | --- | ---: | ---: | ---: |
-| v62 | 10.000 | 59 | 0,59% |
-| v63 | 10.000 | 451 | 4,51% |
+| v62 | 10,000 | 59 | 0.59% |
+| v63 | 10,000 | 451 | 4.51% |
 
-Kết luận quan sát:
+Observed conclusion:
 
-> Trong tập request đã chọn, v63 có tỷ lệ lỗi tổng cao hơn v62.
+> In the selected request set, v63 has a higher overall error rate than v62.
 
-Kết luận chưa được chứng minh:
+Unproven conclusion:
 
-> Mã của v63 gây lỗi.
+> v63 code causes errors.
 
-Lý do cần kiểm tra tiếp: traffic của hai version có thể khác region, endpoint, khách hàng hoặc đường xử lý. Một version có thể nhận phần lớn nhóm đã có vấn đề vì cách rollout/routing.
+Why further checking is needed: traffic across the two versions may differ by region, endpoint, customer, or execution path. One version may receive most of an already troubled cohort due to rollout/routing rules.
 
-Bảng tổng cho thấy cần điều tra v63, nhưng chưa tách được tác động của version khỏi cơ cấu traffic.
+The summary table shows v63 needs investigation, yet has not separated version effects from traffic mix.
 
-## 9. Tách cohort để tìm biến đang bị trộn
+## 9. Slice Cohorts to Uncover Confounded Variables
 
-Cùng tập request đó được chia theo region:
+The same request set split by region:
 
-| Region | Version | Request | Request lỗi | Tỷ lệ lỗi |
+| Region | Version | Requests | Failed requests | Error rate |
 | --- | --- | ---: | ---: | ---: |
-| region-a | v62 | 9.000 | 9 | 0,1% |
-| region-a | v63 | 1.000 | 1 | 0,1% |
-| region-b | v62 | 1.000 | 50 | 5,0% |
-| region-b | v63 | 9.000 | 450 | 5,0% |
+| region-a | v62 | 9,000 | 9 | 0.1% |
+| region-a | v63 | 1,000 | 1 | 0.1% |
+| region-b | v62 | 1,000 | 50 | 5.0% |
+| region-b | v63 | 9,000 | 450 | 5.0% |
 
-Phép tính khớp với bảng tổng:
+Math matches the summary table:
 
 ```text
-v62: (9 + 50) / (9.000 + 1.000) = 0,59%
-v63: (1 + 450) / (1.000 + 9.000) = 4,51%
+v62: (9 + 50) / (9,000 + 1,000) = 0.59%
+v63: (1 + 450) / (1,000 + 9,000) = 4.51%
 ```
 
-Trong từng region, hai version có cùng tỷ lệ lỗi trong dữ liệu minh họa. Version mới nhận nhiều traffic ở region-b hơn nên tỷ lệ tổng cao hơn.
+Within each region, both versions have identical error rates in the illustrative data. The new version simply handled more traffic in `region-b`, making its overall rate higher.
 
-Điều này làm yếu giả thuyết “chỉ mã v63 gây lỗi”. Nó chưa chứng minh region tự nó là nguyên nhân. Region là một chiều phân nhóm; bên trong có thể khác cấu hình, database, routing hoặc loại workload.
+This weakens the hypothesis “only v63 code causes errors.” It does not prove region itself is the cause. Region is a grouping dimension; inside it may differ config, databases, routing, or workload types.
 
-Cách ghi:
+How to record:
 
-> Khác biệt tỷ lệ tổng được giải thích bởi cơ cấu traffic theo region trong bảng hiện tại. Cần kiểm tra điều kiện riêng của region-b; chưa xác nhận version là cơ chế gây lỗi.
+> The difference in overall rate is explained by traffic mix across regions in the current table. Need to check region-b's specific conditions; version is not confirmed as the fault mechanism.
 
-Đừng chỉ đổi nghi phạm từ “version” thành “region” rồi dừng. Cần một cơ chế có thể kiểm chứng.
+Do not just swap the suspect from “version” to “region” and stop. Find a testable mechanism.
 
-## 10. Giữ ý nghĩa của nhóm đối chứng
+## 10. Preserve the Meaning of Control Cohorts
 
-Một nhóm khỏe có ích khi giúp trả lời “nếu không có điều kiện nghi ngờ thì chuyện gì khác?”.
+A healthy cohort helps answer “without the suspected condition, what differs?”
 
-Với ví dụ:
+For the example:
 
-| So sánh | Điều có thể giúp |
+| Comparison | What it helps with |
 | --- | --- |
-| v62 và v63 trong region-b | Tách giả thuyết chỉ do version |
-| Region-a và region-b cùng version | Tìm khác biệt theo môi trường vận hành |
-| Trước/sau cấu hình ở region-b | Tìm thay đổi theo thời gian |
-| Region-b trước/sau, giữ region-a làm tham chiếu | Kiểm tra xu hướng chung diễn ra đồng thời |
+| v62 vs v63 in region-b | Isolates version-only hypothesis |
+| region-a vs region-b on same version | Finds operational environment differences |
+| Before/after config in region-b | Finds changes over time |
+| region-b before/after, using region-a as reference | Checks concurrent global trends |
 
-Nhóm đối chứng phải được xem về khả năng so sánh:
+Control cohorts must be evaluated for comparability:
 
-- Có cùng endpoint và định nghĩa lỗi không?
-- Traffic có tương đương về loại công việc không?
-- Có khác dependency hoặc dữ liệu không?
-- Một nhóm có ít mẫu hơn nhiều không?
-- Có spillover qua tài nguyên dùng chung không?
+- Do they share the same endpoint and error definition?
+- Is traffic equivalent in work type?
+- Do dependencies or datasets differ?
+- Does one cohort have far fewer samples?
+- Is there spillover across shared resources?
 
-Nếu canary và control cùng dùng một database, lỗi do database chung có thể làm cả hai xấu. Khi đó, hai nhóm giống nhau không chứng minh version không có tác động nào; nó chỉ không tách được tác động qua tài nguyên chung bằng phép so đó.
+If canary and control share one database, a fault in that shared database can degrade both. In that case, two cohorts behaving alike does not prove the version has zero effect; that comparison simply cannot isolate shared-resource effects.
 
-Không gọi mọi so sánh trước/sau là thử nghiệm có đối chứng. Có thể có thay đổi thời gian, tải hoặc cấu hình đồng thời chưa được giữ ổn định.
+Do not call every before/after comparison a controlled experiment. Time, load, or concurrent config changes may not have stayed constant.
 
-## 11. Phân biệt mẫu số với mức phổ biến của một tag
+## 11. Distinguish Denominator from Tag Prevalence
 
-Một tag xuất hiện nhiều trong error events có thể do nó phổ biến trong toàn bộ traffic.
+A tag appearing frequently in error events may simply be common across all traffic.
 
-Ví dụ:
-
-```text
-Version v63 chiếm phần lớn errors.
-Version v63 cũng chiếm phần lớn request ở region đang lỗi.
-```
-
-Câu hỏi cần là:
+Example:
 
 ```text
-Tỷ lệ lỗi trong nhóm = errors của nhóm / requests của nhóm
+Version v63 accounts for most errors.
+Version v63 also accounts for most requests in the failing region.
 ```
 
-Không chỉ là:
+The question needed is:
 
 ```text
-Tỷ trọng errors = errors của nhóm / mọi errors
+Within-group error rate = group errors / group requests
 ```
 
-Hai số trả lời hai câu khác nhau.
+Not solely:
 
-Watchdog Insights có outliers là tags xuất hiện quá mức trong loại sự kiện hoặc liên quan metrics cao hơn trong query/time frame đang chọn. Đây là gợi ý để thu hẹp điều tra. Thay scope bằng một insight cũng thay tập dữ liệu đang xem. [Watchdog Insights](https://docs.datadoghq.com/watchdog/insights/).
+```text
+Error share = group errors / all errors
+```
 
-Khi đi theo một insight, ghi lại scope trước và sau. Một kết quả có thể biến mất sau khi lọc vì nhóm được chọn đã trở thành baseline của góc nhìn mới, không nhất thiết vì vấn đề hết.
+The two numbers answer two different questions.
 
-Một tag overrepresented giúp tìm cohort. Nó chưa tự là cơ chế gây lỗi.
+Watchdog Insights surfaces outliers—tags overrepresented in an event type or linked to higher metrics within the active query/time frame. This is a hint to narrow investigation. Changing scope via an insight also changes the viewed dataset. [Watchdog Insights](https://docs.datadoghq.com/watchdog/insights/).
 
-## 12. Lập danh sách giả thuyết cạnh tranh
+When following an insight, record scope before and after. A finding may vanish after filtering because the chosen cohort became the baseline of the new view, not necessarily because the issue went away.
 
-Sau phân nhóm, đội giữ các giả thuyết sau:
+An overrepresented tag helps locate a cohort. It is not by itself the causal mechanism.
 
-| Mã | Giả thuyết | Dự đoán phân biệt |
+## 12. List Competing Hypotheses
+
+After slicing, the team maintains these hypotheses:
+
+| Code | Hypothesis | Distinguishing prediction |
 | --- | --- | --- |
-| H1 | Mã v63 gây lỗi riêng | Trong cùng region và workload, v63 vẫn xấu hơn |
-| H2 | Pool của region-b bị giảm quá mức | Chờ lấy connection tăng, cả hai version cùng ảnh hưởng |
-| H3 | Database của region-b chậm | Query execution hoặc waits phù hợp tăng |
-| H4 | Đường network tới database lỗi | Flow liên quan có thay đổi tương ứng |
-| H5 | Tải/cơ cấu request region-b tăng | Mẫu số, concurrency hoặc loại request đổi trước lỗi |
+| H1 | v63 code specifically causes errors | Within same region and workload, v63 still performs worse |
+| H2 | region-b pool was lowered too much | Connection wait rises, affecting both versions together |
+| H3 | region-b database is slow | Matching query execution or waits rise |
+| H4 | Network path to database fails | Relevant flows show matching shifts |
+| H5 | region-b load/request mix increased | Denominator, concurrency, or request type changes before errors |
 
-Mỗi giả thuyết nên có owner hoặc bước kiểm tra để không bị treo như một danh sách phỏng đoán.
+Each hypothesis should have an owner or verification step so it does not linger as an idle guess list.
 
-Không cần mở vô hạn giả thuyết. Chọn vài cách giải thích phù hợp kiến trúc và bằng chứng, rồi cập nhật khi có dữ liệu mới.
+You do not need an endless list of hypotheses. Pick a handful fitting the architecture and evidence, then update as new data arrives.
 
-Nếu một quan sát mới không phù hợp giả thuyết ưu tiên, giữ quan sát đó và điều chỉnh hướng điều tra. Không lọc nó khỏi dashboard chỉ để câu chuyện nhất quán.
+If a new observation clashes with the priority hypothesis, keep the observation and adjust the investigation direction. Do not filter it off a dashboard just to keep the story tidy.
 
-## 13. Chọn phép kiểm tra có khả năng thay đổi quyết định
+## 13. Choose Tests Capable of Changing Decisions
 
-Không phải mọi dữ liệu bổ sung đều có giá trị như nhau. Một graph CPU toàn hệ thống có thể ít giúp phân biệt H2 và H3 hơn thời gian lấy connection của đúng request.
+Not all extra data carries equal value. A system-wide CPU graph helps distinguish H2 and H3 less than connection acquisition timing for the exact requests.
 
-Trước mỗi bước, hỏi:
+Before each step, ask:
 
 ```text
-Tôi đang kiểm tra giả thuyết nào?
-Nếu kết quả A thì bước tiếp theo là gì?
-Nếu kết quả B thì bước tiếp theo có khác không?
-Nguồn này có thực sự đo được điều cần phân biệt không?
+Which hypothesis am I testing?
+If result A, what is the next step?
+If result B, does the next step change?
+Does this source actually measure what needs distinguishing?
 ```
 
-Ví dụ thứ tự kiểm tra:
+Example test sequence:
 
-| Bước | Lý do chọn |
+| Step | Reason selected |
 | --- | --- |
-| Xác nhận cấu hình runtime của pool | Kiểm tra thay đổi có thật sự được áp dụng |
-| Đo thời gian chờ lấy connection | Tách chờ trước query khỏi query execution |
-| Xem query đúng instance | Kiểm tra server-side explanation |
-| Xem flow đúng cặp | Kiểm tra giả thuyết network cụ thể |
-| So workload/cơ cấu request | Kiểm tra yếu tố tải có làm phép so lệch |
+| Confirm runtime pool config | Verify whether change actually took effect |
+| Measure connection-acquisition wait | Separate pre-query wait from query execution |
+| Inspect queries on exact instance | Check server-side explanation |
+| Inspect flows on exact pair | Check specific network hypothesis |
+| Compare workload/request mix | Check whether load skews comparisons |
 
-Không nhất thiết thực hiện theo đúng thứ tự này ở mọi sự cố. Chọn bước có chi phí hợp lý và khả năng phân biệt lớn trong kiến trúc đang vận hành.
+You do not have to run this exact order in every incident. Pick steps with reasonable cost and high distinguishing power in the live architecture.
 
-Một câu “mở thêm logs để xem” có thể được làm rõ thành “tìm thời điểm request bắt đầu lấy connection và lúc nhận được connection để kiểm tra H2”.
+A vague “open more logs to look” becomes clearer as “find when requests started acquiring a connection and when they obtained one to test H2.”
 
-## 14. Từ event cấu hình tới bằng chứng có hiệu lực
+## 14. From Config Event to Effective Evidence
 
-Event trong ví dụ ghi pool được đổi từ 40 xuống 10 ở region-b. Đội cần xác nhận:
+The event in the example records the pool changing from 40 to 10 in `region-b`. The team must confirm:
 
-- Đối tượng thay đổi là pool nào.
-- Giá trị trước/sau đúng không.
-- Cả v62 và v63 dùng cấu hình này hay không.
-- Instance nào đã nạp.
-- Mốc có hiệu lực được xác định bằng nguồn nào.
-- Có cấu hình khác thay đổi trong cùng thao tác không.
+- Which pool changed.
+- Whether before/after values are accurate.
+- Whether both v62 and v63 use this config.
+- Which instances loaded it.
+- Which source verifies effective timestamp.
+- Whether other configs changed in the same operation.
 
-Kết quả giả định:
-
-```text
-Nguồn cấu hình ghi yêu cầu đổi giới hạn 40→10.
-Dữ liệu runtime xác nhận các instance thuộc scope region-b dùng giới hạn 10.
-Region-a vẫn dùng 40.
-Hai version ở region-b dùng cùng cấu hình pool.
-```
-
-Đây là bằng chứng mạnh hơn “có event ở timeline”. Nó nối được thao tác với trạng thái hệ thống.
-
-Nhưng vẫn chưa đủ để kết luận giới hạn 10 gây lỗi. Pool 10 có thể hoàn toàn đủ trong một workload khác. Cần chứng minh nó tạo điều kiện chờ trong workload đang xảy ra.
-
-Một thay đổi được áp dụng là sự thật về trạng thái. Tác động của thay đổi là một câu hỏi riêng.
-
-## 15. Kiểm tra cơ chế ở đúng ranh giới đo
-
-Trong ví dụ, đội đã có instrumentation cho:
+Hypothetical findings:
 
 ```text
-Parent: toàn bộ thao tác dữ liệu.
-Child: lấy connection.
-Child: thực thi query.
-Các đoạn xử lý còn lại được xác định.
+Config source logs a request to change limit 40→10.
+Runtime data confirms instances in region-b scope use limit 10.
+region-a still uses 40.
+Both versions in region-b share the same pool config.
 ```
 
-Quan sát giả định của một số request chậm phù hợp cohort:
+This is stronger evidence than “an event exists on the timeline.” It connects the action to system state.
 
-| Phần | Quan sát |
+Yet it still does not prove limit 10 caused errors. Pool 10 might be plenty under a different workload. You must demonstrate it created waiting under the active workload.
+
+An applied change is a fact about state. The impact of that change is a separate question.
+
+## 15. Verify the Mechanism at the Right Measurement Boundary
+
+In the example, the team has instrumentation for:
+
+```text
+Parent: entire data operation.
+Child: acquire connection.
+Child: execute query.
+Remaining processing segments identified.
+```
+
+Hypothetical observations for several slow requests matching the cohort:
+
+| Segment | Observation |
 | --- | --- |
-| Lấy connection | Chờ khoảng 1,9 giây |
-| Thực thi query sau khi lấy được connection | Khoảng 80 ms ở request mẫu |
-| Pool metrics | Active chạm giới hạn 10, pending tăng |
-| Request lỗi | Một số hết thời gian chờ lấy connection |
-| Hai version | Cùng kiểu biểu hiện trong region-b |
+| Acquire connection | Waited ~1.9 seconds |
+| Execute query after acquiring connection | ~80 ms in sample requests |
+| Pool metrics | Active hits limit 10, pending rises |
+| Failed requests | Several timed out waiting for connection |
+| Both versions | Identical pattern within region-b |
 
-Một sample không đủ đại diện tổng thể; đội cần đối chiếu nhiều request phù hợp và metric tổng hợp. Tuy vậy, các ranh giới trên giúp phân biệt “chờ tài nguyên ứng dụng” với “query đang thực thi ở server”.
+One sample does not represent the entire population; the team must cross-check multiple matching requests and aggregate metrics. Even so, those boundaries separate “waiting on app resource” from “query executing on server.”
 
-Chuỗi giải thích đang được củng cố:
+Strengthening causal chain:
 
 ```text
-Giới hạn pool giảm trong region-b
-→ mức connection sẵn có không đủ cho concurrency hiện tại
-→ request chờ lấy connection
-→ một phần request chạm timeout
-→ tỷ lệ lỗi và độ trễ tạo đơn tăng
+Pool limit lowered in region-b
+→ available connections insufficient for current concurrency
+→ requests wait to acquire connections
+→ a subset of requests hits timeout
+→ order-creation error rate and latency rise
 ```
 
-Mỗi mũi tên cần có bằng chứng hoặc được đánh dấu là suy luận. Nếu chưa đo concurrency hoặc vòng đời connection, ghi rõ phần chưa xác nhận.
+Each arrow needs evidence or must be marked as an inference. If concurrency or connection lifecycles were not measured, note the unconfirmed portions explicitly.
 
-Không cộng duration của các spans chồng nhau. Không gán một parent span dài thành thời gian database server nếu parent bao gồm cả chờ pool.
+Do not sum overlapping span durations. Do not attribute a long parent span to database server time if the parent includes pool waiting.
 
-## 16. Kết quả không hỗ trợ giả thuyết khác phải được ghi đúng phạm vi
+## 16. Findings Not Supporting Other Hypotheses Must Be Scoped Accurately
 
-Dữ liệu giả định bổ sung:
+Additional hypothetical data:
 
-| Nguồn | Kết quả | Ý nghĩa phù hợp |
+| Source | Finding | Appropriate meaning |
 | --- | --- | --- |
-| DBM | Query latency không tăng tương xứng trong scope đúng | H3 giảm ưu tiên cho phần chờ đang xét |
-| Network | RTT/errors gần baseline trên flow đã chọn | H4 chưa có bằng chứng hỗ trợ ở flow đó |
-| Request metrics | Lượng và cơ cấu đã kiểm tra gần baseline | H5 chưa giải thích được mức thay đổi |
-| Profiles | Không có CPU work tăng phù hợp trong process được chọn | Giảm ưu tiên cơ chế CPU ở scope đó |
+| DBM | Query latency did not rise proportionally in exact scope | H3 deprioritized for the examined wait segment |
+| Network | RTT/errors near baseline on chosen flow | H4 lacks supporting evidence on that flow |
+| Request metrics | Checked volume and mix near baseline | H5 does not explain the magnitude of change |
+| Profiles | No matching CPU work growth in chosen process | Deprioritize CPU mechanism in that scope |
 
-Không đổi những kết quả này thành “database, network và CPU chắc chắn không có vấn đề”. Chúng chỉ giới hạn những giải thích mà dữ liệu hiện tại có thể hỗ trợ.
+Do not turn those into “database, network, and CPU definitely have no issues.” They only bound which explanations current data supports.
 
-Ví dụ, DB query nhanh sau khi request lấy được connection không phủ nhận khả năng một transaction khác giữ connection lâu. Đó là giả thuyết khác về vòng đời tài nguyên, không phải cùng câu hỏi với “query cụ thể này chạy chậm”.
+For instance, fast DB queries once a connection is obtained do not rule out another transaction holding connections too long. That is a different hypothesis about resource lifecycles, not the same question as “is this specific query running slowly?”.
 
-Giữ câu hỏi hẹp giúp tránh việc một kết quả âm tính bị dùng quá rộng.
+Keeping questions narrow prevents a negative finding from being stretched too broadly.
 
-## 17. Thiếu bằng chứng chỉ có giá trị khi nguồn có khả năng quan sát
+## 17. Missing Evidence Only Has Value When the Source Can Observe It
 
-Trước khi nói “không thấy X nên loại X”, kiểm tra:
+Before saying “didn't see X so rule out X,” check:
 
-1. Nguồn đã được bật chưa?
-2. Có dữ liệu mới trong cửa sổ không?
-3. Scope có đúng không?
-4. Sampling hoặc snapshot có thể bỏ sót không?
-5. Loại dữ liệu có đo được hiện tượng đó không?
-6. Hiện tượng đủ lâu hoặc đủ thường xuyên để có cơ hội xuất hiện không?
+1. Is the source enabled?
+2. Is there fresh data in the window?
+3. Is the scope right?
+4. Could sampling or snapshots miss it?
+5. Can that data type measure that phenomenon?
+6. Did the phenomenon last long or occur often enough to appear?
 
-Datadog Query Samples là snapshot, không nhất thiết biểu diễn tất cả queries. Không thấy một query trong samples chưa chứng minh query không chạy. [Exploring Query Samples](https://docs.datadoghq.com/database_monitoring/query_samples/).
+Datadog Query Samples are snapshots and do not necessarily represent all queries. Not seeing a query in samples does not prove it never ran. [Exploring Query Samples](https://docs.datadoghq.com/database_monitoring/query_samples/).
 
-Tương tự, profile comparison cần workload tương đồng để tránh nhầm tăng tổng công việc với regression của code. [Compare Profiles](https://docs.datadoghq.com/profiler/compare_profiles/).
+Similarly, profile comparisons need comparable workloads to avoid confusing increased total work with a code regression. [Compare Profiles](https://docs.datadoghq.com/profiler/compare_profiles/).
 
-Một mẫu ghi:
+Recording template:
 
-> Chưa quan sát thấy tăng query latency ở normalized query và database instance đã chọn. Query metrics vẫn có dữ liệu trong cửa sổ. Kết quả làm yếu H3 đối với cohort này; chưa đánh giá các queries hoặc instance khác.
+> No increased query latency was observed for the selected normalized query and database instance. Query metrics still have data in the window. This weakens H3 for this cohort; other queries or instances were not evaluated.
 
-Câu có scope giúp người khác sử dụng bằng chứng mà không phải đoán giới hạn.
+Scoped statements let others rely on evidence without guessing its boundaries.
 
-## 18. Nhiều màn hình không đồng nghĩa nhiều bằng chứng độc lập
+## 18. Multiple Screens Do Not Equal Multiple Independent Pieces of Evidence
 
-Một lỗi có thể xuất hiện ở:
+A single fault can appear in:
 
-- Metric error rate.
-- Monitor dùng chính metric đó.
-- Dashboard sao chép query của monitor.
-- Bản tổng hợp tự động đọc cùng dữ liệu.
+- An error rate metric.
+- A monitor using that exact metric.
+- A dashboard copying the monitor's query.
+- An automated summary reading the same data.
 
-Bốn biểu diễn có thể cùng bắt nguồn từ một nguồn. Không coi đó là bốn lần xác nhận độc lập về cơ chế.
+Four representations can trace back to a single source. Do not count that as four independent confirmations of a mechanism.
 
-Ngược lại, các nguồn đo những ranh giới khác nhau có thể bổ sung nhau:
+Conversely, sources measuring different boundaries complement one another:
 
-| Bằng chứng | Vai trò |
+| Evidence | Role |
 | --- | --- |
-| Runtime config | Xác nhận giới hạn pool thực sự |
-| Pool gauge và acquisition timing | Xác nhận cơ chế chờ |
-| Request outcome | Xác nhận tác động xử lý |
-| Code hoặc cấu hình triển khai | Giải thích cách giới hạn được áp dụng |
-| Can thiệp có kiểm soát | Kiểm tra dự đoán khi điều kiện thay đổi |
+| Runtime config | Confirms actual pool limit |
+| Pool gauge and acquisition timing | Confirms waiting mechanism |
+| Request outcome | Confirms processing impact |
+| Code or deployment config | Explains how the limit was applied |
+| Controlled intervention | Tests prediction when conditions change |
 
-Các nguồn này vẫn có thể chia sẻ instrumentation hoặc sai lệch chung. Điều cần làm là hiểu quan hệ giữa chúng, không chỉ đếm số link.
+These sources can still share instrumentation or common biases. Understand how they relate rather than counting links.
 
-Nếu một AI summary trích lại note của người điều tra, summary không trở thành bằng chứng mới cho chính note đó.
+If an AI summary quotes the investigator's own note, that summary does not become fresh evidence for the note.
 
-## 19. Thiết kế can thiệp để kiểm tra dự đoán cụ thể
+## 19. Design Interventions to Test Specific Predictions
 
-Trong ca đang ảnh hưởng, hành động cần theo quyền và runbook của đội. Một can thiệp giảm tác động có thể đồng thời cung cấp bằng chứng, nhưng phục hồi người dùng là mục tiêu vận hành chính.
+During an active incident, actions must follow team permissions and runbooks. A mitigating intervention can also yield evidence, yet restoring users remains the primary operational goal.
 
-Với ví dụ, nếu quy trình cho phép khôi phục giới hạn đã được kiểm chứng trước đó, đội lập kế hoạch:
+In the example, if procedures permit restoring the previously verified limit, the team plans:
 
 ```text
 Target:
-Pool của checkout-api trong region-b.
+checkout-api pool in region-b.
 
-Hành động:
-Khôi phục giới hạn từ 10 về 40 theo cơ chế áp dụng được phép.
+Action:
+Restore limit from 10 to 40 using authorized mechanism.
 
-Giữ ngữ cảnh:
-Không đổi version v62/v63 trong cùng thao tác nếu không cần thiết.
-Ghi traffic, routing và thay đổi đồng thời.
+Keep context steady:
+Avoid changing v62/v63 in the same operation if unnecessary.
+Record traffic, routing, and concurrent changes.
 
-Dự đoán:
-Pending và thời gian lấy connection giảm.
-Timeout liên quan pool giảm.
-Request latency/error cải thiện dưới workload còn đại diện.
+Predictions:
+Pending queue and connection acquisition time drop.
+Pool-related timeouts drop.
+Request latency/errors improve while workload remains representative.
 
-Theo dõi tác động:
-Database và dependency có duy trì trạng thái phù hợp không?
+Monitor side effects:
+Do database and dependencies maintain healthy state?
 ```
 
-Đây là kế hoạch học tập, không phải chỉ thị thực hiện trên production.
+This is a learning plan, not an instruction to execute on production.
 
-Không dùng “thay một yếu tố” như lời bảo đảm tuyệt đối. Cách cập nhật pool có thể reset connections hoặc restart process. Nếu điều đó xảy ra, phải ghi như một phần can thiệp và xem nó có thể giải thích kết quả không.
+Do not treat “changing one factor” as an absolute guarantee. Updating a pool might reset connections or restart processes. If that happens, document it as part of the intervention and evaluate whether it could explain the result.
 
-## 20. Diễn giải cải thiện sau can thiệp
+## 20. Interpret Post-Intervention Improvement
 
-Giả sử timeline ghi:
+Suppose the timeline records:
 
-| Thời gian UTC | Quan sát |
+| UTC Time | Observation |
 | --- | --- |
-| 15:16 | Giá trị 40 được áp dụng và xác nhận trong scope |
-| 15:17 | Pending cùng thời gian lấy connection giảm |
-| 15:19 | Error rate và latency về gần baseline |
-| 15:19–15:29 | Traffic vẫn đại diện, hai version tiếp tục cùng chạy |
-| Sau đó | Đối chiếu tác vụ còn tồn theo tiêu chí riêng |
+| 15:16 | Value 40 applied and confirmed in scope |
+| 15:17 | Pending queue and connection acquisition time drop |
+| 15:19 | Error rate and latency return near baseline |
+| 15:19–15:29 | Traffic remains representative, both versions stay running |
+| Afterward | Cross-check backlogged tasks per separate criteria |
 
-Kết quả phù hợp với dự đoán H2. Đây là bằng chứng mạnh hơn một event đứng gần lỗi.
+Results align with H2's predictions. This is stronger evidence than an event merely occurring near errors.
 
-Vẫn hỏi:
+Still ask:
 
-- Có scale, routing hoặc dependency change đồng thời không?
-- Traffic hoặc loại request có giảm không?
-- Telemetry có còn hoạt động và giữ cùng định nghĩa không?
-- Can thiệp có reset state mà không phụ thuộc giới hạn pool không?
-- Có đủ cửa sổ để quan sát cơ chế từng gây lỗi không?
-- Nhóm người dùng cũ còn ảnh hưởng gì?
+- Were there concurrent scaling, routing, or dependency changes?
+- Did traffic or request mix drop?
+- Did telemetry stay active with identical definitions?
+- Did the intervention reset state independently of the pool limit?
+- Was the window long enough to observe the conditions that triggered errors?
+- Are earlier users still experiencing residual effects?
 
-Một kết luận phù hợp:
+An appropriate conclusion:
 
-> Trong phạm vi region-b và workload được ghi nhận, khôi phục giới hạn pool đi kèm giảm chờ lấy connection trước khi request error/latency cải thiện. Version được giữ nguyên trong cửa sổ đó. Bằng chứng hỗ trợ cơ chế thiếu connection; tiếp tục kiểm tra yếu tố đồng thời và xác nhận bằng môi trường tái hiện phù hợp.
+> Within region-b and recorded workload, restoring the pool limit was accompanied by reduced connection-acquisition wait before request errors/latency improved. Versions were held steady during that window. Evidence supports the connection-exhaustion mechanism; continue checking concurrent factors and verify in an appropriate reproduction environment.
 
-Không ghi “rollback thành công nên deployment là root cause”. Rollback có thể thay nhiều yếu tố, và từ “rollback” cần nêu rõ đã hoàn nguyên điều gì.
+Do not write “rollback succeeded so the deployment was root cause.” Rollback can alter multiple factors, and saying “rollback” must specify exactly what was reverted.
 
-## 21. Phục hồi sau restart chưa xác định duy nhất nguyên nhân
+## 21. Recovery After Restart Does Not Uniquely Identify Cause
 
-Restart có thể:
+A restart can:
 
-- Giải phóng state hoặc tài nguyên đang bị giữ.
-- Tạo lại connection.
-- Nạp cấu hình mới.
-- Chuyển traffic sang instance khác.
-- Làm cache trở về trạng thái khác.
-- Tạm thay đổi workload.
+- Release held state or resources.
+- Recreate connections.
+- Load fresh configuration.
+- Shift traffic to other instances.
+- Reset caches to a different state.
+- Temporarily alter workload.
 
-Vì vậy, restart làm hệ thống tốt lên là một quan sát có ích nhưng có nhiều cách giải thích.
+Thus, a restart improving the system is a useful observation with multiple explanations.
 
-Một hồ sơ nên ghi:
+A record should note:
 
 ```text
-Restart đã giảm triệu chứng trong cửa sổ quan sát.
-Chưa phân biệt được nguyên nhân là connection state, cấu hình nạp lại
-hay tác động khác của restart.
-Cần xem trạng thái trước restart và điều kiện tái diễn.
+Restart reduced symptoms within the observed window.
+Cannot distinguish whether cause was connection state, reloaded config,
+or another restart side effect.
+Need to inspect pre-restart state and recurrence conditions.
 ```
 
-Không cần giữ hệ thống lỗi để có bằng chứng “đẹp”. Khi cần giảm tác động ngay, thực hiện theo runbook rồi giữ mức kết luận phù hợp.
+You do not need to leave a system broken just to gather “clean” evidence. When immediate mitigation is needed, follow runbooks and keep conclusion certainty proportional.
 
-Nếu chỉ có dữ liệu sau restart và thiếu dữ liệu trước, có thể chưa đủ xác định nguyên nhân cuối. Ghi khoảng trống là kết quả hợp lệ, đồng thời chọn instrumentation có mục tiêu cho lần quan sát tiếp theo.
+If only post-restart data exists while pre-restart data is missing, final cause may remain undetermined. Recording the gap is a valid outcome, alongside choosing targeted instrumentation for next time.
 
-## 22. Tái hiện cơ chế trong môi trường phù hợp
+## 22. Reproduce the Mechanism in an Appropriate Environment
 
-Không cần cố tạo lại sự cố trên production để đạt tiêu chuẩn “đã kiểm chứng”.
+You do not need to re-break production to meet a “verified” standard.
 
-Một kiểm tra trong môi trường học tập hoặc thử nghiệm có thể giữ:
+A test in a learning or staging environment can hold:
 
-- Cùng đường xử lý có liên quan.
-- Phiên bản và cấu hình được ghi rõ.
-- Loại workload, concurrency và dữ liệu có ý nghĩa.
-- Các giới hạn dependency đã biết.
-- Cách đo acquisition time, pending và outcome.
-- Cleanup/reset được kiểm soát giữa các lần.
+- The same relevant code path.
+- Clearly recorded version and config.
+- Meaningful workload type, concurrency, and data.
+- Known dependency limits.
+- Measurements for acquisition time, pending queue, and outcomes.
+- Controlled cleanup/reset between runs.
 
-Thiết kế minh họa:
+Illustrative design:
 
 ```text
-Chạy workload đại diện với pool 40.
-Ghi baseline chờ connection và kết quả request.
+Run representative workload with pool 40.
+Record baseline connection wait and request outcomes.
 
-Trong môi trường thử nghiệm được phép:
-Áp dụng pool 10, giữ điều kiện đã xác định.
-Kiểm tra pending, acquisition time và timeout.
+In an authorized test environment:
+Apply pool 10, holding defined conditions steady.
+Inspect pending queue, acquisition time, and timeouts.
 
-Khôi phục pool 40 theo cùng quy trình.
-Kiểm tra cơ chế có trở về như dự đoán không.
+Restore pool 40 using the same procedure.
+Check whether the mechanism reverts as predicted.
 
-Lặp lại ở mức cần thiết để phân biệt với biến động ngẫu nhiên.
-Ghi yếu tố nào vẫn khác production.
+Repeat as needed to separate from random noise.
+Record which factors still differ from production.
 ```
 
-Đây là mô tả kế hoạch kiểm chứng, không phải lệnh tải hoặc cấu hình sẵn để chạy.
+This describes a verification plan, not load commands or ready-to-run configs.
 
-Nếu không tái hiện, không tự kết luận H2 sai hoặc môi trường thử “không đáng tin”. Kiểm tra điều kiện còn thiếu: thời gian giữ connection, workload mix, dependency latency hoặc giới hạn khác.
+If it fails to reproduce, do not conclude H2 is false or the test environment is “unreliable.” Check missing conditions: connection hold time, workload mix, dependency latency, or other limits.
 
-## 23. Nguyên nhân đã kiểm chứng cần giải thích được cả phạm vi và cơ chế
+## 23. A Verified Cause Must Explain Both Scope and Mechanism
 
-Trong tình huống, một kết luận được củng cố có thể là:
+In the scenario, a reinforced conclusion can read:
 
-> Giới hạn pool ở region-b bị giảm từ 40 xuống 10 và đã được áp dụng cho cả hai version. Dưới workload đang vận hành, request chờ connection tăng và một phần chạm timeout. Khôi phục giới hạn làm cơ chế chờ giảm trong khi version và workload được giữ tương đối ổn định. Kiểm tra ở môi trường thử phù hợp tái hiện cùng cơ chế khi dùng giới hạn thấp.
+> The pool limit in region-b was lowered from 40 to 10 and took effect on both versions. Under active workload, connection wait increased and a subset hit timeouts. Restoring the limit reduced the waiting mechanism while versions and workload stayed relatively steady. Testing in a suitable environment reproduced the same mechanism under the low limit.
 
-Kết luận này trả lời:
+This conclusion answers:
 
-| Câu hỏi | Phần được giải thích |
+| Question | What is explained |
 | --- | --- |
-| Vì sao region-b xấu? | Cấu hình có hiệu lực tại region-b |
-| Vì sao cả hai version lỗi? | Dùng chung điều kiện pool |
-| Vì sao v63 có tỷ lệ tổng cao hơn? | Nhận nhiều traffic ở region-b hơn |
-| Vì sao request chậm? | Chờ lấy connection trước query |
-| Vì sao hoàn nguyên giúp? | Điều kiện giới hạn được thay theo dự đoán |
-| Giới hạn kết luận? | Workload, scope và môi trường đã kiểm tra |
+| Why was region-b degraded? | Config took effect in region-b |
+| Why did both versions fail? | Shared the same pool condition |
+| Why did v63 have higher overall rate? | Received more traffic in region-b |
+| Why were requests slow? | Waited for connections before querying |
+| Why did reverting help? | Constraint condition changed as predicted |
+| Conclusion limits? | Tested workload, scope, and environment |
 
-“Đã kiểm chứng” không có nghĩa mọi câu hỏi về hệ thống đều đóng. Có thể còn chưa biết tại sao cấu hình sai được phát hành hoặc vì sao kiểm thử trước đó không bắt được.
+“Verified” does not mean every question about the system is closed. Why the bad config shipped or why pre-release checks missed it may still be unknown.
 
-Nhưng cũng không cần làm yếu một cơ chế đã có bằng chứng chỉ vì chưa biết mọi yếu tố tổ chức. Tách các cấp giải thích.
+Yet do not weaken an evidenced mechanism just because organizational factors remain unclear. Separate the layers of explanation.
 
-## 24. Phân biệt trigger, cơ chế, yếu tố góp phần và khoảng trống phòng ngừa
+## 24. Distinguish Trigger, Mechanism, Contributing Factors, and Prevention Gaps
 
-Một hồ sơ nguyên nhân có thể có nhiều lớp:
+A cause profile can span multiple layers:
 
-| Lớp | Ví dụ trong tình huống |
+| Layer | Example in scenario |
 | --- | --- |
-| Trigger | Cấu hình pool thay đổi và có hiệu lực |
-| Cơ chế gần triệu chứng | Chờ connection rồi timeout |
-| Điều kiện góp phần | Thời gian giữ connection và concurrency hiện tại |
-| Cách ảnh hưởng lan rộng | Nhiều request chờ, retry có thể làm tải tăng |
-| Khoảng trống phát hiện | Monitor chỉ phát sau cửa sổ đánh giá |
-| Khoảng trống ngăn ngừa | Chưa có validation cấu hình theo workload phù hợp |
+| Trigger | Pool config changed and took effect |
+| Proximate mechanism | Connection wait followed by timeout |
+| Contributing condition | Connection hold time and active concurrency |
+| Propagation path | Requests queued; retries may amplify load |
+| Detection gap | Monitor only fired after evaluation window |
+| Prevention gap | No config validation matched to workload |
 
-Không coi “người thao tác nhầm” là một cơ chế kỹ thuật đầy đủ. Cần hiểu hệ thống đã cho phép giá trị đó có hiệu lực như thế nào và vì sao ảnh hưởng xuất hiện.
+Do not treat “human error” as a complete technical mechanism. Understand how the system allowed that value to take effect and why impact emerged.
 
-Cũng không tự bịa yếu tố tổ chức. Nếu chưa xem quy trình review hoặc validation, ghi đó là câu hỏi tiếp theo chứ không kết luận đội “không có quy trình”.
+Also do not invent organizational flaws. If you have not checked review or validation workflows, log that as a follow-up question rather than concluding the team “has no process.”
 
-Một sự cố có thể cần nhiều điều kiện cùng xuất hiện. Việc tìm một trigger không loại vai trò của thiết kế pool, transaction lifecycle hoặc retry policy.
+An incident can require multiple conditions co-occurring. Finding a trigger does not erase the role of pool design, transaction lifecycles, or retry policies.
 
-## 25. Dùng kết quả tự động như một nguồn hỗ trợ có ngữ cảnh
+## 25. Use Automated Results as Context-Aware Support
 
-Watchdog RCA của Datadog dùng nhiều nguồn như APM, deployment tracking, infrastructure metrics và log anomalies để tự động hóa điều tra sơ bộ. Tài liệu phân biệt root cause, critical failure và impact; độ bao phủ nguyên nhân được hỗ trợ có phạm vi cụ thể. [Watchdog RCA](https://docs.datadoghq.com/watchdog/rca/).
+Datadog Watchdog RCA combines sources like APM, deployment tracking, infrastructure metrics, and log anomalies to automate preliminary investigation. Docs distinguish root cause, critical failure, and impact; supported root-cause coverage has specific boundaries. [Watchdog RCA](https://docs.datadoghq.com/watchdog/rca/).
 
-Khi công cụ đề xuất một nguyên nhân:
+When a tool suggests a cause:
 
-1. Đọc đối tượng và cửa sổ.
-2. Mở dữ liệu nó tham chiếu.
-3. So với phạm vi ảnh hưởng đã biết.
-4. Kiểm tra cơ chế đề xuất có phù hợp kiến trúc không.
-5. Tìm bằng chứng phân biệt với giả thuyết cạnh tranh.
-6. Ghi rõ phần là kết quả công cụ và phần đội đã kiểm chứng.
+1. Read the entity and window.
+2. Open the data it references.
+3. Compare against known impact scope.
+4. Check whether the suggested mechanism fits architecture.
+5. Seek evidence distinguishing it from competing hypotheses.
+6. Distinguish tool output from what the team has verified.
 
-Nếu giao diện dùng nhãn “Root cause”, vẫn cần giữ ngữ cảnh đó trong hồ sơ:
+Even if the UI uses the label “Root cause,” preserve that context in records:
 
-> Watchdog đề xuất version change trong phạm vi phân tích. Đội đã kiểm tra cohort và đang đánh giá thay đổi cấu hình đồng thời.
+> Watchdog suggested a version change within its analysis scope. The team checked cohorts and is evaluating a concurrent config change.
 
-Không đổi tên thuật ngữ sản phẩm; chỉ phân biệt kết quả do hệ thống đưa ra với mức xác nhận vận hành của đội.
+Do not rename product terminology; simply distinguish system-generated output from the team's operational confirmation.
 
-Một kết quả tự động không tìm thấy nguyên nhân cũng chưa chứng minh không có nguyên nhân có thể tìm. Có thể dữ liệu, loại failure hoặc phạm vi không đủ cho khả năng đang dùng.
+An automated finding not surfacing a cause also does not prove no discoverable cause exists. Data, failure type, or scope may fall outside what that capability covers.
 
-## 26. Tách quyết định hành động khỏi mức chắc chắn của nguyên nhân
+## 26. Separate Action Decisions from Causal Certainty
 
-Trong sự cố đang ảnh hưởng, quyết định giảm tác động có thể được đưa ra trước khi biết nguyên nhân đầy đủ.
+During an active incident, mitigation decisions can be made before full root cause is known.
 
-Hai câu hỏi riêng:
+Two distinct questions:
 
 ```text
-Có đủ bằng chứng để chọn một hành động phù hợp với quyền/runbook và mục tiêu giảm tác động?
+Is there enough evidence to choose an action aligned with permissions/runbooks and impact-reduction goals?
 
-Có đủ bằng chứng để công bố một cơ chế là nguyên nhân đã kiểm chứng?
+Is there enough evidence to declare a mechanism a verified cause?
 ```
 
-Một hành động có phạm vi nhỏ, đã có runbook và đo được kết quả có thể hợp lý khi giả thuyết vẫn còn bất định. Điều đó không tự nâng giả thuyết thành kết luận cuối.
+A narrow-scope action backed by a runbook and measurable outcomes can be justified while hypotheses retain uncertainty. That does not automatically promote the hypothesis to a final conclusion.
 
-Ngược lại, không cần thử mọi giả thuyết bằng một thay đổi có tác động. Một phép đọc runtime config hoặc so cohort có thể trả lời đủ một câu hỏi.
+Conversely, you do not need to test every hypothesis via an impactful change. Reading runtime config or comparing cohorts can settle a question cleanly.
 
-Mẫu note quyết định:
+Decision note template:
 
 ```text
-Quan sát:
-Pool wait và timeout tăng trong scope.
+Observation:
+Pool wait and timeouts rose in scope.
 
-Giả thuyết ưu tiên:
-Giới hạn pool mới không đủ cho workload hiện tại.
+Priority hypothesis:
+New pool limit is insufficient for current workload.
 
-Hành động theo quyền/runbook:
-Nêu đúng target và giá trị dự kiến.
+Action per permissions/runbook:
+State exact target and expected value.
 
-Lý do chọn:
-Có baseline và cách theo dõi kết quả phù hợp.
+Rationale:
+Baseline and outcome tracking are available.
 
-Điều chưa biết:
-Vai trò của yếu tố đồng thời hoặc state reset.
+Unknowns:
+Role of concurrent factors or state reset.
 
-Xác minh:
-Cơ chế chờ, request outcome và tác động dependency.
+Verification:
+Waiting mechanism, request outcomes, and dependency impact.
 ```
 
-Đây là quyết định minh bạch dưới bất định, không phải lời khẳng định đã biết hết nguyên nhân.
+This is a transparent decision under uncertainty, not a claim that the entire cause is known.
 
-## 27. Ghi mức kết luận mà người khác có thể sử dụng
+## 27. Express Conclusion Levels Others Can Rely On
 
-Có thể dùng các mức diễn đạt:
+You can use these phrasing levels:
 
-| Mức | Cách viết |
+| Level | How to write |
 | --- | --- |
-| Quan sát | “Trong dữ liệu đã chọn, ...” |
-| Tương quan | “Hai hiện tượng xuất hiện gần nhau/cùng nhóm, chưa xác định chiều tác động” |
-| Giả thuyết | “Nếu X gây Y qua cơ chế Z, dự kiến sẽ thấy ...” |
-| Được hỗ trợ | “Bằng chứng A, B phù hợp và làm yếu cách giải thích C” |
-| Đã kiểm chứng trong phạm vi | “Cơ chế được xác nhận bởi dữ liệu và phép kiểm tra ..., giới hạn ở ...” |
-| Chưa đủ dữ liệu | “Chưa phân biệt được X và Y vì thiếu ...” |
-| Giảm ưu tiên | “Kết quả hiện tại không hỗ trợ X trong scope ..., chưa loại mọi trường hợp” |
+| Observation | “In the selected data, ...” |
+| Correlation | “Two phenomena appear close together / in the same cohort; causal direction undetermined” |
+| Hypothesis | “If X causes Y via mechanism Z, we expect to observe ...” |
+| Supported | “Evidence A, B aligns with and weakens explanation C” |
+| Verified within scope | “Mechanism confirmed by data and check ..., bounded to ...” |
+| Insufficient data | “Cannot distinguish X and Y due to missing ...” |
+| Deprioritized | “Current results do not support X in scope ..., without ruling out all cases” |
 
-Không cần gán “90% chắc chắn” nếu không có mô hình hoặc phương pháp tạo ra con số đó. Mô tả điều đã kiểm tra thường có ích hơn một tỷ lệ cảm tính.
+There is no need to assign “90% certain” without a model or method producing that figure. Describing what was checked is usually far more useful than a gut-feel percentage.
 
-Một conclusion tốt có thể chứa cả điều đã biết và chưa biết mà không trở nên mơ hồ:
+A solid conclusion can state both what is known and unknown without turning vague:
 
-> Cơ chế chờ connection được xác nhận cho cohort đang xét. Chưa xác định đầy đủ vì sao giá trị cấu hình vượt qua validation; phần này thuộc phân tích sau sự cố.
+> Connection-waiting mechanism is confirmed for the examined cohort. Why the config value bypassed validation is not fully determined; that belongs in post-incident analysis.
 
-## 28. Giữ dấu vết giả thuyết thay đổi theo thời gian
+## 28. Preserve a Trail of How Hypotheses Evolved
 
-Datadog incident timeline có thể chứa responder notes, graphs và links để ghi hoạt động điều tra. Note có thể mang timestamp phù hợp khi bổ sung thông tin hồi cứu. [Incident Timeline](https://docs.datadoghq.com/incident_response/incident_management/investigate/timeline/).
+Datadog incident timelines can hold responder notes, graphs, and links recording investigative work. Notes can carry appropriate timestamps when adding retrospective details. [Incident Timeline](https://docs.datadoghq.com/incident_response/incident_management/investigate/timeline/).
 
-Một hồ sơ gợi ý:
+Suggested log:
 
 ```text
-15:10 — Quan sát:
-v63 có tỷ lệ lỗi tổng cao; nghi deployment.
+15:10 — Observation:
+v63 has high overall error rate; suspected deployment.
 
-15:12 — Cập nhật:
-Trong từng region, v62/v63 có tỷ lệ tương tự.
-Giảm ưu tiên giả thuyết chỉ do version.
+15:12 — Update:
+Within each region, v62/v63 show similar rates.
+Deprioritizing version-only hypothesis.
 
-15:14 — Bằng chứng:
-Runtime pool ở region-b là 10; pending/acquisition wait tăng.
-Ưu tiên giả thuyết cấu hình pool.
+15:14 — Evidence:
+Runtime pool in region-b is 10; pending/acquisition wait rose.
+Prioritizing pool config hypothesis.
 
-15:16 — Hành động:
-Ghi target, giá trị, danh tính và nguồn xác nhận.
+15:16 — Action:
+Record target, value, identity, and verification source.
 
-15:19 — Kết quả:
-Pool wait giảm trước khi error/latency gần baseline.
-Ghi traffic và thay đổi đồng thời.
+15:19 — Result:
+Pool wait dropped before errors/latency neared baseline.
+Recorded traffic and concurrent changes.
 
-Sau điều tra:
-Ghi kết quả tái hiện, cơ chế đã kiểm chứng và việc chưa xác nhận.
+Post-investigation:
+Record reproduction results, verified mechanism, and unconfirmed items.
 ```
 
-Không viết lại lịch sử như thể đội đã biết cấu hình pool từ lúc alert. Quá trình thay đổi nhận định giúp người tiếp nhận hiểu lý do hành động và cải thiện cách tìm bằng chứng.
+Do not rewrite history as if the team knew about the pool config from the moment the alert fired. The evolution of assessments helps recipients understand action rationale and improves evidence gathering.
 
-Nếu note cũ có thông tin sai có ý nghĩa, thêm đính chính rõ thay vì để hai kết luận trái nhau mà không giải thích.
+If an earlier note contains a material inaccuracy, add a clear correction rather than leaving two contradicting conclusions unexplained.
 
-## 29. Đánh giá dữ liệu cần bổ sung theo câu hỏi còn mở
+## 29. Scope Supplemental Telemetry to Open Questions
 
-Một khoảng trống điều tra không đồng nghĩa phải thu mọi thứ.
+An investigation gap does not mean collect everything.
 
-| Câu hỏi còn mở | Dữ liệu có mục tiêu |
+| Open question | Targeted data |
 | --- | --- |
-| Chờ trước query hay trong query? | Span/timing cho ranh giới cần tách |
-| Version có nhận workload khác không? | Chiều cohort phù hợp trên nguồn đã chọn |
-| Cấu hình đã nạp ở đâu? | Metadata runtime hoặc trạng thái cấu hình |
-| Tác vụ người dùng có hoàn tất không? | Outcome nghiệp vụ với đơn vị rõ |
-| Không biết query/flow nào liên quan | Danh tính hoặc propagation được hỗ trợ |
-| Chỉ có dữ liệu sau reset | Snapshot hoặc telemetry trước reset cho lần sau |
+| Wait before query or inside query? | Span/timing for boundaries needing separation |
+| Did version receive different workload? | Appropriate cohort dimension on chosen source |
+| Where was config loaded? | Runtime metadata or config state |
+| Did user task complete? | Business outcome with clear unit |
+| Unknown which query/flow is involved | Supported identity or propagation |
+| Only post-reset data exists | Pre-reset snapshot or telemetry for next time |
 
-Chọn tag có giá trị phân biệt như service, env, version hoặc region theo thiết kế. Không thêm user ID/request ID làm tag cho mọi metric chỉ để có thể truy vết từng request.
+Pick tags with distinguishing value like `service`, `env`, `version`, or `region` by design. Do not add user ID/request ID as tags on every metric just to trace individual requests.
 
-Chi tiết định danh phù hợp hơn ở logs, traces hoặc nguồn sự kiện theo nhu cầu và chính sách. Việc chọn đúng nguồn giúp giảm chi phí và tránh tạo dữ liệu nhiều nhưng không trả lời câu hỏi.
+Identity details belong in logs, traces, or event sources per need and policy. Choosing the right source cuts costs and avoids creating noisy telemetry that fails to answer questions.
 
-Một phép đo mới phải có định nghĩa và người sử dụng. Nếu không biết quan sát nào sẽ thay đổi quyết định, xem lại nhu cầu trước khi mở rộng thu thập.
+Any new measurement must have a definition and a consumer. If you do not know which observation would change a decision, revisit the need before expanding collection.
 
-## 30. Mẫu hồ sơ kiểm chứng nguyên nhân
+## 30. Cause-Verification Brief Template
 
 ```text
-Triệu chứng:
-Điều người dùng hoặc hệ thống không đạt.
+Symptom:
+What users or the system failed to achieve.
 
-Phạm vi:
-Service, env, version, cohort và time range.
+Scope:
+Service, env, version, cohort, and time range.
 
-Quan sát:
-Các phát biểu trực tiếp từ nguồn, kèm mẫu số và độ chính xác.
+Observations:
+Direct statements from sources, with denominators and precision.
 
-Tương quan:
-Những hiện tượng cùng xuất hiện, chưa gán cơ chế.
+Correlations:
+Co-occurring phenomena, without assigning mechanism.
 
-Giả thuyết:
-Cách giải thích và dự đoán của từng giả thuyết.
+Hypotheses:
+Explanations and predictions for each hypothesis.
 
-Phép kiểm tra:
-Nguồn đọc, nhóm đối chứng hoặc can thiệp theo quy trình.
+Checks:
+Sources read, control cohorts, or procedural interventions.
 
-Kết quả:
-Điều đã thấy, điều không thấy và khả năng quan sát của nguồn.
+Results:
+What was seen, what was not seen, and source observability.
 
-Cơ chế:
-Chuỗi bước được dữ liệu hỗ trợ, đánh dấu phần suy luận.
+Mechanism:
+Data-backed step chain, marking inferences.
 
-Yếu tố đồng thời:
-Thay đổi khác, workload hoặc state reset cần xem xét.
+Concurrent factors:
+Other changes, workload, or state resets to account for.
 
-Kết luận:
-Mức đã kiểm chứng và phạm vi áp dụng.
+Conclusion:
+Verification level and applicable scope.
 
-Giới hạn:
-Dữ liệu thiếu, sampling, khác biệt môi trường.
+Limitations:
+Missing data, sampling, environment differences.
 
-Tiếp theo:
-Hành động phòng ngừa, owner và tiêu chí xác minh.
+Next:
+Preventive actions, owners, and verification criteria.
 ```
 
-Hồ sơ không cần dài ở mọi mục. Điều cần là người đọc biết phát biểu nào có bằng chứng và bằng chứng đó dẫn tới quyết định nào.
+Briefs do not have to be long in every section. What matters is that readers know which claims have evidence and how that evidence drives decisions.
 
-## 31. Bài thực hành trên một tình huống đã biết
+## 31. Exercise on a Known Scenario
 
-Dùng dữ liệu học tập hoặc một sự cố đã được phép phân tích. Không cần thay đổi hệ thống để làm bài.
+Use learning data or an incident you are permitted to analyze. No system changes are needed to complete the exercise.
 
-### Bước 1: Viết lại triệu chứng
+### Step 1: Rewrite the Symptom
 
-Bỏ tên nguyên nhân khỏi câu đầu. Ghi phạm vi, thời gian, kết quả không đạt và nguồn.
+Remove causal names from the opening sentence. Record scope, timing, failed outcomes, and sources.
 
-### Bước 2: Chọn ba phát biểu đang có
+### Step 2: Pick Three Existing Statements
 
-Đánh dấu phát biểu nào là quan sát, tương quan hoặc giả thuyết. Nếu có câu đã gọi là nguyên nhân, liệt kê bằng chứng đang hỗ trợ nó.
+Label each as observation, correlation, or hypothesis. If any sentence already asserts a cause, list the evidence currently backing it.
 
-### Bước 3: Lập ít nhất hai giả thuyết cạnh tranh
+### Step 3: Formulate at Least Two Competing Hypotheses
 
-Mỗi giả thuyết cần một dự đoán và một phép kiểm tra có thể làm nó yếu đi.
+Each needs a prediction and a check capable of weakening it.
 
-### Bước 4: Kiểm tra cohort và mẫu số
+### Step 4: Check Cohorts and Denominators
 
-Tách một chiều có ý nghĩa. Giải thích liệu kết quả tổng có bị cơ cấu nhóm làm lệch không.
+Slice by one meaningful dimension. Explain whether aggregate results were skewed by cohort mix.
 
-### Bước 5: Dựng chuỗi cơ chế
+### Step 5: Build the Mechanism Chain
 
-Viết các mũi tên từ điều kiện tới triệu chứng. Với mỗi mũi tên, ghi nguồn hoặc đánh dấu chưa xác nhận.
+Draw arrows from conditions to symptoms. For each arrow, cite the source or mark unconfirmed.
 
-### Bước 6: Đánh giá can thiệp hoặc kết quả đã có
+### Step 6: Evaluate an Intervention or Existing Outcome
 
-Nếu đã có rollback/restart, xác định những yếu tố nào cùng thay đổi. Không coi kết quả cải thiện là bằng chứng duy nhất cho một nguyên nhân cụ thể.
+If a rollback/restart occurred, identify which factors changed together. Do not treat improvement as sole proof of one specific cause.
 
-### Bước 7: Viết kết luận theo mức phù hợp
+### Step 7: Write Conclusion at the Appropriate Level
 
-Có thể kết luận đã kiểm chứng, được hỗ trợ hoặc chưa đủ dữ liệu. Nêu bước tiếp có khả năng phân biệt lớn nhất.
+Conclude verified, supported, or insufficient data. State the next step with the highest distinguishing power.
 
-Sản phẩm là một ma trận giả thuyết và một hồ sơ kết luận có thể được người khác kiểm tra. Một kết luận “chưa đủ dữ liệu” với câu hỏi tiếp theo rõ ràng vẫn tốt hơn một nguyên nhân chắc chắn chỉ dựa trên sự gần nhau về thời gian.
+The deliverable is a hypothesis matrix and a conclusion brief inspectable by others. An “insufficient data” conclusion with a sharp next question still beats a confident cause built solely on temporal proximity.
 
-## 32. Những bước nhảy suy luận cần tránh
+## 32. Reasoning Leaps to Avoid
 
-| Bước nhảy | Cách điều chỉnh |
+| Leap | Adjustment |
 | --- | --- |
-| “Sau deployment thì lỗi, nên deployment gây lỗi” | Kiểm tra thời điểm có hiệu lực, cohort và thay đổi đồng thời |
-| “Tag chiếm nhiều errors nên tag là nguyên nhân” | Xem mẫu số và cơ chế gắn với nhóm |
-| “Hai version cùng lỗi nên code hoàn toàn vô can” | Xem dependency chung và khả năng ảnh hưởng lan |
-| “Không có sample nghĩa là không có hiện tượng” | Kiểm tra coverage và khả năng đo |
-| “Bốn dashboard xác nhận nên có bốn bằng chứng độc lập” | Truy về nguồn dữ liệu gốc |
-| “Restart tốt lên nên đã biết nguyên nhân” | Phân biệt các state/cấu hình cùng bị thay đổi |
-| “Rollback thành công chứng minh mọi thay đổi trong bản đó đều lỗi” | Chỉ ra phần can thiệp và cơ chế được kiểm tra |
-| “AI ghi root cause nên không cần xác minh” | Mở bằng chứng và giữ phạm vi sản phẩm |
-| “Chưa biết toàn bộ nên không được giảm tác động” | Quyết định theo quyền/runbook và mức bằng chứng phù hợp |
-| “Đã giảm tác động nên nguyên nhân đã kiểm chứng” | Tách kết quả hành động khỏi kết luận cơ chế |
-| “Người thao tác là toàn bộ root cause” | Phân tích điều kiện hệ thống và cơ chế thực |
-| “Phải tái tạo lỗi trên production mới chắc chắn” | Chọn bằng chứng và môi trường kiểm tra phù hợp |
+| “Errors followed deployment, so deployment caused errors” | Check effective timing, cohorts, and concurrent changes |
+| “Tag holds most errors, so tag is the cause” | Check denominator and mechanism tied to cohort |
+| “Both versions fail, so code is completely blameless” | Check shared dependencies and spillover effects |
+| “No sample means phenomenon didn't happen” | Check coverage and measurability |
+| “Four dashboards confirm it, so four independent proofs” | Trace back to underlying data source |
+| “Restart helped, so cause is known” | Separate states/configs altered together |
+| “Rollback worked, so every change in that release was broken” | Point out which intervention and mechanism were tested |
+| “AI says root cause, so no verification needed” | Open evidence and keep product scope in mind |
+| “Don't know everything yet, so cannot mitigate” | Decide per permissions/runbooks and appropriate evidence |
+| “Mitigated impact, so cause is verified” | Separate action outcome from mechanism conclusion |
+| “Operator is the entire root cause” | Analyze system conditions and actual mechanisms |
+| “Must reproduce on production to be sure” | Choose appropriate evidence and test environment |
 
-Điều tra có căn cứ giữ ranh giới giữa điều đã thấy và điều đang giải thích. Datadog giúp liên kết tín hiệu; người điều tra dùng phạm vi, dự đoán và phép kiểm chứng để biến các liên kết đó thành một kết luận rõ về cơ chế, cùng những giới hạn còn cần xử lý.
+Evidence-based investigation preserves the boundary between what was seen and what is being explained. Datadog helps connect signals; investigators use scope, predictions, and verification checks to turn those links into a clear conclusion about mechanism—along with the limits still needing attention.

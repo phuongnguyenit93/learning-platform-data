@@ -1,129 +1,129 @@
-# Tên kỹ thuật, contextualName và ý nghĩa của từng loại tên
+# Technical Name, contextualName, and the Meaning of Each Name Type
 
-Micrometer Observation có thể phát ra nhiều loại telemetry từ cùng một lần đo: metrics, distributed traces và các tín hiệu khác do handler đăng ký. Vì vậy, một Observation có nhiều tên hoặc nhãn mang vai trò khác nhau. Nếu dùng một tên động cho tất cả request, metrics sẽ tạo quá nhiều series. Nếu chỉ dùng một tên kỹ thuật khô cứng cho span, trace khó đọc và khó nhận ra thao tác cụ thể.
+Micrometer Observation can emit multiple types of telemetry from the same measurement: metrics, distributed traces, and other signals registered by handlers. Because of this, an Observation has multiple names or labels that serve different roles. If you use a dynamic name for every request, metrics will generate too many series. If you only use a rigid technical name for a span, traces become hard to read and it becomes difficult to identify the specific operation.
 
-Cần phân biệt tên kỹ thuật của Observation, tên theo ngữ cảnh (contextual name), tên meter được tạo từ Observation và tên span do tracing handler tạo. Tên kỹ thuật định danh loại thao tác; contextual name giúp mô tả thao tác trong bối cảnh thực tế. Các handler quyết định cách chuyển hai giá trị này thành metrics hoặc tracing.
+It is important to distinguish between an Observation's technical name, its contextual name, the meter name generated from the Observation, and the span name created by a tracing handler. The technical name identifies the operation type; the contextual name describes the operation in its actual context. Handlers decide how to translate these two values into metrics or tracing.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích Observation name (tên kỹ thuật) và contextualName.
-- Phân biệt Observation name với meter name và span name.
-- Chọn tên ổn định, có ý nghĩa và không làm tăng cardinality.
-- Cài đặt ObservationConvention để tùy chỉnh tên và key-values.
-- Hiểu thứ tự ưu tiên giữa custom convention, global convention và default convention.
-- Biết khi nào contextual name được lấy từ Observation.Context.
-- Dùng tên và metadata nhất quán trong metrics, tracing, predicate và dashboard.
+- Explain the Observation name (technical name) and `contextualName`.
+- Distinguish the Observation name from the meter name and span name.
+- Choose stable, meaningful names that do not increase cardinality.
+- Implement `ObservationConvention` to customize names and key-values.
+- Understand the precedence order between custom conventions, global conventions, and default conventions.
+- Know when the contextual name is derived from `Observation.Context`.
+- Use consistent names and metadata across metrics, tracing, predicates, and dashboards.
 
-## Bốn loại tên cần phân biệt
+## Four Types of Names to Distinguish
 
-Trong một lần quan sát HTTP request, có thể gặp các giá trị sau:
+During an HTTP request observation, you may encounter the following values:
 
-| Loại tên | Ví dụ | Vai trò |
+| Name Type | Example | Role |
 |---|---|---|
-| Observation name (technical name) | `http.server.requests` | Định danh loại hoạt động; dùng làm tên gốc cho metric và để nhận diện Observation |
-| Contextual name | `GET /orders/{orderId}` | Tên dễ hiểu hơn được suy ra từ ngữ cảnh; tracing handler thường dùng làm tên span |
-| Meter name | `http.server.requests` hoặc tên đã chuẩn hóa bởi registry | Tên Timer/Counter thực sự được đăng ký trong MeterRegistry |
-| Span name | `GET /orders/{orderId}` | Tên hiển thị trên trace; thường lấy contextual name khi tracing handler hỗ trợ |
+| Observation name (technical name) | `http.server.requests` | Identifies the activity type; used as the base metric name and to identify the Observation |
+| Contextual name | `GET /orders/{orderId}` | More descriptive name derived from context; tracing handlers typically use it as the span name |
+| Meter name | `http.server.requests` or a name normalized by the registry | Actual Timer/Counter name registered in `MeterRegistry` |
+| Span name | `GET /orders/{orderId}` | Name displayed on the trace; typically takes the contextual name when supported by the tracing handler |
 
-Đây là các vai trò riêng biệt, dù một vài giá trị có thể giống nhau. Observation name là đầu vào ở lớp instrumentation. Meter name và span name là kết quả do các handler tạo ra; registry hoặc tracing implementation có thể áp dụng quy ước riêng.
+These are distinct roles, even though some values may be identical. The Observation name is an input at the instrumentation layer. The meter name and span name are outputs produced by handlers; the registry or tracing implementation may apply its own conventions.
 
-## Observation name: tên kỹ thuật ổn định
+## Observation Name: A Stable Technical Name
 
-Observation name định danh loại thao tác đang được đo. Tất cả Observation cùng một loại nên dùng chung một tên. Ví dụ:
+The Observation name identifies the type of operation being measured. All Observations of the same type should share the same name. For example:
 
-- `http.server.requests` cho các request HTTP đi vào server.
-- `http.client.requests` cho các request HTTP gửi ra ngoài.
-- `business.payment.authorization` cho thao tác xác thực thanh toán.
-- `database.query` cho một nhóm thao tác truy vấn database.
+- `http.server.requests` for incoming HTTP server requests.
+- `http.client.requests` for outgoing HTTP client requests.
+- `business.payment.authorization` for payment authorization operations.
+- `database.query` for a group of database query operations.
 
-Tên này không nên chứa dữ liệu riêng của từng lần gọi. Không đặt tên như `GET /orders/12345`, `payment.authorization.order-987` hoặc `request-7f3a`. Các giá trị như method, route template, provider hay outcome nên được đưa vào key-value phù hợp.
+This name should not contain data specific to an individual invocation. Do not use names like `GET /orders/12345`, `payment.authorization.order-987`, or `request-7f3a`. Values such as method, route template, provider, or outcome should be placed into appropriate key-values.
 
-Observation name có một số tác dụng:
+The Observation name serves several purposes:
 
-1. Định danh loại Observation trong instrumentation và context.
-2. Là tên gốc mà `DefaultMeterObservationHandler` dùng để tạo Timer khi Observation kết thúc.
-3. Là tên được truyền cho `ObservationPredicate`, nhờ đó có thể quyết định có tạo Observation hay không.
-4. Là tên mặc định để các handler xử lý khi contextual name không được cung cấp.
+1. Identifies the Observation type in instrumentation and context.
+2. Serves as the base name used by `DefaultMeterObservationHandler` to create a Timer when the Observation stops.
+3. Passed to `ObservationPredicate`, allowing it to decide whether to create the Observation.
+4. Acts as the default name for handlers to process when no contextual name is provided.
 
-Một tên kỹ thuật tốt thường ngắn, ổn định, dùng quy ước nhất quán và không phụ thuộc vào ID hoặc nội dung request.
+A good technical name is typically short, stable, follows a consistent convention, and does not depend on IDs or request payloads.
 
-## Contextual name: tên có ý nghĩa trong ngữ cảnh
+## Contextual Name: A Meaningful Name in Context
 
-Contextual name mô tả Observation cụ thể hơn dựa trên context có sẵn. Với HTTP server, tên này có thể kết hợp method và route template:
+The contextual name describes the Observation more specifically based on the available context. For an HTTP server, this name may combine the method and route template:
 
 - Technical name: `http.server.requests`
 - Contextual name: `GET /orders/{orderId}`
 
-Với nghiệp vụ thanh toán:
+For payment business logic:
 
 - Technical name: `business.payment.authorization`
 - Contextual name: `authorize payment`
 
-Contextual name đặc biệt hữu ích cho tracing vì người đọc trace thường muốn biết span đang đại diện cho thao tác gì. Micrometer Tracing có thể dùng contextual name làm span name; nếu không có, tracing handler có thể dùng tên kỹ thuật làm phương án mặc định.
+The contextual name is especially useful for tracing because readers of a trace usually want to know what operation a span represents. Micrometer Tracing can use the contextual name as the span name; if unavailable, the tracing handler may fall back to the technical name.
 
-Contextual name có thể phụ thuộc context nhưng vẫn cần ổn định và có cardinality thấp. Với HTTP, hãy dùng route template như `/orders/{orderId}` thay vì URL thật `/orders/981723`. Với RPC hoặc messaging, dùng tên operation, method hoặc destination template đã được kiểm soát.
+The contextual name can depend on context, but it still needs to remain stable and have low cardinality. For HTTP, use a route template like `/orders/{orderId}` instead of an actual URL `/orders/981723`. For RPC or messaging, use a controlled operation name, method, or destination template.
 
-Không đưa các giá trị sau vào contextual name:
+Do not put the following values into the contextual name:
 
-- Request ID, trace ID hoặc span ID.
-- User ID, customer ID, order ID hoặc payment ID.
-- URL đầy đủ có query string hoặc path chứa ID cụ thể.
-- Nội dung do người dùng nhập.
-- Exception message hoặc dữ liệu payload.
+- Request ID, trace ID, or span ID.
+- User ID, customer ID, order ID, or payment ID.
+- Full URLs with query strings or paths containing specific IDs.
+- User-supplied input.
+- Exception messages or payload data.
 
-Các giá trị định danh của từng lần gọi, nếu thực sự cần cho điều tra, nên được ghi thành high-cardinality key-value trong span hoặc log theo chính sách dữ liệu. Chúng không nên trở thành tên span hoặc metric dimension.
+Identifiers for a specific invocation, if genuinely needed for investigation, should be recorded as high-cardinality key-values in spans or logs according to your data policy. They should not become span names or metric dimensions.
 
-## Meter name: tên metric được tạo từ Observation name
+## Meter Name: The Metric Name Derived from the Observation Name
 
-Khi `DefaultMeterObservationHandler` được đăng ký, handler tạo meter từ Observation:
+When `DefaultMeterObservationHandler` is registered, the handler creates meters from the Observation:
 
-| Meter | Khi nào được tạo | Tên mặc định |
+| Meter | When Created | Default Name |
 |---|---|---|
-| Timer | Khi Observation được stop | `<observation-name>` |
-| Counter cho event | Khi gọi `Observation.event(...)` | `<observation-name>.<event-name>` |
-| LongTaskTimer | Khi Observation start, nếu bật tùy chọn | `<observation-name>.active` |
+| Timer | When the Observation is stopped | `<observation-name>` |
+| Counter for event | When `Observation.event(...)` is called | `<observation-name>.<event-name>` |
+| LongTaskTimer | When the Observation starts, if enabled | `<observation-name>.active` |
 
-Timer ghi duration giữa start và stop. Meter này nhận các low-cardinality key-values của Observation và tag `error` theo trạng thái lỗi. Counter event được tăng khi event được phát. LongTaskTimer theo dõi những Observation đang chạy và không được bật mặc định.
+The Timer records the duration between start and stop. This meter receives the Observation's low-cardinality key-values and the `error` tag based on the error status. The event counter is incremented when an event is emitted. The LongTaskTimer tracks active Observations and is not enabled by default.
 
-Ví dụ, với Observation name `http.server.requests`, Timer có tên canonical `http.server.requests`. Nếu phát event `retry`, Counter event có thể có tên `http.server.requests.retry`. Registry có thể chuyển các tên canonical sang định dạng backend, ví dụ Prometheus dùng dấu gạch dưới và hậu tố đơn vị.
+For example, with the Observation name `http.server.requests`, the Timer has the canonical name `http.server.requests`. If a `retry` event is emitted, the event Counter may have the name `http.server.requests.retry`. Registries may convert canonical names into backend-specific formats—for example, Prometheus uses underscores and unit suffixes.
 
-Contextual name không đổi tên Timer. Nếu contextual name là `GET /orders/{orderId}`, Timer vẫn dùng Observation name làm tên gốc; route và method nên là low-cardinality tags để truy vấn metrics.
+The contextual name does not rename the Timer. Even if the contextual name is `GET /orders/{orderId}`, the Timer still uses the Observation name as its base name; the route and method should be low-cardinality tags for querying metrics.
 
-Chỉ low-cardinality key-values được đưa vào meter tags. High-cardinality key-values không được đưa vào metrics bởi `DefaultMeterObservationHandler`, vì chúng có thể tạo cardinality explosion trong backend.
+Only low-cardinality key-values are added as meter tags. High-cardinality key-values are excluded from metrics by `DefaultMeterObservationHandler` because they can cause a cardinality explosion in the backend.
 
-## Span name: tên hiển thị trên distributed trace
+## Span Name: The Name Displayed on a Distributed Trace
 
-Span name mô tả một đoạn công việc trong trace. Khi Micrometer Tracing được tích hợp qua tracing ObservationHandler, contextual name là nơi phù hợp để cung cấp tên span dễ đọc.
+The span name describes a unit of work in a trace. When Micrometer Tracing is integrated via a tracing `ObservationHandler`, the contextual name is the right place to provide a human-readable span name.
 
-Ví dụ:
+Examples:
 
-| Observation name | Contextual name | Span name mong muốn |
+| Observation Name | Contextual Name | Desired Span Name |
 |---|---|---|
 | `http.server.requests` | `GET /orders/{orderId}` | `GET /orders/{orderId}` |
 | `http.client.requests` | `POST inventory/items` | `POST inventory/items` |
 | `business.payment.authorization` | `authorize payment` | `authorize payment` |
 
-Tên span nên mô tả operation, không mô tả một request duy nhất. Dùng route template hoặc operation name thay vì URL có ID cụ thể. Điều này giúp trace dễ nhóm và so sánh, đồng thời tránh tạo tên span gần như duy nhất cho mỗi request.
+A span name should describe an operation, not a single unique request. Use route templates or operation names instead of URLs containing specific IDs. This makes traces easy to group and compare while avoiding nearly unique span names for every request.
 
-Không phải Observation nào cũng tạo span. Span chỉ được tạo khi registry có tracing handler tương ứng và handler hỗ trợ context đó. Nếu chỉ đăng ký `DefaultMeterObservationHandler`, Observation vẫn có thể tạo metrics mà không có distributed trace.
+Not every Observation creates a span. A span is only created when the registry has a corresponding tracing handler that supports the context. If only `DefaultMeterObservationHandler` is registered, the Observation still produces metrics without generating distributed traces.
 
-## ObservationConvention quản lý tên và key-values
+## ObservationConvention Manages Names and Key-Values
 
-`ObservationConvention<T>` tách cấu hình metadata khỏi vòng đời instrumentation. Instrumentation tạo context và bắt đầu/dừng Observation; convention quyết định:
+`ObservationConvention<T>` separates metadata configuration from the instrumentation lifecycle. Instrumentation creates the context and starts/stops the Observation; the convention determines:
 
-- `getName()`: tên kỹ thuật của Observation.
-- `getContextualName(context)`: tên theo ngữ cảnh.
-- `getLowCardinalityKeyValues(context)`: key-values được dùng cho metrics và tracing.
-- `getHighCardinalityKeyValues(context)`: key-values có thể dùng trong span, nhưng không đưa vào meter tags.
-- `supportsContext(context)`: xác định convention có áp dụng cho loại context này hay không.
+- `getName()`: the technical name of the Observation.
+- `getContextualName(context)`: the contextual name.
+- `getLowCardinalityKeyValues(context)`: key-values used for metrics and tracing.
+- `getHighCardinalityKeyValues(context)`: key-values that can be used in spans, but are excluded from meter tags.
+- `supportsContext(context)`: determines whether the convention applies to this context type.
 
-Nhờ convention, người dùng có thể đổi tên hoặc cách gắn tag mà không phải sửa logic đo thời gian trong instrumentation. Convention không thay thế Observation lifecycle và không tự tạo metric hay span; handler thực hiện phần đó.
+With conventions, users can change naming or tagging behavior without modifying the timing logic in instrumentation. A convention does not replace the Observation lifecycle and does not create metrics or spans itself; handlers perform that work.
 
-### Ví dụ context cho HTTP request
+### Example Context for an HTTP Request
 
-Tạo context chứa dữ liệu đã được chuẩn hóa. Route phải là route template, không phải raw URL:
+Create a context containing normalized data. The route must be a route template, not a raw URL:
 
 ~~~java
 import io.micrometer.observation.Observation;
@@ -158,7 +158,7 @@ public final class HttpServerContext extends Observation.Context {
 }
 ~~~
 
-### Cài đặt convention
+### Implementing the Convention
 
 ~~~java
 import io.micrometer.common.KeyValue;
@@ -201,16 +201,16 @@ public final class HttpServerObservationConvention
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `http.server.requests` là tên kỹ thuật dùng chung cho mọi request.
-- `GET /orders/{orderId}` là contextual name được tạo từ context.
-- `method` và `route` là low-cardinality tags, có thể dùng trong metrics.
-- `request.id` là high-cardinality value, chỉ dành cho span/tracing handler hỗ trợ.
+- `http.server.requests` is the shared technical name for all requests.
+- `GET /orders/{orderId}` is the contextual name generated from the context.
+- `method` and `route` are low-cardinality tags, usable in metrics.
+- `request.id` is a high-cardinality value, intended only for supporting span/tracing handlers.
 
-Không đưa `request.id` vào meter tag. Nếu request ID có thể chứa dữ liệu nhạy cảm hoặc không được phép xuất ra tracing backend, hãy bỏ key này hoặc dùng một định danh đã được chính sách bảo mật cho phép.
+Do not place `request.id` into meter tags. If the request ID might contain sensitive data or is not permitted to be exported to the tracing backend, omit this key or use an identifier approved by security policy.
 
-### Tạo Observation với context tường minh
+### Creating an Observation with an Explicit Context
 
 ~~~java
 import io.micrometer.observation.Observation;
@@ -247,34 +247,34 @@ public final class HttpRequestInstrumentation {
 }
 ~~~
 
-Overload này nhận convention cùng `Supplier<Context>`. Việc truyền context tường minh rất quan trọng khi convention cần tính contextual name từ dữ liệu trong context. Nếu tạo Observation chỉ bằng tên và registry mà không có context, `getContextualName(context)` không có context cụ thể để xử lý.
+This overload accepts a convention along with a `Supplier<Context>`. Passing an explicit context is crucial when the convention needs to compute the contextual name from data inside the context. If an Observation is created using only a name and registry without a context, `getContextualName(context)` has no specific context to evaluate.
 
-Trong ứng dụng Spring Boot, `ObservationRegistry` thường được cấu hình sẵn cùng các handler. Đoạn code trên giả định registry đã có metrics handler và/hoặc tracing handler phù hợp. Nếu registry không có handler, Observation vẫn chạy nhưng không tự phát ra meter hay span.
+In a Spring Boot application, `ObservationRegistry` is typically preconfigured with handlers. The snippet above assumes the registry already has appropriate metrics and/or tracing handlers registered. If the registry has no handlers, the Observation still runs but does not emit meters or spans on its own.
 
-## Thứ tự ưu tiên khi chọn convention
+## Precedence Order When Selecting a Convention
 
-Khi dùng overload nhận cả custom convention và default convention, Micrometer chọn convention theo thứ tự:
+When using the overload that accepts both a custom convention and a default convention, Micrometer selects the convention in the following order:
 
-1. Custom convention truyền trực tiếp vào lúc tạo Observation, nếu khác `null`.
-2. `GlobalObservationConvention` đã đăng ký trên `ObservationRegistry` và hỗ trợ context hiện tại.
-3. Default convention do instrumentation cung cấp.
+1. Custom convention passed directly when creating the Observation, if non-`null`.
+2. `GlobalObservationConvention` registered on `ObservationRegistry` that supports the current context.
+3. Default convention provided by the instrumentation.
 
-Custom convention được truyền trực tiếp có ưu tiên cao nhất. Global convention phù hợp để áp dụng quy ước chung cho một nhóm context. Default convention đảm bảo instrumentation vẫn có hành vi hợp lý khi người dùng không cấu hình gì.
+A directly passed custom convention has the highest precedence. Global conventions are suited for applying shared rules across a group of contexts. The default convention ensures instrumentation maintains sensible behavior when the user has not configured anything.
 
-Ví dụ đăng ký global convention:
+Example of registering a global convention:
 
 ~~~java
 registry.observationConfig()
     .observationConvention(new GlobalHttpServerObservationConvention());
 ~~~
 
-Global convention cần triển khai `GlobalObservationConvention<T>` và `supportsContext` phải chỉ nhận đúng loại context. Không đăng ký một convention tổng quát hỗ trợ mọi context nếu nó thay đổi tên hoặc tags của các instrumentation không liên quan.
+A global convention must implement `GlobalObservationConvention<T>`, and `supportsContext` must match only the target context type. Do not register a broad convention that supports every context if it alters names or tags of unrelated instrumentations.
 
-Nếu cần thêm key-values chung cho mọi Observation, kể cả khi custom convention đã được chọn, hãy dùng `ObservationFilter`. Filter dùng để bổ sung hoặc sửa context sau khi convention đã cung cấp metadata; nó không phải cơ chế chọn tên thay thế cho convention.
+If you need to add common key-values to every Observation—even when a custom convention is selected—use an `ObservationFilter`. A filter enriches or modifies the context after the convention has supplied metadata; it is not an alternative name-selection mechanism for conventions.
 
-## Tùy chỉnh contextualName trực tiếp
+## Customizing contextualName Directly
 
-Nếu không cần một convention riêng, có thể đặt contextual name trực tiếp trên Observation:
+If a separate convention is not required, you can set the contextual name directly on the Observation:
 
 ~~~java
 Observation.createNotStarted("business.payment.authorization", registry)
@@ -283,13 +283,13 @@ Observation.createNotStarted("business.payment.authorization", registry)
     .observe(this::authorizePayment);
 ~~~
 
-Ở đây tên kỹ thuật vẫn là `business.payment.authorization`. `contextualName("authorize payment")` bổ sung tên dễ đọc cho handler có hỗ trợ. Low-cardinality key-value `provider=gateway-a` được đưa vào metrics và tracing.
+Here, the technical name remains `business.payment.authorization`. `contextualName("authorize payment")` adds a readable name for supporting handlers. The low-cardinality key-value `provider=gateway-a` is included in metrics and tracing.
 
-Cách này phù hợp với một Observation đơn giản hoặc khi contextual name đã biết ngay tại nơi tạo Observation. Nếu naming logic cần dựa trên context, được dùng ở nhiều nơi hoặc cần cho phép người dùng thay đổi, hãy đóng gói logic vào ObservationConvention.
+This approach works well for a simple Observation or when the contextual name is already known at the creation site. If naming logic depends on context, is reused across multiple places, or needs to be customizable by users, encapsulate the logic in an `ObservationConvention`.
 
-## Dùng @Observed với name và contextualName
+## Using @Observed with name and contextualName
 
-Với AOP được cấu hình, `@Observed` cho phép khai báo cả tên kỹ thuật và contextual name:
+With AOP configured, `@Observed` lets you declare both the technical name and the contextual name:
 
 ~~~java
 import io.micrometer.observation.annotation.Observed;
@@ -308,52 +308,52 @@ public class PaymentService {
 }
 ~~~
 
-`name` xác định loại Observation và tên gốc cho meter. `contextualName` cung cấp tên thân thiện hơn cho handler như tracing. Để annotation có hiệu lực, ứng dụng phải bật cơ chế AOP/ObservedAspect theo cấu hình framework và truyền đúng ObservationRegistry.
+`name` identifies the Observation type and serves as the base meter name. `contextualName` provides a friendlier name for handlers such as tracing. For the annotation to take effect, the application must enable AOP/`ObservedAspect` according to framework configuration and pass the proper `ObservationRegistry`.
 
-Không đặt `name` hoặc `contextualName` chứa ID của command. Nếu cần thêm thuộc tính theo tham số, dùng `@ObservationKeyValue` hoặc convention/resolver với cardinality được lựa chọn có chủ đích.
+Do not include command IDs inside `name` or `contextualName`. If you need parameter-based attributes, use `@ObservationKeyValue` or a convention/resolver with deliberately chosen cardinality.
 
-## ObservationDocumentation mô tả hợp đồng tên và key
+## ObservationDocumentation Describes the Name and Key Contract
 
-`ObservationDocumentation` giúp tập trung tài liệu cho từng loại Observation. Một mục documentation có thể khai báo:
+`ObservationDocumentation` centralizes documentation for each Observation type. A documentation entry can declare:
 
-- `getName()`: tên kỹ thuật mặc định, thường là tên metric.
-- `getContextualName()`: tên dễ hiểu hơn trong ngữ cảnh, thường phù hợp làm span name.
-- `getDefaultConvention()`: convention mặc định cung cấp tên và key-values.
-- `getLowCardinalityKeyNames()` và `getHighCardinalityKeyNames()`: danh sách key được phép theo từng mức cardinality.
-- `getPrefix()`: tiền tố bắt buộc của tag key trong nhóm documentation đó.
+- `getName()`: the default technical name, typically the metric name.
+- `getContextualName()`: a friendlier name in context, typically suited as the span name.
+- `getDefaultConvention()`: the default convention providing names and key-values.
+- `getLowCardinalityKeyNames()` and `getHighCardinalityKeyNames()`: allowed keys for each cardinality level.
+- `getPrefix()`: the required prefix for tag keys in that documentation group.
 
-Lưu ý `getPrefix()` là quy tắc cho tag key, không phải tiền tố được tự động nối vào Observation name. Ví dụ, documentation có thể dùng prefix `payment.` để các tag key thuộc nhóm đó có dạng `payment.provider` hoặc `payment.channel`. Tên kỹ thuật và contextual name vẫn được mô tả riêng bằng `getName()` và `getContextualName()`.
+Note that `getPrefix()` is a rule for tag keys, not a prefix automatically prepended to the Observation name. For example, documentation might use the prefix `payment.` so tag keys in that group look like `payment.provider` or `payment.channel`. The technical name and contextual name are still described separately via `getName()` and `getContextualName()`.
 
-Tổ chức tên và key trong documentation giúp instrumentation có hợp đồng rõ ràng, hỗ trợ sinh tài liệu và giúp người dùng thay convention mà vẫn giữ quy ước metadata nhất quán.
+Organizing names and keys in documentation gives instrumentation a clear contract, supports documentation generation, and allows users to swap conventions while keeping metadata rules consistent.
 
-## Low-cardinality và high-cardinality không phải hai loại tên
+## Low-Cardinality and High-Cardinality Are Not Two Types of Names
 
-Tên kỹ thuật và contextual name là hai loại tên. Low-cardinality và high-cardinality là hai loại key-value. Không nên nhầm hai khái niệm.
+Technical name and contextual name are two types of names. Low-cardinality and high-cardinality are two types of key-values. Do not confuse these two concepts.
 
-| Metadata | Dùng ở đâu | Ví dụ |
+| Metadata | Where It Is Used | Example |
 |---|---|---|
-| Observation name | Định danh loại thao tác; tên gốc cho meter | `http.server.requests` |
-| Contextual name | Mô tả operation trong context; có thể làm span name | `GET /orders/{orderId}` |
-| Low-cardinality key-value | Meter tags và span attributes | `method=GET`, `route=/orders/{orderId}` |
-| High-cardinality key-value | Span attributes nếu handler hỗ trợ; không dùng làm meter tags | `request.id=req-123` |
+| Observation name | Identifies the operation type; base name for meters | `http.server.requests` |
+| Contextual name | Describes the operation in context; can act as span name | `GET /orders/{orderId}` |
+| Low-cardinality key-value | Meter tags and span attributes | `method=GET`, `route=/orders/{orderId}` |
+| High-cardinality key-value | Span attributes if supported by the handler; not used as meter tags | `request.id=req-123` |
 
-Một route template có số lượng giá trị hữu hạn nên thường là low-cardinality. Raw URL chứa ID cụ thể có cardinality cao. Nếu đưa raw URL vào contextual name, tên span có thể tăng theo mỗi request; nếu đưa nó vào low-cardinality tag, metrics backend có thể chịu cardinality explosion.
+A route template has a bounded set of values and is therefore typically low-cardinality. A raw URL containing specific IDs has high cardinality. Putting a raw URL into the contextual name can cause span names to multiply per request; putting it into a low-cardinality tag can expose the metrics backend to cardinality explosion.
 
-## Predicate, filter và convention có trách nhiệm khác nhau
+## Predicates, Filters, and Conventions Have Distinct Responsibilities
 
-Ba extension point thường bị dùng nhầm:
+These three extension points are frequently confused:
 
-| Thành phần | Trách nhiệm | Ví dụ |
+| Component | Responsibility | Example |
 |---|---|---|
-| `ObservationConvention` | Chọn tên và key-values theo context | Đặt `http.server.requests`, route, method |
-| `ObservationPredicate` | Quyết định có tạo Observation hay trả về no-op | Bỏ qua một loại operation không cần đo |
-| `ObservationFilter` | Sửa context trước khi Observation dừng | Thêm `cloud.zone` cho mọi Observation |
+| `ObservationConvention` | Selects names and key-values based on context | Sets `http.server.requests`, route, method |
+| `ObservationPredicate` | Decides whether to create an Observation or return a no-op | Skips an operation type that does not need measurement |
+| `ObservationFilter` | Modifies the context before the Observation stops | Adds `cloud.zone` to every Observation |
 
-Predicate thường nhận Observation name và context, vì vậy tên kỹ thuật ổn định cũng giúp viết rule bật/tắt rõ ràng. Filter có thể thêm low/high-cardinality key-values dùng chung mà không phải thay từng convention. Không dùng filter để tạo tên động theo từng request.
+Predicates typically receive the Observation name and context, so stable technical names also make enable/disable rules clear to write. Filters can add shared low/high-cardinality key-values without modifying individual conventions. Do not use a filter to construct dynamic per-request names.
 
-## Kiểm tra tên và metadata
+## Verifying Names and Metadata
 
-Có thể kiểm tra context sau khi tạo Observation bằng `TestObservationRegistry` hoặc kiểm tra meter tạo ra bằng `SimpleMeterRegistry`. Ví dụ với metrics handler:
+You can verify the context after creating an Observation using `TestObservationRegistry` or inspect generated meters using `SimpleMeterRegistry`. Example with a metrics handler:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -391,7 +391,7 @@ class HttpRequestInstrumentationTest {
             () -> context,
             observationRegistry
         ).observe(() -> {
-            // Giả lập xử lý request.
+            // Simulate request handling.
         });
 
         Timer timer = meterRegistry.get("http.server.requests")
@@ -405,55 +405,54 @@ class HttpRequestInstrumentationTest {
 }
 ~~~
 
-Ví dụ xác minh tên meter và low-cardinality tags. `request.id` không được xuất thành meter tag bởi `DefaultMeterObservationHandler`. Muốn kiểm tra contextual name, dùng `TestObservationRegistry` và assertion trên observation đã ghi nhận, hoặc kiểm tra span name trong test tracing handler.
+This example verifies the meter name and low-cardinality tags. `request.id` is not exported as a meter tag by `DefaultMeterObservationHandler`. To verify the contextual name, use `TestObservationRegistry` and assert on the recorded observation, or verify the span name in a tracing handler test.
 
-Các điểm nên kiểm tra:
+Points to check:
 
-- Observation name không đổi theo request ID hoặc raw URL.
-- Contextual name dùng route template hoặc operation label có cardinality hữu hạn.
-- Meter name được tạo từ technical name, không bị contextual name thay thế ngoài ý muốn.
-- Low-cardinality tags có tập giá trị hữu hạn.
-- High-cardinality values không xuất hiện trong metrics.
-- Custom convention có ưu tiên như mong đợi so với global/default convention.
-- Context được truyền tường minh nếu convention cần contextual name.
-- Tracing handler có mặt nếu mong đợi span được tạo.
+- The Observation name does not change per request ID or raw URL.
+- The contextual name uses a route template or an operation label with bounded cardinality.
+- The meter name is derived from the technical name and is not unintentionally replaced by the contextual name.
+- Low-cardinality tags have a bounded set of values.
+- High-cardinality values do not appear in metrics.
+- Custom conventions take expected precedence over global and default conventions.
+- Context is passed explicitly if the convention needs it to compute the contextual name.
+- A tracing handler is present if spans are expected to be created.
 
-## Những lỗi thường gặp
+## Common Pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Pitfall | Consequence | Resolution |
 |---|---|---|
-| Dùng URL đầy đủ làm Observation name | Mỗi request có thể tạo tên meter khác nhau | Dùng tên kỹ thuật ổn định; đưa route template vào low-cardinality tag |
-| Dùng request ID làm contextual name | Span name gần như duy nhất, khó nhóm | Dùng method + route template hoặc operation name |
-| Nghĩ contextual name đổi tên Timer | Query metrics tìm sai tên | Timer mặc định dùng Observation name; contextual name phục vụ handler như tracing |
-| Nghĩ Observation name luôn là span name | Span khó đọc hoặc không có context cụ thể | Cung cấp contextual name phù hợp |
-| Convention không có context supplier | Không thể suy contextual name từ context | Dùng overload tạo Observation với Supplier<Context> |
-| Global convention hỗ trợ mọi context | Làm thay đổi tên/tag của instrumentation không liên quan | Kiểm tra loại context trong supportsContext |
-| Dùng ObservationFilter để thay toàn bộ naming convention | Logic tên bị phân tán và khó dự đoán | Đặt naming logic trong ObservationConvention |
-| Đưa high-cardinality value vào low-cardinality key | Cardinality metrics tăng mạnh | Phân loại key-value đúng mục đích |
-| Không đăng ký tracing handler | Không có span dù Observation vẫn chạy | Cấu hình Micrometer Tracing handler và exporter |
-| Chỉ kiểm tra meter mà không kiểm tra span | Không phát hiện contextual name bị sai | Kiểm thử cả metrics và tracing khi dùng cả hai |
+| Using the full URL as the Observation name | Each request can create a different meter name | Use a stable technical name; put the route template in a low-cardinality tag |
+| Using a request ID as the contextual name | Span names become nearly unique and hard to group | Use method + route template or an operation name |
+| Assuming the contextual name renames the Timer | Metrics queries look up the wrong name | Timers use the Observation name by default; contextual name serves handlers such as tracing |
+| Assuming the Observation name is always the span name | Spans are hard to read or lack specific context | Provide an appropriate contextual name |
+| Convention lacks a context supplier | Cannot derive contextual name from context | Use the Observation creation overload accepting `Supplier<Context>` |
+| Global convention matches every context | Alters names/tags of unrelated instrumentations | Check the context type in `supportsContext` |
+| Using `ObservationFilter` to replace the entire naming convention | Naming logic becomes scattered and unpredictable | Keep naming logic inside `ObservationConvention` |
+| Putting a high-cardinality value into a low-cardinality key | Metrics cardinality grows rapidly | Classify key-values properly according to their purpose |
+| Not registering a tracing handler | No spans are emitted even though the Observation runs | Configure a Micrometer Tracing handler and exporter |
+| Testing only meters without checking spans | Incorrect contextual names go unnoticed | Test both metrics and tracing when using both |
 
-## Ghi nhớ
+## Key Takeaways
 
-- Observation name là tên kỹ thuật ổn định của loại thao tác; các Observation cùng loại dùng chung tên.
-- Contextual name mô tả thao tác trong ngữ cảnh và thường phù hợp làm span name.
-- `DefaultMeterObservationHandler` dùng Observation name làm tên Timer; event counter và active LongTaskTimer được tạo theo tên kỹ thuật.
-- Contextual name không tự đổi tên meter.
-- `ObservationConvention` quản lý `getName`, `getContextualName` và low/high-cardinality key-values.
-- Custom convention ưu tiên hơn global convention; global convention ưu tiên hơn default convention.
-- Convention cần context tường minh nếu muốn tính contextual name từ context.
-- Low-cardinality key-values trở thành meter tags; high-cardinality key-values không được đưa vào meter tags mặc định.
-- Dùng route template hoặc operation name; không đưa ID, raw URL hoặc message động vào tên.
-- Kiểm tra riêng meter name và span name khi xác minh instrumentation.
+- The Observation name is the stable technical name of the operation type; Observations of the same type share the same name.
+- The contextual name describes the operation in context and is typically suited as the span name.
+- `DefaultMeterObservationHandler` uses the Observation name as the Timer name; event counters and active LongTaskTimers are also derived from the technical name.
+- The contextual name does not automatically change the meter name.
+- `ObservationConvention` manages `getName`, `getContextualName`, and low/high-cardinality key-values.
+- Custom conventions take precedence over global conventions; global conventions take precedence over default conventions.
+- A convention needs an explicit context to compute a contextual name from context data.
+- Low-cardinality key-values become meter tags; high-cardinality key-values are excluded from meter tags by default.
+- Use route templates or operation names; do not include IDs, raw URLs, or dynamic messages in names.
+- Verify meter names and span names separately when validating instrumentation.
 
-Khi tên kỹ thuật được giữ ổn định và contextual name mô tả đúng operation, metrics có thể tổng hợp trên một tập series nhỏ trong khi trace vẫn dễ đọc. ObservationConvention là nơi thích hợp để tập trung quy tắc đó, giúp instrumentation giữ nguyên vòng đời đo và cho phép từng ứng dụng tùy chỉnh metadata theo context.
+When the technical name is kept stable and the contextual name accurately describes the operation, metrics can aggregate over a small set of series while traces remain easy to read. `ObservationConvention` is the right place to centralize those rules, keeping the measurement lifecycle intact in instrumentation while allowing each application to customize metadata by context.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer: Observation Introduction](https://docs.micrometer.io/micrometer/reference/observation/introduction.html) — vai trò của Observation, tên và key-values có cardinality thấp/cao.
-- [Micrometer: Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html) — ObservationConvention, contextual name, handler, meter mapping và ví dụ custom convention.
-- [Micrometer Tracing: Configuring with Micrometer Observation](https://docs.micrometer.io/tracing/reference/configuring.html) — cách contextual name và key-values được dùng khi tạo span.
-- [ObservationConvention API](https://javadoc.io/doc/io.micrometer/micrometer-observation/latest/io/micrometer/observation/ObservationConvention.html) — getName, getContextualName, low/high-cardinality key-values và supportsContext.
-- [ObservationDocumentation API](https://javadoc.io/doc/io.micrometer/micrometer-observation/latest/io/micrometer/observation/docs/ObservationDocumentation.html) — technical name, contextual name, default convention và quy tắc prefix cho tag keys.
-- [Observation API](https://javadoc.io/doc/io.micrometer/micrometer-observation/latest/io/micrometer/observation/Observation.html) — các overload tạo Observation, contextualName và lifecycle.
-
+- [Micrometer: Observation Introduction](https://docs.micrometer.io/micrometer/reference/observation/introduction.html) — the role of Observation, names, and low/high-cardinality key-values.
+- [Micrometer: Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html) — `ObservationConvention`, contextual names, handlers, meter mapping, and custom convention examples.
+- [Micrometer Tracing: Configuring with Micrometer Observation](https://docs.micrometer.io/tracing/reference/configuring.html) — how contextual names and key-values are used when creating spans.
+- [ObservationConvention API](https://javadoc.io/doc/io.micrometer/micrometer-observation/latest/io/micrometer/observation/ObservationConvention.html) — `getName`, `getContextualName`, low/high-cardinality key-values, and `supportsContext`.
+- [ObservationDocumentation API](https://javadoc.io/doc/io.micrometer/micrometer-observation/latest/io/micrometer/observation/docs/ObservationDocumentation.html) — technical names, contextual names, default conventions, and prefix rules for tag keys.
+- [Observation API](https://javadoc.io/doc/io.micrometer/micrometer-observation/latest/io/micrometer/observation/Observation.html) — Observation creation overloads, `contextualName`, and lifecycle.

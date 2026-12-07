@@ -1,86 +1,86 @@
-# Phân biệt thư viện đo, bộ thu thập, hệ thống lưu trữ và dashboard
+# Distinguishing Instrumentation Libraries, Collectors, Storage Systems, and Dashboards
 
-Trong một hệ thống quan sát (observability), metric thường đi qua nhiều thành phần trước khi xuất hiện trên biểu đồ. Ứng dụng tạo ra số đo; một thành phần thu thập lấy hoặc nhận số đo; hệ thống lưu trữ giữ dữ liệu theo thời gian; dashboard truy vấn và trình bày dữ liệu để người vận hành hiểu tình trạng dịch vụ. Bốn vai trò này liên quan chặt chẽ nhưng giải quyết những bài toán khác nhau.
+In an observability system, a metric typically passes through multiple components before appearing on a chart. The application produces measurements; a collection component pulls or receives measurements; a storage system retains data over time; and a dashboard queries and presents data so operators understand service health. These four roles are closely related yet solve different problems.
 
-Trong module **OBSERVABILITY_INSTRUMENTATION_MICROMETER**, trọng tâm là dùng Micrometer để đo lường ứng dụng Java bằng **Counter**, **Gauge**, **Timer**, **Distribution Summary** và các nhãn (tag) có kiểm soát. Khi tích hợp Spring Boot, các số đo được xuất đến hệ giám sát để theo dõi, kiểm thử instrumentation và diễn giải hoạt động của ứng dụng. Muốn thiết kế đúng luồng metrics, trước hết cần biết Micrometer đứng ở đâu và các thành phần phía sau chịu trách nhiệm gì.
+In the **OBSERVABILITY_INSTRUMENTATION_MICROMETER** module, the focus is on using Micrometer to instrument Java applications with **Counter**, **Gauge**, **Timer**, **Distribution Summary**, and controlled labels (tags). When integrated with Spring Boot, measurements are exported to monitoring systems for tracking, testing instrumentation, and interpreting application behavior. To design a metrics pipeline properly, you first need to know where Micrometer sits and what downstream components are responsible for.
 
-## 1. Bốn vai trò trong một luồng metrics
+## 1. Four Roles in a Metrics Pipeline
 
-### Thư viện đo lường: tạo số đo bên trong ứng dụng
+### Instrumentation Library: Creating Measurements Inside the Application
 
-Thư viện đo lường được tích hợp vào mã nguồn hoặc framework của ứng dụng. Nó cung cấp API để ghi nhận những sự kiện và trạng thái có ý nghĩa: số yêu cầu đã xử lý, số tác vụ đang chờ, thời gian xử lý, kích thước payload hoặc số lần một nghiệp vụ thất bại.
+An instrumentation library is integrated into the application's source code or framework. It provides APIs to record meaningful events and states: number of requests processed, queued tasks, processing duration, payload size, or how many times a business operation failed.
 
-**Micrometer** là một facade cho metrics trên JVM. Ứng dụng sử dụng API nhất quán của Micrometer để đăng ký và cập nhật meter, thay vì gắn chặt logic nghiệp vụ với định dạng riêng của một hệ thống giám sát. Những meter thường gặp gồm:
+**Micrometer** is a metrics facade for the JVM. Applications use Micrometer's consistent API to register and update meters, rather than coupling business logic to the specific format of a single monitoring system. Common meters include:
 
-- **Counter**: đếm số sự kiện tích lũy, chẳng hạn số đơn hàng hoàn tất. Counter tăng dần; muốn biết tốc độ sự kiện thường tính mức tăng trong một khoảng thời gian.
-- **Gauge**: quan sát giá trị tại thời điểm đọc, chẳng hạn số tác vụ đang nằm trong hàng đợi hoặc số kết nối đang được sử dụng. Giá trị có thể tăng hoặc giảm.
-- **Timer**: đo thời lượng và số lần một thao tác được thực hiện. Timer thường cung cấp tổng thời gian, số lần ghi nhận và có thể cung cấp histogram hoặc percentile tùy cấu hình.
-- **Distribution Summary**: ghi nhận phân phối của các giá trị không nhất thiết là thời gian, chẳng hạn kích thước phản hồi hoặc số byte xử lý mỗi lần.
+- **Counter**: counts cumulative events, such as completed orders. A counter only increases; to know the event rate, the increase over a time window is typically calculated.
+- **Gauge**: observes the value at read time, such as tasks currently in a queue or active connections in use. The value can increase or decrease.
+- **Timer**: measures the duration and number of times an operation is executed. A timer typically provides total duration, recording count, and can provide histograms or percentiles depending on configuration.
+- **Distribution Summary**: records the distribution of values that are not necessarily durations, such as response sizes or bytes processed per execution.
 
-Micrometer còn quản lý **MeterRegistry** và các registry triển khai cho từng hệ thống xuất metrics. Registry chuyển meter sang dạng dữ liệu mà đích xuất có thể hiểu. Ví dụ, Prometheus registry trình bày metrics ở định dạng Prometheus để Prometheus server đọc; OTLP registry có thể gửi metrics theo giao thức OTLP đến một endpoint tương thích.
+Micrometer also manages **MeterRegistry** and registry implementations for each export target. The registry converts meters into a data format the export target understands. For instance, the Prometheus registry renders metrics in Prometheus format for a Prometheus server to read; the OTLP registry can send metrics over the OTLP protocol to a compatible endpoint.
 
-Vì vậy, Micrometer chịu trách nhiệm đo và chuẩn hóa việc xuất số đo ở phía ứng dụng. Nó không phải nơi lưu trữ metrics tập trung trong nhiều ngày, cũng không phải công cụ tạo dashboard.
+Thus, Micrometer is responsible for measuring and standardizing metric export on the application side. It is neither a centralized place to store metrics for many days nor a dashboard-building tool.
 
-### Bộ thu thập: lấy metrics từ các ứng dụng hoặc nguồn dữ liệu
+### Collector: Gathering Metrics from Applications or Data Sources
 
-Bộ thu thập (collector) đưa metrics từ các nguồn về một luồng giám sát tập trung. Tùy kiến trúc, nó có thể chủ động đọc endpoint theo chu kỳ (pull/scrape), nhận dữ liệu do ứng dụng hoặc agent gửi đến (push/receive), rồi chuyển tiếp hoặc xử lý dữ liệu.
+A collector brings metrics from sources into a centralized monitoring pipeline. Depending on the architecture, it can actively read endpoints periodically (pull/scrape), receive data sent by applications or agents (push/receive), and then forward or process the data.
 
-Hai ví dụ thường gặp:
+Two common examples:
 
-- **Prometheus server** định kỳ scrape endpoint metrics của ứng dụng. Với Spring Boot và Micrometer Prometheus registry, endpoint thường là /actuator/prometheus. Prometheus đọc nội dung endpoint và gắn timestamp cho mẫu dữ liệu được thu thập.
-- **OpenTelemetry Collector** có thể nhận metrics qua OTLP hoặc các receiver được cấu hình, áp dụng processor để lọc, đổi tên, bổ sung thuộc tính hay gom lô, sau đó gửi dữ liệu đến một hoặc nhiều backend thông qua exporter.
+- **Prometheus server** periodically scrapes the application's metrics endpoint. With Spring Boot and the Micrometer Prometheus registry, the endpoint is typically /actuator/prometheus. Prometheus reads the endpoint response and attaches timestamps to the collected samples.
+- **OpenTelemetry Collector** can receive metrics via OTLP or configured receivers, apply processors to filter, rename, enrich attributes, or batch, and then send data to one or more backends via exporters.
 
-Collector giúp tách việc lấy dữ liệu khỏi từng ứng dụng. Nhờ đó, nhóm vận hành có thể quản lý chu kỳ thu thập, định tuyến và một số bước xử lý ở tầng hạ tầng. Tuy nhiên, collector không tự tạo ra ý nghĩa nghiệp vụ của metric: ứng dụng vẫn cần instrument đúng chỗ và đặt tên, đơn vị, tag hợp lý.
+A collector decouples data retrieval from individual applications. As a result, operations teams can manage collection intervals, routing, and certain processing steps at the infrastructure layer. However, the collector does not invent the business meaning of a metric: the application still needs to instrument at the right places and assign sensible names, units, and tags.
 
-Không phải kiến trúc nào cũng có một dịch vụ collector riêng. Prometheus server là một ví dụ quan trọng vì cùng một tiến trình có thể vừa scrape metrics vừa lưu chúng vào TSDB tích hợp sẵn.
+Not every architecture has a separate collector service. Prometheus server is an important example because the same process can both scrape metrics and store them in its built-in TSDB.
 
-### Hệ thống lưu trữ: giữ chuỗi thời gian và phục vụ truy vấn
+### Storage System: Retaining Time Series and Serving Queries
 
-Hệ thống lưu trữ metrics giữ các mẫu số liệu theo thời gian. Một chuỗi thời gian (time series) thường được xác định bởi tên metric cùng tập nhãn, và mỗi mẫu có giá trị gắn với một thời điểm. Hệ thống lưu trữ chịu trách nhiệm ghi dữ liệu, lập chỉ mục, duy trì thời hạn lưu (retention) và cung cấp khả năng truy vấn.
+A metrics storage system retains metric samples over time. A time series is typically identified by a metric name and a set of labels, and each sample has a value associated with a timestamp. The storage system is responsible for writing data, indexing, enforcing retention periods, and providing query capabilities.
 
-**Prometheus TSDB** là kho chuỗi thời gian tích hợp trong Prometheus server. Với quy mô hoặc yêu cầu lưu trữ dài hạn lớn hơn, tổ chức có thể gửi dữ liệu sang các backend chuyên dụng hoặc mở rộng như Thanos, Grafana Mimir hay VictoriaMetrics. Cách triển khai cụ thể quyết định nơi dữ liệu được giữ, thời gian lưu và cách truy vấn.
+**Prometheus TSDB** is the time-series store built into Prometheus server. For larger scale or longer retention requirements, organizations can send data to dedicated or scalable backends such as Thanos, Grafana Mimir, or VictoriaMetrics. The concrete deployment determines where data is kept, how long it is retained, and how it is queried.
 
-Cần phân biệt việc **thu thập** với việc **lưu trữ**, dù một sản phẩm có thể đảm nhiệm cả hai. Nếu Prometheus server scrape ứng dụng rồi ghi mẫu vào TSDB của chính nó, Prometheus đang thực hiện hai vai trò. Nếu dùng OpenTelemetry Collector để nhận và chuyển metrics đến một backend khác, Collector thường làm nhiệm vụ tiếp nhận và chuyển tiếp; backend mới là nơi lưu trữ lâu dài.
+Distinguish **collection** from **storage**, even though one product can fulfill both roles. If Prometheus server scrapes an application and writes samples into its own TSDB, Prometheus is performing both roles. If OpenTelemetry Collector is used to receive and forward metrics to another backend, the Collector typically handles ingestion and forwarding, while the backend serves as long-term storage.
 
-### Dashboard: truy vấn và trình bày số liệu cho con người
+### Dashboard: Querying and Presenting Data to Humans
 
-Dashboard biến kết quả truy vấn thành biểu đồ, bảng, thống kê và các góc nhìn phục vụ vận hành. Người dùng có thể theo dõi xu hướng, so sánh các phiên bản triển khai, lọc theo dịch vụ hoặc môi trường, và phát hiện thay đổi bất thường.
+A dashboard turns query results into charts, tables, statistics, and operational views. Users can track trends, compare deployment versions, filter by service or environment, and spot anomalous changes.
 
-**Grafana** thường được dùng làm dashboard cho metrics. Grafana kết nối đến một data source như Prometheus, gửi truy vấn đến nguồn đó rồi hiển thị kết quả thành panel. Ví dụ, một dashboard của dịch vụ thanh toán có thể gồm:
+**Grafana** is commonly used as a metrics dashboard. Grafana connects to a data source such as Prometheus, sends queries to that source, and displays results as panels. For instance, a payment service dashboard might include:
 
-- Tốc độ giao dịch hoàn tất theo phút.
-- Tỷ lệ giao dịch lỗi.
-- Độ trễ p95 hoặc p99.
-- Số request đang hoạt động hoặc độ sâu hàng đợi.
+- Completed transaction rate per minute.
+- Failed transaction rate.
+- p95 or p99 latency.
+- Active request count or queue depth.
 
-Grafana không tự đo thời gian xử lý trong mã Java và cũng không mặc nhiên là kho metrics. Nó hiển thị kết quả do data source cung cấp. Grafana có thể hỗ trợ cảnh báo, nhưng việc tạo metric và lưu dữ liệu vẫn thuộc các thành phần khác trong pipeline.
+Grafana does not measure processing duration inside Java code and is not inherently a metrics store. It displays results supplied by data sources. Grafana can support alerting, while metric generation and data storage still belong to other components in the pipeline.
 
-## 2. Luồng dữ liệu điển hình với Micrometer, Prometheus và Grafana
+## 2. Typical Data Flow with Micrometer, Prometheus, and Grafana
 
-Một cấu hình phổ biến trong ứng dụng Spring Boot dùng Micrometer Prometheus registry có luồng như sau:
+A common setup in a Spring Boot application using the Micrometer Prometheus registry has the following flow:
 
 ~~~mermaid
 flowchart LR
-    A["Mã Java / Spring Boot"] --> B["Micrometer MeterRegistry"]
-    B --> C["Endpoint /actuator/prometheus"]
-    D["Prometheus server"] -->|"Scrape định kỳ"| C
+    A["Java / Spring Boot Code"] --> B["Micrometer MeterRegistry"]
+    B --> C["/actuator/prometheus Endpoint"]
+    D["Prometheus server"] -->|"Periodic scrape"| C
     D --> E[("Prometheus TSDB")]
-    F["Grafana"] -->|"Truy vấn PromQL"| D
-    D -->|"Kết quả truy vấn"| F
+    F["Grafana"] -->|"PromQL query"| D
+    D -->|"Query results"| F
 ~~~
 
-Các bước diễn ra theo thứ tự:
+The steps proceed in order:
 
-1. Mã ứng dụng cập nhật meter thông qua API Micrometer. Ví dụ, khi một giao dịch thành công, Counter tăng một đơn vị; khi một thao tác kết thúc, Timer ghi nhận thời lượng.
-2. Prometheus registry chuyển meter sang định dạng Prometheus. Khi bật Spring Boot Actuator và cấu hình endpoint tương ứng, ứng dụng cung cấp dữ liệu tại /actuator/prometheus.
-3. Prometheus server chủ động gọi endpoint theo chu kỳ scrape đã cấu hình. Nếu scrape thành công, các mẫu metrics được ghi vào TSDB của Prometheus.
-4. Grafana kết nối đến Prometheus data source và gửi truy vấn PromQL. Kết quả được hiển thị thành panel trên dashboard.
+1. Application code updates meters via the Micrometer API. For example, when a transaction succeeds, a Counter increments by one; when an operation finishes, a Timer records its duration.
+2. The Prometheus registry converts meters into Prometheus format. When Spring Boot Actuator is enabled and the corresponding endpoint is configured, the application serves data at /actuator/prometheus.
+3. Prometheus server actively calls the endpoint according to the configured scrape interval. If the scrape succeeds, metric samples are written into Prometheus's TSDB.
+4. Grafana connects to the Prometheus data source and sends PromQL queries. Results are rendered as panels on a dashboard.
 
-Trong luồng này, ứng dụng không cần gọi Grafana. Prometheus cũng không cần biết cách vẽ biểu đồ. Mỗi thành phần trao đổi dữ liệu qua giao diện hoặc giao thức phù hợp với vai trò của nó.
+In this flow, the application does not need to call Grafana. Nor does Prometheus need to know how to draw charts. Each component exchanges data via interfaces or protocols suited to its role.
 
-## 3. Ví dụ tích hợp Micrometer trong Spring Boot
+## 3. Example of Integrating Micrometer in Spring Boot
 
-Với Gradle, ứng dụng Spring Boot thường cần Actuator và registry tương ứng. Spring Boot quản lý phiên bản tương thích khi sử dụng dependency management của dự án:
+With Gradle, a Spring Boot application typically needs Actuator and the corresponding registry. Spring Boot manages compatible versions when using the project's dependency management:
 
 ~~~kotlin
 dependencies {
@@ -89,7 +89,7 @@ dependencies {
 }
 ~~~
 
-Một lớp nhỏ có thể ghi nhận số giao dịch thành công và thời gian xử lý:
+A small class can record successful transactions and processing time:
 
 ~~~java
 import io.micrometer.core.instrument.Counter;
@@ -104,12 +104,12 @@ public class PaymentMetrics {
 
     public PaymentMetrics(MeterRegistry registry) {
         this.paymentCompleted = Counter.builder("payment.completed")
-                .description("So giao dich thanh cong")
+                .description("Number of successful transactions")
                 .tag("channel", "web")
                 .register(registry);
 
         this.paymentProcessing = Timer.builder("payment.processing")
-                .description("Thoi gian xu ly giao dich")
+                .description("Transaction processing time")
                 .publishPercentileHistogram()
                 .register(registry);
     }
@@ -121,21 +121,21 @@ public class PaymentMetrics {
 }
 ~~~
 
-Ví dụ trên minh họa ba điểm:
+The example above illustrates three points:
 
-- Ứng dụng chỉ thao tác với API Micrometer và MeterRegistry được Spring Boot cung cấp.
-- Timer đo thời gian thực thi của operation; Counter chỉ tăng sau khi operation chạy thành công.
-- Tag channel có tập giá trị hữu hạn. Trong hệ thống thực tế, tag nên mô tả nhóm hoặc trạng thái có số lượng giá trị giới hạn.
+- The application interacts only with the Micrometer API and the MeterRegistry provided by Spring Boot.
+- The Timer measures the execution time of the operation; the Counter only increments after the operation runs successfully.
+- The channel tag has a bounded set of values. In a real system, tags should describe groups or states with a limited number of values.
 
-Để Prometheus có thể scrape endpoint, cấu hình exposure của Actuator có thể bao gồm:
+So that Prometheus can scrape the endpoint, Actuator exposure configuration can include:
 
 ~~~properties
 management.endpoints.web.exposure.include=health,prometheus
 ~~~
 
-Việc endpoint có thể truy cập được còn phụ thuộc cấu hình bảo mật, cổng quản trị và môi trường triển khai. Không nên mở endpoint metrics ra mạng công cộng nếu chưa có kiểm soát truy cập phù hợp.
+Whether the endpoint is reachable also depends on security configuration, management port, and deployment environment. Do not expose metrics endpoints to public networks without appropriate access controls.
 
-Ví dụ cấu hình scrape tối giản cho Prometheus:
+Minimal scrape configuration example for Prometheus:
 
 ~~~yaml
 global:
@@ -149,17 +149,17 @@ scrape_configs:
           - checkout-service:8080
 ~~~
 
-Tên host và cổng phải trỏ đến địa chỉ mà Prometheus có thể truy cập từ môi trường chạy của nó. Khi ứng dụng chạy trong container hoặc Kubernetes, target thường được cấu hình bằng DNS service hoặc cơ chế discovery phù hợp thay vì giả định localhost.
+The host name and port must point to an address reachable by Prometheus from its runtime environment. When applications run in containers or Kubernetes, targets are usually configured via service DNS or an appropriate discovery mechanism instead of assuming localhost.
 
-Sau khi thêm Prometheus làm data source trong Grafana, có thể tạo panel bằng các truy vấn ví dụ sau. Tên metric bên dưới là dạng Prometheus thường được tạo từ tên meter trong ví dụ; tên cuối cùng cần được xác minh trên endpoint thực tế.
+After adding Prometheus as a data source in Grafana, you can create panels with the following example queries. The metric names below follow the Prometheus format typically generated from the meter names in the example; the final names should be verified on the actual endpoint.
 
 ~~~promql
 sum(rate(payment_completed_total[5m]))
 ~~~
 
-Truy vấn này tính tốc độ giao dịch hoàn tất trung bình mỗi giây trong cửa sổ năm phút, cộng gộp qua các chuỗi thời gian.
+This query calculates the average rate of completed transactions per second over a five-minute window, summed across time series.
 
-Nếu histogram của Timer đã được xuất, truy vấn sau ước lượng độ trễ p95:
+If the Timer's histogram is exported, the following query estimates p95 latency:
 
 ~~~promql
 histogram_quantile(
@@ -168,62 +168,62 @@ histogram_quantile(
 )
 ~~~
 
-Truy vấn percentile cần histogram bucket. Nếu chỉ xuất count và sum thì không thể suy ra p95 chính xác từ hai giá trị đó. Cấu hình histogram và cách tổng hợp bucket cần nhất quán giữa các instance để kết quả có ý nghĩa.
+Percentile queries require histogram buckets. If only count and sum are exported, an accurate p95 cannot be inferred from those two values alone. Histogram configuration and bucket aggregation must be consistent across instances for results to be meaningful.
 
-## 4. Khi nào các vai trò được gộp trong cùng một sản phẩm?
+## 4. When Are Roles Combined Within a Single Product?
 
-Tên sản phẩm không phải lúc nào cũng tương ứng một-một với vai trò kiến trúc:
+Product names do not always correspond one-to-one with architectural roles:
 
-| Sản phẩm hoặc thành phần | Vai trò chính | Có thể kiêm nhiệm |
+| Product or component | Primary role | Can also handle |
 |---|---|---|
-| Micrometer | Instrumentation và registry ở phía ứng dụng | Xuất metrics qua định dạng hoặc giao thức của registry |
-| Prometheus server | Scrape và thu thập metrics | Lưu trữ chuỗi thời gian bằng TSDB tích hợp, truy vấn bằng PromQL |
-| OpenTelemetry Collector | Nhận, xử lý và chuyển tiếp telemetry | Có thể scrape một số nguồn thông qua receiver được cấu hình |
-| Prometheus TSDB, Thanos, Mimir, VictoriaMetrics | Lưu trữ và truy vấn metrics | Khả năng mở rộng, liên kết hoặc lưu trữ dài hạn tùy sản phẩm |
-| Grafana | Truy vấn và trực quan hóa | Cảnh báo và quản lý dashboard |
+| Micrometer | Application-side instrumentation and registry | Exporting metrics via the registry's format or protocol |
+| Prometheus server | Scraping and collecting metrics | Storing time series in built-in TSDB, querying via PromQL |
+| OpenTelemetry Collector | Receiving, processing, and forwarding telemetry | Scraping some sources via configured receivers |
+| Prometheus TSDB, Thanos, Mimir, VictoriaMetrics | Storing and querying metrics | Scaling, federation, or long-term retention depending on product |
+| Grafana | Querying and visualization | Alerting and dashboard management |
 
-Hai kiểu triển khai thường gặp:
+Two common deployment patterns:
 
-**Pull với Prometheus:** Micrometer Prometheus registry phơi bày endpoint; Prometheus chủ động scrape và lưu dữ liệu; Grafana truy vấn Prometheus. Đây là cách đơn giản để bắt đầu với một ứng dụng Spring Boot.
+**Pull with Prometheus:** The Micrometer Prometheus registry exposes an endpoint; Prometheus actively scrapes and stores data; Grafana queries Prometheus. This is a straightforward way to get started with a Spring Boot application.
 
-**Đẩy qua OpenTelemetry Collector:** ứng dụng dùng registry hoặc exporter tương thích OTLP để gửi metrics đến Collector; Collector nhận, xử lý và chuyển dữ liệu đến backend lưu trữ; Grafana truy vấn backend đó. Kiểu này hữu ích khi cần chuẩn hóa hoặc định tuyến telemetry qua một tầng trung gian.
+**Push via OpenTelemetry Collector:** The application uses an OTLP-compatible registry or exporter to send metrics to the Collector; the Collector receives, processes, and forwards data to a storage backend; Grafana queries that backend. This pattern is useful when standardizing or routing telemetry through an intermediate layer is needed.
 
-Khi thiết kế, hãy xác định rõ thành phần nào đang nhận dữ liệu, thành phần nào giữ dữ liệu và dashboard truy vấn nguồn nào. Việc một sản phẩm có nhiều chức năng không làm mất đi sự khác biệt giữa các trách nhiệm đó.
+When designing, clearly identify which component receives data, which component retains data, and which source the dashboard queries. Having multiple capabilities in one product does not erase the distinction between those responsibilities.
 
-## 5. Kiểm soát cardinality từ lúc instrument
+## 5. Controlling Cardinality at Instrumentation Time
 
-Mỗi tổ hợp tên metric và tập tag khác nhau có thể tạo thành một chuỗi thời gian riêng. Nếu tag nhận quá nhiều giá trị, số chuỗi thời gian tăng nhanh, làm tăng bộ nhớ, dung lượng lưu trữ và chi phí truy vấn. Hiện tượng này gọi là cardinality cao.
+Each distinct combination of metric name and tag set can create a separate time series. If a tag takes too many values, the number of time series grows rapidly, increasing memory, storage space, and query cost. This phenomenon is called high cardinality.
 
-Ví dụ, các tag có tập giá trị nhỏ thường phù hợp:
+For example, tags with small value sets are usually appropriate:
 
 - method: GET, POST, PUT, DELETE.
 - status: success, failure.
-- region: các vùng triển khai đã xác định.
+- region: defined deployment regions.
 - payment_type: card, bank_transfer, wallet.
 
-Các giá trị như userId, orderId, sessionId, email, requestId hoặc URL chứa mã định danh thường không phù hợp làm tag metric. Chúng có thể tạo ra một chuỗi thời gian mới cho gần như mỗi người dùng hoặc mỗi request. Nếu cần điều tra từng sự kiện, log hoặc trace thường phù hợp hơn.
+Values such as userId, orderId, sessionId, email, requestId, or URLs containing identifiers are generally unsuitable as metric tags. They can create a new time series for almost every user or request. When individual event investigation is needed, logs or traces are usually better suited.
 
-Micrometer cho phép gắn tag ở lúc đăng ký meter hoặc ghi nhận dữ liệu, nhưng quyền kiểm soát cardinality bắt đầu từ thiết kế instrumentation. Không nên đợi đến backend mới xử lý hậu quả của tag có số lượng giá trị không giới hạn.
+Micrometer allows attaching tags when registering meters or recording data, but cardinality control begins at instrumentation design time. Do not wait until the backend to deal with the consequences of unbounded tag values.
 
-## 6. Xác định đúng thành phần khi metrics không hiển thị
+## 6. Pinpointing the Right Component When Metrics Do Not Show Up
 
-Khi một panel trống hoặc số liệu không như mong đợi, kiểm tra theo đường đi của dữ liệu sẽ giúp khoanh vùng nhanh hơn:
+When a panel is empty or numbers do not match expectations, checking along the data path helps isolate the issue faster:
 
-1. **Ứng dụng có ghi nhận meter không?** Kiểm tra code instrumentation, điều kiện cập nhật Counter/Gauge/Timer và đơn vị đo.
-2. **Registry có xuất metric không?** Kiểm tra registry dependency, cấu hình và nội dung endpoint metrics của ứng dụng.
-3. **Collector có lấy được dữ liệu không?** Với Prometheus, kiểm tra target, trạng thái scrape và lỗi kết nối. Metric up của target thường giúp xác định scrape có thành công hay không.
-4. **Dữ liệu có được lưu không?** Chạy truy vấn trực tiếp trên backend để xác nhận metric và chuỗi thời gian tồn tại trong khoảng cần xem.
-5. **Dashboard có truy vấn đúng nguồn không?** Kiểm tra data source, khoảng thời gian, biến lọc, tên metric và biểu thức truy vấn của panel.
+1. **Is the application recording the meter?** Check instrumentation code, conditions updating Counter/Gauge/Timer, and measurement units.
+2. **Is the registry exporting the metric?** Check the registry dependency, configuration, and the contents of the application's metrics endpoint.
+3. **Is the collector able to retrieve data?** With Prometheus, check targets, scrape status, and connection errors. The target's up metric usually helps determine whether scraping succeeded.
+4. **Is the data being stored?** Run a query directly on the backend to confirm the metric and time series exist within the inspected time range.
+5. **Is the dashboard querying the right source?** Check the data source, time range, filter variables, metric name, and panel query expression.
 
-Cần phân biệt lỗi thiếu dữ liệu với lỗi hiển thị. Nếu truy vấn trực tiếp trên backend đã có kết quả nhưng panel trống, hãy kiểm tra cấu hình Grafana. Nếu backend không có mẫu dữ liệu, cần quay lại registry, endpoint, collector hoặc cấu hình lưu trữ.
+Distinguish missing-data issues from display issues. If querying directly on the backend returns results while the panel is empty, check the Grafana configuration. If the backend has no data samples, trace back to the registry, endpoint, collector, or storage configuration.
 
-## 7. Cách ghi nhớ ranh giới trách nhiệm
+## 7. A Way to Remember Responsibility Boundaries
 
-Có thể dùng bốn câu hỏi để xác định thành phần phù hợp:
+Four questions can be used to identify the appropriate component:
 
-- **Ứng dụng đo điều gì và đo ở đâu?** Dùng Micrometer để instrument Counter, Gauge, Timer, Distribution Summary và tag.
-- **Ai lấy hoặc nhận số đo?** Dùng Prometheus scrape endpoint hoặc OpenTelemetry Collector nhận và chuyển tiếp dữ liệu.
-- **Dữ liệu được giữ và truy vấn ở đâu?** Xác định TSDB hoặc metrics backend, retention và khả năng truy vấn.
-- **Người vận hành xem số liệu bằng cách nào?** Dùng Grafana hoặc dashboard tương đương kết nối đến backend.
+- **What does the application measure and where?** Use Micrometer to instrument Counter, Gauge, Timer, Distribution Summary, and tags.
+- **Who pulls or receives measurements?** Use Prometheus to scrape endpoints or OpenTelemetry Collector to receive and forward data.
+- **Where is data retained and queried?** Identify the TSDB or metrics backend, retention, and query capability.
+- **How do operators view the numbers?** Use Grafana or an equivalent dashboard connected to the backend.
 
-Khi các ranh giới này rõ ràng, việc tích hợp Micrometer trong Java trở nên dễ kiểm soát hơn: mã ứng dụng tập trung tạo ra số đo đúng nghĩa, tầng thu thập đảm nhiệm việc lấy dữ liệu, backend quản lý vòng đời chuỗi thời gian và dashboard giúp diễn giải số liệu vận hành.
+When these boundaries are clear, integrating Micrometer in Java becomes easier to control: application code focuses on producing meaningful measurements, the collection layer handles data retrieval, the backend manages time series lifecycles, and the dashboard helps interpret operational figures.

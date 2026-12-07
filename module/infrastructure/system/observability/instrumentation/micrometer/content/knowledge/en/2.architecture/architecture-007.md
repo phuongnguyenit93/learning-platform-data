@@ -1,94 +1,94 @@
-# Đo thủ công, đo qua thư viện và đo tự động của framework
+# Manual Instrumentation, Library Instrumentation, and Framework Auto-Instrumentation
 
-Micrometer cung cấp một mô hình thống nhất để ghi nhận metrics trong ứng dụng Java. Một ứng dụng có thể tạo số đo ngay trong logic nghiệp vụ, nhận số đo từ các thư viện đang sử dụng, hoặc để framework tự cấu hình instrumentation tại những điểm tích hợp chuẩn như HTTP server, JVM và connection pool.
+Micrometer provides a unified model for recording metrics in Java applications. An application can create measurements directly inside business logic, receive measurements from libraries it uses, or rely on the framework to auto-configure instrumentation at standard integration points such as the HTTP server, JVM, and connection pools.
 
-Ba cách này giải quyết các lớp quan sát khác nhau. Đo thủ công giúp diễn đạt điều chỉ ứng dụng mới hiểu, chẳng hạn số đơn hàng được tạo hoặc thời gian xử lý thanh toán. Instrumentation qua thư viện quan sát trạng thái bên trong của một thành phần đã có sẵn. Instrumentation tự động của framework giúp thu thập các số đo phổ biến mà không cần thêm mã ở từng điểm gọi. Một hệ thống vận hành tốt thường kết hợp cả ba.
+These three approaches address different layers of observability. Manual instrumentation expresses things only the application understands, such as the number of orders created or payment processing time. Library instrumentation observes the internal state of an existing component. Framework auto-instrumentation collects standard metrics without requiring code at every call site. A well-operated system typically combines all three.
 
-## 1. Ba cách instrumentation khác nhau ở đâu?
+## 1. Where Do the Three Instrumentation Approaches Differ?
 
-### Đo thủ công trong mã ứng dụng
+### Manual instrumentation in application code
 
-Đo thủ công là cách lập trình viên chủ động gọi API Micrometer tại thời điểm một sự kiện xảy ra hoặc một thao tác hoàn tất. Ứng dụng quyết định ý nghĩa của metric, thời điểm ghi nhận, loại meter và tập nhãn.
+Manual instrumentation is when developers explicitly call the Micrometer API at the moment an event happens or an operation completes. The application decides the metric's meaning, when it is recorded, the meter type, and the label set.
 
-Ví dụ:
+Examples:
 
-- Tăng counter khi một đơn hàng được xác nhận thành công.
-- Đo thời gian gọi cổng thanh toán.
-- Ghi nhận giá trị đơn hàng vào distribution summary.
-- Quan sát số phần tử hiện có trong hàng đợi xử lý.
+- Incrementing a counter when an order is successfully confirmed.
+- Measuring the duration of a payment gateway call.
+- Recording order values into a distribution summary.
+- Observing the current number of items in a processing queue.
 
-Cách này phù hợp với số đo mang ý nghĩa nghiệp vụ hoặc một luồng xử lý riêng của ứng dụng. Đổi lại, mã ứng dụng phải chịu trách nhiệm đặt tên, gắn nhãn, ghi nhận đúng thời điểm và tránh tạo quá nhiều meter.
+This approach fits measurements carrying business meaning or custom application flows. In return, application code is responsible for naming, labeling, recording at the right moment, and avoiding excessive meter creation.
 
-### Đo qua thư viện instrumentation hoặc binder
+### Library or binder instrumentation
 
-Một thư viện instrumentation đã biết cách quan sát một thành phần cụ thể và chuyển trạng thái của thành phần đó thành meter Micrometer. Thành phần được quan sát có thể là JVM, bộ nhớ, class loader, executor, cache, connection pool hoặc một client có hỗ trợ Micrometer.
+An instrumentation library already knows how to observe a specific component and translate that component's state into Micrometer meters. The observed component might be the JVM, memory, class loaders, executors, caches, connection pools, or a client with Micrometer support.
 
-Micrometer định nghĩa giao diện `MeterBinder` để một binder đăng ký các meter của nó vào `MeterRegistry`. Nhiều binder có sẵn trong hệ sinh thái Micrometer. Ứng dụng có thể dùng chúng mà không phải tự viết mã đọc trạng thái nội bộ của thành phần.
+Micrometer defines the `MeterBinder` interface so a binder can register its meters into a `MeterRegistry`. Many binders are built into the Micrometer ecosystem. Applications can use them without writing code to read internal component state themselves.
 
-Ví dụ, các binder JVM có thể đăng ký số liệu về bộ nhớ, class loader và bộ xử lý. Một integration cho cache có thể ghi nhận số lần hit, miss và kích thước cache nếu loại cache đó hỗ trợ các số đo tương ứng.
+For example, JVM binders can register metrics for memory, class loaders, and processors. A cache integration can record hits, misses, and cache size if that cache implementation supports the corresponding measurements.
 
-Cách này phù hợp khi thành phần đã có instrumentation đáng tin cậy. Chất lượng và phạm vi số đo phụ thuộc vào binder cũng như khả năng quan sát mà thư viện gốc cung cấp.
+This approach is suitable when a component already has reliable instrumentation. Measurement quality and scope depend on the binder as well as the observability exposed by the underlying library.
 
-### Đo tự động của framework
+### Framework auto-instrumentation
 
-Framework có thể tự phát hiện các thành phần được hỗ trợ, tạo meter cần thiết và quản lý vòng đời đăng ký. Với Spring Boot Actuator, các cấu hình metrics phổ biến được tự động kết nối khi những dependency phù hợp có mặt trên classpath.
+The framework can automatically discover supported components, create required meters, and manage registration lifecycles. With Spring Boot Actuator, common metrics configurations are wired automatically when matching dependencies are on the classpath.
 
-Ví dụ, Spring Boot có thể cung cấp metrics cho HTTP server, JVM, process, datasource và một số cache hoặc client đã tích hợp. Ứng dụng không cần tự gọi counter hay timer ở mỗi request để có các số liệu chuẩn đó.
+For example, Spring Boot can provide metrics for the HTTP server, JVM, process, datasources, and certain integrated caches or clients. The application does not need to call counters or timers on every request to get those standard measurements.
 
-Instrumentation tự động giúp giảm mã lặp và tạo ra các số đo nhất quán. Tuy nhiên, framework chỉ hiểu những điểm tích hợp mà nó hỗ trợ. Nó không thể tự suy ra một sự kiện nghiệp vụ như “đơn hàng đã được chấp nhận” hoặc “thanh toán bị từ chối do hạn mức”.
+Auto-instrumentation reduces boilerplate and produces consistent measurements. However, the framework only understands the integration points it supports. It cannot infer a business event such as "order accepted" or "payment rejected due to quota limit".
 
-### So sánh nhanh
+### Quick comparison
 
-| Tiêu chí | Đo thủ công | Qua thư viện/binder | Tự động của framework |
+| Criterion | Manual Instrumentation | Via Library/Binder | Framework Auto-Instrumentation |
 |---|---|---|---|
-| Ai xác định số đo? | Đội phát triển ứng dụng | Tác giả thư viện instrumentation | Framework và integration |
-| Phạm vi phù hợp | Nghiệp vụ, luồng xử lý riêng | Trạng thái nội bộ của thành phần | Các điểm tích hợp phổ biến |
-| Vị trí cấu hình | Trong mã ứng dụng | Binder hoặc cấu hình thư viện | Auto-configuration |
-| Khả năng tùy chỉnh | Cao | Theo API binder | Theo thuộc tính và extension được hỗ trợ |
-| Công sức ban đầu | Cần thiết kế và viết mã | Thường thấp | Thường thấp |
-| Rủi ro chính | Ghi sai thời điểm, nhãn không kiểm soát | Thiếu số đo hoặc đăng ký trùng | Tưởng rằng mọi nghiệp vụ đều đã được đo |
+| Who defines the metric? | Application development team | Instrumentation library author | Framework and integrations |
+| Best-suited scope | Business logic, custom processing flows | Internal component state | Standard integration points |
+| Configuration location | Inside application code | Binder or library configuration | Auto-configuration |
+| Customizability | High | Per binder API | Via supported properties and extensions |
+| Initial effort | Requires design and coding | Usually low | Usually low |
+| Primary risk | Recording at the wrong time, uncontrolled labels | Missing metrics or duplicate registration | Assuming all business logic is already measured |
 
-Các cách này có thể cùng xuất hiện trong một ứng dụng. Một binder có thể được framework tự động phát hiện; vì vậy “qua thư viện” mô tả nơi định nghĩa instrumentation, còn “tự động của framework” thường mô tả cách instrumentation được cấu hình và quản lý.
+These approaches can coexist within the same application. A binder may be auto-discovered by the framework; thus "via library" describes where instrumentation is defined, while "framework auto-instrumentation" usually describes how instrumentation is configured and managed.
 
-## 2. Luồng metrics trong kiến trúc Micrometer
+## 2. Metrics Flow in the Micrometer Architecture
 
-Dù meter được tạo thủ công, từ binder hay từ auto-configuration, dữ liệu thường đi qua cùng một luồng:
+Whether a meter is created manually, from a binder, or via auto-configuration, data typically flows through the same pipeline:
 
 ```text
-Logic nghiệp vụ ───────┐
-Binder của thư viện ──┼──> MeterRegistry
-Framework ────────────┘         |
-                                v
-                         MeterFilter / tags
-                                |
-                                v
-                       Registry theo backend
-                                |
-                                v
-                  Prometheus, backend metrics...
-                                |
-                                v
-                    Dashboard và cảnh báo
+Business logic ────────┐
+Library binder ────────┼──> MeterRegistry
+Framework ─────────────┘         |
+                                 v
+                          MeterFilter / tags
+                                 |
+                                 v
+                        Backend-specific registry
+                                 |
+                                 v
+                   Prometheus, metrics backend...
+                                 |
+                                 v
+                     Dashboards and alerts
 ```
 
-`MeterRegistry` là điểm đăng ký và truy cập meter. Counter, gauge, timer và distribution summary được đăng ký vào registry. Các thao tác ghi nhận cập nhật meter tương ứng; registry chuyên biệt chuyển số liệu sang định dạng mà hệ thống giám sát hiểu được.
+`MeterRegistry` is the registration and access point for meters. Counters, gauges, timers, and distribution summaries are registered into the registry. Recording calls update the corresponding meters; a specialized registry translates measurements into a format understood by the monitoring system.
 
-`MeterFilter` có thể chuẩn hóa hoặc từ chối meter, thêm nhãn chung và giới hạn số giá trị nhãn. Đây là một lớp bảo vệ bổ sung, nhưng thiết kế nhãn đúng ngay từ đầu vẫn là trách nhiệm của người tạo instrumentation.
+`MeterFilter` can normalize or reject meters, add common labels, and cap the number of label values. It acts as an extra safeguard, yet proper label design from the outset remains the responsibility of whoever writes the instrumentation.
 
-Cần phân biệt hai việc:
+Two actions must be distinguished:
 
-1. **Đăng ký meter:** khai báo một số đo có tên, loại và tập nhãn xác định.
-2. **Ghi nhận hoặc lấy giá trị:** tăng counter, ghi thời lượng vào timer, ghi một giá trị vào summary hoặc đọc trạng thái hiện tại qua gauge.
+1. **Registering a meter:** declaring a measurement with a specific name, type, and label set.
+2. **Recording or reading a value:** incrementing a counter, recording duration into a timer, recording a value into a summary, or reading current state through a gauge.
 
-Thông thường, meter có cùng tên và cùng tập nhãn sẽ được registry nhận diện là cùng một meter. Vì vậy, không nên tạo tên metric mới hoặc nhãn mới theo từng request.
+Normally, meters with the same name and the same label set are recognized by the registry as the same meter. Therefore, do not generate new metric names or new labels per request.
 
-## 3. Đo thủ công với các meter của Micrometer
+## 3. Manual Instrumentation with Micrometer Meters
 
-Trước khi chọn API, hãy xác định câu hỏi vận hành cần trả lời. Một metric hữu ích phải có ý nghĩa rõ ràng, đơn vị phù hợp và thời điểm ghi nhận nhất quán.
+Before picking an API, identify the operational question to answer. A useful metric must have a clear meaning, an appropriate unit, and a consistent recording point.
 
-### Counter: đếm sự kiện tích lũy
+### Counter: counting cumulative events
 
-Counter tăng đơn điệu khi có sự kiện. Nó phù hợp để đếm số đơn hàng được tạo, số lần xử lý thành công hoặc số lần một thao tác thất bại.
+A counter increases monotonically as events occur. It is suited for counting created orders, successful executions, or failed operations.
 
 ```java
 registry.counter(
@@ -97,60 +97,60 @@ registry.counter(
 ).increment();
 ```
 
-Counter thường được diễn giải bằng tốc độ tăng trong một khoảng thời gian, chẳng hạn số đơn hàng mỗi giây. Không nên giảm counter để biểu diễn số phần tử đang chờ; trạng thái hiện tại là trường hợp của gauge.
+Counters are typically interpreted by their rate of increase over a time interval, such as orders per second. Do not decrement a counter to represent waiting items; current state is a case for a gauge.
 
-Nếu một timer đã ghi nhận số lần hoàn tất thao tác, trường `count` của timer cũng đã cung cấp số lần đó. Tránh tạo thêm một counter trùng nghĩa chỉ để đếm cùng các lần hoàn tất.
+If a timer already records operation completions, the timer's `count` field already provides that count. Avoid creating a redundant counter just to count the same completions.
 
-### Gauge: đọc một trạng thái tại thời điểm quan sát
+### Gauge: reading state at observation time
 
-Gauge phản ánh giá trị có thể tăng hoặc giảm, ví dụ độ dài hàng đợi, số kết nối đang hoạt động hoặc số tác vụ đang chờ.
+A gauge reflects a value that can rise or fall, such as queue length, active connections, or waiting tasks.
 
 ```java
 Gauge.builder("jobs.queue.depth", queue, BlockingQueue::size)
-    .description("Số công việc đang chờ xử lý")
+    .description("Number of jobs waiting to be processed")
     .register(registry);
 ```
 
-Gauge thường đọc giá trị từ một đối tượng được giữ trong bộ nhớ. Hãy giữ tham chiếu mạnh đến đối tượng được đo trong suốt thời gian cần quan sát. Một số cách triển khai gauge giữ tham chiếu yếu; nếu đối tượng bị thu gom rác, gauge có thể không còn cung cấp giá trị mong muốn.
+Gauges typically read values from an object held in memory. Keep a strong reference to the measured object for as long as observation is needed. Some gauge implementations hold a weak reference; if the object is garbage-collected, the gauge may stop providing expected values.
 
-Không nên cập nhật gauge bằng cách tăng hoặc giảm thủ công như counter. Hãy để hàm đọc gauge lấy trạng thái hiện tại từ nguồn dữ liệu có thẩm quyền.
+Do not update a gauge by manually incrementing or decrementing it like a counter. Let the gauge reader fetch the current state from the authoritative data source.
 
-### Timer: đo thời lượng và số lần thực hiện
+### Timer: measuring duration and execution count
 
-Timer đo thời gian thực thi và đồng thời ghi nhận số lần hoàn tất. Timer thường phù hợp với thời gian xử lý thanh toán, gọi dịch vụ bên ngoài hoặc thực hiện một tác vụ nền.
+A timer measures execution time while also recording completion counts. Timers are well suited for payment processing duration, external service calls, or background job execution.
 
 ```java
 Timer paymentTimer = Timer.builder("orders.payment.duration")
-    .description("Thời gian xử lý thanh toán")
+    .description("Payment processing duration")
     .publishPercentileHistogram()
     .register(registry);
 
 paymentTimer.record(() -> paymentGateway.charge(order));
 ```
 
-`record` bao quanh thao tác cần đo và ghi thời lượng khi thao tác kết thúc. Cách này giúp tránh quên ghi nhận ở nhánh thành công hoặc nhánh lỗi. Nếu cần gắn nhãn phụ thuộc vào kết quả thực thi, có thể dùng `Timer.Sample`, sau đó dừng sample với timer có tập nhãn đã được chuẩn hóa.
+`record` wraps the operation to measure and logs the duration when the operation finishes. This avoids forgetting to record on either the success or error path. If you need to attach labels depending on execution outcome, use `Timer.Sample` and stop the sample with a timer carrying the normalized label set.
 
-Timer cung cấp ít nhất số lần ghi nhận và tổng thời gian. Backend có thể dùng histogram để tính phân vị trên tập dữ liệu được tổng hợp. Percentile được tính cục bộ tại từng registry không thể luôn được gộp chính xác giữa nhiều instance; khi cần phân vị toàn hệ thống, hãy chọn histogram bucket phù hợp với backend.
+A timer provides at least observation count and total time. The backend can use histograms to compute percentiles over aggregated datasets. Percentiles computed locally in each registry cannot always be merged accurately across multiple instances; when system-wide percentiles are needed, choose histogram buckets compatible with the backend.
 
-### Distribution summary: đo phân phối của một đại lượng
+### Distribution summary: measuring the distribution of a quantity
 
-Distribution summary ghi nhận các giá trị không nhất thiết là thời lượng, ví dụ kích thước payload, số bản ghi trong một batch hoặc giá trị đơn hàng.
+A distribution summary records values that are not necessarily durations, such as payload size, record count in a batch, or order value.
 
 ```java
 DistributionSummary orderValue = DistributionSummary
     .builder("orders.value")
-    .description("Giá trị đơn hàng")
+    .description("Order value")
     .baseUnit("VND")
     .register(registry);
 
 orderValue.record(order.totalAmount());
 ```
 
-Summary có thể cung cấp count, tổng và các thống kê phân phối tùy cấu hình registry. Dùng timer cho thời lượng vì timer có quy ước đơn vị thời gian và API phù hợp; dùng summary cho đại lượng khác.
+A summary can provide count, sum, and distribution statistics depending on registry configuration. Use a timer for durations since timers have time-unit conventions and tailored APIs; use a summary for other quantities.
 
-### Đóng gói instrumentation nghiệp vụ
+### Encapsulating business instrumentation
 
-Không nên rải tên metric và chuỗi nhãn khắp service. Một lớp nhỏ chuyên trách metrics giúp gom quy ước vào một nơi và làm cho luồng nghiệp vụ dễ đọc hơn.
+Avoid scattering metric names and label strings across services. A small dedicated metrics class keeps conventions in one place and makes business flows easier to read.
 
 ```java
 import io.micrometer.core.instrument.DistributionSummary;
@@ -169,11 +169,11 @@ public class OrderMetrics {
     public OrderMetrics(MeterRegistry registry) {
         this.registry = registry;
         this.paymentTimer = Timer.builder("orders.payment.duration")
-            .description("Thời gian xử lý thanh toán")
+            .description("Payment processing duration")
             .publishPercentileHistogram()
             .register(registry);
         this.orderValue = DistributionSummary.builder("orders.value")
-            .description("Giá trị đơn hàng")
+            .description("Order value")
             .baseUnit("VND")
             .register(registry);
     }
@@ -202,13 +202,13 @@ public class OrderMetrics {
 }
 ```
 
-Service dùng `recordPayment` để bao quanh lời gọi cổng thanh toán; gọi `orderCreated` tại điểm đơn hàng thực sự được tạo và commit; gọi `recordOrderValue` khi giá trị đơn hàng đã được xác định. Nếu sự kiện phát sinh trong một transaction, hãy ghi counter trong callback after-commit hoặc qua event listener chạy sau commit. Như vậy, transaction rollback sẽ không làm metric báo một sự kiện thành công chưa từng có hiệu lực.
+The service uses `recordPayment` to wrap the payment gateway call; calls `orderCreated` where the order is actually created and committed; and calls `recordOrderValue` once the order amount is determined. If the event happens inside a transaction, record the counter in an after-commit callback or via an event listener running after commit. That way, a rolled-back transaction will not cause metrics to report a successful event that never took effect.
 
-## 4. Instrumentation qua thư viện và MeterBinder
+## 4. Library Instrumentation and MeterBinder
 
-Khi cần đo một thành phần hạ tầng, trước tiên hãy kiểm tra thư viện đó có cung cấp binder hoặc integration Micrometer hay không. Dùng binder giúp ứng dụng tuân theo cách đo mà thư viện đã thiết kế, thay vì tự đọc các trường nội bộ hoặc tự suy ra trạng thái.
+When measuring an infrastructure component, first check whether that library provides a Micrometer binder or integration. Using a binder ensures the application follows the measurement design built by the library instead of reading internal fields or inferring state manually.
 
-Ví dụ đăng ký một số binder JVM trong ứng dụng Micrometer thuần:
+Example of registering several JVM binders in a plain Micrometer application:
 
 ```java
 new ClassLoaderMetrics().bindTo(registry);
@@ -216,23 +216,23 @@ new JvmMemoryMetrics().bindTo(registry);
 new ProcessorMetrics().bindTo(registry);
 ```
 
-Mỗi binder đăng ký một nhóm meter vào registry. Trong Spring Boot, nhiều binder phổ biến đã được auto-configuration quản lý; chỉ đăng ký thủ công khi ứng dụng thực sự cần và đã xác nhận binder đó chưa được đăng ký ở nơi khác.
+Each binder registers a group of meters into the registry. In Spring Boot, many common binders are already managed by auto-configuration; register manually only when truly needed and after confirming the binder is not already registered elsewhere.
 
-Các nhóm integration thường gặp gồm:
+Common integration groups include:
 
-- **JVM:** bộ nhớ heap và non-heap, class loader, garbage collection, CPU và process.
-- **Executor và thread pool:** số tác vụ đang hoạt động, hàng đợi, số luồng và trạng thái pool khi thư viện cung cấp dữ liệu.
-- **Cache:** hit, miss, eviction và kích thước cache.
-- **Datasource và connection pool:** kết nối đang hoạt động, kết nối nhàn rỗi, mức sử dụng và thời gian chờ nếu integration hỗ trợ.
-- **Client hoặc messaging:** số request, lỗi, thời lượng và trạng thái tiêu thụ khi thư viện có instrumentation tương ứng.
+- **JVM:** heap and non-heap memory, class loaders, garbage collection, CPU, and process.
+- **Executors and thread pools:** active tasks, queues, thread counts, and pool status when exposed by the library.
+- **Caches:** hits, misses, evictions, and cache size.
+- **Datasources and connection pools:** active connections, idle connections, usage, and wait times if supported by the integration.
+- **Clients or messaging:** request counts, errors, durations, and consumption state when the library provides corresponding instrumentation.
 
-Một binder thường có vòng đời đăng ký riêng. Hãy đăng ký nó một lần trong cấu hình ứng dụng hoặc để framework quản lý như một bean. Không tạo binder mới trên mỗi request, và không đồng thời bật nhiều integration ghi cùng một meter nếu chúng gây trùng số liệu.
+A binder typically has its own registration lifecycle. Register it once in application configuration or let the framework manage it as a bean. Do not instantiate a new binder on every request, and avoid enabling multiple integrations simultaneously that write the same meters and cause duplicate data.
 
-Nếu một thành phần nội bộ do đội phát triển sở hữu được dùng ở nhiều nơi, có thể đóng gói instrumentation của nó thành một implementation của `MeterBinder`. Cách này vẫn là instrumentation được viết có chủ đích, nhưng tách phần đo khỏi nơi gọi và giúp tái sử dụng. Chỉ nên làm vậy khi có ranh giới thành phần rõ ràng; với một sự kiện nghiệp vụ đơn giản, gọi meter tại service thường dễ hiểu hơn.
+If an internal component owned by the team is used in multiple places, its instrumentation can be packaged as a `MeterBinder` implementation. This is still purposeful custom instrumentation, yet it separates measurement logic from call sites and enables reuse. Do this only when component boundaries are clear; for a simple business event, calling a meter in the service is usually easier to understand.
 
-## 5. Instrumentation tự động với Spring Boot
+## 5. Auto-Instrumentation with Spring Boot
 
-Spring Boot Actuator tích hợp Micrometer và cung cấp auto-configuration cho nhiều nhóm metrics tiêu chuẩn. Cấu hình phổ biến với Prometheus gồm hai dependency:
+Spring Boot Actuator integrates Micrometer and provides auto-configuration for many standard metric groups. A common setup with Prometheus includes two dependencies:
 
 ```groovy
 dependencies {
@@ -241,83 +241,83 @@ dependencies {
 }
 ```
 
-Phiên bản dependency nên được quản lý bởi Spring Boot dependency management của dự án. Sau đó có thể cấu hình endpoint và nhãn chung trong `application.properties`:
+Dependency versions should be managed by the project's Spring Boot dependency management. You can then configure endpoints and common labels in `application.properties`:
 
 ```properties
 management.endpoints.web.exposure.include=health,info,prometheus
 management.metrics.tags.application=orders-service
 ```
 
-Khi registry Prometheus có mặt và endpoint được expose, metrics có thể được lấy tại `/actuator/prometheus`. Chỉ expose endpoint cần thiết và đặt nó sau cơ chế kiểm soát truy cập phù hợp với môi trường triển khai.
+When the Prometheus registry is present and the endpoint is exposed, metrics can be fetched at `/actuator/prometheus`. Expose only necessary endpoints and place them behind access controls suited to the deployment environment.
 
-Tùy phiên bản Spring Boot, dependency và thành phần đang dùng, auto-configuration có thể cung cấp các nhóm số đo như:
+Depending on Spring Boot version, dependencies, and active components, auto-configuration may provide metric groups such as:
 
-- Request HTTP phía server, thường có tên meter `http.server.requests`.
-- Metrics JVM, process và system.
-- Metrics của datasource hoặc connection pool được hỗ trợ.
-- Metrics cache và một số client đã tích hợp.
-- Các binder hoặc `MeterBinder` bean do ứng dụng cung cấp.
+- Server-side HTTP requests, typically under the meter name `http.server.requests`.
+- JVM, process, and system metrics.
+- Metrics for supported datasources or connection pools.
+- Cache metrics and several integrated clients.
+- Binders or `MeterBinder` beans provided by the application.
 
-Tên meter, tag và tập số đo cụ thể có thể thay đổi theo phiên bản và integration. Hãy kiểm tra endpoint metrics thực tế của ứng dụng thay vì giả định mọi dependency đều tự động tạo cùng một bộ meter.
+Exact meter names, tags, and metric sets can vary across versions and integrations. Inspect the application's actual metrics endpoint rather than assuming every dependency auto-generates the exact same set of meters.
 
-Auto-configuration không thay thế instrumentation nghiệp vụ. Framework có thể biết một HTTP request mất bao lâu, nhưng không biết request đó đã tạo đơn hàng hợp lệ hay bị từ chối do quy tắc hạn mức. Những sự kiện đó cần được đo tại lớp nghiệp vụ.
+Auto-configuration does not replace business instrumentation. The framework knows how long an HTTP request took, yet it does not know whether that request created a valid order or was rejected due to a quota rule. Those events must be measured at the business layer.
 
-## 6. Chọn đúng lớp instrumentation
+## 6. Choosing the Right Instrumentation Layer
 
-Có thể dùng các câu hỏi sau để quyết định:
+You can use the following questions to decide:
 
-| Câu hỏi cần trả lời | Cách phù hợp |
+| Question to Answer | Appropriate Approach |
 |---|---|
-| Mỗi phút có bao nhiêu đơn hàng được xác nhận? | Counter thủ công tại điểm xác nhận |
-| Một thao tác nghiệp vụ mất bao lâu? | Timer thủ công quanh thao tác |
-| Hàng đợi hiện có bao nhiêu công việc? | Gauge hoặc binder của hàng đợi |
-| JVM đang dùng bao nhiêu heap? | Binder JVM hoặc auto-configuration |
-| Connection pool còn bao nhiêu kết nối? | Binder/integration datasource hoặc auto-configuration |
-| HTTP endpoint nào có độ trễ cao? | Metrics HTTP tự động của framework |
-| Cache có tỷ lệ hit/miss thế nào? | Binder hoặc integration của cache |
+| How many orders are confirmed per minute? | Manual counter at the confirmation point |
+| How long does a business operation take? | Manual timer wrapping the operation |
+| How many jobs are currently queued? | Gauge or the queue's binder |
+| How much heap is the JVM using? | JVM binder or auto-configuration |
+| How many connections remain in the connection pool? | Datasource binder/integration or auto-configuration |
+| Which HTTP endpoints have high latency? | Framework automatic HTTP metrics |
+| What is the cache hit/miss ratio? | Cache binder or integration |
 
-Một quy trình lựa chọn thực tế:
+A practical selection workflow:
 
-1. Xác định câu hỏi vận hành và đơn vị cần đo.
-2. Kiểm tra framework hoặc thư viện hiện tại đã cung cấp meter tương ứng chưa.
-3. Nếu số đo có ý nghĩa nghiệp vụ, bổ sung instrumentation thủ công ở điểm sự kiện thực sự xảy ra.
-4. Nếu số đo thuộc trạng thái nội bộ của thành phần, ưu tiên binder chính thức.
-5. Kiểm tra tên meter, tag và số series thực tế sau khi ứng dụng khởi động.
-6. Kiểm thử cả giá trị ghi nhận lẫn quy ước nhãn.
+1. Identify the operational question and the unit to measure.
+2. Check whether the framework or existing libraries already provide a corresponding meter.
+3. If the measurement carries business meaning, add manual instrumentation at the exact point where the event occurs.
+4. If the measurement belongs to a component's internal state, prefer an official binder.
+5. Inspect actual meter names, tags, and series counts after application startup.
+6. Test both recorded values and label conventions.
 
-Trước khi thêm meter mới, hãy kiểm tra xem timer hoặc meter tự động hiện có đã trả lời cùng câu hỏi chưa. Đo trùng có thể làm dashboard khó diễn giải và khiến người vận hành so sánh hai số liệu có ranh giới khác nhau.
+Before adding a new meter, check whether an existing timer or auto-configured meter already answers the same question. Duplicate measurements make dashboards harder to interpret and lead operators to compare two metrics with different boundaries.
 
-## 7. Kiểm soát nhãn và cardinality
+## 7. Controlling Labels and Cardinality
 
-Mỗi tổ hợp tên metric và giá trị nhãn có thể tạo ra một time series riêng. Nếu một metric có nhiều nhãn, số series tăng theo số tổ hợp giá trị của các nhãn đó. Histogram còn tạo thêm nhiều series cho các bucket và thống kê liên quan.
+Every combination of metric name and label values can create a distinct time series. When a metric has multiple labels, series count grows with the combinations of those label values. Histograms also create additional series for buckets and related statistics.
 
-Ví dụ, một metric có:
+For example, a metric with:
 
-- `channel`: `web`, `mobile`, `partner` — 3 giá trị.
-- `result`: `success`, `failure` — 2 giá trị.
-- `region`: 5 khu vực cố định.
+- `channel`: `web`, `mobile`, `partner` — 3 values.
+- `result`: `success`, `failure` — 2 values.
+- `region`: 5 fixed regions.
 
-Tổ hợp tối đa là 3 × 2 × 5 = 30 series cho metric đó, trước khi tính các bucket histogram. Nếu thêm `order_id` với hàng triệu giá trị, số series có thể tăng rất lớn.
+The maximum combinations are 3 × 2 × 5 = 30 series for that metric, before counting histogram buckets. Adding `order_id` with millions of values can cause series counts to explode.
 
-Nhãn nên mô tả một tập giá trị hữu hạn và có ý nghĩa khi lọc hoặc nhóm dữ liệu.
+Labels should describe a finite set of values meaningful for filtering or grouping data.
 
-**Nên dùng:**
+**Recommended:**
 
 - `method`: GET, POST, PUT, DELETE.
-- `status` hoặc `outcome`: các nhóm trạng thái hữu hạn.
+- `status` or `outcome`: finite status groups.
 - `channel`: web, mobile, partner, other.
-- `uri`: mẫu route như `/orders/{id}`, không phải URL chứa ID thực.
-- `region`: mã khu vực thuộc danh sách cấu hình.
+- `uri`: route templates like `/orders/{id}`, not URLs containing actual IDs.
+- `region`: region codes from a configured list.
 
-**Không nên dùng:**
+**Avoid:**
 
-- ID người dùng, ID đơn hàng hoặc ID request.
-- Email, số điện thoại, token hoặc dữ liệu nhạy cảm.
-- URL đầy đủ có query string hoặc đường dẫn chứa ID thực.
-- Nội dung exception tùy ý hoặc thông điệp lỗi có thể thay đổi theo request.
-- Tên tenant tự do nếu số tenant không có giới hạn phù hợp.
+- User IDs, order IDs, or request IDs.
+- Emails, phone numbers, tokens, or sensitive data.
+- Full URLs with query strings or paths containing actual IDs.
+- Arbitrary exception text or error messages that vary per request.
+- Free-form tenant names if the tenant count has no reasonable bound.
 
-Nếu đầu vào đến từ bên ngoài, hãy chuẩn hóa nó thành nhóm giá trị đã biết, như hàm `normalizeChannel` ở ví dụ trên. Có thể cấu hình `MeterFilter` để giới hạn số giá trị của một tag như lớp bảo vệ bổ sung:
+If input comes from outside, normalize it into known groups, as shown in `normalizeChannel` above. You can configure `MeterFilter` to cap the number of values for a tag as an extra safeguard:
 
 ```java
 registry.config().meterFilter(
@@ -330,13 +330,13 @@ registry.config().meterFilter(
 );
 ```
 
-Giới hạn này giúp tránh đăng ký vô hạn giá trị tag cho meter được chỉ định. Nó không làm cho thiết kế nhãn tùy ý trở nên an toàn: giá trị bị từ chối có thể khiến dữ liệu không được ghi nhận như mong muốn. Hãy thiết kế tập nhãn hữu hạn trước, sau đó mới dùng filter để bảo vệ thêm.
+This limit prevents registering unbounded tag values for the specified meter. It does not make arbitrary label design safe: rejected values can prevent expected data from being recorded. Design finite label sets first, and use filters only as additional protection.
 
-## 8. Kiểm thử instrumentation
+## 8. Testing Instrumentation
 
-Instrumentation là một phần hành vi có thể kiểm thử. Một bài kiểm thử tốt xác minh rằng đúng sự kiện làm tăng đúng meter, timer ghi nhận số lần hoàn tất và nhãn có giá trị đã chuẩn hóa.
+Instrumentation is testable behavior. A good test verifies that the right event increments the right meter, timers record completion counts, and labels hold normalized values.
 
-`SimpleMeterRegistry` hữu ích cho unit test vì cho phép đọc meter ngay trong tiến trình mà không cần Prometheus hoặc backend bên ngoài.
+`SimpleMeterRegistry` is useful for unit tests because it lets you read meters in-process without needing Prometheus or an external backend.
 
 ```java
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -362,40 +362,40 @@ class OrderMetricsTest {
 }
 ```
 
-Các kiểm thử nên bao phủ những trường hợp quan trọng:
+Tests should cover key scenarios:
 
-- Sự kiện chỉ được đếm sau khi đạt trạng thái nghiệp vụ đã định nghĩa.
-- Nhánh thành công và thất bại được ghi nhận theo đúng quy ước.
-- Timer tăng count khi thao tác hoàn tất, kể cả khi thao tác kết thúc bằng exception nếu đó là hành vi mong muốn.
-- Gauge phản ánh trạng thái nguồn sau khi trạng thái thay đổi.
-- Nhãn luôn thuộc tập giá trị được cho phép.
-- Không tạo meter mới theo ID hoặc dữ liệu biến thiên ở mỗi lần gọi.
+- Events are counted only after reaching the defined business state.
+- Success and failure branches are recorded according to convention.
+- Timers increment count when operations complete, including when ending with an exception if that is the intended behavior.
+- Gauges reflect source state after state changes.
+- Labels always belong to the allowed value set.
+- No new meters are created per ID or per-call varying data.
 
-Unit test với `SimpleMeterRegistry` xác minh logic ghi nhận. Một integration test ở cấp ứng dụng có thể kiểm tra registry thật, endpoint Prometheus và cấu hình tag chung. Hai cấp kiểm thử trả lời các câu hỏi khác nhau: một bên xác minh ứng dụng ghi đúng số đo, bên kia xác minh số đo được xuất ra đúng như hệ thống giám sát cần.
+Unit tests with `SimpleMeterRegistry` verify recording logic. An application-level integration test can verify the real registry, Prometheus endpoint, and common tag configuration. These two testing levels answer different questions: one verifies the application records measurements accurately, while the other verifies measurements are exported as the monitoring system expects.
 
-## 9. Diễn giải số liệu vận hành
+## 9. Interpreting Operational Metrics
 
-Metric chỉ có giá trị khi được đọc đúng ngữ nghĩa.
+Metrics are valuable only when read with the right semantics.
 
-### Tốc độ sự kiện
+### Event rate
 
-Counter là giá trị tích lũy. Khi cần biết tốc độ, hãy lấy tốc độ tăng theo một cửa sổ thời gian. Với Prometheus, một biểu thức thường gặp cho request là:
+Counters are cumulative values. When you need a rate, take the rate of increase over a time window. With Prometheus, a common expression for requests is:
 
 ```promql
 sum(rate(http_server_requests_seconds_count[5m]))
 ```
 
-Tên metric xuất Prometheus phụ thuộc vào quy ước chuyển đổi tên và phiên bản integration. Hãy xác nhận tên thực tế trong endpoint trước khi dùng biểu thức này.
+Prometheus exported metric names depend on naming conversion rules and integration versions. Confirm the actual name on the endpoint before using this expression.
 
-### Độ trễ
+### Latency
 
-Timer cung cấp count và tổng thời gian; histogram bucket có thể hỗ trợ tính phân vị. Với Spring Boot, có thể bật histogram cho HTTP server requests bằng thuộc tính sau:
+Timers provide count and total duration; histogram buckets can support percentile calculations. In Spring Boot, histograms can be enabled for HTTP server requests using this property:
 
 ```properties
 management.metrics.distribution.percentiles-histogram.http.server.requests=true
 ```
 
-Sau khi xác nhận endpoint Prometheus có các bucket tương ứng, một truy vấn p95 thường có dạng:
+After confirming the Prometheus endpoint exposes the corresponding buckets, a p95 query typically looks like:
 
 ```promql
 histogram_quantile(
@@ -406,37 +406,36 @@ histogram_quantile(
 )
 ```
 
-Nếu cần so sánh endpoint, giữ thêm nhãn route trong phép nhóm, nhưng chỉ khi route là mẫu đường dẫn có cardinality hữu hạn. Đừng chỉ nhìn trung bình: một nhóm request chậm có thể bị che khuất bởi nhiều request nhanh.
+If you need to compare endpoints, include the route label in the grouping, but only when routes are path templates with finite cardinality. Do not look only at averages: a group of slow requests can be hidden behind many fast ones.
 
-### Mức bão hòa
+### Saturation
 
-Gauge về hàng đợi, số luồng đang hoạt động hoặc số kết nối đang dùng giúp nhận ra thành phần sắp cạn tài nguyên. Đọc chúng cùng với throughput và latency: hàng đợi tăng liên tục trong khi tốc độ xử lý không tăng thường là dấu hiệu hệ thống đang bị nghẽn.
+Gauges for queues, active threads, or active connections help identify components nearing resource exhaustion. Read them alongside throughput and latency: a steadily growing queue while processing rate stays flat is typically a sign of system bottlenecking.
 
-Một metric đơn lẻ hiếm khi giải thích được nguyên nhân. Ví dụ, latency tăng có thể đến từ datasource, dịch vụ bên ngoài, CPU hoặc hàng đợi. Kết hợp số đo ở các lớp framework, thư viện và nghiệp vụ giúp thu hẹp vùng cần điều tra.
+A single metric rarely explains a root cause. For example, rising latency might stem from a datasource, an external service, CPU, or a queue. Combining measurements across framework, library, and business layers narrows down the area to investigate.
 
-## 10. Các lỗi thiết kế thường gặp
+## 10. Common Design Mistakes
 
-- **Dùng counter cho trạng thái hiện tại:** counter không phù hợp với số kết nối đang mở hoặc độ dài hàng đợi. Dùng gauge.
-- **Dùng gauge cho sự kiện đã xảy ra:** gauge chỉ phản ánh giá trị tại thời điểm lấy mẫu. Dùng counter hoặc timer.
-- **Tạo timer và counter trùng nghĩa:** timer đã có count của các lần ghi nhận.
-- **Ghi metric sai thời điểm:** ghi nhận thành công trước khi transaction hoặc thao tác nghiệp vụ thực sự hoàn tất.
-- **Đưa dữ liệu định danh vào tag:** làm cardinality tăng mạnh và có thể để lộ thông tin nhạy cảm.
-- **Đăng ký meter trong vòng lặp nóng với tên hoặc tag biến thiên:** tạo nhiều series và tăng chi phí bộ nhớ, scrape, lưu trữ.
-- **Bật histogram cho mọi metric mà không có mục tiêu:** histogram tăng số series và chi phí lưu trữ; chỉ bật khi cần phân tích phân phối.
-- **Bật instrumentation hai lần:** binder thủ công và auto-configuration có thể cùng đăng ký một nhóm meter.
-- **Cho rằng framework đo được toàn bộ nghiệp vụ:** auto metrics chủ yếu bao phủ các điểm tích hợp chuẩn, còn ý nghĩa nghiệp vụ phải được ứng dụng định nghĩa.
+- **Using a counter for current state:** counters do not fit open connections or queue length. Use a gauge.
+- **Using a gauge for occurred events:** gauges only reflect values at sampling time. Use a counter or timer.
+- **Creating redundant timers and counters:** timers already carry a count of recorded observations.
+- **Recording metrics at the wrong time:** recording success before the transaction or business operation actually completes.
+- **Putting identifying data into tags:** causes cardinality spikes and may expose sensitive information.
+- **Registering meters in hot loops with varying names or tags:** generates many series and increases memory, scrape, and storage costs.
+- **Enabling histograms for every metric without a goal:** histograms increase series counts and storage costs; enable them only when distribution analysis is needed.
+- **Enabling instrumentation twice:** manual binders and auto-configuration may register the same group of meters.
+- **Assuming the framework measures all business logic:** auto metrics primarily cover standard integration points, whereas business meaning must be defined by the application.
 
-## 11. Checklist trước khi đưa instrumentation vào vận hành
+## 11. Pre-Production Instrumentation Checklist
 
-- [ ] Mỗi metric trả lời một câu hỏi vận hành cụ thể.
-- [ ] Loại meter phù hợp với dữ liệu: counter, gauge, timer hoặc distribution summary.
-- [ ] Tên metric ổn định, có ý nghĩa và không chứa dữ liệu biến thiên.
-- [ ] Nhãn có tập giá trị hữu hạn, không chứa ID hoặc dữ liệu nhạy cảm.
-- [ ] Điểm ghi nhận phản ánh đúng ranh giới nghiệp vụ.
-- [ ] Đã kiểm tra binder hoặc auto-configuration hiện có để tránh đo trùng.
-- [ ] Unit test xác minh giá trị và nhãn; integration test xác minh đường xuất metrics khi cần.
-- [ ] Histogram và percentile được bật có chủ đích theo nhu cầu truy vấn.
-- [ ] Endpoint metrics được bảo vệ phù hợp với môi trường triển khai.
+- [ ] Each metric answers a specific operational question.
+- [ ] Meter type matches the data: counter, gauge, timer, or distribution summary.
+- [ ] Metric names are stable, meaningful, and contain no varying data.
+- [ ] Labels have finite value sets and contain no IDs or sensitive data.
+- [ ] Recording points reflect accurate business boundaries.
+- [ ] Existing binders or auto-configuration have been checked to avoid duplicate measurement.
+- [ ] Unit tests verify values and labels; integration tests verify the metrics export path when needed.
+- [ ] Histograms and percentiles are enabled intentionally based on query requirements.
+- [ ] Metrics endpoints are secured appropriately for the deployment environment.
 
-Khi kết hợp đúng ba lớp, framework cung cấp nền tảng quan sát chuẩn, thư viện cung cấp số đo của các thành phần hạ tầng, còn mã nghiệp vụ bổ sung những tín hiệu chỉ ứng dụng mới hiểu. Tất cả đi qua Micrometer để được chuẩn hóa, xuất ra backend và sử dụng trong dashboard hoặc cảnh báo.
-
+When the three layers are combined properly, the framework provides a standard observability baseline, libraries provide measurements of infrastructure components, and business code adds signals only the application understands. Everything flows through Micrometer to be standardized, exported to the backend, and used in dashboards or alerts.

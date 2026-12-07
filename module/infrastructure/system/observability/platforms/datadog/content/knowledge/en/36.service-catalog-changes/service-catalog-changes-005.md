@@ -1,58 +1,58 @@
-# Liên kết catalog với APM, SLO, monitors và incidents
+# Linking Catalog with APM, SLOs, monitors, and incidents
 
-Một bản ghi Catalog có owner và runbook mới chỉ là điểm bắt đầu. Khi có sự cố, người trực cần đi từ service đến hiệu năng hiện tại, mục tiêu độ tin cậy, cảnh báo liên quan và quá trình phối hợp xử lý. Các đường đi này chỉ đáng tin khi cùng nói về đúng service, môi trường và khoảng thời gian.
+A Catalog record with an owner and runbook is only a starting point. During an incident, the on-call engineer needs to move from the service to current performance, reliability targets, related alerts, and response coordination. These paths are only trustworthy when they refer to the same service, environment, and time window.
 
-Datadog tập hợp dữ liệu hiệu năng và ngữ cảnh vận hành quanh service. Trang service có các phần về monitor, SLO và incident; Catalog cũng giúp mở ra các tài nguyên điều tra và tìm owner của các dependency. [Service Page](https://docs.datadoghq.com/tracing/services/service_page/), [Improve Incident Response](https://docs.datadoghq.com/internal_developer_portal/use_cases/incident_response/)
+Datadog groups performance data and operational context around a service. The service page includes sections for monitors, SLOs, and incidents; Catalog also helps open investigative resources and find owners of dependencies. [Service Page](https://docs.datadoghq.com/tracing/services/service_page/), [Improve Incident Response](https://docs.datadoghq.com/internal_developer_portal/use_cases/incident_response/)
 
-Bài này dùng service minh họa `checkout-api` ở `env:prod`. Mục tiêu là xây dựng một chuỗi liên kết có thể kiểm tra từ hai phía. Các tên metric, URL và giá trị cấu hình là ví dụ học tập, không phải tài nguyên đã tồn tại trong một tài khoản Datadog cụ thể.
+This lesson uses the illustrative service `checkout-api` in `env:prod`. The goal is building a link chain verifiable from both ends. Metric names, URLs, and configuration values are learning examples, not resources existing in a specific Datadog account.
 
-## 1. Hiểu mỗi đối tượng trả lời câu hỏi nào
+## 1. Understanding which question each object answers
 
-| Đối tượng | Vai trò trong chuỗi điều tra | Điều không thể suy ra chỉ từ việc nó xuất hiện |
+| Object | Role in the investigation chain | What cannot be inferred from its mere presence |
 |---|---|---|
-| Catalog entity | Định danh, sở hữu, tài liệu và quan hệ kiến trúc | Dịch vụ đã gửi đủ telemetry hoặc đang phục vụ tốt |
-| APM service | Hiệu năng và các request/resource được quan sát | Toàn bộ trải nghiệm người dùng đã được đo đầy đủ |
-| SLO | Mức đạt của một SLI theo mục tiêu và cửa sổ | Mọi dependency đều khỏe ngay lúc này |
-| Monitor | Đánh giá một điều kiện và quản lý trạng thái cảnh báo | Có incident hoặc người trực đã tham gia xử lý |
-| Incident | Ghi nhận ảnh hưởng, phối hợp, timeline và việc khắc phục | Nguyên nhân đã được xác định chỉ vì một service được gắn vào |
+| Catalog entity | Identity, ownership, documentation, and architectural relationships | That the service sends enough telemetry or is serving well |
+| APM service | Performance and observed requests/resources | That the entire user experience is fully measured |
+| SLO | Attainment of an SLI against a target and window | That every dependency is healthy right now |
+| Monitor | Evaluates a condition and manages alert state | That an incident exists or an on-call responder has engaged |
+| Incident | Tracks impact, coordination, timeline, and mitigation | That root cause is confirmed merely because a service is attached |
 
-Mối liên kết không làm các đối tượng trở thành một. SLO có thể dựa trên metric, trạng thái monitor hoặc các time slice tùy loại. Một monitor cũng có thể đo một chỉ dấu tài nguyên, trong khi SLO bảo vệ một kết quả của người dùng. Incident là nơi theo dõi quá trình ứng phó, không thay thế phép tính SLI.
+Linking does not merge objects into one. An SLO may be metric-based, monitor-based, or time-slice-based depending on type. A monitor may measure a resource indicator while an SLO protects a user outcome. An incident tracks the response process; it does not replace the SLI calculation.
 
 ```mermaid
 flowchart LR
-    C[Catalog: định danh và owner] --> A[APM: hiệu năng và request]
-    C --> S[SLO: mức đạt và error budget]
-    C --> M[Monitors: điều kiện đang báo]
-    C --> I[Incidents: ảnh hưởng và phối hợp]
-    M -->|bằng chứng phát hiện| I
-    S -->|ngữ cảnh độ tin cậy| I
-    A -->|trace và dependency để điều tra| I
+    C[Catalog: identity and owner] --> A[APM: performance and requests]
+    C --> S[SLO: attainment and error budget]
+    C --> M[Monitors: alerting conditions]
+    C --> I[Incidents: impact and coordination]
+    M -->|detection evidence| I
+    S -->|reliability context| I
+    A -->|traces and dependencies for investigation| I
 ```
 
-Sơ đồ biểu thị đường điều hướng và nguồn bằng chứng. Nó không nói rằng mỗi monitor tự tạo incident, hoặc một incident tự sửa trạng thái của các monitor.
+The diagram shows navigation paths and evidence sources. It does not say every monitor automatically creates an incident, or that an incident automatically clears monitor states.
 
-## 2. Chốt định danh chung trước khi thêm liên kết
+## 2. Lock down shared identity before adding links
 
-Tạo một bảng quy ước nhỏ cho service:
+Create a small convention table for the service:
 
-| Vị trí | Giá trị minh họa |
+| Location | Illustrative value |
 |---|---|
-| Tên entity Catalog | `checkout-api` |
-| Tên hiển thị | `Checkout API` |
-| Service tag trong telemetry | `service:checkout-api` |
-| Môi trường đang bảo vệ | `env:prod` |
-| Phiên bản triển khai để điều tra | `version:2026.11.29.1` |
-| Team phụ trách | `checkout-team` |
+| Catalog entity name | `checkout-api` |
+| Display name | `Checkout API` |
+| Service tag in telemetry | `service:checkout-api` |
+| Protected environment | `env:prod` |
+| Deployment version for investigation | `version:2026.11.29.1` |
+| Responsible team | `checkout-team` |
 
-`displayName` giúp người đọc nhận diện service, nhưng không thay định danh kỹ thuật. Đặt Catalog tên `checkout-service` trong khi APM phát `service:checkout-api` có thể làm hai phần dữ liệu không nối như mong muốn.
+`displayName` helps readers recognize the service, yet does not replace technical identity. Naming Catalog `checkout-service` while APM emits `service:checkout-api` can prevent the two datasets from connecting as intended.
 
-Datadog yêu cầu tên trong định nghĩa entity khớp định danh chính của telemetry để tự động tương quan; với phần lớn service, đó là giá trị tag `service`. [Set Up Catalog](https://docs.datadoghq.com/internal_developer_portal/catalog/set_up/)
+Datadog requires the name in the entity definition to match telemetry's primary identifier to correlate automatically; for most services, that is the `service` tag value. [Set Up Catalog](https://docs.datadoghq.com/internal_developer_portal/catalog/set_up/)
 
-### Dùng service, env và version đúng vai trò
+### Use service, env, and version in their proper roles
 
-Unified Service Tagging nối telemetry bằng ba tag dành riêng: `service`, `env`, `version`. Chúng hỗ trợ đi giữa traces, metrics, logs và phân tích theo môi trường hoặc bản triển khai. [Unified Service Tagging](https://docs.datadoghq.com/getting_started/tagging/unified_service_tagging/)
+Unified Service Tagging links telemetry using three reserved tags: `service`, `env`, and `version`. They support navigating across traces, metrics, and logs, and analyzing by environment or deployment. [Unified Service Tagging](https://docs.datadoghq.com/getting_started/tagging/unified_service_tagging/)
 
-Ở ứng dụng sử dụng Datadog SDK phù hợp, cấu hình runtime có thể bao gồm:
+In an application using a compatible Datadog SDK, runtime configuration might include:
 
 ```text
 DD_SERVICE=checkout-api
@@ -60,15 +60,15 @@ DD_ENV=prod
 DD_VERSION=2026.11.29.1
 ```
 
-Đây là các giá trị minh họa để đưa vào cơ chế triển khai phù hợp, không phải lệnh cần chạy nguyên khối. Cách truyền biến, label và tag phụ thuộc môi trường và SDK. Sau khi cấu hình, phải xem dữ liệu thực sự đã đến với giá trị nào; việc một biến có trong manifest chưa chứng minh mọi nguồn log, metric và trace đều đã dùng nó.
+These are illustrative values to place into the appropriate deployment mechanism, not a command to run verbatim. How variables, labels, and tags are passed depends on environment and SDK. After configuring, check what values actually arrive in data; having a variable in a manifest does not prove every log, metric, and trace source uses it.
 
-Giữ tên service ổn định qua các bản phát hành nếu trách nhiệm của service không đổi. Dùng `version` để phân tích thay đổi phiên bản. Nếu đưa mỗi version vào tên service, owner, SLO, monitor và incident dễ bị chia thành nhiều định danh cần duy trì.
+Keep the service name stable across releases if the service's responsibility does not change. Use `version` to analyze release changes. Putting each version into the service name splits owners, SLOs, monitors, and incidents into multiple identities to maintain.
 
-Cũng cần thống nhất `prod` và `production`; chúng là hai giá trị khác nhau trong bộ lọc. Khi chuyển từ một panel sang APM, kiểm tra môi trường và khoảng thời gian được giữ lại hay cần chọn lại, thay vì chỉ nhìn tên service ở tiêu đề.
+Also standardize `prod` versus `production`; they are two different values in filters. When moving from a panel to APM, verify whether the environment and time range carry over or need re-selection rather than only glancing at the service name in the header.
 
-## 3. Từ Catalog đến APM: nối đúng dịch vụ và ngữ cảnh
+## 3. From Catalog to APM: connecting the right service and context
 
-Định nghĩa Catalog cho ví dụ có thể chứa metadata như sau:
+The Catalog definition for the example may contain metadata such as:
 
 ```yaml
 apiVersion: v3
@@ -76,10 +76,10 @@ kind: service
 metadata:
   name: checkout-api
   displayName: Checkout API
-  description: Tiếp nhận yêu cầu đặt hàng và trả trạng thái xử lý.
+  description: Receives order requests and returns processing status.
   owner: checkout-team
   links:
-    - name: Runbook checkout
+    - name: Checkout runbook
       type: runbook
       url: https://docs.example.com/runbooks/checkout
 spec:
@@ -87,25 +87,25 @@ spec:
   type: http
 ```
 
-URL dùng miền ví dụ, cần được thay bằng tài liệu thật khi áp dụng. Liên kết runbook là đường điều hướng. Liên kết telemetry lại dựa vào định danh và dữ liệu sản phẩm; thêm một URL APM vào metadata không sửa được sai lệch service tag.
+The URL uses an example domain and must be replaced with real documentation in practice. A runbook link is a navigation path. Telemetry linkage, however, relies on identity and product data; adding an APM URL to metadata does not fix a service tag mismatch.
 
-Khi mở APM từ service, đối chiếu:
+When opening APM from a service, verify:
 
-1. Service được chọn là `checkout-api`, không phải tên hiển thị tương tự của service khác.
-2. Môi trường là `prod` và khoảng thời gian chứa hoạt động cần xem.
-3. Request rate, error rate và duration có dữ liệu phù hợp với hoạt động thực tế.
-4. Resource hoặc operation đang xem có đúng tuyến xử lý liên quan không.
-5. Dependency và trace giúp đi tiếp tới thành phần liên quan, không chỉ dừng ở biểu đồ tổng.
+1. The selected service is `checkout-api`, not a similar display name of another service.
+2. The environment is `prod` and the time range includes the activity to view.
+3. Request rate, error rate, and duration show data consistent with real activity.
+4. The resource or operation being viewed matches the relevant processing path.
+5. Dependencies and traces allow drilling down into related components, rather than stopping at summary charts.
 
-Nếu không thấy dữ liệu APM, kiểm tra tại nguồn: service có được instrument, còn phát dữ liệu trong phạm vi đang chọn và có định danh đúng không? Catalog có metadata không đồng nghĩa service bắt buộc đã có APM. Tài liệu troubleshooting của Datadog cũng yêu cầu kiểm tra môi trường, primary tags và hoạt động hiệu năng gần đây khi service instrumented không xuất hiện như dự kiến. [Troubleshooting Catalog](https://docs.datadoghq.com/internal_developer_portal/catalog/troubleshooting/)
+If APM data is missing, inspect at the source: is the service instrumented, still emitting data in the selected range, and carrying the right identifier? Having Catalog metadata does not imply the service must already have APM. Datadog's troubleshooting guide also notes checking environment, primary tags, and recent performance activity when an instrumented service does not appear as expected. [Troubleshooting Catalog](https://docs.datadoghq.com/internal_developer_portal/catalog/troubleshooting/)
 
-Service Map sử dụng service tag để nối APM với các phần khác của Datadog. Tuy vậy, cạnh phụ thuộc và lưu lượng trên bản đồ là ngữ cảnh quan sát, không tự chứng minh thành phần bên phải của sơ đồ là nguyên nhân của mọi sự cố. [Service Map](https://docs.datadoghq.com/tracing/services/services_map/)
+Service Map uses the service tag to connect APM with other parts of Datadog. Even so, dependency edges and traffic on the map are observational context, not proof that the component on the right side of the diagram caused every incident. [Service Map](https://docs.datadoghq.com/tracing/services/services_map/)
 
-## 4. Liên kết SLO bằng service tag và kiểm tra riêng SLI
+## 4. Linking SLOs by service tag and checking the SLI separately
 
-Một SLO cần được nối với service để người đọc tìm được mục tiêu độ tin cậy từ ngữ cảnh vận hành. Theo hướng dẫn troubleshooting Catalog, phần Setup Guidance đếm các SLO có tag `service`; giá trị tag phải khớp tên service trong các sản phẩm như APM hoặc USM. [Troubleshooting Catalog](https://docs.datadoghq.com/internal_developer_portal/catalog/troubleshooting/)
+An SLO needs to connect to the service so readers can find reliability targets from operational context. Per Catalog troubleshooting guidance, Setup Guidance counts SLOs carrying a `service` tag; the tag value must match the service name in products such as APM or USM. [Troubleshooting Catalog](https://docs.datadoghq.com/internal_developer_portal/catalog/troubleshooting/)
 
-Với SLO availability của `checkout-api`, danh sách tag tổ chức có thể là:
+For `checkout-api`'s availability SLO, organizational tags might be:
 
 ```text
 service:checkout-api
@@ -115,76 +115,76 @@ journey:submit-order
 sli:availability
 ```
 
-Danh sách này thuộc tài nguyên SLO. Nó không phải một document Catalog đầy đủ và không có nghĩa tự tạo field `spec.slos` trong định nghĩa service.
+This list belongs to the SLO resource. It is not a full Catalog document and does not mean creating a `spec.slos` field inside the service definition.
 
-### Tag liên kết không sửa query của SLO
+### A linking tag does not fix an SLO's query
 
-Có hai quyết định cần kiểm tra riêng:
+Two decisions must be checked separately:
 
-| Quyết định | Câu hỏi |
+| Decision | Question |
 |---|---|
-| Liên kết tài nguyên | SLO này có được nhận diện là liên quan đến `checkout-api` không? |
-| Phạm vi phép đo | Good/bad events hoặc điều kiện thời gian của SLO có thực sự đo đúng `checkout-api` ở production không? |
+| Resource association | Is this SLO recognized as related to `checkout-api`? |
+| Measurement scope | Do the SLO's good/bad events or time conditions truly measure `checkout-api` in production? |
 
-Giả sử team có metric sự kiện riêng cho kết quả gửi đơn. Đặc tả minh họa có thể là:
+Suppose the team has a custom event metric for order submission outcomes. An illustrative specification might be:
 
 ```text
-Good = số sự kiện kết quả tốt, scope env:prod và service:checkout-api
-Bad  = số sự kiện kết quả không tốt, cùng scope
+Good = count of good outcome events, scope env:prod and service:checkout-api
+Bad  = count of bad outcome events, same scope
 SLI  = Good / (Good + Bad)
 ```
 
-Đây là ký hiệu mô tả phép đo, không phải query API có thể gửi nguyên khối. Nguồn metric phải thực sự có các tag và phân loại sự kiện tương ứng.
+This is measurement notation, not an API query payload to send verbatim. The metric source must actually emit those tags and event classifications.
 
-Nếu SLO được gắn tag `service:checkout-api` nhưng query chỉ lọc `env:prod` trên một metric chung toàn hệ thống, nó có thể xuất hiện cạnh checkout trong khi tính cả các service khác. Thêm tag liên kết không làm mẫu số tự thu hẹp. Ngược lại, SLO có query đúng nhưng thiếu tag liên kết có thể khó tìm từ Catalog dù giá trị SLI vẫn được tính theo query đã khai báo.
+If an SLO carries tag `service:checkout-api` yet its query only filters `env:prod` on a system-wide shared metric, it may appear alongside checkout while counting other services too. Adding a linking tag does not narrow the denominator. Conversely, an SLO with the right query yet missing the linking tag may be hard to locate from Catalog even though its SLI value still computes per the declared query.
 
-### SLO của service và SLO của hành trình
+### Service SLOs versus journey SLOs
 
-Một hành trình đặt hàng có thể đi qua frontend, checkout, thanh toán và xử lý bất đồng bộ. SLO hành trình có thể liên quan đến `checkout-api`, nhưng điều đó chưa có nghĩa nó là availability riêng của mọi request checkout.
+An order journey may cross frontend, checkout, payments, and asynchronous processing. A journey SLO may relate to `checkout-api`, yet that does not make it the dedicated availability of every checkout request.
 
-Đặt tên và mô tả để người đọc nhận ra:
+Name and describe it so readers recognize:
 
-- Đang đo service hay kết quả của cả hành trình.
-- Đơn vị là request, lần thử logic hoặc thời gian.
-- Môi trường, nhóm người dùng và phần bị loại trừ.
-- Mục tiêu và cửa sổ đánh giá.
-- Owner của phép đo và người xử lý khi nó suy giảm.
+- Whether it measures a service or an entire journey outcome.
+- Whether the unit is requests, logical attempts, or time.
+- Environment, user segment, and excluded parts.
+- Target and evaluation window.
+- Owner of the measurement and who acts when it degrades.
 
-Nếu cùng một SLO được dùng làm ngữ cảnh cho nhiều thành phần, tránh diễn giải giá trị tổng hợp thành phép đo độc lập của từng thành phần. Các liên kết runbook hoặc dashboard có thể bổ sung giải thích phạm vi này.
+If the same SLO serves as context for multiple components, avoid interpreting the aggregate value as an independent measure of each component. Runbook or dashboard links can supplement this scope explanation.
 
-Danh sách SLO của Datadog hỗ trợ tìm và nhóm theo service, team và các tag khác. Với SLO có service tag, burn-rate indicator còn có đường đi tới service page để điều tra. [Service Level Objectives](https://docs.datadoghq.com/service_level_objectives/)
+Datadog's SLO list supports searching and grouping by service, team, and other tags. For SLOs with a service tag, the burn-rate indicator also provides a path to the service page for investigation. [Service Level Objectives](https://docs.datadoghq.com/service_level_objectives/)
 
-### Liên kết SLO chưa tạo ra cảnh báo vận hành
+### Linking an SLO does not create operational alerting
 
-Một SLO hiện trên service page không tự chứng minh đã có monitor error budget hoặc burn rate phù hợp. Cần kiểm tra tài nguyên alert, điều kiện đánh giá và cách thông báo. Ngược lại, một SLO alert monitor tham chiếu SLO ID không được đổi đối tượng đo chỉ bằng cách sửa tag `service` của monitor.
+An SLO appearing on the service page does not prove an error-budget or burn-rate monitor exists. Check the alert resource, evaluation condition, and notification method. Conversely, an SLO alert monitor referencing an SLO ID does not change what is measured merely by editing the monitor's `service` tag.
 
-Do đó, nên kiểm tra một chuỗi đầy đủ: service → SLO → monitor cảnh báo của SLO, rồi từ monitor quay lại đúng SLO. Mỗi bước cần giữ được định danh và giải thích được phạm vi, thay vì chỉ mở ra một trang có tên gần giống.
+Therefore, verify the full chain: service → SLO → SLO alert monitor, and from the monitor back to the right SLO. Each step must preserve identity and explain its scope rather than merely opening a page with a similar name.
 
-## 5. Liên kết monitor: association, query và notification
+## 5. Linking monitors: association, query, and notification
 
-Datadog gắn monitor với APM service khi `service:<SERVICE_NAME>` có trong metadata tag của monitor, có trong query, hoặc query được group theo service. Synthetic test cũng có thể gắn service tag để liên kết. Đây là các cách nối được tài liệu Service Page mô tả, không phải yêu cầu phải có đồng thời mọi cách. [Service Page](https://docs.datadoghq.com/tracing/services/service_page/)
+Datadog associates a monitor with an APM service when `service:<SERVICE_NAME>` appears in the monitor's metadata tags, appears in the query, or the query is grouped by service. Synthetic tests can also carry a service tag to link. These are association methods described in Service Page documentation, not a requirement to use all of them simultaneously. [Service Page](https://docs.datadoghq.com/tracing/services/service_page/)
 
-Tuy nhiên, với một monitor cụ thể, cần tách ba lớp:
+However, for any specific monitor, separate three layers:
 
-| Lớp | Ví dụ | Tác dụng |
+| Layer | Example | Effect |
 |---|---|---|
-| Query dữ liệu | Lọc `service:checkout-api,env:prod` | Chọn dữ liệu để đánh giá |
-| Monitor tags | `service:checkout-api`, `team:checkout-team` | Liên kết, tổ chức và hỗ trợ định tuyến theo cấu hình |
-| Notification | Người nhận, kênh hoặc policy của monitor | Quyết định ai được thông báo khi có chuyển trạng thái |
+| Data query | Filter `service:checkout-api,env:prod` | Selects data to evaluate |
+| Monitor tags | `service:checkout-api`, `team:checkout-team` | Associates, organizes, and supports configured routing |
+| Notification | Recipients, channels, or monitor policies | Determines who is notified on state transitions |
 
-Tài liệu tagging của Datadog nhấn mạnh monitor tags tách biệt với metric tags. Tag dùng để lọc metric phải nằm trong phần scope của query; tag gán cho tài nguyên monitor không tự biến thành bộ lọc dữ liệu. [Using Tags](https://docs.datadoghq.com/getting_started/tagging/using_tags/)
+Datadog tagging documentation emphasizes that monitor tags are separate from metric tags. Tags used to filter metrics must sit inside the query scope; tags assigned to the monitor resource do not automatically act as data filters. [Using Tags](https://docs.datadoghq.com/getting_started/tagging/using_tags/)
 
-### Một query có scope rõ ràng
+### A query with an explicit scope
 
-Giả sử ứng dụng phát metric COUNT tùy biến `learning.checkout.failures`, mỗi sự kiện là một kết quả không tốt theo quy ước đã thống nhất. Query monitor minh họa đếm trong năm phút:
+Suppose the application emits a custom COUNT metric `learning.checkout.failures`, where each event is one bad outcome per agreed convention. An illustrative monitor query counting over five minutes:
 
 ```text
 sum(last_5m):sum:learning.checkout.failures{env:prod,service:checkout-api}.as_count() > 20
 ```
 
-Ngưỡng 20 chỉ minh họa cấu trúc. Đây là số sự kiện không tốt, không phải 20% lỗi và không phải burn rate. Metric phải được phát đúng kiểu, đúng đơn vị và có tag được dùng trong query. Với dịch vụ có traffic thay đổi lớn, team cần xem số đếm tuyệt đối có phản ánh đúng điều muốn cảnh báo không.
+The threshold 20 illustrates structure only. This is a count of bad events, not 20% errors and not a burn rate. The metric must be emitted with the right type, unit, and tags used in the query. For services with widely varying traffic, teams need to evaluate whether an absolute count reflects what they intend to alert on.
 
-Monitor này có thể được gắn thêm:
+This monitor can also carry tags:
 
 ```text
 service:checkout-api
@@ -193,196 +193,196 @@ team:checkout-team
 signal:checkout-failures
 ```
 
-Một cấu hình dễ gây hiểu nhầm là giữ các monitor tags trên nhưng bỏ `service:checkout-api` khỏi query dùng metric chung. Khi ấy nhãn nói checkout nhưng query có thể đo mọi service production. Lỗi nằm ở phạm vi dữ liệu, không phải ở việc Catalog chưa hiển thị đúng nhãn.
+A misleading configuration is keeping those monitor tags while omitting `service:checkout-api` from a query over a shared metric. Then the label says checkout while the query evaluates all production services. The flaw sits in the data scope, not in Catalog displaying the wrong label.
 
-### Khi query có nhiều nhóm service
+### When a query has multiple service groups
 
-Một monitor group theo service có thể tạo nhiều nhóm trạng thái. Khi đi từ Catalog đến monitor, mở đúng nhóm và khoảng thời gian liên quan trước khi đọc số liệu. Không dùng trạng thái của một nhóm khác để kết luận cho checkout.
+A monitor grouped by service can produce multiple status groups. When navigating from Catalog to the monitor, open the right group and time window before reading figures. Do not use another group's state to draw conclusions about checkout.
 
-Tổng số monitor trong Setup Guidance cũng không nhất thiết bằng mọi monitor tìm được trong tài khoản. Datadog nêu phần đếm này không bao gồm muted monitors và groups. Khi số đếm không khớp kỳ vọng, cần xem điều kiện hiển thị, trạng thái mute và cách liên kết thay vì tạo thêm monitor trùng. [Troubleshooting Catalog](https://docs.datadoghq.com/internal_developer_portal/catalog/troubleshooting/)
+The monitor count in Setup Guidance also does not necessarily equal every monitor found in the account. Datadog notes this count excludes muted monitors and groups. When counts mismatch expectations, check visibility conditions, mute states, and linking mechanisms rather than creating duplicate monitors. [Troubleshooting Catalog](https://docs.datadoghq.com/internal_developer_portal/catalog/troubleshooting/)
 
-Có thể tìm monitor theo tag tài nguyên bằng cú pháp search riêng, ví dụ:
+You can search monitors by resource tag using search syntax, for example:
 
 ```text
 tag:"service:checkout-api" tag:"env:prod"
 ```
 
-Đây là tìm kiếm monitor, khác với filter bên trong một metric query. Dùng đúng ngôn ngữ tìm kiếm cho đúng sản phẩm. [Search Monitors](https://docs.datadoghq.com/monitors/manage/search/)
+This is a monitor search, different from a filter inside a metric query. Use the right query language for the right product. [Search Monitors](https://docs.datadoghq.com/monitors/manage/search/)
 
-### Owner không thay cấu hình gọi trực
+### Owner does not replace paging configuration
 
-Owner trong Catalog giúp biết ai chịu trách nhiệm; tag team trên monitor giúp tổ chức tài nguyên. Để bảo đảm khi có alert sẽ đến đúng người, vẫn cần kiểm tra notification hoặc quy tắc định tuyến đang áp dụng. Một runbook link hoặc tên team trên entity không tự chứng minh đã có ca trực và kênh thông báo hoạt động.
+Owner in Catalog tells who is responsible; a team tag on a monitor helps organize resources. To ensure alerts reach the right people, still verify notification settings or active routing rules. A runbook link or team name on an entity does not prove an active on-call rotation and working notification channel exist.
 
-Khi bàn giao, người nhận cần mở được monitor từ service và đi tiếp tới runbook, hiểu rõ metric, threshold và scope đang đo. Mục tiêu là giảm thời gian tìm ngữ cảnh, không chỉ tăng số tài nguyên được gắn cùng một tag.
+At handoff, recipients should be able to open monitors from the service and continue to the runbook, understanding the metric, threshold, and measured scope. The goal is cutting context-lookup time, not just increasing the number of resources carrying the same tag.
 
-## 6. Liên kết incident bằng dịch vụ bị ảnh hưởng và bằng chứng
+## 6. Linking incidents by affected services and evidence
 
-Catalog tích hợp với Datadog Incident Management để xem các incident liên quan trong phần Reliability của service details. Tài liệu cũng yêu cầu gắn đúng thông tin service cho incident để dữ liệu theo service chính xác; dữ liệu incident từ PagerDuty cần tích hợp được thiết lập riêng. [Improve Incident Response](https://docs.datadoghq.com/internal_developer_portal/use_cases/incident_response/)
+Catalog integrates with Datadog Incident Management to show related incidents in the Reliability section of service details. Documentation also requires attaching accurate service information to incidents so per-service data is accurate; incident data from PagerDuty requires its own configured integration. [Improve Incident Response](https://docs.datadoghq.com/internal_developer_portal/use_cases/incident_response/)
 
-Trong Incident Management, **Services** là một property mặc định. Khi APM được cấu hình, danh sách giá trị của field này dùng tên APM service; **Teams** là một field khác, lấy từ các team của tổ chức. [Property Fields](https://docs.datadoghq.com/incident_response/incident_management/setup_and_configuration/property_fields/)
+In Incident Management, **Services** is a default property. When APM is configured, this field's value list uses APM service names; **Teams** is a separate field drawn from the organization's teams. [Property Fields](https://docs.datadoghq.com/incident_response/incident_management/setup_and_configuration/property_fields/)
 
-Với sự cố checkout production, cần giữ được các thông tin:
+For a production checkout incident, keep these details:
 
-| Thông tin | Nội dung minh họa |
+| Information | Illustrative content |
 |---|---|
-| Services | `checkout-api` là dịch vụ có ảnh hưởng đã được xác nhận |
-| Teams | Team tham gia hoặc chịu trách nhiệm theo quy trình tổ chức |
-| Môi trường | Production, ghi ở mô tả hoặc property môi trường đã thống nhất |
-| Tác động người dùng | Một phần lần gửi đơn chậm hoặc không có kết luận đúng hạn |
-| Khoảng ảnh hưởng | Thời điểm bắt đầu và kết thúc theo bằng chứng |
-| Nguồn phát hiện | Monitor hoặc báo cáo người dùng liên quan |
-| Bằng chứng điều tra | Đồ thị, trace, log, SLO và các mốc thay đổi |
+| Services | `checkout-api` as a confirmed affected service |
+| Teams | Participating or responsible team per organizational process |
+| Environment | Production, noted in description or agreed environment property |
+| User impact | A portion of order submissions slow or lacking timely completion |
+| Impact window | Start and end timestamps per evidence |
+| Detection source | Related monitor or user report |
+| Investigative evidence | Graphs, traces, logs, SLOs, and change milestones |
 
-Bảng này là mẫu nội dung, không phải JSON payload của Incident API. Field `Services` không được thay bằng một tag team hoặc tên hiển thị tùy ý chỉ để thông tin trông đồng nhất.
+This table is a content template, not an Incident API JSON payload. The `Services` field must not be replaced by a team tag or arbitrary display name just to make fields look uniform.
 
-### Dịch vụ bị ảnh hưởng khác với nguyên nhân gốc
+### Affected service differs from root cause
 
-Nếu người dùng không đặt được hàng ở `checkout-api`, có thể ghi nhận checkout là service bị ảnh hưởng ngay khi có bằng chứng. Việc thấy latency cao ở dependency `payments-api` mới là hướng điều tra; chưa đủ để khẳng định mọi lỗi thuộc team thanh toán.
+If users cannot place orders on `checkout-api`, you can record checkout as an affected service as soon as evidence supports it. Seeing high latency on dependency `payments-api` is an investigation lead; it is not yet enough to claim all errors belong to the payments team.
 
-Chỉ thêm các service khác vào phạm vi ảnh hưởng khi có cơ sở phù hợp với cách tổ chức định nghĩa field. Không gắn tất cả service trên dependency map vào incident theo thói quen. Việc đó có thể làm lịch sử incident của các service ít liên quan trở nên khó đọc và khiến báo cáo theo service sai ý nghĩa.
+Only add other services to the impact scope when justified by how the organization defines the field. Do not attach every service on the dependency map to an incident out of habit. That clutters incident history for minimally involved services and skews per-service reporting.
 
-Một incident ảnh hưởng nhiều service có thể có nhiều giá trị Services, nhưng cùng tên service không tự nói rõ môi trường. Nếu service dùng định danh chung cho prod và staging, ghi môi trường và scope tác động đủ rõ. Khi mở service page ở prod, cũng cần đọc lại phạm vi incident thay vì suy luận mọi trường trên incident đã tự lọc theo dropdown môi trường của APM.
+An incident affecting multiple services can have multiple Services values, yet the service name alone does not state the environment. If a service shares an identifier across prod and staging, state the environment and impact scope clearly. When opening a service page in prod, read the incident's scope rather than assuming every field on an incident is automatically filtered by APM's environment dropdown.
 
-### Monitor alert không tự đồng nghĩa đã có incident
+### A monitor alert does not automatically mean an incident exists
 
-Datadog cho phép khai báo incident từ monitor, graph, event và các nguồn khác; cũng có thể cấu hình monitor tạo incident tự động. Việc tự động chỉ xảy ra khi luồng đó đã được thiết lập, không phải hệ quả mặc định của tag `service`. [Incident Management](https://docs.datadoghq.com/incident_response/incident_management/)
+Datadog allows declaring incidents from monitors, graphs, events, and other sources; monitors can also be configured to create incidents automatically. Automatic creation happens only when that workflow is configured, not as a default consequence of the `service` tag. [Incident Management](https://docs.datadoghq.com/incident_response/incident_management/)
 
-Trong quy trình khai báo thực tế, mở monitor và thêm các bằng chứng liên quan để incident giữ được điểm xuất phát điều tra. Sau đó kiểm tra Services, Teams, mô tả ảnh hưởng và mốc thời gian; không cho rằng mọi field đều được điền đúng chỉ vì đã khởi tạo từ một trang có ngữ cảnh service.
+In an actual declaration workflow, open the monitor and attach relevant evidence so the incident preserves the investigative starting point. Then check Services, Teams, impact description, and timestamps; do not assume every field is populated correctly simply because creation started from a service-scoped page.
 
-Incident investigation có các property, phần ảnh hưởng và timeline để duy trì ngữ cảnh khi điều tra tiến triển. Cần cập nhật điều đã biết và giả thuyết đang kiểm tra, tránh viết một nghi vấn ban đầu như kết luận cuối. [Incident Investigation](https://docs.datadoghq.com/incident_response/incident_management/investigate/)
+Incident investigation includes properties, impact sections, and a timeline to maintain context as investigation progresses. Update what is known and which hypotheses are under test, avoiding writing an initial suspicion as a final conclusion. [Incident Investigation](https://docs.datadoghq.com/incident_response/incident_management/investigate/)
 
-Có thể tìm các incident chưa resolved của service bằng cú pháp như:
+Unresolved incidents for a service can be searched with syntax such as:
 
 ```text
 services:checkout-api AND -state:resolved
 ```
 
-`services` ở đây là thuộc tính tìm incident; nó không phải tên field filter metric hoặc cú pháp monitor tag. [Incident Management](https://docs.datadoghq.com/incident_response/incident_management/)
+`services` here is an incident search property; it is not a metric filter field or monitor tag syntax. [Incident Management](https://docs.datadoghq.com/incident_response/incident_management/)
 
-## 7. Đọc các trạng thái mà không ép chúng phải cùng màu
+## 7. Reading statuses without forcing them to be the same color
 
-Service health tổng hợp các tín hiệu được sản phẩm lựa chọn từ monitor, incident và Watchdog. Nó có quy tắc riêng về tín hiệu được tính, trạng thái và phạm vi liên quan. Vì vậy, trạng thái health không phải bản sao của mọi monitor hoặc của tỷ lệ SLO dài hạn. [Service Page](https://docs.datadoghq.com/tracing/services/service_page/)
+Service health aggregates product-selected signals from monitors, incidents, and Watchdog. It has its own rules for included signals, states, and scope. Thus, health status is not a mirror of every monitor or of a long-window SLO attainment percentage. [Service Page](https://docs.datadoghq.com/tracing/services/service_page/)
 
-Ví dụ một thời điểm có thể đồng thời thấy:
+For example, at one point in time you might simultaneously see:
 
-| Nơi xem | Giá trị minh họa | Ý nghĩa |
+| View | Illustrative value | Meaning |
 |---|---|---|
-| APM, 5 phút gần nhất | Error rate tăng mạnh | Đang có mức không tốt gần đây trong tập request được đo |
-| SLO 30 ngày | 99,95%, cao hơn target 99,9% | Cửa sổ dài vẫn đạt mục tiêu hiện tại |
-| Monitor ngắn hạn | Alert | Điều kiện monitor đang bị vi phạm |
-| Incident | Active | Đang có quá trình xử lý ảnh hưởng được ghi nhận |
+| APM, last 5 minutes | Sharp rise in error rate | Recent bad outcomes in measured requests |
+| 30-day SLO | 99.95%, above 99.9% target | Long window still meets current target |
+| Short-window monitor | Alert | Monitor condition is currently breached |
+| Incident | Active | Active response to recorded impact is underway |
 
-Các trạng thái này có thể nhất quán: sự cố vừa bắt đầu chưa làm tỷ lệ 30 ngày xuống dưới target. Nếu chỉ nhìn SLO xanh rồi bỏ qua monitor và incident, ta đang dùng cửa sổ lịch sử dài để trả lời câu hỏi về hiện tại.
+These states can all be consistent: a newly started incident has not yet dragged a 30-day rate below target. Looking only at the green SLO and ignoring monitors and incidents uses a long historical window to answer a question about the present.
 
-Sau khi khắc phục, tình huống ngược lại cũng có thể xảy ra: monitor đã hết điều kiện, APM gần đây tốt lên, nhưng error budget của SLO vẫn thấp do lỗi cũ còn trong cửa sổ. Incident cũng cần được cập nhật theo tiêu chí điều tra và ảnh hưởng của tổ chức; monitor recover không tự chứng minh mọi tác động hoặc việc khắc phục đã hoàn tất.
+After mitigation, the opposite can also occur: monitors recover and recent APM looks better, yet the SLO error budget remains low because past errors remain in the window. Incidents also must be updated per investigation criteria and organizational impact; monitor recovery does not prove all impact or remediation is complete.
 
-Khi so sánh, ghi rõ:
+When comparing, state explicitly:
 
-- Loại đối tượng và ý nghĩa trạng thái.
-- Môi trường, service hoặc nhóm đang xem.
-- Khoảng thời gian và độ mới dữ liệu.
-- Phần không có dữ liệu hoặc bị loại khỏi phép tính.
-- Nguồn bằng chứng về tác động người dùng.
+- Object type and status meaning.
+- Environment, service, or group being viewed.
+- Time range and data freshness.
+- Unmeasured parts or exclusions from calculation.
+- Source of evidence for user impact.
 
-Số lượng monitor hoặc SLO xuất hiện cạnh service là chỉ báo về độ phủ cấu hình, không phải chứng nhận chất lượng phép đo. Có nhiều tài nguyên sai scope vẫn có thể tạo một trang Catalog đầy đủ nhưng gây nhầm lẫn khi điều tra.
+The number of monitors or SLOs appearing next to a service indicates configuration coverage, not a guarantee of measurement quality. Many poorly scoped resources can still populate a full-looking Catalog page while misleading investigators.
 
-## 8. Kiểm tra chuỗi liên kết theo hai chiều
+## 8. Verifying the link chain in both directions
 
-Một đường liên kết tốt cần đưa người dùng tới đúng tài nguyên và đúng ngữ cảnh. Có thể đối chiếu từng cạnh trong chuỗi cho `checkout-api`:
+A good link path takes users to the right resource and right context. You can check each edge in the chain for `checkout-api`:
 
-| Đường đi | Bằng chứng cần đọc ở điểm đến |
+| Path | Evidence to read at destination |
 |---|---|
-| Catalog → APM | Service, env, thời gian và request/resource thực tế |
-| Catalog → SLO | SLO tag liên kết đúng; SLI, target và cửa sổ đúng phạm vi |
-| Catalog → Monitor | Monitor liên quan; query, group và notification phù hợp |
-| Catalog → Incident | Services chứa đúng tên; tác động và thời gian được mô tả |
-| SLO → Service | Mở lại đúng service, không rơi vào định danh cũ |
-| Monitor → Service | Thông tin service giúp quay lại nguồn điều tra liên quan |
-| Incident → Bằng chứng | Các graph, monitor, trace hoặc log mở được trong ngữ cảnh sự cố |
+| Catalog → APM | Service, env, time range, and actual requests/resources |
+| Catalog → SLO | Linking tag matches; SLI, target, and window match scope |
+| Catalog → Monitor | Related monitor; appropriate query, group, and notification |
+| Catalog → Incident | Services holds right name; impact and times described |
+| SLO → Service | Reopens right service without falling back to an old identifier |
+| Monitor → Service | Service info leads back to relevant investigative source |
+| Incident → Evidence | Graphs, monitors, traces, or logs open within incident context |
 
-Không cần tất cả đường đều là một nút native giống nhau ở mọi giao diện. Một số có thể đi qua panel service hoặc liên kết tài liệu; điều quan trọng là người nhận tìm được đúng đối tượng và hiểu giới hạn của liên kết đó. Khả năng hiển thị còn phụ thuộc dữ liệu, quyền xem và sản phẩm đã được thiết lập trong tài khoản.
+Not every path has to be an identical native button in every UI. Some may go through the service panel or documentation links; what matters is that recipients reach the right object and understand the link's limits. Visibility also depends on data, view permissions, and products enabled in the account.
 
-### Kiểm tra tại nguồn thay vì suy từ tiêu đề
+### Check at the source rather than inferring from titles
 
-Khi điều tra một liên kết không đúng, lần lượt đối chiếu:
+When investigating a broken or wrong link, check in order:
 
 ```text
-1. Tên service thực sự trong telemetry
-2. Tên entity và tên hiển thị trong Catalog
-3. Service/env tags của SLO hoặc monitor
-4. Filter dữ liệu và group trong query
-5. Services và scope ảnh hưởng trên incident
-6. Môi trường, time range và quyền của người đang xem
+1. Actual service name in telemetry
+2. Entity name and display name in Catalog
+3. Service/env tags on SLO or monitor
+4. Data filters and grouping in the query
+5. Services and impact scope on the incident
+6. Environment, time range, and viewer permissions
 ```
 
-Nếu query SLO sai, sửa query tại nguồn quản lý SLO; sửa mô tả Catalog không thay phép tính. Nếu monitor tag sai, sửa tài nguyên monitor và xem lại association. Nếu service tag được phát sai từ ứng dụng, sửa đường cấu hình telemetry theo quy trình triển khai rồi kiểm tra dữ liệu mới; thêm một link tĩnh không làm dữ liệu cũ và mới tự thống nhất.
+If an SLO query is wrong, fix the query at the SLO management source; editing a Catalog description does not change the calculation. If monitor tags are wrong, update the monitor resource and recheck association. If the service tag is emitted incorrectly by the application, fix telemetry configuration through the deployment workflow and verify new data; adding a static link does not align old and new data.
 
-Với mỗi thay đổi, lưu đối tượng hoặc ID liên quan và thời điểm kiểm tra. Tên tài nguyên có thể trùng; SLO ID, monitor ID và incident ID giúp xác định đúng đối tượng trong trao đổi, trong khi service tag giữ ngữ nghĩa liên kết giữa các sản phẩm.
+With each change, save the object or relevant ID and verification timestamp. Resource names can collide; SLO ID, monitor ID, and incident ID identify exact objects in discussion, while the `service` tag carries cross-product linkage semantics.
 
-## 9. Xử lý liên kết thiếu hoặc sai theo triệu chứng
+## 9. Handling missing or wrong links by symptom
 
-Khi một tài nguyên không xuất hiện cạnh service, cần tìm nguyên nhân ở đúng lớp trước khi tạo thêm tài nguyên mới.
+When a resource does not appear alongside a service, find the cause in the right layer before creating more new resources.
 
-| Triệu chứng | Điểm cần đối chiếu | Hành động phù hợp với nguyên nhân |
+| Symptom | What to inspect | Cause-appropriate action |
 |---|---|---|
-| Có entity nhưng không có APM | Instrumentation, tên service, env, thời gian và độ mới telemetry | Sửa đường thu thập hoặc phạm vi xem; giữ metadata theo đúng vai trò |
-| Có SLO đúng phép tính nhưng Catalog không liệt kê | Service tag trên chính SLO và tên service thực tế | Bổ sung hoặc sửa association rồi kiểm tra lại |
-| SLO hiện ở checkout nhưng đo cả hệ thống | Query và mẫu số SLI | Thu hẹp hoặc mô tả lại phạm vi phép đo tại nguồn quản lý SLO |
-| Monitor hiện ở service nhưng cảnh báo từ service khác | Query, group và monitor tags | Làm các lớp nhất quán; không chỉ đổi tên monitor |
-| Monitor tìm được trong danh sách nhưng số đếm Setup Guidance khác | Muted state, groups và quy tắc hiển thị | Đọc đúng phạm vi của chỉ báo độ phủ |
-| Incident không hiện trong ngữ cảnh service mong muốn | Services field, tên APM service và thông tin liên kết incident | Chỉnh phạm vi dịch vụ theo bằng chứng, giữ mô tả tác động rõ |
-| Người trực mở được Catalog nhưng không mở được tài nguyên đích | Quyền xem và tài khoản/site của đường liên kết | Cấp quyền theo chính sách hoặc sửa link tới đúng tài nguyên |
-| Entity đổi tên nhưng một số panel còn dùng tên cũ | Các nguồn telemetry và tài nguyên tham chiếu | Lập danh sách nguồn cần chuyển, rồi đọc lại dữ liệu mới |
+| Entity exists yet no APM | Instrumentation, service name, env, time range, and telemetry freshness | Fix collection path or view scope; keep metadata in its proper role |
+| SLO has right calculation yet Catalog omits it | Service tag on the SLO itself and actual service name | Add or fix association, then recheck |
+| SLO appears under checkout yet measures whole system | SLI query and denominator | Narrow or re-describe measurement scope at the SLO source |
+| Monitor appears under service yet alerts on another service | Query, grouping, and monitor tags | Align all layers; do not merely rename the monitor |
+| Monitor appears in list yet Setup Guidance count differs | Muted state, groups, and display rules | Read the exact scope of the coverage indicator |
+| Incident missing from desired service context | Services field, APM service name, and incident linking info | Adjust service scope per evidence; keep impact description clear |
+| Responder opens Catalog yet cannot open target resource | View permissions and account/site of the link | Grant access per policy or fix link to right resource |
+| Entity renamed yet some panels still show old name | Telemetry sources and referencing resources | List sources needing migration, then read back new data |
 
-Đừng dùng một URL cố định để che lỗi định danh. URL có thể là lối tắt hữu ích, nhưng người trực vẫn cần biết tại sao các dữ liệu có liên quan. Nếu bản ghi Catalog tên mới mở tới APM service tên cũ, ghi rõ đó là giai đoạn chuyển đổi và xác định nguồn nào còn cần được cập nhật.
+Do not use a hardcoded URL to mask an identity mismatch. A URL can be a handy shortcut, yet on-call responders still need to know why data sets relate. If a newly named Catalog entry opens an old-named APM service, document clearly that it is a transition period and identify which sources remain to be updated.
 
-Cũng không nên gắn service tag lên mọi tài nguyên của hạ tầng dùng chung chỉ để chúng xuất hiện trong trang của service. Một database hoặc cluster có thể phục vụ nhiều dịch vụ. Cần phân biệt tài nguyên thuộc riêng service với dependency dùng chung, và giữ query đo đúng phần có thể quy thuộc. Việc thêm tag không phân chia chính xác CPU hoặc lỗi database cho từng caller nếu dữ liệu nguồn chưa có cách phân chia đó.
+Also avoid slapping service tags onto every shared infrastructure resource just to make them appear on the service's page. A database or cluster may serve many services. Distinguish service-owned resources from shared dependencies, and keep queries measuring what can actually be attributed. Adding a tag does not accurately split database CPU or errors per caller if source data lacks that breakdown.
 
-## 10. Tình huống: đi từ cảnh báo checkout đến incident có đủ ngữ cảnh
+## 10. Scenario: going from a checkout alert to a well-contextualized incident
 
-Xét một tình huống minh họa. Sau một thay đổi triển khai, một phần yêu cầu gửi đơn production chậm lên. Team đã có entity `checkout-api`, một SLO thời gian hoàn tất gửi đơn, monitor cảnh báo phù hợp và runbook.
+Consider an illustrative scenario. After a deployment change, a portion of production order-submission requests slows down. The team has entity `checkout-api`, an order-completion time SLO, an appropriate alert monitor, and a runbook.
 
-**09:02 — Monitor cảnh báo.** Người trực mở tài nguyên monitor từ thông báo và xác nhận query hoặc nhóm đang nói về `checkout-api`, `env:prod`. Lưu lượng vẫn có, metric tiếp tục đến, phần không tốt tăng trong khoảng liên quan. Đây là bước xác nhận tín hiệu, chưa phải kết luận về nguyên nhân.
+**09:02 — Monitor alerts.** The on-call engineer opens the monitor resource from the notification and confirms the query or group refers to `checkout-api`, `env:prod`. Traffic is still flowing, metrics continue arriving, and bad outcomes rose in the relevant window. This confirms the signal, not yet a root-cause conclusion.
 
-**09:04 — Mở ngữ cảnh service.** Từ Catalog hoặc service page, người trực tìm owner và runbook, rồi xem APM trong cùng khoảng thời gian. Nếu APM đang ở staging hoặc một giờ khác, sửa ngữ cảnh trước khi so sánh các đồ thị.
+**09:04 — Open service context.** From Catalog or the service page, the responder finds the owner and runbook, then opens APM for the same timeframe. If APM opens to staging or another hour, fix the context before comparing charts.
 
-**09:06 — Đọc SLO.** SLO 30 ngày vẫn trên target nhưng burn rate gần đây tăng. Người trực xác minh SLI đo đúng hành trình gửi đơn production, không chỉ đọc tag liên kết. Trạng thái dài hạn còn tốt không phủ nhận ảnh hưởng đang diễn ra.
+**09:06 — Read the SLO.** The 30-day SLO remains above target yet recent burn rate rose. The responder verifies the SLI measures production order submissions rather than only checking the linking tag. Good long-term status does not deny ongoing impact.
 
-**09:08 — Mở trace đại diện.** Trace cho thấy thời gian chờ ở một lời gọi downstream tăng. Người trực kiểm tra thêm lỗi, log và phạm vi phiên bản. Việc có dependency trên bản đồ giúp tìm hướng điều tra; cần bằng chứng để phân biệt lỗi ở caller, ở dependency hoặc ở mạng giữa hai thành phần.
+**09:08 — Open representative traces.** Traces show wait time increasing in a downstream call. The responder inspects errors, logs, and version scope further. Having the dependency on the map guides investigation; evidence is needed to distinguish a bug in the caller, in the dependency, or on the network between them.
 
-**09:10 — Khai báo incident theo chính sách team.** Services ghi nhận `checkout-api` là dịch vụ có ảnh hưởng đã xác nhận. Mô tả chỉ rõ production, loại thao tác, phạm vi người dùng và thời điểm bắt đầu theo bằng chứng. Monitor, SLO, graph và các trace liên quan được giữ làm tài nguyên điều tra. Chưa gắn một dependency thành nguyên nhân gốc chỉ vì nó xuất hiện trong một trace chậm.
+**09:10 — Declare incident per team policy.** Services records `checkout-api` as the confirmed affected service. The description specifies production, operation type, user scope, and start time per evidence. Monitor, SLO, graphs, and related traces are kept as investigative resources. A dependency is not yet labeled root cause merely for appearing in a slow trace.
 
-**09:20 — Có biện pháp giảm ảnh hưởng.** Team ghi thời điểm hành động và xem dữ liệu mới. Monitor có thể recover trước khi ngân sách SLO phục hồi; incident được cập nhật theo tình trạng ảnh hưởng và tiến trình điều tra. Các thời điểm này được giữ riêng để tránh đồng nhất thời gian cảnh báo với toàn bộ thời gian người dùng bị ảnh hưởng.
+**09:20 — Mitigation applied.** The team logs the action timestamp and inspects new data. Monitors may recover before SLO budget recovers; the incident is updated per impact status and investigative progress. These timestamps are kept separate to avoid equating alert duration with total user-impact duration.
 
-**Sau xử lý — Hoàn thiện quan hệ và tài liệu.** Nếu phát hiện runbook trỏ sai, SLO thiếu tag hoặc owner đã đổi, cập nhật đúng nguồn quản lý và kiểm tra lại đường đi. Các sửa đổi này giải quyết khoảng trống điều hướng; chúng không viết lại dữ liệu SLI của sự cố đã xảy ra.
+**Post-incident — Complete relationships and docs.** If a runbook pointed wrong, an SLO lacked a tag, or ownership changed, update the right authoritative source and re-verify the path. These fixes close navigation gaps; they do not rewrite SLI data for the past incident.
 
-Giá trị của Catalog trong tình huống này là đưa người trực đến đúng dữ liệu và đúng người. Nó không thay thế việc kiểm tra scope, đánh giá tác động hoặc chứng minh nguyên nhân.
+Catalog's value in this scenario is getting the responder to the right data and the right people. It does not replace verifying scope, assessing impact, or proving causality.
 
-## 11. Duy trì chuỗi liên kết khi có thay đổi
+## 11. Maintaining the link chain through changes
 
-Thay đổi tên service, tách service, chuyển owner hoặc chuyển công cụ quản lý cấu hình đều có thể làm chuỗi liên kết bị đứt. Trước mỗi thay đổi định danh, ghi lại những đối tượng cần xem lại:
+Service renames, service splits, owner transfers, or config-management tool migrations can all break the link chain. Before every identity change, list the objects needing review:
 
 ```text
-Entity Catalog và tên định danh
-Service/env trong telemetry đang được phát
-SLO tags và query hoặc monitor nguồn của SLI
-Monitor tags, query, group và cấu hình notification
-Runbook, dashboard và các liên kết điều tra
-Quy ước Services dùng cho incident mới
+Catalog entity and identifier name
+Service/env emitted in telemetry
+SLO tags and SLI source query or monitor
+Monitor tags, query, grouping, and notification config
+Runbooks, dashboards, and investigative links
+Services convention used for new incidents
 ```
 
-Không chỉ thay `displayName` rồi kỳ vọng mọi định danh kỹ thuật đổi theo. Ngược lại, nếu chỉ cần cải thiện cách hiển thị, cân nhắc giữ nguyên định danh để các mối nối ổn định.
+Do not change only `displayName` expecting all technical identifiers to follow. Conversely, if only display readability needs improvement, consider keeping the identifier unchanged so links stay stable.
 
-Với tài nguyên được quản lý qua repository hoặc công cụ tự động, sửa tại nguồn có thẩm quyền. Một thay đổi thủ công ở UI có thể bị lần đồng bộ sau thay lại nếu nguồn quản lý vẫn chứa giá trị cũ. Ghi rõ ai sở hữu định nghĩa Catalog, ai duy trì SLO và ai duy trì monitor; các nhóm này có thể hợp tác nhưng không nhất thiết là cùng một người.
+For resources managed via repositories or automation tools, edit at the authoritative source. A manual UI change can be reverted by the next sync if the authoritative source retains old values. Document who owns Catalog definitions, who maintains SLOs, and who maintains monitors; these groups may collaborate without necessarily being the same person.
 
-Bàn giao cho người vận hành bằng một bảng ngắn, có các ID và URL thực tế được kiểm tra trong tài khoản của tổ chức:
+Hand off to operators with a short table containing real IDs and URLs verified in the organization's account:
 
-| Thành phần bàn giao | Thông tin cần có |
+| Handoff component | Information needed |
 |---|---|
-| Service | Tên chuẩn, môi trường, owner và điểm mở Catalog/APM |
-| SLO | ID, mục đích, phạm vi SLI, target và cửa sổ |
-| Monitor | ID, tín hiệu, query scope, group và kênh xử lý |
-| Incident | Quy ước chọn Services, nơi giữ bằng chứng và tiêu chí cập nhật |
-| Tài liệu | Runbook, dashboard và giới hạn bao phủ đã biết |
+| Service | Canonical name, environment, owner, and Catalog/APM entry points |
+| SLO | ID, purpose, SLI scope, target, and window |
+| Monitor | ID, signal, query scope, grouping, and handling channel |
+| Incident | Services selection convention, where evidence is stored, and update criteria |
+| Documentation | Runbook, dashboard, and known coverage limits |
 
-Một chuỗi liên kết được duy trì tốt cho phép người khác bắt đầu ở bất kỳ đối tượng nào, tìm về đúng service và hiểu mỗi dữ liệu đang nói gì. Khi scope phép đo, định danh và trách nhiệm đều rõ, Catalog trở thành điểm vào hữu ích cho việc điều tra và phối hợp xử lý dựa trên metrics, logs và traces.
+A well-maintained link chain lets anyone start from any object, trace back to the right service, and understand what each piece of data says. When measurement scope, identity, and responsibility are clear, Catalog becomes an effective entry point for investigation and coordinated response grounded in metrics, logs, and traces.

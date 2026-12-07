@@ -1,87 +1,87 @@
-# Quan sát ứng dụng Spring Boot với PostgreSQL, Redis và Kafka
+# Observing a Spring Boot Application with PostgreSQL, Redis, and Kafka
 
-Một API trả lời chậm có thể do query PostgreSQL, cache Redis không hiệu quả, producer Kafka chờ phản hồi hoặc công việc nền xử lý không kịp. Chỉ nhìn CPU của ứng dụng hoặc một biểu đồ latency tổng sẽ khó phân biệt các nguyên nhân này.
+A slow API response can be caused by a PostgreSQL query, an ineffective Redis cache, a Kafka producer waiting for an acknowledgment, or background work falling behind. Looking only at application CPU or a single aggregate latency chart makes it hard to tell these causes apart.
 
-Bài thực hành trong chương **Thực hành tổng hợp** xây một đường quan sát cho ứng dụng Spring Boot cùng ba phụ thuộc. Người học cần nối metrics, logs và APM để đi từ triệu chứng đến bằng chứng, kiểm tra một số lỗi có phạm vi và giải thích tác động tới trải nghiệm sử dụng.
+The hands-on lab in the **Hands-on Project** chapter builds an observability path for a Spring Boot application along with its three dependencies. Learners need to connect metrics, logs, and APM to go from symptom to evidence, test several scoped faults, and explain the impact on the user experience.
 
-Đây là bài hướng dẫn triển khai trong lab được phép. Các đoạn YAML là cấu hình theo từng thành phần, không phải một kho ứng dụng hoàn chỉnh có thể chạy nguyên khối. Người học cần chuẩn bị ứng dụng theo hợp đồng chức năng bên dưới, chọn phiên bản tương thích và thay các placeholders trước khi áp dụng. Bài không yêu cầu chạy lệnh hoặc thay đổi hệ thống production.
+This is a deployment guide for an authorized lab environment. The YAML snippets are per-component configurations, not a complete runnable application repository. Learners need to prepare the application according to the functional contract below, choose compatible versions, and replace placeholders before applying. This guide does not require running commands or changing production systems.
 
-## 1. Kết quả cần đạt và phạm vi sản phẩm
+## 1. Required outcomes and deliverable scope
 
-Sau thực hành, cần chứng minh được:
+After the lab, you must be able to demonstrate:
 
-| Năng lực | Bằng chứng |
+| Capability | Evidence |
 |---|---|
-| Quan sát API | Có requests, lỗi và độ trễ của các endpoint lab |
-| Quan sát PostgreSQL | Agent check kết nối được và có metrics phù hợp |
-| Quan sát Redis | Có metrics bộ nhớ hoặc hoạt động, cùng bằng chứng cache hit/miss ở ứng dụng |
-| Quan sát Kafka | Phân biệt metrics broker với lag của consumer group |
-| Liên kết tín hiệu | Từ một request hoặc đơn hàng đi tới logs và trace liên quan |
-| Điều tra lỗi | Có timeline, giả thuyết, bằng chứng phân biệt và xác nhận khôi phục |
-| Quản lý dữ liệu | Tags ổn định, không dùng từng order ID làm metric tag, có giới hạn tải lab |
+| API observability | Requests, errors, and latency for the lab endpoints |
+| PostgreSQL observability | Agent check connects and reports appropriate metrics |
+| Redis observability | Memory or activity metrics, along with application-level cache hit/miss evidence |
+| Kafka observability | Distinguishing broker metrics from consumer group lag |
+| Signal correlation | Moving from a request or order to the related logs and trace |
+| Fault investigation | Timeline, hypotheses, distinguishing evidence, and recovery verification |
+| Data governance | Stable tags, no per-order IDs as metric tags, bounded lab load |
 
-Phần bắt buộc gồm APM của ứng dụng, logs ứng dụng và các Agent integrations tiêu chuẩn phù hợp. Database Monitoring, Data Streams Monitoring, Kafka Console và Continuous Profiler có thể là phần mở rộng riêng nếu môi trường có quyền và nhu cầu; chúng không phải điều kiện để hoàn thành đường thực hành cơ bản.
+The mandatory scope includes application APM, application logs, and the appropriate standard Agent integrations. Database Monitoring, Data Streams Monitoring, Kafka Console, and Continuous Profiler can be separate extensions if the environment has the permissions and need; they are not required to complete the core lab path.
 
-Không mặc định một tài khoản có sẵn mọi tính năng. Trước khi bắt đầu, xác nhận quyền xem dữ liệu, tạo tài sản lab và các sản phẩm được phép sử dụng.
+Do not assume an account has every feature enabled by default. Before starting, verify permissions to view data, create lab assets, and use the allowed products.
 
-Sản phẩm cuối là một bộ bằng chứng có thể đọc lại: topology, cấu hình đã chọn, danh sách phiên bản, một dashboard lab, monitor đề xuất hoặc được tạo trong phạm vi cho phép, cùng báo cáo các tình huống thử.
+The final deliverable is a reproducible evidence package: topology, chosen configurations, version inventory, a lab dashboard, proposed or created monitors within allowed scope, and reports for the test scenarios.
 
-Một ảnh chụp Service Map đẹp chưa đủ thay thế các bằng chứng kết nối và dữ liệu đầu cuối.
+A pretty Service Map screenshot alone does not replace connection checks and end-to-end data evidence.
 
-## 2. Thiết kế hai luồng nghiệp vụ có thể kiểm tra
+## 2. Designing two testable business flows
 
-Sử dụng hai tiến trình ứng dụng cùng một codebase nếu thuận tiện:
+Use two application processes from the same codebase if convenient:
 
-- `orders-api`: phục vụ HTTP, đọc cache và tạo đơn hàng.
-- `orders-worker`: nhận Kafka event rồi hoàn thành một bước xử lý.
+- `orders-api`: serves HTTP, reads cache, and creates orders.
+- `orders-worker`: receives Kafka events and completes a processing step.
 
-Hợp đồng chức năng:
+Functional contract:
 
-| Endpoint hoặc công việc | Hành vi cần có |
+| Endpoint or job | Required behavior |
 |---|---|
-| `GET /products/{id}` | Đọc Redis; nếu miss thì đọc PostgreSQL rồi ghi cache với TTL |
-| `POST /orders` | Tạo order, ghi trạng thái và phát event Kafka theo kết quả đã xác định |
-| `GET /orders/{id}` | Đọc trạng thái hiện tại từ PostgreSQL |
-| Consumer group `orders-worker-lab` | Nhận event và cập nhật trạng thái đã xử lý |
-| Health/readiness lab | Cho biết ứng dụng sẵn sàng theo chính sách của lab |
+| `GET /products/{id}` | Read Redis; on miss, read PostgreSQL and write cache with a TTL |
+| `POST /orders` | Create order, persist status, and publish a Kafka event according to the defined outcome |
+| `GET /orders/{id}` | Read current status from PostgreSQL |
+| Consumer group `orders-worker-lab` | Consume events and update status to processed |
+| Lab health/readiness | Report application readiness according to lab policy |
 
-Các trạng thái order ví dụ:
+Example order statuses:
 
 ```text
 PENDING -> PUBLISHED -> PROCESSED
-           hoặc
+           or
         PUBLISH_FAILED
 ```
 
-Cần định nghĩa phản hồi HTTP theo kết quả thực tế: chấp nhận đơn hàng không đồng nghĩa công việc nền đã hoàn tất.
+HTTP responses must be defined according to actual outcomes: accepting an order does not mean the background work has finished.
 
-Việc ghi PostgreSQL và publish Kafka không tự tạo thành một transaction phân tán. Trong lab, phải ghi rõ cách xử lý publish thất bại, retry cùng idempotency. Có thể dùng một triển khai outbox đã có hoặc một thiết kế đơn giản có trạng thái lỗi rõ ràng; không tuyên bố đảm bảo exactly-once chỉ vì luồng chạy thành công một lần.
+Writing to PostgreSQL and publishing to Kafka do not automatically form a distributed transaction. In the lab, you must explicitly document how publish failures, retries, and idempotency are handled. You can use an existing outbox implementation or a simple design with explicit error states; do not claim exactly-once guarantees just because the happy path succeeded once.
 
-Định danh `order_id` giúp liên kết các bước nghiệp vụ trong logs. Nó không được dùng làm chiều của mọi custom metric.
+The `order_id` identifier helps correlate business steps in logs. It must not be used as a dimension on every custom metric.
 
-Luồng đọc cache và luồng đặt hàng tạo hai câu hỏi khác nhau: API đồng bộ chậm ở đâu, và công việc nền có đang bị dồn lại không?
+The cache read flow and the order placement flow answer two different questions: where is the synchronous API slow, and is background work piling up?
 
-## 3. Vẽ topology và phân biệt đường nghiệp vụ với đường telemetry
+## 3. Drawing topology and separating the business path from the telemetry path
 
 ```mermaid
 flowchart LR
-    U[Client lab] --> A[Spring Boot orders-api]
+    U[Lab client] --> A[Spring Boot orders-api]
     A --> R[Redis cache]
     A --> P[PostgreSQL]
     A --> K[Kafka topic orders-created]
     K --> W[Spring Boot orders-worker]
     W --> P
-    A -. traces và logs .-> D[Datadog Agent]
-    W -. traces và logs .-> D
+    A -. traces and logs .-> D[Datadog Agent]
+    W -. traces and logs .-> D
     P -. Agent check .-> D
     R -. Agent check .-> D
-    K -. JMX và offsets .-> D
-    D --> DD[Datadog site của lab]
+    K -. JMX and offsets .-> D
+    D --> DD[Lab Datadog site]
 ```
 
-Đường liền mô tả công việc ứng dụng; đường chấm mô tả thu thập quan sát. PostgreSQL check có kết nối được không phải cùng câu hỏi với ứng dụng có quyền đọc bảng nghiệp vụ hay không.
+Solid lines represent application work; dashed lines represent observability collection. Whether the PostgreSQL check can connect is not the same question as whether the application has permission to read business tables.
 
-Topology lab đề xuất dùng một mạng container riêng với các tên:
+The proposed lab topology uses a dedicated container network with the following names:
 
 ```text
 orders-api
@@ -92,48 +92,48 @@ kafka
 datadog-agent
 ```
 
-Các địa chỉ bên trong mạng:
+Internal network addresses:
 
-| Đích | Địa chỉ minh họa |
+| Target | Illustrative address |
 |---|---|
 | PostgreSQL | `postgres:5432` |
 | Redis | `redis:6379` |
 | Kafka client listener | `kafka:9092` |
-| Kafka JMX endpoint | `kafka:9999`, nếu đã cấu hình phù hợp |
+| Kafka JMX endpoint | `kafka:9999`, if configured appropriately |
 | Trace receiver | `datadog-agent:8126` |
 
-Tên cùng cổng là lựa chọn của lab. Chúng chỉ đúng khi cấu hình thực tế tương ứng.
+Names and ports are lab choices. They are only valid when the actual configuration matches.
 
-Không dùng `localhost` trong container ứng dụng để trỏ đến container PostgreSQL hoặc Agent khác. Nó thường chỉ chính namespace mạng của tiến trình đó.
+Do not use `localhost` inside an application container to point to another PostgreSQL or Agent container. It usually refers to that process's own network namespace.
 
-Kafka cần advertised listener mà cả ứng dụng và Agent dùng offsets có thể truy cập. Việc bootstrap address mở được chưa đủ nếu broker trả về một địa chỉ khác không truy cập được từ mạng lab.
+Kafka requires an advertised listener reachable by both the application and the Agent collecting offsets. An open bootstrap address is not enough if the broker returns a different address unreachable from the lab network.
 
-## 4. Chuẩn bị phiên bản, credentials và dữ liệu mẫu
+## 4. Preparing versions, credentials, and sample data
 
-Lập bảng phiên bản trước:
+Create a version inventory table first:
 
-| Thành phần | Thông tin cần ghi |
+| Component | Information to record |
 |---|---|
-| Java runtime | Bản cụ thể cùng kiến trúc |
-| Spring Boot | Bản cụ thể và dependencies do BOM quản lý |
-| Datadog Java SDK | Bản JAR được cố định |
-| Datadog Agent | Image hoặc package cụ thể; khả năng JMX nếu dùng |
-| PostgreSQL, Redis, Kafka | Phiên bản cùng cách triển khai |
-| Client libraries | JDBC, Redis client và Kafka client |
-| Logging | JSON encoder hoặc cấu hình logging đang dùng |
+| Java runtime | Exact version and architecture |
+| Spring Boot | Exact version and BOM-managed dependencies |
+| Datadog Java SDK | Pinned JAR version |
+| Datadog Agent | Exact image or package; JMX capability if used |
+| PostgreSQL, Redis, Kafka | Versions and deployment method |
+| Client libraries | JDBC, Redis client, and Kafka client |
+| Logging | JSON encoder or logging configuration in use |
 
-Đối chiếu runtime, framework và clients theo ma trận Java của Datadog. Không chỉ xác nhận “có Java” rồi mặc định mọi instrumentation đều tương thích. [Tài liệu Java Compatibility Requirements](https://docs.datadoghq.com/tracing/trace_collection/compatibility/java/).
+Cross-check the runtime, framework, and clients against Datadog's Java compatibility matrix. Do not merely confirm "Java is present" and assume all instrumentation is compatible. [Java Compatibility Requirements](https://docs.datadoghq.com/tracing/trace_collection/compatibility/java/).
 
-Chuẩn bị riêng danh tính ứng dụng và danh tính Agent cho PostgreSQL, Redis hoặc Kafka khi cần xác thực. Không dùng quyền quản trị của ứng dụng để thay mọi tài khoản giám sát.
+Prepare separate application identities and Agent identities for PostgreSQL, Redis, or Kafka when authentication is required. Do not use application admin privileges for all monitoring accounts.
 
-Dữ liệu mẫu cần nhỏ và không mang thông tin cá nhân:
+Sample data should be small and free of personal information:
 
 ```text
 Products:
   LAB-P001, LAB-P002, LAB-P003
 
 Orders:
-  định danh do ứng dụng tạo
+  application-generated IDs
 
 Kafka topic:
   orders-created
@@ -145,15 +145,15 @@ Cache keys:
   lab:product:<product-id>
 ```
 
-Xác định cách reset chỉ dữ liệu lab. Không dùng thao tác xóa toàn bộ cache hoặc dữ liệu trên một dịch vụ đang dùng chung.
+Define how to reset only the lab data. Do not run commands that flush an entire cache or database on a shared service.
 
-Ghi hạn tải, thời gian thực hành và mức usage được phép. Một lab có thể phát sinh phí thu thập; chọn lượng nhỏ đủ tạo bằng chứng, không cần chạy tải lớn để học cách nối tín hiệu.
+Record load limits, lab duration, and allowed usage levels. A lab can incur ingestion usage; choose a small volume sufficient to produce evidence—you do not need high load to learn how to correlate signals.
 
-## 5. Thống nhất service, env, version và tags
+## 5. Standardizing service, env, version, and tags
 
-Dùng một bộ định danh nhất quán:
+Use a consistent set of identifiers:
 
-| Đối tượng | Service gợi ý | Env |
+| Entity | Suggested service | Env |
 |---|---|---|
 | API | orders-api | lab |
 | Worker | orders-worker | lab |
@@ -161,22 +161,22 @@ Dùng một bộ định danh nhất quán:
 | Redis integration | orders-redis | lab |
 | Kafka integration | orders-kafka | lab |
 
-Service của dependency span có thể được tracer đặt theo quy tắc instrumentation. Không đổi tên tùy ý chỉ để giống bảng; cần ghi mapping giữa service ứng dụng, dependency và nguồn integration thực tế.
+A dependency span's service may be set by the tracer according to instrumentation rules. Do not rename it arbitrarily just to match the table; record the mapping between application services, dependencies, and actual integration sources.
 
-Các chiều quản trị gợi ý:
+Suggested governance dimensions:
 
 ```text
 env:lab
 team:learning
 project:orders-observability
-version:<bản ứng dụng cụ thể>
+version:<specific application version>
 ```
 
-Trong ví dụ, `version` của API/worker là bản ứng dụng, không phải Agent version.
+In the example, `version` for API/worker is the application version, not the Agent version.
 
-Tags cần phục vụ truy vấn ổn định. Tránh `order_id`, `request_id`, toàn bộ SQL hoặc payload Kafka trong tag metric. Các định danh chi tiết có thể nằm ở logs hoặc span attributes theo chính sách dữ liệu phù hợp.
+Tags must support stable querying. Avoid `order_id`, `request_id`, full SQL, or Kafka payloads in metric tags. Detailed identifiers can live in logs or span attributes according to appropriate data policies.
 
-Lập truy vấn kiểm tra tối thiểu:
+Define minimum verification queries:
 
 ```text
 service:orders-api env:lab
@@ -184,21 +184,21 @@ service:orders-worker env:lab
 project:orders-observability env:lab
 ```
 
-Cần kiểm tra đúng ngữ nghĩa tìm tags của từng sản phẩm. Một log có tag project không chứng minh mọi metrics và spans đã có cùng tag.
+Check the exact tag search semantics for each product. A log having a `project` tag does not prove all metrics and spans have the same tag.
 
-Một bảng mapping nhỏ sẽ hữu ích khi so timeline API, worker và phụ thuộc. Không nên tạo tên dịch vụ khác nhau mỗi lần chạy lab; dùng định danh ổn định và phân biệt đợt bằng một thuộc tính có phạm vi khi cần.
+A small mapping table helps when comparing API, worker, and dependency timelines. Avoid creating a different service name for every lab run; use stable identifiers and distinguish runs with a scoped attribute when needed.
 
-## 6. Cấu hình đường nhận APM và thu logs của Agent
+## 6. Configuring the Agent APM receiver and log collection
 
-Đoạn Compose sau chỉ mô tả phần Agent; các dịch vụ khác và mạng lab cần được khai báo tương ứng:
+The following Compose snippet describes only the Agent; the other services and the lab network must be declared accordingly:
 
 ```yaml
 services:
   datadog-agent:
     image: registry.datadoghq.com/agent:<PINNED_VERSION>-jmx
     environment:
-      DD_API_KEY: "<nạp từ cơ chế secrets của lab>"
-      DD_SITE: "<site của tổ chức>"
+      DD_API_KEY: "<loaded from lab secrets mechanism>"
+      DD_SITE: "<organization site>"
       DD_APM_ENABLED: "true"
       DD_APM_NON_LOCAL_TRAFFIC: "true"
       DD_LOGS_ENABLED: "true"
@@ -212,27 +212,27 @@ services:
       - lab
 ```
 
-Đây là phần cấu hình minh họa cho Docker Linux. Cần bổ sung mounts và cấu hình theo cách thu thập host/container của nền tảng thực tế; không dùng nguyên đường dẫn Linux trên Windows hoặc macOS.
+This is an illustrative snippet for Docker on Linux. Add mounts and settings matching your actual host/container collection method; do not use Linux paths verbatim on Windows or macOS.
 
-Ứng dụng ở container khác cần tới đúng Agent trên cùng mạng. `DD_APM_NON_LOCAL_TRAFFIC` cho phép receiver nhận từ nơi khác ngoài loopback; không cần publish cổng APM ra toàn bộ máy ngoài mạng lab chỉ để hai container giao tiếp. [Tài liệu Tracing Docker Applications](https://docs.datadoghq.com/containers/docker/apm/).
+Applications in other containers must reach the Agent on the same network. `DD_APM_NON_LOCAL_TRAFFIC` lets the receiver accept traffic from outside loopback; there is no need to publish the APM port to the entire host outside the lab network just for two containers to communicate. [Tracing Docker Applications](https://docs.datadoghq.com/containers/docker/apm/).
 
-Thu logs container cần bật collection và có cấu hình cho các nguồn được chọn. Trong bài này, không bật thu tất cả container theo mặc định; chọn logs API/worker và bổ sung phụ thuộc khi công việc cần. Cơ chế collection còn phụ thuộc log driver, mounts và nền tảng. [Tài liệu Docker Log Collection](https://docs.datadoghq.com/containers/docker/log/).
+Container log collection requires enabling collection and configuring selected sources. In this lab, do not collect all containers by default; select API/worker logs and add dependencies when needed. Collection mechanics also depend on the log driver, mounts, and platform. [Docker Log Collection](https://docs.datadoghq.com/containers/docker/log/).
 
-Đường Kafka JMX yêu cầu Agent có tiện ích JVM phù hợp. Image JMX-enabled sử dụng hậu tố `-jmx` theo hướng dẫn Datadog; chọn tag cụ thể đã kiểm tra. [Tài liệu Autodiscovery with JMX](https://docs.datadoghq.com/containers/guide/autodiscovery-with-jmx/).
+The Kafka JMX path requires an Agent with JVM tooling. The JMX-enabled image uses the `-jmx` suffix per Datadog guidance; choose a specific verified tag. [Autodiscovery with JMX](https://docs.datadoghq.com/containers/guide/autodiscovery-with-jmx/).
 
-Không lưu API key thật trong ví dụ hoặc commit. Chuẩn bị secrets theo cơ chế được phép rồi xác minh Agent gửi tới đúng tổ chức và site.
+Never store real API keys in examples or commits. Provision secrets through an authorized mechanism and verify the Agent sends to the right organization and site.
 
-## 7. Gắn Java SDK vào API và worker
+## 7. Attaching the Java SDK to the API and worker
 
-Chọn cách thủ công để thấy rõ đường cấu hình. Chuẩn bị `dd-java-agent.jar` của một phiên bản cụ thể đã đối chiếu; không cần đóng SDK vào mã nghiệp vụ.
+Choose the manual approach to see the configuration path clearly. Prepare `dd-java-agent.jar` of a specific verified version; there is no need to bundle the SDK into business code.
 
-Ví dụ khởi động:
+Example startup:
 
 ```bash
 java -javaagent:/opt/datadog/dd-java-agent.jar   -jar /app/orders.jar
 ```
 
-Các biến môi trường cho API:
+Environment variables for the API:
 
 ```text
 DD_AGENT_HOST=datadog-agent
@@ -243,11 +243,11 @@ DD_VERSION=<application-version>
 DD_LOGS_INJECTION=true
 ```
 
-Worker dùng cùng đường gửi nhưng `DD_SERVICE=orders-worker`.
+The worker uses the same transport path with `DD_SERVICE=orders-worker`.
 
-Datadog hỗ trợ cách gắn Java SDK bằng `-javaagent` cùng cấu hình tracing. Cần chọn một phương pháp instrumentation rõ ràng và xác minh phiên bản thực tế; không đồng thời thêm một cách injection khác mà chưa có thiết kế. [Tài liệu Tracing Java Applications](https://docs.datadoghq.com/tracing/trace_collection/dd_libraries/java/).
+Datadog supports attaching the Java SDK via `-javaagent` along with tracing configuration. Choose one explicit instrumentation method and verify the actual version; do not simultaneously add another injection method without a clear design. [Tracing Java Applications](https://docs.datadoghq.com/tracing/trace_collection/dd_libraries/java/).
 
-Đoạn cấu hình Spring Boot minh họa, cần thay secrets và áp dụng phù hợp từng tiến trình:
+Illustrative Spring Boot configuration; replace secrets and apply appropriately per process:
 
 ```yaml
 spring:
@@ -275,17 +275,17 @@ spring:
       ack-mode: record
 ```
 
-Ví dụ dùng payload JSON được ứng dụng serialize thành string. Producer và consumer phải thống nhất schema. Cấu hình Kafka trên không thay các yêu cầu xử lý lỗi, retry và idempotency của ứng dụng.
+The example uses JSON payloads serialized by the application as strings. Producer and consumer must agree on the schema. The Kafka configuration above does not replace application error handling, retries, and idempotency requirements.
 
-Trong bài, worker cập nhật trạng thái trước khi kết thúc xử lý record thành công. Cần biết chính xác policy commit/error handler của bản Spring Kafka được chọn; không dùng một lựa chọn ack để tuyên bố không thể trùng hoặc mất xử lý.
+In this lab, the worker updates order status before finishing record processing successfully. You must know the exact commit/error handler policy of the chosen Spring Kafka version; do not use an ack option to claim duplicates or lost processing are impossible.
 
-Gọi một endpoint nhỏ, xác minh service API xuất hiện và có dữ liệu mới. Sau đó mới tăng sang luồng có phụ thuộc.
+Call a small endpoint, verify the API service appears with fresh data, and only then move on to flows with dependencies.
 
-Nếu host metrics đã có nhưng APM không có, kiểm tra SDK được nạp, địa chỉ Agent, mạng container và startup logs. Host metrics không chứng minh SDK đã gửi traces thành công.
+If host metrics are present but APM is not, check that the SDK loaded, the Agent address, container networking, and startup logs. Host metrics do not prove the SDK successfully sent traces.
 
-## 8. Thu logs JSON và nối với trace
+## 8. Collecting JSON logs and correlating with traces
 
-Ứng dụng nên phát logs có cấu trúc, ví dụ nội dung một sự kiện lab:
+The application should emit structured logs, for example this lab event payload:
 
 ```json
 {
@@ -297,16 +297,16 @@ Nếu host metrics đã có nhưng APM không có, kiểm tra SDK được nạp
   "outcome": "success",
   "duration_ms": 18,
   "message": "Order event accepted by broker",
-  "dd.trace_id": "<ID do tracer cung cấp>",
-  "dd.span_id": "<ID do tracer cung cấp>"
+  "dd.trace_id": "<ID provided by tracer>",
+  "dd.span_id": "<ID provided by tracer>"
 }
 ```
 
-Đây là schema đầu ra mong đợi, không phải lệnh tự tạo trace IDs. Logging encoder cần thực sự xuất các giá trị correlation trong context đang hoạt động.
+This is the expected output schema, not an instruction to generate trace IDs manually. The logging encoder must actually emit the correlation values from the active context.
 
-Java tracer hỗ trợ correlation injection với các logging frameworks được hỗ trợ. Log collection vẫn phải được cấu hình, và nếu field trace ID được đặt ở đường khác cần mapping đúng để Datadog hiểu. Một log ngoài active span có thể không có correlation ID hợp lệ. [Tài liệu Correlating Java Logs and Traces](https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/java/).
+The Java tracer supports correlation injection with supported logging frameworks. Log collection must still be configured, and if the trace ID field sits at a different path, proper mapping is required for Datadog to recognize it. A log outside an active span may not have valid correlation IDs. [Correlating Java Logs and Traces](https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/java/).
 
-Ví dụ labels trên container API:
+Example labels on the API container:
 
 ```yaml
 labels:
@@ -317,25 +317,25 @@ labels:
   com.datadoghq.tags.version: "lab-build-a"
 ```
 
-Worker đổi service thành orders-worker. Cần kiểm tra labels thực sự nằm trên container được tạo và Agent có thể phát hiện nguồn logs.
+The worker changes `service` to `orders-worker`. Verify that labels are actually present on the created containers and that the Agent can discover the log sources.
 
-Nghiệm thu theo một order:
+Verify by following one order:
 
-1. Ghi mốc UTC và order ID.
-2. Tìm log API theo `service:orders-api env:lab`.
-3. Xem field trace ID ở đúng kiểu dữ liệu.
-4. Mở trace liên quan khi trace đã được thu và giữ.
-5. Tìm log worker theo order ID để theo dõi nghiệp vụ bất đồng bộ.
+1. Record the UTC timestamp and order ID.
+2. Search API logs using `service:orders-api env:lab`.
+3. Inspect the trace ID field with the right data type.
+4. Open the related trace when the trace has been collected and retained.
+5. Find the worker log by order ID to follow the asynchronous business step.
 
-Không giả định mọi log có trace ID đều có trace còn truy cập được; retention và lựa chọn giữ cần được xem riêng. Order ID là bằng chứng nghiệp vụ bổ sung, không thay thế context propagation.
+Do not assume every log with a trace ID has an accessible trace; retention and keep decisions must be reviewed separately. Order ID is complementary business evidence, not a replacement for context propagation.
 
-Không ghi passwords, authorization headers, toàn bộ SQL parameters hoặc payload người dùng chỉ để làm bài dễ tìm. Giữ các trường phục vụ câu hỏi và dữ liệu lab.
+Do not log passwords, authorization headers, full SQL parameters, or user payloads just to make the lab easier to search. Keep fields that serve the investigation questions and lab data.
 
-## 9. Thu metrics PostgreSQL bằng standard integration
+## 9. Collecting PostgreSQL metrics with the standard integration
 
-Chuẩn bị tài khoản giám sát riêng. Với PostgreSQL hiện đại phù hợp hướng dẫn, các quyền cần thiết của standard integration gồm vai trò giám sát và truy cập thống kê; không dùng superuser như cách mặc định. Xác minh bằng user Agent thực sự sử dụng. [Tài liệu Postgres integration](https://docs.datadoghq.com/integrations/postgres/).
+Prepare a dedicated monitoring account. For modern PostgreSQL following the documentation, the standard integration's required permissions include the monitoring role and statistics access; do not default to superuser. Verify using the actual user the Agent uses. [Postgres integration](https://docs.datadoghq.com/integrations/postgres/).
 
-Ví dụ nội dung `postgres.d/conf.yaml` cho lab:
+Example `postgres.d/conf.yaml` for the lab:
 
 ```yaml
 init_config: {}
@@ -351,32 +351,32 @@ instances:
       - project:orders-observability
 ```
 
-Placeholder cần được thay hoặc nạp qua cơ chế secrets đã cấu hình; nó không tự được Agent giải quyết.
+Placeholders must be replaced or loaded via a configured secrets mechanism; the Agent will not resolve them automatically.
 
-Kiểm tra:
+Verification checks:
 
-| Bước | Bằng chứng |
+| Step | Evidence |
 |---|---|
-| Network | Agent truy cập đúng PostgreSQL trong mạng lab |
-| Authentication | User giám sát đăng nhập được |
-| Permissions | Query thống kê cần thiết không bị từ chối |
-| Agent status | Instance postgres có trạng thái phù hợp |
-| Datadog | Metrics có điểm mới cùng tags đã xác nhận |
+| Network | Agent reaches the right PostgreSQL instance inside the lab network |
+| Authentication | Monitoring user can log in |
+| Permissions | Required statistics queries are not denied |
+| Agent status | `postgres` instance shows an appropriate status |
+| Datadog | Metrics have fresh points with confirmed tags |
 
-Các tín hiệu khởi đầu có thể dùng gồm `postgresql.connections` và service check `postgres.can_connect`. Phạm vi metrics còn phụ thuộc cấu hình; standard integration không tự cung cấp mọi tính năng query-level của Database Monitoring. [Tài liệu Postgres integration](https://docs.datadoghq.com/integrations/postgres/).
+Initial signals to inspect include `postgresql.connections` and the `postgres.can_connect` service check. Metric coverage also depends on configuration; the standard integration does not automatically provide all query-level features of Database Monitoring. [Postgres integration](https://docs.datadoghq.com/integrations/postgres/).
 
-So sánh hai đường:
+Compare the two paths:
 
-- APM JDBC span giúp xem lời gọi từ ứng dụng trong một request.
-- Integration giúp xem trạng thái PostgreSQL ở phạm vi được thu.
+- APM JDBC spans show calls from the application within a request.
+- The integration shows PostgreSQL state within the collected scope.
 
-Một JDBC span chậm không tự chứng minh PostgreSQL CPU cao hoặc có lock. Cần thêm bằng chứng liên quan trước khi kết luận nguyên nhân.
+A slow JDBC span does not by itself prove high PostgreSQL CPU or lock contention. Gather supporting evidence before concluding a root cause.
 
-Đừng gắn một cơ sở dữ liệu dùng chung thành nhiều nguồn check trùng nhau nếu chưa có mục đích rõ ràng.
+Do not attach a shared database to multiple duplicate check sources without a clear purpose.
 
-## 10. Thu metrics Redis và tách cache hit/miss của ứng dụng
+## 10. Collecting Redis metrics and isolating application cache hit/miss
 
-Ví dụ `redisdb.d/conf.yaml`:
+Example `redisdb.d/conf.yaml`:
 
 ```yaml
 init_config: {}
@@ -391,37 +391,37 @@ instances:
       - project:orders-observability
 ```
 
-Tài khoản và ACL cần phù hợp các thao tác mà integration dùng; không chỉ kiểm tra một lệnh PING. Redis integration thu các nhóm thông tin như memory, clients, keys và persistence. `redis.mem.used` là một metric có thể dùng để bắt đầu quan sát bộ nhớ. [Tài liệu Redis integration](https://docs.datadoghq.com/integrations/redis/).
+The account and ACLs must cover the operations the integration uses; do not test only a `PING` command. The Redis integration collects groups such as memory, clients, keys, and persistence. `redis.mem.used` is one metric you can start with for memory observation. [Redis integration](https://docs.datadoghq.com/integrations/redis/).
 
-Nghiệm thu:
+Verification:
 
-1. Agent check kết nối được và không báo lỗi quyền liên quan.
-2. Có điểm Redis metrics trong khoảng lab.
-3. Gọi cùng product nhiều lần.
-4. Logs ứng dụng ghi cache miss/hit theo thiết kế.
-5. Trace của lần miss có đường đọc PostgreSQL nếu triển khai đúng.
-6. Trace của lần hit không cần cùng truy vấn database của cache miss.
+1. Agent check connects without permission errors.
+2. Redis metric points appear during the lab window.
+3. Call the same product multiple times.
+4. Application logs record cache miss/hit as designed.
+5. The miss trace shows the PostgreSQL read path if implemented properly.
+6. The hit trace does not need the same database query as the cache miss.
 
-Cache metrics ở server không luôn bằng số requests của endpoint. Redis có thể phục vụ các key và client khác; phân tích theo câu hỏi đang cần.
+Server-side cache metrics do not always equal endpoint request counts. Redis may serve other keys and clients; analyze according to the question at hand.
 
-Nên có event ứng dụng:
+Consider emitting an application event:
 
 ```text
 event_type=product_lookup
 cache_result=hit|miss|error
-product_id=<mã lab>
-duration_ms=<thời gian>
+product_id=<lab id>
+duration_ms=<duration>
 ```
 
-Nếu tạo custom metric từ event, chỉ dùng các chiều cần thiết như service, env, cache_result và operation. Không dùng product ID nếu tập giá trị không được kiểm soát hoặc không cần cho phép tổng hợp.
+If creating a custom metric from this event, use only necessary dimensions such as `service`, `env`, `cache_result`, and `operation`. Do not use `product_id` if its value set is unbounded or unnecessary for aggregation.
 
-Cần phân biệt cache miss bình thường với lỗi kết nối Redis. Ứng dụng fallback tốt có thể vẫn trả 2xx khi Redis lỗi nhưng latency và tải PostgreSQL tăng. Đó là một tình huống quan sát cần giải thích, không chỉ đếm lỗi HTTP.
+Distinguish normal cache misses from Redis connection errors. An application with good fallback may still return 2xx when Redis errors, while latency and PostgreSQL load increase. That is an observability scenario to explain, not merely count HTTP errors.
 
-## 11. Thu Kafka broker metrics và consumer lag riêng
+## 11. Collecting Kafka broker metrics and consumer lag separately
 
-Kafka Broker integration dùng JMX/JMXFetch, còn Kafka Consumer integration đọc offsets để tính lag. Hai check trả lời hai câu hỏi khác nhau: broker có hoạt động phù hợp không, và consumer group đã theo kịp dữ liệu tới đâu. [Tài liệu Kafka Broker](https://docs.datadoghq.com/integrations/kafka/), [Tài liệu Kafka Consumer](https://docs.datadoghq.com/integrations/kafka-consumer/).
+The Kafka Broker integration uses JMX/JMXFetch, while the Kafka Consumer integration reads offsets to compute lag. The two checks answer different questions: is the broker operating properly, and how far behind is the consumer group? [Kafka Broker](https://docs.datadoghq.com/integrations/kafka/), [Kafka Consumer](https://docs.datadoghq.com/integrations/kafka-consumer/).
 
-Ví dụ `kafka.d/conf.yaml` cho một JMX endpoint đã chuẩn bị:
+Example `kafka.d/conf.yaml` for a prepared JMX endpoint:
 
 ```yaml
 init_config:
@@ -436,9 +436,9 @@ instances:
       - project:orders-observability
 ```
 
-JMX/RMI cần quảng bá địa chỉ và các cổng mà Agent thực sự truy cập được. Một cổng JMX mở chưa đủ nếu RMI trả hostname khác hoặc một cổng không phù hợp. Giữ endpoint trong mạng lab và áp cơ chế xác thực phù hợp khi môi trường yêu cầu.
+JMX/RMI must advertise an address and ports that the Agent can actually reach. An open JMX port is not enough if RMI returns a different hostname or an unreachable port. Keep the endpoint inside the lab network and apply appropriate authentication when the environment requires it.
 
-Ví dụ `kafka_consumer.d/conf.yaml`:
+Example `kafka_consumer.d/conf.yaml`:
 
 ```yaml
 init_config: {}
@@ -452,60 +452,60 @@ instances:
       - project:orders-observability
 ```
 
-Bổ sung TLS/SASL theo cấu hình broker thực tế nếu dùng. Không coi snippet không có authentication là cấu hình production.
+Add TLS/SASL according to your actual broker configuration if used. Do not treat an unauthenticated snippet as a production configuration.
 
-Kafka Consumer integration cung cấp `kafka.consumer_lag` theo group phù hợp; nó là lag tính bằng messages, không phải độ trễ giây. Tránh triển khai nhiều Agents chạy cùng một check offsets ngoài ý định. [Tài liệu Kafka Consumer](https://docs.datadoghq.com/integrations/kafka-consumer/).
+The Kafka Consumer integration provides `kafka.consumer_lag` per matching group; it is lag measured in messages, not seconds of delay. Avoid unintentionally running multiple Agents executing the same offsets check. [Kafka Consumer](https://docs.datadoghq.com/integrations/kafka-consumer/).
 
-Các kiểm tra:
+Verification checks:
 
-- JMXFetch có check Kafka khởi tạo phù hợp.
-- Broker metrics có điểm mới.
-- Group lab thực sự tồn tại và commit offsets.
-- Lag có dữ liệu cho group đúng.
-- Topic và partitions được quan sát theo cấu hình.
-- Kafka client trong API/worker có thể kết nối advertised listener.
+- JMXFetch initializes the Kafka check properly.
+- Broker metrics show fresh data points.
+- The lab group actually exists and commits offsets.
+- Lag reports data for the right group.
+- Topics and partitions are observed as configured.
+- The Kafka client in the API/worker can connect to the advertised listener.
 
-Không dùng lag 0 làm bằng chứng mọi order đã xử lý đúng. Consumer có thể commit mà logic nghiệp vụ sai; cần đối chiếu trạng thái order và logs worker.
+Do not use lag 0 as proof that every order was processed correctly. A consumer can commit offsets while business logic fails; cross-check order statuses and worker logs.
 
-## 12. Chứng minh luồng bất đồng bộ bằng order ID và context
+## 12. Proving the asynchronous flow with order ID and context
 
-Sau baseline, thực hiện một order lab:
+After establishing a baseline, execute one lab order:
 
 ```text
 POST /orders
-  -> PostgreSQL ghi trạng thái
-  -> producer phát orders-created
-  -> worker nhận event
-  -> PostgreSQL cập nhật PROCESSED
+  -> PostgreSQL writes status
+  -> producer publishes orders-created
+  -> worker receives event
+  -> PostgreSQL updates PROCESSED
 ```
 
-Java tracer hỗ trợ Kafka clients và context propagation qua message headers trong các phiên bản phù hợp. Cần đối chiếu compatibility và đường client đang dùng; một wrapper hoặc cơ chế truyền khác cần được kiểm chứng riêng. [Tài liệu Java Compatibility Requirements](https://docs.datadoghq.com/tracing/trace_collection/compatibility/java/).
+The Java tracer supports Kafka clients and context propagation via message headers in supported versions. Check compatibility and the client path in use; wrappers or custom transport mechanisms must be verified separately. [Java Compatibility Requirements](https://docs.datadoghq.com/tracing/trace_collection/compatibility/java/).
 
-Phiếu bằng chứng theo một order:
+Evidence sheet for a single order:
 
-| Bước | Bằng chứng |
+| Step | Evidence |
 |---|---|
-| HTTP nhận | Status cùng thời điểm request |
-| Database ghi | Trạng thái đã định nghĩa trong ứng dụng |
-| Publish | Kết quả broker acknowledgment theo cách triển khai |
-| Consumer nhận | Log worker có order ID |
-| Consumer hoàn tất | Log hoặc trạng thái PROCESSED |
-| APM | Spans producer/consumer và quan hệ context được xác minh |
-| Lag | Hành vi group trong cùng cửa sổ |
+| HTTP received | Status and request timestamp |
+| Database write | Defined status in the application |
+| Publish | Broker acknowledgment outcome per implementation |
+| Consumer received | Worker log with order ID |
+| Consumer completed | Log or `PROCESSED` status |
+| APM | Producer/consumer spans and verified context relationship |
+| Lag | Group behavior during the same window |
 
-Không ép mọi phiên bản hiển thị một trace theo đúng một bố cục giống nhau. Hãy kiểm tra quan hệ context cùng thời gian, service và order ID. Liên kết nghiệp vụ qua logs vẫn có giá trị khi một phần traces không được giữ.
+Do not force every version to render a trace in the exact same visual layout. Verify context relationship along with timestamps, services, and order ID. Business correlation via logs remains valuable even if part of the traces is not retained.
 
-Một trace không thay phép kiểm chứng xử lý nghiệp vụ. Worker có span thành công nhưng trạng thái order không cập nhật là tình huống cần điều tra riêng.
+A trace does not replace business-processing verification. A worker showing a successful span without updating order status is a scenario that needs separate investigation.
 
-Với retry, sử dụng order ID hoặc event ID theo thiết kế idempotency. Ghi các lần thử vào logs có cấu trúc, nhưng không đưa từng lần thử thành một metric name mới.
+For retries, use order ID or event ID per the idempotency design. Record retry attempts in structured logs, but do not turn each retry attempt into a new metric name.
 
-Điểm hoàn thành bước này là người học giải thích được một order đã đi qua đâu và bằng chứng nào xác nhận từng chặng.
+This step is complete when the learner can explain where an order traveled and which evidence confirms each stage.
 
-## 13. Chạy workload nhỏ và ghi baseline trước lỗi
+## 13. Running a small workload and recording a pre-fault baseline
 
-Chỉ bắt đầu workload sau khi ứng dụng cùng các check sẵn sàng. Không dùng trạng thái container running thay mọi kiểm tra readiness.
+Start the workload only after the application and checks are ready. Do not treat container `running` status as a substitute for readiness checks.
 
-Ví dụ yêu cầu HTTP theo hợp đồng ứng dụng của lab:
+Example HTTP requests per the lab application contract:
 
 ```http
 GET /products/LAB-P001 HTTP/1.1
@@ -520,239 +520,239 @@ Content-Type: application/json
 {"product_id":"LAB-P001","quantity":1}
 ```
 
-API cần được triển khai để nhận đúng payload này hoặc người học phải ghi schema thay thế tương ứng. Đọc order ID trong phản hồi rồi dùng `GET /orders/{id}` theo hợp đồng đã định.
+The API must be implemented to accept this exact payload, or the learner must document the corresponding alternative schema. Read the order ID from the response and use `GET /orders/{id}` per the defined contract.
 
-Kế hoạch tải giả định:
+Illustrative load plan:
 
-| Giai đoạn | Hoạt động |
+| Phase | Activity |
 |---|---|
-| Kiểm tra đơn | Một product lookup và một order |
-| Baseline đọc | Một lượng nhỏ requests lặp trên ba products |
-| Baseline ghi | Một lượng nhỏ orders, đủ để consumer có công việc |
-| Nghỉ | Cho worker xử lý hết và kiểm tra dữ liệu đã đến |
-| Đối chiếu | Lưu mốc thời gian, tải và các kết quả |
+| Smoke check | One product lookup and one order |
+| Read baseline | A small number of repeated requests across three products |
+| Write baseline | A small number of orders, enough to give the consumer work |
+| Settle | Let the worker finish processing and verify data arrival |
+| Reconcile | Save timestamps, load volume, and results |
 
-Không cần đạt requests/second lớn. Mục tiêu là tạo đủ dữ liệu để phân biệt cache hit/miss cùng luồng bất đồng bộ.
+You do not need high requests/second. The goal is generating enough data to distinguish cache hit/miss and observe the asynchronous flow.
 
-Ghi baseline bằng đơn vị:
+Record the baseline with units:
 
 ```text
-Khoảng UTC:
-Requests và loại endpoint:
+UTC window:
+Requests and endpoint breakdown:
 HTTP errors:
-Latency API:
-Số orders được chấp nhận:
-Số orders PROCESSED theo thiết kế:
+API latency:
+Accepted orders count:
+PROCESSED orders count per design:
 Cache hit/miss/error:
-PostgreSQL và Redis metrics:
+PostgreSQL and Redis metrics:
 Kafka lag:
 Agent/integration status:
-Độ mới dữ liệu:
+Data freshness:
 ```
 
-Một tỷ lệ từ tập rất nhỏ cần được diễn giải đúng giới hạn. Một lỗi trong mười requests cho tỷ lệ 10%, nhưng không đại diện cho độ tin cậy dài hạn của một hệ thống thật.
+A rate calculated from a very small sample must be interpreted within its limits. One error in ten requests is 10%, which does not represent the long-term reliability of a real system.
 
-Giữ cùng kiểu tải khi thử lỗi nếu muốn so trước/sau. Nếu vừa tăng tải vừa thay dependency, cần ghi rõ để không quy mọi thay đổi cho một yếu tố.
+Keep the same load pattern during fault tests if you want before/after comparison. If you increase load and change a dependency at the same time, record that clearly so you do not attribute every change to one factor.
 
-## 14. Tạo dashboard theo câu hỏi điều tra
+## 14. Building a dashboard around investigation questions
 
-Đặt một dashboard lab có biến env và service phù hợp, nhưng cần kiểm tra giá trị query sau khi áp biến.
+Create a lab dashboard with `env` and `service` template variables as appropriate, and verify query values after applying variables.
 
-Bố cục gợi ý:
+Suggested layout:
 
-| Hàng | Nội dung | Câu hỏi |
+| Row | Content | Question |
 |---|---|---|
-| API | Lưu lượng, lỗi và latency theo endpoint | Triệu chứng ảnh hưởng người gọi là gì? |
-| Traces | Các resource và dependency chậm | Thời gian nằm ở bước nào? |
-| PostgreSQL | Kết nối, service check và tín hiệu được thu | Có bằng chứng trạng thái database liên quan không? |
-| Redis | Bộ nhớ cùng cache outcome ở ứng dụng | Cache đang giúp giảm đọc database không? |
-| Kafka | Broker hoạt động và lag theo group/topic/partition | Dữ liệu có tới và worker theo kịp không? |
-| Telemetry | Agent/check errors và độ mới | Có thể tin các số đang nhìn không? |
+| API | Traffic, errors, and latency by endpoint | What caller-facing symptom is occurring? |
+| Traces | Slow resources and dependencies | Where is time spent? |
+| PostgreSQL | Connections, service checks, and collected signals | Is there related database-state evidence? |
+| Redis | Memory and application cache outcomes | Is cache reducing database reads? |
+| Kafka | Broker health and lag by group/topic/partition | Is data arriving and is the worker keeping up? |
+| Telemetry | Agent/check errors and freshness | Can we trust the numbers we are seeing? |
 
-Không đặt một nhãn “orders latency” cho cả latency HTTP và thời gian từ nhận order tới PROCESSED. Hai chỉ tiêu có mốc kết thúc khác nhau.
+Do not put one label "orders latency" on both HTTP latency and end-to-end time from order receipt to `PROCESSED`. Those two indicators have different endpoints.
 
-Một custom metric nghiệp vụ tùy chọn có thể mô tả:
+An optional business custom metric can be specified as:
 
 ```text
-Tên do ứng dụng thiết kế:
+Application-designed name:
   orders.lab.processed
 
-Loại:
-  count của lần xử lý nghiệp vụ được định nghĩa rõ
+Type:
+  count of clearly defined business completions
 
-Chiều:
+Dimensions:
   env, service, outcome
 
-Không dùng làm tags:
-  order_id, payload, exception message nguyên văn
+Do not use as tags:
+  order_id, payload, verbatim exception message
 ```
 
-Đây không phải metric Datadog tự có. Chỉ dùng sau khi người học đã phát metric qua một đường được cấu hình và xác nhận được count cùng đơn vị.
+This is not a built-in Datadog metric. Use it only after the learner emits the metric through a configured path and verifies its count and unit.
 
-Khi số liệu lệch, tách tử số/mẫu số, cửa sổ thời gian và nguồn dữ liệu trước. Một dashboard từ logs indexed không tự đại diện toàn bộ requests nếu chính sách chọn dữ liệu đã khác.
+When numbers diverge, inspect numerator/denominator, time window, and data source first. A dashboard built from indexed logs does not automatically represent all requests if indexing policies differ.
 
-Bổ sung liên kết tới một truy vấn logs và vùng APM cùng khoảng thời gian. Mục tiêu là chuyển nhanh từ triệu chứng sang bằng chứng, không nhồi toàn bộ mọi metric của bốn thành phần lên một trang.
+Add links to a log query and APM view for the same time range. The goal is moving quickly from symptom to evidence, not cramming every metric from all four components onto one page.
 
-Nghiệm thu dashboard bằng một order đã biết và một lần product lookup. Người đọc phải chỉ ra được nơi xem API, phụ thuộc và worker.
+Verify the dashboard with a known order and a product lookup. The reader should be able to point out where to inspect the API, dependencies, and worker.
 
-## 15. Đặt monitor và một SLI có ý nghĩa
+## 15. Setting monitors and a meaningful SLI
 
-Chọn một tập nhỏ monitor có runbook:
+Choose a small set of monitors with runbooks:
 
-| Monitor đề xuất | Điều kiện cần định nghĩa | Hướng xử lý |
+| Proposed monitor | Condition to define | Remediation path |
 |---|---|---|
-| API error/latency | Nguồn, window, endpoint và ngưỡng lab | Mở trace mẫu và logs tương ứng |
-| PostgreSQL connectivity | Instance cùng no-data behavior | Kiểm tra user, quyền, mạng và server |
-| Redis connectivity hoặc lỗi cache | Phân biệt cache error với miss | Kiểm tra fallback và tải database |
-| Consumer lag | Group, topic, partition và độ kéo dài | Xem worker, commits và tốc độ xử lý |
-| Telemetry thiếu | Nguồn kỳ vọng cùng thời gian chờ | Xác minh Agent và đường dữ liệu |
+| API error/latency | Source, window, endpoint, and lab threshold | Open sample traces and matching logs |
+| PostgreSQL connectivity | Instance and no-data behavior | Check user, permissions, network, and server |
+| Redis connectivity or cache errors | Distinguish cache error from miss | Check fallback and database load |
+| Consumer lag | Group, topic, partition, and duration | Inspect worker, commits, and processing speed |
+| Missing telemetry | Expected sources and wait duration | Verify Agent and data path |
 
-Ngưỡng cần được chọn từ baseline và mục tiêu bài lab; không dùng một con số chung như khuyến nghị production.
+Thresholds should be chosen from the lab baseline and goals; do not treat an arbitrary number as a production recommendation.
 
-Một alert message hữu ích gồm env, service, thời gian, phạm vi, query điều tra và hành động đầu tiên. Nếu chỉ có “Kafka lag cao”, người trực chưa biết group nào và việc xử lý nghiệp vụ có đang bị ảnh hưởng không.
+A useful alert message includes `env`, `service`, time, scope, an investigation query, and the first action. Saying only "Kafka lag high" leaves the responder unaware of which group is affected or whether business processing is impacted.
 
-Có thể đề xuất hai SLI khác nhau:
-
-```text
-SLI API:
-  phần requests đủ điều kiện đáp ứng tiêu chí HTTP đã định
-
-SLI xử lý đơn:
-  phần orders đủ điều kiện hoàn tất trong hạn nghiệp vụ đã định
-```
-
-SLI thứ hai cần dữ liệu thực sự đo từ lúc nhận tới lúc hoàn tất. Không dùng HTTP 202 làm bằng chứng order đã được xử lý đúng hạn.
-
-Nếu triển khai Metric-based SLO, cần counts good/bad cùng tập sự kiện đủ điều kiện, không lấy trung bình các tỷ lệ theo bucket để thay mọi trường hợp. Định nghĩa phải phù hợp nguồn metric đã chuẩn bị. [Tài liệu Metric-based SLOs](https://docs.datadoghq.com/service_level_objectives/metric/).
-
-Khi mới có workload nhỏ, có thể nộp định nghĩa và phép tính kiểm chứng thay vì tạo một SLO dài hạn không đủ dữ liệu. Nếu môi trường cho phép tạo, xác nhận query có dữ liệu thật và thời gian đang chọn có ý nghĩa.
-
-Không tạo monitor hoặc SLO chỉ để hoàn thành số lượng tài sản. Mỗi tài sản cần một câu hỏi và người biết phản ứng.
-
-## 16. Thử ba tình huống lỗi có phạm vi
-
-Mỗi lần chỉ thay một yếu tố trong lab, ghi mốc UTC, giữ tải đã định rồi khôi phục trước khi chuyển tình huống tiếp theo.
-
-### PostgreSQL chậm trên luồng đọc
-
-Một phương án lab là thêm một bước query trì hoãn có kiểm soát qua JDBC trong một endpoint thử riêng. Nếu dùng SQL như `SELECT pg_sleep(...)`, phải giới hạn số request và giá trị trong lab được phép, rồi gỡ hoặc tắt sau thử.
-
-Cần phân biệt:
-
-- Sleep trong Java trước query là thời gian ứng dụng.
-- Một query trì hoãn thực sự qua JDBC là một lời gọi database của luồng thử.
-- Hai cách tạo độ trễ không phải cùng bằng chứng về PostgreSQL.
-
-Kỳ vọng điều tra:
-
-| Bằng chứng | Điều cần xem |
-|---|---|
-| API latency | Tăng ở đúng endpoint thử |
-| Trace | Bước JDBC hoặc vùng thời gian ứng dụng theo cách gây chậm |
-| Logs | Request/order cùng duration và outcome |
-| PostgreSQL integration | Tình trạng kết nối cùng các metrics có liên quan |
-
-Một query chờ có chủ đích không tự chứng minh CPU hoặc connections phải tăng mạnh. Người học cần mô tả điều quan sát được, không vẽ trước một nguyên nhân ngoài bằng chứng.
-
-Sau tắt lỗi, dùng request mới để xác nhận latency cùng trace trở lại baseline trong phạm vi đã đo.
-
-### Redis cache lạnh hoặc cache lỗi
-
-Bắt đầu bằng cache lạnh: đợi TTL hoặc xóa đúng key lab đã biết, sau đó gọi lại product.
-
-Kỳ vọng lần đầu miss có đường đọc PostgreSQL; lần sau hit phù hợp triển khai. Đối chiếu logs cache outcome và trace, không suy luận chỉ từ latency ngắn/dài.
-
-Tiếp theo, nếu được phép, mô phỏng lỗi truy cập Redis trong phạm vi lab. Cần ghi chính sách ứng dụng: fail request hay fallback database?
-
-Ứng dụng fallback có thể vẫn trả 2xx. Dấu hiệu có thể là cache error tăng, đường JDBC xuất hiện nhiều hơn và latency đổi. Không cần HTTP lỗi để kết luận cache gặp vấn đề.
-
-Khôi phục Redis và kiểm tra cả kết nối, hit/miss cùng tải database. Không dùng `FLUSHALL` trên Redis dùng chung.
-
-### Kafka worker xử lý chậm
-
-Giữ broker và producer hoạt động, tăng thời gian xử lý worker bằng cơ chế lab có giới hạn. Theo dõi để consumer vẫn vận hành phù hợp cấu hình poll, commit và retry; một worker rời group là tình huống khác với worker còn chạy nhưng chậm.
-
-Kỳ vọng:
-
-- API có thể vẫn chấp nhận orders nếu publish thành công.
-- Trạng thái hoàn tất nghiệp vụ đến muộn.
-- Lag có thể tăng khi tốc độ vào lớn hơn tốc độ xử lý.
-- Broker metrics không nhất thiết cho thấy lỗi broker.
-- Logs worker và traces giúp xác định phần xử lý bị chậm.
-
-Lag tính bằng messages không trực tiếp là số giây phải chờ. Không chuyển 100 messages thành 100 giây nếu chưa có dữ liệu tốc độ và phân phối xử lý.
-
-Khôi phục tốc độ worker, quan sát lag cùng số orders PROCESSED. Lag giảm không đủ chứng minh mọi order đúng; cần kiểm tra kết quả nghiệp vụ và xử lý retry.
-
-## 17. Viết báo cáo điều tra từ bằng chứng
-
-Với mỗi tình huống, dùng một cấu trúc:
+Two distinct SLIs can be proposed:
 
 ```text
-Mục tiêu:
-Biện pháp gây lỗi lab:
-Phạm vi và thời gian:
-Triệu chứng API hoặc nghiệp vụ:
-Bằng chứng metrics:
-Bằng chứng logs:
-Bằng chứng APM:
-Giả thuyết đã xác nhận hoặc loại trừ:
-Biện pháp khôi phục:
-Bằng chứng luồng mới sau khôi phục:
-Giới hạn và phần chưa xác minh:
+API SLI:
+  fraction of eligible requests meeting defined HTTP criteria
+
+Order-processing SLI:
+  fraction of eligible orders completing within the defined business deadline
 ```
 
-Ví dụ kết luận có căn cứ:
+The second SLI requires data actually measured from receipt to completion. Do not use HTTP 202 as proof that an order was processed on time.
 
-> Trong cửa sổ thử, worker bị làm chậm ở bước xử lý lab trong khi broker vẫn nhận dữ liệu. API publish thành công nhưng đơn hàng hoàn tất muộn; lag của group tăng. Sau khi tắt độ trễ, worker tiếp tục xử lý và trạng thái các order mẫu được xác minh. Chưa đánh giá tải lớn hoặc độ bền của hệ thống production.
+If implementing a Metric-based SLO, you need good/bad counts covering the eligible event set—do not average bucket ratios as a substitute across cases. The definition must match the prepared metric source. [Metric-based SLOs](https://docs.datadoghq.com/service_level_objectives/metric/).
 
-Không viết “Kafka chậm” chỉ vì có lag. Kafka broker, network, producer và consumer có các vai trò khác nhau; cần nêu bước nào được làm chậm và bằng chứng nào xác nhận.
+With a small workload, you can submit the definition and verification calculation instead of creating a long-term SLO without sufficient data. If the environment allows creating one, confirm the query has real data and the chosen timeframe is meaningful.
 
-Một bảng đối chiếu cuối:
+Do not create monitors or SLOs just to hit an asset count. Every asset needs a question and someone who knows how to respond.
 
-| Câu hỏi | Nơi lấy bằng chứng |
+## 16. Testing three scoped fault scenarios
+
+Change only one factor at a time in the lab, record UTC timestamps, keep the defined load steady, and restore before moving to the next scenario.
+
+### Slow PostgreSQL on the read path
+
+One lab option is adding a controlled query delay via JDBC in a dedicated test endpoint. If using SQL such as `SELECT pg_sleep(...)`, bound the request count and delay value within the authorized lab, then remove or disable it after testing.
+
+Distinguish carefully:
+
+- Sleeping in Java before the query is application time.
+- An actual delayed query over JDBC is a database call on the test path.
+- The two ways of injecting latency are not identical evidence about PostgreSQL.
+
+Investigation expectations:
+
+| Evidence | What to look for |
 |---|---|
-| Người dùng thấy gì? | HTTP cùng trạng thái order |
-| Thời gian ở đâu? | Trace và các mốc logs |
-| Dependency có trạng thái gì? | Integration metrics/service checks |
-| Dữ liệu có đầy đủ để kết luận không? | Agent/check status cùng retention/phạm vi query |
-| Khôi phục đã thành công chưa? | Mẫu mới và kết quả nghiệp vụ |
-| Có thể so trước/sau không? | Tải, window, version và cấu hình |
+| API latency | Increases on the specific test endpoint |
+| Trace | JDBC step or application segment depending on how delay was injected |
+| Logs | Request/order with duration and outcome |
+| PostgreSQL integration | Connection status and relevant metrics |
 
-Nếu một tín hiệu không có, ghi “chưa thu” hoặc “chưa xác minh” thay vì số 0. Một dashboard trống không chứng minh dependency không có lỗi.
+An intentional sleep query does not automatically make CPU or connection counts spike dramatically. Learners must describe what is actually observed rather than inventing an unsupported cause.
 
-Giữ order ID trong báo cáo lab đủ để người khác lần lại, nhưng không đưa các định danh đó thành chiều metric dài hạn.
+After disabling the fault, use new requests to verify latency and traces return to the measured baseline range.
 
-Sản phẩm nộp nên thể hiện cả một luồng khỏe và các luồng lỗi. Chỉ chụp màn hình khi lỗi mà không có baseline sẽ khó chứng minh mức thay đổi.
+### Cold or failing Redis cache
 
-## 18. Tiêu chí hoàn thành và kết thúc lab
+Start with a cold cache: wait for TTL expiration or delete the specific known lab key, then call the product again.
 
-Hoàn thành khi các hạng mục sau có bằng chứng trong phạm vi được giao:
+Expect the first request to miss with a PostgreSQL read path, and subsequent requests to hit per implementation. Cross-check cache outcome logs and traces rather than inferring solely from short/long latency.
 
-| Hạng mục | Kết quả yêu cầu |
+Next, if permitted, simulate a Redis access failure within lab scope. Document the application's policy: fail the request or fall back to the database?
+
+An application with fallback may still return 2xx. Signs may include rising cache errors, more frequent JDBC paths, and altered latency. You do not need HTTP errors to conclude the cache has an issue.
+
+Restore Redis and verify connectivity, hit/miss behavior, and database load. Do not run `FLUSHALL` on a shared Redis instance.
+
+### Slow Kafka worker processing
+
+Keep the broker and producer healthy, and increase worker processing time using a bounded lab mechanism. Monitor so the consumer continues operating appropriately within poll, commit, and retry settings; a worker leaving the group is a different scenario from a running but slow worker.
+
+Expectations:
+
+- The API may still accept orders if publishing succeeds.
+- Business completion status arrives late.
+- Lag may grow when ingress rate exceeds processing rate.
+- Broker metrics do not necessarily show broker errors.
+- Worker logs and traces help identify the slow processing step.
+
+Lag in messages does not directly translate to seconds of wait time. Do not convert 100 messages into 100 seconds without throughput and processing distribution data.
+
+Restore worker speed, and observe lag alongside `PROCESSED` order counts. Falling lag alone does not prove every order succeeded; verify business outcomes and retry handling.
+
+## 17. Writing an evidence-based investigation report
+
+For each scenario, use a consistent structure:
+
+```text
+Objective:
+Lab fault mechanism:
+Scope and time window:
+API or business symptom:
+Metrics evidence:
+Logs evidence:
+APM evidence:
+Hypotheses confirmed or ruled out:
+Recovery action:
+Post-recovery fresh flow evidence:
+Limits and unverified items:
+```
+
+Example of an evidence-backed conclusion:
+
+> During the test window, the worker was slowed in its lab processing step while the broker continued accepting messages. The API published successfully, but orders completed late and consumer group lag increased. After disabling the delay, the worker caught up and sample order statuses were verified. High load and production durability were not evaluated.
+
+Do not write "Kafka is slow" just because lag exists. Kafka broker, network, producer, and consumer have different roles; state which step was slowed and which evidence confirms it.
+
+A final reconciliation checklist:
+
+| Question | Where to get evidence |
 |---|---|
-| Inventory | Các phiên bản, topology và địa chỉ rõ ràng |
-| Agent | Đúng site, nhận APM và thu đúng nguồn logs |
-| PostgreSQL | Standard check cùng dữ liệu mới được xác nhận |
-| Redis | Check hoạt động và cache outcome được giải thích |
-| Kafka | Có phân biệt broker JMX với consumer lag |
-| Ứng dụng | API và worker có service/env/version phù hợp |
-| Correlation | Một order được lần qua logs và APM theo bằng chứng thực |
-| Dashboard | Trả lời được các câu hỏi API/phụ thuộc/worker |
-| Monitor/SLI | Có định nghĩa, nguồn và runbook phù hợp |
-| Tình huống lỗi | Có nguyên nhân, bằng chứng và xác nhận khôi phục |
-| Usage | Tải cùng phạm vi thu thập được ghi nhận |
-| Dọn lab | Các thay đổi tạm đã được kết thúc đúng phạm vi |
+| What did the user see? | HTTP responses and order status |
+| Where did the time go? | Traces and log timestamps |
+| What was the dependency state? | Integration metrics/service checks |
+| Is the data complete enough to conclude? | Agent/check status and retention/query scope |
+| Did recovery succeed? | Fresh samples and business outcomes |
+| Is before/after comparable? | Load, window, version, and configuration |
 
-Khi kết thúc:
+If a signal is missing, record "not collected" or "not verified" instead of `0`. A blank dashboard does not prove a dependency had no errors.
 
-- Tắt các cơ chế gây chậm hoặc lỗi của lab.
-- Trả worker và ứng dụng về cấu hình bình thường đã xác minh.
-- Kết thúc workload, debug hoặc sampling tạm theo kế hoạch.
-- Giữ lại bằng chứng cần nộp trong nơi được phép.
-- Dừng tài nguyên và tài sản lab không còn dùng theo đúng danh sách của bài.
-- Xác nhận không vô tình xóa dữ liệu hoặc monitor ngoài phạm vi.
+Keep order IDs in the lab report so others can trace them, but do not promote those identifiers into long-term metric dimensions.
 
-Không cần giữ một ứng dụng chạy liên tục chỉ để bảo toàn ảnh chụp. Báo cáo cần ghi kết quả đã quan sát và giới hạn của chúng.
+Submitted deliverables should show both a healthy flow and the fault flows. Screenshots taken only during a fault without a baseline make it hard to prove the magnitude of change.
 
-Bài thực hành đạt mục tiêu khi người học giải thích được một request và một order đi qua Spring Boot, PostgreSQL, Redis và Kafka như thế nào; biết dùng metrics để phát hiện, traces để khoanh vùng, logs để bổ sung ngữ cảnh và kiểm chứng kết quả nghiệp vụ sau khôi phục.
+## 18. Completion criteria and wrapping up the lab
+
+The lab is complete when the following items have evidence within the assigned scope:
+
+| Item | Required result |
+|---|---|
+| Inventory | Clear versions, topology, and addresses |
+| Agent | Correct site, receiving APM, and collecting targeted log sources |
+| PostgreSQL | Standard check and fresh data confirmed |
+| Redis | Working check and cache outcomes explained |
+| Kafka | Broker JMX distinguished from consumer lag |
+| Applications | API and worker have appropriate `service`/`env`/`version` |
+| Correlation | One order traced through logs and APM with real evidence |
+| Dashboard | Answers API/dependency/worker questions |
+| Monitor/SLI | Appropriate definitions, sources, and runbooks |
+| Fault scenarios | Root causes, evidence, and recovery verification |
+| Usage | Load and collection scope documented |
+| Lab cleanup | Temporary changes properly concluded within scope |
+
+When finishing up:
+
+- Disable all lab latency or fault mechanisms.
+- Return the worker and application to verified normal configurations.
+- Stop temporary workloads, debug settings, or sampling overrides per plan.
+- Save required submission evidence in an authorized location.
+- Stop unused lab resources and assets according to the lab checklist.
+- Confirm you did not accidentally delete out-of-scope data or monitors.
+
+You do not need to keep an application running continuously just to preserve screenshots. The report must document observed results and their limits.
+
+The hands-on lab achieves its goal when the learner can explain how a request and an order travel through Spring Boot, PostgreSQL, Redis, and Kafka; knows how to use metrics to detect, traces to localize, and logs to add context; and verifies business outcomes after recovery.

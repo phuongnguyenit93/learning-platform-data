@@ -1,17 +1,17 @@
-# Theo dấu một yêu cầu từ ghi thời gian đến số liệu được công bố
+# Tracing a Request from Timing Capture to Published Metrics
 
-Trong module `OBSERVABILITY_INSTRUMENTATION_MICROMETER`, Micrometer cung cấp một lớp API thống nhất để đo lường ứng dụng Java. Bài này theo dõi một yêu cầu tạo đơn hàng từ lúc bắt đầu xử lý, ghi nhận thời lượng, cập nhật `MeterRegistry`, cho đến khi hệ thống giám sát đọc được số liệu. Các ví dụ dùng Spring Boot 3.x, Spring MVC và Prometheus; tên metric hoặc tập tag mặc định có thể khác đôi chút giữa các phiên bản và framework.
+In the `OBSERVABILITY_INSTRUMENTATION_MICROMETER` module, Micrometer provides a unified API layer for instrumenting Java applications. This article traces an order-creation request from the moment processing starts, through timing capture and `MeterRegistry` updates, to when the monitoring system reads the metrics. Examples use Spring Boot 3.x, Spring MVC, and Prometheus; metric names or default tag sets may vary slightly across versions and frameworks.
 
-Ta sẽ phân biệt hai phép đo thường xuất hiện trong cùng một yêu cầu:
+We will distinguish two measurements that frequently appear for the same request:
 
-- `http.server.requests` do Spring Boot tự động ghi nhận thời gian xử lý HTTP ở tầng máy chủ.
-- `orders.create` do ứng dụng chủ động ghi nhận thời gian của nghiệp vụ tạo đơn hàng.
+- `http.server.requests`, automatically recorded by Spring Boot for HTTP server-layer processing duration.
+- `orders.create`, explicitly recorded by the application for the order-creation business operation's duration.
 
-Phép đo thứ nhất giúp quan sát toàn bộ endpoint. Phép đo thứ hai giúp xác định phần thời gian thuộc về nghiệp vụ. Khi đặt chúng cạnh nhau, ta có thể nhận ra độ trễ nằm ở tầng HTTP hay ở đoạn xử lý đơn hàng.
+The first measurement provides visibility across the entire endpoint. The second isolates the duration belonging to business logic. Placed side by side, they reveal whether latency lies at the HTTP layer or inside order processing.
 
-## 1. Luồng từ yêu cầu đến số liệu
+## 1. Flow from Request to Metrics
 
-Một metric không được gửi lên dashboard ngay tại thời điểm từng request kết thúc. Ứng dụng cập nhật các meter trong registry; exporter trình bày các số liệu đó; hệ thống giám sát đọc chúng theo chu kỳ hoặc nhận chúng theo cơ chế xuất của registry đang dùng.
+A metric is not pushed to a dashboard the instant each individual request finishes. The application updates meters inside the registry; an exporter exposes those statistics; and the monitoring system scrapes them periodically or receives them according to the active registry's export mechanism.
 
 ```mermaid
 sequenceDiagram
@@ -24,66 +24,66 @@ sequenceDiagram
     participant Prom as Prometheus
 
     Client->>MVC: POST /api/orders
-    MVC->>Registry: Bắt đầu đo http.server.requests
-    MVC->>Service: Tạo đơn hàng
+    MVC->>Registry: Start measuring http.server.requests
+    MVC->>Service: Create order
     Service->>Sample: Timer.start(registry)
-    Service->>Service: Thực hiện nghiệp vụ
-    Service->>Sample: stop(success hoặc failure Timer)
-    Sample->>Registry: Ghi count và thời lượng
-    MVC->>Registry: Kết thúc phép đo HTTP
+    Service->>Service: Execute business logic
+    Service->>Sample: stop(success or failure Timer)
+    Sample->>Registry: Record count and duration
+    MVC->>Registry: Finish HTTP measurement
     Prom->>Actuator: GET /actuator/prometheus
-    Actuator->>Registry: Đọc các meter đã đăng ký
-    Registry-->>Actuator: Số liệu đã tổng hợp
+    Actuator->>Registry: Read registered meters
+    Registry-->>Actuator: Aggregated statistics
     Actuator-->>Prom: Prometheus exposition
 ```
 
-Các bước chính là:
+The main steps are:
 
-1. Một phép đo bắt đầu bằng đồng hồ của Micrometer, thường thông qua `Timer.record(...)` hoặc `Timer.Sample`.
-2. Khi công việc kết thúc, thời lượng được ghi vào một `Timer` đã đăng ký trong `MeterRegistry`.
-3. `Timer` cập nhật các thống kê tổng hợp như số lần ghi nhận, tổng thời gian và các bucket histogram nếu được bật.
-4. Registry tương ứng với backend chuyển các thống kê sang định dạng mà backend hiểu được.
-5. Prometheus scrape endpoint của ứng dụng; dashboard và alert đọc time series đã được Prometheus lưu trữ.
+1. A measurement starts with a Micrometer clock, typically via `Timer.record(...)` or `Timer.Sample`.
+2. When the work finishes, the duration is recorded into a `Timer` registered in `MeterRegistry`.
+3. `Timer` updates aggregated statistics such as observation count, total time, and histogram buckets if enabled.
+4. The backend-specific registry converts those statistics into a format the backend understands.
+5. Prometheus scrapes the application's endpoint; dashboards and alerts read the time series stored by Prometheus.
 
-Metrics là số liệu tổng hợp theo tên meter và tag. Chúng cho biết một nhóm request hoạt động ra sao, nhưng không lưu lại đầy đủ diễn biến của từng request. Nếu cần lần theo một request cụ thể qua nhiều service, hãy kết hợp metrics với distributed tracing.
+Metrics are aggregated numbers grouped by meter name and tags. They show how a group of requests behaves, but they do not retain the full execution trace of each individual request. If you need to follow a specific request across multiple services, combine metrics with distributed tracing.
 
-## 2. Meter, registry và các loại số đo
+## 2. Meters, Registries, and Measurement Types
 
-Micrometer gọi một đơn vị đo là *meter*. Mỗi meter có tên, loại, đơn vị cơ sở và tập tag. Ví dụ, `orders.create` với tag `result=success` là một meter khác với `orders.create` có tag `result=failure`.
+Micrometer calls a unit of measurement a *meter*. Each meter has a name, type, base unit, and set of tags. For instance, `orders.create` with tag `result=success` is a different meter from `orders.create` with tag `result=failure`.
 
-`MeterRegistry` quản lý các meter và cung cấp cách ghi nhận thống nhất. Trong Spring Boot, registry thường được tự cấu hình từ dependency của backend. Ứng dụng nên nhận `MeterRegistry` qua dependency injection thay vì tự tạo một registry mới cho từng request.
+`MeterRegistry` manages meters and provides a consistent way to record measurements. In Spring Boot, the registry is usually auto-configured from the backend dependency. Applications should receive `MeterRegistry` via dependency injection rather than creating a new registry per request.
 
-| Loại meter | Dùng khi nào | Ví dụ |
+| Meter Type | When to Use | Example |
 | --- | --- | --- |
-| `Counter` | Đếm sự kiện chỉ tăng | Số đơn hàng được tiếp nhận |
-| `Gauge` | Đọc giá trị có thể tăng hoặc giảm tại thời điểm quan sát | Độ dài hàng đợi hiện tại |
-| `Timer` | Đo thời lượng và số lần một thao tác hoàn tất | Thời gian xử lý request hoặc tạo đơn |
-| `DistributionSummary` | Đo phân phối của một đại lượng không phải thời gian | Kích thước payload theo byte |
+| `Counter` | Counting monotonically increasing events | Accepted orders count |
+| `Gauge` | Reading a value that can rise or fall at observation time | Current queue depth |
+| `Timer` | Measuring duration and completion count of an operation | Request handling or order creation duration |
+| `DistributionSummary` | Measuring the distribution of a non-time quantity | Payload size in bytes |
 
-`Timer` thường đã cung cấp cả `count` và `totalTime`. Vì vậy, nếu mục đích chỉ là đếm số lần thao tác được đo thời gian, không cần tạo thêm một `Counter` trùng nghĩa. Hãy tạo counter riêng khi nó biểu diễn một sự kiện khác, chẳng hạn số đơn hàng được chấp nhận kể cả khi không đo thời lượng của toàn bộ nghiệp vụ.
+`Timer` already provides both `count` and `totalTime`. Therefore, if the goal is solely to count executions of a timed operation, there is no need to create a duplicate `Counter`. Create a separate counter when it represents a distinct event, such as accepted orders even when not timing the entire business flow.
 
-Ví dụ ngắn cho các loại meter khác:
+Short examples for the other meter types:
 
 ```java
-// Counter: channel phải đến từ một tập giá trị hữu hạn, chẳng hạn web hoặc mobile.
+// Counter: channel must come from a finite value set, such as web or mobile.
 registry.counter("orders.accepted", "channel", channel).increment();
 
-// Gauge: queue là đối tượng sống lâu do một bean quản lý.
+// Gauge: queue is a long-lived object managed by a bean.
 Gauge.builder("orders.queue.depth", queue, Queue::size)
     .register(registry);
 
-// DistributionSummary: đo kích thước payload, không phải thời gian.
+// DistributionSummary: measures payload size, not duration.
 DistributionSummary.builder("orders.payload.size")
     .baseUnit("bytes")
     .register(registry)
     .record(payload.length);
 ```
 
-Gauge được đọc khi registry lấy số liệu. Đối tượng mà gauge tham chiếu phải tiếp tục tồn tại và được cập nhật đúng cách; không tạo một đối tượng tạm thời chỉ để đăng ký gauge. Với `Counter`, `Timer` và `DistributionSummary`, hãy ghi nhận sự kiện tại đúng ranh giới nghiệp vụ để số liệu phản ánh cùng một ý nghĩa ở mọi instance.
+A gauge is read when the registry collects measurements. The object referenced by the gauge must remain alive and updated properly; do not create a temporary object just to register a gauge. For `Counter`, `Timer`, and `DistributionSummary`, record events at the right business boundary so statistics reflect the same meaning across every instance.
 
-## 3. Bật Micrometer và endpoint trong Spring Boot
+## 3. Enabling Micrometer and Endpoints in Spring Boot
 
-Với Gradle và dependency management của Spring Boot, có thể thêm Actuator cùng registry Prometheus như sau:
+With Gradle and Spring Boot dependency management, you can add Actuator and the Prometheus registry as follows:
 
 ```groovy
 dependencies {
@@ -92,9 +92,9 @@ dependencies {
 }
 ```
 
-Actuator cung cấp endpoint quản trị và tích hợp metrics. Dependency `micrometer-registry-prometheus` bổ sung registry và định dạng exposition cho Prometheus. Phiên bản Micrometer nên được quản lý bởi Spring Boot dependency management để tránh ghép các phiên bản không tương thích.
+Actuator provides management endpoints and metrics integration. The `micrometer-registry-prometheus` dependency adds the registry and Prometheus exposition format. Micrometer versions should be managed by Spring Boot dependency management to avoid mixing incompatible versions.
 
-Cấu hình minh họa trong `application.yml`:
+Illustrative configuration in `application.yml`:
 
 ```yaml
 management:
@@ -112,20 +112,20 @@ management:
         http.server.requests: 100ms, 300ms, 1s
 ```
 
-`orders-api` chỉ là tên minh họa cho tag nhận diện ứng dụng. Trong môi trường thật, giá trị này nên lấy từ cấu hình triển khai thống nhất giữa các instance. Chỉ expose các endpoint cần thiết và đặt cơ chế bảo vệ phù hợp cho endpoint quản trị.
+`orders-api` is merely an illustrative value for the application-identifying tag. In production environments, this value should come from deployment configuration consistent across instances. Expose only necessary endpoints and place management endpoints behind appropriate access protections.
 
-Khi có Actuator và instrumentation tương ứng, Spring Boot tự ghi nhận request HTTP của Spring MVC bằng meter thường có tên `http.server.requests`. Tập tag thường gồm method, URI theo route pattern, status, outcome và exception; chi tiết phụ thuộc phiên bản và framework. Tag `uri` nên là route template như `/api/orders/{id}`, không phải đường dẫn thực tế chứa ID của từng đơn hàng.
+When Actuator and corresponding instrumentation are present, Spring Boot automatically records Spring MVC HTTP requests using a meter typically named `http.server.requests`. The tag set usually includes method, URI as a route pattern, status, outcome, and exception; details depend on version and framework. The `uri` tag should be a route template such as `/api/orders/{id}`, not the actual path containing each order's ID.
 
-Có thể kiểm tra registry qua hai endpoint:
+You can inspect the registry through two endpoints:
 
-- `/actuator/metrics/http.server.requests` hiển thị thông tin meter trong ứng dụng. Có thể lọc theo tag bằng query parameter `tag`.
-- `/actuator/prometheus` trả về dữ liệu dạng Prometheus để Prometheus scrape.
+- `/actuator/metrics/http.server.requests` displays meter details inside the application. You can filter by tag using the `tag` query parameter.
+- `/actuator/prometheus` returns Prometheus-formatted data for Prometheus to scrape.
 
-Nếu endpoint không xuất hiện, hãy kiểm tra dependency registry, cấu hình exposure và quyền truy cập Actuator. Endpoint `metrics` và endpoint `prometheus` phục vụ mục đích kiểm tra hoặc xuất số liệu; chúng không thay thế hệ thống lưu trữ time series.
+If an endpoint does not appear, check the registry dependency, exposure configuration, and Actuator access permissions. The `metrics` and `prometheus` endpoints are intended for inspecting or exporting statistics; they do not replace a time-series storage system.
 
-## 4. Ghi thời gian cho nghiệp vụ tạo đơn hàng
+## 4. Timing the Order-Creation Business Operation
 
-Spring Boot đã đo request HTTP ở tầng máy chủ. Ta bổ sung một `Timer` cho phần nghiệp vụ để có thể phân tích riêng thời gian tạo đơn. `Timer.Sample` hữu ích khi tag kết quả chỉ được biết sau khi thao tác hoàn tất.
+Spring Boot already measures HTTP requests at the server layer. We add a `Timer` for the business portion so order-creation duration can be analyzed separately. `Timer.Sample` is useful when the outcome tag is only known after the operation completes.
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -179,9 +179,9 @@ public class OrderMetrics {
 }
 ```
 
-Timer được đăng ký một lần trong constructor. Mỗi lần gọi `recordCreate`, `Timer.Sample` chỉ giữ mốc bắt đầu; khi thao tác hoàn tất, `sample.stop(...)` tính thời lượng và ghi vào timer tương ứng. Ngoại lệ vẫn được ném tiếp cho luồng xử lý của ứng dụng, đồng thời thời lượng được ghi vào meter `result=failure`.
+Timers are registered once in the constructor. Each time `recordCreate` is called, `Timer.Sample` holds only the start timestamp; when the operation finishes, `sample.stop(...)` calculates elapsed duration and records it into the corresponding timer. Exceptions are still propagated to the application flow, while the duration is recorded into the `result=failure` meter.
 
-Một controller có thể dùng recorder như sau:
+A controller can use the recorder as follows:
 
 ```java
 @PostMapping("/api/orders")
@@ -195,9 +195,9 @@ public ResponseEntity<OrderResponse> create(
 }
 ```
 
-Trong ví dụ này, `orders.create` đo lời gọi `orderService.create`. Nó không bao gồm toàn bộ thời gian parse request, chạy filter, serialize response hoặc gửi dữ liệu qua mạng. `http.server.requests` đo phạm vi HTTP rộng hơn. Khi so sánh hai meter, cần nhớ chúng có ranh giới đo khác nhau.
+In this example, `orders.create` measures the `orderService.create` invocation. It does not include all request parsing, filter execution, response serialization, or network transmission time. `http.server.requests` measures the broader HTTP scope. When comparing the two meters, remember that they measure different boundaries.
 
-Nếu muốn đo một đoạn mã đồng bộ đơn giản và không cần tag kết quả tùy biến, có thể dùng trực tiếp `Timer.record(...)`:
+If you want to time a simple synchronous block without needing custom outcome tags, you can use `Timer.record(...)` directly:
 
 ```java
 Timer timer = Timer.builder("inventory.lookup")
@@ -207,11 +207,11 @@ Timer timer = Timer.builder("inventory.lookup")
 Inventory inventory = timer.record(() -> inventoryService.find(sku));
 ```
 
-Không tạo timer hoặc registry mới cho mỗi request. Tên meter và tập tag ổn định giúp Micrometer tái sử dụng meter đã đăng ký và giúp backend gom dữ liệu đúng cách.
+Do not create a new timer or registry per request. Stable meter names and tag sets allow Micrometer to reuse registered meters and allow the backend to aggregate data properly.
 
-## 5. Từ Timer đến dữ liệu Prometheus
+## 5. From Timer to Prometheus Data
 
-`Timer` lưu các thống kê tổng hợp. Với Prometheus registry, một timer tên `orders.create` thường được xuất thành các metric có đơn vị giây, ví dụ:
+`Timer` stores aggregated statistics. With the Prometheus registry, a timer named `orders.create` is typically exported as metrics with seconds as the unit, for example:
 
 ```text
 orders_create_seconds_count{application="orders-api",result="success"} 120
@@ -221,39 +221,39 @@ orders_create_seconds_bucket{application="orders-api",result="success",le="0.3"}
 orders_create_seconds_bucket{application="orders-api",result="success",le="1.0"} 119
 ```
 
-Đây là ví dụ minh họa hình dạng dữ liệu; giá trị và số bucket thực tế phụ thuộc các request đã xử lý cùng cấu hình histogram. `_count` là số lần ghi nhận, `_sum` là tổng thời lượng tính bằng giây, còn `_bucket` cho biết số quan sát nằm trong ngưỡng thời gian tương ứng. Các bucket Prometheus là bucket tích lũy: bucket có `le="0.3"` cũng bao gồm các quan sát đã nằm trong bucket `le="0.1"`.
+This is an illustrative example of data shape; actual values and bucket counts depend on processed requests and histogram configuration. `_count` is the observation count, `_sum` is total duration in seconds, and `_bucket` indicates how many observations fell within the corresponding duration threshold. Prometheus buckets are cumulative: the `le="0.3"` bucket also includes observations already counted in the `le="0.1"` bucket.
 
-Prometheus thường scrape endpoint theo chu kỳ. Ví dụ, cấu hình target trỏ tới `http://orders-api:8080/actuator/prometheus`; tại mỗi lần scrape, Prometheus đọc snapshot số liệu hiện có và lưu các time series theo nhãn. Nếu dùng backend push thay vì Prometheus, cách vận chuyển và chu kỳ xuất dữ liệu sẽ phụ thuộc registry tương ứng.
+Prometheus typically scrapes the endpoint periodically. For example, a target configured to `http://orders-api:8080/actuator/prometheus`: on each scrape, Prometheus reads the current snapshot of metrics and stores the time series by labels. If you use a push backend instead of Prometheus, transport mechanics and export intervals depend on that registry.
 
-`publishPercentileHistogram()` yêu cầu Micrometer xuất histogram phù hợp với registry. `serviceLevelObjectives(...)` bổ sung các ngưỡng có ý nghĩa vận hành, chẳng hạn 100 ms, 300 ms và 1 giây. Chỉ bật histogram khi có câu hỏi cần trả lời, vì mỗi bucket và mỗi tổ hợp tag làm tăng số time series.
+`publishPercentileHistogram()` instructs Micrometer to export histograms compatible with the registry. `serviceLevelObjectives(...)` adds operationally meaningful thresholds, such as 100 ms, 300 ms, and 1 second. Enable histograms only when there is a specific question to answer, because every bucket and every tag combination increases the number of time series.
 
-Có hai cách thường gặp để xem percentile:
+There are two common approaches to viewing percentiles:
 
-- Percentile tính tại client, ví dụ `publishPercentiles(0.95)`, được tính riêng trên từng meter/instance và không thể cộng gộp chính xác giữa nhiều instance.
-- Histogram xuất bucket để backend tổng hợp dữ liệu của nhiều instance rồi ước lượng percentile. Đây là lựa chọn phù hợp khi cần percentile ở cấp toàn service trên Prometheus.
+- Client-side percentiles, such as `publishPercentiles(0.95)`, are calculated separately per meter/instance and cannot be summed accurately across multiple instances.
+- Histograms export buckets so the backend can aggregate data from multiple instances and then estimate percentiles. This is the right option when service-wide percentiles are needed in Prometheus.
 
-## 6. Kiểm soát cardinality của tag
+## 6. Controlling Tag Cardinality
 
-Tag giúp phân tích metric theo chiều như method, route, status hoặc kết quả nghiệp vụ. Tuy nhiên, mỗi tổ hợp tag khác nhau có thể tạo một time series riêng. Nếu đưa dữ liệu có vô số giá trị vào tag, số series tăng nhanh, làm tăng bộ nhớ, dung lượng lưu trữ và chi phí truy vấn.
+Tags allow slicing metrics along dimensions such as method, route, status, or business outcome. However, each distinct tag combination can create a separate time series. Putting data with unbounded values into tags causes series counts to grow rapidly, increasing memory, storage space, and query cost.
 
-Các tag thường phù hợp gồm:
+Generally appropriate tags include:
 
 - `method`: `GET`, `POST`, `PUT`, `DELETE`.
-- `uri`: route pattern đã chuẩn hóa như `/api/orders/{id}`.
-- `status` hoặc `outcome`: mã HTTP hoặc nhóm kết quả có giới hạn.
-- `result`: một tập nhỏ như `success` và `failure`.
-- `channel`: tập kênh được định nghĩa trước như `web`, `mobile`.
+- `uri`: normalized route pattern such as `/api/orders/{id}`.
+- `status` or `outcome`: HTTP code or bounded outcome group.
+- `result`: a small set such as `success` and `failure`.
+- `channel`: predefined channel set such as `web`, `mobile`.
 
-Không dùng các giá trị sau làm tag:
+Do not use the following values as tags:
 
-- `userId`, `orderId`, email hoặc số điện thoại.
-- URL thô có query string hoặc path chứa ID thực tế.
-- Nội dung exception, câu SQL, tên file hoặc giá trị do người dùng nhập.
-- Timestamp, request ID hoặc trace ID.
+- `userId`, `orderId`, email, or phone number.
+- Raw URLs with query strings or paths containing actual IDs.
+- Exception text, SQL queries, filenames, or user-supplied values.
+- Timestamps, request IDs, or trace IDs.
 
-Ví dụ, `GET /api/orders/1001` và `GET /api/orders/1002` phải được gom vào cùng route pattern `/api/orders/{id}`. Nếu mỗi ID trở thành một tag value, một endpoint có lưu lượng lớn có thể tạo hàng triệu series mà không giúp dashboard trả lời câu hỏi tổng hợp nào tốt hơn.
+For example, `GET /api/orders/1001` and `GET /api/orders/1002` must be grouped under the same route pattern `/api/orders/{id}`. If every ID became a tag value, a high-traffic endpoint could generate millions of series without helping dashboards answer any aggregated question better.
 
-Có thể đặt thêm giới hạn phòng vệ bằng `MeterFilter`:
+You can add a defensive limit using `MeterFilter`:
 
 ```java
 @Bean
@@ -266,11 +266,11 @@ MeterFilter limitOrderChannels() {
 }
 ```
 
-Ví dụ này giới hạn số giá trị khác nhau của tag `channel` cho meter có tên bắt đầu bằng `orders.accepted`. Khi vượt ngưỡng, meter mới bị từ chối. Đây là hàng rào bổ sung; thiết kế tag với tập giá trị hữu hạn ngay từ đầu vẫn là biện pháp chính.
+This example caps the number of distinct values for the `channel` tag on meters whose names start with `orders.accepted`. Once the threshold is exceeded, new meters are rejected. This is an extra guardrail; designing tags with finite value sets from the beginning remains the primary defense.
 
-## 7. Kiểm thử instrumentation
+## 7. Testing Instrumentation
 
-Không cần khởi động Prometheus để kiểm tra logic ghi nhận. `SimpleMeterRegistry` cung cấp registry trong bộ nhớ, phù hợp cho unit test. Kiểm thử nên xác minh cả đường thành công lẫn thất bại, bởi hai đường này phải ghi vào đúng tag và vẫn bảo toàn hành vi ném exception.
+You do not need to start Prometheus to test recording logic. `SimpleMeterRegistry` provides an in-memory registry suitable for unit tests. Tests should verify both success and failure paths, as both must record under the right tags while preserving exception-throwing behavior.
 
 ```java
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -312,13 +312,13 @@ class OrderMetricsTest {
 }
 ```
 
-Các test này xác nhận timer được cập nhật và exception được truyền ra ngoài. Chúng không kiểm tra HTTP endpoint hay định dạng Prometheus. Ở mức tích hợp, có thể chạy ứng dụng với Prometheus registry rồi gọi `/actuator/prometheus` để xác minh tên metric, nhãn và bucket đã được xuất như cấu hình.
+These tests verify that timers are updated and exceptions propagate outward. They do not test HTTP endpoints or Prometheus formatting. At the integration level, you can run the application with the Prometheus registry and call `/actuator/prometheus` to verify that metric names, labels, and buckets are exported as configured.
 
-## 8. Đọc số liệu để hiểu tình trạng vận hành
+## 8. Reading Metrics to Understand Operational Health
 
-Với `http.server.requests`, một số truy vấn PromQL cơ bản có thể trả lời các câu hỏi thường gặp. Tên metric dưới đây là tên Prometheus thường sinh ra từ timer `http.server.requests`; nhãn khả dụng phụ thuộc phiên bản Spring Boot và cấu hình.
+For `http.server.requests`, a few basic PromQL queries can answer common questions. The metric names below are the Prometheus names typically generated from the `http.server.requests` timer; available labels depend on Spring Boot version and configuration.
 
-**Thông lượng request theo route và method:**
+**Request throughput by route and method:**
 
 ```promql
 sum by (method, uri) (
@@ -326,9 +326,9 @@ sum by (method, uri) (
 )
 ```
 
-`rate` tính tốc độ tăng của counter trong cửa sổ 5 phút, nên kết quả gần với số request mỗi giây. Nếu lưu lượng tăng đột ngột, cần xem đồng thời độ trễ và tỷ lệ lỗi để biết service có đang chịu tải vượt khả năng hay không.
+`rate` computes the counter's rate of increase over a 5-minute window, yielding roughly requests per second. If traffic spikes suddenly, inspect latency and error rate concurrently to see whether the service is overloaded.
 
-**Độ trễ trung bình:**
+**Average latency:**
 
 ```promql
 sum by (uri) (rate(http_server_requests_seconds_sum[5m]))
@@ -336,9 +336,9 @@ sum by (uri) (rate(http_server_requests_seconds_sum[5m]))
 sum by (uri) (rate(http_server_requests_seconds_count[5m]))
 ```
 
-Đây là tổng thời gian chia cho số request trong cùng cửa sổ, đơn vị là giây/request. Trung bình hữu ích để quan sát xu hướng chung nhưng có thể che khuất một nhóm nhỏ request rất chậm.
+This is total duration divided by request count in the same window, measured in seconds per request. Averages are useful for observing general trends, though they can mask a small subset of very slow requests.
 
-**Độ trễ p95 từ histogram:**
+**p95 latency from histogram:**
 
 ```promql
 histogram_quantile(
@@ -349,9 +349,9 @@ histogram_quantile(
 )
 ```
 
-P95 là ngưỡng mà khoảng 95% quan sát nằm bằng hoặc thấp hơn trong cửa sổ đo. Nếu p95 tăng trong khi trung bình gần như ổn định, một nhóm request ở đuôi phân phối có thể đang chậm. Truy vấn này cần histogram được bật cho meter tương ứng.
+P95 is the threshold at or below which roughly 95% of observations fall during the measurement window. If p95 climbs while the average stays nearly flat, a subset of requests in the tail of the distribution may be slowing down. This query requires histograms to be enabled for the corresponding meter.
 
-**Tỷ lệ response 5xx:**
+**5xx response ratio:**
 
 ```promql
 sum(rate(http_server_requests_seconds_count{status=~"5.."}[5m]))
@@ -359,33 +359,33 @@ sum(rate(http_server_requests_seconds_count{status=~"5.."}[5m]))
 sum(rate(http_server_requests_seconds_count[5m]))
 ```
 
-Truy vấn này giả định metric có tag `status`. Nếu phiên bản hoặc instrumentation đang dùng tên tag khác, hãy điều chỉnh selector theo dữ liệu thực tế tại `/actuator/prometheus`.
+This query assumes the metric carries a `status` tag. If your version or instrumentation uses a different tag name, adjust the selector based on actual data at `/actuator/prometheus`.
 
-Khi đọc dashboard, hãy đặt các tín hiệu cạnh nhau:
+When reading dashboards, place signals side by side:
 
-- Request rate cho biết tải đang tăng hay giảm.
-- P95 hoặc p99 cho biết trải nghiệm ở nhóm request chậm.
-- Error ratio cho biết có bao nhiêu request thất bại.
-- `orders.create` cho biết phần nghiệp vụ tạo đơn mất bao lâu, tách khỏi overhead HTTP.
-- Queue depth hoặc số kết nối đang dùng giúp tìm dấu hiệu nghẽn tài nguyên.
+- Request rate indicates whether load is rising or falling.
+- P95 or p99 indicates the experience for the slow subset of requests.
+- Error ratio shows how many requests are failing.
+- `orders.create` shows how long the order-creation business logic takes, separated from HTTP overhead.
+- Queue depth or active connections helps uncover signs of resource bottlenecks.
 
-Không nên kết luận service khỏe chỉ vì độ trễ trung bình thấp. Hãy kiểm tra percentile, lỗi và lưu lượng trong cùng khoảng thời gian. Với timer có tag `result`, so sánh riêng thành công và thất bại có thể giúp phát hiện lỗi xảy ra sau một khoảng chờ dài.
+Do not conclude a service is healthy solely because average latency is low. Check percentiles, errors, and traffic over the same time window. For timers with a `result` tag, comparing successes and failures separately helps spot failures occurring after long waits.
 
-## 9. Các lỗi thường gặp khi triển khai
+## 9. Common Deployment Pitfalls
 
-| Hiện tượng | Nguyên nhân nên kiểm tra |
+| Symptom | Causes to Check |
 | --- | --- |
-| Không thấy `http.server.requests` | Thiếu Actuator hoặc instrumentation cho web stack; request chưa đi qua stack được đo; đang xem sai registry hoặc sai tên meter |
-| Có meter trong `/actuator/metrics` nhưng không thấy ở Prometheus | Thiếu Prometheus registry, endpoint chưa được expose, scrape target sai hoặc bị chặn bởi bảo mật/network |
-| Không có p95 | Histogram chưa được bật, backend không nhận bucket hoặc truy vấn đang dùng sai tên metric/nhãn |
-| Số time series tăng nhanh | Có tag chứa ID, URL thô, query string hoặc dữ liệu không giới hạn |
-| Thời lượng nghiệp vụ thấp hơn thời lượng HTTP | Hai meter đo hai ranh giới khác nhau; phần chênh lệch có thể gồm filter, routing, serialize response và các bước HTTP khác |
-| Số liệu khác nhau giữa các instance | Cấu hình tag, phiên bản, registry hoặc sampling/export có thể không đồng nhất; cần so sánh theo instance trước khi gộp |
+| `http.server.requests` not visible | Missing Actuator or web stack instrumentation; requests not hitting the instrumented stack; inspecting wrong registry or meter name |
+| Meter appears in `/actuator/metrics` but missing in Prometheus | Missing Prometheus registry, endpoint not exposed, wrong scrape target, or blocked by security/network |
+| No p95 available | Histogram not enabled, backend not receiving buckets, or query using wrong metric/label name |
+| Rapidly growing time series count | Tag contains IDs, raw URLs, query strings, or unbounded data |
+| Business duration lower than HTTP duration | The two meters measure different boundaries; the difference can include filters, routing, response serialization, and other HTTP steps |
+| Numbers differ across instances | Tag configuration, version, registry, or sampling/export may be inconsistent; compare per instance before aggregating |
 
-Khi một meter không xuất hiện, kiểm tra lần lượt việc code có chạy đến điểm ghi nhận hay không, meter có được đăng ký trong registry đang dùng không, filter có từ chối meter không, rồi mới kiểm tra exporter và scrape. Trình tự này giúp khoanh vùng lỗi ở đúng lớp.
+When a meter does not show up, check sequentially whether execution reaches the recording point, whether the meter is registered in the active registry, whether a filter rejects the meter, and only then inspect the exporter and scrape setup. This sequence isolates the fault at the right layer.
 
-## 10. Nguyên tắc áp dụng
+## 10. Adoption Principles
 
-Một instrumentation hữu ích cần có ý nghĩa đo rõ ràng, tag có tập giá trị hữu hạn và được kiểm thử ở cả đường thành công lẫn thất bại. Với Spring Boot, hãy tận dụng metric HTTP tự động cho bức tranh toàn request, sau đó bổ sung timer nghiệp vụ ở các ranh giới cần phân tích. Chọn histogram và SLO theo câu hỏi vận hành thực tế, vì mỗi chiều phân tích và mỗi bucket đều làm tăng lượng dữ liệu phải lưu trữ.
+Useful instrumentation needs clear measurement meaning, tags with finite value sets, and tests covering both success and failure paths. With Spring Boot, leverage automatic HTTP metrics for the overall request picture, then add business timers at boundaries needing breakdown. Choose histograms and SLOs based on real operational questions, because every dimension and every bucket increases stored data volume.
 
-Khi đi từ `Timer.Sample` đến `MeterRegistry`, rồi từ registry qua endpoint Prometheus đến dashboard, điều quan trọng là giữ nhất quán ý nghĩa của phép đo. Khi đó, số liệu mới giúp trả lời được request nào chậm, phần nghiệp vụ nào đang chiếm thời gian và service có đang đáp ứng mục tiêu vận hành hay không.
+Moving from `Timer.Sample` to `MeterRegistry`, and from the registry through the Prometheus endpoint to dashboards, the key is preserving consistent measurement semantics. Only then can metrics answer which requests are slow, which business logic consumes time, and whether the service meets operational targets.

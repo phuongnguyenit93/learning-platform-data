@@ -1,77 +1,77 @@
-# Kiểm tra cấu hình bằng status, configcheck và check
+# Verifying Configuration with status, configcheck, and check
 
-Khi một integration không tạo ra dữ liệu như mong đợi, việc mở tệp YAML và thấy nội dung đúng chưa đủ để kết luận Agent đang dùng cấu hình đó. Bạn cần biết Agent thực sự đang chạy gì, cấu hình nào đã được nạp và một lần thực thi check có tạo được kết quả hay không.
+When an integration fails to produce expected data, opening a YAML file and seeing valid content is not enough to conclude the Agent is using that configuration. You need to know what the Agent is actually running, which configurations were loaded, and whether executing a check produces results.
 
-Ba lệnh phục vụ ba câu hỏi:
+Three commands serve three questions:
 
-- **status:** Agent đang báo trạng thái gì?
-- **configcheck:** cấu hình nào đã được nạp và phân giải?
-- **check:** check được chỉ định có thực thi được trong ngữ cảnh thử không?
+- **status:** what state is the Agent reporting?
+- **configcheck:** which configurations were loaded and resolved?
+- **check:** does the specified check execute in a test context?
 
-Kết hợp chúng theo đúng thứ tự giúp phân biệt lỗi nạp cấu hình, lỗi thực thi và lỗi gửi dữ liệu, thay vì sửa ngẫu nhiên nhiều thành phần.
+Combining them in the right order distinguishes configuration-loading errors, execution errors, and data-sending errors instead of randomly modifying multiple components.
 
-## 1. Ba lệnh không thay thế nhau
+## 1. Three Commands Do Not Substitute for One Another
 
-Theo tài liệu CLI, `status` hiển thị thông tin Agent và integrations; `configcheck` in các cấu hình đã nạp và phân giải của Agent đang chạy; `check` thực thi check được chỉ định. Có thể xem lựa chọn của bản cài bằng `--help`. [Agent Commands](https://docs.datadoghq.com/agent/configuration/agent-commands/)
+Per CLI documentation, `status` displays Agent and integration information; `configcheck` prints loaded and resolved configurations of the running Agent; `check` executes the specified check. Installation options can be inspected via `--help`. [Agent Commands](https://docs.datadoghq.com/agent/configuration/agent-commands/)
 
-| Lệnh | Câu hỏi chính | Bằng chứng cần lấy |
+| Command | Primary Question | Evidence to Gather |
 |---|---|---|
-| status | Tiến trình thu thập đang hoạt động thế nào? | Check mong đợi có xuất hiện không, trạng thái và lỗi gì? |
-| configcheck | Agent nhận diện cấu hình nào? | Nguồn cấu hình, instance, đích và ngữ cảnh có đúng không? |
-| check | Một lần chạy check cho kết quả gì? | Lỗi thực thi hoặc dữ liệu được tạo trong lần thử |
-| Truy vấn ở Datadog | Dữ liệu đã đến nơi cần xem chưa? | Điểm dữ liệu mới trong đúng phạm vi |
+| status | How is the collection process behaving? | Does the expected check appear, what is its state, and are there errors? |
+| configcheck | Which configuration does the Agent recognize? | Are config source, instance, target, and context right? |
+| check | What does a single check run produce? | Execution errors or data generated during the test |
+| Query in Datadog | Did data reach where it should be viewed? | Fresh data points in the right scope |
 
-Hàng cuối là bước kiểm chứng bổ sung. Ba lệnh cục bộ không tự thay thế việc xác nhận ở Datadog.
+The last row is an additional verification step. Three local commands do not replace confirming in Datadog.
 
-### Ví dụ
+### Example
 
-Bạn muốn thu metrics từ một cơ sở dữ liệu:
+You want to collect metrics from a database:
 
-1. Tệp cấu hình tồn tại nhưng chưa được nạp: ưu tiên điều tra nguồn cấu hình.
-2. Cấu hình đã nạp nhưng check báo lỗi xác thực: ưu tiên tài khoản phía cơ sở dữ liệu.
-3. Check tạo dữ liệu nhưng không thấy trong Datadog: tiếp tục kiểm tra đường gửi, ngữ cảnh và truy vấn.
-4. Có dữ liệu lịch sử nhưng không có dữ liệu mới: xác nhận trạng thái hiện tại thay vì chỉ nhìn danh sách metric.
+1. Configuration file exists yet is not loaded: prioritize investigating the configuration source.
+2. Configuration is loaded yet check reports an authentication error: prioritize the database-side account.
+3. Check generates data yet nothing appears in Datadog: continue checking sending path, context, and queries.
+4. Historical data exists yet no fresh data appears: verify current status instead of just checking the metric catalog.
 
-## 2. Chuẩn bị ngữ cảnh trước khi chạy lệnh
+## 2. Prepare Context Before Running Commands
 
-Ghi lại:
+Record:
 
-| Thông tin | Vì sao cần |
+| Information | Why Needed |
 |---|---|
-| Host hoặc container Agent | Tránh chạy trên máy hoặc container ứng dụng không có Agent |
-| Phiên bản Agent | Lựa chọn và định dạng đầu ra có thể khác |
-| Tên check | Tên hiển thị sản phẩm có thể khác tên dùng ở CLI |
-| Tài khoản chạy dịch vụ | Quyền trong lần thử cần được đánh giá đúng |
-| Thời điểm kiểm tra | Đối chiếu với trạng thái và dữ liệu mới |
-| Instance mong đợi | Một integration có thể có nhiều nguồn |
-| Site và organization | Xác nhận đích nhận cuối cùng |
-| Điều đã thay đổi | Tránh mất dấu cấu hình trước và sau |
+| Agent host or container | Avoid running on an application machine or container without the Agent |
+| Agent version | Options and output formats may vary |
+| Check name | Product display name may differ from CLI name |
+| Service account | Permissions during the test must be evaluated accurately |
+| Inspection timestamp | Correlate with status and fresh data |
+| Expected instance | One integration may have multiple sources |
+| Site and organization | Confirm final intake destination |
+| What changed | Avoid losing track of before/after configuration |
 
-Chỉ chạy một check phù hợp với nguồn được giao. Một integration có thể truy vấn dịch vụ hoặc cơ sở dữ liệu trong lần thử; lệnh check không nên được coi là một phép đọc tệp YAML thuần túy.
+Run only a check appropriate for the assigned source. An integration may query a service or database during the test; the `check` command should not be treated as a pure YAML file reader.
 
-Các ví dụ trong bài dùng `disk` để minh họa một check hệ thống. Với integration khác, dùng tên được tài liệu integration chỉ định.
+Examples in this lesson use `disk` to illustrate a system check. For other integrations, use the name specified in the integration documentation.
 
-## 3. Cách gọi lệnh theo nền tảng
+## 3. Invoking Commands by Platform
 
-### 3.1. Linux trên host
+### 3.1. Linux on Host
 
-Các lệnh minh họa:
+Illustrative commands:
 
 ```bash
 sudo datadog-agent status
 
-# Với bản cài đã xác nhận tài khoản Agent là dd-agent:
+# For installations where the Agent account is confirmed as dd-agent:
 sudo -u dd-agent -- datadog-agent configcheck
 sudo -u dd-agent -- datadog-agent check disk
 ```
 
-Tài liệu nền tảng Linux dùng dạng chạy check dưới tài khoản `dd-agent`. Hãy thay theo danh tính thực tế nếu môi trường được cấu hình khác. [Datadog Agent on Linux](https://docs.datadoghq.com/agent/supported_platforms/linux/)
+Linux platform documentation uses running checks under the `dd-agent` account. Substitute the actual identity if your environment is configured differently. [Datadog Agent on Linux](https://docs.datadoghq.com/agent/supported_platforms/linux/)
 
-Không tự chuyển một check lỗi quyền sang chạy bằng root rồi kết luận cấu hình dịch vụ đã đúng. Lần thử có đặc quyền cao hơn có thể che mất nguyên nhân mà tiến trình thật đang gặp.
+Do not switch a permission-failing check to run as `root` and conclude the service configuration is right. Higher-privilege tests can mask the error the real process hits.
 
 ### 3.2. Windows
 
-Mở PowerShell với quyền quản trị phù hợp:
+Open PowerShell with appropriate administrative privileges:
 
 ```powershell
 $agentBinary = Join-Path $env:ProgramFiles 'Datadog\Datadog Agent\bin\agent.exe'
@@ -81,315 +81,315 @@ $agentBinary = Join-Path $env:ProgramFiles 'Datadog\Datadog Agent\bin\agent.exe'
 & $agentBinary check disk
 ```
 
-Điều chỉnh đường dẫn nếu vị trí cài khác mặc định. Windows sử dụng `agent.exe` để gọi các lệnh Agent. [Datadog Agent on Windows](https://docs.datadoghq.com/agent/supported_platforms/windows/)
+Adjust the path if installed outside the default location. Windows uses `agent.exe` to invoke Agent commands. [Datadog Agent on Windows](https://docs.datadoghq.com/agent/supported_platforms/windows/)
 
-Một lần chạy thủ công có thể chịu danh tính và chính sách khác tiến trình dịch vụ. Nếu kết quả khác nhau, kiểm tra ngữ cảnh đó thay vì chỉ so sánh câu lệnh.
+A manual run may operate under a different identity and policy than the service process. If results differ, inspect that context rather than just comparing command lines.
 
-### 3.3. macOS và môi trường container
+### 3.3. macOS and Container Environments
 
-Trên host macOS, dùng Agent binary của bản cài để gọi subcommand tương ứng; kiểm tra `--help` khi cần. Với container hoặc Kubernetes, gọi binary bên trong đúng container Agent theo cách quản lý môi trường.
+On a macOS host, use the installed Agent binary to invoke the corresponding subcommands; check `--help` when needed. In containers or Kubernetes, invoke the binary inside the exact Agent container per your environment's management practice.
 
-Không chạy lệnh trên container ứng dụng rồi suy ra trạng thái của Agent ở container khác. Nếu có nhiều Agent hoặc nhiều node, xác định instance đang nhận nguồn cần kiểm tra.
+Do not run commands on an application container and infer the state of an Agent in another container. If there are multiple Agents or nodes, identify the instance handling the source under inspection.
 
-## 4. Đọc status theo câu hỏi cần trả lời
+## 4. Reading `status` by the Question to Answer
 
-Status là một ảnh chụp trạng thái tại thời điểm gọi lệnh. Nó có thể bao gồm thông tin phiên bản, đường dẫn cấu hình, hostname, collector, lỗi cấu hình hoặc nạp check, forwarder và trạng thái một số tuyến dữ liệu. Nội dung có thể khác giữa phiên bản. [Agent Status Page](https://docs.datadoghq.com/agent/configuration/agent-status-page/)
+Status is a snapshot at the moment the command is invoked. It may include version info, configuration path, hostname, collector, config or check-loading errors, forwarder, and status of some data streams. Contents can vary across versions. [Agent Status Page](https://docs.datadoghq.com/agent/configuration/agent-status-page/)
 
-Không cần đọc mọi dòng với cùng mức ưu tiên. Hãy chọn phần liên quan đến giả thuyết.
+You do not need to read every line with equal priority. Select sections relevant to your hypothesis.
 
-### 4.1. Agent đang đọc cấu hình từ đâu?
+### 4.1. Where Is the Agent Reading Configuration From?
 
-Nếu đường dẫn không phải nơi bạn vừa sửa, đó là một đầu mối rõ ràng. Có thể bạn đang:
+If the path is not where you just edited, that is a clear clue. You might be:
 
-- Sửa nhầm bản cài.
-- Đọc một tệp ví dụ chưa được dùng.
-- Làm việc trên host khác.
-- Sửa tệp ở host nhưng container thấy một đường dẫn khác.
-- Chỉnh cấu hình đã được công cụ quản lý ghi đè.
+- Editing the wrong installation.
+- Reading an unused example file.
+- Working on a different host.
+- Editing a host file while the container sees a different path.
+- Modifying configuration overwritten by a management tool.
 
-Tệp tồn tại trên đĩa chưa chứng minh nó là nguồn đang được sử dụng.
+A file existing on disk does not prove it is the active source being used.
 
-### 4.2. Check mong đợi có xuất hiện không?
+### 4.2. Does the Expected Check Appear?
 
-Một bản tóm tắt minh họa:
+An illustrative summary:
 
 ```text
-Check được quan tâm: disk
+Check of interest: disk
 Instance: disk:demo
-Trạng thái: OK
-Số lần chạy: 8
-Mẫu metrics của lần gần nhất: có
+Status: OK
+Total runs: 8
+Metric samples in last run: yes
 ```
 
-Đây là diễn giải giả lập để học cách đọc, không phải output nguyên văn của một phiên bản Agent.
+This is a simulated interpretation for learning how to read it, not verbatim output from an Agent version.
 
-Nếu check không xuất hiện, chuyển sang configcheck và kiểm tra lỗi nạp. Nếu check xuất hiện nhưng lỗi, đọc thông báo cùng đúng instance.
+If the check does not appear, switch to `configcheck` and inspect loading errors. If the check appears yet fails, read the message along with the exact instance.
 
-### 4.3. Đọc số đếm trong đúng vòng đời
+### 4.3. Reading Counters in the Right Lifecycle
 
-Một tổng số lớn có thể phản ánh nhiều lần chạy từ trước. Nó không tự chứng minh lần gần nhất thành công.
+A large total may reflect many earlier runs. It does not automatically prove the latest run succeeded.
 
-Cần đặt câu hỏi:
+Ask:
 
-- Trạng thái này thuộc thời điểm nào?
-- Check đã chạy thêm sau lần kiểm tra trước chưa?
-- Thông tin đang nói về lần gần nhất hay tổng?
-- Agent có vừa restart làm số đếm đổi không?
+- What timestamp does this status belong to?
+- Has the check run again since the previous inspection?
+- Is the info referring to the latest run or the total?
+- Did the Agent recently restart and reset counters?
 
-Đây là lý do nên ghi mốc thời gian và so sánh hai lần quan sát có chủ đích.
+This is why you should record timestamps and intentionally compare two observations.
 
-### 4.4. Tách lỗi collector và lỗi gửi
+### 4.4. Separating Collector Errors from Sending Errors
 
-Check đọc được nguồn nhưng đường xuất dữ liệu gặp lỗi là hai vấn đề khác nhau.
+A check reading the source vs. the data export path failing are two separate issues.
 
-Nếu collector có kết quả, tiếp tục xem tín hiệu của chặng gửi và xác nhận phía Datadog. Không liên tục đổi cấu hình truy cập cơ sở dữ liệu khi bằng chứng đang chỉ sang mạng hoặc xác thực đích gửi.
+If the collector has results, move on to inspecting signals for the sending hop and verifying on Datadog's side. Do not keep modifying database access configuration when evidence points to networking or destination authentication.
 
-## 5. Dùng configcheck để xác nhận cấu hình đã được nhận
+## 5. Using `configcheck` to Confirm Config Recognition
 
-### 5.1. Điều cần so sánh
+### 5.1. What to Compare
 
-Với check được quan tâm, đối chiếu:
+For the check of interest, verify:
 
-1. Cấu hình có xuất hiện không?
-2. Nó đến từ nguồn nào?
-3. Có bao nhiêu instance?
-4. Mỗi instance trỏ đến nguồn nào?
-5. Tag hoặc tên dịch vụ có khớp thiết kế không?
-6. Có nguồn cấu hình thứ hai tạo trùng instance không?
+1. Does the configuration appear?
+2. Which source does it come from?
+3. How many instances exist?
+4. Which source does each instance point to?
+5. Do tags or service names match the design?
+6. Is a second configuration source creating duplicate instances?
 
-Không chỉ tìm một từ khóa rồi coi toàn bộ cấu hình đã đúng. Hai instance có thể cùng tên check nhưng trỏ đến hai tài nguyên khác nhau.
+Do not merely search for one keyword and assume the entire configuration is right. Two instances can share a check name while pointing to two different resources.
 
-### 5.2. Tệp YAML đúng chưa đồng nghĩa cấu hình đã nạp
+### 5.2. Valid YAML File Does Not Mean Loaded Configuration
 
-Một số tình huống cần phân biệt:
+Situations to distinguish:
 
-| Hiện tượng | Giả thuyết |
+| Symptom | Hypothesis |
 |---|---|
-| Tệp có nội dung nhưng không xuất hiện | Sai đường dẫn, tên hoặc nguồn quản lý; cấu hình chưa được áp dụng |
-| Có cấu hình nhưng đích khác mong đợi | Đang dùng nguồn khác hoặc giá trị được thay thế khác dự kiến |
-| Có hai instance ngoài dự định | Cấu hình trùng hoặc nhiều nguồn cùng khám phá tài nguyên |
-| Có tag sai | Giá trị được gắn hoặc ghi đè ở một chặng |
-| Có tham chiếu chưa phân giải đúng | Cần xem cơ chế biến, template hoặc bí mật tương ứng |
+| File has content yet does not appear | Wrong path, filename, or management source; change not applied |
+| Configuration exists yet target differs from expectation | Using a different source or value substituted unexpectedly |
+| Two unintended instances exist | Duplicate config or multiple sources discovering the same resource |
+| Wrong tags appear | Values attached or overwritten at some stage |
+| Unresolved reference appears | Inspect variable, template, or secret mechanism involved |
 
-Cần lấy bằng chứng từ nguồn cấu hình thực tế thay vì chỉ sửa một bản sao cục bộ.
+Gather evidence from the actual configuration source rather than only fixing a local copy.
 
-### 5.3. Configcheck và bí mật
+### 5.3. `configcheck` and Secrets
 
-Configcheck có thể giúp xem cấu hình sau khi các tham chiếu bí mật được xử lý; ví dụ chính thức minh họa thông tin kết nối đã phân giải và mật khẩu bị che. [Secrets Management](https://docs.datadoghq.com/agent/configuration/secrets-management/)
+`configcheck` can help view configuration after secret references are resolved; official examples illustrate resolved connection details with passwords redacted. [Secrets Management](https://docs.datadoghq.com/agent/configuration/secrets-management/)
 
-Dù có cơ chế che một số trường, vẫn cần xem xét đầu ra trước khi chia sẻ. Địa chỉ nội bộ, tên tài khoản hoặc thuộc tính khác cũng có thể nhạy cảm.
+Even with redaction on certain fields, review output before sharing. Internal addresses, account names, or other attributes can still be sensitive.
 
-Không ghi nguyên output vào tài liệu công khai hoặc một kênh hỗ trợ mà chưa lọc theo chính sách. Báo cáo thường chỉ cần tên check, nguồn cấu hình, instance và loại lỗi đã được loại bỏ thông tin nhạy cảm.
+Do not paste raw output into public docs or support channels without filtering per policy. Reports usually only need check name, configuration source, instance, and error category with sensitive info removed.
 
-### 5.4. Configcheck không phải một trình kiểm tra mọi cấu hình
+### 5.4. `configcheck` Is Not a Validator for Every Configuration
 
-Không dùng lệnh này để kết luận toàn bộ hệ thống đã đúng:
+Do not use this command to conclude the entire system is right:
 
-- Nó không thay thế kiểm chứng instrumentation trong mã ứng dụng.
-- Nó không tự xác nhận quyền đọc nguồn.
-- Nó không xác nhận dashboard hoặc monitor ở SaaS.
-- Nó không tự chứng minh dữ liệu đã được lưu và tìm thấy.
-- Nó không đồng nghĩa với việc in toàn bộ mọi thiết lập của mọi thành phần.
+- It does not replace verifying instrumentation in application code.
+- It does not automatically verify source read permissions.
+- It does not validate SaaS dashboards or monitors.
+- It does not prove data has been stored and found.
+- It does not equal printing every setting of every component.
 
-Đặc biệt, `configcheck` khác nhóm lệnh `config` phục vụ cấu hình runtime. Một số thiết lập có thể thay đổi runtime và không tồn tại qua restart, nên cần phân biệt trạng thái đang chạy với cấu hình được lưu. [Agent Runtime Configuration Management](https://docs.datadoghq.com/agent/troubleshooting/config/)
+Notably, `configcheck` differs from the `config` command group for runtime configuration. Some settings can be changed at runtime and do not persist across restarts, so distinguish running state from saved configuration. [Agent Runtime Configuration Management](https://docs.datadoghq.com/agent/troubleshooting/config/)
 
-## 6. Dùng check để kiểm tra thực thi
+## 6. Using `check` to Verify Execution
 
-Một cấu hình đã nạp còn phải thực thi được với nguồn dữ liệu.
+A loaded configuration must also execute against the data source.
 
 ```bash
 sudo -u dd-agent -- datadog-agent check disk
 ```
 
-Với check khác:
+For another check:
 
 ```text
 <AGENT_BINARY> check <CHECK_NAME>
 ```
 
-Hãy thay placeholder bằng tên thực và xem trợ giúp của bản cài trước khi thêm lựa chọn.
+Replace placeholders with real names and review your installation's help before adding flags.
 
-### 6.1. Những câu hỏi cần trả lời từ kết quả
+### 6.1. Questions to Answer from Output
 
-- Check có được tìm thấy và nạp không?
-- Nó nhận được instance nào?
-- Có lỗi kết nối, xác thực hoặc truy vấn không?
-- Có tạo metrics, service checks hoặc loại kết quả dự kiến không?
-- Có cảnh báo về cấu hình hoặc trường dữ liệu không?
-- Kết quả tương ứng tài nguyên nào?
+- Was the check found and loaded?
+- Which instances did it pick up?
+- Are there connection, authentication, or query errors?
+- Did it generate expected metrics, service checks, or result types?
+- Are there warnings about configuration or data fields?
+- Which resource do the results correspond to?
 
-Một check có nhiều instance có thể cho kết quả khác nhau theo instance. Không lấy sự thành công của một nguồn để kết luận mọi nguồn còn lại đều tốt.
+A check with multiple instances can yield different outcomes per instance. Do not take one source's success as proof that all remaining sources are fine.
 
-### 6.2. Phân biệt các nhóm lỗi
+### 6.2. Distinguishing Error Categories
 
-| Nhóm lỗi | Hướng điều tra |
+| Error Category | Investigation Direction |
 |---|---|
-| Không tìm thấy check | Tên check, thành phần đã cài và khả năng hỗ trợ |
-| Không có instance hợp lệ | Cấu trúc cấu hình và nguồn cấu hình |
-| Không kết nối được | Địa chỉ, cổng, mạng, trạng thái nguồn |
-| Xác thực thất bại | Tài khoản, bí mật và quyền phía nguồn |
-| Bị từ chối đọc | Danh tính thực thi, quyền tệp hoặc chính sách hệ thống |
-| Kết quả không như kỳ vọng | Nguồn đã chọn, dữ liệu có sẵn và tùy chọn check |
+| Check not found | Check name, installed components, and support status |
+| No valid instances | Configuration structure and configuration source |
+| Connection failed | Address, port, network, source state |
+| Authentication failed | Account, secret, and source-side privileges |
+| Read denied | Execution identity, file permissions, or system policies |
+| Unexpected results | Selected source, available data, and check options |
 
-Tên lỗi cụ thể phụ thuộc check. Bảng là cách phân loại để suy luận, không phải danh sách thông báo chính thức.
+Exact error messages depend on the check. This table is a classification for reasoning, not an official message list.
 
-### 6.3. Check thành công có giới hạn gì?
+### 6.3. What Are the Limits of a Successful Check?
 
-Một lần chạy thành công là bằng chứng về lần thử đó. Nó chưa chứng minh:
+A single successful run is evidence for that test run. It does not prove:
 
-- Lịch chạy của dịch vụ đang hoạt động ổn định.
-- Mọi lần chạy sau đều thành công.
-- Lần thử và dịch vụ có cùng ngữ cảnh quyền.
-- Dữ liệu đã đến đúng organization.
-- Mọi nguồn logs hoặc traces đều hoạt động.
+- That the service's periodic schedule is running reliably.
+- That all subsequent runs will succeed.
+- That the test run and the service share the same permission context.
+- That data has arrived at the right organization.
+- That all log or trace sources are working.
 
-Hãy xem check như một mắt xích trong kiểm chứng. Sau khi thử, vẫn quay về status của dịch vụ và dữ liệu mới ở Datadog.
+Treat `check` as one link in verification. After testing, return to service `status` and fresh data in Datadog.
 
-### 6.4. Agent check và service check khác nhau
+### 6.4. Agent Check and Service Check Differ
 
-Agent check là logic thu thập hoặc kiểm tra được Agent thực thi. Service check là một loại tín hiệu trạng thái có thể được phát từ integration hoặc nguồn phù hợp.
+An Agent check is the collection or testing logic executed by the Agent. A service check is a status signal type that can be emitted by a compatible integration or source.
 
-Do đó, câu “chạy check thành công” không tự đồng nghĩa “dịch vụ nghiệp vụ đang khỏe”. Cần đọc nội dung tín hiệu và mục đích của integration.
+Therefore, “the check ran successfully” does not automatically mean “the business service is healthy.” Read the signal content and integration purpose.
 
-Một check thực thi bình thường vẫn có thể phát trạng thái báo dịch vụ nguồn đang gặp vấn đề. Lỗi thực thi của collector và kết quả kiểm tra sức khỏe nguồn là hai ý nghĩa khác nhau.
+A check executing normally can still emit a status reporting that the target service is having issues. Collector execution failure and source health test results carry two different meanings.
 
-## 7. Quy trình phối hợp ba lệnh
+## 7. Coordinated Workflow for the Three Commands
 
 ```mermaid
 flowchart TB
-    A[Chọn nguồn và instance cần điều tra] --> B[status]
-    B --> C{Cấu hình hoặc instance đã rõ?}
-    C -->|Chưa| D[configcheck]
-    C -->|Rồi| E[check có mục tiêu]
-    D --> F[Xác nhận nguồn, đích và ngữ cảnh]
+    A[Choose source and instance to investigate] --> B[status]
+    B --> C{Config or instance clear?}
+    C -->|No| D[configcheck]
+    C -->|Yes| E[targeted check]
+    D --> F[Confirm source, target, and context]
     F --> E
-    E --> G[Phân loại lỗi hoặc kết quả]
-    G --> H[Áp dụng thay đổi cần thiết]
-    H --> I[Kiểm tra status sau thay đổi]
-    I --> J[Xác nhận dữ liệu mới trong Datadog]
+    E --> G[Classify error or result]
+    G --> H[Apply necessary change]
+    H --> I[Check status after change]
+    I --> J[Confirm fresh data in Datadog]
 ```
 
-Không phải trường hợp nào cũng cần chạy cả ba nhiều lần. Nếu status đã chỉ rõ lỗi xác thực của đúng instance, có thể xử lý lớp đó rồi kiểm chứng. Quy trình giúp chọn công cụ theo bằng chứng, không tạo một nghi thức chạy lệnh máy móc.
+Not every case requires running all three repeatedly. If `status` already pinpoints an authentication error on the right instance, you can address that layer and then verify. This workflow helps pick tools based on evidence rather than turning command execution into a mechanical ritual.
 
-## 8. Tình huống thực tế: cấu hình integration cơ sở dữ liệu
+## 8. Realistic Scenario: Configuring a Database Integration
 
-### Hiện trạng
+### Current State
 
-Nhóm vừa triển khai cấu hình cho một cơ sở dữ liệu. Dashboard chưa có dữ liệu mới.
+The team just deployed configuration for a database. The dashboard has no new data.
 
-### Bước 1: Status
+### Step 1: Status
 
-Bạn tìm đúng instance. Có hai khả năng:
+Find the exact instance. There are two possibilities:
 
-- Không xuất hiện: cần kiểm tra nạp cấu hình.
-- Có xuất hiện và lỗi: đọc loại lỗi cụ thể.
+- Does not appear: inspect configuration loading.
+- Appears and errors: read the specific error category.
 
-### Bước 2: Configcheck
+### Step 2: Configcheck
 
-Giả sử cấu hình được nạp nhưng host nguồn vẫn là địa chỉ thử nghiệm. Điều này giải thích vì sao dữ liệu không thuộc tài nguyên production mong đợi.
+Suppose the configuration loaded yet the source host is still a test address. This explains why data does not belong to the expected production resource.
 
-Sửa tại nguồn quản lý cấu hình, không chỉ sửa một bản tệp bị công cụ triển khai ghi đè.
+Fix it at the configuration management source, not just in a file copy that deployment tools overwrite.
 
-### Bước 3: Check
+### Step 3: Check
 
-Sau khi áp dụng đúng quy trình, chạy check có mục tiêu. Nếu gặp lỗi quyền truy vấn, cần xem quyền tài khoản phía cơ sở dữ liệu. Không cấp quyền quản trị toàn bộ cơ sở dữ liệu chỉ để bỏ qua việc xác định quyền cần thiết.
+After applying through proper procedures, run a targeted check. If hitting a query permission error, inspect database-side account privileges. Do not grant full database admin privileges just to skip identifying required permissions.
 
-### Bước 4: Status của dịch vụ
+### Step 4: Service Status
 
-Xác nhận tiến trình dịch vụ đã nhận cấu hình mong đợi và check theo lịch không còn lỗi chặn.
+Confirm the service process picked up the expected configuration and scheduled checks no longer have blocking errors.
 
-### Bước 5: Datadog
+### Step 5: Datadog
 
-Chọn đúng site, organization, thời gian, host và tag. Kiểm tra điểm dữ liệu mới, không chỉ tên metric có trong danh mục.
+Select the right site, organization, time range, host, and tags. Verify fresh data points, not just that the metric name appears in the catalog.
 
-Đây mới là bằng chứng hoàn thành đường thu thập theo mục tiêu.
+Only this constitutes evidence of completing the collection path per objective.
 
-## 9. Khi vấn đề thuộc logs hoặc traces
+## 9. When the Issue Involves Logs or Traces
 
-Ba lệnh có phạm vi khác nhau theo loại tín hiệu.
+The three commands have different scopes depending on signal type.
 
-### Với logs
+### For Logs
 
-Status và cấu hình đã phân giải có thể giúp xác định nguồn log được nhận diện. Nhưng chạy một check metrics thành công không chứng minh collector đã đọc và gửi dòng log.
+Status and resolved configuration help confirm whether a log source is recognized. However, running a metrics check successfully does not prove the collector has read and sent log lines.
 
-Cần tạo log mới trong nguồn thử được giao, kiểm tra trạng thái tuyến log và tìm sự kiện ở đích.
+Generate a new log in an authorized test source, check log pipeline status, and locate the event at the destination.
 
-### Với traces
+### For Traces
 
-Agent nhận traces còn phụ thuộc instrumentation và đường xuất từ ứng dụng. Một check hệ thống thành công không kiểm tra được việc SDK đã khởi tạo hay truyền ngữ cảnh đúng.
+Agent trace reception also depends on instrumentation and export from the application. A successful system check does not verify whether the SDK initialized or propagated context properly.
 
-Cần một yêu cầu thử được instrument và bằng chứng của các chặng tương ứng.
+You need an instrumented test request and evidence from the corresponding stages.
 
-### Với Autodiscovery
+### For Autodiscovery
 
-Trong môi trường container, configcheck có thể hiển thị cấu hình đã phân giải cùng nguồn tham chiếu container. Điều này hữu ích để nối cấu hình với đúng workload. [Container Log Collection Troubleshooting](https://docs.datadoghq.com/containers/troubleshooting/log-collection/)
+In container environments, `configcheck` can display resolved configurations alongside container reference sources. This is useful for tying configurations to the right workloads. [Container Log Collection Troubleshooting](https://docs.datadoghq.com/containers/troubleshooting/log-collection/)
 
-Không chỉ xác nhận có một cấu hình mang tên dịch vụ. Cần kiểm tra nó được áp dụng cho đúng container hoặc đối tượng nguồn.
+Do not merely confirm a configuration bearing the service name exists. Verify it is applied to the exact target container or object.
 
-## 10. Các kết luận cần tránh
+## 10. Conclusions to Avoid
 
-| Bằng chứng hiện có | Kết luận quá mức | Kết luận phù hợp hơn |
+| Current Evidence | Overreach Conclusion | More Appropriate Conclusion |
 |---|---|---|
-| Có tệp YAML | Agent đang dùng tệp đó | Tệp tồn tại; cần xác nhận cấu hình được nhận |
-| Configcheck thấy instance | Nguồn chắc chắn truy cập được | Agent nhận diện cấu hình; cần kiểm tra thực thi |
-| Check chạy thủ công tốt | Dịch vụ chắc chắn chạy tốt theo lịch | Lần thử thành công; cần xác nhận ngữ cảnh và status |
-| Status có check OK | Dữ liệu chắc chắn đã đến đúng dashboard | Collector có trạng thái tốt; cần xác nhận đường gửi và truy vấn |
-| Một metric xuất hiện | Mọi telemetry đã hoạt động | Loại dữ liệu đó xuất hiện; các tuyến khác cần kiểm chứng riêng |
-| Không thấy trên dashboard | Agent không thu dữ liệu | Cần kiểm tra cả thu thập, gửi và phạm vi xem |
+| YAML file exists | Agent is using that file | File exists; need to confirm configuration is picked up |
+| Configcheck shows instance | Source is definitely reachable | Agent recognizes config; need to check execution |
+| Manual check runs well | Service definitely runs fine on schedule | Test run succeeded; need to verify context and status |
+| Status shows check OK | Data definitely reached the right dashboard | Collector is healthy; need to check sending path and query |
+| One metric appears | All telemetry is working | That data type appears; other streams need separate verification |
+| Nothing visible on dashboard | Agent is not collecting data | Need to inspect collection, sending, and viewing scope |
 
-## 11. Bài tập thực hành có mục tiêu
+## 11. Targeted Practice Exercise
 
-### Chuẩn bị
+### Preparation
 
-Dùng một host thực hành có Agent và một check được phép kiểm tra. Ghi phiên bản, tài khoản thực thi và thời điểm bắt đầu. Không thay cấu hình production để tạo lỗi cho bài tập.
+Use a practice host with an Agent and a check authorized for inspection. Record version, execution account, and start time. Do not alter production configuration to create errors for the exercise.
 
-### Yêu cầu 1: Đọc status
+### Task 1: Read `status`
 
-Ghi check và instance quan tâm, trạng thái, bằng chứng về lần chạy và lỗi nếu có. Không sao chép toàn bộ output chưa lọc.
+Record the check and instance of interest, status, run evidence, and errors if any. Do not copy full unfiltered output.
 
-### Yêu cầu 2: Đối chiếu configcheck
+### Task 2: Compare with `configcheck`
 
-Xác định nguồn cấu hình, đích nguồn và tag của instance. So sánh với thiết kế được giao.
+Identify the configuration source, target source, and instance tags. Compare against the assigned design.
 
-Nếu khác nhau, ghi sự khác biệt trước khi sửa.
+If they differ, document the differences before editing.
 
-### Yêu cầu 3: Chạy check
+### Task 3: Run `check`
 
-Thực hiện một lần chạy được phép. Ghi kết quả theo instance và phân loại lỗi. Đánh giá xem tài khoản thủ công có khác tài khoản dịch vụ không.
+Execute one authorized run. Record results per instance and classify errors. Assess whether the manual account differs from the service account.
 
-### Yêu cầu 4: Kiểm chứng sau thay đổi
+### Task 4: Verify After Changes
 
-Nếu có thay đổi trong phạm vi bài tập, áp dụng theo cơ chế quản lý rồi đọc lại trạng thái. Xác nhận dữ liệu mới ở Datadog trong khoảng thời gian đã ghi.
+If changes are made within exercise scope, apply via management mechanisms and re-read status. Confirm fresh data in Datadog within the noted time range.
 
-### Yêu cầu 5: Viết báo cáo
+### Task 5: Write a Report
 
-Một báo cáo ngắn nên có:
+A short report should include:
 
 ```text
-Nguồn và instance:
-Thời điểm:
-Cấu hình mong đợi:
-Cấu hình Agent nhận:
-Kết quả status:
-Kết quả check:
-Thay đổi đã áp dụng:
-Bằng chứng dữ liệu mới:
-Giới hạn còn lại:
+Source and instance:
+Timestamp:
+Expected configuration:
+Configuration recognized by Agent:
+Status result:
+Check result:
+Applied changes:
+Fresh data evidence:
+Remaining limitations:
 ```
 
-Giữ thông tin bí mật ngoài báo cáo. Một tham chiếu cấu hình hoặc loại lỗi thường đủ để giải thích mà không cần công khai thông tin xác thực.
+Keep secrets out of reports. A configuration reference or error category usually suffices to explain without exposing credentials.
 
-## 12. Tự kiểm tra kiến thức
+## 12. Knowledge Self-Check
 
-1. Status, configcheck và check trả lời ba câu hỏi nào?
-2. Vì sao configcheck không chỉ là một trình kiểm tra cú pháp YAML?
-3. Một integration có nhiều instance làm thay đổi cách đọc kết quả ra sao?
-4. Nếu tệp đã sửa khác cấu hình được nhận, cần kiểm tra những nguồn nào?
-5. Vì sao chạy bằng root có thể che mất lỗi của tài khoản dịch vụ?
-6. Check thành công khác việc dữ liệu xuất hiện trong Datadog như thế nào?
-7. Agent check và service check khác nhau ở ý nghĩa nào?
-8. Khi nào nên chuyển điều tra từ collector sang đường gửi?
-9. Vì sao cần kiểm tra đầu ra configcheck trước khi chia sẻ?
-10. Với logs hoặc traces, cần thêm bằng chứng gì ngoài một check hệ thống thành công?
+1. Which three questions do `status`, `configcheck`, and `check` answer?
+2. Why is `configcheck` more than just a YAML syntax checker?
+3. How does an integration with multiple instances change how you read results?
+4. If the edited file differs from the recognized configuration, which sources should you inspect?
+5. Why can running as `root` mask errors experienced by the service account?
+6. How does a successful check differ from data appearing in Datadog?
+7. How do an Agent check and a service check differ in meaning?
+8. When should an investigation shift from the collector to the sending path?
+9. Why review `configcheck` output before sharing?
+10. For logs or traces, what additional evidence is needed beyond a successful system check?
 
-Giá trị của ba lệnh nằm ở việc nối được cấu hình, thực thi và trạng thái. Khi mỗi kết luận gắn với đúng loại bằng chứng, bạn có thể khoanh vùng lỗi thu thập và kiểm chứng thay đổi một cách rõ ràng.
+The value of these three commands lies in connecting configuration, execution, and status. When every conclusion is tied to the right kind of evidence, you can isolate collection errors and verify changes clearly.

@@ -1,109 +1,109 @@
-# Thiết kế index, thứ tự định tuyến và thời gian lưu giữ
+# Designing indexes, routing order, and retention periods
 
-Một log checkout lỗi có thể khớp cả quy tắc “logs checkout production” và “logs lỗi production”. Nếu index rộng nằm trước, record có thể được giữ theo thời gian ngắn hơn nhu cầu điều tra lỗi. Một index catch-all đặt đầu danh sách còn có thể nhận gần như mọi record và làm các quy tắc phía sau mất tác dụng.
+An error checkout log might match both a “production checkout logs” rule and a “production error logs” rule. If the broader index comes first, the record may be retained for a shorter period than error investigations require. A catch-all index placed at the top of the list can even capture nearly every record and render downstream rules ineffective.
 
-Thiết kế index cần bắt đầu từ nhu cầu truy vấn và thời gian giữ bằng chứng, sau đó xác định filter, thứ tự routing và chính sách loại. Trong Datadog Logs, indexing là một phần của vòng đời dữ liệu, không đồng nghĩa toàn bộ ingestion hoặc archive.
+Index design must start from query needs and evidence retention periods, then determine filters, routing order, and exclusion policies. In Datadog Logs, indexing is one part of the data lifecycle, not synonymous with all of ingestion or archiving.
 
-Bài học dùng một tổ chức giả định để lập bảng chính sách và kiểm thử routing. Các số ngày là mục tiêu minh họa của bài toán, không phải danh sách lựa chọn hiện thời, mức mặc định hoặc khuyến nghị tuân thủ. Cần kiểm tra khả năng cùng điều khoản của organization thực tế trước khi chọn cấu hình.
+This lesson uses a hypothetical organization to build a policy table and test routing. The day counts are illustrative targets for the exercise, not a current list of options, default values, or compliance recommendations. Verify the capabilities and terms of your actual organization before choosing a configuration.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Nhóm logs theo nhu cầu truy vấn và thời gian lưu.
-- Giải thích cách thứ tự index ảnh hưởng record khớp nhiều filter.
-- Đặt quy tắc cụ thể và catch-all theo thiết kế có chủ đích.
-- Phân biệt routing vào index với exclusion trong index.
-- Nhận diện việc giữ lỗi lâu nhưng mất ngữ cảnh liên quan.
-- Kiểm tra tác động tới quyền, mức sử dụng và dữ liệu lịch sử.
-- Tạo ma trận record mẫu để xác nhận chính sách.
+- Group logs by query needs and retention period.
+- Explain how index order affects records matching multiple filters.
+- Place specific and catch-all rules intentionally.
+- Distinguish routing into an index from exclusions within an index.
+- Identify cases where errors are kept long-term while related context is lost.
+- Check impacts on permissions, usage, and historical data.
+- Build a sample record matrix to validate policies.
 
-Bạn nên biết pipeline có thể chuẩn hóa timestamp, service, status và thuộc tính trước bước index routing.
+You should know that pipelines can normalize timestamps, service, status, and attributes before the index routing step.
 
-## 2. Index phục vụ nhu cầu nào?
+## 2. What needs does an index serve?
 
-Một index là phạm vi lưu và tìm kiếm logs theo những chính sách được cấu hình. Nó có thể giúp tổ chức dữ liệu có nhu cầu lưu giữ, truy vấn hoặc quản trị khác nhau.
+An index is a storage and search scope for logs governed by configured policies. It helps organize data with different retention, query, or governance requirements.
 
-Trước khi tạo index, trả lời:
+Before creating an index, answer:
 
 ```text
-Ai cần tìm loại log này?
-Họ thường tìm trong bao lâu sau sự kiện?
-Những thuộc tính nào giúp xác định nhóm dữ liệu?
-Cần giữ ngữ cảnh nào để điều tra?
-Có điều kiện dữ liệu hoặc quyền nào phải đáp ứng?
-Mức sử dụng được quản lý bởi ai?
+Who needs to search this log type?
+How long after an event do they typically search it?
+Which attributes identify the data group?
+What context must be kept for investigations?
+Are there data constraints or permissions that must be satisfied?
+Who manages usage?
 ```
 
-Không tạo index chỉ vì một service mới xuất hiện. Nếu nhiều service có cùng chính sách, có thể dùng tag để phân biệt trong một nhóm index phù hợp.
+Do not create an index simply because a new service appears. If multiple services share the same policy, use tags to distinguish them within one suitable index group.
 
-Ngược lại, gom mọi dữ liệu vào một index với một retention duy nhất có thể không đáp ứng những nhu cầu khác nhau.
+Conversely, lumping all data into a single index with one retention period may fail to meet differing requirements.
 
-## 3. Nhóm dữ liệu theo hợp đồng sử dụng
+## 3. Group data by usage contract
 
-Những chiều có thể dùng để thiết kế:
+Dimensions to use for design:
 
-| Chiều | Câu hỏi |
+| Dimension | Question |
 | --- | --- |
-| Môi trường | Production và lab có nhu cầu giữ giống nhau không? |
-| Mục đích sự kiện | Điều tra sự cố, theo dõi hoạt động hay một loại bằng chứng nghiệp vụ? |
-| Severity | Có cần giữ một số lỗi lâu hơn log thông thường không? |
-| Tần suất truy vấn | Dữ liệu được tìm hàng ngày hay rất hiếm? |
-| Chủ sở hữu | Nhóm nào hiểu nguồn và chịu trách nhiệm mức sử dụng? |
-| Hạn chế dữ liệu | Có điều kiện tối thiểu, tối đa hoặc quyền cần xác nhận không? |
+| Environment | Do production and lab have the same retention needs? |
+| Event purpose | Incident investigation, activity tracking, or a type of business evidence? |
+| Severity | Do certain errors need to be kept longer than routine logs? |
+| Query frequency | Is the data searched daily or very rarely? |
+| Owner | Which team understands the source and is accountable for usage? |
+| Data constraints | Are there minimum, maximum, or permission conditions to verify? |
 
-Một record có thể thuộc nhiều nhu cầu. Không giải quyết xung đột bằng cách tự chọn số ngày lớn nhất cho mọi thứ. Cần xác nhận chính sách phù hợp cả nhu cầu giữ lẫn giới hạn dữ liệu.
+A record can belong to multiple needs. Do not resolve conflicts by automatically choosing the highest day count for everything. Confirm a policy that fits both retention needs and data limits.
 
-### Severity không thay mọi loại phân loại
+### Severity does not replace every classification
 
-Một sự kiện nghiệp vụ quan trọng có thể được ghi ở mức info. Một debug record có thể chứa thông tin không nên giữ. Không dùng severity như tiêu chí duy nhất cho mọi quyết định lưu.
+An important business event may be logged at the info level. A debug record may contain information that should not be kept. Do not use severity as the sole criterion for all storage decisions.
 
-## 4. Routing dựa trên record sau xử lý
+## 4. Routing relies on post-processing records
 
-Pipeline có thể đổi service, chuẩn hóa status hoặc tạo thuộc tính được filter index sử dụng.
+Pipelines can change `service`, normalize `status`, or create attributes used by index filters.
 
-Ví dụ:
+For example:
 
 ```text
-Đầu vào có app=checkout.
-Pipeline chuẩn hóa service=checkout-api.
-Index filter dùng service:checkout-api.
+Input has app=checkout.
+Pipeline normalizes service=checkout-api.
+Index filter uses service:checkout-api.
 ```
 
-Thiết kế phải dựa trên những giá trị có hiệu lực tại điểm routing. Một filter dùng tên cũ có thể không còn nhận dữ liệu mới sau thay đổi pipeline.
+Design must rely on values effective at the routing point. A filter using an old name may stop receiving new data after a pipeline change.
 
-Nếu env chỉ nằm trong một custom field mà chưa là tag, cú pháp filter và schema phải được kiểm tra theo dữ liệu thực tế. Đừng suy ra từ namespace hoặc tên host rằng record chắc chắn có `env:production`.
+If `env` is only in a custom field rather than a tag, filter syntax and schema must be checked against actual data. Do not infer from a namespace or hostname that a record definitely has `env:production`.
 
-## 5. Thứ tự index quyết định khi nhiều filter cùng khớp
+## 5. Index order decides when multiple filters match
 
-Trong mô hình index routing logs thông thường của Datadog, record được định tuyến tới index đầu tiên khớp filter theo thứ tự cấu hình.
+In the standard Datadog logs index routing model, a record is routed to the first index whose filter matches in configuration order.
 
 ```mermaid
 flowchart TD
-    A[Record đã qua xử lý] --> B{Khớp index 1?}
-    B -->|Có| I1[Index 1 và chính sách tương ứng]
-    B -->|Không| C{Khớp index 2?}
-    C -->|Có| I2[Index 2 và chính sách tương ứng]
-    C -->|Không| D[Tiếp tục theo thứ tự đã thiết kế]
+    A[Processed record] --> B{Matches index 1?}
+    B -->|Yes| I1[Index 1 and corresponding policy]
+    B -->|No| C{Matches index 2?}
+    C -->|Yes| I2[Index 2 and corresponding policy]
+    C -->|No| D[Continue in designed order]
 ```
 
-Một filter cụ thể thường cần được xem trước những filter rộng hơn nếu đó là ưu tiên chính sách. Nhưng “cụ thể” không thay cho quyết định nghiệp vụ: khi hai nhóm có điều kiện chồng, phải ghi rõ nhóm nào ưu tiên và vì sao.
+A specific filter generally needs to be evaluated before broader filters if that is the policy priority. However, “specific” does not replace a business decision: when two groups have overlapping conditions, document which group takes precedence and why.
 
-Không mặc định một record được sao chép vào mọi index có filter khớp. Các đường khác như archive có thể có chính sách riêng, nhưng đó là cấu hình khác.
+Do not assume a record is copied into every index whose filter matches. Other paths such as archives can have separate policies, but those are different configurations.
 
-## 6. Bảng chính sách minh họa
+## 6. Illustrative policy table
 
-Giả sử tổ chức đã xác nhận những mục tiêu nội bộ sau. Thời gian lưu chỉ là yêu cầu giả định để lập kế hoạch; phải đối chiếu lựa chọn thực tế được sản phẩm hỗ trợ.
+Suppose the organization has confirmed the following internal targets. Retention periods are hypothetical planning requirements; compare them against actual options supported by the product.
 
-| Thứ tự | Index minh họa | Filter ý định | Mục tiêu lưu giả định | Mục đích |
+| Order | Illustrative index | Intended filter | Hypothetical retention target | Purpose |
 | --- | --- | --- | --- | --- |
-| 1 | `business-audit` | `source:business-audit` | 30 ngày | Một nhóm sự kiện có yêu cầu điều tra riêng |
-| 2 | `prod-errors` | Production và error/critical | 14 ngày | Điều tra lỗi production |
-| 3 | `checkout-prod` | Checkout production còn lại | 7 ngày | Tra cứu hoạt động checkout |
-| 4 | `lab-events` | Lab | 2 ngày | Kiểm thử có phạm vi |
-| 5 | `unclassified` | Phần còn lại theo chính sách | 3 ngày | Nhận diện nguồn chưa phân loại |
+| 1 | `business-audit` | `source:business-audit` | 30 days | An event group with separate investigation requirements |
+| 2 | `prod-errors` | Production and error/critical | 14 days | Production error investigation |
+| 3 | `checkout-prod` | Remaining production checkout | 7 days | Checkout activity lookup |
+| 4 | `lab-events` | Lab | 2 days | Scoped testing |
+| 5 | `unclassified` | Remainder per policy | 3 days | Identifying unclassified sources |
 
-Một cách viết filter cho các dòng giữa có thể là:
+One way to write the filters for the middle rows is:
 
 ```text
 env:production (status:error OR status:critical)
@@ -113,269 +113,269 @@ env:production service:checkout-api
 env:lab
 ```
 
-Filter cuối có thể là phạm vi rộng theo chức năng cấu hình. Chỉ dùng catch-all giữ dữ liệu nếu chính sách cho phép; nó không nên trở thành nơi chứa mọi nguồn chưa được đánh giá mà không có người phụ trách.
+The final filter can be broad per configuration functionality. Only use a catch-all that retains data if policy allows; it should not become a dumping ground for every unreviewed source with no owner.
 
-### Các số ngày cần được đưa thành cấu hình có thể đáp ứng
+### Day counts must map to supported configurations
 
-Nếu organization không có lựa chọn đúng như mục tiêu, cần chọn phương án sản phẩm hoặc kiến trúc phù hợp với yêu cầu đã được xác nhận. Không sửa yêu cầu chỉ để nó trùng một giá trị tiện chọn, cũng không khẳng định mọi con số trong bảng đều có sẵn.
+If the organization does not have an option matching the exact target, select a product option or architecture that satisfies the confirmed requirement. Do not alter the requirement just to match a convenient value, nor claim every number in the table is available.
 
-## 7. Chạy record mẫu qua bảng routing
+## 7. Trace sample records through the routing table
 
-| Record mẫu | Những nhóm có thể khớp | Index dự kiến theo thứ tự |
+| Sample record | Potentially matching groups | Expected index by order |
 | --- | --- | --- |
-| Business audit ở production, status error | Audit, lỗi production, catch-all | `business-audit` |
-| Checkout production, status error | Lỗi production, checkout, catch-all | `prod-errors` |
-| Checkout production, status info | Checkout, catch-all | `checkout-prod` |
-| Payment production, status critical | Lỗi production, catch-all | `prod-errors` |
-| Workload lab, status info | Lab, catch-all | `lab-events` |
-| Nguồn chưa có env phù hợp | Có thể chỉ catch-all | `unclassified` theo thiết kế |
+| Business audit in production, status error | Audit, production errors, catch-all | `business-audit` |
+| Production checkout, status error | Production errors, checkout, catch-all | `prod-errors` |
+| Production checkout, status info | Checkout, catch-all | `checkout-prod` |
+| Production payment, status critical | Production errors, catch-all | `prod-errors` |
+| Lab workload, status info | Lab, catch-all | `lab-events` |
+| Source without matching env | Possibly only catch-all | `unclassified` per design |
 
-Bảng giúp phát hiện xung đột trước khi áp dụng. Nếu một record cần chính sách khác, sửa điều kiện hoặc ưu tiên dựa trên hợp đồng, không chờ tới khi dữ liệu hết lưu mới phát hiện.
+The table helps surface conflicts before rollout. If a record needs a different policy, adjust conditions or priority based on the contract rather than waiting until data expires to discover it.
 
-### Hai lỗi thứ tự dễ gặp
+### Two common ordering mistakes
 
-Nếu `checkout-prod` đặt trước `prod-errors`, lỗi checkout có thể vào nhóm retention checkout thay vì nhóm lỗi theo mục tiêu.
+If `checkout-prod` is placed before `prod-errors`, checkout errors may enter the checkout retention group instead of the targeted error group.
 
-Nếu catch-all đặt đầu, những index cụ thể phía sau có thể không nhận record nào thuộc phạm vi đó.
+If a catch-all is placed first, specific indexes below it may receive no records within that scope.
 
-Một danh sách filter đúng riêng lẻ vẫn có thể tạo chính sách sai khi thứ tự không đúng.
+A list of individually valid filters can still produce the wrong policy when ordered incorrectly.
 
-## 8. Exclusion trong index không phải routing dự phòng
+## 8. Exclusions within an index are not fallback routing
 
-Sau khi record được định tuyến tới index, exclusion có thể làm record không được giữ trong index đó theo chính sách.
+After a record is routed to an index, an exclusion can prevent that record from being retained in that index per policy.
 
-Ví dụ `checkout-prod` loại một số health-check info có:
+For example, `checkout-prod` excludes certain health-check info logs with:
 
 ```text
 @http.route:"/health"
 ```
 
-Điều kiện thực tế cần được thiết kế đủ chặt, chẳng hạn chỉ một loại log mà đội vận hành đã xác nhận không cần giữ trong index đó.
+The actual condition must be tightly designed, such as a specific log type the operations team confirmed does not need to be retained in that index.
 
-Không mặc định record bị exclusion sẽ đi tiếp tới `unclassified` ở phía sau. Routing index và loại khỏi index là hai quyết định cần kiểm tra riêng.
+Do not assume an excluded record continues down to `unclassified` below. Index routing and index exclusion are two decisions that must be verified separately.
 
-### Exclusion không xóa ingestion đã xảy ra
+### Exclusions do not undo ingestion that already happened
 
-Record có thể đã được thu thập, tiếp nhận và xử lý trước khi loại khỏi index. Những đường khác có thể vẫn sử dụng record nếu đã được cấu hình.
+The record may already have been collected, ingested, and processed before being excluded from the index. Other paths may still use the record if configured.
 
-Nếu mục tiêu là giảm dữ liệu gửi từ nguồn, cần xem một lựa chọn khác ở nguồn hoặc collector và đánh giá phần bằng chứng mất đi. Loại khỏi index không đồng nghĩa chưa từng ingest hoặc không phát sinh mọi loại mức sử dụng.
+If the goal is to reduce data sent from the source, evaluate another option at the source or collector and assess the lost evidence. Excluding from an index does not mean it was never ingested or generated no usage of any kind.
 
-## 9. Retention cần giữ đủ ngữ cảnh, không chỉ record lỗi
+## 9. Retention must preserve sufficient context, not only error records
 
-Giữ error 14 ngày nhưng info liên quan chỉ còn 2 ngày có thể khiến một cuộc điều tra muộn chỉ thấy kết quả thất bại, thiếu chuỗi hoạt động trước đó.
+Keeping errors for 14 days while related info logs last only 2 days can leave a delayed investigation seeing only the failure result without the preceding sequence of operations.
 
-Những ngữ cảnh có thể cần gồm:
+Context that may be needed includes:
 
-- Bắt đầu và kết thúc công việc.
-- Quyết định retry hoặc fallback.
-- Phiên bản và mốc triển khai.
-- Trạng thái nghiệp vụ liên quan.
-- Request hoặc trace context phù hợp.
+- Job start and completion.
+- Retry or fallback decisions.
+- Version and deployment markers.
+- Relevant business state.
+- Appropriate request or trace context.
 
-Không có nghĩa phải giữ mọi info cùng thời gian với error. Cần xác định tập ngữ cảnh thực sự quan trọng, phương án giữ và thời gian mà người điều tra cần sử dụng.
+This does not mean keeping every info log for the same duration as errors. Identify the truly important context set, how to retain it, and how long investigators need to use it.
 
-### Kiểm tra một cuộc điều tra giả định
+### Test a hypothetical investigation
 
-Hãy hỏi: “Nếu lỗi được phát hiện sau một tuần, còn đủ dữ liệu nào để hiểu hành vi?”. Dùng một record mẫu và những phụ thuộc của nó để kiểm tra chính sách.
+Ask: “If a bug is discovered after one week, what data remains to understand the behavior?” Use a sample record and its dependencies to validate the policy.
 
-Nếu traces hoặc dữ liệu phụ thuộc có thời gian sẵn khác logs, ghi rõ giới hạn correlation. Cùng một ID không làm mọi tín hiệu tự còn dữ liệu trong cùng khoảng.
+If traces or dependent data have different availability periods than logs, document the correlation limits. Sharing an ID does not automatically keep all signals available over the same window.
 
-## 10. Retention trong index khác archive
+## 10. Index retention differs from archiving
 
-Index phục vụ tập dữ liệu có thể tìm theo cơ chế và thời gian lưu tương ứng. Archive là một đích hoặc chính sách khác cần được cấu hình riêng.
+An index serves a searchable dataset according to its mechanism and retention period. An archive is a separate destination or policy that must be configured independently.
 
-Trước khi dùng archive làm phương án cho dữ liệu cũ, xác nhận:
+Before relying on an archive for older data, confirm:
 
-- Phạm vi logs nào được đưa vào archive?
-- Có bao gồm loại bị index exclusion theo cấu hình không?
-- Dữ liệu đã qua những xử lý nào?
-- Đích lưu, quyền và vòng đời dữ liệu là gì?
-- Cơ chế đưa trở lại khả năng tìm kiếm có phù hợp thời gian cần dùng không?
-- Mức sử dụng và công việc vận hành liên quan là gì?
+- Which logs are included in the archive?
+- Does it include types excluded from indexing per configuration?
+- What processing has the data undergone?
+- What are the storage destination, permissions, and data lifecycle?
+- Does the mechanism to restore searchability fit the needed timeline?
+- What are the associated usage and operational work?
 
-Không mặc định archive là raw backup của mọi log. Record bị loại tại nguồn hoặc chưa tới đường archive không thể được khôi phục từ một archive không có nó.
+Do not assume an archive is a raw backup of every log. Records dropped at the source or never reaching the archive path cannot be restored from an archive that does not have them.
 
-Một saved view cũng không lưu bản sao dữ liệu chỉ vì nó có query cho khoảng cũ.
+A saved view also does not store a copy of data just because it holds a query for an older range.
 
-## 11. Dữ liệu muộn và timestamp cần được tính trong thiết kế
+## 11. Late data and timestamps must be factored into design
 
-Một log mới ingest có thể mang timestamp cũ. Nếu đang thiết kế nhu cầu tìm theo tuổi dữ liệu, cần hiểu cách sản phẩm xác định thời gian và khả năng tiếp nhận dữ liệu muộn.
+A newly ingested log can carry an old timestamp. If designing for search needs by data age, understand how the product determines time and handles late-arriving data.
 
-Không chỉ lấy “đã gửi hôm nay” làm bảo đảm record sẽ tìm được trong một khoảng ngày tương ứng. Date remapper hoặc đồng hồ nguồn có thể đặt record vào một mốc khác.
+Do not take “sent today” as a guarantee that a record will be found within a corresponding date range. A date remapper or source clock can place the record at a different timestamp.
 
-Kiểm tra bằng fixture:
+Test with fixtures:
 
-- Timestamp hiện tại đúng múi giờ.
-- Timestamp có offset.
-- Record đến muộn trong phạm vi được hỗ trợ.
-- Giá trị thời gian không hợp lệ.
+- Current timestamp in the right timezone.
+- Timestamp with an offset.
+- Late-arriving record within supported limits.
+- Invalid time value.
 
-Đối chiếu kết quả thực tế theo phiên bản và sản phẩm. Không dùng một số ngày retention để suy mọi giới hạn timestamp hoặc hành vi xử lý.
+Compare actual behavior against your version and product. Do not use a retention day count to infer all timestamp limits or processing behavior.
 
-## 12. Quyền đọc và việc đổi index
+## 12. Read permissions and changing indexes
 
-Một thay đổi routing có thể làm record nằm trong phạm vi quyền khác. Người trước đây thấy log có thể không còn thấy nếu dữ liệu mới đi sang index khác.
+A routing change can place a record under a different permission scope. Someone who previously saw the log may no longer see it if new data goes to another index.
 
-Khi thiết kế, kiểm tra:
+When designing, check:
 
-- Nhóm nào cần đọc dữ liệu nào?
-- Cơ chế quyền của sản phẩm có áp dụng theo phạm vi mong muốn không?
-- View, dashboard và monitor đang tìm những tập dữ liệu nào?
-- Các vai trò quản lý index và quyền đọc logs có phù hợp không?
+- Which teams need to read which data?
+- Does the product's permission mechanism apply at the desired scope?
+- Which datasets do views, dashboards, and monitors query?
+- Are index management roles and log read permissions appropriate?
 
-Index không tự là một hàng rào cách ly hoàn chỉnh cho mọi yêu cầu. Nếu nhu cầu có điều kiện truy cập đặc thù, dùng mô hình quyền cùng kiến trúc được hỗ trợ và xác nhận phạm vi.
+An index is not automatically a complete isolation boundary for every requirement. If a requirement has strict access conditions, use supported permission models and architectures and verify the scope.
 
-Không thêm quyền rộng chỉ để một query cũ hết trống. Trước tiên xác định record đã đổi index hay người xem đang ở phạm vi khác.
+Do not grant broad permissions just to make an old query non-empty again. First determine whether the record moved indexes or the viewer is in a different scope.
 
-## 13. Mức sử dụng cần được tính theo dữ liệu thực tế
+## 13. Usage must be estimated from actual data
 
-Những yếu tố cần ước lượng:
+Factors to estimate:
 
 ```text
-Số record và khối lượng mỗi ngày theo nhóm.
-Tỷ lệ khớp từng index theo thứ tự.
-Tỷ lệ bị exclusion theo chính sách.
-Retention và lựa chọn sản phẩm.
-Lưu lượng đỉnh, debug tạm thời và số replica.
-Archive hoặc hoạt động tìm dữ liệu cũ nếu dùng.
+Daily record count and volume per group.
+Match ratio for each index in order.
+Exclusion ratio per policy.
+Retention and product options.
+Peak traffic, temporary debug, and replica counts.
+Archive or historical lookup activity if used.
 ```
 
-Các yếu tố có thể ảnh hưởng mức sử dụng theo những cách khác nhau. Không coi một phép nhân khối lượng với số ngày là hóa đơn Datadog cho mọi trường hợp.
+Factors can affect usage in different ways. Do not treat multiplying volume by days as the Datadog bill for every case.
 
-Ví dụ 2% record là error không có nghĩa giữ error lâu sẽ tạo đúng 2% tổng chi phí. Ingestion, loại dữ liệu, index, retention cùng những đường sử dụng khác còn có vai trò.
+For example, 2% of records being errors does not mean retaining errors longer creates exactly 2% of total cost. Ingestion, data types, indexes, retention, and other usage paths all play a role.
 
-Đánh giá bằng số liệu đại diện và mô hình của organization. Đọc chi phí cùng độ bao phủ; một con số giảm do mất thu thập không phải thành công tối ưu.
+Evaluate using representative figures and your organization's model. Read cost alongside coverage; a lower number caused by lost collection is not an optimization success.
 
-## 14. Tránh chia index theo chiều thay đổi liên tục
+## 14. Avoid splitting indexes along constantly changing dimensions
 
-Không nên thiết kế một index cho mỗi request, pod hoặc ID động. Những chiều đó phù hợp hơn với thuộc tính dữ liệu được quản lý, nếu thực sự cần và được phép.
+Do not design one index per request, pod, or dynamic ID. Those dimensions belong in managed data attributes, if truly needed and permitted.
 
-Một số dấu hiệu thiết kế cần xem lại:
+Signs a design needs review:
 
-- Danh mục index tăng theo mỗi rollout.
-- Nhiều index có cùng retention và quyền nhưng khác một tag nhỏ.
-- Không ai biết nguồn nào thuộc catch-all.
-- Filter trùng hoặc chồng mà không có thứ tự ưu tiên được ghi.
-- Dashboard phải chọn một danh sách index thay đổi liên tục.
+- The index list grows with every rollout.
+- Multiple indexes share the same retention and permissions but differ by a minor tag.
+- Nobody knows which sources land in the catch-all.
+- Duplicate or overlapping filters with no documented priority order.
+- Dashboards must select an ever-changing list of indexes.
 
-Chọn nhóm chính sách ổn định, dùng tags cùng field để điều tra chi tiết. Giới hạn và khả năng tổ chức index cần được kiểm tra theo sản phẩm thực tế.
+Choose stable policy groups, and use tags and fields for detailed investigation. Index limits and organizational capabilities must be verified against the actual product.
 
-## 15. Quy trình kiểm chứng trước triển khai
+## 15. Pre-rollout verification workflow
 
-### Bước 1: lập hợp đồng
+### Step 1: establish the contract
 
-Ghi mục đích, filter, thứ tự, retention, exclusion, owner và những ngữ cảnh cần giữ.
+Document purpose, filter, order, retention, exclusions, owner, and required context.
 
-### Bước 2: kiểm tra dữ liệu sau pipeline
+### Step 2: inspect post-pipeline data
 
-Chọn record đại diện và xác nhận service, env, status, source cùng những field routing thực tế.
+Pick representative records and confirm `service`, `env`, `status`, `source`, and actual routing fields.
 
-### Bước 3: lập ma trận khớp
+### Step 3: build a match matrix
 
-Với mỗi record, liệt kê mọi filter có thể khớp rồi chọn index đầu tiên theo thứ tự. Thử cả giao giữa audit, error, service và lab.
+For each record, list every filter it could match and select the first index in order. Test intersections across audit, error, service, and lab.
 
-### Bước 4: kiểm tra chính sách trong index
+### Step 4: check in-index policies
 
-Xác định record có bị exclusion hoặc giới hạn liên quan không. Không mặc định catch-all nhận lại phần bị loại.
+Determine whether the record hits exclusions or relevant limits. Do not assume the catch-all picks up excluded records.
 
-### Bước 5: thử dữ liệu mới ở phạm vi nhỏ
+### Step 5: test new data at small scale
 
-Dùng probe theo chính sách được phép. Xác nhận index đích, khả năng tìm kiếm cùng quyền và query thực tế.
+Use an authorized probe per policy. Verify target index, searchability, permissions, and actual queries.
 
-### Bước 6: kiểm tra downstream
+### Step 6: check downstream consumers
 
-Mở các view, dashboard và monitor quan trọng. Xác nhận chúng tìm đúng dữ liệu mới, không chỉ còn record lịch sử ở index cũ.
+Open critical views, dashboards, and monitors. Verify they find the new data, not only historical records in an old index.
 
-Không thay nhiều lớp collector, parser và routing cùng lúc nếu điều đó làm bạn không xác định được nguyên nhân khác biệt.
+Do not change multiple collector, parser, and routing layers at once if doing so prevents isolating the cause of differences.
 
-## 16. Thay retention hoặc thứ tự cần kế hoạch dữ liệu
+## 16. Changing retention or order requires a data plan
 
-Trước khi thay, xác định ảnh hưởng đến dữ liệu mới và dữ liệu đã có theo hành vi sản phẩm. Không mặc định mọi thay đổi chỉ tác động tương lai.
+Before making changes, determine the impact on new data and existing data according to product behavior. Do not assume every change affects only the future.
 
-### Giảm retention
+### Reducing retention
 
-Có thể làm dữ liệu cũ không còn trong phạm vi tìm như trước theo cơ chế áp dụng. Cần kiểm tra hành vi cụ thể và nhu cầu điều tra còn mở trước thay đổi.
+Can remove older data from the searchable range earlier depending on enforcement behavior. Check specific behavior and open investigation needs before changing.
 
-### Tăng retention
+### Increasing retention
 
-Không tự khôi phục record đã hết lưu hoặc chưa từng được index. Nếu còn một nguồn khác được giữ, việc tìm lại cần cơ chế phù hợp, không phải chỉ sửa một giá trị.
+Does not automatically restore expired or never-indexed records. If another source still holds the data, retrieving it requires an appropriate mechanism, not just editing a number.
 
-### Đổi thứ tự routing
+### Changing routing order
 
-Có thể thay index của dữ liệu mới, kéo theo retention, quyền và các query phụ thuộc. Dữ liệu lịch sử không tự chuyển sang nhóm mới chỉ vì thứ tự hiện tại thay đổi.
+Can change the index for new data, affecting retention, permissions, and dependent queries. Historical data does not automatically migrate to the new group just because the current order changed.
 
-Ghi mốc triển khai và phạm vi. Khi cần so trước/sau, biết hai bên đang thuộc chính sách nào.
+Record the rollout timestamp and scope. When comparing before/after, know which policy each side belongs to.
 
-## 17. Theo dõi sau triển khai
+## 17. Post-rollout monitoring
 
-Theo dõi:
+Monitor:
 
-- Tỷ lệ và khối lượng record vào từng index so với dự kiến.
-- Nguồn mới hoặc thiếu field rơi vào catch-all.
-- Exclusion có loại đúng tập cần giảm không.
-- Người dùng có thể tìm những record được kỳ vọng.
-- Monitor và dashboard vẫn có dữ liệu phù hợp.
-- Mức sử dụng và khối lượng đỉnh theo cùng phạm vi đo.
+- Ratio and volume of records entering each index vs. expectations.
+- New sources or records missing fields falling into the catch-all.
+- Whether exclusions drop the intended subset.
+- Whether users can find expected records.
+- Whether monitors and dashboards continue receiving appropriate data.
+- Usage and peak volume under the same measurement scope.
 
-Catch-all cần owner cùng cách xử lý dữ liệu chưa phân loại. Nếu nó nhận nhiều production errors, có thể routing hoặc schema đã lệch.
+The catch-all needs an owner and a process for handling unclassified data. If it receives many production errors, routing or schema may have drifted.
 
-Một index ít dữ liệu hơn chưa chắc là tín hiệu tốt. Kiểm tra đầu vào, field chuẩn và độ bao phủ để tránh nhầm mất logs với tối ưu.
+An index receiving less data is not necessarily good news. Check inputs, normalized fields, and coverage to avoid mistaking dropped logs for optimization.
 
-## 18. Mẫu chính sách index
+## 18. Index policy template
 
 ```text
-Tên và mục đích index:
-Người hoặc nhóm phụ trách:
-Nhu cầu truy vấn:
-Mục tiêu retention và căn cứ nội bộ:
-Lựa chọn sản phẩm đã xác nhận:
+Index name and purpose:
+Responsible person or team:
+Query needs:
+Retention target and internal rationale:
+Confirmed product option:
 
-Filter trên dữ liệu sau pipeline:
-Vị trí trong thứ tự:
-Những filter chồng và lý do ưu tiên:
-Exclusion nếu có:
-Hành vi với record chưa phân loại:
+Filter on post-pipeline data:
+Position in order:
+Overlapping filters and priority rationale:
+Exclusions if any:
+Behavior for unclassified records:
 
-Quyền đọc và quản lý:
-Ngữ cảnh cần giữ để điều tra:
-Archive hoặc đường khác đã cấu hình:
-Ước lượng mức sử dụng:
+Read and management permissions:
+Context to preserve for investigation:
+Configured archive or other paths:
+Usage estimate:
 
-Record mẫu và index mong đợi:
-Bằng chứng dữ liệu mới:
-View / monitor cần cập nhật:
-Mốc thay đổi và điều kiện đánh giá lại:
+Sample records and expected index:
+New data evidence:
+Views / monitors to update:
+Change timestamp and review trigger:
 ```
 
-Mẫu là tài liệu thiết kế, không phải schema API. Không đưa secret hoặc payload nhạy cảm vào record mẫu.
+The template is a design document, not an API schema. Do not include secrets or sensitive payloads in sample records.
 
-## 19. Bài tập thực hành tư duy
+## 19. Thinking exercise
 
-Một cấu hình đặt index `all-logs` ở đầu với filter rộng. Sau nó là `prod-errors` và `checkout-prod`. Đội vận hành muốn giữ errors lâu hơn nhưng thấy phần lớn logs vẫn theo chính sách chung. Trong `checkout-prod`, một exclusion được cho là sẽ đưa health-check logs xuống index cuối.
+A configuration places an `all-logs` index first with a broad filter. Below it are `prod-errors` and `checkout-prod`. The operations team wants to keep errors longer but sees most logs still following the general policy. Inside `checkout-prod`, an exclusion is assumed to send health-check logs down to the final index.
 
-Hãy trả lời:
+Answer:
 
-1. Vì sao các index cụ thể có thể không nhận dữ liệu dự kiến?
-2. Cần thiết kế lại thứ tự và giao giữa filter như thế nào?
-3. Vì sao exclusion không phải routing dự phòng?
-4. Những record mẫu nào cần thử để xác nhận chính sách?
-5. Giữ error lâu nhưng info ngắn có thể làm thiếu ngữ cảnh gì?
-6. Nếu đổi thứ tự hôm nay, dữ liệu cũ có tự chuyển index không?
-7. View, quyền và monitor cần được kiểm tra ra sao?
-8. Vì sao không thể suy chi phí chỉ từ tỷ lệ error records?
+1. Why might the specific indexes fail to receive expected data?
+2. How should the order and filter intersections be redesigned?
+3. Why is an exclusion not fallback routing?
+4. Which sample records should be tested to verify the policy?
+5. What context might be lost by keeping errors long-term while keeping info logs short-term?
+6. If the order is changed today, does old data automatically move indexes?
+7. How should views, permissions, and monitors be checked?
+8. Why can't cost be inferred solely from the percentage of error records?
 
-Bài làm đạt yêu cầu khi xác định index đầu tiên khớp, tách exclusion và kiểm tra dữ liệu mới cùng lịch sử theo đúng phạm vi.
+An answer is satisfactory when it identifies the first-matching index, separates exclusions, and verifies both new and historical data within the proper scope.
 
-## 20. Tự kiểm tra
+## 20. Self-check
 
-1. Nhu cầu nào nên quyết định việc nhóm dữ liệu thành index?
-2. Vì sao filter phải dựa trên record sau xử lý?
-3. Một record khớp nhiều index được xử lý theo ý nghĩa thứ tự nào trong mô hình thông thường?
-4. Catch-all có ích và có rủi ro gì nếu đặt sai vị trí?
-5. Routing, exclusion và retention khác nhau thế nào?
-6. Vì sao cần giữ ngữ cảnh liên quan chứ không chỉ record lỗi?
-7. Index retention khác archive ở những điều kiện sử dụng nào?
-8. Giảm hoặc tăng retention có thể tác động lịch sử ra sao?
-9. Những bằng chứng nào xác nhận một chính sách mới đáp ứng cả truy vấn và mức sử dụng?
+1. Which requirements should guide grouping data into indexes?
+2. Why must filters rely on post-processing records?
+3. How is a record matching multiple indexes handled in order under the standard model?
+4. What are the benefits and risks of a misplaced catch-all?
+5. How do routing, exclusion, and retention differ?
+6. Why keep related context rather than only error records?
+7. Under what usage conditions does index retention differ from archiving?
+8. How can reducing or increasing retention affect history?
+9. What evidence confirms a new policy satisfies both queries and usage?
 
-Hãy trả lời bằng filter, thứ tự, một record mẫu và nhu cầu lưu cụ thể. Thiết kế index có giá trị khi người vận hành biết dữ liệu đi đâu, còn trong bao lâu và có đủ để trả lời câu hỏi điều tra khi cần.
+Answer with specific filters, order, a sample record, and a concrete retention need. Index design is valuable when operators know where data goes, how long it stays, and whether enough remains to answer investigation questions when needed.

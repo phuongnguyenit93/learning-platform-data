@@ -1,350 +1,350 @@
-# Kiến trúc core Agent, Trace Agent, Process Agent và system-probe
+# Architecture of Core Agent, Trace Agent, Process Agent, and system-probe
 
-“Đã cài Datadog Agent” không đồng nghĩa mọi loại dữ liệu đã được thu thập. Một máy có metrics CPU nhưng chưa có traces; một dịch vụ đã có APM nhưng chưa có dữ liệu tiến trình chi tiết; một tính năng quan sát mức hệ điều hành có thể cần thành phần và quyền riêng.
+“Datadog Agent is installed” does not mean every type of data is already being collected. A machine may have CPU metrics without traces; a service may already have APM without detailed process data; an OS-level observability feature may require its own component and permissions.
 
-Datadog Agent nên được hiểu như một bộ thành phần phối hợp. Trong bài này, chúng ta tập trung vào **core Agent**, **Trace Agent**, **Process Agent** và **system-probe**: mỗi thành phần nhận dữ liệu gì, xử lý ở đâu và cần kiểm tra chặng nào khi dữ liệu không xuất hiện.
+The Datadog Agent should be understood as a set of collaborating components. In this lesson, we focus on the **core Agent**, **Trace Agent**, **Process Agent**, and **system-probe**: what data each component receives, where it processes it, and which stage to check when data does not appear.
 
-Mục tiêu là xây dựng nền tảng cho việc kết nối metrics, logs và APM traces, điều tra lỗi hoặc độ trễ, quản lý tag và kiểm soát chi phí thu thập. Cách đóng gói, mặc định bật tắt và chi tiết triển khai có thể khác theo phiên bản, hệ điều hành và môi trường. Các sơ đồ trong bài biểu diễn trách nhiệm chính, không thay thế cấu hình của một phiên bản cụ thể.
+The goal is to build a foundation for correlating metrics, logs, and APM traces, investigating errors or latency, managing tags, and controlling collection costs. Packaging, default enablement, and implementation details may vary by version, operating system, and environment. The diagrams in this lesson represent core responsibilities and do not replace the configuration of a specific version.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả vai trò của bốn thành phần và phân biệt chúng với instrumentation trong ứng dụng.
-- Vẽ đường đi cơ bản của metrics, logs, traces và dữ liệu tiến trình.
-- Giải thích vai trò đặc biệt của system-probe và nhu cầu quyền của nó.
-- Phân biệt lỗi thu thập cục bộ với lỗi chuyển tiếp tới Datadog.
-- Chọn thành phần cần kiểm tra đầu tiên theo loại dữ liệu bị thiếu.
-- Đánh giá tác động của việc bật thêm khả năng thu thập.
+- Describe the roles of the four components and distinguish them from in-application instrumentation.
+- Sketch the basic path of metrics, logs, traces, and process data.
+- Explain the special role of `system-probe` and its permission requirements.
+- Distinguish local collection errors from forwarding errors to Datadog.
+- Choose which component to inspect first based on the missing data type.
+- Evaluate the impact of enabling additional collection capabilities.
 
-Bạn nên hiểu tiến trình, cổng mạng và container ở mức cơ bản. Bài học không yêu cầu cài Agent hoặc bật các tính năng cần quyền cao.
+You should have a basic understanding of processes, network ports, and containers. This lesson does not require installing the Agent or enabling features that need elevated privileges.
 
-## 2. Nhìn Agent như một bộ thành phần
+## 2. Viewing the Agent as a Set of Components
 
-Một triển khai Datadog Agent có thể gồm nhiều tiến trình hoặc thành phần logic. Không phải thành phần nào cũng hoạt động trong mọi triển khai.
+A Datadog Agent deployment may consist of multiple processes or logical components. Not every component runs in every deployment.
 
 ```mermaid
 flowchart LR
-    H[Hạ tầng và integration] --> C[Core Agent]
-    L[Logs đã cấu hình thu thập] --> C
-    M[Metrics từ ứng dụng qua đầu vào phù hợp] --> C
-    A[Ứng dụng có instrumentation] --> T[Trace Agent]
-    O[Thông tin tiến trình / container] --> P[Process Agent]
-    K[Telemetry mức hệ điều hành] --> S[system-probe]
-    S -->|Dữ liệu cục bộ cho tính năng hỗ trợ| P
-    C --> D[Datadog site và organization đích]
+    H[Infrastructure and integrations] --> C[Core Agent]
+    L[Configured log collection] --> C
+    M[Application metrics via supported inputs] --> C
+    A[Instrumented application] --> T[Trace Agent]
+    O[Process / container information] --> P[Process Agent]
+    K[OS-level telemetry] --> S[system-probe]
+    S -->|Local data for supported features| P
+    C --> D[Target Datadog site and organization]
     T --> D
     P --> D
 ```
 
-Sơ đồ minh họa một mô hình thường gặp. Một số đường thu thập và thành phần tiêu thụ dữ liệu của system-probe phụ thuộc tính năng, nền tảng và phiên bản. Không nên đọc sơ đồ như danh sách mọi tiến trình hoặc mọi đường kết nối nội bộ.
+The diagram illustrates a common model. Some collection paths and components consuming `system-probe` data depend on the feature, platform, and version. Do not read the diagram as a list of all processes or all internal connection paths.
 
-Điểm quan trọng là **không giả định toàn bộ traces và dữ liệu tiến trình luôn đi qua pipeline metrics của core Agent**. Các thành phần có trách nhiệm xử lý và chuyển tiếp riêng. Một luồng hoạt động chưa chứng minh mọi luồng còn lại đều hoạt động.
+The key point is **not to assume that all traces and process data always pass through the core Agent's metrics pipeline**. Components have separate processing and forwarding responsibilities. One working stream does not prove all remaining streams are working.
 
-### Bảng trách nhiệm
+### Responsibility Table
 
-| Thành phần | Trách nhiệm chính trong phạm vi bài | Nguồn dữ liệu tiêu biểu | Khi nào cần kiểm tra? |
+| Component | Primary Responsibility in This Lesson | Typical Data Sources | When to Check? |
 | --- | --- | --- | --- |
-| Core Agent | Thu thập metrics hạ tầng và integration, nhận metrics qua đầu vào hỗ trợ, vận hành pipeline logs khi được cấu hình | Hệ điều hành, integration check, DogStatsD, nguồn logs | Thiếu host metrics, integration metrics hoặc logs |
-| Trace Agent | Nhận và xử lý dữ liệu tracing từ nguồn phù hợp, chuyển tiếp theo cấu hình APM | Thư viện instrumentation hoặc nguồn tracing được hỗ trợ | Có request nhưng không thấy traces hoặc dữ liệu APM mong đợi |
-| Process Agent | Thu thập thông tin tiến trình và dữ liệu liên quan theo tính năng được bật | Hệ điều hành, tiến trình, container và nguồn bổ sung | Thiếu thông tin tiến trình hoặc dữ liệu liên quan |
-| system-probe | Thu thập telemetry mức hệ điều hành cho các tính năng được hỗ trợ | Cơ chế hệ điều hành, bao gồm eBPF trên các luồng Linux phù hợp | Tính năng phụ thuộc probe không có dữ liệu hoặc probe không khởi động được |
+| Core Agent | Collect infrastructure and integration metrics, receive metrics via supported inputs, run the logs pipeline when configured | Operating system, integration checks, DogStatsD, log sources | Missing host metrics, integration metrics, or logs |
+| Trace Agent | Receive and process tracing data from supported sources, forward according to APM configuration | Instrumentation libraries or supported tracing sources | Requests occur but expected traces or APM data do not appear |
+| Process Agent | Collect process information and related data according to enabled features | Operating system, processes, containers, and supplementary sources | Missing process information or related data |
+| system-probe | Collect OS-level telemetry for supported features | OS mechanisms, including eBPF on supported Linux flows | Probe-dependent features lack data or probe fails to start |
 
-## 3. Core Agent: metrics, integration và pipeline thu thập nền tảng
+## 3. Core Agent: Metrics, Integrations, and the Foundational Collection Pipeline
 
-Core Agent là thành phần trung tâm trong nhiều triển khai quan sát hạ tầng. Nó chạy các tác vụ thu thập, nhận dữ liệu từ một số đầu vào và tổ chức chuyển tiếp dữ liệu tới Datadog.
+The Core Agent is the central component in many infrastructure observability deployments. It runs collection tasks, receives data from several inputs, and organizes forwarding data to Datadog.
 
-### Thu thập theo chu kỳ
+### Periodic Collection
 
-Một integration check có thể đọc thông tin từ hệ điều hành, gọi một endpoint của dịch vụ hoặc truy vấn một nguồn được cấu hình. Kết quả thường là metrics và các thông tin liên quan theo integration.
+An integration check can read information from the operating system, call a service endpoint, or query a configured source. The result is typically metrics and integration-related information.
 
 ```text
-Lịch thu thập
-→ thực thi check
-→ đọc hoặc nhận dữ liệu
-→ gắn ngữ cảnh phù hợp
-→ xử lý / tổng hợp theo pipeline
-→ chuyển tiếp tới Datadog
+Collection schedule
+→ execute check
+→ read or receive data
+→ attach appropriate context
+→ process / aggregate in pipeline
+→ forward to Datadog
 ```
 
-Mỗi chặng có thể lỗi riêng. Một Agent đang chạy không đảm bảo check đã kết nối được cơ sở dữ liệu. Check kết nối được cũng chưa chứng minh metrics đã được gửi thành công ra ngoài.
+Each stage can fail independently. A running Agent does not guarantee a check has connected to the database. A check connecting successfully also does not prove metrics were successfully sent out.
 
-### Nhận metrics ứng dụng qua DogStatsD
+### Receiving Application Metrics via DogStatsD
 
-DogStatsD là một đầu vào thường gặp để ứng dụng gửi metrics tới Agent. Ví dụ, ứng dụng có thể phát số lượng công việc hoàn tất hoặc thời gian một thao tác thông qua client tương thích.
+DogStatsD is a common input for applications to send metrics to the Agent. For example, an application can emit the count of completed jobs or the duration of an operation through a compatible client.
 
-Cổng UDP 8125 là một giá trị thường gặp trong cấu hình DogStatsD; đầu vào thực tế có thể được cấu hình khác hoặc dùng cơ chế được hỗ trợ khác. Không dùng số cổng minh họa làm bằng chứng rằng một triển khai cụ thể đang lắng nghe tại đó.
+UDP port 8125 is a common value in DogStatsD configuration; the actual input may be configured differently or use another supported mechanism. Do not use an illustrative port number as proof that a specific deployment is listening there.
 
-Ứng dụng gửi một gói dữ liệu chưa đảm bảo metric đã đi hết pipeline. Cần kiểm tra tên metric, định dạng, đường kết nối, tag và việc chuyển tiếp.
+An application sending a packet does not guarantee the metric made it all the way through the pipeline. You need to verify the metric name, format, connection path, tags, and forwarding.
 
-### Thu thập logs cần được cấu hình
+### Log Collection Must Be Configured
 
-Pipeline logs không có nghĩa Agent tự đọc mọi file log trên máy. Cần xác định nguồn, quyền đọc, cách nhận diện dữ liệu và các quy tắc xử lý tương ứng.
+Having a logs pipeline does not mean the Agent automatically reads every log file on the machine. You must specify the sources, read permissions, how data is identified, and the corresponding processing rules.
 
-Một số ví dụ lỗi:
+Some examples of failures:
 
-- Đường dẫn file không khớp file ứng dụng thực sự ghi.
-- Tài khoản chạy Agent không có quyền đọc.
-- Log container không được phát theo nguồn mà cơ chế thu thập đang theo dõi.
-- Bộ lọc loại bỏ bản ghi cần điều tra.
+- The file path does not match the file the application actually writes to.
+- The account running the Agent lacks read permissions.
+- Container logs are not emitted through the source that the collection mechanism is monitoring.
+- Filters drop the records needed for investigation.
 
-Vì vậy, có CPU metrics không chứng minh logs đã được bật và cấu hình đúng.
+Therefore, having CPU metrics does not prove logs are enabled and properly configured.
 
-## 4. Trace Agent: điểm nhận và xử lý dữ liệu tracing
+## 4. Trace Agent: Receiving and Processing Tracing Data
 
-Trace Agent phục vụ luồng APM tracing. Trong một mô hình phổ biến, thư viện instrumentation trong ứng dụng tạo spans, gom dữ liệu và gửi tới Trace Agent. Trace Agent xử lý dữ liệu theo cấu hình rồi chuyển tiếp tới Datadog.
+The Trace Agent serves the APM tracing flow. In a common model, an instrumentation library in the application creates spans, batches the data, and sends it to the Trace Agent. The Trace Agent processes the data according to configuration and forwards it to Datadog.
 
 ```text
-Request thực tế
-→ instrumentation tạo spans
-→ thư viện gửi dữ liệu
-→ Trace Agent nhận và xử lý
-→ endpoint Datadog
-→ truy vấn trong phạm vi dữ liệu còn sẵn
+Actual request
+→ instrumentation creates spans
+→ library sends data
+→ Trace Agent receives and processes
+→ Datadog endpoint
+→ query within available retained data
 ```
 
-### Trace Agent không thay thế instrumentation
+### Trace Agent Does Not Replace Instrumentation
 
-Nếu ứng dụng chưa tạo spans cho một thao tác, Trace Agent không tự biết toàn bộ cấu trúc bên trong đoạn mã đó chỉ vì nó chạy cùng máy.
+If the application does not create spans for an operation, the Trace Agent cannot automatically know the full internal structure of that code just because it runs on the same machine.
 
-Một trace có thể gồm các thao tác tự động được thư viện hỗ trợ và các span được bổ sung thủ công. Mức độ chi tiết phụ thuộc instrumentation, việc truyền ngữ cảnh và các chính sách thu thập.
+A trace can consist of operations automatically captured by a supported library and manually added spans. The level of detail depends on instrumentation, context propagation, and collection policies.
 
-Một số khả năng quan sát tự động có mô hình riêng. Không suy ra rằng mọi tính năng như vậy cho dữ liệu tương đương một ứng dụng đã instrument đầy đủ.
+Some automatic observability capabilities have their own models. Do not infer that all such features provide data equivalent to a fully instrumented application.
 
-### Đường kết nối từ ứng dụng tới Trace Agent
+### Connection Path from Application to Trace Agent
 
-Cổng TCP 8126 là một giá trị thường gặp cho đầu vào tracing. Triển khai cũng có thể dùng Unix domain socket hoặc cấu hình khác được hỗ trợ.
+TCP port 8126 is a common value for the tracing input. Deployments can also use a Unix domain socket or another supported configuration.
 
-Khi thiếu traces, kiểm tra:
+When traces are missing, check:
 
-- Ứng dụng có tạo và gửi dữ liệu tracing không?
-- Địa chỉ Agent ứng dụng sử dụng có đúng không?
-- Đầu vào tracing có được bật và có thể truy cập từ ứng dụng không?
-- Có giới hạn mạng, socket hoặc quyền truy cập không?
-- Trace Agent có gửi tiếp được tới Datadog không?
-- Dữ liệu có bị ảnh hưởng bởi sampling hoặc điều kiện giữ lại không?
+- Is the application generating and sending tracing data?
+- Is the Agent address used by the application correct?
+- Is the tracing input enabled and reachable from the application?
+- Are there network, socket, or access permission restrictions?
+- Can the Trace Agent forward data to Datadog?
+- Is the data affected by sampling or retention conditions?
 
-Không thử sửa lỗi bằng cách mở đầu vào tracing ra mọi mạng một cách tùy tiện. Chọn phạm vi lắng nghe và kết nối theo topology thực tế cùng yêu cầu bảo vệ môi trường.
+Do not try to fix the issue by arbitrarily exposing the tracing input to all networks. Choose the listening scope and connection method based on actual topology and environment security requirements.
 
-### Nhận dữ liệu không đồng nghĩa nhìn thấy mọi request
+### Receiving Data Does Not Mean Seeing Every Request
 
-Trace Agent có nhận payload không chứng minh mọi request sẽ có thể được tìm lại. Instrumentation, sampling, xử lý và thời gian lưu ảnh hưởng đến tập dữ liệu quan sát được.
+The Trace Agent receiving payloads does not prove every request will be searchable. Instrumentation, sampling, processing, and retention periods affect the observable dataset.
 
-Khi một trace không xuất hiện, cần phân biệt thiếu dữ liệu ở nguồn, lỗi đường gửi và giới hạn của dữ liệu được giữ. Không mặc định quy mọi trường hợp cho một lỗi mạng.
+When a trace does not appear, distinguish between missing data at the source, sending path failures, and retention limits. Do not default to blaming every case on a network error.
 
-## 5. Process Agent: góc nhìn tiến trình và ngữ cảnh thực thi
+## 5. Process Agent: Process View and Execution Context
 
-Process Agent thu thập dữ liệu tiến trình và dữ liệu liên quan theo cấu hình cùng tính năng sử dụng. Góc nhìn này giúp trả lời các câu hỏi như tiến trình nào đang chạy, mức sử dụng tài nguyên của tiến trình ra sao hoặc dữ liệu tiến trình liên hệ với container nào.
+The Process Agent collects process data and related data according to configuration and enabled features. This view helps answer questions such as which processes are running, what their resource usage looks like, or which container a process is associated with.
 
-Nó bổ sung cho góc nhìn dịch vụ. Một dịch vụ có thể gồm nhiều tiến trình và instance; một tiến trình có thể xử lý nhiều request đồng thời.
+It complements the service view. A service can consist of multiple processes and instances; a process can handle many concurrent requests.
 
-### Tiến trình khác request
+### Processes Differ from Requests
 
 ```text
-Tiến trình:
-Một đơn vị thực thi có vòng đời và tài nguyên của nó.
+Process:
+An execution unit with its own lifecycle and resources.
 
 Request:
-Một lần xử lý công việc, có thể đi qua nhiều tiến trình và dịch vụ.
+A unit of work processing that may span multiple processes and services.
 ```
 
-Do đó, dữ liệu tiến trình không tự mô tả đầy đủ đường đi của một request. Muốn hiểu thao tác nào trong request chậm, thường cần traces và dữ liệu ứng dụng phù hợp.
+Consequently, process data alone does not fully describe the path of a request. To understand which operation inside a request is slow, you usually need traces and appropriate application data.
 
-Ngược lại, một trace chậm không tự chỉ rõ tiến trình đang chịu áp lực tài nguyên gì. Dữ liệu tiến trình có thể bổ sung ngữ cảnh để kiểm tra giả thuyết.
+Conversely, a slow trace does not automatically show what resource pressure a process is under. Process data can add context to test hypotheses.
 
-### Dữ liệu có điều kiện thu thập riêng
+### Data Has Specific Collection Conditions
 
-Không phải chỉ cần Process Agent tồn tại là mọi khả năng quan sát tiến trình đã được bật. Cần xác định tính năng, cấu hình và quyền truy cập dữ liệu hệ điều hành tương ứng.
+The mere existence of the Process Agent does not mean all process observability capabilities are enabled. You must verify the corresponding features, configuration, and OS data access permissions.
 
-Khi triển khai trong container, khả năng nhìn thấy tiến trình có thể bị ảnh hưởng bởi namespace, thông tin host được cung cấp và cách đóng gói. Cần kiểm tra phạm vi nhìn thấy thay vì giả định một container có toàn bộ góc nhìn của host.
+When deployed in containers, process visibility can be affected by namespaces, host information provided, and packaging. Verify the visibility scope rather than assuming a container has the full host view.
 
-Thông tin tiến trình hoặc dòng lệnh cũng có thể chứa dữ liệu nhạy cảm nếu ứng dụng truyền secret qua tham số. Cần đánh giá dữ liệu phát ra, xử lý che thông tin theo khả năng hỗ trợ và giới hạn quyền xem phù hợp.
+Process or command-line information can also contain sensitive data if an application passes secrets via arguments. Evaluate emitted data, apply supported scrubbing/redaction, and restrict viewing permissions appropriately.
 
-## 6. system-probe: telemetry mức hệ điều hành cho các tính năng hỗ trợ
+## 6. system-probe: OS-Level Telemetry for Supported Features
 
-system-probe là một thành phần thu thập ở mức hệ điều hành, phục vụ các tính năng cần dữ liệu sâu hơn so với những phép đo thông thường. Trên các luồng Linux phù hợp, nó có thể sử dụng eBPF để quan sát hoạt động theo khả năng của hệ điều hành và tính năng đang bật.
+`system-probe` is an OS-level collection component serving features that need deeper data than standard measurements. On supported Linux flows, it can use eBPF to observe activity based on OS capabilities and enabled features.
 
-Không nên đồng nhất system-probe với toàn bộ Agent hoặc coi nó là yêu cầu cho mọi loại dữ liệu. Nhiều metrics hạ tầng, logs và traces có thể sử dụng các đường thu thập không phụ thuộc vào việc bật system-probe.
+Do not equate `system-probe` with the entire Agent or treat it as required for every data type. Many infrastructure metrics, logs, and traces use collection paths that do not depend on enabling `system-probe`.
 
-### Vì sao cần tách thành phần này?
+### Why Separate This Component?
 
-Thu thập ở mức hệ điều hành có thể cần quyền hoặc khả năng truy cập khác với việc đọc một file log hay nhận payload tracing. Việc tách trách nhiệm giúp quản lý phần thu thập đặc thù và phần tiêu thụ dữ liệu liên quan.
+OS-level collection may require different privileges or access capabilities than reading a log file or receiving tracing payloads. Separating responsibilities helps manage specialized collection separately from data consumption.
 
-Trong một số luồng quan sát mạng, dữ liệu system-probe thu được được cung cấp cục bộ cho thành phần sử dụng, chẳng hạn Process Agent theo mô hình của tính năng. Cách giao tiếp và thành phần tiêu thụ cụ thể phụ thuộc phiên bản và triển khai.
+In some network observability flows, data collected by `system-probe` is provided locally to a consuming component, such as the Process Agent according to the feature's design. The exact communication mechanism and consuming component depend on the version and deployment.
 
-Không coi system-probe là một endpoint công khai để ứng dụng gửi mọi telemetry, cũng không mặc định nó trực tiếp gửi mọi dữ liệu của hệ thống lên Datadog.
+Do not treat `system-probe` as a public endpoint for applications to send all telemetry to, nor assume it sends all system data directly to Datadog.
 
-### Điều kiện cần kiểm tra trước khi bật
+### Conditions to Check Before Enabling
 
-- Hệ điều hành và phiên bản có được tính năng hỗ trợ không?
-- Kernel hoặc cơ chế hệ điều hành có đáp ứng yêu cầu không?
-- Môi trường container có cung cấp các tài nguyên và khả năng cần thiết không?
-- Quyền được cấp đã đúng mức cần thiết cho tính năng chưa?
-- Thành phần sử dụng dữ liệu probe có được bật và kết nối đúng không?
+- Are the OS and version supported by the feature?
+- Do the kernel or OS mechanisms meet the requirements?
+- Does the container environment provide the necessary resources and capabilities?
+- Are the granted permissions scoped appropriately for the feature?
+- Is the component consuming probe data enabled and properly connected?
 
-Không bật chế độ đặc quyền rộng chỉ vì probe chưa hoạt động. Cần xác định yêu cầu của đúng tính năng và nền tảng, sau đó cấp phạm vi cần thiết theo mô hình triển khai.
+Do not enable broad privileged mode just because the probe is not working. Identify the requirements of the exact feature and platform, then grant the necessary scope according to the deployment model.
 
-### Probe không tự giải thích nguyên nhân ứng dụng
+### The Probe Does Not Automatically Explain Application Causes
 
-Dữ liệu mức hệ điều hành có thể giúp thấy dấu hiệu kết nối, hoạt động hoặc giới hạn liên quan. Để biết vì sao một thao tác nghiệp vụ chậm, vẫn cần đối chiếu với dịch vụ, request, logs và thay đổi liên quan.
+OS-level data can reveal signs of connections, activity, or related limits. To know why a business operation is slow, you still need to correlate with services, requests, logs, and related changes.
 
-Một quan sát mức thấp là bằng chứng bổ sung. Nó không thay thế ngữ cảnh nghiệp vụ hoặc tự chứng minh quan hệ nhân quả.
+A low-level observation is supporting evidence. It does not replace business context or prove causality on its own.
 
-## 7. Ba ranh giới kết nối cần phân biệt
+## 7. Three Connection Boundaries to Distinguish
 
-### Ranh giới A: nguồn tới thành phần thu thập
+### Boundary A: Source to Collection Component
 
-Ví dụ: ứng dụng gửi tracing tới Trace Agent, integration check đọc dữ liệu cơ sở dữ liệu, pipeline logs đọc file.
+Examples: an application sending tracing to the Trace Agent, an integration check reading database data, the logs pipeline reading a file.
 
-Lỗi thường liên quan địa chỉ, quyền đọc, cấu hình nguồn, định dạng hoặc khả năng truy cập trong môi trường triển khai.
+Failures usually involve address, read permissions, source configuration, format, or reachability in the deployment environment.
 
-### Ranh giới B: giao tiếp cục bộ giữa các thành phần
+### Boundary B: Local Inter-Component Communication
 
-Ví dụ: thành phần sử dụng cần đọc dữ liệu từ system-probe qua cơ chế cục bộ được hỗ trợ.
+Example: a consuming component needing to read data from `system-probe` via a supported local mechanism.
 
-Lỗi có thể liên quan socket, quyền, trạng thái thành phần hoặc cấu hình không khớp. Khả năng gửi ra Internet không chứng minh giao tiếp cục bộ này đang hoạt động.
+Failures can involve sockets, permissions, component state, or mismatched configuration. Internet connectivity does not prove this local communication is working.
 
-### Ranh giới C: thành phần chuyển tiếp tới Datadog
+### Boundary C: Component Forwarding to Datadog
 
-Lỗi có thể liên quan site, API key, DNS, proxy, TLS, firewall hoặc endpoint ghi đè. Mỗi pipeline cần được kiểm tra theo cấu hình có hiệu lực.
+Failures can involve site, API key, DNS, proxy, TLS, firewall, or endpoint overrides. Each pipeline must be checked against its effective configuration.
 
 ```text
-Nguồn đã tạo dữ liệu?
+Did the source generate data?
         ↓
-Thành phần thu thập đã nhận?
+Did the collection component receive it?
         ↓
-Xử lý cục bộ thành công?
+Did local processing succeed?
         ↓
-Chuyển tiếp tới đúng site và organization?
+Was it forwarded to the right site and organization?
         ↓
-Có thể tìm dữ liệu với quyền, thời gian và bộ lọc đúng?
+Can data be queried with the right permissions, time range, and filters?
 ```
 
-Đây là chuỗi kiểm tra. Không bỏ qua các bước ở giữa chỉ vì tiến trình Agent đang chạy.
+This is the inspection chain. Do not skip intermediate steps just because the Agent process is running.
 
-## 8. Host, container và ý nghĩa của localhost
+## 8. Host, Container, and the Meaning of localhost
 
-Trên một host thông thường, ứng dụng và Agent có thể giao tiếp qua loopback nếu được cấu hình phù hợp. Trong container, `localhost` trỏ tới network namespace mà tiến trình đang sử dụng.
+On a standard host, the application and Agent can communicate over loopback if configured appropriately. In a container, `localhost` points to the network namespace that the process is using.
 
-Nếu ứng dụng và Agent ở hai container có network namespace khác nhau, `localhost` của ứng dụng không tự trỏ tới Agent. Nếu các container chia sẻ network namespace, như các container trong cùng một Kubernetes pod, cách hiểu có thể khác.
+If the application and Agent are in two containers with different network namespaces, the application's `localhost` does not automatically point to the Agent. If containers share a network namespace, such as containers in the same Kubernetes pod, the interpretation may differ.
 
-Cần xác định mô hình thực tế:
+Identify the actual deployment model:
 
-| Mô hình | Điều cần làm rõ |
+| Model | What Needs to Be Clarified |
 | --- | --- |
-| Ứng dụng và Agent trên cùng host | Địa chỉ lắng nghe, cổng hoặc socket, quyền truy cập |
-| Ứng dụng và Agent ở các container khác nhau | Mạng dùng chung hay tách biệt, tên hoặc địa chỉ kết nối, cấu hình đầu vào |
-| Agent triển khai theo node | Ứng dụng tìm đúng Agent bằng cơ chế nào? |
-| Dùng Unix domain socket | Socket có được cung cấp tới đúng container và có quyền phù hợp không? |
+| Application and Agent on the same host | Listening address, port or socket, access permissions |
+| Application and Agent in different containers | Shared or separate network, connection name or address, input configuration |
+| Node-based Agent deployment | By what mechanism does the application find the right Agent? |
+| Using a Unix domain socket | Is the socket exposed to the right container with appropriate permissions? |
 
-Không giải quyết mọi lỗi container bằng cách đổi địa chỉ thành `0.0.0.0` hoặc công khai cổng. Địa chỉ lắng nghe, địa chỉ kết nối và chính sách mạng là các quyết định khác nhau.
+Do not solve every container issue by arbitrarily changing the address to `0.0.0.0` or exposing ports publicly. Listening address, connection address, and network policy are distinct decisions.
 
-## 9. Kiểm tra trạng thái theo thành phần
+## 9. Checking Status by Component
 
-Một số lệnh phổ biến trên triển khai Linux có thể hỗ trợ xem trạng thái và cấu hình integration:
+Some common commands on Linux deployments can help view status and integration configuration:
 
 ```bash
 sudo datadog-agent status
 sudo datadog-agent configcheck
 ```
 
-Đây là ví dụ cho môi trường phù hợp, không phải lệnh cần chạy trong bài. Cách gọi lệnh, quyền cần thiết và nơi xem kết quả khác nhau theo hệ điều hành, container hoặc công cụ triển khai. Nội dung output cũng có thể thay đổi theo phiên bản.
+These are examples for suitable environments, not commands required to run in this lesson. Command invocation, required permissions, and where to view results vary by OS, container, or deployment tool. Output content may also vary by version.
 
-Khi đọc kết quả, tập trung vào ý nghĩa thay vì tìm một dòng cố định:
+When reading results, focus on meaning rather than looking for a fixed line:
 
-| Thành phần | Cần xác nhận | Nếu chưa đạt, kiểm tra tiếp |
+| Component | What to Confirm | If Not Met, Check Next |
 | --- | --- | --- |
-| Core Agent | Check cần thiết chạy được và có dữ liệu, pipeline chuyển tiếp hoạt động | Nguồn, quyền, cấu hình integration và kết nối ra ngoài |
-| Pipeline logs | Nguồn được nhận diện, đọc được và xử lý theo cấu hình | Đường dẫn, quyền, định dạng, bộ lọc và luồng gửi |
-| Trace Agent | Được bật theo nhu cầu, nhận dữ liệu và chuyển tiếp | Instrumentation, địa chỉ Agent, đầu vào, sampling và đích gửi |
-| Process Agent | Tính năng cần dùng được bật và có dữ liệu đúng phạm vi | Quyền hệ điều hành, namespace, cấu hình và đích gửi |
-| system-probe | Tính năng hỗ trợ khởi tạo được và dữ liệu tới thành phần sử dụng | Nền tảng, quyền, tài nguyên cần thiết và giao tiếp cục bộ |
+| Core Agent | Required checks run and produce data; forwarding pipeline is active | Source, permissions, integration config, and outbound connectivity |
+| Logs pipeline | Sources are recognized, readable, and processed as configured | Path, permissions, format, filters, and sending flow |
+| Trace Agent | Enabled as needed, receiving data, and forwarding | Instrumentation, Agent address, input, sampling, and destination |
+| Process Agent | Required features enabled and data within expected scope | OS permissions, namespaces, configuration, and destination |
+| system-probe | Supported features initialize and data reaches the consuming component | Platform, permissions, required resources, and local communication |
 
-Kết quả trạng thái hoặc log chẩn đoán có thể chứa thông tin hạ tầng, tên dịch vụ và cấu hình nhạy cảm. Kiểm tra và che dữ liệu không cần thiết trước khi chia sẻ; không đưa API key vào báo cáo lỗi.
+Status output or diagnostic logs may contain infrastructure details, service names, and sensitive configuration. Review and redact unnecessary data before sharing; do not include API keys in bug reports.
 
-## 10. Tình huống: host metrics có, traces không có
+## 10. Scenario: Host Metrics Present, Traces Missing
 
-Một dịch vụ `checkout-api` đã chạy cùng môi trường có Agent. CPU và bộ nhớ xuất hiện trong Datadog nhưng không tìm thấy traces.
+A service `checkout-api` runs in an environment with the Agent. CPU and memory appear in Datadog, but traces cannot be found.
 
-Không nên kết luận “Agent hoàn toàn bình thường nên lỗi do Datadog”. Dữ liệu hiện có chỉ xác nhận một phần đường metrics.
+Do not conclude “the Agent is completely fine, so it must be a Datadog issue.” Available data only confirms part of the metrics path.
 
-Một trình tự kiểm tra hợp lý:
+A logical inspection sequence:
 
-1. Xác nhận organization, site, môi trường, dịch vụ và khoảng thời gian đang tìm.
-2. Xác nhận ứng dụng đã có instrumentation và có request thực sự đi qua thao tác cần đo.
-3. Xác nhận ứng dụng gửi tới đúng địa chỉ hoặc socket tracing.
-4. Kiểm tra Trace Agent được bật theo cấu hình và có nhận dữ liệu.
-5. Kiểm tra xử lý, sampling và chuyển tiếp của luồng tracing.
-6. Đối chiếu tag cùng các điều kiện dữ liệu có thể truy vấn.
+1. Confirm the organization, site, environment, service, and time range being searched.
+2. Confirm the application has instrumentation and that real requests actually flow through the operations to measure.
+3. Confirm the application sends to the correct tracing address or socket.
+4. Verify the Trace Agent is enabled per configuration and is receiving data.
+5. Check processing, sampling, and forwarding of the tracing stream.
+6. Cross-check tags and conditions under which data becomes queryable.
 
-Giả sử ứng dụng nằm trong container riêng và đang gửi tới `localhost` của chính nó, trong khi Trace Agent ở network namespace khác. Khi đó, thay API key hoặc bật system-probe không sửa được chặng ứng dụng tới Trace Agent.
+Suppose the application is in its own container sending to its own `localhost`, while the Trace Agent is in a different network namespace. In that case, changing the API key or enabling `system-probe` will not fix the application-to-Trace-Agent leg.
 
-Sau khi sửa kết nối phù hợp, cần xác nhận dữ liệu của đúng request hoặc thao tác mẫu xuất hiện. Không dừng ở việc một cổng đã mở.
+After fixing the connection appropriately, confirm that data for an actual sample request or operation appears. Do not stop just because a port is open.
 
-## 11. Tình huống: cần dữ liệu mạng nhưng probe không hoạt động
+## 11. Scenario: Need Network Data, Probe Not Working
 
-Một tính năng quan sát mạng đã được lựa chọn cho môi trường có hỗ trợ. Tuy nhiên, thành phần thu thập mức hệ điều hành không khởi tạo được.
+A network observability feature was selected for a supported environment. However, the OS-level collection component fails to initialize.
 
-Cần kiểm tra tính năng yêu cầu gì ở nền tảng, quyền và tài nguyên của môi trường. Trong container, việc thiếu một tài nguyên được cung cấp từ host có thể khác với thiếu quyền hoặc kernel không phù hợp.
+Check what the feature requires in terms of platform, permissions, and environment resources. In containers, lacking a host-provided resource can differ from lacking permissions or having an incompatible kernel.
 
-Không dùng dữ liệu CPU đang có làm bằng chứng system-probe hoạt động. Không dùng dữ liệu từ probe khác phiên bản hoặc host khác để xác nhận host đang lỗi.
+Do not use existing CPU data as proof that `system-probe` works. Do not use data from a probe on a different version or another host to validate the failing host.
 
-Nếu probe đã hoạt động nhưng màn hình vẫn trống, tiếp tục kiểm tra thành phần sử dụng dữ liệu, đường chuyển tiếp, quyền sản phẩm và bộ lọc. Bật thành công một tiến trình chỉ là một bước trong toàn bộ đường dữ liệu.
+If the probe is running yet the screen remains blank, continue checking the consuming component, forwarding path, product permissions, and filters. Starting a process successfully is only one step in the entire data path.
 
-## 12. Tài nguyên, hàng đợi và chi phí
+## 12. Resources, Queues, and Cost
 
-Các thành phần Agent sử dụng CPU, bộ nhớ, I/O và mạng để thu thập và chuyển tiếp dữ liệu. Mức sử dụng phụ thuộc lưu lượng, số check, số nguồn logs, độ chi tiết tracing, số tiến trình và các tính năng được bật.
+Agent components consume CPU, memory, I/O, and network to collect and forward data. Usage depends on traffic, check count, log source count, tracing verbosity, process count, and enabled features.
 
-Không có một mức overhead cố định phù hợp cho mọi hệ thống. Cần đo trong điều kiện đại diện, theo dõi tài nguyên của Agent và đồng thời kiểm tra ứng dụng có bị ảnh hưởng không.
+There is no single fixed overhead number suitable for every system. Measure under representative conditions, monitor the Agent's resources, and simultaneously check whether the application is impacted.
 
-Khi mất kết nối ra ngoài, một số pipeline có cơ chế đệm, retry hoặc giới hạn riêng. Không coi Agent là kho lưu trữ lâu dài có thể giữ toàn bộ telemetry qua mọi sự cố. Khả năng giữ lại phụ thuộc pipeline, cấu hình và tài nguyên; dữ liệu có thể bị mất khi vượt giới hạn.
+When outbound connectivity drops, some pipelines have their own buffering, retry, or limit mechanisms. Do not treat the Agent as long-term storage capable of holding all telemetry across any outage. Retention capacity depends on the pipeline, configuration, and resources; data may be dropped when limits are exceeded.
 
-Bật thêm một thành phần không chỉ có nghĩa thêm một tiến trình. Nó có thể làm tăng dữ liệu gửi đi và chi phí sản phẩm liên quan. Trước khi bật, xác định câu hỏi vận hành cần trả lời, dữ liệu cần thiết và cách kiểm tra giá trị thu được.
+Enabling an additional component does not just mean adding a process. It can increase transmitted data volume and related product costs. Before enabling, identify the operational question to answer, the required data, and how to verify the value obtained.
 
-Tag có cardinality cao, log quá nhiều hoặc tracing quá chi tiết có thể làm khối lượng tăng đáng kể. Chọn lọc dữ liệu cần đi cùng việc hiểu phần bằng chứng sẽ mất khi lọc hoặc sampling.
+High-cardinality tags, excessive logs, or overly verbose tracing can significantly increase volume. Filtering data must go hand in hand with understanding what evidence will be lost when filtering or sampling.
 
-## 13. Bài tập: vẽ đường dữ liệu của một dịch vụ
+## 13. Exercise: Map the Data Path of a Service
 
-Chọn một dịch vụ backend và điền mẫu:
+Pick a backend service and fill in the template:
 
 ```text
-Dịch vụ và môi trường:
-Mô hình chạy: host / container / mô hình khác
+Service and environment:
+Execution model: host / container / other
 
-Metrics hạ tầng:
-Nguồn → thành phần thu thập → đích gửi
+Infrastructure metrics:
+Source → collection component → destination
 
-Metrics ứng dụng nếu có:
-Nguồn → đầu vào → thành phần xử lý → đích gửi
+Application metrics (if any):
+Source → input → processing component → destination
 
 Logs:
-Nguồn → quyền đọc / cơ chế nhận → pipeline → đích gửi
+Source → read permissions / ingestion mechanism → pipeline → destination
 
 Traces:
-Instrumentation → địa chỉ bộ thu nhận → Trace Agent hoặc luồng phù hợp → đích gửi
+Instrumentation → receiver address → Trace Agent or relevant stream → destination
 
-Dữ liệu tiến trình và probe nếu cần:
-Tính năng → nguồn → điều kiện nền tảng / quyền → thành phần sử dụng
+Process and probe data (if needed):
+Feature → source → platform / permission conditions → consuming component
 
-Site và organization:
-Tag cần thống nhất:
-Điểm cần kiểm tra khi dữ liệu mất:
+Site and organization:
+Tags to standardize:
+Checkpoints when data is missing:
 ```
 
-Sau đó chọn một lỗi giả định: traces không tới bộ thu nhận, file log không đọc được hoặc probe không khởi tạo được. Nêu thành phần cần kiểm tra đầu tiên, bằng chứng muốn thấy và điều gì có thể bác bỏ giả thuyết của bạn.
+Then choose a hypothetical failure: traces do not reach the receiver, a log file cannot be read, or the probe fails to initialize. State which component to check first, what evidence you want to see, and what could disprove your hypothesis.
 
-Bài làm đạt yêu cầu khi phân biệt được nguồn tạo dữ liệu với thành phần chuyển tiếp, không coi `localhost` là đúng cho mọi container và không bật system-probe chỉ để sửa một lỗi tracing chưa được khoanh vùng.
+The exercise is complete when you distinguish data-generating sources from forwarding components, do not treat `localhost` as valid for every container, and do not enable `system-probe` just to fix an unisolated tracing error.
 
-## 14. Tự kiểm tra
+## 14. Self-Check
 
-1. Vì sao có metrics CPU chưa chứng minh pipeline logs và tracing hoạt động?
-2. Core Agent và Trace Agent khác nhau ở dữ liệu đầu vào như thế nào?
-3. Vì sao Trace Agent không thay thế instrumentation trong ứng dụng?
-4. Góc nhìn tiến trình bổ sung gì cho góc nhìn request?
-5. Khi nào cần kiểm tra system-probe và những điều kiện nền tảng nào cần làm rõ?
-6. Ba ranh giới kết nối trong bài là gì?
-7. `localhost` có ý nghĩa thế nào khi ứng dụng và Agent ở các container khác nhau?
-8. Vì sao một tiến trình chạy thành công chưa đủ để xác nhận dữ liệu quan sát đã sẵn sàng?
-9. Vì sao cần đo overhead và kiểm tra giới hạn đệm thay vì dựa vào một con số chung?
+1. Why does having CPU metrics not prove the logs and tracing pipelines are working?
+2. How do the Core Agent and Trace Agent differ in their input data?
+3. Why does the Trace Agent not replace in-application instrumentation?
+4. What does the process view add to the request view?
+5. When should you inspect `system-probe`, and what platform conditions need clarification?
+6. What are the three connection boundaries covered in this lesson?
+7. What does `localhost` mean when the application and Agent are in different containers?
+8. Why is a running process insufficient to confirm observability data is ready?
+9. Why should you measure overhead and check buffer limits instead of relying on a single generic number?
 
-Khi trả lời, hãy mô tả từng chặng dữ liệu và bằng chứng tương ứng. Cách nhìn này giúp sửa đúng thành phần, hạn chế thay đổi không cần thiết và kiểm soát tác động của việc thu thập telemetry.
+When answering, describe each data stage and its corresponding evidence. This perspective helps fix the right component, avoid unnecessary changes, and control the impact of telemetry collection.

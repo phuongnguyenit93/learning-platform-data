@@ -1,30 +1,30 @@
-# Chọn tag kết quả khi thao tác đã hoàn tất
+# Selecting Outcome Tags After an Operation Completes
 
-Khi đo thời gian của một thao tác, đôi khi chỉ biết kết quả sau khi thao tác kết thúc. Một request có thể thành công, bị từ chối theo quy tắc nghiệp vụ, timeout hoặc thất bại do lỗi kỹ thuật. Nếu muốn phân tích độ trễ theo kết quả, cần ghi nhận thời lượng vào meter có tag tương ứng sau khi đã xác định kết quả.
+When measuring the duration of an operation, sometimes the outcome is only known after the operation finishes. A request may succeed, be rejected by business rules, time out, or fail due to a technical error. If you want to analyze latency by outcome, you need to record the duration into a meter with the corresponding tag once the outcome has been determined.
 
-Micrometer cung cấp `Timer.Sample` cho tình huống này. Ta bắt đầu sample trước khi thực hiện công việc, phân loại kết quả khi công việc hoàn tất, rồi dừng sample với một `Timer` mang tag phù hợp. Nhờ vậy, thời gian của các kết quả khác nhau được ghi vào các meter riêng nhưng vẫn có cùng tên và cùng quy ước tag.
+Micrometer provides `Timer.Sample` for this scenario. You start the sample before performing the work, classify the outcome when the work completes, and then stop the sample with a `Timer` carrying the appropriate tag. As a result, durations for different outcomes are recorded into separate meters while sharing the same metric name and tag convention.
 
-Trong module `OBSERVABILITY_INSTRUMENTATION_MICROMETER`, cách làm này giúp phân tích độ trễ thành công và thất bại, theo dõi timeout, kiểm thử instrumentation và diễn giải số đo vận hành. Điểm quan trọng là tag phải mô tả kết quả đã được phân loại bằng một tập giá trị hữu hạn.
+In the `OBSERVABILITY_INSTRUMENTATION_MICROMETER` module, this approach helps analyze success and failure latency, track timeouts, test instrumentation, and interpret operational metrics. The key rule is that tags must describe classified outcomes using a bounded set of values.
 
-## 1. Vì sao cần chọn tag sau khi thao tác hoàn tất?
+## 1. Why Select Tags After the Operation Completes?
 
-Nếu tạo timer với tag `outcome` ngay trước khi gọi service, tại thời điểm đó ứng dụng chưa biết thao tác sẽ kết thúc như thế nào. Đặt mặc định `outcome=success` rồi đo có thể phân loại sai các request ném exception hoặc timeout.
+If you create a timer with an `outcome` tag right before calling a service, the application does not yet know how the operation will end at that moment. Setting a default `outcome=success` upfront and measuring can misclassify requests that throw exceptions or time out.
 
-Ví dụ một thao tác thanh toán có các kết quả:
+For example, a payment operation has these outcomes:
 
-| Kết quả thao tác | Giá trị tag `outcome` | Ý nghĩa |
+| Operation Outcome | `outcome` Tag Value | Meaning |
 | --- | --- | --- |
-| Thanh toán được chấp nhận | `success` | Giao dịch hoàn tất theo mong đợi |
-| Bị từ chối theo quy tắc nghiệp vụ | `rejected` | Thao tác kết thúc bình thường nhưng không được chấp nhận |
-| Hết thời gian chờ | `timeout` | Không nhận được kết quả trong thời hạn cho phép |
-| Lỗi kỹ thuật khác | `error` | Thao tác thất bại do lỗi ngoài nhóm timeout |
-| Bị hủy | `cancelled` | Luồng xử lý bị hủy trước khi hoàn tất |
+| Payment accepted | `success` | Transaction completed as expected |
+| Rejected by business rules | `rejected` | Operation finished normally but was not accepted |
+| Timed out waiting | `timeout` | No result received within the allowed time limit |
+| Other technical error | `error` | Operation failed due to a non-timeout error |
+| Cancelled | `cancelled` | Processing flow was cancelled before completion |
 
-Các giá trị này là ví dụ về một vocabulary có kiểm soát. Ứng dụng cần chọn các nhóm phù hợp với nghiệp vụ và dùng nhất quán ở mọi nơi ghi nhận timer. Không đưa message exception, stack trace, request ID, order ID hoặc nội dung phản hồi vào tag.
+These values are examples of a controlled vocabulary. The application should select categories suited to its domain and use them consistently everywhere the timer is recorded. Do not put exception messages, stack traces, request IDs, order IDs, or response payloads into tags.
 
-## 2. Dùng Timer.Sample để dừng timer sau khi biết kết quả
+## 2. Using Timer.Sample to Stop the Timer After Knowing the Outcome
 
-`Timer.Sample` lưu thời điểm bắt đầu bằng clock của registry. Khi thao tác kết thúc, gọi `sample.stop(timer)` để ghi thời lượng đã trôi qua vào timer được chọn. Timer có thể được lấy từ registry sau khi đã xác định tag:
+`Timer.Sample` stores the start timestamp using the registry's clock. When the operation ends, call `sample.stop(timer)` to record the elapsed duration into the selected timer. The timer can be retrieved from the registry after determining the tag:
 
 ```java
 Timer.Sample sample = Timer.start(registry);
@@ -44,15 +44,15 @@ try {
 }
 ```
 
-Ví dụ trên đặt mặc định `outcome` là `error`. Khi thao tác trả về thành công, code thay giá trị bằng `success` hoặc `rejected`; khi timeout, code đặt `timeout`. Nếu một exception khác hoặc lỗi phát sinh trước khi xác định kết quả, giá trị mặc định `error` vẫn được dùng. Khối `finally` luôn dừng sample một lần cho luồng thực thi này, kể cả khi exception được ném lại cho caller.
+The example above defaults `outcome` to `error`. When the operation returns successfully, the code replaces the value with `success` or `rejected`; on timeout, the code sets `timeout`. If another exception or error occurs before the outcome is determined, the default `error` value remains. The `finally` block always stops the sample once for this execution flow, even when the exception is rethrown to the caller.
 
-`registry.timer(name, key, value)` lấy hoặc đăng ký timer với tên và tag đã cho. Khi cùng tên và cùng tập tag được dùng lại, các lần đo được cộng dồn vào cùng meter. Vì vậy, những lần thanh toán thành công sẽ được ghi vào `payment.processing{outcome="success"}`, còn những lần bị từ chối sẽ vào `payment.processing{outcome="rejected"}`.
+`registry.timer(name, key, value)` retrieves or registers the timer with the given name and tag. When the same name and tag set are reused, measurements accumulate into the same meter. Thus, successful payments are recorded into `payment.processing{outcome="success"}`, while rejected ones go into `payment.processing{outcome="rejected"}`.
 
-Không gọi `sample.stop(...)` nhiều lần cho cùng một sample. Hãy chọn một điểm hoàn tất duy nhất để ghi nhận thời lượng, thường là `finally` đối với thao tác đồng bộ hoặc callback hoàn tất đối với thao tác bất đồng bộ.
+Do not call `sample.stop(...)` multiple times for the same sample. Choose a single completion point to record the duration—typically `finally` for synchronous operations or the completion callback for asynchronous operations.
 
-## 3. Đóng gói quy tắc phân loại để tái sử dụng
+## 3. Encapsulating Classification Rules for Reuse
 
-Khi có nhiều thao tác cần đo theo kết quả, có thể đóng gói cách đo trong một component metrics. Ví dụ sau nhận một `Callable` để thực thi công việc và một `Predicate` để phân biệt kết quả thành công với kết quả nghiệp vụ bị từ chối:
+When multiple operations need outcome-based timing, you can encapsulate the measurement logic in a metrics component. The following example accepts a `Callable` to execute the work and a `Predicate` to distinguish successful outcomes from business rejections:
 
 ```java
 import java.util.concurrent.Callable;
@@ -95,7 +95,7 @@ public class PaymentMetrics {
 }
 ```
 
-Cách gọi có thể truyền phương thức nghiệp vụ và quy tắc nhận diện thành công:
+Callers can pass the business method and the success-detection rule:
 
 ```java
 PaymentResult result = paymentMetrics.record(
@@ -103,29 +103,29 @@ PaymentResult result = paymentMetrics.record(
         PaymentResult::approved);
 ```
 
-Trong ví dụ, `PaymentResult::approved` trả về `true` khi giao dịch được chấp nhận. Nếu kết quả trả về `false`, timer được gắn `outcome=rejected`. Timeout và cancellation được phân loại riêng; các exception còn lại giữ nhóm `error` mặc định rồi được ném lại. Component metrics không nuốt exception hoặc thay đổi kết quả nghiệp vụ.
+In this example, `PaymentResult::approved` returns `true` when the transaction is accepted. If it returns `false`, the timer is tagged with `outcome=rejected`. Timeouts and cancellations are classified separately; remaining exceptions keep the default `error` group and are rethrown. The metrics component neither swallows exceptions nor alters business results.
 
-Nếu thao tác có nhiều trạng thái nghiệp vụ, hãy thay predicate bằng một hàm phân loại trả về enum hoặc một tập giá trị cố định. Chẳng hạn, một API tìm kiếm có thể phân biệt `found`, `not_found`, `timeout` và `error`. Hãy tránh chuyển trực tiếp chuỗi tự do do service hoặc người dùng cung cấp thành tag.
+If the operation has multiple business states, replace the predicate with a classifier function returning an enum or a fixed set of values. For instance, a search API might distinguish `found`, `not_found`, `timeout`, and `error`. Avoid turning arbitrary strings supplied by services or users directly into tags.
 
-## 4. Phân biệt kết quả nghiệp vụ với lỗi kỹ thuật
+## 4. Distinguishing Business Outcomes from Technical Errors
 
-Không phải mọi kết quả không thành công đều là exception. Ví dụ thanh toán bị từ chối do không đủ hạn mức là kết quả nghiệp vụ hợp lệ; gateway không nhất thiết ném exception. Nếu gom tất cả trường hợp đó vào `error`, dashboard sẽ đánh đồng việc từ chối bình thường với sự cố hạ tầng.
+Not every non-successful result is an exception. For example, a payment declined for insufficient limit is a valid business outcome; the gateway does not necessarily throw an exception. If you lump all such cases into `error`, dashboards will conflate normal rejections with infrastructure incidents.
 
-Nên xác định ranh giới rõ ràng:
+Establish clear boundaries:
 
-- `success`: thao tác hoàn tất và đạt kết quả mong đợi.
-- `rejected`: thao tác hoàn tất bình thường nhưng nghiệp vụ không chấp nhận yêu cầu.
-- `timeout`: không hoàn tất trong thời hạn cho phép.
-- `error`: lỗi kỹ thuật hoặc exception ngoài các nhóm đã phân loại riêng.
-- `cancelled`: thao tác bị hủy và hệ thống cần theo dõi riêng trường hợp đó.
+- `success`: the operation completed and achieved the expected result.
+- `rejected`: the operation completed normally, but business rules rejected the request.
+- `timeout`: did not complete within the allowed time limit.
+- `error`: technical failure or exception outside the specifically classified groups.
+- `cancelled`: the operation was cancelled and the system needs to track that case separately.
 
-Không nhất thiết phải dùng đủ năm giá trị trong mọi ứng dụng. Nếu nghiệp vụ không có khái niệm từ chối hoặc hủy, hãy bỏ nhóm không cần thiết. Điều quan trọng là định nghĩa tag có ý nghĩa, số lượng hữu hạn và thống nhất giữa các instance.
+Not every application needs all five values. If the domain has no concept of rejection or cancellation, omit unnecessary groups. What matters is defining meaningful, bounded tags that are consistent across instances.
 
-## 5. Giữ cardinality của tag kết quả ở mức thấp
+## 5. Keeping Outcome Tag Cardinality Low
 
-Mỗi giá trị tag kết hợp với tên meter tạo ra một meter ID riêng. Với Prometheus, mỗi tổ hợp label tương ứng với một time series. Do đó, tag `outcome` nên có một số ít giá trị đã định nghĩa.
+Each tag value combined with the meter name produces a distinct meter ID. In Prometheus, each label combination corresponds to a separate time series. Therefore, the `outcome` tag should have a small number of predefined values.
 
-Ví dụ phù hợp:
+Appropriate example:
 
 ```java
 registry.timer("payment.processing", "outcome", "success");
@@ -134,25 +134,25 @@ registry.timer("payment.processing", "outcome", "timeout");
 registry.timer("payment.processing", "outcome", "error");
 ```
 
-Ví dụ không phù hợp:
+Inappropriate example:
 
 ```java
-// Không dùng exception message làm tag.
+// Do not use exception messages as tags.
 registry.timer("payment.processing", "error", exception.getMessage());
 
-// Không dùng mã giao dịch hoặc request ID làm tag.
+// Do not use transaction IDs or request IDs as tags.
 registry.timer("payment.processing", "transaction", transactionId);
 ```
 
-Exception message và ID thường có số lượng giá trị rất lớn, thậm chí gần như duy nhất. Đưa chúng vào tag có thể tạo hàng loạt time series, làm tăng bộ nhớ và chi phí lưu trữ. Nếu cần điều tra lỗi cụ thể, hãy ghi exception cùng correlation ID trong log hoặc trace; metrics chỉ nên lưu nhóm kết quả tổng hợp.
+Exception messages and IDs typically have a huge number of values, often nearly unique. Putting them into tags can create vast numbers of time series, increasing memory usage and storage costs. If you need to investigate specific errors, log the exception alongside a correlation ID in logs or traces; metrics should only store aggregated outcome categories.
 
-Nên dùng cùng một key `outcome` và cùng vocabulary cho các timer cùng ý nghĩa. Không để một instance ghi `failure`, instance khác ghi `error`, còn instance thứ ba ghi tên exception class, vì khi tổng hợp sẽ xuất hiện nhiều nhóm không nhất quán.
+Use the same `outcome` key and the same vocabulary for timers with the same meaning. Do not let one instance record `failure`, another record `error`, and a third record the exception class name, because aggregation will end up with inconsistent groups.
 
-## 6. Đọc timer theo outcome ở hệ thống nhận
+## 6. Reading Timers by Outcome in the Receiving System
 
-Với Prometheus registry, timer Micrometer thường được công bố thành các chuỗi `_count` và `_sum`; khi histogram được bật, có thêm các bucket `_bucket`. Tên chính xác phụ thuộc naming convention và base unit, vì vậy hãy kiểm tra endpoint `/actuator/prometheus` trước khi viết truy vấn.
+With the Prometheus registry, a Micrometer timer is typically published as `_count` and `_sum` series; when histograms are enabled, `_bucket` series are added. Exact names depend on the naming convention and base unit, so inspect the `/actuator/prometheus` endpoint before writing queries.
 
-Ví dụ timer `payment.processing` có tag `outcome` có thể được công bố thành:
+For example, a `payment.processing` timer with an `outcome` tag may be published as:
 
 ```text
 # HELP payment_processing_seconds Duration of payment processing
@@ -169,7 +169,7 @@ payment_processing_seconds_count{outcome="timeout"} 3
 payment_processing_seconds_sum{outcome="timeout"} 9.0
 ```
 
-Các mẫu trên chỉ minh họa định dạng và ý nghĩa. Có thể dùng `rate()` để tính số lần hoàn tất mỗi giây theo outcome:
+The lines above only illustrate format and meaning. You can use `rate()` to compute completions per second by outcome:
 
 ```promql
 sum by (outcome) (
@@ -177,7 +177,7 @@ sum by (outcome) (
 )
 ```
 
-Có thể ước tính thời lượng trung bình trong cửa sổ bằng tốc độ tăng của tổng thời gian chia cho tốc độ tăng của số lần thực hiện:
+You can estimate the average duration in the window by dividing the rate of total time by the rate of executions:
 
 ```promql
 sum by (outcome) (
@@ -189,9 +189,9 @@ sum by (outcome) (
 )
 ```
 
-Đơn vị kết quả là giây mỗi lần thực hiện. Nếu một outcome không có lần ghi nhận trong cửa sổ, mẫu số có thể bằng 0 hoặc không tồn tại; dashboard cần xử lý trường hợp không có dữ liệu thay vì diễn giải thành thời lượng bằng 0.
+The resulting unit is seconds per execution. If an outcome has no recordings in the window, the denominator may be 0 or absent; dashboards should handle missing data rather than interpreting it as zero duration.
 
-Khi histogram được bật, có thể tính p95 riêng cho từng outcome:
+When histograms are enabled, you can compute p95 separately for each outcome:
 
 ```promql
 histogram_quantile(
@@ -202,11 +202,11 @@ histogram_quantile(
 )
 ```
 
-Việc phân tách theo outcome giúp phát hiện trường hợp request lỗi hoặc timeout có thời lượng khác biệt rõ so với request thành công. Tuy nhiên, không nên kết luận timeout luôn chậm hơn nếu timeout được trả về sớm do circuit breaker hoặc giới hạn nội bộ; cần hiểu chính sách timeout và đường xử lý thực tế.
+Splitting by outcome helps detect cases where failed or timed-out requests have markedly different durations from successful ones. However, do not assume timeouts are always slower if a timeout is returned early due to a circuit breaker or internal limit; understand the actual timeout policy and execution path.
 
-## 7. Kiểm thử việc chọn tag sau khi hoàn tất
+## 7. Testing Tag Selection After Completion
 
-Có thể dùng `SimpleMeterRegistry` để xác minh timer được ghi vào đúng outcome mà không cần khởi động Prometheus. Ví dụ kiểm tra cả thành công và từ chối:
+You can use `SimpleMeterRegistry` to verify that the timer is recorded under the right outcome without starting Prometheus. Example testing both success and rejection:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -238,7 +238,7 @@ class PaymentMetricsTest {
 }
 ```
 
-Nên có test riêng cho timeout và lỗi kỹ thuật để bảo đảm exception vẫn được ném lại và timer vẫn được ghi với outcome tương ứng:
+You should write separate tests for timeouts and technical errors to ensure exceptions are still rethrown and the timer is recorded with the corresponding outcome:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -264,13 +264,13 @@ void recordsTimeoutAndPropagatesException() {
 }
 ```
 
-Unit test này kiểm tra việc chọn tag và số lần ghi nhận. Nó không kiểm tra định dạng Prometheus hoặc tên metric sau export; phần đó cần integration test với registry adapter thực tế.
+These unit tests verify tag selection and recording counts. They do not verify Prometheus format or exported metric names; that requires integration tests with the actual registry adapter.
 
-## 8. Đo thao tác bất đồng bộ
+## 8. Measuring Asynchronous Operations
 
-Với thao tác đồng bộ, khối `finally` chạy sau khi lời gọi trả về hoặc ném exception. Với thao tác bất đồng bộ, phương thức có thể trả về `CompletableFuture` ngay khi công việc vẫn đang chạy. Nếu dừng sample trong `finally` của phương thức tạo future, timer chỉ đo thời gian tạo future, không đo thời gian hoàn tất công việc.
+For synchronous operations, the `finally` block runs after the call returns or throws an exception. For asynchronous operations, the method may return a `CompletableFuture` immediately while the work is still running. If you stop the sample in the `finally` block of the future-creating method, the timer only measures future creation time, not work completion time.
 
-Hãy dừng sample trong callback hoàn tất:
+Stop the sample inside the completion callback:
 
 ```java
 Timer.Sample sample = Timer.start(registry);
@@ -296,33 +296,33 @@ return paymentGateway.chargeAsync(command)
         });
 ```
 
-`causedByTimeout` và `causedByCancellation` là các hàm phân loại exception của ứng dụng; trong thực tế, chúng có thể cần đi qua `CompletionException` hoặc `ExecutionException` để kiểm tra nguyên nhân gốc. Callback `whenComplete` chạy khi stage hoàn tất, dù hoàn tất bình thường hay exceptional. Giá trị mặc định là `error`, và `finally` bảo đảm sample vẫn được dừng nếu việc đọc kết quả phát sinh lỗi. Cần bảo đảm sample chỉ được dừng một lần.
+`causedByTimeout` and `causedByCancellation` are application exception-classification functions; in practice, they may need to unwrap `CompletionException` or `ExecutionException` to inspect the root cause. The `whenComplete` callback executes when the stage completes, whether normally or exceptionally. The default value is `error`, and `finally` guarantees the sample is still stopped if reading the result raises an error. Ensure the sample is stopped only once.
 
-Nếu future bị hủy, hãy xác định cách thư viện bất đồng bộ biểu diễn cancellation và ánh xạ về nhóm `cancelled` nếu muốn theo dõi riêng. Đừng coi việc phương thức trả về một future là thời điểm thao tác đã hoàn tất.
+If the future is cancelled, check how the asynchronous library represents cancellation and map it to the `cancelled` group if you want to track it separately. Do not treat returning a future as the moment the operation finished.
 
-## 9. Các lỗi thường gặp
+## 9. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Gắn `outcome=success` trước khi gọi service | Exception và timeout bị tính nhầm là thành công | Xác định outcome sau khi thao tác trả về hoặc thất bại |
-| Chỉ ghi timer khi không có exception | Thời lượng lỗi và timeout bị mất | Ghi trong `finally` hoặc callback hoàn tất |
-| Gộp từ chối nghiệp vụ vào lỗi kỹ thuật | Dashboard phản ánh sai tỷ lệ lỗi hệ thống | Tách `rejected` khỏi `error` nếu nghiệp vụ cần phân biệt |
-| Dùng exception message làm tag | Cardinality tăng không kiểm soát | Ánh xạ về nhóm lỗi hữu hạn; chi tiết để trong log/trace |
-| Dùng nhiều vocabulary cho cùng một outcome | Dữ liệu bị chia thành các series rời rạc | Chuẩn hóa key và tập giá trị tag |
-| Dừng sample ngay sau khi nhận future | Timer chỉ đo thời gian tạo future | Dừng sample khi future thực sự hoàn tất |
-| Dừng một sample nhiều lần | Ghi nhận thời lượng trùng hoặc sai logic | Chọn một điểm hoàn tất duy nhất cho mỗi sample |
+| Setting `outcome=success` before calling the service | Exceptions and timeouts are miscounted as successes | Determine outcome after the operation returns or fails |
+| Recording the timer only when no exception occurs | Error and timeout durations are lost | Record inside `finally` or the completion callback |
+| Merging business rejections into technical errors | Dashboards misrepresent the system error rate | Separate `rejected` from `error` if business needs the distinction |
+| Using exception messages as tags | Uncontrolled cardinality growth | Map to a bounded error set; put details in logs/traces |
+| Using multiple vocabularies for the same outcome | Data fragments into inconsistent series | Standardize tag keys and value sets |
+| Stopping the sample right after receiving a future | Timer only measures future creation time | Stop the sample when the future actually finishes |
+| Stopping one sample multiple times | Duplicate duration recordings or logic errors | Pick a single completion point per sample |
 
-## 10. Quy trình áp dụng
+## 10. Implementation Workflow
 
-Khi cần phân tích thời gian theo kết quả, hãy thực hiện theo trình tự:
+When you need to analyze duration by outcome, follow this sequence:
 
-1. Xác định ranh giới bắt đầu và kết thúc của thao tác cần đo.
-2. Định nghĩa tập outcome nhỏ, rõ nghĩa, chẳng hạn `success`, `rejected`, `timeout`, `error`.
-3. Bắt đầu `Timer.Sample` ngay trước thao tác.
-4. Xác định outcome từ kết quả trả về hoặc loại lỗi khi thao tác hoàn tất.
-5. Dừng sample với timer có tag `outcome` tương ứng trong `finally` hoặc callback hoàn tất.
-6. Giữ nguyên exception và kết quả nghiệp vụ để instrumentation không thay đổi hành vi ứng dụng.
-7. Kiểm thử từng nhánh outcome bằng `SimpleMeterRegistry`.
-8. Kiểm tra output registry và truy vấn backend để xác nhận số liệu được phân tách đúng.
+1. Identify the start and end boundaries of the operation to measure.
+2. Define a small, clear set of outcomes, such as `success`, `rejected`, `timeout`, `error`.
+3. Start `Timer.Sample` immediately before the operation.
+4. Determine the outcome from the return value or error type when the operation finishes.
+5. Stop the sample with the timer carrying the corresponding `outcome` tag in `finally` or the completion callback.
+6. Preserve exceptions and business results so instrumentation does not alter application behavior.
+7. Test each outcome branch using `SimpleMeterRegistry`.
+8. Check registry output and backend queries to confirm metrics are properly split.
 
-Chọn tag kết quả sau khi thao tác hoàn tất giúp timer phản ánh đúng cả thời lượng lẫn outcome. Khi dùng `Timer.Sample` và một vocabulary tag có kiểm soát, đội vận hành có thể so sánh độ trễ giữa thành công, từ chối, timeout và lỗi kỹ thuật mà không làm tăng cardinality ngoài ý muốn.
+Selecting the outcome tag after the operation completes ensures the timer accurately reflects both duration and outcome. Using `Timer.Sample` together with a controlled tag vocabulary lets operations teams compare latency across successes, rejections, timeouts, and technical errors without unintentionally inflating cardinality.

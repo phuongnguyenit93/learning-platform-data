@@ -1,14 +1,14 @@
-# Độ an toàn luồng và chi phí của hàm đọc Gauge
+# Thread Safety and Cost of the Gauge Reader Function
 
-`Gauge` trong Micrometer biểu diễn một giá trị trạng thái tại thời điểm hệ thống thu thập metrics. Khác với counter được tăng tại mỗi sự kiện, gauge giữ một tham chiếu đến đối tượng trạng thái và gọi hàm đọc để lấy giá trị hiện tại khi registry hoặc exporter đọc meter.
+`Gauge` in Micrometer represents a state value at the moment the monitoring system collects metrics. Unlike a counter incremented on each event, a gauge holds a reference to a state object and invokes a reader function to get the current value when the registry or exporter reads the meter.
 
-Vì hàm đọc có thể chạy trên luồng thu thập metrics trong lúc các luồng nghiệp vụ vẫn đang cập nhật trạng thái, hàm này cần an toàn khi đọc đồng thời và có chi phí thấp. Một callback chậm, có I/O hoặc tranh chấp khóa có thể làm chậm quá trình scrape metrics và ảnh hưởng cả hệ thống giám sát. Một callback đọc dữ liệu không đồng bộ có thể trả về giá trị không nhất quán hoặc phát sinh lỗi khi trạng thái thay đổi.
+Because the reader function can run on the metrics collection thread while business threads are still updating state, this function must be safe under concurrent reads and have low overhead. A slow callback, one performing I/O, or lock contention can slow down metric scraping and affect the entire monitoring system. A callback reading unsynchronized data can return inconsistent values or fail while state is changing.
 
-Trong module OBSERVABILITY_INSTRUMENTATION_MICROMETER, bài này tập trung vào hai thuộc tính quan trọng của gauge: **đọc an toàn giữa nhiều luồng** và **đọc nhanh, không tạo tải phụ đáng kể**. Các ví dụ sử dụng Java và `MeterRegistry`, phù hợp với component Spring Boot.
+Within the `OBSERVABILITY_INSTRUMENTATION_MICROMETER` module, this article focuses on two key properties of a gauge: **thread-safe reading across multiple threads** and **fast reading without creating significant overhead**. The examples use Java and `MeterRegistry`, suited for Spring Boot components.
 
-## 1. Gauge được đọc khi thu thập metrics
+## 1. A Gauge Is Read During Metrics Collection
 
-Gauge không lưu lại mọi thay đổi của trạng thái. Nó cung cấp giá trị hiện tại thông qua một hàm đọc. Ví dụ, nếu gauge đo số request đang xử lý, giá trị có thể thay đổi từ 2 lên 5 rồi về 3 giữa hai lần scrape. Backend chỉ nhìn thấy giá trị tại những thời điểm thu thập; nó có thể không quan sát được các giá trị trung gian.
+A gauge does not record every state change. It provides the current value through a reader function. For example, if a gauge measures the number of requests being processed, the value might change from 2 to 5 and back to 3 between two scrapes. The backend only sees values at collection moments; it may not observe intermediate values.
 
 ```java
 AtomicInteger inFlight = new AtomicInteger();
@@ -18,29 +18,29 @@ Gauge.builder("app.requests.inflight", inFlight, AtomicInteger::get)
         .register(registry);
 ```
 
-Ở đây, `AtomicInteger::get` là hàm đọc. Micrometer gọi hàm này khi cần lấy giá trị gauge. Việc gọi `inFlight.incrementAndGet()` hoặc `decrementAndGet()` trong luồng nghiệp vụ chỉ cập nhật trạng thái; nó không lập tức gửi một sample mới đến backend.
+Here, `AtomicInteger::get` is the reader function. Micrometer calls this function when it needs the gauge value. Calling `inFlight.incrementAndGet()` or `decrementAndGet()` on a business thread only updates state; it does not immediately send a new sample to the backend.
 
-Điều này tạo ra hai hệ quả:
+This leads to two consequences:
 
-- Gauge phù hợp với trạng thái hiện tại như số tác vụ đang chạy, độ dài hàng đợi hoặc số kết nối đang mở.
-- Gauge không phù hợp để đếm sự kiện cần lưu lại đầy đủ. Nếu một sự kiện tăng rồi giảm giữa hai lần scrape, backend có thể không thấy sự kiện đó. Hãy dùng `Counter` hoặc meter phù hợp để ghi nhận sự kiện tích lũy.
+- A gauge fits current state such as running task count, queue length, or open connection count.
+- A gauge is not suited for counting events that must all be recorded. If an event increments and decrements between two scrapes, the backend may miss that event. Use `Counter` or an appropriate meter to record cumulative events.
 
-## 2. Hàm đọc cần an toàn khi nhiều luồng truy cập
+## 2. The Reader Function Must Be Safe When Accessed by Multiple Threads
 
-Trong ứng dụng server, nhiều request hoặc worker có thể cập nhật cùng một trạng thái. Trong khi đó, luồng scrape có thể đọc gauge bất kỳ lúc nào. Không nên giả định callback luôn chạy trên cùng luồng với nơi cập nhật dữ liệu.
+In a server application, multiple requests or workers may update the same state. Meanwhile, the scrape thread can read the gauge at any time. Never assume the callback always runs on the same thread as the code updating the data.
 
-Hãy dùng đối tượng hoặc cơ chế đồng bộ phù hợp với dữ liệu cần đo:
+Use an object or synchronization mechanism appropriate for the data being measured:
 
-- `AtomicInteger` hoặc `AtomicLong` cho một giá trị số đơn lẻ cần đọc và cập nhật đồng thời.
-- `AtomicReference` cho một snapshot bất biến gồm nhiều trường liên quan.
-- Cấu trúc dữ liệu concurrent khi cần đọc trực tiếp một trạng thái được chia sẻ.
-- Một cơ chế lock ngắn, có giới hạn khi không thể dùng snapshot hoặc atomic, và phải đánh giá tác động khi luồng scrape chờ lock.
+- `AtomicInteger` or `AtomicLong` for a single numeric value needing concurrent reads and updates.
+- `AtomicReference` for an immutable snapshot spanning multiple related fields.
+- Concurrent data structures when reading shared state directly.
+- A short, bounded locking mechanism when snapshots or atomics cannot be used, while evaluating the impact if the scrape thread waits on the lock.
 
-Không đọc trực tiếp field mutable thông thường nếu các luồng khác ghi vào field đó mà không có quy tắc visibility hoặc đồng bộ. Việc đọc và ghi một biến `int` riêng lẻ có thể không bị xé giá trị trên JVM, nhưng điều đó không bảo đảm luồng đọc nhìn thấy cập nhật mới nhất hoặc nhiều field có quan hệ được nhìn thấy như một trạng thái nhất quán.
+Do not read plain mutable fields directly if other threads write to those fields without visibility or synchronization rules. Reading and writing a single `int` variable may not tear on the JVM, but that does not guarantee the reading thread sees the latest update or that multiple related fields are observed as a consistent state.
 
-### 2.1. Dùng AtomicInteger cho số tác vụ đang chạy
+### 2.1. Using AtomicInteger for Running Task Counts
 
-Ví dụ sau theo dõi số tác vụ đang xử lý. Giá trị được tăng trước khi bắt đầu và giảm trong `finally` để không bị giữ sai khi thao tác phát sinh exception:
+The following example tracks the number of tasks being processed. The value is incremented before starting and decremented in `finally` so it does not stay skewed if the operation throws an exception:
 
 ```java
 import io.micrometer.core.instrument.Gauge;
@@ -70,13 +70,13 @@ public class RequestConcurrencyMetrics {
 }
 ```
 
-`AtomicInteger` cho phép nhiều luồng cập nhật giá trị bằng các thao tác nguyên tử. Hàm đọc `get()` nhanh, không cần duy trì một khóa do ứng dụng quản lý và trả về một giá trị số có thể dùng làm sample.
+`AtomicInteger` allows multiple threads to update the value using atomic operations. The `get()` reader function is fast, requires no application-managed lock, and returns a numeric value usable as a sample.
 
-Nếu số lượng có thể vượt giới hạn `int`, hãy dùng `AtomicLong`. Nếu chỉ cần một số đo xấp xỉ trong môi trường cập nhật rất dày, `LongAdder.sum()` có thể giảm tranh chấp ghi; cần hiểu rằng kết quả đọc trong lúc cập nhật đồng thời là một snapshot xấp xỉ, không phải một phép đọc nguyên tử cho toàn bộ các ô nội bộ. Với số tác vụ đang chạy mà cần duy trì chính xác cân bằng tăng/giảm, thường nên chọn `AtomicInteger` hoặc `AtomicLong`.
+If the count can exceed the `int` limit, use `AtomicLong`. If only an approximate measurement is needed under very heavy update contention, `LongAdder.sum()` can reduce write contention; understand that reading during concurrent updates produces an approximate snapshot rather than an atomic read across all internal cells. For running task counts where exact increment/decrement balance is needed, usually prefer `AtomicInteger` or `AtomicLong`.
 
-### 2.2. Dùng AtomicReference cho snapshot nhiều trường
+### 2.2. Using AtomicReference for Multi-Field Snapshots
 
-Khi gauge cần đọc dữ liệu gồm nhiều trường có liên quan, ví dụ độ dài hàng đợi và thời gian chờ lâu nhất, đọc từng field riêng có thể ghép các giá trị thuộc hai thời điểm khác nhau. Có thể tạo một snapshot bất biến rồi thay toàn bộ snapshot bằng `AtomicReference`:
+When a gauge needs to read data spanning multiple related fields—such as queue length and oldest wait time—reading each field separately can combine values belonging to two different points in time. You can create an immutable snapshot and swap the entire snapshot using `AtomicReference`:
 
 ```java
 import io.micrometer.core.instrument.Gauge;
@@ -109,40 +109,40 @@ public class QueueSnapshotMetrics {
 }
 ```
 
-Luồng cập nhật tạo một record bất biến mới và thay tham chiếu bằng một thao tác nguyên tử. Mỗi callback lấy một snapshot nhất quán cho trường nó đọc. Hai gauge vẫn được scrape ở những thời điểm riêng, nhưng từng lần đọc không thấy một đối tượng snapshot bị sửa dở.
+The updating thread creates a new immutable record and swaps the reference in a single atomic operation. Each callback retrieves a consistent snapshot for the field it reads. The two gauges are still scraped at separate moments, yet each individual read never sees a partially mutated snapshot object.
 
-Ví dụ dùng `record`, yêu cầu Java 16 trở lên. Với phiên bản Java cũ hơn, có thể dùng một class bất biến có constructor và getter tương đương.
+The example uses `record`, which requires Java 16 or later. On older Java versions, use an immutable class with an equivalent constructor and getters.
 
-### 2.3. Đọc cấu trúc dữ liệu concurrent
+### 2.3. Reading Concurrent Data Structures
 
-Nếu trạng thái đã được lưu trong một cấu trúc dữ liệu thread-safe, callback có thể đọc API cung cấp snapshot hoặc số lượng hiện tại của cấu trúc đó. Tuy nhiên, cần xem xét chi phí của đúng phương thức được gọi.
+If state is already stored in a thread-safe data structure, the callback can call an API that provides a snapshot or the current count of that structure. However, consider the cost of the exact method called.
 
-Ví dụ, `ConcurrentLinkedQueue.size()` phải duyệt các node và có chi phí O(n), vì vậy gọi nó mỗi lần scrape có thể gây tải đáng kể khi hàng đợi lớn. Một cấu trúc như `LinkedBlockingQueue` có bộ đếm nội bộ cho kích thước, nhưng giá trị vẫn là trạng thái tại một thời điểm và có thể thay đổi ngay sau khi đọc. Hãy kiểm tra hợp đồng và độ phức tạp của phương thức trên cấu trúc đang dùng.
+For example, `ConcurrentLinkedQueue.size()` must traverse nodes and costs O(n), so calling it on every scrape can impose significant load when the queue is large. A structure like `LinkedBlockingQueue` maintains an internal size counter, yet the value is still a point-in-time state and can change immediately after reading. Check the contract and complexity of the method on the structure you use.
 
-Nếu việc tính số lượng đòi hỏi duyệt một tập lớn, hãy duy trì một bộ đếm hoặc snapshot trong luồng cập nhật thay vì tính lại toàn bộ trong callback gauge. Việc cập nhật bộ đếm cần được gắn với kết quả thao tác thành công để tránh đếm thừa hoặc thiếu khi enqueue/dequeue đồng thời.
+If computing the count requires traversing a large set, maintain a counter or snapshot on the updating thread instead of recomputing everything inside the gauge callback. Counter updates must be tied to successful operation outcomes to avoid over-counting or under-counting during concurrent enqueue/dequeue.
 
-## 3. Hàm đọc Gauge cần nhanh và không có tác dụng phụ
+## 3. The Gauge Reader Function Must Be Fast and Free of Side Effects
 
-Callback gauge được gọi trong đường thu thập metrics. Vì vậy, hãy coi nó là một hàm đọc ngắn, chỉ lấy một giá trị đã sẵn sàng. Một callback tốt thường chỉ đọc atomic, một snapshot hoặc một thuộc tính có chi phí hằng số.
+A gauge callback is invoked on the metrics collection path. Therefore, treat it as a short reader function that only fetches an already prepared value. A good callback typically just reads an atomic, a snapshot, or a constant-time property.
 
-Nên:
+Do:
 
-- Đọc một field atomic hoặc một snapshot đã được tính trước.
-- Trả về ngay một giá trị số, không thay đổi trạng thái nghiệp vụ.
-- Dùng phép đọc có chi phí ổn định, dễ ước lượng.
-- Bảo đảm callback xử lý được trạng thái chưa sẵn sàng hoặc không có dữ liệu theo một quy ước rõ ràng.
-- Để logic tính toán nặng chạy ở luồng nghiệp vụ hoặc luồng cập nhật riêng, rồi lưu kết quả vào snapshot.
+- Read an atomic field or a precomputed snapshot.
+- Immediately return a numeric value without altering business state.
+- Use reads with stable, predictable cost.
+- Ensure the callback handles unready or missing-data states according to a clear convention.
+- Run heavy computation logic on a business thread or dedicated updater thread, then store the result in a snapshot.
 
-Tránh:
+Avoid:
 
-- Gọi database, HTTP client, filesystem hoặc message broker từ callback.
-- Duyệt toàn bộ collection lớn hoặc tổng hợp dữ liệu qua nhiều partition ở mỗi lần scrape.
-- Chờ `Future.get()`, `join()` hoặc chờ semaphore/latch.
-- Lấy khóa đang được giữ trong một đoạn nghiệp vụ dài.
-- Tạo object lớn, stream hoặc danh sách tạm cho mỗi lần đọc.
-- Ghi log ở mỗi lần callback được gọi hoặc sửa trạng thái trong callback.
+- Calling a database, HTTP client, filesystem, or message broker from the callback.
+- Traversing an entire large collection or aggregating data across many partitions on every scrape.
+- Waiting on `Future.get()`, `join()`, or semaphores/latches.
+- Acquiring a lock held during a long business section.
+- Allocating large objects, streams, or temporary lists on every read.
+- Logging every time the callback is called or mutating state inside the callback.
 
-Ví dụ không nên dùng:
+Example to avoid:
 
 ```java
 Gauge.builder("app.orders.pending", orderRepository,
@@ -150,15 +150,15 @@ Gauge.builder("app.orders.pending", orderRepository,
     .register(registry);
 ```
 
-Hàm đọc trên thực hiện truy vấn database mỗi lần gauge được thu thập. Khi có nhiều gauge hoặc nhiều lần scrape, nó tạo thêm tải lên database và có thể làm scrape chậm hoặc timeout. Hãy cập nhật một snapshot hoặc bộ đếm trong luồng thay đổi trạng thái rồi để callback chỉ đọc giá trị đó.
+The reader function above executes a database query every time the gauge is collected. With many gauges or frequent scrapes, it adds load to the database and can cause slow scrapes or timeouts. Update a snapshot or counter on the state-changing thread and let the callback only read that value.
 
-## 4. Không giữ khóa lâu trong callback
+## 4. Do Not Hold Locks for Long in the Callback
 
-Nếu trạng thái chỉ có thể đọc an toàn khi giữ lock, callback có thể làm luồng scrape chờ một luồng nghiệp vụ đang xử lý. Khi lock bị giữ lâu, việc thu thập metrics có thể bị trì hoãn; nếu nhiều callback cùng chờ lock, endpoint metrics có thể phản hồi chậm.
+If state can only be read safely while holding a lock, the callback may make the scrape thread wait on a busy business thread. When locks are held for long periods, metrics collection can be delayed; if many callbacks contend for locks, the metrics endpoint can respond slowly.
 
-Ưu tiên snapshot bất biến và `AtomicReference` cho trạng thái cần đọc nhanh. Nếu bắt buộc phải dùng lock, hãy giữ critical section thật ngắn, không thực hiện I/O hoặc gọi code bên ngoài khi đang giữ lock, và không dùng lock có thể chờ không giới hạn trong callback.
+Prefer immutable snapshots and `AtomicReference` for state that needs fast reads. If using a lock is unavoidable, keep the critical section very short, never perform I/O or call external code while holding the lock, and never use locks that can wait unboundedly inside the callback.
 
-Ví dụ cách đọc snapshot thay cho việc khóa một cấu trúc lớn:
+Example of reading a snapshot instead of locking a large structure:
 
 ```java
 private final AtomicReference<QueueSnapshot> current =
@@ -169,13 +169,13 @@ public double queueDepthForGauge() {
 }
 ```
 
-Phương thức đọc chỉ lấy tham chiếu hiện tại và một trường primitive. Luồng cập nhật chịu trách nhiệm tạo snapshot mới khi dữ liệu thay đổi.
+The reader method only fetches the current reference and a primitive field. The updating thread is responsible for creating a new snapshot when data changes.
 
-## 5. Quản lý vòng đời đối tượng được Gauge tham chiếu
+## 5. Managing the Lifecycle of the Object Referenced by the Gauge
 
-Micrometer gauge thường giữ weak reference đến đối tượng được đo. Điều này tránh để registry vô tình giữ sống mọi object mà ứng dụng từng đăng ký. Nếu không còn tham chiếu mạnh nào đến object, garbage collector có thể thu hồi nó; gauge khi đó có thể trả về `NaN`.
+A Micrometer gauge typically holds a weak reference to the measured object. This prevents the registry from accidentally keeping alive every object the application ever registered. If no strong references remain to the object, the garbage collector can reclaim it; the gauge may then return `NaN`.
 
-Vì vậy, đối tượng được đo nên được giữ bởi một bean hoặc một thành phần có vòng đời phù hợp:
+Therefore, the measured object should be held by a bean or component with an appropriate lifecycle:
 
 ```java
 @Component
@@ -191,23 +191,23 @@ public class WorkerPoolMetrics {
 }
 ```
 
-Field `activeWorkers` giữ tham chiếu mạnh trong suốt vòng đời bean. Nếu đối tượng chỉ được tạo thành biến cục bộ trong constructor rồi không được lưu lại, không nên giả định registry sẽ giữ nó sống.
+The `activeWorkers` field holds a strong reference throughout the bean's lifecycle. If the object is only created as a local variable inside the constructor and not stored, do not assume the registry will keep it alive.
 
-Một số phiên bản Micrometer cung cấp tùy chọn `strongReference(true)` trên gauge builder. Tùy chọn này làm registry giữ tham chiếu mạnh đến object được đo. Chỉ dùng khi đã cân nhắc vòng đời và nguy cơ giữ object lâu hơn dự kiến; cách dễ kiểm soát nhất thường là để component sở hữu field trạng thái rõ ràng.
+Some Micrometer versions provide a `strongReference(true)` option on the gauge builder. This option makes the registry hold a strong reference to the measured object. Use it only after weighing the lifecycle and the risk of retaining objects longer than intended; the easiest approach to control is usually letting the component own the state field explicitly.
 
-Khi bean hoặc đối tượng được đo bị thay thế, hãy bảo đảm gauge được đăng ký lại theo lifecycle phù hợp hoặc cập nhật cùng object đang được giữ. Không tạo object mới ở mỗi lần đọc rồi kỳ vọng gauge tự chuyển sang theo dõi object đó.
+When the bean or measured object is replaced, ensure the gauge is re-registered according to the proper lifecycle or update the same retained object. Do not create a new object on every read and expect the gauge to automatically switch to tracking that object.
 
-## 6. Xử lý giá trị không hợp lệ và trạng thái chưa sẵn sàng
+## 6. Handling Invalid Values and Unready States
 
-Callback nên luôn có một quy ước rõ ràng cho trạng thái khởi tạo, thiếu dữ liệu hoặc đã dừng. Ví dụ, một queue chưa nhận item có thể trả về `0`; một bộ đếm chưa được khởi tạo cũng có thể bắt đầu từ `0` nếu đó là ý nghĩa đúng của metric.
+The callback should always have a clear convention for initialization, missing data, or stopped states. For example, a queue that has not received items yet can return `0`; an uninitialized counter can also start at `0` if that matches the metric's meaning.
 
-Không nên dùng `null` làm giá trị số hoặc trả về một giá trị đặc biệt như `-1` nếu dashboard và alert không hiểu ý nghĩa của nó. Nếu không thể đo được trạng thái, hãy cân nhắc biểu diễn trạng thái đo lường bằng một metric riêng hoặc để sample không hợp lệ theo quy ước backend, thay vì trộn sentinel vào số liệu nghiệp vụ.
+Do not use `null` as a numeric value or return a special sentinel like `-1` if dashboards and alerts do not understand its meaning. If state cannot be measured, consider representing measurement status with a separate metric or letting the sample be invalid per backend conventions, rather than mixing sentinels into business numbers.
 
-Tránh để callback ném exception do dereference một đối tượng có thể null. Nếu trạng thái có thể chưa tồn tại, giữ một đối tượng trạng thái khởi tạo với giá trị mặc định hoặc đọc một snapshot có null handling rõ ràng.
+Avoid letting the callback throw exceptions by dereferencing a potentially null object. If state might not exist yet, keep an initialized state object with default values or read a snapshot with explicit null handling.
 
-## 7. Kiểm thử thread-safety và hành vi đọc
+## 7. Testing Thread Safety and Read Behavior
 
-Unit test với `SimpleMeterRegistry` có thể xác minh callback đọc giá trị hiện tại và phản ánh cập nhật sau đó:
+Unit tests with `SimpleMeterRegistry` can verify that the callback reads the current value and reflects subsequent updates:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -239,57 +239,57 @@ class GaugeReadTest {
 }
 ```
 
-Test gọi `value()` để lấy sample tại thời điểm kiểm tra. Nó xác nhận gauge đọc trạng thái hiện tại, thay vì lưu giá trị cũ tại thời điểm đăng ký.
+The test calls `value()` to sample at the check point. It confirms the gauge reads the current state rather than storing an old value at registration time.
 
-Với thành phần xử lý request đồng thời, có thể viết test nhiều worker cùng gọi `measure()` rồi kiểm tra bộ đếm trở về 0 sau khi mọi tác vụ hoàn tất. Test nên dùng latch hoặc future với timeout hữu hạn, luôn giải phóng worker trong `finally`, và tránh assert giá trị gauge ở một thời điểm ngẫu nhiên khi các worker vẫn đang chạy.
+For a concurrent request-handling component, you can write a test where multiple workers call `measure()` simultaneously and verify the counter returns to 0 after all tasks finish. Tests should use latches or futures with finite timeouts, always release workers in `finally`, and avoid asserting a specific gauge value at an arbitrary moment while workers are still running.
 
-Ngoài unit test, nên kiểm tra:
+Beyond unit tests, verify:
 
-- Callback không thực hiện I/O hoặc gọi repository/client.
-- Đối tượng được gauge đo vẫn còn tham chiếu mạnh trong suốt thời gian cần đo.
-- Nhiều luồng cập nhật không làm số đo âm hoặc mất cập nhật ngoài ý muốn.
-- Callback đọc snapshot không thấy cấu trúc mutable bị sửa dở.
-- Scrape endpoint vẫn phản hồi trong giới hạn thời gian khi số lượng gauge tăng.
+- The callback performs no I/O and does not call repositories/clients.
+- The object measured by the gauge retains a strong reference throughout the measurement period.
+- Concurrent updates from multiple threads do not cause negative counts or unintended lost updates.
+- A callback reading a snapshot never observes a partially mutated structure.
+- The scrape endpoint still responds within time limits as the number of gauges grows.
 
-## 8. Ước lượng chi phí của callback
+## 8. Estimating Callback Cost
 
-Chi phí của một callback không chỉ là thời gian của một lần gọi. Nó được lặp lại theo số gauge được thu thập và tần suất thu thập của registry hoặc backend.
+The cost of a callback is not just the time of a single invocation. It repeats across the number of collected gauges and the collection frequency of the registry or backend.
 
-Ví dụ, nếu một endpoint thu thập 500 gauge mỗi 15 giây, hệ thống có khoảng 33 lần đọc gauge mỗi giây trung bình trên toàn endpoint. Nếu mỗi callback mất 20 ms và các callback chạy tuần tự, chỉ riêng thời gian đọc đã có thể lên tới khoảng 10 giây cho một lần scrape. Một callback 1 ms có chi phí nhỏ hơn nhiều, nhưng khi số gauge và số target tăng, tổng chi phí vẫn cần được quan sát.
+For example, if an endpoint collects 500 gauges every 15 seconds, the system averages roughly 33 gauge reads per second across the endpoint. If each callback takes 20 ms and callbacks execute sequentially, read time alone can reach around 10 seconds for a single scrape. A 1 ms callback has much smaller overhead, yet as gauge counts and target counts grow, total cost still needs observation.
 
-Có thể ước lượng đơn giản:
+A simple approximation:
 
 \[
 T_{scrape} \approx \sum_{i=1}^{G} T_i + T_{export}
 \]
 
-Trong đó `G` là số gauge được đọc, `T_i` là thời gian callback thứ `i`, và `T_export` là thời gian định dạng/ghi dữ liệu. Đây là mô hình gần đúng; exporter có thể có cách thu thập và xử lý khác nhau. Mục đích là nhấn mạnh rằng callback có chi phí lặp lại trong đường scrape.
+Where `G` is the number of read gauges, `T_i` is the time of the `i`-th callback, and `T_export` is formatting/writing time. This is an approximate model; exporters may collect and process differently. The point is to emphasize that callbacks incur recurring cost on the scrape path.
 
-Hãy đo thời gian scrape thực tế ở môi trường tương tự production, quan sát timeout và CPU, đồng thời xác định callback đắt nhất khi endpoint chậm. Đừng thêm logic tính toán nặng vào gauge chỉ vì một phép tính đơn lẻ có vẻ nhanh trong unit test.
+Measure actual scrape duration in a production-like environment, watch for timeouts and CPU usage, and identify the most expensive callbacks if the endpoint slows down. Do not add heavy computation logic to a gauge simply because a single call looks fast in a unit test.
 
-## 9. Những lỗi thường gặp
+## 9. Common Mistakes
 
-- **Dùng field mutable không đồng bộ:** luồng scrape có thể đọc giá trị cũ hoặc trạng thái không nhất quán.
-- **Gọi database trong callback:** scrape gây tải phụ lên database và có thể timeout.
-- **Duyệt collection lớn:** callback có độ phức tạp O(n) làm thời gian scrape tăng theo kích thước dữ liệu.
-- **Giữ lock dài:** luồng scrape có thể chờ nghiệp vụ hoặc gây tranh chấp khóa.
-- **Không giữ object được đo:** weak reference khiến gauge có thể trở thành `NaN` sau garbage collection.
-- **Dùng Gauge để đếm sự kiện:** các biến động giữa hai lần scrape có thể bị bỏ lỡ; dùng counter cho sự kiện tích lũy.
-- **Tạo object trong hàm đọc:** gây cấp phát bộ nhớ và tăng áp lực garbage collection mỗi lần scrape.
-- **Không xử lý trạng thái khởi tạo:** callback dereference null hoặc trả về giá trị không có ý nghĩa.
-- **Cho rằng callback chỉ chạy một luồng:** hàm đọc phải an toàn khi chạy đồng thời với cập nhật và các lần thu thập.
+- **Using an unsynchronized mutable field:** the scrape thread may read stale values or inconsistent state.
+- **Calling a database inside the callback:** scraping puts extra load on the database and can time out.
+- **Traversing a large collection:** an O(n) callback makes scrape time grow with data size.
+- **Holding long locks:** the scrape thread may block on business logic or cause lock contention.
+- **Not retaining the measured object:** weak references can cause the gauge to turn into `NaN` after garbage collection.
+- **Using a Gauge to count events:** fluctuations between two scrapes can be missed; use a counter for cumulative events.
+- **Allocating objects in the reader function:** causes memory allocations and increases garbage collection pressure on every scrape.
+- **Not handling initialization state:** the callback dereferences null or returns meaningless values.
+- **Assuming the callback runs single-threaded:** the reader function must be safe when running concurrently with updates and collection passes.
 
-## 10. Checklist cho Gauge an toàn và nhẹ
+## 10. Checklist for a Safe and Lightweight Gauge
 
-- [ ] Xác định rõ đây là trạng thái hiện tại, không phải tổng sự kiện.
-- [ ] Dùng `AtomicInteger`, `AtomicLong`, `AtomicReference` hoặc cấu trúc thread-safe phù hợp.
-- [ ] Giữ đối tượng được gauge đo bằng field hoặc một chủ sở hữu có vòng đời rõ ràng.
-- [ ] Callback chỉ đọc một giá trị có chi phí thấp và ổn định.
-- [ ] Không thực hiện I/O, chờ future, duyệt collection lớn hoặc giữ lock lâu.
-- [ ] Không sửa trạng thái nghiệp vụ trong callback.
-- [ ] Quy định giá trị khi trạng thái chưa sẵn sàng hoặc không có dữ liệu.
-- [ ] Kiểm thử callback đọc được cập nhật mới bằng `SimpleMeterRegistry`.
-- [ ] Kiểm thử đường cập nhật đồng thời và bảo đảm bộ đếm cân bằng.
-- [ ] Quan sát thời gian scrape và chi phí khi số lượng gauge tăng.
+- [ ] Clearly confirmed this is current state, not an event total.
+- [ ] Used `AtomicInteger`, `AtomicLong`, `AtomicReference`, or an appropriate thread-safe structure.
+- [ ] Kept the measured object in a field or an owner with a clear lifecycle.
+- [ ] Callback only reads a value with low, stable cost.
+- [ ] Does not perform I/O, wait on futures, traverse large collections, or hold long locks.
+- [ ] Does not mutate business state inside the callback.
+- [ ] Defined values for unready or no-data states.
+- [ ] Tested that the callback reads updated values using `SimpleMeterRegistry`.
+- [ ] Tested concurrent update paths and ensured counters stay balanced.
+- [ ] Observed scrape duration and overhead as gauge count increases.
 
-Gauge hữu ích khi callback đọc được một trạng thái hiện tại bằng thao tác ngắn, an toàn giữa nhiều luồng và không tạo tải phụ. Hãy để luồng nghiệp vụ cập nhật trạng thái thread-safe, còn luồng thu thập metrics chỉ đọc một giá trị đã sẵn sàng. Cách tổ chức này giúp số liệu đáng tin cậy và tránh biến endpoint metrics thành một nguồn tải mới cho ứng dụng.
+A gauge is useful when its callback reads a current state using a short operation that is safe across multiple threads and creates no extra load. Let business threads update thread-safe state, while the metrics collection thread only reads a prepared value. This organization keeps metrics reliable and prevents turning the metrics endpoint into a new load source for the application.

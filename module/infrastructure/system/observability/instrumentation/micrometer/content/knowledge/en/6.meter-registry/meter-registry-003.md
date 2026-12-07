@@ -1,12 +1,12 @@
-# Tra cứu bằng find, get, tên và tập tag
+# Looking Up Meters Using find, get, Name, and Tag Sets
 
-`MeterRegistry` không chỉ tạo và quản lý meter mà còn cung cấp API để tìm lại meter đã đăng ký. Hai cách tra cứu thường dùng là `find(name)` và `get(name)`. Cả hai bắt đầu bằng tên metric, sau đó có thể bổ sung điều kiện theo tag và loại meter như Counter, Gauge, Timer hoặc DistributionSummary.
+`MeterRegistry` not only creates and manages meters but also provides APIs to look up registered meters. Two commonly used lookup methods are `find(name)` and `get(name)`. Both start with the metric name and can then add criteria by tags and meter type such as Counter, Gauge, Timer, or DistributionSummary.
 
-Tra cứu rất hữu ích khi cần kiểm tra một meter đã tồn tại, đọc số đo trong test, xác minh instrumentation hoặc tìm tất cả meter thuộc một nhóm. Tuy nhiên, tra cứu trong registry chỉ làm việc với các meter đang được đăng ký trong bộ nhớ của registry đó; nó không truy vấn dữ liệu lịch sử trong Prometheus hay một metrics backend khác.
+Lookups are very useful when checking whether a meter exists, reading measurements in tests, verifying instrumentation, or finding all meters belonging to a group. However, looking up in a registry only operates on meters currently registered in that registry's memory; it does not query historical data in Prometheus or another metrics backend.
 
-## 1. Tra cứu meter theo tên và tag
+## 1. Looking Up Meters by Name and Tags
 
-Trong Micrometer, một meter được nhận diện bởi tên và tập tag. Ví dụ, hai meter sau có cùng tên nhưng khác tag nên là hai meter khác nhau:
+In Micrometer, a meter is identified by its name and tag set. For example, the two meters below share a name but differ in tags, so they are two distinct meters:
 
 ```java
 Counter webOrders = registry.counter(
@@ -20,22 +20,22 @@ Counter mobileOrders = registry.counter(
 );
 ```
 
-Có thể hình dung:
+You can visualize them as:
 
 ```text
 orders.created{channel=web}
 orders.created{channel=mobile}
 ```
 
-Khi chỉ tra cứu theo tên `orders.created`, registry có thể tìm thấy cả hai meter. Khi bổ sung `channel=web`, kết quả được giới hạn vào meter có tag đó.
+When looking up only by the name `orders.created`, the registry can match both meters. When adding `channel=web`, the result is narrowed down to the meter carrying that tag.
 
-Tên metric là điểm bắt đầu của truy vấn. Tag giúp chọn đúng chiều dữ liệu. Nếu tên và tag chưa đủ để xác định duy nhất một meter, hãy lấy toàn bộ kết quả phù hợp thay vì giả định chỉ có một meter.
+The metric name is the starting point of the query. Tags help select the right dimension of data. If the name and tags are not enough to uniquely identify a single meter, retrieve all matching results instead of assuming there is only one meter.
 
-## 2. Dùng find() khi kết quả có thể không tồn tại
+## 2. Using find() When the Result Might Not Exist
 
-`MeterRegistry.find(String name)` bắt đầu một phép tìm kiếm và trả về đối tượng `Search`. Có thể nối thêm điều kiện bằng `tag(...)` hoặc `tags(...)`, rồi lấy meter theo loại mong muốn.
+`MeterRegistry.find(String name)` starts a search and returns a `Search` object. You can chain conditions with `tag(...)` or `tags(...)`, and then retrieve the meter of the desired type.
 
-Ví dụ:
+Example:
 
 ```java
 Counter counter = registry.find("orders.created")
@@ -44,13 +44,13 @@ Counter counter = registry.find("orders.created")
 
 if (counter != null) {
     double count = counter.count();
-    // Sử dụng số lần tạo đơn đã ghi nhận
+    // Use the recorded number of created orders
 }
 ```
 
-Nếu không có meter phù hợp, `counter()` trả về `null`. Vì vậy, `find()` phù hợp khi meter có thể chưa được đăng ký, ví dụ trong ứng dụng tùy cấu hình, trong test hoặc khi một thành phần tùy chọn chưa được khởi tạo.
+If no matching meter exists, `counter()` returns `null`. Therefore, `find()` is appropriate when a meter might not be registered yet, such as in conditionally configured applications, in tests, or when an optional component has not been initialized.
 
-Có thể tìm theo nhiều tag cùng lúc:
+You can search by multiple tags at once:
 
 ```java
 Timer timer = registry.find("http.server.requests")
@@ -61,11 +61,11 @@ Timer timer = registry.find("http.server.requests")
     .timer();
 ```
 
-`tags(...)` nhận các cặp key/value, vì vậy số phần tử truyền vào phải là số chẵn. Nếu chỉ cần một điều kiện, dùng `tag(key, value)` giúp đoạn code dễ đọc hơn.
+`tags(...)` accepts key/value pairs, so the number of arguments passed must be even. If you only need a single condition, using `tag(key, value)` makes the code easier to read.
 
-### Lấy tất cả meter phù hợp
+### Retrieving All Matching Meters
 
-Nếu một tên có nhiều tổ hợp tag, có thể dùng `meters()` để lấy tất cả meter thỏa điều kiện:
+If a single name has multiple tag combinations, you can use `meters()` to retrieve all meters meeting the criteria:
 
 ```java
 Collection<Meter> orderMeters = registry.find("orders.created")
@@ -76,15 +76,15 @@ for (Meter meter : orderMeters) {
 }
 ```
 
-Khi không có kết quả, `find(...).meters()` trả về collection rỗng. Phương thức `meter()` trả về meter đầu tiên phù hợp hoặc `null` nếu không có meter.
+When there are no matches, `find(...).meters()` returns an empty collection. The `meter()` method returns the first matching meter, or `null` if none exists.
 
-Vì `meter()` và các accessor theo loại như `counter()` chỉ lấy một kết quả, không nên dùng chúng khi điều kiện tìm kiếm có thể khớp nhiều tổ hợp tag mà ứng dụng cần xử lý tất cả. Khi đó, dùng `meters()`, `counters()`, `timers()` hoặc accessor collection tương ứng.
+Because `meter()` and typed accessors such as `counter()` only retrieve a single result, do not use them when the search criteria might match multiple tag combinations and the application needs to process all of them. In that case, use `meters()`, `counters()`, `timers()`, or the corresponding collection accessor.
 
-## 3. Dùng get() khi meter bắt buộc phải tồn tại
+## 3. Using get() When the Meter Must Exist
 
-`MeterRegistry.get(String name)` tạo một `RequiredSearch`. Nó hoạt động tương tự `find()` ở cách bổ sung điều kiện, nhưng có ngữ nghĩa bắt buộc: nếu không có meter thỏa tất cả điều kiện tìm kiếm, Micrometer ném `MeterNotFoundException`.
+`MeterRegistry.get(String name)` creates a `RequiredSearch`. It works similarly to `find()` in how conditions are added, but with required semantics: if no meter satisfies all search conditions, Micrometer throws `MeterNotFoundException`.
 
-Ví dụ:
+Example:
 
 ```java
 Counter counter = registry.get("orders.created")
@@ -94,31 +94,31 @@ Counter counter = registry.get("orders.created")
 double created = counter.count();
 ```
 
-Đoạn code trên giả định meter `orders.created{channel=web}` chắc chắn đã được đăng ký. Nếu giả định đó sai, lời gọi sẽ ném exception thay vì trả về `null`.
+The snippet above assumes that the meter `orders.created{channel=web}` has definitely been registered. If that assumption is wrong, the call throws an exception instead of returning `null`.
 
-Có thể dùng `get()` khi sự tồn tại của meter là một điều kiện bắt buộc, chẳng hạn trong test xác nhận instrumentation hoặc trong bước kiểm tra cấu hình sau khi các component đã khởi tạo.
+You can use `get()` when the existence of a meter is a mandatory condition, such as in tests verifying instrumentation or in configuration checks after components have initialized.
 
-### So sánh find() và get()
+### Comparing find() and get()
 
-| Tiêu chí | `find(name)` | `get(name)` |
+| Criterion | `find(name)` | `get(name)` |
 |---|---|---|
-| Kiểu search | `Search` | `RequiredSearch` |
-| Khi không có meter phù hợp | Trả về `null` hoặc collection rỗng tùy accessor | Ném `MeterNotFoundException` |
-| Khi nào nên dùng | Meter có thể chưa tồn tại | Meter bắt buộc phải tồn tại |
-| Có hỗ trợ lọc theo tag | Có | Có |
-| Có hỗ trợ lấy theo loại meter | Có | Có |
+| Search type | `Search` | `RequiredSearch` |
+| When no meter matches | Returns `null` or an empty collection depending on accessor | Throws `MeterNotFoundException` |
+| When to use | The meter may not exist yet | The meter must exist |
+| Supports filtering by tags | Yes | Yes |
+| Supports retrieving by meter type | Yes | Yes |
 
-Chọn API theo kỳ vọng của luồng xử lý. Nếu thiếu meter là trạng thái bình thường, `find()` giúp xử lý có điều kiện. Nếu thiếu meter là lỗi cấu hình hoặc lỗi instrumentation, `get()` làm lỗi được phát hiện rõ ràng.
+Choose the API based on the processing flow's expectation. If a missing meter is a normal state, `find()` allows conditional handling. If a missing meter indicates a configuration or instrumentation bug, `get()` makes the error fail loudly.
 
-## 4. Tên metric được so khớp như thế nào?
+## 4. How Are Metric Names Matched?
 
-`find(name)` và `get(name)` bắt đầu với tên metric cụ thể. Ví dụ:
+`find(name)` and `get(name)` start with a specific metric name. Example:
 
 ```java
 Meter meter = registry.find("orders.created").meter();
 ```
 
-Tên được so khớp theo giá trị tên, không phải truy vấn chuỗi con như tìm kiếm văn bản. Nếu cần tìm nhiều tên theo một điều kiện, API `Search` hỗ trợ predicate cho tên:
+The name is matched by exact name value, not as a substring search like text search. If you need to find multiple names matching a condition, the `Search` API supports a predicate for names:
 
 ```java
 import io.micrometer.core.instrument.search.Search;
@@ -128,13 +128,13 @@ Collection<Meter> orderMeters = Search.in(registry)
     .meters();
 ```
 
-Predicate giúp liệt kê các meter theo quy ước tiền tố, nhưng cần dùng có chủ đích. Với ứng dụng có nhiều meter, truy vấn theo tiền tố rộng có thể trả về collection lớn. Đối với mã nghiệp vụ cần một meter cụ thể, tên chính xác thường rõ ràng và ít tốn công xử lý hơn.
+Predicates help list meters by prefix convention, but they should be used deliberately. In applications with many meters, a broad prefix query can return a large collection. For business code that needs a specific meter, an exact name is clearer and less expensive.
 
-## 5. Tag được so khớp như thế nào?
+## 5. How Are Tags Matched?
 
-Các điều kiện tag trong `Search` có nghĩa meter phải chứa những cặp key/value được yêu cầu. Đây là phép khớp theo các tag đã chỉ định, không nhất thiết yêu cầu meter chỉ có đúng các tag đó.
+Tag conditions in `Search` mean that a meter must contain the requested key/value pairs. This is matching against the specified tags; it does not necessarily require the meter to have only those exact tags.
 
-Ví dụ registry có các meter:
+For example, suppose the registry contains these meters:
 
 ```text
 orders.created{channel=web}
@@ -142,7 +142,7 @@ orders.created{channel=web, region=sg}
 orders.created{channel=mobile}
 ```
 
-Truy vấn:
+The query:
 
 ```java
 Collection<Meter> webOrders = registry.find("orders.created")
@@ -150,9 +150,9 @@ Collection<Meter> webOrders = registry.find("orders.created")
     .meters();
 ```
 
-có thể trả về cả hai meter có `channel=web`, bao gồm meter có thêm tag `region=sg`.
+can return both meters with `channel=web`, including the meter that also has the `region=sg` tag.
 
-Nếu cần đúng một meter, hãy truyền đủ tập tag dự kiến:
+If you need one exact meter, pass the complete expected tag set:
 
 ```java
 Counter webOrdersInSingapore = registry.find("orders.created")
@@ -163,21 +163,21 @@ Counter webOrdersInSingapore = registry.find("orders.created")
     .counter();
 ```
 
-Một số điểm cần nhớ:
+Key points to remember:
 
-- `tag(key, value)` lọc theo một cặp tag.
-- `tags(key1, value1, key2, value2)` lọc theo nhiều cặp tag.
-- `tagKeys(...)` có thể giới hạn kết quả theo sự hiện diện của tag key khi không cần chỉ định value.
-- Các điều kiện tag kết hợp với nhau để thu hẹp kết quả.
-- Nếu điều kiện còn khớp nhiều meter, `meters()` hoặc accessor collection giúp tránh bỏ sót kết quả.
+- `tag(key, value)` filters by a single tag pair.
+- `tags(key1, value1, key2, value2)` filters by multiple tag pairs.
+- `tagKeys(...)` can restrict results by the presence of tag keys without specifying values.
+- Tag conditions combine together to narrow results.
+- If the criteria can still match multiple meters, `meters()` or collection accessors prevent missing results.
 
-Đừng giả định `tags(...)` là phép so sánh bằng tuyệt đối toàn bộ tag set. Nếu cần một meter duy nhất, hãy chỉ rõ mọi chiều tag có trong danh tính đó và kiểm tra kết quả trong test.
+Do not assume `tags(...)` performs an exact equality comparison on the entire tag set. If you need a single meter, specify every tag dimension present in that identity and verify the result in tests.
 
-## 6. Tra cứu theo loại meter
+## 6. Looking Up by Meter Type
 
-Sau khi chỉ định tên và tag, có thể yêu cầu meter theo loại cụ thể:
+After specifying the name and tags, you can request the meter by its specific type:
 
-| Accessor | Loại meter trả về |
+| Accessor | Returned Meter Type |
 |---|---|
 | `counter()` | Counter |
 | `gauge()` | Gauge |
@@ -187,9 +187,9 @@ Sau khi chỉ định tên và tag, có thể yêu cầu meter theo loại cụ 
 | `functionTimer()` | FunctionTimer |
 | `longTaskTimer()` | LongTaskTimer |
 | `timeGauge()` | TimeGauge |
-| `meter()` | Meter bất kỳ phù hợp với điều kiện tìm kiếm |
+| `meter()` | Any Meter matching the search criteria |
 
-Ví dụ:
+Example:
 
 ```java
 Timer requestTimer = registry.find("http.server.requests")
@@ -205,13 +205,13 @@ Gauge queueDepth = registry.find("worker.queue.depth")
     .gauge();
 ```
 
-Với `find()`, nếu không có meter thuộc loại được yêu cầu thì accessor trả về `null`. Với `get()`, nếu không có meter thỏa điều kiện và loại yêu cầu, accessor ném `MeterNotFoundException`.
+With `find()`, if there is no meter of the requested type, the accessor returns `null`. With `get()`, if no meter satisfies the criteria and requested type, the accessor throws `MeterNotFoundException`.
 
-Điều kiện loại rất hữu ích khi một metric name có nhiều meter theo các tag khác nhau hoặc khi kiểm tra một instrumentation cụ thể. Nó cũng giúp phát hiện sai giả định: nếu mã mong đợi Timer nhưng registry chỉ có Counter cùng tên và tag, truy vấn Timer không thể trả về Counter.
+Type constraints are very helpful when a single metric name has multiple meters across different tags or when checking a specific instrumentation. They also catch wrong assumptions: if code expects a Timer while the registry only has a Counter with that name and tags, a Timer query cannot return the Counter.
 
-## 7. Ví dụ hoàn chỉnh với SimpleMeterRegistry
+## 7. Complete Example with SimpleMeterRegistry
 
-`SimpleMeterRegistry` lưu số đo trong bộ nhớ và phù hợp cho ví dụ, kiểm thử tra cứu mà không cần backend bên ngoài.
+`SimpleMeterRegistry` stores measurements in memory and is suitable for examples and testing lookups without an external backend.
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -300,11 +300,11 @@ class MeterRegistryLookupTest {
 }
 ```
 
-Các test trên kiểm tra bốn hành vi quan trọng: tìm đúng meter theo tên và tag, lấy tất cả meter phù hợp, xử lý trường hợp không tìm thấy bằng `find()`, và phát hiện meter bắt buộc bị thiếu bằng `get()`.
+The tests above verify four important behaviors: finding the right meter by name and tags, retrieving all matching meters, handling missing meters with `find()`, and detecting missing required meters with `get()`.
 
-## 8. Kiểm tra toàn bộ registry khi debug
+## 8. Inspecting the Entire Registry While Debugging
 
-Khi chưa biết tên meter nào đã được đăng ký, có thể duyệt qua danh sách meter hiện có:
+When you do not yet know which meter names have been registered, you can iterate over the list of existing meters:
 
 ```java
 registry.getMeters().forEach(meter -> {
@@ -317,7 +317,7 @@ registry.getMeters().forEach(meter -> {
 });
 ```
 
-Hoặc dùng `forEachMeter(...)`:
+Or use `forEachMeter(...)`:
 
 ```java
 registry.forEachMeter(meter ->
@@ -330,43 +330,42 @@ registry.forEachMeter(meter ->
 );
 ```
 
-Đây là cách hữu ích để kiểm tra instrumentation sau khi Spring context khởi động. Có thể xác minh một bean đã đăng ký meter mong muốn, xem tag chung nào đang được áp dụng và tìm các meter trùng tên nhưng khác tag.
+This is a useful way to inspect instrumentation after the Spring context starts. You can verify whether a bean registered the expected meter, see which common tags are being applied, and spot meters with the same name but different tags.
 
-Không nên dùng việc duyệt toàn bộ registry trong mỗi request. Đây là thao tác chẩn đoán hoặc kiểm tra, không phải cách lấy số đo tối ưu trong hot path. Nếu ứng dụng cần đọc meter thường xuyên, hãy giữ tham chiếu đến meter sau khi đăng ký hoặc tra cứu trong lúc khởi tạo component.
+Do not iterate over the entire registry on every request. This is a diagnostic or verification operation, not an optimal way to fetch measurements on the hot path. If the application needs to read or update a meter frequently, keep a reference to the meter after registration or look it up during component initialization.
 
-## 9. Những nhầm lẫn thường gặp
+## 9. Common Misconceptions
 
-| Nhầm lẫn | Thực tế |
+| Misconception | Reality |
 |---|---|
-| `find()` tạo meter nếu chưa có | `find()` chỉ tìm meter đang tồn tại |
-| `get()` trả về `null` khi không có | `get()` yêu cầu kết quả và ném `MeterNotFoundException` |
-| Chỉ truyền một tag là khớp đúng toàn bộ danh tính | Meter có thêm tag khác vẫn có thể phù hợp |
-| `meter()` luôn trả về tất cả meter cùng tên | `meter()` trả về một meter đầu tiên phù hợp; dùng `meters()` để lấy tất cả |
-| `find(name)` tìm chuỗi con trong tên | Tên chuỗi được so khớp chính xác; dùng predicate nếu cần quy tắc tên |
-| Tra cứu registry đọc dữ liệu từ Prometheus | Tra cứu chỉ kiểm tra meter đã đăng ký trong registry hiện tại |
-| Tra cứu liên tục trong mỗi lần cập nhật là tối ưu | Nên giữ meter reference trong field khi có thể |
+| `find()` creates a meter if it does not exist | `find()` only searches for already existing meters |
+| `get()` returns `null` when missing | `get()` requires a match and throws `MeterNotFoundException` |
+| Passing one tag matches the exact full identity | A meter with additional tags can still match |
+| `meter()` always returns all meters with the same name | `meter()` returns the first matching meter; use `meters()` to retrieve all |
+| `find(name)` searches for a substring in the name | The name string is matched exactly; use a predicate if name rules are needed |
+| Registry lookup reads data from Prometheus | Lookup only inspects meters registered in the current registry |
+| Looking up repeatedly on every update is optimal | Prefer holding the meter reference in a field whenever possible |
 
-Một lưu ý nữa: `find()` và `get()` không thay thế API đăng ký như `registry.counter(...)`, `registry.timer(...)` hoặc builder `register(registry)`. Các API đăng ký có thể tạo meter mới nếu chưa tồn tại; các API tra cứu chỉ kiểm tra meter đã có.
+Another note: `find()` and `get()` do not replace registration APIs such as `registry.counter(...)`, `registry.timer(...)`, or builder `register(registry)`. Registration APIs can create a new meter if it does not exist; lookup APIs only inspect existing meters.
 
-## 10. Checklist khi tra cứu meter
+## 10. Checklist for Looking Up Meters
 
-- [ ] Xác định đúng registry đang chứa meter cần tìm.
-- [ ] Dùng tên metric chính xác.
-- [ ] Bổ sung các cặp tag cần thiết để thu hẹp kết quả.
-- [ ] Nhớ rằng điều kiện tag có thể khớp meter chứa thêm tag khác.
-- [ ] Chọn accessor đúng loại meter.
-- [ ] Dùng `find()` khi kết quả có thể không tồn tại và xử lý `null`.
-- [ ] Dùng `get()` khi meter bắt buộc phải tồn tại và muốn phát hiện thiếu meter.
-- [ ] Dùng `meters()` hoặc collection accessor nếu truy vấn có thể khớp nhiều meter.
-- [ ] Dùng `getMeters()` hoặc `forEachMeter(...)` khi cần kiểm tra toàn registry.
-- [ ] Giữ tham chiếu meter trong component thay vì tra cứu lặp lại trong hot path.
+- [ ] Identify the right registry containing the meter you want to find.
+- [ ] Use the exact metric name.
+- [ ] Add the necessary tag pairs to narrow down the result.
+- [ ] Remember that tag conditions can match meters containing extra tags.
+- [ ] Choose the accessor matching the meter type.
+- [ ] Use `find()` when the result may not exist and handle `null`.
+- [ ] Use `get()` when the meter must exist and you want to catch missing meters.
+- [ ] Use `meters()` or collection accessors if the query can match multiple meters.
+- [ ] Use `getMeters()` or `forEachMeter(...)` when inspecting the entire registry.
+- [ ] Keep meter references in the component instead of looking them up repeatedly on the hot path.
 
-`find()` và `get()` giúp truy vấn meter đã đăng ký theo tên, tag và loại. Dùng `find()` cho trường hợp tùy chọn, `get()` cho điều kiện bắt buộc, và lấy collection khi có thể tồn tại nhiều tổ hợp tag. Hiểu rõ cách khớp tag và phạm vi của registry giúp việc kiểm tra instrumentation chính xác, tránh đọc nhầm meter và hỗ trợ chẩn đoán cấu hình observability.
+`find()` and `get()` allow querying registered meters by name, tags, and type. Use `find()` for optional cases, `get()` for required conditions, and retrieve a collection when multiple tag combinations may exist. Understanding tag matching semantics and registry scope keeps instrumentation checks accurate, prevents reading the wrong meter, and helps diagnose observability configuration.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer MeterRegistry API](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/MeterRegistry.html) — mô tả `find(name)`, `get(name)` và các API quản lý meter.
-- [Micrometer Search API](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/search/Search.html) — điều kiện tìm kiếm theo tên, tag, loại và cách lấy một hoặc nhiều kết quả.
-- [Micrometer RequiredSearch API](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/search/RequiredSearch.html) — tra cứu bắt buộc và ngoại lệ khi không có meter phù hợp.
-- [Micrometer Registry reference](https://docs.micrometer.io/micrometer/reference/concepts/registry.html) — cách registry quản lý meter và khuyến nghị giữ tham chiếu meter khi phù hợp.
-
+- [Micrometer MeterRegistry API](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/MeterRegistry.html) — describes `find(name)`, `get(name)`, and meter management APIs.
+- [Micrometer Search API](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/search/Search.html) — search criteria by name, tags, type, and retrieving single or multiple results.
+- [Micrometer RequiredSearch API](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/search/RequiredSearch.html) — required lookup and exception when no matching meter exists.
+- [Micrometer Registry reference](https://docs.micrometer.io/micrometer/reference/concepts/registry.html) — how registries manage meters and recommendations for retaining meter references when appropriate.

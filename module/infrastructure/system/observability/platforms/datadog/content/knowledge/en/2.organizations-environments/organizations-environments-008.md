@@ -1,50 +1,50 @@
-# Chuẩn bị môi trường thực hành và dữ liệu không nhạy cảm
+# Preparing a lab environment and non-sensitive data
 
-Một môi trường học Datadog tốt cần đủ dữ liệu để quan sát nhưng đủ đơn giản để giải thích. Người học nên có thể tạo một request, tìm log của nó, xem dấu vết thực thi nếu đã bật APM và hiểu vì sao một biểu đồ thay đổi. Dữ liệu trong bài thực hành cần được tạo riêng cho mục đích học, tránh mang theo thông tin khách hàng, bí mật ứng dụng hoặc cấu hình production không cần thiết.
+A good Datadog learning environment needs enough data to observe yet be simple enough to explain. Learners should be able to send a request, find its log, view execution traces if APM is enabled, and understand why a chart changes. Data in hands-on labs must be created specifically for learning, avoiding carrying customer information, application secrets, or unnecessary production configurations.
 
-Mục tiêu của bài là xây dựng một nền thực hành có phạm vi rõ: workload dành cho học tập, nhận diện môi trường nhất quán, dữ liệu tổng hợp, lưu lượng giới hạn và cách xác nhận đường thu thập. Từ nền này có thể tiếp tục học metrics, logs, APM, dashboard và cảnh báo trong Datadog.
+This lesson aims to build a clearly scoped lab foundation: a learning workload, consistent environment identification, synthetic data, bounded traffic, and a way to confirm the collection path. From this foundation, you can continue learning metrics, logs, APM, dashboards, and alerting in Datadog.
 
-## 1. Đầu ra cần có trước khi bắt đầu các bài học
+## 1. Prerequisites needed before starting lessons
 
-Môi trường được xem là sẵn sàng khi có thể chứng minh các điều sau:
+An environment is considered ready when the following can be demonstrated:
 
-1. Có một ứng dụng thử nghiệm mà người học được phép khởi động, dừng và tạo tình huống lỗi.
-2. Workload được nhận diện rõ là môi trường học, ví dụ `env:lab`.
-3. Datadog organization và site đích đã được xác định.
-4. Thành phần thu thập hoặc tích hợp được chọn có thể nhận dữ liệu từ workload.
-5. Dữ liệu mẫu được tạo có chủ đích và không chứa bí mật hay dữ liệu cá nhân không cần thiết.
-6. Có một phép thử lưu lượng nhỏ với điểm kết thúc rõ ràng.
-7. Có thể tìm được ít nhất một tín hiệu của workload trong Datadog.
-8. Biết cách dừng bài thử và ngừng các tài nguyên hoặc đường thu thập chỉ phục vụ bài học.
+1. There is a test application that the learner is allowed to start, stop, and trigger error scenarios on.
+2. The workload is clearly identified as a learning environment, for example `env:lab`.
+3. The target Datadog organization and site have been identified.
+4. The chosen collection component or integration can receive data from the workload.
+5. Sample data is intentionally generated and contains no secrets or unnecessary personal data.
+6. There is a small traffic test with a clear stopping point.
+7. At least one signal from the workload can be found in Datadog.
+8. You know how to stop the test and shut down resources or collection paths used solely for the lesson.
 
-Không cần bật mọi sản phẩm ngay từ đầu. Có thể bắt đầu bằng metrics hạ tầng và logs, sau đó bổ sung APM hoặc profiler khi runtime và môi trường hỗ trợ.
+Not every product needs to be enabled from the start. You can start with infrastructure metrics and logs, then add APM or profiler when runtime and environment support them.
 
-## 2. Chọn phạm vi tài khoản và tài nguyên
+## 2. Choose account and resource scope
 
-### 2.1. Đặt bài thực hành ở đâu?
+### 2.1. Where to host the lab?
 
-Các lựa chọn thường gặp:
+Common options:
 
-| Lựa chọn | Điểm thuận tiện | Điều cần chuẩn bị |
+| Option | Convenience | What to prepare |
 | --- | --- | --- |
-| Máy phát triển hoặc máy ảo dành cho học | Dễ khởi động và kiểm tra tại chỗ | Quyền cài/chạy thành phần cần dùng, nguồn log và kết nối gửi dữ liệu |
-| Container hoặc namespace dành riêng | Dễ tái tạo và tách cấu hình workload | Cách thu thập container logs, tag và giới hạn tài nguyên |
-| Cloud account/project dùng cho thử nghiệm | Có thể học thêm tích hợp cloud | Quyền đọc dữ liệu, tài nguyên có giới hạn và người chịu trách nhiệm |
-| Môi trường thử nghiệm dùng chung của nhóm | Có thể tận dụng đường thu thập sẵn có | Quy ước service/env, nơi nhận thông báo và phạm vi được phép thay đổi |
+| Development machine or learning VM | Easy to start and inspect locally | Permission to install/run required components, log source, and outbound connectivity |
+| Dedicated container or namespace | Easy to recreate and isolate workload config | Container log collection method, tags, and resource limits |
+| Cloud account/project for testing | Can additionally learn cloud integrations | Data read permissions, bounded resources, and owner |
+| Team's shared test environment | Can leverage existing collection paths | `service`/`env` conventions, notification destination, and allowed change scope |
 
-Chọn phạm vi người học có thể giải thích và khôi phục. Môi trường nhỏ với một service dễ dùng để học quan hệ giữa hành vi ứng dụng và dữ liệu hơn một hệ thống nhiều thành phần chưa được hiểu rõ.
+Choose a scope learners can explain and restore. A small environment with one service is easier for learning the relationship between application behavior and data than a multi-component system not yet understood.
 
-### 2.2. Xác định ranh giới trong Datadog
+### 2.2. Define boundaries in Datadog
 
-Ghi lại organization, site, người hoặc nhóm chịu trách nhiệm và nơi xem dữ liệu. Nếu bài học dùng chung organization với workload khác, tag `env:lab` và `service` giúp phân loại dữ liệu.
+Record organization, site, responsible person or team, and where to view data. If the lesson shares an organization with other workloads, `env:lab` and `service` tags help categorize data.
 
-Tag phục vụ lọc và tương quan; khả năng hạn chế quyền truy cập phải được thực hiện bằng cơ chế quyền phù hợp. Một dashboard lọc `env:lab` không tự giới hạn người xem chỉ được truy cập dữ liệu lab.
+Tags serve filtering and correlation; restricting access permissions must be done through appropriate permission mechanisms. A dashboard filtering `env:lab` does not automatically restrict viewers to accessing only lab data.
 
-Thông báo thử nghiệm cần có nơi nhận dành cho thử hoặc phạm vi phù hợp. Nếu chưa có nơi nhận được phép, có thể chuẩn bị truy vấn và monitor trong trạng thái phù hợp với quy trình của tổ chức trước khi thực hiện phép thử gửi thông báo.
+Test notifications need a dedicated test destination or appropriate scope. If no authorized destination exists yet, prepare queries and monitors in a state compliant with organizational procedures before running notification delivery tests.
 
-### 2.3. Ghi lại một hợp đồng cấu hình
+### 2.3. Record a configuration contract
 
-Ví dụ sau là bản mô tả thiết kế, không phải file cấu hình Datadog dùng trực tiếp:
+The following example is a design description, not a Datadog configuration file used directly:
 
 ```yaml
 lab:
@@ -67,13 +67,13 @@ telemetry:
   data_source: synthetic-only
 ```
 
-Các con số là mức giới hạn minh họa, có thể thay đổi theo môi trường. Quan trọng là giới hạn có chủ đích và người học biết khi nào bài thử đã kết thúc.
+The numbers are illustrative limits and can change by environment. What matters is intentional bounding and learners knowing when the test has ended.
 
-## 3. Thiết kế bộ dữ liệu tổng hợp
+## 3. Design a synthetic dataset
 
-### 3.1. Ưu tiên tạo dữ liệu từ đầu
+### 3.1. Prefer generating data from scratch
 
-Dữ liệu tổng hợp được tạo riêng giúp kiểm soát schema, giá trị và hành vi. Chẳng hạn, bài học về checkout có thể dùng một danh mục sản phẩm và khách hàng giả:
+Purpose-built synthetic data helps control schema, values, and behavior. For instance, a checkout lesson can use a fake product and customer catalog:
 
 ```json
 {
@@ -89,48 +89,48 @@ Dữ liệu tổng hợp được tạo riêng giúp kiểm soát schema, giá t
 }
 ```
 
-Không cần tên thật, email thật, địa chỉ, số điện thoại hay thông tin thanh toán để học cách lọc log hoặc đọc độ trễ. Các mã `demo_customer_001` và `DEMO-BOOK-01` chỉ mang ý nghĩa trong bộ dữ liệu học.
+Real names, real emails, addresses, phone numbers, or payment information are not needed to learn log filtering or latency reading. Codes like `demo_customer_001` and `DEMO-BOOK-01` carry meaning only within the learning dataset.
 
-Việc đổi tên khách hàng nhưng giữ nguyên nội dung giao dịch thật chưa bảo đảm dữ liệu không nhạy cảm. Một trường chi tiết, thông điệp lỗi hoặc chuỗi tự do vẫn có thể mang thông tin nguồn. Tạo bộ dữ liệu nhỏ từ đầu thường dễ kiểm chứng hơn sao chép dữ liệu thật rồi cố loại bỏ từng phần.
+Renaming customers while keeping real transaction contents does not guarantee non-sensitive data. A detail field, error message, or free-form string can still carry source information. Generating a small dataset from scratch is usually easier to verify than copying real data and trying to scrub parts out.
 
-### 3.2. Giữ tính thực tế ở cấu trúc và quan hệ
+### 3.2. Keep realism in structure and relationships
 
-Dữ liệu học vẫn cần đủ cấu trúc để luyện tập:
+Learning data still needs enough structure to practice:
 
-- Có một số loại thao tác ổn định, ví dụ `checkout` và `health`.
-- Có một số kết quả hữu hạn, ví dụ `success` và `dependency_error`.
-- Có timestamp thật của lần thử để tìm đúng cửa sổ thời gian.
-- Có định danh riêng cho thao tác trong logs hoặc traces khi cần nối dữ liệu.
-- Có service, môi trường và phiên bản nhất quán.
-- Có thời lượng và trạng thái phản hồi với đơn vị rõ ràng.
+- Several stable operation types, e.g., `checkout` and `health`.
+- A finite set of outcomes, e.g., `success` and `dependency_error`.
+- Real timestamps from the test run to find the right time window.
+- A distinct identifier per operation in logs or traces when correlating data.
+- Consistent service, environment, and version.
+- Duration and response status with clear units.
 
-Tính thực tế nằm ở cách dữ liệu mô tả hành vi hệ thống, không cần đến danh tính thật của con người.
+Realism lies in how data describes system behavior, without needing real human identities.
 
-### 3.3. Phân loại trường được thu thập
+### 3.3. Classify collected fields
 
-| Nhóm trường | Ví dụ dùng trong lab | Cách sử dụng |
+| Field group | Lab example | How used |
 | --- | --- | --- |
-| Ngữ cảnh ổn định | `service`, `env`, `version`, `scenario` | Lọc và phân nhóm theo nhu cầu từng loại tín hiệu |
-| Kết quả thao tác | `status_code`, `outcome`, `duration_ms` | Đọc hành vi và đối chiếu độ trễ/lỗi |
-| Định danh chi tiết | `request_id`, `order_ref` giả | Tìm một thao tác trong log hoặc trace; cân nhắc trước khi dùng làm tag metric |
-| Dữ liệu không cần cho bài học | Nội dung request body, toàn bộ headers | Không thu thập mặc định |
-| Bí mật hoạt động | API key, token, mật khẩu | Quản lý bằng cơ chế bí mật, không đưa vào log hay fixture |
+| Stable context | `service`, `env`, `version`, `scenario` | Filter and group according to each signal type's needs |
+| Operation outcome | `status_code`, `outcome`, `duration_ms` | Read behavior and correlate latency/errors |
+| Detailed identifiers | Fake `request_id`, `order_ref` | Find one operation in logs or traces; weigh carefully before using as metric tags |
+| Data unnecessary for lesson | Request body contents, full headers | Do not collect by default |
+| Operational secrets | API keys, tokens, passwords | Manage via secret mechanisms, do not put in logs or fixtures |
 
-Các giá trị chi tiết có thể có cardinality cao dù được tạo giả. Vì vậy, “không nhạy cảm” và “phù hợp để làm tag metric” là hai tiêu chí riêng.
+Detailed values can have high cardinality even when synthetically generated. Thus, "non-sensitive" and "suitable as a metric tag" are two separate criteria.
 
-## 4. Một ứng dụng HTTP tối giản cho bài học
+## 4. A minimal HTTP application for the lesson
 
-Ứng dụng dưới đây dùng các mô-đun chuẩn của Node.js, tạo dữ liệu tổng hợp và chỉ lắng nghe trên loopback. Nó có ba kịch bản:
+The application below uses standard Node.js modules, generates synthetic data, and listens only on loopback. It has three scenarios:
 
-| Kịch bản | HTTP status | Hành vi |
+| Scenario | HTTP status | Behavior |
 | --- | --- | --- |
-| `ok` | 200 | Trả kết quả tổng hợp bình thường |
-| `slow` | 200 | Chờ có chủ đích trước khi trả kết quả |
-| `error` | 503 | Trả lỗi phụ thuộc được mô phỏng |
+| `ok` | 200 | Returns normal synthetic result |
+| `slow` | 200 | Waits intentionally before returning result |
+| `error` | 503 | Returns simulated dependency error |
 
-Đoạn mã cung cấp nguồn HTTP và JSON logs. Nó chưa tự gửi metrics ứng dụng hoặc traces đến Datadog. Các phần đó được nối bằng cách thu thập và instrumentation phù hợp trong các bài học tiếp theo.
+The code provides an HTTP source and JSON logs. It does not yet send application metrics or traces to Datadog by itself. Those parts are connected via appropriate collection and instrumentation in subsequent lessons.
 
-Lưu nội dung thành `demo-server.mjs` trong thư mục thực hành riêng:
+Save the content as `demo-server.mjs` in a dedicated lab directory:
 
 ```javascript
 import http from 'node:http';
@@ -222,43 +222,43 @@ server.listen(8080, '127.0.0.1', () => {
 });
 ```
 
-Khởi động bằng một phiên bản Node.js hỗ trợ các API dùng trong ví dụ:
+Start with a Node.js version supporting the APIs used in the example:
 
 ```powershell
 node .\demo-server.mjs
 ```
 
-Giữ cửa sổ tiến trình mở để quan sát stdout và dừng sau bài thử theo cách vận hành môi trường. Nếu dùng container hoặc máy ảo, cách lắng nghe và truy cập phải được điều chỉnh theo thiết kế mạng được phép; địa chỉ loopback chỉ cho phép truy cập trong phạm vi mạng tương ứng của tiến trình.
+Keep the process window open to observe stdout and stop it after the exercise according to environment operations. If using containers or VMs, listening and access methods must be adjusted per permitted network design; the loopback address only allows access within the process's corresponding network scope.
 
-### 4.1. Vì sao ứng dụng chỉ ghi một tập trường cố định?
+### 4.1. Why does the application only log a fixed set of fields?
 
-Đoạn mã không ghi toàn bộ URL, body hoặc headers. Giá trị `scenario` được giới hạn trong một tập cho phép. Log dùng một route chuẩn hóa thay vì chuỗi đường dẫn tùy ý do máy khách gửi vào.
+The code does not log the full URL, body, or headers. The `scenario` value is restricted to an allowed set. Logs use a normalized route rather than arbitrary path strings sent by the client.
 
-Thiết kế này tạo đủ ngữ cảnh để học mà không vô tình đưa nội dung ngoài dự kiến vào dữ liệu quan sát. Khi cần thêm trường cho một bài cụ thể, thêm có chủ đích rồi kiểm tra đầu ra.
+This design produces enough context to learn without accidentally putting unexpected content into observability data. When extra fields are needed for a specific lesson, add them intentionally and inspect the output.
 
-### 4.2. Hiểu đúng thời lượng mẫu
+### 4.2. Understand sample duration accurately
 
-`duration_ms` trong ví dụ đo phần xử lý trong handler được chỉ định, đến trước thời điểm gửi response. Nó không đo toàn bộ thời gian người dùng nhận dữ liệu qua mạng.
+`duration_ms` in the example measures processing inside the designated handler up to before sending the response. It does not measure the total time for the client to receive data over the network.
 
-Kịch bản `slow` tạo thời gian chờ bằng timer, không chủ đích tạo tải CPU cao. Vì vậy, request chậm hơn trong khi CPU gần như không tăng là kết quả có thể giải thích được. Đây là bài tập tốt để phân biệt thời gian thực trôi qua với thời gian CPU.
+The `slow` scenario creates a wait using a timer rather than intentionally generating high CPU load. Therefore, slower requests while CPU barely rises is an explainable result. This is a good exercise for distinguishing elapsed wall-clock time from CPU time.
 
-`request_id` là định danh ứng dụng trong log và response. Nó chưa phải trace ID. Khi bật APM, cơ chế tương quan log với trace cần được thiết lập bằng instrumentation và định dạng phù hợp.
+`request_id` is an application identifier in logs and responses. It is not a trace ID yet. When APM is enabled, log-to-trace correlation must be established via appropriate instrumentation and formatting.
 
-## 5. Tạo lưu lượng nhỏ và có điểm kết thúc
+## 5. Generate small traffic with a stopping point
 
-Kiểm tra trước endpoint sức khỏe:
+Check the health endpoint first:
 
 ```powershell
 Invoke-RestMethod -Uri 'http://127.0.0.1:8080/health'
 ```
 
-Sau đó tạo một request bình thường:
+Then issue a normal request:
 
 ```powershell
 Invoke-RestMethod -Uri 'http://127.0.0.1:8080/demo/checkout?scenario=ok'
 ```
 
-Có thể tạo một chuỗi thử hữu hạn, tuần tự:
+You can run a finite, sequential test loop:
 
 ```powershell
 for ($labRequestIndex = 1; $labRequestIndex -le 20; $labRequestIndex++) {
@@ -267,43 +267,43 @@ for ($labRequestIndex = 1; $labRequestIndex -le 20; $labRequestIndex++) {
 }
 ```
 
-Vòng lặp chỉ có một máy khách tuần tự và 20 request. Nó dùng để tạo dữ liệu quan sát, không phải phép đo tải cực đại hay benchmark.
+The loop uses only a single sequential client and 20 requests. It is meant to generate observation data, not peak load testing or benchmarking.
 
-Để quan sát tình huống chậm, gọi vài lần với `scenario=slow`. Để tạo lỗi mô phỏng, gọi với `scenario=error`; các công cụ HTTP có thể báo lỗi ở phía lệnh vì response có status 503. Đây là kết quả được thiết kế cho kịch bản đó, cần đối chiếu với JSON log của ứng dụng.
+To observe the slow case, call a few times with `scenario=slow`. To generate simulated errors, call with `scenario=error`; HTTP tools may report an error on the command side because the response has status 503. That is the designed result for that scenario and should be cross-checked against the application's JSON logs.
 
-Trước khi phát nhiều lượt thử, ghi lại thời điểm bắt đầu và kịch bản. Một danh sách nhỏ giúp tìm đúng cửa sổ trong Datadog:
+Before sending multiple test runs, record the start timestamp and scenario. A small table helps find the right window in Datadog:
 
-| Lượt thử | Kịch bản | Số request dự kiến | Kỳ vọng |
+| Test run | Scenario | Expected request count | Expectation |
 | --- | --- | --- | --- |
-| A | `ok` | 20 | Log kết quả thành công, response 200 |
-| B | `slow` | 5 | Thời lượng handler tăng quanh khoảng chờ được tạo |
-| C | `error` | 3 | Log lỗi tổng hợp, response 503 |
+| A | `ok` | 20 | Success result logs, response 200 |
+| B | `slow` | 5 | Handler duration increases around the created wait |
+| C | `error` | 3 | Synthetic error logs, response 503 |
 
-Thời gian thực tế có thể cao hơn do lập lịch và môi trường chạy. Số lượng dữ liệu tìm thấy ở cuối pipeline còn phụ thuộc chính sách thu thập, lấy mẫu và lưu giữ; cần kiểm tra trước khi coi số bản ghi là số request đầy đủ.
+Actual timing may be higher due to scheduling and runtime environment. The count of records found at the end of the pipeline also depends on collection, sampling, and retention policies; verify before treating record count as total requests.
 
-## 6. Nối ứng dụng với đường thu thập Datadog
+## 6. Connect the application to Datadog collection paths
 
-### 6.1. Chọn tuyến cho từng tín hiệu
+### 6.1. Choose paths for each signal
 
 ```mermaid
 flowchart LR
-    A[Ứng dụng tổng hợp] --> L[JSON logs trên stdout hoặc nguồn log đã chọn]
-    L --> C[Bộ thu thập logs]
-    H[Host hoặc container] --> G[Agent hoặc tích hợp hạ tầng]
-    A --> T[Instrumentation APM khi được bật]
-    T --> R[Đầu nhận tracing được cấu hình]
-    C --> D[Datadog organization và site đã chọn]
+    A[Synthetic application] --> L[JSON logs on stdout or chosen log source]
+    L --> C[Log collector]
+    H[Host or container] --> G[Agent or infrastructure integration]
+    A --> T[APM instrumentation when enabled]
+    T --> R[Configured tracing receiver]
+    C --> D[Chosen Datadog organization and site]
     G --> D
     R --> D
 ```
 
-Ứng dụng chạy trên máy, container hoặc nền tảng khác có cách thu log riêng. Cần chọn một nguồn mà bộ thu thập đọc được: stdout container, file có đường dẫn và quyền phù hợp hoặc cơ chế được nền tảng hỗ trợ.
+Applications running on hosts, containers, or other platforms have distinct log collection methods. Choose a source the collector can read: container stdout, a file with appropriate path and permissions, or a platform-supported mechanism.
 
-Không mặc định rằng một ứng dụng in log ra terminal đã tự trở thành nguồn log trong Datadog. Bộ thu thập phải được cấu hình theo đúng tuyến.
+Do not assume an application printing logs to a terminal automatically becomes a log source in Datadog. The collector must be configured along the exact path.
 
-### 6.2. Thống nhất service, môi trường và phiên bản
+### 6.2. Align service, environment, and version
 
-Với ví dụ trong bài, kỳ vọng dữ liệu ứng dụng được nhận diện là:
+For the example in this lesson, application data is expected to be identified as:
 
 ```text
 service:learning-checkout-api
@@ -311,188 +311,188 @@ env:lab
 version:lab-v1
 ```
 
-Các tag này cần được cung cấp qua cơ chế phù hợp với Agent, integration hoặc instrumentation. Trường JSON do ứng dụng phát và tag chuẩn ở nền tảng cần được kiểm chứng sau xử lý; tên trường giống nhau chưa tự bảo đảm mọi loại tín hiệu đã liên kết đúng.
+These tags must be supplied via mechanisms appropriate to the Agent, integration, or instrumentation. JSON fields emitted by the application and standard tags on the platform must be verified after processing; matching field names alone do not guarantee all signal types are linked properly.
 
-Tránh cấu hình nguồn là `env:lab` nhưng một lớp triển khai khác lại bổ sung `env:prod`. Nếu thấy giá trị mâu thuẫn, kiểm tra nơi cấp tag và quy tắc ưu tiên của đường tích hợp.
+Avoid configuring the source as `env:lab` while another deployment layer adds `env:prod`. If conflicting values appear, check where tags are applied and integration precedence rules.
 
-### 6.3. Quản lý bí mật cho đường gửi
+### 6.3. Manage secrets for the sending path
 
-API key hoặc thông tin xác thực thực sự cần cho việc kết nối phải được cấp qua cơ chế bí mật phù hợp. Không đưa chúng vào JSON log mẫu, response HTTP, screenshot học tập hoặc repository.
+API keys or credentials actually required for connectivity must be supplied via an appropriate secret mechanism. Do not put them into sample JSON logs, HTTP responses, learning screenshots, or repositories.
 
-Tài liệu thực hành có thể dùng tên tham chiếu như `lab-datadog-api-key`, không cần chứa giá trị thật. Một giá trị giả không thể thay thế khóa hợp lệ khi kiểm chứng kết nối; việc quản lý bí mật hoạt động và việc tạo dữ liệu tổng hợp là hai phần riêng.
+Lab documentation can use a reference name like `lab-datadog-api-key` without containing the real value. A dummy value cannot replace a valid key when verifying connectivity; managing active secrets and generating synthetic data are two separate parts.
 
-Nếu dùng chung organization, đặt tên khóa theo mục đích giúp quản lý và luân chuyển. Tên khóa không tự tạo giới hạn rằng nó chỉ được gửi dữ liệu mang `env:lab`; cần hiểu phạm vi của cơ chế xác thực đang dùng.
+If sharing an organization, naming keys by purpose helps management and rotation. Key names do not automatically enforce that the key can only send data carrying `env:lab`; understand the scope of the authentication mechanism in use.
 
-### 6.4. Bổ sung APM và profiles theo câu hỏi học
+### 6.4. Add APM and profiles according to learning questions
 
-Sau khi HTTP và logs đã ổn định, có thể thêm thư viện hoặc phương thức instrumentation Datadog hỗ trợ cho runtime. Kiểm tra cách khởi tạo, đầu nhận, service/env/version và khả năng tương quan log.
+Once HTTP and logs are stable, you can add a Datadog-supported instrumentation library or method for the runtime. Check initialization, receiver, service/env/version, and log correlation capability.
 
-Với profiles, xác nhận runtime, loại profile và điều kiện hỗ trợ. Bài thử chờ timer có thể ít làm nổi bật profile CPU; khi học CPU hoặc allocation, cần một tình huống riêng có hành vi tương ứng và giới hạn rõ ràng.
+For profiles, confirm runtime, profile types, and support conditions. A timer-wait test may barely highlight CPU profiles; when learning CPU or allocation profiling, use a separate scenario with corresponding behavior and clear bounds.
 
-Không thêm dữ liệu ngẫu nhiên hoặc tải không giới hạn chỉ để biểu đồ trông lớn hơn. Mỗi bài thử cần một câu hỏi quan sát cụ thể.
+Do not add random data or unbounded load just to make charts look bigger. Each test needs a concrete observation question.
 
-## 7. Kiểm tra dữ liệu trước khi gửi và sau khi tiếp nhận
+## 7. Verify data before sending and after ingestion
 
-### 7.1. Kiểm tra tại nguồn
+### 7.1. Verify at the source
 
-Tạo một request rồi đọc log tương ứng tại nơi ứng dụng phát. Xác nhận:
+Send one request and read the corresponding log where the application emits it. Confirm:
 
-- Có đúng một bản ghi kết quả theo thiết kế handler cho request hợp lệ.
-- JSON hợp lệ và mỗi bản ghi ở một dòng nếu tuyến thu thập yêu cầu như vậy.
-- Timestamp có thể diễn giải rõ.
-- `service`, `env`, `version` đúng.
-- `scenario`, `outcome` và `status_code` nhất quán.
-- Không có headers, body, khóa hoặc dữ liệu ngoài schema đã chọn.
+- Exactly one outcome record per handler design for a valid request.
+- Valid JSON and one record per line if required by the collection pipeline.
+- Clearly interpretable timestamp.
+- Correct `service`, `env`, and `version`.
+- Consistent `scenario`, `outcome`, and `status_code`.
+- No headers, body, keys, or data outside the chosen schema.
 
-Ứng dụng có thể tạo thêm log từ thư viện, runtime hoặc nền tảng triển khai. Vì vậy, kiểm tra cả nguồn thực tế đã cấu hình, không chỉ dòng log được viết trong đoạn mã mẫu.
+An application may produce additional logs from libraries, runtimes, or deployment platforms. Therefore, check the actual configured source, not only the log line written in the sample code.
 
-### 7.2. Kiểm tra trong Datadog
+### 7.2. Verify in Datadog
 
-Tìm dữ liệu trong đúng organization, khoảng thời gian và môi trường. Bắt đầu từ service đã đặt, sau đó dùng `request_id` trong response để tìm log của request khi trường đã được phân tích và có thể tìm kiếm theo cấu hình.
+Search for data in the right organization, time range, and environment. Start from the configured service, then use `request_id` from the response to find the request's log when the field is parsed and searchable per configuration.
 
-Xác nhận timestamp của sự kiện, mức độ log, các trường đã parse và tag. Nếu không thấy dữ liệu, lần lượt kiểm tra nguồn, quyền đọc, cấu hình thu thập, kết nối gửi, pipeline và bộ lọc truy vấn.
+Confirm event timestamp, log level, parsed fields, and tags. If data is missing, sequentially check the source, read permissions, collection config, outbound connectivity, pipeline, and query filters.
 
-Không thấy một bản ghi không đủ để kết luận request không xảy ra. Có thể có lấy mẫu, lọc, độ trễ tiếp nhận, sai timestamp hoặc dữ liệu nằm ngoài phạm vi tìm kiếm.
+Missing one record is not enough to conclude the request did not occur. There may be sampling, filtering, ingestion latency, wrong timestamps, or data outside the search scope.
 
-### 7.3. Nhận diện khác biệt giữa tạo và giữ dữ liệu
+### 7.3. Identify differences between generated and retained data
 
-Đối với bài thử 20 request:
+For the 20-request test:
 
 ```text
-20 request đã gửi
-  → số request được ứng dụng thực sự xử lý
-  → số log ứng dụng phát
-  → số log bộ thu thập nhận
-  → số log được gửi và tiếp nhận
-  → số log có thể tìm kiếm theo chính sách đang áp dụng
+20 requests sent
+  → number of requests actually processed by the app
+  → number of logs emitted by the app
+  → number of logs received by the collector
+  → number of logs sent and ingested
+  → number of logs searchable under active policy
 ```
 
-Nếu các con số khác nhau, tìm ranh giới bắt đầu khác. Tập dữ liệu đã được lấy mẫu hoặc lựa chọn để lưu không nên được diễn giải như bản ghi đầy đủ của mọi request nếu chưa có cơ sở.
+If the counts differ, find the boundary where the divergence starts. A dataset that has been sampled or selectively retained should not be interpreted as a complete record of every request without basis.
 
-## 8. Dữ liệu không nhạy cảm cần được bảo vệ ở cả đường đi
+## 8. Non-sensitive data must be protected along the entire path
 
-### 8.1. Các nguồn dễ đưa thông tin ngoài dự kiến vào telemetry
+### 8.1. Sources prone to introducing unexpected info into telemetry
 
-| Nguồn | Rủi ro trong thực hành | Cách chuẩn bị |
+| Source | Practical risk | How to prepare |
 | --- | --- | --- |
-| Request headers | Token hoặc cookie từ công cụ gọi HTTP | Gọi endpoint thử bằng dữ liệu tối thiểu, không log toàn bộ headers |
-| Request body | Nội dung thật được sao chép để thử | Dùng fixture tổng hợp với schema rõ |
-| Chuỗi URL | Định danh hoặc tham số ngoài dự kiến | Dùng route ổn định và tập tham số cho phép |
-| Exception message | Có thể chứa câu truy vấn, đường dẫn hoặc dữ liệu đầu vào | Xem log thực tế, chỉ giữ thông tin cần học |
-| Biến môi trường | Có thể chứa thông tin xác thực | Không in toàn bộ môi trường khi chẩn đoán |
-| Tên host hoặc nhãn tài nguyên | Có thể tiết lộ ngữ cảnh nội bộ không cần chia sẻ | Chọn phạm vi hiển thị và xuất dữ liệu phù hợp |
-| Ảnh chụp và bản xuất | Có thể mang theo khóa, danh tính hoặc dữ liệu nguồn khác | Chọn đúng phạm vi trước khi chia sẻ kết quả bài học |
+| Request headers | Tokens or cookies from HTTP client tools | Call test endpoints with minimal data, do not log full headers |
+| Request body | Real content copied for testing | Use synthetic fixtures with a clear schema |
+| URL strings | Unexpected identifiers or parameters | Use stable routes and an allowed parameter set |
+| Exception messages | May contain queries, paths, or input data | Inspect real logs, keep only what is needed for learning |
+| Environment variables | May contain credentials | Do not print full environment during diagnostics |
+| Hostnames or resource labels | May reveal internal context unnecessary to share | Choose appropriate display and export scope |
+| Screenshots and exports | May carry keys, identities, or other source data | Select the right scope before sharing lesson outputs |
 
-Trong bài lab, cách giảm rủi ro hiệu quả là giới hạn dữ liệu từ nguồn và chỉ thu những trường có mục đích rõ. Các cơ chế lọc hoặc che dữ liệu hỗ trợ lớp xử lý bổ sung theo khả năng hệ thống, nhưng cần được kiểm chứng bằng đầu ra thực tế.
+In a lab, an effective risk reduction method is limiting data at the source and collecting only fields with a clear purpose. Filtering or masking mechanisms provide an extra processing layer per system capabilities, but must be verified against actual output.
 
-### 8.2. Không coi hashing là cách biến mọi dữ liệu thành không nhạy cảm
+### 8.2. Do not treat hashing as turning all data into non-sensitive data
 
-Một định danh thật được băm vẫn có thể có tính liên kết hoặc bị suy đoán trong một số điều kiện. Thay tên trường hoặc mã hóa cách biểu diễn không tự thay đổi bản chất nguồn dữ liệu.
+A hashed real identifier may still be linkable or guessable under certain conditions. Renaming fields or encoding representations does not by itself change the nature of the source data.
 
-Đối với mục tiêu học trong bài, không cần giữ quan hệ với dữ liệu production. Dùng một bộ định danh tổng hợp mới giúp giảm phụ thuộc đó và làm bài thử dễ tái tạo.
+For the learning goals of this lesson, there is no need to retain relationships with production data. Using a fresh synthetic set of identifiers removes that dependency and makes tests easy to reproduce.
 
-### 8.3. Dữ liệu phụ trợ cũng cần được xem xét
+### 8.3. Auxiliary data must also be reviewed
 
-Dù ứng dụng dùng fixture tổng hợp, Agent hoặc tích hợp có thể thu metadata của host, container hoặc tài khoản cloud. Cần biết loại dữ liệu nào đang được bật và giới hạn nguồn thu theo môi trường thực hành.
+Even when the application uses synthetic fixtures, the Agent or integrations may collect metadata for hosts, containers, or cloud accounts. Know which data types are enabled and bound collection sources according to the lab environment.
 
-Khi cần chia sẻ bài học, chọn các kết quả của service lab. Không xuất một góc nhìn rộng chứa workload không thuộc bài thử chỉ vì nó ở cùng organization.
+When sharing lab results, select results for the lab service. Do not export a broad view containing non-lab workloads just because they sit in the same organization.
 
-## 9. Quản lý tài nguyên và chi phí của bài thực hành
+## 9. Manage resources and costs of the lab
 
-Một lab nhỏ vẫn có thể tạo nhiều dữ liệu nếu chạy lặp vô hạn, log ở mức quá chi tiết hoặc gắn định danh duy nhất vào tag metric.
+A small lab can still generate substantial data if run in an infinite loop, logged at excessive verbosity, or attaching unique identifiers to metric tags.
 
-Thiết kế nên có:
+The design should include:
 
-- Số request và mức đồng thời hữu hạn.
-- Thời điểm bắt đầu/kết thúc bài thử.
-- Một danh sách service và nguồn thu dành cho lab.
-- Tập tag ổn định, có lý do cho từng chiều phân nhóm.
-- Chính sách dữ liệu phù hợp mục đích học và cấu hình tài khoản.
-- Chủ sở hữu cho những tài nguyên còn chạy sau buổi học.
+- Finite request count and concurrency.
+- Test start/end timestamps.
+- A dedicated list of services and collection sources for the lab.
+- A stable tag set, with a justification for each grouping dimension.
+- Data policies suited to learning goals and account configuration.
+- Owners for resources that remain running after the session.
 
-Theo dõi lượng dữ liệu thực tế trước khi tăng số lượt thử. Các giai đoạn thu thập, tiếp nhận, lập chỉ mục và lưu giữ có thể có cách quản lý cùng tác động sử dụng khác nhau; giảm dữ liệu ở một chặng không nhất thiết giảm mọi thành phần trước đó.
+Monitor actual data volume before scaling up test runs. Collection, ingestion, indexing, and retention stages may have different controls and usage impacts; reducing data at one hop does not necessarily reduce every preceding component.
 
-Với bài mẫu, `scenario` chỉ có ba giá trị nên dễ phân nhóm. `request_id` khác nhau cho mỗi thao tác, phù hợp cho tìm một log hoặc liên kết chi tiết theo thiết kế, cần tránh tự động thêm vào mọi metric.
+With the sample lesson, `scenario` only has three values so it is easy to group by. `request_id` differs per operation, making it suitable for finding a specific log or detailed linking per design, and should be avoided from being added automatically to every metric.
 
-## 10. Kịch bản xác nhận môi trường sẵn sàng
+## 10. Scenario to confirm environment readiness
 
-Thực hiện các lượt sau theo thứ tự, ghi lại thời gian và bằng chứng.
+Execute the following passes in order, recording timestamps and evidence.
 
-### Lượt 1: kết nối cơ bản
+### Pass 1: basic connectivity
 
-- Gọi `/health` và xác nhận ứng dụng phản hồi.
-- Kiểm tra thành phần thu thập đang hoạt động.
-- Xem một metric hạ tầng hoặc container phù hợp trong Datadog nếu tuyến đó đã bật.
+- Call `/health` and confirm the application responds.
+- Check that the collection component is running.
+- View an appropriate infrastructure or container metric in Datadog if that path is enabled.
 
-Lượt này xác nhận từng lớp cơ bản. Phản hồi HTTP thành công không tự chứng minh đường telemetry hoạt động.
+This pass confirms each basic layer. A successful HTTP response does not automatically prove the telemetry path works.
 
-### Lượt 2: log có thể tìm
+### Pass 2: searchable logs
 
-- Gọi một request `scenario=ok`.
-- Lấy `request_id` từ response.
-- Tìm JSON log tại nguồn và sau đó trong Datadog.
-- Xác nhận service, môi trường, phiên bản, timestamp và kết quả.
+- Send one `scenario=ok` request.
+- Retrieve `request_id` from the response.
+- Find the JSON log at the source and then in Datadog.
+- Confirm service, environment, version, timestamp, and outcome.
 
-Nếu chưa thể tìm theo trường riêng, kiểm tra việc parse và khả năng truy vấn của đường logs đang dùng. Ghi rõ phần nào đã hoạt động, phần nào còn thiếu.
+If you cannot search by the custom field yet, check parsing and queryability of the log pipeline in use. Note clearly what works and what is missing.
 
-### Lượt 3: thay đổi độ trễ có thể giải thích
+### Pass 3: explainable latency changes
 
-- Gọi một nhóm nhỏ `scenario=ok`, sau đó `scenario=slow`.
-- Đối chiếu `duration_ms` của log với thời gian phía máy khách.
-- Nếu APM đã bật, xem span của những request đó.
-- Giải thích vì sao hai cách đo thời lượng không bắt buộc có giá trị bằng nhau.
+- Send a small batch of `scenario=ok`, then `scenario=slow`.
+- Compare `duration_ms` in the log with client-side timing.
+- If APM is enabled, inspect spans for those requests.
+- Explain why the two duration measurements do not have to be equal.
 
-### Lượt 4: lỗi tổng hợp có thể nhận diện
+### Pass 4: identifiable synthetic errors
 
-- Gọi vài request `scenario=error`.
-- Xác nhận response 503 và log mức `ERROR` của ứng dụng.
-- Nếu APM đã bật, kiểm tra cách instrumentation ghi nhận response và lỗi theo cấu hình.
-- Xác nhận dữ liệu lỗi không chứa dữ liệu thật và không dẫn tới thông báo ngoài phạm vi thử.
+- Send a few `scenario=error` requests.
+- Confirm the 503 response and the application's `ERROR`-level log.
+- If APM is enabled, check how instrumentation records responses and errors per configuration.
+- Confirm error data contains no real data and triggers no notifications outside the test scope.
 
-### Lượt 5: trạng thái sau bài thử
+### Pass 5: post-test state
 
-- Dừng việc phát request.
-- Xác nhận không có vòng lặp hoặc tài nguyên phát tải còn chạy ngoài dự kiến.
-- Ghi lại đối tượng Datadog đã tạo cho bài thử và chủ sở hữu.
-- Dừng ứng dụng hoặc giữ nó theo kế hoạch cho bài tiếp theo.
+- Stop issuing requests.
+- Confirm no unexpected loops or load-generating resources are still running.
+- Record Datadog objects created for the test and their owners.
+- Stop the application or keep it per plan for the next lesson.
 
-Một dashboard không còn dữ liệu mới sau khi dừng ứng dụng có thể là trạng thái dự kiến. Cách monitor xử lý dữ liệu thiếu phải được thiết kế riêng, tránh coi việc dừng lab là sự cố production.
+A dashboard showing no new data after stopping the application can be an expected state. How monitors handle missing data must be designed separately, avoiding treating stopping the lab as a production incident.
 
-## 11. Xử lý một số tình huống thường gặp
+## 11. Troubleshooting common situations
 
-| Tình huống | Hướng kiểm tra |
+| Situation | Investigation direction |
 | --- | --- |
-| Không gọi được ứng dụng | Tiến trình đang chạy, port có khả dụng, phạm vi loopback/container/VM và địa chỉ máy khách |
-| Có response nhưng không có log | Đúng route/kịch bản, nơi stdout được đưa đến, nguồn log thực tế |
-| Có log tại nguồn nhưng không thấy trong Datadog | Quyền đọc, nguồn thu, lỗi gửi, đúng site/organization, pipeline và bộ lọc thời gian |
-| Log xuất hiện nhưng sai service hoặc env | Các lớp cấp tag, ánh xạ trường và quy tắc ưu tiên của tích hợp |
-| `slow` chậm nhưng CPU không tăng | Timer tạo chờ; đây không phải kịch bản tạo CPU load |
-| Không có trace dù có log | APM chưa bật hoặc cấu hình instrumentation/đầu nhận chưa đúng; ứng dụng mẫu không tự tạo trace |
-| Không nối log với trace | Ngữ cảnh trace chưa được chèn hoặc chưa được phân tích đúng; `request_id` không tự là trace ID |
-| Chi phí hoặc khối lượng tăng bất thường | Vòng lặp chưa dừng, thu log lặp, nguồn quá rộng hoặc tag cardinality cao |
-| Dữ liệu ngoài lab xuất hiện trong kết quả chia sẻ | Bộ lọc hoặc phạm vi xuất quá rộng; chọn lại nguồn và đối tượng phù hợp |
+| Cannot reach the application | Running process, port availability, loopback/container/VM scope, and client address |
+| Get response yet no logs | Exact route/scenario, where stdout is routed, actual log source |
+| Logs exist at source yet missing in Datadog | Read permissions, collection source, sending errors, right site/organization, pipeline, and time filters |
+| Logs appear with wrong service or env | Tagging layers, field mapping, and integration precedence rules |
+| `slow` is slow yet CPU does not rise | Timer creates wait; this is not a CPU load scenario |
+| No traces despite having logs | APM not enabled or wrong instrumentation/receiver config; sample app does not auto-generate traces |
+| Logs not linked with traces | Trace context not injected or not parsed properly; `request_id` is not automatically a trace ID |
+| Unusual cost or volume spike | Unstopped loop, duplicate log collection, overly broad source, or high-cardinality tags |
+| Non-lab data appears in shared results | Filters or export scope too broad; re-select appropriate source and objects |
 
-## 12. Hồ sơ bàn giao môi trường học
+## 12. Learning environment handover record
 
-Sau khi chuẩn bị, tạo một bản ghi ngắn cho người học hoặc người tiếp quản:
+After preparation, create a brief record for learners or maintainers:
 
 ```text
-Mục đích: học quan sát HTTP service bằng dữ liệu tổng hợp
+Purpose: learn HTTP service observability using synthetic data
 Service: learning-checkout-api
 Environment: lab
 Version: lab-v1
-Nguồn dữ liệu: ứng dụng thử, không sao chép dữ liệu production
-Organization/site: phạm vi đã được chọn và xác nhận
-Chủ sở hữu: người hoặc nhóm chịu trách nhiệm
-Cách chạy/dừng: đường dẫn và quy trình trong môi trường thực tế
-Tuyến metrics: thành phần thu thập và phạm vi đã bật
-Tuyến logs: nguồn, bộ thu thập và cách tìm dữ liệu
-Tuyến APM: đã bật hoặc chưa bật, cách kiểm chứng nếu có
-Phép thử: số request, kịch bản và thời gian thử
-Nơi nhận thông báo: phạm vi dành cho bài học nếu được dùng
-Điểm còn thiếu: những khả năng chưa được cấu hình hoặc xác nhận
+Data source: test app, no copied production data
+Organization/site: selected and confirmed scope
+Owner: responsible person or team
+How to run/stop: paths and procedures in the actual environment
+Metrics path: collection component and enabled scope
+Logs path: source, collector, and how to search data
+APM path: enabled or disabled, verification method if present
+Test run: request count, scenarios, and test timestamps
+Notification destination: lesson-specific scope if used
+Gaps: capabilities not yet configured or confirmed
 ```
 
-Không ghi giá trị bí mật vào hồ sơ. Có thể ghi tham chiếu đến nơi quản lý bí mật hoặc người chịu trách nhiệm cấp quyền.
+Do not record secret values in the handover record. You may record references to secret management or the person responsible for granting permissions.
 
-Môi trường học sẵn sàng khi người học tạo được một hành vi nhỏ, nhận diện đúng dữ liệu của nó và giải thích được đường đi tới Datadog. Bộ dữ liệu tổng hợp, giới hạn thử rõ ràng và ngữ cảnh `service`/`env`/`version` nhất quán giúp các bài học tiếp theo tập trung vào quan sát và điều tra, đồng thời giữ phạm vi dữ liệu dễ kiểm soát.
+The learning environment is ready when learners can generate a small behavior, accurately identify its data, and explain its path to Datadog. A synthetic dataset, clear test bounds, and consistent `service`/`env`/`version` context allow subsequent lessons to focus on observation and investigation while keeping data scope easy to control.

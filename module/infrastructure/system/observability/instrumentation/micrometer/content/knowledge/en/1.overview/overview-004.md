@@ -1,75 +1,75 @@
-# Quan hệ giữa Micrometer, Spring Boot Actuator và Prometheus
+# Relationship Between Micrometer, Spring Boot Actuator, and Prometheus
 
-Khi vận hành một ứng dụng Java, nhóm phát triển cần biết ứng dụng đang xử lý bao nhiêu yêu cầu, mất bao lâu để hoàn thành một thao tác, hàng đợi đang có bao nhiêu phần tử và tài nguyên JVM thay đổi ra sao. Những số đo này giúp phát hiện suy giảm hiệu năng, tìm điểm nghẽn và đặt cảnh báo trước khi sự cố ảnh hưởng rộng đến người dùng.
+When operating a Java application, the development team needs to know how many requests the application is handling, how long an operation takes to complete, how many items are currently in a queue, and how JVM resources are changing. These measurements help detect performance degradation, identify bottlenecks, and configure alerts before an incident broadly affects users.
 
-Micrometer, Spring Boot Actuator và Prometheus thường xuất hiện cùng nhau trong một hệ thống quan sát ứng dụng Spring Boot. Chúng liên kết chặt chẽ nhưng đảm nhiệm các phần việc khác nhau: Micrometer cung cấp API và mô hình đo lường, Actuator tích hợp các số đo đó vào ứng dụng Spring Boot và công bố endpoint quản trị, còn Prometheus thu thập rồi lưu trữ chuỗi thời gian để truy vấn và cảnh báo.
+Micrometer, Spring Boot Actuator, and Prometheus often appear together in an observability system for a Spring Boot application. They are closely connected yet handle distinct responsibilities: Micrometer provides the API and measurement model, Actuator integrates those measurements into the Spring Boot application and exposes management endpoints, and Prometheus collects and stores time series for querying and alerting.
 
-## 1. Vai trò của từng thành phần
+## 1. Role of Each Component
 
-### Micrometer: API và mô hình instrumentation
+### Micrometer: Instrumentation API and Model
 
-Micrometer là thư viện instrumentation cho ứng dụng Java. Thư viện cung cấp một API thống nhất để mã ứng dụng ghi nhận các loại số đo như:
+Micrometer is an instrumentation library for Java applications. The library provides a unified API for application code to record measurement types such as:
 
-- **Counter** đếm số lần một sự kiện xảy ra, chẳng hạn số đơn hàng được chấp nhận hoặc số lần xử lý thất bại. Giá trị bộ đếm tăng dần trong vòng đời của tiến trình; khi tiến trình khởi động lại, bộ đếm trong bộ nhớ có thể bắt đầu lại.
-- **Gauge** biểu diễn giá trị tại một thời điểm, chẳng hạn số phần tử hiện có trong hàng đợi hoặc số kết nối đang được sử dụng. Giá trị có thể tăng hoặc giảm.
-- **Timer** đo thời gian thực hiện và đồng thời ghi nhận số lần thao tác xảy ra. Timer thường được dùng để theo dõi độ trễ của request, truy vấn hoặc tác vụ nền.
-- **Distribution Summary** ghi nhận phân bố của các giá trị không nhất thiết là thời gian, chẳng hạn kích thước payload hoặc số byte được xử lý.
+- **Counter** counts how many times an event occurs, such as orders accepted or failed processing attempts. A counter value increases monotonically over the lifetime of a process; when the process restarts, the in-memory counter can start over.
+- **Gauge** represents a point-in-time value, such as items currently in a queue or active connections in use. The value can increase or decrease.
+- **Timer** measures execution duration while also recording the number of times an operation occurs. Timers are commonly used to track latency of requests, queries, or background tasks.
+- **Distribution Summary** records the distribution of values that are not necessarily durations, such as payload size or bytes processed.
 
-Ứng dụng ghi số đo thông qua các API như `MeterRegistry`, `Counter`, `Gauge`, `Timer` và `DistributionSummary`. Nhờ đó, mã nghiệp vụ không cần phụ thuộc trực tiếp vào định dạng xuất dữ liệu của một hệ thống giám sát cụ thể. Micrometer chuyển các meter sang registry tương ứng, ví dụ Prometheus, StatsD hoặc hệ thống giám sát khác.
+Applications record measurements through APIs such as `MeterRegistry`, `Counter`, `Gauge`, `Timer`, and `DistributionSummary`. As a result, business code does not have to depend directly on the export format of a specific monitoring system. Micrometer forwards meters to the corresponding registry, such as Prometheus, StatsD, or another monitoring system.
 
-Micrometer cũng định nghĩa quy ước về tên meter, đơn vị đo và tag. Một meter thường được nhận diện bằng tên cùng tập hợp tag. Ví dụ, meter `orders.accepted` có thể mang tag `source=api` để phân biệt nguồn tiếp nhận đơn hàng.
+Micrometer also defines conventions for meter names, measurement units, and tags. A meter is typically identified by a name together with a set of tags. For example, the `orders.accepted` meter can carry the tag `source=api` to distinguish the order intake source.
 
-### Spring Boot Actuator: tích hợp và công bố thông tin vận hành
+### Spring Boot Actuator: Integration and Exposing Operational Information
 
-Spring Boot Actuator bổ sung các chức năng quản trị và giám sát cho ứng dụng Spring Boot. Khi có Actuator và registry phù hợp trên classpath, Spring Boot có thể tự cấu hình `MeterRegistry`, kết nối các binder có sẵn và cung cấp các endpoint để truy cập thông tin vận hành.
+Spring Boot Actuator adds management and monitoring capabilities to a Spring Boot application. When Actuator and an appropriate registry are on the classpath, Spring Boot can auto-configure `MeterRegistry`, wire built-in binders, and provide endpoints to access operational information.
 
-Một số endpoint thường gặp:
+Common endpoints include:
 
-| Endpoint | Mục đích |
+| Endpoint | Purpose |
 | --- | --- |
-| `/actuator/health` | Báo trạng thái sức khỏe của ứng dụng và các thành phần được kiểm tra. |
-| `/actuator/metrics` | Tra cứu meter theo tên và có thể lọc theo tag; hữu ích khi kiểm tra hoặc chẩn đoán. |
-| `/actuator/prometheus` | Xuất các meter dưới định dạng Prometheus có thể scrape. Endpoint này cần registry Prometheus tương ứng. |
+| `/actuator/health` | Reports application health status and checked components. |
+| `/actuator/metrics` | Inspects meters by name and allows filtering by tags; useful for inspection or diagnostics. |
+| `/actuator/prometheus` | Exports meters in a Prometheus-scrapeable format. This endpoint requires the corresponding Prometheus registry. |
 
-Actuator là lớp tích hợp ở phía ứng dụng Spring Boot. Nó giúp đưa dữ liệu từ registry ra các endpoint HTTP, đồng thời cung cấp cơ chế cấu hình đường dẫn, cổng quản trị và phạm vi endpoint được công bố. Actuator không thay thế Micrometer: các meter vẫn được tạo và quản lý theo mô hình của Micrometer.
+Actuator is the integration layer on the Spring Boot application side. It exposes data from the registry over HTTP endpoints and provides mechanisms to configure paths, management ports, and which endpoints are exposed. Actuator does not replace Micrometer: meters are still created and managed according to Micrometer's model.
 
-### Prometheus: thu thập, lưu trữ và truy vấn chuỗi thời gian
+### Prometheus: Collection, Storage, and Time-Series Querying
 
-Prometheus là hệ thống giám sát thu thập dữ liệu theo mô hình pull. Theo lịch scrape đã cấu hình, Prometheus gửi HTTP request đến endpoint metrics của ứng dụng, đọc các mẫu số đo và lưu chúng thành chuỗi thời gian. Mỗi chuỗi thời gian được xác định bởi tên metric cùng các nhãn (label), kèm dấu thời gian và giá trị.
+Prometheus is a monitoring system that collects data using a pull model. According to a configured scrape schedule, Prometheus sends HTTP requests to the application's metrics endpoint, reads the measurement samples, and stores them as time series. Each time series is identified by a metric name and labels, along with a timestamp and value.
 
-Sau khi thu thập, Prometheus cung cấp PromQL để tính toán tốc độ tăng của counter, tổng hợp theo nhãn, phân tích phân vị và xây dựng điều kiện cảnh báo. Grafana thường được dùng ở lớp hiển thị để tạo dashboard từ dữ liệu Prometheus; Grafana là thành phần bổ sung, không phải điều kiện bắt buộc để Micrometer xuất metrics.
+After collection, Prometheus provides PromQL to compute counter rates of increase, aggregate by labels, analyze percentiles, and build alert conditions. Grafana is commonly used at the visualization layer to build dashboards from Prometheus data; Grafana is a complementary component, not a prerequisite for Micrometer to export metrics.
 
-Prometheus không phải thư viện mà ứng dụng gọi trực tiếp trong mã nghiệp vụ. Ứng dụng cung cấp endpoint theo định dạng Prometheus, còn Prometheus chủ động scrape endpoint đó.
+Prometheus is not a library that applications call directly in business code. The application exposes an endpoint in Prometheus format, while Prometheus actively scrapes that endpoint.
 
-## 2. Ba thành phần phối hợp với nhau như thế nào?
+## 2. How Do the Three Components Work Together?
 
-Luồng dữ liệu phổ biến trong một ứng dụng Spring Boot có thể mô tả như sau:
+A typical data flow in a Spring Boot application can be described as follows:
 
 ```mermaid
 flowchart LR
-    A[Code nghiệp vụ và instrumentation tự động] --> B[Micrometer API]
+    A[Business code and automatic instrumentation] --> B[Micrometer API]
     B --> C[PrometheusMeterRegistry]
     C --> D[Actuator endpoint /actuator/prometheus]
-    D -->|Prometheus scrape theo lịch| E[Prometheus]
-    E --> F[PromQL và alert rules]
+    D -->|Prometheus scheduled scrape| E[Prometheus]
+    E --> F[PromQL and alert rules]
     E --> G[Grafana dashboard]
 ```
 
-Quá trình diễn ra theo các bước:
+The process proceeds in steps:
 
-1. **Ứng dụng phát sinh số đo.** Instrumentation tích hợp sẵn của Spring Boot có thể ghi nhận các chỉ số HTTP, JVM, tiến trình, hệ thống hoặc các thành phần khác tùy cấu hình và dependency. Mã nghiệp vụ cũng có thể chủ động tạo meter cho các sự kiện và thao tác riêng của domain.
-2. **Micrometer ghi nhận số đo vào registry.** Các thành phần instrumentation sử dụng API Micrometer. `PrometheusMeterRegistry` nhận các meter và quản lý cách chuyển chúng sang mô hình metrics của Prometheus.
-3. **Actuator công bố dữ liệu.** Endpoint `/actuator/prometheus` đọc dữ liệu từ registry và trả về nội dung theo định dạng Prometheus exposition.
-4. **Prometheus scrape endpoint.** Prometheus kết nối đến địa chỉ ứng dụng theo chu kỳ cấu hình, lấy mẫu metric và lưu vào time-series database của nó.
-5. **Người vận hành phân tích dữ liệu.** PromQL dùng dữ liệu đã lưu để tính toán xu hướng, tốc độ, phân vị hoặc điều kiện cảnh báo. Dashboard có thể đọc dữ liệu từ Prometheus.
+1. **The application generates measurements.** Spring Boot's built-in instrumentation can record metrics for HTTP, JVM, process, system, or other components depending on configuration and dependencies. Business code can also explicitly create meters for domain-specific events and operations.
+2. **Micrometer records measurements into the registry.** Instrumentation components use the Micrometer API. `PrometheusMeterRegistry` receives meters and manages converting them into Prometheus's metrics model.
+3. **Actuator exposes the data.** The `/actuator/prometheus` endpoint reads data from the registry and returns content in Prometheus exposition format.
+4. **Prometheus scrapes the endpoint.** Prometheus connects to the application address on the configured interval, retrieves metric samples, and stores them in its time-series database.
+5. **Operators analyze the data.** PromQL uses stored data to calculate trends, rates, percentiles, or alert conditions. Dashboards can read data from Prometheus.
 
-Vì Prometheus dùng mô hình pull, việc ứng dụng ghi được meter chưa có nghĩa Prometheus đã thu thập được dữ liệu. Endpoint phải truy cập được từ máy hoặc container chạy Prometheus, và cấu hình scrape phải trỏ đúng địa chỉ, cổng, đường dẫn.
+Because Prometheus uses a pull model, the fact that the application records a meter does not mean Prometheus has collected the data. The endpoint must be reachable from the machine or container running Prometheus, and the scrape configuration must point to the right address, port, and path.
 
-## 3. Tích hợp trong Spring Boot
+## 3. Integrating in Spring Boot
 
-### Thêm dependency
+### Adding Dependencies
 
-Với dự án Gradle sử dụng Spring Boot dependency management, có thể khai báo:
+For a Gradle project using Spring Boot dependency management, you can declare:
 
 ```groovy
 dependencies {
@@ -78,13 +78,13 @@ dependencies {
 }
 ```
 
-Dependency Actuator cung cấp các endpoint quản trị và tích hợp với hệ sinh thái Spring Boot. Dependency `micrometer-registry-prometheus` cung cấp registry để chuyển meter của Micrometer sang định dạng Prometheus. Nên để Spring Boot quản lý phiên bản dependency tương thích thay vì tự chọn các phiên bản Micrometer rời rạc.
+The Actuator dependency provides management endpoints and integration with the Spring Boot ecosystem. The `micrometer-registry-prometheus` dependency provides the registry to convert Micrometer meters into Prometheus format. Let Spring Boot manage compatible dependency versions rather than manually picking separate Micrometer versions.
 
-Nếu thiếu registry Prometheus, ứng dụng vẫn có thể dùng Micrometer và các registry khác, nhưng endpoint xuất dữ liệu Prometheus sẽ không được cấu hình theo cách tích hợp này.
+Without the Prometheus registry, the application can still use Micrometer and other registries, but the Prometheus export endpoint will not be configured via this integration.
 
-### Cấu hình endpoint và nhãn chung
+### Configuring Endpoints and Common Labels
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ```yaml
 management:
@@ -97,21 +97,21 @@ management:
       application: orders-api
 ```
 
-`management.endpoints.web.exposure.include` xác định những endpoint được công bố qua HTTP. Trong ví dụ này, endpoint `prometheus` được mở để Prometheus scrape; `health` và `info` phục vụ các nhu cầu quản trị tương ứng. Có thể thêm `metrics` khi cần dùng endpoint tra cứu meter trong môi trường kiểm thử hoặc chẩn đoán, nhưng nên giới hạn các endpoint được công bố theo nhu cầu thực tế.
+`management.endpoints.web.exposure.include` specifies which endpoints are exposed over HTTP. In this example, the `prometheus` endpoint is enabled for Prometheus scraping; `health` and `info` serve their respective management purposes. You can add `metrics` when the meter lookup endpoint is needed in test or diagnostic environments, but exposed endpoints should be restricted to actual needs.
 
-Nhãn chung `application=orders-api` giúp phân biệt chuỗi thời gian của ứng dụng khi nhiều dịch vụ cùng gửi dữ liệu về một Prometheus. Tên ứng dụng nên ổn định giữa các lần triển khai của cùng một dịch vụ. Nếu cần phân biệt môi trường hoặc khu vực triển khai, hãy dùng các nhãn có tập giá trị hữu hạn và có quy ước thống nhất.
+The common label `application=orders-api` helps distinguish the application's time series when multiple services report to the same Prometheus instance. The application name should remain stable across deployments of the same service. If you need to distinguish environments or deployment regions, use labels with a bounded set of values and consistent conventions.
 
-Sau khi ứng dụng khởi động, có thể kiểm tra endpoint bằng lệnh:
+After the application starts, you can inspect the endpoint with:
 
 ```bash
 curl http://localhost:8080/actuator/prometheus
 ```
 
-Đường dẫn mặc định của Actuator là `/actuator`; nếu dự án thay đổi base path, cổng quản trị hoặc cấu hình web management thì URL cần điều chỉnh tương ứng. Kết quả thường là văn bản chứa tên metric, kiểu metric, giá trị và các label theo định dạng Prometheus.
+Actuator's default path is `/actuator`; if the project changes the base path, management port, or web management configuration, the URL must be adjusted accordingly. The output is typically text containing metric names, metric types, values, and labels in Prometheus format.
 
-### Tạo meter tùy chỉnh bằng Micrometer
+### Creating Custom Meters with Micrometer
 
-Spring Boot có thể tự ghi nhận nhiều chỉ số kỹ thuật, nhưng chỉ số nghiệp vụ cần được thiết kế theo mục tiêu quan sát của ứng dụng. Ví dụ sau tạo một counter đếm số đơn hàng được chấp nhận qua API:
+Spring Boot can automatically record many technical metrics, but business metrics must be designed around the application's observability goals. The following example creates a counter to count orders accepted via the API:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -136,13 +136,13 @@ public class OrderMetrics {
 }
 ```
 
-Service xử lý đơn hàng có thể gọi `markAccepted()` sau khi thao tác chấp nhận đơn hàng thành công. Meter được đăng ký một lần khi Spring tạo bean và được tái sử dụng; không nên tạo meter mới trong mỗi lần xử lý request. Tag `source` trong ví dụ có giá trị cố định, vì vậy số lượng chuỗi thời gian phát sinh được kiểm soát.
+The order-processing service can call `markAccepted()` after order acceptance succeeds. The meter is registered once when Spring creates the bean and is reused; do not create a new meter on every request. The `source` tag in the example has a fixed value, so the number of generated time series is controlled.
 
-Khi xuất sang Prometheus, tên meter có thể được chuẩn hóa theo quy ước đặt tên của registry, chẳng hạn dấu chấm trong `orders.accepted` được chuyển thành dấu gạch dưới và counter thường có hậu tố `_total`. Tag `source` trở thành label. Cách biểu diễn cụ thể nên được xác nhận trực tiếp trên endpoint của phiên bản thư viện đang dùng.
+When exported to Prometheus, the meter name can be normalized according to the registry's naming convention—for example, dots in `orders.accepted` are converted to underscores and counters typically receive a `_total` suffix. The `source` tag becomes a label. The exact representation should be verified directly on the endpoint of the library version in use.
 
-## 4. Cấu hình Prometheus để scrape ứng dụng
+## 4. Configuring Prometheus to Scrape the Application
 
-Một cấu hình Prometheus đơn giản có thể dùng `prometheus.yml` như sau:
+A simple Prometheus configuration can use `prometheus.yml` as follows:
 
 ```yaml
 global:
@@ -156,20 +156,20 @@ scrape_configs:
           - localhost:8080
 ```
 
-Trong cấu hình này:
+In this configuration:
 
-- `scrape_interval` là khoảng thời gian giữa các lần Prometheus thu thập dữ liệu.
-- `job_name` đặt tên cho nhóm mục tiêu scrape.
-- `metrics_path` trỏ đến endpoint do Actuator công bố.
-- `targets` chứa địa chỉ và cổng mà tiến trình Prometheus có thể truy cập.
+- `scrape_interval` is the interval between Prometheus data collections.
+- `job_name` names the group of scrape targets.
+- `metrics_path` points to the endpoint exposed by Actuator.
+- `targets` contains the address and port reachable by the Prometheus process.
 
-Giá trị `localhost:8080` chỉ phù hợp khi Prometheus và ứng dụng nhìn thấy nhau qua cùng môi trường mạng trên địa chỉ đó. Nếu Prometheus chạy trong Docker hoặc Kubernetes, `localhost` thường trỏ về chính container hoặc pod Prometheus. Khi đó cần dùng tên service, DNS nội bộ hoặc địa chỉ mạng có thể định tuyến đến ứng dụng.
+`localhost:8080` is only suitable when Prometheus and the application see each other over the same network environment at that address. If Prometheus runs in Docker or Kubernetes, `localhost` usually refers to the Prometheus container or pod itself. In that case, use a service name, internal DNS, or a routable network address for the application.
 
-Sau khi nạp cấu hình, kiểm tra trang trạng thái targets của Prometheus để xác nhận mục tiêu `orders-api` ở trạng thái `UP`. Trạng thái này cho biết lần scrape gần nhất thành công; nó chưa khẳng định mọi metric nghiệp vụ đều được thiết kế đúng.
+After loading the configuration, check Prometheus's targets status page to confirm the `orders-api` target is in the `UP` state. This state indicates that the most recent scrape succeeded; it does not guarantee every business metric is designed properly.
 
-## 5. Truy vấn và đọc số liệu
+## 5. Querying and Reading Measurements
 
-Prometheus cung cấp PromQL để phân tích dữ liệu đã scrape. Ví dụ, truy vấn tốc độ request trung bình trong cửa sổ năm phút, nhóm theo method và status:
+Prometheus provides PromQL to analyze scraped data. For example, querying the average request rate over a five-minute window, grouped by method and status:
 
 ```promql
 sum by (method, status) (
@@ -177,9 +177,9 @@ sum by (method, status) (
 )
 ```
 
-Tên metric thực tế phụ thuộc instrumentation và quy ước xuất dữ liệu của phiên bản đang dùng. Hãy xem nội dung `/actuator/prometheus` để xác nhận tên metric và label trước khi viết truy vấn.
+The actual metric name depends on instrumentation and export conventions of the version in use. Inspect `/actuator/prometheus` to confirm metric names and labels before writing queries.
 
-Để tính phân vị độ trễ p95 từ histogram, ứng dụng cần xuất các bucket histogram cho timer tương ứng. Có thể bật histogram cho metric request HTTP bằng cấu hình:
+To compute the p95 latency percentile from a histogram, the application needs to export histogram buckets for the corresponding timer. You can enable histograms for HTTP request metrics with:
 
 ```yaml
 management:
@@ -189,7 +189,7 @@ management:
         http.server.requests: true
 ```
 
-Khi các bucket đã có mặt, có thể truy vấn:
+Once buckets are present, you can query:
 
 ```promql
 histogram_quantile(
@@ -200,58 +200,58 @@ histogram_quantile(
 )
 ```
 
-Kết quả là ước lượng phân vị thứ 95 của độ trễ trong cửa sổ truy vấn. Histogram tạo thêm chuỗi thời gian cho các bucket, vì vậy chỉ nên bật cho những metric cần phân tích phân bố và cần đánh giá chi phí lưu trữ trước khi áp dụng rộng.
+The result is an estimate of the 95th percentile latency in the query window. Histograms create additional time series for buckets, so only enable them for metrics needing distribution analysis and evaluate storage cost before broad adoption.
 
-## 6. Kiểm soát cardinality và thiết kế label
+## 6. Controlling Cardinality and Designing Labels
 
-Trong Prometheus, mỗi tổ hợp tên metric và label-value tạo thành một chuỗi thời gian riêng. Nếu một metric có nhiều label và mỗi label có rất nhiều giá trị, số chuỗi thời gian có thể tăng nhanh. Hiện tượng này gọi là cardinality cao; nó làm tăng bộ nhớ, dung lượng lưu trữ và chi phí truy vấn.
+In Prometheus, each combination of metric name and label-value pairs forms a distinct time series. If a metric has many labels and each label has a huge number of values, the number of time series can grow rapidly. This phenomenon is called high cardinality; it increases memory, storage usage, and query cost.
 
-Ví dụ, các label sau thường không phù hợp:
+For example, the following labels are generally unsuitable:
 
-- `user_id` hoặc `customer_id` có thể có hàng triệu giá trị.
-- `order_id` tạo một chuỗi thời gian gần như cho từng đơn hàng.
-- URL thô chứa UUID hoặc mã tài nguyên khiến mỗi request có thể tạo label mới.
-- Email, token, nội dung tìm kiếm hoặc dữ liệu cá nhân vừa làm cardinality tăng vừa có nguy cơ đưa thông tin nhạy cảm vào hệ thống metrics.
+- `user_id` or `customer_id`, which can have millions of values.
+- `order_id`, creating nearly one time series per order.
+- Raw URLs containing UUIDs or resource IDs, causing nearly every request to create a new label.
+- Emails, tokens, search terms, or personal data, which both increase cardinality and risk introducing sensitive information into the metrics system.
 
-Nên ưu tiên label có tập giá trị hữu hạn và được kiểm soát, chẳng hạn `method`, `status`, `operation`, `source` hoặc tên route dạng mẫu như `/orders/{id}`. Với request HTTP, dùng route template do framework cung cấp thay vì URL đầy đủ có tham số định danh.
+Prefer labels with bounded and controlled value sets, such as `method`, `status`, `operation`, `source`, or templated route names like `/orders/{id}`. For HTTP requests, use the route template provided by the framework rather than the full URL with identifier parameters.
 
-Nếu cần phân tích theo từng người dùng hoặc từng đơn hàng, nên dùng log hoặc trace có khả năng lưu định danh theo cách phù hợp. Metrics phù hợp để tổng hợp hành vi ở quy mô lớn; không nên biến mỗi thực thể nghiệp vụ thành một label.
+If you need per-user or per-order analysis, use logs or traces that can store identifiers appropriately. Metrics are suited for aggregating behavior at large scale; do not turn every business entity into a label.
 
-## 7. Bảo mật endpoint metrics
+## 7. Securing the Metrics Endpoint
 
-Endpoint metrics có thể tiết lộ tên thành phần nội bộ, lưu lượng request, trạng thái lỗi, cấu trúc dịch vụ và một số thông tin vận hành. Vì vậy, chỉ công bố endpoint cần thiết và giới hạn quyền truy cập.
+The metrics endpoint can reveal internal component names, request traffic, error states, service structure, and other operational information. Therefore, only expose necessary endpoints and restrict access.
 
-Trong môi trường triển khai thực tế, nên cân nhắc:
+In real deployment environments, consider:
 
-- Giới hạn truy cập endpoint Prometheus bằng mạng nội bộ, firewall, ingress policy hoặc cơ chế xác thực phù hợp.
-- Chỉ cho phép máy Prometheus hoặc thành phần giám sát được chỉ định scrape endpoint.
-- Dùng cổng quản trị riêng thông qua cấu hình management server khi kiến trúc triển khai yêu cầu tách lưu lượng quản trị khỏi lưu lượng nghiệp vụ.
-- Không công bố toàn bộ endpoint Actuator ra Internet chỉ để phục vụ metrics.
-- Tránh đưa dữ liệu cá nhân, bí mật hoặc định danh nhạy cảm vào tên metric và label.
+- Restricting access to the Prometheus endpoint via internal network, firewall, ingress policy, or appropriate authentication mechanisms.
+- Allowing only designated Prometheus servers or monitoring components to scrape the endpoint.
+- Using a separate management port via management server configuration when the deployment architecture requires isolating management traffic from business traffic.
+- Not exposing all Actuator endpoints to the Internet merely to serve metrics.
+- Avoiding putting personal data, secrets, or sensitive identifiers into metric names and labels.
 
-Việc đưa `prometheus` vào danh sách exposure chỉ cho phép endpoint được phục vụ qua web theo cấu hình Actuator; quyền truy cập cuối cùng vẫn cần được kiểm soát bằng cấu hình bảo mật và hạ tầng mạng của hệ thống.
+Including `prometheus` in the exposure list only permits the endpoint to be served over the web per Actuator configuration; final access control still needs to be enforced by security configuration and network infrastructure.
 
-## 8. Chẩn đoán khi không thấy metrics
+## 8. Diagnosing Missing Metrics
 
-Khi Prometheus không có dữ liệu mong muốn, nên kiểm tra theo từng lớp của luồng tích hợp:
+When Prometheus lacks expected data, check each layer of the integration pipeline:
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common cause | How to check |
 | --- | --- | --- |
-| `/actuator/prometheus` trả về `404` | Thiếu dependency registry Prometheus, endpoint không được expose hoặc URL/base path sai. | Kiểm tra dependency, cấu hình exposure và đường dẫn Actuator. |
-| Endpoint trả về `401` hoặc `403` | Cấu hình Spring Security hoặc lớp bảo vệ ở proxy chặn request. | Kiểm tra quyền của tài khoản scrape và chính sách truy cập. |
-| Prometheus hiển thị target `DOWN` | Prometheus không kết nối được đến host, cổng hoặc endpoint. | Kiểm tra `targets`, DNS, routing, firewall và `metrics_path`. |
-| Target `UP` nhưng thiếu metric nghiệp vụ | Meter chưa được đăng ký, nhánh code chưa chạy hoặc tên metric/label đang được tìm sai. | Gọi endpoint trực tiếp, tìm tên metric và kiểm tra luồng nghiệp vụ tạo số đo. |
-| Số lượng time series tăng bất thường | Label có quá nhiều giá trị hoặc URL thô được dùng làm label. | Kiểm tra các label-value, loại bỏ định danh biến thiên và giới hạn tập giá trị. |
+| `/actuator/prometheus` returns `404` | Missing Prometheus registry dependency, endpoint not exposed, or wrong URL/base path. | Check dependencies, exposure configuration, and Actuator path. |
+| Endpoint returns `401` or `403` | Spring Security configuration or proxy protection layer blocks the request. | Check permissions for the scrape account and access policies. |
+| Prometheus shows target `DOWN` | Prometheus cannot connect to the host, port, or endpoint. | Check `targets`, DNS, routing, firewall, and `metrics_path`. |
+| Target `UP` but missing business metric | Meter not registered, code branch not executed, or wrong metric/label name queried. | Call endpoint directly, search for the metric name, and check the business flow producing the measurement. |
+| Time series count grows abnormally | Label has too many values or raw URLs are used as labels. | Inspect label values, remove variable identifiers, and bound value sets. |
 
-Việc kiểm tra theo lớp giúp xác định lỗi nằm ở instrumentation, registry, endpoint Actuator hay cấu hình scrape của Prometheus. Không nên kết luận rằng ứng dụng không ghi nhận số đo chỉ dựa vào việc dashboard đang trống.
+Checking layer by layer helps determine whether the fault lies in instrumentation, the registry, the Actuator endpoint, or Prometheus scrape configuration. Do not conclude that the application is not recording measurements simply because a dashboard is empty.
 
-## 9. Phân định trách nhiệm khi thiết kế hệ thống
+## 9. Dividing Responsibilities in System Design
 
-| Thành phần | Trách nhiệm chính | Câu hỏi cần trả lời |
+| Component | Primary responsibility | Questions to answer |
 | --- | --- | --- |
-| Micrometer | Định nghĩa và ghi nhận meter qua API thống nhất; chuyển số đo vào registry phù hợp. | Ứng dụng cần đo điều gì, dùng loại meter nào và tag nào? |
-| Spring Boot Actuator | Tự cấu hình instrumentation tích hợp, cung cấp registry và công bố endpoint quản trị. | Endpoint nào được bật, nằm ở đường dẫn/cổng nào và ai được truy cập? |
-| Prometheus | Scrape endpoint, lưu chuỗi thời gian, cung cấp PromQL và đánh giá alert rules. | Thu thập mục tiêu nào, theo chu kỳ nào và cần truy vấn/cảnh báo gì? |
-| Grafana (tùy chọn) | Hiển thị dữ liệu từ Prometheus dưới dạng dashboard. | Người vận hành cần theo dõi chỉ số nào và theo góc nhìn nào? |
+| Micrometer | Defines and records meters via a unified API; forwards measurements to the appropriate registry. | What does the application need to measure, with which meter type and which tags? |
+| Spring Boot Actuator | Auto-configures built-in instrumentation, provides the registry, and exposes management endpoints. | Which endpoints are enabled, on what path/port, and who may access them? |
+| Prometheus | Scrapes endpoints, stores time series, provides PromQL, and evaluates alert rules. | Which targets to collect, at what interval, and what queries/alerts are needed? |
+| Grafana (optional) | Visualizes data from Prometheus as dashboards. | Which metrics do operators need to track and from what perspectives? |
 
-Khi hiểu rõ ranh giới này, việc thay đổi backend metrics thường ít ảnh hưởng đến mã nghiệp vụ: phần lớn instrumentation vẫn dùng API Micrometer, còn registry và cách thu thập được cấu hình theo hệ thống đích. Trong mô hình Spring Boot với Prometheus, Actuator là cầu nối công bố dữ liệu tại ứng dụng, còn Prometheus chịu trách nhiệm thu thập và lưu trữ dữ liệu đó.
+When these boundaries are clear, changing the metrics backend usually has minimal impact on business code: most instrumentation continues using the Micrometer API, while the registry and collection method are configured for the target system. In the Spring Boot with Prometheus model, Actuator is the bridge exposing data on the application side, while Prometheus is responsible for collecting and storing that data.

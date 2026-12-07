@@ -1,33 +1,33 @@
-# Giới hạn tổng hợp khi cấu hình phân vị tính tại ứng dụng
+# Aggregation Limitations When Configuring Application-Computed Percentiles
 
-Khi đo độ trễ hoặc phân phối kích thước bằng Micrometer, có thể chọn để ứng dụng tự tính percentile hoặc xuất histogram cho hệ thống nhận tính percentile. Hai cách này không tương đương. Percentile tính tại ứng dụng chỉ mô tả phân phối cục bộ của từng meter ID; backend không thể cộng các giá trị p95 hoặc p99 của nhiều instance hay nhiều nhóm tag để tạo percentile đúng cho toàn dịch vụ.
+When measuring latency or size distributions with Micrometer, you can choose to have the application compute percentiles itself or export histograms for the receiving system to compute percentiles. These two approaches are not equivalent. Application-computed percentiles describe only the local distribution of an individual meter ID; the backend cannot combine p95 or p99 values across multiple instances or tag groups to produce an accurate service-wide percentile.
 
-Với OTLP, khác biệt này còn ảnh hưởng đến kiểu data point được export. Nếu chỉ cấu hình publishPercentiles, OtlpMeterRegistry xuất OTLP Summary chứa các percentile đã tính tại process. Summary là kiểu dữ liệu cũ trong OpenTelemetry Metrics và không được khuyến nghị cho ứng dụng mới. Khi cấu hình histogram hoặc SLO, OTLP registry ưu tiên Histogram hoặc Exponential Histogram để backend có thể tổng hợp bucket trước khi tính percentile.
+With OTLP, this difference also affects the exported data point type. If only publishPercentiles is configured, OtlpMeterRegistry exports an OTLP Summary containing percentiles computed within the process. Summary is a legacy data type in OpenTelemetry Metrics and is not recommended for new applications. When histograms or SLOs are configured, the OTLP registry prefers Histogram or Exponential Histogram so the backend can aggregate buckets before computing percentiles.
 
-Bài học này giải thích giới hạn tổng hợp của percentile cục bộ, cách OtlpMeterRegistry ánh xạ cấu hình distribution sang OTLP data point, và cách chọn histogram phù hợp khi cần xem p95/p99 trên toàn cụm.
+This lesson explains the aggregation limitations of local percentiles, how OtlpMeterRegistry maps distribution settings to OTLP data points, and how to choose an appropriate histogram when cluster-wide p95/p99 visibility is needed.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích percentile tính tại ứng dụng được tính riêng theo meter ID như thế nào.
-- Hiểu vì sao không thể lấy trung bình hoặc cộng p95/p99 giữa các instance để có percentile toàn cụm.
-- Phân biệt OTLP Summary với Histogram và Exponential Histogram.
-- Dự đoán kiểu OTLP data point từ publishPercentiles, publishPercentileHistogram và SLO.
-- Chọn histogram khi cần tổng hợp percentile giữa instance hoặc tag dimension.
-- Cấu hình OTLP registry và distribution properties trong Spring Boot.
-- Kiểm tra data point và truy vấn sau khi metrics đi qua collector.
+- Explain how application-computed percentiles are calculated separately per meter ID.
+- Understand why you cannot average or sum p95/p99 across instances to obtain a cluster-wide percentile.
+- Distinguish OTLP Summary from Histogram and Exponential Histogram.
+- Predict the OTLP data point type from publishPercentiles, publishPercentileHistogram, and SLOs.
+- Choose histograms when percentiles must be aggregated across instances or tag dimensions.
+- Configure the OTLP registry and distribution properties in Spring Boot.
+- Inspect data points and queries after metrics pass through the collector.
 
-## Hai cách thu thập percentile trong Micrometer
+## Two Ways to Collect Percentiles in Micrometer
 
-Timer và DistributionSummary hỗ trợ hai cách phổ biến để quan sát phân phối:
+Timer and DistributionSummary support two common ways to observe distributions:
 
-| Cách | Micrometer làm gì? | Backend nhận gì? | Khả năng tổng hợp |
+| Approach | What does Micrometer do? | What does the backend receive? | Aggregation capability |
 |---|---|---|---|
-| Percentile tính tại ứng dụng | Tính xấp xỉ percentile trong process cho từng meter ID | Các giá trị percentile đã tính | Không thể tổng hợp percentile giữa tag hoặc instance |
-| Percentile histogram | Tích lũy quan sát vào histogram và xuất các bucket | Count của từng bucket | Có thể tổng hợp bucket rồi tính percentile ở backend |
+| Application-computed percentiles | Computes approximate percentiles in-process for each meter ID | Pre-computed percentile values | Cannot aggregate percentiles across tags or instances |
+| Percentile histogram | Accumulates observations into a histogram and exports buckets | Counts for each bucket | Can aggregate buckets and then compute percentiles at the backend |
 
-Một meter ID được xác định bởi tên và tập tag. Vì vậy, percentile tính tại ứng dụng của http.server.requests với route=/orders và route=/checkout là hai kết quả riêng. Tương tự, mỗi process có histogram cục bộ và percentile cục bộ của riêng nó.
+A meter ID is identified by its name and tag set. Therefore, application-computed percentiles for http.server.requests with route=/orders and route=/checkout are two separate results. Likewise, each process maintains its own local histogram and local percentiles.
 
 ~~~mermaid
 flowchart TD
@@ -35,35 +35,35 @@ flowchart TD
     A --> C[Process B]
     B --> D[Percentile A p95]
     C --> E[Percentile B p95]
-    D --> F[Không thể gộp p95 trực tiếp]
+    D --> F[Cannot merge p95 directly]
     E --> F
     B --> G[Histogram buckets A]
     C --> H[Histogram buckets B]
-    G --> I[Cộng bucket theo ranh giới]
+    G --> I[Sum buckets by boundary]
     H --> I
-    I --> J[Tính p95 toàn cụm]
+    I --> J[Compute cluster-wide p95]
 ~~~
 
-Histogram giữ lại thông tin phân phối dưới dạng các khoảng giá trị. Khi các instance dùng cùng ranh giới bucket và cùng ngữ nghĩa metric, backend có thể cộng số quan sát ở từng bucket rồi ước lượng percentile trên phân phối hợp nhất.
+Histograms preserve distribution information in the form of value intervals. When instances share the same bucket boundaries and metric semantics, the backend can sum the observation counts in each bucket and estimate percentiles over the merged distribution.
 
-## Vì sao percentile cục bộ không thể tổng hợp?
+## Why Cannot Local Percentiles Be Aggregated?
 
-Percentile là một thống kê thứ hạng, không phải đại lượng cộng được. Giả sử hai instance có số request khác nhau và độ trễ khác nhau:
+A percentile is a rank-order statistic, not an additive quantity. Suppose two instances have different request counts and different latencies:
 
-| Instance | Số request | p95 cục bộ minh họa |
+| Instance | Request count | Illustrative local p95 |
 |---|---:|---:|
-| A | 10.000 | 120 ms |
-| B | 1.000 | 900 ms |
+| A | 10,000 | 120 ms |
+| B | 1,000 | 900 ms |
 
-Không thể lấy trung bình 120 ms và 900 ms để kết luận p95 toàn cụm là 510 ms. Cũng không thể lấy max của hai p95 và gọi đó là p95 toàn cụm. Những phép tính này bỏ qua số lượng mẫu và vị trí của từng quan sát trong phân phối.
+You cannot average 120 ms and 900 ms to conclude the cluster-wide p95 is 510 ms. Nor can you take the max of the two p95 values and call that the cluster-wide p95. Such calculations ignore sample counts and where individual observations fall within the distribution.
 
-Để tính percentile toàn cụm, cần đủ thông tin về phân phối của các quan sát từ tất cả instance. Một vài percentile đã tính sẵn không chứa đủ thông tin để khôi phục phân phối gốc. Histogram bucket cung cấp cấu trúc có thể cộng được, dù percentile được tính từ histogram vẫn là giá trị xấp xỉ theo độ rộng bucket.
+To compute a cluster-wide percentile, you need sufficient information about the distribution of observations from all instances. A few pre-computed percentiles do not contain enough information to reconstruct the original distribution. Histogram buckets provide an additive structure, even though percentiles calculated from histograms remain approximations bounded by bucket width.
 
-Giới hạn này cũng áp dụng khi muốn gộp theo chiều tag. Nếu mỗi route có p95 riêng, không thể lấy trung bình các p95 route để có p95 toàn bộ request. Nếu cần truy vấn cả p95 theo route lẫn p95 toàn dịch vụ, hãy xuất histogram và tổng hợp bucket theo từng nhóm mong muốn.
+This limitation also applies when aggregating along tag dimensions. If each route has its own p95, you cannot average per-route p95s to obtain the p95 across all requests. If you need to query both p95 by route and service-wide p95, export histograms and aggregate buckets over each desired grouping.
 
-## Cấu hình publishPercentiles có ý nghĩa gì?
+## What Does Configuring publishPercentiles Mean?
 
-Ví dụ tạo timer chỉ xuất p50, p95 và p99 được tính tại ứng dụng:
+Example creating a timer that exports only application-computed p50, p95, and p99:
 
 ~~~java
 Timer requestTimer = Timer.builder("http.server.requests")
@@ -72,83 +72,83 @@ Timer requestTimer = Timer.builder("http.server.requests")
     .register(registry);
 ~~~
 
-Micrometer tính các percentile xấp xỉ trong process cho meter ID này. Các giá trị có thể được xuất thành các chuỗi hoặc data point riêng theo registry. Khi process khác có cùng metric và tag, nó cũng tính percentile riêng. Backend có thể hiển thị từng kết quả, nhưng không thể hợp nhất chúng thành percentile chính xác của toàn bộ request.
+Micrometer computes approximate percentiles in-process for this meter ID. The values may be exported as separate series or data points depending on the registry. When another process has the same metric and tags, it computes its own percentiles separately. The backend can display each result individually, but cannot merge them into an accurate percentile for all requests.
 
-Percentile cục bộ còn phụ thuộc cấu hình phân phối trong ứng dụng như percentilePrecision, expiry và bufferLength. Precision cao hơn có thể cải thiện độ chính xác của cấu trúc histogram nội bộ nhưng tiêu tốn thêm bộ nhớ. Các thống kê phân phối có cửa sổ thời gian và có thể luân chuyển theo expiry cùng buffer length; vì thế chúng không phải bản lưu đầy đủ mọi quan sát kể từ khi process khởi động.
+Local percentiles also depend on in-application distribution settings such as percentilePrecision, expiry, and bufferLength. Higher precision can improve accuracy of the internal histogram structure at the cost of more memory. Distribution statistics use time windows that rotate according to expiry and buffer length; thus, they do not store every observation since process startup.
 
-Percentile cục bộ vẫn có ích khi:
+Local percentiles remain useful when:
 
-- Chỉ cần quan sát từng instance riêng biệt.
-- Backend không hỗ trợ tính percentile từ histogram.
-- Muốn chẩn đoán sự khác nhau giữa các process.
-- Chấp nhận mỗi chuỗi percentile đại diện cho một meter ID và một process.
+- You only need to observe each instance individually.
+- The backend does not support computing percentiles from histograms.
+- You want to diagnose differences between processes.
+- It is acceptable for each percentile series to represent one meter ID and one process.
 
-Không nên chọn cách này nếu yêu cầu chính là một p95/p99 có thể tổng hợp theo service, region, route hoặc toàn cụm.
+Do not choose this approach if the primary requirement is a p95/p99 that can be aggregated by service, region, route, or cluster-wide.
 
-## OTLP biểu diễn Timer và DistributionSummary như thế nào?
+## How OTLP Represents Timer and DistributionSummary
 
-OTLP Metrics có nhiều loại data point. Với Micrometer OTLP registry, các loại liên quan đến bài học gồm:
+OTLP Metrics has multiple data point types. For Micrometer's OTLP registry, the types relevant to this lesson include:
 
-| OTLP data point | Meter Micrometer có thể ánh xạ | Ý nghĩa chính |
+| OTLP data point | Mappable Micrometer meters | Primary meaning |
 |---|---|---|
-| Summary | Timer, DistributionSummary, LongTaskTimer | Count, sum và percentile đã tính tại ứng dụng khi cấu hình phù hợp |
-| Histogram | Timer, DistributionSummary, LongTaskTimer, FunctionTimer | Count, sum và bucket tường minh; FunctionTimer chỉ có sum và count |
-| Exponential Histogram | Timer, DistributionSummary | Bucket theo thang số mũ, có thể gộp ở backend |
+| Summary | Timer, DistributionSummary, LongTaskTimer | Count, sum, and application-computed percentiles when configured accordingly |
+| Histogram | Timer, DistributionSummary, LongTaskTimer, FunctionTimer | Count, sum, and explicit buckets; FunctionTimer has only sum and count |
+| Exponential Histogram | Timer, DistributionSummary | Exponentially scaled buckets, mergeable at the backend |
 
-Với Timer và DistributionSummary, OtlpMeterRegistry ưu tiên Histogram data point. Khi chỉ cấu hình publishPercentiles, registry có thể xuất Summary data point chứa các percentile đã tính trước. OTLP Summary được xem là legacy trong OpenTelemetry Metrics và không được khuyến nghị cho ứng dụng mới; loại data point này cũng không có min/max.
+For Timer and DistributionSummary, OtlpMeterRegistry prioritizes Histogram data points. When only publishPercentiles is configured, the registry may export Summary data points containing pre-computed percentiles. OTLP Summary is considered legacy in OpenTelemetry Metrics and is not recommended for new applications; this data point type also lacks min/max.
 
-Điều này có nghĩa lựa chọn cấu hình distribution ở Micrometer không chỉ quyết định thống kê nào được tính trong process. Nó còn quyết định loại data point mà OTLP registry gửi đi.
+This means Micrometer distribution settings do not merely decide which statistics are calculated in-process. They also determine which data point type the OTLP registry sends.
 
-## Ma trận cấu hình percentile và data point OTLP
+## Percentile Configuration Matrix and OTLP Data Points
 
-Với OtlpMeterRegistry hiện hành, có thể đọc ma trận sau:
+With the current OtlpMeterRegistry, the following matrix applies:
 
-| Cấu hình meter | Data point OTLP được chọn |
+| Meter configuration | Selected OTLP data point |
 |---|---|
-| Không cấu hình percentile hoặc histogram | Histogram |
-| Chỉ publishPercentiles | Summary |
-| Chỉ publishPercentileHistogram | Histogram hoặc Exponential Histogram |
-| Chỉ serviceLevelObjectives | Histogram |
-| publishPercentiles cùng publishPercentileHistogram | Histogram hoặc Exponential Histogram |
-| publishPercentiles cùng serviceLevelObjectives | Histogram |
+| No percentile or histogram configured | Histogram |
+| publishPercentiles only | Summary |
+| publishPercentileHistogram only | Histogram or Exponential Histogram |
+| serviceLevelObjectives only | Histogram |
+| publishPercentiles with publishPercentileHistogram | Histogram or Exponential Histogram |
+| publishPercentiles with serviceLevelObjectives | Histogram |
 
-Khi publishPercentiles được bật cùng publishPercentileHistogram hoặc serviceLevelObjectives, Histogram được ưu tiên và các percentile tính sẵn không được tạo thêm. Không nên bật cả hai với giả định OTLP sẽ gửi đồng thời Summary và Histogram cho cùng meter.
+When publishPercentiles is enabled alongside publishPercentileHistogram or serviceLevelObjectives, Histogram takes precedence and pre-computed percentiles are not generated separately. Do not enable both assuming OTLP will send Summary and Histogram simultaneously for the same meter.
 
-Kiểu Histogram hay Exponential Histogram được chọn theo histogramFlavor và histogramFlavorPerMeter của OtlpConfig. Nếu dùng Exponential Histogram, cấu hình maxScale giới hạn scale và maxBuckets giới hạn số bucket; maxBucketsPerMeter cho phép đặt giới hạn riêng theo tên meter.
+Whether Histogram or Exponential Histogram is chosen is governed by OtlpConfig's histogramFlavor and histogramFlavorPerMeter. If using Exponential Histogram, maxScale caps the scale and maxBuckets caps the bucket count; maxBucketsPerMeter allows setting per-meter-name limits.
 
-Exponential Histogram không hỗ trợ các SLO boundary tùy chỉnh. Khi cấu hình serviceLevelObjectives, OTLP registry sử dụng explicit bucket Histogram để biểu diễn các ranh giới đó.
+Exponential Histogram does not support custom SLO boundaries. When serviceLevelObjectives is configured, the OTLP registry uses an explicit bucket Histogram to represent those boundaries.
 
-## Ví dụ: chỉ dùng percentile tính tại ứng dụng
+## Example: Application-Computed Percentiles Only
 
-Ví dụ này yêu cầu p50, p95 và p99 ở phía ứng dụng:
+This example requests p50, p95, and p99 on the application side:
 
 ~~~java
 Timer requestTimer = Timer.builder("http.server.requests")
-    .description("Thời gian xử lý HTTP request")
+    .description("HTTP request processing duration")
     .tag("route", "/orders/{id}")
     .publishPercentiles(0.50, 0.95, 0.99)
     .register(registry);
 ~~~
 
-Với OtlpMeterRegistry, cấu hình chỉ có publishPercentiles làm meter được xuất thành OTLP Summary. Các percentile là kết quả cục bộ của meter ID trên process hiện tại. Nếu có 8 replica, backend nhận kết quả cục bộ từ các replica; không có phép toán hợp lệ để gộp tám p95 thành một p95 toàn service.
+With OtlpMeterRegistry, configuring publishPercentiles alone causes the meter to be exported as an OTLP Summary. The percentiles are local results for that meter ID on the current process. If there are 8 replicas, the backend receives local results from those replicas; there is no valid mathematical operation to merge eight p95s into a service-wide p95.
 
-Summary data point không có min/max. Nếu dashboard cần min/max hoặc backend cần tính percentile từ dữ liệu hợp nhất, hãy chuyển sang cấu hình histogram.
+Summary data points do not include min/max. If dashboards need min/max or the backend needs to calculate percentiles from merged data, switch to histogram configuration.
 
-## Ví dụ: xuất histogram để tổng hợp percentile
+## Example: Exporting Histograms for Percentile Aggregation
 
-Khi cần p95/p99 toàn cụm, bật percentile histogram:
+When cluster-wide p95/p99 is needed, enable percentile histograms:
 
 ~~~java
 Timer requestTimer = Timer.builder("http.server.requests")
-    .description("Thời gian xử lý HTTP request")
+    .description("HTTP request processing duration")
     .tag("route", "/orders/{id}")
     .publishPercentileHistogram()
     .register(registry);
 ~~~
 
-OTLP registry xuất Histogram hoặc Exponential Histogram tùy cấu hình. Backend có thể cộng bucket của các instance có cùng metric và cùng ranh giới, sau đó tính percentile xấp xỉ trên phân phối chung.
+The OTLP registry exports Histogram or Exponential Histogram depending on configuration. The backend can sum buckets across instances sharing the same metric and boundaries, then estimate percentiles on the combined distribution.
 
-Nếu muốn kiểm soát ngưỡng phục vụ SLO, khai báo serviceLevelObjectives:
+If you want to enforce SLO thresholds, declare serviceLevelObjectives:
 
 ~~~java
 Timer requestTimer = Timer.builder("http.server.requests")
@@ -162,11 +162,11 @@ Timer requestTimer = Timer.builder("http.server.requests")
     .register(registry);
 ~~~
 
-Khi SLO boundary được cấu hình, registry phải dùng explicit bucket Histogram để giữ các ranh giới tùy chỉnh. Các bucket này giúp trả lời câu hỏi như “bao nhiêu phần trăm request hoàn tất trong 300 ms?” và cũng có thể được tổng hợp giữa các instance.
+When SLO boundaries are configured, the registry must use an explicit bucket Histogram to preserve custom boundaries. These buckets help answer questions such as "what percentage of requests completed within 300 ms?" and can also be aggregated across instances.
 
-## Ví dụ: cấu hình OTLP trong Spring Boot
+## Example: OTLP Configuration in Spring Boot
 
-Khi dùng Spring Boot Actuator và Micrometer OTLP registry, có thể cấu hình endpoint và resource attributes trong application.yml:
+When using Spring Boot Actuator and the Micrometer OTLP registry, you can configure the endpoint and resource attributes in application.yml:
 
 ~~~yaml
 management:
@@ -187,9 +187,9 @@ management:
         http.server.requests: 100ms,300ms,1s
 ~~~
 
-Trong ví dụ, histogram được bật và có các SLO boundary. OTLP registry xuất Histogram; backend hoặc collector có thể tổng hợp bucket để tính percentile trên nhiều instance. Không khai báo percentiles nếu mục tiêu chỉ là percentile tổng hợp từ histogram.
+In the example, histograms are enabled and have SLO boundaries. The OTLP registry exports Histogram; the backend or collector can aggregate buckets to compute percentiles across multiple instances. Do not declare percentiles if the goal is solely aggregated percentiles from histograms.
 
-Nếu chỉ cấu hình percentiles mà không bật histogram hoặc SLO, OTLP registry sẽ chọn Summary data point. Ví dụ:
+If you configure only percentiles without enabling histograms or SLOs, the OTLP registry selects the Summary data point. Example:
 
 ~~~yaml
 management:
@@ -199,13 +199,13 @@ management:
         http.server.requests: 0.5,0.95,0.99
 ~~~
 
-Đây là lựa chọn cho percentile cục bộ. Khi thêm percentiles-histogram hoặc SLO cho cùng meter, OTLP registry ưu tiên Histogram và không tạo các percentile tính sẵn.
+This selects local percentiles. When percentiles-histogram or SLO is added for the same meter, the OTLP registry prioritizes Histogram and does not emit pre-computed percentiles.
 
-Các thuộc tính export khác như step, batch-size, compression, headers và resource-attributes ảnh hưởng đến chu kỳ gửi, kích thước batch, nén, xác thực và nhận diện service. Chúng không làm cho percentile cục bộ trở thành percentile có thể tổng hợp.
+Other export properties such as step, batch-size, compression, headers, and resource-attributes affect publish cadence, batch size, compression, authentication, and service identity. They do not turn local percentiles into aggregatable percentiles.
 
-## Tính percentile ở backend từ histogram
+## Computing Percentiles at the Backend from Histograms
 
-Khi backend nhận histogram, nó có thể cộng bucket trước khi tính percentile. Với Prometheus hoặc backend cung cấp truy vấn tương đương, logic có dạng:
+When the backend receives histograms, it can sum buckets before computing percentiles. With Prometheus or backends offering equivalent queries, the logic looks like:
 
 ~~~promql
 histogram_quantile(
@@ -216,7 +216,7 @@ histogram_quantile(
 )
 ~~~
 
-Truy vấn này tính p95 từ bucket đã được tổng hợp giữa các instance. Nếu muốn p95 theo route, giữ thêm label route trong phép tổng hợp:
+This query computes p95 from buckets aggregated across instances. If you want p95 per route, keep the route label in the aggregation:
 
 ~~~promql
 histogram_quantile(
@@ -227,65 +227,65 @@ histogram_quantile(
 )
 ~~~
 
-Tên metric và label trong ví dụ là dạng Prometheus minh họa. Khi dùng OTLP, collector hoặc backend có thể giữ tên OTLP, chuẩn hóa tên hoặc ánh xạ sang tên khác. Hãy kiểm tra metric thực tế ở backend trước khi dùng truy vấn.
+The metric name and labels in the example are illustrative Prometheus forms. With OTLP, the collector or backend may keep OTLP names, normalize names, or map them to different names. Check the actual metrics in the backend before using the query.
 
-Histogram percentile vẫn là ước lượng. Độ chính xác phụ thuộc ranh giới bucket, kiểu histogram, số bucket và phân phối dữ liệu. Bucket quá thưa làm kết quả kém chính xác ở vùng có độ dốc lớn; quá nhiều bucket làm tăng payload, bộ nhớ, số chuỗi và chi phí truy vấn.
+Histogram percentiles remain estimates. Accuracy depends on bucket boundaries, histogram type, bucket count, and data distribution. Buckets that are too sparse yield poor accuracy in steep regions; too many buckets increase payload size, memory, series count, and query cost.
 
-## Chọn explicit hay exponential histogram
+## Choosing Explicit or Exponential Histograms
 
-OtlpMeterRegistry hỗ trợ hai kiểu histogram khi percentile histogram được bật:
+OtlpMeterRegistry supports two histogram styles when percentile histograms are enabled:
 
-| Kiểu | Đặc điểm | Khi cân nhắc |
+| Style | Characteristics | When to consider |
 |---|---|---|
-| Explicit bucket Histogram | Dùng ranh giới bucket cụ thể; phù hợp với SLO boundary tùy chỉnh | Khi cần các ngưỡng cố định, dễ diễn giải trong dashboard và alert |
-| Exponential Histogram | Bucket theo thang số mũ; hỗ trợ miền giá trị rộng với số bucket được giới hạn | Khi cần phân phối trên dải giá trị rộng và không cần custom SLO boundary |
+| Explicit bucket Histogram | Uses specific bucket boundaries; supports custom SLO boundaries | When fixed thresholds are needed that are easy to interpret in dashboards and alerts |
+| Exponential Histogram | Exponentially scaled buckets; supports wide value ranges with bounded bucket count | When distribution spans a wide range and custom SLO boundaries are not required |
 
-Với Exponential Histogram, OtlpConfig có các giới hạn như maxScale và maxBuckets; maxBucketsPerMeter có thể đặt số bucket riêng cho từng nhóm meter. Giảm số bucket có thể giảm chi phí nhưng cũng giảm độ phân giải. Hãy chọn dựa trên dải dữ liệu và nhu cầu truy vấn.
+With Exponential Histogram, OtlpConfig has limits such as maxScale and maxBuckets; maxBucketsPerMeter can set per-meter-group bucket counts. Reducing bucket count lowers cost but also lowers resolution. Choose based on data range and query needs.
 
-Nếu có serviceLevelObjectives tùy chỉnh, registry chọn explicit bucket Histogram vì Exponential Histogram không thể biểu diễn các SLO boundary tùy chỉnh theo cách đó.
+If custom serviceLevelObjectives are configured, the registry selects explicit bucket Histogram because Exponential Histogram cannot represent custom SLO boundaries in that way.
 
-## Giới hạn khác cần tính đến
+## Other Limitations to Consider
 
-Ngoài việc không thể gộp percentile cục bộ, còn một số giới hạn cần hiểu khi thiết kế:
+Besides not being able to merge local percentiles, several other limitations matter during design:
 
-- **Không khôi phục được phân phối gốc:** vài giá trị p50/p95/p99 không chứa đủ thông tin để dựng lại histogram hoặc tính percentile khác.
-- **Không đổi được percentile sau khi export:** nếu chỉ xuất p95, backend không thể suy ra p90 hoặc p99 chính xác từ p95 đó.
-- **Không hợp nhất được các chiều tùy ý:** percentile theo route không thể gộp thành percentile toàn service bằng phép average; phải có histogram hoặc dữ liệu quan sát đủ chi tiết.
-- **Không so sánh trực tiếp khi cửa sổ khác nhau:** percentile cục bộ phụ thuộc cấu hình expiry/buffer và thời điểm scrape; cần hiểu cửa sổ thống kê của từng process.
-- **Tốn tài nguyên ở cả hai phía:** histogram tăng bucket và payload; percentile cục bộ duy trì cấu trúc thống kê trong process và tạo các giá trị export bổ sung.
-- **Summary không có min/max:** OTLP Summary data point không mang min/max, nên dashboard cần các giá trị này phải dùng data point phù hợp khác hoặc histogram.
-- **Không thể sửa ở Collector bằng phép cộng percentile:** Collector có thể định tuyến, xử lý hoặc chuyển đổi telemetry, nhưng không thể tạo percentile toàn cụm chính xác chỉ từ các percentile cục bộ đã mất phân phối gốc.
+- **Original distribution cannot be recovered:** a few p50/p95/p99 values lack enough information to reconstruct a histogram or compute other percentiles.
+- **Percentiles cannot be changed after export:** if only p95 is exported, the backend cannot derive accurate p90 or p99 from that p95.
+- **Arbitrary dimensions cannot be merged:** per-route percentiles cannot be combined into a service-wide percentile by averaging; histograms or sufficiently detailed observations are required.
+- **Not directly comparable across different windows:** local percentiles depend on expiry/buffer configuration and scrape timing; each process's statistical window must be understood.
+- **Resource cost on both sides:** histograms increase buckets and payload; local percentiles maintain statistical structures in-process and emit additional exported values.
+- **Summary lacks min/max:** OTLP Summary data points do not carry min/max, so dashboards needing those values must use another suitable data point or histogram.
+- **Cannot be fixed in the Collector by summing percentiles:** The Collector can route, process, or convert telemetry, but cannot produce accurate cluster-wide percentiles solely from local percentiles that have already discarded the underlying distribution.
 
-## Chiến lược chọn cấu hình
+## Configuration Strategy
 
-| Yêu cầu vận hành | Cấu hình nên cân nhắc |
+| Operational requirement | Configuration to consider |
 |---|---|
-| Chỉ xem p95 của từng process | publishPercentiles(0.95) |
-| Cần p95 toàn service qua nhiều replica | publishPercentileHistogram() |
-| Cần p95 toàn service và các ngưỡng latency cụ thể | Histogram cùng serviceLevelObjectives(...) |
-| Backend cần histogram cho miền giá trị rộng | Exponential Histogram với maxScale/maxBuckets phù hợp |
-| Chỉ cần count và sum, không cần percentile | Dùng histogram mặc định của OTLP hoặc cấu hình tối giản phù hợp |
-| Thư viện dùng chung không nên áp percentile toàn cục | Cấu hình per-meter bằng properties hoặc MeterFilter ở ứng dụng |
+| Inspect p95 of each individual process only | publishPercentiles(0.95) |
+| Need service-wide p95 across multiple replicas | publishPercentileHistogram() |
+| Need service-wide p95 and specific latency thresholds | Histogram with serviceLevelObjectives(...) |
+| Backend needs histograms for wide value ranges | Exponential Histogram with appropriate maxScale/maxBuckets |
+| Need only count and sum, no percentiles | Use OTLP default histogram or a suitable minimal config |
+| Shared libraries should not enforce global percentiles | Configure per-meter via properties or MeterFilter in the application |
 
-Không nên bật client-side percentiles trong thư viện nền tảng chỉ vì một ứng dụng cần p95. Ứng dụng triển khai nên quyết định metric nào cần histogram, SLO hoặc percentile cục bộ theo nhu cầu thực tế. Điều này tránh tăng series và chi phí cho mọi consumer của thư viện.
+Do not enable client-side percentiles inside a shared platform library just because one application needs p95. The deploying application should decide which metrics need histograms, SLOs, or local percentiles based on actual requirements. This avoids inflating series and cost for every consumer of the library.
 
-## Kiểm tra OTLP data point thực tế
+## Verifying the Actual OTLP Data Point
 
-Đừng chỉ nhìn cấu hình trong code. Hãy xác minh loại data point mà registry gửi và backend nhận:
+Do not rely solely on looking at configuration in code. Verify the data point type sent by the registry and received by the backend:
 
-1. Kiểm tra dependency và phiên bản micrometer-registry-otlp được resolve cùng phiên bản Micrometer Core.
-2. Xác nhận endpoint OTLP, protocol HTTP/gRPC mà sender hỗ trợ và đường dẫn nhận metrics.
-3. Kiểm tra resource attributes như service.name, deployment.environment và service.version.
-4. Xác nhận cấu hình percentile, histogram và SLO được áp dụng cho đúng tên meter.
-5. Quan sát payload hoặc telemetry ở Collector để biết metric đang là Summary, Histogram hay Exponential Histogram.
-6. Kiểm tra số bucket và số chuỗi theo từng meter ID.
-7. Truy vấn percentile trên backend bằng histogram aggregation; không average các p95 được gửi từ từng instance.
+1. Check the dependency and that the resolved micrometer-registry-otlp version matches Micrometer Core.
+2. Confirm the OTLP endpoint, HTTP/gRPC protocol supported by the sender, and metrics receiving path.
+3. Verify resource attributes such as service.name, deployment.environment, and service.version.
+4. Confirm percentile, histogram, and SLO configurations apply to the intended meter names.
+5. Observe payloads or telemetry at the Collector to see whether the metric is Summary, Histogram, or Exponential Histogram.
+6. Check bucket counts and series counts per meter ID.
+7. Query percentiles in the backend using histogram aggregation; do not average p95s sent from individual instances.
 
-Trong OTLP, OtlpMeterRegistry mặc định gửi metrics bằng HTTP tới URL trong OtlpConfig; endpoint mặc định là localhost:4318/v1/metrics nếu không cấu hình khác. Chu kỳ step mặc định là một phút. Khi triển khai thật, hãy cấu hình endpoint, authentication headers, compression, resource attributes và temporality theo collector/backend.
+In OTLP, OtlpMeterRegistry defaults to sending metrics via HTTP to the URL in OtlpConfig; the default endpoint is localhost:4318/v1/metrics unless configured otherwise. The default step interval is one minute. For real deployments, configure endpoint, authentication headers, compression, resource attributes, and temporality according to your collector/backend.
 
-## Kiểm thử cấu hình ở cấp ứng dụng
+## Testing Configuration at the Application Level
 
-Có thể kiểm thử logic meter builder và các thống kê cục bộ bằng SimpleMeterRegistry, nhưng kiểm thử đó không xác nhận OTLP data point. Ví dụ:
+You can test meter builder logic and local statistics with SimpleMeterRegistry, but such tests do not verify OTLP data points. Example:
 
 ~~~java
 SimpleMeterRegistry registry = new SimpleMeterRegistry();
@@ -303,31 +303,31 @@ assertEquals(300.0, localTimer.totalTime(TimeUnit.MILLISECONDS));
 registry.close();
 ~~~
 
-Để xác nhận OTLP mapping, cần integration test với OtlpMeterRegistry và một sender/receiver thử nghiệm có thể kiểm tra payload protobuf. Test nên xác nhận:
+To verify OTLP mapping, write an integration test with OtlpMeterRegistry and a test sender/receiver capable of inspecting protobuf payloads. Tests should confirm:
 
-- Chỉ publishPercentiles tạo Summary data point theo phiên bản registry đang dùng.
-- publishPercentileHistogram tạo Histogram hoặc Exponential Histogram theo OtlpConfig.
-- serviceLevelObjectives tạo explicit bucket Histogram.
-- Khi percentile và histogram/SLO cùng bật, registry chọn Histogram và không xuất percentile Summary riêng.
-- Resource attributes, temporality và tên metric đúng với cấu hình.
+- publishPercentiles alone produces a Summary data point according to the registry version in use.
+- publishPercentileHistogram produces Histogram or Exponential Histogram per OtlpConfig.
+- serviceLevelObjectives produces an explicit bucket Histogram.
+- When both percentiles and histogram/SLO are enabled, the registry selects Histogram and does not emit a separate percentile Summary.
+- Resource attributes, temporality, and metric names match configuration.
 
-Không suy luận kiểu data point từ kết quả của SimpleMeterRegistry; đó là registry trong bộ nhớ, không phải OTLP exporter.
+Do not infer the data point type from SimpleMeterRegistry results; that is an in-memory registry, not the OTLP exporter.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Percentile tính tại ứng dụng được tính riêng cho từng meter ID và không thể gộp giữa instance hoặc tag dimension.
-- Không lấy trung bình, cộng hoặc lấy max của các p95 cục bộ để tạo p95 toàn cụm.
-- Với OTLP, chỉ publishPercentiles chọn Summary data point; Summary là kiểu legacy và không có min/max.
-- Khi bật publishPercentileHistogram hoặc SLO, OTLP registry ưu tiên Histogram/Exponential Histogram và không tạo percentile tính sẵn.
-- Histogram bucket có thể được tổng hợp giữa instance trước khi backend tính percentile xấp xỉ.
-- Explicit Histogram phù hợp khi cần SLO boundary; Exponential Histogram phù hợp với dải rộng và giới hạn bucket.
-- maxScale, maxBuckets và maxBucketsPerMeter giúp kiểm soát chi phí của Exponential Histogram.
-- Xác minh data point thực tế qua Collector/backend; cấu hình code không thay thế kiểm thử tích hợp.
+- Application-computed percentiles are calculated per meter ID and cannot be merged across instances or tag dimensions.
+- Do not average, sum, or take the max of local p95s to obtain a cluster-wide p95.
+- With OTLP, publishPercentiles alone selects the Summary data point; Summary is legacy and lacks min/max.
+- When publishPercentileHistogram or SLO is enabled, the OTLP registry prefers Histogram/Exponential Histogram and does not generate pre-computed percentiles.
+- Histogram buckets can be aggregated across instances before the backend estimates percentiles.
+- Explicit Histogram fits when SLO boundaries are needed; Exponential Histogram fits wide ranges with capped bucket counts.
+- maxScale, maxBuckets, and maxBucketsPerMeter help control Exponential Histogram cost.
+- Verify actual data points through the Collector/backend; code configuration does not replace integration testing.
 
-Khi mục tiêu là percentile của toàn dịch vụ, hãy giữ thông tin phân phối đủ để backend tổng hợp. Percentile tính tại ứng dụng chỉ nên dùng khi kết quả cục bộ theo từng meter ID là điều bạn thực sự muốn quan sát.
+When the goal is service-wide percentiles, preserve enough distribution information for the backend to aggregate. Application-computed percentiles should only be used when local per-meter-ID results are genuinely what you want to observe.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer OTLP Registry](https://docs.micrometer.io/micrometer/reference/implementations/otlp.html) — mapping meter sang OTLP data point, quy tắc chọn Summary/Histogram, cấu hình histogram và Spring Boot.
-- [Micrometer Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html) — giới hạn tổng hợp của client-side percentile và cách dùng histogram.
-- [OpenTelemetry Metrics Data Model](https://opentelemetry.io/docs/specs/otel/metrics/data-model/) — định nghĩa Sum, Gauge, Histogram, Exponential Histogram và Summary data point.
+- [Micrometer OTLP Registry](https://docs.micrometer.io/micrometer/reference/implementations/otlp.html) — mapping meters to OTLP data points, Summary/Histogram selection rules, histogram configuration, and Spring Boot.
+- [Micrometer Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html) — aggregation limitations of client-side percentiles and how to use histograms.
+- [OpenTelemetry Metrics Data Model](https://opentelemetry.io/docs/specs/otel/metrics/data-model/) — definitions of Sum, Gauge, Histogram, Exponential Histogram, and Summary data points.

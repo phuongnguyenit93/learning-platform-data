@@ -1,69 +1,69 @@
-# Tìm trace theo quan hệ giữa nhiều spans
+# Finding Traces by Relationships Across Multiple Spans
 
-Trong điều tra APM, nhiều câu hỏi không nằm trên một span duy nhất:
+In APM investigations, many questions do not sit on a single span:
 
-> Endpoint checkout nào có một lời gọi payment lỗi ở phía downstream?
+> Which checkout endpoints had a failing payment call downstream?
 
-Span checkout chứa endpoint và ngữ cảnh request. Span payment chứa kết quả của lời gọi phụ thuộc. Muốn tìm đúng nhóm trace, cần kết hợp điều kiện của các span và quan hệ giữa chúng.
+The checkout span holds the endpoint and request context. The payment span holds the outcome of the dependency call. To find the right set of traces, you need to combine conditions across spans and the relationships between them.
 
-Bài này hướng dẫn dùng **Trace Queries** trong Datadog để diễn đạt sự cùng xuất hiện, quan hệ upstream/downstream, parent trực tiếp và điều kiện vắng mặt. Các tên service, cây trace và kết quả bên dưới đều là dữ liệu minh họa để kiểm tra logic, không phải dữ liệu đã truy vấn trên tài khoản thật.
+This lesson guides you on using **Trace Queries** in Datadog to express co-occurrence, upstream/downstream relationships, direct parents, and absence conditions. Service names, trace trees, and results below are illustrative data to test logic, not data queried from a real account.
 
-## 1. Phân biệt hai cấp truy vấn
+## 1. Distinguish two query levels
 
-| Cấp | Đơn vị xét điều kiện | Ví dụ |
+| Level | Unit evaluated | Example |
 |---|---|---|
-| Span query | Một span | Span thuộc service payment và có error |
-| Trace query | Nhiều span trong cấu trúc của một trace | Checkout là upstream của payment lỗi |
-| Trace-level filter | Thuộc tính của trace đã chọn | End-to-end duration vượt một ngưỡng |
+| Span query | One span | Span belonging to service payment and having an error |
+| Trace query | Multiple spans in a trace's structure | Checkout is upstream of failing payment |
+| Trace-level filter | Attribute of the selected trace | End-to-end duration exceeds a threshold |
 
-Trong span query, các điều kiện kết hợp được áp dụng trên span được xét. Với Trace Queries, bạn định nghĩa các span query mang nhãn rồi kết hợp chúng bằng quan hệ. [Tài liệu Span Query Syntax](https://docs.datadoghq.com/tracing/trace_explorer/query_syntax/), [Tài liệu Trace Queries](https://docs.datadoghq.com/tracing/trace_explorer/trace_queries/)
+In a span query, combined conditions apply to the single span being evaluated. With Trace Queries, you define labeled span queries and combine them with relationships. [Span Query Syntax documentation](https://docs.datadoghq.com/tracing/trace_explorer/query_syntax/), [Trace Queries documentation](https://docs.datadoghq.com/tracing/trace_explorer/trace_queries/)
 
-### Một lỗi thường gặp
+### A common mistake
 
 ```text
 service:checkout-api service:payment status:error
 ```
 
-Chuỗi trên không có nghĩa “một checkout span và một payment error span trong cùng trace”. Nó đặt các điều kiện dịch vụ vào cùng span query.
+The string above does not mean "a checkout span and a payment error span in the same trace." It places both service conditions into the same span query.
 
-Nếu một span không đồng thời có hai giá trị service như yêu cầu, query không trả kết quả dù trace thực sự đi qua cả hai service.
+Unless one span simultaneously carries both service values as required, the query returns no results even when traces genuinely pass through both services.
 
-Cần tách:
+You must separate them:
 
 ```text
 a: env:lab service:checkout-api
 b: env:lab service:payment status:error
 ```
 
-Rồi diễn đạt mối quan hệ trong phần trace query.
+Then express the relationship in the trace query section.
 
-## 2. Xác định câu hỏi trước khi chọn toán tử
+## 2. Define the question before choosing operators
 
-Các câu sau khác nhau:
+These questions differ:
 
-1. Trace có checkout và payment lỗi.
-2. Checkout là upstream của payment lỗi.
-3. Một checkout span là parent trực tiếp của payment lỗi.
-4. Trace có checkout nhưng không có payment lỗi.
-5. Trace có checkout và có một payment span không lỗi.
+1. Traces having both checkout and a failing payment.
+2. Checkout is upstream of a failing payment.
+3. A checkout span is the direct parent of a failing payment.
+4. Traces having checkout and no failing payment.
+5. Traces having checkout and a non-failing payment span.
 
-Không chọn toán tử chỉ vì nó trả ít dòng hơn. Chọn theo quan hệ cần kiểm tra.
+Do not pick an operator just because it returns fewer rows. Pick it according to the relationship to verify.
 
-Một bản mô tả ban đầu:
+An initial specification:
 
 ```text
-Phạm vi: môi trường lab, khoảng thời gian sự cố
-Span a: entry span của POST /checkout
-Span b: operation của payment được ghi error
-Quan hệ: a nằm upstream của b trong cùng cây trace
-Mục tiêu: chọn trace để đọc và kiểm tra tác động
+Scope: lab environment, incident timeframe
+Span a: entry span of POST /checkout
+Span b: payment operation recorded with error
+Relationship: a is upstream of b in the same trace tree
+Goal: select traces to inspect and check impact
 ```
 
-Câu mô tả này chưa khẳng định lỗi payment gây lỗi checkout. Nó chỉ xác định tập có quan hệ cần điều tra.
+This specification does not yet claim the payment error caused checkout to fail. It only defines the related set to investigate.
 
-## 3. Tạo các span query rõ nghĩa
+## 3. Build clear span queries
 
-Ví dụ trong trình soạn thảo:
+Example in the editor:
 
 ```text
 a:
@@ -79,44 +79,44 @@ d:
 env:lab service:payment -status:error
 ```
 
-Nhãn a, b, c, d đại diện cho tập span khớp từng query. Chúng không phải service name và không phải Span ID.
+Labels `a`, `b`, `c`, `d` represent the sets of spans matching each query. They are neither service names nor Span IDs.
 
-Các thuộc tính dành riêng như service, env, resource_name và status không cần tiền tố @. Thuộc tính ứng dụng thông thường dùng cú pháp tương ứng, ví dụ @merchant.tier. [Tài liệu Query Syntax](https://docs.datadoghq.com/tracing/trace_explorer/query_syntax/)
+Reserved attributes such as `service`, `env`, `resource_name`, and `status` do not need an `@` prefix. Standard application attributes use the corresponding syntax, such as `@merchant.tier`. [Query Syntax documentation](https://docs.datadoghq.com/tracing/trace_explorer/query_syntax/)
 
-### Kiểm tra query thành phần trước
+### Test component queries first
 
-Trước khi kết hợp:
+Before combining:
 
-- a có thật sự chọn entry span cần tìm không?
-- resource_name có đúng tên trong dữ liệu không?
-- b đang chọn server operation, client operation hay cả hai?
-- status:error có ý nghĩa gì trong integration đang dùng?
-- Các phía có cùng môi trường cần kiểm tra không?
-- Trường phiên bản hoặc tag có trên span nào?
+- Does `a` actually select the intended entry span?
+- Does `resource_name` match the exact name in the data?
+- Is `b` selecting server operations, client operations, or both?
+- What does `status:error` mean in the integration being used?
+- Are both sides in the same environment under test?
+- Which span carries the version field or tags?
 
-Một query thành phần không khớp sẽ làm quan hệ có vẻ không tồn tại.
+A mismatched component query makes the relationship appear nonexistent.
 
-### Không dựa vào tên service giả định
+### Do not rely on assumed service names
 
-Database span có thể mang tên service theo quy ước SDK và service override. Một dependency cũng có thể chỉ được quan sát từ client, chưa có server span riêng.
+Database spans may carry service names per SDK conventions and service overrides. A dependency might also only be observed from the client side, without a separate server span.
 
-Đọc span thật trước, rồi chọn thuộc tính mô tả đúng operation. Không dùng tên service trong sơ đồ kiến trúc thay cho tên đang được gửi vào APM mà chưa đối chiếu.
+Read actual spans first, then select attributes describing the right operation. Do not use service names from an architecture diagram in place of names actually sent to APM without checking.
 
-## 4. Các toán tử quan hệ cơ bản
+## 4. Basic relationship operators
 
-Trong phần **Traces matching**, dùng nhãn span query:
+In the **Traces matching** section, use span query labels:
 
-| Biểu thức | Câu hỏi |
+| Expression | Question |
 |---|---|
-| a && b | Có span khớp a và span khớp b trong trace? |
-| a || b | Có ít nhất một trong hai tập? |
-| a -> b | Có span a upstream của span b? |
-| a => b | Có span a là parent trực tiếp của span b? |
-| a && NOT(b) | Có a và không có span khớp b trong trace? |
+| `a && b` | Are there a span matching `a` and a span matching `b` in the trace? |
+| `a || b` | Is there at least one of the two sets? |
+| `a -> b` | Is span `a` upstream of span `b`? |
+| `a => b` | Is span `a` the direct parent of span `b`? |
+| `a && NOT(b)` | Is there `a` and no span matching `b` in the trace? |
 
-Đây là các toán tử của Trace Queries, khác cách đặt Boolean bên trong một span query. [Tài liệu Trace Queries](https://docs.datadoghq.com/tracing/trace_explorer/trace_queries/#trace-query-operators)
+These are Trace Queries operators, distinct from Boolean logic placed inside a single span query. [Trace Queries documentation](https://docs.datadoghq.com/tracing/trace_explorer/trace_queries/#trace-query-operators)
 
-### Cùng xuất hiện chưa có nghĩa upstream
+### Co-occurrence does not mean upstream
 
 ```text
 gateway
@@ -124,9 +124,9 @@ gateway
 └── payment: error
 ```
 
-Checkout và payment cùng trong trace, nhưng nằm ở hai nhánh con của gateway. Checkout không vì thế trở thành ancestor của payment.
+Checkout and payment are in the same trace, yet sit on two sibling branches under gateway. Checkout does not thereby become an ancestor of payment.
 
-### Upstream chưa yêu cầu parent trực tiếp
+### Upstream does not require direct parent
 
 ```text
 checkout entry
@@ -134,19 +134,19 @@ checkout entry
     └── payment server: error
 ```
 
-Entry checkout nằm phía trên payment trong cây nhưng có span trung gian.
+The checkout entry sits above payment in the tree, but with an intermediate span.
 
-### Parent trực tiếp là quan hệ giữa span
+### Direct parent is a span-to-span relationship
 
-Ngay cả khi sơ đồ kiến trúc gọi là “checkout gọi trực tiếp payment”, SDK có thể tạo một client span nằm giữa entry span và server span.
+Even when an architecture diagram says "checkout calls payment directly," the SDK may emit a client span sitting between the entry span and the server span.
 
-Nếu a chỉ chọn entry span, a => b có thể không khớp. Điều đó chưa chứng minh hai service không giao tiếp. Đọc parent ID và cấu trúc instrumentation trước khi kết luận.
+If `a` selects only the entry span, `a => b` may not match. That does not prove the two services do not communicate. Read parent IDs and instrumentation structure before concluding.
 
-## 5. Tập trace mẫu để tính kết quả
+## 5. Sample trace set to evaluate results
 
-Giả định mọi span dưới đây thuộc env lab và nằm trong nguồn dữ liệu đủ điều kiện truy vấn. Trong mỗi cây, ký hiệu a, b, c, d tương ứng query ở phần 3.
+Assume all spans below belong to `env:lab` and lie within query-eligible data sources. In each tree, letters `a`, `b`, `c`, `d` correspond to the queries in section 3.
 
-### T1 — payment nằm sâu hơn một cạnh
+### T1 — payment is one edge deeper
 
 ```text
 a: checkout-api POST /checkout
@@ -154,18 +154,18 @@ a: checkout-api POST /checkout
     └── b: payment error
 ```
 
-Span client_call không khớp a vì resource khác POST /checkout.
+The `client_call` span does not match `a` because its resource differs from `POST /checkout`.
 
-### T2 — payment là child trực tiếp
+### T2 — payment is a direct child
 
 ```text
 a: checkout-api POST /checkout
 └── b: payment error
 ```
 
-Đây là cấu trúc giả định của một cách instrumentation, không bắt buộc mọi hệ thống có đúng hai span.
+This is a hypothetical structure of one instrumentation approach, not a requirement that every system have exactly two spans.
 
-### T3 — cùng trace nhưng khác nhánh
+### T3 — same trace, different branch
 
 ```text
 gateway root
@@ -173,131 +173,131 @@ gateway root
 └── b: payment error
 ```
 
-### T4 — có payment không lỗi
+### T4 — non-failing payment present
 
 ```text
 a: checkout-api POST /checkout
-└── d: payment không error
+└── d: payment without error
 ```
 
-### T5 — nhiều attempt và một nhánh inventory
+### T5 — multiple attempts and an inventory branch
 
 ```text
 a: checkout-api POST /checkout
 ├── b1: payment error
 ├── b2: payment error
-├── d: payment không error
+├── d: payment without error
 └── c: inventory
 ```
 
-b1 và b2 đều thuộc tập b. Hai span error không tự chứng minh retry; trong câu chuyện bài tập, chúng được giả định là hai attempt trước lần thành công.
+`b1` and `b2` both belong to set `b`. Two error spans do not prove retries on their own; in this exercise's scenario, they are assumed to be two attempts before a successful one.
 
-### Kết quả mong muốn theo cấu trúc mẫu
+### Expected outcomes across the sample structure
 
-| Trace | a && b | a -> b | a => b | a && NOT(b) | a && d |
+| Trace | `a && b` | `a -> b` | `a => b` | `a && NOT(b)` | `a && d` |
 |---|---|---|---|---|---|
-| T1 | Có | Có | Không | Không | Không |
-| T2 | Có | Có | Có | Không | Không |
-| T3 | Có | Không | Không | Không | Không |
-| T4 | Không | Không | Không | Có | Có |
-| T5 | Có | Có | Có | Không | Có |
+| T1 | Yes | Yes | No | No | No |
+| T2 | Yes | Yes | Yes | No | No |
+| T3 | Yes | No | No | No | No |
+| T4 | No | No | No | Yes | Yes |
+| T5 | Yes | Yes | Yes | No | Yes |
 
-Bảng cho phép kiểm tra bạn đang viết đúng câu hỏi trước khi dùng dữ liệu lớn.
+The table lets you check whether you are writing the right question before running against large datasets.
 
-T3 là đối chứng cho khác biệt giữa cùng xuất hiện và quan hệ cây. T1 là đối chứng cho khác biệt giữa upstream và parent trực tiếp.
+T3 serves as a control for the difference between co-occurrence and tree relationships. T1 serves as a control for upstream vs. direct parent.
 
-## 6. Phân biệt phủ định trên span và phủ định trên trace
+## 6. Distinguish span-level negation from trace-level negation
 
-Query d:
+Query `d`:
 
 ```text
 env:lab service:payment -status:error
 ```
 
-tìm payment span không khớp error. Trong T5, có một span như vậy nên a && d khớp.
+finds payment spans not matching error. In T5, there is such a span, so `a && d` matches.
 
-Biểu thức:
+Expression:
 
 ```text
 a && NOT(b)
 ```
 
-đòi trace không có span khớp b. T5 có hai payment error nên bị loại.
+requires the trace to contain no span matching `b`. T5 has two payment errors, so it is excluded.
 
-Hai câu hỏi:
-
-```text
-Có ít nhất một payment không lỗi?
-```
-
-và:
+Two questions:
 
 ```text
-Không có payment lỗi trong trace?
+Is there at least one non-failing payment?
 ```
 
-không tương đương.
+and:
 
-### Có span thành công chưa có nghĩa không có lỗi
+```text
+Are there no failing payments in the trace?
+```
 
-Một workflow có thể retry thành công sau lỗi. Nếu chỉ chọn span cuối không error, bạn có thể bỏ qua chi phí và sự cố ở các attempt trước.
+are not equivalent.
 
-Ngược lại, có error span chưa chứng minh kết quả nghiệp vụ cuối cùng thất bại. Sau khi query chọn trace, vẫn cần đọc root outcome, log và các operation liên quan.
+### Having a successful span does not mean zero errors
 
-### NOT là kết luận trong dữ liệu quan sát
+A workflow can retry and succeed after an error. Selecting only the final non-error span can miss the cost and failures of prior attempts.
 
-NOT(b) nghĩa là không có span khớp b trong tập trace được hệ thống xét. Nó không bảo đảm operation payment chưa từng xảy ra ngoài hệ thống quan sát.
+Conversely, having an error span does not prove the final business outcome failed. After querying to select traces, still inspect the root outcome, logs, and related operations.
 
-Nếu instrumentation thiếu, propagation đứt hoặc dữ liệu không được giữ, query phủ định có thể phản ánh giới hạn dữ liệu hơn là đường thực thi thật.
+### NOT is a conclusion within observed data
 
-Đây là lý do các query “không gọi service X” cần được kiểm chứng thận trọng hơn một query tìm thấy span cụ thể.
+`NOT(b)` means no span matching `b` exists in the traces evaluated by the system. It does not guarantee the payment operation never happened outside the observed system.
 
-## 7. Kết hợp nhiều điều kiện có phạm vi rõ
+If instrumentation is missing, propagation broke, or data was not retained, negation queries can reflect data limits rather than actual execution paths.
 
-Ví dụ:
+This is why "service X was not called" queries require more cautious verification than queries finding a specific span.
+
+## 7. Combine multiple conditions with clear scope
+
+Example:
 
 ```text
 (a -> b) && c
 ```
 
-Ý định đọc:
+Intended reading:
 
-- Có quan hệ a upstream của b.
-- Cùng trace có span khớp c.
+- `a` is upstream of `b`.
+- The same trace has a span matching `c`.
 
-Nó không tự yêu cầu c nằm dưới a hoặc nằm trong cùng một nhánh cụ thể với b.
+It does not automatically require `c` to sit beneath `a` or in the same specific branch as `b`.
 
-Nếu câu hỏi cần quan hệ với inventory, phải thêm hoặc xây dựng quan hệ phù hợp, rồi kiểm tra cây mẫu. Không dùng sự cùng xuất hiện thay cho một cạnh nhân quả.
+If the question requires a relationship with inventory, add or construct the appropriate relationship and verify against sample trees. Do not use co-occurrence in place of a causal edge.
 
-### Đặt ngoặc để câu hỏi dễ đọc
+### Use parentheses to make questions readable
 
-Ví dụ:
+Example:
 
 ```text
 a && (b || c)
 ```
 
-khác ý định với:
+has a different intent from:
 
 ```text
 (a && b) || c
 ```
 
-Biểu thức thứ hai có thể chấp nhận trace chỉ có c theo nhánh OR. Khi bàn giao, ngoặc giúp người đọc hiểu chủ đích và tránh dựa vào trí nhớ về precedence.
+The second expression can accept a trace containing only `c` via the OR branch. When handing off, parentheses help readers understand intent instead of relying on memorized precedence.
 
-Nếu giao diện báo cú pháp không hỗ trợ một cấu trúc bạn muốn dùng, quay về các quan hệ nhỏ được tài liệu hỗ trợ và xác minh từng bước. Không tự bịa một toán tử “cùng nhánh” hoặc “trước theo thời gian”.
+If the UI reports syntax does not support a structure you want, fall back to smaller documented relationships and verify step by step. Do not invent an undefined "same branch" or "earlier in time" operator.
 
-### Một nhãn có thể khớp nhiều span
+### One label can match multiple spans
 
-a không phải biến trỏ duy nhất vào một Span ID. Trong một trace có nhiều span cùng đáp ứng a, cần kiểm tra những span nào thực sự thỏa quan hệ.
+`a` is not a pointer to a unique Span ID. In a trace with multiple spans satisfying `a`, verify which spans actually satisfy the relationship.
 
-Nếu cần ràng buộc chặt một operation, thu hẹp query bằng resource, operation name hoặc thuộc tính có ý nghĩa. Không giả định mọi lần xuất hiện cùng service là cùng một operation.
+If you need to bind tightly to one operation, narrow the query with resource, operation name, or meaningful attributes. Do not assume every appearance of the same service is the same operation.
 
-Với logic phức tạp nhiều nhãn, mở một vài trace đối chứng để kiểm tra cấu trúc thay vì chỉ nhìn số kết quả giảm.
+For complex multi-label logic, open a few control traces to inspect structure rather than merely watching result counts drop.
 
-## 8. Thêm điều kiện cấp trace đúng chỗ
+## 8. Add trace-level conditions in the right place
 
-Phần Where hỗ trợ điều kiện như:
+The Where section supports conditions like:
 
 ```text
 trace_duration:>5s
@@ -305,9 +305,9 @@ span_count(b):>1
 total_span_count:>100
 ```
 
-Các điều kiện tương ứng end-to-end duration, số span khớp query b và tổng số span. [Tài liệu Trace Queries](https://docs.datadoghq.com/tracing/trace_explorer/trace_queries/#trace-level-filters)
+These conditions correspond to end-to-end duration, count of spans matching query `b`, and total span count. [Trace Queries documentation](https://docs.datadoghq.com/tracing/trace_explorer/trace_queries/#trace-level-filters)
 
-Một query bài tập:
+An exercise query:
 
 ```text
 a:
@@ -323,39 +323,39 @@ Where:
 span_count(b):>1
 ```
 
-Trong tập mẫu, T5 có hai span khớp b; T1 và T2 mỗi trace chỉ có một.
+In the sample set, T5 has two spans matching `b`; T1 and T2 each have only one.
 
-Không đọc span_count(b) là số trace. Không đọc nó là số lần mọi request gọi payment, vì b chỉ chọn payment error theo định nghĩa hiện tại.
+Do not read `span_count(b)` as the number of traces. Do not read it as how many times all requests called payment, because `b` only selects payment errors as currently defined.
 
-### Span duration khác trace duration
+### Span duration differs from trace duration
 
-Nếu đặt duration trong span query a, điều kiện đó xét span a.
+Placing duration inside span query `a` evaluates span `a`.
 
-Nếu dùng trace_duration trong Where, câu hỏi là khoảng end-to-end của trace. Hai đại lượng có thể khác khi công việc bất đồng bộ kéo dài sau operation đầu vào.
+Using `trace_duration` in Where asks about the end-to-end span of the trace. The two quantities can differ when asynchronous work continues after the entry operation.
 
-Datadog trình bày Trace Queries như một cách truy vấn end-to-end duration, đặc biệt với luồng bất đồng bộ. [Ví dụ Trace Queries của Datadog](https://www.datadoghq.com/blog/trace-queries/)
+Datadog presents Trace Queries as a way to query end-to-end duration, especially for asynchronous flows. [Datadog's Trace Queries blog example](https://www.datadoghq.com/blog/trace-queries/)
 
-Ví dụ giả định:
+Hypothetical example:
 
 ```text
 HTTP entry: 0–200 ms
-Background work trong cùng trace: 1000–6000 ms
+Background work in same trace: 1000–6000 ms
 ```
 
-Entry duration là 200 ms, trong khi phạm vi trace có thể kéo dài tới 6 giây. Không dùng một giá trị thay cho giá trị kia khi đặt câu hỏi.
+Entry duration is 200 ms, while the trace span can stretch to 6 seconds. Do not swap one value for the other when framing questions.
 
-## 9. Tìm nhiều call mà chưa vội kết luận N+1
+## 9. Find high call counts without jumping to N+1
 
-Định nghĩa thêm query e cho nhóm database operation đã xác nhận trong dữ liệu:
+Define an additional query `e` for a confirmed database operation group in the data:
 
 ```text
 e:
 env:lab service:orders-db
 ```
 
-Tên orders-db chỉ là ví dụ. Trong hệ thống thật, chọn các trường khớp đúng database span cần đếm.
+The name `orders-db` is only an example. In a real system, pick the fields matching the exact database spans to count.
 
-Ý định:
+Intent:
 
 ```text
 Traces matching:
@@ -365,134 +365,134 @@ Where:
 span_count(e):>10
 ```
 
-Query chọn ứng viên có nhiều span database theo phạm vi đã định. Nó chưa chứng minh:
+The query selects candidates with more than 10 database spans per defined scope. It does not yet prove:
 
-- Mọi call là cùng một query.
-- Chúng chạy tuần tự.
-- Số call tăng theo số item đầu vào.
-- Các call không cần thiết.
-- Đây là nguyên nhân chính của latency.
+- All calls are the same query.
+- They run sequentially.
+- Call count grows with input item count.
+- The calls are unnecessary.
+- This is the primary cause of latency.
 
-Sau khi tìm, dùng span list, tree và waterfall để kiểm tra resource, số lượng và chồng lấn. Trace View cung cấp các cách nhìn để đọc span cùng metadata. [Tài liệu Trace View](https://docs.datadoghq.com/tracing/trace_explorer/trace_view/)
+After finding them, use span list, tree, and waterfall to inspect resources, counts, and overlaps. Trace View provides views to read spans and metadata. [Trace View documentation](https://docs.datadoghq.com/tracing/trace_explorer/trace_view/)
 
-Một kết luận có giới hạn:
+A bounded conclusion:
 
-> Đã tìm nhóm trace có hơn 10 span database khớp e ở downstream của checkout. Cần kiểm tra các query lặp và quan hệ với kích thước đầu vào.
+> Found a group of traces with more than 10 database spans matching `e` downstream of checkout. Need to inspect repeated queries and relationship to input size.
 
-Không gọi mọi trace nhiều span là N+1 chỉ từ ngưỡng đếm.
+Do not call every trace with many spans N+1 solely from a count threshold.
 
-## 10. Chọn dữ liệu tổng hợp từ đúng span query
+## 10. Select aggregation data from the right span query
 
-Một trace đã được chọn có nhiều nơi chứa thuộc tính.
+A selected trace has multiple places holding attributes.
 
-Ví dụ:
+Example:
 
 ```text
-a: checkout entry có merchant.tier=enterprise
-b: payment error có error.type=GatewayTimeout
+a: checkout entry has merchant.tier=enterprise
+b: payment error has error.type=GatewayTimeout
 ```
 
-Muốn phân nhóm theo merchant.tier, phải chọn nguồn span phù hợp với a trong phần analytics. Nếu chọn b mà b không có thuộc tính đó, kết quả nhóm có thể thiếu hoặc không trả lời câu hỏi.
+To group by `merchant.tier`, select the span source corresponding to `a` in the analytics section. If you pick `b` and `b` lacks that attribute, grouped results may be incomplete or fail to answer the question.
 
-Trình analytics của Trace Queries yêu cầu chọn span query dùng làm nguồn tổng hợp. [Tài liệu Trace Queries](https://docs.datadoghq.com/tracing/trace_explorer/trace_queries/#analytics)
+Trace Queries analytics requires selecting which span query serves as the aggregation source. [Trace Queries documentation](https://docs.datadoghq.com/tracing/trace_explorer/trace_queries/#analytics)
 
-### Số span khác số trace
+### Span count differs from trace count
 
-Trong tập mẫu:
+In the sample set:
 
 ```text
-a && b khớp: T1, T2, T3, T5
-Số trace: 4
+a && b matches: T1, T2, T3, T5
+Number of traces: 4
 
-Số b span trong những trace đó:
+Number of b spans in those traces:
 T1: 1
 T2: 1
 T3: 1
 T5: 2
-Tổng: 5
+Total: 5
 ```
 
-Nếu biểu đồ đếm span từ b, 5 không phải 4.
+If a chart counts spans from `b`, 5 is not 4.
 
-Nếu mỗi trace mẫu có đúng một a, Count từ a tình cờ bằng số trace của tập đó. Trong dữ liệu thật, cần xác nhận giả định này trước khi gọi Count của span là số request.
+If each sample trace has exactly one `a`, Count from `a` happens to equal the number of traces in that set. In real data, verify that assumption before calling a span Count the number of requests.
 
-Tên biểu đồ nên nêu đơn vị:
+Chart titles should state units:
 
-- “Số payment error spans trong các trace khớp”.
-- “Số checkout entry spans trong nhóm ứng viên”.
-- “End-to-end duration của trace theo phép tính đã chọn”.
+- "Count of payment error spans in matching traces."
+- "Count of checkout entry spans in candidate group."
+- "End-to-end trace duration per selected calculation."
 
-Đừng gọi mọi số đếm là “lượng request bị ảnh hưởng” khi chưa xác định đơn vị quan sát.
+Do not call every count "affected request volume" without confirming the unit of observation.
 
-## 11. Hiểu nguồn dữ liệu và tính đại diện
+## 11. Understand data sources and representativeness
 
-Trace Queries chạy trên dữ liệu trace được index bởi intelligent retention và các trace-level retention filter phù hợp. Việc một span có thể tìm được ở một chế độ tìm kiếm khác chưa đủ chứng minh toàn trace được xét giống nhau trong Trace Queries. [Tài liệu Trace Queries](https://docs.datadoghq.com/tracing/trace_explorer/trace_queries/#how-trace-queries-source-data)
+Trace Queries runs over trace data indexed by intelligent retention and applicable trace-level retention filters. The fact that a span can be found in another search mode does not prove the full trace is evaluated the same way in Trace Queries. [Trace Queries documentation](https://docs.datadoghq.com/tracing/trace_explorer/trace_queries/#how-trace-queries-source-data)
 
-Retention filter có thể giữ các span hoặc trace theo cấu hình. Nếu mục tiêu là điều tra quan hệ xuyên nhiều span, kiểm tra kiểu giữ dữ liệu cần thiết thay vì chỉ tăng số span lỗi được lưu. [Tài liệu Trace Retention](https://docs.datadoghq.com/tracing/trace_pipeline/trace_retention/)
+Retention filters can keep spans or traces per configuration. If the goal is investigating cross-span relationships, verify the required retention type rather than just increasing saved error spans. [Trace Retention documentation](https://docs.datadoghq.com/tracing/trace_pipeline/trace_retention/)
 
-### Không suy rộng phần trăm mẫu thành tỷ lệ toàn traffic
+### Do not extrapolate sample percentages to total traffic rates
 
-Giả sử danh sách đang hiển thị bốn trace và cả bốn có payment error. Điều đó có thể do query đã yêu cầu payment error ngay từ đầu.
+Suppose the list displays four traces and all four have a payment error. That may be because the query required a payment error upfront.
 
-Không kết luận tỷ lệ lỗi payment của toàn service là 100%.
+Do not conclude the service-wide payment error rate is 100%.
 
-Tương tự, nếu dataset giữ ưu tiên trace lỗi hoặc đa dạng về latency, các Count nhìn thấy cần được diễn giải trong nguồn dữ liệu đó.
+Similarly, if the retained dataset prioritizes error traces or latency diversity, visible Counts must be interpreted within that data source.
 
-Một báo cáo nên nêu:
+A report should state:
 
 ```text
-Trên tập trace đủ điều kiện và khoảng thời gian đã chọn,
-query tìm thấy các mẫu có quan hệ này.
+Across eligible traces in the selected time range,
+the query found samples with this relationship.
 ```
 
-Muốn tính SLI toàn lưu lượng, cần dữ liệu và mẫu số phù hợp với mục tiêu đó.
+To compute full-traffic SLIs, you need data and denominators suited to that goal.
 
-### Query rỗng chưa chứng minh quan hệ không tồn tại
+### Empty queries do not prove a relationship does not exist
 
-Các nguyên nhân có thể là:
+Possible reasons:
 
-- Sai span query.
-- Sai hướng mũi tên.
-- Đòi parent trực tiếp trong khi có span trung gian.
-- Sai time range hoặc environment.
-- Context bị tách sang trace khác.
-- Instrumentation không tạo operation cần tìm.
-- Chính sách ingest hoặc retention không có dữ liệu phù hợp.
+- Wrong span query.
+- Wrong arrow direction.
+- Requiring direct parent when an intermediate span exists.
+- Wrong time range or environment.
+- Context split into another trace.
+- Instrumentation did not emit the target operation.
+- Ingest or retention policies lack matching data.
 
-Loại trừ từng giả thuyết có thể kiểm tra trước khi khẳng định “checkout không gọi payment”.
+Rule out each testable hypothesis before claiming "checkout does not call payment."
 
-## 12. Quy trình điều tra có đối chứng
+## 12. Controlled investigation workflow
 
-Một lộ trình thực hành:
+A practical sequence:
 
-1. Viết câu hỏi bằng ngôn ngữ tự nhiên.
-2. Chọn thời gian và môi trường.
-3. Xác nhận a trả đúng loại span.
-4. Xác nhận b trả đúng loại span.
-5. Bắt đầu bằng a && b để kiểm tra sự cùng có mặt.
-6. Dùng a -> b để kiểm tra hướng cấu trúc.
-7. Dùng a => b chỉ khi cần parent trực tiếp.
-8. Mở trace khớp và một trace không khớp đã biết.
-9. Thêm Where khi cần lọc số lượng hoặc duration.
-10. Chọn nguồn span analytics đúng thuộc tính.
-11. Ghi nguồn dữ liệu và giới hạn kết luận.
+1. Write the question in natural language.
+2. Select time and environment.
+3. Confirm `a` returns the right span type.
+4. Confirm `b` returns the right span type.
+5. Start with `a && b` to check co-occurrence.
+6. Use `a -> b` to check structural direction.
+7. Use `a => b` only when direct parent is needed.
+8. Open a matching trace and a known non-matching trace.
+9. Add Where when filtering counts or duration.
+10. Choose the span analytics source carrying the right attribute.
+11. Document data sources and conclusion limits.
 
-Không đổi cùng lúc tên service, resource, quan hệ, thời gian và điều kiện đếm khi query rỗng. Mỗi thay đổi nên trả lời một giả thuyết cụ thể.
+Do not change service name, resource, relationship, timeframe, and count conditions all at once when a query is empty. Each change should test one specific hypothesis.
 
-### Đối chứng từ tập mẫu
+### Controls from the sample set
 
-| Mục đích | Trace đối chứng |
+| Purpose | Control trace |
 |---|---|
-| Phân biệt cùng trace với upstream | T3 |
-| Phân biệt upstream với direct parent | T1 |
-| Kiểm tra direct parent | T2 |
-| Kiểm tra NOT(b) | T4 |
-| Phân biệt không lỗi với không có lỗi | T5 |
-| Kiểm tra span_count(b)>1 | T5 |
+| Distinguish same trace from upstream | T3 |
+| Distinguish upstream from direct parent | T1 |
+| Verify direct parent | T2 |
+| Verify `NOT(b)` | T4 |
+| Distinguish non-error from zero errors | T5 |
+| Verify `span_count(b)>1` | T5 |
 
-Tập đối chứng làm rõ semantics hơn việc chỉ thấy số kết quả “có vẻ hợp lý”.
+Controls clarify semantics better than just seeing result counts that "look reasonable."
 
-## 13. Từ quan hệ quan sát tới giả thuyết nguyên nhân
+## 13. From observed relationship to causal hypothesis
 
 Query:
 
@@ -500,46 +500,46 @@ Query:
 a -> b
 ```
 
-có thể chọn trace với payment error downstream của checkout. Nó chưa chứng minh payment là nguyên nhân duy nhất làm checkout thất bại.
+can select traces with a payment error downstream of checkout. It does not prove payment is the sole cause making checkout fail.
 
-Cần đọc:
+Inspect:
 
 ```text
-Kết quả của checkout
-Payment error có được xử lý không
-Có retry hoặc fallback không
-Thời điểm và duration các operation
-Log của error
-Các dependency khác
-Version hoặc thay đổi liên quan
+Outcome of checkout
+Whether the payment error was handled
+Whether retries or fallbacks occurred
+Timestamps and durations of operations
+Error logs
+Other dependencies
+Related versions or changes
 ```
 
-Ví dụ T5 có payment error rồi một payment span không error. Có thể checkout cuối cùng thành công sau retry. Query vẫn hữu ích vì tìm được phần lỗi và chi phí chờ, nhưng tên báo cáo phải phản ánh điều đã quan sát.
+For example, T5 has payment errors followed by a non-error payment span. Checkout may ultimately succeed after retries. The query remains useful because it finds the errors and wait cost, yet the report name must reflect what was observed.
 
-### Quan hệ cây không phải so sánh thời gian bất kỳ
+### Tree relationships are not arbitrary time comparisons
 
-a -> b biểu thị upstream trong cấu trúc trace, không phải chỉ “a bắt đầu trước b”.
+`a -> b` denotes upstream in the trace structure, not merely "`a` started before `b`."
 
-Hai sibling có thể bắt đầu theo thứ tự rõ ràng mà không thỏa ancestor-descendant. Ngược lại, một child async có thể bắt đầu muộn sau khi parent đã kết thúc theo mô hình instrumentation.
+Two siblings can start in clear order without satisfying ancestor-descendant. Conversely, an async child may start late after its parent has finished under the instrumentation model.
 
-Nếu câu hỏi là “operation nào xảy ra trước trong timeline?”, dùng mốc thời gian và trace view. Đừng dùng mũi tên quan hệ như một toán tử thời gian không được định nghĩa.
+If the question is "which operation happened first on the timeline?", use timestamps and trace view. Do not use relationship arrows as an undefined temporal operator.
 
-### Span links cần đường đọc riêng
+### Span links require a separate reading path
 
-Workflow có thể chủ động dùng span links giữa các trace. Đừng mặc nhiên coi toán tử parent-child trong một trace sẽ duyệt mọi link qua trace khác.
+Workflows may intentionally use span links across traces. Do not assume parent-child operators within one trace traverse every link across other traces.
 
-Xác nhận mô hình propagation và cách giao diện hỗ trợ quan hệ đang có trước khi dùng kết quả rỗng để nói một worker không liên quan.
+Confirm the propagation model and how the UI supports existing relationships before using an empty result to say a worker is unrelated.
 
-## 14. Hồ sơ query có thể bàn giao
+## 14. Hand-off-ready query record
 
-Lưu đủ:
+Save enough detail:
 
 ```text
-Câu hỏi:
-Checkout nào có payment error downstream?
+Question:
+Which checkouts have a downstream payment error?
 
-Phạm vi:
-env lab, khoảng thời gian tuyệt đối
+Scope:
+env lab, absolute time range
 
 Span query a:
 env:lab service:checkout-api resource_name:"POST /checkout"
@@ -551,74 +551,74 @@ Traces matching:
 a -> b
 
 Where:
-Ghi điều kiện thực tế nếu có
+Record actual conditions if any
 
 Analytics:
-Đơn vị và span query nguồn
+Unit and source span query
 
-Kiểm chứng:
-Trace ID ví dụ, cây span, parent/span liên quan
+Verification:
+Example Trace ID, span tree, relevant parent/spans
 
-Giới hạn:
-Nguồn retention, instrumentation, propagation và quyền đọc
+Limitations:
+Retention source, instrumentation, propagation, and read permissions
 
-Kết luận:
-Quan hệ quan sát được và phần còn cần xác minh
+Conclusion:
+Observed relationship and what still needs verification
 ```
 
-Một link hoặc ảnh chụp cần đi cùng lời mô tả câu hỏi. Khi người khác mở sau đó, relative time range và dữ liệu retained có thể đã thay đổi.
+A link or screenshot must accompany the question description. When someone opens it later, relative time ranges and retained data may have changed.
 
-Đặt tên query theo điều kiện, chẳng hạn “Checkout upstream của payment error trong lab”. Tránh tên khẳng định nguyên nhân như “Payment gây mọi lỗi checkout” khi query chưa chứng minh điều đó.
+Name queries by condition, such as "Checkout upstream of payment error in lab." Avoid causal names like "Payment causes all checkout failures" when the query does not prove it.
 
-## 15. Bài tập và câu hỏi tự kiểm tra
+## 15. Exercises and self-check questions
 
-### A — cùng có mặt
+### A — co-occurrence
 
-Trace gateway có a và b là hai child. a && b khớp nhưng a -> b không khớp. Có mâu thuẫn không?
+A gateway trace has `a` and `b` as two children. `a && b` matches, yet `a -> b` does not. Is there a contradiction?
 
-Không. Hai biểu thức hỏi hai quan hệ khác nhau.
+No. The two expressions ask about two different relationships.
 
-### B — span trung gian
+### B — intermediate span
 
-Entry checkout gọi client span rồi mới tới payment server. Vì sao a => b có thể bỏ sót nếu a chỉ chọn entry?
+Checkout entry calls a client span before reaching payment server. Why might `a => b` miss it if `a` selects only entry?
 
-Vì parent trực tiếp của b là client span, không phải entry span đã được a chọn.
+Because `b`'s direct parent is the client span, not the entry span selected by `a`.
 
-### C — retry thành công
+### C — successful retry
 
-T5 có hai payment error và một payment không error. Query a && d có khớp không? a && NOT(b) có khớp không?
+T5 has two payment errors and one non-error payment. Does `a && d` match? Does `a && NOT(b)` match?
 
-Biểu thức đầu có; biểu thức sau không. Có một lần không lỗi không loại bỏ sự có mặt của các lần lỗi.
+The first expression does; the second does not. Having one non-error attempt does not eliminate the presence of failing ones.
 
-### D — số lượng
+### D — counts
 
-Bốn trace khớp nhưng có năm b span. Count từ b là gì?
+Four traces match, yet there are five `b` spans. What is Count from `b`?
 
-Là số span khớp b trong tập được tổng hợp, không mặc nhiên là số trace.
+It is the number of spans matching `b` in the aggregated set, not automatically the number of traces.
 
-### E — thời gian
+### E — timing
 
-Entry span 200 ms nhưng một background operation trong cùng trace kết thúc ở mốc 6 giây. Dùng duration của entry thay trace_duration có trả lời cùng câu hỏi không?
+Entry span is 200 ms, yet a background operation in the same trace finishes at the 6-second mark. Does using entry duration instead of `trace_duration` answer the same question?
 
-Không. Một bên xét span đầu vào, bên kia xét khoảng end-to-end của trace theo dữ liệu quan sát.
+No. One inspects the entry span; the other inspects the end-to-end trace span per observed data.
 
-### F — thuộc tính nhóm
+### F — grouping attribute
 
-merchant.tier chỉ có ở a. Muốn phân nhóm khách hàng của trace có payment error, nên chọn nguồn span nào?
+`merchant.tier` exists only on `a`. To group customers for traces with payment errors, which span source should you select?
 
-Chọn a cho phép tổng hợp dựa trên thuộc tính đó; vẫn kiểm tra đơn vị Count và giả định số entry span trên trace.
+Select `a` to enable aggregation on that attribute; still check the Count unit and the assumption about entry spans per trace.
 
-### Tự kiểm tra
+### Self-check
 
-1. Span query và trace query khác nhau ở cấp điều kiện nào?
-2. Vì sao hai service đặt trong một span query không diễn đạt hai span?
-3. a && b khác a -> b thế nào?
-4. Parent trực tiếp khác upstream qua nhiều tầng ở đâu?
-5. Vì sao quan hệ giữa service có thể khác quan hệ giữa hai span cụ thể?
-6. -status:error khác NOT(b) ở phạm vi nào?
-7. span_count(b) đếm gì?
-8. trace_duration khác duration của root ra sao?
-9. Khi tổng hợp, vì sao cần chọn đúng span query nguồn?
-10. Query không trả trace cần kiểm tra nguồn dữ liệu và propagation thế nào?
+1. At what condition level do span queries and trace queries differ?
+2. Why does putting two services in one span query not express two spans?
+3. How does `a && b` differ from `a -> b`?
+4. How does direct parent differ from multi-hop upstream?
+5. Why can relationships between services differ from relationships between two specific spans?
+6. Within what scope does `-status:error` differ from `NOT(b)`?
+7. What does `span_count(b)` count?
+8. How does `trace_duration` differ from root duration?
+9. When aggregating, why must you select the right source span query?
+10. How should an empty trace query be checked against data sources and propagation?
 
-Bạn đã nắm được chủ đề khi có thể viết điều kiện riêng cho từng loại span, chọn quan hệ đúng với câu hỏi và kiểm chứng một trace cụ thể trước khi diễn giải toàn bộ tập kết quả.
+You have mastered this topic when you can write separate conditions for each span type, choose the relationship matching your question, and verify a concrete trace before interpreting the entire result set.

@@ -1,29 +1,29 @@
-# Đo tác vụ ExecutorService bằng binder phù hợp
+# Measuring ExecutorService Tasks with the Right Binder
 
-`ExecutorService` quản lý việc thực thi tác vụ bất đồng bộ trên các worker thread. Để quan sát tình trạng pool và thời gian chạy tác vụ, Micrometer cung cấp `ExecutorServiceMetrics`. API `ExecutorServiceMetrics.monitor(...)` đăng ký các meter phù hợp với implementation executor và trả về một executor đã được bọc để đo thời gian thực thi tác vụ.
+`ExecutorService` manages asynchronous task execution across worker threads. To observe pool health and task execution duration, Micrometer provides `ExecutorServiceMetrics`. The `ExecutorServiceMetrics.monitor(...)` API registers meters appropriate for the executor implementation and returns a wrapped executor to measure task execution time.
 
-Với `ThreadPoolExecutor`, binder có thể cung cấp các số đo như số thread đang hoạt động, kích thước pool, số tác vụ đang chờ, số tác vụ đã hoàn tất và thời gian thực thi. Với một implementation chỉ khai báo qua interface `ExecutorService` mà không cung cấp thông tin pool, các số đo nội bộ như queue size hoặc active thread có thể không có. Vì vậy, cần chọn binder phù hợp với loại executor thực tế và giữ lại executor mà `monitor(...)` trả về để gửi tác vụ qua đúng lớp instrumentation.
+For `ThreadPoolExecutor`, the binder can provide measurements such as active threads, pool size, queued tasks, completed tasks, and execution duration. For an implementation exposed only through the `ExecutorService` interface without pool details, internal metrics such as queue size or active threads may be unavailable. Therefore, choose a binder suited to the concrete executor type and retain the executor returned by `monitor(...)` so tasks are submitted through the instrumented layer.
 
-## 1. Cần quan sát những gì ở ExecutorService?
+## 1. What should be observed on an ExecutorService?
 
-Một executor có nhiều khía cạnh vận hành khác nhau. Chỉ đo tổng số tác vụ hoàn tất không đủ để biết pool có đang quá tải hay không.
+An executor has several distinct operational aspects. Measuring only the total number of completed tasks is not enough to tell whether a pool is overloaded.
 
-| Khía cạnh | Số đo cần quan sát | Câu hỏi vận hành |
+| Aspect | Metrics to observe | Operational question |
 | --- | --- | --- |
-| Mức sử dụng worker | Số thread active và pool size | Pool đang sử dụng bao nhiêu worker? |
-| Hàng đợi | Số tác vụ queued và queue capacity còn lại | Tác vụ có đang tích tụ trước khi được chạy? |
-| Throughput | Số tác vụ hoàn tất | Pool xử lý được bao nhiêu tác vụ? |
-| Thời gian thực thi | Timer cho task execution | Một tác vụ thường chạy trong bao lâu? |
-| Giới hạn pool | Core size và maximum size | Pool có đang chạm giới hạn cấu hình? |
-| Từ chối tác vụ | Số lần rejected | Hệ thống có gửi nhiều tác vụ hơn khả năng tiếp nhận? |
+| Worker utilization | Active threads and pool size | How many workers is the pool using? |
+| Queue | Queued tasks and remaining queue capacity | Are tasks piling up before being run? |
+| Throughput | Completed tasks | How many tasks is the pool processing? |
+| Execution duration | Timer for task execution | How long does a task typically run? |
+| Pool limits | Core size and maximum size | Is the pool hitting its configured limits? |
+| Task rejections | Rejection count | Is the system submitting more tasks than it can accept? |
 
-Các số đo này có ý nghĩa khác nhau. `active` là trạng thái tại thời điểm đọc; `completed` là số tác vụ đã hoàn tất; `queued` là số tác vụ đang đợi worker. Không nên xem chúng như các cách biểu diễn thay thế cho nhau.
+These measurements have different meanings. `active` is the state at read time; `completed` is the number of finished tasks; `queued` is the number of tasks waiting for a worker. They should not be treated as interchangeable representations.
 
-## 2. ExecutorServiceMetrics là binder phù hợp cho executor
+## 2. ExecutorServiceMetrics is the right binder for executors
 
-Micrometer cung cấp lớp `ExecutorServiceMetrics` trong package `io.micrometer.core.instrument.binder.jvm`. Lớp này có thể theo dõi executor và cung cấp một wrapper để ghi thời gian thực thi tác vụ.
+Micrometer provides the `ExecutorServiceMetrics` class in the `io.micrometer.core.instrument.binder.jvm` package. This class can monitor an executor and provide a wrapper to record task execution duration.
 
-API thường dùng:
+Commonly used API:
 
 ```java
 ExecutorService monitored = ExecutorServiceMetrics.monitor(
@@ -34,22 +34,22 @@ ExecutorService monitored = ExecutorServiceMetrics.monitor(
 );
 ```
 
-Các tham số gồm:
+Parameters include:
 
-- `registry`: registry nhận các meter.
-- `executor`: executor thật mà ứng dụng muốn quan sát.
-- `executorName`: tên ổn định để phân biệt pool.
-- `tags`: các tag bổ sung có cardinality thấp.
+- `registry`: the registry receiving the meters.
+- `executor`: the actual executor the application wants to observe.
+- `executorName`: a stable name to distinguish the pool.
+- `tags`: additional low-cardinality tags.
 
-Giá trị trả về là executor cần được ứng dụng sử dụng sau khi instrument. Nếu tiếp tục submit task trực tiếp qua biến `executor` gốc, phần đo thời gian thực thi do wrapper cung cấp có thể bị bỏ qua. Hãy giữ và inject biến `monitored` vào các thành phần gửi tác vụ.
+The return value is the executor that the application must use after instrumentation. If you keep submitting tasks directly through the original `executor` variable, the execution timing provided by the wrapper may be bypassed. Keep and inject the `monitored` variable into task-submitting components.
 
-Không tạo `ExecutorServiceMetrics` mới cho từng task. Việc monitor nên diễn ra một lần trong lúc khởi tạo pool; các request sau đó dùng lại executor đã được instrument.
+Do not create a new `ExecutorServiceMetrics` for every task. Monitoring should happen once when initializing the pool; subsequent requests reuse the instrumented executor.
 
-## 3. Tạo và instrument ThreadPoolExecutor
+## 3. Creating and instrumenting a ThreadPoolExecutor
 
-`ExecutorService` là interface chung, không định nghĩa các thông tin như active thread, queue size hoặc pool size. `ThreadPoolExecutor` cung cấp các API cụ thể để đọc những trạng thái này, vì vậy là lựa chọn phù hợp khi cần quan sát sâu một worker pool.
+`ExecutorService` is a generic interface and does not define details like active threads, queue size, or pool size. `ThreadPoolExecutor` provides specific APIs to read these states, making it a suitable choice when deep observability of a worker pool is needed.
 
-Ví dụ tạo pool có giới hạn và instrument ngay khi khởi tạo:
+Example of creating a bounded pool and instrumenting it upon initialization:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -84,13 +84,13 @@ public class ExecutorConfiguration {
 }
 ```
 
-Trong ví dụ, pool có 4 core thread, có thể mở rộng đến 8 thread và giữ tối đa 500 tác vụ trong queue. `ExecutorServiceMetrics.monitor(...)` đăng ký các meter rồi trả về executor đã instrument. Spring quản lý bean và gọi `shutdown()` khi application context dừng.
+In the example, the pool has 4 core threads, can scale up to 8 threads, and holds at most 500 tasks in the queue. `ExecutorServiceMetrics.monitor(...)` registers the meters and returns the instrumented executor. Spring manages the bean and calls `shutdown()` when the application context stops.
 
-Giới hạn queue giúp hệ thống có một ngưỡng backlog rõ ràng. Queue không giới hạn có thể tiếp tục tăng khi tốc độ nhận tác vụ lớn hơn tốc độ xử lý, làm tăng bộ nhớ và thời gian chờ. Pool có queue hữu hạn cần một chính sách từ chối phù hợp; mặc định `ThreadPoolExecutor` sử dụng `AbortPolicy` nếu không chỉ định policy khác.
+Bounding the queue gives the system a clear backlog threshold. An unbounded queue can continue growing when the submission rate exceeds the processing rate, increasing memory usage and wait times. A pool with a bounded queue needs an appropriate rejection policy; by default, `ThreadPoolExecutor` uses `AbortPolicy` if no other policy is specified.
 
-## 4. Gửi tác vụ qua executor đã instrument
+## 4. Submitting tasks through the instrumented executor
 
-Service nghiệp vụ chỉ cần inject executor bean:
+A business service simply injects the executor bean:
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -111,62 +111,62 @@ public class OrderAsyncProcessor {
     }
 
     private void process(Order order) {
-        // Xử lý nghiệp vụ bất đồng bộ.
+        // Asynchronous business processing.
     }
 }
 ```
 
-Mọi task được gửi qua `orderExecutor` đều đi qua executor đã được monitor. Không lấy executor delegate từ một nơi khác rồi sử dụng xen kẽ, vì khi đó một phần tác vụ sẽ không đi qua wrapper đo thời gian.
+Every task submitted via `orderExecutor` passes through the monitored executor. Do not obtain the delegate executor from elsewhere and use it interchangeably, as part of the workload would bypass the timing wrapper.
 
-Nếu ứng dụng có nhiều pool cho các loại công việc khác nhau, hãy tạo bean riêng và đặt `executorName` ổn định cho từng pool, chẳng hạn `order-worker`, `email-worker` hoặc `report-worker`.
+If the application has multiple pools for different kinds of work, create separate beans and assign a stable `executorName` to each pool, such as `order-worker`, `email-worker`, or `report-worker`.
 
-## 5. Các meter thường gặp
+## 5. Common meters
 
-Với `ThreadPoolExecutor`, Micrometer có thể đăng ký các meter mang tên dạng `executor.*`. Tập meter cụ thể phụ thuộc loại executor, phiên bản Micrometer và các thông tin mà implementation cung cấp.
+For `ThreadPoolExecutor`, Micrometer can register meters named `executor.*`. The exact set of meters depends on the executor type, Micrometer version, and what information the implementation exposes.
 
-| Meter thường gặp | Ý nghĩa | Loại số đo |
+| Common meter | Meaning | Measurement type |
 | --- | --- | --- |
-| `executor` | Thời gian thực thi task qua executor wrapper | Timer |
-| `executor.completed` | Số task đã hoàn tất theo thống kê của pool | Function counter hoặc counter-like measurement |
-| `executor.active` | Số worker thread đang thực thi task | Gauge |
-| `executor.queued` | Số task đang chờ trong queue | Gauge |
-| `executor.pool.size` | Tổng số worker thread hiện có | Gauge |
-| `executor.pool.core` | Core pool size được cấu hình | Gauge |
-| `executor.pool.max` | Maximum pool size được cấu hình | Gauge |
-| `executor.queue.remaining` | Số vị trí còn trống trong queue có giới hạn | Gauge |
+| `executor` | Task execution time through the executor wrapper | Timer |
+| `executor.completed` | Number of completed tasks according to pool statistics | Function counter or counter-like measurement |
+| `executor.active` | Number of worker threads currently executing tasks | Gauge |
+| `executor.queued` | Number of tasks waiting in the queue | Gauge |
+| `executor.pool.size` | Total number of worker threads currently present | Gauge |
+| `executor.pool.core` | Configured core pool size | Gauge |
+| `executor.pool.max` | Configured maximum pool size | Gauge |
+| `executor.queue.remaining` | Remaining capacity slots in a bounded queue | Gauge |
 
-Một số implementation có thể cung cấp thêm số đo idle thread, task steal hoặc thông tin riêng của ForkJoinPool. Không giả định mọi executor đều có đầy đủ mọi meter trong bảng. Hãy kiểm tra tên và tag thực tế bằng `/actuator/metrics` hoặc trực tiếp trên registry.
+Some implementations may provide additional measurements such as idle threads, task steals, or `ForkJoinPool`-specific details. Do not assume every executor exposes every meter in the table. Check actual names and tags via `/actuator/metrics` or directly on the registry.
 
-### 5.1. Đọc active và pool size
+### 5.1. Reading active and pool size
 
-`executor.active` cho biết số worker đang chạy task tại thời điểm lấy mẫu. `executor.pool.size` cho biết tổng số worker thread hiện có. Với pool có maximum size là 8, nếu active thường xuyên bằng 8 và queue liên tục tăng, pool có thể đang thiếu năng lực xử lý hoặc tác vụ đang chạy quá lâu.
+`executor.active` shows how many workers are running tasks at sampling time. `executor.pool.size` shows the total number of existing worker threads. For a pool with a max size of 8, if active is consistently 8 and queued keeps rising, the pool may lack capacity or tasks may be running too long.
 
-Không kết luận pool quá tải chỉ từ một sample active cao. Hãy xem xu hướng trong một khoảng thời gian, queue depth, task duration và rejected count.
+Do not conclude a pool is overloaded from a single high active sample. Look at trends over time, queue depth, task duration, and rejected count.
 
-### 5.2. Đọc queued và queue remaining
+### 5.2. Reading queued and queue remaining
 
-`executor.queued` phản ánh backlog hiện tại. `executor.queue.remaining` phản ánh dung lượng còn lại của queue nếu queue hỗ trợ khái niệm capacity hữu hạn.
+`executor.queued` reflects the current backlog. `executor.queue.remaining` reflects the remaining queue capacity if the queue supports a bounded capacity concept.
 
-Nếu queued tăng liên tục và remaining giảm về 0, executor đang tiếp nhận task nhanh hơn khả năng xử lý. Khi queue đầy, chính sách rejection có thể từ chối task hoặc thực thi task ở caller thread tùy policy.
+If `queued` increases steadily and `remaining` drops to 0, the executor is accepting tasks faster than it can process them. When the queue is full, the rejection policy may reject tasks or run them on the caller thread depending on the policy.
 
-### 5.3. Đọc completed và task duration
+### 5.3. Reading completed and task duration
 
-`executor.completed` là số task đã hoàn tất theo thống kê executor. Nó không có nghĩa mọi task đều thành công về nghiệp vụ. Một task kết thúc bằng exception vẫn có thể được tính là đã hoàn tất ở mức executor.
+`executor.completed` is the number of completed tasks according to executor statistics. It does not mean every task succeeded in business terms. A task that ends with an exception can still be counted as completed at the executor level.
 
-Timer `executor` ghi nhận thời gian thực thi task qua wrapper. Đây là thời gian task chạy trên worker theo semantics của instrumentation; không nên mặc định nó bao gồm toàn bộ thời gian task nằm trong queue trước khi được worker nhận.
+The `executor` timer records task execution time through the wrapper. This is the time the task runs on a worker according to instrumentation semantics; you should not assume it includes the full time the task sat in the queue before a worker picked it up.
 
-Nếu cần phân biệt task thành công, thất bại và bị từ chối, hãy tạo counter nghiệp vụ riêng với tag `result` có tập giá trị hữu hạn.
+If you need to distinguish succeeded, failed, and rejected tasks, create a separate business counter with a `result` tag that has a finite set of values.
 
-## 6. Phân biệt thời gian chờ queue và thời gian thực thi
+## 6. Distinguishing queue wait time from execution time
 
-Một task bất đồng bộ có ít nhất hai khoảng thời gian cần quan sát:
+An asynchronous task has at least two intervals to observe:
 
-1. **Queue wait time**: từ lúc submit đến lúc worker bắt đầu chạy task.
-2. **Execution time**: từ lúc worker bắt đầu chạy đến lúc task kết thúc.
+1. **Queue wait time**: from submission until a worker starts running the task.
+2. **Execution time**: from when the worker starts running until the task ends.
 
-`ExecutorServiceMetrics` cung cấp các số đo trạng thái pool và timer thực thi task qua executor wrapper. Nếu cần queue wait time, hãy đo riêng tại điểm submit và điểm bắt đầu chạy. Không suy ra queue wait chỉ từ timer execution.
+`ExecutorServiceMetrics` provides pool state gauges and a task execution timer via the executor wrapper. If you need queue wait time, measure it separately at the submission point and the execution start point. Do not infer queue wait solely from the execution timer.
 
-Ví dụ đo queue wait bằng `System.nanoTime()`:
+Example measuring queue wait with `System.nanoTime()`:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -199,22 +199,22 @@ public final class QueueWaitRecorder {
 }
 ```
 
-Queue wait được ghi ngay khi worker bắt đầu chạy task. Task bị từ chối trước khi vào queue hoặc bị hủy trước khi bắt đầu sẽ không tạo sample trong timer này; nếu cần theo dõi các trường hợp đó, hãy instrument rejection và cancellation riêng.
+Queue wait is recorded as soon as the worker starts executing the task. Tasks rejected before entering the queue or cancelled before starting will not produce a sample in this timer; if you need to track those cases, instrument rejection and cancellation separately.
 
-Không dùng `currentTimeMillis()` để đo khoảng thời gian ngắn vì đồng hồ hệ thống có thể bị điều chỉnh. `System.nanoTime()` phù hợp để đo elapsed time.
+Do not use `currentTimeMillis()` to measure short intervals because the system clock can be adjusted. `System.nanoTime()` is suitable for measuring elapsed time.
 
-## 7. Theo dõi task bị từ chối
+## 7. Tracking rejected tasks
 
-Với queue hữu hạn, `ThreadPoolExecutor` có thể từ chối task khi đã đạt giới hạn thread và queue. Hành vi phụ thuộc `RejectedExecutionHandler`:
+With a bounded queue, `ThreadPoolExecutor` can reject tasks when thread and queue limits are reached. Behavior depends on `RejectedExecutionHandler`:
 
-| Policy | Hành vi | Ảnh hưởng đến metrics |
+| Policy | Behavior | Impact on metrics |
 | --- | --- | --- |
-| `AbortPolicy` | Ném `RejectedExecutionException` | Có thể đếm rejection tại nơi submit bắt exception. |
-| `CallerRunsPolicy` | Chạy task trên thread gọi submit | Có thể làm chậm request thread và thay đổi thời gian phản hồi. |
-| `DiscardPolicy` | Bỏ task bị từ chối | Cần metric riêng nếu muốn biết task bị bỏ. |
-| `DiscardOldestPolicy` | Bỏ task cũ nhất trong queue rồi thử submit task mới | Cần metric riêng để quan sát task bị loại. |
+| `AbortPolicy` | Throws `RejectedExecutionException` | Rejections can be counted at the submit site by catching the exception. |
+| `CallerRunsPolicy` | Runs the task on the submitting thread | Can slow down the request thread and alter response times. |
+| `DiscardPolicy` | Drops the rejected task | Requires a dedicated metric if you want to know tasks were dropped. |
+| `DiscardOldestPolicy` | Drops the oldest task in the queue and retries submitting the new task | Requires a dedicated metric to observe evicted tasks. |
 
-Ví dụ đếm rejection khi submit:
+Example counting rejections at submission:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -245,57 +245,57 @@ public final class MeasuredSubmission {
 }
 ```
 
-Đoạn code này phù hợp với policy ném `RejectedExecutionException`. Với policy bỏ task mà không ném exception, cần một `RejectedExecutionHandler` có instrumentation riêng; không thể dựa vào catch này để đếm mọi trường hợp bị loại.
+This code fits policies that throw `RejectedExecutionException`. For policies that drop tasks without throwing an exception, you need an instrumented `RejectedExecutionHandler`; you cannot rely on this catch block to count all discarded cases.
 
-## 8. Giới hạn của binder theo implementation executor
+## 8. Binder limitations by executor implementation
 
-`ExecutorService` chỉ định nghĩa các thao tác submit, execute, shutdown và lấy trạng thái Future. Nó không có API chung để đọc queue size, active thread hoặc pool size. Vì vậy:
+`ExecutorService` only defines submit, execute, shutdown, and Future status operations. It has no common API to read queue size, active threads, or pool size. Therefore:
 
-- `ThreadPoolExecutor` cung cấp nhiều thông tin để binder đăng ký gauge.
-- `ForkJoinPool` cung cấp các thống kê riêng như parallelism, active/running thread, queued task và steal count.
-- Một executor tùy chỉnh có thể không expose các thống kê nội bộ; binder không thể tự suy ra queue depth hoặc pool saturation nếu implementation không cung cấp dữ liệu.
+- `ThreadPoolExecutor` exposes plenty of information for the binder to register gauges.
+- `ForkJoinPool` provides its own statistics such as parallelism, active/running threads, queued tasks, and steal count.
+- A custom executor may not expose internal statistics; the binder cannot automatically infer queue depth or pool saturation if the implementation does not provide the data.
 
-Nếu dùng executor tùy chỉnh, hãy cung cấp meter riêng dựa trên API trạng thái mà executor đó hỗ trợ. Tránh truy cập reflection vào field nội bộ của JDK hoặc thư viện vì dễ vỡ khi nâng phiên bản.
+If you use a custom executor, provide custom meters based on the state APIs that executor supports. Avoid using reflection on internal fields of the JDK or libraries, as it easily breaks across version upgrades.
 
-### 8.1. Không instrument cùng một pool nhiều lần
+### 8.1. Do not instrument the same pool multiple times
 
-Đăng ký binder nhiều lần cho cùng executor và cùng registry có thể dẫn đến meter trùng danh tính hoặc xung đột nguồn đo. Hãy gọi `ExecutorServiceMetrics.monitor(...)` một lần trong cấu hình bean và chia sẻ executor đã instrument.
+Registering the binder multiple times for the same executor and the same registry can result in duplicate meter identities or conflicting measurement sources. Call `ExecutorServiceMetrics.monitor(...)` once in bean configuration and share the instrumented executor.
 
-Không tạo wrapper mới cho mỗi service hoặc mỗi request. Nếu nhiều service cùng gửi task vào một pool, hãy inject chung một bean executor đã instrument.
+Do not create a new wrapper per service or per request. If multiple services submit tasks to one pool, inject the same instrumented executor bean.
 
-## 9. Cardinality và tag cho executor
+## 9. Cardinality and tags for executors
 
-Tag của executor nên nhận diện pool hoặc nhóm công việc, không nhận diện từng task. Ví dụ phù hợp:
+Executor tags should identify the pool or workload group, not individual tasks. Suitable examples:
 
 - `pool=order-worker`
 - `pool=email-worker`
 - `component=report-generation`
 - `workload=background`
 
-Tránh các tag có giá trị thay đổi liên tục:
+Avoid tags whose values change continuously:
 
-- task ID hoặc request ID;
-- user ID, order ID hoặc tenant ID không giới hạn;
-- tên thread chứa số thứ tự tăng dần;
-- exception message hoặc tên class động do wrapper tự tạo.
+- task ID or request ID;
+- unbounded user ID, order ID, or tenant ID;
+- thread names containing incrementing sequence numbers;
+- exception messages or dynamically generated wrapper class names.
 
-Nếu có 5 pool cố định và mỗi pool có 3 tag value hữu hạn, số meter có thể dự đoán. Nếu tạo một pool hoặc tag mới theo từng request, cardinality và chi phí lưu trữ có thể tăng không giới hạn.
+If there are 5 fixed pools and each pool has 3 finite tag values, the number of meters is predictable. If a new pool or tag is created per request, cardinality and storage costs can grow without bound.
 
-Tên executor truyền vào `monitor` nên ổn định. Tag bổ sung cũng nên có giá trị cố định và không trùng với các chiều mà registry đã gắn tự động.
+The executor name passed to `monitor` should be stable. Additional tags should also have fixed values and not collide with dimensions the registry attaches automatically.
 
-## 10. Vòng đời và shutdown của executor
+## 10. Executor lifecycle and shutdown
 
-Executor thường là tài nguyên dùng chung trong suốt vòng đời application context. Hãy tạo nó trong cấu hình Spring, inject qua constructor và để Spring gọi shutdown khi ứng dụng dừng.
+An executor is usually a shared resource throughout the lifetime of the application context. Create it in Spring configuration, inject it via constructor, and let Spring call shutdown when the application stops.
 
-Khi dùng `ExecutorServiceMetrics.monitor(...)`, bean nên trả về executor đã instrument để mọi nơi sử dụng cùng wrapper. `destroyMethod = "shutdown"` gọi shutdown trên đối tượng được Spring quản lý; wrapper do Micrometer trả về ủy quyền thao tác lifecycle cho executor bên dưới theo implementation của nó.
+When using `ExecutorServiceMetrics.monitor(...)`, the bean should return the instrumented executor so everywhere uses the same wrapper. `destroyMethod = "shutdown"` invokes shutdown on the Spring-managed object; the wrapper returned by Micrometer delegates lifecycle operations to the underlying executor according to its implementation.
 
-Không đóng `MeterRegistry` từ service sử dụng executor. Registry do application context hoặc cấu hình metrics quản lý. Cũng không để executor tiếp tục nhận task sau khi context đã dừng.
+Do not close `MeterRegistry` from a service using the executor. The registry is managed by the application context or metrics configuration. Also do not allow the executor to continue accepting tasks after the context has stopped.
 
-Nếu ứng dụng cần chờ task đang chạy hoàn tất, hãy cấu hình shutdown policy và thời gian chờ phù hợp. Có thể gọi `awaitTermination` trong lifecycle owner sau `shutdown`, nhưng cần timeout hữu hạn để quá trình dừng ứng dụng không bị treo vô hạn.
+If the application needs to wait for running tasks to complete, configure an appropriate shutdown policy and timeout. `awaitTermination` can be called in the lifecycle owner after `shutdown`, but it needs a finite timeout so application shutdown cannot hang indefinitely.
 
-## 11. Kiểm thử binder và executor metrics
+## 11. Testing binder and executor metrics
 
-Có thể dùng `SimpleMeterRegistry` để kiểm tra binder đăng ký meter, wrapper thực thi task và registry nhận được dữ liệu:
+You can use `SimpleMeterRegistry` to verify the binder registers meters, the wrapper executes tasks, and the registry receives data:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -344,23 +344,23 @@ class ExecutorMetricsTest {
 }
 ```
 
-Test này xác minh đường instrument được sử dụng và có meter trong registry. Khi kiểm tra sâu hơn, hãy truy vấn đúng meter name/tag của phiên bản Micrometer trong dự án và xác nhận timer có count tăng sau khi task hoàn tất.
+This test verifies the instrumented path is used and meters exist in the registry. When testing more deeply, query the exact meter names and tags for your project's Micrometer version and verify that the timer count increases after the task completes.
 
-### 11.1. Kiểm thử queue và rejection
+### 11.1. Testing queue and rejection
 
-Để kiểm thử queue depth hoặc rejection, dùng pool một thread với queue nhỏ và một task giữ worker bằng `CountDownLatch`. Submit thêm task để tạo backlog, sau đó xác minh gauge queued tăng. Khi queue đầy, submit thêm task và xác minh policy rejection đúng như cấu hình.
+To test queue depth or rejection, use a single-thread pool with a small queue and a task that holds the worker via a `CountDownLatch`. Submit additional tasks to build a backlog, then verify the queued gauge increases. Once the queue is full, submit another task and verify the rejection policy behaves as configured.
 
-Test cần giải phóng latch trong `finally` và shutdown executor dù assertion thành công hay thất bại. Tránh dùng `Thread.sleep()` dài để chờ trạng thái; latch và timeout hữu hạn giúp test xác định hơn.
+The test must release the latch in `finally` and shut down the executor regardless of whether assertions pass or fail. Avoid long `Thread.sleep()` calls to wait for state; latches and finite timeouts make tests more deterministic.
 
-## 12. Đọc executor metrics qua Actuator hoặc backend
+## 12. Reading executor metrics via Actuator or backend
 
-Trong Spring Boot, nếu endpoint metrics được expose, có thể khám phá meter:
+In Spring Boot, if the metrics endpoint is exposed, you can inspect meters:
 
 ```bash
 curl.exe http://localhost:8080/actuator/metrics
 ```
 
-Sau đó đọc một meter cụ thể, ví dụ:
+Then read a specific meter, for example:
 
 ```bash
 curl.exe "http://localhost:8080/actuator/metrics/executor.active"
@@ -368,52 +368,52 @@ curl.exe "http://localhost:8080/actuator/metrics/executor.queued"
 curl.exe "http://localhost:8080/actuator/metrics/executor.completed"
 ```
 
-Tên meter thực tế và tag có thể khác theo implementation, phiên bản và cấu hình. Hãy lấy tên từ danh sách `names` và dùng `availableTags` để tìm tag `name` hoặc tag pool tương ứng trước khi lọc.
+Actual meter names and tags may vary by implementation, version, and configuration. Retrieve names from the `names` list and use `availableTags` to find the `name` tag or corresponding pool tag before filtering.
 
-Với Prometheus, registry có thể chuẩn hóa tên thành dạng như `executor_active_threads` hoặc tên tương tự theo convention. Không sao chép tên từ Actuator JSON sang PromQL mà không kiểm tra `/actuator/prometheus`.
+With Prometheus, the registry may normalize names into forms such as `executor_active_threads` or similar conventions. Do not copy names directly from Actuator JSON into PromQL without checking `/actuator/prometheus`.
 
-## 13. Diễn giải dấu hiệu quá tải
+## 13. Interpreting overload signals
 
-Không có một metric đơn lẻ đủ để kết luận executor bị quá tải. Hãy kết hợp các tín hiệu:
+No single metric is sufficient to conclude an executor is overloaded. Combine signals:
 
-| Quan sát | Có thể chỉ ra | Cần kiểm tra thêm |
+| Observation | May indicate | Check further |
 | --- | --- | --- |
-| Active gần bằng max trong thời gian dài | Worker thường xuyên bận | Task duration, CPU, I/O blocking và throughput |
-| Queue tăng liên tục | Tốc độ submit lớn hơn tốc độ hoàn tất | Task arrival rate, completed rate và queue capacity |
-| Queue remaining thường xuyên bằng 0 | Queue chạm giới hạn | Rejection count và caller-runs behavior |
-| Task duration tăng | Công việc chạy chậm hơn | Dependency latency, lock contention, GC hoặc CPU |
-| Completed rate giảm trong khi active cao | Worker bị giữ lâu hoặc bị block | Thread dump, downstream call và deadlock |
-| Rejected tăng | Pool không tiếp nhận được tải hiện tại | Giới hạn pool, queue, backpressure và tốc độ producer |
+| Active close to max for an extended period | Workers are consistently busy | Task duration, CPU, I/O blocking, and throughput |
+| Queue growing steadily | Submission rate exceeds completion rate | Task arrival rate, completed rate, and queue capacity |
+| Queue remaining frequently at 0 | Queue hitting its limit | Rejection count and caller-runs behavior |
+| Task duration increasing | Work is running slower | Dependency latency, lock contention, GC, or CPU |
+| Completed rate drops while active is high | Workers are held for a long time or blocked | Thread dumps, downstream calls, and deadlocks |
+| Rejected count increasing | Pool cannot absorb current load | Pool limits, queue, backpressure, and producer rate |
 
-Tăng số thread không phải lúc nào cũng giải quyết được vấn đề. Nếu task chủ yếu chờ I/O, thêm thread có thể tăng concurrency; nếu task bị giới hạn CPU, thêm thread có thể làm context switching tăng. Nếu queue tăng do downstream chậm, cần xem lại timeout, bulkhead, retry và backpressure.
+Increasing thread count does not always solve the problem. If tasks mostly wait on I/O, adding threads can increase concurrency; if tasks are CPU-bound, adding threads can increase context switching. If the queue grows due to a slow downstream dependency, review timeouts, bulkheads, retries, and backpressure.
 
-## 14. Những lỗi thường gặp
+## 14. Common pitfalls
 
-- **Chỉ instrument interface `ExecutorService` và kỳ vọng có mọi gauge pool:** interface không cung cấp queue size hoặc active thread.
-- **Bỏ qua executor wrapper trả về từ `monitor`:** task không đi qua lớp đo thời gian.
-- **Submit qua executor gốc ở một số call site:** số liệu task duration không phản ánh toàn bộ tác vụ.
-- **Gọi monitor nhiều lần cho cùng pool:** tạo đăng ký lặp và khó kiểm soát identity meter.
-- **Dùng queue không giới hạn:** backlog có thể tăng vô hạn mà không có tín hiệu capacity rõ ràng.
-- **Coi completed là task thành công:** task kết thúc bằng exception vẫn có thể được tính completed.
-- **Nhầm execution time với queue wait time:** cần đo hai khoảng riêng.
-- **Không đo rejected task:** bỏ qua tín hiệu pool đã đạt giới hạn.
-- **Gắn task ID hoặc thread ID vào tag:** cardinality tăng theo số tác vụ.
-- **Không shutdown executor:** thread còn sống sau khi application context dừng.
-- **Đóng registry từ service:** phá vỡ lifecycle metrics dùng chung.
+- **Instrumenting only the `ExecutorService` interface and expecting all pool gauges:** the interface does not expose queue size or active threads.
+- **Ignoring the executor wrapper returned by `monitor`:** tasks bypass the timing instrumentation.
+- **Submitting through the original executor at some call sites:** task duration data does not reflect all tasks.
+- **Calling `monitor` multiple times on the same pool:** creates duplicate registrations and complicates meter identity management.
+- **Using an unbounded queue:** backlog can grow indefinitely without clear capacity signals.
+- **Treating `completed` as succeeded tasks:** tasks ending with exceptions can still count as completed.
+- **Confusing execution time with queue wait time:** measure the two intervals separately.
+- **Not measuring rejected tasks:** misses signals that the pool has hit its limit.
+- **Attaching task ID or thread ID as tags:** cardinality grows with the number of tasks.
+- **Not shutting down the executor:** threads stay alive after the application context stops.
+- **Closing the registry from a service:** breaks the shared metrics lifecycle.
 
-## 15. Checklist triển khai ExecutorService metrics
+## 15. ExecutorService metrics implementation checklist
 
-- [ ] Chọn implementation có API trạng thái phù hợp, thường là `ThreadPoolExecutor` hoặc `ForkJoinPool`.
-- [ ] Tạo executor một lần trong application lifecycle.
-- [ ] Gọi `ExecutorServiceMetrics.monitor(...)` một lần với registry và tên pool ổn định.
-- [ ] Giữ executor wrapper được trả về và inject wrapper vào mọi nơi submit task.
-- [ ] Dùng queue có giới hạn và chọn rejection policy có chủ đích.
-- [ ] Theo dõi active, pool size, queued, remaining capacity và completed.
-- [ ] Phân biệt task execution time với queue wait time.
-- [ ] Đếm rejection và kết quả nghiệp vụ riêng nếu cần.
-- [ ] Giữ tag có cardinality thấp, không dùng task/user/request ID.
-- [ ] Để Spring hoặc lifecycle owner shutdown executor đúng cách.
-- [ ] Kiểm thử meter registration, task execution, queue backlog và rejection.
-- [ ] Đọc tên/tag thực tế qua Actuator hoặc endpoint export trước khi tạo dashboard.
+- [ ] Choose an implementation with suitable state APIs, typically `ThreadPoolExecutor` or `ForkJoinPool`.
+- [ ] Create the executor once in the application lifecycle.
+- [ ] Call `ExecutorServiceMetrics.monitor(...)` once with the registry and a stable pool name.
+- [ ] Keep the returned executor wrapper and inject it everywhere tasks are submitted.
+- [ ] Use a bounded queue and choose a deliberate rejection policy.
+- [ ] Monitor active, pool size, queued, remaining capacity, and completed.
+- [ ] Separate task execution time from queue wait time.
+- [ ] Count rejections and business outcomes separately if needed.
+- [ ] Keep tags low-cardinality; do not use task/user/request IDs.
+- [ ] Let Spring or the lifecycle owner shut down the executor properly.
+- [ ] Test meter registration, task execution, queue backlog, and rejection.
+- [ ] Verify actual names and tags via Actuator or the export endpoint before creating dashboards.
 
-`ExecutorServiceMetrics` giúp biến trạng thái worker pool và thời gian thực thi task thành metrics có thể quan sát. Hãy instrument đúng executor một lần, sử dụng wrapper được trả về, theo dõi đồng thời worker, queue, completed và rejection. Nếu cần đo thời gian chờ trước khi task bắt đầu, hãy ghi thêm queue-wait timer riêng. Việc phân biệt các khoảng thời gian và trạng thái này giúp xác định pool thiếu worker, queue quá tải hay bản thân tác vụ đang chạy chậm.
+`ExecutorServiceMetrics` turns worker pool state and task execution duration into observable metrics. Instrument the right executor once, use the returned wrapper, and monitor workers, queue, completed tasks, and rejections together. If you need to measure wait time before a task starts, add a separate queue-wait timer. Distinguishing these intervals and states helps determine whether a pool lacks workers, the queue is overloaded, or the tasks themselves are running slowly.

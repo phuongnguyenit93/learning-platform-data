@@ -1,20 +1,20 @@
-# Phép đo bộ nhớ JVM, vùng nhớ, luồng và bộ nạp lớp
+# Measuring JVM Memory, Memory Pools, Threads, and Class Loaders
 
-Micrometer cung cấp các `MeterBinder` dựng sẵn để thu thập trạng thái của JVM mà không cần tự viết Gauge cho từng MXBean. Ba binder quan trọng trong bài này là `JvmMemoryMetrics`, `JvmThreadMetrics` và `ClassLoaderMetrics`. Chúng lấy dữ liệu từ các API quản lý JVM như `MemoryPoolMXBean`, `BufferPoolMXBean`, `ThreadMXBean` và `ClassLoadingMXBean`, rồi đăng ký các meter vào `MeterRegistry`.
+Micrometer provides built-in `MeterBinder` implementations to collect JVM state without manually writing a Gauge for each MXBean. The three primary binders in this lesson are `JvmMemoryMetrics`, `JvmThreadMetrics`, and `ClassLoaderMetrics`. They pull data from JVM management APIs such as `MemoryPoolMXBean`, `BufferPoolMXBean`, `ThreadMXBean`, and `ClassLoadingMXBean`, and then register meters into a `MeterRegistry`.
 
-Nhóm metrics này giúp trả lời những câu hỏi vận hành thường gặp:
+This group of metrics helps answer common operational questions:
 
-- Heap và non-heap đang sử dụng bao nhiêu bộ nhớ?
-- Pool nào đang tăng nhanh hoặc gần chạm giới hạn?
-- Direct buffer đang chiếm bao nhiêu bộ nhớ ngoài heap?
-- JVM hiện có bao nhiêu thread, chúng đang ở trạng thái nào?
-- Số class đang được load và số class đã unload thay đổi ra sao?
+- How much memory are the heap and non-heap areas currently using?
+- Which pool is growing rapidly or approaching its limit?
+- How much off-heap memory are direct buffers consuming?
+- How many threads does the JVM currently have, and what states are they in?
+- How are the counts of currently loaded classes and unloaded classes changing?
 
-Các phép đo là ảnh chụp trạng thái hoặc bộ đếm trong vòng đời JVM. Chúng giúp phát hiện xu hướng và xác định khu vực cần điều tra; khi cần tìm object giữ bộ nhớ, thread đang chặn hoặc classloader bị giữ lại, vẫn cần heap dump, thread dump và công cụ chẩn đoán JVM.
+These measurements are snapshots of state or counters across the JVM lifecycle. They help detect trends and narrow down areas for investigation; when you need to find objects retaining memory, blocking threads, or retained classloaders, heap dumps, thread dumps, and JVM diagnostic tools are still required.
 
-## 1. Các binder JVM có sẵn
+## 1. Available JVM Binders
 
-Micrometer cung cấp các binder cho các nguồn dữ liệu JVM:
+Micrometer provides binders for JVM data sources:
 
 ~~~java
 new ClassLoaderMetrics().bindTo(registry);
@@ -22,23 +22,23 @@ new JvmMemoryMetrics().bindTo(registry);
 new JvmThreadMetrics().bindTo(registry);
 ~~~
 
-Các binder này thuộc package `io.micrometer.core.instrument.binder.jvm`. Mỗi binder đăng ký một nhóm meter có tên và tag ổn định:
+These binders belong to the `io.micrometer.core.instrument.binder.jvm` package. Each binder registers a set of meters with stable names and tags:
 
-| Binder | Nguồn dữ liệu chính | Nhóm phép đo |
+| Binder | Primary Data Source | Metric Group |
 |---|---|---|
-| `JvmMemoryMetrics` | `MemoryPoolMXBean`, `BufferPoolMXBean` | Used, committed, max của memory pool; count và dung lượng buffer |
-| `JvmThreadMetrics` | `ThreadMXBean` | Live, daemon, peak, started và số thread theo state |
-| `ClassLoaderMetrics` | `ClassLoadingMXBean` | Số class hiện đang load và tổng số class đã unload |
+| `JvmMemoryMetrics` | `MemoryPoolMXBean`, `BufferPoolMXBean` | Memory pool used, committed, and max; buffer count and capacity |
+| `JvmThreadMetrics` | `ThreadMXBean` | Live, daemon, peak, started, and thread counts by state |
+| `ClassLoaderMetrics` | `ClassLoadingMXBean` | Currently loaded class count and total unloaded class count |
 
-Đây là các `MeterBinder`, không phải một bộ scheduler độc lập. Sau khi bind, registry đọc các giá trị Gauge khi thu thập hoặc xuất metrics. Những giá trị tích lũy như tổng thread đã khởi tạo hoặc class đã unload được biểu diễn bằng meter có ngữ nghĩa counter.
+These are `MeterBinder` instances, not standalone schedulers. Once bound, the registry reads the Gauge values when scraping or exporting metrics. Cumulative values such as total started threads or unloaded classes are represented using meters with counter semantics.
 
-## 2. Tích hợp trong Spring Boot và Micrometer độc lập
+## 2. Integration in Spring Boot and Standalone Micrometer
 
 ### Spring Boot Actuator
 
-Với Spring Boot Actuator, JVM metrics được auto-configure bằng các lớp Micrometer core. Các meter được đăng ký dưới namespace `jvm.`; ứng dụng thường không cần tự tạo lại ba binder này.
+With Spring Boot Actuator, JVM metrics are auto-configured using Micrometer core classes. Meters are registered under the `jvm.` namespace; applications typically do not need to recreate these three binders manually.
 
-Dependency phổ biến:
+Common dependency:
 
 ~~~xml
 <dependency>
@@ -47,13 +47,13 @@ Dependency phổ biến:
 </dependency>
 ~~~
 
-Khi thêm registry exporter, ví dụ Prometheus, Spring Boot cấu hình registry tương ứng dựa trên dependency có trong runtime classpath. JVM binders được auto-configure cùng registry do ứng dụng quản lý.
+When you add a registry exporter such as Prometheus, Spring Boot configures the corresponding registry based on the dependencies on the runtime classpath. The JVM binders are auto-configured with the application-managed registry.
 
-Nếu ứng dụng đã dùng Spring Boot auto-configuration, không đăng ký thêm `new JvmMemoryMetrics()`, `new JvmThreadMetrics()` hoặc `new ClassLoaderMetrics()` thủ công chỉ để có cùng các meter. Đăng ký trùng có thể tạo cấu hình khó hiểu hoặc xung đột khi meter cùng tên và tag được tạo từ nhiều nơi.
+If the application already uses Spring Boot auto-configuration, do not manually register additional `new JvmMemoryMetrics()`, `new JvmThreadMetrics()`, or `new ClassLoaderMetrics()` instances just to get the same meters. Duplicate registration can produce confusing configurations or conflicts when meters with the same name and tags are created from multiple places.
 
-### Micrometer độc lập
+### Standalone Micrometer
 
-Với ứng dụng Java không dùng Spring Boot, hãy bind rõ ràng vào registry:
+For Java applications without Spring Boot, bind explicitly to the registry:
 
 ~~~java
 MeterRegistry registry = new PrometheusMeterRegistry(PrometheusConfig.DEFAULT);
@@ -63,24 +63,24 @@ new JvmThreadMetrics().bindTo(registry);
 new ClassLoaderMetrics().bindTo(registry);
 ~~~
 
-Đoạn code cần dependency của registry cụ thể và `micrometer-core`. Trong ứng dụng độc lập, ứng dụng chịu trách nhiệm quản lý vòng đời registry và đóng các tài nguyên cần thiết khi shutdown.
+This snippet requires the specific registry dependency and `micrometer-core`. In a standalone application, the application is responsible for managing the registry lifecycle and closing any required resources on shutdown.
 
-## 3. Bộ nhớ JVM: used, committed và max
+## 3. JVM Memory: used, committed, and max
 
-`JvmMemoryMetrics` duyệt các `MemoryPoolMXBean` mà JVM cung cấp và đăng ký ba Gauge chính:
+`JvmMemoryMetrics` iterates through the `MemoryPoolMXBean` instances exposed by the JVM and registers three primary Gauges:
 
-| Meter | Ý nghĩa | Đơn vị |
+| Meter | Meaning | Unit |
 |---|---|---|
-| `jvm.memory.used` | Số byte đang được sử dụng trong memory pool | bytes |
-| `jvm.memory.committed` | Số byte JVM đã commit và bảo đảm có thể dùng cho pool | bytes |
-| `jvm.memory.max` | Giới hạn tối đa mà pool có thể dùng nếu JVM xác định được | bytes |
+| `jvm.memory.used` | Bytes currently used in the memory pool | bytes |
+| `jvm.memory.committed` | Bytes the JVM has committed and guaranteed available to the pool | bytes |
+| `jvm.memory.max` | Maximum limit the pool can use if defined by the JVM | bytes |
 
-Mỗi meter dùng hai tag phổ biến:
+Each meter uses two common tags:
 
-- `area`: `heap` hoặc `nonheap`.
-- `id`: tên memory pool do JVM cung cấp, ví dụ `G1 Eden Space`, `G1 Old Gen`, `Metaspace`, `CodeHeap 'profiled nmethods'`.
+- `area`: `heap` or `nonheap`.
+- `id`: the memory pool name provided by the JVM, such as `G1 Eden Space`, `G1 Old Gen`, `Metaspace`, or `CodeHeap 'profiled nmethods'`.
 
-Ví dụ một chuỗi thời gian:
+Example time series:
 
 ~~~text
 jvm.memory.used{area="heap",id="G1 Old Gen"} 734003200
@@ -88,109 +88,109 @@ jvm.memory.committed{area="heap",id="G1 Old Gen"} 1073741824
 jvm.memory.max{area="heap",id="G1 Old Gen"} 2147483648
 ~~~
 
-Các giá trị trên chỉ là ví dụ minh họa. Tên pool, số lượng pool và giới hạn phụ thuộc JVM, garbage collector và cấu hình runtime.
+The values above are illustrative examples only. Pool names, pool counts, and limits depend on the JVM, garbage collector, and runtime configuration.
 
 ### Used
 
-`used` là phần bộ nhớ hiện đang được pool sử dụng. Giá trị này biến động khi ứng dụng cấp phát object và khi garbage collector thu hồi object không còn được tham chiếu.
+`used` is the portion of memory currently in use by the pool. This value fluctuates as the application allocates objects and as the garbage collector reclaims unreferenced objects.
 
-Heap thường có các pool tương ứng với thế hệ hoặc vùng cấp phát:
+The heap typically has pools corresponding to generations or allocation regions:
 
-- Eden: nơi phần lớn object mới được cấp phát.
-- Survivor: nơi object sống sót qua một số chu kỳ thu gom được giữ lại.
-- Old generation: nơi object sống lâu hơn được lưu giữ.
+- Eden: where most new objects are allocated.
+- Survivor: where objects surviving several collection cycles are kept.
+- Old generation: where longer-lived objects are stored.
 
-Tên và cách chia pool thay đổi theo garbage collector. ZGC, Shenandoah, G1 và các collector khác không nhất thiết dùng cùng tên hoặc cùng cấu trúc pool.
+Pool names and partitioning vary by garbage collector. ZGC, Shenandoah, G1, and other collectors do not necessarily use the same pool names or structures.
 
-Non-heap thường gồm các vùng như:
+Non-heap typically includes areas such as:
 
-- Metaspace: metadata của class.
-- Compressed Class Space: metadata class được nén trên một số cấu hình JVM.
-- Code Cache: mã máy được JIT compiler sinh ra.
+- Metaspace: class metadata.
+- Compressed Class Space: compressed class metadata on certain JVM configurations.
+- Code Cache: machine code generated by the JIT compiler.
 
-Không gộp non-heap với heap khi phân tích. Một ứng dụng có thể còn nhiều heap nhưng vẫn gặp vấn đề Metaspace, Code Cache hoặc native memory.
+Do not merge non-heap with heap during analysis. An application can still have plenty of free heap while running into Metaspace, Code Cache, or native memory issues.
 
 ### Committed
 
-`committed` là lượng bộ nhớ JVM đã commit để pool có thể sử dụng. Đây không phải lượng object đang chiếm chỗ. JVM có thể commit thêm hoặc trả bớt bộ nhớ tùy collector và cấu hình.
+`committed` is the amount of memory the JVM has committed for the pool to use. It is not the space currently occupied by objects. The JVM may commit additional memory or release memory back depending on the collector and configuration.
 
-Nếu `used` tăng nhưng `committed` còn tăng theo, JVM đang mở rộng vùng bộ nhớ đã commit để đáp ứng cấp phát. Nếu `used` tiến sát `committed` trong thời gian dài, áp lực cấp phát có thể tăng, nhưng cần xem thêm GC và giới hạn max.
+If `used` rises while `committed` also rises, the JVM is expanding the committed memory region to satisfy allocations. If `used` stays close to `committed` over an extended period, allocation pressure may be increasing, though GC behavior and the max limit must also be examined.
 
 ### Max
 
-`max` là giới hạn pool nếu JVM xác định được. Một số pool không có giới hạn được xác định; trong trường hợp đó giá trị có thể là `-1`. Không diễn giải `-1` thành bộ nhớ âm hoặc coi nó là một ngưỡng hợp lệ để tính phần trăm.
+`max` is the pool limit if the JVM can determine one. Some pools have no defined limit; in that case, the value may be `-1`. Do not interpret `-1` as negative memory or treat it as a valid threshold for percentage calculations.
 
-Khi tính tỷ lệ sử dụng, chỉ dùng mẫu số dương và có ý nghĩa. Với heap, tổng theo `area=heap` thường hữu ích nếu tất cả pool có max xác định. Với non-heap, cần kiểm tra từng pool vì một số pool có thể không có max.
+When calculating utilization ratios, use only positive and meaningful denominators. For the heap, summing by `area=heap` is usually useful if all pools have a defined max. For non-heap, inspect each pool individually because some pools may not have a max.
 
-## 4. Phân biệt heap, non-heap và native memory
+## 4. Distinguishing Heap, Non-Heap, and Native Memory
 
-Heap là vùng chính chứa object Java. Non-heap chứa các vùng quản lý runtime như Metaspace và Code Cache. Tuy nhiên, cả hai không đại diện cho toàn bộ bộ nhớ tiến trình.
+The heap is the main region holding Java objects. Non-heap holds runtime-managed areas such as Metaspace and Code Cache. However, together they do not represent the entire memory of the process.
 
-Một ứng dụng Java còn có thể dùng:
+A Java application may also use:
 
 - Direct NIO buffers.
 - Thread stacks.
-- Bộ nhớ native từ JNI hoặc thư viện bên thứ ba.
-- Bộ nhớ nội bộ của JVM và garbage collector.
+- Native memory from JNI or third-party libraries.
+- Internal memory of the JVM and garbage collector.
 - Memory-mapped files.
 
-Do đó, không nên kết luận tổng RSS của process bằng heap used cộng non-heap used. Các phép đo này có phạm vi khác nhau.
+Therefore, you should not conclude that total process RSS equals heap used plus non-heap used. These measurements have different scopes.
 
-## 5. Buffer pool: direct và mapped
+## 5. Buffer Pools: direct and mapped
 
-Trong cùng `JvmMemoryMetrics`, Micrometer cũng duyệt các `BufferPoolMXBean` và đăng ký:
+Within the same `JvmMemoryMetrics`, Micrometer also iterates over `BufferPoolMXBean` instances and registers:
 
-| Meter | Ý nghĩa | Đơn vị |
+| Meter | Meaning | Unit |
 |---|---|---|
-| `jvm.buffer.count` | Số buffer trong pool | buffers |
-| `jvm.buffer.memory.used` | Bộ nhớ JVM đang sử dụng cho buffer pool | bytes |
-| `jvm.buffer.total.capacity` | Tổng capacity của các buffer | bytes |
+| `jvm.buffer.count` | Number of buffers in the pool | buffers |
+| `jvm.buffer.memory.used` | Memory the JVM is currently using for the buffer pool | bytes |
+| `jvm.buffer.total.capacity` | Total capacity of the buffers | bytes |
 
-Tag `id` thường phân biệt:
+The `id` tag typically distinguishes:
 
-- `direct`: direct byte buffers, thường dùng cho I/O để giảm copy giữa heap và native I/O.
-- `mapped`: memory-mapped buffers gắn với vùng file được ánh xạ vào bộ nhớ.
+- `direct`: direct byte buffers, commonly used for I/O to reduce copying between heap and native I/O.
+- `mapped`: memory-mapped buffers backed by file regions mapped into memory.
 
-Direct buffer có thể chiếm native memory dù heap vẫn thấp. Nếu `jvm.buffer.memory.used` tăng đều nhưng `jvm.memory.used{area="heap"}` ổn định, cần xem xét việc ứng dụng hoặc thư viện tạo quá nhiều direct buffer, giữ buffer quá lâu hoặc sử dụng Netty/NIO.
+Direct buffers can consume native memory even while heap usage remains low. If `jvm.buffer.memory.used` grows steadily while `jvm.memory.used{area="heap"}` stays flat, investigate whether the application or a library is allocating too many direct buffers, retaining buffers too long, or using Netty/NIO in that manner.
 
-Các meter buffer chỉ phản ánh những buffer pool mà JVM công bố qua `BufferPoolMXBean`; chúng không phải bộ đo toàn bộ native memory của process.
+Buffer meters only reflect the buffer pools exposed by the JVM through `BufferPoolMXBean`; they do not measure the entire native memory footprint of the process.
 
-## 6. Đọc các meter bộ nhớ qua Spring Boot Actuator
+## 6. Reading Memory Meters via Spring Boot Actuator
 
-Endpoint `metrics` có thể dùng để chẩn đoán tên meter và các tag hiện có. Endpoint này cần được expose trong cấu hình:
+The `metrics` endpoint can be used to inspect meter names and available tags. This endpoint must be exposed in configuration:
 
 ~~~properties
 management.endpoints.web.exposure.include=health,metrics
 ~~~
 
-Ví dụ truy vấn toàn bộ heap:
+Example query for the entire heap:
 
 ~~~text
 GET /actuator/metrics/jvm.memory.used?tag=area:heap
 ~~~
 
-Truy vấn riêng một pool:
+Querying a single pool:
 
 ~~~text
 GET /actuator/metrics/jvm.memory.used?tag=area:nonheap&tag=id:Metaspace
 ~~~
 
-Tên dùng trong endpoint Actuator là tên meter của Micrometer, ví dụ `jvm.memory.used`. Exporter có thể chuẩn hóa tên khác đi; Prometheus thường đổi dấu chấm thành dấu gạch dưới và thêm hậu tố đơn vị như `jvm_memory_used_bytes`.
+The name used in the Actuator endpoint is the Micrometer meter name, such as `jvm.memory.used`. Exporters may normalize the name differently; Prometheus typically replaces dots with underscores and appends a unit suffix such as `jvm_memory_used_bytes`.
 
-Kết quả endpoint Actuator tổng hợp các measurement của những meter khớp tên và tag. Nếu chỉ lọc `area=nonheap`, giá trị có thể là tổng các pool non-heap. Thêm `id` khi cần phân tích một pool cụ thể.
+The Actuator endpoint output aggregates measurements across meters matching the name and tags. If you filter only by `area=nonheap`, the value may be the sum across non-heap pools. Add `id` when you need to analyze a specific pool.
 
-Không expose endpoint chẩn đoán ra Internet mà không có xác thực và kiểm soát truy cập. Endpoint metrics có thể tiết lộ thông tin vận hành của ứng dụng.
+Do not expose diagnostic endpoints to the public internet without authentication and access control. The metrics endpoint can reveal operational details about the application.
 
-## 7. Phân tích xu hướng heap
+## 7. Analyzing Heap Trends
 
-Một biểu đồ heap hữu ích nên hiển thị ít nhất:
+A useful heap dashboard chart should display at least:
 
 - Heap used.
 - Heap committed.
-- Heap max nếu có giới hạn hợp lệ.
-- GC pause hoặc các metric GC liên quan.
+- Heap max if a valid limit is defined.
+- GC pauses or related GC metrics.
 
-Ví dụ một truy vấn Prometheus tính tỷ lệ heap đang dùng trên tổng max có giá trị dương:
+Example Prometheus query calculating heap utilization over the sum of positive max values:
 
 ~~~promql
 sum(jvm_memory_used_bytes{area="heap"})
@@ -198,155 +198,155 @@ sum(jvm_memory_used_bytes{area="heap"})
 sum(jvm_memory_max_bytes{area="heap"} > 0)
 ~~~
 
-Tên metric Prometheus phụ thuộc naming convention của registry. Biểu thức giả định exporter đã chuẩn hóa `jvm.memory.used` và `jvm.memory.max` theo dạng trên. Nếu max của pool không được xác định, bộ lọc `> 0` loại các mẫu đó khỏi mẫu số.
+Prometheus metric names depend on the registry's naming convention. This expression assumes the exporter has normalized `jvm.memory.used` and `jvm.memory.max` as shown above. If a pool's max is undefined, the `> 0` filter excludes those samples from the denominator.
 
-Một xu hướng used tăng trong lúc ứng dụng hoạt động là bình thường. Điều cần chú ý là baseline sau các chu kỳ GC lớn:
+An upward trend in `used` while the application is handling work is normal. What matters is the baseline after major GC cycles:
 
-- Nếu used giảm đáng kể sau GC và dao động quanh baseline ổn định, đó có thể là hành vi bình thường.
-- Nếu baseline sau GC tăng dần qua nhiều chu kỳ, ứng dụng có thể đang giữ lại nhiều object hơn theo thời gian.
-- Nếu used tiến sát max và GC diễn ra dày hơn, nguy cơ allocation failure hoặc OutOfMemoryError tăng.
+- If `used` drops significantly after GC and fluctuates around a stable baseline, that may be normal behavior.
+- If the post-GC baseline climbs steadily across multiple cycles, the application may be retaining more objects over time.
+- If `used` approaches `max` and GC becomes more frequent, the risk of allocation failures or `OutOfMemoryError` increases.
 
-Không kết luận memory leak chỉ từ một lần heap used tăng. Hãy quan sát đủ lâu, xem baseline sau GC, workload và heap dump khi cần.
+Do not conclude a memory leak from a single rise in heap used. Observe over a long enough window, inspect the post-GC baseline, workload, and heap dumps when needed.
 
-## 8. Theo dõi pool và Metaspace
+## 8. Monitoring Pools and Metaspace
 
-Để xem từng pool heap:
+To inspect individual heap pools:
 
 ~~~promql
 sum by (id) (jvm_memory_used_bytes{area="heap"})
 ~~~
 
-Để xem từng pool non-heap:
+To inspect individual non-heap pools:
 
 ~~~promql
 sum by (id) (jvm_memory_used_bytes{area="nonheap"})
 ~~~
 
-Metaspace tăng có thể liên quan đến việc load thêm class, tạo proxy hoặc classloader mới. Tuy nhiên, số class hiện đang load không trực tiếp bằng dung lượng Metaspace. Một class có thể cần lượng metadata khác nhau và các classloader có thể giữ class sống lâu hơn dự kiến.
+Metaspace growth can be related to loading additional classes, generating proxies, or creating new classloaders. However, the number of currently loaded classes does not map 1-to-1 to Metaspace size. Different classes require different amounts of metadata, and classloaders can keep classes alive longer than expected.
 
-Khi điều tra Metaspace tăng kéo dài, kết hợp:
+When investigating sustained Metaspace growth, combine:
 
 - `jvm.memory.used{id="Metaspace"}`.
 - `jvm.memory.committed{id="Metaspace"}`.
 - `jvm.classes.loaded`.
 - `jvm.classes.unloaded`.
 
-Nếu class loaded tăng liên tục mà unloaded gần như không tăng, đây là tín hiệu cần tìm hiểu thêm, không phải bằng chứng độc lập về classloader leak. Kiểm tra số lượng classloader, plugin reload, hot deployment và heap dump để xác định classloader nào còn được tham chiếu.
+If loaded classes climb continuously while unloaded classes barely move, it is a signal for further investigation rather than standalone proof of a classloader leak. Check classloader counts, plugin reloads, hot deployments, and heap dumps to identify which classloaders are still referenced.
 
-## 9. Metrics thread của JVM
+## 9. JVM Thread Metrics
 
-`JvmThreadMetrics` đọc dữ liệu từ `ThreadMXBean` và đăng ký các meter chính:
+`JvmThreadMetrics` reads data from `ThreadMXBean` and registers the main meters:
 
-| Meter | Loại | Ý nghĩa |
+| Meter | Type | Meaning |
 |---|---|---|
-| `jvm.threads.live` | Gauge | Số thread đang sống, gồm daemon và non-daemon |
-| `jvm.threads.daemon` | Gauge | Số daemon thread đang sống |
-| `jvm.threads.peak` | Gauge | Số thread sống cao nhất kể từ khi JVM khởi động hoặc peak được reset |
-| `jvm.threads.started` | FunctionCounter | Tổng số thread đã được khởi tạo từ khi JVM bắt đầu |
-| `jvm.threads.states` | Gauge | Số thread ở từng trạng thái, có tag `state` |
+| `jvm.threads.live` | Gauge | Currently live threads, including daemon and non-daemon |
+| `jvm.threads.daemon` | Gauge | Currently live daemon threads |
+| `jvm.threads.peak` | Gauge | Peak live thread count since JVM startup or peak reset |
+| `jvm.threads.started` | FunctionCounter | Total number of threads started since the JVM began |
+| `jvm.threads.states` | Gauge | Number of threads in each state, tagged with `state` |
 
-Các meter này thường không có tag phân biệt từng thread. Chúng tổng hợp toàn JVM để tránh tạo một chuỗi thời gian cho mỗi thread.
+These meters typically do not include tags per individual thread. They aggregate across the entire JVM to avoid creating one time series per thread.
 
-### Live, daemon và peak
+### Live, daemon, and peak
 
-`jvm.threads.live` phản ánh số thread hiện đang tồn tại. Số lượng cao không tự động có nghĩa là lỗi: server có thể có thread pool, scheduler, driver và worker threads.
+`jvm.threads.live` reflects the number of currently existing threads. A high count does not automatically mean an error: a server may have thread pools, schedulers, drivers, and worker threads.
 
-`jvm.threads.daemon` là tập con của live threads. Daemon thread không ngăn JVM thoát khi tất cả non-daemon thread đã kết thúc; tuy vậy, daemon thread vẫn có thể tiêu thụ CPU, stack memory và tài nguyên.
+`jvm.threads.daemon` is a subset of live threads. Daemon threads do not prevent the JVM from exiting once all non-daemon threads finish; however, daemon threads can still consume CPU, stack memory, and other resources.
 
-`jvm.threads.peak` là đỉnh số thread kể từ lúc JVM bắt đầu hoặc kể từ lần reset peak. Vì vậy, peak có thể giữ nguyên dù live count đã giảm.
+`jvm.threads.peak` is the highest thread count since JVM startup or since the last peak reset. Consequently, peak can remain unchanged even after the live count drops.
 
-`jvm.threads.started` là bộ đếm tích lũy. Tốc độ tạo thread có thể được theo dõi bằng `rate()` ở backend hỗ trợ Prometheus:
+`jvm.threads.started` is a cumulative counter. Thread creation rate can be observed with `rate()` in a Prometheus-compatible backend:
 
 ~~~promql
 rate(jvm_threads_started_threads_total[5m])
 ~~~
 
-Nếu tốc độ tạo thread cao bất thường, hãy kiểm tra việc tạo thread không giới hạn, tạo executor liên tục hoặc thread pool không được tái sử dụng.
+If the thread creation rate is unusually high, check for unbounded thread creation, repeatedly instantiating executors, or thread pools not being reused.
 
-## 10. Thread state
+## 10. Thread States
 
-`jvm.threads.states` đăng ký một Gauge cho mỗi giá trị `Thread.State`, với tag `state`. Các trạng thái Java gồm:
+`jvm.threads.states` registers a Gauge for each `Thread.State` value, with the `state` tag. Java thread states include:
 
-| State | Ý nghĩa vận hành |
+| State | Operational Meaning |
 |---|---|
-| `new` | Thread đã được tạo nhưng chưa bắt đầu chạy |
-| `runnable` | Thread đang thực thi hoặc sẵn sàng được scheduler cấp CPU |
-| `blocked` | Thread đang chờ monitor lock để vào hoặc tiếp tục một vùng synchronized |
-| `waiting` | Thread đang chờ vô thời hạn một điều kiện hoặc tín hiệu |
-| `timed-waiting` | Thread đang chờ trong một khoảng thời gian giới hạn |
-| `terminated` | Thread đã kết thúc |
+| `new` | Thread has been created but has not started running |
+| `runnable` | Thread is executing or ready to be scheduled on a CPU |
+| `blocked` | Thread is waiting for a monitor lock to enter or re-enter a synchronized block |
+| `waiting` | Thread is waiting indefinitely for a condition or signal |
+| `timed-waiting` | Thread is waiting for up to a specified period of time |
+| `terminated` | Thread has finished executing |
 
-Ví dụ truy vấn số thread theo state:
+Example query for thread counts by state:
 
 ~~~promql
 sum by (state) (jvm_threads_states_threads)
 ~~~
 
-Tên Prometheus trong ví dụ là dạng đã được chuẩn hóa từ meter `jvm.threads.states`.
+The Prometheus name in this example is the normalized form of the `jvm.threads.states` meter.
 
-Diễn giải cần có ngữ cảnh:
+Interpretation requires context:
 
-- Nhiều thread `blocked` có thể chỉ ra tranh chấp monitor hoặc critical section kéo dài.
-- Nhiều thread `waiting` có thể là worker đang chờ queue, condition hoặc I/O; trạng thái này không mặc nhiên là lỗi.
-- Nhiều thread `timed-waiting` có thể đến từ sleep, timeout hoặc scheduler.
-- Nhiều thread `runnable` cùng CPU cao có thể cho thấy CPU contention hoặc workload tính toán lớn.
+- Many `blocked` threads may indicate monitor contention or long critical sections.
+- Many `waiting` threads may simply be workers waiting on a queue, condition, or I/O; this state is not inherently an error.
+- Many `timed-waiting` threads may come from sleeps, timeouts, or schedulers.
+- Many `runnable` threads alongside high CPU can indicate CPU contention or compute-heavy workloads.
 
-Thread state là snapshot tại thời điểm lấy mẫu. Nó không cung cấp stack trace hoặc cho biết thread đang chờ lock nào. Khi thấy bất thường, lấy thread dump để xác định call stack, lock owner và chuỗi chờ.
+Thread states are snapshots at sampling time. They do not provide stack traces or reveal which lock a thread is waiting on. When anomalies appear, take a thread dump to identify call stacks, lock owners, and waiting chains.
 
-## 11. Thread deadlock và virtual threads
+## 11. Thread Deadlocks and Virtual Threads
 
-Micrometer còn có `JvmThreadDeadlockMetrics` để theo dõi số thread bị deadlock. Đây là binder riêng; không nên giả định chỉ vì đã đăng ký `JvmThreadMetrics` thì deadlock metric cũng tự xuất hiện trong mọi cấu hình.
+Micrometer also has `JvmThreadDeadlockMetrics` to track deadlocked thread counts. This is a separate binder; do not assume that registering `JvmThreadMetrics` automatically produces deadlock metrics in every setup.
 
-Với Java 21 trở lên, Micrometer có module `micrometer-java21` và binder `VirtualThreadMetrics`:
+For Java 21 and later, Micrometer provides the `micrometer-java21` module and the `VirtualThreadMetrics` binder:
 
 ~~~java
 new VirtualThreadMetrics().bindTo(registry);
 ~~~
 
-Binder này theo dõi thời lượng và số sự kiện virtual thread bị pin, cùng các lỗi khi bắt đầu hoặc unpark virtual thread. Trên Java 24 trở lên, nếu JVM cung cấp `jdk.management.VirtualThreadSchedulerMXBean`, có thể có thêm metrics về parallelism, pool size và số virtual thread đang mounted hoặc queued.
+This binder tracks the duration and count of virtual thread pinning events, as well as failures when starting or unparking virtual threads. On Java 24 and later, if the JVM exposes `jdk.management.VirtualThreadSchedulerMXBean`, additional metrics may be available for parallelism, pool size, and mounted or queued virtual threads.
 
-`jvm.threads.live` của `ThreadMXBean` không nên được dùng làm số lượng virtual thread đang hoạt động trong ứng dụng. Hãy dùng binder virtual thread tương ứng nếu cần quan sát virtual thread và xác minh các metric có được hỗ trợ bởi JDK đang chạy.
+`jvm.threads.live` from `ThreadMXBean` should not be used as the count of active virtual threads in an application. Use the corresponding virtual thread binder when you need visibility into virtual threads, and verify which metrics are supported by the running JDK.
 
-## 12. Metrics của class loader
+## 12. Class Loader Metrics
 
-`ClassLoaderMetrics` đọc dữ liệu từ `ClassLoadingMXBean` và cung cấp hai góc nhìn:
+`ClassLoaderMetrics` reads data from `ClassLoadingMXBean` and provides two perspectives:
 
-| Meter | Ngữ nghĩa | Ý nghĩa |
+| Meter | Semantics | Meaning |
 |---|---|---|
-| `jvm.classes.loaded` | Gauge | Số class hiện đang được load trong JVM |
-| `jvm.classes.unloaded` | FunctionCounter | Tổng số class đã được unload kể từ khi JVM bắt đầu |
+| `jvm.classes.loaded` | Gauge | Number of classes currently loaded in the JVM |
+| `jvm.classes.unloaded` | FunctionCounter | Total number of classes unloaded since JVM startup |
 
-`jvm.classes.loaded` có thể tăng khi ứng dụng load class mới và giảm khi class được unload. `jvm.classes.unloaded` là tổng tích lũy, không phải số class đang unload tại thời điểm lấy mẫu.
+`jvm.classes.loaded` can increase as the application loads new classes and decrease when classes are unloaded. `jvm.classes.unloaded` is a cumulative total, not the number of classes being unloaded at the instant of sampling.
 
-Tốc độ unload có thể quan sát bằng:
+The unload rate can be observed with:
 
 ~~~promql
 rate(jvm_classes_unloaded_classes_total[5m])
 ~~~
 
-Tên Prometheus có thể khác theo registry và naming convention. Hãy kiểm tra scrape output để xác định tên thực tế.
+The Prometheus name may differ depending on the registry and naming convention. Inspect the scrape output to confirm the actual metric name.
 
-ClassLoaderMetrics lấy thống kê tổng hợp của JVM thông qua ClassLoadingMXBean, không tạo meter cho từng class hoặc từng classloader. Muốn xác định classloader nào giữ class, cần dùng công cụ chẩn đoán JVM hoặc phân tích heap dump.
+`ClassLoaderMetrics` collects aggregate JVM statistics through `ClassLoadingMXBean` and does not create meters per class or per classloader. To determine which classloader is retaining classes, use JVM diagnostic tools or heap dump analysis.
 
-## 13. Đọc tín hiệu class loading cùng Metaspace
+## 13. Reading Class Loading Signals Together with Metaspace
 
-Một số mẫu hình có thể giúp định hướng điều tra:
+Several patterns can help guide investigation:
 
-| Quan sát | Câu hỏi tiếp theo |
+| Observation | Follow-Up Question |
 |---|---|
-| Loaded classes tăng trong giai đoạn startup rồi ổn định | Đây có thể là quá trình warm-up bình thường |
-| Loaded classes tăng liên tục sau mỗi lần reload plugin | Classloader cũ có được giải phóng không? |
-| Metaspace used tăng nhưng loaded class count ổn định | Metadata, proxy hoặc classloader nào đang giữ vùng nhớ? |
-| Unloaded class counter tăng sau khi module dừng | Việc unload đang diễn ra; kiểm tra xu hướng dài hạn |
-| Loaded count và Metaspace cùng tăng qua nhiều giờ | Có thể có dynamic class loading hoặc classloader giữ tham chiếu |
+| Loaded classes rise during startup then stabilize | This may be normal warm-up behavior |
+| Loaded classes keep growing after every plugin reload | Are old classloaders being released? |
+| Metaspace used grows while loaded class count stays flat | Which metadata, proxies, or classloaders are holding that region? |
+| Unloaded class counter rises after a module stops | Unloading is occurring; inspect the long-term trend |
+| Loaded count and Metaspace rise together over hours | There may be dynamic class loading or retained classloader references |
 
-Đừng dùng một metric đơn lẻ để khẳng định classloader leak. Số class hiện tại có thể ổn định trong khi Metaspace vẫn tăng do metadata hoặc classloader khác nhau. Kết hợp class count, unload count, Metaspace và heap dump.
+Never use a single metric to assert a classloader leak. The current class count can stay stable while Metaspace still grows due to metadata or distinct classloaders. Combine class count, unload count, Metaspace, and heap dumps.
 
-## 14. Dashboard và truy vấn Prometheus
+## 14. Dashboards and Prometheus Queries
 
-Một dashboard nền tảng có thể chia thành ba hàng.
+A foundational dashboard can be organized into three rows.
 
-**Bộ nhớ**
+**Memory**
 
 ~~~promql
 sum by (area) (jvm_memory_used_bytes)
@@ -360,7 +360,7 @@ sum by (id) (jvm_memory_used_bytes{area="heap"})
 sum by (id) (jvm_buffer_memory_used_bytes)
 ~~~
 
-**Thread**
+**Threads**
 
 ~~~promql
 jvm_threads_live_threads
@@ -384,13 +384,13 @@ jvm_classes_loaded_classes
 rate(jvm_classes_unloaded_classes_total[5m])
 ~~~
 
-Đây là các tên phổ biến theo Prometheus naming convention. Nếu dùng registry hoặc convention khác, cần xem tên metric và tag thực tế. Không sao chép tên Prometheus đã chuẩn hóa vào selector của Actuator; Actuator dùng tên Micrometer có dấu chấm.
+These are common names under the Prometheus naming convention. If you use a different registry or convention, inspect the actual metric names and tags. Do not copy normalized Prometheus names into Actuator selectors; Actuator uses dotted Micrometer names.
 
-## 15. Tùy chỉnh binder và tag
+## 15. Customizing Binders and Tags
 
-Các binder JVM cho phép thêm tag chung hoặc tùy chỉnh convention theo phiên bản Micrometer. Ví dụ, một số phiên bản có builder cho `JvmMemoryMetrics`, `JvmThreadMetrics` và `ClassLoaderMetrics`; các API convention mới hơn có thể thay đổi giữa các phiên bản.
+JVM binders allow adding common tags or customizing conventions depending on the Micrometer version. For instance, some versions provide builders for `JvmMemoryMetrics`, `JvmThreadMetrics`, and `ClassLoaderMetrics`; newer convention APIs may change across versions.
 
-Nếu chỉ cần thêm tag cho binder, hãy dùng constructor hoặc builder được phiên bản đang dùng hỗ trợ:
+If you only need to add tags to a binder, use the constructor or builder supported by your version:
 
 ~~~java
 Iterable<Tag> commonTags = Tags.of(
@@ -403,25 +403,25 @@ new JvmThreadMetrics(commonTags).bindTo(registry);
 new ClassLoaderMetrics(commonTags).bindTo(registry);
 ~~~
 
-Đoạn code dùng constructor nhận `Iterable<Tag>` có trên các phiên bản Micrometer hỗ trợ API đó. Kiểm tra Javadoc của phiên bản dự án trước khi dùng builder hoặc convention mới.
+This snippet uses the constructor accepting `Iterable<Tag>`, which is available in Micrometer versions supporting that API. Check the Javadoc for your project's version before using newer builders or conventions.
 
-Không thêm tag như thread ID, class name, classloader identity hoặc request ID. Những tag đó có thể tạo cardinality rất cao và không phù hợp với metrics tổng hợp JVM.
+Do not add tags such as thread ID, class name, classloader identity, or request ID. Those tags can create very high cardinality and are unsuitable for aggregated JVM metrics.
 
-## 16. Chi phí thu thập và giới hạn nền tảng
+## 16. Collection Cost and Platform Limitations
 
-Các binder đọc MXBean khi registry lấy mẫu. Phần lớn phép đo là Gauge đơn giản, nhưng việc đếm thread theo state có thể cần duyệt danh sách thread và lấy ThreadInfo. Ứng dụng có số thread rất lớn nên đánh giá tần suất scrape và overhead thực tế.
+Binders read MXBeans when the registry samples them. Most measurements are simple Gauges, but counting threads by state may require iterating the thread list and retrieving `ThreadInfo`. Applications with very large thread counts should evaluate scrape frequency and actual overhead.
 
-Một số phép đo chỉ tồn tại nếu JVM hoặc hệ điều hành cung cấp MXBean tương ứng. Tên pool, buffer pool và số thread cũng khác nhau giữa môi trường. Vì vậy:
+Some measurements only exist if the JVM or operating system provides the corresponding MXBean. Pool names, buffer pools, and thread counts also differ across environments. Therefore:
 
-- Không hard-code danh sách pool theo một garbage collector.
-- Không giả định mọi JVM có cùng buffer pool.
-- Không giả định mọi nền tảng hỗ trợ toàn bộ thread-management operations.
-- Không coi một meter vắng mặt là số 0 nếu binder hoặc MXBean không cung cấp meter đó.
-- Dùng cùng một phiên bản JDK và cấu hình collector khi so sánh baseline giữa môi trường.
+- Do not hard-code pool lists for a single garbage collector.
+- Do not assume every JVM exposes the same buffer pools.
+- Do not assume every platform supports all thread-management operations.
+- Do not treat an absent meter as 0 if the binder or MXBean does not provide that meter.
+- Use the same JDK version and collector configuration when comparing baselines across environments.
 
-## 17. Kiểm thử binder với SimpleMeterRegistry
+## 17. Testing Binders with SimpleMeterRegistry
 
-Trong unit test, có thể bind ba binder vào registry trong bộ nhớ rồi xác minh meter được đăng ký:
+In unit tests, you can bind the three binders to an in-memory registry and verify that meters are registered:
 
 ~~~java
 class JvmBuiltInMetricsTest {
@@ -440,58 +440,58 @@ class JvmBuiltInMetricsTest {
 }
 ~~~
 
-Các giá trị cụ thể phụ thuộc JVM đang chạy test, vì vậy unit test nên xác minh meter tồn tại và có giá trị hợp lệ theo môi trường thay vì hard-code dung lượng heap hoặc số thread.
+Specific values depend on the JVM running the test, so unit tests should verify that the meters exist and have valid environment-appropriate values rather than hard-coding heap sizes or thread counts.
 
-Với class unload counter, test không nên kỳ vọng một class cụ thể được unload trong thời gian chạy ngắn. Garbage collection và class unloading phụ thuộc JVM, collector, classloader và khả năng thu hồi tham chiếu. Kiểm thử loại meter và nguồn dữ liệu là đủ cho unit test binder.
+For the class unload counter, tests should not expect a specific class to be unloaded during a short test run. Garbage collection and class unloading depend on the JVM, collector, classloader, and reference reachability. Testing meter type and data source presence is sufficient for binder unit tests.
 
-Nếu cần xác minh output Prometheus, dùng `PrometheusMeterRegistry` và kiểm tra scrape text. Unit test bằng SimpleMeterRegistry không xác nhận naming convention hoặc format của exporter.
+If you need to verify Prometheus output, use `PrometheusMeterRegistry` and inspect the scrape text. Unit tests using `SimpleMeterRegistry` do not validate exporter naming conventions or output formats.
 
-## 18. Các lỗi thường gặp
+## 18. Common Mistakes
 
-**Coi heap used là toàn bộ bộ nhớ process.** Heap không bao gồm toàn bộ non-heap và native memory. Theo dõi thêm Metaspace, Code Cache và buffer pool.
+**Treating heap used as total process memory.** Heap does not include all non-heap and native memory. Monitor Metaspace, Code Cache, and buffer pools as well.
 
-**Coi committed là used.** Committed là bộ nhớ JVM đã commit để pool có thể sử dụng; used là phần đang được dùng.
+**Treating committed as used.** Committed is memory the JVM has committed for a pool to use; used is the portion currently occupied.
 
-**Tính phần trăm khi max bằng -1.** Một số pool không có max xác định. Loại mẫu không hợp lệ khỏi phép chia và xem xét từng pool.
+**Calculating percentages when max equals -1.** Some pools have no defined max. Exclude invalid samples from division and examine pools individually.
 
-**Gộp mọi pool rồi kết luận pool nào gây áp lực.** Tổng theo area giúp nhìn tổng quan; thêm tag `id` để xác định pool cụ thể.
+**Merging all pools and concluding which pool is under pressure.** Summing by area provides an overview; add the `id` tag to identify a specific pool.
 
-**Coi direct buffer là heap.** Direct và mapped buffer được đo riêng qua `jvm.buffer.*`; chúng không nằm trong heap used.
+**Treating direct buffers as heap.** Direct and mapped buffers are measured separately via `jvm.buffer.*`; they are not part of heap used.
 
-**Coi mọi thread waiting là thread bị treo.** Waiting và timed-waiting có thể là hành vi bình thường của worker hoặc scheduler. Dùng thread dump để xác định nguyên nhân.
+**Treating every waiting thread as hung.** `waiting` and `timed-waiting` can be normal behavior for workers or schedulers. Use thread dumps to determine the cause.
 
-**Dùng peak thay cho live.** Peak giữ giá trị cao nhất kể từ khi JVM khởi động hoặc reset; live phản ánh số thread hiện tại.
+**Using peak instead of live.** Peak holds the highest value since JVM startup or reset; live reflects the current thread count.
 
-**Coi loaded class count là tổng số class từng được load.** Loaded là số class đang hiện diện; unloaded là tổng số class đã được unload.
+**Treating loaded class count as total classes ever loaded.** Loaded is the number of classes currently present; unloaded is the total number of classes already unloaded.
 
-**Đăng ký binder thủ công thêm vào Spring Boot.** JVM binders đã được auto-configure trong cấu hình Actuator thông thường. Kiểm tra registry trước khi bind thủ công.
+**Manually registering binders on top of Spring Boot.** JVM binders are already auto-configured in standard Actuator setups. Inspect the registry before binding manually.
 
-**So sánh metric giữa JDK hoặc collector khác nhau mà không xét pool.** Pool name và cách quản lý bộ nhớ thay đổi theo runtime; so sánh theo ý nghĩa và tag thay vì giả định danh sách pool giống nhau.
+**Comparing metrics across different JDKs or collectors without checking pools.** Pool names and memory management vary across runtimes; compare by meaning and tags rather than assuming identical pool lists.
 
-## 19. Checklist vận hành
+## 19. Operational Checklist
 
-Khi triển khai built-in JVM metrics, hãy xác minh:
+When deploying built-in JVM metrics, verify:
 
-- [ ] Spring Boot Actuator đã auto-configure JVM binders hoặc ứng dụng độc lập đã bind đúng ba binder.
-- [ ] Không đăng ký binder trùng với cấu hình auto-configuration.
-- [ ] Dashboard phân biệt heap, non-heap và buffer memory.
-- [ ] Used, committed và max được hiểu đúng ngữ nghĩa.
-- [ ] Giá trị max không xác định được xử lý riêng.
-- [ ] Memory pool được lọc theo `area` và `id`.
-- [ ] Thread dashboard hiển thị live, daemon, peak và state.
-- [ ] Thread state bất thường được điều tra bằng thread dump.
-- [ ] Class loaded và class unloaded được xem như hai đại lượng khác nhau.
-- [ ] Metaspace được theo dõi cùng class loading khi điều tra classloader.
-- [ ] Tên meter thực tế được xác minh qua Actuator hoặc scrape output.
-- [ ] Tần suất thu thập phù hợp với số lượng pool và thread của JVM.
+- [ ] Spring Boot Actuator auto-configures JVM binders or the standalone application binds the three binders properly.
+- [ ] No duplicate binders are registered alongside auto-configuration.
+- [ ] Dashboards distinguish heap, non-heap, and buffer memory.
+- [ ] Used, committed, and max are interpreted with their proper semantics.
+- [ ] Undefined max values are handled separately.
+- [ ] Memory pools are filtered by `area` and `id`.
+- [ ] Thread dashboards display live, daemon, peak, and state.
+- [ ] Abnormal thread states are investigated with thread dumps.
+- [ ] Class loaded and class unloaded are treated as two distinct quantities.
+- [ ] Metaspace is monitored alongside class loading when investigating classloaders.
+- [ ] Actual meter names are verified via Actuator or scrape output.
+- [ ] Collection frequency is appropriate for the JVM's pool and thread counts.
 
-## 20. Kết luận
+## 20. Conclusion
 
-`JvmMemoryMetrics`, `JvmThreadMetrics` và `ClassLoaderMetrics` cung cấp nền tảng quan sát JVM bằng các meter có sẵn. Memory binder cho biết used, committed và max theo từng pool, đồng thời theo dõi buffer pool. Thread binder cho biết số thread hiện tại, peak, daemon, tổng số đã bắt đầu và phân bố theo state. Class loader binder cho biết số class hiện đang load và tổng số đã unload.
+`JvmMemoryMetrics`, `JvmThreadMetrics`, and `ClassLoaderMetrics` provide a foundation for observing the JVM using built-in meters. The memory binder reports used, committed, and max per pool while also tracking buffer pools. The thread binder reports current, peak, daemon, total started threads, and distribution by state. The class loader binder reports currently loaded classes and total unloaded classes.
 
-Trong Spring Boot Actuator, các JVM metrics thường được auto-configure. Với ứng dụng Micrometer độc lập, bind các binder vào registry một lần. Khi phân tích, hãy giữ đúng ngữ nghĩa của từng meter, lọc theo tag `area`, `id` và `state`, đồng thời đối chiếu xu hướng với GC, heap dump hoặc thread dump. Các số đo này giúp khoanh vùng vấn đề bộ nhớ, thread và class loading mà không tạo thêm instrumentation thủ công cho từng MXBean.
+In Spring Boot Actuator, JVM metrics are typically auto-configured. In standalone Micrometer applications, bind the binders to the registry once. During analysis, preserve the exact semantics of each meter, filter by the `area`, `id`, and `state` tags, and correlate trends with GC, heap dumps, or thread dumps. These measurements help isolate memory, thread, and class-loading issues without writing manual instrumentation for every MXBean.
 
-## Tài liệu tham khảo
+## References
 
 - [Micrometer – JVM Metrics](https://docs.micrometer.io/micrometer/reference/reference/jvm.html)
 - [Spring Boot – Metrics and JVM Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html)

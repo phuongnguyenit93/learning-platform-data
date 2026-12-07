@@ -1,14 +1,14 @@
-# MeterProvider để tái sử dụng cấu hình chung khi tag được xác định động
+# MeterProvider for Reusing Common Configuration When Tags Are Determined Dynamically
 
-Trong nhiều tình huống, meter có một phần cấu hình cố định và một vài tag chỉ biết được khi thao tác kết thúc. Ví dụ, mọi lần chạy một job đều dùng cùng tên Timer, cùng mô tả và cùng tag tên job, nhưng tag kết quả chỉ xác định được sau khi job thành công, thất bại hoặc bị từ chối.
+In many situations, a meter has a fixed portion of configuration and a few tags that are only known when an operation completes. For example, every run of a job uses the same Timer name, the same description, and the same job name tag, while the outcome tag is only determined after the job succeeds, fails, or is rejected.
 
-Có thể tạo một builder mới ở mỗi lần ghi nhận, thêm tag động rồi đăng ký meter. Cách đó đúng về chức năng nhưng lặp lại cấu hình và tạo thêm builder object. **MeterProvider** của Micrometer giải quyết trường hợp này bằng một mẫu cấu hình dùng chung: tạo provider một lần từ builder và registry, sau đó gọi **withTag** hoặc **withTags** để bổ sung các tag thay đổi ở từng lần sử dụng.
+You could create a new builder on each recording, add the dynamic tags, and register the meter. That approach is functionally correct, but it repeats configuration and allocates extra builder objects. Micrometer's **MeterProvider** solves this case with a shared configuration template: create the provider once from a builder and registry, then call **withTag** or **withTags** to supply the varying tags at each usage site.
 
-MeterProvider phù hợp khi cần tái sử dụng cấu hình chung mà vẫn chọn được tag tại thời điểm chạy. Nó không phải một registry mới, không lưu trạng thái nghiệp vụ và cũng không tự giới hạn cardinality của tag. Mỗi tổ hợp tag động vẫn có thể tạo ra một meter riêng trong registry.
+MeterProvider is appropriate when you need to reuse common configuration while selecting tags at runtime. It is not a new registry, does not store business state, and does not limit tag cardinality by itself. Each dynamic tag combination can still create a separate meter in the registry.
 
-## 1. Vấn đề khi tạo builder lặp lại
+## 1. The problem with repeatedly creating builders
 
-Giả sử ứng dụng đo thời gian thực thi một job. Tên meter, mô tả và tên job đều cố định; chỉ trạng thái cuối cùng thay đổi:
+Suppose the application measures the execution time of a job. The meter name, description, and job name are all fixed; only the final status changes:
 
 ~~~java
 Timer.Sample sample = Timer.start(registry);
@@ -19,7 +19,7 @@ try {
     status = result.status();
 } finally {
     Timer timer = Timer.builder("job.execution")
-        .description("Thời gian thực thi job")
+        .description("Job execution duration")
         .tag("job.name", "invoice-export")
         .tag("status", status)
         .register(registry);
@@ -28,67 +28,67 @@ try {
 }
 ~~~
 
-Cách này tạo đúng Timer với tag status được xác định sau khi job chạy. Tuy nhiên, mỗi lần thực thi đều tạo lại Timer.Builder và lặp lại tên, mô tả cùng tag cố định. Khi instrumentation nằm trên đường xử lý có lưu lượng lớn, các object builder lặp lại tạo thêm công việc cho garbage collector và khiến mã dài hơn.
+This approach creates the right Timer with the status tag determined after the job runs. However, each execution creates a new Timer.Builder and repeats the name, description, and fixed tags. When instrumentation sits on a high-throughput path, repeated builder objects create extra work for the garbage collector and make the code more verbose.
 
-Với meter đơn giản, có thể dùng phương thức rút gọn của registry, ví dụ **registry.timer(name, tags)** hoặc **registry.counter(name, tags)**. Cách này phù hợp khi cấu hình chỉ có tên và một số tag. Khi cần tái sử dụng nhiều thuộc tính builder như description, base unit hoặc cấu hình phân phối, MeterProvider giúp gom phần cấu hình cố định vào một nơi.
+For simple meters, you can use registry shortcut methods such as **registry.timer(name, tags)** or **registry.counter(name, tags)**. That works well when configuration consists only of a name and a few tags. When you need to reuse multiple builder attributes such as description, base unit, or distribution configuration, MeterProvider consolidates the fixed configuration in one place.
 
-## 2. MeterProvider là gì?
+## 2. What is MeterProvider?
 
-MeterProvider là interface tiện ích lồng trong **Meter** của Micrometer. Kiểu thường dùng có dạng **Meter.MeterProvider<T>**, trong đó T là loại meter cụ thể, chẳng hạn Timer hoặc Counter.
+MeterProvider is a convenience interface nested inside Micrometer's **Meter**. The typical type looks like **Meter.MeterProvider<T>**, where T is a specific meter type such as Timer or Counter.
 
-Provider được tạo từ builder bằng phương thức **withRegistry(registry)**. Builder chứa các thuộc tính cố định như tên meter, description, base unit, tag chung và cấu hình thống kê. Provider sau đó nhận các tag động qua **withTag(key, value)** hoặc **withTags(...)** và trả về meter đã đăng ký trong registry.
+A provider is created from a builder via **withRegistry(registry)**. The builder holds the fixed properties such as meter name, description, base unit, common tags, and statistics configuration. The provider then accepts dynamic tags via **withTag(key, value)** or **withTags(...)** and returns the meter registered in the registry.
 
 ~~~java
 Meter.MeterProvider<Timer> timerProvider =
     Timer.builder("job.execution")
-        .description("Thời gian thực thi job")
+        .description("Job execution duration")
         .tag("job.name", "invoice-export")
         .withRegistry(registry);
 ~~~
 
-Ở đây, cấu hình dùng chung được xác định một lần:
+Here, the shared configuration is defined once:
 
-- Tên meter là **job.execution**.
-- Description mô tả thời lượng thực thi.
-- Tag **job.name=invoice-export** có giá trị cố định.
-- Registry nhận và quản lý các Timer được tạo từ provider.
+- The meter name is **job.execution**.
+- The description describes execution duration.
+- The tag **job.name=invoice-export** has a fixed value.
+- The registry receives and manages the Timers created from the provider.
 
-Khi có kết quả, mã chỉ bổ sung tag động:
+When the result is known, the code only supplies the dynamic tag:
 
 ~~~java
 Timer timer = timerProvider.withTag("status", "success");
 ~~~
 
-Timer trả về có cả tag cố định **job.name** và tag động **status**. Nếu gọi lại với cùng tổ hợp tag, registry trả về meter đã đăng ký tương ứng thay vì tạo một meter ID khác.
+The returned Timer has both the fixed **job.name** tag and the dynamic **status** tag. When called again with the same tag combination, the registry returns the corresponding already-registered meter rather than creating a different meter ID.
 
-MeterProvider được Micrometer hỗ trợ từ phiên bản 1.12.0. API này không có cho mọi loại meter; các builder phổ biến hỗ trợ provider gồm Counter, Timer, LongTaskTimer và DistributionSummary. Cần kiểm tra phiên bản Micrometer mà ứng dụng đang dùng trước khi áp dụng.
+MeterProvider has been supported in Micrometer since version 1.12.0. This API is not available for every meter type; common builders supporting provider include Counter, Timer, LongTaskTimer, and DistributionSummary. Check the Micrometer version your application uses before adopting it.
 
-## 3. Phân biệt cấu hình cố định và tag động
+## 3. Distinguishing fixed configuration from dynamic tags
 
-Thiết kế provider bắt đầu bằng việc phân chia thuộc tính thành hai nhóm:
+Designing a provider starts by separating properties into two groups:
 
-| Nhóm | Đặt ở đâu? | Ví dụ |
+| Group | Where to place? | Examples |
 |---|---|---|
-| Thuộc tính cố định | Builder trước khi gọi withRegistry | Tên meter, description, base unit, tên job, loại thao tác |
-| Tag động | withTag hoặc withTags tại call site | Kết quả, kênh xử lý, nhóm phản hồi |
+| Fixed properties | Builder before calling withRegistry | Meter name, description, base unit, job name, operation type |
+| Dynamic tags | withTag or withTags at the call site | Outcome, processing channel, response category |
 
-Ví dụ với Timer:
+Example with Timer:
 
 ~~~java
 Meter.MeterProvider<Timer> jobTimer = Timer.builder("job.execution")
-    .description("Thời gian thực thi job nền")
+    .description("Background job execution duration")
     .tag("job.name", "invoice-export")
     .tag("operation", "export")
     .withRegistry(registry);
 ~~~
 
-Hai tag **job.name** và **operation** luôn giống nhau nên thuộc builder. Tag **status** thay đổi theo kết quả và được thêm khi dừng sample.
+The two tags **job.name** and **operation** are always the same, so they belong on the builder. The **status** tag varies by outcome and is added when stopping the sample.
 
-Không nên đặt một giá trị có thể thay đổi theo từng request vào builder dùng chung. Builder tạo provider là mẫu cấu hình dài hạn; nếu cần tag động, hãy truyền tag ở lần gọi provider tương ứng. Cũng không nên tạo một provider mới cho mỗi request, vì khi đó không còn lợi ích tái sử dụng.
+Do not place a value that can vary per request onto the shared builder. The builder creating the provider is a long-lived configuration template; if a tag needs to be dynamic, pass it on the corresponding provider call. Likewise, do not create a new provider for every request, because doing so eliminates the reuse benefit.
 
-## 4. Ví dụ đầy đủ: đo job và chọn tag sau khi hoàn tất
+## 4. Complete example: timing a job and selecting tags after completion
 
-Timer.Sample cho phép bắt đầu đo trước khi biết trạng thái cuối. Khi job kết thúc, provider chọn Timer theo tag status:
+Timer.Sample lets you start measuring before knowing the final status. When the job finishes, the provider selects the Timer by the status tag:
 
 ~~~java
 import io.micrometer.core.instrument.Meter;
@@ -103,7 +103,7 @@ public final class JobMetrics {
     public JobMetrics(MeterRegistry registry) {
         this.registry = registry;
         this.executionTimer = Timer.builder("job.execution")
-            .description("Thời gian thực thi job nền")
+            .description("Background job execution duration")
             .tag("job.name", "invoice-export")
             .withRegistry(registry);
     }
@@ -126,43 +126,43 @@ public final class JobMetrics {
 }
 ~~~
 
-Kết quả là cùng một meter name nhưng có các chuỗi riêng theo status:
+The result is the same meter name with separate series per status:
 
 - **job.execution{job.name="invoice-export", status="success"}**
 - **job.execution{job.name="invoice-export", status="failure"}**
 - **job.execution{job.name="invoice-export", status="rejected"}**
 
-Mỗi lần chạy chỉ ghi thời lượng vào Timer tương ứng với kết quả cuối. Khối finally bảo đảm sample được dừng cả khi job ném exception. Giá trị status được khởi tạo là **failure** để các lỗi không được bắt riêng vẫn được phân loại. Trong ứng dụng thực tế, kiểu exception và quy tắc phân loại cần theo hợp đồng của job.
+Each run records duration only to the Timer corresponding to the final outcome. The finally block ensures the sample is stopped even if the job throws an exception. The status value is initialized to **failure** so uncaught errors are still classified. In real applications, exception types and classification rules should follow the job's contract.
 
-Ví dụ này giả định **JobRejectedException** là một loại RuntimeException. Nếu API của job dùng kiểu kết quả thay vì exception, hãy đặt status từ kết quả trả về rồi dừng sample tại cùng một điểm kết thúc.
+This example assumes **JobRejectedException** is a type of RuntimeException. If the job's API uses a result object instead of exceptions, set status from the return value and stop the sample at the single exit point.
 
-## 5. Dùng withTags để bổ sung nhiều tag động
+## 5. Using withTags to add multiple dynamic tags
 
-Khi có nhiều chiều chỉ được xác định ở thời điểm ghi nhận, dùng **withTags** với các cặp key-value:
+When multiple dimensions are only determined at recording time, use **withTags** with key-value pairs:
 
 ~~~java
 Meter.MeterProvider<Counter> processedJobs =
     Counter.builder("jobs.processed")
-        .description("Số job đã xử lý")
+        .description("Number of processed jobs")
         .tag("service", "billing")
         .withRegistry(registry);
 
-// Tại thời điểm xử lý:
+// At processing time:
 processedJobs.withTags(
     "status", "success",
     "queue", "priority"
 ).increment();
 ~~~
 
-Counter được tạo với tag cố định **service=billing** và hai tag động **status** cùng **queue**. Phương thức withTags nhận các cặp khóa và giá trị xen kẽ; số phần tử phải là số chẵn.
+The Counter is created with the fixed tag **service=billing** and the two dynamic tags **status** and **queue**. The withTags method takes alternating key and value arguments; the number of elements must be even.
 
-Nếu chỉ có một tag động, **withTag(key, value)** giúp mã ngắn hơn. Nếu tag đã được chuẩn bị dưới dạng Iterable<Tag>, có thể truyền trực tiếp vào overload tương ứng.
+If there is only one dynamic tag, **withTag(key, value)** keeps the code shorter. If tags are already prepared as an Iterable<Tag>, you can pass them directly to the corresponding overload.
 
-Không nên truyền cùng một khóa nhiều lần trong cấu hình cố định và tag động. Hãy quy định rõ khóa nào thuộc builder, khóa nào thuộc call site để schema dễ đọc và không phụ thuộc hành vi ghi đè tag khi trùng key.
+Do not pass the same key in both fixed configuration and dynamic tags. Define clearly which keys belong to the builder and which belong to the call site so the schema remains readable and does not depend on duplicate-key override behavior.
 
-## 6. Tái sử dụng provider cho Counter
+## 6. Reusing a provider for Counter
 
-Counter phù hợp khi cần đếm sự kiện và phân loại bằng tag động. Ví dụ, số lần job hoàn tất có thể được phân nhóm theo kết quả:
+Counter is suitable when counting events and classifying them with dynamic tags. For example, job completion counts can be grouped by outcome:
 
 ~~~java
 public final class JobOutcomeMetrics {
@@ -171,7 +171,7 @@ public final class JobOutcomeMetrics {
 
     public JobOutcomeMetrics(MeterRegistry registry) {
         this.outcomes = Counter.builder("jobs.outcomes")
-            .description("Số kết quả xử lý job")
+            .description("Number of job processing outcomes")
             .tag("job.name", "invoice-export")
             .withRegistry(registry);
     }
@@ -192,9 +192,9 @@ public final class JobOutcomeMetrics {
 }
 ~~~
 
-Provider tái sử dụng tên meter, description và tag job. Hàm record chỉ xác định status rồi tăng Counter tương ứng. Các giá trị được chuẩn hóa về tập hữu hạn để tránh tag tùy ý.
+The provider reuses the meter name, description, and job tag. The record method simply determines the status and increments the corresponding Counter. Values are normalized to a finite set to prevent arbitrary tags.
 
-Có thể đọc từng Counter trong registry theo tổ hợp tag:
+You can read each Counter in the registry by tag combination:
 
 ~~~java
 double successes = registry.get("jobs.outcomes")
@@ -204,18 +204,18 @@ double successes = registry.get("jobs.outcomes")
     .count();
 ~~~
 
-Provider giúp tái sử dụng cấu hình và API đăng ký meter. Nó không làm cho Counter trở thành bộ đếm tổng duy nhất bất kể tag; mỗi tổ hợp tag là một meter ID riêng.
+The provider helps reuse configuration and the meter registration API. It does not turn Counter into a single total counter regardless of tags; each tag combination is a separate meter ID.
 
-## 7. Provider cho LongTaskTimer và DistributionSummary
+## 7. Providers for LongTaskTimer and DistributionSummary
 
-MeterProvider cũng dùng được với LongTaskTimer và DistributionSummary.
+MeterProvider can also be used with LongTaskTimer and DistributionSummary.
 
-Với LongTaskTimer, provider có thể giữ cấu hình loại tác vụ, còn tag động xác định nhóm công việc tại thời điểm bắt đầu:
+With LongTaskTimer, the provider can hold task type configuration while dynamic tags identify the work group at start time:
 
 ~~~java
 Meter.MeterProvider<LongTaskTimer> activeJobs =
     LongTaskTimer.builder("jobs.active")
-        .description("Số lượng và thời lượng job đang chạy")
+        .description("Count and duration of active jobs")
         .tag("service", "billing")
         .withRegistry(registry);
 
@@ -229,14 +229,14 @@ try {
 }
 ~~~
 
-Mỗi lần chạy cần có Sample riêng và phải dừng trong finally. Tag queue nên đến từ một tập giá trị có giới hạn, ví dụ **priority**, **standard** hoặc **bulk**.
+Each run needs its own Sample and must stop it in finally. The queue tag should come from a bounded set of values, such as **priority**, **standard**, or **bulk**.
 
-Với DistributionSummary, provider phù hợp khi cần ghi các giá trị số và phân loại chúng theo một chiều xác định lúc ghi:
+With DistributionSummary, a provider is appropriate when recording numeric values and classifying them along a dimension known at recording time:
 
 ~~~java
 Meter.MeterProvider<DistributionSummary> payloadSizes =
     DistributionSummary.builder("message.payload.size")
-        .description("Kích thước payload được xử lý")
+        .description("Processed payload size")
         .baseUnit("bytes")
         .withRegistry(registry);
 
@@ -244,11 +244,11 @@ payloadSizes.withTag("format", "json").record(payloadBytes);
 payloadSizes.withTag("format", "binary").record(payloadBytes);
 ~~~
 
-Hai lần ghi sử dụng cùng cấu hình meter và khác giá trị tag format. DistributionSummary ghi nhận phân phối của payloadBytes trong từng nhóm format.
+The two recordings share the same meter configuration and differ in the format tag value. DistributionSummary records the distribution of payloadBytes within each format group.
 
-## 8. Provider được tái sử dụng thế nào trong Spring Boot?
+## 8. How is a provider reused in Spring Boot?
 
-Trong ứng dụng Spring Boot, MeterRegistry thường được auto-configure và quản lý theo vòng đời ApplicationContext. Component instrumentation có thể nhận registry qua constructor, tạo MeterProvider một lần và giữ provider trong field:
+In a Spring Boot application, MeterRegistry is typically auto-configured and managed according to the ApplicationContext lifecycle. An instrumentation component can receive the registry via constructor injection, create a MeterProvider once, and keep the provider in a field:
 
 ~~~java
 @Component
@@ -258,7 +258,7 @@ public class ApiMetrics {
 
     public ApiMetrics(MeterRegistry registry) {
         this.responses = Counter.builder("api.responses")
-            .description("Số phản hồi API theo kết quả")
+            .description("API responses by outcome")
             .tag("component", "orders")
             .withRegistry(registry);
     }
@@ -278,44 +278,44 @@ public class ApiMetrics {
 }
 ~~~
 
-Bean singleton giữ provider trong suốt vòng đời ứng dụng. Mỗi lần xử lý chỉ gọi withTag để lấy Counter tương ứng và cập nhật. Component không cần tự tạo hoặc đóng registry được Spring quản lý.
+The singleton bean retains the provider for the application's lifetime. Each processing call simply invokes withTag to retrieve the corresponding Counter and update it. The component does not need to create or close the Spring-managed registry itself.
 
-Không tạo provider trong controller method hoặc mỗi lần nhận request. Việc đó làm tăng object allocation và lặp lại cấu hình. Cũng không đóng MeterRegistry từ component sử dụng; vòng đời registry thuộc container hoặc chủ sở hữu đã tạo nó.
+Do not create a provider inside a controller method or per incoming request. Doing so increases object allocation and repeats configuration. Also do not close the MeterRegistry from a consuming component; registry lifecycle belongs to the container or owner that created it.
 
-## 9. MeterProvider không thay thế việc kiểm soát cardinality
+## 9. MeterProvider does not replace cardinality control
 
-Tag động là lý do chính để dùng MeterProvider, nhưng động không có nghĩa là không giới hạn. Mỗi giá trị tag mới có thể tạo thêm meter ID và chuỗi thời gian. Nếu status chỉ có ba giá trị thì số meter có thể dự đoán được. Nếu tag là request ID, user ID hoặc tên file tùy ý, số meter có thể tăng theo lưu lượng.
+Dynamic tags are the main reason to use MeterProvider, but dynamic does not mean unbounded. Every new tag value can create an additional meter ID and time series. If status has only three values, the number of meters is predictable. If a tag is a request ID, user ID, or arbitrary filename, the meter count can grow with traffic.
 
-Nên chọn giá trị có tập hữu hạn:
+Choose values from a finite set:
 
-| Tag động | Giá trị phù hợp | Giá trị cần tránh |
+| Dynamic tag | Suitable values | Values to avoid |
 |---|---|---|
-| status | success, failure, rejected | Nội dung exception |
-| queue | priority, standard, bulk | Queue ID sinh theo từng job |
-| region | ap-southeast, eu-west | IP hoặc tọa độ từng client |
-| format | json, xml, binary | Tên file hoặc object ID |
-| method | GET, POST, PUT, DELETE | Chuỗi method tùy ý từ request |
+| status | success, failure, rejected | Exception messages |
+| queue | priority, standard, bulk | Per-job generated queue IDs |
+| region | ap-southeast, eu-west | Client IPs or coordinates |
+| format | json, xml, binary | Filenames or object IDs |
+| method | GET, POST, PUT, DELETE | Arbitrary method strings from requests |
 
-Nếu dữ liệu có thể thiếu, hãy chuẩn hóa về giá trị như **unknown** hoặc **not_applicable** thay vì bỏ hẳn tag ở một số nhánh. Các meter cùng tên nên có cùng tập khóa tag.
+If data may be missing, normalize to a value like **unknown** or **not_applicable** instead of omitting the tag in some branches. Meters with the same name should have the same set of tag keys.
 
-MeterProvider không tự giới hạn số giá trị. Có thể kết hợp chuẩn hóa đầu vào, enum, API instrumentation dùng chung và MeterFilter như một lớp bảo vệ. MeterFilter giúp giới hạn hoặc điều chỉnh meter theo cấu hình registry, nhưng không thay thế thiết kế tag hợp lý tại nơi phát sinh dữ liệu.
+MeterProvider does not restrict the number of values by itself. You can combine input normalization, enums, shared instrumentation APIs, and MeterFilter as a safeguard. MeterFilter helps limit or adjust meters via registry configuration, but it does not replace sound tag design at the point where data originates.
 
-## 10. Khi nào nên dùng MeterProvider và khi nào không cần?
+## 10. When to use MeterProvider and when not to?
 
-| Tình huống | Cách phù hợp | Lý do |
+| Situation | Appropriate approach | Reason |
 |---|---|---|
-| Tên, tag và cấu hình đều cố định | Đăng ký meter một lần rồi giữ meter | Không cần provider nếu không có tag động |
-| Chỉ có một tên và vài tag đơn giản | Dùng phương thức rút gọn của MeterRegistry | Mã ngắn và ít cấu hình |
-| Nhiều thuộc tính builder cố định, tag thay đổi theo kết quả | MeterProvider | Tái sử dụng cấu hình và bổ sung tag tại call site |
-| Cần chọn Timer sau khi thao tác kết thúc | Timer.Sample kết hợp MeterProvider | Chọn tag outcome ở thời điểm stop |
-| Giá trị tag không giới hạn | Thiết kế lại tag trước khi dùng provider | Provider không ngăn cardinality tăng |
-| Cần meter không hỗ trợ MeterProvider | Dùng builder hoặc API registry tương ứng | Provider chỉ có cho một số loại meter |
+| Name, tags, and configuration are all fixed | Register the meter once and keep the meter | No provider needed without dynamic tags |
+| Only a name and a few simple tags | Use MeterRegistry shortcut methods | Shorter code with minimal configuration |
+| Many fixed builder properties, tags vary by outcome | MeterProvider | Reuses configuration and supplies tags at call sites |
+| Need to choose Timer after operation completes | Timer.Sample combined with MeterProvider | Selects outcome tag at stop time |
+| Unbounded tag values | Redesign tags before using a provider | Provider does not prevent cardinality growth |
+| Need a meter that does not support MeterProvider | Use the corresponding builder or registry API | Provider is available only for certain meter types |
 
-MeterProvider có ích nhất khi phần cấu hình chung đủ đáng kể và phần tag động có tập giá trị được kiểm soát. Với meter chỉ dùng một tổ hợp tag cố định, giữ trực tiếp meter trong field là đơn giản hơn.
+MeterProvider is most helpful when the shared configuration is substantial enough and the dynamic tags have a controlled value set. For a meter that uses only one fixed tag combination, holding the meter directly in a field is simpler.
 
-## 11. Kiểm thử provider và các tổ hợp tag
+## 11. Testing the provider and tag combinations
 
-Có thể dùng SimpleMeterRegistry để kiểm tra provider tạo hoặc lấy lại meter theo cùng tổ hợp tag:
+You can use SimpleMeterRegistry to verify that the provider creates or retrieves meters by tag combination:
 
 ~~~java
 @Test
@@ -353,50 +353,49 @@ void providerReusesMeterForTheSameTagCombination() {
 }
 ~~~
 
-Kiểm thử xác nhận hai lần ghi với status success cập nhật cùng một Counter, còn status failure tạo một meter ID khác. Tổng số meter trong registry là hai vì có hai tổ hợp status.
+The test verifies that two recordings with status success update the same Counter, while status failure creates a different meter ID. The total number of meters in the registry is two because there are two status combinations.
 
-Trong kiểm thử thực tế, cần kiểm tra thêm:
+In real tests, also check:
 
-- Các meter cùng tên có tập khóa tag giống nhau.
-- Giá trị động luôn nằm trong tập cho phép.
-- Builder chỉ được tạo một lần trong vòng đời component.
-- Timer.Sample được dừng đúng một lần trong cả nhánh thành công và exception.
-- Số tổ hợp tag được tạo không vượt mức dự kiến.
-- MeterFilter và registry đích xử lý meter theo cấu hình mong muốn.
+- Meters with the same name share the same set of tag keys.
+- Dynamic values always stay within the allowed set.
+- The builder is created only once during the component lifecycle.
+- Timer.Sample is stopped exactly once in both success and exception branches.
+- The number of created tag combinations does not exceed the expected limit.
+- MeterFilter and the target registry handle the meter as configured.
 
-SimpleMeterRegistry kiểm tra logic đăng ký và cập nhật trong bộ nhớ. Khi cần xác minh tên metric, định dạng hoặc số chuỗi ở backend, hãy kiểm thử tích hợp với registry/exporter đích.
+SimpleMeterRegistry tests registration and update logic in memory. When you need to verify metric names, formatting, or series counts at the backend, write integration tests with the target registry/exporter.
 
-## 12. Những lỗi thường gặp
+## 12. Common mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Tạo provider trong mỗi request | Mất lợi ích tái sử dụng, tăng object allocation | Tạo provider một lần trong component |
-| Đặt tag thay đổi vào builder dùng chung | Cấu hình không phản ánh đúng từng lần chạy | Đưa tag động vào withTag/withTags |
-| Dùng request ID hoặc user ID làm tag | Cardinality tăng không giới hạn | Dùng nhóm giá trị hữu hạn |
-| Bỏ tag khi dữ liệu không có | Schema cùng meter name thiếu nhất quán | Dùng fallback như unknown |
-| Dùng provider cho meter không hỗ trợ | Không có API withRegistry tương ứng | Kiểm tra loại meter và builder |
-| Nhầm MeterProvider của Micrometer với OpenTelemetry | Dùng sai API và dependency | Dùng đúng Meter.MeterProvider trong Micrometer |
-| Nghĩ provider tạo registry riêng | Quản lý lifecycle sai | Provider sử dụng registry được truyền vào |
-| Cho rằng provider giới hạn số meter | Có thể phát sinh cardinality cao | Chuẩn hóa tag và dùng MeterFilter khi cần |
+| Creating a provider per request | Loses reuse benefit, increases object allocation | Create the provider once in the component |
+| Putting varying tags on the shared builder | Configuration does not reflect each run accurately | Pass dynamic tags via withTag/withTags |
+| Using request ID or user ID as a tag | Unbounded cardinality growth | Use a finite set of values |
+| Omitting a tag when data is absent | Inconsistent schema for the same meter name | Use a fallback such as unknown |
+| Using provider with an unsupported meter | No corresponding withRegistry API | Check the meter type and builder |
+| Confusing Micrometer MeterProvider with OpenTelemetry | Wrong API and dependency | Use Meter.MeterProvider in Micrometer |
+| Thinking provider creates its own registry | Incorrect lifecycle management | Provider uses the passed-in registry |
+| Assuming provider caps the number of meters | High cardinality can still occur | Normalize tags and use MeterFilter when needed |
 
-## 13. Checklist triển khai
+## 13. Implementation checklist
 
-- [ ] Xác nhận phiên bản Micrometer hỗ trợ MeterProvider.
-- [ ] Chọn tên meter, description, base unit và tag cố định trong builder.
-- [ ] Gọi withRegistry(registry) một lần khi khởi tạo component.
-- [ ] Giữ MeterProvider trong field để tái sử dụng.
-- [ ] Bổ sung tag động bằng withTag hoặc withTags tại call site.
-- [ ] Giữ tập khóa tag nhất quán cho cùng meter name.
-- [ ] Chuẩn hóa giá trị tag về tập hữu hạn.
-- [ ] Không đưa định danh riêng hoặc nội dung tự do vào tag.
-- [ ] Dùng Timer.Sample nếu chỉ biết outcome sau khi thao tác kết thúc.
-- [ ] Kiểm thử các tổ hợp tag và số meter thực tế.
-- [ ] Xác minh output ở backend nếu cần kiểm soát chi phí chuỗi thời gian.
+- [ ] Confirm the Micrometer version supports MeterProvider.
+- [ ] Choose meter name, description, base unit, and fixed tags on the builder.
+- [ ] Call withRegistry(registry) once when initializing the component.
+- [ ] Store MeterProvider in a field for reuse.
+- [ ] Supply dynamic tags using withTag or withTags at call sites.
+- [ ] Keep the tag key set consistent for the same meter name.
+- [ ] Normalize tag values to a finite set.
+- [ ] Do not put private identifiers or free-form text into tags.
+- [ ] Use Timer.Sample if the outcome is only known after the operation finishes.
+- [ ] Test tag combinations and actual meter counts.
+- [ ] Verify output on the backend if time series cost needs control.
 
-MeterProvider tách cấu hình meter dùng chung khỏi các tag chỉ xác định được khi chạy. Builder giữ tên, mô tả, đơn vị và tag cố định; provider nhận tag động và trả về meter tương ứng trong registry. Tạo provider một lần, tái sử dụng ở component instrumentation và kiểm soát tập giá trị tag để giảm lặp mã mà vẫn giữ cardinality trong giới hạn.
+MeterProvider separates shared meter configuration from tags known only at runtime. The builder holds the name, description, unit, and fixed tags; the provider accepts dynamic tags and returns the corresponding meter in the registry. Create the provider once, reuse it in the instrumentation component, and constrain the dynamic tag value set to reduce boilerplate while keeping cardinality within bounds.
 
-## Tài liệu tham khảo
+## References
 
 - [Meter Provider — Micrometer Reference](https://docs.micrometer.io/micrometer/reference/concepts/meter-provider.html)
 - [Meter.MeterProvider API — Micrometer Core](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/Meter.MeterProvider.html)
-

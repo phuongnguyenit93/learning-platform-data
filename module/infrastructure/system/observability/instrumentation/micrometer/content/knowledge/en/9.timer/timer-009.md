@@ -1,23 +1,23 @@
-# Giá trị cực đại theo cửa sổ thời gian và hiện tượng trở về không
+# Time-Window Maximum and Returning to Zero
 
-Trong Micrometer, `Timer.max(...)` không phải giá trị lớn nhất được ghi nhận kể từ khi ứng dụng khởi động. Đây là giá trị cực đại trong một cửa sổ thời gian có giới hạn. Micrometer giữ các mẫu cực đại trong một bộ đệm xoay vòng; khi các mẫu cũ hết thời hạn và không còn mẫu mới trong cửa sổ, giá trị max có thể giảm rồi trở về `0`.
+In Micrometer, `Timer.max(...)` is not the largest value recorded since the application started. It is the maximum value within a bounded time window. Micrometer stores maximum samples in a ring buffer; when old samples expire and no new samples arrive within the window, the max value can drop and eventually return to `0`.
 
-Hiện tượng này là hành vi có chủ đích của thống kê `TimeWindowMax`, không nhất thiết là lỗi mất dữ liệu. Hiểu đúng cửa sổ thời gian, cấu hình `expiry` và `bufferLength`, cũng như sự khác nhau giữa `max`, `count`, `totalTime` và histogram sẽ giúp bạn đọc dashboard độ trễ chính xác hơn.
+This behavior is intentional for `TimeWindowMax` statistics, not necessarily a data-loss bug. Understanding the time window, `expiry` and `bufferLength` configuration, as well as the differences between `max`, `count`, `totalTime`, and histograms, helps you read latency dashboards more accurately.
 
-## 1. Timer ghi nhận những đại lượng nào?
+## 1. What Quantities Does a Timer Record?
 
-`Timer` đo thời lượng của các thao tác và số lần thao tác được ghi nhận. Tùy registry và cấu hình thống kê, timer có thể cung cấp nhiều đại lượng:
+`Timer` measures the duration of operations and the number of times operations are recorded. Depending on the registry and statistics configuration, a timer can provide several quantities:
 
-| Đại lượng | Ý nghĩa | Câu hỏi có thể trả lời |
+| Quantity | Meaning | Question Answered |
 | --- | --- | --- |
-| `count` | Số lần ghi nhận thao tác | Có bao nhiêu thao tác đã được đo? |
-| `totalTime` | Tổng thời lượng của các thao tác | Tổng thời gian xử lý được ghi nhận là bao nhiêu? |
-| `mean` | Thời lượng trung bình, thường suy ra từ tổng thời lượng và count | Một thao tác trung bình mất bao lâu? |
-| `max` | Thời lượng lớn nhất trong cửa sổ thống kê gần đây | Thao tác chậm nhất gần đây mất bao lâu? |
-| Percentile | Phân vị thời lượng, nếu được cấu hình | 95% hoặc 99% thao tác hoàn tất trong bao lâu? |
-| Histogram | Phân bố số lần ghi nhận theo các bucket | Có bao nhiêu thao tác nằm dưới từng ngưỡng thời gian? |
+| `count` | Number of operation recordings | How many operations have been measured? |
+| `totalTime` | Total duration of operations | How much total processing time has been recorded? |
+| `mean` | Average duration, usually derived from total duration and count | How long does an operation take on average? |
+| `max` | Largest duration in the recent statistics window | How long did the slowest recent operation take? |
+| Percentile | Duration percentile, if configured | Within what time do 95% or 99% of operations complete? |
+| Histogram | Distribution of recording counts across buckets | How many operations fall below each time threshold? |
 
-Ví dụ đăng ký timer:
+Example registering a timer:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -41,62 +41,62 @@ public class CheckoutMetrics {
 }
 ```
 
-Timer ghi nhận các lần đo. Ví dụ, gọi `recordDuration(250, TimeUnit.MILLISECONDS)` ghi nhận một thao tác mất 250 ms. Từ những mẫu này, Micrometer cập nhật các thống kê tương ứng.
+The Timer records measurements. For example, calling `recordDuration(250, TimeUnit.MILLISECONDS)` records an operation taking 250 ms. From these samples, Micrometer updates the corresponding statistics.
 
-## 2. `max` là time-window maximum
+## 2. `max` Is a Time-Window Maximum
 
-Micrometer dùng cơ chế `TimeWindowMax` cho giá trị cực đại của timer. Thay vì giữ lại giá trị lớn nhất vĩnh viễn, cơ chế này giữ các cực đại trong một số khoảng thời gian liên tiếp bằng bộ đệm xoay vòng.
+Micrometer uses the `TimeWindowMax` mechanism for a timer's maximum value. Instead of retaining the largest value forever, this mechanism keeps maximums across a number of consecutive time intervals using a ring buffer.
 
-Hai tham số quyết định khoảng lưu giữ:
+Two parameters determine the retention window:
 
-- **`expiry`**: thời lượng của mỗi slot trong bộ đệm.
-- **`bufferLength`**: số slot được giữ trong bộ đệm xoay vòng.
+- **`expiry`**: the duration of each slot in the buffer.
+- **`bufferLength`**: the number of slots kept in the ring buffer.
 
-Độ dài cửa sổ xấp xỉ:
+The approximate window length is:
 
 \[
 T_{window} = expiry \times bufferLength
 \]
 
-Ví dụ, nếu `expiry` là 1 phút và `bufferLength` là 3, max được tính trên khoảng thời gian xấp xỉ 3 phút. Khi các slot lần lượt được xoay và mẫu cũ bị loại khỏi cửa sổ, giá trị cực đại có thể giảm.
+For example, if `expiry` is 1 minute and `bufferLength` is 3, max is computed over an interval of approximately 3 minutes. As slots rotate one by one and old samples drop out of the window, the maximum value can decrease.
 
-Nếu không có mẫu mới trong toàn bộ cửa sổ, tất cả slot chứa mẫu cũ sẽ hết hạn. Khi đó `Timer.max(...)` trả về `0`. Một mẫu chậm nhất trước đó không được giữ mãi chỉ vì nó từng là cực đại của ứng dụng.
+If there are no new samples during the entire window, all slots holding old samples expire. At that point, `Timer.max(...)` returns `0`. A previously slow sample is not kept forever simply because it was once the application's peak.
 
-### 2.1. Vì sao Micrometer dùng cửa sổ thay vì giữ max trọn đời?
+### 2.1. Why Does Micrometer Use a Window Instead of a Lifetime Max?
 
-Giá trị max trọn đời chỉ có thể giữ nguyên hoặc tăng. Một lần xử lý mất 45 giây do sự cố trong ngày đầu tiên sẽ khiến max luôn là 45 giây, kể cả khi ứng dụng đã ổn định nhiều ngày sau đó. Giá trị như vậy không phản ánh tình trạng độ trễ gần đây.
+A lifetime max can only stay the same or increase. A single 45-second processing incident on day one would keep max at 45 seconds forever, even when the application has been stable for many days afterward. Such a value does not reflect recent latency conditions.
 
-Time-window max cho phép số liệu phản ánh các mẫu gần đây hơn. Khi mẫu bất thường cũ ra khỏi cửa sổ, max có thể trở về mức thấp hơn. Nếu hệ thống không còn ghi nhận thao tác trong suốt cửa sổ, max trở về 0 để biểu thị rằng không còn mẫu hợp lệ trong cửa sổ thống kê.
+A time-window max allows metrics to reflect more recent samples. When an old outlier leaves the window, max can return to a lower level. If the system stops recording operations for the entire window, max returns to 0 to indicate there are no valid samples left in the statistics window.
 
-Điều này cũng có nghĩa `max=0` không nhất thiết nói rằng thao tác thực tế hoàn thành trong 0 giây. Nó có thể có nghĩa là chưa có mẫu nào trong cửa sổ hiện tại hoặc các mẫu trước đó đã hết hạn.
+This also means `max=0` does not necessarily say that actual operations completed in 0 seconds. It can mean there have been no samples in the current window or earlier samples have expired.
 
-## 3. Minh họa hiện tượng max giảm và trở về 0
+## 3. Illustrating Max Decreasing and Returning to 0
 
-Giả sử cửa sổ có độ dài 3 phút. Ứng dụng ghi nhận các thời lượng sau:
+Suppose a window has a length of 3 minutes. The application records the following durations:
 
-| Thời điểm ghi nhận | Thời lượng | Max trong cửa sổ sau khi ghi |
+| Recording Time | Duration | Max in Window After Recording |
 | --- | ---: | ---: |
 | 10:00:10 | 120 ms | 120 ms |
 | 10:00:40 | 450 ms | 450 ms |
 | 10:01:20 | 180 ms | 450 ms |
 | 10:02:10 | 90 ms | 450 ms |
-| 10:03:45 | 150 ms | 180 ms; mẫu 450 ms đã ra khỏi cửa sổ 3 phút |
-| Sau khi mọi slot cũ hết hạn và không có mẫu mới | — | 0 ms |
+| 10:03:45 | 150 ms | 180 ms; the 450 ms sample has left the 3-minute window |
+| After all old slots expire with no new samples | — | 0 ms |
 
-Thời điểm chính xác mà một mẫu bị loại phụ thuộc ranh giới xoay slot và thời điểm ghi nhận. Vì vậy, không nên suy luận rằng max luôn trở về 0 đúng một khoảng `expiry` sau lần ghi cuối. Cần xét toàn bộ cửa sổ `expiry × bufferLength` và cách registry xoay bộ đệm.
+The exact moment a sample is evicted depends on slot rotation boundaries and recording times. Therefore, you should not assume max always returns to 0 exactly one `expiry` interval after the last recording. Consider the full window `expiry × bufferLength` and how the registry rotates its buffer.
 
-Một tình huống thường thấy trên dashboard:
+A common situation seen on dashboards:
 
-1. Có request chậm 5 giây, max tăng lên 5 giây.
-2. Các request tiếp theo đều nhanh, khoảng 100 ms. Max vẫn giữ 5 giây trong lúc mẫu chậm còn nằm trong cửa sổ.
-3. Khi mẫu 5 giây hết hạn, max giảm về khoảng 100 ms nếu còn mẫu mới trong cửa sổ.
-4. Nếu sau đó không có thao tác nào được ghi nhận và toàn bộ cửa sổ trôi qua, max trở về 0.
+1. A slow 5-second request occurs; max increases to 5 seconds.
+2. Subsequent requests are fast, around 100 ms. Max remains 5 seconds while the slow sample is still within the window.
+3. When the 5-second sample expires, max drops to around 100 ms if newer samples remain in the window.
+4. If no operations are recorded afterward and the entire window elapses, max returns to 0.
 
-Đây là lý do biểu đồ max có thể giảm theo thời gian dù ứng dụng không ghi nhận một sự kiện “giảm thời lượng”. Max là thống kê trên tập mẫu gần đây; tập mẫu thay đổi khi cửa sổ xoay.
+This is why a max chart can drop over time even though the application never recorded a "duration decrease" event. Max is a statistic over the recent sample set; the sample set changes as the window rotates.
 
-## 4. Cấu hình expiry và bufferLength
+## 4. Configuring expiry and bufferLength
 
-Micrometer cho phép cấu hình thời gian hết hạn và số slot cho thống kê phân phối. Có thể cấu hình trên builder của timer:
+Micrometer lets you configure the expiration time and slot count for distribution statistics. You can configure them on the timer builder:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -110,59 +110,59 @@ Timer timer = Timer.builder("shop.checkout.duration")
         .register(registry);
 ```
 
-Với cấu hình trên, mỗi slot có thời lượng 30 giây và bộ đệm có 4 slot. Cửa sổ max xấp xỉ:
+With this configuration, each slot has a duration of 30 seconds and the buffer has 4 slots. The approximate max window is:
 
 \[
 30\ seconds \times 4 = 120\ seconds
 \]
 
-Nếu không có mẫu mới và toàn bộ các slot đã xoay qua, max trở về 0 sau khoảng cửa sổ này. Thời điểm quan sát được còn phụ thuộc thời điểm bắt đầu/đọc và nhịp xoay của bộ đệm.
+If no new samples arrive and all slots have rotated through, max returns to 0 after this window interval. The observed timing also depends on start/read timestamps and the buffer's rotation cadence.
 
-### 4.1. Giá trị mặc định
+### 4.1. Default Values
 
-Nếu không cấu hình riêng, `expiry` mặc định phụ thuộc registry: thường lấy step của `StepMeterRegistry`; với registry không có step, mặc định thường là 1 phút. `bufferLength` mặc định thường là 3. Do đó, cửa sổ mặc định thường xấp xỉ ba lần expiry.
+If not explicitly configured, the default `expiry` depends on the registry: it typically uses the step of a `StepMeterRegistry`; for non-step registries, the default is usually 1 minute. The default `bufferLength` is typically 3. Consequently, the default window is usually approximately three times `expiry`.
 
-Không nên giả định mọi registry đều có cùng cửa sổ mặc định. Hãy kiểm tra loại registry, phiên bản Micrometer và cấu hình `DistributionStatisticConfig` của ứng dụng. Spring Boot cũng có thể áp dụng cấu hình phân phối qua properties hoặc customizer tùy phiên bản.
+Do not assume every registry shares the same default window. Check your registry type, Micrometer version, and the application's `DistributionStatisticConfig` settings. Spring Boot can also apply distribution configurations via properties or customizers depending on the version.
 
-### 4.2. Chọn cửa sổ phù hợp
+### 4.2. Choosing an Appropriate Window
 
-| Cửa sổ ngắn | Cửa sổ dài |
+| Short Window | Long Window |
 | --- | --- |
-| Phản ánh thay đổi gần đây nhanh hơn | Giữ dấu vết của mẫu chậm lâu hơn |
-| Max có thể giảm nhanh sau một spike | Max ổn định hơn giữa các lần scrape |
-| Dễ bị ảnh hưởng bởi khoảng thời gian ít traffic | Có thể giữ lại spike cũ lâu hơn |
-| Phù hợp khi cần quan sát biến động ngắn hạn | Phù hợp khi traffic thưa hoặc muốn giữ mẫu gần đây lâu hơn |
+| Reflects recent changes faster | Retains traces of slow samples longer |
+| Max can drop quickly after a spike | Max stays more stable across scrapes |
+| Easily affected by low-traffic intervals | Can keep old spikes visible longer |
+| Suited when observing short-term fluctuations | Suited for sparse traffic or retaining recent samples longer |
 
-Không có một cửa sổ đúng cho mọi ứng dụng. Hãy chọn dựa trên tần suất request, khoảng scrape, mục tiêu dashboard và cách vận hành alert. Cửa sổ rất ngắn có thể làm max trở về 0 thường xuyên ở dịch vụ ít traffic; cửa sổ quá dài có thể khiến spike cũ còn ảnh hưởng dashboard lâu sau khi sự cố đã kết thúc.
+There is no single right window for every application. Choose based on request frequency, scrape interval, dashboard goals, and how alerts operate. A very short window can cause max to return to 0 frequently in low-traffic services; an overly long window can let old spikes affect dashboards long after an incident has ended.
 
-## 5. Phân biệt max với count và totalTime
+## 5. Distinguishing max from count and totalTime
 
-`max` có thể trở về 0 sau khi mẫu hết hạn, trong khi `count` và `totalTime` có thể vẫn giữ tổng tích lũy trong registry có temporality dạng cumulative. Đây là các thống kê có mục đích khác nhau.
+`max` can return to 0 after samples expire, whereas `count` and `totalTime` can retain cumulative totals in registries with cumulative temporality. These are statistics with different purposes.
 
-Ví dụ, một timer đã ghi nhận 10.000 request và tổng thời gian là 120 giây. Sau một khoảng không có request:
+For example, suppose a timer has recorded 10,000 requests and a total duration of 120 seconds. After a period with no requests:
 
-- `count` trong registry cumulative vẫn có thể là 10.000.
-- `totalTime` trong registry cumulative vẫn có thể là 120 giây.
-- `max` có thể trở về 0 khi các mẫu trong time window hết hạn.
+- `count` in a cumulative registry can still be 10,000.
+- `totalTime` in a cumulative registry can still be 120 seconds.
+- `max` can return to 0 when samples in the time window expire.
 
-Với registry theo step, count và total time có thể được báo cáo theo từng step thay vì tổng từ lúc tiến trình khởi động. Hãy đọc semantics của backend và registry đang dùng trước khi so sánh số liệu.
+In step-based registries, count and total time may be reported per step rather than as a total since process startup. Read the semantics of your backend and registry before comparing figures.
 
-Không nên dùng `max=0` để kết luận service không nhận traffic. Hãy xem `count` hoặc tốc độ tăng của count trong cùng khoảng thời gian. Nếu count không tăng nhưng max vẫn lớn hơn 0, có thể mẫu chậm vẫn còn nằm trong cửa sổ. Nếu count tăng mà max bằng 0, hãy kiểm tra đơn vị, cấu hình timer và cách registry export số liệu.
+Do not use `max=0` to conclude a service is receiving no traffic. Look at `count` or the rate of increase of count over the same interval. If count does not increase while max remains greater than 0, a slow sample may still be sitting in the window. If count increases while max is 0, check units, timer configuration, and how the registry exports metrics.
 
-## 6. Phân biệt max với percentile và histogram
+## 6. Distinguishing max from Percentiles and Histograms
 
-Max chỉ cho biết một mẫu cực đại trong cửa sổ. Nó nhạy với một request bất thường và không cho biết phần lớn request có độ trễ ra sao.
+Max only reveals a single maximum sample within the window. It is sensitive to a single outlier request and does not show what latency most requests experience.
 
-Ví dụ, 1.000 request có 999 request mất 50 ms và một request mất 8 giây. Max là 8 giây, nhưng chỉ nhìn max không thể biết đây là một ngoại lệ đơn lẻ hay cả hệ thống đang chậm.
+For instance, out of 1,000 requests, 999 take 50 ms and one takes 8 seconds. Max is 8 seconds, yet looking at max alone cannot tell whether this is an isolated outlier or the entire system slowing down.
 
-Percentile và histogram cung cấp bối cảnh tốt hơn:
+Percentiles and histograms provide better context:
 
-- **p50** mô tả độ trễ ở trung vị.
-- **p95** mô tả ngưỡng mà khoảng 95% mẫu nằm dưới hoặc bằng.
-- **p99** giúp quan sát tail latency.
-- **Histogram** cho phép backend tổng hợp số lượng mẫu theo bucket và tính percentile trên tập dữ liệu đã thu thập.
+- **p50** describes the median latency.
+- **p95** describes the threshold at or below which roughly 95% of samples fall.
+- **p99** helps observe tail latency.
+- **Histogram** allows the backend to aggregate sample counts across buckets and calculate percentiles over the collected dataset.
 
-Ví dụ cấu hình histogram:
+Example configuring a histogram:
 
 ```java
 Timer requestTimer = Timer.builder("shop.http.server.duration")
@@ -176,13 +176,13 @@ Timer requestTimer = Timer.builder("shop.http.server.duration")
         .register(registry);
 ```
 
-Histogram tạo thêm chuỗi thời gian cho các bucket và các thống kê đi kèm, do đó cần cân nhắc cardinality và chi phí lưu trữ. Nếu cần tổng hợp p95/p99 qua nhiều instance, histogram bucket thường phù hợp hơn percentile được tính riêng tại từng instance.
+Histograms create additional time series for buckets and associated statistics, so consider cardinality and storage costs. If you need to aggregate p95/p99 across multiple instances, histogram buckets are generally better suited than percentiles computed independently on each instance.
 
-Không nên cộng hoặc lấy trung bình các percentile của từng instance để suy ra percentile toàn cụm. Hãy để backend tính percentile từ bucket đã được tổng hợp đúng cách.
+Do not add or average per-instance percentiles to derive a cluster-wide percentile. Let the backend compute percentiles from properly aggregated buckets.
 
-## 7. Đọc max trong Prometheus
+## 7. Reading max in Prometheus
 
-Với Prometheus registry, timer thường xuất các chuỗi như count, sum và max theo quy ước tên cùng đơn vị của registry. Một timer có tên `shop.checkout.duration` có thể xuất các chuỗi dạng:
+With the Prometheus registry, a timer typically exports series such as count, sum, and max following the registry's naming conventions and unit. A timer named `shop.checkout.duration` may export series of the form:
 
 ```text
 shop_checkout_duration_seconds_count
@@ -190,27 +190,27 @@ shop_checkout_duration_seconds_sum
 shop_checkout_duration_seconds_max
 ```
 
-Tên cụ thể cần được xác nhận tại endpoint `/actuator/prometheus`, vì naming convention và phiên bản registry có thể ảnh hưởng tên cuối cùng.
+Exact names should be confirmed at the `/actuator/prometheus` endpoint, because naming conventions and registry versions can affect final names.
 
-Có thể đọc giá trị max hiện tại bằng cách truy vấn chuỗi `_max`:
+You can read the current max value by querying the `_max` series:
 
 ```promql
 shop_checkout_duration_seconds_max
 ```
 
-Để quan sát số request trong 5 phút, dùng chuỗi count với `rate`:
+To observe request rate over 5 minutes, use the count series with `rate`:
 
 ```promql
 sum(rate(shop_checkout_duration_seconds_count[5m]))
 ```
 
-Khi dashboard hiển thị `_max = 0`, hãy đối chiếu với count/rate và traffic. Nếu không có mẫu mới trong cửa sổ, max có thể trở về 0 là đúng theo semantics của Micrometer. Không nên tự động coi mọi lần max về 0 là sự cố hoặc dữ liệu bị mất.
+When a dashboard displays `_max = 0`, cross-check against count/rate and traffic. If there are no new samples in the window, max returning to 0 is expected under Micrometer's semantics. Do not automatically treat every drop of max to 0 as an incident or data loss.
 
-## 8. Kiểm thử hiện tượng max trở về 0 bằng MockClock
+## 8. Testing Max Returning to 0 with MockClock
 
-Không nên dùng `Thread.sleep()` trong unit test để chờ cửa sổ hết hạn. Micrometer cung cấp `MockClock` để tiến thời gian một cách xác định.
+Do not use `Thread.sleep()` in unit tests to wait for a window to expire. Micrometer provides `MockClock` to advance time deterministically.
 
-Ví dụ dưới đây cấu hình `expiry=10 giây`, `bufferLength=2`, ghi một mẫu 2 giây rồi tiến clock qua toàn bộ cửa sổ 20 giây:
+The example below configures `expiry=10 seconds`, `bufferLength=2`, records a 2-second sample, and then advances the clock past the full 20-second window:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -244,33 +244,33 @@ class TimerMaxWindowTest {
 }
 ```
 
-Test dùng clock giả để kiểm tra hành vi của time window mà không phải chờ thời gian thực. Khi chạy test trên phiên bản Micrometer cụ thể của dự án, hãy bảo đảm builder hỗ trợ các tùy chọn expiry/buffer length và registry dùng cùng `MockClock` đã truyền vào.
+The test uses a mock clock to verify time-window behavior without waiting for real time. When running the test against your project's specific Micrometer version, ensure the builder supports the expiry/buffer length options and the registry uses the same `MockClock` instance passed in.
 
-Có thể bổ sung test ghi một mẫu mới trước khi cửa sổ cũ hết hạn để xác minh max được cập nhật và giữ lại theo slot mới. Cũng nên kiểm tra trường hợp mẫu cũ hết hạn nhưng vẫn còn mẫu mới hơn; max lúc đó giảm về giá trị lớn nhất của những mẫu còn trong cửa sổ thay vì lập tức về 0.
+You can add tests that record a new sample before the old window expires to verify max is updated and retained in the new slot. You should also test the case where an old sample expires while newer samples remain; max then drops to the largest value among samples still inside the window rather than immediately dropping to 0.
 
-## 9. Những nguyên nhân khiến max giảm hoặc trở về 0
+## 9. Reasons Why Max Decreases or Returns to 0
 
-- **Mẫu cực đại hết hạn:** một request chậm cũ rời khỏi cửa sổ; max giảm về mẫu lớn nhất còn lại.
-- **Không có mẫu mới trong toàn cửa sổ:** các slot lần lượt hết hạn và max trở về 0.
-- **Traffic thưa:** dịch vụ ít request có thể thường xuyên không có mẫu trong cửa sổ hiện tại.
-- **Thay đổi cấu hình expiry/bufferLength:** cửa sổ mới ngắn hơn có thể khiến max cũ biến mất sớm hơn.
-- **Khởi động lại tiến trình:** registry trong bộ nhớ được tạo lại; thống kê trong bộ nhớ của timer bắt đầu lại.
-- **Đơn vị hiển thị khác nhau:** max có thể được xuất theo giây trong khi code đọc bằng milliseconds; so sánh sai đơn vị làm biểu đồ hoặc alert khó hiểu.
-- **Thay đổi tag:** dashboard đang xem một chuỗi tag cụ thể; traffic chuyển sang tag value khác có thể khiến chuỗi cũ không có mẫu mới và max hết hạn.
+- **Maximum sample expires:** an old slow request leaves the window; max drops to the largest remaining sample.
+- **No new samples across the entire window:** slots expire one after another and max returns to 0.
+- **Sparse traffic:** a low-request service can frequently have no samples in the current window.
+- **Changing expiry/bufferLength configuration:** a shorter new window can cause old max values to disappear sooner.
+- **Process restart:** the in-memory registry is recreated; in-memory timer statistics start fresh.
+- **Different display units:** max may be exported in seconds while code reads in milliseconds; comparing mismatched units makes charts or alerts confusing.
+- **Tag changes:** a dashboard is viewing a specific tag series; traffic shifting to a different tag value can leave the old series with no new samples, causing its max to expire.
 
-Khi điều tra, hãy xác minh tên metric, tag, đơn vị, thời điểm scrape, traffic, loại registry và cấu hình phân phối trước khi kết luận có lỗi.
+When investigating, verify metric name, tags, units, scrape timing, traffic, registry type, and distribution configuration before concluding there is a bug.
 
-## 10. Checklist đọc và cấu hình Timer.max
+## 10. Checklist for Reading and Configuring Timer.max
 
-- [ ] Hiểu `max` là cực đại trong time window, không phải cực đại trọn đời.
-- [ ] Biết `expiry` và `bufferLength` đang áp dụng cho timer.
-- [ ] Ước lượng cửa sổ bằng `expiry × bufferLength`.
-- [ ] Không diễn giải `max=0` là thao tác mất 0 giây nếu không có mẫu trong cửa sổ.
-- [ ] Đối chiếu max với count/rate để xác định có traffic hay không.
-- [ ] Dùng histogram/percentile để hiểu phân bố và tail latency.
-- [ ] Tính chi phí cardinality khi bật histogram hoặc thêm tag.
-- [ ] Kiểm tra tên và đơn vị thực tế tại endpoint export.
-- [ ] Dùng `MockClock` để kiểm thử hết hạn thay vì `Thread.sleep()`.
-- [ ] Khi max giảm, xác minh mẫu cũ đã hết hạn trước khi kết luận dữ liệu bị mất.
+- [ ] Understand that `max` is a time-window maximum, not a lifetime maximum.
+- [ ] Know the `expiry` and `bufferLength` applied to the timer.
+- [ ] Estimate the window as `expiry × bufferLength`.
+- [ ] Do not interpret `max=0` as an operation taking 0 seconds when there are no samples in the window.
+- [ ] Cross-check max with count/rate to determine whether traffic is present.
+- [ ] Use histograms/percentiles to understand distributions and tail latency.
+- [ ] Account for cardinality costs when enabling histograms or adding tags.
+- [ ] Check actual names and units at the export endpoint.
+- [ ] Use `MockClock` to test expiration instead of `Thread.sleep()`.
+- [ ] When max decreases, verify whether old samples expired before assuming data was lost.
 
-`Timer.max` hữu ích để quan sát độ trễ cực đại gần đây, nhưng chỉ có ý nghĩa khi bạn biết cửa sổ thống kê và đặt nó cạnh count, throughput cùng phân phối thời lượng. Hiện tượng max trở về 0 sau một khoảng không có mẫu mới là hệ quả của cơ chế time-window, giúp loại bỏ ảnh hưởng của các spike đã quá cũ khỏi số liệu vận hành hiện tại.
+`Timer.max` is useful for observing recent peak latency, but it is only meaningful when you know the statistics window and examine it alongside count, throughput, and duration distributions. Max returning to 0 after a period without new samples is a consequence of the time-window mechanism, helping remove the influence of stale spikes from current operational metrics.

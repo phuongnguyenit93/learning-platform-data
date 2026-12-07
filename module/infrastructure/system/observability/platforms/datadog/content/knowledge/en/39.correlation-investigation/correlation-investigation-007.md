@@ -1,392 +1,392 @@
-# Sử dụng Watchdog để phát hiện điểm khác thường
+# Using Watchdog to Detect Anomalies
 
-Một hệ thống có nhiều service, version, pod và nhóm người dùng thường có những lát cắt lỗi mà đồ thị tổng không làm nổi bật. Người điều tra có thể biết service đang chậm nhưng chưa biết nên so sánh theo version, region hay dependency. Watchdog giúp gợi ý tín hiệu và phạm vi đáng kiểm tra trong dữ liệu quan sát mà Datadog đã nhận.
+A system with many services, versions, pods, and user cohorts often exhibits failure slices that aggregate charts fail to highlight. Investigators may know a service is slow without knowing whether to slice by version, region, or dependency. Watchdog helps suggest signals and scopes worth inspecting within the observability data Datadog has ingested.
 
-Datadog mô tả Watchdog là bộ máy phân tích tự động cung cấp alerts, insights và phân tích nguyên nhân dựa trên dữ liệu nền tảng. Các khả năng có sẵn trong sản phẩm; chúng vẫn cần dữ liệu của hệ thống được thu thập phù hợp để phân tích. [Tổng quan Watchdog](https://docs.datadoghq.com/watchdog/).
+Datadog describes Watchdog as an automated analytics engine providing alerts, insights, and root cause analysis based on platform data. Capabilities are built into the product; they still rely on appropriately collected system telemetry to analyze. [Watchdog Overview](https://docs.datadoghq.com/watchdog/).
 
-Bài học tập trung vào cách dùng kết quả Watchdog để chọn bước điều tra tiếp, kiểm chứng bằng traces, logs hoặc metrics và ghi rõ giới hạn. Ví dụ dùng service `checkout-api` trong môi trường `prod`; mọi tên version, tỷ lệ và thời điểm đều là minh họa tự xây.
+This lesson focuses on using Watchdog findings to choose next investigation steps, verify with traces, logs, or metrics, and state limitations clearly. Examples use `checkout-api` in `prod`; all version names, rates, and timestamps are constructed illustrations.
 
-## 1. Hiểu “khác thường” trước khi diễn giải “có lỗi”
+## 1. Understand “Anomalous” Before Interpreting “Faulty”
 
-Khác thường là một quan sát so với một tham chiếu. Tham chiếu có thể là hành vi của chính hệ thống trong lịch sử hoặc những nhóm dữ liệu khác trong phạm vi hiện tại. Nó không đồng nghĩa với vi phạm hợp đồng nghiệp vụ.
+An anomaly is an observation compared against a reference. The reference may be the system's own historical behavior or other data cohorts within the current scope. It is not synonymous with violating a business contract.
 
-| Tình huống minh họa | Điều có thể khác thường | Câu hỏi vận hành còn cần trả lời |
+| Illustrative scenario | What may look anomalous | Operational question still needing an answer |
 | --- | --- | --- |
-| Request rate tăng vào giờ vốn ít người dùng | Lệch khỏi lịch sử | Chiến dịch hợp lệ hay lưu lượng không mong muốn? |
-| Một version chứa tỷ trọng lỗi cao | Lệch so với nhóm dữ liệu còn lại | Do mã mới, cách phân phối traffic hay đặc điểm request? |
-| Latency luôn cao nhưng ổn định nhiều tuần | Có thể không thay đổi đáng kể | Vẫn có vi phạm SLO hoặc làm người dùng bỏ cuộc không? |
-| Một endpoint rất ít traffic có một lỗi | Tỷ lệ nhìn lớn nhưng mẫu nhỏ | Lỗi có quan trọng theo nghiệp vụ dù chưa có tín hiệu tự động không? |
+| Request rate rises during typically quiet hours | Deviates from history | Legitimate campaign or unwanted traffic? |
+| One version holds a high share of errors | Deviates from remaining data cohorts | Due to new code, traffic routing, or request traits? |
+| Latency stays high but flat for weeks | May show no sharp change | Does it still violate SLOs or drive users away? |
+| Very low-traffic endpoint has one error | Rate looks high on tiny sample | Is it business-critical even without an automated signal? |
 
-Ví dụ một chiến dịch có chủ đích làm traffic tăng gấp ba. Việc tăng đáng chú ý nhưng chưa chứng minh sự cố. Ngược lại, latency ổn định ở mức người dùng không chấp nhận vẫn cần xử lý dù không có biến động mới.
+For instance, an intentional campaign triples traffic. The jump is notable yet does not prove an incident. Conversely, latency steady at an unacceptable level for users still needs action even without a fresh spike.
 
-Vì vậy, dùng Watchdog để bổ sung khả năng phát hiện và khám phá. Những điều kiện nghiệp vụ bắt buộc như giao dịch không hoàn tất, SLO bị vi phạm hoặc endpoint trọng yếu không phản hồi vẫn cần nguồn đánh giá phù hợp.
+Therefore, use Watchdog to supplement detection and discovery. Mandatory business conditions such as incomplete transactions, SLO breaches, or unresponsive critical endpoints still require appropriate explicit monitoring.
 
-## 2. Phân biệt Alerts, Insights, outlier và RCA
+## 2. Distinguish Alerts, Insights, Outliers, and RCA
 
-Trong cách đọc Watchdog, cần biết mình đang mở loại kết quả nào:
+When reading Watchdog, know which type of output you have open:
 
-| Thành phần | Vai trò trong điều tra |
+| Component | Role in investigation |
 | --- | --- |
-| Watchdog Alert | Đưa ra một bất thường được phát hiện để xem thời gian, phạm vi và dữ liệu liên quan |
-| Watchdog Insights | Hiện gợi ý theo ngữ cảnh của trang hoặc query đang xem |
-| Anomaly | Bất thường đã được tính trước và phù hợp ngữ cảnh tìm kiếm |
-| Outlier | Tag/giá trị nổi bật trong tập dữ liệu và thời gian đang chọn |
-| Watchdog RCA | Phân tích liên hệ giữa biến đổi, biểu hiện suy giảm và tác động khi có dữ liệu phù hợp |
-| Watchdog Explains | Hỗ trợ tìm các chiều dữ liệu đóng góp vào một vùng biến động trên timeseries |
+| Watchdog Alert | Surfaces a detected anomaly with time, scope, and related data |
+| Watchdog Insights | Shows contextual suggestions for the current page or query |
+| Anomaly | Pre-computed anomaly matching the search context |
+| Outlier | Notable tag/value within the currently selected dataset and window |
+| Watchdog RCA | Analyzes links between changes, degradation symptoms, and impact when suitable data exists |
+| Watchdog Explains | Helps identify dimensions contributing to an anomalous region on a timeseries |
 
-Datadog phân biệt anomaly đã được phát hiện với outlier tính động từ query và time frame hiện tại. Insight vì thế phải được đọc cùng phạm vi tìm kiếm, không phải như kết luận cố định cho toàn organization. [Watchdog Insights](https://docs.datadoghq.com/watchdog/insights/).
+Datadog distinguishes pre-detected anomalies from outliers computed dynamically from the current query and time frame. Insights must therefore be read alongside the search scope rather than as a permanent organization-wide conclusion. [Watchdog Insights](https://docs.datadoghq.com/watchdog/insights/).
 
-Một alert trên latency và một outlier theo version có thể cùng nói về một khoảng thời gian, nhưng trả lời câu hỏi khác nhau. Alert gợi ý “hành vi đã lệch”; outlier gợi ý “nhóm nào có liên hệ nổi bật trong tập đang xét”. Để nói version gây ra lỗi, cần thêm bằng chứng về request, thay đổi và nhóm so sánh.
+A latency alert and a version outlier may refer to the same period yet answer different questions. The alert suggests “behavior deviated”; the outlier suggests “which group stands out in the examined set.” Claiming a version caused errors still requires evidence from requests, changes, and comparison groups.
 
-### Không nhầm với monitor do người dùng định nghĩa
+### Do Not Confuse with User-Defined Monitors
 
-Watchdog monitor chọn các Watchdog events phù hợp để thông báo. Anomaly monitor là một monitor trên metric/query với cấu hình phát hiện do người dùng chọn. Hai cách này không phải cùng một bản cấu hình được hiển thị ở hai nơi. [Watchdog Monitor](https://docs.datadoghq.com/monitors/types/watchdog/), [Anomaly Monitor](https://docs.datadoghq.com/monitors/types/anomaly/).
+A Watchdog monitor selects matching Watchdog events to notify on. An Anomaly monitor is a metric/query monitor with user-configured anomaly detection settings. These two are not the same configuration shown in two places. [Watchdog Monitor](https://docs.datadoghq.com/monitors/types/watchdog/), [Anomaly Monitor](https://docs.datadoghq.com/monitors/types/anomaly/).
 
-Bài học này chủ yếu đọc và kiểm chứng kết quả. Không cần tạo monitor mới hoặc chỉnh độ nhạy của một monitor khác để thử làm xuất hiện một insight.
+This lesson focuses on reading and verifying findings. You do not need to create new monitors or tune another monitor's sensitivity to force an insight to appear.
 
-## 3. Kiểm tra dữ liệu và phạm vi trước khi chờ phát hiện
+## 3. Check Data and Scope Before Expecting Detection
 
-Để Watchdog giúp được cuộc điều tra, trước hết cần có dữ liệu thực tế trong sản phẩm liên quan: APM cho service, logs đã nhận và xử lý, RUM cho trải nghiệm người dùng hoặc nguồn hạ tầng thích hợp.
+For Watchdog to assist an investigation, real data must exist in the relevant products: APM for services, ingested/processed logs, RUM for user experience, or suitable infrastructure telemetry.
 
-| Cần xác nhận | Vì sao quan trọng |
+| What to confirm | Why it matters |
 | --- | --- |
-| Đúng organization và Datadog site | Tránh tìm insight ở nơi không nhận dữ liệu của hệ thống |
-| Dữ liệu gốc đã có | Không có insight không thể thay cho kiểm tra ingestion |
-| Service/env/version nhất quán | Gắn tín hiệu về đúng đối tượng và bản triển khai |
-| Lịch sử và khối lượng đủ | Baseline và so sánh cần tập dữ liệu phù hợp |
-| Khoảng thời gian đúng | Insight có thể liên quan một cửa sổ khác triệu chứng |
-| Quyền và filter hiện tại | Người xem có thể đang chỉ nhìn một phần dữ liệu |
+| Right organization and Datadog site | Avoid searching for insights where the system does not send data |
+| Underlying data exists | Absence of insights cannot substitute for checking ingestion |
+| Consistent service/env/version | Ties signals to the right entity and deployment |
+| Sufficient history and volume | Baselines and comparisons need adequate datasets |
+| Right time range | An insight may pertain to a different window than the symptom |
+| Active permissions and filters | Viewer may only be seeing a subset of data |
 
-Đối với Watchdog Alerts, tài liệu hiện hành nêu yêu cầu lịch sử khác nhau: log anomalies cần tối thiểu 24 giờ; metric anomalies cần tối thiểu hai tuần. Các endpoint ít được dùng cũng có thể được loại để giảm nhiễu. Không áp dụng một con số chờ chung cho mọi tính năng Watchdog. [Phạm vi và lịch sử của Watchdog Alerts](https://docs.datadoghq.com/watchdog/alerts/).
+For Watchdog Alerts, current documentation states differing history requirements: log anomalies require at least 24 hours; metric anomalies require at least two weeks. Low-traffic endpoints may also be excluded to reduce noise. Do not apply a single waiting figure across all Watchdog features. [Watchdog Alerts Scope and History](https://docs.datadoghq.com/watchdog/alerts/).
 
-Nếu service mới được instrument sáng nay, không nên coi thiếu alert vào buổi chiều là bằng chứng hệ thống bình thường. Cũng không tạo traffic lỗi ở production để ép baseline hoặc thử phát hiện. Có thể dùng một anomaly lịch sử hoặc một môi trường thực hành đã có dữ liệu để học thao tác đọc.
+If a service was instrumented this morning, do not treat the lack of alerts in the afternoon as proof the system is healthy. Also do not inject error traffic into production to force a baseline or test detection. Use a historical anomaly or a practice environment with existing data to learn how to read them.
 
-Các tag không nhất quán cũng làm phạm vi khó hiểu. Ví dụ cùng ứng dụng nhưng logs ghi `checkout` còn traces ghi `checkout-api`; cần biết hai tên có đang chỉ cùng service không trước khi nối kết quả. Watchdog không thay cho việc xác định đúng danh tính nguồn dữ liệu.
+Inconsistent tags also obscure scope. For example, if logs record `checkout` while traces record `checkout-api` for the same app, confirm whether both names refer to the same service before connecting findings. Watchdog does not replace verifying source identities.
 
-## 4. Bắt đầu từ một Watchdog Alert có liên quan
+## 4. Start from a Relevant Watchdog Alert
 
-Mở Watchdog Alert Explorer, chọn thời gian rồi lọc theo các facet phù hợp như environment, service hoặc loại alert. Thanh tìm kiếm của explorer dùng để tìm theo tiêu đề; không mặc định sao chép cú pháp log query vào mọi ô tìm kiếm. [Watchdog Alert Explorer](https://docs.datadoghq.com/watchdog/alerts/).
+Open Watchdog Alert Explorer, pick the time range, and filter using relevant facets like environment, service, or alert type. The explorer's search bar searches by title; do not assume log-query syntax works identically in every search box. [Watchdog Alert Explorer](https://docs.datadoghq.com/watchdog/alerts/).
 
-Với phản ánh checkout chậm lúc 14:10 UTC+07:00:
+For a report of slow checkout at 14:10 UTC+07:00:
 
-1. Chuẩn hóa khoảng thời gian và múi giờ, thêm phần trước/sau sự cố.
-2. Chọn env `prod` và service hoặc phạm vi nghiệp vụ liên quan.
-3. Tìm alert về latency, error hoặc dữ liệu khác phù hợp triệu chứng.
-4. Mở chi tiết và ghi loại bất thường, thời gian, tags cùng graph.
-5. Xem dữ liệu nền trước khi quyết định insight đó liên quan phản ánh người dùng.
+1. Normalize time range and timezone, adding pre/post-incident context.
+2. Select env `prod` and the relevant service or business scope.
+3. Look for latency, error, or other alerts matching the symptom.
+4. Open details and record anomaly type, time, tags, and graph.
+5. Inspect underlying data before deciding the insight relates to the user report.
 
-Một alert card cung cấp status, timeline, message, graph và tags; có thể có impact hoặc dữ liệu điều tra bổ sung. Khi có **Expected Bounds**, dùng phần đó để xem giá trị quan sát lệch vùng dự kiến ra sao. [Đọc Watchdog Alert details](https://docs.datadoghq.com/watchdog/alerts/).
+An alert card provides status, timeline, message, graph, and tags; it may also include impact or extra investigative data. When **Expected Bounds** are shown, use them to see how observed values diverged from the expected band. [Reading Watchdog Alert Details](https://docs.datadoghq.com/watchdog/alerts/).
 
-### Những câu hỏi cần hỏi khi đọc graph
+### Questions to Ask When Reading the Graph
 
-- Biến động bắt đầu trước hay sau triệu chứng được phản ánh?
-- Đang đo latency, tỷ lệ lỗi hay số lượng request?
-- Đơn vị, resource và nhóm dữ liệu có khớp đường nghiệp vụ cần điều tra không?
-- Biến động kéo dài, lặp lại hay chỉ là một điểm ngắn?
-- Có traffic đủ để diễn giải tỷ lệ hay đang nhìn một nhóm rất nhỏ?
+- Did the deviation start before or after the reported symptom?
+- Is it measuring latency, error rate, or request volume?
+- Do units, resource, and data cohort match the business path under investigation?
+- Is the deviation sustained, recurring, or a single brief point?
+- Is there enough traffic to interpret a rate, or are we looking at a tiny sample?
 
-Status của anomaly là trạng thái phát hiện, không phải trạng thái incident hoặc kết quả kiểm thử nghiệp vụ. Một alert đã resolved chưa tự chứng minh mọi người dùng đã phục hồi; cần kiểm tra tín hiệu tác động thực tế. Tương tự, expired không phải một xác nhận đã sửa nguyên nhân.
+Anomaly status is a detection state, not an incident state or business verification result. A resolved alert does not automatically prove all users recovered; inspect real impact signals. Likewise, expired is not confirmation that the cause was fixed.
 
-Nếu alert không đúng phạm vi, quay lại filter hoặc nguồn triệu chứng. Đừng cố nối một anomaly ở service khác chỉ vì nó xuất hiện gần cùng thời điểm.
+If an alert does not match the scope, return to filters or the symptom source. Do not force-fit an anomaly in another service just because it appeared around the same time.
 
-## 5. Dùng Insights để tìm lát cắt cần kiểm tra
+## 5. Use Insights to Find Slices Worth Inspecting
 
-Watchdog Insights xuất hiện theo ngữ cảnh ở các trang như Logs Explorer, APM Service/Resource Page, RUM Explorer và những sản phẩm hỗ trợ khác. Mở phần insights của trang đang điều tra, đọc query và thời gian trước khi chọn một card. [Khám phá Watchdog Insights](https://docs.datadoghq.com/watchdog/insights/).
+Watchdog Insights appear contextually on pages like Logs Explorer, APM Service/Resource Page, RUM Explorer, and other supported products. Open the insights panel on the investigated page and read the query and time frame before picking a card. [Exploring Watchdog Insights](https://docs.datadoghq.com/watchdog/insights/).
 
-Với ví dụ, có thể bắt đầu từ Service Page của `checkout-api`, sau đó mở một insight liên quan version. Ghi lại filter ban đầu trước khi đi sâu:
+In the example, you might start on the `checkout-api` Service Page, then open a version-related insight. Record initial filters before drilling down:
 
 ```text
-Phạm vi gốc:
+Original scope:
   env: prod
   service: checkout-api
-  resource: luồng đặt hàng đang kiểm tra
-  thời gian: cửa sổ sự cố
+  resource: order-placement flow under inspection
+  time: incident window
 
-Gợi ý cần xác minh:
-  version checkout-2 có tỷ trọng lỗi nổi bật
+Suggestion to verify:
+  version checkout-2 holds a prominent share of errors
 ```
 
-Đây là ghi chép phạm vi, không phải cú pháp chung cho mọi Watchdog explorer. Tên resource và version phải lấy từ dữ liệu thực tế.
+This is a scope note, not universal syntax for all Watchdog explorers. Resource and version names must come from real data.
 
-### 5.1. Khi filter theo insight, tập so sánh đã thay đổi
+### 5.1. Filtering on an Insight Changes the Comparison Set
 
-Tính năng **Filter on Insight** thu hẹp trang vào phạm vi của insight. Outlier có thể biến mất sau thao tác đó vì nhóm vừa chọn trở thành baseline của tập mới. Đây không tự chứng minh vấn đề đã được giải quyết. [Filter on Insight query](https://docs.datadoghq.com/watchdog/insights/).
+**Filter on Insight** narrows the page to the insight's scope. Outliers may vanish afterward because the chosen group becomes the baseline of the new set. This does not prove the issue is solved. [Filter on Insight Query](https://docs.datadoghq.com/watchdog/insights/).
 
-Ví dụ ban đầu đang so sánh checkout-1 và checkout-2. Khi filter chỉ còn checkout-2, câu hỏi “checkout-2 có khác phần còn lại không?” không còn cùng tập tham chiếu. Muốn so sánh lại hai version, quay về scope gốc hoặc loại bỏ filter đã thêm.
+For instance, originally you were comparing `checkout-1` and `checkout-2`. After filtering to only `checkout-2`, the question “does `checkout-2` differ from the rest?” no longer has the same reference set. To compare the two versions again, return to the original scope or remove the added filter.
 
-Khi chia sẻ kết quả, cần giữ cả query gốc, tag được gợi ý và query sau khi filter. Nếu chỉ gửi ảnh tập đã thu hẹp, người khác có thể không hiểu insight ban đầu so với nhóm nào.
+When sharing findings, preserve the original query, the suggested tag, and the post-filter query. Sending only a screenshot of the narrowed set can leave others unsure what the insight originally compared against.
 
-### 5.2. Đọc tỷ trọng lỗi cùng tỷ trọng dữ liệu
+### 5.2. Read Error Share Alongside Traffic Share
 
-Một tag xuất hiện ở phần lớn lỗi chưa đủ chứng minh nhóm đó có rủi ro cao hơn. Cần so với tỷ trọng của nó trong tập dữ liệu đang xét.
+A tag appearing in most errors does not by itself prove that group has higher risk. Compare it against its share of the examined dataset.
 
-Giả sử một tập mẫu đã được kiểm tra gồm entry spans của cùng endpoint trong cùng cửa sổ, mỗi entry tương ứng một request trong tập mẫu:
+Suppose an inspected sample set consists of entry spans for the same endpoint in the same window, each entry corresponding to one request in the sample:
 
-| Version | Entry spans | Có lỗi | Tỷ lệ lỗi trong nhóm |
+| Version | Entry spans | With error | Within-group error rate |
 | --- | --- | --- | --- |
-| checkout-1 | 1.000 | 20 | 2% |
+| checkout-1 | 1,000 | 20 | 2% |
 | checkout-2 | 200 | 60 | 30% |
-| Tổng | 1.200 | 80 | 6,67% |
+| Total | 1,200 | 80 | 6.67% |
 
-Trong dữ liệu minh họa này, checkout-2 chiếm khoảng 16,7% entries nhưng chứa 75% entries lỗi. Đây là một lát cắt đáng ưu tiên kiểm tra. Nó chưa cho biết mã mới là nguyên nhân: version đó có thể chỉ xử lý một loại đơn hàng hoặc được chạy tại một region khác.
+In this illustrative data, `checkout-2` accounts for ~16.7% of entries yet holds 75% of error entries. This is a slice worth prioritizing. It still does not prove new code is the cause: that version might only serve one order type or run in a different region.
 
-Đối chiếu với tình huống khác:
+Contrast with another case:
 
-| Version | Entry spans | Có lỗi | Tỷ lệ lỗi |
+| Version | Entry spans | With error | Error rate |
 | --- | --- | --- | --- |
 | checkout-1 | 250 | 20 | 8% |
 | checkout-2 | 750 | 60 | 8% |
 
-Ở bảng thứ hai, checkout-2 cũng chứa 75% lỗi nhưng đồng thời chiếm 75% entries. Chỉ tỷ trọng lỗi 75% không nói rằng nhóm này tệ hơn.
+In the second table, `checkout-2` also holds 75% of errors while accounting for 75% of entries. A 75% error share alone does not mean this group performed worse.
 
-Các con số thuộc tập mẫu đã chọn, không tự đại diện cho toàn bộ traffic production. Không thay số spans lỗi bằng số người dùng lỗi; retry và nhiều request trong cùng một session làm hai đơn vị này khác nhau.
+These numbers belong to the selected sample set and do not automatically represent all production traffic. Do not substitute error span counts for failed user counts; retries and multiple requests per session make those two units distinct.
 
-### 5.3. Đọc outlier về latency
+### 5.3. Read Latency Outliers
 
-Khi insight gợi ý một tag liên quan latency cao, kiểm tra distribution, số mẫu và operation của hai nhóm. Một nhóm có nhiều request nặng hơn có thể chậm hơn dù hạ tầng giống nhau.
+When an insight highlights a tag linked to high latency, inspect distributions, sample counts, and operations of both groups. A group receiving heavier requests can be slower even on identical infrastructure.
 
-Ví dụ checkout-2 có percentile cao hơn checkout-1. Cần xác định đang so cùng endpoint và cùng loại request, không phải trộn một resource xuất báo cáo với resource đọc cache. Cũng không cộng hoặc lấy trung bình các percentile của nhiều nhóm để suy ra percentile tổng.
+For instance, `checkout-2` has a higher percentile than `checkout-1`. Confirm you are comparing the same endpoint and request type rather than mixing a report-export resource with a cache-read resource. Also do not sum or average percentiles across groups to derive an overall percentile.
 
-Nếu query chỉ giữ các request chậm hoặc lỗi, tập tham chiếu có thể đã bị thu hẹp từ trước. Ghi rõ mình đang tìm “nhóm nào nổi bật trong các request chậm” hay “nhóm nào chậm hơn các request còn lại”. Hai câu hỏi có ý nghĩa khác nhau.
+If the query already filters to only slow or failed requests, the reference set has been narrowed upfront. State clearly whether you are asking “which group stands out among slow requests” or “which group is slower than the remaining requests.” Those two questions mean different things.
 
-## 6. Đối chiếu gợi ý với dữ liệu gốc
+## 6. Verify Suggestions Against Underlying Data
 
-Mỗi insight nên dẫn tới ít nhất một phép kiểm tra cụ thể. Đừng dừng ở ảnh card có tag nổi bật.
+Every insight should lead to at least one concrete check. Do not stop at a screenshot of a card highlighting a tag.
 
 ```mermaid
 flowchart LR
-    A["Alert hoặc Insight"] --> B["Ghi scope và giả thuyết"]
-    B --> C["Mở trace / log / metric phù hợp"]
-    C --> D["So nhóm nổi bật với nhóm còn lại"]
-    D --> E["Giữ, sửa hoặc bác bỏ giả thuyết"]
+    A["Alert or Insight"] --> B["Record scope and hypothesis"]
+    B --> C["Open matching trace / log / metric"]
+    C --> D["Compare highlighted group vs rest"]
+    D --> E["Keep, revise, or refute hypothesis"]
 ```
 
-| Gợi ý đang đọc | Phép kiểm tra tiếp theo |
+| Suggestion being read | Next check |
 | --- | --- |
-| Version nổi bật trong lỗi | Mở lỗi mẫu, đối chiếu endpoint, bản triển khai và nhóm version khác |
-| Một zone có latency cao | So cùng operation theo zone, rồi xem instance và dependency liên quan |
-| Log pattern mới | Mở log cụ thể, đọc event/exception và tìm cùng request |
-| Một nhóm browser nổi bật trong RUM errors | Kiểm tra web version, hành trình, resource hoặc script liên quan |
-| Một metric có biến động | Kiểm tra đơn vị, aggregation, traffic và các nhóm đóng góp |
+| Version prominent in errors | Open sample errors, cross-check endpoint, deployment, and other version cohorts |
+| One zone has high latency | Compare same operation by zone, then inspect instances and dependencies |
+| New log pattern | Open concrete logs, read event/exception, and locate same request |
+| One browser group prominent in RUM errors | Check web version, journey, resources, or involved scripts |
+| One metric fluctuates | Check units, aggregation, traffic, and contributing groups |
 
-Với `checkout-api`, chọn một trace lỗi trong nhóm checkout-2 và một trace thành công có điều kiện gần tương đương. Xem lỗi xuất hiện ở bước nào và có thật khác đường gọi hay không. Sau đó mở logs theo context để kiểm tra điều kiện, deadline hoặc retry đã được ghi.
+For `checkout-api`, pick an error trace in `checkout-2` and a successful trace under roughly equivalent conditions. See at which step the error appears and whether the call path genuinely differs. Then open correlated logs to inspect recorded conditions, deadlines, or retries.
 
-Một log error mẫu giúp hiểu loại lỗi, còn graph giúp biết diễn biến theo thời gian. Một span chậm giúp biết đường gọi, còn metrics giúp kiểm tra phạm vi tổng thể. Cần giữ ý nghĩa riêng của mỗi nguồn; ba dữ liệu cùng thời điểm chưa tự trở thành một chuỗi nguyên nhân.
+A sample error log explains error type, while a graph shows progression over time. A slow span shows the call path, while metrics verify overall scope. Keep each source's own meaning intact; three signals sharing a timestamp do not automatically form a causal chain.
 
-### Đặt giả thuyết có thể kiểm tra
+### Formulate a Testable Hypothesis
 
-Thay vì viết “version checkout-2 bị lỗi”, có thể viết:
+Instead of writing “version checkout-2 is buggy,” write:
 
 ```text
-Giả thuyết:
-  Một nhánh xử lý trong checkout-2 làm tăng lỗi ở operation đặt hàng.
+Hypothesis:
+  A handling branch in checkout-2 increases errors on the order-placement operation.
 
-Bằng chứng hiện tại:
-  Nhóm này nổi bật trong tập entries lỗi ở cửa sổ đã chọn.
+Current evidence:
+  This group stands out among error entries in the selected window.
 
-Phép kiểm tra:
-  So cùng resource và loại request giữa hai version.
-  Mở error mẫu và trace để xác định nhánh xử lý khác biệt.
+Check:
+  Compare the same resource and request type between both versions.
+  Open sample errors and traces to identify differing code paths.
 
-Điều có thể bác bỏ:
-  Lỗi cũng tăng tương tự ở version cũ khi cùng loại request/region.
+What could refute it:
+  Errors rise similarly in the old version for the same request type/region.
 ```
 
-Cách ghi này làm rõ bước tiếp theo và tránh dùng thuật ngữ của công cụ như một kết luận nghiệp vụ đã được chứng minh.
+This phrasing clarifies the next step and avoids using tool terminology as a proven business conclusion.
 
-## 7. Đọc Faulty Deployment Detection và RCA đúng vai trò
+## 7. Read Faulty Deployment Detection and RCA in Their Proper Roles
 
-### 7.1. Gợi ý bản triển khai có vấn đề
+### 7.1. Faulty Deployment Suggestions
 
-Faulty Deployment Detection so sánh bản mã mới với các bản trước để tìm loại lỗi mới hoặc error rate tăng. Khi phát hiện, Datadog hiển thị thông tin ở service/resource và chi tiết như endpoint, loại lỗi hoặc HTTP status khi có dữ liệu. [Automatic Faulty Deployment Detection](https://docs.datadoghq.com/watchdog/faulty_deployment_detection/).
+Faulty Deployment Detection compares a new code version against prior ones to look for new error types or elevated error rates. When detected, Datadog displays details on the service/resource, including endpoint, error type, or HTTP status when available. [Automatic Faulty Deployment Detection](https://docs.datadoghq.com/watchdog/faulty_deployment_detection/).
 
-Nếu insight chỉ ra checkout-2, xác nhận version tag phản ánh đúng artifact đang chạy. Kiểm tra thời điểm rollout, phần traffic được chuyển sang bản mới và những thay đổi xảy ra đồng thời như config, dependency hoặc route.
+If an insight flags `checkout-2`, verify the version tag reflects the actual running artifact. Check rollout timing, traffic share shifted to the new build, and concurrent changes such as config, dependencies, or routes.
 
-Có thể ưu tiên điều tra bản mới nhờ gợi ý này, nhưng quyết định rollback cần dựa vào tác động, bằng chứng và quy trình phát hành của nhóm. Không dùng một banner làm lý do duy nhất để thay đổi hệ thống chưa biết phạm vi.
+You can prioritize investigating the new release based on this hint, yet rollback decisions must rest on impact, evidence, and team release procedures. Never use a banner as the sole justification to alter a system whose scope is unknown.
 
-Việc một deployment có lỗi nhưng không được gắn faulty cũng có thể liên quan lỗi đã tồn tại, mẫu ít/thoáng qua, thiếu lịch sử hoặc mức tăng không đủ khác biệt. Vì vậy, không có banner không phải giấy xác nhận bản phát hành an toàn. [Các trường hợp deployment không bị flag](https://docs.datadoghq.com/watchdog/faulty_deployment_detection/).
+A faulty deployment not being flagged can also relate to pre-existing errors, low/transient samples, lack of history, or insufficient difference in increase. Thus, no banner is not a certificate that a release is safe. [Cases Where a Deployment Is Not Flagged](https://docs.datadoghq.com/watchdog/faulty_deployment_detection/).
 
-### 7.2. Phân biệt Root Cause, Critical Failure và Impact
+### 7.2. Distinguish Root Cause, Critical Failure, and Impact
 
-Watchdog RCA cần APM và dùng dữ liệu như trace metrics, deployments, traces, tín hiệu hạ tầng và log anomalies. Giao diện phân biệt Root Cause, Critical Failure và Impact; critical failure mô tả biểu hiện tăng latency hoặc error rate, còn impact là các phần bị ảnh hưởng tiếp theo. [Watchdog RCA](https://docs.datadoghq.com/watchdog/rca/).
+Watchdog RCA requires APM and uses data such as trace metrics, deployments, traces, infrastructure signals, and log anomalies. The UI separates Root Cause, Critical Failure, and Impact; critical failure describes elevated latency or error rate symptoms, while impact covers downstream/upstream affected parts. [Watchdog RCA](https://docs.datadoghq.com/watchdog/rca/).
 
-Một ví dụ cách đọc, không phải kết quả mà mọi hệ thống sẽ tự có:
+An example reading pattern—not an output every system automatically produces:
 
 ```text
-Biến đổi cần kiểm tra: triển khai version mới của inventory-api
-  → Biểu hiện trực tiếp: error rate ở operation giữ hàng tăng
-    → Tác động phía trên: checkout-api trả lỗi khi đặt hàng
+Change to verify: deployment of new inventory-api version
+  → Direct symptom: error rate on stock-reservation operation rises
+    → Upstream impact: checkout-api returns errors when placing orders
 ```
 
-Giữ nguyên các lớp khi viết báo cáo. “Checkout chậm” là một biểu hiện hoặc tác động, chưa giải thích biến đổi nào làm nó chậm. Một dependency có tên trong phần impact cũng chưa mặc nhiên là nơi cần sửa trước.
+Keep those layers distinct in reports. “Checkout is slow” is a symptom or impact; it does not yet explain which change slowed it down. A dependency listed under impact is also not automatically where the first fix belongs.
 
-RCA có phạm vi nguyên nhân mà sản phẩm hỗ trợ và phụ thuộc instrumentation. Hướng dẫn Datadog nêu các nhóm như thay đổi version, traffic tăng, lỗi EC2 instance và hết disk; nếu nguyên nhân ngoài phạm vi hoặc thiếu dữ liệu, có thể không hiện Root Cause. [Root Cause Not Showing](https://docs.datadoghq.com/watchdog/faq/root-cause-not-showing/).
+RCA has a defined scope of supported root causes and depends on instrumentation. Datadog docs cite categories like version changes, traffic spikes, EC2 instance failures, and disk exhaustion; if a cause lies outside scope or lacks data, no Root Cause may appear. [Root Cause Not Showing](https://docs.datadoghq.com/watchdog/faq/root-cause-not-showing/).
 
-Nếu RCA không đưa ra nguyên nhân, tiếp tục điều tra từ critical failure và dữ liệu gốc. Không điền một nguyên nhân vào báo cáo chỉ để ba ô trên sơ đồ có đủ nội dung.
+If RCA provides no cause, continue investigating from the critical failure and raw telemetry. Do not invent a cause in a report just to populate all three boxes on the diagram.
 
-### 7.3. Kiểm tra tác động đến người dùng
+### 7.3. Check User Impact
 
-Watchdog Impact Analysis dùng dữ liệu RUM khi đánh giá tác động của APM anomaly và có thể hiển thị view paths cùng số người dùng ước tính bị ảnh hưởng. Cần dữ liệu APM/RUM phù hợp để có phần này. [Watchdog Impact Analysis](https://docs.datadoghq.com/watchdog/impact_analysis/).
+Watchdog Impact Analysis uses RUM data when assessing the impact of an APM anomaly and can display view paths and estimated affected users. Compatible APM/RUM data is required for this section. [Watchdog Impact Analysis](https://docs.datadoghq.com/watchdog/impact_analysis/).
 
-Dùng kết quả đó để ưu tiên luồng quan trọng và mở mẫu hành trình liên quan. Số ước tính trong phạm vi dữ liệu quan sát được không tự trở thành số người dùng toàn bộ sản phẩm. Nếu phần impact chưa có, vẫn cần kiểm tra triệu chứng người dùng bằng dữ liệu hiện có; không suy ra không ai bị ảnh hưởng.
+Use those findings to prioritize critical flows and open sample user journeys. An estimate within observed data does not automatically equal the total user count across the entire product. If impact data is missing, still verify user symptoms using available sources; never assume zero users are affected.
 
-## 8. Dùng Watchdog Explains trên timeseries
+## 8. Use Watchdog Explains on Timeseries
 
-Watchdog Explains hỗ trợ phát hiện vùng bất thường trên timeseries metrics và tìm các nhóm tag đóng góp vào biến động. Theo hướng dẫn hiện hành, tính năng áp dụng cho Timeseries widgets dùng Metrics data với aggregation avg, sum, min hoặc max; không mặc định suy rộng sang mọi loại widget và phép tính. [Watchdog Explains](https://docs.datadoghq.com/dashboards/graph_insights/watchdog_explains/).
+Watchdog Explains helps detect anomalous regions on timeseries metrics and identify tag groups contributing to the fluctuation. Per current guidance, it applies to Timeseries widgets using Metrics data with `avg`, `sum`, `min`, or `max` aggregation; do not generalize automatically to every widget type and calculation. [Watchdog Explains](https://docs.datadoghq.com/dashboards/graph_insights/watchdog_explains/).
 
-Khi có vùng được đánh dấu, chọn **Investigate Anomaly** để mở phần điều tra. Các nhóm tag được gợi ý có thể được tách riêng hoặc loại khỏi đồ thị để xem đóng góp của chúng. [Điều tra theo chiều dữ liệu](https://docs.datadoghq.com/dashboards/graph_insights/watchdog_explains/).
+When a region is highlighted, choose **Investigate Anomaly** to open investigation details. Suggested tag groups can be isolated or excluded from the chart to observe their contribution. [Investigating by Data Dimensions](https://docs.datadoghq.com/dashboards/graph_insights/watchdog_explains/).
 
-Luồng sử dụng cho ví dụ:
+Example workflow:
 
-1. Mở timeseries liên quan triệu chứng, kiểm tra query và aggregation.
-2. Xác nhận vùng biến động khớp khoảng sự cố.
-3. Mở phần điều tra và ghi những tag được nêu.
-4. Xem đồ thị của nhóm được gợi ý và đồ thị phần còn lại.
-5. Đối chiếu với traffic, version hoặc nguồn thực thi tương ứng.
+1. Open the symptom-related timeseries, verify query and aggregation.
+2. Confirm the highlighted region matches the incident window.
+3. Open investigation details and note suggested tags.
+4. Inspect graphs for the suggested group and the remainder.
+5. Cross-check against traffic, versions, or corresponding execution sources.
 
-Giả sử loại nhóm `availability_zone:zone-b` khỏi graph thì phần lớn spike không còn. Kết quả này cho thấy nhóm đó đóng góp lớn vào tín hiệu đang đo; nó chưa cho biết vì sao zone-b khác. Có thể nhóm đó có lưu lượng lớn hơn, nhiều instance hơn hoặc chứa một version khác.
+Suppose excluding `availability_zone:zone-b` removes most of the spike. That shows the group contributes heavily to the measured signal; it does not yet explain why zone-b differs. That group could carry higher traffic, more instances, or a different version.
 
-### Kiểm tra aggregation trước khi đọc đóng góp
+### Check Aggregation Before Interpreting Contribution
 
-| Phép tổng hợp trong ví dụ | Cách đặt câu hỏi |
+| Aggregation in example | Question to ask |
 | --- | --- |
-| Sum | Nhóm nào đóng góp nhiều vào tổng? Có liên quan quy mô nhóm không? |
-| Average | Trung bình được tính trên những series nào và có trọng số theo request không? |
-| Max | Một instance cực đoan có đang chi phối đường biểu diễn không? |
-| Min | Có nhóm nào chạm mức thấp nhất, có phải nhóm cần quan tâm theo nghiệp vụ không? |
+| Sum | Which group contributes most to the total? Does it reflect group size? |
+| Average | Which series are averaged, and is it request-weighted? |
+| Max | Is a single extreme instance dominating the plotted line? |
+| Min | Did one group hit a low floor, and is it business-relevant? |
 
-Một graph average của nhiều series không nhất thiết là latency trung bình theo từng request. Khi thay số lượng instance, graph còn có thể đổi do cách tổng hợp. Cần đọc metric và query thật trước khi diễn giải phần “loại nhóm này thì spike giảm”.
+A graph averaging multiple series is not necessarily per-request average latency. Changing instance counts can also shift the graph due to aggregation math. Always inspect the actual metric and query before interpreting “excluding this group lowers the spike.”
 
-Đối với một spike trong giờ có hoạt động định kỳ, so sánh lịch sử tương ứng có thể giúp phân biệt nhịp bình thường với biến động mới. Không chọn riêng một đoạn yên ắng làm tham chiếu chỉ để mọi giờ cao điểm đều trông bất thường.
+For spikes during recurring busy hours, historical comparison helps separate normal cadence from new anomalies. Do not pick a quiet overnight period as a reference just to make every peak hour look anomalous.
 
-## 9. Khi không có insight hoặc kết quả có vẻ không phù hợp
+## 9. When No Insight Appears or Results Seem Off
 
-Không có Watchdog alert không có nghĩa hệ thống không có vấn đề. Một insight có thật cũng có thể chưa liên quan tới câu hỏi nghiệp vụ đang điều tra. Cần kiểm tra đầu vào, phạm vi và giới hạn khả năng phát hiện.
+Having no Watchdog alert does not mean the system has no problems. A real insight may also not pertain to the business question under investigation. Check inputs, scope, and detection limits.
 
-| Hiện tượng | Kiểm tra trước | Hướng tiếp tục |
+| Phenomenon | Check first | How to proceed |
 | --- | --- | --- |
-| Service mới chưa có alert | Dữ liệu có tới không, lịch sử thuộc tính năng nào | Xem metrics/traces hiện tại và monitor điều kiện quan trọng |
-| Endpoint ít traffic có lỗi nhưng không bị flag | Số request, ý nghĩa nghiệp vụ, phạm vi coverage | Điều tra request mẫu và đánh giá tác động trực tiếp |
-| Insight biến mất sau filter | Query có vừa chọn riêng tag nổi bật không | Quay lại scope gốc để so sánh |
-| Outlier khác nhau khi đổi thời gian | Tập dữ liệu và nhóm tham chiếu đã thay đổi thế nào | So sánh cùng cửa sổ và ghi rõ query |
-| Graph có spike nhưng không có Watchdog Explains | Widget, loại dữ liệu, aggregation và dữ liệu nền | Điều tra graph theo query gốc |
-| Không có Root Cause | Loại nguyên nhân và instrumentation có được bao phủ không | Tiếp tục từ critical failure, trace và log |
-| Có alert nhưng không thấy user impact | Dữ liệu RUM và đường nghiệp vụ được quan sát | Kiểm tra tác động riêng; không suy ra không có người bị ảnh hưởng |
-| Faulty deployment không xuất hiện | Lịch sử, lỗi ở bản cũ, số lượng và mức tăng | So sánh version trực tiếp và đọc lỗi mẫu |
+| New service lacks alerts | Is data arriving, which feature's history applies? | Watch live metrics/traces and monitor key conditions |
+| Low-traffic endpoint errors unflagged | Request count, business impact, coverage scope | Inspect sample requests and assess direct impact |
+| Insight vanishes after filtering | Did the query isolate the highlighted tag alone? | Return to original scope for comparison |
+| Outliers change across time windows | How did dataset and reference cohort shift? | Compare over consistent windows and record exact queries |
+| Graph spikes without Watchdog Explains | Widget, data type, aggregation, and underlying data | Investigate graph using the original query |
+| No Root Cause | Are cause category and instrumentation covered? | Continue from critical failure, traces, and logs |
+| Alert present without user impact | RUM data and observed business paths | Check impact separately; do not assume zero users affected |
+| Faulty deployment absent | History, errors in old build, counts, and delta | Compare versions directly and inspect sample errors |
 
-### 9.1. Phân biệt thiếu tín hiệu với thiếu dữ liệu
+### 9.1. Separate Lack of Signals from Lack of Data
 
-Nếu service không có traces trong cả giờ, điều cần kiểm tra đầu tiên có thể là đường thu thập hoặc filter, không phải chất lượng detector. Tương tự, nếu một version không được tag đúng, không thể yêu cầu công cụ phân tích version như mong đợi.
+If a service has zero traces for an entire hour, the first check should be collection or filters, not detector quality. Similarly, if a version is tagged inconsistently, the tool cannot analyze versions as expected.
 
-Giữ hai ghi nhận khác nhau:
-
-```text
-Đã có dữ liệu nhưng không thấy một Watchdog insight phù hợp.
-```
-
-và:
+Keep two records distinct:
 
 ```text
-Chưa xác nhận dữ liệu của service/phiên bản đã có trong phạm vi tìm kiếm.
+Data exists, yet no matching Watchdog insight appeared.
 ```
 
-Câu thứ hai là khoảng trống quan sát; câu thứ nhất là kết quả kiểm tra trong giới hạn của tính năng. Cả hai đều cần bước tiếp theo, nhưng không phải cùng một loại vấn đề.
+and:
 
-### 9.2. Đừng xem tương quan là phép thử nguyên nhân
+```text
+Have not confirmed service/version data exists in the search scope.
+```
 
-Hai tag có thể đi cùng nhau: version mới chỉ ở zone-b, hoặc browser mới chỉ dùng một web version cụ thể. Khi đó insight có thể làm nổi bật cả hai. Không cần chọn một tag làm “thủ phạm” chỉ vì nó đứng đầu danh sách.
+The second is an observability gap; the first is a check result within feature limits. Both need follow-up, yet they are not the same class of issue.
 
-Hãy tìm nhóm có thể so sánh: version cũ và mới trong cùng zone, hoặc cùng version qua nhiều zone nếu dữ liệu cho phép. Nếu không có nhóm như vậy, ghi rõ chưa tách được các yếu tố. Việc mở thêm trace, profile hoặc log phục vụ để kiểm tra cơ chế, không phải chỉ thêm ảnh biểu đồ cùng chiều.
+### 9.2. Do Not Treat Correlation as a Causation Test
 
-### 9.3. Diễn giải false positive và false negative theo mục tiêu
+Two tags can move together: a new version deployed only in `zone-b`, or a new browser only hitting one specific web release. An insight may highlight both. Do not crown one tag “culprit” simply because it tops the list.
 
-Một biến động thật có thể không phải sự cố, chẳng hạn traffic của chiến dịch hợp lệ. Một sự cố thật có thể không tạo biến động đủ rõ trong dữ liệu tổng hợp, chẳng hạn một luồng nhỏ nhưng rất quan trọng bị lỗi.
+Look for comparable cohorts: old and new versions in the same zone, or the same version across multiple zones if data allows. If no such cohort exists, note clearly that variables remain confounded. Opening traces, profiles, or logs serves to test mechanisms, not just to stack more screenshots moving in the same direction.
 
-Thay vì chỉ hỏi “Watchdog đúng hay sai?”, hãy hỏi:
+### 9.3. Interpret False Positives and False Negatives by Goal
 
-- Dữ liệu có thực sự thay đổi như kết quả nêu không?
-- Thay đổi đó có ngoài dự kiến vận hành không?
-- Nó có tác động đến người dùng hoặc SLO cần xử lý không?
-- Khả năng phát hiện hiện tại có bao phủ đơn vị nghiệp vụ này không?
+A real fluctuation may not be an incident, such as traffic from a planned campaign. A real incident may fail to shift aggregates enough, such as a small yet critical flow failing.
 
-Bốn câu hỏi giúp nhóm phân biệt vấn đề dữ liệu, mô hình phát hiện và độ ưu tiên nghiệp vụ.
+Instead of merely asking “was Watchdog right or wrong?”, ask:
 
-## 10. Đưa kết quả vào vận hành có chủ đích
+- Did the data genuinely shift as reported?
+- Was that shift operationally unexpected?
+- Does it affect users or SLOs requiring action?
+- Does current detection cover this business unit?
 
-Phát hiện và gửi thông báo là hai phần khác nhau. Có thể xem Watchdog trong quá trình điều tra mà chưa thiết lập đường paging. Nếu nhóm cần nhận thông báo tự động, chọn phạm vi Watchdog monitor theo environment, category, team và tags có trên Watchdog event. Giao diện có phần preview các event khớp phạm vi. [Thiết lập Watchdog Monitor](https://docs.datadoghq.com/monitors/types/watchdog/).
+Four questions help the team distinguish data issues, detection models, and business priorities.
 
-Trước khi bật thông báo cho một phạm vi mới, nhóm nên có câu trả lời:
+## 10. Operationalize Findings Deliberately
 
-| Quyết định | Nội dung cần xác định |
+Detection and paging are two distinct steps. You can consult Watchdog during investigations without paging on it yet. If a team wants automated notifications, scope a Watchdog monitor by environment, category, team, and tags present on Watchdog events. The UI includes a preview of matching events. [Configure a Watchdog Monitor](https://docs.datadoghq.com/monitors/types/watchdog/).
+
+Before enabling notifications for a new scope, the team should answer:
+
+| Decision | What to define |
 | --- | --- |
-| Phạm vi | Service/env hoặc nhóm mà đội thực sự phụ trách |
-| Tín hiệu | Loại Watchdog event nào phù hợp mục tiêu nhận biết |
-| Người xử lý | Owner và kênh nhận theo quy trình của tổ chức |
-| Phản ứng | Xem impact, mở dữ liệu mẫu và xác định bước kiểm tra đầu tiên |
-| Giảm trùng | Liên hệ với monitor đã có để tránh nhiều thông báo cho cùng biểu hiện |
-| Rà soát | Tín hiệu có giúp phát hiện hoặc khoanh vùng nhanh hơn không? |
+| Scope | Services/envs or cohorts the team genuinely owns |
+| Signal | Which Watchdog event types align with awareness goals |
+| Responder | Owner and notification channel per org workflow |
+| Response | Check impact, open sample data, and identify first check |
+| Deduplication | Relation to existing monitors to avoid duplicate pages for one symptom |
+| Review | Does the signal speed up detection or narrowing down? |
 
-Không xem Watchdog là lý do bỏ các monitor nghiệp vụ đã có mục tiêu rõ. Một monitor ngưỡng hoặc SLO vẫn giúp biểu đạt điều hệ thống phải đáp ứng, còn kết quả Watchdog bổ sung những biến động và lát cắt khó dự đoán trước.
+Do not treat Watchdog as a reason to delete explicit business monitors. Threshold or SLO monitors express what the system must satisfy, while Watchdog findings surface unexpected shifts and slices.
 
-Khi một insight không liên quan sự cố đang xét, có thể ghi lại kết quả kiểm tra và tiếp tục. Không cần thay đổi dữ liệu, tăng logging toàn hệ thống hoặc chỉnh monitor khác để làm công cụ cho ra một kết luận thuận lợi.
+When an insight is unrelated to the incident under review, record the check result and move on. Do not alter data, crank up logging globally, or tweak unrelated monitors just to force a convenient conclusion out of the tool.
 
-## 11. Bài thực hành: kiểm chứng một insight lịch sử
+## 11. Exercise: Verify a Historical Insight
 
-Chọn một service thực hành hoặc một sự cố lịch sử mà bạn có quyền xem, đã có dữ liệu và ít nhất một Watchdog result phù hợp. Không yêu cầu tạo một lỗi mới hoặc bảo đảm một biến động nhân tạo nhất định sẽ luôn được detector phát hiện.
+Choose a practice service or a historical incident you have permission to view, with existing data and at least one relevant Watchdog result. Generating a new failure or guaranteeing an artificial perturbation will trigger the detector is not required.
 
-### Chuẩn bị
+### Preparation
 
-- Một khoảng thời gian có triệu chứng hoặc biến động đã biết.
-- Một scope gốc gồm service, env và resource liên quan.
-- Một nhóm so sánh có ý nghĩa nếu có dữ liệu, như version hoặc zone.
-- Quyền mở dữ liệu gốc mà insight dựa vào.
+- A time window with a known symptom or fluctuation.
+- An original scope containing service, env, and relevant resource.
+- A meaningful comparison cohort if available in data, such as version or zone.
+- Permission to open the underlying data the insight relies on.
 
-### Thực hiện
+### Execution
 
-| Bước | Thao tác | Kết quả cần ghi |
+| Step | Action | Output to record |
 | --- | --- | --- |
-| 1 | Tìm alert hoặc insight đúng cửa sổ | Loại kết quả và phạm vi |
-| 2 | Đọc graph và thông tin chi tiết | Điều đang được phát hiện, đơn vị và thời gian |
-| 3 | Chọn tag nổi bật | Nhóm này so với tập nào |
-| 4 | Filter vào nhóm | Query đã thay đổi ra sao, insight còn hiện hay không |
-| 5 | Quay về scope gốc | So nhóm nổi bật với phần còn lại |
-| 6 | Mở dữ liệu mẫu | Trace, log hoặc metric hỗ trợ/bác bỏ giả thuyết |
-| 7 | Kiểm tra impact và thay đổi liên quan | Điều có thể ưu tiên và điều chưa xác nhận |
-| 8 | Viết kết luận | Bằng chứng, giả thuyết và bước tiếp theo |
+| 1 | Find alert or insight in window | Result type and scope |
+| 2 | Read graph and details | What is detected, units, and timing |
+| 3 | Pick a highlighted tag | Which cohort is compared against which set |
+| 4 | Filter to that group | How query changed, whether insight still appears |
+| 5 | Return to original scope | Compare highlighted group against the rest |
+| 6 | Open sample data | Traces, logs, or metrics supporting/refuting hypothesis |
+| 7 | Check impact and related changes | What to prioritize and what remains unconfirmed |
+| 8 | Write conclusion | Evidence, hypotheses, and next step |
 
-Thực hiện thêm hai phép thử cách đọc:
+Perform two additional reading checks:
 
-1. Đổi cửa sổ thời gian rồi ghi vì sao outlier thay đổi hoặc không còn. Không gọi đó là phục hồi nếu thời gian mới đơn giản không chứa sự cố.
-2. Chọn riêng version đã bị gợi ý, quan sát tập tham chiếu bị thay đổi, sau đó khôi phục scope ban đầu để so sánh.
+1. Change the time window and note why outliers shift or vanish. Do not call it recovery if the new window simply excludes the incident.
+2. Isolate only the suggested version, observe the reference set change, then restore the initial scope to compare.
 
-Nếu không có Watchdog result sẵn trong môi trường học, có thể thực hành đọc trên dữ liệu hoặc card minh họa đã được cung cấp, đồng thời ghi rõ chưa xác minh hành vi detector trên hệ thống thật. Không tự tạo alert giả như bằng chứng tính năng đã hoạt động.
+If no live Watchdog result is available in your learning environment, practice reading on provided data or illustrative cards while clearly noting detector behavior was not verified on a live system. Never fabricate fake alerts as proof a feature worked.
 
-## 12. Ghi nhận kết quả để người khác tiếp tục
+## 12. Document Findings So Others Can Continue
 
-Một ghi chép mẫu có thể dùng cấu trúc:
+A sample note can follow this structure:
 
 ```text
-Điểm bắt đầu:
-  Watchdog gợi ý checkout-2 nổi bật trong lỗi của checkout-api/prod.
+Starting point:
+  Watchdog highlighted checkout-2 among errors in checkout-api/prod.
 
-Phạm vi:
-  Cửa sổ sự cố, resource đặt hàng và query gốc đã ghi rõ.
+Scope:
+  Incident window, order-placement resource, and original query recorded clearly.
 
-Đã kiểm tra:
-  Tỷ trọng entries và entries lỗi của hai version trong cùng tập mẫu.
-  Một trace lỗi và log liên quan trong nhóm checkout-2.
+Checked:
+  Share of entries and error entries for both versions in the same sample set.
+  One error trace and correlated logs in the checkout-2 cohort.
 
-Nhận định:
-  Ưu tiên kiểm tra nhánh xử lý của bản mới.
-  Chưa tách được version khỏi khác biệt region trong phân phối traffic.
+Assessment:
+  Prioritize inspecting the new release's handling branch.
+  Cannot yet separate version from region differences in traffic distribution.
 
-Bước tiếp theo:
-  So cùng operation trong cùng region, đối chiếu cấu hình và lỗi mẫu.
+Next step:
+  Compare same operation within the same region, cross-checking config and sample errors.
 
-Bằng chứng thực tế cần giữ:
-  Link alert/insight, query trước-sau filter, thời gian và dữ liệu mẫu.
+Real evidence to retain:
+  Alert/insight links, pre/post-filter queries, timestamps, and sample data.
 ```
 
-Không điền tỷ lệ hoặc ID vào báo cáo nếu chưa có trong dữ liệu thật. Nếu một link phụ thuộc dữ liệu có thời hạn lưu giữ, giữ thêm mô tả scope và phát hiện đủ rõ để đọc lại lập luận sau này.
+Never fill rates or IDs into a report unless they come from real data. If a link relies on data with limited retention, also keep clear text descriptions of scope and findings so the reasoning remains readable later.
 
-Sử dụng Watchdog hiệu quả là biến một gợi ý tự động thành một câu hỏi điều tra tốt, chọn đúng lát cắt và kiểm tra bằng chứng phù hợp. Kết quả có thể là xác nhận một nhóm có vấn đề, bác bỏ liên hệ ban đầu hoặc ghi rõ dữ liệu còn thiếu; cả ba đều giúp cuộc điều tra tiến lên khi được trình bày chính xác.
+Using Watchdog effectively means turning an automated hint into a crisp investigation question, picking the right slice, and checking supporting data. Outcomes may confirm a faulty group, refute an initial link, or surface missing telemetry; all three move an investigation forward when reported accurately.

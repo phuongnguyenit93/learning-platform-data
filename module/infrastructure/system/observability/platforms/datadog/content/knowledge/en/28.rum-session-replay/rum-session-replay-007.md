@@ -1,82 +1,82 @@
-# Liên kết yêu cầu trình duyệt với backend traces
+# Linking Browser Requests with Backend Traces
 
-Khi người dùng báo màn hình giỏ hàng chậm, biểu đồ CPU của API và thời gian tải trang chỉ cho thấy những phần riêng của sự việc. Để đi tới nguyên nhân, cần chọn đúng yêu cầu mà trình duyệt đã gửi, mở trace xử lý yêu cầu đó ở backend, rồi đối chiếu các span, lỗi và tài nguyên liên quan.
+When users report the cart screen is slow, API CPU graphs and page load timings each reveal only isolated fragments. Reaching the root cause requires picking the exact request the browser sent, opening the backend trace that handled it, and inspecting its spans, errors, and related resources.
 
-Bài học thuộc chương **RUM và Session Replay**, tập trung vào Datadog Browser RUM và APM cho các yêu cầu HTTP bằng Fetch hoặc XMLHttpRequest. Người học sẽ hiểu cách truyền trace context, cấu hình đích được phép, xác minh liên kết và điều tra khi dữ liệu không khớp. Các tên miền, dịch vụ, phiên bản và số liệu bên dưới là ví dụ tự dựng. Code và bài thực hành dành cho môi trường lab đã có quyền sử dụng; bài viết không thực hiện thay đổi hệ thống thật.
+This lesson belongs to the **RUM and Session Replay** chapter, focusing on Datadog Browser RUM and APM for HTTP requests made via Fetch or XMLHttpRequest. You will learn how trace context propagates, how to configure allowed targets, verify the link, and troubleshoot mismatches. Domains, services, versions, and numbers below are constructed examples. Code and hands-on steps belong strictly in authorized lab environments; no live production systems are modified.
 
-## 1. Hai luồng dữ liệu gặp nhau ở đâu
+## 1. Where the Two Data Streams Meet
 
-Browser RUM mô tả trải nghiệm phía trình duyệt. APM mô tả xử lý phía dịch vụ. Kết nối hai tín hiệu giúp chuyển từ một resource HTTP tới trace tương ứng, rồi quay lại bối cảnh frontend. Khả năng này được mô tả trong [Monitoring Resource Performance của Datadog](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/monitoring_resource_performance/).
+Browser RUM describes the browser-side experience. APM describes server-side execution. Linking both signals lets you jump from an HTTP resource to its corresponding trace and back into frontend context. This capability is covered in [Datadog Monitoring Resource Performance](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/monitoring_resource_performance/).
 
 ```mermaid
 flowchart LR
-    UI[Người dùng thao tác] --> BR[Trình duyệt có Browser RUM]
-    BR -->|Resource và bối cảnh view| RI[Thu nhận RUM]
-    BR -->|HTTP kèm trace context| GW[Gateway hoặc reverse proxy]
-    GW --> API[cart-api có APM]
-    API --> INV[inventory-api có APM]
-    API -->|Spans| TI[Thu nhận APM]
+    UI[User interaction] --> BR[Browser with Browser RUM]
+    BR -->|Resource and view context| RI[RUM intake]
+    BR -->|HTTP with trace context| GW[Gateway or reverse proxy]
+    GW --> API[cart-api with APM]
+    API --> INV[inventory-api with APM]
+    API -->|Spans| TI[APM intake]
     INV -->|Spans| TI
-    RI --> DD[Liên kết trong Datadog]
+    RI --> DD[Linked inside Datadog]
     TI --> DD
 ```
 
-Sơ đồ tách đường gửi telemetry khỏi đường gọi API nghiệp vụ. API vẫn xử lý giỏ hàng; Browser SDK gửi dữ liệu quan sát theo cấu hình riêng. Việc gọi API thành công không tự chứng minh dữ liệu RUM đã tới Datadog, cũng như thấy RUM không chứng minh backend đã xuất span.
+The diagram separates telemetry paths from business API traffic. The API still processes the cart; the Browser SDK ships observability payloads separately. A successful API call does not prove RUM data reached Datadog, nor does seeing RUM prove the backend emitted spans.
 
-Ví dụ, cùng màn hình có ba resource: tải ảnh sản phẩm, đọc giỏ hàng và lấy gợi ý từ bên thứ ba. Bài điều tra giỏ hàng cần chọn resource đọc giỏ hàng. Một trace của API gợi ý xuất hiện gần thời điểm đó chưa đủ chứng minh nó là nguyên nhân.
+For instance, a single screen might issue three resources: loading a product image, reading the cart, and fetching third-party recommendations. A cart investigation must pick the cart-read resource. A recommendation API trace near the same timestamp does not prove it caused the delay.
 
-## 2. Phân biệt session, view, resource và trace
+## 2. Distinguish Session, View, Resource, and Trace
 
-Bối cảnh RUM có nhiều cấp. Resource và các event khác được liên kết với view bằng `view.id`; `session.id` nhận diện phiên RUM. Resource có thông tin như phương thức, URL và mã trạng thái HTTP cho Fetch/XHR. Đây là mô hình được mô tả trong [RUM Browser Data Collected](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/data_collected/).
+RUM context spans multiple levels. Resources and sibling events attach to a view via `view.id`; `session.id` identifies the RUM session. Fetch/XHR resources carry attributes like HTTP method, URL, and status code. This model is detailed in [RUM Browser Data Collected](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/data_collected/).
 
-| Định danh hoặc khái niệm | Dùng để trả lời | Điều cần giữ riêng |
+| Identifier or concept | Answers | Keep distinct |
 | --- | --- | --- |
-| RUM session | Các view thuộc hành trình quan sát nào? | Một session có thể chứa nhiều lần gọi API |
-| RUM view | Resource xuất hiện trong bối cảnh màn hình nào? | Một view có nhiều resource song song |
-| RUM resource | Lần yêu cầu cụ thể nào đang được xem? | Cùng URL có thể được gọi nhiều lần |
-| Trace ID | Các span thuộc lần xử lý phân tán nào? | Không dùng session ID thay trace ID |
-| Span ID và parent relationship | Thao tác nào sinh thao tác tiếp theo? | ID của span con khác ID của span cha |
-| Business operation ID | Nghiệp vụ nào có thể trải qua nhiều request? | Không thay thế cấu trúc trace |
+| RUM session | Which observed journey do views belong to? | One session can hold many API calls |
+| RUM view | In which screen context did the resource occur? | One view can have parallel resources |
+| RUM resource | Which specific request execution is inspected? | The same URL may be called repeatedly |
+| Trace ID | Which distributed execution do spans belong to? | Never substitute session ID for trace ID |
+| Span ID and parent relationship | Which operation spawned the next? | Child span IDs differ from parent span IDs |
+| Business operation ID | Which workflow may span multiple requests? | Does not replace distributed trace structure |
 
-W3C Trace Context dùng `traceparent` để mang định danh trace, định danh parent và flags; `tracestate` mang trạng thái bổ sung của hệ thống tracing. Các hop tiếp nối trace có thể tạo span mới và cập nhật parent context. Vì vậy, không yêu cầu mọi span ID phải bằng nhau. Xem [đặc tả W3C Trace Context](https://www.w3.org/TR/trace-context/).
+W3C Trace Context uses `traceparent` to carry trace ID, parent ID, and flags, while `tracestate` carries vendor-specific tracing state. Downstream hops create new spans and update parent context, so not all span IDs stay identical. See [W3C Trace Context Specification](https://www.w3.org/TR/trace-context/).
 
-Khi đọc ảnh chụp hoặc bản ghi chẩn đoán, giữ ID dưới dạng chuỗi nguyên vẹn. Không tự chuyển ID dài qua kiểu số JavaScript để so sánh: thao tác chuyển đổi không cần thiết có thể làm mất chính định danh cần đối chiếu.
+When inspecting screenshots or diagnostic logs, keep IDs intact as strings. Never coerce long IDs into JavaScript numbers for comparison, as unnecessary type conversions can corrupt the exact identifier.
 
-## 3. Điều kiện để một request có liên kết hữu ích
+## 3. Prerequisites for a Useful Link
 
-Theo [Connect RUM and Traces](https://docs.datadoghq.com/real_user_monitoring/correlate_with_other_telemetry/apm/?tab=browserrum), Browser RUM cần khai báo `service`, chọn URL qua `allowedTracingUrls` và có backend HTTP được instrument để tiếp nhận distributed tracing.
+Per [Connect RUM and Traces](https://docs.datadoghq.com/real_user_monitoring/correlate_with_other_telemetry/apm/?tab=browserrum), Browser RUM needs `service` declared, target URLs configured via `allowedTracingUrls`, and an instrumented HTTP backend accepting distributed tracing.
 
-Trước khi chỉnh code, lập bản đồ một đường gọi cụ thể:
+Before editing code, map out a concrete call path:
 
 ```text
-Ứng dụng: storefront-web
-Môi trường: lab
+Application: storefront-web
+Environment: lab
 View: cart
 Request: GET https://api.example.test/v1/cart
-Đường đi: edge -> cart-api -> inventory-api
-Dữ liệu quan sát: RUM app lab và APM lab trong phạm vi Datadog đã xác định
-Chủ sở hữu: nhóm web, nhóm edge, nhóm cart
+Path: edge -> cart-api -> inventory-api
+Observability data: lab RUM app and lab APM within defined Datadog scope
+Owners: web team, edge team, cart team
 ```
 
-Bản đồ giúp tìm đúng người kiểm tra từng điểm. Người quản lý RUM không nhất thiết sở hữu cấu hình gateway; nhóm API cần biết request có qua edge nào trước khi vào server.
+Mapping clarifies who owns each checkpoint. Whoever manages RUM may not own gateway config; the API team needs to know whether traffic crosses an edge proxy before reaching the server.
 
-Xác nhận riêng rằng tài khoản đang xem được cả RUM và APM phù hợp. Nếu ứng dụng lab gửi sang một tổ chức hoặc site khác với nơi đang tìm trace, chỉnh bộ lọc màn hình sẽ không đưa dữ liệu về đúng nơi.
+Separately verify your account can view both the RUM app and APM service. If the lab app sends data to a different organization or site than where you search for traces, adjusting UI filters will never surface the link.
 
-Một bằng chứng hoàn chỉnh gồm resource RUM, request đã phát, server span tương ứng và đường nối có thể kiểm tra. Chỉ nhìn thấy một nút dẫn tới APM mà chưa kiểm tra nội dung trace vẫn có thể chọn nhầm lần gọi.
+Complete evidence includes the RUM resource, the transmitted request, the matching server span, and a verifiable link. Seeing a button leading to APM without checking the trace contents can still point to the wrong call.
 
-## 4. Gắn tên frontend và backend theo vai trò
+## 4. Name Frontend and Backend Services by Role
 
-Ví dụ frontend mang `service: storefront-web`, backend mang `service: cart-api`, còn dịch vụ tồn kho mang `service: inventory-api`. Tên khác nhau giúp hiểu ranh giới trách nhiệm. Không đổi mọi service thành một tên để làm chúng có vẻ đã kết nối.
+For example, frontend uses `service: storefront-web`, backend uses `service: cart-api`, and inventory uses `service: inventory-api`. Distinct names clarify ownership boundaries. Never merge every service under one name just to make them look connected.
 
-Tổ chức quy ước `env` để nhóm dữ liệu đúng môi trường, đồng thời giữ `version` theo bản phát hành thực của từng thành phần. Web phiên bản `web-lab-01` có thể gọi API phiên bản `api-lab-03`; số phiên bản của hai sản phẩm không cần bằng nhau.
+Use `env` consistently to group matching environments while keeping `version` tied to each component's actual release. Web `web-lab-01` can call API `api-lab-03`; the two components do not need matching version strings.
 
-Khi điều tra hồi quy sau deploy, ghi cả hai phiên bản và cửa sổ rollout. Nếu chỉ ghi version frontend, người đọc có thể bỏ qua thay đổi API xảy ra cùng lúc. Nếu chỉ giữ URL, họ có thể trộn request lab với request thật có cùng đường dẫn.
+When investigating post-deploy regressions, note both versions and rollout windows. Recording only the frontend version can hide a concurrent API change. Keeping only the URL can mix lab traffic with live traffic sharing the same path.
 
-Danh tính service hỗ trợ định hướng và phân nhóm. Quan hệ giữa một resource với đúng trace vẫn cần context truyền theo request và dữ liệu của lần xử lý đó.
+Service names orient and group data. Linking one resource to its exact trace still relies on request-level context propagation and that execution's spans.
 
-## 5. Cấu hình Browser RUM cho một API lab
+## 5. Browser RUM Configuration for a Lab API
 
-Ví dụ sau là mẫu tích hợp npm cho ứng dụng lab dùng Browser SDK tương thích. Giả định luồng consent của ứng dụng đã cho phép thu thập trước khi thực thi đoạn khởi tạo; SDK chỉ được khởi tạo một lần. Thay placeholder bằng cấu hình lab thực và chọn `site` theo tổ chức Datadog. Giá trị `datadoghq.com` bên dưới chỉ minh họa site US1.
+The following is an npm integration example for a lab app using a compatible Browser SDK. Assume the app's consent flow already allowed collection before initialization runs; initialize the SDK once. Replace placeholders with real lab settings and set `site` to match your Datadog organization (`datadoghq.com` illustrates US1).
 
 ```javascript
 import { datadogRum } from '@datadog/browser-rum';
@@ -91,7 +91,7 @@ function isLabCartApi(rawUrl) {
   }
 }
 
-// Chạy một lần sau quyết định consent của ứng dụng lab.
+// Run once after the lab app's consent decision.
 datadogRum.init({
   applicationId: '<RUM_APPLICATION_ID_LAB>',
   clientToken: '<CLIENT_TOKEN_LAB>',
@@ -117,54 +117,54 @@ datadogRum.init({
 });
 ```
 
-`allowedTracingUrls` chấp nhận matcher và cấu hình propagator. `traceSampleRate`, `traceContextInjection` và `propagateTraceBaggage` là các tham số tracing riêng. Đối chiếu kiểu và tùy chọn với [API RumInitConfiguration](https://datadoghq.dev/browser-sdk/interfaces/_datadog_browser-rum.RumInitConfiguration.html) của phiên bản đã cài.
+`allowedTracingUrls` accepts matchers and propagator configurations. `traceSampleRate`, `traceContextInjection`, and `propagateTraceBaggage` are dedicated tracing controls. Check types and options in [RumInitConfiguration API](https://datadoghq.dev/browser-sdk/interfaces/_datadog_browser-rum.RumInitConfiguration.html) for your installed version.
 
-Mẫu cố ý dùng sampling cao cho ít thao tác kiểm chứng trong lab. Khi áp dụng vào lưu lượng thật, chọn chính sách thu thập dựa trên nhu cầu điều tra và ngân sách. Không để một buổi kiểm chứng ngắn trở thành cấu hình thu thập toàn bộ vô thời hạn.
+The snippet intentionally uses high sampling for short lab verification. For live traffic, choose sampling based on investigation goals and budget—never leave short-term test sampling active indefinitely.
 
-Mẫu không ghi Replay vì mục tiêu bài là nối request với trace. Việc RUM có resource và trace không phụ thuộc vào việc có bản quay Session Replay cho cùng phiên.
+Replay is disabled here because the goal is linking requests to traces. Whether RUM captures resources and traces does not depend on having Session Replay recordings.
 
-## 6. Chọn URL theo origin và phạm vi API
+## 6. Match URLs by Origin and API Scope
 
-Chuỗi trong `allowedTracingUrls` được so khớp theo tiền tố URL; regex cần được ràng buộc rõ. Matcher dạng hàm cho phép kiểm tra thêm. Xem quy tắc tại [Connect RUM and Traces](https://docs.datadoghq.com/real_user_monitoring/correlate_with_other_telemetry/apm/?tab=browserrum).
+Strings in `allowedTracingUrls` match by URL prefix; regular expressions must be tightly anchored. Function matchers allow stricter checks. See rules in [Connect RUM and Traces](https://docs.datadoghq.com/real_user_monitoring/correlate_with_other_telemetry/apm/?tab=browserrum).
 
-Hàm trong ví dụ kiểm tra `origin` rồi mới kiểm tra path. Do đó các đầu vào sau có kết quả theo chính logic của hàm:
+The example matcher checks `origin` first, then `pathname`. Consequently, inputs evaluate as follows:
 
-| URL kiểm chứng của ví dụ | Match | Lý do |
+| Example test URL | Match | Reason |
 | --- | --- | --- |
-| `https://api.example.test/v1/cart` | Có | Đúng origin và prefix path |
-| `https://api.example.test/v1/items?limit=5` | Có | Query không thay đổi path được xét |
-| `https://api.example.test/admin` | Không | Ngoài phạm vi `/v1/` |
-| `https://api.example.test.evil.test/v1/cart` | Không | Host thuộc origin khác |
-| `https://third-party.example/v1/cart` | Không | Bên thứ ba |
-| `http://api.example.test/v1/cart` | Không | Scheme khác |
-| `https://api.example.test:8443/v1/cart` | Không | Port khác |
+| `https://api.example.test/v1/cart` | Yes | Exact origin and path prefix |
+| `https://api.example.test/v1/items?limit=5` | Yes | Query string does not alter checked path |
+| `https://api.example.test/admin` | No | Outside `/v1/` scope |
+| `https://api.example.test.evil.test/v1/cart` | No | Host belongs to another origin |
+| `https://third-party.example/v1/cart` | No | Third-party domain |
+| `http://api.example.test/v1/cart` | No | Different scheme |
+| `https://api.example.test:8443/v1/cart` | No | Different port |
 
-Các tên miền trên chỉ dùng minh họa, không phải địa chỉ để gửi thử lưu lượng. Nếu lab dùng port hoặc origin khác, cập nhật quy tắc có chủ đích rồi kiểm tra lại các trường hợp đúng và sai.
+These domain names are strictly illustrative, not endpoints to send traffic to. If your lab uses another port or origin, update the rule deliberately and test both positive and negative cases.
 
-Đừng mở matcher thành mọi URL chỉ vì một request chưa có trace. Trước tiên xem URL thực trong Network, gồm host, path và redirect. URL của RUM intake, CDN ảnh hoặc nhà cung cấp thanh toán không tự trở thành backend do nhóm mình quản lý.
+Never widen the matcher to all URLs simply because one request lacks a trace. Inspect the real URL in Network tools first, including host, path, and redirects. RUM intake URLs, image CDNs, and payment providers do not become your managed backends.
 
-## 7. Hai phía phải hiểu cùng định dạng context
+## 7. Both Sides Must Understand the Same Context Format
 
-Ví dụ dùng `tracecontext`, nên backend phải tiếp nhận W3C Trace Context. Nếu hệ thống dùng Datadog propagator hoặc một định dạng hỗ trợ khác, chọn định dạng phù hợp cho đường đi và phiên bản SDK; không thêm tất cả định dạng chỉ để thử vận may. Datadog mô tả tương thích OpenTelemetry tại [Correlate RUM and Traces](https://docs.datadoghq.com/opentelemetry/correlate/rum_and_traces/).
+Because the example uses `tracecontext`, the backend must accept W3C Trace Context. If your stack uses Datadog propagation or another supported format, pick the format compatible across the path and SDK version rather than enabling every format indiscriminately. OpenTelemetry compatibility is covered in [Correlate RUM and Traces](https://docs.datadoghq.com/opentelemetry/correlate/rum_and_traces/).
 
-Ở phía dịch vụ, tracing cần thực hiện hai chiều:
+On the service side, tracing must operate in both directions:
 
-1. Đọc context đến trước khi tạo span server tương ứng.
-2. Giữ active context trong quá trình xử lý đồng bộ hoặc bất đồng bộ.
-3. Truyền context phù hợp khi gọi HTTP tới dịch vụ tiếp theo.
-4. Gửi span qua đường thu nhận APM đã cấu hình.
+1. Extract incoming context before creating the server span.
+2. Preserve active context across synchronous and asynchronous execution.
+3. Inject context when making outbound HTTP calls to downstream services.
+4. Emit spans through the configured APM ingestion pipeline.
 
-Các tùy chọn extract và inject có thể khác nhau theo thư viện. Tài liệu [Trace Context Propagation](https://docs.datadoghq.com/tracing/trace_collection/trace_context_propagation/?tab=java) của Datadog phân biệt hai chiều này và cách tùy chỉnh theo ngôn ngữ.
+Extraction and injection defaults vary across libraries. Datadog's [Trace Context Propagation](https://docs.datadoghq.com/tracing/trace_collection/trace_context_propagation/?tab=java) explains both directions and per-language tuning.
 
-Nếu `cart-api` đọc đúng context nhưng thư viện gọi `inventory-api` không được instrument, đoạn đầu vẫn có thể nối được trong khi downstream bị tách. Lúc đó sửa phần truyền context giữa hai dịch vụ; thay cấu hình Browser RUM không khắc phục được một hop backend đã mất context.
+If `cart-api` extracts context properly while its HTTP client to `inventory-api` is uninstrumented, the first hop links while the downstream span breaks. Fix propagation between those two services; changing Browser RUM settings cannot repair a broken backend hop.
 
-Không tự ghép header bằng session ID, copy trace ID cũ vào mọi request hoặc ghi đè context do tracer đang quản lý. Mục tiêu là để instrumentation và propagator bảo toàn quan hệ của từng lần gọi.
+Never hand-craft headers from session IDs, reuse stale trace IDs across requests, or overwrite tracer-managed context. Let instrumentation and propagators maintain per-call causality.
 
-## 8. Cross-origin cần CORS phù hợp với header thực tế
+## 8. Cross-Origin Calls Need CORS Matching Actual Headers
 
-Giả sử frontend là `https://shop.example.test`, API là `https://api.example.test`. Hai origin khác nhau. Việc thêm tracing headers có thể làm phát sinh preflight. Browser kiểm tra method và headers qua request `OPTIONS`; kết quả preflight có thể được cache. Xem [hướng dẫn CORS của MDN](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS).
+Suppose the frontend is `https://shop.example.test` and the API is `https://api.example.test`. They are distinct origins. Adding tracing headers can trigger CORS preflight checks. The browser validates methods and headers via an `OPTIONS` request whose response may be cached. See [MDN CORS Guide](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS).
 
-Ví dụ trao đổi HTTP dưới đây được tự dựng cho một request POST JSON dùng W3C Trace Context. Danh sách header cần khớp request thật; đây không phải cấu hình server hoàn chỉnh.
+The HTTP exchange below is constructed for a JSON POST using W3C Trace Context. Header lists must match actual requests; this is not a full server configuration.
 
 ```http
 OPTIONS /v1/cart HTTP/1.1
@@ -181,243 +181,243 @@ Access-Control-Allow-Headers: content-type,traceparent,tracestate
 Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers
 ```
 
-Response của request POST thực cũng cần chính sách CORS phù hợp, chẳng hạn `Access-Control-Allow-Origin` tương ứng. Nếu có credential như cookie cross-origin, cần cấu hình credential và origin cụ thể theo chính sách ứng dụng; không dùng wildcard để thay thế việc xác định quyền truy cập.
+The actual POST response also requires compatible CORS headers, such as matching `Access-Control-Allow-Origin`. With cross-origin credentials like cookies, configure credentials and explicit origins per security policy—never substitute wildcards for access control.
 
-Nếu đổi propagator hoặc bật baggage, xem lại `Access-Control-Request-Headers` thực. Cấu hình cho `traceparent` và `tracestate` không bao quát tự động các header `x-datadog-*`, `b3` hay `baggage`.
+If you switch propagators or enable baggage, re-check actual `Access-Control-Request-Headers`. Allowing `traceparent` and `tracestate` does not automatically permit `x-datadog-*`, `b3`, or `baggage`.
 
-`Access-Control-Allow-Headers` cho phép header request. `Access-Control-Expose-Headers` có vai trò cho phép JavaScript đọc thêm header response. Đổi expose headers không giải quyết việc trình duyệt bị chặn trước khi gửi request đã instrument.
+`Access-Control-Allow-Headers` permits outbound request headers. `Access-Control-Expose-Headers` lets JavaScript read response headers. Changing expose headers will not fix requests blocked by preflight before leaving the browser.
 
-## 9. Gateway, CDN và reverse proxy là các điểm cần quan sát
+## 9. Gateways, CDNs, and Reverse Proxies Are Observation Checkpoints
 
-Lập bảng theo đường đi của ví dụ, dùng một request lab đã được nhận diện:
+Build a checkpoint table for one identified lab request:
 
-| Điểm kiểm tra | Bằng chứng cần đối chiếu | Câu hỏi tiếp theo |
+| Checkpoint | Evidence to compare | Next question |
 | --- | --- | --- |
-| Browser | Headers của request thực sau preflight | Context đã được thêm chưa? |
-| Edge nhận request | Sự hiện diện của tracing header, theo công cụ được phép | Edge đã nhận đúng request nào? |
-| Edge chuyển upstream | Chính sách forward hoặc context của span edge | Header được giữ hay context được tiếp nối? |
-| Server entry | Trace ID và parent relationship của span server | Tracer có extract đúng không? |
-| HTTP client backend | Span client và context downstream | Hop tiếp theo có cùng đường trace không? |
+| Browser | Actual request headers post-preflight | Was trace context injected? |
+| Edge ingress | Presence of tracing headers via approved tooling | Did the edge receive the right request? |
+| Edge upstream forward | Forwarding policy or edge span context | Were headers preserved or context continued? |
+| Server entry | Trace ID and parent relationship on server span | Did the tracer extract properly? |
+| Backend HTTP client | Client span and downstream context | Does the next hop share the trace? |
 
-Gateway có tracing có thể tạo span mới rồi truyền context tiếp. Khi đó parent ID thay đổi là điều có thể hợp lý. Điều cần xác minh là quan hệ tiếp nối, thay vì yêu cầu mọi byte header giữ nguyên qua mọi thành phần.
+An instrumented gateway can create its own span and forward updated context. A changing parent ID is normal there. Verify parent-child continuity rather than expecting every header byte to remain static across hops.
 
-Nếu proxy không được instrument và có chính sách lọc header, kiểm tra đúng allowlist hoặc cấu hình forward đang áp dụng. Nếu proxy có chủ đích restart trace ở ranh giới tin cậy, ghi lại quyết định kiến trúc và cơ chế liên kết được hỗ trợ; không tự bỏ chính sách bảo vệ để làm đường trace liền nét.
+If an uninstrumented proxy strips headers, check its exact allowlist or forwarding policy. If a proxy intentionally restarts traces at a trust boundary, document that architectural decision and supported link mechanism—never disable security boundaries just to make a trace continuous.
 
-Chỉ thu bằng chứng đủ cho chẩn đoán. Không ghi toàn bộ header request vào log dùng chung vì chúng có thể chứa credential hoặc dữ liệu nghiệp vụ không liên quan.
+Capture only the evidence needed for diagnostics. Never dump full request headers into shared logs, as they may carry credentials or unrelated business data.
 
-## 10. Xác minh từ Browser Network trước
+## 10. Verify in Browser Network Tools First
 
-Thực hiện một thao tác được kiểm soát sau khi SDK đã khởi tạo, chẳng hạn mở giỏ hàng chứa sản phẩm giả. Mở Developer Tools, tìm đúng Fetch/XHR theo method, URL và thời điểm.
+Perform a controlled action after SDK initialization, such as opening a cart with fake items. In Developer Tools, locate the exact Fetch/XHR request by method, URL, and timestamp.
 
-Tại request thực, kiểm tra:
+On the actual request, verify:
 
-- Đích có đúng origin và path theo matcher không.
-- Context có đúng định dạng đã chọn không.
-- Nếu có preflight, server có trả lời cho bộ headers thực không.
-- Request có được gửi tiếp, bị chặn CORS, bị hủy hay nhận response không.
-- Có redirect, cache hoặc Service Worker làm đường đi khác giả định ban đầu không.
+- Target matches the expected origin and path in your matcher.
+- Trace context uses the selected format.
+- If preflight occurred, the server permitted all actual headers.
+- The request succeeded, failed CORS, aborted, or received a response.
+- Redirects, caches, or Service Workers did not alter the expected path.
 
-Tài liệu Datadog giới hạn liên kết tracing này ở các request phát sau khi SDK được khởi tạo; tài liệu HTML đầu tiên và request quá sớm không có bảo đảm liên kết theo cơ chế đó. Xem [giới hạn Browser RUM–APM](https://docs.datadoghq.com/real_user_monitoring/correlate_with_other_telemetry/apm/?tab=browserrum).
+Datadog limits this trace linking to requests issued after SDK initialization; the initial HTML document and ultra-early requests are not guaranteed to link via this mechanism. See [Browser RUM–APM Limitations](https://docs.datadoghq.com/real_user_monitoring/correlate_with_other_telemetry/apm/?tab=browserrum).
 
-Việc thu được resource sớm và việc chèn context trước khi request rời trình duyệt là hai vấn đề khác nhau. Không suy luận rằng một resource xuất hiện trong danh sách có nghĩa Browser SDK đã kịp thêm tracing header cho lần gọi ấy.
+Collecting an early resource and injecting context before the request leaves the browser are two separate steps. Seeing a resource in RUM does not prove the Browser SDK had initialized in time to inject tracing headers on that request.
 
-Không dùng cURL thay cho toàn bộ kiểm chứng trình duyệt. Một HTTP client gửi thành công chưa chứng minh browser đã vượt qua kiểm tra CORS hoặc SDK đã instrument đúng thời điểm.
+Never rely solely on `curl` instead of browser testing. A passing CLI HTTP call does not prove browsers cleared CORS preflight or that the SDK instrumented the call on time.
 
-## 11. Đi từ RUM resource tới APM rồi quay lại
+## 11. Navigate from RUM Resource to APM and Back
 
-Trong Datadog, chọn đúng RUM application, môi trường và cửa sổ thời gian. Mở view chứa thao tác giỏ hàng, tìm resource API đã đối chiếu ở Browser Network. Kiểm tra URL, method, status và thời lượng của resource đó.
+In Datadog, open the matching RUM application, environment, and time window. Open the view containing the cart action and locate the API resource observed in Browser Network. Check its URL, method, status, and duration.
 
-Tài liệu Datadog nêu truy vấn `@_dd.trace_id:*` để tìm resource có trace reference và mô tả điều hướng hai chiều giữa RUM và APM. Tham khảo [Correlate RUM and Traces](https://docs.datadoghq.com/opentelemetry/correlate/rum_and_traces/). Tên vùng giao diện có thể khác theo phiên bản sản phẩm; chọn phần trace của đúng resource.
+Datadog documentation notes querying `@_dd.trace_id:*` to find resources carrying trace references and navigating bidirectionally between RUM and APM. See [Correlate RUM and Traces](https://docs.datadoghq.com/opentelemetry/correlate/rum_and_traces/). UI section names vary slightly by product version; select the trace section of that specific resource.
 
 ```text
 @type:resource @_dd.trace_id:*
 ```
 
-Truy vấn trên là điểm bắt đầu trong RUM Explorer, cần thêm bộ lọc application, env, host hoặc view tương ứng. Có trace reference chưa chứng minh trace còn mở được tại thời điểm điều tra; tiếp tục kiểm tra trong APM.
+This query is a starting point in RUM Explorer—add filters for application, env, host, or view. Having a trace reference does not guarantee the trace is still openable when investigating; verify inside APM.
 
-Khi trace mở được, xác nhận server span có đúng service và endpoint, đúng cửa sổ thời gian và chuỗi downstream hợp lý. Nếu quay lại RUM, kiểm tra resource đang xem có đúng lần gọi ban đầu, nhất là khi trang polling liên tục hoặc có retry.
+Once the trace opens, confirm the server span matches the right service, endpoint, time window, and downstream chain. When jumping back to RUM, verify the resource corresponds to the original action, especially if the page polls or retries.
 
-Lưu liên kết điều tra theo quyền truy cập của nhóm và ghi bối cảnh tối thiểu. Đồng nghiệp mở được một trace nhưng thiếu phiên bản web hoặc view sẽ khó hiểu tại sao người dùng gặp vấn đề ở thao tác đó.
+Share investigation links within team permissions alongside minimal context. A teammate opening a trace without knowing the web version or view cannot easily tell why a user interaction broke.
 
-## 12. Sampling có nhiều lớp và nhiều mục tiêu
+## 12. Sampling Operates in Multiple Layers with Different Goals
 
-`sessionSampleRate` điều khiển mức thu thập session RUM; `sessionReplaySampleRate` áp dụng trong phạm vi session được thu thập để chọn Replay. Hai tham số này không thay nhau. Xem [hướng dẫn Browser RUM sampling](https://docs.datadoghq.com/real_user_monitoring/guide/sampling-browser-plans/).
+`sessionSampleRate` governs RUM session collection; `sessionReplaySampleRate` selects Replay within collected RUM sessions. Neither parameter replaces the other. See [Browser RUM Sampling Guide](https://docs.datadoghq.com/real_user_monitoring/guide/sampling-browser-plans/).
 
-`traceSampleRate` là điều khiển tracing từ browser. Với `traceContextInjection: 'sampled'`, phần không được browser chọn không bị áp quyết định sampling của browser; backend tiếp tục theo chính sách của mình. Nó không bảo đảm mọi trace backend đều nối ngược về một RUM resource. Xem [cách phối hợp sampling RUM–APM](https://docs.datadoghq.com/real_user_monitoring/correlate_with_other_telemetry/apm/?tab=browserrum).
+`traceSampleRate` controls tracing decisions from the browser. With `traceContextInjection: 'sampled'`, requests unsampled by the browser receive no browser sampling override, leaving the backend to apply its own policy. This does not guarantee every backend trace maps back to a RUM resource. See [RUM–APM Sampling Coordination](https://docs.datadoghq.com/real_user_monitoring/correlate_with_other_telemetry/apm/?tab=browserrum).
 
-Trong một lần kiểm chứng thiếu trace, ghi rõ cấu hình thực của cả browser lẫn backend. Đừng kết luận propagation hỏng chỉ từ một request không được chọn mẫu. Ngược lại, nâng sampling cũng không sửa được header bị proxy bỏ hoặc tracer không hoạt động.
+When a verification run lacks a trace, record actual settings on both browser and backend. Never assume propagation failed solely because one request was unsampled. Conversely, raising sampling cannot fix headers stripped by a proxy or a misconfigured tracer.
 
-Không dùng phép nhân đơn giản các tỷ lệ cấu hình để khẳng định tỷ lệ request liên kết quan sát được. Đơn vị chọn mẫu có thể khác đơn vị request; lưu lượng mỗi phiên và quan hệ giữa quyết định chọn mẫu cũng khác nhau. Tài liệu [nâng cấp Browser SDK](https://docs.datadoghq.com/real_user_monitoring/guide/browser-sdk-upgrade/) nêu thay đổi sampling xác định theo session ở v7, nên cần ghi rõ phiên bản khi phân tích.
+Do not multiply raw configured rates together to predict observed linked-request percentages. Sampling units vary across sessions and requests, and interactions per session differ. The [Browser SDK Upgrade Guide](https://docs.datadoghq.com/real_user_monitoring/guide/browser-sdk-upgrade/) notes deterministic session-level sampling changes in v7, so record SDK versions during analysis.
 
-Đối với bài lab ít request, sampling cao giúp giảm một nguồn nhiễu. Khi vận hành, đo kết quả thực theo cohort thay vì coi tỷ lệ cấu hình là cam kết độ phủ.
+For small lab tests, high sampling removes one variable. In live traffic, measure actual cohort coverage rather than treating configured rates as guaranteed coverage.
 
-## 13. Ingestion khác retention và khả năng mở lại trace
+## 13. Ingestion Differs from Retention and Trace Availability
 
-Trace phải đi qua pipeline thu nhận trước khi có thể được giữ lại theo chính sách lưu trữ. Retention filter tác động lên span đã được ingest; một filter không thể phục hồi request chưa từng được instrument hoặc span chưa từng được gửi. Xem [Trace Retention](https://docs.datadoghq.com/tracing/trace_pipeline/trace_retention/).
+Traces must pass through ingestion before retention filters can keep them. Retention filters act on ingested spans; no filter can restore an uninstrumented request or unsent span. See [Trace Retention](https://docs.datadoghq.com/tracing/trace_pipeline/trace_retention/).
 
-Một tình huống thường gặp là resource còn có trace reference nhưng không tìm được trace trong cửa sổ lịch sử đang xem. Tách các câu hỏi:
+A common situation is seeing a trace reference on a resource that no longer opens in the current search window. Separate four questions:
 
-1. Trace có từng đến Datadog ở thời điểm request xảy ra không?
-2. Dữ liệu có thuộc phạm vi retention còn hiệu lực không?
-3. Bộ lọc env, service, thời gian và quyền truy cập có đúng không?
-4. Có đang chọn tập dữ liệu tìm kiếm phù hợp với tình trạng trace không?
+1. Did the trace reach Datadog when the request ran?
+2. Is the trace still within active retention?
+3. Are env, service, time range, and access permissions right?
+4. Are you searching the matching dataset for that trace's retention status?
 
-Trong lab, kiểm chứng sớm sau thao tác rồi ghi lại bằng chứng. Nếu chờ lâu mới mở lần đầu, khó phân biệt lỗi truyền context với giới hạn lưu trữ.
+In the lab, inspect promptly after triggering the action and save evidence. Waiting too long makes distinguishing propagation bugs from retention expiration difficult.
 
-Đối với vận hành dài hạn, chọn nhóm endpoint hoặc hành trình cần giữ bằng chứng để điều tra, xác định owner và ngân sách. Mở rộng retention là một thay đổi chính sách dữ liệu; không mặc nhiên là cách sửa mọi trường hợp thiếu liên kết.
+Longer term, decide which endpoints or journeys merit retained traces, assigning owners and budgets. Expanding retention is a data-policy decision—not a blanket fix for broken links.
 
-## 14. Resource duration và server span đo hai ranh giới
+## 14. Resource Duration and Server Spans Measure Different Boundaries
 
-Performance Resource Timing mô tả các mốc trong quá trình lấy resource của browser. Một số trường bị giới hạn với resource cross-origin nếu không có `Timing-Allow-Origin` phù hợp. Đây là vấn đề khả năng nhìn timing, khác với CORS cho request và khác với trace propagation. Xem [PerformanceResourceTiming trên MDN](https://developer.mozilla.org/en-US/docs/Web/API/PerformanceResourceTiming).
+Performance Resource Timing exposes browser fetch phases. Cross-origin assets withhold detailed timings without `Timing-Allow-Origin`. This visibility rule differs from request CORS and trace propagation. See [MDN PerformanceResourceTiming](https://developer.mozilla.org/en-US/docs/Web/API/PerformanceResourceTiming).
 
-Ví dụ, resource ở browser mất 1.200 ms, còn server span của `cart-api` mất 750 ms. Phần chênh không tự bằng “network latency = 450 ms”. Hai khoảng đo có thể có điểm đầu và điểm cuối khác nhau, đồng thời có proxy, xếp hàng, kết nối, tải response hoặc các đoạn không được instrument.
+Suppose the browser resource takes 1,200 ms while `cart-api`'s server span takes 750 ms. The difference does not automatically equal "450 ms of network latency." Start and end boundaries can differ, alongside proxies, queueing, connections, response downloads, or uninstrumented segments.
 
-Tương tự, action hiển thị kết quả có thể mất lâu hơn cả resource vì còn parse dữ liệu, chạy JavaScript và render. Cần đặt ba lớp cạnh nhau:
+Likewise, UI action completion can take longer than the resource due to JSON parsing, JavaScript execution, and rendering. Place all three layers side by side:
 
-| Khoảng đo | Câu hỏi thích hợp |
+| Interval | Appropriate question |
 | --- | --- |
-| Hành động hoặc readiness ở frontend | Người dùng chờ kết quả hữu ích bao lâu? |
-| HTTP resource của browser | Lần lấy dữ liệu này diễn ra ra sao? |
-| Server và downstream spans | Backend đã tiêu thời gian ở thao tác nào? |
+| Frontend action or readiness | How long did the user wait for a usable result? |
+| Browser HTTP resource | How did this data fetch perform? |
+| Server and downstream spans | Where did the backend spend time? |
 
-Không cộng mọi span con vì các nhánh có thể chạy song song và span cha có thể bao trùm span con. Không trừ hai số tổng rồi gắn nhãn nguyên nhân nếu chưa có bằng chứng thời gian ở ranh giới tương ứng.
+Do not sum every child span, since branches run in parallel and parent spans wrap children. Never subtract two totals and label the remainder a cause without boundary-level timing proof.
 
-## 15. Tình huống: nút giỏ hàng chờ hơn hai giây
+## 15. Scenario: Cart Button Waits Over Two Seconds
 
-Giả sử một phiên lab có timeline tự dựng:
+Suppose a lab session yields this constructed timeline:
 
 ```text
-0 ms       Người dùng mở giỏ hàng
-120 ms     Frontend phát GET /v1/cart
-1.520 ms   Resource hoàn tất, tổng resource khoảng 1.400 ms
-2.250 ms   Giao diện hiển thị giỏ hàng đầy đủ
+0 ms       User opens cart
+120 ms     Frontend sends GET /v1/cart
+1,520 ms   Resource finishes, total resource roughly 1,400 ms
+2,250 ms   UI displays complete cart
 ```
 
-Trace của đúng resource cho thấy server span khoảng 1.100 ms. Trong đó, một thao tác gọi tồn kho kéo dài khoảng 900 ms; các span khác nhỏ hơn. Điều này tạo hai hướng kiểm tra độc lập:
+The linked trace shows a server span around 1,100 ms, containing an inventory call of roughly 900 ms with smaller sibling spans. This reveals two independent investigation tracks:
 
-- Trong request đã chọn, backend có một nhánh tồn kho chiếm phần đáng kể thời gian server.
-- Sau khi resource hoàn tất, frontend vẫn cần thêm thời gian trước khi hiển thị kết quả hữu ích.
+- On the selected request, the backend spent most of its server time in an inventory call.
+- After the resource finished, the frontend spent additional time before rendering a usable result.
 
-Đừng tổng hợp thành kết luận “tồn kho gây toàn bộ 2.250 ms”. Tiếp tục đối chiếu span tồn kho, log theo context có sẵn, và các tín hiệu hạ tầng trong cùng khoảng thời gian. Phía frontend cần xem long task, xử lý dữ liệu và render tương ứng.
+Do not collapse this into "inventory caused all 2,250 ms." Inspect the inventory span, correlated logs if available, and infrastructure metrics in the same window. On the frontend, inspect long tasks, data processing, and rendering.
 
-Thử nghiệm có thể tách thành thay đổi tối ưu lời gọi tồn kho và thay đổi render giỏ hàng, mỗi lần có giả thuyết riêng. Đo lại cùng thao tác, dữ liệu giả, thiết bị và mức tải để thấy cơ chế nào thực sự cải thiện.
+Experiments can separate optimizing the inventory call from optimizing cart rendering, each testing its own hypothesis. Re-measure under identical interactions, fake data, devices, and load to verify which change actually helps.
 
-Một trace giải thích một lần xử lý. Trước khi quyết định rollout rộng, so sánh thêm phân phối và số mẫu của nhóm người dùng liên quan.
+One trace explains one execution. Before rolling out broadly, check distributions and sample counts across the affected cohort.
 
-## 16. Retry, polling và cache làm quan hệ khó đọc hơn
+## 16. Retries, Polling, and Caching Complicate Correlation
 
-Giả sử frontend gọi `GET /v1/cart`, nhận timeout rồi retry. Có thể có hai resource và hai lần xử lý backend khác nhau. Cùng path, cùng session và cách nhau rất ít thời gian vẫn chưa đủ coi đó là một request.
+Suppose the frontend calls `GET /v1/cart`, times out, and retries. That can yield two resources and two backend executions. Matching path, session, and close timestamps are not enough to assume one request.
 
-Khi chọn resource, ghi thứ tự lần thử, thời điểm, status và kết quả người dùng nhìn thấy. Nếu request đầu bị hủy từ browser, backend có thể vẫn đang làm việc tùy kiến trúc và cơ chế hủy; đừng dùng trạng thái frontend để suy đoán chắc chắn vòng đời server.
+When picking a resource, log attempt order, timestamp, status, and visible user outcome. If the browser cancels the first request, the server may still keep running depending on architecture and cancellation support; never infer server lifecycle solely from browser cancellation.
 
-Polling có thể tạo nhiều request đúng về kỹ thuật nhưng không phải request quan trọng cho thao tác hiện tại. Xác định thao tác nào cần dữ liệu nào, rồi chọn lần gọi tương ứng thay vì mở trace đầu tiên trong cửa sổ.
+Polling emits technically valid requests unrelated to the specific user action under investigation. Identify which call supplied the action's data rather than grabbing the first trace in the window.
 
-Nếu browser hoặc CDN trả dữ liệu từ cache mà không gọi origin, việc không có server trace ở origin có thể phù hợp với đường đi thực. Xác minh cache và edge trước khi tăng sampling hoặc kết luận SDK hỏng.
+If a browser or CDN serves a cached response without hitting origin, missing origin traces match real execution. Verify caches and edge layers before cranking up sampling or blaming the SDK.
 
-Nếu Service Worker tham gia, ghi rõ request bị xử lý ở đâu và runtime nào phát yêu cầu tiếp. Đừng giả định toàn bộ đường gọi được instrument giống HTTP phát trực tiếp từ trang.
+If a Service Worker intercepts requests, note where handling occurs and which runtime issues the downstream fetch. Do not assume intercepted fetches behave identically to direct page HTTP calls.
 
-## 17. Có lỗi frontend nhưng không có server error, và ngược lại
+## 17. Frontend Failures Without Server Errors, and Vice Versa
 
-HTTP 200 ở resource chỉ xác nhận mã trạng thái của response. Ứng dụng có thể không xử lý được payload, vi phạm hợp đồng dữ liệu hoặc phát sinh lỗi render sau đó. Khi điều tra, xem error frontend và logic nghiệp vụ liên quan mà không thu toàn bộ response body vào telemetry.
+An HTTP 200 resource confirms only transport status. The app can still fail to parse payloads, trip over schema mismatches, or throw rendering errors afterward. Inspect frontend errors and app logic without shipping entire response bodies in telemetry.
 
-Ở chiều ngược lại, một downstream span có lỗi có thể được backend xử lý bằng fallback. Người dùng vẫn thấy màn hình thành công nhưng chất lượng hoặc độ trễ thay đổi. Cần đọc đường điều khiển của request thay vì đồng nhất mọi span lỗi với sự cố mà người dùng đã nhìn thấy.
+Conversely, a failing downstream span may be handled by a backend fallback. Users still see a working screen, though quality or latency shifts. Read the request execution flow rather than equating every error span with a user-visible failure.
 
-CORS hoặc lỗi kết nối có thể khiến browser không đọc được một response dù backend đã xử lý yêu cầu. Bằng chứng Network và server giúp phân biệt với trường hợp request bị chặn trước khi rời browser.
+CORS or connection errors can block the browser from reading a response even though the server processed the request. Network evidence and server logs distinguish that from requests blocked before leaving the browser.
 
-Khi viết kết luận, tách bốn trạng thái: thao tác người dùng, request browser, kết quả backend và kết quả hiển thị. Chỉ ghép chúng thành nguyên nhân khi quan hệ đã được kiểm tra.
+In conclusions, separate four states: user action, browser request, backend result, and displayed UI. Combine them into a causal chain only after verifying links.
 
-## 18. Chẩn đoán theo điểm đầu tiên mất bằng chứng
+## 18. Diagnose at the First Point Where Evidence Disappears
 
-| Triệu chứng | Kiểm tra gần nhất | Hướng xử lý theo bằng chứng |
+| Symptom | Nearest check | Evidence-driven action |
 | --- | --- | --- |
-| Không có session hoặc resource RUM | SDK, consent, sampling, intake và bộ lọc | Khôi phục việc thu nhận RUM trước |
-| Có resource, không có tracing headers | Init timing, URL matcher, propagator và sampling | Kiểm chứng trên một request mới sau init |
-| Preflight thất bại | Bộ method và headers thực, response OPTIONS | Sửa CORS đúng origin và nhu cầu request |
-| Browser gửi context, server không nhận | Đường edge/proxy và chính sách forwarding | Khoanh hop làm mất context |
-| Server nhận context nhưng mở trace mới | Extractor, định dạng và chính sách tiếp nối | Đối chiếu cấu hình tracer của runtime |
-| Server span có nhưng downstream tách | Instrumentation HTTP client và async context | Sửa ở hop backend bị đứt |
-| Trace reference có, trace không mở được | Thời gian, retention, quyền và phạm vi dữ liệu | Phân biệt liên kết với khả năng lưu/mở lại |
-| Trace mở được nhưng không đúng request | Retry, polling, redirect và cửa sổ thời gian | Chọn lại resource với định danh phù hợp |
-| Backend nhanh nhưng người dùng vẫn chậm | Resource timing, long tasks và readiness | Điều tra phần ngoài server span |
+| No RUM session or resource | SDK, consent, sampling, intake, and filters | Restore RUM ingestion first |
+| Resource exists without tracing headers | Init timing, URL matcher, propagator, and sampling | Test on a fresh post-init request |
+| Preflight fails | Actual methods and headers, OPTIONS response | Fix CORS for exact origin and request needs |
+| Browser sends context, server misses it | Edge/proxy path and forwarding rules | Isolate the hop dropping headers |
+| Server gets context yet starts new trace | Extractor, format, and continuation rules | Verify runtime tracer settings |
+| Server span exists yet downstream breaks | HTTP client instrumentation and async context | Fix the broken backend hop |
+| Trace reference exists yet trace won't open | Age, retention, permissions, and data tier | Distinguish linking from storage/retrieval |
+| Trace opens yet matches wrong request | Retries, polling, redirects, and time window | Re-select resource using exact identifiers |
+| Backend fast yet user still waits | Resource timing, long tasks, and readiness | Investigate work outside the server span |
 
-Datadog liệt kê ad blocker, hạn chế mạng, CSP và thứ tự khởi tạo là những nguyên nhân thiếu dữ liệu Browser RUM. Xem [Troubleshooting Browser SDK Issues](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/troubleshooting/). Với một browser không gửi được RUM, sửa extractor backend sẽ không tạo ra session còn thiếu.
+Datadog lists ad blockers, network restrictions, CSP, and init order among reasons Browser RUM data goes missing. See [Troubleshooting Browser SDK Issues](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/troubleshooting/). When a browser cannot emit RUM, adjusting backend extractors will not materialize missing sessions.
 
-Bảng trên là cách tổ chức điều tra, không phải danh sách thay đổi cần áp dụng đồng loạt. Mỗi lần chọn một giả thuyết, một bằng chứng xác nhận hoặc bác bỏ, rồi kiểm tra lại.
+This table structures investigations—not a checklist of changes to apply simultaneously. Test one hypothesis, gather confirming or refuting evidence, and re-verify.
 
-## 19. Giữ context trong phạm vi tin cậy
+## 19. Keep Context Within Trust Boundaries
 
-Trace context là dữ liệu từ client và có thể bị tạo hoặc sửa ngoài luồng ứng dụng bình thường. Không dùng trace ID, sampled flag hoặc một giá trị baggage để xác thực người dùng, phân quyền hoặc quyết định nghiệp vụ. Các cân nhắc tin cậy được nêu trong [phần bảo mật của W3C Trace Context](https://www.w3.org/TR/trace-context/#security-considerations).
+Trace context arrives from clients and can be forged or modified outside normal app flows. Never use a trace ID, sampled flag, or baggage entry for authentication, authorization, or business decisions. Security guidance appears in [W3C Trace Context Security Considerations](https://www.w3.org/TR/trace-context/#security-considerations).
 
-Browser SDK v7 bật `propagateTraceBaggage` theo mặc định; tùy chọn liên quan việc truyền user/account context và có thể làm thay đổi yêu cầu CORS. Ví dụ bài học đặt `false` rõ ràng vì không cần truyền danh tính đó. Xem [hướng dẫn nâng cấp Browser SDK](https://docs.datadoghq.com/real_user_monitoring/guide/browser-sdk-upgrade/).
+Browser SDK v7 enables `propagateTraceBaggage` by default; this affects passing user/account context and can alter CORS preflight headers. The lesson snippet sets `false` explicitly because identity propagation is unneeded there. See [Browser SDK Upgrade Guide](https://docs.datadoghq.com/real_user_monitoring/guide/browser-sdk-upgrade/).
 
-Không đưa email, access token, số thẻ hoặc ID nghiệp vụ nhạy cảm vào trace header tự dựng. Hạn chế URL query chứa bí mật ngay ở thiết kế ứng dụng; việc mask nội dung Replay không tự xử lý toàn bộ metadata URL, error hoặc log.
+Never inject emails, access tokens, card numbers, or sensitive business IDs into custom trace headers. Avoid putting secrets in URL query parameters in app design; Replay masking does not sanitize every URL, error, or log field.
 
-Khi gửi bằng chứng điều tra, ưu tiên liên kết nội bộ và các trường đã giảm nhạy cảm. Nếu cần xem header, chỉ kiểm tra các trường cần thiết ở môi trường được phép; không phát tán HAR đầy đủ chứa cookie hoặc authorization.
+When sharing evidence, prefer internal links and redacted attributes. If inspecting headers, view only needed fields in authorized environments—never distribute full HAR captures holding cookies or authorization tokens.
 
-## 20. Đo độ phủ liên kết và chi phí bằng mẫu số rõ ràng
+## 20. Measure Correlation Coverage and Cost with Clear Denominators
 
-Một chỉ số vận hành tự định nghĩa cho cohort có thể là:
-
-```text
-Độ phủ trace reference trong cohort RUM
-  = số resource HTTP đủ điều kiện có trace reference
-    / số resource HTTP đủ điều kiện được quan sát trong RUM
-```
-
-Phải định nghĩa “đủ điều kiện”: đúng application, env, first-party API, loại request, cửa sổ thời gian và phiên bản cấu hình. Chỉ số này mô tả tập resource RUM quan sát được, không phải toàn bộ request của mọi người truy cập.
-
-Theo dõi thêm tỷ lệ reference có thể mở thành trace trong điều kiện truy cập và cửa sổ điều tra đã chọn. Đó là chỉ số khác, chịu tác động của việc thu nhận và lưu trữ. Gộp hai chỉ số sẽ làm khó phân biệt propagation hỏng với trace không còn khả dụng.
-
-Khi thay sampling hoặc SDK, đối chiếu byte ingest và số span indexed, cùng service/env và ingestion reason. Datadog cung cấp các usage metrics như `datadog.estimated_usage.apm.ingested_bytes` và `datadog.estimated_usage.apm.indexed_spans`; xem [APM Usage Metrics](https://docs.datadoghq.com/tracing/trace_pipeline/metrics/).
-
-Một phiên có thể phát nhiều request và mỗi request có nhiều span. Vì thế không dự toán chi phí APM chỉ bằng số session RUM. Đặt owner, cửa sổ thử, tín hiệu sử dụng và điều kiện thu hồi trước khi tăng độ phủ thu thập trên lưu lượng lớn.
-
-## 21. Thực hành nối một request lab tới backend
-
-Bài thực hành này là hướng dẫn để người học tự làm trên lab, không phải kết quả đã thực thi. Cần một frontend và API do nhóm quản lý, có dữ liệu giả, Browser SDK phù hợp, APM đang hoạt động và quyền xem telemetry liên quan.
-
-1. **Chọn một đường gọi.** Ghi view, method, URL, service backend và các hop proxy. Chọn request phát sau init và không dùng thao tác thanh toán thật.
-2. **Giữ phạm vi nhỏ.** Bật tracing cho đúng origin/path lab, chọn một propagator mà backend hỗ trợ, kiểm tra consent và giới hạn lượng request.
-3. **Xác minh browser.** Thực hiện một thao tác, kiểm tra request thực, tracing headers và preflight nếu có. Không chỉ xác minh bằng HTTP client ngoài browser.
-4. **Xác minh RUM.** Mở đúng application/env/window, tìm resource tương ứng và kiểm tra trace reference.
-5. **Xác minh APM.** Mở trace, đối chiếu server span, service, endpoint, parent relationship và downstream. Quay lại đúng resource ban đầu.
-6. **Tạo một tình huống chậm có kiểm soát.** Dùng khả năng mô phỏng được chuẩn bị trong lab, chẳng hạn trì hoãn ở một endpoint thử; tránh phát tải hoặc thay đổi dịch vụ dùng chung.
-7. **Đối chiếu ranh giới.** So resource timing, server span và thời điểm UI sẵn sàng. Ghi điều biết được và phần chưa được instrument.
-8. **Thu hồi cấu hình thử.** Trả chính sách sampling và mô phỏng về trạng thái lab đã thỏa thuận, giữ lại ghi chép kết quả đã giảm dữ liệu nhạy cảm.
-
-Có thể thử trường hợp âm bằng cách chọn một URL lab nằm ngoài matcher và xác minh hành vi dự kiến. Không phá CORS hoặc tắt tracer trên môi trường dùng chung để tạo lỗi minh họa.
-
-Tiêu chí đạt của bài thực hành là giải thích được đường đi của một request cụ thể và chứng minh bằng RUM cùng APM. Chỉ thấy một flame graph hoặc chỉ có ảnh header chưa hoàn thành chuỗi bằng chứng.
-
-## 22. Mẫu bàn giao điều tra liên kết RUM–APM
+A self-defined operational metric for a cohort could be:
 
 ```text
-Phạm vi:
-  RUM application, site/tổ chức và env:
-  Service/version frontend và backend:
-  View, cửa sổ thời gian, loại browser:
-
-Request đã chọn:
-  Method và URL đã giảm dữ liệu nhạy cảm:
-  Lần thử, trạng thái và thời lượng resource:
-  Đường proxy/CDN/Service Worker nếu có:
-
-Chuỗi liên kết:
-  Thời điểm SDK init và matcher đang áp dụng:
-  Propagator và bằng chứng header cần thiết:
-  Resource RUM, trace reference và server span:
-  Downstream nối đúng hoặc hop mất context:
-
-Phân tích:
-  Kết quả người dùng nhìn thấy:
-  Ranh giới resource, server và readiness:
-  Sampling, retention hoặc giới hạn quan sát:
-  Giả thuyết, bằng chứng và điều chưa kết luận:
-
-Hành động:
-  Thay đổi đề xuất và owner:
-  Cách kiểm chứng, phạm vi rollout và thu hồi:
-  Tác động tới dữ liệu thu thập và ngân sách:
+Trace reference coverage in RUM cohort
+  = eligible HTTP resources with trace reference
+    / eligible HTTP resources observed in RUM
 ```
 
-Liên kết trình duyệt với backend có giá trị khi người vận hành giữ được danh tính của từng request qua các ranh giới. Chọn đúng resource, truyền context tương thích, kiểm tra từng hop và hiểu sampling cùng retention sẽ giúp chuyển từ trải nghiệm người dùng tới bằng chứng backend. Kết hợp trace với timing frontend, log và hạ tầng để chọn thay đổi có thể kiểm chứng trong đúng phạm vi sự cố.
+Define "eligible" explicitly: right application, env, first-party API, request type, time window, and config version. This describes observed RUM resources, not every HTTP request from all visitors.
+
+Track separately what share of references open into traces under chosen permissions and windows. That reflects ingestion and retention rather than propagation. Blending both hides whether propagation broke or traces expired.
+
+When tuning sampling or upgrading SDKs, monitor ingested bytes and indexed spans by service, env, and ingestion reason. Datadog provides usage metrics like `datadog.estimated_usage.apm.ingested_bytes` and `datadog.estimated_usage.apm.indexed_spans`; see [APM Usage Metrics](https://docs.datadoghq.com/tracing/trace_pipeline/metrics/).
+
+One session generates multiple requests and each request emits multiple spans. Never forecast APM costs solely from RUM session counts. Define an owner, test window, usage metrics, and rollback triggers before raising collection on high traffic.
+
+## 21. Hands-On: Connecting a Lab Request to the Backend
+
+This exercise is a guide for learners to run in a lab, not pre-executed results. You need a team-managed frontend and API with synthetic data, a compatible Browser SDK, active APM, and permissions to view related telemetry.
+
+1. **Pick one call path.** Note view, method, URL, backend service, and proxy hops. Pick a post-init request and avoid real payment actions.
+2. **Keep scope narrow.** Enable tracing for just the lab origin/path, pick one propagator the backend supports, verify consent, and keep request volume small.
+3. **Verify in browser.** Trigger one action and inspect the real request, tracing headers, and preflight if any. Never verify solely with a non-browser HTTP client.
+4. **Verify in RUM.** Open the right application, env, and window, locate the resource, and confirm its trace reference.
+5. **Verify in APM.** Open the trace, verify server span, service, endpoint, parent link, and downstream spans, then navigate back to the exact original resource.
+6. **Introduce controlled slowness.** Use a lab-prepared slowdown mechanism such as an artificial delay on a test endpoint; avoid generating load or altering shared services.
+7. **Compare boundaries.** Compare resource timing, server span duration, and UI readiness timing. Record what is known and what remains uninstrumented.
+8. **Revert test settings.** Restore agreed lab sampling and slowdown flags while saving redacted findings.
+
+You can add a negative test using a lab URL outside the matcher to verify expected exclusion. Never break CORS or turn off tracers on shared environments to stage failures.
+
+Success means explaining a single request's path end-to-end with paired evidence from RUM and APM. A lone flame graph or header screenshot does not complete the chain.
+
+## 22. RUM–APM Correlation Investigation Handover Template
+
+```text
+Scope:
+  RUM application, site/organization, and env:
+  Frontend and backend service/version:
+  View, time window, browser type:
+
+Selected request:
+  Method and redacted URL:
+  Attempt number, status, and resource duration:
+  Proxy/CDN/Service Worker path if applicable:
+
+Correlation chain:
+  SDK init timing and active URL matcher:
+  Propagator and required header evidence:
+  RUM resource, trace reference, and server span:
+  Verified downstream links or hop losing context:
+
+Analysis:
+  User-visible outcome:
+  Resource, server, and readiness boundaries:
+  Sampling, retention, or visibility limits:
+  Hypothesis, evidence, and open unknowns:
+
+Actions:
+  Proposed change and owner:
+  Verification method, rollout scope, and rollback:
+  Impact on telemetry volume and budget:
+```
+
+Correlating browser requests with backend traces pays off when engineers preserve individual request identity across boundaries. Picking the right resource, propagating compatible context, inspecting each hop, and accounting for sampling and retention turns user symptoms into backend proof. Combine traces with frontend timings, logs, and infrastructure signals to choose verifiable fixes scoped to the actual fault.

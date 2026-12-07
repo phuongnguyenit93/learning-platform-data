@@ -1,100 +1,100 @@
-# Che câu lệnh SQL, tham số và giới hạn dữ liệu truy vấn
+# Obfuscating SQL statements, parameters, and scoping query data
 
-Đội vận hành cần biết query nào gây tải, service nào gọi nó và thời gian xử lý thay đổi ra sao. Phần lớn câu hỏi đó có thể được trả lời bằng cấu trúc SQL và số liệu hiệu năng, không cần giữ nguyên giá trị khách hàng gửi vào. Thiết kế thu thập tốt bắt đầu từ câu hỏi cần giải quyết rồi chọn dữ liệu đủ để trả lời.
+Operations teams need to know which query creates load, which service calls it, and how execution time changes. Most of those questions can be answered using SQL structure and performance metrics without retaining raw customer values. Good collection design starts with the question to solve and collects just enough data to answer it.
 
-Bài này hướng dẫn kiểm soát SQL trong Datadog Database Monitoring (DBM), đồng thời kiểm tra các đường dữ liệu liên quan như APM và logs. Ví dụ cấu hình tập trung vào PostgreSQL; các ví dụ SQL và marker đều là dữ liệu tổng hợp. Kết quả mong muốn là một phạm vi thu thập rõ ràng, có bằng chứng về dữ liệu đã che và những dữ liệu còn được giữ lại.
+This lesson guides controlling SQL data in Datadog Database Monitoring (DBM) while checking related paths such as APM and logs. Configuration examples focus on PostgreSQL; all SQL examples and markers use synthetic data. The desired outcome is a clear collection scope with evidence of what is masked and what remains retained.
 
-## 1. Viết hợp đồng dữ liệu trước khi đổi cấu hình
+## 1. Write a data contract before changing configuration
 
-Giả sử `orders-api` có nhiều request chậm. Bạn muốn xác định nhóm query gây phần lớn thời gian database và xem có bất thường ở một phiên thực thi hay không. Hợp đồng ban đầu có thể là:
+Suppose `orders-api` has many slow requests. You want to find the query group consuming most database time and inspect whether a single execution shows anomalies. An initial contract might read:
 
 ```text
-Mục đích: tìm nhóm SQL gây tải và điều tra wait/latency.
-Nguồn: một PostgreSQL instance lab được xác định trước.
-Giữ: cấu trúc query đã che, counters, duration, wait và tên service ổn định.
-Không thu thêm: bản raw có literal values; không log input của người dùng.
-Ngữ cảnh tùy chọn: APM correlation từ tracer được hỗ trợ.
-Phải kiểm chứng riêng: SQL comments, tên đối tượng, logs và error details.
+Purpose: find load-generating SQL groups and investigate waits/latency.
+Source: one pre-identified lab PostgreSQL instance.
+Keep: obfuscated query structure, counters, duration, waits, and stable service name.
+Do not collect: raw statements with literal values; do not log user inputs.
+Optional context: APM correlation from supported tracers.
+Verify separately: SQL comments, object names, logs, and error details.
 ```
 
-“Không thu thêm bản raw” khác với “không có SQL text”. SQL đã che vẫn thể hiện loại thao tác, bảng, cột hoặc cấu trúc join. Nếu ngay cả cấu trúc này cũng nằm ngoài phạm vi được gửi, cần giới hạn nguồn hoặc tính năng thu thập tương ứng.
+"Do not collect raw statements" differs from "no SQL text." Obfuscated SQL still reveals operation type, tables, columns, or join structure. If even that structure is outside permitted outbound scope, restrict the collection source or feature accordingly.
 
-Đừng chọn chính sách chỉ bằng câu “mask tất cả”. Hãy ghi cụ thể từng lớp:
+Never define policy as merely "mask everything." Specify each layer explicitly:
 
-| Lớp dữ liệu | Ví dụ | Quyết định cần có |
+| Data layer | Example | Decision needed |
 |---|---|---|
-| Giá trị trong query | Số ID, chuỗi tìm kiếm, nội dung JSON | Có được giữ giá trị thật không? |
-| Cấu trúc SQL | `SELECT`, phép join, điều kiện và placeholder | Cần đến mức nào để điều tra? |
-| Danh tính đối tượng | Database, schema, bảng, cột, alias | Tên có chứa thông tin cần giữ kín không? |
-| Metadata ứng dụng | Service, environment và SQL comments | Trường nào thực sự cần truyền? |
-| Dữ liệu thực thi | Duration, wait, plan và lỗi | Collector nào tạo và giữ dữ liệu này? |
-| Kết quả nghiệp vụ | Dữ liệu trả về từ bảng ứng dụng | Có custom collector nào đang chuyển nó thành telemetry? |
+| Values inside queries | Numeric IDs, search strings, JSON payloads | Should actual values ever be kept? |
+| SQL structure | `SELECT`, joins, predicates, placeholders | How much detail is needed to investigate? |
+| Object names | Database, schema, table, column, alias | Could names hold sensitive info? |
+| App metadata | Service, environment, SQL comments | Which fields actually need propagation? |
+| Execution telemetry | Duration, waits, plans, errors | Which collector produces and holds it? |
+| Business results | Rows returned from app tables | Is any custom collector turning rows into telemetry? |
 
-Quyết định này cũng giúp giới hạn chi phí: không mở hàng nghìn relation metrics hoặc thêm tag theo từng khách hàng nếu câu hỏi chỉ cần xu hướng của một nhóm query.
+This decision also bounds costs: avoid enabling thousands of relation metrics or per-customer tags when the operational question only needs a query group's trend.
 
-## 2. Theo dõi từng đường dữ liệu độc lập
+## 2. Trace each data path independently
 
-Cùng một lần chạy SQL có thể tạo nhiều dấu vết:
+A single SQL execution can leave traces in multiple places:
 
 ```mermaid
 flowchart LR
-    A[Ứng dụng và driver] --> D[(Database)]
-    A --> T[APM spans và lỗi]
-    A --> L[Logs ứng dụng]
-    D --> S[Statistics và query activity]
+    A[Application and driver] --> D[(Database)]
+    A --> T[APM spans and errors]
+    A --> L[Application logs]
+    D --> S[Statistics and query activity]
     D --> G[Database logs]
-    S --> B[Agent DBM]
+    S --> B[DBM Agent]
     B --> DD[Datadog]
     T --> DD
     L --> DD
     G --> DD
 ```
 
-DBM đọc thống kê và hoạt động database. APM quan sát phía ứng dụng. Logs có chính sách ghi và tuyến gửi riêng. Custom queries có thể đưa kết quả SQL thành giá trị metric hoặc tag. Mỗi đường cần được đánh giá đúng nơi phát sinh và nơi xử lý.
+DBM reads database statistics and activity. APM observes the application side. Logs follow separate logging policies and shipping pipelines. Custom queries can turn SQL outputs into metric values or tags. Each path must be evaluated where it originates and where it is processed.
 
-| Đường kiểm tra | Dữ liệu có thể chứa SQL hoặc giá trị | Nơi thường cần điều chỉnh |
+| Path to check | Data that can hold SQL or values | Where adjustments usually happen |
 |---|---|---|
-| Query metrics | Normalized statement và metadata | Database integration |
-| Query activity, samples | Statement, ngữ cảnh phiên và thuộc tính event | Database integration |
-| Explain plans | Biểu thức, định danh và statement liên quan | Engine và collector plan |
-| Database span | Resource, tags và error details | SDK/Agent APM |
-| Application log | SQL do ORM, logger hoặc code tự in | Ứng dụng và log collector |
-| Database log | Statement, bind values hoặc lỗi theo cấu hình server | DBA/cloud logs và collector |
-| Custom metric | Giá trị query và các cột được dùng làm tag | Định nghĩa custom query |
+| Query metrics | Normalized statements and metadata | Database integration |
+| Query activity, samples | Statements, session context, event attributes | Database integration |
+| Explain plans | Expressions, identifiers, related statements | Engine and plan collector |
+| Database spans | Resources, tags, error details | APM SDK/Agent |
+| Application logs | SQL printed by ORM, logger, or app code | Application and log collector |
+| Database logs | Statements, bind values, errors per server config | DBA/cloud logs and collector |
+| Custom metrics | Query values and columns turned into tags | Custom query definitions |
 
-Một log processing rule không thay đổi dữ liệu trong DBM query event. Một cấu hình obfuscation của DBM cũng không sửa nội dung mà ORM đang ghi vào stdout. Khi phát hiện marker chưa được che, xác định đúng đường trước khi thay đổi.
+A log processing rule does not alter data inside DBM query events. DBM obfuscation settings do not scrub what an ORM prints to stdout either. When discovering an unmasked marker, identify the exact path before making changes.
 
-Không giới hạn việc kiểm tra ở một màn hình. Một statement có thể đã được che ở Query Metrics nhưng vẫn có bản raw ở tính năng khác được bật có chủ đích. Một APM resource đã che cũng không chứng minh các custom span tags không chứa input.
+Never stop checking at a single screen. A statement may be obfuscated in Query Metrics while raw text appears in another intentionally enabled feature. An obfuscated APM resource does not prove custom span tags are free of user inputs either.
 
-## 3. Hiểu chính xác obfuscation, normalization và binding
+## 3. Understand obfuscation, normalization, and binding precisely
 
-### Obfuscation loại giá trị khỏi biểu diễn quan sát
+### Obfuscation removes values from observability output
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```sql
 SELECT state FROM lab_orders
 WHERE account_id = 73129 AND note = 'LAB_VALUE_A17';
 ```
 
-Có thể được biểu diễn theo hình dạng:
+May be represented in the shape:
 
 ```sql
 SELECT state FROM lab_orders
 WHERE account_id = ? AND note = ?;
 ```
 
-Placeholder trong ví dụ chỉ mô tả ý nghĩa; cách hiển thị cụ thể phụ thuộc engine và bộ chuẩn hóa. DBM mặc định xử lý SQL text và plans trong Agent trước khi gửi, đồng thời có lựa chọn riêng để thu bản với giá trị thật trên integration được hỗ trợ. [Query parameter capture](https://docs.datadoghq.com/database_monitoring/guide/parameterized_queries/).
+Placeholders here illustrate intent; exact formatting depends on the engine and normalizer. By default, DBM processes SQL text and plans in the Agent before sending, while offering a separate option to capture actual values on supported integrations. [Query parameter capture](https://docs.datadoghq.com/database_monitoring/guide/parameterized_queries/).
 
-### Normalization phục vụ việc nhóm query
+### Normalization enables grouping queries
 
-Hai query khác giá trị có thể trở thành một nhóm để so sánh số lần thực thi và thời gian. Query signature nhận diện hình dạng đã chuẩn hóa; nó không phải ID của một lần chạy hay của một người dùng.
+Two queries with different literal values collapse into one group to compare execution counts and durations. `query_signature` identifies the normalized shape; it is not an ID for a single execution or a single user.
 
-Nếu thay đổi quy tắc chuẩn hóa, hãy kiểm tra query groups, monitors hoặc bộ lọc đang dựa vào SQL text. Một thay đổi hình dạng không nhất thiết là workload thực tế đã đổi.
+If normalization rules change, review query groups, monitors, or saved filters relying on SQL text. A shape shift does not mean the underlying workload changed.
 
-### Parameter binding phục vụ việc thực thi đúng qua driver
+### Parameter binding ensures safe driver execution
 
-Ví dụ Psycopg:
+Psycopg example:
 
 ```python
 cursor.execute(
@@ -103,13 +103,13 @@ cursor.execute(
 )
 ```
 
-Giá trị được truyền riêng cho API driver; không nối input bằng f-string hoặc toán tử chuỗi. Driver vẫn phải gửi thông tin cần thiết để database thực thi. Binding không phải cơ chế che giá trị trên mọi log và telemetry. [Psycopg parameter binding](https://www.psycopg.org/docs/usage.html#passing-parameters-to-sql-queries).
+Values are passed separately to the driver API instead of concatenating via f-strings or string operators. The driver still sends necessary data to the database for execution. Binding is not an obfuscation mechanism across all logs and telemetry. [Psycopg parameter binding](https://www.psycopg.org/docs/usage.html#passing-parameters-to-sql-queries).
 
-Cần phân biệt ba hiện tượng: driver dùng bind, database view chỉ hiển thị placeholder của prepared statement, hoặc Agent đã nhận giá trị rồi che nó. Chỉ nhìn dấu placeholder trong giao diện chưa chứng minh hiện tượng nào đã xảy ra.
+Distinguish three phenomena: the driver used binding, a database view shows only prepared-statement placeholders, or the Agent received literals and obfuscated them. Merely seeing placeholders in the UI does not prove which of the three happened.
 
-## 4. Tên đối tượng và comments là dữ liệu riêng
+## 4. Object names and comments are separate data
 
-Phân tích câu SQL tổng hợp sau:
+Analyze this synthetic SQL:
 
 ```sql
 /*workload='orders_lab',phase='baseline'*/
@@ -118,17 +118,17 @@ FROM lab_customer_73129
 WHERE account_id = 84261;
 ```
 
-`84261` là numeric literal; `lab_customer_73129` là một identifier có chứa chữ số. Tên cột và alias cũng là identifiers. Comment là một phần khác với điều kiện lọc.
+`84261` is a numeric literal; `lab_customer_73129` is an identifier containing digits. Column names and aliases are identifiers as well. The comment is separate from filter predicates.
 
-DBM không che tên database/schema/bảng/cột theo cùng cách với bind parameters. Query comments có thể được thu mà không đi qua cùng bước che giá trị; database logs cũng có thể chứa full statement. [DBM sensitive information](https://docs.datadoghq.com/database_monitoring/data_collected/#sensitive-information).
+DBM does not mask database/schema/table/column names the same way it masks bind parameters. Query comments may be collected without undergoing the same literal-masking step; database logs can also record full statements. [DBM sensitive information](https://docs.datadoghq.com/database_monitoring/data_collected/#sensitive-information).
 
-Do đó, tên bảng theo từng email hoặc comment chứa token vẫn cần xử lý ngay ở thiết kế ứng dụng. Đổi literal thành placeholder không bảo vệ những vị trí đó. Tên ổn định theo loại dữ liệu thường vừa dễ vận hành vừa giảm số hình dạng query.
+Therefore, per-email table names or token-bearing comments must be addressed in application design. Turning literals into placeholders does not protect those fields. Stable type-based names are easier to operate and keep query shapes bounded.
 
-Không coi hash của query là phương pháp ẩn danh mọi ý nghĩa. Hash phục vụ nhận diện hoặc nhóm theo thiết kế của công cụ; các trường khác trong event vẫn có thể giữ SQL hoặc metadata. Kiểm tra cả bản ghi thay vì chỉ một trường hash.
+Do not treat a query hash as anonymizing everything. Hashes identify or group records per tool design; other event fields may still hold SQL or metadata. Inspect the entire record rather than one hash field.
 
-## 5. Một cấu hình PostgreSQL có chủ đích
+## 5. An intentional PostgreSQL configuration
 
-Ví dụ dưới đây minh họa instance DBM không thu bản raw qua tùy chọn tương ứng. Cấu hình vẫn giữ dữ liệu đã che phục vụ điều tra và giữ comments để hỗ trợ APM correlation khi được dùng đúng.
+The example below configures a DBM instance with raw statement capture disabled via the corresponding option. It still preserves obfuscated data for investigation and retains comments to support APM correlation when used appropriately.
 
 ```yaml
 init_config:
@@ -150,82 +150,82 @@ instances:
       - service:orders-db
 ```
 
-Đây là phần minh họa chính sách dữ liệu, chưa gồm toàn bộ cấu hình TLS, quyền SQL, extension hoặc backend secrets. Dùng hướng dẫn phù hợp với phiên bản engine/check đang triển khai. `ENC[...]` chỉ hoạt động khi Agent đã có backend lấy secret tương ứng.
+This illustrates data policy only and omits full TLS, SQL privilege, extension, or secret-backend settings. Consult guidance matching your engine/check version. `ENC[...]` works only once the Agent has the corresponding secret backend configured.
 
-Các tùy chọn `obfuscator_options` điều khiển xử lý SQL. Chẳng hạn `replace_digits` nhắm tới chữ số trong identifiers và `collect_comments` điều khiển metadata comments; chúng không phải bộ phân loại mọi thông tin nhạy cảm. Cấu hình mẫu Postgres cũng ghi rõ collection comments cần thiết cho correlation DBM samples với APM traces. [Postgres integration configuration](https://github.com/DataDog/integrations-core/blob/master/postgres/datadog_checks/postgres/data/conf.yaml.example).
+Options under `obfuscator_options` control SQL processing. For instance, `replace_digits` targets digits inside identifiers and `collect_comments` governs comment metadata; they are not comprehensive classifiers of all sensitive data. Postgres's sample config also notes comment collection is needed for correlating DBM samples with APM traces. [Postgres integration configuration](https://github.com/DataDog/integrations-core/blob/master/postgres/datadog_checks/postgres/data/conf.yaml.example).
 
-Nếu hợp đồng yêu cầu không thu metadata comments, đánh giá việc tắt chúng trong đúng phiên bản và chấp nhận mất khả năng liên kết dựa trên comments. Cần kiểm chứng cả phần statement lẫn metadata sau thay đổi; không diễn giải một công tắc metadata là cam kết xóa mọi comment khỏi mọi đường SQL.
+If policy forbids collecting comment metadata, test disabling it in your exact version and accept losing comment-based correlation. Re-verify both statement text and metadata after changing; never interpret a metadata toggle as guaranteeing comments are stripped from every SQL path.
 
-## 6. Raw query capture và quyền xem là hai quyết định
+## 6. Raw query capture and viewing rights are two distinct decisions
 
-Khi bật tính năng thu giá trị thật, một statement hoặc plan có thể được ingest bên cạnh dữ liệu phục vụ quan sát khác. Trước khi cân nhắc thay đổi này, ghi rõ:
+When enabling actual value capture, statements or plans with values may be ingested alongside other observability data. Before considering this, document:
 
-1. Câu hỏi hiệu năng nào chưa trả lời được bằng query đã che?
-2. Engine, driver, cách thực thi và phiên bản nào hỗ trợ dữ liệu cần lấy?
-3. Phạm vi instance/workload và thời gian thu là gì?
-4. Ai cần xem dữ liệu, bằng vai trò nào?
-5. Sau khi kết thúc, cấu hình nào cần khôi phục và dữ liệu đã thu còn ở đâu?
+1. Which performance question cannot be answered with obfuscated queries?
+2. Which engines, drivers, execution paths, and versions support the needed capture?
+3. What is the instance/workload scope and collection duration?
+4. Who needs to view the data, and under which role?
+5. Afterward, what settings must revert and where does retained data live?
 
-Ví dụ, skew của một tham số có thể ảnh hưởng lựa chọn plan. Bạn có thể thử lại bằng dữ liệu lab có phân bố đại diện trước khi cân nhắc thu giá trị thật từ workload đang vận hành. Nếu không cần giá trị cụ thể, giữ cấu hình không thu raw.
+For example, parameter skew can affect plan choice. You can test locally using synthetic data with a representative distribution before considering raw capture on live workloads. If concrete values are unnecessary, leave raw capture off.
 
-Ở PostgreSQL và SQL Server, tùy chọn `collect_raw_query_statement.enabled` có ý nghĩa riêng theo integration. SQL Server còn có các nguồn Extended Events; không bật mọi session chỉ để tìm một parameter. Việc thu query completions/errors cần cấu hình engine và collector phù hợp. [SQL Server Extended Events collection](https://docs.datadoghq.com/database_monitoring/guide/sql_extended_events/).
+In PostgreSQL and SQL Server, `collect_raw_query_statement.enabled` carries integration-specific semantics. SQL Server also uses Extended Events sources; never turn them on across all sessions just to hunt one parameter. Collecting completions/errors requires matching engine and collector settings. [SQL Server Extended Events collection](https://docs.datadoghq.com/database_monitoring/guide/sql_extended_events/).
 
-### Quyền chỉ đọc vẫn có thể cho xem giá trị thật
+### Read-only roles might still expose actual values
 
-Trong Datadog, quyền xem parameterized queries là `dbm_parameterized_queries_read`, tách khỏi quyền xem DBM nói chung. Kiểm tra roles hiệu lực thay vì suy ra từ tên vai trò “Read Only”. [Datadog DBM permissions](https://docs.datadoghq.com/account_management/rbac/permissions/#database-monitoring).
+In Datadog, permission to view parameterized queries is `dbm_parameterized_queries_read`, separate from general DBM viewing access. Inspect effective roles rather than assuming from a role named "Read Only." [Datadog DBM permissions](https://docs.datadoghq.com/account_management/rbac/permissions/#database-monitoring).
 
-Một người không nhìn thấy raw values có thể là vì không có quyền xem, không phải vì Agent chưa thu chúng. Ngược lại, cấp thêm quyền xem không làm phát sinh dữ liệu mà collector chưa từng thu. Vì vậy kiểm tra thu thập và kiểm tra quyền hiển thị cần bằng chứng riêng.
+Someone unable to see raw values might simply lack viewing permission rather than the Agent not collecting them. Conversely, granting viewing permission will not materialize data the collector never sent. Collection verification and display-permission verification require separate evidence.
 
-Nếu chỉ cần xem latency, query group hoặc wait, không cấp quyền đọc raw để giải quyết tiện ích giao diện. Xác định quyền theo trách nhiệm và kiểm chứng bằng một tài khoản đại diện của nhóm người dùng dự kiến.
+If a user only needs latency, query groups, or waits, do not grant raw-query read permissions for UI convenience. Assign access by responsibility and verify with a test account representing the target user group.
 
-## 7. Giới hạn dữ liệu truy vấn có nhiều trục
+## 7. Query data limits span multiple axes
 
-Che nội dung là một trục; số nguồn và lượng dữ liệu thu là các trục khác.
+Content obfuscation is one axis; source count and volume are others.
 
-| Trục giới hạn | Ví dụ quyết định | Tác động cần theo dõi |
+| Limiting axis | Example decision | Impact to watch |
 |---|---|---|
-| Nguồn | Instance/database nào thuộc phạm vi? | Có thu nhầm môi trường hoặc tenant không? |
-| Loại dữ liệu | Query metrics, activity, explain plans, schema | Có còn đủ bằng chứng cho câu hỏi vận hành không? |
-| Metadata | Comments, identifiers, service context | Có mất correlation hoặc dữ liệu phục vụ nhóm không? |
-| Lượng event | Tần suất, sampling và row limits | Outlier hoặc query hiếm có còn cơ hội được thấy không? |
-| Độ dài | SQL text được nguồn giữ tối đa bao nhiêu? | Query bị cắt có làm mất cấu trúc không? |
-| Truy cập/lưu giữ | Vai trò xem và vòng đời dữ liệu | Có đúng phạm vi sử dụng đã chọn không? |
+| Source | Which instances/databases are in scope? | Accidental collection of wrong env or tenant? |
+| Data type | Query metrics, activity, explain plans, schemas | Still enough evidence for operational questions? |
+| Metadata | Comments, identifiers, service context | Lost correlation or grouping capability? |
+| Event volume | Intervals, sampling, row limits | Do outliers or rare queries still surface? |
+| Length | Max SQL length retained by source | Does truncation lose key query structure? |
+| Access/retention | Viewer roles and data lifecycle | Aligned with authorized usage? |
 
-Không dùng filter tìm kiếm ở UI như một biện pháp ngăn thu thập. Việc thêm `env:lab` vào ô search chỉ chọn dữ liệu bạn đang xem; nó không dừng collector khác đang ingest production.
+Never use UI search filters as a collection control. Putting `env:lab` in a search bar only filters what you view; it does not stop another collector from ingesting production.
 
-Nếu chọn chỉ giữ query metrics, kiểm tra khả năng tắt activity và plan collection riêng của integration. Với Postgres check, `query_samples` liên quan explain plans, còn `query_activity` liên quan in-flight samples. Tắt một nhánh không tự tắt nhánh còn lại. Hãy giữ danh sách tính năng thực tế, không suy luận từ tên chung “samples”.
+If opting to keep only query metrics, verify disabling activity and plan collection separately per integration. In the Postgres check, `query_samples` relates to explain plans while `query_activity` relates to in-flight samples. Turning off one does not turn off the other. Maintain an explicit list of active features instead of guessing from the generic word "samples."
 
-Với nhiều logical databases, xem từng filter theo collector. `dbname` là database kết nối, không tự là một rào chắn che mọi workload khác của server. Autodiscovery, schema collection và statistics có scope riêng. Quyền SQL, bộ lọc thu thập và bộ lọc UI là ba lớp khác nhau.
+With multiple logical databases, inspect per-collector filters. `dbname` is the connection database, not an automatic fence hiding the rest of the server's workload. Autodiscovery, schema collection, and statistics each have their own scope. SQL permissions, collection filters, and UI filters are three separate layers.
 
-### Sampling và top queries không phải chính sách che
+### Sampling and top queries are not masking policies
 
-Query Metrics tập trung vào nhóm normalized query theo workload; Query Samples là quan sát có chọn lọc. Một event được chọn vẫn có thể chứa trường ngoài phạm vi nếu cấu hình xử lý nội dung chưa đúng. Một marker không xuất hiện có thể đơn giản vì event chưa được thu. [DBM data collection and sampling](https://docs.datadoghq.com/database_monitoring/data_collected/#which-queries-are-tracked).
+Query Metrics focus on top normalized query groups by workload; Query Samples are selective snapshots. A sampled event can still carry out-of-scope fields if content-processing config is wrong. An absent marker may simply mean that event was never sampled. [DBM data collection and sampling](https://docs.datadoghq.com/database_monitoring/data_collected/#which-queries-are-tracked).
 
-Dùng sampling để quản lý lượng và cơ hội quan sát, không để thay thế kiểm soát nội dung. Khi đánh giá khả năng phát hiện lỗi hiếm, ghi lại phần giới hạn mà sampling tạo ra.
+Use sampling to manage volume and observation probability, not as a substitute for content controls. When assessing rare-error visibility, document the blind spots introduced by sampling.
 
-### Cắt SQL không thay thế obfuscation
+### SQL truncation does not replace obfuscation
 
-Trong PostgreSQL, `track_activity_query_size` giới hạn phần SQL được giữ trong activity; giá trị không kèm đơn vị được hiểu theo bytes và tham số được đặt khi server khởi động. Tăng nó cần đánh giá tài nguyên và triển khai phù hợp. [PostgreSQL runtime statistics](https://www.postgresql.org/docs/18/runtime-config-statistics.html).
+In PostgreSQL, `track_activity_query_size` limits SQL text retained in activity views; unitless numbers are interpreted in bytes and applied at server startup. Raising it requires evaluating memory and rollout steps. [PostgreSQL runtime statistics](https://www.postgresql.org/docs/18/runtime-config-statistics.html).
 
-Một secret nằm ở đầu câu query vẫn còn khi cắt phần cuối. Ngược lại, cắt mất phần `WHERE` có thể làm query khó phân loại. Chọn độ dài đủ cho mục tiêu quan sát, sau đó kiểm chứng obfuscation trên dữ liệu được nguồn giữ; đừng dùng SQL bị cắt làm bằng chứng dữ liệu đã an toàn.
+A secret near the start of a query remains intact even if the tail is truncated. Conversely, cutting off a `WHERE` clause can make queries hard to classify. Pick a length sufficient for observability goals, then verify obfuscation on what the source retains; never use truncated SQL as proof data is safe.
 
-## 8. Giữ APM correlation mà không đưa nghiệp vụ vào comments
+## 8. Keep APM correlation without putting business data into comments
 
-APM–DBM correlation có thể truyền metadata từ tracer qua SQL comments hoặc cơ chế tương ứng của engine. Những trường này phục vụ liên kết service hoặc lần thực thi, không cần chứa payload nghiệp vụ. Cách truyền và mode hỗ trợ phụ thuộc runtime/driver. [Correlate DBM and traces](https://docs.datadoghq.com/database_monitoring/connect_dbm_and_apm/).
+APM–DBM correlation can pass tracer metadata via SQL comments or engine-appropriate mechanisms. These fields link services or executions and never need business payloads. Propagation methods and supported modes depend on runtime/driver. [Correlate DBM and traces](https://docs.datadoghq.com/database_monitoring/connect_dbm_and_apm/).
 
-Dùng danh tính ổn định như `orders-api` và `lab`, không đặt email người dùng thành service name. Không tự thêm `password`, `customer_name` hoặc toàn bộ request JSON vào comment để tiện tìm kiếm.
+Use stable identities like `orders-api` and `lab`, never a user's email as a service name. Do not inject `password`, `customer_name`, or full request JSON into comments for searchability.
 
-Đối với custom comments, dùng tập giá trị có giới hạn, ví dụ loại tác vụ `batch_reconcile`. Phân biệt một tag workload được cho phép với một ID phát sinh cho mỗi request. Việc tự tạo một tag không đồng nghĩa hệ thống đã xác thực nguồn của tag đó.
+For custom comments, stick to bounded value sets such as job type `batch_reconcile`. Distinguish an approved workload tag from a unique per-request ID. Injecting a tag does not mean the system authenticated its origin.
 
-Nếu cần tắt thu comments theo chính sách, kiểm tra lại liên kết sample–trace và báo rõ giới hạn đã chấp nhận. Nếu correlation là yêu cầu bắt buộc, xử lý nguồn tạo comment không phù hợp thay vì bật lại mọi comment mà không kiểm chứng.
+If policy requires disabling comment collection, re-check sample–trace links and document the accepted limit. If correlation is mandatory, fix whatever emits improper comments instead of re-enabling all comments unverified.
 
-APM còn có resource names, error details và custom tags. Cấu hình obfuscation của Agent APM có quy tắc riêng cho SQL resources; nó không tự che một trường do code tùy ý đặt tên và chứa raw query. [APM data security](https://docs.datadoghq.com/tracing/configure_data_security/).
+APM also carries resource names, error details, and custom tags. APM Agent obfuscation rules apply specifically to SQL resources; they will not automatically mask an arbitrary custom tag populated with raw queries by code. [APM data security](https://docs.datadoghq.com/tracing/configure_data_security/).
 
-## 9. Logs phải có chính sách riêng ở nguồn và collector
+## 9. Logs require their own policy at source and collector
 
-Trước hết xem ứng dụng/database có cần ghi statement hoặc parameters không. Với log phục vụ vận hành thông thường, có thể chỉ ghi operation ổn định, outcome, duration và mã lỗi phù hợp, rồi dùng trace ID để điều tra tiếp.
+First decide whether application or database logs even need statements or parameters. For routine operational logging, logging a stable operation name, outcome, duration, and error code—then pivoting via trace ID—often suffices.
 
-Ví dụ một log lab không cần giá trị truy vấn:
+Example lab log needing no query values:
 
 ```json
 {
@@ -236,9 +236,9 @@ Ví dụ một log lab không cần giá trị truy vấn:
 }
 ```
 
-Tránh in DSN, query đã render, cursor debug output hoặc exception chứa input mà chưa xem nội dung. Một câu SQL được binding đúng vẫn có thể bị ORM ghi kèm parameters khi bật debug logging.
+Avoid printing DSNs, rendered queries, cursor debug output, or uninspected exceptions containing inputs. Properly bound SQL can still be logged alongside parameters by an ORM when debug logging is turned on.
 
-Nếu cần một lớp che ở Agent log collector, có thể dùng `mask_sequences` cho một mẫu đã hiểu. Ví dụ sau chỉ kiểm chứng một marker tổng hợp, không phải bộ quy tắc che mọi SQL:
+If a scrubbing layer is needed at the Agent log collector, `mask_sequences` can target a known pattern. The example below tests one synthetic marker, not a universal SQL scrubber:
 
 ```yaml
 logs:
@@ -253,29 +253,29 @@ logs:
         replace_placeholder: '[LAB_REDACTED]'
 ```
 
-Rule này thay chuỗi khớp trong log do source đó thu. Quy tắc dùng cú pháp regex được Agent hỗ trợ, và encoding/escaping phải đúng với hình thức YAML, JSON label hoặc annotation đang dùng. [Agent log scrubbing](https://docs.datadoghq.com/agent/logs/advanced_log_collection/#scrub-sensitive-data-from-your-logs).
+This rule replaces matching strings in logs collected from that source. It uses Agent-supported regex syntax, and escaping must match the YAML, JSON label, or annotation format used. [Agent log scrubbing](https://docs.datadoghq.com/agent/logs/advanced_log_collection/#scrub-sensitive-data-from-your-logs).
 
-Nó không sửa file log đã tồn tại ở database, không tác động collector đi đường khác và không thay đổi DBM event. Nếu có nhiều processing rules, kiểm tra thứ tự và hiệu lực thực tế. Regex ghép nhanh cho toàn bộ SQL có thể bỏ sót chuỗi escape, multiline, JSON hoặc che mất thông tin lỗi quan trọng.
+It does not rewrite existing log files on the database host, affect collectors taking another path, or modify DBM events. With multiple processing rules, verify ordering and actual effect. Hastily written regexes aiming at arbitrary SQL can miss escaped quotes, multiline queries, JSON, or scrub away critical error codes.
 
-Một control tốt có cả trường hợp phải che và trường hợp phải giữ: marker `LAB_LOG_SECRET_A17` cần biến mất, trong khi `stage=probe_completed` vẫn còn để chứng minh collector không đơn giản bỏ cả log.
+A sound control tests both redaction and retention: `LAB_LOG_SECRET_A17` must vanish while `stage=probe_completed` remains intact to prove the collector did not simply drop the log line.
 
-## 10. Lab: dùng marker tổng hợp để kiểm chứng
+## 10. Lab: verify with synthetic markers
 
-Chuẩn bị một PostgreSQL lab đã có DBM hoạt động. Nếu APM hoặc database logs nằm trong phạm vi thử, chúng cũng phải có positive control chứng minh đường thu đang chạy. Không cần bật raw capture để kiểm tra chính sách mặc định.
+Prepare a lab PostgreSQL instance with DBM running. If APM or database logs are in test scope, each must also have a positive control proving its pipeline is alive. Do not enable raw capture just to test default obfuscation.
 
-Đặt ba marker khác nhau:
+Place three distinct markers:
 
-| Marker tổng hợp | Vị trí | Câu hỏi kiểm chứng |
+| Synthetic marker | Location | Verification question |
 |---|---|---|
-| `LAB_LITERAL_A17` | Giá trị của biểu thức SQL | Giá trị có bị loại khỏi biểu diễn đã che không? |
-| `LAB_COMMENT_B17` | SQL comment được chủ động tạo trong lab | Comment hoặc propagated metadata còn được giữ ở đâu? |
-| `lab_identifier_c17` | Alias của cột | Identifier có được xử lý như literal không? |
+| `LAB_LITERAL_A17` | Value inside SQL expression | Is the value stripped from obfuscated views? |
+| `LAB_COMMENT_B17` | Deliberately injected lab SQL comment | Where do comments or propagated metadata remain visible? |
+| `lab_identifier_c17` | Column alias | Is the identifier treated like a literal? |
 
-Tất cả đều là chuỗi vô hại phục vụ bài học. Không thay marker bằng secret hoặc dữ liệu thật để “thử cho chắc”.
+All three are harmless strings for the exercise. Never swap in real secrets or customer data to "test for real."
 
-### Tạo workload giới hạn
+### Create a bounded workload
 
-Ví dụ dưới đây dùng Psycopg 2, DSN được cấp từ cơ chế secret của lab. Query chỉ tạo thời gian chờ và một giá trị tổng hợp; không tạo hoặc thay đổi bảng.
+This example uses Psycopg 2 with the DSN injected via the lab's secret mechanism. The query adds only a short sleep and synthetic value without creating or modifying tables.
 
 ```python
 # lab_sql_data.py
@@ -317,111 +317,111 @@ if __name__ == "__main__":
     main()
 ```
 
-Đóng gói dependency theo môi trường lab, cấp `LAB_PG_DSN` mà không commit giá trị vào source, rồi chạy entry point theo cách của bạn. Nếu kiểm tra APM, khởi động qua đường instrumentation đã được hỗ trợ, chẳng hạn `ddtrace-run python lab_sql_data.py` với SDK phù hợp.
+Package dependencies per your lab environment, supply `LAB_PG_DSN` without committing it to source control, and run your entry point. If testing APM too, run through supported instrumentation such as `ddtrace-run python lab_sql_data.py` with a matching SDK.
 
-Không in `SQL`, DSN, kết quả query hoặc raw exception parameters vào log. Marker hoàn tất chỉ là positive control ở ứng dụng; DBM vẫn cần bằng chứng riêng về event đã được thu.
+Do not print `SQL`, DSN, query output, or raw exception parameters to logs. Completion markers only act as an application-side positive control; DBM still needs separate evidence of collected events.
 
-Thời gian chờ giúp query có cơ hội xuất hiện trong activity sampling, nhưng một vòng chạy không bảo đảm mọi lần thực thi có sample. Chỉ chạy trên lab, giữ số lần thử hữu hạn và xác nhận collector trước khi tăng thêm một đợt nhỏ.
+The sleep gives activity sampling a chance to observe the query, yet a single loop does not guarantee every run yields a sample. Run only in the lab, keep iterations finite, and confirm the collector before adding another small batch.
 
-### Xác nhận nguồn trước khi tìm marker
+### Confirm the source before searching for markers
 
-Ghi thời gian chạy, instance, logical database, user workload, application name và phiên bản Agent/check. Trong Query Samples, tìm event đúng nguồn và thời điểm bằng các trường hiện có. Sau đó mới kiểm tra nội dung và metadata của event đó.
+Record runtime timestamps, instance, logical database, workload user, application name, and Agent/check version. In Query Samples, locate an event from the exact source and timestamp using available fields. Only then inspect the event's text and metadata.
 
-Nếu database view hoặc protocol chỉ cung cấp placeholder từ đầu, ghi nhận giới hạn kiểm thử: chưa chứng minh Agent đã nhận rồi che literal. Để kiểm tra một lớp obfuscation cụ thể, cần biết đầu vào của lớp đó trong lab có giá trị cần thử, thay vì suy luận từ màn hình cuối cùng.
+If the database view or wire protocol exposes only placeholders from the start, record the test limitation: you have not yet proven the Agent received and obfuscated a literal. To verify a specific obfuscation layer, you must know that layer's input in the lab actually held the test value rather than guessing from the final UI.
 
-### Kiểm tra theo ma trận đường dữ liệu
+### Verify against the data-path matrix
 
-| Nơi xem | Kết quả mong đợi theo hợp đồng mẫu | Bằng chứng cần lưu |
+| Where to check | Expected result per sample contract | Evidence to retain |
 |---|---|---|
-| Query Metrics | Cấu trúc query phù hợp, giá trị literal không được dùng làm nhóm riêng | Query signature/hình dạng và scope |
-| DBM sample/activity | Biểu diễn đã che không chứa literal marker | Sample đúng nguồn, thời gian và trường đã kiểm tra |
-| Raw view nếu tồn tại | Không có bản raw mới do tính năng capture đang tắt | Cấu hình hiệu lực và cách kiểm tra quyền xem |
-| Comments/propagated tags | Chỉ metadata được cho phép xuất hiện | Trường thực tế giữ marker comment hoặc kết quả sau khi giới hạn |
-| APM database span | Resource phù hợp chính sách; kiểm tra cả tags/errors | Trace/span và các trường được kiểm tra |
-| Logs | Không có SQL/parameters ngoài kế hoạch | Log marker hoàn tất và kiểm tra nguồn liên quan |
+| Query Metrics | Matching query structure, literal not split into separate groups | Query signature/shape and scope |
+| DBM sample/activity | Obfuscated representation omits literal marker | Sample with right source, time, and checked fields |
+| Raw view if present | No new raw statements since capture is disabled | Effective config and viewing-permission check |
+| Comments/propagated tags | Only permitted metadata appears | Exact field holding comment marker or post-limit outcome |
+| APM database span | Resource fits policy; inspect tags/errors too | Trace/span and inspected fields |
+| Logs | No unintended SQL/parameters | Completion log marker and checked log source |
 
-Alias có thể còn hiện theo chính sách giữ identifiers. Kết quả đó không phải lỗi che literal; nó cho thấy vì sao bạn phải phân loại tên đối tượng riêng. Comment marker còn hiện cũng cần được so với quyết định metadata đã chọn, không tự gọi là rò rỉ hoặc tự xem là an toàn.
+The alias may remain visible under identifier-retention policy. That is not a literal-masking bug; it demonstrates why object names must be classified separately. Any remaining comment marker must also be judged against your chosen metadata policy rather than automatically called a leak or assumed harmless.
 
-Không dùng kết quả query trả về ở console làm bằng chứng DBM đã thu row data. Phân biệt output ứng dụng, statement được quan sát và dữ liệu mà custom collector thực sự gửi.
+Do not treat query rows printed to the console as proof DBM collected row data. Separate application output, observed SQL statements, and what custom collectors actually transmit.
 
-## 11. Chứng minh dữ liệu vắng mặt đúng cách
+## 11. Prove absence of data rigorously
 
-“Search không ra marker” là một dấu hiệu cần giải thích, chưa phải kết luận hoàn chỉnh. Trước hết loại trừ các nguyên nhân sau:
+"Searching did not find the marker" is an observation needing explanation, not a complete conclusion. First rule out:
 
-- Event chưa được sample hoặc chưa tới backend.
-- Bạn đang lọc nhầm instance, database, environment hoặc thời gian.
-- Query text đã bị cắt trước vị trí marker.
-- Tài khoản đang xem không có quyền đọc loại dữ liệu đó.
-- Marker chỉ nằm trong trường chưa được tìm kiếm theo cách đã dùng.
-- Driver hoặc nguồn database chưa từng hiển thị literal cho collector.
+- The event was never sampled or has not reached the backend yet.
+- You filtered the wrong instance, database, environment, or time range.
+- Query text was truncated before the marker's position.
+- The viewing account lacks permission to read that data type.
+- The marker sits in a field not searched by your query syntax.
+- The driver or database source never exposed the literal to the collector.
 
-Dùng positive control trong cùng đường thu: xác nhận một event của workload lab có mặt và xem những trường được phép giữ. Sau đó kiểm tra marker ở đúng vị trí cần che. Nếu không có sample, báo “chưa đủ bằng chứng về sample” thay vì “đã che thành công”.
+Use a positive control on the exact same path: confirm a lab workload event exists and inspect the fields permitted to appear. Then check the position where the marker should have been masked. If no sample exists, report "insufficient sample evidence" rather than "successfully masked."
 
-Một kết luận đủ cụ thể có thể là:
+A sufficiently specific conclusion looks like:
 
 ```text
-Trong đợt thử T, sample S của instance I đã có mặt.
-Statement đã che không chứa LAB_LITERAL_A17.
-Alias lab_identifier_c17 còn hiện theo cấu hình identifiers.
-Comment workload chỉ được giữ trong phạm vi metadata đã chọn.
-Chưa kiểm chứng database logs vì tuyến thu logs chưa bật trong lab.
+During test batch T, sample S on instance I is present.
+Obfuscated statement does not contain LAB_LITERAL_A17.
+Alias lab_identifier_c17 remains visible per identifier configuration.
+Workload comment is retained only within chosen metadata scope.
+Database logs unverified because log collection pipeline is disabled in lab.
 ```
 
-Kết luận này chỉ có hiệu lực với đường, phiên bản và cấu hình đã thử. Khi nâng Agent/check, đổi driver, bật Extended Events hoặc thêm collector mới, chạy lại probe tương ứng.
+This conclusion holds only for the tested path, versions, and configuration. When upgrading the Agent/check, swapping drivers, enabling Extended Events, or adding collectors, re-run the corresponding probes.
 
-### So sánh trước và sau mà không bật dữ liệu thật
+### Compare before and after without enabling real data
 
-Nếu thử chính sách comments, thay đúng một cấu hình của lab, áp dụng/restart theo cơ chế triển khai rồi chạy workload ở cửa sổ thời gian mới. So sánh dữ liệu mới, không dùng sample đã thu trước thay đổi làm kết quả của chính sách sau.
+If testing a comments policy, change one lab setting, apply/restart per deployment process, and run the workload in a fresh time window. Compare fresh data rather than reusing pre-change samples as proof of post-change policy.
 
-Nếu cần minh họa raw capture, dùng instance lab riêng và marker vô hại. Ghi nhận rõ tính năng nào được bật tạm thời, giới hạn hỗ trợ và bước tắt lại. Không cần thay đổi database/driver sang cách thực thi kém phù hợp chỉ để buộc UI hiện đủ giá trị.
+If raw capture must be demonstrated, use a dedicated lab instance and harmless markers. Document which setting was enabled temporarily, its support limits, and the reversion steps. Never degrade database/driver execution modes just to force the UI to display raw values.
 
-## 12. Giới hạn dữ liệu mà vẫn giữ khả năng điều tra
+## 12. Limit data while preserving diagnostic power
 
-Khi literal đã được che, bạn vẫn có thể điều tra bằng:
+Even with literals obfuscated, you can still investigate using:
 
-- Query signature và cấu trúc SQL.
-- Số lần thực thi, tổng thời gian, latency và wait.
-- Instance, database và user workload phù hợp phạm vi.
-- Service/version và trace context được hỗ trợ.
-- Loại tác vụ hoặc outcome có tập giá trị hữu hạn.
+- Query signatures and SQL structure.
+- Execution counts, total time, latency, and waits.
+- Scoped instance, database, and workload user.
+- Supported service/version and trace context.
+- Bounded job types or outcome tags.
 
-Với skew theo tham số, có thể tạo các nhóm tổng hợp có ý nghĩa như kích thước batch hoặc loại đường xử lý ngay trong telemetry ứng dụng. Chỉ chọn nhóm khi nó thực sự cần cho câu hỏi vận hành; không biến ID của từng người dùng thành tag thay thế.
+For parameter skew, you can emit meaningful coarse buckets like batch size tier or processing path inside application telemetry. Add dimensions only when needed for operational questions; never swap in individual user IDs as replacement tags.
 
-Một query signature nhận diện normalized query, không phải một lần thực thi. Số query samples không phải tổng số SQL đã chạy. Dùng Query Metrics để đọc xu hướng và scope nguồn phù hợp; nếu lọc một query group, ưu tiên signature thay cho SQL text dài hoặc bị rút gọn. [Exploring Query Metrics](https://docs.datadoghq.com/database_monitoring/query_metrics/).
+A query signature identifies a normalized query, not one run. Sample counts do not equal total SQL executions. Use Query Metrics for trends with proper source scoping; when filtering a query group, prefer signature over long or truncated SQL text. [Exploring Query Metrics](https://docs.datadoghq.com/database_monitoring/query_metrics/).
 
-Giảm lượng dữ liệu theo mục tiêu: chọn instance cần theo dõi, giới hạn relations/schema khi phù hợp và đánh giá collector bổ sung trước khi bật. Theo dõi số connections, thời gian thu và volume sau thay đổi. Không dùng khoảng trống do sampling để suy ra workload đã biến mất.
+Reduce volume purposefully: pick target instances, scope relations/schemas appropriately, and evaluate extra collectors before enabling. Monitor connections, collection times, and volume after changes. Never infer workload vanished from sampling gaps.
 
-## 13. Khi phát hiện dữ liệu ngoài phạm vi
+## 13. When out-of-scope data is discovered
 
-Trước tiên xác định trường, nguồn và cửa sổ thời gian đã bị ảnh hưởng. Không sao chép nguyên giá trị vào ticket, screenshot hoặc bản báo cáo để mô tả sự cố; dùng loại dữ liệu và một marker đại diện.
+First identify the affected field, source, and time window. Never paste raw values into tickets, screenshots, or reports to describe the incident; refer to data class and a representative placeholder.
 
-Tùy đường dữ liệu, hành động có thể là dừng ghi raw parameters ở ứng dụng, tắt raw capture của instance, sửa collector logs, bỏ custom tag chứa input hoặc ngừng thu nguồn chưa được phép. Chọn điểm kiểm soát gần nơi phát sinh nhất có thể và kiểm chứng đường còn lại.
+Depending on the path, remediation may mean stopping raw parameter logging in the app, disabling raw capture on the instance, fixing log scrubbers, dropping input-bearing custom tags, or stopping unauthorized collectors. Apply control as close to origin as possible and re-check remaining paths.
 
-Sau thay đổi, chạy lại một probe tổng hợp để xác nhận dữ liệu mới phù hợp. Cấu hình đã sửa không tự xóa dữ liệu đã ingest hoặc các bản xuất có sẵn; xử lý phần lịch sử qua cơ chế và quy trình dữ liệu thực tế của tổ chức. Nếu giá trị là credential thật, xem xét vòng đời credential theo phạm vi đã xác nhận thay vì chỉ che cách hiển thị.
+After changing config, run a synthetic probe to verify new data complies. Updating config does not erase already-ingested data or existing exports; handle historical data through your organization's data procedures. If exposed values are real credentials, follow credential lifecycle rotation for the confirmed exposure scope rather than only masking display.
 
-Giữ khả năng chẩn đoán khi khắc phục. Ví dụ bỏ trường parameters nhưng giữ mã lỗi, duration và trace ID thường hữu ích hơn tắt mọi log mà không có nguồn thay thế. Nếu tắt collector làm mất một phần quan sát, ghi rõ khoảng thiếu để người trực không hiểu nhầm thành hệ thống không có lỗi.
+Preserve diagnostic capability while fixing leaks. For instance, dropping a parameters field while keeping error codes, duration, and trace IDs is far more useful than disabling all logging with no replacement. If disabling a collector leaves a blind spot, clearly document the gap so on-call teams do not mistake silence for zero errors.
 
-## 14. Bàn giao chính sách thu thập SQL
+## 14. Hand off the SQL collection policy
 
-Bản bàn giao cần cho người khác biết dữ liệu đang được thu ra sao, không chỉ chứa một đoạn YAML:
+A handoff must explain how data is collected rather than pasting a lone YAML block:
 
 ```text
-Mục đích vận hành:
+Operational purpose:
 Engine / hosting / version:
 Agent / database check / SDK / driver:
-Instances và logical databases trong phạm vi:
-Query metrics / activity / plans / schemas đang bật:
-Raw capture: trạng thái và nơi cấu hình:
-Obfuscation/normalization: cấu hình hiệu lực:
-Comments và identifiers: phần giữ, phần giới hạn:
-APM và logs: chủ thể cấu hình từng đường:
-Quyền xem parameterized queries:
-Probe dương tính đã có:
-Marker cần che và kết quả từng đường:
-Những đường chưa kiểm chứng:
-Tác động tới correlation hoặc chẩn đoán:
-Thay đổi tạm thời đã khôi phục:
-Người sở hữu và điều kiện phải kiểm tra lại:
+Instances and logical databases in scope:
+Enabled query metrics / activity / plans / schemas:
+Raw capture: status and configuration location:
+Obfuscation/normalization: effective configuration:
+Comments and identifiers: what is kept vs. restricted:
+APM and logs: owner configuring each path:
+Parameterized query viewing permissions:
+Positive controls passed:
+Markers to mask and per-path results:
+Unverified paths:
+Impact on correlation or diagnostics:
+Temporary changes reverted:
+Owner and conditions requiring re-verification:
 ```
 
-Kết thúc lab bằng cách dừng workload, khôi phục các tùy chọn thử tạm thời và giữ bằng chứng chỉ có dữ liệu tổng hợp. Bạn đạt mục tiêu khi có thể giải thích dữ liệu nào được che ở đâu, dữ liệu nào vẫn được giữ để điều tra và bằng chứng nào xác nhận phạm vi đó. Một placeholder trên giao diện lúc này là một phần của chuỗi kiểm chứng, thay vì toàn bộ cơ sở cho kết luận.
+Wrap up the lab by stopping the workload, reverting temporary options, and keeping only synthetic evidence. You meet the objective when you can explain what data is masked where, what remains retained for investigation, and what evidence proves that scope. A placeholder on screen is then one link in a verification chain rather than the sole basis for a conclusion.

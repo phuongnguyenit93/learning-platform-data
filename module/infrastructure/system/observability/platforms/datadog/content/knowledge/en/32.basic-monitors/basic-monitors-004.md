@@ -1,277 +1,277 @@
-# Evaluation window, aggregation và tần suất đánh giá
+# Evaluation Window, Aggregation, and Evaluation Frequency
 
-Một monitor có ngưỡng đúng vẫn có thể phản ứng không đúng mong đợi nếu chọn sai khoảng thời gian hoặc phép tổng hợp. Cùng một metric, “có một đỉnh cao”, “trung bình cao trong mười phút” và “tổng số sự kiện từ đầu ngày” là ba điều kiện khác nhau.
+A monitor with the right threshold can still react unexpectedly if the wrong time range or aggregator is chosen. For the same metric, "a single high spike," "a high ten-minute average," and "total events since the start of the day" are three different conditions.
 
-Trong Datadog, cần thiết kế đồng thời ba thành phần:
+In Datadog, three components must be designed together:
 
-- **Evaluation window**: khoảng dữ liệu dùng cho mỗi lần đánh giá.
-- **Aggregation**: cách biến dữ liệu trong phạm vi đó thành giá trị để so sánh.
-- **Evaluation frequency**: lịch hoặc tần suất hệ thống thực hiện đánh giá.
+- **Evaluation window**: the data interval used for each evaluation.
+- **Aggregation**: how data within that scope is turned into a value for comparison.
+- **Evaluation frequency**: the schedule or frequency at which the system runs evaluations.
 
-Bài học giải thích cách ba thành phần phối hợp, ảnh hưởng đến thời gian phát hiện và phục hồi, cùng cách kiểm chứng cấu hình bằng dữ liệu nhỏ. Trọng tâm là metric threshold monitor; các ví dụ dùng tên metric và số liệu giả định. Không áp dụng nguyên xi các phép tính này cho service check, anomaly hoặc Synthetic monitor vì những loại đó có quy tắc riêng.
+This lesson explains how these three components work together, how they affect detection and recovery times, and how to verify a configuration using small datasets. The focus is on metric threshold monitors; examples use hypothetical metric names and figures. Do not apply these calculations verbatim to service checks, anomaly monitors, or Synthetic monitors because those types follow their own rules.
 
-## 1. Mô tả một lần đánh giá trước khi chọn cấu hình
+## 1. Describing a Single Evaluation Before Choosing Configuration
 
-Giả sử bạn cần theo dõi tuổi của công việc cũ nhất trong một hàng đợi. Metric GAUGE minh họa `lab.queue.oldest_age` có đơn vị giây. Một đầu thu có trách nhiệm gửi giá trị đại diện cho mỗi hàng đợi, kèm tag env, service và queue.
+Suppose you need to track the age of the oldest job in a queue. The illustrative GAUGE metric `lab.queue.oldest_age` has units of seconds. One collector is responsible for sending a representative value for each queue, along with tags `env`, `service`, and `queue`.
 
-Câu hỏi ban đầu “Queue có bị chậm không?” cần được cụ thể hóa:
+The initial question "Is the queue getting slow?" needs to be made concrete:
 
-> Với từng queue của dịch vụ xử lý báo cáo ở prod, tuổi job cũ nhất trung bình trong mười phút gần đây có vượt 300 giây không?
+> For each queue of the reporting service in prod, does the average oldest job age over the last ten minutes exceed 300 seconds?
 
-Từ câu này có thể xác định:
+From this sentence we can specify:
 
-| Quyết định | Lựa chọn minh họa |
+| Decision | Illustrative choice |
 | --- | --- |
-| Đối tượng | Mỗi queue |
-| Dữ liệu | Tuổi job cũ nhất, đơn vị giây |
-| Scope | env:prod, service:reporting |
-| Tổng hợp theo thời gian | Average |
-| Cửa sổ | Mười phút trượt |
-| Điều kiện | Lớn hơn 300 giây |
-| Lịch đánh giá | Lịch mặc định phù hợp với loại cửa sổ |
-| Dữ liệu thiếu | Quy định riêng theo hợp đồng thu thập |
+| Target | Each queue |
+| Data | Oldest job age, in seconds |
+| Scope | `env:prod`, `service:reporting` |
+| Time aggregation | Average |
+| Window | Rolling ten minutes |
+| Condition | Greater than 300 seconds |
+| Evaluation schedule | Default schedule matching the window type |
+| Missing data | Specified separately per collection contract |
 
-Các con số chỉ để minh họa. Tuổi job 300 giây có thể bình thường với một tác vụ nền và không thể chấp nhận với tác vụ khác. Ngưỡng cần dựa trên yêu cầu xử lý và tác động thực tế.
+The numbers are purely illustrative. A job age of 300 seconds may be normal for a background task and unacceptable for another task. Thresholds must be grounded in processing requirements and real impact.
 
-Một mô hình khái niệm cho gauge đơn giản:
+A conceptual model for a simple gauge:
 
 ```text
-Dữ liệu nguồn của nhóm g
-→ chọn khoảng dữ liệu của lần đánh giá
-→ tổng hợp theo cách đã định
-→ nhận giá trị E_g
-→ so với ngưỡng
-→ áp dụng quy tắc trạng thái
+Source data for group g
+→ select the evaluation run's data range
+→ aggregate as defined
+→ obtain value E_g
+→ compare against threshold
+→ apply state rules
 ```
 
-Công thức có count hoặc tỷ lệ có thể dùng thứ tự thao tác riêng. Vì vậy, mô hình trên giúp đặt câu hỏi, nhưng không thay thế việc đọc đúng query và evaluation path.
+Formulas with counts or ratios can use a different order of operations. Thus, the model above helps frame questions, but does not replace reading the exact query and evaluation path.
 
-## 2. Phân biệt các mốc thời gian
+## 2. Distinguishing Time Points
 
-### 2.1. Thời điểm dữ liệu, thời điểm đến và thời điểm đánh giá
+### 2.1. Data timestamp, arrival time, and evaluation time
 
-Có ít nhất ba mốc khác nhau:
+There are at least three distinct points in time:
 
-| Mốc | Ý nghĩa | Ví dụ |
+| Time point | Meaning | Example |
 | --- | --- | --- |
-| Thời điểm dữ liệu | Thời gian mà giá trị đo đại diện | Queue được đo lúc 10:00 |
-| Thời điểm dữ liệu đến | Khi nền tảng đã nhận được điểm đó | Điểm đến lúc 10:02 |
-| Thời điểm đánh giá | Khi monitor chạy truy vấn | Monitor đánh giá lúc 10:03 |
+| Data timestamp | The time the measurement represents | Queue measured at 10:00 |
+| Data arrival time | When the platform received that point | Point arrives at 10:02 |
+| Evaluation time | When the monitor runs the query | Monitor evaluates at 10:03 |
 
-Nếu dữ liệu đến muộn, lần đánh giá lúc 10:01 chưa chắc đã thấy điểm có timestamp 10:00. Khi xem lại lịch sử sau đó, bạn có thể thấy điểm đã được gửi bù. Điều đó không chứng minh điểm này đã có sẵn ở mọi lần đánh giá trước.
+If data arrives late, an evaluation at 10:01 may not see the point with timestamp 10:00. Looking back at history later, you may see the backfilled point. That does not prove the point was available at all earlier evaluations.
 
-Khi điều tra một cảnh báo, cần hỏi dữ liệu có sẵn lúc nào, thay vì chỉ nhìn trạng thái dữ liệu hiện tại.
+When investigating an alert, ask when data was available rather than looking only at the current state of historical data.
 
-### 2.2. Cửa sổ không phải tần suất
+### 2.2. Window is not frequency
 
-“Last 10 minutes” nghĩa là mỗi lần lấy một khoảng mười phút. Nó không có nghĩa monitor chỉ chạy mỗi mười phút.
+"Last 10 minutes" means each run takes a ten-minute interval. It does not mean the monitor only runs every ten minutes.
 
-Một cấu hình có thể đánh giá mỗi phút và mỗi lần nhìn lại mười phút. Các cửa sổ sẽ chồng lên nhau. Đây là hành vi mong muốn của cửa sổ trượt, giúp một điều kiện có thể được phát hiện giữa các mốc mười phút.
+A configuration can evaluate every minute and look back ten minutes each time. The windows will overlap. This is the intended behavior of a rolling window, allowing a condition to be detected between ten-minute marks.
 
-### 2.3. Cửa sổ không phải khoảng hiển thị
+### 2.3. Window is not display range
 
-Dashboard đang hiển thị bảy ngày không làm monitor đánh giá bảy ngày. Ngược lại, monitor last_10m có thể được xem trên biểu đồ lịch sử một ngày để đối chiếu nhiều lần đánh giá.
+A dashboard displaying seven days does not make the monitor evaluate seven days. Conversely, a `last_10m` monitor can be viewed on a one-day history chart to inspect multiple evaluation runs.
 
-Khi tái tạo một lần đánh giá, cần xác định khoảng nguồn của chính lần đó. Khoảng toàn màn hình chỉ là phạm vi trình bày.
+When reproducing an evaluation, determine that exact run's source range. The full screen range is only the presentation span.
 
-## 3. Rolling window: cửa sổ có độ dài cố định và trượt theo thời gian
+## 3. Rolling Window: Fixed Length Sliding Over Time
 
-Datadog hỗ trợ rolling window và cumulative window. Với rolling window, độ dài giữ cố định, còn điểm bắt đầu dịch theo thời điểm đánh giá. [Configure Monitors — Evaluation Window](https://docs.datadoghq.com/monitors/configuration/#evaluation-window)
+Datadog supports rolling windows and cumulative windows. With a rolling window, the length stays fixed while the start point shifts with the evaluation time. [Configure Monitors — Evaluation Window](https://docs.datadoghq.com/monitors/configuration/#evaluation-window)
 
-Giả sử cửa sổ mười phút, không có evaluation delay, lịch minh họa mỗi phút:
+Suppose a ten-minute window, no evaluation delay, illustrative per-minute schedule:
 
-| Lần đánh giá | Khoảng dữ liệu xấp xỉ |
+| Evaluation run | Approximate data range |
 | --- | --- |
 | 10:20 | 10:10–10:20 |
 | 10:21 | 10:11–10:21 |
 | 10:22 | 10:12–10:22 |
 
-Từ “xấp xỉ” ở đây tránh đồng nhất sơ đồ với quy tắc bao gồm điểm ở biên hoặc cách căn bucket. Khi kiểm tra thật, dùng mốc và dữ liệu trong màn hình đánh giá.
+The word "approximate" here avoids equating the diagram with boundary inclusion rules or bucket alignment. When checking for real, use the exact timestamps and data in the evaluation screen.
 
 ```text
-Thời gian:  10:10  10:11  10:12              10:20  10:21  10:22
+Time:      10:10  10:11  10:12              10:20  10:21  10:22
 
-Lần 10:20: [-------------------------------]
-Lần 10:21:        [-------------------------------]
-Lần 10:22:               [-------------------------------]
+Run 10:20: [-------------------------------]
+Run 10:21:        [-------------------------------]
+Run 10:22:               [-------------------------------]
 ```
 
-### 3.1. Một điểm tham gia nhiều lần đánh giá
+### 3.1. One point participates in multiple evaluations
 
-Một đỉnh ở 10:18 có thể nằm trong nhiều cửa sổ liên tiếp. Vì vậy:
+A spike at 10:18 can sit inside multiple consecutive windows. Therefore:
 
-- Các lần đánh giá không phải các mẫu sự cố độc lập.
-- Max có thể tiếp tục cao sau khi điểm mới nhất đã giảm.
-- Average thay đổi dần khi điểm cũ ra khỏi cửa sổ và điểm mới đi vào.
-- Số lần monitor đánh giá điều kiện đúng không đồng nghĩa số sự cố khác nhau.
+- Evaluations are not independent incident samples.
+- `Max` can remain high after the latest point has dropped.
+- `Average` changes gradually as old points leave the window and new points enter.
+- The number of times a monitor evaluates the condition as true does not equal the number of distinct incidents.
 
-Đừng dùng số cửa sổ vượt ngưỡng như một số đếm sự kiện mà không định nghĩa cách gom sự cố.
+Do not use the count of windows exceeding a threshold as an event count without defining how incidents are grouped.
 
-### 3.2. Rolling window phù hợp với câu hỏi gần hiện tại
+### 3.2. Rolling windows fit near-present questions
 
-Ví dụ:
+Examples:
 
-- Mức sử dụng trung bình trong mười phút gần đây.
-- Số lỗi trong năm phút gần đây.
-- Độ trễ hoặc tuổi job trong một khoảng gần hiện tại.
-- Tỷ lệ request thất bại của một cửa sổ vận hành.
+- Average utilization over the last ten minutes.
+- Error count over the last five minutes.
+- Latency or job age over a recent interval.
+- Failed request rate over an operational window.
 
-Rolling window không tự biểu thị “từ đầu ca”, “hôm nay” hoặc “tháng hiện tại”. Một cửa sổ 24 giờ luôn có thể chứa phần của hai ngày lịch.
+A rolling window does not naturally express "since the start of the shift," "today," or "current month." A 24-hour window can always span parts of two calendar days.
 
-## 4. Cumulative window: bắt đầu tại một mốc và mở rộng trong chu kỳ
+## 4. Cumulative Window: Starting at an Anchor and Expanding Within a Cycle
 
-Cumulative window trả lời câu hỏi từ một mốc đầu chu kỳ đến thời điểm đang xét. Nó hữu ích khi quan tâm tổng đã tích lũy, chẳng hạn số tác vụ hoàn thành từ đầu ngày.
+A cumulative window answers a question from a cycle start anchor up to the time under evaluation. It is useful when you care about an accumulated total, such as tasks completed since the start of the day.
 
-Các dạng được Datadog mô tả gồm Current hour, Current day và Current month; Current month dành cho metric monitor. Mốc bắt đầu có thể cấu hình theo dạng cửa sổ. [Configure Monitors — Cumulative Windows](https://docs.datadoghq.com/monitors/configuration/#cumulative-time-windows)
+The forms Datadog describes include Current hour, Current day, and Current month; Current month is for metric monitors. Start anchors can be configured per window type. [Configure Monitors — Cumulative Windows](https://docs.datadoghq.com/monitors/configuration/#cumulative-time-windows)
 
-### 4.1. So sánh với một rolling window
+### 4.1. Comparing against a rolling window
 
-Giả sử ngày nghiệp vụ bắt đầu lúc 06:00 và hiện tại là 14:00:
+Suppose the business day starts at 06:00 and the current time is 14:00:
 
-| Cửa sổ | Phạm vi dữ liệu dự kiến |
+| Window | Expected data range |
 | --- | --- |
-| Last 8 hours | Tám giờ trước 14:00 |
-| Current day bắt đầu 06:00 | Từ 06:00 của chu kỳ hiện tại đến 14:00 |
+| Last 8 hours | Eight hours prior to 14:00 |
+| Current day starting 06:00 | From 06:00 of the current cycle to 14:00 |
 
-Ở đúng 14:00, hai khoảng có thể giống nhau. Đến 16:00:
+At exactly 14:00, the two ranges can match. By 16:00:
 
-| Cửa sổ | Phạm vi dữ liệu dự kiến |
+| Window | Expected data range |
 | --- | --- |
 | Last 8 hours | 08:00–16:00 |
-| Current day bắt đầu 06:00 | 06:00–16:00 |
+| Current day starting 06:00 | 06:00–16:00 |
 
-Cumulative giữ điểm đầu trong chu kỳ, còn rolling tiếp tục bỏ dữ liệu cũ khi thời gian trôi.
+Cumulative retains the start of the cycle, whereas rolling keeps dropping older data as time moves forward.
 
-### 4.2. Cửa sổ mở rộng rồi bắt đầu chu kỳ mới
+### 4.2. The window expands and then starts a new cycle
 
-Một tổng tích lũy có thể tăng suốt chu kỳ, rồi bắt đầu lại khi chuyển sang chu kỳ tiếp theo. Do đó, giá trị giảm mạnh ở đầu chu kỳ không nhất thiết là mất dữ liệu.
+A cumulative sum can grow throughout the cycle, then reset when transitioning to the next cycle. Thus, a sharp drop at the start of a cycle is not necessarily data loss.
 
-Ví dụ, tổng số báo cáo đã xuất hôm nay:
+For example, total reports exported today:
 
 ```text
-08:00 → 2.000
-12:00 → 7.000
-17:00 → 12.000
-Đầu chu kỳ kế tiếp → bắt đầu tích lũy lại
+08:00 → 2,000
+12:00 → 7,000
+17:00 → 12,000
+Start of next cycle → accumulation restarts
 ```
 
-Nếu monitor cảnh báo “tổng thấp hơn 10.000” ngay từ đầu ngày, nó sẽ có điều kiện xấu trong nhiều giờ dù tiến độ hoàn toàn bình thường. Cumulative window chưa đủ để diễn tả hạn hoàn thành; cần thiết kế thời điểm kiểm tra hoặc điều kiện tiến độ phù hợp.
+If a monitor alerts on "total below 10,000" right from the start of the day, it will stay in a bad condition for hours even when progress is completely normal. A cumulative window alone is not enough to express a completion deadline; you need an appropriate check time or progress condition.
 
-### 4.3. Múi giờ và ngày nghiệp vụ
+### 4.3. Timezones and business days
 
-Ngày nghiệp vụ cần một mốc có tên và múi giờ rõ ràng. Ví dụ “06:00 Asia/Ho_Chi_Minh” dễ kiểm tra hơn “đầu ngày” khi người vận hành ở nhiều khu vực.
+A business day needs a named anchor and an explicit timezone. For example, "06:00 Asia/Ho_Chi_Minh" is easier to verify than "start of day" when operators span multiple regions.
 
-API Datadog có các cấu hình mốc cửa sổ tích lũy như hour_starts, day_starts, month_starts và timezone, với ràng buộc kết hợp trường theo schema. [Monitor API — scheduling_options](https://docs.datadoghq.com/api/latest/monitors/create-a-monitor/)
+The Datadog API provides cumulative window anchor settings such as `hour_starts`, `day_starts`, `month_starts`, and `timezone`, with field combination constraints per schema. [Monitor API — scheduling_options](https://docs.datadoghq.com/api/latest/monitors/create-a-monitor/)
 
-Không sao một đoạn JSON rời rạc vào môi trường thực mà chưa kiểm tra schema và lựa chọn trong giao diện. Múi giờ của lịch đánh giá và mốc cửa sổ cần được xác nhận riêng; không suy từ múi giờ đang hiển thị trên máy người xem.
+Do not copy a standalone JSON snippet into a real environment without checking the schema and UI options. Evaluation schedule timezones and window anchors must be confirmed separately; do not infer them from the local timezone displayed on a viewer's machine.
 
-Nếu tổ chức có khu vực dùng daylight saving time, cần kiểm tra hành vi ở ngày đổi giờ. Một “ngày lịch địa phương” và “24 giờ gần nhất” không phải cùng một khái niệm.
+If an organization has regions using daylight saving time, check behavior on clock-change days. A "local calendar day" and "the last 24 hours" are not the same concept.
 
-### 4.4. Không dùng cumsum() để thay định nghĩa cumulative window
+### 4.4. Do not use `cumsum()` to replace a cumulative window definition
 
-Một biểu đồ có thể dùng hàm cộng dồn theo khoảng đang nhìn. Kết quả hiển thị thay đổi khi khoảng xem thay đổi.
+A chart can apply a cumulative sum function over the viewed range. The displayed result changes as the viewed range changes.
 
-Tài liệu Datadog khuyến nghị tránh cumsum() trong monitor và dùng Cumulative Time Windows để định nghĩa giai đoạn đánh giá. [Arithmetic — Cumulative Sum in Monitors](https://docs.datadoghq.com/dashboards/functions/arithmetic/#cumulative-sum-in-monitors)
+Datadog documentation recommends avoiding `cumsum()` in monitors and using Cumulative Time Windows to define the evaluation period. [Arithmetic — Cumulative Sum in Monitors](https://docs.datadoghq.com/dashboards/functions/arithmetic/#cumulative-sum-in-monitors)
 
-Đối với một yêu cầu “bao nhiêu bản ghi đã xử lý từ đầu ngày”, hãy định nghĩa đầu ngày và loại metric trước. Đừng chỉ sao hàm cộng dồn từ dashboard sang monitor.
+For a requirement like "how many records have been processed since the start of the day," define the start of the day and metric type first. Do not simply copy a cumulative sum function from a dashboard into a monitor.
 
-## 5. Aggregation có nhiều lớp
+## 5. Aggregation Has Multiple Layers
 
-Từ aggregation xuất hiện ở nhiều chỗ, nhưng các lớp không có cùng nhiệm vụ.
+The word aggregation appears in several places, yet the layers do not share the same job.
 
-| Lớp | Gộp điều gì? | Ví dụ |
+| Layer | What does it combine? | Example |
 | --- | --- | --- |
-| Tổng hợp theo series | Các nguồn cùng thời điểm trong scope hoặc group | Sum độ sâu của các partition không trùng nhau |
-| Rollup theo bucket | Các điểm trong từng khoảng nhỏ | Average các mẫu trong bucket một phút |
-| Tổng hợp cửa sổ monitor | Các giá trị trong evaluation window | Max trong mười phút |
-| Công thức | Các query hoặc đại lượng | Lỗi chia tổng request |
+| Series aggregation | Co-temporal sources within scope or group | Sum depth across non-overlapping partitions |
+| Bucket rollup | Points within each small interval | Average samples within a one-minute bucket |
+| Monitor window aggregation | Values across the evaluation window | Max over ten minutes |
+| Formula | Queries or quantities | Errors divided by total requests |
 
-Với mỗi lớp, cần chỉ rõ “gộp theo gì” thay vì chỉ nói “dùng average”.
+For each layer, state explicitly "aggregated over what" instead of just saying "use average."
 
-### 5.1. Ví dụ đọc query
+### 5.1. Query reading example
 
-Giả sử mỗi queue có một nguồn đo đại diện như đã mô tả:
+Suppose each queue has one representative measurement source as described:
 
 ```text
 avg(last_10m):max:lab.queue.oldest_age{env:prod,service:reporting} by {queue} > 300
 ```
 
-Trong ví dụ:
+In this example:
 
-- Scope chọn đúng môi trường và dịch vụ.
-- Group by queue tạo một nhóm cho mỗi hàng đợi.
-- Max ở metric query lấy giá trị cao nhất giữa các series khớp trong cùng nhóm, nếu có nhiều series.
-- Avg(last_10m) lấy trung bình theo thời gian trong cửa sổ.
-- Ngưỡng là 300 giây.
+- Scope selects the exact environment and service.
+- `by {queue}` creates one group per queue.
+- `max` in the metric query takes the highest value among matching series within the same group, if multiple series exist.
+- `avg(last_10m)` takes the time average over the window.
+- The threshold is 300 seconds.
 
-Metric monitor tách metric aggregation, group by và monitor query aggregation thành các lựa chọn cấu hình riêng. [Metric Monitor](https://docs.datadoghq.com/monitors/types/metric/)
+Metric monitors separate metric aggregation, group by, and monitor query aggregation into distinct configuration choices. [Metric Monitor](https://docs.datadoghq.com/monitors/types/metric/)
 
-Nếu queue có nhiều partition và mục tiêu là tuổi job cũ nhất toàn queue, max giữa các partition có thể phù hợp với định nghĩa đó. Nếu mục tiêu là tổng backlog, cần một metric và phép tổng hợp khác. Không dùng cùng phép tính chỉ vì cả hai đều liên quan queue.
+If a queue has multiple partitions and the goal is the oldest job age across the entire queue, `max` across partitions can fit that definition. If the goal is total backlog, you need a different metric and aggregator. Do not reuse the same calculation merely because both relate to queues.
 
-### 5.2. Tính tổng cần tránh dữ liệu trùng
+### 5.2. Summing must avoid duplicate data
 
-Giả sử ba worker đều báo cùng độ sâu của một queue chung là 100. Sum theo worker tạo 300, nhưng thực tế queue vẫn chỉ có 100 job.
+Suppose three workers all report the same depth of a shared queue as 100. Summing by worker yields 300, yet the queue still has only 100 jobs.
 
-Ngược lại, ba partition riêng có độ sâu 100, 200 và 300 có thể cộng thành tổng backlog 600 nếu các tập job không trùng và metric có cùng ý nghĩa.
+Conversely, three separate partitions with depths 100, 200, and 300 can be summed to a total backlog of 600 if the job sets do not overlap and the metric carries the same meaning.
 
-Việc chọn aggregation theo series phụ thuộc cấu trúc dữ liệu, không chỉ phụ thuộc kiểu widget hoặc loại monitor.
+Choosing series aggregation depends on data structure, not solely on widget type or monitor type.
 
-## 6. Average, max, min và sum trong evaluation window
+## 6. Average, Max, Min, and Sum in the Evaluation Window
 
-Với một series đầy đủ đã được căn theo các bucket đều nhau, xem năm giá trị:
+With a complete series aligned to even buckets, look at five values:
 
 ```text
 40, 50, 60, 70, 300
 ```
 
-| Aggregator | Kết quả |
+| Aggregator | Result |
 | --- | --- |
 | Average | 104 |
 | Maximum | 300 |
 | Minimum | 40 |
 | Sum | 520 |
 
-Các phép tính tạo những câu hỏi khác nhau. Hướng so sánh “trên” hoặc “dưới” cũng làm thay đổi cách diễn giải min và max. [Monitor Aggregators](https://docs.datadoghq.com/monitors/guide/monitor_aggregators/)
+Different calculations create different questions. Comparison direction ("above" or "below") also changes how `min` and `max` are interpreted. [Monitor Aggregators](https://docs.datadoghq.com/monitors/guide/monitor_aggregators/)
 
-### 6.1. Average: mức điển hình theo các điểm được đánh giá
+### 6.1. Average: typical level across evaluated points
 
-Nếu ngưỡng > 200, average của bộ dữ liệu trên không đạt. Một điểm cao 300 chưa đủ làm trung bình vượt 200.
+With threshold `> 200`, the average of the dataset above does not meet it. One high point of 300 is not enough to push the average above 200.
 
-Average thường giảm ảnh hưởng của biến động ngắn, nhưng mức làm mượt phụ thuộc cửa sổ và dữ liệu. Trong bài, các ví dụ số giả định bucket đều, đầy đủ, cùng trọng số; không dùng phép tính trung bình năm mẫu thô bất kỳ để thay thế toàn bộ query có rollup, fill hoặc công thức.
+Average generally dampens the effect of short fluctuations, though smoothing depends on window and data. In this lesson, numerical examples assume even, complete, equally weighted buckets; do not use an arbitrary five-raw-sample average to substitute for a full query with rollup, fill, or formulas.
 
-### 6.2. Max: giữ lại đỉnh trong cửa sổ
+### 6.2. Max: retaining spikes in the window
 
-Với điều kiện trên ngưỡng, max phù hợp khi một đỉnh quan sát được trong cửa sổ đã đủ ý nghĩa. Đổi lại, một điểm nhiễu cũng có thể ảnh hưởng mạnh.
+For an above-threshold condition, `max` fits when a single observed spike in the window is already significant. On the flip side, a noisy point can also exert strong influence.
 
-Nếu đỉnh 300 còn trong cửa sổ mười phút, giá trị max vẫn có thể là 300 dù điểm mới nhất chỉ 40. Khi điều tra trạng thái, cần xem vị trí của đỉnh trong cửa sổ.
+While the 300 spike remains in the ten-minute window, the `max` value can still be 300 even if the latest point is only 40. When investigating state, check the spike's position in the window.
 
-Max không sửa được một lớp rollup trước đó đã làm mất đỉnh. Nó chỉ chọn đỉnh trên dữ liệu thực sự được query trả về.
+`Max` cannot fix an earlier rollup layer that already erased a spike. It only selects the peak from the data actually returned by the query.
 
-### 6.3. Min: kiểm tra mức thấp nhất theo các điểm quan sát
+### 6.3. Min: checking the lowest level across observed points
 
-Với điều kiện trên ngưỡng, min > 200 nghĩa là giá trị thấp nhất trong cửa sổ vẫn cao hơn 200. Trên dữ liệu đầy đủ, cách này loại trường hợp chỉ có một đỉnh ngắn.
+For an above-threshold condition, `min > 200` means even the lowest value in the window stays above 200. On complete data, this filters out cases with just a brief spike.
 
-Tuy nhiên, min không tự chứng minh đại lượng cao ở mọi giây thực tế nếu nguồn thưa hoặc mất mẫu. Chính sách dữ liệu và khả năng đánh giá cửa sổ vẫn cần được xem xét.
+However, `min` does not by itself prove the quantity was high during every actual second if the source is sparse or drops samples. Data policies and window evaluability still must be considered.
 
-Với điều kiện dưới ngưỡng, min phát hiện một điểm thấp, còn max < ngưỡng yêu cầu cả những điểm cao nhất vẫn thấp. Luôn đọc cả aggregator lẫn chiều so sánh.
+For a below-threshold condition, `min` detects a single low point, while `max < threshold` requires even the highest points to remain low. Always read both the aggregator and the comparison direction.
 
-### 6.4. Sum: xác nhận đơn vị sau khi cộng
+### 6.4. Sum: confirm units after adding
 
-Sum của count theo các khoảng phù hợp có thể tạo tổng sự kiện trong cửa sổ. Sum của gauge tuổi job không phải tổng tuổi các job, cũng không phải thời gian chờ trung bình của công việc.
+Summing counts over appropriate intervals can yield total events in the window. Summing a job-age gauge is neither the total age of jobs nor the average wait time of work.
 
-Trong bộ dữ liệu trên, 520 chỉ là tổng các giá trị đã chọn. Nếu chúng là năm ảnh chụp tuổi job cũ nhất, con số này chưa có ý nghĩa vận hành rõ ràng để đặt threshold.
+In the dataset above, 520 is merely the sum of the selected values. If they are five snapshots of the oldest job age, that number has no clear operational meaning for setting a threshold.
 
-Một quy tắc hữu ích: sau khi chọn sum, hãy đặt tên đại lượng kết quả bằng một câu đầy đủ. Nếu không nói được “520 cái gì?”, cần xem lại phép tính.
+A helpful rule: after choosing `sum`, name the resulting quantity in a full sentence. If you cannot state "520 of what?", revisit the calculation.
 
-## 7. Cửa sổ và aggregator cùng quyết định thời gian phát hiện
+## 7. Window and Aggregator Together Determine Detection Time
 
-### 7.1. Một thay đổi bậc thang
+### 7.1. A step change
 
-Giả sử một gauge ổn định ở 10, sau đó tăng lên 90 và giữ nguyên. Dữ liệu đến đúng hạn, bucket đều, không thiếu. Monitor dùng average và cảnh báo > 70.
+Suppose a gauge is steady at 10, then jumps to 90 and stays there. Data arrives on time, buckets are even, nothing is missing. The monitor uses `average` and alerts `> 70`.
 
-Với cửa sổ mười phút, khi mới có một phần cửa sổ chứa dữ liệu mới, trung bình vẫn trộn mức 10 cũ và mức 90 mới.
+With a ten-minute window, when only part of the window contains the new data, the average still mixes the old level 10 and new level 90.
 
-| Số phút mức 90 trong cửa sổ mười phút | Average minh họa |
+| Minutes at level 90 in a ten-minute window | Illustrative average |
 | --- | --- |
 | 1 | 18 |
 | 3 | 34 |
@@ -280,226 +280,226 @@ Với cửa sổ mười phút, khi mới có một phần cửa sổ chứa d�
 | 8 | 74 |
 | 10 | 90 |
 
-Trong mô hình rời rạc đơn giản này, cần đến hàng có tám phút cao để average vượt 70. Cửa sổ mười phút không đồng nghĩa luôn chờ đủ mười phút; cũng không đồng nghĩa phát hiện ngay lần đánh giá kế tiếp.
+In this simple discrete model, it takes up to the row with eight high minutes for the average to exceed 70. A ten-minute window neither means always waiting a full ten minutes nor detecting on the very next evaluation.
 
-### 7.2. Ước lượng bằng tỷ lệ dữ liệu mới
+### 7.2. Estimating by proportion of new data
 
-Nếu mức cũ là L, mức mới là H và cửa sổ có độ dài W, trong điều kiện lý tưởng:
+If the old level is `L`, the new level is `H`, and the window has length `W`, under ideal conditions:
 
 ```text
-Average xấp xỉ L + (H - L) × τ / W
+Average ≈ L + (H - L) × τ / W
 ```
 
-Trong đó τ là thời gian dữ liệu mới đã chiếm trong cửa sổ, từ 0 đến W.
+Where `τ` is the duration the new data has occupied the window, from 0 to `W`.
 
-Với L = 10, H = 90 và threshold = 70:
+With `L = 10`, `H = 90`, and `threshold = 70`:
 
 ```text
 10 + 80 × τ / W > 70
-τ / W > 0,75
+τ / W > 0.75
 ```
 
-Tức là cần hơn khoảng 75% cửa sổ chứa mức mới trong mô hình này. Cửa sổ năm phút và mười phút sẽ có độ nhạy thời gian khác nhau dù threshold giống nhau.
+That means more than roughly 75% of the window must hold the new level in this model. A five-minute window and a ten-minute window will have different time sensitivities even with the same threshold.
 
-Đây là ước lượng để hiểu thiết kế. Độ trễ thu thập, rollup, thời điểm sự cố so với lịch và dữ liệu thiếu làm thời điểm thực tế khác đi.
+This is an estimate for understanding design. Collection latency, rollup, incident timing relative to schedule, and missing data make actual times differ.
 
-### 7.3. Đổi aggregator thay đổi yêu cầu
+### 7.3. Changing the aggregator changes the requirement
 
-Trên cùng sự thay đổi:
+On the same step change:
 
-| Cách đánh giá, điều kiện trên ngưỡng | Hành vi trực giác trên dữ liệu lý tưởng |
+| Evaluation method, above-threshold condition | Intuitive behavior on ideal data |
 | --- | --- |
-| Max | Có thể đạt ngay khi một điểm cao được đưa vào đánh giá |
-| Average | Đạt khi mức mới chiếm đủ phần cửa sổ |
-| Min | Đạt khi những điểm thấp cũ không còn làm giá trị min dưới ngưỡng |
-| Sum count | Phụ thuộc số sự kiện tích lũy trong cửa sổ |
+| Max | Can trigger as soon as one high point enters evaluation |
+| Average | Triggers once the new level occupies enough of the window |
+| Min | Triggers once old low points no longer pull `min` below threshold |
+| Sum count | Depends on events accumulated within the window |
 
-Không chọn max chỉ để phản ứng nhanh hơn nếu một đỉnh ngắn không đòi hỏi hành động. Một monitor tốt cần đáp ứng yêu cầu về tác động và mức nhiễu cùng lúc.
+Do not pick `max` just to react faster if a brief spike requires no action. A good monitor must satisfy both impact and noise requirements simultaneously.
 
-### 7.4. Phục hồi cũng chịu ảnh hưởng của cửa sổ
+### 7.4. Recovery is also affected by the window
 
-Khi đại lượng giảm từ 90 về 10:
+When the quantity drops from 90 back to 10:
 
-- Max có thể giữ đỉnh cũ tới khi đỉnh ra khỏi cửa sổ.
-- Average giảm dần khi dữ liệu thấp mới thay dữ liệu cao cũ.
-- Min có thể giảm ngay khi điểm thấp đầu tiên được đưa vào đánh giá.
-- Recovery threshold, nếu có, tạo thêm điều kiện trạng thái.
+- `Max` can retain the old spike until the spike exits the window.
+- `Average` falls gradually as new low data replaces old high data.
+- `Min` can drop as soon as the first low point enters evaluation.
+- A recovery threshold, if present, adds another state condition.
 
-Cửa sổ ngắn không luôn tốt hơn cửa sổ dài. Nhóm cần đánh giá cả thời gian phát hiện, thời gian phục hồi và khả năng bị nhiễu.
+A short window is not always better than a long window. The team must evaluate detection time, recovery time, and susceptibility to noise together.
 
-## 8. Evaluation frequency: bao lâu thực hiện một lần?
+## 8. Evaluation Frequency: How Often Does One Run Occur?
 
-Theo lịch mặc định được Datadog công bố:
+Per Datadog's published default schedule:
 
 | Evaluation window | Evaluation frequency |
 | --- | --- |
-| Dưới 24 giờ | Một phút |
-| Từ 24 giờ đến dưới 48 giờ | Mười phút |
-| Từ 48 giờ trở lên | Ba mươi phút |
+| Less than 24 hours | One minute |
+| 24 hours to less than 48 hours | Ten minutes |
+| 48 hours and above | Thirty minutes |
 
-Lịch tùy chỉnh có thể điều khiển tần suất theo cách khác. [Configure Monitors — Evaluation Frequency](https://docs.datadoghq.com/monitors/configuration/#evaluation-frequency)
+Custom schedules can control frequency differently. [Configure Monitors — Evaluation Frequency](https://docs.datadoghq.com/monitors/configuration/#evaluation-frequency)
 
-Bảng này là tần suất đánh giá mặc định theo cấu hình cửa sổ, không phải chu kỳ gửi metric hoặc tần suất refresh dashboard.
+This table shows default evaluation frequency by window configuration, not metric emission intervals or dashboard refresh rates.
 
-### 8.1. Thời điểm điều kiện trở nên đúng và thời điểm được kiểm tra
+### 8.1. When a condition becomes true vs. when it is checked
 
-Giả sử một giá trị đánh giá bắt đầu vượt threshold ngay sau một lần kiểm tra. Nó sẽ chỉ được nhận ra ở lần đánh giá tiếp theo nếu điều kiện vẫn đạt và dữ liệu sẵn sàng.
+Suppose an evaluated value starts exceeding the threshold right after a check. It will only be noticed on the next evaluation if the condition still holds and data is ready.
 
-Với lịch cách nhau Δ, phần chờ do lịch có thể nằm trong khoảng từ gần 0 tới gần Δ ở mô hình lý tưởng. Không dùng nhận xét này như một cam kết thời gian gửi thông báo, vì còn các giai đoạn thu thập và xử lý khác.
+With evaluations spaced by `Δ`, schedule-induced waiting can range from near 0 to near `Δ` in an ideal model. Do not treat this observation as a notification delivery time guarantee, as other collection and processing stages exist.
 
-### 8.2. Tần suất cao không thay thế cửa sổ ngắn
+### 8.2. High frequency does not substitute for a short window
 
-Một monitor chạy mỗi phút nhưng lấy average một giờ vẫn đánh giá trung bình một giờ. Chạy nhiều lần không làm average tự trở thành giá trị một phút.
+A monitor running every minute that takes a one-hour average still evaluates a one-hour average. Running more frequently does not turn an average into a one-minute value.
 
-Ngược lại, một query nhìn lại mười phút nhưng chỉ được chạy theo một lịch thưa có thể bỏ qua thời điểm có ý nghĩa giữa các lần kiểm tra. Cần xác định monitor phục vụ theo dõi liên tục hay kiểm tra tại hạn định.
+Conversely, a query looking back ten minutes that runs only on a sparse schedule can miss meaningful moments between checks. Determine whether the monitor serves continuous tracking or deadline checking.
 
-### 8.3. Ước lượng độ trễ phát hiện theo các thành phần
+### 8.3. Estimating detection latency by component
 
-Có thể phân tích:
-
-```text
-Thời gian phản ứng quan sát được
-= ảnh hưởng của dữ liệu đến muộn
-+ ảnh hưởng của cửa sổ và phép tính
-+ ảnh hưởng của lịch đánh giá
-+ ảnh hưởng của cấu hình trì hoãn
-+ thời gian xử lý và chuyển thông báo
-```
-
-Các phần có thể chồng lấn, nên đây không phải công thức cộng máy móc để tính SLA. Nó là cách tránh quy mọi sự chậm thành một nguyên nhân duy nhất.
-
-Nếu monitor average cần phần lớn cửa sổ chứa dữ liệu xấu, tăng tần suất đánh giá chưa chắc giảm đáng kể độ trễ. Nếu dữ liệu đến muộn năm phút, cửa sổ một phút không làm tín hiệu xuất hiện sớm hơn.
-
-## 9. Evaluation delay: chọn dữ liệu đủ chín
-
-Evaluation delay dịch khoảng nguồn về quá khứ. Nó phù hợp khi dữ liệu được gửi muộn hoặc gửi bù, nhưng đổi lại sự cố mới sẽ được đánh giá muộn hơn.
-
-API Datadog mô tả delay bằng số giây. Ví dụ delay và last_5m xác định một cửa sổ năm phút kết thúc trước thời điểm hiện tại theo khoảng delay. [Monitor API — evaluation_delay](https://docs.datadoghq.com/api/latest/monitors/edit-a-monitor/)
-
-### 9.1. Công thức thời gian cho rolling window
-
-Gọi:
-
-- t: thời điểm chạy đánh giá.
-- D: evaluation delay.
-- W: độ dài rolling window.
-
-Khoảng dữ liệu khái niệm:
+You can break it down as:
 
 ```text
-Điểm cuối = t - D
-Điểm đầu  = t - D - W
+Observed response time
+= impact of late-arriving data
++ impact of window and calculation
++ impact of evaluation schedule
++ impact of delay settings
++ processing and notification delivery time
 ```
 
-Ví dụ:
+Parts can overlap, so this is not a mechanical additive formula for computing SLAs. It is a way to avoid blaming a single cause for every delay.
+
+If an `average` monitor needs most of its window filled with bad data, increasing evaluation frequency may not meaningfully cut latency. If data arrives five minutes late, a one-minute window will not make the signal appear any sooner.
+
+## 9. Evaluation Delay: Selecting Mature Data
+
+Evaluation delay shifts the source range backward into the past. It fits when data is sent late or backfilled, at the cost of evaluating new incidents later.
+
+The Datadog API specifies delay in seconds. For example, a delay and `last_5m` define a five-minute window ending before the current time by the delay amount. [Monitor API — evaluation_delay](https://docs.datadoghq.com/api/latest/monitors/edit-a-monitor/)
+
+### 9.1. Time formula for a rolling window
+
+Let:
+
+- `t`: evaluation execution time.
+- `D`: evaluation delay.
+- `W`: rolling window length.
+
+Conceptual data range:
+
+```text
+End point   = t - D
+Start point = t - D - W
+```
+
+Example:
 
 ```text
 t = 15:40
-D = 4 phút
-W = 12 phút
+D = 4 minutes
+W = 12 minutes
 
-Điểm cuối = 15:36
-Điểm đầu  = 15:24
+End point   = 15:36
+Start point = 15:24
 ```
 
-Khi xem dashboard để đối chiếu, dùng khoảng xấp xỉ 15:24–15:36, rồi kiểm tra bucket và mốc cụ thể của query. Nhìn dữ liệu tại 15:40 sẽ lệch với lần đánh giá này.
+When opening a dashboard to reconcile, use approximately 15:24–15:36, then verify the query's specific buckets and boundaries. Looking at data at 15:40 will be misaligned with this evaluation run.
 
-### 9.2. Đo độ trễ trước khi chọn delay
+### 9.2. Measure latency before choosing a delay
 
-Một cách thu thập bằng chứng:
+One way to gather evidence:
 
-1. Xác định timestamp mà metric đại diện.
-2. Quan sát khi điểm trở nên có thể truy vấn.
-3. Xem nhiều thời điểm bình thường và lúc tải cao.
-4. Kiểm tra nguồn có gửi bù hoặc cập nhật lại điểm không.
-5. Chọn mức chờ phù hợp với độ ổn định và yêu cầu phản ứng.
+1. Identify what timestamp the metric represents.
+2. Observe when the point becomes queryable.
+3. Inspect multiple normal times and peak-load times.
+4. Check whether the source backfills or updates points.
+5. Choose a wait consistent with stability and response needs.
 
-Không chọn delay lớn chỉ để làm hết No Data. Nếu nguyên nhân là scope sai hoặc metric không còn được gửi, delay không sửa được đường thu thập.
+Do not pick a large delay just to eliminate No Data. If the cause is a wrong scope or a metric that stopped reporting, delay cannot fix the collection pipeline.
 
-### 9.3. Cửa sổ và delay xử lý các vấn đề khác nhau
+### 9.3. Window and delay solve different problems
 
-Tăng cửa sổ đưa thêm lịch sử vào phép tính. Tăng delay đưa điểm cuối về quá khứ để chờ dữ liệu sẵn sàng.
+Increasing the window brings more history into the calculation. Increasing delay moves the end boundary back into the past to wait for data readiness.
 
-Ví dụ với tỷ lệ tử số và mẫu số đến lệch nhau:
+For example, with a ratio whose numerator and denominator arrive out of sync:
 
-- Cửa sổ lớn có thể làm ảnh hưởng bucket cuối nhỏ hơn.
-- Delay có thể tránh đánh giá phần dữ liệu cuối chưa hoàn tất.
-- Cả hai cần được kiểm tra với ý nghĩa tỷ lệ và thời gian phát hiện.
+- A larger window can lessen the impact of the final bucket.
+- A delay can avoid evaluating the incomplete trailing data.
+- Both must be tested against ratio meaning and detection time.
 
-Không coi đây là hai cách hoàn toàn tương đương.
+Do not treat these as completely equivalent approaches.
 
-## 10. Rollup, full window và dữ liệu thưa
+## 10. Rollup, Full Window, and Sparse Data
 
-### 10.1. Rollup có biên bucket riêng
+### 10.1. Rollup has its own bucket boundaries
 
-Rollup gộp các mẫu thành điểm theo khoảng. Biên bucket không nhất thiết trùng với điểm đầu và cuối evaluation window.
+Rollup aggregates samples into interval points. Bucket boundaries do not necessarily align with the start and end points of the evaluation window.
 
-Datadog lưu ý custom rollup trong monitor có thể tạo lệch biên hoặc bucket chưa hoàn tất; nếu phải dùng, cần cân nhắc delay theo rollup và kiểm tra kết quả. [Rollups in Monitors](https://docs.datadoghq.com/dashboards/functions/rollup/#rollups-in-monitors)
+Datadog notes that custom rollups in monitors can create boundary misalignment or incomplete buckets; if you must use one, consider adding delay matched to the rollup and check results. [Rollups in Monitors](https://docs.datadoghq.com/dashboards/functions/rollup/#rollups-in-monitors)
 
-Ví dụ, một cửa sổ ngắn hơn nhiều so với rollup có thể chỉ có rất ít điểm hoặc phần bucket. Đổi threshold không giải quyết việc thiếu độ phân giải thời gian.
+For example, a window much shorter than the rollup can have very few points or partial buckets. Changing the threshold does not fix missing time resolution.
 
-Trước khi thêm rollup, nêu rõ lý do: cần tổng số sự kiện theo khoảng, cần độ phân giải cụ thể hay chỉ muốn biểu đồ mượt hơn. Lý do cuối chưa đủ để đưa thêm hàm vào điều kiện vận hành.
+Before adding a rollup, state why: do you need event totals per interval, a specific resolution, or just a smoother chart? The last reason is not enough to add a function to an operational condition.
 
-### 10.2. Require full window là điều kiện để đánh giá
+### 10.2. Require full window is a condition to evaluate
 
-Metric monitor cho phép yêu cầu full window hoặc không. Datadog xác định độ đầy bằng các bucket: bucket đầu cần có dữ liệu và chỉ cho phép một số bucket trống theo quy tắc được mô tả. Nếu không đạt, lần đánh giá bị hủy và trạng thái giữ nguyên. [Metric Monitor — Data Window](https://docs.datadoghq.com/monitors/types/metric/#data-window)
+Metric monitors allow requiring or not requiring a full window. Datadog determines fullness using buckets: the earliest bucket must have data and only a limited number of empty buckets are permitted per documented rules. If not met, the evaluation is canceled and state stays unchanged. [Metric Monitor — Data Window](https://docs.datadoghq.com/monitors/types/metric/#data-window)
 
-Vì vậy, full window không có nghĩa mọi giây đều có dữ liệu, cũng không phải câu lệnh “chờ đủ W phút từ khi điều kiện xấu bắt đầu”.
+Thus, full window neither means every second has data nor acts as a command to "wait a full W minutes after the bad condition starts."
 
-Đối với metric thưa, cần cân nhắc kỹ lựa chọn này. Một cửa sổ nhìn có dữ liệu ở cuối nhưng thiếu bucket đầu có thể không đủ theo quy tắc của hệ thống.
+For sparse metrics, weigh this option carefully. A window that looks populated at the end yet lacks the first bucket may fail the system's rule.
 
-### 10.3. Cửa sổ phải phù hợp nhịp gửi dữ liệu
+### 10.3. The window must match the data emission cadence
 
-Giả sử một nguồn chỉ cập nhật mỗi mười phút. Monitor dùng cửa sổ hai phút có thể có nhiều lần không nhìn thấy điểm mới, tùy cách query và fill.
+Suppose a source updates only once every ten minutes. A monitor using a two-minute window may miss new points on many runs, depending on the query and fill.
 
-Các lựa chọn cần đánh giá:
+Options to evaluate:
 
-| Lựa chọn | Tác động cần hiểu |
+| Option | Effect to understand |
 | --- | --- |
-| Tăng cửa sổ | Thu được nhiều điểm hơn, nhưng thay đổi phép tính và độ trễ |
-| Thêm delay | Chờ dữ liệu đến, không làm nguồn gửi thường xuyên hơn |
-| Thay chính sách full window | Thay điều kiện được phép đánh giá |
-| Sửa đường thu thập | Có thể cải thiện nhịp hoặc độ trễ thật |
-| Fill có chủ đích | Thêm giả định về giá trị giữa các mẫu |
+| Increase window | Captures more points, but changes the calculation and latency |
+| Add delay | Waits for data arrival; does not make the source emit more often |
+| Change full-window policy | Changes the eligibility condition to evaluate |
+| Fix collection path | Can improve actual cadence or latency |
+| Intentional fill | Adds assumptions about values between samples |
 
-Không có một lựa chọn đúng cho mọi nguồn. Với chỉ số heartbeat, việc không có mẫu có thể chính là sự cố cần phát hiện. Với nguồn cập nhật định kỳ, có thể cần một định nghĩa khác.
+No single option fits every source. For a heartbeat indicator, missing samples may itself be the incident to detect. For a periodic updater, a different definition may be needed.
 
-### 10.4. Missing data không phải giá trị 0
+### 10.4. Missing data is not a value of 0
 
-Phép tính không có điểm và phép tính nhận giá trị 0 cần được xử lý riêng. Đặc biệt:
+A calculation with no points and a calculation receiving 0 must be handled separately. Specifically:
 
-- Tuổi job bằng 0 có thể có nghĩa queue rỗng nếu nguồn có hợp đồng gửi như vậy.
-- Không có tuổi job có thể là queue không tồn tại hoặc nguồn đo ngừng hoạt động.
-- Không có request làm tỷ lệ lỗi không còn mẫu số thông thường.
-- Count không có sự kiện và đường thu thập bị hỏng có thể nhìn giống nhau nếu thiếu tín hiệu bổ sung.
+- Job age equal to 0 can mean an empty queue if the source follows that reporting contract.
+- Missing job age can mean the queue does not exist or the measurement source stopped running.
+- Missing requests leaves error rate without a normal denominator.
+- A count with zero events and a broken collection pipeline can look identical without auxiliary signals.
 
-Cần thiết kế hợp đồng thu thập và chính sách missing data cùng điều kiện monitor.
+Design the collection contract and missing-data policy alongside the monitor condition.
 
-## 11. Aggregation trong công thức: kiểm tra thứ tự tính
+## 11. Aggregation in Formulas: Check Order of Operations
 
-### 11.1. Average của tỷ lệ và tỷ lệ của tổng
+### 11.1. Average of ratios vs. ratio of sums
 
-Giả sử ba bucket có dữ liệu:
+Suppose three buckets have data:
 
-| Bucket | Lỗi | Request | Tỷ lệ |
+| Bucket | Errors | Requests | Rate |
 | --- | --- | --- | --- |
 | A | 0 | 100 | 0% |
 | B | 3 | 10 | 30% |
 | C | 0 | 890 | 0% |
 
-Trung bình tỷ lệ là 10%. Tỷ lệ tổng là:
+The average of the rates is 10%. The ratio of sums is:
 
 ```text
-(0 + 3 + 0) / (100 + 10 + 890) × 100 = 0,3%
+(0 + 3 + 0) / (100 + 10 + 890) × 100 = 0.3%
 ```
 
-Hai kết quả khác nhau vì trọng số khác. Đổi cửa sổ có thể đưa thêm bucket với lượng request khác nhau, làm mức khác biệt tăng hoặc giảm.
+The two results differ because the weights differ. Changing the window can pull in buckets with different request counts, widening or narrowing the discrepancy.
 
-### 11.2. as_count() thay đổi đường đánh giá
+### 11.2. `as_count()` changes the evaluation path
 
-Trong Datadog, query có as_count() dùng đường đánh giá thực hiện tổng hợp thời gian trước phép toán. Tài liệu khuyến nghị sum với as_count() cho tỷ lệ lỗi theo kiểu tổng lỗi chia tổng request. [as_count() in Monitor Evaluations](https://docs.datadoghq.com/monitors/guide/as-count-in-monitor-evaluations/)
+In Datadog, queries with `as_count()` use an evaluation path that performs time aggregation before arithmetic. Documentation recommends `sum` with `as_count()` for error rates following total errors over total requests. [as_count() in Monitor Evaluations](https://docs.datadoghq.com/monitors/guide/as-count-in-monitor-evaluations/)
 
-Ví dụ query minh họa, trình bày ngắt dòng:
+Illustrative query example, line-wrapped for readability:
 
 ```text
 sum(last_10m):
@@ -509,284 +509,284 @@ sum:lab.ingest.requests{env:prod,service:import-api}.as_count()
 > 0.01
 ```
 
-Ngưỡng ở đây là tỷ lệ 1% trên thang 0–1. Hai metric phải có cùng mô hình request, scope và cách đếm phù hợp.
+The threshold here is a 1% ratio on a 0–1 scale. Both metrics must share the same request model, scope, and consistent counting method.
 
-Phần sum của cửa sổ không nên được diễn giải đơn giản là “cộng đường tỷ lệ đang thấy trên dashboard”. Cần kiểm tra evaluation path và tính riêng các thành phần khi đối chiếu.
+The window's `sum` should not be naively interpreted as "summing the rate curve visible on the dashboard." Check the evaluation path and compute components individually when reconciling.
 
-### 11.3. Dữ liệu lệch làm công thức khó đánh giá
+### 11.3. Skewed data makes formulas hard to evaluate
 
-Nếu tử số và mẫu số không có dữ liệu đồng thời, kết quả có thể không hợp lệ hoặc đánh giá bị bỏ qua. Các metric count/rate không nên được nội suy tùy tiện chỉ để mọi bucket có số. [Monitor Arithmetic and Sparse Metrics](https://docs.datadoghq.com/monitors/guide/monitor-arithmetic-and-sparse-metrics/)
+If numerator and denominator lack simultaneous data, the result can be invalid or the evaluation skipped. Count/rate metrics should not be arbitrarily interpolated just so every bucket has a number. [Monitor Arithmetic and Sparse Metrics](https://docs.datadoghq.com/monitors/guide/monitor-arithmetic-and-sparse-metrics/)
 
-Đối với một monitor công thức, việc chọn window bao gồm cả câu hỏi “hai nguồn có đủ dữ liệu đồng bộ trong khoảng đó không?”. Một cửa sổ rất ngắn có thể nhạy với độ lệch thời điểm đến hơn một cửa sổ dài.
+For a formula monitor, choosing a window includes asking "do both sources have synchronized data within that span?". A very short window can be more sensitive to arrival-time skew than a longer window.
 
-## 12. Custom schedule cho kiểm tra theo hạn định
+## 12. Custom Schedules for Deadline-Based Checks
 
-Một số hệ thống không cần hỏi điều kiện liên tục. Ví dụ, một job xuất báo cáo phải tạo kết quả thành công trước 08:30 vào ngày làm việc.
+Some systems do not need continuous condition checks. For example, a report-export job must produce a successful outcome before 08:30 on business days.
 
-Datadog hỗ trợ Custom Schedules cho metric, logs và events monitor theo ngày, tuần hoặc tháng; tần suất tùy chỉnh phải từ một ngày trở lên. Có thể dùng RRULE cho lịch nâng cao. Tài liệu lưu ý lựa chọn custom schedule cần được quyết định khi tạo monitor; sau khi đã bật, không thể tắt trên chính monitor đó bằng một thao tác chuyển lại thông thường. [Customize Monitor Evaluation Frequencies](https://docs.datadoghq.com/monitors/guide/custom_schedules/)
+Datadog supports Custom Schedules for metric, logs, and events monitors daily, weekly, or monthly; custom frequencies must be one day or longer. RRULE can be used for advanced schedules. Documentation notes that custom schedule selection must be decided when creating the monitor; once enabled, it cannot be turned off on that same monitor via a standard toggle back. [Customize Monitor Evaluation Frequencies](https://docs.datadoghq.com/monitors/guide/custom_schedules/)
 
-### 12.1. Lịch trả lời “khi nào kiểm tra”
+### 12.1. The schedule answers "when to check"
 
-Thiết kế minh họa:
+Illustrative design:
 
 ```text
-Job: xuất báo cáo doanh thu hằng ngày
-Hạn: 08:00 theo múi giờ nghiệp vụ
-Thời điểm kiểm tra: 08:30
-Ngày: các ngày làm việc được định nghĩa
-Điều kiện: có kết quả thành công của đúng chu kỳ cần kiểm tra
+Job: daily revenue report export
+Deadline: 08:00 in business timezone
+Check time: 08:30
+Days: defined business days
+Condition: successful result exists for the exact cycle being checked
 ```
 
-Lịch 08:30 chưa đủ. Query vẫn cần chọn đúng chu kỳ và đúng kết quả. Nếu dùng cửa sổ quá dài, thành công hôm trước có thể che lần chạy thất bại hôm nay. Nếu dùng cửa sổ quá ngắn, kết quả thành công lúc 07:45 có thể bị bỏ ngoài.
+A 08:30 schedule is not enough. The query still needs to select the right cycle and right outcome. If the window is too long, yesterday's success can mask today's failure. If the window is too short, a success at 07:45 might fall outside.
 
-Cần kiểm tra đồng thời lịch, window, định danh job và chu kỳ nghiệp vụ.
+Verify schedule, window, job identity, and business cycle together.
 
-### 12.2. Lịch không phải bộ chạy job
+### 12.2. A schedule is not a job runner
 
-Monitor theo lịch không khởi động job, không bảo đảm job được thực thi và không sửa một lần chạy thất bại. Nó kiểm tra dữ liệu quan sát được vào thời điểm đã chọn.
+A scheduled monitor does not start the job, guarantee execution, or fix a failed run. It inspects observed data at the selected check time.
 
-Muốn biết job bị treo giữa chừng, có thể cần monitor vận hành liên tục riêng. Kiểm tra hoàn thành lúc hạn định và phát hiện job treo sớm là hai nhu cầu khác nhau.
+To know whether a job hangs midway, you may need a separate continuously running operational monitor. Checking completion by deadline and detecting a stalled job early are two different needs.
 
-### 12.3. Thông báo theo lịch có hành vi riêng
+### 12.3. Scheduled notifications have distinct behavior
 
-Tài liệu Datadog mô tả custom schedule gửi thông báo theo kết quả từng lần đánh giá không OK, khác với cách dựa trên chuyển trạng thái của lịch mặc định. [Custom Schedules — Alerting Behavior](https://docs.datadoghq.com/monitors/guide/custom_schedules/#alerting-behavior-of-monitors-with-custom-schedules)
+Datadog documentation describes custom schedules as sending notifications for each non-OK evaluation result, differing from the state-transition-based behavior of default schedules. [Custom Schedules — Alerting Behavior](https://docs.datadoghq.com/monitors/guide/custom_schedules/#alerting-behavior-of-monitors-with-custom-schedules)
 
-Điều này cần được tính khi thiết kế vận hành: một job lỗi trong hai kỳ kiểm tra liên tiếp có thể tạo thông báo ở cả hai kỳ theo hành vi lịch đó. Không suy quy tắc gửi từ monitor chạy liên tục sang monitor lịch tùy chỉnh.
+Account for this in operational design: a job failing across two consecutive check cycles can notify in both cycles under that schedule behavior. Do not extrapolate delivery rules from continuous monitors to custom-schedule monitors.
 
-### 12.4. Ngày làm việc cần định nghĩa đầy đủ
+### 12.4. Business days need a complete definition
 
-Một lịch chọn thứ Hai đến thứ Sáu chưa tự bao gồm ngày lễ, ngày nghỉ đặc biệt hoặc ca làm việc thay đổi. Nếu hệ thống chỉ tạo kết quả trong ngày có lịch nghiệp vụ, monitor phải dùng một nguồn kỳ vọng hoặc quy tắc tương ứng.
+A schedule selecting Monday through Friday does not automatically include holidays, special non-working days, or shifted workdays. If the system only emits results on business-scheduled days, the monitor must use a corresponding expected source or rule.
 
-Không đặt monitor kỳ vọng sự kiện thành công vào ngày hệ thống được phép không chạy, rồi xử lý bằng cách bỏ qua thủ công tất cả cảnh báo đó.
+Do not set a monitor expecting a success event on days the system is legitimately idle and then handle it by manually ignoring all those alerts.
 
-## 13. Ba cấu hình mẫu theo câu hỏi khác nhau
+## 13. Three Sample Configurations for Different Questions
 
-### 13.1. Theo dõi queue gần hiện tại
+### 13.1. Near-present queue tracking
 
-Mục tiêu: phát hiện tuổi job tăng đủ lâu để cần điều tra.
+Goal: detect job age rising long enough to require investigation.
 
-| Thành phần | Lựa chọn thiết kế minh họa |
+| Component | Illustrative design choice |
 | --- | --- |
-| Nguồn | Gauge tuổi job cũ nhất, gửi đều |
-| Scope | Prod, dịch vụ reporting |
-| Nhóm | Mỗi queue |
-| Window | Rolling mười phút |
+| Source | Oldest job age gauge, emitted regularly |
+| Scope | Prod, reporting service |
+| Group | Each queue |
+| Window | Rolling ten minutes |
 | Aggregator | Average |
-| Delay | Chọn theo độ trễ thực tế |
-| Dữ liệu thiếu | Phân biệt queue rỗng và nguồn ngừng gửi |
-| Đọc tiếp | Tốc độ xử lý, backlog, logs job chậm |
+| Delay | Chosen per observed latency |
+| Missing data | Distinguish empty queue vs. stopped emitter |
+| Follow-up reading | Processing rate, backlog, slow job logs |
 
-Nếu yêu cầu là không để một job nào vượt hạn dù ngắn, cần đánh giá lại average và có thể chọn tín hiệu hoặc cách tổng hợp khác. Không giữ mẫu này chỉ vì nó đã được dùng ở một queue khác.
+If the requirement is that no single job ever exceeds the limit even briefly, re-evaluate `average` and consider another signal or aggregator. Do not keep this template just because it was used on another queue.
 
-### 13.2. Kiểm tra tổng sử dụng trong ngày nghiệp vụ
+### 13.2. Checking cumulative usage during a business day
 
-Mục tiêu: biết tổng số tác vụ tiêu thụ từ đầu chu kỳ có vượt giới hạn vận hành nội bộ.
+Goal: know whether total tasks consumed since cycle start exceed an internal operational limit.
 
-| Thành phần | Lựa chọn thiết kế minh họa |
+| Component | Illustrative design choice |
 | --- | --- |
-| Nguồn | Count sự kiện tiêu thụ có định nghĩa rõ |
+| Source | Well-defined consumption event count |
 | Window | Cumulative current day |
-| Mốc đầu | Mốc nghiệp vụ đã thống nhất |
-| Aggregator | Sum phù hợp mô hình count |
-| Nhóm | Đơn vị chịu trách nhiệm sử dụng |
-| Lưu ý | Reset chu kỳ và dữ liệu gửi bù |
-| Đọc tiếp | Loại tác vụ, nguồn phát sinh, thay đổi tải |
+| Start anchor | Agreed business anchor |
+| Aggregator | `Sum` matching the count model |
+| Group | Unit accountable for usage |
+| Note | Cycle reset and backfilled data |
+| Follow-up reading | Task type, origin source, load shifts |
 
-Cấu hình này đo dữ liệu đã tích lũy, không dự báo chắc chắn tổng cuối ngày. Nếu muốn biết có khả năng vượt hạn vào cuối ngày, cần một câu hỏi và phương pháp bổ sung.
+This configuration measures accumulated data, not a guaranteed forecast of end-of-day total. If you need to know whether the limit is likely to be exceeded by day's end, an additional question and method are required.
 
-### 13.3. Kiểm tra job đúng hạn
+### 13.3. Checking on-time job completion
 
-Mục tiêu: xác nhận job của chu kỳ cụ thể có thành công vào thời điểm kiểm tra.
+Goal: confirm a specific cycle's job succeeded by the check time.
 
-| Thành phần | Lựa chọn thiết kế minh họa |
+| Component | Illustrative design choice |
 | --- | --- |
-| Nguồn | Event, log hoặc metric kết quả phù hợp |
-| Lịch | Tại hạn kiểm tra theo múi giờ nghiệp vụ |
-| Window | Bao phủ đúng khoảng chạy và thời gian dữ liệu đến |
-| Aggregator | Theo loại query và định nghĩa thành công |
-| Nhóm | Tài nguyên hoặc job cần hoàn thành |
-| Dữ liệu thiếu | Cần phát hiện trường hợp không có kết quả |
-| Đọc tiếp | Run ID, logs thực thi, trạng thái scheduler |
+| Source | Appropriate result event, log, or metric |
+| Schedule | At check deadline in business timezone |
+| Window | Covers the run span and data arrival time |
+| Aggregator | Matches query type and success definition |
+| Group | Resource or job expected to complete |
+| Missing data | Must detect the no-result case |
+| Follow-up reading | Run ID, execution logs, scheduler status |
 
-Với tài nguyên chưa từng gửi dữ liệu, cần kiểm tra khả năng monitor phát hiện nhóm không xuất hiện. Đừng chỉ dựa vào các nhóm đã có lịch sử để bảo đảm mọi job kỳ vọng đều được kiểm tra.
+For resources that have never reported data, verify the monitor's ability to detect an absent group. Do not rely solely on groups with prior history to guarantee every expected job is checked.
 
-## 14. Kiểm chứng cấu hình theo một dòng thời gian
+## 14. Verifying Configuration Along a Timeline
 
-### 14.1. Dữ liệu minh họa
+### 14.1. Illustrative data
 
-Giả sử gauge có một điểm đại diện mỗi phút, đã căn đều:
-
-```text
-Trước phút 0: giá trị 20
-Phút 0–2:     giá trị 100
-Từ phút 3:    giá trị 20
-```
-
-Đặt điều kiện > 70 và lần lượt xem:
-
-- Max trên năm phút.
-- Average trên năm phút.
-- Min trên năm phút.
-- Average trên mười lăm phút.
-
-Trước khi mở preview, tự dự đoán điểm tăng ngắn này có đủ làm điều kiện đạt không. Phép dự đoán giúp phát hiện việc hiểu nhầm query.
-
-### 14.2. Giữ một lần đánh giá làm điểm neo
-
-Chọn:
+Suppose a gauge has one representative point per minute, evenly aligned:
 
 ```text
-Nhóm: queue xuất báo cáo
-Thời điểm đánh giá: ghi tuyệt đối
-Window: ghi độ dài
-Delay: ghi số giây
-Khoảng nguồn: ghi điểm đầu và điểm cuối
-Cấu hình query: ghi đầy đủ
-Giá trị dự kiến: tính từ dữ liệu của khoảng nguồn
-Kết quả quan sát: từ Evaluation Graph
+Before minute 0: value 20
+Minutes 0–2:     value 100
+From minute 3:   value 20
 ```
 
-Một bản kiểm tra có điểm neo dễ đối chiếu hơn nhận xét “hình như monitor chậm khoảng vài phút”.
+Set condition `> 70` and inspect in turn:
 
-### 14.3. Dùng History và Evaluation đúng vai trò
+- Max over five minutes.
+- Average over five minutes.
+- Min over five minutes.
+- Average over fifteen minutes.
 
-History Graph hiển thị dữ liệu của query, còn Evaluation Graph phản ánh giá trị sau khi áp dụng cấu hình đánh giá. Delay và công thức có thể làm hai phần khác nhau về thời gian hoặc giá trị. [Monitor History and Evaluation Graphs](https://docs.datadoghq.com/monitors/guide/history_and_evaluation_graphs/)
+Before opening preview, predict whether this brief jump is enough to meet the condition. Predicting first helps catch query misunderstandings.
 
-Khi một giá trị không khớp:
+### 14.2. Keep one evaluation as an anchor point
 
-1. Kiểm tra cùng group.
-2. Tính lại khoảng nguồn.
-3. Tách các query thành phần.
-4. Xem aggregator ở cả lớp series và cửa sổ.
-5. Xem rollup, fill và dữ liệu thiếu.
-6. Với tỷ lệ, kiểm tra thứ tự tổng hợp và phép chia.
+Record:
 
-Không thay nhiều cấu hình cùng lúc khi đang tìm nguyên nhân. Nếu đổi cả window, aggregator và delay, bạn sẽ khó biết thay đổi nào tạo kết quả mới.
+```text
+Group: report export queue
+Evaluation time: record absolute timestamp
+Window: record length
+Delay: record seconds
+Source range: record start and end points
+Query config: record in full
+Expected value: computed from source range data
+Observed result: from Evaluation Graph
+```
 
-### 14.4. Kiểm tra cả thời điểm bình thường và có sự cố
+An anchored verification record is far easier to reconcile than a remark like "the monitor seems delayed by a few minutes."
 
-Một cấu hình chỉ được xem ở đoạn sự cố dễ trở nên quá nhạy ở thời gian bình thường. Ngược lại, chỉ nhìn khoảng bình thường có thể không biết nó phát hiện tác động chậm đến mức nào.
+### 14.3. Use History and Evaluation in their proper roles
 
-Chọn các đoạn:
+The History Graph displays query data, while the Evaluation Graph reflects values after applying evaluation settings. Delay and formulas can make the two differ in time or value. [Monitor History and Evaluation Graphs](https://docs.datadoghq.com/monitors/guide/history_and_evaluation_graphs/)
 
-- Bình thường có tải thấp.
-- Bình thường có tải cao.
-- Biến động ngắn được phép.
-- Sự cố cần phản ứng.
-- Dữ liệu đến muộn.
-- Mất mẫu hoặc nhóm mới.
+When a value does not match:
 
-Đối với custom schedule, kiểm tra thêm một kỳ thành công, một kỳ thất bại và một kỳ không được kỳ vọng chạy.
+1. Check the exact same group.
+2. Recompute the source range.
+3. Isolate component queries.
+4. Inspect aggregators at both series and window layers.
+5. Inspect rollup, fill, and missing data.
+6. For ratios, verify aggregation and division order.
 
-## 15. Sai lầm thường gặp
+Do not change multiple settings at once while searching for the root cause. Changing window, aggregator, and delay together makes it hard to tell which change produced the new outcome.
 
-| Nhầm lẫn | Hậu quả | Cách sửa cách hiểu |
+### 14.4. Test both normal periods and incident periods
+
+A configuration tuned only on an incident segment easily becomes oversensitive during normal times. Conversely, looking only at normal times may leave you unaware of how slowly it detects real impact.
+
+Pick segments covering:
+
+- Normal low load.
+- Normal high load.
+- Tolerated brief fluctuations.
+- Incidents requiring action.
+- Late-arriving data.
+- Dropped samples or new groups.
+
+For custom schedules, also test one successful cycle, one failed cycle, and one cycle not expected to run.
+
+## 15. Common Pitfalls
+
+| Confusion | Consequence | Mental correction |
 | --- | --- | --- |
-| Last 10m nghĩa là chạy mỗi 10 phút | Dự đoán sai thời điểm phát hiện | Tách window và frequency |
-| Cửa sổ dài là chờ đủ thời gian xấu | Hiểu sai average, max hoặc min | Tính giá trị trên các điểm thật |
-| Tăng frequency sẽ chữa mọi độ trễ | Bỏ qua dữ liệu đến muộn và làm mượt | Phân tích từng thành phần thời gian |
-| Current day là last_24h | Tính sai qua mốc ngày | Ghi mốc chu kỳ và múi giờ |
-| Lịch kiểm tra đã chọn đúng kỳ dữ liệu | Thành công cũ che thất bại mới | Kiểm tra query và định danh chu kỳ |
-| Sum gauge tạo tổng sự kiện | Ngưỡng không còn đúng đơn vị | Xác nhận mô hình metric |
-| Full window là có đủ mọi giây | Tin quá mức vào dữ liệu | Đọc quy tắc bucket và nhịp gửi |
-| Delay sửa được nguồn không gửi | Monitor vẫn thiếu tín hiệu | Kiểm tra đường thu thập và scope |
-| Rollup và window là một | Cửa sổ ít điểm hoặc lệch biên | Tách bucket và phạm vi đánh giá |
-| Average tỷ lệ bằng tỷ lệ tổng | Cảnh báo sai mức ảnh hưởng request | Chọn trọng số và evaluation path |
-| Max phục hồi ngay khi điểm mới giảm | Hiểu sai trạng thái giữ đỉnh | Xem đỉnh còn trong cửa sổ không |
-| Custom schedule giống lịch mặc định về thông báo | Dự đoán sai số lần gửi | Kiểm tra hành vi của lịch đã chọn |
+| `Last 10m` means runs every 10 minutes | Mispredicts detection timing | Separate window from frequency |
+| Long window means waiting for N bad minutes | Misinterprets average, max, or min | Compute value across real points |
+| Increasing frequency fixes all latency | Ignores late data and smoothing | Break down each time component |
+| Current day equals `last_24h` | Miscomputes across day boundary | Record cycle anchor and timezone |
+| Schedule already picks the right data cycle | Old success masks new failure | Check query and cycle identifier |
+| Summing a gauge creates event count | Threshold loses valid unit | Confirm metric model |
+| Full window means every second has data | Over-trusts data completeness | Read bucket rules and emission cadence |
+| Delay fixes a non-reporting source | Monitor still lacks signal | Check collection pipeline and scope |
+| Rollup and window are the same | Too few points or boundary skew | Separate buckets from evaluation span |
+| Average of ratios equals ratio of sums | Misalerts on request impact | Choose weighting and evaluation path |
+| Max recovers immediately when latest point drops | Misreads retained spike state | Check if spike remains in window |
+| Custom schedule matches default notification behavior | Mispredicts send count | Check behavior of chosen schedule |
 
-## 16. Bài thực hành
+## 16. Practice Exercises
 
-### Phần A: Tính khoảng nguồn
+### Part A: Compute the source range
 
-Một monitor rolling có:
+A rolling monitor has:
 
 ```text
-Thời điểm đánh giá: 11:25
-Window: 15 phút
-Delay: 5 phút
+Evaluation time: 11:25
+Window: 15 minutes
+Delay: 5 minutes
 ```
 
-1. Tính điểm cuối.
-2. Tính điểm đầu.
-3. Giải thích vì sao điểm tại 11:25 không thuộc phần dữ liệu mới nhất mà monitor đang xét.
+1. Compute the end point.
+2. Compute the start point.
+3. Explain why a point at 11:25 is not part of the latest data the monitor inspects.
 
-Khoảng nguồn khái niệm là 11:05–11:20. Khi thao tác thật, xác nhận mốc và bucket trên giao diện.
+The conceptual source range is 11:05–11:20. When operating for real, verify exact boundaries and buckets in the UI.
 
-### Phần B: Dự đoán ảnh hưởng của window
+### Part B: Predict window effect
 
-Gauge chuyển từ 10 sang 90 và giữ nguyên. Điều kiện average > 70.
+A gauge transitions from 10 to 90 and holds steady. Condition is `average > 70`.
 
-1. Dùng công thức lý tưởng để tính phần cửa sổ phải chứa mức mới.
-2. So cửa sổ bốn phút và mười hai phút.
-3. Nêu các yếu tố làm kết quả thực tế lệch với mô hình.
+1. Use the ideal formula to compute the fraction of the window that must contain the new level.
+2. Compare a four-minute window and a twelve-minute window.
+3. List factors that cause actual results to diverge from the model.
 
-Cần hơn 75% cửa sổ chứa mức mới: hơn khoảng ba phút và chín phút tương ứng trong mô hình liên tục lý tưởng. Bucket và lịch đánh giá sẽ lượng tử hóa thời điểm quan sát được.
+More than 75% of the window must contain the new level: more than roughly three minutes and nine minutes respectively in the ideal continuous model. Buckets and evaluation schedule quantize observed timing.
 
-### Phần C: Chọn aggregation
+### Part C: Choose aggregation
 
-Với các điểm:
+With points:
 
 ```text
 15, 15, 15, 15, 75
 ```
 
-Tính average, min và max. Đặt threshold > 50 rồi mô tả câu hỏi của từng điều kiện.
+Compute average, min, and max. Set `threshold > 50` and describe each condition's question.
 
-Kết quả: average 27, min 15, max 75. Chỉ max đạt điều kiện trên bộ dữ liệu này. Nếu một điểm 75 là nhiễu được phép, max có thể không phù hợp với mục tiêu phản ứng.
+Result: average 27, min 15, max 75. Only `max` meets the condition on this dataset. If a single 75 point is tolerable noise, `max` may not fit the response goal.
 
-### Phần D: Rolling hay cumulative?
+### Part D: Rolling or cumulative?
 
-Chọn cửa sổ cho các yêu cầu:
+Choose the window for each requirement:
 
-1. Tổng lỗi trong năm phút vừa qua.
-2. Tổng bản ghi xuất từ 06:00 đầu ngày nghiệp vụ.
-3. Tuổi job cũ nhất gần hiện tại.
-4. Tổng tác vụ từ đầu tháng nghiệp vụ.
+1. Total errors in the last five minutes.
+2. Total exported records since 06:00 business day start.
+3. Oldest job age near the present.
+4. Total tasks since the start of the business month.
 
-Hai yêu cầu 1 và 3 hướng tới rolling; 2 và 4 hướng tới cumulative có mốc phù hợp. Sau đó vẫn cần chọn metric, aggregation, group và chính sách dữ liệu.
+Requirements 1 and 3 point to rolling; 2 and 4 point to cumulative with appropriate anchors. Afterward, still select metric, aggregation, group, and data policy.
 
-### Phần E: Lịch kiểm tra job
+### Part E: Job check schedule
 
-Một job chạy từ 01:00 và phải hoàn thành trước 03:00. Dữ liệu kết quả có thể đến muộn tối đa một khoảng đã quan sát.
+A job runs starting at 01:00 and must finish before 03:00. Outcome data can arrive late up to an observed bound.
 
-Hãy viết thiết kế gồm:
+Write a design covering:
 
-- Múi giờ và những ngày job được kỳ vọng chạy.
-- Thời điểm monitor kiểm tra.
-- Khoảng dữ liệu cần bao phủ.
-- Cách phân biệt kết quả chu kỳ hôm nay với hôm trước.
-- Hành vi nếu không có kết quả.
-- Đường dẫn điều tra theo run ID.
+- Timezone and days the job is expected to run.
+- Monitor check time.
+- Data interval to cover.
+- How to distinguish today's cycle outcome from yesterday's.
+- Behavior if no result exists.
+- Investigation path by run ID.
 
-Không cần tạo ngay một monitor thật để hoàn thành bài tập. Trước hết phải làm rõ toàn bộ hợp đồng kiểm tra.
+You do not need to create a real monitor right away to finish the exercise. Clarify the entire check contract first.
 
-### Phần F: Thử trong môi trường học
+### Part F: Try in a learning environment
 
-Chọn một metric có dữ liệu trong sandbox:
+Pick a metric with data in a sandbox:
 
-1. Ghi query nguồn và định nghĩa đơn vị.
-2. Dựng một threshold monitor trong preview.
-3. Giữ nguyên query, thay window rồi ghi khác biệt.
-4. Giữ nguyên window, thay aggregation rồi ghi khác biệt.
-5. Thử một delay có lý do và kiểm tra khoảng nguồn.
-6. Ghi một lần đánh giá mà bạn có thể giải thích bằng phép tính.
+1. Record the source query and unit definition.
+2. Build a threshold monitor in preview.
+3. Keep the query fixed, change the window, and note the difference.
+4. Keep the window fixed, change the aggregation, and note the difference.
+5. Test a justified delay and inspect the source range.
+6. Record one evaluation you can explain mathematically.
 
-Nếu kiểm tra thông báo, dùng đích được phép trong môi trường học. Kiểm tra đường gửi và kiểm tra logic dữ liệu là hai phần cần xác minh riêng.
+If testing notifications, use destinations permitted in the learning environment. Testing delivery paths and testing data logic are two parts to verify separately.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Window mười phút có cho biết monitor chạy bao lâu một lần không?
-2. Vì sao một điểm có thể tham gia nhiều lần đánh giá?
-3. Khi nào cumulative current day khác rolling 24 giờ?
-4. Tại sao cần ghi múi giờ cho ngày nghiệp vụ và lịch kiểm tra?
-5. Hai lớp aggregation theo series và theo thời gian khác nhau thế nào?
-6. Trong điều kiện trên ngưỡng, max, average và min phản ứng khác nhau ra sao?
-7. Vì sao không nên sum các ảnh chụp gauge rồi gọi là số sự kiện?
-8. Evaluation delay thay đổi điểm đầu và điểm cuối cửa sổ thế nào?
-9. Vì sao full window không có nghĩa dữ liệu liên tục ở mọi giây?
-10. as_count() ảnh hưởng thứ tự phép tính trong công thức thế nào?
-11. Một lịch chạy hằng ngày cần thêm thông tin gì để kiểm tra đúng kỳ job?
-12. Bạn sẽ ghi những mốc nào để người khác tái tạo một lần đánh giá?
+1. Does a ten-minute window tell you how often the monitor runs?
+2. Why can a single point participate in multiple evaluations?
+3. When does a cumulative current day differ from rolling 24 hours?
+4. Why should you specify a timezone for business days and check schedules?
+5. How do the two aggregation layers—series and time—differ?
+6. Under an above-threshold condition, how do `max`, `average`, and `min` react differently?
+7. Why should you avoid summing gauge snapshots and calling the result an event count?
+8. How does evaluation delay change the start and end points of a window?
+9. Why does full window not mean continuous data at every second?
+10. How does `as_count()` affect calculation order in a formula?
+11. What extra information does a daily schedule need to check the right job cycle?
+12. Which timestamps would you record so someone else can reproduce an evaluation?
 
-Một cấu hình có thể giải thích được cần trả lời đủ: chọn dữ liệu nào, gộp theo cách nào, nhìn khoảng nào và kiểm tra lúc nào. Khi các quyết định này được viết rõ, việc chọn threshold, kiểm tra nhiễu và điều tra trạng thái monitor sẽ dựa trên phép tính và yêu cầu vận hành cụ thể.
+An explainable configuration must answer completely: which data is selected, how it is combined, what range is viewed, and when it is checked. Once these decisions are written clearly, picking thresholds, checking noise, and investigating monitor states rest on explicit math and operational requirements.

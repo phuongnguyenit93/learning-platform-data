@@ -1,293 +1,293 @@
-# Forecast monitor và dự báo vượt ngưỡng
+# Forecast Monitors and Predicting Threshold Crossings
 
-Một volume đang dùng 57% dung lượng có thể chưa cần xử lý khẩn cấp. Nhưng nếu mức sử dụng tiếp tục tăng và có nguy cơ vượt giới hạn vận hành trong vài ngày tới, đội vận hành cần biết sớm để có thời gian mở rộng, điều chỉnh retention hoặc giảm lượng ghi.
+A volume using 57% capacity may not need urgent action yet. However, if usage keeps climbing and risks crossing an operational limit over the next few days, the operations team needs early warning to have time to expand capacity, adjust retention, or reduce writes.
 
-Forecast monitor trong Datadog dùng dữ liệu quá khứ để dự báo diễn biến tương lai, rồi so dải dự báo với một ngưỡng trong khoảng thời gian đã chọn. Giá trị của nó nằm ở thời gian chuẩn bị cho hành động, cùng khả năng giải thích vì sao dự báo hiện tại đáng được xem xét.
+Forecast monitors in Datadog use past data to project future behavior, then compare the forecast band against a threshold within a chosen future interval. Their value lies in lead time to prepare action, along with the ability to explain why the current projection warrants review.
 
-Bài học hướng dẫn chọn tín hiệu, đọc dải dự báo, chọn thuật toán và khoảng nhìn trước, đồng thời kiểm tra điều kiện vượt ngưỡng. Các metric, số liệu và cấu hình ví dụ đều phục vụ học tập; chúng không phải dự báo đã được thực hiện trên hệ thống của bạn.
+This lesson guides choosing signals, reading forecast bands, selecting algorithms and lookahead horizons, and checking crossing conditions. Metrics, numbers, and example configurations are for learning purposes; they are not forecasts executed on your system.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt vượt ngưỡng hiện tại với nguy cơ vượt ngưỡng tương lai.
-- Đọc điều kiện cảnh báo dựa trên mép dải dự báo.
-- Chọn linear hoặc seasonal theo đặc tính dữ liệu.
-- Hiểu vai trò của history, model, deviations, interval và forecast horizon.
-- Viết query forecast có đúng hướng min/max và toán tử.
-- Kiểm tra dự báo sau thay đổi tải, dung lượng hoặc cách thu thập.
-- Gắn cảnh báo với thời gian và hành động vận hành cụ thể.
+- Distinguish a current threshold breach from a risk of crossing a threshold in the future.
+- Read alert conditions based on forecast band edges.
+- Choose `linear` or `seasonal` based on data characteristics.
+- Understand the roles of `history`, `model`, `deviations`, `interval`, and forecast horizon.
+- Write forecast queries with the right `min`/`max` direction and operator.
+- Re-check forecasts after load, capacity, or collection changes.
+- Tie alerts to concrete operational lead times and actions.
 
-## 1. Forecast monitor trả lời câu hỏi nào?
+## 1. What Question Does a Forecast Monitor Answer?
 
-Một threshold monitor có thể hỏi: “Mức sử dụng volume hiện tại có vượt 85% không?”.
+A threshold monitor might ask: "Is current volume usage above 85%?"
 
-Forecast monitor đặt thêm câu hỏi thời gian: “Theo dữ liệu hiện có và mô hình đang dùng, dải dự báo có chạm 85% trong ba ngày tới không?”.
+A forecast monitor adds a time question: "Given current data and the model in use, does the forecast band touch 85% within the next three days?"
 
-Datadog hỗ trợ forecast cho metric có xu hướng hoặc quy luật lặp, với mục đích phát hiện nguy cơ trước khi giá trị thực chạm ngưỡng. [Forecasts Monitor](https://docs.datadoghq.com/monitors/types/forecasts/)
+Datadog supports forecasting for metrics with trends or repeating patterns, aimed at spotting risk before actual values hit the threshold. [Forecasts Monitor](https://docs.datadoghq.com/monitors/types/forecasts/)
 
-| Thành phần | Ví dụ cần xác định |
+| Component | Example to specify |
 | --- | --- |
-| Đối tượng | Mỗi volume lưu trữ archive |
-| Đại lượng | Phần trăm dung lượng đã dùng |
-| Ngưỡng vận hành | 85% theo quyết định của đội |
-| Khoảng nhìn trước | Ba ngày |
-| Hành vi cần dự báo | Xu hướng tăng hoặc chu kỳ sử dụng |
-| Hành động | Kiểm tra nguồn tăng, chuẩn bị thay đổi dung lượng hoặc retention |
-| Thời gian cần hành động | Thời gian xác nhận, phê duyệt, triển khai và kiểm chứng |
+| Target | Each archive storage volume |
+| Quantity | Percentage of capacity used |
+| Operational threshold | 85% as decided by the team |
+| Lookahead horizon | Three days |
+| Behavior to forecast | Upward trend or usage cycle |
+| Action | Check growth source, prepare capacity or retention changes |
+| Time required to act | Time for verification, approval, rollout, and validation |
 
-Một dự báo không phải lời hứa rằng volume chắc chắn đầy đúng một thời điểm. Nó là thông tin để đưa ra quyết định trong điều kiện còn bất định.
+A forecast is not a promise that a volume will definitely fill at one exact timestamp. It is information for making decisions under uncertainty.
 
-### 1.1. Cảnh báo có thể đúng khi hiện tại còn an toàn
+### 1.1. An Alert Can Be Valid While the Present Is Still Safe
 
-Nếu cảnh báo hướng tới ba ngày tiếp theo, giá trị hiện tại thấp hơn ngưỡng là điều có thể hoàn toàn phù hợp. Đừng chỉ nhìn điểm cuối của dữ liệu thật rồi kết luận forecast monitor đang báo sai.
+If an alert looks across the next three days, a current value below threshold can be completely appropriate. Do not look only at the latest actual point and conclude the forecast monitor is firing falsely.
 
-Cần xem dải tương lai, horizon, threshold và nhóm tài nguyên. Nếu dải chạm ngưỡng theo quy tắc, cảnh báo đang phản ánh rủi ro dự báo.
+Inspect the future band, horizon, threshold, and resource group. If the band touches the threshold per the rule, the alert reflects projected risk.
 
-### 1.2. Dự báo và phản ứng cần nối được với nhau
+### 1.2. Projections and Responses Must Connect
 
-Một cảnh báo trước hai giờ ít giúp ích nếu việc mở rộng an toàn cần một ngày. Cảnh báo trước ba tháng có thể thiếu giá trị nếu dữ liệu thay đổi hoàn toàn mỗi tuần.
+A two-hour advance alert helps little if safe expansion takes a full day. A three-month advance alert can lack value if data patterns change completely every week.
 
-Đội vận hành cần chọn khoảng nhìn trước gắn với khả năng hành động. Bài viết của Datadog về thiết kế alert cũng nhấn mạnh việc dùng forecast để dành thời gian khắc phục trước khi chạm giới hạn. [Thiết kế cảnh báo có yếu tố dự báo](https://www.datadoghq.com/blog/engineering/rethinking-ux-for-ai-driven-alerting/)
+Operations teams must pick a lookahead horizon tied to their ability to act. Datadog's writing on alert design also highlights using forecasts to gain remediation lead time before hitting limits. [Rethinking Alert Design with Predictive Factors](https://www.datadoghq.com/blog/engineering/rethinking-ux-for-ai-driven-alerting/)
 
-## 2. Đọc đường dự báo và dải bất định
+## 2. Reading the Forecast Line and Uncertainty Band
 
-### 2.1. Dữ liệu đã thấy và dữ liệu được dự báo
+### 2.1. Observed Data vs. Forecasted Data
 
-Một đồ thị forecast thường cần đọc thành hai phần:
+A forecast graph should generally be read in two parts:
 
-- Dữ liệu lịch sử: giá trị đã quan sát.
-- Phần tương lai: các giá trị do mô hình dự báo, kèm dải thể hiện độ biến thiên hoặc bất định.
+- Historical data: observed values.
+- Future portion: model-predicted values, paired with a band representing variability or uncertainty.
 
-Không trộn đường dự báo vào số liệu đã đo khi báo cáo sự cố. Câu “volume đã đạt 89%” khác câu “mép trên của dải dự báo đạt 89% trong ba ngày tới”.
+Do not mix the forecast line into measured figures when reporting incidents. Saying "the volume reached 89%" differs from "the upper bound of the forecast band reaches 89% within the next three days."
 
-### 2.2. Mép dải mới là phần cần đối chiếu ngưỡng
+### 2.2. Band Edges Are What Compare Against the Threshold
 
-Datadog mô tả forecast monitor kích hoạt khi mép confidence bounds đi qua ngưỡng trong khoảng tương lai được chọn. [Metric Monitor — Forecast](https://docs.datadoghq.com/monitors/types/metric/#choose-the-detection-method)
+Datadog states that forecast monitors trigger when the edge of the confidence bounds crosses the threshold within the selected future window. [Metric Monitor — Forecast](https://docs.datadoghq.com/monitors/types/metric/#choose-the-detection-method)
 
-Ví dụ minh họa cho phần trăm sử dụng volume:
+Illustrative example for volume usage percentage:
 
-| Mốc | Đường dự báo tham khảo | Mép trên của dải |
+| Timepoint | Reference forecast line | Upper edge of band |
 | --- | --- | --- |
-| Hiện tại | Giá trị đo 57% | Không dùng như giá trị tương lai |
-| Sau một ngày | 63% | 76% |
-| Sau hai ngày | 69% | 82% |
-| Sau ba ngày | 75% | 89% |
+| Present | Measured value 57% | Not used as a future value |
+| After one day | 63% | 76% |
+| After two days | 69% | 82% |
+| After three days | 75% | 89% |
 
-Ngưỡng là 85%, horizon ba ngày. Đường tham khảo chưa tới 85%, nhưng mép trên đạt 89%. Một monitor theo hướng vượt lên có thể cảnh báo theo dải đó.
+The threshold is 85%, horizon is three days. The reference line has not reached 85%, yet the upper bound hits 89%. An upward-crossing monitor can alert based on that bound.
 
-Các số trong bảng do bài học đặt. Chúng minh họa cách đọc điều kiện, không mô phỏng chính xác một thuật toán Datadog.
+Numbers in the table are created by the lesson. They illustrate how to read the condition, not an exact simulation of a Datadog algorithm.
 
-### 2.3. Dải rộng cần được hiểu theo hành động
+### 2.3. Wide Bands Must Be Interpreted by Action
 
-Dải rộng có thể phản ánh dự báo kém chắc chắn hoặc dữ liệu biến động. Khi mép dải đã tới vùng nguy hiểm, đội có thể cần kiểm tra sớm dù kịch bản trung tâm chưa vượt.
+A wide band can reflect lower forecast certainty or volatile data. When the band edge reaches the danger zone, the team may need to check early even if the central scenario has not crossed.
 
-Điều đó không có nghĩa mọi cảnh báo như vậy đều cần thay đổi dung lượng ngay. Phản ứng đầu tiên có thể là xác minh xu hướng, xem nguồn ghi và đánh giá phương án.
+That does not mean every such alert requires immediate capacity expansion. The first response can be verifying the trend, inspecting write sources, and evaluating options.
 
-Không suy từ một số deviations ra xác suất hỏng chính xác. Các giả định thống kê và đặc tính tải thực tế không bảo đảm một con số xác suất đơn giản cho sự cố vận hành.
+Do not derive an exact failure probability from a `deviations` number. Statistical assumptions and real load behavior do not guarantee a simple operational incident probability.
 
-### 2.4. Tăng deviations có thể làm cảnh báo sớm hơn
+### 2.4. Increasing Deviations Can Make Alerts Fire Earlier
 
-Deviations điều khiển độ rộng dải forecast. [Algorithms — Forecast](https://docs.datadoghq.com/dashboards/functions/algorithms/#forecast)
+`deviations` controls the width of the forecast band. [Algorithms — Forecast](https://docs.datadoghq.com/dashboards/functions/algorithms/#forecast)
 
-Nếu giữ cùng dự báo và mở rộng dải:
+Holding the forecast constant and widening the band:
 
-- Với điều kiện vượt lên, mép trên có thể chạm ngưỡng sớm hơn.
-- Với điều kiện tụt xuống, mép dưới có thể chạm ngưỡng sớm hơn.
+- For an upward-crossing condition, the upper edge may touch the threshold sooner.
+- For a downward-crossing condition, the lower edge may touch the threshold sooner.
 
-Đây là suy luận trực tiếp từ việc monitor xét mép dải. Vì vậy, đừng mặc định “tăng deviations để bớt cảnh báo” khi chỉnh forecast. Cần xem preview của đúng điều kiện.
+This follows directly from the monitor checking band edges. Therefore, do not assume "raise deviations to get fewer alerts" when tuning forecasts. Check preview for the exact condition.
 
-## 3. Chọn metric có ý nghĩa để dự báo
+## 3. Choose Meaningful Metrics to Forecast
 
-| Loại tín hiệu | Cách dùng có thể cân nhắc | Điều kiện cần kiểm tra |
+| Signal type | Usage to consider | Conditions to check |
 | --- | --- | --- |
-| Dung lượng sử dụng tăng đều | Dự báo chạm ngưỡng dự phòng | Cleanup, retention, resize và giới hạn thực |
-| Dung lượng trống giảm đều | Dự báo dưới mức dự phòng | Hướng so sánh và đơn vị byte |
-| Tải có chu kỳ ngày hoặc tuần | Dự báo đỉnh sắp tới | Đủ chu kỳ và tải còn đại diện |
-| Backlog tăng có xu hướng ổn định | Dự báo vượt mức cần hành động | Tốc độ tạo và xử lý có thể đổi đột ngột |
-| CPU có nhiều đỉnh ngắn thất thường | Cần thận trọng | Tín hiệu có dự báo được và có đủ thời gian hành động không? |
-| Bộ đếm tăng từ lúc khởi động | Cần xử lý mô hình dữ liệu trước | Reset và ý nghĩa đại lượng |
-| Lỗi hiếm xuất hiện rời rạc | Thường khó dự báo trực tiếp | Nhịp gửi, zero và hành động phù hợp hơn |
+| Steadily rising used capacity | Forecast reaching reserve threshold | Cleanup, retention, resizes, and hard limits |
+| Steadily falling free capacity | Forecast dropping below reserve level | Comparison direction and byte units |
+| Load with daily or weekly cycles | Forecast upcoming peaks | Sufficient cycles and load still representative |
+| Backlog with steady growth trend | Forecast exceeding actionable level | Write and processing rates can shift abruptly |
+| CPU with erratic short spikes | Use caution | Is the signal predictable with enough time to act? |
+| Counter rising since startup | Fix data model first | Resets and quantity meaning |
+| Rare, sporadic errors | Usually hard to forecast directly | Cadence, zeros, and more fitting actions |
 
-Một query tạo ra đường tăng không đủ chứng minh đường đó nên được ngoại suy. Ví dụ, tổng counter kể từ lúc tiến trình chạy có thể tăng đều nhưng reset khi restart; forecast chạm một số lớn của counter chưa có ý nghĩa về rủi ro.
+A query producing an upward slope is not enough proof that the line should be extrapolated. For instance, a cumulative counter since process start rises steadily yet resets on restart; a forecast reaching a large counter number means nothing about risk.
 
-### 3.1. Ngưỡng phải là đại lượng có ý nghĩa
+### 3.1. Thresholds Must Be Meaningful Quantities
 
-85% đã dùng có thể là mức để bắt đầu hành động, không phải điểm hệ thống chắc chắn hỏng. Ngưỡng nên phản ánh dự phòng, hiệu năng hoặc chính sách vận hành đã thống nhất.
+85% used may be a level to start taking action, not the exact point where the system inevitably breaks. Thresholds should reflect agreed reserves, performance limits, or operational policy.
 
-Nếu bạn dùng “dung lượng trống còn 20 GiB”, cần biết 20 GiB có đủ cho lượng ghi và thời gian khắc phục không. Cùng 20 GiB có ý nghĩa rất khác giữa một volume nhỏ ít ghi và một volume ghi hàng chục GiB mỗi giờ.
+If using "20 GiB free space left," know whether 20 GiB covers write rates and remediation lead time. The same 20 GiB means very different things for a small, lightly written volume versus one ingesting tens of GiB per hour.
 
-### 3.2. Kiểm tra cả đại lượng tương đối và tuyệt đối
+### 3.2. Check Both Relative and Absolute Quantities
 
-Phần trăm giúp so giữa tài nguyên có kích thước khác nhau. Byte trống giúp đánh giá lượng dư thực và tốc độ tiêu thụ.
+Percentages help compare resources of different sizes. Free bytes help assess actual headroom and consumption speed.
 
-Một volume dùng 80% của 100 GiB và một volume dùng 80% của 10 TiB không có cùng thời gian còn lại nếu tốc độ ghi giống nhau. Chọn metric dự báo theo câu hỏi, rồi đặt chỉ số bổ sung để điều tra.
+An 80%-used 100 GiB volume and an 80%-used 10 TiB volume do not have the same remaining time under identical write rates. Pick the forecasted metric by question, then pair supplementary metrics for investigation.
 
-### 3.3. Group by theo đơn vị có thể hành động
+### 3.3. Group By an Actionable Unit
 
-Đối với storage, một nhóm gồm host và volume có thể phù hợp hơn trung bình mọi volume trong cluster. Trung bình chung có thể che một volume tăng nhanh hoặc gần hết chỗ.
+For storage, grouping by `host` and `volume` can fit better than averaging all volumes across a cluster. An overall average can hide a single volume growing fast or nearly full.
 
-Tuy nhiên, định danh nhóm cần ổn định và có lịch sử phù hợp. Một volume mới hoặc tên mount thay đổi không tự có cùng dữ liệu với volume cũ chỉ vì cùng chức năng.
+However, group identity must be stable and carry suitable history. A new volume or changed mount name does not inherit the old volume's data just by serving the same function.
 
-## 4. Linear và seasonal
+## 4. Linear and Seasonal
 
-### 4.1. Linear cho xu hướng không cần mô hình mùa vụ
+### 4.1. Linear for Trends Without Seasonal Modeling
 
-Linear phù hợp khi mức tăng hoặc giảm tương đối đều và không có quy luật lặp cần mô tả riêng.
+`linear` fits when increases or decreases are relatively steady and have no repeating pattern requiring explicit modeling.
 
-Datadog có ba model cho linear:
+Datadog offers three models for linear:
 
-| Model | Cách phản ứng khái quát |
+| Model | General reaction behavior |
 | --- | --- |
-| Default | Cân nhắc xu hướng gần đây và giảm ảnh hưởng nhiễu |
-| Simple | Hồi quy tuyến tính robust trên lịch sử được dùng |
-| Reactive | Theo hành vi gần đây nhạy hơn, dễ bị ảnh hưởng bởi đỉnh hoặc đáy ngắn |
+| `default` | Considers recent trends while dampening noise |
+| `simple` | Robust linear regression over the used history |
+| `reactive` | Tracks recent behavior more sensitively, more affected by short peaks or troughs |
 
-Các lựa chọn này điều khiển phản ứng với thay đổi mức nền và xu hướng. [Forecasts Monitor — Linear Models](https://docs.datadoghq.com/monitors/types/forecasts/#algorithms)
+These options govern reactions to level shifts and trend changes. [Forecasts Monitor — Linear Models](https://docs.datadoghq.com/monitors/types/forecasts/#algorithms)
 
-Ví dụ, một volume trước đây tăng 1 GiB/ngày nhưng ba ngày gần đây tăng 20 GiB/ngày. Model phản ứng chậm có thể tiếp tục nhìn quá nhiều vào giai đoạn cũ; model quá nhạy có thể ngoại suy một đợt import ngắn thành xu hướng lâu dài.
+For example, a volume previously grew 1 GiB/day, yet grew 20 GiB/day over the last three days. A slow-reacting model may keep looking too heavily at the old period; an overly reactive model may extrapolate a short import burst into a long-term trend.
 
-Không có model luôn đúng. Cần xem các tình huống thay đổi thật của hệ thống.
+No model is always right. Review real system change scenarios.
 
-### 4.2. History của linear là lựa chọn về dữ liệu quá khứ
+### 4.2. Linear `history` Selects Past Data
 
-History xác định lượng quá khứ dùng cho forecast linear, chẳng hạn ba ngày hoặc một tuần theo cú pháp được hỗ trợ.
+`history` specifies how much past data linear forecasting uses, such as three days or one week in supported syntax.
 
-| History ngắn hơn | History dài hơn |
+| Shorter history | Longer history |
 | --- | --- |
-| Có thể phản ánh thay đổi mới nhanh | Có thêm bối cảnh và chuỗi quan sát |
-| Dễ bị biến động ngắn chi phối | Có thể trộn giai đoạn không còn đại diện |
-| Có thể thiếu nhịp dài hơn | Có thể làm thay đổi mới ít ảnh hưởng hơn |
+| Reflects recent shifts quickly | Adds context and observation points |
+| Easily dominated by brief swings | Can blend non-representative periods |
+| May miss longer rhythms | Can make recent shifts have less influence |
 
-Một tuần dữ liệu không luôn tốt hơn ba ngày. Nếu vừa thay chính sách retention hoặc resize volume, cần xem lịch sử trước và sau còn biểu thị cùng cơ chế không.
+One week of data is not always better than three days. If retention policy just changed or a volume was resized, verify whether pre- and post-change history still represent the same mechanism.
 
-### 4.3. Seasonal cho quy luật lặp
+### 4.3. Seasonal for Repeating Patterns
 
-Seasonal có các chu kỳ hourly, daily và weekly. Tài liệu Forecasts yêu cầu ít nhất hai chu kỳ lịch sử và có thể dùng tới sáu chu kỳ để dự báo. [Forecasts Monitor — Seasonal](https://docs.datadoghq.com/monitors/types/forecasts/#algorithms)
+`seasonal` supports `hourly`, `daily`, and `weekly` cycles. Forecasts documentation requires at least two historical cycles and can use up to six cycles for forecasting. [Forecasts Monitor — Seasonal](https://docs.datadoghq.com/monitors/types/forecasts/#algorithms)
 
-| Seasonality | Lịch sử tối thiểu theo quy tắc hai chu kỳ |
+| Seasonality | Minimum history under the two-cycle rule |
 | --- | --- |
-| Hourly | Hai giờ |
-| Daily | Hai ngày |
-| Weekly | Hai tuần |
+| Hourly | Two hours |
+| Daily | Two days |
+| Weekly | Two weeks |
 
-Đây là điều kiện tối thiểu, không phải bảo đảm dữ liệu đã đủ tốt. Hai tuần với nhiều khoảng trống, đổi tag hoặc thay kiến trúc chưa chắc đại diện cho tuần tiếp theo.
+This is a minimum prerequisite, not a guarantee of good data. Two weeks filled with gaps, tag changes, or architecture shifts may not represent the coming week.
 
-Nếu tải khác nhau rõ giữa ngày làm việc và cuối tuần, daily có thể không đủ để diễn tả. Chọn weekly cần lịch sử tương ứng của đúng nhóm.
+If load differs clearly between weekdays and weekends, `daily` may fall short. Choosing `weekly` requires corresponding history for the exact group.
 
-### 4.4. Không dùng seasonality như một nhãn trang trí
+### 4.4. Do Not Use Seasonality as a Decorative Label
 
-Một ứng dụng chạy job mỗi giờ chưa chắc metric đang xem có chu kỳ hourly ổn định. Có thể job không gửi điểm giữa các lần chạy, hoặc mỗi lần có khối lượng biến động lớn.
+An application running an hourly job does not guarantee the watched metric has a stable hourly cycle. The job might emit no points between runs, or vary wildly in volume per run.
 
-Quan sát dữ liệu, nhịp gửi và cơ chế nghiệp vụ trước khi chọn. Nếu không thể giải thích xu hướng hoặc nhịp lặp trên dữ liệu nguồn, forecast có thể tạo dải khó hành động.
+Observe the data, emission cadence, and business mechanics before choosing. If you cannot explain the trend or repeating rhythm in source data, forecasting can yield bands hard to act upon.
 
-## 5. Forecast horizon và thời gian cần chuẩn bị
+## 5. Forecast Horizon and Lead Time to Prepare
 
-Forecast horizon là khoảng tương lai được kiểm tra, ví dụ ba ngày tới. Nó khác với lịch sử dùng để học xu hướng và khác chu kỳ đánh giá monitor.
+The forecast horizon is the future interval inspected, such as the next three days. It differs from history used to learn trends and differs from monitor evaluation frequency.
 
-### 5.1. Chọn theo thời gian hành động
+### 5.1. Choose Based on Action Lead Time
 
-Một phép tính thiết kế minh họa:
+Illustrative design calculation:
 
 ```text
-Xác minh tình trạng:          2 giờ
-Chuẩn bị và phê duyệt:        6 giờ
-Triển khai thay đổi:         12 giờ
-Kiểm chứng và dự phòng:      10 giờ
-Tổng thời gian cần có:       30 giờ
+Verify situation:            2 hours
+Prepare and approve:         6 hours
+Execute change:             12 hours
+Validate and buffer:        10 hours
+Total time needed:          30 hours
 ```
 
-Nhóm có thể chọn horizon dài hơn 30 giờ để đủ dư địa, rồi kiểm tra chất lượng forecast trong khoảng đó. Đây là phân tích quy trình do nhóm thực hiện, không phải công thức bắt buộc của Datadog.
+A team might choose a horizon longer than 30 hours for margin, then check forecast quality across that span. This is a team-run process analysis, not a mandatory Datadog formula.
 
-Nếu hành động chỉ có thể thực hiện vào giờ làm việc, cần tính cả thời gian chờ lịch. Một cảnh báo vào tối thứ Sáu và một cảnh báo sáng thứ Hai có thể có thời gian hành động thực tế khác nhau.
+If action can only occur during business hours, include schedule wait times. An alert on Friday evening and one on Monday morning can have very different practical action lead times.
 
-### 5.2. Horizon dài hơn tăng phạm vi rủi ro được xét
+### 5.2. Longer Horizons Expand the Scope of Risk Checked
 
-Giả sử mép trên vượt threshold sau bốn ngày:
+Suppose the upper bound crosses the threshold after four days:
 
-| Horizon | Diễn giải |
+| Horizon | Interpretation |
 | --- | --- |
-| Hai ngày | Điểm vượt còn ngoài khoảng được kiểm tra |
-| Năm ngày | Điểm vượt nằm trong khoảng được kiểm tra |
+| Two days | Crossing point sits outside the inspected span |
+| Five days | Crossing point sits inside the inspected span |
 
-Tăng horizon có thể đưa nhiều kịch bản vượt ngưỡng vào điều kiện. Đồng thời, dự báo xa hơn thường cần được đọc với thận trọng hơn vì có nhiều cơ hội để cơ chế hệ thống thay đổi.
+Lengthening the horizon brings more crossing scenarios into the condition. At the same time, farther projections must be read more cautiously as there is more opportunity for system mechanics to change.
 
-### 5.3. Horizon không phải “đợi đến cuối khoảng rồi mới kiểm tra”
+### 5.3. Horizon Does Not Mean "Wait Until the End to Check"
 
-Một monitor horizon ba ngày không chờ đủ ba ngày từ khi tạo mới hoạt động. Ở mỗi lần đánh giá, nó xem dự báo cho khoảng tương lai tính từ lần đó.
+A monitor with a three-day horizon does not wait three days after creation to start working. At every evaluation, it examines the forecast for the future interval starting from that evaluation.
 
-Điều kiện vượt có thể nằm ở bất kỳ vị trí liên quan trong horizon theo phép max hoặc min đã chọn. Với seasonal, một đỉnh giữa khoảng có thể quan trọng dù giá trị ở cuối horizon thấp hơn ngưỡng.
+A crossing can occur at any relevant position within the horizon according to the chosen `max` or `min`. With `seasonal`, a mid-horizon peak can matter even if the value at the end of the horizon sits below threshold.
 
-### 5.4. Nhu cầu cảnh báo sớm và khẩn cấp có thể khác nhau
+### 5.4. Early Planning vs. Urgent Needs Can Differ
 
-Một đội có thể cần:
+A team may need:
 
-- Cảnh báo phục vụ kế hoạch trước nhiều ngày.
-- Cảnh báo khẩn khi giá trị thực đã vào vùng nguy hiểm.
+- An alert days ahead for capacity planning.
+- An urgent alert when actual values enter a danger zone.
 
-Hai mục đích nên được diễn đạt rõ bằng monitor hoặc quy trình phù hợp. Forecast không bảo đảm phát hiện mọi bước nhảy bất ngờ; threshold trên dữ liệu hiện tại vẫn có vai trò riêng.
+Express both purposes clearly with suitable monitors or workflows. Forecasts are not guaranteed to catch every sudden jump; thresholds on current data still play a distinct role.
 
-## 6. Phép tính đơn giản để kiểm tra tính hợp lý
+## 6. Simple Calculations for Sanity Checking
 
-### 6.1. Ước lượng trung tâm theo xu hướng tuyến tính
+### 6.1. Central Estimate Using a Linear Trend
 
-Giả sử volume đang dùng 57%, tăng xấp xỉ 6 điểm phần trăm mỗi ngày. Ngưỡng là 85%.
+Suppose a volume is at 57% used, growing roughly 6 percentage points per day. Threshold is 85%.
 
 ```text
-Khoảng còn tới ngưỡng = 85 - 57 = 28 điểm phần trăm
-Thời gian theo xu hướng đều = 28 / 6 ≈ 4,67 ngày
+Distance left to threshold = 85 - 57 = 28 percentage points
+Time at steady trend = 28 / 6 ≈ 4.67 days
 ```
 
-Đó là ước lượng trung tâm với giả định tốc độ không đổi. Nó chưa xét dải bất định hoặc thuật toán cụ thể.
+That is a central estimate assuming constant velocity. It does not yet account for the uncertainty band or specific algorithm.
 
-Nếu forecast monitor horizon ba ngày đã cảnh báo vì mép trên chạm 85%, điều đó không mâu thuẫn với ước lượng trung tâm 4,67 ngày. Hai cách đọc đang xét hai đại lượng khác nhau.
+If a three-day-horizon forecast monitor alerts because its upper bound touches 85%, that does not contradict the 4.67-day central estimate. The two readings examine different quantities.
 
-### 6.2. Với dung lượng trống
+### 6.2. With Free Capacity
 
-Giả sử còn 160 GiB và dự phòng tối thiểu là 40 GiB. Mức giảm đều minh họa là 30 GiB/ngày:
+Suppose 160 GiB remain and minimum reserve is 40 GiB. Illustrative steady drop rate is 30 GiB/day:
 
 ```text
-Thời gian tới mức dự phòng
+Time to reserve level
 = (160 - 40) / 30
-= 4 ngày
+= 4 days
 ```
 
-Đừng chia 160/30 rồi dùng kết quả để quyết định cùng một ngưỡng 40 GiB. Phép chia đó hỏi thời gian tới zero, không phải thời gian tới mức dự phòng.
+Do not divide 160/30 and use the result for the same 40 GiB threshold decision. That division asks time to zero, not time to reserve.
 
-### 6.3. Các giả định có thể làm ước lượng sai
+### 6.3. Assumptions That Can Break Estimates
 
-- Retention sẽ xóa dữ liệu định kỳ.
-- Một đợt import sắp kết thúc.
-- Capacity thay đổi.
-- Tốc độ ghi tăng theo người dùng.
-- Log rotation đang hỏng hoặc được sửa.
-- Dữ liệu chỉ đầy vào một số thời điểm trong ngày.
-- Tài nguyên đổi workload hoặc vai trò.
+- Retention periodically deletes data.
+- A one-off import is about to finish.
+- Capacity changes.
+- Write rates grow with users.
+- Log rotation is broken or gets fixed.
+- Data only fills during specific hours of the day.
+- Resources change workloads or roles.
 
-Phép tính tay giúp nhận ra một forecast khó hợp lý, nhưng không thay mô hình và không bỏ qua cơ chế thật của hệ thống.
+Hand calculations help spot implausible forecasts, yet do not replace models or ignore real system mechanics.
 
-## 7. Đọc query forecast đúng hướng
+## 7. Reading Forecast Queries in the Right Direction
 
-### 7.1. Hai hướng cơ bản
+### 7.1. Two Fundamental Directions
 
-Theo tài liệu Datadog:
+According to Datadog documentation:
 
-| Mục tiêu | Aggregator ngoài | Toán tử |
+| Goal | Outer aggregator | Operator |
 | --- | --- | --- |
-| Dự báo vượt lên ngưỡng | max trên khoảng next_* | >= |
-| Dự báo tụt xuống ngưỡng | min trên khoảng next_* | <= |
+| Forecast rising above threshold | `max` over `next_*` | `>=` |
+| Forecast falling below threshold | `min` over `next_*` | `<=` |
 
-Query_window trong cấu trúc forecast là khoảng tương lai, chẳng hạn next_3d. Các tham số history và model áp dụng cho linear; seasonality áp dụng cho seasonal. [Forecasts Monitor — API Query](https://docs.datadoghq.com/monitors/types/forecasts/#api)
+`query_window` in a forecast structure is a future interval, such as `next_3d`. `history` and `model` apply to `linear`; `seasonality` applies to `seasonal`. [Forecasts Monitor — API Query](https://docs.datadoghq.com/monitors/types/forecasts/#api)
 
-Không đổi next_* thành last_* vì quen query threshold. Cũng không áp ý nghĩa query_window của một loại monitor khác vào cấu trúc này.
+Do not change `next_*` to `last_*` out of habit from threshold queries. Nor apply another monitor type's `query_window` meaning to this structure.
 
-### 7.2. Ví dụ dự báo phần trăm sử dụng
+### 7.2. Example: Forecasting Usage Percentage
 
-Giả sử metric GAUGE `lab.storage.used_pct` đã có định nghĩa:
+Suppose GAUGE metric `lab.storage.used_pct` has a defined contract:
 
-- Giá trị từ 0 đến 100.
-- Một phép đo đại diện cho mỗi host và volume.
-- Tag env và role có mặt trên dữ liệu.
-- Volume dùng cho lưu trữ archive.
-- Đã kiểm tra lịch sử tuần gần đây.
+- Values from 0 to 100.
+- One representative measurement per host and volume.
+- `env` and `role` tags present on data.
+- Volumes used for archive storage.
+- Recent weekly history checked.
 
 ```text
 max(next_3d):forecast(
@@ -300,22 +300,22 @@ max(next_3d):forecast(
 ) >= 85
 ```
 
-Query được ngắt dòng để dễ đọc; khi nhập cần dùng cú pháp mà editor chấp nhận. Đây là ví dụ thiết kế, không phải một monitor đã được tạo.
+The query is wrapped for readability; when entering it, follow syntax accepted by the editor. This is a design example, not an already-created monitor.
 
-### 7.3. Hai chữ max không có cùng nhiệm vụ
+### 7.3. The Two `max` Keywords Have Different Jobs
 
-Trong query:
+In the query:
 
-- Max ở metric query gộp series nguồn khớp trong cùng nhóm.
-- Max(next_3d) xét mức dự báo theo hướng vượt lên trong khoảng tương lai.
+- `max:` in the metric query aggregates matching source series within the same group.
+- `max(next_3d)` inspects the upward-projected level across the future window.
 
-Nếu mỗi host-volume chỉ có một series nguồn, max bên trong có thể không thay đổi giá trị đó. Nếu nhiều nguồn cùng gửi, cần hiểu vì sao có nhiều series và cách gộp nào đúng.
+If each host-volume only has one source series, the inner `max` may not alter that value. If multiple sources emit, understand why multiple series exist and what aggregation is right.
 
-Không dùng max nguồn để che một mô hình tag hoặc dữ liệu trùng chưa được hiểu.
+Do not use inner `max` to hide an unverified tag model or duplicate data.
 
-### 7.4. Ví dụ dự báo byte trống
+### 7.4. Example: Forecasting Free Bytes
 
-Với metric GAUGE `lab.storage.free_bytes`, ngưỡng 20 GiB:
+With GAUGE metric `lab.storage.free_bytes`, threshold 20 GiB:
 
 ```text
 min(next_3d):forecast(
@@ -328,104 +328,104 @@ min(next_3d):forecast(
 ) <= 21474836480
 ```
 
-20 GiB = 20 × 1.024³ byte. Giữ đúng đơn vị trong threshold; nhãn tự đổi sang GiB trên biểu đồ không tự làm query sử dụng ngưỡng 20 byte.
+20 GiB = 20 × 1,024³ bytes. Keep units consistent in the threshold; auto-converting labels to GiB on a chart does not automatically make the query use a threshold of 20 bytes.
 
-### 7.5. Đọc options cùng query
+### 7.5. Read Options Alongside the Query
 
-Nếu quản lý qua API, threshold trong options phải nhất quán với query và mục đích warning/recovery. Đừng chỉ copy chuỗi forecast mà bỏ qua cấu hình trạng thái và missing data.
+When managing via API, thresholds in `options` must align with the query and warning/recovery goals. Do not copy just the forecast string while ignoring state and missing-data settings.
 
-Cách làm dễ kiểm soát là tạo và kiểm tra bằng giao diện, rồi export JSON để dùng làm cơ sở cấu hình theo hướng dẫn Datadog. Một đoạn query trong bài chưa phải request body đầy đủ và không cấu hình đích nhận thông báo.
+A controllable approach is creating and checking via the UI, then exporting JSON as the configuration baseline per Datadog guidance. A query snippet in this lesson is not a full request body and does not configure notification targets.
 
-## 8. History, rollup và chất lượng dữ liệu
+## 8. History, Rollup, and Data Quality
 
-### 8.1. Lịch sử cần cùng cơ chế với tương lai dự kiến
+### 8.1. History Needs the Same Mechanics as the Projected Future
 
-Forecast dùng hành vi đã quan sát để suy diễn. Nếu hệ thống vừa đổi cách hoạt động, dữ liệu cũ có thể ít đại diện hơn.
+Forecasting extrapolates from observed behavior. If the system just changed how it operates, older data can be less representative.
 
-Các thay đổi cần đánh giá lại:
+Changes requiring re-evaluation:
 
-| Thay đổi | Ảnh hưởng cần kiểm tra |
+| Change | Impact to check |
 | --- | --- |
-| Resize volume | Phần trăm giảm dù số byte dùng chưa giảm |
-| Đổi retention | Đường tăng và các lần xóa thay đổi |
-| Chuyển workload | Tốc độ hoặc nhịp ghi khác |
-| Đổi log level | Lượng ghi có thể tăng mạnh |
-| Thêm batch import | Xu hướng ngắn hạn có thể không kéo dài |
-| Thay metric hoặc tag | Đổi series và lịch sử được truy vấn |
-| Sửa pipeline thu thập | Mức quan sát có thể đổi dù hệ thống không đổi |
+| Volume resize | Percentage drops even though used bytes did not |
+| Retention change | Growth slope and deletion cycles change |
+| Workload shift | Write rate or cadence differs |
+| Log level change | Write volume can surge sharply |
+| Added batch import | Short-term trend may not persist |
+| Metric or tag change | Changes queried series and history |
+| Collection pipeline fix | Observed level changes even if system did not |
 
-Không có một history cố định phù hợp sau mọi thay đổi. Cần xem model, dữ liệu trước/sau và câu hỏi cần dự báo.
+No fixed history length fits after every change. Review the model, pre/post data, and forecasting question.
 
-### 8.2. Rollup là một lựa chọn về độ phân giải
+### 8.2. Rollup Is a Resolution Choice
 
-Interval trong forecast query là độ dài rollup tính bằng giây. Bucket lớn hơn có thể giảm ảnh hưởng nhiễu nhưng cũng che biến động ngắn.
+`interval` in a forecast query is the rollup bucket length in seconds. Larger buckets can dampen noise yet also obscure brief swings.
 
-Ví dụ, interval một giờ có thể phù hợp để xem xu hướng dung lượng dài ngày trong một tình huống, nhưng không đủ để phản ánh một burst ghi vài phút có thể làm đầy volume nhanh.
+For instance, a one-hour interval might suit multi-day capacity trends in one scenario, yet fail to reflect a multi-minute write burst capable of filling a volume rapidly.
 
-Không lấy ví dụ interval=3600 trong bài làm mặc định cho mọi metric. Kiểm tra độ dài sự kiện cần quan tâm, nhịp gửi và horizon.
+Do not treat the lesson's `interval=3600` example as a default for every metric. Check event duration of concern, emission cadence, and horizon.
 
-### 8.3. Dữ liệu thưa cần được nhận diện
+### 8.3. Sparse Data Must Be Identified
 
-Một đường nối giữa vài điểm có thể tạo cảm giác đủ dữ liệu. Hãy xem timestamp hoặc cách hiển thị điểm để biết nguồn gửi thường xuyên thế nào.
+A line connecting a few points can create an illusion of continuous data. Check timestamps or point display modes to see how frequently the source emits.
 
-Datadog có hướng dẫn kiểm tra dữ liệu thưa và xem lại full window, evaluation delay hoặc lịch theo đặc tính nguồn. [Monitoring Sparse Metrics](https://docs.datadoghq.com/monitors/guide/monitoring-sparse-metrics/)
+Datadog provides guides for inspecting sparse data and reviewing full window, evaluation delay, or schedules based on source traits. [Monitoring Sparse Metrics](https://docs.datadoghq.com/monitors/guide/monitoring-sparse-metrics/)
 
-Fill hoặc nội suy thêm giả định vào khoảng thiếu. Nó không biến những khoảng chưa quan sát thành lịch sử chắc chắn đã diễn ra.
+Filling or interpolating adds assumptions to missing intervals. It does not turn unobserved intervals into confirmed historical activity.
 
-### 8.4. Missing data không được coi là zero tùy tiện
+### 8.4. Missing Data Must Not Arbitrarily Become Zero
 
-Với used_pct, thay thiếu dữ liệu thành 0 có thể tạo cảm giác dung lượng trống nhiều hơn. Với free_bytes, thay thành 0 có thể tạo cảm giác hết chỗ ngay.
+For `used_pct`, turning missing data into 0 can make space look fuller-free than it is. For `free_bytes`, turning it into 0 can make space look immediately exhausted.
 
-Cùng một thao tác fill zero có thể đẩy hai loại metric theo hai hướng rủi ro khác nhau. Chỉ dùng khi zero là giá trị đúng theo hợp đồng dữ liệu.
+The exact same zero-fill action pushes two metrics in opposite risk directions. Only use zero when it is valid per the data contract.
 
-Nếu không đủ dữ liệu hoặc lịch sử, forecast có thể không đánh giá được như mong muốn. Tình trạng đó cần được đọc cùng chính sách NO DATA; nó không chứng minh tài nguyên an toàn. [Troubleshooting No Data — Forecast History](https://docs.datadoghq.com/monitors/guide/troubleshooting-no-data/#insufficient-historical-data-anomaly-and-forecast-monitors)
+If data or history is insufficient, forecasts may not evaluate as desired. Read that state alongside the NO DATA policy; it does not prove the resource is safe. [Troubleshooting No Data — Forecast History](https://docs.datadoghq.com/monitors/guide/troubleshooting-no-data/#insufficient-historical-data-anomaly-and-forecast-monitors)
 
-### 8.5. Delay chờ dữ liệu và horizon tương lai là hai việc khác nhau
+### 8.5. Data Delay and Future Horizon Are Two Different Things
 
-Evaluation delay hỗ trợ nguồn đến muộn bằng cách lùi phạm vi dữ liệu dùng khi đánh giá theo cấu hình. Horizon xác định khoảng tương lai cần dự báo.
+Evaluation delay assists late-arriving sources by shifting the evaluated data range backward per configuration. Horizon specifies the future span to forecast.
 
-Nếu nguồn thường trễ nhiều phút, cần tính sự ảnh hưởng của tín hiệu cũ tới quyết định. Horizon dài không tự sửa dữ liệu đến muộn, và delay không làm mô hình biết trước một sự kiện chưa có trong lịch sử.
+If a source typically lags by many minutes, weigh how stale signals affect decisions. A long horizon does not fix late data, and delay does not make a model foresee an event absent from history.
 
-## 9. Seasonal forecast và các đỉnh giữa horizon
+## 9. Seasonal Forecasts and Mid-Horizon Peaks
 
-### 9.1. Dự báo không chỉ là một đường thẳng
+### 9.1. Forecasts Are Not Always Straight Lines
 
-Một dịch vụ có tải ban ngày tăng cao rồi giảm vào ban đêm có thể tạo forecast có nhiều đỉnh và đáy. Điều kiện vượt ngưỡng cần xét toàn bộ horizon theo hướng quan tâm.
+A service with high daytime load and low nighttime load can yield a forecast with multiple peaks and troughs. Crossing conditions must examine the entire horizon in the target direction.
 
-Ví dụ:
+Example:
 
-| Mốc trong tương lai | Mức dự báo theo dải minh họa |
+| Future point | Forecast level in illustrative band |
 | --- | --- |
-| Sáng ngày 1 | Đỉnh trên đạt 88% |
-| Đêm ngày 1 | Hạ xuống 50% |
-| Sáng ngày 2 | Đỉnh trên đạt 90% |
-| Cuối ngày 2 | Hạ xuống 55% |
+| Day 1 morning | Upper peak hits 88% |
+| Day 1 night | Drops to 50% |
+| Day 2 morning | Upper peak hits 90% |
+| End of Day 2 | Drops to 55% |
 
-Nếu threshold 85%, chỉ nhìn cuối ngày 2 là 55% sẽ bỏ qua những đỉnh có thể cần xử lý.
+If the threshold is 85%, looking only at the end of Day 2 (55%) misses actionable peaks.
 
-### 9.2. Daily và weekly cần đúng nhịp sử dụng
+### 9.2. Daily and Weekly Need the Right Usage Rhythm
 
-Daily học theo thời điểm trong ngày. Weekly cần diễn tả khác biệt giữa các ngày trong tuần.
+`daily` learns time-of-day patterns. `weekly` captures differences across days of the week.
 
-Ví dụ, Monday batch lớn hơn nhiều các ngày khác có thể không được mô tả phù hợp nếu chỉ nhìn chu kỳ ngày. Cần kiểm tra weekly trên đủ lịch sử và các đỉnh quan trọng.
+For instance, a Monday batch much larger than other days may not be represented well using only a daily cycle. Test `weekly` across sufficient history and key peaks.
 
-### 9.3. Múi giờ và daylight saving
+### 9.3. Time Zones and Daylight Saving
 
-Seasonal forecast daily hoặc weekly có tùy chọn liên quan timezone và daylight saving theo tài liệu Forecasts. Cần cấu hình theo nhịp hoạt động của hệ thống, không suy từ múi giờ hiển thị của người xem.
+Daily or weekly seasonal forecasts have options related to time zones and daylight saving per Forecasts documentation. Configure for the system's operating rhythm, not inferred from a viewer's display time zone.
 
-Một dịch vụ toàn cầu có thể có nhiều nhịp địa phương chồng lên nhau. Khi tách nhóm theo vùng, cần kiểm tra lịch sử và trách nhiệm xử lý của từng nhóm; không tách thêm dimension chỉ để đường trông đều hơn.
+A global service can overlap multiple local rhythms. When splitting groups by region, check each group's history and operational ownership; do not add dimensions merely to make lines look smoother.
 
-### 9.4. Các lịch đặc biệt chưa có trong dữ liệu
+### 9.4. Special Schedules Not Yet in the Data
 
-Một chiến dịch sắp tới, một đợt nhập dữ liệu đã lên kế hoạch hoặc một thay đổi khách hàng lớn có thể không có trong lịch sử.
+An upcoming campaign, planned data ingestion, or major customer onboarding may not appear in history.
 
-Forecast không tự biết toàn bộ kế hoạch đó. Cần bổ sung đánh giá capacity hoặc kịch bản do nhóm xây dựng. Đừng coi việc mô hình chưa dự báo vượt ngưỡng là phê duyệt an toàn cho một tải mới chưa từng xuất hiện.
+Forecasting cannot automatically know all those plans. Supplement with team-built capacity reviews or scenarios. Do not treat a model not yet forecasting a crossing as a safety sign-off for unprecedented new load.
 
-## 10. Warning, alert và recovery trên giá trị dự báo
+## 10. Warning, Alert, and Recovery on Forecasted Values
 
-### 10.1. Threshold dự báo vẫn có đơn vị của metric
+### 10.1. Forecast Thresholds Still Carry Metric Units
 
-Với used_pct từ 0 đến 100:
+With `used_pct` from 0 to 100:
 
 ```text
 Warning: 75
@@ -434,364 +434,364 @@ Critical recovery: 80
 Warning recovery: 70
 ```
 
-Đây là ví dụ về các mức cần được đánh giá theo forecast query, không phải mức hiện tại tự động tương đương.
+These are examples of levels evaluated against the forecast query, not automatically equal to current measured values.
 
-Nếu forecast trong horizon đã chạm 85, monitor có thể ALERT dù used_pct hiện tại là 57. Khi forecast được cập nhật và không còn đáp ứng điều kiện, recovery cần được kiểm tra theo cấu hình tương ứng.
+If the forecast within the horizon hits 85, the monitor can ALERT even while current `used_pct` is 57. When the forecast updates and no longer meets the condition, recovery must be checked against the corresponding settings.
 
-### 10.2. Giá trị hiện tại tốt chưa đủ giải thích recovery
+### 10.2. Good Current Values Are Not Enough to Explain Recovery
 
-Nếu hành động làm volume trống hơn nhưng xu hướng ghi nhanh vẫn tồn tại, forecast có thể vẫn dự báo chạm ngưỡng trong horizon.
+If an action frees space yet rapid write growth persists, the forecast may still project a threshold crossing within the horizon.
 
-Ngược lại, mức hiện tại chưa giảm nhiều nhưng tốc độ tăng đã ổn định hoặc giảm, forecast có thể thay đổi. Vì vậy, xem cả dữ liệu thực và phần dự báo khi xác nhận monitor phục hồi.
+Conversely, current usage may barely drop yet growth slows or flattens, altering the forecast. Check both actual data and the forecast segment when confirming monitor recovery.
 
-### 10.3. Dự báo được cập nhật khi có dữ liệu mới
+### 10.3. Forecasts Update as New Data Arrives
 
-Một dự báo hôm nay có thể khác dự báo hôm qua do dữ liệu mới, history hoặc model. Khi bàn giao, ghi rõ thời điểm dự báo được xem.
+Today's forecast can differ from yesterday's due to fresh data, history window, or model updates. During handover, record the timestamp when the forecast was viewed.
 
-Câu “sẽ chạm ngưỡng trong ba ngày” cần kèm bối cảnh “theo dự báo tại thời điểm nào”. Đừng trộn dự báo cũ với cấu hình mới rồi coi chúng là cùng một kết quả.
+Saying "will hit threshold in three days" needs the context "according to the forecast at what time." Do not mix an old forecast with a new configuration and treat them as the same result.
 
-### 10.4. Tránh chuyển trạng thái do nhiễu quanh điều kiện
+### 10.4. Avoid State Transitions from Boundary Noise
 
-Nếu forecast liên tục vào và ra điều kiện, cần xem:
+If a forecast repeatedly crosses in and out of the condition, check:
 
-- Dữ liệu cuối có nhiễu hoặc chưa hoàn tất không?
-- Model có quá nhạy với một đợt ghi ngắn không?
-- History có còn đại diện không?
-- Horizon có quá xa so với tính ổn định của tín hiệu không?
-- Recovery threshold có ý nghĩa vận hành không?
-- Rollup có che hoặc làm nổi biến động ngoài mục đích không?
+- Is recent data noisy or incomplete?
+- Is the model overly sensitive to a brief write burst?
+- Is history still representative?
+- Is the horizon too far out relative to signal stability?
+- Is the recovery threshold operationally meaningful?
+- Does rollup hide or amplify unintended fluctuations?
 
-Không chỉ tăng ngưỡng cho đến khi hết tin. Hãy ghi rõ mình chấp nhận bỏ qua rủi ro nào khi đổi cấu hình.
+Do not simply raise thresholds until messages stop. Document which risks you accept ignoring when changing settings.
 
-## 11. Quy trình tạo cấu hình có thể kiểm chứng
+## 11. Workflow for Creating a Verifiable Configuration
 
-### Bước 1: Chốt ngưỡng và hành động
+### Step 1: Lock Threshold and Action
 
-Viết rõ:
+Write clearly:
 
 ```text
-Nếu forecast cho thấy volume archive có nguy cơ chạm 85%
-trong ba ngày tới, đội storage sẽ xác minh nguồn tăng,
-đánh giá retention và chuẩn bị phương án theo runbook.
+If the forecast shows an archive volume risks hitting 85%
+within the next three days, the storage team will verify growth sources,
+evaluate retention, and prepare measures per the runbook.
 ```
 
-Mức 85% là lựa chọn giả định. Nhóm thực tế cần xác nhận dự phòng, hiệu năng và các ràng buộc liên quan.
+The 85% level is hypothetical. Real teams must confirm reserves, performance, and related constraints.
 
-### Bước 2: Xác nhận query nguồn
+### Step 2: Confirm Source Query
 
-Kiểm tra metric, đơn vị, scope và group by. Xem có series trùng, thiếu tag hoặc volume không thuộc phạm vi cần theo dõi không.
+Verify metric, unit, scope, and `group by`. Check for duplicate series, missing tags, or volumes outside the intended scope.
 
-Đối với phần trăm, xác nhận thang 0–1 hay 0–100. Đối với byte, phân biệt GiB và GB nếu dùng số quy đổi.
+For percentages, verify 0–1 vs. 0–100 scale. For bytes, distinguish GiB and GB if using conversion constants.
 
-### Bước 3: Kiểm tra lịch sử
+### Step 3: Inspect History
 
-Chọn lịch sử có đủ quan sát và giải thích được cơ chế tăng giảm. Ghi các lần resize, cleanup, deployment hoặc thay đổi tải.
+Select history with sufficient observations and explainable rise/fall mechanics. Note resizes, cleanups, deployments, or load shifts.
 
-Nếu dùng seasonal, kiểm tra tối thiểu hai chu kỳ của đúng nhóm, sau đó xem chất lượng trên nhiều chu kỳ hơn khi có thể. Điều kiện tối thiểu không thay đánh giá dữ liệu.
+If using `seasonal`, check at least two cycles of the exact group, then inspect quality across more cycles when possible. Minimum prerequisites do not replace data evaluation.
 
-### Bước 4: Chọn thuật toán và mức nhạy
+### Step 4: Choose Algorithm and Sensitivity
 
-Thử linear nếu có xu hướng ổn định; thử seasonal nếu nhịp lặp có vai trò quan trọng.
+Try `linear` for steady trends; try `seasonal` when repeating rhythms matter.
 
-Với linear, so default, simple hoặc reactive trên các giai đoạn thích hợp. Giữ nguyên những yếu tố khác khi so sánh để biết model nào tạo khác biệt.
+For `linear`, compare `default`, `simple`, or `reactive` across suitable periods. Keep other factors constant when comparing so you know which model creates differences.
 
-### Bước 5: Chọn horizon, bounds và threshold
+### Step 5: Choose Horizon, Bounds, and Threshold
 
-Horizon phải đủ để hành động. Bounds thể hiện cách xét rủi ro theo dải. Threshold phải cùng đơn vị và phản ánh giới hạn cần quan tâm.
+Horizon must provide enough lead time to act. Bounds express risk width across the band. Threshold must match units and reflect the boundary of concern.
 
-Đọc preview theo mép trên hoặc mép dưới, không chỉ đường tham khảo. Xem điểm vượt nằm ở giữa hay cuối horizon.
+Read preview by upper or lower bound, not just the reference line. Check whether crossings occur mid-horizon or at the end.
 
-### Bước 6: Kiểm tra dữ liệu thiếu và thay đổi đột ngột
+### Step 6: Test Missing Data and Abrupt Shifts
 
-Thử tình huống nguồn không gửi, volume mới, resize và một burst tải ngắn trong dữ liệu học hoặc qua dữ liệu lịch sử có sẵn.
+Test silent sources, new volumes, resizes, and brief load bursts in learning data or available historical periods.
 
-Không gây đầy volume sản xuất để kiểm tra monitor. Có thể dùng metric thử, bản thiết kế và các giai đoạn đã được quan sát để xác minh logic.
+Do not fill a production volume just to test a monitor. Use test metrics, design tables, and observed historical segments to verify logic.
 
-### Bước 7: Chuẩn bị thông báo và bàn giao
+### Step 7: Prepare Notification and Handover
 
-Thông báo cần chứa nhóm tài nguyên, horizon, threshold, hướng dự báo và hành động đầu tiên. Liên kết tới dashboard đúng scope và runbook đã được nhóm duy trì.
+Notifications must include resource group, horizon, threshold, forecast direction, and first action. Link to a properly scoped dashboard and a team-maintained runbook.
 
-Việc tạo monitor thật và gửi tin cần được thực hiện trong môi trường, quyền và đích nhận được phép sử dụng.
+Creating real monitors and sending notifications must occur in authorized environments with approved permissions and targets.
 
-## 12. Tình huống vận hành: volume archive tăng nhanh
+## 12. Operational Scenario: Fast-Growing Archive Volume
 
-### 12.1. Quan sát ban đầu
+### 12.1. Initial Observation
 
-Một volume archive đang dùng 57%. Nhóm nhận forecast alert vì mép trên của dải dự báo chạm mức 85% trong ba ngày tới.
+An archive volume is at 57% used. The team receives a forecast alert because the forecast band's upper bound reaches 85% within the next three days.
 
-Một threshold monitor hiện tại ở 85% chưa cảnh báo. Hai monitor đang trả lời hai câu hỏi khác nhau và có thể cùng hoạt động đúng.
+A current-value threshold monitor at 85% has not fired. Both monitors answer different questions and can both be working properly.
 
-Người trực ghi:
+The on-call responder records:
 
 ```text
-Thời điểm xem dự báo: 09:00, ghi ngày và múi giờ.
-Nhóm: host archive-01, volume data.
-Giá trị đo hiện tại: 57%.
-Horizon: ba ngày.
+Time forecast viewed: 09:00, record date and time zone.
+Group: host archive-01, volume data.
+Current measured value: 57%.
+Horizon: three days.
 Critical threshold: 85%.
-Lý do forecast alert: mép trên dải chạm threshold trong horizon.
+Reason for forecast alert: upper band edge hits threshold within horizon.
 ```
 
-Các định danh chỉ là minh họa.
+Identifiers are illustrative only.
 
-### 12.2. Xác minh nguồn tăng
+### 12.2. Verify the Source of Growth
 
-Kiểm tra:
+Check:
 
-| Dữ liệu bổ sung | Câu hỏi |
+| Supplementary data | Question |
 | --- | --- |
-| Used bytes và total bytes | Phần trăm có đổi do capacity không? |
-| Write throughput | Tốc độ ghi có tăng thật không? |
-| Loại dữ liệu hoặc log | Nhóm nào chiếm tăng trưởng? |
-| Retention và cleanup | Chu kỳ xóa có chạy đúng không? |
-| Thay đổi ứng dụng | Có deployment làm tăng log hoặc export không? |
-| Lịch công việc | Có batch import sắp kết thúc không? |
+| Used bytes and total bytes | Did percentage change due to capacity? |
+| Write throughput | Did write velocity genuinely increase? |
+| Data or log type | Which category drives the growth? |
+| Retention and cleanup | Are deletion cycles running properly? |
+| App changes | Did a deployment increase logging or exports? |
+| Job schedule | Is a batch import about to conclude? |
 
-Forecast cho biết nguy cơ theo dữ liệu, còn các bước này giúp xác định hành động phù hợp.
+Forecasting signals data-projected risk, while these steps identify the appropriate action.
 
-### 12.3. Phân biệt ba nguyên nhân
+### 12.3. Distinguish Three Causes
 
-**Trường hợp A: log level tăng do cấu hình ngoài dự kiến.**
+**Case A: Log level increased due to an unintended config change.**
 
-Có thể cần điều chỉnh log theo quy trình, kiểm tra tác động rồi xác nhận tốc độ ghi mới. Không mở rộng dung lượng như phản ứng duy nhất nếu nguyên nhân là dữ liệu không cần thiết.
+Log levels may need adjustment per process, verifying impact and confirming the new write rate. Do not expand capacity as the sole response if the cause is unnecessary data.
 
-**Trường hợp B: lượng dữ liệu hợp lệ tăng lâu dài.**
+**Case B: Valid data volume growing long-term.**
 
-Có thể cần kế hoạch capacity, tối ưu lưu trữ hoặc điều chỉnh chính sách được phê duyệt. Forecast hỗ trợ chuẩn bị thời gian, nhưng lựa chọn phương án vẫn cần các ràng buộc hệ thống.
+Capacity planning, storage optimization, or approved policy changes may be needed. Forecasting buys preparation time, yet choosing a solution still depends on system constraints.
 
-**Trường hợp C: đợt import ngắn sẽ kết thúc sớm.**
+**Case C: Short import batch ending soon.**
 
-Kiểm tra tiến độ và lượng còn lại. Model reactive có thể đang ngoại suy một tốc độ không kéo dài. Tuy nhiên, không bỏ qua cảnh báo nếu volume vẫn có thể vượt ngưỡng trước khi import kết thúc.
+Check progress and remaining volume. A `reactive` model might be extrapolating a temporary rate. Still, do not ignore the alert if the volume could cross the limit before the import completes.
 
-### 12.4. Sau khi resize
+### 12.4. After Resizing
 
-Giả sử capacity tăng và used_pct giảm mạnh. Dữ liệu trước và sau có bước thay đổi do mẫu số.
+Suppose capacity grows and `used_pct` drops sharply. Pre- and post-change data have a step change due to the denominator.
 
-Cần xác nhận:
+Confirm:
 
-- Filesystem và ứng dụng đã sử dụng được capacity mới.
-- Metric total và used phản ánh đúng.
-- Forecast hiện tại còn bị xu hướng cũ ảnh hưởng thế nào.
-- History và model có tiếp tục phù hợp không.
-- Threshold hiện tại có còn ý nghĩa dự phòng không.
+- Filesystem and applications can use the new capacity.
+- `total` and `used` metrics reflect accurately.
+- How old trends still affect the current forecast.
+- Whether `history` and `model` remain appropriate.
+- Whether the current threshold still retains reserve meaning.
 
-Một phần trăm giảm không tự chứng minh việc thay đổi đã hoàn tất thành công ở mọi tầng.
+A percentage drop does not automatically prove the change succeeded across every layer.
 
-### 12.5. Sau khi cleanup
+### 12.5. After Cleanup
 
-Cleanup làm giảm used bytes, nhưng nếu nguồn tăng nhanh không đổi, horizon có thể lại chứa điểm vượt ngưỡng sau một thời gian.
+Cleanup lowers used bytes, yet if the fast growth source persists unchanged, the horizon can contain a crossing point again after some time.
 
-Đánh giá tác dụng:
+Evaluate effectiveness:
 
 ```text
-Lượng đã giảm:
-Tốc độ tăng sau hành động:
-Dự báo mới tại thời điểm ghi nhận:
-Thời gian còn để xử lý nguyên nhân:
-Việc tiếp theo và chủ sở hữu:
+Amount freed:
+Growth rate post-action:
+New forecast at recorded time:
+Remaining time to fix root cause:
+Follow-up work and owner:
 ```
 
-Đừng ghi sự cố đã giải quyết chỉ vì một lần cleanup làm monitor tạm OK.
+Do not mark the incident resolved just because one cleanup temporarily turned the monitor OK.
 
-## 13. Đánh giá chất lượng dự báo và giá trị cảnh báo
+## 13. Evaluating Forecast Quality and Alert Value
 
-### 13.1. Lưu quyết định theo từng thời điểm
+### 13.1. Save Decisions by Timestamp
 
-Để đánh giá forecast, cần biết dự báo đã nói gì tại thời điểm quyết định. Một đường dự báo được tính lại hôm nay không nhất thiết giống đường đã thấy tuần trước.
+To evaluate a forecast, you need to know what it showed at decision time. A line recomputed today does not necessarily match what appeared last week.
 
-Ghi:
+Record:
 
-- Thời điểm dự báo.
-- Query và cấu hình.
-- Nhóm tài nguyên.
-- Horizon và threshold.
-- Giá trị hiện tại, dải và vùng vượt.
-- Hành động đã thực hiện.
-- Kết quả quan sát sau đó.
+- Forecast timestamp.
+- Query and configuration.
+- Resource group.
+- Horizon and threshold.
+- Current value, band, and crossing area.
+- Action taken.
+- Subsequent observed outcome.
 
-Nếu quy trình lưu trữ bằng chứng có hỗ trợ ảnh hoặc bản ghi cấu hình, dùng cách được tổ chức cho phép. Không cần giả định Datadog tự lưu mọi phiên bản dự báo theo hình thức bạn muốn.
+If your evidence-retention workflow supports snapshots or config logs, use organization-approved tools. Do not assume Datadog automatically archives every forecast version in your preferred format.
 
-### 13.2. Đối chiếu theo thời gian, tránh dùng dữ liệu tương lai
+### 13.2. Validate Chronologically Without Using Future Data
 
-Một thử nghiệm hợp lý tách:
+A sound test separates:
 
-1. Dữ liệu có trước thời điểm dự báo.
-2. Kết quả sau thời điểm đó.
+1. Data existing prior to the forecast timestamp.
+2. Outcomes after that timestamp.
 
-Không dùng toàn bộ dữ liệu của tuần sau để giải thích rằng mô hình tại đầu tuần “đã biết” điều gì. Đây là cách tránh đánh giá quá lạc quan do vô tình nhìn trước kết quả.
+Do not use all of next week's data to claim what the model "knew" at the start of the week. This avoids overly optimistic evaluations from accidental lookahead bias.
 
-Có thể bắt đầu bằng việc theo dõi thử có kiểm soát và ghi lại dự báo, thay vì khẳng định một preview lịch sử là phép kiểm chứng hoàn chỉnh cho mọi thời điểm.
+Start with controlled trial tracking and logging forecasts rather than treating a historical preview as complete validation for every point in time.
 
-### 13.3. Hành động can thiệp làm kết quả thay đổi
+### 13.3. Interventions Alter Outcomes
 
-Nếu forecast cảnh báo volume có thể chạm ngưỡng và đội đã resize kịp, việc ngưỡng không bị chạm sau đó không chứng minh cảnh báo sai.
+If a forecast warns a volume could hit threshold and the team resizes in time, not hitting the threshold later does not prove the alert was wrong.
 
-Phân loại các trường hợp:
+Classify cases:
 
-| Kết quả | Cách đọc |
+| Outcome | Interpretation |
 | --- | --- |
-| Không hành động, ngưỡng chạm trong horizon | Có bằng chứng dự báo hữu ích |
-| Không hành động, ngưỡng không chạm | Cần xem sai số, bounds và thay đổi ngoại cảnh |
-| Có hành động, ngưỡng không chạm | Không thể gán ngay là false alarm |
-| Có hành động nhưng vẫn chạm | Xem thời gian báo trước và hiệu quả hành động |
-| Mất dữ liệu sau cảnh báo | Chưa đủ bằng chứng để chấm kết quả |
+| No action, threshold hit in horizon | Evidence of useful forecast |
+| No action, threshold not hit | Review error margins, bounds, and external shifts |
+| Action taken, threshold not hit | Cannot immediately label as false alarm |
+| Action taken, still hit | Review lead time and action effectiveness |
+| Data lost after alert | Insufficient evidence to score outcome |
 
-Đánh giá cảnh báo cần gắn với quyết định vận hành, không chỉ so một điểm dự báo với một điểm thực.
+Alert evaluation must tie to operational decisions, not just comparing a forecast point to an actual point.
 
-### 13.4. Những tiêu chí có ích
+### 13.4. Useful Criteria
 
-- Có đủ thời gian cho hành động không?
-- Người nhận có hiểu vì sao dự báo cảnh báo không?
-- Cảnh báo có tập trung vào tài nguyên cần xử lý không?
-- Có quá nhiều cảnh báo do batch ngắn hoặc resize hợp lệ không?
-- Mức bỏ sót với những đợt tăng quan trọng ra sao?
-- Sau can thiệp, monitor có thể hiện bối cảnh mới hợp lý không?
-- Đường thu thập mất có được phát hiện riêng không?
+- Was there enough time to act?
+- Did recipients understand why the forecast alerted?
+- Did alerts focus on actionable resources?
+- Were there too many alerts from brief batches or valid resizes?
+- What was the miss rate on important surges?
+- Post-intervention, does the monitor reflect the new context reasonably?
+- Are lost collection paths detected separately?
 
-Số forecast monitor được tạo không tự thể hiện khả năng phòng tránh sự cố.
+The count of forecast monitors created does not prove incident-prevention capability.
 
-## 14. Giới hạn cần được thể hiện trong thiết kế
+## 14. Limitations to Reflect in Design
 
-### 14.1. Không dự báo được mọi thay đổi bên ngoài
+### 14.1. Cannot Foresee Every External Change
 
-Forecast không tự biết ngày mai sẽ có một khách hàng lớn, một chiến dịch mới hoặc một lỗi làm log tăng gấp nhiều lần. Các thay đổi chưa có trong lịch sử cần kế hoạch hoặc tín hiệu bổ sung.
+Forecasts cannot automatically know tomorrow brings a huge new customer, a fresh campaign, or a bug multiplying logs severalfold. Changes absent from history require planning or additional signals.
 
-### 14.2. Quan hệ vật lý có thể phi tuyến
+### 14.2. Physical Relationships Can Be Non-Linear
 
-CPU, latency và throughput có thể thay đổi không tuyến tính gần bão hòa. Ngoại suy một đường thẳng của latency chưa chắc mô tả được thời điểm hệ thống mất ổn định.
+CPU, latency, and throughput can behave non-linearly near saturation. Extrapolating a straight line on latency may not predict when a system destabilizes.
 
-Với các tín hiệu này, cần biết giới hạn của mô hình và giữ monitor tác động ở hiện tại. Không dùng forecast như phép chứng minh capacity tối đa của hệ thống.
+For such signals, understand model limits and keep current-impact monitors active. Do not use forecasts as proof of maximum system capacity.
 
-### 14.3. Cleanup và giới hạn cứng làm hình dạng dữ liệu thay đổi
+### 14.3. Cleanup and Hard Limits Alter Data Shapes
 
-Một volume được xóa định kỳ tạo đường răng cưa. Một đại lượng bị chặn trong 0–100 có giới hạn vật lý. Mô hình dự báo cần được đọc trong bối cảnh cơ chế đó.
+A periodically purged volume forms a sawtooth curve. A quantity bounded in 0–100 has physical limits. Forecast models must be read within those mechanics.
 
-Nếu một dải ngoại suy cho giá trị ngoài miền vật lý, điều cần đánh giá là rủi ro chạm giới hạn và mức phù hợp của mô hình. Không báo cáo giá trị không thể xảy ra như một kết quả chắc chắn.
+If an extrapolated band produces values outside physical bounds, evaluate the risk of hitting the limit and model fit. Do not report impossible values as certain outcomes.
 
-### 14.4. Forecast không tự chọn biện pháp
+### 14.4. Forecasts Do Not Choose Remediations
 
-Cảnh báo không cấp quyền xóa dữ liệu, đổi retention hoặc tăng tài nguyên. Runbook và quy trình vận hành cần xác định phương án, trách nhiệm và việc xác minh sau thay đổi.
+An alert does not grant permission to delete data, change retention, or add resources. Runbooks and operational processes define options, ownership, and post-change verification.
 
-Giữ thông báo đủ cụ thể để người nhận có thể bắt đầu điều tra, đồng thời không biến một dự báo thành chỉ thị thao tác không có bối cảnh.
+Keep notifications specific enough to begin investigation without turning a projection into a contextless command.
 
-## 15. Sai lầm thường gặp
+## 15. Common Mistakes
 
-| Nhầm lẫn | Hậu quả | Cách kiểm tra |
+| Misconception | Consequence | Check |
 | --- | --- | --- |
-| Giá trị hiện tại thấp nên forecast alert sai | Bỏ qua nguy cơ trong horizon | Xem mép dải tương lai |
-| Chỉ nhìn đường tham khảo | Bỏ lỡ lý do bounds chạm threshold | Đối chiếu upper/lower bound |
-| Tăng deviations luôn giảm cảnh báo | Hiểu sai điều kiện theo mép dải | Xem preview sau mỗi thay đổi |
-| Next_3d là chạy mỗi ba ngày | Dự đoán sai lịch hoạt động | Tách horizon và frequency |
-| History càng dài càng tốt | Trộn giai đoạn không còn đại diện | Xem thay đổi cơ chế và model |
-| Dùng average mọi volume | Che tài nguyên riêng có rủi ro | Group by đơn vị có thể xử lý |
-| Used_pct từ 0–1 nhập ngưỡng 85 | Threshold sai thang đo | Xác nhận đơn vị và miền giá trị |
-| Free_bytes dùng max và >= | Kiểm tra ngược hướng rủi ro | Dùng hướng min và <= phù hợp |
-| Fill missing data thành zero | Tạo dự báo sai hoặc trạng thái giả | Xác định ý nghĩa zero |
-| Dùng count tích lũy từ lúc khởi động | Dự báo một ngưỡng không có ý nghĩa | Chọn đại lượng vận hành đúng |
-| Resize xong không xem lại forecast | Giữ lịch sử và giả định cũ | Kiểm tra capacity, query và model |
-| Không chạm ngưỡng sau can thiệp là false alarm | Đánh giá sai giá trị phòng tránh | Ghi tác động của hành động |
-| Forecast thay mọi threshold hiện tại | Bỏ qua bước nhảy nhanh | Giữ tín hiệu bảo vệ cần thiết |
+| Current value is low so forecast alert is wrong | Ignores risk within horizon | Inspect future band edges |
+| Looking only at reference line | Misses why bounds hit threshold | Check upper/lower bound |
+| Raising deviations always lowers alerts | Misunderstands edge-based condition | Check preview after every change |
+| `next_3d` means runs every three days | Misreads evaluation schedule | Separate horizon from frequency |
+| Longer history is always better | Blends non-representative periods | Review mechanism shifts and model |
+| Averaging across all volumes | Hides individual at-risk resources | Group by actionable unit |
+| `used_pct` on 0–1 given threshold 85 | Mismatched threshold scale | Confirm unit and value domain |
+| `free_bytes` using `max` and `>=` | Checks wrong risk direction | Use `min` and `<=` as appropriate |
+| Filling missing data with zero | Produces wrong forecasts or fake states | Define zero meaning |
+| Forecasting cumulative counter since boot | Projects a meaningless threshold | Pick the right operational metric |
+| Skipping forecast review after resize | Retains stale history and assumptions | Re-check capacity, query, and model |
+| Threshold uncrossed post-action = false alarm | Misjudges preventive value | Record impact of intervention |
+| Forecast replaces all current thresholds | Misses rapid step jumps | Retain needed protective signals |
 
-## 16. Bài thực hành
+## 16. Lab Exercises
 
-### Phần A: Chọn câu hỏi và horizon
+### Part A: Choose Question and Horizon
 
-Chọn một tài nguyên có xu hướng tăng hoặc giảm trong môi trường học.
+Pick a resource with an upward or downward trend in a learning environment.
 
-Ghi:
+Record:
 
 ```text
-Đại lượng và đơn vị:
-Nhóm tài nguyên:
-Ngưỡng cần quan tâm:
-Thời gian xác minh:
-Thời gian chuẩn bị:
-Thời gian thực hiện:
-Thời gian kiểm chứng và dự phòng:
-Horizon đề xuất:
-Hành động khi cảnh báo:
+Quantity and unit:
+Resource group:
+Threshold of concern:
+Verification time:
+Preparation time:
+Execution time:
+Validation and buffer time:
+Proposed horizon:
+Action on alert:
 ```
 
-Giải thích vì sao horizon có thể dành đủ thời gian hành động mà vẫn nằm trong khoảng dự báo có ích của tín hiệu.
+Explain why the horizon provides enough time to act while remaining within the signal's useful projection range.
 
-### Phần B: Tính tay thời gian tới ngưỡng
+### Part B: Hand-Calculate Time to Threshold
 
-Một volume đang dùng 62%, tăng đều 4 điểm phần trăm mỗi ngày. Ngưỡng cần hành động là 86%.
+A volume is at 62% used, rising steadily at 4 percentage points per day. Actionable threshold is 86%.
 
-1. Tính thời gian trung tâm tới ngưỡng.
-2. Với horizon ba ngày, đường trung tâm có chạm không?
-3. Nếu mép trên dải chạm 88% ở ngày thứ ba, forecast theo hướng vượt lên có thể cảnh báo không?
-4. Giải thích vì sao đây không phải mâu thuẫn.
+1. Calculate central time to threshold.
+2. With a three-day horizon, does the central line touch it?
+3. If the upper band edge hits 88% on day three, can an upward forecast alert trigger?
+4. Explain why this is not a contradiction.
 
-Kết quả trung tâm là (86 - 62)/4 = 6 ngày. Horizon ba ngày chưa chứa điểm vượt của đường trung tâm, nhưng mép trên có thể đáp ứng điều kiện dự báo.
+The central result is (86 - 62)/4 = 6 days. A three-day horizon does not cover the central line's crossing, yet the upper bound can satisfy the forecast condition.
 
-### Phần C: Kiểm tra hướng query
+### Part C: Verify Query Direction
 
-Với hai metric:
+For two metrics:
 
 ```text
-used_pct: tăng tới giới hạn
-free_bytes: giảm tới dự phòng
+used_pct: rising toward limit
+free_bytes: falling toward reserve
 ```
 
-Chọn outer aggregator và toán tử cho mỗi trường hợp. Viết rõ threshold và đơn vị. Không cần tạo monitor thật để hoàn thành phần thiết kế này.
+Choose the outer aggregator and operator for each case. Write clear thresholds and units. You do not need to create real monitors to complete this design section.
 
-### Phần D: So sánh model hoặc thuật toán
+### Part D: Compare Models or Algorithms
 
-Trong dữ liệu học:
+In learning data:
 
-1. Giữ nguyên query nguồn.
-2. So linear default và một model khác.
-3. Chọn giai đoạn có bước thay đổi và giai đoạn bình thường.
-4. Ghi mép dải có chạm threshold không, tại khoảng nào.
-5. Nếu có mùa vụ rõ, thử seasonal với lịch sử đủ điều kiện.
-6. Ghi model phù hợp câu hỏi hơn và bằng chứng.
+1. Keep the source query fixed.
+2. Compare linear `default` with another model.
+3. Include a step-change period and a normal period.
+4. Note whether band edges cross the threshold, and in which interval.
+5. If clear seasonality exists, try `seasonal` with qualifying history.
+6. Record which model suits the question better and the supporting evidence.
 
-Không chọn theo việc ít cảnh báo nhất. Cần xem cả khả năng phát hiện rủi ro có thời gian xử lý.
+Do not choose by fewest alerts. Consider risk-detection capability with lead time to act.
 
-### Phần E: Bàn giao một forecast alert
+### Part E: Hand Over a Forecast Alert
 
-Viết thông báo theo mẫu:
+Write a notification using the template:
 
 ```text
-Tài nguyên và scope:
-Metric và đơn vị:
-Giá trị hiện tại:
-Ngưỡng dự báo:
+Resource and scope:
+Metric and unit:
+Current value:
+Forecast threshold:
 Horizon:
-Hướng và mép dải liên quan:
-Thời điểm ghi nhận forecast:
-Bằng chứng cần kiểm tra:
-Hành động đầu tiên:
-Chủ sở hữu và runbook:
+Direction and relevant band edge:
+Timestamp forecast recorded:
+Evidence to inspect:
+First action:
+Owner and runbook:
 ```
 
-Nếu gửi thử trong sandbox, chỉ dùng đích được phép. Kiểm tra đường gửi không thay việc xác minh forecast và mô hình dữ liệu.
+If test-sending in a sandbox, use authorized targets only. Testing delivery does not substitute for verifying the forecast and data model.
 
-### Phần F: Đánh giá sau một hành động giả định
+### Part F: Evaluate After a Hypothetical Action
 
-Giả sử cảnh báo dẫn tới cleanup 100 GiB. Hãy ghi:
+Suppose an alert leads to cleaning up 100 GiB. Record:
 
-- Trạng thái và dự báo trước hành động.
-- Mức thay đổi dung lượng thật.
-- Tốc độ tăng sau đó.
-- Dự báo mới tại thời điểm đánh giá.
-- Rủi ro còn lại.
-- Vì sao không thể chấm cảnh báo là sai chỉ vì threshold không còn bị chạm.
+- Status and forecast prior to action.
+- Actual capacity change.
+- Subsequent growth rate.
+- New forecast at evaluation time.
+- Remaining risk.
+- Why the alert cannot be scored wrong just because the threshold is no longer hit.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Forecast monitor bổ sung điều gì so với threshold trên giá trị hiện tại?
-2. Vì sao mép dải có thể vượt ngưỡng khi đường tham khảo chưa vượt?
-3. Tăng deviations ảnh hưởng thế nào đến điều kiện xét mép dải?
-4. History, forecast horizon và evaluation frequency khác nhau ở đâu?
-5. Linear default, simple và reactive tạo đánh đổi gì?
-6. Seasonal forecast cần tối thiểu bao nhiêu chu kỳ theo tài liệu?
-7. Vì sao metric sau resize cần được xem lại?
-8. Với free_bytes, vì sao thường xét min(next_*) và <=?
-9. Tại sao không nên fill zero cho dữ liệu thiếu một cách mặc định?
-10. Dùng trung bình nhiều volume có thể che điều gì?
-11. Vì sao cần lưu thời điểm và cấu hình khi đánh giá chất lượng forecast?
-12. Không chạm threshold sau can thiệp có đủ chứng minh cảnh báo sai không?
+1. What does a forecast monitor add compared to a threshold on current values?
+2. Why can a band edge cross threshold when the reference line has not?
+3. How does increasing `deviations` affect band-edge evaluation?
+4. How do `history`, forecast horizon, and evaluation frequency differ?
+5. What trade-offs exist among linear `default`, `simple`, and `reactive`?
+6. How many cycles does `seasonal` forecasting require at minimum per documentation?
+7. Why must metrics be reviewed after a resize?
+8. For `free_bytes`, why are `min(next_*)` and `<=` typically used?
+9. Why should missing data not be zero-filled by default?
+10. What can averaging across multiple volumes hide?
+11. Why must timestamps and configurations be saved when evaluating forecast quality?
+12. Does failing to cross threshold after intervention prove an alert was wrong?
 
-Một forecast monitor có ích khi dữ liệu có thể dự báo, ngưỡng có ý nghĩa, horizon đủ cho hành động và người nhận hiểu dải đang nói gì. Cấu hình đó hỗ trợ chuẩn bị trước rủi ro, còn việc xác minh nguyên nhân và lựa chọn biện pháp vẫn dựa trên dữ liệu cùng quy trình vận hành của hệ thống.
+A forecast monitor is useful when data is predictable, thresholds are meaningful, horizons give enough time to act, and recipients understand what the band says. Such configurations support early risk preparation, while root-cause verification and remediation choices still rely on system data and operational procedures.

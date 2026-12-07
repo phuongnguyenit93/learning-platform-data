@@ -1,59 +1,59 @@
-# Kiểm chứng thay đổi retention mà không suy diễn dữ liệu còn tồn tại
+# Verifying retention changes without inferring data still exists
 
-Đổi retention trong Datadog là thay đổi chính sách lưu và khả năng truy vấn. Nó không tự tạo bằng chứng rằng mọi log của khoảng thời gian mới đều đang tồn tại.
+Changing retention in Datadog modifies storage and queryability policies. It does not automatically produce evidence that all logs from the new time span currently exist.
 
-Ví dụ, sau khi tăng retention từ 7 lên 15 ngày, giao diện có thể đã hiển thị giá trị 15. Điều đó xác nhận một phần cấu hình, chưa chứng minh dữ liệu của mười ngày trước đã được giữ hoặc được khôi phục. Ngược lại, không tìm thấy một log sau khi giảm retention cũng chưa chứng minh mọi bản sao của nó đã bị xóa ở mọi nơi.
+For instance, after raising retention from 7 to 15 days, the UI may display 15. That confirms part of the configuration, not that data from ten days ago was preserved or restored. Conversely, failing to find a log after lowering retention does not prove every copy was deleted everywhere.
 
-Bài này hướng dẫn kiểm chứng bằng các bản ghi đã biết, phạm vi truy vấn cố định và kết quả trước/sau. Trọng tâm là phân biệt **chính sách đã đổi**, **dữ liệu đang truy vấn được** và **dữ liệu ở các nơi lưu khác**.
+This lesson teaches verification using known records, fixed query scopes, and before/after results. The focus is separating **policy changed**, **data currently queryable**, and **data in other storage locations**.
 
-Các index, ID, ngày và kết quả bên dưới là ví dụ cho môi trường lab. Bài không thực hiện thay đổi retention trên tài khoản Datadog.
+The indexes, IDs, dates, and results below are lab examples. This lesson does not execute retention changes on a Datadog account.
 
-## 1. Tách ba câu hỏi cần xác minh
+## 1. Separate three verification questions
 
-| Câu hỏi | Bằng chứng phù hợp | Điều chưa được chứng minh |
+| Question | Appropriate evidence | What remains unproven |
 |---|---|---|
-| Cấu hình đã đổi chưa? | Mở lại cấu hình hoặc đọc lại qua API | Mọi log cũ có mặt |
-| Một tập log cụ thể còn truy vấn được không? | Tìm theo ID và time range đã xác định | Toàn bộ dữ liệu cùng tuổi còn đủ |
-| Dữ liệu có thể tìm ở nơi khác không? | Kiểm tra Flex, archive hoặc historical view tương ứng | Bản gốc trong index hiện tại còn tồn tại |
+| Did the configuration change? | Reopen configuration or read back via API | All old logs are present |
+| Is a specific log set still queryable? | Search by defined ID and time range | All data of the same age is complete |
+| Can the data be found elsewhere? | Check Flex, archive, or corresponding historical view | Original copy in current index still exists |
 
-Một báo cáo tốt trả lời riêng từng câu.
+A strong report answers each question separately.
 
-Ví dụ:
+For example:
 
-> Index lab-apps đã được đọc lại với Standard retention 15 ngày. Ba bản ghi kiểm chứng trong cửa sổ gần đây vẫn được tìm thấy. Chưa xác nhận độ đầy đủ của dữ liệu từ ngày thứ 8 đến ngày thứ 15.
+> Index `lab-apps` was read back with Standard retention at 15 days. Three verification records in the recent window were still found. Completeness of data from day 8 through day 15 has not yet been confirmed.
 
-Cách viết này có ích hơn “Đã tăng retention thành công, dữ liệu cũ vẫn còn” khi chưa có lượt tìm cụ thể.
+This phrasing is more useful than “Retention increased successfully, old data is still there” without specific searches.
 
-### Cấu hình là quy tắc, không phải bản kiểm kê
+### Configuration is a rule, not an inventory
 
-Một quy tắc “giữ tối đa theo thời hạn đang cấu hình” không cho biết:
+A rule saying “keep up to the configured duration” does not tell you:
 
-- Ứng dụng có phát sinh sự kiện cần tìm không.
-- Log có tới Datadog không.
-- Log được định tuyến vào index nào.
-- Exclusion hoặc quota có làm nó không được index không.
-- Trước đó dữ liệu đã hết hạn hay chưa.
-- Người đang tìm có quyền đọc không.
-- Có bản sao archive hoặc dữ liệu rehydrate không.
+- Whether the application emitted the events sought.
+- Whether logs reached Datadog.
+- Which index logs were routed into.
+- Whether exclusions or quotas prevented indexing.
+- Whether data had already expired previously.
+- Whether the searcher has read permissions.
+- Whether an archive copy or rehydrated data exists.
 
-Mỗi câu cần nguồn bằng chứng tương ứng. Không dùng một con số retention để thay thế cả chuỗi kiểm chứng.
+Each question needs its own source of evidence. Do not use a retention number to replace the entire verification chain.
 
-## 2. Đọc đúng retention của Standard và Flex
+## 2. Read Standard and Flex retention accurately
 
-Datadog cho phép cập nhật retention theo những giá trị được tài khoản và hợp đồng hỗ trợ. Trước khi thử, xác nhận lựa chọn thực tế của index thay vì giả định mọi tài khoản đều có cùng thời hạn. [Tài liệu Indexes](https://docs.datadoghq.com/logs/log_configuration/indexes/#update-log-retention)
+Datadog allows updating retention to values supported by your account and contract. Before testing, verify actual options on the index rather than assuming every account shares identical limits. [Indexes Documentation](https://docs.datadoghq.com/logs/log_configuration/indexes/#update-log-retention)
 
-API mô tả hai trường quan trọng:
+The API describes two key fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `num_retention_days` | Số ngày ở Standard Tier trước khi chuyển sang Flex hoặc bị loại khỏi index theo cấu hình |
-| `num_flex_logs_retention_days` | Tổng số ngày ở Standard và Flex trước khi bị xóa khỏi index |
+| `num_retention_days` | Days in Standard Tier before transitioning to Flex or being dropped from index per configuration |
+| `num_flex_logs_retention_days` | Total days across Standard and Flex before deletion from index |
 
-Tài liệu cũng nêu thay đổi các giá trị này ảnh hưởng tới log đã có trong index và có thể ảnh hưởng chi phí. Không coi retention mới chỉ áp dụng cho log đến sau thời điểm chỉnh sửa. [Tài liệu API Update an index](https://docs.datadoghq.com/api/latest/logs-indexes/update-an-index/)
+Documentation also notes that changing these values affects logs already in the index and can affect cost. Do not assume new retention applies only to logs arriving after the edit. [Update an Index API Documentation](https://docs.datadoghq.com/api/latest/logs-indexes/update-an-index/)
 
-### Tổng thời hạn không phải số ngày cộng thêm
+### Total duration is not additive days
 
-Ví dụ giả định tài khoản hỗ trợ:
+Hypothetical example supported by an account:
 
 ```json
 {
@@ -62,97 +62,97 @@ Ví dụ giả định tài khoản hỗ trợ:
 }
 ```
 
-Đây là trích đoạn để giải thích hai giá trị, không phải toàn bộ request cập nhật index.
+This is an excerpt explaining the two values, not a complete index update request.
 
-Cách hiểu:
+How to read it:
 
 ```text
-Standard: 3 ngày
-Tổng Standard + Flex: 30 ngày
+Standard: 3 days
+Total Standard + Flex: 30 days
 ```
 
-Không đọc thành 3 ngày Standard cộng thêm 30 ngày Flex, tổng 33 ngày.
+Do not read it as 3 days Standard plus 30 days Flex for a total of 33 days.
 
-Nếu chỉ giảm Standard từ 7 xuống 3 nhưng giữ tổng thời hạn Flex là 30, việc một log cũ không còn xuất hiện trong truy vấn Standard chưa đủ để gọi là mất dữ liệu. Cần kiểm tra phạm vi Flex phù hợp.
+If you reduce Standard from 7 down to 3 while keeping the Flex total at 30, an older log disappearing from Standard queries is not sufficient to claim data loss. Check the appropriate Flex scope.
 
-Flex là một tầng lưu và truy vấn riêng trong chiến lược Log Management; có thể giữ log ở Standard trước rồi tiếp tục bằng Flex. Khả năng sử dụng giữa các tầng không hoàn toàn giống nhau, chẳng hạn log monitor không được hỗ trợ trên Flex. [Tài liệu Flex Logs](https://docs.datadoghq.com/logs/log_configuration/flex_logs/)
+Flex is a separate storage and query tier in Log Management strategy; logs can stay in Standard first and continue in Flex. Usability across tiers is not identical—for instance, log monitors are not supported on Flex. [Flex Logs Documentation](https://docs.datadoghq.com/logs/log_configuration/flex_logs/)
 
-## 3. Hiểu ảnh hưởng khi tăng, giảm và khôi phục cấu hình
+## 3. Understand effects when increasing, decreasing, and reverting settings
 
-| Thay đổi | Điều cần kiểm chứng | Suy luận cần tránh |
+| Change | What to verify | Inference to avoid |
 |---|---|---|
-| Tăng Standard retention | Giá trị mới và khả năng truy vấn các nhóm tuổi cụ thể | “Mọi log đã hết hạn sẽ xuất hiện lại” |
-| Giảm Standard retention, không có Flex | Khả năng truy vấn các nhóm bị tác động | “Còn thấy ngay sau lưu nên dữ liệu sẽ luôn còn” |
-| Giảm Standard, giữ tổng Flex | Dữ liệu ở từng tier và các công cụ phụ thuộc | “Không thấy trong Standard nghĩa là đã xóa mọi nơi” |
-| Giảm tổng thời hạn | Nhóm dữ liệu gần và vượt ranh giới mới | “Chỉ log mới bị ảnh hưởng” |
-| Đổi lại giá trị cũ | Cấu hình đã trở lại và dữ liệu thực tế | “Khôi phục cấu hình đồng nghĩa khôi phục dữ liệu” |
+| Increase Standard retention | New value and queryability of specific age groups | “All expired logs will reappear” |
+| Decrease Standard retention without Flex | Queryability of affected groups | “Still visible right after saving means data stays forever” |
+| Decrease Standard, keep Flex total | Data in each tier and dependent tools | “Missing in Standard means deleted everywhere” |
+| Decrease total duration | Data near and beyond the new boundary | “Only new logs are affected” |
+| Revert to old value | Reverted configuration and actual data | “Restoring config equals restoring data” |
 
-### Tăng retention không phải một thao tác phục hồi lịch sử
+### Increasing retention is not a historical restore operation
 
-Giả sử một index từng giữ 7 ngày. Tại thời điểm đổi sang 15 ngày, một bản ghi mười ngày tuổi có thể đã không còn trong index.
+Suppose an index previously kept 7 days. At the time of changing to 15 days, a ten-day-old record may already be gone from the index.
 
-Việc tăng thời hạn không phải yêu cầu đọc archive hoặc tái tạo bản ghi đó. Nếu cần dữ liệu lịch sử, phải xác nhận nó đang tồn tại ở nguồn nào và dùng cơ chế truy cập phù hợp.
+Increasing the limit is not a request to read archives or recreate that record. If historical data is needed, confirm which source holds it and use the appropriate access mechanism.
 
-Nếu bản ghi mười ngày tuổi bất ngờ xuất hiện sau thay đổi, vẫn cần kiểm tra nó đến từ đâu: một tier khác, historical view, index khác hay một bản ghi được đưa lại vào hệ thống. Không dùng riêng sự xuất hiện ấy để kết luận Datadog đã tự khôi phục mọi dữ liệu hết hạn.
+If a ten-day-old record unexpectedly appears after the change, still check where it came from: another tier, a historical view, another index, or a re-ingested record. Do not use that appearance alone to conclude Datadog automatically restored all expired data.
 
-### Giảm retention cần đánh giá như một thay đổi dữ liệu đang có
+### Decreasing retention must be evaluated as a change to existing data
 
-Không chờ tới lúc đã lưu rồi mới hỏi nhóm nào đang cần các log cũ. Lập danh sách dữ liệu, dashboard và quy trình điều tra chịu ảnh hưởng trước khi thay đổi.
+Do not wait until after saving to ask which teams still need older logs. Inventory affected data, dashboards, and investigation workflows before making changes.
 
-Tài liệu hướng dẫn retention như cách làm log hết hạn sớm hơn. Tuy nhiên, quan sát “không truy vấn được” không phải bằng chứng độc lập về thời điểm xóa vật lý của mọi bản sao. [Tài liệu kiểm tra retention của log](https://docs.datadoghq.com/logs/guide/delete_logs_with_sensitive_data/#check-your-log-retention-period)
+Documentation treats retention as a way to expire logs sooner. However, observing “not queryable” is not independent proof of the exact physical deletion time of every copy. [Check Log Retention Period Documentation](https://docs.datadoghq.com/logs/guide/delete_logs_with_sensitive_data/#check-your-log-retention-period)
 
-### Quay lại giá trị cũ không phải phương án cứu dữ liệu đã mất
+### Reverting to old values is not a rescue plan for lost data
 
-Có thể chuẩn bị cách hoàn nguyên cấu hình để xử lý một lựa chọn sai. Nhưng không dùng nó như bảo đảm dữ liệu sẽ được phục hồi sau khi đã chịu chính sách ngắn hơn.
+You can prepare a config rollback to handle a wrong choice. Do not treat it as a guarantee that data will be recovered after having been subject to a shorter policy.
 
-Kế hoạch hoàn nguyên phải viết hai phần:
+A rollback plan must have two parts:
 
 ```text
-Hoàn nguyên cấu hình:
-Đưa các giá trị chính sách về trạng thái được chọn.
+Configuration rollback:
+Return policy values to the chosen state.
 
-Phục hồi hoặc tìm lại dữ liệu:
-Xác nhận nguồn còn dữ liệu, quyền đọc và cơ chế truy cập.
+Data restoration or retrieval:
+Confirm sources still holding data, read permissions, and access mechanism.
 ```
 
-Hai phần có thể liên quan nhưng không thay thế nhau.
+The two parts may relate, yet they do not replace each other.
 
-## 4. Lập bản ghi cấu hình trước thay đổi
+## 4. Document configuration before changes
 
-Trước khi kiểm chứng, ghi đúng tài nguyên đang xét:
+Before verifying, record the exact resource under inspection:
 
 ```text
-Tổ chức và Datadog site
-Tên index
+Organization and Datadog site
+Index name
 Standard retention
-Tổng thời hạn Flex, nếu dùng
-Trạng thái các tier
-Index filter và thứ tự index
-Exclusion filters, thứ tự và trạng thái
-Daily quota và thời điểm reset
-Phạm vi quyền đọc dùng khi kiểm chứng
-Archive liên quan
-Historical view đang được chọn
-Thời điểm ghi nhận theo UTC
+Total Flex duration, if used
+Tier statuses
+Index filter and index order
+Exclusion filters, order, and states
+Daily quota and reset time
+Read permission scope used during verification
+Related archives
+Selected historical view
+Timestamp recorded in UTC
 ```
 
-Mục đích là tránh gán mọi khác biệt sau đó cho retention.
+The goal is avoiding attributing every later difference to retention.
 
-Ví dụ, nếu cùng lúc đổi index filter, một ID mới đi sang index khác có thể trông giống dữ liệu biến mất. Nếu cùng lúc quota cạn, nhóm log mới không xuất hiện cũng không phải bằng chứng về tác động của retention.
+For example, if an index filter changed simultaneously, a new ID routing to another index can look like vanishing data. If quota exhausted simultaneously, new logs failing to appear is also not proof of retention's impact.
 
-### Kiểm tra quyền chỉnh và quyền đọc
+### Check edit permissions and read permissions
 
-Quyền `logs_modify_indexes` bao gồm khả năng thay đổi retention của index. Quyền thao tác cấu hình và quyền đọc dữ liệu vẫn phải được kiểm tra riêng theo vai trò và phạm vi của tổ chức. [Tài liệu Logs RBAC Permissions](https://docs.datadoghq.com/logs/guide/logs-rbac-permissions/#logs_modify_indexes)
+The `logs_modify_indexes` permission covers modifying index retention. Config-editing permissions and data-read permissions still must be checked separately per organizational roles and scopes. [Logs RBAC Permissions Documentation](https://docs.datadoghq.com/logs/guide/logs-rbac-permissions/#logs_modify_indexes)
 
-Một người sửa được cấu hình nhưng không nhìn thấy tất cả dữ liệu không phải người kiểm chứng đầy đủ cho mọi nhóm log.
+Someone who can edit config but cannot see all data is not a complete verifier for every log group.
 
-Trong bài thực hành, dùng một vai trò được xác định và giữ nhất quán. Nếu đổi vai trò giữa hai lượt tìm, ghi rõ đây là một biến thay đổi.
+In exercises, pick a defined role and stay consistent. If switching roles between two searches, note that as a changed variable.
 
-## 5. Chọn bản ghi kiểm chứng đã biết tồn tại
+## 5. Pick verification records known to exist
 
-Một truy vấn rộng như `service:shop-api` không đủ mạnh để xác nhận tác động lên một nhóm dữ liệu cụ thể. Nên dùng các bản ghi có định danh rõ, đã được quan sát trước thay đổi.
+A broad query like `service:shop-api` is too weak to confirm effects on a specific data group. Use records with explicit identifiers observed before the change.
 
-Gợi ý trường kiểm chứng cho lab:
+Suggested lab verification fields:
 
 ```json
 {
@@ -166,448 +166,448 @@ Gợi ý trường kiểm chứng cho lab:
 }
 ```
 
-Trường này là ví dụ của bài tập, không phải trường mặc định Datadog.
+These fields are exercise examples, not default Datadog fields.
 
-Các bản ghi cần được phát sinh và thu thập trong quá trình lab bình thường. Không tạo ngay một log rồi chỉ đặt timestamp lùi mười ngày để gọi nó là dữ liệu đã được lưu mười ngày. Cách đó không tái tạo lịch sử lưu trữ và có thể gặp quy tắc xử lý timestamp hoặc ingest khác.
+Records should be emitted and collected during normal lab activity. Do not emit a log today with a backdated ten-day timestamp and call it data stored for ten days. That does not reproduce storage history and may hit different timestamp or intake rules.
 
-### Chuẩn bị nhiều nhóm
+### Prepare multiple groups
 
-| Nhóm | Vai trò kiểm chứng | Bằng chứng trước thay đổi |
+| Group | Verification role | Pre-change evidence |
 |---|---|---|
-| A — gần đây | Kiểm tra dữ liệu còn nằm rõ trong phạm vi giữ | Đã mở được bản ghi cụ thể |
-| B — giữa hai thời hạn | Nhóm có khả năng chịu tác động chính | Đã mở được bản ghi cụ thể |
-| C — cũ hơn thời hạn ban đầu | Kiểm tra giới hạn của suy luận phục hồi | Ghi rõ có hay không có bằng chứng từng được index |
-| D — mới sau thay đổi | Kiểm tra đường ingest hiện tại | Chỉ được tạo sau mốc thay đổi |
-| E — archive | Kiểm tra đường lưu khác | Có bằng chứng đọc được object hoặc log tương ứng |
+| A — recent | Confirm data clearly within retention scope | Specific record already opened |
+| B — between the two limits | Group likely to receive primary impact | Specific record already opened |
+| C — older than initial limit | Check bounds of restoration inferences | Explicitly note whether evidence of prior indexing exists |
+| D — new after change | Confirm current intake path | Generated only after change timestamp |
+| E — archive | Check alternate storage path | Evidence of readable corresponding object or log |
 
-Không cần tất cả nhóm có cùng số lượng. Mỗi nhóm trả lời một câu hỏi khác nhau.
+Groups do not need identical counts. Each group answers a different question.
 
-### Tránh chỉ chọn bản ghi ở sát ranh giới
+### Avoid picking records right on the boundary
 
-Một log nằm ngay sát mốc thời hạn có thể khó diễn giải do cách chọn thời gian, độ chính xác timestamp và thời điểm kiểm tra.
+A log right at the limit edge can be hard to interpret due to time selection, timestamp precision, and check timing.
 
-Để kiểm tra cơ bản, chọn nhóm rõ ràng bên trong và bên ngoài các khoảng quan tâm. Các trường hợp sát ranh giới là phần kiểm tra bổ sung khi cần, không phải bằng chứng duy nhất.
+For basic verification, pick groups clearly inside and outside target windows. Boundary cases are supplemental checks when needed, not sole evidence.
 
-## 6. Cố định truy vấn, thời gian và nguồn dữ liệu
+## 6. Fix query, time range, and data source
 
-Một tìm kiếm Log Explorer gồm cả query lẫn khoảng thời gian. Dùng cùng chuỗi query nhưng đổi time range vẫn tạo hai phép tìm khác nhau. [Tài liệu Search Logs](https://docs.datadoghq.com/logs/explorer/search/)
+A Log Explorer search consists of both query and time range. Using the same query string while shifting the time range still creates two different searches. [Search Logs Documentation](https://docs.datadoghq.com/logs/explorer/search/)
 
-Ví dụ query:
+Example query:
 
 ```text
 index:retention-lab env:lab service:retention-lab
 @retention_probe_id:"ret-probe-b"
 ```
 
-Cần ghi thêm:
+Also record:
 
 ```text
-Time range tuyệt đối bao quanh timestamp của bản ghi
-Tier được chọn
-Index hoặc historical index được chọn
-Người dùng hoặc vai trò
-Thời điểm thực hiện phép tìm
-Trạng thái hoàn tất hoặc lỗi của truy vấn
+Absolute time range framing the record's timestamp
+Selected tier
+Selected index or historical index
+User or role
+Time the search was executed
+Query completion or error status
 ```
 
-Không chỉ lưu một ảnh có dòng “No logs found” mà thiếu phạm vi.
+Do not save only a screenshot showing “No logs found” with no scope context.
 
-### Dùng khoảng thời gian tuyệt đối để so sánh
+### Use absolute time ranges for comparison
 
-Nếu trước thay đổi chọn “Past 15 days”, sau đó một giờ vẫn chọn “Past 15 days”, hai cửa sổ đã dịch chuyển. Bản ghi sát mép có thể ra khỏi phạm vi tìm dù không có thay đổi retention.
+If you pick “Past 15 days” before the change and “Past 15 days” an hour later, the two windows have shifted. Edge records can slip out of the search scope even with no retention change.
 
-Để đối chiếu một ID, dùng một cửa sổ tuyệt đối nhỏ quanh timestamp đã biết.
+To reconcile a single ID, use a narrow absolute window around its known timestamp.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
-Probe B có timestamp quan sát:
+Probe B has observed timestamp:
 2026-11-19T02:00:00Z
 
-Cửa sổ tìm:
+Search window:
 2026-11-19T01:55:00Z
-đến
+to
 2026-11-19T02:05:00Z
 ```
 
-Không coi timestamp hiển thị là công thức duy nhất tính chính xác thời điểm xóa. Trong kiểm chứng, nó phục vụ xác định sự kiện và phạm vi tìm; kết luận về sự có mặt vẫn dựa vào quan sát thực tế cùng tài liệu của nền tảng.
+Do not treat displayed timestamps as the sole formula to compute exact deletion times. In verification, they identify events and search scope; conclusions about presence still rely on actual observations and platform documentation.
 
-### Phân biệt bản ghi gốc và bản ghi được đưa lại
+### Distinguish original records from reintroduced records
 
-Nếu có quy trình replay hoặc rehydrate, một ID nghiệp vụ có thể xuất hiện trong nhiều ngữ cảnh lưu. Ghi thêm các dấu hiệu phân biệt như index, tier, thời điểm quan sát và metadata phù hợp.
+If replay or rehydration runs, a business ID may appear across multiple storage contexts. Record distinguishing markers such as index, tier, observation time, and relevant metadata.
 
-Chỉ thấy cùng message hoặc cùng order ID không đủ chứng minh đó là cùng bản ghi gốc vẫn còn trong index cũ.
+Seeing the same message or order ID does not prove it is the same original record still residing in the old index.
 
-## 7. Tình huống A: giảm Standard từ 15 xuống 7 ngày
+## 7. Scenario A: reduce Standard from 15 to 7 days
 
-Giả định đây là index lab chỉ dùng Standard, và các giá trị đều được tài khoản hỗ trợ.
+Assume this is a Standard-only lab index and values are supported by the account.
 
-Mốc thay đổi:
+Change timestamp:
 
 ```text
 T0 = 2026-11-29T03:00:00Z
-Standard retention trước: 15 ngày
-Standard retention sau: 7 ngày
-Flex: không dùng trong tình huống này
+Standard retention before: 15 days
+Standard retention after: 7 days
+Flex: unused in this scenario
 ```
 
-Bảng trước thay đổi:
+Pre-change table:
 
-| Probe | Nhóm thời gian minh họa | Kết quả baseline |
+| Probe | Illustrative age group | Baseline result |
 |---|---|---|
-| A | Khoảng 2 ngày trước | Đã tìm thấy trong index lab |
-| B | Khoảng 10 ngày trước | Đã tìm thấy trong index lab |
-| C | Khoảng 20 ngày trước | Không tìm thấy trong phạm vi đã kiểm tra |
+| A | Around 2 days ago | Found in lab index |
+| B | Around 10 days ago | Found in lab index |
+| C | Around 20 days ago | Not found in inspected scope |
 
-Điểm quan trọng: B có bằng chứng baseline tồn tại. C không có mặt trước thay đổi nên không thể dùng việc C tiếp tục vắng mặt để chứng minh thay đổi mới đã xóa nó.
+Key point: B has baseline existence evidence. C was absent before the change, so C remaining absent cannot prove the new change deleted it.
 
-### Quy trình kiểm chứng
+### Verification workflow
 
-1. Ghi cấu hình và baseline của A, B, C.
-2. Thực hiện thay đổi retention trong phạm vi lab đã chọn.
-3. Đọc lại cấu hình để xác nhận giá trị 7.
-4. Chạy lại cùng truy vấn tuyệt đối cho A và B.
-5. Ghi thời điểm cùng trạng thái truy vấn.
-6. Tạo D mới để kiểm tra đường thu thập hiện tại.
-7. Kiểm tra riêng archive nếu đó là một phần mục tiêu bài tập.
+1. Record config and baseline for A, B, C.
+2. Apply the retention change within the chosen lab scope.
+3. Read back configuration to confirm value 7.
+4. Re-run the same absolute queries for A and B.
+5. Record timestamp and query status.
+6. Generate new D to verify the current collection path.
+7. Check archive separately if part of the exercise goal.
 
-Ví dụ kết quả giả định để học cách báo cáo:
+Hypothetical result example for learning how to report:
 
-| Probe | Trước | Sau tại lần kiểm tra T1 | Diễn giải có giới hạn |
+| Probe | Before | After at check T1 | Bounded interpretation |
 |---|---|---|---|
-| A | Tìm thấy | Tìm thấy | Probe gần đây còn truy vấn được |
-| B | Tìm thấy | Không tìm thấy | Khả năng truy vấn B trong phạm vi này đã thay đổi |
-| C | Không tìm thấy | Không tìm thấy | Không có thêm bằng chứng về tác động mới |
-| D | Chưa phát sinh | Tìm thấy | Đường ingest của probe mới hoạt động |
+| A | Found | Found | Recent probe remains queryable |
+| B | Found | Not found | Queryability of B in this scope changed |
+| C | Not found | Not found | No new evidence of fresh impact |
+| D | Not yet emitted | Found | Intake path for new probe works |
 
-Không viết “mọi log hơn 7 ngày đã bị xóa vĩnh viễn” từ bảng này. Ta đã kiểm tra một số probe và một phạm vi cụ thể, chưa kiểm kê mọi nơi lưu.
+Do not write “all logs older than 7 days were permanently deleted” from this table. You checked specific probes and one defined scope, not an inventory of every storage location.
 
-Nếu B vẫn xuất hiện trong một lần đọc ngay sau thay đổi, ghi đúng quan sát và kiểm tra nguồn, tier, thời gian cùng hành vi hiện tại. Không tự đặt một thời gian chờ cố định rồi coi đó là cam kết xóa của Datadog.
+If B still appears on a read immediately after the change, record the observation accurately and check source, tier, timing, and current behavior. Do not invent a fixed wait time and call it a Datadog deletion SLA.
 
-## 8. Tình huống B: tăng Standard từ 7 lên 15 ngày
+## 8. Scenario B: increase Standard from 7 to 15 days
 
-Giả định không dùng Flex trong tình huống này.
+Assume Flex is unused in this scenario.
 
-Cấu hình đọc lại có giá trị 15. Tiếp theo cần phân biệt:
+Configuration reads back 15. Next, distinguish:
 
-| Nhóm | Câu hỏi |
+| Group | Question |
 |---|---|
-| Log gần đây còn trong index | Có thể tiếp tục truy vấn sau thay đổi không? |
-| Log ở khoảng 8–15 ngày | Có thực sự tồn tại ở nguồn đang chọn không? |
-| Log mới sau thay đổi | Có được thu thập và định tuyến đúng không? |
-| Log lịch sử đã không còn | Có nguồn archive hoặc bản lưu khác để tìm không? |
+| Recent logs still in index | Can they still be queried after the change? |
+| Logs in days 8–15 | Do they actually exist in the selected source? |
+| New logs after change | Are they collected and routed properly? |
+| Expired historical logs | Is there an archive or other stored copy to search? |
 
-Một kết quả giả định:
-
-```text
-Cấu hình đọc lại: 15 ngày
-Probe A gần đây: tìm thấy
-Probe B mười ngày trước: không tìm thấy cả trước và sau
-Probe D mới: tìm thấy
-```
-
-Báo cáo phù hợp:
-
-> Giá trị Standard retention đã được cập nhật và đọc lại là 15 ngày. Các probe gần đây và probe mới được tìm thấy. Chưa tìm thấy probe B trong phạm vi đã kiểm tra; thao tác tăng retention không phải bằng chứng khôi phục dữ liệu lịch sử.
-
-Không báo “lỗi tăng retention” chỉ vì một log cũ không xuất hiện. Trước hết cần chứng minh bản ghi đó còn thuộc dữ liệu có thể giữ ở thời điểm thay đổi hoặc có một nguồn phục hồi thích hợp.
-
-### Cần theo dõi theo thời gian nếu muốn kiểm chứng độ dài giữ mới
-
-Ngay sau thay đổi, một probe mới chưa thể chứng minh nó sẽ còn truy vấn được ở ngày thứ 10.
-
-Muốn đánh giá điều đó, cần có kế hoạch kiểm tra ở các mốc tuổi phù hợp, dùng bản ghi gốc đã được quan sát và giữ thông tin baseline. Đến mỗi mốc, vẫn kiểm tra quyền, nguồn và phạm vi tìm.
-
-Phân biệt:
+A hypothetical result:
 
 ```text
-Đã xác nhận cấu hình mới hôm nay
+Configuration read back: 15 days
+Recent Probe A: found
+Ten-day-old Probe B: not found before or after
+New Probe D: found
 ```
 
-với:
+Appropriate report:
+
+> Standard retention was updated and read back as 15 days. Recent and new probes were found. Probe B was not found within the inspected scope; increasing retention is not evidence of historical data restoration.
+
+Do not file “retention increase bug” merely because an old log does not appear. First prove that record was still eligible for retention at change time or has a suitable restoration source.
+
+### Ongoing observation is needed to verify the new retention length
+
+Immediately after the change, a new probe cannot prove it will still be queryable on day 10.
+
+To evaluate that, schedule checks at appropriate age milestones using originally observed records and keeping baseline details. At each milestone, re-verify permissions, source, and search scope.
+
+Distinguish:
 
 ```text
-Đã quan sát một nhóm probe còn truy vấn được qua các mốc của thời hạn mới
+Confirmed new configuration today
 ```
 
-Đó là hai mức bằng chứng khác nhau, không cần gộp thành một câu “đã kiểm chứng đầy đủ”.
-
-## 9. Tình huống C: Standard ngắn hơn nhưng Flex vẫn giữ
-
-Giả định:
+from:
 
 ```text
-Trước:
-Standard 7 ngày
-Tổng Standard + Flex 30 ngày
-
-Sau:
-Standard 3 ngày
-Tổng Standard + Flex vẫn 30 ngày
+Observed a probe group remaining queryable past milestones of the new period
 ```
 
-Probe F được quan sát trong dữ liệu khoảng 5 ngày trước.
+These are two different levels of evidence and need not be merged into one claim of “fully verified.”
 
-Ma trận cần kiểm tra:
+## 9. Scenario C: shorter Standard while Flex continues retaining
 
-| Nguồn truy vấn | Trước thay đổi | Sau thay đổi cần xác minh |
+Assumptions:
+
+```text
+Before:
+Standard 7 days
+Total Standard + Flex 30 days
+
+After:
+Standard 3 days
+Total Standard + Flex still 30 days
+```
+
+Probe F was observed in data around 5 days ago.
+
+Verification matrix:
+
+| Query source | Before change | After change to verify |
 |---|---|---|
-| Standard | Probe có thể đã được tìm thấy | Còn được trả trong phạm vi Standard không? |
-| Flex | Ghi trạng thái thực tế | Có tìm được probe tại đây không? |
-| Archive | Kiểm tra nếu có mục tiêu này | Có bản ghi tương ứng đã lưu riêng không? |
+| Standard | Probe may have been found | Still returned in Standard scope? |
+| Flex | Record actual state | Can probe be found here? |
+| Archive | Check if part of goal | Is a corresponding record stored separately? |
 
-Một kết quả F không còn ở Standard nhưng tìm được ở Flex phù hợp với việc cần truy cập qua tầng khác. Nó không chứng minh mọi dữ liệu 3–30 ngày đều đầy đủ.
+A result where F leaves Standard yet is found in Flex aligns with needing access through the other tier. It does not prove all 3–30 day data is complete.
 
-### Kiểm tra công cụ phụ thuộc
+### Check dependent tools
 
-Dữ liệu còn truy vấn được qua Flex không có nghĩa mọi monitor hoặc tính năng dùng Standard tiếp tục hoạt động giống trước.
+Data remaining queryable via Flex does not mean every monitor or feature using Standard continues working as before.
 
-Cần xem từng phụ thuộc:
+Inspect each dependency:
 
-- Dashboard đang chọn nguồn nào?
-- Log monitor dựa trên dữ liệu nào?
-- Người điều tra có quyền truy cập tầng phù hợp không?
-- Lượt truy vấn Flex có hoàn tất hay gặp giới hạn?
-- Link điều tra có giữ đúng lựa chọn nguồn không?
+- Which source is the dashboard selecting?
+- Which data do log monitors rely on?
+- Do investigators have permissions for the appropriate tier?
+- Did the Flex query complete or hit limits?
+- Do investigation links preserve the right source selection?
 
-Dùng kết quả kiểm chứng để cập nhật quy trình vận hành, không chỉ bảng cấu hình.
+Use verification results to update operational runbooks, not just configuration tables.
 
-## 10. Xác minh archive như một nguồn độc lập
+## 10. Verify archives as an independent source
 
-Retention của index không phải chính sách lifecycle của bucket archive.
+Index retention is not the archive bucket's lifecycle policy.
 
-Muốn khẳng định dữ liệu có thể tìm lại qua archive, cần kiểm tra:
-
-```text
-Archive nào nhận loại log này?
-Cấu hình đã tồn tại từ lúc nào?
-Ngày và phạm vi đó đã được ghi thành công chưa?
-Object còn tồn tại không?
-Storage class và quyền đọc có phù hợp không?
-Có thể tìm đúng probe bằng cơ chế được hỗ trợ không?
-```
-
-Các metric `datadog.archives.logs.count` và `datadog.archives.logs.bytes` phản ánh log đã archive thành công. Chúng hữu ích cho tình trạng đường lưu, nhưng một tổng số tăng không tự xác nhận một probe cụ thể đã được lưu. [Tài liệu Log Archives](https://docs.datadoghq.com/logs/log_configuration/archives/)
-
-Ví dụ:
+To assert data is retrievable via archive, verify:
 
 ```text
-Probe B không còn trong index hiện tại.
-Một lượt tìm archive xác định được đúng probe B.
+Which archive receives this log type?
+Since when has that config existed?
+Were that date and scope written successfully?
+Do objects still exist?
+Are storage class and read permissions appropriate?
+Can the exact probe be found via supported mechanisms?
 ```
 
-Kết luận phù hợp:
+Metrics `datadog.archives.logs.count` and `datadog.archives.logs.bytes` reflect successfully archived logs. They help track storage-path health, yet an increasing total does not prove a specific probe was saved. [Log Archives Documentation](https://docs.datadoghq.com/logs/log_configuration/archives/)
 
-> Có bằng chứng đọc được probe B từ archive được chọn.
-
-Kết luận chưa đủ cơ sở:
-
-> Mọi log bị retention loại đều chắc chắn có trong archive.
-
-### Tìm trực tiếp hoặc rehydrate
-
-Archive Search cho phép đọc log từ archive mà không rehydrate trước; kết quả Search có cơ chế giữ tạm và phạm vi riêng. Khi cần dùng dữ liệu lịch sử rộng hơn trong nền tảng hoặc giữ lâu hơn, có thể cần rehydrate. [Tài liệu Archive Search](https://docs.datadoghq.com/logs/explorer/archive_search/)
-
-Rehydration tạo một phạm vi dữ liệu lịch sử với lựa chọn thời gian, query và retention của nó. Việc tìm thấy log ở historical view sau đó không đồng nghĩa retention của index gốc đã được “hoàn tác”. [Tài liệu Rehydrating from Archives](https://docs.datadoghq.com/logs/log_configuration/rehydrating/)
-
-Trong báo cáo, ghi nguồn tìm thấy:
+Example:
 
 ```text
-Standard index gốc
-Flex của index
-Kết quả Archive Search
-Historical view đã rehydrate
-Nguồn lưu khác được xác định
+Probe B is no longer in the current index.
+An archive search locates the exact Probe B.
 ```
 
-Tên nguồn giúp người tiếp nhận biết họ có thể truy vấn dữ liệu ở đâu và trong bao lâu.
+Appropriate conclusion:
 
-## 11. Đọc lại cấu hình và ghi nhận thời điểm thay đổi
+> Evidence exists of reading Probe B from the selected archive.
 
-Một thay đổi chỉ được mô tả là đã lưu khi đã mở lại hoặc đọc lại giá trị thực tế. Không dựa vào ô nhập trước khi bấm lưu.
+Insufficiently supported conclusion:
 
-Quy trình cấu hình:
+> All logs aged out by retention are definitely in the archive.
 
-1. Ghi bản trước thay đổi.
-2. Chọn chính sách mới trong đúng index.
-3. Lưu và ghi mốc thời gian.
-4. Mở lại cấu hình hoặc đọc qua API.
-5. Đối chiếu các trường retention.
-6. Kiểm tra các trường liên quan không bị thay đổi ngoài dự kiến.
-7. Thực hiện kiểm chứng dữ liệu riêng.
+### Direct search or rehydrate
 
-Nếu cập nhật bằng API PUT, tài liệu mô tả thao tác thay thế cấu hình index bằng cấu hình gửi lên. Không gửi một trích đoạn hai trường như thể đó luôn là bản cập nhật đầy đủ an toàn. [Tài liệu API Update an index](https://docs.datadoghq.com/api/latest/logs-indexes/update-an-index/)
+Archive Search reads logs from archives without rehydrating first; Search results have their own temporary retention and scope. When historical data is needed more broadly across the platform or kept longer, rehydration may be needed. [Archive Search Documentation](https://docs.datadoghq.com/logs/explorer/archive_search/)
 
-### Audit Trail bổ sung bối cảnh thay đổi
+Rehydration creates a historical data scope with its own time range, query, and retention choices. Finding a log in a historical view afterward does not mean the original index's retention was “undone.” [Rehydrating from Archives Documentation](https://docs.datadoghq.com/logs/log_configuration/rehydrating/)
 
-Khi tổ chức có Audit Trail phù hợp, có thể dùng sự kiện để đối chiếu người thay đổi và thời điểm cập nhật retention hoặc chính sách log. [Tài liệu Datadog Audit Trail](https://docs.datadoghq.com/account_management/audit_trail/)
-
-Audit event hỗ trợ câu hỏi “ai đổi gì, lúc nào”. Nó không thay thế lượt tìm một bản ghi cụ thể.
-
-Một chuỗi bằng chứng mạnh hơn là:
+In reports, specify the source where data was found:
 
 ```text
-Cấu hình trước
-    → sự kiện hoặc mốc thay đổi
-    → cấu hình đọc lại
-    → kết quả truy vấn các probe
-    → báo cáo có phạm vi
+Original Standard index
+Index Flex tier
+Archive Search results
+Rehydrated historical view
+Other identified storage source
 ```
 
-Nếu một giá trị bị đổi lại bởi quy trình cấu hình tự động, việc đọc lại sau đó và kiểm tra audit giúp nhận ra nguyên nhân mà chỉ nhìn ảnh chụp trước lưu không thấy được.
+Source naming tells recipients where they can query the data and for how long.
 
-## 12. Phân loại kết quả kiểm chứng
+## 11. Read back configuration and record change timestamps
 
-Nên dùng ít nhất ba trạng thái trong tài liệu vận hành:
+A change is only described as saved after reopening or reading back actual values. Do not rely on input fields before clicking save.
 
-| Trạng thái | Khi sử dụng |
+Configuration workflow:
+
+1. Record pre-change snapshot.
+2. Select new policy in the exact index.
+3. Save and note timestamp.
+4. Reopen config or read via API.
+5. Reconcile retention fields.
+6. Verify related fields were not unexpectedly altered.
+7. Perform data verification separately.
+
+If updating via API PUT, documentation notes it replaces the index configuration with the submitted payload. Do not send a two-field snippet as though it is always a safe full update. [Update an Index API Documentation](https://docs.datadoghq.com/api/latest/logs-indexes/update-an-index/)
+
+### Audit Trail adds change context
+
+When the organization has appropriate Audit Trail, events can correlate who changed retention or log policies and when. [Datadog Audit Trail Documentation](https://docs.datadoghq.com/account_management/audit_trail/)
+
+Audit events help answer “who changed what, when.” They do not replace looking up a specific record.
+
+A stronger evidence chain is:
+
+```text
+Prior config
+    → change event or timestamp
+    → read-back config
+    → probe query results
+    → scoped report
+```
+
+If an automated configuration workflow reverts a value later, subsequent read-backs and audit checks surface the cause, which pre-save screenshots miss.
+
+## 12. Classify verification outcomes
+
+Use at least three statuses in operational documentation:
+
+| Status | When to use |
 |---|---|
-| Đạt theo phạm vi đã nêu | Cấu hình đọc lại đúng, phép tìm hoàn tất và các tiêu chí cụ thể được đáp ứng |
-| Không đạt | Có bằng chứng mâu thuẫn với tiêu chí kiểm tra đã xác định |
-| Chưa kết luận | Thiếu baseline, truy vấn lỗi, quyền hoặc nguồn chưa rõ |
+| Passed within stated scope | Config reads back accurately, searches completed, and defined criteria are met |
+| Failed | Evidence contradicts defined verification criteria |
+| Inconclusive | Missing baseline, query errors, unclear permissions, or unclear source |
 
-Ví dụ tiêu chí:
-
-```text
-C1: Đọc lại được Standard retention là 7 ngày.
-C2: Index và các chính sách ngoài retention khớp trạng thái dự kiến.
-C3: Probe A gần đây vẫn tìm được trong cùng phạm vi.
-C4: Ghi nhận được trạng thái truy vấn probe B sau thay đổi.
-C5: Probe D mới xuất hiện ở đúng index.
-C6: Nếu mục tiêu có archive, tìm đúng probe ở archive đã chọn.
-```
-
-C4 là yêu cầu thu bằng chứng, không tự định nghĩa một kết quả quan sát bất kỳ là đúng. Kết quả phải được diễn giải theo chính sách, nguồn và khả năng hiện tại của nền tảng.
-
-### Không đánh dấu “mất dữ liệu” từ lỗi truy vấn
-
-Các kết quả sau không tương đương:
+Example criteria:
 
 ```text
-Query hoàn tất, không có bản ghi phù hợp
-Query chưa hoàn tất
-Query bị giới hạn
-Query bị lỗi
-Không có quyền đọc
-Nguồn dữ liệu chưa được chọn
+C1: Standard retention reads back as 7 days.
+C2: Index and non-retention policies match expected states.
+C3: Recent Probe A remains searchable in the same scope.
+C4: Query status of Probe B after change is recorded.
+C5: New Probe D appears in the right index.
+C6: If archive is in goal, matching probe found in selected archive.
 ```
 
-Chỉ trường hợp đầu mới là một quan sát âm hợp lệ trong phạm vi đã thực hiện. Ngay cả vậy, nó vẫn không chứng minh bản ghi chưa từng tồn tại hoặc không còn ở nơi nào khác.
+C4 requires gathering evidence, not automatically defining any observed outcome as passing. Results must be interpreted against policies, sources, and current platform capabilities.
 
-### Không mở rộng kết luận từ mẫu nhỏ
+### Do not label query errors as “data loss”
 
-Nếu ba probe còn truy vấn được, kết luận là ba probe đó còn truy vấn được tại thời điểm kiểm tra. Muốn đánh giá độ đầy đủ của cả nguồn log, cần thiết kế đối soát phù hợp với nguồn phát sinh, chính sách sampling và các nhóm dữ liệu.
+These outcomes are not equivalent:
 
-Bài kiểm chứng retention không nên vô tình trở thành lời cam kết rằng toàn bộ luồng thu thập không mất sự kiện.
+```text
+Query completed, no matching records
+Query incomplete
+Query limited
+Query errored
+No read permission
+Data source not selected
+```
 
-## 13. Những sai lệch thường bị gán nhầm cho retention
+Only the first is a valid negative observation within the executed scope. Even then, it does not prove the record never existed or exists nowhere else.
 
-| Hiện tượng | Giả thuyết khác cần loại trừ |
+### Do not generalize from a small sample
+
+If three probes remain queryable, the conclusion is that those three probes were queryable at check time. Evaluating completeness of an entire log source requires reconciliation suited to source emission, sampling policies, and data groups.
+
+Retention verification should not inadvertently become a claim that the entire collection pipeline drops zero events.
+
+## 13. Discrepancies often misattributed to retention
+
+| Symptom | Alternative hypotheses to rule out |
 |---|---|
-| Một ID không xuất hiện sau thay đổi | Sai time range, đổi schema, chọn nhầm tier hoặc index |
-| Log mới ngừng xuất hiện | Quota cạn, exclusion thay đổi, đường thu thập lỗi |
-| Chỉ một người không thấy log | Quyền hoặc restriction query khác |
-| Log cũ xuất hiện lại | Historical index, Flex, replay hoặc query mở rộng |
-| Dashboard vẫn có số liệu | Widget dùng metric hoặc nguồn khác |
-| Count giảm nhưng probe vẫn còn | Phạm vi hoặc sampling thay đổi, tập dữ liệu khác |
-| Tìm được một log cùng message | Có thể là bản ghi khác hoặc một bản sao được đưa lại |
-| Đổi retention về giá trị cũ nhưng dữ liệu không trở lại | Khôi phục cấu hình chưa phải phục hồi dữ liệu |
-| Archive có tổng byte tăng | Chưa xác minh đúng probe hoặc đúng thời kỳ |
-| Một ảnh chụp cho thấy 15 ngày | Chưa chứng minh cấu hình hiện tại và dữ liệu thực tế |
+| An ID disappears after change | Wrong time range, schema change, wrong tier or index selected |
+| New logs stop appearing | Quota exhausted, exclusion changed, collection path broken |
+| Only one user cannot see logs | Different permissions or restriction queries |
+| Old logs reappear | Historical index, Flex, replay, or widened query |
+| Dashboard still shows figures | Widget uses metrics or another source |
+| Count drops while probe remains | Scope or sampling changed, different dataset |
+| Found a log with same message | May be a different record or a re-ingested copy |
+| Reverted retention yet data does not return | Config rollback is not data restoration |
+| Archive total bytes increase | Specific probe or period not yet verified |
+| Screenshot shows 15 days | Does not prove current config and actual data |
 
-### Dashboard còn số liệu chưa chứng minh raw log còn tồn tại
+### Dashboards still showing numbers do not prove raw logs remain
 
-Một widget có thể dùng metric sinh từ log, nguồn log khác hoặc phạm vi thời gian khác. Khi đánh giá sự tồn tại của bản ghi gốc, phải mở hoặc tìm đúng bản ghi trong đúng nguồn.
+A widget may read log-generated metrics, another log source, or a different time window. When evaluating original record existence, open or query the exact record in the right source.
 
-Tương tự, một liên kết đã lưu có thể mở tới cửa sổ tương đối mới hoặc index mặc định. Xác nhận lại các lựa chọn trước khi dùng kết quả như bằng chứng.
+Likewise, a saved link may open a recent relative window or default index. Re-verify selections before citing results as evidence.
 
-## 14. Bài thực hành và báo cáo có thể kiểm tra lại
+## 14. Lab exercise and repeatable report
 
-### Kế hoạch thực hành
+### Practice plan
 
-Dùng một index lab có các probe được thu thập tự nhiên qua thời gian. Chọn một thay đổi mà tài khoản hỗ trợ và phù hợp mục tiêu lab.
+Use a lab index with probes collected naturally over time. Pick a change supported by your account and aligned with lab goals.
 
-Sản phẩm cần có:
+Deliverables:
 
-1. Cấu hình trước thay đổi.
-2. Danh sách probe với ID, timestamp, nguồn và baseline.
-3. Giá trị retention mới cùng mốc lưu.
-4. Cấu hình đã đọc lại.
-5. Query và time range tuyệt đối cho từng probe.
-6. Kết quả từng nguồn sau thay đổi.
-7. Giới hạn và các điểm chưa kết luận.
-8. Hướng tìm dữ liệu lịch sử nếu cần.
+1. Pre-change configuration.
+2. Probe list with ID, timestamp, source, and baseline.
+3. New retention value and save timestamp.
+4. Read-back configuration.
+5. Queries and absolute time ranges for each probe.
+6. Post-change results per source.
+7. Limitations and inconclusive items.
+8. Lookup paths for historical data if needed.
 
-Mẫu báo cáo:
+Report template:
 
 ```text
-Tài nguyên:
-Index và tổ chức/site
+Resource:
+Index and org/site
 
-Mục tiêu:
-Thay đổi Standard retention hoặc tổng thời hạn tương ứng
+Goal:
+Change Standard retention or corresponding total duration
 
-Trước:
-Các giá trị cấu hình và mốc ghi nhận
+Before:
+Config values and capture timestamp
 
-Sau:
-Các giá trị đã đọc lại và mốc ghi nhận
+After:
+Read-back values and capture timestamp
 
-Probe:
+Probes:
 ID, timestamp, baseline, tier/index
 
-Phép tìm:
-Query, time range tuyệt đối, nguồn, vai trò
+Search:
+Query, absolute time range, source, role
 
-Quan sát:
+Observation:
 Found / Not found / Query error / Not checked
-Kèm thời điểm và trạng thái hoàn tất
+With check timestamp and completion status
 
-Kết luận:
-Chỉ nêu điều được các bằng chứng trên hỗ trợ
+Conclusion:
+State only what the above evidence supports
 
-Chưa xác minh:
-Nguồn hoặc nhóm thời gian còn thiếu
+Unverified:
+Missing sources or time groups
 
-Bước tiếp theo:
-Đối soát, tìm archive hoặc đánh giá phục hồi nếu cần
+Next steps:
+Reconcile, search archive, or evaluate restoration if needed
 ```
 
-### Bài tập A — cấu hình đúng nhưng chưa có bằng chứng lịch sử
+### Exercise A — config right yet no historical evidence
 
-Sau khi đổi 7 lên 15 ngày, giao diện đọc lại là 15. Chỉ tìm log trong 24 giờ gần nhất và thấy bình thường. Có thể báo dữ liệu mười ngày trước được giữ đầy đủ không?
+After changing 7 to 15 days, the UI reads back 15. You query only the last 24 hours and see normal logs. Can you report that data from ten days ago is fully preserved?
 
-Không. Phép tìm chưa kiểm tra khoảng đó. Báo được cấu hình mới và khả năng truy vấn của dữ liệu gần đây trong phạm vi đã thử.
+No. The search did not check that range. Report the new configuration and recent data queryability within the tested scope.
 
-### Bài tập B — không thấy trong Standard
+### Exercise B — missing in Standard
 
-Giảm Standard từ 7 xuống 3, giữ tổng Standard + Flex là 30. Một probe năm ngày trước không thấy khi chỉ chọn Standard. Cần làm gì?
+Reduced Standard from 7 to 3 while keeping Standard + Flex total at 30. A five-day-old probe is missing when selecting Standard only. What should you do?
 
-Kiểm tra Flex với cùng ID và cửa sổ tuyệt đối, đồng thời xác nhận quyền và trạng thái truy vấn. Không gọi là mất mọi bản sao từ kết quả Standard riêng lẻ.
+Check Flex with the same ID and absolute window, and confirm permissions and query status. Do not declare all copies lost from a Standard-only result.
 
-### Bài tập C — hoàn nguyên chính sách
+### Exercise C — policy rollback
 
-Đã giảm retention rồi nhận ra cần một log cũ. Đổi về thời hạn dài hơn có đủ để bảo đảm tìm lại log không?
+Lowered retention and then realized an old log is needed. Changing back to a longer duration suffices to guarantee finding the log?
 
-Không. Cần kiểm tra dữ liệu còn trong tier nào hoặc nguồn lưu nào. Nếu chỉ có ở archive, sử dụng đường tìm hoặc rehydration phù hợp; ghi rõ nguồn phục hồi.
+No. Check which tier or storage location still holds the data. If only in archive, use the appropriate search or rehydration path and record the recovery source.
 
-### Bài tập D — baseline thiếu
+### Exercise D — missing baseline
 
-Probe X không tìm thấy trước và sau thay đổi. Có thể dùng nó để chứng minh thay đổi đã xóa dữ liệu không?
+Probe X was not found before or after the change. Can it prove the change deleted data?
 
-Không. Thiếu bằng chứng X có mặt trong nguồn kiểm tra trước thay đổi. X chỉ cho biết hai phép tìm không thấy trong các phạm vi đã ghi.
+No. Evidence that X existed in the tested source before the change is missing. X only shows two searches did not find it within the recorded scopes.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Bằng chứng cấu hình khác bằng chứng dữ liệu ở đâu?
-2. Hai trường retention của Standard và Flex có ý nghĩa gì?
-3. Vì sao tổng thời hạn Flex không phải số ngày cộng thêm?
-4. Tăng retention khác thao tác khôi phục dữ liệu lịch sử như thế nào?
-5. Vì sao giảm retention có thể ảnh hưởng log đã có?
-6. Bản ghi kiểm chứng cần những thông tin baseline nào?
-7. Tại sao nên dùng time range tuyệt đối khi so sánh?
-8. Tìm thấy log trong historical view chứng minh điều gì và chưa chứng minh điều gì?
-9. Khi nào phải ghi “chưa kết luận” thay vì “không còn dữ liệu”?
-10. Một báo cáo cần nêu nguồn, quyền và giới hạn ra sao để người khác kiểm tra lại?
+1. How does configuration evidence differ from data evidence?
+2. What do the two retention fields for Standard and Flex mean?
+3. Why is total Flex duration not additive days?
+4. How does increasing retention differ from historical data restoration?
+5. Why can reducing retention affect existing logs?
+6. Which baseline details does a verification log need?
+7. Why use absolute time ranges when comparing?
+8. What does finding a log in a historical view prove and not prove?
+9. When must you record “inconclusive” rather than “no data remaining”?
+10. How must a report state sources, permissions, and limits so others can re-verify?
 
-Bạn đã nắm được chủ đề khi có thể xác nhận thay đổi chính sách, kiểm tra một tập dữ liệu cụ thể và diễn đạt rõ phần nào còn tồn tại theo quan sát, phần nào cần nguồn bằng chứng khác.
+You have mastered the topic when you can confirm a policy change, verify a specific dataset, and clearly articulate what still exists by observation versus what requires another source of evidence.

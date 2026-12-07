@@ -1,67 +1,67 @@
-# Giới hạn miền giá trị kỳ vọng để kiểm soát thống kê phân phối
+# Bounding Expected Value Range to Control Distribution Statistics
 
-DistributionSummary dùng để ghi nhận phân phối của một đại lượng số, chẳng hạn kích thước response, dung lượng payload, số bản ghi trong batch hoặc tỷ lệ hoàn thành. Khi bật histogram, Micrometer có thể xuất nhiều bucket cho mỗi meter ID để backend tổng hợp và tính percentile. Nếu miền bucket quá rộng so với dữ liệu thực tế, ứng dụng phải duy trì và xuất nhiều bucket không cần thiết.
+DistributionSummary is used to record the distribution of a numeric quantity, such as response size, payload volume, number of records in a batch, or completion ratio. When histograms are enabled, Micrometer can export multiple buckets per meter ID for the backend to aggregate and compute percentiles. If the bucket range is much wider than actual data, the application has to maintain and export many unnecessary buckets.
 
-Các tùy chọn minimumExpectedValue và maximumExpectedValue cho phép khai báo miền giá trị mà summary dự kiến quan sát. Với percentile histogram, chúng đặt giới hạn dưới và trên cho tập bucket được gửi đến hệ thống giám sát hỗ trợ tính percentile có thể tổng hợp. Chọn miền hợp lý giúp giảm cardinality của bucket, dung lượng bộ nhớ và chi phí export.
+The `minimumExpectedValue` and `maximumExpectedValue` options allow you to declare the value range that the summary is expected to observe. For percentile histograms, they set the lower and upper bounds for the set of buckets sent to a monitoring system that supports aggregatable percentile calculation. Choosing a sensible range reduces bucket cardinality, memory footprint, and export cost.
 
-Điều cần phân biệt ngay từ đầu: **miền giá trị kỳ vọng là cấu hình cho thống kê phân phối, không phải bộ lọc dữ liệu đầu vào**. DistributionSummary vẫn ghi nhận các giá trị hợp lệ được truyền vào record(); cấu hình min/max không tự clamp, chuẩn hóa hoặc từ chối một sample chỉ vì sample nằm ngoài miền kỳ vọng.
+One distinction must be made upfront: **expected value range is a configuration for distribution statistics, not an input data filter**. DistributionSummary still records valid values passed to `record()`; min/max settings do not automatically clamp, normalize, or reject a sample simply because it falls outside the expected range.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích DistributionSummary đo phân phối của các giá trị số không phải thời lượng.
-- Đọc count, totalAmount, mean và max.
-- Dùng minimumExpectedValue và maximumExpectedValue để giới hạn miền bucket histogram.
-- Phân biệt giới hạn bucket với kiểm tra hoặc loại bỏ dữ liệu đầu vào.
-- Chọn min/max theo miền dữ liệu nghiệp vụ và kết hợp với SLO boundaries.
-- Dùng scale khi dữ liệu có miền nhỏ như tỷ lệ từ 0 đến 1.
-- Ước lượng tác động của bucket, tag và cấu hình phân phối lên chi phí.
+- Explain how DistributionSummary measures the distribution of non-duration numeric values.
+- Read `count`, `totalAmount`, `mean`, and `max`.
+- Use `minimumExpectedValue` and `maximumExpectedValue` to bound histogram bucket ranges.
+- Distinguish bucket bounds from input validation or rejection.
+- Choose min/max based on the business data domain and combine them with SLO boundaries.
+- Use `scale` when data has a small range such as a ratio from 0 to 1.
+- Estimate the impact of buckets, tags, and distribution settings on cost.
 
-## DistributionSummary ghi nhận những gì?
+## What Does DistributionSummary Record?
 
-DistributionSummary theo dõi phân phối của các giá trị số. Mỗi lần gọi record(amount) cập nhật các thống kê tổng hợp:
+DistributionSummary tracks the distribution of numeric values. Each call to `record(amount)` updates aggregated statistics:
 
-| Thống kê | Ý nghĩa |
+| Statistic | Meaning |
 |---|---|
-| count() | Số sample được ghi nhận |
-| totalAmount() | Tổng các sample được ghi nhận |
-| mean() | Trung bình của các sample |
-| max() | Giá trị lớn nhất trong cửa sổ thống kê hiện tại |
+| count() | Number of recorded samples |
+| totalAmount() | Sum of recorded samples |
+| mean() | Average of samples |
+| max() | Largest value in the current statistics window |
 
-Mean được tính từ tổng chia cho số sample. Nếu chưa có sample nào, mean bằng 0. Ví dụ, một summary nhận các payload có kích thước 512, 1024 và 2048 byte:
+Mean is calculated by dividing total by sample count. If there are no samples yet, mean is 0. For example, a summary receives payloads with sizes of 512, 1024, and 2048 bytes:
 
-| Thống kê | Giá trị |
+| Statistic | Value |
 |---|---:|
 | Count | 3 |
-| Total amount | 3.584 bytes |
-| Mean | 1.194,67 bytes |
-| Max | 2.048 bytes |
+| Total amount | 3,584 bytes |
+| Mean | 1,194.67 bytes |
+| Max | 2,048 bytes |
 
-DistributionSummary phù hợp với kích thước response, số item trong batch, dung lượng message hoặc tỷ lệ đã chuyển thành một miền số có ý nghĩa. Với thời lượng thao tác, dùng Timer vì Timer có ngữ nghĩa đơn vị thời gian và export phù hợp hơn.
+DistributionSummary is suitable for response sizes, batch item counts, message sizes, or ratios converted into a meaningful numeric range. For operation durations, use `Timer` because `Timer` has time-unit semantics and better-suited export conventions.
 
-Theo API Micrometer, record(amount) bỏ qua giá trị âm. Vì vậy DistributionSummary phù hợp với đại lượng không âm. Nếu miền dữ liệu nghiệp vụ có thể âm và dấu âm mang ý nghĩa, hãy chọn mô hình đo khác thay vì kỳ vọng summary giữ lại các giá trị đó.
+Per the Micrometer API, `record(amount)` ignores negative values. Thus DistributionSummary is suited for non-negative quantities. If the business data domain can be negative and the negative sign carries meaning, choose another measurement model instead of expecting the summary to retain those values.
 
-## Miền giá trị kỳ vọng và histogram bucket
+## Expected Value Range and Histogram Buckets
 
-Khi chỉ cần count, totalAmount, mean và max, không nhất thiết phải xuất histogram. Khi cần phân tích phân phối ở backend, có thể bật percentile histogram để registry xuất các bucket. Backend như Prometheus có thể cộng các bucket của nhiều instance rồi tính percentile.
+When you only need `count`, `totalAmount`, `mean`, and `max`, exporting histograms is not strictly necessary. When backend distribution analysis is needed, you can enable percentile histograms so the registry exports buckets. Backends like Prometheus can sum buckets across instances and compute percentiles.
 
 ~~~mermaid
 flowchart TD
-    A[Giá trị nghiệp vụ] --> B[DistributionSummary.record]
+    A[Business value] --> B[DistributionSummary.record]
     B --> C[Count, totalAmount, mean, max]
-    B --> D[Histogram nếu được bật]
-    E[minimumExpectedValue] --> F[Giới hạn dưới của bucket]
-    G[maximumExpectedValue] --> H[Giới hạn trên của bucket]
+    B --> D[Histogram if enabled]
+    E[minimumExpectedValue] --> F[Bucket lower bound]
+    G[maximumExpectedValue] --> H[Bucket upper bound]
     F --> D
     H --> D
-    D --> I[Registry export bucket]
-    I --> J[Backend tổng hợp và tính percentile]
+    D --> I[Registry exports buckets]
+    I --> J[Backend aggregates and computes percentiles]
 ~~~
 
-Micrometer có một tập bucket histogram được chọn sẵn. Nếu không giới hạn miền kỳ vọng, một summary bật percentile histogram có thể xuất nhiều bucket hơn mức dữ liệu ứng dụng cần. minimumExpectedValue đặt cận dưới và maximumExpectedValue đặt cận trên cho miền bucket được xuất. Nhờ đó có thể giảm số bucket không hữu ích ở ngoài miền quan sát dự kiến.
+Micrometer has a pre-selected set of histogram buckets. Without bounding the expected range, a summary with percentile histograms enabled may export more buckets than the application's data requires. `minimumExpectedValue` sets the lower bound and `maximumExpectedValue` sets the upper bound for the exported bucket range. This reduces unhelpful buckets outside the expected observation range.
 
-Ví dụ, một ứng dụng ghi nhận kích thước response thường nằm từ 1 byte đến 1 MiB. Việc cấu hình miền 1–1.048.576 giúp histogram tập trung vào khoảng giá trị này thay vì sử dụng một miền bucket rất rộng:
+For example, an application records response sizes typically ranging from 1 byte to 1 MiB. Configuring the range 1–1,048,576 helps focus the histogram on this interval instead of using a very wide bucket range:
 
 ~~~java
 DistributionSummary responseSize = DistributionSummary
@@ -73,50 +73,50 @@ DistributionSummary responseSize = DistributionSummary
     .register(registry);
 ~~~
 
-Các giá trị 1 và 1.048.576 chỉ là ví dụ. Hãy dùng đơn vị và giới hạn phù hợp với hệ thống thực tế. Nếu response lớn hơn 1 MiB vẫn hợp lệ, đừng đặt maximumExpectedValue thấp chỉ để làm histogram nhỏ; hãy chọn ngưỡng phản ánh đúng miền nghiệp vụ hoặc chấp nhận rằng histogram chi tiết tập trung trong một miền hẹp hơn.
+The values 1 and 1,048,576 are only examples. Use units and limits appropriate to the real system. If responses larger than 1 MiB are still valid, do not set `maximumExpectedValue` low just to shrink the histogram; pick a threshold reflecting the business domain or accept that detailed histogram resolution is focused on a narrower range.
 
-## Min/max không lọc sample được ghi nhận
+## Min/Max Do Not Filter Recorded Samples
 
-Đây là khác biệt quan trọng nhất khi thiết kế cấu hình:
+This is the most important distinction when designing the configuration:
 
-| Cấu hình hoặc API | Tác động |
+| Configuration or API | Effect |
 |---|---|
-| minimumExpectedValue / maximumExpectedValue | Giới hạn miền bucket histogram được xuất |
-| record(value) | Ghi nhận sample hợp lệ vào summary |
-| Kiểm tra đầu vào trong code | Có thể từ chối, clamp hoặc phân loại dữ liệu trước khi record |
+| minimumExpectedValue / maximumExpectedValue | Bounds the range of exported histogram buckets |
+| record(value) | Records valid samples into the summary |
+| Input checks in code | Can reject, clamp, or classify data before recording |
 
-Giả sử summary được cấu hình maximumExpectedValue là 1.048.576 bytes nhưng ứng dụng ghi nhận response 2.000.000 bytes. Cấu hình expected value không có nghĩa Micrometer tự bỏ response đó hoặc đổi nó thành 1.048.576. Các thống kê tổng hợp như count và totalAmount vẫn phản ánh sample được ghi nhận. Tuy nhiên, histogram bucket chi tiết được xuất bị giới hạn theo miền đã cấu hình; backend có thể chỉ thể hiện các sample vượt miền trong bucket overflow như +Inf nếu định dạng histogram hỗ trợ bucket đó.
+Suppose a summary is configured with `maximumExpectedValue` of 1,048,576 bytes, but the application records a 2,000,000-byte response. The expected value configuration does not cause Micrometer to drop that response or clamp it to 1,048,576. Aggregate statistics such as `count` and `totalAmount` still reflect the recorded sample. However, the detailed exported histogram buckets are bounded by the configured range; the backend may only represent out-of-range samples in an overflow bucket such as `+Inf` if the histogram format supports that bucket.
 
-Do đó, hãy dùng hai lớp riêng nếu có yêu cầu kiểm soát dữ liệu:
+Therefore, use two separate layers if data enforcement is required:
 
-1. Kiểm tra hoặc chuẩn hóa giá trị tại ranh giới nghiệp vụ nếu dữ liệu ngoài giới hạn là không hợp lệ.
-2. Cấu hình min/max của DistributionSummary để kiểm soát miền bucket và chi phí thống kê.
+1. Validate or normalize values at the business boundary if out-of-range data is invalid.
+2. Configure min/max on `DistributionSummary` to control bucket range and statistical cost.
 
-Không dùng maximumExpectedValue như một cơ chế validation. Nếu dữ liệu ngoài giới hạn cần được cảnh báo, hãy ghi nhận bằng một counter có tag hữu hạn, ví dụ reason=above_expected_range, thay vì đưa chính giá trị bất thường vào tag.
+Do not use `maximumExpectedValue` as a validation mechanism. If out-of-range data needs alerting, record it with a counter carrying a bounded tag, such as `reason=above_expected_range`, rather than putting the anomalous value itself into a tag.
 
-## Chọn min và max từ miền nghiệp vụ
+## Choosing Min and Max from the Business Domain
 
-Không nên chọn min/max theo phỏng đoán hoặc chỉ dựa vào một vài sample đầu tiên. Hãy bắt đầu từ hợp đồng dữ liệu và cách sử dụng metric:
+Do not pick min/max by guessing or based only on the first few samples. Start from the data contract and how the metric is used:
 
-1. Xác định đại lượng và đơn vị: byte, item, bản ghi, phần trăm hay một số đo khác.
-2. Xác định miền hợp lệ theo nghiệp vụ: giá trị nhỏ nhất và lớn nhất mà hệ thống cho phép.
-3. Quan sát dữ liệu thực tế: phân vị, giá trị cực đại thường gặp và tần suất outlier.
-4. Chọn miền kỳ vọng đủ rộng để bao phủ phần lớn dữ liệu có ý nghĩa, đồng thời tránh khoảng trống bucket quá rộng.
-5. Chọn các SLO boundary nếu dashboard cần trả lời câu hỏi theo ngưỡng cụ thể.
-6. Kiểm tra bucket export và số chuỗi sau khi triển khai.
+1. Identify the quantity and unit: bytes, items, records, percentage, or another measurement.
+2. Identify the business-valid range: the minimum and maximum values allowed by the system.
+3. Observe actual data: quantiles, typical maximums, and outlier frequency.
+4. Choose an expected range wide enough to cover most meaningful data while avoiding excessively wide bucket gaps.
+5. Choose SLO boundaries if dashboards need to answer threshold-specific questions.
+6. Verify exported buckets and series count after deployment.
 
-Ví dụ cho kích thước payload:
+Example for payload size:
 
-| Yếu tố | Giá trị minh họa |
-|---|---:|
-| Đơn vị | bytes |
-| Payload nhỏ nhất có ý nghĩa | 1 byte |
-| Payload thông thường | 1 KB đến 64 KB |
-| Payload lớn hợp lệ | 1 MB |
-| Miền histogram dự kiến | 1 đến 1.048.576 bytes |
-| Ngưỡng SLO cần theo dõi | 16 KB, 64 KB, 256 KB |
+| Factor | Illustrative Value |
+|---|---|
+| Unit | bytes |
+| Smallest meaningful payload | 1 byte |
+| Typical payload | 1 KB to 64 KB |
+| Valid large payload | 1 MB |
+| Expected histogram range | 1 to 1,048,576 bytes |
+| SLO thresholds to monitor | 16 KB, 64 KB, 256 KB |
 
-Các ngưỡng SLO có thể được khai báo cùng histogram:
+SLO boundaries can be declared alongside the histogram:
 
 ~~~java
 DistributionSummary responseSize = DistributionSummary
@@ -133,30 +133,30 @@ DistributionSummary responseSize = DistributionSummary
     .register(registry);
 ~~~
 
-Các SLO boundary bổ sung những ranh giới bucket mà ứng dụng muốn truy vấn. Chúng không thay thế việc chọn min/max; hãy đảm bảo các ngưỡng phản ánh câu hỏi vận hành và nằm trong miền có ý nghĩa. SLO boundary có thể làm tăng số bucket được xuất.
+SLO boundaries add the specific bucket boundaries the application wants to query. They do not replace choosing min/max; make sure thresholds reflect operational questions and lie within a meaningful range. SLO boundaries can increase the number of exported buckets.
 
-## Giới hạn bucket và cardinality
+## Bounding Buckets and Cardinality
 
-Histogram có nhiều bucket hơn sẽ tạo nhiều chuỗi dữ liệu hơn ở backend. Số chuỗi tăng thêm phụ thuộc vào số bucket, số meter ID và số instance được thu thập. Với một summary được gắn tag, mỗi tổ hợp tag tạo một meter ID riêng; mỗi meter ID lại có tập bucket của nó.
+Histograms with more buckets create more data series in the backend. The added series count depends on the number of buckets, the number of meter IDs, and the number of scraped instances. For a tagged summary, each tag combination creates a distinct meter ID; each meter ID has its own set of buckets.
 
-Một ước lượng khái niệm cho số chuỗi histogram là:
+A conceptual estimate for histogram series count is:
 
 ~~~text
-số chuỗi xấp xỉ = số meter ID × (số bucket + các chuỗi count/sum phụ trợ)
+approximate series count = number of meter IDs × (number of buckets + auxiliary count/sum series)
 ~~~
 
-Ví dụ, nếu summary có 20 tổ hợp tag và mỗi meter ID xuất 60 bucket, backend có thể phải lưu hàng nghìn chuỗi cho metric family này khi tính cả count, sum và bucket. Nếu tag chứa request ID hoặc user ID, số meter ID tăng mạnh và chi phí histogram bị nhân lên tương ứng.
+For example, if a summary has 20 tag combinations and each meter ID exports 60 buckets, the backend may have to store thousands of series for this metric family when counting count, sum, and buckets. If tags contain request ID or user ID, the number of meter IDs spikes and histogram cost multiplies accordingly.
 
-Giới hạn min/max giúp giảm bucket cardinality trong từng meter ID. Nó không làm giảm số meter ID do tag tạo ra. Hai bài toán phải được xử lý cùng nhau:
+Bounding min/max reduces bucket cardinality within each meter ID. It does not reduce the number of meter IDs created by tags. Both problems must be addressed together:
 
-- **Bucket cardinality:** chọn miền expected value và SLO boundary phù hợp.
-- **Tag cardinality:** dùng tag có tập giá trị hữu hạn, ổn định như operation, route template, provider hoặc outcome.
+- **Bucket cardinality:** choose appropriate expected value range and SLO boundaries.
+- **Tag cardinality:** use tags with finite, stable value sets such as operation, route template, provider, or outcome.
 
-Đừng bật percentile histogram cho mọi DistributionSummary theo mặc định. Chỉ bật ở metric cần truy vấn phân phối; với metric chỉ cần count và total, giữ cấu hình đơn giản sẽ tiết kiệm tài nguyên hơn.
+Do not enable percentile histograms for every `DistributionSummary` by default. Only enable them on metrics that require distribution queries; for metrics needing only count and total, keeping the configuration simple saves resources.
 
-## Ví dụ: đo kích thước payload
+## Example: Measuring Payload Size
 
-Ví dụ sau tạo summary để đo kích thước message theo byte, giới hạn histogram vào miền dự kiến và ghi nhận một số payload:
+The following example creates a summary to measure message size in bytes, bounds the histogram to the expected range, and records several payloads:
 
 ~~~java
 package example;
@@ -173,7 +173,7 @@ public class PayloadMetricsDemo {
         try {
             DistributionSummary payloadSize = DistributionSummary
                 .builder("message.payload.size")
-                .description("Kích thước payload message")
+                .description("Message payload size")
                 .baseUnit("bytes")
                 .minimumExpectedValue(1.0)
                 .maximumExpectedValue(1_048_576.0)
@@ -201,13 +201,13 @@ public class PayloadMetricsDemo {
 }
 ~~~
 
-Với ba sample trên, count bằng 3 và totalAmount bằng 74.240 bytes. Mean bằng khoảng 24.746,67 bytes; max bằng 65.536 bytes trong cửa sổ thống kê hiện tại.
+With the three samples above, `count` equals 3 and `totalAmount` equals 74,240 bytes. Mean is approximately 24,746.67 bytes; max equals 65,536 bytes in the current statistics window.
 
-Ví dụ dùng SimpleMeterRegistry để minh họa việc ghi nhận và đọc thống kê cơ bản. SimpleMeterRegistry không phải registry export histogram cho Prometheus; để xác nhận các bucket thực tế, hãy dùng registry backend tương ứng và kiểm tra endpoint export.
+The example uses `SimpleMeterRegistry` to illustrate recording and reading basic statistics. `SimpleMeterRegistry` is not a registry that exports histograms for Prometheus; to verify actual buckets, use the corresponding backend registry and inspect the export endpoint.
 
-## Ví dụ: tỷ lệ từ 0 đến 1
+## Example: Ratio from 0 to 1
 
-Một số đại lượng có miền rất hẹp. Ví dụ, tỷ lệ cache hit có miền [0,1]. Histogram bucket được chọn sẵn của DistributionSummary hướng đến miền số rộng; vì thế có thể scale tỷ lệ thành phần trăm trước khi ghi nhận:
+Some quantities have a very narrow range. For example, a cache hit ratio has the range [0, 1]. Pre-selected histogram buckets for `DistributionSummary` target wide numeric ranges; therefore, ratios can be scaled into percentages before recording:
 
 ~~~java
 DistributionSummary cacheHitRatio = DistributionSummary
@@ -220,25 +220,25 @@ DistributionSummary cacheHitRatio = DistributionSummary
     .serviceLevelObjectives(70.0, 80.0, 90.0)
     .register(registry);
 
-cacheHitRatio.record(0.82); // Được scale thành 82
+cacheHitRatio.record(0.82); // Scaled to 82
 ~~~
 
-Sau khi scale, giá trị summary ghi nhận là 82 phần trăm. Vì thế count, totalAmount, mean, max và các SLO boundary đều được hiểu trên miền 0–100. Các hệ thống đọc metric phải hiểu đơn vị và scale này; không được diễn giải giá trị 82 như tỷ lệ 0,82 nếu không chuyển đổi.
+After scaling, the summary records 82 percent. Consequently, `count`, `totalAmount`, `mean`, `max`, and the SLO boundaries are all interpreted on the 0–100 scale. Systems reading the metric must understand this unit and scaling; do not interpret 82 as a 0.82 ratio without conversion.
 
-Scale thay đổi giá trị mà summary ghi nhận, khác với minimumExpectedValue và maximumExpectedValue chỉ giới hạn miền bucket. Chọn scale nhất quán với base unit và dashboard.
+`scale` changes the value recorded by the summary, unlike `minimumExpectedValue` and `maximumExpectedValue`, which only bound the bucket range. Choose `scale` consistently with `baseUnit` and dashboards.
 
-## Percentile histogram và percentile phía client
+## Percentile Histogram vs. Client-Side Percentiles
 
-Micrometer hỗ trợ hai cách phổ biến để xem percentile:
+Micrometer supports two common ways to view percentiles:
 
-| Cấu hình | Cách hoạt động | Có thể tổng hợp nhiều instance? |
+| Configuration | How It Works | Aggregatable Across Multiple Instances? |
 |---|---|---|
-| publishPercentiles(0.5, 0.95, 0.99) | Tính percentile phía client trong từng process | Không thể gộp trực tiếp thành percentile chính xác toàn cụm |
-| publishPercentileHistogram() | Xuất bucket histogram để backend truy vấn | Có, nếu backend hỗ trợ histogram có thể tổng hợp |
+| publishPercentiles(0.5, 0.95, 0.99) | Computes client-side percentiles inside each process | Cannot be directly combined into an accurate cluster-wide percentile |
+| publishPercentileHistogram() | Exports histogram buckets for the backend to query | Yes, if the backend supports aggregatable histograms |
 
-Giới hạn expected value chủ yếu kiểm soát miền bucket histogram được xuất. Nếu dùng percentile phía client, dung lượng histogram nội bộ còn phụ thuộc cấu hình precision và buffer; min/max không phải là công cụ thay thế cho các tùy chọn đó.
+Expected value bounds mainly control the exported histogram bucket range. If using client-side percentiles, internal histogram size also depends on precision and buffer settings; min/max are not a substitute for those options.
 
-Với Prometheus, histogram bucket có thể được tổng hợp trước khi tính percentile bằng histogram_quantile. Ví dụ:
+With Prometheus, histogram buckets can be aggregated before computing percentiles with `histogram_quantile`. Example:
 
 ~~~promql
 histogram_quantile(
@@ -249,19 +249,19 @@ histogram_quantile(
 )
 ~~~
 
-Tên metric ở trên chỉ là ví dụ. Tên thực tế phụ thuộc quy tắc đặt tên và đơn vị của registry. Hãy kiểm tra endpoint export để xác nhận tên metric, label và bucket.
+The metric name above is only an example. The actual name depends on the registry's naming conventions and unit. Check the export endpoint to verify metric names, labels, and buckets.
 
-## Khi nào dùng MeterFilter hoặc cấu hình tập trung?
+## When to Use MeterFilter or Centralized Configuration?
 
-Khi nhiều summary cần chung một miền expected value, có thể tập trung cấu hình distribution statistic thay vì lặp lại ở từng builder. Micrometer cung cấp MeterFilter để điều chỉnh DistributionStatisticConfig trong lúc meter được đăng ký. Cách này phù hợp khi một nhóm meter có quy ước miền thống kê giống nhau.
+When multiple summaries need the same expected value range, you can centralize distribution statistic configuration instead of repeating it on every builder. Micrometer provides `MeterFilter` to adjust `DistributionStatisticConfig` when meters are registered. This fits well when a group of meters shares the same statistical range convention.
 
-Ví dụ cấu hình builder trực tiếp thường dễ đọc hơn khi mỗi metric có miền riêng. Nếu dùng filter tập trung, hãy giới hạn theo tên meter hoặc quy tắc rõ ràng để không vô tình áp dụng miền của payload bytes cho metric tỷ lệ hoặc số item trong batch.
+For example, direct builder configuration is usually easier to read when each metric has its own range. If using a centralized filter, scope it by meter name or explicit rules so you do not accidentally apply a payload-bytes range to a ratio metric or batch item count metric.
 
-Với Spring Boot, có thể dùng các thuộc tính phân phối theo tên meter để cấu hình percentile histogram và expected value trong application configuration. Cần đối chiếu cú pháp với phiên bản Spring Boot đang dùng; khi cần cấu hình khác nhau theo loại meter, customizer hoặc MeterFilter cho phép diễn đạt quy tắc rõ ràng hơn.
+With Spring Boot, you can use per-meter-name distribution properties to configure percentile histograms and expected values in application configuration. Cross-check syntax against the Spring Boot version in use; when different configurations are needed per meter type, a customizer or `MeterFilter` lets you express rules more clearly.
 
-## Kiểm thử miền kỳ vọng
+## Testing Expected Range
 
-Kiểm thử cần xác minh hai điều riêng biệt: summary vẫn ghi nhận sample hợp lệ và cấu hình histogram có miền bucket như dự kiến. Với SimpleMeterRegistry, có thể kiểm tra count, total và mean:
+Tests should verify two separate things: the summary still records valid samples, and the histogram configuration has the expected bucket range. With `SimpleMeterRegistry`, you can verify `count`, `total`, and `mean`:
 
 ~~~java
 SimpleMeterRegistry registry = new SimpleMeterRegistry();
@@ -280,47 +280,47 @@ assertEquals(2_000_512.0, summary.totalAmount());
 registry.close();
 ~~~
 
-Đoạn kiểm thử minh họa rằng maximumExpectedValue không tự loại bỏ sample lớn hơn miền kỳ vọng khỏi count và totalAmount. Đây là điểm cần giữ rõ khi giải thích ý nghĩa của cấu hình.
+This test snippet illustrates that `maximumExpectedValue` does not automatically exclude samples larger than the expected range from `count` and `totalAmount`. Keep this clear when explaining what the configuration means.
 
-Để xác minh bucket thực tế, hãy viết kiểm thử tích hợp với registry hỗ trợ histogram và kiểm tra dữ liệu export. Kiểm thử chỉ dùng SimpleMeterRegistry không chứng minh backend đã nhận đúng bucket.
+To verify actual buckets, write integration tests with a registry that supports histograms and inspect the exported data. Tests using only `SimpleMeterRegistry` do not prove the backend received the right buckets.
 
-Checklist kiểm thử:
+Testing checklist:
 
-- Sample hợp lệ được ghi nhận đúng vào count và totalAmount.
-- Sample âm bị xử lý theo semantics của DistributionSummary.
-- Min/max phản ánh đúng đơn vị và miền nghiệp vụ.
-- SLO boundary nằm ở các ngưỡng có ý nghĩa.
-- Histogram được bật chỉ ở những meter cần percentile tổng hợp.
-- Số bucket và số series export được kiểm tra trên registry đích.
-- Tag của summary có miền giá trị hữu hạn.
+- Valid samples are recorded properly into `count` and `totalAmount`.
+- Negative samples are handled according to `DistributionSummary` semantics.
+- Min/max accurately reflect the unit and business range.
+- SLO boundaries sit at meaningful thresholds.
+- Histograms are enabled only on meters needing aggregated percentiles.
+- Bucket count and exported series count are checked on the target registry.
+- Summary tags have a finite value range.
 
-## Những lỗi thường gặp
+## Common Pitfalls
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Pitfall | Consequence | Remedy |
 |---|---|---|
-| Nghĩ maximumExpectedValue là ngưỡng từ chối dữ liệu | Sample ngoài miền bị hiểu nhầm là bị loại bỏ | Validate dữ liệu riêng; min/max chỉ giới hạn bucket histogram |
-| Không đặt min/max khi bật percentile histogram | Xuất nhiều bucket hơn nhu cầu và tăng chi phí | Chọn miền expected value dựa trên dữ liệu nghiệp vụ |
-| Đặt max quá thấp | Histogram thiếu độ phân giải chi tiết ở vùng giá trị lớn | Bao phủ miền dữ liệu hợp lệ và theo dõi outlier |
-| Dùng đơn vị không nhất quán | Dashboard diễn giải sai giá trị và ngưỡng | Khai báo baseUnit và chuẩn hóa scale |
-| Thêm quá nhiều SLO boundary | Bucket và time series tăng thêm | Chỉ giữ ngưỡng phục vụ truy vấn hoặc alert |
-| Dùng tag có cardinality cao | Mỗi meter ID có thêm một tập histogram riêng | Dùng tag hữu hạn và ổn định |
-| Dùng DistributionSummary cho số âm | Sample âm bị bỏ qua | Chọn mô hình đo phù hợp với miền dữ liệu |
+| Thinking `maximumExpectedValue` rejects data | Out-of-range samples are mistakenly assumed dropped | Validate data separately; min/max only bound histogram buckets |
+| Omitting min/max when enabling percentile histogram | Exports more buckets than needed and increases cost | Choose expected value range based on business data |
+| Setting max too low | Histogram lacks detailed resolution in high-value regions | Cover valid data range and monitor outliers |
+| Using inconsistent units | Dashboards misinterpret values and thresholds | Declare `baseUnit` and standardize `scale` |
+| Adding too many SLO boundaries | Buckets and time series grow | Keep only thresholds used by queries or alerts |
+| Using high-cardinality tags | Each meter ID gets a separate histogram set | Use finite, stable tags |
+| Using DistributionSummary for negative numbers | Negative samples are ignored | Choose a measurement model suited to the data range |
 
-## Ghi nhớ
+## Key Takeaways
 
-- DistributionSummary ghi nhận phân phối của các giá trị số không phải thời lượng.
-- count(), totalAmount(), mean() và max() mô tả số lượng, tổng, trung bình và cực đại trong cửa sổ thống kê.
-- minimumExpectedValue và maximumExpectedValue giới hạn miền bucket histogram được xuất; chúng không lọc hoặc clamp sample trong record().
-- Chọn min/max theo đơn vị, hợp đồng dữ liệu và phân phối quan sát được.
-- serviceLevelObjectives bổ sung các ranh giới bucket phục vụ câu hỏi vận hành cụ thể.
-- scale giúp chuyển miền dữ liệu hẹp như [0,1] thành miền số phù hợp cho histogram, nhưng cũng thay đổi đơn vị giá trị summary ghi nhận.
-- Bucket cardinality và tag cardinality là hai yếu tố riêng; cần kiểm soát cả hai.
-- Dùng percentile histogram khi backend cần tổng hợp phân phối giữa nhiều instance; percentile phía client không thể gộp trực tiếp.
-- Kiểm tra bucket trên registry export thực tế; SimpleMeterRegistry chỉ phù hợp để kiểm thử các số đo cơ bản.
+- `DistributionSummary` records the distribution of non-duration numeric values.
+- `count()`, `totalAmount()`, `mean()`, and `max()` describe count, total, average, and maximum in the statistics window.
+- `minimumExpectedValue` and `maximumExpectedValue` bound the exported histogram bucket range; they do not filter or clamp samples in `record()`.
+- Choose min/max based on unit, data contract, and observed distribution.
+- `serviceLevelObjectives` adds bucket boundaries serving specific operational questions.
+- `scale` converts narrow data ranges like [0, 1] into numeric ranges suitable for histograms, while also changing the unit of values recorded by the summary.
+- Bucket cardinality and tag cardinality are separate factors; both must be controlled.
+- Use percentile histograms when the backend needs to aggregate distributions across instances; client-side percentiles cannot be combined directly.
+- Verify buckets on the actual exporting registry; `SimpleMeterRegistry` is only suitable for testing basic measurements.
 
-Khi chọn đúng miền giá trị kỳ vọng, DistributionSummary vẫn giữ ý nghĩa của dữ liệu nghiệp vụ trong các thống kê tổng hợp, đồng thời tránh xuất một tập bucket quá rộng so với câu hỏi vận hành cần trả lời.
+When the expected value range is chosen well, DistributionSummary preserves the meaning of business data in aggregate statistics while avoiding exporting a bucket set far wider than the operational questions to be answered.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer: Distribution Summaries](https://docs.micrometer.io/micrometer/reference/concepts/distribution-summaries.html) — miền bucket, scaling, percentile histogram và ước lượng bộ nhớ.
-- [Micrometer Core: DistributionSummary.Builder](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/DistributionSummary.Builder.html) — API minimumExpectedValue, maximumExpectedValue, scale, SLO và cấu hình phân phối.
+- [Micrometer: Distribution Summaries](https://docs.micrometer.io/micrometer/reference/concepts/distribution-summaries.html) — bucket ranges, scaling, percentile histograms, and memory estimation.
+- [Micrometer Core: DistributionSummary.Builder](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/DistributionSummary.Builder.html) — API for `minimumExpectedValue`, `maximumExpectedValue`, `scale`, SLOs, and distribution configuration.

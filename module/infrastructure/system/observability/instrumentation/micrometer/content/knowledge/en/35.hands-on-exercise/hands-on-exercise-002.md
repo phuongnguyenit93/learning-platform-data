@@ -1,28 +1,28 @@
-# Đóng gói phép đo hàng đợi bằng MeterBinder có vòng đời rõ ràng
+# Encapsulate Queue Instrumentation with a MeterBinder Having a Clear Lifecycle
 
-Trong một ứng dụng xử lý nền, hàng đợi (queue) là nơi nhận các tác vụ trước khi worker thực thi. Khi queue tăng nhanh, hệ thống cần biết số tác vụ đang chờ, số tác vụ đã được nhận, số tác vụ bị từ chối và kết quả xử lý. Những số liệu này giúp phát hiện worker thiếu năng lực, queue đầy hoặc tác vụ thất bại.
+In a background processing application, a queue is where tasks wait before workers execute them. When a queue grows rapidly, the system needs to know how many tasks are waiting, how many tasks have been accepted, how many tasks were rejected, and the processing outcomes. These metrics help detect under-provisioned workers, full queues, or failing tasks.
 
-Bài thực hành này xây dựng một queue có giới hạn và đóng gói telemetry của nó trong `MeterBinder`. Binder đăng ký Gauge để đọc độ sâu queue và FunctionCounter để đọc các bộ đếm tích lũy. State được giữ trong cùng bean với queue, có vòng đời rõ ràng và được nhiều registry đọc mà không tạo meter trùng trong cùng registry.
+This hands-on exercise builds a bounded queue and encapsulates its telemetry in a `MeterBinder`. The binder registers Gauges to read queue depth and FunctionCounters to read cumulative counters. State is kept in the same bean as the queue, has a clear lifecycle, and can be read by multiple registries without creating duplicate meters within the same registry.
 
-Bài học thuộc chương Thực hành tổng hợp của module Micrometer, tập trung vào Counter, Gauge, Timer, DistributionSummary, tag có kiểm soát, tích hợp Spring Boot và xuất metrics đến hệ thống giám sát. Trọng tâm ở đây là thiết kế một MeterBinder có thể tái sử dụng, an toàn khi ứng dụng chạy và dễ kiểm thử.
+This lesson belongs to the Synthesis Practice chapter of the Micrometer module, focusing on Counter, Gauge, Timer, DistributionSummary, controlled tags, Spring Boot integration, and exporting metrics to a monitoring system. The focus here is designing a MeterBinder that is reusable, safe at runtime, and easy to test.
 
-## Kết quả cần đạt
+## Expected Outcomes
 
-Sau bài thực hành, bạn sẽ có một component `InstrumentedTaskQueue`:
+After this hands-on exercise, you will have an `InstrumentedTaskQueue` component that:
 
-- Giữ queue có giới hạn và các state counter trong cùng một đối tượng.
-- Cài đặt `MeterBinder` và đăng ký meter trong `bindTo(MeterRegistry)`.
-- Export Gauge `worker.queue.depth` và `worker.queue.capacity`.
-- Export FunctionCounter cho số task accepted, rejected, dequeued, completed và failed.
-- Dùng tag `queue` có tập giá trị ổn định, không chứa task ID hoặc request ID.
-- Có thể được Spring Boot tự động bind vào registry được quản lý.
-- Có thể bind tường minh khi dùng Micrometer độc lập.
-- Không giữ Timer hoặc Counter handle thuộc một registry duy nhất trong field dùng chung.
-- Có test cho queue behavior, meter values và binding lặp lại.
+- Holds a bounded queue and its state counters in the same object.
+- Implements `MeterBinder` and registers meters in `bindTo(MeterRegistry)`.
+- Exports the `worker.queue.depth` and `worker.queue.capacity` Gauges.
+- Exports FunctionCounters for accepted, rejected, dequeued, completed, and failed tasks.
+- Uses a `queue` tag with a stable set of values, containing no task ID or request ID.
+- Can be automatically bound by Spring Boot to managed registries.
+- Can be explicitly bound when using Micrometer standalone.
+- Does not hold a Timer or Counter handle belonging to a single registry in a shared field.
+- Has tests for queue behavior, meter values, and repeated binding.
 
-## Kịch bản thực hành
+## Practice Scenario
 
-Một service có queue `orders` với capacity là 3. Producer gửi task vào queue; worker lấy task và thực thi. Khi queue đã đầy, task mới bị từ chối. Mỗi lần xử lý xong, hệ thống tăng completed hoặc failed.
+A service has an `orders` queue with a capacity of 3. Producers submit tasks to the queue; workers poll tasks and execute them. When the queue is full, new tasks are rejected. After each execution finishes, the system increments completed or failed.
 
 ~~~mermaid
 flowchart LR
@@ -35,36 +35,36 @@ flowchart LR
     M --> G[Gauge and FunctionCounter]
 ~~~
 
-| Hành động | Kết quả nghiệp vụ | Metric thay đổi |
+| Action | Business outcome | Metric changes |
 |---|---|---|
-| Submit task A | Queue nhận task | depth +1, accepted +1 |
-| Submit task B và C | Queue nhận thêm hai task | depth +2, accepted +2 |
-| Submit task D | Queue đã đầy, task bị từ chối | rejected +1, depth giữ nguyên |
-| Worker lấy task A | Task rời queue | depth -1, dequeued +1 |
-| Task A chạy thành công | Xử lý hoàn tất | completed +1 |
-| Task B ném exception | Xử lý thất bại | failed +1 |
+| Submit task A | Queue accepts task | depth +1, accepted +1 |
+| Submit tasks B and C | Queue accepts two more tasks | depth +2, accepted +2 |
+| Submit task D | Queue is full, task rejected | rejected +1, depth unchanged |
+| Worker polls task A | Task leaves queue | depth -1, dequeued +1 |
+| Task A runs successfully | Processing complete | completed +1 |
+| Task B throws exception | Processing failed | failed +1 |
 
-Các metric là dữ liệu vận hành. Không đưa nội dung task, mã đơn hàng, user ID hoặc request ID vào tên meter hay tag. Tag `queue=orders` là giá trị ổn định; nếu có nhiều queue, chỉ dùng các tên queue được cấu hình trước.
+Metrics are operational data. Do not put task contents, order IDs, user IDs, or request IDs into meter names or tags. The tag `queue=orders` is a stable value; if there are multiple queues, only use pre-configured queue names.
 
-## Thiết kế metric
+## Metric Design
 
-| Metric | Loại meter | Ý nghĩa |
+| Metric | Meter type | Meaning |
 |---|---|---|
-| `worker.queue.depth` | Gauge | Số task hiện đang chờ |
-| `worker.queue.capacity` | Gauge | Sức chứa tối đa của queue |
-| `worker.queue.tasks.accepted` | FunctionCounter | Tổng task được queue nhận |
-| `worker.queue.tasks.rejected` | FunctionCounter | Tổng task bị từ chối |
-| `worker.queue.tasks.dequeued` | FunctionCounter | Tổng task đã được worker lấy khỏi queue |
-| `worker.queue.tasks.completed` | FunctionCounter | Tổng task xử lý thành công |
-| `worker.queue.tasks.failed` | FunctionCounter | Tổng task xử lý thất bại |
+| `worker.queue.depth` | Gauge | Number of tasks currently waiting |
+| `worker.queue.capacity` | Gauge | Maximum capacity of the queue |
+| `worker.queue.tasks.accepted` | FunctionCounter | Total tasks accepted by the queue |
+| `worker.queue.tasks.rejected` | FunctionCounter | Total tasks rejected |
+| `worker.queue.tasks.dequeued` | FunctionCounter | Total tasks polled from the queue by workers |
+| `worker.queue.tasks.completed` | FunctionCounter | Total tasks processed successfully |
+| `worker.queue.tasks.failed` | FunctionCounter | Total tasks that failed processing |
 
-Gauge phản ánh trạng thái hiện tại. FunctionCounter đọc các biến tích lũy chỉ tăng; registry lấy giá trị khi thu thập metrics. Do đó, state phải tồn tại lâu hơn meter và không được reset tùy tiện khi scrape.
+Gauges reflect the current state. FunctionCounters read monotonically increasing cumulative variables; the registry pulls the value when collecting metrics. Therefore, the state must outlive the meters and must not be arbitrarily reset during scrapes.
 
-`FunctionCounter` phù hợp khi component đã sở hữu một bộ đếm tích lũy và muốn Micrometer đọc giá trị đó. Nếu muốn chủ động gọi `increment()` trực tiếp trên meter, có thể dùng `Counter`; tuy nhiên, khi `MeterBinder` được bind vào nhiều registry, giữ một Counter handle duy nhất trong field sẽ không đại diện cho tất cả registry. Bài này dùng FunctionCounter để mỗi registry đăng ký meter đọc cùng một state.
+`FunctionCounter` is suitable when the component already owns a cumulative counter and wants Micrometer to read that value. If you prefer to call `increment()` directly on a meter, you can use `Counter`; however, when a `MeterBinder` is bound to multiple registries, holding a single Counter handle in a field will not represent all registries. This exercise uses FunctionCounter so that every registry registering the meters reads the same underlying state.
 
-## Bước 1: Tạo queue có giới hạn và state đo lường
+## Step 1: Create the Bounded Queue and Instrumentation State
 
-Tạo class `InstrumentedTaskQueue`. Queue sử dụng `ArrayBlockingQueue` để có capacity cố định. Bộ đếm depth được cập nhật khi submit và poll; các counter tích lũy dùng `AtomicLong`.
+Create the `InstrumentedTaskQueue` class. The queue uses `ArrayBlockingQueue` for fixed capacity. The depth counter is updated on submit and poll; cumulative counters use `AtomicLong`.
 
 ~~~java
 import java.util.Objects;
@@ -96,8 +96,8 @@ public final class InstrumentedTaskQueue {
     public boolean submit(Runnable task) {
         Objects.requireNonNull(task, "task");
 
-        // Tăng trước offer để consumer không thể giảm depth trước khi
-        // producer tăng nó. Nếu queue đầy thì rollback ngay.
+        // Increment before offer so a consumer cannot decrement depth before
+        // the producer increments it. Roll back immediately if the queue is full.
         depth.incrementAndGet();
 
         if (!queue.offer(task)) {
@@ -178,19 +178,19 @@ public final class InstrumentedTaskQueue {
 }
 ~~~
 
-### Vì sao cập nhật depth trước offer?
+### Why Update Depth Before Offer?
 
-Producer phải tăng `depth` trước khi task trở nên khả dụng trong queue. Nếu tăng sau `offer`, một consumer khác có thể lấy task và giảm depth trước khi producer tăng, tạo ra giá trị âm tạm thời.
+The producer must increment `depth` before the task becomes available in the queue. If incremented after `offer`, another consumer could poll the task and decrement depth before the producer increments it, producing a temporary negative value.
 
-Với cách tăng trước rồi rollback nếu queue từ chối, sample có thể thấy depth tăng rất ngắn trước khi `offer` hoàn tất. Đây là một sai số thời điểm nhỏ của Gauge trong hệ thống concurrent; giá trị sẽ ổn định sau khi thao tác kết thúc. Nếu nghiệp vụ đòi hỏi snapshot tuyệt đối nhất quán, cần đồng bộ hóa cả thao tác queue và counter, đồng thời đo chi phí lock.
+By incrementing first and rolling back if the queue rejects, a sample might briefly observe depth incremented just before `offer` completes. This is a minor point-in-time inaccuracy of a Gauge in a concurrent system; the value stabilizes once the operation finishes. If business logic requires an absolutely consistent snapshot, synchronize both the queue operation and the counter, while measuring lock contention cost.
 
-`ArrayBlockingQueue` có giới hạn và `offer` trả về `false` khi đầy. Không tăng `accepted` nếu task bị từ chối. Không tăng `dequeued` nếu `poll` trả về `null`.
+`ArrayBlockingQueue` is bounded and `offer` returns `false` when full. Do not increment `accepted` if the task is rejected. Do not increment `dequeued` if `poll` returns `null`.
 
-`runNext()` chỉ là cách mô phỏng worker để bài thực hành tự chứa. Trong hệ thống thực, executor có thể lấy task bằng worker loop riêng; khi đó hãy tăng `completed` hoặc `failed` tại nơi thực thi kết thúc.
+`runNext()` is just a way to simulate a worker so the exercise is self-contained. In a real system, an executor might poll tasks in its own worker loop; in that case, increment `completed` or `failed` wherever execution finishes.
 
-## Bước 2: Cài đặt MeterBinder
+## Step 2: Implement MeterBinder
 
-`MeterBinder` định nghĩa phương thức `bindTo(MeterRegistry)`. Mỗi registry nhận một lần bind và tự quản lý meter của nó. Binder chỉ cần đăng ký meter từ state của queue; không nên lưu một Gauge hoặc FunctionCounter handle duy nhất rồi dùng chung cho nhiều registry.
+`MeterBinder` defines the `bindTo(MeterRegistry)` method. Each registry receives a bind call and manages its own meters. The binder only needs to register meters from the queue's state; it should not store a single Gauge or FunctionCounter handle and share it across multiple registries.
 
 ~~~java
 import io.micrometer.core.instrument.FunctionCounter;
@@ -220,7 +220,7 @@ public final class InstrumentedTaskQueueMetrics implements MeterBinder {
                 queue,
                 InstrumentedTaskQueue::depth
             )
-            .description("Số task hiện đang chờ trong queue")
+            .description("Number of tasks currently waiting in the queue")
             .baseUnit("tasks")
             .tag("queue", queueName)
             .register(registry);
@@ -230,7 +230,7 @@ public final class InstrumentedTaskQueueMetrics implements MeterBinder {
                 queue,
                 InstrumentedTaskQueue::capacity
             )
-            .description("Sức chứa tối đa của queue")
+            .description("Maximum capacity of the queue")
             .baseUnit("tasks")
             .tag("queue", queueName)
             .register(registry);
@@ -240,7 +240,7 @@ public final class InstrumentedTaskQueueMetrics implements MeterBinder {
                 queue,
                 q -> q.accepted()
             )
-            .description("Tổng task được queue nhận")
+            .description("Total tasks accepted by the queue")
             .baseUnit("tasks")
             .tag("queue", queueName)
             .register(registry);
@@ -250,7 +250,7 @@ public final class InstrumentedTaskQueueMetrics implements MeterBinder {
                 queue,
                 q -> q.rejected()
             )
-            .description("Tổng task bị queue từ chối")
+            .description("Total tasks rejected by the queue")
             .baseUnit("tasks")
             .tag("queue", queueName)
             .register(registry);
@@ -260,7 +260,7 @@ public final class InstrumentedTaskQueueMetrics implements MeterBinder {
                 queue,
                 q -> q.dequeued()
             )
-            .description("Tổng task đã được lấy khỏi queue")
+            .description("Total tasks taken from the queue")
             .baseUnit("tasks")
             .tag("queue", queueName)
             .register(registry);
@@ -270,7 +270,7 @@ public final class InstrumentedTaskQueueMetrics implements MeterBinder {
                 queue,
                 q -> q.completed()
             )
-            .description("Tổng task xử lý thành công")
+            .description("Total tasks processed successfully")
             .baseUnit("tasks")
             .tag("queue", queueName)
             .register(registry);
@@ -280,7 +280,7 @@ public final class InstrumentedTaskQueueMetrics implements MeterBinder {
                 queue,
                 q -> q.failed()
             )
-            .description("Tổng task xử lý thất bại")
+            .description("Total tasks that failed processing")
             .baseUnit("tasks")
             .tag("queue", queueName)
             .register(registry);
@@ -288,19 +288,19 @@ public final class InstrumentedTaskQueueMetrics implements MeterBinder {
 }
 ~~~
 
-Các meter có cùng tag `queue` để truy vấn theo từng queue. `queueName` phải là tên cấu hình ổn định, chẳng hạn `orders`, `emails` hoặc `notifications`. Không dùng tên task hoặc ID được tạo theo từng lần gọi làm tag value vì sẽ tạo cardinality cao.
+All meters share the `queue` tag to allow querying per queue. `queueName` must be a stable configured name, such as `orders`, `emails`, or `notifications`. Do not use task names or per-invocation generated IDs as tag values, as this creates high cardinality.
 
-### Vì sao binder không giữ meter handle?
+### Why Does the Binder Not Store Meter Handles?
 
-Spring Boot có thể bind một `MeterBinder` vào nhiều registry. Mỗi registry cần tạo meter theo naming convention và cấu hình riêng. Nếu binder lưu một `Gauge` hoặc `FunctionCounter` handle trong field, field đó chỉ đại diện cho một registry và dễ bị ghi đè khi bind lần tiếp theo.
+Spring Boot may bind a `MeterBinder` to multiple registries. Each registry needs to create meters according to its own naming convention and configuration. If the binder stored a `Gauge` or `FunctionCounter` handle in a field, that field would only represent one registry and would be overwritten on subsequent binds.
 
-Ở đây binder chỉ giữ queue state và tên queue. Mỗi lần `bindTo` nhận registry, nó đăng ký meter vào registry đó. Cùng một Meter ID đăng ký lại trong cùng registry sẽ được registry quản lý như meter đã tồn tại, thay vì tạo một series mới khác biệt.
+Here, the binder only holds the queue state and queue name. Each time `bindTo` receives a registry, it registers meters into that registry. Re-registering the same Meter ID within the same registry is handled by the registry as an existing meter rather than creating a distinct new series.
 
-Gauge của Micrometer thường giữ weak reference tới object được đo. Binder giữ strong reference tới queue qua field `queue`, và bean Spring giữ binder sống trong thời gian ứng dụng chạy. Vì vậy queue state không bị garbage collector thu hồi trong khi meter còn được sử dụng.
+Micrometer Gauges typically hold weak references to the measured object. The binder holds a strong reference to the queue via the `queue` field, and the Spring bean keeps the binder alive while the application runs. Thus, the queue state is not garbage collected while the meters are still in use.
 
-## Bước 3: Đăng ký binder trong Spring Boot
+## Step 3: Register the Binder in Spring Boot
 
-Tạo bean cho queue và binder:
+Create beans for the queue and binder:
 
 ~~~java
 import io.micrometer.core.instrument.binder.MeterBinder;
@@ -322,13 +322,13 @@ public class QueueMetricsConfiguration {
 }
 ~~~
 
-Spring Boot tự động phát hiện các bean kiểu `MeterBinder` và bind chúng vào registry được quản lý. Khi ứng dụng có Prometheus registry, các meter của queue có thể xuất hiện trên `/actuator/prometheus`. Khi ứng dụng có thêm một registry khác, binder cũng có thể được gọi cho registry đó.
+Spring Boot automatically discovers beans of type `MeterBinder` and binds them to managed registries. When the application has a Prometheus registry, the queue's meters can appear on `/actuator/prometheus`. When the application has another registry, the binder may also be invoked for that registry.
 
-Không gọi `bindTo` thủ công cho bean đã được Spring Boot tự động bind. Nếu vừa auto-bind vừa bind thủ công, registry vẫn quản lý Meter ID trùng trong cùng registry, nhưng cấu hình trở nên khó hiểu và test có thể vô tình kiểm tra sai registry.
+Do not manually call `bindTo` for a bean that Spring Boot already auto-binds. If you both auto-bind and manually bind, the registry still manages duplicate Meter IDs within the same registry, but the configuration becomes confusing and tests might accidentally inspect the wrong registry.
 
-### Khi dùng Micrometer độc lập
+### When Using Micrometer Standalone
 
-Trong ứng dụng không có Spring Boot, tạo registry và bind rõ ràng:
+In an application without Spring Boot, create a registry and bind explicitly:
 
 ~~~java
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -341,11 +341,11 @@ SimpleMeterRegistry registry = new SimpleMeterRegistry();
 binder.bindTo(registry);
 ~~~
 
-Ở cách này, vòng đời registry do ứng dụng quản lý. Khi kết thúc ứng dụng hoặc test, đóng registry nếu implementation hỗ trợ `close()`.
+With this approach, the registry lifecycle is managed by the application. When the application or test ends, close the registry if the implementation supports `close()`.
 
-## Bước 4: Chạy kịch bản và quan sát metrics
+## Step 4: Run the Scenario and Observe Metrics
 
-Dùng queue capacity 3:
+Use a queue with capacity 3:
 
 ~~~java
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -359,10 +359,10 @@ queue.submit(() -> System.out.println("task B"));
 queue.submit(() -> System.out.println("task C"));
 
 boolean accepted = queue.submit(() -> System.out.println("task D"));
-// accepted == false vì queue đã đầy.
+// accepted == false because the queue is full.
 
-queue.runNext(); // A hoàn tất.
-queue.runNext(); // B hoàn tất.
+queue.runNext(); // A completes.
+queue.runNext(); // B completes.
 
 double currentDepth = registry.get("worker.queue.depth")
     .tag("queue", "orders")
@@ -373,9 +373,9 @@ double currentDepth = registry.get("worker.queue.depth")
 registry.close();
 ~~~
 
-Sau hai task hoàn tất, trạng thái dự kiến:
+After two tasks complete, the expected state is:
 
-| Metric | Giá trị |
+| Metric | Value |
 |---|---:|
 | `worker.queue.depth{queue="orders"}` | 1 |
 | `worker.queue.capacity{queue="orders"}` | 3 |
@@ -385,9 +385,9 @@ Sau hai task hoàn tất, trạng thái dự kiến:
 | `worker.queue.tasks.completed{queue="orders"}` | 2 |
 | `worker.queue.tasks.failed{queue="orders"}` | 0 |
 
-Các bộ đếm là tích lũy. Gauge depth có thể tăng hoặc giảm. Nếu queue được tạo mới khi ứng dụng restart, bộ đếm trong bộ nhớ bắt đầu lại từ 0; backend Prometheus xử lý counter reset khi dùng hàm `rate()`.
+The counters are cumulative. The depth Gauge can go up or down. If the queue is recreated when the application restarts, in-memory counters start again from 0; a Prometheus backend handles counter resets when using the `rate()` function.
 
-### Kiểm thử task thất bại
+### Testing a Failed Task
 
 ~~~java
 InstrumentedTaskQueue failureQueue = new InstrumentedTaskQueue(1);
@@ -399,22 +399,22 @@ try {
     failureQueue.runNext();
 }
 catch (IllegalStateException expected) {
-    // Worker hoặc tầng gọi quyết định cách xử lý lỗi.
+    // The worker or caller decides how to handle the error.
 }
 ~~~
 
-Sau khi task thất bại:
+After the task fails:
 
-- `depth` giảm vì task đã được lấy khỏi queue.
-- `dequeued` tăng.
-- `failed` tăng.
-- `completed` không tăng.
+- `depth` decreases because the task was removed from the queue.
+- `dequeued` increments.
+- `failed` increments.
+- `completed` does not increment.
 
-Điểm này quan trọng: một task rời queue không đồng nghĩa với task đã hoàn thành thành công.
+This distinction is important: a task leaving the queue does not mean it completed successfully.
 
-## Bước 5: Kiểm thử binder và queue behavior
+## Step 5: Test the Binder and Queue Behavior
 
-Dùng `SimpleMeterRegistry` để kiểm tra Meter ID, tag và giá trị đọc được. Test đầu tiên xác minh queue đầy và task được xử lý:
+Use `SimpleMeterRegistry` to verify Meter IDs, tags, and readable values. The first test verifies a full queue and task processing:
 
 ~~~java
 import io.micrometer.core.instrument.FunctionCounter;
@@ -479,7 +479,7 @@ class InstrumentedTaskQueueMetricsTest {
 }
 ~~~
 
-Test thứ hai xác minh lỗi được đếm riêng:
+The second test verifies that failures are counted separately:
 
 ~~~java
 @Test
@@ -497,7 +497,7 @@ void countsFailedTaskWithoutCountingItAsCompleted() {
         queue.runNext();
     }
     catch (IllegalStateException expected) {
-        // Lỗi đã được ghi nhận ở queue; test tiếp tục kiểm tra metrics.
+        // The failure was recorded on the queue; the test continues checking metrics.
     }
 
     assertEquals(0.0, registry.get("worker.queue.depth")
@@ -513,11 +513,11 @@ void countsFailedTaskWithoutCountingItAsCompleted() {
 }
 ~~~
 
-Test không cần sleep vì FunctionCounter đọc trực tiếp AtomicLong. Mỗi lần gọi `count()` sẽ lấy giá trị state hiện tại.
+The test does not need sleep because FunctionCounter reads the AtomicLong directly. Each call to `count()` retrieves the current state value.
 
-## Bước 6: Kiểm tra bind lặp và nhiều registry
+## Step 6: Test Repeated Binding and Multiple Registries
 
-Một binder nên hoạt động đúng khi được bind vào từng registry. Test sau bind cùng binder vào hai `SimpleMeterRegistry` và xác minh cả hai nhìn thấy cùng state:
+A binder should work properly when bound to each registry. The following test binds the same binder to two `SimpleMeterRegistry` instances and verifies that both see the same state:
 
 ~~~java
 @Test
@@ -545,7 +545,7 @@ void canBindSameStateToMultipleRegistries() {
 }
 ~~~
 
-Có thể bind cùng binder hai lần vào một registry để xác minh registry không tạo meter có cùng ID thành hai meter độc lập:
+You can bind the same binder twice to a single registry to verify that the registry does not turn meters with the same ID into two independent meters:
 
 ~~~java
 @Test
@@ -567,11 +567,11 @@ void repeatedBindingDoesNotCreateDuplicateMeterIds() {
 }
 ~~~
 
-Test này kiểm tra hành vi registry với Meter ID trùng. Trong ứng dụng, vẫn nên để framework quản lý lifecycle bind và không gọi binder thủ công nhiều lần nếu Spring Boot đã tự động bind.
+This test verifies registry behavior with duplicate Meter IDs. In an application, you should still let the framework manage the bind lifecycle and avoid manually invoking the binder multiple times if Spring Boot already auto-binds it.
 
-## Bước 7: Xác minh bằng Actuator và Prometheus
+## Step 7: Verify with Actuator and Prometheus
 
-Nếu dùng Spring Boot và Prometheus registry, expose endpoint cần thiết:
+If using Spring Boot and a Prometheus registry, expose the required endpoints:
 
 ~~~yaml
 management:
@@ -581,27 +581,27 @@ management:
         include: health,metrics,prometheus
 ~~~
 
-Tra cứu Gauge theo tên chuẩn tắc:
+Query the Gauge by its canonical name:
 
 ~~~bash
 curl -s "http://localhost:8080/actuator/metrics/worker.queue.depth?tag=queue:orders"
 ~~~
 
-Tra cứu counter bị từ chối:
+Query the rejected counter:
 
 ~~~bash
 curl -s "http://localhost:8080/actuator/metrics/worker.queue.tasks.rejected?tag=queue:orders"
 ~~~
 
-Đọc exposition Prometheus:
+Read the Prometheus exposition:
 
 ~~~bash
 curl -s "http://localhost:8080/actuator/prometheus"
 ~~~
 
-Prometheus có thể chuẩn hóa dấu chấm thành dấu gạch dưới và thêm hậu tố theo loại meter/đơn vị. Vì vậy hãy tìm metric trong raw exposition thay vì giả định tên export giống tên builder. Actuator tra cứu theo tên chuẩn tắc của Meter ID.
+Prometheus may normalize dots to underscores and add suffixes based on meter type/unit. Therefore, search for the metric in the raw exposition instead of assuming the exported name matches the builder name. Actuator looks up metrics by the canonical Meter ID name.
 
-Một số truy vấn PromQL sau khi xác nhận tên thực tế trong exposition:
+Some PromQL queries after confirming the actual names in the exposition:
 
 ~~~promql
 worker_queue_depth{queue="orders"}
@@ -615,35 +615,35 @@ rate(worker_queue_tasks_rejected_total{queue="orders"}[5m])
 rate(worker_queue_tasks_completed_total{queue="orders"}[5m])
 ~~~
 
-Các tên PromQL trên là dạng minh họa theo Prometheus naming convention. Hãy đối chiếu endpoint export của ứng dụng trước khi đưa vào dashboard hoặc alert.
+The PromQL names above are illustrative following the Prometheus naming convention. Verify against the application's export endpoint before putting them into dashboards or alerts.
 
-## Bước 8: Đánh giá thiết kế vòng đời
+## Step 8: Evaluate Lifecycle Design
 
-Một `MeterBinder` tốt cần có ownership rõ ràng:
+A well-designed `MeterBinder` needs clear ownership:
 
-| Đối tượng | Vòng đời | Ai sở hữu? |
+| Object | Lifecycle | Who owns it? |
 |---|---|---|
-| InstrumentedTaskQueue | Theo vòng đời service/bean | Spring container hoặc ứng dụng |
-| InstrumentedTaskQueueMetrics | Theo vòng đời queue bean | Spring container hoặc ứng dụng |
-| Queue state counters | Sống cùng queue | InstrumentedTaskQueue |
-| Gauge/FunctionCounter trong registry | Sống theo registry | MeterRegistry |
-| Registry | Theo ứng dụng hoặc test | Spring Boot hoặc code khởi tạo registry |
+| InstrumentedTaskQueue | Service/bean lifecycle | Spring container or application |
+| InstrumentedTaskQueueMetrics | Queue bean lifecycle | Spring container or application |
+| Queue state counters | Lives with the queue | InstrumentedTaskQueue |
+| Gauge/FunctionCounter in registry | Registry lifecycle | MeterRegistry |
+| Registry | Application or test lifecycle | Spring Boot or registry initialization code |
 
-Những quy tắc cần giữ:
+Rules to follow:
 
-- Không tạo queue state mới mỗi lần `bindTo` được gọi; mọi registry phải đọc cùng state của queue.
-- Không giữ một meter handle của registry A để ghi vào registry B.
-- Giữ strong reference tới queue state vì Gauge có thể giữ weak reference.
-- Không reset các AtomicLong khi registry scrape.
-- Không đăng ký tag value thay đổi theo từng task.
-- Đóng registry do test hoặc ứng dụng tự tạo khi kết thúc vòng đời.
-- Để Spring Boot quản lý binder bean nếu đang dùng auto-configuration.
+- Do not create a new queue state each time `bindTo` is called; every registry must read the same queue state.
+- Do not hold a meter handle from registry A to write to registry B.
+- Keep a strong reference to the queue state because Gauges may hold weak references.
+- Do not reset AtomicLongs when the registry scrapes.
+- Do not register tag values that change per task.
+- Close registries created by tests or applications when their lifecycle ends.
+- Let Spring Boot manage binder beans if using auto-configuration.
 
-MeterBinder không có phương thức `close()`. Nó đăng ký meter; vòng đời meter gắn với registry. Nếu queue cần dừng worker hoặc giải phóng tài nguyên, hãy quản lý lifecycle đó trong component queue/service bằng `SmartLifecycle`, `DisposableBean` hoặc `@PreDestroy` tùy kiến trúc. Không coi việc registry đóng là tín hiệu tự động dừng queue.
+MeterBinder does not have a `close()` method. It registers meters; meter lifecycles are tied to the registry. If the queue needs to stop workers or release resources, manage that lifecycle in the queue/service component using `SmartLifecycle`, `DisposableBean`, or `@PreDestroy` depending on your architecture. Do not treat registry shutdown as an automatic signal to stop the queue.
 
-## Mở rộng: thêm Timer cho thời gian thực thi task
+## Extension: Add a Timer for Task Execution Duration
 
-Gauge và FunctionCounter cho biết độ sâu và số lượng, nhưng chưa trả lời task chạy mất bao lâu. Có thể thêm Timer ở worker service, nơi đã có `MeterRegistry`:
+Gauges and FunctionCounters tell us depth and counts, but do not answer how long a task takes to run. A Timer can be added in the worker service, where `MeterRegistry` is already available:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -662,7 +662,7 @@ public class QueueTaskRunner {
     ) {
         this.queue = queue;
         this.executionTimer = Timer.builder("worker.task.execution")
-            .description("Thời lượng thực thi một task")
+            .description("Execution duration of a task")
             .tag("queue", "orders")
             .register(registry);
     }
@@ -688,76 +688,75 @@ public class QueueTaskRunner {
 }
 ~~~
 
-Phần mở rộng này dùng Timer được đăng ký trên registry inject vào worker. Với Spring Boot, registry được inject thường là registry composite do framework quản lý. Nếu tự quản lý nhiều registry riêng biệt, hãy đăng ký Timer trên từng registry hoặc dùng Observation có các handler tương ứng; không lưu một Timer handle của registry này rồi giả định nó đại diện cho mọi registry khác.
+This extension uses a Timer registered on the registry injected into the worker. With Spring Boot, the injected registry is typically a framework-managed composite registry. If managing multiple separate registries yourself, register the Timer on each registry or use Observation with corresponding handlers; do not store a Timer handle from one registry and assume it represents every other registry.
 
-`Timer.record(Runnable)` ghi thời gian cả khi Runnable ném exception, nhưng exception vẫn được truyền ra caller. Đây là hành vi phù hợp để đo latency của cả task thành công và thất bại.
+`Timer.record(Runnable)` records duration even when the Runnable throws an exception, while still propagating the exception to the caller. This is appropriate behavior for measuring the latency of both successful and failed tasks.
 
-## Các lỗi cần tránh
+## Common Pitfalls to Avoid
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to fix |
 |---|---|---|
-| Gauge trỏ tới object tạm | Object có thể bị GC và Gauge không còn giá trị | Binder giữ strong reference tới queue |
-| Binder lưu một Counter handle dùng chung | Không phù hợp khi binder được bind vào nhiều registry | Đăng ký meter trong từng `bindTo` hoặc dùng function-tracking meter |
-| Tạo queue mới trong `bindTo` | Các registry quan sát các state khác nhau | Queue được tạo một lần trong constructor/bean |
-| Tăng accepted trước khi biết offer thành công | Counter đếm cả task bị từ chối | Chỉ tăng accepted sau offer thành công |
-| Giảm depth khi poll trả null | Gauge có thể âm hoặc sai | Chỉ giảm khi poll lấy được task |
-| Đếm task lấy khỏi queue là completed | Task có thể thất bại sau dequeue | Tách dequeued, completed và failed |
-| Tag chứa task ID | Cardinality tăng theo số task | Dùng queue name ổn định |
-| Tạo meter name động theo queue/request | Số meter tăng không kiểm soát | Giữ meter name cố định và dùng tag hữu hạn |
-| Gọi bindTo thủ công đồng thời với Spring auto-bind | Cấu hình khó hiểu và dễ gây test sai | Chọn một cơ chế quản lý binding |
-| Reset counter khi scrape | FunctionCounter có thể giảm và mất semantics monotonic | Chỉ tăng counter trong vòng đời state |
-| Không đóng registry trong test | Tài nguyên test bị giữ lại | Đóng registry sau test |
-| Nghĩ MeterBinder quản lý worker shutdown | Queue/thread có thể còn chạy sau khi context đóng | Quản lý worker lifecycle riêng bằng Spring lifecycle |
+| Gauge points to a temporary object | Object may be GC'd and Gauge loses its value | Binder holds a strong reference to the queue |
+| Binder stores a shared Counter handle | Unsuitable when the binder is bound to multiple registries | Register meters in each `bindTo` or use function-tracking meters |
+| Creating a new queue inside `bindTo` | Registries observe different states | Create the queue once in the constructor/bean |
+| Incrementing accepted before knowing offer succeeded | Counter counts rejected tasks | Only increment accepted after offer succeeds |
+| Decrementing depth when poll returns null | Gauge can become negative or incorrect | Only decrement when poll retrieves a task |
+| Counting dequeued tasks as completed | Tasks can fail after dequeueing | Separate dequeued, completed, and failed |
+| Tag contains task ID | Cardinality grows with the number of tasks | Use stable queue names |
+| Dynamic meter names per queue/request | Meter count grows uncontrollably | Keep meter names fixed and use bounded tags |
+| Manually calling bindTo alongside Spring auto-bind | Confusing configuration and error-prone tests | Choose one binding management mechanism |
+| Resetting counters on scrape | FunctionCounter may decrease and lose monotonic semantics | Only increment counters during state lifecycle |
+| Not closing registries in tests | Test resources remain held | Close registries after tests |
+| Assuming MeterBinder manages worker shutdown | Queue/threads may still run after context closes | Manage worker lifecycle separately using Spring lifecycle |
 
-## Bài tập tự hoàn thành
+## Self-Completion Exercises
 
-Sau khi hoàn thành các bước chính, hãy thử các thay đổi sau:
+After finishing the main steps, try the following changes:
 
-1. Tạo queue thứ hai tên `emails` và capacity 10; xác minh hai queue có cùng meter name nhưng tag `queue` khác nhau.
-2. Tạo `MeterFilter.maximumAllowableTags` để giới hạn tập queue name; quan sát hành vi khi đăng ký queue thứ ba.
-3. Thêm Timer cho task execution và so sánh count, total time, max và percentile histogram khi bật distribution statistics.
-4. Tạo test concurrent producers/consumers và xác minh depth cuối cùng bằng 0 sau khi tất cả task được xử lý.
-5. Thêm một test cho task thất bại rồi xác minh failed tăng nhưng completed không tăng.
-6. Bind binder vào hai registry khác loại nếu dự án có dependency phù hợp; so sánh tên trong Meter ID với tên export của từng registry.
+1. Create a second queue named `emails` with capacity 10; verify that both queues share the same meter names with different `queue` tags.
+2. Create a `MeterFilter.maximumAllowableTags` to limit the set of queue names; observe what happens when registering a third queue.
+3. Add a Timer for task execution and compare count, total time, max, and percentile histograms when distribution statistics are enabled.
+4. Create a test with concurrent producers/consumers and verify that the final depth equals 0 after all tasks are processed.
+5. Add a test for a failing task and verify that failed increments while completed does not.
+6. Bind the binder to two different registry types if the project has appropriate dependencies; compare the Meter ID names with the exported names of each registry.
 
-Không đưa queue name tùy ý từ request vào tag. Nếu queue được tạo động, hãy dùng một tập tên đã cấu hình hoặc nhóm theo loại queue để giữ cardinality có giới hạn.
+Do not pass arbitrary queue names from requests into tags. If queues are created dynamically, use a configured set of names or group by queue type to keep cardinality bounded.
 
-## Tiêu chí hoàn thành
+## Completion Criteria
 
-- [ ] Queue có capacity dương và từ chối task khi đầy.
-- [ ] Depth tăng khi submit thành công và giảm khi poll thành công.
-- [ ] Accepted chỉ tăng khi queue nhận task.
-- [ ] Rejected tăng khi queue đầy.
-- [ ] Dequeued, completed và failed được phân biệt rõ.
-- [ ] MeterBinder đăng ký hai Gauge và năm FunctionCounter.
-- [ ] Tất cả meter dùng tag `queue` có giá trị ổn định.
-- [ ] Queue state được giữ sống trong toàn bộ thời gian meter sử dụng.
-- [ ] Cùng binder có thể bind vào nhiều registry.
-- [ ] Bind lặp trong cùng registry không tạo Meter ID mới trùng lặp.
-- [ ] Test xác minh queue state và meter values.
-- [ ] Actuator và Prometheus export được kiểm tra bằng tên đúng lớp.
-- [ ] Worker shutdown và registry shutdown có ownership rõ ràng.
+- [ ] Queue has positive capacity and rejects tasks when full.
+- [ ] Depth increments on successful submit and decrements on successful poll.
+- [ ] Accepted increments only when the queue accepts the task.
+- [ ] Rejected increments when the queue is full.
+- [ ] Dequeued, completed, and failed are clearly distinguished.
+- [ ] MeterBinder registers two Gauges and five FunctionCounters.
+- [ ] All meters use a `queue` tag with stable values.
+- [ ] Queue state is kept alive throughout the entire time the meters are used.
+- [ ] The same binder can be bound to multiple registries.
+- [ ] Repeated binding in the same registry does not create duplicate Meter IDs.
+- [ ] Tests verify queue state and meter values.
+- [ ] Actuator and Prometheus exports are verified using the proper class/endpoint names.
+- [ ] Worker shutdown and registry shutdown have clear ownership.
 
-## Ghi nhớ
+## Key Takeaways
 
-- `MeterBinder` đóng gói đăng ký meter cho một component có state và vòng đời rõ ràng.
-- `bindTo(MeterRegistry)` được gọi theo từng registry; không giữ một meter handle duy nhất để dùng chung nhiều registry.
-- Gauge đọc trạng thái hiện tại; FunctionCounter đọc bộ đếm tích lũy chỉ tăng.
-- Giữ strong reference tới queue state để Gauge không mất đối tượng được đo.
-- Dùng queue name ổn định làm tag; không dùng task ID hoặc request ID.
-- Phân biệt accepted, rejected, dequeued, completed và failed để diễn giải đúng trạng thái queue.
-- Spring Boot tự động bind các bean MeterBinder; ứng dụng Micrometer độc lập có thể bind thủ công.
-- MeterBinder không thay thế lifecycle quản lý worker hoặc tài nguyên queue.
-- Kiểm thử cả queue behavior, Meter ID, registry binding và dữ liệu export.
+- `MeterBinder` encapsulates meter registration for a component with clear state and lifecycle.
+- `bindTo(MeterRegistry)` is called per registry; do not keep a single meter handle to share across multiple registries.
+- Gauges read current state; FunctionCounters read monotonically increasing cumulative counters.
+- Hold a strong reference to the queue state so Gauges do not lose the measured object.
+- Use stable queue names as tags; never use task IDs or request IDs.
+- Distinguish accepted, rejected, dequeued, completed, and failed to interpret queue state accurately.
+- Spring Boot automatically binds MeterBinder beans; standalone Micrometer applications can bind manually.
+- MeterBinder does not replace lifecycle management for workers or queue resources.
+- Test queue behavior, Meter IDs, registry binding, and exported data.
 
-Sau bài thực hành, queue không chỉ là một cấu trúc lưu task mà còn là một component có telemetry được đóng gói theo đúng vòng đời. Khi state được giữ ổn định, meter name và tag được kiểm soát, và binder không phụ thuộc vào một registry duy nhất, ứng dụng có thể mở rộng hệ thống giám sát mà không làm rối logic xử lý queue.
+After this exercise, the queue is not just a structure holding tasks, but a component whose telemetry is encapsulated with a proper lifecycle. When state is kept stable, meter names and tags are controlled, and the binder does not depend on a single registry, the application can scale its monitoring system without tangling queue processing logic.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer: Meter Binders](https://docs.micrometer.io/micrometer/reference/concepts/meter-binders.html) — vai trò và cách triển khai MeterBinder.
-- [Micrometer: Gauges](https://docs.micrometer.io/micrometer/reference/concepts/gauges.html) — giá trị được lấy mẫu, weak references và vòng đời object.
-- [Micrometer: Function-tracking Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html) — FunctionCounter và bộ đếm tích lũy do ứng dụng quản lý.
-- [Micrometer: Meters](https://docs.micrometer.io/micrometer/reference/concepts/meters.html) — meter types, naming và tag cardinality.
-- [Spring Boot: Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html) — auto-configured registries, MeterBinder beans và MeterRegistryCustomizer.
-- [Java API: ArrayBlockingQueue](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ArrayBlockingQueue.html) — queue có giới hạn và hành vi offer/poll.
-
+- [Micrometer: Meter Binders](https://docs.micrometer.io/micrometer/reference/concepts/meter-binders.html) — role and implementation of MeterBinder.
+- [Micrometer: Gauges](https://docs.micrometer.io/micrometer/reference/concepts/gauges.html) — sampled values, weak references, and object lifecycle.
+- [Micrometer: Function-tracking Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html) — FunctionCounter and application-managed cumulative counters.
+- [Micrometer: Meters](https://docs.micrometer.io/micrometer/reference/concepts/meters.html) — meter types, naming, and tag cardinality.
+- [Spring Boot: Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html) — auto-configured registries, MeterBinder beans, and MeterRegistryCustomizer.
+- [Java API: ArrayBlockingQueue](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ArrayBlockingQueue.html) — bounded queue and offer/poll behavior.

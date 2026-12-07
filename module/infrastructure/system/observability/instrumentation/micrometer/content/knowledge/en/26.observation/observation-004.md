@@ -1,12 +1,12 @@
-# observe để quản lý vòng đời một khối mã đồng bộ
+# Using observe to Manage the Lifecycle of a Synchronous Code Block
 
-## Observation bao quanh một lần thực thi
+## Observation Wraps a Single Execution
 
-Micrometer Observation cung cấp một abstraction chung để mô tả một lần thực thi có vòng đời rõ ràng. Một Observation có thể được xử lý bởi nhiều handler: handler phía metrics có thể ghi Timer, handler phía tracing có thể tạo Span, và handler khác có thể bổ sung logging hoặc context.
+Micrometer Observation provides a common abstraction to describe a single execution with a clear lifecycle. An Observation can be processed by multiple handlers: a metrics handler can record a Timer, a tracing handler can create a Span, and other handlers can add logging or context.
 
-Với một khối mã đồng bộ, phương thức **observe(...)** là cách ngắn gọn để quản lý vòng đời. Ứng dụng tạo Observation, bổ sung các thuộc tính cần thiết, rồi truyền khối mã cần đo vào observe. API quản lý việc bắt đầu, mở scope trong lúc thực thi, ghi nhận lỗi khi có exception và kết thúc Observation khi khối mã trả về hoặc ném lỗi.
+For a synchronous code block, the **observe(...)** method is a concise way to manage the lifecycle. The application creates an Observation, adds the necessary attributes, and passes the code block to be measured into `observe`. The API manages starting, opening a scope during execution, recording errors when exceptions occur, and ending the Observation when the code block returns or throws.
 
-Ví dụ:
+Example:
 
 ~~~java
 public InventoryResult reconcile(
@@ -22,35 +22,35 @@ public InventoryResult reconcile(
 }
 ~~~
 
-Ở đây, lời gọi service.reconcile() chạy bên trong Observation. Khi method hoàn tất, Observation được dừng. Nếu method ném RuntimeException, lifecycle vẫn được kết thúc và lỗi được chuyển đến handler theo cấu hình; exception tiếp tục được truyền cho caller.
+Here, the `service.reconcile()` call runs inside the Observation. When the method finishes, the Observation is stopped. If the method throws a `RuntimeException`, the lifecycle still ends and the error is passed to handlers as configured; the exception continues to propagate to the caller.
 
-Observation không tự động đồng nghĩa với một Timer hoặc Span. Dữ liệu được tạo ra phụ thuộc các ObservationHandler đã đăng ký trên ObservationRegistry. Nếu registry không có handler metrics hoặc tracing tương ứng, khối mã vẫn có thể chạy qua lifecycle Observation nhưng không có metric hoặc trace được xuất.
+An Observation does not automatically equate to a Timer or a Span. The generated data depends on the `ObservationHandler` instances registered on `ObservationRegistry`. If the registry has no matching metrics or tracing handler, the code block can still run through the Observation lifecycle without any metric or trace being exported.
 
-## Observation khác Timer trực tiếp ở điểm nào?
+## How Does Observation Differ from a Direct Timer?
 
-Timer là meter chuyên đo thời lượng và số lần một thao tác được ghi nhận. Observation là abstraction cho lifecycle của một hoạt động; nó có thể được nhiều handler chuyển thành các tín hiệu khác nhau.
+A Timer is a meter specialized in measuring the duration and count of recorded operations. An Observation is an abstraction for an activity's lifecycle; it can be converted by multiple handlers into different signals.
 
-| Khía cạnh | Timer trực tiếp | Observation |
+| Aspect | Direct Timer | Observation |
 |---|---|---|
-| Mục đích | Đo count và duration | Mô tả lifecycle của một hoạt động |
-| API chính | record, Sample | createNotStarted, observe, start, stop |
-| Metrics | Ghi trực tiếp vào Timer | Handler metrics chuyển Observation thành meter |
-| Tracing | Không tự tạo span | Handler tracing có thể tạo span |
-| Context | Chủ yếu là meter tags | Có Observation.Context và scope hiện hành |
-| Lỗi | Ứng dụng quyết định tag/record | Có thể ghi error vào lifecycle để handler xử lý |
-| Phù hợp | Một phép đo thời lượng đơn giản | Một hoạt động cần phối hợp metrics, traces và context |
+| Purpose | Measure count and duration | Describe the lifecycle of an activity |
+| Primary API | record, Sample | createNotStarted, observe, start, stop |
+| Metrics | Records directly into Timer | Metrics handler turns Observation into a meter |
+| Tracing | Does not automatically create spans | Tracing handler can create spans |
+| Context | Primarily meter tags | Has `Observation.Context` and current scope |
+| Errors | Application decides tags/recording | Can record error into lifecycle for handlers to process |
+| Best suited for | A simple duration measurement | An activity needing coordinated metrics, traces, and context |
 
-Nếu chỉ cần đo thời lượng một khối mã và không cần context chung, Timer.record là lựa chọn đơn giản. Nếu cùng một thao tác cần tạo metrics và trace bằng một lifecycle thống nhất, Observation phù hợp hơn.
+If you only need to measure the duration of a code block and do not need shared context, `Timer.record` is a simple choice. If the same operation needs to produce both metrics and traces under a unified lifecycle, Observation is more suitable.
 
-Không nên tạo Timer thủ công và Observation có metrics handler cho cùng một đoạn mã nếu cả hai cùng đại diện một phép đo giống nhau, trừ khi chủ đích là có hai metric khác nhau. Nếu không, count và duration có thể bị ghi hai lần.
+You should not create both a manual Timer and an Observation with a metrics handler for the same code block if both represent the exact same measurement, unless the intent is to have two distinct metrics. Otherwise, count and duration may be recorded twice.
 
-## Tạo Observation chưa bắt đầu
+## Creating an Unstarted Observation
 
 ### createNotStarted
 
-Observation.createNotStarted(name, registry) tạo một Observation chưa bắt đầu. Tại thời điểm này có thể bổ sung các key-value, convention hoặc context cần thiết trước khi lifecycle bắt đầu.
+`Observation.createNotStarted(name, registry)` creates an unstarted Observation. At this point you can add key-values, conventions, or context needed before the lifecycle begins.
 
-Ví dụ:
+Example:
 
 ~~~java
 Observation observation = Observation.createNotStarted(
@@ -66,13 +66,13 @@ Product product = observation.observe(
 );
 ~~~
 
-Tên Observation nên mô tả hoạt động ổn định, có ý nghĩa nghiệp vụ hoặc kỹ thuật. Không đưa ID sản phẩm, request ID, email hoặc giá trị tự do vào tên Observation vì tên có thể trở thành tên meter hoặc span tùy handler.
+The Observation name should describe a stable activity with business or technical meaning. Do not put product IDs, request IDs, emails, or free-form values into the Observation name, because the name can become a meter name or span name depending on handlers.
 
-Các key-value cần được đặt trước khi bắt đầu Observation để handler nhận được metadata đầy đủ trong lifecycle. Những thuộc tính phát sinh sau khi xử lý bắt đầu có thể được thêm vào context hoặc theo API tương ứng, nhưng phải hiểu thời điểm handler đọc chúng.
+Key-values should be set before starting the Observation so handlers receive complete metadata during the lifecycle. Attributes that arise after processing begins can be added to the context or via the corresponding API, but you must understand when handlers read them.
 
-### observe với khối trả về kết quả
+### observe with a Block Returning a Result
 
-Khi khối mã trả về một giá trị, observe có thể trả lại chính giá trị đó:
+When the code block returns a value, `observe` can return that exact value:
 
 ~~~java
 PaymentResult result = Observation.createNotStarted(
@@ -83,13 +83,13 @@ PaymentResult result = Observation.createNotStarted(
     .observe(() -> paymentService.authorize(command));
 ~~~
 
-Caller nhận PaymentResult như khi gọi service trực tiếp. Observation bao quanh lời gọi và kết thúc trước khi kết quả được trả ra ngoài.
+The caller receives `PaymentResult` just as when calling the service directly. The Observation wraps the call and ends before the result is returned out.
 
-Đây là cách phù hợp cho các method đồng bộ trả về giá trị. Không cần tự gọi start và stop nếu toàn bộ công việc nằm trong một Supplier đồng bộ.
+This is the appropriate approach for synchronous methods that return a value. There is no need to manually call `start` and `stop` if all the work fits inside a synchronous `Supplier`.
 
-### observe với khối không trả về kết quả
+### observe with a Block Returning No Result
 
-Với thao tác void, có thể dùng dạng Runnable:
+For `void` operations, you can use the `Runnable` form:
 
 ~~~java
 Observation.createNotStarted(
@@ -100,15 +100,15 @@ Observation.createNotStarted(
     .observe(() -> cacheService.refresh());
 ~~~
 
-Khối mã được thực thi trong Observation và lifecycle được kết thúc khi Runnable hoàn thành. Nếu exception thoát khỏi khối mã, Observation có thể ghi nhận lỗi trước khi kết thúc và exception vẫn được truyền ra caller.
+The code block executes within the Observation and the lifecycle ends when the `Runnable` completes. If an exception escapes the code block, the Observation can record the error before ending, and the exception still propagates to the caller.
 
-Nếu lambda có thể ném checked exception, hãy kiểm tra overload API phù hợp của phiên bản Micrometer đang dùng; không bọc exception tùy tiện theo cách làm mất semantics của lỗi.
+If the lambda can throw a checked exception, check the appropriate API overload for the Micrometer version in use; do not arbitrarily wrap exceptions in a way that loses error semantics.
 
-## Lifecycle: start, scope, error và stop
+## Lifecycle: start, scope, error, and stop
 
-Phương thức observe quản lý lifecycle tự động. Trong một số tình huống, ứng dụng cần tách thời điểm tạo Observation, bắt đầu, mở scope và kết thúc. Khi đó có thể dùng API lifecycle thủ công.
+The `observe` method manages the lifecycle automatically. In some situations, the application needs to separate when the Observation is created, started, scoped, and ended. In those cases, the manual lifecycle API can be used.
 
-Luồng cơ bản:
+Basic flow:
 
 ~~~text
 createNotStarted
@@ -131,7 +131,7 @@ createNotStarted
                                      stop
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 Observation observation = Observation.createNotStarted(
@@ -152,26 +152,26 @@ try (Observation.Scope scope = observation.openScope()) {
 }
 ~~~
 
-Các bước có ý nghĩa riêng:
+Each step has a distinct meaning:
 
-- **createNotStarted:** tạo context và xác định tên Observation nhưng chưa bắt đầu lifecycle.
-- **start:** thông báo cho các handler rằng Observation bắt đầu.
-- **openScope:** đặt Observation hiện hành vào scope để code bên trong có thể truy cập context hiện tại.
-- **error:** ghi nhận exception vào context để handler xử lý.
-- **close scope:** khôi phục Observation trước đó trên thread hiện tại.
-- **stop:** kết thúc Observation và cho handler hoàn tất việc ghi nhận.
+- **createNotStarted:** creates the context and defines the Observation name without starting the lifecycle.
+- **start:** notifies handlers that the Observation has begun.
+- **openScope:** sets the current Observation in scope so inner code can access the current context.
+- **error:** records the exception into the context for handlers to process.
+- **close scope:** restores the previous Observation on the current thread.
+- **stop:** ends the Observation and lets handlers finish recording.
 
-Dùng try-with-resources cho Scope để scope luôn được đóng, kể cả khi code ném exception. Gọi stop trong finally để bảo đảm lifecycle được kết thúc trên cả nhánh thành công và thất bại.
+Use try-with-resources for `Scope` so the scope is always closed, even when code throws an exception. Call `stop` in `finally` to ensure the lifecycle ends on both success and failure branches.
 
-Nếu dùng observe(...), không tự gọi start/stop thêm lần nữa bên trong khối mã. Điều đó có thể tạo lifecycle lồng hoặc dừng Observation sai thời điểm.
+When using `observe(...)`, do not manually call `start`/`stop` again inside the code block. Doing so can create a nested lifecycle or stop the Observation at the wrong time.
 
-## Scope và Observation hiện hành
+## Scope and Current Observation
 
-### Scope giúp truyền context trong lời gọi đồng bộ
+### Scope Helps Propagate Context Across Synchronous Calls
 
-Khi mở Observation.Scope, Observation trở thành current observation trên thread hiện tại. Instrumentation bên dưới có thể lấy current observation để thêm thông tin hoặc tạo Observation con.
+When `Observation.Scope` is opened, the Observation becomes the current observation on the current thread. Downstream instrumentation can retrieve the current observation to add information or create child Observations.
 
-Ví dụ:
+Example:
 
 ~~~java
 Observation.createNotStarted(
@@ -184,13 +184,13 @@ Observation.createNotStarted(
     });
 ~~~
 
-Các Observation được tạo trong lúc scope cha đang mở có thể được liên kết với context hiện hành tùy API và handler. Điều này hữu ích để giữ quan hệ giữa các bước xử lý của cùng một hoạt động.
+Observations created while the parent scope is open can be linked with the current context depending on the API and handlers. This is useful for preserving the relationship between processing steps of the same activity.
 
-Scope có tính chất gắn với thread. Nếu khối mã đồng bộ gọi các method khác trên cùng thread, current observation có thể được nhìn thấy trong phạm vi đó. Khi chuyển sang executor hoặc thread khác, context không tự động được truyền trong mọi trường hợp; cần cơ chế context propagation phù hợp.
+Scopes are thread-bound. If a synchronous code block calls other methods on the same thread, the current observation can be seen within that range. When switching to an executor or another thread, context does not automatically propagate in all cases; an appropriate context propagation mechanism is required.
 
-### Scope lồng nhau
+### Nested Scopes
 
-Có thể mở Observation con trong khi Observation cha đang hoạt động:
+A child Observation can be opened while a parent Observation is active:
 
 ~~~java
 Observation.createNotStarted(
@@ -212,15 +212,15 @@ Observation.createNotStarted(
     });
 ~~~
 
-Với handler tracing, Observation con có thể trở thành span con của span cha nếu context propagation và tracing handler được cấu hình. Với handler metrics, mỗi Observation có thể tạo meter theo convention tương ứng; cần thiết kế tên và tag để không làm tăng cardinality không kiểm soát.
+With a tracing handler, child Observations can become child spans of the parent span if context propagation and the tracing handler are configured. With a metrics handler, each Observation can create meters according to the corresponding convention; names and tags must be designed so they do not increase cardinality uncontrollably.
 
-Không nên tạo Observation mới cho mọi helper method nhỏ. Chọn ranh giới có ý nghĩa vận hành như xử lý order, authorize payment hoặc reserve inventory.
+Do not create a new Observation for every tiny helper method. Choose operationally meaningful boundaries such as processing an order, authorizing a payment, or reserving inventory.
 
-## Xử lý exception đúng lifecycle
+## Handling Exceptions Properly in the Lifecycle
 
-### observe tự quản lý lỗi trong khối đồng bộ
+### observe Automatically Manages Errors in Synchronous Blocks
 
-Với dạng observe, không cần tự viết catch/finally chỉ để dừng Observation:
+With `observe`, there is no need to write `catch`/`finally` yourself just to stop the Observation:
 
 ~~~java
 Result result = Observation.createNotStarted(
@@ -230,13 +230,13 @@ Result result = Observation.createNotStarted(
     .observe(() -> reportService.generate());
 ~~~
 
-Nếu generate ném RuntimeException, Observation API có thể ghi nhận lỗi cho handler và kết thúc lifecycle, sau đó ném lại exception để caller xử lý. Không nuốt exception chỉ để metrics ghi nhận thành công.
+If `generate` throws a `RuntimeException`, the Observation API can record the error for handlers and terminate the lifecycle, then rethrow the exception for the caller to handle. Do not swallow exceptions just to make metrics record success.
 
-Nếu cần phân loại outcome thành success, failure hoặc timeout, hãy bổ sung low-cardinality key-value phù hợp. Cần xác định cách gắn outcome ở thời điểm đã biết kết quả. Không đưa exception message hoặc stack trace vào low-cardinality key-value.
+If outcomes need to be classified into `success`, `failure`, or `timeout`, add an appropriate low-cardinality key-value. You must determine how to attach the outcome once the result is known. Do not put exception messages or stack traces into low-cardinality key-values.
 
-### Dùng lifecycle thủ công khi cần kiểm soát
+### Using Manual Lifecycle When Control Is Needed
 
-Khi cần thêm xử lý trong catch hoặc finally, có thể quản lý thủ công:
+When extra processing is needed in `catch` or `finally`, you can manage it manually:
 
 ~~~java
 Observation observation = Observation.createNotStarted(
@@ -254,17 +254,17 @@ try (Observation.Scope scope = observation.openScope()) {
 }
 ~~~
 
-Không gọi observation.error(null) ở nhánh thành công. Không gọi stop trước khi khối mã thực sự hoàn tất. Nếu exception đã được xử lý và không còn được xem là lỗi của hoạt động, quyết định có ghi error hay không phải theo semantics nghiệp vụ.
+Do not call `observation.error(null)` on the success branch. Do not call `stop` before the code block actually completes. If an exception has been handled and is no longer considered an operation failure, deciding whether to record an error must follow business semantics.
 
-Nếu dùng observe và lại bắt exception bên ngoài để gọi error lần nữa, có thể ghi nhận lỗi trùng. Chỉ dùng một cơ chế quản lý lifecycle cho một Observation.
+If you use `observe` and also catch exceptions outside to call `error` again, duplicate error recording can occur. Use only one lifecycle management mechanism per Observation.
 
-## Low-cardinality và high-cardinality key-value
+## Low-Cardinality and High-Cardinality Key-Values
 
-Observation.Context có thể mang thuộc tính được handler sử dụng theo cách khác nhau. Với metrics, key-value cần có tập giá trị hữu hạn để tránh tạo quá nhiều meter hoặc time series.
+`Observation.Context` can carry attributes used by handlers in different ways. For metrics, key-values need a finite set of values to avoid creating too many meters or time series.
 
-### Low-cardinality key-value
+### Low-Cardinality Key-Value
 
-Dùng lowCardinalityKeyValue cho các chiều phân loại có số giá trị nhỏ và ổn định:
+Use `lowCardinalityKeyValue` for classification dimensions with a small, stable number of values:
 
 ~~~java
 Observation.createNotStarted(
@@ -276,18 +276,18 @@ Observation.createNotStarted(
     .observe(() -> paymentService.authorize(command));
 ~~~
 
-Ví dụ giá trị hợp lệ:
+Examples of valid values:
 
-- payment.type: card, bank_transfer, wallet.
-- outcome: success, failure, timeout.
-- operation: create, update, cancel.
-- region: các vùng triển khai đã định nghĩa.
+- `payment.type`: `card`, `bank_transfer`, `wallet`.
+- `outcome`: `success`, `failure`, `timeout`.
+- `operation`: `create`, `update`, `cancel`.
+- `region`: predefined deployment regions.
 
-Các giá trị này có thể được dùng làm metric tag theo convention/handler. Cần giới hạn số giá trị có thể xuất hiện.
+These values can be used as metric tags according to conventions/handlers. The number of possible values must be bounded.
 
-### High-cardinality key-value
+### High-Cardinality Key-Value
 
-Dùng highCardinalityKeyValue cho thuộc tính có giá trị đa dạng hoặc duy nhất khi handler tracing cần giữ chúng:
+Use `highCardinalityKeyValue` for attributes with diverse or unique values when tracing handlers need to retain them:
 
 ~~~java
 Observation.createNotStarted(
@@ -299,19 +299,19 @@ Observation.createNotStarted(
     .observe(() -> paymentService.authorize(command));
 ~~~
 
-Payment reference có thể hữu ích khi tìm một trace cụ thể, nhưng không phù hợp làm metric tag. Handler metrics mặc định được thiết kế để tránh đưa high-cardinality values vào metric dimensions; handler tracing có thể giữ chúng như span attributes.
+`payment.reference` can be useful when looking up a specific trace, but it is unsuitable as a metric tag. Default metrics handlers are designed to avoid turning high-cardinality values into metric dimensions; tracing handlers can keep them as span attributes.
 
-Không đưa password, token, dữ liệu thẻ, email hoặc dữ liệu cá nhân nhạy cảm vào Observation context chỉ vì đó là high-cardinality. High-cardinality không có nghĩa là được phép gửi dữ liệu nhạy cảm. Chỉ ghi thuộc tính cần thiết, an toàn và có chính sách bảo vệ phù hợp.
+Do not put passwords, tokens, card data, emails, or sensitive personal data into an Observation context simply because it is high-cardinality. High-cardinality does not mean sensitive data is permitted. Record only necessary, safe attributes with appropriate protection policies.
 
-## ObservationRegistry và ObservationHandler
+## ObservationRegistry and ObservationHandler
 
-### Registry là điểm điều phối
+### Registry Is the Coordination Point
 
-ObservationRegistry quản lý current observation và danh sách handler. Khi Observation bắt đầu, mở scope, ghi error hoặc stop, registry điều phối lifecycle đến các handler đã đăng ký.
+`ObservationRegistry` manages the current observation and the list of handlers. When an Observation starts, opens a scope, records an error, or stops, the registry coordinates the lifecycle across registered handlers.
 
-Trong Spring Boot, ObservationRegistry thường được auto-configure khi Actuator và các integration phù hợp có mặt. Metrics handler và tracing handler được đăng ký theo dependency cùng cấu hình. Vì vậy, khi ứng dụng dùng Spring Boot, nên inject ObservationRegistry do context cung cấp thay vì tạo registry mới trong mỗi service.
+In Spring Boot, `ObservationRegistry` is normally auto-configured when Actuator and appropriate integrations are present. Metrics handlers and tracing handlers are registered based on dependencies and configuration. Therefore, when an application uses Spring Boot, inject the `ObservationRegistry` provided by the context instead of creating a new registry in every service.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Service
@@ -332,68 +332,68 @@ public class InventoryService {
     }
 
     private InventoryResult doReconcile() {
-        // Xu ly dong bo.
+        // Synchronous processing.
         return InventoryResult.success();
     }
 }
 ~~~
 
-Trong ví dụ, registry được inject và dùng chung. Không tạo ObservationRegistry mới cho mỗi lần gọi vì registry mới có thể không có handler metrics/tracing và không chia sẻ context với phần còn lại của ứng dụng.
+In the example, the registry is injected and shared. Do not create a new `ObservationRegistry` on each invocation because a new registry may lack metrics/tracing handlers and will not share context with the rest of the application.
 
-### Handler quyết định tín hiệu nào được tạo
+### Handler Decides Which Signals Are Produced
 
-Một Observation có thể được tiêu thụ bởi nhiều handler. Handler metrics có thể chuyển lifecycle thành Timer hoặc meter tương ứng; handler tracing có thể tạo span; handler khác có thể xử lý logging hoặc context.
+An Observation can be consumed by multiple handlers. A metrics handler can convert the lifecycle into a Timer or corresponding meter; a tracing handler can create a span; other handlers can process logging or context.
 
-Nếu không có handler phù hợp, Observation không tự biến thành metric. Khi điều tra metric không xuất hiện, hãy kiểm tra:
+If no matching handler is present, an Observation does not automatically turn into a metric. When investigating why a metric does not appear, check:
 
-1. ObservationRegistry được inject có phải registry của Spring context không?
-2. MeterObservationHandler hoặc handler metrics tương ứng có được đăng ký không?
-3. Handler có filter hoặc convention loại bỏ Observation không?
-4. Observation có được start và stop không?
-5. Tên và key-value có được convention ánh xạ đúng không?
-6. MeterFilter có từ chối meter được handler tạo ra không?
-7. Registry exporter có gửi dữ liệu đến backend không?
+1. Is the injected `ObservationRegistry` the Spring context's registry?
+2. Is `MeterObservationHandler` or the corresponding metrics handler registered?
+3. Does a handler, filter, or convention drop the Observation?
+4. Was the Observation started and stopped?
+5. Are names and key-values mapped correctly by the convention?
+6. Does a `MeterFilter` reject the meter created by the handler?
+7. Is the registry exporter sending data to the backend?
 
-Không thêm handler metrics trùng lặp nếu Spring Boot đã tự đăng ký. Hai handler cùng ghi một Observation có thể tạo meter trùng hoặc ghi hai lần.
+Do not add duplicate metrics handlers if Spring Boot already auto-registers one. Two handlers recording the same Observation can create duplicate meters or record twice.
 
-## Đặt tên và convention cho Observation
+## Naming and Conventions for Observation
 
-Tên Observation nên ngắn, ổn định và mô tả hoạt động. Ví dụ:
+Observation names should be short, stable, and descriptive of the activity. For example:
 
-- inventory.reconcile
-- payment.authorize
-- order.submit
-- catalog.product.lookup
+- `inventory.reconcile`
+- `payment.authorize`
+- `order.submit`
+- `catalog.product.lookup`
 
-Không đưa dữ liệu động vào tên. Một Observation cho mỗi product ID hoặc request ID sẽ làm tăng số meter/span name và gây khó khăn khi tổng hợp.
+Do not include dynamic data in the name. One Observation per product ID or request ID increases the number of meter/span names and makes aggregation difficult.
 
-ObservationConvention có thể tùy chỉnh tên và key-value được dùng cho metrics/traces theo quy tắc thống nhất. Khi ứng dụng có nhiều service hoặc nhiều nhóm Observation, convention giúp tránh mỗi component tự đặt tên và tag theo cách khác nhau.
+`ObservationConvention` can customize the names and key-values used for metrics/traces under unified rules. When an application has multiple services or multiple Observation groups, conventions prevent each component from naming and tagging differently.
 
-Nếu dùng ObservationDocumentation hoặc convention được cung cấp bởi framework, hãy giữ tên và low-cardinality dimensions nhất quán. Không thay đổi convention tùy tiện giữa các phiên bản nếu dashboard và alert phụ thuộc vào tên metric được sinh ra.
+If using `ObservationDocumentation` or conventions provided by the framework, keep names and low-cardinality dimensions consistent. Do not arbitrarily change conventions across versions if dashboards and alerts depend on the generated metric names.
 
-## Khi nào nên dùng observe và khi nào dùng Timer?
+## When to Use observe and When to Use Timer?
 
-| Tình huống | Lựa chọn phù hợp |
+| Situation | Appropriate choice |
 |---|---|
-| Đo thời lượng một lambda đồng bộ, chỉ cần Timer | Timer.record |
-| Đo hoạt động cần cả metrics và tracing | Observation.observe |
-| Cần current observation cho các lời gọi con | Observation với scope |
-| Cần gắn low/high-cardinality context | Observation |
-| Cần tách thời điểm start và stop thủ công | Timer.Sample hoặc Observation lifecycle tùy nhu cầu |
-| Chỉ cần đếm một sự kiện | Counter |
-| Cần đo trạng thái hiện tại | Gauge |
+| Measure duration of a synchronous lambda, only Timer needed | `Timer.record` |
+| Measure activity needing both metrics and tracing | `Observation.observe` |
+| Need current observation for nested calls | Observation with scope |
+| Need to attach low/high-cardinality context | Observation |
+| Need to separate manual start and stop timing | `Timer.Sample` or Observation lifecycle as needed |
+| Only need to count an event | `Counter` |
+| Need to measure current state | `Gauge` |
 
-Observation không thay thế mọi meter. Counter và Gauge vẫn là lựa chọn trực tiếp cho các đại lượng đơn giản. Observation có giá trị khi cần lifecycle chung và context được chia sẻ giữa nhiều handler.
+Observation does not replace all meters. `Counter` and `Gauge` remain direct choices for simple quantities. Observation is valuable when a shared lifecycle and context are needed across multiple handlers.
 
-Với khối đồng bộ, observe(...) giúp bao quanh chính xác đoạn code được truyền vào. Nếu method trả về trước khi một công việc async hoàn tất, observe sẽ kết thúc theo lifecycle của khối được thực thi; không mặc định nó theo dõi toàn bộ công việc được submit sang thread khác.
+For synchronous blocks, `observe(...)` wraps the exact code passed in. If a method returns before an async task finishes, `observe` ends according to the lifecycle of the executed block; it does not by default track all work submitted to another thread.
 
-## Kiểm thử Observation.observe
+## Testing Observation.observe
 
-### Kiểm tra lifecycle và kết quả trả về
+### Testing Lifecycle and Return Value
 
-Một test nên xác minh khối mã được thực thi đúng một lần, kết quả được trả về và exception được truyền ra caller khi có lỗi.
+A test should verify that the code block executes once, the result is returned, and exceptions propagate to the caller on error.
 
-Ví dụ:
+Example:
 
 ~~~java
 String result = Observation.createNotStarted(
@@ -409,7 +409,7 @@ assertThat(result).isEqualTo("done");
 assertThat(invocationCounter).hasValue(1);
 ~~~
 
-Có thể bổ sung test exception:
+An exception test can be added:
 
 ~~~java
 assertThrows(IllegalStateException.class, () ->
@@ -423,70 +423,70 @@ assertThrows(IllegalStateException.class, () ->
 );
 ~~~
 
-Ngoài việc xác minh exception, dùng test handler hoặc metrics handler để kiểm tra lifecycle error/stop đã được phát như mong đợi.
+In addition to verifying the exception, use a test handler or metrics handler to verify the error/stop lifecycle was emitted as expected.
 
-### Kiểm tra metric handler
+### Testing the Metric Handler
 
-Trong Spring Boot integration test, inject ObservationRegistry và MeterRegistry từ application context. Thực thi Observation qua observe, sau đó kiểm tra meter theo tên và convention mà phiên bản dự án cấu hình.
+In Spring Boot integration tests, inject `ObservationRegistry` and `MeterRegistry` from the application context. Execute the Observation via `observe`, then inspect the meter by the name and convention configured by the project version.
 
-Nếu tự dựng registry trong test, phải đăng ký handler metrics tương ứng. Một ObservationRegistry rỗng không tự tạo Timer chỉ vì test đã gọi observe.
+If constructing a registry manually in a test, you must register the corresponding metrics handler. An empty `ObservationRegistry` does not automatically create a Timer just because the test called `observe`.
 
-Cần kiểm tra count, total time và tag có đúng semantics. Với duration thực tế, nên xác minh count và duration lớn hơn hoặc trong khoảng hợp lý thay vì yêu cầu một thời gian chính xác tuyệt đối.
+Check that count, total time, and tags have the right semantics. For actual durations, verify count and that duration is positive or within a reasonable range rather than asserting an exact duration.
 
-### Kiểm tra scope và context
+### Testing Scope and Context
 
-Có thể đăng ký một test ObservationHandler để xác minh:
+You can register a test `ObservationHandler` to verify:
 
-- Handler nhận sự kiện start.
-- Current observation tồn tại bên trong scope.
-- Scope được đóng sau khi khối mã kết thúc.
-- Error được ghi nhận khi khối mã ném exception.
-- Stop luôn được gọi.
-- Observation lồng nhau có quan hệ context đúng.
+- The handler receives the start event.
+- Current observation exists inside the scope.
+- Scope is closed after the code block finishes.
+- Error is recorded when the code block throws an exception.
+- Stop is always called.
+- Nested Observations have the right context relationship.
 
-Với ứng dụng có executor hoặc async boundary, kiểm tra context propagation riêng. Test đồng bộ trên một thread không chứng minh context tự truyền qua mọi executor.
+For applications with executors or async boundaries, test context propagation separately. A synchronous test on a single thread does not prove context automatically propagates across all executors.
 
-## Những sai lầm thường gặp
+## Common Mistakes
 
-**Cho rằng gọi observe tự động tạo Timer.** Observation cần handler metrics phù hợp. Registry không có handler thì không có meter được tạo.
+**Assuming calling observe automatically creates a Timer.** Observation needs an appropriate metrics handler. A registry without a handler creates no meters.
 
-**Tạo ObservationRegistry mới trong mỗi method.** Registry mới có thể không có handler và không chia sẻ context với Spring Boot. Inject registry từ application context.
+**Creating a new ObservationRegistry in every method.** A new registry may lack handlers and will not share context with Spring Boot. Inject the registry from the application context.
 
-**Gọi start/stop thủ công bên trong observe.** observe đã quản lý lifecycle. Chọn observe hoặc lifecycle thủ công cho mỗi Observation.
+**Calling start/stop manually inside observe.** `observe` already manages the lifecycle. Choose either `observe` or manual lifecycle per Observation.
 
-**Quên đóng Scope hoặc gọi stop khi exception.** Dùng try-with-resources cho Scope và finally cho stop trong lifecycle thủ công.
+**Forgetting to close Scope or call stop on exception.** Use try-with-resources for `Scope` and `finally` for `stop` in manual lifecycles.
 
-**Nhầm scope với async context propagation.** Scope thường gắn với thread hiện tại. Qua executor hoặc reactive boundary cần context propagation phù hợp.
+**Confusing scope with async context propagation.** A scope is usually tied to the current thread. Crossing executors or reactive boundaries requires proper context propagation.
 
-**Đưa ID duy nhất vào low-cardinality key-value.** Điều này có thể làm tăng cardinality của metrics. Dùng high-cardinality attribute cho trace khi phù hợp và an toàn.
+**Putting unique IDs into low-cardinality key-values.** This can inflate metric cardinality. Use high-cardinality attributes for traces when appropriate and safe.
 
-**Ghi dữ liệu nhạy cảm vào high-cardinality key-value.** Thuộc tính trace vẫn được gửi đến backend và cần tuân thủ chính sách bảo vệ dữ liệu.
+**Writing sensitive data into high-cardinality key-values.** Trace attributes are still sent to backends and must comply with data protection policies.
 
-**Đo thời gian submit async thay vì thời gian hoàn tất.** observe đồng bộ kết thúc khi khối mã trả về. Muốn đo toàn bộ async lifecycle cần cơ chế theo dõi completion.
+**Measuring async submission time instead of completion time.** Synchronous `observe` finishes when the block returns. Measuring the full async lifecycle requires tracking completion.
 
-**Tạo Observation cho mọi helper nhỏ.** Quá nhiều Observation làm trace phức tạp và tạo metrics dư thừa. Chọn ranh giới có ý nghĩa vận hành.
+**Creating Observations for every small helper.** Too many Observations complicate traces and produce redundant metrics. Choose operationally meaningful boundaries.
 
-**Đăng ký handler metrics trùng với auto-configuration.** Có thể ghi meter lặp. Kiểm tra handler hiện có trước khi thêm.
+**Registering a metrics handler duplicating auto-configuration.** Can record duplicate meters. Check existing handlers before adding.
 
-## Checklist dùng observe cho khối mã đồng bộ
+## Checklist for Using observe on Synchronous Code Blocks
 
-Trước khi đưa Observation vào một đoạn code, hãy xác minh:
+Before adding an Observation to a piece of code, verify:
 
-1. Tên Observation ổn định và mô tả hoạt động rõ ràng chưa?
-2. Khối mã được truyền vào observe có đúng ranh giới cần đo không?
-3. ObservationRegistry được inject từ Spring context chưa?
-4. Có handler metrics/tracing phù hợp được đăng ký không?
-5. Khối mã trả về kết quả có được observe và trả lại đúng không?
-6. Exception có được ghi nhận rồi truyền tiếp không?
-7. Nếu dùng lifecycle thủ công, Scope có được đóng và stop có nằm trong finally không?
-8. Các lời gọi con có cần current observation và scope không?
-9. Context có cần truyền qua executor hoặc thread khác không?
-10. Low-cardinality key-value có tập giá trị hữu hạn không?
-11. High-cardinality attributes có an toàn và chỉ dùng khi cần không?
-12. Kiểm thử có xác minh handler, meter và lifecycle chứ không chỉ xác minh method chạy không?
+1. Is the Observation name stable and clearly descriptive of the activity?
+2. Does the code block passed to `observe` match the exact boundary to measure?
+3. Is `ObservationRegistry` injected from the Spring context?
+4. Are appropriate metrics/tracing handlers registered?
+5. Is the code block returning a result observed and returned properly?
+6. Are exceptions recorded and then propagated?
+7. If using manual lifecycle, is `Scope` closed and is `stop` inside `finally`?
+8. Do nested calls need the current observation and scope?
+9. Does context need to propagate across executors or other threads?
+10. Do low-cardinality key-values have a finite set of values?
+11. Are high-cardinality attributes safe and used only when needed?
+12. Do tests verify handlers, meters, and lifecycle rather than just verifying the method ran?
 
-## Kết luận
+## Conclusion
 
-Observation.observe(...) là cách thuận tiện để quản lý lifecycle của một khối mã đồng bộ. Nó bao quanh thao tác, mở scope trong lúc thực thi, ghi nhận lỗi khi cần và kết thúc Observation khi khối mã hoàn tất. Khi cần kiểm soát chi tiết, có thể quản lý thủ công bằng start, openScope, error và stop; Scope phải được đóng và stop phải luôn chạy.
+`Observation.observe(...)` is a convenient way to manage the lifecycle of a synchronous code block. It wraps the operation, opens a scope during execution, records errors when needed, and stops the Observation when the code block completes. When fine-grained control is needed, you can manage it manually with `start`, `openScope`, `error`, and `stop`; `Scope` must be closed and `stop` must always run.
 
-Observation chỉ tạo metrics hoặc traces khi ObservationRegistry có handler tương ứng. Hãy inject registry do Spring Boot quản lý, chọn tên và low-cardinality key-value ổn định, tránh dữ liệu nhạy cảm và kiểm thử cả lifecycle lẫn meter được tạo ra. Dùng Timer trực tiếp cho phép đo thời lượng đơn giản; dùng Observation khi cần một lifecycle và context chung cho nhiều handler.
+Observations only produce metrics or traces when `ObservationRegistry` has corresponding handlers. Inject the registry managed by Spring Boot, choose stable names and low-cardinality key-values, avoid sensitive data, and test both the lifecycle and the generated meters. Use `Timer` directly for simple duration measurements; use `Observation` when a shared lifecycle and context across multiple handlers are needed.

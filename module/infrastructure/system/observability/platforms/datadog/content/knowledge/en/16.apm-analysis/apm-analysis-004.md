@@ -1,502 +1,502 @@
-# Phân biệt thời gian của span, thời gian chờ và thời gian tự xử lý
+# Distinguishing Span Time, Wait Time, and Self Time
 
-Một span dài một giây không có nghĩa CPU đã chạy đoạn mã đó suốt một giây. Thao tác có thể chờ kết nối, đợi dịch vụ phụ thuộc, chờ khóa hoặc tạm dừng theo cơ chế runtime. Ngược lại, phần được gọi là self time trong một góc nhìn trace cũng không tự là CPU time.
+A one-second span does not mean the CPU ran that code for a full second. The operation could be waiting for a connection, waiting on a downstream dependency, waiting on a lock, or paused by runtime mechanisms. Conversely, what is called self time in a trace view is not automatically CPU time either.
 
-Để đọc APM chính xác, cần tách **thời lượng theo ranh giới span**, **những khoảng chờ**, và **phần thời gian chưa được span con bao phủ theo cách tính của công cụ**. Với xử lý song song, còn phải xét những khoảng chồng nhau thay vì cộng hoặc trừ mọi duration.
+To read APM accurately, you must separate **duration within span boundaries**, **wait intervals**, and **the portion of time not covered by child spans per the tool's calculation**. With parallel processing, you also have to consider overlapping intervals rather than adding or subtracting every duration.
 
-Bài học dùng timeline giả định để giải thích. Cách Datadog hiển thị self time, thời gian thực thi hoặc thống kê liên quan có thể phụ thuộc loại span, góc nhìn và instrumentation. Các phép tính trong bài là mô hình đọc khoảng thời gian, không khẳng định mọi trường giao diện dùng cùng một thuật toán.
+This lesson uses hypothetical timelines to explain these concepts. How Datadog displays self time, execution time, or related statistics may depend on span type, view, and instrumentation. The calculations here are interval-reading models and do not claim every UI field uses the exact same algorithm.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích elapsed duration khác CPU time.
-- Đọc thời gian bao gồm thao tác con và phần self time theo phạm vi.
-- Tính phần child spans bao phủ mà không đếm trùng khoảng song song.
-- Nhận diện chờ pool, queue, mạng hoặc runtime có thể nằm ở đâu.
-- Phân biệt khoảng trống instrumentation với bằng chứng xử lý CPU.
-- Đánh giá thao tác nào nằm trên đường quyết định thời gian hoàn tất.
-- Chọn metrics, logs hoặc profiling để kiểm tra một giả thuyết về độ trễ.
+- Explain why elapsed duration differs from CPU time.
+- Read inclusive time with child operations and scoped self time.
+- Calculate child-span coverage without double-counting parallel intervals.
+- Identify where pool, queue, network, or runtime waits may reside.
+- Distinguish instrumentation gaps from evidence of CPU processing.
+- Assess which operations sit on the path determining completion time.
+- Choose metrics, logs, or profiling to test a latency hypothesis.
 
-Bạn nên hiểu một trace gồm spans có thời điểm bắt đầu, duration và quan hệ. Bài học không yêu cầu sửa instrumentation production.
+You should understand that a trace consists of spans with start times, durations, and relationships. This lesson does not require modifying production instrumentation.
 
-## 2. Duration là thời gian trôi qua trong ranh giới được đo
+## 2. Duration is elapsed time within the measured boundary
 
-Một mô hình đơn giản:
-
-```text
-Duration = thời điểm kết thúc - thời điểm bắt đầu.
-```
-
-Trong cùng tiến trình, tracer dùng cơ chế đo thời gian phù hợp với runtime. Người đọc cần biết span bắt đầu và kết thúc ở đâu, không chỉ tên span.
-
-Ví dụ:
+A simple model:
 
 ```text
-Span checkout-handler bắt đầu khi handler nhận xử lý.
-Nó kết thúc sau khi hoàn tất phần công việc mà instrumentation bao quanh.
+Duration = end time - start time.
 ```
 
-Khoảng đó có thể gồm:
+Within the same process, the tracer uses a timing mechanism suited to the runtime. Readers need to know where a span starts and ends, not just its name.
 
-- Chạy mã ứng dụng.
-- Chờ một lời gọi đồng bộ.
-- Đợi future hoặc queue theo thiết kế.
-- Chờ I/O, khóa hoặc tài nguyên.
-- Tác động của lập lịch, pause hoặc những điều kiện runtime.
+For example:
 
-Span duration không tự phân loại những phần đó thành CPU và wait.
+```text
+Span checkout-handler starts when the handler receives execution.
+It ends after completing the work wrapped by instrumentation.
+```
 
-### Elapsed time khác CPU time
+That interval can include:
 
-Một thread gọi `sleep` trong 400 ms có elapsed time khoảng đó nhưng không cần dùng CPU liên tục. Một lời gọi mạng chờ phản hồi cũng có thể kéo dài trong lúc CPU thấp.
+- Running application code.
+- Waiting on a synchronous call.
+- Waiting on a future or queue by design.
+- Waiting on I/O, locks, or resources.
+- Scheduling effects, pauses, or runtime conditions.
 
-Nhiều thread chạy song song có thể dùng tổng CPU time lớn hơn elapsed time của một request. Hai đại lượng có đơn vị thời gian nhưng đo những thứ khác nhau.
+Span duration does not automatically classify those parts into CPU and wait.
 
-Đừng đổi cách gọi duration thành CPU time chỉ vì span có tên một method Java.
+### Elapsed time differs from CPU time
 
-## 3. Thời gian bao gồm thao tác con
+A thread calling `sleep` for 400 ms has roughly that elapsed time without using CPU continuously. A network call waiting for a response can also stretch out while CPU remains low.
 
-Một span cha thường mô tả giai đoạn rộng hơn những span con bên trong. Duration của cha đã bao gồm thời gian trôi qua trong những khoảng con nằm trong ranh giới của nó.
+Multiple threads running in parallel can consume more total CPU time than a single request's elapsed time. Both quantities have time units but measure different things.
 
-Ví dụ đồng bộ đơn giản:
+Do not rename duration as CPU time just because a span carries a Java method name.
 
-| Span | Bắt đầu | Kết thúc | Duration |
+## 3. Inclusive time includes child operations
+
+A parent span typically describes a broader phase than the child spans inside it. The parent's duration already includes elapsed time from child intervals within its boundaries.
+
+Simple synchronous example:
+
+| Span | Start | End | Duration |
 | --- | --- | --- | --- |
-| Handler cha | 0 ms | 1.000 ms | 1.000 ms |
-| Database con | 100 ms | 350 ms | 250 ms |
-| HTTP client con | 400 ms | 850 ms | 450 ms |
+| Parent handler | 0 ms | 1,000 ms | 1,000 ms |
+| Child database | 100 ms | 350 ms | 250 ms |
+| Child HTTP client | 400 ms | 850 ms | 450 ms |
 
-Tổng duration của cha và hai con:
-
-```text
-1.000 + 250 + 450 = 1.700 ms.
-```
-
-1.700 ms không phải thời gian người gọi chờ trong ví dụ. Những khoảng con đã nằm trong một giây của cha.
-
-### Thời gian cha không được hai con bao phủ
-
-Trong mô hình này, hai con không chồng và đều nằm trong cha:
+Sum of parent and two child durations:
 
 ```text
-Phần child spans bao phủ = 250 + 450 = 700 ms.
-Phần còn lại của cha = 1.000 - 700 = 300 ms.
+1,000 + 250 + 450 = 1,700 ms.
 ```
 
-300 ms là phần chưa được hai span con đó biểu diễn. Nó có thể gồm xử lý tại cha, chờ chưa được instrument hoặc những hoạt động khác.
+1,700 ms is not how long the caller waited in this example. The child intervals already sit inside the parent's one second.
 
-Chưa có cơ sở gọi toàn bộ 300 ms là tính toán CPU.
+### Parent time not covered by the two children
 
-## 4. Self time cần được đọc theo cách công cụ định nghĩa
-
-Trong một mô hình timeline, self hoặc exclusive time của cha có thể được hiểu là phần thời lượng không được những khoảng span con liên quan bao phủ.
-
-Một biểu thức khái niệm:
+In this model, the two children do not overlap and both lie inside the parent:
 
 ```text
-Self time theo mô hình khoảng
-= thời lượng cha
-- độ dài hợp các khoảng con được xét bên trong cha.
+Portion covered by child spans = 250 + 450 = 700 ms.
+Remaining portion of parent = 1,000 - 700 = 300 ms.
 ```
 
-Từ “hợp” quan trọng: những khoảng chồng nhau chỉ tính một lần.
+300 ms is the part not represented by those two child spans. It may include processing in the parent, uninstrumented waits, or other activities.
 
-Trong giao diện thực tế, hãy xác nhận số liệu đang nói về span riêng, thống kê service, loại span hay một mô hình execution khác. Một số góc nhìn có thể lọc, gộp hoặc diễn giải quan hệ theo quy tắc riêng.
+There is no basis to call the entire 300 ms CPU computation.
 
-### Self time không có nghĩa chưa có phụ thuộc
+## 4. Self time must be read according to the tool's definition
 
-Nếu chờ pool xảy ra ngoài span database, nó có thể nằm trong phần còn lại của handler. Nếu thư viện chưa được instrument, cả lời gọi phụ thuộc có thể không có child span.
+In a timeline model, a parent's self or exclusive time can be understood as the duration not covered by the relevant child span intervals.
 
-Self time cao là điểm bắt đầu điều tra, không phải bằng chứng chắc chắn rằng mã ứng dụng đang tính toán chậm.
+A conceptual expression:
 
-### Self time thấp không loại trừ vấn đề ở bên gọi
+```text
+Self time under the interval model
+= parent duration
+- length of the union of considered child intervals inside the parent.
+```
 
-Một client span dài có thể bao gồm thời gian do cách bên gọi sử dụng pool, request serialization hoặc đường kết nối, tùy ranh giới integration.
+The word "union" matters: overlapping intervals are counted only once.
 
-Không gán mọi duration trong span có tên dịch vụ phụ thuộc thành thời gian CPU của dịch vụ đó.
+In the real UI, confirm whether the metric refers to an individual span, service statistics, span types, or another execution model. Some views filter, group, or interpret relationships using their own rules.
 
-## 5. Song song: không trừ tổng duration các child spans
+### Self time does not mean no dependencies
 
-Giả sử hai lời gọi chạy chồng nhau:
+If pool waiting occurs outside the database span, it can sit in the handler's remaining portion. If a library is uninstrumented, the entire dependency call may lack a child span.
 
-| Span | Bắt đầu | Kết thúc | Duration |
+High self time is a starting point for investigation, not definitive proof that application code is computing slowly.
+
+### Low self time does not rule out caller-side issues
+
+A long client span can include time from how the caller uses pools, request serialization, or connection paths, depending on integration boundaries.
+
+Do not assign every millisecond in a span named after a dependency service to that dependency service's CPU time.
+
+## 5. Parallelism: do not subtract the sum of child span durations
+
+Suppose two calls run with overlap:
+
+| Span | Start | End | Duration |
 | --- | --- | --- | --- |
-| Handler cha | 0 ms | 1.000 ms | 1.000 ms |
+| Parent handler | 0 ms | 1,000 ms | 1,000 ms |
 | Child A | 100 ms | 700 ms | 600 ms |
 | Child B | 300 ms | 800 ms | 500 ms |
 
-Tổng child duration là 1.100 ms. Nếu trừ thẳng khỏi cha, bạn được -100 ms, một kết quả không có ý nghĩa như self time của mô hình này.
+The sum of child durations is 1,100 ms. Subtracting it straight from the parent gives -100 ms, a meaningless result as self time in this model.
 
-Hai khoảng con chồng từ 300 đến 700 ms, tức 400 ms. Hợp khoảng bao phủ từ 100 đến 800 ms:
-
-```text
-Độ dài hợp = 600 + 500 - 400 = 700 ms.
-Phần cha ngoài hợp = 1.000 - 700 = 300 ms.
-```
-
-### Cách đọc timeline
+The two child intervals overlap from 300 to 700 ms, i.e., 400 ms. The union spans from 100 to 800 ms:
 
 ```text
-Cha:  [0 ------------------------------------------------------ 1000]
-A:          [100 ---------------------------- 700]
-B:                      [300 ---------------------- 800]
+Union length = 600 + 500 - 400 = 700 ms.
+Parent portion outside union = 1,000 - 700 = 300 ms.
 ```
 
-Hình vẽ minh họa quan hệ, không theo tỷ lệ tuyệt đối. Bảng thời gian là cơ sở phép tính.
+### How to read the timeline
 
-Bạn đang đo thời gian trôi qua trên trục chung của request, không cộng thời gian mọi việc như thể chúng diễn ra nối tiếp.
+```text
+Parent: [0 ------------------------------------------------------ 1000]
+A:            [100 ---------------------------- 700]
+B:                        [300 ---------------------- 800]
+```
 
-## 6. Span lồng nhiều cấp cũng có thể bị đếm hai lần
+The drawing illustrates relationships, not exact scale. The timestamp table is the basis for calculation.
 
-Thêm một span cháu C nằm trong A:
+You are measuring elapsed time on a shared request axis, not adding everything up as if it ran sequentially.
+
+## 6. Multi-level nested spans can also be double-counted
+
+Add a grandchild span C inside A:
 
 ```text
 A: 100–700 ms.
-C: 200–400 ms, là thao tác bên trong A.
+C: 200–400 ms, an operation inside A.
 ```
 
-Nếu A đã được dùng để xác định khoảng cha được bao phủ, cộng thêm duration C lần nữa sẽ đếm trùng phần nằm trong A.
+If A was already used to determine the covered portion of the parent, adding C's duration again double-counts the portion inside A.
 
-Cần biết phép tính đang dùng direct children, descendants hay những quan hệ đã được công cụ xử lý. Không gom một danh sách tất cả span cùng service rồi trừ mọi duration khỏi root.
+You need to know whether a calculation uses direct children, descendants, or relationships already resolved by the tool. Do not gather a flat list of every span in the service and subtract all durations from the root.
 
-### Lọc span có thể làm cách hiểu thay đổi
+### Filtering spans can change how they are understood
 
-Một chế độ hiển thị có thể ẩn hoặc gộp những span nhất định. Phần không thấy trên màn hình chưa chắc là phần không có trong dữ liệu.
+A display mode can hide or collapse certain spans. What is hidden on screen is not necessarily absent from the data.
 
-Khi đọc self time hoặc khoảng trống, kiểm tra filter và cách biểu diễn. Đừng diễn giải khoảng trống thị giác như thể đã có phép đo CPU ở đó.
+When reading self time or gaps, check filters and representation. Do not interpret a visual gap as if CPU was measured there.
 
-## 7. Thời gian chờ nằm ở đâu phụ thuộc instrumentation
+## 7. Where wait time lives depends on instrumentation
 
-Xét thao tác truy vấn cơ sở dữ liệu:
+Consider a database query operation:
 
 ```text
-Chờ lấy connection từ pool.
-Chuẩn bị request hoặc câu truy vấn.
-Gửi qua mạng.
-Nguồn nhận và xử lý.
-Nhận cùng đọc kết quả.
-Trả connection theo cơ chế ứng dụng.
+Waiting to acquire a connection from the pool.
+Preparing the request or query.
+Sending over the network.
+Target receiving and processing.
+Receiving and reading results.
+Returning the connection per application mechanism.
 ```
 
-Một integration có thể bao quanh một tập bước, integration khác có ranh giới khác. Tên “database query” chưa đủ để biết mọi khoảng chờ đã nằm trong span.
+One integration may wrap one set of steps, while another has different boundaries. The name "database query" is not enough to know every wait is inside the span.
 
-| Ranh giới giả định | Hệ quả khi đọc |
+| Hypothetical boundary | Reading consequence |
 | --- | --- |
-| Span bắt đầu sau khi lấy connection | Chờ pool có thể nằm ngoài span database |
-| Span bao quanh phương thức gồm lấy connection | Một phần chờ pool có thể nằm trong duration đó |
-| Nguồn database có telemetry riêng | Có thể đối chiếu nhưng phải cùng thao tác và ngữ nghĩa thời gian |
-| Chỉ có span phía client | Chưa tách chắc chắn mạng với xử lý phía server |
+| Span starts after acquiring connection | Pool wait may sit outside the database span |
+| Span wraps method including acquiring connection | Part of pool wait may sit inside that duration |
+| Database source has separate telemetry | Can cross-check, but operations and time semantics must match |
+| Client-side span only | Cannot cleanly separate network from server processing |
 
-Cần xác nhận phạm vi của instrumentation đang dùng hoặc bổ sung phép đo phù hợp. Không suy một ranh giới chung cho mọi database client.
+Confirm the scope of the instrumentation in use or add appropriate measurements. Do not assume one universal boundary for every database client.
 
-## 8. Thời gian queue và thời gian xử lý khác nhau
+## 8. Queue time and processing time differ
 
-Một công việc bất đồng bộ có thể có các mốc:
-
-```text
-t0: công việc được tiếp nhận.
-t1: được đưa vào queue.
-t2: worker bắt đầu xử lý.
-t3: worker xử lý xong.
-```
-
-Các đại lượng khái niệm:
+An asynchronous job can have these milestones:
 
 ```text
-Thời gian chờ queue = t2 - t1.
-Thời gian xử lý worker = t3 - t2.
-Thời gian từ tiếp nhận tới hoàn tất = t3 - t0.
+t0: job is accepted.
+t1: placed into the queue.
+t2: worker starts processing.
+t3: worker finishes processing.
 ```
 
-Nếu span worker chỉ bao quanh `t2–t3`, một duration nhỏ không loại trừ người dùng chờ lâu ở queue.
+Conceptual quantities:
 
-### Span producer không tự đo toàn bộ hành trình
+```text
+Queue wait time = t2 - t1.
+Worker processing time = t3 - t2.
+Time from acceptance to completion = t3 - t0.
+```
 
-Span kết thúc khi đưa message vào queue có thể chỉ đo enqueue. Nếu dùng nó như thời gian hoàn tất công việc, sẽ đánh giá thiếu phần chờ và xử lý phía sau.
+If the worker span only wraps `t2–t3`, a small duration does not rule out users waiting a long time in the queue.
 
-Quan hệ producer/consumer có thể dùng parent hoặc những cơ chế liên kết được hỗ trợ theo mô hình. Không mặc định mọi công việc nền luôn là một child span nằm gọn trong đời sống HTTP request.
+### A producer span does not automatically measure the whole journey
 
-### Đồng hồ giữa hệ thống cần được xem xét
+A span ending when a message is pushed to a queue may only measure enqueuing. Using it as job completion time underestimates downstream waiting and processing.
 
-Tính thời gian từ timestamp trên nhiều máy cần đồng hồ và ngữ nghĩa mốc phù hợp. Clock skew có thể làm chênh lệch sai.
+Producer/consumer relationships may use parents or supported linking mechanisms per the model. Do not assume every background job is a child span fitting neatly within an HTTP request's lifetime.
 
-Ưu tiên telemetry cùng cơ chế được thiết kế cho việc đo queue; ghi rõ sai số hoặc giới hạn thay vì coi mọi subtraction timestamp là chính xác.
+### Clocks between systems must be considered
 
-## 9. Async: quan hệ nhân quả không luôn nằm gọn trong khoảng cha
+Computing durations from timestamps across multiple machines requires aligned clocks and matching milestone semantics. Clock skew can distort differences.
 
-Một HTTP handler có thể khởi tạo công việc nền rồi trả response. Span của công việc đó có thể tiếp tục sau khi handler kết thúc theo mô hình instrumentation.
+Prefer telemetry and mechanisms designed for queue measurement; note inaccuracies or limits rather than treating every timestamp subtraction as exact.
 
-Ví dụ:
+## 9. Async: causality does not always fit inside the parent interval
+
+An HTTP handler can launch a background task and return a response. That task's span can continue after the handler finishes under the instrumentation model.
+
+Example:
 
 ```text
 HTTP handler: 0–200 ms.
-Công việc nền được khởi tạo lúc 150 ms, chạy tới 900 ms.
+Background task launched at 150 ms, running until 900 ms.
 ```
 
-Không lấy toàn bộ 750 ms của công việc nền trừ khỏi handler 200 ms. Chúng không có cùng ranh giới bao phủ như ví dụ đồng bộ.
+Do not subtract all 750 ms of the background task from the 200 ms handler. They do not share the same containment boundary as the synchronous example.
 
-Khi tính trên một mô hình khoảng, chỉ phần giao với lifetime cha mới là khoảng có thể liên quan theo cách đó. Tuy nhiên, cách công cụ biểu diễn self time cho quan hệ async phải được đọc theo định nghĩa thực tế.
+When calculating on an interval model, only the intersection with the parent's lifetime can relate in that way. However, how a tool represents self time for async relationships must be read according to its actual definition.
 
-### Kết thúc span quá sớm làm đổi câu hỏi
+### Ending a span too early changes the question
 
-Nếu một method trả future, span phương thức có thể chỉ đo tới lúc trả đối tượng future, tùy integration. Nếu muốn đo tới lúc công việc hoàn tất, cần vòng đời instrumentation phù hợp.
+If a method returns a future, the method span may only measure up to returning the future object, depending on the integration. To measure until the work completes, appropriate instrumentation lifecycles are needed.
 
-Tương tự, để span kéo dài sau khi công việc đã xong cũng làm duration sai. Tên thao tác không sửa được một điểm kết thúc không đúng.
+Similarly, letting a span stay open after work finishes also skews duration. An operation name cannot fix an incorrect end point.
 
-## 10. Đường quyết định thời gian hoàn tất
+## 10. Path determining completion time
 
-Trong một workflow có song song, cải thiện một thao tác chưa chắc làm request nhanh hơn cùng lượng đó.
+In a workflow with parallelism, improving one operation does not automatically make the request faster by that same amount.
 
-Ví dụ đơn giản:
+Simple example:
 
 ```text
-0–100 ms: chuẩn bị chung.
-100–700 ms: nhánh A, dài 600 ms.
-100–800 ms: nhánh B, dài 700 ms.
-800–1.000 ms: xử lý sau khi đợi cả hai nhánh.
+0–100 ms: shared preparation.
+100–700 ms: branch A, 600 ms long.
+100–800 ms: branch B, 700 ms long.
+800–1,000 ms: post-processing after waiting for both branches.
 ```
 
-Request hoàn tất lúc 1.000 ms. Trong mô hình này, nhánh B hoàn tất muộn hơn và quyết định thời điểm bắt đầu phần cuối.
+The request finishes at 1,000 ms. In this model, branch B finishes later and determines when the final section begins.
 
-### Tối ưu A
+### Optimizing A
 
-Nếu A giảm từ 600 xuống 200 ms nhưng B giữ nguyên, phần cuối vẫn đợi tới 800 ms. Tổng thời gian chưa giảm theo 400 ms đã tiết kiệm ở A.
+If A drops from 600 to 200 ms while B stays unchanged, the final section still waits until 800 ms. Total time does not drop by the 400 ms saved on A.
 
-### Tối ưu B
+### Optimizing B
 
-Nếu B giảm từ 700 xuống 500 ms, nó kết thúc lúc 600 ms, nhưng A vẫn tới 700 ms. Phần cuối bắt đầu lúc 700 ms và request còn khoảng 900 ms, theo những giả định không đổi khác.
+If B drops from 700 to 500 ms, it finishes at 600 ms, but A still runs until 700 ms. The final section starts at 700 ms and the request drops to around 900 ms, holding other assumptions constant.
 
-Cải thiện duration B 200 ms chỉ giảm tổng khoảng 100 ms trong ví dụ. Nhánh quyết định có thể thay đổi sau tối ưu.
+Improving B's duration by 200 ms only reduces the total by about 100 ms in this example. The determining branch can shift after optimization.
 
-### Đừng suy từ một span sang mọi request
+### Do not generalize from one span to all requests
 
-Workflow, dữ liệu và lịch chạy có thể khác giữa request. Cần đối chiếu nhiều mẫu cùng số liệu tổng hợp trước khi quyết định một tối ưu có tác động toàn dịch vụ.
+Workflows, data, and scheduling can differ across requests. Cross-check multiple samples and aggregate metrics before deciding an optimization has service-wide impact.
 
-Mô hình đường quyết định giúp đặt giả thuyết, không tự thay thế phép đo sau thay đổi.
+The determining-path model helps form hypotheses; it does not replace post-change measurements.
 
-## 11. Khoảng trống instrumentation chứa nhiều khả năng
+## 11. Instrumentation gaps hold multiple possibilities
 
-Một đoạn handler kéo dài nhưng không có child span có thể gồm:
+A long handler segment without child spans can contain:
 
-- Tính toán CPU.
-- Chờ khóa hoặc condition.
-- Chờ thread pool.
-- Thao tác thư viện chưa được instrument.
-- Serialization hoặc xử lý dữ liệu.
-- Pause của runtime.
-- Công việc async chưa nối context.
+- CPU computation.
+- Lock or condition waiting.
+- Thread pool waiting.
+- Uninstrumented library operations.
+- Serialization or data handling.
+- Runtime pauses.
+- Async work with disconnected context.
 
-Không chọn một khả năng chỉ vì nó quen thuộc. Hỏi dữ liệu nào phân biệt được chúng.
+Do not pick one possibility just because it is familiar. Ask what data distinguishes them.
 
-| Giả thuyết | Bằng chứng cần xem xét |
+| Hypothesis | Evidence to examine |
 | --- | --- |
-| Tính toán CPU | CPU cùng profiling phù hợp với kiểu cần đo |
-| Chờ pool | Metric pool, thời gian acquire hoặc instrumentation ranh giới phù hợp |
-| Chờ khóa | Thread/runtime diagnostics hoặc profiler có khả năng tương ứng |
-| Phụ thuộc chưa instrument | Mã, logs và coverage của integration |
-| Runtime pause | Telemetry runtime cùng thời điểm liên quan |
-| Context async bị mất | Trace tách, cấu hình propagation cùng scope |
+| CPU computation | CPU metrics and profiling suited to what needs measuring |
+| Pool wait | Pool metrics, acquire time, or suitable boundary instrumentation |
+| Lock wait | Thread/runtime diagnostics or capable profiler |
+| Uninstrumented dependency | Code, logs, and integration coverage |
+| Runtime pause | Runtime telemetry at the relevant timestamp |
+| Lost async context | Split traces, propagation config, and scope |
 
-Các công cụ có thể dùng sampling và có giới hạn. Một profile không thấy một stack trong mẫu chưa đủ chứng minh nó không bao giờ xảy ra.
+Tools can use sampling and have limitations. A profile not showing a stack in a sample is not enough to prove it never happens.
 
-## 12. Profiling bổ sung gì cho duration?
+## 12. What does profiling add to duration?
 
-Trace cho cấu trúc thao tác và thời gian theo ranh giới spans. Profiling có thể cung cấp góc nhìn về nơi chương trình sử dụng CPU hoặc chờ theo khả năng profiler và loại profile đang dùng.
+Traces show operation structure and duration within span boundaries. Profiling can provide views of where a program uses CPU or waits, depending on profiler capabilities and profile type.
 
-Cần phân biệt CPU profile với wall-time hoặc những loại dữ liệu khác. Không gọi mọi profile là bản ghi chính xác từng nano giây của request.
+Distinguish CPU profiles from wall-time or other data types. Do not call every profile an exact nanosecond record of a request.
 
-Khi đối chiếu:
+When cross-referencing:
 
-- Dịch vụ, version và môi trường có đúng không?
-- Khoảng thời gian có trùng không?
-- Tập workload có đại diện cho request đang điều tra không?
-- Loại profile đo hoạt động nào?
-- Có cơ chế liên kết profile với span hoặc request theo sản phẩm không?
+- Do service, version, and environment match?
+- Do the time ranges overlap?
+- Is the workload representative of the request under investigation?
+- What activity does that profile type measure?
+- Is there a product-supported way to link profiles to spans or requests?
 
-Không bật một profiler hoặc tính năng mới trên production chỉ để thử mà chưa xác định phạm vi cùng overhead. Trong bài này, mục tiêu là chọn loại bằng chứng cần thiết, chưa thực hiện thay đổi đó.
+Do not turn on a new profiler or feature in production just to test without checking scope and overhead. In this lesson, the goal is choosing the needed evidence, not making that change.
 
-## 13. Client span dài chưa chứng minh server xử lý chậm
+## 13. A long client span does not prove the server processed slowly
 
-Một HTTP client span có thể bao gồm kết nối, truyền dữ liệu, chờ phản hồi hoặc đọc response theo ranh giới instrumentation.
+An HTTP client span can include connecting, transferring data, waiting for a response, or reading the response per instrumentation boundaries.
 
-Server span bên nhận có thể bắt đầu sau một phần thời gian đó. Nếu client duration cao hơn server duration, chênh lệch có thể liên quan những phần ngoài server span hoặc cách đo.
+The receiving server span may start after part of that time. If client duration exceeds server duration, the difference can relate to parts outside the server span or how measurement works.
 
-Không lấy hai duration trừ nhau rồi chắc chắn gọi kết quả là network latency nếu chưa xác nhận:
+Do not subtract the two durations and confidently call the result network latency unless you have confirmed:
 
-- Hai span có thực sự là hai phía của cùng lần gọi không?
-- Có proxy, retry hoặc request trung gian không?
-- Ranh giới bắt đầu/kết thúc có tương đương không?
-- Đồng hồ, stream hoặc đọc body ảnh hưởng thế nào?
-- Có instrumentation thiếu hoặc span được nối sai không?
+- Are the two spans truly both sides of the same call?
+- Are there proxies, retries, or intermediate requests?
+- Are start/end boundaries equivalent?
+- How do clocks, streaming, or body reading affect it?
+- Is instrumentation missing or are spans mislinked?
 
-Propagation đúng giúp tìm quan hệ, nhưng không tự làm mọi interval của hai integration tương đương.
+Proper propagation helps find relationships, but it does not automatically make intervals from two integrations equivalent.
 
-## 14. Đọc timeline giữa nhiều máy với sự thận trọng phù hợp
+## 14. Read multi-machine timelines with appropriate caution
 
-Duration trong một tiến trình và timestamp tuyệt đối dùng để xếp span trên trace có vai trò khác nhau. Clock skew giữa máy có thể làm các khoảng trông lệch nhau.
+In-process duration and absolute timestamps used to position spans on a trace play different roles. Clock skew between machines can make intervals look shifted.
 
-Một giao diện có thể có cơ chế xử lý hoặc điều chỉnh biểu diễn. Không mặc định vị trí trên màn hình là đồng hồ vật lý hoàn hảo của mọi hệ thống.
+An interface may apply handling or display adjustments. Do not assume screen positions represent a perfect physical clock across every system.
 
-Khi gặp span con dường như bắt đầu trước cha hoặc kết thúc sau ngoài dự kiến, kiểm tra:
+When seeing a child span that appears to start before its parent or end unexpectedly late, check:
 
-- Quan hệ có phải async hoặc link không?
-- Context cùng parent có đúng không?
-- Clock sync và đơn vị timestamp có vấn đề không?
-- Span bị kết thúc sai trong instrumentation thủ công không?
-- Cách công cụ hiển thị và những span bị thiếu là gì?
+- Is the relationship async or a link?
+- Are context and parent correct?
+- Are there clock sync or timestamp unit issues?
+- Was the span closed incorrectly in manual instrumentation?
+- How does the tool display it, and which spans are missing?
 
-Không “sửa” bằng cách cắt duration hoặc đổi ID bằng tay để cây trông hợp lý. Xác định nguyên nhân và hợp đồng instrumentation.
+Do not "fix" it by trimming durations or altering IDs by hand so the tree looks neat. Identify the cause and instrumentation contract.
 
-## 15. Tình huống minh họa: handler self time cao
+## 15. Illustrative scenario: high handler self time
 
-Một handler có duration khoảng 1.000 ms. Hai child spans tuần tự chỉ bao phủ 300 ms. Phần còn lại theo mô hình khoảng là khoảng 700 ms. CPU trung bình host gần mức nền.
+A handler has a duration of about 1,000 ms. Two sequential child spans cover only 300 ms. The remainder under the interval model is about 700 ms. Host average CPU is near baseline.
 
-Một kết luận quá sớm là “700 ms mã ứng dụng chạy CPU”. Một quy trình tốt hơn:
+A premature conclusion is "700 ms of application code running CPU." A better workflow:
 
-1. Xác nhận span bắt đầu và kết thúc đúng handler.
-2. Xem child spans có bị lọc hoặc thiếu do coverage không.
-3. Kiểm tra mã có lấy connection trước khi span database bắt đầu không.
-4. Xem queue, pool, thread hoặc runtime telemetry theo khả năng hiện có.
-5. Đối chiếu logs cùng request hoặc trace context được phép.
-6. Bổ sung một ranh giới instrumentation nhỏ trong lab nếu cần phân biệt giả thuyết.
+1. Confirm the span starts and ends at the right handler boundaries.
+2. Check if child spans are filtered or missing due to coverage.
+3. Check whether code acquires a connection before the database span starts.
+4. Inspect queue, pool, thread, or runtime telemetry as available.
+5. Cross-check logs with authorized request or trace context.
+6. Add a small instrumentation boundary in a lab if needed to separate hypotheses.
 
-Giả sử sau kiểm tra phát hiện 600 ms chờ lấy connection xảy ra ngoài span truy vấn. Khi đó, phần self time lớn chứa wait đáng kể.
+Suppose inspection reveals 600 ms spent waiting for a connection outside the query span. Then the large self time contains substantial waiting.
 
-Dữ liệu này hỗ trợ hướng điều tra pool và những yếu tố khiến connection bị giữ. Nó chưa tự chứng minh phải tăng pool; cần đánh giá nguồn, cấu hình, transaction và tải phụ thuộc.
+This data supports investigating pools and what holds connections. It does not prove you must increase pool size; evaluate resources, config, transactions, and downstream load.
 
-## 16. Tình huống minh họa: tổng child time lớn hơn request
+## 16. Illustrative scenario: total child time exceeds request
 
-Một request 1.000 ms có hai child spans A 600 ms và B 500 ms. Người điều tra cộng thành 1.100 ms rồi báo dữ liệu sai.
+A 1,000 ms request has two child spans: A at 600 ms and B at 500 ms. An investigator adds them to 1,100 ms and reports bad data.
 
-Cần kiểm tra timeline. Nếu A là 100–700 ms và B là 300–800 ms, chúng chồng 400 ms. Không có mâu thuẫn chỉ từ tổng duration lớn hơn cha.
+Check the timeline. If A is 100–700 ms and B is 300–800 ms, they overlap for 400 ms. There is no contradiction just from the sum of durations exceeding the parent.
 
-Những điều có thể hỏi tiếp:
+Questions to ask next:
 
-- Hai nhánh có thực sự chạy song song không?
-- Handler chờ cả hai hay chỉ một nhánh?
-- Phần sau khi join làm gì?
-- Có thao tác nào nằm ngoài lifetime cha không?
-- Đường quyết định hoàn tất là nhánh nào trong mẫu này?
+- Do the two branches actually run in parallel?
+- Does the handler wait for both or only one branch?
+- What happens after the join?
+- Does any operation extend outside the parent's lifetime?
+- Which branch determines completion in this sample?
 
-Trace phản ánh quan hệ cùng khoảng thời gian. Cách cộng phải phù hợp với workflow, không chỉ số lượng dòng trong bảng spans.
+Traces reflect relationships and time intervals. Summation must match the workflow, not just the row count in the spans table.
 
-## 17. So thống kê nhiều request cần giữ cùng định nghĩa
+## 17. Comparing statistics across requests requires keeping the same definition
 
-Một self time trung bình, P95 duration hoặc tổng child time qua nhiều request có thể đại diện những phép tổng hợp khác nhau.
+An average self time, P95 duration, or total child time across many requests can represent different aggregations.
 
-Không lấy:
+Do not take:
 
 ```text
-P95 duration cha - P95 duration con
+Parent P95 duration - Child P95 duration
 ```
 
-rồi gọi kết quả là P95 self time. Hai phân vị có thể thuộc những request khác nhau và không hỗ trợ phép trừ đó theo ý nghĩa mong muốn.
+and call the result P95 self time. The two percentiles can belong to different requests and do not support subtraction for that intended meaning.
 
-Tương tự, trung bình P95 từng instance không tự là P95 toàn dịch vụ.
+Similarly, averaging per-instance P95 is not automatically the service-wide P95.
 
-Khi cần thống kê self time, kiểm tra metric hoặc công cụ có định nghĩa phù hợp không. Nếu tính trên từng trace lab, giữ từng cặp khoảng của cùng request trước khi tổng hợp theo phương pháp rõ ràng.
+When self-time statistics are needed, check whether metrics or tools have an appropriate definition. If computing across lab traces, keep paired intervals per request before aggregating via a clear method.
 
-### Tập mẫu có thể không đại diện toàn lưu lượng
+### Sample sets may not represent all traffic
 
-Trace được giữ chịu sampling và chính sách dữ liệu. Một tập toàn request chậm không thể được gọi là phân bố độ trễ của mọi request.
+Retained traces are subject to sampling and data policies. A set full of slow requests cannot be called the latency distribution of all requests.
 
-Dùng trace để hiểu cơ chế mẫu và số liệu phù hợp để đánh giá tần suất cùng tác động toàn dịch vụ.
+Use traces to understand sample mechanisms and use proper metrics to evaluate prevalence and service-wide impact.
 
-## 18. Thiết kế instrumentation để phân biệt chờ và xử lý
+## 18. Designing instrumentation to distinguish waiting from processing
 
-Không cần tạo span cho mọi method. Chọn những ranh giới giúp kiểm tra giả thuyết:
+There is no need to create spans for every method. Pick boundaries that help test hypotheses:
 
 ```text
-Chờ lấy tài nguyên, nếu cần đo và có cơ chế phù hợp.
-Thực hiện một giai đoạn nghiệp vụ.
-Lời gọi phụ thuộc.
-Thời gian trong queue hoặc quá trình xử lý nền theo mô hình hỗ trợ.
+Waiting to acquire resources, if measurement is needed and a suitable mechanism exists.
+Executing a business phase.
+Dependency calls.
+Queue time or background processing per supported models.
 ```
 
-Tránh một span có tên “CPU work” khi nó bao gồm cả I/O và chờ mà chưa được tách.
+Avoid naming a span "CPU work" when it includes unseparated I/O and waiting.
 
-Bảo đảm:
+Ensure:
 
-- Scope cùng parent context đúng.
-- Span kết thúc khi công việc đã hoàn tất theo hợp đồng.
-- Async, exception, timeout và hủy được xử lý.
-- Không tạo trùng với instrumentation tự động.
-- Thuộc tính có tập giá trị phù hợp, không đưa request ID vào tên resource.
+- Correct scope and parent context.
+- Spans finish when the work completes per contract.
+- Async, exceptions, timeouts, and cancellations are handled.
+- No duplicates against auto-instrumentation.
+- Attributes have bounded value sets; do not put request IDs in resource names.
 
-Đo overhead cùng dữ liệu sinh thêm ở phạm vi đại diện. Chi tiết có ích là chi tiết giúp quyết định, không phải số span tối đa có thể tạo.
+Measure overhead and added data volume in a representative scope. Useful detail is detail that informs decisions, not the maximum number of spans possible.
 
-## 19. Quy trình điều tra một span dài
+## 19. Process for investigating a long span
 
-1. Xác nhận đúng service, env, version, resource và request mẫu.
-2. Đọc định nghĩa ranh giới của span.
-3. Xem các child spans cùng quan hệ tuần tự, lồng hoặc song song.
-4. Phân biệt phần được child intervals bao phủ với phần chưa có giải thích.
-5. Kiểm tra async, span thiếu hoặc lệch clock nếu timeline bất thường.
-6. Đặt những giả thuyết về CPU, pool, queue, I/O hoặc runtime.
-7. Chọn metrics, logs, profile hoặc diagnostics có khả năng phân biệt.
-8. Kiểm chứng trong đúng khoảng và tập workload.
-9. Sau hành động, đo tác động lên duration tổng cùng lỗi và lưu lượng.
+1. Confirm the right service, env, version, resource, and sample request.
+2. Read the span's boundary definition.
+3. Inspect child spans and sequential, nested, or parallel relationships.
+4. Separate what child intervals cover from what remains unexplained.
+5. Check async, missing spans, or clock skew if the timeline looks unusual.
+6. Form hypotheses about CPU, pools, queues, I/O, or runtime.
+7. Pick metrics, logs, profiles, or diagnostics capable of distinguishing them.
+8. Verify within the right timeframe and workload.
+9. After action, measure impact on total duration alongside errors and traffic.
 
-Một child span giảm duration không đủ xác nhận trải nghiệm cải thiện nếu nó không nằm trên đường quyết định, hoặc lỗi đã tăng làm request thất bại nhanh hơn.
+A child span dropping in duration is insufficient to confirm improved experience if it is not on the determining path, or if errors rose making requests fail faster.
 
-Không chỉnh hệ thống chỉ vì màu của một phần timeline lớn. Gắn bằng chứng với hành động dự kiến.
+Do not tune the system just because one timeline block has a large color bar. Tie evidence to the intended action.
 
-## 20. Mẫu ghi nhận phân tích thời gian
+## 20. Template for recording timing analysis
 
 ```text
-Trace / request mẫu được phép:
+Authorized trace / sample request:
 Service / env / version / resource:
-Khoảng thời gian và đơn vị:
+Time range and units:
 
-Span chính và ranh giới đo:
+Main span and measurement boundary:
 Duration:
-Những child intervals liên quan:
-Quan hệ: tuần tự / song song / async / link
-Cách tính phần bao phủ và phần còn lại:
-Định nghĩa self hoặc execution time của góc nhìn đã kiểm tra:
+Relevant child intervals:
+Relationship: sequential / parallel / async / link
+How covered and remaining portions are calculated:
+Self or execution time definition of the checked view:
 
-Những khoảng chờ đã có bằng chứng:
-Những khoảng chưa được instrument:
-Giả thuyết CPU hoặc runtime:
-Metrics / logs / profile đối chiếu:
-Clock hoặc dữ liệu thiếu cần xem xét:
+Wait intervals with evidence:
+Uninstrumented intervals:
+CPU or runtime hypotheses:
+Cross-referenced metrics / logs / profiles:
+Clock or missing-data caveats to consider:
 
-Thao tác trên đường quyết định hoàn tất:
-Hành động thử và kết quả tổng request:
-Giới hạn suy rộng từ mẫu trace:
-Bước kiểm tra tiếp theo:
+Operation on the completion-determining path:
+Trial action and overall request outcome:
+Limits on generalizing from the trace sample:
+Next verification step:
 ```
 
-Không đưa secret, payload nhạy cảm hoặc dump tiến trình không cần thiết vào báo cáo. Dùng mã tham chiếu và dữ liệu lab theo quyền phù hợp.
+Do not include secrets, sensitive payloads, or unnecessary process dumps in reports. Use reference IDs and lab data per appropriate permissions.
 
-## 21. Bài tập thực hành tư duy
+## 21. Thinking exercise
 
-Một span cha chạy từ 0 tới 1.000 ms. Child A chạy 100–700 ms, child B chạy 300–800 ms. Một child của A chạy 200–400 ms. Sau khi đợi A và B, handler còn xử lý tới 1.000 ms.
+A parent span runs from 0 to 1,000 ms. Child A runs 100–700 ms, child B runs 300–800 ms. A child of A runs 200–400 ms. After waiting for A and B, the handler processes until 1,000 ms.
 
-Hãy trả lời:
+Answer:
 
-1. Tổng duration A và B là bao nhiêu?
-2. Độ dài hợp hai khoảng là bao nhiêu?
-3. Phần cha ngoài hợp là bao nhiêu theo mô hình của bài?
-4. Vì sao không trừ thêm 200 ms của span cháu lần nữa?
-5. Phần còn lại có chắc là CPU time không?
-6. Nếu A nhanh hơn nhưng B giữ nguyên và còn là nhánh kết thúc muộn, request có thể thay đổi thế nào?
-7. Cần bằng chứng gì để phân biệt chờ pool với tính toán trong phần chưa có child span?
-8. Nếu công việc nền kéo dài sau khi cha kết thúc, phép tính cùng cách diễn giải cần xem lại ra sao?
+1. What is the sum of durations A and B?
+2. What is the length of the union of the two intervals?
+3. What is the parent portion outside the union under the lesson's model?
+4. Why do we not subtract the grandchild's 200 ms again?
+5. Is the remaining portion guaranteed to be CPU time?
+6. If A becomes faster while B stays the same and remains the later-finishing branch, how might the request change?
+7. What evidence is needed to distinguish pool waiting from computation in the unspanned portion?
+8. If background work continues after the parent finishes, how must the calculation and interpretation be revisited?
 
-Bài làm đạt yêu cầu khi dùng hợp khoảng, giữ đúng ranh giới và không biến phần chưa quan sát thành một kết luận nguyên nhân.
+A satisfactory answer uses interval unions, respects boundaries, and does not turn unobserved parts into a causal conclusion.
 
-## 22. Tự kiểm tra
+## 22. Self-check
 
-1. Elapsed duration khác CPU time ở đối tượng đo nào?
-2. Duration cha bao gồm child spans như thế nào trong mô hình đồng bộ?
-3. Self time theo mô hình khoảng cần dùng hợp thay vì tổng vì sao?
-4. Một wait chưa instrument có thể nằm trong self time ra sao?
-5. Ranh giới database hoặc HTTP client quyết định những loại thời gian nào nằm bên trong?
-6. Queue wait, worker time và end-to-end time khác nhau thế nào?
-7. Async cùng clock skew có thể làm timeline cần được xem xét thêm ra sao?
-8. Vì sao trừ hai P95 không tự cho P95 phần thời gian còn lại?
-9. Bằng chứng nào cần có để kết luận một tối ưu span đã giảm tác động người dùng?
+1. What does elapsed duration measure differently from CPU time?
+2. How does parent duration include child spans in a synchronous model?
+3. Why does self time in the interval model require union instead of sum?
+4. How can an uninstrumented wait appear inside self time?
+5. How do database or HTTP client boundaries decide which wait types sit inside?
+6. How do queue wait, worker time, and end-to-end time differ?
+7. How can async work and clock skew make a timeline require closer inspection?
+8. Why does subtracting two P95s not automatically give the P95 of the remaining time?
+9. What evidence is needed to conclude a span optimization reduced user impact?
 
-Hãy trả lời bằng các mốc bắt đầu, kết thúc và những khoảng chồng nhau cụ thể. Đọc thời gian đúng giúp trace trở thành bản đồ kiểm tra giả thuyết, đồng thời giữ rõ phần nào đã được đo và phần nào còn cần dữ liệu để giải thích.
+Answer using concrete start, end, and overlapping intervals. Reading time accurately turns traces into a map for testing hypotheses while keeping clear what has been measured and what still needs data to explain.

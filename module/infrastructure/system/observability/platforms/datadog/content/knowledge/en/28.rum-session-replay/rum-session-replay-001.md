@@ -1,416 +1,416 @@
-# Phân biệt trải nghiệm người dùng thực và kiểm thử tổng hợp
+# Distinguishing Real User Experience from Synthetic Testing
 
-Một trang web có thể trả HTTP 200 nhưng nút thanh toán không hoạt động. Một kịch bản kiểm thử có thể chạy thành công từ một location, trong khi khách hàng dùng điện thoại cũ trên mạng chậm vẫn gặp lỗi. Ngược lại, khi chưa có ai truy cập, dữ liệu người dùng thực có thể im lặng dù trang đăng nhập đã hỏng.
+A web page can return HTTP 200 while the checkout button does not work. A test script can pass from one location while customers on older phones over slow networks still encounter errors. Conversely, when no one is visiting yet, real user data can stay silent even though the login page is broken.
 
-Real User Monitoring (RUM) và Synthetic Monitoring giúp quan sát hai nguồn bằng chứng khác nhau. RUM mô tả những phiên sử dụng được thu thập từ ứng dụng; Synthetics chủ động chạy các yêu cầu hoặc hành trình đã định nghĩa. Sử dụng cùng nhau giúp xác định cả tác động thực tế và khả năng hoạt động của những luồng quan trọng.
+Real User Monitoring (RUM) and Synthetic Monitoring observe two different sources of evidence. RUM describes usage sessions collected from the application; Synthetics actively runs predefined requests or journeys. Using them together helps identify both actual user impact and the availability of critical flows.
 
-Bài thuộc chương RUM và Session Replay của module Datadog. Nội dung tập trung vào ứng dụng web để giải thích khái niệm, cách chọn tín hiệu, đọc kết quả, liên kết với APM và tổ chức một bài thực hành. Datadog cũng có các SDK và khả năng theo dõi ứng dụng di động; không nên áp nguyên cấu hình Browser SDK cho nền tảng khác.
+This lesson belongs to the RUM and Session Replay chapter of the Datadog module. The content focuses on web applications to explain concepts, signal selection, reading results, linking with APM, and organizing a hands-on lab. Datadog also provides SDKs and tracking capabilities for mobile applications; Browser SDK configurations should not be applied directly to other platforms.
 
-## 1. Khác biệt nằm ở cách tạo bằng chứng
+## 1. The Difference Lies in How Evidence Is Generated
 
-### 1.1. RUM: quan sát phiên sử dụng của ứng dụng
+### 1.1. RUM: Observing Application Usage Sessions
 
-Datadog RUM thu dữ liệu về hiệu năng, lỗi và hoạt động của người dùng trong ứng dụng đã được instrument. Các sự kiện như session, view, action, resource và error tạo nên bối cảnh của một hành trình được quan sát. [Tổng quan RUM](https://docs.datadoghq.com/real_user_monitoring/), [RUM Browser Data Collected](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/data_collected/).
+Datadog RUM collects data on performance, errors, and user activity in an instrumented application. Events such as sessions, views, actions, resources, and errors form the context of an observed journey. [RUM Overview](https://docs.datadoghq.com/real_user_monitoring/), [RUM Browser Data Collected](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/data_collected/).
 
-Ví dụ một khách hàng:
-
-```text
-Mở trang sản phẩm trên điện thoại
-→ chọn một mặt hàng
-→ mở giỏ hàng
-→ bấm thanh toán
-→ gặp lỗi JavaScript
-→ rời trang
-```
-
-RUM giúp tìm những câu hỏi như:
-
-- Lỗi tập trung ở phiên bản frontend nào?
-- Một nhóm trình duyệt hoặc thiết bị có chậm hơn nhóm khác không?
-- View nào có nhiều phiên gặp vấn đề?
-- Resource hoặc thao tác nào xuất hiện trước lỗi?
-- Có bao nhiêu phiên được quan sát bị ảnh hưởng?
-
-Từ “thực” không có nghĩa tự động thu được mọi người dùng, mọi thao tác hoặc mọi lỗi. SDK phải chạy, cấu hình cho phép thu thập, phiên phải nằm trong phạm vi lấy mẫu và dữ liệu phải tới hệ thống quan sát.
-
-### 1.2. Synthetics: chủ động thực hiện một phép kiểm tra
-
-Datadog Synthetic Monitoring chạy các phép kiểm tra tự động cho ứng dụng và endpoint. Browser test mô phỏng một chuỗi thao tác, còn HTTP/API test kiểm tra yêu cầu và phản hồi theo các điều kiện đã đặt. [Synthetic Monitoring](https://docs.datadoghq.com/synthetics/), [HTTP Testing](https://docs.datadoghq.com/synthetics/api_tests/http_tests/).
-
-Ví dụ một browser test:
+For example, a customer:
 
 ```text
-Mở trang đăng nhập
-→ dùng tài khoản kiểm thử
-→ mở sản phẩm mẫu
-→ thêm vào giỏ
-→ xác nhận giỏ hiển thị đúng mặt hàng
+Opens product page on mobile
+→ selects an item
+→ opens cart
+→ clicks checkout
+→ encounters a JavaScript error
+→ leaves the page
 ```
 
-Kịch bản được chạy theo cấu hình: location, trình duyệt, kích thước thiết bị, lịch chạy và assertions. Kết quả trả lời: “Trong lần chạy này, với điều kiện đã cấu hình, các bước có đạt điều kiện không?”
+RUM helps investigate questions such as:
 
-Nó không tự trả lời: “Mọi khách hàng đều thao tác thành công”. Một hành trình kiểm thử chỉ bao phủ các trạng thái, dữ liệu và điều kiện đã chọn.
+- Which frontend version has the highest concentration of errors?
+- Is one browser or device group slower than another?
+- Which views have many sessions experiencing issues?
+- Which resources or actions appeared before the error?
+- How many observed sessions are affected?
 
-### 1.3. Sơ đồ nguồn dữ liệu
+The word "real" does not mean automatically capturing every user, every action, or every error. The SDK must run, the configuration must allow collection, the session must fall within sampling scope, and the data must reach the observability platform.
+
+### 1.2. Synthetics: Actively Executing a Check
+
+Datadog Synthetic Monitoring runs automated checks for applications and endpoints. Browser tests simulate a sequence of user interactions, while HTTP/API tests verify requests and responses against defined conditions. [Synthetic Monitoring](https://docs.datadoghq.com/synthetics/), [HTTP Testing](https://docs.datadoghq.com/synthetics/api_tests/http_tests/).
+
+Example of a browser test:
+
+```text
+Open login page
+→ use test account
+→ open sample product
+→ add to cart
+→ verify cart displays the expected item
+```
+
+The script runs according to configuration: location, browser, device dimensions, schedule, and assertions. The result answers: "In this run, under the configured conditions, did the steps meet the criteria?"
+
+It does not automatically answer: "All customers are completing actions successfully." A test journey only covers the selected states, data, and conditions.
+
+### 1.3. Data Source Diagram
 
 ```mermaid
 flowchart LR
-    U[Người dùng sử dụng ứng dụng] --> A[Ứng dụng đã instrument]
-    A --> R[RUM: phiên, view, resource, lỗi]
-    T[Kịch bản và lịch kiểm thử] --> W[Runner tại location đã chọn]
+    U[Users using the application] --> A[Instrumented application]
+    A --> R[RUM: sessions, views, resources, errors]
+    T[Test scripts and schedules] --> W[Runner at selected location]
     W --> A
-    W --> S[Synthetics: kết quả từng lần chạy]
-    R --> D[Đối chiếu tác động và nguyên nhân]
+    W --> S[Synthetics: per-run results]
+    R --> D[Correlate impact and root cause]
     S --> D
-    A --> B[Backend đã instrument]
+    A --> B[Instrumented backend]
     B --> P[APM, logs, metrics]
     P --> D
 ```
 
-Sơ đồ mô tả các đường quan sát. Việc nối dữ liệu frontend tới trace backend cần cấu hình correlation phù hợp; không phải mọi request trong RUM tự có một trace được lưu.
+The diagram illustrates the observation paths. Connecting frontend data to backend traces requires appropriate correlation configuration; not every request in RUM automatically has a stored trace.
 
-## 2. So sánh theo câu hỏi vận hành
+## 2. Comparison by Operational Questions
 
-| Tiêu chí | RUM từ phiên người dùng | Kiểm thử tổng hợp |
+| Criterion | RUM from user sessions | Synthetic testing |
 | --- | --- | --- |
-| Nguồn hoạt động | Những phiên sử dụng được SDK quan sát | Runner chủ động chạy yêu cầu hoặc kịch bản |
-| Mức kiểm soát điều kiện | Đa dạng theo người dùng, thiết bị, mạng và trạng thái | Chọn trước location, dữ liệu và các bước kiểm tra |
-| Cần có lưu lượng người dùng | Có, đối với tín hiệu từ phiên thật | Không cần khách hàng đang sử dụng |
-| Phát hiện ngoài giờ | Phụ thuộc có phiên được quan sát | Có thể chạy theo lịch đã cấu hình |
-| Phạm vi hành trình | Những gì người dùng thực sự làm và SDK thu được | Những gì kịch bản thực hiện |
-| Đánh giá tác động | Phân tích nhóm phiên/đối tượng được quan sát | Đánh giá các lần chạy và điều kiện kiểm thử |
-| Mục đích điều tra | Ai gặp vấn đề, ở đâu, sau hành động gì | Có tái hiện theo điều kiện đã chọn hay không |
-| Giới hạn chính | Lấy mẫu, độ phủ SDK, consent, thiếu hoặc thiên lệch dữ liệu | Phạm vi kịch bản, location, dữ liệu và assertion |
-| Kết quả “tốt” nghĩa là | Tập dữ liệu đang xem đáp ứng chỉ số đã chọn | Kịch bản đạt các điều kiện trong các lần chạy đó |
-| Vai trò bổ sung | Cho biết trải nghiệm thực tế đang xảy ra | Kiểm tra chủ động các luồng quan trọng |
+| Activity source | Usage sessions observed by the SDK | Runner actively executes requests or scripts |
+| Condition control | Varies by user, device, network, and state | Pre-selected location, data, and test steps |
+| Requires user traffic | Yes, for signals from real sessions | No active customers required |
+| Off-hours detection | Depends on whether sessions are observed | Can run on a configured schedule |
+| Journey scope | What users actually do and the SDK captures | What the script executes |
+| Impact assessment | Analyzes observed session/audience groups | Evaluates test runs and test conditions |
+| Investigation purpose | Who is affected, where, after what action | Whether it reproduces under selected conditions |
+| Main limitations | Sampling, SDK coverage, consent, missing or biased data | Script coverage, location, data, and assertions |
+| A "good" result means | The viewed dataset meets the selected metrics | The script met the assertions in those runs |
+| Complementary role | Shows actual experience currently happening | Proactively checks critical flows |
 
-Một cách áp dụng là dùng Synthetics để kiểm tra “cửa có mở không” theo một đường đi cụ thể, rồi dùng RUM để biết những người đã bước vào đang trải nghiệm ra sao. Đây chỉ là cách diễn giải; cần giữ các ranh giới kỹ thuật bên dưới để không kết luận quá mức.
+One practical approach is to use Synthetics to check "is the door open" along a specific path, and then use RUM to see how people who walked through are experiencing it. This is only an interpretation aid; the technical boundaries below must be maintained to avoid over-concluding.
 
-## 3. RUM quan sát những gì trong một phiên web?
+## 3. What Does RUM Observe in a Web Session?
 
-### 3.1. Phân biệt các loại sự kiện
+### 3.1. Distinguishing Event Types
 
-| Loại | Ví dụ trong trang thương mại | Điều có thể giúp điều tra |
+| Type | Example on an e-commerce site | What it helps investigate |
 | --- | --- | --- |
-| Session | Một hành trình truy cập được theo dõi | Nhóm thiết bị, trình duyệt, môi trường và chuỗi view |
-| View | Trang chi tiết sản phẩm hoặc màn hình giỏ hàng | Hiệu năng và lỗi trong bối cảnh trang |
-| Action | Bấm nút thêm vào giỏ | Thao tác và chuỗi hoạt động |
-| Resource | Tải JavaScript, ảnh hoặc gọi Fetch/XHR | Tài nguyên chậm, lỗi mạng và request liên quan |
-| Error | Ngoại lệ frontend được thu thập | Kiểu lỗi và bối cảnh phiên |
-| Long task | Công việc làm nghẽn main thread | Khả năng UI chậm phản hồi |
+| Session | A tracked visit journey | Device group, browser, environment, and sequence of views |
+| View | Product detail page or cart screen | Performance and errors in page context |
+| Action | Clicking the add-to-cart button | Interactions and activity sequence |
+| Resource | Loading JavaScript, images, or Fetch/XHR calls | Slow resources, network errors, and related requests |
+| Error | Collected frontend exceptions | Error types and session context |
+| Long task | Work blocking the main thread | Potential UI unresponsiveness |
 
-Đây là các nhóm sự kiện Browser RUM được Datadog mô tả; tập dữ liệu thực còn phụ thuộc cấu hình và khả năng hỗ trợ của trình duyệt/SDK. [RUM Browser Data Collected](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/data_collected/).
+These are the Browser RUM event categories described by Datadog; the actual dataset also depends on configuration and browser/SDK support. [RUM Browser Data Collected](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/data_collected/).
 
-Một session không đồng nghĩa một con người duy nhất. Một người có thể tạo nhiều session trên nhiều thiết bị hoặc sau các mốc kết thúc phiên. Số session vì vậy không nên được báo thành số khách hàng duy nhất nếu chưa có cách định danh và định nghĩa phù hợp.
+One session does not equal one unique person. One person can generate multiple sessions across devices or after session expiration boundaries. Session count should therefore not be reported as unique customer count without proper identification and definitions.
 
-### 3.2. Đo trải nghiệm khác với chỉ đo server
+### 3.2. Measuring Experience Differs from Measuring Only the Server
 
-Giả sử request lấy sản phẩm mất 150 ms trên backend nhưng ảnh và JavaScript cần thêm nhiều giây để tải và hiển thị. Backend có thể nhanh trong phạm vi xử lý của nó, còn người dùng vẫn thấy trang chậm.
+Suppose a product fetch request takes 150 ms on the backend, but images and JavaScript take several additional seconds to load and render. The backend may be fast within its processing scope, yet users still perceive the page as slow.
 
-Ngược lại, giao diện có thể hiển thị khung nhanh nhưng hành động thanh toán chờ API rất lâu. Để hiểu tác động, cần đo đúng phần trải nghiệm đang quan tâm:
+Conversely, the UI may render a frame quickly while the checkout action waits a long time on an API. To understand impact, measure the exact part of the experience you care about:
 
 ```text
-Server xử lý request
-≠ toàn bộ thời gian mạng
-≠ thời điểm nội dung chính hiển thị
-≠ thời gian UI phản hồi thao tác
-≠ thời gian nghiệp vụ hoàn tất
+Server request processing
+≠ total network time
+≠ time main content becomes visible
+≠ time UI responds to interaction
+≠ time business operation completes
 ```
 
-Các phép đo này có quan hệ nhưng không thay thế nhau. Đừng dùng một giá trị “latency” chung cho tất cả mà không ghi điểm bắt đầu và kết thúc.
+These measurements are related but do not replace one another. Do not use a single generic "latency" value for everything without documenting the start and end points.
 
-### 3.3. Core Web Vitals là một phần của bức tranh
+### 3.3. Core Web Vitals Are Part of the Picture
 
-Với ứng dụng web, có thể xem:
+For web applications, you can examine:
 
-- LCP: thời gian liên quan tới việc nội dung lớn nhất được hiển thị.
-- INP: mức đáp ứng của trang với tương tác.
-- CLS: mức dịch chuyển bố cục không mong đợi.
+- LCP: timing related to when the largest content element is rendered.
+- INP: page responsiveness to user interactions.
+- CLS: amount of unexpected layout shift.
 
-Datadog có dữ liệu và công cụ phân tích các chỉ số này; giá trị từ người dùng thực có thể khác môi trường kiểm thử cố định. Một số vital chỉ xuất hiện khi đáp ứng điều kiện trình duyệt và hành vi tương ứng. [Theo dõi hiệu năng trang](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/monitoring_page_performance/).
+Datadog provides data and tools to analyze these metrics; values from real users can differ from fixed test environments. Certain vitals only appear when the corresponding browser support and user behavior conditions are met. [Monitoring Page Performance](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/monitoring_page_performance/).
 
-Ví dụ một view không có INP chưa chắc là lỗi thu thập; người dùng có thể chưa tương tác. Không thay giá trị thiếu thành 0 để đưa view đó vào nhóm “phản hồi hoàn hảo”.
+For example, a view without an INP value is not necessarily a collection failure; the user may not have interacted with the page. Never replace missing values with 0 to classify that view as "perfect responsiveness."
 
-Một chỉ số hiển thị tốt cũng chưa chứng minh bước nghiệp vụ thành công. Trang có thể vẽ nhanh nhưng hiển thị giá sai hoặc nút gửi không tạo yêu cầu. Cần liên hệ hiệu năng với lỗi và hành động quan trọng của ứng dụng.
+Good visual metrics also do not prove a business step succeeded. A page can paint quickly yet display the wrong price or have a submit button that sends no request. Correlate performance with errors and key application actions.
 
-## 4. Synthetic API test và browser test kiểm tra hai phạm vi khác nhau
+## 4. Synthetic API Tests and Browser Tests Check Different Scopes
 
-### 4.1. HTTP/API test kiểm tra điều kiện phản hồi
+### 4.1. HTTP/API Tests Check Response Conditions
 
-Một HTTP test có thể gửi request và kiểm tra status, thời gian phản hồi, header hoặc nội dung body. Nó có thể chạy theo lịch, theo yêu cầu hoặc trong luồng CI/CD được cấu hình. [Datadog HTTP Testing](https://docs.datadoghq.com/synthetics/api_tests/http_tests/).
+An HTTP test can send a request and check status, response time, headers, or body content. It can run on a schedule, on demand, or within a configured CI/CD pipeline. [Datadog HTTP Testing](https://docs.datadoghq.com/synthetics/api_tests/http_tests/).
 
-Ví dụ:
+Example:
 
 ```text
 GET https://shop.lab.example.com/api/catalog/health
 
 Assertions:
-- HTTP status là 200
-- Body có trường status bằng "ok"
-- Thời gian phản hồi dưới ngưỡng lab đã chọn
+- HTTP status is 200
+- Body has field status equal to "ok"
+- Response time is below the selected lab threshold
 ```
 
-Nếu chỉ kiểm tra status 200, trang lỗi được bọc trong response 200 có thể vẫn “đạt”. Assertion cần phản ánh điều đang muốn xác nhận.
+If you only assert status 200, an error page wrapped inside a 200 response can still "pass." Assertions must reflect what you actually intend to verify.
 
-API test không thực thi toàn bộ hành vi DOM, CSS và JavaScript của trang như browser test. Vì vậy:
+An API test does not execute full DOM, CSS, and JavaScript behavior of a page like a browser test does. Therefore:
 
 ```text
-API trả đúng
-  nhưng JavaScript frontend lỗi
-  → HTTP test có thể đạt
-  → người dùng vẫn không hoàn tất thao tác
+API responds correctly
+  but frontend JavaScript fails
+  → HTTP test can pass
+  → users still cannot complete the action
 ```
 
-Một API test nhỏ phù hợp để phân biệt lỗi endpoint và lỗi các lớp phía trên, nhưng không đại diện cho một hành trình UI hoàn chỉnh.
+A small API test is suitable for separating endpoint failures from issues in upper layers, but it does not represent a complete UI journey.
 
-### 4.2. Browser test kiểm tra một chuỗi thao tác
+### 4.2. Browser Tests Check a Sequence of Actions
 
-Browser test chạy kịch bản trên web với location, trình duyệt, kích thước màn hình và lịch đã chọn. Nó xác minh các điều kiện của hành trình, không chỉ phản hồi mạng. [Datadog Browser Testing](https://docs.datadoghq.com/synthetics/browser_tests/).
+A browser test runs a web script with a selected location, browser, screen size, and schedule. It verifies the conditions of a journey, not just network responses. [Datadog Browser Testing](https://docs.datadoghq.com/synthetics/browser_tests/).
 
-Một kịch bản giỏ hàng có thể gồm:
+A cart scenario might include:
 
-1. Mở trang danh mục.
-2. Xác nhận sản phẩm mẫu tồn tại.
-3. Mở sản phẩm và bấm thêm vào giỏ.
-4. Mở giỏ.
-5. Xác nhận có đúng mã sản phẩm, số lượng và tổng tiền kỳ vọng.
+1. Open the catalog page.
+2. Confirm the sample product exists.
+3. Open the product and click add to cart.
+4. Open the cart.
+5. Verify the expected product ID, quantity, and total price.
 
-Assertion cuối quan trọng: nếu chỉ bấm các nút mà không kiểm tra trạng thái đích, test có thể hoàn thành các thao tác nhưng chưa chứng minh kết quả mong muốn.
+The final assertion matters: if the test only clicks buttons without checking the target state, it can finish the steps without proving the expected outcome.
 
-Nếu kiểm tra trên kích thước màn hình “mobile”, phải hiểu cấu hình đó. Kích thước viewport không tự đại diện cho toàn bộ CPU, bộ nhớ, hệ điều hành và mạng của một điện thoại vật lý cụ thể.
+If testing on a "mobile" screen size, understand that configuration. Viewport dimensions alone do not represent the full CPU, memory, operating system, and network characteristics of a specific physical phone.
 
-### 4.3. Điều kiện kiểm thử cần được ghi lại
+### 4.3. Test Conditions Must Be Recorded
 
-Một kết quả tổng hợp có ý nghĩa khi đi kèm:
+A synthetic result is meaningful when accompanied by:
 
-| Thuộc tính | Ví dụ lab |
+| Attribute | Lab example |
 | --- | --- |
-| Môi trường | Staging/lab |
-| Location | Một managed location hoặc private location đã chọn |
-| Trình duyệt | Một cấu hình được hỗ trợ |
-| Kích thước màn hình | Desktop hoặc mobile viewport cụ thể |
-| Tài khoản | Tài khoản kiểm thử |
-| Dữ liệu | Sản phẩm mẫu và giỏ có trạng thái được chuẩn bị |
-| Assertions | Sản phẩm và kết quả phải khớp |
-| Cấu hình test | Phiên bản kịch bản dùng cho lần chạy |
-| Thời gian | Khoảng chạy và múi giờ |
+| Environment | Staging/lab |
+| Location | A selected managed location or private location |
+| Browser | A supported configuration |
+| Screen size | Specific desktop or mobile viewport |
+| Account | Test account |
+| Data | Sample product and cart in a prepared state |
+| Assertions | Product and outcome must match |
+| Test configuration | Script version used for the run |
+| Time | Run window and time zone |
 
-Thay đổi một yếu tố có thể làm kết quả khác. Nếu test trước dùng tài khoản thường và test sau dùng tài khoản quản trị có đường xử lý khác, không nên coi đó là phép so sánh trực tiếp.
+Changing a single factor can alter the result. If an earlier test used a regular account and a later test used an admin account taking a different code path, they should not be treated as a direct comparison.
 
-## 5. Session Replay giúp giải thích bối cảnh, không thay thế hai nguồn đo
+## 5. Session Replay Explains Context, Not Replacing the Two Measurement Sources
 
-### 5.1. Replay của phiên người dùng
+### 5.1. Replay of User Sessions
 
-Session Replay hỗ trợ xem lại trải nghiệm đã được thu. Với Browser Replay, Datadog dựng lại nội dung từ snapshot/thay đổi DOM; đó không phải video toàn bộ màn hình người dùng. Khả năng hiển thị còn phụ thuộc dữ liệu đã ghi và tài nguyên liên quan. [Session Replay troubleshooting](https://docs.datadoghq.com/session_replay/troubleshooting/).
+Session Replay lets you review captured user experiences. For Browser Replay, Datadog reconstructs content from DOM snapshots and mutations; it is not a video recording of the user's entire screen. Visibility also depends on recorded data and related assets. [Session Replay Troubleshooting](https://docs.datadoghq.com/session_replay/troubleshooting/).
 
-Ví dụ RUM cho thấy lỗi ở bước thanh toán. Replay có thể giúp người điều tra nhận ra:
-
-```text
-Người dùng mở menu
-→ popup che nút
-→ người dùng bấm nhiều lần
-→ giao diện không đổi
-```
-
-Bối cảnh này giúp đặt giả thuyết tái hiện. Nó không tự chứng minh đoạn code nào là nguyên nhân, cũng không thay thế logs, errors hoặc trace của request liên quan.
-
-Không có replay không có nghĩa không có session RUM. Hai loại dữ liệu có cấu hình thu và sampling riêng. Cũng không thể bật ghi lại hôm nay để khôi phục đầy đủ những thao tác chưa được thu từ hôm qua.
-
-### 5.2. Kết quả test cũng có thể có RUM và replay
-
-Datadog có thể thu RUM từ Synthetic browser test khi bật cấu hình tương ứng. Người điều tra có thể đi từ kết quả test sang session và replay để xem thêm timing, resource và lỗi. [Synthetic RUM](https://docs.datadoghq.com/synthetics/platform/rum/).
-
-Đây là điểm dễ nhầm:
+For example, RUM shows an error at the checkout step. Replay can help the investigator notice:
 
 ```text
-Có dữ liệu trong RUM Explorer
-không tự có nghĩa
-hoạt động đó do khách hàng thực hiện
+User opens menu
+→ popup covers the button
+→ user clicks multiple times
+→ UI does not change
 ```
 
-Nguồn vẫn là runner nếu session được sinh từ test. Datadog hiển thị bối cảnh Synthetic test run và liên kết quay lại kết quả kiểm thử cho loại session này. [Khám phá RUM từ Synthetics](https://docs.datadoghq.com/synthetics/guide/explore-rum-through-synthetics/).
+This context helps form a reproduction hypothesis. It does not by itself prove which code caused the issue, nor does it replace logs, errors, or traces for the associated request.
 
-Khi phân tích tác động khách hàng, kiểm tra loại session và bộ lọc nguồn. Không gộp các lần test có chủ đích với phiên khách hàng rồi diễn giải thành tỷ lệ khách hàng lỗi.
+Absence of replay does not mean absence of a RUM session. The two data types have separate collection and sampling configurations. Nor can you turn on recording today to recover actions that were not captured yesterday.
 
-### 5.3. Quyền riêng tư là một phần của thiết kế dữ liệu
+### 5.2. Test Results Can Also Have RUM and Replay
 
-Browser Replay có các mức privacy như `mask`, `mask-user-input` và `allow`; dữ liệu bị mask ở SDK không được thu nguyên dạng để có thể mở lại sau. Cần chọn cấu hình theo nội dung ứng dụng và kiểm tra trên dữ liệu thử. [Session Replay privacy options](https://docs.datadoghq.com/session_replay/browser/privacy_options/).
+Datadog can collect RUM from Synthetic browser tests when the corresponding setting is enabled. Investigators can navigate from a test result to the session and replay to inspect additional timings, resources, and errors. [Synthetic RUM](https://docs.datadoghq.com/synthetics/platform/rum/).
 
-Mask replay không đồng nghĩa mọi URL, custom attribute, tên action hoặc dữ liệu telemetry khác đều đã được xử lý đúng. Thiết kế từng nguồn dữ liệu theo chính sách của ứng dụng, tránh đưa nội dung nhạy cảm vào thuộc tính không cần thiết.
+Here is a common pitfall:
 
-Với Synthetics, dùng tài khoản và dữ liệu kiểm thử phù hợp. Kịch bản chạy tự động có thể tạo đơn hàng, gửi email hoặc làm thay đổi trạng thái nếu được viết để thực hiện các hành động đó. Trong bài thực hành này, dùng môi trường lab và kết thúc ở giỏ hàng để dễ kiểm soát kết quả.
+```text
+Data appearing in RUM Explorer
+does not automatically mean
+the activity was performed by a customer
+```
 
-## 6. Vì sao RUM và Synthetics có thể cho kết quả khác nhau?
+The source is still the runner if the session was generated by a test. Datadog displays the Synthetic test run context and links back to the test result for this type of session. [Explore RUM through Synthetics](https://docs.datadoghq.com/synthetics/guide/explore-rum-through-synthetics/).
 
-### 6.1. RUM xấu, Synthetics tốt
+When analyzing customer impact, check the session type and source filters. Do not mix intentional test runs with customer sessions and interpret the result as a customer failure rate.
 
-Một số khả năng:
+### 5.3. Privacy Is Part of Data Design
 
-| Khác biệt | Ví dụ | Kiểm tra tiếp |
+Browser Replay offers privacy levels such as `mask`, `mask-user-input`, and `allow`; data masked at the SDK is not captured in raw form to be unmasked later. Choose settings appropriate for the application's content and verify with test data. [Session Replay Privacy Options](https://docs.datadoghq.com/session_replay/browser/privacy_options/).
+
+Masking replay does not mean all URLs, custom attributes, action names, or other telemetry data are automatically sanitized. Design each data source according to application policy and avoid placing sensitive content into unnecessary attributes.
+
+For Synthetics, use appropriate test accounts and test data. Automated scripts can create orders, send emails, or mutate state if written to perform those actions. In this hands-on lab, use a lab environment and stop at the cart step to keep results controllable.
+
+## 6. Why Can RUM and Synthetics Produce Different Results?
+
+### 6.1. RUM Looks Bad, Synthetics Looks Good
+
+Several possibilities:
+
+| Difference | Example | Next check |
 | --- | --- | --- |
-| Trình duyệt | Lỗi chỉ có trên một phiên bản browser | Phân đoạn RUM và thêm test phù hợp |
-| Thiết bị | Main thread chậm trên thiết bị yếu | Resource, long task và thiết bị bị ảnh hưởng |
-| Mạng/đường truy cập | Một nhóm ISP hoặc khu vực gặp vấn đề | Scope địa lý, request và location kiểm thử |
-| Dữ liệu | Tài khoản có giỏ hàng lớn mới gặp lỗi | Tập dữ liệu và điều kiện tái hiện |
-| Trạng thái phiên | Người dùng giữ trang lâu, token gần hết hạn | Hành trình, lỗi auth và tuổi trạng thái |
-| Nhánh sản phẩm | Feature flag hoặc vai trò khác | Version, nhóm rollout và cấu hình |
-| Assertion | Test không kiểm tra bước thực sự hỏng | Xem lại trạng thái đích được xác nhận |
+| Browser | Bug only occurs on one browser version | Segment RUM and add a suitable test |
+| Device | Main thread slow on low-end devices | Resources, long tasks, and affected devices |
+| Network/access path | One ISP or region has issues | Geographic scope, requests, and test locations |
+| Data | Only accounts with large carts fail | Dataset and reproduction conditions |
+| Session state | Users leave the page open long, token near expiry | Journey, auth errors, and state age |
+| Product branch | Different feature flag or role | Version, rollout group, and configuration |
+| Assertions | Test does not verify the step that actually fails | Review verified target state |
 
-Kết quả tốt của một test là bằng chứng tích cực cho kịch bản đó. Nó không phủ định bằng chứng từ một nhóm người dùng khác điều kiện.
+A passing test is positive evidence for that specific script. It does not invalidate evidence from a user group operating under different conditions.
 
-Ví dụ: test luôn dùng giỏ chỉ có một sản phẩm, còn lỗi tính tổng chỉ xuất hiện với mã giảm giá và nhiều dòng hàng. Cần biến tình huống RUM đã tìm ra thành test có dữ liệu và assertion thích hợp.
+For example: the test always uses a cart with one item, while the total calculation bug only happens with a discount code and multiple line items. Turn the scenario uncovered by RUM into a test with suitable data and assertions.
 
-### 6.2. Synthetics xấu, RUM có vẻ tốt
+### 6.2. Synthetics Looks Bad, RUM Looks Good
 
-Có thể do:
+Possible causes:
 
-- Sự cố xảy ra ngoài giờ, chưa có người dùng được quan sát.
-- Test chạm đường ít khách dùng nhưng vẫn quan trọng.
-- Tài khoản test hết hạn hoặc dữ liệu mẫu đã thay đổi.
-- Locator hoặc assertion không còn phù hợp sau thay đổi UI.
-- Runner/location gặp vấn đề kết nối.
-- Có lỗi thật nhưng mẫu RUM quá nhỏ hoặc không thu được.
-- Người dùng không tải được ứng dụng đến mức SDK chưa khởi tạo.
+- The incident occurs off-hours when no users are observed.
+- The test exercises a low-traffic but still critical path.
+- The test account expired or sample data changed.
+- A locator or assertion broke after a UI change.
+- The runner/location has connectivity issues.
+- A real bug exists, but the RUM sample is too small or uncaptured.
+- Users cannot load the application far enough for the SDK to initialize.
 
-Cần kiểm tra kết quả từng bước và điều kiện test trước khi phân loại thành lỗi sản phẩm hay lỗi của phép kiểm tra. Test thất bại là tín hiệu cần điều tra, không phải lúc nào cũng đủ để tuyên bố mọi khách hàng bị gián đoạn.
+Inspect step-by-step results and test conditions before classifying an issue as a product defect or a check failure. A failing test is a signal to investigate, not always sufficient proof to declare a full customer outage.
 
-Đồng thời, không bỏ qua sự cố chỉ vì dashboard RUM chưa tăng lỗi. Nếu DNS hoặc tài nguyên khởi động hỏng trước SDK, chính dữ liệu RUM cũng có thể giảm.
+At the same time, do not dismiss an incident just because the RUM error dashboard has not spiked. If DNS or startup assets fail before the SDK loads, RUM volume itself can drop.
 
-### 6.3. Cả hai đều tốt nhưng nghiệp vụ vẫn có vấn đề
+### 6.3. Both Look Good, Yet Business Outcomes Still Have Issues
 
-Ví dụ UI hiển thị “đã tiếp nhận đơn” và API trả thành công, nhưng pipeline phía sau chưa tạo hóa đơn. Nếu ranh giới đo kết thúc ở việc tiếp nhận, cả RUM và test có thể đang phản ánh đúng phạm vi của chúng.
+For example, the UI shows "order received" and the API returns success, but the downstream pipeline has not generated an invoice. If measurement boundaries stop at intake acknowledgment, both RUM and the test may be accurately reflecting their configured scope.
 
-Cần bổ sung xác nhận kết quả nghiệp vụ phù hợp, metrics tiến triển hoặc kiểm thử bước cuối trong môi trường được thiết kế cho việc đó. Đừng đổi tên một phép đo “yêu cầu đã gửi” thành “nghiệp vụ đã hoàn tất”.
+Add appropriate business outcome verification, progress metrics, or end-step checks in an environment designed for it. Do not rename a "request submitted" measurement to "business transaction completed."
 
-## 7. Đọc số liệu bằng đúng tập mẫu và mẫu số
+## 7. Reading Metrics with the Right Sample Set and Denominator
 
-### 7.1. Tỷ lệ lỗi có nhiều định nghĩa
+### 7.1. Error Rate Has Multiple Definitions
 
-Giả sử có 1.000 session được quan sát:
-
-```text
-10 session có ít nhất một lỗi frontend
-Một session trong số đó phát lỗi lặp lại 500 lần
-```
-
-Hai phép đếm khác nhau:
+Suppose 1,000 sessions are observed:
 
 ```text
-Tỷ lệ session có lỗi = 10 / 1.000 = 1%
-
-Số error events có thể lớn hơn nhiều so với 10
+10 sessions have at least one frontend error
+One of those sessions emits a repeated error 500 times
 ```
 
-Một lỗi lặp lại không đồng nghĩa hàng trăm người bị ảnh hưởng. Ngược lại, một lỗi nhỏ không làm hành trình thất bại có thể vẫn xuất hiện trong error count. Hãy ghi rõ đang đếm event, view, session hay người dùng được định danh.
-
-Với Synthetics:
+Two different counts:
 
 ```text
-Tỷ lệ lần chạy đạt
-  = số lần chạy đạt / số lần chạy trong phạm vi
+Session error rate = 10 / 1,000 = 1%
+
+Number of error events can be much larger than 10
 ```
 
-Tỷ lệ này không có cùng mẫu số với tỷ lệ session khách hàng thành công. Không trộn chúng thành một tỷ lệ “availability” duy nhất nếu chưa định nghĩa mục tiêu và cách tính.
+A repeated error does not mean hundreds of people are affected. Conversely, a minor error that does not break the journey can still appear in error counts. Explicitly state whether you are counting events, views, sessions, or identified users.
 
-### 7.2. Tổng hợp toàn bộ có thể che nhóm nhỏ bị lỗi nặng
+For Synthetics:
 
-Ví dụ dữ liệu giả định:
+```text
+Test pass rate
+  = passed runs / total runs in scope
+```
 
-| Nhóm | Session | Session lỗi | Tỷ lệ |
+This ratio does not share the same denominator as the successful customer session rate. Do not blend them into a single "availability" percentage without defining the objective and calculation.
+
+### 7.2. Overall Aggregation Can Hide Heavily Affected Small Groups
+
+Example with hypothetical data:
+
+| Group | Sessions | Error sessions | Rate |
 | --- | ---: | ---: | ---: |
-| Desktop | 9.000 | 9 | 0,1% |
-| Mobile | 1.000 | 200 | 20% |
-| Tổng | 10.000 | 209 | 2,09% |
+| Desktop | 9,000 | 9 | 0.1% |
+| Mobile | 1,000 | 200 | 20% |
+| Total | 10,000 | 209 | 2.09% |
 
-Chỉ xem tổng 2,09% sẽ làm nhẹ đi tác động 20% trên mobile. Cần phân đoạn theo đặc điểm có ý nghĩa như version, view, browser, device hoặc vùng, đồng thời nhìn số mẫu của mỗi nhóm.
+Looking only at the 2.09% overall rate downplays the 20% impact on mobile. Segment by meaningful dimensions such as version, view, browser, device, or region while inspecting the sample size of each group.
 
-Nhóm có một session và một lỗi cho tỷ lệ 100%, nhưng lượng bằng chứng ít hơn nhóm có hàng nghìn session. Hãy đặt cả số lượng và tỷ lệ cạnh nhau khi quyết định ưu tiên.
+A group with one session and one error shows a 100% rate, yet carries less evidence than a group with thousands of sessions. Place both counts and rates side by side when prioritizing.
 
-### 7.3. Đừng so các đại lượng khác định nghĩa
+### 7.3. Do Not Compare Quantities with Different Definitions
 
-Không so trực tiếp:
+Do not directly compare:
 
 ```text
 RUM p75 LCP
-với
-tổng thời gian browser test
+with
+total browser test duration
 ```
 
-Tổng hành trình test có nhiều bước và cơ chế chờ của runner. LCP mô tả một khía cạnh hiển thị trang. Datadog cũng có định nghĩa riêng cho step duration và fully loaded trong browser test. [Cách xác định step duration](https://docs.datadoghq.com/synthetics/guide/step-duration/).
+Total test journey time includes multiple steps and runner wait mechanisms. LCP describes one aspect of page rendering. Datadog also defines step duration and fully loaded separately in browser tests. [How Step Duration Is Determined](https://docs.datadoghq.com/synthetics/guide/step-duration/).
 
-Nếu muốn so hiệu năng lab và thực tế, chọn cùng view, cùng chỉ số, cùng khoảng phiên bản và ghi rõ môi trường. Giá trị có thể vẫn khác vì phần cứng, mạng, cache và hành vi người dùng không giống runner.
+To compare lab and field performance, pick the same view, same metric, same version window, and explicitly note the environment. Values may still differ because hardware, network, cache, and user behavior are not identical to a runner.
 
-Không lấy trung bình p95 của từng nhóm để gọi đó là p95 toàn bộ. Cần tính percentile từ tập dữ liệu phù hợp thay vì tổng hợp tùy ý các percentile đã tính.
+Do not average per-group p95 values and call it the overall p95. Compute percentiles from an appropriate dataset rather than arbitrarily aggregating precomputed percentiles.
 
-## 8. Sampling và retention làm thay đổi dữ liệu có thể thấy
+## 8. Sampling and Retention Change What Data Is Visible
 
-### 8.1. Sampling tại SDK giới hạn số phiên được gửi
+### 8.1. SDK Sampling Limits Sent Sessions
 
-Browser RUM có `sessionSampleRate` cho tỷ lệ session và `sessionReplaySampleRate` cho phần session được chọn ghi replay. Tỷ lệ replay được áp dụng trong tập session RUM đã được lấy mẫu. [Hướng dẫn Browser RUM và Replay sampling](https://docs.datadoghq.com/real_user_monitoring/guide/sampling-browser-plans/).
+Browser RUM has `sessionSampleRate` for the RUM session rate and `sessionReplaySampleRate` for the subset of sessions selected for replay recording. The replay rate applies within the sampled RUM sessions. [Browser RUM and Replay Sampling Guide](https://docs.datadoghq.com/real_user_monitoring/guide/sampling-browser-plans/).
 
-Ví dụ:
+Example:
 
 ```text
-Session ứng dụng phát sinh:             10.000
-sessionSampleRate:                        20%
-Session RUM kỳ vọng được chọn:           2.000
+Application sessions generated:           10,000
+sessionSampleRate:                           20%
+Expected RUM sessions selected:            2,000
 
-sessionReplaySampleRate:                  10%
-Replay kỳ vọng trong tập đã chọn:          200
+sessionReplaySampleRate:                     10%
+Expected Replays in selected set:            200
 
-Replay tương ứng khoảng 2% session ban đầu
+Replays correspond to about 2% of initial sessions
 ```
 
-Đó là giá trị kỳ vọng trong mô hình lấy mẫu, không phải cam kết đúng từng số ở mọi khoảng thời gian. Nếu chỉ có 10 session thuộc nhóm lỗi hiếm, lấy 20% có thể cho rất ít hoặc không có mẫu để điều tra.
+These are expected values under the sampling model, not an exact guarantee for every time window. If only 10 sessions belong to a rare error group, sampling at 20% may yield very few or zero samples for investigation.
 
-Nếu một session bị loại ngay tại SDK, việc thay retention phía server về sau không khôi phục các sự kiện chưa gửi.
+If a session is dropped at the SDK, changing server-side retention later cannot recover events that were never sent.
 
-### 8.2. RUM without Limits tách ingestion và giữ session chi tiết
+### 8.2. RUM without Limits Separates Ingestion from Detailed Session Retention
 
-Ở chế độ RUM without Limits, Datadog tách dữ liệu được ingest với session được giữ để truy vấn chi tiết. Các performance metrics của dữ liệu đã ingest được tính trước retention filters. Phạm vi hỗ trợ và cấu hình cần được xác nhận trên ứng dụng/tài khoản đang dùng. [RUM without Limits](https://docs.datadoghq.com/real_user_monitoring/rum_without_limits/), [Best practices for RUM sampling](https://docs.datadoghq.com/real_user_monitoring/guide/best-practices-for-rum-sampling/).
+In RUM without Limits mode, Datadog separates ingested data from sessions retained for detailed querying. Performance metrics on ingested data are computed before retention filters. Support scope and configuration should be verified on the active application/account. [RUM without Limits](https://docs.datadoghq.com/real_user_monitoring/rum_without_limits/), [Best Practices for RUM Sampling](https://docs.datadoghq.com/real_user_monitoring/guide/best-practices-for-rum-sampling/).
 
-Điều này dẫn đến hai góc nhìn:
+This leads to two distinct views:
 
 ```text
-Metrics trên dữ liệu đã ingest
-≠ chỉ những session chi tiết đang được giữ trong Explorer
+Metrics on ingested data
+≠ only the detailed sessions retained in Explorer
 ```
 
-Ví dụ giả định:
+Hypothetical example:
 
 ```text
-10.000 session đã ingest:
-- 100 session lỗi
-- 9.900 session không lỗi
+10,000 ingested sessions:
+- 100 error sessions
+- 9,900 error-free sessions
 
-Giữ lại:
-- toàn bộ 100 session lỗi
-- khoảng 1% session không lỗi, tương đương 99 session
+Retained:
+- all 100 error sessions
+- about 1% of error-free sessions, equivalent to 99 sessions
 ```
 
-Trong tập session giữ lại, tỷ lệ có lỗi xấp xỉ `100 / 199 = 50,25%`. Trong tập ingest ban đầu, tỷ lệ là `100 / 10.000 = 1%`.
+In the retained session set, the error rate is approximately `100 / 199 = 50.25%`. In the initial ingested set, the rate is `100 / 10,000 = 1%`.
 
-Đây là ví dụ minh họa thiên lệch do chọn mẫu điều tra. Không dùng tỷ lệ thô trên tập đã ưu tiên giữ lỗi để báo rằng một nửa khách hàng gặp sự cố.
+This illustrates selection bias introduced by retaining sessions for investigation. Do not use the raw percentage from an error-prioritized retained set to report that half of all customers encountered errors.
 
-### 8.3. Replay, RUM và backend trace không có cùng quyết định lấy mẫu
+### 8.3. Replay, RUM, and Backend Traces Do Not Share the Same Sampling Decision
 
-Một session có thể có RUM nhưng không có replay; một request có thể có resource event mà không có backend trace còn khả dụng. Mỗi đường có cấu hình và điều kiện riêng.
+A session can have RUM without replay; a request can have a resource event without an available backend trace. Each path has its own configuration and conditions.
 
-Vì vậy, khi một liên kết thiếu, kiểm tra:
+Therefore, when a link is missing, check:
 
-1. Dữ liệu có được thu ở nguồn không?
-2. Có bị loại theo sampling không?
-3. Có tới intake không?
-4. Có được giữ trong phạm vi cần truy vấn không?
-5. Quyền và time range có cho phép xem không?
+1. Was the data collected at the source?
+2. Was it dropped by sampling?
+3. Did it reach intake?
+4. Was it retained within the queryable scope?
+5. Do permissions and the time range allow viewing it?
 
-Các bước này giúp phân biệt thiếu bằng chứng với bằng chứng rằng hoạt động không xảy ra.
+These steps distinguish missing evidence from evidence that an activity did not occur.
 
-## 9. Mẫu cấu hình Browser RUM cho bài thực hành
+## 9. Sample Browser RUM Configuration for the Lab
 
-Mục đích phần này là tạo dữ liệu để so sánh nguồn quan sát, chưa phải cấu hình production hoàn chỉnh.
+The goal of this section is to generate data for comparing observability sources, not a complete production configuration.
 
-Giả sử ứng dụng lab đã có gói `@datadog/browser-rum` với phiên bản được quản lý. Ví dụ khởi tạo:
+Assume the lab application already has a managed version of `@datadog/browser-rum`. Initialization example:
 
 ```javascript
 import { datadogRum } from '@datadog/browser-rum';
@@ -441,336 +441,336 @@ export function applyObservabilityPreference(allowed) {
 }
 ```
 
-`applicationId`, client token và site lấy từ RUM application đúng môi trường. SDK phải được khởi tạo trong frontend theo cách tích hợp phù hợp; sự kiện trước thời điểm khởi tạo có thể không được quan sát. [Browser Monitoring client-side setup](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/setup/client/).
+Obtain `applicationId`, client token, and site from the RUM application for the right environment. The SDK must be initialized in the frontend using an appropriate integration method; events before initialization may not be observed. [Browser Monitoring Client-Side Setup](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/setup/client/).
 
-Dùng client token dành cho browser; không nhúng Datadog API key hoặc application key của hệ thống quản trị vào bundle frontend. Datadog phân biệt client token và các khóa dùng cho Agent/API. [API keys, application keys và client tokens](https://docs.datadoghq.com/account_management/api-app-keys/).
+Use a client token intended for browsers; never embed a Datadog API key or administrative application key into the frontend bundle. Datadog separates client tokens from keys used for Agents/APIs. [API Keys, Application Keys, and Client Tokens](https://docs.datadoghq.com/account_management/api-app-keys/).
 
-Hàm `applyObservabilityPreference` cần được nối với lựa chọn thực tế do ứng dụng quản lý. Với trạng thái ban đầu `not-granted`, SDK không bắt đầu thu RUM; chỉ thay đổi theo luồng preference/consent đã được thiết kế. [Browser RUM advanced configuration](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/advanced_configuration/).
+The `applyObservabilityPreference` function must be wired to the actual preference choice managed by the application. With the initial `not-granted` state, the SDK does not begin collecting RUM; only transition it through the designed preference/consent flow. [Browser RUM Advanced Configuration](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/advanced_configuration/).
 
-Trong bài lab, replay đang để 0 để người học thấy RUM hoạt động độc lập với bản ghi hình ảnh. Nếu cần quan sát replay bằng dữ liệu thử, thay tỷ lệ theo kế hoạch lab và xác minh privacy trước khi tạo phiên mới.
+In this lab, replay is set to 0 so learners see RUM operating independently from visual recordings. If you need to observe replay with test data, adjust the rate according to the lab plan and verify privacy settings before creating new sessions.
 
-Không đặt `sessionSampleRate: 100` cho mọi production chỉ vì ví dụ dùng 100. Giá trị lab giúp dễ thấy dữ liệu; production cần cân bằng độ phủ, sampling, retention và khối lượng thực tế.
+Do not set `sessionSampleRate: 100` for every production app just because the example uses 100. Lab values make data easy to inspect; production requires balancing coverage, sampling, retention, and actual volume.
 
-## 10. Thiết kế một phép kiểm tra tổng hợp có ý nghĩa
+## 10. Designing a Meaningful Synthetic Check
 
-### 10.1. Chọn hành trình bằng giá trị nghiệp vụ
+### 10.1. Selecting Journeys by Business Value
 
-Một bộ kiểm tra tối thiểu cho cửa hàng lab có thể gồm:
+A minimal test suite for the lab storefront might include:
 
-| Phép kiểm tra | Mục tiêu |
+| Check | Goal |
 | --- | --- |
-| HTTP endpoint danh mục | Endpoint trả cấu trúc và trạng thái kỳ vọng |
-| Browser xem sản phẩm | Trang và nội dung chính có thể sử dụng |
-| Browser thêm vào giỏ | Chuỗi tương tác tạo trạng thái giỏ đúng |
-| Kiểm tra đăng nhập bằng tài khoản thử | Đường truy cập cần xác thực hoạt động |
-| Kiểm tra từ mạng nội bộ nếu cần | Phạm vi kết nối nội bộ có thể truy cập |
+| Catalog HTTP endpoint | Endpoint returns expected structure and status |
+| Browser product view | Page and main content are usable |
+| Browser add to cart | Interaction sequence produces the right cart state |
+| Login check with test account | Authenticated access path works |
+| Internal network check if needed | Internal connectivity scope is reachable |
 
-Đừng bắt đầu bằng cách tạo test cho mọi URL. Chọn hành trình có tác động rõ, điều kiện đích kiểm tra được và dữ liệu thử duy trì được.
+Do not start by creating tests for every URL. Choose journeys with clear impact, verifiable target conditions, and maintainable test data.
 
-### 10.2. Location là một điều kiện của phép đo
+### 10.2. Location Is a Measurement Condition
 
-Managed locations cung cấp điểm chạy do Datadog quản lý. Private locations cho phép chạy từ mạng hoặc vị trí tự quản lý, phù hợp khi endpoint không truy cập công khai hoặc cần đối chiếu đường nội bộ. [Private locations](https://docs.datadoghq.com/synthetics/platform/private_locations/).
+Managed locations provide execution points managed by Datadog. Private locations let you run from self-managed networks or locations, suited for endpoints without public access or when comparing internal paths. [Private Locations](https://docs.datadoghq.com/synthetics/platform/private_locations/).
 
-Một test từ private location trong cùng mạng có thể rất nhanh nhưng không đi qua cùng DNS, CDN hoặc tuyến truy cập của khách hàng bên ngoài. Một test từ managed location có thêm góc nhìn bên ngoài, nhưng vẫn không đại diện cho mọi mạng dân dụng.
+A test from a private location on the same network may be very fast, yet it does not traverse the same DNS, CDN, or access path as external customers. A test from a managed location adds an external perspective, though it still does not represent every residential network.
 
-Chọn location dựa trên câu hỏi:
+Choose locations based on the question:
 
 ```text
-Người dùng bên ngoài có tới được dịch vụ không?
-→ cần góc nhìn qua đường bên ngoài liên quan
+Can external users reach the service?
+→ need visibility over the relevant external path
 
-Ứng dụng nội bộ có hoạt động từ mạng doanh nghiệp không?
-→ cần góc nhìn từ mạng nội bộ phù hợp
+Does an internal app work from the corporate network?
+→ need visibility from the appropriate internal network
 
-Cần khoanh lỗi ở đâu?
-→ có thể đối chiếu hai phạm vi
+Where do we need to isolate the failure?
+→ compare both scopes
 ```
 
-### 10.3. Lịch chạy quyết định độ phân giải thời gian
+### 10.3. Schedule Determines Time Resolution
 
-Giả sử test chạy mỗi 5 phút. Nếu sự cố bắt đầu ngay sau một lần chạy đạt, lần chạy kế tiếp có thể cách gần 5 phút, chưa kể thời gian thực thi, retry, hàng đợi runner và điều kiện cảnh báo.
+Suppose a test runs every 5 minutes. If an incident begins right after a passing run, the next run may be nearly 5 minutes away, not counting execution time, retries, runner queueing, and alert evaluation conditions.
 
-Do đó, khoảng chạy không phải cam kết chắc chắn “phát hiện trong đúng 5 phút”. Cần tính cả cơ chế chạy và đánh giá monitor khi đặt mục tiêu cảnh báo.
+Therefore, the run interval is not a strict guarantee of "detection in exactly 5 minutes." Factor in both execution mechanics and monitor evaluation when setting alerting targets.
 
-Một lỗi kéo dài 20 giây giữa hai lần kiểm tra có thể không bị test bắt gặp. RUM có thể cho bằng chứng nếu có session được thu trong khoảng đó; nếu không có cả hai nguồn, cần dữ liệu các lớp khác.
+A 20-second outage between two test runs may be missed by Synthetics. RUM can provide evidence if sessions were captured during that window; if both sources lack data, rely on telemetry from other layers.
 
-### 10.4. Duy trì dữ liệu và assertions
+### 10.4. Maintaining Test Data and Assertions
 
-Tài khoản kiểm thử hết hạn, sản phẩm mẫu bị xóa hoặc môi trường test thay trạng thái có thể làm kịch bản thất bại. Hãy tách lỗi điều kiện thử khỏi lỗi hành trình mà không bỏ qua kiểm chứng.
+Expired test accounts, deleted sample products, or state drift in test environments can break scripts. Separate test-condition failures from journey failures without skipping verification.
 
-Datadog browser test có cơ chế định vị phần tử và các tùy chọn locator. Dù hỗ trợ giảm việc test gãy do thay đổi UI, assertions vẫn cần xác nhận hành vi mong muốn để tránh test tương tác nhầm mà vẫn đạt. [Advanced options cho browser test steps](https://docs.datadoghq.com/synthetics/browser_tests/advanced_options/).
+Datadog browser tests include element locating mechanisms and locator options. While these help reduce test fragility across UI changes, assertions still need to verify intended behavior so tests do not interact with the wrong element and still pass. [Advanced Options for Browser Test Steps](https://docs.datadoghq.com/synthetics/browser_tests/advanced_options/).
 
-Tránh tăng timeout vô hạn chỉ để test xanh. Nếu thao tác thường mất 2 giây nhưng sau deploy mất 40 giây, cần xem đó có phải suy giảm thực tế và ngưỡng nghiệp vụ còn phù hợp không.
+Avoid raising timeouts indefinitely just to keep tests green. If an action normally takes 2 seconds but takes 40 seconds after a deploy, examine whether that is a real regression and whether the business threshold still holds.
 
-## 11. Kết hợp hai nguồn để điều tra một sự cố
+## 11. Combining Both Sources to Investigate an Incident
 
-### 11.1. Bắt đầu từ câu hỏi, không từ công cụ
+### 11.1. Start from the Question, Not the Tool
 
-Ví dụ cảnh báo: “Khách hàng mobile không thêm được hàng vào giỏ”.
+Example alert: "Mobile customers cannot add items to their cart."
 
-Trình tự điều tra:
+Investigation sequence:
 
-1. Xác định môi trường, phiên bản, khoảng thời gian và hành trình.
-2. Kiểm tra RUM theo view, device và browser liên quan.
-3. So số mẫu, tỷ lệ session lỗi và loại lỗi.
-4. Mở một session hoặc replay được phép xem để tìm điều kiện trước lỗi.
-5. Đối chiếu synthetic test đang bao phủ điều kiện nào.
-6. Chạy hoặc bổ sung kịch bản lab tái hiện.
-7. Đi tới resource/trace/backend nếu lỗi liên quan request.
-8. Xác nhận tác động giảm trên dữ liệu thực sau khi sửa.
+1. Identify environment, version, time window, and journey.
+2. Check RUM by relevant view, device, and browser.
+3. Compare sample counts, error session rate, and error types.
+4. Open an authorized session or replay to look for conditions preceding the error.
+5. Check which conditions existing synthetic tests cover.
+6. Run or add a lab scenario to reproduce.
+7. Follow into resources/traces/backend if the error involves a request.
+8. Confirm reduced impact in real user data after the fix.
 
-Hai nguồn đều phục vụ giả thuyết. Không dùng một lần test đạt để phủ định toàn bộ phản ánh từ khách hàng, cũng không lấy một session lỗi để kết luận toàn bộ dịch vụ mất khả dụng.
+Both sources serve the hypothesis. Do not use a single passing test to dismiss all customer reports, nor use a single failing session to declare the entire service unavailable.
 
-### 11.2. Liên kết RUM với backend cần cấu hình
+### 11.2. Linking RUM to Backend Requires Configuration
 
-Datadog hỗ trợ nối resource request frontend với backend trace khi các dịch vụ được instrument, URL được chọn cho tracing và trace tương ứng khả dụng. Với Browser SDK, `allowedTracingUrls` cần được giới hạn đúng các endpoint first-party liên quan. [Connect RUM and Traces](https://docs.datadoghq.com/real_user_monitoring/correlate_with_other_telemetry/apm/).
+Datadog supports linking frontend resource requests to backend traces when services are instrumented, URLs are selected for tracing, and the corresponding traces are available. With the Browser SDK, `allowedTracingUrls` must be restricted to the relevant first-party endpoints. [Connect RUM and Traces](https://docs.datadoghq.com/real_user_monitoring/correlate_with_other_telemetry/apm/).
 
-Không cấu hình một mẫu URL quá rộng chỉ để “có trace cho mọi request”. Cần biết domain nào thuộc ứng dụng, cơ chế truyền context và cấu hình CORS phù hợp.
+Do not configure an overly broad URL pattern just to "get traces for every request." Know which domains belong to your application, how context propagation works, and how CORS is configured.
 
-Ví dụ kết luận có cơ sở:
+Example of a well-grounded conclusion:
 
 ```text
-Nhóm mobile ở version lab-02 có nhiều lỗi tại thao tác thêm giỏ.
-Resource tới /api/cart trả lỗi trong các session mẫu.
-Trace tương ứng cho thấy backend thất bại khi gọi inventory.
-Synthetic test cũ chỉ mở trang sản phẩm, chưa gọi bước thêm giỏ.
+The mobile cohort on version lab-02 has elevated errors on the add-to-cart action.
+Resources to /api/cart return errors in sampled sessions.
+Corresponding traces show the backend failing when calling inventory.
+The existing synthetic test only opens the product page without triggering add-to-cart.
 ```
 
-Kết luận này nối tác động, dữ liệu kỹ thuật và khoảng trống kiểm thử. Nó hữu ích hơn phát biểu chung “RUM đỏ nhưng test xanh”.
+This conclusion connects user impact, technical evidence, and the testing gap. It is far more actionable than simply stating "RUM is red while tests are green."
 
-### 11.3. Xác nhận sửa lỗi ở hai góc nhìn
+### 11.3. Confirming a Fix from Both Perspectives
 
-Sau thay đổi:
+After a change:
 
-- Synthetic test có dữ liệu/assertion phù hợp phải đạt.
-- RUM ở phiên bản mới và nhóm bị ảnh hưởng phải cho thấy cải thiện với lượng mẫu đủ.
-- Lỗi/backend metric liên quan phải giảm theo cùng phạm vi.
-- Không còn khoảng trống thu thập làm dữ liệu trông tốt giả tạo.
+- Synthetic tests with appropriate data and assertions must pass.
+- RUM on the new version and affected cohort must show improvement with sufficient sample volume.
+- Related errors and backend metrics must drop over the same scope.
+- There must be no collection gap creating an illusion of improvement.
 
-Nếu tỷ lệ lỗi giảm vì SDK ngừng gửi dữ liệu sau deploy, đó không phải bằng chứng hồi phục. Theo dõi cả lượng session/view nhận được và tình trạng instrumentation.
+If error rates drop because the SDK stopped sending data after a deploy, that is not proof of recovery. Monitor received session/view volume alongside instrumentation health.
 
-## 12. Dashboard và cảnh báo cần giữ rõ nguồn dữ liệu
+## 12. Dashboards and Alerts Must Keep Data Sources Explicit
 
-### 12.1. Một bố cục so sánh hữu ích
+### 12.1. A Useful Comparison Layout
 
-| Khu vực | Nội dung |
+| Area | Content |
 | --- | --- |
-| Khả dụng chủ động | Kết quả test theo hành trình và location |
-| Tác động thực tế | Session/view bị ảnh hưởng, lỗi, performance theo nhóm |
-| Phân đoạn | Version, browser, device, vùng và view |
-| Chẩn đoán | Resource chậm/lỗi, long task, replay và trace liên quan |
-| Độ tin cậy dữ liệu | Lượng dữ liệu, sampling/retention và nguồn session |
-| Bối cảnh thay đổi | Deploy, thay đổi cấu hình test và thay đổi thu thập |
+| Proactive availability | Test results by journey and location |
+| Real user impact | Affected sessions/views, errors, performance by group |
+| Segmentation | Version, browser, device, region, and view |
+| Diagnostics | Slow/failing resources, long tasks, replay, and linked traces |
+| Data trustworthiness | Data volume, sampling/retention, and session source |
+| Change context | Deploys, test config changes, and collection changes |
 
-Đặt tên widget rõ:
+Name widgets clearly:
 
 ```text
-Synthetic: hành trình thêm giỏ — location đã chọn
-RUM: session có lỗi tại giỏ hàng — người dùng được quan sát
-RUM: p75 LCP trang sản phẩm — nhóm mobile
-Synthetic: thời gian bước mở sản phẩm
+Synthetic: add-to-cart journey — selected locations
+RUM: sessions with errors in cart — observed users
+RUM: p75 LCP product page — mobile cohort
+Synthetic: open product step duration
 ```
 
-Không gọi tất cả là “response time”. Người trực cần thấy ngay đang xem source và đại lượng nào.
+Do not label everything "response time." On-call engineers must immediately see which source and quantity they are looking at.
 
-### 12.2. Cảnh báo Synthetics và RUM có ngữ nghĩa khác nhau
+### 12.2. Synthetic and RUM Alerts Have Different Semantics
 
-Một synthetic monitor có thể kiểm tra kịch bản thất bại từ các location đã chọn theo cửa sổ/rule. Một RUM monitor có thể dựa trên metrics hoặc event theo phạm vi dữ liệu tương ứng.
+A synthetic monitor can evaluate failing script runs from selected locations according to a window/rule. A RUM monitor can be based on metrics or events over the corresponding data scope.
 
-Với RUM without Limits, Datadog hướng dẫn dùng metric-based alert để quan sát dữ liệu ingest trước retention filters, và event-based alert khi cần phạm vi session/event được index cùng các attribute tương ứng. [Alerting with RUM data](https://docs.datadoghq.com/real_user_monitoring/guide/alerting-with-rum/).
+With RUM without Limits, Datadog recommends metric-based alerts to monitor ingested data before retention filters, and event-based alerts when you need indexed session/event scope with corresponding attributes. [Alerting with RUM Data](https://docs.datadoghq.com/real_user_monitoring/guide/alerting-with-rum/).
 
-Khi đặt cảnh báo, ghi:
+When defining an alert, document:
 
-1. Đếm gì hoặc đo chỉ số nào.
-2. Mẫu số và phạm vi.
-3. Cửa sổ đánh giá.
-4. Lượng dữ liệu tối thiểu cần để diễn giải.
-5. Cách xử lý khi không có dữ liệu.
-6. Đội sở hữu và bước điều tra đầu tiên.
+1. What is being counted or which metric is measured.
+2. Denominator and scope.
+3. Evaluation window.
+4. Minimum data volume required for interpretation.
+5. Behavior when data is absent.
+6. Owning team and first investigation step.
 
-Không có RUM trong giờ không có khách có thể là bình thường. Không có RUM sau deploy trong lúc access logs vẫn cho thấy lưu lượng thì cần kiểm tra đường thu thập.
+Having no RUM data during hours with zero customers can be normal. Having no RUM data after a deploy while access logs still show traffic warrants checking the collection pipeline.
 
-### 12.3. Mức độ khẩn cấp cần dựa tác động
+### 12.3. Urgency Levels Should Reflect Impact
 
-Ví dụ chính sách lab:
+Example lab policy:
 
-| Tín hiệu | Mức phản ứng gợi ý |
+| Signal | Suggested response level |
 | --- | --- |
-| Luồng chính lỗi liên tục từ nhiều phép kiểm tra phù hợp | Điều tra ngay khả dụng |
-| Một nhóm người dùng có tỷ lệ lỗi tăng rõ | Ưu tiên theo tác động nhóm đó |
-| Một test gãy vì dữ liệu mẫu | Sửa điều kiện kiểm thử, kiểm chứng sản phẩm |
-| Có vài lỗi không ảnh hưởng hành trình | Phân loại và theo dõi, tránh đánh đồng outage |
-| Đường RUM mất dữ liệu sau release | Kiểm tra instrumentation song song với sức khỏe ứng dụng |
+| Core flow failing consistently across multiple valid checks | Investigate availability immediately |
+| One user cohort shows a clear spike in error rate | Prioritize by that cohort's impact |
+| One test fails due to stale test data | Fix test conditions, verify product |
+| A few errors do not impact the journey | Triage and monitor, avoid equating to an outage |
+| RUM pipeline drops data after release | Check instrumentation alongside application health |
 
-Đây là cách thiết kế vận hành cho ví dụ, không phải mức cảnh báo mặc định bắt buộc của Datadog.
+This is an operational design example, not a mandatory default alert severity in Datadog.
 
-## 13. Bài thực hành: so sánh cùng một hành trình từ hai nguồn
+## 13. Hands-On Lab: Comparing the Same Journey from Two Sources
 
-### 13.1. Chuẩn bị
+### 13.1. Preparation
 
-Dùng ứng dụng lab có trang sản phẩm và giỏ hàng, Datadog application đúng site, Browser SDK được cài và một tài khoản kiểm thử nếu hành trình cần đăng nhập.
+Use a lab application with a product page and cart, a Datadog application on the matching site, Browser SDK installed, and a test account if the journey requires login.
 
-Giữ một định danh chung:
+Keep a shared set of identifiers:
 
 ```text
 service: storefront-web
 env: lab
 version: lab-01
-Hành trình: mở sản phẩm → thêm vào giỏ → kiểm tra giỏ
+Journey: open product → add to cart → inspect cart
 ```
 
-Phiên thực hành do người học thao tác được dùng như dữ liệu sử dụng ứng dụng trong lab. Nó không phải mẫu đại diện cho khách hàng production, dù được thu bằng RUM SDK.
+Manual lab sessions operated by the learner serve as application usage data within the lab. They are not representative of production customers, even though they are captured with the RUM SDK.
 
-### 13.2. Tạo dữ liệu RUM
+### 13.2. Generate RUM Data
 
-1. Khởi tạo SDK theo cấu hình lab.
-2. Áp dụng preference/consent của người thử qua luồng ứng dụng.
-3. Mở sản phẩm và thêm vào giỏ bằng tay.
-4. Chờ dữ liệu được gửi và tìm đúng application, env, version trong RUM.
-5. Xem view, action, resource và lỗi nếu có.
-6. Ghi điểm nào được quan sát và điểm nào chưa.
+1. Initialize the SDK using the lab configuration.
+2. Apply the tester's preference/consent through the application flow.
+3. Open a product and add it to the cart manually.
+4. Wait for data to be sent and locate the matching application, env, and version in RUM.
+5. Inspect views, actions, resources, and any errors.
+6. Note what was observed and what was not.
 
-Nếu không thấy dữ liệu, kiểm tra SDK khởi tạo, cấu hình, network request tới intake, sampling và phạm vi retention/UI. Không giả định rằng mọi thao tác phải xuất hiện ngay lập tức. [Troubleshooting Browser SDK](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/troubleshooting/).
+If no data appears, check SDK initialization, configuration, network requests to intake, sampling, and retention/UI scope. Do not assume every interaction must appear instantaneously. [Troubleshooting Browser SDK](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/troubleshooting/).
 
-### 13.3. Tạo browser test tương ứng
+### 13.3. Create the Corresponding Browser Test
 
-1. Chọn URL lab.
-2. Chọn một location và một cấu hình browser/viewport phù hợp.
-3. Ghi các bước mở sản phẩm, thêm vào giỏ và mở giỏ.
-4. Thêm assertion xác nhận đúng sản phẩm và số lượng.
-5. Chạy theo yêu cầu và xem kết quả từng bước.
-6. Ghi rõ phiên bản cấu hình test và dữ liệu mẫu.
+1. Select the lab URL.
+2. Choose a location and an appropriate browser/viewport configuration.
+3. Record steps to open the product, add to cart, and open the cart.
+4. Add assertions verifying the expected product and quantity.
+5. Run on demand and inspect step-by-step results.
+6. Record the test configuration version and sample data used.
 
-Nếu bật Synthetic RUM cho test, đánh dấu nguồn trong ghi chép. Một session do test tạo phải được phân biệt với session thao tác tay trước đó.
+If Synthetic RUM is enabled for the test, mark the source in your notes. Sessions generated by tests must be kept distinct from earlier manual sessions.
 
-Kết quả browser test có thể cung cấp trạng thái, thời gian, location, dữ liệu từng bước và các thông tin chẩn đoán khả dụng. [Browser Testing Results](https://docs.datadoghq.com/synthetics/browser_tests/test_results/).
+Browser test results can provide status, timing, location, per-step data, and available diagnostics. [Browser Testing Results](https://docs.datadoghq.com/synthetics/browser_tests/test_results/).
 
-### 13.4. Tạo một khác biệt có kiểm soát
+### 13.4. Introduce a Controlled Difference
 
-Chọn một chế độ lỗi đã được chuẩn bị trong lab, chẳng hạn:
+Select a prepared failure mode in the lab, such as:
 
-- Lỗi chỉ xảy ra khi giỏ có từ hai dòng hàng.
-- UI lỗi trên viewport nhỏ.
-- Resource thử bị làm chậm.
-- Nút hiển thị nhưng không tạo kết quả ở bước cuối.
+- Error only occurs when the cart has two or more line items.
+- UI breaks on a small viewport.
+- A test resource is artificially delayed.
+- Button renders but produces no outcome at the final step.
 
-Cho test ban đầu dùng một điều kiện còn thiếu, chẳng hạn một dòng hàng. Thao tác tay với điều kiện lỗi và xem RUM.
+Keep the initial test using a condition that misses the fault, such as a single line item. Manually exercise the failure condition and inspect RUM.
 
-Kỳ vọng:
+Expected outcome:
 
 ```text
-Test ban đầu có thể đạt
-RUM của phiên thử có thể cho thấy lỗi
+The initial test may pass
+RUM from the manual test session may reveal the error
 ```
 
-Giải thích khác biệt bằng điều kiện đầu vào và độ phủ, không kết luận công cụ nào “sai”.
+Explain the discrepancy through input conditions and coverage rather than concluding that either tool is "wrong."
 
-Sau đó bổ sung dữ liệu hoặc assertion cho browser test để tái hiện đúng tình huống. Test mới nên thất bại với bản lỗi và đạt sau khi ứng dụng lab được sửa/khôi phục theo kế hoạch.
+Then update the browser test with the data or assertion needed to reproduce the exact condition. The updated test should fail against the faulty build and pass once the lab application is fixed/restored as planned.
 
-### 13.5. Thử một lỗi không có lưu lượng người dùng
+### 13.5. Test an Outage with Zero User Traffic
 
-Trong khoảng không tạo session thao tác tay, dùng chế độ lab làm endpoint hoặc trang thử không đáp ứng điều kiện kiểm tra. Chạy test và quan sát tín hiệu.
+During a period with no manual sessions, use a lab mode that makes the endpoint or test page fail the check conditions. Run the test and observe the signal.
 
-Mục tiêu: thấy rằng phép kiểm tra chủ động vẫn có thể đưa bằng chứng khi chưa có người dùng. RUM im lặng lúc đó không tự diễn giải thành hệ thống tốt hay xấu.
+Goal: verify that active checks still produce evidence when no users are present. Silence in RUM at that time must not be interpreted as a healthy system.
 
-Không cần gây gián đoạn hạ tầng thật. Dùng tuyến hoặc cờ lỗi đã được thiết kế cho thực hành và khôi phục sau thử nghiệm.
+Do not disrupt real infrastructure. Use routes or fault flags designed for lab practice and restore them after testing.
 
-### 13.6. Ghi kết quả và kết thúc
+### 13.6. Record Results and Wrap Up
 
-| Tình huống | Nguồn hoạt động | Kết quả | Phạm vi kết luận |
+| Scenario | Activity source | Outcome | Conclusion scope |
 | --- | --- | --- | --- |
-| Thao tác tay bình thường | Người thử trong lab | Session RUM và kết quả ứng dụng | Một hành trình được quan sát |
-| Test bình thường | Runner | Assertions đạt | Điều kiện test đã chọn |
-| Điều kiện lỗi ngoài kịch bản cũ | Người thử trong lab | Có bằng chứng lỗi nếu được thu | Nhóm điều kiện tương ứng |
-| Test được bổ sung đúng điều kiện | Runner | Tái hiện lỗi | Độ phủ kịch bản được cải thiện |
-| Không có phiên tay, test vẫn chạy | Runner | Có kết quả chủ động | Khả dụng theo điểm chạy |
+| Normal manual run | Tester in lab | RUM session and app outcome | One observed journey |
+| Normal test run | Runner | Assertions pass | Selected test conditions |
+| Error condition outside old script | Tester in lab | Error evidence if captured | Corresponding condition group |
+| Test updated with matching condition | Runner | Error reproduced | Script coverage improved |
+| No manual sessions, test still runs | Runner | Proactive result obtained | Availability from runner vantage point |
 
-Khôi phục chế độ lab, dừng lịch không còn cần, kiểm tra tài nguyên hoặc dữ liệu thử đã tạo. Ghi các phần chưa quan sát được để lần học sau không hiểu nhầm thành kết quả không có lỗi.
+Restore lab modes, pause schedules no longer needed, and clean up created test resources or data. Record unobservable gaps so later review does not mistake missing data for zero errors.
 
-## 14. Kiểm soát khối lượng và chi phí theo mục tiêu quan sát
+## 14. Controlling Volume and Cost by Observability Goals
 
-### 14.1. RUM tăng theo dữ liệu ứng dụng và cấu hình thu
+### 14.1. RUM Scales with Application Data and Collection Settings
 
-Các yếu tố cần xem gồm:
+Factors to evaluate include:
 
-- Lượng session có thể phát sinh.
-- Tỷ lệ session thu tại SDK.
-- Tỷ lệ và chính sách replay.
-- Cấu hình retention nếu đang dùng.
-- Dữ liệu tương quan APM và các tính năng được bật.
-- Attribute/tag và yêu cầu truy vấn thực tế.
+- Volume of sessions that can occur.
+- Session collection rate at the SDK.
+- Replay rate and recording policy.
+- Retention configuration if applicable.
+- APM correlation data and enabled features.
+- Attributes/tags and actual query needs.
 
-Không giảm lấy mẫu đến mức nhóm người dùng ít lưu lượng không còn đủ bằng chứng. Cũng không bật mọi khả năng trên toàn ứng dụng mà chưa xác định người dùng dữ liệu và mục tiêu điều tra.
+Do not lower sampling so far that low-traffic user groups lose sufficient evidence. Conversely, do not enable every capability across the entire application without identifying data consumers and investigation goals.
 
-Ví dụ: một view ít lượt nhưng liên quan bước thanh toán quan trọng có thể cần chiến lược thu/giữ khác trang nội dung phổ biến. Khi ưu tiên giữ session lỗi, giữ luôn hiểu biết rằng tập điều tra đã được chọn có chủ đích.
+For example: a low-traffic view tied to a critical checkout step may warrant a different collection/retention strategy than high-traffic content pages. When prioritizing error sessions for retention, keep in mind that the investigation dataset is intentionally selected.
 
-### 14.2. Synthetics tăng theo cấu hình thực thi
+### 14.2. Synthetics Scales with Execution Configuration
 
-Một ước lượng số lần thực thi theo cấu hình đơn giản:
-
-```text
-Số lượt một ngày gần đúng
-  = số kịch bản
-  × số location
-  × số cấu hình browser
-  × số lần chạy mỗi ngày
-```
-
-Ví dụ một kịch bản, hai location, hai cấu hình browser, mỗi 5 phút:
+A simple planning estimate for execution count:
 
 ```text
-1 × 2 × 2 × (1.440 / 5)
-= 1.152 tổ hợp thực thi/ngày
+Approximate runs per day
+  = number of scripts
+  × number of locations
+  × number of browser configurations
+  × runs per day
 ```
 
-Đây là phép ước lượng lập kế hoạch, không phải công thức hóa đơn. Retry, chạy tay, CI, lịch nâng cao, giới hạn thực thi và cách tính theo sản phẩm có thể làm số lượng thực khác.
+Example: one script, two locations, two browser configurations, every 5 minutes:
 
-Chọn tần suất và tổ hợp theo rủi ro cần phát hiện. Với một luồng rất quan trọng, tăng độ phủ có thể hữu ích; với nhiều trang giống nhau, một tập đại diện có assertions tốt có thể dễ duy trì hơn hàng loạt test trùng mục tiêu.
+```text
+1 × 2 × 2 × (1,440 / 5)
+= 1,152 execution combinations/day
+```
 
-### 14.3. Dùng RUM để cải thiện độ phủ test
+This is a planning estimate, not a billing formula. Retries, manual runs, CI triggers, advanced schedules, execution limits, and product billing rules can make actual counts differ.
 
-RUM cho biết người dùng thực thường làm gì và nhóm nào gặp vấn đề. Dữ liệu đó giúp ưu tiên bổ sung test cho các hành động có giá trị thay vì chỉ theo sơ đồ do đội phát triển tưởng tượng.
+Choose frequency and combinations according to the risk you need to detect. For a highly critical flow, broader coverage can help; for many similar pages, a representative set with solid assertions is often easier to maintain than duplicate tests with overlapping goals.
 
-Datadog có Test Coverage kết hợp Browser RUM và Synthetic browser tests để tìm hành động/view chưa được kiểm thử. Chỉ số độ phủ cần được đọc theo hoạt động thu được và tập test đang có. [Synthetics Test Coverage](https://docs.datadoghq.com/synthetics/platform/test_coverage/).
+### 14.3. Use RUM to Improve Test Coverage
 
-Độ phủ hành động cao chưa chắc có assertion nghiệp vụ đầy đủ. Một test chạm nút nhưng không kiểm tra kết quả vẫn có thể bỏ sót lỗi quan trọng.
+RUM reveals what real users frequently do and which groups encounter issues. That data helps prioritize tests for high-value actions instead of relying solely on journeys imagined by developers.
 
-## 15. Những kết luận cần tránh
+Datadog offers Test Coverage combining Browser RUM and Synthetic browser tests to surface untested actions and views. Coverage metrics must be interpreted against captured activity and the existing test suite. [Synthetics Test Coverage](https://docs.datadoghq.com/synthetics/platform/test_coverage/).
 
-| Phát biểu dễ nhầm | Cách diễn giải chính xác hơn |
+High action coverage does not guarantee thorough business assertions. A test that clicks a button without checking the outcome can still miss critical failures.
+
+## 15. Conclusions to Avoid
+
+| Misleading statement | More accurate interpretation |
 | --- | --- |
-| “Test xanh nên khách hàng không có lỗi” | Test đạt trong các điều kiện và lần chạy đã chọn |
-| “RUM không có lỗi nên dịch vụ luôn tốt” | Chưa thấy lỗi trong tập dữ liệu đang quan sát; cần xem độ phủ và lưu lượng |
-| “Mọi dữ liệu trong RUM đều do khách hàng tạo” | Có thể có session từ Synthetic browser test |
-| “Có replay cho mọi session” | Replay phụ thuộc cấu hình, sampling và dữ liệu đã ghi |
-| “API 200 nghĩa là giao diện dùng được” | Cần kiểm tra UI và trạng thái nghiệp vụ phù hợp |
-| “Một session bằng một khách hàng” | Session và danh tính người dùng có định nghĩa khác nhau |
-| “p95 tổng thời gian test là p95 tải trang thực tế” | Hai đại lượng có phạm vi và tập mẫu khác |
-| “Giữ nhiều session lỗi thì tỷ lệ lỗi ở Explorer đại diện tổng thể” | Tập giữ lại có thể bị thiên lệch theo mục tiêu điều tra |
-| “Bật replay sau sự cố sẽ xem lại được quá khứ” | Chỉ có thể xem dữ liệu đã được thu và còn khả dụng |
-| “Test chạy thường xuyên là đã kiểm tra tải tối đa” | Kiểm tra lịch chạy không tự xác định công suất chịu tải của hệ thống |
+| "Tests are green so customers have no errors" | Tests passed under the selected conditions and runs |
+| "RUM shows no errors so the service is always healthy" | No errors observed in the current dataset; verify coverage and traffic |
+| "All data in RUM is generated by customers" | Sessions from Synthetic browser tests may be present |
+| "Replay exists for every session" | Replay depends on configuration, sampling, and recorded data |
+| "API 200 means the UI works" | Verify UI behavior and appropriate business state |
+| "One session equals one customer" | Session and user identity have different definitions |
+| "p95 total test duration equals p95 real page load" | The two metrics have different scopes and sample sets |
+| "Retaining more error sessions means Explorer's error rate reflects total traffic" | Retained sets can be biased by investigation criteria |
+| "Enabling replay after an incident lets us watch the past" | Only previously captured and available data can be viewed |
+| "Frequently running tests prove max load capacity" | Scheduled checks do not determine system load capacity |
 
-## 16. Tự kiểm tra cách hiểu
+## 16. Self-Check
 
-1. **Khi chưa có khách truy cập, nên lấy nguồn nào để kiểm tra trang đăng nhập có hoạt động không?**  
-   Dùng phép kiểm tra tổng hợp phù hợp; vẫn cần xem điều kiện và location.
+1. **When no visitors are online, which source should verify whether the login page works?**  
+   Use an appropriate synthetic check; still account for test conditions and location.
 
-2. **Muốn biết phiên bản frontend mới có làm chậm một nhóm thiết bị thực không thì xem gì?**  
-   Phân đoạn RUM theo version và thiết bị, kiểm tra chỉ số cùng lượng mẫu.
+2. **To check whether a new frontend version slowed down a specific real device group, what should you inspect?**  
+   Segment RUM by version and device, checking both the metrics and sample counts.
 
-3. **Một HTTP test đạt nhưng nút thêm giỏ hỏng có mâu thuẫn không?**  
-   Không. HTTP test và hành vi UI có phạm vi kiểm tra khác nhau.
+3. **Is there a contradiction if an HTTP test passes while the add-to-cart button is broken?**  
+   No. HTTP tests and UI behavior cover different scopes.
 
-4. **Session trong RUM Explorer có replay có chắc là khách hàng thật không?**  
-   Không. Kiểm tra nguồn session và liên kết Synthetic test nếu có.
+4. **Is a session with replay in RUM Explorer guaranteed to be a real customer?**  
+   No. Check the session source and Synthetic test link if present.
 
-5. **Vì sao session lỗi chiếm một nửa tập giữ lại nhưng chưa chắc một nửa người dùng gặp lỗi?**  
-   Chính sách retention có thể giữ lỗi nhiều hơn session bình thường.
+5. **Why can error sessions make up half of a retained set without half of all users experiencing errors?**  
+   Retention policies may keep error sessions at a higher rate than normal sessions.
 
-6. **Vì sao không lấy tổng thời gian browser test so trực tiếp với LCP?**  
-   Chúng có điểm đo, hành vi và điều kiện khác nhau.
+6. **Why should total browser test duration not be compared directly against LCP?**  
+   They have different measurement boundaries, behaviors, and execution conditions.
 
-7. **Sau khi sửa một lỗi, chỉ chạy test đạt là đủ chưa?**  
-   Cần đối chiếu tác động thực trên RUM hoặc dữ liệu phù hợp, đồng thời xác minh đường thu thập vẫn hoạt động.
+7. **After fixing a bug, is a passing test alone enough?**  
+   Correlate real impact in RUM or equivalent field data, and verify the collection pipeline is still active.
 
-RUM giúp hiểu trải nghiệm trong các phiên được quan sát; Synthetics giúp chủ động kiểm tra các điều kiện đã định nghĩa. Khi ghi rõ nguồn, phạm vi, tập mẫu và ranh giới kết quả, hai cách quan sát bổ sung cho nhau trong phát hiện sự cố và cải thiện trải nghiệm người dùng.
+RUM clarifies user experience across observed sessions; Synthetics proactively validates defined conditions. When source, scope, sample set, and result boundaries are documented clearly, both signals complement one another in detecting incidents and improving user experience.

@@ -1,67 +1,67 @@
-# Live Processes và phân tích tiến trình sử dụng tài nguyên
+# Live Processes and Resource Usage Analysis
 
-Khi một host tăng CPU hoặc một container gần hết bộ nhớ, biểu đồ tổng chỉ cho biết nơi đang chịu áp lực. Live Processes giúp đi tiếp đến câu hỏi: tiến trình nào sử dụng tài nguyên, thuộc workload nào, bắt đầu từ lúc nào và thay đổi ra sao khi hệ thống chậm hoặc lỗi?
+When a host spikes in CPU or a container nears its memory limit, aggregate charts only tell you where pressure is occurring. Live Processes helps take the next step: which process is using resources, which workload it belongs to, when it started, and how it changes when the system slows down or fails?
 
-Trong bài này, bạn sẽ bật thu thập process theo môi trường, thu hẹp phạm vi điều tra, đọc CPU và bộ nhớ đúng ngữ cảnh, rồi liên kết với container, logs và traces. Mục tiêu là tạo bằng chứng cho quyết định vận hành, thay vì xử lý tiến trình chỉ vì nó đang đứng đầu danh sách.
+In this lesson, you will enable process collection per environment, narrow investigation scope, read CPU and memory in context, and correlate with containers, logs, and traces. The goal is to produce evidence for operational decisions rather than acting on a process merely because it sits at the top of a list.
 
-## 1. Đặt Live Processes vào đúng lớp quan sát
+## 1. Placing Live Processes in the right observation layer
 
-Một dịch vụ có thể chạy nhiều tiến trình trên nhiều host hoặc container. Mỗi lớp trả lời một câu hỏi khác nhau:
+A service can run many processes across multiple hosts or containers. Each layer answers a different question:
 
-| Lớp quan sát | Câu hỏi chính | Ví dụ |
+| Observation layer | Primary question | Examples |
 |---|---|---|
-| Host | Máy có đang thiếu tài nguyên chung không? | CPU bận, RAM khả dụng giảm |
-| Container hoặc pod | Workload bị giới hạn hoặc chia tài nguyên thế nào? | Memory limit, CPU throttling |
-| Process | Tiến trình nào đang dùng tài nguyên? | JVM, worker, sidecar |
-| Runtime | Tài nguyên được dùng bên trong runtime ra sao? | Heap, GC, threads |
-| Trace | Yêu cầu cụ thể mất thời gian ở đâu? | Gọi dependency chậm |
-| Profile | Hàm hoặc stack nào tiêu tốn tài nguyên? | CPU hotspot, allocation |
-| Log | Sự kiện hoặc lỗi gì xảy ra? | Retry, timeout, exception |
+| Host | Is the machine short on shared resources? | Busy CPU, dropping usable RAM |
+| Container or pod | How is the workload constrained or allocated resources? | Memory limit, CPU throttling |
+| Process | Which process is consuming resources? | JVM, worker, sidecar |
+| Runtime | How are resources used inside the runtime? | Heap, GC, threads |
+| Trace | Where does a specific request spend time? | Slow dependency call |
+| Profile | Which function or stack consumes resources? | CPU hotspot, allocation |
+| Log | What events or errors occurred? | Retries, timeouts, exceptions |
 
-Live Processes không tự thay thế profiler hay runtime metrics. Nó giúp tìm đúng tiến trình và bối cảnh để chọn công cụ tiếp theo.
+Live Processes does not replace a profiler or runtime metrics. It helps locate the right process and context so you can pick the next tool.
 
-Ví dụ, host chạy checkout, tác vụ backup và Agent. Host CPU tăng không đồng nghĩa checkout dùng CPU nhiều. Nếu backup chiếm phần tăng thêm, hướng điều tra khác với trường hợp JVM checkout đang xử lý GC liên tục.
+For example, a host runs checkout, a backup task, and the Agent. Host CPU rising does not mean checkout is using more CPU. If backup accounts for the increase, the investigation path differs from a checkout JVM running continuous GC.
 
-### Nhận diện một tiến trình
+### Identifying a process
 
-Ghi ít nhất những thông tin quan sát được:
+Record at least the following observable details:
 
-- Host hoặc node.
-- Container/pod nếu có.
+- Host or node.
+- Container/pod if applicable.
 - PID.
-- Thời điểm khởi động.
-- Command hoặc executable.
-- User và tags sẵn có.
-- Thời gian quan sát.
+- Start time.
+- Command or executable.
+- User and available tags.
+- Observation timestamp.
 
-PID có thể được tái sử dụng. Hai ảnh chụp cách nhau nhiều giờ cùng PID chưa đủ chứng minh đó là cùng một vòng đời tiến trình.
+PIDs can be reused. Two snapshots hours apart with the same PID do not prove they belong to the same process lifecycle.
 
-Trong container, PID nhìn từ namespace của container có thể khác PID nhìn từ host. Đối chiếu thêm container, executable và thời gian bắt đầu trước khi kết luận dữ liệu trùng hoặc sai.
+Inside containers, the PID viewed from the container namespace may differ from the PID viewed from the host. Cross-check container, executable, and start time before concluding data is duplicated or wrong.
 
-## 2. Điều kiện thu thập và quyền xem
+## 2. Collection prerequisites and viewing permissions
 
-Cần có Agent hoạt động, tính năng phù hợp với tài khoản, quyền xem dữ liệu và cấu hình cho phép thu thập process trong môi trường triển khai.
+You need an active Agent, the feature enabled for your account, permissions to view the data, and configuration permitting process collection in your deployment environment.
 
-Trước khi cấu hình, xác định:
+Before configuring, verify:
 
-| Điều kiện | Cách xác nhận |
+| Prerequisite | How to confirm |
 |---|---|
-| Agent đúng host/node | Hostname và tags khớp workload |
-| Thu thập process được bật | Cấu hình hiệu lực và Agent status |
-| Agent nhìn thấy phạm vi process cần thiết | Môi trường host/container và quyền tương ứng |
-| Dữ liệu gửi thành công | Chẩn đoán endpoint, lỗi gửi và queue |
-| Tài khoản xem được tính năng | Quyền và khả năng sản phẩm trong organization |
-| Metadata đủ để lọc | Tags thực tế xuất hiện trong dữ liệu |
+| Agent on the right host/node | Hostname and tags match the workload |
+| Process collection enabled | Effective configuration and Agent status |
+| Agent sees the required process scope | Host/container environment and corresponding permissions |
+| Data sent successfully | Endpoint diagnostics, send errors, and queues |
+| Account can view the feature | Permissions and product entitlement in the organization |
+| Sufficient metadata to filter | Tags actually appear in collected data |
 
-Cấu hình Agent còn phụ thuộc infrastructure mode và phiên bản. Việc chọn mode kiểm soát hành vi Agent, không tự thay đổi quyền sử dụng sản phẩm của organization. [Configure Agent infrastructure modes](https://docs.datadoghq.com/agent/configuration/infrastructure-modes/).
+Agent configuration also depends on infrastructure mode and version. Choosing a mode controls Agent behavior and does not alter the organization's product entitlements. [Configure Agent infrastructure modes](https://docs.datadoghq.com/agent/configuration/infrastructure-modes/).
 
-Không dùng việc “đã thấy host metrics” làm bằng chứng process collection đã bật. Đây là các phần thu thập cần kiểm tra riêng.
+Do not use "host metrics are already visible" as proof that process collection is enabled. These are separate collection components that must be verified individually.
 
-## 3. Bật thu thập theo cách Agent được triển khai
+## 3. Enabling collection per Agent deployment method
 
-### Agent trên Linux hoặc Windows
+### Agent on Linux or Windows
 
-Trong cấu hình chính của Agent, phần bật thu thập có dạng:
+In the main Agent configuration, the collection block looks like:
 
 ```yaml
 process_config:
@@ -69,13 +69,13 @@ process_config:
     enabled: true
 ```
 
-Sau thay đổi, khởi động lại Agent theo cơ chế quản lý dịch vụ đang dùng. Biến môi trường có thể ghi đè file cấu hình. [Cấu hình Live Processes](https://docs.datadoghq.com/infrastructure/process/).
+After changing it, restart the Agent using your service management mechanism. Environment variables can override the configuration file. [Live Processes configuration](https://docs.datadoghq.com/infrastructure/process/).
 
-Đây là đoạn cấu hình để hợp nhất vào file hiện có, không phải toàn bộ file `datadog.yaml`. Không tạo hai khóa `process_config` cạnh tranh trong cùng cấu hình.
+This is a snippet to merge into the existing file, not a complete `datadog.yaml` file. Do not create two competing `process_config` keys in the same configuration.
 
-### Datadog Operator trên Kubernetes
+### Datadog Operator on Kubernetes
 
-Nếu Agent được Operator quản lý, cập nhật cấu hình tại nguồn quản lý thay vì sửa trực tiếp file trong Pod:
+If the Agent is managed by the Operator, update the configuration at the management source rather than editing files directly inside the Pod:
 
 ```yaml
 spec:
@@ -84,33 +84,33 @@ spec:
       enabled: true
 ```
 
-Operator cũng có các lựa chọn xử lý process arguments. Đối chiếu schema của phiên bản đang triển khai. [Configure the Datadog Operator](https://docs.datadoghq.com/containers/datadog_operator/configuration/).
+The Operator also provides options for handling process arguments. Check the schema of your deployed version. [Configure the Datadog Operator](https://docs.datadoghq.com/containers/datadog_operator/configuration/).
 
-Đoạn trên chỉ minh họa phần cần hợp nhất vào tài nguyên hiện có. Credentials và các cấu hình Agent khác tiếp tục được quản lý theo triển khai thực tế.
+The snippet above illustrates only the part to merge into the existing resource. Credentials and other Agent settings continue to be managed according to your actual deployment.
 
-### Helm, Docker và các môi trường khác
+### Helm, Docker, and other environments
 
-Dùng hướng dẫn đúng loại triển khai. Một cấu hình Helm không thể đặt nguyên vào `datadog.yaml`; biến môi trường của container cũng phải được đưa đến đúng container Agent.
+Follow the guide matching your deployment type. A Helm configuration cannot be pasted verbatim into `datadog.yaml`; container environment variables must also be passed into the correct Agent container.
 
-Với Agent chạy trong container, cần xác định những gì Agent thực sự nhìn thấy. Nếu chỉ quan sát được namespace hoặc metadata hạn chế, bật một cờ thu thập chưa đủ để có đầy đủ dữ liệu host.
+When the Agent runs inside a container, verify what the Agent can actually see. If it only sees a restricted namespace or limited metadata, flipping a single collection flag is not enough to capture full host data.
 
-### Đọc trạng thái trên Agent mới
+### Reading status on newer Agents
 
-Trên Linux, từ Agent 7.65.0, thu thập container/process mặc định có thể chạy trong core Agent. Hãy kiểm tra phần `Process Component`; không chỉ tìm một tiến trình `process-agent` riêng. [Optimized process collection footprint](https://docs.datadoghq.com/infrastructure/process/#optimized-process-collection-footprint).
+On Linux, starting with Agent 7.65.0, container/process collection may run inside the core Agent by default. Check the `Process Component` section rather than looking solely for a separate `process-agent` process. [Optimized process collection footprint](https://docs.datadoghq.com/infrastructure/process/#optimized-process-collection-footprint).
 
-Khi kiểm tra status, chú ý thời gian thu thập gần nhất, số process, queue và lỗi gửi nếu các trường đó xuất hiện trong phiên bản đang dùng.
+When inspecting status, check the latest collection time, process count, queue, and submission errors if those fields appear in your running version.
 
-Một kiểm chứng kỹ thuật đủ rõ là: cấu hình hiệu lực đã bật, collector đang chạy, dữ liệu cập nhật và có thể tìm đúng một tiến trình thử. Chỉ thấy một dòng `enabled: true` trong file chưa đáp ứng cả chuỗi đó.
+A sufficiently clear technical verification is: effective configuration is enabled, the collector is running, data is updating, and a test process can be located accurately. Merely seeing `enabled: true` in a file does not satisfy that entire chain.
 
-## 4. Bắt đầu tìm kiếm bằng một câu hỏi cụ thể
+## 4. Start searching with a concrete question
 
-Ví dụ câu hỏi điều tra:
+Example investigation question:
 
-> Trong khoảng checkout tăng độ trễ, tiến trình nào trên các instance bị ảnh hưởng tăng CPU hoặc RSS khác với nhóm còn lại?
+> During the window when checkout latency spiked, which process on the affected instances showed a CPU or RSS increase unlike the rest of the group?
 
-Chọn đúng khoảng thời gian và phạm vi trước khi sắp xếp. Nếu để toàn bộ organization, một tiến trình lớn không liên quan có thể luôn đứng đầu.
+Select the right time range and scope before sorting. If you leave the entire organization selected, an unrelated large process may always rank at the top.
 
-Có thể dùng tag filters và text search. Các truy vấn sau là ví dụ, chỉ có ý nghĩa khi dữ liệu thực tế có những tags tương ứng:
+You can use tag filters and text search. The following queries are examples and only work when actual data carries those tags:
 
 ```text
 env:production service:checkout
@@ -119,137 +119,137 @@ kube_namespace:payments kube_deployment:checkout
 command:java
 ```
 
-Tên service không phải lúc nào cũng bằng tên executable. Nhiều dịch vụ khác nhau đều có command `java` hoặc `python`. Kết hợp metadata workload để tránh gom nhầm.
+Service name does not always equal executable name. Many different services run `java` or `python`. Combine workload metadata to avoid grouping the wrong processes together.
 
-Text search của Live Processes là tìm gần đúng trên command/path, không phải ngôn ngữ regex tùy ý. [Truy vấn Live Processes](https://docs.datadoghq.com/infrastructure/process/#queries).
+Live Processes text search is a fuzzy match on command/path, not an arbitrary regex language. [Live Processes queries](https://docs.datadoghq.com/infrastructure/process/#queries).
 
-### Thu hẹp theo từng bước
+### Narrow down step by step
 
-1. Chọn môi trường và thời gian sự cố.
-2. Chọn dịch vụ hoặc workload.
-3. Thu hẹp về host, pod hoặc container bị ảnh hưởng.
-4. Xem các process tương ứng.
-5. Sắp xếp theo tài nguyên đang điều tra.
-6. Mở chi tiết tiến trình, đối chiếu vòng đời và đồ thị.
+1. Select environment and incident time window.
+2. Select service or workload.
+3. Narrow down to the affected host, pod, or container.
+4. Inspect corresponding processes.
+5. Sort by the resource under investigation.
+6. Open process details and check lifecycle and graphs.
 
-Nếu kết quả trống, nới từng filter để tìm điều kiện loại bỏ dữ liệu. Không bật thêm đặc quyền ngay khi chưa biết filter, thời gian hay thu thập là nguyên nhân.
+If results are empty, relax filters one by one to find which condition excluded the data. Do not grant extra privileges immediately before knowing whether filters, time window, or collection caused it.
 
-### Tìm theo command chưa đủ cho vận hành lâu dài
+### Searching by command is not enough for long-term operations
 
-Truy vấn `java` có thể tìm được tiến trình cần điều tra hôm nay, nhưng một monitor dựa vào đó có thể gom mọi JVM trên host ngày mai. Dùng tags ổn định khi có thể; xem danh sách khớp trước khi lưu truy vấn hoặc tạo cảnh báo.
+Querying `java` might find the target process today, yet a monitor built on it could catch every JVM on the host tomorrow. Use stable tags whenever possible; inspect matching results before saving a query or creating an alert.
 
-## 5. Đọc CPU với mẫu số và thời gian rõ ràng
+## 5. Reading CPU with explicit denominator and time window
 
-CPU utilization được suy ra từ CPU time trong một khoảng. Một mô hình số học hữu ích:
-
-```text
-Số lõi CPU tương đương
-  = phần CPU time tăng thêm / thời gian thực trôi qua
-```
-
-Ví dụ một process dùng tổng 6 CPU-giây trong 2 giây thời gian thực:
+CPU utilization is derived from CPU time over an interval. A useful numerical model:
 
 ```text
-6 / 2 = 3 lõi tương đương
+Equivalent CPU cores
+  = incremental CPU time / elapsed wall-clock time
 ```
 
-Trên host có 8 CPU logic, đó tương đương 37,5% tổng năng lực 8 CPU nếu chuẩn hóa theo host. Theo cách biểu diễn lấy 100% cho một lõi, cùng lượng sử dụng có thể được biểu diễn là 300%.
+For example, a process uses 6 CPU-seconds total over 2 seconds of real time:
 
-Đây là ví dụ để hiểu quy ước, không khẳng định mọi cột Datadog dùng cùng phép chuẩn hóa. Đọc tên, đơn vị và mô tả của trường đang xem trước khi so với công cụ hệ điều hành.
+```text
+6 / 2 = 3 equivalent cores
+```
 
-### Bốn câu cần trả lời khi thấy CPU cao
+On an 8-logical-CPU host, that corresponds to 37.5% of total 8-CPU capacity if normalized to the host. Under a representation where one core equals 100%, the same usage may be shown as 300%.
 
-| Câu hỏi | Vì sao cần |
+This is an example to understand conventions, not a claim that every Datadog column uses the same normalization. Read the name, unit, and description of the field you are viewing before comparing with OS tools.
+
+### Four questions to answer when CPU is high
+
+| Question | Why it matters |
 |---|---|
-| Mức CPU đã chuẩn hóa theo gì? | Một lõi, toàn host hay một giới hạn khác |
-| Giá trị thuộc khoảng nào? | Snapshot, trung bình hay một cửa sổ lớn |
-| Process có bao nhiêu công việc? | Tải tăng có thể giải thích CPU tăng |
-| Có ảnh hưởng tới dịch vụ không? | Độ trễ, lỗi, queue và throughput |
+| What is CPU normalized against? | Single core, whole host, or another limit |
+| What window does the value belong to? | Snapshot, average, or a wide window |
+| How much work does the process have? | Higher load may explain higher CPU |
+| Is the service impacted? | Latency, errors, queues, and throughput |
 
-Một worker có CPU cao nhưng hoàn thành batch đúng hạn có thể đang hoạt động hiệu quả. Một API có CPU chỉ tăng vừa phải nhưng đã chạm quota container có thể đang chịu áp lực nghiêm trọng.
+A worker with high CPU that completes its batch on time may be operating efficiently. An API with only moderately elevated CPU that has hit its container quota may be under severe pressure.
 
-### Tách user CPU và system CPU khi dữ liệu có sẵn
+### Separating user CPU and system CPU when available
 
-- User CPU gợi ý thời gian chạy mã ở user space.
-- System CPU gợi ý thời gian kernel thực hiện công việc thay tiến trình.
-- Tổng CPU cao chưa cho biết hàm cụ thể nào là hotspot.
+- User CPU suggests time spent running code in user space.
+- System CPU suggests time spent by the kernel performing work on behalf of the process.
+- High total CPU alone does not tell you which specific function is the hotspot.
 
-Nếu user CPU tăng cùng throughput, kiểm tra chi phí xử lý trên mỗi công việc. Nếu system CPU tăng bất thường, xem thêm I/O, network, syscall hoặc context switching phù hợp với workload.
+If user CPU rises alongside throughput, check processing cost per unit of work. If system CPU rises unusually, also inspect I/O, network, syscalls, or context switching appropriate to the workload.
 
-Những gợi ý này giúp chọn phép kiểm chứng tiếp theo. Chúng chưa đủ để khẳng định nguyên nhân.
+These clues help choose the next verification step. They are not sufficient by themselves to prove root cause.
 
-## 6. Phân tích bộ nhớ: RSS, virtual memory và heap
+## 6. Analyzing memory: RSS, virtual memory, and heap
 
-Trên Linux, RSS liên quan đến các phần bộ nhớ resident của process; virtual memory mô tả không gian địa chỉ. Tài liệu kernel cũng lưu ý một số thống kê RSS có thể không chính xác tuyệt đối tại từng thời điểm. [Linux /proc filesystem](https://www.kernel.org/doc/html/latest/filesystems/proc.html).
+On Linux, RSS relates to resident memory portions of a process; virtual memory describes address space. Kernel documentation also notes that certain RSS statistics may not be completely exact at every instant. [Linux /proc filesystem](https://www.kernel.org/doc/html/latest/filesystems/proc.html).
 
-| Đại lượng | Cách sử dụng khi điều tra | Không nên suy ra trực tiếp |
+| Quantity | How to use during investigation | Should not directly infer |
 |---|---|---|
-| RSS | Theo dõi footprint resident và xu hướng | Toàn bộ là heap ứng dụng |
-| Virtual memory | Hiểu không gian địa chỉ đã sử dụng/ánh xạ | Đây là lượng RAM vật lý đang bị chiếm |
-| Heap used | Phân tích phần heap runtime | Tổng footprint của tiến trình |
-| Container memory | Xem mức sử dụng trong phạm vi cgroup/container | Luôn bằng tổng RSS các process |
-| Host memory available | Đánh giá áp lực toàn host | Một process riêng đã gây ra mọi áp lực |
+| RSS | Track resident footprint and trends | All of it is application heap |
+| Virtual memory | Understand mapped/used address space | This is physical RAM currently occupied |
+| Heap used | Analyze runtime heap portion | Total process footprint |
+| Container memory | View usage within cgroup/container scope | Always equal to sum of process RSS |
+| Host memory available | Assess host-wide pressure | One process alone caused all pressure |
 
-Một JVM có RSS lớn hơn heap used vì còn stack, code, vùng native và các thành phần khác. Giảm heap không tự chứng minh sẽ giải quyết phần tăng RSS.
+A JVM has RSS larger than heap used because of stacks, code, native regions, and other components. Reducing heap does not prove it will fix RSS growth.
 
-Cộng RSS của nhiều tiến trình có thể tính lặp các trang dùng chung. Vì vậy không lấy tổng đó làm phép cân đối tuyệt đối với RAM host.
+Summing RSS across multiple processes can double count shared pages. Therefore, do not use that sum as an exact balance sheet against host RAM.
 
-### Với Windows
+### On Windows
 
-Tên metric và khái niệm bộ nhớ cần đối chiếu với working set, private bytes, commit và virtual size. Windows có thể thiếu bộ nhớ do áp lực RAM hoặc do chạm commit limit; hai tình huống cần quan sát khác nhau. [Windows memory metrics in Datadog](https://docs.datadoghq.com/metrics/guide/windows-memory-metrics-in-datadog/).
+Memory metric names and concepts must be checked against working set, private bytes, commit, and virtual size. Windows can run short on memory due to RAM pressure or hitting the commit limit; these two situations require different observations. [Windows memory metrics in Datadog](https://docs.datadoghq.com/metrics/guide/windows-memory-metrics-in-datadog/).
 
-Không chuyển nguyên cách diễn giải bộ nhớ Linux sang Windows chỉ vì cả hai bảng đều có cột mang chữ RSS hoặc virtual.
+Do not transfer Linux memory interpretations verbatim to Windows just because both tables have columns containing "RSS" or "virtual".
 
-### Quan sát xu hướng thay vì kết luận từ một đỉnh
+### Observing trends instead of concluding from a single peak
 
-Giả sử RSS của worker tăng từ 400 MiB lên 600 MiB trong 40 phút dưới tải tương đối ổn định:
+Suppose a worker's RSS rises from 400 MiB to 600 MiB over 40 minutes under relatively steady load:
 
 ```text
-Mức tăng trung bình = (600 - 400) / 40 = 5 MiB/phút
+Average growth rate = (600 - 400) / 40 = 5 MiB/minute
 ```
 
-Dữ liệu này cho thấy xu hướng cần điều tra. Nó chưa chứng minh memory leak. Cần phân biệt:
+This data shows a trend worth investigating. It does not prove a memory leak. Distinguish:
 
-- Warm-up hoặc cache đạt trạng thái ổn định.
-- Số công việc đang xử lý tăng.
-- Bản phát hành mới thay đổi nhu cầu bộ nhớ.
-- Heap tăng rồi giảm theo GC.
-- Native memory tăng khi heap tương đối ổn định.
-- Vòng đời process thay đổi do restart.
+- Warm-up or caches reaching steady state.
+- Increase in concurrent work in flight.
+- A new release changing memory requirements.
+- Heap growing and dropping with GC.
+- Native memory growing while heap remains relatively steady.
+- Process lifecycle changing due to restarts.
 
-Nếu process restart giữa khoảng, không nối hai vòng đời thành một đường tăng liên tục rồi suy luận tốc độ rò rỉ.
+If the process restarted in the middle of the interval, do not connect two separate lifecycles into one continuous upward line and calculate a leak rate.
 
-## 7. Đọc tài nguyên process trong ranh giới container
+## 7. Reading process resources within container boundaries
 
-Container có giới hạn tài nguyên khác với host. Trên Linux cgroup v2, CPU có thể bị giới hạn bằng quota/period; memory accounting bao gồm phạm vi rộng hơn một RSS process đơn lẻ. [Linux cgroup v2](https://www.kernel.org/doc/html/latest/admin-guide/cgroup-v2.html).
+Containers have different resource limits than the host. On Linux cgroup v2, CPU can be constrained by quota/period; memory accounting covers a broader scope than a single process's RSS. [Linux cgroup v2](https://www.kernel.org/doc/html/latest/admin-guide/cgroup-v2.html).
 
-Ví dụ host có 16 CPU logic, container được giới hạn tương đương 1 CPU. Process dùng gần hết 1 CPU có thể đã chạm khả năng được cấp dù host còn nhiều CPU trống.
+For example, a host has 16 logical CPUs, and a container is limited to the equivalent of 1 CPU. A process using nearly 1 CPU may already be hitting its allocated capacity even though the host has plenty of free CPU.
 
-Do đó, khi API chậm, đối chiếu:
+Therefore, when an API slows down, compare:
 
-| Lớp | Dữ liệu cần xem |
+| Layer | Data to inspect |
 |---|---|
-| Host | CPU, memory pressure, tài nguyên còn lại |
-| Container | Usage, limits, throttling, restart |
-| Pod/workload | Replica count, rollout, phân bố trên node |
-| Process | CPU, RSS, vòng đời, số lượng |
-| Dịch vụ | Latency, errors, throughput |
+| Host | CPU, memory pressure, remaining capacity |
+| Container | Usage, limits, throttling, restarts |
+| Pod/workload | Replica count, rollouts, node placement |
+| Process | CPU, RSS, lifecycle, count |
+| Service | Latency, errors, throughput |
 
-Đừng tăng số worker chỉ vì host còn CPU nếu container vẫn bị quota và memory limit giới hạn. Tăng đồng thời số worker có thể làm contention hoặc áp lực bộ nhớ tăng thêm.
+Do not increase worker counts just because the host has spare CPU if the container remains bound by quota and memory limits. Increasing concurrency can increase contention or memory pressure.
 
-### Main process và sidecar
+### Main process and sidecars
 
-Một pod có thể chứa application, proxy, log forwarder và helper. Process dùng nhiều tài nguyên nhất chưa chắc là main application.
+A pod can contain the application, a proxy, a log forwarder, and helpers. The highest resource-consuming process is not guaranteed to be the main application.
 
-Đối chiếu process với đúng container. Nếu proxy tăng CPU cùng lưu lượng network, hãy kiểm tra hành vi proxy trước khi điều chỉnh JVM. Nếu log forwarder tăng bộ nhớ khi log backlog tăng, nguồn áp lực cũng khác với heap leak của ứng dụng.
+Match the process to the right container. If a proxy's CPU rises with network traffic, check proxy behavior before tuning the JVM. If a log forwarder's memory rises as log backlog grows, the pressure source differs from an application heap leak.
 
-Container hoặc pod restart là một sự kiện vòng đời quan trọng. Khi “process biến mất”, xem trạng thái workload và sự kiện restart trước khi suy rằng process collection mất dữ liệu.
+A container or pod restart is a key lifecycle event. When a "process disappears", inspect workload status and restart events before assuming process collection dropped data.
 
-## 8. I/O, threads và open files mở rộng giả thuyết
+## 8. I/O, threads, and open files expand hypotheses
 
-Các trường có sẵn tùy hệ điều hành, Agent, quyền và cấu hình. Không coi cột trống là số 0.
+Available fields depend on OS, Agent, permissions, and configuration. Do not treat an empty column as zero.
 
-I/O và open-files statistics của Live Processes có thể cần system-probe với process module được bật:
+Live Processes I/O and open-files statistics may require `system-probe` with the process module enabled:
 
 ```yaml
 system_probe_config:
@@ -257,254 +257,254 @@ system_probe_config:
     enabled: true
 ```
 
-Đây là cấu hình thuộc `system-probe.yaml`, khác cờ process collection trong cấu hình chính. [Live Processes I/O stats](https://docs.datadoghq.com/infrastructure/process/#io-stats).
+This configuration belongs in `system-probe.yaml`, separate from the process collection flag in the main configuration. [Live Processes I/O stats](https://docs.datadoghq.com/infrastructure/process/#io-stats).
 
-Chỉ áp dụng theo môi trường được hỗ trợ và cơ chế triển khai đã xác định. Không chép cấu hình vào sai file hoặc giả định bật process collection đã tự có toàn bộ I/O statistics.
+Only apply on supported environments and established deployment mechanisms. Do not copy configuration into the wrong file or assume enabling process collection automatically provides all I/O statistics.
 
-### Cách đặt câu hỏi theo từng tín hiệu
+### Forming questions per signal
 
-| Tín hiệu | Giả thuyết có thể kiểm tra tiếp |
+| Signal | Hypothesis to test next |
 |---|---|
-| Read/write tăng | Backup, flush, batch hoặc truy cập dữ liệu tăng |
-| Open files tăng đều | Nguồn file/socket chưa đóng hoặc mức đồng thời tăng |
-| Threads tăng | Thread pool, tải hoặc lỗi tạo thread |
-| CPU thấp nhưng latency cao | Chờ I/O, lock, network hoặc thiếu tài nguyên khác |
-| Context switches tăng | Nhiều runnable work hoặc cạnh tranh lập lịch |
+| Rising reads/writes | Backup, flush, batch, or increased data access |
+| Steadily rising open files | Unclosed file/socket handles or rising concurrency |
+| Rising threads | Thread pool, load, or thread creation failure |
+| Low CPU with high latency | Waiting on I/O, locks, network, or other resource starvation |
+| Rising context switches | High runnable work or scheduling contention |
 
-Các tín hiệu trên có nhiều nguyên nhân. Ví dụ open files tăng khi lưu lượng tăng rồi giảm khi tải hạ có thể là hành vi bình thường. Threads tăng chưa chứng minh thread leak nếu pool đang mở rộng trong phạm vi thiết kế.
+These signals have multiple causes. For instance, open files rising with traffic and dropping as load falls can be normal behavior. Rising threads do not prove a thread leak if a pool is scaling within design bounds.
 
-Đọc đơn vị để phân biệt tổng byte tích lũy với byte mỗi giây. Nếu là counter, việc tính rate cần xét reset khi tiến trình khởi động lại.
+Read units to distinguish cumulative total bytes from bytes per second. If it is a counter, rate calculations must account for resets when the process restarts.
 
-## 9. So sánh theo nhóm để tìm outlier
+## 9. Comparing by group to find outliers
 
-Danh sách “top CPU” hữu ích nhưng chưa đủ. Hai câu hỏi khác nhau cần hai cách tổng hợp:
+A "top CPU" list is useful but insufficient. Two different questions require two different aggregations:
 
-| Mục tiêu | Cách nhìn phù hợp |
+| Goal | Suitable view |
 |---|---|
-| Workload nào dùng tổng nhiều tài nguyên? | Tổng theo nhóm có ý nghĩa |
-| Instance nào khác các instance còn lại? | Phân bố và outlier giữa các instance |
-| Một process lớn bất thường? | Giá trị của từng process |
-| Đa số process cùng tăng? | Trung bình, percentile và số lượng |
-| Tổng tăng do scale-out hay mỗi process tăng? | Đối chiếu tổng, trung bình và process count |
+| Which workload consumes the most total resources? | Sum grouped meaningfully |
+| Which instance differs from the other instances? | Distribution and outliers across instances |
+| Is one process unusually large? | Individual process values |
+| Did most processes rise together? | Average, percentiles, and count |
+| Did total rise due to scale-out or per-process growth? | Compare total, average, and process count |
 
-Ví dụ:
+For example:
 
-| Thời điểm | Số worker | RSS trung bình mỗi worker | Tổng RSS minh họa |
+| Time | Worker count | Average RSS per worker | Illustrative total RSS |
 |---|---:|---:|---:|
-| Trước scale | 4 | 300 MiB | 1.200 MiB |
-| Sau scale | 8 | 300 MiB | 2.400 MiB |
+| Before scaling | 4 | 300 MiB | 1,200 MiB |
+| After scaling | 8 | 300 MiB | 2,400 MiB |
 
-Tổng tăng gấp đôi vì số process tăng. Chưa có dấu hiệu footprint mỗi worker tăng.
+The total doubled because process count increased. There is no indication that per-worker footprint grew.
 
-Một ví dụ khác có 9 process dùng 200 MiB và 1 process dùng 1.200 MiB. Trung bình là 300 MiB, có thể che một outlier rất lớn. Cần xem từng process hoặc phân bố.
+Another example has 9 processes using 200 MiB and 1 process using 1,200 MiB. The average is 300 MiB, which can mask a massive outlier. You need to look at individual processes or distributions.
 
-### Dùng CPU và RSS cùng nhau
+### Using CPU and RSS together
 
-Live Processes có scatter plot để so hai đại lượng; cần kiểm tra group và aggregation đang chọn. [Scatter plot của Live Processes](https://docs.datadoghq.com/infrastructure/process/#scatter-plot).
+Live Processes offers a scatter plot to compare two quantities; check the selected grouping and aggregation. [Live Processes scatter plot](https://docs.datadoghq.com/infrastructure/process/#scatter-plot).
 
-Một cách diễn giải minh họa:
+An illustrative interpretation:
 
-- CPU cao, RSS tương đối ổn định: ưu tiên xem tải và CPU profile.
-- RSS tăng, CPU ổn định: ưu tiên xem bộ nhớ và vòng đời công việc.
-- Cả hai tăng: xem workload tăng, cache, GC hoặc thay đổi phiên bản.
-- Cả hai thấp nhưng dịch vụ chậm: tìm chờ đợi và dependency.
+- High CPU, relatively stable RSS: prioritize inspecting load and CPU profiles.
+- Rising RSS, stable CPU: prioritize inspecting memory and work lifecycles.
+- Both rising: inspect workload growth, caching, GC, or version changes.
+- Both low while the service is slow: look for waits and dependencies.
 
-Những vùng này chỉ phân loại hướng điều tra. Chúng không phải quy tắc chẩn đoán tự động.
+These regions only categorize investigation directions. They are not automated diagnostic rules.
 
-## 10. Quy trình điều tra một sự cố
+## 10. Incident investigation workflow
 
-### Bước 1: ghi nhận ảnh hưởng
+### Step 1: record impact
 
-Bắt đầu từ triệu chứng dịch vụ: tăng p95 latency, lỗi, queue depth hoặc batch trễ. Chọn khoảng trước, trong và sau sự cố.
+Start from the service symptom: rising p95 latency, errors, queue depth, or delayed batches. Select windows before, during, and after the incident.
 
-Ghi rõ múi giờ và thời điểm deploy, scale hoặc cấu hình thay đổi. Khi so dữ liệu, giữ cùng khoảng thời gian.
+Note the timezone and times of deploys, scaling, or configuration changes. Keep the same time range when comparing data.
 
-### Bước 2: xác định phạm vi
+### Step 2: determine scope
 
-Sự cố xảy ra trên một host, một pod, một availability zone hay toàn dịch vụ? Lọc đúng phạm vi trước khi xem process.
+Did the incident happen on one host, one pod, one availability zone, or the entire service? Filter to the right scope before looking at processes.
 
-Nếu chỉ một node bị ảnh hưởng, so thêm các process khác trên node đó. Nếu mọi instance cùng tăng tài nguyên sau deploy, ưu tiên so phiên bản và hành vi ứng dụng.
+If only one node is affected, compare other processes on that node. If all instances increased resource usage together after a deploy, prioritize comparing versions and application behavior.
 
-### Bước 3: tìm process đóng góp thay đổi
+### Step 3: find processes contributing to the change
 
-Xem CPU, RSS và các trường liên quan. Ghi nhận command, start time, container và user nếu có.
+Inspect CPU, RSS, and relevant fields. Record command, start time, container, and user if available.
 
-Không chỉ ghi process lớn nhất; tìm process có mức thay đổi phù hợp với thời gian sự cố.
+Do not just note the largest process; look for the process whose change matches the incident timeline.
 
-### Bước 4: đưa ra giả thuyết có thể bác bỏ
+### Step 4: formulate a falsifiable hypothesis
 
-Ví dụ:
+For example:
 
 ```text
-Giả thuyết:
-Tác vụ nén dữ liệu chạy cùng node làm giảm CPU sẵn có cho checkout.
+Hypothesis:
+A data compression job running on the same node reduces CPU available to checkout.
 
-Bằng chứng cần:
-- Tác vụ bắt đầu trước khi checkout chậm.
-- CPU tác vụ tăng trong đúng khoảng.
-- Node bị ảnh hưởng khác node không chạy tác vụ.
-- Khi tác vụ kết thúc, triệu chứng checkout giảm trong điều kiện tải tương đương.
+Evidence needed:
+- The job started before checkout slowed down.
+- The job's CPU rose during the exact window.
+- Affected nodes differ from nodes not running the job.
+- When the job ends, checkout symptoms drop under comparable load.
 ```
 
-Nếu các bằng chứng không khớp, chuyển giả thuyết. Hai đường tăng cùng lúc chưa đủ kết luận quan hệ nhân quả.
+If the evidence does not match, pivot to another hypothesis. Two lines rising together is not enough to conclude causality.
 
-### Bước 5: dùng tín hiệu bổ sung
+### Step 5: use corroborating signals
 
-Từ process, tiếp tục sang host/container metrics, logs, traces hoặc profile. Tìm bằng chứng giải thích cơ chế gây chậm.
+From the process, continue to host/container metrics, logs, traces, or profiles. Look for evidence explaining the mechanism causing slowness.
 
-### Bước 6: chọn hành động và đo lại
+### Step 6: choose an action and re-measure
 
-Hành động có thể là điều chỉnh lịch batch, giới hạn concurrency, sửa retry, tối ưu đoạn mã hoặc xử lý cấu hình tài nguyên. Chọn theo nguyên nhân đã xác định.
+Actions may include adjusting batch schedules, limiting concurrency, fixing retries, optimizing code, or adjusting resource configuration. Choose based on the confirmed cause.
 
-Sau thay đổi, đo lại cả triệu chứng dịch vụ và tài nguyên. CPU giảm nhưng throughput giảm mạnh chưa chắc là kết quả tốt.
+After the change, re-measure both service symptoms and resources. Lower CPU alongside a steep drop in throughput is not necessarily a good outcome.
 
-## 11. Liên kết với traces, logs và profiles
+## 11. Correlating with traces, logs, and profiles
 
-Trong Trace View, process liên quan được gắn với host hoặc pod của service tại thời điểm request. Đây là ngữ cảnh hạ tầng, không tự chứng minh mọi CPU của process do span đó gây ra. Tính năng related processes không áp dụng cho browser và serverless traces. [Datadog Trace View](https://docs.datadoghq.com/tracing/trace_explorer/trace_view/).
+In Trace View, related processes are tied to the service's host or pod at request time. This provides infrastructure context; it does not prove that all CPU of that process was caused by that span. The related processes feature does not apply to browser and serverless traces. [Datadog Trace View](https://docs.datadoghq.com/tracing/trace_explorer/trace_view/).
 
-Ví dụ điều tra checkout:
+Checkout investigation example:
 
 ```mermaid
 flowchart TD
-    L[Checkout tăng latency] --> T[Trace request chậm]
-    T --> P[Host/pod và process liên quan]
-    P --> C[CPU, RSS và vòng đời]
-    C --> A[Profile hoặc runtime metrics]
-    T --> G[Logs trong cùng thời gian và context]
-    A --> H[Giả thuyết về nguyên nhân]
+    L[Checkout latency increases] --> T[Trace slow request]
+    T --> P[Related host/pod and process]
+    P --> C[CPU, RSS, and lifecycle]
+    C --> A[Profile or runtime metrics]
+    T --> G[Logs in the same time and context]
+    A --> H[Root-cause hypothesis]
     G --> H
 ```
 
-### Trường hợp CPU tăng
+### When CPU increases
 
-Tìm profile cùng service, version và khoảng thời gian nếu đã thu profiling. So với mốc bình thường dưới tải tương đương. Profile giúp đi từ “JVM dùng CPU” đến “stack nào chiếm CPU”.
+Find profiles for the same service, version, and time range if profiling is collected. Compare against a normal baseline under comparable load. Profiles help move from "JVM uses CPU" to "which stack consumes CPU".
 
-### Trường hợp bộ nhớ tăng
+### When memory increases
 
-Đối chiếu RSS với heap used, GC, native memory nếu có, process age và số công việc đồng thời. Một biểu đồ RSS không cho biết object nào giữ bộ nhớ.
+Compare RSS with heap used, GC, native memory if available, process age, and concurrent work. An RSS chart alone does not tell you which object holds memory.
 
-### Trường hợp CPU thấp nhưng request chậm
+### When CPU is low but requests are slow
 
-Xem trace có đang chờ database, HTTP dependency hoặc queue hay không. Thêm network metrics và logs timeout khi cần.
+Check traces for waits on databases, HTTP dependencies, or queues. Add network metrics and timeout logs when needed.
 
-### Trường hợp tiến trình restart
+### When a process restarts
 
-Xem log trước thời điểm restart, container termination reason và sự kiện liên quan. Nếu chỉ xem tiến trình mới đang khỏe, có thể bỏ mất vòng đời gây sự cố.
+Check logs before the restart time, container termination reason, and related events. Looking only at the new healthy process can miss the lifecycle that caused the incident.
 
-Khi lưu bằng chứng, dùng liên kết truy vấn có thời gian cố định và metadata đã che thông tin nhạy cảm. Một ảnh chụp danh sách không có thời gian hoặc phạm vi rất khó dùng lại.
+When saving evidence, use query links with fixed time ranges and metadata scrubbed of sensitive information. A screenshot of a list without timestamps or scope is very hard to reuse.
 
-## 12. Hiểu độ phân giải và dữ liệu bị thiếu
+## 12. Understanding resolution and missing data
 
-Theo tài liệu hiện hành, process thường được thu ở độ phân giải 10 giây; khi thao tác trên Live Processes có thể hiển thị dữ liệu 2 giây. Dữ liệu lịch sử vẫn theo độ phân giải thông thường; chế độ realtime dừng sau 30 phút. [Real-time process monitoring](https://docs.datadoghq.com/infrastructure/process/#real-time-monitoring).
+According to current documentation, processes are typically collected at 10-second resolution; while interacting with Live Processes, 2-second data can be displayed. Historical data remains at standard resolution; real-time mode stops after 30 minutes. [Real-time process monitoring](https://docs.datadoghq.com/infrastructure/process/#real-time-monitoring).
 
-Hệ quả khi phân tích:
+Analytical implications:
 
-- Một spike rất ngắn có thể bị làm mờ khi tổng hợp.
-- Process chạy ngắn có thể không xuất hiện trong snapshot.
-- Một process biến mất có thể đã kết thúc, restart hoặc nằm ngoài phạm vi thu thập.
-- Dữ liệu trễ hoặc thiếu không tương đương process dùng 0 CPU.
+- Very brief spikes may be smoothed out when aggregated.
+- Short-lived processes may not appear in snapshots.
+- A disappearing process may have exited, restarted, or fallen outside collection scope.
+- Delayed or missing data is not equivalent to a process using 0 CPU.
 
-### Thứ tự kiểm tra khi không thấy dữ liệu
+### Order of checks when no data appears
 
-| Kiểm tra | Câu hỏi |
+| Check | Question |
 |---|---|
-| Thời gian | Có đang xem đúng lúc process tồn tại không? |
-| Filter | Tag hoặc text nào đã loại process? |
-| Vòng đời | Workload có restart hoặc kết thúc không? |
-| Agent | Collector có cập nhật, có lỗi gửi không? |
-| Phạm vi | Agent có nhìn thấy namespace/process cần thiết không? |
-| Quyền | Có trường bị hạn chế do quyền hệ điều hành không? |
-| Tính năng | Tài khoản và cấu hình có đáp ứng không? |
+| Time | Are you viewing the exact time when the process existed? |
+| Filter | Which tag or text filter excluded the process? |
+| Lifecycle | Did the workload restart or terminate? |
+| Agent | Is the collector updating, are there submission errors? |
+| Scope | Can the Agent see the required namespace/processes? |
+| Permissions | Are fields restricted due to OS permissions? |
+| Feature | Do the account and configuration meet requirements? |
 
-Process count bằng 0 và không có dữ liệu cần được xử lý khác nhau trong cảnh báo. Một hệ thống monitoring mất đường gửi không phải bằng chứng ứng dụng đã dừng.
+A process count of 0 and missing data must be handled differently in alerts. A monitoring system losing its transport path is not evidence that the application stopped.
 
-## 13. Phân biệt Live Processes với Process Check
+## 13. Distinguishing Live Processes from Process Check
 
-Datadog còn có Processes integration, thường gọi Process Check. Nó thu metrics cho nhóm process được cấu hình, có thể dùng service checks để theo dõi số instance. Đây là cơ chế khác với bật Live Processes. [Processes integration](https://docs.datadoghq.com/integrations/process/).
+Datadog also has a Processes integration, commonly called Process Check. It collects metrics for configured process groups and can use service checks to track instance counts. This is a different mechanism from enabling Live Processes. [Processes integration](https://docs.datadoghq.com/integrations/process/).
 
-| Nội dung | Live Processes | Process Check |
+| Aspect | Live Processes | Process Check |
 |---|---|---|
-| Cách dùng chính | Khám phá và điều tra process | Theo dõi process được cấu hình |
-| Chọn phạm vi | Query và tags trong dữ liệu process | Cấu hình instance và matching |
-| Đầu ra | Trải nghiệm process và dữ liệu liên quan | Metrics/service checks của integration |
-| Kiểm chứng cấu hình | Process collection và dữ liệu thực tế | Check `process` trong Agent status |
-| Trùng tên “process” | Không đủ để suy cùng tính năng | Cần đọc đúng loại dữ liệu |
+| Primary use | Exploring and investigating processes | Monitoring configured processes |
+| Scope selection | Queries and tags in process data | Instance configuration and matching |
+| Output | Process UI experience and related data | Integration metrics/service checks |
+| Config verification | Process collection and actual data | `process` check in Agent status |
+| Shared word "process" | Not enough to assume same feature | Must read the exact data type |
 
-Không bật Process Check rồi mặc định Live Processes sẽ có dữ liệu, hoặc tìm metric `system.processes.*` rồi coi đó là bản sao nguyên trạng của mọi cột Live Processes.
+Do not enable Process Check and assume Live Processes will have data, or look up `system.processes.*` metrics and treat them as a 1-to-1 copy of every Live Processes column.
 
-Nếu một công cụ có giá trị khác công cụ kia, trước hết đối chiếu scope, đơn vị, interval, aggregation và matching. Hai nhóm process khác nhau có thể cho hai số đúng nhưng không so trực tiếp được.
+If one tool shows a different value from another, first compare scope, units, interval, aggregation, and matching rules. Two different process sets can produce two accurate numbers that cannot be directly compared.
 
-## 14. Giữ xu hướng dài hạn bằng process-based metrics
+## 14. Retaining long-term trends with process-based metrics
 
-Theo tài liệu hiện hành, dữ liệu Live Processes được giữ 36 giờ; process-based metrics có thể phục vụ phân tích dài hạn với thời gian giữ 15 tháng. Các metric này là custom metrics. Trước khi tạo, chọn phạm vi và dimensions có giới hạn. [Increase Process Retention](https://docs.datadoghq.com/infrastructure/process/increase_process_retention/).
+According to current documentation, Live Processes data is retained for 36 hours; process-based metrics can support long-term analysis with 15-month retention. These metrics are custom metrics. Before creating them, choose bounded scopes and dimensions. [Increase Process Retention](https://docs.datadoghq.com/infrastructure/process/increase_process_retention/).
 
-Một thiết kế minh họa:
+An illustrative design:
 
 ```text
-Mục tiêu:
-Theo dõi RSS của nhóm checkout workers trước và sau triển khai.
+Goal:
+Track RSS of the checkout workers group before and after deployment.
 
 Filter:
-Tags xác định đúng nhóm workload.
+Tags identifying the exact workload group.
 
 Measure:
-RSS theo trường và đơn vị đã kiểm chứng.
+RSS using a verified field and unit.
 
 Group by:
-Environment, service, version nếu có và có ý nghĩa.
+Environment, service, version if present and meaningful.
 
-Không mặc định group by:
-PID, toàn bộ command line hoặc định danh thay đổi liên tục.
+Do not group by default on:
+PID, full command line, or continuously changing identifiers.
 ```
 
-Định nghĩa metric dựa trên tag filters được hỗ trợ; không giả định mọi fuzzy text query trong Live Processes đều chuyển nguyên sang cấu hình metric. Tags của metric cần được chọn rõ ràng. [Tạo process-based metrics](https://docs.datadoghq.com/infrastructure/process/increase_process_retention/).
+Metric definitions rely on supported tag filters; do not assume every fuzzy text query in Live Processes translates directly into metric configuration. Metric tags must be chosen explicitly. [Create process-based metrics](https://docs.datadoghq.com/infrastructure/process/increase_process_retention/).
 
-### Chọn phép tổng hợp theo câu hỏi
+### Choosing aggregations by question
 
-| Câu hỏi | Đầu vào cần giữ |
+| Question | Input to retain |
 |---|---|
-| Tổng footprint workload | Tổng theo nhóm cùng ý nghĩa |
-| Một process điển hình dùng bao nhiêu? | Phân bố hoặc trung bình kèm count |
-| Có outlier bộ nhớ không? | Max hoặc percentile phù hợp |
-| Sau scale tổng tăng do đâu? | Count cùng số liệu mỗi process |
-| Bản phát hành thay đổi footprint không? | Nhóm version có dữ liệu so sánh tương đương |
+| Total workload footprint | Sum over meaningful groups |
+| How much does a typical process use? | Distribution or average accompanied by count |
+| Are there memory outliers? | Max or appropriate percentile |
+| Why did total increase after scaling? | Count alongside per-process metrics |
+| Did a release change footprint? | Version groups with comparable data |
 
-Không dùng p99 của RSS giữa các process để mô tả p99 latency của request. Đây là hai quần thể và hai đại lượng khác nhau.
+Do not use p99 of RSS across processes to describe p99 request latency. Those are two different populations and two different quantities.
 
-Metric tổng hợp cũng không phục hồi toàn bộ metadata process đã hết thời gian lưu. Nếu cần biên bản sự cố, lưu kết luận và liên kết bằng chứng phù hợp trong lúc điều tra.
+Aggregated metrics also cannot restore full process metadata once its retention expires. If an incident report is needed, save conclusions and appropriate evidence links during the investigation.
 
-## 15. Tạo cảnh báo đúng mục đích
+## 15. Creating purpose-built alerts
 
-Live Process Monitor đánh giá số process khớp phạm vi; nó không phải monitor CPU tự động. Datadog khuyến nghị dùng cho process sống lâu, và lưu ý process dưới 20 giây có thể làm monitor không ổn định. [Live Process Monitor](https://docs.datadoghq.com/monitors/types/process/).
+A Live Process Monitor evaluates the number of processes matching a scope; it is not an automatic CPU monitor. Datadog recommends it for long-lived processes and notes that processes lasting under 20 seconds can make the monitor unstable. [Live Process Monitor](https://docs.datadoghq.com/monitors/types/process/).
 
-### Cảnh báo về số process
+### Alerting on process count
 
-Ví dụ một daemon không container hóa cần có ít nhất một instance trên từng host được chọn.
+For example, a non-containerized daemon needs at least one instance on every selected host.
 
-Thiết kế cần xác định:
+The design must specify:
 
-- Process nào được khớp.
-- Host nào thực sự phải chạy daemon.
-- Grouping theo host hay tổng toàn nhóm.
-- Cửa sổ đánh giá.
-- Hành vi khi không có dữ liệu.
-- Thời gian deploy hoặc bảo trì.
+- Which processes match.
+- Which hosts must actually run the daemon.
+- Grouping per host versus fleet total.
+- Evaluation window.
+- Behavior on missing data.
+- Deploy or maintenance windows.
 
-Nếu chỉ cảnh báo tổng số process toàn fleet, một host chạy thừa có thể che host khác thiếu. Grouping phải phản ánh yêu cầu vận hành.
+If you only alert on total process count across the fleet, a host running an extra instance can mask another host missing one. Grouping must reflect operational requirements.
 
-### Cảnh báo về tài nguyên
+### Alerting on resources
 
-Nếu mục tiêu là CPU hoặc RSS tăng kéo dài, dùng metric phù hợp và monitor trên metric đó. Đối chiếu thêm lỗi hoặc latency nếu cảnh báo cần phản ánh ảnh hưởng dịch vụ.
+If the goal is sustained high CPU or RSS, use the appropriate metric and monitor on that metric. Cross-check errors or latency if the alert needs to reflect service impact.
 
-Một ngưỡng CPU cố định không phù hợp mọi workload. Batch worker, API ít tải và proxy network có mốc bình thường khác nhau. Đặt ngưỡng dựa trên số đo, khả năng được cấp và điều kiện có thể hành động.
+A fixed CPU threshold does not fit every workload. Batch workers, low-traffic APIs, and network proxies have different normal baselines. Base thresholds on measurements, allocated capacity, and actionable conditions.
 
-Thông điệp cảnh báo nên kèm service, host/container, phạm vi thời gian và liên kết điều tra. Không đưa toàn command line vào thông báo vì có thể chứa tham số không nên chia sẻ.
+Alert messages should include service, host/container, time scope, and investigation links. Do not put the entire command line into notifications because it may contain parameters that should not be shared.
 
-## 16. Bảo vệ command arguments và metadata
+## 16. Protecting command arguments and metadata
 
-Process arguments có thể chứa token, đường dẫn hoặc định danh. Scrubbing mặc định của Agent là một lớp bảo vệ, không bảo đảm nhận diện mọi bí mật theo tên tham số riêng của ứng dụng.
+Process arguments can contain tokens, paths, or identifiers. The Agent's default scrubbing is one layer of protection and does not guarantee catching every secret named with application-specific parameters.
 
-Với cấu hình chính, có thể bổ sung từ khóa hoặc bỏ toàn arguments khi phù hợp:
+In the main configuration, you can add keywords or strip all arguments when appropriate:
 
 ```yaml
 process_config:
@@ -517,78 +517,78 @@ process_config:
   strip_proc_arguments: true
 ```
 
-Trong ví dụ này, `strip_proc_arguments: true` chọn bỏ arguments; danh sách từ khóa hữu ích khi chính sách cho phép giữ arguments đã scrub. Đây là các lựa chọn cần quyết định theo nhu cầu quan sát. [Process arguments scrubbing](https://docs.datadoghq.com/infrastructure/process/#process-arguments-scrubbing).
+In this example, `strip_proc_arguments: true` opts to remove arguments; the keyword list is useful when policy allows keeping scrubbed arguments. These are choices to decide based on observability needs. [Process arguments scrubbing](https://docs.datadoghq.com/infrastructure/process/#process-arguments-scrubbing).
 
-Trước khi triển khai rộng, kiểm chứng bằng một process thử có giá trị giả và tham số đại diện. Xem dữ liệu sau thu thập có đúng chính sách không.
+Before rolling out broadly, verify using a test process with dummy values and representative arguments. Check whether collected data conforms to policy.
 
-Không truyền secret trên command line chỉ vì đã bật scrubbing. Dùng cơ chế quản lý secret của ứng dụng. Khi tag process theo command, chỉ trích xuất giá trị hữu hạn và không nhạy cảm.
+Do not pass secrets on the command line merely because scrubbing is enabled. Use the application's secret management mechanism. When tagging processes from commands, extract only bounded, non-sensitive values.
 
-### Quan sát footprint của chính Agent
+### Observing the Agent's own footprint
 
-Datadog nêu một số nguyên nhân Agent dùng nhiều tài nguyên như lượng metrics/logs lớn hoặc quá nhiều check instances. Có thể dùng Live Processes cùng Agent status để xác định thành phần liên quan. [High CPU or Memory Consumption](https://docs.datadoghq.com/agent/troubleshooting/high_memory_usage/).
+Datadog lists several causes for high Agent resource usage, such as high metric/log volume or too many check instances. You can use Live Processes alongside Agent status to identify the component involved. [High CPU or Memory Consumption](https://docs.datadoghq.com/agent/troubleshooting/high_memory_usage/).
 
-Không tắt toàn bộ monitoring ngay khi thấy Agent đứng trong nhóm dùng CPU. Đo mức dùng, lượng dữ liệu và ảnh hưởng thực tế; sau đó điều chỉnh phần thu thập có nguyên nhân rõ.
+Do not disable all monitoring immediately upon seeing the Agent among top CPU consumers. Measure usage, data volume, and actual impact; then tune collection with a clear cause.
 
-## 17. Case study: checkout chậm khi batch chạy cùng node
+## 17. Case study: checkout slows down when batch runs on the same node
 
-Một dịch vụ checkout có p95 tăng từ 180 ms lên 700 ms lúc 02:00. Số request tương đối ổn định, lỗi chưa tăng. Host CPU tăng, nhưng biểu đồ toàn dịch vụ không cho biết tiến trình nào gây thay đổi.
+A checkout service experiences p95 latency jumping from 180 ms to 700 ms at 02:00. Request volume is relatively steady, and errors have not increased yet. Host CPU rises, yet service-wide charts do not show which process caused the change.
 
-### Quan sát ban đầu
+### Initial observations
 
-| Dữ liệu | Quan sát giả định |
+| Data | Hypothetical observation |
 |---|---|
-| Phạm vi | Hai node trong cùng nhóm workload |
-| Process checkout | CPU gần mức bình thường |
-| Process batch | Bắt đầu lúc 01:59, CPU tăng mạnh |
-| RSS checkout | Không có xu hướng tăng đáng kể |
-| Trace | Thời gian chờ xử lý tăng |
-| Node khác | Không chạy batch, latency ít thay đổi |
+| Scope | Two nodes in the same workload group |
+| Checkout process | CPU near normal levels |
+| Batch process | Started at 01:59, CPU surged sharply |
+| Checkout RSS | No significant upward trend |
+| Trace | Processing wait time increased |
+| Other nodes | Not running batch, latency barely changed |
 
-Đây là dữ liệu bài tập, không phải kết quả đo của một hệ thống thực.
+This is exercise data, not measurements from a real system.
 
-### Hình thành giả thuyết
+### Forming a hypothesis
 
-Batch tạo cạnh tranh CPU trên các node dùng chung. Nhóm cần kiểm chứng cấu hình giới hạn, mức runnable work và tương quan với lịch chạy. Chỉ thấy batch có CPU cao chưa đủ để kết luận.
+The batch job creates CPU contention on shared nodes. The team needs to verify resource limits, runnable work levels, and correlation with the schedule. Merely seeing high CPU on batch is not enough to conclude.
 
-### Kiểm chứng
+### Verification
 
-Ở một lần thử có kiểm soát, nhóm chuyển lịch hoặc vị trí batch theo phương án đã xác định, giữ tải checkout tương đương và so latency cùng CPU. Đồng thời xác nhận batch vẫn hoàn thành đúng hạn.
+In a controlled test, the team shifts the batch schedule or placement per an agreed plan, keeps checkout load comparable, and compares latency and CPU. At the same time, they confirm the batch job still finishes on time.
 
-Nếu checkout cải thiện và bằng chứng khác phù hợp, giả thuyết được củng cố. Nếu không, tiếp tục tìm dependency hoặc giới hạn container.
+If checkout improves and other evidence aligns, the hypothesis is strengthened. If not, continue looking for dependencies or container limits.
 
-### Kết quả cần báo cáo
+### What to report
 
-Báo cáo nên nêu tiến trình, phạm vi, thời gian, ảnh hưởng dịch vụ, hành động đã thử và kết quả đối chiếu. Tránh kết luận chung “CPU cao nên restart”, vì restart có thể làm mất bằng chứng và không giải quyết cơ chế cạnh tranh.
+Reports should state processes, scope, timing, service impact, actions tested, and comparison results. Avoid generic conclusions like "high CPU so restart", because restarting can destroy evidence and does not fix contention mechanics.
 
-## 18. Bài tập thực hành
+## 18. Practice exercise
 
-Thực hiện trên môi trường học hoặc staging có quyền quản lý:
+Perform on a managed learning or staging environment:
 
-1. Xác nhận Agent đang thu process và tìm một tiến trình thử.
-2. Ghi identity gồm host/container, PID, start time và command an toàn.
-3. Tạo tải CPU có thời hạn bằng công cụ được môi trường cho phép.
-4. Quan sát process, container và host trong cùng khoảng.
-5. Tạo một batch cấp phát bộ nhớ có giới hạn hoặc dùng workload mẫu.
-6. Đối chiếu RSS với metric runtime nếu có.
-7. Chọn một request chậm và kiểm tra traces/logs cùng thời gian.
-8. Ghi lại những trường thiếu và lý do đã xác minh.
-9. Thiết kế một metric dài hạn với dimensions hữu hạn.
-10. Thiết kế một monitor count hoặc tài nguyên theo đúng mục tiêu.
+1. Confirm the Agent is collecting processes and locate a test process.
+2. Record identity including host/container, PID, start time, and safe command.
+3. Generate time-bounded CPU load using a tool permitted by the environment.
+4. Observe the process, container, and host during the same window.
+5. Create a bounded memory allocation batch or use a sample workload.
+6. Compare RSS with runtime metrics if available.
+7. Pick a slow request and inspect traces/logs at the same timestamp.
+8. Record missing fields and the verified reasons.
+9. Design a long-term metric with bounded dimensions.
+10. Design a count or resource monitor matching an exact goal.
 
-Không cần đẩy workload đến OOM hoặc làm gián đoạn dịch vụ để hoàn thành bài. Dùng tải có giới hạn và kết thúc theo vòng đời đã định trước.
+You do not need to push workloads to OOM or disrupt services to complete the exercise. Use bounded loads that terminate on a predetermined lifecycle.
 
-Kết quả cần có là một bảng bằng chứng:
+The expected deliverable is an evidence table:
 
-| Nội dung | Ghi nhận của người học |
+| Item | Learner's notes |
 |---|---|
-| Câu hỏi điều tra | Tài nguyên nào tăng, ảnh hưởng gì |
-| Phạm vi và thời gian | Host/workload, mốc quan sát |
-| Identity process | PID đi cùng vòng đời và môi trường |
-| Quy ước CPU/memory | Đơn vị, mẫu số, aggregation |
-| Bằng chứng liên quan | Container, trace, log hoặc profile |
-| Giả thuyết | Có thể kiểm chứng hoặc bác bỏ |
-| Hành động tiếp theo | Có lý do và điều kiện đánh giá |
-| Giới hạn dữ liệu | Độ phân giải, thiếu trường, retention |
-| Kiểm soát thu thập | Arguments, tags và chi phí metric |
+| Investigation question | Which resource rose, what was the impact |
+| Scope and time | Host/workload, observation timestamps |
+| Process identity | PID paired with lifecycle and environment |
+| CPU/memory conventions | Units, denominators, aggregations |
+| Correlated evidence | Containers, traces, logs, or profiles |
+| Hypothesis | Testable or falsifiable |
+| Next action | With rationale and evaluation criteria |
+| Data limitations | Resolution, missing fields, retention |
+| Collection controls | Arguments, tags, and metric cost |
 
-Một lần phân tích tốt kết nối được triệu chứng dịch vụ với đúng process và ranh giới tài nguyên, đồng thời phân biệt rõ điều đã quan sát, điều đang suy luận và phép kiểm chứng cần làm tiếp.
+A strong analysis connects service symptoms to the right process and resource boundaries, while clearly separating what was observed, what is inferred, and what verification check comes next.

@@ -1,42 +1,42 @@
-# Khóa phiên bản và đối chiếu ma trận JDK, Spring Boot, Micrometer cùng registry
+# Locking Versions and Verifying the Compatibility Matrix for JDK, Spring Boot, Micrometer, and Registries
 
-Trong module `OBSERVABILITY_INSTRUMENTATION_MICROMETER`, API instrumentation của Micrometer được dùng cùng Spring Boot Actuator và một registry cụ thể như Prometheus, OTLP, Datadog hoặc StatsD. Các thành phần này có quan hệ phiên bản: Spring Boot kiểm thử với một tập dependency được tuyển chọn; Micrometer registry phụ thuộc vào Micrometer core và có thể kéo theo client của backend; JDK phải đáp ứng yêu cầu của Spring Boot lẫn mọi thư viện trong dependency graph.
+In the `OBSERVABILITY_INSTRUMENTATION_MICROMETER` module, Micrometer's instrumentation API is used together with Spring Boot Actuator and a specific registry such as Prometheus, OTLP, Datadog, or StatsD. These components have version relationships: Spring Boot is tested against a curated set of dependencies; a Micrometer registry depends on Micrometer core and may pull in a backend client; and the JDK must satisfy the requirements of both Spring Boot and every library in the dependency graph.
 
-Vì vậy, khóa phiên bản không chỉ là điền số version vào build file. Cần chọn một release train tương thích, để BOM quản lý các dependency thuộc cùng hệ sinh thái, xác minh phiên bản thực tế được resolve, kiểm tra JDK dùng để build và chạy, rồi thử exporter với backend mục tiêu. Ma trận tương thích phải phản ánh phiên bản đã kiểm chứng của dự án, không chỉ các phiên bản được khai báo trực tiếp.
+Therefore, locking versions is not just entering version numbers into a build file. You need to select a compatible release train, let the BOM manage dependencies within the same ecosystem, verify the actually resolved versions, check the JDK used for building and running, and test the exporter against the target backend. The compatibility matrix must reflect the project's verified versions, not just the directly declared ones.
 
-## 1. Nhìn toàn bộ chuỗi tương thích
+## 1. View the Entire Compatibility Chain
 
-Một ứng dụng Spring Boot dùng Micrometer thường có các lớp sau:
+A Spring Boot application using Micrometer typically has the following layers:
 
 ```mermaid
 flowchart TD
-    A[JDK: compiler và runtime] --> B[Spring Boot release]
-    B --> C[Spring Framework và Boot BOM]
+    A[JDK: compiler and runtime] --> B[Spring Boot release]
+    B --> C[Spring Framework and Boot BOM]
     C --> D[Micrometer core / observation]
     D --> E[Micrometer registry module]
     E --> F[Backend client / protocol]
     F --> G[Monitoring backend]
 ```
 
-Mỗi lớp có ràng buộc riêng:
+Each layer has its own constraints:
 
-- **JDK:** phải nằm trong dải Java mà Spring Boot release hỗ trợ; thư viện registry hoặc client bên thứ ba có thể yêu cầu cao hơn.
-- **Spring Boot:** quyết định Spring Framework baseline, auto-configuration và tập dependency được quản lý.
-- **Micrometer core/observation:** cung cấp API `MeterRegistry`, `Counter`, `Timer`, `Observation` và các binder.
-- **Registry module:** ánh xạ meter sang giao thức backend và có thể phụ thuộc client riêng.
-- **Backend:** cần hiểu đúng định dạng exposition, temporality, histogram và authentication mà exporter sử dụng.
+- **JDK:** must fall within the Java range supported by the Spring Boot release; registry libraries or third-party clients may require a higher version.
+- **Spring Boot:** determines the Spring Framework baseline, auto-configuration, and the set of managed dependencies.
+- **Micrometer core/observation:** provides the `MeterRegistry`, `Counter`, `Timer`, `Observation` APIs, and binders.
+- **Registry module:** maps meters to the backend protocol and may depend on its own client.
+- **Backend:** must properly understand the exposition format, temporality, histograms, and authentication used by the exporter.
 
-Build thành công chỉ xác nhận một phần tương thích. Ứng dụng vẫn có thể lỗi khi khởi động do auto-configuration không nhận registry, hoặc chạy được nhưng backend không nhận đúng metric format.
+A successful build only confirms partial compatibility. The application can still fail at startup because auto-configuration does not recognize the registry, or run without errors while the backend fails to ingest the metric format properly.
 
-## 2. Xác định JDK build và JDK runtime riêng biệt
+## 2. Specify Build JDK and Runtime JDK Separately
 
-Một dự án có thể dùng JDK mới để chạy Gradle/Maven nhưng biên dịch bytecode cho một release thấp hơn. Cần ghi rõ ít nhất ba giá trị:
+A project may use a newer JDK to run Gradle/Maven while compiling bytecode for a lower release. At least three values should be recorded explicitly:
 
-1. **Build JDK:** JVM đang chạy Gradle hoặc Maven.
-2. **Compile release:** API và bytecode Java mà compiler được phép tạo.
-3. **Runtime JDK:** JVM trong môi trường chạy ứng dụng, thường là container image hoặc máy chủ.
+1. **Build JDK:** the JVM running Gradle or Maven.
+2. **Compile release:** the Java API and bytecode version that the compiler is allowed to emit.
+3. **Runtime JDK:** the JVM in the environment running the application, typically a container image or host machine.
 
-Ví dụ Gradle Kotlin DSL dùng toolchain Java 21:
+Example Gradle Kotlin DSL using a Java 21 toolchain:
 
 ```kotlin
 java {
@@ -50,7 +50,7 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ```
 
-Ví dụ Maven:
+Maven example:
 
 ```xml
 <properties>
@@ -59,27 +59,27 @@ Ví dụ Maven:
 </properties>
 ```
 
-`--release` hoặc `maven.compiler.release` kiểm soát ngôn ngữ, bytecode và API Java được phép dùng khi biên dịch. Nó không cài JDK và không bảo đảm container production đang chạy đúng phiên bản. Hãy kiểm tra `java -version`, `./gradlew -version`, `mvn -version` và JDK trong image triển khai.
+`--release` or `maven.compiler.release` controls the Java language level, bytecode, and APIs permitted during compilation. It does not install a JDK and does not guarantee that the production container is running the matching version. Check `java -version`, `./gradlew -version`, `mvn -version`, and the JDK inside the deployment image.
 
-## 3. Đọc dải JDK từ tài liệu đúng release Spring Boot
+## 3. Read the JDK Range from the Exact Spring Boot Release Documentation
 
-Không lấy yêu cầu Java từ trang tài liệu `current` rồi áp dụng cho mọi nhánh Boot. Mỗi release train có trang system requirements riêng. Cần ghi nhận cả Java tối thiểu và tối đa được release đó công bố hỗ trợ, cùng yêu cầu của Spring Framework và build tool.
+Do not take Java requirements from the `current` documentation page and apply them to every Boot branch. Each release train has its own system requirements page. Record both the minimum and maximum Java versions announced as supported by that release, along with Spring Framework and build tool requirements.
 
-Ví dụ snapshot các release được tài liệu Spring Boot công bố tại ngày 23-11-2026:
+Example snapshot of releases published in Spring Boot documentation as of 23-11-2026:
 
-| Spring Boot release | JDK được hỗ trợ theo system requirements | Spring Framework baseline | Micrometer core/registry do Boot quản lý |
+| Spring Boot release | Supported JDK per system requirements | Spring Framework baseline | Micrometer core/registry managed by Boot |
 | --- | --- | --- | --- |
-| 3.5.16 | Java 17 đến Java 25 | 6.2.19+ | 1.15.12 |
-| 4.0.10 | Java 17 đến Java 27 | 7.0.11+ | 1.16.9 |
-| 4.2.0 | Java 17 đến Java 27 | 7.1.0+ | 1.18.0 |
+| 3.5.16 | Java 17 to Java 25 | 6.2.19+ | 1.15.12 |
+| 4.0.10 | Java 17 to Java 27 | 7.0.11+ | 1.16.9 |
+| 4.2.0 | Java 17 to Java 27 | 7.1.0+ | 1.18.0 |
 
-Đây là ảnh chụp phiên bản tham khảo, không phải ma trận bảo đảm cho mọi registry/client. Patch release và dải JDK hỗ trợ thay đổi theo thời gian; hãy mở trang system requirements và dependency coordinates của đúng patch version đang chọn trước khi khóa build. Thư viện exporter hoặc backend client có thể đặt yêu cầu Java cao hơn Boot.
+This is a reference version snapshot, not a guaranteed compatibility matrix for every registry/client. Patch releases and supported JDK ranges change over time; open the system requirements and dependency coordinates pages for the exact patch version being chosen before locking the build. Exporter libraries or backend clients may impose a higher Java requirement than Boot.
 
-## 4. Dùng Spring Boot BOM làm nguồn quản lý Micrometer
+## 4. Use the Spring Boot BOM as the Source for Managing Micrometer
 
-Spring Boot phát hành `spring-boot-dependencies` BOM chứa một tập phiên bản đã được chọn và kiểm thử cùng release đó. Khi dùng Actuator và registry, nên để BOM quản lý Micrometer core, observation và registry module, trừ khi có lý do kỹ thuật đã được kiểm chứng để override.
+Spring Boot publishes the `spring-boot-dependencies` BOM containing a curated set of versions selected and tested with that release. When using Actuator and a registry, let the BOM manage Micrometer core, observation, and registry modules unless there is a verified technical reason to override.
 
-Ví dụ Maven với Spring Boot parent:
+Maven example with Spring Boot parent:
 
 ```xml
 <parent>
@@ -106,11 +106,11 @@ Ví dụ Maven với Spring Boot parent:
 </dependencies>
 ```
 
-Không khai báo version riêng cho `micrometer-core` hoặc `micrometer-registry-prometheus`; Boot BOM sẽ chọn phiên bản tương ứng với release đã chọn. Nếu dự án không kế thừa `spring-boot-starter-parent`, có thể import `spring-boot-dependencies` BOM trong `dependencyManagement`.
+Do not declare separate versions for `micrometer-core` or `micrometer-registry-prometheus`; the Boot BOM selects the versions corresponding to the chosen release. If the project does not inherit from `spring-boot-starter-parent`, you can import the `spring-boot-dependencies` BOM inside `dependencyManagement`.
 
-## 5. Dùng BOM trong Gradle
+## 5. Using the BOM in Gradle
 
-Có hai cách phổ biến. Với plugin `io.spring.dependency-management`, Spring Boot plugin tự import BOM của đúng Boot version:
+There are two common approaches. With the `io.spring.dependency-management` plugin, the Spring Boot plugin automatically imports the BOM for the matching Boot version:
 
 ```kotlin
 plugins {
@@ -124,7 +124,7 @@ dependencies {
 }
 ```
 
-Hoặc dùng Gradle native BOM support:
+Or use Gradle native BOM support:
 
 ```kotlin
 plugins {
@@ -138,11 +138,11 @@ dependencies {
 }
 ```
 
-`platform(...)` đưa các version constraint từ BOM vào dependency resolution. `enforcedPlatform(...)` mạnh hơn và ép các phiên bản trong BOM thắng các constraint khác; chỉ dùng khi chủ động muốn chính sách đó. Không thêm nhiều BOM có version Micrometer khác nhau mà không hiểu thứ tự ưu tiên và kết quả resolve.
+`platform(...)` introduces version constraints from the BOM into dependency resolution. `enforcedPlatform(...)` is stronger and forces versions in the BOM to win over other constraints; use it only when you deliberately want that policy. Do not add multiple BOMs with different Micrometer versions without understanding precedence order and the resulting resolution.
 
-## 6. Ứng dụng Micrometer không dùng Spring Boot
+## 6. Micrometer Applications Without Spring Boot
 
-Với ứng dụng Java thuần, Micrometer không có Spring Boot BOM để chọn phiên bản. Có thể import Micrometer BOM và để nó quản lý core cùng registry module:
+For plain Java applications, Micrometer does not have the Spring Boot BOM to select versions. You can import the Micrometer BOM and let it manage core and registry modules:
 
 ```xml
 <dependencyManagement>
@@ -169,74 +169,74 @@ Với ứng dụng Java thuần, Micrometer không có Spring Boot BOM để ch�
 </dependencies>
 ```
 
-Ví dụ dùng version BOM 1.18.0 để minh họa cách khóa, không có nghĩa mọi ứng dụng nên dùng version này. Hãy chọn Micrometer release phù hợp với JDK, registry client và framework thực tế. Nếu ứng dụng dùng Spring Boot, ưu tiên Boot BOM làm nguồn quản lý chính thay vì import thêm Micrometer BOM khác version.
+The example uses BOM version 1.18.0 to illustrate how to lock versions; it does not mean every application should use this version. Choose a Micrometer release suitable for your actual JDK, registry client, and framework. If the application uses Spring Boot, prefer the Boot BOM as the primary management source instead of importing another Micrometer BOM with a different version.
 
-## 7. Giữ các module Micrometer cùng release train
+## 7. Keep Micrometer Modules on the Same Release Train
 
-Các artifact sau thuộc cùng hệ sinh thái Micrometer:
+The following artifacts belong to the same Micrometer ecosystem:
 
-| Nhóm | Artifact tiêu biểu | Vai trò |
+| Group | Typical artifacts | Role |
 | --- | --- | --- |
-| Core | `micrometer-core` | Meter API, registry abstraction, binder |
-| Observation | `micrometer-observation` | Observation API và context |
-| Registry | `micrometer-registry-prometheus`, `micrometer-registry-otlp`, `micrometer-registry-datadog` | Export sang backend |
-| Test | `micrometer-test`, `micrometer-observation-test` | Hỗ trợ kiểm thử instrumentation/observation |
-| Context propagation | `context-propagation` | Truyền context qua ranh giới thực thi được hỗ trợ |
+| Core | `micrometer-core` | Meter API, registry abstraction, binders |
+| Observation | `micrometer-observation` | Observation API and context |
+| Registry | `micrometer-registry-prometheus`, `micrometer-registry-otlp`, `micrometer-registry-datadog` | Export to backends |
+| Test | `micrometer-test`, `micrometer-observation-test` | Support for testing instrumentation/observation |
+| Context propagation | `context-propagation` | Propagating context across supported execution boundaries |
 
-Các module Micrometer core, observation và registry thường nên được resolve về cùng version theo BOM. Micrometer Tracing có release train và versioning riêng; không tự giả định số version của tracing phải giống core. Dùng dependency management của Boot hoặc tài liệu Micrometer Tracing để chọn bridge tương thích.
+Micrometer core, observation, and registry modules should normally resolve to the same version via the BOM. Micrometer Tracing has its own release train and versioning; do not assume tracing version numbers must match core. Use Boot's dependency management or Micrometer Tracing documentation to choose a compatible bridge.
 
-## 8. Đối chiếu registry và backend client
+## 8. Verify the Registry and Backend Client
 
-Registry module thường có dependency tới client hoặc SDK của backend. Ví dụ:
+Registry modules typically depend on a backend client or SDK. For example:
 
-| Registry | Thành phần cần kiểm tra |
+| Registry | Components to verify |
 | --- | --- |
-| `micrometer-registry-prometheus` | Prometheus Java client, exposition format, histogram và scrape endpoint |
-| `micrometer-registry-otlp` | OTLP exporter, protocol HTTP/gRPC, endpoint và temporality |
-| `micrometer-registry-datadog` | Datadog client/agent, API endpoint, API key và step interval |
-| `micrometer-registry-statsd` | StatsD transport, agent, UDP/TCP và metric type mapping |
-| `micrometer-registry-influx` | Influx client, server/API version, authentication và precision |
+| `micrometer-registry-prometheus` | Prometheus Java client, exposition format, histograms, and scrape endpoint |
+| `micrometer-registry-otlp` | OTLP exporter, HTTP/gRPC protocol, endpoint, and temporality |
+| `micrometer-registry-datadog` | Datadog client/agent, API endpoint, API key, and step interval |
+| `micrometer-registry-statsd` | StatsD transport, agent, UDP/TCP, and metric type mapping |
+| `micrometer-registry-influx` | Influx client, server/API version, authentication, and precision |
 
-Không chỉ kiểm tra `micrometer-registry-*` có cùng version với `micrometer-core`. Cần xem dependency graph để biết client thực tế được resolve là phiên bản nào và backend có hỗ trợ giao thức/format đó không. Tránh pin trực tiếp client transitive chỉ để dập cảnh báo version nếu chưa xác minh registry tương thích.
+Do not just check whether `micrometer-registry-*` has the same version as `micrometer-core`. Inspect the dependency graph to see which version of the client is actually resolved and whether the backend supports that protocol/format. Avoid pinning a transitive client directly just to silence a version warning without verifying registry compatibility.
 
-## 9. Lưu ý thay đổi Prometheus client qua các release Micrometer
+## 9. Note Changes to the Prometheus Client Across Micrometer Releases
 
-Prometheus là ví dụ cho thấy registry có thể thay đổi dependency và hành vi dù API Micrometer ở phía ứng dụng ít thay đổi. Từ Micrometer 1.13, registry Prometheus mặc định chuyển sang Prometheus Java client 1.x; artifact `micrometer-registry-prometheus-simpleclient` được cung cấp cho trường hợp cần tiếp tục dùng client 0.x.
+Prometheus illustrates how a registry can change dependencies and behavior even when the application-facing Micrometer API changes very little. Starting with Micrometer 1.13, the default Prometheus registry switched to Prometheus Java client 1.x; the `micrometer-registry-prometheus-simpleclient` artifact is provided for cases where client 0.x is still needed.
 
-Điều này ảnh hưởng đến framework auto-configuration. Migration guide của Micrometer ghi nhận một ví dụ cụ thể: Spring Boot 3.2 quản lý Micrometer 1.12.x; tự override registry lên 1.13.0 có thể khiến auto-configuration Prometheus của Boot 3.2 không hoạt động như mong đợi. Nếu cần giữ client 0.x trong giai đoạn đó, dùng registry simpleclient tương ứng thay vì ép một module registry không khớp release train.
+This affects framework auto-configuration. Micrometer's migration guide notes a concrete example: Spring Boot 3.2 manages Micrometer 1.12.x; manually overriding the registry to 1.13.0 can prevent Boot 3.2's Prometheus auto-configuration from working as expected. If you need to keep client 0.x during that period, use the corresponding simpleclient registry rather than forcing a registry module that does not match the release train.
 
-Khi nâng cấp Prometheus registry, cần kiểm tra:
+When upgrading the Prometheus registry, check:
 
-- Artifact registry được dùng là `micrometer-registry-prometheus` hay `micrometer-registry-prometheus-simpleclient`.
-- Prometheus Java client được resolve và version major của nó.
-- Auto-configuration có tạo đúng `PrometheusMeterRegistry` không.
-- Endpoint exposition có định dạng mà Prometheus server hiện tại hỗ trợ không.
-- Histogram, exemplar và naming có giữ hành vi dashboard/alert cũ không.
+- Whether the registry artifact in use is `micrometer-registry-prometheus` or `micrometer-registry-prometheus-simpleclient`.
+- The resolved Prometheus Java client and its major version.
+- Whether auto-configuration creates `PrometheusMeterRegistry` properly.
+- Whether the exposition endpoint produces a format supported by the current Prometheus server.
+- Whether histograms, exemplars, and naming preserve existing dashboard/alert behavior.
 
-## 10. Tạo ma trận tương thích của chính dự án
+## 10. Create Your Project's Own Compatibility Matrix
 
-Ma trận dự án nên có cả version khai báo và version resolve. Một mẫu tối thiểu:
+The project matrix should include both declared and resolved versions. A minimal template:
 
-| Thành phần | Version/giá trị dự án | Nguồn xác minh | Trạng thái |
+| Component | Project version/value | Verification source | Status |
 | --- | --- | --- | --- |
-| Build JDK | Ví dụ: Temurin 21 | `./gradlew -version` hoặc `mvn -version` | Chưa kiểm tra |
-| Compile release | Ví dụ: 21 | Gradle toolchain hoặc `maven.compiler.release` | Chưa kiểm tra |
-| Runtime JDK | Ví dụ: image JRE 21 | `java -version` trong image | Chưa kiểm tra |
-| Spring Boot | Patch version chính xác | Plugin/parent và BOM | Chưa kiểm tra |
-| Spring Framework | Version được Boot BOM quản lý | Dependency tree | Chưa kiểm tra |
-| Micrometer core | Version resolve thực tế | Dependency insight/tree | Chưa kiểm tra |
-| Micrometer observation | Version resolve thực tế | Dependency insight/tree | Chưa kiểm tra |
-| Registry module | Artifact và version chính xác | Runtime dependency graph | Chưa kiểm tra |
-| Backend client | Artifact và version resolve | Transitive dependency graph | Chưa kiểm tra |
-| Monitoring backend | Version/server protocol | Hạ tầng vận hành | Chưa kiểm tra |
+| Build JDK | Example: Temurin 21 | `./gradlew -version` or `mvn -version` | Unverified |
+| Compile release | Example: 21 | Gradle toolchain or `maven.compiler.release` | Unverified |
+| Runtime JDK | Example: JRE 21 image | `java -version` in image | Unverified |
+| Spring Boot | Exact patch version | Plugin/parent and BOM | Unverified |
+| Spring Framework | Version managed by Boot BOM | Dependency tree | Unverified |
+| Micrometer core | Actually resolved version | Dependency insight/tree | Unverified |
+| Micrometer observation | Actually resolved version | Dependency insight/tree | Unverified |
+| Registry module | Exact artifact and version | Runtime dependency graph | Unverified |
+| Backend client | Resolved artifact and version | Transitive dependency graph | Unverified |
+| Monitoring backend | Server version/protocol | Operations infrastructure | Unverified |
 
-Không ghi `latest` vào ma trận. Ghi version đầy đủ, bao gồm patch hoặc qualifier như `-M`, `-RC`, `-SNAPSHOT` nếu có. Mỗi dòng cần chỉ ra nguồn xác minh để lần nâng cấp sau có thể lặp lại.
+Never write `latest` into the matrix. Record full versions, including patch numbers or qualifiers such as `-M`, `-RC`, or `-SNAPSHOT` if present. Each row should indicate the verification source so future upgrades can repeat the check.
 
-## 11. Kiểm tra dependency graph thực tế
+## 11. Inspect the Actual Dependency Graph
 
-Version khai báo trong build file chưa chắc là version được sử dụng. Dependency transitive, BOM, constraint, resolution strategy hoặc dependency lock có thể thay đổi kết quả.
+The version declared in a build file is not necessarily the version used. Transitive dependencies, BOMs, constraints, resolution strategies, or dependency locks can alter the outcome.
 
-Với Gradle:
+With Gradle:
 
 ```powershell
 ./gradlew dependencies --configuration runtimeClasspath
@@ -245,25 +245,25 @@ Với Gradle:
 ./gradlew dependencyInsight --dependency prometheus-metrics-core --configuration runtimeClasspath
 ```
 
-Với Maven:
+With Maven:
 
 ```powershell
 mvn dependency:tree -Dincludes=io.micrometer,io.prometheus
 mvn help:effective-pom
 ```
 
-Đọc kết quả để xác định dependency nào kéo version vào, BOM nào quản lý version, có xung đột bị mediation hay không và có artifact Micrometer nào lệch release train. Với Gradle, `dependencyInsight` cho biết lý do một version được chọn. Với Maven, `effective-pom` giúp nhìn thấy dependency management sau khi kế thừa parent/import BOM.
+Read the output to identify which dependency pulls in each version, which BOM manages it, whether any conflict was mediated, and whether any Micrometer artifact diverges from the release train. With Gradle, `dependencyInsight` shows why a version was selected. With Maven, `effective-pom` shows dependency management after inheriting the parent/importing BOMs.
 
-## 12. Khóa dependency để build có thể tái lập
+## 12. Lock Dependencies for Reproducible Builds
 
-Sau khi chọn ma trận, dùng cơ chế khóa phù hợp với build tool:
+After choosing the matrix, use the locking mechanism suited to your build tool:
 
-- Maven: quản lý dependency bằng parent/BOM; cân nhắc Maven Enforcer để kiểm tra JDK, dependency convergence và rule version.
-- Gradle: dùng dependency locking để ghi lại version đã resolve; có thể dùng version catalog để tập trung khai báo plugin và dependency coordinates.
-- Container: pin base image theo tag version cụ thể, tốt hơn nữa là digest đã kiểm duyệt.
-- CI: dùng cùng JDK toolchain và build command với local; ghi lại resolved dependency report như một artifact kiểm tra.
+- Maven: manage dependencies via parent/BOM; consider Maven Enforcer to check the JDK, dependency convergence, and version rules.
+- Gradle: use dependency locking to record resolved versions; optionally use a version catalog to centralize plugin and dependency coordinates.
+- Container: pin the base image by a specific version tag, or even better, an approved digest.
+- CI: use the same JDK toolchain and build command as local environments; record the resolved dependency report as a verification artifact.
 
-Gradle dependency locking có thể bật như sau:
+Gradle dependency locking can be enabled as follows:
 
 ```kotlin
 dependencyLocking {
@@ -271,11 +271,11 @@ dependencyLocking {
 }
 ```
 
-Sau đó resolve các configuration cần thiết và tạo/cập nhật lock state theo quy trình build của dự án. Lock file là kết quả của quyết định version; khi nâng cấp có chủ đích, cập nhật lock file cùng thay đổi BOM và review diff.
+Then resolve the required configurations and generate/update the lock state according to the project's build process. The lock file is the output of version decisions; during an intentional upgrade, update the lock file alongside the BOM change and review the diff.
 
-## 13. Các kiểu pin version dễ gây xung đột
+## 13. Version Pinning Patterns Prone to Conflicts
 
-Tránh những cách sau nếu chưa có bằng chứng tương thích:
+Avoid the following patterns without compatibility evidence:
 
 ```kotlin
 dependencies {
@@ -284,48 +284,48 @@ dependencies {
 }
 ```
 
-Hai module Micrometer khác release train có thể gây `NoSuchMethodError`, `ClassNotFoundException` hoặc lỗi runtime khi registry gọi API không tồn tại ở core. Một lỗi tương tự xuất hiện khi chỉ override registry nhưng để observation/test modules ở version cũ.
+Two Micrometer modules from different release trains can cause `NoSuchMethodError`, `ClassNotFoundException`, or runtime failures when the registry calls an API that does not exist in core. A similar failure occurs when overriding only the registry while leaving observation/test modules on an older version.
 
-Không dùng `resolutionStrategy.force("io.micrometer:micrometer-core:...")` để che xung đột nếu chưa biết dependency nào yêu cầu API khác. Không import đồng thời Boot BOM và Micrometer BOM khác version rồi giả định thứ tự import không quan trọng. Không pin client Prometheus/OTLP transitive riêng nếu registry module đã quản lý version tương thích.
+Do not use `resolutionStrategy.force("io.micrometer:micrometer-core:...")` to mask conflicts without knowing which dependency requires another API. Do not import both the Boot BOM and a Micrometer BOM of a different version assuming import order does not matter. Do not pin transitive Prometheus/OTLP clients individually when the registry module already manages a compatible version.
 
-Nếu buộc phải override vì security fix hoặc feature bắt buộc, ghi rõ lý do, module bị ảnh hưởng, compatibility evidence, test cần chạy và ngày dự kiến bỏ override.
+If an override is unavoidable for a security fix or required feature, document the reason, affected modules, compatibility evidence, required tests, and target date to remove the override.
 
-## 14. Quy trình nâng cấp theo từng bước
+## 14. Step-by-Step Upgrade Process
 
-Một lần nâng cấp an toàn nên thay đổi có kiểm soát:
+A safe upgrade should make controlled changes:
 
-1. **Chụp baseline:** lưu JDK, Boot, Spring Framework, Micrometer, registry/client, backend và dependency tree hiện tại.
-2. **Đọc release notes:** xem breaking changes của Spring Boot, Micrometer và registry/client; đặc biệt chú ý Java baseline, auto-configuration và exporter protocol.
-3. **Chọn JDK:** xác nhận build JDK, compile release và runtime JDK nằm trong dải hỗ trợ của release mới.
-4. **Nâng Spring Boot patch/minor:** để Boot BOM cập nhật dependency được quản lý; chưa thêm override Micrometer riêng.
-5. **Resolve dependency graph:** kiểm tra Micrometer core, observation, registry và backend client có version tương thích.
-6. **Chạy test:** unit, application context, exporter smoke test và integration với backend/staging.
-7. **So sánh dữ liệu:** kiểm tra tên metric, tag, unit, histogram bucket, counter semantics và dashboard/alert.
-8. **Triển khai canary:** quan sát scrape error, ingest error, cardinality và tài nguyên ứng dụng.
-9. **Khóa version:** cập nhật dependency lock, image digest và ma trận dự án sau khi xác nhận.
+1. **Capture baseline:** record the current JDK, Boot, Spring Framework, Micrometer, registry/client, backend, and dependency tree.
+2. **Read release notes:** review breaking changes in Spring Boot, Micrometer, and the registry/client, paying special attention to Java baseline, auto-configuration, and exporter protocol.
+3. **Select JDK:** confirm the build JDK, compile release, and runtime JDK fall within the supported range of the new release.
+4. **Upgrade Spring Boot patch/minor:** let the Boot BOM update managed dependencies without adding separate Micrometer overrides yet.
+5. **Resolve dependency graph:** verify that Micrometer core, observation, registry, and backend client resolve to compatible versions.
+6. **Run tests:** unit tests, application context tests, exporter smoke tests, and backend/staging integration tests.
+7. **Compare data:** verify metric names, tags, units, histogram buckets, counter semantics, and dashboards/alerts.
+8. **Deploy canary:** monitor scrape errors, ingest errors, cardinality, and application resource usage.
+9. **Lock versions:** update dependency locks, image digests, and the project matrix after verification.
 
-Nếu có thể, không thay JDK, Boot major, Micrometer major và registry client major trong cùng một thay đổi. Tách thay đổi giúp xác định nguyên nhân khi compile, startup hoặc export bị lỗi.
+When possible, do not change the JDK, Boot major version, Micrometer major version, and registry client major version in a single change. Separating changes makes it easier to pinpoint the root cause when compilation, startup, or export fails.
 
-## 15. Kiểm tra tương thích ở build, startup và export
+## 15. Verify Compatibility at Build, Startup, and Export
 
-Một ma trận chỉ được coi là đã xác minh khi có kiểm tra ở các lớp khác nhau:
+A matrix is only considered verified when checked across different layers:
 
-| Lớp kiểm tra | Cách xác minh | Điều cần đạt |
+| Verification layer | How to verify | Expected outcome |
 | --- | --- | --- |
-| Build JDK | `java -version`, `./gradlew -version`, `mvn -version` | Tool chạy trên JDK được hỗ trợ |
-| Compile | Build sạch với toolchain/release đã khóa | Không dùng API ngoài compile release |
-| Dependency | `dependencyInsight` hoặc `dependency:tree` | Micrometer modules và registry client resolve đúng |
-| Application context | Test khởi động Spring context | Auto-configuration tạo registry đúng, không có linkage error |
-| Instrumentation | Test Counter/Timer/Observation | Meter vẫn ghi nhận đúng tên, tag và đơn vị |
-| Exporter | Gọi `/actuator/prometheus` hoặc gửi OTLP test | Dữ liệu được export đúng protocol |
-| Backend | Scrape/ingest ở staging | Backend nhận metric và query được |
-| Dashboard/alert | So sánh trước và sau nâng cấp | Query, histogram và ngưỡng alert còn đúng |
+| Build JDK | `java -version`, `./gradlew -version`, `mvn -version` | Tools run on a supported JDK |
+| Compile | Clean build with locked toolchain/release | No APIs outside compile release used |
+| Dependency | `dependencyInsight` or `dependency:tree` | Micrometer modules and registry client resolve properly |
+| Application context | Spring context startup test | Auto-configuration creates the registry properly, no linkage errors |
+| Instrumentation | Counter/Timer/Observation tests | Meters record expected names, tags, and units |
+| Exporter | Call `/actuator/prometheus` or send OTLP test | Data is exported using the expected protocol |
+| Backend | Scrape/ingest in staging | Backend receives metrics and queries succeed |
+| Dashboard/alert | Compare before and after upgrade | Queries, histograms, and alert thresholds remain valid |
 
-Không chỉ kiểm tra compile. `NoSuchMethodError` thường chỉ xuất hiện lúc runtime khi một module được biên dịch với API khác version. Lỗi endpoint hoặc dữ liệu sai có thể chỉ xuất hiện sau khi backend scrape hoặc ingest.
+Do not check compilation alone. `NoSuchMethodError` often surfaces only at runtime when a module was compiled against a different API version. Endpoint errors or incorrect data may appear only after the backend scrapes or ingests the metrics.
 
-## 16. Kiểm tra exporter Prometheus bằng smoke test
+## 16. Verify the Prometheus Exporter with a Smoke Test
 
-Với Spring Boot và Prometheus registry, smoke test nên xác nhận registry được auto-configure và endpoint trả về metric. Ví dụ dưới đây dùng package test của Spring Boot 3.5 và MockMvc khi endpoint được expose trong test:
+With Spring Boot and the Prometheus registry, a smoke test should confirm that the registry is auto-configured and the endpoint returns metrics. The example below uses Spring Boot 3.5 test packages and MockMvc when the endpoint is exposed in tests:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -361,33 +361,33 @@ class PrometheusExportSmokeTest {
 }
 ```
 
-Đoạn test giả định đã expose endpoint `prometheus`, có `spring-boot-starter-test` và registry dependency. Với Spring Boot 4.x, kiểm tra test starter và package của MockMvc auto-configuration theo đúng major version thay vì sao chép import của Boot 3.5. Tên metric trong exposition có thể thay đổi theo naming convention hoặc registry version; xác nhận output thực tế của phiên bản đang dùng và điều chỉnh assertion theo format được hỗ trợ.
+The snippet assumes the `prometheus` endpoint is exposed and that `spring-boot-starter-test` plus the registry dependency are present. For Spring Boot 4.x, check the test starter and MockMvc auto-configuration package for that exact major version instead of copying Boot 3.5 imports verbatim. Exposed metric names can change depending on the naming convention or registry version; confirm the actual output of the version in use and adjust the assertion to the supported format.
 
-Smoke test chỉ xác nhận endpoint local. Cần thêm integration test hoặc staging scrape để xác nhận Prometheus server thực tế chấp nhận format, histogram và label mà ứng dụng phát ra.
+A smoke test only verifies the local endpoint. Add integration tests or staging scrapes to confirm that the real Prometheus server accepts the format, histograms, and labels emitted by the application.
 
-## 17. Tiêu chí chấp nhận ma trận tương thích
+## 17. Acceptance Criteria for the Compatibility Matrix
 
-Trước khi chấp nhận một tổ hợp version, cần có bằng chứng cho các câu hỏi:
+Before accepting a version combination, gather evidence for these questions:
 
-- JDK build và runtime có nằm trong dải hỗ trợ của Spring Boot release không?
-- Spring Framework và build tool có đáp ứng system requirements không?
-- Micrometer core, observation, test và registry có được quản lý theo cùng release train không?
-- Registry có hỗ trợ client/backend version đang được resolve không?
-- Backend có hiểu protocol, histogram, temporality và metric naming được export không?
-- Spring Boot auto-configuration có tạo đúng registry và endpoint không?
-- Test success/error, application startup và exporter smoke test có qua không?
-- Dashboard/alert hiện có có tiếp tục đọc đúng dữ liệu sau nâng cấp không?
-- Dependency lock và runtime image có phản ánh đúng ma trận đã xác minh không?
+- Are the build JDK and runtime JDK within the supported range of the Spring Boot release?
+- Do Spring Framework and the build tool meet system requirements?
+- Are Micrometer core, observation, test, and registry managed on the same release train?
+- Does the registry support the resolved client/backend version?
+- Does the backend understand the exported protocol, histograms, temporality, and metric naming?
+- Does Spring Boot auto-configuration create the expected registry and endpoint?
+- Do success/error tests, application startup, and exporter smoke tests pass?
+- Do existing dashboards and alerts continue reading data accurately after the upgrade?
+- Do dependency locks and the runtime image reflect the verified matrix?
 
-Nếu một câu hỏi chưa có bằng chứng, đánh dấu trạng thái chưa xác minh trong ma trận. Không coi việc dependency resolve thành công là đủ để kết luận toàn bộ stack tương thích.
+If any question lacks evidence, mark its status as unverified in the matrix. Never treat successful dependency resolution as sufficient proof that the entire stack is compatible.
 
-## 18. Nguyên tắc áp dụng
+## 18. Implementation Principles
 
-Chọn JDK và Spring Boot release trước, sau đó dùng BOM của Spring Boot để quản lý Micrometer core, observation và registry. Với ứng dụng không dùng Boot, dùng Micrometer BOM tương ứng. Giữ các module Micrometer cùng release train; kiểm tra riêng registry client, giao thức và backend. Không override version chỉ để đạt một con số mới hơn nếu chưa kiểm chứng auto-configuration và runtime compatibility.
+Select the JDK and Spring Boot release first, then use the Spring Boot BOM to manage Micrometer core, observation, and registries. For applications not using Boot, use the corresponding Micrometer BOM. Keep Micrometer modules on the same release train; inspect the registry client, protocol, and backend separately. Do not override versions solely to reach a higher number without verifying auto-configuration and runtime compatibility.
 
-Ghi ma trận gồm build JDK, compile release, runtime JDK, Boot, Spring Framework, Micrometer, registry, backend client và monitoring server. Xác minh version thực tế bằng dependency graph, khóa dependency và image, rồi chạy test từ compile đến exporter/backend. Khi nâng cấp, thay từng lớp có kiểm soát, so sánh metric output và cập nhật ma trận sau khi canary đạt yêu cầu.
+Maintain a matrix covering build JDK, compile release, runtime JDK, Boot, Spring Framework, Micrometer, registry, backend client, and monitoring server. Verify actual versions via the dependency graph, lock dependencies and images, and run tests from compilation through exporter/backend. When upgrading, change one layer at a time in a controlled way, compare metric output, and update the matrix after the canary meets expectations.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Boot System Requirements](https://docs.spring.io/spring-boot/system-requirements.html)
 - [Spring Boot 3.5 System Requirements](https://docs.spring.io/spring-boot/3.5/system-requirements.html)

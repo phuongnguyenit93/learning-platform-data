@@ -1,47 +1,47 @@
-# Viết truy vấn kiểm tra lưu lượng, lỗi và độ trễ từ dữ liệu Micrometer
+# Write Queries to Inspect Traffic, Errors, and Latency from Micrometer Data
 
-## Mục tiêu thực hành
+## Practice Objectives
 
-Trong bài thực hành này, bạn sẽ dùng metrics do Spring Boot và Micrometer tạo ra để trả lời ba câu hỏi vận hành:
+In this hands-on exercise, you will use metrics produced by Spring Boot and Micrometer to answer three operational questions:
 
-1. Ứng dụng đang nhận bao nhiêu request mỗi giây?
-2. Bao nhiêu phần trăm request trả về lỗi?
-3. Độ trễ trung bình và percentile 95 của request là bao nhiêu?
+1. How many requests per second is the application receiving?
+2. What percentage of requests return errors?
+3. What are the average latency and 95th percentile latency of requests?
 
-Bạn sẽ bật Prometheus endpoint, xác minh dữ liệu scrape, cấu hình histogram cho HTTP Timer và viết PromQL cho traffic, error rate, latency cùng SLO. Cuối bài, bạn sẽ kiểm tra các truy vấn trên một luồng request thành công và thất bại.
+You will enable the Prometheus endpoint, verify scraped data, configure histograms for the HTTP Timer, and write PromQL for traffic, error rate, latency, and SLOs. At the end of the exercise, you will test the queries against a stream of successful and failing requests.
 
-Sau khi hoàn thành, bạn có thể:
+After completing this exercise, you will be able to:
 
-- Đọc tên metric Micrometer sau khi Prometheus exporter chuyển đổi.
-- Dùng rate() và increase() để phân tích lưu lượng trong một khoảng thời gian.
-- Tính tỷ lệ lỗi từ status code hoặc outcome.
-- Tính latency trung bình từ Timer count và sum.
-- Tính p95 bằng histogram_quantile() khi histogram đã được bật.
-- Đo tỷ lệ request hoàn tất trong một ngưỡng SLO.
-- Nhận biết khi dữ liệu hoặc cấu hình histogram chưa đủ để trả lời câu hỏi.
+- Read Micrometer metric names after conversion by the Prometheus exporter.
+- Use `rate()` and `increase()` to analyze traffic over a time window.
+- Compute error ratios from status codes or outcomes.
+- Compute average latency from Timer count and sum.
+- Compute p95 using `histogram_quantile()` when histograms are enabled.
+- Measure the percentage of requests completing within an SLO threshold.
+- Recognize when data or histogram configuration is insufficient to answer a question.
 
-## Bối cảnh và dữ liệu sử dụng
+## Context and Data Used
 
-Giả sử bạn có một ứng dụng Spring Boot xử lý API đơn hàng. Ứng dụng đã có Spring MVC hoặc WebFlux và dùng Micrometer qua Spring Boot Actuator. Spring Boot tự instrument HTTP server request và ghi Timer có tên logic là http.server.requests.
+Suppose you have a Spring Boot application serving an orders API. The application uses Spring MVC or WebFlux and Micrometer via Spring Boot Actuator. Spring Boot automatically instruments HTTP server requests and records a Timer with the logical name `http.server.requests`.
 
-Khi dùng Prometheus registry, metric Timer thường được export thành các series:
+When using the Prometheus registry, the Timer metric is typically exported as the following series:
 
-| Series | Ý nghĩa |
+| Series | Meaning |
 |---|---|
-| http_server_requests_seconds_count | Số request đã được ghi nhận |
-| http_server_requests_seconds_sum | Tổng thời gian xử lý, đơn vị giây |
-| http_server_requests_seconds_max | Giá trị lớn nhất trong cửa sổ max đang được theo dõi; không phải counter tích lũy và có thể giảm về 0 sau khi cửa sổ hết hạn |
-| http_server_requests_seconds_bucket | Histogram bucket, nếu histogram được bật |
+| http_server_requests_seconds_count | Number of recorded requests |
+| http_server_requests_seconds_sum | Total processing duration, in seconds |
+| http_server_requests_seconds_max | Maximum value within the tracked max window; not a cumulative counter and may drop to 0 after the window expires |
+| http_server_requests_seconds_bucket | Histogram buckets, if histograms are enabled |
 
-Tên thực tế có thể thay đổi theo naming convention và phiên bản exporter. Luôn mở /actuator/prometheus để xác minh tên và labels mà ứng dụng đang export.
+Actual names may vary depending on naming conventions and exporter versions. Always open `/actuator/prometheus` to verify the exact names and labels your application exports.
 
-Các tag HTTP thường gặp gồm method, uri, status, outcome và exception. Tag uri của Spring Boot thường là route template như /api/orders/{id}; hãy kiểm tra output thực tế của ứng dụng trước khi viết truy vấn.
+Common HTTP tags include `method`, `uri`, `status`, `outcome`, and `exception`. Spring Boot's `uri` tag is usually a route template such as `/api/orders/{id}`; inspect your application's actual output before writing queries.
 
-## Chuẩn bị ứng dụng
+## Prepare the Application
 
-### Thêm dependency
+### Add Dependencies
 
-Với Maven, thêm Actuator và Prometheus registry. Hãy để Spring Boot dependency management quản lý phiên bản:
+With Maven, add Actuator and the Prometheus registry. Let Spring Boot dependency management handle the versions:
 
 ~~~xml
 <dependency>
@@ -54,11 +54,11 @@ Với Maven, thêm Actuator và Prometheus registry. Hãy để Spring Boot depe
 </dependency>
 ~~~
 
-Nếu dự án đã có Actuator hoặc Prometheus registry thì không cần thêm dependency lần nữa. Khởi động ứng dụng và xác minh dependency tree dùng đúng registry.
+If the project already includes Actuator or the Prometheus registry, you do not need to add the dependencies again. Start the application and verify the dependency tree uses the right registry.
 
-### Cấu hình endpoint và histogram
+### Configure Endpoint and Histograms
 
-Thêm vào application.properties:
+Add to `application.properties`:
 
 ~~~properties
 management.endpoints.web.exposure.include=health,prometheus
@@ -66,21 +66,21 @@ management.metrics.distribution.percentiles-histogram.http.server.requests=true
 management.metrics.distribution.slo.http.server.requests=100ms,250ms,500ms,1s
 ~~~
 
-Hai thuộc tính distribution bật histogram và thêm các ranh giới SLO cho HTTP Timer. Histogram là điều kiện cần để Prometheus có bucket series cho truy vấn percentile và tỷ lệ đáp ứng ngưỡng.
+The two distribution properties enable histograms and add SLO boundaries for the HTTP Timer. Histograms are a prerequisite for Prometheus to have `_bucket` series for percentile and threshold-compliance queries.
 
-Endpoint Prometheus chứa toàn bộ metric được registry export. Chỉ expose endpoint qua mạng nội bộ hoặc cơ chế bảo vệ phù hợp; không công khai Actuator endpoint không cần thiết ra Internet.
+The Prometheus endpoint contains all metrics exported by the registry. Only expose the endpoint over an internal network or behind appropriate security mechanisms; do not expose unnecessary Actuator endpoints publicly on the Internet.
 
-### Xác minh dữ liệu scrape
+### Verify Scraped Data
 
-Khởi động ứng dụng rồi mở:
+Start the application and open:
 
 ~~~text
 http://localhost:8080/actuator/prometheus
 ~~~
 
-Tìm các dòng bắt đầu bằng http_server_requests_seconds. Bạn cần thấy ít nhất count và sum sau khi có request. Khi histogram được bật, output cần có các dòng bucket với label le.
+Look for lines starting with `http_server_requests_seconds`. You should see at least count and sum after making requests. When histograms are enabled, the output must include bucket lines with the `le` label.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 # TYPE http_server_requests_seconds histogram
@@ -93,11 +93,11 @@ http_server_requests_seconds_count{method="GET",uri="/api/orders",status="200",o
 http_server_requests_seconds_sum{method="GET",uri="/api/orders",status="200",outcome="SUCCESS"} 18.4
 ~~~
 
-Đây chỉ là dữ liệu minh họa để đọc cấu trúc. Bucket là bộ đếm tích lũy: bucket le="0.5" chứa mọi request có duration nhỏ hơn hoặc bằng 0,5 giây. Bucket +Inf phải bằng count.
+This is illustrative data for reading the structure. Buckets are cumulative counters: bucket `le="0.5"` includes all requests with duration less than or equal to 0.5 seconds. The `+Inf` bucket must equal count.
 
-## Kết nối Prometheus
+## Connect Prometheus
 
-Thêm job scrape vào prometheus.yml:
+Add a scrape job to `prometheus.yml`:
 
 ~~~yaml
 scrape_configs:
@@ -109,21 +109,21 @@ scrape_configs:
           - localhost:8080
 ~~~
 
-Khởi động hoặc reload Prometheus theo cách triển khai của bạn. Trong Prometheus UI, mở Status → Targets và xác nhận target orders-api có trạng thái UP.
+Start or reload Prometheus according to your deployment method. In the Prometheus UI, open Status → Targets and confirm the `orders-api` target has state `UP`.
 
-Nếu Prometheus chạy trong container, localhost bên trong container là chính container đó. Dùng hostname hoặc địa chỉ mạng mà container có thể truy cập tới ứng dụng.
+If Prometheus runs inside a container, `localhost` inside the container refers to the container itself. Use a hostname or network address reachable from the container to the application.
 
-## Tạo traffic để có dữ liệu
+## Generate Traffic to Produce Data
 
-Gửi request tới endpoint thành công và endpoint lỗi đã có trong ứng dụng. Ví dụ:
+Send requests to existing success and error endpoints in the application. For example:
 
-- GET /api/orders trả về 2xx.
-- GET /api/orders/fail cố ý trả về 5xx trong môi trường lab.
-- GET /api/orders/slow thực hiện một thao tác chậm có kiểm soát, nếu ứng dụng có endpoint này.
+- `GET /api/orders` returns 2xx.
+- `GET /api/orders/fail` intentionally returns 5xx in the lab environment.
+- `GET /api/orders/slow` performs a controlled slow operation, if your application has this endpoint.
 
-Không tạo endpoint lỗi hoặc chậm trên môi trường production chỉ để chạy bài thực hành. Nếu API của bạn dùng route khác, thay URL trong các bước bên dưới bằng route thật.
+Do not create error or slow endpoints in a production environment just to run this exercise. If your API uses different routes, substitute the URLs in the steps below with your real routes.
 
-Trên Windows PowerShell, có thể tạo một đợt request mẫu:
+On Windows PowerShell, you can generate a sample burst of requests:
 
 ~~~powershell
 $base = "http://localhost:8080"
@@ -143,24 +143,24 @@ $base = "http://localhost:8080"
 }
 ~~~
 
-Lệnh trên giả định hai route tồn tại và route fail thực sự trả về 5xx; kiểm tra status trước khi chạy truy vấn lỗi. Khối catch chỉ bỏ qua lỗi HTTP phía client để vòng lặp tiếp tục; server vẫn phải nhận và xử lý request. Sau khi gửi tải, đợi ít nhất hai chu kỳ scrape trước khi đánh giá truy vấn rate.
+The commands above assume both routes exist and the fail route actually returns 5xx; check status codes before running error queries. The `catch` block only ignores client-side HTTP errors so the loop continues; the server must still receive and process the requests. After generating load, wait at least two scrape intervals before evaluating `rate` queries.
 
-## Đọc dữ liệu Timer trước khi viết truy vấn
+## Understand Timer Data Before Writing Queries
 
-Prometheus lưu counter dạng tích lũy. Vì vậy, giá trị _count tăng dần theo thời gian, còn rate() tính tốc độ tăng trong một cửa sổ:
+Prometheus stores counters cumulatively. Therefore, `_count` increases over time, while `rate()` calculates the per-second rate of increase within a window:
 
-- count: tổng số observation từ lúc process bắt đầu hoặc từ lần reset gần nhất.
-- rate(count[5m]): số observation trung bình mỗi giây trong 5 phút gần nhất.
-- increase(count[5m]): số observation ước tính trong 5 phút gần nhất.
-- sum: tổng thời lượng của mọi observation, đơn vị giây.
-- rate(sum[5m]): số giây xử lý được cộng thêm trung bình mỗi giây trong cửa sổ.
-- bucket: số observation có duration nhỏ hơn hoặc bằng ranh giới le.
+- `count`: total observations since process start or the most recent reset.
+- `rate(count[5m])`: average observations per second over the last 5 minutes.
+- `increase(count[5m])`: estimated observations over the last 5 minutes.
+- `sum`: total duration of all observations, in seconds.
+- `rate(sum[5m])`: average processing seconds added per second over the window.
+- `bucket`: number of observations with duration less than or equal to the `le` boundary.
 
-Luôn áp dụng rate() trước khi sum() qua nhiều instance. Cách này cho phép Prometheus xử lý counter reset riêng từng instance trước khi cộng tổng.
+Always apply `rate()` before `sum()` across multiple instances. This allows Prometheus to handle counter resets per instance before summing totals.
 
-## Truy vấn 1: kiểm tra lưu lượng
+## Query 1: Inspect Traffic
 
-### Request mỗi giây toàn ứng dụng
+### Requests per Second Across the Application
 
 ~~~promql
 sum(
@@ -168,9 +168,9 @@ sum(
 )
 ~~~
 
-Kết quả là request per second (RPS) trung bình trong 5 phút gần nhất. Dùng truy vấn này để quan sát tổng tải của service.
+The result is the average requests per second (RPS) over the last 5 minutes. Use this query to observe total service load.
 
-### Request mỗi giây theo route và HTTP method
+### Requests per Second by Route and HTTP Method
 
 ~~~promql
 sum by (method, uri) (
@@ -178,9 +178,9 @@ sum by (method, uri) (
 )
 ~~~
 
-Truy vấn này cho biết route nào đang nhận nhiều tải. Nếu có nhiều instance, sum() gộp các instance nhưng vẫn giữ method và uri.
+This query shows which routes receive the most load. If there are multiple instances, `sum()` aggregates across instances while keeping `method` and `uri`.
 
-### Số request trong 5 phút gần nhất
+### Request Count in the Last 5 Minutes
 
 ~~~promql
 sum by (uri) (
@@ -188,9 +188,9 @@ sum by (uri) (
 )
 ~~~
 
-increase() trả về số request ước tính trong cửa sổ 5 phút. Nó phù hợp với câu hỏi có bao nhiêu request trong khoảng thời gian, còn rate() phù hợp với biểu đồ tốc độ.
+`increase()` returns the estimated number of requests within the 5-minute window. It fits questions asking how many requests occurred over a period, whereas `rate()` fits rate charts.
 
-### Top 5 route có lưu lượng cao
+### Top 5 Highest-Traffic Routes
 
 ~~~promql
 topk(
@@ -201,11 +201,11 @@ topk(
 )
 ~~~
 
-Nếu uri có giá trị UNKNOWN hoặc NOT_FOUND, hãy kiểm tra các request không được map vào route template. Không thay uri bằng raw URL hoặc ID request để làm truy vấn chi tiết hơn; cách đó tạo cardinality lớn.
+If `uri` has values like `UNKNOWN` or `NOT_FOUND`, inspect requests not mapped to a route template. Do not replace `uri` with raw URLs or request IDs to make queries more detailed; doing so causes high cardinality.
 
-## Truy vấn 2: kiểm tra lỗi
+## Query 2: Inspect Errors
 
-### Tốc độ request 5xx
+### 5xx Request Rate
 
 ~~~promql
 sum by (uri) (
@@ -213,9 +213,9 @@ sum by (uri) (
 )
 ~~~
 
-status=~"5.." chọn các HTTP status thuộc nhóm 5xx. Truy vấn trả về số lỗi server mỗi giây theo route.
+`status=~"5.."` selects HTTP statuses in the 5xx group. The query returns server errors per second by route.
 
-### Tỷ lệ lỗi 5xx theo route
+### 5xx Error Percentage by Route
 
 ~~~promql
 100 *
@@ -228,9 +228,9 @@ sum by (uri) (
 )
 ~~~
 
-Kết quả là phần trăm request 5xx trong tổng request theo route. Nếu không có request trong cửa sổ, phép chia có thể cho NaN khi cả tử số và mẫu số bằng 0; nếu không có series phù hợp thì kết quả là No data. Hãy xử lý trạng thái không có traffic riêng, đừng diễn giải nó thành tỷ lệ lỗi 0%.
+The result is the percentage of 5xx requests out of total requests per route. If there are no requests in the window, division can produce `NaN` when both numerator and denominator are 0; if there are no matching series, the result is `No data`. Handle zero-traffic states separately rather than interpreting them as a 0% error rate.
 
-### Phân biệt 4xx và 5xx
+### Distinguish 4xx and 5xx
 
 ~~~promql
 sum by (status) (
@@ -244,9 +244,9 @@ sum by (status) (
 )
 ~~~
 
-4xx thường đại diện request không hợp lệ, không được phép hoặc tài nguyên không tồn tại; 5xx thường đại diện lỗi phía server hoặc dependency. Tuy nhiên, hãy dùng semantics API của hệ thống để phân loại, vì một số ứng dụng dùng status code đặc thù cho nghiệp vụ.
+4xx typically represents invalid, unauthorized, or not-found requests; 5xx typically represents server or dependency failures. However, classify using your system's API semantics, as some applications use specific status codes for business cases.
 
-### Tỷ lệ lỗi toàn service
+### Service-Wide Error Rate
 
 ~~~promql
 100 *
@@ -255,11 +255,11 @@ sum(rate(http_server_requests_seconds_count{status=~"5.."}[5m]))
 sum(rate(http_server_requests_seconds_count[5m]))
 ~~~
 
-Truy vấn này thích hợp cho một stat panel toàn service. Nếu cần tách lỗi do dependency, timeout hoặc validation, hãy instrument thêm một error category có tập giá trị hữu hạn ở lớp nghiệp vụ; status HTTP không luôn thể hiện nguyên nhân gốc.
+This query fits a service-wide stat panel. If you need to separate failures by dependency, timeout, or validation, instrument a business-layer error category with a bounded value set; HTTP status codes do not always reveal root causes.
 
-## Truy vấn 3: kiểm tra độ trễ
+## Query 3: Inspect Latency
 
-### Độ trễ trung bình
+### Average Latency
 
 ~~~promql
 sum by (uri) (
@@ -271,11 +271,11 @@ sum by (uri) (
 )
 ~~~
 
-Tử số là tổng số giây xử lý được ghi nhận mỗi giây; mẫu số là số request mỗi giây. Tỷ số là thời gian xử lý trung bình theo giây. Có thể nhân 1000 để hiển thị millisecond.
+The numerator is total processing seconds recorded per second; the denominator is requests per second. The ratio is average processing time in seconds. Multiply by 1000 to display milliseconds.
 
-Trung bình có thể che giấu một nhóm request rất chậm. Ví dụ, phần lớn request mất 20 ms nhưng một số request mất vài giây vẫn có thể khiến người dùng gặp trải nghiệm xấu mà mean không thể hiện rõ.
+Averages can hide a group of very slow requests. For example, most requests taking 20 ms while a few take several seconds can still cause poor user experience that the mean does not clearly show.
 
-### Percentile 95
+### 95th Percentile
 
 ~~~promql
 histogram_quantile(
@@ -286,9 +286,9 @@ histogram_quantile(
 )
 ~~~
 
-Đây là p95 theo route: 95% request trong phân phối ước tính có duration không vượt quá giá trị trả về. Đơn vị kết quả là giây.
+This is p95 by route: 95% of requests in the estimated distribution have duration not exceeding the returned value. The result unit is seconds.
 
-Nếu cần xem theo method và route:
+If you need to view by method and route:
 
 ~~~promql
 histogram_quantile(
@@ -299,15 +299,15 @@ histogram_quantile(
 )
 ~~~
 
-histogram_quantile() cần histogram bucket và label le. Nếu không có series _bucket, hãy kiểm tra percentiles-histogram hoặc SLO boundaries đã được bật trước khi meter được tạo và Prometheus đã scrape lại dữ liệu mới.
+`histogram_quantile()` requires histogram buckets and the `le` label. If `_bucket` series are missing, check that `percentiles-histogram` or SLO boundaries were enabled before the meter was created and that Prometheus has scraped fresh data.
 
-### Không nhầm percentile client-side với histogram
+### Do Not Confuse Client-Side Percentiles with Histograms
 
-Micrometer có thể tính percentile tại từng instance, nhưng percentile tính ở client không thể được cộng gộp chính xác giữa nhiều instance bằng PromQL. Để tính p95 toàn service, bật percentile histogram và truy vấn bucket. Histogram là dữ liệu phân phối có thể tổng hợp; percentile riêng lẻ của từng instance thì không.
+Micrometer can compute percentiles on each instance, but client-computed percentiles cannot be accurately aggregated across multiple instances using PromQL. To compute service-wide p95, enable percentile histograms and query buckets. Histograms are aggregatable distribution data; per-instance percentiles are not.
 
-### Kiểm tra tỷ lệ đáp ứng SLO 500 ms
+### Check 500 ms SLO Compliance Rate
 
-Vì đã cấu hình SLO boundary 500 ms, Prometheus có bucket le="0.5". Truy vấn:
+Because we configured a 500 ms SLO boundary, Prometheus has an `le="0.5"` bucket. Query:
 
 ~~~promql
 100 *
@@ -320,151 +320,151 @@ sum by (uri) (
 )
 ~~~
 
-Kết quả là phần trăm request hoàn tất trong tối đa 500 ms. Nếu mục tiêu SLO là 95%, panel cần duy trì giá trị ít nhất 95 trong cửa sổ đánh giá đã thống nhất.
+The result is the percentage of requests completing in at most 500 ms. If the SLO target is 95%, the panel must stay at least 95 over the agreed evaluation window.
 
-Ranh giới le="0.5" có đơn vị giây vì metric Timer được export theo seconds. Nếu đổi SLO boundary, kiểm tra label le trong scrape output để dùng đúng giá trị.
+The `le="0.5"` boundary is in seconds because Timer metrics are exported in seconds. If you change SLO boundaries, inspect the `le` labels in the scrape output to use the exact values.
 
-## Tạo dashboard tối thiểu
+## Build a Minimal Dashboard
 
-Tạo năm panel trong Grafana hoặc Prometheus UI:
+Create five panels in Grafana or the Prometheus UI:
 
-| Panel | Truy vấn | Cách đọc |
+| Panel | Query | How to read |
 |---|---|---|
-| Request rate | Tổng rate của _count | RPS toàn service |
-| 5xx rate | Rate của _count với status 5xx | Lỗi server mỗi giây |
-| 5xx percentage | Tỷ lệ 5xx trên tổng request | Tỷ lệ lỗi theo phần trăm |
-| p95 latency | histogram_quantile trên _bucket | Độ trễ của nhóm request chậm |
-| SLO 500 ms | Bucket le=0.5 chia count | Tỷ lệ request nằm trong ngưỡng |
+| Request rate | Total rate of `_count` | Service-wide RPS |
+| 5xx rate | Rate of `_count` with 5xx status | Server errors per second |
+| 5xx percentage | Ratio of 5xx over total requests | Error percentage |
+| p95 latency | `histogram_quantile` on `_bucket` | Latency of slow requests |
+| SLO 500 ms | Bucket `le=0.5` divided by count | Percentage of requests within threshold |
 
-Chọn cùng cửa sổ 5 phút cho các panel đầu tiên để dễ so sánh. Với hệ thống ít traffic, cửa sổ dài hơn như 10 hoặc 15 phút có thể ổn định hơn; với cảnh báo nhanh, hãy cân nhắc cả độ trễ scrape và độ nhạy của rate window.
+Pick the same 5-minute window for the initial panels to make comparison easy. For low-traffic systems, longer windows such as 10 or 15 minutes may be steadier; for fast alerting, weigh both scrape delay and rate window sensitivity.
 
-## Đọc một ví dụ kết quả
+## Interpret an Example Result
 
-Giả sử trong cửa sổ 5 phút, route /api/orders ghi nhận:
+Suppose over a 5-minute window, route `/api/orders` records:
 
-| Kết quả | Số lượng |
+| Result | Count |
 |---|---:|
-| Tổng request | 252 |
+| Total requests | 252 |
 | HTTP 2xx | 240 |
 | HTTP 5xx | 12 |
-| Request hoàn tất trong 500 ms | 235 |
+| Requests completing within 500 ms | 235 |
 | p95 latency | 420 ms |
 
-Tỷ lệ lỗi 5xx:
+5xx error percentage:
 
 \[
 \frac{12}{252}\times 100 \approx 4.76\%
 \]
 
-Tỷ lệ đáp ứng ngưỡng 500 ms:
+500 ms threshold compliance percentage:
 
 \[
 \frac{235}{252}\times 100 \approx 93.25\%
 \]
 
-Nếu SLO yêu cầu 95% request dưới 500 ms, route này chưa đạt SLO dù p95 420 ms nhỏ hơn 500 ms. Hai số liệu trả lời hai câu hỏi khác nhau: p95 là quantile, còn SLO ratio là tỷ lệ observation nằm trong ranh giới đã chọn.
+If the SLO requires 95% of requests under 500 ms, this route fails to meet the SLO even though p95 (420 ms) is less than 500 ms. The two metrics answer two different questions: p95 is a quantile, whereas the SLO ratio is the proportion of observations falling within the chosen boundary.
 
-Các con số trên chỉ minh họa cách diễn giải; kết quả truy vấn thực tế được tính từ dữ liệu Prometheus của ứng dụng.
+The numbers above only illustrate interpretation; actual query results are calculated from the application's Prometheus data.
 
-## Bài tập thực hành
+## Hands-On Exercises
 
-Thực hiện lần lượt và lưu các truy vấn vào file dashboard hoặc ghi chú lab:
+Perform the steps in order and save your queries into a dashboard file or lab notes:
 
-1. Tạo traffic thành công và xác nhận http_server_requests_seconds_count tăng.
-2. Tạo một đợt request 5xx trong môi trường lab.
-3. Viết truy vấn RPS toàn service và RPS theo uri.
-4. Viết truy vấn increase() để đếm request trong 5 phút.
-5. Viết truy vấn tỷ lệ 5xx theo uri và toàn service.
-6. Viết truy vấn 4xx riêng để phân biệt lỗi client với lỗi server.
-7. Bật histogram và SLO boundaries 100 ms, 250 ms, 500 ms, 1 giây.
-8. Viết truy vấn mean latency và p95 latency theo uri.
-9. Viết truy vấn tỷ lệ request hoàn tất trong 500 ms.
-10. Tạo dashboard có traffic, error percentage, p95 và SLO compliance.
+1. Generate successful traffic and confirm `http_server_requests_seconds_count` increases.
+2. Generate a burst of 5xx requests in the lab environment.
+3. Write queries for service-wide RPS and RPS by `uri`.
+4. Write an `increase()` query to count requests over 5 minutes.
+5. Write queries for 5xx ratio by `uri` and service-wide.
+6. Write a separate 4xx query to distinguish client errors from server errors.
+7. Enable histograms and SLO boundaries of 100 ms, 250 ms, 500 ms, and 1 second.
+8. Write queries for mean latency and p95 latency by `uri`.
+9. Write a query for the percentage of requests completing within 500 ms.
+10. Create a dashboard containing traffic, error percentage, p95, and SLO compliance.
 
-### Câu hỏi kiểm tra
+### Check Questions
 
-- Vì sao nên dùng rate() trên từng series trước khi sum()?
-- Vì sao _count tăng dần nhưng rate(_count[5m]) có thể giảm?
-- Vì sao p95 không thể tính bằng cách lấy trung bình p95 của các instance?
-- Điều kiện nào khiến histogram_quantile() không trả về kết quả?
-- Nếu tỷ lệ lỗi hiển thị No data, điều đó có đồng nghĩa không có lỗi không?
-- Vì sao route template an toàn hơn raw URL khi dùng làm tag?
+- Why should `rate()` be applied to each series before `sum()`?
+- Why can `_count` keep increasing while `rate(_count[5m])` decreases?
+- Why cannot p95 be computed by averaging the p95 values of individual instances?
+- Under what conditions does `histogram_quantile()` return no result?
+- If an error ratio displays `No data`, does that mean there are no errors?
+- Why is a route template safer than a raw URL when used as a tag?
 
-## Tiêu chí hoàn thành
+## Completion Criteria
 
-| Tiêu chí | Kết quả mong đợi |
+| Criterion | Expected result |
 |---|---|
-| Prometheus target | UP |
-| Scrape endpoint | Có http_server_requests_seconds_count và _sum |
-| Histogram | Có series _bucket và label le |
-| Traffic query | Có RPS toàn service và theo route |
-| Error query | Phân biệt 4xx, 5xx và tính được error percentage |
-| Latency query | Tính được mean và p95 theo route |
-| SLO query | Tính được phần trăm request dưới 500 ms |
-| Cardinality | Dùng route template, không dùng ID hoặc raw URL |
+| Prometheus target | `UP` |
+| Scrape endpoint | Contains `http_server_requests_seconds_count` and `_sum` |
+| Histogram | Contains `_bucket` series and `le` label |
+| Traffic query | Has service-wide RPS and RPS by route |
+| Error query | Distinguishes 4xx, 5xx and calculates error percentage |
+| Latency query | Calculates mean and p95 by route |
+| SLO query | Calculates percentage of requests under 500 ms |
+| Cardinality | Uses route template, not IDs or raw URLs |
 
-## Xử lý sự cố khi truy vấn không có dữ liệu
+## Troubleshooting When Queries Return No Data
 
-### Không thấy http_server_requests_seconds_count
+### Missing `http_server_requests_seconds_count`
 
-- Xác nhận Actuator và Prometheus registry có trong dependency tree.
-- Kiểm tra endpoint /actuator/prometheus có được expose.
-- Gửi request vào ứng dụng trước khi tìm metric.
-- Kiểm tra target Prometheus đang UP và scrape đúng port/path.
-- Xác minh ứng dụng đang dùng đúng MeterRegistry.
+- Confirm Actuator and the Prometheus registry are in the dependency tree.
+- Check that `/actuator/prometheus` is exposed.
+- Send requests to the application before searching for the metric.
+- Check that the Prometheus target is `UP` and scraping the right port/path.
+- Verify the application is using the right `MeterRegistry`.
 
-### Có count nhưng không có bucket
+### Count Exists Without Buckets
 
-- Bật management.metrics.distribution.percentiles-histogram.http.server.requests.
-- Cấu hình SLO boundaries đúng tên metric.
-- Khởi động lại ứng dụng nếu cấu hình được thay đổi lúc startup.
-- Tạo request mới và chờ Prometheus scrape.
-- Kiểm tra trực tiếp output của /actuator/prometheus để tìm _bucket.
+- Enable `management.metrics.distribution.percentiles-histogram.http.server.requests`.
+- Configure SLO boundaries for the exact metric name.
+- Restart the application if configuration was changed at startup.
+- Generate new requests and wait for Prometheus to scrape.
+- Inspect `/actuator/prometheus` output directly for `_bucket`.
 
-### p95 bằng 0 hoặc không hợp lý
+### p95 Is 0 or Unreasonable
 
-- Xác nhận truy vấn dùng _bucket và giữ label le trong phép sum.
-- Dùng rate() với cửa sổ đủ dài so với scrape interval.
-- Không bỏ label le trước histogram_quantile().
-- Không gộp các metric khác đơn vị hoặc khác semantics.
-- Kiểm tra histogram đã có đủ request trong cửa sổ.
+- Confirm the query uses `_bucket` and keeps the `le` label inside `sum`.
+- Use `rate()` with a window sufficiently longer than the scrape interval.
+- Do not drop the `le` label before `histogram_quantile()`.
+- Do not combine metrics with different units or semantics.
+- Check that the histogram has enough requests in the window.
 
-### Error percentage không khớp log
+### Error Percentage Does Not Match Logs
 
-- Kiểm tra status label và filter 5xx.
-- Phân biệt HTTP 4xx, HTTP 5xx và exception đã được xử lý thành response 2xx.
-- Kiểm tra retry: một thao tác nghiệp vụ có thể tạo nhiều HTTP request.
-- Đảm bảo tử số và mẫu số dùng cùng cửa sổ và cùng nhóm route.
-- Kiểm tra metric không bị lọc hoặc đổi tag bởi MeterFilter.
+- Check the `status` label and 5xx filter.
+- Distinguish HTTP 4xx, HTTP 5xx, and exceptions handled into 2xx responses.
+- Check retries: one business operation may generate multiple HTTP requests.
+- Ensure numerator and denominator use the same window and route grouping.
+- Check that metrics are not filtered or re-tagged by a `MeterFilter`.
 
-### Không có label uri mong đợi
+### Missing Expected `uri` Label
 
-- Kiểm tra route template mà Spring MVC/WebFlux cung cấp.
-- Request chưa map vào handler có thể được nhóm dưới giá trị đặc biệt.
-- Không thêm raw path hoặc ID vào tag để thay thế.
-- Nếu cần business operation, tạo metric riêng với tag operation có tập giá trị hữu hạn.
+- Check the route template provided by Spring MVC/WebFlux.
+- Requests not mapped to a handler may be grouped under a special value.
+- Do not add raw paths or IDs to tags as a replacement.
+- If a business operation is needed, create a separate metric with an `operation` tag having a bounded set of values.
 
-## Lưu ý khi dùng truy vấn trong production
+## Production Query Notes
 
-- Dùng rate window lớn hơn vài lần scrape interval để tránh biểu đồ quá nhiễu.
-- Dùng cùng labels giữa tử số và mẫu số của tỷ lệ.
-- Tránh sum trước rate khi tổng hợp counter từ nhiều instance.
-- Không dùng p95 client-side để đại diện percentile toàn service.
-- Bật histogram có cân nhắc vì mỗi bucket và tổ hợp tag tạo thêm time series.
-- Giữ tag keys ổn định và giá trị có cardinality thấp.
-- Dùng route template thay URL động.
-- Đặt alert theo SLO và traffic đủ lớn; không cảnh báo chỉ vì một request đơn lẻ chậm.
-- Bảo vệ Prometheus scrape endpoint và giới hạn quyền truy cập dashboard.
+- Use a rate window several times larger than the scrape interval to avoid overly noisy charts.
+- Use identical labels between numerator and denominator in ratios.
+- Avoid `sum` before `rate` when aggregating counters across multiple instances.
+- Do not use client-side p95 to represent service-wide percentiles.
+- Enable histograms selectively because each bucket and tag combination creates additional time series.
+- Keep tag keys stable and values low-cardinality.
+- Use route templates instead of dynamic URLs.
+- Alert based on SLOs and sufficient traffic; do not alert on a single slow request.
+- Protect the Prometheus scrape endpoint and restrict dashboard access.
 
-## Kết luận
+## Conclusion
 
-Từ Timer của Micrometer, Prometheus có thể cung cấp count, sum và histogram bucket để phân tích lưu lượng, lỗi và độ trễ. Dùng rate() để tính tốc độ, increase() để ước lượng số request trong cửa sổ, tỷ lệ 5xx để theo dõi lỗi, sum/count để tính mean và histogram_quantile() để tính p95. Khi có SLO bucket, bạn còn có thể đo tỷ lệ request nằm dưới một ngưỡng thời gian cụ thể. Điều kiện quan trọng là xác minh metric name, labels và histogram trực tiếp từ scrape output trước khi tin vào dashboard.
+From Micrometer Timers, Prometheus provides counts, sums, and histogram buckets to analyze traffic, errors, and latency. Use `rate()` for rates, `increase()` to estimate request counts over a window, 5xx ratio to track errors, `sum/count` for mean, and `histogram_quantile()` for p95. With SLO buckets, you can also measure the proportion of requests falling under a specific duration threshold. The essential condition is verifying metric names, labels, and histograms directly from scrape output before trusting dashboards.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot - Actuator Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): HTTP server request metrics và cấu hình distribution.
-- [Spring Boot - Prometheus Endpoint](https://docs.spring.io/spring-boot/reference/actuator/metrics.html#actuator.metrics.export.prometheus): expose Prometheus scrape endpoint.
-- [Micrometer - Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): Timer count, total time, max và histogram.
-- [Micrometer - Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html): percentile histogram, SLO boundaries và aggregatable quantiles.
-- [Prometheus - Query Functions](https://prometheus.io/docs/prometheus/latest/querying/functions/): rate(), increase(), histogram_quantile() và topk().
-- [Prometheus - Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): cách đọc histogram và tổng hợp quantile qua nhiều instance.
+- [Spring Boot - Actuator Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): HTTP server request metrics and distribution configuration.
+- [Spring Boot - Prometheus Endpoint](https://docs.spring.io/spring-boot/reference/actuator/metrics.html#actuator.metrics.export.prometheus): exposing the Prometheus scrape endpoint.
+- [Micrometer - Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): Timer count, total time, max, and histograms.
+- [Micrometer - Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html): percentile histograms, SLO boundaries, and aggregatable quantiles.
+- [Prometheus - Query Functions](https://prometheus.io/docs/prometheus/latest/querying/functions/): `rate()`, `increase()`, `histogram_quantile()`, and `topk()`.
+- [Prometheus - Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): how to read histograms and aggregate quantiles across multiple instances.

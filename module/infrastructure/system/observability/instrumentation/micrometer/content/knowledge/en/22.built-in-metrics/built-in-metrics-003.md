@@ -1,36 +1,36 @@
-# Giám sát executor, số luồng hoạt động và tác vụ chờ
+# Monitoring Executors, Active Threads, and Queued Tasks
 
-Executor là thành phần nhận tác vụ và điều phối việc thực thi trên một hoặc nhiều luồng. Khi tải tăng, executor có thể dùng hết số luồng, tích lũy tác vụ trong hàng đợi hoặc từ chối tác vụ mới. Nếu chỉ theo dõi CPU và request latency, người vận hành có thể không nhận ra hàng đợi đang tăng cho đến khi độ trễ của ứng dụng đã cao.
+An executor receives tasks and coordinates their execution across one or more threads. As load increases, an executor can exhaust its threads, accumulate tasks in a queue, or reject new tasks. If operators monitor only CPU and request latency, they may fail to notice queue growth until application latency has already climbed.
 
-Micrometer cung cấp binder để quan sát các executor phổ biến của Java. Với ThreadPoolExecutor, các metrics thường cho biết số luồng đang hoạt động, số tác vụ đang chờ, số tác vụ đã hoàn tất, kích thước pool, core/max pool size và sức chứa còn lại của queue. Những số liệu này giúp nhận biết executor thiếu năng lực xử lý, cấu hình queue chưa phù hợp hoặc workload đang dồn ứ.
+Micrometer provides binders to observe standard Java executors. For a `ThreadPoolExecutor`, metrics typically report active thread count, queued task count, completed task count, pool size, core/max pool size, and remaining queue capacity. These figures help identify executors with insufficient processing capacity, misconfigured queues, or backing-up workloads.
 
-Trong module **OBSERVABILITY_INSTRUMENTATION_MICROMETER**, bài này tập trung vào việc bind executor với MeterRegistry, đọc ý nghĩa các metrics, cấu hình pool có giới hạn, xây dựng truy vấn và cảnh báo, đồng thời kiểm thử để xác nhận số liệu phản ánh trạng thái thực tế.
+In the **OBSERVABILITY_INSTRUMENTATION_MICROMETER** module, this lesson focuses on binding executors to a `MeterRegistry`, interpreting the metrics, configuring bounded pools, building queries and alerts, and writing tests to verify that measurements reflect actual state.
 
-## 1. Executor và các trạng thái cần quan sát
+## 1. Executors and Observable States
 
-Một ThreadPoolExecutor quản lý một tập worker thread và một hàng đợi tác vụ. Khi ứng dụng submit một Runnable hoặc Callable, executor quyết định chạy ngay, đưa vào queue hay từ chối.
+A `ThreadPoolExecutor` manages a set of worker threads and a task queue. When the application submits a `Runnable` or `Callable`, the executor decides whether to run it immediately, enqueue it, or reject it.
 
-Với ThreadPoolExecutor, luồng xử lý thường theo thứ tự:
+For `ThreadPoolExecutor`, processing typically follows this order:
 
-1. Nếu số worker đang chạy nhỏ hơn corePoolSize, executor có thể tạo worker mới để chạy tác vụ.
-2. Khi đã đạt corePoolSize, tác vụ mới thường được đưa vào queue nếu queue còn chỗ.
-3. Khi queue đầy, executor có thể tạo thêm worker cho đến maximumPoolSize.
-4. Khi cả queue và pool đều đạt giới hạn, tác vụ mới bị xử lý theo RejectedExecutionHandler.
+1. If the number of running workers is less than `corePoolSize`, the executor may create a new worker to run the task.
+2. Once `corePoolSize` is reached, new tasks are typically placed into the queue if space remains.
+3. When the queue is full, the executor may create additional workers up to `maximumPoolSize`.
+4. When both the queue and the pool reach their limits, new tasks are handled by the `RejectedExecutionHandler`.
 
-Vì vậy, chỉ nhìn số luồng hoạt động chưa đủ. Một pool có thể còn ít thread đang chạy nhưng queue đã tăng do tác vụ bị chặn hoặc xử lý chậm; ngược lại, active thread cao nhưng queue gần 0 có thể là trạng thái bình thường khi pool đang bận và vẫn xử lý kịp.
+Therefore, looking at active thread count alone is insufficient. A pool can have few running threads while the queue grows because tasks are blocked or slow; conversely, high active threads with a near-zero queue can be a healthy state when the pool is busy yet keeping up.
 
-Các trạng thái cần theo dõi gồm:
+States to monitor include:
 
-- Số luồng đang thực thi tác vụ.
-- Số tác vụ đang chờ trong queue.
-- Số tác vụ đã hoàn tất.
-- Số thread hiện có trong pool.
-- Core size và maximum size.
-- Sức chứa còn lại của queue nếu queue hỗ trợ truy vấn capacity.
+- Number of threads actively executing tasks.
+- Number of tasks waiting in the queue.
+- Number of completed tasks.
+- Current number of threads in the pool.
+- Core size and maximum size.
+- Remaining queue capacity if the queue supports capacity queries.
 
-## 2. Bind ExecutorService với Micrometer
+## 2. Binding ExecutorService with Micrometer
 
-Micrometer cung cấp ExecutorServiceMetrics trong package binder.jvm để đăng ký các meter cho executor được hỗ trợ. Có thể dùng phương thức monitor để bind executor vào registry:
+Micrometer provides `ExecutorServiceMetrics` in the `binder.jvm` package to register meters for supported executors. You can use `monitor` to bind an executor to the registry:
 
 ~~~java
 import java.util.concurrent.ArrayBlockingQueue;
@@ -64,55 +64,55 @@ public class WorkerPoolFactory {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Core pool có 8 thread.
-- Maximum pool có 32 thread.
-- Thread vượt core có thể được giữ tối đa 60 giây khi idle.
-- Queue chứa tối đa 200 tác vụ.
-- Tag pool phân biệt executor này với các pool khác.
+- The core pool has 8 threads.
+- The maximum pool has 32 threads.
+- Threads above core can remain idle for up to 60 seconds.
+- The queue holds up to 200 tasks.
+- The `pool` tag distinguishes this executor from other pools.
 
-Hãy bind một lần cho mỗi executor. Không gọi monitor mỗi lần submit tác vụ hoặc mỗi lần refresh metrics; làm vậy có thể tạo đăng ký lặp và gây khó khăn khi quản lý vòng đời meter.
+Bind once per executor. Do not call `monitor` on every task submission or on every metrics refresh; doing so can create duplicate registrations and complicate meter lifecycle management.
 
-Tên meter và các tag cụ thể phụ thuộc binder và phiên bản Micrometer. Ví dụ sử dụng tag pool do ứng dụng cung cấp để phân biệt pool; khi dùng Prometheus, tên meter có thể được chuẩn hóa dấu chấm thành dấu gạch dưới và Counter/FunctionCounter có thể có hậu tố theo quy ước exporter. Luôn kiểm tra endpoint export để xác nhận tên thực tế.
+Exact meter names and tags depend on the binder and Micrometer version. The example uses an application-provided `pool` tag to distinguish pools; when using Prometheus, meter names may be normalized from dots to underscores and Counters/FunctionCounters may receive exporter-specific suffixes. Always inspect the export endpoint to confirm actual names.
 
-## 3. Các metrics executor thường gặp
+## 3. Common Executor Metrics
 
-Với ThreadPoolExecutor được hỗ trợ, binder thường cung cấp các meter sau:
+For a supported `ThreadPoolExecutor`, the binder typically provides the following meters:
 
-| Meter Micrometer | Ý nghĩa | Cách diễn giải |
+| Micrometer Meter | Meaning | Interpretation |
 |---|---|---|
-| executor.active | Số thread hiện đang thực thi tác vụ | Giá trị cao kéo dài có thể cho thấy pool luôn bận |
-| executor.queued | Số tác vụ đang chờ trong queue | Tăng liên tục là dấu hiệu backlog |
-| executor.completed | Tổng số tác vụ đã hoàn tất theo bộ đếm của executor | Dùng rate để xem throughput; giá trị có thể reset khi executor được tạo lại |
-| executor.pool.size | Số thread hiện có trong pool | Cho biết pool đang có bao nhiêu worker |
-| executor.pool.core | Core pool size | Ngưỡng worker cơ bản được cấu hình |
-| executor.pool.max | Maximum pool size | Giới hạn số worker tối đa |
-| executor.queue.remaining | Sức chứa còn lại của queue | Chỉ có ý nghĩa khi queue hỗ trợ báo capacity hữu hạn |
+| `executor.active` | Number of threads currently executing tasks | Sustained high values can indicate the pool is constantly busy |
+| `executor.queued` | Number of tasks waiting in the queue | Continuous growth signals backlog |
+| `executor.completed` | Total tasks completed according to the executor's counter | Use rate for throughput; value may reset if the executor is recreated |
+| `executor.pool.size` | Current number of threads in the pool | Shows how many workers the pool currently holds |
+| `executor.pool.core` | Core pool size | Configured baseline worker threshold |
+| `executor.pool.max` | Maximum pool size | Maximum allowed worker limit |
+| `executor.queue.remaining` | Remaining queue capacity | Meaningful only when the queue reports a finite capacity |
 
-Không phải mọi implementation ExecutorService đều cung cấp đầy đủ các thông tin này. ThreadPoolExecutor có các phương thức như getActiveCount(), getQueue(), getPoolSize(), getCorePoolSize(), getMaximumPoolSize() và getCompletedTaskCount(); một executor khác có thể không có các khái niệm tương đương. Hãy kiểm tra meter thực tế được binder đăng ký.
+Not every `ExecutorService` implementation exposes all of this information. `ThreadPoolExecutor` provides methods such as `getActiveCount()`, `getQueue()`, `getPoolSize()`, `getCorePoolSize()`, `getMaximumPoolSize()`, and `getCompletedTaskCount()`; another executor may lack equivalent concepts. Verify the actual meters registered by the binder.
 
-Các giá trị active, queued và pool size là số liệu quan sát gần đúng tại thời điểm đọc, có thể thay đổi ngay sau đó khi thread bắt đầu hoặc kết thúc tác vụ. Không dùng chúng như một phép đếm giao dịch chính xác.
+Active, queued, and pool size values are approximate observations at read time and can change immediately afterward as threads start or finish tasks. Do not use them as an exact transaction count.
 
-## 4. Đọc active threads và queued tasks cùng nhau
+## 4. Reading Active Threads and Queued Tasks Together
 
-Hai chỉ số quan trọng nhất khi điều tra backlog là executor.active và executor.queued.
+The two most important indicators when investigating backlog are `executor.active` and `executor.queued`.
 
-| Active | Queued | Diễn giải có thể xảy ra |
+| Active | Queued | Possible Interpretation |
 |---|---|---|
-| Thấp | Thấp | Pool còn dư năng lực hoặc lưu lượng đang thấp |
-| Cao, gần max | Thấp | Pool bận nhưng queue chưa tích lũy; kiểm tra throughput và thời gian tác vụ |
-| Cao, gần max | Tăng liên tục | Năng lực xử lý không theo kịp tốc độ submit hoặc tác vụ bị chậm |
-| Thấp | Cao | Có thể worker bị block, pool không mở rộng như dự kiến hoặc queue được dùng trước khi tăng thread |
-| Cao | Cao nhưng ổn định | Có backlog nhưng hệ thống có thể đang xử lý ổn định; cần xem xu hướng và thời gian chờ |
+| Low | Low | Pool has spare capacity or traffic is low |
+| High, near max | Low | Pool is busy without queue accumulation; check throughput and task duration |
+| High, near max | Continuously rising | Processing capacity cannot keep up with submission rate, or tasks are slow |
+| Low | High | Workers may be blocked, pool may not be scaling as expected, or queue fills before threads grow |
+| High | High but steady | Backlog exists, yet the system may be processing steadily; inspect trends and wait times |
 
-Không kết luận sự cố chỉ từ một ảnh chụp. Queue có thể tăng tạm thời trong một burst rồi giảm khi tải hạ. Dấu hiệu đáng quan tâm hơn là queue tăng qua nhiều lần scrape, active giữ sát giới hạn, throughput không tăng và latency của tác vụ tiếp tục xấu đi.
+Do not conclude an incident from a single snapshot. A queue can spike briefly during a burst and drain as load subsides. A more concerning signal is a queue climbing across multiple scrapes while active threads stay pinned near the limit, throughput stalls, and task latency worsens.
 
-Cũng cần hiểu cấu hình queue ảnh hưởng đến cách ThreadPoolExecutor mở rộng. Với queue không giới hạn như LinkedBlockingQueue không đặt capacity, executor thường tiếp tục enqueue sau khi đạt corePoolSize; maximumPoolSize có thể không được sử dụng như kỳ vọng. Queue có giới hạn giúp executor có cơ hội tăng thread đến max khi queue đầy, rồi áp dụng rejection policy nếu vẫn quá tải.
+Also understand how queue configuration affects how `ThreadPoolExecutor` scales. With an unbounded queue such as an unsized `LinkedBlockingQueue`, the executor typically keeps enqueueing after reaching `corePoolSize`; `maximumPoolSize` may never be reached as expected. A bounded queue gives the executor a chance to scale threads up to max once full, and then apply the rejection policy if still overloaded.
 
-## 5. Cấu hình Spring Boot với ThreadPoolTaskExecutor
+## 5. Spring Boot Configuration with ThreadPoolTaskExecutor
 
-Trong ứng dụng Spring, ThreadPoolTaskExecutor là abstraction thường dùng để chạy tác vụ bất đồng bộ. Có thể cấu hình core/max size và queue capacity:
+In Spring applications, `ThreadPoolTaskExecutor` is a common abstraction for running asynchronous tasks. You can configure core/max size and queue capacity:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -137,7 +137,7 @@ public class WorkerExecutorConfiguration {
 }
 ~~~
 
-Spring quản lý vòng đời bean và khởi tạo ThreadPoolTaskExecutor. Nếu cần bind thủ công với ExecutorServiceMetrics, hãy lấy ThreadPoolExecutor bên trong sau khi ThreadPoolTaskExecutor đã được khởi tạo. Có thể dùng SmartInitializingSingleton để thực hiện việc bind sau khi các singleton đã được tạo:
+Spring manages the bean lifecycle and initializes `ThreadPoolTaskExecutor`. If you need to bind manually with `ExecutorServiceMetrics`, retrieve the underlying `ThreadPoolExecutor` after `ThreadPoolTaskExecutor` has initialized. You can use `SmartInitializingSingleton` to bind after all singletons have been created:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -166,50 +166,50 @@ public class WorkerExecutorMetricsConfiguration {
 }
 ~~~
 
-Cách bind thủ công này cần thiết khi ứng dụng chưa tự động instrument executor tương ứng. Một số phiên bản Spring Boot có thể tự cấu hình metrics cho các executor bean được hỗ trợ. Trước khi thêm binder thủ công, hãy kiểm tra registry đã có meter cho pool đó chưa để tránh đăng ký trùng hoặc tạo hai bộ metrics cùng mô tả một executor.
+Manual binding like this is necessary when the application does not automatically instrument that executor. Some Spring Boot versions auto-configure metrics for supported executor beans. Before adding a manual binder, check whether the registry already contains meters for that pool to avoid duplicate registrations or creating two sets of metrics describing the same executor.
 
-Nếu Spring Boot tự động instrument executor, nên dùng cơ chế cấu hình và tag mà phiên bản đó hỗ trợ. Nếu không, binder Micrometer có thể được gắn sau khi executor đã sẵn sàng như ví dụ trên.
+If Spring Boot auto-instruments the executor, use the configuration mechanisms and tags supported by that version. Otherwise, the Micrometer binder can be attached once the executor is ready as shown above.
 
-## 6. Chọn queue capacity và pool size
+## 6. Choosing Queue Capacity and Pool Size
 
-Queue quá nhỏ có thể khiến tác vụ bị từ chối trong các đợt burst ngắn. Queue quá lớn có thể giữ nhiều tác vụ chờ lâu, làm tăng latency và bộ nhớ, đồng thời che giấu việc pool không đủ năng lực xử lý.
+A queue that is too small can cause tasks to be rejected during brief bursts. A queue that is too large can hold many tasks waiting for a long time, increasing latency and memory usage while masking insufficient pool capacity.
 
-Một số yếu tố cần cân nhắc:
+Factors to consider:
 
-- Thời gian thực thi trung bình và p95/p99 của tác vụ.
-- Tốc độ submit tác vụ ở tải bình thường và tải đỉnh.
-- Mức độ CPU-bound hay I/O-bound của tác vụ.
-- Bộ nhớ mỗi tác vụ giữ trong closure, request context hoặc payload.
-- Khả năng chịu trễ của nghiệp vụ.
-- Chính sách khi queue đầy: caller-runs, abort, discard hoặc cơ chế tùy chỉnh.
+- Average and p95/p99 execution duration of tasks.
+- Task submission rate under normal and peak load.
+- Whether tasks are CPU-bound or I/O-bound.
+- Memory retained per task in closures, request context, or payloads.
+- Business tolerance for delay.
+- Policy when the queue is full: caller-runs, abort, discard, or custom handling.
 
-Không có công thức core/max size phù hợp cho mọi ứng dụng. Với tác vụ CPU-bound, số worker thường cần gần với số CPU khả dụng; với tác vụ I/O-bound, có thể dùng nhiều worker hơn nhưng phải tính đến giới hạn kết nối, downstream và bộ nhớ. Cần benchmark trên workload đại diện.
+There is no universal core/max size formula for every application. For CPU-bound tasks, worker counts typically stay close to available CPUs; for I/O-bound tasks, more workers can be used, but connection limits, downstream capacity, and memory must be accounted for. Benchmark with representative workloads.
 
-Ví dụ một queue 200 phần tử không có nghĩa ứng dụng có thể nhận an toàn mọi burst 200 tác vụ. Nếu mỗi tác vụ giữ payload 2 MB, queue có thể giữ xấp xỉ 400 MB dữ liệu payload chưa tính overhead object. Queue capacity phải được đánh giá cả theo số lượng và kích thước tác vụ.
+For instance, a 200-element queue does not guarantee the application can safely absorb a 200-task burst. If each task retains a 2 MB payload, the queue can hold roughly 400 MB of payload data before even counting object overhead. Queue capacity must be evaluated by both item count and per-task memory footprint.
 
-## 7. Dùng PromQL để quan sát pool
+## 7. Observing the Pool with PromQL
 
-Sau khi xác nhận tên series thực tế trên endpoint Prometheus, có thể dùng các truy vấn dạng sau. Các tên bên dưới là ví dụ sau khi exporter chuẩn hóa tên meter; hãy thay bằng tên chính xác mà ứng dụng đang xuất.
+After confirming the actual series names on the Prometheus endpoint, you can use queries like the following. The names below are examples after exporter normalization; substitute the exact names emitted by your application.
 
-Số thread đang hoạt động:
+Active threads:
 
 ~~~promql
 executor_active{pool="worker"}
 ~~~
 
-Số tác vụ đang chờ:
+Queued tasks:
 
 ~~~promql
 executor_queued{pool="worker"}
 ~~~
 
-Tốc độ hoàn tất tác vụ:
+Task completion rate:
 
 ~~~promql
 rate(executor_completed_total{pool="worker"}[5m])
 ~~~
 
-Tỷ lệ thread đang hoạt động so với maximum pool size:
+Ratio of active threads to maximum pool size:
 
 ~~~promql
 executor_active{pool="worker"}
@@ -217,9 +217,9 @@ executor_active{pool="worker"}
 executor_pool_max{pool="worker"}
 ~~~
 
-Tỷ lệ này chỉ có ý nghĩa khi maximum pool size lớn hơn 0 và cả hai series có cùng tag. Nó là một tín hiệu bận của pool, không phải phần trăm CPU.
+This ratio is only meaningful when maximum pool size is greater than 0 and both series share the same tags. It is a pool busyness signal, not CPU percentage.
 
-Với queue có capacity hữu hạn, có thể ước lượng mức sử dụng queue bằng số tác vụ đang chờ chia cho tổng số vị trí đang dùng và còn trống:
+With a bounded-capacity queue, you can estimate queue utilization by dividing queued tasks by the sum of used and remaining slots:
 
 ~~~promql
 executor_queued{pool="worker"}
@@ -231,11 +231,11 @@ executor_queued{pool="worker"}
 )
 ~~~
 
-Truy vấn này chỉ phù hợp khi queue.remaining được export và phản ánh capacity hữu hạn. Nếu queue không hỗ trợ remaining capacity hoặc metric không tồn tại, không dùng biểu thức này; hãy theo dõi queued tuyệt đối và cấu hình capacity riêng.
+This query is only appropriate when `queue.remaining` is exported and reflects a finite capacity. If the queue does not report remaining capacity or the metric does not exist, do not use this expression; track absolute `queued` alongside the configured capacity separately.
 
-## 8. Xây dựng cảnh báo theo xu hướng, không chỉ một ngưỡng
+## 8. Building Trend-Based Alerts, Not Single-Threshold Alerts
 
-Một cảnh báo đơn giản có thể phát hiện queue liên tục tăng trong khi pool gần hết worker:
+A simple alert can detect a queue climbing steadily while the pool is nearly out of workers:
 
 ~~~promql
 (
@@ -249,7 +249,7 @@ and
 )
 ~~~
 
-Trong production, nên thêm for trong rule Prometheus để tránh cảnh báo do một spike ngắn:
+In production, add `for` in the Prometheus rule to avoid alerting on brief spikes:
 
 ~~~yaml
 groups:
@@ -269,25 +269,25 @@ groups:
           description: Worker queue is above 100 while active threads are near the configured maximum.
 ~~~
 
-Ngưỡng 100 và 90% chỉ là ví dụ. Hãy chọn theo queue capacity, SLA, thời gian xử lý và mức tải thực tế. Nếu max pool size có thể bằng 0 hoặc series bị thiếu, cần thêm điều kiện bảo vệ trong rule.
+Thresholds of 100 and 90% are illustrative only. Choose thresholds based on queue capacity, SLAs, processing duration, and actual load levels. If max pool size can be 0 or series may be missing, add protective guards to the rule.
 
-Cảnh báo nên kết hợp với latency của tác vụ, tỷ lệ lỗi và số tác vụ bị từ chối. Một queue tăng nhưng latency vẫn nằm trong SLA có thể chưa cần hành động; queue tăng cùng rejected tasks và latency cao là tín hiệu nghiêm trọng hơn.
+Alerts should also incorporate task latency, error rates, and rejected task counts. A growing queue whose latency remains within SLA may not require immediate action; a growing queue accompanied by rejected tasks and high latency is a much more serious signal.
 
-## 9. Metrics có sẵn không đo hết mọi vấn đề của executor
+## 9. Built-in Metrics Do Not Measure Every Executor Issue
 
-Binder cung cấp trạng thái pool và số tác vụ hoàn tất, nhưng thường không tự cung cấp mọi chỉ số nghiệp vụ cần thiết.
+Binders provide pool state and completed task counts, but typically do not supply every business-level metric you may need.
 
-Các số đo nên bổ sung nếu có nhu cầu:
+Measurements to consider adding when needed:
 
-- Task wait time: thời gian từ lúc submit đến lúc worker bắt đầu thực thi.
-- Task execution time: thời gian chạy một tác vụ.
-- Rejected tasks: số tác vụ bị từ chối khi queue/pool đầy.
-- Task outcome: số tác vụ thành công và thất bại.
-- Task age: thời gian của tác vụ cũ nhất đang chờ, nếu nguồn queue cho phép.
+- Task wait time: time from submission until a worker begins execution.
+- Task execution time: duration spent running a task.
+- Rejected tasks: tasks rejected when the queue/pool is full.
+- Task outcome: counts of succeeded and failed tasks.
+- Task age: age of the oldest waiting task, if the queue source supports it.
 
-Có thể dùng Timer để đo thời gian thực thi và Counter để đếm rejection. Để đo queue wait, cần ghi thời điểm submit bằng monotonic clock và dừng đo khi worker bắt đầu; không dùng wall-clock timestamp để tính duration. Giữ tag ở mức hữu hạn như pool, task_type hoặc outcome; không đưa task ID, request ID hay user ID vào tag.
+You can use a `Timer` for execution duration and a `Counter` for rejections. To measure queue wait, record the submission timestamp using a monotonic clock and stop timing when the worker begins; do not use wall-clock timestamps to compute duration. Keep tags bounded such as `pool`, `task_type`, or `outcome`; do not put task IDs, request IDs, or user IDs into tags.
 
-Ví dụ đếm tác vụ bị từ chối bằng một RejectedExecutionHandler tùy chỉnh:
+Example counting rejected tasks with a custom `RejectedExecutionHandler`:
 
 ~~~java
 import java.util.concurrent.RejectedExecutionHandler;
@@ -318,11 +318,11 @@ public class MeteredRejectionHandler implements RejectedExecutionHandler {
 }
 ~~~
 
-Đây là một lựa chọn chính sách từ chối. Nếu dùng CallerRunsPolicy hoặc một handler tùy chỉnh khác, cần giữ đúng semantics mong muốn: caller-runs có thể chạy tác vụ trên thread submit thay vì từ chối; không nên tăng rejected counter cho trường hợp tác vụ thực sự được chạy theo chính sách đó.
+This represents one rejection policy option. If using `CallerRunsPolicy` or another custom handler, preserve the intended semantics: caller-runs executes the task on the submitting thread rather than rejecting it; you should not increment a `rejected` counter when the task is actually executed under that policy.
 
-## 10. Kiểm thử metrics của executor
+## 10. Testing Executor Metrics
 
-Có thể kiểm tra binder với SimpleMeterRegistry và một ThreadPoolExecutor có một worker cùng queue giới hạn. Dùng CountDownLatch để giữ tác vụ đầu tiên đang chạy, rồi submit tác vụ thứ hai vào queue:
+You can test the binder with `SimpleMeterRegistry` and a single-worker `ThreadPoolExecutor` paired with a bounded queue. Use a `CountDownLatch` to hold the first task running while submitting a second task to the queue:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -391,40 +391,40 @@ class ExecutorMetricsTest {
 }
 ~~~
 
-Test này kiểm tra trạng thái trong một tình huống có thể điều khiển: một task đang chạy và một task đang chờ. Trong dự án thực tế, xác nhận tên meter và tag theo đúng phiên bản Micrometer. Nếu executor có cơ chế auto-instrumentation khác, bảo đảm test không bind cùng executor hai lần.
+This test verifies state under a controlled scenario: one running task and one waiting task. In a real project, confirm meter names and tags for your Micrometer version. If another auto-instrumentation mechanism covers the executor, ensure tests do not bind the same executor twice.
 
-Có thể bổ sung kiểm thử cho queue đầy và rejection handler, pool tăng từ core lên max khi queue đầy, số task completed sau khi giải phóng latch, và hành vi shutdown khi còn task đang chờ.
+Additional tests can cover full queue and rejection handler behavior, pool scaling from core to max when the queue fills, completed task counts after releasing the latch, and shutdown behavior while tasks remain queued.
 
-## 11. Vận hành và xử lý sự cố
+## 11. Operations and Troubleshooting
 
-Khi queue tăng hoặc active threads giữ ở mức cao, kiểm tra theo thứ tự:
+When the queue grows or active threads stay high, inspect in this order:
 
-1. Xác nhận đúng executor/pool bằng tag và tên bean.
-2. Xem active, queued, pool size, core và max cùng một khoảng thời gian.
-3. Đối chiếu tốc độ completed với tốc độ submit nếu ứng dụng có metric submit riêng.
-4. Kiểm tra task execution time và queue wait time để xác định worker chậm hay workload tăng đột biến.
-5. Kiểm tra downstream như database connection pool, HTTP client connection pool hoặc dịch vụ bên ngoài; worker có thể đang chờ tài nguyên khác.
-6. Kiểm tra rejected counter và log RejectedExecutionException.
-7. Đánh giá queue capacity, core/max size và rejection policy.
-8. Kiểm tra shutdown, task bị block lâu hoặc tác vụ không kết thúc.
+1. Verify the exact executor/pool using tags and bean name.
+2. View active, queued, pool size, core, and max over the same time range.
+3. Compare completion rate against submission rate if the application has a separate submission metric.
+4. Check task execution time and queue wait time to distinguish slow workers from a workload surge.
+5. Inspect downstream dependencies such as database connection pools, HTTP client connection pools, or external services; workers may be blocked waiting on another resource.
+6. Check the rejected counter and `RejectedExecutionException` logs.
+7. Review queue capacity, core/max size, and rejection policy.
+8. Check shutdown behavior, long-blocked tasks, or tasks that never finish.
 
-Tăng maximumPoolSize không phải lúc nào cũng giải quyết được backlog. Nếu worker chủ yếu chờ database nhưng database connection pool chỉ có 10 kết nối, tăng executor lên 100 thread có thể làm tăng contention mà throughput không cải thiện. Tương tự, queue lớn hơn có thể chỉ làm tác vụ chờ lâu hơn và tiêu thụ thêm bộ nhớ.
+Increasing `maximumPoolSize` does not always resolve a backlog. If workers spend most of their time waiting on a database whose connection pool only holds 10 connections, raising the executor to 100 threads can increase contention without improving throughput. Similarly, a larger queue may simply cause tasks to wait longer and consume more memory.
 
-Cần tìm nút thắt thực tế trước khi đổi cấu hình. Metrics executor cho biết nơi tác vụ đang chờ và số worker đang bận; Timer, database metrics, HTTP client metrics và trace giúp tìm nguyên nhân khiến mỗi tác vụ mất nhiều thời gian.
+Identify the real bottleneck before changing configuration. Executor metrics show where tasks are waiting and how many workers are busy; Timers, database metrics, HTTP client metrics, and traces help pinpoint why each task takes so long.
 
-## 12. Checklist triển khai
+## 12. Deployment Checklist
 
-Trước khi đưa executor metrics vào production, xác nhận:
+Before taking executor metrics to production, verify:
 
-- Executor được bind đúng một lần vào MeterRegistry.
-- Mỗi pool có tag định danh ổn định và cardinality thấp.
-- Đã kiểm tra metric active, queued, completed, pool size, core/max và queue remaining nếu có.
-- Queue có capacity phù hợp và đã hiểu rejection policy.
-- Đã kiểm tra executor có tự động được Spring Boot instrument để tránh bind trùng.
-- Dashboard xem active và queued cùng với throughput và latency.
-- Cảnh báo có thời gian duy trì để tránh báo động do spike ngắn.
-- Có metric bổ sung cho queue wait, execution time và rejected tasks khi cần.
-- Đã kiểm thử trạng thái active/queued, queue đầy và shutdown.
-- Đã đối chiếu tên meter thực tế ở endpoint export và backend.
+- The executor is bound exactly once to `MeterRegistry`.
+- Each pool has a stable identifying tag with low cardinality.
+- Active, queued, completed, pool size, core/max, and queue remaining (if available) metrics have been verified.
+- Queue capacity is properly sized and the rejection policy is understood.
+- Checked whether Spring Boot auto-instruments the executor to avoid duplicate binding.
+- Dashboards view active and queued alongside throughput and latency.
+- Alerts include sustained duration windows to prevent paging on brief spikes.
+- Additional metrics exist for queue wait, execution time, and rejected tasks where needed.
+- Tests cover active/queued states, full queue behavior, and shutdown.
+- Actual meter names have been verified at the export endpoint and in the backend.
 
-Executor metrics giúp nhìn thấy áp lực xử lý tác vụ trước khi backlog biến thành lỗi người dùng. Khi theo dõi đồng thời số luồng hoạt động, tác vụ đang chờ, throughput và thời gian thực thi, người vận hành có thể phân biệt pool đang bận bình thường với tình trạng quá tải. Kết hợp queue có giới hạn, rejection policy rõ ràng và cảnh báo theo xu hướng sẽ giúp executor giữ được khả năng phản hồi khi tải tăng.
+Executor metrics make task processing pressure visible before backlogs turn into user-facing failures. By tracking active threads, queued tasks, throughput, and execution duration together, operators can distinguish a normally busy pool from overload. Combining bounded queues, explicit rejection policies, and trend-based alerting helps executors stay responsive under rising load.

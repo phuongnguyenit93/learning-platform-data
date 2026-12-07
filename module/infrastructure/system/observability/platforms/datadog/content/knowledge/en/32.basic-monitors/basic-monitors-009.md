@@ -1,483 +1,483 @@
-# Kiểm thử monitor với dữ liệu và lịch sử thực tế
+# Testing Monitors with Real Data and History
 
-Một monitor lưu thành công chưa chứng minh nó phát hiện đúng vấn đề mà nhóm vận hành cần biết. Cần kiểm tra query, cách đánh giá theo thời gian, chuyển trạng thái, phạm vi group và đường thông báo bằng dữ liệu có ý nghĩa với hệ thống thực.
+A monitor saving successfully does not prove it detects the exact problem the operations team needs to know about. You must test the query, time-based evaluation, state transitions, group scope, and notification path using data meaningful to the real system.
 
-Bài học thuộc chương **Monitor cơ bản**, hướng dẫn dùng lịch sử được phép truy cập để đánh giá monitor Datadog trước và sau thay đổi. Các số liệu, tên metric và kết quả minh họa trong bài đều tự dựng; quy trình dành cho người học áp dụng lên dữ liệu thật trong phạm vi công việc được giao. Bài viết không đọc tài khoản Datadog thật, tạo/sửa monitor, gây lỗi hệ thống hoặc gửi test notification.
+This lesson belongs to the **Basic Monitors** chapter and guides how to use permitted history to evaluate Datadog monitors before and after changes. All illustrative figures, metric names, and outcomes in this lesson are constructed; the workflow is meant for learners to apply to real data within their assigned work scope. This article does not read real Datadog accounts, create/edit monitors, induce system faults, or send test notifications.
 
-## 1. Xác định câu hỏi kiểm thử trước khi mở graph
+## 1. Define Test Questions Before Opening Graphs
 
-Một kế hoạch rõ cần nói monitor phải phát hiện tình huống nào và người nhận làm gì khi nó xuất hiện. “Báo khi CPU cao” chưa đủ để phân loại một thông báo là hữu ích hay thừa nếu chưa có phạm vi và mục tiêu hành động.
+A clear plan needs to state which scenario the monitor must detect and what recipients do when it appears. "Alert when CPU is high" is not enough to classify a notification as useful or noisy without scope and actionable intent.
 
-Ví dụ ý định tự dựng:
+Constructed intent example:
 
 ```text
-Đối tượng:
-  Worker checkout thuộc môi trường được giao
+Target:
+  Checkout workers in the assigned environment
 
-Cần phát hiện:
-  Tình trạng sử dụng CPU theo query đã chọn cần nhóm vận hành điều tra
+Must detect:
+  CPU utilization per the chosen query requiring operations team investigation
 
-Cần phân biệt:
-  Đỉnh ngắn đã được dự kiến, thay đổi vòng đời worker,
-  dữ liệu thiếu và tình trạng kéo dài cần can thiệp
+Must distinguish:
+  Expected short spikes, worker lifecycle changes,
+  missing data, and sustained conditions requiring intervention
 
-Kết quả cần biết:
-  Đúng group, đúng thời gian, đúng trạng thái và thông báo có thể hành động
+Expected outcome:
+  Right group, right timing, right state, and actionable notifications
 ```
 
-Mục tiêu này cần được nhóm sở hữu làm rõ bằng nhu cầu thực; nó không tự làm mọi đỉnh CPU thành sự cố của người dùng.
+This goal must be clarified by the owning team against real needs; it does not automatically turn every CPU spike into a user-facing incident.
 
-Tách các câu hỏi kiểm thử:
+Separate the test questions:
 
-| Câu hỏi | Bằng chứng cần có |
+| Question | Required evidence |
 |---|---|
-| Định nghĩa có được chấp nhận không? | Cú pháp/schema và kết quả validation phù hợp |
-| Query có nhìn đúng dữ liệu không? | Source, filter, tags, đơn vị và tập dữ liệu thực |
-| Điều kiện có phát hiện đúng lịch sử không? | Giá trị sau evaluation và nhãn tình huống độc lập |
-| Trạng thái có đổi đúng không? | Transitions theo group cùng cấu hình liên quan |
-| Thông báo có tới đúng nơi và đọc được không? | Bằng chứng riêng của message/routing/delivery |
-| Khi triển khai mới, hành vi có giữ được không? | Quan sát runtime trên phiên bản cấu hình đã ghi nhận |
+| Is the definition accepted? | Syntax/schema and matching validation outcome |
+| Does the query see the right data? | Source, filters, tags, units, and real dataset |
+| Does the condition catch history accurately? | Post-evaluation values and independent incident labels |
+| Do states change properly? | Per-group transitions alongside relevant configuration |
+| Do notifications reach the right place and read clearly? | Separate evidence for message/routing/delivery |
+| Upon new rollout, does behavior hold? | Runtime observation on the recorded config version |
 
-Một phép thử chỉ trả lời phần nó thực quan sát được. Graph có đường không chứng minh routing đúng; nhận được thông báo thử không chứng minh query đã vượt mốc trên dữ liệu thật.
+Each test answers only what it actually observes. A graph showing a line does not prove routing works; receiving a test message does not prove the query crossed the threshold on real data.
 
-## 2. Ghi phiên bản cấu hình và phạm vi dữ liệu
+## 2. Record Config Version and Data Scope
 
-Trước khi đọc lịch sử, ghi cấu hình mà kết luận sẽ áp dụng:
+Before reading history, record the configuration to which conclusions apply:
 
-- Monitor ID, type, tên và người sở hữu.
-- Query đầy đủ, source và các group keys.
-- Unit/type, formula, modifiers, interpolation và rollup nếu có.
-- Evaluation window, aggregation, delay và điều kiện full window.
-- Warning/alert/recovery cùng toán tử.
-- Missing-data behavior, vòng đời group và lựa chọn liên quan.
-- Notification rules, message, người nhận và downtime nếu thuộc phạm vi thử.
-- Thời điểm lấy cấu hình và cách nhận diện phiên bản/baseline.
+- Monitor ID, type, name, and owner.
+- Full query, source, and group keys.
+- Unit/type, formula, modifiers, interpolation, and rollup if any.
+- Evaluation window, aggregation, delay, and full-window condition.
+- Warning/alert/recovery along with operators.
+- Missing-data behavior, group lifecycle, and related options.
+- Notification rules, message, recipients, and downtime if within test scope.
+- Timestamp when configuration was captured and version/baseline identifier.
 
-Đừng chỉ ghi tên monitor: tên có thể đổi, còn cùng một ID cũng có thể đã dùng nhiều cấu hình trong khoảng lịch sử.
+Do not record only the monitor name: names can change, and the same ID may have run multiple configurations over the historical span.
 
-Query lab minh họa:
+Illustrative lab query:
 
 ```text
 avg(last_5m):avg:lab.worker.cpu_pct{env:lab,service:checkout} by {host} > 85
 ```
 
-Giả định `lab.worker.cpu_pct` là gauge 0–100 và filter/grouping đúng contract. Bộ mốc thử có thể gồm warning 70, critical 85, warning recovery 60 và critical recovery 75; tất cả chỉ là ví dụ, không phải ngưỡng production.
+Assume `lab.worker.cpu_pct` is a 0–100 gauge and filters/grouping match the contract. A test threshold set might include warning 70, critical 85, warning recovery 60, and critical recovery 75; all are purely illustrative, not production thresholds.
 
-Nếu query thực là error ratio hoặc percentile, ghi đủ tập dữ liệu và phép tổng hợp. Một con số có vẻ hợp lý nhưng được tính trên sai denominator hoặc sai tập request sẽ làm các bước đánh giá sau mất ý nghĩa.
+If the real query is an error ratio or percentile, record the full dataset and aggregation. A reasonable-looking number computed over the wrong denominator or wrong request set invalidates downstream evaluation steps.
 
-## 3. Validation, preview, runtime và test notification là các lớp riêng
+## 3. Validation, Preview, Runtime, and Test Notification Are Separate Layers
 
-Datadog có endpoint [Validate a monitor](https://docs.datadoghq.com/api/latest/monitors/validate-a-monitor/) để kiểm tra định nghĩa monitor. Kết quả được chấp nhận ở lớp cấu hình không chứng minh dữ liệu hoặc tác động vận hành đã đúng.
+Datadog provides the [Validate a monitor](https://docs.datadoghq.com/api/latest/monitors/validate-a-monitor/) endpoint to check monitor definitions. Passing at the config layer does not prove data or operational impact are right.
 
-Mô hình kiểm thử:
+Testing model:
 
 ```mermaid
 flowchart TD
-    A[Mục tiêu và cấu hình có phiên bản] --> B[Đối chiếu định nghĩa và query]
-    B --> C[Đọc dữ liệu nguồn thực được phép]
-    C --> D[Preview và tính evaluation trên các đoạn lịch sử]
-    D --> E[So với nhãn tình huống độc lập]
-    E --> F[Quan sát runtime theo phạm vi triển khai]
-    F --> G[Kiểm chứng message, routing và delivery riêng]
-    G --> H[Ghi kết luận, giới hạn và thay đổi tiếp nếu cần]
+    A[Goal and versioned configuration] --> B[Verify definition and query]
+    B --> C[Read permitted real source data]
+    C --> D[Preview and compute evaluation over historical segments]
+    D --> E[Compare against independent scenario labels]
+    E --> F[Observe runtime per deployment scope]
+    F --> G[Verify message, routing, and delivery separately]
+    G --> H[Document conclusions, limits, and next edits if needed]
 ```
 
-Với quy trình chỉ được đọc/thiết kế, có thể hoàn thành các phần lịch sử và ghi phần runtime/delivery chưa thử. Không tạo thêm monitor hoặc gửi thông báo chỉ để mọi ô đều được ghi “PASS”.
+In a read/design-only workflow, you can complete the historical parts and mark runtime/delivery as untested. Do not create extra monitors or fire notifications solely to mark every box "PASS."
 
-Nếu dùng API validation trong một công việc được giao, dùng credential và quyền phù hợp, không dán chúng vào báo cáo. Bài học không gọi validation endpoint hoặc chạy thư viện API; chỉ dẫn nguồn để phân biệt năng lực của từng lớp thử.
+If using the validation API in assigned work, use appropriate credentials and permissions without pasting them into reports. This lesson does not call the validation endpoint or run API libraries; it only cites the reference to distinguish each test layer's capabilities.
 
-## 4. Chọn tập lịch sử có khả năng làm lộ điểm yếu
+## 4. Pick Historical Segments Likely to Expose Weaknesses
 
-Một giờ bình thường không đủ để kết luận monitor phù hợp cho mọi ca trực. Chọn khoảng có các tình huống liên quan mục tiêu và có dữ liệu còn trong phạm vi lưu giữ/query được.
+One normal hour is not enough to conclude a monitor fits all on-call shifts. Pick ranges covering goal-relevant scenarios where data remains within retention/queryable bounds.
 
-| Đoạn lịch sử | Lý do nên xem |
+| Historical segment | Why inspect it |
 |---|---|
-| Mức tải bình thường | Hiểu nền và thông báo không cần thiết |
-| Giờ cao điểm/thấp điểm | Kiểm tra thay đổi theo chu kỳ |
-| Một sự cố đã được ghi nhận | Kiểm tra phát hiện đúng group và thời gian |
-| Đỉnh ngắn không cần hành động | Kiểm tra khả năng bỏ qua nhiễu theo mục tiêu |
-| Triển khai/bảo trì có ghi nhận | Phân biệt hành vi dự kiến và tình huống phát sinh |
-| Mất dữ liệu hoặc đến trễ | Kiểm tra chính sách ngoài threshold |
-| Group mới/biến mất | Kiểm tra vòng đời và độ phủ |
-| Giai đoạn hồi phục | Kiểm tra giữ/thoát trạng thái và nội dung recovery |
+| Normal load | Understand baseline and unnecessary messages |
+| Peak/off-peak hours | Check cyclic variations |
+| Recorded incident | Verify detection of the right group and timing |
+| Expected brief spike | Check noise suppression per goal |
+| Recorded rollout/maintenance | Separate expected behavior from emerging issues |
+| Missing or late data | Check non-threshold policies |
+| New/disappearing groups | Check lifecycle and coverage |
+| Recovery phase | Check holding/exiting state and recovery content |
 
-Chọn theo thực tế hệ thống, không bắt buộc phải có mọi tình huống trong một khoảng duy nhất. Khi dữ liệu không có hoặc hết retention, ghi thiếu bằng chứng thay vì suy diễn lịch sử.
+Select based on system reality; every scenario does not need to fit inside one single window. When data is missing or past retention, note missing evidence rather than guessing history.
 
-Giữ cả những khoảng không chứa sự cố được biết. Nếu chỉ lấy các đoạn từng alert để chỉnh ngưỡng, khó biết monitor bỏ sót điều gì hoặc hoạt động thế nào trên nền bình thường.
+Include segments without known incidents too. Tuning thresholds solely on segments that once alerted makes it hard to tell what the monitor misses or how it behaves on normal baselines.
 
-Khi so hai cấu hình, dùng cùng tập lịch sử, scope và cách gán nhãn. Thay cả tập dữ liệu lẫn bộ mốc rồi so số thông báo sẽ khó tách nguyên nhân khác biệt.
+When comparing two configurations, keep the same history, scope, and labeling rules. Changing both dataset and thresholds before comparing notification counts makes differences hard to isolate.
 
-## 5. Nhãn tình huống cần độc lập với chính monitor
+## 5. Scenario Labels Must Be Independent of the Monitor Itself
 
-Để biết monitor phát hiện đúng hay không, cần một nguồn xác định tình huống ngoài việc nó đã báo. Nguồn đó có thể là ghi nhận điều tra, incident timeline, log nghiệp vụ được phép, thay đổi triển khai hoặc kết quả quan sát người dùng đã được xác minh.
+To know whether a monitor detects accurately, you need a source establishing the scenario outside the monitor having alerted. That source can be investigation notes, incident timelines, permitted business logs, deployment changes, or verified user-impact observations.
 
-Không dùng “monitor đã alert” làm tiêu chí duy nhất gán nhãn “có vấn đề cần alert”, rồi tính tỷ lệ phát hiện trên cùng nhãn đó. Cách làm vòng tròn không đo được giá trị thực của monitor.
+Do not use "monitor alerted" as the sole criterion for labeling "problem needing alert," and then calculate detection rate against that same label. Circular evaluation cannot measure real monitor value.
 
-Với mỗi tình huống được chọn, ghi:
+For each selected scenario, record:
 
 ```text
-Tham chiếu tình huống:
-Thời gian và múi giờ:
-Group/service thực bị ảnh hưởng:
-Dấu hiệu và hành động cần thiết:
-Nguồn bằng chứng được phép:
-Khoảng bắt đầu và hồi phục ước lượng:
-Mức độ chắc chắn của nhãn:
+Scenario reference:
+Time and timezone:
+Actually affected group/service:
+Symptoms and required action:
+Permitted evidence source:
+Estimated onset and recovery window:
+Label confidence level:
 ```
 
-Có thể có thời điểm bắt đầu theo tài nguyên, theo triệu chứng ứng dụng và theo tác động người dùng khác nhau. Chọn định nghĩa phù hợp mục tiêu monitor và giữ nó nhất quán khi tính độ trễ.
+Onset times can differ by resource, application symptom, and user impact. Pick a definition matching the monitor's goal and keep it consistent when measuring latency.
 
-Nếu nhóm chưa thống nhất một đoạn là sự cố cần hành động hay chỉ là biến động, giữ nhãn **chưa chắc chắn** và ghi lý do. Ép mọi trường hợp vào đúng/sai có thể tạo một con số chính xác bề ngoài nhưng thiếu cơ sở.
+If the team has not agreed whether a segment was an actionable incident or tolerable jitter, keep the label **uncertain** and note why. Forcing every case into true/false can yield a superficially precise number lacking foundation.
 
-Không đưa payload nhạy cảm vào tập gán nhãn chỉ để người đọc tin kết luận. Lưu tham chiếu tới bằng chứng ở nơi có quyền phù hợp và tóm tắt kỹ thuật tối thiểu trong báo cáo.
+Do not put sensitive payloads into labeled datasets just to convince readers. Store links to evidence where access controls match and summarize minimal technical facts in the report.
 
-## 6. Đọc Source Data, Evaluated Data và Transitions đúng vai trò
+## 6. Read Source Data, Evaluated Data, and Transitions in Their Proper Roles
 
-Trang monitor có các góc nhìn dữ liệu nguồn, kết quả đánh giá và chuyển trạng thái; tính khả dụng còn tùy loại/trải nghiệm trang. Datadog mô tả chúng tại [Status Graphs](https://docs.datadoghq.com/monitors/status/graphs/).
+Monitor pages provide views for source data, evaluated results, and state transitions; availability depends on monitor type and page experience. Datadog describes them at [Status Graphs](https://docs.datadoghq.com/monitors/status/graphs/).
 
-| Góc nhìn | Dùng để trả lời |
+| View | Used to answer |
 |---|---|
-| Source Data/History | Query đang nhìn thấy chuỗi dữ liệu nào? |
-| Evaluated Data/Evaluation | Giá trị sau điều kiện tổng hợp theo cửa sổ là bao nhiêu? |
-| Transitions | Group đã đổi trạng thái lúc nào? |
-| Event/notification context | Điều gì được ghi nhận hoặc gửi trong ngữ cảnh đó? |
+| Source Data/History | Which data series is the query seeing? |
+| Evaluated Data/Evaluation | What is the value after window aggregation conditions? |
+| Transitions | When did groups change state? |
+| Event/notification context | What was recorded or sent in that context? |
 
-Tên trong giao diện có thể khác giữa trải nghiệm hiện hành và legacy; giữ ý nghĩa của từng loại bằng chứng thay vì học thuộc vị trí nút.
+UI labels can vary between current and legacy experiences; keep the meaning of each evidence type straight instead of memorizing button positions.
 
-Ví dụ năm điểm số tự dựng có cùng trọng số:
+Example of five constructed equally weighted points:
 
 ```text
 10, 20, 30, 40, 50
 Average = 30
 ```
 
-Một source graph có thể cho thấy điểm cuối 50, trong khi evaluation dùng average cửa sổ đang so lượng 30 với threshold. Hai con số không cần giống nhau. Hướng dẫn [Monitor History and Evaluation Graphs](https://docs.datadoghq.com/monitors/guide/history_and_evaluation_graphs/) giải thích sự khác biệt giữa chuỗi nguồn và kết quả đã giảm theo evaluation window.
+A source graph may show the final point at 50 while evaluation using window average compares 30 against the threshold. The two numbers need not match. [Monitor History and Evaluation Graphs](https://docs.datadoghq.com/monitors/guide/history_and_evaluation_graphs/) explains the difference between source series and values reduced over the evaluation window.
 
-Chọn đúng group khi đối chiếu. Một timeline tổng hoặc filter chỉ các group đang alert có thể không biểu diễn đủ group đã từng có trong một tình huống cũ.
+Select the exact group when reconciling. An overall timeline or a filter showing only currently alerting groups may omit groups that existed during a past incident.
 
-Một ô trống hoặc đoạn non-reporting cũng cần được diễn giải theo nguồn, vòng đời và policy; không tự gắn nó thành 0 hoặc OK trong bảng kiểm thử.
+Empty cells or non-reporting segments must also be interpreted per source, lifecycle, and policy; do not mark them as 0 or OK in test tables automatically.
 
-## 7. Dùng Evaluation Preview để đánh giá cấu hình đang đề xuất
+## 7. Use Evaluation Preview to Assess Proposed Configurations
 
-Trong editor, Evaluated Data preview mô tả cách monitor **sẽ** đánh giá dữ liệu theo query và threshold hiện tại; Source Data preview giúp xem query output trước logic cảnh báo. Tài liệu mô tả khả năng này tại [Configure Monitors — Preview graphs](https://docs.datadoghq.com/monitors/configuration/#preview-graphs).
+In the editor, Evaluated Data preview shows how the monitor **would** evaluate data under the current query and thresholds; Source Data preview shows query output before alert logic. Documentation describes this capability at [Configure Monitors — Preview graphs](https://docs.datadoghq.com/monitors/configuration/#preview-graphs).
 
-Một quy trình đọc preview:
+A preview reading workflow:
 
-1. Chọn khoảng lịch sử và group thuộc tập kiểm thử.
-2. Kiểm tra source query có đúng dữ liệu cần nhìn.
-3. Đối chiếu giá trị được tính với aggregation/window đã ghi.
-4. Xem các chuyển trạng thái mà cấu hình đề xuất sẽ tạo.
-5. So thời điểm và group với nhãn tình huống độc lập.
-6. Ghi cấu hình, khoảng thử và phần chưa được preview hỗ trợ.
+1. Select the historical range and group from the test set.
+2. Verify the source query sees the right data.
+3. Reconcile computed values against the recorded aggregation/window.
+4. Inspect state transitions the proposed configuration would produce.
+5. Compare timing and groups against independent scenario labels.
+6. Record configuration, test range, and anything preview does not support.
 
-Không gọi kết quả này là “monitor đã gửi thông báo lúc đó” nếu đang preview một cấu hình mới trên dữ liệu lịch sử. Đây là bằng chứng cho hành vi giả định của cấu hình đang xét, không thay thế lịch sử runtime của cấu hình cũ.
+Do not call this outcome "the monitor sent notifications then" when previewing a new configuration over past data. It is evidence of hypothetical behavior for the candidate config, not a replacement for the old config's runtime history.
 
-Sau khi đổi một mốc hoặc query trong editor, preview có thể phản ánh cách mới. Ghi candidate version để người tiếp nhận không so một ảnh preview mới với một event cũ rồi tưởng chúng được tạo từ cùng cấu hình.
+After editing a threshold or query in the editor, preview updates to reflect the new rules. Record the candidate version so recipients do not compare a fresh preview screenshot against an old event assuming both came from the same config.
 
-Không cần bấm Save chỉ để đọc một đề xuất nếu quy trình hiện có cho phép xem preview trước lưu. Nếu chức năng không có cho loại monitor/tài khoản đang dùng, ghi giới hạn và dùng phương pháp đối chiếu khác trong phạm vi được giao.
+You do not need to click Save just to read a proposal if the workflow allows pre-save preview. If the feature is unavailable for your monitor type/account, note the limitation and use another permitted reconciliation method.
 
-## 8. Tái dựng một điểm evaluation bằng query và cửa sổ khớp
+## 8. Reconstruct an Evaluation Point with Matching Query and Window
 
-Khi một evaluation value gây nghi ngờ, chọn một thời điểm cụ thể và tính lại trên đúng phạm vi thay vì nhìn toàn graph bằng mắt.
+When an evaluation value looks questionable, pick one specific timestamp and recompute over the exact scope instead of eyeballing the whole chart.
 
-Ví dụ lab:
+Lab example:
 
 ```text
-Thời điểm evaluation: 12:00
-Window: 5 phút
-Evaluation delay: 2 phút
+Evaluation timestamp: 12:00
+Window: 5 minutes
+Evaluation delay: 2 minutes
 
-Khoảng dữ liệu cần đối chiếu về mặt thời gian:
+Data range to reconcile timewise:
   11:53 → 11:58
 ```
 
-Cần giữ đúng query, filter, group, formula, modifiers và aggregation. Trong một phép đối chiếu đơn giản, có thể dùng query value trong Notebook cho cùng cửa sổ; Datadog hướng dẫn cách này tại [Monitor History and Evaluation Graphs](https://docs.datadoghq.com/monitors/guide/history_and_evaluation_graphs/).
+Keep exact query, filters, groups, formula, modifiers, and aggregation. For simple checks, you can use a query value in a Notebook for the same window; Datadog explains this at [Monitor History and Evaluation Graphs](https://docs.datadoghq.com/monitors/guide/history_and_evaluation_graphs/).
 
-Bảng ghi nhận:
+Checklist table:
 
-| Thành phần | Monitor | Query đối chiếu |
+| Component | Monitor | Reconciliation query |
 |---|---|---|
-| Source và metric | Đúng nguồn được chọn | Cùng nguồn |
-| Scope/group | Host/service liên quan | Cùng tags và group |
-| Timeframe | Cửa sổ tương ứng evaluation/delay | Khoảng cố định khớp |
-| Formula/modifier | Nguyên biểu thức có ý nghĩa | Không bỏ hàm hoặc đổi thứ tự tùy ý |
-| Phép rút gọn | Average/max/min/sum/percentile theo cấu hình | Tương ứng mục đích đánh giá |
-| Unit | Lượng số monitor so ngưỡng | Cùng đơn vị số |
+| Source and metric | Exact selected source | Same source |
+| Scope/group | Relevant host/service | Same tags and group |
+| Timeframe | Window matching evaluation/delay | Matching fixed range |
+| Formula/modifier | Full meaningful expression | Do not drop functions or alter order arbitrarily |
+| Reduction | Average/max/min/sum/percentile per config | Matches evaluation intent |
+| Unit | Numeric value monitor compares against threshold | Same numeric unit |
 
-Với arithmetic hoặc `as_count()`, đừng mặc định một widget trông giống nhau là cùng evaluation path. Chỉ kết luận tương đương sau khi đã khớp phép tổng hợp và thứ tự tính có liên quan. Tham khảo [as_count() in Monitor Evaluations](https://docs.datadoghq.com/monitors/guide/as-count-in-monitor-evaluations/).
+With arithmetic or `as_count()`, do not assume a similar-looking widget shares the same evaluation path. Only conclude equivalence after aligning the relevant aggregators and order of operations. See [as_count() in Monitor Evaluations](https://docs.datadoghq.com/monitors/guide/as-count-in-monitor-evaluations/).
 
-Nếu kết quả vẫn khác, ghi các điểm dữ liệu, interval/rollup, thời điểm có sẵn và phần không thể tái tạo. Một phép đối chiếu không khớp có thể cho thấy thiếu context chứ chưa đủ chứng minh lỗi sản phẩm.
+If results still differ, record data points, interval/rollup, availability times, and unreproducible portions. A mismatch can indicate missing context rather than proving a product bug.
 
-## 9. Lịch sử hiện tại có thể khác dữ liệu monitor đã có lúc chạy
+## 9. Current History Can Differ from Data Available at Runtime
 
-Một điểm backfill xuất hiện trên graph sau sự kiện không chứng minh nó đã có trước lần monitor quyết định. Tương tự, query/threshold hiện tại có thể khác cấu hình ở ngày xảy ra sự cố.
+A backfilled point appearing on a chart after an event does not prove it existed before the monitor decided. Likewise, the current query/thresholds can differ from the configuration active on the incident day.
 
-Ví dụ tự dựng:
+Constructed example:
 
 ```text
-10:00 — timestamp của điểm metric
-10:02 — monitor chạy lần đánh giá cần điều tra
-10:04 — điểm 10:00 mới tới đường query
-10:10 — người vận hành mở graph, thấy điểm ở 10:00
+10:00 — metric point timestamp
+10:02 — monitor runs the evaluation under investigation
+10:04 — the 10:00 point reaches the query path
+10:10 — operator opens graph, sees point at 10:00
 ```
 
-Khi đọc lịch sử lúc 10:10, phải giữ thông tin “đến lúc 10:04” nếu muốn giải thích kết quả 10:02. Datadog mô tả trường hợp dữ liệu có vẻ tồn tại trên graph nhưng từng gây NO DATA tại [Adjusting No Data alerts for metric Monitors](https://docs.datadoghq.com/monitors/guide/adjusting-no-data-alerts-for-metric-monitors/).
+When reading history at 10:10, keep the fact "arrived at 10:04" if explaining the 10:02 outcome. Datadog describes data seemingly present on graphs that earlier triggered NO DATA at [Adjusting No Data alerts for metric Monitors](https://docs.datadoghq.com/monitors/guide/adjusting-no-data-alerts-for-metric-monitors/).
 
-Lập timeline gồm:
+Build a timeline containing:
 
-- Thời gian triệu chứng hoặc sự kiện được gán nhãn.
-- Timestamp của dữ liệu liên quan.
-- Thời điểm dữ liệu có sẵn khi xác định được.
+- Time of symptom or labeled scenario.
+- Timestamps of relevant data.
+- Data availability time when determinable.
 - Evaluation time/window/delay.
-- Query/configuration version đang có hiệu lực.
-- Transition và notification thực đã ghi nhận.
+- Active query/configuration version.
+- Observed actual transitions and notifications.
 
-Preview dựa vào dữ liệu hiện có có thể hữu ích để chọn cấu hình tương lai, nhưng không tự tái tạo được mọi giới hạn dữ liệu và hành động quản trị trong quá khứ. Ghi rõ phần nào là dựng lại, phần nào là lịch sử thực quan sát được.
+Previewing over existing data helps pick future configurations, yet cannot automatically recreate every past data constraint or admin action. Distinguish clearly what is reconstructed from what was observed in real history.
 
-## 10. Kiểm thử cả đường vào cảnh báo, đường hồi phục và dữ liệu thiếu
+## 10. Test Entry Paths, Recovery Paths, and Missing Data Alike
 
-Một monitor cần được thử ngoài đoạn x vượt critical. Ma trận tối thiểu nên xuất phát từ các nhánh cấu hình đã chọn:
+A monitor needs testing beyond segments where `x` exceeds critical. A minimum matrix should cover the branches of the chosen config:
 
-| Nhóm ca | Điều cần kiểm tra |
+| Case group | What to check |
 |---|---|
-| Nền bình thường | Không tạo hành động thừa theo mục tiêu |
-| Gần warning | Operator, điểm đúng bằng mốc và hành động warning |
-| Vượt critical | Group/thời điểm phát hiện đúng |
-| Dao động quanh mốc | Tần suất đổi trạng thái, tác động recovery threshold |
-| Giảm nhưng chưa đạt recovery | Trạng thái giữ có đúng thiết kế không? |
-| ALERT xuống WARNING | Nội dung có còn yêu cầu theo dõi phù hợp không? |
-| Hồi phục về OK | Đúng mốc, đúng cửa sổ và đủ dữ liệu |
-| Zero thật | Không nhầm với việc không có phép đo |
-| Thiếu interval/rỗng window | Missing-data policy và khả năng skip |
-| Điểm tới trễ | Delay và bằng chứng có sẵn tại evaluation |
-| Group mới/biến mất | Vòng đời, độ phủ và thông báo liên quan |
+| Normal baseline | Produces no unnecessary actions per goal |
+| Near warning | Operator, exact boundary values, and warning actions |
+| Crossing critical | Accurate detection group/timing |
+| Boundary oscillation | State flip rate, recovery threshold effect |
+| Dropping yet short of recovery | Does held state match design? |
+| ALERT down to WARNING | Does wording still call for appropriate watching? |
+| Recovering to OK | Right threshold, right window, sufficient data |
+| Genuine zero | Not confused with missing measurements |
+| Missing interval / empty window | Missing-data policy and skip potential |
+| Late-arriving points | Delay and availability evidence at evaluation |
+| New/disappearing groups | Lifecycle, coverage, and related messages |
 
-Recovery threshold có tính nhớ trạng thái: cùng một x có thể dẫn tới cách giữ/rời cảnh báo khác nhau theo trạng thái trước. Đối chiếu [Recovery thresholds](https://docs.datadoghq.com/monitors/guide/recovery-thresholds/) và kiểm tra cả nhánh tăng lẫn giảm.
+Recovery thresholds have state memory: the same `x` can keep or leave an alert depending on prior state. Cross-reference [Recovery thresholds](https://docs.datadoghq.com/monitors/guide/recovery-thresholds/) and test both rising and falling branches.
 
-Trạng thái monitor cũng không luôn đồng nhất với một evaluation result riêng lẻ. Datadog phân biệt evaluation và trạng thái được giữ theo group, kể cả trường hợp skip hoặc auto-resolve tại [Troubleshooting Monitor Alerts](https://docs.datadoghq.com/monitors/guide/troubleshooting-monitor-alerts/).
+Monitor state is also not always identical to an individual evaluation result. Datadog distinguishes evaluation from group-retained state, including skips or auto-resolve, at [Troubleshooting Monitor Alerts](https://docs.datadoghq.com/monitors/guide/troubleshooting-monitor-alerts/).
 
-Vì vậy, đừng dùng một ô evaluation xấu rồi khẳng định đã có đúng một notification, hoặc thấy trạng thái OK rồi khẳng định evaluation vừa có dữ liệu khỏe. Kiểm tra thêm transition và cơ chế liên quan.
+Therefore, do not take one bad evaluation cell and claim exactly one notification fired, or see OK state and assume the latest evaluation had healthy data. Inspect transitions and related mechanics too.
 
-## 11. Đo phát hiện đúng, báo thừa và bỏ sót trên cùng đơn vị tình huống
+## 11. Measure True Positives, False Positives, and Misses on the Same Scenario Unit
 
-Chọn đơn vị đánh giá trước khi đếm. Một sự cố có thể làm nhiều group cảnh báo và có nhiều lần renotify. Nếu đếm mỗi notification là một “sự cố được phát hiện”, kết quả dễ phóng đại.
+Pick an evaluation unit before counting. One incident can trigger multiple groups and multiple renotifies. Counting every notification as a "detected incident" easily inflates numbers.
 
-Có thể dùng quy ước episode do nhóm định nghĩa: các transition/notifications liên quan cùng một tình huống, group hoặc phạm vi trong khoảng được thống nhất. Ghi cách gộp và cách ghép alert với tình huống; không thay quy ước giữa các candidate.
+You can use a team-defined episode convention: related transitions/notifications belonging to the same scenario, group, or scope within an agreed window. Document grouping rules and how alerts map to scenarios; never change conventions between candidates.
 
-| Ký hiệu | Ý nghĩa trong tập đã gán nhãn |
+| Symbol | Meaning in labeled dataset |
 |---|---|
-| TP | Tình huống cần phát hiện đã được monitor phát hiện phù hợp |
-| FP | Episode cảnh báo không tương ứng tình huống cần hành động theo mục tiêu |
-| FN | Tình huống cần phát hiện nhưng monitor không phát hiện phù hợp |
-| Chưa chắc | Thiếu bằng chứng để gán đúng/sai đáng tin cậy |
+| TP | Target scenario properly detected by the monitor |
+| FP | Alert episode not corresponding to a scenario needing action per goal |
+| FN | Target scenario missed or not properly detected by the monitor |
+| Uncertain | Insufficient evidence to assign true/false reliably |
 
-Ví dụ **hoàn toàn tự dựng**, một tập gồm 10 tình huống cần phát hiện. Candidate A phát hiện 8, bỏ sót 2; tạo tổng 12 episode, trong đó 4 episode báo thừa theo quy ước đã chọn:
+**Completely constructed** example: a set of 10 target scenarios. Candidate A catches 8, misses 2; produces 12 episodes total, of which 4 are extra alerts per the chosen convention:
 
 ```text
 TP = 8, FP = 4, FN = 2
 
-Precision = TP / (TP + FP) = 8 / 12 ≈ 66,7%
+Precision = TP / (TP + FP) = 8 / 12 ≈ 66.7%
 Recall    = TP / (TP + FN) = 8 / 10 = 80%
 ```
 
-Đây là phép tính minh họa, không phải benchmark Datadog hay kết quả một hệ thống thật. Nếu mẫu số bằng 0 hoặc nhãn chưa đủ, ghi chưa xác định thay vì tạo phần trăm để điền bảng.
+This is an illustrative calculation, not a Datadog benchmark or real system outcome. If the denominator is 0 or labels are insufficient, mark undefined rather than inventing percentages to fill a table.
 
-Hai chỉ số này vẫn chưa cho biết cảnh báo tới muộn, sai người nhận hoặc thiếu context. Dùng cùng các phép đo vận hành tiếp theo để đánh giá khả năng hành động.
+These two metrics still do not tell whether alerts arrived late, went to the wrong person, or lacked context. Pair them with the operational measurements below to assess actionability.
 
-## 12. Độ trễ, nhiễu và hồi phục cần được đo riêng
+## 12. Latency, Noise, and Recovery Must Be Measured Separately
 
-Chọn mốc bắt đầu theo mục tiêu đã thống nhất. Ví dụ nếu tình huống được xác định bắt đầu lúc 10:00, monitor chuyển alert lúc 10:06 và thông báo thực tới lúc 10:07:
+Pick start anchors per the agreed goal. For example, if a scenario starts at 10:00, the monitor transitions to alert at 10:06, and real delivery arrives at 10:07:
 
 ```text
-Độ trễ tới trạng thái alert: 6 phút
-Độ trễ tới thông báo nhận được: 7 phút
+Latency to alert state: 6 minutes
+Latency to received notification: 7 minutes
 ```
 
-Không gộp hai lượng thành một con số mà không ghi tên. Phần chênh có thể liên quan cadence, evaluation window/delay, dữ liệu tới trễ hoặc đường delivery; muốn phân rã cần bằng chứng từng chặng.
+Do not combine both quantities into one unnamed number. The gap can involve cadence, evaluation window/delay, late data, or delivery path; attributing shares requires evidence per stage.
 
-Ngoài precision/recall, có thể ghi:
+Alongside precision/recall, you can record:
 
-- Thời gian từ dấu hiệu cần phát hiện tới transition phù hợp.
-- Thời gian tới thông báo thực nhận nếu đã kiểm chứng.
-- Số episode, số group và số notification/renotify liên quan.
-- Số lần đổi qua lại không tạo hành động mới.
-- Thời gian giữ alert sau khi tín hiệu đã cải thiện theo tiêu chí đã chọn.
-- Phạm vi khoảng thiếu dữ liệu hoặc tình huống chưa có độ phủ.
+- Time from target symptom to corresponding transition.
+- Time to actual received notification if verified.
+- Count of episodes, groups, and related notifications/renotifies.
+- Count of back-and-forth flips creating no new action.
+- Alert hold time after the signal improved per chosen criteria.
+- Span of missing-data intervals or uncovered scenarios.
 
-Monitor về OK theo điều kiện query không tự chứng minh mọi tác động người dùng đã hết. Nếu cần thời gian hồi phục dịch vụ, đo bằng nguồn xác định tác động phù hợp, bên cạnh thời gian hồi phục monitor.
+A monitor returning to OK per query rules does not prove all user impact ended. If service recovery time is needed, measure it with an appropriate impact source alongside monitor recovery time.
 
-Nếu có ít tình huống, đọc từng ca thay vì chỉ trình bày một số trung bình. Một ca quan trọng bị bỏ sót có thể đáng quan tâm hơn việc giảm nhiều cảnh báo nền không quan trọng.
+When few scenarios exist, review each case individually rather than reporting only averages. Missing one critical case can matter far more than cutting several low-impact background alerts.
 
-## 13. So sánh các candidate mà không chỉ tối ưu số thông báo
+## 13. Compare Candidates Without Optimizing Notification Count Alone
 
-Giữ cùng lịch sử, nhãn và quy ước episode khi so cấu hình. Thay một nhóm yếu tố có mục đích, rồi giải thích nó làm kết quả đổi thế nào.
+Keep history, labels, and episode conventions fixed when comparing configurations. Change one purposeful set of factors, then explain how it shifts outcomes.
 
-Tiếp tục ví dụ **tự dựng** ở mục 11:
+Continuing the **constructed** example from Section 11:
 
 | Candidate | TP | FP | FN | Precision | Recall |
 |---|---:|---:|---:|---:|---:|
-| A | 8 | 4 | 2 | 66,7% | 80% |
-| B | 7 | 1 | 3 | 87,5% | 70% |
+| A | 8 | 4 | 2 | 66.7% | 80% |
+| B | 7 | 1 | 3 | 87.5% | 70% |
 
-B có ít episode báo thừa và precision cao hơn, nhưng bỏ sót nhiều hơn trong tập này. Không thể chỉ dùng cột FP để tuyên bố B tốt hơn. Cần đọc tình huống bị bỏ sót, độ trễ và mục tiêu mà nhóm chấp nhận.
+B has fewer extra episodes and higher precision, yet misses more in this set. You cannot use the FP column alone to declare B better. Inspect the missed scenario, latency, and goals the team accepts.
 
-Nếu liên tục chỉnh mốc trên cùng vài ca đã biết, cấu hình có thể phù hợp rất sát các ca đó nhưng thiếu bằng chứng cho những khoảng khác. Giữ một phần lịch sử khác hoặc thời gian tiếp theo để kiểm tra sau khi đã chọn candidate.
+Repeatedly tuning thresholds against the same handful of known cases can fit those cases tightly while lacking evidence for other spans. Hold out another historical slice or subsequent period to validate after selecting a candidate.
 
-Một cách ghi thay đổi:
+One way to log a change:
 
 ```text
 Candidate A:
-  Cấu hình baseline đã ghi nhận.
+  Recorded baseline configuration.
 
 Candidate B:
-  Chỉ thay evaluation window để giảm đỉnh ngắn theo mục tiêu.
+  Changed evaluation window only to cut short spikes per goal.
 
-Giữ nguyên khi so:
-  Source, filter, group, nhãn tình huống và đơn vị đếm episode.
+Held constant in comparison:
+  Source, filters, groups, scenario labels, and episode counting unit.
 
-Đọc kết quả:
-  Phát hiện đúng/bỏ sót, thời gian phát hiện, hồi phục và số thông báo.
+Read outcomes:
+  Detections/misses, detection latency, recovery, and notification count.
 ```
 
-Không thay threshold, window, filter và missing-data policy cùng lúc rồi quy toàn bộ khác biệt cho một mốc mới. Nếu bắt buộc thay nhiều phần, mô tả như một thiết kế mới và ghi rõ giới hạn trong việc giải thích nguyên nhân.
+Do not change threshold, window, filter, and missing-data policy simultaneously and credit all differences to one new threshold. If multiple parts must change, describe it as a new design and note limits in causal attribution.
 
-## 14. Test Notifications kiểm chứng đường thông báo, không thay kiểm thử query
+## 14. Test Notifications Verify the Notification Path, Not the Query
 
-Datadog có Test Notifications cho các loại monitor được hỗ trợ. Người thử chọn transition/group theo tùy chọn có sẵn rồi Run Test gửi tới người và dịch vụ được cấu hình. Test tạo event và tiêu đề có `[TEST]`; xem [Notifications — Test notifications](https://docs.datadoghq.com/monitors/notify/#test-notifications).
+Datadog offers Test Notifications for supported monitor types. Testers pick an available transition/group and click Run Test to send to configured users and services. Tests create events and titles prefixed with `[TEST]`; see [Notifications — Test notifications](https://docs.datadoghq.com/monitors/notify/#test-notifications).
 
-Do nó gửi thông điệp thật, chỉ thực hiện trong phạm vi người nhận và kênh thử đã được giao. Không dùng nút này trên một monitor đang trỏ tới nhóm trực production chỉ để kiểm tra câu chữ.
+Because it sends real messages, run it only within assigned test recipients and channels. Do not click this button on a monitor pointing to a production on-call team just to proofread wording.
 
-Tách các kết luận:
+Separate conclusions:
 
-| Bằng chứng | Kết luận có thể rút ra |
+| Evidence | Conclusion that can be drawn |
 |---|---|
-| Preview của message | Nội dung nhánh được trình bày ra sao trong context thử |
-| Test Notification đã tới nơi nhận lab | Đường gửi/nội dung thử hoạt động trong phạm vi đó |
-| Transition runtime có event và delivery | Có bằng chứng vận hành cho lần chuyển được ghi nhận |
-| Query validation thành công | Định nghĩa được chấp nhận ở lớp validation tương ứng |
+| Message preview | How conditional branches render in a test context |
+| Test Notification arrived at lab destination | Test delivery path/content work within that scope |
+| Runtime transition with event and delivery | Operational evidence exists for that recorded transition |
+| Query validation succeeded | Definition accepted at the corresponding validation layer |
 
-Một thông báo `[TEST]` không phải sự cố được phát hiện trên dữ liệu nguồn. Loại chúng khỏi thống kê TP/FP/episode runtime theo quy ước đã chọn, hoặc ghi thành loại riêng.
+A `[TEST]` notification is not an incident detected on source data. Exclude them from runtime TP/FP/episode stats per chosen convention, or log them separately.
 
-Kiểm tra các nhánh cần dùng: warning, alert, giảm xuống warning, recovery và no-data nếu cấu hình có. Xem group, tag variables, link điều tra, đơn vị, hướng dẫn hành động và người nhận thực. Một template nhìn đúng ở một group không chứng minh nó xử lý đủ group khác hoặc trường thiếu.
+Check needed branches: warning, alert, step-down to warning, recovery, and no-data if configured. Inspect groups, tag variables, investigation links, units, action instructions, and real recipients. A template looking right for one group does not prove it handles other groups or missing fields.
 
-Bài này không bấm Run Test, không gửi email/chat/webhook và không nhận bằng chứng delivery thật. Phần đó phải được ghi chưa thực hiện khi áp dụng bài ở phạm vi chỉ đọc.
+This lesson does not click Run Test, send emails/chats/webhooks, or receive real delivery evidence. Mark that part as not performed when applying the lesson in read-only scope.
 
-## 15. Mute hoặc Resolve thủ công không tạo bằng chứng hồi phục tự nhiên
+## 15. Muting or Manual Resolve Does Not Provide Natural Recovery Evidence
 
-Trang status có hành động Resolve. Tài liệu hiện hành mô tả nó đưa trạng thái tạm về OK tới lần đánh giá tiếp, sau đó evaluation lại dựa trên dữ liệu bình thường. Xem [Monitor Status Page](https://docs.datadoghq.com/monitors/status/status_page/).
+The status page includes a Resolve action. Current documentation describes it as temporarily setting state to OK until the next evaluation, after which evaluation resumes normally from data. See [Monitor Status Page](https://docs.datadoghq.com/monitors/status/status_page/).
 
-Nếu dùng hành động này trong một bài thử được phép, ghi riêng sự can thiệp. Không ghép nó thành một ca “đã đạt recovery threshold” khi dữ liệu chưa chứng minh điều đó.
+If used in a permitted test exercise, log the intervention separately. Do not count it as a "reached recovery threshold" case when data never proved it.
 
-Downtime/muting quản lý im lặng theo cấu hình và không ngăn monitor đổi trạng thái. Đối chiếu [Downtimes](https://docs.datadoghq.com/monitors/downtimes/) khi đọc đoạn lịch sử có bảo trì.
+Downtime/muting silences per configuration without preventing state transitions. Cross-reference [Downtimes](https://docs.datadoghq.com/monitors/downtimes/) when reviewing historical spans containing maintenance.
 
-Các cơ chế cần đánh dấu riêng trong tập kiểm thử:
+Mechanisms to flag separately in the test set:
 
-- Thao tác Resolve hoặc thay cấu hình trong khi đang alert.
-- Auto-resolve do không còn dữ liệu.
-- Downtime/muting và chính sách thông báo tương ứng.
-- Test notifications và các sự kiện thử.
-- Group hết vòng đời hoặc bị loại khỏi status.
+- Manual Resolve or config edits while alerting.
+- Auto-resolve due to missing data.
+- Downtime/muting and corresponding notification policies.
+- Test notifications and test events.
+- Group lifecycle end or eviction from status.
 
-Không nhận thông báo trong một đoạn bị mute không đồng nghĩa query không phát hiện. Một trạng thái OK sau thao tác thủ công không chứng minh điều kiện tự nhiên đã hồi phục. Lịch sử có thể vẫn hữu ích nếu những yếu tố này được ghi nhận rõ.
+Receiving no notifications during a muted period does not mean the query failed to detect. An OK state after manual intervention does not prove natural conditions recovered. History remains useful so long as these factors are explicitly annotated.
 
-## 16. Quan sát runtime sau thay đổi trên phạm vi phù hợp
+## 16. Observe Runtime After Changes Within Appropriate Scope
 
-Lịch sử giúp chọn candidate; runtime cho biết nó hoạt động thế nào với dữ liệu mới và đường vận hành thực. Nếu công việc được giao có triển khai, dùng phạm vi và người nhận phù hợp với giai đoạn kiểm chứng.
+History helps pick a candidate; runtime shows how it behaves on fresh data and real operational paths. If assigned work includes deployment, use scope and recipients suited to the verification phase.
 
-Trước triển khai, giữ baseline/query/options đã chọn và cách quay về. Xác định đúng monitor ID nếu cập nhật tài nguyên cũ; không chỉ dựa vào một tên có thể trùng.
+Before deploying, preserve chosen baseline/query/options and rollback steps. Verify exact monitor ID when updating an existing resource; do not rely solely on a name that could collide.
 
-Trong quan sát ban đầu:
+During initial observation:
 
-1. Xác nhận query nhìn thấy group cần theo dõi.
-2. Theo dõi dữ liệu đến đủ, evaluation và các lần skip/no-data có liên quan.
-3. Đối chiếu transition với mục tiêu, nhất là ở vùng warning/recovery.
-4. Kiểm tra message/routing/delivery trong phạm vi thực được thử.
-5. Ghi dữ liệu mới làm lộ giới hạn nào so với tập lịch sử.
+1. Confirm the query sees the target groups.
+2. Watch data sufficiency, evaluations, and relevant skips/no-data.
+3. Reconcile transitions against goals, especially around warning/recovery zones.
+4. Verify message/routing/delivery within the actually tested scope.
+5. Note which new data exposes limits compared to the historical set.
 
-Nếu dùng một monitor candidate song song, quản lý vòng đời và nơi gửi của nó rõ ràng để tránh tạo thông báo trùng không có chủ sở hữu. Nếu tổ chức có chế độ thử khác phù hợp, đọc điều kiện thực; không mặc định mọi tài khoản đều có cùng tính năng.
+If running a parallel candidate monitor, manage its lifecycle and destinations cleanly to avoid duplicate unowned notifications. If your organization uses other suitable test modes, check real conditions; do not assume every account has identical features.
 
-Khoảng quan sát cần bao phủ tình huống có ý nghĩa với nguồn. Một workload thưa theo lịch không thể được kết luận đủ độ phủ chỉ sau một đoạn ngắn chưa có lần chạy. Ghi “chưa gặp ca” khác với “đã chứng minh ca đó hoạt động đúng”.
+The observation window must cover scenarios meaningful to the source. A sparse scheduled workload cannot be declared well-covered after a short quiet period with no runs. Recording "case not yet encountered" differs from "case verified working."
 
-Nếu candidate làm tăng nhiễu hoặc bỏ sót theo mục tiêu, xử lý qua baseline/cách khôi phục đã chuẩn bị và ghi lại nguyên nhân. Không mở rộng thời gian chờ hay nâng mọi threshold chỉ để làm số thông báo giảm mà chưa đọc các ca tác động.
+If the candidate increases noise or misses target cases, execute the prepared baseline/rollback and document why. Do not lengthen wait times or raise all thresholds just to cut notification counts without reviewing affected cases.
 
-## 17. Tình huống thực hành: kiểm tra một cảnh báo đến muộn
+## 17. Practice Scenario: Inspecting a Late Alert
 
-Giả sử người học được giao đọc một monitor và một incident timeline có quyền phù hợp. Các thời điểm dưới đây chỉ là minh họa tự dựng:
+Suppose a learner is assigned to review a monitor and an incident timeline with appropriate permissions. The timestamps below are purely constructed illustrations:
 
 ```text
-10:00 — tình huống cần phát hiện bắt đầu theo nhãn đã xác minh
-10:03 — một phần metric có timestamp trước đó mới có sẵn
-10:06 — monitor chuyển ALERT cho group checkout-a
-10:07 — thông báo xuất hiện ở nơi nhận được phép kiểm tra
-10:20 — tín hiệu monitor đủ điều kiện hồi phục
+10:00 — target scenario starts per verified label
+10:03 — part of the metric with earlier timestamps becomes available
+10:06 — monitor transitions to ALERT for group checkout-a
+10:07 — notification appears at permitted test destination
+10:20 — monitor signal meets recovery condition
 ```
 
-**Giữ câu hỏi rõ.** Nhóm muốn hiểu độ trễ chứ chưa quyết định rằng monitor sai. Ghi phiên bản query, window/delay, aggregation và missing data ở thời điểm đó.
+**Keep the question clear.** The team wants to understand latency rather than assuming the monitor is broken. Record the query version, window/delay, aggregation, and missing-data settings at that time.
 
-**Xem ba lớp graph.** Chọn group checkout-a, xem source, evaluation và transition. Đừng dùng source graph của toàn service để so một evaluation theo host mà không thu hẹp phạm vi.
+**Inspect three graph layers.** Pick group `checkout-a`, view source, evaluation, and transitions. Do not use a service-wide source graph to compare against a per-host evaluation without narrowing scope.
 
-**Tái dựng một điểm.** Lấy evaluation ở 10:06, xác định cửa sổ đã lùi theo delay và các dữ liệu có thể đã tới. Kiểm tra arithmetic/rollup nếu giá trị không giống điểm source nhìn bằng mắt.
+**Reconstruct one point.** Take the 10:06 evaluation, determine the delay-shifted window, and inspect data that could have arrived. Check arithmetic/rollup if values do not match eyeballed source points.
 
-**Đo hai độ trễ.** Theo mốc minh họa, tới ALERT là 6 phút, tới nơi nhận là 7 phút. Cần thêm bằng chứng nếu muốn quy một phần cụ thể cho ingestion, evaluation hoặc delivery.
+**Measure two latencies.** On these illustrative marks, time to ALERT is 6 minutes and time to destination is 7 minutes. More evidence is needed before attributing exact portions to ingestion, evaluation, or delivery.
 
-**Thử candidate trên lịch sử.** Nếu đề xuất giảm window/delay, preview trên cùng tập có cả đỉnh ngắn và dữ liệu đến trễ. Ghi lợi ích phát hiện sớm cùng nguy cơ tăng nhiễu/no-data; không chỉ xem lại một incident.
+**Test candidates on history.** If proposing a shorter window/delay, preview on the same set containing both short spikes and late data. Note early-detection gains alongside noise/no-data risks; do not inspect just one incident.
 
-**Kết luận trong phạm vi.** Có thể xác định cấu hình đánh giá phù hợp nhưng phát hiện chậm so với mục tiêu, hoặc phát hiện đúng lúc nhưng delivery chậm. Hai kết luận dẫn tới hai phần việc khác nhau.
+**Conclude within scope.** You might find evaluation settings fit yet detect slowly relative to goals, or detect on time yet deliver slowly. Two conclusions lead to two different pieces of work.
 
-Không cần gây lại sự cố trên hệ thống thật để có bước phân tích ban đầu. Dùng lịch sử có nguồn gốc rõ và ghi phần runtime cần kiểm chứng riêng nếu được giao tiếp.
+You do not need to reproduce a live outage on a real system for initial analysis. Use well-sourced history and document runtime parts needing separate verification if assigned further.
 
-## 18. Bài thực hành từ lịch sử được phép truy cập
+## 18. Practice Exercise Using Permitted History
 
-**Bước 1 — Chọn một monitor và mục tiêu.** Ghi loại monitor, người sở hữu, câu hỏi cần phát hiện và hành động khi alert. Dùng tài nguyên trong phạm vi được giao.
+**Step 1 — Pick a monitor and goal.** Record monitor type, owner, detection question, and alert action. Use resources within your assigned scope.
 
-**Bước 2 — Giữ baseline.** Lưu tham chiếu cấu hình/query/options theo quy trình của dự án. Ghi lúc lấy cấu hình; không giả định nó đã giữ nguyên suốt lịch sử.
+**Step 2 — Preserve baseline.** Save config/query/options references per project procedure. Record when config was captured; do not assume it stayed unchanged across history.
 
-**Bước 3 — Chọn dữ liệu thật để đọc.** Lấy các đoạn bình thường, sự cố đã biết, đỉnh dự kiến, hồi phục và mất/trễ dữ liệu nếu có. Chỉ đọc thông tin được phép và không mở rộng thời gian/nguồn ngoài nhu cầu.
+**Step 3 — Select real data to inspect.** Pull normal spans, known incidents, expected spikes, recovery, and missing/late data if present. Read only permitted info and avoid expanding time/sources beyond need.
 
-**Bước 4 — Gán nhãn độc lập.** Dùng incident/ticket/timeline hoặc bằng chứng phù hợp, ghi mốc/group và mức chắc chắn. Tách phần chưa thể xác minh.
+**Step 4 — Label independently.** Use incident/ticket/timeline or fitting evidence; record timestamps/groups and confidence. Separate unverified parts.
 
-**Bước 5 — Đối chiếu source/evaluation/transitions.** Tính lại ít nhất một điểm khó hiểu với window/filter/aggregation khớp. Ghi các khác biệt không tái dựng được, gồm backfill hoặc cấu hình cũ chưa đủ thông tin.
+**Step 5 — Reconcile source/evaluation/transitions.** Recompute at least one puzzling point with matching window/filter/aggregation. Note unreproducible differences, including backfill or unknown historical configs.
 
-**Bước 6 — Preview candidate nếu cần.** Chỉ thay phần có mục đích, giữ candidate version và tập so sánh cố định. Đọc đúng/sai/bỏ sót theo episode, độ trễ và hồi phục.
+**Step 6 — Preview candidate if needed.** Change only targeted parts, keeping candidate version and comparison set fixed. Read TP/FP/FN by episode, latency, and recovery.
 
-**Bước 7 — Phân định thông báo.** Kiểm tra cấu hình và preview nội dung trước. Chỉ gửi thử khi phạm vi đã bao gồm người nhận/kênh đó; nếu không, ghi delivery chưa thử. Không tính thông báo thử vào các ca runtime.
+**Step 7 — Isolate notifications.** Check config and message preview first. Send test messages only when scope includes that recipient/channel; otherwise mark delivery untested. Exclude test messages from runtime counts.
 
-**Bước 8 — Báo cáo kết luận và giới hạn.** Ghi đã đọc lịch sử nào, cấu hình nào được preview, có triển khai hay chưa và các ca còn thiếu. Không báo monitor “đã kiểm thử đầy đủ” khi chưa có dữ liệu cho một nhánh quan trọng.
+**Step 8 — Report conclusions and limits.** State which history was read, which config was previewed, whether anything was deployed, and remaining missing cases. Do not report a monitor as "fully tested" when data for a key branch is absent.
 
-Một kết quả đủ cụ thể có dạng: “Đã đọc 3 đoạn lịch sử được phép và đối chiếu 2 group của baseline X. Candidate Y giảm episode báo thừa trong các đoạn đó nhưng bỏ sót một nhãn chưa chắc chắn. Chưa triển khai hoặc gửi test notification; cần thêm dữ liệu giờ cao điểm.”
+A sufficiently concrete outcome looks like: "Reviewed 3 permitted historical spans and reconciled 2 groups of baseline X. Candidate Y cut extra episodes in those spans yet missed one uncertain-labeled case. Not yet deployed or test-notified; peak-hour data still needed."
 
-Các bước trên là hướng dẫn học tập. Trong quá trình soạn bài này chưa có dữ liệu tài khoản, lịch sử thật hoặc test delivery nào được truy cập/thực hiện.
+These steps are learning guidance. While authoring this lesson, no real account data, real history, or test deliveries were accessed or executed.
 
-## 19. Mẫu báo cáo kiểm thử để bàn giao
+## 19. Test Report Handover Template
 
 ```text
-Mục tiêu monitor / hành động cần hỗ trợ:
-Người sở hữu:
+Monitor goal / action to support:
+Owner:
 Monitor ID / type:
-Baseline và candidate version:
+Baseline and candidate version:
 Query / scope / group keys:
 Window / aggregation / delay / full-window:
-Warning / critical / recovery / operator:
-Missing-data và vòng đời group:
+Warning / critical / recovery / operators:
+Missing-data and group lifecycle:
 
-Phạm vi lịch sử, thời gian và múi giờ:
-Nguồn nhãn tình huống và mức chắc chắn:
-Quy ước episode / cách ghép alert với tình huống:
-Dữ liệu hoặc cấu hình lịch sử chưa đủ:
+Historical span, timestamps, and timezone:
+Scenario label source and confidence:
+Episode convention / alert-to-scenario mapping:
+Insufficient historical data or config gaps:
 
-Source/evaluation/transition đã đối chiếu:
-Điểm evaluation đã tái dựng:
-TP / FP / FN / ca chưa chắc:
-Độ trễ tới trạng thái / tới thông báo:
-Nhiễu, hồi phục và độ phủ group:
-Kết quả so candidate trên cùng tập:
+Reconciled source/evaluation/transitions:
+Reconstructed evaluation point:
+TP / FP / FN / uncertain cases:
+Latency to state / to notification:
+Noise, recovery, and group coverage:
+Candidate comparison on the same set:
 
 Message preview:
-Test notification/delivery đã thử hay chưa:
-Test events, downtime và can thiệp thủ công được loại/ghi riêng:
-Trạng thái triển khai và quan sát runtime:
-Giới hạn còn lại / việc tiếp theo:
-Baseline và cách khôi phục:
+Whether test notification/delivery was tested:
+Test events, downtime, and manual interventions excluded/noted:
+Deployment status and runtime observation:
+Remaining limitations / next steps:
+Baseline and rollback plan:
 ```
 
-Kiểm thử monitor cần nối định nghĩa, dữ liệu, evaluation, trạng thái và hành động của người nhận. Dùng lịch sử có nhãn độc lập để tìm điểm mạnh và phần bỏ sót, rồi kiểm chứng runtime/thông báo trong phạm vi phù hợp. Kết luận có giá trị nhất là kết luận nói rõ điều đã quan sát, cấu hình được xét và giới hạn bằng chứng còn lại.
+Testing monitors requires connecting definition, data, evaluation, state, and recipient action. Use independently labeled history to uncover strengths and blind spots, then verify runtime/notifications within proper scope. The most valuable conclusion clearly states what was observed, which configuration was examined, and what evidence limitations remain.

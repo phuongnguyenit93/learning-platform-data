@@ -1,91 +1,91 @@
-# API tests cho HTTP, DNS, TCP, SSL và gRPC theo hỗ trợ
+# API tests for HTTP, DNS, TCP, SSL, and gRPC by support scope
 
-Một endpoint có thể nhận kết nối TCP nhưng trả lỗi ứng dụng. Một API có thể trả HTTP 200 trong khi nội dung sai. Một chứng chỉ có thể còn hạn nhưng tên miền đang trỏ tới địa chỉ không mong muốn. Muốn kiểm thử tổng hợp có ích, cần chọn đúng lớp giao thức và diễn đạt rõ điều kiện thành công.
+An endpoint can accept a TCP connection yet return an application error. An API can return HTTP 200 while the content is wrong. A certificate can still be valid by expiration date while the domain points to an unexpected address. For synthetic testing to be useful, you must choose the right protocol layer and clearly express the success conditions.
 
-Bài học thuộc chương **Kiểm thử tổng hợp**, hướng dẫn thiết kế Datadog Synthetic API tests cho HTTP, DNS, TCP, SSL/TLS và gRPC theo khả năng hỗ trợ của từng loại test. Nội dung kết hợp assertions, vị trí chạy, thời gian chờ, cảnh báo và cách nối bằng chứng với logs, APM, metrics để điều tra. Các tên dịch vụ, domain, địa chỉ, hợp đồng và ngưỡng trong bài là ví dụ tự dựng; không phải endpoint để gửi lưu lượng thử. Bài viết không tạo hoặc chạy test trên hệ thống thật.
+This lesson belongs to the **Synthetic Testing** chapter and guides you through designing Datadog Synthetic API tests for HTTP, DNS, TCP, SSL/TLS, and gRPC according to the supported capabilities of each test type. The content combines assertions, execution locations, timeouts, alerting, and how to correlate evidence with logs, APM, and metrics for investigation. The service names, domains, addresses, contracts, and thresholds in this article are fabricated examples; they are not endpoints for sending test traffic. This article does not create or run tests on real systems.
 
-## 1. Synthetic API test kiểm tra một hợp đồng từ một vị trí
+## 1. A Synthetic API test verifies one contract from one location
 
-Synthetic Monitoring tạo các yêu cầu hoặc hành động mô phỏng để kiểm tra hệ thống chủ động. Datadog cung cấp nhiều loại API test, trong đó có năm loại của bài này; API test đơn và multistep test có mục tiêu khác nhau. Xem [Getting Started with API Tests](https://docs.datadoghq.com/getting_started/synthetics/api_test/).
+Synthetic Monitoring generates simulated requests or actions to proactively check systems. Datadog provides several API test types, including the five types in this lesson; single API tests and multistep tests have different goals. See [Getting Started with API Tests](https://docs.datadoghq.com/getting_started/synthetics/api_test/).
 
-Một phát biểu kiểm thử tốt có dạng:
+A good test statement takes the form:
 
 ```text
-Từ vị trí L, theo lịch F,
-phát yêu cầu R tới đích D với danh tính thử nghiệm I;
-coi lần chạy đạt nếu các điều kiện A đều thỏa mãn;
-phân tích hoặc cảnh báo theo chính sách P.
+From location L, on schedule F,
+send request R to target D using test identity I;
+consider the run passed if all conditions A are satisfied;
+analyze or alert according to policy P.
 ```
 
-Đây là hợp đồng quan sát. Kết quả pass chỉ nói rằng yêu cầu đã chọn thỏa điều kiện từ vị trí và thời điểm đó. Nó không chứng minh mọi người dùng, mọi DNS resolver, mọi thao tác nghiệp vụ hoặc mọi phiên bản ứng dụng đều hoạt động tốt.
+This is an observation contract. A passing result only states that the selected request satisfied the conditions from that location at that point in time. It does not prove that all users, all DNS resolvers, all business workflows, or all application versions are working properly.
 
-Ví dụ, một GET đọc danh mục chạy mỗi vài phút có thể phát hiện endpoint không phản hồi khi website chưa có khách truy cập. Nó không kiểm tra được toàn bộ tương tác trình duyệt như nút bấm, JavaScript, bố cục hay tình trạng đăng nhập của người dùng thật.
+For example, a catalog read GET running every few minutes can detect an unresponsive endpoint when the website has no visitors yet. It cannot check full browser interactions such as buttons, JavaScript, layout, or real user login state.
 
-Đặt Synthetic cạnh RUM và APM: Synthetic cho một phép đo có chủ đích; RUM cho trải nghiệm quan sát được từ người dùng; APM giải thích phần backend đã được instrument. Ba tín hiệu bổ sung phạm vi quan sát cho nhau.
+Place Synthetic alongside RUM and APM: Synthetic provides an intentional measurement; RUM shows observed experience from users; APM explains the instrumented backend. The three signals complement each other's observation coverage.
 
-## 2. Chọn loại test theo câu hỏi cần trả lời
+## 2. Choose the test type based on the question to answer
 
-| Loại test | Câu hỏi trực tiếp | Đầu vào trọng tâm | Kết luận không nên suy ra chỉ từ test này |
+| Test type | Direct question | Key inputs | Conclusion you should not infer from this test alone |
 | --- | --- | --- | --- |
-| HTTP | Endpoint trả response đúng hợp đồng và đủ nhanh không? | URL, method, headers, auth, body | Toàn bộ giao diện web hoạt động |
-| DNS | Resolver được chọn trả bản ghi mong đợi đủ nhanh không? | Domain, DNS server/port, assertions bản ghi | API phục vụ nội dung đúng |
-| TCP | Thiết lập kết nối tới host:port có được không? | Host, port, timeout | Giao thức ứng dụng và nghiệp vụ đều tốt |
-| SSL | TLS handshake và chứng chỉ có đáp ứng điều kiện không? | Host, port, server name, chính sách TLS/cert | Đã kiểm toán đầy đủ bảo mật TLS |
-| gRPC | Unary RPC hoặc health check được hỗ trợ có đạt không? | Host:port, service/method, schema hoặc health service | Mọi RPC và streaming đều hoạt động |
+| HTTP | Does the endpoint return a response matching the contract and fast enough? | URL, method, headers, auth, body | The entire web UI works |
+| DNS | Does the selected resolver return the expected records fast enough? | Domain, DNS server/port, record assertions | The API serves the right content |
+| TCP | Can a connection be established to host:port? | Host, port, timeout | Application protocol and business logic are healthy |
+| SSL | Do the TLS handshake and certificate meet conditions? | Host, port, server name, TLS/cert policy | Full TLS security audit is complete |
+| gRPC | Does a supported unary RPC or health check pass? | Host:port, service/method, schema or health service | All RPCs and streaming work |
 
-Các loại trên là những phép thử riêng, không phải một thang thay thế nhau. Khi HTTP đã bao gồm việc lấy dữ liệu qua HTTPS, DNS/TCP/TLS tests vẫn có thể hữu ích để khoanh lớp hỏng; không nhất thiết tạo mọi loại cho mọi endpoint.
+The types above are separate probes, not a hierarchy where one replaces another. While HTTP already includes fetching data over HTTPS, DNS/TCP/TLS tests can still be useful for isolating the failing layer; you do not necessarily need to create every type for every endpoint.
 
-Ví dụ, ưu tiên HTTP để giám sát hợp đồng đọc danh mục, SSL để theo dõi hạn chứng chỉ trước khi có sự cố, và DNS test riêng khi việc chuyển bản ghi cần quan sát theo resolver. Chọn bằng nhu cầu phát hiện và người có thể xử lý kết quả.
+For example, prioritize HTTP to monitor the catalog read contract, SSL to track certificate expiration before an incident occurs, and a separate DNS test when record cutovers need to be observed per resolver. Choose based on detection needs and who can act on the results.
 
-## 3. Ghi một bản thiết kế trước khi cấu hình
+## 3. Write a design specification before configuring
 
-Mẫu sau là kế hoạch tự dựng, không phải JSON/YAML nhập trực tiếp vào Datadog:
+The following template is a fabricated plan, not JSON/YAML to import directly into Datadog:
 
 ```text
-Tên: lab-catalog-http-read
-Mục đích: Đọc được mặt hàng giả qua API danh mục
-Owner: Nhóm catalog
-Phạm vi: env:lab, service:catalog-api, team:catalog
-Đích: GET /synthetic/catalog/items/synthetic-item-001
-Danh tính: Tài khoản hoặc token lab chỉ có quyền đọc cần thiết
-Vị trí: Một location có đường mạng tới endpoint lab
-Timeout request: 5 giây, ngưỡng response time: 800 ms
-Điều kiện: HTTP 200; JSON đúng trường item; available đúng kỳ vọng
-Lịch: 5 phút/lần trong cửa sổ lab đã thống nhất
-Dữ liệu: Chỉ mặt hàng giả ổn định
-Khi kết thúc: Pause test hoặc giữ theo quyết định owner
+Name: lab-catalog-http-read
+Purpose: Read a synthetic item through the catalog API
+Owner: Catalog team
+Scope: env:lab, service:catalog-api, team:catalog
+Target: GET /synthetic/catalog/items/synthetic-item-001
+Identity: Lab account or token with only the required read permissions
+Location: A location with network reachability to the lab endpoint
+Request timeout: 5 seconds, response time threshold: 800 ms
+Conditions: HTTP 200; JSON has expected item field; available matches expectation
+Schedule: Every 5 minutes during the agreed lab window
+Data: Only stable synthetic items
+On completion: Pause the test or keep it per owner decision
 ```
 
-Timeout, ngưỡng và lịch ở đây chỉ minh họa, không phải mặc định hoặc khuyến nghị chung của Datadog. Chúng phải phù hợp với hợp đồng và điều kiện mạng của hệ thống học viên.
+The timeouts, thresholds, and schedules here are illustrative only, not Datadog defaults or universal recommendations. They must match the contract and network conditions of the learner's system.
 
-Tên test nên cho biết mục tiêu, còn tag ổn định giúp lọc theo môi trường, service và nhóm. Không đưa token, email khách hàng hoặc ID duy nhất của mỗi lần chạy vào tên/tag để mô tả test.
+The test name should indicate its goal, while stable tags help filter by environment, service, and team. Do not put tokens, customer emails, or per-run unique IDs into test names or tags to describe a test.
 
-Nếu chưa xác định một lần fail đòi hỏi hành động gì, bổ sung mục đích và owner trước. Một test tạo kết quả đều đặn nhưng không ai biết nó đang bảo vệ điều gì sẽ khó vận hành khi số lượng test tăng lên.
+If you have not yet defined what action a failure requires, clarify the purpose and owner first. A test that produces results regularly without anyone knowing what it protects becomes difficult to operate as the number of tests grows.
 
-## 4. Vị trí chạy là một phần của hợp đồng
+## 4. Execution location is part of the contract
 
-Managed location phù hợp với phép đo tới đích có thể truy cập từ vị trí đó. Private location cho phép chạy worker trong mạng có đường tới endpoint nội bộ. Worker nhận cấu hình và gửi kết quả về Datadog; khả năng tới đích vẫn phụ thuộc mạng, DNS và chính sách tại nơi worker chạy. Xem [Run Synthetic Tests from Private Locations](https://docs.datadoghq.com/synthetics/platform/private_locations/).
+Managed locations are suitable for measurements targeting destinations reachable from those locations. Private locations allow running workers in a network with reachability to internal endpoints. The worker pulls configurations and sends results back to Datadog; reachability to the target still depends on network, DNS, and policies where the worker runs. See [Run Synthetic Tests from Private Locations](https://docs.datadoghq.com/synthetics/platform/private_locations/).
 
 ```mermaid
 flowchart LR
-    ML[Managed location] --> EDGE[Đích public hoặc edge cho phép]
-    PL[Private location trong mạng lab] --> INT[Endpoint nội bộ]
-    DD[Datadog quản lý cấu hình] --> PL
-    PL -->|Kết quả chạy| DD
-    ML -->|Kết quả chạy| DD
+    ML[Managed location] --> EDGE[Public or permitted edge target]
+    PL[Private location in lab network] --> INT[Internal endpoint]
+    DD[Datadog manages configuration] --> PL
+    PL -->|Run results| DD
+    ML -->|Run results| DD
 ```
 
-Không dùng URL `localhost` của máy học viên rồi giả định managed location sẽ gọi vào máy đó. Tên host và địa chỉ được diễn giải từ môi trường thực thi test; loopback ở worker là loopback của chính worker.
+Do not use a `localhost` URL from a learner's laptop and assume a managed location will call into that machine. Hostnames and addresses are resolved from the test execution environment; loopback on the worker is the worker's own loopback.
 
-Khi chọn nhiều location, hỏi chúng đại diện đường mạng nào: người dùng ngoài internet, mạng doanh nghiệp, một vùng cloud hay mạng gần backend. Hai location cùng bị ảnh hưởng bởi một egress proxy không tạo ra hai bằng chứng độc lập hoàn toàn.
+When choosing multiple locations, ask what network path they represent: external internet users, corporate network, a cloud region, or a network close to the backend. Two locations affected by the same egress proxy do not provide two completely independent pieces of evidence.
 
-Với endpoint nội bộ, kiểm tra thêm resolver và phiên bản worker hỗ trợ tính năng cần dùng. Không đưa endpoint nội bộ ra public chỉ để thuận tiện tạo test; chọn nơi chạy có quyền truy cập phù hợp với kiến trúc lab.
+For internal endpoints, also verify the resolver and that the worker version supports the required features. Do not expose an internal endpoint publicly just for convenience in creating a test; choose an execution location with access appropriate for the lab architecture.
 
-## 5. HTTP: kiểm tra nội dung, trạng thái và thời gian
+## 5. HTTP: verify content, status, and timing
 
-HTTP test hỗ trợ kiểm tra response qua status code, header, body và response time; các điều kiện body có thể dùng JSONPath hoặc JSON Schema theo lựa chọn hỗ trợ. Xem [HTTP Testing](https://docs.datadoghq.com/synthetics/api_tests/http_tests/).
+HTTP tests support checking responses via status code, headers, body, and response time; body conditions can use JSONPath or JSON Schema as supported options. See [HTTP Testing](https://docs.datadoghq.com/synthetics/api_tests/http_tests/).
 
-Giả sử API đọc mặt hàng lab có response dự kiến do nhóm định nghĩa:
+Suppose the lab item read API has an expected response defined by the team:
 
 ```json
 {
@@ -95,129 +95,129 @@ Giả sử API đọc mặt hàng lab có response dự kiến do nhóm định 
 }
 ```
 
-Tạo nhóm điều kiện logic sau trong giao diện assertions, chọn operator và kiểu dữ liệu tương ứng:
+Create the following logical assertion group in the assertions UI, selecting the corresponding operators and data types:
 
-| Điều kiện của ví dụ | Mục đích |
+| Example condition | Purpose |
 | --- | --- |
-| Status code bằng 200 | Bắt response không theo status thành công dự kiến |
-| Header `content-type` chứa `application/json` | Cho phép tham số charset nhưng vẫn kiểm tra loại nội dung |
-| JSONPath `$.itemId` bằng `synthetic-item-001` | Xác nhận đúng đối tượng lab |
-| JSONPath `$.available` bằng boolean `true` | Xác nhận một thuộc tính nghiệp vụ đã thống nhất |
-| Response time nhỏ hơn 800 ms | Phát hiện chậm theo ngưỡng minh họa |
+| Status code is 200 | Catch responses that do not match the expected success status |
+| Header `content-type` contains `application/json` | Allow charset parameters while still checking content type |
+| JSONPath `$.itemId` equals `synthetic-item-001` | Confirm the exact lab object |
+| JSONPath `$.available` equals boolean `true` | Confirm an agreed business attribute |
+| Response time is less than 800 ms | Detect slowness against the illustrative threshold |
 
-Đây là bộ assertion do người học thiết kế, không phải kết quả quan sát được. Đừng lấy response hiện tại làm chuẩn một cách máy móc: endpoint trả một trang đăng nhập HTTP 200 vẫn có thể tạo assertion sai nếu chấp nhận nguyên response ấy.
+This is an assertion set designed by the learner, not an observed result. Do not blindly take the current response as the baseline: an endpoint returning an HTTP 200 login page can still generate wrong assertions if that response is accepted as-is.
 
-Với dữ liệu động, kiểm tra trường ổn định, kiểu dữ liệu và quan hệ có ý nghĩa. Không buộc timestamp của mọi response bằng timestamp lúc tạo test. Không kiểm tra hash toàn bộ body nếu payload có trường đổi hợp lệ ở mỗi lần gọi.
+For dynamic data, check stable fields, data types, and meaningful relationships. Do not force every response's timestamp to equal the timestamp at test creation time. Do not hash the entire body if the payload contains fields that legitimately change on every call.
 
-Endpoint health cần hợp đồng rõ: nó chứng minh process sống, dependency sẵn sàng hay khả năng đọc dữ liệu? Một body `ok` không tự chứng minh những dependency mà endpoint không kiểm tra.
+A health endpoint needs a clear contract: does it prove the process is alive, dependencies are ready, or data can be read? A body of `ok` does not automatically prove dependencies that the endpoint does not check.
 
-## 6. HTTP: giữ chính sách redirect, auth và TLS rõ ràng
+## 6. HTTP: keep redirect, auth, and TLS policies explicit
 
-HTTP test có các tùy chọn như follow redirects, timeout, headers, auth và kiểm tra chứng chỉ. Assertions được thêm từ response xem trước cần được rà lại theo mục tiêu. Xem [cấu hình HTTP test](https://docs.datadoghq.com/synthetics/api_tests/http_tests/).
+HTTP tests have options such as follow redirects, timeout, headers, auth, and certificate checks. Assertions added from a preview response should be reviewed against the goal. See [HTTP test configuration](https://docs.datadoghq.com/synthetics/api_tests/http_tests/).
 
-Nếu mục tiêu là API trả trực tiếp JSON ở URL cố định, redirect bất ngờ có thể là tín hiệu cần phát hiện. Nếu mục tiêu cho phép redirect, xác định rõ response cuối nào được chấp nhận. Việc đi tới một trang login và nhận 200 không chứng minh API đã phục vụ người gọi có quyền.
+If the goal is an API returning JSON directly at a fixed URL, an unexpected redirect may be a signal to detect. If the goal allows redirects, explicitly define which final response is accepted. Following redirects to a login page and receiving 200 does not prove the API served an authorized caller.
 
-Lỗi 401/403 có thể là credential thử hết hạn, scope thiếu hoặc hệ thống xác thực đang gặp vấn đề. Ghi lại danh tính và cách cấp credential để phân biệt với lỗi endpoint. Không đổi kỳ vọng thành chấp nhận mọi status chỉ để test chuyển xanh.
+A 401/403 error can mean the test credential expired, scopes are missing, or the authentication system has an issue. Document the identity and how credentials are provisioned to distinguish this from endpoint failures. Do not change expectations to accept any status just to turn the test green.
 
-Đối với HTTPS, giữ việc kiểm tra chứng chỉ phù hợp với người dùng mục tiêu. Bỏ qua lỗi chứng chỉ có thể dùng trong một chẩn đoán lab tách biệt có giải thích, nhưng không được dùng kết quả đó làm bằng chứng endpoint có chứng chỉ hợp lệ.
+For HTTPS, keep certificate checks aligned with the target user base. Skipping certificate checks may be used in a separate, documented lab diagnostic, but that result must not be used as evidence that the endpoint has a valid certificate.
 
-API HTTP test không phải trình duyệt chạy JavaScript. Một endpoint qua được phép thử HTTP không chứng minh browser vượt qua CORS, render đúng hay giữ phiên đăng nhập đúng. Chọn Browser test cho câu hỏi trải nghiệm cần môi trường browser.
+An HTTP API test is not a browser running JavaScript. Passing an HTTP probe does not prove a browser passes CORS, renders properly, or maintains login sessions correctly. Choose a Browser test for experience questions requiring a browser environment.
 
-## 7. DNS: chỉ rõ domain, resolver và bản ghi kỳ vọng
+## 7. DNS: specify domain, resolver, and expected records
 
-DNS test hỗ trợ các điều kiện cho A, AAAA, CNAME, MX, NS và TXT; có thể yêu cầu ít nhất một bản ghi hoặc mọi bản ghi được trả về thỏa điều kiện. SOA không được hỗ trợ trong loại test này theo [DNS Testing](https://docs.datadoghq.com/synthetics/api_tests/dns_tests/).
+DNS tests support conditions for A, AAAA, CNAME, MX, NS, and TXT; you can require at least one record or every returned record to satisfy a condition. SOA is not supported in this test type according to [DNS Testing](https://docs.datadoghq.com/synthetics/api_tests/dns_tests/).
 
-Ghi rõ DNS server và port khi mục tiêu phụ thuộc resolver. Đừng giả định giá trị resolver mặc định của test giống cấu hình DNS trên laptop hoặc container ứng dụng. Với DNS nội bộ, location và resolver cần cùng tiếp cận được vùng DNS phù hợp.
+Specify the DNS server and port when the target depends on the resolver. Do not assume the test's default resolver value matches the DNS configuration on a laptop or application container. For internal DNS, both the location and resolver must be able to reach the appropriate DNS zone.
 
-Hai câu hỏi sau cần được giữ riêng:
+Keep these two questions separate:
 
-- Resolver nội bộ có trả tên service nội bộ theo mong đợi không?
-- Resolver được người dùng public sử dụng có thấy bản ghi public mong đợi không?
+- Does the internal resolver return the expected internal service name?
+- Does the resolver used by public users see the expected public record?
 
-Một tên miền split-horizon có thể trả đáp án khác nhau một cách hợp lệ ở hai phía. Test fail vì đối chiếu đáp án public với resolver nội bộ là lỗi thiết kế kỳ vọng, chưa phải sự cố DNS.
+A split-horizon domain can legitimately return different answers on the two sides. A test failing because it compares a public answer against an internal resolver is an expectation design error, not yet a DNS incident.
 
-Đối với CDN, DNS có thể thay đổi theo vị trí và thời gian. Chỉ cố định IP khi hợp đồng quản lý đòi hỏi IP đó; nếu hạ tầng cho phép một tập địa chỉ hoặc tên đích, diễn đạt điều kiện phù hợp với tập hợp được phép.
+For CDNs, DNS can vary by location and time. Only pin IPs when the operational contract requires those exact IPs; if the infrastructure permits a set of addresses or target names, express the condition to match the allowed set.
 
-## 8. DNS: “có một đáp án đúng” khác “không có đáp án ngoài tập”
+## 8. DNS: "at least one valid answer" differs from "no answers outside the set"
 
-Giả sử một domain lab phải trả A record trong tập hai IP minh họa `198.51.100.21` và `198.51.100.22`. Đây là địa chỉ dành cho tài liệu, không phải đích để thực hành kết nối.
+Suppose a lab domain must return an A record within the set of two illustrative IPs `198.51.100.21` and `198.51.100.22`. These are documentation-reserved addresses, not targets for practicing live connections.
 
-| Đáp án nhận được | Ít nhất một IP thuộc tập | Mọi IP thuộc tập |
+| Answer received | At least one IP in set | Every IP in set |
 | --- | --- | --- |
-| Chỉ `.21` | Đạt | Đạt |
-| `.21` và `.22` | Đạt | Đạt |
-| `.21` và một IP ngoài tập | Đạt | Không đạt |
-| Chỉ một IP ngoài tập | Không đạt | Không đạt |
+| Only `.21` | Pass | Pass |
+| `.21` and `.22` | Pass | Pass |
+| `.21` and an out-of-set IP | Pass | Fail |
+| Only an out-of-set IP | Fail | Fail |
 
-Hai điều kiện nói những điều khác nhau. Nếu mục tiêu cấm đáp án ngoài tập, chỉ yêu cầu “ít nhất một” sẽ bỏ sót đáp án lẫn sai. Nếu muốn xác nhận domain có bản ghi A hợp lệ, kiểm tra rõ sự hiện diện của đáp án cần thiết; đừng suy luận từ một điều kiện áp dụng lên tập rỗng.
+The two conditions say different things. If the goal forbids out-of-set answers, requiring only "at least one" will miss mixed wrong answers. If you want to confirm the domain has a valid A record, explicitly verify the presence of the required answer; do not infer presence from a condition applied to an empty set.
 
-Khi dùng regex để biểu diễn tập địa chỉ trong ví dụ, mẫu cần phân biệt dấu chấm với ký tự bất kỳ và cần ràng buộc toàn giá trị:
+When using regex to represent the address set in the example, the pattern needs to distinguish dots from wildcards and anchor the full value:
 
 ```text
 ^(198\.51\.100\.21|198\.51\.100\.22)$
 ```
 
-Đây chỉ là biểu thức cho tập IP của tình huống tự dựng. Đối chiếu preview và cách operator xử lý giá trị thực trước khi dùng trong lab; không áp nó vào CDN có danh sách IP thay đổi.
+This is only an expression for the fabricated scenario's IP set. Check the preview and how the operator handles actual values before using it in the lab; do not apply it to a CDN with a changing IP list.
 
-Nếu kết quả thay đổi sau chuyển DNS, đối chiếu resolver, cache, TTL và cửa sổ thay đổi. Một lần query không mô tả toàn bộ quá trình lan truyền DNS, cũng không chứng minh mọi resolver trên internet đã nhìn thấy cùng đáp án.
+If results change after a DNS cutover, check the resolver, cache, TTL, and change window. A single query does not describe the entire DNS propagation process, nor does it prove every resolver on the internet sees the same answer.
 
-## 9. TCP: kiểm tra kết nối, giữ đúng ranh giới
+## 9. TCP: check connectivity while respecting boundaries
 
-TCP test nhận host và port, hỗ trợ điều kiện connection như `established`, `refused`, `timeout`, response time và tùy chọn theo dõi network hops. Xem [TCP Testing](https://docs.datadoghq.com/synthetics/api_tests/tcp_tests/).
+A TCP test takes a host and port and supports connection conditions such as `established`, `refused`, `timeout`, response time, and optional network hops tracking. See [TCP Testing](https://docs.datadoghq.com/synthetics/api_tests/tcp_tests/).
 
-Ví dụ, test TCP tới port 443 đạt chỉ cho biết phép kết nối TCP đã thành công theo điều kiện của test. Nó chưa xác minh chứng chỉ TLS, HTTP status, dữ liệu JSON hoặc quyền gọi API.
+For example, a passing TCP test to port 443 only tells you that establishing a TCP connection succeeded under the test's conditions. It has not verified the TLS certificate, HTTP status, JSON data, or API authorization.
 
-Nếu TCP bị `refused`, đích hoặc thành phần trên đường đi đã chủ động từ chối kết nối. Nếu timeout, nhiều khả năng vẫn cần phân biệt route, firewall, đích không phản hồi hoặc tài nguyên tại nơi chạy test. Không gắn ngay timeout với “server tắt” khi chưa có bằng chứng ở ranh giới tiếp theo.
+If TCP is `refused`, the destination or an element on the path actively rejected the connection. If it times out, you likely still need to distinguish routing, firewalling, an unresponsive destination, or resources at the test runner. Do not immediately equate timeout with "server down" without evidence at the next boundary.
 
-TCP 53 cũng không tương đương một phép query DNS thông thường của ứng dụng. Cần loại test DNS khi mục tiêu là bản ghi hoặc thời gian phân giải, thay vì chỉ hỏi port TCP có nhận kết nối hay không.
+TCP 53 is also not equivalent to a normal application DNS query. You need the DNS test type when the goal is records or resolution time, rather than simply asking whether the TCP port accepts connections.
 
-Nếu bật network hops, đọc nó như thông tin phục vụ điều tra đường đi. Số hop không tự là một ngân sách độ trễ hoặc bằng chứng route an toàn. Tránh nhầm TTL dùng trong khám phá hop với TTL cache của DNS record.
+If network hops are enabled, read them as information to aid path investigation. Hop count is not by itself a latency budget or proof of a safe route. Avoid confusing the TTL used in hop discovery with the DNS record cache TTL.
 
-TCP test phù hợp làm bằng chứng bổ sung khi một phép HTTP/gRPC thất bại và cần khoanh việc thiết lập kết nối từ cùng mạng đo.
+A TCP test is useful as supplementary evidence when an HTTP/gRPC check fails and you need to isolate connection establishment from the same measurement network.
 
-## 10. SSL: chứng chỉ, server name và phạm vi TLS
+## 10. SSL: certificates, server name, and TLS scope
 
-Datadog gọi loại test là **SSL**, còn kết nối được kiểm tra là TLS. Test có các tùy chọn host, port, Server Name và điều kiện như thời gian còn hạn chứng chỉ, property, response time, minimum/maximum TLS version. Xem [SSL Testing](https://docs.datadoghq.com/synthetics/api_tests/ssl_tests/).
+Datadog names the test type **SSL**, while the checked connection is TLS. The test has options for host, port, Server Name, and conditions such as certificate expiration time, properties, response time, and minimum/maximum TLS version. See [SSL Testing](https://docs.datadoghq.com/synthetics/api_tests/ssl_tests/).
 
-Một kế hoạch lab có thể yêu cầu:
+A lab plan might require:
 
 ```text
-Đích: Host lab và port TLS thực tế
-Server Name: Tên phục vụ chứng chỉ dự kiến trên endpoint
-Certificate: Hợp lệ theo chính sách kiểm tra đã chọn
-Expiration: Còn hơn 21 ngày, ngưỡng minh họa
-TLS: Điều kiện phiên bản phù hợp với chính sách nhóm
-Location: Nơi đại diện đường truy cập cần quan sát
+Target: Actual lab host and TLS port
+Server Name: Expected certificate serving name on the endpoint
+Certificate: Valid per the selected verification policy
+Expiration: More than 21 days remaining, illustrative threshold
+TLS: Version condition matching team policy
+Location: Place representing the access path to observe
 ```
 
-Nếu nhiều tên dịch vụ dùng chung IP:port, Server Name ảnh hưởng việc server chọn chứng chỉ trong handshake. Khi thay host bằng IP để chẩn đoán, giữ tên server theo mục tiêu đo; không coi chứng chỉ mặc định của IP là chứng chỉ mà client theo hostname luôn nhận được.
+If multiple service names share the same IP:port, Server Name affects which certificate the server selects during the handshake. When substituting an IP for the host to diagnose, keep the server name matching the measurement target; do not assume the IP's default certificate is the certificate clients always receive by hostname.
 
-Tài liệu hiện hành nêu SSL test kết nối bằng TLS 1.2 hoặc 1.3 và không kiểm tra TLS 1.0/1.1. Do đó assertion minimum TLS version của test không chứng minh phiên bản cũ đã bị vô hiệu hóa. Xem [giới hạn phiên bản trong SSL Testing](https://docs.datadoghq.com/synthetics/api_tests/ssl_tests/).
+Current documentation states that SSL tests connect using TLS 1.2 or 1.3 and do not test TLS 1.0/1.1. Therefore, the test's minimum TLS version assertion does not prove older versions are disabled. See [version limitations in SSL Testing](https://docs.datadoghq.com/synthetics/api_tests/ssl_tests/).
 
-Còn hạn và hợp lệ là hai chiều khác nhau. Chứng chỉ có thể chưa tới ngày hết hạn nhưng sai tên hoặc thiếu chain phù hợp. Không tắt kiểm tra chứng chỉ rồi báo cáo test xanh như bằng chứng xác thực TLS.
+Not expired and valid are two different dimensions. A certificate may not have reached its expiration date yet have the wrong name or be missing a proper chain. Do not disable certificate validation and report a green test as proof of TLS verification.
 
-Nếu cần đánh giá đầy đủ cipher suites, mọi phiên bản cũ, chính sách thu hồi hoặc nhiều đường edge, dùng phương pháp và công cụ chuyên biệt theo chính sách nhóm. Một SSL Synthetic test bảo vệ các điều kiện đã đặt trong phạm vi hỗ trợ của nó.
+If you need to fully assess cipher suites, all legacy versions, revocation policies, or multiple edge paths, use specialized methods and tools per team policy. A Synthetic SSL test protects the configured conditions within its supported scope.
 
-## 11. gRPC: chọn behavior check hoặc health check
+## 11. gRPC: choose behavior check or health check
 
-Datadog có hai hướng: **Behavior Check** gọi một unary method và **Health Check** dùng giao thức health checking. Behavior check dùng server reflection hoặc file `.proto` để chọn service/method và request. Streaming methods chưa được hỗ trợ trong loại test này theo [gRPC Testing](https://docs.datadoghq.com/synthetics/api_tests/grpc_tests/).
+Datadog offers two approaches: **Behavior Check** calls a unary method, and **Health Check** uses the health checking protocol. Behavior check uses server reflection or a `.proto` file to select the service/method and request. Streaming methods are not yet supported in this test type according to [gRPC Testing](https://docs.datadoghq.com/synthetics/api_tests/grpc_tests/).
 
-Vì vậy, xác định loại RPC trước khi cấu hình:
+Therefore, identify the RPC type before configuring:
 
-| Mục tiêu | Cách tiếp cận trong phạm vi bài |
+| Goal | Approach within this lesson's scope |
 | --- | --- |
-| Một unary method trả thông tin mặt hàng giả | Behavior check và assertions response |
-| Dịch vụ tự công bố khả năng phục vụ | Health check khi server triển khai health service |
-| Server/client/bidirectional streaming | Không diễn giải test unary như kiểm thử luồng đó |
-| Chỉ xem port gRPC nhận TCP không | TCP test bổ sung, chưa thay thế gRPC check |
+| A unary method returning synthetic item info | Behavior check and response assertions |
+| Service self-reporting serving capability | Health check when the server implements the health service |
+| Server/client/bidirectional streaming | Do not interpret unary tests as testing those streams |
+| Only checking whether the gRPC port accepts TCP | Supplementary TCP test, does not replace a gRPC check |
 
-Reflection là khả năng server cung cấp mô tả service, không phải điều bắt buộc phải mở public. Nếu kiến trúc không bật reflection, chuẩn bị schema phù hợp qua lựa chọn được hỗ trợ thay vì thay đổi chính sách server cho thuận tiện kiểm thử.
+Reflection is the server's capability to expose service descriptions, not something required to be publicly open. If the architecture does not enable reflection, prepare the appropriate schema via supported options rather than changing server policy for testing convenience.
 
-Tên service/method, metadata xác thực, TLS và endpoint phải khớp hợp đồng thực. Một host có port lắng nghe nhưng gateway không route đúng gRPC method vẫn có thể khiến behavior check thất bại.
+Service/method names, auth metadata, TLS, and endpoint must match the real contract. A host with a listening port whose gateway does not route the gRPC method properly can still cause a behavior check to fail.
 
-## 12. Ví dụ unary gRPC với hợp đồng tự dựng
+## 12. Unary gRPC example with a fabricated contract
 
-Schema dưới đây được viết cho bài học, không phải dịch vụ có sẵn:
+The schema below was written for this lesson, not an existing live service:
 
 ```proto
 syntax = "proto3";
@@ -237,7 +237,7 @@ message GetProductResponse {
 }
 ```
 
-Khi lab triển khai contract này, chọn method `demo.catalog.v1.Catalog/GetProduct` theo cách giao diện hiển thị service/method. Request minh họa:
+When the lab implements this contract, select the `demo.catalog.v1.Catalog/GetProduct` method according to how the UI displays service/method. Illustrative request:
 
 ```json
 {
@@ -245,7 +245,7 @@ Khi lab triển khai contract này, chọn method `demo.catalog.v1.Catalog/GetPr
 }
 ```
 
-Response dự kiến do lab định nghĩa:
+Expected response defined by the lab:
 
 ```json
 {
@@ -254,205 +254,205 @@ Response dự kiến do lab định nghĩa:
 }
 ```
 
-Đặt điều kiện cho response có đúng SKU, `available` đạt kỳ vọng và response time nằm trong ngân sách lab. Nếu dùng JSONPath, chọn đúng dữ liệu response mà preview cung cấp; đừng nhập nguyên một payload cấu hình HTTP test vào gRPC test.
+Set conditions for the response having the right SKU, `available` meeting expectations, and response time within the lab budget. If using JSONPath, select the exact response data provided by the preview; do not paste an HTTP test configuration payload directly into a gRPC test.
 
-Theo hợp đồng gRPC, RPC trả status riêng, không chỉ một HTTP status. Các status như `UNAVAILABLE`, `UNAUTHENTICATED`, `PERMISSION_DENIED` và `DEADLINE_EXCEEDED` giúp phân loại triệu chứng; chúng không tự xác định nguyên nhân gốc. Xem [gRPC Status Codes](https://grpc.io/docs/guides/status-codes/).
+Per the gRPC contract, the RPC returns its own status, not just an HTTP status. Statuses such as `UNAVAILABLE`, `UNAUTHENTICATED`, `PERMISSION_DENIED`, and `DEADLINE_EXCEEDED` help categorize symptoms; they do not by themselves pinpoint root cause. See [gRPC Status Codes](https://grpc.io/docs/guides/status-codes/).
 
-Với TLS/mTLS hoặc metadata, cấu hình theo giao diện và phiên bản worker hỗ trợ. Giữ credential lab qua cơ chế biến/secret phù hợp, không hard-code bearer token vào `.proto`, tên test hoặc ví dụ request.
+For TLS/mTLS or metadata, configure according to UI and worker version support. Keep lab credentials via appropriate variable/secret mechanisms; do not hard-code bearer tokens into `.proto`, test names, or request examples.
 
-## 13. Health check gRPC không thay thế unary nghiệp vụ
+## 13. A gRPC health check does not replace business unary checks
 
-Chuẩn gRPC health checking có service riêng và trạng thái do ứng dụng cập nhật. `SERVING` biểu thị khả năng phục vụ theo định nghĩa health của server; tên service rỗng có thể đại diện health toàn server theo chuẩn. Xem [gRPC Health Checking](https://grpc.io/docs/guides/health-checking/).
+The gRPC health checking standard has its own service and status updated by the application. `SERVING` indicates serving readiness as defined by the server's health logic; an empty service name can represent overall server health per the standard. See [gRPC Health Checking](https://grpc.io/docs/guides/health-checking/).
 
-Khi cấu hình test, hỏi server đã triển khai health service chưa và tên service nào được công bố. Không giả định mọi gRPC server tự có health endpoint chỉ vì dùng thư viện gRPC.
+When configuring the test, ask whether the server implements the health service and which service name is advertised. Do not assume every gRPC server automatically has a health endpoint just because it uses a gRPC library.
 
-Nếu catalog health báo `SERVING` nhưng behavior check trả SKU sai, hai kết quả có thể đồng thời đúng theo hai hợp đồng khác nhau. Health có thể không kiểm tra dữ liệu catalog, quyền của danh tính thử hoặc đường gọi downstream của method đó.
+If catalog health reports `SERVING` while a behavior check returns the wrong SKU, both results can be simultaneously accurate under two different contracts. Health may not verify catalog data, test identity permissions, or that method's downstream call path.
 
-Ngược lại, health check fail vì dùng sai tên service chưa chứng minh method nghiệp vụ đã hỏng. Kiểm tra đúng tên và policy health trước khi quy kết.
+Conversely, a health check failing due to using the wrong service name does not prove the business method is broken. Verify the exact name and health policy before attributing blame.
 
-Health status là trạng thái giao thức, không phải thời lượng. Giữ assertion health tách khỏi response time và không diễn giải giá trị số biểu diễn enum thành millisecond.
+Health status is a protocol state, not a duration. Keep the health assertion separate from response time and do not interpret numeric enum values as milliseconds.
 
-Đối với dịch vụ streaming, health check đạt vẫn không là bằng chứng quá trình truyền stream dài, reconnect hoặc backpressure hoạt động như mong muốn.
+For streaming services, a passing health check is still not evidence that long-lived stream transmission, reconnection, or backpressure works as intended.
 
-## 14. Assertions và timeout phải phục vụ cùng mục đích
+## 14. Assertions and timeouts must serve the same goal
 
-Timeout giới hạn thời gian chờ của một request. Assertion response time là tiêu chí đạt/chưa đạt của phép đo. Ví dụ, timeout 5 giây và yêu cầu dưới 800 ms cho phép test nhận response 1.200 ms để báo không đạt về hiệu năng; tăng timeout không làm ngân sách hiệu năng tự thay đổi.
+Timeout limits how long a request waits. A response time assertion is the pass/fail criterion of the measurement. For example, a 5-second timeout and a sub-800 ms requirement allow the test to receive a 1,200 ms response and report a performance failure; increasing the timeout does not automatically change the performance budget.
 
-Đơn vị cũng khác nhau theo trường: timeout request thường nhập giây, response time assertion dùng ms, hạn chứng chỉ dùng ngày, số hop là số đếm. Đọc đơn vị tại từng control thay vì sao chép cùng một con số qua các loại test.
+Units also differ by field: request timeout is usually entered in seconds, response time assertion uses ms, certificate expiration uses days, and hop count is a count. Read the unit at each control instead of copying the same number across test types.
 
-Chọn assertions nhỏ nhưng có sức phân biệt. Một condition quá rộng sẽ tạo false green; một condition bám dữ liệu biến động không liên quan sẽ tạo false alarm.
+Choose small but discriminating assertions. An overly broad condition creates false greens; a condition tied to unrelated fluctuating data creates false alarms.
 
-Ví dụ, cùng một lần HTTP lab:
+For example, in the same lab HTTP run:
 
 ```text
-Status 200                         -> đạt trạng thái dự kiến
-JSON itemId đúng                    -> đạt danh tính dữ liệu
-available = false, kỳ vọng true     -> không đạt hợp đồng nghiệp vụ
-Response time 300 ms, ngưỡng 800 ms  -> đạt ngân sách thời gian
-Kết luận                           -> lần chạy vẫn không đạt
+Status 200                         -> meets expected status
+JSON itemId correct                -> meets data identity
+available = false, expected true   -> fails business contract
+Response time 300 ms, threshold 800 ms -> meets time budget
+Conclusion                         -> run still fails
 ```
 
-Một kết quả nhanh không bù được response sai. Một nội dung đúng nhưng chậm vượt ngân sách cũng có thể là failure đúng chủ đích. Nếu nhóm chỉ quan tâm availability ở một test và latency ở test khác, diễn đạt rõ thay vì để người vận hành đoán tiêu chí.
+A fast result does not compensate for a wrong response. Correct content that is slower than budget can also be an intentional failure. If a team only cares about availability in one test and latency in another, state that explicitly rather than leaving operators to guess the criteria.
 
-## 15. Đọc failure theo lớp đã đi tới
+## 15. Read failures by the layer reached
 
-Một test có thể thất bại trước khi so được assertion với response, chẳng hạn DNS lỗi, kết nối bị từ chối, TLS handshake thất bại hoặc timeout. `INCORRECT_ASSERTION` khác với lỗi không nhận được response để kiểm tra. Xem [API Testing Errors](https://docs.datadoghq.com/synthetics/api_tests/errors/).
+A test can fail before evaluating assertions against a response, such as DNS failure, connection refused, TLS handshake failure, or timeout. `INCORRECT_ASSERTION` differs from failing to receive a response to inspect. See [API Testing Errors](https://docs.datadoghq.com/synthetics/api_tests/errors/).
 
-Dùng lớp đầu tiên có bằng chứng hỏng để định hướng:
+Use the first layer with failure evidence to guide direction:
 
-| Bằng chứng | Câu hỏi tiếp theo |
+| Evidence | Next question |
 | --- | --- |
-| Không có đáp án DNS hợp lệ | Domain, resolver, đường tới DNS server và kỳ vọng có đúng không? |
-| TCP không thiết lập được | Port, listener, route và firewall từ location đó ra sao? |
-| TLS thất bại | Tên server, chain, thời gian hiệu lực và trust có phù hợp không? |
-| HTTP 401/403 | Danh tính thử, scope và xác thực có còn hợp lệ không? |
-| HTTP 200 nhưng body sai | Hợp đồng ứng dụng, dữ liệu lab hoặc routing có thay đổi không? |
-| gRPC status lỗi | Method, auth, deadline và dependency có bằng chứng gì? |
-| Không có kết quả chạy | Test có thực thi và worker có gửi kết quả không? |
+| No valid DNS answer | Are the domain, resolver, path to the DNS server, and expectations right? |
+| TCP cannot be established | How are the port, listener, route, and firewall from that location? |
+| TLS fails | Are the server name, chain, validity period, and trust appropriate? |
+| HTTP 401/403 | Are the test identity, scopes, and auth still valid? |
+| HTTP 200 but wrong body | Have the application contract, lab data, or routing changed? |
+| gRPC status error | What evidence exists for method, auth, deadline, and dependencies? |
+| No run results | Did the test execute and did the worker send results? |
 
-Đừng nhảy từ “HTTP không có response” sang sửa JSONPath. Nếu request chưa đi qua TLS, assertion body chưa phải điểm cần điều chỉnh.
+Do not jump from "HTTP has no response" to editing JSONPath. If the request has not passed TLS, body assertions are not the point to adjust.
 
-Khi so sánh nhiều test, đảm bảo chúng đo cùng đích và đường đi. TCP test ở private location đạt và HTTP test từ managed location fail chưa chứng minh HTTP là lớp hỏng; hai phép đo có thể khác route, IP đáp án hoặc quyền truy cập.
+When comparing multiple tests, ensure they measure the same target and path. A passing TCP test from a private location and a failing HTTP test from a managed location do not prove HTTP is the broken layer; the two measurements may have different routes, resolved IPs, or access permissions.
 
-## 16. Dùng waterfall để khoanh độ trễ
+## 16. Use the waterfall to isolate latency
 
-API test cung cấp các timing theo giao thức và tình huống. Với HTTP, có thể xem các phần như DNS, TCP, TLS, time to first byte, download và redirect theo dữ liệu có sẵn. Datadog lưu ý các timing mạng khác với redirect time tương ứng request cuối khi follow redirects. Xem [Understand API Test Timings](https://docs.datadoghq.com/synthetics/guide/api_test_timing_variations/).
+API tests provide timings by protocol and scenario. For HTTP, you can inspect parts such as DNS, TCP, TLS, time to first byte, download, and redirect depending on available data. Datadog notes that network timings other than redirect time correspond to the final request when following redirects. See [Understand API Test Timings](https://docs.datadoghq.com/synthetics/guide/api_test_timing_variations/).
 
-Khi một test chậm, tách các hướng sau:
+When a test is slow, separate these directions:
 
-- DNS tăng: đối chiếu resolver và đường phân giải.
-- Connect hoặc TLS tăng: đối chiếu đường mạng, edge và handshake.
-- Chờ byte đầu tăng: điều tra server cùng các đoạn trung gian; chưa thể coi toàn bộ là thời gian xử lý ứng dụng.
-- Download tăng: đối chiếu kích thước response và đường truyền.
-- Redirect tăng: xem thay đổi điều hướng hoặc route tới đích cuối.
+- DNS increases: check resolver and resolution path.
+- Connect or TLS increases: check network path, edge, and handshake.
+- Time to first byte increases: investigate the server along with intermediate hops; do not yet treat all of it as application processing time.
+- Download increases: check response size and network throughput.
+- Redirect increases: check routing changes or the path to the final destination.
 
-Một giá trị timing không có không nhất thiết bằng 0. Chẳng hạn khi dùng IP trực tiếp, phép phân giải tên có thể không diễn ra. Không dùng tổng chênh giữa hai công cụ làm “network latency” nếu ranh giới đo khác nhau.
+A missing timing value does not necessarily equal 0. For example, when using an IP directly, name resolution may not occur. Do not take the total difference between two tools as "network latency" if their measurement boundaries differ.
 
-So sánh các lần chạy theo location và phiên bản cấu hình. Ngưỡng hợp lý cho worker gần API có thể không phù hợp cho một location ở xa. Tín hiệu quan trọng là thay đổi có giải thích được theo chính vị trí đo và hợp đồng đã chọn.
+Compare runs by location and configuration version. A reasonable threshold for a worker close to the API may not fit a distant location. The important signal is an explainable change for that exact measurement location and selected contract.
 
-Một Synthetic API test theo lịch không phải bài load test. Nó không xác định throughput tối đa, giới hạn đồng thời hoặc p99 dưới mọi mức tải. Để đánh giá tải, cần phương pháp riêng có mô hình workload và tài nguyên kiểm soát.
+A scheduled Synthetic API test is not a load test. It does not determine maximum throughput, concurrency limits, or p99 under all load levels. To evaluate load, you need a separate method with a workload model and controlled resources.
 
-## 17. Tách lần chạy fail khỏi monitor cảnh báo
+## 17. Separate failed runs from alerting monitors
 
-Synthetic test có monitor liên quan, được cấu hình theo test. Một lần chạy và trạng thái monitor là hai đối tượng cần đọc riêng. Xem [Synthetic Monitors](https://docs.datadoghq.com/monitors/types/synthetic_monitoring/).
+Synthetic tests have an associated monitor configured per test. A single run and a monitor state are two separate objects to read. See [Synthetic Monitors](https://docs.datadoghq.com/monitors/types/synthetic_monitoring/).
 
-Các điều kiện như retry, số location cần fail và thời gian fail tối thiểu quyết định khi nào chuyển trạng thái cảnh báo. Fast retry có thể tạo thêm lần chạy; khi dùng minimum duration, việc đánh giá bắt đầu theo kết quả retry cuối. Xem [Understanding Synthetic Monitor Alerting](https://docs.datadoghq.com/synthetics/guide/how-synthetics-monitors-trigger-alerts/).
+Conditions such as retries, the number of locations required to fail, and minimum failure duration determine when the alert state transitions. Fast retries can create additional runs; when using minimum duration, evaluation starts from the final retry result. See [Understanding Synthetic Monitor Alerting](https://docs.datadoghq.com/synthetics/guide/how-synthetics-monitors-trigger-alerts/).
 
-Một kế hoạch cảnh báo cần ghi rõ:
+An alerting plan should specify:
 
 ```text
-Test frequency: Mức thường xuyên lấy mẫu
-Fast retries: Số lần thử lại và khoảng cách
-Location rule: Cần location nào hoặc bao nhiêu location bị ảnh hưởng
-Minimum duration: Điều kiện fail cần kéo dài bao lâu
-Owner và thông điệp: Ai xử lý, mở bằng chứng nào, kiểm tra gì trước
+Test frequency: Sampling frequency
+Fast retries: Number of retries and interval
+Location rule: Which location or how many locations must be affected
+Minimum duration: How long the failure condition must persist
+Owner and message: Who acts, which evidence to open, what to check first
 ```
 
-Không chọn quy tắc “mọi location cùng fail” nếu mục tiêu là phát hiện một vùng người dùng bị gián đoạn. Ngược lại, yêu cầu báo ngay từ mọi trục trặc ngắn có thể tạo nhiều thông báo mà nhóm không xử lý được. Quy tắc cần theo tác động nghiệp vụ, độ nhiễu và mục tiêu phát hiện.
+Do not choose an "all locations fail together" rule if the goal is to detect a single user region experiencing an outage. Conversely, paging immediately on every brief blip can create noise the team cannot handle. Rules must match business impact, noise tolerance, and detection goals.
 
-Retry giúp phân biệt một số lỗi thoáng qua nhưng cũng thay đổi thời điểm cảnh báo và cách đọc availability sau retry. Giữ các attempt để điều tra chập chờn; đừng kết luận hạ tầng không từng lỗi chỉ vì retry cuối đạt.
+Retries help filter some transient errors but also shift alert timing and how post-retry availability is read. Keep the attempts to investigate flakiness; do not conclude the infrastructure never errored just because the final retry passed.
 
-Monitor `OK` chưa chắc mọi lần chạy đều pass, còn `No Data` cần kiểm tra lịch, trạng thái test và worker. Khi thử lab, đọc đúng loại run: CI/CD, chạy tay và lịch có thể tham gia đánh giá monitor khác nhau theo trạng thái test.
+An `OK` monitor does not guarantee every run passed, while `No Data` requires checking schedule, test state, and workers. During lab testing, read the run type properly: CI/CD, manual, and scheduled runs can participate in monitor evaluation differently depending on test state.
 
-## 18. Nối Synthetic với APM, logs và metrics khi có bằng chứng
+## 18. Connect Synthetic with APM, logs, and metrics when evidence exists
 
-Datadog hỗ trợ liên kết APM cho HTTP API tests cùng các loại test được tài liệu liệt kê khi endpoint backend đã được instrument và hỗ trợ distributed tracing. Không suy rộng rằng DNS, TCP, SSL hoặc mọi gRPC test tự có server trace. Xem [Synthetics APM](https://docs.datadoghq.com/tracing/other_telemetry/synthetics/).
+Datadog supports APM linking for HTTP API tests alongside the test types listed in documentation when the backend endpoint is instrumented and supports distributed tracing. Do not extrapolate that DNS, TCP, SSL, or all gRPC tests automatically have server traces. See [Synthetics APM](https://docs.datadoghq.com/tracing/other_telemetry/synthetics/).
 
-Ví dụ HTTP danh mục chậm từ hai location. Nếu run có trace tương ứng, mở trace để đối chiếu endpoint, service, thời gian và các span downstream. Khi trace cho thấy gọi kho dữ liệu chậm, tiếp tục kiểm tra log trong context đó và metrics tài nguyên ở cùng khoảng thời gian.
+For example, catalog HTTP is slow from two locations. If the run has a corresponding trace, open the trace to verify the endpoint, service, duration, and downstream spans. When the trace shows a slow datastore call, proceed to check logs in that context and resource metrics in the same time window.
 
-Nếu run thất bại ngay ở DNS, có thể chưa có HTTP request tới server và không có trace ứng dụng tương ứng. Không coi thiếu trace là một lỗi APM trong tình huống này.
+If the run fails right at DNS, there may be no HTTP request reaching the server and no corresponding application trace. Do not treat the absence of a trace as an APM failure in this situation.
 
-Giữ các mức bằng chứng rõ ràng:
+Keep evidence levels distinct:
 
-| Mức quan sát | Có thể hỗ trợ kết luận gì? |
+| Observation level | What conclusion can it support? |
 | --- | --- |
-| Một test run và assertion lỗi | Điều kiện nào không đạt trong lần chạy đó |
-| Nhiều location cùng triệu chứng | Phạm vi có thể rộng hơn một điểm đo |
-| Trace đúng request | Cách backend đã xử lý request được nối |
-| Log cùng context | Chi tiết sự kiện trong lần xử lý |
-| Metrics hạ tầng cùng khoảng thời gian | Tình trạng tài nguyên để kiểm tra giả thuyết |
+| One test run and failed assertion | Which condition failed in that run |
+| Multiple locations with the same symptom | Scope may be broader than a single measurement point |
+| Trace of the exact request | How the backend processed the linked request |
+| Logs in the same context | Event details during that processing |
+| Infrastructure metrics in the same window | Resource state to test hypotheses |
 
-Cùng thời điểm không đủ chứng minh quan hệ nhân quả. CPU tăng lúc test fail là hướng kiểm tra; cần đường đi request hoặc bằng chứng bổ sung để kết luận CPU đã gây failure đó.
+Same timestamp is not enough to prove causation. High CPU when a test fails is a direction to check; you need the request path or additional evidence to conclude CPU caused that failure.
 
-## 19. Credentials và dữ liệu thử cần có vòng đời
+## 19. Credentials and test data need a lifecycle
 
-Dùng danh tính riêng cho phép đo tổng hợp, quyền đủ cho các endpoint đã chọn và dữ liệu giả có thể giữ ổn định. Với test định kỳ, credential hết hạn là một trạng thái vận hành phải dự tính, không phải điều chỉ xử lý khi monitor báo lỗi.
+Use dedicated identities for synthetic measurements, with permissions sufficient only for the selected endpoints and synthetic data that can be kept stable. For periodic tests, credential expiration is an operational state to plan for, not something handled only when a monitor alerts.
 
-Datadog có global variables dùng trong bộ test, với tùy chọn obfuscate giá trị. Xem [Synthetic Testing and Monitoring Settings](https://docs.datadoghq.com/synthetics/platform/settings/). Chọn cơ chế secret/variable phù hợp và giới hạn quyền xem, chỉnh hoặc thực thi test.
+Datadog has global variables usable across test suites, with an option to obfuscate values. See [Synthetic Testing and Monitoring Settings](https://docs.datadoghq.com/synthetics/platform/settings/). Choose the appropriate secret/variable mechanism and restrict permissions to view, edit, or execute tests.
 
-Test chỉ đọc vẫn có thể gửi auth và nhận dữ liệu nhạy cảm. HTTP test có tùy chọn không lưu response body; cân nhắc nhu cầu điều tra với dữ liệu thực tế và chính sách của nhóm. Xem [Synthetic Monitoring Data Security](https://docs.datadoghq.com/data_security/synthetics/) và [HTTP Testing](https://docs.datadoghq.com/synthetics/api_tests/http_tests/).
+Read-only tests can still send auth and receive sensitive data. HTTP tests have an option not to save the response body; weigh investigation needs against actual data and team policies. See [Synthetic Monitoring Data Security](https://docs.datadoghq.com/data_security/synthetics/) and [HTTP Testing](https://docs.datadoghq.com/synthetics/api_tests/http_tests/).
 
-Không đưa credential vào query string, tên test, tag hoặc thông báo lỗi tự viết. Obfuscation hỗ trợ che giá trị ở các bề mặt được hỗ trợ; nó không thay thế việc tránh đưa bí mật vào body/URL hoặc phản hồi của ứng dụng.
+Do not put credentials into query strings, test names, tags, or custom error messages. Obfuscation helps mask values on supported surfaces; it is no substitute for keeping secrets out of bodies/URLs or application responses.
 
-Nếu dùng test có tác dụng ghi, cần dữ liệu dành riêng, tính lặp lại, cleanup và giới hạn ảnh hưởng. Với bài mở đầu này, ưu tiên read-only và unary đọc mặt hàng giả thay vì tạo đơn, gửi email hoặc kích hoạt thanh toán thật.
+If using write tests, you need dedicated data, repeatability, cleanup, and blast-radius limits. For this introductory lesson, prefer read-only checks and unary reads of synthetic items instead of placing orders, sending emails, or triggering real payments.
 
-## 20. Tính quy mô thực thi trước khi tăng độ phủ
+## 20. Calculate execution scale before expanding coverage
 
-Số lần chạy cơ sở tăng theo số test, số location và tần suất. Một ước lượng tự dựng cho lịch đều, không có cửa sổ nghỉ:
-
-```text
-Runs/ngày cơ sở
-  = số test × số location mỗi test × 1.440 / khoảng cách chạy theo phút
-
-Ví dụ:
-  5 test × 2 location × 1.440 / 5 phút = 2.880 runs/ngày cơ sở
-```
-
-Công thức chỉ đếm lịch giả định, chưa gồm retry, chạy tay, CI/CD hoặc khác biệt lịch từng test. Nó không phải công thức hóa đơn và không xác định giá của gói Datadog đang dùng.
-
-Chọn nhịp theo loại tín hiệu. Endpoint quan trọng có thể cần kiểm tra thường xuyên; hạn chứng chỉ giảm dần theo ngày không nhất thiết cần cùng nhịp với hợp đồng API tương tác. Cân bằng thời gian phát hiện, độ nhiễu, tải vào endpoint và mức sử dụng đã thống nhất.
-
-Trong private location, theo dõi sức khỏe và năng lực worker. Worker quá tải hoặc không báo kết quả làm giảm độ tin cậy của phép đo ngay cả khi endpoint tốt. Không biến khoảng trống thực thi thành kết luận dịch vụ đạt vì không thấy run fail.
-
-Định kỳ gỡ hoặc pause test không còn owner, endpoint cũ hoặc phép đo trùng mục đích mà không thêm thông tin. Giữ inventory theo service/env, người phụ trách và lý do tồn tại thay vì tăng số test như một chỉ số chất lượng tự thân.
-
-## 21. Thực hành lab theo năm giao thức
-
-Các bước dưới đây để học viên tự thực hiện trên môi trường có quyền dùng, dữ liệu giả và worker/location phù hợp. Đây chưa phải kết quả chạy thật.
-
-1. **Lập bảng năm hợp đồng.** Mỗi dòng có HTTP, DNS, TCP, SSL hoặc gRPC; ghi câu hỏi, đích, location, kỳ vọng, ngưỡng và giới hạn kết luận. Nếu lab không có gRPC hoặc TLS phù hợp, ghi rõ phần chưa thực hiện, không thay bằng một test khác rồi tuyên bố tương đương.
-2. **Tạo HTTP test nhỏ.** Dùng endpoint đọc dữ liệu giả, kiểm tra status, content type, một trường ổn định và thời gian. Đối chiếu response preview với contract đã định nghĩa.
-3. **Tạo DNS test có resolver xác định.** Chọn domain lab và tập bản ghi thật do nhóm quản lý; kiểm tra ý nghĩa “ít nhất một” và “mọi bản ghi” trên các đáp án mô phỏng được phép.
-4. **Tạo TCP test.** Chọn host:port lab có listener và connection kỳ vọng. So kết luận TCP với HTTP/gRPC để thấy khác biệt phạm vi.
-5. **Tạo SSL test nếu có TLS.** Giữ tên server và chính sách xác thực chứng chỉ đúng. Xem hạn còn lại và giới hạn kiểm tra phiên bản TLS đã nêu; không sửa đồng hồ hoặc chứng chỉ của dịch vụ dùng chung để gây lỗi.
-6. **Tạo gRPC test nếu được hỗ trợ.** Dùng unary method đọc dữ liệu giả qua reflection hoặc schema đã chuẩn bị, hoặc health service đã triển khai. Ghi loại check đã chọn và điều gì nó thực sự bảo vệ.
-7. **Quan sát ít lần chạy.** Kiểm tra location, expected/actual, lỗi theo lớp và timing. Phân biệt kết quả attempt với monitor; tránh tự gửi thông báo tới kênh chung trong một bài học.
-8. **Thu hồi cấu hình thử.** Pause test không giữ lại, xử lý credential lab và dữ liệu thử theo thỏa thuận; lưu ghi chép đã giảm dữ liệu nhạy cảm.
-
-Có thể tạo một trường hợp âm bằng cách đổi expected assertion trong bản test lab tách biệt để quan sát failure có kiểm soát. Không cần làm hỏng DNS, tắt listener hoặc thay chứng chỉ của hệ thống thật để học đọc kết quả.
-
-Bằng chứng hoàn thành gồm test đang kiểm tra hợp đồng nào, một lần đạt, một lần không đạt hoặc mô phỏng có giải thích, và nhận định đúng về giới hạn. Không ghi kết quả không được thực thi thành “đã pass”.
-
-## 22. Mẫu bàn giao một API test
+Baseline run counts scale with the number of tests, locations, and frequency. A fabricated estimate for an even schedule with no maintenance windows:
 
 ```text
-Danh tính:
-  Tên test, service, env, owner:
-  Loại giao thức và mục tiêu:
+Baseline runs/day
+  = number of tests × locations per test × 1,440 / interval in minutes
 
-Hợp đồng:
-  Host/URL/port hoặc service/method:
-  Location và resolver/server name khi liên quan:
-  Danh tính thử và nơi quản lý credential:
-  Dữ liệu giả sử dụng:
-
-Điều kiện:
-  Assertions và lý do chọn:
-  Timeout, đơn vị và ngân sách response:
-  Hành vi redirect/TLS/auth cần chú ý:
-  Giới hạn hỗ trợ hoặc phần chưa được kiểm tra:
-
-Vận hành:
-  Lịch, retries, location rule, minimum duration:
-  Owner và hướng điều tra từ run lỗi:
-  Khả năng nối APM/logs/metrics nếu có:
-  Quy mô runs, dữ liệu lưu và điều kiện pause/thu hồi:
-
-Bằng chứng:
-  Run/location/thời gian và cấu hình đã kiểm tra:
-  Expected/actual, lỗi hoặc timing liên quan:
-  Đã chạy thật hay mới thiết kế/mô phỏng:
-  Điều kết luận được và phần cần xác minh tiếp:
+Example:
+  5 tests × 2 locations × 1,440 / 5 minutes = 2,880 baseline runs/day
 ```
 
-Mỗi test nên giữ một hợp đồng quan sát rõ qua vòng đời của dịch vụ. Khi endpoint, DNS, chứng chỉ, auth hoặc schema đổi, cập nhật kỳ vọng theo thay đổi được phê duyệt và giữ bằng chứng vì sao đổi. Một bộ API tests có ích cho vận hành khi kết quả dẫn tới hành động cụ thể, đồng thời giữ đúng phạm vi giao thức và vị trí mà nó đã đo.
+The formula only counts the hypothetical schedule, excluding retries, manual runs, CI/CD, or per-test schedule differences. It is not a billing formula and does not determine pricing for your Datadog plan.
+
+Choose cadence based on signal type. Critical endpoints may need frequent checks; certificate expiration decreasing by the day does not necessarily need the same cadence as an interactive API contract. Balance detection time, noise, endpoint load, and agreed usage.
+
+In private locations, monitor worker health and capacity. Overloaded or non-reporting workers reduce measurement reliability even when endpoints are healthy. Do not turn execution gaps into a conclusion that the service is healthy because no failed runs are seen.
+
+Periodically remove or pause tests that lack owners, target deprecated endpoints, or duplicate goals without adding new information. Maintain an inventory by service/env, owner, and rationale rather than increasing test count as a quality metric in itself.
+
+## 21. Lab practice across five protocols
+
+The steps below are for learners to execute on an environment where they have permission, synthetic data, and suitable workers/locations. These are not actual run results.
+
+1. **Draft a table of five contracts.** Each row covers HTTP, DNS, TCP, SSL, or gRPC; record the question, target, location, expectation, threshold, and conclusion limits. If the lab lacks suitable gRPC or TLS, explicitly note the unexecuted portion rather than substituting another test and claiming equivalence.
+2. **Create a small HTTP test.** Use an endpoint reading synthetic data, checking status, content type, one stable field, and timing. Compare the response preview against the defined contract.
+3. **Create a DNS test with a specified resolver.** Choose a lab domain and a real record set managed by the team; verify the meaning of "at least one" and "every record" against allowed simulated answers.
+4. **Create a TCP test.** Choose a lab host:port with a listener and expected connection behavior. Compare TCP conclusions against HTTP/gRPC to see scope differences.
+5. **Create an SSL test if TLS is present.** Keep server name and certificate validation policy accurate. Observe remaining expiration and the noted TLS version check limits; do not tamper with clocks or shared service certificates to induce errors.
+6. **Create a gRPC test if supported.** Use a unary method reading synthetic data via reflection or a prepared schema, or an implemented health service. Record which check type was chosen and what it actually protects.
+7. **Observe a few runs.** Inspect locations, expected/actual values, errors by layer, and timings. Distinguish attempt results from monitors; avoid sending alerts to shared team channels during a lesson exercise.
+8. **Tear down test configurations.** Pause tests not kept, handle lab credentials and test data as agreed, and store notes with sensitive data redacted.
+
+You can create a negative case by changing an expected assertion in an isolated lab test to observe a controlled failure. There is no need to break DNS, stop listeners, or alter certificates on real systems just to learn how to read results.
+
+Completion evidence includes which contract each test verifies, one pass, one fail or documented simulation, and accurate statements about limits. Do not mark unexecuted items as "passed."
+
+## 22. Handover template for an API test
+
+```text
+Identity:
+  Test name, service, env, owner:
+  Protocol type and goal:
+
+Contract:
+  Host/URL/port or service/method:
+  Location and resolver/server name where relevant:
+  Test identity and where credentials are managed:
+  Synthetic data used:
+
+Conditions:
+  Assertions and rationale:
+  Timeout, units, and response budget:
+  Redirect/TLS/auth behaviors to note:
+  Support limits or untested parts:
+
+Operations:
+  Schedule, retries, location rule, minimum duration:
+  Owner and investigation direction from a failed run:
+  APM/logs/metrics linking capability if available:
+  Run scale, stored data, and pause/teardown conditions:
+
+Evidence:
+  Run/location/time and inspected configuration:
+  Expected/actual, relevant errors or timings:
+  Actually executed or only designed/simulated:
+  What can be concluded and what needs further verification:
+```
+
+Each test should maintain a clear observation contract throughout the service lifecycle. When endpoints, DNS, certificates, auth, or schemas change, update expectations per approved changes and retain evidence explaining why. A suite of API tests is operationally useful when results lead to specific actions while preserving the exact protocol and location scope they measured.

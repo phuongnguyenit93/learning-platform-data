@@ -1,348 +1,348 @@
-# Change alert và so sánh biến động theo thời gian
+# Change Alerts and Comparing Changes Over Time
 
-Một giá trị có thể chưa vượt ngưỡng tuyệt đối nhưng đã thay đổi rất mạnh so với trước. Lưu lượng từ 800 request/giây xuống 300 request/giây có thể cần được điều tra, dù 300 vẫn cao hơn ngưỡng “quá ít request” đang đặt. Ngược lại, một giá trị tăng theo lịch vận hành bình thường không nhất thiết là sự cố.
+A value may not have crossed an absolute threshold yet, but may have already changed sharply compared to before. Traffic dropping from 800 requests/sec to 300 requests/sec may require investigation, even though 300 is still above the configured "too few requests" threshold. Conversely, a value increasing on a normal operational schedule is not necessarily an incident.
 
-Change alert trong Datadog giúp phát hiện mức thay đổi của metric so với chính chuỗi dữ liệu đó ở một thời điểm được dịch về quá khứ. Để cấu hình đúng, cần biết đang so sánh dữ liệu nào, theo đơn vị hay phần trăm, trong cửa sổ bao lâu và với khoảng dịch nào. Bài học dùng số liệu giả định; mọi tên metric, tên dịch vụ và ngưỡng đều phục vụ minh họa.
+Change alerts in Datadog help detect how much a metric has changed compared to the same time series shifted back in time. To configure them correctly, you need to know which data is being compared, whether it is in units or percentages, over what window, and with what shift offset. This lesson uses hypothetical numbers; all metric names, service names, and thresholds are for illustration.
 
-## 1. Chọn Change alert khi câu hỏi là mức biến động
+## 1. Choose a Change Alert When the Question Is About the Amount of Change
 
-Ba câu hỏi gần nhau nhưng không giống nhau:
+Three closely related questions are not identical:
 
-| Câu hỏi | Hướng phát hiện phù hợp để cân nhắc |
+| Question | Suitable detection approach to consider |
 |---|---|
-| Giá trị hiện tại có vượt một mức đã biết không? | Threshold alert |
-| Giá trị đã tăng hoặc giảm bao nhiêu so với một khoảng trước? | Change alert |
-| Giá trị có lệch khỏi hành vi kỳ vọng theo lịch sử và chu kỳ không? | Anomaly alert |
+| Does the current value exceed a known level? | Threshold alert |
+| How much has the value increased or decreased compared to a prior interval? | Change alert |
+| Does the value deviate from expected behavior based on history and seasonality? | Anomaly alert |
 
-Threshold hữu ích khi có một ranh giới vận hành rõ, chẳng hạn độ sâu queue không nên quá mức đã xác định. Change alert hữu ích khi cần phát hiện sự thay đổi tương đối với một mốc trước đó. Anomaly monitor dùng lịch sử và có thể tính đến xu hướng, thời điểm trong ngày hoặc ngày trong tuần; nó không chỉ là một phép trừ với đúng một khoảng quá khứ. [Anomaly Monitor](https://docs.datadoghq.com/monitors/types/anomaly/)
+Thresholds are useful when there is a clear operational boundary—for example, queue depth should not exceed a defined level. Change alerts are useful when you need to detect a change relative to a prior point in time. Anomaly monitors use history and can account for trends, time of day, or day of week; they are not merely a subtraction against one exact past offset. [Anomaly Monitor](https://docs.datadoghq.com/monitors/types/anomaly/)
 
-Một yêu cầu Change alert rõ ràng có thể là:
+A clear Change alert requirement might be:
 
 ```text
-Phát hiện lưu lượng checkout giảm mạnh so với 30 phút trước,
-đánh giá biến động trong 5 phút gần nhất, riêng theo region.
-Người nhận kiểm tra routing, lỗi dịch vụ và nhu cầu thực tế.
+Detect a sharp drop in checkout traffic compared to 30 minutes ago,
+evaluating the change over the most recent 5 minutes, per region.
+Recipients should check routing, service errors, and actual demand.
 ```
 
-Câu trên còn cần định nghĩa metric, phép tổng hợp và ngưỡng. Tuy vậy, nó đã thể hiện đúng mục tiêu: phát hiện thay đổi so với quá khứ, thay vì chỉ kiểm tra một mức lưu lượng cố định.
+The statement above still needs definitions for the metric, aggregation, and threshold. However, it already captures the right goal: detecting a change relative to the past, rather than just checking a fixed traffic level.
 
-Không dùng Change alert để suy ra nguyên nhân. Lưu lượng giảm có thể do routing hỏng, dịch vụ ngừng nhận request, lịch batch kết thúc hoặc nhu cầu người dùng giảm. Cảnh báo cung cấp tín hiệu cần điều tra.
+Do not use a Change alert to infer root cause. A traffic drop could be caused by broken routing, a service stopping accepting requests, a scheduled batch ending, or reduced user demand. The alert provides a signal that needs investigation.
 
-## 2. Change là chênh lệch có dấu; % Change là thay đổi tương đối
+## 2. Change Is a Signed Difference; % Change Is a Relative Change
 
-Gọi `a` là giá trị hiện tại và `b` là giá trị quá khứ được ghép để so sánh:
+Let `a` be the current value and `b` be the past value paired for comparison:
 
 ```text
 Change   = a - b
 % Change = ((a - b) / b) × 100
 ```
 
-Cả hai đều có thể dương hoặc âm. Tên “absolute change” trong tài liệu nghĩa là thay đổi theo đơn vị gốc, không có nghĩa lấy trị tuyệt đối `abs(a - b)`. [Change và % Change](https://docs.datadoghq.com/monitors/types/metric/?tab=change)
+Both can be positive or negative. The name "absolute change" in the documentation means change in the original metric units, not taking the absolute value `abs(a - b)`. [Change and % Change](https://docs.datadoghq.com/monitors/types/metric/?tab=change)
 
-| Giá trị trước b | Giá trị sau a | Change | % Change |
+| Prior value b | Current value a | Change | % Change |
 |---:|---:|---:|---:|
 | 100 | 150 | +50 | +50% |
 | 100 | 60 | −40 | −40% |
 | 20 | 40 | +20 | +100% |
-| 1.000 | 1.020 | +20 | +2% |
+| 1,000 | 1,020 | +20 | +2% |
 | 40 | 20 | −20 | −50% |
 
-Hai dòng có Change bằng +20 nhưng tác động tương đối khác nhau. Chọn loại thay đổi theo câu hỏi vận hành, không chỉ theo cách nào tạo biểu đồ dễ nhìn hơn.
+Two rows have a Change of +20, yet their relative impacts differ. Choose the change type based on the operational question, not just whichever produces an easier-to-read chart.
 
-### 2.1. Chọn đúng dấu và toán tử
+### 2.1. Choose the Right Sign and Operator
 
-Nếu muốn phát hiện giảm hơn 40% so với trước, kết quả phần trăm cần nhỏ hơn −40. Điều kiện lớn hơn −40 lại bao gồm nhiều trường hợp giảm ít, không đổi hoặc tăng.
-
-```text
-Tăng hơn 50%:   % Change > 50
-Giảm hơn 40%:   % Change < -40
-Tăng hơn 200:   Change > 200, với đơn vị của metric
-Giảm hơn 200:   Change < -200, với đơn vị của metric
-```
-
-Phân biệt `>` với `>=`, và `<` với `<=`, nếu giá trị đúng bằng ranh giới có ý nghĩa trong thiết kế. Một câu mô tả mơ hồ như “biến động 40%” chưa cho biết hướng nào cần phát hiện.
-
-Nếu cần cả tăng lẫn giảm, xác định rõ hai hướng và cách phản ứng. Không mặc định `Change > 40` sẽ phát hiện cả giá trị −50 vì độ lớn biến động là 50.
-
-### 2.2. Giữ đơn vị của Change và % Change
-
-Nếu metric là request/giây, Change có đơn vị request/giây. Nếu metric là số tác vụ chờ, Change có đơn vị tác vụ. % Change là phần trăm tương đối với giá trị nền, không còn mang đơn vị gốc.
-
-Với metric vốn biểu diễn tỷ lệ, cần phân biệt điểm phần trăm và phần trăm tương đối. Ví dụ tỷ lệ lỗi từ 2% lên 3%:
+If you want to detect a drop of more than 40% compared to before, the percentage result needs to be less than −40. The condition greater than −40 would instead include many cases of small decreases, no change, or increases.
 
 ```text
-Chênh lệch: +1 điểm phần trăm.
-Thay đổi tương đối: (3 - 2) / 2 × 100 = +50%.
+Increase more than 50%:   % Change > 50
+Decrease more than 40%:   % Change < -40
+Increase more than 200:   Change > 200, in the metric's units
+Decrease more than 200:   Change < -200, in the metric's units
 ```
 
-Nếu nguồn lưu tỷ lệ dưới dạng 0,02 và 0,03, Change là +0,01; nếu lưu dạng 2 và 3, Change là +1. Không đặt ngưỡng theo nhãn hiển thị mà quên kiểm tra thang số thật của metric.
+Distinguish `>` from `>=`, and `<` from `<=`, if an exact boundary value matters in the design. A vague description such as "40% change" does not state which direction needs to be detected.
 
-## 3. Cửa sổ đánh giá và khoảng dịch so sánh là hai tham số
+If both increases and decreases are needed, specify both directions and how to respond. Do not assume `Change > 40` will also detect a value of −50 just because the magnitude of change is 50.
 
-Đặt:
+### 2.2. Keep Track of Units for Change and % Change
+
+If the metric is requests/sec, Change has units of requests/sec. If the metric is queued tasks, Change has units of tasks. % Change is a percentage relative to the baseline value and no longer carries the original unit.
+
+For metrics that already represent a ratio or percentage, distinguish percentage points from relative percentage change. For example, an error rate rising from 2% to 3%:
 
 ```text
-T = mốc kết thúc cửa sổ hiện tại dùng để đánh giá
-W = độ dài cửa sổ đánh giá
-S = khoảng dịch về quá khứ để so sánh
+Difference: +1 percentage point.
+Relative change: (3 - 2) / 2 × 100 = +50%.
 ```
 
-Hai khoảng dữ liệu được xét về mặt thời gian là:
+If the source stores the rate as 0.02 and 0.03, Change is +0.01; if stored as 2 and 3, Change is +1. Do not set thresholds based on display labels without checking the metric's actual numerical scale.
+
+## 3. Evaluation Window and Comparison Timeshift Are Two Separate Parameters
+
+Let:
 
 ```text
-Cửa sổ hiện tại:  T - W       đến T
-Cửa sổ quá khứ:   T - S - W   đến T - S
+T = end timestamp of the current window used for evaluation
+W = length of the evaluation window
+S = timeshift into the past for comparison
 ```
 
-Đây là mô hình cửa sổ trượt để hiểu phạm vi timestamp. Khi có evaluation delay hoặc lịch tùy chỉnh, cần xác định lại `T` theo cấu hình thực tế.
+The two time ranges considered are:
 
-### 3.1. Ví dụ W = 5 phút, S = 30 phút
+```text
+Current window:  T - W       to T
+Past window:     T - S - W   to T - S
+```
 
-Giả sử mốc kết thúc là 14:30 UTC+07:00:
+This is a sliding-window model for understanding timestamp ranges. When an evaluation delay or custom schedule is present, re-determine `T` according to the actual configuration.
 
-| Khoảng | Bắt đầu | Kết thúc |
+### 3.1. Example: W = 5 minutes, S = 30 minutes
+
+Suppose the end timestamp is 14:30 UTC+07:00:
+
+| Range | Start | End |
 |---|---|---|
-| Hiện tại | 14:25 | 14:30 |
-| Quá khứ | 13:55 | 14:00 |
+| Current | 14:25 | 14:30 |
+| Past | 13:55 | 14:00 |
 
 ```text
-13:55 ├── cửa sổ quá khứ ──┤ 14:00
-14:25 ├── cửa sổ hiện tại ─┤ 14:30
-       hai cửa sổ cùng dài 5 phút, dịch nhau 30 phút
+13:55 ├── past window ─────┤ 14:00
+14:25 ├── current window ──┤ 14:30
+       two windows both 5 minutes long, shifted by 30 minutes
 ```
 
-“Compared to 30 minutes ago” không có nghĩa lấy trung bình của toàn bộ 30 phút trước rồi so với một điểm hiện tại. Khoảng dịch và độ dài dữ liệu được đánh giá phải được đọc riêng.
+"Compared to 30 minutes ago" does not mean averaging the entire preceding 30 minutes and comparing that to a single current point. The shift offset and the length of evaluated data must be read separately.
 
-### 3.2. Cửa sổ có thể chồng lấp
+### 3.2. Windows Can Overlap
 
-Nếu W dài hơn S, hai cửa sổ thời gian có thể chồng lấp. Ví dụ W là 1 giờ còn S là 5 phút, phần lớn phạm vi hai cửa sổ nằm gần nhau.
+If W is longer than S, the two time windows can overlap. For example, if W is 1 hour and S is 5 minutes, most of the two windows cover nearby timestamps.
 
-Điều đó không tự làm cấu hình sai, nhưng câu hỏi được trả lời sẽ khác việc so sánh hai khối giờ tách biệt. Cần giải thích vì sao khoảng dịch ngắn là phù hợp với hiện tượng đang tìm. Không gọi mọi cấu hình W = 1 giờ là “so sánh giờ này với giờ trước”.
+This does not automatically make the configuration wrong, but the question being answered differs from comparing two separate one-hour blocks. You need to explain why a short shift is appropriate for the phenomenon you are looking for. Do not call every W = 1 hour configuration "comparing this hour to the previous hour."
 
-### 3.3. Chọn khoảng dịch có bối cảnh tương đương
+### 3.3. Choose a Shift Offset with Comparable Context
 
-Một dịch vụ có traffic buổi sáng tăng đều có thể tăng mạnh so với 30 phút trước mà vẫn hoàn toàn bình thường. So với cùng khung giờ ngày trước có thể gần ý nghĩa nghiệp vụ hơn, nhưng ngày trước cũng có thể là ngày nghỉ, có chiến dịch hoặc đang gặp sự cố.
+A service with steadily rising morning traffic can increase sharply compared to 30 minutes ago while still being completely normal. Comparing to the same time slot the previous day may be closer to business meaning, though the previous day could also have been a holiday, had a campaign, or experienced an incident.
 
-Do đó, chọn mốc so sánh cần dựa vào lịch vận hành, không chỉ vào khoảng có sẵn trong giao diện. Khi cần hành vi theo nhiều chu kỳ lịch sử thay vì một mốc dịch cố định, cân nhắc liệu Anomaly alert phù hợp hơn.
+Therefore, choosing the comparison reference must be based on the operational schedule, not just the presets available in the UI. When behavior across multiple historical cycles is needed rather than one fixed shift, consider whether an Anomaly alert is more appropriate.
 
-## 4. Thứ tự tính toán ảnh hưởng kết quả
+## 4. Order of Calculation Affects the Result
 
-Hướng dẫn Change Alert của Datadog mô tả việc lấy chuỗi hiện tại, lấy chuỗi dịch về quá khứ, tạo chuỗi chênh lệch rồi tổng hợp chuỗi kết quả để so với ngưỡng. [Cơ chế Change Alert](https://docs.datadoghq.com/monitors/types/change-alert/)
+Datadog's Change Alert guide describes taking the current series, taking the timeshifted past series, creating the difference series, and then aggregating the resulting series to compare against the threshold. [Change Alert Mechanism](https://docs.datadoghq.com/monitors/types/change-alert/)
 
-Vì thế, với phép phần trăm, không được mặc định mọi cấu hình đều tương đương “tính hai giá trị trung bình rồi chia”. Xét hai cặp điểm đã căn chỉnh trong một ví dụ tính tay:
+Therefore, for percentage calculations, do not assume every configuration is equivalent to "compute two averages and then divide." Consider two aligned pairs of points in a hand-calculated example:
 
-| Cặp điểm | b quá khứ | a hiện tại | % Change của cặp |
+| Point pair | Past b | Current a | Pair % Change |
 |---|---:|---:|---:|
 | 1 | 10 | 20 | 100% |
 | 2 | 100 | 100 | 0% |
 
-Hai phép tính sau cho kết quả khác nhau:
+The following two calculations yield different results:
 
 ```text
-Trung bình của % Change từng cặp:
+Average of per-pair % Change:
 (100% + 0%) / 2 = 50%.
 
-% Change giữa hai giá trị trung bình:
+% Change between the two averages:
 avg(a) = 60; avg(b) = 55.
-(60 - 55) / 55 × 100 ≈ 9,09%.
+(60 - 55) / 55 × 100 ≈ 9.09%.
 ```
 
-Đây là ví dụ toán học để phân biệt thứ tự tính, không phải một bản chụp đánh giá thật. Khi tái lập monitor, phải theo đúng metric type, modifiers, rollup, phép toán và đường đánh giá của truy vấn.
+This is a mathematical example to distinguish calculation order, not a real evaluation capture. When reproducing a monitor, follow the exact metric type, modifiers, rollup, arithmetic, and evaluation path of the query.
 
-Datadog có đường đánh giá riêng với `as_count()` làm thay đổi thứ tự phép toán và tổng hợp; tài liệu còn mô tả tác động đối với gauge kết hợp `pct_change()`. Không thêm modifier chỉ để làm con số “đẹp hơn”; cần kiểm tra ý nghĩa đơn vị và phép tổng hợp hợp lệ của đường đánh giá đó. [as_count() trong monitor evaluations](https://docs.datadoghq.com/monitors/guide/as-count-in-monitor-evaluations/)
+Datadog has a dedicated evaluation path with `as_count()` that changes the order of arithmetic and aggregation; the documentation also describes the effect on gauges combined with `pct_change()`. Do not add a modifier just to make numbers look "nicer"; verify the unit meaning and valid aggregations for that evaluation path. [as_count() in Monitor Evaluations](https://docs.datadoghq.com/monitors/guide/as-count-in-monitor-evaluations/)
 
-### 4.1. Average, maximum và minimum trả lời các câu hỏi khác nhau
+### 4.1. Average, Maximum, and Minimum Answer Different Questions
 
-Giả sử chuỗi thay đổi đã tính được là:
+Suppose the computed change series is:
 
 ```text
 -2%, -30%, -5%
 ```
 
-Trung bình khoảng −12,33%; minimum là −30%; maximum là −2%. Nếu điều kiện là nhỏ hơn −20%, các phép tổng hợp có kết quả khác nhau.
+The average is around −12.33%; the minimum is −30%; the maximum is −2%. If the condition is less than −20%, the different aggregations produce different outcomes.
 
-Với ý định phát hiện một lần giảm mạnh, chọn phép tổng hợp phải giữ được sự giảm đó. Với ý định phát hiện giảm kéo dài, cần mô tả rõ cách cửa sổ và phép tổng hợp thể hiện yêu cầu; không suy từ tên “5 phút” rằng mọi điểm đã giảm quá ngưỡng liên tục.
+If the intent is to detect a single sharp drop, the chosen aggregation must preserve that drop. If the intent is to detect a sustained drop, clearly describe how the window and aggregation represent that requirement; do not infer from the name "5 minutes" that every point exceeded the threshold continuously.
 
-Tương tự, `sum` của các giá trị phần trăm không mặc nhiên là phần trăm thay đổi tổng thể giữa hai cửa sổ. Nó phụ thuộc số điểm và cách tạo chuỗi kết quả. Trước khi chọn, hãy thử tính tay một tập điểm nhỏ có cùng thứ tự phép toán.
-## 5. Cấu hình minh họa: lưu lượng checkout giảm theo region
+Similarly, the `sum` of percentage values is not automatically the overall percentage change between the two windows. It depends on the number of points and how the resulting series is formed. Before choosing one, hand-calculate a small set of points using the same order of operations.
+## 5. Illustrative Configuration: Checkout Traffic Drop by Region
 
-Giả sử ứng dụng đã gửi gauge `learning.checkout.request_rate`, đơn vị request/giây. Mỗi instance báo phần lưu lượng riêng không trùng nhau, có tag `env`, `service`, `region`; cộng các nguồn cùng region có ý nghĩa là lưu lượng region.
+Suppose the application sends a gauge `learning.checkout.request_rate` in requests/sec. Each instance reports its own non-overlapping portion of traffic, tagged with `env`, `service`, and `region`; summing sources in the same region meaningfully yields regional traffic.
 
-Tên metric này do bài học tự đặt. Chỉ nhập tên vào editor không làm metric xuất hiện; cần nguồn thu thập đã gửi dữ liệu thật.
+This metric name is invented for the lesson. Typing the name into the editor does not make the metric appear; a collection source must actually emit data.
 
-### 5.1. Viết yêu cầu trước khi mở giao diện
+### 5.1. Write the Requirement Before Opening the UI
 
 ```text
-Mục tiêu: phát hiện lưu lượng checkout giảm mạnh theo region.
-Nguồn: learning.checkout.request_rate, đơn vị request/giây.
-Phạm vi: env=prod, service=checkout-api.
-Gộp series: sum theo region, vì các nguồn báo phần lưu lượng không trùng.
-Thay đổi: % Change.
-Cửa sổ đánh giá: 5 phút.
-Khoảng dịch so sánh: 30 phút về trước.
-Tổng hợp kết quả thay đổi: average.
-Điều kiện minh họa: nhỏ hơn -40%.
-Hành động đầu tiên: xác minh ảnh hưởng, routing, lỗi và nhu cầu thực tế.
+Goal: detect a sharp drop in checkout traffic by region.
+Source: learning.checkout.request_rate, unit requests/sec.
+Scope: env=prod, service=checkout-api.
+Series aggregation: sum by region, because sources report non-overlapping traffic shares.
+Change type: % Change.
+Evaluation window: 5 minutes.
+Comparison timeshift: 30 minutes ago.
+Change result aggregation: average.
+Illustrative condition: less than -40%.
+First action: verify impact, routing, errors, and actual demand.
 ```
 
-Cấu hình trên là một thiết kế học tập. Trước khi áp dụng, phải xác nhận cách tính request rate, tính đầy đủ của nguồn và liệu giảm 40% có thật sự cần can thiệp.
+The configuration above is a learning design. Before applying it, verify how request rate is calculated, source completeness, and whether a 40% drop truly requires intervention.
 
-### 5.2. Tạo cấu hình trong Datadog
+### 5.2. Create the Configuration in Datadog
 
-Từ khu vực tạo monitor, chọn `Change` hoặc phương thức phát hiện Change trong editor metric được giao diện cung cấp. Chọn metric, phạm vi và các tham số theo yêu cầu đã viết. [Tạo Change Alert](https://docs.datadoghq.com/monitors/types/change-alert/#monitor-creation)
+From the monitor creation area, select `Change` or the Change detection method in the metric editor provided by the UI. Select the metric, scope, and parameters according to the written requirement. [Create a Change Alert](https://docs.datadoghq.com/monitors/types/change-alert/#monitor-creation)
 
-Truy vấn metric nền minh họa:
+Illustrative underlying metric query:
 
 ```text
 sum:learning.checkout.request_rate{env:prod,service:checkout-api} by {region}
 ```
 
-Đây là truy vấn dữ liệu nền, chưa phải toàn bộ biểu thức monitor Change. Hãy dùng editor để chọn cửa sổ, khoảng dịch, loại thay đổi, phép tổng hợp và ngưỡng, rồi đọc lại biểu thức đã được lưu. Nếu dùng API, đối chiếu cú pháp được hỗ trợ trong tài liệu hiện tại thay vì chuyển nguyên một công thức dashboard thành payload monitor. [Cú pháp metric và change query trong Monitor API](https://docs.datadoghq.com/api/latest/monitors/create-a-monitor/)
+This is the underlying data query, not the full Change monitor expression. Use the editor to select the window, timeshift, change type, aggregation, and threshold, then review the saved expression. If using the API, cross-check the supported syntax in the current documentation rather than copying a dashboard formula verbatim into a monitor payload. [Metric and Change Query Syntax in the Monitors API](https://docs.datadoghq.com/api/latest/monitors/create-a-monitor/)
 
-Giữ nhóm theo region nếu cần phát hiện và xử lý ảnh hưởng cục bộ. Nếu chỉ lấy tổng toàn dịch vụ, mức tăng ở region này có thể bù mức giảm ở region khác. Chọn mức thông báo phù hợp với đơn vị xử lý, nhưng không bỏ nhóm truy vấn chỉ để giảm số tin nhắn mà chưa xem lại ý nghĩa phép tính.
+Keep grouping by region if you need to detect and handle localized impact. If you only take the service-wide total, an increase in one region can offset a drop in another. Choose a notification level suited to the responding unit, but do not drop query grouping solely to reduce message volume without reviewing what the calculation means.
 
-### 5.3. Đọc kết quả theo quy mô và phạm vi
+### 5.3. Read Results by Scale and Scope
 
-Bảng sau dùng các giá trị ổn định trong từng cửa sổ để đơn giản hóa phép tính:
+The table below uses steady values within each window to simplify the math:
 
-| Region giả định | Lưu lượng trước | Lưu lượng hiện tại | % Change | Nhận xét ban đầu |
+| Hypothetical region | Prior traffic | Current traffic | % Change | Initial observation |
 |---|---:|---:|---:|---|
-| ap-southeast-1 | 800 | 300 | −62,5% | Giảm lớn, cần điều tra |
-| eu-west-1 | 400 | 420 | +5% | Không thỏa điều kiện giảm dưới −40% |
-| test-small | 20 | 5 | −75% | Tỷ lệ giảm lớn nhưng cần xem quy mô và vai trò |
+| ap-southeast-1 | 800 | 300 | −62.5% | Large drop, needs investigation |
+| eu-west-1 | 400 | 420 | +5% | Does not meet the drop below −40% condition |
+| test-small | 20 | 5 | −75% | Large drop percentage, but scale and role must be checked |
 
-Các giá trị trước/hiện tại trong bảng là request/giây và được giả sử ổn định để hai cách diễn giải không lẫn thứ tự tính. Với dữ liệu dao động thật, cần tái lập đúng phép đánh giá thay vì tính nhanh từ hai số tóm tắt.
+The prior/current values in the table are in requests/sec and assumed constant so the two interpretations do not conflate calculation order. With real fluctuating data, reproduce the exact evaluation instead of estimating quickly from two summary numbers.
 
-Region `test-small` trong ví dụ không nhất thiết phải có cùng chính sách với region phục vụ khách hàng. Không loại nó chỉ vì lưu lượng nhỏ; hãy xác định mức quan trọng và phạm vi thật cần bảo vệ. Một đối tượng ít traffic vẫn có thể xử lý công việc quan trọng.
+The `test-small` region in the example does not necessarily require the same policy as customer-facing regions. Do not exclude it solely because traffic is low; determine the criticality and actual scope that needs protection. A low-traffic target can still handle critical work.
 
-## 6. Chọn mốc quá khứ và kiểm tra chất lượng baseline
+## 6. Choose the Past Reference and Check Baseline Quality
 
-Baseline trong bài là dữ liệu quá khứ được chọn để so sánh. Một phép tính chính xác với baseline không phù hợp vẫn có thể tạo cảnh báo khó hành động.
+Baseline in this lesson refers to the past data selected for comparison. An exact calculation against an unsuitable baseline can still produce alerts that are hard to act on.
 
-### 6.1. Baseline thấp làm phần trăm rất nhạy
+### 6.1. Low Baselines Make Percentages Very Sensitive
 
-Từ 1 lên 3 là tăng 200%, nhưng chỉ thêm 2 đơn vị. Từ 10.000 lên 11.000 là tăng 10%, nhưng thêm 1.000 đơn vị.
+Going from 1 to 3 is a 200% increase, yet adds only 2 units. Going from 10,000 to 11,000 is a 10% increase, yet adds 1,000 units.
 
-Do đó, khi chọn % Change, kiểm tra cả quy mô gốc. Nếu mục tiêu là phát hiện tác động đủ lớn để can thiệp, có thể cần một thiết kế xét thêm mức giá trị hoặc lưu lượng tối thiểu phù hợp. Đừng tự coi ngưỡng phần trăm đã bao gồm điều kiện quy mô.
+Therefore, when choosing % Change, check the original scale as well. If the goal is to detect an impact large enough to intervene, you may need a design that also considers a suitable minimum value or traffic floor. Do not assume a percentage threshold already includes a scale condition.
 
-Có thể ghi hai câu hỏi riêng:
+You can write down two separate questions:
 
 ```text
-Biến động tương đối có bất thường không?
-Mức giá trị hoặc số đối tượng bị ảnh hưởng có đủ để hành động không?
+Is the relative change unusual?
+Is the value level or number of affected entities enough to act on?
 ```
 
-Việc kết hợp chúng thành monitor hoặc chính sách vận hành cần được thiết kế và thử riêng, không phải thêm một điều kiện tưởng tượng vào Change alert đang có.
+Combining them into a monitor or operational policy must be designed and tested separately, not by adding an imaginary condition onto an existing Change alert.
 
-### 6.2. Baseline bằng 0, âm hoặc không có dữ liệu
+### 6.2. Zero, Negative, or Missing Baselines
 
-Với công thức `(a - b) / b`, `b = 0` không cho một tỷ lệ thay đổi hữu hạn có nghĩa thông thường. Không gọi một giá trị mới từ 0 lên dương là “tăng 100%”. Trong nhiều tình huống, thay đổi theo đơn vị gốc hoặc một cảnh báo sự xuất hiện phù hợp sẽ rõ nghĩa hơn.
+With the formula `(a - b) / b`, `b = 0` does not yield a conventional finite rate of change. Do not call a new value rising from 0 to positive a "100% increase." In many situations, Change in original units or an appropriate presence alert is clearer.
 
-Nếu baseline âm, phần trăm có thể đảo cảm giác tăng/giảm. Ví dụ từ −10 lên −5 là Change +5 nhưng % Change bằng −50%. Chọn phép đo có ý nghĩa với miền dữ liệu thay vì chỉ dựa vào dấu của phần trăm.
+If the baseline is negative, percentages can invert the intuitive sense of increase/decrease. For example, going from −10 to −5 is a Change of +5, yet % Change is −50%. Choose a measurement that makes sense for the data domain rather than relying solely on the sign of a percentage.
 
-“Không có điểm baseline” lại là một trường hợp khác. Nó có thể do metric mới, nhóm mới, sai tag, khoảng quá khứ không được lưu hoặc nguồn chưa hoạt động. Không thay nó bằng 0 chỉ để công thức có kết quả.
+"No baseline point" is another distinct case. It can happen because of a new metric, a new group, wrong tags, unretained past history, or an inactive source. Do not replace it with 0 just to make the formula produce a number.
 
-| Baseline | Cách cân nhắc |
+| Baseline | Consideration |
 |---|---|
-| Dương và đủ lớn | % Change thường dễ diễn giải hơn, vẫn cần kiểm tra độ ổn định |
-| Dương nhưng rất nhỏ | Xem cả quy mô; tránh chỉ phản ứng với tỷ lệ lớn |
-| Bằng 0 | Cân nhắc Change theo đơn vị hoặc mục tiêu “xuất hiện” |
-| Âm | Kiểm tra ý nghĩa tỷ lệ; Change theo đơn vị có thể rõ hơn |
-| Thiếu dữ liệu | Điều tra độ bao phủ và hành vi thiếu dữ liệu |
+| Positive and sufficiently large | % Change is usually easier to interpret; still check stability |
+| Positive but very small | Check scale too; avoid reacting only to large percentages |
+| Equal to 0 | Consider unit Change or an "appearance" objective |
+| Negative | Check ratio meaning; unit Change may be clearer |
+| Missing data | Investigate coverage and missing-data behavior |
 
-### 6.3. Baseline đang gặp sự cố hoặc chiến dịch
+### 6.3. Baselines During an Incident or Campaign
 
-Nếu 30 phút trước đã có traffic tăng đột biến vì một chiến dịch, traffic hiện tại quay về bình thường có thể trông như sụt giảm nghiêm trọng. Ngược lại, nếu 30 phút trước hệ thống đã lỗi và lưu lượng thấp, tình trạng hiện tại vẫn thấp có thể có Change gần 0.
+If traffic spiked 30 minutes ago due to a campaign, current traffic returning to normal can look like a severe drop. Conversely, if the system was already failing with low traffic 30 minutes ago, staying low now can produce a Change near 0.
 
-Khi đánh giá chất lượng cấu hình, xem nhiều cửa sổ: bình thường, có chiến dịch, deploy, sự cố bắt đầu, sự cố kéo dài và sau phục hồi. Một ví dụ phát hiện đúng chưa chứng minh baseline phù hợp cho mọi lịch vận hành.
+When evaluating configuration quality, inspect multiple windows: normal operation, campaigns, deploys, incident start, prolonged incidents, and post-recovery. One successful detection example does not prove the baseline works for every operational schedule.
 
-### 6.4. Chu kỳ, múi giờ và so sánh theo lịch
+### 6.4. Periodicity, Time Zones, and Calendar-Based Comparisons
 
-So với “một số giây trước” và so với một khoảng tương đương theo lịch là hai khái niệm cần phân biệt. Datadog có `timeshift()` cho dịch theo giây và `calendar_shift()` với mốc lịch cùng múi giờ trong các biểu đồ hỗ trợ. Điều này giúp phân tích chu kỳ nhưng không có nghĩa mọi tùy chọn lịch của dashboard đều được Change monitor hỗ trợ giống hệt. [Timeshift và Calendar shift](https://docs.datadoghq.com/dashboards/functions/timeshift/)
+Comparing to "a number of seconds ago" and comparing to a calendar-equivalent interval are two concepts that must be distinguished. Datadog provides `timeshift()` for shifting by seconds and `calendar_shift()` for calendar references in the same time zone on supported graphs. This helps analyze periodicity, but it does not mean every dashboard calendar option is identically supported by Change monitors. [Timeshift and Calendar shift](https://docs.datadoghq.com/dashboards/functions/timeshift/)
 
-Nếu hệ thống phục vụ nhiều múi giờ, cùng một mốc UTC có thể rơi vào giờ làm việc khác nhau của người dùng. Với khu vực có đổi giờ theo mùa, “24 giờ trước” cũng cần được diễn giải cẩn thận khi mục tiêu là cùng giờ địa phương.
+If a system serves multiple time zones, the same UTC timestamp may fall into different user business hours. For regions with seasonal daylight saving changes, "24 hours ago" must also be interpreted carefully when the goal is the same local time.
 
-Hãy ghi múi giờ và mốc thời gian cụ thể trong quá trình kiểm tra. Không dùng một nhãn “so với hôm qua” để thay thế mô tả kỹ thuật của truy vấn thực tế.
+Record the specific time zone and timestamps during checks. Do not use a label like "compared to yesterday" in place of the technical description of the actual query.
 
-## 7. Change alert có thể hết vi phạm khi mức giá trị vẫn xấu
+## 7. A Change Alert Can Stop Violating While Values Remain Bad
 
-Xét một dịch vụ có traffic ổn định 900 request/giây rồi giảm xuống 300 và giữ nguyên. Khi cửa sổ hiện tại ở mức 300 còn cửa sổ dịch quá khứ vẫn ở 900, thay đổi khoảng −66,67%.
+Consider a service with steady traffic at 900 requests/sec that drops to 300 and stays there. While the current window is at 300 and the timeshifted past window is still at 900, the change is around −66.67%.
 
-Sau khi đủ thời gian trôi qua, cả hai cửa sổ đều có thể nằm trong giai đoạn 300. Khi đó thay đổi gần 0 dù lưu lượng chưa trở về 900.
+Once enough time passes, both windows can fall inside the 300 period. Change then becomes near 0 even though traffic has not returned to 900.
 
 ```text
-Trước sự cố:          hiện tại 900, baseline 900 → gần 0%.
-Sau khi giảm:         hiện tại 300, baseline 900 → khoảng -66,67%.
-Sự cố kéo dài đủ lâu: hiện tại 300, baseline 300 → gần 0%.
+Before incident:            current 900, baseline 900 → near 0%.
+After drop:                 current 300, baseline 900 → around -66.67%.
+Incident lasts long enough: current 300, baseline 300 → near 0%.
 ```
 
-Đây là hệ quả của mốc quá khứ dịch theo thời gian, không phải bằng chứng phục hồi của dịch vụ. Trạng thái khôi phục của monitor có thể còn phụ thuộc điều kiện cấu hình, nhưng việc Change không còn vi phạm chỉ nói về mức biến động đang được đánh giá.
+This is a consequence of the past reference shifting over time, not proof that the service has recovered. Monitor recovery status may also depend on configured recovery conditions, but Change no longer violating only describes the rate of change currently being evaluated.
 
-Nếu cần bảo vệ cả mức giá trị duy trì, thiết kế thêm tín hiệu có ý nghĩa như threshold về mức phục vụ, chỉ số thành công hoặc mục tiêu dịch vụ. Phải viết rõ vai trò của từng cảnh báo để tránh nhiều thông báo trùng nhau mà không giúp quyết định hành động khác.
+If you also need to protect the sustained level, design an additional meaningful signal such as a threshold on service level, success metrics, or service objectives. Clearly document each alert's role to avoid duplicate notifications that do not help drive different actions.
 
-Thông báo khôi phục nên nói đúng phạm vi:
+Recovery messages should state the exact scope:
 
 ```text
-Mức biến động so với mốc quá khứ không còn vi phạm điều kiện monitor.
-Cần kiểm tra mức lưu lượng hiện tại và ảnh hưởng dịch vụ trước khi
-kết luận sự cố đã được khắc phục hoàn toàn.
+The change relative to the past reference no longer violates the monitor condition.
+Check current traffic levels and service impact before concluding the
+incident is fully resolved.
 ```
 
-Không viết “traffic đã trở lại bình thường” nếu monitor chỉ xác minh độ thay đổi tương đối đã giảm.
+Do not write "traffic has returned to normal" if the monitor only verified that relative change decreased.
 
-## 8. Dữ liệu trễ, thiếu điểm và thay đổi tập nhóm
+## 8. Delayed Data, Missing Points, and Group Set Changes
 
-Change alert cần dữ liệu cho cả phần hiện tại lẫn phần quá khứ. Một bên đủ dữ liệu không bảo đảm phép so sánh hợp lệ.
+A Change alert requires data for both the current and past parts. Having sufficient data on one side does not guarantee a valid comparison.
 
-Những câu hỏi cần kiểm tra:
+Questions to verify:
 
-- Cùng metric và cùng cách tổng hợp có còn đúng ở cả hai khoảng không?
-- Các tag nhận diện nhóm có tồn tại ở cả hai khoảng không?
-- Dữ liệu ở cửa sổ hiện tại đã khả dụng đầy đủ chưa?
-- Rollup, interpolation hoặc modifier có làm thay đổi cách căn chỉnh điểm không?
-- Metric có đổi đơn vị hoặc cách báo trong khoảng giữa hai cửa sổ không?
+- Do the same metric and aggregation still hold across both intervals?
+- Do the group-identifying tags exist in both intervals?
+- Is data in the current window fully available yet?
+- Do rollups, interpolation, or modifiers change how points align?
+- Did the metric change units or reporting behavior between the two windows?
 
-Ví dụ, nhóm theo `version` có thể làm phiên bản vừa triển khai không có baseline 30 phút trước. Nếu mục tiêu là quan sát toàn dịch vụ xuyên qua deploy, nhóm theo một tag ổn định hơn có thể phù hợp. Nếu mục tiêu là so phiên bản, cần thiết kế baseline và tập đối tượng đúng cho yêu cầu đó; không ép dữ liệu thiếu thành 0.
+For example, grouping by `version` can leave a newly deployed version with no baseline from 30 minutes ago. If the goal is to observe the whole service across deploys, grouping by a more stable tag may fit better. If the goal is comparing versions, design the baseline and target set appropriately for that requirement; do not force missing data to 0.
 
-Với một counter tích lũy có reset khi tiến trình khởi động, phép trừ trực tiếp có thể phản ánh reset thay vì suy giảm hoạt động. Chọn metric count/rate hoặc cách biến đổi theo đúng nguồn và ý nghĩa nghiệp vụ. Không thêm `as_count()` vào mọi gauge như một mẹo chung vì modifier có thể thay đổi cả đường đánh giá.
+For a cumulative counter that resets on process restart, direct subtraction can reflect a reset rather than a drop in activity. Choose a count/rate metric or transformation that matches the source and business meaning. Do not add `as_count()` to every gauge as a generic trick, because the modifier can change the entire evaluation path.
 
-Nếu dữ liệu tới trễ, evaluation delay có thể giúp cửa sổ kết thúc xa hiện tại hơn để điểm có thời gian xuất hiện. Nếu metric thưa, require full window cũng cần được kiểm tra. Những tùy chọn này không tạo baseline chưa từng được gửi hoặc sửa tag sai. [Điều chỉnh đánh giá metric thưa hoặc tới trễ](https://docs.datadoghq.com/monitors/guide/adjusting-no-data-alerts-for-metric-monitors/)
-## 9. Tái lập một lần đánh giá bằng Notebook
+If data arrives late, an evaluation delay can push the window further back from now so points have time to appear. If a metric is sparse, `require full window` should also be checked. These options do not fabricate a baseline that was never sent or fix incorrect tags. [Adjusting Evaluation for Sparse or Delayed Metrics](https://docs.datadoghq.com/monitors/guide/adjusting-no-data-alerts-for-metric-monitors/)
+## 9. Reproducing an Evaluation Using a Notebook
 
-Khi monitor cho kết quả khác dự đoán, chọn một lần đánh giá cụ thể và dựng lại các thành phần. Không chỉ nhìn hai điểm nổi bật trên biểu đồ rồi tính phần trăm từ chúng.
+When a monitor produces unexpected results, pick a specific evaluation and rebuild its components. Do not merely eyeball two prominent points on a chart and calculate a percentage from them.
 
-### Bước 1: Ghi cấu hình và mốc đánh giá
+### Step 1: Record Configuration and Evaluation Timestamp
 
 ```text
-Monitor và nhóm cần kiểm tra:
-Thời điểm đánh giá, múi giờ:
-Metric, đơn vị và loại dữ liệu:
-Bộ lọc và phép gộp series:
+Monitor and group under review:
+Evaluation timestamp and time zone:
+Metric, unit, and data type:
+Filters and series aggregation:
 Window W:
-Khoảng dịch S:
-Change hoặc % Change:
-Phép tổng hợp kết quả:
-Modifiers, rollup và evaluation delay:
-Ngưỡng và toán tử:
+Shift offset S:
+Change or % Change:
+Result aggregation:
+Modifiers, rollup, and evaluation delay:
+Threshold and operator:
 ```
 
-Nếu đang kiểm tra kết quả lịch sử, phân biệt cấu hình tại thời điểm đó với cấu hình hiện tại. Một thay đổi filter hoặc nhóm có thể làm biểu đồ hôm nay không còn tái hiện đúng monitor lúc xảy ra sự cố.
+If checking historical results, distinguish the configuration active at that time from the current configuration. A filter or grouping change can prevent today's chart from reproducing the monitor as it ran during the incident.
 
-### Bước 2: Dựng chuỗi nền cùng phạm vi
+### Step 2: Build the Underlying Series with the Same Scope
 
-Trong Notebook hoặc biểu đồ hỗ trợ, tạo query nền và đặt alias, chẳng hạn `a`:
+In a Notebook or supporting graph, create the underlying query and assign an alias, such as `a`:
 
 ```text
 sum:learning.checkout.request_rate{env:prod,service:checkout-api} by {region}
 ```
 
-Chọn đúng region đang điều tra. Giữ các modifiers và cách tổng hợp giống monitor. Không tự thêm rollup chỉ để đồ thị mượt hơn trong lúc cần so kết quả chính xác.
+Select the exact region under investigation. Keep modifiers and aggregations identical to the monitor. Do not add a rollup solely to smooth the graph while trying to compare exact results.
 
-### Bước 3: Dựng chuỗi quá khứ bằng timeshift
+### Step 3: Build the Past Series Using Timeshift
 
-Với S = 30 phút = 1.800 giây, dùng thành phần timeshift tương ứng. Tài liệu Datadog hướng dẫn dùng thời lượng âm để tái lập phần quá khứ của Change alert. [Tái lập Change Alert trong Notebook](https://docs.datadoghq.com/monitors/types/change-alert/#reconstructing-the-query)
+For S = 30 minutes = 1,800 seconds, use the corresponding timeshift component. Datadog documentation instructs using a negative duration to reconstruct the past portion of a Change alert. [Reconstructing the Change Alert Query in a Notebook](https://docs.datadoghq.com/monitors/types/change-alert/#reconstructing-the-query)
 
-Cách viết công thức với alias minh họa:
+Illustrative formula notation with aliases:
 
 ```text
 b = timeshift(a, -1800)
@@ -350,161 +350,161 @@ change = a - b
 pct = ((a - b) / b) * 100
 ```
 
-Các dòng có dấu `=` diễn tả tên thành phần trong quá trình dựng đồ thị, không phải một payload monitor hoặc một script cần chạy. Trong editor thực tế, tạo query/formula theo cơ chế alias được hỗ trợ.
+Lines with `=` express component names during graphing, not a monitor payload or runnable script. In the actual editor, create queries/formulas using the supported alias mechanism.
 
-Có thể dùng trực tiếp công thức phần trăm được diễn đạt từ một query `a`:
+You can use the percentage formula directly expressed from a single query `a`:
 
 ```text
 ((a - timeshift(a, -1800)) / timeshift(a, -1800)) * 100
 ```
 
-Trước khi xem phần trăm, hiển thị cả hai chuỗi gốc. Nếu chuỗi quá khứ không có điểm hoặc khác phạm vi, một đường phần trăm trống hay bất thường chưa đủ để kết luận lưu lượng đã giảm.
+Before inspecting the percentage, display both original series. If the past series has no points or has a different scope, an empty or unusual percentage line is not enough to conclude traffic dropped.
 
-### Bước 4: Khóa đúng cửa sổ và áp đúng thứ tự tổng hợp
+### Step 4: Lock the Exact Window and Apply the Same Aggregation Order
 
-Với ví dụ kết thúc lúc 14:30, W = 5 phút và không có evaluation delay, kiểm tra cửa sổ hiện tại 14:25–14:30. Chuỗi timeshift đưa phần quá khứ tương ứng lên cùng trục để so sánh.
+With the example ending at 14:30, W = 5 minutes, and no evaluation delay, inspect the current window 14:25–14:30. The timeshift series brings the corresponding past portion onto the same axis for comparison.
 
-Sau khi tạo chuỗi Change hoặc % Change, áp phép tổng hợp đúng như monitor đang dùng và đối chiếu đường đánh giá phù hợp. Nếu truy vấn có `as_count()` hoặc công thức phức tạp, đọc lại quy tắc riêng của nó; không chỉ lấy một average bất kỳ trên dashboard rồi coi là cùng phép tính.
+After constructing the Change or % Change series, apply the exact aggregation the monitor uses and cross-check the corresponding evaluation path. If the query uses `as_count()` or a complex formula, re-read its specific rules; do not grab an arbitrary average on a dashboard and treat it as the same calculation.
 
-Một bản ghi đối chiếu có thể là:
-
-```text
-Nhóm: region ap-southeast-1.
-Tập dữ liệu hiện tại và quá khứ: đã kiểm tra cùng đơn vị và bộ lọc.
-Cửa sổ: 14:25–14:30 UTC+07:00; shift 30 phút.
-Thứ tự tính: ghi đúng đường đánh giá của truy vấn đã lưu.
-Kết quả dựng lại:
-Kết quả Evaluated Data:
-Sai khác và giả thuyết giải thích, nếu có:
-```
-
-### Bước 5: So với dữ liệu đánh giá và chuyển trạng thái
-
-Trang trạng thái monitor phân biệt dữ liệu nguồn với kết quả đã tổng hợp theo cấu hình đánh giá. Dùng các chế độ xem và bộ lọc nhóm để đối chiếu đúng đối tượng và thời gian. [Status Graphs của monitor](https://docs.datadoghq.com/monitors/status/graphs/)
-
-Một kết quả số vượt ngưỡng và một thông báo gửi tới người nhận là hai bước khác nhau. Nếu giá trị đánh giá đúng nhưng không có tin nhắn, xem chuyển trạng thái, downtime/mute, người nhận và chính sách nhắc lại. Không sửa dấu của % Change để giải quyết một lỗi ở đường thông báo.
-
-Nếu dựng lại không khớp, thu hẹp từng thành phần: bỏ công thức để xem `a`, xem riêng dữ liệu quá khứ, kiểm tra điểm thiếu, rồi bổ sung lại phép biến đổi theo đúng thứ tự. Giữ bản ghi cấu hình thay vì thay nhiều tham số cùng lúc.
-
-## 10. Chọn cửa sổ và ngưỡng để cảnh báo có thể hành động
-
-Một cửa sổ ngắn thường phản ứng nhanh hơn với thay đổi nhưng nhạy hơn với dao động. Cửa sổ dài có thể làm kết quả ổn định hơn trong một số tình huống, đồng thời kéo dài thời gian quan sát và làm mờ biến động ngắn.
-
-Khoảng dịch ngắn có thể bám sát xu hướng gần đây, nhưng baseline cũng có thể sớm đi vào cùng giai đoạn lỗi. Khoảng dịch dài hơn có thể tránh một số hiệu ứng đó, nhưng tăng khả năng khác bối cảnh vận hành.
-
-Đừng tối ưu chỉ theo số cảnh báo ít nhất. Hãy kiểm tra bốn câu hỏi:
-
-1. Những sự cố có ý nghĩa đã biết có được phát hiện không?
-2. Những thay đổi bình thường theo lịch có tạo cảnh báo không cần hành động không?
-3. Thời gian phát hiện có phù hợp với mức ảnh hưởng không?
-4. Sau khi Change hết vi phạm, mức giá trị thực tế có còn cần xử lý không?
-
-Thông điệp cảnh báo nên nêu rõ câu hỏi đang đo:
+A comparison record might look like:
 
 ```text
-Lưu lượng checkout của nhóm region đang giảm mạnh so với dữ liệu dịch
-30 phút về trước, theo điều kiện đánh giá trong 5 phút.
-
-Kiểm tra:
-- Lưu lượng hiện tại và quy mô bị ảnh hưởng.
-- Routing, lỗi request và thay đổi gần đây.
-- Tình trạng nguồn metric và baseline trong khoảng so sánh.
-- Nhu cầu thực tế hoặc lịch hoạt động có giải thích được mức giảm không.
+Group: region ap-southeast-1.
+Current and past datasets: verified same unit and filters.
+Window: 14:25–14:30 UTC+07:00; shift 30 minutes.
+Calculation order: recorded the exact evaluation path of the saved query.
+Reconstructed result:
+Evaluated Data result:
+Discrepancy and explanatory hypothesis, if any:
 ```
 
-Thêm region, dashboard, runbook và người nhận thật khi đã thống nhất trong môi trường vận hành. Không ghi nguyên nhân gốc vào tiêu đề nếu Change alert chỉ cho biết đã có một biến động.
+### Step 5: Compare with Evaluated Data and State Transitions
 
-## 11. Bài thực hành: từ yêu cầu đến kết quả có thể giải thích
+The monitor status page separates source data from results aggregated according to the evaluation configuration. Use the views and group filters to match the exact entity and time. [Monitor Status Graphs](https://docs.datadoghq.com/monitors/status/graphs/)
 
-Dùng metric đã có trong môi trường học hoặc một bảng dữ liệu mô phỏng. Không cần tạo sự cố production hay gửi cảnh báo vào kênh trực thật để hoàn thành bài tập.
+A numeric result crossing a threshold and a notification reaching recipients are two separate steps. If the evaluated value is right but no message was sent, check state transitions, downtimes/mutes, recipients, and renotify policies. Do not flip the sign of % Change to fix a delivery-path error.
 
-### 11.1. Viết một yêu cầu tăng và một yêu cầu giảm
+If the reconstruction does not match, narrow down each component: remove the formula to view `a`, inspect the past data separately, check for missing points, then re-apply transformations in order. Keep a log of configuration settings rather than changing multiple parameters at once.
 
-Ví dụ:
+## 10. Choose Window and Threshold So Alerts Are Actionable
+
+A short window usually reacts faster to changes but is more sensitive to fluctuations. A longer window can stabilize results in some situations, while extending observation time and smoothing out brief swings.
+
+A short shift can closely track recent trends, but the baseline can also enter the same failing period sooner. A longer shift can avoid some of those effects, while increasing the chance of differing operational context.
+
+Do not optimize solely for the fewest alerts. Check four questions:
+
+1. Are known meaningful incidents detected?
+2. Do normal scheduled changes generate non-actionable alerts?
+3. Does detection time match the severity of impact?
+4. Once Change stops violating, does the actual level still require action?
+
+Alert messages should state the question being measured:
 
 ```text
-Yêu cầu A: backlog tăng theo đơn vị tác vụ so với 30 phút trước.
-Yêu cầu B: lưu lượng giảm theo phần trăm so với 30 phút trước.
+Checkout traffic for this region group is dropping sharply compared to data
+shifted 30 minutes back, evaluated over 5 minutes.
+
+Check:
+- Current traffic and affected scale.
+- Routing, request errors, and recent changes.
+- Metric source health and baseline in the comparison window.
+- Whether actual demand or operational schedule explains the drop.
 ```
 
-Với mỗi yêu cầu, ghi metric, đơn vị, miền giá trị, nhóm, người xử lý và hành động đầu tiên. Nếu không biết dữ liệu có được gửi khi giá trị bằng 0 hay không, ghi đây là thông tin cần xác minh.
+Add the real region, dashboard, runbook, and recipients once agreed upon in the operational environment. Do not put a root cause in the title if the Change alert only indicates that a change occurred.
 
-### 11.2. Tính tay để kiểm tra dấu và đơn vị
+## 11. Lab Exercise: From Requirement to Explainable Result
 
-Dùng các cặp giá trị ổn định sau làm bài tập toán học:
+Use an existing metric in a learning environment or a simulated data table. You do not need to cause a production incident or send alerts to live channels to complete the exercise.
 
-| Trường hợp | b | a | Điều cần giải thích |
+### 11.1. Write One Increase Requirement and One Decrease Requirement
+
+For example:
+
+```text
+Requirement A: backlog increases in task units compared to 30 minutes ago.
+Requirement B: traffic decreases in percentage compared to 30 minutes ago.
+```
+
+For each requirement, record the metric, unit, value domain, grouping, owner, and first action. If you do not know whether data is sent when the value is 0, note this as information to verify.
+
+### 11.2. Hand-Calculate to Verify Sign and Units
+
+Use the following steady value pairs as a math exercise:
+
+| Case | b | a | What to explain |
 |---|---:|---:|---|
-| Tăng | 100 | 170 | Change và % Change khác đơn vị thế nào? |
-| Giảm | 100 | 45 | Toán tử và dấu nào phát hiện mức giảm? |
-| Baseline nhỏ | 2 | 6 | Vì sao phần trăm lớn nhưng quy mô nhỏ? |
-| Baseline 0 | 0 | 5 | Vì sao không gọi đây là tăng 100%? |
-| Mức xấu không đổi | 30 | 30 | Vì sao Change gần 0 chưa chứng minh khỏe? |
-| Tỷ lệ từ 1% lên 2% | 1 | 2 | Điểm phần trăm khác phần trăm tương đối thế nào? |
+| Increase | 100 | 170 | How do Change and % Change differ in units? |
+| Decrease | 100 | 45 | Which operator and sign detect the decrease? |
+| Small baseline | 2 | 6 | Why is the percentage large while the scale is small? |
+| Zero baseline | 0 | 5 | Why should this not be called a 100% increase? |
+| Unchanged bad level | 30 | 30 | Why does Change near 0 not prove health? |
+| Rate from 1% to 2% | 1 | 2 | How do percentage points differ from relative percentage? |
 
-Sau đó dùng ít nhất hai cặp điểm dao động trong cùng cửa sổ để chứng minh “trung bình phần trăm từng cặp” và “phần trăm giữa hai trung bình” có thể khác nhau.
+Then use at least two fluctuating pairs within the same window to demonstrate that "average of pair percentages" and "percentage between two averages" can differ.
 
-### 11.3. Đánh dấu hai cửa sổ trên trục thời gian
+### 11.3. Mark Both Windows on a Timeline
 
-Chọn một T, W và S cụ thể. Viết cả thời gian hiện tại lẫn quá khứ với múi giờ rõ ràng.
+Choose a specific T, W, and S. Write both current and past times with an explicit time zone.
 
-Thử đổi W nhưng giữ S, rồi đổi S nhưng giữ W. Giải thích sự khác nhau bằng những khoảng timestamp được lấy, không chỉ bằng tên nút trong giao diện.
+Try changing W while keeping S fixed, then changing S while keeping W fixed. Explain the difference using the fetched timestamp ranges, not just UI button names.
 
-Nếu thêm evaluation delay, xác định lại mốc kết thúc cửa sổ dùng để đánh giá. Không đổi cả delay, window và threshold cùng lúc trong một thử nghiệm muốn tìm nguyên nhân.
+If adding an evaluation delay, re-determine the window end timestamp used for evaluation. Do not change delay, window, and threshold at the same time during a diagnostic test.
 
-### 11.4. Dựng cấu hình và xem trước
+### 11.4. Build and Preview the Configuration
 
-Tạo cấu hình trong khu vực thử nghiệm hoặc mô tả cấu hình nếu chỉ dùng dữ liệu mô phỏng. Kiểm tra metric nền, nhóm, loại thay đổi, phép tổng hợp, hai tham số thời gian và ngưỡng có đúng yêu cầu không.
+Create the configuration in a test area or describe the configuration if using simulated data only. Verify that the underlying metric, grouping, change type, aggregation, both time parameters, and threshold match the requirement.
 
-Dùng preview và dữ liệu lịch sử để xem cả giai đoạn bình thường lẫn một biến động có ý nghĩa. Preview theo cấu hình hiện tại giúp kiểm tra ý nghĩa truy vấn, nhưng với dữ liệu backfill cần nhớ rằng lịch sử đang thấy có thể chứa điểm tới sau lần đánh giá gốc. [Preview khi cấu hình monitor](https://docs.datadoghq.com/monitors/configuration/#preview-graphs)
+Use preview and historical data to inspect both a normal period and a meaningful change. Preview under the current configuration helps verify query meaning, though with backfilled data remember that visible history may contain points that arrived after the original evaluation. [Preview When Configuring Monitors](https://docs.datadoghq.com/monitors/configuration/#preview-graphs)
 
-Nếu thực sự kiểm thử thông báo, dùng một monitor học tập và kênh đã được thống nhất. Test message thành công chưa chứng minh phép so sánh thời gian đang đúng.
+If actually testing notifications, use a learning monitor and an agreed-upon channel. A successful test message does not prove the time comparison is accurate.
 
-### 11.5. Kiểm tra ít nhất năm tình huống
+### 11.5. Test at Least Five Scenarios
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | Result to verify |
 |---|---|
-| Dữ liệu ổn định bình thường | Change gần mức mong đợi, không vi phạm ngoài ý muốn |
-| Giảm mạnh ở một region | Đúng nhóm và đúng hướng giảm được phát hiện |
-| Mức giảm kéo dài đến khi baseline cũng thấp | Hiểu vì sao Change có thể trở về gần 0 |
-| Baseline thiếu hoặc bằng 0 | Không bị diễn giải sai thành mức tăng/giảm hợp lệ |
-| Nhóm mới hoặc tag đổi sau deploy | Phạm vi so sánh và độ bao phủ được ghi rõ |
+| Normal steady data | Change is near expected level, no unintended violation |
+| Sharp drop in one region | Correct group and decrease direction are detected |
+| Sustained drop until baseline is also low | Understand why Change can return near 0 |
+| Missing or zero baseline | Not misinterpreted as a valid increase/decrease |
+| New group or tag change after deploy | Comparison scope and coverage are explicitly noted |
 
-Bổ sung kiểm tra chu kỳ bình thường nếu dịch vụ có traffic theo giờ hoặc ngày. Nếu chưa có dữ liệu đại diện, ghi rõ giới hạn thay vì tuyên bố cấu hình đã được kiểm chứng cho mọi tình huống.
+Add a normal periodicity check if the service has hourly or daily traffic patterns. If representative data is unavailable yet, document the limitation rather than claiming the configuration is verified for all scenarios.
 
-### 11.6. Lưu quyết định dưới dạng ngắn
+### 11.6. Record Decisions Concisely
 
 ```text
-Câu hỏi vận hành:
-Metric và đơn vị:
-Phạm vi và nhóm:
-Change hoặc % Change, cùng lý do:
-Cửa sổ W:
-Khoảng dịch S:
-Phép tổng hợp và đường đánh giá:
-Ngưỡng, toán tử và hướng biến động:
-Lý do baseline phù hợp:
-Cách xử lý baseline thấp, 0 hoặc thiếu:
-Cách kiểm tra mức giá trị duy trì:
-Kết quả tái lập và kiểm thử:
-Giới hạn chưa kiểm chứng:
+Operational question:
+Metric and unit:
+Scope and grouping:
+Change or % Change, with rationale:
+Window W:
+Timeshift S:
+Aggregation and evaluation path:
+Threshold, operator, and change direction:
+Why the baseline is suitable:
+Handling low, zero, or missing baselines:
+How sustained levels are checked:
+Reconstruction and test results:
+Unverified limitations:
 ```
 
-Mục tiêu là một người khác có thể đọc cấu hình, xác định hai cửa sổ và giải thích vì sao monitor báo hoặc không báo trong một trường hợp cụ thể.
+The goal is that someone else can read the configuration, identify both windows, and explain why the monitor fires or does not fire in a specific case.
 
-## 12. Những nhầm lẫn cần tránh
+## 12. Misconceptions to Avoid
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| Absolute change luôn là số dương | Change là `a - b`, có dấu tăng hoặc giảm |
-| “Giảm 40%” dùng điều kiện lớn hơn −40 | Giảm hơn 40% thường cần kết quả nhỏ hơn −40 |
-| Từ 0 lên một giá trị dương là tăng 100% | Công thức phần trăm có mẫu số 0, không cho tỷ lệ hữu hạn thông thường |
-| Cửa sổ 5 phút, compare 30 phút là so với trung bình 30 phút | Hai khoảng dài 5 phút được dịch nhau 30 phút trong mô hình này |
-| Trung bình phần trăm luôn bằng phần trăm giữa hai trung bình | Thứ tự phép toán có thể tạo kết quả khác nhau |
-| Change hết vi phạm nghĩa là giá trị đã trở lại bình thường | Baseline có thể đã đi vào cùng giai đoạn mức xấu |
-| Nhóm phiên bản mới không có baseline thì dùng 0 | Thiếu dữ liệu phải được kiểm tra và xử lý theo thiết kế |
-| % Change lớn luôn là ảnh hưởng lớn | Cần xem quy mô baseline và đối tượng bị ảnh hưởng |
-| Thêm modifier hoặc rollup không đổi ý nghĩa | Nó có thể đổi đơn vị, điểm dữ liệu và đường đánh giá |
-| Change alert tự biết chu kỳ bình thường | Nó dùng phép so sánh đã cấu hình; hành vi theo chu kỳ cần được cân nhắc riêng |
+| Absolute change is always positive | Change is `a - b`, signed for increase or decrease |
+| "Drop of 40%" uses greater than −40 | Dropping more than 40% usually requires results less than −40 |
+| Going from 0 to positive is a 100% increase | Percentage formula has denominator 0, giving no standard finite ratio |
+| 5-minute window, compare 30 minutes means vs. 30-minute average | Two 5-minute intervals shifted by 30 minutes in this model |
+| Average of percentages always equals percentage between averages | Operation order can produce different results |
+| Change no longer violating means values are back to normal | Baseline may have entered the same bad-level period |
+| A new version group without a baseline should use 0 | Missing data must be checked and handled by design |
+| Large % Change always means large impact | Check baseline scale and affected entities |
+| Adding modifiers or rollups does not change meaning | It can alter units, data points, and evaluation path |
+| Change alerts automatically know normal cycles | They use the configured comparison; periodic behavior requires separate consideration |
 
-Một Change alert hữu ích có mốc so sánh phù hợp, đơn vị rõ và phép tính có thể tái lập. Giữ riêng mức biến động với mức giá trị đang duy trì giúp bạn dùng cảnh báo này để phát hiện thay đổi sớm mà vẫn đánh giá đúng ảnh hưởng thực tế của hệ thống.
+A useful Change alert has an appropriate comparison reference, clear units, and a reproducible calculation. Separating rate of change from sustained levels lets you use this alert to catch shifts early while still assessing actual system impact accurately.

@@ -1,14 +1,14 @@
-# Tags dạng key:value và vai trò trong lọc, tổng hợp, phân quyền
+# Key:value Tags and Their Role in Filtering, Aggregation, and Access Control
 
-Một metric CPU, một log lỗi hoặc một span chỉ trở nên hữu ích khi biết nó thuộc hệ thống nào, chạy ở đâu và ai chịu trách nhiệm. Tags bổ sung ngữ cảnh đó bằng những nhãn có thể dùng để tìm, phân nhóm và quản lý dữ liệu.
+A CPU metric, an error log, or a span only becomes useful when you know which system it belongs to, where it is running, and who is responsible for it. Tags add that context through labels that can be used to search, group, and manage data.
 
-Trong Datadog, dạng `key:value` là một quy ước quan trọng để biểu diễn các chiều phân loại. Chẳng hạn, `env:prod` cho biết môi trường, `service:checkout-api` cho biết dịch vụ và `team:checkout` giúp nhận diện nhóm phụ trách theo quy ước của tổ chức.
+In Datadog, the `key:value` format is an important convention for representing classification dimensions. For example, `env:prod` indicates the environment, `service:checkout-api` indicates the service, and `team:checkout` helps identify the responsible team according to the organization's conventions.
 
-Tags cũng có thể tham gia một số cơ chế quản lý phạm vi truy cập khi sản phẩm và cấu hình hỗ trợ. Tuy nhiên, một tag hoặc bộ lọc truy vấn tự nó không tạo ra quyền. Muốn dùng tag trong phân quyền, cần một cơ chế thực thi rõ, dữ liệu đáng tin cậy và phép kiểm tra quyền truy cập thực tế.
+Tags can also participate in certain access-scope management mechanisms when supported by the product and configuration. However, a tag or query filter does not by itself create permissions. To use tags in access control, you need a clear enforcement mechanism, trustworthy data, and actual access-control checks.
 
-## 1. Hiểu cấu trúc key:value
+## 1. Understanding the key:value structure
 
-Một tag gồm một khóa mô tả chiều thông tin và một giá trị mô tả nhóm cụ thể:
+A tag consists of a key that describes an information dimension and a value that describes a specific group:
 
 ```text
 env:prod
@@ -18,52 +18,52 @@ team:checkout
 version:release-42
 ```
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Component | Example | Meaning |
 | --- | --- | --- |
-| Key | `env` | Tên của chiều phân loại |
-| Dấu phân cách | `:` | Tách khóa và giá trị trong dạng biểu diễn này |
-| Value | `prod` | Giá trị của chiều phân loại |
+| Key | `env` | Name of the classification dimension |
+| Separator | `:` | Separates the key and value in this representation |
+| Value | `prod` | Value of the classification dimension |
 
-Cặp `env:prod` khác `env:staging` ở giá trị, nhưng cùng thuộc một chiều. Cặp `team:checkout` và `service:checkout-api` mô tả hai chiều khác nhau dù có thể liên quan trong tổ chức.
+`env:prod` differs from `env:staging` in value, yet belongs to the same dimension. `team:checkout` and `service:checkout-api` describe two different dimensions even though they may be related in the organization.
 
-Datadog còn có những nguồn metadata và kiểu thuộc tính khác. Không nên suy ra rằng mọi trường trong một JSON log hay mọi thuộc tính span tự động trở thành cùng một loại tag ở mọi sản phẩm.
+Datadog also has other metadata sources and attribute types. Do not assume that every field in a JSON log or every span attribute automatically becomes the same kind of tag across all products.
 
-### 1.1. Tag là một phần của hợp đồng dữ liệu
+### 1.1. Tags are part of the data contract
 
-Cần định nghĩa không chỉ tên khóa mà cả ý nghĩa của nó:
+You need to define not only the key name but also its meaning:
 
 ```text
 Key: env
-Ý nghĩa: mục đích vận hành của workload
-Giá trị cho phép: lab, dev, test, staging, prod
-Nguồn cấp chuẩn: cấu hình triển khai workload
+Meaning: operational purpose of the workload
+Allowed values: lab, dev, test, staging, prod
+Authoritative source: workload deployment configuration
 ```
 
-Nếu `env` khi thì mang nghĩa môi trường, khi thì mang nghĩa tên cluster, các truy vấn dùng nó sẽ khó tin cậy. Tương tự, `team` cần thống nhất là nhóm vận hành, nhóm phát triển hay chủ sở hữu chi phí.
+If `env` sometimes means the environment and other times means a cluster name, queries using it will be hard to trust. Similarly, `team` must be consistently defined as the operations team, the development team, or the cost owner.
 
-### 1.2. Chọn quy ước dễ duy trì
+### 1.2. Choosing a maintainable convention
 
-Một quy ước đơn giản có thể dùng khóa viết thường, tên rõ nghĩa và giá trị ổn định:
+A simple convention can use lowercase keys, clear names, and stable values:
 
 ```text
-Đồng nhất:
+Consistent:
 env:prod
 service:checkout-api
 team:checkout
 
-Dễ gây phân mảnh:
+Prone to fragmentation:
 env:Production
 environment:prod
 env:prd
 ```
 
-Quy tắc ký tự, độ dài và chuẩn hóa phụ thuộc loại dữ liệu cùng phương thức đưa tag vào Datadog. Dùng quy ước bảo thủ, tránh khoảng trắng hoặc ký hiệu không cần thiết, rồi kiểm chứng giá trị thực tế nhận được.
+Character, length, and normalization rules depend on the data type and how tags are ingested into Datadog. Use a conservative convention, avoid unnecessary spaces or symbols, and verify the actual values received.
 
-Không dựa vào việc một đường thu thập tự chuẩn hóa để giải quyết một bộ từ vựng không thống nhất. Hai chuỗi có cùng ý định vẫn có thể trở thành hai nhóm dữ liệu khác nhau.
+Do not rely on an ingestion path normalizing tags automatically to fix an inconsistent vocabulary. Two strings with the same intent can still become two separate data groups.
 
-## 2. Tags tạo các lát cắt để quan sát
+## 2. Tags create slices for observation
 
-Giả sử có một metric về số công việc đang chờ:
+Suppose there is a metric for the number of pending jobs:
 
 ```text
 metric: shop.queue.depth
@@ -76,167 +76,167 @@ tags:
   queue:payment
 ```
 
-Không có tag, chỉ biết “một hàng đợi có giá trị 12”. Có tag, có thể hỏi:
+Without tags, you only know "a queue has a value of 12". With tags, you can ask:
 
-- Hàng đợi này thuộc service nào?
-- Đây là production hay thử nghiệm?
-- Region nào đang tích tụ công việc?
-- Queue thanh toán có khác queue khác không?
+- Which service does this queue belong to?
+- Is this production or testing?
+- Which region is accumulating work?
+- Is the payment queue different from other queues?
 
-Một tag tốt tạo ra một lát cắt có ý nghĩa vận hành. Nó phải đủ ổn định để so sánh qua thời gian và đủ chính xác để không gom nhầm các nguồn không cùng phạm vi.
+A good tag creates an operationally meaningful slice. It must be stable enough to compare over time and accurate enough not to accidentally group out-of-scope sources together.
 
-### 2.1. Danh tính logic và tài nguyên vật lý
+### 2.1. Logical identity and physical resources
 
-`service:checkout-api` nhận diện một ứng dụng logic. Host, pod hoặc container có thể được thay thế trong khi service vẫn giữ nguyên.
+`service:checkout-api` identifies a logical application. Hosts, pods, or containers may be replaced while the service remains the same.
 
-Các tag về region, cluster hoặc tài nguyên giúp tìm nhóm triển khai cụ thể. Kết hợp hai lớp này cho phép vừa nhìn sức khỏe của service, vừa điều tra một instance.
+Tags for region, cluster, or resource help locate a specific deployment group. Combining these two layers lets you both view the health of the service and investigate a single instance.
 
-Không đưa định danh tài nguyên thay đổi liên tục vào tên service chỉ để phân biệt instance. Điều đó làm mất góc nhìn ổn định qua các lần triển khai.
+Do not put constantly changing resource identifiers into the service name just to distinguish instances. That loses a stable view across deployments.
 
-### 2.2. Ba tag thường dùng để tương quan
+### 2.2. Three tags commonly used for correlation
 
-Datadog sử dụng `service`, `env` và `version` trong cách gắn tag thống nhất để hỗ trợ liên hệ dữ liệu:
+Datadog uses `service`, `env`, and `version` in unified tagging to help correlate data:
 
-| Tag | Câu hỏi |
+| Tag | Question |
 | --- | --- |
-| `service` | Ứng dụng hoặc dịch vụ nào? |
-| `env` | Môi trường vận hành nào? |
-| `version` | Phiên bản triển khai nào? |
+| `service` | Which application or service? |
+| `env` | Which operational environment? |
+| `version` | Which deployed version? |
 
-Chúng có giá trị khi được cấp đúng ở từng tuyến metrics, logs và traces. Một metric hạ tầng phục vụ nhiều service không nên bị gắn một version ứng dụng không có cơ sở chỉ để đủ bộ tag.
+They are valuable when properly supplied across each of the metrics, logs, and traces pipelines. An infrastructure metric serving multiple services should not be assigned an ungrounded application version just to complete the tag set.
 
-## 3. Vai trò thứ nhất: lọc đúng phạm vi
+## 3. First role: filtering to the right scope
 
-Lọc là chọn phần dữ liệu thỏa điều kiện. Ví dụ, chỉ xem production của checkout thay vì mọi môi trường và service.
+Filtering is selecting the subset of data that satisfies a condition. For example, viewing only checkout production instead of all environments and services.
 
-### 3.1. Lọc metrics
+### 3.1. Filtering metrics
 
-Giả sử `shop.queue.depth` là gauge đã được phát với các tag trong ví dụ. Truy vấn minh họa:
+Suppose `shop.queue.depth` is a gauge emitted with the tags in the example. Illustrative query:
 
 ```text
 avg:shop.queue.depth{env:prod,service:checkout-api}
 ```
 
-Truy vấn chọn các chuỗi khớp môi trường và service, rồi dùng phép tổng hợp được chỉ định. Phần lọc không nói rằng `avg` là phép phù hợp cho mọi hàng đợi; cần tiếp tục kiểm tra ý nghĩa nguồn dữ liệu.
+The query selects the series matching the environment and service, then applies the specified aggregation. The filter does not imply that `avg` is appropriate for every queue; you still need to check the meaning of the data source.
 
-Nếu không có kết quả, các khả năng gồm metric chưa tồn tại, tag không có trên metric đó, giá trị khác quy ước, dữ liệu ngoài thời gian đang xem hoặc nguồn đang thiếu.
+If there are no results, possibilities include the metric not existing yet, the tag not being present on that metric, values differing from the convention, data falling outside the viewed time range, or the source being missing.
 
-### 3.2. Lọc logs
+### 3.2. Filtering logs
 
-Với các tag hoặc trường chuẩn được nhận diện đúng, một tìm kiếm logs có thể bắt đầu bằng:
+With properly recognized tags or standard fields, a log search can start with:
 
 ```text
 service:checkout-api env:prod
 ```
 
-Nếu `order_state` là thuộc tính JSON tùy chỉnh đã được phân tích, cú pháp truy vấn có thể dùng dạng thuộc tính:
+If `order_state` is a parsed custom JSON attribute, the query syntax can use the attribute form:
 
 ```text
 service:checkout-api env:prod @order_state:failed
 ```
 
-Điều này cho thấy khác biệt giữa tag, trường chuẩn và thuộc tính tùy chỉnh. Một chuỗi xuất hiện trong message không tự biến thành một tag có thể dùng theo cùng cú pháp.
+This illustrates the difference between tags, standard fields, and custom attributes. A string appearing in a message does not automatically turn into a tag that can be queried with the same syntax.
 
-### 3.3. Lọc traces
+### 3.3. Filtering traces
 
-Trong APM hoặc chức năng tìm traces, service, môi trường và version giúp chọn nhóm công việc cần điều tra. Các thuộc tính khác có thể hỗ trợ thu hẹp route, trạng thái hoặc tài nguyên theo cách dữ liệu được instrument và lưu giữ.
+In APM or trace search, service, environment, and version help select the group of work to investigate. Other attributes can help narrow down the route, status, or resource depending on how data is instrumented and retained.
 
-Kiểm tra chi tiết span để xác nhận giá trị. Tên trang đang mở hoặc tên dashboard không bảo đảm mọi dữ liệu bên trong đã được lọc như mong muốn.
+Inspect span details to confirm values. The name of the currently open page or dashboard does not guarantee that all data inside is filtered as intended.
 
-### 3.4. Phạm vi rộng cần có chủ đích
+### 3.4. Broad scopes must be intentional
 
-Một truy vấn không có `env` có thể trộn dữ liệu production với kiểm thử. Điều đó có thể hợp lý khi muốn xem toàn hệ thống, nhưng dễ gây hiểu sai nếu mục tiêu là trải nghiệm người dùng thật.
+A query without `env` can mix production data with test data. That can be reasonable when you want a system-wide view, but it is misleading if the goal is real user experience.
 
-Khi dùng điều kiện OR hoặc nhiều giá trị, đặt cấu trúc truy vấn rõ và xem lại kết quả. Cú pháp boolean cùng cách khớp có thể khác giữa sản phẩm; không sao chép một chuỗi truy vấn từ logs sang metrics rồi giả định nghĩa giữ nguyên.
+When using OR conditions or multiple values, structure the query clearly and review the results. Boolean syntax and matching behavior can differ across products; do not copy a query string from logs to metrics and assume the meaning stays the same.
 
-### 3.5. Biến dashboard là tiện ích thao tác
+### 3.5. Dashboard variables are an operational convenience
 
-Một biến môi trường hoặc service giúp người xem đổi phạm vi mà không sửa từng widget. Cần biết giá trị mặc định, lựa chọn “tất cả” và cách biến được áp dụng vào mỗi truy vấn.
+An environment or service variable lets viewers switch scopes without editing individual widgets. You need to know the default value, the "all" option, and how the variable is applied in each query.
 
-Nếu một widget quên dùng biến, nó có thể vẫn hiển thị toàn bộ dữ liệu dù các widget khác đã đổi phạm vi. Kiểm chứng từng truy vấn quan trọng thay vì chỉ nhìn bộ chọn ở đầu trang.
+If a widget forgets to use the variable, it may still display all data even when other widgets have changed scope. Verify every important query instead of looking only at the selector at the top of the page.
 
-## 4. Vai trò thứ hai: phân nhóm và tổng hợp
+## 4. Second role: grouping and aggregation
 
-Lọc trả lời “lấy dữ liệu nào”. Phân nhóm trả lời “chia dữ liệu theo chiều nào”. Tổng hợp trả lời “gộp các giá trị bằng phép nào”. Ba việc này cần được đọc cùng nhau.
+Filtering answers "which data to take". Grouping answers "which dimension to split the data by". Aggregation answers "which operation to combine the values with". These three must be read together.
 
-### 4.1. Phân nhóm theo region
+### 4.1. Grouping by region
 
-Ví dụ:
+Example:
 
 ```text
 avg:shop.queue.depth{env:prod,service:checkout-api} by {region}
 ```
 
-Thay vì một đường chung, truy vấn tạo các nhóm theo region khi dữ liệu có chiều đó. Nó giúp thấy một khu vực khác những khu vực còn lại.
+Instead of a single combined line, the query produces groups by region when the data has that dimension. It helps reveal when one region differs from the others.
 
-Tương tự, có thể phân nhóm theo host, queue, version hoặc chiều phù hợp đã có trong dữ liệu. Chọn chiều theo giả thuyết cần kiểm tra, tránh mở hàng nghìn nhóm chi tiết mà chưa có câu hỏi cụ thể.
+Similarly, you can group by host, queue, version, or an appropriate dimension already present in the data. Choose dimensions based on the hypothesis to test, avoiding opening thousands of granular groups without a specific question.
 
-### 4.2. Chọn sum hay avg theo ý nghĩa nguồn
+### 4.2. Choosing sum or avg based on source semantics
 
-Giả sử có hai worker cùng đọc số công việc của một hàng đợi dùng chung. Mỗi worker gửi gauge bằng 12. Tổng hai chuỗi ra 24 sẽ đếm lặp cùng một backlog.
+Suppose two workers both read the number of jobs in a shared queue. Each worker sends a gauge equal to 12. Summing the two series gives 24, double-counting the same backlog.
 
-Nếu mỗi worker có một hàng đợi độc lập, một queue có 12 và queue khác có 8, tổng 20 có thể là đại lượng cần theo dõi. Trung bình 10 trả lời một câu hỏi khác: mức trung bình trên các nguồn.
+If each worker has an independent queue—one queue with 12 and the other with 8—a sum of 20 may be the quantity to track. An average of 10 answers a different question: the average level across sources.
 
-Cú pháp không thể quyết định thay người thiết kế nguồn đo. Cần biết mỗi chuỗi đại diện cái gì và các chuỗi có chồng lấn không.
+Syntax cannot decide on behalf of the person designing the measurement source. You need to know what each series represents and whether the series overlap.
 
-### 4.3. Tỷ lệ và percentile cần cách gộp phù hợp
+### 4.3. Ratios and percentiles require appropriate aggregation
 
-Nếu hai nhóm có lưu lượng khác nhau, trung bình tỷ lệ lỗi không trọng số của chúng có thể làm sai tỷ lệ toàn hệ thống. Thông thường cần lấy tổng lỗi chia tổng request trong cùng khoảng và cùng phạm vi phù hợp.
+If two groups have different traffic volumes, an unweighted average of their error rates can distort the system-wide rate. Typically, you need total errors divided by total requests over the same window and matching scope.
 
-Không lấy trung bình p95 của các instance để gọi đó là p95 tổng. Percentile cần được tính từ dữ liệu phân bố có khả năng tổng hợp phù hợp.
+Do not take the average of per-instance p95 values and call it the overall p95. Percentiles must be computed from distribution data that supports proper aggregation.
 
-Tags giúp tạo nhóm, nhưng không làm mọi đại lượng trở nên cộng gộp được bằng các phép đơn giản.
+Tags help form groups, but they do not make every quantity additive through simple operations.
 
-### 4.4. Nhóm tag thiếu cũng là thông tin
+### 4.4. A missing-tag group is also information
 
-Nếu một phần dữ liệu không có `region` hoặc `team`, kết quả phân nhóm có thể có hành vi khác theo sản phẩm và truy vấn. Cần kiểm tra dữ liệu thiếu thay vì chỉ nhìn các nhóm đã có tên.
+If part of the data lacks `region` or `team`, grouping results may behave differently depending on the product and query. Check the missing data instead of looking only at named groups.
 
-Một báo cáo theo team chỉ bao phủ những dữ liệu có thể gán đúng team. Nó không chứng minh rằng các nguồn chưa có tag không tiêu thụ tài nguyên hoặc không phát sinh chi phí.
+A per-team report only covers data that can be accurately attributed to a team. It does not prove that untagged sources consume no resources or incur no cost.
 
-## 5. Vai trò thứ ba: hỗ trợ phân quyền khi có cơ chế thực thi
+## 5. Third role: supporting access control when an enforcement mechanism exists
 
-### 5.1. Tách ba câu hỏi về quyền
+### 5.1. Separating three questions about permissions
 
-| Câu hỏi | Ví dụ |
+| Question | Example |
 | --- | --- |
-| Ai là người truy cập? | Người dùng, nhóm hoặc danh tính tự động hóa |
-| Được thực hiện hành động gì? | Xem dữ liệu, sửa monitor, quản lý tích hợp |
-| Được tác động tới phạm vi nào? | Một đối tượng hoặc một tập dữ liệu theo cơ chế được hỗ trợ |
+| Who is accessing? | User, team, or automation identity |
+| Which action is permitted? | View data, edit monitors, manage integrations |
+| Which scope can be affected? | An object or a dataset under a supported mechanism |
 
-Tags có thể giúp diễn đạt phạm vi ở câu hỏi thứ ba, nhưng không thay thế danh tính hoặc quyền hành động.
+Tags can help express the scope in the third question, but they do not replace identity or action permissions.
 
-Một tag `team:checkout` trên dữ liệu không tự cấp quyền cho mọi thành viên nhóm checkout. Một tag `env:prod` cũng không tự hạn chế ai được xem hoặc sửa cấu hình liên quan.
+A `team:checkout` tag on data does not automatically grant access to every member of the checkout team. An `env:prod` tag also does not by itself restrict who can view or edit related configurations.
 
-### 5.2. Bộ lọc hiển thị không phải hàng rào truy cập
+### 5.2. Display filters are not access boundaries
 
-Giả sử dashboard chỉ hiển thị:
+Suppose a dashboard only displays:
 
 ```text
 service:checkout-api env:prod
 ```
 
-Người dùng có thể vẫn được phép truy vấn dữ liệu khác ở một giao diện khác nếu hệ thống quyền cho phép. Vì vậy, chia sẻ một dashboard đã lọc chưa chứng minh đã giới hạn dữ liệu được truy cập.
+A user may still be permitted to query other data in another interface if the permission system allows it. Therefore, sharing a filtered dashboard does not prove that accessible data has been restricted.
 
-Tên thư mục, tên monitor hoặc nhãn môi trường cũng không tự tạo ra ràng buộc quyền. Cần kiểm tra cơ chế quyền thật sự áp dụng cho loại dữ liệu hoặc đối tượng đó.
+Folder names, monitor names, or environment labels also do not create permission constraints on their own. You must check the actual permission mechanism applied to that data type or object.
 
-### 5.3. Các cơ chế có phạm vi khác nhau
+### 5.3. Different mechanisms have different scopes
 
-Datadog có những cơ chế quản lý quyền và hạn chế truy cập theo sản phẩm cùng tính năng tài khoản. Ví dụ, một cơ chế có thể kiểm soát hành động trên đối tượng, trong khi cơ chế khác hạn chế dữ liệu tìm kiếm theo điều kiện được hỗ trợ.
+Datadog has permission-management and access-restriction mechanisms that vary by product and account features. For example, one mechanism may control actions on objects, while another restricts searchable data based on supported conditions.
 
-Không suy ra rằng một chính sách dùng được cho logs cũng có cùng hiệu lực với metrics, traces, dashboard và API. Trước khi dựa vào tag để phân quyền, cần xác định:
+Do not infer that a policy working for logs has the same effect for metrics, traces, dashboards, and APIs. Before relying on tags for access control, determine:
 
-1. Loại dữ liệu hoặc đối tượng nào được bảo vệ.
-2. Cơ chế quyền nào hỗ trợ phạm vi cần diễn đạt.
-3. Chính sách có dùng truy vấn/tag theo cách mong muốn không.
-4. Quyền từ các vai trò hoặc nhóm khác kết hợp thế nào.
-5. Các đường truy cập qua giao diện, API hoặc liên kết có cùng giới hạn phù hợp không.
-6. Dữ liệu thiếu hoặc sai tag được xử lý ra sao.
+1. Which data type or object is being protected.
+2. Which permission mechanism supports the scope to be expressed.
+3. Whether the policy uses queries/tags in the intended way.
+4. How permissions from other roles or groups combine.
+5. Whether access paths via the UI, API, or links enforce the same appropriate restrictions.
+6. How missing or mis-tagged data is handled.
 
-Kết quả phải được kiểm chứng bằng danh tính đại diện có quyền thực tế, không chỉ bằng tài khoản quản trị.
+Results must be verified with a representative identity holding actual permissions, not only with an administrator account.
 
-### 5.4. Ví dụ ý định chính sách
+### 5.4. Policy intent example
 
-Ví dụ dưới đây là mô tả yêu cầu, không phải cấu hình Datadog có thể nạp trực tiếp:
+The example below is a requirements description, not a Datadog configuration that can be loaded directly:
 
 ```yaml
 access_intent:
@@ -250,157 +250,157 @@ access_intent:
     - manage_integrations_requires_additional_permission
 ```
 
-Để thực thi ý định này, người quản trị cần chọn đúng cơ chế được tài khoản và sản phẩm hỗ trợ. Nếu không có khả năng đáp ứng ranh giới yêu cầu trong một organization, phải xem xét cách tổ chức dữ liệu hoặc tài khoản phù hợp hơn.
+To enforce this intent, an administrator needs to select the right mechanism supported by the account and product. If the required boundary cannot be met within a single organization, a more suitable way of organizing data or accounts must be considered.
 
-Mẫu này cũng cho thấy quyền đọc dữ liệu và quyền thay đổi monitor là hai nhu cầu riêng. Người điều tra có thể cần đọc đầy đủ để xử lý sự cố nhưng không cần được sửa mọi cấu hình thu thập.
+This example also shows that read permission for data and edit permission for monitors are two separate needs. An investigator may need full read access to handle incidents without needing permission to edit every collection configuration.
 
-## 6. Tag dùng cho quyền phải đáng tin cậy
+## 6. Tags used for permissions must be trustworthy
 
-### 6.1. Xác định ai có thể cấp và sửa tag
+### 6.1. Identifying who can supply and modify tags
 
-Nếu phạm vi truy cập dựa vào `team` hoặc `env`, cần biết ai kiểm soát các giá trị đó. Một ứng dụng hoặc pipeline có thể gửi tag tùy ý; nếu không có kiểm soát phù hợp, dữ liệu có thể bị phân loại sai.
+If access scope relies on `team` or `env`, you need to know who controls those values. An application or pipeline can send arbitrary tags; without proper controls, data can be misclassified.
 
-Nguồn cấp chuẩn có thể là cấu hình triển khai, hệ thống quản lý tài nguyên hoặc quy tắc xử lý được quản lý. Lựa chọn tùy kiến trúc, nhưng trách nhiệm phải rõ.
+The authoritative source can be deployment configuration, a resource management system, or managed processing rules. The choice depends on the architecture, but ownership must be clear.
 
-Không coi tên tag do nguồn tự khai là bằng chứng đủ về ranh giới tin cậy. Khi tag tham gia quyền hoặc báo cáo quan trọng, cần có cách phát hiện thiếu, xung đột và thay đổi bất thường.
+Do not treat self-declared tag names from a source as sufficient proof of a trust boundary. When tags participate in permissions or critical reporting, you need a way to detect missing values, conflicts, and unexpected changes.
 
-### 6.2. Kiểm tra các trường hợp biên
+### 6.2. Testing edge cases
 
-Khi xác minh một chính sách có dùng tag, cần thử:
+When verifying a tag-based policy, test:
 
-- Dữ liệu có tag đúng phạm vi.
-- Dữ liệu ngoài phạm vi.
-- Dữ liệu thiếu tag.
-- Dữ liệu mang giá trị mâu thuẫn hoặc nhiều giá trị ngoài dự kiến.
-- Danh tính có nhiều vai trò hoặc thuộc nhiều nhóm.
-- Đường truy cập khác với giao diện đầu tiên đã thử.
+- Data with tags within scope.
+- Data outside scope.
+- Data missing the tag.
+- Data carrying conflicting values or unexpected multiple values.
+- Identities with multiple roles or belonging to multiple groups.
+- Access paths other than the first UI path tested.
 
-Không giả định cách kết hợp quyền là AND hoặc OR theo trực giác. Cơ chế cụ thể cần được hiểu và kiểm tra theo cấu hình thực tế.
+Do not assume permission combination is intuitively AND or OR. The specific mechanism must be understood and tested against the actual configuration.
 
-### 6.3. Cập nhật tag có thể thay đổi phạm vi vận hành
+### 6.3. Updating tags can change operational scope
 
-Đổi `team:checkout` thành `team:payments` có thể ảnh hưởng dashboard, định tuyến thông báo, báo cáo sử dụng và những chính sách dựa trên phạm vi đó. Không coi đây chỉ là sửa một nhãn hiển thị.
+Changing `team:checkout` to `team:payments` can affect dashboards, notification routing, usage reports, and policies based on that scope. Do not treat this as merely editing a display label.
 
-Khi đổi chuẩn tag, cần kiểm tra các đối tượng phụ thuộc, thời điểm áp dụng và cách đọc dữ liệu lịch sử. Một thay đổi tiếp nhận không nên được mặc định là tự viết lại toàn bộ dữ liệu cũ.
+When changing a tag standard, inspect dependent objects, the effective time, and how historical data is read. An ingestion change should not be assumed to automatically rewrite all old data.
 
-## 7. Cardinality: chi phí của việc tạo nhiều nhóm
+## 7. Cardinality: the cost of creating many groups
 
-Cardinality là số lượng giá trị phân biệt của một chiều. Với metrics, các tổ hợp tag và ngữ cảnh thực sự xuất hiện góp phần tạo ra các chuỗi thời gian.
+Cardinality is the number of distinct values of a dimension. For metrics, the tag combinations and contexts that actually occur contribute to creating time series.
 
-Ví dụ có:
+For example, suppose there are:
 
 ```text
-3 môi trường
-8 service
-3 region
+3 environments
+8 services
+3 regions
 ```
 
-Nếu mọi tổ hợp đều xuất hiện, có thể có tối đa 72 tổ hợp của ba chiều này trước khi xét các chiều khác. Số thực tế phụ thuộc các tổ hợp phát sinh và cách nguồn dữ liệu được xử lý. Những chiều có quan hệ phụ thuộc không nên được nhân máy móc như thể mọi kết hợp đều tồn tại.
+If every combination occurs, there can be up to 72 combinations of these three dimensions before considering other dimensions. The actual number depends on the combinations emitted and how the data source is processed. Dimensions with dependencies should not be multiplied mechanically as if every combination exists.
 
-Thêm một tag có giá trị riêng cho từng request có thể tăng số tổ hợp rất mạnh. Nó cũng làm truy vấn phân nhóm khó đọc hơn.
+Adding a tag with a unique value per request can increase the number of combinations dramatically. It also makes grouped queries harder to read.
 
-### 7.1. Chọn vị trí phù hợp cho thông tin chi tiết
+### 7.1. Choosing the right place for detailed information
 
-| Thông tin | Hướng sử dụng thường hợp lý |
+| Information | Usually reasonable usage |
 | --- | --- |
-| Môi trường, service, region | Chiều lọc/phân nhóm ổn định khi đúng với nguồn |
-| Phiên bản triển khai | So sánh phát hành và tương quan khi có quan hệ rõ |
-| Request ID hoặc trace ID | Định danh chi tiết trong logs/traces theo cơ chế hỗ trợ |
-| Email, token hoặc dữ liệu cá nhân | Không đưa vào tag chỉ để tiện tìm; chỉ thu thập khi có mục đích và chính sách phù hợp |
-| URL chứa mã riêng | Chuẩn hóa route khi mục tiêu là nhóm hành vi endpoint |
+| Environment, service, region | Stable filter/grouping dimensions when accurate to the source |
+| Deployment version | Release comparison and correlation when the relationship is clear |
+| Request ID or trace ID | Detailed identifiers in logs/traces via supported mechanisms |
+| Email, token, or personal data | Do not put into tags just for search convenience; only collect with appropriate purpose and policy |
+| URLs containing specific IDs | Normalize routes when the goal is grouping endpoint behavior |
 
-“Có thể gắn tag” không đồng nghĩa “nên gắn tag ở mọi loại tín hiệu”. Thiết kế cần cân bằng khả năng điều tra, độ ổn định truy vấn và lượng dữ liệu.
+"Can be tagged" does not mean "should be tagged on every signal type". The design needs to balance investigability, query stability, and data volume.
 
-### 7.2. Đo cardinality bằng dữ liệu thực
+### 7.2. Measuring cardinality with real data
 
-Theo dõi khóa nào có nhiều giá trị mới, nguồn nào tạo tổ hợp không dự kiến và thay đổi triển khai nào làm tăng số chuỗi. Nếu một tag trước đây chỉ có vài giá trị bỗng tăng liên tục, kiểm tra liệu nó đã bị thay bằng định danh mỗi lần chạy.
+Track which keys have many new values, which sources produce unexpected combinations, and which deployment changes increase series counts. If a tag that previously had only a few values suddenly grows continuously, check whether it was replaced with a per-run identifier.
 
-Chi phí cụ thể phụ thuộc sản phẩm và cấu hình sử dụng. Không đồng nhất số tag, số datagram, số log và số metric được ghi nhận sử dụng; chúng là những đại lượng khác nhau.
+Specific costs depend on the product and configuration used. Do not equate tag count, datagram count, log count, and billed metric count; they are different quantities.
 
-## 8. Thiết kế một schema tag nhỏ
+## 8. Designing a small tag schema
 
-Một schema ban đầu có thể gồm:
+An initial schema might include:
 
-| Key | Ý nghĩa | Nguồn cấp chuẩn | Lưu ý |
+| Key | Meaning | Authoritative source | Notes |
 | --- | --- | --- | --- |
-| `env` | Môi trường của workload | Cấu hình triển khai | Tập giá trị thống nhất |
-| `service` | Danh tính ứng dụng | Cấu hình ứng dụng/instrumentation | Giữ ổn định qua các môi trường khi phù hợp |
-| `version` | Phiên bản triển khai | Pipeline phát hành | Không gán tùy tiện cho hạ tầng dùng chung |
-| `team` | Nhóm chịu trách nhiệm theo quy ước | Danh mục service hoặc nguồn quản lý | Định nghĩa rõ vai trò của nhóm |
-| `region` | Phạm vi khu vực của nguồn | Metadata nền tảng hoặc cấu hình | Không suy ra từ tên tùy ý |
-| `component` | Thành phần kỹ thuật cần phân biệt | Cấu hình nguồn | Tránh trùng nghĩa với service |
+| `env` | Environment of the workload | Deployment configuration | Standardized value set |
+| `service` | Application identity | Application/instrumentation configuration | Keep stable across environments when appropriate |
+| `version` | Deployed version | Release pipeline | Do not assign arbitrarily to shared infrastructure |
+| `team` | Responsible team by convention | Service catalog or managed source | Clearly define the team's role |
+| `region` | Regional scope of the source | Platform metadata or configuration | Do not infer from arbitrary names |
+| `component` | Technical component to distinguish | Source configuration | Avoid overlapping meaning with service |
 
-Không cần áp mọi key cho mọi dữ liệu. Một host dùng chung có thể thuộc nhóm nền tảng nhưng các workload trên đó thuộc nhiều nhóm khác nhau. Cần dùng các chiều có nghĩa đúng với phạm vi dữ liệu, có thể phân biệt nhóm quản lý hạ tầng và nhóm sở hữu ứng dụng bằng khóa rõ ràng nếu cần.
+Not every key needs to be applied to all data. A shared host may belong to the platform team while the workloads on it belong to different teams. Use dimensions whose meaning matches the data scope, distinguishing the infrastructure-managing team from the application-owning team with clear keys if needed.
 
-### 8.1. Tránh hai khóa cùng một ý nghĩa không có quy tắc
+### 8.1. Avoiding two keys with the same meaning without rules
 
-Nếu cùng dùng `team`, `owner` và `squad` để chỉ nhóm chịu trách nhiệm mà không có ánh xạ, người dùng phải viết nhiều truy vấn hoặc dễ bỏ sót nguồn.
+If `team`, `owner`, and `squad` are all used to indicate the responsible team without mapping, users must write multiple queries or risk missing sources.
 
-Có thể tồn tại nhiều vai trò sở hữu thật sự, nhưng mỗi khóa cần một nghĩa riêng. Ví dụ chủ hệ thống hạ tầng khác chủ service; không gộp hai khái niệm chỉ để giảm số khóa.
+Multiple genuine ownership roles can exist, but each key needs a distinct meaning. For example, the infrastructure system owner differs from the service owner; do not merge two concepts just to reduce the key count.
 
-### 8.2. Tránh nhiều giá trị mâu thuẫn
+### 8.2. Avoiding conflicting multiple values
 
-Một workload bị gắn cả `env:lab` và `env:prod` có thể xuất hiện ở những bộ lọc không mong muốn tùy cách dữ liệu được xử lý. Tình huống này ảnh hưởng cả quan sát và những cấu hình dựa trên tag.
+A workload tagged with both `env:lab` and `env:prod` may appear in unintended filters depending on how the data is processed. This situation affects both observability and tag-based configurations.
 
-Kiểm tra nơi cấp tag ở Agent, ứng dụng, container, cloud và pipeline. Xác định nguồn chuẩn thay vì cố xóa giá trị ở một nơi rồi để lớp khác thêm lại.
+Check where tags are assigned across the Agent, application, container, cloud, and pipeline. Establish an authoritative source instead of trying to strip a value in one place only for another layer to add it back.
 
-## 9. Ví dụ xuyên suốt: điều tra một region chậm
+## 9. End-to-end example: investigating a slow region
 
-Giả sử checkout có độ trễ tăng trong production.
+Suppose checkout experiences increased latency in production.
 
-### Bước 1: lọc service và môi trường
+### Step 1: filter by service and environment
 
-Chọn dữ liệu của `service:checkout-api` cùng `env:prod`. Điều này tránh traffic kiểm thử xuất hiện trong đánh giá tác động.
+Select data for `service:checkout-api` with `env:prod`. This prevents test traffic from appearing in the impact assessment.
 
-### Bước 2: phân nhóm theo region
+### Step 2: group by region
 
-Biểu đồ cho thấy một region khác các region còn lại. Kiểm tra lưu lượng và số nguồn ở từng nhóm, không chỉ một giá trị trung bình chung.
+The graph shows one region differing from the rest. Check traffic and source counts in each group, not just a single overall average.
 
-### Bước 3: lọc logs và traces cùng phạm vi
+### Step 3: filter logs and traces in the same scope
 
-Dùng service, môi trường, region và cùng thời gian khi những thuộc tính đó có trên dữ liệu. Traces giúp tìm thao tác chậm; logs bổ sung lỗi và ngữ cảnh.
+Use service, environment, region, and the same time range when those attributes exist on the data. Traces help locate the slow operation; logs add errors and context.
 
-Tags chung tạo phạm vi điều tra. Để nối đúng log với trace, vẫn cần ngữ cảnh trace/span được truyền phù hợp.
+Shared tags establish the investigation scope. To properly link logs to traces, properly propagated trace/span context is still required.
 
-### Bước 4: xác định người xử lý
+### Step 4: identify the responder
 
-Thông tin nhóm chịu trách nhiệm hỗ trợ điều hướng vấn đề theo quy trình. Nếu có định tuyến thông báo hoặc chính sách dựa trên nhóm, kiểm tra cấu hình thực thi đó.
+Responsible team information helps route the issue according to process. If there is team-based notification routing or policy, check that enforcement configuration.
 
-Một tag `team` trong dữ liệu không tự gửi thông báo hay cấp quyền cho nhóm. Những hành động này phải được thiết lập bằng cơ chế tương ứng.
+A `team` tag in the data does not automatically send alerts or grant permissions to the team. Those actions must be set up through the corresponding mechanisms.
 
-### Bước 5: kiểm tra quyền bằng danh tính phù hợp
+### Step 5: verify permissions with an appropriate identity
 
-Người trực cần đọc được dữ liệu cần điều tra. Nếu quyền bị giới hạn theo phạm vi, xác nhận họ có thể xem đúng nhóm và không thấy ngoài phạm vi được cho phép theo thiết kế.
+The on-call responder needs to read the data required for investigation. If permissions are scope-restricted, confirm they can view the right group and cannot see outside their allowed scope by design.
 
-Không mở quyền rộng chỉ vì một dashboard đang trống trước khi kiểm tra thiếu tag hoặc sai truy vấn.
+Do not broaden permissions just because a dashboard appears empty before checking for missing tags or incorrect queries.
 
-## 10. Những lỗi sử dụng tag thường gặp
+## 10. Common tag usage mistakes
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Dùng nhiều giá trị cho cùng môi trường | Truy vấn bỏ sót hoặc trộn dữ liệu | Tập giá trị chuẩn và kiểm tra nguồn |
-| Quên env trong truy vấn production | Traffic thử ảnh hưởng kết luận | Phạm vi rõ trong truy vấn và tên đối tượng |
-| Tag không có trên metric nhưng vẫn dùng để lọc | Kết quả rỗng hoặc thiếu nguồn | Kiểm tra tag của chính metric đang dùng |
-| Chọn sum cho dữ liệu đo lặp cùng tài nguyên | Đếm trùng | Hiểu nguồn và phạm vi mỗi chuỗi |
-| Lấy trung bình tỷ lệ hoặc percentile tùy ý | Kết luận tổng thể sai | Dùng phép tổng hợp phù hợp đại lượng |
-| Coi bộ lọc dashboard là phân quyền | Ranh giới truy cập không được thực thi | Chọn và kiểm chứng cơ chế quyền thực tế |
-| Dùng tag tự khai mà không kiểm soát cho chính sách quan trọng | Dữ liệu bị phân loại sai | Nguồn cấp đáng tin cậy và kiểm tra thiếu/xung đột |
-| Gắn request ID vào mọi metric | Cardinality tăng mạnh | Giữ ID ở tín hiệu chi tiết phù hợp |
-| Đổi tag mà không kiểm tra đối tượng phụ thuộc | Monitor, báo cáo hoặc phạm vi bị lệch | Quản lý thay đổi cùng danh sách phụ thuộc |
+| Using multiple values for the same environment | Queries miss or mix data | Standard value set and source verification |
+| Omitting env in production queries | Test traffic skews conclusions | Clear scope in queries and object names |
+| Filtering by a tag absent on the metric | Empty results or missing sources | Check tags on the exact metric in use |
+| Choosing sum for data measuring the same resource repeatedly | Double counting | Understand the source and scope of each series |
+| Arbitrarily averaging rates or percentiles | Incorrect overall conclusions | Use aggregations appropriate to the quantity |
+| Treating dashboard filters as access control | Access boundaries are not enforced | Choose and verify an actual permission mechanism |
+| Using uncontrolled self-declared tags for critical policies | Data is misclassified | Trustworthy source and missing/conflict checks |
+| Attaching request ID to every metric | Cardinality spikes sharply | Keep IDs in appropriate detailed signals |
+| Changing tags without checking dependent objects | Monitors, reports, or scopes drift | Manage changes alongside a dependency list |
 
-## 11. Bài thực hành kiểm tra schema và vai trò của tag
+## 11. Lab exercise: auditing a tag schema and its roles
 
-Chọn một service thử nghiệm có dữ liệu được phép quan sát.
+Choose a test service whose data you are permitted to observe.
 
-1. Liệt kê các tag hiện có và định nghĩa ý nghĩa của từng khóa quan trọng.
-2. Chọn một metric, một log và một trace; kiểm tra service/env/version có nhất quán không.
-3. Viết một truy vấn lọc đúng service và môi trường cho mỗi loại dữ liệu.
-4. Phân nhóm một metric theo một chiều có ý nghĩa, rồi giải thích vì sao chọn chiều đó.
-5. Chỉ ra phép tổng hợp đang dùng và một cách tổng hợp có thể gây hiểu sai.
-6. Tìm một trường cardinality cao và quyết định loại tín hiệu nào nên giữ nó.
-7. Chọn một dashboard có biến service hoặc env, kiểm tra các widget quan trọng có áp đúng phạm vi không.
-8. Viết một ý định phân quyền gồm danh tính, hành động và phạm vi.
-9. Xác định cơ chế thực tế có thể thực thi ý định đó trong tài khoản; nếu chưa xác nhận, ghi rõ khoảng trống.
-10. Mô tả cách thử quyền bằng danh tính đại diện với dữ liệu trong phạm vi, ngoài phạm vi và thiếu tag.
+1. List the existing tags and define the meaning of each important key.
+2. Pick one metric, one log, and one trace; check whether service/env/version are consistent.
+3. Write a query filtering the exact service and environment for each data type.
+4. Group a metric by a meaningful dimension, then explain why you chose that dimension.
+5. Point out the aggregation currently used and one aggregation that could mislead.
+6. Find a high-cardinality field and decide which signal type should keep it.
+7. Pick a dashboard with a service or env variable and check whether important widgets apply the scope correctly.
+8. Write an authorization intent including identity, action, and scope.
+9. Identify the actual mechanism that can enforce that intent in the account; if unconfirmed, clearly note the gap.
+10. Describe how to test permissions with a representative identity on in-scope, out-of-scope, and untagged data.
 
-Bài học đạt yêu cầu khi người học dùng tag để tìm đúng dữ liệu, giải thích được cách nhóm và tổng hợp, đồng thời phân biệt được ngữ cảnh hiển thị với ràng buộc truy cập. Một schema tag nhỏ, nhất quán và có chủ sở hữu giúp Datadog trở thành nơi quan sát có cấu trúc khi số service và môi trường tăng.
+The lesson is complete when the learner uses tags to find the right data, explains grouping and aggregation choices, and distinguishes display context from access restrictions. A small, consistent, and owned tag schema turns Datadog into a structured place for observation as services and environments grow.

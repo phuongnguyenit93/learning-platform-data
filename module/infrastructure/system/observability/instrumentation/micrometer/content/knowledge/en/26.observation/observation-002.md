@@ -1,40 +1,40 @@
-# Quan hệ giữa Observation, ObservationRegistry và ObservationHandler
+# Relationship Between Observation, ObservationRegistry, and ObservationHandler
 
-Micrometer Observation cung cấp một mô hình chung để mô tả một đơn vị công việc cần quan sát, chẳng hạn xử lý HTTP request, gọi database, gửi message hoặc thực hiện một nghiệp vụ. Ba thành phần `Observation`, `ObservationRegistry` và `ObservationHandler` có vai trò khác nhau nhưng phối hợp trong cùng vòng đời: Observation đại diện cho một lần thực thi; Registry quản lý cấu hình và các handler; Handler nhận callback để chuyển thông tin của lần thực thi thành metrics, tracing hoặc hành động quan sát khác.
+Micrometer Observation provides a common model to describe a unit of work that needs to be observed, such as handling an HTTP request, calling a database, sending a message, or executing a business operation. The three components `Observation`, `ObservationRegistry`, and `ObservationHandler` have distinct roles but collaborate within the same lifecycle: `Observation` represents a single execution; `ObservationRegistry` manages configuration and handlers; `ObservationHandler` receives callbacks to turn the execution's information into metrics, tracing, or other observability actions.
 
-Hiểu đúng quan hệ này giúp ứng dụng instrument một lần nhưng có thể tạo nhiều loại tín hiệu. Code nghiệp vụ chỉ mô tả ranh giới công việc và context; các handler quyết định cách ghi nhận hoặc xuất dữ liệu.
+Understanding this relationship properly helps an application instrument once yet produce multiple types of signals. Business code only describes the work boundary and context; handlers decide how to record or export the data.
 
-## 1. Observation là một lần thực thi cần được quan sát
+## 1. Observation Is a Single Execution to Be Observed
 
-`Observation` đại diện cho một operation cụ thể trong ứng dụng. Mỗi lần xử lý một request hoặc một công việc có thể tạo một Observation riêng. Observation có tên, context và lifecycle.
+`Observation` represents a specific operation in the application. Each execution of a request or task can create a separate Observation. An Observation has a name, a context, and a lifecycle.
 
-Ví dụ các operation có thể được quan sát:
+Examples of observable operations:
 
-- Nhận và xử lý HTTP request.
-- Tìm sản phẩm trong catalog.
-- Thực hiện thanh toán.
-- Gửi message tới broker.
-- Đọc hoặc ghi dữ liệu trong database.
-- Chạy một tác vụ nền.
+- Receiving and handling an HTTP request.
+- Looking up a product in the catalog.
+- Processing a payment.
+- Sending a message to a broker.
+- Reading or writing data in a database.
+- Running a background task.
 
-Một Observation thường có các thông tin:
+An Observation typically carries the following information:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| Name | Tên ổn định mô tả loại operation |
-| Context | Trạng thái và dữ liệu gắn với lần thực thi |
-| Low-cardinality key-values | Các chiều phân loại có tập giá trị nhỏ, phù hợp cho metrics |
-| High-cardinality key-values | Dữ liệu chi tiết hơn, thường dành cho tracing |
-| Error | Exception xảy ra trong operation nếu có |
-| Scope | Khoảng thời gian Observation được đặt làm current observation trên thread |
+| Name | Stable name describing the operation type |
+| Context | State and data attached to the execution |
+| Low-cardinality key-values | Classification dimensions with a small set of values, suitable for metrics |
+| High-cardinality key-values | More detailed data, usually intended for tracing |
+| Error | Exception occurring during the operation, if any |
+| Scope | Period during which the Observation is set as the current observation on the thread |
 
-Observation không phải là một Counter hay Timer cụ thể. Nó mô tả operation và lifecycle. Các handler có thể dùng cùng Observation để tạo Timer, span hoặc ghi nhận thông tin khác.
+An Observation is not a specific Counter or Timer. It describes the operation and its lifecycle. Handlers can use the same Observation to create a Timer, a span, or record other information.
 
-## 2. ObservationRegistry quản lý cấu hình và handler
+## 2. ObservationRegistry Manages Configuration and Handlers
 
-`ObservationRegistry` là điểm điều phối trung tâm cho Observation. Registry lưu cấu hình như danh sách handler và các quy tắc quyết định Observation nào được tạo hoặc xử lý. Khi code tạo Observation với một registry, lifecycle của Observation sẽ được gửi tới các handler phù hợp đã đăng ký trong registry đó.
+`ObservationRegistry` is the central coordination point for Observations. The registry stores configuration such as the list of handlers and rules deciding which Observations are created or processed. When code creates an Observation with a registry, the Observation's lifecycle is dispatched to matching handlers registered in that registry.
 
-Tạo registry độc lập:
+Creating a standalone registry:
 
 ~~~java
 import io.micrometer.observation.ObservationRegistry;
@@ -42,42 +42,42 @@ import io.micrometer.observation.ObservationRegistry;
 ObservationRegistry registry = ObservationRegistry.create();
 ~~~
 
-Đăng ký handler:
+Registering a handler:
 
 ~~~java
 registry.observationConfig()
     .observationHandler(new LoggingObservationHandler());
 ~~~
 
-Sau đó tạo Observation gắn với registry:
+Then creating an Observation attached to the registry:
 
 ~~~java
 Observation.createNotStarted("catalog.lookup", registry)
     .observe(() -> catalogService.findProduct(productId));
 ~~~
 
-Registry không phải backend lưu trữ metrics. Nó cũng không phải một MeterRegistry. Registry quản lý cơ chế quan sát và chuyển lifecycle tới handler; handler hoặc các thành phần tích hợp mới quyết định cách tạo meter, span hoặc tín hiệu khác.
+The registry is not a metrics storage backend. Nor is it a `MeterRegistry`. The registry manages the observation mechanism and dispatches the lifecycle to handlers; handlers or integration components decide how to create meters, spans, or other signals.
 
-Trong ứng dụng Spring Boot, thường dùng một ObservationRegistry được cấu hình ở cấp ứng dụng và inject vào các thành phần cần tạo Observation. Không tạo registry mới trong từng request vì registry mới sẽ không có đầy đủ handler, convention và cấu hình mà ứng dụng đã thiết lập.
+In a Spring Boot application, an application-level configured `ObservationRegistry` is normally used and injected into components that need to create Observations. Do not create a new registry on every request, because a new registry will lack the full set of handlers, conventions, and configuration set up by the application.
 
-## 3. ObservationHandler nhận callback trong lifecycle
+## 3. ObservationHandler Receives Lifecycle Callbacks
 
-`ObservationHandler` là thành phần phản ứng với các sự kiện trong vòng đời Observation. Một handler có thể ghi log, tạo metric, tạo span hoặc kết nối Observation với một hệ thống quan sát khác.
+`ObservationHandler` is the component that reacts to events in an Observation's lifecycle. A handler can write logs, create metrics, create spans, or connect Observations to another observability system.
 
-Các callback lifecycle phổ biến:
+Common lifecycle callbacks:
 
-| Callback | Thời điểm | Mục đích thường gặp |
+| Callback | Timing | Common purpose |
 |---|---|---|
-| onStart | Observation bắt đầu | Khởi tạo phép đo hoặc span |
-| onScopeOpened | Scope được mở | Đưa context vào phạm vi hiện tại |
-| onEvent | Một event được phát trong operation | Ghi nhận sự kiện phụ |
-| onError | Operation gặp lỗi | Gắn exception hoặc trạng thái lỗi |
-| onScopeClosed | Scope được đóng | Khôi phục context trước đó |
-| onStop | Observation kết thúc | Hoàn tất Timer, span hoặc export |
+| onStart | Observation starts | Initialize a measurement or span |
+| onScopeOpened | Scope is opened | Put context into the current scope |
+| onEvent | An event is emitted during the operation | Record a secondary event |
+| onError | Operation encounters an error | Attach exception or error status |
+| onScopeClosed | Scope is closed | Restore previous context |
+| onStop | Observation ends | Complete Timer, span, or export |
 
-Một handler khai báo loại context mà nó có thể xử lý thông qua `supportsContext`. Registry dùng thông tin đó để chọn handler phù hợp với từng Observation.
+A handler declares the type of context it can handle through `supportsContext`. The registry uses that information to select matching handlers for each Observation.
 
-Ví dụ handler đơn giản:
+Simple handler example:
 
 ~~~java
 import io.micrometer.observation.Observation;
@@ -108,22 +108,22 @@ public class LoggingObservationHandler
 }
 ~~~
 
-Đây là ví dụ minh họa lifecycle. Trong production, nên dùng logger có cấu trúc và tránh ghi high-cardinality value hoặc dữ liệu nhạy cảm vào log.
+This example only illustrates the lifecycle. In production, use a structured logger and avoid writing high-cardinality values or sensitive data into logs.
 
-Một handler có thể chỉ hỗ trợ một kiểu context chuyên biệt. Ví dụ handler cho HTTP server observation có thể kiểm tra context có phải HTTP server context hay không. Cách này giúp handler chỉ xử lý operation mà nó hiểu.
+A handler can support only a specialized context type. For example, a handler for HTTP server observations can check whether the context is an HTTP server context. This allows the handler to process only the operations it understands.
 
-## 4. Quan hệ giữa ba thành phần trong một lần thực thi
+## 4. Relationship Between the Three Components in One Execution
 
-Ba thành phần phối hợp theo trình tự:
+The three components collaborate in sequence:
 
-1. Ứng dụng tạo Observation và cung cấp ObservationRegistry.
-2. Observation nhận tên và context của operation.
-3. Khi Observation bắt đầu, Registry chuyển callback tới các handler phù hợp.
-4. Khi scope mở, Observation trở thành current observation trong phạm vi thực thi hiện tại.
-5. Nếu có event hoặc lỗi, handler nhận callback tương ứng.
-6. Khi scope đóng và Observation dừng, handler hoàn tất việc ghi nhận.
+1. The application creates an Observation and provides an `ObservationRegistry`.
+2. The Observation receives the operation's name and context.
+3. When the Observation starts, the Registry dispatches callbacks to matching handlers.
+4. When a scope opens, the Observation becomes the current observation in the current execution scope.
+5. If an event or error occurs, handlers receive the corresponding callback.
+6. When the scope closes and the Observation stops, handlers finish recording.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
 Application code
@@ -146,13 +146,13 @@ ObservationRegistry
  MeterRegistry    Tracer/backend    Log system
 ~~~
 
-Ứng dụng chỉ cần mô tả operation một lần. Mỗi handler có thể chuyển cùng lifecycle thành tín hiệu riêng. Ví dụ một handler tạo Timer, handler khác tạo span, và handler khác ghi log khi operation thất bại.
+The application only needs to describe the operation once. Each handler can turn the same lifecycle into its own signal. For instance, one handler creates a Timer, another creates a span, and another writes a log when the operation fails.
 
-Không nên nhầm Registry với Handler: Registry điều phối; Handler thực hiện phản ứng. Cũng không nên nhầm Observation với Registry: Observation là một lần thực thi; Registry tồn tại lâu hơn và phục vụ nhiều Observation.
+Do not confuse Registry with Handler: the Registry coordinates; the Handler performs the reaction. Likewise, do not confuse Observation with Registry: an Observation is a single execution; the Registry lives longer and serves many Observations.
 
-## 5. Tạo và chạy Observation bằng observe()
+## 5. Creating and Running an Observation with observe()
 
-Với operation đồng bộ, `observe()` là cách ngắn gọn để bao quanh công việc. API tự quản lý lifecycle cơ bản, bao gồm bắt đầu, mở scope, xử lý lỗi và dừng Observation.
+For synchronous operations, `observe()` is a concise way to wrap the work. The API automatically manages the basic lifecycle, including starting, opening a scope, handling errors, and stopping the Observation.
 
 ~~~java
 import io.micrometer.observation.Observation;
@@ -183,15 +183,15 @@ public class CatalogService {
 }
 ~~~
 
-Mỗi lần gọi `findProduct` tạo một Observation mới nhưng dùng chung registry. Tên metric/operation ổn định, còn context thuộc về lần gọi cụ thể.
+Each call to `findProduct` creates a new Observation while sharing the same registry. The metric/operation name is stable, while the context belongs to the specific invocation.
 
-`observe()` phù hợp khi toàn bộ operation có thể được biểu diễn bằng một lambda hoặc Runnable/Supplier. Khi cần điều khiển lifecycle thủ công, có thể dùng `start()`, `openScope()`, `error()` và `stop()`.
+`observe()` is appropriate when the entire operation can be represented as a lambda or `Runnable`/`Supplier`. When manual lifecycle control is needed, you can use `start()`, `openScope()`, `error()`, and `stop()`.
 
-## 6. Context giữ dữ liệu của Observation
+## 6. Context Holds the Observation's Data
 
-`Observation.Context` là nơi lưu dữ liệu gắn với một lần thực thi. Context có thể chứa error, key-values và các thuộc tính phục vụ handler. Một Observation có context riêng, nên không nên dùng context đó như một object trạng thái dùng chung giữa nhiều request.
+`Observation.Context` is where data attached to a single execution is stored. The context can hold errors, key-values, and attributes used by handlers. Each Observation has its own context, so that context should not be used as a shared state object across multiple requests.
 
-Có thể bổ sung key-value:
+Key-values can be added:
 
 ~~~java
 Observation observation = Observation.createNotStarted(
@@ -203,33 +203,33 @@ Observation observation = Observation.createNotStarted(
     .highCardinalityKeyValue("payment_reference", paymentReference);
 ~~~
 
-Các key-value có ý nghĩa khác nhau:
+Key-values have different meanings:
 
-- Low-cardinality key-values dành cho các giá trị nhỏ và ổn định, có thể dùng làm label metrics và thuộc tính tracing.
-- High-cardinality key-values dành cho thông tin chi tiết hơn, thường chỉ phù hợp với tracing hoặc hệ thống có khả năng lưu trữ tương ứng.
+- Low-cardinality key-values are for small, stable value sets, usable as metric labels and tracing attributes.
+- High-cardinality key-values are for more detailed information, typically suitable only for tracing or systems capable of storing them.
 
-Không đưa order ID, customer ID, request ID hoặc giá trị tự do vào low-cardinality key-value. Làm vậy có thể tạo hàng triệu time series. High-cardinality cũng không có nghĩa là được phép đưa dữ liệu nhạy cảm vào telemetry; cần cân nhắc privacy và quyền truy cập.
+Do not put order IDs, customer IDs, request IDs, or free-form values into low-cardinality key-values. Doing so can create millions of time series. High-cardinality also does not mean sensitive data is allowed in telemetry; consider privacy and access control.
 
-Tên operation nên ổn định, ví dụ payment.authorize. Không tạo tên Observation từ giá trị đầu vào như payment.authorize.12345.
+Operation names should be stable, such as `payment.authorize`. Do not construct Observation names from input values like `payment.authorize.12345`.
 
-## 7. Low-cardinality và high-cardinality được handler sử dụng thế nào?
+## 7. How Low-Cardinality and High-Cardinality Are Used by Handlers
 
-Observation cung cấp hai nhóm key-value để các handler có thể chọn cách biểu diễn phù hợp.
+Observation provides two key-value groups so handlers can choose an appropriate representation.
 
-| Loại | Ví dụ | Metrics | Tracing |
+| Type | Example | Metrics | Tracing |
 |---|---|---|---|
-| Low cardinality | provider=primary | Phù hợp làm tag | Có thể gắn vào span |
-| High cardinality | payment_reference=abc123 | Thường không đưa vào tag metrics | Có thể gắn vào span nếu chính sách cho phép |
+| Low cardinality | provider=primary | Suitable as a tag | Can be attached to a span |
+| High cardinality | payment_reference=abc123 | Typically omitted from metric tags | Can be attached to a span if policy allows |
 
-Handler tạo metrics thường chỉ sử dụng low-cardinality values để tránh tăng số series. Handler tracing có thể hỗ trợ thêm high-cardinality values để giúp điều tra một request cụ thể.
+Handlers that create metrics usually only use low-cardinality values to avoid increasing the number of series. Tracing handlers can additionally support high-cardinality values to help investigate a specific request.
 
-Việc sử dụng cuối cùng phụ thuộc handler và backend. Không phải mọi handler đều phải đưa mọi key-value vào output. Hãy xem quy ước của handler đang dùng và xác minh dữ liệu thực tế được xuất.
+Actual usage depends on the handler and backend. Not every handler has to include every key-value in its output. Review the conventions of the handler in use and verify the data actually exported.
 
-## 8. Observation.Scope và current observation
+## 8. Observation.Scope and Current Observation
 
-Khi một Observation mở scope, nó trở thành current observation trong phạm vi thực thi hiện tại. Các thành phần bên dưới có thể lấy current observation để bổ sung context hoặc tạo Observation con có quan hệ với operation cha.
+When an Observation opens a scope, it becomes the current observation in the current execution scope. Downstream components can retrieve the current observation to enrich its context or create a child Observation linked to the parent operation.
 
-Ví dụ mở scope thủ công:
+Manual scope opening example:
 
 ~~~java
 Observation observation = Observation.start(
@@ -247,31 +247,31 @@ try (Observation.Scope scope = observation.openScope()) {
 }
 ~~~
 
-Scope được đóng khi thoát khỏi khối try. Sau đó stop() hoàn tất Observation. Nếu có exception, error() ghi nhận lỗi trước khi Observation dừng.
+The scope is closed upon exiting the `try` block. Then `stop()` finishes the Observation. If an exception occurs, `error()` records the failure before the Observation stops.
 
-Khi Observation lồng nhau, scope giúp khôi phục current observation trước đó sau khi scope con đóng. Nhờ vậy, handler hoặc instrumentation phía dưới có thể xác định quan hệ cha-con trong luồng thực thi đồng bộ.
+When Observations are nested, scopes restore the previous current observation after the child scope closes. As a result, handlers or downstream instrumentation can determine the parent-child relationship in a synchronous execution flow.
 
-Không giữ một Scope trong field của singleton hoặc đóng scope trên một thread khác với thread đã mở nó. Scope gắn với context thực thi hiện tại và phải được đóng đúng vòng đời.
+Do not store a `Scope` in a singleton field or close a scope on a different thread from the one that opened it. A scope is tied to the current execution context and must be closed according to its lifecycle.
 
-## 9. ObservationRegistry có thể lọc và tùy chỉnh Observation
+## 9. ObservationRegistry Can Filter and Customize Observations
 
-`ObservationRegistry` có `observationConfig()` để đăng ký handler và các quy tắc cấu hình. Tùy phiên bản Micrometer, cấu hình có thể bao gồm:
+`ObservationRegistry` provides `observationConfig()` to register handlers and configuration rules. Depending on the Micrometer version, configuration can include:
 
-- ObservationHandler: xử lý lifecycle.
-- ObservationPredicate: quyết định Observation nào được phép tạo hoặc xử lý.
-- ObservationConvention: chuẩn hóa tên và key-values theo loại operation.
+- `ObservationHandler`: processes lifecycle events.
+- `ObservationPredicate`: decides which Observations are allowed to be created or processed.
+- `ObservationConvention`: standardizes names and key-values by operation type.
 
-Predicate hữu ích khi cần loại bỏ một nhóm Observation không cần thu thập. Convention hữu ích khi muốn áp dụng quy ước tên, contextual name và key-values nhất quán cho một loại operation.
+Predicates are useful when you need to drop a group of Observations that do not need to be collected. Conventions are useful when you want to apply consistent naming, contextual names, and key-value rules for an operation type.
 
-Không nên dùng predicate để che giấu một lỗi instrumentation hoặc loại bỏ dữ liệu quan trọng mà không có lý do. Nếu filter Observation, hãy kiểm tra rằng metrics/tracing mong đợi vẫn được tạo.
+Do not use predicates to hide an instrumentation bug or drop important data without reason. If you filter Observations, verify that expected metrics/tracing are still produced.
 
-Convention giúp tránh việc mỗi service tự đặt tên và tag theo cách khác nhau. Ví dụ tất cả operation xử lý đơn hàng có thể dùng cùng quy tắc đặt tên và tag channel, outcome. Hãy giữ danh sách giá trị tag hữu hạn.
+Conventions help avoid each service inventing different names and tags. For example, all order processing operations can use the same naming rules and `channel`, `outcome` tags. Keep the list of tag values finite.
 
-## 10. Đăng ký nhiều ObservationHandler
+## 10. Registering Multiple ObservationHandlers
 
-Một registry có thể phục vụ nhiều handler. Mỗi handler kiểm tra context qua `supportsContext` và nhận các callback mà nó hỗ trợ.
+A single registry can serve multiple handlers. Each handler inspects the context via `supportsContext` and receives the callbacks it supports.
 
-Ví dụ đăng ký hai handler:
+Example of registering two handlers:
 
 ~~~java
 ObservationRegistry registry = ObservationRegistry.create();
@@ -281,17 +281,17 @@ registry.observationConfig()
     .observationHandler(new AuditObservationHandler());
 ~~~
 
-Một handler có thể tạo metrics, handler khác ghi log hoặc tạo trace. Cần tránh để nhiều handler cùng ghi một metric với cùng identity nếu điều đó làm số liệu bị nhân đôi.
+One handler can produce metrics while another writes logs or creates traces. Avoid having multiple handlers record a metric with the same identity if that causes double counting.
 
-Handler nên an toàn khi được gọi đồng thời từ nhiều thread. Không lưu state riêng của từng request trong field mutable của handler singleton. Dữ liệu thuộc từng operation nên đặt trong Observation.Context; handler chỉ đọc context và thực hiện hành động tương ứng.
+Handlers should be safe when invoked concurrently from multiple threads. Do not store per-request state in mutable fields of a singleton handler. Data belonging to an operation should be placed in `Observation.Context`; the handler only reads the context and performs the corresponding action.
 
-Nếu handler cần giữ dữ liệu tạm trong một lifecycle, hãy lưu dữ liệu vào context hoặc cấu trúc gắn với context thay vì biến instance dùng chung. Điều này tránh việc hai Observation chạy đồng thời ghi đè trạng thái của nhau.
+If a handler needs to keep temporary data during a lifecycle, store that data in the context or a structure bound to the context instead of a shared instance variable. This prevents two concurrent Observations from overwriting each other's state.
 
-## 11. Tích hợp ObservationRegistry với Spring Boot
+## 11. Integrating ObservationRegistry with Spring Boot
 
-Trong Spring Boot có Actuator, ObservationRegistry thường được auto-configure và chia sẻ trong application context. Các thành phần có thể inject registry thay vì tự tạo registry mới.
+In Spring Boot with Actuator, `ObservationRegistry` is normally auto-configured and shared in the application context. Components can inject the registry instead of creating a new one.
 
-Ví dụ custom handler là bean:
+Example of a custom handler as a bean:
 
 ~~~java
 import io.micrometer.observation.Observation;
@@ -309,9 +309,9 @@ public class ObservationConfiguration {
 }
 ~~~
 
-Spring Boot có thể tự đăng ký các ObservationHandler bean vào registry được auto-configure theo cơ chế của phiên bản đang dùng. Hãy kiểm tra application context và cấu hình thực tế để tránh đăng ký cùng handler hai lần.
+Spring Boot can automatically register `ObservationHandler` beans into the auto-configured registry according to the mechanism of the version in use. Check the application context and actual configuration to avoid registering the same handler twice.
 
-Một cấu hình dependency thường gặp:
+A common dependency setup:
 
 ~~~groovy
 dependencies {
@@ -320,15 +320,15 @@ dependencies {
 }
 ~~~
 
-Actuator/Micrometer cung cấp hạ tầng Observation và registry backend tương ứng. Nếu ứng dụng cần tracing, cần thêm bridge/exporter phù hợp với tracing stack và phiên bản Spring Boot; chỉ có Prometheus registry không tự tạo distributed trace.
+Actuator/Micrometer provides the Observation infrastructure and the corresponding backend registry. If the application needs tracing, add a bridge/exporter matching your tracing stack and Spring Boot version; having only the Prometheus registry does not automatically generate distributed traces.
 
-Không khai báo ObservationRegistry mới trong từng service. Inject registry được cấu hình chung để mọi Observation đi qua cùng tập handler, convention và predicate.
+Do not declare a new `ObservationRegistry` in every service. Inject the shared configured registry so all Observations pass through the same set of handlers, conventions, and predicates.
 
-## 12. Observation có thể tạo metrics và tracing từ cùng một operation
+## 12. Observation Can Produce Both Metrics and Tracing from One Operation
 
-Observation là lớp trừu tượng chung. Handler quyết định tín hiệu nào được tạo.
+Observation is the common abstraction layer. Handlers decide which signals are created.
 
-Ví dụ với operation payment.authorize:
+Example with the `payment.authorize` operation:
 
 ~~~text
 Observation: payment.authorize
@@ -346,15 +346,15 @@ Observation: payment.authorize
             +--> Lifecycle event / error log
 ~~~
 
-Metrics giúp trả lời câu hỏi tổng thể như tỷ lệ thanh toán lỗi hoặc latency p95. Tracing giúp theo dõi một request qua nhiều service. Log cung cấp sự kiện chi tiết và ngữ cảnh điều tra.
+Metrics help answer aggregate questions such as payment failure rate or p95 latency. Tracing helps follow a single request across multiple services. Logs provide detailed events and diagnostic context.
 
-Một Observation có thể cấp dữ liệu cho nhiều tín hiệu nhưng các tín hiệu không thay thế nhau. Counter không chứa toàn bộ call tree; trace không phải sổ cái số lượng giao dịch; log không nên được dùng làm nguồn tính rate có cardinality không kiểm soát.
+One Observation can feed multiple signals, yet the signals do not replace one another. A Counter does not contain the full call tree; a trace is not a ledger of transaction counts; logs should not be used as the source for computing rates with uncontrolled cardinality.
 
-## 13. Xử lý lỗi và kết thúc Observation đúng cách
+## 13. Handling Errors and Stopping Observations Properly
 
-Khi operation gặp lỗi, hãy thông báo exception cho Observation trước khi dừng để handler có thể gắn trạng thái lỗi vào metric hoặc span.
+When an operation fails, notify the Observation of the exception before stopping it so handlers can attach the error status to the metric or span.
 
-Với `observe()`, lifecycle lỗi được quản lý tự động. Với lifecycle thủ công:
+With `observe()`, the error lifecycle is managed automatically. With a manual lifecycle:
 
 ~~~java
 Observation observation = Observation.start(
@@ -372,46 +372,46 @@ try (Observation.Scope scope = observation.openScope()) {
 }
 ~~~
 
-Một số nguyên tắc:
+Some guidelines:
 
-- Gọi error() khi operation thực sự thất bại.
-- Gọi stop() đúng một lần cho mỗi Observation đã start.
-- Đóng Scope trước khi kết thúc Observation.
-- Không nuốt exception chỉ để metrics hiển thị thành công.
-- Không gọi stop() khi Observation chưa được start.
-- Dùng observe() nếu không cần tự quản lý lifecycle.
+- Call `error()` when the operation actually fails.
+- Call `stop()` exactly once for each Observation that was started.
+- Close the `Scope` before stopping the Observation.
+- Do not swallow exceptions just to make metrics show success.
+- Do not call `stop()` if the Observation was never started.
+- Use `observe()` if manual lifecycle management is unnecessary.
 
-Handler onError không nhất thiết tự kết thúc Observation. Callback onStop vẫn cần được gọi để hoàn tất Timer hoặc span.
+An `onError` handler callback does not necessarily terminate the Observation on its own. The `onStop` callback still must be invoked to finish the Timer or span.
 
-## 14. Context propagation khi chuyển thread hoặc dùng reactive
+## 14. Context Propagation When Switching Threads or Using Reactive
 
-Observation.Scope thường gắn current observation với thread thực thi hiện tại. Nếu code mở scope rồi chuyển công việc sang Executor khác, thread mới không tự động có current observation chỉ vì nó được submit từ thread cũ.
+`Observation.Scope` normally binds the current observation to the current execution thread. If code opens a scope and then offloads work to another `Executor`, the new thread does not automatically inherit the current observation merely because it was submitted from the original thread.
 
-Ví dụ dễ gây mất context:
+Example prone to losing context:
 
 ~~~java
 try (Observation.Scope scope = observation.openScope()) {
     executor.submit(() -> {
-        // Không mặc định có current observation của thread submit.
+        // Does not inherently have the submitting thread's current observation.
         worker.process();
     });
 }
 ~~~
 
-Khi làm việc bất đồng bộ, hãy chọn một cơ chế truyền context phù hợp:
+When working asynchronously, choose an appropriate context propagation mechanism:
 
-- Bắt đầu Observation bên trong worker nếu muốn đo riêng thời gian xử lý tại worker.
-- Dùng Micrometer Context Propagation để capture và restore context khi chuyển executor.
-- Với Reactor, dùng cơ chế tích hợp context propagation tương ứng phiên bản.
-- Đóng scope trên đúng thread và đúng phạm vi đã mở.
+- Start an Observation inside the worker if you want to measure processing time specifically on the worker.
+- Use Micrometer Context Propagation to capture and restore context across executor boundaries.
+- With Reactor, use the integrated context propagation mechanism appropriate for your version.
+- Close scopes on the proper thread and within the scope where they were opened.
 
-Cần phân biệt thời gian chờ queue với thời gian worker thực thi. Nếu Observation bắt đầu trước khi submit và kết thúc khi future hoàn tất, nó bao gồm cả queue delay. Nếu bắt đầu bên trong worker, nó chỉ đo thời gian thực thi. Chọn ranh giới theo câu hỏi vận hành.
+Distinguish queue wait time from worker execution time. If an Observation starts before submission and ends when the future completes, it includes queue delay. If it starts inside the worker, it measures only execution time. Choose the boundary based on the operational question.
 
-Không chia sẻ cùng một Scope object cho nhiều thread. Scope không phải một token tùy ý để lưu và đóng ở bất kỳ nơi nào.
+Do not share the same `Scope` object across multiple threads. A Scope is not an arbitrary token to store and close anywhere.
 
-## 15. Kiểm thử quan hệ Registry và Handler
+## 15. Testing the Registry and Handler Relationship
 
-Có thể tạo ObservationRegistry độc lập và đăng ký một handler ghi lại callback để kiểm tra lifecycle.
+You can create a standalone `ObservationRegistry` and register a handler that records callbacks to verify the lifecycle.
 
 ~~~java
 import io.micrometer.observation.Observation;
@@ -472,48 +472,47 @@ class ObservationLifecycleTest {
 }
 ~~~
 
-Kiểm thử này minh họa cách Registry chuyển callback lifecycle tới handler phù hợp. Nếu phiên bản Micrometer đang dùng có handler bổ sung hoặc thay đổi chi tiết callback, hãy xác minh thứ tự thực tế theo API phiên bản đó.
+This test illustrates how the Registry dispatches lifecycle callbacks to a matching handler. If the Micrometer version in use has additional handlers or altered callback details, verify the actual ordering against that version's API.
 
-Nên bổ sung test cho:
+You should add tests for:
 
-- Handler không hỗ trợ context sẽ không xử lý Observation đó.
-- Nhiều handler phù hợp đều nhận callback theo cấu hình.
-- onError được gọi khi operation ném exception.
-- Scope được đóng khi operation kết thúc hoặc lỗi.
-- Observation lồng nhau khôi phục current observation trước đó.
-- Context propagation hoạt động khi chuyển executor hoặc Reactor.
-- Low-cardinality values được đưa vào metrics theo quy ước; high-cardinality values không trở thành metric tag ngoài ý muốn.
+- A handler that does not support a context will not handle that Observation.
+- Multiple matching handlers all receive callbacks as configured.
+- `onError` is invoked when the operation throws an exception.
+- Scope is closed when the operation finishes or fails.
+- Nested Observations restore the previous current observation.
+- Context propagation works when crossing executors or Reactor.
+- Low-cardinality values are placed into metrics according to conventions; high-cardinality values do not become unintended metric tags.
 
-## 16. Các lỗi thường gặp
+## 16. Common Mistakes
 
-- **Nhầm ObservationRegistry với MeterRegistry:** Registry quản lý Observation và handler, không phải nơi lưu meter backend.
-- **Nghĩ ObservationHandler là một Observation:** Handler nhận callback; Observation là lần thực thi.
-- **Tạo registry mới cho mỗi request:** các handler và cấu hình chung không được dùng lại.
-- **Tạo Observation nhưng không start hoặc observe:** handler không nhận lifecycle đầy đủ.
-- **Quên stop Observation thủ công:** Timer hoặc span có thể không được hoàn tất.
-- **Không gọi error() khi có exception:** handler có thể không biết operation thất bại.
-- **Đưa ID vào low-cardinality key-value:** cardinality metrics tăng không kiểm soát.
-- **Cho rằng high-cardinality luôn an toàn:** dữ liệu chi tiết vẫn có thể nhạy cảm và tốn chi phí tracing.
-- **Lưu trạng thái request trong field của handler singleton:** nhiều Observation đồng thời có thể ghi đè dữ liệu.
-- **Giả định current observation tự truyền qua thread:** context có thể bị mất khi chuyển executor.
-- **Đăng ký handler trùng:** cùng một operation có thể bị ghi nhận nhiều lần.
-- **Dùng Observation thay cho business ledger:** metrics và tracing không thay thế dữ liệu giao dịch có thẩm quyền.
+- **Confusing ObservationRegistry with MeterRegistry:** The registry manages Observations and handlers, not backend meter storage.
+- **Thinking ObservationHandler is an Observation:** The handler receives callbacks; the Observation is the execution.
+- **Creating a new registry per request:** shared handlers and configuration are not reused.
+- **Creating an Observation without calling start or observe:** handlers do not receive the full lifecycle.
+- **Forgetting to stop a manual Observation:** Timers or spans may never be completed.
+- **Not calling error() on exception:** handlers may not know the operation failed.
+- **Putting IDs into low-cardinality key-values:** metrics cardinality grows uncontrollably.
+- **Assuming high-cardinality is always safe:** detailed data can still be sensitive and incur tracing costs.
+- **Storing request state in a singleton handler's fields:** concurrent Observations can overwrite data.
+- **Assuming current observation propagates across threads automatically:** context can be lost when switching executors.
+- **Registering duplicate handlers:** the same operation can be recorded multiple times.
+- **Using Observation as a business ledger:** metrics and tracing do not replace authoritative transaction records.
 
-## 17. Checklist triển khai
+## 17. Implementation Checklist
 
-- [ ] Xác định operation và đặt tên Observation ổn định.
-- [ ] Dùng một ObservationRegistry được cấu hình chung trong ứng dụng.
-- [ ] Đăng ký các ObservationHandler cần thiết.
-- [ ] Kiểm tra supportsContext của từng handler.
-- [ ] Dùng Observation.Context để lưu dữ liệu thuộc một lần thực thi.
-- [ ] Chỉ đưa giá trị có cardinality thấp vào metrics.
-- [ ] Dùng high-cardinality values có chọn lọc cho tracing và tuân thủ chính sách dữ liệu.
-- [ ] Dùng observe() hoặc quản lý start/scope/error/stop đầy đủ.
-- [ ] Đóng Scope đúng thread và đúng vòng đời.
-- [ ] Cấu hình context propagation khi chuyển executor hoặc reactive pipeline.
-- [ ] Tránh đăng ký handler trùng và tránh tạo registry theo request.
-- [ ] Kiểm thử lifecycle, error, nested scope và async propagation.
-- [ ] Xác minh metrics và traces được tạo đúng ở backend tương ứng.
+- [ ] Identify the operation and choose a stable Observation name.
+- [ ] Use a single application-wide configured `ObservationRegistry`.
+- [ ] Register the necessary `ObservationHandler` instances.
+- [ ] Check each handler's `supportsContext`.
+- [ ] Use `Observation.Context` to store data belonging to a single execution.
+- [ ] Put only low-cardinality values into metrics.
+- [ ] Use high-cardinality values selectively for tracing and follow data policies.
+- [ ] Use `observe()` or fully manage start/scope/error/stop.
+- [ ] Close `Scope` on the proper thread and within its lifecycle.
+- [ ] Configure context propagation when switching executors or reactive pipelines.
+- [ ] Avoid duplicate handler registration and per-request registry creation.
+- [ ] Test lifecycle, errors, nested scopes, and async propagation.
+- [ ] Verify metrics and traces are created accurately in their respective backends.
 
-Observation mô tả một lần thực thi; ObservationRegistry quản lý cách các lần thực thi được cấu hình và điều phối; ObservationHandler chuyển lifecycle cùng context thành tín hiệu quan sát cụ thể. Khi dùng chung registry, handler phù hợp và context có cardinality được kiểm soát, ứng dụng có thể instrument một operation một lần nhưng vẫn tạo được metrics, tracing và log nhất quán.
-
+Observation describes a single execution; `ObservationRegistry` manages how executions are configured and coordinated; `ObservationHandler` turns the lifecycle and context into concrete observability signals. When sharing a registry, appropriate handlers, and cardinality-controlled contexts, an application can instrument an operation once and still produce consistent metrics, tracing, and logs.

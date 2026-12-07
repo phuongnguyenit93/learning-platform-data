@@ -1,85 +1,85 @@
-# Giới hạn tính di động khi các hệ thống hỗ trợ thống kê khác nhau
+# Portability Limits When Monitoring Systems Support Different Statistics
 
-## Bối cảnh
+## Context
 
-Micrometer cung cấp một API đo lường thống nhất cho ứng dụng Java. Thay vì để mã nghiệp vụ phụ thuộc trực tiếp vào Prometheus, StatsD, Graphite hay một nền tảng giám sát của nhà cung cấp, ứng dụng có thể tạo **Counter**, **Gauge**, **Timer**, **DistributionSummary** thông qua **MeterRegistry**. Registry chịu trách nhiệm chuyển các phép đo đó sang định dạng mà hệ thống đích hiểu được.
+Micrometer provides a unified instrumentation API for Java applications. Instead of tightly coupling business code directly to Prometheus, StatsD, Graphite, or a vendor monitoring platform, an application can create **Counter**, **Gauge**, **Timer**, and **DistributionSummary** instances through **MeterRegistry**. The registry is responsible for converting those measurements into a format understood by the target system.
 
-Trong module **OBSERVABILITY_INSTRUMENTATION_MICROMETER**, mục tiêu là sử dụng các loại meter này để đo lường ứng dụng Java, tích hợp với Spring Boot, xuất metrics đến hệ giám sát, kiểm soát cardinality và diễn giải số đo vận hành. Khi thiết kế kiến trúc, cần hiểu rõ một giới hạn: **API thống nhất không làm cho mọi backend có cùng mô hình dữ liệu, khả năng thống kê hoặc cách truy vấn**.
+In the **OBSERVABILITY_INSTRUMENTATION_MICROMETER** module, the goal is to use these meter types to instrument Java applications, integrate with Spring Boot, export metrics to monitoring systems, control cardinality, and interpret operational measurements. When designing architecture, you must understand one clear limitation: **a unified API does not give every backend the same data model, statistical capabilities, or query semantics**.
 
-Một ứng dụng có thể đổi registry mà không phải sửa phần lớn mã instrumentation, nhưng dữ liệu sau khi xuất có thể khác về tên, đơn vị, độ phân giải, cách tổng hợp và khả năng truy vấn. Vì vậy, tính di động của Micrometer mạnh nhất ở ranh giới API và mã nguồn; tính tương đương về ngữ nghĩa và vận hành còn phụ thuộc backend.
+An application can switch registries without modifying most of its instrumentation code, yet the exported data may differ in names, units, resolution, aggregation behavior, and query capabilities. Therefore, Micrometer's portability is strongest at the API and source-code boundary; semantic and operational equivalence still depends on the backend.
 
-## Ba mức độ của tính di động
+## Three Levels of Portability
 
-Có thể đánh giá khả năng chuyển đổi backend theo ba mức:
+Backend portability can be evaluated at three levels:
 
-| Mức | Câu hỏi cần trả lời | Micrometer hỗ trợ đến đâu |
+| Level | Question to Answer | How Much Micrometer Supports |
 |---|---|---|
-| Di động mã nguồn | Mã Java có tiếp tục dùng cùng API meter khi đổi registry không? | Tốt với các loại meter và thao tác phổ biến |
-| Di động ngữ nghĩa | Cùng một phép đo có giữ nguyên ý nghĩa, đơn vị, độ phân giải và cách tổng hợp không? | Có giới hạn; phụ thuộc khả năng của registry và backend |
-| Di động vận hành | Dashboard, truy vấn, cảnh báo, retention và chi phí có giữ nguyên không? | Không được bảo đảm; thường cần cấu hình hoặc chuyển đổi riêng |
+| Source portability | Can Java code keep using the same meter API when switching registries? | Strong for common meter types and operations |
+| Semantic portability | Does the same measurement preserve its meaning, unit, resolution, and aggregation behavior? | Limited; depends on registry and backend capabilities |
+| Operational portability | Do dashboards, queries, alerts, retention, and cost stay the same? | Not guaranteed; usually requires separate configuration or migration |
 
-Ví dụ, mã ứng dụng ghi thời gian xử lý bằng **Timer** có thể tiếp tục biên dịch khi chuyển từ Prometheus sang một registry khác. Tuy nhiên, backend mới có thể lưu histogram theo cách khác, không hỗ trợ cùng các bucket, hoặc yêu cầu truy vấn khác để tính phân vị. Mã nguồn vẫn di động trong khi dashboard và cảnh báo không còn tương đương.
+For example, application code recording processing duration with **Timer** can continue to compile when switching from Prometheus to another registry. However, the new backend may store histograms differently, lack support for the same buckets, or require different queries to compute percentiles. Source code remains portable while dashboards and alerts are no longer equivalent.
 
-Khi nói một instrumentation có tính di động, do đó cần chỉ rõ đang nói đến mức nào. Chỉ kiểm tra mã Java biên dịch thành công là chưa đủ để kết luận số đo có thể thay thế trực tiếp trong vận hành.
+When stating that instrumentation is portable, you must therefore specify which level you mean. Verifying that Java code compiles cleanly is not enough to conclude that measurements can be swapped seamlessly in operations.
 
-## Vì sao các backend biểu diễn metrics khác nhau?
+## Why Do Backends Represent Metrics Differently?
 
-Micrometer là lớp API và lớp chuyển đổi. Nó chuẩn hóa cách ứng dụng khai báo meter, nhưng không thể loại bỏ các quyết định thiết kế của hệ thống nhận dữ liệu. Những khác biệt quan trọng thường nằm ở các nhóm sau.
+Micrometer is an API and translation layer. It standardizes how applications declare meters, but it cannot eliminate the design decisions of receiving systems. Major differences usually fall into the following areas.
 
-### 1. Mô hình dữ liệu và loại meter
+### 1. Data model and meter types
 
-Micrometer cung cấp một số loại meter phổ biến:
+Micrometer provides several common meter types:
 
-- **Counter** ghi nhận số lần một sự kiện xảy ra. Giá trị thường tăng đơn điệu.
-- **Gauge** quan sát giá trị hiện tại của một đối tượng hoặc trạng thái, chẳng hạn số tác vụ đang chờ.
-- **Timer** đo thời lượng và số lần một thao tác được thực hiện.
-- **DistributionSummary** ghi nhận phân phối của các giá trị không nhất thiết là thời gian, chẳng hạn kích thước payload.
-- **LongTaskTimer** theo dõi những tác vụ còn đang chạy trong một khoảng thời gian dài.
+- **Counter** records the number of times an event occurs. Its value usually increases monotonically.
+- **Gauge** observes the current value of an object or state, such as the number of waiting tasks.
+- **Timer** measures the duration and count of an operation.
+- **DistributionSummary** records the distribution of values that are not necessarily time, such as payload size.
+- **LongTaskTimer** tracks tasks still running over an extended period.
 
-Các backend không nhất thiết có kiểu dữ liệu tương ứng một-một. Một registry có thể chuyển **Timer** thành nhiều chuỗi dữ liệu như số lần ghi nhận, tổng thời gian, giá trị lớn nhất và các bucket histogram. Backend khác có thể nhận một bản ghi distribution, hoặc chỉ lưu một số thống kê tổng hợp.
+Backends do not necessarily have one-to-one corresponding data types. One registry may translate **Timer** into multiple data series such as observation count, total time, maximum value, and histogram buckets. Another backend might receive a distribution record, or store only a subset of aggregated statistics.
 
-Sự khác biệt này ảnh hưởng trực tiếp đến truy vấn. Một biểu đồ cần tốc độ yêu cầu mỗi giây có thể tính từ bộ đếm tích lũy. Một biểu đồ độ trễ p95 lại cần dữ liệu phân phối phù hợp. Nếu backend chỉ nhận được tổng và số lượng, không thể khôi phục chính xác phân phối ban đầu từ hai giá trị đó.
+This difference directly affects querying. A chart needing requests per second can compute it from a cumulative counter. A p95 latency chart requires suitable distribution data. If the backend only receives sum and count, the original distribution cannot be accurately reconstructed from those two numbers alone.
 
-Không nên giả định rằng tên meter hoặc loại meter trong mã Java sẽ xuất hiện nguyên dạng trong mọi hệ thống. Hãy kiểm tra tài liệu của registry và backend để biết mỗi loại được ánh xạ thành những trường dữ liệu nào.
+Never assume that meter names or meter types in Java code will appear verbatim across all systems. Consult the registry and backend documentation to see which data fields each type maps to.
 
-### 2. Histogram, percentile và khả năng tổng hợp
+### 2. Histograms, percentiles, and aggregation capability
 
-Độ trễ là ví dụ rõ nhất cho khác biệt về thống kê.
+Latency is the clearest example of statistical differences.
 
-Micrometer có thể xuất percentile được tính tại phía ứng dụng bằng **publishPercentiles(...)**. Ví dụ, mỗi instance có thể tự tính p50, p95 và p99 từ các lần ghi nhận của chính instance đó. Cách này hữu ích khi cần xem phân phối cục bộ, nhưng các percentile đã tính riêng không thể được cộng hoặc lấy trung bình để tạo ra percentile chính xác cho toàn bộ hệ thống.
+Micrometer can export percentiles computed on the application side using **publishPercentiles(...)**. For example, each instance can compute p50, p95, and p99 from its own recordings. This works well for inspecting local distributions, yet independently computed percentiles cannot be summed or averaged to produce an accurate percentile for the entire system.
 
-Giả sử hai instance có độ trễ p95 lần lượt là 100 ms và 900 ms. Lấy trung bình thành 500 ms không cho biết p95 của toàn bộ request. Kết quả tổng thể còn phụ thuộc số lượng mẫu và phân phối của từng instance.
+Suppose two instances have p95 latencies of 100 ms and 900 ms respectively. Averaging them to 500 ms does not yield the p95 across all requests. The overall result also depends on sample counts and the distribution shape of each instance.
 
-Với **publishPercentileHistogram()**, registry có thể xuất các bucket histogram để backend tổng hợp số lượng quan sát theo các ngưỡng. Nếu các instance sử dụng cùng ranh giới bucket và backend hỗ trợ phép tổng hợp tương ứng, dữ liệu histogram có thể được cộng gộp để tính phân vị ở phạm vi rộng hơn.
+With **publishPercentileHistogram()**, the registry can export histogram buckets so the backend can aggregate observation counts across thresholds. If instances use identical bucket boundaries and the backend supports the corresponding aggregation, histogram data can be summed to compute percentiles over a broader scope.
 
-Tuy vậy, histogram cũng có giới hạn:
+Even so, histograms also have limitations:
 
-- Backend có thể không hỗ trợ histogram theo cùng cách hoặc có thể chuyển đổi dữ liệu sang cấu trúc riêng.
-- Ranh giới bucket khác nhau làm giảm khả năng tổng hợp nhất quán.
-- Số bucket và số chuỗi dữ liệu tăng có thể làm tăng bộ nhớ, dung lượng lưu trữ và chi phí truy vấn.
-- Một số hệ thống dùng histogram có bucket cố định; hệ thống khác dùng cấu trúc phân phối hoặc sketch có độ chính xác và đặc tính riêng.
-- Cấu hình percentile phía client và histogram phía server trả lời các câu hỏi khác nhau, không thể thay thế tùy ý cho nhau.
+- Backends may not support histograms in the same way or may convert data into a proprietary structure.
+- Mismatched bucket boundaries degrade consistent aggregation.
+- More buckets and more series increase memory, storage capacity, and query costs.
+- Some systems use fixed-bucket histograms; others use distribution structures or sketches with distinct accuracy and behavioral traits.
+- Client-side percentile settings and server-side histograms answer different questions and cannot be substituted arbitrarily for one another.
 
-Micrometer cũng cho phép khai báo các ngưỡng dịch vụ (service-level objectives, SLO) cho timer hoặc distribution. Các ngưỡng này hữu ích khi cần biết có bao nhiêu quan sát nằm dưới một giới hạn nghiệp vụ. Tuy nhiên, khả năng xuất, lưu và truy vấn các ngưỡng vẫn phụ thuộc registry và backend.
+Micrometer also allows declaring service-level objectives (SLOs) for a timer or distribution. These thresholds are useful when checking how many observations fall below a business limit. However, exporting, storing, and querying these thresholds still depend on the registry and backend.
 
-Khi cần tổng hợp độ trễ giữa nhiều instance, nên ưu tiên histogram có cấu hình bucket hoặc SLO thống nhất nếu backend đích hỗ trợ. Chỉ dùng percentile phía client khi đã xác định rõ phạm vi của percentile và không yêu cầu cộng gộp chúng thành một percentile toàn hệ thống.
+When aggregating latency across multiple instances, prefer histograms with unified bucket or SLO configurations if the target backend supports them. Use client-side percentiles only when the percentile's scope is clearly defined and aggregating them into a system-wide percentile is not required.
 
-### 3. Tag, label và cardinality
+### 3. Tags, labels, and cardinality
 
-Micrometer biểu diễn chiều dữ liệu bằng tag dạng cặp khóa-giá trị. Ví dụ, meter **checkout.payment** có thể mang các tag **payment_method=card** và **outcome=success**. Cách biểu diễn này phù hợp với các backend có mô hình metrics đa chiều.
+Micrometer represents data dimensions using key-value tags. For instance, the **checkout.payment** meter might carry **payment_method=card** and **outcome=success**. This representation fits backends with a multi-dimensional metrics model.
 
-Tuy nhiên, không phải backend nào cũng có mô hình tag giống nhau:
+However, not every backend shares the same tag model:
 
-- Prometheus sử dụng label để phân biệt các time series.
-- Các giao thức hoặc biến thể StatsD có thể hỗ trợ tag ở mức độ khác nhau; DogStatsD có cơ chế tag riêng, còn triển khai StatsD cơ bản thường không có cùng khả năng.
-- Graphite truyền thống thường tổ chức tên metric theo đường dẫn phân cấp. Một số triển khai có hỗ trợ tag, nhưng không nên mặc định mọi môi trường Graphite đều xử lý chiều dữ liệu như Prometheus.
-- Các nền tảng giám sát dạng dịch vụ có thể hỗ trợ tag nhưng áp dụng giới hạn về số lượng tag, số giá trị tag hoặc cardinality.
+- Prometheus uses labels to distinguish time series.
+- StatsD protocols or variants vary in tag support; DogStatsD has its own tag mechanism, whereas basic StatsD implementations typically lack the same capability.
+- Traditional Graphite organizes metric names as hierarchical paths. Some deployments support tags, but you should not assume every Graphite environment handles dimensions like Prometheus.
+- Hosted monitoring platforms may support tags while enforcing limits on tag count, tag values, or overall cardinality.
 
-Sự khác biệt về cardinality có thể trở thành vấn đề lớn khi một tag nhận quá nhiều giá trị. Nếu đưa **customer_id**, **order_id**, email hoặc URL đầy đủ vào tag, số chuỗi dữ liệu có thể tăng theo số người dùng hoặc số giao dịch. Hậu quả là tăng bộ nhớ, chi phí ingest, dung lượng lưu trữ và độ trễ truy vấn; một số backend còn từ chối hoặc giới hạn dữ liệu.
+Cardinality differences can become a serious issue when a tag takes too many values. Putting **customer_id**, **order_id**, emails, or full URLs into tags can cause series counts to grow with the number of users or transactions. This increases memory consumption, ingestion costs, storage space, and query latency; some backends also reject or throttle data.
 
-Nên dùng tag có tập giá trị hữu hạn và có ý nghĩa vận hành, chẳng hạn **outcome=success|failure**, **payment_method=card|bank_transfer|wallet** hoặc **region=ap-southeast-1**. Dữ liệu định danh từng giao dịch phù hợp hơn với log hoặc trace, nơi có cơ chế tra cứu và lưu trữ khác.
+Use tags with finite, operationally meaningful value sets, such as **outcome=success|failure**, **payment_method=card|bank_transfer|wallet**, or **region=ap-southeast-1**. Per-transaction identifying data fits better in logs or traces, which have different lookup and storage mechanisms.
 
-Có thể áp dụng giới hạn tag ngay trong registry:
+Tag limits can be applied directly in the registry:
 
 ~~~java
 registry.config().meterFilter(
@@ -92,87 +92,87 @@ registry.config().meterFilter(
 );
 ~~~
 
-Bộ lọc trên giới hạn số giá trị khác nhau của tag **payment_method** cho meter có tên bắt đầu bằng **checkout.payment**. Khi vượt ngưỡng, meter mới bị từ chối theo bộ lọc được cung cấp. Cần chọn giới hạn dựa trên tập giá trị hợp lệ của nghiệp vụ; không nên dùng giới hạn như cách che giấu một thiết kế tag có cardinality không kiểm soát.
+This filter caps the number of distinct values for the **payment_method** tag on meters whose names start with **checkout.payment**. Once exceeded, new meters are rejected according to the supplied filter. Choose the limit based on valid business values; do not use limits to hide a tag design with uncontrolled cardinality.
 
-Các tag dùng chung như tên dịch vụ hoặc môi trường có thể được cấu hình tập trung bằng **commonTags**. Tên và giá trị tag nên được chuẩn hóa, ổn định giữa các instance để backend có thể nhóm dữ liệu đúng cách.
+Shared tags such as service name or environment can be configured centrally via **commonTags**. Tag names and values should be normalized and stable across instances so the backend can group data accurately.
 
-### 4. Quy tắc đặt tên và đơn vị đo
+### 4. Naming conventions and units of measurement
 
-Tên meter trong mã ứng dụng thường dùng dấu chấm để phân tách thành phần, ví dụ **checkout.payment.duration**. Mỗi registry có thể áp dụng **NamingConvention** để chuyển tên sang định dạng của backend. Một hệ thống có thể dùng dấu gạch dưới, hệ thống khác dùng đường dẫn phân cấp hoặc quy tắc đặt tên riêng.
+Meter names in application code commonly use dots to separate segments, such as **checkout.payment.duration**. Each registry can apply a **NamingConvention** to translate names into the backend's format. One system may use underscores, while another uses hierarchical paths or custom naming rules.
 
-Việc chuyển đổi tên có thể gây ra các tình huống:
+Name translation can lead to several issues:
 
-- Hai tên khác nhau trong mã Java trở thành cùng một tên sau khi chuẩn hóa.
-- Hậu tố hoặc tiền tố do backend thêm vào làm tên metric khác với tên ban đầu.
-- Tên tag hoặc ký tự đặc biệt không được backend chấp nhận.
-- Dashboard và alert cũ tham chiếu tên đã biến đổi theo quy tắc của backend trước.
+- Two distinct names in Java code collapse into the same name after normalization.
+- Suffixes or prefixes added by the backend alter the metric name from its original form.
+- Tag names or special characters are rejected by the backend.
+- Legacy dashboards and alerts reference names transformed under a previous backend's rules.
 
-Đơn vị đo cũng cần được xem xét. **Timer** nhận thời lượng theo kiểu dữ liệu thời gian của Java, nhưng registry có thể xuất giá trị theo giây, mili giây hoặc đơn vị cơ sở mà backend quy định. **DistributionSummary** có thể đại diện cho byte, số phần tử hoặc một đại lượng nghiệp vụ khác. Nếu không khai báo và diễn giải đơn vị nhất quán, hai biểu đồ cùng tên có thể hiển thị các con số khác nhau mà người vận hành khó nhận ra.
+Units of measurement must also be considered. **Timer** accepts durations via Java time types, yet a registry may export values in seconds, milliseconds, or a base unit dictated by the backend. **DistributionSummary** may represent bytes, item counts, or another business unit. Without consistent unit declaration and interpretation, two charts with the same name may display different numbers without operators noticing right away.
 
-Nên đặt tên meter mô tả đại lượng được đo, khai báo **description** và **baseUnit** khi phù hợp, đồng thời giữ quy ước tên và đơn vị nhất quán trong toàn bộ dịch vụ. Không nên dựa vào tên hiển thị trên dashboard để suy ra đơn vị gốc.
+Choose meter names that describe the measured quantity, declare **description** and **baseUnit** where appropriate, and maintain consistent naming and unit conventions across the entire service. Do not rely on a chart's display name on a dashboard to infer the underlying unit.
 
-### 5. Thu thập, temporality và cách tính tốc độ
+### 5. Collection, temporality, and rate calculation
 
-Các hệ thống giám sát có thể thu thập dữ liệu theo mô hình pull hoặc push.
+Monitoring systems collect data via either a pull or push model.
 
-Với pull, backend chủ động scrape endpoint của ứng dụng theo một chu kỳ. Prometheus là ví dụ phổ biến. Với push, ứng dụng hoặc agent gửi dữ liệu đến máy chủ theo chu kỳ hoặc theo từng đợt; nhiều cấu hình StatsD và registry của nhà cung cấp hoạt động theo mô hình này.
+With pull, the backend actively scrapes an application endpoint on a schedule. Prometheus is a common example. With push, the application or an agent sends data to a server periodically or in batches; many StatsD configurations and vendor registries work this way.
 
-Cùng một **Counter** có thể được biểu diễn bằng giá trị tích lũy từ khi tiến trình khởi động hoặc bằng phần tăng thêm trong một khoảng thời gian. Khái niệm này thường được gọi là temporality. Hệ thống nhận dữ liệu phải hiểu đúng cách biểu diễn để tính tốc độ và tổng số.
+The same **Counter** can be represented as a cumulative value since process startup or as a delta over an interval. This concept is commonly called temporality. The receiving system must understand the representation correctly to calculate rates and totals.
 
-Các vấn đề cần quan tâm gồm:
+Key aspects to watch for include:
 
-- Counter có thể bắt đầu lại từ đầu khi tiến trình khởi động lại.
-- Backend cần phân biệt reset của counter với mức giảm thật sự của đại lượng.
-- Chu kỳ scrape hoặc push ảnh hưởng độ phân giải thời gian và khả năng quan sát spike ngắn.
-- Dữ liệu delta và cumulative cần được chuyển đổi đúng trước khi tổng hợp.
-- Gauge biểu diễn giá trị quan sát tại thời điểm thu thập; nếu không có lần cập nhật mới, cách backend xử lý dữ liệu cũ có thể khác nhau.
+- Counters may restart from zero when a process restarts.
+- The backend must distinguish counter resets from genuine decreases in a quantity.
+- Scrape or push intervals affect time resolution and visibility into short spikes.
+- Delta and cumulative data must be converted properly before aggregation.
+- A gauge represents an observed value at collection time; if no new update arrives, backends may handle stale data differently.
 
-Không nên xuất một giá trị đã tính tốc độ rồi tiếp tục áp dụng hàm tính tốc độ ở backend. Cần thống nhất rõ meter đang lưu tổng tích lũy, phần tăng thêm hay giá trị tức thời, sau đó viết truy vấn phù hợp với mô hình đó.
+Do not export a pre-computed rate and then apply another rate function in the backend. Establish clearly whether a meter stores a cumulative total, a delta, or an instantaneous value, and write queries matching that model.
 
-### 6. Retention, downsampling và ngữ nghĩa truy vấn
+### 6. Retention, downsampling, and query semantics
 
-Micrometer không quyết định chính sách lưu trữ cuối cùng. Backend có thể giữ dữ liệu thô trong một khoảng thời gian, sau đó downsample thành các khoảng tổng hợp dài hơn. Một số nền tảng còn giới hạn độ phân giải, số chiều truy vấn hoặc thời gian lưu theo loại dữ liệu.
+Micrometer does not determine final storage policies. A backend may retain raw data for a period and then downsample it into longer aggregation intervals. Some platforms also restrict resolution, query dimensionality, or retention by data type.
 
-Điều này khiến hai backend có thể cho kết quả khác nhau khi truy vấn cùng một khoảng thời gian. Một spike ngắn có thể xuất hiện rõ trong dữ liệu thô nhưng biến mất sau downsampling. Giá trị max có thể được giữ lại, bị tổng hợp hoặc được tính theo cửa sổ thời gian khác. Cách xử lý khoảng dữ liệu bị thiếu và dữ liệu đến muộn cũng có thể khác.
+As a result, two backends can yield different answers when querying the same time range. A brief spike may show clearly in raw data but disappear after downsampling. Max values may be preserved, aggregated, or computed over different time windows. Handling of missing intervals and late-arriving data can also vary.
 
-Vì vậy, việc chuyển backend cần xem xét cả truy vấn và chính sách lưu trữ. Một cảnh báo dựa trên trung bình năm phút không tương đương với cảnh báo dựa trên p95 của histogram trong cùng khoảng thời gian. Tên metric giống nhau không làm cho hai biểu thức truy vấn có cùng ngữ nghĩa.
+Therefore, switching backends requires reviewing both queries and retention policies. An alert based on a five-minute average is not equivalent to an alert based on a histogram p95 over the same interval. Identical metric names do not give two query expressions identical semantics.
 
-## So sánh một số nhóm backend
+## Comparing Backend Categories
 
-Bảng dưới đây mô tả đặc điểm thường gặp để định hướng thiết kế. Khả năng cụ thể vẫn phụ thuộc phiên bản registry, cấu hình và sản phẩm backend đang triển khai.
+The table below outlines typical characteristics to guide design. Exact capabilities still depend on registry version, configuration, and the deployed backend product.
 
-| Nhóm backend | Mô hình thường gặp | Điểm cần kiểm tra khi chuyển đổi |
+| Backend Category | Typical Model | What to Check When Migrating |
 |---|---|---|
-| Prometheus | Pull, time series đa chiều bằng label, counter/gauge và histogram | Cardinality label, bucket histogram, quy tắc tên metric và hàm truy vấn |
-| StatsD / DogStatsD | Push, metric được gửi theo giao thức; khả năng tag phụ thuộc biến thể | Loại metric được hỗ trợ, tag có được giữ không, chu kỳ flush và cách server tổng hợp |
-| Graphite | Thường dùng đường dẫn phân cấp để biểu diễn metric | Cách mã hóa tag vào tên, nguy cơ va chạm tên, độ phân giải và downsampling |
-| OTLP và hệ thống nhận OpenTelemetry | Dữ liệu metrics có thuộc tính, resource, kiểu dữ liệu và temporality | Chuyển đổi histogram, cumulative/delta, resource attribute và khả năng của collector/backend |
-| Nền tảng giám sát dạng dịch vụ | Thường có tag và API truy vấn riêng | Giới hạn cardinality, loại distribution, chính sách ingest, retention và chi phí |
+| Prometheus | Pull, multi-dimensional time series via labels, counters/gauges and histograms | Label cardinality, histogram buckets, metric naming rules, and query functions |
+| StatsD / DogStatsD | Push, metrics sent over protocol; tag support depends on variant | Supported meter types, whether tags are preserved, flush interval, and server aggregation |
+| Graphite | Often uses hierarchical paths to represent metrics | How tags are encoded into names, name collision risks, resolution, and downsampling |
+| OTLP and OpenTelemetry receivers | Metrics with attributes, resources, data types, and temporality | Histogram translation, cumulative/delta handling, resource attributes, and collector/backend capabilities |
+| Hosted monitoring platforms | Often have custom tags and proprietary query APIs | Cardinality limits, distribution types, ingestion policies, retention, and cost |
 
-Bảng này không phải bảng xếp hạng. Mỗi backend tối ưu cho cách thu thập, lưu trữ và truy vấn khác nhau. Kiến trúc nên chọn backend theo yêu cầu vận hành, sau đó xác định phần giao nhau mà instrumentation cần tuân thủ.
+This table is not a ranking. Each backend is optimized for different collection, storage, and query patterns. Architecture should choose a backend based on operational needs, then define the common subset that instrumentation must adhere to.
 
-## Thiết kế instrumentation có thể chuyển đổi
+## Designing Portable Instrumentation
 
-### 1. Xác định tập tính năng chung
+### 1. Define a common feature set
 
-Trước khi viết instrumentation, hãy xác định các khả năng mà mọi backend mục tiêu đều hỗ trợ ở mức đủ dùng:
+Before writing instrumentation, identify the capabilities adequately supported by every target backend:
 
-- Counter và gauge cơ bản.
-- Timer hoặc phép đo thời lượng có count và tổng thời gian.
-- Tag với tập giá trị hữu hạn.
-- Quy ước đơn vị và tên ổn định.
-- Cách thu thập và tính tốc độ phù hợp với temporality của registry.
-- Một cách biểu diễn phân phối đáp ứng yêu cầu truy vấn chung.
+- Basic counters and gauges.
+- Timers or duration measurements with count and total time.
+- Tags with finite value sets.
+- Stable naming and unit conventions.
+- Collection and rate calculation aligned with the registry's temporality.
+- A distribution representation that satisfies common query needs.
 
-Tập tính năng này là hợp đồng metrics của ứng dụng. Những khả năng nâng cao như percentile phía client, histogram tùy chỉnh, exemplar hoặc truy vấn đặc thù nên được xem là phần mở rộng có điều kiện. Mã nghiệp vụ không nên phụ thuộc vào phần mở rộng nếu yêu cầu là có thể đổi backend mà không thay đổi ý nghĩa đo lường.
+This feature set forms the application's metrics contract. Advanced capabilities such as client-side percentiles, custom histograms, exemplars, or backend-specific queries should be treated as conditional extensions. Business code should not depend on extensions if switching backends without altering measurement semantics is a requirement.
 
-### 2. Giữ instrumentation gần với ngữ nghĩa nghiệp vụ
+### 2. Keep instrumentation close to business semantics
 
-Ví dụ sau ghi nhận thời lượng thanh toán. Tag **payment_method** chỉ nhận giá trị từ một tập phương thức đã được kiểm soát.
+The following example records payment duration. The **payment_method** tag only accepts values from a controlled set of methods.
 
 ~~~java
 Timer paymentTimer = Timer.builder("checkout.payment")
-    .description("Thoi gian xu ly thanh toan")
+    .description("Payment processing duration")
     .tag("payment_method", paymentMethod)
     .publishPercentileHistogram()
     .serviceLevelObjectives(
@@ -185,18 +185,18 @@ Timer paymentTimer = Timer.builder("checkout.payment")
 paymentTimer.record(() -> paymentGateway.charge(request));
 ~~~
 
-Đoạn mã thể hiện cách khai báo một timer và yêu cầu registry xuất histogram cùng các ngưỡng SLO. Khi áp dụng trong hệ thống thực tế:
+This snippet shows how to declare a timer and instruct the registry to export a histogram with SLO thresholds. When applying this in a real system:
 
-- **paymentMethod** phải được kiểm tra hoặc ánh xạ về giá trị cho phép trước khi trở thành tag.
-- Tất cả instance cần dùng cấu hình phân phối tương thích nếu dữ liệu được tổng hợp.
-- Backend đích phải hỗ trợ cách registry xuất histogram và SLO.
-- Nếu backend không hỗ trợ các tùy chọn phân phối này, cần xác định rõ phần thống kê nào còn được giữ lại.
+- **paymentMethod** must be validated or mapped to an allowed value before becoming a tag.
+- All instances must use compatible distribution settings if data is aggregated.
+- The target backend must support how the registry exports histograms and SLOs.
+- If the backend does not support these distribution options, identify explicitly which statistics are still retained.
 
-Nếu yêu cầu chỉ là đo tổng thời gian và số lần xử lý, có thể bỏ cấu hình histogram để giảm số chuỗi dữ liệu. Chỉ bật phân phối khi dashboard hoặc cảnh báo thực sự cần phân tích độ trễ.
+If the requirement is simply to measure total time and execution count, omit the histogram configuration to reduce series volume. Enable distributions only when dashboards or alerts genuinely require latency analysis.
 
-### 3. Chuẩn hóa tag và tên meter
+### 3. Standardize tags and meter names
 
-Có thể thêm tag dùng chung cho registry:
+Shared tags can be added to the registry:
 
 ~~~java
 registry.config().commonTags(
@@ -205,32 +205,32 @@ registry.config().commonTags(
 );
 ~~~
 
-Các giá trị này nên đến từ cấu hình triển khai và phải nhất quán giữa các instance thuộc cùng dịch vụ. Không đưa request ID, user ID, địa chỉ IP hoặc URL có tham số vào tag dùng chung.
+These values should come from deployment configuration and remain consistent across instances of the same service. Do not put request IDs, user IDs, IP addresses, or parameterized URLs into common tags.
 
-Nên xây dựng quy ước tên theo đại lượng và đơn vị, chẳng hạn:
+Establish naming conventions based on measured quantity and unit, such as:
 
-| Tên meter | Ý nghĩa | Đơn vị hoặc cách diễn giải |
+| Meter Name | Meaning | Unit or Interpretation |
 |---|---|---|
-| **checkout.payment** | Số lần và phân phối thời lượng xử lý thanh toán nếu dùng Timer | Thời gian |
-| **checkout.payment.failures** | Số lần thanh toán thất bại | Lần |
-| **checkout.queue.waiting** | Số tác vụ hiện đang chờ | Tác vụ |
-| **checkout.request.payload** | Phân phối kích thước payload | Byte |
+| **checkout.payment** | Count and duration distribution of payment processing when using `Timer` | Time |
+| **checkout.payment.failures** | Number of failed payments | Count |
+| **checkout.queue.waiting** | Number of tasks currently waiting | Tasks |
+| **checkout.request.payload** | Distribution of payload sizes | Bytes |
 
-Tên cụ thể cần tuân thủ quy ước của dự án. Điều quan trọng là một meter không đổi ý nghĩa chỉ vì backend hoặc dashboard thay đổi.
+Exact names should follow project conventions. What matters is that a meter does not change its meaning merely because a backend or dashboard changes.
 
-### 4. Đặt cấu hình riêng ở ranh giới registry
+### 4. Place backend-specific configuration at the registry boundary
 
-Cấu hình backend nên nằm ở tầng khởi tạo registry, cấu hình Spring Boot hoặc cấu hình triển khai. Ví dụ, cùng một meter nghiệp vụ có thể được xuất qua một registry Prometheus trong môi trường này và registry OTLP trong môi trường khác.
+Backend configuration should reside in registry initialization, Spring Boot configuration, or deployment configuration. For example, the same business meter can be exported via a Prometheus registry in one environment and an OTLP registry in another.
 
-**MeterFilter** và **NamingConvention** giúp điều chỉnh tên, tag hoặc loại meter tại ranh giới registry. Đây là nơi phù hợp để xử lý khác biệt của backend. Nếu cần một tag hoặc cách đặt tên chỉ phục vụ riêng một backend, hãy ghi rõ đó là phần mở rộng riêng, tránh để mã nghiệp vụ phụ thuộc vào nó.
+**MeterFilter** and **NamingConvention** help adjust names, tags, or meter types at the registry boundary. This is the right place to handle backend differences. If a tag or naming style is needed solely for one backend, document it clearly as a backend-specific extension and keep business code free of it.
 
-**CompositeMeterRegistry** có thể gửi cùng một phép đo đến nhiều registry. Cách này hữu ích khi chuyển đổi từng bước hoặc cần xuất đồng thời trong một giai đoạn. Tuy nhiên, composite chỉ phân phối phép đo đến các registry; nó không làm cho tên, histogram, tag, temporality hay truy vấn của các backend trở nên giống nhau. Mỗi registry vẫn áp dụng quy tắc chuyển đổi riêng.
+**CompositeMeterRegistry** can send the same measurement to multiple registries. This is helpful during phased migrations or temporary dual-export periods. However, composite simply distributes measurements to child registries; it does not make names, histograms, tags, temporality, or queries identical across backends. Each registry still applies its own translation rules.
 
-### 5. Kiểm thử cả instrumentation lẫn đầu ra
+### 5. Test both instrumentation and exported output
 
-**SimpleMeterRegistry** hữu ích cho kiểm thử mã tạo meter mà không cần kết nối backend thật. Có thể xác minh meter được đăng ký, tag có giá trị dự kiến, counter tăng đúng và timer ghi nhận số lần cùng thời lượng.
+**SimpleMeterRegistry** is useful for testing meter-creation code without connecting to a real backend. You can verify that meters are registered, tags carry expected values, counters increment properly, and timers record counts and durations.
 
-Ví dụ:
+Example:
 
 ~~~java
 SimpleMeterRegistry registry = new SimpleMeterRegistry();
@@ -245,43 +245,43 @@ assertThat(registry.get("checkout.payment.failures")
     .count()).isEqualTo(1.0);
 ~~~
 
-Kiểm thử này xác nhận hành vi instrumentation ở mức Micrometer. Nó không chứng minh exporter của Prometheus, OTLP hay StatsD tạo ra dữ liệu giống nhau.
+This test verifies instrumentation behavior at the Micrometer level. It does not prove that Prometheus, OTLP, or StatsD exporters produce identical data.
 
-Với backend quan trọng, nên bổ sung kiểm thử ở ranh giới xuất dữ liệu. Có thể khởi tạo registry tương ứng với máy chủ giả lập, kiểm tra payload được gửi, tên và đơn vị sau chuyển đổi, tag được giữ lại, cũng như cấu hình histogram. Khi thay backend, hãy chạy cùng một bộ tình huống kiểm thử và so sánh ý nghĩa của dữ liệu đầu ra thay vì chỉ so sánh số lượng meter.
+For critical backends, add tests at the export boundary. You can initialize the corresponding registry against a mock server and inspect sent payloads, transformed names and units, preserved tags, and histogram configuration. When switching backends, run the same suite of test scenarios and compare the meaning of output data rather than merely comparing meter counts.
 
-## Quy trình đánh giá khi đổi backend
+## Evaluation Workflow When Changing Backends
 
-Một lần chuyển đổi backend nên đi qua các bước sau:
+A backend migration should go through the following steps:
 
-1. **Lập danh mục meter:** ghi lại tên, loại, đơn vị, tag, mô tả và mục đích vận hành của từng meter quan trọng.
-2. **Xác định yêu cầu truy vấn:** liệt kê dashboard, alert, SLO và truy vấn phụ thuộc vào từng meter.
-3. **Đối chiếu mô hình dữ liệu:** kiểm tra cách registry mới ánh xạ counter, gauge, timer, summary, histogram và tag.
-4. **Đối chiếu phân phối:** xác nhận percentile được tính ở client hay backend, bucket/SLO có tương thích và có thể tổng hợp giữa các instance hay không.
-5. **Đánh giá cardinality:** tính số chiều và số giá trị tag dự kiến; loại bỏ tag có giá trị không giới hạn.
-6. **Kiểm tra đơn vị và tên:** xác minh naming convention, hậu tố, đơn vị cơ sở và khả năng va chạm tên.
-7. **Kiểm tra thu thập và lưu trữ:** xác định pull/push, chu kỳ thu thập, temporality, reset counter, retention và downsampling.
-8. **Chạy song song có kiểm soát:** nếu cần, dùng composite registry hoặc một giai đoạn xuất kép để so sánh dữ liệu trong cùng điều kiện.
-9. **Chuyển dashboard và alert:** viết lại truy vấn theo mô hình backend mới, sau đó xác minh kết quả trên dữ liệu thực.
-10. **Chốt hợp đồng metrics:** cập nhật tài liệu về tên, đơn vị, tag, bucket và giới hạn được phép để các dịch vụ khác tuân thủ.
+1. **Inventory meters:** record the name, type, unit, tags, description, and operational purpose of each important meter.
+2. **Identify query requirements:** list dashboards, alerts, SLOs, and queries depending on each meter.
+3. **Map data models:** check how the new registry maps counters, gauges, timers, summaries, histograms, and tags.
+4. **Map distributions:** confirm whether percentiles are calculated client-side or backend-side, and whether buckets/SLOs are compatible and aggregatable across instances.
+5. **Assess cardinality:** calculate expected dimensions and tag values; eliminate unbounded tags.
+6. **Check units and names:** verify naming conventions, suffixes, base units, and potential name collisions.
+7. **Check collection and storage:** determine pull/push, collection interval, temporality, counter resets, retention, and downsampling.
+8. **Run controlled parallel export:** if needed, use a composite registry or a dual-export phase to compare data under identical conditions.
+9. **Migrate dashboards and alerts:** rewrite queries for the new backend model, then verify results on live data.
+10. **Finalize the metrics contract:** update documentation on allowed names, units, tags, buckets, and limits for other services to follow.
 
-Khi so sánh hai backend, nên dùng cùng một tập sự kiện đầu vào và cùng khoảng thời gian. Nếu dữ liệu được thu thập ở các chu kỳ khác nhau, hoặc một bên đã downsample trong khi bên kia còn dữ liệu thô, chênh lệch quan sát được có thể đến từ pipeline chứ không phải từ ứng dụng.
+When comparing two backends, use the same set of input events and the same time range. If data is collected at different intervals, or one side has already downsampled while the other still holds raw data, observed differences may come from the pipeline rather than the application.
 
-## Những sai lầm thường gặp
+## Common Mistakes
 
-**Cho rằng cùng API nghĩa là cùng dữ liệu.** Cùng một **Timer** có thể được xuất thành nhiều chuỗi dữ liệu hoặc một cấu trúc distribution. Cần kiểm tra ánh xạ thực tế của registry.
+**Assuming the same API means the same data.** The same **Timer** can be exported as multiple data series or a single distribution structure. Inspect the registry's actual mapping.
 
-**Dùng percentile phía client rồi cộng các instance.** Percentile của từng instance không thể được cộng hoặc lấy trung bình để tạo percentile chính xác toàn hệ thống. Hãy dùng histogram có thể tổng hợp nếu backend hỗ trợ và cấu hình bucket thống nhất.
+**Using client-side percentiles and summing across instances.** Per-instance percentiles cannot be summed or averaged to yield an accurate system-wide percentile. Use aggregatable histograms if the backend supports them and configure uniform buckets.
 
-**Đưa định danh duy nhất vào tag.** Tag có cardinality cao có thể làm tăng mạnh số time series, chi phí và độ trễ truy vấn. Dùng log hoặc trace cho dữ liệu cần định danh từng request.
+**Putting unique identifiers into tags.** High-cardinality tags can dramatically increase time series counts, cost, and query latency. Use logs or traces for per-request identifying data.
 
-**Dựa vào tên metric để suy ra đơn vị.** Registry có thể đổi tên hoặc đổi đơn vị khi xuất. Cần kiểm tra metadata và truy vấn thực tế ở backend.
+**Inferring units from metric names.** A registry may rename metrics or convert units on export. Verify metadata and actual queries in the backend.
 
-**Kiểm thử chỉ bằng SimpleMeterRegistry.** Kiểm thử này xác nhận logic tạo meter, không xác nhận payload hoặc ngữ nghĩa của backend đích.
+**Testing only with SimpleMeterRegistry.** This test validates meter creation logic, not the payload or semantics of the target backend.
 
-**Chuyển backend mà không chuyển dashboard và alert.** Query language, cách tính rate, histogram và retention có thể khác. Dashboard cũ có thể vẫn chạy nhưng trả về kết quả sai hoặc không còn ý nghĩa.
+**Migrating backends without migrating dashboards and alerts.** Query languages, rate calculations, histograms, and retention may differ. Old dashboards may still execute yet return wrong or meaningless results.
 
-## Kết luận
+## Conclusion
 
-Micrometer tạo ra một lớp instrumentation thống nhất cho ứng dụng Java và giảm sự phụ thuộc của mã nghiệp vụ vào một hệ thống metrics cụ thể. Lớp trừu tượng này không thể bảo đảm mọi backend hỗ trợ cùng loại thống kê hoặc lưu trữ dữ liệu theo cùng ngữ nghĩa.
+Micrometer creates a unified instrumentation layer for Java applications and reduces business code's coupling to a specific metrics system. This abstraction cannot guarantee that every backend supports the same statistics or stores data with identical semantics.
 
-Muốn giữ khả năng chuyển đổi, cần thiết kế một hợp đồng metrics rõ ràng: meter có ý nghĩa ổn định, tên và đơn vị nhất quán, tag có cardinality được kiểm soát, histogram phù hợp với yêu cầu tổng hợp, và cấu hình backend nằm ở ranh giới registry. Khi thay đổi hệ thống giám sát, hãy kiểm thử dữ liệu sau xuất, truy vấn, dashboard và alert như một phần của quá trình chuyển đổi.
+To preserve portability, design an explicit metrics contract: meters with stable meaning, consistent names and units, cardinality-controlled tags, histograms suited to aggregation needs, and backend configuration placed at the registry boundary. When changing monitoring systems, test exported data, queries, dashboards, and alerts as part of the migration process.

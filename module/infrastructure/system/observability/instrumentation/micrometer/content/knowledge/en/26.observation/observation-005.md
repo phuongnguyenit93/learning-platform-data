@@ -1,23 +1,23 @@
-# Quản lý thủ công start và stop trên mọi đường thực thi
+# Manually Managing Start and Stop Across All Execution Paths
 
-Micrometer Observation có một vòng đời rõ ràng: tạo observation, bắt đầu, mở scope khi cần đưa observation thành context hiện tại, ghi nhận lỗi nếu có và kết thúc bằng `stop()`. Khi quản lý vòng đời thủ công, nguyên tắc quan trọng nhất là mọi observation đã `start()` phải được `stop()` đúng một lần trên mọi đường thực thi: trả về bình thường, trả về sớm, ném exception hoặc kết thúc do một nhánh điều kiện.
+Micrometer Observation has a clear lifecycle: create an observation, start it, open a scope when the observation needs to become the current context, record an error if one occurs, and end it with `stop()`. When managing the lifecycle manually, the most important rule is that every observation that has called `start()` must call `stop()` exactly once across all execution paths: normal return, early return, throwing an exception, or ending due to a conditional branch.
 
-Mẫu an toàn là gọi `start()` trước khối xử lý, đặt công việc trong `try`, ghi lỗi ở `catch` rồi gọi `stop()` trong `finally`. Nếu cần context hiện tại cho code bên dưới, mở `Observation.Scope` trong try-with-resources và đóng scope trước khi stop observation. `Scope.close()` và `Observation.stop()` là hai thao tác khác nhau: đóng scope khôi phục context của thread; stop kết thúc vòng đời observation và thông báo cho các handler.
+The safe pattern is to call `start()` before the processing block, place the work inside `try`, record errors in `catch`, and call `stop()` in `finally`. If downstream code needs the current context, open `Observation.Scope` in try-with-resources and close the scope before stopping the observation. `Scope.close()` and `Observation.stop()` are two distinct operations: closing the scope restores the thread's context; stop ends the observation lifecycle and notifies handlers.
 
-## 1. Vòng đời của Observation
+## 1. The Observation Lifecycle
 
-Observation mô tả một hoạt động có thể được quan sát, chẳng hạn xử lý đơn hàng, gọi dịch vụ thanh toán hoặc xử lý message. Registry kết nối observation với các handler tạo metrics, tracing hoặc các dạng telemetry khác.
+An Observation describes an observable activity, such as processing an order, calling a payment service, or handling a message. The registry connects the observation to handlers that produce metrics, tracing, or other forms of telemetry.
 
-Vòng đời thủ công thường gồm các bước:
+A manual lifecycle typically consists of these steps:
 
-1. Tạo observation bằng `Observation.createNotStarted(...)`.
-2. Thêm low-cardinality hoặc high-cardinality key-value nếu cần.
-3. Gọi `start()` để bắt đầu đo.
-4. Mở scope nếu code bên dưới cần truy cập observation hiện tại qua `ObservationRegistry`.
-5. Thực hiện công việc.
-6. Nếu có lỗi, gọi `error(Throwable)` trước khi kết thúc.
-7. Đóng scope để khôi phục context trước đó.
-8. Gọi `stop()` đúng một lần để kết thúc observation.
+1. Create an observation via `Observation.createNotStarted(...)`.
+2. Add low-cardinality or high-cardinality key-values if needed.
+3. Call `start()` to begin measurement.
+4. Open a scope if downstream code needs to access the current observation via `ObservationRegistry`.
+5. Execute the work.
+6. If an error occurs, call `error(Throwable)` before finishing.
+7. Close the scope to restore the previous context.
+8. Call `stop()` exactly once to end the observation.
 
 ```mermaid
 flowchart TD
@@ -31,27 +31,27 @@ flowchart TD
     F --> H[Stop exactly once]
 ```
 
-Không phải observation nào cũng cần mở scope. Scope cần thiết khi muốn observation trở thành context hiện tại trong thread, ví dụ để instrumentation lồng nhau tìm được parent observation. Dù có mở scope hay không, observation đã start vẫn phải stop.
+Not every observation needs to open a scope. A scope is needed when you want the observation to become the current context on the thread, for example so nested instrumentation can find the parent observation. Regardless of whether a scope is opened, an observation that has been started must still be stopped.
 
-## 2. Phân biệt start, openScope, close và stop
+## 2. Distinguishing start, openScope, close, and stop
 
-Các thao tác này giải quyết hai khía cạnh khác nhau:
+These operations address two different aspects:
 
-| Thao tác | Tác dụng | Có kết thúc observation không? |
+| Operation | Effect | Ends the observation? |
 | --- | --- | --- |
-| `start()` | Bắt đầu vòng đời và thông báo sự kiện start cho handler | Không |
-| `openScope()` | Đặt observation thành context hiện tại trên thread đang gọi | Không |
-| `scope.close()` | Khôi phục observation/context trước đó của thread | Không |
-| `error(Throwable)` | Ghi nhận lỗi xảy ra trong observation | Không |
-| `stop()` | Kết thúc vòng đời, thông báo stop cho handler và hoàn tất việc ghi nhận | Có |
+| `start()` | Starts the lifecycle and notifies handlers of the start event | No |
+| `openScope()` | Sets the observation as the current context on the calling thread | No |
+| `scope.close()` | Restores the thread's previous observation/context | No |
+| `error(Throwable)` | Records an error occurring during the observation | No |
+| `stop()` | Ends the lifecycle, notifies handlers of stop, and finishes recording | Yes |
 
-Một observation có thể được start nhưng chưa nằm trong scope. Ngược lại, đóng scope không tự stop observation. Nếu chỉ gọi `scope.close()` mà quên `stop()`, handler có thể không nhận được sự kiện kết thúc và dữ liệu đo lường không được hoàn tất đúng cách.
+An observation can be started without being in a scope. Conversely, closing a scope does not automatically stop an observation. If you only call `scope.close()` and forget `stop()`, handlers may never receive the completion event and measurement data is not finalized properly.
 
-Tương tự, gọi `stop()` khi scope vẫn đang mở sẽ kết thúc observation trong khi context của nó còn được cài trên thread. Hãy đóng scope trước rồi mới stop.
+Similarly, calling `stop()` while a scope is still open ends the observation while its context remains installed on the thread. Always close the scope first and then stop.
 
-## 3. Mẫu cơ bản: start và stop bằng try/finally
+## 3. Basic Pattern: start and stop with try/finally
 
-Nếu công việc không cần observation làm context hiện tại, có thể dùng mẫu đơn giản:
+If the work does not need the observation as the current context, a simple pattern can be used:
 
 ```java
 import io.micrometer.observation.Observation;
@@ -81,17 +81,17 @@ public final class OrderProcessor {
     }
 
     private OrderResult doProcess(Order order) {
-        // Thực hiện xử lý đơn hàng.
+        // Perform order processing.
         return new OrderResult();
     }
 }
 ```
 
-`finally` chạy cả khi `doProcess()` trả về bình thường, ném exception hoặc có lệnh `return` trong một nhánh bên trong `try`. Vì vậy, observation không bị bỏ quên khi luồng điều khiển rời phương thức sớm.
+`finally` executes whether `doProcess()` returns normally, throws an exception, or hits a `return` statement inside a branch within `try`. As a result, the observation is never left behind when control flow exits the method early.
 
-`catch` gọi `observation.error(error)` rồi ném lại exception để giữ nguyên hành vi lỗi của nghiệp vụ. `finally` vẫn chạy sau khi exception được ném lại và gọi `stop()`.
+`catch` calls `observation.error(error)` and rethrows the exception to preserve business error behavior. `finally` still runs after the exception is rethrown and invokes `stop()`.
 
-Nếu phương thức có thể ném checked exception, khai báo `throws` phù hợp và bắt cả `Exception` cùng `Error`:
+If the method can throw checked exceptions, declare an appropriate `throws` clause and catch both `Exception` and `Error`:
 
 ```java
 public OrderResult process(Order order) throws Exception {
@@ -108,11 +108,11 @@ public OrderResult process(Order order) throws Exception {
 }
 ```
 
-Không bắt exception chỉ để bỏ qua nó. Nếu nghiệp vụ chủ động xử lý lỗi và trả về fallback, vẫn nên ghi nhận lỗi vào observation trước khi trả fallback nếu lỗi đó là một phần của kết quả cần quan sát.
+Do not catch an exception just to ignore it. If business logic actively handles an error and returns a fallback, you should still record the error on the observation before returning the fallback if that error is part of the outcome that needs to be observed.
 
-## 4. Mở scope và đóng scope an toàn
+## 4. Safely Opening and Closing a Scope
 
-Khi code bên dưới cần lấy observation hiện tại, hãy dùng `openScope()` trong try-with-resources. Scope được đóng tự động khi rời khối, kể cả khi có return hoặc exception.
+When downstream code needs to obtain the current observation, use `openScope()` inside try-with-resources. The scope is closed automatically when exiting the block, even upon return or exception.
 
 ```java
 import io.micrometer.observation.Observation;
@@ -135,22 +135,22 @@ public OrderResult process(Order order) {
 }
 ```
 
-Thứ tự thực thi khi thành công:
+Execution order on success:
 
-1. Observation bắt đầu.
-2. Scope được mở và observation trở thành current observation của thread.
-3. `doProcess()` chạy.
-4. Try-with-resources đóng scope và khôi phục context trước đó.
-5. `finally` gọi `stop()`.
+1. The observation starts.
+2. The scope is opened and the observation becomes the thread's current observation.
+3. `doProcess()` runs.
+4. Try-with-resources closes the scope and restores the previous context.
+5. `finally` calls `stop()`.
 
-Khi có exception, Java vẫn đóng scope trước khi đi vào `catch`; sau đó code ghi lỗi, ném lại exception và cuối cùng gọi `stop()`. Cách lồng khối này bảo đảm scope không bị bỏ mở và observation không bị bỏ quên.
+When an exception occurs, Java still closes the scope before entering `catch`; then the code records the error, rethrows the exception, and finally calls `stop()`. This block nesting guarantees the scope is not left open and the observation is not left unstopped.
 
-## 5. Xử lý return sớm và nhiều nhánh điều kiện
+## 5. Handling Early Returns and Multiple Conditional Branches
 
-Một lỗi phổ biến là gọi stop ở cuối phương thức thay vì trong `finally`:
+A common mistake is calling stop at the end of a method instead of inside `finally`:
 
 ```java
-// Không an toàn: return sớm hoặc exception có thể bỏ qua stop().
+// Unsafe: early return or exception can skip stop().
 Observation observation = Observation.createNotStarted(
         "shop.order.validate", observationRegistry).start();
 
@@ -163,9 +163,9 @@ observation.stop();
 return result;
 ```
 
-Nhánh `order == null` trả về trước khi gọi stop. Nếu `validate()` ném exception, stop cũng không chạy.
+The `order == null` branch returns before calling stop. If `validate()` throws an exception, stop does not run either.
 
-Hãy gom mọi nhánh vào `try/finally`:
+Consolidate all branches into `try/finally`:
 
 ```java
 Observation observation = Observation.createNotStarted(
@@ -184,11 +184,11 @@ try {
 }
 ```
 
-Không cần gọi `stop()` ở từng nhánh return. Một điểm kết thúc duy nhất trong `finally` dễ kiểm tra và giảm nguy cơ gọi stop thiếu hoặc gọi hai lần.
+There is no need to call `stop()` on individual return branches. A single termination point in `finally` is easy to inspect and reduces the risk of missing a stop call or calling it twice.
 
-## 6. Ghi nhận exception đúng thời điểm
+## 6. Recording Exceptions at the Right Time
 
-`Observation.error(error)` ghi nhận lỗi trong context của observation. Nó không thay thế `stop()`. Hãy gọi error trước khi stop để handler có thể xử lý lỗi khi kết thúc observation.
+`Observation.error(error)` records an error in the observation's context. It does not replace `stop()`. Call `error` before `stop` so handlers can process the error when finishing the observation.
 
 ```java
 Observation observation = Observation.createNotStarted(
@@ -204,15 +204,15 @@ try (Observation.Scope scope = observation.openScope()) {
 }
 ```
 
-Trong ví dụ, `PaymentException` được ghi nhận và vẫn được ném cho caller. Nếu có nhiều loại exception, có thể ghi nhận `RuntimeException | Error` hoặc `Exception | Error` tùy chữ ký phương thức.
+In the example, `PaymentException` is recorded and still thrown to the caller. If there are multiple exception types, you can record `RuntimeException | Error` or `Exception | Error` depending on the method signature.
 
-Nếu code bắt lỗi và chuyển thành kết quả nghiệp vụ bình thường, hãy quyết định rõ observation nên phản ánh lỗi kỹ thuật đã xảy ra hay chỉ phản ánh kết quả cuối cùng. Ví dụ retry một lần rồi thành công có thể được biểu diễn bằng observation tổng thể thành công và observation con cho lần gọi thất bại, tùy mục tiêu phân tích.
+If code catches an error and converts it into a normal business result, decide clearly whether the observation should reflect the technical error that occurred or only the final outcome. For instance, retrying once and succeeding can be represented as an overall successful observation with a child observation for the failed attempt, depending on analysis goals.
 
-## 7. Dùng helper để giảm lặp lại vòng đời
+## 7. Using Helpers to Reduce Lifecycle Repetition
 
-Nếu nhiều phương thức cần cùng mẫu lifecycle, có thể dùng API tiện ích `Observation.observe(...)` khi phù hợp với kiểu công việc. API này tự quản lý một phần vòng đời, giúp tránh lỗi quên stop.
+If multiple methods need the same lifecycle pattern, you can use the utility API `Observation.observe(...)` when it fits the type of work. This API automatically manages part of the lifecycle, helping avoid forgetting stop.
 
-Khi yêu cầu bắt buộc là quản lý thủ công, hãy đóng gói mẫu `start/catch/finally` vào một helper dùng chung thay vì sao chép nhiều phiên bản có thứ tự khác nhau. Ví dụ helper đồng bộ:
+When manual management is strictly required, encapsulate the `start/catch/finally` pattern into a shared helper instead of copying multiple versions with varying orderings. Example synchronous helper:
 
 ```java
 import io.micrometer.observation.Observation;
@@ -240,13 +240,13 @@ public final class ObservationRunner {
 }
 ```
 
-Helper này chỉ phù hợp với action không khai báo checked exception. Nếu cần hỗ trợ checked exception, hãy định nghĩa functional interface riêng có `throws Exception` và khai báo chữ ký helper tương ứng. Không bọc mọi checked exception thành runtime một cách âm thầm vì điều đó làm thay đổi contract của caller.
+This helper only suits actions that do not declare checked exceptions. If checked exceptions need to be supported, define a separate functional interface with `throws Exception` and declare the helper signature accordingly. Do not silently wrap every checked exception into a runtime exception, because doing so alters the caller's contract.
 
-Không dùng helper để che giấu việc một observation được start ở thread này nhưng stop ở thread khác. Ranh giới đồng bộ và bất đồng bộ cần được thiết kế riêng.
+Do not use a helper to conceal an observation being started on one thread and stopped on another. Synchronous and asynchronous boundaries should be designed separately.
 
-## 8. Observation lồng nhau và thứ tự đóng scope
+## 8. Nested Observations and Scope Closing Order
 
-Một thao tác nghiệp vụ có thể tạo observation cha và nhiều observation con. Ví dụ xử lý đơn hàng gọi inventory và payment. Khi scope của observation cha đang mở, observation con có thể nhận context cha theo cơ chế propagation của registry/handler.
+A business operation may create a parent observation and multiple child observations. For example, order processing calls inventory and payment. While the parent observation's scope is open, child observations can inherit the parent context according to the registry/handler propagation mechanism.
 
 ```java
 Observation parent = Observation.createNotStarted(
@@ -270,15 +270,15 @@ try (Observation.Scope parentScope = parent.openScope()) {
 }
 ```
 
-Observation con kết thúc trước observation cha. Scope con được đóng trước scope cha nhờ cấu trúc try-with-resources lồng nhau. Thứ tự này giúp context stack được khôi phục đúng.
+The child observation finishes before the parent observation. The child scope closes before the parent scope thanks to the nested try-with-resources structure. This order allows the context stack to be restored properly.
 
-Trong code thực tế, tránh lặp mẫu thủ công quá nhiều; helper hoặc API observation tiện ích có thể giúp giảm độ phức tạp. Dù dùng cách nào, mỗi observation đã start vẫn cần một lần stop tương ứng.
+In real code, avoid repeating the manual pattern too often; helpers or convenience observation APIs can help reduce complexity. Whichever approach is used, each started observation still needs one corresponding stop.
 
-## 9. Quản lý lifecycle khi chuyển sang tác vụ bất đồng bộ
+## 9. Managing Lifecycle When Handing Off to Asynchronous Tasks
 
-Scope của Observation gắn với execution context hiện tại, thường là thread-local context. Mở scope trên thread submit không tự động làm observation trở thành current observation trên worker thread. Khi tác vụ chạy bất đồng bộ, cần propagation context theo cơ chế executor/instrumentation đang dùng hoặc mở scope trên thread thực thi.
+An Observation's scope is bound to the current execution context, typically a thread-local context. Opening a scope on the submitting thread does not automatically make the observation the current observation on the worker thread. When a task runs asynchronously, context must be propagated via the executor/instrumentation mechanism in use or a scope must be opened on the executing thread.
 
-Nếu chỉ muốn đo thời gian thực thi task, có thể tạo observation bên trong task và stop trong chính task đó:
+If you only want to measure task execution time, you can create the observation inside the task and stop it within that same task:
 
 ```java
 executor.execute(() -> {
@@ -295,27 +295,27 @@ executor.execute(() -> {
 });
 ```
 
-Trong cách này, observation bắt đầu khi worker thực sự chạy task, vì vậy nó đo thời gian xử lý trên worker. Thời gian chờ trong queue không nằm trong observation đó. Nếu cần đo queue wait hoặc toàn bộ thời gian từ submit đến completion, hãy thiết kế một lifecycle bao phủ cả khoảng đó và bảo đảm các nhánh task bị từ chối, bị hủy hoặc bị loại bỏ cũng kết thúc observation.
+With this approach, the observation starts when the worker actually runs the task, so it measures processing time on the worker. Queue wait time is not included in that observation. If you need to measure queue wait or the total time from submission to completion, design a lifecycle covering that entire span and ensure rejected, cancelled, or discarded task branches also stop the observation.
 
-### 9.1. Không start trước submit rồi chỉ stop trong task
+### 9.1. Do Not Start Before Submission and Only Stop Inside the Task
 
-Nếu tạo và start observation trước `executor.execute(...)` nhưng chỉ gọi stop ở `finally` bên trong task, task bị từ chối có thể không bao giờ chạy; khi đó observation không được stop. Tương tự, một executor có policy âm thầm loại bỏ task có thể khiến callback kết thúc không được gọi.
+If you create and start an observation before `executor.execute(...)` yet only call stop in `finally` inside the task, a rejected task may never run; in that case the observation is never stopped. Similarly, an executor with a policy that silently discards tasks can prevent the completion callback from being invoked.
 
-Nếu cần đo cả queue wait và execution trong một observation bắt đầu ở thời điểm submit, cần có một cơ chế lifecycle duy nhất xử lý đủ các kết quả:
+If you need to measure both queue wait and execution in a single observation started at submission time, you need a single lifecycle mechanism handling all outcomes:
 
-- Task được thực thi bình thường.
-- Submit bị từ chối và ném exception.
-- Task bị hủy trước khi bắt đầu.
-- Task bị loại bỏ bởi rejection policy.
-- Task kết thúc bằng exception.
+- The task executes normally.
+- Submission is rejected and throws an exception.
+- The task is cancelled before starting.
+- The task is discarded by a rejection policy.
+- The task finishes with an exception.
 
-Đảm bảo chỉ một nhánh có quyền gọi `stop()`; có thể dùng trạng thái kết thúc nguyên tử khi nhiều callback có thể cạnh tranh. Nếu chỉ cần execution observation, tạo observation bên trong task thường đơn giản và an toàn hơn.
+Ensure only one branch is allowed to call `stop()`; an atomic completion state can be used when multiple callbacks might race. If only an execution observation is needed, creating the observation inside the task is usually simpler and safer.
 
-## 10. Cancellation, timeout và callback completion
+## 10. Cancellation, Timeouts, and Callback Completion
 
-Đối với `Future`, `CompletableFuture` hoặc callback API, thời điểm hoàn tất có thể không nằm trong stack frame ban đầu. Không được đóng observation ngay sau khi đăng ký callback nếu mục tiêu là đo toàn bộ thao tác bất đồng bộ.
+For `Future`, `CompletableFuture`, or callback APIs, the completion point may not lie within the original stack frame. Do not close the observation immediately after registering a callback if the goal is to measure the entire asynchronous operation.
 
-Ví dụ với `CompletableFuture`:
+Example with `CompletableFuture`:
 
 ```java
 CompletableFuture<Result> future = CompletableFuture.supplyAsync(() -> {
@@ -332,38 +332,38 @@ CompletableFuture<Result> future = CompletableFuture.supplyAsync(() -> {
 }, executor);
 ```
 
-Observation bắt đầu bên trong supplier và dừng khi supplier kết thúc. Nếu future bị cancel trước khi supplier chạy, observation này chưa được tạo nên không có lifecycle bị bỏ dở. Nếu cần đo thời gian từ lúc tạo future đến lúc hoàn tất hoặc bị cancel, hãy tạo một observation riêng cho operation ngoài và gắn một completion handler duy nhất để ghi nhận success/error/cancel rồi stop.
+The observation starts inside the supplier and stops when the supplier finishes. If the future is cancelled before the supplier runs, this observation was never created, so no lifecycle is left dangling. If you need to measure time from creating the future until completion or cancellation, create a separate observation for the outer operation and attach a single completion handler to record success/error/cancel and then stop.
 
-Khi dùng callback, hãy xử lý cả success và failure. Với timeout, xác định timeout có kết thúc operation hay chỉ kết thúc việc chờ của caller; hai sự kiện này có thể khác nhau. Tránh gọi `stop()` đồng thời ở callback timeout và callback completion mà không có cơ chế đảm bảo chỉ stop một lần.
+When using callbacks, handle both success and failure. With timeouts, determine whether the timeout terminates the operation or only stops the caller from waiting; these two events can be different. Avoid calling `stop()` concurrently in a timeout callback and a completion callback without a mechanism guaranteeing stop happens only once.
 
-## 11. Các nguyên tắc bảo đảm stop đúng một lần
+## 11. Principles for Guaranteeing Stop Exactly Once
 
-Một observation đã start cần một chủ sở hữu lifecycle rõ ràng. Chủ sở hữu đó chịu trách nhiệm kết thúc observation trong mọi trường hợp.
+A started observation needs a clear lifecycle owner. That owner is responsible for ending the observation in all circumstances.
 
-Các nguyên tắc thực hành:
+Practical principles:
 
-- Gọi `start()` đúng một lần cho observation instance.
-- Đặt phần công việc sau start bên trong `try` có `finally`.
-- Ghi `error()` trước `stop()` khi có lỗi cần quan sát.
-- Dùng try-with-resources để đóng scope.
-- Đóng scope trước khi stop observation.
-- Không gọi stop trong cả `catch` và `finally`.
-- Không để callback hoặc nhánh cancel thứ hai stop lại observation đã kết thúc.
-- Không chia sẻ một observation instance cho nhiều task độc lập.
-- Nếu nhiều callback có thể hoàn tất cùng lúc, dùng state nguyên tử để chọn một nhánh kết thúc.
-- Không start observation trước một thao tác có thể bị từ chối nếu không có đường xử lý rejection tương ứng.
+- Call `start()` exactly once per observation instance.
+- Place work after start inside a `try` block with a `finally`.
+- Record `error()` before `stop()` when an observable error occurs.
+- Use try-with-resources to close scopes.
+- Close the scope before stopping the observation.
+- Do not call stop in both `catch` and `finally`.
+- Do not allow a secondary callback or cancel branch to stop an observation that has already ended.
+- Do not share one observation instance across multiple independent tasks.
+- If multiple callbacks can complete concurrently, use an atomic state to pick a single termination branch.
+- Do not start an observation before an operation that can be rejected without a corresponding rejection-handling path.
 
-Có thể hình dung invariant cần giữ:
+You can think of the invariant to preserve as:
 
 \[
 \text{number of stop calls} = 1
 \]
 
-cho mỗi observation instance đã start và đã được quản lý lifecycle đến điểm kết thúc. Observation không được stop trước khi công việc cần đo hoàn tất, và không được để mở sau khi mọi đường thực thi đã kết thúc.
+for every observation instance that has been started and managed through its lifecycle to completion. An observation must not be stopped before the measured work completes, and must not be left open after all execution paths have ended.
 
-## 12. Kiểm thử start, error và stop bằng ObservationHandler
+## 12. Testing start, error, and stop with ObservationHandler
 
-Có thể đăng ký một handler thử nghiệm để đếm sự kiện lifecycle. Test này không cần backend metrics hoặc tracing thật:
+You can register a test handler to count lifecycle events. This test does not require a real metrics or tracing backend:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -432,38 +432,38 @@ class ManualObservationLifecycleTest {
 }
 ```
 
-Handler thử nghiệm xác minh `onStart`, `onError` và `onStop` được gọi đúng số lần trong đường lỗi. Có thể bổ sung test cho đường thành công, return sớm và nested scope. Với đường thành công, `errors` phải bằng 0 và `stops` vẫn bằng 1.
+The test handler verifies `onStart`, `onError`, and `onStop` are invoked the exact expected number of times on the error path. You can add tests for the success path, early returns, and nested scopes. On the success path, `errors` must equal 0 and `stops` still equals 1.
 
-Trong dự án thực tế, dùng phiên bản Micrometer tương thích với Spring Boot. Nếu test cần xác minh meter được tạo từ observation, hãy đăng ký observation-to-metrics handler phù hợp và dùng `SimpleMeterRegistry`; test handler ở trên chỉ xác minh lifecycle của Observation API.
+In real projects, use a Micrometer version compatible with Spring Boot. If a test needs to verify meters generated from an observation, register an appropriate observation-to-metrics handler and use `SimpleMeterRegistry`; the handler test above only verifies the lifecycle of the Observation API.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-- **Gọi `stop()` ở cuối phương thức:** return sớm hoặc exception bỏ qua lệnh stop.
-- **Chỉ đóng scope:** scope được khôi phục nhưng observation chưa kết thúc.
-- **Stop trước khi đóng scope:** observation kết thúc khi vẫn đang là current observation của thread.
-- **Gọi stop trong catch và finally:** cùng một observation bị stop hai lần.
-- **Không gọi `error()` trước stop:** handler có thể không nhận được thông tin lỗi.
-- **Bắt lỗi rồi bỏ qua:** observation có thể trông như thành công dù thao tác đã thất bại.
-- **Start trước submit và chỉ stop trong task:** rejection hoặc discard khiến task không chạy và observation bị bỏ mở.
-- **Giữ scope qua thread boundary:** scope gắn với thread hiện tại, không tự truyền sang worker.
-- **Stop ngay sau khi đăng ký callback:** đo thời gian đăng ký thay vì thời gian hoàn thành bất đồng bộ.
-- **Nhiều callback cùng stop:** timeout, cancellation và completion có thể cạnh tranh kết thúc cùng observation.
-- **Chia sẻ observation instance giữa nhiều tác vụ:** lifecycle và context của các thao tác độc lập bị trộn lẫn.
+- **Calling `stop()` at the end of a method:** early returns or exceptions bypass the stop statement.
+- **Closing only the scope:** the scope is restored, but the observation has not ended.
+- **Stopping before closing the scope:** the observation ends while still set as the thread's current observation.
+- **Calling stop in both catch and finally:** the same observation is stopped twice.
+- **Not calling `error()` before stop:** handlers may not receive error information.
+- **Catching an error and ignoring it:** the observation may look successful even though the operation failed.
+- **Starting before submit and only stopping inside the task:** rejection or discard prevents the task from running and leaves the observation open.
+- **Keeping scope across a thread boundary:** scopes are bound to the current thread and do not automatically propagate to workers.
+- **Stopping immediately after registering a callback:** measures registration time instead of asynchronous completion time.
+- **Multiple callbacks stopping together:** timeout, cancellation, and completion can race to end the same observation.
+- **Sharing an observation instance across multiple tasks:** lifecycles and contexts of independent operations become mixed.
 
-## 14. Checklist quản lý thủ công lifecycle
+## 14. Manual Lifecycle Management Checklist
 
-- [ ] Tạo observation bằng registry phù hợp.
-- [ ] Thêm low-cardinality key-value trước khi start nếu cần.
-- [ ] Gọi `start()` một lần.
-- [ ] Đặt công việc sau start trong `try/finally`.
-- [ ] Mở scope chỉ khi cần current observation.
-- [ ] Dùng try-with-resources để đóng scope.
-- [ ] Đảm bảo scope đóng trước `stop()`.
-- [ ] Gọi `error(Throwable)` trước stop khi có lỗi.
-- [ ] Không để return sớm bỏ qua finally.
-- [ ] Không gọi stop ở nhiều nhánh cạnh tranh.
-- [ ] Với async, xác định rõ observation đo thời gian submit, queue wait hay execution.
-- [ ] Xử lý rejection, cancellation, timeout và discard nếu observation bắt đầu trước khi task chạy.
-- [ ] Kiểm thử start/error/stop cho success và failure paths.
+- [ ] Create the observation with the appropriate registry.
+- [ ] Add low-cardinality key-values before starting if needed.
+- [ ] Call `start()` once.
+- [ ] Place work after start inside `try/finally`.
+- [ ] Open a scope only when current observation is needed.
+- [ ] Use try-with-resources to close the scope.
+- [ ] Ensure the scope closes before `stop()`.
+- [ ] Call `error(Throwable)` before stop when an error occurs.
+- [ ] Do not let early returns bypass `finally`.
+- [ ] Do not call stop in multiple competing branches.
+- [ ] For async, clearly define whether the observation measures submit time, queue wait, or execution.
+- [ ] Handle rejection, cancellation, timeout, and discard if the observation starts before the task runs.
+- [ ] Test start/error/stop for both success and failure paths.
 
-Quản lý thủ công Observation an toàn khi mỗi instance có một chủ sở hữu lifecycle và mọi đường thực thi đều đi đến cùng một điểm `stop()`. Dùng `finally` để kết thúc observation, try-with-resources để đóng scope và `error()` để ghi nhận lỗi trước khi stop. Với tác vụ bất đồng bộ, đặt ranh giới observation đúng với khoảng thời gian cần đo và xử lý đầy đủ rejection, cancellation cùng completion để không bỏ mở hoặc kết thúc trùng một observation.
+Manually managing an Observation is safe when each instance has a single lifecycle owner and all execution paths reach the same `stop()` point. Use `finally` to finish the observation, try-with-resources to close the scope, and `error()` to record failures before stopping. For asynchronous tasks, set the observation boundary to match the exact interval to be measured and thoroughly handle rejection, cancellation, and completion so an observation is never left open or stopped twice.

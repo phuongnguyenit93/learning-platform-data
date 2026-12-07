@@ -1,377 +1,377 @@
-# Mục tiêu, cửa sổ thời gian và tác động của lưu lượng thấp
+# Targets, Time Windows, and the Impact of Low Traffic
 
-Một API nội bộ chỉ nhận 20 yêu cầu trong một ngày. Có 19 yêu cầu thành công và một yêu cầu thất bại, nên tỷ lệ thành công là 95%. Một API khác nhận một triệu yêu cầu với cùng một lỗi thì đạt 99,9999%.
+An internal API receives only 20 requests in a day. Nineteen requests succeed and one fails, so the success ratio is 95%. Another API receives one million requests with that exact same single error and achieves 99.9999%.
 
-Cùng số lỗi tuyệt đối nhưng tỷ lệ rất khác. Muốn chọn SLO và diễn giải kết quả đúng, cần xem đồng thời **mục tiêu, cửa sổ thời gian, số sự kiện được tính và tác động của từng sự kiện xấu**.
+Same absolute error count, vastly different ratios. To choose an SLO and interpret results accurately, you must simultaneously examine **the target, the time window, the number of counted events, and the impact of each bad event**.
 
-Trong Datadog, một con số phần trăm trên trang SLO chỉ có ý nghĩa khi người đọc biết phép đo và phạm vi phía sau. Bài học này hướng dẫn chọn target và cửa sổ, giải thích biến động khi lưu lượng thấp, rồi nối kết quả với dữ liệu điều tra và quyết định vận hành.
+In Datadog, a percentage on the SLO page only makes sense when readers know the measurement and scope behind it. This lesson shows how to select targets and windows, explain fluctuations under low traffic, and connect results to investigation data and operational decisions.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt target SLO, cửa sổ SLO và cửa sổ cảnh báo.
-- Tính tác động của một lỗi khi mẫu số nhỏ.
-- So sánh cùng một tập lỗi qua các cửa sổ khác nhau.
-- Phân biệt không có request với không có telemetry.
-- Chọn cách bổ sung tín hiệu mà không làm sai ý nghĩa SLI.
-- Ghi một đặc tả đủ rõ để cấu hình và xem lại SLO trong Datadog.
+- Distinguish an SLO target, an SLO window, and an alerting window.
+- Calculate the impact of a single error when the denominator is small.
+- Compare the same set of errors across different windows.
+- Distinguish zero requests from missing telemetry.
+- Choose ways to add signals without distorting SLI semantics.
+- Document a specification clear enough to configure and review an SLO in Datadog.
 
-Mọi dịch vụ, số liệu, ngưỡng và lịch trong bài là ví dụ tự xây dựng. Chúng không phải target mặc định cho mọi hệ thống.
+All services, numbers, thresholds, and schedules in this lesson are self-constructed examples. They are not default targets for every system.
 
-## 1. Đặt mục tiêu trên một phép đo đã rõ
+## 1. Setting a Target on a Clear Measurement
 
-### 1.1. Target và cửa sổ phải đi cùng nhau
+### 1.1. Target and Window Must Go Together
 
-SLO đặt một tỷ lệ mục tiêu cho SLI trong một khoảng thời gian. Datadog hỗ trợ các cửa sổ target trượt 7, 30 và 90 ngày. [Datadog Service Level Objectives](https://docs.datadoghq.com/service_level_objectives/).
+An SLO sets a target ratio for an SLI over a period of time. Datadog supports rolling target windows of 7, 30, and 90 days. [Datadog Service Level Objectives](https://docs.datadoghq.com/service_level_objectives/).
 
-Ví dụ:
+Example:
 
-> Trong 30 ngày gần nhất, ít nhất 99,9% yêu cầu hợp lệ của API xuất báo cáo tại production phải hoàn tất thành công.
+> Over the past 30 days, at least 99.9% of valid requests to the production report-export API must complete successfully.
 
-Để thực hiện câu trên, còn cần biết:
-
-```text
-Dịch vụ: report-export-api
-Môi trường: prod
-Sự kiện: một yêu cầu xuất báo cáo hợp lệ
-Điểm đo: kết quả cuối của yêu cầu
-Good: hoàn tất đúng kết quả theo định nghĩa dịch vụ
-Bad: các yêu cầu còn lại trong tập được tính
-Target: 99,9%
-Cửa sổ: 30 ngày gần nhất
-```
-
-Nếu xuất báo cáo là tác vụ bất đồng bộ, cần xác định “hoàn tất” ở lúc API nhận công việc hay lúc báo cáo thật sự sẵn sàng. Hai điểm đó bảo vệ hai kết quả khác nhau.
-
-### 1.2. Mục tiêu cần phản ánh tác động người dùng
-
-Việc chọn SLO cần có sự thống nhất của bên hiểu nhu cầu sản phẩm và bên chịu trách nhiệm vận hành. SLO cũng cần được dùng để quyết định ưu tiên và được xem lại theo một quy trình rõ ràng. [Google SRE Workbook: Implementing SLOs](https://sre.google/workbook/implementing-slos/).
-
-Với API ít người dùng, một lỗi có thể là:
-
-- Một báo cáo thử có thể chạy lại dễ dàng.
-- Một tác vụ đối soát cần hoàn tất trước một thời hạn quan trọng.
-- Một hành động không thể lặp lại mà không có cơ chế bảo vệ.
-- Một yêu cầu bị chậm nhưng vẫn hoàn tất trong hạn.
-
-Số lượng thấp không quyết định mức quan trọng thấp. Cần biết hậu quả trước khi quyết định có thể chấp nhận bao nhiêu sự kiện xấu.
-
-### 1.3. Target không chỉ là lựa chọn số chữ số 9
-
-So sánh hai mục tiêu trên cùng 1.000 sự kiện:
+To put that statement into practice, you also need to know:
 
 ```text
-Target 99%:
-  phần xấu cho phép = 1%;
-  tương đương 10 sự kiện trên tập 1.000.
-
-Target 99,9%:
-  phần xấu cho phép = 0,1%;
-  tương đương 1 sự kiện trên tập 1.000.
+Service: report-export-api
+Environment: prod
+Event: one valid report export request
+Measurement point: final outcome of the request
+Good: completes with accurate output per service definition
+Bad: remaining requests in the counted set
+Target: 99.9%
+Window: past 30 days
 ```
 
-Khi nâng target, nhóm đang giảm phần dung sai và tăng yêu cầu đối với thiết kế, khả năng phục hồi và quy trình thay đổi.
+If report export is an asynchronous job, decide whether "complete" means when the API accepts the job or when the report is actually ready. Those two points protect two different outcomes.
 
-Không chọn target chỉ vì nhìn đẹp trên dashboard. Hãy diễn giải nó thành số sự kiện xấu trong lượng traffic thường gặp, rồi kiểm tra xem điều đó phù hợp với trải nghiệm người dùng và khả năng vận hành hay không.
+### 1.2. Targets Must Reflect User Impact
 
-## 2. Hiểu bước nhảy của SLI khi mẫu số nhỏ
+Choosing an SLO requires agreement between those who understand product needs and those responsible for operations. An SLO also needs to drive prioritization decisions and be reviewed under a clear process. [Google SRE Workbook: Implementing SLOs](https://sre.google/workbook/implementing-slos/).
 
-### 2.1. Công thức cho SLI theo sự kiện
+For an API with few users, one failure might be:
 
-Với một tập sự kiện đã phân loại:
+- A test report that can easily be rerun.
+- A reconciliation job that must complete before a critical deadline.
+- A non-repeatable action lacking safeguards.
+- A request that ran slow yet finished before the deadline.
+
+Low volume does not mean low criticality. Understand the consequences before deciding how many bad events can be tolerated.
+
+### 1.3. A Target Is Not Merely Choosing the Number of Nines
+
+Compare two objectives over the same 1,000 events:
+
+```text
+99% target:
+  allowed bad portion = 1%;
+  equivalent to 10 events out of 1,000.
+
+99.9% target:
+  allowed bad portion = 0.1%;
+  equivalent to 1 event out of 1,000.
+```
+
+Raising the target shrinks the tolerance margin and increases demands on design, resilience, and change management.
+
+Do not pick a target just because it looks impressive on a dashboard. Translate it into bad-event counts under typical traffic, then check whether that fits user experience and operational capacity.
+
+## 2. Understanding SLI Jumps When the Denominator Is Small
+
+### 2.1. Formula for Event-Based SLIs
+
+Given a classified set of events:
 
 ```text
 N = G + B
 
-G: số sự kiện tốt.
-B: số sự kiện xấu.
-N: tổng số sự kiện được tính.
+G: good events.
+B: bad events.
+N: total counted events.
 
 SLI% = 100 × G / N
-     = 100 × (1 - B/N), khi N > 0.
+     = 100 × (1 - B/N), when N > 0.
 ```
 
-Metric-based SLO của Datadog tính từ tổng sự kiện tốt và tổng sự kiện được tính. Khi tạo mới qua giao diện, hai phần Good events và Bad events xác định Good / (Good + Bad). [Datadog Metric-based SLOs](https://docs.datadoghq.com/service_level_objectives/metric/).
+Datadog's metric-based SLO calculates from total good events and total counted events. When creating a new one via the UI, Good events and Bad events determine Good / (Good + Bad). [Datadog Metric-based SLOs](https://docs.datadoghq.com/service_level_objectives/metric/).
 
-Một sự kiện xấu trong tập có `N` sự kiện chiếm:
+A single bad event in a set of `N` events accounts for:
 
 ```text
-100 / N điểm phần trăm.
+100 / N percentage points.
 ```
 
-Đây là độ lớn đóng góp của một sự kiện vào tỷ lệ, với mẫu số đang xét.
+This is the magnitude of one event's contribution to the ratio for the denominator considered.
 
-### 2.2. Cùng một lỗi trên các mẫu số khác nhau
+### 2.2. The Same Single Error Across Different Denominators
 
-| Tổng sự kiện N | Sự kiện xấu B | SLI | Một lỗi chiếm bao nhiêu điểm phần trăm? |
+| Total Events N | Bad Events B | SLI | How Many Percentage Points Is One Error? |
 | --- | --- | --- | --- |
 | 20 | 1 | 95% | 5 |
 | 100 | 1 | 99% | 1 |
-| 1.000 | 1 | 99,9% | 0,1 |
-| 10.000 | 1 | 99,99% | 0,01 |
-| 1.000.000 | 1 | 99,9999% | 0,0001 |
+| 1,000 | 1 | 99.9% | 0.1 |
+| 10,000 | 1 | 99.99% | 0.01 |
+| 1,000,000 | 1 | 99.9999% | 0.0001 |
 
-“Giảm 5 điểm phần trăm” là cách mô tả từ 100% xuống 95%. Nó khác cách nói giảm 5% theo một phép so sánh tương đối.
+"Drop by 5 percentage points" describes going from 100% to 95%. It differs from saying a 5% drop in a relative comparison.
 
-Khi lưu lượng ít, kết quả có thể chuyển từ 100% xuống dưới target chỉ sau một sự kiện. Điều đó phù hợp với phép tính; chưa phải bằng chứng công cụ có lỗi.
+When traffic is low, results can fall from 100% below target after just one event. That matches the math; it is not evidence of a tool bug.
 
-### 2.3. Error budget có thể nhỏ hơn một sự kiện
+### 2.3. An Error Budget Can Be Smaller Than One Event
 
-Với target dạng tỷ lệ `T`:
-
-```text
-Budget theo số sự kiện = N × (1 - T)
-```
-
-Nếu `T = 99,9% = 0,999` và `N = 20`:
+For a target ratio `T`:
 
 ```text
-Budget = 20 × 0,001 = 0,02 sự kiện.
+Event-count budget = N × (1 - T)
 ```
 
-Không có nghĩa một request chỉ được lỗi 2% rồi vẫn được tính tốt. Sự kiện trong ví dụ là đơn vị rời rạc: hoặc Good hoặc Bad.
-
-Vì budget tại tập dữ liệu này nhỏ hơn một, chỉ một sự kiện xấu đã vượt phần cho phép:
+If `T = 99.9% = 0.999` and `N = 20`:
 
 ```text
-Budget đã dùng = 1 / 0,02 × 100 = 5.000%.
-Budget còn lại = 100% - 5.000% = -4.900%.
+Budget = 20 × 0.001 = 0.02 events.
 ```
 
-Một con số budget âm lớn có thể xuất hiện dù chỉ có một lỗi. Cần đọc cùng `B = 1` và `N = 20`, không diễn giải thành một sự cố lớn về số lượng chỉ từ phần trăm budget.
+This does not mean a request is allowed to fail 2% and still count as good. Events in the example are discrete units: either Good or Bad.
 
-### 2.4. Bao nhiêu sự kiện mới chứa được một lỗi trong dung sai?
+Because the budget on this dataset is less than one, a single bad event already exceeds the allowed portion:
 
-Với một lỗi và đặc tả SLO yêu cầu tỷ lệ tốt ít nhất bằng `T`:
+```text
+Budget used = 1 / 0.02 × 100 = 5,000%.
+Budget remaining = 100% - 5,000% = -4,900%.
+```
+
+A large negative budget figure can appear from just one error. Read it alongside `B = 1` and `N = 20`, rather than interpreting the budget percentage alone as a massive incident by event count.
+
+### 2.4. How Many Events Are Needed to Absorb One Error Within Tolerance?
+
+With one error and an SLO specification requiring a good ratio of at least `T`:
 
 ```text
 1/N ≤ 1 - T
 
-Suy ra:
+Therefore:
   N ≥ 1/(1 - T)
 ```
 
-| Target | Số sự kiện tối thiểu trong phép tính lý thuyết để một lỗi không vượt dung sai |
+| Target | Minimum Events in Theoretical Math for One Error Not to Exceed Tolerance |
 | --- | --- |
 | 99% | 100 |
-| 99,9% | 1.000 |
-| 99,95% | 2.000 |
-| 99,99% | 10.000 |
+| 99.9% | 1,000 |
+| 99.95% | 2,000 |
+| 99.99% | 10,000 |
 
-Đây là quan hệ toán học theo đặc tả, không phải ngưỡng traffic tối thiểu mà Datadog bắt buộc hoặc một bảo đảm về chất lượng tương lai.
+This is a mathematical relationship from the specification, not a minimum traffic threshold enforced by Datadog or a guarantee of future quality.
 
-Khi mẫu số nhỏ hơn mức đó, target tương ứng có nghĩa rằng tập sự kiện ấy phải không có lỗi để đạt. Nhóm nên biết rõ điều này khi chọn target cho endpoint ít được dùng.
+When the denominator is smaller than that level, the corresponding target means that event set must have zero errors to pass. Teams should be aware of this when choosing targets for rarely used endpoints.
 
-### 2.5. Một sự kiện xấu vẫn là sự kiện đã xảy ra
+### 2.5. One Bad Event Is Still an Event That Happened
 
-Nếu nguồn dữ liệu đã ghi đầy đủ toàn bộ 20 request và một request lỗi, 95% là tỷ lệ quan sát đúng cho tập đó. Không nên gọi kết quả là “sai vì mẫu nhỏ”.
+If the data source recorded all 20 requests and one failed, 95% is the accurate observed ratio for that set. Do not call the result "wrong because the sample is small."
 
-Điều cần thận trọng là suy luận từ tập ít sự kiện sang khả năng của dịch vụ trong tương lai hoặc sang trải nghiệm của những đối tượng chưa được quan sát.
+What requires caution is generalizing from a small event set to the service's future capability or to unobserved populations.
 
-Tách hai phát biểu:
-
-```text
-Đã quan sát:
-  19/20 request tốt trong phạm vi và thời gian này.
-
-Chưa được chứng minh:
-  dịch vụ sẽ có đúng tỷ lệ tốt 95% trong mọi cửa sổ tương lai.
-```
-
-Tương tự, 20/20 tốt không chứng minh dịch vụ không thể xảy ra lỗi.
-
-## 3. Chọn cửa sổ theo câu hỏi cần trả lời
-
-### 3.1. Cửa sổ ngắn nhìn biến động gần đây rõ hơn
-
-Một cửa sổ ngắn chứa ít lịch sử hơn. Nếu traffic tương đối ổn định, nó cũng thường chứa ít sự kiện hơn.
-
-Với một lỗi mới:
+Separate two statements:
 
 ```text
-Cửa sổ ngắn:
-  lỗi mới chiếm phần lớn hơn trong tập nhỏ.
+Observed:
+  19/20 requests were good within this scope and time.
 
-Cửa sổ dài:
-  lỗi mới có thể chiếm phần nhỏ hơn trong tập lớn.
+Not proven:
+  the service will have exactly a 95% good ratio in all future windows.
 ```
 
-Tuy nhiên, không mặc định cửa sổ dài luôn có tỷ lệ cao hơn. Nó có thể chứa thêm nhiều sự cố cũ và làm tỷ lệ thấp hơn.
+Likewise, 20/20 good does not prove the service cannot fail.
 
-### 3.2. So sánh cùng một lỗi qua 7, 30 và 90 ngày
+## 3. Choosing Windows Based on the Question to Answer
 
-Giả sử dịch vụ nhận đúng 20 sự kiện mỗi ngày và có một lỗi trong bảy ngày gần nhất. Trong toàn bộ 90 ngày, không có lỗi nào khác.
+### 3.1. Short Windows Show Recent Fluctuations More Clearly
 
-| Cửa sổ | N | G | B | SLI | Budget ở target 99,9% |
+A short window holds less history. If traffic is relatively steady, it also typically holds fewer events.
+
+For a new error:
+
+```text
+Short window:
+  the new error makes up a larger share of the small set.
+
+Long window:
+  the new error may make up a smaller share of the large set.
+```
+
+However, do not assume a longer window always has a higher ratio. It may hold more old incidents and yield a lower ratio.
+
+### 3.2. Comparing the Same Error Across 7, 30, and 90 Days
+
+Suppose the service receives exactly 20 events per day and experiences one error in the past seven days. Across the full 90 days, there are no other errors.
+
+| Window | N | G | B | SLI | Budget at 99.9% Target |
 | --- | --- | --- | --- | --- | --- |
-| 7 ngày | 140 | 139 | 1 | Khoảng 99,2857% | 0,14 sự kiện |
-| 30 ngày | 600 | 599 | 1 | Khoảng 99,8333% | 0,6 sự kiện |
-| 90 ngày | 1.800 | 1.799 | 1 | Khoảng 99,9444% | 1,8 sự kiện |
+| 7 days | 140 | 139 | 1 | About 99.2857% | 0.14 events |
+| 30 days | 600 | 599 | 1 | About 99.8333% | 0.6 events |
+| 90 days | 1,800 | 1,799 | 1 | About 99.9444% | 1.8 events |
 
-Cùng lỗi đó:
+For that exact same error:
 
 ```text
-Ở 7 ngày:
-  budget đã dùng ≈ 714,29%.
+At 7 days:
+  budget used ≈ 714.29%.
 
-Ở 30 ngày:
-  budget đã dùng ≈ 166,67%.
+At 30 days:
+  budget used ≈ 166.67%.
 
-Ở 90 ngày:
-  budget đã dùng ≈ 55,56%.
+At 90 days:
+  budget used ≈ 55.56%.
 ```
 
-Mục tiêu 99,9% có thể chưa đạt trong 7 và 30 ngày nhưng đạt trong 90 ngày của ví dụ. Những kết luận này mô tả ba tập dữ liệu khác nhau.
+The 99.9% objective misses in 7 and 30 days yet passes in 90 days in this example. These conclusions describe three different datasets.
 
-Không dùng kết quả 90 ngày để phủ nhận lỗi vừa ảnh hưởng người dùng. Nó chỉ cho biết lỗi đó nằm trong mức tổng hợp của cửa sổ dài.
+Do not use the 90-day result to dismiss an error that just impacted users. It only indicates that the error sits within the aggregate margin of the long window.
 
-### 3.3. Kéo dài cửa sổ có lợi ích và giới hạn
+### 3.3. Extending Windows Has Benefits and Limits
 
-Khi chọn cửa sổ dài hơn, nhóm có thể:
+When choosing a longer window, teams can:
 
-- Có thêm sự kiện để quan sát ở dịch vụ ít được dùng.
-- Bao phủ nhiều chu kỳ hoạt động hơn.
-- Đánh giá tác động tích lũy trong khoảng dài.
+- Gather more events to observe on low-usage services.
+- Cover more operational cycles.
+- Evaluate cumulative impact over an extended span.
 
-Đồng thời:
+At the same time:
 
-- Lỗi mới có thể bị che bởi lượng sự kiện tốt cũ.
-- Sự cố cũ ở lại trong kết quả lâu hơn.
-- Một thay đổi hành vi mới có thể chưa được phản ánh rõ.
-- Dữ liệu trước và sau thay đổi kiến trúc có thể bị gộp.
+- New errors can be masked by large volumes of past good events.
+- Old incidents stay in the result longer.
+- New behavioral changes may not stand out clearly.
+- Data before and after architectural changes may be merged together.
 
-Cửa sổ dài không thay thế việc theo dõi tình trạng hiện tại. Một hệ thống đang ngừng hoạt động cần được phát hiện dù SLO 90 ngày vẫn đạt.
+A long window does not replace monitoring current health. A service experiencing an outage must still be detected even when the 90-day SLO passes.
 
-### 3.4. Cửa sổ phải chứa chu kỳ hoạt động có ý nghĩa
+### 3.4. Windows Must Contain Meaningful Operational Cycles
 
-Giả sử dịch vụ báo cáo được dùng nhiều vào ngày làm việc và gần như không dùng cuối tuần. Hai khoảng cùng dài nhưng chứa số ngày làm việc khác nhau có thể có mẫu số khác.
+Suppose a reporting service is heavily used on weekdays and barely used on weekends. Two spans of equal length containing different numbers of business days can have different denominators.
 
-Cửa sổ trượt và kỳ lịch phục vụ những cách nhìn khác nhau; cần chọn theo mục đích ra quyết định và nhịp sử dụng dịch vụ. [Google SRE Workbook: Implementing SLOs](https://sre.google/workbook/implementing-slos/).
+Rolling windows and calendar periods serve different views; choose according to decision needs and service usage cadence. [Google SRE Workbook: Implementing SLOs](https://sre.google/workbook/implementing-slos/).
 
-Trong Datadog, đừng nhầm:
+In Datadog, do not confuse:
 
 ```text
-30 ngày gần nhất:
-  cửa sổ trượt của target.
+Past 30 days:
+  rolling target window.
 
-Tháng hiện tại hoặc tháng trước:
-  kỳ báo cáo theo lịch mà nhóm có thể muốn đối chiếu riêng.
+Current month or previous month:
+  calendar reporting period teams may want to reconcile separately.
 ```
 
-Khi chụp số liệu, ghi thời điểm và múi giờ. “99,9% tháng này” không thể tự xem là cùng phép đo với “99,9% trong 30 ngày gần nhất”.
+When capturing numbers, record the timestamp and timezone. "99.9% this month" cannot automatically be treated as the same measurement as "99.9% over the past 30 days."
 
-## 4. Cửa sổ trượt có thể làm SLI đổi dù không có lỗi mới
+## 4. Rolling Windows Can Change SLIs Even Without New Errors
 
-### 4.1. Sự kiện tốt cũ rời cửa sổ
+### 4.1. Old Good Events Age Out of the Window
 
-Xét hai ảnh chụp giả định:
+Consider two hypothetical snapshots:
 
 ```text
-Thời điểm A:
+Time A:
   G = 999
   B = 1
-  N = 1.000
-  SLI = 99,9%.
+  N = 1,000
+  SLI = 99.9%.
 
-Sau đó:
-  900 sự kiện tốt cũ rời cửa sổ.
-  Chưa có sự kiện mới.
-  Lỗi vẫn còn trong cửa sổ.
+Later:
+  900 old good events leave the window.
+  No new events arrive yet.
+  The error remains inside the window.
 
-Thời điểm B:
+Time B:
   G = 99
   B = 1
   N = 100
   SLI = 99%.
 ```
 
-SLI giảm mà không có lỗi mới. Nguyên nhân là tập dữ liệu đang xét thay đổi.
+The SLI dropped without any new errors. The reason is that the evaluated dataset changed.
 
-Điều này có thể xảy ra ở dịch vụ ít hoạt động sau một đợt sử dụng lớn. Khi điều tra, xem Good, Bad và tổng số sự kiện theo thời gian thay vì chỉ nhìn đường phần trăm.
+This can occur on low-activity services after a burst of heavy usage. When investigating, inspect Good, Bad, and total events over time rather than looking only at the percentage line.
 
-### 4.2. Lỗi cũ rời cửa sổ
+### 4.2. Old Errors Age Out of the Window
 
-Nếu lỗi cuối cùng rời cửa sổ trong khi còn các sự kiện tốt, SLI có thể trở lại 100%.
+If the last error leaves the window while good events remain, the SLI can return to 100%.
 
-Đó là sự thay đổi của lịch sử nằm trong cửa sổ. Nó không tự chứng minh nhóm vừa sửa được một lỗi tại thời điểm phần trăm tăng.
+That is a change in the history inside the window. It does not by itself prove the team just fixed a bug at the moment the percentage rose.
 
-Một bản ghi nên viết rõ:
-
-```text
-SLI thay đổi vì:
-  dữ liệu mới;
-  dữ liệu cũ rời cửa sổ;
-  hoặc thay đổi phạm vi/phép đo.
-```
-
-### 4.3. Tăng traffic không tự sửa lỗi trước đó
-
-Nếu sau một lỗi có nhiều request tốt, tỷ lệ tổng có thể tăng. Tuy nhiên, request xấu đã xảy ra vẫn là một kết quả cần giải thích.
-
-Đừng tạo traffic chỉ để pha loãng mẫu số. Mục tiêu là cải thiện khả năng phục vụ và giảm tác động người dùng; sự thay đổi tỷ lệ cần đi cùng dữ liệu về nguyên nhân và hành vi dịch vụ.
-
-## 5. Tách ba loại cửa sổ trong thiết kế vận hành
-
-### 5.1. Cửa sổ SLO
-
-Đây là khoảng mà target dùng để đánh giá chất lượng tích lũy:
+A record should state clearly:
 
 ```text
-Ví dụ:
-  ít nhất 99,9% sự kiện tốt trong 30 ngày gần nhất.
+SLI changed due to:
+  new data;
+  old data aging out of the window;
+  or a scope/measurement change.
 ```
 
-Nó gắn với cách nhóm đánh giá chất lượng và sử dụng error budget.
+### 4.3. Increasing Traffic Does Not Fix Past Errors
 
-### 5.2. Cửa sổ cảnh báo
+If many good requests arrive after an error, the overall ratio may rise. Still, the bad request that already happened remains an outcome to explain.
 
-Cảnh báo có thể xem dữ liệu gần đây để phát hiện mức lỗi đang đe dọa chất lượng. Burn rate alerts trong Datadog dùng cửa sổ dài và ngắn để kiểm tra tốc độ tiêu thụ budget. [Datadog Burn Rate Alerts](https://docs.datadoghq.com/service_level_objectives/burn_rate/).
+Do not generate traffic just to dilute the denominator. The goal is improving serving capability and reducing user impact; ratio changes should accompany data on causes and service behavior.
 
-Ví dụ thiết kế:
+## 5. Separating Three Window Types in Operational Design
+
+### 5.1. SLO Window
+
+This is the interval over which the target evaluates cumulative quality:
+
+```text
+Example:
+  at least 99.9% good events over the past 30 days.
+```
+
+It ties to how the team assesses quality and manages the error budget.
+
+### 5.2. Alerting Window
+
+Alerts can look at recent data to spot error levels threatening quality. Burn-rate alerts in Datadog use long and short windows to check budget consumption speed. [Datadog Burn Rate Alerts](https://docs.datadoghq.com/service_level_objectives/burn_rate/).
+
+Design example:
 
 ```text
 SLO:
-  target 30 ngày.
+  30-day target.
 
-Cảnh báo:
-  xem diễn biến gần đây qua các cửa sổ riêng.
+Alert:
+  inspects recent trends across dedicated windows.
 ```
 
-Đổi cửa sổ cảnh báo không tự đổi target 30 ngày. Đổi target lại làm ý nghĩa budget và cách chuẩn hóa mức lỗi thay đổi.
+Changing the alerting window does not automatically change the 30-day target. Changing the target alters budget meaning and how error levels are normalized.
 
-### 5.3. Khoảng hiển thị và điều tra
+### 5.3. Display and Investigation Ranges
 
-Một dashboard có thể hiển thị 24 giờ, còn SLO dùng 30 ngày. Một bảng logs có thể được mở đúng 10 phút quanh lỗi.
+A dashboard may show 24 hours, while the SLO uses 30 days. A logs table may be opened for the exact 10 minutes around an error.
 
-Ba phạm vi này có thể cùng hợp lý nhưng không nên được đọc như một:
+All three scopes can be valid together, yet should not be read as one:
 
-| Phạm vi | Câu hỏi |
+| Scope | Question |
 | --- | --- |
-| Cửa sổ target SLO | Chất lượng tích lũy có đạt thỏa thuận không? |
-| Cửa sổ cảnh báo | Có dấu hiệu cần phản ứng gần thời điểm hiện tại không? |
-| Khoảng điều tra | Điều gì đã xảy ra quanh một sự kiện hoặc giai đoạn cụ thể? |
+| SLO target window | Does cumulative quality meet the agreement? |
+| Alerting window | Are there signs requiring action near the present time? |
+| Investigation range | What happened around a specific event or period? |
 
-Khi đối chiếu các công cụ, ghi rõ đang dùng loại cửa sổ nào. Đây là bước đơn giản giúp tránh nhiều chênh lệch số liệu tưởng như bất thường.
+When reconciling across tools, note which window type is in use. This simple step prevents many apparent numerical discrepancies.
 
-## 6. Phân biệt ít request, không có request và thiếu dữ liệu
+## 6. Distinguishing Low Requests, Zero Requests, and Missing Data
 
-### 6.1. Có request ít nhưng dữ liệu đầy đủ
+### 6.1. Few Requests with Complete Data
 
-Ví dụ:
+Example:
 
 ```text
-Nguồn gateway xác nhận 20 request.
-Metric SLI ghi 19 Good và 1 Bad.
-Không có dấu hiệu mất dữ liệu.
+Gateway source confirms 20 requests.
+SLI metric records 19 Good and 1 Bad.
+No signs of data loss.
 
-Kết luận có thể đưa ra:
-  tỷ lệ quan sát là 95% trên 20 request.
+Valid conclusion:
+  observed ratio is 95% across 20 requests.
 ```
 
-Tập nhỏ làm tỷ lệ nhạy với từng sự kiện, nhưng bạn vẫn có dữ liệu về những request đã xảy ra.
+A small set makes the ratio sensitive to individual events, yet you still have data on the requests that occurred.
 
-### 6.2. Không có request trong phạm vi
+### 6.2. No Requests in Scope
 
-Ví dụ:
+Example:
 
 ```text
 G = 0
@@ -379,466 +379,466 @@ B = 0
 N = 0
 ```
 
-Phép chia `G/N` không xác định. Không tự gán 100% chỉ vì không có Bad, cũng không tự gán 0% chỉ vì không có Good.
+The division `G/N` is undefined. Do not assign 100% just because there are no Bad events, nor 0% just because there are no Good events.
 
-Một thông điệp vận hành hợp lý có thể là:
+A reasonable operational message could be:
 
-> Trong khoảng này chưa có sự kiện hợp lệ để tính tỷ lệ. Cần xem tín hiệu sẵn sàng khác nếu muốn biết dịch vụ có thể phục vụ hay không.
+> In this period there were no eligible events to compute a ratio. Check other readiness signals if you need to know whether the service can serve requests.
 
-Dịch vụ có thể hoàn toàn khỏe nhưng không có người dùng. Nó cũng có thể ngừng phục vụ khiến request không đến được điểm đo. Tỷ lệ trên một tập rỗng chưa phân biệt được hai tình huống.
+The service might be completely healthy with no active users. Or it might be down so requests never reach the measurement point. A ratio over an empty set cannot distinguish those two scenarios.
 
-### 6.3. Có hoạt động nhưng nguồn telemetry không ghi nhận đủ
+### 6.3. Activity Exists but Telemetry Did Not Record Enough
 
-Ví dụ:
+Example:
 
 ```text
-Gateway ghi 100 request.
-Metric SLI chỉ ghi nhận tổng 20.
-Một phần đường thu thập bị gián đoạn.
+Gateway records 100 requests.
+SLI metric records only 20 total.
+Part of the ingestion path was interrupted.
 
-Chưa đủ cơ sở:
-  dùng tỷ lệ trên 20 để khẳng định chất lượng toàn bộ 100 request.
+Insufficient basis:
+  using the ratio over 20 to claim quality across all 100 requests.
 ```
 
-Đối chiếu nguồn tham chiếu, điểm đo và bộ lọc trước khi kết luận dữ liệu thiếu. Hai nguồn cũng có thể khác nhau do retry, traffic thử nghiệm hoặc định nghĩa sự kiện.
+Check reference sources, measurement points, and filters before concluding data is missing. Two sources can also differ due to retries, test traffic, or event definitions.
 
-### 6.4. Loại SLO ảnh hưởng cách thiếu dữ liệu đi vào kết quả
+### 6.4. SLO Type Affects How Missing Data Enters the Result
 
-Datadog xử lý dữ liệu thiếu khác nhau: metric-based bỏ qua phần thiếu; monitor-based phụ thuộc cấu hình monitor; Time Slice tính phần thiếu là uptime. [Datadog SLO Type Comparison](https://docs.datadoghq.com/service_level_objectives/guide/slo_types_comparison/).
+Datadog handles missing data differently: metric-based skips missing portions; monitor-based depends on monitor configuration; Time Slice counts missing portions as uptime. [Datadog SLO Type Comparison](https://docs.datadoghq.com/service_level_objectives/guide/slo_types_comparison/).
 
-Vì vậy, đổi loại SLO có thể làm số liệu thay đổi mà chất lượng thực tế chưa đổi.
+Thus, changing the SLO type can alter figures even when real quality has not changed.
 
-Đặc biệt, Time Slice đánh giá điều kiện metric theo lát thời gian và hiện tính lát thiếu dữ liệu là uptime. [Datadog Time Slice SLOs](https://docs.datadoghq.com/service_level_objectives/time_slice/). Nếu endpoint chỉ hoạt động vài lần một ngày, cần giải thích ý nghĩa những lát không có quan sát trước khi dùng kết quả để nói về khả năng phục vụ.
+In particular, Time Slice evaluates metric conditions per time slice and currently counts slices lacking data as uptime. [Datadog Time Slice SLOs](https://docs.datadoghq.com/service_level_objectives/time_slice/). If an endpoint only runs a few times a day, explain the meaning of slices without observations before using the result to claim serving availability.
 
-### 6.5. Theo dõi độ đầy đủ của phép đo riêng với chất lượng dịch vụ
+### 6.5. Track Measurement Completeness Separately from Service Quality
 
-Một dashboard cho dịch vụ ít traffic nên có ít nhất:
+A dashboard for a low-traffic service should contain at least:
 
-| Tín hiệu | Câu hỏi được hỗ trợ |
+| Signal | Question Supported |
 | --- | --- |
-| Good, Bad và tổng sự kiện | Có bao nhiêu quan sát thật trong cửa sổ? |
-| Lượng traffic từ nguồn tham chiếu | Phép đo SLI có bỏ sót hoạt động không? |
-| Sức khỏe đường thu thập | Có gián đoạn telemetry không? |
-| Kết quả kiểm tra chủ động | Khi chưa có người dùng, dịch vụ có phản hồi phép thử không? |
-| Logs và traces của lỗi | Một sự kiện xấu đã xảy ra như thế nào? |
+| Good, Bad, and total events | How many real observations occurred in the window? |
+| Traffic from a reference source | Is the SLI measurement missing activity? |
+| Collection pipeline health | Are there telemetry interruptions? |
+| Active check results | When no users are present, does the service respond to probes? |
+| Error logs and traces | How did a bad event occur? |
 
-Không cần tất cả tín hiệu phải nằm trong cùng một mẫu số SLO. Mỗi tín hiệu có vai trò và giới hạn riêng.
+Not every signal needs to live in the same SLO denominator. Each signal has its own role and limitations.
 
-## 7. Lưu lượng thấp và cảnh báo cần được thiết kế cùng nhau
+## 7. Low Traffic and Alerting Must Be Designed Together
 
-### 7.1. Một lỗi có thể tạo tỷ lệ lỗi gần đây rất lớn
+### 7.1. A Single Error Can Produce a Very High Recent Error Ratio
 
-Google SRE lưu ý rằng cảnh báo theo tỷ lệ có thể nhạy với từng sự kiện ở dịch vụ ít traffic; cách xử lý cần xét tác động thật của một yêu cầu thất bại. [Google SRE Workbook: Alerting on SLOs](https://sre.google/workbook/alerting-on-slos/#low-traffic-services-and-error-budget-alerting).
+Google SRE notes that rate-based alerting can be sensitive to single events on low-traffic services; responses must consider the real impact of one failed request. [Google SRE Workbook: Alerting on SLOs](https://sre.google/workbook/alerting-on-slos/#low-traffic-services-and-error-budget-alerting).
 
-Ví dụ tự tính cho một khoảng cảnh báo:
+Manual calculation example for an alerting window:
 
 ```text
-Tổng request gần đây: 20
-Bad:                  1
-Error ratio:          1/20 = 0,05 = 5%
+Recent total requests: 20
+Bad:                   1
+Error ratio:           1/20 = 0.05 = 5%
 
-Target SLO:           99,9%
-Phần xấu lý tưởng:    0,1% = 0,001
+SLO target:            99.9%
+Ideal bad allowance:   0.1% = 0.001
 
-Burn rate quan sát:
-  0,05 / 0,001 = 50
+Observed burn rate:
+  0.05 / 0.001 = 50
 ```
 
-Burn rate là tỷ lệ lỗi quan sát chia phần lỗi cho phép theo target. [Datadog Burn Rate Alerts](https://docs.datadoghq.com/service_level_objectives/burn_rate/).
+Burn rate is the observed error ratio divided by the allowed error ratio under the target. [Datadog Burn Rate Alerts](https://docs.datadoghq.com/service_level_objectives/burn_rate/).
 
-Con số 50 lớn, nhưng dữ liệu đằng sau vẫn là một lỗi trên 20 request. Cần đưa cả hai thông tin vào điều tra.
+The number 50 is large, yet the underlying data is still one failure out of 20 requests. Bring both pieces of information into the investigation.
 
-### 7.2. Tỷ lệ cao không tự quyết định cách gọi người trực
+### 7.2. A High Ratio Does Not Automatically Dictate Paging
 
-Một lỗi báo cáo có thể sửa bằng chạy lại ngày hôm sau; một lỗi duy nhất ở hành động quan trọng có thể cần xử lý ngay.
+A report error might be fixed by rerunning the next day; a single error on a critical action might require immediate action.
 
-Khi thiết kế thông báo, tách:
+When designing notifications, separate:
 
 ```text
-Đo lường:
-  sự kiện xấu vẫn được ghi đúng trong SLI.
+Measurement:
+  the bad event is still recorded accurately in the SLI.
 
-Phản ứng:
-  xác định mức khẩn cấp, người nhận và hành động
-  theo tác động, khả năng phục hồi và thời hạn.
+Response:
+  determine urgency, recipient, and action
+  based on impact, recoverability, and deadlines.
 ```
 
-Không cần xóa sự kiện khỏi SLO để tránh gọi người trực. Cũng không nên bỏ qua mọi lỗi ít về số lượng chỉ để giảm thông báo.
+You do not need to delete events from the SLO to avoid paging. Nor should you ignore low-count errors merely to cut notification volume.
 
-### 7.3. Điều kiện số lượng tối thiểu có thể tạo khoảng mù
+### 7.3. Minimum Volume Conditions Can Create Blind Spots
 
-Giả sử một thiết kế cảnh báo yêu cầu phải có ít nhất 100 request trong 10 phút. Dịch vụ thực tế chỉ có 20 request một giờ.
+Suppose an alert design requires at least 100 requests in 10 minutes. The actual service only gets 20 requests an hour.
 
-Khi dịch vụ hỏng hoàn toàn, nó có thể không bao giờ đạt điều kiện số lượng đó. Cảnh báo tỷ lệ bị chặn dù tất cả request thật đều thất bại.
+When the service fails completely, it may never meet that volume condition. The ratio alert stays blocked even though every real request failed.
 
-Trước khi dùng một điều kiện tối thiểu, hãy mô phỏng:
+Before using a minimum threshold, simulate:
 
-- Traffic rất thấp nhưng toàn bộ request lỗi.
-- Một yêu cầu quan trọng thất bại.
-- Không có request vì người dùng nghỉ.
-- Không có request do lỗi trước điểm đo.
-- Nguồn metric mất dữ liệu.
+- Very low traffic where all requests fail.
+- One critical request failing.
+- Zero requests because users are off-hours.
+- Zero requests because of an error upstream of the measurement point.
+- Metric source losing data.
 
-Nếu chọn dùng điều kiện traffic, cần có tín hiệu bảo vệ khác và người chịu trách nhiệm với phần không được điều kiện đó bao phủ.
+If choosing a traffic gate, pair it with another protective signal and an owner for what falls outside that condition.
 
-Đây là nguyên tắc thiết kế, không phải lời khẳng định mọi loại SLO alert trong Datadog đều có sẵn một ô “minimum requests”.
+This is a design principle, not a claim that every Datadog SLO alert type provides a built-in "minimum requests" input.
 
-### 7.4. Cửa sổ cảnh báo dài hơn cũng có giới hạn
+### 7.4. Longer Alerting Windows Also Have Limits
 
-Tăng khoảng quan sát có thể giúp có thêm sự kiện và giảm tác động riêng của một request. Tuy nhiên, lỗi mới có thể mất lâu hơn để trở nên nổi bật, còn lỗi cũ có thể giữ thông báo lâu hơn.
+Increasing the observation span gathers more events and dampens single-request swings. However, new errors can take longer to stand out, and old errors can hold notifications open longer.
 
-Trong Datadog, burn rate alert kiểm tra đồng thời cửa sổ dài và ngắn theo ngưỡng cấu hình. [Datadog Burn Rate Alerts](https://docs.datadoghq.com/service_level_objectives/burn_rate/). Dù dùng nhiều cửa sổ, mỗi cửa sổ vẫn cần có tín hiệu có ý nghĩa với traffic của dịch vụ.
+In Datadog, burn-rate alerts check both long and short windows against configured thresholds. [Datadog Burn Rate Alerts](https://docs.datadoghq.com/service_level_objectives/burn_rate/). Even with multiple windows, each window needs a meaningful signal for the service's traffic.
 
-Đừng sao chép ngưỡng từ một API nhiều triệu request sang một tác vụ chỉ chạy vài lần mà không kiểm tra các diễn biến đại diện.
+Do not copy thresholds from an API serving millions of requests onto a job running only a few times without checking representative scenarios.
 
-### 7.5. Giữ thông báo đủ dữ liệu để diễn giải
+### 7.5. Keep Notifications Informative Enough to Interpret
 
-Mẫu thông điệp cho người đọc, không phải template biến Datadog:
+Human-readable message template, not Datadog variable syntax:
 
 ```text
-Report export — tỷ lệ lỗi tăng trong khoảng gần đây
+Report export — error ratio elevated in recent period
 
-Phạm vi: report-export-api / prod.
-Số quan sát: 20 yêu cầu.
+Scope: report-export-api / prod.
+Observations: 20 requests.
 Good: 19.
 Bad: 1.
-SLI quan sát: 95%.
-Target và cửa sổ SLO: 99,9% / 30 ngày.
-Khoảng đang cảnh báo: ghi riêng.
-Tác động: yêu cầu xuất báo cáo không hoàn tất.
-Hành động: mở log/trace của yêu cầu, xác định khả năng chạy lại và thời hạn.
-Owner: nhóm phụ trách báo cáo.
+Observed SLI: 95%.
+SLO target and window: 99.9% / 30 days.
+Alerting interval: record separately.
+Impact: report export request did not complete.
+Action: open request logs/traces, determine rerun capability and deadline.
+Owner: reporting team.
 ```
 
-Một thông báo chỉ ghi “burn rate 50” khiến người nhận khó đánh giá tình huống. Số đếm và loại sự kiện giúp nối phần trăm với tác động cụ thể.
+An alert saying only "burn rate 50" leaves responders struggling to assess the situation. Counts and event types connect percentages to concrete impact.
 
-## 8. Chọn biện pháp phù hợp thay vì chỉ làm tỷ lệ mượt hơn
+## 8. Choosing Appropriate Measures Instead of Merely Smoothing Ratios
 
-### 8.1. Giữ phép đo sự kiện nếu nó phản ánh đúng trải nghiệm
+### 8.1. Keep Event Measurement If It Reflects the Experience
 
-Nếu mỗi yêu cầu xuất báo cáo là một kết quả người dùng quan tâm, SLI theo request vẫn có ý nghĩa dù số lượng ít.
+If every report export request is an outcome users care about, a per-request SLI remains meaningful despite low volume.
 
-Có thể giữ:
+You can maintain:
 
 ```text
-SLO theo sự kiện:
-  phản ánh kết quả yêu cầu thật.
+Event-based SLO:
+  reflects real request outcomes.
 
-Tín hiệu bổ sung:
-  kiểm tra sẵn sàng, lỗi cụ thể và thời hạn hoàn tất.
+Supplementary signals:
+  readiness checks, specific errors, and completion deadlines.
 
-Chính sách phản ứng:
-  phù hợp tác động của mỗi lỗi.
+Response policy:
+  matches the impact of each failure.
 ```
 
-Mẫu số nhỏ là thuộc tính cần được hiểu, không phải lý do tự động bỏ phép đo.
+A small denominator is a property to understand, not an automatic reason to abandon the measurement.
 
-### 8.2. Bổ sung kiểm tra chủ động khi có khoảng trống quan sát
+### 8.2. Add Active Checks When Observation Gaps Exist
 
-Synthetic test có thể chạy một hành trình đại diện để phát hiện lỗi khi chưa có người dùng thật. Tuy nhiên, traffic nhân tạo không thể bao phủ mọi trạng thái và có thể che lỗi người dùng nếu bị trộn không phù hợp vào tỷ lệ chung. [Google SRE Workbook: Alerting on SLOs](https://sre.google/workbook/alerting-on-slos/#generating-artificial-traffic).
+Synthetic tests can execute a representative journey to catch failures before real users arrive. However, artificial traffic cannot cover every state and can mask user errors if mixed improperly into an overall ratio. [Google SRE Workbook: Alerting on SLOs](https://sre.google/workbook/alerting-on-slos/#generating-artificial-traffic).
 
-Ví dụ thiết kế cho Report Export:
+Design example for Report Export:
 
 ```text
-Tín hiệu người dùng:
-  kết quả export thật tại production.
+User signal:
+  real export results in production.
 
-Tín hiệu Synthetic:
-  xuất một báo cáo kiểm thử với dữ liệu và tài khoản đã chuẩn bị.
+Synthetic signal:
+  export a test report using prepared data and account.
 
-Phân biệt:
+Distinction:
   traffic_type:real
   traffic_type:synthetic
 ```
 
-Tag trên chỉ là quy ước minh họa. Cần bảo đảm instrumentation thực tế ghi được và bộ lọc sử dụng đúng.
+These tags are an illustrative convention. Ensure actual instrumentation records them and filters apply them properly.
 
-### 8.3. Không trộn traffic nhân tạo để pha loãng lỗi thật
+### 8.3. Do Not Mix Artificial Traffic to Dilute Real Errors
 
-Ví dụ:
+Example:
 
 ```text
-Người dùng thật:
+Real users:
   19 Good, 1 Bad.
   SLI = 95%.
 
 Synthetic:
-  10.000 Good, 0 Bad.
+  10,000 Good, 0 Bad.
 
-Nếu gộp tùy tiện:
-  Good = 10.019
-  N = 10.020
-  SLI ≈ 99,9900%.
+If arbitrarily combined:
+  Good = 10,019
+  N = 10,020
+  SLI ≈ 99.9900%.
 ```
 
-Tỷ lệ sau gộp rất cao nhưng người dùng thật vẫn có một lỗi trên 20 yêu cầu. Cần giải thích rõ tổng hợp đang đại diện cho điều gì trước khi dùng nó làm SLO.
+The combined ratio looks very high while real users still hit one failure in 20 requests. Explain clearly what any aggregation represents before using it as an SLO.
 
-Một cách đọc minh bạch là hiển thị hai tín hiệu riêng. Nếu tổ chức thật sự muốn một phép đo kết hợp, phải thống nhất lại đặc tả và trọng số của từng loại sự kiện.
+A transparent way to read them is displaying the two signals separately. If the organization genuinely wants a combined measurement, re-agree on the specification and weights for each event type.
 
-### 8.4. Synthetic cũng có mô hình cảnh báo riêng
+### 8.4. Synthetics Also Have Their Own Alerting Model
 
-Synthetic monitor xét kết quả qua thời gian, retry và điều kiện vị trí; một lần chạy thất bại không tự đồng nhất với một khoảng ALERT. [Understanding Synthetic Monitor Alerting](https://docs.datadoghq.com/synthetics/guide/how-synthetics-monitors-trigger-alerts/).
+Synthetic monitors evaluate results across time, retries, and location conditions; a single failed run is not identical to an ALERT interval. [Understanding Synthetic Monitor Alerting](https://docs.datadoghq.com/synthetics/guide/how-synthetics-monitors-trigger-alerts/).
 
-Khi bổ sung Synthetic, ghi:
+When adding Synthetics, document:
 
-- Hành trình hoặc endpoint được kiểm tra.
-- Dữ liệu và tài khoản dùng để kiểm thử.
-- Tần suất cùng vị trí chạy.
-- Điều kiện thất bại và thời gian chờ.
-- Những tình huống người dùng thật chưa được test bao phủ.
+- Journey or endpoint tested.
+- Test data and account used.
+- Run frequency and locations.
+- Failure criteria and timeouts.
+- Real-user scenarios not covered by the test.
 
-Tăng số lần kiểm tra có chi phí thực thi và tạo thêm dữ liệu. Chọn nhịp chạy theo thời gian phát hiện cần thiết và tác động lên hệ thống, không chỉ theo mong muốn có mẫu số lớn.
+Increasing test frequency carries execution cost and generates more data. Pick run cadence based on required detection time and system impact, not just a desire for a large denominator.
 
-### 8.5. Gộp dịch vụ chỉ khi cùng ý nghĩa chất lượng
+### 8.5. Combine Services Only When Quality Semantics Match
 
-Có thể cân nhắc gộp các request liên quan đến cùng một chức năng hoặc cùng miền lỗi. Google SRE cũng nêu giới hạn: lỗi hoàn toàn của một thành phần nhỏ có thể bị che trong tỷ lệ tổng lớn. [Google SRE Workbook: Alerting on SLOs](https://sre.google/workbook/alerting-on-slos/#combining-services).
+You can consider grouping requests related to the same function or failure domain. Google SRE also notes a limitation: total failure of a small component can be masked inside a large aggregate ratio. [Google SRE Workbook: Alerting on SLOs](https://sre.google/workbook/alerting-on-slos/#combining-services).
 
-Ví dụ tự xây dựng:
+Self-constructed example:
 
 ```text
-Tác vụ phổ biến:
-  9.990 request tốt / 10.000 request.
+Common task:
+  9,990 good requests / 10,000 requests.
 
-Tác vụ quan trọng nhưng ít dùng:
-  0 request tốt / 10 request.
+Critical but rarely used task:
+  0 good requests / 10 requests.
 
-Tổng:
-  9.990 / 10.010 ≈ 99,8002%.
+Total:
+  9,990 / 10,010 ≈ 99.8002%.
 ```
 
-Người đọc chỉ xem tỷ lệ tổng có thể bỏ qua tác vụ thứ hai đang lỗi toàn bộ. Nếu gộp, giữ phân nhóm và tín hiệu riêng cho chức năng cần bảo vệ.
+Readers looking only at the total ratio may miss that the second task is failing 100%. If combining, retain group breakdowns and dedicated signals for the function to protect.
 
-### 8.6. Xem lại target hoặc sản phẩm bằng một quyết định rõ ràng
+### 8.6. Revisit Targets or Product Behavior via Explicit Decisions
 
-Nếu mỗi lỗi nhỏ đều làm cạn budget nhưng tác động có thể phục hồi dễ dàng, nhóm có thể cần xem lại target hoặc cơ chế xử lý yêu cầu.
+If every minor error drains the budget yet the impact recovers easily, the team may need to revisit the target or request handling mechanics.
 
-Những lựa chọn cần phân tích:
+Options to analyze:
 
-| Lựa chọn | Điều có thể cải thiện | Giới hạn cần giữ |
+| Option | What It Can Improve | Limitation to Keep in Mind |
 | --- | --- | --- |
-| Cửa sổ dài hơn | Có thêm quan sát | Có thể che diễn biến mới |
-| Target khác | Dung sai phù hợp tác động hơn | Thay đổi kỳ vọng chất lượng |
-| Retry có kiểm soát | Giảm tác động của lỗi tạm thời | Phải xét thao tác có thể lặp an toàn |
-| Fallback hoặc xử lý lại | Giữ được yêu cầu để hoàn tất | Cần đo thời hạn và kết quả cuối |
-| Kiểm tra chủ động | Tăng khả năng phát hiện khi ít người dùng | Chỉ bao phủ những hành trình đã thiết kế |
-| Gộp phạm vi liên quan | Tạo tín hiệu chung cho một chức năng | Có thể che nhóm nhỏ |
+| Longer window | Adds more observations | Can mask new developments |
+| Different target | Tolerance better aligned to impact | Changes quality expectations |
+| Controlled retries | Reduces transient error impact | Must verify operations can safely repeat |
+| Fallback or reprocessing | Keeps requests completing | Must measure deadlines and final outcomes |
+| Active checks | Improves detection during low user activity | Only covers designed journeys |
+| Combining related scopes | Creates shared signal for a function | Can mask small groups |
 
-Đừng áp dụng một lựa chọn chỉ để dashboard xanh hơn. Mục tiêu là thay đổi kết quả người dùng hoặc cách phản ứng cho phù hợp, đồng thời giữ phép đo trung thực.
+Do not apply an option simply to make a dashboard greener. The aim is changing user outcomes or response workflows appropriately while keeping measurement honest.
 
-## 9. Độ chi tiết của target cần đi cùng loại SLO
+## 9. Target Precision Must Align with SLO Type
 
-### 9.1. Số chữ số không tạo thêm sự kiện
+### 9.1. Decimal Places Do Not Create More Events
 
-Metric-based SLO cho target đến ba chữ số thập phân. Monitor-based có độ chính xác target tùy cửa sổ. [Datadog Service Level Objectives](https://docs.datadoghq.com/service_level_objectives/#setting-slo-targets).
+Metric-based SLOs allow targets up to three decimal places. Monitor-based target precision depends on the window. [Datadog Service Level Objectives](https://docs.datadoghq.com/service_level_objectives/#setting-slo-targets).
 
-Tuy nhiên, nhập 99,999% không giúp một dịch vụ có 20 request tạo ra độ phân giải 0,001 điểm phần trăm ở tỷ lệ quan sát. Với tập 20 request rời rạc, một sự kiện vẫn chiếm năm điểm phần trăm.
+However, entering 99.999% does not give a 20-request service 0.001-percentage-point resolution in observed ratios. On a discrete set of 20 requests, one event still shifts the ratio by five percentage points.
 
-Tách:
-
-```text
-Độ chính xác cấu hình:
-  công cụ cho nhập target đến mức nào.
-
-Độ phân giải của dữ liệu:
-  một sự kiện hoặc một khoảng thời gian
-  làm kết quả thay đổi bao nhiêu.
-
-Ý nghĩa quyết định:
-  nhóm có thể làm gì khi kết quả thay đổi.
-```
-
-### 9.2. Mục tiêu theo thời gian có đơn vị dung sai khác
-
-Giả sử SLO theo thời gian, 30 ngày đầy đủ, không có khoảng bị loại:
+Separate:
 
 ```text
-Tổng = 43.200 phút.
-Target 99,9%:
-  budget = 43,2 phút.
+Configuration precision:
+  how finely the tool lets you enter a target.
+
+Data resolution:
+  how much a single event or time interval
+  shifts the result.
+
+Decision significance:
+  what the team can do when the result changes.
 ```
 
-SLO request 99,9% trên 600 request lại có budget 0,6 request. Hai budget có cùng tỷ lệ nhưng khác đơn vị và cách hình thành.
+### 9.2. Time-Based Targets Have Different Tolerance Units
 
-Không chuyển từ request sang thời gian chỉ vì 43,2 phút trông dễ quản lý hơn. Hãy xem loại nào thể hiện kết quả cần bảo vệ.
-
-### 9.3. Mục tiêu 100% cần được hiểu với giới hạn budget
-
-Datadog yêu cầu target dưới 100% khi dùng cơ chế error budget; target 100% tạo budget bằng zero và vấn đề chia cho zero trong đánh giá SLO alert. [Datadog Service Level Objectives](https://docs.datadoghq.com/service_level_objectives/#setting-slo-targets).
-
-Một yêu cầu sản phẩm rất nghiêm ngặt vẫn cần được bảo vệ bằng thiết kế và kiểm soát phù hợp. Nhập 100% không giải quyết khả năng phát hiện hoặc phục hồi của một tác vụ ít chạy.
-
-## 10. Quy trình chọn target và cửa sổ trong Datadog
-
-### 10.1. Chuẩn bị hồ sơ bằng dữ liệu thật
-
-Trước khi cấu hình, thu thập cho đúng phạm vi:
+Suppose a time-based SLO over a full 30 days, with no excluded intervals:
 
 ```text
-Dịch vụ và nhóm người dùng.
-Định nghĩa sự kiện hợp lệ.
-Điều kiện Good và Bad.
-Điểm đo và nguồn telemetry.
-Số sự kiện theo giờ/ngày/tuần.
-Các khoảng ít hoặc không có traffic.
-Mẫu lỗi và tác động của từng loại.
-Owner và hành động khi chất lượng giảm.
+Total = 43,200 minutes.
+99.9% target:
+  budget = 43.2 minutes.
 ```
 
-Không cần thu mọi chiều dữ liệu vào metric. Chọn các tag giúp xác định đúng phạm vi và điều tra nhóm quan trọng; tránh chia nhỏ quá mức khiến từng nhóm chỉ còn rất ít sự kiện mà không có nhu cầu quyết định tương ứng.
+A 99.9% request SLO over 600 requests, meanwhile, has a 0.6-request budget. Both budgets share the same percentage yet differ in unit and formation.
 
-### 10.2. Tính thử các phương án trước khi lưu
+Do not switch from requests to time merely because 43.2 minutes looks easier to manage. Check which type represents the outcome to protect.
 
-Với từng phương án target và cửa sổ, ghi:
+### 9.3. A 100% Target Must Be Understood Alongside Budget Limits
 
-| Thông tin | Ví dụ cần điền |
+Datadog requires targets below 100% when using error budgets; a 100% target creates a zero budget and division-by-zero issues in SLO alert evaluation. [Datadog Service Level Objectives](https://docs.datadoghq.com/service_level_objectives/#setting-slo-targets).
+
+A very strict product requirement must still be protected through design and controls. Entering 100% does not solve detection or recovery for a rarely executed job.
+
+## 10. Workflow for Choosing Targets and Windows in Datadog
+
+### 10.1. Prepare Documentation with Real Data
+
+Before configuring, gather for the exact scope:
+
+```text
+Service and user group.
+Eligible event definition.
+Good and Bad conditions.
+Measurement point and telemetry source.
+Event counts by hour/day/week.
+Low-traffic or zero-traffic periods.
+Error patterns and impact per type.
+Owner and action when quality drops.
+```
+
+You do not need to capture every dimension into metrics. Pick tags that define scope accurately and investigate critical groups; avoid over-splitting into tiny buckets with too few events and no corresponding decision need.
+
+### 10.2. Test Candidate Options Before Saving
+
+For each candidate target and window, record:
+
+| Field | Example to Fill |
 | --- | --- |
-| Target | 99%, 99,9% hoặc mức đã thỏa thuận |
-| Cửa sổ | 7, 30 hoặc 90 ngày phù hợp |
-| N quan sát | Số sự kiện thật trong từng cửa sổ |
-| B quan sát | Số sự kiện xấu |
-| Tác động một lỗi | 100/N điểm phần trăm |
-| Budget tuyệt đối | N × (1 - T) |
-| Giới hạn | Chu kỳ hoạt động, dữ liệu thiếu, nhóm nhỏ |
-| Hành động | Điều tra, sửa ổn định, phản ứng khẩn cấp theo tác động |
+| Target | 99%, 99.9%, or agreed level |
+| Window | Suitable 7, 30, or 90 days |
+| Observed N | Actual events in each window |
+| Observed B | Bad events |
+| Single-error impact | 100/N percentage points |
+| Absolute budget | N × (1 - T) |
+| Limitations | Activity cycles, missing data, small groups |
+| Action | Investigate, improve stability, or urgent response per impact |
 
-Số quan sát thực tế quan trọng hơn dự báo trung bình. Một trung bình 20 request/ngày có thể đến từ 600 request trong một ngày rồi 29 ngày không có hoạt động.
+Actual observed counts matter more than average forecasts. An average of 20 requests/day might come from 600 requests on one day followed by 29 days of inactivity.
 
-### 10.3. Cấu hình và đọc đồng thời nhiều cửa sổ
+### 10.3. Configure and Read Multiple Windows Together
 
-Với metric-based SLO:
+For a metric-based SLO:
 
-1. Chọn nguồn và hai phần Good/Bad theo cùng đặc tả.
-2. Giữ cùng phạm vi dịch vụ, môi trường và loại traffic.
-3. Chọn target và cửa sổ đã được giải thích bằng số đếm.
-4. Nếu dùng nhiều target theo cửa sổ, ghi rõ vai trò của từng cái.
-5. Mở phần chi tiết để xem từng cửa sổ cùng Good, Bad và tổng.
-6. Ghi những khoảng thiếu dữ liệu trước khi dùng kết quả báo cáo.
+1. Select the source and Good/Bad queries under the same specification.
+2. Keep the same service, environment, and traffic type scope.
+3. Choose the target and window explained by event counts.
+4. If using multiple window targets, state each one's role clearly.
+5. Open details to inspect each window alongside Good, Bad, and total.
+6. Note missing-data periods before using the result for reporting.
 
-Một target chính phục vụ quyết định dài hạn có thể được đọc cùng cửa sổ ngắn để theo dõi biến động. Không coi các cửa sổ khác nhau là các phiếu bầu để chọn kết quả dễ chịu nhất.
+A primary target for long-term decisions can be read alongside a shorter window to watch fluctuations. Do not treat different windows like votes just to pick the most flattering number.
 
-### 10.4. Thiết kế cảnh báo sau khi hiểu phép đo
+### 10.4. Design Alerts After Understanding the Measurement
 
-Error budget alert theo dõi phần trăm budget đã tiêu thụ. [Datadog Error Budget Alerts](https://docs.datadoghq.com/service_level_objectives/error_budget/). Với lưu lượng thấp, đối chiếu ngưỡng dự kiến với các ví dụ một lỗi, lỗi liên tục và không có dữ liệu.
+Error budget alerts monitor the percentage of budget consumed. [Datadog Error Budget Alerts](https://docs.datadoghq.com/service_level_objectives/error_budget/). Under low traffic, compare expected thresholds against single-error, sustained-error, and no-data cases.
 
-Một lịch trình xem lại có thể gồm:
+A review schedule could include:
 
 ```text
-Sau lần đầu có lỗi:
-  kiểm tra số đếm, hành vi thông báo và tác động thật.
+After the first error:
+  check counts, notification behavior, and real impact.
 
-Sau một chu kỳ sử dụng:
-  xem traffic có đại diện cho giả định ban đầu không.
+After one usage cycle:
+  check if traffic matches initial assumptions.
 
-Sau thay đổi sản phẩm:
-  xem định nghĩa sự kiện và target còn phù hợp không.
+After product changes:
+  check if event definitions and targets remain appropriate.
 ```
 
-Không cần gây lỗi trên production để thực hiện phép so sánh. Có thể dùng lịch sử, bảng dữ liệu mẫu hoặc môi trường thử nghiệm được phép.
+You do not need to induce faults in production to make these comparisons. Use historical data, sample datasets, or authorized test environments.
 
-## 11. Bài thực hành: một dịch vụ xuất báo cáo ít được dùng
+## 11. Practice Exercise: A Rarely Used Report Export Service
 
-### 11.1. Dữ liệu đầu vào
+### 11.1. Input Data
 
-Giả sử `report-export-api` có:
+Suppose `report-export-api` has:
 
 ```text
-7 ngày:
+7 days:
   N = 140, B = 1.
 
-30 ngày:
+30 days:
   N = 600, B = 1.
 
-90 ngày:
-  N = 1.800, B = 1.
+90 days:
+  N = 1,800, B = 1.
 
-Cùng một lỗi nằm trong cả ba cửa sổ.
-Các sự kiện còn lại đều tốt.
-Nguồn dữ liệu được giả định đầy đủ cho bài tính.
+The same single error sits inside all three windows.
+All remaining events are good.
+Data source is assumed complete for this calculation.
 ```
 
-Thực hiện:
+Complete the following:
 
-1. Tính SLI của từng cửa sổ.
-2. Tính budget ở target 99,9%.
-3. Nêu cửa sổ nào đạt đặc tả và cửa sổ nào chưa đạt.
-4. Giải thích vì sao ba kết quả không mâu thuẫn.
-5. Viết một giới hạn khi dùng kết quả 90 ngày để đánh giá tình trạng hiện tại.
+1. Calculate the SLI of each window.
+2. Calculate the budget at a 99.9% target.
+3. State which windows meet the specification and which miss.
+4. Explain why the three results do not contradict one another.
+5. Write one limitation of using the 90-day result to assess current health.
 
-### 11.2. Thêm tác động nghiệp vụ
+### 11.2. Adding Business Impact
 
-Lỗi là một báo cáo cần hoàn tất trước 17:00. Người dùng có thể chạy lại nhưng mất 20 phút.
+The failure was a report due by 17:00. The user can rerun it, taking 20 minutes.
 
-Viết hai phương án:
+Write two options:
 
 ```text
-Phương án A:
-  đo thành công của từng lần gọi.
+Option A:
+  measure success of each individual call.
 
-Phương án B:
-  đo việc báo cáo cuối cùng sẵn sàng trước hạn.
+Option B:
+  measure whether the final report is ready before the deadline.
 ```
 
-Hai phương án có thể đều hữu ích nhưng bảo vệ hai kết quả khác nhau. Xác định nguồn dữ liệu nào có thể quan sát đúng từng kết quả.
+Both options can be useful, yet they protect two different outcomes. Identify which data sources can accurately observe each outcome.
 
-Nếu có retry, đừng coi mỗi retry thành công là một người dùng mới để làm tăng mẫu số của mục tiêu theo công việc cuối.
+If retries occur, do not count every successful retry as a new user just to inflate the denominator of a final-job objective.
 
-### 11.3. Thêm một khoảng không có traffic
+### 11.3. Adding a Zero-Traffic Period
 
-Giả sử cuối tuần không có request thật. Hãy phân biệt:
+Suppose weekends have no real requests. Distinguish:
 
 ```text
-Không có nhu cầu thật.
-Lỗi trước gateway khiến không có request tại điểm đo.
-Telemetry ngừng gửi.
+No genuine demand.
+Pre-gateway failure preventing requests from reaching the measurement point.
+Telemetry stopped sending.
 ```
 
-Với mỗi tình huống, nêu ít nhất một tín hiệu giúp kiểm tra. Có thể dùng nguồn traffic tham chiếu, heartbeat thu thập hoặc Synthetic test, tùy kiến trúc.
+For each scenario, name at least one signal that helps check it. You can use reference traffic sources, ingestion heartbeats, or Synthetic tests, depending on architecture.
 
-### 11.4. Kiểm tra một đề xuất cảnh báo
+### 11.4. Testing an Alert Proposal
 
-Một người đề nghị:
+Someone proposes:
 
-> Chỉ báo lỗi tỷ lệ khi có ít nhất 1.000 request trong giờ gần nhất.
+> Only alert on error ratio when there are at least 1,000 requests in the past hour.
 
-So với traffic 20 request/ngày, hãy giải thích:
+Relative to 20 requests/day traffic, explain:
 
-- Điều kiện đó có khi nào đạt trong hoạt động thường lệ không?
-- Một sự cố hoàn toàn sẽ được phát hiện bằng cách nào?
-- Có cần một luồng phản ứng riêng cho lỗi không hoàn tất trước hạn không?
+- Will that condition ever be met during normal operation?
+- How would a complete outage be detected?
+- Is a separate response flow needed for failures not finishing before the deadline?
 
-Không cần chọn một ngưỡng thay thế chung. Cần chỉ ra dữ liệu và quyết định còn thiếu để thiết kế ngưỡng phù hợp.
+You do not need to pick a generic replacement threshold. Point out what data and decisions are missing to design an appropriate threshold.
 
-### 11.5. Mẫu kết quả bàn giao
+### 11.5. Handoff Output Template
 
 ```text
 SLO: Report export completion.
-Phạm vi: report-export-api / prod / request thật.
-Định nghĩa: ghi rõ theo lần gọi hoặc theo kết quả cuối.
-Target và cửa sổ: lựa chọn đã giải thích.
-Số quan sát: N và B trong từng cửa sổ.
-Tác động một lỗi: phần trăm và ý nghĩa người dùng.
-Dữ liệu thiếu: cách nhận biết và xử lý.
-Tín hiệu bổ sung: kiểm tra sẵn sàng và thời hạn.
-Thông báo: người nhận, mức khẩn cấp và bước xử lý.
-Giới hạn: các nhóm hoặc tình huống chưa được bao phủ.
-Owner và ngày xem lại: ghi rõ.
+Scope: report-export-api / prod / real requests.
+Definition: specify per-call or per-final-outcome.
+Target and window: explained selection.
+Observations: N and B in each window.
+Single-error impact: percentage and user meaning.
+Missing data: how detected and handled.
+Supplementary signals: readiness checks and deadlines.
+Notifications: recipients, urgency, and response steps.
+Limitations: uncovered groups or scenarios.
+Owner and review date: state clearly.
 ```
 
-## 12. Những lỗi diễn giải cần tránh
+## 12. Interpretation Mistakes to Avoid
 
-| Nhầm lẫn | Cách đọc phù hợp |
+| Misconception | Proper Reading |
 | --- | --- |
-| “Một lỗi là nhiễu vì dịch vụ ít người dùng” | Xem tác động và tính đúng của sự kiện |
-| “95% trên 20 request là phép tính không đáng tin” | Đó là tỷ lệ của tập đã quan sát; giới hạn nằm ở suy luận rộng hơn |
-| “20/20 thành công chứng minh dịch vụ luôn tốt” | Chưa quan sát được mọi tình huống hoặc tương lai |
-| “Cửa sổ dài luôn làm SLO tốt hơn” | Nó có thể chứa thêm cả lỗi cũ |
-| “Không có request nghĩa là 100%” | Tỷ lệ trên tập rỗng không xác định |
-| “Không thấy metric nghĩa là không có người dùng” | Có thể có gián đoạn thu thập hoặc lỗi trước điểm đo |
-| “Còn ít lỗi tuyệt đối thì budget phải còn nhiều” | Budget phụ thuộc target và mẫu số |
-| “Đổi cửa sổ alert là đổi cửa sổ SLO” | Hai phạm vi phục vụ hai câu hỏi khác nhau |
-| “Thêm Synthetic pass là cải thiện SLO người dùng thật” | Traffic khác loại có thể làm sai ý nghĩa tỷ lệ gộp |
-| “Gate số request tối thiểu luôn giảm nhiễu an toàn” | Có thể che sự cố trong dịch vụ rất ít traffic |
-| “Tag càng chi tiết thì phép đo càng tốt” | Cần phân nhóm theo quyết định thực tế và mức quan sát có được |
-| “Target cao hơn luôn có lợi hơn” | Cần cân đối nhu cầu, dung sai và khả năng duy trì |
+| "One error is noise because the service has few users" | Check impact and correctness of the event |
+| "95% on 20 requests is an unreliable calculation" | It is the ratio of the observed set; the limit lies in broader inference |
+| "20/20 successes prove the service is always good" | Have not observed all scenarios or the future |
+| "Longer windows always make SLOs look better" | They can also contain older errors |
+| "No requests means 100%" | Ratio over an empty set is undefined |
+| "No metrics means no users" | Could be collection disruption or failure before measurement point |
+| "Few absolute errors means plenty of budget left" | Budget depends on target and denominator |
+| "Changing alert window changes SLO window" | Two scopes answer two different questions |
+| "Adding passing Synthetics improves real-user SLO" | Mixing traffic types distorts combined ratio meaning |
+| "A minimum request gate always safely reduces noise" | Can mask outages in very low-traffic services |
+| "More granular tags always make measurements better" | Group by real decision needs and achievable observability |
+| "A higher target is always better" | Balance needs, tolerance, and maintainability |
 
-Khi đọc một SLO ít traffic, hãy đặt bên cạnh phần trăm bốn thông tin: **số sự kiện, số lỗi, cửa sổ và tác động**. Những thông tin đó giúp nhóm dùng Datadog để đánh giá chất lượng trung thực và chọn phản ứng phù hợp với người dùng.
+When reading a low-traffic SLO, place four facts next to the percentage: **event count, error count, window, and impact**. Together, they help teams use Datadog to evaluate quality honestly and choose responses that fit users.

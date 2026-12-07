@@ -1,71 +1,71 @@
-# Bộ nhớ tăng hoặc công bố chậm do nhiều tag, bucket hoặc công việc lấy mẫu
+# Increasing memory or slow publishing due to too many tags, buckets, or sampling work
 
-Khi ứng dụng dùng Micrometer, bộ nhớ heap có thể tăng và việc scrape hoặc push metrics có thể chậm nếu số lượng meter, tổ hợp tag hoặc bucket histogram tăng quá lớn. Một nguyên nhân khác là mỗi Timer hoặc DistributionSummary giữ thêm trạng thái để tính percentile, max và histogram. Việc ghi một observation thường không phải vấn đề lớn; chi phí tăng khi mỗi operation tạo ra một meter identity mới hoặc khi mỗi meter phải duy trì quá nhiều thống kê phân phối.
+When an application uses Micrometer, heap memory can grow and scraping or pushing metrics can slow down if the number of meters, tag combinations, or histogram buckets becomes too large. Another cause is each Timer or DistributionSummary retaining extra state to compute percentiles, max, and histograms. Recording a single observation is rarely a major issue; costs rise when each operation creates a new meter identity or when each meter must maintain too many distribution statistics.
 
-Hãy điều tra theo ba lớp: số meter và tag trong ứng dụng, số bucket và trạng thái thống kê của từng meter, rồi thời gian serialize và truyền dữ liệu đến backend. Ba lớp có thể cùng xuất hiện nhưng cần cách xử lý khác nhau.
+Investigate across three layers: the number of meters and tags in the application, the number of buckets and statistical state per meter, and the time required to serialize and transmit data to the backend. All three layers can appear together yet require different remedies.
 
-## Nhận diện triệu chứng trước khi thay đổi cấu hình
+## Recognizing symptoms before changing configuration
 
-Một số biểu hiện thường gặp:
+Common symptoms:
 
-- Heap tăng theo số request hoặc theo số tenant, URI, user hay exception value xuất hiện.
-- Số meter trong registry tăng liên tục và không giảm sau khi request kết thúc.
-- Garbage collection chạy thường xuyên hơn, allocation tăng và thời gian pause dài hơn.
-- Endpoint /actuator/prometheus trả chậm hoặc response chứa quá nhiều dòng.
-- Prometheus scrape timeout hoặc scrape_duration_seconds tăng.
-- Push registry mất nhiều thời gian serialize hoặc gửi batch, xuất hiện timeout và retry.
-- Một Timer có histogram tạo nhiều series hơn nhiều lần so với Counter cùng tag.
-- Tắt percentile histogram làm giảm heap hoặc thời gian export rõ rệt.
+- Heap grows with request volume or with the number of tenants, URIs, users, or exception values encountered.
+- Meter count in the registry grows continuously and does not drop after requests complete.
+- Garbage collection runs more often, allocations rise, and pause times lengthen.
+- The `/actuator/prometheus` endpoint responds slowly or the response contains too many lines.
+- Prometheus scrape timeouts occur or `scrape_duration_seconds` rises.
+- Push registries take a long time to serialize or send batches, causing timeouts and retries.
+- A Timer with histograms generates many times more series than a Counter with the same tags.
+- Disabling percentile histograms noticeably reduces heap or export duration.
 
-Không kết luận ngay rằng Micrometer đang rò rỉ bộ nhớ. Một registry thường giữ meter đã đăng ký để tái sử dụng; nếu tag thay đổi theo từng request, số meter tăng là kết quả của cardinality không giới hạn. Đây là tăng trưởng cấu trúc dữ liệu theo thiết kế hiện tại, không nhất thiết là object bị mất tham chiếu ngoài ý muốn.
+Do not immediately conclude that Micrometer has a memory leak. A registry normally retains registered meters for reuse; if tags change on every request, meter growth is the result of unbounded cardinality. That is data structure growth under the current design, not necessarily orphaned objects losing references unexpectedly.
 
-## Phân biệt số meter với số time series
+## Distinguishing meter count from time series count
 
-Một meter được nhận diện bởi tên và tập tag. Hai meter cùng tên nhưng khác một tag value là hai meter identity khác nhau trong registry.
+A meter is identified by its name and tag set. Two meters sharing a name but differing by one tag value are two distinct meter identities in the registry.
 
-Ví dụ:
+Example:
 
 ~~~java
 registry.counter("orders.created", "region", "north").increment();
 registry.counter("orders.created", "region", "south").increment();
 ~~~
 
-Đoạn code trên tạo hai meter identity vì tag region khác nhau. Nếu tag customerId có hàng trăm nghìn giá trị, cùng một Counter có thể tạo ra hàng trăm nghìn meter.
+The code above creates two meter identities because the `region` tag differs. If a `customerId` tag has hundreds of thousands of values, the same Counter can generate hundreds of thousands of meters.
 
-Số tổ hợp tag tối đa có thể ước lượng bằng tích số giá trị của từng tag:
-
-~~~text
-Số tổ hợp tối đa
-  = số giá trị uri
-  × số giá trị method
-  × số giá trị status
-  × số giá trị region
-~~~
-
-Giả sử một metric có 1.000 URI, 5 HTTP method, 6 status group và 3 region:
+The maximum number of tag combinations can be estimated as the product of each tag's value count:
 
 ~~~text
-1.000 × 5 × 6 × 3 = 90.000 tổ hợp
+Maximum combinations
+  = distinct uri values
+  × distinct method values
+  × distinct status values
+  × distinct region values
 ~~~
 
-Đây là ước lượng trên nếu các chiều kết hợp đầy đủ; số tổ hợp thực tế có thể thấp hơn. Tuy vậy, chỉ một tag không giới hạn như raw URI hoặc request ID cũng đủ làm số meter tăng theo lượng request.
+Suppose a metric has 1,000 URIs, 5 HTTP methods, 6 status groups, and 3 regions:
 
-Phân biệt:
+~~~text
+1,000 × 5 × 6 × 3 = 90,000 combinations
+~~~
 
-| Khái niệm | Ý nghĩa |
+This is an upper bound when all dimensions combine fully; actual combinations may be lower. Even so, a single unbounded tag such as raw URI or request ID is enough to make meter count grow with request traffic.
+
+Distinguish:
+
+| Concept | Meaning |
 |---|---|
-| Meter identity | Một meter name cùng bộ tag cụ thể trong Micrometer |
-| Time series | Một chuỗi dữ liệu được backend lưu theo metric name và labels |
-| Histogram bucket series | Một series cho mỗi bucket boundary và bộ tag |
-| Observation | Một lần operation được đo; nhiều Observation có thể ghi vào cùng một meter |
+| Meter identity | A meter name together with a specific tag set in Micrometer |
+| Time series | A series stored by the backend per metric name and labels |
+| Histogram bucket series | One series per bucket boundary and tag set |
+| Observation | One measured operation; many Observations can record into the same meter |
 
-Mục tiêu là nhiều operation ghi vào một tập meter identity ổn định. Không tạo Counter, Timer hoặc DistributionSummary mới theo từng request với tag chứa dữ liệu riêng của request.
+The goal is for many operations to record into a stable set of meter identities. Do not create new Counters, Timers, or DistributionSummaries per request with tags containing per-request data.
 
-## Vì sao tag động làm heap tăng?
+## Why do dynamic tags increase heap?
 
-MeterRegistry quản lý meter đã đăng ký để lần ghi sau tìm lại meter tương ứng. Khi code đưa ID duy nhất vào tag, registry phải giữ meter cho mỗi giá trị mới. Các meter này còn có thể chứa histogram state, timer statistics hoặc cấu trúc nội bộ khác.
+`MeterRegistry` tracks registered meters so subsequent recordings can look up the matching meter. When code puts unique IDs into tags, the registry must retain a meter for each new value. These meters can also hold histogram state, timer statistics, or other internal structures.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ~~~java
 Timer.builder("http.server.requests")
@@ -75,9 +75,9 @@ Timer.builder("http.server.requests")
         .record(() -> handler.handle(request));
 ~~~
 
-Nếu URI chứa ID tài nguyên hoặc userId thay đổi theo request, mỗi lần gọi có thể đăng ký meter mới. Gọi register(registry) lặp lại với cùng name và cùng tag thường lấy lại meter đã có; vấn đề nằm ở việc tag tạo ra identity mới liên tục.
+If the URI contains resource IDs or `userId` changes per request, every call can register a new meter. Calling `register(registry)` repeatedly with the same name and same tags typically retrieves the existing meter; the problem is tags continuously producing new identities.
 
-Hãy dùng route template và nhóm giá trị hữu hạn:
+Use route templates and finite value groups:
 
 ~~~java
 Timer.builder("http.server.requests")
@@ -88,51 +88,51 @@ Timer.builder("http.server.requests")
         .record(() -> handler.handle(request));
 ~~~
 
-Trong Spring MVC hoặc WebFlux, ưu tiên URI template mà instrumentation framework cung cấp. Không tự lấy raw path rồi gắn vào tag. Với lỗi, dùng nhóm như timeout, validation, dependency hoặc unexpected; không dùng exception message.
+In Spring MVC or WebFlux, prefer URI templates provided by framework instrumentation. Do not grab the raw path and attach it as a tag yourself. For errors, use categories such as `timeout`, `validation`, `dependency`, or `unexpected`; do not use exception messages.
 
-## Các tag cần xem xét kỹ
+## Tags to examine carefully
 
-| Tag | Rủi ro | Cách chuẩn hóa |
+| Tag | Risk | How to normalize |
 |---|---|---|
-| uri hoặc path | Path có ID, slug hoặc query động | Dùng route template như /orders/{id} |
-| userId, customerId | Gần như mỗi request có thể khác | Không dùng làm metric tag |
-| requestId, traceId, spanId | Gần như duy nhất theo request | Đưa vào trace/log khi được phép |
-| tenantId | Số tenant có thể tăng liên tục | Dùng nhóm tenant hoặc dimension được phê duyệt |
-| exception | Có thể tạo nhiều class tùy biến | Ánh xạ về nhóm lỗi hữu hạn |
-| status | Dùng status code chi tiết có giới hạn nhưng tạo nhiều tổ hợp | Chọn status code hoặc status family theo nhu cầu |
-| region, provider, method | Thường có tập giá trị hữu hạn | Dùng enum hoặc allowlist |
+| uri or path | Paths with IDs, slugs, or dynamic queries | Use route templates like `/orders/{id}` |
+| userId, customerId | Nearly every request can differ | Do not use as a metric tag |
+| requestId, traceId, spanId | Virtually unique per request | Put in traces/logs when permitted |
+| tenantId | Tenant count can grow continuously | Use tenant tiers or approved dimensions |
+| exception | Can spawn many custom classes | Map to a finite error group |
+| status | Detailed status codes are bounded, yet multiply combinations | Pick status code or status family as needed |
+| region, provider, method | Usually have a finite value set | Use enums or allowlists |
 
-Tag có ít giá trị vẫn có thể tạo cardinality lớn khi kết hợp nhiều chiều. Đánh giá tổng số tổ hợp của một metric, không chỉ nhìn từng tag riêng lẻ.
+A tag with few values can still produce high cardinality when combined across many dimensions. Evaluate total combinations for a metric, not just each tag in isolation.
 
-## Histogram và percentile làm tăng chi phí như thế nào?
+## How do histograms and percentiles multiply cost?
 
-Timer và DistributionSummary có thể xuất thống kê phân phối. Khi bật histogram, một meter không còn chỉ tạo count và sum; nó còn tạo các bucket series. Với Prometheus classic histogram, mỗi tag combination có thể tạo xấp xỉ:
-
-~~~text
-Số series ≈ số bucket + _count + _sum
-~~~
-
-Bucket +Inf cũng là một bucket. Số bucket thực tế phụ thuộc các percentile histogram boundaries và SLO boundaries được cấu hình. Vì vậy, nếu một metric có 90.000 tổ hợp tag và khoảng 27 bucket series tính cả +Inf, count và sum sẽ tạo xấp xỉ:
+Timer and DistributionSummary can export distribution statistics. When histograms are enabled, a meter no longer produces just count and sum; it also produces bucket series. With Prometheus classic histograms, each tag combination can create roughly:
 
 ~~~text
-90.000 × (27 + 2) = 2.610.000 series
+Series count ≈ bucket count + _count + _sum
 ~~~
 
-Đây là phép tính minh họa cho classic histogram, không phải số bucket mặc định của mọi registry. Backend native histogram có mô hình lưu trữ khác; hãy kiểm tra loại histogram và exposition thực tế.
+The `+Inf` bucket is also a bucket. Actual bucket counts depend on configured percentile histogram boundaries and SLO boundaries. Thus, if a metric has 90,000 tag combinations and roughly 27 bucket series including `+Inf`, count, and sum, it produces approximately:
 
-Client-side percentile và percentile histogram cũng khác nhau:
+~~~text
+90,000 × (27 + 2) = 2,610,000 series
+~~~
 
-| Cấu hình | Nơi tính | Có thể aggregate percentile giữa nhiều instance? | Chi phí chính |
+This is an illustrative calculation for classic histograms, not a universal default bucket count across all registries. Backend native histograms have a different storage model; check the actual histogram type and exposition.
+
+Client-side percentiles and percentile histograms also differ:
+
+| Configuration | Where computed | Aggregable across instances? | Main cost |
 |---|---|---|---|
-| publishPercentiles(0.5, 0.95, 0.99) | Trong ứng dụng | Không thể cộng/aggregate các quantile đã tính thành quantile toàn hệ thống | Trạng thái tính percentile trong từng meter và các series percentile |
-| publishPercentileHistogram() | Xuất histogram buckets để backend tính | Có, nếu backend hỗ trợ histogram aggregation | Nhiều bucket series và histogram state |
-| serviceLevelObjectives(...) | Ghi các boundary SLO | Có thể aggregate bucket SLO trên backend hỗ trợ | Thêm bucket cho mỗi boundary được cấu hình |
+| `publishPercentiles(0.5, 0.95, 0.99)` | Inside the application | Cannot sum/aggregate pre-computed quantiles into system-wide quantiles | Percentile computation state per meter plus percentile series |
+| `publishPercentileHistogram()` | Exports histogram buckets for backend calculation | Yes, if backend supports histogram aggregation | Many bucket series and histogram state |
+| `serviceLevelObjectives(...)` | Records SLO boundaries | SLO buckets can be aggregated on supporting backends | Adds a bucket per configured boundary |
 
-Không bật cả client-side percentile và percentile histogram theo thói quen. Chọn cách biểu diễn dựa trên câu hỏi cần trả lời và khả năng của backend. Với Prometheus, histogram buckets thường phù hợp hơn nếu cần tính p95/p99 sau khi gộp nhiều instance.
+Do not enable both client-side percentiles and percentile histograms out of habit. Choose a representation based on the questions you need to answer and your backend's capabilities. With Prometheus, histogram buckets are usually more suitable when computing p95/p99 across multiple instances.
 
-## Giới hạn miền giá trị và số bucket
+## Bounding value ranges and bucket counts
 
-Với Timer, giới hạn giá trị kỳ vọng giúp tránh tạo histogram cho miền dữ liệu rộng hơn nhu cầu:
+For Timers, bounding expected values avoids building histograms across a wider range than needed:
 
 ~~~java
 import java.time.Duration;
@@ -151,7 +151,7 @@ Timer requestTimer = Timer.builder("http.server.request.duration")
         .register(registry);
 ~~~
 
-Với DistributionSummary, miền giá trị dùng đơn vị số đo của ứng dụng:
+For DistributionSummary, value ranges use the application's measurement unit:
 
 ~~~java
 DistributionSummary payloadSize = DistributionSummary
@@ -163,20 +163,20 @@ DistributionSummary payloadSize = DistributionSummary
         .register(registry);
 ~~~
 
-Chọn min/max dựa trên miền nghiệp vụ và đơn vị đo. Nếu giá trị thực nằm ngoài miền kỳ vọng, thống kê histogram có thể không thể hiện chi tiết ngoài phạm vi đã chọn như mong muốn. Không đặt maximum quá thấp chỉ để giảm bucket nếu hệ thống vẫn cần quan sát tail latency hoặc payload lớn.
+Choose min/max based on business domain and measurement units. If real values fall outside the expected range, histogram statistics may lack granularity outside the chosen bounds. Do not set maximum too low just to cut buckets if the system still needs visibility into tail latency or large payloads.
 
-SLO boundary nên phản ánh ngưỡng có ý nghĩa vận hành. Mỗi boundary bổ sung có thể tạo thêm bucket series cho mỗi tổ hợp tag. Không thêm hàng chục boundary chỉ để có biểu đồ mịn hơn nếu dashboard không dùng chúng.
+SLO boundaries should reflect operationally meaningful thresholds. Each added boundary can generate another bucket series per tag combination. Do not add dozens of boundaries just for smoother charts if dashboards do not use them.
 
-## Giảm trạng thái percentile theo cửa sổ thời gian
+## Reducing windowed percentile state
 
-Timer và DistributionSummary có thể giữ trạng thái phân phối theo cửa sổ để tính max hoặc percentile. Hai tham số liên quan là expiry và buffer length:
+Timer and DistributionSummary can maintain windowed distribution state to calculate max or percentiles. Two relevant parameters are expiry and buffer length:
 
-- distributionStatisticExpiry: thời lượng của mỗi cửa sổ thống kê.
-- distributionStatisticBufferLength: số cửa sổ được giữ trong buffer.
+- `distributionStatisticExpiry`: duration of each statistics window.
+- `distributionStatisticBufferLength`: number of windows retained in the buffer.
 
-Tăng buffer length hoặc giữ cửa sổ lâu hơn có thể làm tăng lượng trạng thái được giữ. Giảm chúng có thể giảm bộ nhớ nhưng thay đổi thời gian dữ liệu còn ảnh hưởng đến max/percentile. Đừng thay đổi các giá trị này mà chưa xác định ý nghĩa thống kê mà dashboard cần.
+Increasing buffer length or keeping windows longer increases retained state. Lowering them can reduce memory, yet changes how long data continues affecting max/percentiles. Do not change these values without verifying the statistical semantics dashboards require.
 
-Ví dụ cấu hình builder:
+Builder configuration example:
 
 ~~~java
 Timer timer = Timer.builder("worker.execution.duration")
@@ -186,11 +186,11 @@ Timer timer = Timer.builder("worker.execution.duration")
         .register(registry);
 ~~~
 
-Ví dụ trên giữ hai cửa sổ, mỗi cửa sổ 30 giây theo cấu hình. Giá trị phù hợp phụ thuộc phiên bản Micrometer, loại registry và nhu cầu quan sát; hãy kiểm tra API và default của phiên bản dự án.
+The example above keeps two windows of 30 seconds each per configuration. Appropriate values depend on Micrometer version, registry type, and observability needs; check your project version's API and defaults.
 
-## Cấu hình phân phối trong Spring Boot
+## Configuring distributions in Spring Boot
 
-Spring Boot có thể cấu hình thống kê phân phối theo meter name:
+Spring Boot can configure distribution statistics by meter name:
 
 ~~~yaml
 management:
@@ -214,13 +214,13 @@ management:
         http.server.requests: 2
 ~~~
 
-Chỉ bật histogram cho metric cần percentile aggregation. Cấu hình SLO, min/max và buffer có thể áp dụng theo meter name; xác nhận property binding trên đúng phiên bản Spring Boot. Không bật histogram toàn cục cho mọi Timer hoặc DistributionSummary nếu chỉ một vài operation cần phân tích latency.
+Enable histograms only for metrics needing percentile aggregation. SLO, min/max, and buffer configurations can apply per meter name; verify property binding on your exact Spring Boot version. Do not enable histograms globally for every Timer or DistributionSummary if only a few operations require latency distribution analysis.
 
-Nếu chỉ cần đo số request và tổng thời gian, Timer count và total time có thể đã đủ. Nếu cần alert theo SLO, cấu hình boundary phù hợp. Nếu cần phân tích percentile gộp nhiều replica, dùng histogram backend có thể aggregate.
+If only request count and total time are needed, Timer count and total time may already suffice. If SLO-based alerting is needed, configure appropriate boundaries. If percentile analysis across replicas is needed, use backend-aggregable histograms.
 
-## Đặt MeterFilter làm hàng rào cardinality
+## Setting MeterFilter as a cardinality guardrail
 
-Thiết kế tag ở nơi tạo meter là biện pháp chính. Có thể thêm MeterFilter để ngăn một tag vượt giới hạn dự kiến:
+Designing tags where meters are created is the primary measure. You can add a `MeterFilter` to stop a tag from exceeding expected limits:
 
 ~~~java
 import io.micrometer.core.instrument.config.MeterFilter;
@@ -240,15 +240,15 @@ public class MetricsConfiguration {
 }
 ~~~
 
-Filter này giới hạn số giá trị tag uri cho meter name bắt đầu bằng http.server.requests. Khi vượt ngưỡng, meter mới có tag value vượt giới hạn sẽ bị từ chối bởi filter được truyền vào. Đây là hàng rào bảo vệ, không phải cách chuẩn hóa URI.
+This filter caps the number of `uri` tag values for meter names starting with `http.server.requests`. Once exceeded, new meters with tag values over the limit are handled by the supplied filter (`deny`). This is a protective guardrail, not a URI normalization mechanism.
 
-Khi filter từ chối meter, dữ liệu của series bị từ chối sẽ không được ghi như mong đợi. Theo dõi log/cảnh báo và điều tra nguồn tạo tag; không đặt ngưỡng quá thấp rồi bỏ qua việc metric bị mất. Tên meter và tag key phải khớp instrumentation thực tế.
+When a filter denies meters, data for the denied series will not be recorded as expected. Monitor logs/warnings and investigate the tag source; do not set the limit too low and ignore dropped metrics. Meter name and tag key must match actual instrumentation.
 
-Không dùng filter để che giấu lỗi thiết kế tag. Nếu URI có hàng nghìn giá trị, sửa instrumentation để dùng route template. Filter là lớp phòng vệ bổ sung khi một thay đổi ngoài dự kiến làm cardinality tăng.
+Do not use filters to mask tag design bugs. If URIs have thousands of values, fix instrumentation to use route templates. Filters are an extra line of defense when an unexpected change spikes cardinality.
 
-## Đăng ký meter một lần và tái sử dụng
+## Registering meters once and reusing them
 
-Đăng ký meter ở constructor hoặc cấu hình khi khởi tạo service nếu tên và tag cố định:
+Register meters in constructors or configuration at service initialization when names and tags are fixed:
 
 ~~~java
 import io.micrometer.core.instrument.Counter;
@@ -278,103 +278,103 @@ public class OrderMetrics {
 }
 ~~~
 
-Không giữ một map meter có key là request ID, user ID hoặc object ID. Nếu cần phân loại theo nhóm, map chỉ nên dùng enum hoặc allowlist hữu hạn và phải có giới hạn rõ ràng.
+Do not maintain a meter map keyed by request ID, user ID, or object ID. If categorization by group is needed, maps should use enums or finite allowlists with explicit bounds.
 
-Với tag phụ thuộc kết quả, có thể chọn một trong số ít Timer đã đăng ký trước, ví dụ success/failure. Không tạo tag từ exception message, URL đầy đủ hoặc payload.
+For outcome-dependent tags, you can pick among a small set of pre-registered Timers such as `success`/`failure`. Do not build tags from exception messages, full URLs, or payloads.
 
-## Phân biệt thời gian ghi metric với thời gian công bố
+## Separating metric recording time from publication time
 
-Chậm khi publish không nhất thiết do thao tác record() chậm. Có ít nhất ba khoảng thời gian:
+Slow publishing is not necessarily caused by slow `record()` calls. There are at least three phases:
 
-1. **Recording:** cập nhật Counter, Timer hoặc histogram khi ứng dụng xử lý request.
-2. **Collection/serialization:** registry duyệt meter, đọc snapshot và chuyển thành format export.
-3. **Transport:** gửi dữ liệu qua HTTP/gRPC hoặc phục vụ endpoint để scraper đọc.
+1. **Recording:** updating Counters, Timers, or histograms while the application handles requests.
+2. **Collection/serialization:** the registry iterates meters, reads snapshots, and formats for export.
+3. **Transport:** sending data over HTTP/gRPC or serving the endpoint for scrapers to read.
 
-Nếu recording chậm, profile CPU và allocation quanh instrumentation; xem số meter, tag và histogram state. Nếu serialization chậm, xem kích thước exposition, bucket count và số meter. Nếu transport chậm, xem DNS, TLS, network, Collector/backend và timeout.
+If recording is slow, profile CPU and allocations around instrumentation; inspect meter count, tags, and histogram state. If serialization is slow, inspect exposition size, bucket counts, and meter counts. If transport is slow, inspect DNS, TLS, network, Collector/backend, and timeouts.
 
-Đừng tăng timeout trước khi biết chậm ở lớp nào. Timeout lớn có thể làm request export treo lâu hơn và giữ thêm buffer hoặc connection mà không giải quyết nguyên nhân.
+Do not raise timeouts before knowing which layer is slow. Large timeouts can keep export requests hanging longer and retain extra buffers or connections without fixing the cause.
 
-## Step registry và Prometheus scrape có ý nghĩa khác nhau
+## Step registries and Prometheus scrapes have different meanings
 
-Với push registry như OTLP, step điều khiển chu kỳ publish. Step ngắn làm ứng dụng gửi thường xuyên hơn; step dài có thể giảm tần suất request export nhưng làm dữ liệu đến backend trễ hơn và có thể thay đổi cách tổng hợp theo interval.
+With push registries such as OTLP, `step` controls the publish cycle. A short step makes the application send more frequently; a long step can reduce export request frequency but delays data arriving at the backend and can affect interval aggregations.
 
-Với Prometheus pull, tần suất scrape do Prometheus cấu hình. Thay đổi một thuộc tính step của push registry không làm giảm số lần Prometheus gọi /actuator/prometheus.
+With Prometheus pull, scrape frequency is configured in Prometheus. Changing a push registry `step` property does not reduce how often Prometheus calls `/actuator/prometheus`.
 
-Nếu scrape chậm:
+If scrapes are slow:
 
-- Kiểm tra số meter và số dòng exposition.
-- Kiểm tra số histogram bucket cho mỗi tag combination.
-- Kiểm tra scrape_duration_seconds và scrape_samples_scraped.
-- Kiểm tra scrape timeout, response size và network.
+- Check the number of meters and exposition line count.
+- Check the number of histogram buckets per tag combination.
+- Check `scrape_duration_seconds` and `scrape_samples_scraped`.
+- Check scrape timeout, response size, and network.
 
-Nếu push chậm:
+If pushes are slow:
 
-- Kiểm tra export interval, batch size và timeout.
-- Kiểm tra exporter queue/retry nếu implementation có hỗ trợ.
-- Kiểm tra HTTP status, Collector receiver và backend ingest.
-- Kiểm tra số meter và distribution statistics cần serialize.
+- Check export interval, batch size, and timeout.
+- Check exporter queue/retries if supported by the implementation.
+- Check HTTP status, Collector receiver, and backend ingest.
+- Check how many meters and distribution statistics must be serialized.
 
-Không tăng step chỉ để che cardinality cao. Step thay đổi nhịp gửi, không làm biến mất meter identity đã được registry giữ.
+Do not increase `step` just to mask high cardinality. `step` alters send cadence; it does not eliminate meter identities retained by the registry.
 
-## Sampling của tracing không giảm chi phí histogram metrics
+## Tracing sampling does not reduce metrics histogram cost
 
-Tracing sampler quyết định span nào được ghi hoặc export. Nó không tự giảm số Counter, Timer, tag combination hay histogram bucket được tạo bởi metrics handler.
+A tracing sampler decides which spans are recorded or exported. It does not automatically reduce the number of Counters, Timers, tag combinations, or histogram buckets created by metrics handlers.
 
-Ví dụ, đặt tracing sampling probability xuống 10% có thể giảm số trace được export, nhưng metrics vẫn ghi nhận request nếu meter handler đang hoạt động. Nếu heap tăng do hàng nghìn URI tag hoặc hàng chục bucket trên mỗi Timer, giảm trace sampling không giải quyết nguyên nhân đó.
+For instance, setting tracing sampling probability to 10% lowers exported trace volume, yet metrics still record requests while the meter handler is active. If heap grows due to thousands of URI tags or dozens of buckets per Timer, lowering trace sampling does not address that cause.
 
-Tương tự, Timer.Sample chỉ lưu mốc thời gian bắt đầu và dừng phép đo vào Timer được chọn. Tạo một sample cục bộ cho mỗi operation thường không tạo meter mới. Meter mới xuất hiện khi tên hoặc tag identity thay đổi, hoặc khi code đăng ký metric động.
+Similarly, `Timer.Sample` only records a start timestamp and stops the measurement onto a chosen Timer. Creating a local sample per operation generally does not create new meters. New meters appear when names or tag identities change, or when code dynamically registers metrics.
 
-## Quy trình điều tra theo từng bước
+## Step-by-step investigation workflow
 
-### 1. Xác định heap tăng ở đâu
+### 1. Identify where heap is growing
 
-So sánh heap trước và sau khi tải tăng. Dùng heap dump hoặc profiler để xem số lượng Meter, Timer, histogram state, tag values và object liên quan đến registry. Nếu số meter tăng cùng số request hoặc tenant, ưu tiên điều tra tag động.
+Compare heap before and after load increases. Use a heap dump or profiler to inspect counts of `Meter`, `Timer`, histogram state, tag values, and registry-related objects. If meter count grows alongside request or tenant count, prioritize investigating dynamic tags.
 
-Không chỉ nhìn tổng heap. Xem object count, retained size và đường tham chiếu từ MeterRegistry để xác định registry đang giữ meter nào.
+Do not look only at total heap. Inspect object counts, retained sizes, and reference paths from `MeterRegistry` to identify which meters the registry is holding.
 
-### 2. Đếm meter identity
+### 2. Count meter identities
 
-Trong môi trường phát triển hoặc diagnostic có kiểm soát, có thể quan sát số meter:
+In a development environment or controlled diagnostics, observe meter counts:
 
 ~~~java
 int meterCount = registry.getMeters().size();
 ~~~
 
-Đếm số meter theo tên và tag key/value, nhưng không log toàn bộ giá trị có thể chứa ID hoặc dữ liệu nhạy cảm. Có thể tổng hợp số lượng giá trị khác nhau theo từng tag key để tìm chiều tăng nhanh.
+Count meters by name and tag key/value, without logging full values that may contain IDs or sensitive data. You can tally distinct value counts per tag key to find rapidly growing dimensions.
 
-Actuator /actuator/metrics giúp xem tên meter và các tag có sẵn trong registry. Endpoint này cần được bảo vệ và chỉ dùng ở môi trường được phép; không expose rộng rãi để debug cardinality.
+Actuator `/actuator/metrics` helps inspect meter names and available tags in the registry. Protect this endpoint and use it only in authorized environments; do not expose it broadly to debug cardinality.
 
-### 3. Ước lượng histogram expansion
+### 3. Estimate histogram expansion
 
-Với từng Timer hoặc DistributionSummary:
+For each Timer or DistributionSummary:
 
-- Ghi lại số tổ hợp tag thực tế.
-- Đếm bucket boundaries được export.
-- Cộng count và sum series.
-- Xác định client-side percentile có được bật thêm không.
-- Xác định expiry và buffer length.
+- Record the actual number of tag combinations.
+- Count exported bucket boundaries.
+- Add count and sum series.
+- Check whether client-side percentiles are also enabled.
+- Check expiry and buffer length.
 
-Ước lượng series giúp nhận ra một metric histogram có thể lớn hơn nhiều lần so với Counter. So sánh với số series thật ở endpoint hoặc backend.
+Estimating series counts reveals how a single histogram metric can be many times larger than a Counter. Compare with actual series counts at the endpoint or backend.
 
-### 4. Tắt thử histogram trên một metric trong canary
+### 4. Test disabling histograms on one metric in canary
 
-Trong một instance canary hoặc môi trường thử nghiệm, tắt publishPercentileHistogram cho một metric nghi ngờ, giữ nguyên tải và tag. So sánh heap, GC, scrape response size, export duration và dữ liệu SLO. Không tắt histogram toàn hệ thống trước khi xác nhận dashboard và alert không phụ thuộc bucket đó.
+In a canary instance or test environment, turn off `publishPercentileHistogram` for one suspected metric while keeping load and tags unchanged. Compare heap, GC, scrape response size, export duration, and SLO data. Do not disable histograms system-wide before confirming dashboards and alerts do not depend on those buckets.
 
-### 5. Chuẩn hóa tag trước khi giảm bucket
+### 5. Normalize tags before reducing buckets
 
-Nếu meter identity tăng do raw URI, user ID hoặc request ID, sửa tag trước. Giảm bucket trong khi vẫn có hàng chục nghìn tổ hợp tag chỉ làm chậm tốc độ tăng; không loại bỏ nguyên nhân.
+If meter identities grow due to raw URIs, user IDs, or request IDs, fix tags first. Reducing buckets while tens of thousands of tag combinations still exist only slows growth; it does not remove the cause.
 
-### 6. Giảm thống kê chỉ ở meter cần thiết
+### 6. Reduce statistics only on non-critical meters
 
-Giữ histogram và SLO boundary cho latency quan trọng. Với metric ít được truy vấn, có thể chỉ giữ count/total hoặc dùng ít boundary hơn. Điều chỉnh min/max, expiry và buffer theo yêu cầu thực tế rồi kiểm tra lại percentile.
+Keep histograms and SLO boundaries for critical latencies. For rarely queried metrics, keeping only count/total or using fewer boundaries may suffice. Tune min/max, expiry, and buffers to real requirements and re-verify percentiles.
 
-### 7. Xác định chậm ở recording, serialization hay network
+### 7. Identify whether slowness is in recording, serialization, or network
 
-Profile code khi ghi meter; đo thời gian endpoint scrape; theo dõi thời gian export và response từ Collector. Sửa đúng lớp gây chậm. Không dùng một timeout chung để xử lý mọi loại độ trễ.
+Profile code while recording meters; measure scrape endpoint timing; track export duration and Collector responses. Fix the exact layer causing slowness. Do not rely on one blanket timeout to handle every type of latency.
 
-## Ví dụ truy vấn Prometheus cho histogram
+## Example Prometheus query for histograms
 
-Khi Timer được export thành classic histogram, có thể tính p95 bằng cách aggregate bucket trước rồi mới tính quantile:
+When a Timer is exported as a classic histogram, compute p95 by aggregating buckets before calculating quantiles:
 
 ~~~promql
 histogram_quantile(
@@ -385,44 +385,44 @@ histogram_quantile(
 )
 ~~~
 
-Tên metric thực tế phụ thuộc naming convention của registry và phiên bản. Kiểm tra endpoint /actuator/prometheus trước khi dùng query. Không aggregate các client-side percentile series bằng cách lấy trung bình p95 của từng pod; kết quả đó không phải p95 toàn hệ thống.
+Actual metric names depend on the registry's naming convention and version. Check `/actuator/prometheus` before deploying queries. Do not aggregate client-side percentile series by averaging per-pod p95 values; the result is not the system-wide p95.
 
-Nếu chỉ cần SLO, có thể alert trực tiếp trên bucket boundary đã chọn thay vì xuất nhiều percentile hoặc bucket không được sử dụng.
+If only SLO compliance is needed, alert directly on the chosen bucket boundary instead of exporting unused percentiles or buckets.
 
-## Những lỗi thường gặp
+## Common mistakes
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Heap tăng theo lượng request | Tag chứa request ID, user ID hoặc raw URI | Dùng route template và tập tag hữu hạn |
-| Meter count không giảm | Registry giữ meter identity đã đăng ký | Loại tag động; không tạo meter theo request |
-| Một Timer tạo nhiều series | Percentile histogram và nhiều bucket | Giảm boundary, giới hạn miền giá trị hoặc bỏ histogram nếu không cần |
-| p95 giữa các pod không có ý nghĩa khi gộp | Dùng client-side percentile | Dùng histogram bucket có thể aggregate |
-| Scrape endpoint trả rất chậm | Nhiều meter hoặc histogram series | Giảm cardinality và số bucket; đo response size |
-| Push export timeout | Batch lớn, network/backend chậm hoặc export quá thường xuyên | Phân biệt serialization và transport; điều chỉnh step/timeout có căn cứ |
-| Giảm trace sampling nhưng heap không giảm | Metrics cardinality/histogram vẫn giữ nguyên | Điều tra MeterRegistry và distribution config |
-| Filter cardinality làm mất metric | Ngưỡng bị vượt và meter mới bị deny | Sửa tag source; theo dõi việc bị từ chối |
-| Max/percentile dao động sau khi đổi buffer | Cửa sổ thống kê đã thay đổi | Kiểm tra expiry/buffer và xác nhận semantics |
-| Chỉ một instance tăng heap | Cấu hình tag hoặc tải khác nhau giữa replica | So sánh route, tenant distribution và config hiệu lực |
+| Heap grows with request volume | Tags contain request ID, user ID, or raw URI | Use route templates and finite tag sets |
+| Meter count never drops | Registry retains registered meter identities | Remove dynamic tags; do not create meters per request |
+| One Timer spawns many series | Percentile histograms and many buckets | Reduce boundaries, bound value range, or drop histograms if unneeded |
+| Cross-pod p95 is meaningless when combined | Using client-side percentiles | Use aggregable histogram buckets |
+| Scrape endpoint responds very slowly | Too many meters or histogram series | Reduce cardinality and bucket counts; measure response size |
+| Push export timeouts | Large batches, slow network/backend, or overly frequent exports | Separate serialization from transport; tune step/timeout with evidence |
+| Lowering trace sampling does not shrink heap | Metrics cardinality/histograms remain unchanged | Inspect `MeterRegistry` and distribution config |
+| Cardinality filter drops metrics | Threshold exceeded and new meters denied | Fix tag source; monitor rejections |
+| Max/percentiles fluctuate after changing buffers | Statistics window changed | Check expiry/buffer and verify semantics |
+| Only one instance shows heap growth | Different tag profile or traffic across replicas | Compare routes, tenant distribution, and effective config |
 
-## Checklist khắc phục
+## Remediation checklist
 
-- [ ] Đã phân biệt heap của ứng dụng, số meter và số time series ở backend.
-- [ ] Đã tìm tag có số giá trị tăng theo request.
-- [ ] URI dùng route template; ID và trace ID không nằm trong metric tag.
-- [ ] Meter có tên và tag identity ổn định, được đăng ký một lần và tái sử dụng.
-- [ ] Đã tính số tổ hợp tag cho metric có nhiều chiều.
-- [ ] Đã đếm bucket và percentile được xuất cho Timer/DistributionSummary.
-- [ ] Chỉ bật histogram ở metric cần percentile aggregation hoặc SLO.
-- [ ] Min/max expected value phản ánh miền nghiệp vụ thực tế.
-- [ ] SLO boundary có số lượng nhỏ và gắn với alert/dashboard cụ thể.
-- [ ] Expiry và buffer length phù hợp với nhu cầu thống kê.
-- [ ] MeterFilter chỉ làm hàng rào bảo vệ, không thay thế chuẩn hóa tag.
-- [ ] Đã phân biệt recording, serialization và transport latency.
-- [ ] Đã phân biệt push registry step với Prometheus scrape interval.
-- [ ] Không nhầm tracing sampling với metrics histogram hoặc cardinality.
-- [ ] Đã xác minh thay đổi trong canary trước khi áp dụng rộng.
+- [ ] Distinguished application heap, meter count, and backend time series count.
+- [ ] Found tags whose value counts grow with requests.
+- [ ] URIs use route templates; IDs and trace IDs are excluded from metric tags.
+- [ ] Meters have stable names and tag identities, registered once and reused.
+- [ ] Calculated tag combination counts for multi-dimensional metrics.
+- [ ] Counted exported buckets and percentiles for Timers/DistributionSummaries.
+- [ ] Enabled histograms only on metrics needing percentile aggregation or SLOs.
+- [ ] Min/max expected values reflect real domain ranges.
+- [ ] SLO boundaries are few and tied to concrete alerts/dashboards.
+- [ ] Expiry and buffer length match statistical requirements.
+- [ ] `MeterFilter` acts only as a guardrail, not a substitute for tag normalization.
+- [ ] Distinguished recording, serialization, and transport latency.
+- [ ] Distinguished push registry step from Prometheus scrape interval.
+- [ ] Did not confuse tracing sampling with metrics histograms or cardinality.
+- [ ] Verified changes in canary before broad rollout.
 
-## Tài liệu tham khảo
+## References
 
 - [Micrometer Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html)
 - [Micrometer Meter Filters](https://docs.micrometer.io/micrometer/reference/concepts/meter-filters.html)
@@ -430,4 +430,4 @@ Nếu chỉ cần SLO, có thể alert trực tiếp trên bucket boundary đã 
 - [Spring Boot Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html)
 - [Prometheus Histograms](https://prometheus.io/docs/practices/histograms/)
 
-Khi heap tăng hoặc export chậm, hãy đo số meter identity, số tổ hợp tag và số bucket trước khi điều chỉnh sampling hay timeout. Chuẩn hóa tag động là cách xử lý cardinality; giới hạn histogram, miền giá trị và cửa sổ thống kê là cách giảm chi phí phân phối. Sau cùng, xác định độ trễ nằm ở recording, serialization hay transport để thay đổi đúng thành phần và vẫn giữ được số đo cần cho SLO.
+When heap grows or exports slow down, measure meter identities, tag combinations, and bucket counts before adjusting sampling or timeouts. Normalizing dynamic tags addresses cardinality; bounding histograms, expected ranges, and statistics windows reduces distribution overhead. Finally, pinpoint whether latency lies in recording, serialization, or transport so you adjust the right component while preserving the measurements needed for SLOs.

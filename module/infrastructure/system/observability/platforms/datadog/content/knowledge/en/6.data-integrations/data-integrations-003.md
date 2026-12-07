@@ -1,82 +1,82 @@
-# Cấu trúc init_config, instances và quyền truy cập dịch vụ
+# Structure of init_config, instances, and Service Access Permissions
 
-Một integration đã có file cấu hình nhưng chưa chắc đã thu thập được dữ liệu. File có thể đúng cú pháp YAML nhưng sai kiểu `instances`; Agent có thể kết nối được cổng nhưng tài khoản không được đọc thông tin cần thiết; một nguồn thành công còn nguồn khác lỗi.
+An integration may already have a configuration file without collecting data yet. The file might be valid YAML syntax yet have the wrong `instances` type; the Agent might connect to the port yet the account lacks permission to read the needed information; one source succeeds while another fails.
 
-Trong các integration kiểu Agent check của Datadog, hai phần thường gặp là `init_config` và `instances`. Hiểu đúng cấu trúc giúp bạn biết cấu hình nào áp dụng ở cấp integration, nguồn nào được kiểm tra và thông tin xác thực nào cần được cấp.
+In Datadog Agent check integrations, two common sections are `init_config` and `instances`. Understanding the structure properly helps you know which settings apply at the integration level, which sources are checked, and which credentials must be granted.
 
-Bài học tập trung vào cấu hình check đọc dịch vụ và các lớp truy cập liên quan. Integration cloud, SDK ứng dụng hoặc pipeline logs có thể có mô hình khác; không áp dụng một schema YAML cho mọi loại tích hợp Datadog.
+This lesson focuses on configuring checks that read services and the related access layers. Cloud integrations, application SDKs, or log pipelines may follow different models; do not apply a single YAML schema to every Datadog integration type.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt cấu hình cấp integration với danh sách instance.
-- Viết một cấu trúc YAML đúng kiểu và đúng phạm vi nguồn.
-- Giải thích vì sao tham số được hỗ trợ phụ thuộc integration và phiên bản.
-- Tách API key Datadog khỏi thông tin xác thực dịch vụ nguồn.
-- Kiểm tra các lớp mạng, TLS, xác thực và quyền đọc dữ liệu.
-- Quản lý secret bằng cơ chế phù hợp thay vì đưa trực tiếp vào mã nguồn.
-- Xác nhận từng instance thu thập và chuyển tiếp được dữ liệu.
+- Distinguish integration-level configuration from the instance list.
+- Write a YAML structure with the right types and source scope.
+- Explain why supported parameters depend on the integration and version.
+- Separate the Datadog API key from source service credentials.
+- Inspect networking, TLS, authentication, and data-read permission layers.
+- Manage secrets using an appropriate mechanism instead of putting them directly in source code.
+- Confirm each instance collects and forwards data.
 
-Bạn nên biết YAML dùng thụt lề, mapping và sequence. Không cần có quyền quản trị cơ sở dữ liệu để làm bài tập tư duy.
+You should know that YAML uses indentation, mappings, and sequences. Database admin privileges are not required for the reasoning exercises.
 
-## 2. Mô hình cấu hình cơ bản
+## 2. Basic configuration model
 
-Một file integration thường có hình dạng:
+An integration file typically has this shape:
 
 ```yaml
 init_config: {}
 
 instances:
-  - # Cấu hình nguồn thứ nhất theo schema của integration.
-    # Các trường cụ thể được khai báo ở đây.
+  - # Configuration for the first source according to the integration's schema.
+    # Specific fields are declared here.
 ```
 
-Ví dụ trên chỉ biểu diễn cấu trúc, chưa đủ cấu hình một nguồn thực tế.
+The example above only illustrates structure and is not enough to configure a real source.
 
-Có thể hình dung:
+Visualized:
 
 ```mermaid
 flowchart TD
-    F[File hoặc nguồn cấu hình integration] --> I[init_config: cấu hình cấp integration]
-    F --> L[instances: danh sách nguồn]
+    F[Integration file or config source] --> I[init_config: integration-level configuration]
+    F --> L[instances: list of sources]
     L --> A[Instance A]
     L --> B[Instance B]
-    A --> S1[Dịch vụ hoặc endpoint A]
-    B --> S2[Dịch vụ hoặc endpoint B]
-    A --> D[Dữ liệu và trạng thái riêng]
+    A --> S1[Service or endpoint A]
+    B --> S2[Service or endpoint B]
+    A --> D[Individual data and status]
     B --> D
 ```
 
-Mỗi integration định nghĩa các trường và hành vi của nó. Không tự chuyển một trường từ `instances` lên `init_config` chỉ để giảm lặp, nếu integration không hỗ trợ cách đó.
+Each integration defines its own fields and behavior. Do not move a field from `instances` up into `init_config` just to reduce repetition if the integration does not support it that way.
 
-## 3. init_config: cấu hình ở cấp integration
+## 3. init_config: integration-level configuration
 
-`init_config` thường là một mapping chứa những lựa chọn cấp integration được check định nghĩa. Với nhiều cấu hình đơn giản, nó có thể để rỗng:
+`init_config` is usually a mapping containing integration-level options defined by the check. For many simple configurations, it can be left empty:
 
 ```yaml
 init_config: {}
 ```
 
-Điều này không có nghĩa integration bị tắt. Nó chỉ cho biết không có lựa chọn bổ sung được khai báo trong phần đó.
+This does not mean the integration is disabled. It simply indicates no additional options are declared in that section.
 
-### Không phải nơi chứa mọi giá trị dùng chung
+### Not a place to put every shared value
 
-Tên `init_config` dễ khiến người học nghĩ có thể đưa mọi tham số vào đây rồi mỗi instance tự kế thừa. Cách diễn giải đó không đúng cho mọi integration.
+The name `init_config` easily leads learners to think any parameter can be put there and inherited by every instance. That interpretation is not true for all integrations.
 
-Ví dụ, nếu một integration yêu cầu `host`, `username` hoặc một tùy chọn ở từng instance, đặt nó vào `init_config` chưa chắc có tác dụng. Check có thể bỏ qua, báo lỗi hoặc dùng một hành vi khác theo schema.
+For example, if an integration requires `host`, `username`, or an option per instance, placing it in `init_config` will not necessarily work. The check may ignore it, raise an error, or apply different behavior per the schema.
 
-Hãy đối chiếu file cấu hình mẫu và yêu cầu của đúng integration, đúng phiên bản. Một tùy chọn tồn tại trong integration A không tự có trong integration B.
+Cross-check the sample configuration file and requirements of the exact integration and exact version. An option existing in integration A does not automatically exist in integration B.
 
-### Khởi tạo khác kết nối thành công
+### Initialization is not successful connection
 
-Phần cấu hình cấp integration được đọc không chứng minh nguồn truy cập được. Việc kết nối và thu thập vẫn cần xảy ra theo các instance và điều kiện của check.
+The integration-level configuration section being read does not prove the source is reachable. Connection and collection still need to occur per instance and check conditions.
 
-## 4. instances: danh sách cấu hình nguồn
+## 4. instances: list of source configurations
 
-`instances` thường là một sequence. Mỗi phần tử mô tả một nguồn mà integration cần kiểm tra.
+`instances` is usually a sequence. Each element describes a source that the integration should check.
 
-Ví dụ cấu hình Redis đơn giản:
+Simple Redis configuration example:
 
 ```yaml
 init_config: {}
@@ -97,35 +97,35 @@ instances:
       - cache_role:catalog
 ```
 
-Đây là ví dụ cấu trúc với các nguồn giả định. Nếu dịch vụ yêu cầu xác thực, TLS hoặc cấu hình khác, cần bổ sung đúng trường mà phiên bản integration hỗ trợ.
+This is a structural example with hypothetical sources. If the service requires authentication, TLS, or other settings, add the exact fields supported by the integration version.
 
-Hai mục trong danh sách tạo hai cấu hình nguồn khác nhau. Chúng có thể có kết quả thực thi, lỗi và dữ liệu riêng.
+Two items in the list create two distinct source configurations. They can have separate execution results, errors, and data.
 
-### Một nguồn có thể là gì?
+### What can a source be?
 
-Tùy integration, instance có thể mô tả:
+Depending on the integration, an instance may describe:
 
-- Host và port của một dịch vụ.
-- URL của một endpoint.
-- Cơ sở dữ liệu hoặc một phạm vi truy vấn.
-- Socket hoặc một cơ chế kết nối cục bộ.
-- Một đối tượng nguồn theo thiết kế check.
+- Host and port of a service.
+- URL of an endpoint.
+- A database or a query scope.
+- A socket or local connection mechanism.
+- A source object per the check design.
 
-Đừng mặc định mọi integration đều dùng trường tên `host` hoặc `url`. Trường cụ thể và kiểu dữ liệu cần theo schema tương ứng.
+Do not assume every integration uses fields named `host` or `url`. Specific fields and data types must follow the corresponding schema.
 
-### Danh sách rỗng cần được hiểu theo check
+### Empty lists must be understood per check
 
 ```yaml
 instances: []
 ```
 
-Với check cần khai báo nguồn qua danh sách này, danh sách rỗng không tự tạo một nguồn để thu thập. Một số integration hoặc cơ chế discovery có cách cung cấp cấu hình khác; cần biết nguồn instance thực tế đến từ đâu.
+For checks requiring sources declared via this list, an empty list does not automatically create a source to collect from. Some integrations or discovery mechanisms supply configuration differently; you must know where actual instances come from.
 
-File có phần logs được cấu hình cũng không tự tạo instance metrics. Các pipeline có thể được khai báo và hoạt động riêng.
+A file containing a configured `logs` section also does not automatically create metric instances. Pipelines can be declared and operate independently.
 
-## 5. Đúng YAML chưa đủ, cần đúng schema
+## 5. Valid YAML is not enough; it must match the schema
 
-Ví dụ sau có thể được parser YAML đọc như một mapping:
+The following example may be parsed by a YAML parser as a mapping:
 
 ```yaml
 instances:
@@ -133,7 +133,7 @@ instances:
   port: 6379
 ```
 
-Nhưng nếu integration yêu cầu `instances` là danh sách, cấu trúc đó không đúng kiểu. Cần dấu `-` cho phần tử:
+However, if the integration requires `instances` to be a list, that structure is the wrong type. A `-` is needed for the element:
 
 ```yaml
 instances:
@@ -141,22 +141,22 @@ instances:
     port: 6379
 ```
 
-### Những điểm cần kiểm tra
+### Points to verify
 
-| Điểm | Lỗi thường gặp | Hướng kiểm tra |
+| Point | Common error | How to check |
 | --- | --- | --- |
-| Thụt lề | `tags` nằm nhầm ngoài instance | Xem quan hệ mapping và sequence |
-| Kiểu dữ liệu | Truyền chuỗi khi trường yêu cầu boolean hoặc danh sách | Theo kiểu của schema, không dựa vào ép kiểu ngầm |
-| Tên trường | Dùng tùy chọn của integration khác | Đối chiếu đúng check và phiên bản |
-| Vị trí trường | Đặt tham số instance vào `init_config` | Kiểm tra phạm vi được định nghĩa |
-| Nguồn cấu hình | Sửa file trên host nhưng Agent container không thấy file | Kiểm tra mount hoặc cơ chế phân phối |
-| Giá trị trùng | Cùng nguồn được khai báo thủ công và qua discovery | Kiểm tra các instance Agent thực sự nhận diện |
+| Indentation | `tags` accidentally placed outside the instance | Inspect mapping and sequence relationships |
+| Data type | Passing a string when a boolean or list is required | Follow schema types; do not rely on implicit casting |
+| Field name | Using options from a different integration | Cross-check the exact check and version |
+| Field placement | Putting an instance parameter into `init_config` | Check the defined scope |
+| Config source | Editing file on host while Agent container does not see it | Check mounts or distribution mechanism |
+| Duplicate values | Same source declared both manually and via discovery | Check instances actually recognized by Agent |
 
-Không chỉ sửa đến khi YAML parser hết lỗi. Cần xác nhận Agent nhận diện đúng instance và check đọc được nguồn.
+Do not stop fixing just because the YAML parser stops throwing errors. Confirm the Agent recognizes the right instances and the check reads the source.
 
-## 6. Ví dụ quyền truy cập với một nguồn cơ sở dữ liệu
+## 6. Access permission example with a database source
 
-Một phần cấu hình PostgreSQL có thể có dạng:
+Part of a PostgreSQL configuration might look like:
 
 ```yaml
 init_config: {}
@@ -173,273 +173,273 @@ instances:
       - database_role:application
 ```
 
-Ví dụ chỉ minh họa cấu trúc và tham chiếu secret; không phải bộ hướng dẫn cấp quyền hoàn chỉnh. Những khả năng quan sát bổ sung, phiên bản PostgreSQL và integration có thể yêu cầu cấu hình hoặc quyền khác.
+This example only illustrates structure and secret referencing; it is not a complete permission-granting guide. Additional observability features, PostgreSQL versions, and integrations may require different configurations or permissions.
 
-`ENC[postgres_monitor_password]` là hình dạng tham chiếu theo cơ chế secret được Agent hỗ trợ. Nó chỉ hoạt động khi secret backend và quyền liên quan đã được cấu hình phù hợp. Viết chuỗi đó vào file không tự tạo secret hay một cơ chế giải mã.
+`ENC[postgres_monitor_password]` is a reference format per the Agent's supported secret mechanism. It only works when a secret backend and related permissions have been properly configured. Writing that string into a file does not create a secret or a decryption mechanism.
 
-### API key không phải mật khẩu cơ sở dữ liệu
+### API key is not a database password
 
 ```text
-Agent → cơ sở dữ liệu:
-Dùng thông tin xác thực và quyền của dịch vụ nguồn.
+Agent → database:
+Uses credentials and permissions of the source service.
 
 Agent → Datadog:
-Dùng thông tin xác thực và endpoint Datadog tương ứng.
+Uses corresponding Datadog credentials and endpoint.
 ```
 
-Nếu check báo lỗi đăng nhập PostgreSQL, cần kiểm tra tài khoản nguồn. Không thay API key Datadog để sửa một lỗi xác thực ở cơ sở dữ liệu.
+If the check reports a PostgreSQL login error, inspect the source account. Do not rotate the Datadog API key to fix a database authentication error.
 
-Application key dùng cho các API Datadog yêu cầu loại key đó cũng không thay thế mật khẩu dịch vụ nguồn.
+An Application key used for Datadog APIs requiring that key type also does not substitute for a source service password.
 
-## 7. Các lớp truy cập cần kiểm tra
+## 7. Access layers to inspect
 
-Kết nối thành công phụ thuộc nhiều lớp:
+Successful connection depends on multiple layers:
 
 ```text
-Tiến trình Agent
-→ quyền đọc cấu hình và lấy secret
-→ đường mạng hoặc socket
-→ thiết lập kết nối bảo mật nếu có
-→ xác thực vào nguồn
-→ được phép thực hiện thao tác thu thập
-→ nhận và diễn giải dữ liệu
+Agent process
+→ permission to read config and retrieve secrets
+→ network path or socket
+→ establish secure connection if applicable
+→ authenticate to source
+→ authorized to run collection operations
+→ receive and interpret data
 ```
 
-| Lớp | Câu hỏi cần trả lời | Ví dụ lỗi |
+| Layer | Question to answer | Example failure |
 | --- | --- | --- |
-| Cấu hình và secret | Tài khoản chạy Agent có đọc được cấu hình và lấy đúng secret không? | Thiếu quyền đọc hoặc tham chiếu secret sai |
-| Mạng | Agent có tới được địa chỉ nguồn từ môi trường của nó không? | DNS, firewall, network policy hoặc port không đúng |
-| TLS | Tên máy chủ, chứng chỉ và cấu hình tin cậy có phù hợp không? | Chứng chỉ không được tin cậy hoặc tên không khớp |
-| Xác thực | Nguồn có chấp nhận danh tính không? | Sai tài khoản, mật khẩu hết hiệu lực hoặc cơ chế xác thực không khớp |
-| Phân quyền | Danh tính được phép đọc những trạng thái cần thiết không? | Kết nối được nhưng truy vấn hoặc lệnh bị từ chối |
-| Dữ liệu | Nguồn có phát thông tin theo điều kiện integration cần không? | Tính năng nguồn chưa bật hoặc dữ liệu không thuộc phạm vi được cấp |
+| Config and secret | Can the Agent account read config and retrieve the right secret? | Missing read permission or wrong secret reference |
+| Network | Can the Agent reach the source address from its environment? | DNS, firewall, network policy, or wrong port |
+| TLS | Do hostname, certificate, and trust configuration match? | Untrusted certificate or hostname mismatch |
+| Authentication | Does the source accept the identity? | Wrong account, expired password, or auth mechanism mismatch |
+| Authorization | Is the identity allowed to read the needed status? | Connected but query or command denied |
+| Data | Does the source emit info matching integration conditions? | Source feature not enabled or data outside granted scope |
 
-Đây là các lớp lập luận, không phải ánh xạ chắc chắn từ một mã lỗi sang một nguyên nhân. Đọc thông báo cùng ngữ cảnh check và đường kết nối.
+These are reasoning layers, not a deterministic mapping from one error code to one root cause. Read messages alongside check context and connection path.
 
-## 8. Cấp quyền theo thao tác thực tế của integration
+## 8. Grant permissions according to actual integration operations
 
-Một tài khoản quan sát nên có quyền cần thiết cho các phép thu thập được sử dụng. Không cấp quyền quản trị toàn dịch vụ chỉ vì check đầu tiên báo thiếu quyền.
+An observability account should have the permissions needed for the collection operations used. Do not grant full service admin privileges just because the first check reports missing permissions.
 
-Quy trình phù hợp:
+Appropriate workflow:
 
-1. Xác định dữ liệu và khả năng của integration cần bật.
-2. Liệt kê thao tác nguồn mà những khả năng đó yêu cầu.
-3. Dùng yêu cầu chính thức cho đúng phiên bản nguồn và integration.
-4. Cấp quyền cho danh tính quan sát theo phạm vi đã xác định.
-5. Kiểm tra kết quả và bổ sung có căn cứ nếu còn thiếu.
-6. Ghi lại người sở hữu và quy trình thay thông tin xác thực.
+1. Identify the data and integration features to enable.
+2. List the source operations those features require.
+3. Use official requirements for the exact source and integration versions.
+4. Grant permissions to the observability identity within the identified scope.
+5. Verify results and supplement with justification if still missing.
+6. Document the owner and credential rotation procedure.
 
-### “Read-only” cần được cụ thể hóa
+### "Read-only" needs to be specific
 
-Một nhãn “read-only” chung có thể không đủ để đọc các view trạng thái hoặc lệnh quản trị dạng quan sát. Ngược lại, một quyền đọc rộng có thể cho phép truy cập dữ liệu nghiệp vụ không cần thiết.
+A generic "read-only" label may be insufficient to read status views or observability-style admin commands. Conversely, broad read access might expose unnecessary business data.
 
-Cần xác định quyền trên những view, lệnh hoặc endpoint cụ thể theo integration. Một tính năng thu thập sâu hơn có thể cần phạm vi khác với metrics cơ bản.
+Permissions must be defined on the specific views, commands, or endpoints per integration. Deeper collection features may need a different scope than basic metrics.
 
-Không suy ra mọi thao tác có dạng truy vấn đều không có tác động. Truy vấn hoặc lệnh quan sát vẫn sử dụng tài nguyên và có thể có đặc tính riêng theo nguồn.
+Do not assume every query-like operation has zero impact. Observability queries or commands still consume resources and can have source-specific characteristics.
 
-### Tài khoản quan sát khác tài khoản ứng dụng
+### Observability account differs from application account
 
-Sử dụng danh tính phù hợp cho quan sát giúp quản lý trách nhiệm và thay secret mà ít phụ thuộc vào tài khoản nghiệp vụ. Thiết kế cụ thể cần phù hợp với chính sách của tổ chức và khả năng dịch vụ.
+Using an appropriate identity for observability helps manage accountability and secret rotation with minimal dependency on business accounts. Exact design should align with organizational policies and service capabilities.
 
-Không dùng tài khoản cá nhân làm phụ thuộc lâu dài mà không có kế hoạch sở hữu, thay quyền hoặc bàn giao.
+Do not rely on personal accounts as long-term dependencies without an ownership, permission-change, or handover plan.
 
-## 9. Mạng phải được kiểm tra từ nơi Agent thực sự chạy
+## 9. Network must be tested from where the Agent actually runs
 
-Máy cá nhân kết nối được nguồn không chứng minh container Agent kết nối được. Hai môi trường có thể khác DNS, network policy, proxy và tài khoản.
+A personal laptop reaching a source does not prove an Agent container can reach it. The two environments may differ in DNS, network policies, proxies, and accounts.
 
-Đặc biệt với `localhost`:
+Especially with `localhost`:
 
 ```text
-Agent chạy trên host:
-localhost thường trỏ tới host trong network namespace đó.
+Agent running on host:
+localhost usually points to the host in that network namespace.
 
-Agent ở container riêng:
-localhost trỏ tới network namespace của container,
-không tự trỏ tới dịch vụ ở container khác.
+Agent in a separate container:
+localhost points to the container's network namespace,
+not automatically to a service in another container.
 ```
 
-Nếu nguồn và Agent ở cùng mạng container, có thể dùng tên dịch vụ theo mô hình triển khai. Nếu nguồn ở host hoặc mạng khác, cần địa chỉ và đường truy cập phù hợp với nền tảng.
+If the source and Agent are in the same container network, you can use the service name per the deployment model. If the source is on the host or another network, use an address and access path appropriate to the platform.
 
-Đừng giải quyết mọi lỗi kết nối bằng cách mở dịch vụ ra Internet. Chỉ cấp đường truy cập cần thiết cho nguồn thu thập và giữ xác thực cùng bảo vệ kết nối phù hợp.
+Do not solve every connectivity error by exposing services to the Internet. Only grant the access path needed for collection while keeping authentication and connection protection intact.
 
-### TLS là một lớp riêng
+### TLS is a separate layer
 
-Một cổng mở không chứng minh TLS được thiết lập đúng. Nếu có lỗi chứng chỉ, kiểm tra trust store, tên máy chủ, thời gian và cấu hình TLS theo nguồn.
+An open port does not prove TLS is configured properly. If there are certificate errors, inspect the trust store, hostname, system clock, and TLS configuration per the source.
 
-Không bỏ xác thực chứng chỉ chỉ để làm check hết lỗi. Cần sửa nguyên nhân và giữ khả năng xác minh đích kết nối.
+Do not disable certificate verification just to make the check stop erroring. Fix the root cause and preserve destination verification.
 
-## 10. Secret trong cấu hình cần có cơ chế rõ ràng
+## 10. Secrets in configuration need a clear mechanism
 
-Các lựa chọn quản lý secret phụ thuộc Agent và môi trường triển khai. Dù dùng cơ chế nào, cần biết:
+Secret management options depend on the Agent and deployment environment. Whichever mechanism is used, you must know:
 
-- Secret được lưu ở đâu?
-- Thành phần nào được phép lấy?
-- Thời điểm lấy và cách cập nhật là gì?
-- Có xuất hiện trong file render, log hoặc output chẩn đoán không?
-- Khi thay secret, tiến trình nào cần nhận lại cấu hình?
+- Where is the secret stored?
+- Which component is allowed to retrieve it?
+- When is it retrieved and how is it updated?
+- Does it appear in rendered files, logs, or diagnostic output?
+- When rotating a secret, which process needs to reload configuration?
 
-Không mặc định một file YAML tự nội suy biến shell:
+Do not assume a YAML file automatically interpolates shell variables:
 
 ```yaml
 password: '${DATABASE_PASSWORD}'
 ```
 
-Nếu không có cơ chế hỗ trợ thay thế, đây có thể vẫn là chuỗi literal. Cần phân biệt nội suy của công cụ triển khai, biến môi trường của tiến trình và cơ chế secret backend của Agent.
+Without a supporting substitution mechanism, this can remain a literal string. Distinguish deployment-tool interpolation, process environment variables, and the Agent's secret backend mechanism.
 
-### Khi thay mật khẩu nguồn
+### When rotating a source password
 
-Phải phối hợp thay giá trị ở nguồn và nơi Agent nhận secret theo quy trình phù hợp. Một cửa sổ không khớp có thể làm check lỗi và tạo khoảng trống dữ liệu.
+You must coordinate updating the value at the source and where the Agent retrieves the secret per an appropriate procedure. A mismatched window can cause the check to fail and create data gaps.
 
-Sau thay đổi, kiểm tra lần thực thi mới và lần thành công mới của đúng instance. Không chỉ xác nhận secret store đã có giá trị mới.
+After the change, verify a fresh execution and fresh success of that exact instance. Do not stop at confirming the secret store holds the new value.
 
-Khi chia sẻ output, dùng tên tham chiếu secret và loại lỗi đã che thông tin nhạy cảm. Không in password, API key hoặc toàn bộ môi trường.
+When sharing output, use secret reference names and redacted error categories. Never print passwords, API keys, or the entire environment.
 
-## 11. Kiểm tra cấu hình, thực thi và kết quả đầu cuối
+## 11. Checking configuration, execution, and end-to-end results
 
-### Bước 1: Agent có nhận diện cấu hình không?
+### Step 1: Does the Agent recognize the configuration?
 
-Trên triển khai Linux phù hợp, có thể xem:
+On an appropriate Linux deployment, you can check:
 
 ```bash
 sudo datadog-agent configcheck
 ```
 
-Kiểm tra integration và instance đã được nhận diện đúng chưa. Cách gọi lệnh và nơi xem cấu hình khác nhau theo môi trường.
+Check whether the integration and instances were recognized properly. Command invocation and where to inspect configuration vary by environment.
 
-Nếu thiếu instance, kiểm tra vị trí file, mount, cú pháp, schema hoặc cơ chế discovery. File tồn tại trong repository chưa chứng minh Agent đang đọc nó.
+If an instance is missing, inspect file path, mounts, syntax, schema, or discovery mechanism. A file existing in a repository does not prove the Agent is reading it.
 
-### Bước 2: instance có thực thi thành công không?
+### Step 2: Do instances execute successfully?
 
 ```bash
 sudo datadog-agent status
 ```
 
-Đọc từng instance:
+Read per instance:
 
-- Lần thực thi gần nhất.
-- Lần thành công gần nhất.
-- Error hoặc warning liên quan.
-- Loại dữ liệu thực tế được tạo.
+- Most recent run.
+- Most recent success.
+- Related errors or warnings.
+- Actual data types produced.
 
-Nếu có hai nguồn, kiểm tra cả hai. Một nguồn tốt không làm mất ý nghĩa lỗi của nguồn còn lại.
+If there are two sources, check both. One healthy source does not negate an error on the other source.
 
-### Bước 3: dùng một lần chạy thủ công nếu phù hợp
+### Step 3: Use a manual run when appropriate
 
-Ví dụ với integration Redis được hỗ trợ trong triển khai:
+For example, with the Redis integration supported in the deployment:
 
 ```bash
 sudo datadog-agent check redisdb
 ```
 
-Lệnh check thực thi hoạt động thu thập; nó có thể gửi lệnh hoặc truy vấn tới nguồn. Chỉ dùng theo phạm vi kiểm tra phù hợp và không lặp liên tục thiếu mục đích.
+The `check` command executes collection activity; it may send commands or queries to the source. Use only within an appropriate testing scope and do not repeat continuously without purpose.
 
-Kết quả thủ công giúp khoanh vùng nhưng chưa chứng minh lịch chạy và pipeline chuyển tiếp của Agent đang vận hành đã hoàn tất.
+Manual results help isolate issues but do not prove the scheduled runs and forwarding pipeline of the running Agent have completed.
 
-### Bước 4: xác nhận dữ liệu tại Datadog
+### Step 4: Confirm data in Datadog
 
-Chọn đúng organization, site, khoảng thời gian và tag của instance. Tìm dữ liệu mới của nguồn, không chỉ một biểu đồ còn giá trị cũ.
+Select the right organization, site, time range, and instance tags. Look for fresh data from the source, not just a chart still showing old values.
 
-Check thu thập thành công nhưng dữ liệu chưa hiện có thể cần kiểm tra chuyển tiếp, quyền xem, bộ lọc hoặc độ trễ. Tiếp tục theo từng chặng thay vì cấp thêm quyền nguồn không có căn cứ.
+If the check collects successfully yet data does not appear, you may need to check forwarding, view permissions, filters, or latency. Continue hop by hop instead of granting extra source permissions without evidence.
 
-## 12. Tải lên dịch vụ nguồn
+## 12. Load on the source service
 
-Một integration có thể thực hiện nhiều thao tác mỗi chu kỳ. Khi tăng số instance hoặc giảm khoảng thu thập, tải quan sát lên nguồn có thể tăng.
+An integration may execute multiple operations per cycle. Increasing the number of instances or shortening the collection interval can increase observability load on the source.
 
-Ví dụ giả định mỗi instance thực hiện 4 thao tác trong một chu kỳ 15 giây. Với 3 instance và giả định các chu kỳ tương đương:
+Suppose each instance executes 4 operations in a 15-second cycle. With 3 instances and assuming comparable cycles:
 
 ```text
-Số thao tác trung bình theo giây = 4 × 3 / 15 = 0,8
+Average operations per second = 4 × 3 / 15 = 0.8
 ```
 
-Đây chỉ là ước lượng đơn giản. Nó chưa phản ánh chi phí mỗi thao tác, đợt chạy dồn, retry hoặc truy vấn bổ sung. Một truy vấn đắt có thể quan trọng hơn nhiều truy vấn rẻ.
+This is only a simple estimate. It does not reflect per-operation cost, bursty runs, retries, or additional queries. One expensive query can matter more than many cheap queries.
 
-Trước khi mở rộng, xác nhận metrics nào cần thiết, chu kỳ nào đáp ứng freshness và nguồn có chịu được tải không. Không bật mọi khả năng bổ sung chỉ vì chúng có trong file mẫu.
+Before scaling up, confirm which metrics are needed, which interval meets freshness requirements, and whether the source can handle the load. Do not enable every extra feature just because it is in the sample file.
 
-Tag của instance cũng cần chọn lọc. Dùng những giá trị mô tả nguồn ổn định; không thêm user ID hoặc request ID vào mọi metric integration.
+Instance tags should also be selective. Use values describing stable source properties; do not add user IDs or request IDs to every integration metric.
 
-## 13. Tình huống: kết nối được nhưng không đọc đủ dữ liệu
+## 13. Scenario: Connected successfully but cannot read enough data
 
-Một instance cơ sở dữ liệu đăng nhập thành công nhưng một phần phép thu thập bị từ chối. Người vận hành muốn cấp quyền quản trị toàn bộ nguồn để xử lý nhanh.
+A database instance logs in successfully, yet part of the collection operations is denied. The operator wants to grant full admin privileges on the source for a quick fix.
 
-Cách kiểm tra có căn cứ:
+Evidence-based inspection method:
 
-1. Xác định thao tác hoặc thông tin nào bị từ chối.
-2. Kiểm tra khả năng đó có cần thiết cho mục tiêu quan sát không.
-3. Đối chiếu yêu cầu quyền theo phiên bản nguồn và integration.
-4. Cấp đúng phạm vi cần thiết qua người có trách nhiệm, hoặc tắt khả năng không cần dùng theo cơ chế hỗ trợ.
-5. Kiểm tra lại instance và dữ liệu mới.
-6. Ghi nhận quyền đã cấp cùng lý do.
+1. Identify which operation or information was denied.
+2. Check whether that capability is needed for the observability goal.
+3. Cross-check permission requirements per source and integration versions.
+4. Grant only the needed scope via the responsible owner, or disable unused features via the supported mechanism.
+5. Re-verify the instance and fresh data.
+6. Document the granted permissions along with the rationale.
 
-Nếu thiếu quyền trên một view trạng thái, không có cơ sở tự mở toàn bộ dữ liệu nghiệp vụ. Nếu nguồn không hỗ trợ một khả năng, tăng quyền cũng không tạo ra khả năng đó.
+If permissions are missing on a status view, there is no basis to automatically open all business data. If the source does not support a capability, increasing permissions will not create that capability.
 
-## 14. Tình huống: hai instance nhưng chỉ thấy một nguồn
+## 14. Scenario: Two instances but only one source is visible
 
-Cấu hình có `cache-a` và `cache-b`. `cache-a` có dữ liệu, `cache-b` không có.
+Configuration has `cache-a` and `cache-b`. `cache-a` has data; `cache-b` does not.
 
-Kiểm tra riêng:
+Inspect separately:
 
-| Câu hỏi | Mục đích |
+| Question | Purpose |
 | --- | --- |
-| `cache-b` có được Agent nhận diện thành instance không? | Phân biệt lỗi tải cấu hình với lỗi thực thi |
-| Agent có kết nối được từ môi trường hiện tại không? | Kiểm tra mạng và địa chỉ |
-| Thông tin xác thực có đúng nguồn không? | Tránh dùng nhầm secret của `cache-a` |
-| Quyền có đủ cho thao tác cần thiết không? | Phân biệt đăng nhập và phân quyền |
-| Tag nguồn có làm hai bộ dữ liệu khó phân biệt không? | Kiểm tra truy vấn và cách định danh |
-| Dữ liệu mới có được chuyển tiếp không? | Xác nhận chặng cuối |
+| Is `cache-b` recognized as an instance by the Agent? | Distinguish config-load failure from execution failure |
+| Can the Agent connect from the current environment? | Check networking and address |
+| Are credentials right for the source? | Avoid mistakenly using `cache-a`'s secret |
+| Are permissions sufficient for needed operations? | Distinguish authentication from authorization |
+| Do source tags make the two datasets hard to separate? | Check queries and identification |
+| Is fresh data being forwarded? | Verify the final hop |
 
-Đừng dùng tên integration ở cấp tổng hoặc dữ liệu của `cache-a` làm bằng chứng `cache-b` khỏe.
+Do not use the integration name at an aggregate level or data from `cache-a` as evidence that `cache-b` is healthy.
 
-## 15. Mẫu ghi nhận một instance
+## 15. Template for recording an instance
 
 ```text
-Integration và phiên bản:
-Nguồn cấu hình:
-Instance / nguồn đích:
-Môi trường và tag:
+Integration and version:
+Configuration source:
+Instance / target source:
+Environment and tags:
 
-Địa chỉ và đường kết nối:
-Cơ chế TLS:
-Danh tính nguồn:
-Tham chiếu secret:
-Những thao tác cần được cấp quyền:
+Address and connection path:
+TLS mechanism:
+Source identity:
+Secret reference:
+Operations requiring permissions:
 
-Chu kỳ và tải dự kiến:
-Lần kiểm tra cấu hình:
-Lần thực thi thành công:
-Dữ liệu mới đã xác nhận:
-Người phụ trách và cách thay secret:
+Cycle and expected load:
+Config check timestamp:
+Successful execution timestamp:
+Fresh data confirmed:
+Owner and secret rotation method:
 ```
 
-Mẫu này là ghi chú vận hành, không phải schema YAML. Không điền giá trị bí mật vào báo cáo.
+This template is an operational note, not a YAML schema. Do not put secret values into the report.
 
-Ghi chú đủ tốt giúp người khác phân biệt lỗi nguồn, lỗi cấu hình và lỗi gửi tới Datadog mà không phải truy tìm tài khoản hoặc hỏi lại toàn bộ bối cảnh.
+A good note helps others distinguish source errors, config errors, and Datadog delivery errors without having to hunt down accounts or re-ask the whole context.
 
-## 16. Bài tập thực hành tư duy
+## 16. Reasoning practice exercise
 
-Bạn nhận một file có `init_config` chứa `host` và `password`, còn `instances` là mapping thay vì danh sách. Agent container không mount thư mục cấu hình mới. Người vận hành kiểm tra kết nối từ laptop thành công rồi kết luận integration có lỗi.
+You receive a file where `init_config` contains `host` and `password`, while `instances` is a mapping instead of a list. The Agent container does not mount the new config directory. The operator successfully tests connectivity from their laptop and concludes the integration has a bug.
 
-Hãy đề xuất thứ tự xử lý:
+Propose the troubleshooting order:
 
-1. Điều gì cần kiểm tra về schema của integration?
-2. Vì sao YAML có thể đọc được nhưng vẫn sai cấu trúc?
-3. Làm sao xác định Agent thực sự nhận file nào?
-4. Vì sao kết nối từ laptop chưa đủ?
-5. Cần kiểm tra những lớp quyền nào của chính Agent?
-6. Bạn sẽ bảo vệ và tham chiếu password ra sao?
-7. Bằng chứng nào xác nhận instance thu thập và gửi dữ liệu thành công?
+1. What needs to be checked regarding the integration's schema?
+2. Why can YAML be readable yet still structurally invalid?
+3. How do you determine which file the Agent actually picks up?
+4. Why is connectivity from a laptop insufficient?
+5. Which permission layers of the Agent itself must be checked?
+6. How would you protect and reference the password?
+7. What evidence confirms the instance collects and sends data successfully?
 
-Bài làm đạt yêu cầu khi sửa đúng cấu trúc theo schema, kiểm tra môi trường thực thi và không dùng quyền quản trị toàn dịch vụ như biện pháp mặc định.
+Your solution meets requirements when it fixes the structure per schema, checks the runtime environment, and does not use full service admin privileges as the default workaround.
 
-## 17. Tự kiểm tra
+## 17. Self-check
 
-1. `init_config` và `instances` khác nhau ở phạm vi nào?
-2. Vì sao không thể tự chuyển mọi tham số dùng chung lên `init_config`?
-3. Một integration có nhiều instance cần được kiểm tra như thế nào?
-4. API key Datadog khác thông tin xác thực nguồn ra sao?
-5. Kết nối, xác thực và phân quyền là ba lớp khác nhau như thế nào?
-6. Vì sao một chuỗi `${...}` hoặc `ENC[...]` chỉ hoạt động khi có cơ chế hỗ trợ đúng?
-7. Những bằng chứng nào phân biệt chưa nhận cấu hình với lỗi khi thực thi?
-8. Chạy check thủ công chứng minh được gì và chưa chứng minh được gì?
-9. Số instance và chu kỳ thu thập ảnh hưởng tải nguồn như thế nào?
+1. In what scope do `init_config` and `instances` differ?
+2. Why can't you arbitrarily move shared parameters up to `init_config`?
+3. How should an integration with multiple instances be inspected?
+4. How does a Datadog API key differ from source credentials?
+5. How are connectivity, authentication, and authorization three distinct layers?
+6. Why does a `${...}` or `ENC[...]` string only work with a proper supporting mechanism?
+7. What evidence distinguishes config not picked up from an execution error?
+8. What does running a manual check prove and what does it not prove?
+9. How do instance count and collection interval affect source load?
 
-Hãy trả lời bằng một nguồn cụ thể và chuỗi kiểm tra từ cấu hình tới dữ liệu mới. Cách tiếp cận này giúp integration vừa có đủ dữ liệu phục vụ vận hành, vừa giữ quyền truy cập và tải thu thập trong phạm vi phù hợp.
+Answer using a concrete source and verification chain from configuration to fresh data. This approach ensures the integration provides sufficient data for operations while keeping access permissions and collection load within appropriate bounds.

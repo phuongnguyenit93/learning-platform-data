@@ -1,52 +1,52 @@
-# publishPercentiles để tính phân vị tại ứng dụng
+# publishPercentiles for Computing Quantiles on the Application Side
 
-Khi theo dõi độ trễ hoặc kích thước dữ liệu, giá trị trung bình thường không đủ để mô tả trải nghiệm thực tế. Một API có thể có thời gian xử lý trung bình 80 ms nhưng một nhóm request vẫn mất vài giây. Percentile giúp nhìn vào phần đuôi của phân phối: p95 là ngưỡng mà khoảng 95% quan sát nằm ở mức bằng hoặc thấp hơn, còn khoảng 5% quan sát nằm phía trên ngưỡng đó.
+When monitoring latency or data size, average values are usually insufficient to describe the real-world experience. An API may have an average processing time of 80 ms while a group of requests still takes several seconds. Percentiles provide visibility into the tail of the distribution: p95 is the threshold at or below which roughly 95% of observations fall, while roughly 5% of observations lie above that threshold.
 
-Micrometer cho phép công bố các phân vị được tính ngay trong ứng dụng bằng publishPercentiles(...). Cấu hình này hữu ích khi cần xem p50, p95 hoặc p99 cho từng meter và từng tập tag. Tuy nhiên, các phân vị tính tại ứng dụng không thể cộng gộp chính xác giữa nhiều instance. Nếu cần một p95 chung cho toàn bộ service, đặc biệt trong Prometheus, histogram thường là lựa chọn phù hợp hơn.
+Micrometer allows publishing quantiles computed directly inside the application using `publishPercentiles(...)`. This configuration is useful when you need to view p50, p95, or p99 per meter and per tag set. However, percentiles calculated on the application side cannot be accurately aggregated across multiple instances. If a single p95 is needed for the entire service, especially in Prometheus, a histogram is usually the better choice.
 
-## 1. Percentile biểu diễn điều gì?
+## 1. What does a percentile represent?
 
-Percentile là một điểm cắt trong phân phối quan sát. Với thời gian xử lý request:
+A percentile is a cutoff point in an observation distribution. For request processing time:
 
-- **p50** là trung vị: khoảng một nửa request có thời gian không vượt quá giá trị này.
-- **p90** cho biết khoảng 90% request có thời gian không vượt quá ngưỡng.
-- **p95** cho biết khoảng 95% request có thời gian không vượt quá ngưỡng.
-- **p99** cho biết khoảng 99% request có thời gian không vượt quá ngưỡng; đây là góc nhìn về phần đuôi rất chậm.
+- **p50** is the median: roughly half of requests take no longer than this value.
+- **p90** indicates that roughly 90% of requests take no longer than the threshold.
+- **p95** indicates that roughly 95% of requests take no longer than the threshold.
+- **p99** indicates that roughly 99% of requests take no longer than the threshold; this provides a view into the very slow tail.
 
-Ví dụ, nếu p95 của API là 420 ms trong cửa sổ quan sát, có thể diễn giải rằng khoảng 95% lần xử lý trong phân phối được đo có thời lượng không vượt quá khoảng 420 ms. Khoảng 5% còn lại chậm hơn. Đây là mô tả phân phối, không phải lời khẳng định mọi request đều hoàn tất trong 420 ms.
+For example, if an API's p95 is 420 ms in an observation window, it can be interpreted that roughly 95% of executions in the measured distribution had a duration not exceeding approximately 420 ms. The remaining roughly 5% were slower. This describes the distribution, not a guarantee that every request finishes within 420 ms.
 
-Percentile không phải là giá trị lớn nhất, cũng không phải trung bình. Một vài request cực chậm có thể làm max tăng mạnh nhưng ít ảnh hưởng đến p95; ngược lại, nếu một phần đáng kể request chậm, p95 sẽ phản ánh sự suy giảm đó.
+A percentile is neither the maximum value nor the average. A few extremely slow requests can drive the max up sharply while having little effect on p95; conversely, if a significant portion of requests slows down, p95 will reflect that degradation.
 
-### Vì sao trung bình có thể che khuất vấn đề?
+### Why can averages hide problems?
 
-Giả sử có 100 request:
+Suppose there are 100 requests:
 
-- 90 request hoàn tất trong 50 ms.
-- 9 request hoàn tất trong 200 ms.
-- 1 request hoàn tất trong 5 giây.
+- 90 requests complete in 50 ms.
+- 9 requests complete in 200 ms.
+- 1 request completes in 5 seconds.
 
-Trung bình có thể trông chấp nhận được so với request chậm nhất, nhưng p95 sẽ cho thấy vùng mà nhóm request chậm bắt đầu ảnh hưởng. Khi điều tra trải nghiệm người dùng, nên xem nhiều phân vị cùng với throughput, error rate và các chỉ số tài nguyên.
+The average may look acceptable compared to the slowest request, whereas p95 shows the region where the slow group of requests begins to affect performance. When investigating user experience, examine multiple percentiles alongside throughput, error rate, and resource metrics.
 
-## 2. publishPercentiles hoạt động ở đâu?
+## 2. Where does publishPercentiles execute?
 
-publishPercentiles(...) yêu cầu Micrometer tính các phân vị trong tiến trình ứng dụng. Phân phối được theo dõi cho từng meter identity, tức tên meter kết hợp với các tag. Khi registry xuất số liệu, các giá trị percentile được công bố cùng metric tương ứng.
+`publishPercentiles(...)` instructs Micrometer to compute quantiles inside the application process. The distribution is tracked per meter identity—that is, the meter name combined with its tags. When the registry exports metrics, the calculated percentile values are published alongside the corresponding metric.
 
-Ví dụ, ứng dụng chọn công bố p50, p95 và p99 cho một Timer. Mỗi instance sẽ tính các phân vị dựa trên các quan sát mà instance đó ghi nhận cho meter đó. Nếu có nhiều tag-value, mỗi tổ hợp tag có thể có bộ số liệu percentile riêng.
+For example, suppose an application chooses to publish p50, p95, and p99 for a Timer. Each instance computes quantiles based on the observations that instance recorded for that meter. If there are multiple tag values, each tag combination can have its own set of percentile metrics.
 
-Điều này có nghĩa:
+This means:
 
-- Tính toán diễn ra ở phía ứng dụng, không chờ backend nhận toàn bộ mẫu thô.
-- Kết quả được gắn với meter và tag cụ thể.
-- Backend nhận các giá trị percentile đã tính, không nhận toàn bộ phân phối để tự ghép lại.
-- Các giá trị này không thể tổng hợp chính xác thành percentile toàn cục bằng cách lấy trung bình hoặc max giữa các instance.
+- Computation happens on the application side without waiting for the backend to receive every raw sample.
+- Results are tied to a specific meter and tag set.
+- The backend receives precomputed percentile values, not the full distribution needed to reconstruct the whole.
+- These values cannot be accurately aggregated into a global percentile by taking the average or max across instances.
 
-Các giá trị percentile là kết quả ước lượng từ cơ chế thống kê phân phối của Micrometer; độ chính xác và cách duy trì mẫu phụ thuộc implementation cùng cấu hình. Không nên coi một giá trị p95/p99 là phép tính chính xác tuyệt đối trên toàn bộ request lịch sử.
+Percentile values are estimates produced by Micrometer's distribution statistics mechanism; accuracy and sample retention depend on the implementation and configuration. A p95/p99 value should not be treated as an exact calculation over all historical requests.
 
-Micrometer dùng cấu hình thống kê phân phối để quản lý việc công bố percentile. Phạm vi thời gian và cách duy trì dữ liệu phụ thuộc cấu hình distribution statistics cùng phiên bản thư viện. Vì vậy, không nên hiểu giá trị percentile là thống kê tích lũy từ lúc ứng dụng khởi động hoặc toàn bộ lịch sử vô hạn. Khi thiết kế dashboard và cảnh báo, cần xác định cửa sổ thời gian mà dữ liệu đại diện và kiểm tra hành vi thực tế của phiên bản đang dùng.
+Micrometer uses distribution statistics configuration to manage percentile publishing. The time scope and how data is maintained depend on the distribution statistics settings and library version. Therefore, a percentile value should not be understood as a cumulative statistic since application startup or over infinite history. When designing dashboards and alerts, determine the time window the data represents and verify the actual behavior of the version in use.
 
-## 3. Cấu hình publishPercentiles cho Timer
+## 3. Configuring publishPercentiles for Timer
 
-Timer phù hợp để đo thời lượng thực thi. Có thể chọn các percentile ngay khi đăng ký meter:
+`Timer` is suitable for measuring execution duration. Percentiles can be selected when registering the meter:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -71,9 +71,9 @@ public class OrderMetrics {
 }
 ~~~
 
-Mỗi lần recordProcessing được gọi, Timer ghi nhận thời lượng của thao tác. Micrometer cập nhật phân phối và tính các percentile đã yêu cầu. Nên đăng ký Timer một lần trong bean rồi tái sử dụng; không tạo meter mới cho mỗi request.
+Each time `recordProcessing` is called, the Timer records the operation's duration. Micrometer updates the distribution and computes the requested percentiles. Register the Timer once in a bean and reuse it; do not create a new meter per request.
 
-Có thể dùng Timer.Sample khi cần quyết định thời điểm kết thúc hoặc ghi nhận kết quả ở một nhánh xử lý cụ thể:
+You can use `Timer.Sample` when you need to decide when to stop or record the outcome in a specific execution branch:
 
 ~~~java
 Timer.Sample sample = Timer.start(registry);
@@ -84,13 +84,13 @@ try {
 }
 ~~~
 
-Sample đo thời lượng từ lúc bắt đầu đến khi dừng. finally giúp ghi nhận thời gian ngay cả khi thao tác phát sinh exception. Nếu chỉ muốn đo một đoạn code đồng bộ đơn giản, Timer.record(...) thường ngắn gọn hơn.
+`Sample` measures the duration from start until stop. `finally` ensures the time is recorded even if the operation throws an exception. If you only need to measure a simple synchronous block of code, `Timer.record(...)` is usually more concise.
 
-Timer chuẩn hóa thời lượng theo đơn vị mà registry đích sử dụng. Với Prometheus, thời lượng thường được biểu diễn bằng giây; không tự đổi giá trị percentile sang mili giây trong code nếu backend đã công bố theo đơn vị khác.
+`Timer` normalizes durations to the unit used by the target registry. For Prometheus, durations are typically represented in seconds; do not manually convert percentile values to milliseconds in code if the backend already publishes them in another unit.
 
-## 4. Cấu hình publishPercentiles cho DistributionSummary
+## 4. Configuring publishPercentiles for DistributionSummary
 
-DistributionSummary phù hợp với phân phối của các đại lượng số không nhất thiết là thời gian, chẳng hạn kích thước payload, số bản ghi trong một batch hoặc số byte trong một lần ghi.
+`DistributionSummary` is suitable for distributions of numeric quantities that are not necessarily time, such as payload size, number of records in a batch, or bytes written in a single operation.
 
 ~~~java
 import io.micrometer.core.instrument.DistributionSummary;
@@ -116,13 +116,13 @@ public class PayloadMetrics {
 }
 ~~~
 
-Mỗi lần ghi nhận, record(bytes) thêm một quan sát vào phân phối. p95 của payload size cho biết ngưỡng kích thước mà khoảng 95% payload được ghi nhận không vượt quá. Đây là thông tin khác với tổng byte đã truyền; nếu cần tổng lượng byte, hãy dùng Counter riêng.
+Each time it is called, `record(bytes)` adds an observation to the distribution. The p95 of payload size indicates the size threshold that roughly 95% of recorded payloads do not exceed. This differs from total bytes transferred; if you need total bytes, use a separate `Counter`.
 
-Không ghi cùng một đại lượng vào DistributionSummary với đơn vị không nhất quán. Ví dụ, nếu một số lần ghi dùng byte còn lần khác dùng kilobyte, percentile không còn ý nghĩa. Hãy chuẩn hóa đơn vị trước khi gọi record.
+Do not record the same quantity into a `DistributionSummary` with inconsistent units. For example, if some calls record bytes while others record kilobytes, the percentiles lose meaning. Normalize the unit before calling `record`.
 
-## 5. Cấu hình bằng Spring Boot
+## 5. Configuration with Spring Boot
 
-Với ứng dụng Spring Boot có Micrometer registry phù hợp, có thể cấu hình percentile theo tên meter trong application.yml:
+In a Spring Boot application with a compatible Micrometer registry, percentiles can be configured per meter name in `application.yml`:
 
 ~~~yaml
 management:
@@ -133,59 +133,59 @@ management:
         http.server.requests: 0.5, 0.95, 0.99
 ~~~
 
-Phần cấu hình này yêu cầu Spring Boot áp dụng các percentile cho những meter có tên tương ứng. Tên meter cần khớp với tên được đăng ký trong registry; hãy kiểm tra tên thực tế khi dùng instrumentation tự động của framework vì tên có thể khác với tên tự đặt trong mã nghiệp vụ.
+This configuration instructs Spring Boot to apply those percentiles to meters with matching names. The meter name must match the name registered in the registry; check the actual name when using framework auto-instrumentation because it may differ from names defined in business code.
 
-Nếu cấu hình trong code và cấu hình bên ngoài cùng áp dụng cho một meter, hãy kiểm tra quy tắc kết hợp của phiên bản Spring Boot/Micrometer đang dùng. Tránh duy trì hai nguồn cấu hình không thống nhất khiến nhóm vận hành khó biết percentile nào thực sự được công bố.
+If both in-code configuration and external configuration apply to the same meter, check the merging rules of the Spring Boot/Micrometer version in use. Avoid maintaining two inconsistent configuration sources that make it hard for operations teams to know which percentiles are actually published.
 
-Chỉ bật các percentile cần dùng. Việc công bố nhiều quantile cho nhiều meter và nhiều tổ hợp tag làm tăng số time series, kích thước payload scrape và chi phí lưu trữ.
+Enable only the percentiles you need. Publishing many quantiles across many meters and tag combinations increases the number of time series, scrape payload size, and storage cost.
 
-## 6. Đọc percentile được xuất sang Prometheus
+## 6. Reading percentiles exported to Prometheus
 
-Với Prometheus registry, percentile tính tại ứng dụng thường được xuất theo dạng summary quantile, tức có label quantile trên metric tương ứng. Tên chính xác phụ thuộc meter và quy tắc chuẩn hóa tên của registry.
+With a Prometheus registry, percentiles computed on the application side are typically exported as summary quantiles—meaning with a `quantile` label on the corresponding metric. The exact name depends on the meter and the registry's naming normalization rules.
 
-Ví dụ minh họa một metric Timer đã được xuất với tên orders_processing_seconds:
+Illustrative example of a Timer metric exported as `orders_processing_seconds`:
 
 ~~~promql
 orders_processing_seconds{quantile="0.95"}
 ~~~
 
-Truy vấn này đọc giá trị p95 do từng instance công bố. Nếu có label instance, mỗi instance có thể trả về một chuỗi percentile riêng. Có thể xem riêng từng instance để tìm node có độ trễ cao.
+This query reads the p95 value published by each instance. If an `instance` label is present, each instance can return its own percentile series. You can inspect instances individually to find a node with high latency.
 
-Không dùng avg() để lấy p95 toàn service từ các p95 riêng lẻ. Trung bình của các percentile không phải percentile của tập dữ liệu gộp. max() cũng chỉ cho biết percentile lớn nhất giữa các instance, không phải p95 toàn cục.
+Do not use `avg()` to get a service-wide p95 from individual p95 values. The average of percentiles is not the percentile of the combined dataset. `max()` likewise only shows the largest percentile among instances, not the global p95.
 
-Nếu cần so sánh percentile theo route hoặc service, hãy giữ các chiều tag cần thiết và kiểm soát cardinality. Tránh thêm tag động như user ID hoặc URL đầy đủ chỉ để chia nhỏ biểu đồ.
+If you need to compare percentiles by route or service, retain the necessary tag dimensions and control cardinality. Avoid adding dynamic tags like user ID or full URL just to slice charts.
 
-## 7. Giới hạn quan trọng: không thể gộp percentile tại ứng dụng
+## 7. Important limitation: application-side percentiles cannot be aggregated
 
-Giả sử service có hai instance:
+Suppose a service has two instances:
 
-- Instance A xử lý 10.000 request và có p95 là 100 ms.
-- Instance B xử lý 100 request và có p95 là 1.000 ms.
+- Instance A handles 10,000 requests and has a p95 of 100 ms.
+- Instance B handles 100 requests and has a p95 of 1,000 ms.
 
-Lấy trung bình hai giá trị p95 sẽ cho 550 ms, nhưng 550 ms không phải p95 của 10.100 request. Phép tính đó bỏ qua số lượng quan sát của mỗi instance và cấu trúc phân phối bên trong từng instance.
+Averaging the two p95 values gives 550 ms, but 550 ms is not the p95 of the 10,100 requests. That calculation ignores the number of observations on each instance and the shape of the distribution within each instance.
 
-Ngay cả khi biết số lượng request, không thể khôi phục chính xác phân phối gốc chỉ từ p95 của từng nhóm. Percentile là điểm cắt đã tóm tắt phân phối; thông tin về các quan sát còn lại đã bị mất.
+Even if you know the request counts, you cannot accurately reconstruct the original distribution solely from each group's p95. A percentile is a summary cutoff point of a distribution; information about the remaining observations has already been lost.
 
-Do đó:
+Therefore:
 
-- Dùng publishPercentiles khi cần percentile cục bộ theo instance hoặc theo một meter identity cụ thể.
-- Không cộng, lấy trung bình hoặc lấy max các quantile rồi gọi đó là percentile toàn service.
-- Dùng histogram khi cần tổng hợp phân phối từ nhiều instance hoặc nhiều chiều tag.
+- Use `publishPercentiles` when you need local percentiles per instance or per specific meter identity.
+- Do not sum, average, or take the max of quantiles and call it a service-wide percentile.
+- Use histograms when you need to aggregate distributions across multiple instances or multiple tag dimensions.
 
-## 8. So sánh publishPercentiles với percentile histogram
+## 8. Comparing publishPercentiles vs. percentile histogram
 
-Micrometer hỗ trợ hai cách phổ biến để công bố thông tin phân phối:
+Micrometer supports two common ways to publish distribution information:
 
-| Tiêu chí | publishPercentiles(...) | publishPercentileHistogram() |
+| Criterion | publishPercentiles(...) | publishPercentileHistogram() |
 | --- | --- | --- |
-| Nơi tính percentile | Trong ứng dụng, cho từng meter identity. | Backend có thể tính percentile từ các bucket histogram được xuất. |
-| Dữ liệu xuất | Các giá trị quantile đã tính. | Các bucket histogram cùng số lượng quan sát tích lũy theo bucket. |
-| Gộp nhiều instance | Không thể gộp chính xác các quantile đã tính. | Có thể gộp bucket từ nhiều instance rồi tính percentile. |
-| Hỗ trợ truy vấn | Đọc trực tiếp quantile được công bố. | Dùng hàm như histogram_quantile trong Prometheus. |
-| Chi phí | Tạo thêm chuỗi cho mỗi quantile và meter identity. | Có thể tạo nhiều chuỗi bucket cho mỗi meter identity. |
-| Trường hợp phù hợp | Xem phân vị cục bộ theo instance. | Dashboard và cảnh báo percentile ở cấp service hoặc nhóm nhiều instance. |
+| Where percentiles are computed | Inside the application, per meter identity. | The backend can compute percentiles from exported histogram buckets. |
+| Exported data | Precomputed quantile values. | Histogram buckets with cumulative observation counts per bucket. |
+| Aggregating across instances | Precomputed quantiles cannot be accurately aggregated. | Buckets can be aggregated across instances before computing percentiles. |
+| Query support | Read the published quantile directly. | Use functions such as `histogram_quantile` in Prometheus. |
+| Cost | Creates an additional series per quantile and meter identity. | Can create many bucket series per meter identity. |
+| Best suited for | Viewing local percentiles per instance. | Percentile dashboards and alerts at the service level or across multiple instances. |
 
-Ví dụ cấu hình Timer xuất histogram:
+Example configuring a Timer to export a histogram:
 
 ~~~java
 Timer.builder("orders.processing")
@@ -194,7 +194,7 @@ Timer.builder("orders.processing")
         .register(registry);
 ~~~
 
-Với Prometheus, truy vấn p95 từ histogram có dạng:
+With Prometheus, a query for p95 from the histogram looks like:
 
 ~~~promql
 histogram_quantile(
@@ -205,7 +205,7 @@ histogram_quantile(
 )
 ~~~
 
-Truy vấn trên gộp tốc độ quan sát theo bucket le từ các series được chọn rồi ước lượng p95. Trong thực tế, cần giữ lại các label phân nhóm mà dashboard cần, chẳng hạn service hoặc route:
+This query aggregates observation rates by the `le` bucket across the selected series and then estimates p95. In practice, retain the grouping labels needed by the dashboard, such as `service` or `route`:
 
 ~~~promql
 histogram_quantile(
@@ -216,45 +216,45 @@ histogram_quantile(
 )
 ~~~
 
-Tên metric trong ví dụ cần được thay bằng tên thực tế từ endpoint Prometheus của ứng dụng. Nếu cần các bucket tại những ngưỡng cụ thể phục vụ SLA, có thể cấu hình service level objectives (SLO boundaries) thay vì chỉ dựa vào bucket mặc định.
+Metric names in the examples must be replaced with the actual names from the application's Prometheus endpoint. If buckets at specific thresholds are needed for SLAs, you can configure service level objectives (SLO boundaries) rather than relying solely on default buckets.
 
-Có thể bật cả percentile và histogram nếu có nhu cầu rõ ràng cho hai mục đích khác nhau, nhưng cách này làm tăng chi phí. Hãy ưu tiên một cơ chế phù hợp với cách truy vấn chính của hệ thống.
+You can enable both percentiles and histograms if there is a clear need for both purposes, though this increases cost. Prefer the single mechanism that matches the system's primary querying pattern.
 
-## 9. Chọn percentile nào?
+## 9. Which percentiles should you choose?
 
-Không nên công bố mọi percentile chỉ vì API cho phép. Mỗi quantile tạo thêm dữ liệu và dashboard có thể trở nên khó đọc. Hãy chọn theo câu hỏi:
+Do not publish every percentile just because the API allows it. Every quantile adds more data and can make dashboards harder to read. Choose based on the question:
 
-| Percentile | Cách dùng thường gặp |
+| Percentile | Common use |
 | --- | --- |
-| p50 | Theo dõi trải nghiệm điển hình ở giữa phân phối. |
-| p90 | Quan sát nhóm request chậm hơn phần lớn request. |
-| p95 | Theo dõi tail latency cho nhiều API và SLO. |
-| p99 | Phát hiện phần đuôi rất chậm khi lưu lượng đủ lớn. |
-| p99.9 | Chỉ dùng khi hệ thống có đủ volume và yêu cầu phân tích tail latency rất cao. |
+| p50 | Track typical experience in the middle of the distribution. |
+| p90 | Observe the group of requests slower than most requests. |
+| p95 | Monitor tail latency for many APIs and SLOs. |
+| p99 | Detect the very slow tail when traffic volume is high enough. |
+| p99.9 | Use only when the system has sufficient volume and requires very high tail-latency analysis. |
 
-Percentile cao cần nhiều quan sát để ổn định. Với lưu lượng thấp, p99 có thể thay đổi mạnh chỉ vì một vài request. Trong trường hợp đó, p95 hoặc histogram theo cửa sổ dài hơn có thể hữu ích hơn.
+High percentiles require many observations to stabilize. At low traffic, p99 can fluctuate wildly due to just a few requests. In that case, p95 or a histogram over a longer window may be more useful.
 
-Hãy gắn percentile với mục tiêu vận hành. Nếu SLO quy định 95% request phải hoàn tất dưới 300 ms, p95 là chỉ số trực tiếp để theo dõi mục tiêu đó. Nếu mục tiêu quan tâm số lượng request vượt ngưỡng, histogram với bucket tại ngưỡng SLO có thể hỗ trợ truy vấn tỷ lệ vi phạm tốt hơn.
+Tie percentiles to operational goals. If an SLO specifies that 95% of requests must complete under 300 ms, p95 is a direct metric for tracking that goal. If the goal focuses on the number of requests exceeding a threshold, a histogram with a bucket at the SLO threshold may support breach-rate queries better.
 
-## 10. Cửa sổ thống kê và độ ổn định của kết quả
+## 10. Statistical windows and result stability
 
-Percentile được tính từ phân phối mà meter duy trì trong ứng dụng. Phạm vi quan sát không mặc nhiên là toàn bộ lịch sử kể từ khi ứng dụng khởi động. Cấu hình distribution statistics có thể điều khiển thời hạn và số cửa sổ dữ liệu được giữ; các chi tiết mặc định phụ thuộc phiên bản Micrometer và registry.
+Percentiles are computed from the distribution maintained by the meter in the application. The observation scope is not by default the entire history since application startup. Distribution statistics configuration can control the expiry and number of data buffers retained; default details depend on the Micrometer version and registry.
 
-Khi diễn giải dashboard:
+When interpreting dashboards:
 
-- Xác định percentile đại diện cho cửa sổ thống kê nào.
-- Dùng cùng cấu hình ở các instance để so sánh có ý nghĩa.
-- Không so sánh một percentile tính trên cửa sổ ngắn với một percentile tính trên cửa sổ dài mà không ghi rõ khác biệt.
-- Đảm bảo lưu lượng trong cửa sổ đủ lớn để percentile cần theo dõi có ý nghĩa.
-- Kiểm tra hành vi khi ứng dụng khởi động lại hoặc meter không có quan sát mới.
+- Identify which statistical window the percentile represents.
+- Use the same configuration across instances for meaningful comparisons.
+- Do not compare a percentile computed over a short window with one computed over a long window without noting the difference.
+- Ensure traffic in the window is high enough for the monitored percentile to be meaningful.
+- Check behavior when the application restarts or when a meter receives no new observations.
 
-Một percentile có thể không có giá trị hữu ích khi chưa có đủ quan sát. Dashboard nên thể hiện trạng thái không có dữ liệu thay vì tự thay thế bằng số 0, vì 0 ms có thể bị hiểu nhầm là hệ thống hoạt động rất nhanh.
+A percentile may have no useful value when there are not enough observations. Dashboards should represent the no-data state rather than substituting 0, because 0 ms can be misinterpreted as a very fast system.
 
-## 11. Kiểm thử cấu hình percentile
+## 11. Testing percentile configuration
 
-Có thể dùng SimpleMeterRegistry để xác minh meter được tạo với đúng tên, tag và ghi nhận các quan sát. Tuy nhiên, việc kiểm tra giá trị percentile cụ thể có thể phụ thuộc implementation thống kê và cấu hình cửa sổ; tránh viết kiểm thử mong đợi một kết quả chính xác nếu thuật toán chỉ cung cấp ước lượng.
+`SimpleMeterRegistry` can be used to verify that a meter is created with the right name, tags, and records observations. However, verifying exact percentile values can depend on the statistical implementation and window configuration; avoid writing tests expecting an exact value when the algorithm only provides an estimate.
 
-Ví dụ kiểm tra meter và ghi nhận Timer:
+Example testing a Timer's registration and recording:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -283,33 +283,33 @@ class PercentileTimerTest {
 }
 ~~~
 
-Để kiểm tra dữ liệu percentile được xuất đúng định dạng, nên có kiểm thử tích hợp với registry thực tế mà ứng dụng triển khai. Với Prometheus, kiểm tra endpoint exposition để xác nhận quantile label xuất hiện và tên metric đúng như truy vấn/dashboard đang dùng.
+To verify that percentile data is exported in the right format, include integration tests with the actual registry the application deploys. For Prometheus, inspect the exposition endpoint to confirm the `quantile` label appears and the metric name matches what queries and dashboards expect.
 
-## 12. Lỗi thường gặp
+## 12. Common pitfalls
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Pitfall | Consequence | Fix |
 | --- | --- | --- |
-| Nghĩ p95 là giá trị lớn nhất | Đánh giá sai tail latency. | Hiểu p95 là điểm cắt của phân phối, không phải max. |
-| Lấy trung bình p95 giữa các instance | Kết quả không phải p95 toàn service. | Dùng histogram để gộp phân phối. |
-| Bật quá nhiều quantile | Tăng số series và chi phí scrape/lưu trữ. | Chọn percentile theo SLO và câu hỏi vận hành. |
-| Dùng p99 với lưu lượng quá thấp | Kết quả dao động mạnh và khó diễn giải. | Xem volume, chọn percentile phù hợp hoặc cửa sổ quan sát khác. |
-| Dùng percentile local để so sánh tổng thể nhiều pod | Không phản ánh phân phối request đã gộp. | Dùng percentile histogram và truy vấn ở backend. |
-| Nhầm percentile với histogram | Chọn sai cơ chế xuất dữ liệu và truy vấn. | Phân biệt quantile đã tính với bucket histogram. |
-| Không kiểm tra đơn vị Timer | Đọc mili giây thành giây hoặc ngược lại. | Xác minh đơn vị trong exposition và tên metric. |
-| Giả định percentile là lịch sử vô hạn | Dashboard diễn giải sai phạm vi thời gian. | Kiểm tra cấu hình cửa sổ distribution statistics. |
-| Dùng tag có cardinality cao | Tạo nhiều bộ percentile và tăng chi phí. | Giới hạn tag vào tập giá trị hữu hạn. |
+| Thinking p95 is the maximum value | Misjudges tail latency. | Understand p95 is a distribution cutoff, not the max. |
+| Averaging p95 across instances | Result is not the service-wide p95. | Use histograms to aggregate distributions. |
+| Enabling too many quantiles | Increases series count and scrape/storage cost. | Choose percentiles based on SLOs and operational questions. |
+| Using p99 at very low traffic | Results fluctuate strongly and are hard to interpret. | Check volume, pick an appropriate percentile or a different observation window. |
+| Using local percentiles to compare across multiple pods | Does not reflect the combined request distribution. | Use percentile histograms and query on the backend. |
+| Confusing percentiles with histograms | Selects the wrong export mechanism and query. | Distinguish precomputed quantiles from histogram buckets. |
+| Not checking Timer units | Reads milliseconds as seconds or vice versa. | Verify units in exposition output and metric names. |
+| Assuming percentiles span infinite history | Dashboards misinterpret the time scope. | Check distribution statistics window configuration. |
+| Using high-cardinality tags | Creates many sets of percentiles and increases cost. | Restrict tags to finite value sets. |
 
-## 13. Checklist trước khi bật publishPercentiles
+## 13. Checklist before enabling publishPercentiles
 
-- [ ] Đã xác định câu hỏi cần trả lời và percentile phù hợp.
-- [ ] Đã chọn đúng meter: Timer cho thời lượng, DistributionSummary cho đại lượng số.
-- [ ] Chỉ công bố những percentile thực sự cần dùng.
-- [ ] Đã xác định phạm vi thời gian của thống kê phân phối.
-- [ ] Đã đánh giá số lượng meter identity và tag-value.
-- [ ] Đã hiểu percentile được tính tại từng instance không thể gộp chính xác.
-- [ ] Nếu cần percentile toàn service, đã chọn histogram và truy vấn bucket phù hợp.
-- [ ] Đã xác minh tên metric, quantile label và đơn vị ở endpoint thực tế.
-- [ ] Dashboard phân biệt rõ percentile với max và average.
-- [ ] Kiểm thử xác nhận meter ghi nhận quan sát và registry xuất dữ liệu như mong đợi.
+- [ ] Identified the question to answer and the appropriate percentiles.
+- [ ] Selected the right meter: `Timer` for durations, `DistributionSummary` for numeric quantities.
+- [ ] Publishing only the percentiles actually needed.
+- [ ] Identified the time scope of the distribution statistics.
+- [ ] Evaluated the number of meter identities and tag values.
+- [ ] Understood that percentiles computed per instance cannot be accurately aggregated.
+- [ ] If service-wide percentiles are needed, selected histograms and appropriate bucket queries.
+- [ ] Verified metric names, `quantile` labels, and units on the live endpoint.
+- [ ] Dashboards clearly distinguish percentiles from max and average.
+- [ ] Tests confirm the meter records observations and the registry exports data as expected.
 
-publishPercentiles(...) phù hợp khi cần các phân vị được tính ngay tại ứng dụng cho từng meter identity. Cơ chế này cung cấp góc nhìn nhanh về p50, p95 hoặc p99 ở từng instance. Khi câu hỏi yêu cầu một percentile chung sau khi gộp dữ liệu từ nhiều instance, hãy xuất histogram để backend có đủ bucket dữ liệu tính toán phân vị toàn cục.
+`publishPercentiles(...)` is suitable when you need quantiles computed directly in the application for each meter identity. This mechanism gives a quick view of p50, p95, or p99 per instance. When the question requires a single shared percentile after combining data from multiple instances, export histograms so the backend has enough bucket data to compute global quantiles.

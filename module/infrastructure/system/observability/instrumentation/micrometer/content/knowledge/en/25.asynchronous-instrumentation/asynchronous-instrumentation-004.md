@@ -1,43 +1,43 @@
-# Đo CompletableFuture ở nhánh hoàn tất, lỗi hoặc hủy
+# Measuring CompletableFuture Across Completion, Error, and Cancellation Paths
 
-Một tác vụ bất đồng bộ có thể kết thúc theo nhiều cách: hoàn tất thành công, hoàn tất với exception hoặc bị hủy. Khi dùng Micrometer để đo thời lượng, cả ba đường đều phải dừng cùng một `Timer.Sample`; nếu chỉ ghi ở nhánh thành công, các lần lỗi và hủy sẽ biến mất khỏi thống kê.
+An asynchronous task can end in several ways: completing successfully, completing with an exception, or being cancelled. When using Micrometer to measure duration, all three paths must stop the same `Timer.Sample`; if you only record on the success path, failures and cancellations vanish from your statistics.
 
-Với `CompletableFuture`, có thể gắn một callback `whenComplete` để quan sát trạng thái cuối. Callback này được gọi đúng một lần khi future hoàn tất, bất kể kết quả là giá trị hay exception. Từ đó, ứng dụng phân loại outcome thành một tập tag nhỏ như `success`, `error`, `cancelled` và `timeout`, rồi ghi thời lượng vào Timer tương ứng.
+With `CompletableFuture`, you can attach a `whenComplete` callback to observe the final state. This callback is invoked exactly once when the future completes, regardless of whether the result is a value or an exception. From there, the application classifies the outcome into a small set of tags such as `success`, `error`, `cancelled`, and `timeout`, and records the duration on the corresponding Timer.
 
-Bài học này tập trung vào instrumentation thủ công tại ranh giới bất đồng bộ. Cách làm phù hợp khi cần kiểm soát tag, xử lý cancellation hoặc đo một pipeline cụ thể mà không phụ thuộc AOP.
+This lesson focuses on manual instrumentation at asynchronous boundaries. This approach fits when you need control over tags, cancellation handling, or measuring a specific pipeline without depending on AOP.
 
-## 1. Ba nhánh kết thúc của CompletableFuture
+## 1. The three terminal paths of CompletableFuture
 
-Một CompletableFuture chỉ chuyển sang trạng thái cuối một lần. Những cách hoàn tất thường gặp:
+A CompletableFuture transitions to a terminal state only once. Common completion paths:
 
-| Nhánh | Cách hoàn tất | Callback nhận được |
+| Path | How it completes | What the callback receives |
 |---|---|---|
-| Thành công | `complete(value)`, supplier trả về giá trị | `value != null` hoặc có thể là null; `error == null` |
-| Lỗi | `completeExceptionally(error)`, supplier ném exception | `error != null` |
-| Hủy | `cancel(...)` | `error` thường là `CancellationException` |
+| Success | `complete(value)`, supplier returns a value | `value != null` or possibly null; `error == null` |
+| Error | `completeExceptionally(error)`, supplier throws an exception | `error != null` |
+| Cancellation | `cancel(...)` | `error` is typically `CancellationException` |
 
-Một số API như `orTimeout(...)` làm future hoàn tất exceptional bằng `TimeoutException`. Đây là lỗi có nguyên nhân timeout nên thường nên có outcome riêng để phân biệt với lỗi nghiệp vụ hoặc lỗi phụ thuộc.
+Some APIs like `orTimeout(...)` complete the future exceptionally with `TimeoutException`. Since this error is caused by a timeout, it should usually have its own outcome to distinguish it from business or dependency errors.
 
-Điểm quan trọng là không phải mọi nhánh đều có giá trị kết quả. Khi future hoàn tất exceptional hoặc bị hủy, callback vẫn được gọi nhưng tham số lỗi chứa nguyên nhân kết thúc.
+The key point is that not every path produces a result value. When a future completes exceptionally or is cancelled, the callback is still invoked, with the error parameter holding the termination cause.
 
-## 2. Chọn đúng ranh giới bắt đầu phép đo
+## 2. Choosing the right measurement start boundary
 
-Timer nên bắt đầu ở thời điểm tương ứng với câu hỏi vận hành cần trả lời.
+The Timer should start at the point matching the operational question you need to answer.
 
-| Mục tiêu | Thời điểm bắt đầu | Thời điểm kết thúc |
+| Goal | Start point | End point |
 |---|---|---|
-| Thời gian end-to-end từ lúc nhận yêu cầu | Trước khi submit tác vụ | Future hoàn tất |
-| Thời gian chờ trong executor cộng thời gian xử lý | Trước khi submit | Future hoàn tất |
-| Thời gian thực thi bên trong worker | Bên trong supplier hoặc worker | Worker hoàn tất |
-| Thời gian của một pipeline nhiều stage | Trước stage đầu tiên | Future cuối cùng hoàn tất |
+| End-to-end time from receiving the request | Before submitting the task | Future completes |
+| Executor wait time plus processing time | Before submitting | Future completes |
+| Execution time inside the worker | Inside the supplier or worker | Worker completes |
+| Duration of a multi-stage pipeline | Before the first stage | Final future completes |
 
-Ví dụ dưới đây đo từ lúc ứng dụng gọi dependency bất đồng bộ đến khi future kết thúc. Khoảng đo có thể bao gồm thời gian chờ queue, I/O và các stage được nối vào future.
+The examples below measure from when the application invokes the asynchronous dependency until the future ends. The measured interval may include queue wait, I/O, and stages chained onto the future.
 
-Nếu cần đo riêng thời gian queue và thời gian xử lý, hãy tạo hai meter với ranh giới rõ ràng. Không diễn giải duration end-to-end như CPU time của worker.
+If you need to measure queue time and processing time separately, create two meters with clear boundaries. Do not interpret end-to-end duration as worker CPU time.
 
-## 3. Dùng Timer.Sample cho một thao tác bất đồng bộ
+## 3. Using Timer.Sample for an asynchronous operation
 
-`Timer.Sample` cho phép bắt đầu đo trước khi biết Timer đích. Khi future hoàn tất, ứng dụng chọn Timer dựa trên outcome rồi dừng sample:
+`Timer.Sample` lets you start measuring before knowing the target Timer. When the future completes, the application selects the Timer based on the outcome and stops the sample:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -63,13 +63,13 @@ final class OrderMetrics {
 }
 ~~~
 
-Registry quản lý meter theo tên và tag. Khi gọi lại `registry.timer(...)` với cùng tên và cùng outcome, ứng dụng nhận lại meter đã đăng ký thay vì tạo một chuỗi thời gian mới cho mỗi request.
+The registry manages meters by name and tags. When calling `registry.timer(...)` again with the same name and outcome, the application retrieves the already-registered meter instead of creating a new time series for every request.
 
-Tag `outcome` có tập giá trị hữu hạn. Không đưa order ID, request ID, customer ID hoặc exception message vào tag.
+The `outcome` tag has a finite set of values. Do not put order ID, request ID, customer ID, or exception message into tags.
 
-## 4. Gắn callback cho cả ba nhánh
+## 4. Attaching the callback for all three paths
 
-Ví dụ một service gọi gateway bất đồng bộ:
+Example of a service calling an asynchronous gateway:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -149,54 +149,54 @@ final class OrderService {
 }
 ~~~
 
-Callback `whenComplete` quan sát kết quả mà không thay đổi giá trị thành công hoặc chủ động phục hồi exception của future nguồn. Trong ví dụ, service trả lại chính future nguồn sau khi gắn callback. Vì vậy, nếu caller hủy future được trả về, callback gắn trên future đó sẽ nhận trạng thái cancellation.
+The `whenComplete` callback observes the outcome without altering the success value or actively recovering from the source future's exception. In the example, the service returns the original source future after attaching the callback. Thus, if the caller cancels the returned future, the callback attached to that future receives the cancellation state.
 
-Phần bắt exception đồng bộ xử lý trường hợp `gateway.submitAsync()` ném lỗi trước khi trả về future. Nếu bỏ nhánh này, sample đã bắt đầu nhưng không có callback nào để dừng nó.
+The synchronous exception handling deals with the case where `gateway.submitAsync()` throws before returning a future. If you omit that branch, the sample has started with no callback to stop it.
 
-Không trả `null` cho API bất đồng bộ. Ví dụ ghi nhận một outcome hợp đồng riêng rồi ném lỗi để caller nhận biết lỗi lập trình hoặc tích hợp.
+Never return `null` from an asynchronous API. The example records a dedicated contract outcome and throws an error so the caller recognizes the programming or integration bug.
 
-## 5. Vì sao dùng whenComplete?
+## 5. Why use whenComplete?
 
-Các callback của CompletionStage có ngữ nghĩa khác nhau:
+CompletionStage callbacks have different semantics:
 
-| API | Khi thành công | Khi lỗi hoặc hủy | Mục đích |
+| API | On success | On error or cancellation | Purpose |
 |---|---|---|---|
-| `thenApply` | Được gọi | Bỏ qua nhánh lỗi | Biến đổi giá trị thành công |
-| `exceptionally` | Bỏ qua | Được gọi để phục hồi hoặc biến đổi lỗi | Xử lý nhánh lỗi |
-| `handle` | Được gọi | Được gọi | Quan sát và biến đổi cả kết quả lẫn lỗi |
-| `whenComplete` | Được gọi | Được gọi | Quan sát kết quả cuối mà không chủ động biến đổi nó |
+| `thenApply` | Invoked | Skips error path | Transform a successful value |
+| `exceptionally` | Skipped | Invoked to recover or transform the error | Handle the error path |
+| `handle` | Invoked | Invoked | Observe and transform both result and error |
+| `whenComplete` | Invoked | Invoked | Observe the final result without actively transforming it |
 
-Đo thời lượng là một tác dụng phụ quan sát. `whenComplete` phù hợp vì nó chạy ở cả hai trạng thái kết thúc và giữ nguyên kết quả/lỗi của future nguồn khi callback không ném exception.
+Measuring duration is an observational side effect. `whenComplete` fits because it runs in both terminal states and preserves the source future's result/error as long as the callback does not throw an exception.
 
-Không nên chỉ dùng `thenApply` để dừng Timer. Khi tác vụ lỗi hoặc bị hủy, `thenApply` không chạy và sample sẽ không được ghi.
+You should not use `thenApply` alone to stop a Timer. When a task fails or is cancelled, `thenApply` does not run and the sample is never recorded.
 
-## 6. Phân biệt lỗi, cancellation và timeout
+## 6. Distinguishing errors, cancellation, and timeout
 
-Không phải mọi `Throwable` đều là lỗi nghiệp vụ. Cần phân loại theo nguyên nhân gốc:
+Not every `Throwable` is a business error. Classify by root cause:
 
-- `CancellationException`: future bị hủy.
-- `TimeoutException`: thao tác kết thúc vì timeout.
-- Exception khác: thao tác kết thúc do lỗi.
+- `CancellationException`: the future was cancelled.
+- `TimeoutException`: the operation ended due to timeout.
+- Other exceptions: the operation ended due to an error.
 
-Một số stage bọc nguyên nhân trong `CompletionException` hoặc `ExecutionException`. Hàm `unwrap` loại bỏ các wrapper này trước khi phân loại.
+Some stages wrap the cause in `CompletionException` or `ExecutionException`. The `unwrap` helper strips these wrappers before classifying.
 
-Không phân loại theo message như `"timeout after 2s"` hoặc `"user cancelled"`; message có thể thay đổi, được bản địa hóa hoặc chứa dữ liệu động. Hãy dựa trên kiểu exception và trạng thái được kiểm soát.
+Do not classify by message strings like `"timeout after 2s"` or `"user cancelled"`; messages can change, be localized, or contain dynamic data. Rely on exception types and controlled states.
 
-Nếu ứng dụng có nhiều loại lỗi nghiệp vụ, hãy ánh xạ về một tập nhỏ:
+If the application has multiple business error categories, map them to a small set:
 
-| Nguyên nhân | Outcome đề xuất |
+| Cause | Suggested outcome |
 |---|---|
-| Hủy bởi caller | `cancelled` |
-| Hết thời gian chờ | `timeout` |
-| Dependency từ chối hoặc không khả dụng | `dependency_error` |
-| Lỗi xử lý nghiệp vụ | `processing_error` |
-| Lỗi chưa phân loại | `error` |
+| Cancelled by caller | `cancelled` |
+| Timed out waiting | `timeout` |
+| Dependency rejected or unavailable | `dependency_error` |
+| Business processing error | `processing_error` |
+| Unclassified error | `error` |
 
-Chỉ thêm chiều phân loại nếu nó hỗ trợ dashboard hoặc alert thực tế. Mỗi giá trị mới làm tăng số chuỗi thời gian theo số tổ hợp tag.
+Only add classification dimensions if they support real dashboards or alerts. Each new value multiplies the number of time series by the number of tag combinations.
 
-## 7. Cancellation phải xảy ra trên future được đo
+## 7. Cancellation must happen on the observed future
 
-CompletableFuture có thể tạo ra nhiều stage phụ thuộc:
+CompletableFuture can spawn multiple dependent stages:
 
 ~~~java
 CompletableFuture<Result> source = gateway.callAsync();
@@ -204,9 +204,9 @@ CompletableFuture<Result> transformed =
         source.thenApply(this::mapResult);
 ~~~
 
-Nếu Timer đo toàn bộ pipeline, hãy gắn callback vào `transformed`, vì đó là stage cuối mà caller chờ. Nếu Timer chỉ đo gateway, gắn callback vào `source`.
+If the Timer measures the entire pipeline, attach the callback to `transformed`, as that is the final stage the caller awaits. If the Timer only measures the gateway, attach the callback to `source`.
 
-Hủy một dependent future không tự động hủy future upstream. Ví dụ:
+Cancelling a dependent future does not automatically cancel the upstream future. For example:
 
 ~~~java
 CompletableFuture<Result> source = gateway.callAsync();
@@ -216,54 +216,54 @@ CompletableFuture<Result> dependent =
 dependent.cancel(true);
 ~~~
 
-Hủy `dependent` không bảo đảm `source` bị hủy. Callback được gắn trên `source` chỉ chạy khi `source` đi đến trạng thái cuối. Vì vậy, hãy xác định future nào đại diện cho thao tác cần đo và future nào caller thực sự có quyền hủy.
+Cancelling `dependent` does not guarantee `source` is cancelled. A callback attached to `source` only runs when `source` reaches a terminal state. Therefore, determine which future represents the operation to be measured and which future the caller actually has authority to cancel.
 
-Trong ví dụ ở phần 4, callback được gắn vào `operation` rồi service trả lại chính `operation`. Caller hủy đối tượng đó thì trạng thái cancellation được quan sát trực tiếp.
+In the section 4 example, the callback is attached to `operation` and the service returns `operation` itself. When the caller cancels that object, the cancellation state is observed directly.
 
-Nếu API cố ý trả một stage phụ thuộc, cần xác định rõ hợp đồng cancellation: hủy stage ngoài có dừng công việc nguồn hay chỉ hủy việc chờ kết quả? Nếu cần truyền cancellation ngược lên nguồn, ứng dụng phải triển khai chính sách đó rõ ràng.
+If an API intentionally returns a dependent stage, define the cancellation contract clearly: does cancelling the outer stage stop the source work, or only cancel waiting for the result? If cancellation must propagate upstream, the application must implement that policy explicitly.
 
-## 8. cancel(true) không bảo đảm worker đã dừng
+## 8. cancel(true) does not guarantee the worker has stopped
 
-Khi gọi:
+When calling:
 
 ~~~java
 future.cancel(true);
 ~~~
 
-CompletableFuture chuyển sang trạng thái cancelled và callback hoàn tất được gọi. Tham số `mayInterruptIfRunning` không được dùng để điều khiển xử lý trong implementation CompletableFuture; không nên kỳ vọng thread thực hiện supplier sẽ bị interrupt. Supplier có thể tiếp tục chạy nếu executor hoặc thư viện không hỗ trợ cơ chế hủy riêng.
+CompletableFuture transitions to the cancelled state and completion callbacks are invoked. The `mayInterruptIfRunning` parameter is not used to control execution inside the CompletableFuture implementation; you should not expect the thread running the supplier to be interrupted. The supplier may keep running if the executor or library does not support a separate cancellation mechanism.
 
-Timer trong bài đo thời gian đến khi future được đánh dấu cancelled. Nó không chứng minh công việc nền đã ngừng sử dụng CPU, kết nối hoặc tài nguyên khác.
+The Timer in this article measures the time until the future is marked cancelled. It does not prove that background work has stopped consuming CPU, connections, or other resources.
 
-Nếu cần đo vòng đời worker thật sự, đặt instrumentation ở worker hoặc dùng LongTaskTimer bắt đầu khi worker thực sự chạy và dừng trong `finally` của worker. Hai số đo trả lời hai câu hỏi khác nhau:
+If you need to measure the actual worker lifecycle, place instrumentation in the worker or use a LongTaskTimer started when the worker actually runs and stopped in the worker's `finally` block. The two measurements answer different questions:
 
-- Future latency: caller chờ bao lâu trước khi nhận một trạng thái cuối.
-- Worker duration: công việc nền thực sự chạy bao lâu.
+- Future latency: how long the caller waited before receiving a terminal state.
+- Worker duration: how long the background work actually ran.
 
-## 9. Timeout và completeOnTimeout
+## 9. Timeout and completeOnTimeout
 
-Với `orTimeout`, future hoàn tất exceptional bằng TimeoutException:
+With `orTimeout`, the future completes exceptionally with TimeoutException:
 
 ~~~java
 CompletableFuture<Receipt> future = gateway.submitAsync(order)
         .orTimeout(2, TimeUnit.SECONDS);
 ~~~
 
-Nếu callback được gắn vào future sau `orTimeout`, outcome có thể được phân loại thành `timeout`.
+If the callback is attached to the future after `orTimeout`, the outcome can be classified as `timeout`.
 
-Với `completeOnTimeout`, future hoàn tất bình thường bằng giá trị fallback:
+With `completeOnTimeout`, the future completes normally with a fallback value:
 
 ~~~java
 CompletableFuture<Receipt> future = gateway.submitAsync(order)
         .completeOnTimeout(fallbackReceipt, 2, TimeUnit.SECONDS);
 ~~~
 
-Callback `whenComplete` chỉ thấy một kết quả thành công và không thể tự biết đó là kết quả thật hay fallback do timeout. Nếu cần tag timeout riêng, hãy ghi nhận timeout bằng một tín hiệu tường minh hoặc dùng `orTimeout` để thể hiện timeout là exceptional completion.
+The `whenComplete` callback sees only a successful result and cannot automatically tell whether it is a real result or a timeout fallback. If you need a dedicated timeout tag, record the timeout via an explicit signal or use `orTimeout` to represent timeout as an exceptional completion.
 
-Khi thêm timeout, xác định rõ future nào được đo. Nếu Timer gắn vào future gốc còn caller chờ future đã áp timeout, hai mốc kết thúc có thể khác nhau.
+When adding a timeout, identify clearly which future is measured. If the Timer is attached to the original future while the caller awaits the timeout-wrapped future, the two termination points may differ.
 
-## 10. Pipeline nhiều stage: đo một stage hay toàn pipeline?
+## 10. Multi-stage pipeline: measure one stage or the whole pipeline?
 
-Giả sử một thao tác gồm ba bước:
+Suppose an operation has three steps:
 
 ~~~java
 CompletableFuture<Receipt> pipeline =
@@ -272,12 +272,12 @@ CompletableFuture<Receipt> pipeline =
                 .thenApply(this::buildReceipt);
 ~~~
 
-Có hai lựa chọn instrumentation:
+There are two instrumentation choices:
 
-1. Gắn Timer vào future trả về từ `gateway.submitAsync` để đo riêng thời gian gateway.
-2. Gắn Timer vào `pipeline` để đo toàn bộ từ lúc submit đến khi tạo receipt xong.
+1. Attach the Timer to the future returned by `gateway.submitAsync` to measure gateway time alone.
+2. Attach the Timer to `pipeline` to measure everything from submission until the receipt is built.
 
-Ví dụ:
+Example:
 
 ~~~java
 Timer.Sample sample = Timer.start(registry);
@@ -296,13 +296,13 @@ pipeline.whenComplete((receipt, failure) -> {
 return pipeline;
 ~~~
 
-Đo pipeline cuối giúp tính cả thời gian các stage nối tiếp và thời gian chờ giữa chúng. Nếu mỗi stage cũng có Timer riêng, các số đo có thể lồng nhau; không cộng các duration lồng nhau để suy ra thời gian end-to-end vì sẽ đếm trùng thời gian chờ.
+Measuring the final pipeline captures sequential stages and wait times between them. If each stage also has its own Timer, measurements can overlap; do not sum nested durations to infer end-to-end time because wait times would be double-counted.
 
-## 11. Một sample chỉ dừng một lần
+## 11. One sample must stop only once
 
-Mỗi lần gọi nghiệp vụ cần một `Timer.Sample` riêng. Không chia sẻ sample giữa nhiều request, không lưu sample trong singleton field và không gọi `stop()` ở nhiều callback khác nhau.
+Each business invocation needs its own `Timer.Sample`. Do not share a sample across multiple requests, store a sample in a singleton field, or call `stop()` in multiple different callbacks.
 
-Mẫu sai thường gặp:
+Common anti-pattern:
 
 ~~~java
 future.thenAccept(value -> sample.stop(successTimer));
@@ -313,40 +313,40 @@ future.exceptionally(error -> {
 future.whenComplete((value, error) -> sample.stop(finalTimer));
 ~~~
 
-Ở đây nhiều callback cùng cố ghi một sample. Kết quả có thể là nhiều lần ghi hoặc số liệu khó diễn giải. Chọn một callback terminal duy nhất:
+Here multiple callbacks attempt to record the same sample. This can produce multiple recordings or hard-to-interpret data. Choose a single terminal callback:
 
 ~~~java
 future.whenComplete((value, error) ->
         sample.stop(timerFor(classify(error))));
 ~~~
 
-CompletableFuture có một trạng thái cuối, do đó một callback gắn trên đúng future sẽ được gọi một lần. Nếu cần ghi thêm counter cho cancellation hoặc error, hãy thực hiện trong cùng callback và bảo đảm mỗi lần hoàn tất chỉ tăng một counter outcome.
+CompletableFuture has one terminal state, so a callback attached to the right future runs once. If you also need to increment a counter for cancellation or error, do it in the same callback and ensure each completion increments only one outcome counter.
 
-## 12. Không làm thay đổi kết quả nghiệp vụ trong callback đo
+## 12. Do not alter business outcomes inside measurement callbacks
 
-`whenComplete` trả về một CompletionStage mới. Callback được gắn vào future nguồn; nếu callback ném exception, stage phụ thuộc có thể hoàn tất exceptional do lỗi callback. Vì vậy, mã instrumentation cần đơn giản và tránh ném lỗi.
+`whenComplete` returns a new CompletionStage. The callback is attached to the source future; if the callback throws an exception, the dependent stage may complete exceptionally due to the callback error. Therefore, instrumentation code should stay simple and avoid throwing exceptions.
 
-Trong ví dụ phần 4, service giữ lại future nguồn và trả chính nó. Stage phụ thuộc được tạo bởi `whenComplete` chỉ dùng để thực hiện side effect quan sát. Nếu callback ghi metrics có thể thất bại do cấu hình hoặc code tùy chỉnh, hãy xử lý lỗi instrumentation riêng theo chính sách của ứng dụng để tránh che khuất kết quả nghiệp vụ.
+In the section 4 example, the service retains the source future and returns it directly. The dependent stage created by `whenComplete` is only used to perform the observational side effect. If metric-recording callbacks can fail due to configuration or custom code, handle instrumentation errors separately according to application policy so they do not mask business results.
 
-Không dùng `handle` để biến mọi lỗi thành kết quả thành công chỉ nhằm dừng Timer. Điều đó làm thay đổi hợp đồng của future và có thể khiến caller không còn nhận được exception gốc.
+Do not use `handle` to convert all errors into success results just to stop the Timer. Doing so changes the future's contract and can prevent the caller from receiving the original exception.
 
-## 13. Context và thread hoàn tất
+## 13. Context and the completing thread
 
-Callback `whenComplete` có thể chạy trên thread hoàn tất future. Thread đó có thể khác thread đã tạo sample:
+The `whenComplete` callback may run on the thread that completes the future. That thread may differ from the thread that created the sample:
 
-- Future hoàn tất ngay khi callback được đăng ký: callback có thể chạy ngay trên thread đăng ký.
-- Future hoàn tất sau trên executor: callback thường chạy trên thread hoàn tất.
-- Stage được hoàn tất bởi một I/O client: callback có thể chạy trên thread quản lý I/O của client.
+- Future already completed when the callback is registered: the callback may run immediately on the registering thread.
+- Future completes later on an executor: the callback usually runs on the completing thread.
+- Stage completed by an I/O client: the callback may run on the client's I/O management thread.
 
-`Timer.Sample` được truyền trực tiếp qua closure, nên không cần dựa vào ThreadLocal để dừng Timer. Tuy nhiên, MDC, security context hoặc tracing context là vấn đề riêng. Nếu callback cần các context đó, dùng cơ chế context propagation phù hợp thay vì giả định chúng tự chuyển qua mọi executor.
+`Timer.Sample` is passed directly via closure, so there is no need to rely on ThreadLocal to stop the Timer. However, MDC, security context, or tracing context is a separate concern. If the callback needs those contexts, use an appropriate context propagation mechanism rather than assuming they automatically travel across every executor.
 
-Không thực hiện công việc blocking nặng trong callback hoàn tất nếu callback đang chạy trên event-loop hoặc I/O thread. Hãy ghi metrics nhanh rồi chuyển phần xử lý nặng sang executor phù hợp.
+Do not perform heavy blocking work inside a completion callback if the callback runs on an event-loop or I/O thread. Record metrics quickly and offload heavy processing to an appropriate executor.
 
-## 14. Theo dõi future đang pending bằng LongTaskTimer
+## 14. Tracking pending futures with LongTaskTimer
 
-Timer chỉ ghi nhận duration khi future hoàn tất. Một future bị treo có thể không xuất hiện trong count hoặc percentile của Timer.
+Timer only records duration when a future completes. A hung future may never appear in Timer counts or percentiles.
 
-Nếu cần quan sát số tác vụ đang hoạt động, có thể kết hợp LongTaskTimer:
+If you need to observe the number of active tasks, you can combine LongTaskTimer:
 
 ~~~java
 LongTaskTimer activeTimer = registry.more()
@@ -364,16 +364,16 @@ operation.whenComplete((value, error) -> {
 });
 ~~~
 
-Ở đây:
+Here:
 
-- LongTaskTimer phản ánh future còn pending và thời lượng đã trôi qua kể từ lúc submit.
-- Timer phản ánh duration của lần đã kết thúc theo outcome.
+- LongTaskTimer reflects futures that are still pending and the elapsed time since submission.
+- Timer reflects the duration of terminated invocations by outcome.
 
-Nếu future không bao giờ hoàn tất, LongTaskTimer vẫn hiển thị future đang active cho đến khi stage chuyển sang trạng thái cuối như success, error, cancellation hoặc timeout. Nếu cancellation chỉ đổi trạng thái future trong khi worker tiếp tục chạy, sample này dừng theo future; muốn đo vòng đời worker thực tế, hãy bắt đầu và dừng một LongTaskTimer riêng bên trong worker.
+If a future never completes, LongTaskTimer continues showing it as active until the stage transitions to a terminal state such as success, error, cancellation, or timeout. If cancellation only changes the future state while the worker keeps running, this sample stops with the future; to measure the real worker lifecycle, start and stop a separate LongTaskTimer inside the worker.
 
-## 15. Kiểm thử nhánh thành công
+## 15. Testing the success path
 
-Dùng `SimpleMeterRegistry` và một future do test điều khiển. Không dùng `Thread.sleep()` để chờ:
+Use `SimpleMeterRegistry` and a test-controlled future. Do not use `Thread.sleep()` to wait:
 
 ~~~java
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -439,11 +439,11 @@ class AsyncMeasurementTest {
 }
 ~~~
 
-Kiểm thử xác minh count chưa tăng khi future pending và tăng sau khi hoàn tất thành công. Duration cụ thể phụ thuộc clock; nếu cần kiểm tra chính xác, dùng MockClock của Micrometer để điều khiển thời gian.
+The test verifies that count has not increased while the future is pending and increases after successful completion. Specific durations depend on the clock; if exact duration checks are needed, use Micrometer's MockClock to control time.
 
-## 16. Kiểm thử nhánh lỗi
+## 16. Testing the error path
 
-Hoàn tất future bằng exception:
+Complete the future with an exception:
 
 ~~~java
 @Test
@@ -470,13 +470,13 @@ void recordsErrorWhenFutureCompletesExceptionally() {
 }
 ~~~
 
-Đây là method test bổ sung trong cùng lớp test ở phần trước. Helper `classify` và các import đã khai báo ở đó được dùng lại.
+This is an additional test method in the same test class from the previous section. The `classify` helper and imports declared there are reused.
 
-Future vẫn giữ trạng thái exceptional; callback chỉ ghi metrics. Test nên kiểm tra thêm rằng caller gọi `join()` vẫn nhận `CompletionException` với nguyên nhân gốc phù hợp.
+The future remains in an exceptional state; the callback only records metrics. Tests should also verify that callers invoking `join()` still receive `CompletionException` with the appropriate root cause.
 
-## 17. Kiểm thử nhánh hủy
+## 17. Testing the cancellation path
 
-Hủy future trực tiếp:
+Cancel the future directly:
 
 ~~~java
 @Test
@@ -502,11 +502,11 @@ void recordsCancellationWhenFutureIsCancelled() {
 }
 ~~~
 
-Helper `classify` ở phần 15 đã phân loại `CancellationException`. Test này xác minh future bị hủy trực tiếp. Nếu ứng dụng dùng nhiều stage phụ thuộc, hãy kiểm thử cancellation trên đúng stage mà Timer đang quan sát.
+The `classify` helper in section 15 already classifies `CancellationException`. This test verifies direct cancellation of the future. If the application uses multiple dependent stages, test cancellation on the exact stage the Timer is observing.
 
-## 18. Kiểm thử timeout
+## 18. Testing timeout
 
-Với timeout, không cần đợi hai giây thực:
+For timeouts, there is no need to wait two real seconds:
 
 ~~~java
 @Test
@@ -531,13 +531,13 @@ void recordsTimeoutAsItsOwnOutcome() {
 }
 ~~~
 
-Đây là method test bổ sung trong cùng lớp test; helper `classify` được dùng lại.
+This is an additional test method in the same test class; the `classify` helper is reused.
 
-Đây là unit test cho nhánh phân loại timeout. Integration test cho `orTimeout` cần xác minh scheduler timeout và future thực tế được áp dụng đúng.
+This is a unit test for the timeout classification branch. Integration tests for `orTimeout` need to verify the timeout scheduler and actual future are applied properly.
 
-## 19. Kiểm thử lỗi đồng bộ trước khi có future
+## 19. Testing synchronous errors before a future exists
 
-Một phương thức tạo future có thể ném exception trước khi trả về:
+A method that creates a future can throw an exception before returning:
 
 ~~~java
 CompletableFuture<Result> start() {
@@ -560,17 +560,17 @@ CompletableFuture<Result> start() {
 }
 ~~~
 
-Test cần xác minh:
+Tests should verify:
 
-- Exception đồng bộ vẫn được ném cho caller.
-- Timer outcome `error` tăng đúng một lần.
-- Không có callback nào được đăng ký nếu gateway chưa trả future.
+- The synchronous exception is still thrown to the caller.
+- The `error` outcome Timer increments exactly once.
+- No callback is registered if the gateway has not returned a future.
 
-Đừng chỉ test exceptional completion; lỗi đồng bộ xảy ra trước khi future tồn tại là một đường thực thi riêng.
+Do not test only exceptional completion; a synchronous error occurring before the future exists is a separate execution path.
 
-## 20. Kiểm tra số liệu trên Prometheus
+## 20. Checking metrics in Prometheus
 
-Timer với tag `outcome` có thể được xuất thành các chuỗi thời gian count và sum. Tên chính xác phụ thuộc naming convention và exporter:
+A Timer with an `outcome` tag can be exported as count and sum time series. Exact names depend on naming conventions and exporters:
 
 ~~~promql
 sum by (outcome) (
@@ -578,7 +578,7 @@ sum by (outcome) (
 )
 ~~~
 
-Tỷ lệ lỗi:
+Error rate:
 
 ~~~promql
 sum(rate(orders_submit_duration_seconds_count{outcome="error"}[5m]))
@@ -586,7 +586,7 @@ sum(rate(orders_submit_duration_seconds_count{outcome="error"}[5m]))
 sum(rate(orders_submit_duration_seconds_count[5m]))
 ~~~
 
-Tỷ lệ hủy:
+Cancellation rate:
 
 ~~~promql
 sum(rate(orders_submit_duration_seconds_count{outcome="cancelled"}[5m]))
@@ -594,61 +594,61 @@ sum(rate(orders_submit_duration_seconds_count{outcome="cancelled"}[5m]))
 sum(rate(orders_submit_duration_seconds_count[5m]))
 ~~~
 
-Các biểu thức cần xử lý trường hợp mẫu số bằng 0 trong dashboard hoặc alert. Kiểm tra scrape output để xác nhận tên metric và label thực tế.
+Expressions must handle zero denominators in dashboards or alerts. Inspect the scrape output to confirm actual metric names and labels.
 
-Không đưa exception message vào label Prometheus. Nếu cần tìm một lỗi cụ thể, dùng trace ID trong trace hoặc log có cấu trúc rồi liên kết với metrics ở mức operation.
+Do not put exception messages into Prometheus labels. If you need to locate a specific error, use trace IDs in traces or structured logs and correlate them with operation-level metrics.
 
-## 21. Các lỗi thường gặp
+## 21. Common pitfalls
 
-**Chỉ ghi Timer ở nhánh thành công.** Dùng `whenComplete` để nhận cả thành công, lỗi và hủy.
+**Recording Timer only on the success branch.** Use `whenComplete` to handle success, error, and cancellation alike.
 
-**Dùng thenApply để đo mọi kết quả.** thenApply chỉ chạy khi thành công; nhánh exceptional và cancellation bị bỏ qua.
+**Using thenApply to measure all outcomes.** thenApply only runs on success; exceptional and cancellation paths are skipped.
 
-**Dùng exceptionally để đo toàn bộ.** exceptionally chỉ xử lý nhánh lỗi và có thể phục hồi kết quả; nó không quan sát thành công.
+**Using exceptionally to measure everything.** exceptionally only handles errors and can recover results; it does not observe success.
 
-**Không xử lý exception đồng bộ.** Nếu lời gọi tạo future ném exception trước khi trả về, callback không được đăng ký. Ghi sample trong catch rồi ném lại lỗi.
+**Ignoring synchronous exceptions.** If the future-creating call throws before returning, the callback is never registered. Record the sample in catch and rethrow the error.
 
-**Không phân loại CancellationException.** Cancellation thường được biểu diễn như exceptional completion. Kiểm tra nguyên nhân gốc trước khi gán outcome error.
+**Failing to classify CancellationException.** Cancellation is often represented as an exceptional completion. Check the root cause before assigning the error outcome.
 
-**Cho rằng cancel(true) dừng thread.** Cancellation đánh dấu future; worker có thể tiếp tục chạy. Đo riêng worker nếu cần biết thời gian chạy thực.
+**Assuming cancel(true) stops the thread.** Cancellation marks the future; the worker may keep running. Measure the worker separately if you need actual run time.
 
-**Gắn callback vào sai stage.** Đo gateway thì quan sát future gateway; đo toàn pipeline thì quan sát future cuối cùng.
+**Attaching the callback to the wrong stage.** To measure the gateway, observe the gateway future; to measure the whole pipeline, observe the final future.
 
-**Hủy dependent stage và mong upstream bị hủy.** Cancellation không tự động truyền ngược qua mọi quan hệ CompletionStage.
+**Cancelling a dependent stage and expecting upstream cancellation.** Cancellation does not automatically propagate upstream across all CompletionStage relationships.
 
-**Dừng sample ở nhiều callback.** Một sample cho một thao tác, một callback terminal để tránh ghi nhiều lần.
+**Stopping the sample in multiple callbacks.** One sample per operation, one terminal callback to avoid multiple recordings.
 
-**Dùng tag có cardinality cao.** Chỉ dùng outcome và nhóm nghiệp vụ hữu hạn; định danh cụ thể để trong log/trace.
+**Using high-cardinality tags.** Use only finite outcomes and business groups; keep specific identifiers in logs/traces.
 
-**Dùng Timer để quan sát tác vụ đang pending.** Timer chỉ ghi khi hoàn tất. Dùng LongTaskTimer hoặc Gauge cho trạng thái active.
+**Using Timer to observe pending tasks.** Timer only records upon completion. Use LongTaskTimer or Gauge for active state.
 
-## 22. Checklist triển khai
+## 22. Implementation checklist
 
-Trước khi đưa instrumentation bất đồng bộ vào production, hãy xác minh:
+Before taking asynchronous instrumentation to production, verify:
 
-- [ ] Timer bắt đầu ở đúng ranh giới submit hoặc worker theo mục tiêu đo.
-- [ ] Một Timer.Sample được tạo cho mỗi thao tác.
-- [ ] Một callback terminal được gắn vào đúng CompletableFuture.
-- [ ] Thành công được ghi với outcome `success`.
-- [ ] Exception được ghi với outcome `error` hoặc nhóm lỗi hữu hạn.
-- [ ] Cancellation được ghi với outcome `cancelled`.
-- [ ] Timeout được phân loại riêng nếu có yêu cầu vận hành.
-- [ ] Lỗi đồng bộ trước khi trả future cũng dừng sample.
-- [ ] Future trả về không bị thay đổi semantics ngoài ý muốn.
-- [ ] Đã xác định cancellation của caller tác động lên future nào.
-- [ ] Pipeline được đo ở đúng stage cuối hoặc stage thành phần.
-- [ ] Callback không thực hiện công việc blocking và không làm hỏng kết quả nghiệp vụ.
-- [ ] Tag không chứa ID hoặc message động.
-- [ ] Future pending được theo dõi bằng LongTaskTimer/Gauge nếu cần.
-- [ ] Có test cho success, error, cancellation, timeout và synchronous throw.
+- [ ] Timer starts at the right submission or worker boundary for the measurement goal.
+- [ ] One Timer.Sample is created per operation.
+- [ ] One terminal callback is attached to the right CompletableFuture.
+- [ ] Success is recorded with outcome `success`.
+- [ ] Exceptions are recorded with outcome `error` or a finite error group.
+- [ ] Cancellation is recorded with outcome `cancelled`.
+- [ ] Timeouts are classified separately if operationally required.
+- [ ] Synchronous errors before returning the future also stop the sample.
+- [ ] The returned future does not have unintended semantic changes.
+- [ ] It is clear which future caller cancellation affects.
+- [ ] Pipelines are measured at the right final stage or component stage.
+- [ ] Callbacks perform no blocking work and do not corrupt business results.
+- [ ] Tags do not contain dynamic IDs or messages.
+- [ ] Pending futures are tracked with LongTaskTimer/Gauge if needed.
+- [ ] Tests cover success, error, cancellation, timeout, and synchronous throw.
 
-## 23. Kết luận
+## 23. Conclusion
 
-Để đo một CompletableFuture đầy đủ, hãy bắt đầu Timer.Sample tại ranh giới nghiệp vụ và gắn một callback `whenComplete` vào future đại diện cho thao tác. Callback phân loại thành công, lỗi, timeout hoặc cancellation rồi dừng sample đúng một lần. Lỗi đồng bộ trước khi future được trả về cần được ghi trong catch riêng.
+To measure a CompletableFuture completely, start a Timer.Sample at the business boundary and attach a `whenComplete` callback to the future representing the operation. The callback classifies success, error, timeout, or cancellation and stops the sample exactly once. Synchronous failures before a future is returned should be recorded in a separate catch block.
 
-Hãy quan sát đúng stage mà caller chờ, hiểu rằng hủy dependent future không tự động hủy upstream và `cancel(true)` không bảo đảm worker đã dừng. Timer mô tả thời lượng đến trạng thái cuối của future; LongTaskTimer hoặc Gauge bổ sung thông tin về tác vụ còn pending. Với outcome tag có tập giá trị hữu hạn và kiểm thử điều khiển được, metrics sẽ phản ánh đủ cả ba nhánh kết thúc mà không làm thay đổi hợp đồng bất đồng bộ.
+Observe the exact stage the caller waits on, keep in mind that cancelling a dependent future does not automatically cancel upstream stages, and understand that `cancel(true)` does not guarantee the worker has stopped. Timer describes duration until the future's terminal state; LongTaskTimer or Gauge adds visibility into tasks still pending. With finite-value outcome tags and controllable tests, metrics reflect all three terminal paths without altering the asynchronous contract.
 
-## Tài liệu tham khảo
+## References
 
 - [Micrometer – Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html)
 - [Micrometer – MeterRegistry](https://docs.micrometer.io/micrometer/reference/concepts/registry.html)

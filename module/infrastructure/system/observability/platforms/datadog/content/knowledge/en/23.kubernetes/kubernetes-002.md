@@ -1,54 +1,54 @@
-# Cài đặt bằng Datadog Operator hoặc Helm
+# Installing with Datadog Operator or Helm
 
-Cài Datadog trên Kubernetes là triển khai một hệ thống thu thập có nhiều thành phần và quyền truy cập, không chỉ tạo một pod chạy Agent. Cần xác định ai quản lý cấu hình, Agent có chạy trên các node cần quan sát không, Cluster Agent có đọc được dữ liệu cluster và telemetry có tới đúng tổ chức Datadog không.
+Installing Datadog on Kubernetes means deploying a collection system with multiple components and access permissions, not just creating a pod running the Agent. You must determine who manages configuration, whether the Agent runs on the nodes you need to observe, whether the Cluster Agent can read cluster data, and whether telemetry reaches the right Datadog organization.
 
-Bài này trình bày hai nhánh thực hành: dùng Datadog Operator với resource `DatadogAgent`, hoặc dùng Helm chart để quản lý cấu hình Agent. Chọn một nhánh cho một lab Linux thông thường; không cài cả hai bộ Agent lên cùng cluster để làm theo bài. Các cluster có hạn chế riêng như Autopilot, serverless nodes, Windows hoặc OpenShift cần cấu hình theo distribution tương ứng.
+This lesson presents two hands-on paths: using the Datadog Operator with the `DatadogAgent` resource, or using the Helm chart to manage Agent configuration. Choose one path for a standard Linux lab; do not install both Agent sets on the same cluster to follow the lesson. Clusters with specific constraints such as Autopilot, serverless nodes, Windows, or OpenShift require configuration tailored to their respective distributions.
 
-## 1. Hai phương pháp khác nhau ở nguồn cấu hình
+## 1. The Two Methods Differ in Configuration Source
 
-| Tiêu chí | Operator và `DatadogAgent` | Helm chart Agent |
+| Criterion | Operator and `DatadogAgent` | Agent Helm chart |
 | --- | --- | --- |
-| Cấu hình chính của Agent | Custom resource `DatadogAgent` | Values của Helm release |
-| Thành phần quản lý | Controller reconcile trạng thái mong muốn | Helm render/apply resource khi install/upgrade theo cách triển khai |
-| Nơi xem kết quả ban đầu | Custom resource status, Operator logs và workloads | Helm status, resources cùng workload status |
-| Cách thay đổi lâu dài | Sửa resource khai báo do nhóm quản lý | Sửa values/chart version trong nguồn quản lý |
-| Điều dễ nhầm | Cài Operator chưa đồng nghĩa Agent đã được khai báo | Helm release thành công chưa đồng nghĩa dữ liệu đã tới backend |
+| Primary Agent configuration | `DatadogAgent` custom resource | Helm release values |
+| Management component | Controller reconciles desired state | Helm renders/applies resources on install/upgrade per deployment method |
+| Where to check initial status | Custom resource status, Operator logs, and workloads | Helm status, resources, and workload status |
+| Long-term change method | Edit declarative resource managed by the team | Edit values/chart version in the management source |
+| Common pitfall | Installing the Operator does not mean the Agent is declared | A successful Helm release does not mean data reached the backend |
 
-Datadog hiện khuyến nghị Operator cho triển khai mới; Helm vẫn là phương án được hỗ trợ. Operator reconcile cấu hình liên tục, còn Helm quản lý objects dựa trên chart và values. [Tài liệu Datadog Operator](https://docs.datadoghq.com/containers/datadog_operator/).
+Datadog currently recommends the Operator for new deployments; Helm remains a supported option. The Operator reconciles configuration continuously, while Helm manages objects based on the chart and values. [Datadog Operator documentation](https://docs.datadoghq.com/containers/datadog_operator/).
 
-Helm cũng có thể được dùng để cài chính Operator. Vì vậy, “có Helm release” không đủ để kết luận Agent đang được Helm quản lý trực tiếp hay được Operator quản lý qua custom resource. Phải xác định release đó cài chart nào và workloads có owner nào.
+Helm can also be used to install the Operator itself. Therefore, "having a Helm release" is not enough to conclude whether the Agent is managed directly by Helm or managed by the Operator via a custom resource. You must identify which chart the release installed and who owns the workloads.
 
-Một số phiên bản chart Agent có thể kèm Operator hoặc đường migration. Đọc chart đã pin và kiểm tra manifest render; không suy rằng chart hiện tại giống một bài hướng dẫn từ trước. Lab bên dưới giữ chủ sở hữu cấu hình rõ ràng ở từng nhánh.
+Some versions of the Agent chart may include the Operator or migration paths. Read the pinned chart and inspect rendered manifests; do not assume the current chart matches an older guide. The lab below keeps configuration ownership clear in each branch.
 
-## 2. Hiểu các thành phần được triển khai
+## 2. Understanding the Deployed Components
 
 ```mermaid
 flowchart TD
-    C[Cấu hình khai báo: DatadogAgent hoặc Helm values] --> W[Workloads và RBAC trong Kubernetes]
-    W --> N[Node Agent trên node đủ điều kiện]
+    C[Declarative config: DatadogAgent or Helm values] --> W[Workloads and RBAC in Kubernetes]
+    W --> N[Node Agent on eligible nodes]
     W --> D[Cluster Agent]
-    N --> K[Kubelet, runtime, host và container data]
-    D --> A[Kubernetes API và metadata cấp cluster]
+    N --> K[Kubelet, runtime, host, and container data]
+    D --> A[Kubernetes API and cluster-level metadata]
     N --> S[Datadog site]
     D --> S
 ```
 
-Node Agent thường được triển khai bằng DaemonSet để thu dữ liệu cục bộ của node/container. Cluster Agent xử lý dữ liệu và metadata cấp cluster, đồng thời hỗ trợ làm giảm việc mỗi Node Agent trực tiếp truy vấn API server. [Tài liệu Cluster Agent](https://docs.datadoghq.com/containers/cluster_agent/).
+The Node Agent is typically deployed as a DaemonSet to collect local node/container data. The Cluster Agent handles cluster-level data and metadata, while helping reduce direct API server queries from each Node Agent. [Cluster Agent documentation](https://docs.datadoghq.com/containers/cluster_agent/).
 
-Các thành phần không thay thế nhau:
+Components do not replace one another:
 
-- Có Operator pod không chứng minh Node Agents đã được tạo.
-- Có một Node Agent không chứng minh mọi node cần theo dõi được phủ.
-- Có Node Agent CPU metrics không chứng minh Kubernetes state metrics đầy đủ.
-- Có Cluster Agent không có nghĩa mọi ứng dụng đã được instrument APM.
+- Having an Operator pod does not prove Node Agents were created.
+- Having one Node Agent does not prove every node needing monitoring is covered.
+- Having Node Agent CPU metrics does not prove Kubernetes state metrics are complete.
+- Having a Cluster Agent does not mean every application has APM instrumentation.
 
-DaemonSet chạy trên tập node phù hợp với cấu hình scheduling; số desired không tự bằng mọi node trong cluster. Node selector, taints/tolerations, OS và điều kiện khác ảnh hưởng tập đó. [Tài liệu Kubernetes DaemonSet](https://kubernetes.io/docs/concepts/workloads/controllers/daemonset/).
+A DaemonSet runs on the set of nodes matching scheduling configuration; desired count does not automatically equal every node in the cluster. Node selectors, taints/tolerations, OS, and other conditions affect that set. [Kubernetes DaemonSet documentation](https://kubernetes.io/docs/concepts/workloads/controllers/daemonset/).
 
-Trong lab, định nghĩa trước tập node Linux cần thu. Điều này giúp phát hiện một DaemonSet nhìn có vẻ khỏe nhưng chỉ được lên lịch trên một phần cluster ngoài ý định.
+In the lab, define the target set of Linux nodes to collect from beforehand. This helps catch a DaemonSet that looks healthy yet is unintentionally scheduled on only part of the cluster.
 
-## 3. Preflight: đúng context, quyền và hiện trạng
+## 3. Preflight: Right Context, Permissions, and Current State
 
-Các lệnh shell trong bài dùng Bash. Kiểm tra trước:
+Shell commands in this lesson use Bash. Check first:
 
 ```bash
 kubectl config current-context
@@ -58,57 +58,57 @@ helm version
 helm list -A
 ```
 
-Đọc kết quả để xác nhận đang ở cluster lab dự định. Tìm các triển khai Datadog hiện có và chủ sở hữu trước khi thêm một bộ mới. Không gỡ/sửa Agent của nhóm khác để tạo chỗ cho ví dụ.
+Read the output to confirm you are in the intended lab cluster. Find existing Datadog deployments and owners before adding a new one. Do not remove/modify another team's Agent to make room for the example.
 
-Các điểm cần biết:
+Key items to identify:
 
-| Phạm vi | Điều cần xác định |
+| Scope | What to Determine |
 | --- | --- |
-| Kubernetes version/distribution | Có được hỗ trợ bởi Agent, Cluster Agent, chart và Operator đã chọn? |
-| Nodes | Linux/Windows, node pool, taints và nhóm cần phủ |
-| Quyền triển khai | Namespace, workloads, RBAC và CRDs khi dùng Operator |
-| Admission policies | HostPath, security context và các quyền được tính năng yêu cầu |
-| Mạng | Registry image, Kubernetes API, kubelet và Datadog egress |
-| Hiện trạng | Agent/Operator/Helm release đã có và người quản lý |
+| Kubernetes version/distribution | Is it supported by the chosen Agent, Cluster Agent, chart, and Operator? |
+| Nodes | Linux/Windows, node pools, taints, and target groups to cover |
+| Deployment permissions | Namespace, workloads, RBAC, and CRDs when using Operator |
+| Admission policies | HostPath, security context, and permissions required by features |
+| Network | Image registry, Kubernetes API, kubelet, and Datadog egress |
+| Current state | Existing Agent/Operator/Helm releases and their owners |
 
-Bảng tương thích cùng hướng dẫn theo distribution nằm trong tài liệu cài đặt Datadog. Không dùng một số Kubernetes tối thiểu trong ví dụ cũ làm bảo đảm mọi tính năng của phiên bản mới đều hoạt động. [Tài liệu cài Agent trên Kubernetes](https://docs.datadoghq.com/containers/kubernetes/installation/).
+Compatibility tables and per-distribution instructions are in the Datadog installation docs. Do not rely on minimum Kubernetes versions from old examples as a guarantee that all features of newer versions work. [Install the Datadog Agent on Kubernetes](https://docs.datadoghq.com/containers/kubernetes/installation/).
 
-Nếu môi trường không cho host access theo mẫu thông thường, chọn cấu hình được hỗ trợ thay vì bỏ admission policy hoặc thêm quyền rộng để làm pod chuyển sang Running.
+If the environment restricts standard host access, choose a supported configuration rather than disabling admission policies or granting overly broad permissions just to get pods into Running state.
 
-## 4. Chọn namespace, identity và credentials
+## 4. Choosing Namespace, Identity, and Credentials
 
-Lab dùng namespace `datadog`, cluster name `lab-observability` và site ví dụ `datadoghq.com`. Thay site bằng site thật của tổ chức trước khi triển khai.
+The lab uses namespace `datadog`, cluster name `lab-observability`, and example site `datadoghq.com`. Replace the site with your organization's actual site before deploying.
 
-Cluster name phải ổn định và phân biệt được các cluster trong cùng hệ thống quan sát. Không dùng cùng tên `kubernetes` cho nhiều cluster độc lập rồi kỳ vọng mọi query sẽ phân tách đúng.
+The cluster name must be stable and distinguish clusters within the same observability system. Do not reuse `kubernetes` across multiple independent clusters and expect queries to stay cleanly separated.
 
-Kiểm tra namespace:
+Check the namespace:
 
 ```bash
 kubectl get namespace datadog
 ```
 
-Nếu chưa có và được dùng cho lab này, tạo namespace:
+If it does not exist yet and is designated for this lab, create the namespace:
 
 ```bash
 kubectl create namespace datadog
 ```
 
-Chuẩn bị API key bằng cơ chế secret của môi trường. Với lab có một file local được bảo vệ chứa đúng raw API key, không có ký tự xuống dòng ngoài ý định:
+Prepare the API key using the environment's secret mechanism. For a lab with a protected local file containing the exact raw API key without unintended trailing newlines:
 
 ```bash
 kubectl -n datadog create secret generic datadog-secret \
   --from-file=api-key=./datadog-api-key.txt
 ```
 
-Tệp ví dụ phải được tạo bằng editor/cơ chế cấp secret phù hợp, giữ ngoài Git và không đưa vào output chia sẻ. Lệnh trên dành cho Secret chưa tồn tại; nếu đã có, xác định chủ sở hữu và quy trình cập nhật thay vì xóa rồi tạo lại tùy tiện.
+The example file must be created using an appropriate editor/secret provisioning mechanism, kept out of Git, and omitted from shared output. The command above is for a Secret that does not yet exist; if one already exists, identify its owner and update process rather than deleting and recreating it arbitrarily.
 
-Kubernetes Secret là object có phạm vi namespace và cần được bảo vệ bằng quyền truy cập/cấu hình cluster. Base64 của trường `data` không phải mã hóa bí mật. [Tài liệu Kubernetes Secrets](https://kubernetes.io/docs/concepts/configuration/secret/).
+A Kubernetes Secret is a namespace-scoped object and must be protected by appropriate access controls and cluster configuration. Base64 in the `data` field is not secret encryption. [Kubernetes Secrets documentation](https://kubernetes.io/docs/concepts/configuration/secret/).
 
-Thu metrics cơ sở cần API key; một số tính năng như external metrics/autoscaling có thể cần application key và quyền riêng. Không đưa thêm app key vào lab chỉ vì thấy nó trong ví dụ nâng cao.
+Baseline metric collection requires an API key; features such as external metrics/autoscaling may require an application key and separate permissions. Do not add an app key to the lab merely because it appears in advanced examples.
 
-## 5. Chọn và pin chart version
+## 5. Selecting and Pinning Chart Versions
 
-Thêm repository chính thức và cập nhật index:
+Add the official repository and update the index:
 
 ```bash
 helm repo add datadog https://helm.datadoghq.com
@@ -117,36 +117,36 @@ helm search repo datadog/datadog-operator --versions
 helm search repo datadog/datadog --versions
 ```
 
-Chọn version sau khi đối chiếu compatibility và môi trường. Chart version, Operator version và Agent image version là các khái niệm khác nhau; số của chúng không phải luôn trùng nhau.
+Choose versions after checking compatibility and your environment. Chart version, Operator version, and Agent image version are distinct concepts; their numbers do not always match.
 
-Các lệnh tiếp theo dùng biến Bash chứa chart version đã chọn:
+Subsequent commands use Bash variables holding the chosen chart versions:
 
 ```text
-DATADOG_OPERATOR_CHART_VERSION: version chart Operator cho nhánh A
-DATADOG_AGENT_CHART_VERSION: version chart Agent cho nhánh B
+DATADOG_OPERATOR_CHART_VERSION: Operator chart version for Path A
+DATADOG_AGENT_CHART_VERSION: Agent chart version for Path B
 ```
 
-Gán biến tương ứng trong shell trước khi dùng. Ví dụ lệnh có `${VAR:?thông báo}` sẽ dừng khi bạn chưa đặt version, thay vì vô tình chọn bản mới nhất.
+Set the corresponding variable in your shell before running them. Commands using `${VAR:?message}` stop if you have not set the version, preventing accidental selection of the latest release.
 
-Đọc values của đúng chart đã chọn:
+Inspect values for the exact selected chart:
 
 ```bash
 helm show values datadog/datadog-operator \
   --version "${DATADOG_OPERATOR_CHART_VERSION:?Chon version chart Operator}"
 ```
 
-Hoặc ở nhánh Helm Agent:
+Or in the Helm Agent path:
 
 ```bash
 helm show values datadog/datadog \
   --version "${DATADOG_AGENT_CHART_VERSION:?Chon version chart Agent}"
 ```
 
-Chỉ tạo file overrides với các giá trị cần thay. Không sao chép toàn bộ defaults thành file tự quản lý rồi quên chúng khi nâng cấp. Kiểm tra tính năng mới, deprecated fields và defaults theo version, nhất là khi một chart có thể cài thêm controller hoặc webhook.
+Create an overrides file containing only the values you need to change. Do not copy all defaults into a self-managed file and forget them during upgrades. Check new features, deprecated fields, and defaults per version, especially when a chart may install additional controllers or webhooks.
 
-## 6. Nhánh A: cài Datadog Operator
+## 6. Path A: Installing the Datadog Operator
 
-Cài chart Operator vào namespace lab:
+Install the Operator chart into the lab namespace:
 
 ```bash
 helm upgrade --install datadog-operator datadog/datadog-operator \
@@ -155,9 +155,9 @@ helm upgrade --install datadog-operator datadog/datadog-operator \
   --wait --timeout 5m
 ```
 
-Nếu cần cấu hình Operator khác defaults, lưu chúng trong một file values riêng và truyền qua `-f`. Tên release `datadog-operator` ở đây là tên quản lý trong lab, không phải tên bắt buộc của mọi triển khai.
+If Operator settings must differ from defaults, store them in a separate values file and pass it with `-f`. The release name `datadog-operator` here is a lab management name, not mandatory for every deployment.
 
-Kiểm tra:
+Verify:
 
 ```bash
 helm -n datadog status datadog-operator
@@ -167,15 +167,15 @@ kubectl wait --for=condition=Established \
   crd/datadogagents.datadoghq.com --timeout=120s
 ```
 
-Cần nhìn thấy controller hoạt động và API `DatadogAgent` đã có. Cài Operator chỉ tạo cơ chế quản lý; bước tiếp theo mới khai báo deployment Agent mong muốn. [Hướng dẫn Getting Started with Datadog Operator](https://docs.datadoghq.com/getting_started/containers/datadog_operator/).
+You should see the controller active and the `DatadogAgent` API available. Installing the Operator only sets up the management mechanism; the next step declares the desired Agent deployment. [Getting Started with Datadog Operator](https://docs.datadoghq.com/getting_started/containers/datadog_operator/).
 
-Nếu CRD chưa có, không sửa `apiVersion` ngẫu nhiên cho tới khi `kubectl apply` hết lỗi. Kiểm tra chart version, quyền cài CRD và resource do chart thực sự tạo.
+If the CRD is missing, do not tweak `apiVersion` at random until `kubectl apply` stops erroring. Check the chart version, permissions to install CRDs, and resources actually created by the chart.
 
-Trong một cluster đã có Operator, không cài thêm controller có phạm vi reconcile trùng chỉ để dùng tên release của bài. Trước tiên xem cấu hình watch namespace cùng chủ sở hữu các custom resources.
+In a cluster that already has an Operator, do not install another controller with overlapping reconcile scope just to match the lesson's release name. Check the watch namespace configuration and custom resource owners first.
 
-## 7. Nhánh A: khai báo `DatadogAgent`
+## 7. Path A: Declaring `DatadogAgent`
 
-Tạo `datadog-agent.yaml`:
+Create `datadog-agent.yaml`:
 
 ```yaml
 apiVersion: datadoghq.com/v2alpha1
@@ -205,11 +205,11 @@ spec:
       enabled: false
 ```
 
-Mẫu tập trung vào dữ liệu hạ tầng/state. Nó chủ động chưa bật logs, APM hoặc admission-based instrumentation để một lần thực hành có phạm vi dễ xác minh. Những feature khác còn phụ thuộc defaults của Operator/version đã chọn; đọc resource đã reconcile và workloads thực tế.
+This sample focuses on infrastructure/state data. It deliberately leaves logs, APM, and admission-based instrumentation disabled so a first exercise has an easily verifiable scope. Other features still depend on Operator/version defaults; inspect the reconciled resource and actual workloads.
 
-Các fields của CRD phải khớp schema do Operator đang chạy cung cấp. Tham khảo spec của phiên bản tương ứng, không mặc định tài liệu nhánh `main` luôn đúng cho một bản cũ đã pin. [Tham chiếu cấu hình DatadogAgent v2alpha1](https://github.com/DataDog/datadog-operator/blob/main/docs/configuration.v2alpha1.md).
+CRD fields must match the schema provided by the running Operator. Reference the spec for the corresponding version rather than assuming `main` branch docs always apply to an older pinned release. [DatadogAgent v2alpha1 configuration reference](https://github.com/DataDog/datadog-operator/blob/main/docs/configuration.v2alpha1.md).
 
-Kiểm tra với API server rồi áp dụng:
+Validate against the API server before applying:
 
 ```bash
 kubectl apply --dry-run=server -f datadog-agent.yaml
@@ -218,13 +218,13 @@ kubectl -n datadog get datadogagent datadog
 kubectl -n datadog describe datadogagent datadog
 ```
 
-Dry-run thành công kiểm tra một phần schema/admission tại thời điểm đó; nó không chứng minh controller đã tạo đủ workloads hoặc telemetry đã được nhận.
+A successful dry-run checks part of the schema/admission at that moment; it does not prove the controller created all workloads or telemetry has been received.
 
-Khi Operator reconcile, đọc status/conditions và các resources được tạo. Nếu schema không có một field, giải quyết sự không khớp version/schema trước, thay vì tiếp tục với giả định field vẫn có hiệu lực.
+As the Operator reconciles, inspect status/conditions and created resources. If a field is missing from the schema, resolve the version/schema mismatch first instead of proceeding under the assumption that the field still takes effect.
 
-## 8. Nhánh B: cấu hình chart Agent bằng Helm values
+## 8. Path B: Configuring the Agent Chart with Helm Values
 
-Nếu chọn nhánh Helm, không áp thêm `DatadogAgent` ở nhánh A để tạo cùng bộ Agents. Dùng `datadog-values.yaml` cho release Agent:
+If you choose the Helm path, do not also apply the `DatadogAgent` from Path A to create the same set of Agents. Use `datadog-values.yaml` for the Agent release:
 
 ```yaml
 datadog:
@@ -253,17 +253,17 @@ clusterAgent:
     enabled: false
 ```
 
-`apiKeyExistingSecret` tham chiếu Secret trong namespace triển khai, với key `api-key`. Cluster name, site và tags cần tương ứng mục tiêu của bạn.
+`apiKeyExistingSecret` references a Secret in the deployment namespace with key `api-key`. Cluster name, site, and tags must match your target.
 
-Trong các chart có `datadog.operator.enabled`, mẫu tắt dependency này để lab minh họa quyền quản lý Agent trực tiếp bằng Helm. Kiểm tra field và defaults của chart đã chọn; chart có thể thay đổi theo phiên bản. Các giá trị KSM Core/APM/logs cũng phải được kiểm tra trong schema/values đúng version. [Values chính thức của chart Datadog](https://github.com/DataDog/helm-charts/blob/main/charts/datadog/values.yaml).
+In charts that include `datadog.operator.enabled`, the sample disables that dependency so the lab demonstrates direct Agent management via Helm. Verify fields and defaults for the chosen chart; charts change across versions. KSM Core/APM/logs settings must also be checked in the version-matched schema/values. [Official Datadog chart values](https://github.com/DataDog/helm-charts/blob/main/charts/datadog/values.yaml).
 
-Không hiểu các trường Helm values như fields của `DatadogAgent`: `datadog.logs.enabled` và `spec.features.logCollection.enabled` thuộc hai schema khác nhau. Chúng có mục tiêu tương tự nhưng không thể sao chép nguyên vị trí giữa hai file.
+Do not treat Helm values keys as `DatadogAgent` fields: `datadog.logs.enabled` and `spec.features.logCollection.enabled` belong to two different schemas. They serve similar goals but cannot be copied into the same positions between the two files.
 
-Một unknown values key có thể bị bỏ qua nếu chart không dùng nó; việc Helm nhận file YAML không đủ chứng minh một toggle đã có hiệu lực. Kiểm tra manifest render và cấu hình runtime.
+An unknown values key may be ignored if the chart does not use it; Helm accepting the YAML file is not enough to prove a toggle took effect. Check the rendered manifests and runtime configuration.
 
-## 9. Nhánh B: render và triển khai release
+## 9. Path B: Rendering and Deploying the Release
 
-Render trước để đọc các workloads dự định tạo:
+Render first to inspect the intended workloads:
 
 ```bash
 helm template datadog-agent datadog/datadog \
@@ -272,22 +272,22 @@ helm template datadog-agent datadog/datadog \
   -f datadog-values.yaml
 ```
 
-Vì mẫu tham chiếu existing Secret, không cần nhúng raw API key trong values. Vẫn kiểm soát output render, vì cấu hình khác có thể chứa thông tin nội bộ hoặc secret khi bạn mở rộng ví dụ.
+Because the sample references an existing Secret, no raw API key needs to be embedded in values. Still control rendered output, as other configurations may include internal details or secrets when you extend the example.
 
-Kiểm tra các điểm:
+Check these items:
 
 ```text
-Namespace và tên resources
-DaemonSet cho Node Agents
-Deployment/Service của Cluster Agent
-Secret reference đúng tên/key
-ServiceAccounts và RBAC
-Host mounts, scheduling và tài nguyên
-Webhook/controller có được tạo như mục tiêu không
-Các features đã bật hoặc chủ động tắt
+Namespace and resource names
+DaemonSet for Node Agents
+Cluster Agent Deployment/Service
+Secret reference with matching name/key
+ServiceAccounts and RBAC
+Host mounts, scheduling, and resources
+Whether webhooks/controllers are created as intended
+Features enabled or intentionally disabled
 ```
 
-Triển khai:
+Deploy:
 
 ```bash
 helm upgrade --install datadog-agent datadog/datadog \
@@ -297,20 +297,20 @@ helm upgrade --install datadog-agent datadog/datadog \
   --wait --timeout 5m
 ```
 
-Sau đó:
+Then verify:
 
 ```bash
 helm -n datadog status datadog-agent
 kubectl -n datadog get daemonset,deployment,pod -o wide
 ```
 
-`--wait` và timeout giúp theo dõi một số điều kiện triển khai Kubernetes; không kiểm tra API key đã được Datadog chấp nhận hay mọi metric mong muốn đã xuất hiện. Hành vi flags phải khớp Helm version của môi trường. [Tham chiếu Helm upgrade](https://helm.sh/docs/helm/helm_upgrade/).
+`--wait` and timeout track certain Kubernetes deployment conditions; they do not verify whether Datadog accepted the API key or all expected metrics appeared. Flag behavior must match the environment's Helm version. [Helm upgrade reference](https://helm.sh/docs/helm/helm_upgrade/).
 
-Giữ tên release, namespace và file values trong bản ghi triển khai. Các lệnh upgrade/uninstall sau này phải nhắm đúng release, không chỉ một namespace có nhiều công cụ.
+Record the release name, namespace, and values file in the deployment log. Future upgrade/uninstall commands must target the right release, not merely a namespace shared with other tools.
 
-## 10. Kiểm tra workloads và độ phủ node
+## 10. Checking Workloads and Node Coverage
 
-Cả hai nhánh đều cần kiểm tra kết quả chung:
+Both paths require common verification:
 
 ```bash
 kubectl get nodes
@@ -320,212 +320,212 @@ kubectl -n datadog get pods -o wide
 kubectl -n datadog get events --sort-by=.metadata.creationTimestamp
 ```
 
-Đối chiếu:
+Cross-check:
 
-| Điều cần xác minh | Cách suy luận |
+| Item to Verify | How to Reason |
 | --- | --- |
-| DaemonSet desired | Tập node Kubernetes cho rằng cần Agent theo cấu hình scheduling |
-| Ready/available | Những pod đã đáp ứng điều kiện sẵn sàng |
-| Node trong pod list | Agent thực sự nằm trên node nào |
-| Node kỳ vọng chưa được phủ | Xem selectors, OS, taints, tolerations và chính sách |
-| Cluster Agent replicas | Có đủ pod sẵn sàng theo cấu hình mong muốn |
-| Restarts | Có crash/OOM hoặc lỗi startup đang lặp lại không |
+| DaemonSet desired | Set of nodes Kubernetes deems need the Agent per scheduling config |
+| Ready/available | Pods that have met readiness conditions |
+| Nodes in pod list | Which nodes actually host the Agent |
+| Expected nodes uncovered | Inspect selectors, OS, taints, tolerations, and policies |
+| Cluster Agent replicas | Whether enough pods are ready per desired config |
+| Restarts | Whether repeated crashes/OOMs or startup errors occur |
 
-Ví dụ lab có ba worker Linux nhưng DaemonSet desired là hai. Không kết luận cài thành công chỉ vì Ready cũng bằng hai. Cần giải thích node thứ ba có chủ động loại trừ hay bị thiếu vì selector/taint ngoài ý định.
+For example, the lab has three Linux workers, yet DaemonSet desired is two. Do not conclude the install succeeded merely because Ready is also two. Explain whether the third node was intentionally excluded or missed due to an unintended selector/taint.
 
-Ngược lại, số Agent pod không nhất thiết bằng số worker cộng một trong mọi cluster. Control-plane nodes, virtual nodes, node groups và cấu hình lựa chọn thay đổi tập đủ điều kiện.
+Conversely, Agent pod count does not always equal worker count plus one in every cluster. Control-plane nodes, virtual nodes, node groups, and selection configs change the eligible set.
 
-Nếu pod Pending, đọc Events và scheduling constraints trước. Nếu CrashLoopBackOff, đọc logs container lỗi. Nếu ImagePullBackOff, kiểm tra registry/reference/egress. Không sửa mọi nhóm lỗi bằng cách tăng quyền cluster-admin cho Agent.
+If a pod is Pending, read Events and scheduling constraints first. If CrashLoopBackOff, read the failing container's logs. If ImagePullBackOff, check registry/reference/egress. Do not fix any of these error classes by granting `cluster-admin` to the Agent.
 
-## 11. Kiểm tra bên trong Node Agent và Cluster Agent
+## 11. Inspecting Inside Node Agent and Cluster Agent
 
-Chọn đúng tên pod từ output thực tế, rồi thay các placeholder trong lệnh:
+Pick the exact pod names from real output, then replace placeholders in the commands:
 
 ```bash
 kubectl -n datadog exec <NODE_AGENT_POD> -c agent -- agent status
 kubectl -n datadog exec <CLUSTER_AGENT_POD> -- datadog-cluster-agent status
 ```
 
-Nếu pod có nhiều container hoặc container names khác, chọn container phù hợp được khai báo trong pod spec. Đừng chạy `agent status` trong Operator container rồi kết luận binary thiếu là lỗi Node Agent.
+If a pod has multiple containers or different container names, pick the right container declared in the pod spec. Do not run `agent status` in the Operator container and conclude a missing binary is a Node Agent failure.
 
-Node Agent cần được kiểm tra về:
+Inspect the Node Agent for:
 
 ```text
 Hostname/node identity
 Kubelet/runtime access
-Check hệ thống/container mong đợi
-Kết nối tới Cluster Agent nếu được dùng
-Submission/forwarding và lỗi liên quan
-Các chức năng thực sự được bật
+Expected system/container checks
+Connection to Cluster Agent if used
+Submission/forwarding and related errors
+Features actually enabled
 ```
 
-Cluster Agent cần được kiểm tra về API access, metadata/cluster checks liên quan và các lỗi quyền hoặc kết nối. Status có dữ liệu không đồng nghĩa mọi tính năng nâng cao đã được bật.
+Inspect the Cluster Agent for API access, metadata/cluster checks, and permission or connection errors. Status showing data does not mean every advanced feature is enabled.
 
-Lấy logs ở đúng nơi:
+Fetch logs from the right place:
 
 ```bash
 kubectl -n datadog logs <NODE_AGENT_POD> -c agent --tail=100
 kubectl -n datadog logs <CLUSTER_AGENT_POD> --tail=100
 ```
 
-Với nhánh Operator, khi resources không được tạo hoặc không theo desired state, xem thêm Operator pod logs và `DatadogAgent` status. Với nhánh Helm, đối chiếu values/render với resource live. Hai cách đi này giúp tìm đúng lớp quản lý đang có lỗi.
+In the Operator path, when resources are not created or drift from desired state, also inspect Operator pod logs and `DatadogAgent` status. In the Helm path, compare values/rendered output against live resources. These two workflows point you to the management layer at fault.
 
-Không chia sẻ nguyên env hoặc Secret để chẩn đoán. Ghi version, symptom, timestamp, lỗi liên quan đã được loại bí mật.
+Do not share raw env or Secrets while troubleshooting. Record versions, symptoms, timestamps, and relevant errors with secrets redacted.
 
-## 12. Xác minh dữ liệu ở Datadog
+## 12. Verifying Data in Datadog
 
-Mở đúng organization/site, tìm cluster theo cluster name đã khai báo. Xem dữ liệu có timestamp sau lần triển khai, không dùng historical data của một lần thử cũ làm bằng chứng.
+Open the right organization/site and locate the cluster by its declared cluster name. Look for data with timestamps after deployment rather than using historical data from an earlier test as proof.
 
-Một chuỗi kiểm tra phù hợp:
+A suitable verification sequence:
 
-1. Có host/node identity đúng và các metric hệ thống mới.
-2. Có container/pod data trong scope cluster lab.
-3. Có metadata namespace/workload tương ứng.
-4. Có state metrics của workload hoặc node theo các collectors đã cấu hình.
-5. Tags environment/team và cluster giúp phân biệt dữ liệu đúng.
+1. Correct host/node identity and fresh system metrics are present.
+2. Container/pod data appears in the lab cluster scope.
+3. Corresponding namespace/workload metadata is present.
+4. Workload or node state metrics appear per configured collectors.
+5. Environment/team and cluster tags separate the data cleanly.
 
-Tên metric và tags phụ thuộc nguồn cùng phiên bản; chọn từ Metrics Explorer/Catalog thực tế thay vì tự đoán. Một query quan sát CPU user minh họa:
+Metric names and tags depend on source and version; pick them from the live Metrics Explorer/Catalog rather than guessing. An illustrative CPU user query:
 
 ```text
 avg:system.cpu.user{env:lab} by {host}
 ```
 
-Bổ sung cluster scope bằng tag thực sự có trong dữ liệu nếu môi trường có nhiều cluster lab. `env:lab` một mình chưa đủ phân biệt mọi cluster.
+Add cluster scope using a tag actually present in the data if your environment has multiple lab clusters. `env:lab` alone is not enough to isolate clusters.
 
-Kubernetes state metrics và runtime usage metrics trả lời hai câu hỏi khác nhau. Có CPU/memory usage không chứng minh số desired/available replicas hoặc pod readiness đã được thu đúng. Hãy chọn ít nhất một state signal của workload biết trước để đối chiếu với Kubernetes.
+Kubernetes state metrics and runtime usage metrics answer two different questions. Having CPU/memory usage does not prove desired/available replicas or pod readiness is collected properly. Pick at least one known workload state signal to cross-check against Kubernetes.
 
-Đối với logs/APM, mẫu cơ sở đang chưa triển khai mục tiêu đó. Đừng tìm logs rồi gọi cài đặt metrics thất bại, cũng đừng ghi “đã quan sát toàn ứng dụng” khi mới kiểm tra CPU/node data.
+As for logs/APM, the baseline sample intentionally does not deploy those targets. Do not search for logs and call the metrics install broken, nor claim "full application observability" after checking only CPU/node data.
 
-## 13. RBAC, kubelet và network cần được chẩn đoán riêng
+## 13. RBAC, Kubelet, and Network Must Be Diagnosed Separately
 
-Ba luồng quyền/kết nối dễ bị gộp nhầm:
+Three permission/connectivity paths are easily conflated:
 
-| Luồng | Vấn đề thường gặp |
+| Path | Common Issues |
 | --- | --- |
-| Operator/Helm → Kubernetes API | Không đủ quyền tạo CRD, RBAC, workloads hoặc bị admission chặn |
-| Agent/Cluster Agent → nguồn dữ liệu cluster | Không đọc được kubelet/API/runtime theo cấu hình |
-| Agent/Cluster Agent → Datadog | Sai site/key, DNS, proxy, TLS hoặc outbound bị chặn |
+| Operator/Helm → Kubernetes API | Insufficient permission to create CRDs, RBAC, workloads, or blocked by admission |
+| Agent/Cluster Agent → cluster data sources | Unable to read kubelet/API/runtime per config |
+| Agent/Cluster Agent → Datadog | Wrong site/key, DNS, proxy, TLS, or blocked outbound |
 
-Một Kubernetes Secret được mount thành công không chứng minh key đúng với organization. Một pod gọi được API server không chứng minh kubelet endpoint cũng truy cập được.
+A successfully mounted Kubernetes Secret does not prove the key is valid for the organization. A pod that can call the API server does not prove the kubelet endpoint is reachable too.
 
-Nếu log báo `Forbidden`, xác định component, service account, resource và verb đang bị từ chối. So với RBAC được chart/Operator tạo và tính năng cần dùng. Không cấp một quyền rộng tùy ý rồi dừng chẩn đoán khi warning biến mất.
+If logs report `Forbidden`, identify the component, service account, resource, and verb being denied. Compare against the RBAC created by the chart/Operator and the features required. Do not grant overly broad permissions and stop troubleshooting once the warning disappears.
 
-Nếu kubelet TLS lỗi, đối chiếu địa chỉ node, certificate và trust configuration theo distribution. Không lấy việc bỏ TLS verification làm cấu hình mặc định để đạt trạng thái xanh.
+If kubelet TLS fails, check node address, certificate, and trust configuration per distribution. Do not use disabling TLS verification as a default setting just to turn status green.
 
-Nếu submission lỗi, kiểm tra site/key và đường mạng của pod/node tương ứng. Proxy cho image pull của container runtime không tự tương đương proxy của Agent khi gửi telemetry.
+If submission fails, check site/key and the network path of the corresponding pod/node. A proxy used by the container runtime for image pulls does not automatically apply as the proxy for the Agent sending telemetry.
 
-Các policy có thể tác động khác nhau lên Node Agent, Cluster Agent, Operator và webhooks. Giữ thông tin component trong ghi nhận thay vì chỉ ghi “Datadog không kết nối”.
+Policies may affect Node Agent, Cluster Agent, Operator, and webhooks differently. Keep the component name in your notes instead of simply writing "Datadog cannot connect."
 
-## 14. Bật logs và APM sau khi có baseline
+## 14. Enabling Logs and APM After Establishing a Baseline
 
-Sau khi hạ tầng/state đã được xác minh, mở rộng từng tính năng có mục tiêu cụ thể:
+Once infrastructure/state is verified, expand one feature at a time with a concrete goal:
 
-| Tính năng | Các phần cần thêm |
+| Feature | Parts to Add |
 | --- | --- |
-| Container logs | Bật Logs Agent, chọn workload/source, mounts và xử lý log phù hợp |
-| APM | Receiver/transport, instrumentation ứng dụng và service tags |
-| Admission instrumentation | Webhook, phạm vi namespace/workload và hỗ trợ SDK/runtime |
-| Integration ứng dụng | Template/annotation, endpoint và credential |
-| External metrics/HPA | Cluster Agent metrics provider, app key/quyền và HPA config |
+| Container logs | Enable Logs Agent, select workloads/sources, mounts, and appropriate log processing |
+| APM | Receiver/transport, application instrumentation, and service tags |
+| Admission instrumentation | Webhook, namespace/workload scope, and SDK/runtime support |
+| Application integrations | Templates/annotations, endpoints, and credentials |
+| External metrics/HPA | Cluster Agent metrics provider, app key/permissions, and HPA config |
 
-Không bật tất cả toggles chỉ để tạo nhiều dữ liệu hơn trong lab đầu. Một thay đổi tốt có workload thử, tín hiệu mong đợi, tiêu chí nhận dữ liệu và cách quay lại.
+Do not turn on all toggles just to generate more data in an initial lab. A good change specifies a test workload, expected signal, acceptance criteria, and rollback path.
 
-Ví dụ bật logs cho một namespace thử, phát marker biết trước và xác minh service/source cùng thời gian. Với APM, tạo một request thử và tìm trace đúng service/version; nhìn thấy receiver port không đủ chứng minh request đã được instrument.
+For example, enable logs for one test namespace, emit a known marker, and verify service/source and timestamp. For APM, generate a test request and find a trace with the right service/version; seeing an open receiver port is not enough to prove requests are instrumented.
 
-Ở nhánh Operator, sửa `spec.features` hoặc cấu hình đúng trường trong custom resource. Ở nhánh Helm, sửa values tương ứng. Giữ thay đổi trong nguồn quản lý; không vá trực tiếp DaemonSet được controller sinh rồi kỳ vọng nó tồn tại qua lần reconcile/upgrade.
+In the Operator path, edit `spec.features` or the appropriate custom resource fields. In the Helm path, edit the corresponding values. Keep changes in the management source; do not patch a controller-generated DaemonSet directly and expect it to survive reconciliation/upgrades.
 
-Tag `env`, `service`, `version` của ứng dụng cũng cần được cấu hình theo cách truyền telemetry thực tế. Một global host tag không tự phân biệt mọi service chạy trong cluster.
+Application `env`, `service`, and `version` tags also need to be configured along the actual telemetry path. A global host tag does not distinguish all services running in the cluster.
 
-## 15. Nâng cấp phải quản lý nhiều phiên bản
+## 15. Upgrades Must Manage Multiple Versions
 
-Ghi ít nhất:
+Record at least:
 
 ```text
 Kubernetes/distribution version
 Helm CLI version
 Chart version
-Operator image version nếu có
-DatadogAgent API/schema version nếu có
+Operator image version if applicable
+DatadogAgent API/schema version if applicable
 Node Agent image version
 Cluster Agent image version
-Nguồn cấu hình và revision đang áp dụng
+Configuration source and applied revision
 ```
 
-Với Operator, nâng chart/controller, CRDs và Agent deployment là các phần cần hiểu riêng. Không mặc định nâng Operator sẽ đổi mọi Agent image theo đúng phiên bản bạn muốn, hoặc rollback controller sẽ tự rollback custom resource/schema.
+With the Operator, upgrading the chart/controller, CRDs, and Agent deployment are separate parts to understand. Do not assume upgrading the Operator updates every Agent image to your desired version, or that rolling back the controller automatically rolls back custom resources/schemas.
 
-Với Helm Agent, pin chart và xem defaults/image changes trước khi upgrade. `--reuse-values` có thể giữ cấu hình cũ khác ý định khi defaults thay đổi; dùng một bộ values được quản lý rõ và đọc kết quả render.
+With the Helm Agent, pin the chart and inspect defaults/image changes before upgrading. `--reuse-values` can carry over unintended old settings when defaults change; maintain a clearly managed values set and inspect rendered output.
 
-CRDs có lifecycle đặc thù. Helm có quy tắc riêng cho CRDs trong chart; chart Datadog cụ thể có thể dùng cơ chế quản lý bổ sung. Theo quy trình nâng cấp của đúng chart/Operator version, thay vì giả định mọi CRD tự được cập nhật và rollback như Deployment. [Tài liệu Helm về CRDs trong charts](https://helm.sh/docs/topics/charts/#custom-resource-definitions-crds).
+CRDs have a distinct lifecycle. Helm has specific rules for CRDs in charts; specific Datadog charts may use additional management mechanisms. Follow the upgrade procedure for your exact chart/Operator version rather than assuming CRDs update and roll back like a Deployment. [Helm docs on CRDs in charts](https://helm.sh/docs/topics/charts/#custom-resource-definitions-crds).
 
-Sau upgrade, kiểm tra lại coverage node, hostname, một host metric, một state signal và những chức năng đã bật. “Helm revision tăng” hay “Operator pod đã rollout” chưa thay thế việc xác minh dữ liệu.
+After an upgrade, re-verify node coverage, hostname, a host metric, a state signal, and enabled features. "Helm revision incremented" or "Operator pod rolled out" does not replace verifying actual data.
 
-Nếu có GitOps, thay đổi revision trong nguồn khai báo và quan sát controller/GitOps sync. Một lệnh thủ công ngoài luồng có thể bị hệ thống quản lý hoàn tác.
+If using GitOps, update the revision in the declarative source and observe controller/GitOps sync. An out-of-band manual command may be reverted by the management system.
 
-## 16. Bảng chẩn đoán theo giai đoạn
+## 16. Stage-by-Stage Troubleshooting Table
 
-| Triệu chứng | Kiểm tra trước |
+| Symptom | Check First |
 | --- | --- |
-| `no matches for kind DatadogAgent` | CRD, API version và context cluster |
-| Operator Running nhưng chưa có Agents | Có custom resource chưa, watch scope, status và quyền reconcile |
-| Secret not found hoặc key thiếu | Namespace, secret name và key `api-key` |
-| Helm báo ownership conflict | Resource đã có, release/Operator sở hữu nào |
-| Unknown field trong custom resource | Schema CRD không khớp manifest/version |
-| Values được nhận nhưng toggle không hiệu lực | Đường key đúng version và manifest render |
-| Agent Pending | Taints/tolerations, selectors, resources và admission |
-| ImagePullBackOff | Image/reference/registry/egress và pull credentials |
-| Agent Running nhưng state metrics thiếu | Cluster Agent, KSM Core, API/RBAC và collectors |
-| Metrics có nhưng không có logs | Feature/source collection chưa bật hoặc chưa cấu hình |
-| Dữ liệu đi sang host/cluster khác | Cluster name, hostname/resource identity và tags |
-| Rollout tạo hai bộ Agent | Hai nguồn quản lý, migration hoặc release scope bị chồng |
-| Xóa pod rồi nó xuất hiện lại | Workload controller còn quản lý desired state |
+| `no matches for kind DatadogAgent` | CRD, API version, and cluster context |
+| Operator Running but no Agents | Does a custom resource exist, watch scope, status, and reconcile permissions |
+| Secret not found or missing key | Namespace, secret name, and key `api-key` |
+| Helm reports ownership conflict | Existing resources and which release/Operator owns them |
+| Unknown field in custom resource | CRD schema mismatch with manifest/version |
+| Values accepted but toggle has no effect | Key path for exact version and rendered manifests |
+| Agent Pending | Taints/tolerations, selectors, resources, and admission |
+| ImagePullBackOff | Image/reference/registry/egress and pull credentials |
+| Agent Running but state metrics missing | Cluster Agent, KSM Core, API/RBAC, and collectors |
+| Metrics present but no logs | Collection feature/source not enabled or not configured |
+| Data going to wrong host/cluster | Cluster name, hostname/resource identity, and tags |
+| Rollout creates two Agent sets | Two management sources, migration, or overlapping release scopes |
+| Delete pod and it reappears | Workload controller still managing desired state |
 
-Đi theo chuỗi: nguồn cấu hình → resource được tạo → scheduling/readiness → Agent/check → submission → backend query. Không sửa query dashboard để che lỗi Agent chưa có quyền đọc nguồn.
+Follow the chain: configuration source → created resources → scheduling/readiness → Agent/checks → submission → backend query. Do not alter a dashboard query to hide an Agent missing read permissions on its source.
 
-Khi cần nhờ hỗ trợ, cung cấp method, versions, namespace/release/resource, thời gian lỗi cùng output liên quan đã loại secret. Điều đó hữu ích hơn một ảnh chỉ có số pod Running.
+When asking for help, provide method, versions, namespace/release/resource, error timestamps, and relevant output with secrets redacted. That is far more useful than a screenshot showing only the number of Running pods.
 
-## 17. Dọn lab đúng theo chủ sở hữu
+## 17. Cleaning Up the Lab by Owner
 
-Nếu dùng Operator, xóa đúng `DatadogAgent` lab trước khi gỡ controller quản lý nó:
+If using the Operator, delete the lab `DatadogAgent` before uninstalling the controller managing it:
 
 ```bash
 kubectl -n datadog delete datadogagent datadog
 ```
 
-Quan sát quá trình dọn resources/finalization. Nếu resource bị kẹt, kiểm tra Operator, events và dependency; không tự xóa finalizer để che một quá trình cleanup chưa hoàn tất.
+Watch the resource cleanup/finalization process. If the resource gets stuck, check the Operator, events, and dependencies; do not manually delete finalizers to mask an incomplete cleanup.
 
-Chỉ khi Operator release là của lab này và không quản lý resource nào khác, gỡ:
+Only if the Operator release belongs to this lab and manages no other resources, uninstall:
 
 ```bash
 helm -n datadog uninstall datadog-operator
 ```
 
-Nếu dùng Helm Agent release riêng của lab:
+If using a dedicated lab Helm Agent release:
 
 ```bash
 helm -n datadog uninstall datadog-agent
 ```
 
-Secret được tạo ngoài Helm hoặc CRDs có thể có lifecycle khác. Xác minh ownership và người dùng còn lại trước khi dọn. Không xóa toàn namespace hoặc tất cả Datadog CRDs để làm sạch một bài thử: namespace có thể chứa công cụ khác, CRDs có phạm vi cluster và custom resources có thể còn được dùng.
+Secrets created outside Helm or CRDs may have a different lifecycle. Verify ownership and remaining consumers before cleaning up. Do not delete the entire namespace or all Datadog CRDs just to clean up an exercise: the namespace may hold other tools, CRDs are cluster-scoped, and custom resources may still be in use.
 
-Dừng bộ thu sẽ làm dữ liệu mới từ bộ đó ngừng đến; lịch sử hoặc dữ liệu cloud integration có thể vẫn tồn tại. Đừng gọi uninstall thất bại chỉ vì còn nhìn thấy historical host/metric trong Datadog.
+Stopping the collector stops new data from arriving from it; historical data or cloud integration data may still remain. Do not call an uninstall failed simply because historical hosts/metrics remain visible in Datadog.
 
-## 18. Bài thực hành và tiêu chí hoàn thành
+## 18. Hands-On Exercise and Completion Criteria
 
-Chọn một nhánh rồi ghi lại:
+Choose one branch and record:
 
-| Bằng chứng | Điều cần chứng minh |
+| Evidence | What to Prove |
 | --- | --- |
-| Context/namespace | Đúng cluster lab và phạm vi triển khai |
-| Chart/image versions | Có thể giải thích cấu hình đã chạy |
-| Source config | `DatadogAgent` hoặc Helm values là nguồn quản lý rõ |
-| Secret reference | Đúng namespace/name/key, không lộ raw credential |
-| Workloads | Node Agents và Cluster Agent đáp ứng thiết kế |
-| Node coverage | Mọi node cần phủ được đối chiếu, ngoại lệ có lý do |
-| Runtime status | Check/kết nối cần thiết hoạt động |
-| Datadog data | Có host metric và state signal mới, đúng cluster |
-| Feature scope | Biết logs/APM hoặc chức năng nào chưa được cấu hình |
-| Lifecycle | Biết nâng cấp/đổi config/dọn lab theo đúng chủ sở hữu |
+| Context/namespace | Right lab cluster and deployment scope |
+| Chart/image versions | Can explain the running configuration |
+| Source config | `DatadogAgent` or Helm values is the clear management source |
+| Secret reference | Right namespace/name/key, no raw credential exposed |
+| Workloads | Node Agents and Cluster Agent match design |
+| Node coverage | All target nodes accounted for, exclusions explained |
+| Runtime status | Required checks/connections working |
+| Datadog data | Fresh host metric and state signal in the right cluster |
+| Feature scope | Aware of which logs/APM or other features are unconfigured |
+| Lifecycle | Know how to upgrade/change config/clean up by proper owner |
 
-Một bài thử hoàn chỉnh không cần bật toàn bộ sản phẩm. Bạn cần triển khai được một bộ thu có nguồn quản lý rõ, chứng minh dữ liệu mới từ cluster lab và giải thích vì sao một node không được phủ nếu có.
+A complete exercise does not need to turn on every product. You need to deploy a collector with a clear management source, prove fresh data from the lab cluster, and explain why any node is uncovered if applicable.
 
-Cuối cùng, so sánh hai phương pháp bằng câu hỏi vận hành: cấu hình mong muốn nằm ở đâu, ai reconcile nó, xem lỗi ở đâu và thay đổi/rollback phần nào. Trả lời được các câu hỏi đó giúp bạn chọn cách cài phù hợp và tiếp tục quản lý Datadog sau lần triển khai đầu tiên.
+Finally, compare the two methods through operational questions: where does desired configuration live, who reconciles it, where do errors surface, and which piece do you change or roll back. Answering those questions helps you pick the right install method and keep managing Datadog cleanly beyond the initial deployment.

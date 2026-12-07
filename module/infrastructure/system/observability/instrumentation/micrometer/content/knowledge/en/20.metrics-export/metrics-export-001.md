@@ -1,12 +1,12 @@
-# Chọn registry theo giao thức, khả năng thống kê và môi trường vận hành
+# Choosing a Registry by Protocol, Statistical Capabilities, and Runtime Environment
 
-Trong module `OBSERVABILITY_INSTRUMENTATION_MICROMETER`, `MeterRegistry` là điểm kết nối giữa instrumentation trong ứng dụng Java và hệ thống nhận metrics. Micrometer cung cấp API chung cho `Counter`, `Gauge`, `Timer`, `DistributionSummary` và các meter khác; registry cụ thể quyết định cách đặt tên, ánh xạ loại meter, thu thập và chuyển dữ liệu tới backend.
+In the `OBSERVABILITY_INSTRUMENTATION_MICROMETER` module, `MeterRegistry` is the connection point between instrumentation in the Java application and the metrics receiving system. Micrometer provides a common API for `Counter`, `Gauge`, `Timer`, `DistributionSummary`, and other meters; the concrete registry determines naming, meter type mapping, collection, and how data is forwarded to the backend.
 
-Vì vậy, chọn registry là một quyết định kiến trúc. Cần xét cách dữ liệu được vận chuyển (pull hay push), giao thức backend hỗ trợ, khả năng biểu diễn histogram/percentile, semantics tích lũy hay theo step, môi trường triển khai, bảo mật và cách vận hành khi mạng hoặc backend gặp lỗi. Không có một registry phù hợp cho mọi hệ thống.
+Therefore, choosing a registry is an architectural decision. You must consider how data is transported (pull or push), the protocols supported by the backend, histogram/percentile representation capabilities, cumulative vs. step semantics, deployment environment, security, and behavior when the network or backend fails. No single registry fits every system.
 
-## 1. MeterRegistry nằm ở đâu trong luồng metrics?
+## 1. Where Does MeterRegistry Sit in the Metrics Flow?
 
-Ứng dụng ghi nhận dữ liệu vào meter. Registry quản lý meter và kết nối chúng với exporter hoặc backend tương ứng. Hệ giám sát sau đó lưu trữ, truy vấn và hiển thị time series.
+The application records measurements into meters. The registry manages meters and connects them to the corresponding exporter or backend. The monitoring system then stores, queries, and visualizes time series.
 
 ```mermaid
 flowchart LR
@@ -14,85 +14,85 @@ flowchart LR
     B --> C[MeterRegistry]
     C --> D{Export model}
     D -->|Pull / scrape| E[Prometheus endpoint]
-    D -->|Push / publish| F[Backend hoặc Collector]
+    D -->|Push / publish| F[Backend or Collector]
     E --> G[Monitoring backend]
     F --> G
-    G --> H[Dashboard và alert]
+    G --> H[Dashboards and alerts]
 ```
 
-API instrumentation có thể giữ nguyên khi thay registry, nhưng dữ liệu xuất không nhất thiết giống nhau hoàn toàn. Registry có thể chuẩn hóa tên metric, đổi đơn vị, ánh xạ `Timer` thành các series riêng, hoặc hỗ trợ một số thống kê mà registry khác không hỗ trợ. Hãy xem registry là lớp tích hợp với backend, không chỉ là một nơi lưu meter.
+The instrumentation API can stay the same when changing registries, but the exported data is not necessarily identical. A registry may normalize metric names, convert units, map a `Timer` into separate series, or support certain statistics that another registry does not. Treat the registry as an integration layer with the backend, not just a place to store meters.
 
-## 2. Phân biệt pull và push
+## 2. Distinguishing Pull and Push
 
-Hai mô hình vận chuyển phổ biến có cách vận hành khác nhau.
+The two common transport models operate differently.
 
-**Pull (scrape):** hệ thống giám sát chủ động gọi endpoint metrics của ứng dụng theo chu kỳ. Prometheus thường dùng mô hình này: ứng dụng expose endpoint, Prometheus phát hiện target và scrape dữ liệu.
+**Pull (scrape):** the monitoring system actively calls the application's metrics endpoint on a periodic schedule. Prometheus commonly uses this model: the application exposes an endpoint, and Prometheus discovers targets and scrapes the data.
 
-**Push (publish):** ứng dụng hoặc registry chủ động gửi metrics đến backend, gateway hoặc collector theo chu kỳ hay giao thức mà registry hỗ trợ. Nhiều registry SaaS và step-based registry hoạt động theo mô hình này.
+**Push (publish):** the application or registry actively sends metrics to a backend, gateway, or collector on a periodic schedule or over a protocol supported by the registry. Many SaaS registries and step-based registries operate under this model.
 
-| Tiêu chí | Pull / scrape | Push / publish |
+| Criterion | Pull / scrape | Push / publish |
 | --- | --- | --- |
-| Bên khởi tạo truyền dữ liệu | Monitoring server | Ứng dụng, registry hoặc agent |
-| Điểm kết nối | Backend gọi endpoint của ứng dụng | Ứng dụng kết nối ra backend/collector |
-| Khám phá instance | Backend cần service discovery hoặc danh sách target | Ứng dụng thường biết endpoint nhận dữ liệu |
-| Kiểm tra target | Có thể theo dõi trạng thái scrape và scrape duration | Cần theo dõi lỗi gửi, độ trễ publish và trạng thái collector |
-| Môi trường phù hợp | Hạ tầng cho phép backend truy cập endpoint ứng dụng | Môi trường chỉ cho phép outbound hoặc backend cung cấp API nhận dữ liệu |
-| Tác vụ ngắn hạn | Cần giải pháp lưu giữ/scrape phù hợp để tránh job kết thúc trước lần scrape | Có thể gửi dữ liệu trước khi tiến trình kết thúc, tùy registry và cơ chế flush |
+| Data transfer initiator | Monitoring server | Application, registry, or agent |
+| Connection point | Backend calls the application's endpoint | Application connects outbound to backend/collector |
+| Instance discovery | Backend needs service discovery or a target list | Application usually knows the receiving endpoint |
+| Target inspection | Can monitor scrape status and scrape duration | Must monitor send errors, publish latency, and collector health |
+| Suitable environment | Infrastructure that allows the backend to access application endpoints | Environments allowing only outbound traffic or backends providing an ingestion API |
+| Short-lived tasks | Requires an appropriate retention/scrape solution to prevent jobs from finishing before the scrape | Can send data before the process exits, depending on the registry and flush mechanism |
 
-Pull thường giúp monitoring server kiểm soát nhịp lấy mẫu và biết target nào không scrape được. Push phù hợp khi ứng dụng không thể expose endpoint cho hệ thống giám sát, hoặc tổ chức đã có collector/backend nhận dữ liệu. Với push, ứng dụng cần xử lý cấu hình endpoint, xác thực, timeout, retry và shutdown theo hướng dẫn của registry.
+Pull generally gives the monitoring server control over sampling cadence and reveals which targets cannot be scraped. Push fits when applications cannot expose an endpoint to the monitoring system, or when the organization already has a collector/backend receiving data. With push, the application must handle endpoint configuration, authentication, timeouts, retries, and shutdown according to the registry's guidelines.
 
-Không nên chọn chỉ dựa trên tên giao thức. Hãy xem xét đường mạng thực tế giữa ứng dụng, collector và backend, cũng như ai chịu trách nhiệm phát hiện instance mới hoặc instance đã biến mất.
+Do not choose based on protocol name alone. Consider the actual network path between the application, collector, and backend, as well as who is responsible for discovering new or vanished instances.
 
-## 3. Các nhóm registry thường gặp
+## 3. Common Registry Groups
 
-Micrometer có nhiều registry tích hợp với backend khác nhau. Bảng dưới đây mô tả vai trò phổ biến; khả năng cụ thể phụ thuộc phiên bản Micrometer, client backend và cấu hình.
+Micrometer provides many registries integrated with different backends. The table below describes common roles; specific capabilities depend on the Micrometer version, backend client, and configuration.
 
-| Registry | Mô hình thường gặp | Khi nào cân nhắc |
+| Registry | Common model | When to consider |
 | --- | --- | --- |
-| `PrometheusMeterRegistry` | Pull qua endpoint scrape | Hệ thống dùng Prometheus hoặc tương thích Prometheus exposition |
-| `DatadogMeterRegistry` | Push theo chu kỳ đến Datadog hoặc endpoint được cấu hình | Tổ chức dùng Datadog và có API key/agent/network tương ứng |
-| `OtlpMeterRegistry` | Push OTLP tới OpenTelemetry Collector hoặc endpoint OTLP | Muốn chuẩn hóa đường xuất metrics qua OpenTelemetry Collector |
-| `StatsdMeterRegistry` | Gửi datagram theo giao thức StatsD | Hệ thống đã có StatsD-compatible agent hoặc daemon nhận metrics |
-| `GraphiteMeterRegistry` | Push theo giao thức Graphite | Hạ tầng đang sử dụng Graphite/Carbon |
-| `InfluxMeterRegistry` | Push theo giao thức InfluxDB | Backend InfluxDB là nền tảng metrics/time series hiện có |
-| `SimpleMeterRegistry` | Lưu trong bộ nhớ, không export ra hệ thống bên ngoài | Unit test hoặc ví dụ cục bộ |
-| `CompositeMeterRegistry` | Chuyển cùng meter đến nhiều registry con | Cần fan-out sang nhiều backend hoặc chuyển tiếp có kiểm soát |
+| `PrometheusMeterRegistry` | Pull via scrape endpoint | Systems using Prometheus or Prometheus-compatible exposition |
+| `DatadogMeterRegistry` | Periodic push to Datadog or configured endpoint | Organizations using Datadog with corresponding API keys/agent/network |
+| `OtlpMeterRegistry` | OTLP push to OpenTelemetry Collector or OTLP endpoint | Wanting to standardize metrics export paths through the OpenTelemetry Collector |
+| `StatsdMeterRegistry` | Send datagrams over the StatsD protocol | Systems that already have a StatsD-compatible agent or daemon receiving metrics |
+| `GraphiteMeterRegistry` | Push over the Graphite protocol | Infrastructure using Graphite/Carbon |
+| `InfluxMeterRegistry` | Push over the InfluxDB protocol | InfluxDB backend is the existing metrics/time-series platform |
+| `SimpleMeterRegistry` | Stored in memory, not exported to an external system | Unit tests or local examples |
+| `CompositeMeterRegistry` | Forwards the same meters to multiple child registries | Need to fan out to multiple backends or perform controlled migration |
 
-`CompositeMeterRegistry` không phải backend lưu trữ độc lập. Nó là registry tổng hợp, chuyển các thao tác ghi nhận đến những registry con đã được thêm vào. `SimpleMeterRegistry` cũng không phải lựa chọn production để gửi metrics; dữ liệu chỉ tồn tại trong bộ nhớ của tiến trình.
+`CompositeMeterRegistry` is not a standalone storage backend. It is a composite registry that forwards recording operations to the child registries added to it. `SimpleMeterRegistry` is also not a production choice for sending metrics; data exists only in the process's memory.
 
-## 4. Chọn theo giao thức và topology mạng
+## 4. Choosing by Protocol and Network Topology
 
-Trước khi thêm dependency, hãy vẽ đường đi của dữ liệu:
+Before adding a dependency, sketch the data path:
 
-- Với Prometheus pull, Prometheus phải phân giải được địa chỉ target và kết nối đến endpoint metrics. Nếu ứng dụng nằm sau NAT, trong mạng riêng hoặc chỉ có outbound, cần giải quyết topology trước.
-- Với OTLP push, ứng dụng thường gửi đến OpenTelemetry Collector. Collector có thể nhận metrics từ nhiều service, áp dụng processor, thêm resource attributes và xuất tiếp đến backend.
-- Với Datadog hoặc registry SaaS, xác định ứng dụng gửi trực tiếp đến dịch vụ hay gửi qua agent trong mạng nội bộ. Cấu hình endpoint và credentials theo kiến trúc được chọn.
-- Với StatsD, xác định UDP/TCP transport, địa chỉ agent, khả năng mất datagram và cách backend diễn giải metric type.
+- With Prometheus pull, Prometheus must be able to resolve target addresses and connect to the metrics endpoint. If applications sit behind NAT, in a private network, or only have outbound access, resolve the topology first.
+- With OTLP push, applications typically send to an OpenTelemetry Collector. The collector can receive metrics from multiple services, apply processors, add resource attributes, and export onward to backends.
+- With Datadog or SaaS registries, determine whether the application sends directly to the service or via an agent on the internal network. Configure endpoints and credentials according to the chosen architecture.
+- With StatsD, determine UDP/TCP transport, agent address, datagram loss tolerance, and how the backend interprets metric types.
 
-Các câu hỏi nên trả lời trước khi chọn:
+Questions to answer before choosing:
 
-1. Ứng dụng có thể expose endpoint cho monitoring server không?
-2. Hạ tầng cho phép inbound, outbound hay chỉ giao tiếp qua collector/agent?
-3. Có service discovery cho pod, VM và job ngắn hạn không?
-4. Khi mạng mất kết nối, registry có buffer/retry hay số liệu của step có thể bị mất?
-5. Ai vận hành collector, credential, certificate và nâng cấp giao thức?
+1. Can the application expose an endpoint for the monitoring server?
+2. Does the infrastructure allow inbound, outbound, or only communication through a collector/agent?
+3. Is there service discovery for pods, VMs, and short-lived jobs?
+4. When the network disconnects, does the registry buffer/retry or can step data be lost?
+5. Who operates the collector, credentials, certificates, and protocol upgrades?
 
-Giao thức cần tương thích với chính sách mạng và năng lực vận hành của đội ngũ. Một kiến trúc có collector tập trung có thể giảm số kết nối backend trực tiếp từ từng service, nhưng thêm một thành phần cần giám sát và mở rộng.
+The protocol must align with network policies and the team's operational capabilities. A centralized collector architecture can reduce direct backend connections from individual services, but adds a component that needs monitoring and scaling.
 
-## 5. Chọn theo khả năng thống kê
+## 5. Choosing by Statistical Capabilities
 
-Không phải registry nào cũng biểu diễn mọi meter hoặc thống kê theo cùng cách. Trước khi chọn, liệt kê các câu hỏi mà dashboard và alert cần trả lời:
+Not every registry represents all meters or statistics the same way. Before choosing, list the questions dashboards and alerts need to answer:
 
-- Có cần count và total time của `Timer` không?
-- Có cần histogram bucket để tính p95/p99 tổng hợp nhiều instance không?
-- Có cần percentile phía client cho từng instance không?
-- Có cần SLO bucket tại các ngưỡng cụ thể không?
-- Backend có hỗ trợ `LongTaskTimer`, `FunctionCounter`, `FunctionTimer` và `Gauge` theo cách ứng dụng cần không?
-- Có cần exemplar hoặc liên kết metrics với trace không?
+- Are count and total time of a `Timer` needed?
+- Are histogram buckets needed to compute aggregated p95/p99 across multiple instances?
+- Are client-side percentiles needed per instance?
+- Are SLO buckets at specific thresholds needed?
+- Does the backend support `LongTaskTimer`, `FunctionCounter`, `FunctionTimer`, and `Gauge` the way the application needs?
+- Are exemplars or linking metrics with traces needed?
 
-`publishPercentiles(...)` tính percentile phía client. Giá trị percentile theo từng instance không thể cộng gộp chính xác thành percentile của toàn service. Histogram bucket cho phép backend tổng hợp bucket trước khi tính quantile, nhưng làm tăng số time series và chi phí lưu trữ.
+`publishPercentiles(...)` computes percentiles on the client side. Per-instance percentile values cannot be accurately aggregated into a service-wide percentile. Histogram buckets allow the backend to aggregate buckets before computing quantiles, but increase time series count and storage cost.
 
-Ví dụ cấu hình histogram cho timer:
+Example histogram configuration for a timer:
 
 ```java
 import java.time.Duration;
@@ -106,39 +106,39 @@ Timer requestTimer = Timer.builder("http.server.requests.custom")
     .register(registry);
 ```
 
-Trước khi dựa vào cấu hình này, xác minh registry và backend có xuất/nhận histogram theo định dạng cần thiết. Một API builder có thể chấp nhận cấu hình nhưng khả năng và hình thức export vẫn do registry cụ thể quyết định.
+Before relying on this configuration, verify whether the registry and backend export/receive histograms in the required format. A builder API may accept the configuration, yet actual support and export format are still determined by the specific registry.
 
-## 6. Step-based và cumulative semantics
+## 6. Step-Based vs. Cumulative Semantics
 
-Một tiêu chí quan trọng là cách registry xuất các giá trị tích lũy.
+An important criterion is how the registry exports cumulative values.
 
-- Registry cumulative thường xuất counter tăng dần trong vòng đời meter/tiến trình. Prometheus scrape các snapshot và dùng `rate()` hoặc `increase()` để tính tốc độ hay mức tăng trong cửa sổ truy vấn.
-- Nhiều push registry dựa trên `StepMeterRegistry`, chia dữ liệu thành các cửa sổ step và xuất phần phát sinh của cửa sổ đã hoàn tất. Cách backend nhận và diễn giải delta phụ thuộc registry.
+- Cumulative registries typically export counters that increase monotonically over the meter/process lifetime. Prometheus scrapes snapshots and uses `rate()` or `increase()` to compute rates or increases over a query window.
+- Many push registries are based on `StepMeterRegistry`, dividing data into step windows and exporting the increment produced during the completed window. How the backend receives and interprets deltas depends on the registry.
 
-| Câu hỏi | Cumulative registry | Step-based registry |
+| Question | Cumulative registry | Step-based registry |
 | --- | --- | --- |
-| Counter đại diện | Tổng tích lũy | Thường là phần tăng trong step |
-| Tính tốc độ | Backend tính từ các mẫu, ví dụ PromQL `rate()` | Backend có thể nhận delta/rate theo step |
-| Cửa sổ | Do truy vấn hoặc backend xác định | Do registry cấu hình bằng step duration |
-| Điều cần kiểm tra | Reset, scrape interval, nhãn instance | Step duration, publish schedule, retry và semantics delta |
+| What a counter represents | Cumulative total | Usually the increase within the step |
+| Rate calculation | Backend computes from samples, e.g., PromQL `rate()` | Backend may receive step-based delta/rate |
+| Window | Determined by query or backend | Configured on the registry via step duration |
+| What to check | Resets, scrape interval, instance labels | Step duration, publish schedule, retries, and delta semantics |
 
-Không áp dụng máy móc PromQL `rate()` lên dữ liệu đã là delta mỗi step. Nếu đổi registry, cần rà soát lại truy vấn, dashboard và alert vì cùng tên meter có thể mang semantics khác.
+Do not mechanically apply PromQL `rate()` to data that is already a per-step delta. If you switch registries, review queries, dashboards, and alerts because the same meter name can carry different semantics.
 
-## 7. Chọn theo môi trường vận hành
+## 7. Choosing by Runtime Environment
 
-**Kubernetes và Prometheus:** pull thường tự nhiên khi Prometheus hoặc Prometheus Operator có thể khám phá service/pod và scrape endpoint. Cần quản lý annotation/service monitor, port, path, network policy và bảo mật endpoint.
+**Kubernetes and Prometheus:** pull is usually natural when Prometheus or the Prometheus Operator can discover services/pods and scrape endpoints. You must manage annotations/service monitors, ports, paths, network policies, and endpoint security.
 
-**Hệ thống dùng dịch vụ metrics SaaS:** registry push có thể phù hợp khi tổ chức đã dùng backend như Datadog, có API key hoặc agent và đã thiết lập quy trình quản lý credentials. Kiểm tra giới hạn ingest, retry và chi phí theo custom metrics.
+**Systems using SaaS metrics services:** push registries can fit when the organization already uses a backend like Datadog, has API keys or agents, and has established credential management processes. Check ingest limits, retries, and costs for custom metrics.
 
-**Môi trường nhiều mạng hoặc nhiều backend:** OpenTelemetry Collector có thể làm điểm nhận OTLP, xử lý và định tuyến dữ liệu. Điều này tách cấu hình ứng dụng khỏi từng backend đích, nhưng cần vận hành collector, pipeline và khả năng backpressure.
+**Multi-network or multi-backend environments:** the OpenTelemetry Collector can act as an OTLP receiver, processing and routing data. This decouples application configuration from individual target backends, though it requires operating the collector, pipelines, and backpressure handling.
 
-**Job ngắn hạn hoặc batch:** pull có rủi ro job kết thúc trước khi lần scrape tiếp theo diễn ra. Có thể dùng push gateway hoặc registry push phù hợp, nhưng cần chính sách dọn dữ liệu của job, định danh job và tránh giữ series cũ vô hạn. Push gateway không thay thế cơ chế scrape của Prometheus; Prometheus vẫn scrape gateway.
+**Short-lived or batch jobs:** pull carries the risk of jobs finishing before the next scrape occurs. You can use a push gateway or an appropriate push registry, but you need policies for cleaning up job data, identifying jobs, and avoiding keeping stale series indefinitely. A push gateway does not replace Prometheus's scrape mechanism; Prometheus still scrapes the gateway.
 
-**Unit test:** dùng `SimpleMeterRegistry` để kiểm tra logic meter mà không gửi dữ liệu ra ngoài. Test này không xác minh giao thức hoặc định dạng export của production registry.
+**Unit tests:** use `SimpleMeterRegistry` to verify meter logic without sending data externally. These tests do not verify the protocol or export format of the production registry.
 
-## 8. Tích hợp registry trong Spring Boot
+## 8. Integrating a Registry in Spring Boot
 
-Trong Spring Boot, thêm dependency của registry mong muốn để auto-configuration tạo registry phù hợp. Ví dụ với Prometheus:
+In Spring Boot, add the desired registry dependency so auto-configuration creates the appropriate registry. For example, with Prometheus:
 
 ```groovy
 dependencies {
@@ -147,7 +147,7 @@ dependencies {
 }
 ```
 
-Expose endpoint Prometheus:
+Expose the Prometheus endpoint:
 
 ```yaml
 management:
@@ -157,7 +157,7 @@ management:
         include: health,prometheus
 ```
 
-Prometheus có thể scrape endpoint `/actuator/prometheus` khi ứng dụng chạy và endpoint được bảo vệ/phơi bày đúng cách. Với registry push, thêm dependency tương ứng và cấu hình endpoint, step, credentials theo phiên bản Spring Boot và registry đang dùng. Ví dụ Datadog trong Spring Boot 3.x:
+Prometheus can scrape `/actuator/prometheus` when the application is running and the endpoint is properly secured/exposed. With a push registry, add the corresponding dependency and configure the endpoint, step, and credentials according to the Spring Boot and registry versions in use. Datadog example in Spring Boot 3.x:
 
 ```yaml
 management:
@@ -168,9 +168,9 @@ management:
         step: 30s
 ```
 
-Không commit API key vào repository. Dùng secret manager hoặc biến môi trường do nền tảng triển khai cấp. Prefix cấu hình có thể khác giữa các phiên bản Spring Boot; kiểm tra configuration metadata của phiên bản dự án trước khi áp dụng.
+Do not commit API keys to the repository. Use a secret manager or environment variables provided by the deployment platform. Configuration prefixes may differ across Spring Boot versions; check your project version's configuration metadata before applying.
 
-Trong code nghiệp vụ, inject `MeterRegistry` qua constructor:
+In business code, inject `MeterRegistry` via constructor:
 
 ```java
 @Component
@@ -187,11 +187,11 @@ public class CheckoutMetrics {
 }
 ```
 
-Không tự tạo một registry mới trong mỗi service hoặc request. Nếu Spring Boot đã cấu hình registry, dùng registry được inject để exporter đọc được các meter của ứng dụng.
+Do not create a new registry inside each service or request. If Spring Boot has already configured a registry, use the injected registry so the exporter can read the application's meters.
 
-## 9. Khi nào dùng CompositeMeterRegistry?
+## 9. When to Use CompositeMeterRegistry?
 
-`CompositeMeterRegistry` hữu ích khi cần gửi cùng instrumentation tới nhiều registry, ví dụ Prometheus và một backend SaaS trong giai đoạn chuyển đổi. Có thể tạo composite và thêm các registry con:
+`CompositeMeterRegistry` is useful when you need to send the same instrumentation to multiple registries, such as Prometheus and a SaaS backend during a migration phase. You can create a composite and add child registries:
 
 ```java
 CompositeMeterRegistry composite = new CompositeMeterRegistry();
@@ -202,52 +202,52 @@ Counter requests = composite.counter("api.requests");
 requests.increment();
 ```
 
-Mỗi lần increment được chuyển tới các registry con. Điều này giúp không phải viết hai đoạn instrumentation cho cùng sự kiện. Tuy nhiên, fan-out làm tăng lưu lượng và chi phí; cùng một dữ liệu xuất đến hai backend cũng có thể bị tính trùng nếu dashboard truy vấn cả hai nguồn.
+Each increment is forwarded to the child registries. This avoids writing two pieces of instrumentation for the same event. However, fan-out increases traffic and cost; the same data exported to two backends can also be double-counted if dashboards query both sources.
 
-Tránh vô tình đăng ký cùng một registry con nhiều lần hoặc vừa dùng auto-configured composite vừa tự tạo một composite không được exporter quản lý. Trong Spring Boot, hãy hiểu registry nào được auto-configure và registry nào thực sự được inject trước khi tự lắp ghép.
+Avoid accidentally registering the same child registry multiple times or using both an auto-configured composite and a manually created composite that is not managed by the exporter. In Spring Boot, understand which registries are auto-configured and which registry is actually injected before assembling your own.
 
-Composite không giải quyết khác biệt semantics. Một registry con có thể xuất cumulative, registry khác xuất step delta; histogram và tag naming cũng có thể khác. Dashboard cần hiểu backend nguồn và tránh cộng dữ liệu từ các bản sao của cùng một sự kiện.
+Composite does not resolve semantic differences. One child registry may export cumulative values while another exports step deltas; histogram and tag naming may also differ. Dashboards must understand the source backend and avoid summing duplicates of the same event.
 
-## 10. Bảo mật và quản lý dữ liệu nhãn
+## 10. Security and Label Data Management
 
-Metrics endpoint và đường push đều có thể tiết lộ thông tin vận hành. Endpoint pull cần giới hạn mạng truy cập, cân nhắc authentication/TLS ở lớp phù hợp và không expose các endpoint quản trị không cần thiết ra Internet.
+Metrics endpoints and push paths can expose operational information. Pull endpoints should restrict network access, consider authentication/TLS at the appropriate layer, and avoid exposing unnecessary management endpoints to the Internet.
 
-Với push registry:
+For push registries:
 
-- Lưu API key và token trong secret manager hoặc biến môi trường.
-- Dùng TLS và endpoint đúng môi trường.
-- Cấu hình timeout, retry và giới hạn buffer theo khả năng registry.
-- Không ghi credential vào log khi xảy ra lỗi publish.
-- Theo dõi lỗi xác thực, giới hạn ingest và thời gian gửi.
+- Store API keys and tokens in a secret manager or environment variables.
+- Use TLS and environment-appropriate endpoints.
+- Configure timeouts, retries, and buffer limits according to registry capabilities.
+- Do not log credentials when publish errors occur.
+- Monitor authentication errors, ingest limits, and send durations.
 
-Không đưa dữ liệu nhạy cảm hoặc định danh cá nhân vào tag. Tránh `userId`, `orderId`, email, token, request ID, trace ID và URL thô. Tag nên có tập giá trị hữu hạn như `method`, `status`, `region` hoặc `result`. Cardinality cao vừa làm tăng chi phí backend vừa có thể làm lộ dữ liệu không nên xuất.
+Do not include sensitive data or personal identifiers in tags. Avoid `userId`, `orderId`, email, tokens, request ID, trace ID, and raw URLs. Tags should have a bounded set of values such as `method`, `status`, `region`, or `result`. High cardinality both increases backend costs and risks leaking data that should not be exported.
 
-## 11. Vận hành khi backend hoặc mạng gặp sự cố
+## 11. Operating When the Backend or Network Fails
 
-Registry push có thể gửi theo chu kỳ và giữ một phần dữ liệu trong bộ nhớ. Nếu publish thất bại, hành vi retry, buffering, drop dữ liệu và flush khi shutdown phụ thuộc implementation. Registry pull có thể tiếp tục phục vụ endpoint metrics ngay cả khi backend scrape tạm thời không truy cập được, nhưng các lần scrape bị bỏ lỡ sẽ không tự động được bù lại bằng lịch sử trong ứng dụng.
+Push registries may send periodically and retain part of the data in memory. If publishing fails, retry, buffering, data dropping, and shutdown flush behaviors depend on the implementation. Pull registries can continue serving the metrics endpoint even when the scraping backend is temporarily unreachable, though missed scrapes will not automatically be backfilled from application history.
 
-Hãy xác định trước:
+Determine beforehand:
 
-- Dữ liệu có bị mất khi ứng dụng dừng đột ngột không?
-- Registry có retry và giới hạn thời gian retry không?
-- Buffer có giới hạn để tránh chiếm bộ nhớ không?
-- Shutdown có flush step cuối cùng và có timeout không?
-- Có log/metric báo lỗi export và độ trễ export không?
-- Khi backend trả lỗi hoặc throttling, ứng dụng có bị ảnh hưởng latency request không?
+- Is data lost if the application stops abruptly?
+- Does the registry retry and limit retry duration?
+- Is the buffer bounded to avoid excessive memory usage?
+- Does shutdown flush the final step and have a timeout?
+- Are there logs/metrics reporting export errors and export latency?
+- When the backend returns errors or throttles, is application request latency impacted?
 
-Metrics là tín hiệu quan sát, không phải kho giao dịch bền vững. Không dùng registry để thay thế event log hoặc dữ liệu nghiệp vụ cần đảm bảo không mất.
+Metrics are observability signals, not durable transaction stores. Do not use a registry as a replacement for event logs or business data that must not be lost.
 
-## 12. Kiểm thử và xác minh registry đã chọn
+## 12. Testing and Verifying the Chosen Registry
 
-Kiểm tra theo từng lớp giúp phân biệt lỗi instrumentation với lỗi export:
+Layer-by-layer verification helps distinguish instrumentation bugs from export failures:
 
-1. **Unit test:** dùng `SimpleMeterRegistry` xác nhận counter tăng, timer ghi count/time và tag đúng.
-2. **Registry test:** tạo đúng registry production, đăng ký meter mẫu và kiểm tra cách registry ánh xạ tên, đơn vị, tag và loại meter.
-3. **Export test:** với pull, gọi endpoint exposition; với push, kiểm tra request gửi đến test server hoặc collector.
-4. **Integration test:** khởi động ứng dụng với cấu hình triển khai, xác nhận backend nhận dữ liệu và dashboard truy vấn đúng.
-5. **Failure test:** mô phỏng backend không khả dụng hoặc credentials sai để xác nhận timeout, retry, log và shutdown.
+1. **Unit tests:** use `SimpleMeterRegistry` to verify counter increments, timer count/time recording, and correct tags.
+2. **Registry tests:** instantiate the actual production registry, register sample meters, and inspect how it maps names, units, tags, and meter types.
+3. **Export tests:** for pull, call the exposition endpoint; for push, inspect requests sent to a test server or collector.
+4. **Integration tests:** start the application with deployment configuration, verify the backend receives data, and confirm dashboards query correctly.
+5. **Failure tests:** simulate an unavailable backend or invalid credentials to verify timeouts, retries, logging, and shutdown.
 
-Ví dụ unit test độc lập với backend:
+Example unit test independent of any backend:
 
 ```java
 SimpleMeterRegistry registry = new SimpleMeterRegistry();
@@ -259,45 +259,45 @@ assertThat(registry.get("checkout.accepted").counter().count())
     .isEqualTo(1.0);
 ```
 
-Test này chỉ xác minh logic meter. Nó không chứng minh Prometheus scrape được endpoint, Datadog nhận API request hay OTLP collector nhận được batch. Các kiểm tra đó cần registry và transport thật hoặc test double phù hợp.
+This test only verifies meter logic. It does not prove Prometheus can scrape the endpoint, Datadog receives API requests, or an OTLP collector receives batches. Those checks require real registries and transports or suitable test doubles.
 
-## 13. Quy trình chọn registry
+## 13. Registry Selection Process
 
-Có thể dùng trình tự sau để đưa ra quyết định có thể kiểm chứng:
+You can use the following sequence to make a verifiable decision:
 
-1. **Chọn backend và giao thức:** xác định hệ thống lưu trữ metrics hiện có và chuẩn giao tiếp mà nó hỗ trợ.
-2. **Chọn mô hình vận chuyển:** pull nếu backend có thể scrape; push nếu ứng dụng cần gửi tới agent/collector/backend.
-3. **Xác nhận meter cần thiết:** liệt kê Counter, Gauge, Timer, DistributionSummary, LongTaskTimer, function meters và histogram cần dùng.
-4. **Xác nhận semantics:** cumulative hay step, đơn vị, cách tính percentile và cách xử lý reset.
-5. **Đánh giá môi trường:** service discovery, network policy, TLS, credentials, job ngắn hạn và shutdown.
-6. **Ước lượng chi phí:** số meter, tổ hợp tag, số bucket, chu kỳ scrape/publish và giới hạn ingest.
-7. **Kiểm thử export:** xác minh dữ liệu thực tế tại endpoint hoặc collector trước khi xây dashboard và alert.
+1. **Choose the backend and protocol:** identify the existing metrics storage system and the communication standards it supports.
+2. **Choose the transport model:** pull if the backend can scrape; push if the application must send to an agent/collector/backend.
+3. **Confirm required meters:** list the Counter, Gauge, Timer, DistributionSummary, LongTaskTimer, function meters, and histograms needed.
+4. **Confirm semantics:** cumulative or step, units, percentile calculation, and reset handling.
+5. **Evaluate the environment:** service discovery, network policies, TLS, credentials, short-lived jobs, and shutdown.
+6. **Estimate costs:** number of meters, tag combinations, bucket counts, scrape/publish intervals, and ingest limits.
+7. **Test export:** verify actual data at the endpoint or collector before building dashboards and alerts.
 
-| Tình huống | Hướng lựa chọn ban đầu | Điểm phải xác minh |
+| Scenario | Initial choice direction | Points to verify |
 | --- | --- | --- |
-| Kubernetes có Prometheus scrape | Prometheus registry | Service discovery, endpoint, histogram và label |
-| Chỉ có outbound tới SaaS | Registry push của backend | API key, step, retry, giới hạn ingest |
-| Muốn chuẩn hóa qua collector | OTLP registry | OTLP endpoint, temporality, processor và exporter của collector |
-| Cần gửi đồng thời nhiều nơi | Composite hoặc collector fan-out | Tránh gửi trùng, khác biệt semantics và chi phí |
-| Unit test | SimpleMeterRegistry | Không dùng nó để kết luận về export production |
+| Kubernetes with Prometheus scraping | Prometheus registry | Service discovery, endpoint, histograms, and labels |
+| Outbound-only to SaaS | Backend's push registry | API key, step, retries, ingest limits |
+| Standardize through a collector | OTLP registry | OTLP endpoint, temporality, collector processors and exporters |
+| Need to send to multiple places simultaneously | Composite or collector fan-out | Avoid duplicate sending, semantic differences, and costs |
+| Unit tests | SimpleMeterRegistry | Do not use it to draw conclusions about production export |
 
-## 14. Những lỗi thường gặp
+## 14. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân nên kiểm tra |
+| Symptom | Causes to check |
 | --- | --- |
-| Không thấy endpoint Prometheus | Thiếu registry dependency, endpoint chưa expose hoặc cấu hình bảo mật chặn truy cập |
-| Push registry không gửi dữ liệu | Sai endpoint/credential, network egress bị chặn hoặc publisher chưa được cấu hình |
-| Counter hiển thị giảm theo chu kỳ | Có thể registry xuất delta theo step; kiểm tra semantics trước khi coi là reset |
-| Dashboard p95 không tổng hợp đúng | Backend không nhận histogram bucket hoặc đang dùng client-side percentile |
-| Dữ liệu bị nhân đôi | Cùng meter được xuất tới nhiều registry/backend rồi bị cộng chung |
-| Mất dữ liệu khi shutdown | Chưa flush hoặc timeout shutdown ngắn hơn thời gian publish |
-| Cardinality tăng mạnh | Tag chứa ID hoặc histogram được bật cho quá nhiều meter/bucket |
-| Test unit qua nhưng production không có metrics | SimpleMeterRegistry không kiểm tra transport và exporter |
+| Prometheus endpoint not visible | Missing registry dependency, endpoint not exposed, or security configuration blocking access |
+| Push registry not sending data | Wrong endpoint/credentials, blocked network egress, or publisher not configured |
+| Counter appears to drop periodically | Registry may export per-step deltas; verify semantics before assuming a reset |
+| Dashboard p95 does not aggregate properly | Backend is not receiving histogram buckets or client-side percentiles are in use |
+| Data is doubled | Same meter exported to multiple registries/backends and then summed together |
+| Data lost on shutdown | Not flushed or shutdown timeout shorter than publish duration |
+| Cardinality spikes sharply | Tags contain IDs or histograms enabled for too many meters/buckets |
+| Unit tests pass but production has no metrics | SimpleMeterRegistry does not test transport and exporter |
 
-Khi gặp sự cố, kiểm tra lần lượt dependency và auto-configuration, registry thực tế được inject, cấu hình endpoint/step, dữ liệu export thô, rồi mới đến dashboard và PromQL. Cách này giúp khoanh vùng lỗi ở đúng lớp.
+When troubleshooting, check in order: dependencies and auto-configuration, the actual injected registry, endpoint/step configuration, raw exported data, and finally dashboards and PromQL. This isolates the fault at the right layer.
 
-## 15. Nguyên tắc áp dụng
+## 15. Application Principles
 
-Chọn registry dựa trên backend, giao thức, topology mạng, loại meter và khả năng thống kê cần thiết. Pull phù hợp khi monitoring server có thể scrape endpoint; push phù hợp khi ứng dụng cần gửi tới backend hoặc collector. Prometheus thường dùng cumulative semantics, trong khi nhiều push registry dùng step-based semantics; điều này ảnh hưởng trực tiếp đến cách truy vấn và diễn giải dữ liệu.
+Choose a registry based on backend, protocol, network topology, meter types, and required statistical capabilities. Pull fits when the monitoring server can scrape endpoints; push fits when the application needs to send to a backend or collector. Prometheus typically uses cumulative semantics, whereas many push registries use step-based semantics; this directly affects how data is queried and interpreted.
 
-Trong Spring Boot, thêm dependency registry và dùng auto-configuration cùng `MeterRegistry` được inject. Xác minh histogram, percentile, đơn vị và nhãn tại endpoint export trước khi viết dashboard. Cuối cùng, tính đến bảo mật, cardinality, retry, shutdown và chi phí ingest. Một registry phù hợp phải đáp ứng được cả yêu cầu kỹ thuật lẫn khả năng vận hành lâu dài của hệ thống.
+In Spring Boot, add the registry dependency and use auto-configuration along with the injected `MeterRegistry`. Verify histograms, percentiles, units, and labels at the export endpoint before writing dashboards. Finally, account for security, cardinality, retries, shutdown, and ingest costs. A suitable registry must satisfy both technical requirements and long-term system operability.

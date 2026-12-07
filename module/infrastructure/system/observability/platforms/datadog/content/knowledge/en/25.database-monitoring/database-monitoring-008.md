@@ -1,52 +1,52 @@
-# Theo dõi thay đổi plan và hiệu năng sau triển khai
+# Tracking plan and performance changes after deployment
 
-Một bản phát hành có thể giữ nguyên SQL nhưng đổi kiểu tham số, số lượt gọi, kích thước batch hoặc transaction. Một migration có thể thêm index, thay thống kê hoặc tạo giai đoạn chờ lock. Vì vậy, theo dõi sau triển khai cần kết nối ba việc: thay đổi nào thực sự xảy ra, database đã xử lý workload theo plan nào và kết quả vận hành thay đổi ra sao.
+A release can keep the exact same SQL while changing parameter shapes, call counts, batch sizes, or transaction scope. A migration can add indexes, change statistics, or introduce a period of lock waits. Therefore, post-deployment tracking must connect three things: what changes actually happened, which plans the database used for the workload, and how operational outcomes shifted.
 
-Bài học thuộc chương **Cơ sở dữ liệu**, sử dụng Datadog Database Monitoring (DBM), APM và dữ liệu triển khai để phát hiện hồi quy, so sánh plan và đưa ra quyết định tiếp tục hay dừng rollout. Các bảng số liệu, mã thay đổi và nhãn plan trong bài là ví dụ tự dựng. Không có thao tác triển khai, migration hoặc SQL nào được thực thi trong bài học.
+This lesson belongs to the **Databases** chapter, using Datadog Database Monitoring (DBM), APM, and deployment data to detect regressions, compare plans, and decide whether to proceed with or halt a rollout. Metric tables, change IDs, and plan labels in this lesson are synthetic examples. No deployments, migrations, or SQL statements are executed in this lesson.
 
-## 1. Định nghĩa thành công trước khi phát hành
+## 1. Define success before releasing
 
-“Không có lỗi mới” chưa đủ để kết luận bản phát hành tốt. Một query có thể chậm dần nhưng chưa vượt timeout; một index giúp đọc nhanh hơn nhưng làm ghi chậm hoặc tăng dung lượng đáng kể.
+"No new errors" is not enough to declare a release healthy. A query can gradually slow down without hitting timeouts yet; an index can speed up reads while noticeably slowing writes or consuming substantial storage.
 
-Trước thay đổi, ghi mục tiêu cụ thể:
+Before the change, record concrete goals:
 
-| Mục tiêu | Bằng chứng cần quan sát | Phần đi kèm |
-| --- | --- | --- |
-| Giảm latency một endpoint | Latency đầu cuối và nhóm query liên quan | Lỗi, timeout và số request |
-| Giảm tải database | Query total time, số lượt và tài nguyên | Workload tương đương |
-| Thêm index phục vụ query | Plan và lượng công việc thay đổi | Chi phí ghi, storage, build |
-| Đổi ORM/driver | SQL phát sinh, số query/request và kiểu gọi | Pool, transaction, prepared statement |
-| Di chuyển workload | Instance/role thực sự xử lý | Replica lag, failover và kết quả nghiệp vụ |
+| Goal | Evidence to observe | Accompanying checks |
+|---|---|---|
+| Lower latency on an endpoint | End-to-end latency and related query groups | Errors, timeouts, and request counts |
+| Lower database load | Query total time, call counts, and resources | Equivalent workload |
+| Add an index for a query | Plan and work-volume changes | Write overhead, storage, build impact |
+| Upgrade ORM/driver | Generated SQL, queries/request, and call patterns | Pooling, transactions, prepared statements |
+| Shift workload | Instance/role actually serving | Replica lag, failover, and business correctness |
 
-Xác định điều kiện dừng cùng khoảng quan sát phù hợp. Với tác vụ chạy mỗi ngày, vài phút sau deploy không đủ chứng minh hiệu năng ổn định. Với API lượng lớn, có thể lấy bằng chứng sớm nhưng vẫn cần theo dõi chu kỳ tải và công việc nền.
+Define stop conditions alongside an appropriate observation window. For a daily batch job, a few minutes after deploy cannot prove stable performance. For high-volume APIs, early evidence helps, yet you still must watch load cycles and background work.
 
-## 2. Tách các loại thay đổi trong cùng một lần phát hành
+## 2. Separate distinct change types inside a single release
 
-Một release thường bao gồm nhiều thao tác nhưng chúng không có cùng thời điểm tác động:
+A release often bundles multiple operations that do not take effect at the exact same moment:
 
-- Ứng dụng bắt đầu phục vụ bằng version mới.
-- Migration bắt đầu/kết thúc, index build bắt đầu/kết thúc hoặc trở nên dùng được.
-- Cấu hình connection pool, timeout, transaction hoặc feature flag thay đổi.
-- Database engine, tài nguyên, replica hay topology được cập nhật.
-- Collector/instrumentation thay đổi làm độ bao phủ dữ liệu khác trước.
+- The application begins serving on the new version.
+- Migrations start/finish, or index builds start/finish and become usable.
+- Connection pool, timeout, transaction, or feature-flag settings change.
+- Database engine, resources, replicas, or topology are updated.
+- Collector/instrumentation changes alter data coverage.
 
-Ghi từng mốc có ý nghĩa. “Deploy lúc 10:00” có thể chỉ là pipeline bắt đầu; pod mới thực sự nhận traffic lúc 10:06, còn migration hoàn tất 10:12. Nếu chỉ đặt một đường dọc ở 10:00, quan hệ với plan rất dễ bị đọc sai.
+Record each meaningful timestamp. "Deploy at 10:00" might only be pipeline start; new pods might take traffic at 10:06, while a migration finishes at 10:12. Drawing a single vertical line at 10:00 makes plan relationships easy to misread.
 
-Phân biệt tác động **trong lúc chuyển đổi** và **sau khi ổn định**. Lock do DDL hoặc cache lạnh có thể tạo đỉnh ngắn; một đường scan mới kém phù hợp có thể duy trì sau đó. Hai tình huống cần cách xử lý và tiêu chí nghiệm thu khác nhau.
+Distinguish impact **during transition** from impact **after stabilization**. DDL locks or cold caches can create a brief spike; a suboptimal new scan path can persist afterward. The two situations demand different responses and acceptance criteria.
 
-## 3. Chuẩn bị đường quan sát trước thay đổi
+## 3. Prepare observability pipelines before the change
 
-DBM cần có dữ liệu của đúng instance và tính năng query metrics/plans đã được cấu hình. APM cần nhận đúng `service`, `env`, `version` của ứng dụng nếu muốn so phiên bản. Mốc triển khai cần tới được nơi nhóm vận hành dùng để điều tra.
+DBM needs data from the right instance with query metrics/plans configured. APM needs accurate `service`, `env`, and `version` tags if comparing versions. Deployment markers must reach the place the ops team uses for investigation.
 
-Kiểm tra một query bình thường trước release: tìm thấy metrics, mở được samples/plans nếu tính năng đó thuộc phạm vi, xác nhận tag và định danh. Một collector lỗi đúng lúc deploy sẽ khiến “không thấy regression” trở thành kết luận thiếu cơ sở.
+Verify a normal query before release: locate metrics, open samples/plans if in scope, and confirm tags and identifiers. A broken collector right at deploy time turns "no regression seen" into an unfounded conclusion.
 
-Ghi baseline về độ đầy đủ: query nào không có plan, workload nào ngoài phạm vi, nguồn nào có sampling hoặc đến trễ. Không bắt đầu thu sau khi sự cố xảy ra rồi kỳ vọng tự dựng lại mọi plan đã dùng trước đó.
+Record a baseline on completeness: which queries lack plans, which workloads sit outside scope, which sources are sampled or delayed. Never start collecting after an incident begins and expect to reconstruct every historical plan used earlier.
 
-Giữ thông tin version của Agent, integration và tracer khi chúng cũng được nâng cấp. Một khác biệt về normalization, metric hoặc sampling có thể làm số liệu quan sát thay đổi mà không tương ứng một thay đổi thực thi.
+Track versions of the Agent, integrations, and tracers if they are also upgraded. A shift in normalization, metric definitions, or sampling can alter observed numbers without any underlying execution change.
 
-## 4. Lập hồ sơ thay đổi có thể tra lại
+## 4. Keep a traceable change record
 
-Ví dụ hồ sơ minh họa, có thể ghi trong hệ thống quản lý thay đổi của nhóm:
+Illustrative change record, suitable for your team's change-management system:
 
 ```yaml
 change_id: release-orders-2026-11-29-b
@@ -67,322 +67,322 @@ expected_queries:
   - query_signature_recorded_from_dbm
 ```
 
-Đây là schema ghi chép tự thiết kế, không phải payload API Datadog. Thay bằng định danh thật trong môi trường và không đưa credential, dữ liệu khách hàng hoặc SQL chứa bí mật vào ghi chú thay đổi.
+This is a custom documentation schema, not a Datadog API payload. Substitute real identifiers in your environment and never put credentials, customer data, or sensitive SQL into change notes.
 
-Một hồ sơ hữu ích còn ghi owner, phạm vi rollout, feature flag, điều kiện dừng và đường thu hồi. Ghi giờ tuyệt đối kèm múi giờ. Các mốc “trước mười phút” dễ mất nghĩa khi nhiều người mở lại cuộc điều tra vào ngày khác.
+A useful record also names the owner, rollout scope, feature flags, stop conditions, and rollback path. Record absolute timestamps with time zones. Relative notes like "ten minutes ago" lose meaning when teammates revisit an investigation another day.
 
-## 5. Hiểu các định danh cần nối với nhau
+## 5. Understand the identifiers that must be joined
 
-| Định danh | Đại diện cho | Không được suy ra tự động |
-| --- | --- | --- |
-| App version | Bản ứng dụng phát request | Version của schema/database |
-| Database instance | Tài nguyên DB thực sự được thu | Mọi node cùng cluster là một |
-| Query signature | Nhóm SQL được chuẩn hóa | Cùng tham số và cùng số hàng |
-| Plan quan sát được | Cấu trúc plan được thu trong ngữ cảnh | Mọi lần query đều dùng plan ấy |
-| Migration/change ID | Một thay đổi được quản lý | Thời điểm tác động trùng pipeline start |
+| Identifier | Represents | Do not infer automatically |
+|---|---|---|
+| App version | Application build serving requests | Schema/database version |
+| Database instance | Physical/managed DB resource collected | That all nodes in a cluster are one |
+| Query signature | Normalized SQL group | Identical parameters and row counts |
+| Observed plan | Plan structure captured in context | That every run used that plan |
+| Migration/change ID | One managed change | That effect time equals pipeline start |
 
-Trong Query Metrics, dùng `query_signature` khi cần lọc một normalized query thay vì dựa vào query text có thể bị cắt ngắn. Plan được DBM thu và chuẩn hóa có thể xuất hiện thành nhiều biến thể cho cùng query. [Datadog: Exploring Query Metrics](https://docs.datadoghq.com/database_monitoring/query_metrics/).
+In Query Metrics, use `query_signature` to filter for a normalized query rather than relying on query text that can be truncated. Plans collected and normalized by DBM can appear as multiple variants for the same query. [Datadog: Exploring Query Metrics](https://docs.datadoghq.com/database_monitoring/query_metrics/).
 
-Nếu SQL mới đổi cấu trúc, nó có thể thành signature mới. Khi đó cần lập cặp query cũ/mới theo cùng mục đích nghiệp vụ, không chỉ tiếp tục xem signature cũ rồi kết luận tải đã giảm. Trường hợp query bị bỏ hoặc tách thành nhiều query cũng cần cộng đúng công việc nghiệp vụ, tránh để một query “biến mất” khỏi bảng che sự gia tăng nơi khác.
+If new SQL alters query structure, it may receive a new signature. Pair old and new queries by shared business intent rather than watching only the old signature and concluding load fell. If a query is removed or split into multiple queries, sum the business work accurately so one disappearing row does not hide growth elsewhere.
 
-## 6. Version trong APM không tự gắn vào mọi dữ liệu DBM
+## 6. APM version does not automatically attach to all DBM data
 
-Unified Service Tagging và Deployment Tracking giúp xem hành vi ứng dụng theo `version`. Dùng chúng để xác nhận bản nào đang nhận traffic, tỷ lệ request và lỗi của từng bản. [Datadog: Deployment Tracking](https://docs.datadoghq.com/tracing/services/deployment_tracking/).
+Unified Service Tagging and Deployment Tracking let you view application behavior by `version`. Use them to confirm which build receives traffic and each version's request and error rates. [Datadog: Deployment Tracking](https://docs.datadoghq.com/tracing/services/deployment_tracking/).
 
-DBM đọc thống kê ở database; một metric query tổng hợp có thể chứa lời gọi từ cả version cũ và mới. Không mặc định thêm `version:new` vào bộ lọc DBM sẽ tách chính xác hai tập request nếu tag/correlation đó chưa được thu trên nguồn tương ứng.
+DBM reads statistics at the database; an aggregate query metric can include calls from both old and new versions. Do not assume filtering DBM by `version:new` cleanly splits the two request sets unless that tag/correlation is actually collected on the source.
 
-Kết nối DBM và APM cần tổ hợp engine, driver và tracer được hỗ trợ, cùng cấu hình propagation phù hợp. Xác nhận bằng một trace thực tế nối tới dữ liệu database. SQL comment propagation cũng có ảnh hưởng về metadata và quyền xem ở database. [Datadog: Correlate Database Monitoring and Traces](https://docs.datadoghq.com/database_monitoring/connect_dbm_and_apm/).
+Connecting DBM and APM requires a supported combination of engine, driver, and tracer, plus proper propagation settings. Verify with an actual trace linked to database data. SQL comment propagation also affects metadata and database visibility rules. [Datadog: Correlate Database Monitoring and Traces](https://docs.datadoghq.com/database_monitoring/connect_dbm_and_apm/).
 
-Nếu chưa có correlation theo version, vẫn có thể theo dõi DBM ở cấp instance/query và dùng timeline hoặc test được kiểm soát để thu hẹp. Ghi hạn chế ấy; không gán mọi thay đổi của một database dùng chung cho bản ứng dụng mới.
+Where per-version correlation is unavailable, you can still monitor DBM at the instance/query level and use timelines or controlled tests to narrow scope. Document that limitation; never blame every shift on a shared database on the new application release.
 
-## 7. Chọn baseline đại diện
+## 7. Select a representative baseline
 
-Baseline cần bao gồm cửa sổ đủ dữ liệu trước thay đổi và một hoặc nhiều giai đoạn có workload tương đương. Lưu cả giá trị đo và bối cảnh:
+A baseline must span enough pre-change data and one or more intervals with comparable workload. Save both measurements and context:
 
-- Lượng request, loại endpoint, số query/request và concurrency.
-- Phân bố tham số hoặc nhóm dữ liệu như tenant nhỏ/lớn.
-- Vai trò primary/replica, tài nguyên và workload nền.
-- Plan quan sát được, query metrics, waits và tài nguyên.
-- Tình trạng cache, thống kê, index và connection pool khi có bằng chứng.
+- Request volume, endpoint mix, queries/request, and concurrency.
+- Parameter distributions or data tiers such as small/large tenants.
+- Primary/replica roles, resources, and background workloads.
+- Observed plans, query metrics, waits, and resource metrics.
+- Cache warmth, statistics freshness, indexes, and connection pools where evidenced.
 
-Không chọn một khoảng rất yên tĩnh làm baseline rồi so với giờ cao điểm sau deploy. So cùng giờ/ngày có ích với workload tuần hoàn nhưng vẫn cần kiểm tra holiday, batch hoặc tăng trưởng dữ liệu.
+Do not pick a very quiet period as the baseline and compare it against post-deploy peak hours. Comparing same hour/day helps for periodic traffic, yet still check holidays, batch jobs, or data growth.
 
-Với metric percentile, xác nhận dữ liệu có hỗ trợ phép tính đó và thuộc nguồn nào. Không lấy trung bình p95 của các cửa sổ để gọi là p95 chung. Nếu chỉ có average query latency, ghi đúng là average và dùng nguồn khác cho phần đuôi khi cần.
+For percentile metrics, verify whether the source supports that aggregation and which source owns it. Do not average p95 values across windows and call that an overall p95. If only average query latency is available, label it accurately as average and use another source for tail latency when needed.
 
-## 8. Dựng một timeline nối dữ liệu
+## 8. Build a timeline connecting the signals
 
 ```mermaid
 flowchart LR
-    A[Baseline trước thay đổi] --> B[Migration hoặc đổi cấu hình]
-    B --> C[Version mới nhận traffic]
-    C --> D[Canary và giai đoạn chuyển đổi]
-    D --> E[Tải ổn định sau rollout]
-    E --> F[Kiểm tra chu kỳ tải tiếp theo]
+    A[Pre-change baseline] --> B[Migration or config change]
+    B --> C[New version takes traffic]
+    C --> D[Canary and transition phase]
+    D --> E[Steady-state load post-rollout]
+    E --> F[Verify next load cycle]
 ```
 
-Trên cùng mốc thời gian, đọc latency/lỗi ứng dụng, query requests/total time, plan samples, waits, CPU/I/O và các sự kiện thay đổi. Dữ liệu cloud có thể đến muộn; dữ liệu được vẽ vào quá khứ không chứng minh người trực đã thấy nó ngay lúc sự cố xảy ra.
+On the same time axis, read application latency/errors, query requests/total time, plan samples, waits, CPU/I/O, and change events. Cloud data can arrive delayed; historical backfill on a chart does not prove an on-call responder could see it live during the incident.
 
-Ghi hai mốc khi cần: “plan lần đầu được quan sát” và “thời điểm sample liên quan”. Đây là bằng chứng quan sát, không phải bằng chứng plan chưa từng được dùng trước đó. Khoảng thiếu sampling hoặc collector ngừng thu có thể che lịch sử.
+Note two distinct timestamps when needed: "plan first observed" and "related sample timestamp." These are observation evidence, not proof the plan was never used earlier. Sampling gaps or collector outages can obscure prior history.
 
-Chia timeline thành các pha để phân tích, nhưng không tùy tiện bỏ qua pha chuyển đổi. Một rollout chỉ chậm mười phút vẫn có thể tạo ảnh hưởng nghiệp vụ đáng kể, ngay cả khi trạng thái cuối cùng tốt.
+Break the timeline into phases for analysis, yet never ignore the transition phase. Even a ten-minute slowdown during rollout can cause real business impact despite a healthy steady state afterward.
 
-## 9. Theo dõi cùng lúc tải mỗi lượt và tổng tải
+## 9. Watch per-call load and total load together
 
-Ví dụ một query trước/sau:
+Before/after example for one query:
 
-| Giai đoạn | Số lượt/phút | Average/lượt | Tổng thời gian ước tính/phút |
+| Phase | Calls/min | Average/call | Estimated total time/min |
 | --- | --- | --- | --- |
-| Trước | 1.000 | 40ms | 40 giây |
-| Sau | 3.000 | 45ms | 135 giây |
+| Before | 1,000 | 40 ms | 40 seconds |
+| After | 3,000 | 45 ms | 135 seconds |
 
-Số liệu là minh họa, tổng được nhân để diễn giải. Tải tăng chủ yếu có thể do lượng gọi. Plan không đổi cũng không loại trừ regression: một ORM mới có thể tạo N+1 hoặc retry nhiều hơn.
+Numbers are illustrative, with totals multiplied for clarity. Load growth may come mainly from call volume. An unchanged plan does not rule out a regression: a new ORM build can introduce N+1 queries or extra retries.
 
-Ví dụ khác: số lượt ổn định, thời gian mỗi lượt tăng gấp nhiều lần và waits không giải thích được. Khi ấy so plan và lượng hàng xử lý có ưu tiên cao hơn. Nếu cùng plan nhưng dữ liệu đầu vào tăng lớn, cần xem parameter class và số rows trước khi kết luận engine đổi đường thực thi.
+Another example: call counts stay stable, per-call time multiplies several-fold, and waits do not explain it. Comparing plans and rows processed becomes higher priority then. If the plan stayed identical while input volume jumped, inspect parameter classes and row counts before blaming an optimizer plan switch.
 
-Đối chiếu tổng thời gian với số request nghiệp vụ và tài nguyên database. Tổng thời gian các query đồng thời có thể vượt thời gian đồng hồ của cửa sổ; nó không phải số giây CPU và cũng không thể dùng trực tiếp như tỷ lệ sử dụng CPU.
+Cross-check total time against business request counts and database resources. Concurrent queries can push cumulative total time past wall-clock window seconds; it is not CPU seconds and cannot be read directly as CPU utilization.
 
-## 10. Đừng để thay đổi tỷ trọng dữ liệu làm lệch kết luận
+## 10. Do not let shifting data mix skew your conclusion
 
-Giả sử nhóm query có hai loại dữ liệu. Đây là số liệu giả định:
+Suppose a query group serves two data segments. Hypothetical figures:
 
-| Nhóm | Trước: thời gian/lượt | Sau: thời gian/lượt |
+| Segment | Before: time/call | After: time/call |
 | --- | --- | --- |
-| Tenant nhỏ | 40ms | 35ms |
-| Tenant lớn | 400ms | 350ms |
+| Small tenant | 40 ms | 35 ms |
+| Large tenant | 400 ms | 350 ms |
 
-Mỗi nhóm đều nhanh hơn. Nhưng nếu trước có 95% lượt thuộc tenant nhỏ, average chung là 58ms; sau chia đều 50/50, average chung thành 192,5ms. Average chung tăng dù từng nhóm đã cải thiện.
+Both segments got faster. Yet if small tenants were 95% of calls before, the overall average was 58 ms; if traffic shifts to 50/50 afterward, the overall average jumps to 192.5 ms. Overall average worsened even though every segment improved.
 
-Ngược lại, average chung có thể giảm vì traffic chuyển sang nhóm dễ, trong khi nhóm lớn hồi quy. Theo dõi theo nhóm workload có ý nghĩa và có số lượng giá trị hữu hạn. Không đưa tenant ID thật vào metric tag chỉ để giải bài toán này; có thể dùng lớp kích thước hoặc phân tích có kiểm soát bằng traces/logs tùy dữ liệu được phép.
+Conversely, overall average can drop simply because traffic shifted to easy cases while large tenants regressed. Track meaningful bounded workload groups. Do not put raw tenant IDs into metric tags just to solve this; use size tiers or controlled analysis in traces/logs within allowed data policies.
 
-Normalized query gom các giá trị tham số, nên plan và duration trong cùng nhóm cần được đọc cùng phân phối. Nếu tham số đã bị che, ghi rõ không có khả năng phân nhóm đó và thiết kế bài thử bằng dữ liệu giả đại diện.
+Normalized queries collapse parameter values, so plans and durations in the same group must be interpreted alongside distribution. If parameters are obfuscated, explicitly state that segment breakdown is unavailable and design lab tests with representative synthetic data.
 
-## 11. Xác nhận có thay đổi plan gì
+## 11. Confirm what actually changed in the plan
 
-Trong chi tiết query của DBM, mở phần plans và các sample liên quan nếu được thu. So cây thao tác, index dùng, thứ tự join, điều kiện filter, sort/aggregate và estimate rows. Dùng JSON plan hoặc thông tin chi tiết để ghi thay đổi cấu trúc, thay vì chỉ chụp một con số cost.
+In DBM query details, open the plans section and related samples if collected. Compare operator trees, indexes used, join orders, filter predicates, sorts/aggregates, and row estimates. Use JSON plans or detailed views to document structural differences rather than screenshotting a single cost number.
 
-Ví dụ ghi nhận:
+Example log entry:
 
 ```text
-P1: Index Scan theo tenant -> Nested Loop lookup ít hàng
-P2: Scan phạm vi lớn -> Hash Join -> Sort
+P1: Index Scan by tenant -> Nested Loop small lookup
+P2: Wide-range Scan -> Hash Join -> Sort
 ```
 
-`P1` và `P2` chỉ là nhãn trong bài, không phải tên field bắt buộc của Datadog. Nhận diện thực tế bằng thông tin plan mà sản phẩm cung cấp và lưu cùng query/instance/time.
+`P1` and `P2` are labels used in this lesson, not required Datadog field names. Identify actual plans via the identifiers provided by the product and store them alongside query/instance/time.
 
-Không tự phân loại P2 xấu chỉ vì có scan hoặc hash join. Với lượng dữ liệu phù hợp, P2 có thể tốt hơn. Cần xem runtime, số hàng, I/O, bộ nhớ và loại tham số. Nếu chỉ có estimated plan, không suy actual rows hay thời gian từng node từ các field estimate.
+Do not classify P2 as bad merely because it uses a scan or hash join. For appropriate data volumes, P2 can outperform P1. Check runtime, row counts, I/O, memory, and parameter types. If only an estimated plan is available, never infer actual rows or node timings from estimate fields.
 
-Một query có thể có nhiều plan; Datadog cung cấp đường xem plan và sample liên quan, nhưng không phải mọi query đều có plan. [Datadog: Explain plans](https://docs.datadoghq.com/database_monitoring/query_metrics/#explain-plans).
+One query can have multiple plans; Datadog provides paths to view plans and related samples, though not every query gets a plan. [Datadog: Explain plans](https://docs.datadoghq.com/database_monitoring/query_metrics/#explain-plans).
 
-## 12. Cost thay đổi khác hiệu năng thay đổi
+## 12. Cost changes differ from performance changes
 
-Cost là thước đo optimizer dùng để so lựa chọn trong ngữ cảnh engine, không phải mili giây. Cost giảm chưa chứng minh người dùng nhận phản hồi nhanh hơn; cost tăng cũng có thể đi cùng xử lý nhiều công việc hợp lệ hơn.
+Cost is an optimizer metric for comparing choices within an engine context, not milliseconds. Lower cost does not prove faster user responses; higher cost can accompany doing more legitimate work.
 
-Khi so cost, giữ cùng engine, ngữ cảnh cấu hình và query/nhóm dữ liệu phù hợp. Không so tuyệt đối cost giữa PostgreSQL và MySQL hoặc giữa hai server có cost model khác rồi xếp thứ hạng hiệu năng. [Datadog: Explain plan cost](https://docs.datadoghq.com/database_monitoring/query_samples/#explain-plan-cost).
+When comparing costs, hold engine, configuration context, and query/data class constant. Never compare absolute cost numbers between PostgreSQL and MySQL or across servers with different cost models to rank performance. [Datadog: Explain plan cost](https://docs.datadoghq.com/database_monitoring/query_samples/#explain-plan-cost).
 
-Bằng chứng hồi quy nên kết hợp: đường plan thay đổi, metric runtime/latency xấu đi, workload tương đương và cơ chế giải thích hợp lý. Nếu mới có hai tín hiệu xuất hiện cùng thời điểm, báo đó là tương quan cần xác minh.
+Regression evidence should combine a shifted plan path, degraded runtime/latency metrics, comparable workload, and a plausible mechanism. If only two signals happen near each other in time, report it as a correlation awaiting verification.
 
-Plan không đổi nhưng runtime tăng vẫn cần điều tra: cache, lock, I/O contention, CPU, số hàng do tham số hoặc độ dài transaction đều có thể thay đổi mà không tạo một cây plan khác trong dữ liệu đang thấy.
+An unchanged plan with rising runtime still needs investigation: cache state, locks, I/O contention, CPU, parameter-driven row counts, or transaction length can all shift without producing a different visible plan tree.
 
-## 13. Liệt kê các thay đổi có thể ảnh hưởng optimizer
+## 13. List changes that can influence the optimizer
 
-Sau deploy, kiểm tra những yếu tố có liên hệ thực tế:
+Post-deploy, check factors with real connections to planning:
 
-| Nhóm thay đổi | Ví dụ | Bằng chứng nên lấy |
+| Change group | Examples | Evidence to capture |
 | --- | --- | --- |
-| SQL | Điều kiện, join, LIMIT, projection khác | Query cũ/mới và kết quả đúng |
-| Driver/ORM | Kiểu bind, prepared statement, batch | Phiên bản, mode và trace |
-| Index/schema | Index thêm/xóa, kiểu dữ liệu khác | Migration, trạng thái đối tượng |
-| Thống kê/dữ liệu | Nạp batch lớn, phân phối đổi | Mốc dữ liệu và stats |
-| Cấu hình/engine | Nâng phiên bản, memory/cost setting | Giá trị hiệu lực trước/sau |
-| Topology | Đổi replica, failover, tài nguyên | Instance và role thực sự xử lý |
+| SQL | Altered predicates, joins, LIMIT, projections | Old/new queries and result correctness |
+| Driver/ORM | Bind types, prepared statements, batching | Versions, modes, and traces |
+| Index/schema | Added/dropped indexes, changed data types | Migrations and object states |
+| Statistics/data | Large batch loads, distribution shifts | Data milestones and stats |
+| Config/engine | Engine upgrades, memory/cost settings | Effective values before/after |
+| Topology | Replica switches, failover, resources | Actual serving instance and role |
 
-Trong PostgreSQL, prepared statement có thể dùng generic hoặc custom plan. Việc chạy tay bằng literal có thể khác hành vi ứng dụng dùng bind. Tái hiện cùng mode và kiểu tham số khi phép thử yêu cầu. [PostgreSQL 16: PREPARE](https://www.postgresql.org/docs/16/sql-prepare.html).
+In PostgreSQL, prepared statements can use generic or custom plans. Running manually with literals can differ from application bind behavior. Reproduce the same mode and parameter types when tests require it. [PostgreSQL 16: PREPARE](https://www.postgresql.org/docs/16/sql-prepare.html).
 
-Planner dùng thống kê gần đúng; thay đổi phân phối dữ liệu hoặc tương quan cột có thể làm estimate kém. Xem bằng chứng và phạm vi bảo trì phù hợp trước khi chạy ANALYZE hoặc thay statistics target. [PostgreSQL 16: Statistics Used by the Planner](https://www.postgresql.org/docs/16/planner-stats.html).
+Planners rely on approximate statistics; shifting data distributions or column correlations can degrade estimates. Review evidence and appropriate maintenance windows before running `ANALYZE` or changing statistics targets. [PostgreSQL 16: Statistics Used by the Planner](https://www.postgresql.org/docs/16/planner-stats.html).
 
-## 14. Canary trên database chung có giới hạn
+## 14. Canaries on a shared database have limits
 
-So bản cũ và mới cùng lúc có thể giảm ảnh hưởng của thay đổi tải theo thời gian. Nhưng nếu chúng cùng dùng một database, chúng còn chia sẻ CPU, I/O, cache, lock và index. Bản mới làm database quá tải có thể khiến bản cũ cũng chậm, làm chênh lệch giữa hai bản trông nhỏ.
+Comparing old and new versions simultaneously reduces time-of-day load variation. Yet if both share one database, they also share CPU, I/O, cache, locks, and indexes. A new version overloading the database can slow down the old version too, shrinking the apparent gap between them.
 
-Migration thay index hoặc thống kê có thể tác động cả hai bản ngay cả khi chỉ một phần ứng dụng nhận code mới. Nhóm cũ khi đó không phải đối chứng hoàn toàn không bị tác động. Cần ghi mốc migration riêng và không gán mọi khác biệt cho version.
+Migrations altering indexes or statistics affect both builds even when only a slice of pods runs new code. The old group is no longer an isolated control then. Record migration timestamps separately and do not attribute all differences to code version.
 
-Theo dõi tỷ lệ traffic **thực tế** của từng bản, không chỉ tỷ lệ mong muốn trong cấu hình rollout. Sticky routing, tenant selection và endpoint mix có thể tạo các nhóm không tương đương. Không suy 5% pod mới có nghĩa đúng 5% query database thuộc bản mới.
+Monitor the **actual** traffic share of each build, not merely the intended rollout ratio. Sticky routing, tenant targeting, and endpoint mix can create unequal groups. Do not assume 5% new pods means exactly 5% of database queries come from the new build.
 
-Một môi trường replay hoặc database clone có thể hỗ trợ kiểm chứng, nhưng phải xét độ tương đồng dữ liệu, cache và tài nguyên. Dữ liệu giả quá nhỏ có thể che đúng vấn đề plan xuất hiện ở production.
+A replay environment or database clone can help validate changes, yet check parity in data distribution, cache, and hardware. Too-small synthetic datasets can hide the exact plan issues that show up in production.
 
-## 15. Tình huống: bản mới chậm, nhưng plan mới chưa chắc là nguyên nhân
+## 15. Scenario: new build is slow, yet the new plan may not be the culprit
 
-Giả sử theo dõi `orders-api` sau rollout:
+Suppose you monitor `orders-api` after a rollout:
 
-| Quan sát | Điều đã biết | Điều chưa được chứng minh |
+| Observation | What is known | What is not yet proven |
 | --- | --- | --- |
-| Version B có endpoint chậm hơn | Tác động theo trace có version | Bị chậm ở SQL hay ngoài SQL |
-| DBM thấy thêm plan P2 | Có sample với cấu trúc khác | P2 thuộc B trong mọi lần gọi |
-| Số query/request tăng | B gọi database nhiều hơn trong mẫu | Tỷ lệ này áp dụng mọi endpoint |
-| Wait lock tăng sau migration | Có giai đoạn tranh chấp | Plan là nguyên nhân của lock |
+| Version B has slower endpoints | Impact visible in versioned traces | Whether time goes to SQL or outside SQL |
+| DBM shows new plan P2 | Sample exists with different structure | Whether P2 belongs to B across all calls |
+| Queries/request increased | B calls the database more in sampled traces | Whether that ratio holds on all endpoints |
+| Lock waits rose post-migration | A period of contention occurred | That the plan caused the locks |
 
-Hành động điều tra tiếp theo là chọn trace đại diện của B, nối SQL nếu correlation có, xác định query tăng lượt và kiểm tra lock theo timeline. Có thể tồn tại đồng thời ba việc: một plan phù hợp cho nhóm tham số khác, một lỗi N+1 ở B và một đỉnh lock trong DDL.
+The next investigative step is picking representative B traces, linking SQL where correlation exists, identifying queries with rising calls, and plotting locks on the timeline. Three things can happen simultaneously: a plan fitting a different parameter group, an N+1 bug in B, and a lock spike during DDL.
 
-Không dùng việc “rollback B làm latency giảm” làm bằng chứng duy nhất P2 xấu. Rollback cũng giảm lượng query và concurrency. Để quy nguyên nhân cho plan, cần phép thử hoặc bằng chứng bổ sung giữ các yếu tố quan trọng tương đương.
+Do not use "rolling back B lowered latency" as the sole proof that P2 was bad. Rolling back also reduced query volume and concurrency. Attributing cause to the plan requires tests or additional evidence holding key variables equal.
 
-Kết luận có thể dừng ở mức chính xác: “B tăng số query/request và có bằng chứng góp phần quá tải; chưa đủ dữ liệu khẳng định P2 gây hồi quy.” Kết luận có giới hạn vẫn hữu ích để quyết định dừng rollout và thiết kế bước kiểm chứng.
+An accurate conclusion can stop at: "B raised queries/request and has evidence of contributing to overload; insufficient data to confirm P2 caused a regression." A bounded conclusion is still actionable for halting a rollout and designing the verification test.
 
-## 16. Thiết kế dashboard cho giai đoạn sau deploy
+## 16. Design a post-deploy dashboard
 
-Một dashboard tập trung có thể gồm bốn nhóm dữ liệu:
+A focused dashboard can group four areas:
 
-1. **Tác động ứng dụng:** request, lỗi, timeout, latency và kết quả nghiệp vụ theo version khi nguồn hỗ trợ.
-2. **Công việc database:** query requests, average latency, total time và rows theo query/instance.
-3. **Giải thích:** plan/sample, waits, blocking, CPU/I/O, kết nối và dữ liệu tạm khi có.
-4. **Thay đổi:** mốc rollout, migration, cấu hình, feature flag, engine và collector.
+1. **Application impact:** requests, errors, timeouts, latency, and business outcomes by version where supported.
+2. **Database work:** query requests, average latency, total time, and rows by query/instance.
+3. **Explanations:** plans/samples, waits, blocking, CPU/I/O, connections, and temp usage when available.
+4. **Changes:** rollout markers, migrations, config changes, feature flags, engine, and collectors.
 
-Ghi nguồn và đơn vị, giữ bộ lọc nhất quán. Nếu APM theo version nhưng DBM là tổng instance, chú thích rõ hai tập khác nhau. Không đặt hai đường cùng trục rồi giả định đã được nối theo request.
+Label sources and units, keeping filters consistent. If APM slices by version while DBM aggregates per instance, explicitly note those two scopes differ. Never plot two series on one axis and assume per-request linkage.
 
-Chọn cửa sổ tuyệt đối để so baseline, pha chuyển đổi và pha ổn định. Lưu link/view để người khác mở lại đúng phạm vi. Theo dõi cả việc dữ liệu mới vẫn tới; một đường phẳng do collector dừng không phải cải thiện hiệu năng.
+Use absolute time ranges to compare baseline, transition, and steady state. Save links/views so others open the same scope. Also verify fresh data keeps arriving; a flat line from a stopped collector is not a performance win.
 
-Không nhét mọi query vào một dashboard khó đọc. Chuẩn bị nhóm query trọng yếu và khả năng chuyển vào DBM để điều tra phần còn lại; giữ số chiều group phù hợp số lượng tài nguyên.
+Do not cram every query onto an unreadable dashboard. Pin critical query groups and link into DBM for everything else; keep group dimensions aligned with resource counts.
 
-## 17. Monitor tác động và monitor plan phục vụ hai vai trò
+## 17. Impact monitors and plan monitors serve two distinct roles
 
-Cảnh báo về lỗi, timeout, latency và backlog trả lời hệ thống có đang vi phạm mục tiêu vận hành. Cảnh báo plan/cost giúp phát hiện một thay đổi cần xem xét, có thể xuất hiện trước hoặc không đi kèm tác động người dùng.
+Alerts on errors, timeouts, latency, and backlogs answer whether the system violates operational objectives. Plan/cost alerts surface changes worth reviewing, which may appear before or without user-facing impact.
 
-Datadog có DBM monitor trên Query Samples hoặc Explain Plans, gồm ví dụ theo dõi thay đổi explain-plan cost với một giai đoạn lịch sử. Có thể điều chỉnh nhóm và thời gian theo mục đích. Đây là dữ liệu được thu, cần đọc cùng phạm vi sampling. [Datadog: Database Monitoring Monitor](https://docs.datadoghq.com/monitors/types/database_monitoring/).
+Datadog provides DBM monitors on Query Samples or Explain Plans, including examples tracking explain-plan cost shifts against a historical baseline. Groups and windows can be tuned to the goal. Because this is collected data, interpret it alongside sampling scope. [Datadog: Database Monitoring Monitor](https://docs.datadoghq.com/monitors/types/database_monitoring/).
 
-Một thiết kế minh họa:
+Illustrative design:
 
-| Tín hiệu | Vai trò | Điều kiện diễn giải |
+| Signal | Role | Interpretation condition |
 | --- | --- | --- |
-| Lỗi/timeout tăng | Quyết định dừng nhanh theo tiêu chí | Đủ traffic hoặc quy tắc riêng cho tải thấp |
-| Query per-call latency tăng | Khoanh nhóm hồi quy | Cùng workload và số mẫu phù hợp |
-| Tổng query time tăng | Phát hiện tải mới | Đọc cùng số lượt và request nghiệp vụ |
-| Plan cost lệch baseline | Mở điều tra plan | So cùng query/instance, không quy đổi thành latency |
-| Thiếu dữ liệu quan sát | Báo chưa đủ khả năng đánh giá | Không tự chuyển thành kết quả tốt |
+| Errors/timeouts rise | Fast stop decision per criteria | Sufficient traffic or low-traffic rules |
+| Per-call query latency rises | Isolate regressed group | Same workload and adequate sample size |
+| Total query time rises | Detect new load | Read alongside call counts and business requests |
+| Plan cost diverges from baseline | Open plan review | Compare same query/instance; do not convert to latency |
+| Missing observability data | Warn evaluation coverage is lacking | Never translate silently into healthy status |
 
-Giữ ngưỡng tương ứng hành động. Một plan khác với cost hơi lệch không cần cùng mức thông báo như API mất khả năng phục vụ. Xác định người xử lý, phạm vi nhóm và runbook để tránh mỗi sample tạo một công việc không rõ trách nhiệm.
+Calibrate urgency to action. A slightly shifted plan cost does not merit the same paging severity as an API outage. Define owners, group scope, and runbooks so every sample does not spawn unowned busywork.
 
-## 18. Chọn phép so sánh và xử lý dữ liệu thiếu
+## 18. Choose comparisons carefully and handle missing data
 
-Nếu so với giờ/ngày/tuần trước, xác nhận giai đoạn tham chiếu có cùng pattern tải. Một đường cost trung bình chung theo host có thể thay đổi vì mix query khác; khi mục tiêu là một query, nhóm/phạm vi phải phản ánh query ấy.
+When comparing against an hour/day/week ago, verify the reference window had a similar load pattern. A host-wide average cost line can shift simply because query mix shifted; when tracking one query, group/scope must reflect that query.
 
-Với tỷ lệ phần trăm thay đổi, baseline gần zero dễ tạo tỷ lệ rất lớn hoặc không xác định. Cân nhắc mức thay đổi tuyệt đối, lượng dữ liệu tối thiểu và ý nghĩa nghiệp vụ. Không tự thay baseline thiếu bằng một hằng số để biểu đồ luôn có giá trị.
+With percentage changes, near-zero baselines easily produce huge or undefined ratios. Pair percentages with absolute deltas, minimum data thresholds, and business relevance. Do not backfill missing baselines with a constant just to keep a chart populated.
 
-Dữ liệu metric cloud có thể cần evaluation delay phù hợp đường thu thập; plan samples và application metrics cũng có đặc tính thời gian riêng. Cửa sổ lớn hơn không tự bảo đảm dữ liệu đã tới đủ. Đối chiếu cấu hình engine đánh giá và lịch sử monitor trong phép thử.
+Cloud metrics may need evaluation delays matching collection latency; plan samples and application metrics have their own timing traits too. A wider window does not guarantee delayed data has arrived. Verify monitor evaluation settings and history during testing.
 
-Preview trên lịch sử hữu ích kiểm tra query/ngưỡng, nhưng biểu đồ được bổ sung sau đó có thể khác dữ liệu mà monitor đã thấy lúc chạy. Cần quan sát thử theo thời gian thực khi thiết kế điều kiện rollout; test thông báo chỉ xác nhận tuyến gửi, không chứng minh logic phát hiện đúng.
+Historical previews help check queries and thresholds, yet backfilled charts later can differ from data the monitor saw live at evaluation time. Observe live behavior when designing rollout gates; test notifications confirm delivery paths, not detection logic.
 
-## 19. Quyết định tiếp tục, dừng hoặc thu hồi
+## 19. Decide to proceed, hold, or roll back
 
-Một khung ra quyết định cần chuẩn bị trước:
+Prepare a decision framework beforehand:
 
 ```text
-Tiếp tục:
-  Tác động trong giới hạn, dữ liệu đủ cho giai đoạn hiện tại,
-  không có hồi quy chưa giải thích vượt tiêu chí.
+Proceed:
+  Impact within limits, data sufficient for current phase,
+  no unexplained regression exceeding criteria.
 
-Giữ mức rollout và điều tra:
-  Có dấu hiệu bất thường hoặc chưa đủ dữ liệu,
-  chưa có điều kiện yêu cầu dừng khẩn.
+Hold rollout and investigate:
+  Abnormal signs or insufficient data,
+  no condition yet requiring an immediate stop.
 
-Dừng/thu hồi theo kế hoạch:
-  Lỗi, latency, tải hoặc tính đúng vi phạm tiêu chí đã thống nhất.
+Stop/roll back per plan:
+  Errors, latency, load, or correctness violate agreed criteria.
 ```
 
-Những câu trên là logic hoạch định, không phải chính sách tự động phổ quát. Với hệ thống cụ thể, điền ngưỡng, thời gian, phạm vi, owner và khả năng hành động. “Chưa có plan mới” không thay thế kiểm tra lỗi và tính đúng; “plan cost tăng” cũng không tự buộc rollback nếu chưa có tiêu chí tương ứng.
+These statements are planning logic, not a universal automated policy. For a real system, fill in thresholds, durations, scope, owners, and execution authority. "No new plan seen" does not replace checking errors and correctness; "plan cost increased" does not mandate an automatic rollback unless criteria say so.
 
-Nếu dữ liệu quan trọng bị mất, không coi không có alert là phép cho qua rollout. Giữ mức theo quy trình đã chuẩn bị hoặc dùng nguồn thay thế đã được kiểm chứng. Thời gian trôi qua không tự biến dữ liệu thiếu thành đủ bằng chứng.
+If critical data is lost, never treat "no alert" as permission to advance the rollout. Hold per your prepared procedure or rely on verified fallback signals. Time passing does not turn missing data into valid evidence.
 
-Sau quyết định, ghi lý do và mốc thực hiện. Theo dõi lại kết quả vì việc dừng rollout hoặc rollback không bảo đảm database lập tức trở về trạng thái cũ.
+After deciding, record rationale and timestamps. Continue monitoring afterward because stopping a rollout or rolling back does not guarantee the database immediately returns to its prior state.
 
-## 20. Rollback ứng dụng khác rollback database
+## 20. Application rollback differs from database rollback
 
-Ứng dụng cũ có thể chạy với schema mới nếu thiết kế tương thích cho phép; cũng có trường hợp không tương thích. Một index còn tồn tại, dữ liệu đã backfill hoặc migration phá vỡ hợp đồng không tự được hoàn tác khi đổi image ứng dụng.
+Old code may work with a new schema if backward compatibility was designed in; other times it may break. Existing indexes, backfilled data, or contract-breaking migrations are not automatically undone by switching application images.
 
-Trước release, xem tính tương thích và kế hoạch từng phần: có thể tắt feature flag không, bản cũ đọc/ghi được dữ liệu mới không, thao tác nào chỉ nên sửa tiến thay vì đảo ngược. Không tự drop index hoặc đảo migration để “khôi phục plan” khi chưa xét workload khác và dữ liệu đã thay đổi.
+Before releasing, review compatibility and phased plans: can a feature flag turn off, can the old build read/write new rows, and which actions must roll forward rather than revert? Never drop an index or reverse a migration just to "restore a plan" without weighing other workloads and altered data.
 
-DDL cũng có chi phí và lock. Trong PostgreSQL, cách build index thường và `CONCURRENTLY` có đặc tính, giới hạn và tình huống thất bại khác nhau; không xem concurrent là không ảnh hưởng. [PostgreSQL 16: CREATE INDEX](https://www.postgresql.org/docs/16/sql-createindex.html).
+DDL carries cost and locks too. In PostgreSQL, standard index builds versus `CONCURRENTLY` have distinct behaviors, limits, and failure modes; do not treat concurrent builds as zero-impact. [PostgreSQL 16: CREATE INDEX](https://www.postgresql.org/docs/16/sql-createindex.html).
 
-Rollback có thể để lại cache, kết nối, transaction đang chạy hoặc tác động tải một thời gian. Giữ bằng chứng plan/runtime trước và sau rollback, xác nhận tình trạng thực tế thay vì chỉ nhìn pipeline báo thành công.
+Rollbacks can leave warm/cold cache shifts, open connections, running transactions, or load ripples for a while. Keep before/after plan and runtime evidence around rollback, verifying actual system health instead of trusting a green pipeline status.
 
-## 21. Thực hành theo dõi một thay đổi trong lab
+## 21. Lab exercise: track a change
 
-Chuẩn bị một database thử, workload giả có nhóm dữ liệu đại diện và hai bản ứng dụng hoặc hai cấu hình query. Có DBM metrics; nếu thử plan cần cấu hình/permission plans hoạt động trước. Không thực hiện migration hay tạo tải thử trên production.
+Prepare a test database, synthetic workload with representative data groups, and two application versions or two query shapes. Ensure DBM metrics exist; if testing plans, verify plan config/permissions first. Do not run migrations or test load on production.
 
-### Bước 1: Ghi baseline
+### Step 1: Record baseline
 
-Ghi query/signature, instance, số lượt, latency, tổng thời gian và plan quan sát được. Chuẩn bị đủ số mẫu cho nhóm nhỏ/lớn. Ghi nguồn dữ liệu còn thiếu và giới hạn của baseline.
+Record query/signature, instance, call counts, latency, total time, and observed plans. Collect enough samples across small/large groups. Note missing data sources and baseline limits.
 
-### Bước 2: Chọn đúng một thay đổi chính
+### Step 2: Pick exactly one primary change
 
-Ví dụ đổi SQL theo một giả thuyết, thêm một index trong lab hoặc thay cách batch. Ghi change ID và mốc có hiệu lực. Nếu bài thử đồng thời đổi schema và code, giữ hai mốc riêng và thừa nhận khó quy kết riêng từng phần.
+For example, modify SQL per a hypothesis, add one lab index, or change batching. Record the change ID and effective timestamp. If the test forces simultaneous schema and code changes, keep both timestamps distinct and acknowledge attribution limits.
 
-### Bước 3: Chạy pha chuyển đổi
+### Step 3: Run the transition phase
 
-Giữ hạn mức số request và tài nguyên. Nếu dùng hai bản, ghi tỷ lệ traffic thực sự, query/request và mức tải database chung. Quan sát lỗi/timeout, waits và sự xuất hiện plan mới.
+Keep request rates and resources bounded. If running two builds, record actual traffic share, queries/request, and overall database load. Watch errors/timeouts, waits, and new plans appearing.
 
-### Bước 4: So sau khi ổn định
+### Step 4: Compare after stabilization
 
-So cùng parameter class, cửa sổ và nguồn. Đọc plan cấu trúc, cost và runtime như các loại bằng chứng khác nhau. Nếu cần actual execution, chỉ dùng lệnh được hiểu rõ trên dữ liệu lab; EXPLAIN ANALYZE thực thi query.
+Compare matching parameter classes, windows, and sources. Treat plan structure, cost, and runtime as distinct evidence types. If actual execution stats are needed, use well-understood lab commands only; `EXPLAIN ANALYZE` executes the query.
 
-### Bước 5: Thử điều kiện dừng và đường thu hồi
+### Step 5: Test stop conditions and rollback path
 
-Dùng tình huống được kiểm soát để xác nhận quyết định và runbook. Không cần gửi thông báo thật tới nhóm vận hành; dùng phạm vi thử đã chuẩn bị. Xác nhận logic monitor bằng dữ liệu, không chỉ test notification.
+Use a controlled condition to validate decision criteria and runbooks. Do not page live on-call channels; use designated test targets. Verify monitor logic with real data, not notification tests alone.
 
-### Bước 6: Hoàn tất bằng báo cáo
+### Step 6: Close with a report
 
-Ghi tác động, plan, độ chắc chắn, giới hạn và quyết định. Dừng nguồn tải, thu hồi cấu hình thử không cần và kiểm tra không còn tác vụ nền ngoài kế hoạch. Nếu chưa đủ mẫu, kết quả là chưa đủ bằng chứng, không phải tự động thành công hay thất bại.
+Record impact, plans, confidence level, limits, and decision. Stop load generators, clean up unneeded test settings, and confirm no stray background jobs remain. Without enough samples, the verdict is insufficient evidence—never automatic pass or fail.
 
-## 22. Mẫu bảng so sánh một lần triển khai
+## 22. Deployment comparison table template
 
-| Nội dung | Baseline | Pha chuyển đổi | Sau ổn định |
+| Item | Baseline | Transition phase | Post-stabilization |
 | --- | --- | --- | --- |
-| Version và traffic thực | Bản cũ | Cũ/mới và tỷ trọng | Bản đang phục vụ |
-| Query nghiệp vụ | Signature/cặp query | Query mới xuất hiện | Phạm vi đầy đủ |
-| Số lượt và query/request | Giá trị đo | Giá trị đo | Giá trị đo |
-| Runtime/latency và lỗi | Cùng nguồn | Cùng nguồn | Cùng nguồn |
-| Plan quan sát | Cấu trúc và sample | Biến thể mới nếu có | Plan còn xuất hiện |
-| Waits/tài nguyên | Bối cảnh tải | Lock/build/cache | Nút thắt còn lại |
-| Dữ liệu thiếu | Giới hạn đã biết | Mất thu nếu có | Khoảng chưa nghiệm thu |
-| Tính đúng/chi phí | Hợp đồng trước | Vi phạm nếu có | Kết quả và chi phí mới |
+| Version and actual traffic | Old build | Old/new and share | Serving build |
+| Business query | Signature/query pair | New queries appearing | Full scope |
+| Call counts and queries/request | Measured values | Measured values | Measured values |
+| Runtime/latency and errors | Same source | Same source | Same source |
+| Observed plan | Structure and samples | New variants if any | Plans still appearing |
+| Waits/resources | Load context | Locks/builds/caches | Remaining bottlenecks |
+| Missing data | Known limits | Collection gaps if any | Unverified portions |
+| Correctness/cost | Prior contract | Violations if any | New outcomes and costs |
 
-Để trống có chú thích hoặc ghi không áp dụng khi nguồn không cung cấp. Không điền zero cho plan/sample không được thu. Bảng này lưu bằng chứng theo từng pha, tránh để trung bình cả giờ che giai đoạn migration lỗi hoặc chỉ lấy vài phút đẹp nhất sau rollout.
+Leave annotated blanks or mark "not applicable" when a source lacks data. Never enter zero for uncollected plans/samples. This table preserves per-phase evidence instead of letting an hourly average hide a broken migration window or cherry-picking the cleanest few minutes after rollout.
 
-## 23. Những bẫy làm sai đánh giá sau deploy
+## 23. Pitfalls that distort post-deploy evaluation
 
-- **Một mốc deploy đại diện mọi thay đổi:** bỏ qua lúc migration và traffic có hiệu lực.
-- **Plan mới đồng nghĩa regression:** chưa kiểm tra workload và runtime.
-- **Plan không đổi nghĩa không có regression:** bỏ qua số lượt, lock và chờ ngoài SQL.
-- **Cost giảm được coi là latency giảm:** nhầm thước đo optimizer với thời gian.
-- **Version ứng dụng có sẵn trên mọi metric DBM:** chưa xác nhận tag/correlation.
-- **Canary là đối chứng độc lập:** cả hai bản có thể cùng chịu tác động database chung.
-- **Số sample được dùng làm số execution:** bỏ qua cơ chế lấy mẫu và độ bao phủ.
-- **Không còn signature cũ được coi là tối ưu:** query có thể đổi cấu trúc hoặc tách sang nơi khác.
-- **Rollback code tự khôi phục schema/plan:** không xét tương thích và trạng thái database.
-- **Không alert được xem là đủ nghiệm thu:** dữ liệu thiếu hoặc cửa sổ chưa có workload cần kiểm tra.
+- **One deploy marker represents every change:** ignores when migrations and traffic actually take effect.
+- **New plan equals regression:** skips verifying workload and runtime.
+- **Unchanged plan means no regression:** misses call counts, locks, and non-SQL waits.
+- **Lower cost equals lower latency:** confuses optimizer numbers with wall-clock time.
+- **App version appears on every DBM metric:** fails to verify tags/correlation.
+- **Canary is an independent control:** both builds can suffer together on a shared database.
+- **Sample counts used as execution counts:** ignores sampling mechanics and coverage.
+- **Old signature gone means optimized:** the query may have changed shape or moved elsewhere.
+- **Code rollback automatically reverts schema/plans:** ignores compatibility and database state.
+- **No alerts means ready for sign-off:** misses data outages or unexercised workloads.
 
-## 24. Ghi kết luận theo mức bằng chứng
+## 24. Recording conclusions by evidence level
 
 ```text
-Thay đổi:
-  App version, migration/config, scope và các mốc có hiệu lực:
+Change:
+  App version, migration/config, scope, and effective timestamps:
 
-Tác động:
-  Latency/lỗi/tải/tính đúng, đối tượng và thời gian ảnh hưởng:
+Impact:
+  Latency/errors/load/correctness, affected entities, and timeframe:
 
-Bằng chứng database:
-  Query signature hoặc cặp query cũ/mới:
-  Instance, plan/sample, cấu trúc và cost:
-  Runtime, số lượt, waits và tài nguyên:
+Database evidence:
+  Query signature or old/new query pair:
+  Instance, plans/samples, structure, and cost:
+  Runtime, call counts, waits, and resources:
 
-Khả năng so sánh:
-  Parameter/workload, rollout share, cache và dữ liệu thiếu:
-  Canary có dùng chung tài nguyên với bản cũ không:
+Comparability:
+  Parameters/workload, rollout share, cache, and missing data:
+  Did canary share resources with old build:
 
-Kết luận:
-  Điều đã xác nhận, tương quan và điều chưa đủ dữ liệu:
-  Quyết định tiếp tục/giữ/dừng, owner và lý do:
+Conclusion:
+  Confirmed findings, correlations, and insufficient-data items:
+  Proceed/hold/stop decision, owner, and rationale:
 
-Theo dõi tiếp:
-  Cửa sổ tải cần kiểm tra, ngưỡng và kế hoạch thu hồi:
+Ongoing monitoring:
+  Load windows to verify, thresholds, and rollback plan:
 ```
 
-Theo dõi sau triển khai đạt yêu cầu khi nối được thay đổi thực tế với tác động quan sát, phân biệt plan ước lượng với runtime và ghi rõ điều kiện so sánh. Quyết định vận hành cần dựa trên tính đúng và hiệu năng của workload, cùng khả năng thu hồi đã chuẩn bị; plan là một phần bằng chứng để giải thích quyết định ấy.
+Post-deployment tracking succeeds when it links actual changes to observed impact, separates estimated plans from runtime measurements, and states comparison boundaries clearly. Operational decisions should rest on workload correctness and performance alongside a prepared rollback path; explain plans supply supporting evidence to explain those decisions.

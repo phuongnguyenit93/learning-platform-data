@@ -1,52 +1,52 @@
-# Định tuyến theo team, service, environment và mức ưu tiên
+# Routing by Team, Service, Environment, and Priority
 
-Một cảnh báo đúng chỉ tạo ra giá trị khi tới được người có khả năng xử lý. Nếu mọi thông báo đều vào một kênh chung, đội trực phải phân loại thủ công. Nếu mỗi monitor tự chứa danh sách người nhận riêng, thay đổi đội sở hữu hoặc kênh trực dễ để lại những đường gửi cũ.
+An accurate alert creates value only when it reaches someone able to act on it. If every notification lands in a shared channel, the on-call team has to triage manually. If each monitor holds its own recipient list, ownership or on-call channel changes easily leave stale delivery paths behind.
 
-Định tuyến trong Datadog nên gắn bốn quyết định với nhau: ai sở hữu, dịch vụ nào liên quan, môi trường nào chịu tác động và mức phản ứng cần thiết. Team, service, environment và priority là dữ liệu đầu vào cho những quyết định đó; chúng cần có ý nghĩa thống nhất trước khi viết rule.
+Routing in Datadog should tie four decisions together: who owns it, which service is involved, which environment is impacted, and what response level is needed. Team, service, environment, and priority are the input data for those decisions; they need consistent meaning before writing rules.
 
-Bài học hướng dẫn thiết kế hợp đồng tag, ma trận định tuyến, Notification Rules, kênh Team và đường On-Call phù hợp. Ví dụ sử dụng các đội và dịch vụ giả định. Nội dung là bản thiết kế để điều chỉnh trong môi trường được phép, không tạo rule hay gửi thông báo tới một đích thật.
+This lesson guides designing tag contracts, routing matrices, Notification Rules, Team channels, and appropriate On-Call paths. Examples use hypothetical teams and services. The content is a design blueprint to be adapted in an authorized environment; it does not create rules or send notifications to a real destination.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt điều kiện monitor với đường gửi thông báo.
-- Thiết kế tag team, service, env và quy ước mức ưu tiên.
-- Đọc đúng tagset của notification và phạm vi rule.
-- Hiểu cách nhiều Notification Rules cùng khớp.
-- Phân biệt Team notification channel với On-Call paging.
-- Chọn fallback có ý nghĩa khi thiếu ownership hoặc tag.
-- Kiểm tra ALERT, WARN, NO DATA và recovery trên toàn đường định tuyến.
-- Chuyển ownership mà không để lại đường gửi trùng hoặc bỏ sót.
+- Distinguish monitor conditions from notification delivery paths.
+- Design `team`, `service`, `env` tags and priority conventions.
+- Read notification tagsets and rule scopes accurately.
+- Understand how multiple Notification Rules match together.
+- Distinguish Team notification channels from On-Call paging.
+- Choose meaningful fallbacks when ownership or tags are missing.
+- Verify ALERT, WARN, NO DATA, and recovery across the entire routing path.
+- Transfer ownership without leaving duplicate or missed delivery paths.
 
-## 1. Tách bốn lớp trong đường định tuyến
+## 1. Separate Four Layers in the Routing Path
 
 ```mermaid
 flowchart LR
-    A["Monitor và nhóm phát hiện điều kiện"] --> B["Tagset và trạng thái notification"]
-    B --> C["Notification Rules hoặc recipients trực tiếp"]
-    C --> D["Kênh Team, integration hoặc On-Call Team"]
-    D --> E["Người trực và quy trình phản ứng"]
+    A["Monitor and group detect condition"] --> B["Notification tagset and state"]
+    B --> C["Notification Rules or direct recipients"]
+    C --> D["Team channel, integration, or On-Call Team"]
+    D --> E["On-call responder and response workflow"]
 ```
 
-Các lớp có trách nhiệm khác nhau:
+The layers have distinct responsibilities:
 
-| Lớp | Câu hỏi |
+| Layer | Question |
 | --- | --- |
-| Query và evaluation | Điều kiện nào đạt trên dữ liệu nào? |
-| Metadata và nhóm | Cảnh báo thuộc service, env, team nào? |
-| Notification routing | Đích nào nhận chuyển trạng thái này? |
-| On-Call hoặc công cụ nhận | Người nào được gọi, theo lịch và escalation nào? |
+| Query and evaluation | Which condition triggers on which data? |
+| Metadata and grouping | Which service, env, and team does the alert belong to? |
+| Notification routing | Which destinations receive this state transition? |
+| On-Call or receiving tool | Who gets paged, under which schedule and escalation? |
 
-Một dòng service trong body không tự đặt scope dữ liệu. Một tag team không tự tạo lịch trực. Một kênh Slack nhận tin cũng không tự có người nhận trách nhiệm.
+A `service` line in the body does not set data scope. A `team` tag does not create an on-call schedule. A Slack channel receiving messages does not automatically have someone taking ownership.
 
-Thiết kế cần nối được các lớp, đồng thời biết kiểm tra ở lớp nào khi thông báo đi sai.
+The design must connect the layers while knowing which layer to inspect when a notification goes astray.
 
-## 2. Team, service và environment phục vụ những quyết định nào?
+## 2. Which Decisions Do Team, Service, and Environment Serve?
 
-### 2.1. Team là ownership vận hành
+### 2.1. Team is operational ownership
 
-Team nên chỉ ra đội chịu trách nhiệm ban đầu hoặc đội sở hữu tài nguyên được giám sát. Giá trị cần ổn định và có thể tìm được người duy trì.
+Team should indicate the team responsible for initial response or owning the monitored resource. Values must be stable and have identifiable maintainers.
 
-Ví dụ:
+Example:
 
 ```text
 team:billing-platform
@@ -54,11 +54,11 @@ team:database-platform
 team:network-operations
 ```
 
-Một monitor của invoice-api thường cần tới đội sở hữu API trước. Nếu điều tra cho thấy database liên quan, đội đó phối hợp với Database Platform theo runbook. Không cần gửi mọi API alert tới mọi đội phụ thuộc từ đầu.
+A monitor for `invoice-api` generally needs to go to the team owning the API first. If investigation shows the database is involved, that team coordinates with Database Platform per the runbook. There is no need to send every API alert to every dependency team from the start.
 
-### 2.2. Service là đơn vị kỹ thuật cần quan sát
+### 2.2. Service is the technical unit to observe
 
-Service cần khớp tên dịch vụ mà hệ thống và Catalog đang dùng. Ví dụ:
+Service should match the service name used by the system and Catalog. Example:
 
 ```text
 service:invoice-api
@@ -66,107 +66,107 @@ service:ledger-worker
 service:billing-web
 ```
 
-Team có thể sở hữu nhiều service. Một service có thể dùng nhiều dependency, nhưng không vì thế mà monitor phải gắn mọi service phụ thuộc vào cùng một key.
+A Team may own multiple services. A service may use multiple dependencies, yet a monitor does not need to attach every dependent service to the same key.
 
-Định nghĩa “service của monitor” cần rõ: dịch vụ chịu ảnh hưởng hay thành phần phát metric? Với monitor database dùng chung, service có thể là dịch vụ hạ tầng, còn thông báo cần giải thích phạm vi workload liên quan riêng.
+The definition of "monitor service" must be clear: the impacted service or the component emitting the metric? For a shared database monitor, the service might be the infrastructure service, while the notification separately explains the relevant workload scope.
 
-### 2.3. Environment xác định ngữ cảnh phản ứng
+### 2.3. Environment determines the response context
 
-Một lỗi prod và một lỗi dev không nhất thiết có cùng cách gọi người. Tuy nhiên, staging phục vụ một đợt phát hành quan trọng có thể cần phản ứng riêng theo thỏa thuận.
+A prod failure and a dev failure do not necessarily warrant the same paging behavior. However, staging supporting a major release may require its own agreed response.
 
-Quy ước mẫu:
+Sample convention:
 
-| Tag | Ý nghĩa thiết kế |
+| Tag | Design meaning |
 | --- | --- |
-| env:prod | Phục vụ vận hành chính thức |
-| env:staging | Môi trường tiền sản xuất theo quy định tổ chức |
-| env:dev | Phát triển hoặc kiểm tra nội bộ |
+| `env:prod` | Serves live production operations |
+| `env:staging` | Pre-production environment per organizational policy |
+| `env:dev` | Development or internal testing |
 
-Không dùng đồng thời prod, production và prd như thể rule tự hiểu chúng là một. Nếu có giá trị cũ, cần kế hoạch ánh xạ và kiểm tra.
+Do not use `prod`, `production`, and `prd` simultaneously as if rules automatically treat them as identical. If legacy values exist, you need a mapping and verification plan.
 
-### 2.4. Bốn trục phải dẫn tới hành động
+### 2.4. Four axes must lead to action
 
-Một policy chỉ ghi “prod gửi người trực, staging gửi Slack” có thể quá thô. Cần thêm ownership, trạng thái, priority và chức năng mà monitor đang bảo vệ.
+A policy stating only "prod pages on-call, staging posts to Slack" can be too coarse. You also need ownership, state, priority, and the function the monitor protects.
 
-Đừng chỉ phân loại theo tên môi trường mà bỏ qua một tác vụ nội bộ quan trọng hoặc một monitor prod không cần gọi ngoài giờ.
+Do not classify solely by environment name while overlooking a critical internal job or a prod monitor that should not page after hours.
 
-## 3. Priority khác trạng thái monitor
+## 3. Priority Differs from Monitor Status
 
-### 3.1. Trạng thái cho biết điều kiện, priority cho biết tầm quan trọng
+### 3.1. Status indicates condition; priority indicates importance
 
-| Thuộc tính | Ví dụ | Ý nghĩa |
+| Attribute | Example | Meaning |
 | --- | --- | --- |
-| Monitor status | OK, WARN, ALERT, NO DATA | Kết quả và tình trạng theo quy tắc monitor |
-| Monitor priority | P1 đến P5 | Mức quan trọng được gán cho monitor |
-| Urgency của Page | HIGH, LOW hoặc DYNAMIC | Cách On-Call thông báo tới người trực |
-| Quy ước routing tag | routing_priority:p1 | Dữ liệu tag do tổ chức dùng để khớp rule |
+| Monitor status | OK, WARN, ALERT, NO DATA | Outcome and state per monitor rules |
+| Monitor priority | P1 through P5 | Importance assigned to the monitor |
+| Page urgency | HIGH, LOW, or DYNAMIC | How On-Call notifies the responder |
+| Routing tag convention | `routing_priority:p1` | Tag data used by the organization for rule matching |
 
-Datadog hỗ trợ Monitor Priority P1–P5, với P1 cao nhất. [Notifications — Priority](https://docs.datadoghq.com/monitors/notify/#priority)
+Datadog supports Monitor Priority P1–P5, with P1 highest. [Notifications — Priority](https://docs.datadoghq.com/monitors/notify/#priority)
 
-Một monitor P3 vẫn có thể ALERT. Một monitor P1 vẫn có thể WARN hoặc NO DATA. Priority không tự thay threshold và không tự nói mức tác động hiện tại.
+A P3 monitor can still ALERT. A P1 monitor can still WARN or go NO DATA. Priority does not change thresholds and does not by itself state current impact severity.
 
-### 3.2. Định nghĩa priority theo phản ứng
+### 3.2. Define priority by response
 
-Một ma trận minh họa:
+An illustrative matrix:
 
-| Priority | Ý nghĩa do đội thống nhất | Phản ứng có thể thiết kế |
+| Priority | Team-agreed meaning | Potential response design |
 | --- | --- | --- |
-| P1 | Tín hiệu quan trọng, cần phản ứng nhanh khi điều kiện nghiêm trọng | Đường On-Call và escalation phù hợp |
-| P2 | Rủi ro lớn hoặc tác động đáng kể | Đường trực theo policy của đội |
-| P3 | Cần xử lý có kế hoạch | Kênh sở hữu và theo dõi công việc |
-| P4–P5 | Thông tin, xu hướng hoặc mức ít khẩn cấp hơn | Kênh ít gián đoạn, review định kỳ |
+| P1 | Critical signal requiring fast response on severe condition | Appropriate On-Call path and escalation |
+| P2 | Major risk or significant impact | On-call path per team policy |
+| P3 | Needs planned handling | Owning channel and work tracking |
+| P4–P5 | Informational, trend, or less urgent level | Low-interruption channel, periodic review |
 
-Đây là quy ước minh họa, không phải định nghĩa bắt buộc cho mọi tổ chức. Đội cần viết mục tiêu thời gian và hành động cụ thể nếu sử dụng các mức này.
+This is an illustrative convention, not a mandatory definition for every organization. Teams need to write concrete time targets and actions if using these levels.
 
-### 3.3. Phân biệt Priority field và tag cùng tên
+### 3.3. Distinguish the Priority field from a tag of the same name
 
-Notification Rules khớp tagset. Nếu rule sử dụng một tag biểu diễn priority, phải biết tag đó đến từ đâu và có đồng bộ với Priority field hay không.
+Notification Rules match tagsets. If a rule uses a tag representing priority, you must know where that tag comes from and whether it stays in sync with the Priority field.
 
-Bài này dùng tag riêng:
+This lesson uses a distinct tag:
 
 ```text
 Monitor Priority: P1
 Monitor tag: routing_priority:p1
 ```
 
-routing_priority là quy ước của ví dụ, không phải field tự động do Datadog tạo. Hai giá trị phải được duy trì nhất quán nếu tổ chức chọn cách này.
+`routing_priority` is an example convention, not a field automatically created by Datadog. Both values must be kept consistent if an organization chooses this approach.
 
-Nếu routing trực tiếp theo Monitor Priority trong On-Call hoặc conditional variables, dùng cú pháp của lớp đó. Đừng mặc định đổi Priority field sẽ tự đổi mọi tag tùy chỉnh.
+If routing directly on Monitor Priority in On-Call or conditional variables, use that layer's syntax. Do not assume changing the Priority field automatically updates custom tags.
 
-### 3.4. Tránh hai nguồn ưu tiên mâu thuẫn
+### 3.4. Avoid two conflicting priority sources
 
-Ví dụ một monitor có Priority P1 nhưng routing_priority:p4 có thể hiển thị quan trọng mà không đi đường trực như mong đợi.
+For example, a monitor with Priority P1 yet `routing_priority:p4` might look critical without taking the expected on-call path.
 
-Cách kiểm soát:
+Ways to control this:
 
-- Chọn nguồn ưu tiên chính.
-- Nếu cần tag phụ, quy định cách đồng bộ.
-- Kiểm tra cả khi tạo và khi đổi priority.
-- Ghi rõ trường nào từng rule đang đọc.
-- Thử giá trị thiếu hoặc không hợp lệ.
+- Choose a primary priority source.
+- If a secondary tag is needed, define how it is synchronized.
+- Check both when creating and when changing priority.
+- Document which field each rule reads.
+- Test missing or invalid values.
 
-Không thêm một nhãn priority mới chỉ để tiện viết rule mà không có chủ sở hữu dữ liệu đó.
+Do not add a new priority label just for rule convenience without an owner for that data.
 
-## 4. Monitor tags, data tags và notification tagset
+## 4. Monitor Tags, Data Tags, and Notification Tagsets
 
-### 4.1. Metadata không tự lọc dữ liệu
+### 4.1. Metadata does not filter data automatically
 
-Monitor tags được quản lý riêng với tag do Agent hoặc integration gửi. Query vẫn cần scope dữ liệu đúng. [Configure Monitors — Add Metadata](https://docs.datadoghq.com/monitors/configuration/#add-metadata)
+Monitor tags are managed separately from tags sent by the Agent or integrations. Queries still need accurate data scoping. [Configure Monitors — Add Metadata](https://docs.datadoghq.com/monitors/configuration/#add-metadata)
 
-Ví dụ:
+Example:
 
 ```text
 Monitor tag: env:prod
-Query: vẫn lấy cả prod và staging
+Query: still pulls both prod and staging
 ```
 
-Tag env:prod ở monitor không tự loại staging khỏi query. Nếu dùng metadata này để routing, có thể gửi cảnh báo của nhóm staging vào đường prod.
+The `env:prod` tag on the monitor does not exclude staging from the query. If used for routing, it can send staging group alerts into the prod path.
 
-### 4.2. Tagset của notification gồm monitor và nhóm
+### 4.2. Notification tagset combines monitor and group
 
-Trong multi alert, Datadog khớp rule trên hợp của monitor tags và tags của nhóm phát cảnh báo. Nếu cùng key có nhiều giá trị, các giá trị đó đều được xét. [Notification Rules — How Matching Works](https://docs.datadoghq.com/monitors/notify/notification_rules/#how-matching-works)
+In a multi alert, Datadog matches rules against the union of monitor tags and the firing group's tags. If the same key has multiple values, all of them are evaluated. [Notification Rules — How Matching Works](https://docs.datadoghq.com/monitors/notify/notification_rules/#how-matching-works)
 
-Ví dụ:
+Example:
 
 ```text
 Monitor tags:
@@ -179,97 +179,97 @@ Firing group:
   region:ap-southeast-1
 ```
 
-Tagset phục vụ rule có cả ownership cố định lẫn ngữ cảnh của nhóm. Một monitor dùng chung có thể gửi khác nhau theo các group nếu dữ liệu và thiết kế hỗ trợ.
+The tagset used by rules holds both fixed ownership and group context. A shared monitor can route differently across groups if data and design support it.
 
-### 4.3. Đừng gắn một giá trị cố định sai cho monitor đa nhóm
+### 4.3. Do not attach a conflicting fixed value to a multi-group monitor
 
-Ví dụ nguy hiểm về logic:
+Risky logic example:
 
 ```text
 Monitor tag: env:prod
 Firing group: env:staging
 ```
 
-Tagset có thể chứa cả hai giá trị. Rule chọn env:prod vẫn có thể khớp, dù nhóm đang xem thuộc staging.
+The tagset can contain both values. A rule selecting `env:prod` may still match even though the firing group belongs to staging.
 
-Nếu monitor theo nhiều environment, hãy để môi trường của nhóm được biểu diễn rõ và tránh metadata cố định mâu thuẫn. Tương tự, monitor theo service của nhiều đội không nên gắn team cố định sai cho mọi group.
+If a monitor spans multiple environments, let the group's environment be expressed cleanly and avoid conflicting fixed metadata. Similarly, a monitor covering services of multiple teams should not attach a wrong fixed `team` tag across all groups.
 
-### 4.4. Tag quản lý nên có quy ước riêng
+### 4.4. Management tags should follow a separate convention
 
-Có thể dùng một tag quản lý như:
+You can use a management tag such as:
 
 ```text
 managed_by:observability
 ```
 
-Nó giúp giới hạn các rule kiểm tra chất lượng metadata hoặc những policy đang được đội quan sát duy trì.
+It helps scope metadata-quality check rules or policies maintained by the observability team.
 
-Tag này chỉ là ví dụ thiết kế. Không tự gán cho mọi monitor trong tổ chức nếu chưa có quy ước quản lý tương ứng.
+This tag is only a design example. Do not assign it across all monitors in an organization unless a matching management convention exists.
 
-## 5. Thiết kế hợp đồng metadata trước khi tạo rule
+## 5. Design the Metadata Contract Before Creating Rules
 
-Một hợp đồng minh họa:
+An illustrative contract:
 
-| Trường | Bắt buộc theo policy mẫu | Nguồn và người duy trì |
+| Field | Required under sample policy | Source and maintainer |
 | --- | --- | --- |
-| team | Có ownership xác định | Đội sở hữu hoặc Catalog phù hợp |
-| service | Có hoặc nằm trong group đúng | Chủ sở hữu dịch vụ |
-| env | Có hoặc nằm trong group đúng | Quy ước environment |
-| Priority field | Có cho monitor vận hành | Đội sở hữu cùng quy trình review |
-| routing_priority | Nếu rule dùng tag này | Đồng bộ với Priority field theo policy |
-| managed_by | Cho tập monitor thuộc policy | Đội quản lý observability |
-| Runbook | Có cho đường trực quan trọng | Đội xử lý chính |
+| `team` | Identified ownership required | Owning team or appropriate Catalog |
+| `service` | Present or in the right group | Service owner |
+| `env` | Present or in the right group | Environment convention |
+| Priority field | Required for operational monitors | Owning team with review process |
+| `routing_priority` | If rules use this tag | Synchronized with Priority field per policy |
+| `managed_by` | For monitor set under policy | Observability management team |
+| Runbook | Required for critical on-call paths | Primary responder team |
 
-Hợp đồng cần ghi cả giá trị hợp lệ. Một tag team tồn tại nhưng trỏ tới đội không còn hoạt động chưa đủ bảo đảm ownership.
+The contract must also specify valid values. A `team` tag that exists yet points to an inactive team does not guarantee ownership.
 
-### 5.1. Service dùng chung nhiều environment
+### 5.1. Services shared across multiple environments
 
-Nếu invoice-api có prod và staging, có thể dùng:
+If `invoice-api` has both prod and staging, you can use:
 
-- Monitor riêng cho từng môi trường, metadata cố định khớp query.
-- Một monitor theo nhóm env/service, routing dựa trên group.
+- Separate monitors per environment, with fixed metadata matching the query.
+- One monitor grouped by `env/service`, with routing driven by the group.
 
-Cả hai có thể phù hợp. Chọn theo khả năng hiểu query, policy và cách thay đổi cấu hình. Đừng dùng một monitor chung nếu mọi nhánh nội dung và routing trở nên khó kiểm chứng.
+Both can work. Choose based on query clarity, policy, and configuration maintenance. Do not use a single shared monitor if all the message and routing branches become hard to verify.
 
-### 5.2. Ownership service có thể thay đổi
+### 5.2. Service ownership can change
 
-Catalog hoặc tài liệu sở hữu cần phản ánh đội đang có trách nhiệm vận hành. Tên repository hoặc người tạo monitor không luôn là đội xử lý hiện tại.
+The Catalog or ownership record must reflect the team currently holding operational responsibility. The repository name or monitor creator is not always the current responder team.
 
-Một rule dựa theo service tốt cần có nơi duy trì mapping service → team. Nếu mapping này lỗi thời, rule đúng cú pháp vẫn gửi sai người.
+A good service-based rule needs a maintained `service → team` mapping. If that mapping goes stale, a syntactically valid rule still routes to the wrong people.
 
-### 5.3. Kiểm tra dữ liệu thiếu có chủ đích
+### 5.3. Check missing data intentionally
 
-Thiết kế trước cho các trường hợp:
+Design upfront for these cases:
 
 ```text
-Thiếu team.
-Service chưa có trong Catalog.
-Team có tên nhưng chưa có notification channel.
-Thiếu env.
-routing_priority không hợp lệ hoặc không khớp Priority field.
-Group mới chưa từng xuất hiện.
+Missing team.
+Service not yet in Catalog.
+Team has a name but no notification channel.
+Missing env.
+routing_priority invalid or mismatched with Priority field.
+New group never seen before.
 ```
 
-Fallback cần nói ai nhận trách nhiệm phân loại và sửa metadata, thay vì trở thành một hộp thư không ai theo dõi.
+Fallbacks must state who is responsible for triaging and fixing metadata, rather than becoming an unmonitored mailbox.
 
-## 6. Notification Rules khớp và hợp người nhận
+## 6. Notification Rules Match and Merge Recipients
 
-### 6.1. Một rule có scope và recipients
+### 6.1. A rule has a scope and recipients
 
-Notification Rules tập trung hóa việc chọn người nhận theo tag và điều kiện. Datadog khuyến nghị dùng chúng khi quản lý routing của nhiều monitor. [Notifications — Notification Recipients](https://docs.datadoghq.com/monitors/notify/#notification-recipients)
+Notification Rules centralize recipient selection by tags and conditions. Datadog recommends using them when managing routing across many monitors. [Notifications — Notification Recipients](https://docs.datadoghq.com/monitors/notify/#notification-recipients)
 
-Một rule cần có:
+A rule needs:
 
-- Tên nói rõ mục đích.
-- Scope chính xác.
-- Người sở hữu rule.
-- Recipients hoặc cơ chế dynamic routing.
-- Các điều kiện trạng thái nếu dùng.
-- Cách xác minh coverage và kết quả gửi.
+- A name clearly stating its purpose.
+- Accurate scope.
+- Rule owner.
+- Recipients or dynamic routing mechanism.
+- State conditions if used.
+- A way to verify coverage and delivery outcomes.
 
-### 6.2. Cú pháp scope cần đúng lớp
+### 6.2. Scope syntax must match the right layer
 
-Ví dụ:
+Examples:
 
 ```text
 team:billing-platform AND env:prod
@@ -283,234 +283,234 @@ team:billing-platform AND service:(invoice-api OR ledger-worker)
 team:billing-platform AND env:prod AND routing_priority:(p1 OR p2)
 ```
 
-Notification Rule scope hỗ trợ AND, OR, NOT và wildcard dạng key:*. Partial wildcard như service:invoice-* không được hỗ trợ ở lớp này. [Notification Rules — Scope Syntax](https://docs.datadoghq.com/monitors/notify/notification_rules/#configure-the-scope)
+Notification Rule scopes support `AND`, `OR`, `NOT`, and `key:*` wildcards. Partial wildcards like `service:invoice-*` are not supported at this layer. [Notification Rules — Scope Syntax](https://docs.datadoghq.com/monitors/notify/notification_rules/#configure-the-scope)
 
-Đừng sao một query hợp lệ trong Metrics Explorer, monitor search hoặc On-Call routing rồi mặc định nó hợp lệ ở Notification Rules.
+Do not copy a valid query from Metrics Explorer, monitor search, or On-Call routing and assume it is valid in Notification Rules.
 
-### 6.3. Nhiều rule khớp sẽ cộng recipients
+### 6.3. Multiple matching rules accumulate recipients
 
-Notification Rules không phải chuỗi “rule đầu thắng rồi bỏ các rule sau”. Nếu nhiều rule cùng khớp, recipients được hợp và loại trùng.
+Notification Rules are not a "first matching rule wins and skips the rest" chain. If multiple rules match, recipients are combined and deduplicated.
 
-Ví dụ:
+Example:
 
-| Rule | Scope | Recipients minh họa |
+| Rule | Scope | Illustrative recipients |
 | --- | --- | --- |
-| R1 | team:billing-platform | Kênh chat Billing |
-| R2 | team:billing-platform AND env:prod AND routing_priority:(p1 OR p2) | On-Call Team Billing |
-| R3 | team:billing-platform AND service:invoice-api | Kênh trao đổi Invoice |
+| R1 | `team:billing-platform` | Billing chat channel |
+| R2 | `team:billing-platform AND env:prod AND routing_priority:(p1 OR p2)` | Billing On-Call Team |
+| R3 | `team:billing-platform AND service:invoice-api` | Invoice discussion channel |
 
-Notification invoice-api/prod/p1 có thể tới cả ba đích. Đây có thể là thiết kế có chủ đích, nhưng không nên là bất ngờ.
+A notification for `invoice-api/prod/p1` can go to all three destinations. That may be intentional by design, but it should never be a surprise.
 
-### 6.4. Rule hẹp không ghi đè rule rộng
+### 6.4. Narrow rules do not override broad rules
 
-Thêm một rule “staging chỉ gửi chat” không tự vô hiệu một rule rộng đang gửi mọi Billing notification tới On-Call.
+Adding a rule "staging sends only to chat" does not automatically disable a broad rule sending all Billing notifications to On-Call.
 
-Cần sửa scope của rule rộng hoặc thiết kế lại việc phân lớp. Đừng trông chờ thứ tự hiển thị tạo ra cơ chế override không tồn tại.
+You must adjust the broad rule's scope or redesign the layering. Do not expect display order to create an override mechanism that does not exist.
 
-### 6.5. Khác đích vẫn có thể gọi cùng một người nhiều lần
+### 6.5. Different destinations can still notify the same person multiple times
 
-Deduplicate recipients giúp tránh trùng cùng đích theo cơ chế hệ thống. Nhưng hai đích khác nhau có thể cùng gọi một người hoặc cùng một đội.
+Recipient deduplication avoids duplicating the exact same destination via system logic. However, two distinct destinations can still notify the same person or team.
 
-Ví dụ, một rule gửi Datadog On-Call, rule khác gửi một integration paging bên ngoài mà cùng người trực nhận. Đây là hai đường phản ứng cần được thiết kế, không phải vấn đề chỉ giải quyết bằng loại trùng recipient string.
+For example, one rule sends to Datadog On-Call and another sends to an external paging integration that notifies the same on-call responder. Those are two response paths that need to be designed, not a problem solved by recipient-string deduplication alone.
 
-## 7. Ma trận định tuyến mẫu
+## 7. Sample Routing Matrix
 
-### 7.1. Mục tiêu của policy
+### 7.1. Policy goals
 
-Giả sử Billing Platform sở hữu invoice-api và ledger-worker. Nhóm muốn:
+Suppose Billing Platform owns `invoice-api` and `ledger-worker`. The team wants:
 
-- Mọi trạng thái liên quan tới dịch vụ của đội có một kênh theo dõi.
-- Prod mức P1/P2 có đường On-Call.
-- WARN có mức phản ứng khác ALERT theo policy downstream.
-- Staging/dev không đi đường trực prod mặc định.
-- Thiếu metadata được phát hiện và có người sửa.
-- Recovery tới được đường nhận cần đóng vòng phản ứng.
+- All relevant states for the team's services to have a monitoring channel.
+- Prod P1/P2 alerts to have an On-Call path.
+- WARN to have a different response level than ALERT per downstream policy.
+- Staging/dev not to use the default prod on-call path.
+- Missing metadata to be detected and fixed by someone.
+- Recovery to reach the destination needed to close the response loop.
 
-### 7.2. Ma trận quyết định
+### 7.2. Decision matrix
 
-| Ownership | Environment | Priority theo policy | Đích thiết kế |
+| Ownership | Environment | Policy priority | Designed destination |
 | --- | --- | --- | --- |
-| Billing Platform | Prod | P1/P2 | Kênh đội và On-Call Team |
-| Billing Platform | Prod | P3–P5 | Kênh đội, theo dõi theo mức |
-| Billing Platform | Staging/dev | Các mức bình thường của policy | Kênh đội |
-| Chưa xác định đầy đủ | Trong tập được quản lý | Bất kỳ | Đích triage metadata được chỉ định |
-| Service hạ tầng dùng chung | Theo scope | Theo hợp đồng sở hữu | Đội nền tảng chính và phối hợp khi có bằng chứng |
+| Billing Platform | Prod | P1/P2 | Team channel and On-Call Team |
+| Billing Platform | Prod | P3–P5 | Team channel, monitored by level |
+| Billing Platform | Staging/dev | Normal policy levels | Team channel |
+| Not fully identified | Within managed set | Any | Designated metadata triage destination |
+| Shared infrastructure service | By scope | Per ownership contract | Primary platform team, coordinating when evidence warrants |
 
-Ma trận này xác định nơi notification đi tới. On-Call Team còn cần policy riêng về urgency, lịch và escalation.
+This matrix determines where notifications go. The On-Call Team still needs its own policy for urgency, schedules, and escalations.
 
-NO DATA cần được xem như một tình huống riêng để quyết định mức phản ứng. Mất tín hiệu quan trọng có thể cần đường trực; nó không tự trở thành ít khẩn cấp chỉ vì không phải ALERT.
+NO DATA must be treated as a separate scenario when deciding response levels. Losing a critical signal may require an on-call path; it does not automatically become less urgent just because it is not ALERT.
 
-### 7.3. Đặc tả rule mẫu
+### 7.3. Sample rule specification
 
 ```text
 R1 — Billing visibility
 Scope:
   managed_by:observability AND team:billing-platform
 Recipients:
-  Kênh Team Billing Platform cho các chuyển trạng thái cần theo dõi.
+  Billing Platform Team channel for state transitions to monitor.
 
 R2 — Billing production high-priority lifecycle
 Scope:
   managed_by:observability AND team:billing-platform
   AND env:prod AND routing_priority:(p1 OR p2)
 Recipients:
-  On-Call Team Billing theo policy đã kiểm thử,
-  gồm đường nhận các trạng thái cần thiết để giữ vòng đời cảnh báo.
+  Billing On-Call Team per tested policy,
+  including the path receiving states needed to preserve the alert lifecycle.
 
 R3 — Managed monitor metadata gaps
 Scope:
   managed_by:observability AND
   (NOT team:* OR NOT service:* OR NOT env:* OR NOT routing_priority:*)
 Recipients:
-  Kênh triage metadata có chủ sở hữu.
+  Owned metadata triage channel.
 ```
 
-Đây là đặc tả để điền vào giao diện phù hợp, không phải YAML hay JSON API của Datadog. Các tên đích chưa đại diện cho recipient thực.
+This is a specification to enter into the appropriate UI, not Datadog YAML or JSON API payloads. Destination names do not represent real recipients.
 
-R3 chỉ phát hiện một số trường thiếu theo tagset. Nó không chứng minh team có tồn tại, service có owner hoặc priority field đồng bộ với tag.
+R3 only detects certain missing fields in the tagset. It does not prove the team exists, the service has an owner, or the Priority field stays synced with the tag.
 
-### 7.4. Kết quả khớp dự kiến
+### 7.4. Expected match results
 
-| Notification | Rule dự kiến | Đích |
+| Notification | Expected matching rules | Destination |
 | --- | --- | --- |
-| Billing/prod/invoice-api/p1 | R1, R2 | Kênh đội và On-Call |
-| Billing/staging/invoice-api/p1 | R1 | Kênh đội |
-| Billing/prod/ledger-worker/p3 | R1 | Kênh đội |
-| Thiếu team trong tập managed | R3 nếu điều kiện đúng | Triage metadata |
-| Billing/prod/p1 nhưng thiếu service | R1, R2, R3 | Vẫn có visibility, đồng thời cần sửa metadata |
+| `Billing/prod/invoice-api/p1` | R1, R2 | Team channel and On-Call |
+| `Billing/staging/invoice-api/p1` | R1 | Team channel |
+| `Billing/prod/ledger-worker/p3` | R1 | Team channel |
+| Missing `team` in managed set | R3 if condition met | Metadata triage |
+| `Billing/prod/p1` yet missing `service` | R1, R2, R3 | Still gets visibility, while signaling metadata needs fixing |
 
-Hàng cuối cho thấy rule kiểm tra dữ liệu thiếu không phải rule override. Đội cần quyết định có cho phép routing khẩn cấp tiếp tục khi thiếu một trường hay phải điều chỉnh scope chặt hơn.
+The last row shows that a missing-data check rule is not an override rule. The team needs to decide whether urgent routing should proceed when a field is missing or whether scopes must be tightened.
 
-### 7.5. Kiểm tra điều kiện bằng dữ liệu thật
+### 7.5. Verify conditions with real data
 
-Với từng hàng, ghi monitor tags, group tags, trạng thái và Priority field. Đừng chỉ nhìn tên monitor hoặc một tag service trên dashboard.
+For each row, record monitor tags, group tags, state, and Priority field. Do not look solely at the monitor name or a service tag on a dashboard.
 
-Nếu dùng monitor đa môi trường, tạo ca thử có group staging nhưng monitor metadata không gắn env:prod cố định. Đây là điểm cần xác minh trước khi mở rộng policy.
+If using a multi-environment monitor, create a test case with a staging group while monitor metadata has no fixed `env:prod`. This is a point to verify before expanding the policy.
 
-## 8. Team channel, integration handle và On-Call
+## 8. Team Channel, Integration Handle, and On-Call
 
-### 8.1. Cùng tên đội nhưng khác loại đích
+### 8.1. Same team name, different destination types
 
-| Biểu diễn | Vai trò |
+| Representation | Role |
 | --- | --- |
-| team:billing-platform | Tag ownership dùng trong dữ liệu hoặc metadata theo thiết kế |
-| @team-billing-platform | Đích notification tới channel đã cấu hình cho Team |
-| @oncall-billing-platform | Đường tạo Page tới On-Call Team đã được onboard |
-| @slack-billing-platform | Handle integration cụ thể nếu đã được cấu hình |
+| `team:billing-platform` | Ownership tag used in data or metadata per design |
+| `@team-billing-platform` | Notification destination to the channel configured for the Team |
+| `@oncall-billing-platform` | Path creating a Page to the onboarded On-Call Team |
+| `@slack-billing-platform` | Specific integration handle if configured |
 
-Không suy chỉ từ tên rằng mọi đích này có cùng hành vi.
+Do not infer from names alone that all these destinations behave identically.
 
-Datadog Teams có thể gắn notification channel; mention @team-handle được chuyển tới channel đó. [Teams — Notification Channel](https://docs.datadoghq.com/account_management/teams/#send-notifications-to-a-specific-communication-channel)
+Datadog Teams can attach a notification channel; mentioning `@team-handle` routes to that channel. [Teams — Notification Channel](https://docs.datadoghq.com/account_management/teams/#send-notifications-to-a-specific-communication-channel)
 
-Một team tag không có Team thực tương ứng có thể chỉ có ý nghĩa như tag. Cần kiểm tra Team, handle và notification channel thật.
+A `team` tag without a corresponding real Team may only function as a tag. Real Teams, handles, and notification channels must be verified.
 
-### 8.2. Kênh chat không thay lịch trực
+### 8.2. A chat channel does not replace an on-call schedule
 
-Một channel có nhiều thành viên không bảo đảm có người đang nhận trách nhiệm. Nếu yêu cầu cần paging, lịch trực hoặc escalation, cấu hình đường phù hợp.
+A channel with many members does not guarantee someone is actively taking ownership. If requirements call for paging, schedules, or escalation, configure the appropriate path.
 
-Đội có thể dùng Datadog On-Call hoặc công cụ đã tích hợp theo quy trình của tổ chức. Nội dung bài không yêu cầu chuyển mọi hệ thống paging sang một sản phẩm.
+Teams may use Datadog On-Call or an already integrated tool per organizational process. This lesson does not require migrating all paging systems to a single product.
 
-### 8.3. Mention On-Call cần đủ vòng đời
+### 8.3. On-Call mentions need full lifecycle coverage
 
-Để tạo Page từ monitor, Datadog dùng handle với tiền tố oncall-. Khi monitor phục hồi, Page tự resolve nếu recovery notification có mention Team On-Call tương ứng. Nếu mention chỉ nằm trong is_alert, recovery có thể không đóng Page tự động. [On-Call Pages — Monitors](https://docs.datadoghq.com/incident_response/on-call/pages/#trigger-pages-from-monitors)
+To create a Page from a monitor, Datadog uses a handle with the `oncall-` prefix. When the monitor recovers, the Page auto-resolves if the recovery notification mentions the corresponding On-Call Team. If the mention is only inside `is_alert`, recovery may not close the Page automatically. [On-Call Pages — Monitors](https://docs.datadoghq.com/incident_response/on-call/pages/#trigger-pages-from-monitors)
 
-Đây là lý do routing cần kiểm tra cả ALERT và recovery. Một alert tới đúng người nhưng recovery đi đường khác vẫn là một thiết kế chưa hoàn chỉnh.
+This is why routing must check both ALERT and recovery. An alert reaching the right person while recovery takes a different path is still an incomplete design.
 
-### 8.4. Đừng dùng người nhận trực tiếp để giả lập ownership dài hạn
+### 8.4. Do not use direct individual recipients to simulate long-term ownership
 
-Gửi thẳng tới một cá nhân có thể phù hợp trong thử nghiệm hoặc một trường hợp đã thống nhất. Với monitor vận hành lâu dài, thay đổi nhân sự dễ làm đường gửi lỗi thời.
+Sending directly to an individual may work in testing or an agreed special case. For long-lived operational monitors, personnel changes easily make recipient settings stale.
 
-Ưu tiên đích gắn với trách nhiệm và được đội duy trì. Sau đó kiểm tra ai thực sự nhận theo lịch và cấu hình downstream.
+Prefer destinations tied to team responsibility and maintained by the team. Then verify who actually receives alerts per downstream schedules and settings.
 
-## 9. Dynamic routing theo Team hoặc Catalog
+## 9. Dynamic Routing by Team or Catalog
 
-### 9.1. Cơ chế động khác với tự ghép chuỗi handle
+### 9.1. Dynamic routing differs from manually concatenating handle strings
 
-Dynamic routing của Notification Rules dùng cấu hình Teams/Catalog để xác định channel. Tài liệu hiện nêu tính năng này ở Preview, nên khả năng sử dụng phụ thuộc tài khoản. [Notification Rules — Dynamic Routing](https://docs.datadoghq.com/monitors/notify/notification_rules/#dynamic-routing)
+Notification Rules dynamic routing uses Teams/Catalog configuration to determine channels. Documentation currently notes this feature is in Preview, so availability depends on the account. [Notification Rules — Dynamic Routing](https://docs.datadoghq.com/monitors/notify/notification_rules/#dynamic-routing)
 
-Các lựa chọn chính:
+Main options:
 
-| Cách xác định | Dữ liệu cần có |
+| Resolution method | Required data |
 | --- | --- |
-| Service-based | Service được định danh và có Team sở hữu trong Catalog |
-| Team-based | Team được định danh và có channel phù hợp |
-| Fallback recipients | Đích nhận khi không giải được mapping hoặc channel |
+| Service-based | Service identified and has an owning Team in Catalog |
+| Team-based | Team identified and has an appropriate channel |
+| Fallback recipients | Destination when mapping or channel cannot be resolved |
 
-Các đích được tài liệu liệt kê cho cơ chế này gồm Slack, email, PagerDuty và Microsoft Teams. Không mặc định mọi đích khác tự được suy ra từ cùng một cấu hình.
+Destinations listed in documentation for this mechanism include Slack, email, PagerDuty, and Microsoft Teams. Do not assume all other destinations are derived automatically from the same configuration.
 
-### 9.2. Service-based phù hợp khi ownership được duy trì trong Catalog
+### 9.2. Service-based fits when ownership is maintained in Catalog
 
-Ví dụ:
+Example:
 
 ```text
 service:invoice-api
-→ Catalog xác định owner Billing Platform
-→ Notification channel của Team
+→ Catalog identifies owner Billing Platform
+→ Team's notification channel
 ```
 
-Khi ownership chuyển đội, mapping và cấu hình channel cần được cập nhật. Điều này có thể giảm số rule tĩnh phải sửa, nhưng chỉ hiệu quả nếu Catalog có dữ liệu đúng.
+When ownership moves to another team, the mapping and channel configuration must be updated. This can reduce the number of static rules to edit, but only works if Catalog holds accurate data.
 
-Không coi một service tồn tại trong telemetry là đã chắc chắn có owner và channel trong Catalog.
+Do not treat a service existing in telemetry as proof it already has an owner and channel in Catalog.
 
-### 9.3. Team-based phù hợp khi team tag là nguồn trách nhiệm rõ
+### 9.3. Team-based fits when the team tag is a clear responsibility source
 
-Ví dụ:
+Example:
 
 ```text
 team:database-platform
-→ Team tương ứng
-→ Channel đã cấu hình
+→ Corresponding Team
+→ Configured channel
 ```
 
-Nếu monitor theo service của nhiều đội, team tag cố định có thể không đại diện mọi group. Cần chọn nguồn ownership phù hợp thay vì chỉ chọn cơ chế dễ cấu hình nhất.
+If a monitor spans services of multiple teams, a fixed `team` tag may not represent every group. Choose the right ownership source instead of merely picking the easiest configuration option.
 
-### 9.4. Fallback chỉ chạy khi đi vào đúng cơ chế
+### 9.4. Fallback only runs when entering the right mechanism
 
-Giả sử một dynamic rule có scope:
+Suppose a dynamic rule has scope:
 
 ```text
 managed_by:observability AND env:prod AND service:*
 ```
 
-Một notification có service nhưng lookup không ra owner có thể đi fallback của cơ chế động. Một notification thiếu hẳn service có thể không khớp scope, nên không đi vào rule để dùng fallback.
+A notification with a `service` whose lookup finds no owner can hit the dynamic mechanism's fallback. A notification missing `service` altogether will not match the scope, so it never enters the rule to use its fallback.
 
-Cần kiểm tra hai lớp:
+Check two layers:
 
-1. Notification có khớp rule không?
-2. Sau khi khớp, recipient có được resolve không?
+1. Does the notification match the rule?
+2. After matching, is a recipient resolved?
 
-Đây là hai nguyên nhân khác nhau của việc không có người nhận.
+These are two different causes of having no recipient.
 
-### 9.5. Rà soát cấu hình vẫn cần thiết
+### 9.5. Configuration audits remain necessary
 
-Một routing rule cho notification thiếu tag không tự phát hiện mọi monitor thiếu metadata. Nó chỉ có cơ hội xử lý khi có notification tương ứng đi qua.
+A routing rule for notifications missing tags does not automatically detect every monitor missing metadata. It only gets a chance to act when a corresponding notification passes through.
 
-Do đó, rule R3 trong ví dụ không thay việc rà soát monitor metadata. Đội cần kiểm tra cả cấu hình chưa từng cảnh báo, service mới và mapping chưa có owner.
+Thus, rule R3 in the example does not replace auditing monitor metadata. Teams must still check configurations that have never alerted, new services, and mappings without owners.
 
-## 10. Routing theo Priority ở từng lớp
+## 10. Priority Routing Across Layers
 
-### 10.1. Notification Rules theo tag
+### 10.1. Tag-based Notification Rules
 
-Nếu tổ chức dùng routing_priority, scope có thể là:
+If the organization uses `routing_priority`, the scope can be:
 
 ```text
 team:billing-platform AND env:prod AND routing_priority:(p1 OR p2)
 ```
 
-Đây là phép khớp tag. Nó cần tag có giá trị đúng và được duy trì theo policy.
+This is a tag match. It requires the tag to hold valid values and be maintained per policy.
 
-Tài liệu Datadog minh họa định tuyến tập trung theo team, service, env và priority tags. [Monitor Notification Rules — Tag-driven Routing](https://www.datadoghq.com/blog/monitor-notification-rules/)
+Datadog documentation illustrates centralized routing by team, service, env, and priority tags. [Monitor Notification Rules — Tag-driven Routing](https://www.datadoghq.com/blog/monitor-notification-rules/)
 
-Đừng dùng một ví dụ trong blog làm bằng chứng rằng mọi field và tag có cùng biểu diễn ở mọi lớp.
+Do not use a blog example as proof that every field and tag has the same representation across all layers.
 
-### 10.2. Conditional variables theo Priority field
+### 10.2. Conditional variables by Priority field
 
-Datadog hỗ trợ is_priority với P1 đến P5. Có thể dùng khi một monitor hoặc một nhóm monitor cần logic cục bộ dễ kiểm tra. [Notification Variables](https://docs.datadoghq.com/monitors/notify/variables/#conditional-variables)
+Datadog supports `is_priority` with `P1` through `P5`. It can be used when a monitor or group of monitors needs localized, easily verifiable logic. [Notification Variables](https://docs.datadoghq.com/monitors/notify/variables/#conditional-variables)
 
-Ví dụ minh họa cho monitor có group by env, cùng một đội sở hữu:
+Illustrative example for a monitor grouped by `env` with one owning team:
 
 ```text
-Thông tin và bằng chứng của monitor ở đây.
+Monitor details and evidence go here.
 
 @team-billing-platform
 
@@ -524,391 +524,391 @@ Thông tin và bằng chứng của monitor ở đây.
 {{/is_exact_match}}
 ```
 
-Các handle là ví dụ cần thay bằng đích đã cấu hình. Env phải có trong ngữ cảnh biến của monitor. Đoạn này dùng Priority field và không đọc tag routing_priority.
+The handles are examples to replace with configured destinations. `env` must exist in the monitor's variable context. This snippet reads the Priority field and does not read the `routing_priority` tag.
 
-Mention On-Call không bị khóa trong is_alert nên có thể còn hiện ở nhánh recovery nếu các điều kiện vẫn đúng. Dù vậy, phải thử mọi chuyển trạng thái liên quan.
+The On-Call mention is not gated inside `is_alert`, so it can still appear in the recovery branch if conditions remain true. Even so, every relevant state transition must be tested.
 
-### 10.3. Không trộn hai cơ chế mà không có lý do
+### 10.3. Do not mix two mechanisms without reason
 
-Nếu Notification Rules đã thêm On-Call recipient và message còn có conditional handle tương tự, có thể tồn tại nhiều đường tới cùng một đội.
+If Notification Rules already add the On-Call recipient and the message still contains similar conditional handles, multiple paths to the same team may exist.
 
-Chọn nơi quản lý policy chính. Chỉ giữ logic cục bộ khi có ngoại lệ rõ, chủ sở hữu và kiểm thử. Khi chuyển sang rule tập trung, rà soát handle cũ thay vì để cả hai tồn tại vô thời hạn.
+Choose where primary policy is managed. Keep local logic only when there is a clear exception, owner, and test coverage. When migrating to centralized rules, audit old handles instead of leaving both active indefinitely.
 
-### 10.4. Priority override cần được kiểm tra theo luồng
+### 10.4. Priority overrides must be tested end-to-end
 
-Datadog có thể override priority trong notification message. Nếu dùng, cần hiểu nó thay đổi giá trị nào và routing downstream đang đọc field hay tag nào.
+Datadog allows overriding priority in notification messages. If used, understand which value it changes and which field or tag downstream routing reads.
 
-Không giả định một override trong message tự đồng bộ tag tùy chỉnh routing_priority. Cách đơn giản là giảm số nguồn ưu tiên phải đồng bộ và kiểm tra kết quả notification thực tế.
+Do not assume a message override automatically syncs the custom `routing_priority` tag. The simpler approach is to minimize the number of priority sources requiring synchronization and verify actual notification outcomes.
 
-## 11. On-Call routing trong Team
+## 11. On-Call Routing Within a Team
 
-### 11.1. Đây là lớp downstream
+### 11.1. This is a downstream layer
 
-Sau khi notification đã hướng tới một On-Call Team, Team đó có thể định tuyến theo priority, tags, monitor status hoặc giờ hỗ trợ.
+Once a notification is directed to an On-Call Team, that Team can route by priority, tags, monitor status, or support hours.
 
-Khác với Notification Rules cộng recipients, On-Call routing được cấu hình theo Team và xử lý từ trên xuống với fallback ở cuối. Cú pháp dùng các trường như tags.env, groups, priority và alert_status. [On-Call Routing Rules](https://docs.datadoghq.com/incident_response/on-call/routing_rules/)
+Unlike Notification Rules which accumulate recipients, On-Call routing is configured per Team and evaluated top-down with a fallback at the end. Syntax uses fields such as `tags.env`, `groups`, `priority`, and `alert_status`. [On-Call Routing Rules](https://docs.datadoghq.com/incident_response/on-call/routing_rules/)
 
-Không đưa query tags.env:prod của lớp này sang Notification Rule scope rồi mặc định hai cú pháp tương đương.
+Do not copy a `tags.env:prod` query from this layer into a Notification Rule scope assuming the two syntaxes are equivalent.
 
-### 11.2. Ví dụ dựa trên Monitor Priority
+### 11.2. Example based on Monitor Priority
 
-Một điều kiện On-Call minh họa:
+An illustrative On-Call condition:
 
 ```text
 tags.env:prod AND priority:(1 OR 2)
 ```
 
-Ở lớp này, priority là số 1–5 trong cú pháp được tài liệu mô tả. Nó khác chữ P1/P2 trong conditional variable và khác giá trị tag tùy chỉnh p1/p2.
+At this layer, `priority` uses numbers `1–5` in the documented syntax. That differs from `P1/P2` in conditional variables and from custom tag values `p1/p2`.
 
-Thiết kế minh họa của Team:
+Illustrative Team design:
 
 ```text
-Điều kiện cụ thể:
-  Prod, priority 1 hoặc 2
-Đích:
-  Escalation policy của đội
+Specific condition:
+  Prod, priority 1 or 2
+Destination:
+  Team's escalation policy
 Urgency:
-  DYNAMIC hoặc mức đã thống nhất
+  DYNAMIC or agreed level
 
-Các điều kiện khác:
-  Theo chính sách của Team
+Other conditions:
+  Per Team policy
 
-Cuối cùng:
-  Fallback tới escalation policy đã được chỉ định
+Final:
+  Fallback to designated escalation policy
 ```
 
-Đặc tả này chưa phải payload API.
+This specification is not yet an API payload.
 
-### 11.3. Urgency không phải Monitor Priority
+### 11.3. Urgency is not Monitor Priority
 
-Với dynamic urgency từ monitor, WARN có thể được chuyển thành low urgency và ALERT thành high urgency theo cơ chế On-Call. [On-Call Pages — Dynamic Urgencies](https://docs.datadoghq.com/incident_response/on-call/pages/#monitors-and-dynamic-urgencies)
+With dynamic urgency from monitors, WARN can map to low urgency and ALERT to high urgency under On-Call mechanics. [On-Call Pages — Dynamic Urgencies](https://docs.datadoghq.com/incident_response/on-call/pages/#monitors-and-dynamic-urgencies)
 
-Vì vậy, một monitor P1 không nhất thiết nghĩa mọi trạng thái đều có cùng cách gọi người. Team cần kiểm tra hành vi của ALERT, WARN, NO DATA và recovery theo policy thực.
+Therefore, a P1 monitor does not automatically mean every state notifies responders the same way. The Team needs to verify ALERT, WARN, NO DATA, and recovery behavior under real policy.
 
-Đặc biệt, đừng suy cách ánh xạ mọi trạng thái từ tên hiển thị. Dùng notification/Page thực tế trong môi trường thử để xác nhận.
+Specifically, do not infer how every state maps from display names alone. Use actual notifications/Pages in a test environment to confirm.
 
-### 11.4. Giờ hỗ trợ phải gắn với mục tiêu phản ứng
+### 11.4. Support hours must align with response goals
 
-Support hours có thể giữ notification escalation tới khung hỗ trợ tiếp theo hoặc bỏ qua rule để xét nhánh tiếp theo, tùy lựa chọn. Page được tạo và người được báo ngay không phải luôn cùng thời điểm.
+Support hours can hold notification escalation until the next support window or skip the rule to evaluate the next branch, depending on the option chosen. When a Page is created and when someone is notified immediately are not always the same time.
 
-Với tín hiệu yêu cầu phản ứng liên tục, đừng đặt giờ hỗ trợ giới hạn theo thói quen mà không kiểm tra đường ngoài giờ. Với tín hiệu có thể xử lý trong giờ làm việc, policy cần mô tả rõ điều gì xảy ra vào buổi tối hoặc cuối tuần.
+For signals requiring continuous response, do not apply restrictive support hours out of habit without checking after-hours paths. For signals handled during business hours, policy must state clearly what happens evenings or weekends.
 
-Không dùng downtime của monitor để thay mọi logic giờ hỗ trợ khi mục tiêu vẫn cần giữ quan sát và đường phản ứng khác nhau.
+Do not use monitor downtimes to replace all support-hours logic when the goal is to keep observability while using different response paths.
 
-## 12. Fallback thực sự và rule quá rộng
+## 12. True Fallbacks vs. Overly Broad Rules
 
-### 12.1. Một rule rộng không tự là “chỉ khi chưa có ai nhận”
+### 12.1. A broad rule is not automatically "only when nobody else receives it"
 
-Ví dụ:
+Example:
 
 ```text
 Scope: managed_by:observability
 Recipient: central-triage
 ```
 
-Trong Notification Rules, rule này có thể khớp mọi notification thuộc tập managed và thêm central-triage dù rule ownership đã khớp.
+In Notification Rules, this rule can match every notification in the managed set and add `central-triage` even when an ownership rule already matched.
 
-Nếu đó là visibility có chủ đích, đặt tên rõ. Nếu bạn muốn fallback chỉ khi không resolve được owner, cần một cơ chế hoặc điều kiện thực sự biểu diễn điều đó.
+If that is intentional visibility, name it clearly. If you want a fallback only when an owner cannot be resolved, you need a mechanism or condition that actually expresses that.
 
-### 12.2. Ba loại fallback khác nhau
+### 12.2. Three distinct types of fallback
 
-| Loại | Khi nào dùng | Cần kiểm tra |
+| Type | When used | What to verify |
 | --- | --- | --- |
-| Dynamic routing fallback | Rule đã khớp nhưng không giải được Team/channel | Đích có chủ sở hữu và không che lỗi mapping |
-| Rule theo tag thiếu cụ thể | Notification thiếu trường bắt buộc | Chỉ xử lý lúc notification xuất hiện, không tự audit mọi monitor |
-| On-Call fallback | Alert đã tới Team nhưng không đi nhánh cụ thể | Escalation policy cuối có thể xử lý |
+| Dynamic routing fallback | Rule matched but could not resolve Team/channel | Destination has an owner and does not mask mapping errors |
+| Rule for missing specific tag | Notification lacks a required field | Acts only when a notification fires; does not audit all monitors automatically |
+| On-Call fallback | Alert reached Team but matched no specific branch | Final escalation policy can handle it |
 
-Không gọi cả ba là “default receiver” rồi bỏ qua điều kiện kích hoạt.
+Do not call all three "default receiver" and ignore their trigger conditions.
 
-### 12.3. Fallback không phải nơi giữ cảnh báo mãi mãi
+### 12.3. A fallback is not where alerts should stay forever
 
-Đội triage cần:
+The triage team needs to:
 
-- Biết cảnh báo chưa được gán đúng vì thiếu gì.
-- Có người nhận trách nhiệm xử lý ban đầu.
-- Chuyển tới owner phù hợp.
-- Sửa metadata hoặc mapping.
-- Xác nhận lần tiếp theo đi đúng đường.
+- Know what was missing that prevented proper assignment.
+- Have someone take initial handling responsibility.
+- Transfer to the right owner.
+- Fix metadata or mappings.
+- Confirm the next alert takes the right path.
 
-Nếu cảnh báo của cùng service luôn vào fallback, đó là lỗi cấu hình cần xử lý, không phải một policy ổn định.
+If alerts for the same service continually land in the fallback, that is a configuration bug to fix, not a stable policy.
 
-## 13. Kiểm tra coverage và kết quả khớp
+## 13. Verifying Coverage and Match Outcomes
 
-### 13.1. Dùng coverage như điểm bắt đầu
+### 13.1. Use coverage as a starting point
 
-Trang Notification Rules có scope, coverage và recipients. Một monitor có Recipient Summary thể hiện các đích được thêm từ rule; màn hình edit còn có thể cho biết rule có thể khớp khi nhóm mới xuất hiện.
+The Notification Rules page displays scope, coverage, and recipients. Individual monitors have a Recipient Summary showing destinations added by rules; the edit screen can also indicate rules that could match when new groups appear.
 
-Coverage giúp tìm phạm vi, nhưng không thay thử từng trạng thái và group. Một rule hiện khớp một số monitor không chứng minh mọi service kỳ vọng đã có đủ tag.
+Coverage helps identify scope, but it does not replace testing each state and group. A rule currently matching some monitors does not prove every expected service already has complete tags.
 
-### 13.2. Lập bộ ca thử theo policy
+### 13.2. Build a test case suite per policy
 
-| Ca | Điều kiện | Kết quả mong muốn của policy mẫu |
+| Case | Condition | Expected outcome under sample policy |
 | --- | --- | --- |
-| T1 | Billing/prod/invoice-api/p1 ALERT | Kênh đội và đường On-Call |
-| T2 | Billing/staging/invoice-api/p1 ALERT | Kênh đội, không đường prod |
-| T3 | Billing/prod/ledger-worker/p3 ALERT | Kênh đội |
-| T4 | Billing/prod/p1 WARN | Đúng đường lifecycle, urgency theo policy downstream |
-| T5 | Billing/prod/p1 NO DATA | Chủ sở hữu tín hiệu mất nhận được theo thiết kế |
-| T6 | T1 phục hồi | Page/công cụ nhận đóng vòng đúng |
-| T7 | Thiếu team | Đích triage metadata hoặc fallback phù hợp |
-| T8 | Service chưa có owner Catalog | Dynamic fallback nếu rule đã khớp |
-| T9 | Group mới env:staging | Không bị metadata env:prod cố định kéo sai đường |
-| T10 | Priority field P1, tag p4 | Phát hiện không nhất quán trước khi sử dụng |
+| T1 | `Billing/prod/invoice-api/p1` ALERT | Team channel and On-Call path |
+| T2 | `Billing/staging/invoice-api/p1` ALERT | Team channel, no prod path |
+| T3 | `Billing/prod/ledger-worker/p3` ALERT | Team channel |
+| T4 | `Billing/prod/p1` WARN | Right lifecycle path, urgency per downstream policy |
+| T5 | `Billing/prod/p1` NO DATA | Owner of lost signal receives per design |
+| T6 | T1 recovers | Page/receiving tool closes the loop properly |
+| T7 | Missing `team` | Metadata triage destination or appropriate fallback |
+| T8 | Service lacking Catalog owner | Dynamic fallback if rule matched |
+| T9 | New group `env:staging` | Not pulled into wrong path by fixed `env:prod` metadata |
+| T10 | Priority field P1, tag `p4` | Inconsistency detected prior to use |
 
-Ghi recipients thực tế, trạng thái Page nếu có và cách hiển thị body. Đừng chỉ đánh dấu “tin đã đến Slack” cho toàn đường phản ứng.
+Record actual recipients, Page status if applicable, and body rendering. Do not merely mark "message arrived in Slack" for the entire response path.
 
-### 13.3. Kiểm tra recovery tới đúng đích
+### 13.3. Verify recovery reaches the right destination
 
-Một chu kỳ đầy đủ:
+A complete cycle:
 
 ```text
 OK → ALERT
-Người trực nhận đúng Page.
-Người trực bắt đầu xử lý.
-Monitor chuyển trạng thái phục hồi.
-Recovery tới đường cần thiết.
-Page được đóng theo cấu hình.
+On-call responder receives the right Page.
+On-call responder begins handling.
+Monitor transitions to recovery.
+Recovery reaches the required path.
+Page closes per configuration.
 ```
 
-Nếu Page còn mở, kiểm tra mention trong recovery, routing rule và sự kiện downstream. Đừng Resolve thủ công rồi bỏ qua lỗi routing chưa được sửa.
+If the Page stays open, check the mention in recovery, routing rules, and downstream events. Do not manually resolve and ignore an unfixed routing bug.
 
-### 13.4. Thử gửi là tác động thật
+### 13.4. Test delivery has real effects
 
-Test notification có thể gửi tới recipients đang cấu hình. Dùng monitor/kênh thử hoặc đích đã được phép, và kiểm tra cấu hình trước khi bấm chạy thử.
+Test notifications can deliver to currently configured recipients. Use test monitors/channels or authorized destinations, and check settings before clicking run test.
 
-Kiểm tra đường gửi không thay kiểm tra query/evaluation. Ngược lại, monitor đánh giá đúng chưa bảo đảm người trực đã được gọi.
+Checking delivery paths does not replace checking query/evaluation. Conversely, an accurately evaluating monitor does not guarantee on-call responders were notified.
 
-## 14. Tình huống: staging vô tình gọi người trực prod
+## 14. Scenario: Staging Accidentally Pages Prod On-Call
 
-### 14.1. Cấu hình ban đầu
+### 14.1. Initial configuration
 
-Một monitor dùng chung group by env/service:
+A shared monitor grouped by `env/service`:
 
 ```text
-Query có cả prod và staging.
-Monitor tags có env:prod, team:billing-platform.
-Rule prod high-priority gửi On-Call.
+Query includes both prod and staging.
+Monitor tags include env:prod, team:billing-platform.
+Prod high-priority rule sends to On-Call.
 ```
 
-Một nhóm staging ALERT. Người trực prod nhận Page.
+A staging group ALERTs. The prod on-call responder receives a Page.
 
-### 14.2. Phân tích đúng lớp
+### 14.2. Analyze at the right layer
 
-Cần ghi:
+Record:
 
-- Monitor query có scope gì?
-- Group gây alert có env nào?
-- Monitor tags có env cố định gì?
-- Notification tagset cuối cùng có các giá trị nào?
-- Những Notification Rules nào đã khớp?
-- Có handle trực tiếp trong body không?
+- What scope does the monitor query have?
+- Which `env` does the alerting group have?
+- What fixed `env` do monitor tags have?
+- Which values are in the final notification tagset?
+- Which Notification Rules matched?
+- Are there direct handles in the body?
 
-Nếu tagset chứa cả env:prod và env:staging, rule prod có thể khớp vì metadata cố định. Đây là vấn đề hợp đồng scope/metadata, không phải threshold staging quá thấp.
+If the tagset contains both `env:prod` and `env:staging`, the prod rule can match because of fixed metadata. This is a scope/metadata contract issue, not a staging threshold that is too low.
 
-### 14.3. Sửa thiết kế
+### 14.3. Fix the design
 
-Các lựa chọn:
+Options:
 
-- Tách monitor theo environment và giữ metadata khớp query.
-- Hoặc bỏ env cố định mâu thuẫn, dùng group env đúng và kiểm tra policy đa môi trường.
+- Split monitors by environment and keep metadata matching the query.
+- Or remove conflicting fixed `env`, use proper `env` grouping, and verify multi-environment policy.
 
-Sau đó thử lại prod, staging, NO DATA và recovery. Không chỉ tạo thêm một rule staging vì rule hẹp không tự hủy rule prod đã khớp.
+Then retest prod, staging, NO DATA, and recovery. Do not just add a staging rule because a narrow rule does not cancel a matching prod rule.
 
-### 14.4. Xác nhận không còn đường cũ
+### 14.4. Confirm no old paths remain
 
-Kiểm tra cả Notification Rules và handles trong message. Nếu một handle On-Call còn tồn tại trực tiếp, staging có thể tiếp tục Page dù rule đã được sửa.
+Check both Notification Rules and handles in the message. If an On-Call handle still exists directly in the body, staging can continue paging even after rules are fixed.
 
-Đường định tuyến thực tế là tổng các cấu hình đang tham gia. Việc sửa một rule chưa đủ nếu còn một nguồn recipient khác.
+The effective routing path is the sum of all participating configurations. Fixing one rule is not enough if another recipient source remains.
 
-## 15. Tình huống: chuyển service sang đội mới
+## 15. Scenario: Transferring a Service to a New Team
 
-### 15.1. Xác định những nơi ownership được dùng
+### 15.1. Identify where ownership is used
 
-Một lần chuyển invoice-api từ Billing Platform sang Finance Runtime có thể liên quan:
+Moving `invoice-api` from Billing Platform to Finance Runtime can involve:
 
 - Catalog owner.
 - Team association.
-- Monitor team tag.
-- Rule tĩnh theo service hoặc team.
-- Recipient trực tiếp trong body.
+- Monitor `team` tag.
+- Static rules by service or team.
+- Direct recipients in the body.
 - Dynamic routing mapping.
-- On-Call Team và escalation.
-- Runbook, dashboard và nội dung notification.
-- Công cụ nhận bên ngoài.
+- On-Call Team and escalation.
+- Runbooks, dashboards, and notification text.
+- External receiving tools.
 
-Không suy đổi một tag sẽ cập nhật tất cả các nơi.
+Do not assume changing one tag updates every place.
 
-### 15.2. Làm một thay đổi có thể kiểm tra
+### 15.2. Make a verifiable change
 
-Chuẩn bị ma trận trước/sau:
+Prepare a before/after matrix:
 
-| Nội dung | Trước | Sau |
+| Item | Before | After |
 | --- | --- | --- |
 | Owner | Billing Platform | Finance Runtime |
-| Kênh theo dõi | Kênh Billing | Kênh Finance Runtime |
-| Đường trực | On-Call Billing | On-Call Finance Runtime |
-| Runbook | Owner cũ | Owner mới xác nhận |
-| Fallback | Đích cũ theo policy | Đích phù hợp sau chuyển |
+| Monitoring channel | Billing channel | Finance Runtime channel |
+| On-call path | Billing On-Call | Finance Runtime On-Call |
+| Runbook | Old owner | Confirmed by new owner |
+| Fallback | Old destination per policy | Appropriate destination after transfer |
 
-Nếu dùng giai đoạn cùng nhận, ghi rõ mục đích và thời gian kết thúc. Hai đội cùng nhận vô thời hạn có thể tạo cảm giác “đội kia sẽ xử lý”.
+If using a co-receiving overlap period, state its purpose and end date clearly. Two teams receiving indefinitely can foster an assumption that "the other team will handle it."
 
-### 15.3. Kiểm thử cả đường cũ và mới
+### 15.3. Test both old and new paths
 
-Cần xác nhận:
+Confirm:
 
-1. Notification của service tới đội mới.
-2. Recovery đóng vòng ở đường đã tạo cảnh báo.
-3. Đội cũ không còn Page ngoài giai đoạn đã thỏa thuận.
-4. Fallback không bị kích hoạt vì mapping chưa đủ.
-5. Nội dung và runbook nói đúng owner.
-6. Monitor cho service khác của đội cũ không bị ảnh hưởng.
+1. Notifications for the service reach the new team.
+2. Recovery closes the loop on the path that created the alert.
+3. The old team no longer receives Pages outside the agreed overlap period.
+4. Fallbacks are not triggered due to incomplete mappings.
+5. Content and runbooks name the right owner.
+6. Monitors for other services of the old team remain unaffected.
 
-Thay ownership là thay đổi hành vi vận hành, nên kết quả cần được quan sát trên các trường hợp cụ thể.
+Changing ownership changes operational behavior, so outcomes must be observed on concrete cases.
 
-## 16. Chẩn đoán lỗi định tuyến
+## 16. Diagnosing Routing Failures
 
-| Triệu chứng | Kiểm tra đầu tiên |
+| Symptom | First check |
 | --- | --- |
-| Không có người nhận | Rule có khớp tagset không, recipients có resolve không? |
-| Sai team | team/service mapping, group tags và monitor tags |
-| Staging gọi trực prod | env cố định, rule rộng, handle trực tiếp |
-| Nhiều đội cùng được gọi | Các rule cùng khớp, nhiều integration hoặc fallback rộng |
-| Priority đổi nhưng routing không đổi | Rule đọc Priority field hay tag tùy chỉnh? |
-| Chat tới nhưng không có Page | Đích Team channel khác On-Call handle |
-| Page không đóng khi phục hồi | Recovery có nhắc đúng On-Call Team không? |
-| Group mới đi sai đường | Rule could-match, tag của group mới, giá trị thiếu |
-| Chỉ một số service không nhận | Owner Catalog hoặc notification channel thiếu |
-| Triage nhận mọi alert | Rule rộng đang cộng recipients thay vì fallback thực |
-| Ngoài giờ không gọi như dự kiến | Support hours, hold/skip và fallback downstream |
-| Chuyển đội xong vẫn gọi đội cũ | Handle cũ, rule chồng, Catalog hoặc công cụ nhận |
+| No recipients | Does any rule match the tagset; do recipients resolve? |
+| Wrong team | `team/service` mapping, group tags, and monitor tags |
+| Staging pages prod on-call | Fixed `env`, broad rule, direct handle |
+| Multiple teams paged together | Multiple matching rules, multiple integrations, or broad fallback |
+| Priority changed but routing did not | Does the rule read Priority field or custom tag? |
+| Chat arrives but no Page | Team channel destination differs from On-Call handle |
+| Page does not close on recovery | Does recovery mention the right On-Call Team? |
+| New group goes to wrong path | Rules that could match, new group tags, missing values |
+| Only some services miss delivery | Missing Catalog owner or notification channel |
+| Triage receives every alert | Broad rule adding recipients instead of true fallback |
+| After-hours not paging as expected | Support hours, hold/skip, and downstream fallback |
+| Still paging old team after transfer | Old handles, overlapping rules, Catalog, or receiving tool |
 
-Khi điều tra, giữ một notification cụ thể làm điểm neo. Ghi monitor, group, thời gian, tagset, rule khớp và recipients cuối cùng.
+When investigating, anchor on one specific notification. Record monitor, group, time, tagset, matching rules, and final recipients.
 
-Không sửa nhiều tầng cùng lúc nếu chưa biết đường gửi nào tạo ra kết quả.
+Do not edit multiple layers at once before knowing which delivery path produced the result.
 
-## 17. Triển khai policy từng phạm vi
+## 17. Rolling Out Policy Scope by Scope
 
-### Bước 1: Chọn một tập monitor có ownership rõ
+### Step 1: Pick a monitor set with clear ownership
 
-Bắt đầu với một team và một vài service có metadata đủ. Chưa cần áp policy rộng cho toàn tổ chức khi chưa kiểm chứng quy ước.
+Start with one team and a few services that have complete metadata. There is no need to roll out a broad org-wide policy before validating conventions.
 
-### Bước 2: Chuẩn hóa và ghi hợp đồng
+### Step 2: Standardize and document the contract
 
-Xác định team, service, env, nguồn Priority và cách biểu diễn tag phụ nếu dùng. Ghi ngoại lệ cho monitor đa nhóm hoặc hạ tầng dùng chung.
+Define `team`, `service`, `env`, Priority source, and how secondary tags are represented if used. Document exceptions for multi-group monitors or shared infrastructure.
 
-### Bước 3: Viết ma trận trước rule
+### Step 3: Write the matrix before rules
 
-Mỗi hàng phải nói recipients và vòng đời mong muốn. Nếu chưa trả lời NO DATA hoặc recovery đi đâu, policy chưa đủ để tạo rule hoàn chỉnh.
+Each row must state recipients and expected lifecycle. If it does not yet answer where NO DATA or recovery goes, the policy is not ready to build complete rules.
 
-### Bước 4: Cấu hình và kiểm tra phạm vi
+### Step 4: Configure and verify scope
 
-So scope, coverage, Recipient Summary và handles hiện có. Xác định nhiều rule cùng khớp là chủ đích hay dư thừa.
+Compare scope, coverage, Recipient Summary, and existing handles. Determine whether multiple matching rules are intentional or redundant.
 
-### Bước 5: Thử theo bộ ca
+### Step 5: Test against the test suite
 
-Dùng các nhóm môi trường, priority và trạng thái đã định. Xác nhận cả nhận tin, urgency và kết thúc chu kỳ downstream.
+Use the defined environments, priorities, and states. Confirm delivery, urgency, and downstream cycle closure.
 
-### Bước 6: Chuyển dần khỏi cấu hình cũ
+### Step 6: Phase out old configuration gradually
 
-Ghi nơi nào quản lý routing chính. Loại hoặc điều chỉnh đường cũ sau khi đường mới đã được kiểm chứng theo quy trình của đội.
+Document where primary routing is managed. Remove or adjust old paths after the new paths are verified per team process.
 
-### Bước 7: Theo dõi ngoại lệ
+### Step 7: Monitor exceptions
 
-Theo dõi các cảnh báo vào fallback, service mới, ownership đổi và priority không nhất quán. Mỗi ngoại lệ cần có người sửa dữ liệu hoặc policy.
+Watch alerts hitting fallback, new services, ownership changes, and inconsistent priorities. Each exception needs someone to fix the data or policy.
 
-Không coi giảm số tin là kết quả duy nhất. Cần biết cảnh báo quan trọng còn tới đúng người và đúng thời điểm.
+Do not treat reducing message count as the only goal. You need to know critical alerts still reach the right person at the right time.
 
-## 18. Bài thực hành
+## 18. Practice Exercises
 
-### Phần A: Thiết kế hợp đồng tag
+### Part A: Design a tag contract
 
-Chọn hai team và ba service giả định. Ghi:
+Choose two hypothetical teams and three hypothetical services. Record:
 
-- Service nào thuộc team nào.
-- Environment hợp lệ.
+- Which service belongs to which team.
+- Valid environments.
 - Priority field.
-- Có dùng routing_priority không.
-- Monitor theo một env hay group nhiều env.
-- Ai duy trì mapping và fallback.
+- Whether `routing_priority` is used.
+- Whether monitors track one env or group across multiple envs.
+- Who maintains mappings and fallbacks.
 
-Chỉ ra một monitor mà việc gắn team cố định có thể không đúng cho mọi nhóm.
+Identify one monitor where attaching a fixed `team` would be wrong for some groups.
 
-### Phần B: Tính kết quả rule khớp
+### Part B: Compute rule match results
 
-Cho các rule:
+Given rules:
 
 ```text
-A: team:billing-platform → Kênh Billing
-B: team:billing-platform AND env:prod → On-Call Billing
-C: service:invoice-api → Kênh Invoice
+A: team:billing-platform → Billing Channel
+B: team:billing-platform AND env:prod → Billing On-Call
+C: service:invoice-api → Invoice Channel
 ```
 
-Notification có team:billing-platform, env:prod, service:invoice-api.
+Notification has `team:billing-platform`, `env:prod`, `service:invoice-api`.
 
-1. Những rule nào khớp?
-2. Đích nào nhận?
-3. Nếu thêm rule staging, có hủy kết quả của B không?
-4. Nếu muốn prod P3 không đi On-Call, cần sửa policy ở đâu?
+1. Which rules match?
+2. Which destinations receive it?
+3. If a staging rule is added, does it cancel B's result?
+4. If prod P3 should not go to On-Call, where must policy be edited?
 
-A, B và C cùng khớp. Rule mới không tự override các rule đã khớp. Cần làm scope và các tầng downstream phù hợp với ma trận mong muốn.
+A, B, and C all match. The new rule does not override already-matching rules. Scope and downstream layers must align with the desired matrix.
 
-### Phần C: Phân biệt Priority
+### Part C: Distinguish Priority
 
-Một monitor có Priority field P1 và tag routing_priority:p4.
+A monitor has Priority field `P1` and tag `routing_priority:p4`.
 
-1. Conditional is_priority 'P1' đọc gì?
-2. Rule scope routing_priority:(p1 OR p2) có đọc cùng field không?
-3. On-Call priority:(1 OR 2) dùng biểu diễn nào?
-4. Thiết kế kiểm tra nào giúp phát hiện sai lệch?
+1. What does conditional `is_priority 'P1'` read?
+2. Does rule scope `routing_priority:(p1 OR p2)` read the same field?
+3. Which representation does On-Call `priority:(1 OR 2)` use?
+4. What check design helps detect discrepancies?
 
-Ghi rõ nguồn ưu tiên của từng lớp thay vì chỉ nói “priority đang là P1”.
+Clearly record each layer's priority source instead of just saying "priority is P1."
 
-### Phần D: Fallback
+### Part D: Fallback
 
-Thiết kế cho ba trường hợp:
+Design for three cases:
 
-- Notification thiếu hẳn service tag.
-- Có service nhưng Catalog chưa có owner.
-- Đã tới On-Call Team nhưng không khớp nhánh cụ thể.
+- Notification completely lacks a `service` tag.
+- Has `service`, but Catalog has no owner yet.
+- Reached On-Call Team, yet matched no specific branch.
 
-Giải thích vì sao cùng một fallback không tự bao phủ cả ba lớp.
+Explain why one single fallback does not automatically cover all three layers.
 
-### Phần E: Kiểm tra vòng đời
+### Part E: Lifecycle check
 
-Trong môi trường thử được phép, lập bảng cho ALERT, WARN, NO DATA và recovery:
+In an authorized test environment, build a table for ALERT, WARN, NO DATA, and recovery:
 
 ```text
 Monitor/group:
 Tagset:
 Priority field:
-Rule khớp:
+Matching rules:
 Recipients:
-Đích chat:
-Đích Page:
-Urgency nếu có:
-Kết quả recovery:
-Ngoại lệ:
+Chat destination:
+Page destination:
+Urgency if applicable:
+Recovery outcome:
+Exceptions:
 ```
 
-Không dùng cảnh báo tới người trực sản xuất như một thử nghiệm bất ngờ.
+Do not use alerts to production on-call responders as a surprise test.
 
-### Phần F: Chuyển ownership
+### Part F: Ownership transfer
 
-Một service chuyển team. Liệt kê mọi nơi cần kiểm tra và viết kết quả mong muốn trước/sau. Thêm ca thử bảo đảm service còn lại của đội cũ không bị chuyển nhầm.
+A service changes teams. List every place to check and write expected before/after outcomes. Add a test case ensuring remaining services of the old team are not mistakenly transferred.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. Team, service và env khác nhau thế nào về ý nghĩa định tuyến?
-2. Vì sao tag env:prod của monitor không tự lọc dữ liệu prod?
-3. Notification tagset trong multi alert gồm những gì?
-4. Nếu monitor tag và group tag có cùng key nhưng khác value, rủi ro nào xuất hiện?
-5. Notification Rules có dừng sau rule đầu khớp không?
-6. Vì sao rule staging không tự ghi đè một rule prod quá rộng?
-7. Priority field, priority tag và Page urgency khác nhau ở đâu?
-8. Team notification channel khác On-Call Team như thế nào?
-9. Vì sao recovery cần đi đúng đường đã tạo Page?
-10. Dynamic routing fallback có giúp khi notification không khớp scope không?
-11. Một rule catch-all rộng có thật sự chỉ nhận phần chưa được route không?
-12. Khi chuyển ownership, cần xác nhận những kết quả cụ thể nào?
+1. How do `team`, `service`, and `env` differ in routing meaning?
+2. Why does an `env:prod` monitor tag not automatically filter prod data?
+3. What does a notification tagset contain in a multi alert?
+4. If a monitor tag and a group tag share the same key with different values, what risk arises?
+5. Do Notification Rules stop after the first matching rule?
+6. Why does a staging rule not override an overly broad prod rule?
+7. How do Priority field, priority tag, and Page urgency differ?
+8. How does a Team notification channel differ from an On-Call Team?
+9. Why must recovery follow the same path that created the Page?
+10. Does dynamic routing fallback help when a notification fails to match rule scope?
+11. Does a broad catch-all rule really only catch unrouted notifications?
+12. When transferring ownership, which concrete outcomes must be verified?
 
-Định tuyến có thể kiểm chứng cần metadata rõ, scope đúng và vòng đời thông báo hoàn chỉnh. Khi team, service, environment và priority được duy trì nhất quán, mỗi cảnh báo có đường tới người chịu trách nhiệm mà không cần dựa vào việc ai đó tình cờ đọc một kênh chung.
+Verifiable routing requires clear metadata, accurate scope, and a complete notification lifecycle. When team, service, environment, and priority are maintained consistently, every alert has a reliable path to the responsible party without relying on someone happening to read a shared channel.

@@ -1,12 +1,12 @@
-# Liên kết Kafka, RabbitMQ, SQS với ứng dụng và đội sở hữu
+# Linking Kafka, RabbitMQ, and SQS to Applications and Owning Teams
 
-Một cảnh báo “hàng đợi tăng” chỉ hữu ích khi người trực biết hàng đợi nào, ứng dụng nào đang gửi hoặc nhận, đội nào chịu trách nhiệm và cần mở dữ liệu gì để điều tra. Nếu chỉ có tên queue mà thiếu tài khoản, cluster, môi trường hoặc consumer group, người xử lý có thể xem nhầm hệ thống hoặc chuyển sự cố qua nhiều đội.
+A "queue growing" alert is only actionable when the on-call responder knows which queue it is, which application produces or consumes from it, which team owns it, and what data to open for investigation. With only a queue name and no account, cluster, environment, or consumer group, responders may look at the wrong system or bounce an incident across multiple teams.
 
-Bài học thuộc chương Luồng dữ liệu của module Datadog. Mục tiêu là xây dựng đường liên kết có thể sử dụng khi vận hành: từ metrics của Kafka, RabbitMQ hoặc SQS đến ứng dụng, logs, APM traces, tài liệu vận hành và đội sở hữu. Bài sử dụng một pipeline giả định; tên dịch vụ, tài nguyên, đội và URL minh họa cần được thay bằng giá trị thực khi thực hành.
+This lesson belongs to the Data Flow chapter of the Datadog module. Its goal is to build an operationally usable linkage path: from Kafka, RabbitMQ, or SQS metrics to applications, logs, APM traces, runbooks, and owning teams. The lesson uses a hypothetical pipeline; illustrative service names, resources, teams, and URLs should be replaced with your real values during practice.
 
-## 1. Kết quả cần đạt: từ triệu chứng đến người có thể xử lý
+## 1. Desired Outcome: From Symptom to Actionable Owner
 
-Xét luồng xử lý giao hàng:
+Consider a shipping workflow:
 
 ```mermaid
 flowchart LR
@@ -19,71 +19,71 @@ flowchart LR
     S --> D[mail-worker]
 ```
 
-Trong sơ đồ này, ứng dụng `order-router` là cầu nối Kafka và RabbitMQ; `shipping-worker` là cầu nối RabbitMQ và SQS. Không có đường chuyển tiếp tự phát giữa các công nghệ: ứng dụng hoặc connector thực hiện việc đọc, biến đổi và phát tiếp dữ liệu.
+In this diagram, `order-router` bridges Kafka and RabbitMQ; `shipping-worker` bridges RabbitMQ and SQS. There is no spontaneous forwarding between technologies: an application or connector reads, transforms, and emits data onward.
 
-Khi `shipping.jobs` tăng backlog, người trực nên trả lời được:
+When `shipping.jobs` builds a backlog, the on-call responder should be able to answer:
 
-1. Queue nằm trong cluster và virtual host nào?
-2. Dịch vụ nào đang publish vào exchange dẫn đến queue?
-3. Dịch vụ nào tiêu thụ queue, và có còn chạy không?
-4. Queue tăng vì lượng vào tăng, xử lý chậm hay lỗi hệ thống đích?
-5. Đội sở hữu consumer, hợp đồng dữ liệu và hạ tầng là ai?
-6. Runbook, repository, dashboard và tuyến trực nào liên quan?
+1. Which cluster and virtual host hold the queue?
+2. Which service publishes to the exchange routing to the queue?
+3. Which service consumes the queue, and is it still running?
+4. Is the queue growing due to higher ingress, slow processing, or target system errors?
+5. Which team owns the consumer, the data contract, and the infrastructure?
+6. Which runbooks, repositories, dashboards, and on-call rotations apply?
 
-Một liên kết hoàn chỉnh không chỉ là đường kẻ trên bản đồ. Nó gồm định danh đúng, bằng chứng quan hệ thực tế và thông tin trách nhiệm được duy trì.
+A complete link is more than a line on a map. It combines exact identifiers, evidence of live relationships, and maintained ownership metadata.
 
-Datadog Data Streams Monitoring (DSM) hỗ trợ quan sát topology của producer, consumer và queue, đồng thời chuyển sang dữ liệu ứng dụng liên quan. Catalog bổ sung bối cảnh sở hữu và liên hệ cho các thành phần được khai báo. Hai nguồn dữ liệu này phục vụ hai nhu cầu khác nhau và cần được đối chiếu. [Tổng quan Data Streams Monitoring](https://docs.datadoghq.com/data_streams/), [Datadog Catalog](https://docs.datadoghq.com/internal_developer_portal/software_catalog/).
+Datadog Data Streams Monitoring (DSM) helps visualize producer, consumer, and queue topology while pivoting to related application telemetry. Catalog supplies declared ownership and contact context for registered components. These two data sources serve different needs and should be cross-checked. [Data Streams Monitoring overview](https://docs.datadoghq.com/data_streams/), [Datadog Catalog](https://docs.datadoghq.com/internal_developer_portal/software_catalog/).
 
-## 2. Tách ba lớp liên kết để tránh nhầm lẫn
+## 2. Separate Three Linkage Layers to Avoid Confusion
 
-| Lớp | Ví dụ | Bằng chứng phù hợp | Điều không tự suy ra |
+| Layer | Example | Appropriate evidence | What cannot be inferred automatically |
 | --- | --- | --- | --- |
-| Tài nguyên vận hành | Topic Kafka trong cluster cụ thể; queue RabbitMQ trong vhost; SQS ARN | Broker/cloud integration, cấu hình triển khai, định danh tài nguyên | Ứng dụng nào thực sự đang sử dụng |
-| Luồng thực tế | `orders-api` publish, `order-router` consume | DSM, instrumentation client, logs/traces và quan sát hoạt động | Đội sở hữu chính thức hoặc cam kết hỗ trợ |
-| Trách nhiệm | `shipping-worker` thuộc đội fulfillment | Catalog, Datadog Teams, runbook và quy trình trực | Quyền truy cập hạ tầng hoặc cấu hình gửi cảnh báo |
+| Operational resource | Kafka topic in a specific cluster; RabbitMQ queue in a vhost; SQS ARN | Broker/cloud integrations, deploy configs, resource identifiers | Which application is actively using it |
+| Live data flow | `orders-api` produces, `order-router` consumes | DSM, client instrumentation, logs/traces, activity checks | Official owning team or support commitment |
+| Responsibility | `shipping-worker` belongs to team `fulfillment` | Catalog, Datadog Teams, runbooks, on-call schedules | Infrastructure access or alert routing rules |
 
-Ba lớp có thể chưa đầy đủ cùng lúc. Một queue có metrics nhưng thiếu consumer đã instrument. Một service có owner trong Catalog nhưng không phát dữ liệu ở cửa sổ đang xem. Một sơ đồ tài liệu có quan hệ đúng về thiết kế nhưng chưa chứng minh ứng dụng đang dùng nó trong production.
+All three layers are rarely complete at the same time. A queue may have metrics without an instrumented consumer. A service may list an owner in Catalog while emitting no data in the current window. A design diagram may describe intended relationships without proving the application uses them in production.
 
-Khi báo cáo sự cố, nên nói rõ nguồn kết luận:
+When reporting an incident, state the source of each claim clearly:
 
-- “Quan sát thấy service publish vào topic trong 30 phút gần nhất.”
-- “Quan hệ này được khai báo trong Catalog, chưa có telemetry xác nhận.”
-- “Đội fulfillment là owner của service theo metadata hiện hành.”
-- “Chưa xác định owner nghiệp vụ của queue; đã có owner hạ tầng.”
+- "Observed the service publishing to the topic in the last 30 minutes."
+- "This relationship is declared in Catalog, without telemetry confirmation yet."
+- "Team `fulfillment` is the service owner per current metadata."
+- "Business owner of the queue is undetermined; infrastructure owner is known."
 
-Các câu này giữ được mức tin cậy của bằng chứng và cho biết phần cần bổ sung.
+Such phrasing preserves evidence confidence and highlights gaps to fill.
 
-## 3. Lập bảng định danh trước khi gắn owner
+## 3. Build an Identifier Table Before Assigning Owners
 
-### 3.1. Một tên ngắn hiếm khi đủ
+### 3.1. A Short Name Is Rarely Enough
 
-| Công nghệ | Khóa định danh cần lưu trong ví dụ | Chiều bổ sung để điều tra |
+| Technology | Identifiers to record in the example | Additional dimensions for investigation |
 | --- | --- | --- |
-| Kafka | Môi trường, cluster, topic | Consumer group, partition, service, vai trò produce/consume |
-| RabbitMQ | Môi trường, cluster, vhost, queue hoặc exchange | Binding/routing, consumer service, node/connection khi cần |
-| Amazon SQS | AWS account, region, queue ARN hoặc URL | Tên queue, loại queue, DLQ, producer/consumer service |
+| Kafka | Environment, cluster, topic | Consumer group, partition, service, produce/consume role |
+| RabbitMQ | Environment, cluster, vhost, queue or exchange | Binding/routing, consumer service, node/connection as needed |
+| Amazon SQS | AWS account, region, queue ARN or URL | Queue name, queue type, DLQ, producer/consumer services |
 
-SQS quy định tên queue duy nhất trong phạm vi tài khoản và region; queue URL xác định queue dùng trong các thao tác API. Vì vậy, chỉ dùng tên `mail-dispatch` có thể trộn các queue ở nhiều tài khoản hoặc region. [Amazon SQS: Queue and message identifiers](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-queue-message-identifiers.html).
+SQS scopes queue names uniquely within an account and region; the queue URL identifies the queue for API operations. Using only the name `mail-dispatch` can mix queues across accounts or regions. [Amazon SQS: Queue and message identifiers](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-queue-message-identifiers.html).
 
-Với RabbitMQ, exchange thuộc một virtual host và chuyển bản tin theo cơ chế routing/binding. Ghi mỗi tên queue mà bỏ vhost hoặc đường routing có thể làm mất bối cảnh producer. [RabbitMQ: Exchanges](https://www.rabbitmq.com/docs/exchanges).
+In RabbitMQ, exchanges live inside a virtual host and route messages via routing/binding rules. Recording only the queue name without vhost or routing loses producer context. [RabbitMQ: Exchanges](https://www.rabbitmq.com/docs/exchanges).
 
-Ví dụ bảng kiểm kê của lab:
+Example lab inventory table:
 
-| Tài nguyên | Định danh trong lab | Ứng dụng liên quan |
+| Resource | Lab identifier | Related applications |
 | --- | --- | --- |
 | Kafka topic | Cluster `commerce-lab`, topic `orders.created` | `orders-api`, `order-router` |
-| Kafka consumer group | Cluster trên, group `shipping-router` | `order-router` |
+| Kafka consumer group | Same cluster, group `shipping-router` | `order-router` |
 | RabbitMQ exchange | Cluster `delivery-lab`, vhost `/commerce`, exchange `orders.events` | `order-router` |
-| RabbitMQ queue | Cluster trên, vhost trên, queue `shipping.jobs` | `shipping-worker` |
+| RabbitMQ queue | Same cluster, same vhost, queue `shipping.jobs` | `shipping-worker` |
 | SQS queue | `arn:aws:sqs:ap-southeast-1:111122223333:mail-dispatch-lab` | `shipping-worker`, `mail-worker` |
 
-ARN và các định danh trên là dữ liệu giả định. Trong hệ thống thật, lấy định danh từ nguồn quản lý tài nguyên đã được xác nhận, tránh gõ lại từ trí nhớ.
+The ARN and identifiers above are hypothetical data. In real systems, pull identifiers from verified resource management sources rather than typing from memory.
 
-### 3.2. Phân biệt tên ứng dụng với định danh client
+### 3.2. Distinguish Application Names from Client Identifiers
 
-Một service có thể chạy nhiều replica, mở nhiều connection hoặc dùng nhiều client ID. Ngược lại, một tiến trình có thể consume nhiều topic hoặc publish nhiều queue.
+One service may run multiple replicas, open multiple connections, or use multiple client IDs. Conversely, one process may consume multiple topics or publish to multiple queues.
 
-Không đồng nhất các giá trị sau:
+Do not conflate the following values:
 
 ```text
 service name
@@ -95,7 +95,7 @@ queue name
 team handle
 ```
 
-Ví dụ:
+Example:
 
 ```text
 Service:        order-router
@@ -104,15 +104,15 @@ Pod:            order-router-7f9c8b6d5-x2abc
 Team:           commerce
 ```
 
-Pod đổi sau deploy nhưng danh tính service vẫn ổn định. Consumer group có thể giữ nguyên để tiếp tục cùng nghĩa vụ đọc. Đội sở hữu được quản lý bằng metadata, không nên suy bằng cách cắt chuỗi từ tên pod.
+Pods rotate across deploys while service identity stays stable. Consumer groups persist to maintain the same consumption obligation. Owning teams are managed via metadata, never inferred by slicing substrings off a pod name.
 
-Một bảng ánh xạ nhỏ nhưng chính xác hữu ích hơn việc gắn mọi đối tượng cùng tên “orders” rồi coi chúng đã được liên kết.
+A small, accurate mapping table is far more useful than naming everything "orders" and treating them as linked.
 
-## 4. Chuẩn hóa danh tính ứng dụng qua metrics, logs và traces
+## 4. Standardize Application Identity Across Metrics, Logs, and Traces
 
-Unified Service Tagging của Datadog sử dụng `env`, `service` và `version` để tạo bối cảnh nhất quán giữa các loại telemetry. Đối với ứng dụng dùng Datadog tracer, các biến thường dùng là `DD_ENV`, `DD_SERVICE` và `DD_VERSION`; cách cấu hình phụ thuộc môi trường chạy. [Unified Service Tagging](https://docs.datadoghq.com/getting_started/tagging/unified_service_tagging/).
+Datadog's Unified Service Tagging uses `env`, `service`, and `version` to create consistent context across telemetry types. For applications using a Datadog tracer, the standard variables are `DD_ENV`, `DD_SERVICE`, and `DD_VERSION`; configuration method depends on runtime environment. [Unified Service Tagging](https://docs.datadoghq.com/getting_started/tagging/unified_service_tagging/).
 
-Ví dụ cho `shipping-worker`:
+Example for `shipping-worker`:
 
 ```text
 DD_ENV=lab
@@ -120,19 +120,19 @@ DD_SERVICE=shipping-worker
 DD_VERSION=lab-2026-11-29
 ```
 
-Các nguyên tắc đặt tên trong bài thực hành:
+Naming principles for the lab:
 
-- Giữ tên service phản ánh đơn vị ứng dụng, chẳng hạn `shipping-worker`.
-- Tách môi trường bằng `env` thay vì đặt mọi service thành các tên tùy hứng.
-- Dùng `version` để đối chiếu thay đổi mã giữa các lần triển khai.
-- Giữ tên service trong Catalog khớp danh tính telemetry của ứng dụng cần gắn.
-- Không đặt mọi worker thành `kafka`, `rabbitmq` hoặc `sqs`; đó là công nghệ phụ thuộc, không đủ để phân biệt ứng dụng.
+- Keep service names tied to the application unit, such as `shipping-worker`.
+- Separate environments using `env` rather than inventing ad-hoc service names.
+- Use `version` to correlate code changes across deployments.
+- Keep Catalog service names aligned with the telemetry identity of the service being linked.
+- Never name all workers `kafka`, `rabbitmq`, or `sqs`; those are backing technologies, insufficient to distinguish applications.
 
-Nếu dùng Kubernetes, đặt nhãn chuẩn ở workload và pod template theo hướng dẫn Unified Service Tagging; chỉ đặt biến trong container Agent không bảo đảm ứng dụng đã có cùng danh tính. [Cấu hình tag trong Kubernetes](https://docs.datadoghq.com/getting_started/tagging/unified_service_tagging/).
+On Kubernetes, apply standard labels to workloads and pod templates per the Unified Service Tagging guide; setting variables only on the Agent container does not give applications those identities. [Kubernetes tagging configuration](https://docs.datadoghq.com/getting_started/tagging/unified_service_tagging/).
 
-### 4.1. Tag tài nguyên và tag ứng dụng có vai trò khác nhau
+### 4.1. Resource Tags and Application Tags Serve Different Roles
 
-Các tag tùy quy ước có thể gồm:
+Custom convention tags may include:
 
 ```text
 team:fulfillment
@@ -141,85 +141,85 @@ messaging_cluster:delivery-lab
 domain:commerce
 ```
 
-Đây là ví dụ quy ước của tổ chức, không phải bộ tag được mọi integration tự sinh. Cần kiểm tra nơi phát tag và những metric nào thực sự nhận nó.
+These are organizational conventions, not tags emitted automatically by every integration. Verify where tags are set and which metrics actually receive them.
 
-Không gắn `service:shipping-worker` cho toàn bộ metric của một RabbitMQ cluster có nhiều ứng dụng dùng chung. Cách đó có thể làm mọi lỗi hạ tầng trông như thuộc về một worker. Hãy giữ danh tính hạ tầng riêng, rồi liên kết đến các service sử dụng bằng định danh tài nguyên và quan hệ quan sát được.
+Never attach `service:shipping-worker` to every metric of a shared RabbitMQ cluster used by multiple apps. Doing so makes every infrastructure fault look like it belongs to one worker. Keep infrastructure identities separate, then link to consuming services via resource identifiers and observed relationships.
 
-Tương tự, tag `team:fulfillment` trong một log chỉ là metadata của log đó. Nó không tự tạo một Datadog Team, cập nhật owner trong Catalog hoặc thiết lập người nhận của tất cả monitor.
+Similarly, a `team:fulfillment` tag on a log is merely log metadata. It does not automatically create a Datadog Team, update Catalog ownership, or configure monitor recipients.
 
-### 4.2. Catalog metadata không thay thế cấu hình telemetry
+### 4.2. Catalog Metadata Does Not Replace Telemetry Configuration
 
-Một entity có `metadata.owner: fulfillment` không có nghĩa mọi metrics của ứng dụng tự được thêm tag `team:fulfillment`. Cần quản lý cả hai đầu:
+An entity with `metadata.owner: fulfillment` does not automatically add `team:fulfillment` to every metric emitted by the app. Both sides must be managed:
 
 ```text
-Cấu hình ứng dụng/Agent/cloud tags → danh tính và tag telemetry
-Catalog definition                → metadata và quan hệ được khai báo
-Teams                             → nhóm người và thông tin liên hệ
-Monitor routing                   → người nhận thông báo
+App / Agent / cloud tag config -> telemetry identities and tags
+Catalog definition             -> declared metadata and relationships
+Teams                          -> people groups and contact channels
+Monitor routing                -> alert recipients
 ```
 
-Kiểm tra từng liên kết bằng dữ liệu thật. Nếu bộ lọc team thấy service trong Catalog nhưng không thấy log, đừng kết luận hệ thống thiếu logs trước khi kiểm tra tag và query.
+Verify each link with live data. If a team filter shows the service in Catalog yet shows zero logs, check tags and queries before concluding the system has no logs.
 
-## 5. Liên kết Kafka với producer, consumer và owner
+## 5. Link Kafka to Producers, Consumers, and Owners
 
-### 5.1. Thu metrics và quan sát quan hệ là hai bước
+### 5.1. Collecting Metrics and Observing Relationships Are Two Steps
 
-Kafka Consumer integration thu offset và lag theo consumer group; việc này cung cấp tiến triển đọc nhưng không thay thế toàn bộ instrumentation ứng dụng. Cần biết service nào sử dụng group và topic nào thuộc phạm vi. [Kafka Consumer integration](https://docs.datadoghq.com/integrations/kafka-consumer/).
+The Kafka Consumer integration collects offsets and lag by consumer group; this gives reading progress without replacing application instrumentation. You still need to know which service uses each group and which topics belong in scope. [Kafka Consumer integration](https://docs.datadoghq.com/integrations/kafka-consumer/).
 
-Đối với lab:
+For the lab:
 
 ```text
 orders-api
-  produce → commerce-lab / orders.created
+  produce -> commerce-lab / orders.created
 
 order-router
-  consume → commerce-lab / orders.created
-  group   → shipping-router
+  consume -> commerce-lab / orders.created
+  group   -> shipping-router
 ```
 
-Sau khi có dữ liệu, xác nhận cùng cluster, topic và group trong biểu đồ lag. Nếu tên group tình cờ giống tên service, vẫn lưu ánh xạ đó theo cấu hình triển khai; không biến sự giống tên thành quy tắc toàn hệ thống.
+Once data flows, confirm the same cluster, topic, and group in lag charts. Even if a group name happens to match a service name, record that mapping from deployment configs rather than turning name coincidence into a system-wide assumption.
 
-Có thể nhiều group đọc cùng topic:
+Multiple groups can read the same topic:
 
-| Group | Service | Owner ứng dụng | Ý nghĩa |
+| Group | Service | Application owner | Purpose |
 | --- | --- | --- | --- |
-| `shipping-router` | `order-router` | commerce | Chuyển đơn hàng sang xử lý giao hàng |
-| `sales-reporting` | `report-worker` | analytics | Cập nhật báo cáo |
-| `fraud-screening` | `risk-worker` | risk | Kiểm tra rủi ro |
+| `shipping-router` | `order-router` | `commerce` | Routes orders to shipping processing |
+| `sales-reporting` | `report-worker` | `analytics` | Updates reporting |
+| `fraud-screening` | `risk-worker` | `risk` | Checks fraud risk |
 
-Một cảnh báo lag của `sales-reporting` nên bắt đầu ở đội analytics. Đội quản trị broker vẫn có vai trò khi bằng chứng cho thấy lỗi nền tảng chung. Cùng topic không đồng nghĩa cùng trách nhiệm xử lý cho mọi group.
+A lag alert on `sales-reporting` should start with the `analytics` team. The broker administration team still gets involved when evidence points to a shared platform fault. Sharing a topic does not mean sharing remediation ownership across all groups.
 
-### 5.2. Dùng DSM hoặc Kafka Console khi phù hợp
+### 5.2. Use DSM or Kafka Console When Appropriate
 
-DSM instrument client produce/consume để quan sát luồng dữ liệu. Với Kafka, context được truyền qua header và khả năng hỗ trợ phụ thuộc SDK/thư viện. Kiểm tra ma trận thực tế trước khi kỳ vọng topology và metrics đầy đủ. [DSM cho Kafka](https://docs.datadoghq.com/data_streams/setup/technologies/kafka/).
+DSM instruments produce/consume clients to observe data flow. For Kafka, context travels via headers and support depends on SDK/library versions. Check the actual compatibility matrix before expecting full topology and metrics. [DSM for Kafka](https://docs.datadoghq.com/data_streams/setup/technologies/kafka/).
 
-Kafka Console có phần Producers và Consumers trên từng topic; thông tin service có thể hiển thị owner, repository, người trực và kênh liên hệ lấy từ Catalog. Đây là một đường đi hữu ích từ topic có vấn đề đến đội ứng dụng. [Kafka Console](https://docs.datadoghq.com/data_streams/kafka/).
+Kafka Console includes Producers and Consumers views per topic; service details can surface owner, repository, on-call, and contact links pulled from Catalog. This offers a direct path from an unhealthy topic to the application team. [Kafka Console](https://docs.datadoghq.com/data_streams/kafka/).
 
-Một lần kiểm chứng liên kết nên đi theo thứ tự:
+A link verification sequence should proceed in order:
 
-1. Mở đúng cluster/topic.
-2. Chọn thời gian có lưu lượng đã biết.
-3. Xác nhận service producer và consumer phù hợp.
-4. Đối chiếu group trong metrics với cấu hình của consumer.
-5. Mở service tương ứng trong Catalog.
-6. Kiểm tra owner và runbook.
-7. Mở logs/traces ở cùng khoảng thời gian để điều tra.
+1. Open the right cluster/topic.
+2. Select a time window with known traffic.
+3. Confirm the matching producer and consumer services.
+4. Cross-check the group in metrics with the consumer's config.
+5. Open the corresponding service in Catalog.
+6. Verify owner and runbook.
+7. Open logs/traces in the same time window to investigate.
 
-Nếu một service chưa xuất hiện, kiểm tra instrumentation trước khi sửa metadata owner. Owner đúng không sinh ra một hoạt động consume chưa được quan sát.
+If a service is missing, check instrumentation before editing owner metadata. Having the right owner will not materialize an unobserved consume operation.
 
-### 5.3. Tách quyền quan sát khỏi thao tác dữ liệu
+### 5.3. Separate Observation Permissions from Data Operations
 
-Quan sát offset, metrics và metadata khác với đọc payload, tạo hoặc xóa topic. Không mở thêm quyền thao tác chỉ để làm đường liên kết owner hoạt động. Kafka Console có các khả năng quản lý riêng; áp dụng đúng yêu cầu và quyền cho phần sử dụng. [Thiết lập Kafka Console](https://docs.datadoghq.com/data_streams/kafka/setup/).
+Observing offsets, metrics, and metadata differs from reading payloads or creating/deleting topics. Never grant extra operational permissions just to make owner linkage work. Kafka Console exposes dedicated management actions; apply the exact requirements and permissions needed for what you enable. [Kafka Console setup](https://docs.datadoghq.com/data_streams/kafka/setup/).
 
-Trong lab của bài học, chỉ cần xác nhận topic, service và owner. Không cần đọc toàn bộ bản tin hoặc thực hiện reset offset để chứng minh đã liên kết thành công.
+In this lesson's lab, you only need to confirm topic, service, and owner. There is no need to read full message payloads or reset offsets to prove linkage succeeded.
 
-## 6. Liên kết RabbitMQ theo exchange, queue và virtual host
+## 6. Link RabbitMQ by Exchange, Queue, and Virtual Host
 
-### 6.1. Producer publish vào exchange, consumer nhận từ queue
+### 6.1. Producers Publish to Exchanges, Consumers Read from Queues
 
-Trong AMQP 0-9-1, exchange định tuyến bản tin theo loại exchange và binding. Vì thế, khi tìm producer của queue, có thể cần đi qua exchange và quy tắc routing thay vì tìm ứng dụng gọi trực tiếp tên queue. [RabbitMQ: Exchanges](https://www.rabbitmq.com/docs/exchanges).
+In AMQP 0-9-1, exchanges route messages according to exchange type and bindings. Thus, finding a queue's producer often requires tracing through the exchange and routing rules rather than looking for an app calling the queue name directly. [RabbitMQ: Exchanges](https://www.rabbitmq.com/docs/exchanges).
 
-Ví dụ lab:
+Lab example:
 
 ```text
 Publisher service: order-router
@@ -228,19 +228,19 @@ Virtual host:      /commerce
 Exchange:          orders.events
 Routing key:       order.ship
 
-Binding đích:      shipping.jobs
+Target binding:    shipping.jobs
 Consumer service:  shipping-worker
 ```
 
-Nếu queue không nhận bản tin, các câu hỏi gồm: ứng dụng còn publish không, exchange/vhost có đúng không, binding có khớp không và có lỗi publish không? Chỉ nhìn số consumer của queue chưa đủ để kiểm tra đường producer.
+If a queue stops receiving messages, questions include: is the app still publishing, are exchange/vhost right, do bindings match, and are there publish errors? Looking only at queue consumer counts cannot verify the producer side.
 
-Nếu một exchange fanout phát sang nhiều queue, cần giữ từng nhánh và owner riêng. Độ trễ của nhánh gửi báo cáo không nhất thiết đại diện cho nhánh xử lý giao hàng.
+If a fanout exchange routes to multiple queues, track each branch and owner separately. Latency on a reporting branch does not necessarily represent the shipping branch.
 
-### 6.2. Bổ sung metric queue chi tiết khi cần
+### 6.2. Add Detailed Queue Metrics When Needed
 
-Datadog RabbitMQ integration hỗ trợ thu metrics qua Prometheus plugin hoặc Management plugin. Tập metric và cấu hình phụ thuộc phương thức được chọn; kiểm tra nguồn và tag trước khi ghép với dữ liệu ứng dụng. [RabbitMQ integration](https://docs.datadoghq.com/integrations/rabbitmq/).
+The Datadog RabbitMQ integration supports metric collection via the Prometheus plugin or Management plugin. Available metrics and configuration depend on the chosen method; check sources and tags before joining with application telemetry. [RabbitMQ integration](https://docs.datadoghq.com/integrations/rabbitmq/).
 
-Ví dụ cấu hình Prometheus cho lab đã bật và cấp đường truy cập endpoint:
+Example Prometheus config for an enabled lab with reachable endpoint:
 
 ```yaml
 # conf.d/rabbitmq.d/conf.yaml
@@ -255,30 +255,30 @@ instances:
       - messaging_cluster:delivery-lab
 ```
 
-Datadog đề xuất các family này cho việc hiển thị chi tiết queue/exchange với DSM. Đây là mẫu lab, không thay thế cấu hình TLS, xác thực hoặc giới hạn mạng của môi trường thực. [DSM cho RabbitMQ](https://docs.datadoghq.com/data_streams/setup/technologies/rabbitmq/).
+Datadog recommends these families for detailed queue/exchange visibility with DSM. This is a lab sample and does not replace TLS, authentication, or network controls in real environments. [DSM for RabbitMQ](https://docs.datadoghq.com/data_streams/setup/technologies/rabbitmq/).
 
-Khi thu thập, chỉ mở phạm vi cần thiết. Một endpoint chi tiết có thể tạo nhiều dữ liệu hơn endpoint tổng hợp; cần theo dõi tài nguyên collector và số series sau khi bật.
+When collecting, enable only the scope needed. Detailed endpoints can emit far more data than aggregated endpoints; monitor collector resources and series counts after enabling.
 
-### 6.3. Đọc ready, unacknowledged và consumer trong bối cảnh ứng dụng
+### 6.3. Read Ready, Unacknowledged, and Consumers in Application Context
 
-| Quan sát | Giả thuyết ban đầu | Liên kết cần mở |
+| Observation | Initial hypothesis | Link to open |
 | --- | --- | --- |
-| Queue có dữ liệu chờ, không có consumer mong đợi | Worker không hoạt động hoặc kết nối sai đích | Service, deployment, lỗi kết nối và owner |
-| Dữ liệu chưa ack tăng | Consumer nhận dữ liệu nhưng chưa hoàn tất/ack | Trace/log xử lý, downstream và chính sách ack |
-| Một nhánh không nhận dữ liệu sau deploy router | Routing hoặc nội dung publish thay đổi | Producer service, exchange/binding và thay đổi phiên bản |
-| Nhiều queue cùng bị ảnh hưởng, node có lỗi | Khả năng nền tảng chung | Đội messaging platform và metrics node |
+| Queue has ready messages, missing expected consumers | Worker down or connected to wrong target | Service, deployment, connection errors, and owner |
+| Unacknowledged messages growing | Consumer receives messages but fails to finish/ack | Processing traces/logs, downstream, and ack policy |
+| One branch stops receiving after router deploy | Routing or publish payload changed | Producer service, exchange/bindings, and version diff |
+| Multiple queues impacted, node errors present | Shared platform issue | Messaging platform team and node metrics |
 
-RabbitMQ phân biệt hoạt động nhận dữ liệu với acknowledgement; cách consumer xử lý và giới hạn delivery ảnh hưởng ý nghĩa số liệu. Đừng dùng một connection name làm bằng chứng duy nhất về owner của mọi tác vụ. [RabbitMQ: Consumers](https://www.rabbitmq.com/docs/consumers).
+RabbitMQ separates message delivery from acknowledgment; consumer handling and delivery limits alter metric semantics. Never treat a connection name as sole proof of task ownership. [RabbitMQ: Consumers](https://www.rabbitmq.com/docs/consumers).
 
-Để điều tra đúng, gắn tên service ứng dụng bằng instrumentation hoặc metadata có kiểm soát, rồi đối chiếu với vhost và queue thực tế. Trên broker dùng chung, tên người dùng kết nối có thể là tài khoản kỹ thuật chung, không phải tên đội nghiệp vụ.
+For accurate investigation, attach application service names via instrumentation or controlled metadata, then correlate with actual vhost and queue. On shared brokers, the connecting username may be a shared technical account rather than a business team name.
 
-## 7. Liên kết Amazon SQS theo tài khoản, region và queue
+## 7. Link Amazon SQS by Account, Region, and Queue
 
-### 7.1. Cloud integration cung cấp góc nhìn tài nguyên
+### 7.1. Cloud Integrations Provide the Resource View
 
-Tích hợp Amazon SQS của Datadog sử dụng AWS integration và cần bật SQS trong phạm vi thu metric. Quyền đọc tag tài nguyên cũng cần được cấu hình để lấy custom tags của queue. [Amazon SQS integration](https://docs.datadoghq.com/integrations/amazon_sqs/).
+Datadog's Amazon SQS integration uses the AWS integration and requires enabling SQS metric collection. Resource-tag read permissions must also be configured to pull custom queue tags. [Amazon SQS integration](https://docs.datadoghq.com/integrations/amazon_sqs/).
 
-Queue có thể mang các tag AWS do tổ chức quản lý, ví dụ:
+Queues can carry organization-managed AWS tags, for example:
 
 ```text
 env=lab
@@ -286,11 +286,11 @@ team=engagement
 pipeline=order-delivery
 ```
 
-AWS hỗ trợ tag để nhận diện mục đích, môi trường và owner của SQS queue. Khi đưa sang Datadog, kiểm tra dữ liệu tag đã được thu và giá trị có khớp quy ước hay không. [Amazon SQS queue tags](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-queue-tags.html).
+AWS supports tags to identify an SQS queue's purpose, environment, and owner. When synced to Datadog, check that tag data arrived and values match conventions. [Amazon SQS queue tags](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-queue-tags.html).
 
-Tag tài nguyên mô tả queue. Nó không chứng minh mọi service cùng đội đó đang sử dụng queue, cũng không suy ra danh tính producer từ một metric tổng hợp.
+Resource tags describe the queue. They do not prove every service in that team uses the queue, nor do they identify producers from an aggregate metric.
 
-Ví dụ:
+Example:
 
 ```text
 Queue:    mail-dispatch-lab
@@ -301,56 +301,56 @@ Consumer: mail-worker
 Owner:    engagement
 ```
 
-Trong ví dụ này, producer thuộc đội fulfillment nhưng queue và consumer thuộc engagement. Nếu đặt mọi queue tag theo đội của producer, trách nhiệm của đội xử lý email sẽ bị che khuất.
+In this example, the producer belongs to `fulfillment`, while the queue and consumer belong to `engagement`. Tagging every queue with the producer's team would obscure the email team's responsibility.
 
-### 7.2. Metrics SQS không phải danh sách ứng dụng
+### 7.2. SQS Metrics Are Not an Application Inventory
 
-Các metric như số bản tin visible, not visible và tuổi bản tin cũ nhất mô tả trạng thái queue. Nhiều giá trị SQS mang tính xấp xỉ; chúng không tự liệt kê service đang gửi/nhận hay chứng minh công việc nghiệp vụ đã thành công. [CloudWatch metrics cho SQS](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-available-cloudwatch-metrics.html).
+Metrics such as visible messages, not-visible messages, and age of oldest message describe queue state. Many SQS metrics are approximate; they do not list sending/receiving services or prove business work succeeded. [CloudWatch metrics for SQS](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-available-cloudwatch-metrics.html).
 
-Để liên kết đến ứng dụng:
+To link to applications:
 
-1. Đối chiếu queue ARN/URL trong cấu hình triển khai với queue đang có metrics.
-2. Instrument SDK client hoặc đường xử lý được hỗ trợ.
-3. Kiểm tra service producer và consumer trong DSM/traces.
-4. Lưu owner, runbook và nghĩa vụ xử lý DLQ trong Catalog hoặc nguồn quản lý metadata.
-5. Xác minh người trực đi từ queue đến đúng service được.
+1. Match the queue ARN/URL in deployment configs to the queue emitting metrics.
+2. Instrument the SDK client or supported processing path.
+3. Verify producer and consumer services in DSM/traces.
+4. Record owner, runbook, and DLQ handling obligations in Catalog or metadata management.
+5. Verify an on-call responder can trace from queue to the right service.
 
-Một IAM role có quyền `SendMessage` là bằng chứng quyền, chưa chứng minh ứng dụng thực sự gửi trong khoảng thời gian đang xem. Cấu hình có endpoint cũng chưa chứng minh code path đó đang được chạy.
+An IAM role with `SendMessage` permission proves capability, not that the application actually sent messages during the window under review. Having an endpoint in config also does not prove that code path ran.
 
-### 7.3. Context SQS và DLQ cần có chủ đích
+### 7.3. SQS Context and DLQs Require Explicit Ownership
 
-DSM dùng một message attribute để truyền context qua SQS. Tài liệu hiện yêu cầu dành chỗ trong giới hạn attribute của bản tin; kiểm tra tương thích SDK và đường Lambda riêng nếu có. [DSM cho SQS](https://docs.datadoghq.com/data_streams/setup/technologies/sqs/).
+DSM uses a message attribute to carry context over SQS. Documentation currently requires leaving room within message attribute limits; check SDK compatibility and separate Lambda paths if applicable. [DSM for SQS](https://docs.datadoghq.com/data_streams/setup/technologies/sqs/).
 
-Khi một bridge đọc RabbitMQ rồi phát sang SQS, việc tạo bản tin mới cần giữ liên kết context theo instrumentation được hỗ trợ. Không mặc định sao chép payload là đã truyền đầy đủ thông tin luồng.
+When a bridge reads RabbitMQ and emits to SQS, creating the new message must preserve context linkage per supported instrumentation. Do not assume copying the payload transfers full stream context.
 
-DLQ cần được ghi như một tài nguyên có trách nhiệm xử lý cụ thể:
+DLQs must be documented as resources with explicit handling responsibility:
 
-| Câu hỏi | Ví dụ trả lời của lab |
+| Question | Lab answer example |
 | --- | --- |
-| Queue nguồn nào có thể chuyển sang DLQ? | `mail-dispatch-lab` |
-| Đội nhận cảnh báo DLQ? | engagement |
-| Ai quyết định replay? | Owner ứng dụng sau khi phân loại lỗi |
-| Đội hạ tầng hỗ trợ gì? | Quyền, cấu hình tài nguyên và thu thập metrics |
-| Kết quả cần kiểm chứng sau replay? | Không còn lỗi cũ và không tạo kết quả trùng ngoài chính sách |
+| Which source queue can route to this DLQ? | `mail-dispatch-lab` |
+| Which team receives DLQ alerts? | `engagement` |
+| Who decides when to replay? | Application owner after triaging failures |
+| What does the infra team support? | Permissions, resource configuration, and metric collection |
+| What must be verified after replay? | Old errors gone and no duplicate outcomes beyond policy |
 
-Đừng chuyển toàn bộ trách nhiệm DLQ cho đội cloud chỉ vì tài nguyên chạy trên AWS. Nguyên nhân có thể là nội dung dữ liệu hoặc logic consumer.
+Never push all DLQ responsibility onto the cloud team merely because the resource runs on AWS. The root cause may lie in payload contents or consumer logic.
 
-## 8. Bật DSM cho các service trong luồng
+## 8. Enable DSM for Services in the Flow
 
-### 8.1. Chọn phiên bản theo ngôn ngữ và thư viện
+### 8.1. Choose Versions by Language and Library
 
-Trước khi triển khai, lập ma trận nhỏ:
+Before deploying, build a small matrix:
 
-| Service | Vai trò | Thư viện messaging | Cần kiểm tra |
+| Service | Role | Messaging libraries | What to verify |
 | --- | --- | --- | --- |
-| `orders-api` | Kafka producer | Kafka client thực tế | Hỗ trợ produce và context |
-| `order-router` | Kafka consumer, RabbitMQ producer | Hai thư viện client | Cả hai đầu và xử lý giữa chúng |
-| `shipping-worker` | RabbitMQ consumer, SQS producer | AMQP và AWS SDK | Quan hệ consume→produce |
-| `mail-worker` | SQS consumer | AWS SDK hoặc runtime Lambda | Đường xử lý được hỗ trợ |
+| `orders-api` | Kafka producer | Actual Kafka client | Produce and context support |
+| `order-router` | Kafka consumer, RabbitMQ producer | Both client libraries | Both ends and handoff between them |
+| `shipping-worker` | RabbitMQ consumer, SQS producer | AMQP and AWS SDK | Consume→produce linkage |
+| `mail-worker` | SQS consumer | AWS SDK or Lambda runtime | Supported processing path |
 
-Một service có nhiều công nghệ phải đáp ứng yêu cầu của từng thư viện. “Ứng dụng dùng Java” hoặc “đã thấy APM” chưa đủ để kết luận mọi đường messaging đều được tự động instrument.
+A service spanning multiple technologies must satisfy every library's requirements. "The app uses Java" or "APM already shows up" is not enough to conclude every messaging hop is auto-instrumented.
 
-Ví dụ một dịch vụ Java chạy thường trực trong lab, đã có Agent khả dụng và tracer tương thích:
+Example for a long-running Java service in the lab, with an available Agent and compatible tracer:
 
 ```bash
 export DD_ENV=lab
@@ -362,71 +362,71 @@ export DD_TRACE_REMOVE_INTEGRATION_SERVICE_NAMES_ENABLED=true
 java -javaagent:/opt/datadog/dd-java-agent.jar -jar order-router.jar
 ```
 
-Lặp lại với danh tính riêng cho các service còn lại. Tài liệu DSM cho Java mô tả hai cờ bật DSM và ma trận thư viện; kiểm tra phiên bản thực tế trước khi áp dụng. [Thiết lập DSM cho Java](https://docs.datadoghq.com/data_streams/setup/language/java/).
+Repeat with distinct identities for the remaining services. The Java DSM documentation details both DSM enablement flags and the library matrix; verify actual versions before applying. [Setup DSM for Java](https://docs.datadoghq.com/data_streams/setup/language/java/).
 
-Không chép mẫu chạy JVM này vào Lambda hoặc runtime khác rồi kỳ vọng tương đương. Dùng hướng dẫn đúng môi trường; việc hỗ trợ producer/consumer trong tiến trình thường trực không tự bao hàm mọi đường serverless.
+Do not copy this JVM launch pattern into Lambda or another runtime and expect identical behavior. Follow environment-specific guides; producer/consumer support in long-running processes does not automatically cover every serverless path.
 
-### 8.2. Context phải đi qua cầu nối
+### 8.2. Context Must Cross the Bridge
 
-Đối với `order-router`, cần kiểm tra:
+For `order-router`, check:
 
 ```text
 Kafka consume
-    → context xử lý của order-router
-    → RabbitMQ produce
+    -> order-router processing context
+    -> RabbitMQ produce
 ```
 
-Nếu ứng dụng chuyển công việc sang một thread pool hoặc lưu vào bảng trung gian rồi một tiến trình khác phát tiếp, quan hệ tự động có thể thiếu. Khi đó cần kiểm tra hỗ trợ của framework và manual instrumentation nếu được yêu cầu; không tự đặt một trace ID mới rồi gọi đó là cùng một pathway.
+If the application passes work to a thread pool or persists to an intermediate table for another process to publish later, automatic linkage may break. Check framework support and use manual instrumentation if required; never invent a new trace ID and claim it is the same pathway.
 
-DSM có thể hiển thị đường đi không đầy đủ khi một phía chưa được instrument; phạm vi `partial_edge` khác với đường đầy đủ. Vì thế, một cạnh có mặt trên topology không đồng nghĩa đã đo được toàn bộ chuỗi đến kết quả cuối. [DSM metrics và pathway tags](https://docs.datadoghq.com/data_streams/metrics_and_tags/).
+DSM can show incomplete paths when one side lacks instrumentation; `partial_edge` scope differs from a full path. Thus, an edge appearing on topology does not mean the entire chain to final outcomes has been measured. [DSM metrics and pathway tags](https://docs.datadoghq.com/data_streams/metrics_and_tags/).
 
-Một APM trace riêng lẻ cũng không phải bản ghi kiểm toán mọi bản tin. Khi thiếu trace, tiếp tục đối chiếu metrics, logs và dữ liệu nghiệp vụ; cần biết chính sách thu thập và lưu giữ đang áp dụng.
+An isolated APM trace is also not an audit log of every message. When traces are absent, continue cross-checking metrics, logs, and business data; know your active collection and retention policies.
 
-### 8.3. Xác minh bằng hoạt động có kiểm soát
+### 8.3. Verify with Controlled Activity
 
-Tạo một ít dữ liệu thử hợp lệ trong lab, rồi kiểm tra mỗi chặng:
+Generate a small batch of valid test data in the lab, then check each hop:
 
-| Chặng | Bằng chứng tối thiểu |
+| Hop | Minimum evidence |
 | --- | --- |
-| API → Kafka | Producer service đúng, topic/cluster đúng, lưu lượng xuất hiện |
-| Kafka → router | Consumer service và group đúng, có hoạt động xử lý |
-| Router → RabbitMQ | Exchange/vhost đúng, nhánh đích nhận bản tin |
-| RabbitMQ → worker | Queue đúng, consumer xử lý và tạo kết quả |
-| Worker → SQS | Account/region/queue đúng, có send hoạt động |
-| SQS → mail worker | Consumer nhận và hoàn tất theo tiêu chí lab |
+| API → Kafka | Correct producer service, topic/cluster, traffic visible |
+| Kafka → router | Correct consumer service and group, processing activity visible |
+| Router → RabbitMQ | Correct exchange/vhost, target branch receives messages |
+| RabbitMQ → worker | Correct queue, consumer processes and creates outcomes |
+| Worker → SQS | Correct account/region/queue, send activity visible |
+| SQS → mail worker | Consumer receives and completes per lab criteria |
 
-Nếu đoạn nào thiếu, ghi rõ đoạn thiếu thay vì vẽ thêm cạnh cho sơ đồ trông hoàn chỉnh. Dữ liệu thực nghiệm phải là căn cứ cho quan hệ “đang hoạt động”.
+If any hop is missing, document the gap rather than drawing extra edges to make diagrams look complete. Experimental data must ground any claim that a relationship is "active."
 
-## 9. Khai báo ownership trong Catalog
+## 9. Declare Ownership in Catalog
 
-### 9.1. Chọn đội theo trách nhiệm có thể thực hiện
+### 9.1. Assign Teams by Actionable Responsibility
 
-Trong ví dụ:
+In the example:
 
-| Thành phần | Owner ứng dụng/dữ liệu | Đội hỗ trợ nền tảng |
+| Component | App/data owner | Platform support team |
 | --- | --- | --- |
-| `orders-api`, hợp đồng sự kiện đơn hàng | commerce | application-platform |
-| `order-router` | commerce | application-platform |
-| Kafka cluster | streaming-platform | cloud-platform |
-| RabbitMQ queue `shipping.jobs`, `shipping-worker` | fulfillment | messaging-platform |
-| SQS `mail-dispatch-lab`, `mail-worker` | engagement | cloud-platform |
+| `orders-api`, order event contract | `commerce` | `application-platform` |
+| `order-router` | `commerce` | `application-platform` |
+| Kafka cluster | `streaming-platform` | `cloud-platform` |
+| RabbitMQ queue `shipping.jobs`, `shipping-worker` | `fulfillment` | `messaging-platform` |
+| SQS `mail-dispatch-lab`, `mail-worker` | `engagement` | `cloud-platform` |
 
-Owner là đội có trách nhiệm quyết định và phối hợp xử lý cho phạm vi đó. Đội nền tảng không thay thế owner logic nghiệp vụ; owner ứng dụng cũng không phải người duy nhất chịu trách nhiệm cho mọi lỗi phần cứng hoặc quyền cloud.
+The owner is the team responsible for decisions and coordinating remediation for that scope. Platform teams do not replace business-logic owners; application owners are not solely responsible for every hardware fault or cloud IAM issue.
 
-Datadog khuyến nghị liên kết entity với Teams đã tồn tại, dùng một owner chính và thêm owner bổ sung khi cần. Team handle trong metadata phải khớp nhóm thực. [Định nghĩa ownership cho Catalog](https://docs.datadoghq.com/internal_developer_portal/catalog/set_up/ownership/).
+Datadog recommends linking entities to existing Teams, setting one primary owner and additional owners as needed. Team handles in metadata must match real teams. [Catalog ownership setup](https://docs.datadoghq.com/internal_developer_portal/catalog/set_up/ownership/).
 
-### 9.2. Ví dụ Catalog v3 cho service và queue
+### 9.2. Catalog v3 Example for Services and Queues
 
-Catalog v3 hỗ trợ các entity như service, queue và system cùng quan hệ khai báo. Mẫu dưới dùng schema v3; không trộn các field v2 như `dd-service` và `schema-version` vào cùng một definition. Kiểm tra khả năng hỗ trợ schema trên Datadog site đang dùng. [Catalog Entity Model](https://docs.datadoghq.com/internal_developer_portal/catalog/entity_model/).
+Catalog v3 supports entities such as service, queue, and system along with declared relationships. The sample below uses the v3 schema; do not mix v2 fields like `dd-service` and `schema-version` into the same definition. Verify schema support on your Datadog site. [Catalog Entity Model](https://docs.datadoghq.com/internal_developer_portal/catalog/entity_model/).
 
-Ví dụ tài liệu định nghĩa, minh họa để người học nhập vào luồng quản lý metadata đã chọn:
+Illustrative definition document for learners to enter via their chosen metadata workflow:
 
 ```yaml
 apiVersion: v3
 kind: service
 metadata:
   name: shipping-worker
-  description: Xu ly giao hang va phat yeu cau thong bao
+  description: Handle shipping jobs and emit notification requests
   owner: fulfillment
   additionalOwners:
     - name: application-platform
@@ -450,7 +450,7 @@ apiVersion: v3
 kind: queue
 metadata:
   name: shipping-jobs-delivery
-  description: RabbitMQ shipping.jobs trong delivery-lab va vhost /commerce
+  description: RabbitMQ shipping.jobs in delivery-lab and vhost /commerce
   owner: fulfillment
   additionalOwners:
     - name: messaging-platform
@@ -462,7 +462,7 @@ apiVersion: v3
 kind: queue
 metadata:
   name: mail-dispatch-sqs
-  description: SQS mail-dispatch-lab trong tai khoan va region cua lab
+  description: SQS mail-dispatch-lab in lab account and region
   owner: engagement
   additionalOwners:
     - name: cloud-platform
@@ -471,52 +471,52 @@ spec:
   type: sqs
 ```
 
-Các đội và URL trên là ví dụ; không phải liên hệ có thật. Mẫu metadata dùng `owner`, `additionalOwners` và `links` theo schema; `dependsOn` tham chiếu entity mà service phụ thuộc. [Schema metadata](https://raw.githubusercontent.com/DataDog/schema/main/service-catalog/v3/metadata.schema.json), [Schema service](https://raw.githubusercontent.com/DataDog/schema/main/service-catalog/v3/service.schema.json), [Schema queue](https://raw.githubusercontent.com/DataDog/schema/main/service-catalog/v3/queue.schema.json).
+These teams and URLs are examples, not real contacts. The metadata sample uses `owner`, `additionalOwners`, and `links` per schema; `dependsOn` references entities the service depends on. [Metadata schema](https://raw.githubusercontent.com/DataDog/schema/main/service-catalog/v3/metadata.schema.json), [Service schema](https://raw.githubusercontent.com/DataDog/schema/main/service-catalog/v3/service.schema.json), [Queue schema](https://raw.githubusercontent.com/DataDog/schema/main/service-catalog/v3/queue.schema.json).
 
-Trong ví dụ, `shipping-worker` phụ thuộc cả queue đầu vào và queue đầu ra. `dependsOn` biểu thị quan hệ phụ thuộc, không phải mũi tên chiều bản tin. Vai trò produce/consume vẫn phải đọc từ telemetry hoặc tài liệu quan hệ được mô tả rõ.
+In this example, `shipping-worker` depends on both the input queue and the output queue. `dependsOn` expresses dependency, not message flow direction arrows. Produce/consume roles must still come from telemetry or explicit relationship docs.
 
-Tên entity `shipping-jobs-delivery` là định danh logic trong Catalog, còn `shipping.jobs` là tên tài nguyên RabbitMQ. Việc khai báo tên logic không tự tạo cơ chế ghép với mọi metric của queue. Cần giữ đường liên kết đến định danh thật và kiểm chứng khả năng association của sản phẩm đang dùng.
+Entity name `shipping-jobs-delivery` is a logical identifier in Catalog, whereas `shipping.jobs` is the RabbitMQ resource name. Declaring a logical name does not automatically link every queue metric. Maintain links to real identifiers and verify product-level association behavior.
 
-### 9.3. Tạo và quản lý metadata từ một nguồn rõ ràng
+### 9.3. Create and Manage Metadata from a Clear Source of Truth
 
-Có thể tạo entity qua UI hoặc quản lý definition qua tích hợp mã nguồn/API thích hợp. Khi dùng v3, chọn luồng và API dành cho Catalog tương ứng; không lấy ví dụ API v2 rồi gửi nguyên cấu trúc v3. [Tạo Catalog entities](https://docs.datadoghq.com/internal_developer_portal/software_catalog/set_up/create_entities/).
+Entities can be created via the UI or managed via repository integrations or appropriate APIs. When using v3, choose the matching Catalog flow and API; do not take a v2 API example and send a v3 payload unchanged. [Create Catalog entities](https://docs.datadoghq.com/internal_developer_portal/software_catalog/set_up/create_entities/).
 
-Một cách tổ chức thực hành:
+A practical workflow:
 
-1. Xác nhận các Datadog Teams đã tồn tại.
-2. Tạo definition đúng schema.
-3. Nhập bằng nguồn quản lý đã được chọn.
-4. Mở entity, kiểm tra cảnh báo validation nếu có.
-5. Đối chiếu tên service với dữ liệu APM.
-6. Kiểm tra owner, liên hệ, repository và runbook.
-7. Kiểm tra quan hệ queue đã khai báo và quan hệ runtime.
+1. Confirm Datadog Teams exist.
+2. Author definitions matching the schema.
+3. Import using the chosen source of truth.
+4. Open entities and check for validation warnings.
+5. Match service names against APM data.
+6. Verify owners, contacts, repositories, and runbooks.
+7. Cross-check declared queue relationships against runtime behavior.
 
-Nếu metadata được quản lý từ repository, cập nhật theo nguồn đó để tránh lần đồng bộ sau ghi đè thay đổi UI. Đừng để hai hệ thống cùng cập nhật một entity mà không có quy tắc nguồn ưu tiên.
+If metadata is managed in a repository, make updates there so the next sync does not overwrite UI edits. Never let two systems write to the same entity without clear source precedence rules.
 
-### 9.4. Metadata tùy biến không tự tạo tính năng liên kết
+### 9.4. Custom Metadata Does Not Automatically Create Linking Features
 
-Khi tổ chức cần lưu resource ARN hoặc cluster/topic trong một phần mở rộng, phải phân biệt dữ liệu ghi chú với field sản phẩm dùng để association. Schema base mô tả `extensions` là dữ liệu tùy biến và không tự ảnh hưởng tính năng Datadog. [Catalog base entity schema](https://raw.githubusercontent.com/DataDog/schema/main/service-catalog/v3/entity.schema.json).
+When an organization stores resource ARNs or cluster/topic names in extensions, distinguish annotation data from fields the product uses for association. The base schema describes `extensions` as custom metadata that does not automatically affect Datadog features. [Catalog base entity schema](https://raw.githubusercontent.com/DataDog/schema/main/service-catalog/v3/entity.schema.json).
 
-Ví dụ một field tự đặt `extensions.queueArn` chỉ nên được coi là metadata của tổ chức cho đến khi có một cơ chế được hỗ trợ đọc nó. Không dùng tên field nghe hợp lý để khẳng định Datadog sẽ tự nối metrics, owner và topology.
+For example, a custom field `extensions.queueArn` should be treated purely as organizational metadata until a supported mechanism reads it. Never assume a plausible-sounding field name causes Datadog to auto-join metrics, owners, and topology.
 
-## 10. Từ queue đến logs và APM traces
+## 10. From Queue to Logs and APM Traces
 
-### 10.1. Dùng bối cảnh chung trước, rồi tìm sự kiện cụ thể
+### 10.1. Lock Shared Context First, Then Inspect Specific Events
 
-Một đường điều tra tốt:
+A solid investigation path:
 
 ```text
-Queue hoặc topic có dấu hiệu bất thường
-  → chọn service liên quan trong cùng time range
-  → xem deployment/version và lỗi
-  → mở logs hoặc traces
-  → kiểm tra downstream
-  → mở owner/runbook để phối hợp
+Queue or topic shows anomaly
+  -> select related service in the same time range
+  -> inspect deployments/versions and errors
+  -> open logs or traces
+  -> check downstream
+  -> open owner/runbook to coordinate
 ```
 
-Giữ nguyên time range và môi trường khi chuyển màn hình. Nếu chuyển sang Log Explorer với phạm vi rộng toàn tổ chức, một lỗi có cùng tên queue ở staging có thể bị hiểu nhầm là lỗi production.
+Keep time range and environment consistent when switching views. Switching to Log Explorer with an org-wide scope can cause an error on a staging queue of the same name to be mistaken for a production incident.
 
-Ví dụ log ứng dụng tự thiết kế cho lab:
+Example custom application log for the lab:
 
 ```json
 {
@@ -537,11 +537,11 @@ Ví dụ log ứng dụng tự thiết kế cho lab:
 }
 ```
 
-Đây là cấu trúc log minh họa, không phải cam kết mọi tracer đều sinh các attribute đúng tên này. Nên thống nhất tên trường với hệ thống logs đang dùng và có chính sách nội dung phù hợp.
+This is an illustrative log structure, not a guarantee that every tracer emits attributes with these exact names. Align field names with your log pipeline and follow appropriate content policies.
 
-### 10.2. Truy vấn theo attribute và service
+### 10.2. Query by Attributes and Service
 
-Với log đã parse như ví dụ trên:
+With parsed logs as above:
 
 ```text
 service:shipping-worker env:lab
@@ -550,252 +550,252 @@ service:shipping-worker env:lab
 @messaging.destination:shipping.jobs
 ```
 
-`service` là thuộc tính dành riêng, còn attribute tùy chỉnh được tìm bằng tiền tố `@`. Các query minh họa cần khớp tên attribute đã parse thực tế. [Log Search Syntax](https://docs.datadoghq.com/logs/explorer/search_syntax/).
+`service` is a reserved attribute, while custom attributes are queried with the `@` prefix. Illustrative queries must match your actual parsed attribute names. [Log Search Syntax](https://docs.datadoghq.com/logs/explorer/search_syntax/).
 
-Nếu muốn đi từ log đến trace, cấu hình thu logs và correlation ID theo tracer/logger được hỗ trợ. Java tracer có hướng dẫn riêng cho log injection; có ID trong một dòng log cũng chưa bảo đảm trace tương ứng còn được giữ và tìm thấy. [Liên kết Java logs và traces](https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/java/).
+To pivot from logs to traces, configure log collection and correlation ID injection per your supported tracer/logger. The Java tracer has dedicated instructions for log injection; having an ID in a log line still does not guarantee the trace itself was retained and searchable. [Connect Java logs and traces](https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/java/).
 
-Không lấy ID message làm `service` hoặc tag metric để tìm nhanh. ID dùng cho điều tra sự kiện nên ở trường phù hợp trong logs/traces hoặc dữ liệu nghiệp vụ, với phạm vi lưu giữ đã xác định.
+Never use message IDs as `service` or metric tags for quick lookups. Event-level investigation IDs belong in appropriate log/trace fields or business stores with defined retention.
 
-### 10.3. Chỉ kết luận trong phạm vi đã đo
+### 10.3. Conclude Strictly Within Measured Boundaries
 
-Một trace cho thấy `shipping-worker` gọi SQS thành công chứng minh hoạt động gửi trong phạm vi trace đó. Nó chưa chứng minh `mail-worker` đã xử lý thành công hoặc người dùng đã nhận thông báo.
+A trace showing `shipping-worker` calling SQS successfully proves the send operation within that trace. It does not prove `mail-worker` succeeded or that the user received a notification.
 
-Tương tự, owner hiển thị ở service `shipping-worker` cho biết người sở hữu ứng dụng gửi. Nếu lỗi xảy ra khi consumer email xử lý nội dung, cần mở owner `mail-worker` và hợp đồng dữ liệu liên quan thay vì chuyển toàn bộ sự cố về phía gửi.
+Similarly, the owner listed on `shipping-worker` identifies who owns the sending app. If errors occur when the email consumer processes message contents, contact the `mail-worker` owner and review the data contract instead of dumping the whole incident on the sender.
 
-## 11. Ownership phải đi cùng tuyến thông báo cụ thể
+## 11. Ownership Must Connect to Explicit Notification Routes
 
-### 11.1. Phân biệt bốn khái niệm
+### 11.1. Distinguish Four Concepts
 
-| Khái niệm | Mục đích |
+| Concept | Purpose |
 | --- | --- |
-| Tag telemetry | Lọc và đối chiếu dữ liệu |
-| Owner trong Catalog | Ghi nhận trách nhiệm của entity |
-| Datadog Team | Tổ chức thành viên, liên hệ và tài nguyên của đội |
-| Người nhận/rule của monitor | Quy định thông báo đi đâu khi điều kiện xảy ra |
+| Telemetry tags | Filtering and correlating data |
+| Catalog owner | Recording entity responsibility |
+| Datadog Team | Organizing members, contacts, and team resources |
+| Monitor recipients / rules | Defining where alerts go when conditions trigger |
 
-Team handle chỉ phát huy đầy đủ liên kết khi có Team tương ứng được định nghĩa trong Datadog. Một chuỗi tag cùng tên chưa bảo đảm có nhóm người và cấu hình liên hệ hoàn chỉnh. [Datadog Teams](https://docs.datadoghq.com/account_management/teams/).
+A team handle only realizes full linkage when a corresponding Team exists in Datadog. A matching tag string alone does not guarantee a populated group of responders and contact setup. [Datadog Teams](https://docs.datadoghq.com/account_management/teams/).
 
-Không coi thông tin ownership là sự cấp quyền truy cập cloud, quyền đọc payload hoặc quyền sửa broker. Các quyền đó thuộc cơ chế quản lý truy cập tương ứng.
+Never treat ownership metadata as granting cloud access, payload read rights, or broker admin rights. Those permissions belong to their respective access-control systems.
 
-### 11.2. Route theo loại sự cố
+### 11.2. Route by Incident Type
 
-Đối với pipeline lab:
+For the lab pipeline:
 
-| Sự cố | Đội nhận chính | Đội phối hợp khi có bằng chứng |
+| Incident | Primary recipient team | Escalation/partner teams with evidence |
 | --- | --- | --- |
-| Kafka broker/partition mất khả dụng | streaming-platform | cloud-platform, các service bị ảnh hưởng |
-| Lag group `shipping-router` kéo dài | commerce | streaming-platform hoặc downstream |
-| RabbitMQ `shipping.jobs` chờ lâu | fulfillment | messaging-platform, commerce |
-| SQS email tồn và consumer lỗi | engagement | cloud-platform, fulfillment |
-| Lỗi dữ liệu bắt đầu sau thay đổi producer | Owner consumer phối hợp owner hợp đồng | commerce và các bên liên quan |
-| Thu thập metrics bị gián đoạn | Đội vận hành collector/integration | Owner tài nguyên |
+| Kafka broker/partition unavailable | `streaming-platform` | `cloud-platform`, affected services |
+| Prolonged lag on group `shipping-router` | `commerce` | `streaming-platform` or downstream |
+| RabbitMQ `shipping.jobs` waiting long | `fulfillment` | `messaging-platform`, `commerce` |
+| SQS email backlog and consumer errors | `engagement` | `cloud-platform`, `fulfillment` |
+| Data errors starting after producer change | Consumer owner with contract owner | `commerce` and stakeholders |
+| Metric collection disrupted | Collector/integration ops team | Resource owner |
 
-Đây là chính sách ví dụ, không phải quy tắc cố định của Datadog. Tổ chức cần thống nhất người nhận đầu tiên và điều kiện chuyển/escalate trước khi áp dụng.
+This is an example policy, not a built-in Datadog rule. Organizations must agree on first responders and escalation conditions before applying them.
 
-### 11.3. Nội dung cảnh báo phải đủ để hành động
+### 11.3. Alert Content Must Be Actionable
 
-Một thông báo có ích nên chứa:
+A useful notification should contain:
 
 ```text
-Môi trường: lab
-Tài nguyên: delivery-lab / vhost /commerce / queue shipping.jobs
-Triệu chứng: backlog tăng và thời gian chờ vượt mục tiêu đã định nghĩa
-Consumer liên quan: shipping-worker
-Owner ứng dụng: fulfillment
-Owner hạ tầng: messaging-platform
-Bước đầu: kiểm tra worker, lỗi downstream và lưu lượng vào
-Liên kết: dashboard, Catalog entity, runbook
+Environment: lab
+Resource: delivery-lab / vhost /commerce / queue shipping.jobs
+Symptom: backlog rising and wait time exceeded defined target
+Related consumer: shipping-worker
+Application owner: fulfillment
+Infrastructure owner: messaging-platform
+First steps: check worker health, downstream errors, and incoming rate
+Links: dashboard, Catalog entity, runbook
 ```
 
-Đây là mẫu nội dung; thay số đo, điều kiện và URL bằng dữ liệu monitor thực tế. Không ghi “consumer chết” nếu điều kiện chỉ kiểm tra số bản tin chờ.
+This is a content template; replace metrics, conditions, and URLs with live monitor data. Never write "consumer dead" if the condition only checks pending message count.
 
-Datadog hỗ trợ người nhận trực tiếp và notification rules dựa trên điều kiện/tag của thông báo monitor. Owner trong Catalog cần được nối với cấu hình nhận thông báo đã kiểm tra; không mặc định mọi cảnh báo sẽ tự route đúng sau khi thêm owner. [Monitor notifications](https://docs.datadoghq.com/monitors/notify/).
+Datadog supports direct recipients and notification rules driven by monitor conditions/tags. Catalog owners must be wired to tested notification configs; never assume alerts automatically route correctly just because an owner was added. [Monitor notifications](https://docs.datadoghq.com/monitors/notify/).
 
-Thử gửi thông báo trong môi trường được phép để xác minh tuyến nhận. Việc gửi thử chỉ kiểm tra đường thông báo; vẫn cần kiểm tra query, scope và điều kiện đánh giá monitor riêng.
+Send test notifications in an allowed environment to validate routing. Test sends only validate delivery channels; monitor queries, scopes, and evaluation conditions still require separate testing.
 
-## 12. Bài thực hành: hoàn thiện một đường liên kết cho mỗi công nghệ
+## 12. Lab Exercise: Complete One Linkage Path per Technology
 
-### 12.1. Phạm vi lab
+### 12.1. Lab Scope
 
-Sử dụng các tài nguyên lab đã được chuẩn bị hoặc chọn ba nhánh độc lập nếu không có toàn bộ chuỗi. Không bắt buộc dựng Kafka, RabbitMQ và SQS chỉ để tạo một sơ đồ lớn; mục tiêu là chứng minh liên kết cho từng công nghệ có sẵn.
+Use prepared lab resources or pick three independent branches if the full chain is unavailable. You do not need to stand up Kafka, RabbitMQ, and SQS just to draw one big diagram; the goal is to prove linkage for each available technology.
 
-Với mỗi nhánh, ghi lại:
+For each branch, record:
 
-| Trường | Nội dung phải có |
+| Field | Required content |
 | --- | --- |
-| Định danh tài nguyên | Cluster/vhost hoặc account/region/ARN |
-| Môi trường | Lab cụ thể |
-| Producer | Tên service và bằng chứng |
-| Consumer | Tên service; Kafka thêm group |
-| Owner chính | Team thực tế |
-| Hạ tầng hỗ trợ | Đội quản lý nền tảng |
-| Tài liệu | Runbook và repository cần thiết |
-| Dữ liệu điều tra | Metrics, logs/traces sẵn có |
-| Thời gian xác minh | Khoảng thời gian có hoạt động thử |
-| Khoảng trống | Phần chưa instrument hoặc chưa xác nhận |
+| Resource identifier | Cluster/vhost or account/region/ARN |
+| Environment | Specific lab |
+| Producer | Service name and evidence |
+| Consumer | Service name; plus group for Kafka |
+| Primary owner | Actual team |
+| Infrastructure support | Platform managing team |
+| Documentation | Required runbook and repository |
+| Investigation data | Available metrics, logs/traces |
+| Verification window | Time range with test activity |
+| Gaps | Uninstrumented or unverified pieces |
 
-### 12.2. Thực hành với Kafka
+### 12.2. Kafka Practice
 
-1. Chọn một topic và group đã có hoạt động.
-2. Mở metrics hoặc Kafka Console đúng cluster.
-3. Đối chiếu group với service consumer trong cấu hình lab.
-4. Xác minh producer/consumer trên DSM nếu đã được hỗ trợ và bật.
-5. Mở service trong Catalog; kiểm tra owner và runbook.
-6. Ghi một bằng chứng hoạt động và một liên kết đến tài liệu xử lý.
+1. Choose a topic and group with activity.
+2. Open metrics or Kafka Console for the right cluster.
+3. Match the group to the consumer service in lab configs.
+4. Verify producer/consumer in DSM if supported and enabled.
+5. Open the service in Catalog; check owner and runbook.
+6. Record one piece of activity evidence and one link to remediation docs.
 
-Kết quả mong đợi: từ lag của một group có thể tìm được service chịu trách nhiệm và đội xử lý, không cần đoán theo tên topic.
+Expected result: from a group's lag, you can locate the responsible service and team without guessing from topic names.
 
-### 12.3. Thực hành với RabbitMQ
+### 12.3. RabbitMQ Practice
 
-1. Chọn một queue trong một vhost cụ thể.
-2. Xác định exchange và binding đưa dữ liệu tới queue.
-3. Đối chiếu publisher service và consumer service.
-4. Xem một khoảng có lưu lượng thử để xác minh quan hệ.
-5. Mở owner consumer và owner hạ tầng.
-6. Ghi việc dữ liệu đã nhận, đã ack và đã tạo kết quả theo tiêu chí lab.
+1. Choose a queue in a specific vhost.
+2. Identify the exchange and binding delivering data to that queue.
+3. Match the publisher service and consumer service.
+4. Inspect a window with test traffic to confirm the relationship.
+5. Open consumer owner and infrastructure owner.
+6. Record receipt, acknowledgment, and outcome generation per lab criteria.
 
-Kết quả mong đợi: có thể phân biệt lỗi đường publish/routing với lỗi worker xử lý mà vẫn biết đội cần liên hệ.
+Expected result: you can separate publish/routing errors from consumer processing errors while knowing whom to contact.
 
-### 12.4. Thực hành với SQS
+### 12.4. SQS Practice
 
-1. Xác nhận account, region và queue ARN/URL.
-2. Kiểm tra queue đúng phạm vi AWS integration và dữ liệu tag đã có.
-3. Đối chiếu producer/consumer bằng cấu hình và hoạt động thử.
-4. Kiểm tra DSM hoặc trace/log phù hợp nếu có.
-5. Xác định owner queue, consumer và DLQ.
-6. Kiểm tra runbook có nói rõ khi nào replay và ai quyết định.
+1. Confirm account, region, and queue ARN/URL.
+2. Check that the queue is within AWS integration scope and tags synced.
+3. Match producer/consumer via config and test activity.
+4. Inspect DSM or matching traces/logs if available.
+5. Identify queue, consumer, and DLQ owners.
+6. Verify the runbook clarifies when to replay and who decides.
 
-Kết quả mong đợi: một queue cùng tên ở region khác không bị trộn vào điều tra, và người trực không nhầm owner ứng dụng với đội cloud.
+Expected result: a same-named queue in another region is not mixed into an investigation, and responders do not confuse the app owner with the cloud team.
 
-### 12.5. Kiểm thử đường vận hành
+### 12.5. Test the Operational Path
 
-Trong một nhánh lab được phép, tạm dừng hoặc làm chậm consumer bằng cơ chế chuẩn của môi trường. Quan sát sự thay đổi metrics rồi thực hiện đường đi:
+In an approved lab branch, pause or slow the consumer using standard environment controls. Observe metric changes and walk the path:
 
 ```text
-Triệu chứng → đúng tài nguyên → consumer service
-           → logs/traces → owner → runbook
+Symptom -> exact resource -> consumer service
+        -> logs/traces -> owner -> runbook
 ```
 
-Ghi thời gian cần để tìm đúng đội. Nếu phải hỏi một cá nhân nhớ cấu hình, bổ sung metadata hoặc tài liệu để lần trực sau có thể tự tìm.
+Record how long it took to find the right team. If someone had to ask an individual from memory about configuration, add metadata or docs so the next on-call responder can self-serve.
 
-Sau thử nghiệm, khôi phục consumer, dừng tải thử và kiểm tra backlog cùng kết quả thực. Không purge queue hoặc reset offset để làm sạch cảnh báo khi chưa có quy trình xử lý dữ liệu tương ứng.
+After testing, restore the consumer, stop test load, and verify backlog and actual outcomes. Never purge queues or reset offsets just to clear alerts without an established data-handling procedure.
 
-## 13. Chẩn đoán khi liên kết thiếu hoặc sai
+## 13. Diagnosing Missing or Incorrect Links
 
-| Hiện tượng | Khả năng cần kiểm tra | Cách kiểm chứng |
+| Symptom | Possibilities to check | How to verify |
 | --- | --- | --- |
-| Có queue metrics nhưng không có service | Chưa instrument hoặc thư viện không được hỗ trợ | Kiểm tra SDK, biến cấu hình và hoạt động client |
-| Service xuất hiện nhưng thiếu owner | Thiếu definition hoặc tên không khớp | Đối chiếu danh tính telemetry với Catalog |
-| Owner hiển thị như một tag rời | Team handle chưa khớp nhóm tồn tại | Kiểm tra Datadog Teams |
-| Hai queue cùng tên bị trộn | Thiếu cluster/vhost hoặc account/region | Mở tag và định danh đầy đủ |
-| Kafka group có lag nhưng không rõ ứng dụng | Chưa quản lý ánh xạ group-service | Đối chiếu cấu hình deployment và telemetry |
-| RabbitMQ producer không nối tới queue mong đợi | Exchange/binding khác hoặc context bị đứt | Kiểm tra đường routing và instrumentation |
-| SQS có backlog nhưng không có consumer edge | Chưa có dữ liệu consume hoặc runtime chưa được hỗ trợ | Kiểm tra hoạt động, SDK và cửa sổ thời gian |
-| Metadata sửa xong rồi bị quay về | Nguồn đồng bộ khác ghi đè | Kiểm tra nguồn quản lý definition |
-| Alert đến đội sai dù Catalog đúng | Rule/người nhận monitor khác owner | Kiểm tra cấu hình thông báo và gửi thử |
-| Topology có cạnh nhưng kết quả chưa hoàn tất | Điểm đo dừng trước bước cuối | Đối chiếu ranh giới đo và kết quả nghiệp vụ |
+| Queue metrics exist, no service shown | Missing instrumentation or unsupported library | Check SDK, config variables, and client activity |
+| Service appears, missing owner | Missing definition or mismatched name | Match telemetry identity against Catalog |
+| Owner displays as a plain tag | Team handle does not match an existing group | Check Datadog Teams |
+| Two identically named queues mixed | Missing cluster/vhost or account/region | Inspect tags and full identifiers |
+| Kafka group has lag, app unclear | Unmanaged group-to-service mapping | Match deployment config and telemetry |
+| RabbitMQ producer does not link to expected queue | Different exchange/binding or broken context | Check routing path and instrumentation |
+| SQS has backlog, no consumer edge | No consume data or unsupported runtime | Check activity, SDK, and time window |
+| Metadata edits revert later | Another sync source overwrote them | Check which source owns definition sync |
+| Alerts reach wrong team despite right Catalog owner | Monitor rules/recipients differ from owner | Check notification config and run test alert |
+| Topology shows edge, outcomes unfinished | Measurement ends before final step | Compare measurement boundaries and business outcomes |
 
-Một quy trình tìm lỗi thực dụng gồm bốn phép đối chiếu:
+A pragmatic troubleshooting routine consists of four checks:
 
-**Định danh:** dữ liệu có đúng môi trường và tài nguyên không?
+**Identity:** does data match the right environment and resource?
 
-**Hoạt động:** service có thật sự produce/consume trong khoảng đang xem không?
+**Activity:** did the service truly produce/consume during the window viewed?
 
-**Metadata:** entity và Team có khớp tên, nguồn quản lý và trách nhiệm hiện tại không?
+**Metadata:** do entity and Team match current names, source of truth, and responsibilities?
 
-**Vận hành:** người trực có truy cập được dashboard/runbook và nhận đúng thông báo không?
+**Operations:** can the on-call responder access dashboards/runbooks and receive the right alerts?
 
-Không sửa đồng thời mọi tag, tên service và definition khi chưa biết lớp lỗi. Đổi một danh tính service có thể làm tách lịch sử telemetry; sửa owner chỉ giải quyết phần metadata.
+Do not modify tags, service names, and definitions simultaneously before knowing which layer is broken. Renaming a service splits telemetry history; fixing an owner resolves only metadata.
 
-## 14. Duy trì ownership khi hệ thống thay đổi
+## 14. Maintain Ownership as Systems Evolve
 
-### 14.1. Khi thêm một consumer mới
+### 14.1. When Adding a New Consumer
 
-Cập nhật cả quan hệ và trách nhiệm:
+Update both relationships and responsibilities:
 
-- Topic/queue và môi trường consumer dùng.
-- Tên service, group và repository.
-- Đội sở hữu, on-call và runbook.
-- Nhu cầu metrics/logs/traces.
-- Mục tiêu thời gian xử lý và chính sách lỗi.
-- Người nhận cảnh báo phù hợp.
+- Topic/queue and environment used by the consumer.
+- Service name, group, and repository.
+- Owning team, on-call rotation, and runbook.
+- Needed metrics/logs/traces.
+- Processing latency targets and failure policies.
+- Appropriate alert recipients.
 
-Một topic có owner rõ không loại bỏ nhu cầu khai báo owner cho consumer mới. Mỗi consumer có thể phục vụ nghiệp vụ khác và có mức độ khẩn cấp khác nhau.
+A topic having a clear owner does not eliminate declaring an owner for a new consumer. Each consumer may serve a different business flow with different urgency.
 
-### 14.2. Khi chuyển quyền sở hữu
+### 14.2. When Transferring Ownership
 
-Ví dụ `mail-worker` chuyển từ engagement sang messaging-apps:
+For example, `mail-worker` moves from `engagement` to `messaging-apps`:
 
-1. Cập nhật definition ở nguồn quản lý chính.
-2. Xác nhận Team mới tồn tại và có liên hệ đúng.
-3. Cập nhật runbook, dashboard ownership và tuyến thông báo.
-4. Kiểm tra metric/log tag nào còn dùng team cũ.
-5. Thử đường điều tra từ queue đến đội mới.
-6. Ghi thời điểm chuyển giao và trách nhiệm với backlog/DLQ hiện có.
+1. Update the definition in the primary source of truth.
+2. Confirm the new Team exists with valid contacts.
+3. Update runbooks, dashboard ownership, and notification routes.
+4. Check which metric/log tags still reference the old team.
+5. Test the investigation path from queue to the new team.
+6. Record handoff timestamp and responsibility for any existing backlog/DLQ.
 
-Chỉ đổi tên đội trong một tài liệu không hoàn tất chuyển giao. Ngược lại, đổi tag telemetry không tự chuyển trách nhiệm và lịch trực.
+Renaming a team in one document alone does not finish a handoff. Conversely, changing telemetry tags does not automatically transfer responsibility or on-call schedules.
 
-### 14.3. Khi ngừng một queue hoặc service
+### 14.3. When Retiring a Queue or Service
 
-Đối chiếu quan hệ khai báo với hoạt động thực trước khi kết luận không còn ai dùng. Một consumer chạy theo lịch hoặc replay có thể im lặng trong cửa sổ ngắn.
+Cross-check declared relationships against live activity before concluding nothing uses it anymore. A scheduled or replay consumer can stay quiet across short windows.
 
-Sau khi xác nhận ngừng theo quy trình hệ thống, cập nhật lifecycle và các liên kết, ngừng cảnh báo không còn cần thiết, ghi cách xử lý dữ liệu tồn. Không xóa owner trước khi xử lý xong trách nhiệm với backlog hoặc DLQ.
+Once retirement is confirmed per system procedures, update lifecycle status and links, disable obsolete alerts, and document how residual data is handled. Never delete the owner before resolving responsibility for any remaining backlog or DLQ.
 
-Có thể theo dõi các chỉ số quản trị đơn giản:
+Simple governance metrics can be tracked:
 
 ```text
-Tỷ lệ service có owner hợp lệ
-Tỷ lệ queue quan trọng có consumer được xác định
-Tỷ lệ entity có runbook dùng được
-Số cảnh báo bị chuyển nhầm đội
-Thời gian tìm được đội chịu trách nhiệm
+Percentage of services with valid owners
+Percentage of critical queues with identified consumers
+Percentage of entities with usable runbooks
+Count of misrouted alerts
+Time to locate the responsible team
 ```
 
-Các chỉ số này là đề xuất quản trị của bài học. Chúng đánh giá khả năng hành động của thông tin sở hữu, không thay thế metrics sức khỏe của pipeline.
+These metrics are governance suggestions from this lesson. They evaluate how actionable ownership metadata is, not pipeline health.
 
-## 15. Giữ phạm vi thu thập và chi phí phù hợp
+## 15. Keep Collection Scope and Cost Appropriate
 
-Một topology nhiều queue có thể tạo lượng lớn series, traces và logs. Bắt đầu từ các luồng quan trọng, xác nhận giá trị điều tra rồi mở rộng có kiểm soát.
+A multi-queue topology can generate large volumes of series, traces, and logs. Start with critical flows, confirm investigative value, and expand under control.
 
-| Dữ liệu | Cách kiểm soát |
+| Data | How to control |
 | --- | --- |
-| Metric theo topic/queue/partition | Chọn phạm vi và độ chi tiết cần cho vận hành |
-| Tag tùy chỉnh | Dùng giá trị ổn định, hữu hạn và có chủ sở hữu |
-| Logs ứng dụng | Ghi lỗi và bối cảnh cần thiết, tránh sao chép toàn bộ payload |
-| Traces | Kiểm tra chính sách thu/lưu và nhu cầu điều tra |
-| Metadata Catalog | Giữ định danh, owner và tài liệu chính xác |
-| Tích hợp nâng cao | Xác nhận hỗ trợ theo site, phiên bản và quyền sử dụng |
+| Topic/queue/partition metrics | Pick scope and granularity needed for operations |
+| Custom tags | Use stable, bounded values with clear owners |
+| Application logs | Log errors and needed context; avoid copying full payloads |
+| Traces | Review collection/retention policies and diagnostic needs |
+| Catalog metadata | Keep identifiers, owners, and docs accurate |
+| Advanced integrations | Confirm support by site, version, and entitlements |
 
-ID từng message, connection tạm thời hoặc tên queue sinh vô hạn không nên được đưa tùy tiện vào custom metric tag. Một ID có ích cho tìm sự kiện riêng có thể làm tăng số tổ hợp series rất lớn khi dùng làm chiều metric.
+Individual message IDs, ephemeral connections, or dynamically generated queue names should not be stuffed casually into custom metric tags. An ID valuable for looking up a single event can explode series cardinality when used as a metric dimension.
 
-Cũng cần phân biệt khả năng xem metadata với khả năng đọc nội dung dữ liệu. Để tìm owner, thường chỉ cần định danh tài nguyên và ứng dụng; không cần cấp cho mọi người trực quyền xem mọi payload.
+Also distinguish viewing metadata from reading message contents. Finding an owner usually requires only resource and application identifiers; not every on-call responder needs permission to read every payload.
 
-Các quyết định chi phí nên gắn câu hỏi cụ thể: thêm chi tiết này có giúp tìm đúng ứng dụng hoặc rút ngắn điều tra không? Nếu chỉ tạo thêm một bản sao của cùng dữ liệu mà không có người sử dụng, hãy xem lại phạm vi thu.
+Tie cost decisions to a concrete question: does this extra detail help locate the right application or shorten investigations? If it merely duplicates the same data without anyone using it, revisit collection scope.
 
-## 16. Tự kiểm tra cách hiểu
+## 16. Self-Check
 
-1. **Một topic có tag `team:commerce` có chứng minh tất cả consumer thuộc commerce không?**  
-   Không. Mỗi consumer group/service cần ánh xạ và owner riêng.
+1. **Does a topic tagged `team:commerce` prove every consumer belongs to `commerce`?**  
+   No. Each consumer group/service needs its own mapping and owner.
 
-2. **Có metrics RabbitMQ queue thì đã biết producer chưa?**  
-   Chưa. Cần đối chiếu service publish, exchange, binding và vhost.
+2. **If you have RabbitMQ queue metrics, do you already know the producer?**  
+   No. You must match publishing services, exchanges, bindings, and vhosts.
 
-3. **Có SQS queue name thì đã đủ định danh chưa?**  
-   Chưa. Cần account và region, tốt nhất giữ ARN hoặc URL phù hợp.
+3. **Is an SQS queue name enough as an identifier?**  
+   No. You need account and region, ideally storing the ARN or appropriate URL.
 
-4. **Thêm owner trong Catalog có tự bật DSM và tạo logs không?**  
-   Không. Instrumentation, thu thập telemetry và metadata là các phần cấu hình riêng.
+4. **Does adding an owner in Catalog automatically enable DSM and produce logs?**  
+   No. Instrumentation, telemetry collection, and metadata are separate configurations.
 
-5. **`dependsOn` trong Catalog có biểu thị chiều bản tin không?**  
-   Nó mô tả phụ thuộc. Vai trò produce/consume cần bằng chứng hoặc mô tả riêng.
+5. **Does `dependsOn` in Catalog indicate message direction?**  
+   It describes dependency. Produce/consume roles need separate evidence or descriptions.
 
-6. **Có owner đúng nhưng alert đến đội sai thì kiểm tra đâu?**  
-   Kiểm tra người nhận, notification rules và scope của monitor.
+6. **If the Catalog owner is right yet alerts go to the wrong team, where do you check?**  
+   Check monitor recipients, notification rules, and monitor scope.
 
-7. **Một service không xuất hiện trong topology có chứng minh nó không dùng queue không?**  
-   Chưa. Cần kiểm tra cửa sổ thời gian, hoạt động thực tế và mức hỗ trợ instrumentation.
+7. **Does a service missing from topology prove it does not use the queue?**  
+   No. Check the time window, actual activity, and instrumentation support level.
 
-8. **Đường liên kết hoàn tất khi nào?**  
-   Khi người trực đi được từ đúng tài nguyên đến ứng dụng liên quan, dữ liệu điều tra và đội có trách nhiệm, đồng thời biết giới hạn của bằng chứng đang có.
+8. **When is the linkage path complete?**  
+   When an on-call responder can go from the exact resource to the related application, diagnostic data, and responsible team while understanding the boundaries of available evidence.
 
-Với Kafka, RabbitMQ và SQS, định danh tài nguyên chính xác giúp xem đúng dữ liệu; instrumentation giúp biết ứng dụng thực sự tương tác ra sao; Catalog và Teams giúp tìm người chịu trách nhiệm. Duy trì cả ba phần và kiểm chứng đường đi khi có thay đổi sẽ làm cảnh báo trở thành điểm bắt đầu cho hành động cụ thể.
+With Kafka, RabbitMQ, and SQS, precise resource identifiers ensure you view the right data; instrumentation reveals how applications actually interact; Catalog and Teams locate who is responsible. Maintaining all three layers and verifying paths across changes turns alerts into starting points for concrete action.

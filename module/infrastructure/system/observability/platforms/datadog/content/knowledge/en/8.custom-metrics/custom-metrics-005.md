@@ -1,97 +1,97 @@
-# Chọn count, gauge, histogram hoặc distribution đúng ngữ nghĩa
+# Choosing Count, Gauge, Histogram, or Distribution with Accurate Semantics
 
-Một metric tên `checkout_duration` vẫn có thể bị gửi sai nếu thời lượng từng request được cộng như số sự kiện. Một metric số công việc đang chờ cũng sai nếu mỗi lần đọc cùng giá trị lại được tính như số công việc mới. Tên rõ ràng chỉ có ích khi kiểu gửi và phép tổng hợp giữ đúng ý nghĩa nguồn.
+A metric named `checkout_duration` can still be sent wrong if individual request durations are summed like event counts. A queued-jobs metric is also wrong if reading the same value repeatedly is counted as new jobs arriving. A clear name helps only when the submission type and aggregation preserve the source meaning.
 
-Bài học đưa ra cách chọn giữa **count**, **gauge**, **histogram** và **distribution** dựa trên câu hỏi vận hành. Chúng ta dùng một dịch vụ checkout làm ví dụ và xác định điều gì còn được phân tích sau khi dữ liệu đã tổng hợp.
+This lesson shows how to choose between **count**, **gauge**, **histogram**, and **distribution** based on the operational question. We use a checkout service as an example and determine what remains analyzable after data has been aggregated.
 
-Trong bài, “count” trước hết nói về ngữ nghĩa số sự kiện tăng thêm. Kiểu submission và kiểu được thấy trong Datadog còn phụ thuộc kênh gửi. Chẳng hạn, counter DogStatsD có thể được chuẩn hóa thành rate; đó là một phần pipeline cần đọc đúng, không phải lý do đổi ý nghĩa metric.
+In this lesson, "count" primarily refers to incremental event-count semantics. The submission type and the type seen in Datadog also depend on the ingestion channel. For example, a DogStatsD counter can be normalized into a rate; that is a pipeline detail to read properly, not a reason to change the metric's meaning.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn kiểu dữ liệu theo câu hỏi, thay vì theo tên biến trong mã.
-- Tách số sự kiện mới khỏi giá trị trạng thái tại thời điểm đo.
-- Phân biệt bộ đếm tích lũy nguồn với increment cần gửi.
-- Chọn histogram hoặc distribution theo phạm vi tổng hợp cần thiết.
-- Giữ đúng đơn vị, ranh giới đo và tập sự kiện được bao phủ.
-- Nhận diện dữ liệu đã mất sau tổng hợp và giới hạn của truy vấn.
-- Thiết kế phép kiểm chứng nhỏ trước khi đưa metric vào dashboard hoặc monitor.
+- Choose a data type from the question rather than from variable names in code.
+- Separate new event counts from point-in-time state values.
+- Distinguish a source cumulative counter from an increment to emit.
+- Choose histogram or distribution according to the required aggregation scope.
+- Keep units, measurement boundaries, and covered event sets consistent.
+- Identify data lost after aggregation and query limitations.
+- Design a small verification test before putting a metric into dashboards or monitors.
 
-Bạn nên biết metric có thể được gửi qua Agent, DogStatsD hoặc API và những kênh đó có quy tắc riêng.
+You should know that metrics can be sent via Agent, DogStatsD, or API, and that each channel has its own rules.
 
-## 2. Bắt đầu bằng một câu hỏi có thể trả lời
+## 2. Start with an Answerable Question
 
-Trước khi chọn kiểu, viết câu hỏi thành một câu cụ thể:
+Before picking a type, write the question as a concrete sentence:
 
 ```text
-Trong production, dịch vụ checkout hoàn tất bao nhiêu lần mỗi phút?
+In production, how many times per minute does the checkout service complete?
 
-Hiện tại có bao nhiêu request đang được xử lý?
+How many requests are currently in flight?
 
-Độ trễ của các lần checkout phân bố như thế nào?
+How is checkout latency distributed?
 
-P95 độ trễ của toàn dịch vụ qua nhiều instance là bao nhiêu?
+What is the service-wide p95 latency across multiple instances?
 ```
 
-Bốn câu có thể dùng cùng nguồn ứng dụng nhưng cần dữ liệu khác nhau.
+These four questions may draw from the same application source yet require different data.
 
-Nếu câu hỏi là “request nào bị lỗi và vì sao?”, metric tổng hợp có thể giúp tìm phạm vi nhưng thường cần logs hoặc traces để điều tra từng lần thực thi. Không biến mọi request ID thành tag metric để thay thế dữ liệu chi tiết.
+If the question is "which request failed and why?", aggregated metrics can help narrow scope, but you typically need logs or traces to investigate individual executions. Do not turn every request ID into a metric tag as a substitute for detailed data.
 
-## 3. Bảng chọn kiểu theo ngữ nghĩa
+## 3. Semantic Type Selection Table
 
-| Câu hỏi về nguồn | Kiểu cần xem xét | Ví dụ | Điều phải giữ rõ |
+| Question about the source | Type to consider | Examples | What must stay clear |
 | --- | --- | --- | --- |
-| Có thêm bao nhiêu sự kiện? | Count hoặc cơ chế counter tương ứng | Request hoàn tất, công việc lỗi | Ranh giới sự kiện, increment và cách biểu diễn theo thời gian |
-| Giá trị đang là bao nhiêu? | Gauge | Queue depth, bộ nhớ dùng, số kết nối hiện tại | Đơn vị, thời điểm và tập nguồn |
-| Các quan sát trong ngữ cảnh cục bộ có thống kê gì? | Histogram theo cơ chế thu thập | Thời lượng thao tác tại mỗi Agent | Các kết quả đã tổng hợp và giới hạn hợp nhất |
-| Cần phân bố và phân vị qua nhiều nguồn theo tag phù hợp? | Distribution | Độ trễ toàn dịch vụ | Cơ chế tổng hợp, phân vị được hỗ trợ và mức sử dụng |
+| How many new events occurred? | Count or matching counter mechanism | Completed requests, failed jobs | Event boundary, increment, and time representation |
+| What is the current value? | Gauge | Queue depth, memory used, active connections | Unit, point in time, and source set |
+| What are the local-context observation statistics? | Histogram per collection mechanism | Operation duration at each Agent | Aggregated outputs and merge limitations |
+| Need distribution and percentiles across multiple sources by relevant tags? | Distribution | Service-wide latency | Aggregation mechanism, supported percentiles, and usage |
 
-Bảng không có nghĩa mọi metric thời lượng bắt buộc phải dùng cùng một kiểu. Nếu chỉ cần giá trị thời lượng của một job gần nhất, gauge có thể có ý nghĩa. Nếu muốn phân tích mọi lần thực thi, chỉ giữ giá trị cuối sẽ không đủ.
+The table does not mean every duration metric must use the same type. If you only need the duration of the most recent job run, a gauge can make sense. If you want to analyze every execution, keeping only the last value will not suffice.
 
-## 4. Count: đo lượng sự kiện tăng thêm
+## 4. Count: Measuring Incremental Events
 
-Count phù hợp khi mỗi lần phát dữ liệu đại diện cho một số sự kiện mới theo định nghĩa.
+Count fits when each emission represents a number of newly occurred events as defined.
 
-Ví dụ DogStatsD:
+DogStatsD example:
 
 ```text
 lab.checkout.completed:1|c|#env:lab,service:checkout-api,result:success
 ```
 
-Dòng này nói rằng đã có thêm một lần hoàn tất thành công. Nếu một batch có năm công việc hoàn tất cùng loại, một increment tương ứng có thể biểu diễn lượng đó theo cơ chế được sử dụng.
+This line states that one more successful completion occurred. If a batch completes five jobs of the same type, a corresponding increment can represent that count under the mechanism used.
 
-### Định nghĩa sự kiện trước khi đếm
+### Define the Event Before Counting
 
-Một lần checkout có thể có nhiều mốc:
+A checkout can have multiple milestones:
 
-- Bắt đầu nhận yêu cầu.
-- Thử gọi thanh toán.
-- Retry lời gọi thanh toán.
-- Tạo đơn hoàn tất.
-- Người dùng nhận kết quả.
+- Receiving the initial request.
+- Attempting a payment call.
+- Retrying the payment call.
+- Creating the completed order.
+- Returning the result to the user.
 
-Đếm mỗi lần thử thanh toán khác đếm số checkout logic hoàn tất. Nếu cùng một đơn có ba lần thử, một metric về attempts có thể tăng ba; metric về kết quả logic cần định nghĩa khác.
+Counting each payment attempt differs from counting logically completed checkouts. If one order has three attempts, an attempts metric may increment by three; a logical-outcome metric requires a different definition.
 
-Tên và tài liệu metric phải cho biết đang đếm mốc nào. Không gọi chung tất cả là `requests` rồi dùng làm mẫu số của mọi tỷ lệ.
+The metric name and documentation must state which milestone is being counted. Do not name everything `requests` and use it as the denominator for every ratio.
 
-### Count trong mã và rate trên biểu đồ
+### Count in Code vs. Rate on Charts
 
-Một counter DogStatsD có thể được cộng trong cửa sổ và chuẩn hóa theo giây. Nếu trong 10 giây nhận 50 increment sự kiện, rate tương ứng trong mô hình đơn giản là 5 sự kiện/giây.
+A DogStatsD counter can be summed over a window and normalized per second. If 50 event increments are received in 10 seconds, the corresponding rate in a simple model is 5 events/second.
 
-Khi cần tổng theo cửa sổ, dùng cách truy vấn đúng với kiểu metric và rollup. Không đọc giá trị rate 5 như thể cả khoảng chỉ có năm sự kiện.
+When you need a total over a window, use a query suited to the metric type and rollup. Do not read a rate value of 5 as if only five events occurred in the whole interval.
 
-### Bộ đếm tích lũy cần được xử lý riêng
+### Cumulative Counters Need Separate Handling
 
-Một nguồn trả `total_completed=10.000` từ lúc khởi động không nói rằng vừa có thêm 10.000 sự kiện ở lần đọc hiện tại.
+A source reporting `total_completed=10,000` since startup does not mean 10,000 new events happened on the current read.
 
-Collector cần hiểu chênh lệch, thời gian và reset theo cơ chế phù hợp. Không gửi mọi snapshot tích lũy như increment mới. Dùng khả năng của integration hoặc client đã được kiểm tra cho loại nguồn đó.
+The collector must handle deltas, timing, and resets appropriately. Do not send every cumulative snapshot as a new increment. Use an integration capability or client verified for that source type.
 
-## 5. Gauge: đo trạng thái tại thời điểm quan sát
+## 5. Gauge: Measuring Point-in-Time State
 
-Gauge phù hợp với đại lượng có thể lên xuống và có ý nghĩa ở một thời điểm.
+Gauge fits quantities that can go up and down and have meaning at a moment in time.
 
-Ví dụ:
+Examples:
 
 ```text
 lab.checkout.in_flight:7|g|#env:lab,service:checkout-api
@@ -99,304 +99,304 @@ lab.checkout.queue_depth:12|g|#env:lab,service:checkout-worker
 lab.checkout.memory_used_bytes:104857600|g|#env:lab,service:checkout-api
 ```
 
-`queue_depth=12` nghĩa là số phần tử tại phép đo đó là 12. Ba lần đọc liên tiếp bằng 12 không chứng minh có thêm 36 công việc.
+`queue_depth=12` means the item count at that measurement was 12. Three consecutive reads of 12 do not prove 36 new jobs arrived.
 
-### Giá trị tuyệt đối và thay đổi tương đối
+### Absolute Values vs. Relative Changes
 
-Một số client hoặc cơ chế gauge hỗ trợ cập nhật tương đối. Nếu trạng thái được xây bằng các bản tin tăng/giảm, mất một bản tin có thể làm trạng thái được dựng lại sai theo cơ chế đó.
+Some clients or gauge mechanisms support relative updates. If state is built from increment/decrement messages, losing one message can cause the reconstructed state to drift.
 
-Với những đại lượng như in-flight, cân nhắc phát snapshot tuyệt đối từ nguồn có trạng thái đáng tin cậy. Cách chọn phải phù hợp với tính đồng thời của mã và cơ chế client; không để đường telemetry trở thành bản sao trạng thái dễ lệch mà không có cách hiệu chỉnh.
+For quantities like in-flight counts, consider emitting absolute snapshots from a reliable state source. The choice must match your code's concurrency and client behavior; do not let the telemetry path become a drift-prone shadow copy of state without reconciliation.
 
-### Cộng hay trung bình gauge phụ thuộc câu hỏi
+### Summing vs. Averaging Gauges Depends on the Question
 
-Nếu mỗi instance có số request đang xử lý riêng và các tập đó không chồng nhau, tổng có thể trả lời số in-flight của cả nhóm. Trung bình trả lời mức trung bình mỗi instance đang được quan sát.
+If each instance tracks its own in-flight requests and those sets do not overlap, summing can answer the group's total in-flight count. Averaging answers the mean per observed instance.
 
-Nếu cùng queue toàn cục được nhiều Agent đọc, cộng các giá trị có thể đếm trùng. Kiểu gauge không tự bảo đảm đối tượng nguồn là độc lập.
+If the same global queue is read by multiple Agents, summing their values can double-count. The gauge type does not automatically guarantee that sources are independent.
 
-### Missing khác zero
+### Missing Is Not Zero
 
-Gauge không có mẫu không có nghĩa giá trị bằng 0. Nó có thể là mất thu thập, dữ liệu trễ hoặc nguồn không phát theo nhịp đang kỳ vọng.
+A gauge with no samples does not mean the value is 0. It may mean lost collection, delayed data, or a source not emitting on the expected cadence.
 
-Không điền zero chỉ để biểu đồ liên tục nếu điều đó làm hàng đợi hoặc tài nguyên trông như đã giảm trong lúc collector lỗi.
+Do not fill in zero just to keep a chart continuous if doing so makes a queue or resource appear to drop while the collector is broken.
 
-## 6. Histogram: quan sát để tạo thống kê cục bộ
+## 6. Histogram: Observations for Local Statistics
 
-Histogram DogStatsD nhận các quan sát trong một ngữ cảnh và tạo các kết quả tổng hợp theo cấu hình.
+A DogStatsD histogram receives observations within a context and produces configured aggregate outputs.
 
-Ví dụ:
+Example:
 
 ```text
 lab.checkout.duration_local_ms:230|h|#env:lab,service:checkout-api,route:create_order
 ```
 
-230 là một quan sát độ trễ, không phải 230 sự kiện. Sau nhiều quan sát, có thể xuất hiện các metric như trung bình, cực đại, số lượng hoặc phân vị được cấu hình.
+230 is one latency observation, not 230 events. After multiple observations, metrics such as average, max, count, or configured percentiles may appear.
 
-### Khi histogram có ý nghĩa
+### When Histogram Makes Sense
 
-- Cần thống kê tại từng nguồn hoặc Agent.
-- Quy trình đang sử dụng những kết quả tổng hợp đó một cách có kiểm chứng.
-- Câu hỏi không đòi khôi phục toàn bộ quan sát hoặc hợp nhất phân vị cục bộ thành phân vị toàn cục.
+- Statistics are needed per source or Agent.
+- Your workflow uses those aggregated outputs in a verifiable way.
+- The question does not require recovering raw observations or merging local percentiles into a global percentile.
 
-Danh sách kết quả và cách biểu diễn phụ thuộc cấu hình. Phần `.count` liên quan số quan sát và có thể mang ngữ nghĩa rate theo pipeline; không phải tổng thời lượng.
+The list of emitted metrics and their representation depend on configuration. The `.count` portion relates to observation count and may carry rate semantics in the pipeline; it is not total duration.
 
-### Một histogram đã tổng hợp có giới hạn
+### An Aggregated Histogram Has Limits
 
-Nếu chỉ còn trung bình, max và P95 của từng Agent, bạn không có đầy đủ tập quan sát để tính mọi phân vị khác hoặc điều tra từng request.
+If only each Agent's average, max, and p95 remain, you do not have the full set of observations to compute other percentiles or inspect individual requests.
 
-Không đổi tên một metric P95 thành distribution để khôi phục dữ liệu. Quyết định thu thập phải được thực hiện trước khi thông tin bị tổng hợp mất.
+Do not rename a p95 metric to a distribution hoping to recover lost data. The collection decision must be made before information is aggregated away.
 
-### Tên histogram có thể chỉ những mô hình khác nhau
+### The Name "Histogram" Can Refer to Different Models
 
-Một histogram trong DogStatsD, một histogram dạng bucket từ nguồn khác và một cấu trúc phân bố có thể có đường tổng hợp khác nhau. Đừng suy ra cùng tên “histogram” thì mọi phép truy vấn và hợp nhất đều tương đương.
+A DogStatsD histogram, a bucketed histogram from another source, and a distribution structure can have different aggregation paths. Do not assume that sharing the word "histogram" makes every query and merge operation equivalent.
 
-## 7. Distribution: khi câu hỏi cần phân bố qua nhiều nguồn
+## 7. Distribution: When the Question Needs Distribution Across Multiple Sources
 
-Distribution phù hợp khi cần tổng hợp các quan sát qua những nguồn và tập tag được hỗ trợ, đặc biệt với nhu cầu phân vị toàn dịch vụ.
+Distribution fits when observations need to be aggregated across supported sources and tag sets, especially for service-wide percentiles.
 
-Ví dụ DogStatsD:
+DogStatsD example:
 
 ```text
 lab.checkout.duration_global_ms:230|d|#env:lab,service:checkout-api,route:create_order
 ```
 
-Đây là ví dụ lựa chọn kiểu gửi cho một mục tiêu tổng hợp. Trong triển khai thực tế, chọn một hợp đồng metric rõ ràng; không mặc định phát mọi quan sát đồng thời vào cả histogram và distribution nếu chưa có nhu cầu cùng ngân sách.
+This illustrates choosing a submission type for an aggregation goal. In real deployments, choose one clear metric contract; do not default to emitting every observation to both a histogram and a distribution without both a clear need and budget.
 
-### Điều cần xác nhận
+### What to Verify
 
-- Phạm vi nguồn và tag cần tổng hợp là gì?
-- Những phép thống kê và phân vị nào được hỗ trợ hoặc đã cấu hình?
-- Sai số hoặc đặc tính biểu diễn của cơ chế có phù hợp với nhu cầu không?
-- Mức sử dụng và chi phí được tính thế nào cho dữ liệu thực tế?
+- What scope of sources and tags needs to be aggregated?
+- Which statistics and percentiles are supported or configured?
+- Do the mechanism's accuracy or representation traits fit the need?
+- How are usage and cost calculated for actual data?
 
-Distribution không có nghĩa mọi raw observation được lưu như một bản ghi có request ID. Nó hỗ trợ các phép tổng hợp phân bố theo cơ chế sản phẩm, không thay thế log hoặc trace của từng lần xử lý.
+Distribution does not mean every raw observation is stored as a record with a request ID. It supports distribution aggregations via product mechanisms and does not replace logs or traces of individual executions.
 
-### Không giải quyết cardinality bằng đổi kiểu
+### You Cannot Fix Cardinality by Changing Metric Type
 
-Nếu mỗi quan sát có `request_id` riêng trong tag, distribution vẫn có thể bị chia thành rất nhiều ngữ cảnh. Chọn tập chiều ổn định là một quyết định riêng với chọn loại dữ liệu.
+If each observation carries a distinct `request_id` tag, a distribution can still split into massive numbers of contexts. Choosing stable dimensions is a separate decision from choosing data type.
 
-## 8. Vì sao không lấy trung bình P95 từng instance?
+## 8. Why Not Average Per-Instance P95 Values?
 
-Giả sử:
+Suppose:
 
-- Instance A có 100 request, mỗi request khoảng 50 ms.
-- Instance B có 2 request, mỗi request khoảng 1.000 ms.
+- Instance A has 100 requests, each around 50 ms.
+- Instance B has 2 requests, each around 1,000 ms.
 
-P95 cục bộ gần 50 ms ở A và 1.000 ms ở B. Trung bình hai P95 là 525 ms.
+Local p95 is near 50 ms on A and 1,000 ms on B. The average of the two p95s is 525 ms.
 
-Trong toàn bộ 102 request, phần lớn có thời lượng khoảng 50 ms. P95 toàn tập trong ví dụ gần 50 ms, không phải 525 ms.
+Across all 102 requests, most take around 50 ms. The global p95 in this example is near 50 ms, not 525 ms.
 
-Thậm chí trung bình độ trễ cũng cần trọng số:
+Even average latency requires weighting:
 
 ```text
-(100 × 50 + 2 × 1.000) / 102 ≈ 68,6 ms
+(100 × 50 + 2 × 1,000) / 102 ≈ 68.6 ms
 ```
 
-Trung bình không trọng số hai trung bình cục bộ trả 525 ms, một câu hỏi khác.
+An unweighted average of two local averages yields 525 ms, which answers a different question.
 
-Nếu mục tiêu là P95 toàn dịch vụ, cần cách thu thập có thể tổng hợp phân bố phù hợp. Nếu mục tiêu là tìm instance có P95 cao nhất, thống kê từng instance lại có thể hữu ích. Chọn dữ liệu theo câu hỏi, không theo một sở thích duy nhất về kiểu.
+If the goal is service-wide p95, you need a collection method that can merge distributions properly. If the goal is finding the instance with the highest p95, per-instance statistics can still be useful. Choose data based on the question, not a single preference for one type.
 
-## 9. Thiết kế bộ metric cho checkout
+## 9. Designing a Metric Set for Checkout
 
-Giả sử đội vận hành cần biết lưu lượng, trạng thái chờ và độ trễ.
+Suppose operations needs visibility into traffic, waiting state, and latency.
 
-| Metric đề xuất | Ngữ nghĩa | Kiểu cần xem xét | Tag hữu ích |
+| Proposed metric | Semantics | Type to consider | Useful tags |
 | --- | --- | --- | --- |
-| `checkout.completed` | Số lần xử lý đã kết thúc theo định nghĩa | Count/counter | `env`, `service`, `result`, route chuẩn hóa |
-| `checkout.in_flight` | Số lần đang xử lý tại thời điểm đo | Gauge | `env`, `service`, nguồn thực thi phù hợp |
-| `checkout.queue_depth` | Số việc đang chờ trong queue được xác định | Gauge | `env`, `service`, tên queue ổn định |
-| `checkout.duration_ms` | Thời lượng từng lần xử lý thuộc tập đã định nghĩa | Histogram hoặc distribution theo nhu cầu | `env`, `service`, route, kết quả hữu hạn |
-| `checkout.dependency_attempts` | Số lần thử gọi phụ thuộc | Count/counter | Phụ thuộc, kết quả và môi trường |
+| `checkout.completed` | Number of finished processing attempts per definition | Count/counter | `env`, `service`, `result`, normalized route |
+| `checkout.in_flight` | Number currently processing at measurement time | Gauge | `env`, `service`, appropriate execution source |
+| `checkout.queue_depth` | Number of items waiting in the specified queue | Gauge | `env`, `service`, stable queue name |
+| `checkout.duration_ms` | Duration of each execution in the defined set | Histogram or distribution as needed | `env`, `service`, route, finite outcome |
+| `checkout.dependency_attempts` | Number of dependency call attempts | Count/counter | Dependency, outcome, and environment |
 
-Không phải mọi metric đều cần mọi tag. `queue_depth` không tự cần route HTTP; `dependency_attempts` không tự bằng số checkout hoàn tất.
+Not every metric needs every tag. `queue_depth` does not inherently need an HTTP route; `dependency_attempts` does not automatically equal completed checkouts.
 
-### Định nghĩa kết quả lỗi nhất quán
+### Define Error Outcomes Consistently
 
-Nếu cần tỷ lệ lỗi checkout, tử số và mẫu số phải nói về cùng tập công việc và cửa sổ. Một cách thiết kế là số hoàn tất có nhãn kết quả hữu hạn, rồi tổng hợp theo nhu cầu.
+If a checkout error rate is needed, numerator and denominator must describe the same work set and window. One design is counting completions labeled with finite outcomes, then aggregating as needed.
 
-Không lấy số lần retry thất bại chia cho số checkout hoàn tất rồi gọi đó là tỷ lệ checkout lỗi. Các đơn vị sự kiện khác nhau.
+Do not divide failed retry attempts by completed checkouts and call it the checkout failure rate. The event units are different.
 
-### Phép đo độ trễ cần bao phủ đúng tập
+### Latency Measurement Must Cover the Right Set
 
-Ghi rõ timer hoặc distribution có gồm request lỗi, timeout và hủy hay không. Nếu chỉ ghi ở đường thành công, P95 của nó chỉ mô tả tập thành công được ghi nhận.
+Document whether the timer or distribution includes failed, timed-out, and canceled requests. If recorded only on the success path, its p95 describes only the recorded successes.
 
-Đường phát metric nên được đặt ở điểm hoàn tất phù hợp. Không đo tới lúc enqueue rồi đặt tên như thời gian hoàn tất xử lý nền.
+Place the emission point at the appropriate completion milestone. Do not measure only up to enqueueing and name it background processing completion time.
 
-## 10. Đơn vị là một phần của hợp đồng dữ liệu
+## 10. Units Are Part of the Data Contract
 
-| Đại lượng | Ví dụ đơn vị |
+| Quantity | Example unit |
 | --- | --- |
-| Sự kiện | Lần hoặc số lượng trong cửa sổ, hoặc rate theo giây sau biến đổi |
-| Độ sâu queue | Phần tử |
-| Bộ nhớ | Byte |
-| Thời lượng | Mili giây hoặc giây, được chọn nhất quán |
+| Events | Occurrences or count in window, or per-second rate after transformation |
+| Queue depth | Items |
+| Memory | Bytes |
+| Duration | Milliseconds or seconds, chosen consistently |
 
-Một distribution không tự biết số 0,2 là giây hay mili giây chỉ từ ý định của developer. Client, phép chuyển đổi, tên và metadata phải nhất quán.
+A distribution does not know whether `0.2` means seconds or milliseconds just from developer intent. Client, conversions, name, and metadata must agree.
 
-Đừng đặt các giá trị đo thành tag:
+Do not put measured values into tags:
 
 ```text
 duration_ms:230
 queue_depth:12
 ```
 
-Nếu chúng là chiều tag động thay vì giá trị metric, số tổ hợp có thể tăng nhanh và bạn đã thay đổi mô hình dữ liệu.
+If they become dynamic tag dimensions instead of metric values, combinations can explode and you have broken the data model.
 
-Tag mô tả tập quan sát; giá trị metric chứa đại lượng cần đo.
+Tags describe the observation set; the metric value holds the measured quantity.
 
-## 11. Những câu hỏi một kiểu không tự trả lời được
+## 11. Questions a Single Type Cannot Answer Alone
 
-| Dữ liệu đã giữ | Câu hỏi còn có thể thiếu thông tin |
+| Data retained | Question that may still lack information |
 | --- | --- |
-| Counter tổng request | Request cụ thể nào lỗi và vì sao? |
-| Gauge thời lượng gần nhất | P95 của mọi request là bao nhiêu? |
-| Gauge queue depth | Có bao nhiêu việc đã đến và đi trong khoảng? |
-| P95 cục bộ mỗi Agent | P95 hợp nhất của toàn bộ request là bao nhiêu? |
-| Distribution độ trễ | Log và đường đi cụ thể của một request chậm là gì? |
+| Total request counter | Which specific request failed and why? |
+| Gauge of latest duration | What is the p95 across all requests? |
+| Queue depth gauge | How many items arrived and departed during the interval? |
+| Local p95 per Agent | What is the merged p95 across all requests? |
+| Latency distribution | What are the logs and exact execution path of a slow request? |
 
-Không có một metric đơn lẻ thay thế mọi loại dữ liệu. Metrics giúp định lượng và khoanh vùng; logs và traces bổ sung sự kiện cùng cấu trúc thực thi khi được thu thập phù hợp.
+No single metric replaces every data signal. Metrics quantify and narrow scope; logs and traces add events and execution structure when collected properly.
 
-Nếu cần tỷ lệ request đạt một ngưỡng độ trễ, xác định cơ chế dữ liệu có hỗ trợ trực tiếp câu hỏi đó không. Một giá trị P95 riêng lẻ không cung cấp toàn bộ số lượng ở mọi ngưỡng bạn muốn.
+If you need the percentage of requests meeting a latency threshold, verify whether the data mechanism directly supports that question. A single p95 value does not supply exact counts at every threshold you may want.
 
-## 12. Kiểm chứng bằng tập dữ liệu nhỏ
+## 12. Verify with a Small Dataset
 
-Chọn tên metric lab riêng, giữ tag hữu hạn và ghi thời gian. Một tập đầu vào có thể gồm:
+Pick a dedicated lab metric name, keep tags finite, and record timestamps. An input set might include:
 
 ```text
-Hoàn tất:
-3 thành công, 1 thất bại.
+Completions:
+3 succeeded, 1 failed.
 
-Queue depth qua các lần đo:
+Queue depth across reads:
 8, 5, 3.
 
-Các quan sát thời lượng:
+Duration observations:
 100 ms, 120 ms, 140 ms, 800 ms.
 ```
 
-Kỳ vọng khái niệm:
+Conceptual expectations:
 
-- Counter hoàn tất mô tả bốn sự kiện với kết quả tương ứng.
-- Gauge queue depth mô tả trạng thái qua thời gian, không phải tổng 16 công việc mới.
-- Tập thời lượng có bốn quan sát, trung bình 290 ms và max 800 ms.
-- Gauge chỉ giữ thời lượng cuối trong một cơ chế thu thập không đủ đại diện cả tập phân bố.
+- The completion counter describes four events with corresponding outcomes.
+- The `queue_depth` gauge describes state over time, not a sum of 16 new jobs.
+- The duration set has four observations, a mean of 290 ms, and a max of 800 ms.
+- A gauge keeping only the final duration in a collection mechanism is insufficient to represent the distribution.
 
-Kết quả trên giao diện còn chịu cửa sổ flush, rollup, thời gian nhận và cách truy vấn. Đối chiếu đúng khoảng thay vì kỳ vọng mọi payload nằm trong một điểm biểu đồ.
+UI results are also subject to flush windows, rollups, intake timing, and query settings. Match the right window rather than expecting every payload to land in a single chart point.
 
-### Kiểm tra tại ba lớp
+### Inspect at Three Layers
 
-1. **Nguồn:** mã có phát đúng mốc, loại và đơn vị không?
-2. **Agent hoặc collector:** có nhận và xử lý theo cơ chế mong đợi không?
-3. **Datadog:** kiểu, tag, đơn vị và truy vấn có trả đúng câu hỏi không?
+1. **Source:** does code emit at the right boundary, type, and unit?
+2. **Agent or collector:** does it receive and process with the expected mechanism?
+3. **Datadog:** do type, tags, unit, and query answer the right question?
 
-Không chỉ nhìn metric tồn tại rồi coi ngữ nghĩa đã đúng.
+Do not merely see that a metric exists and assume its semantics are correct.
 
-## 13. Lỗi thường gặp và cách sửa thiết kế
+## 13. Common Mistakes and Design Fixes
 
-### Gửi snapshot bằng counter
+### Sending a Snapshot as a Counter
 
-Nguồn trả tổng tích lũy hoặc giá trị hiện tại nhưng caller gửi như increment. Sửa bằng cơ chế xử lý nguồn phù hợp hoặc chọn gauge khi đó thực sự là trạng thái tức thời.
+The source returns a cumulative total or current value, yet the caller sends it as an increment. Fix by using a mechanism suited to the source or choosing a gauge when it is truly instantaneous state.
 
-### Gửi độ trễ bằng gauge rồi tính P95
+### Sending Latency as a Gauge and Computing P95
 
-Những quan sát không được giữ không thể khôi phục bằng truy vấn. Chuyển sang kiểu thu thập phù hợp cho dữ liệu mới và ghi rõ giới hạn lịch sử.
+Observations not retained cannot be reconstructed by querying. Switch to an appropriate collection type for new data and document historical limits.
 
-### Tính tổng thời gian bằng cách cộng span hoặc metric không cùng phạm vi
+### Summing Time by Adding Spans or Metrics of Differing Scope
 
-Các thao tác có thể lồng nhau hoặc chạy song song. Định nghĩa tổng CPU, tổng thời gian công việc và thời gian chờ người dùng là những đại lượng khác nhau.
+Operations may be nested or run concurrently. Total CPU, total job time, and user wait time are distinct quantities.
 
-### Dùng histogram cục bộ cho một phân vị hợp nhất
+### Using Local Histograms for a Merged Percentile
 
-Kiểm tra xem dữ liệu còn đủ để hợp nhất không. Nếu không, thiết kế lại loại thu thập thay vì trung bình phân vị.
+Check whether enough data remains to merge. If not, redesign the collection type instead of averaging percentiles.
 
-### Dùng distribution để mong tìm từng request
+### Using a Distribution Hoping to Find Individual Requests
 
-Distribution phục vụ tổng hợp. Bổ sung traces hoặc logs có ngữ cảnh phù hợp nếu cần điều tra chi tiết, đồng thời đánh giá sampling, quyền và lưu giữ.
+Distributions serve aggregation. Add traces or logs with matching context if detailed investigation is needed, while evaluating sampling, access, and retention.
 
-### Chọn kiểu chỉ để giảm chi phí
+### Choosing a Type Only to Reduce Cost
 
-Kiểu rẻ hơn theo một hoàn cảnh nhưng không trả lời câu hỏi có thể dẫn đến dữ liệu vô dụng. Chọn tập câu hỏi cần giữ, rồi tối ưu tag, phạm vi, chu kỳ và loại thu thập theo bằng chứng.
+A type that is cheaper in some circumstance yet fails to answer the question can produce useless data. Select the set of questions to preserve, then optimize tags, scope, cadence, and collection type based on evidence.
 
-## 14. Đổi kiểu là thay đổi hợp đồng dữ liệu
+## 14. Changing Type Is a Data Contract Change
 
-Trước khi đổi kiểu, kiểm kê dashboard, monitor, API và tài liệu đang dùng metric. Cần biết những nơi đó kỳ vọng count, rate, trạng thái hay phân vị.
+Before changing a type, inventory dashboards, monitors, APIs, and docs using the metric. Understand whether they expect counts, rates, state, or percentiles.
 
-Đừng để nhiều nguồn tiếp tục gửi cùng một tên metric với ngữ nghĩa mâu thuẫn. Nếu phải chuyển đổi, thiết kế tên hoặc giai đoạn chuyển tiếp rõ và ghi mốc thay đổi.
+Do not leave multiple sources emitting the same metric name with conflicting semantics. If migration is necessary, plan a new name or clear transition phase and record the change milestone.
 
-Dữ liệu cũ không tự có lại những quan sát đã bị mất. Một biểu đồ liên tục qua ngày triển khai chưa đủ chứng minh hai phía có cùng ý nghĩa.
+Old data does not retroactively regain lost observations. A continuous line across a deployment date does not prove both sides share the same meaning.
 
-Sau thay đổi, kiểm tra:
+After the change, check:
 
-- Dữ liệu mới và các kiểu được nhận diện.
-- Đơn vị cùng cách tổng hợp.
-- Những metric dẫn xuất nếu có.
-- Số tổ hợp tag và mức sử dụng.
-- Hành vi monitor khi có dữ liệu, zero hoặc missing.
+- New data and recognized types.
+- Units and aggregation behavior.
+- Derived metrics, if any.
+- Tag combination count and usage.
+- Monitor behavior with data, zero, and missing data.
 
-Không chỉnh metadata một cách tùy ý để che việc nguồn gửi sai. Sửa đúng nơi tạo hoặc biến đổi dữ liệu rồi kiểm chứng đầu cuối.
+Do not arbitrarily tweak metadata to mask a misbehaving source. Fix where data is created or transformed, then verify end-to-end.
 
-## 15. Cardinality và mức sử dụng cần được đánh giá riêng
+## 15. Cardinality and Usage Must Be Assessed Separately
 
-Kiểu metric và số chiều là hai quyết định liên quan nhưng khác nhau.
+Metric type and dimensionality are related but distinct decisions.
 
-Một counter có tag request ID có thể tạo rất nhiều chuỗi. Một histogram có thể sinh nhiều metric tổng hợp. Distribution có mô hình sử dụng và cấu hình phân vị riêng.
+A counter with a `request_id` tag can generate huge series counts. A histogram can emit multiple aggregated metrics. Distribution has its own usage model and percentile configuration.
 
-Không suy ra hóa đơn chỉ từ số lần gọi hàm metrics hoặc số tên metric trong mã. Dùng thông tin sử dụng của đúng sản phẩm và dữ liệu đại diện để đánh giá.
+Do not estimate billing solely from the number of metric calls or metric names in code. Use product-specific usage reporting and representative data to evaluate.
 
-Giữ các chiều cần cho quyết định: môi trường, dịch vụ, phiên bản khi cần, loại thao tác và kết quả ổn định. Thông tin chi tiết từng người dùng hoặc giao dịch cần nơi lưu cùng quyền truy cập phù hợp, không phải tag mặc định trên mọi metric.
+Keep the dimensions needed for decisions: environment, service, version when needed, operation type, and stable outcomes. Per-user or per-transaction details belong in storage with appropriate access controls, not as default tags on every metric.
 
-Telemetry cũng không tự là sổ kế toán giao dịch đầy đủ. Nếu một số liệu nghiệp vụ cần chính xác và lưu trữ có đảm bảo, xác định nguồn sự thật và quy trình đối soát riêng.
+Telemetry is also not automatically a complete transaction accounting ledger. If a business figure requires exactness and guaranteed retention, establish a dedicated source of truth and reconciliation process.
 
-## 16. Mẫu hợp đồng metric
+## 16. Metric Contract Template
 
 ```text
-Tên metric:
-Chủ sở hữu:
-Câu hỏi vận hành:
+Metric name:
+Owner:
+Operational question:
 
-Nguồn và mốc phát dữ liệu:
-Đại lượng: increment / trạng thái / quan sát phân bố
-Kiểu gửi và kênh:
-Biến đổi dự kiến trong pipeline:
-Kiểu và đơn vị tại Datadog:
+Source and emission boundary:
+Quantity: increment / state / distribution observation
+Submission type and channel:
+Expected pipeline transformations:
+Type and unit in Datadog:
 
-Tập sự kiện được bao phủ:
-Cách xử lý lỗi, timeout và reset:
-Tag được phép và cardinality dự kiến:
-Phạm vi tổng hợp cần hỗ trợ:
+Covered event set:
+Handling of errors, timeouts, and resets:
+Allowed tags and expected cardinality:
+Aggregation scope to support:
 
-Truy vấn / monitor phụ thuộc:
-Phép thử nhỏ và kết quả mong đợi:
-Giới hạn dữ liệu còn tồn tại:
+Dependent queries / monitors:
+Small test and expected results:
+Remaining data limitations:
 ```
 
-Mẫu này không phải schema gửi metrics. Nó giúp người viết mã và người vận hành cùng hiểu một con số trước khi dùng con số đó để ra quyết định.
+This template is not a metric submission schema. It helps code authors and operators agree on what a number means before using it to make decisions.
 
-## 17. Bài tập thực hành tư duy
+## 17. Thought Exercise
 
-Chọn kiểu và giải thích cho các nhu cầu:
+Choose the type and explain for each need:
 
-1. Số email đã gửi thành công trong mỗi khoảng.
-2. Số email đang chờ trong queue tại thời điểm đo.
-3. Thời gian hoàn tất từng email để xem P95 toàn bộ worker.
-4. Thời lượng của lần chạy job gần nhất, khi câu hỏi chỉ cần giá trị gần nhất.
-5. Số lần retry, phân biệt với số email logic hoàn tất.
-6. Tổng số công việc mà nguồn trả từ lúc tiến trình khởi động.
-7. Thống kê độ trễ cục bộ hiện có ở từng Agent.
-8. Một request cụ thể bị chậm ở thao tác nào.
+1. Number of emails sent successfully in each interval.
+2. Number of emails waiting in the queue at measurement time.
+3. Completion time of each email to inspect worker-wide p95.
+4. Duration of the most recent job run, when the question only needs the latest value.
+5. Number of retries, separated from logically completed emails.
+6. Total jobs reported by the source since process startup.
+7. Local latency statistics currently available at each Agent.
+8. Which operation made one specific request slow.
 
-Với mỗi mục, nêu thêm đơn vị, ranh giới đo, tag cần thiết và một giới hạn của dữ liệu. Mục 8 cần nhận diện nhu cầu traces hoặc dữ liệu chi tiết bổ sung, thay vì cố giải quyết bằng tag request ID trên mọi metric.
+For each item, also specify unit, measurement boundary, needed tags, and one data limitation. Item 8 should identify the need for traces or supplemental detailed data rather than trying to solve it with `request_id` tags across metrics.
 
-Bài làm đạt yêu cầu khi không nhầm trạng thái với sự kiện, giữ được phạm vi toàn cục hoặc cục bộ và không trung bình phân vị để thay cho dữ liệu phân bố.
+Your answer meets the standard when it avoids confusing state with events, preserves global vs. local scope, and does not average percentiles in place of distribution data.
 
-## 18. Tự kiểm tra
+## 18. Self-Check
 
-1. Vì sao nên viết câu hỏi vận hành trước khi chọn kiểu?
-2. Count khác snapshot tích lũy và gauge ra sao?
-3. Khi nào cộng gauge là có ý nghĩa và khi nào có thể đếm trùng?
-4. Histogram DogStatsD giữ lại những dạng thông tin nào theo cấu hình?
-5. Distribution phù hợp với nhu cầu tổng hợp nào và không thay thế dữ liệu nào?
-6. Vì sao ranh giới thành công, lỗi và hoàn tất phải được xác định?
-7. Những quan sát đã mất có thể được khôi phục bằng đổi kiểu hoặc truy vấn không?
-8. Đổi kiểu cần kiểm tra những phụ thuộc nào?
-9. Cardinality và loại metric ảnh hưởng mức sử dụng theo hai cách khác nhau ra sao?
+1. Why should you write the operational question before choosing a type?
+2. How does a count differ from a cumulative snapshot and a gauge?
+3. When does summing gauges make sense and when can it double-count?
+4. What forms of information does a DogStatsD histogram retain depending on configuration?
+5. Which aggregation needs does a distribution fit, and what data does it not replace?
+6. Why must success, error, and completion boundaries be defined?
+7. Can lost observations be recovered by changing type or querying differently?
+8. Which dependencies must be checked before changing a type?
+9. How do cardinality and metric type affect usage in two different ways?
 
-Hãy trả lời bằng nguồn, ý nghĩa giá trị, kiểu gửi và phép tổng hợp cần thực hiện. Khi bốn phần đó thống nhất, custom metrics có thể phục vụ điều tra và cảnh báo mà vẫn giữ rõ độ chính xác cùng giới hạn của dữ liệu.
+Answer in terms of source, value meaning, submission type, and required aggregation. When those four parts align, custom metrics can support investigation and alerting while keeping data accuracy and limitations clear.

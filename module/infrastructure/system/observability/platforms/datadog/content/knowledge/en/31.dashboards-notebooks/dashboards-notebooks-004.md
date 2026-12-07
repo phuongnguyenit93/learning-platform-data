@@ -1,25 +1,25 @@
-# Sử dụng template variables và bộ lọc dùng chung
+# Using Template Variables and Shared Filters
 
-Một dashboard có thể phục vụ nhiều môi trường, dịch vụ và vùng triển khai nếu các widget dùng chung ngữ cảnh lọc. Người trực chọn `prod → checkout → hcm`, rồi đọc metrics, logs và thay đổi liên quan mà không phải sửa từng query.
+A single dashboard can serve multiple environments, services, and deployment regions if its widgets share a consistent filtering context. An on-call engineer selects `prod → checkout → hcm`, then inspects metrics, logs, and related changes without editing every query.
 
-Điều quan trọng là **phạm vi dữ liệu thực sự phải đổi theo lựa chọn**. Một dropdown hoạt động nhưng chỉ áp dụng cho một phần widget có thể tạo ra kết luận sai: biểu đồ request đã chuyển sang Checkout, log vẫn của Catalog, còn mẫu số của tỷ lệ lỗi vẫn tính toàn hệ thống.
+What matters is that **the data scope must actually change with the selection**. A working dropdown that applies to only part of the widgets can produce wrong conclusions: the request chart switched to Checkout, logs still show Catalog, and the error-rate denominator still counts the whole system.
 
-Bài học dùng một dashboard vận hành demo để thiết kế biến, gắn biến vào query, xử lý nhiều nguồn dữ liệu và kiểm chứng filter dùng chung. Tên metric, service, vùng và số liệu là dữ liệu học tập, không phải cấu hình tích hợp sẵn của Datadog.
+This lesson uses a demo operations dashboard to design variables, bind them into queries, handle multiple data sources, and verify shared filters. Metric names, services, regions, and numbers are learning data, not built-in Datadog defaults.
 
-## 1. Template variable là tham số của góc nhìn dữ liệu
+## 1. Template Variables Are Parameters of a Data View
 
-Trong Datadog, template variables dùng để lọc hoặc nhóm widget động. Một biến có tên, tag/attribute liên quan và giá trị mặc định; cần được gắn vào những widget phù hợp. [Template Variables](https://docs.datadoghq.com/dashboards/template_variables/).
+In Datadog, template variables dynamically filter or group widgets. A variable has a name, an associated tag/attribute, and a default value; it must be bound to the appropriate widgets. [Template Variables](https://docs.datadoghq.com/dashboards/template_variables/).
 
-Một mô hình:
+A mental model:
 
 ```mermaid
 flowchart TD
-    S["Người xem chọn env, service, region"]
-    V["Giá trị template variables"]
+    S["Viewer selects env, service, region"]
+    V["Template variable values"]
     M["Query metrics"]
     L["Query logs"]
     E["Query events"]
-    D["Dashboard trong phạm vi được chọn"]
+    D["Dashboard in selected scope"]
 
     S --> V
     V --> M
@@ -30,178 +30,178 @@ flowchart TD
     E --> D
 ```
 
-Biến không thay dữ liệu gốc, không thêm tag cho record còn thiếu và không tự chuẩn hóa tên môi trường. Nó cung cấp tham số để query chọn tập dữ liệu.
+Variables do not alter underlying data, add missing tags to records, or normalize environment names on their own. They provide parameters for queries to select a dataset.
 
-Ví dụ chọn `prod` không đổi một log có giá trị `production` thành `prod`. Chọn service `checkout` không tự biến service frontend `checkout-web` thành cùng một định danh.
+For example, selecting `prod` does not turn a log with value `production` into `prod`. Selecting service `checkout` does not automatically turn frontend service `checkout-web` into the same identifier.
 
-Một dashboard dùng chung cần hai phần:
+A shared dashboard requires two parts:
 
-1. Các biến đại diện đúng khái niệm vận hành.
-2. Cách mỗi widget chuyển lựa chọn đó thành điều kiện phù hợp với nguồn dữ liệu.
+1. Variables representing the right operational concepts.
+2. How each widget translates that selection into conditions suited to its data source.
 
-## 2. Phân biệt tên biến, key và value
+## 2. Distinguish Variable Name, Key, and Value
 
-Giả sử tạo biến:
+Suppose you create a variable:
 
 ```text
-Tên biến:       environment
+Variable name:  environment
 Tag key:        env
-Giá trị chọn:   prod
+Selected value: prod
 ```
 
-Ba thành phần khác nhau:
+Three distinct components:
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Example | Role |
 | --- | --- | --- |
-| Tên biến | `environment` | Tên tham chiếu trong dashboard |
-| Tag/attribute key | `env` | Trường dữ liệu được chọn |
-| Value | `prod` | Giá trị người xem muốn lọc |
+| Variable name | `environment` | Reference name inside the dashboard |
+| Tag/attribute key | `env` | Data field being selected |
+| Value | `prod` | Value the viewer wants to filter |
 
-Vì tên và key không nhất thiết giống nhau, không được suy query chỉ từ nhãn hiển thị.
+Because the name and key need not be identical, never infer queries purely from display labels.
 
-Với biến tên `environment` gắn vào tag `env`, query metric có thể tham chiếu:
+With a variable named `environment` bound to tag `env`, a metric query can reference:
 
 ```text
 sum:demo.http.requests{$environment}.as_count()
 ```
 
-Khi chọn prod, ý nghĩa mong đợi là lọc `env:prod`.
+When prod is selected, the intended filter is `env:prod`.
 
-Datadog cung cấp cú pháp tham chiếu biến trong query và phần value như `$environment.value`; text widget còn có thể hiển thị key/value theo cú pháp hỗ trợ. [Sử dụng template variables](https://docs.datadoghq.com/dashboards/template_variables/#widgets).
+Datadog provides syntax to reference variables in queries and value-only parts such as `$environment.value`; text widgets can also render key/value using supported syntax. [Using template variables](https://docs.datadoghq.com/dashboards/template_variables/#widgets).
 
-Một bảng đọc cho ví dụ:
+A reading table for the example:
 
 ```text
-$environment        -> ngữ cảnh env:prod
-$environment.key    -> env, ở nơi hỗ trợ tham chiếu key
+$environment        -> env:prod context
+$environment.key    -> env, where key reference is supported
 $environment.value  -> prod
 ```
 
-Không đưa `env:prod` vào vị trí chỉ mong đợi `prod`, vì có thể tạo điều kiện sai như `env:env:prod`.
+Do not put `env:prod` into a slot expecting only `prod`, as that can produce broken conditions like `env:env:prod`.
 
-## 3. Chuẩn bị hợp đồng tag trước khi dùng chung filter
+## 3. Prepare a Tag Contract Before Sharing Filters
 
-Một bộ biến tối thiểu:
+A minimal variable set:
 
-| Tên biến | Key dữ liệu | Ý nghĩa | Default của bài mẫu |
+| Variable name | Data key | Meaning | Sample article default |
 | --- | --- | --- | --- |
-| `environment` | `env` | Môi trường triển khai | `prod` |
-| `svc` | `service` | Dịch vụ backend | `checkout` |
-| `region` | `region` | Vùng triển khai của backend | `*` |
+| `environment` | `env` | Deployment environment | `prod` |
+| `svc` | `service` | Backend service | `checkout` |
+| `region` | `region` | Backend deployment region | `*` |
 
-Tên `svc` được dùng để thấy rõ tên biến có thể khác key `service`.
+The name `svc` is used deliberately to show that a variable name can differ from the key `service`.
 
-### 3.1. Cùng tên key chưa chắc cùng ý nghĩa
+### 3.1. Same Key Name Does Not Guarantee Same Meaning
 
-Ví dụ `region` có thể là:
+For example, `region` can mean:
 
-- Vùng đặt backend.
-- Vùng cloud của một tài nguyên.
-- Vị trí địa lý của người dùng.
-- Khu vực kinh doanh trong dữ liệu ứng dụng.
+- Backend hosting region.
+- Cloud region of a resource.
+- Geographic location of end users.
+- Business region in application data.
 
-Nếu dashboard dùng bộ lọc vùng backend, không áp dụng nó vào trường vị trí người dùng chỉ vì cả hai có tên “region”.
+If a dashboard filters backend hosting regions, do not apply it to user-location fields just because both happen to be named "region."
 
-Tương tự, service frontend và service API có thể là hai định danh riêng. Một dropdown cần hợp đồng rõ về loại service đang chọn.
+Similarly, frontend services and API services may have separate identifiers. A dropdown needs an explicit contract specifying what kind of service is being selected.
 
-### 3.2. Giữ value nhất quán
+### 3.2. Keep Values Consistent
 
-Những cặp sau không tự tương đương:
+The following pairs are not automatically equivalent:
 
 ```text
-prod          và production
-checkout      và checkout-api
-hcm           và ap-southeast-example
-team-commerce và Commerce Team
+prod          and production
+checkout      and checkout-api
+hcm           and ap-southeast-example
+team-commerce and Commerce Team
 ```
 
-Nếu muốn lọc cùng một khái niệm trên nhiều nguồn, có thể:
+To filter the same concept across multiple sources, you can:
 
-- Chuẩn hóa telemetry về tên/value thống nhất.
-- Giữ ánh xạ có chủ đích ở từng widget hoặc nguồn.
-- Tách biến khi hai khái niệm thực sự khác nhau.
-- Ghi rõ một vùng dữ liệu dùng scope riêng.
+- Standardize telemetry onto consistent names/values.
+- Keep explicit mappings at each widget or source.
+- Split variables when two concepts are genuinely different.
+- Clearly note that a data section uses its own scope.
 
-Không giải quyết mọi khác biệt bằng wildcard rộng, vì có thể chọn thêm dữ liệu không liên quan.
+Do not solve every mismatch with broad wildcards, as that can pull in unrelated data.
 
-## 4. Bộ dữ liệu mẫu để kiểm chứng bộ lọc
+## 4. Sample Dataset to Verify Filters
 
-Giả sử metric đếm request và failure trong cùng một cửa sổ:
+Suppose metrics count requests and failures within the same window:
 
 | env | service | region | Requests | Failures |
 | --- | --- | --- | --- | --- |
-| prod | checkout | hcm | 1.000 | 20 |
+| prod | checkout | hcm | 1,000 | 20 |
 | prod | checkout | hanoi | 500 | 5 |
-| prod | catalog | hcm | 2.000 | 2 |
+| prod | catalog | hcm | 2,000 | 2 |
 | staging | checkout | hcm | 100 | 0 |
 
-Vùng `hcm`, `hanoi` là nhãn ứng dụng giả định của bài học.
+Regions `hcm` and `hanoi` are hypothetical application labels for this lesson.
 
-Kết quả cần đạt:
+Expected results:
 
-| Lựa chọn | Requests mong đợi | Failures mong đợi | Tỷ lệ |
+| Selection | Expected requests | Expected failures | Rate |
 | --- | --- | --- | --- |
-| prod, checkout, mọi vùng | 1.500 | 25 | khoảng 1,667% |
-| prod, checkout, hcm | 1.000 | 20 | 2% |
+| prod, checkout, all regions | 1,500 | 25 | approx. 1.667% |
+| prod, checkout, hcm | 1,000 | 20 | 2% |
 | prod, checkout, hanoi | 500 | 5 | 1% |
-| staging, checkout, hcm | 100 | 0 | 0% theo dữ liệu mẫu |
-| prod, catalog, hcm | 2.000 | 2 | 0,1% |
-| prod, checkout hoặc catalog, hcm | 3.000 | 22 | khoảng 0,733% |
+| staging, checkout, hcm | 100 | 0 | 0% per sample data |
+| prod, catalog, hcm | 2,000 | 2 | 0.1% |
+| prod, checkout or catalog, hcm | 3,000 | 22 | approx. 0.733% |
 
-Bảng giúp kiểm tra phạm vi bằng phép tính tay. Nếu dashboard không trả những kết quả tương ứng, cần đọc lại query, phép tổng hợp và dữ liệu nguồn.
+This table lets you verify scopes by hand calculation. If the dashboard does not return matching numbers, re-read the queries, aggregations, and source data.
 
-Trong hệ thống thật, số error logs không nhất thiết bằng số failed requests. Một request có thể tạo nhiều log hoặc không được lưu log. Chỉ dùng quan hệ count như bảng trên nếu nguồn telemetry thực sự có hợp đồng đó.
+In real systems, error log counts do not necessarily equal failed request counts. One request may emit multiple logs or emit none. Only rely on count relationships like the table above if your telemetry source actually enforces that contract.
 
-## 5. Tạo biến và áp dụng vào đúng widget
+## 5. Create Variables and Apply to the Right Widgets
 
-Luồng thao tác học tập:
+Learning workflow:
 
-1. Mở dashboard được phép chỉnh sửa.
-2. Chọn Add Variable.
-3. Chọn tag `env`, đặt tên `environment`.
-4. Chọn default phù hợp.
-5. Chọn các widget cần áp dụng.
-6. Lưu và kiểm tra preview.
-7. Lặp lại cho `svc` và `region`.
+1. Open a dashboard you have permission to edit.
+2. Select Add Variable.
+3. Choose tag `env` and name it `environment`.
+4. Pick an appropriate default.
+5. Select the target widgets to apply to.
+6. Save and check the preview.
+7. Repeat for `svc` and `region`.
 
-Tạo biến chỉ mới thiết lập bộ điều khiển. Cần kiểm tra từng widget thực sự tham chiếu nó.
+Creating a variable only sets up the control. You must inspect each widget to verify it actually references the variable.
 
-Một ma trận áp dụng cho bài mẫu:
+An application matrix for the sample lesson:
 
-| Widget | environment | svc | region | Ghi chú |
+| Widget | environment | svc | region | Notes |
 | --- | --- | --- | --- | --- |
-| Request count | Có | Có | Có | Cùng scope với failure |
-| Failure count | Có | Có | Có | Không giữ service cố định |
-| Failure rate | Có | Có | Có | Cả tử và mẫu |
-| Latency p95 | Có | Có | Có | Cùng định nghĩa backend |
-| Error logs chuẩn | Có | Có | Có | Tag chuẩn tương ứng |
-| Legacy error logs | Ánh xạ field | Có | Ánh xạ field | Cần kiểm tra schema |
-| Deployment events | Có | Có | Khi có tag | Không dùng region nếu event không có nghĩa đó |
-| Cluster capacity chung | Có thể | Không trực tiếp | Theo cluster | Ghi rõ phạm vi dùng chung |
+| Request count | Yes | Yes | Yes | Same scope as failures |
+| Failure count | Yes | Yes | Yes | Do not hardcode service |
+| Failure rate | Yes | Yes | Yes | Both numerator and denominator |
+| Latency p95 | Yes | Yes | Yes | Same backend definition |
+| Standard error logs | Yes | Yes | Yes | Matching standard tags |
+| Legacy error logs | Field mapping | Yes | Field mapping | Check schema |
+| Deployment events | Yes | Yes | When tagged | Do not filter by region if events lack that meaning |
+| Shared cluster capacity | Possible | Not directly | By cluster | Note shared scope explicitly |
 
-Ma trận này là một phần của thiết kế. Nó giúp thấy các ngoại lệ thay vì giả vờ mọi panel luôn lọc giống nhau.
+This matrix is part of the design. It makes exceptions visible instead of pretending every panel always filters identically.
 
-### 5.1. Kiểm tra bằng thay đổi có đối chứng
+### 5.1. Verify with Controlled Changes
 
-Đầu tiên chọn `prod → checkout → hcm`, sau đó đổi riêng service sang `catalog`.
+First select `prod → checkout → hcm`, then change only service to `catalog`.
 
-Nếu request widget chuyển từ 1.000 sang 2.000 nhưng failure widget vẫn 20, có thể failure query còn giữ `service:checkout` hoặc chưa gắn biến.
+If the request widget switches from 1,000 to 2,000 while the failure widget stays at 20, the failure query may still hardcode `service:checkout` or lack the variable binding.
 
-Nếu cả hai đúng nhưng tỷ lệ sai, có thể formula đang dùng một query khác hoặc cách tổng hợp thời gian không phù hợp.
+If both counts are right yet the rate is wrong, the formula may be referencing a different query or using an unsuitable time aggregation.
 
-Đổi từng biến một giúp thu hẹp nguyên nhân. Đổi đồng thời tất cả biến có thể cho biết kết quả khác, nhưng khó biết biến nào chưa hoạt động đúng.
+Changing one variable at a time isolates causes. Changing all variables at once shows different outputs, making it hard to tell which binding failed.
 
-## 6. Áp dụng vào query metrics
+## 6. Apply to Metric Queries
 
-Giả sử có:
+Suppose we have:
 
 ```text
 demo.http.requests   COUNT
 demo.http.failures   COUNT
-demo.http.duration   DISTRIBUTION theo giây
+demo.http.duration   DISTRIBUTION in seconds
 ```
 
-Các query mẫu:
+Sample queries:
 
 ```text
 A = sum:demo.http.requests{$environment,$svc,$region}.as_count()
@@ -211,84 +211,84 @@ B = sum:demo.http.failures{$environment,$svc,$region}.as_count()
 C = p95:demo.http.duration{$environment,$svc,$region}
 ```
 
-Tên metric do bài tự đặt. Query duration yêu cầu nguồn distribution và khả năng percentile tương ứng.
+Metric names are fabricated for this lesson. The duration query requires a distribution source with percentile support enabled.
 
-Datadog graph editor cho phép chọn template variable trong điều kiện lọc. Hãy đọc cả filter, space aggregation, time aggregation và function khi đối chiếu kết quả. [Dashboard querying](https://docs.datadoghq.com/dashboards/querying/).
+The Datadog graph editor allows choosing template variables in filter clauses. Inspect filter, space aggregation, time aggregation, and functions when verifying results. [Dashboard querying](https://docs.datadoghq.com/dashboards/querying/).
 
-### 6.1. Giữ scope giống nhau cho tỷ lệ
+### 6.1. Keep Scopes Identical for Ratios
 
-Định nghĩa:
+Definition:
 
 ```text
 Failure rate = 100 × failures / requests
 ```
 
-Trong widget tổng hợp theo cửa sổ, dùng tổng failure và tổng request của cùng tập. Không lấy trung bình phần trăm từng bucket nếu câu hỏi là tỷ lệ của toàn cửa sổ.
+In a window-aggregating widget, divide total failures by total requests from the exact same population. Do not average per-bucket percentages if the question asks for the whole-window rate.
 
-Với `prod → checkout → hcm`:
+With `prod → checkout → hcm`:
 
 ```text
-Đúng: 100 × 20 / 1000 = 2%
+Correct: 100 × 20 / 1000 = 2%
 ```
 
-Nếu tử số đã lọc Checkout nhưng mẫu số vẫn toàn prod:
+If the numerator filters Checkout while the denominator remains all of prod:
 
 ```text
-Sai phạm vi:
+Wrong scope:
 100 × 20 / (1000 + 500 + 2000)
-≈ 0,571%
+≈ 0.571%
 ```
 
-Nếu mẫu số lọc hcm nhưng tử số còn mọi vùng của Checkout:
+If the denominator filters hcm while the numerator keeps all Checkout regions:
 
 ```text
-Sai phạm vi:
-100 × 25 / 1000 = 2,5%
+Wrong scope:
+100 × 25 / 1000 = 2.5%
 ```
 
-Các công thức có thể chạy và trả số trông hợp lý. Vì vậy, việc widget không báo lỗi cú pháp chưa đủ xác nhận tính đúng.
+All these formulas execute and return plausible-looking numbers. Therefore, a widget showing no syntax error does not prove correctness.
 
-### 6.2. Bộ lọc cố định và biến được kết hợp
+### 6.2. Fixed Filters Combined with Variables
 
-Query lỗi thường gặp:
+Common buggy query:
 
 ```text
 sum:demo.http.requests{env:prod,$environment,$svc,$region}.as_count()
 ```
 
-Nếu chọn environment = staging, ý định query có thể trở thành giao giữa prod và staging. Kết quả rỗng không chứng minh staging không có traffic.
+If environment = staging is selected, the query intent can become the intersection of prod and staging. An empty result does not prove staging has no traffic.
 
-Một filter cố định vẫn có thể hợp lệ nếu dashboard chủ đích chỉ dành cho prod. Khi đó, không nên để biến môi trường khiến người xem tưởng có thể chuyển toàn trang sang staging.
+A fixed filter can still be valid if a dashboard is intentionally dedicated to prod. In that case, do not include an environment variable that misleads viewers into thinking they can switch the whole page to staging.
 
-Quyết định rõ:
+Decide explicitly:
 
 ```text
-Dashboard cố định môi trường:
-  mô tả rõ env và không tạo điều khiển gây hiểu nhầm.
+Fixed-environment dashboard:
+  document env clearly and omit misleading controls.
 
-Dashboard nhiều môi trường:
-  loại bỏ hoặc giải thích các điều kiện cố định xung đột.
+Multi-environment dashboard:
+  remove or explain conflicting fixed conditions.
 ```
 
-### 6.3. Group by khác filter
+### 6.3. Group By Differs from Filter
 
-Ví dụ:
+Example:
 
 ```text
 sum:demo.http.requests{$environment,$svc,$region} by {region}.as_count()
 ```
 
-Filter chọn dữ liệu; group by chia tập được chọn thành các nhóm để hiển thị. Chọn hai vùng rồi group by region khác với cộng hai vùng thành một số duy nhất.
+Filters select data; `group by` splits selected data into groups for display. Selecting two regions and grouping by region differs from summing both regions into one single number.
 
-Datadog có loại biến dành cho grouping, được chọn ở phần `by` của widget khi hỗ trợ. Không dùng một biến group by như thể nó là điều kiện lọc.
+Datadog has a variable type for grouping, selected in a widget's `by` clause when supported. Do not treat a group-by variable as if it were a filter condition.
 
-Nếu cần cho người dùng đổi chiều phân tách, chẳng hạn region hoặc version, kiểm tra cả query tử số/mẫu số và tên cột. Việc đổi chiều nhóm có thể làm số series tăng mạnh.
+If letting users switch breakdown dimensions such as region or version, inspect both numerator/denominator queries and column names. Switching group dimensions can dramatically increase series count.
 
-## 7. Áp dụng cho Logs, APM và RUM
+## 7. Apply to Logs, APM, and RUM
 
-### 7.1. Cùng khái niệm, query theo đúng schema
+### 7.1. Same Concept, Query According to Exact Schema
 
-Giả sử log chuẩn có các tag:
+Suppose standard logs carry these tags:
 
 ```text
 env:prod
@@ -297,17 +297,17 @@ region:hcm
 status:error
 ```
 
-Với lựa chọn đơn của bài, điều kiện tương đương cần thu được là:
+With the lesson's single selection, the equivalent condition needed is:
 
 ```text
 env:prod service:checkout region:hcm status:error
 ```
 
-Chọn biến trong editor rồi kiểm tra query được tạo. Không thêm `@` vào mọi field một cách máy móc: trong log search, reserved attributes như `service`, `status` không cần prefix đó, còn custom attributes có cách tham chiếu riêng. [Log Search Syntax](https://docs.datadoghq.com/logs/explorer/search_syntax/).
+Select variables in the editor and inspect the generated query. Do not mechanically prepend `@` to every field: in log search, reserved attributes like `service` and `status` do not take that prefix, whereas custom attributes have their own reference syntax. [Log Search Syntax](https://docs.datadoghq.com/logs/explorer/search_syntax/).
 
-### 7.2. Legacy logs dùng field khác
+### 7.2. Legacy Logs Use Different Fields
 
-Giả sử nguồn log cũ có:
+Suppose a legacy log source has:
 
 ```text
 service:checkout
@@ -316,7 +316,7 @@ service:checkout
 status:error
 ```
 
-Với lựa chọn đơn, có thể ánh xạ phần value của biến vào field đích:
+With a single selection, you can map the variable's value portion onto the target field:
 
 ```text
 service:$svc.value
@@ -325,42 +325,42 @@ service:$svc.value
 status:error
 ```
 
-Khi render thành lựa chọn mẫu, query phải chọn đúng `checkout`, `prod`, `hcm`.
+When rendered for the sample selection, the query must select `checkout`, `prod`, and `hcm` accurately.
 
-Đây là ánh xạ **key**, không phải chuyển đổi ý nghĩa value. Nếu legacy log lưu `production`, truyền `prod` vẫn không khớp. Cần chuẩn hóa hoặc thiết kế ánh xạ giá trị tương ứng.
+This is **key** mapping, not **value** semantic translation. If legacy logs store `production`, passing `prod` still fails to match. You must normalize values or design corresponding value mappings.
 
-Khi bật multi-select, kiểm tra biểu thức được engine tạo cho từng nguồn; không mặc định việc nối nhiều value bằng dấu phẩy trong chuỗi sẽ có cùng nghĩa.
+When multi-select is enabled, check the expression generated by the engine for each source; do not assume comma-joining multiple values in a string holds the same meaning everywhere.
 
-### 7.3. APM phải cùng phạm vi service
+### 7.3. APM Must Match Service Scope
 
-Một widget APM có thể dùng metric tổng hợp hoặc indexed spans. Biến service cần chọn đúng trường mà nguồn đó dùng.
+An APM widget may use aggregated metrics or indexed spans. The service variable must target the exact field that source uses.
 
-Chọn service backend Checkout không tự lọc các dependency khác thành Checkout. Có thể cần giữ dependency service riêng hoặc sử dụng ngữ cảnh caller/callee phù hợp với câu hỏi.
+Selecting the Checkout backend service does not automatically filter other dependencies into Checkout. You may need to keep dependency services distinct or use caller/callee context matching the question.
 
-Nếu widget cần thể hiện toàn bộ dependency của Checkout, ghi rõ nó là “dependency trong phạm vi Checkout”, không đơn giản thêm `service:checkout` vào mọi dữ liệu rồi làm mất phần cần quan sát.
+If a widget needs to show all of Checkout's dependencies, label it explicitly as "dependencies within Checkout scope" rather than blindly appending `service:checkout` everywhere and hiding what needs observing.
 
-### 7.4. RUM có các khái niệm khác backend
+### 7.4. RUM Concepts Differ from Backend
 
-RUM service có thể là `checkout-web`, còn backend là `checkout`. Trường địa lý người dùng không đồng nghĩa vùng triển khai backend.
+A RUM service might be `checkout-web`, while the backend is `checkout`. End-user geographic fields do not equal backend deployment regions.
 
-Một thiết kế có thể:
+A clean design might use:
 
-| Biến/field | Vai trò |
+| Variable/field | Role |
 | --- | --- |
 | `svc` | Backend service |
-| `frontend_app` hoặc biến riêng | Ứng dụng phía trình duyệt |
-| `region` | Vùng backend |
-| `user_country` | Vị trí người dùng nếu cần |
+| `frontend_app` or separate variable | Browser-side application |
+| `region` | Backend region |
+| `user_country` | User location if needed |
 
-Không ép một biến “region” phục vụ cả hai nghĩa. Nếu muốn nối frontend/backend, dùng quan hệ dữ liệu và khả năng tương quan phù hợp, không chỉ thay chuỗi.
+Do not force one "region" variable to serve both meanings. To link frontend and backend, use valid data relationships and correlation capabilities rather than simple string substitution.
 
-RUM queries còn phụ thuộc loại sự kiện đang chọn, chẳng hạn session, view, resource hoặc error. Một filter có kết quả ở loại này không bảo đảm có cùng số liệu ở loại khác. [Search RUM Events](https://docs.datadoghq.com/real_user_monitoring/explorer/search/).
+RUM queries also depend on the selected event type, such as session, view, resource, or error. A filter returning results in one event type does not guarantee the same figures in another. [Search RUM Events](https://docs.datadoghq.com/real_user_monitoring/explorer/search/).
 
-## 8. Hiểu multi-select bằng logic tập hợp
+## 8. Understand Multi-Select Through Set Logic
 
-Trong cấu hình API hiện hành, danh sách nhiều default/preset values được kết hợp theo OR trong một biến. Cần phân biệt với giao giữa các điều kiện khác nhau. [Dashboard API: template variables](https://docs.datadoghq.com/api/latest/dashboards/get-a-dashboard/).
+In current API configuration, a list of multiple default/preset values inside one variable combines via OR. Distinguish this from intersection across different conditions. [Dashboard API: template variables](https://docs.datadoghq.com/api/latest/dashboards/get-a-dashboard/).
 
-Ý định của ví dụ:
+Intent of the example:
 
 ```text
 environment ∈ {prod, staging}
@@ -368,7 +368,7 @@ AND service ∈ {checkout, catalog}
 AND region = hcm
 ```
 
-Một biểu thức metric tương đương về logic:
+A logically equivalent metric expression:
 
 ```text
 sum:demo.http.requests{
@@ -378,38 +378,38 @@ sum:demo.http.requests{
 }.as_count()
 ```
 
-Nhập theo cú pháp một dòng phù hợp editor. Metric Boolean filtering hỗ trợ AND, OR, IN và cách nhóm điều kiện tương ứng. [Advanced metric filtering](https://docs.datadoghq.com/metrics/advanced-filtering/).
+Enter it in single-line syntax suitable for the editor. Metric Boolean filtering supports AND, OR, IN, and corresponding grouping. [Advanced metric filtering](https://docs.datadoghq.com/metrics/advanced-filtering/).
 
-### 8.1. OR trong một biến
+### 8.1. OR Within One Variable
 
-Chọn service Checkout hoặc Catalog ở prod/hcm:
+Selecting Checkout or Catalog service in prod/hcm:
 
 ```text
 Requests = 1000 + 2000 = 3000
 Failures = 20 + 2 = 22
 ```
 
-### 8.2. AND giữa các chiều
+### 8.2. AND Across Dimensions
 
-Chọn env prod và service Checkout không có nghĩa lấy mọi prod cộng mọi Checkout. Nó chọn giao của hai điều kiện.
+Selecting env prod and service Checkout does not mean all of prod plus all of Checkout. It selects the intersection of both conditions.
 
-Một query tương đương “prod OR Checkout” sẽ thu thêm service khác ở prod và Checkout ở staging. Điều đó trả lời câu hỏi khác.
+A query equivalent to "prod OR Checkout" pulls in other services in prod and Checkout in staging. That answers a different question.
 
-### 8.3. Không tự sửa cú pháp engine bằng nối chuỗi
+### 8.3. Do Not Hand-Hack Engine Syntax via String Concatenation
 
-Một value có dấu cách, dấu hai chấm hoặc nhiều lựa chọn cần được xử lý theo query language của nguồn. Dùng editor và cơ chế thay biến hỗ trợ, rồi kiểm tra kết quả.
+Values containing spaces, colons, or multiple selections must be handled by the source's query language. Use the editor and supported variable substitution mechanisms, then verify the output.
 
-Không dùng cùng một chuỗi Boolean raw cho metric, logs và URL nếu chưa xem cú pháp từng nơi.
+Do not reuse one raw Boolean string across metrics, logs, and URLs without checking each destination's syntax.
 
-Nếu cần một filter loại trừ cố định, giữ nó như một điều kiện có tên rõ trong thiết kế. Biến dropdown không phải công cụ duy nhất quyết định phạm vi query.
+If a fixed exclusion filter is needed, keep it as a clearly named condition in the design. Dropdown variables are not the only tool governing query scope.
 
-## 9. Wildcard và giá trị thiếu dữ liệu
+## 9. Wildcards and Missing Values
 
-### 9.1. Chọn tất cả là thay đổi phạm vi thật
+### 9.1. Selecting All Is a Real Scope Change
 
-`*` có thể mở rộng từ một service sang nhiều service hoặc từ prod sang nhiều môi trường. Một số tổng tăng không nhất thiết là traffic của Checkout tăng; có thể người xem vừa mở rộng filter.
+`*` can expand from one service to many, or from prod to multiple environments. An increased total does not necessarily mean Checkout traffic surged; the viewer may have just widened a filter.
 
-Hiển thị scope ở đầu dashboard hoặc trong note:
+Display the active scope at the top of the dashboard or in a note:
 
 ```text
 Environment: $environment
@@ -417,78 +417,78 @@ Service: $svc
 Region: $region
 ```
 
-Kiểm tra cách text widget render trên lựa chọn đơn, nhiều lựa chọn và wildcard. Không để chữ mô tả cố định “prod Checkout” khi bộ lọc đã đổi.
+Test how text widgets render for single selections, multi-selects, and wildcards. Never leave static text saying "prod Checkout" when filters have changed.
 
-### 9.2. Wildcard phải đặt ở nơi hỗ trợ
+### 9.2. Wildcards Belong Only Where Supported
 
-Không tự nối `*` sau tên biến như `$svc*` để mong tạo pattern động. Hành vi thay biến có giới hạn theo ngữ cảnh; dùng pattern ở trường value/query được hỗ trợ rồi kiểm tra preview.
+Do not manually append `*` after a variable name like `$svc*` expecting dynamic pattern matching. Variable substitution behavior has context limits; use patterns only in supported value/query fields and check preview.
 
-Wildcard rộng như `*check*` có thể chọn Checkout, Checkout worker, một service test và những tên tương tự. Nếu mục tiêu là một service chính xác, chọn value chính xác.
+Broad wildcards like `*check*` can match Checkout, Checkout worker, a test service, and similar names. If targeting one exact service, pick the exact value.
 
-### 9.3. Thiếu tag khác value wildcard
+### 9.3. Missing Tags Differ from Wildcard Values
 
-Một record không có `region` không tự được gán vùng khi chọn `*`. Kiểm tra query thực tế có bao gồm record thiếu key hay không, thay vì suy diễn từ nhãn “all”.
+A record lacking `region` is not automatically assigned a region when `*` is selected. Check whether the actual query includes records missing the key rather than inferring from an "all" label.
 
-Nếu một phần telemetry thiếu tag service, dropdown không sửa được độ bao phủ. Cần kiểm tra instrumentation/pipeline và thiết kế nhóm “không xác định” hoặc phép kiểm tra coverage phù hợp.
+If part of telemetry lacks a service tag, dropdowns cannot fix coverage. Inspect instrumentation/pipelines and design an "unknown" bucket or appropriate coverage check.
 
-Không biến “không thấy record sau filter” thành “không có lỗi”. Nó có thể là:
+Do not turn "no records after filtering" into "zero errors." It can mean:
 
 ```text
-Không có traffic trong scope
-Không có dữ liệu được giữ
-Sai key hoặc sai value
-Không đủ quyền dữ liệu
-Query xung đột
-Telemetry bị thiếu tag
+No traffic in scope
+No data retained
+Wrong key or value
+Insufficient data permissions
+Conflicting queries
+Telemetry missing tags
 ```
 
-## 10. Default, Available Values và danh sách gợi ý
+## 10. Defaults, Available Values, and Suggested Lists
 
-Default giúp dashboard mở ở một góc nhìn hữu ích. Available Values giúp giảm nhiễu khi chọn, nhưng không phải cơ chế phân quyền.
+Defaults open dashboards at a useful starting perspective. Available Values reduce selection noise, but they are not an authorization mechanism.
 
-Đối với bài mẫu:
+For the sample lesson:
 
 ```text
 environment:
   default prod
-  các value thường dùng prod, staging
+  common values prod, staging
 
 svc:
   default checkout
-  các value thường dùng checkout, catalog
+  common values checkout, catalog
 
 region:
   default *
-  các value thường dùng hcm, hanoi
+  common values hcm, hanoi
 ```
 
-Đừng để default `*` cho mọi chiều nếu người sử dụng chủ yếu trực một dịch vụ production. Ngược lại, dashboard toàn nền tảng có thể cần phạm vi rộng hơn.
+Do not default every dimension to `*` if users mainly operate one production service. Conversely, platform-wide dashboards may need wider defaults.
 
-### 10.1. Vì sao dropdown không thấy service cũ?
+### 10.1. Why Don't Old Services Show Up in the Dropdown?
 
-Danh sách value được suy từ nguồn widget và khoảng dữ liệu liên quan. Tài liệu hiện hành nêu metrics/cloud cost dùng dữ liệu gần đây trong 48 giờ để lấy values, còn các nguồn khác theo timeframe dashboard. [Template variable values](https://docs.datadoghq.com/dashboards/template_variables/#template-variable-values).
+Value lists are derived from widget sources and relevant data windows. Current documentation notes that metrics/cloud cost use recent data within 48 hours to populate values, while other sources follow the dashboard timeframe. [Template variable values](https://docs.datadoghq.com/dashboards/template_variables/#template-variable-values).
 
-Vì vậy, một service đã ngừng gửi gần đây có thể không xuất hiện như mong đợi trong gợi ý, dù việc điều tra cần dữ liệu lịch sử.
+Thus, a service that stopped emitting recently may not appear as expected in suggestions even when investigating historical data.
 
-Khi gặp trường hợp đó:
+When encountering that:
 
-1. Kiểm tra source widget đang dùng.
-2. Kiểm tra timeframe và retention.
-3. Kiểm tra metric/tag hoặc facet thật.
-4. Xem cấu hình default/available values và khả năng chọn giá trị phù hợp.
-5. Đối chiếu query trực tiếp với phạm vi lịch sử.
+1. Check the source widget being used.
+2. Check timeframe and retention.
+3. Check actual metrics/tags or facets.
+4. Review default/available values settings and ability to select the needed value.
+5. Cross-check direct queries against the historical window.
 
-Không vội đổi tag của toàn hệ thống chỉ vì một value không được gợi ý trong dropdown.
+Do not rush to change system-wide tags merely because a value is absent from dropdown suggestions.
 
-### 10.2. Associated values không phải mapping ngữ nghĩa
+### 10.2. Associated Values Are Not Semantic Mappings
 
-Các value liên quan có thể được ưu tiên trong selector khi đã chọn biến khác. Đây là hỗ trợ khám phá dữ liệu.
+Associated values may be prioritized in selectors once another variable is chosen. This assists data discovery.
 
-Nó không chứng minh mọi kết hợp còn lại là bất hợp lệ, cũng không tự chuyển `checkout` thành `checkout-web`. Hợp đồng tên và quan hệ dữ liệu vẫn cần được quản lý.
+It does not prove every other combination is invalid, nor does it turn `checkout` into `checkout-web`. Naming contracts and data relationships still require explicit governance.
 
-## 11. Saved views và trạng thái của người đang xem
+## 11. Saved Views and Current Viewer State
 
-Một saved view giúp mở lại tập lựa chọn thường dùng:
+A saved view lets users reopen frequently used selections:
 
 ```text
 Checkout prod — all regions
@@ -497,34 +497,34 @@ Checkout staging — HCM
 Catalog prod — HCM
 ```
 
-Đặt tên theo phạm vi thật. Không đặt “Production” cho view vẫn có cả staging.
+Name views after their real scope. Do not name a view "Production" if it still includes staging.
 
-Theo Datadog, đổi lựa chọn không tự lưu vào view; cần lưu selections hoặc save changes. Default view được quyết định từ default của các biến. [Saved Views](https://docs.datadoghq.com/dashboards/template_variables/#saved-views).
+Per Datadog, changing selections does not auto-save to a view; you must save selections or save changes. The default view is determined by variable defaults. [Saved Views](https://docs.datadoghq.com/dashboards/template_variables/#saved-views).
 
-### 11.1. Tách bốn loại trạng thái
+### 11.1. Separate Four Types of State
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| Default cấu hình | Điểm mở mặc định của dashboard |
-| Saved view | Tập value được lưu để tái sử dụng |
-| Lựa chọn hiện tại | Phạm vi người xem đang dùng |
-| URL chia sẻ | Có thể mang giá trị filter/time của lúc sao chép |
+| Configured default | Default opening point of the dashboard |
+| Saved view | Saved set of values for reuse |
+| Current selection | Scope the viewer is actively using |
+| Shared URL | May carry filter/time values from when it was copied |
 
-Đổi dropdown để điều tra một vùng không đồng nghĩa đã sửa default cho mọi người. Ngược lại, lưu lại view/default có thể làm người khác mở ở scope khác trước.
+Changing a dropdown to investigate one region does not mean you modified the default for everyone. Conversely, saving a view/default can open future sessions for others in a different scope than before.
 
-Giữ việc thay đổi cấu hình có chủ đích, đặc biệt với dashboard đang được dùng trong ca trực.
+Keep configuration edits deliberate, especially on dashboards used during on-call shifts.
 
-### 11.2. View không phải snapshot dữ liệu
+### 11.2. Views Are Not Data Snapshots
 
-Saved view chủ yếu giữ lựa chọn. Không mặc định nó đóng băng dữ liệu, timeframe, query hoặc mọi cấu hình dashboard mãi mãi.
+Saved views mainly preserve selections. Do not assume they freeze underlying data, timeframes, queries, or all dashboard settings forever.
 
-Khi ghi bằng chứng incident, giữ cả khoảng thời gian cố định, timezone và query/definition cần thiết theo quy trình của đội.
+When recording incident evidence, preserve fixed timeframes, timezones, and required queries/definitions per your team's workflow.
 
-## 12. Cấu hình qua JSON: một fragment có thể review
+## 12. JSON Configuration: A Reviewable Fragment
 
-API dashboard hiện có `template_variables` và `template_variable_presets`. Cách biểu diễn nhiều giá trị dùng `defaults` và `values`; các field đơn cũ có trạng thái deprecated theo tài liệu. [Get a dashboard API](https://docs.datadoghq.com/api/latest/dashboards/get-a-dashboard/).
+The Dashboard API provides `template_variables` and `template_variable_presets`. Multi-value representation uses `defaults` and `values`; older single-value fields are documented as deprecated. [Get a dashboard API](https://docs.datadoghq.com/api/latest/dashboards/get-a-dashboard/).
 
-Fragment minh họa:
+Illustrative fragment:
 
 ```json
 {
@@ -587,128 +587,128 @@ Fragment minh họa:
 }
 ```
 
-Đây không phải toàn bộ dashboard payload. Nó không chứa widgets, layout và các field khác cần cho thao tác API đầy đủ.
+This is not a complete dashboard payload. It omits widgets, layout, and other fields required for a full API operation.
 
-Khai báo biến trong JSON vẫn chưa tự sửa mọi query. Cần đảm bảo widgets tham chiếu đúng tên `environment`, `svc`, `region`.
+Declaring variables in JSON still does not update queries automatically. Ensure widgets actually reference `environment`, `svc`, and `region`.
 
-Khi đổi tên một biến được quản lý bằng cấu hình, tìm mọi nơi tham chiếu: query, note, presets, URL và context links. Không chỉ sửa nhãn ở một vị trí rồi bỏ sót các chỗ còn dùng tên cũ.
+When renaming a config-managed variable, search every reference: queries, notes, presets, URLs, and context links. Do not rename the label in one spot while leaving old names elsewhere.
 
-Nếu dashboard được quản lý bằng một công cụ triển khai, xác định nơi nào là nguồn cấu hình chính để tránh thay đổi UI bị lần triển khai sau ghi đè.
+If dashboards are managed by a deployment tool, designate a single source of truth so UI edits are not overwritten by the next deploy.
 
-## 13. Team filter và bộ lọc ownership
+## 13. Team Filter and Ownership Filters
 
-Khi dùng tag key `team`, Datadog có team filter trên dashboards/notebooks, hỗ trợ chọn theo cấu trúc team và các team tag. Team handle cần khớp định danh của dữ liệu. [Teams và team filter](https://docs.datadoghq.com/account_management/teams/#team-filter).
+When using the `team` tag key, Datadog offers a team filter on dashboards/notebooks supporting selection by team hierarchy and team tags. Team handles must match identifiers in the data. [Teams and team filter](https://docs.datadoghq.com/account_management/teams/#team-filter).
 
-Điều cần kiểm tra:
+Things to verify:
 
-- Key thật phía sau selector là `team` hay một key khác.
-- Value là team handle hay display name.
-- Chọn team cha có bao gồm team con theo hành vi hiện tại không.
-- Dữ liệu có được gắn đúng handle của từng team không.
+- Whether the real key behind the selector is `team` or another key.
+- Whether values are team handles or display names.
+- Whether selecting a parent team includes child teams under current behavior.
+- Whether data actually carries each team's correct handle.
 
-Đổi tên hiển thị thành “Team” không tự tạo hierarchy nếu key dữ liệu vẫn là một field khác.
+Renaming a display label to "Team" does not create hierarchy if the underlying data key is another field.
 
-Nếu nguồn lưu ownership ở key khác, có thể dùng phần value để ánh xạ khi ngữ nghĩa tương thích. Ví dụ:
+If a source stores ownership under a different key, you can map the value portion when semantics match. Example:
 
 ```text
 team_attribution:$team.value
 ```
 
-Đây là ví dụ ánh xạ theo hướng dẫn hỗ trợ; cần kiểm tra query của nguồn đích và multi-select thực tế.
+This is a mapping example per supported guidelines; verify the target source's query and actual multi-select behavior.
 
-Bộ lọc owner không tự suy ra mọi service con hoặc tài nguyên dùng chung nếu dữ liệu không có quan hệ/tag tương ứng. Một bảng service ownership đúng giúp nhiều hơn một selector đẹp nhưng không khớp telemetry.
+An owner filter cannot deduce child services or shared resources if data lacks matching relationships/tags. An accurate service ownership table helps more than a polished selector that mismatches telemetry.
 
-## 14. Events và các widget có scope riêng
+## 14. Events and Widgets with Separate Scopes
 
-### 14.1. Lọc thay đổi liên quan
+### 14.1. Filtering Relevant Changes
 
-Một event deployment cần có env/service phù hợp nếu muốn đi cùng dashboard ứng dụng.
+A deployment event needs appropriate env/service metadata to pair with an application dashboard.
 
-Với lựa chọn đơn, ý nghĩa query mong đợi:
+With a single selection, the intended query meaning:
 
 ```text
 env:prod
 service:checkout
 ```
 
-Có thể tham chiếu value biến trong event search theo tính năng hỗ trợ. Sau khi cấu hình, kiểm tra đổi dropdown có thực sự đổi tập event, vì một query event có thể đã được thay bằng giá trị cố định lúc lưu.
+You can reference variable values in event searches where supported. After configuring, test whether changing the dropdown updates the event set, because an event query might have been saved with hardcoded values.
 
-Không thêm region vào mọi event nếu deployment được ghi ở cấp toàn dịch vụ và không có tag vùng. Nếu lọc làm mất event quan trọng, cần sửa nguồn metadata hoặc ghi rõ event widget có phạm vi rộng hơn.
+Do not force region onto every event if deployments are recorded service-wide without region tags. If filtering drops critical events, fix source metadata or clearly note that the event widget has a broader scope.
 
-### 14.2. Metric hạ tầng dùng chung
+### 14.2. Shared Infrastructure Metrics
 
-Một cluster phục vụ Checkout và Catalog. Metric node CPU có thể chỉ có `cluster_name`, không có service ứng dụng.
+One cluster serves both Checkout and Catalog. Node CPU metrics might carry `cluster_name` without an application service tag.
 
-Các lựa chọn thiết kế:
+Design options:
 
-| Cách làm | Khi phù hợp |
+| Approach | When appropriate |
 | --- | --- |
-| Giữ widget cluster-wide và ghi rõ | Cần ngữ cảnh nền tảng chung |
-| Thêm biến cluster riêng | Người trực cần chọn hạ tầng liên quan |
-| Dùng metric workload có tag service tương ứng | Có nguồn và quan hệ đủ đúng |
-| Mở dashboard hạ tầng qua drilldown | Chi tiết không cần trên trang chính |
+| Keep widget cluster-wide and label explicitly | Shared platform context is needed |
+| Add a separate cluster variable | On-call engineers need to select relevant infrastructure |
+| Use workload metrics carrying service tags | Valid sources and relationships exist |
+| Open infrastructure dashboard via drilldown | Details are not needed on the main page |
 
-Không tự thêm `service:checkout` vào query node-level rồi coi No Data là CPU bằng zero.
+Do not blindly add `service:checkout` to node-level queries and interpret No Data as zero CPU.
 
-### 14.3. Widget trỏ đối tượng cố định
+### 14.3. Widgets Pointing to Fixed Objects
 
-Một panel có thể trỏ monitor hoặc SLO cụ thể. Hãy kiểm tra nó hỗ trợ lọc theo biến như thế nào; không giả định đổi service sẽ tự chọn một monitor/SLO khác.
+A panel might point to a specific monitor or SLO. Check how it supports variable filtering; do not assume changing service automatically selects a different monitor/SLO.
 
-Nếu panel giữ đối tượng cố định, đặt tên và mô tả đúng. Có thể dùng link hoặc cấu trúc dashboard khác để đưa người dùng tới đối tượng tương ứng.
+If a panel holds a fixed object, name and describe it accurately. Use links or another dashboard structure to navigate users to corresponding objects.
 
-## 15. Giữ filter khi mở liên kết
+## 15. Preserve Filters When Opening Links
 
-Đổi sang trang khác mà mất scope làm tăng thao tác và dễ điều tra nhầm.
+Navigating to another page and losing scope adds manual work and risks investigating the wrong target.
 
-Datadog context links hỗ trợ biến thời gian, biến nhóm được chọn và template variables như `{{$environment.value}}`. Khi phù hợp, link mặc định có thể mang filter/time của widget. [Context Links](https://docs.datadoghq.com/dashboards/guide/context-links/).
+Datadog context links support time variables, clicked group variables, and template variables like `{{$environment.value}}`. When appropriate, default links carry widget filters/time. [Context Links](https://docs.datadoghq.com/dashboards/guide/context-links/).
 
-Bản đồ tham số cho một dashboard đích:
+Parameter map for a target dashboard:
 
-| Tham số dashboard đích | Giá trị từ dashboard nguồn |
+| Target dashboard parameter | Value from source dashboard |
 | --- | --- |
 | `tpl_var_environment` | `{{$environment.value}}` |
 | `tpl_var_svc` | `{{$svc.value}}` |
 | `tpl_var_region` | `{{$region.value}}` |
-| Thời gian | Dùng biến thời gian và tên tham số mà trang đích hỗ trợ |
+| Time | Use time variables and parameter names supported by target page |
 
-Tên tham số đi theo **tên biến của dashboard đích**, không phải luôn theo tag key. Nếu dashboard đích đặt biến service là `backend`, tham số phải phù hợp tên đó.
+Parameter names follow the **target dashboard's variable names**, not always the tag keys. If the target dashboard names its service variable `backend`, parameters must match that name.
 
-Một URL minh họa cho lựa chọn đơn:
+Illustrative URL for a single selection:
 
 ```text
 https://app.datadoghq.com/dashboard/<DASHBOARD_ID>?tpl_var_environment=prod&tpl_var_svc=checkout&tpl_var_region=hcm
 ```
 
-Thay host/site và ID bằng địa chỉ thật khi áp dụng. URL này chỉ minh họa filter, chưa biểu diễn đầy đủ thời gian incident.
+Replace host/site and ID with real addresses when applying. This URL illustrates filters only and does not fully specify incident time bounds.
 
-### 15.1. Không tự đoán encoding của nhiều value
+### 15.1. Do Not Guess Encoding for Multiple Values
 
-Với multi-select hoặc ký tự đặc biệt, dùng URL do giao diện tạo và cơ chế context link hỗ trợ. Không tự nối dấu phẩy rồi coi nó chắc chắn tương đương hai value.
+For multi-select or special characters, use UI-generated URLs and supported context link mechanisms. Do not manually comma-join values assuming it always equals two selections.
 
-Kiểm tra URL sau khi mở:
+Inspect the URL after opening:
 
 ```text
-Đúng env?
-Đúng service?
-Đúng region?
-Đúng nhóm vừa chọn trên widget?
-Đúng thời gian?
-Có filter cố định ở trang đích xung đột không?
+Right env?
+Right service?
+Right region?
+Right clicked widget group?
+Right timeframe?
+Any conflicting fixed filters on the target page?
 ```
 
-Link mở được chưa đủ; nó cần mở đúng ngữ cảnh.
+A link opening without error is not enough; it must open the right context.
 
-### 15.2. Chọn điểm timeseries có phạm vi riêng
+### 15.2. Clicking a Timeseries Point Has Its Own Scope
 
-Context link từ một điểm timeseries có thể mang thời gian bucket của điểm đó. Đường link từ một widget khác có thể dùng toàn cửa sổ widget.
+A context link from a timeseries point may carry only that point's time bucket. A link from another widget may use the entire widget window.
 
-Nếu cần xem nguyên nhân trước/sau một spike, mở rộng thời gian có chủ đích. Không kết luận “không thấy log trước sự cố” khi link chỉ đang xem một bucket rất hẹp.
+To inspect causes before/after a spike, widen the timeframe deliberately. Do not conclude "no logs before the incident" when the link only looks at a very narrow bucket.
 
-## 16. Template variables trong Notebook
+## 16. Template Variables in Notebooks
 
-Datadog Notebook hỗ trợ template variables và điều khiển thời gian chung/cục bộ cho graph. Một số tính năng Analysis có giới hạn riêng, cần kiểm tra trước khi dùng như thể mọi phần đều tự thay theo biến. [Notebook template variables and time controls](https://docs.datadoghq.com/notebooks/#template-variables).
+Datadog Notebooks support template variables and global/local time controls for graphs. Some Analysis features have specific limits; verify before assuming every cell updates automatically with variables. [Notebook template variables and time controls](https://docs.datadoghq.com/notebooks/#template-variables).
 
-Ví dụ runbook có biến:
+Example parameterized runbook:
 
 ```text
 environment
@@ -716,170 +716,170 @@ svc
 region
 ```
 
-Các graph tham chiếu cùng scope; nội dung giải thích có thể nhắc rõ giá trị đang dùng.
+Graphs reference the same scope; explanatory text can explicitly mention active values.
 
-Với notebook điều tra một incident cụ thể, cần cân nhắc:
+For a notebook investigating a specific incident, consider:
 
-- Có tiếp tục cho đổi scope hay cố định bằng chứng?
-- Graph nào dùng thời gian riêng?
-- Phần văn bản kết luận có còn đúng khi đổi service?
-- Người khác mở lại có thấy đúng mốc và lựa chọn không?
+- Should scope remain changeable or should evidence be fixed?
+- Which graphs use their own local time?
+- Does the written conclusion remain true if service changes?
+- Will another person reopening it see the exact timestamps and selections?
 
-Một note cố định “Checkout prod HCM tăng lỗi” không tự viết lại khi người xem đổi biến sang Catalog. Cần phân biệt nội dung tường thuật của incident với template runbook dùng lại.
+A static note saying "Checkout prod HCM errors increased" does not rewrite itself when a viewer switches the variable to Catalog. Distinguish incident narrative content from reusable runbook templates.
 
-Khi copy graph từ dashboard sang notebook, kiểm tra biến đã được khai báo/ánh xạ ở đích và thời gian có đúng. Không mặc định tên biến giống nhau đã đồng bộ mọi cấu hình.
+When copying a graph from a dashboard to a notebook, verify variables are declared/mapped at the destination and timeframes are right. Do not assume identical variable names synchronize all settings.
 
-## 17. Đường điều tra khi filter không hoạt động
+## 17. Investigation Path When Filters Do Not Work
 
-### Bước 1: Xác định trạng thái đang xem
+### Step 1: Identify Current State
 
-Ghi lựa chọn hiện tại, timeframe, saved view và URL. Không chỉ nói “dashboard bị sai”.
+Record current selections, timeframe, saved view, and URL. Do not just say "the dashboard is broken."
 
-### Bước 2: Mở đúng query của widget
+### Step 2: Open the Exact Widget Query
 
-Tìm:
+Check:
 
 ```text
-Biến có được tham chiếu?
-Tên biến có đúng?
-Còn env/service/region cố định?
-Có filter loại trừ hoặc query khác trong formula?
-Widget có scope/time riêng?
+Is the variable referenced?
+Is the variable name spelled right?
+Are fixed env/service/region filters still present?
+Are there exclusion filters or other queries in a formula?
+Does the widget have its own scope/time?
 ```
 
-### Bước 3: Đối chiếu dữ liệu thật
+### Step 3: Cross-Check Actual Data
 
-Mở một metric series hoặc log record thuộc scope dự kiến. Kiểm tra key, value và loại nguồn.
+Open one metric series or log record in the expected scope. Inspect keys, values, and source type.
 
-Không sửa tên biến để khớp một giả định khi nguồn đang dùng schema khác.
+Do not rename variables to fit an assumption when the source uses a different schema.
 
-### Bước 4: Thử query với giá trị cụ thể
+### Step 4: Test Query with Concrete Values
 
-Với dữ liệu mẫu, thử trực tiếp `env:prod`, `service:checkout`, `region:hcm`. Nếu query cụ thể cũng không có dữ liệu, vấn đề có thể ở nguồn, thời gian, quyền hoặc định nghĩa.
+With sample data, directly test `env:prod`, `service:checkout`, `region:hcm`. If the concrete query also yields no data, the issue may lie in the source, timeframe, permissions, or definition.
 
-Nếu query cụ thể đúng nhưng query biến sai, tập trung vào binding/thay biến và biểu thức được tạo.
+If the concrete query works while the variable query fails, focus on variable binding/substitution and the generated expression.
 
-### Bước 5: Kiểm tra cả query liên quan
+### Step 5: Check All Related Queries
 
-Với formula, table nhiều cột hoặc panel có nhiều series, kiểm tra từng query. Một query đúng không chứng minh toàn widget đúng.
+For formulas, multi-column tables, or multi-series panels, inspect every query. One working query does not prove the whole widget works.
 
-### Bước 6: Kiểm chứng link và view sau sửa
+### Step 6: Verify Links and Views After Fixing
 
-Chuyển giữa các lựa chọn, mở saved view và drilldown. Đảm bảo thay đổi không làm mất góc nhìn khác đang được người sử dụng cần.
+Switch between selections, open saved views, and test drilldowns. Make sure fixes do not break another view users rely on.
 
-Một số dấu hiệu thường gặp:
+Common symptoms:
 
-| Biểu hiện | Khả năng cần kiểm tra |
+| Symptom | Possibilities to inspect |
 | --- | --- |
-| Đổi dropdown, widget không đổi | Chưa gắn biến hoặc vẫn có query cố định |
-| Chọn staging, mọi số biến mất | Còn `env:prod` hoặc value không khớp |
-| Metrics có nhưng logs rỗng | Sai key/value, phạm vi lưu log hoặc quyền khác |
-| Tỷ lệ lỗi thay đổi bất thường | Tử số/mẫu số không cùng filter |
-| Multi-select không đúng tổng | OR/AND, encoding hoặc grouping sai |
-| Không thấy service cũ | Nguồn gợi ý value, timeframe và retention |
-| Link sang trang khác mất scope | Sai tên biến đích hoặc thiếu tham số |
-| Team filter mở rộng ngoài dự kiến | Hierarchy/team handles và lựa chọn hiện tại |
+| Dropdown changes, widget stays unchanged | Variable unbound or fixed query remains |
+| Selecting staging makes all numbers vanish | Hardcoded `env:prod` or mismatched value |
+| Metrics appear but logs are empty | Wrong key/value, log retention scope, or differing permissions |
+| Error rate shifts unexpectedly | Numerator/denominator do not share filters |
+| Multi-select produces wrong totals | Wrong OR/AND, encoding, or grouping |
+| Old service missing from dropdown | Value suggestion source, timeframe, and retention |
+| Link to another page loses scope | Wrong target variable name or missing parameter |
+| Team filter expands unexpectedly | Hierarchy/team handles and current selection |
 
-## 18. Bộ lọc dùng chung không phải cơ chế phân quyền
+## 18. Shared Filters Are Not Access Control
 
-Default, saved view và Available Values hỗ trợ cách xem dữ liệu. Chúng không tự giới hạn quyền của người dùng đối với dữ liệu khác trong tổ chức.
+Defaults, saved views, and Available Values guide data viewing. They do not restrict a user's access to other data in the organization.
 
-Một dashboard đặt default service Checkout không chứng minh Catalog đã được bảo vệ. Một dropdown chỉ liệt kê prod/staging cũng không thay thế quyền truy cập.
+A dashboard defaulting service to Checkout does not prove Catalog is protected. A dropdown listing only prod/staging does not replace access permissions.
 
-Datadog có cấu hình quyền dashboard và cơ chế quyền dữ liệu theo sản phẩm. Cần quản lý chúng riêng với template variables. [Dashboard permissions](https://docs.datadoghq.com/dashboards/configure/#permissions).
+Datadog provides dashboard permissions and per-product data access controls. Manage them separately from template variables. [Dashboard permissions](https://docs.datadoghq.com/dashboards/configure/#permissions).
 
-Khi chia sẻ URL hoặc dùng dashboard cho một đối tượng khác, kiểm tra:
+When sharing URLs or dashboards with another audience, check:
 
-- Dữ liệu được hiển thị có phù hợp người xem không.
-- Query/log stream có nội dung nhạy cảm không.
-- Đường link drilldown có mở được theo quyền thật không.
-- Filter có đang được dùng như một giả định bảo mật sai không.
+- Whether displayed data suits the viewer.
+- Whether queries/log streams contain sensitive content.
+- Whether drilldown links open under actual permissions.
+- Whether filters are being relied upon under a false security assumption.
 
-Bài học chỉ hướng dẫn cấu hình và kiểm chứng filter; không yêu cầu tạo public link hoặc chia sẻ dữ liệu ra ngoài.
+This lesson only covers configuring and verifying filters; it does not ask you to create public links or share data externally.
 
-## 19. Ma trận nghiệm thu cho dashboard mẫu
+## 19. Acceptance Matrix for the Sample Dashboard
 
-Dùng cùng cửa sổ dữ liệu ở mục 4:
+Using the same data window from Section 4:
 
-| Ca kiểm tra | Kết quả cần quan sát |
+| Test case | Expected observation |
 | --- | --- |
-| Default prod/checkout/all | 1.500 requests, 25 failures |
-| Chỉ đổi region sang hcm | 1.000 requests, 20 failures |
-| Chỉ đổi service sang catalog tại hcm | 2.000 requests, 2 failures |
-| Chuyển staging/checkout/hcm | 100 requests, zero failure theo hợp đồng nguồn |
-| Chọn prod + staging cho checkout/hcm | 1.100 requests, 20 failures |
-| Chọn checkout + catalog tại prod/hcm | 3.000 requests, 22 failures |
-| Chọn tổ hợp không có dữ liệu | No Data được giải thích, không tự coi là thành công |
-| Đổi scope và mở logs | Logs dùng điều kiện tương đương theo schema của chúng |
-| Mở saved view HCM | Khôi phục đúng values đã lưu |
-| Đổi tạm dropdown rồi mở lại view | Không nhầm lựa chọn tạm với cấu hình view |
-| Mở dashboard đích từ context link | Giữ đúng tên/value và thời gian cần thiết |
-| Kiểm tra panel cluster chung | Mô tả rõ scope khác với service filter |
-| Mở khoảng lịch sử | Không dựa riêng vào danh sách value gần đây |
-| Dùng group by region | Các nhóm cộng lại đúng trong phạm vi dữ liệu mẫu |
+| Default prod/checkout/all | 1,500 requests, 25 failures |
+| Switch region only to hcm | 1,000 requests, 20 failures |
+| Switch service only to catalog in hcm | 2,000 requests, 2 failures |
+| Switch to staging/checkout/hcm | 100 requests, zero failures per source contract |
+| Select prod + staging for checkout/hcm | 1,100 requests, 20 failures |
+| Select checkout + catalog in prod/hcm | 3,000 requests, 22 failures |
+| Select a combination with no data | No Data explained, not treated as success |
+| Change scope and open logs | Logs use equivalent conditions per their schema |
+| Open saved view HCM | Restores exact saved values |
+| Temporarily change dropdown then reopen view | Do not confuse temporary choice with view config |
+| Open target dashboard via context link | Preserves right names/values and timeframe |
+| Check shared cluster panel | Clearly describes scope distinct from service filter |
+| Open historical range | Do not rely solely on recent value lists |
+| Use group by region | Groups sum accurately within sample data scope |
 
-Với zero failures, nguồn mẫu đã xác nhận có dữ liệu request và giá trị zero hợp lệ. Nếu nguồn thật chỉ phát failure khi có lỗi, cần kiểm tra hành vi thiếu điểm trước khi dùng cùng cách hiển thị.
+For zero failures, the sample source confirms request data exists and zero is a valid value. If a real source emits failures only when errors occur, inspect missing-point behavior before using the same display approach.
 
-Nghiệm thu theo số liệu và hành vi này có ý nghĩa hơn việc chỉ thấy dropdown hiện đủ ba tên biến.
+Testing against numbers and behaviors like this is far more meaningful than merely seeing three variable names in the dropdown bar.
 
-## 20. Bài thực hành
+## 20. Hands-On Exercise
 
-### Bước 1: Chuẩn hóa từ điển filter
+### Step 1: Standardize Filter Dictionary
 
-Chọn `env`, `service`, `region` hoặc các chiều tương đương. Ghi ý nghĩa và value của từng nguồn.
+Select `env`, `service`, `region`, or equivalent dimensions. Document meanings and values across each source.
 
-Sản phẩm cần có: bảng mapping metrics/logs/APM/events, kèm những chiều không tương đương.
+Expected deliverable: a mapping table across metrics/logs/APM/events, noting non-equivalent dimensions.
 
-### Bước 2: Tạo bộ biến tối thiểu
+### Step 2: Create Minimal Variable Set
 
-Tạo `environment`, `svc`, `region` và chọn default có ích. Gắn vào đúng widget, giữ ngoại lệ được giải thích.
+Create `environment`, `svc`, `region` and choose useful defaults. Bind to the right widgets while keeping exceptions explained.
 
-Sản phẩm cần có: ma trận widget–biến.
+Expected deliverable: a widget–variable matrix.
 
-### Bước 3: Kiểm tra query bằng dữ liệu có thể tính tay
+### Step 3: Verify Queries with Hand-Calculable Data
 
-Dùng bộ dữ liệu mẫu hoặc môi trường học tập có số liệu đã biết. Đối chiếu request, failure và tỷ lệ.
+Use sample datasets or a learning environment with known figures. Cross-check requests, failures, and rates.
 
-Tìm ít nhất một lỗi cố ý: giữ env cố định trong một query hoặc bỏ biến region khỏi tử số. Xác nhận cách phát hiện trước khi sửa.
+Introduce at least one deliberate bug: keep a fixed env in one query or omit region from the numerator. Verify how to detect it before fixing.
 
-### Bước 4: Thử nhiều lựa chọn
+### Step 4: Test Multi-Select
 
-Chọn hai service hoặc hai môi trường. Viết logic OR/AND mong muốn rồi so với kết quả. Đừng chỉ nhìn màu và số cuối.
+Select two services or two environments. Write out the intended OR/AND logic and compare against results. Do not look only at colors and final numbers.
 
-### Bước 5: Thêm một nguồn khác schema
+### Step 5: Add a Different-Schema Source
 
-Dùng log có `@deployment.environment` thay cho tag `env`. Ánh xạ key đúng và kiểm tra value tương ứng.
+Use logs with `@deployment.environment` instead of tag `env`. Map the key properly and verify matching values.
 
-Nếu value khác ngữ nghĩa, ghi phương án chuẩn hóa hoặc tách biến thay vì dùng wildcard không kiểm soát.
+If values differ semantically, document a normalization plan or split variables instead of using uncontrolled wildcards.
 
-### Bước 6: Lưu view và kiểm tra link
+### Step 6: Save Views and Test Links
 
-Tạo saved view cho một phạm vi thường dùng. Sao chép URL và mở lại trong ngữ cảnh được phép. Tạo hoặc kiểm tra một context link giữ scope.
+Create a saved view for a common scope. Copy the URL and reopen in a permitted context. Create or verify a context link that preserves scope.
 
-Ghi cả timeframe để người khác biết đang xem dữ liệu nào.
+Record the timeframe too so others know which data is viewed.
 
-### Bước 7: Áp dụng cho Notebook hoặc runbook
+### Step 7: Apply to a Notebook or Runbook
 
-Chọn một graph tham chiếu biến. Kiểm tra định nghĩa biến, thời gian và phần văn bản kết luận ở đích.
+Select a variable-referencing graph. Verify variable definitions, timeframe, and conclusion text at the target.
 
-Giữ rõ đâu là template dùng lại, đâu là bằng chứng cho một incident cố định.
+Keep clear separation between reusable templates and evidence for a fixed incident.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- Tên biến khác tag key như thế nào?
-- Khi nào dùng toàn biến và khi nào cần riêng phần value?
-- Đổi dropdown có tự áp dụng vào mọi widget không?
-- Vì sao `prod` không tự khớp `production`?
-- Chọn hai value trong một biến khác kết hợp hai chiều bằng AND ra sao?
-- Filter và group by thay đổi góc nhìn khác nhau thế nào?
-- Điều gì xảy ra khi query vẫn có `env:prod` cố định nhưng người xem chọn staging?
-- Vì sao tử số/mẫu số của tỷ lệ phải dùng cùng scope?
-- Khi service không xuất hiện trong dropdown, cần kiểm tra gì trước khi kết luận không có dữ liệu?
-- Saved view khác default và lựa chọn hiện tại ra sao?
-- Một widget hạ tầng dùng chung nên thể hiện ngoại lệ thế nào?
-- Vì sao RUM user location và backend region không nên dùng chung biến một cách máy móc?
-- Context link phải dùng tên biến của dashboard nguồn hay đích ở phần tham số URL?
-- Tại sao Available Values không phải giới hạn quyền truy cập?
-- Làm sao chứng minh filter hoạt động đúng thay vì chỉ chứng minh dropdown đã đổi?
+- How does a variable name differ from a tag key?
+- When do you use the full variable vs. only the value portion?
+- Does changing a dropdown automatically apply to every widget?
+- Why doesn't `prod` automatically match `production`?
+- How does selecting two values in one variable differ from combining two dimensions with AND?
+- How do filtering and `group by` change the data view differently?
+- What happens when a query keeps hardcoded `env:prod` while the viewer picks staging?
+- Why must numerator and denominator of a ratio share the exact same scope?
+- When a service is missing from a dropdown, what must you check before concluding there is no data?
+- How does a saved view differ from defaults and current selections?
+- How should a shared infrastructure widget surface its scope exception?
+- Why shouldn't RUM user location and backend region share one variable mechanically?
+- Should context link URL parameters use the source or target dashboard's variable names?
+- Why is Available Values not an access-control boundary?
+- How do you prove filters work properly rather than just showing the dropdown changed?
 
-Template variables có giá trị khi cùng một lựa chọn tạo ra phạm vi nhất quán và có thể giải thích trên các widget. Giữ đúng định nghĩa key/value, xử lý khác biệt nguồn và kiểm chứng bằng dữ liệu mẫu giúp bộ lọc dùng chung trở thành công cụ điều tra đáng tin cậy.
+Template variables create value when one selection produces a consistent, explainable scope across widgets. Keeping key/value definitions accurate, handling source differences, and verifying against sample data turns shared filters into a reliable investigative tool.

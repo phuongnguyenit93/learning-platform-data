@@ -1,75 +1,75 @@
-# Percentile của distribution và giới hạn của trung bình percentile
+# Distribution Percentiles and the Limits of Averaging Percentiles
 
-Một dịch vụ có hai nhóm instance. Nhóm thứ nhất nhận rất nhiều request nhanh, nhóm thứ hai nhận ít request chậm. Mỗi nhóm đều có P95 riêng. Nếu lấy trung bình hai P95 rồi gọi đó là P95 toàn dịch vụ, bạn đã thay đổi câu hỏi và có thể đưa ra kết luận sai.
+A service has two instance groups. The first group receives very many fast requests, and the second group receives few slow requests. Each group has its own P95. If you take the average of the two P95s and call it the service-wide P95, you have changed the question and may reach the wrong conclusion.
 
-Percentile là một đặc trưng của **tập quan sát**. Muốn tính phân vị của tập hợp qua nhiều nguồn hoặc nhiều khoảng, cần dữ liệu hỗ trợ việc hợp nhất phân bố. Distribution trong Datadog phục vụ loại tổng hợp này theo những khả năng được cấu hình, thay vì chỉ giữ một số P95 cục bộ.
+A percentile is a property of **a set of observations**. To compute a quantile of the combined set across multiple sources or intervals, you need data that supports merging distributions. Distributions in Datadog serve this kind of aggregation under configured capabilities, rather than keeping only a local P95 number.
 
-Bài học giải thích cách đọc truy vấn percentile, xác định phạm vi tập quan sát và tránh trung bình các phân vị. Các số liệu là ví dụ; quy ước phân vị và cách xấp xỉ thực tế cần được hiểu theo công cụ cùng dữ liệu đang dùng.
+This lesson explains how to read percentile queries, define the scope of the observation set, and avoid averaging quantiles. Figures are illustrative; actual quantile conventions and approximation methods must be understood according to the tool and data in use.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích P50, P95 và P99 bằng một tập quan sát cụ thể.
-- Phân biệt phân vị của distribution với gauge chứa phân vị tính sẵn.
-- Viết truy vấn percentile theo service, môi trường và nhóm cần kiểm tra.
-- Chứng minh vì sao trung bình, kể cả trung bình có trọng số, của P95 không phải P95 toàn tập.
-- Phân biệt percentile theo bucket với percentile của cả cửa sổ.
-- Nhận diện tác động của ít mẫu, sampling, missing và thay đổi tập công việc.
-- Chọn bằng chứng bổ sung để điều tra request chậm.
+- Explain P50, P95, and P99 using a concrete observation set.
+- Distinguish distribution percentiles from gauges containing pre-computed percentiles.
+- Write percentile queries by service, environment, and group to inspect.
+- Prove why averaging—even weighted averaging—of P95s is not the whole-set P95.
+- Distinguish per-bucket percentiles from whole-window percentiles.
+- Identify the effects of low sample counts, sampling, missing data, and changing workloads.
+- Select complementary evidence to investigate slow requests.
 
-Bạn nên hiểu distribution nhận các quan sát và có cơ chế tổng hợp riêng. Không cần thay một metric production để làm bài tập.
+You should understand that distributions ingest observations and have their own aggregation mechanics. You do not need to alter a production metric to do the exercises.
 
-## 2. Percentile mô tả vị trí trong tập giá trị
+## 2. Percentiles Describe Position in a Value Set
 
-Giả sử sắp xếp thời lượng request từ nhỏ tới lớn. P95 mô tả một vị trí ở gần mức mà khoảng 95% quan sát nằm bằng hoặc thấp hơn, tùy quy ước và cách xấp xỉ.
-
-```text
-P50: thường được gọi là median.
-P95: góc nhìn về phần đuôi chậm hơn so với phần lớn request.
-P99: tập trung sâu hơn vào phần đuôi.
-```
-
-P95 bằng 200 ms không có nghĩa mọi request mất 200 ms. Nó cũng không cho biết chính xác số request lớn hơn mọi ngưỡng tùy ý hoặc request nào đã chậm.
-
-### Quy ước tính cần được giữ rõ
-
-Với tập nhỏ, các phương pháp chọn hạng hoặc nội suy có thể cho con số khác nhau. Trong ví dụ tính tay, có thể dùng quy ước nearest rank để dễ giải thích. Hệ thống thực tế có thể sử dụng cấu trúc xấp xỉ phù hợp cho quy mô dữ liệu.
-
-Khi ngưỡng vận hành nằm sát giá trị phân vị, cần hiểu đặc tính tính toán và dữ liệu. Không diễn giải nhiều chữ số thập phân trên màn hình như đảm bảo chính xác tuyệt đối.
-
-### Phân vị không phải mức tin cậy
-
-P99 không có nghĩa “99% chắc chắn kết luận này đúng”. Nó nói về vị trí trong phân bố các quan sát đã được dùng, không phải độ chắc chắn của một giả thuyết nguyên nhân.
-
-## 3. Distribution giữ khả năng tổng hợp khác một gauge P95
-
-So sánh hai mô hình:
+Suppose request durations are sorted from smallest to largest. P95 describes a position near the level at or below which roughly 95% of observations lie, depending on convention and approximation.
 
 ```text
-Mô hình A:
-Mỗi nguồn tự tính P95 rồi chỉ gửi một con số.
-
-Mô hình B:
-Các nguồn gửi quan sát qua cơ chế distribution,
-để nền tảng tổng hợp phân bố theo phạm vi được hỗ trợ.
+P50: commonly called the median.
+P95: a view of the slower tail compared to the majority of requests.
+P99: focuses deeper into the tail.
 ```
 
-Ở A, dữ liệu đã mất nhiều thông tin về số lượng và hình dạng. Một số P95 không đủ để tái tạo mọi quan sát.
+A P95 of 200 ms does not mean every request took 200 ms. It also does not tell you the exact count of requests exceeding an arbitrary threshold or which requests were slow.
 
-Ở B, cơ chế phân bố giữ thông tin cần thiết cho các phép tổng hợp hỗ trợ, thường dưới dạng cấu trúc tổng hợp thay vì một event có ID cho từng quan sát. Không nên suy ra rằng mọi raw request đã được lưu để tìm lại.
+### Calculation Conventions Must Be Kept Clear
 
-### Tên metric không xác định kiểu
+With small sets, different rank-selection or interpolation methods can yield different numbers. In hand-calculated examples, nearest rank can be used for clarity. Real systems may use approximation structures suited to data scale.
 
-Một metric tên `checkout.latency.p95` có thể chỉ là gauge chứa phân vị tính sẵn. Nó không tự trở thành distribution.
+When an operational threshold sits close to a quantile value, understand the calculation and data properties. Do not interpret many decimal places on screen as a guarantee of absolute precision.
 
-Muốn dùng các phép percentile của distribution, kiểm tra kiểu nguồn, đường gửi, metadata và khả năng phân vị đã được cấu hình cho metric. Đổi tên hoặc metadata không khôi phục những quan sát cũ đã không được giữ.
+### A Quantile Is Not a Confidence Level
 
-## 4. Truy vấn percentile trong Datadog
+P99 does not mean "99% sure this conclusion is right". It speaks about position in the distribution of observations used, not the certainty of a root-cause hypothesis.
 
-Giả sử `lab.checkout.duration_ms` là distribution đúng ngữ nghĩa, với các khả năng percentile cần dùng đã được cấu hình.
+## 3. Distributions Preserve Different Aggregation Capabilities Than a P95 Gauge
 
-Ví dụ:
+Compare two models:
+
+```text
+Model A:
+Each source computes P95 locally and sends only one number.
+
+Model B:
+Sources send observations through a distribution mechanism,
+so the platform can aggregate distributions across supported scopes.
+```
+
+In A, data has already lost much information about count and shape. A single P95 number is not enough to reconstruct all observations.
+
+In B, the distribution mechanism retains the information needed for supported aggregations, typically in an aggregated structure rather than an ID-tagged event per observation. You should not infer that every raw request was stored for lookup.
+
+### Metric Name Does Not Determine Type
+
+A metric named `checkout.latency.p95` may simply be a gauge holding pre-computed quantiles. It does not automatically become a distribution.
+
+To use distribution percentile operations, check the source type, submission path, metadata, and percentile capabilities configured for the metric. Renaming or changing metadata does not recover old observations that were never retained.
+
+## 4. Percentile Queries in Datadog
+
+Suppose `lab.checkout.duration_ms` is a semantically valid distribution, with the needed percentile capabilities already configured.
+
+Examples:
 
 ```text
 p50:lab.checkout.duration_ms{env:lab,service:checkout-api}
@@ -77,327 +77,327 @@ p95:lab.checkout.duration_ms{env:lab,service:checkout-api}
 p99:lab.checkout.duration_ms{env:lab,service:checkout-api}
 ```
 
-Những truy vấn này cần được đọc theo:
+These queries should be read by:
 
-- Metric distribution nào đang dùng.
-- Tag nào giới hạn tập quan sát.
-- Khoảng thời gian và rollup hiện tại.
-- Các nhóm được giữ lại hoặc được hợp nhất.
-- Đơn vị và phạm vi thao tác được đo.
+- Which distribution metric is used.
+- Which tags restrict the observation set.
+- Current time range and rollup.
+- Which groups are kept or merged.
+- Unit and scope of the measured operation.
 
-Không dùng cú pháp percentile như một cách sửa nguồn gauge. Nguồn phải cung cấp dữ liệu phù hợp cho phép tổng hợp.
+Do not use percentile syntax as a way to fix a gauge source. The source must provide data suitable for the aggregation.
 
-### Phân nhóm để tìm phạm vi
+### Grouping to Narrow Scope
 
-Ví dụ xem theo vùng:
+Example viewing by region:
 
 ```text
 p95:lab.checkout.duration_ms{env:lab,service:checkout-api} by {region}
 ```
 
-Mỗi nhóm trả lời câu hỏi về phân bố của nhóm đó trong phạm vi truy vấn. Bỏ `by {region}` có thể cho một góc tổng hợp theo cơ chế distribution, nhưng không có nghĩa lấy trung bình các giá trị P95 trên màn hình.
+Each group answers the question about that group's distribution within the query scope. Removing `by {region}` can give a merged view via distribution mechanics, but does not mean averaging the P95 values on screen.
 
-Chọn chiều phân nhóm ổn định và có ý nghĩa vận hành. Không group theo request ID để tìm từng request từ một metric tổng hợp.
+Choose grouping dimensions that are stable and operationally meaningful. Do not group by request ID to find individual requests from an aggregated metric.
 
-## 5. Ví dụ vì sao trung bình P95 sai câu hỏi
+## 5. Example of Why Averaging P95 Answers the Wrong Question
 
-Giả sử trong cùng cửa sổ có 1.000 request và toàn bộ quan sát đầy đủ:
+Suppose in the same window there are 1,000 requests and all observations are complete:
 
-| Nhóm | Số request | Thời lượng mỗi request | P95 cục bộ trong ví dụ |
+| Group | Request count | Duration per request | Local P95 in example |
 | --- | --- | --- | --- |
 | A | 980 | 10 ms | 10 ms |
-| B | 20 | 1.000 ms | 1.000 ms |
+| B | 20 | 1,000 ms | 1,000 ms |
 
-Trung bình không trọng số:
-
-```text
-(10 + 1.000) / 2 = 505 ms
-```
-
-Nhưng khi gộp toàn bộ quan sát, 980 giá trị đầu là 10 ms. Với quy ước nearest rank, vị trí P95 là 950 trong tập 1.000 nên P95 toàn tập bằng 10 ms.
-
-505 ms không phải P95 của toàn bộ request.
-
-### Trung bình có trọng số vẫn không sửa được phép phân vị
-
-Nếu dùng số request làm trọng số:
+Unweighted average:
 
 ```text
-(980 × 10 + 20 × 1.000) / 1.000 = 29,8 ms
+(10 + 1,000) / 2 = 505 ms
 ```
 
-29,8 ms cũng không phải P95 toàn tập. Trong bộ số đặc biệt này, đó là trung bình thời lượng vì mỗi nhóm chỉ có một mức thời lượng.
+Yet when merging all observations, the first 980 values are 10 ms. Under the nearest-rank convention, the P95 position is 950 out of 1,000, so the overall P95 equals 10 ms.
 
-Trọng số giúp hợp nhất trung bình khi có thông tin đúng, nhưng phân vị là phép tính khác. Không dùng công thức của mean cho quantile.
+505 ms is not the P95 of all requests.
 
-### Thông tin đã mất không thể tạo lại từ một số
+### Weighted Average Still Cannot Fix Quantiles
 
-Nhiều phân bố khác nhau có thể cùng P95 cục bộ. Chỉ biết P95 cùng số lượng của mỗi nhóm vẫn không mô tả đủ hình dạng để tính mọi phân vị của tập hợp.
-
-Muốn hợp nhất, cần dữ liệu hoặc cấu trúc tổng hợp có khả năng phù hợp.
-
-## 6. P95 tốt vẫn có thể bỏ sót một nhóm bị ảnh hưởng
-
-Trong ví dụ trên, P95 toàn tập là 10 ms nhưng 20 request mất 1.000 ms. Với quy ước đã nêu, P99 rơi vào phần chậm.
-
-Điều này không làm P95 sai. P95 đang trả lời một câu hỏi khác với “có bất kỳ người dùng nào bị chậm không?” hoặc “nhóm B có trải nghiệm tốt không?”.
-
-Các góc nhìn bổ sung có thể gồm:
-
-- P50, P95 và P99 khi dữ liệu hỗ trợ.
-- Số quan sát cùng lưu lượng.
-- Phân bố theo route, vùng hoặc phiên bản quan trọng.
-- Tỷ lệ đạt một ngưỡng thời gian nếu cơ chế dữ liệu hỗ trợ.
-- Traces mẫu và logs để điều tra chi tiết.
-
-Không chọn một phân vị càng cao càng tốt theo thói quen. Chọn theo trải nghiệm cần bảo vệ, lượng mẫu và hành động vận hành.
-
-### Tỷ lệ vi phạm ngưỡng không được xác định đầy đủ chỉ từ P95
-
-Trong tập ví dụ, bạn có thể tính chính xác 2% request lớn hơn 300 ms vì biết toàn bộ bộ số. Chỉ nhìn P95 không cho mọi thông tin đó.
-
-Nếu yêu cầu là tỷ lệ request đạt ngưỡng, thiết kế dữ liệu và phép truy vấn phù hợp cho tỷ lệ đó. Không thay bằng một P95 riêng lẻ rồi suy ra mọi số đếm vi phạm.
-
-## 7. Phân vị theo bucket khác phân vị cả cửa sổ
-
-Một timeseries thường có nhiều điểm theo các bucket thời gian. Mỗi điểm P95 có thể là phân vị của phân bố trong bucket tương ứng theo cơ chế truy vấn.
-
-Ví dụ:
+If using request counts as weights:
 
 ```text
-10:00–10:01: P95 của bucket thứ nhất.
-10:01–10:02: P95 của bucket thứ hai.
-10:02–10:03: P95 của bucket thứ ba.
+(980 × 10 + 20 × 1,000) / 1,000 = 29.8 ms
 ```
 
-Nếu lấy avg của ba con số đó, kết quả là trung bình những P95 theo bucket. Nó không tự là P95 của mọi request trong ba phút.
+29.8 ms is also not the overall P95. In this particular number set, it is the mean duration because each group has only a single duration level.
 
-### Muốn một giá trị cho cả khoảng
+Weighting helps merge means when you have the right information, but a quantile is a different calculation. Do not apply the formula for the mean to quantiles.
 
-Xác nhận công cụ hoặc widget đang thực hiện:
+### Lost Information Cannot Be Recreated from One Number
+
+Different distributions can share the same local P95. Knowing only each group's P95 and count still does not describe enough of the shape to compute every quantile of the combined set.
+
+To merge, you need data or an aggregation structure with suitable capabilities.
+
+## 6. A Good P95 Can Still Miss an Affected Group
+
+In the example above, the overall P95 is 10 ms, yet 20 requests took 1,000 ms. Under the stated convention, P99 falls into the slow portion.
+
+This does not make P95 wrong. P95 answers a different question from "are any users experiencing slowness?" or "is group B having a good experience?".
+
+Complementary views can include:
+
+- P50, P95, and P99 when data supports them.
+- Observation counts and traffic volume.
+- Distribution by route, region, or key version.
+- Rate exceeding a duration threshold if the data mechanism supports it.
+- Sample traces and logs for detailed investigation.
+
+Do not pick the highest possible percentile out of habit. Choose based on the user experience to protect, sample volume, and operational action.
+
+### Threshold-Breach Rate Is Not Fully Determined by P95 Alone
+
+In the example set, you can compute that exactly 2% of requests exceed 300 ms because you know all numbers. Looking at P95 alone does not give all of that information.
+
+If the requirement is the rate of requests reaching a threshold, design data and queries suited for that rate. Do not substitute a standalone P95 and infer every violation count.
+
+## 7. Per-Bucket Percentiles Differ from Whole-Window Percentiles
+
+A timeseries usually has multiple points across time buckets. Each P95 point may be the percentile of the distribution in the corresponding bucket according to query mechanics.
+
+Example:
 
 ```text
-Percentile trên phân bố hợp nhất của khoảng cần xem?
-
-Hay một phép tổng hợp trên các điểm percentile đã tính?
+10:00–10:01: P95 of the first bucket.
+10:01–10:02: P95 of the second bucket.
+10:02–10:03: P95 of the third bucket.
 ```
 
-Hai thao tác không tương đương. Khi dùng widget một giá trị hoặc công thức bổ sung, kiểm tra ngữ nghĩa time aggregation thay vì chỉ nhìn nhãn P95 trong query.
+If you take the avg of those three numbers, the result is the average of per-bucket P95s. It is not automatically the P95 of all requests over three minutes.
 
-Distribution có cách tổng hợp riêng. Không áp mọi tham số rollup avg của gauge vào distribution rồi kỳ vọng giữ nguyên ý nghĩa phân vị.
+### Wanting a Single Value for the Entire Range
 
-### Bucket cuối và dữ liệu muộn
-
-Bucket đang mở có thể mới chứa một phần request. Những request dài chưa hoàn tất hoặc mẫu đến trễ có thể làm kết quả thay đổi sau đó.
-
-So sánh những khoảng có độ bao phủ tương đương và ghi timestamp rõ ràng. Không mặc định một giá trị tại thời điểm mới nhất đã đại diện trọn vẹn cả bucket.
-
-## 8. Tập quan sát phải được định nghĩa trước khi so sánh
-
-Một metric latency có thể bao gồm:
-
-- Request HTTP phía server.
-- Lời gọi HTTP phía client.
-- Từng span nội bộ.
-- Tác vụ hoàn tất thành công.
-- Cả thành công, lỗi và timeout theo thiết kế.
-
-Nếu một request sinh nhiều span và tất cả span được gửi vào cùng distribution, phân vị của metric đó mô tả tập thao tác đã ghi, không phải tự động là phân vị request đầu vào.
-
-Giữ rõ đơn vị quan sát:
+Confirm whether the tool or widget performs:
 
 ```text
-Một giá trị = một lần xử lý nào?
-Bắt đầu và kết thúc ở đâu?
-Có bao gồm chờ queue không?
-Có ghi ở đường lỗi hoặc hủy không?
+Percentile over the merged distribution of the viewed range?
+
+Or an aggregation over the already-computed percentile points?
 ```
 
-### Request chưa kết thúc có thể chưa có duration
+The two operations are not equivalent. When using a single-value widget or an extra formula, check time aggregation semantics instead of just looking at the P95 label in the query.
 
-Nếu chỉ ghi khi hoàn tất, một request rất chậm đang chạy chưa đóng góp giá trị duration. Trong khoảng đó, những request nhanh đã hoàn tất có thể chiếm phần lớn dữ liệu hiện có.
+Distributions have their own aggregation behavior. Do not apply every gauge avg rollup parameter to a distribution expecting quantile meaning to remain intact.
 
-Kết hợp in-flight, queue, timeout và tình trạng dịch vụ để hiểu tác động đang diễn ra. Không dùng một percentile tạm thời tốt làm bằng chứng duy nhất rằng không có request bị kẹt.
+### Last Bucket and Late Data
 
-## 9. Ít mẫu và sampling ảnh hưởng cách diễn giải
+An open bucket may only contain part of the requests. Long unfinished requests or late-arriving samples can change the result afterward.
 
-### Ít mẫu
+Compare intervals with comparable coverage and record timestamps clearly. Do not assume a value at the latest timestamp already represents the entire bucket completely.
 
-Với 10 quan sát, một phân vị rất cao có thể gần giá trị lớn nhất theo quy ước tính. Một thay đổi nhỏ trong tập quan sát có thể làm kết quả nhảy mạnh.
+## 8. The Observation Set Must Be Defined Before Comparing
 
-Không có một số mẫu tối thiểu chung cho mọi mục tiêu. Cần xem số lượng, mức biến thiên và mức độ quan trọng của quyết định. Khi so hai nhóm, nhóm có ít request cần được đọc khác với nhóm có tải lớn.
+A latency metric may include:
 
-### Sampling và dữ liệu được chọn lọc
+- Server-side HTTP requests.
+- Client-side HTTP calls.
+- Individual internal spans.
+- Successfully completed tasks.
+- Successes, errors, and timeouts per design.
 
-Nếu nguồn chỉ ghi một phần request, phân bố quan sát phản ánh phần được ghi theo cơ chế đó. Nếu chỉ lấy request chậm hoặc chỉ đường thành công, tập dữ liệu có thể không đại diện cho toàn dịch vụ.
+If one request spawns multiple spans and all spans are sent into the same distribution, the metric's percentile describes the set of recorded operations, not automatically the incoming request percentile.
 
-Không mặc định distribution tự sửa mọi sai lệch do chọn mẫu. Cũng không dùng các cờ sampling tùy ý nếu client và metric type không hỗ trợ cách diễn giải mong muốn.
+Keep the unit of observation clear:
 
-Với metrics được sinh từ một pipeline khác, xác định chúng dựa trên tập dữ liệu nào. Dữ liệu được tạo trước chọn lọc và dữ liệu chỉ dựa trên những sự kiện còn được giữ có thể có phạm vi khác nhau.
+```text
+One value = which single execution?
+Where does it start and end?
+Does it include queue wait?
+Is it recorded on error or cancellation paths?
+```
 
-### Missing nguồn
+### Unfinished Requests May Not Yet Have a Duration
 
-Nếu một nhóm instance chậm ngừng gửi, P95 tổng hợp có thể giảm vì tập quan sát đã đổi. Kiểm tra độ bao phủ, freshness và số nguồn, không chỉ giá trị percentile.
+If recorded only on completion, a very slow running request has not yet contributed a duration value. During that period, fast completed requests can make up most of the available data.
 
-## 10. So sánh version và route đúng phạm vi
+Combine in-flight counts, queues, timeouts, and service state to understand ongoing impact. Do not use a temporarily good percentile as sole proof that no requests are stuck.
 
-Giả sử version mới có P95 cao hơn. Cần giữ hoặc kiểm tra:
+## 9. Low Sample Counts and Sampling Affect Interpretation
+
+### Low Sample Counts
+
+With 10 observations, a very high percentile can lie close to the maximum value under calculation conventions. A small change in the observation set can make the result jump sharply.
+
+There is no universal minimum sample count for every goal. Consider volume, variance, and decision criticality. When comparing two groups, a low-request group must be read differently from a high-load group.
+
+### Sampling and Selected Data
+
+If a source only records a subset of requests, the observed distribution reflects the recorded slice under that mechanism. If only slow requests or only success paths are captured, the dataset may not represent the entire service.
+
+Do not assume distributions automatically fix every sampling bias. Also do not apply arbitrary sampling flags if the client and metric type do not support the desired interpretation.
+
+For metrics generated from another pipeline, identify which dataset they are based on. Data generated before selection and data based only on retained events can have different scopes.
+
+### Missing Sources
+
+If a slow instance group stops reporting, the aggregated P95 can drop because the observation set changed. Check coverage, freshness, and source count, not just the percentile value.
+
+## 10. Comparing Versions and Routes in the Right Scope
+
+Suppose a new version has a higher P95. Keep or verify:
 
 ```text
 Organization / site:
 Environment:
 Service:
-Metric và đơn vị:
-Route hoặc loại công việc:
-Khoảng thời gian:
-Số quan sát và lưu lượng:
-Chính sách ghi nhận:
-Điều kiện rollout:
+Metric and unit:
+Route or job type:
+Time range:
+Observation count and traffic:
+Recording policy:
+Rollout conditions:
 ```
 
-Nếu canary nhận riêng request nặng, chênh lệch P95 có thể phản ánh thành phần tải. Nếu version cũ và mới dùng ranh giới đo khác nhau, con số cũng không tương đương.
+If a canary receives specifically heavy requests, a P95 difference may reflect workload mix. If old and new versions use different measurement boundaries, the numbers are also not comparable.
 
-Có thể phân nhóm theo version hoặc route để thu hẹp, nhưng cần kiểm tra số mẫu và các chiều còn lại. Không nhân danh “toàn dịch vụ” để che một route quan trọng có ít lưu lượng.
+You can group by version or route to narrow down, but check sample counts and remaining dimensions. Do not use "service-wide" to hide a critical route with low traffic.
 
-### Tên và đơn vị phải đồng nhất
+### Names and Units Must Be Uniform
 
-Nếu một nguồn gửi mili giây còn nguồn khác gửi giây vào cùng distribution, phân bố bị trộn hai thang đo. Đổi đơn vị hiển thị không biết giá trị nào cần chuyển riêng.
+If one source sends milliseconds while another sends seconds into the same distribution, the distribution mixes two scales. Changing the display unit does not know which values need separate conversion.
 
-Sửa nguồn, dùng hợp đồng metric nhất quán và ghi rõ khoảng dữ liệu có thể không đáng tin cậy.
+Fix the source, use a consistent metric contract, and explicitly mark the time range where data may be unreliable.
 
-## 11. Một cấu hình nguồn đơn giản để hiểu dữ liệu
+## 11. A Simple Source Configuration to Understand the Data
 
-Ví dụ một quan sát gửi qua DogStatsD distribution:
+Example of an observation sent via DogStatsD distribution:
 
 ```text
 lab.checkout.duration_ms:120|d|#env:lab,service:checkout-api,route:create_order,result:success
 ```
 
-Trong ví dụ:
+In the example:
 
-- 120 là thời lượng một quan sát theo đơn vị ms.
-- Route là giá trị chuẩn hóa, không chứa mã đơn hàng.
-- `result` là tập kết quả hữu hạn.
-- Không có request ID trong tag.
+- 120 is the duration of one observation in ms.
+- Route is a normalized value, not containing an order ID.
+- `result` is a finite set of outcomes.
+- There is no request ID in tags.
 
-Nhiều nguồn có thể phát cùng hợp đồng metric với tag nguồn phù hợp. Cơ chế distribution hỗ trợ tổng hợp theo phạm vi truy vấn được cấu hình; không cần gửi P95 cục bộ thay cho các quan sát đó.
+Multiple sources can emit the same metric contract with appropriate source tags. The distribution mechanism supports aggregation over configured query scopes; there is no need to send local P95s instead of those observations.
 
-Với triển khai thật, kiểm tra client, batching, đường gửi, khả năng percentile và mức sử dụng. Payload không có ACK riêng cho từng quan sát nếu đi qua UDP, nên cần đánh giá độ bao phủ theo pipeline.
+In real deployments, verify client, batching, transport path, percentile capabilities, and usage. Payloads have no per-observation ACK over UDP, so pipeline coverage must be evaluated.
 
-## 12. Từ percentile tới điều tra nguyên nhân
+## 12. From Percentile to Root-Cause Investigation
 
-Một P95 tăng chỉ ra rằng hình dạng hoặc mức độ trễ của tập quan sát đã thay đổi. Nó chưa chỉ ra cơ sở dữ liệu, CPU hay một deployment là nguyên nhân.
+A rising P95 indicates that the shape or latency level of the observation set changed. It does not yet point to the database, CPU, or a deployment as the cause.
 
-Một vòng điều tra có thể là:
+An investigation loop might be:
 
-1. Xác nhận service, môi trường, đơn vị và dữ liệu mới.
-2. Xem số quan sát cùng lưu lượng.
-3. Phân tách theo route, vùng hoặc version có ý nghĩa.
-4. Đối chiếu mốc triển khai và phụ thuộc.
-5. Mở traces hoặc logs mẫu cùng phạm vi nếu đã được thu thập.
-6. Kiểm chứng giả thuyết bằng nhiều nguồn dữ liệu phù hợp.
+1. Confirm service, environment, unit, and fresh data.
+2. Check observation count along with traffic.
+3. Break down by meaningful route, region, or version.
+4. Correlate deployment milestones and dependencies.
+5. Open sample traces or logs in the same scope if collected.
+6. Verify hypotheses with multiple appropriate data sources.
 
-Một trace chậm giải thích một mẫu cụ thể. Không coi nó đại diện mọi request nếu chưa đối chiếu với phân bố cùng số liệu tổng hợp.
+One slow trace explains one concrete sample. Do not treat it as representative of all requests without checking it against the distribution and aggregate numbers.
 
-Trùng thời điểm là manh mối, chưa phải quan hệ nhân quả đã xác nhận.
+Coincidence in time is a clue, not confirmed causality.
 
-## 13. Cảnh báo percentile cần nhìn cả lưu lượng và freshness
+## 13. Percentile Alerting Needs Traffic and Freshness Too
 
-Trước khi đặt monitor, xác định:
+Before setting a monitor, determine:
 
-- Phân vị nào phản ánh mục tiêu trải nghiệm?
-- Cửa sổ cần bao phủ và số mẫu thực tế ra sao?
-- Tập quan sát gồm những kết quả nào?
-- Hành vi khi không có request hoặc dữ liệu missing là gì?
-- Có độ trễ dữ liệu và bucket chưa hoàn tất không?
-- Nhóm nào có trách nhiệm phản ứng?
+- Which percentile reflects the experience goal?
+- What window must it cover and what is the actual sample count?
+- Which outcomes are included in the observation set?
+- What is the behavior when there are no requests or missing data?
+- Is there data latency and incomplete buckets?
+- Which team is responsible for responding?
 
-Một monitor P99 ở nhóm rất ít request có thể biến động mạnh. Một monitor P95 toàn dịch vụ có thể không phát hiện nhóm nhỏ bị ảnh hưởng nặng. Cần lựa chọn theo tác động và thiết kế phục vụ.
+A P99 monitor on a very low-request group can fluctuate wildly. A service-wide P95 monitor can miss a small heavily affected group. Choose based on impact and service design.
 
-Đừng điền zero vào latency thiếu dữ liệu để xem như request rất nhanh. Không có quan sát khác với độ trễ bằng 0.
+Do not fill zero into missing latency data and treat it as very fast requests. Having no observations differs from 0 latency.
 
-## 14. Chi phí và cardinality vẫn cần được kiểm soát
+## 14. Cost and Cardinality Still Need Control
 
-Distribution có thể hỗ trợ câu hỏi phân vị qua nhiều nguồn, nhưng mức sử dụng phụ thuộc tag, cấu hình thống kê và mô hình sản phẩm. Không đưa ra kết luận chi phí chỉ từ một tên metric.
+Distributions can support percentile questions across many sources, yet usage depends on tags, statistical configuration, and product model. Do not draw cost conclusions from a metric name alone.
 
-Tag ổn định như `env`, `service`, route chuẩn hóa và version khi cần thường dễ quản lý hơn ID từng người dùng hoặc request.
+Stable tags like `env`, `service`, normalized route, and version when needed are usually easier to manage than per-user or per-request IDs.
 
-Bỏ group-by trong query không tự loại các chiều đã được thu thập. Nếu muốn giảm số tổ hợp, xem lại nguồn và cấu hình quản lý dữ liệu có hiệu lực.
+Removing group-by in a query does not automatically remove dimensions already collected. To reduce combinations, review the source and active data management configuration.
 
-Khi chuyển từ gauge P95 hoặc histogram sang distribution, đánh giá phụ thuộc dashboard, monitor và dữ liệu lịch sử. Phân bố của dữ liệu mới không làm lịch sử cũ có lại những quan sát đã mất.
+When migrating from a P95 gauge or histogram to a distribution, evaluate dependent dashboards, monitors, and historical data. Distribution support for new data does not restore lost observations to old history.
 
-## 15. Quy trình kiểm chứng bằng tập số nhỏ
+## 15. Verification Workflow with a Small Number Set
 
-Chọn metric lab riêng và một bộ dữ liệu biết trước. Ví dụ hai nhóm với số lượng và thời lượng như bảng 980 request nhanh cùng 20 request chậm ở trên.
+Pick a dedicated lab metric and a known dataset. For example, two groups with counts and durations like the 980 fast requests and 20 slow requests table above.
 
-Không cần gửi tải lớn để hiểu phép toán; trước hết tính trên giấy hoặc một bảng dữ liệu nhỏ. Nếu thực hiện thử trên hệ thống, dùng phạm vi được phép, số lượng phù hợp và tập tag hữu hạn.
+You do not need high load to understand the math; first calculate on paper or in a small table. If testing on a live system, use an authorized scope, appropriate volume, and a finite tag set.
 
-Kiểm tra lần lượt:
+Check in order:
 
-1. Nguồn có phát quan sát đúng đơn vị và tập kết quả không?
-2. Metric có được nhận diện là distribution không?
-3. Khả năng percentile đã được cấu hình chưa?
-4. Query tổng và query theo nhóm dùng cùng phạm vi thời gian không?
-5. Một giá trị toàn cửa sổ được tính từ phân bố hay từ các điểm percentile?
-6. Số quan sát có phù hợp với phép thử và độ bao phủ không?
+1. Does the source emit observations with the right unit and outcome set?
+2. Is the metric recognized as a distribution?
+3. Are percentile capabilities configured?
+4. Do total and grouped queries use the same time range?
+5. Is a whole-window value computed from the distribution or from percentile points?
+6. Does observation count match the test and coverage?
 
-Ghi giới hạn do cửa sổ, xấp xỉ, sampling hoặc missing thay vì yêu cầu mọi con số phải khớp tuyệt đối với một mô hình chưa cùng điều kiện.
+Record limits due to windows, approximation, sampling, or missing data rather than demanding every number match a model with different conditions exactly.
 
-## 16. Mẫu ghi nhận truy vấn percentile
+## 16. Percentile Query Documentation Template
 
 ```text
-Câu hỏi trải nghiệm:
-Metric / kiểu distribution / đơn vị:
-Một quan sát đại diện cho:
-Tập thành công, lỗi, timeout được bao phủ:
+Experience question:
+Metric / distribution type / unit:
+One observation represents:
+Covered set of successes, errors, timeouts:
 
 Organization / site / env / service:
-Khoảng thời gian và múi giờ:
-Tag lọc và nhóm:
-Percentile cần xem:
-Phạm vi time aggregation / rollup:
-Số quan sát và nguồn có dữ liệu:
+Time range and timezone:
+Filter and grouping tags:
+Target percentile:
+Time aggregation / rollup scope:
+Observation count and reporting sources:
 
-Sampling hoặc chọn lọc:
-Độ trễ và freshness:
-Khả năng tính cho toàn cửa sổ đã xác nhận:
-Traces hoặc logs dùng để điều tra tiếp:
-Giới hạn còn tồn tại:
+Sampling or selection:
+Latency and freshness:
+Whole-window calculation capability confirmed:
+Traces or logs used for follow-up investigation:
+Remaining limitations:
 ```
 
-Mẫu giúp người khác đánh giá đúng con số. Một ảnh P95 không có số mẫu, phạm vi và đơn vị thường chưa đủ để so sánh hai lần triển khai.
+The template helps others evaluate the numbers properly. A P95 screenshot without sample count, scope, and unit is usually not enough to compare two deployments.
 
-## 17. Bài tập thực hành tư duy
+## 17. Thought Practice Exercises
 
-Hai vùng có dữ liệu đầy đủ trong cùng cửa sổ:
+Two regions have complete data in the same window:
 
 ```text
-Vùng A: 900 request, mỗi request 20 ms.
-Vùng B: 100 request, mỗi request 800 ms.
+Region A: 900 requests, 20 ms each.
+Region B: 100 requests, 800 ms each.
 ```
 
-Hãy trả lời theo nearest rank cho tập tính tay:
+Answer using nearest rank for the hand-calculated set:
 
-1. P95 của từng vùng là bao nhiêu?
-2. P95 của toàn bộ 1.000 request là bao nhiêu?
-3. Trung bình hai P95 là bao nhiêu và vì sao không trả lời câu 2?
-4. Trung bình có trọng số của hai P95 có chắc là phân vị toàn tập không?
-5. Nếu vùng B ngừng gửi dữ liệu, P95 quan sát được có thể thay đổi thế nào?
-6. Nếu widget lấy avg các P95 từng phút, cần kiểm tra gì trước khi gọi đó là P95 của cả giờ?
-7. Những dữ liệu nào cần bổ sung để điều tra nguyên nhân vùng B chậm?
+1. What is the P95 of each region?
+2. What is the P95 of all 1,000 requests?
+3. What is the average of the two P95s, and why does it not answer question 2?
+4. Is the weighted average of the two P95s guaranteed to be the overall percentile?
+5. If Region B stops sending data, how might the observed P95 change?
+6. If a widget takes the avg of per-minute P95s, what must you check before calling it the P95 of the entire hour?
+7. What data must be added to investigate why Region B is slow?
 
-Bài làm đạt yêu cầu khi gộp các quan sát để tính vị trí, giữ đúng phạm vi và không dùng trung bình phân vị như phép hợp nhất.
+Your work is complete when you merge observations to compute rank, keep scope accurate, and do not use quantile averages as a merge operation.
 
-## 18. Tự kiểm tra
+## 18. Self-Check
 
-1. Percentile nói về vị trí dữ liệu hay mức tin cậy của kết luận?
-2. Gauge P95 khác distribution ở khả năng giữ thông tin nào?
-3. Vì sao weighted average P95 vẫn không phải P95 toàn tập?
-4. P95 tốt có thể bỏ sót nhóm ảnh hưởng nhỏ như thế nào?
-5. Percentile mỗi bucket khác percentile cả cửa sổ ra sao?
-6. Ít mẫu, sampling và missing nguồn có thể tác động cách diễn giải thế nào?
-7. Vì sao request chưa hoàn tất có thể chưa hiện trong metric duration?
-8. Điều kiện nào cần giữ khi so sánh hai version?
-9. Những bằng chứng nào cần có trước khi dùng percentile để kết luận nguyên nhân?
+1. Does a percentile describe data position or conclusion confidence?
+2. How does a P95 gauge differ from a distribution in retaining information?
+3. Why is a weighted average of P95s still not the overall P95?
+4. How can a good P95 miss a small affected group?
+5. How does a per-bucket percentile differ from a whole-window percentile?
+6. How can low sample count, sampling, and missing sources affect interpretation?
+7. Why may unfinished requests not yet appear in a duration metric?
+8. What conditions must be kept constant when comparing two versions?
+9. What evidence is needed before using a percentile to conclude a root cause?
 
-Hãy trả lời bằng tập quan sát, đơn vị, tag và cửa sổ cụ thể. Percentile hữu ích nhất khi phạm vi phân bố rõ ràng và mọi phép tổng hợp tiếp theo vẫn giữ đúng câu hỏi về trải nghiệm cần bảo vệ.
+Answer using concrete observation sets, units, tags, and windows. Percentiles are most useful when the distribution's scope is clear and all subsequent aggregations preserve the experience question to protect.

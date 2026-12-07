@@ -1,47 +1,47 @@
-# Sampling của trace và việc kiểm soát phép đo là các cấu hình riêng
+# Trace Sampling and Measurement Control Are Separate Configurations
 
-Trong một ứng dụng dùng Micrometer Observation, cùng một thao tác có thể tạo ra nhiều loại tín hiệu: metrics để theo dõi xu hướng tổng hợp và trace để điều tra một lần thực thi cụ thể. Hai tín hiệu có thể bắt nguồn từ cùng một Observation, nhưng việc lấy mẫu trace và việc ghi nhận metrics là hai cơ chế riêng.
+In an application using Micrometer Observation, the same operation can produce multiple signal types: metrics for tracking aggregate trends and traces for investigating a specific execution. Both signals can originate from the same Observation, yet trace sampling and metric recording are two separate mechanisms.
 
-**Trace sampling** quyết định một trace hoặc span có được ghi nhận và gửi đến tracing backend hay không. **Metric recording** quyết định meter có nhận số đo hay không; **metric export** quyết định số đo được công bố hoặc gửi đến backend như thế nào. Vì vậy, giảm tỷ lệ trace sampling thường làm giảm lượng span được lưu, nhưng không có nghĩa Counter hoặc Timer của Micrometer cũng chỉ ghi một phần tương ứng.
+**Trace sampling** decides whether a trace or span is recorded and sent to the tracing backend. **Metric recording** decides whether a meter receives measurements; **metric export** decides how measurements are exposed or sent to the backend. Therefore, lowering the trace sampling rate usually reduces the volume of stored spans, but it does not mean Micrometer Counters or Timers only record a corresponding fraction.
 
-Cần phân biệt thêm với việc không tạo Observation. Nếu một `ObservationPredicate` loại bỏ thao tác ngay từ đầu, các handler gắn với Observation đó có thể không nhận lifecycle, nên cả metrics lẫn tracing dựa trên Observation đều có thể không được tạo. Đây là một quyết định ở lớp instrumentation, khác với sampler chỉ kiểm soát trace.
+A further distinction must be made from not creating an Observation at all. If an `ObservationPredicate` rejects an operation from the start, handlers attached to that Observation may not receive the lifecycle, so neither metrics nor tracing based on that Observation will be generated. This is an instrumentation-layer decision, distinct from a sampler that controls only traces.
 
-## 1. Ba lớp điều khiển có mục đích khác nhau
+## 1. Three Control Layers Have Different Purposes
 
-Khi một request đi vào ứng dụng, có thể hình dung ba câu hỏi độc lập:
+When a request enters an application, three independent questions apply:
 
-1. **Observation có được tạo không?** Predicate và instrumentation quyết định thao tác nào được mô tả.
-2. **Trace có được ghi nhận không?** Tracing sampler quyết định span/trace có được recording và export hay không.
-3. **Metric có được ghi nhận và export không?** Meter handler, MeterFilter, cấu hình distribution và registry quyết định meter nào được cập nhật và công bố.
+1. **Is an Observation created?** Predicates and instrumentation decide which operations are described.
+2. **Is a trace recorded?** The tracing sampler decides whether spans/traces are recorded and exported.
+3. **Are metrics recorded and exported?** Meter handlers, MeterFilters, distribution settings, and the registry decide which meters are updated and published.
 
-| Cơ chế | Phạm vi tác động | Ví dụ |
+| Mechanism | Scope of impact | Example |
 |---|---|---|
-| `ObservationPredicate` | Quyết định Observation có hoạt động hay thành no-op | Bỏ qua một loại thao tác không cần instrument |
-| Trace sampler | Quyết định trace/span có được ghi nhận | Chỉ giữ 10% trace |
-| `MeterFilter` | Điều chỉnh hoặc từ chối meter | Deny một metric hoặc chuẩn hóa tag |
-| Histogram/percentile config | Điều chỉnh thống kê của meter | Bật bucket cho HTTP Timer |
-| Registry/export config | Điều chỉnh cách metrics được công bố | Prometheus scrape hoặc registry push theo step |
+| `ObservationPredicate` | Decides whether an Observation is active or becomes a no-op | Skip an operation type that does not need instrumentation |
+| Trace sampler | Decides whether traces/spans are recorded | Keep only 10% of traces |
+| `MeterFilter` | Adjusts or denies meters | Deny a metric or normalize tags |
+| Histogram/percentile config | Adjusts meter statistics | Enable buckets for an HTTP Timer |
+| Registry/export config | Adjusts how metrics are published | Prometheus scrape or step-based registry push |
 
-Các cơ chế này có thể phối hợp, nhưng không thay thế lẫn nhau. Nếu mục tiêu là giảm lượng trace lưu trữ, hãy điều chỉnh tracing sampling. Nếu mục tiêu là giảm cardinality hoặc số chuỗi thời gian, hãy xem lại meter name, tag và histogram. Nếu mục tiêu là bỏ instrumentation hoàn toàn cho một thao tác, hãy cân nhắc predicate và hiểu rõ rằng metrics dựa trên Observation cũng có thể bị ảnh hưởng.
+These mechanisms can work together, but they do not replace one another. If the goal is to reduce stored trace volume, adjust tracing sampling. If the goal is to reduce cardinality or time-series count, review meter names, tags, and histograms. If the goal is to skip instrumentation entirely for an operation, consider a predicate and understand that Observation-based metrics can also be affected.
 
-## 2. Một Observation có thể tạo cả metrics lẫn tracing
+## 2. One Observation Can Produce Both Metrics and Tracing
 
-Trong Spring Boot, Micrometer Observation thường là điểm chung cho instrumentation. Các handler khác nhau có thể nhận cùng lifecycle:
+In Spring Boot, Micrometer Observation is typically the shared point for instrumentation. Different handlers can receive the same lifecycle:
 
-- Meter handler có thể tạo hoặc cập nhật Timer và các meter observation tương ứng; Counter nghiệp vụ cũng có thể được ghi độc lập trong cùng luồng xử lý.
-- Tracing handler tạo span, gắn thuộc tính và gửi span đến tracing exporter nếu sampler cho phép.
-- Handler tùy chỉnh có thể ghi nhận thêm dữ liệu phù hợp.
+- A meter handler can create or update Timers and corresponding observation meters; business Counters can also be recorded independently in the same execution flow.
+- A tracing handler creates spans, attaches attributes, and sends spans to the tracing exporter if the sampler allows it.
+- Custom handlers can record additional relevant data.
 
 ```mermaid
 flowchart TD
-    A["HTTP request / thao tác nghiệp vụ"]
+    A["HTTP request / business operation"]
     B["Observation"]
     C["ObservationRegistry"]
     D["Meter observation handler"]
     E["Tracing observation handler"]
     F["Timer / Counter"]
     G["Trace sampler"]
-    H["Span recording và exporter"]
+    H["Span recording and exporter"]
     I["Metrics registry"]
     J["Metrics backend"]
     K["Tracing backend"]
@@ -50,107 +50,107 @@ flowchart TD
     C --> D --> F --> I --> J
     C --> E --> G
     G -->|Sampled| H --> K
-    G -->|Not sampled| L["Không export trace"]
+    G -->|Not sampled| L["Do not export trace"]
 ```
 
-Trong sơ đồ, tracing sampler nằm trên nhánh tracing. Meter handler vẫn có thể ghi Timer cho cùng Observation. Khi sampler từ chối trace, metrics vẫn được cập nhật nếu Observation được tạo và meter handler vẫn hoạt động.
+In the diagram, the tracing sampler sits on the tracing branch. The meter handler can still record a Timer for the same Observation. When the sampler drops a trace, metrics are still updated as long as the Observation is created and the meter handler runs.
 
-Đây là lý do dashboard latency hoặc error rate không nên phụ thuộc vào việc trace có được lấy mẫu hay không. Metrics cung cấp bức tranh tổng hợp; trace sampling chỉ giới hạn lượng dữ liệu chi tiết được lưu.
+This is why latency or error-rate dashboards should not depend on whether traces are sampled. Metrics provide the aggregate picture; trace sampling only limits the volume of detailed trace data stored.
 
-## 3. Trace sampling là gì?
+## 3. What Is Trace Sampling?
 
-Sampling là quyết định chọn một phần trace để ghi nhận đầy đủ. Nếu ứng dụng nhận 100.000 request mỗi phút và ghi mọi span, lượng dữ liệu tracing có thể rất lớn, đặc biệt khi mỗi request tạo nhiều span qua nhiều service.
+Sampling is the decision to select a subset of traces for full recording. If an application receives 100,000 requests per minute and records every span, tracing data volume can become huge, especially when each request generates multiple spans across multiple services.
 
-Một sampler có thể chọn:
+A sampler might choose:
 
-- **100%:** cố gắng ghi nhận tất cả trace đủ điều kiện.
-- **10%:** ghi nhận khoảng một phần mười trace theo chính sách sampler.
-- **0%:** không chọn trace root mới theo sampler đó; với parent-based sampler, quyết định sampled từ một parent bên ngoài vẫn có thể được kế thừa.
+- **100%:** attempts to record all eligible traces.
+- **10%:** records roughly one-tenth of traces per the sampler policy.
+- **0%:** selects no new root traces under that sampler; with a parent-based sampler, a sampled decision from an external parent can still be inherited.
 
-Tỷ lệ thực tế có thể khác tỷ lệ cấu hình do traffic, parent-based decisions, rule bổ sung, lỗi exporter hoặc việc trace bị loại ở collector. Sampling không có nghĩa là chia nhỏ một trace thành các span độc lập tùy ý; quyết định thường cần nhất quán trên toàn trace để giữ quan hệ cha con.
+The actual ratio can differ from the configured rate due to traffic, parent-based decisions, additional rules, exporter errors, or collector-level trace dropping. Sampling does not mean arbitrarily splitting a single trace into independent spans; the decision generally needs to be consistent across the entire trace to preserve parent-child relationships.
 
-Sampling giúp kiểm soát chi phí lưu trữ, network và xử lý trace. Đổi lại, tracing backend không còn nhìn thấy mọi lần thực thi. Vì vậy, không dùng số lượng trace đã sample để thay thế Counter đếm tổng request hoặc tổng giao dịch.
+Sampling helps control storage, network, and trace-processing costs. In return, the tracing backend no longer sees every execution. Therefore, do not use sampled trace counts to replace a Counter for total requests or total transactions.
 
-## 4. Head-based sampling quyết định sớm
+## 4. Head-Based Sampling Decides Early
 
-Head-based sampling đưa ra quyết định gần thời điểm trace bắt đầu, thường dựa trên trace ID, tỷ lệ cấu hình hoặc quyết định được kế thừa từ parent span.
+Head-based sampling makes its decision near the time a trace begins, typically based on the trace ID, a configured ratio, or an inherited decision from a parent span.
 
-Ưu điểm:
+Advantages:
 
-- Quyết định sớm, không cần giữ toàn bộ span trong bộ nhớ chờ kết quả.
-- Chi phí instrumentation và export được giới hạn ngay trong ứng dụng hoặc SDK.
-- Có thể giữ nhất quán quyết định qua các service khi propagation và parent-based sampler được cấu hình đúng.
+- Decides early without buffering all spans in memory while waiting for the outcome.
+- Instrumentation and export overhead is bounded right inside the application or SDK.
+- Decisions can stay consistent across services when propagation and a parent-based sampler are configured properly.
 
-Hạn chế:
+Limitations:
 
-- Khi request mới bắt đầu, sampler thường chưa biết kết quả cuối cùng.
-- Khó ưu tiên chính xác các request chậm hoặc lỗi nếu chỉ dựa vào outcome xuất hiện sau đó.
-- Một trace bị loại sớm sẽ không có đủ span gửi đến collector để tail sampler xem xét.
+- When a request begins, the sampler usually does not yet know the final outcome.
+- Difficult to prioritize slow or errored requests accurately if relying only on an outcome that appears later.
+- A trace dropped early will not have complete spans sent to the collector for a tail sampler to evaluate.
 
-Ví dụ, một request được chọn ngay khi bắt đầu. Nếu request đó kết thúc thành công hoặc thất bại, quyết định head sampling ban đầu vẫn giữ nguyên. Muốn ưu tiên giữ trace lỗi hoặc chậm dựa trên kết quả cuối cùng, cần cân nhắc tail-based sampling ở collector.
+For example, a request is selected right when it starts. Whether that request ends in success or failure, the initial head-sampling decision remains unchanged. To prioritize keeping errored or slow traces based on final outcomes, consider tail-based sampling at the collector.
 
-## 5. Tail-based sampling quyết định sau khi thấy trace
+## 5. Tail-Based Sampling Decides After Seeing the Trace
 
-Tail-based sampling thường được triển khai ở collector hoặc một tầng xử lý trace có khả năng nhận, giữ tạm và đánh giá các span của trace trước khi quyết định export.
+Tail-based sampling is usually implemented at the collector or a trace-processing layer capable of receiving, buffering, and evaluating a trace's spans before deciding whether to export.
 
-Collector có thể áp dụng chính sách như:
+The collector can apply policies such as:
 
-- Giữ trace có span báo lỗi.
-- Giữ trace có latency vượt ngưỡng.
-- Giữ một tỷ lệ ngẫu nhiên trong số trace còn lại.
-- Giữ trace có thuộc tính hoặc loại operation cụ thể.
+- Keep traces containing spans that report an error.
+- Keep traces with latency exceeding a threshold.
+- Keep a random percentage of the remaining traces.
+- Keep traces with specific attributes or operation types.
 
-Ưu điểm là quyết định có thể dựa trên outcome và thời lượng đã biết khi trace hoàn tất. Hạn chế là collector cần nhận đủ dữ liệu cần thiết, giữ trạng thái tạm, có đủ tài nguyên và cấu hình timeout phù hợp.
+The advantage is that decisions can be based on the known outcome and duration once the trace completes. The limitation is that the collector must receive sufficient data, buffer state temporarily, have enough resources, and configure appropriate timeouts.
 
-Nếu ứng dụng đã loại phần lớn trace bằng head sampler trước khi gửi đi, tail sampler không thể khôi phục những trace đã bị loại. Muốn tail sampling hoạt động đúng, SDK/app thường phải gửi các trace ứng viên đến collector với sampling policy phù hợp, rồi để collector quyết định trace nào được lưu cuối cùng. Điều này có thể làm tăng lưu lượng và bộ nhớ ở tầng collector.
+If the application already drops most traces via a head sampler before sending, a tail sampler cannot recover those dropped traces. For tail sampling to work properly, the SDK/app typically has to send candidate traces to the collector with an appropriate sampling policy, then let the collector decide which traces are ultimately stored. This can increase network traffic and memory usage at the collector layer.
 
-## 6. Tỷ lệ sampling không phải tỷ lệ ghi metrics
+## 6. Sampling Rate Is Not Metric Recording Rate
 
-Giả sử một service xử lý 10.000 request trong một phút và tracing sampler giữ 10%:
+Suppose a service processes 10,000 requests in one minute and the tracing sampler keeps 10%:
 
-- Metrics Timer có thể ghi nhận cả 10.000 lần thực hiện.
-- Counter request có thể tăng đủ 10.000 lần.
-- Tracing backend có thể chỉ nhận khoảng 1.000 trace, nếu không có rule hoặc giới hạn khác.
-- Histogram metrics vẫn phản ánh phân bố của toàn bộ các lần được meter handler ghi nhận.
+- The metrics Timer can record all 10,000 executions.
+- The request Counter can increment all 10,000 times.
+- The tracing backend may receive only about 1,000 traces, assuming no other rules or limits apply.
+- Histogram metrics still reflect the distribution of all executions recorded by the meter handler.
 
-Bảng ví dụ:
+Example table:
 
-| Tín hiệu | Số lượng hoặc phạm vi |
+| Signal | Count or scope |
 |---|---|
-| HTTP requests thực tế | 10.000 |
-| Timer count | 10.000 nếu mọi request đều được instrument và ghi nhận |
-| Counter request | 10.000 nếu cập nhật đúng một lần mỗi request |
-| Trace sampling probability | 0,1 |
-| Trace được chọn | Xấp xỉ 1.000 trong trường hợp đơn giản |
-| Histogram bucket count | Dựa trên các lần Timer ghi nhận, không tự giảm còn 10% |
+| Actual HTTP requests | 10,000 |
+| Timer count | 10,000 if every request is instrumented and recorded |
+| Request counter | 10,000 if updated once per request |
+| Trace sampling probability | 0.1 |
+| Selected traces | Approximately 1,000 in the simple case |
+| Histogram bucket count | Based on Timer recordings, not automatically reduced to 10% |
 
-Đây là mô hình khái niệm. Các con số thực tế phụ thuộc sampler, parent decisions, observation predicates, handler, lỗi xử lý và exporter.
+This is a conceptual model. Actual numbers depend on the sampler, parent decisions, observation predicates, handlers, processing errors, and exporters.
 
-Nếu dashboard chỉ thấy 1.000 request trong khi load test gửi 10.000, hãy kiểm tra dashboard đang đọc metric hay đang đếm span. Có thể dashboard đã dùng tracing data thay cho metrics.
+If a dashboard shows only 1,000 requests when a load test sent 10,000, check whether the dashboard is reading a metric or counting spans. The dashboard may be using tracing data instead of metrics.
 
-## 7. Observation bị loại khác với trace không được sample
+## 7. A Rejected Observation Differs from an Unsampled Trace
 
-Hai tình huống sau có kết quả khác nhau:
+The following two scenarios produce different results:
 
-**Tình huống A — Observation được tạo, trace không được sample**
+**Scenario A — Observation is created, trace is not sampled**
 
-- Observation lifecycle vẫn chạy.
-- Meter handler vẫn có thể ghi Timer/Counter.
-- Tracing sampler không ghi nhận hoặc không export span.
-- Metrics vẫn có dữ liệu nếu meter handler và registry hoạt động.
+- The Observation lifecycle still runs.
+- The meter handler can still record Timers/Counters.
+- The tracing sampler does not record or export spans.
+- Metrics still have data if the meter handler and registry are working.
 
-**Tình huống B — ObservationPredicate từ chối Observation**
+**Scenario B — ObservationPredicate rejects the Observation**
 
-- Observation trở thành no-op theo predicate.
-- Handler không nhận lifecycle như với Observation thật.
-- Metrics và tracing dựa trên Observation đó đều có thể không được tạo.
-- Các instrumentation độc lập khác, không dựa trên Observation bị loại, vẫn có thể ghi metrics.
+- The Observation becomes a no-op per the predicate.
+- Handlers do not receive the lifecycle as with a real Observation.
+- Both metrics and tracing based on that Observation may not be produced.
+- Other independent instrumentation not relying on the rejected Observation can still record metrics.
 
-Vì vậy, không dùng `ObservationPredicate` để giảm trace volume nếu vẫn cần metrics đầy đủ cho thao tác. Hãy điều chỉnh tracing sampler ở nhánh tracing.
+Therefore, do not use `ObservationPredicate` to reduce trace volume if full metrics for the operation are still required. Adjust the tracing sampler on the tracing branch instead.
 
-## 8. Cấu hình sampling trong Spring Boot
+## 8. Configuring Sampling in Spring Boot
 
-Với các phiên bản Spring Boot hỗ trợ Micrometer Tracing, tỷ lệ lấy mẫu trace thường được cấu hình qua:
+For Spring Boot versions supporting Micrometer Tracing, the trace sampling rate is typically configured via:
 
 ```yaml
 management:
@@ -159,15 +159,15 @@ management:
       probability: 0.1
 ```
 
-Giá trị `0.1` biểu thị tỷ lệ head sampling 10% cho sampler được cấu hình mặc định trong stack tương ứng. `1.0` thường dùng để lấy mẫu toàn bộ trong môi trường phát triển hoặc kiểm thử; `0.0` không chọn trace root mới, nhưng parent-based sampler vẫn có thể kế thừa quyết định sampled từ parent.
+A value of `0.1` specifies a 10% head-sampling rate for the default configured sampler in the corresponding stack. `1.0` is typically used to sample everything in development or test environments; `0.0` selects no new root traces, though a parent-based sampler can still inherit a sampled decision from a parent.
 
-Cấu hình này điều khiển tracing. Nó không đặt tỷ lệ ghi Timer/Counter của Micrometer xuống 10%. Metrics vẫn được ghi bởi meter handler nếu Observation và meter instrumentation được thực thi.
+This setting controls tracing. It does not scale down Micrometer Timer/Counter recording to 10%. Metrics are still recorded by meter handlers when Observations and meter instrumentation execute.
 
-Tên property và cách sampler được kết nối phụ thuộc phiên bản Spring Boot, Micrometer Tracing bridge và tracing SDK. Hãy xác nhận dependency runtime và tài liệu đúng phiên bản trước khi triển khai.
+Property names and how the sampler is wired depend on the Spring Boot version, Micrometer Tracing bridge, and tracing SDK. Verify runtime dependencies and version-accurate documentation before deploying.
 
-## 9. Dependency tracing và metrics là hai nhánh riêng
+## 9. Tracing and Metrics Dependencies Are Two Separate Branches
 
-Một ứng dụng Spring Boot có thể dùng Actuator, một registry metrics và một tracing bridge. Ví dụ Maven minh họa các dependency phổ biến:
+A Spring Boot application can use Actuator, a metrics registry, and a tracing bridge. A Maven example illustrating common dependencies:
 
 ```xml
 <dependencies>
@@ -195,17 +195,17 @@ Một ứng dụng Spring Boot có thể dùng Actuator, một registry metrics 
 </dependencies>
 ```
 
-Trong ví dụ:
+In the example:
 
-- Actuator và Prometheus registry phục vụ metrics export.
-- Micrometer Tracing bridge kết nối Observation với tracing API/SDK.
-- OTLP exporter gửi trace đến một collector/backend tương thích.
+- Actuator and the Prometheus registry serve metrics export.
+- The Micrometer Tracing bridge connects Observation to the tracing API/SDK.
+- The OTLP exporter sends traces to a compatible collector/backend.
 
-Bộ dependency và cách cấu hình endpoint thay đổi theo Spring Boot BOM và phiên bản Micrometer Tracing. Không tự trộn phiên bản Micrometer core, bridge và registry ngoài dependency management nếu không có lý do tương thích rõ ràng.
+Dependency sets and endpoint configuration vary by Spring Boot BOM and Micrometer Tracing version. Do not mix Micrometer core, bridge, and registry versions outside dependency management without a clear compatibility reason.
 
-## 10. Kiểm tra hai nhánh cấu hình riêng
+## 10. Checking the Two Configuration Branches Separately
 
-Một cấu hình ứng dụng có thể đồng thời chứa metrics và tracing:
+An application configuration can contain both metrics and tracing settings simultaneously:
 
 ```yaml
 management:
@@ -224,35 +224,35 @@ management:
       probability: 0.1
 ```
 
-Trong ví dụ:
+In the example:
 
-- `management.metrics.distribution.percentiles-histogram` bật histogram cho HTTP Timer nếu meter name khớp.
-- `management.tracing.sampling.probability` điều khiển sampling trace.
-- Endpoint Prometheus công bố metrics theo cấu hình registry.
+- `management.metrics.distribution.percentiles-histogram` enables histograms for the HTTP Timer if the meter name matches.
+- `management.tracing.sampling.probability` controls trace sampling.
+- The Prometheus endpoint exposes metrics per registry configuration.
 
-Không có thuộc tính nào trong ví dụ yêu cầu Prometheus chỉ nhận 10% request metrics. Nếu muốn giảm số chuỗi thời gian, cần thiết kế tag và histogram; nếu muốn giảm trace, điều chỉnh sampling.
+Nothing in this example tells Prometheus to receive only 10% of request metrics. To reduce the number of time series, design tags and histograms carefully; to reduce traces, adjust sampling.
 
-## 11. MeterFilter không phải trace sampler
+## 11. MeterFilter Is Not a Trace Sampler
 
-`MeterFilter` tác động đến meter trong `MeterRegistry`. Nó có thể:
+`MeterFilter` affects meters in `MeterRegistry`. It can:
 
-- Từ chối một meter theo tên.
-- Giới hạn số lượng meter.
-- Đổi tên meter hoặc tag.
-- Chuẩn hóa tag values.
-- Cấu hình distribution statistics tùy nhu cầu.
+- Deny a meter by name.
+- Cap the number of meters.
+- Rename meters or tags.
+- Normalize tag values.
+- Configure distribution statistics as needed.
 
-MeterFilter không quyết định span nào được sample. Ngược lại, tracing sampler không deny Timer hoặc Counter trong registry.
+MeterFilter does not decide which spans are sampled. Conversely, a tracing sampler does not deny Timers or Counters in the registry.
 
-Ví dụ, nếu dùng filter để deny `http.server.requests`, metric HTTP có thể biến mất nhưng trace HTTP vẫn có thể được ghi nhận. Nếu giảm trace sampling probability, trace giảm nhưng Timer HTTP vẫn có thể được cập nhật.
+For example, if a filter denies `http.server.requests`, the HTTP metric can disappear while HTTP traces can still be recorded. If you lower trace sampling probability, traces decrease while the HTTP Timer can still be updated.
 
-Hãy chọn công cụ theo tín hiệu muốn điều khiển. Không dùng một cơ chế để giải quyết vấn đề thuộc nhánh kia.
+Choose the tool according to the signal you want to control. Do not use one mechanism to solve a problem belonging to the other branch.
 
-## 12. Metrics histogram và percentile không bị giảm theo trace sampling
+## 12. Metric Histograms and Percentiles Do Not Shrink with Trace Sampling
 
-Histogram của Timer được tạo từ các lần Timer record. Nếu mọi request đều đi qua meter handler, histogram phản ánh các request đó, bất kể trace tương ứng có được sample hay không.
+A Timer's histogram is built from Timer recordings. If every request passes through the meter handler, the histogram reflects all those requests, regardless of whether the corresponding trace is sampled.
 
-Ví dụ truy vấn p95:
+Example p95 query:
 
 ```promql
 histogram_quantile(
@@ -263,84 +263,84 @@ histogram_quantile(
 )
 ```
 
-Truy vấn trên dùng bucket của Prometheus. Nó không đọc span và không phụ thuộc sampling probability của tracing.
+This query uses Prometheus buckets. It does not read spans and does not depend on tracing sampling probability.
 
-Nếu p95 metrics thay đổi sau khi chỉnh trace sampling, cần tìm nguyên nhân khác như traffic, meter filter, ObservationPredicate, histogram config, exporter hoặc dashboard. Không nên cho rằng giảm trace sampling trực tiếp làm giảm số mẫu trong histogram.
+If metric p95 changes after tuning trace sampling, look for another cause such as traffic changes, meter filters, ObservationPredicates, histogram config, exporters, or dashboards. Do not assume reducing trace sampling directly reduces the sample count in histograms.
 
-## 13. Exemplars liên kết metrics với trace
+## 13. Exemplars Link Metrics to Traces
 
-Một số backend metrics hỗ trợ exemplar: một tham chiếu từ mẫu metric hoặc bucket đến trace ID liên quan. Exemplar giúp người vận hành nhấp từ panel metrics sang một trace mẫu để điều tra.
+Some metrics backends support exemplars: a reference from a metric sample or bucket to a related trace ID. Exemplars help operators click from a metrics panel directly to an example trace for investigation.
 
-Exemplar không có nghĩa metrics chỉ được ghi khi trace được sample. Timer vẫn có thể ghi toàn bộ observations; exemplar chỉ có thể gắn trace context hợp lệ khi có trace/span được ghi nhận và exporter/registry hỗ trợ cơ chế này.
+Exemplars do not mean metrics are only recorded when traces are sampled. A Timer can still record all observations; an exemplar simply attaches a valid trace context when a trace/span is recorded and the exporter/registry supports the feature.
 
-Khi trace không được sample, metrics vẫn có thể tăng nhưng không có trace exemplar tương ứng cho lần đó. Khi trace được sample, exemplar có thể xuất hiện nếu cấu hình hỗ trợ và trace context được truyền đúng.
+When a trace is not sampled, metrics can still increment without an associated trace exemplar for that occurrence. When a trace is sampled, an exemplar can appear if the configuration supports it and trace context is propagated properly.
 
-Không phải mọi registry hoặc backend đều hỗ trợ exemplar theo cùng cách. Cần kiểm tra phiên bản Prometheus registry, exposition format, backend và tracing bridge.
+Not every registry or backend supports exemplars in the same way. Check the Prometheus registry version, exposition format, backend, and tracing bridge.
 
-## 14. Đánh đổi khi chọn tỷ lệ trace sampling
+## 14. Trade-Offs When Choosing a Trace Sampling Rate
 
-| Tỷ lệ | Lợi ích | Đánh đổi |
+| Rate | Benefit | Trade-off |
 |---|---|---|
-| 100% | Dữ liệu trace đầy đủ nhất trong điều kiện exporter hoạt động | Chi phí network, storage và collector cao |
-| 10% | Giảm đáng kể volume trong khi vẫn có trace mẫu | Có thể bỏ lỡ sự cố hiếm |
-| 1% | Chi phí thấp hơn cho traffic rất lớn | Trace hiếm hoặc nhóm traffic nhỏ khó xuất hiện |
-| 0% | Không chọn trace root mới theo sampler | Parent-based sampler vẫn có thể kế thừa parent sampled; metrics vẫn có thể hoạt động |
+| 100% | Most complete trace data while the exporter operates | High network, storage, and collector cost |
+| 10% | Substantially lowers volume while retaining sample traces | May miss rare incidents |
+| 1% | Lower cost for very high traffic | Rare traces or small traffic segments rarely appear |
+| 0% | Selects no new root traces under the sampler | Parent-based samplers may still inherit sampled parents; metrics can still operate |
 
-Không có một tỷ lệ đúng cho mọi service. Chọn tỷ lệ dựa trên traffic, chi phí lưu trữ, yêu cầu điều tra, mức độ quan trọng và chính sách bảo mật. Với endpoint có traffic thấp nhưng quan trọng, tỷ lệ quá thấp có thể khiến gần như không có trace trong cửa sổ quan sát.
+There is no single right rate for every service. Choose a rate based on traffic, storage cost, investigation requirements, criticality, and security policy. For low-traffic but critical endpoints, too low a rate may leave almost no traces in an observation window.
 
-Nếu dùng head sampling theo xác suất, nhóm request nhỏ có thể không có trace trong một khoảng thời gian dù hệ thống vẫn hoạt động. Metrics tổng hợp giúp giữ khả năng theo dõi toàn bộ lưu lượng và phát hiện bất thường.
+With probabilistic head sampling, small request groups may have no traces over a period even though the system is operating normally. Aggregate metrics preserve visibility across all traffic and enable anomaly detection.
 
-## 15. Vì sao không nên dùng trace count để tính request rate?
+## 15. Why Trace Count Should Not Be Used to Compute Request Rate
 
-Trace count chỉ đếm những trace đã được ghi nhận/export. Khi sampling probability là 0,1, trace count có thể chỉ xấp xỉ một phần mười số request (trong mô hình đơn giản). Nếu dùng nó làm request rate, dashboard sẽ đánh giá thấp lưu lượng.
+Trace count only counts traces that were recorded/exported. When sampling probability is 0.1, trace count may be only roughly one-tenth of actual requests (in the simple model). Using it as the request rate will cause dashboards to underestimate traffic.
 
-Request rate nên lấy từ Counter hoặc Timer count được ghi nhận bởi metrics instrumentation. Trace được dùng để điều tra mẫu đại diện, không phải nguồn đếm chính xác toàn bộ request.
+Request rate should come from a Counter or Timer count recorded by metrics instrumentation. Traces are meant for investigating representative executions, not as an exact counter of all requests.
 
-Tương tự:
+Similarly:
 
-- Dùng Timer/Histogram để tính p95 latency tổng hợp.
-- Dùng Counter để tính số lần lỗi hoặc giao dịch.
-- Dùng trace để xem chi tiết các bước của một số lần thực hiện.
-- Dùng log/audit/ledger cho sự kiện cần lưu chính xác theo bản ghi.
+- Use Timers/Histograms for aggregate p95 latency.
+- Use Counters for error counts or transaction counts.
+- Use traces to inspect step-by-step details of selected executions.
+- Use logs/audits/ledgers for events requiring exact per-record persistence.
 
-## 16. Sampling có thể ảnh hưởng đến điều tra lỗi hiếm
+## 16. Sampling Can Affect Investigating Rare Errors
 
-Head sampling ngẫu nhiên có thể bỏ qua một request thất bại. Nếu tỷ lệ lỗi rất thấp, khả năng không có trace lỗi trong một khoảng thời gian là đáng kể.
+Random head sampling can skip a failed request. If the error rate is very low, the chance of having no error trace in a time window is significant.
 
-Có một số lựa chọn:
+There are several options:
 
-- Tăng tỷ lệ head sampling trong thời gian điều tra có kiểm soát.
-- Dùng tail sampling để ưu tiên trace có error hoặc latency cao.
-- Dùng metrics để phát hiện tỷ lệ lỗi và alert.
-- Dùng log có correlation ID để bổ sung điều tra khi có trace.
-- Chọn tỷ lệ khác nhau theo service hoặc nhóm traffic nếu tracing stack hỗ trợ policy đó.
+- Temporarily raise head sampling during controlled investigations.
+- Use tail sampling to prioritize traces with errors or high latency.
+- Use metrics to detect error rates and trigger alerts.
+- Use logs with correlation IDs to supplement investigation when traces exist.
+- Choose different rates by service or traffic group if the tracing stack supports that policy.
 
-Không dựa vào sampling để đếm lỗi. Error Counter hoặc HTTP status metrics nên ghi nhận toàn bộ các lần lỗi đủ điều kiện. Trace sampling chỉ quyết định có lưu chi tiết từng lần lỗi đó hay không.
+Do not rely on sampling to count errors. Error Counters or HTTP status metrics should record all eligible failures. Trace sampling only decides whether the detail of each failure is stored.
 
-## 17. Kiểm thử độc lập metrics và tracing
+## 17. Testing Metrics and Tracing Independently
 
-Nên có hai nhóm kiểm thử:
+You should have two separate test suites:
 
-**Kiểm thử metrics:**
+**Metrics tests:**
 
-- Tạo Observation hoặc gọi instrumentation.
-- Xác nhận Timer/Counter được cập nhật.
-- Xác nhận meter name, tag và histogram đúng.
-- Thay đổi cấu hình trace sampler không làm thay đổi số lần metric record trong cùng test scenario.
+- Create an Observation or invoke instrumentation.
+- Assert that the Timer/Counter is updated.
+- Assert that meter name, tags, and histograms are accurate.
+- Changing trace sampler configuration does not change the metric record count in the same test scenario.
 
-**Kiểm thử tracing:**
+**Tracing tests:**
 
-- Cấu hình sampler ở các tỷ lệ khác nhau hoặc dùng sampler deterministic.
-- Xác nhận span được ghi nhận khi sampler chọn.
-- Xác nhận trace không được export khi sampler từ chối.
-- Kiểm tra parent/child context và exporter.
-- Kiểm tra exemplar nếu backend hỗ trợ.
+- Configure the sampler at different rates or use a deterministic sampler.
+- Assert that spans are recorded when the sampler selects them.
+- Assert that traces are not exported when the sampler rejects them.
+- Verify parent/child context and exporter behavior.
+- Verify exemplars if supported by the backend.
 
-Không nên dùng một test end-to-end duy nhất để suy luận rằng metrics và tracing có cùng sampling behavior.
+Do not rely on a single end-to-end test to infer that metrics and tracing share the same sampling behavior.
 
-## 18. Ví dụ kiểm tra meter handler độc lập với trace exporter
+## 18. Example Testing the Meter Handler Independently of the Trace Exporter
 
-Có thể kiểm thử Observation metrics handler mà không cần tracing backend:
+You can test the Observation metrics handler without a tracing backend:
 
 ```java
 import io.micrometer.core.instrument.Timer;
@@ -375,63 +375,62 @@ public class ObservationMetricsTest {
 }
 ```
 
-Ví dụ này chỉ gắn meter handler. Nó chứng minh lifecycle Observation có thể cập nhật Timer mà không cần cấu hình tracing exporter. Trong Spring Boot, handler thường được auto-configure; không tự thêm handler thứ hai nếu framework đã tạo, vì có thể ghi nhận trùng.
+This example attaches only a meter handler. It demonstrates that the Observation lifecycle updates a Timer without configuring a tracing exporter. In Spring Boot, handlers are usually auto-configured; do not manually add a second handler if the framework already creates one, as that can cause duplicate recordings.
 
-Để kiểm thử sampling, cần test riêng tracing bridge/SDK và exporter tương ứng. Không thể kết luận sampling hoạt động chỉ từ việc Timer xuất hiện.
+To test sampling, write dedicated tests for the tracing bridge/SDK and corresponding exporter. You cannot conclude sampling works merely from a Timer appearing.
 
-## 19. Các lỗi cấu hình thường gặp
+## 19. Common Configuration Mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| Trace giảm và metrics cũng biến mất | Observation bị predicate loại hoặc meter handler không hoạt động | Kiểm tra ObservationPredicate và meter registry |
-| Trace giảm nhưng metrics vẫn đầy đủ | Trace sampler đang hoạt động riêng | Đây thường là hành vi mong muốn |
-| Dashboard request rate giảm theo trace sampling | Dashboard đang đếm span thay vì metric | Dùng Counter/Timer count |
-| p95 thay đổi khi chỉ đổi sampler | Có thể dashboard đang lấy percentile từ trace hoặc cấu hình khác thay đổi cùng lúc | Tính p95 từ histogram metrics |
-| Không có trace lỗi dù error rate tăng | Head sampling bỏ qua các trace lỗi | Dùng tail sampling hoặc tăng tỷ lệ có kiểm soát; giữ Error Counter |
-| Không thấy exemplar | Trace không sampled hoặc backend không hỗ trợ/cấu hình | Kiểm tra exemplar pipeline |
-| Histogram không có bucket | Histogram chưa bật hoặc meter bị filter | Kiểm tra distribution config và endpoint export |
-| Tail sampler không giữ trace lỗi | Span đã bị head sampler loại trước collector hoặc trace không đầy đủ | Kiểm tra sampling tại SDK và collector |
-| Tỷ lệ trace thực tế khác xác suất cấu hình | Parent-based sampler, rule, traffic hoặc exporter limits | Kiểm tra sampler chain và collector |
+| Traces drop and metrics also disappear | Observation rejected by predicate or meter handler inactive | Check ObservationPredicate and meter registry |
+| Traces drop while metrics remain complete | Trace sampler is operating independently | This is usually the intended behavior |
+| Dashboard request rate drops with trace sampling | Dashboard is counting spans instead of metrics | Use Counter/Timer count |
+| p95 changes when only changing the sampler | Dashboard may be computing percentiles from traces, or another config changed simultaneously | Compute p95 from histogram metrics |
+| No error traces despite rising error rate | Head sampling skipped the errored traces | Use tail sampling or controlled rate increase; keep Error Counter |
+| No exemplars visible | Trace not sampled, or backend lacks support/config | Check exemplar pipeline |
+| Histogram has no buckets | Histogram not enabled or meter filtered out | Check distribution config and export endpoint |
+| Tail sampler fails to keep errored traces | Spans were already dropped by head sampler before collector, or trace is incomplete | Check sampling at both SDK and collector |
+| Actual trace ratio differs from configured probability | Parent-based sampler, rules, traffic, or exporter limits | Check sampler chain and collector |
 
-## 20. Quy trình vận hành đề xuất
+## 20. Recommended Operational Workflow
 
-1. Xác định câu hỏi metrics và câu hỏi tracing riêng.
-2. Bảo đảm Observation được tạo cho các thao tác cần theo dõi.
-3. Bảo đảm meter handler và registry metrics được cấu hình.
-4. Bật Counter/Timer/histogram phù hợp với nhu cầu dashboard.
-5. Cấu hình tracing bridge, sampler và exporter riêng.
-6. Chọn head sampling hoặc tail sampling theo yêu cầu điều tra và hạ tầng.
-7. Kiểm tra metrics bằng Actuator hoặc endpoint exporter.
-8. Kiểm tra trace trong tracing backend.
-9. Xác nhận trace sampling không làm thay đổi metric count trong cùng scenario.
-10. Nếu dùng exemplar, kiểm tra liên kết metric-to-trace.
-11. Theo dõi chi phí collector, lưu trữ, cardinality và tỷ lệ trace thực tế.
-12. Ghi lại cấu hình và phiên bản để tránh nhầm lẫn khi nâng cấp.
+1. Define metrics questions and tracing questions separately.
+2. Ensure Observations are created for operations that need monitoring.
+3. Ensure the meter handler and metrics registry are configured.
+4. Enable Counters/Timers/histograms suited to dashboard needs.
+5. Configure the tracing bridge, sampler, and exporter separately.
+6. Choose head sampling or tail sampling based on investigation needs and infrastructure.
+7. Verify metrics via Actuator or the exporter endpoint.
+8. Verify traces in the tracing backend.
+9. Confirm trace sampling does not alter metric counts in the same scenario.
+10. If using exemplars, verify metric-to-trace links.
+11. Monitor collector cost, storage, cardinality, and actual trace rate.
+12. Document configuration and versions to prevent confusion during upgrades.
 
-## 21. Checklist phân biệt sampling và recording
+## 21. Checklist for Separating Sampling and Recording
 
-- [ ] Observation có được tạo hay bị ObservationPredicate loại?
-- [ ] Meter handler có được đăng ký trong ObservationRegistry?
-- [ ] Metrics registry có nhận Timer/Counter?
-- [ ] MeterFilter có deny hoặc đổi tên meter không?
-- [ ] Histogram và percentile có được bật đúng meter không?
-- [ ] Registry có export metrics đến backend không?
-- [ ] Tracing bridge và exporter có được cấu hình không?
-- [ ] Trace sampler đang dùng head-based hay policy khác?
-- [ ] Tỷ lệ sampling có được kế thừa từ parent span không?
-- [ ] Có tail sampling tại collector không?
-- [ ] Dashboard request rate lấy từ metric count hay trace count?
-- [ ] p95/p99 được tính từ histogram metrics hay từ tập span đã sample?
-- [ ] Exemplar có được backend hỗ trợ và cấu hình không?
-- [ ] Test metrics và tracing được thực hiện độc lập?
+- [ ] Is the Observation created or rejected by ObservationPredicate?
+- [ ] Is the meter handler registered in ObservationRegistry?
+- [ ] Does the metrics registry receive Timers/Counters?
+- [ ] Does MeterFilter deny or rename meters?
+- [ ] Are histograms and percentiles enabled for the right meters?
+- [ ] Does the registry export metrics to the backend?
+- [ ] Are the tracing bridge and exporter configured?
+- [ ] Is the trace sampler using head-based sampling or another policy?
+- [ ] Is sampling decision inherited from parent spans?
+- [ ] Is tail sampling configured at the collector?
+- [ ] Does the dashboard request rate come from metric counts or trace counts?
+- [ ] Are p95/p99 computed from histogram metrics or from sampled spans?
+- [ ] Are exemplars supported and configured in the backend?
+- [ ] Are metrics and tracing tested independently?
 
-Trace sampling và metric recording giải quyết hai vấn đề khác nhau. Sampling giới hạn số trace chi tiết được giữ để kiểm soát chi phí và hỗ trợ điều tra; metrics tiếp tục tổng hợp các lần thực hiện để theo dõi rate, error và latency. Hãy giữ Observation instrumentation và meter handler hoạt động cho các thao tác cần đo, điều chỉnh sampler ở nhánh tracing, và chỉ dùng predicate khi thực sự muốn bỏ toàn bộ Observation. Dashboard vận hành nên dựa trên metrics đầy đủ; trace được sample dùng để mở rộng điều tra một lần thực hiện cụ thể.
+Trace sampling and metric recording solve two different problems. Sampling limits the number of detailed traces retained to control cost and assist investigation; metrics continue aggregating executions to track rate, errors, and latency. Keep Observation instrumentation and meter handlers active for operations you want to measure, tune the sampler on the tracing branch, and only use a predicate when you genuinely want to drop the entire Observation. Operational dashboards should rely on complete metrics; sampled traces are for drilling down into a specific execution.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer Observation](https://docs.micrometer.io/micrometer/reference/observation.html) — Observation lifecycle và các handler tạo metrics/tracing.
-- [Micrometer Tracing](https://docs.micrometer.io/tracing/reference/) — tracing bridge, sampler và export trace.
-- [Spring Boot Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html) — tích hợp Observation, metrics và tracing.
-- [OpenTelemetry Sampling](https://opentelemetry.io/docs/concepts/sampling/) — head sampling, parent-based sampling và tail sampling.
-- [Prometheus Exemplars](https://prometheus.io/docs/prometheus/latest/feature_flags/#exemplars-storage) — liên kết metrics sample với trace exemplar.
-
+- [Micrometer Observation](https://docs.micrometer.io/micrometer/reference/observation.html) — Observation lifecycle and handlers creating metrics/tracing.
+- [Micrometer Tracing](https://docs.micrometer.io/tracing/reference/) — tracing bridges, samplers, and trace export.
+- [Spring Boot Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html) — integrating Observation, metrics, and tracing.
+- [OpenTelemetry Sampling](https://opentelemetry.io/docs/concepts/sampling/) — head sampling, parent-based sampling, and tail sampling.
+- [Prometheus Exemplars](https://prometheus.io/docs/prometheus/latest/feature_flags/#exemplars-storage) — linking metric samples to trace exemplars.

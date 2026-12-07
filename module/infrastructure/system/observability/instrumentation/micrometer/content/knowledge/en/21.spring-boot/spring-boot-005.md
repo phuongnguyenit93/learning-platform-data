@@ -1,42 +1,42 @@
-# Điều khiển nhóm metric được bật hoặc tắt theo cấu hình ứng dụng
+# Controlling Which Metric Groups Are Enabled or Disabled via Application Configuration
 
-## Vì sao cần điều khiển nhóm metric?
+## Why Control Metric Groups?
 
-Trong Spring Boot, Micrometer có thể thu thập metrics từ nhiều nguồn: JVM, process, hệ điều hành, HTTP server/client, connection pool, cache, executor và instrumentation nghiệp vụ do ứng dụng tự tạo. Các binder và component này thường đăng ký meter khi application context khởi tạo.
+In Spring Boot, Micrometer can collect metrics from many sources: JVM, process, operating system, HTTP server/client, connection pools, caches, executors, and custom application business instrumentation. These binders and components typically register meters when the application context initializes.
 
-Không phải môi trường nào cũng cần toàn bộ nhóm metrics. Một dịch vụ chạy trong container có thể chỉ cần một phần JVM và HTTP metrics; một worker xử lý batch có thể cần queue depth và thời gian xử lý; môi trường kiểm thử có thể muốn tắt một nhóm instrumentation tốn tài nguyên hoặc không liên quan.
+Not every environment needs every metric group. A service running in a container may only need a subset of JVM and HTTP metrics; a batch processing worker may need queue depth and processing time; a test environment may want to disable an expensive or irrelevant instrumentation group.
 
-Điều khiển theo cấu hình giúp ứng dụng chọn nhóm metric cần thu thập mà không phải sửa mã nghiệp vụ mỗi lần triển khai. Có ba lớp điều khiển thường dùng:
+Configuration-driven control lets an application select which metric groups to collect without modifying business code on every deployment. There are three common control layers:
 
-1. **Cấu hình theo meter name:** dùng thuộc tính Spring Boot như management.metrics.enable để cho phép hoặc từ chối các tên meter cụ thể.
-2. **Lọc theo nhóm tên:** dùng MeterFilter để chặn hoặc cho phép một nhóm meter theo prefix.
-3. **Điều kiện khởi tạo instrumentation:** dùng ConditionalOnProperty để chỉ tạo binder hoặc component metrics tùy chọn khi cấu hình bật.
+1. **Per-meter-name configuration:** use Spring Boot properties such as `management.metrics.enable` to allow or deny specific meter names.
+2. **Prefix-based group filtering:** use `MeterFilter` to block or allow a group of meters by prefix.
+3. **Conditional instrumentation initialization:** use `ConditionalOnProperty` to instantiate optional binders or metrics components only when enabled by configuration.
 
-Ba cách này tác động ở các thời điểm khác nhau. Cấu hình và filter quyết định meter có được đăng ký trong registry hay không; điều kiện bean quyết định instrumentation có được khởi tạo hay không. Việc ẩn endpoint Actuator là một vấn đề riêng và không đồng nghĩa với việc ngừng thu thập metrics.
+These three approaches take effect at different times. Configuration properties and filters decide whether a meter is registered in the registry; bean conditions decide whether the instrumentation itself is instantiated. Hiding an Actuator endpoint is a separate concern and does not mean metrics collection has stopped.
 
-## Các nhóm metrics thường gặp trong Spring Boot
+## Common Metric Groups in Spring Boot
 
-Một ứng dụng Spring Boot có thể thu thập nhiều nhóm metrics:
+A Spring Boot application can collect many groups of metrics:
 
-| Nhóm | Ví dụ meter | Mục đích |
+| Group | Example meters | Purpose |
 |---|---|---|
-| JVM | jvm.memory.used, jvm.threads.live, jvm.gc.pause | Theo dõi heap, thread và garbage collection |
-| Process | process.cpu.usage, process.files.open | Quan sát tài nguyên của tiến trình |
-| System | system.cpu.usage, system.load.average.1m | Quan sát tải hệ điều hành |
-| HTTP server | http.server.requests | Đo số lượng và thời lượng request |
-| HTTP client | http.client.requests | Theo dõi lời gọi HTTP ra ngoài |
-| Executor | executor.active, executor.queued | Theo dõi thread pool và hàng đợi |
-| Connection pool | hikaricp.connections.active | Theo dõi pool kết nối |
-| Cache | cache.gets, cache.puts, cache.evictions | Theo dõi hiệu quả cache |
-| Business | orders.completed, payments.failed | Đo sự kiện nghiệp vụ |
+| JVM | `jvm.memory.used`, `jvm.threads.live`, `jvm.gc.pause` | Monitor heap, threads, and garbage collection |
+| Process | `process.cpu.usage`, `process.files.open` | Observe process resource usage |
+| System | `system.cpu.usage`, `system.load.average.1m` | Observe operating system load |
+| HTTP server | `http.server.requests` | Measure request count and duration |
+| HTTP client | `http.client.requests` | Track outbound HTTP calls |
+| Executor | `executor.active`, `executor.queued` | Monitor thread pools and queues |
+| Connection pool | `hikaricp.connections.active` | Monitor connection pools |
+| Cache | `cache.gets`, `cache.puts`, `cache.evictions` | Monitor cache efficiency |
+| Business | `orders.completed`, `payments.failed` | Measure business events |
 
-Tên meter cụ thể phụ thuộc binder, thư viện, phiên bản Spring Boot và Micrometer. Trước khi cấu hình bật/tắt, hãy kiểm tra tên thực tế trong registry hoặc endpoint metrics. Không suy ra tên chỉ từ tên nhóm trong bảng.
+Exact meter names depend on the binder, library, Spring Boot version, and Micrometer version. Before configuring enable/disable rules, inspect the actual names in the registry or metrics endpoint. Do not infer names solely from group names in the table.
 
-## Điều khiển theo meter name bằng management.metrics.enable
+## Controlling by Meter Name with `management.metrics.enable`
 
-### Cho phép hoặc từ chối tên meter cụ thể
+### Allowing or Denying Specific Meter Names
 
-Spring Boot cung cấp cấu hình management.metrics.enable để điều khiển việc một meter name có được chấp nhận hay không. Có thể đặt các giá trị trong application.yml:
+Spring Boot provides `management.metrics.enable` to control whether a meter name is accepted. Values can be set in `application.yml`:
 
 ~~~yaml
 management:
@@ -47,9 +47,9 @@ management:
       process.cpu.usage: false
 ~~~
 
-Trong ví dụ, metrics được phép theo mặc định của cấu hình all, nhưng hai meter name được chỉ định bị tắt. Cách này phù hợp khi cần điều khiển một số meter cụ thể mà không chặn toàn bộ nhóm.
+In this example, metrics are allowed by default via the `all` setting, while the two specified meter names are disabled. This works well when you need to control a few specific meters without blocking an entire group.
 
-Nếu muốn dùng allow-list, có thể bắt đầu bằng all=false rồi bật các meter cần thiết:
+To use an allow-list, start with `all=false` and enable the required meters:
 
 ~~~yaml
 management:
@@ -61,19 +61,19 @@ management:
       jvm.threads.live: true
 ~~~
 
-Cách cấu hình này cần được kiểm tra với phiên bản Spring Boot đang dùng và tên meter do instrumentation thực tế đăng ký. Đây là cấu hình theo tên meter; nó không tự hiểu khái niệm nhóm nghiệp vụ của ứng dụng nếu nhóm đó không được biểu diễn bằng tên hoặc filter tương ứng.
+Verify this configuration against the Spring Boot version in use and the meter names registered by actual instrumentation. This configures by meter name; it does not automatically understand application business groups unless those groups are represented by matching names or filters.
 
-### Không nhầm tên meter với tên sau khi xuất
+### Do Not Confuse Meter Names with Exported Names
 
-Micrometer registry có thể áp dụng NamingConvention khi ánh xạ meter sang backend. Ví dụ, tên có dấu chấm trong ứng dụng có thể trở thành tên dùng dấu gạch dưới ở Prometheus. Cấu hình management.metrics.enable được đánh giá trên danh tính meter của Micrometer; hãy dùng tên meter trong ứng dụng khi khai báo cấu hình, không sao chép tên đã được exporter chuẩn hóa nếu chúng khác nhau.
+A Micrometer registry may apply a NamingConvention when mapping meters to a backend. For example, dot-separated names in the application may become underscore-separated names in Prometheus. `management.metrics.enable` is evaluated against Micrometer's meter identity; use the application meter name in configuration, rather than copying an exporter-normalized name if they differ.
 
-Khi tên metric đến từ thư viện bên thứ ba, kiểm tra endpoint Actuator hoặc registry trong môi trường thử nghiệm trước khi viết property. Nếu tên không khớp, cấu hình sẽ không tắt đúng meter dự kiến.
+When metric names come from a third-party library, inspect the Actuator endpoint or registry in a test environment before writing properties. If the name does not match, the configuration will not disable the intended meter.
 
-## Dùng MeterFilter để điều khiển cả nhóm theo prefix
+## Using MeterFilter to Control an Entire Group by Prefix
 
-### Chặn một nhóm meter
+### Blocking a Group of Meters
 
-Khi muốn tắt toàn bộ meter có chung prefix, MeterFilter cung cấp các factory method như denyNameStartsWith. Ví dụ, tắt nhóm JVM:
+When you want to disable all meters sharing a prefix, MeterFilter provides factory methods like `denyNameStartsWith`. For example, disabling the JVM group:
 
 ~~~java
 @Configuration(proxyBeanMethods = false)
@@ -91,7 +91,7 @@ public class MetricsFilterConfiguration {
 }
 ~~~
 
-Cấu hình ứng dụng:
+Application configuration:
 
 ~~~yaml
 app:
@@ -100,9 +100,9 @@ app:
       jvm: false
 ~~~
 
-Khi thuộc tính jvm=false, Spring tạo MeterFilter từ chối các meter có tên bắt đầu bằng jvm. Các nhóm khác tiếp tục được đánh giá theo những filter còn lại.
+When `jvm=false`, Spring creates a MeterFilter that denies meters whose names start with `jvm.`. Other groups continue to be evaluated by the remaining filters.
 
-Có thể áp dụng cùng cách cho nhóm meter tùy chỉnh:
+The same pattern applies to custom meter groups:
 
 ~~~java
 @Bean
@@ -116,15 +116,15 @@ MeterFilter disableLegacyMetrics() {
 }
 ~~~
 
-Prefix cần được chọn có chủ đích và không chồng lấn ngoài ý muốn. Nếu nhóm có tên không theo một prefix thống nhất, có thể viết MeterFilter tùy chỉnh để kiểm tra Meter.Id theo tên hoặc tag.
+Prefixes must be chosen deliberately so they do not overlap unintentionally. If a group's names do not follow a uniform prefix, write a custom MeterFilter that inspects `Meter.Id` by name or tags.
 
-### Chỉ chặn nhóm cần tắt, để các filter khác tiếp tục chạy
+### Block Only the Target Group and Let Other Filters Run
 
-MeterFilter có thể trả về các quyết định ACCEPT, DENY hoặc NEUTRAL. NEUTRAL cho phép các filter tiếp theo tiếp tục đánh giá. DENY từ chối meter. ACCEPT có thể kết thúc quá trình xét filter sớm tùy thứ tự áp dụng.
+A MeterFilter can return `ACCEPT`, `DENY`, or `NEUTRAL`. `NEUTRAL` allows subsequent filters to continue evaluating. `DENY` rejects the meter. `ACCEPT` can short-circuit filter evaluation depending on application order.
 
-Khi viết filter tùy chỉnh, chỉ nên trả về DENY cho trường hợp thật sự cần chặn; các trường hợp còn lại nên trả về NEUTRAL. Tránh tạo một filter trả ACCEPT cho mọi meter nếu còn filter khác chịu trách nhiệm giới hạn cardinality, chuẩn hóa tag hoặc áp dụng chính sách chung.
+When writing a custom filter, return `DENY` only for cases that genuinely need blocking; return `NEUTRAL` for everything else. Avoid creating a filter that returns `ACCEPT` for all meters if other filters are responsible for limiting cardinality, normalizing tags, or applying shared policies.
 
-Ví dụ filter có điều kiện theo prefix:
+Example of a prefix-conditional filter:
 
 ~~~java
 @Bean
@@ -141,15 +141,15 @@ MeterFilter disableDebugMetrics() {
 }
 ~~~
 
-Nếu chỉ cần kiểm tra prefix, factory method denyNameStartsWith ngắn gọn và dễ đọc hơn. Filter tùy chỉnh phù hợp khi chính sách phụ thuộc nhiều điều kiện, chẳng hạn tên và một tag có giá trị xác định.
+If you only need a prefix check, the `denyNameStartsWith` factory method is shorter and easier to read. A custom filter fits when the policy depends on multiple conditions, such as both name and a specific tag value.
 
-## Dùng ConditionalOnProperty để không khởi tạo instrumentation
+## Using ConditionalOnProperty to Skip Creating Instrumentation
 
-### Bật hoặc tắt một nhóm metrics nghiệp vụ
+### Enabling or Disabling a Business Metrics Group
 
-MeterFilter chặn việc đăng ký meter ở registry, nhưng mã binder hoặc component vẫn có thể được khởi tạo và thực hiện một phần công việc. Với nhóm instrumentation tùy chọn, có thể dùng ConditionalOnProperty để không tạo bean khi nhóm bị tắt.
+MeterFilter blocks meter registration at the registry, yet the binder or component code may still be instantiated and perform some work. For optional instrumentation groups, use `ConditionalOnProperty` so the bean is not created when the group is disabled.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Configuration(proxyBeanMethods = false)
@@ -168,7 +168,7 @@ public class BusinessMetricsConfiguration {
 }
 ~~~
 
-Cấu hình:
+Configuration:
 
 ~~~yaml
 app:
@@ -177,38 +177,38 @@ app:
       business: true
 ~~~
 
-Khi business=true hoặc thuộc tính không được khai báo (do matchIfMissing=true), Spring tạo BusinessMetrics. Khi business=false, bean không được tạo và phần instrumentation do bean này sở hữu không đăng ký meter.
+When `business=true` or the property is omitted (due to `matchIfMissing=true`), Spring creates `BusinessMetrics`. When `business=false`, the bean is not created and the instrumentation owned by that bean registers no meters.
 
-Cách này hữu ích với các binder tự viết, metrics của module nghiệp vụ hoặc instrumentation có chi phí khởi tạo đáng kể. Để điều kiện có tác dụng, bean metrics phải được tạo thông qua cấu hình có điều kiện; không đồng thời đánh dấu chính class đó là Component ở nơi khác khiến nó vẫn được component scan đăng ký độc lập.
+This approach is useful for custom binders, business-module metrics, or instrumentation with significant initialization overhead. For the condition to take effect, the metrics bean must be created through the conditional configuration; do not simultaneously annotate that same class with `@Component` elsewhere where component scanning would still register it independently.
 
-### Điều kiện bean khác với MeterFilter
+### Bean Conditions vs. MeterFilter
 
-| Cơ chế | Tác động chính | Khi nên dùng |
+| Mechanism | Primary effect | When to use |
 |---|---|---|
-| management.metrics.enable | Cho phép/từ chối meter theo tên | Điều khiển meter cụ thể bằng application configuration |
-| MeterFilter | Quyết định meter có được đăng ký trong registry | Chặn nhóm theo prefix, tag hoặc chính sách tùy chỉnh |
-| ConditionalOnProperty | Quyết định bean instrumentation có được tạo không | Tắt hẳn binder hoặc nhóm instrumentation do ứng dụng quản lý |
-| Endpoint exposure | Quyết định endpoint HTTP có được công bố không | Bảo vệ hoặc ẩn endpoint Actuator khỏi client |
+| `management.metrics.enable` | Allow/deny meters by name | Control specific meters via application configuration |
+| `MeterFilter` | Decide whether a meter is registered in the registry | Block groups by prefix, tag, or custom policy |
+| `ConditionalOnProperty` | Decide whether the instrumentation bean is created | Completely disable application-managed binders or instrumentation groups |
+| Endpoint exposure | Decide whether an HTTP endpoint is exposed | Protect or hide Actuator endpoints from clients |
 
-Có thể kết hợp các cơ chế. Ví dụ, ConditionalOnProperty tắt binder nghiệp vụ khi không cần; MeterFilter vẫn là lớp bảo vệ chung cho meter có cardinality bất thường; management.metrics.enable điều khiển một số meter built-in cụ thể.
+Mechanisms can be combined. For example, `ConditionalOnProperty` disables business binders when unneeded; `MeterFilter` acts as a general guard against abnormal cardinality meters; `management.metrics.enable` controls specific built-in meters.
 
-## Tắt binder built-in và tắt meter được binder tạo ra
+## Disabling Built-in Binders vs. Disabling Meters Created by Binders
 
-Spring Boot có thể tự động cấu hình nhiều MeterBinder khi các dependency và điều kiện phù hợp. Nếu chỉ từ chối meter bằng MeterFilter, binder vẫn có thể được khởi tạo và gọi bindTo; các meter bị từ chối không được đăng ký, nhưng logic khởi tạo binder vẫn tồn tại.
+Spring Boot can auto-configure many MeterBinders when dependencies and conditions match. If you only deny meters via MeterFilter, the binder may still be instantiated and have `bindTo` called; denied meters are not registered, but binder initialization logic still exists.
 
-Với binder built-in, trước tiên kiểm tra phiên bản Boot có thuộc tính bật/tắt binder chuyên biệt hay không. Tên property và tập binder được hỗ trợ có thể thay đổi theo phiên bản. Nếu không có property tương ứng, có thể dùng MeterFilter theo tên meter để ngăn nhóm được đăng ký.
+For built-in binders, first check whether your Boot version has a dedicated property to enable/disable the binder. Property names and the set of supported binders can vary by version. If no such property exists, use a MeterFilter by meter name to prevent the group from being registered.
 
-Với binder do ứng dụng tự tạo, ưu tiên ConditionalOnProperty trên cấu hình hoặc bean tạo binder. Cách này thể hiện rõ nhóm nào bị tắt và tránh khởi tạo phần instrumentation không cần thiết.
+For custom application binders, prefer `ConditionalOnProperty` on the configuration or bean creating the binder. This makes clear which group is disabled and avoids initializing unnecessary instrumentation.
 
-Không nên loại bỏ dependency Actuator chỉ để tắt một nhóm metrics. Actuator còn cung cấp health, info và các endpoint vận hành khác. Hãy điều khiển nhóm metrics ở lớp phù hợp với mục tiêu.
+Do not remove the Actuator dependency merely to disable a metrics group. Actuator also provides health, info, and other operational endpoints. Control metric groups at the layer matching your goal.
 
-## Tắt metrics không đồng nghĩa ẩn endpoint Prometheus hoặc metrics
+## Disabling Metrics Is Not Hiding the Prometheus or Metrics Endpoint
 
-Một ứng dụng có thể tiếp tục expose endpoint /actuator/prometheus hoặc endpoint metrics khác ngay cả khi một nhóm meter đã bị từ chối. Endpoint vẫn tồn tại và xuất các meter còn lại.
+An application can continue exposing `/actuator/prometheus` or other metrics endpoints even when a group of meters has been denied. The endpoint still exists and exports the remaining meters.
 
-Ngược lại, ẩn endpoint khỏi HTTP exposure không tự ngừng instrumentation. Meter vẫn có thể được đăng ký và xuất qua một registry push như OTLP hoặc gửi đến backend khác.
+Conversely, hiding an endpoint from HTTP exposure does not automatically stop instrumentation. Meters can still be registered and exported through a push registry such as OTLP or sent to another backend.
 
-Ví dụ, cấu hình exposure:
+For example, exposure configuration:
 
 ~~~yaml
 management:
@@ -218,19 +218,19 @@ management:
         include: health,info
 ~~~
 
-Cấu hình này điều khiển các endpoint được expose qua web. Nó không thay thế management.metrics.enable hoặc MeterFilter. Nếu ứng dụng dùng OTLP push, việc không expose endpoint Prometheus cũng không ngăn OTLP registry gửi metrics.
+This configuration controls which endpoints are exposed over the web. It does not replace `management.metrics.enable` or `MeterFilter`. If the application uses OTLP push, not exposing the Prometheus endpoint does not stop the OTLP registry from sending metrics.
 
-Hãy tách ba câu hỏi:
+Separate three questions:
 
-1. Instrumentation có tạo meter hay không?
-2. Registry có chấp nhận và xuất meter hay không?
-3. Endpoint HTTP có được expose và cho phép truy cập hay không?
+1. Does instrumentation create meters?
+2. Does the registry accept and export meters?
+3. Is the HTTP endpoint exposed and accessible?
 
-Mỗi câu hỏi có cấu hình và mục tiêu vận hành khác nhau.
+Each question has a different configuration and operational purpose.
 
-## Cấu hình nhiều nhóm trong một ứng dụng
+## Configuring Multiple Groups in One Application
 
-Có thể chuẩn hóa tên nhóm cấu hình để người triển khai dễ bật/tắt theo môi trường:
+You can standardize configuration group names so operators can easily toggle them per environment:
 
 ~~~yaml
 app:
@@ -242,9 +242,9 @@ app:
       experimental: false
 ~~~
 
-Nhóm business có thể được điều khiển bằng ConditionalOnProperty. Nhóm diagnostics hoặc experimental có thể dùng điều kiện bean tương tự. Nhóm JVM built-in có thể bị chặn bằng MeterFilter khi jvm=false.
+The `business` group can be controlled with `ConditionalOnProperty`. The `diagnostics` or `experimental` groups can use similar bean conditions. The built-in JVM group can be blocked with `MeterFilter` when `jvm=false`.
 
-Ví dụ cấu hình filter cho JVM:
+Example filter configuration for JVM:
 
 ~~~java
 @Bean
@@ -258,7 +258,7 @@ MeterFilter disableJvmMetrics() {
 }
 ~~~
 
-Ví dụ cấu hình bean cho diagnostics:
+Example bean configuration for diagnostics:
 
 ~~~java
 @Configuration(proxyBeanMethods = false)
@@ -276,39 +276,39 @@ class DiagnosticsMetricsConfiguration {
 }
 ~~~
 
-Các tên nhóm là hợp đồng cấu hình do ứng dụng tự định nghĩa. Spring Boot không tự hiểu app.metrics.groups.jvm hoặc app.metrics.groups.business nếu ứng dụng chưa khai báo điều kiện bean hay filter tương ứng.
+These group names are a configuration contract defined by the application itself. Spring Boot does not automatically understand `app.metrics.groups.jvm` or `app.metrics.groups.business` unless the application declares the corresponding bean conditions or filters.
 
-## Thời điểm cấu hình được áp dụng
+## When Configuration Takes Effect
 
-### Cấu hình lúc khởi động
+### Startup Configuration
 
-Các property và MeterFilter thường được áp dụng trong quá trình tạo registry và đăng ký meter. Vì vậy, nên quyết định nhóm metrics trước khi các binder hoặc component bắt đầu tạo meter.
+Properties and MeterFilters are typically applied during registry creation and meter registration. Therefore, decide metric groups before binders or components begin creating meters.
 
-Nếu meter đã được đăng ký trước khi filter được áp dụng, thêm filter sau đó không tự động xóa meter đã tồn tại. Tương tự, đổi property trong Environment sau khi ứng dụng chạy không bảo đảm registry tự áp dụng lại filter hoặc loại bỏ meter cũ.
+If meters were already registered before a filter was applied, adding the filter afterward does not automatically remove existing meters. Similarly, changing properties in `Environment` after the application is running does not guarantee the registry re-applies filters or removes old meters.
 
-Với Spring Boot thông thường, cách vận hành đơn giản và dễ dự đoán là đặt cấu hình theo profile hoặc biến môi trường rồi khởi động ứng dụng với chính sách metrics mong muốn.
+In standard Spring Boot usage, the simplest and most predictable operation is to configure via profiles or environment variables and start the application with the desired metrics policy.
 
-### Thay đổi cấu hình khi ứng dụng đang chạy
+### Changing Configuration at Runtime
 
-Không nên coi management.metrics.enable hoặc một MeterFilter tĩnh là công tắc bật/tắt nóng. Filter được dùng khi meter được đăng ký; nó không tự động quét và gỡ các meter đã tạo.
+Do not treat `management.metrics.enable` or a static `MeterFilter` as a hot toggle switch. Filters are consulted when a meter is registered; they do not automatically scan and remove already created meters.
 
-Nếu cần thay đổi động, phải thiết kế riêng cơ chế quản lý instrumentation và registry. Có thể dùng một component điều phối trạng thái, ngừng ghi vào nhóm tùy chọn, hoặc quản lý remove/re-register meter theo API và lifecycle được kiểm soát. Tuy nhiên, việc gỡ meter có thể tạo khoảng trống dữ liệu hoặc làm chuỗi counter bắt đầu lại. Cần xác định tác động đến dashboard, alert và backend trước khi bật cơ chế này.
+If dynamic toggling is required, you must design dedicated instrumentation and registry management. You can use a state-coordinating component, stop recording into optional groups, or manage removing/re-registering meters via controlled APIs and lifecycle. However, removing meters can create data gaps or cause counter series to reset. Determine the impact on dashboards, alerts, and backends before enabling such a mechanism.
 
-Với hầu hết ứng dụng, cấu hình theo profile và restart có kiểm soát là lựa chọn đơn giản hơn cho thay đổi nhóm metric.
+For most applications, profile-based configuration and controlled restarts are the simpler choice for changing metric groups.
 
-## Nhiều MeterRegistry và CompositeMeterRegistry
+## Multiple MeterRegistries and CompositeMeterRegistry
 
-Một ứng dụng có thể xuất cùng meter đến nhiều backend, ví dụ Prometheus và OTLP. Filter phải được áp dụng ở registry nhận meter. Spring Boot có thể cấu hình registry tự động, nhưng registry tự tạo thủ công cần được cấu hình riêng nếu không đi qua cơ chế auto-configuration đó.
+An application may export the same meters to multiple backends, such as Prometheus and OTLP. Filters must be applied to the registry receiving the meters. Spring Boot can configure registries automatically, while manually created registries must be configured separately if they bypass that auto-configuration.
 
-Nếu dùng CompositeMeterRegistry, cần xác minh filter nằm ở registry nào và meter được đăng ký trên composite hay registry thành phần. Không giả định một MeterFilter gắn vào một registry tùy chỉnh sẽ tự động áp dụng cho mọi registry khác trong tiến trình.
+When using CompositeMeterRegistry, verify which registry holds the filter and whether meters are registered on the composite or a component registry. Do not assume a MeterFilter attached to one custom registry automatically applies to every other registry in the process.
 
-Khi cùng một meter được xuất đến nhiều backend, hãy kiểm tra chính sách bật/tắt có nhất quán. Nếu Prometheus nhận meter nhưng OTLP không nhận, có thể hai registry có filter hoặc cấu hình khác nhau. Nếu một registry bị chặn nhưng registry khác vẫn chấp nhận, dashboard giữa các backend sẽ không đồng nhất.
+When the same meter is exported to multiple backends, verify the enable/disable policies are consistent. If Prometheus receives a meter while OTLP does not, the two registries may have different filters or configurations. If one registry blocks it while another accepts it, dashboards across backends will be inconsistent.
 
-## Kiểm thử cấu hình bật/tắt nhóm metric
+## Testing Group Enable/Disable Configuration
 
-### Kiểm tra filter theo prefix
+### Testing Prefix Filters
 
-Có thể dùng SimpleMeterRegistry để xác nhận meter trong nhóm bị chặn không xuất hiện:
+You can use SimpleMeterRegistry to verify that meters in a blocked group do not appear:
 
 ~~~java
 SimpleMeterRegistry registry = new SimpleMeterRegistry();
@@ -324,83 +324,83 @@ assertThat(registry.getMeters())
     .containsExactly("business.orders.completed");
 ~~~
 
-Meter bị từ chối thường trả về một meter no-op tương ứng. Mã gọi increment vẫn chạy, nhưng meter không được thêm vào registry và không xuất hiện trong scrape.
+Denied meters typically return a corresponding no-op meter. Calling `increment` still executes, but the meter is not added to the registry and does not appear in scrapes.
 
-### Kiểm tra điều kiện bean
+### Testing Bean Conditions
 
-Với Spring Boot test, tạo application context theo hai cấu hình:
+With a Spring Boot test, create the application context under both configurations:
 
-- business=true: BusinessMetrics bean tồn tại và meter nghiệp vụ được đăng ký.
-- business=false: bean không tồn tại và meter nghiệp vụ do bean đó sở hữu không được tạo.
+- `business=true`: the `BusinessMetrics` bean exists and business meters are registered.
+- `business=false`: the bean does not exist and business meters owned by that bean are not created.
 
-Không chỉ kiểm tra bean; hãy kiểm tra cả MeterRegistry để xác nhận meter thực tế có hoặc không có. Một bean có thể tồn tại nhưng không đăng ký meter như dự kiến nếu registry hoặc filter khác từ chối.
+Do not only check the bean; also check `MeterRegistry` to confirm whether meters actually exist or not. A bean may exist without registering expected meters if another registry or filter denies them.
 
-### Kiểm tra property management.metrics.enable
+### Testing `management.metrics.enable` Properties
 
-Kiểm tra property bằng application context test hoặc integration test trên phiên bản Spring Boot thực tế:
+Test properties with an application context test or integration test on the actual Spring Boot version:
 
-1. Đặt all=true và xác nhận meter được phép xuất hiện.
-2. Đặt tên meter cụ thể thành false và xác nhận meter bị từ chối.
-3. Đặt all=false rồi bật lại meter cần thiết để kiểm tra allow-list.
-4. Xác nhận tên property trùng với Meter.Id.getName() trước NamingConvention.
-5. Kiểm tra endpoint hoặc exporter để bảo đảm meter bị tắt không xuất hiện.
+1. Set `all=true` and confirm allowed meters appear.
+2. Set a specific meter name to `false` and confirm the meter is denied.
+3. Set `all=false` and re-enable needed meters to verify allow-listing.
+4. Confirm property names match `Meter.Id.getName()` before `NamingConvention`.
+5. Check the endpoint or exporter to ensure disabled meters do not appear.
 
-Các test cần dùng đúng dependency và phiên bản Boot của ứng dụng. Không suy luận kết quả từ một SimpleMeterRegistry thuần nếu property được Spring Boot áp dụng thông qua auto-configuration.
+Tests must use the application's actual dependencies and Boot version. Do not extrapolate results from a plain SimpleMeterRegistry when properties are applied by Spring Boot through auto-configuration.
 
-## Theo dõi tác động của việc tắt nhóm
+## Tracking the Impact of Disabling a Group
 
-Tắt một nhóm metrics có thể giảm số meter, số time series, bộ nhớ và chi phí ingest. Nhưng nó cũng làm giảm khả năng quan sát. Trước khi tắt, xác định nhóm đó có đang được dashboard, alert hoặc quy trình xử lý sự cố sử dụng hay không.
+Disabling a metric group can reduce meter count, time series count, memory, and ingestion cost. However, it also reduces observability. Before disabling, determine whether dashboards, alerts, or incident response runbooks rely on that group.
 
-Một số nguyên tắc thực tế:
+Some practical guidelines:
 
-- Giữ các meter cốt lõi phục vụ health và SLO.
-- Tắt metrics thử nghiệm hoặc chẩn đoán chỉ khi không cần trong môi trường đó.
-- Không tắt toàn bộ HTTP metrics nếu chúng là nguồn tính throughput và latency chính.
-- Không tắt JVM metrics khi cần điều tra memory leak hoặc GC pressure.
-- Ghi lại cấu hình nhóm metrics theo môi trường để giải thích vì sao dashboard khác nhau.
-- Sau khi thay đổi, kiểm tra dashboard và alert có đang truy vấn meter đã bị tắt không.
+- Keep core meters supporting health and SLOs.
+- Disable experimental or diagnostic metrics only when unneeded in that environment.
+- Do not disable all HTTP metrics if they are the primary source of throughput and latency.
+- Do not disable JVM metrics when investigating memory leaks or GC pressure.
+- Document metric group configuration per environment to explain why dashboards differ.
+- After changes, check whether dashboards and alerts query any disabled meters.
 
-Nếu một metric không xuất hiện, cần xác định nó bị tắt có chủ đích, không được đăng ký, bị MeterFilter từ chối, hay exporter gặp lỗi. Các nguyên nhân này có cách xử lý khác nhau.
+If a metric does not appear, determine whether it was intentionally disabled, never registered, denied by MeterFilter, or failing at the exporter. Each cause has a different remediation.
 
-## Những sai lầm thường gặp
+## Common Pitfalls
 
-**Nghĩ rằng ẩn endpoint là tắt metrics.** Endpoint exposure chỉ điều khiển truy cập HTTP; instrumentation và registry có thể vẫn hoạt động.
+**Thinking hiding an endpoint disables metrics.** Endpoint exposure only controls HTTP access; instrumentation and registries may still be active.
 
-**Nghĩ rằng MeterFilter dừng toàn bộ binder.** Filter chặn meter registration; binder vẫn có thể được khởi tạo. Dùng ConditionalOnProperty khi cần không tạo instrumentation bean.
+**Thinking MeterFilter stops the entire binder.** A filter blocks meter registration; the binder may still be instantiated. Use `ConditionalOnProperty` when you need to skip creating the instrumentation bean.
 
-**Dùng sai tên metric trong cấu hình.** management.metrics.enable đánh giá tên meter của Micrometer; tên sau khi exporter chuẩn hóa có thể khác.
+**Using the wrong metric name in configuration.** `management.metrics.enable` evaluates Micrometer meter names; names normalized by an exporter may differ.
 
-**Cài filter sau khi meter đã đăng ký.** Filter không tự xóa meter cũ. Cấu hình phải có hiệu lực trước khi binder tạo meter.
+**Installing a filter after meters are registered.** Filters do not automatically delete older meters. Configuration must take effect before binders create meters.
 
-**Trả ACCEPT cho mọi meter trong filter tùy chỉnh.** Quyết định ACCEPT có thể khiến filter tiếp theo không được đánh giá. Dùng NEUTRAL cho meter không thuộc nhóm cần chặn.
+**Returning ACCEPT for all meters in a custom filter.** An ACCEPT decision can prevent subsequent filters from being evaluated. Return NEUTRAL for meters outside the blocked group.
 
-**Cho rằng property thay đổi sẽ tự cập nhật registry đang chạy.** Cấu hình thường được áp dụng lúc khởi tạo. Thay đổi động cần thiết kế lifecycle riêng.
+**Assuming property changes automatically update a running registry.** Configuration is typically applied at initialization. Dynamic changes require a dedicated lifecycle design.
 
-**Chỉ kiểm tra bean mà không kiểm tra registry.** Bean tồn tại không bảo đảm meter đã được đăng ký hoặc exporter đang gửi dữ liệu.
+**Checking only the bean without checking the registry.** A bean existing does not guarantee meters were registered or the exporter is sending data.
 
-**Cho rằng một filter tự áp dụng cho mọi registry.** Registry tự tạo có thể nằm ngoài cơ chế cấu hình của Spring Boot. Kiểm tra từng registry và composite.
+**Assuming one filter automatically applies to all registries.** Manually created registries may sit outside Spring Boot's configuration mechanism. Inspect each registry and composite.
 
-**Tắt nhóm mà không rà dashboard và alert.** Query có thể trả no data sau khi meter bị tắt. Cần điều chỉnh cảnh báo và tài liệu vận hành cùng lúc.
+**Disabling a group without reviewing dashboards and alerts.** Queries may return no data after meters are disabled. Update alerts and operational docs together.
 
-## Checklist điều khiển nhóm metrics
+## Metric Group Control Checklist
 
-Trước khi triển khai cấu hình bật/tắt, hãy xác minh:
+Before deploying enable/disable configuration, verify:
 
-1. Nhóm metrics cần điều khiển gồm những meter name nào?
-2. Có thể dùng management.metrics.enable cho các tên cụ thể không?
-3. Nhóm có prefix ổn định để dùng MeterFilter không?
-4. Có nên dùng ConditionalOnProperty để không tạo binder hoặc instrumentation bean không?
-5. Filter được áp dụng trước khi meter được đăng ký chưa?
-6. Filter có trả NEUTRAL cho các meter ngoài phạm vi chặn không?
-7. Các registry tùy chỉnh và registry thành phần có nhận cùng chính sách không?
-8. Có phân biệt tắt meter với ẩn endpoint Actuator không?
-9. Cấu hình có được áp dụng lúc khởi động hay cần cơ chế runtime riêng?
-10. Dashboard, alert và SLO có phụ thuộc vào nhóm bị tắt không?
-11. Kiểm thử có xác nhận cả bean, registry và dữ liệu exporter không?
-12. Có tài liệu hóa khác biệt metrics giữa các môi trường không?
+1. Which meter names belong to the metric group being controlled?
+2. Can `management.metrics.enable` be used for specific names?
+3. Does the group have a stable prefix suitable for `MeterFilter`?
+4. Should `ConditionalOnProperty` be used to skip creating the binder or instrumentation bean?
+5. Is the filter applied before meters are registered?
+6. Does the filter return `NEUTRAL` for meters outside the blocked scope?
+7. Do custom registries and member registries receive the same policy?
+8. Is disabling meters distinguished from hiding Actuator endpoints?
+9. Is configuration applied at startup or is a separate runtime mechanism required?
+10. Do dashboards, alerts, and SLOs depend on the disabled group?
+11. Do tests verify the bean, the registry, and the exporter output?
+12. Are metric differences across environments documented?
 
-## Kết luận
+## Conclusion
 
-Spring Boot cho phép điều khiển metrics ở nhiều lớp. management.metrics.enable phù hợp với việc bật/tắt meter theo tên; MeterFilter phù hợp để chặn một nhóm theo prefix hoặc chính sách tùy chỉnh; ConditionalOnProperty phù hợp khi muốn không khởi tạo binder hay instrumentation tùy chọn.
+Spring Boot lets you control metrics at multiple layers. `management.metrics.enable` fits enabling/disabling meters by name; `MeterFilter` fits blocking a group by prefix or custom policy; `ConditionalOnProperty` fits skipping instantiation of optional binders or instrumentation.
 
-Hãy cấu hình trước khi meter được đăng ký, xác minh filter áp dụng cho đúng registry và phân biệt việc tắt instrumentation với việc ẩn endpoint. Thay đổi cấu hình khi ứng dụng đang chạy không tự động gỡ các meter hiện có, vì vậy cần quản lý lifecycle riêng nếu thực sự cần bật/tắt động. Sau mỗi thay đổi, kiểm thử registry và exporter, đồng thời rà soát dashboard, alert và SLO để tránh mất tín hiệu vận hành quan trọng.
+Apply configuration before meters are registered, verify filters apply to the right registries, and distinguish disabling instrumentation from hiding endpoints. Changing configuration while the application is running does not automatically remove existing meters, so manage lifecycle separately if dynamic toggling is truly required. After each change, test the registry and exporter, and review dashboards, alerts, and SLOs to avoid losing critical operational signals.

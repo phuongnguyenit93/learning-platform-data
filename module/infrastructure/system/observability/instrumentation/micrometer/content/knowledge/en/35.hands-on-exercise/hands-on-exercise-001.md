@@ -1,38 +1,38 @@
-# Tạo chương trình Java có Counter, Gauge, Timer và SimpleMeterRegistry
+# Build a Java Program with Counter, Gauge, Timer, and SimpleMeterRegistry
 
-Bài thực hành này xây dựng một chương trình Java nhỏ để đo hoạt động xử lý đơn hàng bằng Micrometer. Chương trình dùng `SimpleMeterRegistry` lưu meter trong bộ nhớ, `Counter` đếm đơn thành công và thất bại, `Gauge` theo dõi số đơn đang chờ, còn `Timer` đo thời gian xử lý.
+This hands-on exercise builds a small Java program to measure order processing activity using Micrometer. The program uses `SimpleMeterRegistry` to store meters in memory, `Counter` to count successful and failed orders, `Gauge` to track the number of pending orders, and `Timer` to measure processing duration.
 
-Bạn sẽ tạo project Maven, chạy chương trình, đọc các giá trị đã ghi nhận và viết một bài kiểm thử xác nhận semantics của từng meter. Bài tập không cần Spring Boot hoặc Prometheus; mục tiêu là hiểu API cốt lõi trước khi đưa metrics vào ứng dụng thật.
+You will create a Maven project, run the program, read the recorded values, and write a test verifying the semantics of each meter. The exercise does not require Spring Boot or Prometheus; the goal is to understand the core API before adding metrics to a real application.
 
-## 1. Mục tiêu và tình huống thực hành
+## 1. Objectives and Practice Scenario
 
-Giả sử một service nhận đơn hàng vào hàng đợi rồi xử lý từng đơn. Ta cần trả lời bốn câu hỏi:
+Suppose a service receives orders into a queue and processes them one by one. We need to answer four questions:
 
-1. Có bao nhiêu đơn đã xử lý thành công?
-2. Có bao nhiêu lần xử lý thất bại?
-3. Hiện còn bao nhiêu đơn đang chờ?
-4. Mỗi lần xử lý mất bao lâu?
+1. How many orders have been processed successfully?
+2. How many processing attempts failed?
+3. How many orders are currently pending?
+4. How long does each processing attempt take?
 
-Ánh xạ sang meter:
+Mapping to meters:
 
-| Câu hỏi | Meter | Tên meter | Cách cập nhật |
+| Question | Meter | Meter name | How it is updated |
 |---|---|---|---|
-| Đơn thành công | Counter | `orders.created` | Tăng sau khi xử lý thành công |
-| Đơn thất bại | Counter | `orders.failed` | Tăng khi xử lý ném lỗi |
-| Số đơn đang chờ | Gauge | `orders.pending` | Đọc giá trị hiện tại của `AtomicInteger` |
-| Thời gian xử lý | Timer | `orders.processing` | Ghi một sample cho mỗi lần xử lý |
+| Successful orders | Counter | `orders.created` | Incremented after successful processing |
+| Failed orders | Counter | `orders.failed` | Incremented when processing throws an error |
+| Pending orders count | Gauge | `orders.pending` | Reads the current value of `AtomicInteger` |
+| Processing duration | Timer | `orders.processing` | Records a sample for each processing attempt |
 
-Trong bài này, Timer ghi nhận cả lần thành công và lần thất bại vì sample được dừng trong `finally`. `orders.created` chỉ tăng khi công việc hoàn tất thành công. Nhờ vậy, count của Timer là tổng số lần thử đã kết thúc, còn Counter created là số kết quả thành công.
+In this exercise, the Timer records both successful and failed attempts because the sample is stopped in `finally`. `orders.created` is only incremented when the work completes successfully. Thus, the Timer count is the total number of finished attempts, while the created Counter is the number of successful outcomes.
 
-## 2. Chuẩn bị môi trường và tạo project
+## 2. Environment Setup and Project Creation
 
-Yêu cầu:
+Requirements:
 
-- JDK 17 trở lên.
-- Maven 3.8 trở lên.
-- IDE Java hoặc terminal.
+- JDK 17 or later.
+- Maven 3.8 or later.
+- A Java IDE or terminal.
 
-Tạo cấu trúc thư mục:
+Create the directory structure:
 
 ~~~text
 micrometer-hands-on/
@@ -45,7 +45,7 @@ micrometer-hands-on/
         └── OrderMetricsTest.java
 ~~~
 
-Tạo file `pom.xml` với dependency Micrometer Core, JUnit Jupiter và plugin chạy chương trình:
+Create the `pom.xml` file with Micrometer Core, JUnit Jupiter, and the plugin to run the program:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -103,11 +103,11 @@ Tạo file `pom.xml` với dependency Micrometer Core, JUnit Jupiter và plugin 
 </project>
 ~~~
 
-Ví dụ ghim Micrometer Core ở phiên bản `1.15.4` để project có thể tái lập. Nếu project được quản lý bởi Spring Boot BOM hoặc một dependency platform khác, hãy dùng phiên bản Micrometer do BOM đó quản lý thay vì tự khai báo một phiên bản không tương thích.
+The example pins Micrometer Core at version `1.15.4` so the project is reproducible. If the project is managed by a Spring Boot BOM or another dependency platform, use the Micrometer version managed by that BOM instead of declaring an incompatible version yourself.
 
-## 3. Tạo lớp OrderMetrics
+## 3. Create the OrderMetrics Class
 
-Lớp `OrderMetrics` chịu trách nhiệm đăng ký meter và cập nhật chúng. Registry được truyền từ bên ngoài qua constructor để lớp này không tự tạo một registry riêng.
+The `OrderMetrics` class is responsible for registering meters and updating them. The registry is passed in from outside via the constructor so this class does not create its own registry.
 
 ~~~java
 package dev.micrometer.workshop;
@@ -130,11 +130,11 @@ public final class OrderMetrics {
         this.registry = registry;
 
         this.created = Counter.builder("orders.created")
-            .description("Số đơn hàng được xử lý thành công")
+            .description("Number of successfully processed orders")
             .register(registry);
 
         this.failed = Counter.builder("orders.failed")
-            .description("Số lần xử lý đơn hàng thất bại")
+            .description("Number of failed order processing attempts")
             .register(registry);
 
         Gauge.builder(
@@ -142,11 +142,11 @@ public final class OrderMetrics {
                 pendingOrders,
                 AtomicInteger::get
             )
-            .description("Số đơn hàng hiện đang chờ xử lý")
+            .description("Number of orders currently pending processing")
             .register(registry);
 
         this.processing = Timer.builder("orders.processing")
-            .description("Thời gian xử lý một đơn hàng")
+            .description("Time spent processing an order")
             .register(registry);
     }
 
@@ -160,7 +160,7 @@ public final class OrderMetrics {
         );
 
         if (pendingBefore == 0) {
-            throw new IllegalStateException("Không có đơn hàng đang chờ");
+            throw new IllegalStateException("No pending orders");
         }
 
         Timer.Sample sample = Timer.start(registry);
@@ -177,17 +177,17 @@ public final class OrderMetrics {
 }
 ~~~
 
-Các điểm cần chú ý:
+Key points to note:
 
-- `Counter.builder(...).register(registry)` đăng ký meter một lần trong constructor. Những lần xử lý tiếp theo chỉ gọi `increment()`.
-- `AtomicInteger` là nguồn dữ liệu của Gauge. Giữ nó trong field để object còn sống trong suốt vòng đời của meter; một số Gauge giữ weak reference tới object được quan sát.
-- `Gauge` đọc giá trị hiện tại khi registry lấy snapshot hoặc scrape. Nó không cộng dồn các lần cập nhật như Counter.
-- `Timer.Sample` bắt đầu đo trước operation và dừng trong `finally`, do đó thời gian vẫn được ghi khi operation ném exception.
-- `getAndUpdate()` giảm số đơn chờ theo cách nguyên tử và không cho giá trị bị giảm xuống dưới 0.
+- `Counter.builder(...).register(registry)` registers the meter once in the constructor. Subsequent processing calls only invoke `increment()`.
+- `AtomicInteger` is the data source for the Gauge. Keep it in a field so the object stays alive throughout the meter's lifecycle; some Gauges hold a weak reference to the observed object.
+- `Gauge` reads the current value when the registry takes a snapshot or scrapes. It does not accumulate updates like a Counter.
+- `Timer.Sample` starts measuring before the operation and stops in `finally`, so the duration is still recorded when the operation throws an exception.
+- `getAndUpdate()` decrements the pending order count atomically and prevents the value from dropping below 0.
 
-## 4. Tạo chương trình chạy thử
+## 4. Create the Demo Runner Program
 
-Tạo `OrderMetricsDemo.java`. Chương trình tạo hai đơn chờ, xử lý thành công một đơn và mô phỏng lỗi ở đơn còn lại.
+Create `OrderMetricsDemo.java`. The program creates two pending orders, successfully processes one order, and simulates an error on the other.
 
 ~~~java
 package dev.micrometer.workshop;
@@ -209,21 +209,21 @@ public final class OrderMetricsDemo {
 
             metrics.enqueue();
             metrics.enqueue();
-            printPending(registry, "Sau khi nhận hai đơn");
+            printPending(registry, "After receiving two orders");
 
             metrics.processNext(OrderMetricsDemo::simulateWork);
-            printPending(registry, "Sau khi xử lý đơn thứ nhất");
+            printPending(registry, "After processing the first order");
 
             try {
                 metrics.processNext(() -> {
                     simulateWork();
-                    throw new IllegalStateException("Lỗi xử lý mô phỏng");
+                    throw new IllegalStateException("Simulated processing error");
                 });
             } catch (IllegalStateException expected) {
-                System.out.println("Đã ghi nhận một lần xử lý thất bại");
+                System.out.println("Recorded one failed processing attempt");
             }
 
-            printPending(registry, "Sau khi xử lý đơn thứ hai");
+            printPending(registry, "After processing the second order");
             printMetrics(registry);
         }
     }
@@ -233,7 +233,7 @@ public final class OrderMetricsDemo {
             Thread.sleep(35);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
-            throw new IllegalStateException("Công việc bị interrupt", interrupted);
+            throw new IllegalStateException("Work was interrupted", interrupted);
         }
     }
 
@@ -267,23 +267,23 @@ public final class OrderMetricsDemo {
 }
 ~~~
 
-`Thread.sleep()` chỉ mô phỏng công việc mất thời gian để Timer có giá trị dễ quan sát. Trong ứng dụng thật, thay `simulateWork()` bằng lời gọi service hoặc thao tác cần đo; không dùng sleep để đo hiệu năng production.
+`Thread.sleep()` only simulates time-consuming work so the Timer has easily observable values. In a real application, replace `simulateWork()` with a service call or the operation to measure; do not use sleep to measure production performance.
 
-## 5. Chạy chương trình và đọc kết quả
+## 5. Run the Program and Read the Results
 
-Mở terminal tại thư mục `micrometer-hands-on` và chạy:
+Open a terminal in the `micrometer-hands-on` directory and run:
 
 ~~~bash
 mvn clean compile exec:java
 ~~~
 
-Kết quả sẽ có dạng sau. Thời gian thực tế thay đổi theo máy chạy nên các giá trị milliseconds chỉ mang tính minh họa:
+The output will look like the following. Actual times vary depending on the machine running it, so the millisecond values are illustrative only:
 
 ~~~text
-Sau khi nhận hai đơn: orders.pending = 2
-Sau khi xử lý đơn thứ nhất: orders.pending = 1
-Đã ghi nhận một lần xử lý thất bại
-Sau khi xử lý đơn thứ hai: orders.pending = 0
+After receiving two orders: orders.pending = 2
+After processing the first order: orders.pending = 1
+Recorded one failed processing attempt
+After processing the second order: orders.pending = 0
 
 --- Metrics summary ---
 orders.created = 1
@@ -294,19 +294,19 @@ orders.processing.total_ms = 70.00
 orders.processing.mean_ms = 35.00
 ~~~
 
-Giải thích kết quả:
+Explanation of the results:
 
-- `orders.created = 1`: chỉ lần xử lý đầu tiên thành công.
-- `orders.failed = 1`: lần xử lý thứ hai ném `IllegalStateException`.
-- `orders.pending = 0`: cả hai đơn đã được lấy khỏi hàng đợi.
-- `orders.processing.count = 2`: Timer ghi cả hai lần xử lý vì sample luôn được dừng trong `finally`.
-- `orders.processing.total_ms` là tổng thời gian hai lần xử lý; `mean_ms` là thời gian trung bình trên mỗi sample.
+- `orders.created = 1`: only the first processing attempt succeeded.
+- `orders.failed = 1`: the second processing attempt threw `IllegalStateException`.
+- `orders.pending = 0`: both orders have been taken from the queue.
+- `orders.processing.count = 2`: the Timer recorded both processing attempts because the sample is always stopped in `finally`.
+- `orders.processing.total_ms` is the total duration of the two attempts; `mean_ms` is the average duration per sample.
 
-`SimpleMeterRegistry` chỉ giữ dữ liệu trong bộ nhớ của process. Nó phù hợp cho ví dụ, unit test và kiểm tra nhanh; nó không tự xuất dữ liệu sang Prometheus hoặc hệ thống giám sát bên ngoài.
+`SimpleMeterRegistry` only keeps data in the process memory. It is suitable for examples, unit tests, and quick checks; it does not automatically export data to Prometheus or external monitoring systems.
 
-## 6. Kiểm thử semantics của Counter, Gauge và Timer
+## 6. Test the Semantics of Counter, Gauge, and Timer
 
-Tạo `OrderMetricsTest.java` để xác minh hành vi thay vì chỉ nhìn output console:
+Create `OrderMetricsTest.java` to verify behavior rather than just looking at console output:
 
 ~~~java
 package dev.micrometer.workshop;
@@ -333,7 +333,7 @@ class OrderMetricsTest {
             assertEquals(2.0, pending.value(), 0.0);
 
             metrics.processNext(() -> {
-                // Công việc thành công, không cần sleep trong unit test.
+                // Successful work; no need to sleep in unit tests.
             });
 
             assertEquals(1.0, pending.value(), 0.0);
@@ -372,17 +372,17 @@ class OrderMetricsTest {
 }
 ~~~
 
-Chạy test:
+Run the tests:
 
 ~~~bash
 mvn test
 ~~~
 
-Test đầu tiên xác nhận Gauge thay đổi theo hàng đợi, Counter chỉ tăng đúng nhánh và Timer đếm cả success lẫn failure. Test thứ hai xác nhận không có đơn chờ thì operation không được chạy và không meter nào tăng.
+The first test verifies that the Gauge changes with the queue, each Counter only increments in the right branch, and the Timer counts both success and failure. The second test verifies that when there are no pending orders, the operation is not executed and no meters increment.
 
-## 7. Quan sát meter trong SimpleMeterRegistry
+## 7. Inspect Meters in SimpleMeterRegistry
 
-Sau khi chương trình đăng ký meter, có thể truy xuất chúng bằng tên:
+After the program registers meters, they can be retrieved by name:
 
 ~~~java
 Counter created = registry.get("orders.created").counter();
@@ -395,55 +395,55 @@ long processingAttempts = processing.count();
 double totalProcessingMs = processing.totalTime(TimeUnit.MILLISECONDS);
 ~~~
 
-Registry cũng hỗ trợ duyệt danh sách meter đã đăng ký bằng `registry.getMeters()`. Khi debug, hãy kiểm tra tên và tag thực tế trước khi kết luận meter không được ghi.
+The registry also supports iterating over registered meters with `registry.getMeters()`. When debugging, inspect the actual meter names and tags before concluding a meter is not being recorded.
 
-Không cần tạo lại meter khi đọc giá trị. Gọi `registry.counter(...)` hoặc builder/register lặp lại với identity giống nhau thường trả về meter đã đăng ký, nhưng việc đăng ký meter trong constructor rồi giữ reference vẫn làm ý định rõ ràng và tránh lookup không cần thiết trên đường xử lý.
+There is no need to recreate a meter when reading its value. Calling `registry.counter(...)` or builder/register repeatedly with the same identity typically returns the already-registered meter, yet registering meters in the constructor and holding references makes intent clear and avoids unnecessary lookups on the processing path.
 
-## 8. Những điều cần nhớ về từng meter
+## 8. Key Takeaways for Each Meter
 
-**Counter** phù hợp với sự kiện chỉ tăng như đơn được tạo, lỗi xảy ra hoặc message được xử lý. Không dùng Counter để biểu diễn số lượng hiện tại trong hàng đợi vì nó không giảm khi công việc được lấy ra.
+**Counter** is suitable for monotonically increasing events such as orders created, errors occurred, or messages processed. Do not use a Counter to represent the current count in a queue because it does not decrease when work is removed.
 
-**Gauge** biểu diễn giá trị hiện tại như queue depth, số worker active hoặc số kết nối đang mở. Gauge không tích lũy lịch sử; backend chỉ quan sát các giá trị tại thời điểm scrape hoặc export. Nguồn dữ liệu phải còn sống và được cập nhật thread-safe.
+**Gauge** represents a current value such as queue depth, active workers, or open connections. A Gauge does not accumulate history; the backend only observes values at scrape or export time. The data source must stay alive and be updated in a thread-safe manner.
 
-**Timer** đo thời gian và đồng thời cung cấp count cùng total time. Dùng Timer thay vì tự tạo Counter riêng chỉ để đếm số lần gọi cùng một thao tác. Khi đo code có nhiều nhánh kết thúc, đặt `sample.stop(timer)` trong `finally` để không bỏ sót lần đo.
+**Timer** measures duration and also provides count and total time. Use a Timer instead of creating a separate Counter just to count invocations of the same operation. When measuring code with multiple exit paths, place `sample.stop(timer)` inside `finally` so no measurement is missed.
 
-**SimpleMeterRegistry** là registry đơn giản trong bộ nhớ. Mỗi registry là một tập meter độc lập; hai registry khác nhau không tự chia sẻ dữ liệu. Đóng registry sau khi dùng xong trong ứng dụng độc lập hoặc test để giải phóng tài nguyên.
+**SimpleMeterRegistry** is a simple in-memory registry. Each registry is an independent set of meters; two different registries do not share data automatically. Close the registry when finished in standalone applications or tests to release resources.
 
-## 9. Bài tập mở rộng
+## 9. Extension Exercises
 
-Sau khi chương trình cơ bản chạy đúng, thực hiện các thay đổi sau:
+After the basic program runs correctly, make the following changes:
 
-1. Thêm Counter `orders.cancelled` và chỉ tăng khi một đơn bị hủy theo quy tắc nghiệp vụ.
-2. Thêm tag có tập giá trị hữu hạn như `channel=web` hoặc `channel=mobile` cho Counter created. Không dùng order ID làm tag.
-3. Bật percentile histogram cho Timer và quan sát số meter/series thay đổi trong registry phù hợp.
-4. Thêm Gauge `orders.workers.active` dựa trên `AtomicInteger` để theo dõi số worker đang xử lý.
-5. Viết test xác nhận Gauge source vẫn được giữ tham chiếu và thay đổi sau khi worker bắt đầu/kết thúc.
-6. Thay `SimpleMeterRegistry` bằng registry phù hợp với backend của ứng dụng và tìm hiểu cách export dữ liệu.
+1. Add an `orders.cancelled` Counter and increment it only when an order is cancelled according to business rules.
+2. Add a tag with a bounded set of values such as `channel=web` or `channel=mobile` to the created Counter. Do not use the order ID as a tag.
+3. Enable percentile histograms for the Timer and observe how the number of meters/series changes in an appropriate registry.
+4. Add an `orders.workers.active` Gauge backed by an `AtomicInteger` to track the number of actively processing workers.
+5. Write a test verifying that the Gauge source remains referenced and changes after a worker starts/finishes.
+6. Replace `SimpleMeterRegistry` with a registry suitable for your application's backend and learn how data is exported.
 
-Với mỗi thay đổi, hãy ghi rõ metric đo sự kiện hay trạng thái, nơi cập nhật giá trị, đơn vị đo và tập tag được phép. Không thêm tag có giá trị gần như duy nhất cho từng request hoặc entity.
+For each change, clearly document whether the metric measures an event or a state, where the value is updated, the unit of measurement, and the allowed tag values. Do not add tags whose values are nearly unique per request or entity.
 
-## 10. Lỗi thường gặp và cách xử lý
+## 10. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common cause | How to check |
 |---|---|---|
-| Counter luôn bằng 0 | Nhánh code chưa gọi `increment()` hoặc đang đọc nhầm registry | Kiểm tra nơi cập nhật và registry được inject |
-| Gauge trả về 0 | Source chưa được cập nhật hoặc Gauge đang quan sát object khác | Kiểm tra `AtomicInteger` được truyền vào builder |
-| Gauge không còn giá trị đúng | Source object không còn reference mạnh | Giữ source trong field có vòng đời ổn định |
-| Timer count nhỏ hơn số lần thử | Có nhánh không gọi `stop()` | Đặt `sample.stop(timer)` trong `finally` |
-| Timer không xuất hiện | Observation/sample chưa dừng hoặc query sai tên | Kiểm tra meter name và vòng đời sample |
-| Số meter tăng liên tục | Tên hoặc tag chứa giá trị động | Chuẩn hóa tên và dùng tag hữu hạn |
-| Không thấy metrics ở Prometheus | Đang dùng SimpleMeterRegistry hoặc chưa cấu hình exporter/scrape | Simple registry chỉ giữ dữ liệu trong bộ nhớ |
+| Counter is always 0 | Code branch never calls `increment()` or reading the wrong registry | Check the update location and the injected registry |
+| Gauge returns 0 | Source has not been updated or Gauge is observing a different object | Check the `AtomicInteger` passed into the builder |
+| Gauge stops reporting accurate values | Source object no longer has a strong reference | Keep the source in a field with a stable lifecycle |
+| Timer count is less than attempts | Some branch did not call `stop()` | Place `sample.stop(timer)` in `finally` |
+| Timer does not appear | Observation/sample not stopped or querying the wrong name | Check meter name and sample lifecycle |
+| Number of meters grows continuously | Name or tag contains dynamic values | Standardize names and use bounded tags |
+| Metrics not visible in Prometheus | Using SimpleMeterRegistry or exporter/scrape not configured | Simple registry only keeps data in memory |
 
-## 11. Checklist hoàn thành
+## 11. Completion Checklist
 
-- [ ] Project biên dịch bằng JDK 17 và Maven.
-- [ ] Chương trình tạo một `SimpleMeterRegistry` và đóng registry sau khi chạy.
-- [ ] `orders.created` tăng sau xử lý thành công.
-- [ ] `orders.failed` tăng khi operation ném exception.
-- [ ] `orders.pending` phản ánh số đơn đang chờ và không bị âm.
-- [ ] `orders.processing` ghi nhận cả lần thành công và thất bại.
-- [ ] Unit test xác nhận Counter, Gauge và Timer có semantics đúng.
-- [ ] Tên meter ổn định và không chứa ID riêng của từng đơn hàng.
-- [ ] Hiểu SimpleMeterRegistry không tự export dữ liệu ra hệ thống bên ngoài.
+- [ ] Project compiles with JDK 17 and Maven.
+- [ ] Program creates a `SimpleMeterRegistry` and closes the registry after running.
+- [ ] `orders.created` increments after successful processing.
+- [ ] `orders.failed` increments when the operation throws an exception.
+- [ ] `orders.pending` reflects the number of pending orders and never goes negative.
+- [ ] `orders.processing` records both successful and failed attempts.
+- [ ] Unit tests verify Counter, Gauge, and Timer have correct semantics.
+- [ ] Meter names are stable and do not contain individual order IDs.
+- [ ] Understand that SimpleMeterRegistry does not automatically export data to external systems.
 
-Khi hoàn thành bài, bạn đã có một chương trình nhỏ dùng đủ Counter, Gauge, Timer và SimpleMeterRegistry. Cấu trúc này là nền tảng để chuyển sang registry backend, thêm histogram, tích hợp Spring Boot và kiểm thử instrumentation trong một ứng dụng thực tế.
+Upon completing this exercise, you have a small program using Counter, Gauge, Timer, and SimpleMeterRegistry. This structure serves as the foundation for moving to a backend registry, adding histograms, integrating Spring Boot, and testing instrumentation in a real-world application.

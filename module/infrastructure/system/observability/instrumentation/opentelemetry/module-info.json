@@ -20,7 +20,7 @@
   "SERVICE_NAME": {
     "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
     "TYPE": "string",
-    "VALUE": "OBSERVABILITY_INSTRUMENTATION_OPENTELEMETRY"
+    "VALUE": "OBSERVABILITY_INSTRUMENTATION_OPEN_TELEMETRY"
   },
   "SERVICE_NAME_DESCRIBE": {
     "DESCRIPTION": "Describe this module function",

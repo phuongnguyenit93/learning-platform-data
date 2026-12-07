@@ -1,63 +1,63 @@
-# Phép đo HTTP phía máy khách và cách chọn đối tượng đã được gắn phép đo
+# Client-Side HTTP Metrics and Selecting Instrumented Clients
 
-Micrometer và Spring Boot có thể ghi nhận thời gian cùng kết quả của các HTTP call do ứng dụng gửi đi. Đây là **client-side HTTP metrics**: chúng đo thao tác gọi một dịch vụ bên ngoài từ góc nhìn của ứng dụng hiện tại. Để số liệu được ghi nhận, cần sử dụng HTTP client đã được Spring Boot cấu hình instrumentation, chẳng hạn `RestTemplate` được tạo từ `RestTemplateBuilder`, `WebClient` được tạo từ `WebClient.Builder` hoặc `RestClient` được tạo từ `RestClient.Builder` trên các phiên bản Spring Boot hỗ trợ.
+Micrometer and Spring Boot can record the latency and outcomes of outbound HTTP calls made by an application. These are **client-side HTTP metrics**: they measure calls to external services from the perspective of the calling application. For telemetry to be recorded, you must use an HTTP client configured with Spring Boot's instrumentation—such as a `RestTemplate` built from `RestTemplateBuilder`, a `WebClient` built from `WebClient.Builder`, or a `RestClient` built from `RestClient.Builder` on supported Spring Boot versions.
 
-Điểm dễ nhầm là inject một HTTP client bất kỳ không bảo đảm client đó đã được gắn observation. Một đối tượng được tạo bằng `new RestTemplate()`, `WebClient.create()` hoặc tự khởi tạo builder có thể bỏ qua các customizer mà Spring Boot dùng để tích hợp Micrometer. Hãy chọn đúng builder do application context cung cấp, tạo client từ builder đó, rồi inject bean client đã tạo vào service nghiệp vụ.
+A common pitfall is assuming any injected HTTP client automatically carries observation instrumentation. Creating an instance with `new RestTemplate()`, `WebClient.create()`, or a self-instantiated builder can bypass the customizers Spring Boot uses to wire Micrometer. Inject the builder provided by the application context, build the client from it, and inject the resulting client bean into your business services.
 
-## 1. Client-side metrics đo điều gì?
+## 1. What Do Client-Side Metrics Measure?
 
-HTTP client metrics ghi nhận mỗi lần ứng dụng gửi request đến server khác. Ví dụ, order-service gọi inventory-service để kiểm tra tồn kho; client-side timer đo thời gian từ lúc client thực hiện request đến khi nhận response hoặc kết thúc bằng lỗi theo instrumentation của HTTP client.
+HTTP client metrics record each outbound request an application sends to another server. For example, when `order-service` calls `inventory-service` to check stock, the client-side timer measures from the moment the client executes the request until it receives a response or terminates with an error, as defined by the HTTP client instrumentation.
 
-Metric thường gặp là `http.client.requests`. Đây thường là một `Timer`, có thể cung cấp số lần request, tổng thời lượng và thống kê phân phối nếu được cấu hình. Các tag chuẩn thường mô tả client đích, HTTP method, URI template, status, outcome và lỗi. Tên tag cụ thể có thể khác theo phiên bản Spring Boot, Spring Framework và convention đang dùng.
+The standard meter is `http.client.requests`. This is typically a `Timer`, providing request count, total duration, and distribution statistics when configured. Standard tags typically describe the target client, HTTP method, URI template, status, outcome, and error. Exact tag names may vary by Spring Boot version, Spring Framework version, and convention.
 
-Client-side metrics giúp trả lời:
+Client-side metrics help answer:
 
-- Ứng dụng gọi dịch vụ nào nhiều nhất?
-- Request GET hay POST có độ trễ cao?
-- Dịch vụ đích trả về status lỗi nào?
-- Tỷ lệ lỗi và thời gian phản hồi thay đổi ra sao?
-- Một dependency bên ngoài có đang làm chậm luồng xử lý của ứng dụng không?
+- Which external services does the application call most frequently?
+- Do `GET` or `POST` requests show high latency?
+- Which error status codes are target services returning?
+- How are error rates and response times changing?
+- Is an external dependency slowing down the application's request path?
 
-Các phép đo này mô tả thời gian của HTTP client call. Chúng không nhất thiết bao gồm toàn bộ thời gian nghiệp vụ của request đến ứng dụng, chẳng hạn thời gian xử lý trước khi gọi HTTP, các lần retry nằm ngoài instrumentation hoặc công việc sau khi nhận response.
+These measurements capture the duration of the HTTP client call. They do not necessarily include surrounding business processing—such as work done prior to the HTTP call, retries implemented outside the instrumentation, or post-response processing.
 
-## 2. Phân biệt HTTP server metrics và HTTP client metrics
+## 2. Distinguishing HTTP Server Metrics and HTTP Client Metrics
 
-Hai loại metrics nhìn từ hai phía khác nhau:
+The two metric groups observe traffic from opposite sides:
 
-| Loại | Đo thao tác nào? | Ví dụ |
+| Type | What Operation Is Measured? | Example |
 | --- | --- | --- |
-| HTTP server metrics | Request đi vào ứng dụng hiện tại | Client gọi `order-service` và server đo request `/orders`. |
-| HTTP client metrics | Request ứng dụng hiện tại gửi đến hệ thống khác | `order-service` gọi `inventory-service` và client đo request đó. |
+| HTTP server metrics | Inbound requests arriving at the current application | A caller hits `order-service`, and the server times `/orders`. |
+| HTTP client metrics | Outbound requests sent by the current application to another system | `order-service` calls `inventory-service`, and the client times that call. |
 
-HTTP server metrics thường dùng tên `http.server.requests`; HTTP client metrics thường dùng `http.client.requests`. Không dùng server metric để suy luận trực tiếp độ trễ của dependency mà ứng dụng gọi ra ngoài.
+HTTP server metrics typically use `http.server.requests`; HTTP client metrics typically use `http.client.requests`. Never use server metrics alone to directly infer the latency of an outbound dependency.
 
-Ví dụ một request tạo đơn hàng có thể tạo ra:
+For instance, an order-creation request might emit:
 
-1. Một server observation khi request đến `POST /orders`.
-2. Một client observation khi order-service gọi inventory-service.
-3. Một client observation khác khi order-service gọi payment-service.
+1. One server observation when `POST /orders` arrives.
+2. One client observation when `order-service` calls `inventory-service`.
+3. Another client observation when `order-service` calls `payment-service`.
 
-Nếu request tổng thể chậm, so sánh server duration với từng client duration giúp xác định thời gian bị tiêu tốn ở tầng ứng dụng hay trong các dependency bên ngoài.
+When end-to-end requests are slow, comparing server duration against each client duration pinpoints whether time was spent inside the application tier or waiting on external dependencies.
 
-## 3. Spring Boot gắn instrumentation vào builder như thế nào?
+## 3. How Spring Boot Wires Instrumentation into Builders
 
-Spring Boot cấu hình các builder HTTP trong application context và áp dụng customizer cần thiết để tích hợp observation. Khi ứng dụng có Actuator/Micrometer observation phù hợp, các client được tạo từ builder do Boot quản lý có thể ghi nhận HTTP client observation và đưa số liệu vào `MeterRegistry`.
+Spring Boot registers HTTP client builders in the application context and applies customizers that integrate observations. When Actuator/Micrometer observation support is present, clients created from Boot-managed builders record HTTP client observations and publish meters into `MeterRegistry`.
 
-Các builder quan trọng:
+Key builders:
 
-| HTTP client | Builder nên inject | Đối tượng dùng trong service |
+| HTTP Client | Builder to Inject | Object Used in Service |
 | --- | --- | --- |
 | `RestTemplate` | `RestTemplateBuilder` | `RestTemplate` |
 | `WebClient` | `WebClient.Builder` | `WebClient` |
 | `RestClient` | `RestClient.Builder` | `RestClient` |
 
-`RestClient` được giới thiệu trong Spring Framework 6.1 và được Spring Boot hỗ trợ từ dòng Boot 3.2. Nếu dự án dùng Boot cũ hơn, lựa chọn này có thể chưa có; dùng `RestTemplate` hoặc `WebClient` theo phiên bản hiện tại.
+`RestClient` was introduced in Spring Framework 6.1 and is supported in Spring Boot starting with Boot 3.2. On older Boot versions, this option will not exist; use `RestTemplate` or `WebClient` as appropriate for your version.
 
-Quy tắc thực hành: inject builder được Boot quản lý ở cấu hình bean; tạo client một lần; inject client đó vào service bằng constructor. Không tạo client mới cho từng request.
+Best practice: inject the Boot-managed builder in configuration classes, build the client once as a bean, and inject that client into services via constructor injection. Do not build a new client per request.
 
-## 4. Dùng RestTemplateBuilder để tạo RestTemplate đã instrument
+## 4. Using RestTemplateBuilder to Create an Instrumented RestTemplate
 
-Ví dụ cấu hình client gọi inventory-service:
+Example configuring a client calling `inventory-service`:
 
 ```java
 import org.springframework.boot.web.client.RestTemplateBuilder;
@@ -76,9 +76,9 @@ public class HttpClientConfiguration {
 }
 ```
 
-`RestTemplateBuilder` được inject từ Spring Boot. Builder này có thể mang theo customizer do Boot cấu hình, bao gồm tích hợp observation cho client metrics. Bean `inventoryRestTemplate` được tạo một lần và dùng lại.
+`RestTemplateBuilder` is injected by Spring Boot. This builder carries Boot-configured customizers, including observation integration for client metrics. The `inventoryRestTemplate` bean is created once and reused.
 
-Service nghiệp vụ nhận đúng bean đó:
+The business service receives that bean:
 
 ```java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -101,22 +101,22 @@ public class InventoryClient {
 }
 ```
 
-Khi `findItem()` thực hiện request, instrumentation trên `RestTemplate` có thể ghi nhận observation vào registry. Dùng URI template `/api/items/{itemId}` để metric ghi nhận route dạng ổn định thay vì mỗi item ID tạo một tag value riêng.
+When `findItem()` sends a request, instrumentation on `RestTemplate` records the observation into the registry. Pass the URI template `/api/items/{itemId}` so metrics record a stable route instead of generating a separate tag value for every item ID.
 
-### 4.1. Tránh tạo RestTemplate bằng constructor trực tiếp
+### 4.1. Avoid Creating RestTemplate Directly with the Constructor
 
-Đoạn code sau không đi qua builder do Spring Boot cấu hình:
+The following code bypasses the Spring Boot-configured builder:
 
 ```java
-// Không nên dùng nếu cần các customizer/observation do Spring Boot cung cấp.
+// Avoid this if you rely on Spring Boot customizers/observations.
 RestTemplate restTemplate = new RestTemplate();
 ```
 
-Client vẫn gửi request bình thường, nhưng có thể thiếu instrumentation mà builder tự động cung cấp. Nếu buộc phải tự tạo client, cần cấu hình observation tương ứng một cách tường minh và kiểm thử rằng request thực sự tạo meter.
+The client still sends requests normally, yet it will lack the instrumentation automatically applied by the builder. If you must instantiate a client manually, explicitly configure its observation registry and test that requests actually generate meters.
 
-## 5. Dùng WebClient.Builder để tạo WebClient đã instrument
+## 5. Using WebClient.Builder to Create an Instrumented WebClient
 
-Với ứng dụng reactive hoặc cần non-blocking I/O, inject `WebClient.Builder` do Spring Boot cung cấp:
+For reactive applications or non-blocking I/O, inject the `WebClient.Builder` managed by Spring Boot:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -134,7 +134,7 @@ public class ReactiveHttpClientConfiguration {
 }
 ```
 
-Sau đó inject bean `WebClient` vào client adapter:
+Then inject the `WebClient` bean into the client adapter:
 
 ```java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -160,13 +160,13 @@ public class ReactiveInventoryClient {
 }
 ```
 
-`WebClient.Builder` do Boot quản lý có thể được cấu hình với observation registry và customizer cần thiết. Không thay bằng `WebClient.create()` nếu muốn giữ cấu hình tự động đó.
+The Boot-managed `WebClient.Builder` is preconfigured with the observation registry and required customizers. Do not replace it with `WebClient.create()` if you rely on that auto-configuration.
 
-Với WebClient, request được thực thi khi reactive publisher được subscribe. Vì vậy, khi kiểm thử metrics, cần subscribe hoặc dùng cơ chế kiểm thử reactive như `StepVerifier`; chỉ tạo `Mono` mà không subscribe thì request có thể chưa được gửi và timer chưa được ghi nhận.
+With `WebClient`, requests execute only when the reactive publisher is subscribed to. Consequently, when testing metrics, subscribe or use a reactive test utility such as `StepVerifier`; merely constructing a `Mono` without subscribing will not send the request or record the timer.
 
-## 6. Dùng RestClient.Builder trên Spring Boot 3.2+
+## 6. Using RestClient.Builder on Spring Boot 3.2+
 
-`RestClient` là API đồng bộ hiện đại trong Spring Framework 6.1. Trên Spring Boot 3.2 trở lên, có thể inject builder được Boot auto-configure:
+`RestClient` is the modern synchronous HTTP client API in Spring Framework 6.1. On Spring Boot 3.2 and later, inject the Boot auto-configured builder:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -184,7 +184,7 @@ public class RestClientConfiguration {
 }
 ```
 
-Sử dụng bean đã tạo:
+Use the created bean:
 
 ```java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -209,13 +209,13 @@ public class PaymentClient {
 }
 ```
 
-Khi dùng builder từ context, các customizer observation của Boot có thể được áp dụng cho RestClient. Nếu dự án tự khởi tạo builder hoặc client, hãy xác minh observation registry đã được gắn.
+Using the builder from the context applies Boot's observation customizers to `RestClient`. If your project constructs builders or clients manually, verify that the observation registry is attached.
 
-## 7. Chọn đúng đối tượng đã được instrument trong ứng dụng
+## 7. Selecting the Right Instrumented Client in the Application
 
-Một ứng dụng có thể có nhiều HTTP client: client cho inventory, payment, identity hoặc một đối tác bên ngoài. Hãy tạo từng bean client từ builder được Boot quản lý và đặt tên bean rõ ràng.
+An application may talk to multiple HTTP services: inventory, payment, identity, or external partners. Build each client bean from a Boot-managed builder with a clear bean name.
 
-Ví dụ với hai `RestTemplate`:
+Example with two `RestTemplate` beans:
 
 ```java
 @Configuration
@@ -232,28 +232,28 @@ public class ExternalClientsConfiguration {
 }
 ```
 
-Service cần gọi inventory phải inject `@Qualifier("inventoryRestTemplate")`; service gọi payment inject `@Qualifier("paymentRestTemplate")`. Như vậy, mỗi client có cấu hình base URL, timeout, authentication và instrumentation rõ ràng.
+The service calling inventory must inject `@Qualifier("inventoryRestTemplate")`; the service calling payment injects `@Qualifier("paymentRestTemplate")`. This gives each client explicit base URL, timeout, authentication, and instrumentation settings.
 
-Không inject `RestTemplateBuilder` vào mọi service rồi build client mới theo từng request. Builder thuộc lớp cấu hình; client đã build thuộc lớp sử dụng và nên được tái sử dụng.
+Do not inject `RestTemplateBuilder` into every service and build a new client per request. Builders belong in the configuration layer; built clients belong in the service layer and should be reused.
 
-### 7.1. Đừng nhầm builder đã instrument với client tự tạo
+### 7.1. Do not confuse instrumented builders with manually constructed clients
 
-| Cách lấy client | Có thể nhận customizer của Spring Boot? | Khuyến nghị |
+| How Client Is Obtained | Receives Spring Boot Customizers? | Recommendation |
 | --- | --- | --- |
-| Inject `RestTemplateBuilder`, rồi `build()` | Có | Dùng cho RestTemplate trong Spring Boot. |
-| Inject `WebClient.Builder`, rồi `build()` | Có | Dùng cho WebClient trong Spring Boot. |
-| Inject `RestClient.Builder`, rồi `build()` | Có, trên Boot hỗ trợ RestClient | Dùng cho RestClient trên Boot 3.2+. |
-| `new RestTemplate()` | Không qua Boot builder | Chỉ dùng khi tự cấu hình observation có chủ đích. |
-| `WebClient.create()` | Không qua Boot builder | Tránh nếu dựa vào Boot auto instrumentation. |
-| Tự `WebClient.builder()` hoặc `RestClient.builder()` | Không mặc nhiên nhận customizer của Boot | Phải cấu hình observation rõ ràng. |
+| Inject `RestTemplateBuilder`, then `build()` | Yes | Use for `RestTemplate` in Spring Boot. |
+| Inject `WebClient.Builder`, then `build()` | Yes | Use for `WebClient` in Spring Boot. |
+| Inject `RestClient.Builder`, then `build()` | Yes, on Boot versions supporting `RestClient` | Use for `RestClient` on Boot 3.2+. |
+| `new RestTemplate()` | Bypasses Boot builder | Use only when intentionally configuring observations yourself. |
+| `WebClient.create()` | Bypasses Boot builder | Avoid when relying on Boot auto-instrumentation. |
+| Self-created `WebClient.builder()` or `RestClient.builder()` | Does not automatically receive Boot customizers | Must configure observations explicitly. |
 
-Một client có thể vẫn hoạt động mà không có metrics. Vì vậy, việc gọi API thành công không chứng minh client đã được instrument.
+A client can function normally without emitting metrics. Therefore, a successful API call does not prove the client is instrumented.
 
-## 8. ObservationRegistry và cấu hình client thủ công
+## 8. ObservationRegistry and Manual Client Configuration
 
-Spring Framework sử dụng Observation API để tạo observation cho HTTP client. Spring Boot kết nối observation với Micrometer metrics khi có cấu hình phù hợp.
+Spring Framework uses the Observation API to instrument HTTP clients. Spring Boot bridges observations to Micrometer metrics when properly configured.
 
-Nếu tạo client ngoài các builder do Boot quản lý, cần thiết lập observation registry hoặc instrumentation tương ứng theo API và phiên bản framework. Ví dụ với `RestTemplate` trong Spring Framework 6:
+If you instantiate clients outside Boot-managed builders, configure the observation registry or corresponding instrumentation according to your framework version and API. Example for `RestTemplate` in Spring Framework 6:
 
 ```java
 import io.micrometer.observation.ObservationRegistry;
@@ -263,7 +263,7 @@ RestTemplate restTemplate = new RestTemplate();
 restTemplate.setObservationRegistry(observationRegistry);
 ```
 
-Với `WebClient`, builder hỗ trợ cấu hình observation registry:
+With `WebClient`, the builder supports configuring an observation registry:
 
 ```java
 WebClient webClient = WebClient.builder()
@@ -272,30 +272,30 @@ WebClient webClient = WebClient.builder()
         .build();
 ```
 
-Đối với `RestClient`, API builder cũng hỗ trợ cấu hình observation registry trong các phiên bản Spring Framework có hỗ trợ. Tên API và khả năng cấu hình cần được kiểm tra theo phiên bản cụ thể.
+For `RestClient`, the builder API also supports setting an observation registry in supported Spring Framework versions. Verify exact method names and capabilities against your specific version.
 
-Gắn `ObservationRegistry` cho phép framework phát observation. Để có metric trong registry, ứng dụng còn cần observation handler/bridge phù hợp, thường được Spring Boot cấu hình khi Actuator và Micrometer được tích hợp. Nếu tự cấu hình hoàn toàn, hãy xác minh cả observation handler lẫn meter registry; chỉ gắn một registry rỗng không tự tạo metric backend.
+Attaching an `ObservationRegistry` allows the framework to emit observations. To turn those into metrics in `MeterRegistry`, the application also needs the appropriate observation handler/bridge, typically auto-configured by Spring Boot when Actuator and Micrometer are present. If configuring everything manually, verify both the observation handler and meter registry; attaching an empty registry alone will not generate backend metrics.
 
-## 9. Tên metric và các tag HTTP client
+## 9. HTTP Client Metric Names and Tags
 
-Metric client phổ biến là `http.client.requests`. Đây thường là timer, với các chiều phân loại có thể bao gồm:
+The standard client metric is `http.client.requests`. This is typically a timer with dimensions such as:
 
-| Tag/convention | Ý nghĩa | Ví dụ |
+| Tag/Convention | Meaning | Example |
 | --- | --- | --- |
-| `clientName` hoặc `client.name` | Tên host/service đích theo convention | `inventory-service` |
+| `clientName` or `client.name` | Target host/service name per convention | `inventory-service` |
 | `method` | HTTP method | `GET`, `POST` |
-| `uri` | URI template hoặc route đã chuẩn hóa | `/api/items/{itemId}` |
+| `uri` | Normalized URI template or route | `/api/items/{itemId}` |
 | `status` | HTTP response status | `200`, `404`, `503` |
-| `outcome` | Nhóm kết quả | `SUCCESS`, `CLIENT_ERROR`, `SERVER_ERROR` |
-| `error` | Loại lỗi nếu request thất bại | Tên class exception hoặc giá trị quy ước |
+| `outcome` | Outcome group | `SUCCESS`, `CLIENT_ERROR`, `SERVER_ERROR` |
+| `error` | Error type if request failed | Exception class name or convention value |
 
-Tag key và tập tag có thể thay đổi theo phiên bản Spring Boot, Spring Framework và convention. Hãy xem `/actuator/metrics/http.client.requests` hoặc observation thực tế trong registry để xác nhận tag được xuất.
+Exact tag keys and tag sets can vary across Spring Boot, Spring Framework, and convention versions. Inspect `/actuator/metrics/http.client.requests` or actual observations in the registry to confirm emitted tags.
 
-### 9.1. Dùng URI template để tránh cardinality cao
+### 9.1. Use URI templates to avoid high cardinality
 
-Đây là điểm đặc biệt quan trọng với client metrics. Nếu gọi URL đã chứa ID động và instrumentation không nhận được template, mỗi ID có thể trở thành một URI tag khác nhau.
+This is especially critical for client metrics. If you call a URL with an embedded dynamic ID and instrumentation receives no template, every ID can become a distinct `uri` tag value.
 
-Nên dùng template:
+Use templates instead:
 
 ```java
 restTemplate.getForObject(
@@ -304,7 +304,7 @@ restTemplate.getForObject(
         itemId);
 ```
 
-Hoặc với WebClient:
+Or with `WebClient`:
 
 ```java
 webClient.get()
@@ -313,41 +313,41 @@ webClient.get()
         .bodyToMono(InventoryItem.class);
 ```
 
-Tránh tạo URL dạng `/api/items/` nối với từng item ID rồi dùng nó làm tag. Không đưa query string chứa search term, email hoặc token vào tag metric.
+Avoid concatenating `/api/items/` with individual item IDs and passing the literal string. Never let query strings containing search terms, emails, or tokens end up in metric tags.
 
-### 9.2. Client name phải ổn định
+### 9.2. Client name must remain stable
 
-Client name nên đại diện cho dịch vụ đích hoặc host ổn định. Tránh dùng URL đầy đủ gồm query string, request ID hoặc tenant ID làm client name. Nếu nhiều endpoint thuộc cùng một dependency, nên thống nhất cách phân nhóm để dashboard không bị chia thành quá nhiều series.
+`clientName` should represent a stable target service or host. Avoid using full URLs with query strings, request IDs, or tenant IDs as client names. When multiple endpoints belong to the same dependency, keep grouping consistent so dashboards are not fragmented into excessive series.
 
-## 10. Đọc client metrics qua Actuator
+## 10. Inspecting Client Metrics via Actuator
 
-Khi Actuator metrics endpoint đã được expose, có thể kiểm tra meter:
+Once the Actuator metrics endpoint is exposed, you can inspect the meter:
 
 ```bash
 curl.exe "http://localhost:8080/actuator/metrics/http.client.requests"
 ```
 
-Response có thể chứa `COUNT`, `TOTAL_TIME`, `MAX` cùng `availableTags`. Dùng tag để lọc một client hoặc method cụ thể. Ví dụ minh họa:
+The response may include `COUNT`, `TOTAL_TIME`, `MAX`, and `availableTags`. Filter using tags to isolate a specific client or method. Example:
 
 ```bash
 curl.exe "http://localhost:8080/actuator/metrics/http.client.requests?tag=method:GET"
 ```
 
-Nếu convention của phiên bản đang dùng có tag `clientName`, có thể lọc theo client:
+If your version's convention emits a `clientName` tag, you can filter by client:
 
 ```bash
 curl.exe "http://localhost:8080/actuator/metrics/http.client.requests?tag=clientName:inventory-service"
 ```
 
-Hãy dùng đúng tag key/value trong `availableTags`. Không giả định mọi phiên bản đều dùng chính xác `clientName`; một số convention hoặc lớp export có thể biểu diễn tên key khác.
+Use the exact tag keys and values reported in `availableTags`. Do not assume every version uses `clientName` verbatim; conventions or exporters may format keys differently.
 
-Actuator endpoint trả snapshot hiện tại. Để xem xu hướng độ trễ, rate và percentile theo thời gian, hãy export đến Prometheus hoặc backend phù hợp.
+The Actuator endpoint returns a current snapshot. To observe latency trends, rates, and percentiles over time, export to Prometheus or another time-series backend.
 
-## 11. Kiểm thử HTTP client có instrumentation
+## 11. Testing Instrumented HTTP Clients
 
-Kiểm thử cần xác minh cả request được gửi và meter được cập nhật. Với `RestTemplate`, có thể tạo test Spring context để nhận bean được build từ `RestTemplateBuilder`, dùng `MockRestServiceServer` giả lập server và đọc `MeterRegistry` sau request.
+Tests should verify both that the request was executed and that the meter was updated. For `RestTemplate`, create a Spring test context that injects the bean built from `RestTemplateBuilder`, use `MockRestServiceServer` to stub the server, and inspect `MeterRegistry` afterward.
 
-Ví dụ cấu trúc test:
+Example test structure:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -390,47 +390,47 @@ class InventoryClientMetricsTest {
 }
 ```
 
-Test này minh họa cách kiểm tra client được inject từ context và meter client request được đăng ký. Tên bean, URL và response DTO cần khớp cấu hình của ứng dụng thực tế. Nếu registry hoặc observation handler được cấu hình khác, cần kiểm tra tag và count cụ thể thay vì chỉ kiểm tra meter tồn tại.
+This test demonstrates verifying a context-injected client and checking that the client request meter is registered. Bean names, URLs, and response DTOs should match your application's actual setup. If registries or observation handlers are customized, assert specific tags and counts rather than merely checking meter presence.
 
-Với WebClient, hãy dùng `WebTestClient` hoặc mock exchange function phù hợp và subscribe publisher. Nếu không subscribe, request có thể chưa chạy nên không có observation để ghi nhận.
+With `WebClient`, use `WebTestClient` or an appropriate mock exchange function, and subscribe to the publisher. Without subscribing, the request will not run and no observation will be recorded.
 
-## 12. Các nguyên nhân khiến HTTP client metrics không xuất hiện
+## 12. Reasons HTTP Client Metrics May Not Appear
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | What to Check |
 | --- | --- | --- |
-| Request chạy nhưng không có `http.client.requests` | Client được tạo thủ công, không qua builder đã instrument | Kiểm tra bean có được tạo từ builder Boot inject hay không. |
-| Chỉ có server metrics | Server observation hoạt động nhưng client observation chưa được cấu hình | Kiểm tra HTTP client builder và observation registry. |
-| Metric có nhưng thiếu client name | Host không được nhận diện hoặc convention khác | Xem `availableTags` và convention của phiên bản. |
-| Có quá nhiều URI tag | Dùng URL động thay cho URI template | Dùng placeholder `{id}` và truyền biến riêng. |
-| Request lỗi không thấy status | Kết nối thất bại trước khi nhận response | Xem tag `error` và cách exception được ghi nhận. |
-| WebClient không có metric trong test | Publisher chưa được subscribe | Dùng `StepVerifier` hoặc block trong test đồng bộ có kiểm soát. |
-| Chỉ thấy metric sau request đầu tiên | Meter được đăng ký lazy khi client call xảy ra | Thực hiện request thử rồi truy vấn endpoint. |
-| Client tùy chỉnh không có observation | Tự thay HTTP connector hoặc bỏ qua customizer | Xác minh connector hỗ trợ observation và cấu hình handler. |
+| Requests succeed but `http.client.requests` is missing | Client instantiated manually instead of via instrumented builder | Check whether the bean is built from a Boot-injected builder. |
+| Only server metrics appear | Server observation works, but client observation is unconfigured | Inspect HTTP client builder and observation registry. |
+| Metric exists but lacks client name | Host unrecognized or different convention | Check `availableTags` and your version's convention. |
+| Excessive URI tag values | Dynamic URLs passed instead of URI templates | Use `{id}` placeholders and pass variables separately. |
+| Failed requests show no status | Connection failed before receiving a response | Check the `error` tag and how exceptions are recorded. |
+| `WebClient` produces no metrics in tests | Publisher was never subscribed to | Use `StepVerifier` or controlled blocking in tests. |
+| Metric appears only after first request | Meter is registered lazily on first client call | Send a test request, then query the endpoint. |
+| Custom client lacks observations | Custom HTTP connector replaced or bypassed customizers | Verify connector supports observations and configure handlers. |
 
-## 13. Những lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-- **Tạo `RestTemplate` bằng `new` rồi kỳ vọng Boot tự instrument:** object không đi qua builder customizer.
-- **Gọi `WebClient.create()` trong service:** bỏ qua builder được Boot cấu hình.
-- **Build client trong mỗi request:** tạo thêm object và bỏ qua mô hình tái sử dụng client.
-- **Inject nhầm bean khi có nhiều client:** request đi đến dependency khác với client đang được kiểm tra.
-- **Dùng URL đầy đủ có ID động:** làm URI tag tăng cardinality.
-- **Nhầm `http.server.requests` với `http.client.requests`:** hai metric đo hai hướng lưu lượng khác nhau.
-- **Giả định tag name giống nhau ở mọi version:** convention có thể thay đổi.
-- **Chỉ kiểm tra request thành công:** bỏ qua timeout, connection error và response 4xx/5xx.
-- **Cho rằng có metric là có lịch sử:** cần registry export và backend lưu time series để phân tích theo thời gian.
+- **Creating `RestTemplate` with `new` and expecting Boot auto-instrumentation:** the instance bypasses builder customizers.
+- **Calling `WebClient.create()` inside services:** bypasses the Boot-configured builder.
+- **Building a new client on every request:** allocates extra objects and breaks the reusable client pattern.
+- **Injecting the wrong bean when multiple clients exist:** calls route to a different dependency than the one being inspected.
+- **Passing full URLs with dynamic IDs:** explodes `uri` tag cardinality.
+- **Confusing `http.server.requests` with `http.client.requests`:** the two meters measure opposite traffic directions.
+- **Assuming tag names stay identical across all versions:** conventions evolve.
+- **Testing only 2xx requests:** overlooks timeouts, connection failures, and 4xx/5xx responses.
+- **Assuming having a metric means having historical data:** you need a registry exporter and time-series backend to analyze over time.
 
-## 14. Checklist chọn và sử dụng HTTP client đã instrument
+## 14. Checklist for Choosing and Using Instrumented HTTP Clients
 
-- [ ] Xác định đang cần đo request đi vào hay request đi ra.
-- [ ] Dùng `RestTemplateBuilder`, `WebClient.Builder` hoặc `RestClient.Builder` do Spring Boot inject.
-- [ ] Tạo client thành bean và tái sử dụng bằng constructor injection.
-- [ ] Dùng `@Qualifier` khi ứng dụng có nhiều client cùng loại.
-- [ ] Không tạo client bằng constructor hoặc static factory nếu cần Boot auto instrumentation mà chưa cấu hình bổ sung.
-- [ ] Bảo đảm Actuator/Micrometer observation và registry được cấu hình.
-- [ ] Dùng URI template để giới hạn cardinality.
-- [ ] Xác minh tag thực tế qua `/actuator/metrics/http.client.requests`.
-- [ ] Kiểm thử request thành công, response lỗi và lỗi kết nối.
-- [ ] Với WebClient, bảo đảm reactive publisher được subscribe.
-- [ ] Phân biệt client metrics với server metrics và backend history.
+- [ ] Determine whether you need to measure inbound or outbound requests.
+- [ ] Inject `RestTemplateBuilder`, `WebClient.Builder`, or `RestClient.Builder` provided by Spring Boot.
+- [ ] Build each client as a bean and reuse it via constructor injection.
+- [ ] Use `@Qualifier` when the application defines multiple clients of the same type.
+- [ ] Avoid constructors or static factories if relying on Boot auto-instrumentation without manual configuration.
+- [ ] Ensure Actuator/Micrometer observation support and a registry are configured.
+- [ ] Use URI templates to bound cardinality.
+- [ ] Verify actual tags via `/actuator/metrics/http.client.requests`.
+- [ ] Test successful calls, error responses, and connection failures.
+- [ ] With `WebClient`, ensure reactive publishers are subscribed to.
+- [ ] Distinguish client metrics from server metrics and backend retention.
 
-HTTP client metrics chỉ xuất hiện khi request đi qua một client có instrumentation và observation được kết nối với Micrometer registry. Trong Spring Boot, hãy chọn builder được inject từ application context, tạo bean client dùng chung và inject đúng bean vào service. Kết hợp URI template, tag có cardinality thấp và kiểm thử request thực tế để số liệu phản ánh đúng dependency mà ứng dụng đang gọi.
+HTTP client metrics appear only when outbound calls pass through an instrumented client whose observations feed into a Micrometer registry. In Spring Boot, inject context-managed builders, expose shared client beans, and inject the right bean into services. Pair URI templates, low-cardinality tags, and tests exercising real calls so telemetry accurately reflects the external dependencies your application calls.

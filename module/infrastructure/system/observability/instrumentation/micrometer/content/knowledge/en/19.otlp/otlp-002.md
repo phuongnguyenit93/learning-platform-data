@@ -1,53 +1,53 @@
-# Cấu hình endpoint, chu kỳ gửi và thông tin xác thực
+# Configuring Endpoints, Publish Intervals, and Authentication Credentials
 
-Micrometer có thể xuất metrics từ ứng dụng Java qua OpenTelemetry Protocol (OTLP) đến OpenTelemetry Collector hoặc một backend hỗ trợ OTLP. Khi cấu hình đường gửi, cần xác định đúng endpoint nhận metrics, giao thức truyền, chu kỳ publish và thông tin xác thực. Một cấu hình sai path hoặc nhầm cổng HTTP với gRPC có thể khiến ứng dụng vẫn chạy nhưng metrics không đến được collector.
+Micrometer can export metrics from a Java application over the OpenTelemetry Protocol (OTLP) to the OpenTelemetry Collector or an OTLP-capable backend. When configuring the export path, you need to specify the correct metrics receiving endpoint, transport protocol, publish interval, and authentication credentials. A wrong path or confusing HTTP and gRPC ports can leave the application running while metrics never reach the collector.
 
-Với registry OTLP của Micrometer, ứng dụng thường gửi metrics theo chu kỳ bằng OTLP/HTTP với Protobuf. Endpoint HTTP mặc định thường dùng cổng 4318 và path /v1/metrics. Cổng 4317 thường dành cho OTLP/gRPC; không thể chỉ đổi số cổng để biến một endpoint gRPC thành endpoint HTTP.
+With Micrometer's OTLP registry, the application typically sends metrics periodically over OTLP/HTTP with Protobuf. The default HTTP endpoint usually uses port 4318 and path /v1/metrics. Port 4317 is typically reserved for OTLP/gRPC; you cannot simply change the port number to turn a gRPC endpoint into an HTTP endpoint.
 
-## 1. Luồng gửi metrics qua OTLP
+## 1. Metrics Export Flow over OTLP
 
-Luồng cơ bản gồm các thành phần:
+The basic flow consists of the following components:
 
 ~~~mermaid
 flowchart LR
-    A["Ứng dụng Java"] --> B["Micrometer MeterRegistry"]
+    A["Java Application"] --> B["Micrometer MeterRegistry"]
     B --> C["OTLP Registry"]
     C -->|"OTLP/HTTP Protobuf"| D["OpenTelemetry Collector"]
-    D --> E["Backend metrics"]
+    D --> E["Metrics Backend"]
     E --> F["Dashboard / Alert"]
 ~~~
 
-Mã nghiệp vụ ghi nhận Counter, Gauge, Timer hoặc DistributionSummary vào MeterRegistry. OTLP registry thu thập các meter theo chu kỳ, chuyển đổi chúng sang OTLP metrics data model và gửi HTTP request đến receiver. Collector tiếp nhận, có thể xử lý hoặc enrich dữ liệu rồi chuyển đến backend qua exporter tương ứng.
+Business code records Counter, Gauge, Timer, or DistributionSummary measurements into MeterRegistry. The OTLP registry collects meters periodically, converts them to the OTLP metrics data model, and sends HTTP requests to the receiver. The Collector receives them, can process or enrich the data, and forwards them to the backend via the configured exporter.
 
-Collector giúp tách ứng dụng khỏi backend cuối cùng. Ứng dụng chỉ cần biết endpoint OTLP của collector; collector chịu trách nhiệm định tuyến, batch, retry hoặc chuyển đổi theo cấu hình pipeline của nó.
+The Collector decouples the application from the final backend. The application only needs to know the collector's OTLP endpoint; the collector handles routing, batching, retries, or transformations according to its pipeline configuration.
 
-## 2. Chọn đúng giao thức và endpoint
+## 2. Choosing the Right Protocol and Endpoint
 
-OpenTelemetry Collector thường có hai cổng mặc định:
+The OpenTelemetry Collector typically has two default ports:
 
-| Giao thức | Cổng mặc định | Endpoint metrics |
+| Protocol | Default port | Metrics endpoint |
 | --- | ---: | --- |
-| OTLP/gRPC | 4317 | Endpoint gRPC của receiver |
+| OTLP/gRPC | 4317 | Receiver's gRPC endpoint |
 | OTLP/HTTP | 4318 | /v1/metrics |
 
-Micrometer OTLP registry sử dụng OTLP/HTTP. Vì vậy, endpoint thường có dạng:
+The Micrometer OTLP registry uses OTLP/HTTP. Therefore, the endpoint typically looks like:
 
 ~~~text
 http://otel-collector:4318/v1/metrics
 ~~~
 
-Trong đó:
+Where:
 
-- Scheme http hoặc https xác định transport.
-- Host là tên DNS hoặc địa chỉ của collector mà ứng dụng có thể truy cập.
-- Port là cổng HTTP receiver.
-- Path /v1/metrics là đường nhận metrics của OTLP/HTTP.
+- The http or https scheme determines the transport.
+- Host is the DNS name or address of the collector reachable by the application.
+- Port is the HTTP receiver port.
+- Path /v1/metrics is the OTLP/HTTP metrics receiving path.
 
-Không cấu hình URL gốc của collector nếu registry yêu cầu URL đầy đủ đến endpoint metrics. Ví dụ, http://otel-collector:4318 có thể thiếu path /v1/metrics. Hãy kiểm tra tài liệu của phiên bản Micrometer đang dùng để xác nhận cách property url được diễn giải.
+Do not configure the collector's root URL if the registry requires the full path to the metrics endpoint. For example, http://otel-collector:4318 may be missing the /v1/metrics path. Check the documentation for the Micrometer version in use to confirm how the url property is interpreted.
 
-### Cấu hình receiver trong OpenTelemetry Collector
+### Configuring the Receiver in the OpenTelemetry Collector
 
-Ví dụ cấu hình Collector bật receiver OTLP qua HTTP:
+Example Collector configuration enabling the OTLP receiver over HTTP:
 
 ~~~yaml
 receivers:
@@ -67,13 +67,13 @@ service:
       exporters: [debug]
 ~~~
 
-Receiver lắng nghe trên cổng 4318 và pipeline metrics chuyển dữ liệu nhận được sang exporter debug để kiểm tra. Trong production, thay hoặc bổ sung exporter phù hợp với backend, đồng thời cấu hình xác thực và TLS ở vị trí phù hợp với kiến trúc triển khai.
+The receiver listens on port 4318 and the metrics pipeline forwards received data to the debug exporter for inspection. In production, replace or supplement it with an exporter suitable for your backend, and configure authentication and TLS in the places appropriate for your deployment architecture.
 
-Nếu collector chạy trong container hoặc Kubernetes, host mà ứng dụng dùng phải là DNS/service name có thể phân giải từ network namespace của ứng dụng. localhost chỉ trỏ đến chính container hoặc pod hiện tại, không tự động trỏ đến collector ở container khác.
+If the collector runs in a container or Kubernetes, the host used by the application must be a DNS/service name resolvable from the application's network namespace. localhost only points to the current container or pod itself and does not automatically point to a collector in another container.
 
-## 3. Thêm dependency OTLP registry
+## 3. Adding the OTLP Registry Dependency
 
-Với Spring Boot, thường thêm Actuator và OTLP registry:
+With Spring Boot, you typically add Actuator and the OTLP registry:
 
 ~~~kotlin
 dependencies {
@@ -82,9 +82,9 @@ dependencies {
 }
 ~~~
 
-Spring Boot BOM nên quản lý phiên bản Micrometer để các module có phiên bản tương thích. Không override riêng micrometer-registry-otlp mà không kiểm tra các module Micrometer còn lại.
+The Spring Boot BOM should manage Micrometer versions so that modules share compatible versions. Do not override micrometer-registry-otlp alone without checking the rest of the Micrometer modules.
 
-Khi dependency có mặt và metrics export được bật, Spring Boot auto-configuration tạo registry phù hợp. Các service tiếp tục inject MeterRegistry như khi dùng registry khác:
+When the dependency is present and metrics export is enabled, Spring Boot auto-configuration creates the appropriate registry. Services continue to inject MeterRegistry just as when using other registries:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -108,11 +108,11 @@ public class OrderMetrics {
 }
 ~~~
 
-Mã nghiệp vụ không cần tự gửi HTTP request đến collector. Registry chịu trách nhiệm export metrics theo cấu hình.
+Business code does not need to send HTTP requests to the collector itself. The registry is responsible for exporting metrics according to configuration.
 
-## 4. Cấu hình endpoint và chu kỳ gửi trong Spring Boot
+## 4. Configuring Endpoint and Publish Interval in Spring Boot
 
-Có thể cấu hình OTLP metrics exporter trong application.yml:
+You can configure the OTLP metrics exporter in application.yml:
 
 ~~~yaml
 management:
@@ -127,48 +127,48 @@ management:
         batch-size: 10000
 ~~~
 
-Ý nghĩa các thuộc tính:
+Meaning of the properties:
 
-| Thuộc tính | Vai trò |
+| Property | Role |
 | --- | --- |
-| enabled | Bật hoặc tắt export metrics OTLP |
-| url | Endpoint OTLP/HTTP nhận metrics |
-| step | Khoảng thời gian giữa các lần publish |
-| connect-timeout | Thời gian tối đa chờ thiết lập kết nối |
-| read-timeout | Thời gian tối đa chờ phản hồi |
-| batch-size | Giới hạn số lượng meter được gom trong một batch theo cấu hình registry |
+| enabled | Enables or disables OTLP metrics export |
+| url | OTLP/HTTP endpoint receiving metrics |
+| step | Time interval between publishes |
+| connect-timeout | Maximum time to wait to establish a connection |
+| read-timeout | Maximum time to wait for a response |
+| batch-size | Maximum number of meters grouped into one batch per registry configuration |
 
-Tên property và giá trị mặc định có thể thay đổi theo phiên bản Spring Boot/Micrometer. Hãy đối chiếu metadata cấu hình của đúng phiên bản dependency mà dự án đang sử dụng trước khi triển khai.
+Property names and default values may change across Spring Boot/Micrometer versions. Verify the configuration metadata for the exact dependency version your project uses before deploying.
 
-### Chu kỳ step khác scrape interval
+### Step Interval vs. Scrape Interval
 
-Với OTLP push, ứng dụng chủ động publish metrics theo step. Step 30 giây có nghĩa registry gửi theo chu kỳ xấp xỉ 30 giây; nó không phải chu kỳ Prometheus scrape.
+With OTLP push, the application actively publishes metrics per step. A 30-second step means the registry sends on an approximate 30-second cycle; it is not a Prometheus scrape interval.
 
-| Step | Tác động thường gặp |
+| Step | Common impact |
 | --- | --- |
-| Ngắn, ví dụ 10–15 giây | Dữ liệu đến backend nhanh hơn, số lần gửi và overhead mạng tăng |
-| Trung bình, ví dụ 30–60 giây | Cân bằng giữa độ trễ cập nhật và chi phí export |
-| Dài, ví dụ vài phút | Ít request hơn nhưng dashboard và cảnh báo cập nhật chậm hơn |
+| Short, e.g. 10–15 seconds | Data reaches the backend faster; send frequency and network overhead increase |
+| Medium, e.g. 30–60 seconds | Balances data freshness latency and export cost |
+| Long, e.g. several minutes | Fewer requests, but dashboards and alerts update more slowly |
 
-Chọn step dựa trên nhu cầu phát hiện sự cố, lưu lượng metrics, kích thước payload và năng lực collector. Step ngắn không tự làm dữ liệu chính xác hơn; nó chỉ thay đổi cách chia khoảng export và tần suất gửi.
+Choose the step based on incident detection needs, metric volume, payload size, and collector capacity. A shorter step does not automatically make data more accurate; it only changes how export intervals are divided and how often sends occur.
 
-Step của registry cũng khác cửa sổ truy vấn ở backend. Ví dụ, registry publish mỗi 30 giây nhưng dashboard có thể tính rate hoặc rolling window trong 5 phút.
+The registry step also differs from the query window in the backend. For example, the registry may publish every 30 seconds while a dashboard computes a rate or rolling window over 5 minutes.
 
-## 5. Batch size và giới hạn payload
+## 5. Batch Size and Payload Limits
 
-Registry có thể gom nhiều meter vào một lần gửi. Batch size ảnh hưởng số lượng meter trong một request và kích thước payload:
+The registry can group multiple meters into a single send. Batch size affects how many meters are in one request and the payload size:
 
-- Batch quá lớn có thể tạo request nặng, tăng bộ nhớ tạm và thời gian xử lý ở collector.
-- Batch quá nhỏ có thể làm tăng số request, overhead HTTP và số lần xử lý ở collector.
-- Số meter thực tế còn phụ thuộc tags, histogram buckets, resource attributes và số lượng series được export.
+- Too large a batch can create heavy requests, increasing temporary memory usage and processing time at the collector.
+- Too small a batch can increase the number of requests, HTTP overhead, and processing invocations at the collector.
+- The actual number of meters also depends on tags, histogram buckets, resource attributes, and the number of exported series.
 
-Không nên chọn batch size chỉ theo tổng số meter trong ứng dụng. Hãy quan sát kích thước request, thời gian phản hồi, số lỗi từ collector và tài nguyên của ứng dụng. Nếu registry/phiên bản đang dùng không cung cấp property batch-size, không tự thêm property ngoài hợp đồng cấu hình; hãy kiểm tra khả năng của exporter cụ thể.
+Do not choose batch size based solely on the total number of meters in the application. Observe request sizes, response times, errors from the collector, and application resources. If the registry/version in use does not provide a batch-size property, do not invent properties outside the configuration contract; check the capabilities of the specific exporter.
 
-## 6. Thông tin xác thực qua HTTP headers
+## 6. Authentication Credentials via HTTP Headers
 
-Collector hoặc gateway có thể yêu cầu API key, bearer token hoặc một header tùy chỉnh. OTLP HTTP hỗ trợ gửi headers cùng request. Micrometer/Spring Boot có thể cấu hình map headers theo phiên bản đang sử dụng.
+A collector or gateway may require an API key, bearer token, or custom header. OTLP HTTP supports sending headers with requests. Micrometer/Spring Boot can configure a headers map depending on the version in use.
 
-Ví dụ với bearer token:
+Example with a bearer token:
 
 ~~~yaml
 management:
@@ -180,7 +180,7 @@ management:
           authorization: Bearer ${OTLP_METRICS_TOKEN}
 ~~~
 
-Ví dụ với API key:
+Example with an API key:
 
 ~~~yaml
 management:
@@ -191,22 +191,22 @@ management:
           x-api-key: ${OTLP_METRICS_API_KEY}
 ~~~
 
-Tên header, cách binding map và placeholder cần được kiểm tra theo phiên bản Spring Boot/Micrometer. Gateway có thể yêu cầu tên header khác hoặc token theo định dạng riêng. Không gửi cả bearer token và API key nếu server không yêu cầu.
+Header names, map binding syntax, and placeholders must be verified against the Spring Boot/Micrometer version. A gateway may require a different header name or a token in a specific format. Do not send both a bearer token and an API key if the server does not require them.
 
-### Quản lý secret an toàn
+### Managing Secrets Safely
 
-- Không ghi token thật vào application.yml, file build, Docker image hoặc repository.
-- Đọc secret từ biến môi trường, secret manager hoặc cơ chế quản lý cấu hình an toàn của nền tảng.
-- Giới hạn quyền của token chỉ cho phép gửi metrics đến đúng tenant hoặc endpoint.
-- Có quy trình xoay vòng và thu hồi token.
-- Không log header Authorization, API key hoặc toàn bộ cấu hình chứa secret.
-- Không đưa secret vào resource attributes hoặc metric tags.
+- Do not hardcode real tokens in application.yml, build files, Docker images, or repositories.
+- Read secrets from environment variables, a secret manager, or the platform's secure configuration mechanism.
+- Scope token permissions so it can only send metrics to the intended tenant or endpoint.
+- Maintain a process for rotating and revoking tokens.
+- Do not log the Authorization header, API keys, or full configuration dumps containing secrets.
+- Do not put secrets into resource attributes or metric tags.
 
-Placeholder ${OTLP_METRICS_TOKEN} chỉ là ví dụ. Môi trường triển khai phải cung cấp biến đó; nếu không, ứng dụng cần phát hiện cấu hình thiếu ngay khi khởi động thay vì gửi request không xác thực.
+The placeholder ${OTLP_METRICS_TOKEN} is only an example. The deployment environment must provide that variable; otherwise, the application should detect the missing configuration at startup rather than sending unauthenticated requests.
 
-## 7. TLS và bảo vệ đường truyền
+## 7. TLS and Securing Transport
 
-Khi metrics rời khỏi host hoặc cluster, nên dùng HTTPS để bảo vệ dữ liệu trên đường truyền. Ví dụ:
+When metrics leave a host or cluster, use HTTPS to protect data in transit. Example:
 
 ~~~yaml
 management:
@@ -218,15 +218,15 @@ management:
           authorization: Bearer ${OTLP_METRICS_TOKEN}
 ~~~
 
-Ứng dụng cần tin cậy certificate chain của endpoint và kiểm tra hostname đúng. Không tắt xác minh certificate để xử lý lỗi TLS trong production. Nếu collector dùng CA nội bộ, cấu hình trust store hoặc cơ chế trust certificate phù hợp với runtime Java và HTTP client mà registry sử dụng.
+The application must trust the endpoint's certificate chain and verify the hostname properly. Do not disable certificate verification to work around TLS errors in production. If the collector uses an internal CA, configure the trust store or certificate trust mechanism appropriate for the Java runtime and HTTP client used by the registry.
 
-Mutual TLS yêu cầu cả client certificate và private key. Khả năng cấu hình mTLS trực tiếp phụ thuộc phiên bản exporter và HTTP client tích hợp; không giả định các property url/headers đã đủ. Nếu cần mTLS, hãy dùng cơ chế TLS được registry hỗ trợ hoặc đặt OTLP gateway/service mesh ở vị trí có thể quản lý client certificate, đồng thời xác minh end-to-end.
+Mutual TLS requires both a client certificate and a private key. Support for configuring mTLS directly depends on the exporter version and built-in HTTP client; do not assume the url/headers properties are sufficient. If mTLS is required, use the TLS mechanism supported by the registry or place an OTLP gateway/service mesh where it can manage client certificates, and verify end-to-end.
 
-## 8. Resource attributes và metric tags
+## 8. Resource Attributes and Metric Tags
 
-Resource attributes mô tả nguồn phát telemetry, chẳng hạn service name, phiên bản và môi trường. Metric tags mô tả chiều phân tích của từng meter. Hai loại metadata có mục đích khác nhau.
+Resource attributes describe the source emitting telemetry, such as service name, version, and environment. Metric tags describe the analytical dimensions of an individual meter. These two types of metadata serve different purposes.
 
-Ví dụ resource attributes:
+Example resource attributes:
 
 ~~~yaml
 management:
@@ -239,44 +239,44 @@ management:
           deployment.environment: production
 ~~~
 
-Resource attributes giúp backend phân biệt metrics đến từ service hoặc deployment nào. Tags như channel=web hoặc result=success dùng để phân nhóm một metric nghiệp vụ cụ thể.
+Resource attributes help the backend distinguish which service or deployment metrics come from. Tags such as channel=web or result=success group a specific business metric.
 
-Không đưa hostname, pod UID hoặc request ID vào resource attributes nếu mỗi lần triển khai tạo ra quá nhiều resource riêng mà không có nhu cầu truy vấn tương ứng. Tương tự, không đưa dữ liệu định danh cá nhân hoặc secret vào tags. Hãy kiểm soát cardinality ở cả resource và metric dimensions.
+Do not put hostnames, pod UIDs, or request IDs into resource attributes if every deployment creates too many distinct resources without a corresponding query need. Similarly, do not put personally identifiable data or secrets into tags. Control cardinality across both resource and metric dimensions.
 
-## 9. Xử lý lỗi kết nối và phản hồi
+## 9. Handling Connection and Response Errors
 
-Khi không gửi được metrics, nguyên nhân có thể nằm ở nhiều lớp:
+When metrics fail to send, the cause may lie at several layers:
 
-| Dấu hiệu | Khả năng cần kiểm tra |
+| Symptom | Likely possibilities to check |
 | --- | --- |
-| Connection refused | Collector chưa lắng nghe, sai host/port hoặc network policy chặn |
-| Unknown host | DNS/service name không phân giải được từ ứng dụng |
-| 404 Not Found | Sai path, thường thiếu /v1/metrics hoặc route gateway không đúng |
-| 401 Unauthorized | Thiếu token hoặc token không hợp lệ |
-| 403 Forbidden | Token không có quyền gửi vào tenant/endpoint |
-| 415 Unsupported Media Type | Receiver/gateway không chấp nhận encoding hoặc content type |
-| 429 Too Many Requests | Collector/gateway giới hạn tốc độ hoặc quota |
-| 5xx | Collector hoặc backend trung gian đang gặp lỗi |
-| Timeout | Kết nối, collector hoặc mạng xử lý chậm hơn timeout cấu hình |
-| TLS handshake failure | Certificate, hostname, trust store hoặc giao thức TLS không khớp |
+| Connection refused | Collector is not listening, wrong host/port, or blocked by network policy |
+| Unknown host | DNS/service name cannot be resolved from the application |
+| 404 Not Found | Wrong path, often missing /v1/metrics or incorrect gateway route |
+| 401 Unauthorized | Missing or invalid token |
+| 403 Forbidden | Token lacks permission to send to the tenant/endpoint |
+| 415 Unsupported Media Type | Receiver/gateway does not accept the encoding or content type |
+| 429 Too Many Requests | Collector/gateway rate limit or quota exceeded |
+| 5xx | Collector or intermediate backend is experiencing errors |
+| Timeout | Connection, collector, or network responds slower than configured timeout |
+| TLS handshake failure | Mismatched certificate, hostname, trust store, or TLS protocol |
 
-Quy trình điều tra:
+Investigation procedure:
 
-1. Kiểm tra log của registry để tìm URL, mã phản hồi và lỗi transport; bảo đảm log không chứa secret.
-2. Xác minh DNS và kết nối TCP từ đúng container/pod chạy ứng dụng.
-3. Kiểm tra receiver OTLP/HTTP có lắng nghe đúng cổng và path không.
-4. Kiểm tra token, quyền tenant và TLS trust chain.
-5. Xem log hoặc internal telemetry của Collector để xác định request đã đến receiver chưa.
-6. Kiểm tra pipeline metrics có receiver và exporter hoạt động không.
-7. Kiểm tra backend có nhận dữ liệu và resource attributes đúng không.
+1. Check registry logs for the URL, status codes, and transport errors; ensure logs do not contain secrets.
+2. Verify DNS and TCP connectivity from the exact container/pod running the application.
+3. Check whether the OTLP/HTTP receiver is listening on the right port and path.
+4. Check the token, tenant permissions, and TLS trust chain.
+5. Inspect Collector logs or internal telemetry to determine whether requests reached the receiver.
+6. Check whether the metrics pipeline has active receivers and exporters.
+7. Check whether the backend receives the data and expected resource attributes.
 
-Không kết luận chỉ từ việc ứng dụng khởi động thành công. Exporter có thể được tạo đúng nhưng các lần publish sau đó vẫn thất bại do endpoint, xác thực hoặc mạng.
+Do not conclude everything works solely because the application starts up successfully. The exporter may be constructed properly while subsequent publishes still fail due to endpoint, authentication, or network issues.
 
-## 10. Kiểm thử endpoint trước khi tích hợp
+## 10. Testing the Endpoint Before Integration
 
-Trước khi chạy ứng dụng, có thể xác minh Collector đang lắng nghe cổng HTTP và route OTLP/HTTP đã được cấu hình. Một request không có payload metrics hợp lệ có thể nhận phản hồi lỗi; mục tiêu của bước kiểm tra này là xác nhận DNS, TCP, TLS và route, không phải chứng minh telemetry được ingest thành công.
+Before running the application, you can verify that the Collector is listening on the HTTP port and the OTLP/HTTP route is configured. A request without a valid metrics payload may receive an error response; the goal of this check is to confirm DNS, TCP, TLS, and routing, not to prove telemetry is successfully ingested.
 
-Kiểm thử end-to-end nên dùng một metric có tên dễ nhận diện:
+End-to-end testing should use an easily identifiable metric name:
 
 ~~~java
 Counter counter = registry.counter(
@@ -286,34 +286,34 @@ Counter counter = registry.counter(
 counter.increment();
 ~~~
 
-Chờ ít nhất một chu kỳ step, sau đó kiểm tra:
+Wait at least one step interval, then verify:
 
-- Registry đã thực hiện publish.
-- Collector nhận request tại receiver OTLP/HTTP.
-- Pipeline metrics đã xử lý dữ liệu.
-- Backend xuất hiện metric và resource attributes dự kiến.
-- Không có lỗi 401/403, timeout hoặc lỗi decode.
+- The registry performed a publish.
+- The Collector received the request at the OTLP/HTTP receiver.
+- The metrics pipeline processed the data.
+- The backend shows the expected metric and resource attributes.
+- There are no 401/403 errors, timeouts, or decode errors.
 
-Nếu dùng Spring Boot, có thể tạo integration test với OTLP receiver thử nghiệm hoặc một collector test trong môi trường CI. SimpleMeterRegistry không kiểm tra được HTTP export, headers hoặc OTLP serialization.
+With Spring Boot, you can create an integration test with a test OTLP receiver or a test collector in CI. SimpleMeterRegistry cannot test HTTP export, headers, or OTLP serialization.
 
-## 11. Bảo vệ vận hành khi publish theo chu kỳ
+## 11. Operational Safeguards for Periodic Publishing
 
-Một số điểm cần theo dõi sau khi triển khai:
+Things to monitor after deployment:
 
-- Tỷ lệ publish thành công và số lỗi transport.
-- Thời gian gửi request và kích thước payload.
-- Số meter/series được export và mức tăng cardinality.
-- Tài nguyên CPU, bộ nhớ và số thread liên quan đến exporter.
-- Collector receiver accepted/refused records và exporter queue/backpressure nếu có.
-- Độ trễ từ lúc ứng dụng ghi nhận đến lúc backend truy vấn được metric.
+- Publish success rate and transport error count.
+- Request send duration and payload size.
+- Number of exported meters/series and cardinality growth.
+- CPU, memory, and threads associated with the exporter.
+- Collector receiver accepted/refused records and exporter queue/backpressure if applicable.
+- Latency from the time the application records a metric until the backend can query it.
 
-Step, batch size và timeout có liên quan với nhau. Nếu payload lớn nhưng read-timeout quá ngắn, request có thể thường xuyên timeout. Nếu step quá ngắn so với năng lực collector, lượng request và overhead có thể tăng. Hãy điều chỉnh dựa trên số liệu thực tế thay vì tăng timeout hoặc batch size một cách tùy tiện.
+Step, batch size, and timeouts are interrelated. If payloads are large while read-timeout is too short, requests may time out frequently. If step is too short relative to collector capacity, request volume and overhead may increase. Tune based on actual metrics rather than raising timeouts or batch sizes arbitrarily.
 
-Nếu collector có cơ chế queue/retry, hãy cấu hình và giám sát ở Collector theo tài liệu của phiên bản đang chạy. Không mặc định mọi lỗi export từ ứng dụng đều được lưu bền vững hoặc retry vô hạn; cần xác định rõ nơi chịu trách nhiệm buffering và khả năng mất dữ liệu khi process dừng.
+If the collector has queue/retry mechanisms, configure and monitor them on the Collector according to the documentation for the running version. Do not assume all export failures from the application are durably stored or retried indefinitely; clearly identify where buffering happens and the potential for data loss when a process stops.
 
-## 12. Cấu hình mẫu tổng hợp
+## 12. Combined Configuration Sample
 
-Ví dụ application.yml cho một ứng dụng Spring Boot gửi metrics đến Collector qua HTTPS:
+Example application.yml for a Spring Boot application sending metrics to a Collector over HTTPS:
 
 ~~~yaml
 management:
@@ -338,9 +338,9 @@ management:
           deployment.environment: production
 ~~~
 
-Mẫu trên minh họa cấu trúc cấu hình; hãy xác minh property nào được hỗ trợ bởi phiên bản Spring Boot đang dùng. Biến OTLP_METRICS_TOKEN phải được cung cấp qua secret store hoặc môi trường triển khai. Endpoint phải hỗ trợ OTLP/HTTP metrics và certificate phải được runtime tin cậy.
+The sample above illustrates the configuration structure; verify which properties are supported by the Spring Boot version in use. The OTLP_METRICS_TOKEN variable must be supplied via a secret store or deployment environment. The endpoint must support OTLP/HTTP metrics and the certificate must be trusted by the runtime.
 
-Nếu muốn giữ cấu hình trong application.properties:
+If you prefer keeping configuration in application.properties:
 
 ~~~properties
 management.otlp.metrics.export.enabled=true
@@ -352,21 +352,21 @@ management.otlp.metrics.export.batch-size=10000
 management.otlp.metrics.export.headers.authorization=Bearer ${OTLP_METRICS_TOKEN}
 ~~~
 
-Không commit giá trị token thực vào file properties.
+Do not commit real token values into the properties file.
 
-## 13. Checklist trước khi đưa OTLP vào production
+## 13. Pre-Production Checklist for OTLP
 
-- [ ] Đã thêm micrometer-registry-otlp đúng phiên bản được BOM quản lý.
-- [ ] Endpoint là URL OTLP/HTTP metrics đầy đủ, gồm path /v1/metrics.
-- [ ] Collector bật receiver OTLP/HTTP trên cổng phù hợp.
-- [ ] Không nhầm cổng HTTP 4318 với gRPC 4317.
-- [ ] Step phù hợp với yêu cầu độ mới dữ liệu và năng lực collector.
-- [ ] Batch size và timeout được chọn dựa trên payload thực tế.
-- [ ] Header xác thực được lấy từ secret store hoặc biến môi trường.
-- [ ] HTTPS và certificate validation được bật khi truyền qua mạng cần bảo vệ.
-- [ ] Resource attributes mô tả đúng service và deployment.
-- [ ] Collector pipeline metrics có exporter đến backend.
-- [ ] Đã kiểm thử publish end-to-end và xác minh metric tại backend.
-- [ ] Có giám sát lỗi export, backpressure và khả năng mất dữ liệu.
+- [ ] Added micrometer-registry-otlp at the version managed by the BOM.
+- [ ] Endpoint is the full OTLP/HTTP metrics URL, including the /v1/metrics path.
+- [ ] Collector has the OTLP/HTTP receiver enabled on the appropriate port.
+- [ ] HTTP port 4318 is not confused with gRPC port 4317.
+- [ ] Step matches data freshness requirements and collector capacity.
+- [ ] Batch size and timeouts are chosen based on actual payloads.
+- [ ] Authentication headers are sourced from a secret store or environment variables.
+- [ ] HTTPS and certificate validation are enabled when traversing networks that require protection.
+- [ ] Resource attributes accurately describe the service and deployment.
+- [ ] The Collector metrics pipeline has an exporter to the backend.
+- [ ] End-to-end publishing has been tested and metrics verified at the backend.
+- [ ] Monitoring is in place for export errors, backpressure, and potential data loss.
 
-Cấu hình OTLP thành công cần bảo đảm ba lớp cùng khớp: ứng dụng gửi đúng endpoint/giao thức, collector xác thực và nhận được payload, pipeline chuyển metrics đến backend. Step và batch size quyết định nhịp gửi; headers và TLS bảo vệ đường truyền. Kiểm tra end-to-end sau ít nhất một chu kỳ publish là cách xác nhận đáng tin cậy rằng metrics thực sự đi hết pipeline.
+Successful OTLP configuration requires aligning three layers: the application sends to the right endpoint and protocol, the collector authenticates and receives the payload, and the pipeline forwards metrics to the backend. Step and batch size govern the sending cadence; headers and TLS protect the transport path. Testing end-to-end after at least one publish interval is the reliable way to confirm metrics actually traverse the entire pipeline.

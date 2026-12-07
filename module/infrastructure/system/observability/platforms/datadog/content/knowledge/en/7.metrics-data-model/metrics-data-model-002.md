@@ -1,48 +1,48 @@
-# Phân biệt kiểu gửi dữ liệu và kiểu metrics trong giao diện
+# Distinguishing submission types from metric types in the UI
 
-Bạn gửi một counter qua DogStatsD nhưng giao diện Datadog hiển thị kiểu `RATE`. Bạn gửi một histogram nhưng tìm thấy nhiều metric có hậu tố khác nhau. Một biểu đồ có chữ “count” trong tên lại đang biểu diễn số sự kiện mỗi giây. Những trường hợp này không nhất thiết là lỗi.
+You send a counter via DogStatsD, yet the Datadog UI displays the type `RATE`. You send a histogram, yet find multiple metrics with different suffixes. A graph with the word "count" in its name is displaying events per second. These cases are not necessarily errors.
 
-Cần tách **ngữ nghĩa dữ liệu nguồn**, **kiểu gửi dữ liệu**, **biến đổi trong pipeline**, **kiểu metric được lưu và nhận diện trong Datadog**, cùng **cách truy vấn đang hiển thị giá trị**. Chúng liên quan nhau nhưng không phải cùng một khái niệm.
+You need to separate **source data semantics**, **submission type**, **pipeline transformations**, **metric type stored and recognized in Datadog**, and **how the query displays the value**. They are related, but they are not the same concept.
 
-Bài học tập trung vào việc đọc đúng các lớp đó để xây dashboard và cảnh báo có ý nghĩa. Ví dụ DogStatsD được dùng để minh họa; API metrics và Agent check có cơ chế gửi riêng, nên phải kiểm tra đúng luồng đang sử dụng.
+This lesson focuses on reading those layers accurately to build meaningful dashboards and alerts. DogStatsD examples are used for illustration; metrics APIs and Agent checks have their own submission mechanisms, so you must verify the exact flow in use.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt kiểu gửi với kiểu metric trong giao diện.
-- Giải thích counter DogStatsD có thể được chuẩn hóa thành rate như thế nào.
-- Đọc quan hệ giữa histogram và các metric được sinh ra.
-- Phân biệt rate, count, gauge và distribution theo dữ liệu đang quan sát.
-- Giải thích tác dụng và giới hạn của các phép biểu diễn count hoặc rate trong truy vấn.
-- Nhận diện cấu hình sai kiểu, sai đơn vị hoặc nhầm bộ đếm tích lũy.
-- Kiểm tra một metric từ nguồn phát đến biểu đồ thay vì dựa vào tên.
+- Distinguish submission types from metric types in the UI.
+- Explain how a DogStatsD counter can be normalized into a rate.
+- Read the relationship between a histogram and its generated metrics.
+- Distinguish rate, count, gauge, and distribution based on observed data.
+- Explain the purpose and limits of count or rate representations in queries.
+- Identify misconfigured types, wrong units, or confused cumulative counters.
+- Trace a metric from emission source to graph instead of relying on its name.
 
-Bạn nên biết metric có tên, giá trị, timestamp và tag. Các cửa sổ thời gian trong ví dụ được chọn để tính toán, không phải mặc định của mọi Agent.
+You should already know that a metric has a name, value, timestamp, and tags. The time windows in the examples are chosen for calculation, not as defaults for every Agent.
 
-## 2. Năm lớp cần đọc cùng nhau
+## 2. Five layers to read together
 
 ```mermaid
 flowchart LR
-    A[Ngữ nghĩa nguồn] --> B[Kiểu gửi của client / check / API]
-    B --> C[Tổng hợp hoặc chuyển đổi khi thu thập]
-    C --> D[Kiểu metric tại Datadog]
-    D --> E[Truy vấn và cách biểu diễn]
+    A[Source semantics] --> B[Client / check / API submission type]
+    B --> C[Aggregation or conversion during collection]
+    C --> D[Metric type in Datadog]
+    D --> E[Query and presentation]
 ```
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 | --- | --- | --- |
-| Ngữ nghĩa nguồn | Con số đại diện cho điều gì? | Số sự kiện mới, số phần tử hiện tại, tổng từ khi tiến trình chạy |
-| Kiểu gửi | Client đang gửi theo cách nào? | DogStatsD `c`, `g`, `h`, `d` hoặc kiểu của API |
-| Pipeline | Dữ liệu được biến đổi gì? | Cộng trong cửa sổ, lấy giá trị cuối, chuẩn hóa theo thời gian |
-| Kiểu trong Datadog | Nền tảng nhận diện dữ liệu như thế nào? | Gauge, rate, count hoặc distribution theo luồng |
-| Truy vấn | Biểu đồ đang trả giá trị gì? | Sự kiện/giây, tổng trong cửa sổ, trung bình hoặc phân vị |
+| Source semantics | What does the number represent? | New events, current item count, total since process start |
+| Submission type | How is the client sending it? | DogStatsD `c`, `g`, `h`, `d` or API type |
+| Pipeline | How is the data transformed? | Summed over a window, last value kept, time-normalized |
+| Type in Datadog | How does the platform recognize the data? | Gauge, rate, count, or distribution depending on the pipeline |
+| Query | What value does the graph return? | Events/second, total in window, average, or percentile |
 
-Tên metric không đủ để thay thế các câu hỏi trên. Tên có chữ `total` không tự làm dữ liệu thành count đúng ngữ nghĩa. Đơn vị ghi “request” không tự biến một rate thành tổng request trong toàn bộ khoảng đang xem.
+A metric name is not enough to replace these questions. A name containing `total` does not automatically make the data a semantically valid count. A unit labeled "request" does not turn a rate into the total requests across the entire viewed range.
 
-## 3. Kiểu gửi được định nghĩa theo cơ chế thu thập
+## 3. Submission types are defined by the collection mechanism
 
-DogStatsD biểu diễn kiểu trong payload. Ví dụ:
+DogStatsD represents the type in the payload. For example:
 
 ```text
 lab.requests:1|c|#env:lab,service:type-demo
@@ -50,27 +50,27 @@ lab.queue_depth:12|g|#env:lab,service:type-demo
 lab.duration_ms:250|h|#env:lab,service:type-demo
 ```
 
-Trong các dòng trên:
+In the lines above:
 
-- `c` là counter gửi số sự kiện tăng thêm.
-- `g` là gauge gửi một giá trị đo.
-- `h` là histogram gửi một quan sát để tổng hợp theo cơ chế histogram.
+- `c` is a counter sending an increment of event counts.
+- `g` is a gauge sending a measured value.
+- `h` is a histogram sending an observation to be aggregated via the histogram mechanism.
 
-Đây là cú pháp của luồng DogStatsD, không phải schema của mọi API metrics Datadog.
+This is the syntax of the DogStatsD pipeline, not the schema of every Datadog metrics API.
 
-Agent check có các phương thức thu thập riêng. API có thể cho phép gửi kiểu count, rate hoặc các kiểu khác theo endpoint cùng schema tương ứng. Một tùy chọn cùng tên chưa chắc có cùng quá trình chuẩn hóa ở mọi nguồn.
+Agent checks have their own collection methods. APIs may allow submitting count, rate, or other types according to the endpoint and corresponding schema. An option with the same name may not undergo the same normalization process across every source.
 
-### Đừng áp quy tắc của một kênh cho mọi kênh
+### Do not apply one channel's rules to every channel
 
-Nếu metric đến từ một integration, trước hết xác định integration phát dữ liệu thế nào. Nếu do ứng dụng gửi trực tiếp, kiểm tra client và payload thực tế.
+If a metric comes from an integration, first determine how the integration emits data. If sent directly by an application, inspect the client and actual payload.
 
-Việc giao diện hiển thị `RATE` có thể đúng với một counter DogStatsD. Điều đó không có nghĩa mọi API gửi count đều phải được người dùng tự đổi thành rate.
+Seeing `RATE` in the UI can be right for a DogStatsD counter. That does not mean every API submitting counts requires the user to manually convert them to rates.
 
-## 4. Counter DogStatsD và rate trong giao diện
+## 4. DogStatsD counters and rates in the UI
 
-Counter DogStatsD ghi số sự kiện tăng thêm. Agent tổng hợp theo cửa sổ và chuẩn hóa theo thời gian trong luồng tương ứng, nên metric có thể được biểu diễn trong Datadog dưới dạng rate mỗi giây.
+A DogStatsD counter records incremental event counts. The Agent aggregates over a window and normalizes by time in the corresponding pipeline, so the metric can be represented in Datadog as a per-second rate.
 
-Giả sử một cửa sổ thu thập dài 10 giây nhận:
+Suppose a 10-second collection window receives:
 
 ```text
 lab.requests:2|c
@@ -78,31 +78,31 @@ lab.requests:3|c
 lab.requests:5|c
 ```
 
-Tổng sự kiện của cửa sổ là:
+The total events in the window is:
 
 ```text
-2 + 3 + 5 = 10 sự kiện
+2 + 3 + 5 = 10 events
 ```
 
-Rate tương ứng trong mô hình đơn giản:
+The corresponding rate in the simple model:
 
 ```text
-10 sự kiện / 10 giây = 1 sự kiện/giây
+10 events / 10 seconds = 1 event/second
 ```
 
-Nếu biểu đồ hiển thị 1 theo đơn vị mỗi giây, không nên kết luận chỉ có một sự kiện. Cần đọc đúng đơn vị và khoảng tổng hợp.
+If the graph shows 1 in per-second units, do not conclude there was only one event. Read the unit and aggregation interval accurately.
 
-### Vì sao chuẩn hóa theo thời gian hữu ích?
+### Why is time normalization useful?
 
-Rate giúp so mức hoạt động giữa các khoảng có độ dài khác nhau theo một đơn vị thời gian chung. Tuy nhiên, khi cần biết tổng số trong một khoảng, phải dùng cách truy vấn phù hợp với kiểu dữ liệu và mức tổng hợp.
+Rate helps compare activity levels between intervals of different lengths using a common time unit. However, when you need the total count in an interval, you must use a query method appropriate for the data type and aggregation level.
 
-Không cộng tùy ý các giá trị rate rồi gọi đó là số sự kiện nếu chưa tính đến thời gian mà mỗi giá trị đại diện.
+Do not arbitrarily sum rate values and call the result an event count without accounting for the time each value represents.
 
-## 5. Gauge: giá trị đo không phải số sự kiện tăng thêm
+## 5. Gauge: a measured value, not incremental event counts
 
-Gauge thường mô tả một giá trị tại thời điểm đo, như độ sâu hàng đợi, bộ nhớ đang dùng hoặc số kết nối hiện tại.
+A gauge typically describes a value at the time of measurement, such as queue depth, memory in use, or current connections.
 
-Ví dụ trong cùng một cửa sổ DogStatsD:
+Example within the same DogStatsD window:
 
 ```text
 lab.queue_depth:2|g
@@ -110,25 +110,25 @@ lab.queue_depth:3|g
 lab.queue_depth:5|g
 ```
 
-Trong luồng gauge thông thường của DogStatsD, giá trị cuối cùng của ngữ cảnh trong cửa sổ được dùng theo cơ chế thu thập. Không hiểu ba giá trị trên là 10 phần tử được tạo mới.
+In a typical DogStatsD gauge pipeline, the last value for the context within the window is used according to the collection mechanism. Do not interpret the three values above as 10 newly created items.
 
-### Gửi gauge bằng counter làm thay đổi ý nghĩa
+### Submitting a gauge as a counter changes its meaning
 
-Nếu hàng đợi có độ sâu 12 trong ba lần đọc, gửi mỗi lần thành một increment 12 có thể tạo số đếm 36. Con số đó không chứng minh đã có 36 công việc đến hoặc hoàn tất.
+If a queue has depth 12 across three reads, sending each read as an increment of 12 can produce a count of 36. That number does not prove 36 jobs arrived or completed.
 
-Ngược lại, nếu chỉ gửi số sự kiện mới nhất bằng gauge, dữ liệu có thể không giữ được tổng sự kiện trong cửa sổ. Chọn kiểu theo ngữ nghĩa nguồn trước khi đặt tên hoặc thiết kế biểu đồ.
+Conversely, if you only send the latest event count via a gauge, the data may not preserve the total events in the window. Choose the type based on source semantics before naming or designing graphs.
 
-### Gauge thời lượng cuối không phải phân bố
+### A gauge of the last duration is not a distribution
 
-Một gauge ghi thời gian request gần nhất không đủ để tính P95 của mọi request. Các quan sát trước có thể đã không được giữ trong dữ liệu gauge được gửi lên.
+A gauge recording the most recent request duration is not enough to calculate the P95 of all requests. Earlier observations may not have been retained in the submitted gauge data.
 
-Muốn phân tích phân bố độ trễ, cần cơ chế thu thập phù hợp cho các quan sát và cách tổng hợp cần dùng.
+To analyze latency distributions, you need a collection mechanism suitable for the observations and the required aggregations.
 
-## 6. Một histogram có thể sinh nhiều metric
+## 6. One histogram can generate multiple metrics
 
-Histogram DogStatsD nhận các quan sát và tổng hợp tại nơi thu thập theo ngữ cảnh cùng cửa sổ.
+A DogStatsD histogram receives observations and aggregates at the collector by context and processing window.
 
-Ví dụ:
+For example:
 
 ```text
 lab.duration_ms:2|h
@@ -136,220 +136,220 @@ lab.duration_ms:3|h
 lab.duration_ms:5|h
 ```
 
-Đây là ba quan sát độ trễ, không phải 10 request. Số 2 là một giá trị độ trễ, không phải increment hai sự kiện theo nghĩa counter.
+These are three latency observations, not 10 requests. The number 2 is a latency value, not an increment of two events in the counter sense.
 
-Một histogram có thể sinh các metric tổng hợp với những hậu tố như `.avg`, `.count`, `.max` hoặc phân vị theo cấu hình hỗ trợ. Danh sách cụ thể phụ thuộc cấu hình và triển khai.
+A histogram can generate aggregated metrics with suffixes such as `.avg`, `.count`, `.max`, or percentiles depending on supported configuration. The specific list depends on configuration and implementation.
 
-| Kết quả tổng hợp minh họa | Ý nghĩa | Điểm cần nhớ |
+| Illustrative aggregated output | Meaning | Key reminder |
 | --- | --- | --- |
-| `.avg` | Trung bình các quan sát trong ngữ cảnh tổng hợp | Là một giá trị tổng hợp, không giữ mọi quan sát gốc |
-| `.max` | Giá trị lớn nhất trong ngữ cảnh tổng hợp | Không phải thời lượng của mọi request |
-| `.count` | Số quan sát theo cơ chế histogram, có thể được chuẩn hóa thành rate | Chữ `count` trong tên không đảm bảo biểu đồ đang hiện tổng nguyên bản |
-| Phân vị được cấu hình | Phân vị của tập quan sát ở nơi tổng hợp | Không cộng hoặc trung bình tùy ý qua các nguồn |
+| `.avg` | Average of observations in the aggregation context | An aggregated value; does not keep every raw observation |
+| `.max` | Maximum value in the aggregation context | Not the duration of every request |
+| `.count` | Number of observations per the histogram mechanism, which may be normalized into a rate | The word `count` in the name does not guarantee the graph shows the raw total |
+| Configured percentile | Percentile of the observation set at the aggregation point | Do not arbitrarily sum or average across sources |
 
-Các kết quả như trung bình hoặc cực đại thường được biểu diễn bằng gauge, còn phần số lượng có ngữ nghĩa khác. Vì vậy, cùng một kiểu gửi histogram có thể dẫn tới nhiều metric với các kiểu và đơn vị đọc khác nhau.
+Outputs like average or maximum are typically represented as gauges, while the count portion has different semantics. Thus, the same histogram submission type can yield multiple metrics with different types and readable units.
 
-### Phân vị cục bộ không tự trở thành phân vị toàn dịch vụ
+### Local percentiles do not automatically become service-wide percentiles
 
-Nếu hai Agent đã tính P95 riêng, trung bình hai P95 không phải P95 của toàn bộ request. Cần một cách thu thập và tổng hợp hỗ trợ câu hỏi toàn cục.
+If two Agents each compute a separate P95, the average of the two P95s is not the P95 of all requests. You need a collection and aggregation approach that supports the global question.
 
-Không đổi nhãn một metric phân vị thành distribution rồi kỳ vọng khôi phục những quan sát đã mất. Kiểu thu thập quyết định thông tin có thể còn lại.
+Do not relabel a percentile metric as a distribution and expect to recover lost observations. The collection type determines what information can remain.
 
-## 7. Distribution có đường tổng hợp riêng
+## 7. Distribution has a dedicated aggregation path
 
-Distribution được thiết kế để xử lý các quan sát phân bố theo khả năng của Datadog, hỗ trợ các câu hỏi tổng hợp qua nhiều nguồn phù hợp với cơ chế đó.
+Distributions are designed to process distribution observations according to Datadog's capabilities, supporting aggregated queries across multiple sources aligned with that mechanism.
 
-Ví dụ kiểu gửi DogStatsD:
+Example DogStatsD submission type:
 
 ```text
 lab.request_duration_ms:250|d|#env:lab,service:type-demo
 ```
 
-Con số 250 là một quan sát độ trễ. Nó không có nghĩa 250 sự kiện và không phải chỉ riêng giá trị cuối cùng của cửa sổ như một gauge thời lượng.
+The number 250 is a latency observation. It does not mean 250 events and is not just the last value of the window like a duration gauge.
 
-Khi cần phân vị toàn dịch vụ, hãy kiểm tra distribution cùng các tùy chọn phân vị, tag và phạm vi tổng hợp được hỗ trợ. Không suy ra rằng mọi metric kiểu gauge hoặc mọi histogram đã có khả năng tổng hợp đó.
+When service-wide percentiles are needed, verify distribution along with supported percentile options, tags, and aggregation scope. Do not infer that every gauge metric or every histogram already has that aggregation capability.
 
-Distribution cũng có mức sử dụng và cơ chế tính chi phí riêng. Nó không loại bỏ vấn đề cardinality nếu bạn tiếp tục gắn `request_id` vào mọi quan sát.
+Distributions also have their own usage and billing mechanisms. They do not eliminate cardinality issues if you continue attaching `request_id` to every observation.
 
-## 8. Một bảng ánh xạ để định hướng, không thay thế kiểm tra nguồn
+## 8. A mapping table for orientation, not a substitute for checking the source
 
-| Kiểu gửi DogStatsD | Kết quả điển hình cần tìm hiểu tại Datadog |
+| DogStatsD submission type | Typical outcome to inspect in Datadog |
 | --- | --- |
-| Gauge `g` | Giá trị gauge theo cơ chế cửa sổ thu thập |
-| Counter `c` | Rate được chuẩn hóa theo thời gian trong luồng tương ứng |
-| Histogram `h` hoặc timer theo cơ chế hỗ trợ | Nhiều kết quả tổng hợp, có thể gồm gauge và phần số lượng dạng rate |
-| Set `s` | Số giá trị khác nhau trong ngữ cảnh và cửa sổ thu thập, thường biểu diễn như gauge |
-| Distribution `d` | Dữ liệu phân bố và các phép tổng hợp được hỗ trợ |
+| Gauge `g` | Gauge value per the collection window mechanism |
+| Counter `c` | Time-normalized rate in the corresponding pipeline |
+| Histogram `h` or timer per supported mechanism | Multiple aggregated outputs, possibly including gauges and a rate-form count portion |
+| Set `s` | Number of distinct values within the collection context and window, typically represented as a gauge |
+| Distribution `d` | Distribution data and supported aggregations |
 
-Với set, số distinct cục bộ trong một cửa sổ không tự bằng số người dùng duy nhất toàn hệ thống hoặc trong cả ngày. Cần hiểu phạm vi tổng hợp và tránh truyền định danh nhạy cảm không cần thiết.
+For sets, the local distinct count in a window does not automatically equal unique users system-wide or over an entire day. You need to understand the aggregation scope and avoid sending unnecessary sensitive identifiers.
 
-Bảng tập trung DogStatsD. Với Agent check hoặc API, kiểm tra cơ chế và kiểu gửi của nguồn đó. Đừng dùng bảng để suy đoán loại metric của một integration chỉ từ hậu tố tên.
+The table focuses on DogStatsD. For Agent checks or APIs, inspect that source's mechanism and submission type. Do not use the table to guess an integration metric's type solely from its name suffix.
 
-## 9. Count và rate trong truy vấn không phải đổi dữ liệu nguồn
+## 9. Count and rate in queries do not change source data
 
-Datadog có các khả năng truy vấn để biểu diễn dữ liệu count hoặc rate theo kiểu metric. Bạn có thể gặp các modifier như:
+Datadog provides query capabilities to represent count or rate data according to metric type. You may encounter modifiers such as:
 
 ```text
 .as_count()
 .as_rate()
 ```
 
-Chúng tác động đến cách dữ liệu được tổng hợp và biểu diễn theo ngữ nghĩa kiểu phù hợp. Chúng không tạo lại các sự kiện gốc hoặc biến một gauge bất kỳ thành bộ đếm nghiệp vụ chính xác.
+They affect how data is aggregated and displayed according to the appropriate type semantics. They do not recreate original events or turn an arbitrary gauge into an exact business counter.
 
-### Ví dụ cùng dữ liệu, hai câu hỏi
+### Example: same data, two questions
 
-Giả sử có đầy đủ dữ liệu với rate đều 12 request/giây trong 60 giây:
+Suppose you have complete data with a steady rate of 12 requests/second over 60 seconds:
 
 ```text
-Câu hỏi về cường độ:
-Dịch vụ xử lý khoảng 12 request/giây.
+Question about intensity:
+The service handles about 12 requests/second.
 
-Câu hỏi về số lượng:
-Trong 60 giây đó có khoảng 720 request,
-theo giả định đầy đủ và cách tổng hợp của ví dụ.
+Question about volume:
+In those 60 seconds there were about 720 requests,
+under the example's completeness assumption and aggregation method.
 ```
 
-Khi dùng truy vấn thực tế, cần để ý rollup, độ phân giải, khoảng thời gian, dữ liệu thiếu và các phép tổng hợp. Không lấy mọi điểm trên biểu đồ rồi tự nhân cùng một số giây nếu các điểm không có cùng ý nghĩa.
+When using real queries, pay attention to rollup, resolution, time range, missing data, and aggregations. Do not take every point on a graph and multiply by the same number of seconds if the points do not share the same meaning.
 
-### as_rate không tự giải quyết một cumulative gauge
+### as_rate does not automatically solve a cumulative gauge
 
-Một giá trị tổng từ khi tiến trình khởi động cần được diễn giải theo chênh lệch và thời gian, đồng thời xử lý reset. Chỉ thêm `.as_rate()` vào một gauge không tự bảo đảm mọi bước đó đúng.
+A total value since process start needs to be interpreted by deltas and time, while handling resets. Simply adding `.as_rate()` to a gauge does not automatically ensure all those steps are correct.
 
-Cần dùng cơ chế thu thập hoặc chuyển đổi phù hợp cho nguồn tích lũy. Phân biệt modifier count/rate với một phép tính đạo hàm hoặc xử lý bộ đếm nguồn.
+You need to use a collection or conversion mechanism suited for cumulative sources. Distinguish count/rate modifiers from a derivative calculation or source counter processing.
 
-## 10. Bộ đếm tích lũy khác increment trong cửa sổ
+## 10. Cumulative counters differ from in-window increments
 
-Một endpoint nguồn có thể trả tổng số request từ khi tiến trình bắt đầu:
+A source endpoint may return the total number of requests since the process started:
 
-| Thời điểm | Giá trị nguồn |
+| Timestamp | Source value |
 | --- | --- |
-| 10:00:00 | 1.000 |
-| 10:00:15 | 1.050 |
-| 10:00:30 | 1.100 |
+| 10:00:00 | 1,000 |
+| 10:00:15 | 1,050 |
+| 10:00:30 | 1,100 |
 
-Trong 30 giây giữa mốc đầu và cuối, số tăng là 100. Theo ví dụ, rate trung bình là khoảng 3,33 request/giây.
+In the 30 seconds between the first and last mark, the increase is 100. In the example, the average rate is about 3.33 requests/second.
 
-Nếu gửi cả 1.000, 1.050 và 1.100 như ba increment DogStatsD, bạn đang nói đã có các lượng sự kiện mới tương ứng. Đó là ngữ nghĩa khác với snapshot của bộ đếm tích lũy.
+If you send 1,000, 1,050, and 1,100 as three DogStatsD increments, you are claiming there were corresponding new event volumes. That is different semantics from a cumulative counter snapshot.
 
-Integration hoặc collector cần biết cách xử lý nguồn monotonic, bao gồm việc giá trị giảm do restart hoặc reset. Cách gửi và loại metric tạo ra phải được kiểm tra theo đúng integration.
+The integration or collector needs to know how to handle monotonic sources, including value drops caused by restarts or resets. How it is sent and what metric type is produced must be verified for the specific integration.
 
-Không dùng hậu tố `_total` như bằng chứng duy nhất rằng pipeline đã thực hiện chuyển đổi này.
+Do not use the `_total` suffix as sole proof that the pipeline performed this conversion.
 
-## 11. Kiểu metric khác đơn vị và khác cách vẽ
+## 11. Metric type differs from unit and visualization style
 
-Một gauge có thể biểu diễn byte, phần trăm, số thread hoặc mili giây. Kiểu gauge không cho biết đơn vị.
+A gauge can represent bytes, percentages, thread counts, or milliseconds. The gauge type does not indicate the unit.
 
-Một rate có thể biểu diễn request/giây hoặc byte/giây. Tên metric và metadata đơn vị cần phù hợp với giá trị thực sự được gửi.
+A rate can represent requests/second or bytes/second. The metric name and unit metadata must match the value actually emitted.
 
-### Đổi nhãn không tự đổi số
+### Changing the label does not change the number
 
-Nếu giá trị nguồn là 2 giây nhưng bạn đặt tên metric có hậu tố `_ms` và đọc như 2 ms, kết luận sẽ sai. Cần chuyển giá trị sang 2.000 ms hoặc dùng đơn vị tương ứng đúng ngữ nghĩa.
+If the source value is 2 seconds, but you name the metric with an `_ms` suffix and read it as 2 ms, the conclusion will be wrong. You need to convert the value to 2,000 ms or use the unit matching the semantics.
 
-Tương tự, đặt chữ `count` trong tên không biến một giá trị mỗi giây thành tổng số của cả khoảng.
+Similarly, putting the word `count` in the name does not turn a per-second value into the total for the entire interval.
 
-### Cách vẽ cũng không phải kiểu dữ liệu
+### Visualization style is also not a data type
 
-Biểu đồ đường, cột hoặc một giá trị đơn chỉ là cách trình bày. Cùng một metric có thể được vẽ nhiều cách.
+Line, bar, or single-value charts are just presentation formats. The same metric can be plotted in many ways.
 
-Các phép tổng hợp theo thời gian và giữa nguồn còn quyết định câu hỏi được trả lời. Tổng độ sâu của các hàng đợi khác nhau có thể có ích, còn cộng các giá trị vốn mô tả cùng một nguồn bị thu trùng có thể gây hiểu nhầm.
+Aggregations over time and across sources also determine the question being answered. Summing depths of different queues can be useful, whereas summing values that describe the same resource collected twice can be misleading.
 
-## 12. Quy trình kiểm tra một metric từ nguồn tới giao diện
+## 12. Process for checking a metric from source to UI
 
-### Bước 1: viết ngữ nghĩa nguồn
+### Step 1: write down the source semantics
 
-Ví dụ: “mỗi lần checkout hoàn tất, tăng số sự kiện thêm một”, hoặc “đọc số phần tử đang chờ tại thời điểm hiện tại”.
+For example: "each time a checkout completes, increment the event count by one", or "read the number of waiting items at the current moment".
 
-### Bước 2: xác định nơi và kiểu gửi
+### Step 2: identify where and how it is submitted
 
-Kiểm tra client, check hoặc API. Với DogStatsD, đọc ký hiệu kiểu; với integration, đối chiếu phương thức và cấu hình thu thập.
+Check the client, check, or API. For DogStatsD, read the type indicator; for integrations, cross-check the collection method and configuration.
 
-### Bước 3: xác định biến đổi
+### Step 3: identify transformations
 
-Có cộng trong cửa sổ, lấy giá trị cuối, chuẩn hóa theo giây, tính chênh lệch hay sinh nhiều metric không? Có reset, sampling hoặc bộ lọc nào ảnh hưởng không?
+Is it summed in a window, taking the last value, normalized per second, taking a delta, or generating multiple metrics? Do resets, sampling, or filters affect it?
 
-### Bước 4: xem metadata và dữ liệu thực tế
+### Step 4: inspect metadata and actual data
 
-Kiểm tra kiểu metric, đơn vị, tag và timestamp tại Datadog. Nếu tên và kiểu khác dự kiến, quay lại cơ chế pipeline thay vì sửa nhãn ngay.
+Check the metric type, unit, tags, and timestamps in Datadog. If the name and type differ from expectations, revisit the pipeline mechanism instead of immediately editing labels.
 
-### Bước 5: đọc truy vấn
+### Step 5: read the query
 
-Kiểm tra bộ lọc, nhóm, rollup, phép tổng hợp và modifier. Viết thành câu: “biểu đồ này đang hiển thị cái gì, trên tập nguồn nào, trong khoảng nào?”.
+Check filters, grouping, rollup, aggregations, and modifiers. Write it out as a sentence: "what is this graph displaying, over which source set, in which interval?".
 
-### Bước 6: đối chiếu bằng một phép thử nhỏ
+### Step 6: verify with a small test
 
-Tạo dữ liệu lab có số lượng và thời điểm biết trước, dùng tên metric riêng cùng tập tag ổn định. Chờ qua cửa sổ phù hợp rồi kiểm tra kết quả.
+Generate lab data with known counts and timestamps, using a separate metric name and a stable tag set. Wait through the appropriate window and inspect the result.
 
-Không thử thay kiểu của một metric production đang được nhiều dashboard hoặc monitor sử dụng chỉ để xem biểu đồ thay đổi ra sao.
+Do not experiment with changing the type of a production metric used by multiple dashboards or monitors just to see how the graph changes.
 
-## 13. Phép thử cùng số đầu vào, khác ý nghĩa
+## 13. Test with the same input numbers, different meanings
 
-Giả sử trong một cửa sổ 10 giây, cùng ngữ cảnh tag nhận ba số 2, 3 và 5.
+Suppose within a 10-second window, the same tag context receives three numbers: 2, 3, and 5.
 
-| Cách gửi | Cách hiểu | Kết quả khái niệm |
+| Submission method | Interpretation | Conceptual outcome |
 | --- | --- | --- |
-| Counter | Ba lượng sự kiện tăng thêm | Tổng 10, rate 1 sự kiện/giây trong ví dụ |
-| Gauge | Ba phép đo cùng một giá trị trạng thái | Giá trị cuối 5 theo cơ chế gauge đang xét |
-| Histogram | Ba quan sát của một đại lượng | Có 3 quan sát, trung bình khoảng 3,33 và các kết quả khác theo cấu hình |
-| Distribution | Ba quan sát của một phân bố | Dữ liệu phục vụ các phép tổng hợp phân bố theo cơ chế hỗ trợ |
+| Counter | Three incremental event counts | Total 10, rate 1 event/second in the example |
+| Gauge | Three measurements of a state value | Last value 5 per the gauge mechanism under consideration |
+| Histogram | Three observations of a quantity | 3 observations, average ~3.33, and other configured outputs |
+| Distribution | Three observations of a distribution | Data supporting distribution aggregations per supported mechanism |
 
-Bảng cho thấy chỉ nhìn ba con số không đủ để biết nên cộng, lấy giá trị cuối hay xem chúng là phân bố.
+The table shows that looking at three numbers alone is not enough to know whether to sum them, take the last value, or treat them as a distribution.
 
-Với histogram, `.count` liên quan 3 quan sát, không phải tổng giá trị 10. Đây là khác biệt quan trọng khi phân biệt số request với tổng thời lượng.
+For a histogram, `.count` relates to 3 observations, not the sum of values 10. This is an important distinction when separating request counts from total duration.
 
-Trong một phép thử thực tế, ranh giới flush có thể khiến dữ liệu rơi vào nhiều cửa sổ. Ghi thời gian và đối chiếu phạm vi thay vì giả định tất cả gói luôn nằm trong một cửa sổ bạn chọn.
+In an actual test, flush boundaries can cause data to land across multiple windows. Record timestamps and cross-check ranges rather than assuming all packets always fall into a single chosen window.
 
-## 14. Những lỗi diễn giải thường gặp
+## 14. Common interpretation mistakes
 
-| Nhận định | Vấn đề | Cách sửa lập luận |
+| Statement | Problem | How to fix the reasoning |
 | --- | --- | --- |
-| Gửi counter nên UI phải ghi COUNT | Bỏ qua chuẩn hóa của kênh gửi | Xem ánh xạ của đúng pipeline |
-| Metric có `.count` nên giá trị là tổng nguyên bản | Tên không quyết định đơn vị truy vấn | Đọc kiểu và modifier |
-| Gauge độ trễ có thể dùng tính P95 mọi request | Dữ liệu có thể chỉ giữ giá trị cuối | Thu thập phân bố phù hợp |
-| Cộng các snapshot `_total` là tổng sự kiện | Nhầm tích lũy với increment | Xử lý delta, thời gian và reset đúng |
-| Đổi metadata là sửa được nguồn gửi sai | Chưa sửa ngữ nghĩa và dữ liệu đã mất | Sửa pipeline và kiểm chứng dữ liệu mới |
-| Không group theo ID thì không có cardinality cao | Tag vẫn có thể đã được thu thập | Kiểm tra tập chiều tại nguồn |
-| as_count khôi phục mọi request gốc | Chỉ có dữ liệu đã được thu thập và tổng hợp | Xác định giới hạn và dữ liệu thiếu |
+| Sent a counter so UI must say COUNT | Ignores channel normalization | Inspect the mapping of the exact pipeline |
+| Metric has `.count` so value is raw total | Name does not determine query unit | Read type and modifiers |
+| Latency gauge can compute P95 of all requests | Data may only retain the last value | Collect an appropriate distribution |
+| Summing `_total` snapshots gives total events | Confuses cumulative with increments | Handle deltas, time, and resets properly |
+| Changing metadata fixes a bad source | Does not fix semantics or lost data | Fix pipeline and verify new data |
+| Not grouping by ID means no high cardinality | Tag may still be collected | Check the dimension set at the source |
+| as_count recovers every original request | Only collected and aggregated data exists | Identify limits and missing data |
 
-Một metric cùng tên bị nhiều nguồn gửi với kiểu hoặc ngữ nghĩa khác nhau sẽ rất khó diễn giải. Quy ước tên và hợp đồng dữ liệu cần được quản lý cùng với instrumentation.
+A metric with the same name emitted by multiple sources with different types or semantics will be very hard to interpret. Naming conventions and data contracts need to be managed alongside instrumentation.
 
-## 15. Kiểm soát thay đổi kiểu và chi phí
+## 15. Controlling type changes and cost
 
-Trước khi đổi cách gửi, kiểm kê các dashboard, monitor và truy vấn phụ thuộc. Một thay đổi từ gauge sang cơ chế phân bố hoặc đổi histogram có thể làm xuất hiện bộ metric và cách tổng hợp khác.
+Before changing how a metric is submitted, inventory dependent dashboards, monitors, and queries. Switching from a gauge to a distribution mechanism or changing histograms can introduce a different set of metrics and aggregations.
 
-Dữ liệu lịch sử không tự có lại các quan sát đã không được lưu. Không so một metric trước thay đổi và sau thay đổi như thể chúng có cùng hợp đồng dữ liệu nếu ngữ nghĩa đã khác.
+Historical data does not retroactively regain observations that were not stored. Do not compare a metric before and after a change as if they shared the same data contract if the semantics changed.
 
-Đánh giá mức sử dụng dựa trên loại dữ liệu, số tổ hợp tag, các metric được sinh và cấu hình sản phẩm. Một histogram gửi từ một tên ban đầu có thể tạo nhiều kết quả; một distribution có cơ chế khác. Không chỉ đếm số tên trong mã nguồn để suy ra chi phí.
+Evaluate usage based on data type, number of tag combinations, generated metrics, and product configuration. One histogram sent under one initial name can produce multiple outputs; a distribution has a different mechanism. Do not merely count metric names in source code to infer cost.
 
-Khi thử, dùng phạm vi nhỏ, không gắn user ID hoặc request ID vào mọi metric và ghi mốc chuyển đổi rõ ràng.
+When testing, use a small scope, do not attach user IDs or request IDs to every metric, and record transition timestamps clearly.
 
-## 16. Bài tập thực hành tư duy
+## 16. Thought-practice exercise
 
-Bạn nhận ba biểu đồ:
+You receive three graphs:
 
-1. Metric `checkout.requests` được gửi bằng DogStatsD counter, UI ghi RATE và giá trị khoảng 20.
-2. Metric `checkout.duration_ms.count` có chữ count nhưng biểu đồ dùng đơn vị mỗi giây.
-3. Metric `queue_depth` được ứng dụng gửi bằng counter sau mỗi lần đọc số phần tử hiện tại.
+1. Metric `checkout.requests` is sent via a DogStatsD counter; the UI says RATE and the value is around 20.
+2. Metric `checkout.duration_ms.count` contains the word count, yet the graph uses per-second units.
+3. Metric `queue_depth` is sent by the application as a counter after each read of the current item count.
 
-Hãy trả lời:
+Answer the following:
 
-- Với mỗi trường hợp, cần hỏi thêm gì về kiểu gửi, cửa sổ và truy vấn?
-- Khi nào giá trị 20 có nghĩa khoảng 20 request/giây thay vì 20 request cả khoảng?
-- Vì sao `.count` của histogram không phải tổng các giá trị độ trễ?
-- Metric thứ ba sai ở ngữ nghĩa nào và nên được thiết kế lại ra sao?
-- Bạn sẽ tạo phép thử nhỏ nào để xác nhận mà không sửa metric production?
+- For each case, what further questions should you ask about submission type, window, and query?
+- When does the value 20 mean around 20 requests/second instead of 20 requests for the whole interval?
+- Why is a histogram's `.count` not the sum of latency values?
+- Which semantics does the third metric violate, and how should it be redesigned?
+- What small test would you create to confirm without altering production metrics?
 
-Bài làm đạt yêu cầu khi tách được tên, kiểu nguồn, biến đổi và cách biểu diễn; không đổi nhãn giao diện như cách sửa duy nhất.
+An answer is satisfactory when it separates name, source type, transformation, and presentation; and does not use UI label edits as the sole fix.
 
-## 17. Tự kiểm tra
+## 17. Self-check
 
-1. Năm lớp cần đọc để hiểu một metric là gì?
-2. Vì sao kiểu gửi DogStatsD counter có thể thành RATE trong Datadog?
-3. Gauge, counter và histogram hiểu ba số 2, 3, 5 khác nhau thế nào?
-4. Vì sao một histogram có thể sinh nhiều metric với ngữ nghĩa khác nhau?
-5. Phân vị cục bộ khác phân vị của toàn bộ tập request ra sao?
-6. Count/rate modifier có giới hạn gì khi dữ liệu nguồn là cumulative gauge?
-7. Kiểu metric, đơn vị và hình thức biểu đồ khác nhau như thế nào?
-8. Vì sao cần kiểm tra ranh giới cửa sổ khi đối chiếu số liệu lab?
-9. Đổi cách gửi có thể ảnh hưởng lịch sử, monitor và mức sử dụng ra sao?
+1. What are the five layers to read to understand a metric?
+2. Why can a DogStatsD counter submission type become RATE in Datadog?
+3. How do gauge, counter, and histogram interpret the three numbers 2, 3, and 5 differently?
+4. Why can a single histogram produce multiple metrics with different semantics?
+5. How does a local percentile differ from a percentile of the entire request set?
+6. What limits does a count/rate modifier have when the source data is a cumulative gauge?
+7. How do metric type, unit, and chart style differ?
+8. Why should you check window boundaries when cross-checking lab numbers?
+9. How can changing the submission method affect history, monitors, and usage?
 
-Hãy viết câu trả lời dưới dạng “nguồn có nghĩa gì, gửi thế nào, biến đổi gì và truy vấn đang trả gì”. Khi bốn phần đó rõ ràng, bạn có thể đọc dữ liệu metrics trong Datadog mà không bị tên gọi hoặc nhãn hiển thị dẫn đến kết luận sai.
+Write your answers in the form: "what the source means, how it is sent, what transformation occurs, and what the query returns". When those four parts are clear, you can read metrics in Datadog without letting names or display labels lead to wrong conclusions.

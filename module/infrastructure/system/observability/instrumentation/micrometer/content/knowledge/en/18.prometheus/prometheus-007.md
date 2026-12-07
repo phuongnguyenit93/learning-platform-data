@@ -1,14 +1,14 @@
-# Công bố Prometheus text hoặc OpenMetrics theo khả năng của client
+# Serving Prometheus text or OpenMetrics based on client capability
 
-Micrometer có thể xuất metrics qua Prometheus registry dưới dạng Prometheus text exposition hoặc OpenMetrics. Hai định dạng có chung mục tiêu biểu diễn metric name, type, label và sample, nhưng khác nhau về content type, quy tắc exposition và khả năng biểu diễn metadata. Ứng dụng cần chọn định dạng mà cả registry/client lẫn hệ thống scrape đều hỗ trợ.
+Micrometer can export metrics via the Prometheus registry as either Prometheus text exposition or OpenMetrics. Both formats share the goal of representing metric names, types, labels, and samples, yet differ in content type, exposition rules, and metadata representation capabilities. Applications must select a format supported by both the registry/client and the scraping system.
 
-Trong môi trường Spring Boot, endpoint Actuator thường đảm nhiệm phần lớn công việc serialize và thương lượng định dạng. Với endpoint tự xây dựng, ứng dụng phải trả đúng Content-Type tương ứng với payload và chỉ chọn định dạng mà client có thể tạo. Không nên đổi header để gắn nhãn một payload thành OpenMetrics nếu nội dung thực tế vẫn là Prometheus text.
+In a Spring Boot environment, the Actuator endpoint typically handles most of the serialization and format negotiation. With a custom-built endpoint, the application must return the right Content-Type corresponding to the payload and only select a format that the client can generate. Do not change the header to label a payload as OpenMetrics if the actual content is still Prometheus text.
 
-## 1. Exposition format là gì?
+## 1. What is an exposition format?
 
-Prometheus không đọc trực tiếp object MeterRegistry của Micrometer. Prometheus scrape một HTTP endpoint và phân tích nội dung metrics được xuất ra theo một exposition format đã thỏa thuận.
+Prometheus does not directly read Micrometer's MeterRegistry object. Prometheus scrapes an HTTP endpoint and parses the metrics content exported in an agreed exposition format.
 
-Luồng dữ liệu cơ bản:
+Basic data flow:
 
 ~~~text
 Counter / Gauge / Timer / DistributionSummary
@@ -34,28 +34,28 @@ Counter / Gauge / Timer / DistributionSummary
           PromQL / dashboard / alert
 ~~~
 
-Prometheus registry chuyển meter và tag của Micrometer thành metric name, label, metadata và sample. Endpoint HTTP cung cấp payload cho Prometheus theo chu kỳ scrape.
+The Prometheus registry converts Micrometer meters and tags into metric names, labels, metadata, and samples. The HTTP endpoint serves the payload to Prometheus on the scrape interval.
 
-Exposition format là hợp đồng giữa phía xuất metrics và phía đọc metrics. Hợp đồng này gồm:
+An exposition format is the contract between the metrics exporter and the metrics reader. This contract includes:
 
-- Cấu trúc dòng metadata như HELP và TYPE.
-- Tên metric và tên label.
-- Giá trị sample và timestamp nếu có.
-- Cách biểu diễn histogram, summary và exemplar.
-- Content-Type trong HTTP response.
-- Quy tắc kết thúc payload của định dạng được chọn.
+- Metadata line structure such as HELP and TYPE.
+- Metric names and label names.
+- Sample values and timestamps if present.
+- How histograms, summaries, and exemplars are represented.
+- Content-Type in the HTTP response.
+- Payload termination rules of the chosen format.
 
-Prometheus text và OpenMetrics đều có thể biểu diễn các metric phổ biến, nhưng không thể giả định mọi client hoặc mọi phiên bản đều hỗ trợ cả hai.
+Prometheus text and OpenMetrics can both represent common metrics, yet you cannot assume every client or every version supports both.
 
 ## 2. Prometheus text exposition
 
-Prometheus text exposition là định dạng văn bản truyền thống được dùng rộng rãi. Phiên bản phổ biến là text format 0.0.4, thường được nhận diện bằng content type:
+Prometheus text exposition is the widely used traditional text format. The common version is text format 0.0.4, typically identified by the content type:
 
 ~~~text
 text/plain;version=0.0.4;charset=utf-8
 ~~~
 
-Một payload minh họa:
+An illustrative payload:
 
 ~~~text
 # HELP orders_created_total Total number of created orders
@@ -64,14 +64,14 @@ orders_created_total{channel="web"} 42
 orders_created_total{channel="mobile"} 17
 ~~~
 
-Các thành phần:
+Components:
 
-- HELP mô tả ý nghĩa metric.
-- TYPE khai báo kiểu metric, ví dụ counter, gauge hoặc histogram.
-- Sample chứa tên metric, label và giá trị.
-- Mỗi tổ hợp label tạo một chuỗi dữ liệu riêng trong backend.
+- HELP describes the meaning of the metric.
+- TYPE declares the metric type, e.g., counter, gauge, or histogram.
+- Samples contain the metric name, labels, and value.
+- Each label combination creates a distinct time series in the backend.
 
-Histogram có thể được xuất thành nhiều sample theo bucket, sum và count:
+Histograms can be exported as multiple samples for buckets, sum, and count:
 
 ~~~text
 # HELP api_request_duration_seconds Request duration
@@ -83,19 +83,19 @@ api_request_duration_seconds_sum 18.2
 api_request_duration_seconds_count 100
 ~~~
 
-Ví dụ chỉ minh họa cấu trúc exposition. Tên metric thực tế phụ thuộc vào tên meter, base unit và quy tắc chuẩn hóa của Prometheus registry.
+The example only illustrates the exposition structure. Actual metric names depend on the meter name, base unit, and normalization rules of the Prometheus registry.
 
-Prometheus text format dễ kiểm tra bằng curl hoặc trình duyệt, được hỗ trợ rộng rãi và thường là lựa chọn tương thích cho hệ thống cũ. Nếu client chỉ hỗ trợ text 0.0.4, endpoint nên trả đúng định dạng này.
+Prometheus text format is easy to inspect with curl or a browser, is broadly supported, and is often the compatible choice for legacy systems. If the client only supports text 0.0.4, the endpoint should return this exact format.
 
 ## 3. OpenMetrics
 
-OpenMetrics là một định dạng exposition có đặc tả riêng, phát triển từ mô hình metrics của Prometheus để tăng khả năng tương tác và biểu diễn metadata. Phiên bản phổ biến hiện nay là OpenMetrics 1.0.0, thường dùng content type:
+OpenMetrics is an exposition format with its own specification, evolved from the Prometheus metrics model to improve interoperability and metadata representation. The current common version is OpenMetrics 1.0.0, typically using content type:
 
 ~~~text
 application/openmetrics-text;version=1.0.0;charset=utf-8
 ~~~
 
-Một payload OpenMetrics text có thể trông như sau:
+An OpenMetrics text payload may look like:
 
 ~~~text
 # HELP orders_created_total Total number of created orders
@@ -104,45 +104,45 @@ orders_created_total{channel="web"} 42
 # EOF
 ~~~
 
-Điểm dễ nhận biết là marker kết thúc # EOF. OpenMetrics có các quy tắc metadata và biểu diễn bổ sung, ví dụ unit, metric family và exemplar khi client cùng backend hỗ trợ.
+An easily recognizable feature is the # EOF end marker. OpenMetrics has additional metadata and representation rules, such as units, metric families, and exemplars when supported by both the client and backend.
 
-OpenMetrics hữu ích khi hệ sinh thái scrape và client đã hỗ trợ giao thức này, đặc biệt khi cần các khả năng mở rộng của đặc tả. Tuy nhiên, việc một server có thể trả OpenMetrics không đồng nghĩa mọi Prometheus server, proxy hoặc công cụ trung gian trong đường truyền đều có thể parse nó.
+OpenMetrics is useful when the scraping ecosystem and client already support this protocol, especially when needing the extended capabilities of the specification. However, the fact that a server can return OpenMetrics does not mean every Prometheus server, proxy, or intermediary tool along the path can parse it.
 
-Không tự thêm # EOF vào payload Prometheus text để biến nó thành OpenMetrics. Serializer phải tạo đúng cấu trúc, metadata và content type của định dạng đã chọn.
+Do not manually append # EOF to a Prometheus text payload to turn it into OpenMetrics. The serializer must generate the exact structure, metadata, and content type of the selected format.
 
-## 4. So sánh Prometheus text và OpenMetrics
+## 4. Comparing Prometheus text and OpenMetrics
 
-| Tiêu chí | Prometheus text 0.0.4 | OpenMetrics 1.0.0 |
+| Criterion | Prometheus text 0.0.4 | OpenMetrics 1.0.0 |
 |---|---|---|
 | Content-Type | text/plain; version=0.0.4 | application/openmetrics-text; version=1.0.0 |
-| Khả năng tương thích | Rộng, phù hợp nhiều client cũ | Cần client và scraper hỗ trợ |
-| Kết thúc payload | Không yêu cầu marker EOF | Có marker # EOF |
-| Metadata | HELP, TYPE và sample theo text format | Có quy tắc metadata mở rộng hơn |
-| Exemplar | Khả năng biểu diễn hạn chế theo format cũ | Có thể biểu diễn exemplar theo đặc tả |
-| Lựa chọn | Tương thích và đơn giản | Hệ sinh thái hỗ trợ OpenMetrics |
+| Compatibility | Broad, suitable for many legacy clients | Requires client and scraper support |
+| Payload termination | No EOF marker required | Has # EOF marker |
+| Metadata | HELP, TYPE, and samples per text format | Has richer metadata rules |
+| Exemplars | Limited representation capability in old format | Can represent exemplars per specification |
+| Selection | Compatibility and simplicity | Ecosystem supports OpenMetrics |
 
-Lựa chọn format cần dựa trên khả năng chung của các thành phần:
+Format selection needs to be based on the shared capabilities of the components:
 
-1. Micrometer Prometheus registry có hỗ trợ format hay không.
-2. Prometheus Java client được registry sử dụng có serializer tương ứng hay không.
-3. Endpoint hoặc framework có thể chọn format theo request hay không.
-4. Prometheus server có chấp nhận format đó trong cấu hình scrape hay không.
-5. Proxy hoặc gateway ở giữa có giữ nguyên Content-Type và body hay không.
+1. Whether the Micrometer Prometheus registry supports the format.
+2. Whether the Prometheus Java client used by the registry has the corresponding serializer.
+3. Whether the endpoint or framework can select the format per request.
+4. Whether the Prometheus server accepts that format in the scrape configuration.
+5. Whether any proxy or gateway in between preserves Content-Type and body.
 
-Nếu một mắt xích không hỗ trợ OpenMetrics, hãy dùng Prometheus text để bảo đảm scrape ổn định.
+If one link in the chain does not support OpenMetrics, use Prometheus text to ensure reliable scraping.
 
-## 5. Khả năng phụ thuộc Prometheus client và Micrometer registry
+## 5. Capabilities depend on the Prometheus client and Micrometer registry
 
-Micrometer cung cấp registry tích hợp với các thế hệ Prometheus Java client khác nhau. Registry mới dựa trên Prometheus Java client 1.x và registry tương thích với simpleclient cũ có khả năng, API và package khác nhau.
+Micrometer provides registries integrating with different generations of the Prometheus Java client. The new registry based on Prometheus Java client 1.x and the legacy simpleclient-compatible registry differ in capabilities, APIs, and packages.
 
-Trong các phiên bản Micrometer có hỗ trợ cả hai lựa chọn, artifact thường gặp gồm:
+In Micrometer versions that support both options, common artifacts include:
 
-- micrometer-registry-prometheus: registry dựa trên Prometheus Java client mới.
-- micrometer-registry-prometheus-simpleclient: registry tương thích với Prometheus simpleclient cũ.
+- micrometer-registry-prometheus: registry based on the new Prometheus Java client.
+- micrometer-registry-prometheus-simpleclient: registry compatible with the legacy Prometheus simpleclient.
 
-Tên artifact và package có thể thay đổi theo phiên bản Micrometer/Spring Boot. Hãy dùng dependency management của Spring Boot hoặc BOM tương ứng, kiểm tra tài liệu đúng phiên bản và tránh kéo đồng thời hai implementation registry nếu không có chủ đích.
+Artifact names and packages can vary across Micrometer/Spring Boot versions. Use Spring Boot dependency management or the corresponding BOM, check documentation for the exact version, and avoid pulling in both registry implementations unintentionally.
 
-Ví dụ dependency với Spring Boot:
+Dependency example with Spring Boot:
 
 ~~~groovy
 dependencies {
@@ -151,21 +151,21 @@ dependencies {
 }
 ~~~
 
-Spring Boot quản lý phiên bản tương thích của Micrometer thông qua dependency management. Nếu dự án dùng registry simpleclient cũ, hãy chọn artifact tương ứng với phiên bản Micrometer đang dùng thay vì tự thêm một bộ client không đồng bộ.
+Spring Boot manages compatible Micrometer versions through dependency management. If the project uses the legacy simpleclient registry, choose the artifact corresponding to the Micrometer version in use instead of manually adding a mismatched client set.
 
-Không suy ra khả năng OpenMetrics chỉ từ tên endpoint /actuator/prometheus. Cần kiểm tra registry implementation, API scrape, phiên bản framework và phản hồi thực tế.
+Do not infer OpenMetrics support solely from the endpoint name /actuator/prometheus. Verify the registry implementation, scrape API, framework version, and actual response.
 
-## 6. Xuất Prometheus text bằng PrometheusMeterRegistry
+## 6. Exporting Prometheus text with PrometheusMeterRegistry
 
-Trong ứng dụng Micrometer thuần, có thể gọi phương thức scrape() của PrometheusMeterRegistry để lấy payload mặc định:
+In a plain Micrometer application, you can call PrometheusMeterRegistry's scrape() method to obtain the default payload:
 
 ~~~java
 String body = prometheusMeterRegistry.scrape();
 ~~~
 
-Phương thức scrape() mặc định thường trả Prometheus text format. Đây là lựa chọn tương thích khi endpoint không cần thương lượng format hoặc client registry chỉ hỗ trợ text.
+The default scrape() method typically returns Prometheus text format. This is the compatible choice when the endpoint does not need format negotiation or when the client registry only supports text.
 
-Khi registry hỗ trợ OpenMetrics, một số phiên bản cung cấp overload nhận content type để chọn định dạng:
+When the registry supports OpenMetrics, some versions provide an overload accepting a content type to select the format:
 
 ~~~java
 String contentType =
@@ -174,11 +174,11 @@ String contentType =
 String body = prometheusMeterRegistry.scrape(contentType);
 ~~~
 
-API cụ thể và content type được hỗ trợ phụ thuộc phiên bản registry. Hãy xác minh overload trong phiên bản Micrometer đang sử dụng. Nếu registry không hỗ trợ content type được yêu cầu, không được giả định rằng nó sẽ tự chuyển đổi payload đúng chuẩn.
+Exact APIs and supported content types depend on the registry version. Verify the overload in the Micrometer version you are using. If the registry does not support the requested content type, do not assume it will automatically convert the payload into a compliant format.
 
-### Tạo HTTP endpoint thủ công
+### Creating an HTTP endpoint manually
 
-Nếu tự triển khai HTTP handler, response cần giữ content type nhất quán với body:
+If implementing an HTTP handler manually, the response needs to keep content type consistent with the body:
 
 ~~~java
 String contentType = "text/plain;version=0.0.4;charset=utf-8";
@@ -194,15 +194,15 @@ try (OutputStream output = exchange.getResponseBody()) {
 }
 ~~~
 
-Ví dụ trên chọn cố định Prometheus text. Cần import StandardCharsets và OutputStream theo API HTTP server đang dùng. Nếu muốn hỗ trợ OpenMetrics, endpoint phải chọn content type phù hợp với Accept header, kiểm tra registry hỗ trợ định dạng đó, gọi serializer tương ứng và trả cùng Content-Type.
+The example above fixes on Prometheus text. Import StandardCharsets and OutputStream according to the HTTP server API in use. To support OpenMetrics, the endpoint must choose a content type matching the Accept header, verify the registry supports that format, invoke the corresponding serializer, and return the matching Content-Type.
 
-Không trả body OpenMetrics với header text/plain hoặc ngược lại. Scraper có thể chọn parser dựa trên Content-Type và từ chối payload không khớp.
+Do not return an OpenMetrics body with a text/plain header or vice versa. Scrapers can pick parsers based on Content-Type and reject mismatched payloads.
 
-## 7. Thương lượng định dạng qua Accept header
+## 7. Format negotiation via the Accept header
 
-Trong HTTP content negotiation, client gửi Accept để mô tả các định dạng mà nó có thể đọc. Server chọn một định dạng được cả hai phía hỗ trợ và trả Content-Type tương ứng.
+In HTTP content negotiation, the client sends Accept to describe the formats it can read. The server selects one format supported by both sides and returns the corresponding Content-Type.
 
-Ví dụ request:
+Example request:
 
 ~~~http
 GET /actuator/prometheus HTTP/1.1
@@ -210,44 +210,44 @@ Host: orders-service:8080
 Accept: application/openmetrics-text;version=1.0.0;charset=utf-8, text/plain;version=0.0.4;charset=utf-8
 ~~~
 
-Nếu registry và endpoint hỗ trợ OpenMetrics, server có thể trả:
+If the registry and endpoint support OpenMetrics, the server may respond:
 
 ~~~http
 HTTP/1.1 200 OK
 Content-Type: application/openmetrics-text;version=1.0.0;charset=utf-8
 ~~~
 
-Nếu chỉ hỗ trợ Prometheus text, server nên chọn text format nếu đó là định dạng chung được chấp nhận. Nếu không có định dạng nào tương thích, endpoint cần xử lý theo hợp đồng HTTP đã thiết kế, thay vì trả một body không thể parse.
+If only Prometheus text is supported, the server should select text format if that is an acceptable common format. If no compatible format exists, the endpoint should handle it per the designed HTTP contract rather than returning an unparseable body.
 
-Khi triển khai content negotiation:
+When implementing content negotiation:
 
-1. Đọc Accept header của request.
-2. Xác định danh sách format mà client yêu cầu và thứ tự ưu tiên nếu có.
-3. Giao với danh sách format mà registry thực sự hỗ trợ.
-4. Chọn format chung phù hợp.
-5. Serialize body bằng đúng serializer.
-6. Trả Content-Type khớp chính xác với format đã chọn.
+1. Read the request's Accept header.
+2. Determine the list of formats requested by the client and priority order if present.
+3. Intersect with the list of formats the registry actually supports.
+4. Choose a suitable common format.
+5. Serialize the body with the matching serializer.
+6. Return a Content-Type matching the selected format exactly.
 
-Không tự viết parser Accept đơn giản chỉ tìm chuỗi "openmetrics" nếu cần hỗ trợ q-value, nhiều media type hoặc wildcard. Dùng cơ chế content negotiation của framework hoặc thư viện HTTP.
+Do not write a naive Accept parser that only checks for the substring "openmetrics" if you need to support q-values, multiple media types, or wildcards. Use the content negotiation mechanism of your framework or HTTP library.
 
 ### Prometheus scrape protocol
 
-Prometheus có thể thương lượng giao thức scrape dựa trên cấu hình và Accept header mà nó gửi. Tập giao thức được hỗ trợ và thứ tự ưu tiên phụ thuộc phiên bản Prometheus.
+Prometheus can negotiate the scrape protocol based on its configuration and the Accept header it sends. Supported protocols and priority order depend on the Prometheus version.
 
-Do đó, cần kiểm tra cấu hình scrape protocol của Prometheus server cùng khả năng của exporter. Nếu muốn chuyển toàn bộ target sang OpenMetrics, hãy triển khai thử trên một target, kiểm tra Content-Type và log scrape trước khi áp dụng rộng.
+Therefore, verify both the Prometheus server's scrape protocol configuration and the exporter's capabilities. If you want to migrate all targets to OpenMetrics, test on one target first and inspect Content-Type and scrape logs before rolling out broadly.
 
-## 8. Tích hợp endpoint Prometheus với Spring Boot Actuator
+## 8. Integrating the Prometheus endpoint with Spring Boot Actuator
 
-Với Spring Boot Actuator và Prometheus registry, endpoint thường được cung cấp tại /actuator/prometheus.
+With Spring Boot Actuator and the Prometheus registry, the endpoint is typically provided at /actuator/prometheus.
 
-Cấu hình expose endpoint:
+Configuration to expose the endpoint:
 
 ~~~properties
 management.endpoints.web.exposure.include=health,info,prometheus
 management.metrics.tags.application=orders-service
 ~~~
 
-Prometheus có thể scrape endpoint qua cấu hình job:
+Prometheus can scrape the endpoint via job configuration:
 
 ~~~yaml
 scrape_configs:
@@ -259,56 +259,56 @@ scrape_configs:
           - "orders-service:8080"
 ~~~
 
-Actuator endpoint giúp ứng dụng không phải tự viết HTTP serializer và thường tích hợp content negotiation theo khả năng của registry và phiên bản Spring Boot. Tuy vậy, hãy kiểm tra phản hồi thực tế vì các phiên bản framework và registry có thể khác nhau.
+The Actuator endpoint eliminates writing an HTTP serializer yourself and typically integrates content negotiation based on the capabilities of the registry and Spring Boot version. Nevertheless, inspect the actual response because framework and registry versions can differ.
 
-Nếu muốn hỗ trợ cả hai format, đừng giới hạn endpoint bằng một cấu hình produces chỉ cho text/plain ở controller hoặc reverse proxy. Cấu hình đó có thể ngăn OpenMetrics negotiation ngay cả khi registry hỗ trợ.
+If you want to support both formats, do not restrict the endpoint with a produces configuration allowing only text/plain at a controller or reverse proxy. Such a configuration can prevent OpenMetrics negotiation even when the registry supports it.
 
-Endpoint metrics có thể tiết lộ thông tin về cấu trúc ứng dụng, tên dịch vụ, route, trạng thái dependency và mức tải. Chỉ expose trong mạng giám sát hoặc bảo vệ bằng cơ chế truy cập phù hợp. Không đưa thông tin bí mật, token hoặc dữ liệu cá nhân vào label.
+The metrics endpoint can leak information about application structure, service names, routes, dependency states, and load levels. Only expose it on the monitoring network or protect it with an appropriate access control mechanism. Do not put secrets, tokens, or personal data in labels.
 
-## 9. Quy tắc đặt tên và label khi serialize
+## 9. Naming and label rules during serialization
 
-Prometheus registry chuyển tên meter và tag của Micrometer sang quy ước metric name và label của Prometheus. Tên có dấu chấm thường được chuẩn hóa thành dấu gạch dưới; đơn vị có thể được thể hiện trong hậu tố tên metric.
+The Prometheus registry converts Micrometer meter names and tags into Prometheus metric name and label conventions. Names with dots are typically normalized to underscores; units can appear in the metric name suffix.
 
-Ví dụ minh họa:
+Illustrative examples:
 
-| Micrometer | Dạng Prometheus thường gặp |
+| Micrometer | Common Prometheus form |
 |---|---|
 | orders.created | orders_created_total |
 | http.server.requests (Timer) | http_server_requests_seconds |
 | process.memory.usage (bytes) | process_memory_usage_bytes |
 | Tag channel=web | Label channel="web" |
 
-Tên xuất thực tế phụ thuộc loại meter, base unit, registry và phiên bản. Luôn kiểm tra payload đã scrape trước khi viết PromQL hoặc dashboard.
+Actual exported names depend on meter type, base unit, registry, and version. Always inspect the scraped payload before writing PromQL or dashboards.
 
-Các nguyên tắc quan trọng:
+Important principles:
 
-- Giữ tên metric ổn định và mô tả một đại lượng rõ ràng.
-- Dùng đơn vị cơ sở nhất quán, ví dụ seconds và bytes.
-- Tag phải có tập giá trị hữu hạn.
-- Không đưa user ID, request ID, order ID hoặc URL đầy đủ vào label.
-- Tránh dùng các label key dành riêng cho cấu trúc histogram hoặc summary.
-- Để serializer xử lý escaping cho HELP, label và sample.
+- Keep metric names stable and describing a single clear quantity.
+- Use consistent base units, such as seconds and bytes.
+- Tags must have a finite set of values.
+- Do not put user IDs, request IDs, order IDs, or full URLs into labels.
+- Avoid using label keys reserved for histogram or summary structures.
+- Let the serializer handle escaping for HELP, labels, and samples.
 
-Không tự nối chuỗi metrics bằng tay. Serializer của registry chịu trách nhiệm chuẩn hóa tên, escape label, xuất HELP/TYPE và cấu trúc histogram theo format.
+Do not manually concatenate metrics strings. The registry's serializer is responsible for normalizing names, escaping labels, outputting HELP/TYPE, and structuring histograms according to the format.
 
-## 10. Kiểm tra payload bằng HTTP và công cụ scrape
+## 10. Verifying the payload with HTTP and scrape tools
 
-Có thể kiểm tra endpoint trực tiếp bằng curl:
+You can inspect the endpoint directly with curl:
 
 ~~~bash
 curl -i http://localhost:8080/actuator/prometheus
 ~~~
 
-Quan sát:
+Observe:
 
-- HTTP status phải thành công.
-- Content-Type phải là Prometheus text hoặc OpenMetrics tương ứng.
-- Body có HELP, TYPE và sample hợp lệ.
-- Histogram có bucket, sum và count nếu đã bật histogram.
-- OpenMetrics text có marker # EOF.
-- Không có HTML trang đăng nhập, trang lỗi hoặc JSON thay cho exposition.
+- HTTP status must be successful.
+- Content-Type must be the corresponding Prometheus text or OpenMetrics type.
+- Body has valid HELP, TYPE, and samples.
+- Histograms have buckets, sum, and count if histograms are enabled.
+- OpenMetrics text has the # EOF marker.
+- No login page HTML, error page, or JSON in place of exposition.
 
-Thử yêu cầu OpenMetrics nếu endpoint hỗ trợ:
+Try requesting OpenMetrics if the endpoint supports it:
 
 ~~~bash
 curl -i \
@@ -316,23 +316,23 @@ curl -i \
   http://localhost:8080/actuator/prometheus
 ~~~
 
-Nếu server vẫn trả Prometheus text, hãy xác minh đó là fallback được thiết kế hay endpoint chưa hỗ trợ OpenMetrics. Không kết luận chỉ từ Accept header; kiểm tra cả Content-Type và payload.
+If the server still returns Prometheus text, verify whether that is an intentional fallback or whether the endpoint does not yet support OpenMetrics. Do not conclude solely from the Accept header; check both Content-Type and the payload.
 
-Nếu Prometheus báo lỗi parse, hãy so sánh ba yếu tố:
+If Prometheus reports a parse error, compare three things:
 
-1. Format mà Prometheus yêu cầu.
-2. Content-Type mà endpoint trả về.
-3. Cấu trúc payload thực tế.
+1. The format Prometheus requested.
+2. The Content-Type the endpoint returned.
+3. The actual payload structure.
 
-Ba yếu tố này phải thống nhất. Nếu proxy đổi Content-Type hoặc biến đổi body, hãy kiểm tra response ở cả phía exporter và phía Prometheus.
+All three must align. If a proxy alters Content-Type or transforms the body, inspect the response at both the exporter side and the Prometheus side.
 
-## 11. Kiểm thử format trong ứng dụng
+## 11. Testing formats in the application
 
-Có thể dùng PrometheusMeterRegistry để kiểm tra payload được tạo ra theo format mà registry hỗ trợ.
+You can use PrometheusMeterRegistry to verify payloads generated in formats supported by the registry.
 
-Các đoạn dưới đây giả sử test đã tạo một PrometheusMeterRegistry dùng implementation và phiên bản client mà ứng dụng triển khai; cách khởi tạo registry khác nhau giữa các thế hệ client.
+The following snippets assume the test creates a PrometheusMeterRegistry using the implementation and client version deployed by the application; registry initialization differs across client generations.
 
-Ví dụ kiểm tra Prometheus text:
+Example testing Prometheus text:
 
 ~~~java
 import io.micrometer.core.instrument.Counter;
@@ -350,7 +350,7 @@ assertTrue(text.contains("# TYPE"));
 assertTrue(text.contains("orders_created"));
 ~~~
 
-Với OpenMetrics, nếu phiên bản registry hỗ trợ overload content type:
+For OpenMetrics, if the registry version supports the content type overload:
 
 ~~~java
 String openMetrics = prometheusMeterRegistry.scrape(
@@ -360,43 +360,42 @@ String openMetrics = prometheusMeterRegistry.scrape(
 assertTrue(openMetrics.contains("# EOF"));
 ~~~
 
-Các assertion chỉ minh họa kiểm tra cấu trúc cơ bản. Trong test thật, nên xác minh metric name, type, label, sample value và content type ở HTTP layer. Đối với OpenMetrics, cần kiểm tra serializer tạo payload đúng chuẩn; chỉ thấy chuỗi # EOF không đủ để chứng minh mọi metadata đều hợp lệ.
+The assertions only illustrate basic structural checks. In real tests, verify metric names, types, labels, sample values, and content types at the HTTP layer. For OpenMetrics, verify that the serializer produces a compliant payload; merely seeing the string # EOF is not sufficient to prove all metadata is valid.
 
-Nên có integration test cho endpoint:
+You should have integration tests for the endpoint:
 
-- Gửi Accept Prometheus text và xác minh Content-Type/body.
-- Gửi Accept OpenMetrics khi client hỗ trợ và xác minh Content-Type/body.
-- Gửi Accept không được hỗ trợ và xác minh hành vi fallback hoặc lỗi.
-- Xác minh proxy/gateway không thay đổi body hoặc Content-Type.
-- Scrape endpoint bằng phiên bản Prometheus mục tiêu trong môi trường kiểm thử.
+- Send Prometheus text Accept and verify Content-Type/body.
+- Send OpenMetrics Accept when the client supports it and verify Content-Type/body.
+- Send an unsupported Accept and verify fallback or error behavior.
+- Verify proxies/gateways do not alter the body or Content-Type.
+- Scrape the endpoint with the target Prometheus version in a test environment.
 
-## 12. Các lỗi thường gặp
+## 12. Common pitfalls
 
-- **Gắn Content-Type OpenMetrics cho body Prometheus text:** parser có thể từ chối payload.
-- **Giả định mọi Prometheus client đều hỗ trợ OpenMetrics:** khả năng phụ thuộc registry và phiên bản client.
-- **Chỉ đổi Accept header mà không đổi serializer:** body vẫn có thể là format cũ.
-- **Tự thêm # EOF:** không biến text format thành OpenMetrics hợp lệ.
-- **Giới hạn endpoint produces chỉ là text/plain:** có thể vô hiệu hóa content negotiation.
-- **Dùng đồng thời registry/client không tương thích:** gây xung đột dependency hoặc khác biệt API.
-- **Không kiểm tra tên metric đã chuẩn hóa:** PromQL tham chiếu sai series.
-- **Tự serialize metrics bằng chuỗi:** dễ sai escaping, HELP/TYPE, histogram và label.
-- **Để proxy đổi Content-Type hoặc nén sai:** Prometheus không parse được response.
-- **Expose endpoint không kiểm soát:** metrics có thể tiết lộ thông tin nội bộ.
+- **Attaching an OpenMetrics Content-Type to a Prometheus text body:** parsers may reject the payload.
+- **Assuming every Prometheus client supports OpenMetrics:** capability depends on the registry and client version.
+- **Changing only the Accept header without changing the serializer:** the body can still be in the old format.
+- **Manually appending # EOF:** does not turn text format into valid OpenMetrics.
+- **Restricting endpoint produces to only text/plain:** can disable content negotiation.
+- **Using incompatible registries/clients simultaneously:** causes dependency conflicts or API differences.
+- **Failing to check normalized metric names:** PromQL references the wrong series.
+- **Serializing metrics manually via string building:** prone to escaping, HELP/TYPE, histogram, and label errors.
+- **Letting a proxy alter Content-Type or compress improperly:** Prometheus fails to parse the response.
+- **Exposing the endpoint without controls:** metrics can leak internal information.
 
-## 13. Checklist triển khai
+## 13. Implementation checklist
 
-- [ ] Xác định Prometheus registry và phiên bản Java client đang sử dụng.
-- [ ] Xác minh client hỗ trợ Prometheus text, OpenMetrics hay cả hai.
-- [ ] Chọn content type tương ứng với serializer.
-- [ ] Nếu thương lượng định dạng, xử lý Accept theo đúng quy tắc HTTP.
-- [ ] Trả Content-Type khớp với body.
-- [ ] Không tự sửa payload bằng cách thêm marker hoặc đổi header.
-- [ ] Dùng Spring Boot Actuator endpoint khi phù hợp.
-- [ ] Kiểm tra dependency và tránh trộn registry implementation không chủ đích.
-- [ ] Kiểm tra tên metric, label, unit, HELP/TYPE và histogram.
-- [ ] Kiểm thử cả endpoint HTTP và Prometheus scraper.
-- [ ] Kiểm tra proxy/gateway giữ nguyên format.
-- [ ] Bảo vệ endpoint và kiểm soát dữ liệu label.
+- [ ] Identify the Prometheus registry and Java client version in use.
+- [ ] Verify whether the client supports Prometheus text, OpenMetrics, or both.
+- [ ] Select the content type corresponding to the serializer.
+- [ ] If negotiating formats, handle Accept according to HTTP rules.
+- [ ] Return a Content-Type matching the body.
+- [ ] Do not manually modify the payload by adding markers or swapping headers.
+- [ ] Use the Spring Boot Actuator endpoint when appropriate.
+- [ ] Check dependencies and avoid mixing registry implementations unintentionally.
+- [ ] Inspect metric names, labels, units, HELP/TYPE, and histograms.
+- [ ] Test both the HTTP endpoint and the Prometheus scraper.
+- [ ] Verify proxies/gateways preserve the format.
+- [ ] Secure the endpoint and control label data.
 
-Prometheus text là lựa chọn tương thích rộng, còn OpenMetrics cung cấp một đặc tả exposition mở rộng khi registry và scraper hỗ trợ. Hãy chọn định dạng dựa trên khả năng chung của các thành phần, thương lượng qua Accept khi cần và luôn trả Content-Type khớp payload. Kiểm tra trực tiếp response cùng phiên bản Prometheus triển khai sẽ giúp phát hiện lỗi giao thức trước khi đưa endpoint vào vận hành.
-
+Prometheus text is the broadly compatible option, while OpenMetrics provides an extended exposition specification when supported by the registry and scraper. Select the format based on the common capabilities of all components, negotiate via Accept when needed, and always return a Content-Type matching the payload. Inspecting the response directly with the deployed Prometheus version catches protocol errors before putting the endpoint into operation.

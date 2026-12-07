@@ -1,20 +1,20 @@
-# maximumAllowableMetrics để giới hạn số meter được đăng ký
+# maximumAllowableMetrics for Limiting the Number of Registered Meters
 
-## Giới hạn số meter trong một registry
+## Limiting the Number of Meters in a Registry
 
-Micrometer cho phép ứng dụng tạo meter động theo tên và tag. Điều này linh hoạt khi cần phân loại metrics theo HTTP method, outcome, queue, region hoặc loại thao tác. Tuy nhiên, nếu mỗi tổ hợp tag tạo ra một meter mới, số meter trong registry có thể tăng rất nhanh. Những tag có giá trị không giới hạn như request ID, user ID, order ID hoặc URL đầy đủ có thể làm số lượng meter tăng theo lưu lượng và thời gian chạy.
+Micrometer allows applications to create meters dynamically by name and tags. This is flexible when metrics need to be broken down by HTTP method, outcome, queue, region, or operation type. However, if every tag combination creates a new meter, the number of meters in the registry can grow rapidly. Unbounded tag values such as request ID, user ID, order ID, or full URLs can cause meter counts to grow with traffic and uptime.
 
-**MeterFilter.maximumAllowableMetrics(...)** cung cấp một giới hạn tổng số meter được phép đăng ký trong registry. Khi số meter đã đạt ngưỡng, các danh tính meter mới sẽ bị từ chối. Những meter đã được chấp nhận vẫn tiếp tục hoạt động.
+**MeterFilter.maximumAllowableMetrics(...)** provides a cap on the total number of meters allowed to be registered in a registry. Once the meter count reaches the threshold, new meter identities are denied. Meters that have already been accepted continue to operate.
 
-Bộ lọc này là một hàng rào bảo vệ ở cấp registry. Nó giúp hạn chế sự tăng trưởng không kiểm soát của số meter, nhưng không thay thế thiết kế tag có cardinality thấp. Khi chạm ngưỡng, một số metrics mới có thể bị bỏ qua, kể cả khi chúng có ích cho vận hành.
+This filter is a registry-level guardrail. It helps curb uncontrolled growth in meter counts, but it does not replace low-cardinality tag design. When the threshold is reached, some new metrics may be dropped, even if they are operationally useful.
 
-## Vì sao cần giới hạn số meter?
+## Why Limit the Number of Meters?
 
-### Tag tạo ra các meter riêng biệt
+### Tags create distinct meters
 
-Micrometer định danh meter bằng tên, loại và tập tag. Cùng một tên nhưng khác tag có thể tạo ra các meter khác nhau.
+Micrometer identifies a meter by name, type, and tag set. The same name with different tags can create distinct meters.
 
-Ví dụ:
+For example:
 
 ~~~java
 registry.counter("http.requests", "method", "GET");
@@ -22,105 +22,105 @@ registry.counter("http.requests", "method", "POST");
 registry.counter("http.requests", "method", "DELETE");
 ~~~
 
-Ba lời gọi trên tạo các meter riêng biệt vì mỗi meter có giá trị tag method khác nhau. Với tag có tập giá trị hữu hạn như HTTP method, số lượng meter có thể dự đoán được.
+The three calls above create separate meters because each has a different `method` tag value. With a tag that has a finite value set like HTTP method, the number of meters is predictable.
 
-Nếu dùng request ID:
+If a request ID is used:
 
 ~~~java
 registry.counter("http.requests", "request_id", requestId);
 ~~~
 
-Mỗi request có thể tạo một giá trị request_id mới và do đó tạo thêm một meter. Khi lưu lượng tăng, registry có thể tích lũy hàng nghìn hoặc hàng triệu meter. Mỗi meter tiêu thụ bộ nhớ trong ứng dụng và có thể tạo thêm dữ liệu khi xuất sang backend.
+Each request can generate a new `request_id` value and thus create another meter. As traffic increases, the registry can accumulate thousands or millions of meters. Every meter consumes memory in the application and can generate additional data when exported to a backend.
 
-### Hậu quả của số meter tăng không giới hạn
+### Consequences of unbounded meter growth
 
-Số meter lớn có thể gây ra nhiều vấn đề:
+A large number of meters can cause many problems:
 
-- Tăng bộ nhớ mà registry sử dụng để giữ meter và metadata.
-- Tăng thời gian thu thập hoặc scrape vì có nhiều meter phải duyệt và xuất.
-- Tăng số chuỗi dữ liệu và dung lượng lưu trữ ở backend.
-- Làm truy vấn và dashboard chậm hơn.
-- Tăng chi phí ingest hoặc chi phí tính theo cardinality ở nền tảng giám sát.
-- Khiến các metrics quan trọng khó được quan sát giữa lượng dữ liệu nhiễu.
+- Increased memory consumed by the registry to hold meters and metadata.
+- Increased collection or scrape time because many meters must be iterated and exported.
+- Increased time series count and storage volume in the backend.
+- Slower queries and dashboards.
+- Increased ingestion cost or cardinality-based billing on the monitoring platform.
+- Making critical metrics harder to observe amidst noisy data.
 
-Giới hạn số meter giúp đặt một trần cho số danh tính meter được chấp nhận. Tuy nhiên, nếu nguyên nhân gốc là tag không kiểm soát, filter chỉ chặn phần vượt ngưỡng; những meter được tạo trước khi chạm ngưỡng vẫn tồn tại và có thể đã tiêu tốn đáng kể tài nguyên.
+Limiting the number of meters places a ceiling on accepted meter identities. However, if the root cause is an uncontrolled tag, the filter only blocks what exceeds the threshold; meters created before hitting the threshold still exist and may already consume substantial resources.
 
-## Cách hoạt động của maximumAllowableMetrics
+## How maximumAllowableMetrics Works
 
-### Khai báo giới hạn
+### Declaring the limit
 
-Có thể cài filter trực tiếp trên registry:
+You can install the filter directly on a registry:
 
 ~~~java
 registry.config()
     .meterFilter(MeterFilter.maximumAllowableMetrics(1000));
 ~~~
 
-Trong ví dụ, registry chấp nhận tối đa 1.000 danh tính meter qua filter này. Sau khi đạt giới hạn, những meter mới không nằm trong tập đã được chấp nhận sẽ bị từ chối.
+In the example, the registry accepts at most 1,000 meter identities through this filter. After reaching the limit, new meters not in the already-accepted set will be denied.
 
-Giới hạn được áp dụng trên registry mà filter được cài đặt. Nó không tự tạo một ngân sách chung cho tất cả registry trong tiến trình. Nếu ứng dụng có nhiều registry độc lập, cần hiểu filter được gắn vào registry nào và mỗi registry có cấu hình riêng ra sao.
+The limit applies to the registry on which the filter is installed. It does not automatically create a shared budget across all registries in the process. If an application has multiple independent registries, you must understand which registry the filter is attached to and how each registry is configured.
 
-### Meter đã được chấp nhận vẫn tiếp tục hoạt động
+### Already-accepted meters continue to function
 
-Khi một meter đã được đăng ký thành công, các lần lấy lại cùng danh tính sẽ tiếp tục dùng meter đó. Filter không từ chối mỗi lần gọi increment hoặc record; nó kiểm soát việc đăng ký danh tính meter mới.
+Once a meter is successfully registered, subsequent lookups with the same identity continue using that meter. The filter does not reject every `increment` or `record` call; it controls the registration of new meter identities.
 
-Ví dụ, nếu meter http.requests với method=GET đã được chấp nhận, những lần gọi lại:
+For example, if the meter `http.requests` with `method=GET` has already been accepted, subsequent calls:
 
 ~~~java
 Counter requests = registry.counter("http.requests", "method", "GET");
 requests.increment();
 ~~~
 
-sẽ tiếp tục cập nhật meter hiện có. Việc đạt ngưỡng không làm meter GET đã đăng ký ngừng hoạt động.
+will continue updating the existing meter. Reaching the threshold does not stop the already-registered `GET` meter from working.
 
-Ngược lại, nếu method=PATCH chưa từng được đăng ký và giới hạn đã đạt, đăng ký meter cho PATCH sẽ bị từ chối. Mã ứng dụng vẫn có thể nhận một đối tượng meter no-op và gọi increment, nhưng phép đo không được lưu trong registry.
+Conversely, if `method=PATCH` has never been registered and the limit is already reached, registering the meter for `PATCH` will be denied. Application code may still receive a no-op meter object and call `increment`, but measurements are not stored in the registry.
 
-### Danh tính mới tiêu thụ ngân sách
+### New identities consume the budget
 
-Các tổ hợp tên và tag khác nhau tạo ra các danh tính khác nhau. Ví dụ, hai meter cùng tên http.requests nhưng có method=GET và method=POST được tính là hai meter riêng.
+Different combinations of names and tags create different identities. For example, two meters with the same name `http.requests` but `method=GET` and `method=POST` count as two separate meters.
 
-Việc gọi builder hoặc registry nhiều lần với cùng danh tính không nên được xem là nhiều meter mới. Điều cần kiểm soát là số danh tính khác nhau được đăng ký, đặc biệt là các tổ hợp tag động.
+Calling a builder or registry multiple times with the same identity should not be thought of as creating multiple new meters. What needs controlling is the number of distinct registered identities, especially dynamic tag combinations.
 
-Bộ lọc giới hạn tổng số meter qua nó, không giới hạn riêng từng tên meter. Nếu cần ngân sách khác nhau theo nhóm hoặc tên meter, cần kết hợp với filter chọn lọc hoặc một MeterFilter tùy chỉnh.
+The filter caps the total number of meters passing through it, not each meter name individually. If you need separate budgets by meter group or name, combine it with selective filters or a custom `MeterFilter`.
 
-## Meter bị từ chối có hành vi gì?
+## How Does a Denied Meter Behave?
 
-Khi một meter bị filter từ chối, Micrometer không đăng ký meter đó vào registry. Thông thường, lời gọi tạo meter trả về một implementation no-op tương ứng để mã ứng dụng vẫn có thể tiếp tục gọi các phương thức như increment hoặc record mà không cần xử lý ngoại lệ cho từng lần ghi.
+When a meter is denied by a filter, Micrometer does not register that meter into the registry. Typically, the meter creation call returns a corresponding no-op implementation so application code can continue calling methods like `increment` or `record` without handling exceptions on every recording site.
 
-Điều này giúp filter hoạt động như một hàng rào bảo vệ, nhưng cũng có nghĩa metrics bị từ chối có thể biến mất một cách âm thầm khỏi backend. Ứng dụng không nên dựa vào việc gọi meter thành công để kết luận phép đo đã được lưu.
+This lets the filter act as a guardrail, but it also means denied metrics can disappear silently from the backend. Applications should not rely on a meter call succeeding to conclude that measurements were stored.
 
-Vì vậy, cần có chiến lược quan sát việc chạm ngưỡng:
+Therefore, you need a strategy to observe threshold saturation:
 
-- Theo dõi số meter đã đăng ký trong registry.
-- Kiểm tra log hoặc cơ chế chẩn đoán khi cấu hình filter.
-- Kiểm thử các meter dự kiến được giữ và các meter có thể bị từ chối.
-- Chọn ngưỡng có đủ khoảng dự phòng cho meter mới hợp lệ.
-- Tránh đặt ngưỡng thấp đến mức làm mất những metrics thiết yếu trong quá trình khởi động.
+- Track the number of registered meters in the registry.
+- Check logs or diagnostic mechanisms when configuring filters.
+- Test meters expected to be kept and meters that may be denied.
+- Choose a threshold with enough headroom for valid new meters.
+- Avoid setting the threshold so low that essential startup metrics are lost.
 
-Không nên giả định maximumAllowableMetrics tự phát cảnh báo nghiệp vụ khi đạt ngưỡng. Filter chủ yếu quyết định có cho phép đăng ký hay không; việc giám sát tình trạng chạm ngưỡng cần được thiết kế riêng.
+Do not assume `maximumAllowableMetrics` automatically emits business alerts when the threshold is reached. The filter primarily decides whether registration is allowed; monitoring threshold saturation must be designed separately.
 
-## Giới hạn meter không đồng nghĩa giới hạn time series
+## Limiting Meters Does Not Equal Limiting Time Series
 
-Một meter Micrometer có thể được backend biểu diễn thành nhiều chuỗi dữ liệu. Ví dụ, Timer hoặc DistributionSummary có thể xuất count, sum, max, histogram bucket và percentile tùy registry cùng cấu hình.
+One Micrometer meter can be represented by the backend as multiple time series. For example, a Timer or DistributionSummary can export count, sum, max, histogram buckets, and percentiles depending on the registry and configuration.
 
-Do đó, giới hạn 1.000 meter không có nghĩa backend chắc chắn chỉ có 1.000 time series. Một meter có histogram có thể tạo nhiều chuỗi dữ liệu; số bucket, tag và loại exporter ảnh hưởng tổng số chuỗi được lưu.
+Therefore, a limit of 1,000 meters does not mean the backend is guaranteed to have only 1,000 time series. One meter with a histogram can generate many time series; the number of buckets, tags, and exporter type affect the total number of stored series.
 
-Cần phân biệt:
+You need to distinguish:
 
-| Khái niệm | Ý nghĩa | Cơ chế kiểm soát |
+| Concept | Meaning | Control mechanism |
 |---|---|---|
-| Meter | Một danh tính đo lường được đăng ký trong Micrometer | maximumAllowableMetrics |
-| Tag value | Một giá trị của một chiều phân loại | maximumAllowableTags hoặc quy tắc tag |
-| Time series | Một chuỗi dữ liệu được backend lưu sau khi exporter ánh xạ meter | Thiết kế tag, histogram, backend và chính sách ingest |
-| Sample/observation | Một lần ghi giá trị hoặc một lần thu thập | Tần suất ghi, scrape/push và vòng đời dữ liệu |
+| Meter | One measurement identity registered in Micrometer | maximumAllowableMetrics |
+| Tag value | One value of a classification dimension | maximumAllowableTags or tag rules |
+| Time series | One data series stored by the backend after the exporter maps the meter | Tag design, histograms, backend, and ingest policies |
+| Sample/observation | One value recording or one collection | Recording frequency, scrape/push, and data lifecycle |
 
-maximumAllowableMetrics giới hạn số meter đăng ký. Nó không giới hạn trực tiếp số sample, không đặt giới hạn riêng cho số giá trị của một tag, và không đảm bảo số time series backend bằng số meter.
+`maximumAllowableMetrics` limits registered meter counts. It does not directly limit sample counts, does not set a per-tag value-count cap, and does not guarantee backend time series count equals meter count.
 
-## So sánh với maximumAllowableTags
+## Comparison with maximumAllowableTags
 
-Micrometer còn có **MeterFilter.maximumAllowableTags(...)** để giới hạn số giá trị khác nhau của một tag key trên một nhóm meter theo tên.
+Micrometer also has **MeterFilter.maximumAllowableTags(...)** to limit the number of distinct values of a tag key across a group of meters by name.
 
-Hai filter giải quyết hai phạm vi khác nhau:
+The two filters address two different scopes:
 
 ~~~java
 registry.config()
@@ -135,24 +135,24 @@ registry.config()
     .meterFilter(MeterFilter.maximumAllowableMetrics(1000));
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- maximumAllowableTags giới hạn số giá trị tenant cho meter có tên bắt đầu bằng http.requests.
-- maximumAllowableMetrics đặt trần tổng số meter được chấp nhận qua filter trên registry.
+- `maximumAllowableTags` limits the number of `tenant` values for meters whose names start with `http.requests`.
+- `maximumAllowableMetrics` sets a ceiling on the total number of meters accepted through the filter on the registry.
 
-Nếu chỉ dùng maximumAllowableMetrics, một tag có cardinality cao vẫn có thể tiêu thụ hết ngân sách bằng những meter đầu tiên được đăng ký. Nếu chỉ dùng maximumAllowableTags, những tên meter hoặc tổ hợp tag khác vẫn có thể làm tổng số meter tăng cao.
+If you only use `maximumAllowableMetrics`, a high-cardinality tag can still exhaust the budget with the first registered meters. If you only use `maximumAllowableTags`, other meter names or tag combinations can still drive up the total number of meters.
 
-Kết hợp các filter phù hợp giúp kiểm soát ở nhiều lớp. Tuy nhiên, không nên xem filter là lý do để đưa định danh duy nhất vào tag. Thiết kế tốt vẫn là chọn các chiều có tập giá trị hữu hạn và có ý nghĩa tổng hợp.
+Combining appropriate filters provides multi-layer control. However, do not view filters as an excuse to put unique identifiers into tags. Good design remains choosing dimensions with finite value sets and meaningful aggregation.
 
-## Thứ tự cấu hình filter và thời điểm áp dụng
+## Filter Configuration Order and Timing
 
-### Đăng ký filter trước khi tạo meter
+### Register filters before creating meters
 
-MeterFilter được áp dụng khi registry xử lý việc đăng ký meter. Nếu một số meter đã được tạo trước khi cài maximumAllowableMetrics, filter mới không tự xóa các meter cũ hoặc thu hồi bộ nhớ mà chúng đang sử dụng.
+`MeterFilter` is applied when the registry handles meter registration. If some meters were already created before installing `maximumAllowableMetrics`, the new filter does not automatically delete old meters or reclaim the memory they occupy.
 
-Vì vậy, hãy cấu hình filter sớm trong giai đoạn khởi tạo registry, trước khi component nghiệp vụ, thư viện hoặc auto-configuration bắt đầu đăng ký meter động.
+Therefore, configure filters early during registry initialization, before business components, libraries, or auto-configuration begin dynamically registering meters.
 
-Ví dụ:
+For example:
 
 ~~~java
 SimpleMeterRegistry registry = new SimpleMeterRegistry();
@@ -163,15 +163,15 @@ registry.config()
 startApplicationComponents(registry);
 ~~~
 
-Nếu registry đã có meter, hãy xem lại số meter hiện tại trước khi bật giới hạn. Đừng kỳ vọng việc thêm filter sau đó sẽ đưa registry đang vượt ngưỡng trở lại dưới giới hạn.
+If a registry already has meters, review the current meter count before enabling a limit. Do not expect adding a filter later to bring an already over-limit registry back under the limit.
 
-### Chú ý thứ tự giữa các filter
+### Watch the order between filters
 
-Các filter được áp dụng theo thứ tự cấu hình. Một filter trả về quyết định ACCEPT có thể kết thúc quá trình xét accept và khiến những filter phía sau không được gọi. Filter trả về DENY từ chối meter; NEUTRAL cho phép các filter tiếp theo tiếp tục đánh giá.
+Filters are applied in configuration order. A filter returning an `ACCEPT` decision can end the acceptance check and prevent downstream filters from being called. A filter returning `DENY` rejects the meter; `NEUTRAL` lets subsequent filters continue evaluating.
 
-Nếu cần một filter từ chối meter nhiễu trước khi meter đó tiêu thụ ngân sách, hãy cấu hình filter chọn lọc trước giới hạn tổng. Đồng thời tránh một filter ACCEPT sớm đứng trước maximumAllowableMetrics nếu muốn mọi meter đều đi qua giới hạn này.
+If you need a filter to deny noisy meters before they consume budget, configure the selective filter before the global cap. At the same time, avoid an early `ACCEPT` filter placed before `maximumAllowableMetrics` if you want all meters to pass through this limit.
 
-Ví dụ về ý tưởng thứ tự:
+Example of the ordering idea:
 
 ~~~java
 registry.config()
@@ -179,42 +179,42 @@ registry.config()
     .meterFilter(MeterFilter.maximumAllowableMetrics(1000));
 ~~~
 
-Các meter debug.* bị từ chối trước khi tới filter giới hạn. Những meter còn lại tiếp tục được đánh giá và tiêu thụ ngân sách nếu được chấp nhận.
+`debug.*` meters are denied before reaching the limiting filter. Remaining meters continue to be evaluated and consume budget if accepted.
 
-Hãy kiểm tra thứ tự filter thực tế trong phiên bản Micrometer đang dùng, đặc biệt khi có filter tùy chỉnh hoặc filter do framework và thư viện khác cung cấp.
+Check the actual filter ordering in the Micrometer version you use, especially when custom filters or filters provided by frameworks and other libraries exist.
 
-## Chọn ngưỡng phù hợp
+## Choosing an Appropriate Threshold
 
-Không nên chọn một con số tùy ý mà không đo quy mô meter thực tế. Ngưỡng nên dựa trên:
+Do not pick an arbitrary number without measuring actual meter scale. The threshold should be based on:
 
-1. Số meter cố định được đăng ký khi ứng dụng khởi động.
-2. Số tổ hợp tag hợp lệ tối đa.
-3. Số meter do thư viện hoặc auto-configuration tạo ra.
-4. Số meter động được phép xuất hiện trong một vòng đời.
-5. Dự phòng cho tính năng hoặc thành phần sẽ được thêm sau này.
-6. Giới hạn bộ nhớ, ingest và chi phí của backend.
+1. Fixed meters registered when the application starts.
+2. Maximum valid tag combinations.
+3. Meters created by libraries or auto-configuration.
+4. Dynamic meters permitted to appear over a lifecycle.
+5. Headroom for features or components added later.
+6. Memory, ingestion, and cost limits of the backend.
 
-Ví dụ, nếu ứng dụng có 300 meter cố định và tối đa 200 meter theo các tổ hợp tag hữu hạn, ngưỡng 700 có thể tạo khoảng dự phòng. Nhưng cần đo bằng registry thật và môi trường triển khai, không suy ra chỉ từ số dòng code đăng ký meter.
+For example, if an application has 300 fixed meters and at most 200 meters from finite tag combinations, a threshold of 700 can provide headroom. However, measure using a real registry and deployment environment, rather than inferring solely from lines of meter registration code.
 
-Ngưỡng quá thấp có thể làm mất metrics quan trọng khi khởi động vì thứ tự đăng ký quyết định meter nào được chấp nhận trước. Ngưỡng quá cao không bảo vệ được bộ nhớ và backend trước cardinality bất thường. Nên quan sát số meter thực tế qua các phiên bản triển khai rồi điều chỉnh ngưỡng có kiểm soát.
+Too low a threshold can drop critical metrics at startup because registration order dictates which meters get accepted first. Too high a threshold fails to protect memory and the backend from abnormal cardinality. Observe actual meter counts across deployment releases and adjust the threshold in a controlled manner.
 
-## Ngân sách là cơ chế chặn, không phải chính sách ưu tiên
+## Budget Is a Blocking Mechanism, Not a Priority Policy
 
-maximumAllowableMetrics áp dụng một giới hạn tổng. Nó không hiểu meter nào quan trọng hơn về mặt nghiệp vụ. Nếu các meter động hoặc ít quan trọng được đăng ký trước và tiêu thụ hết ngân sách, meter quan trọng được đăng ký sau có thể bị từ chối.
+`maximumAllowableMetrics` applies a total limit. It does not understand which meters are more important from a business perspective. If dynamic or less-important meters are registered first and exhaust the budget, critical meters registered later can be denied.
 
-Để bảo vệ metrics thiết yếu:
+To protect essential metrics:
 
-- Từ chối sớm các nhóm meter không cần thiết hoặc có cardinality rủi ro.
-- Đăng ký meter cốt lõi trong giai đoạn khởi tạo.
-- Dành khoảng dự phòng cho các meter xuất hiện sau.
-- Dùng giới hạn theo tag hoặc filter tùy chỉnh khi cần chính sách theo nhóm.
-- Kiểm thử thứ tự đăng ký trong các đường khởi động thực tế.
+- Deny unnecessary or risky high-cardinality meter groups early.
+- Register core meters during initialization.
+- Reserve headroom for meters that appear later.
+- Use per-tag limits or custom filters when group-level policies are needed.
+- Test registration order across realistic startup paths.
 
-Không nên phụ thuộc hoàn toàn vào thứ tự khởi tạo ngẫu nhiên giữa các bean hoặc thư viện. Nếu cần bảo đảm một nhóm meter luôn được giữ, hãy thể hiện chính sách đó bằng filter có điều kiện rõ ràng và kiểm thử.
+Do not rely entirely on incidental initialization order among beans or libraries. If you need to guarantee a group of meters is always kept, express that policy with explicit conditional filters and test it.
 
-## Tích hợp MeterFilter trong Spring Boot
+## Integrating MeterFilter in Spring Boot
 
-Trong Spring Boot, có thể khai báo một bean MeterFilter để áp dụng giới hạn cho các registry do auto-configuration quản lý:
+In Spring Boot, you can declare a `MeterFilter` bean to apply limits to auto-configured registries:
 
 ~~~java
 @Configuration
@@ -227,9 +227,9 @@ public class MetricsConfiguration {
 }
 ~~~
 
-Spring Boot thu thập các bean MeterFilter và áp dụng chúng cho registry được cấu hình tự động theo cơ chế của phiên bản đang sử dụng. Nếu ứng dụng tự tạo registry hoặc có nhiều registry tùy chỉnh, cần xác nhận filter thực sự được gắn vào từng registry cần bảo vệ.
+Spring Boot collects `MeterFilter` beans and applies them to auto-configured registries according to the version's mechanism. If the application manually creates registries or has multiple custom registries, verify that the filter is actually attached to each registry needing protection.
 
-Có thể dùng MeterRegistryCustomizer để cấu hình registry khi cần điều chỉnh trực tiếp:
+You can use `MeterRegistryCustomizer` to configure a registry when direct customization is needed:
 
 ~~~java
 @Bean
@@ -239,11 +239,11 @@ MeterRegistryCustomizer<MeterRegistry> metricsCustomizer() {
 }
 ~~~
 
-Không nên đồng thời cài cùng một filter qua nhiều đường cấu hình nếu không hiểu rõ vòng đời và thứ tự áp dụng. Chọn một điểm cấu hình phù hợp với cách registry được tạo và kiểm tra số meter thực tế sau khi ứng dụng khởi động.
+Do not install the same filter concurrently through multiple configuration paths without understanding the lifecycle and application order. Choose one configuration point suited to how the registry is created and check actual meter counts after application startup.
 
-## Kiểm thử giới hạn số meter
+## Testing the Meter Count Limit
 
-Có thể dùng SimpleMeterRegistry để kiểm tra rằng registry không đăng ký thêm meter mới sau khi đạt ngưỡng:
+You can use `SimpleMeterRegistry` to verify that the registry stops registering new meters after reaching the threshold:
 
 ~~~java
 SimpleMeterRegistry registry = new SimpleMeterRegistry();
@@ -274,77 +274,77 @@ overflow.increment();
 assertThat(registry.getMeters()).hasSize(2);
 ~~~
 
-Hai danh tính đầu tiên được đăng ký. Danh tính thứ ba vượt ngưỡng nên không được thêm vào registry; handle trả về cho lời gọi đó không ghi nhận dữ liệu.
+The first two identities are registered. The third identity exceeds the threshold, so it is not added to the registry; the handle returned for that call does not record data.
 
-Có thể kiểm thử thêm các trường hợp:
+You can test additional cases:
 
-1. Gọi lại meter đã đăng ký không tiêu thụ thêm một slot mới.
-2. Thay đổi tag tạo danh tính mới và cần slot mới.
-3. Meter mới sau khi đạt ngưỡng bị từ chối.
-4. Meter đã được chấp nhận vẫn tiếp tục ghi nhận.
-5. Filter từ chối một nhóm meter trước giới hạn tổng nếu cấu hình như vậy.
-6. Filter được cài trước khi component tạo meter.
-7. Spring Boot áp dụng filter vào đúng registry cần bảo vệ.
-8. Các meter quan trọng vẫn được đăng ký trong thứ tự khởi tạo thực tế.
+1. Calling an already-registered meter again does not consume a new slot.
+2. Changing a tag creates a new identity and requires a new slot.
+3. New meters after reaching the threshold are denied.
+4. Already-accepted meters continue recording.
+5. A filter denying a meter group runs before the total limit if configured that way.
+6. Filters are installed before components create meters.
+7. Spring Boot applies the filter to the exact registry needing protection.
+8. Critical meters still get registered under the actual initialization order.
 
-Kiểm thử với SimpleMeterRegistry xác nhận hành vi filter ở lớp Micrometer. Với exporter thực tế, cần kiểm tra endpoint hoặc payload để xác nhận meter bị từ chối không xuất hiện và những meter đã được chấp nhận vẫn được backend nhận.
+Testing with `SimpleMeterRegistry` confirms filter behavior at the Micrometer layer. With an actual exporter, inspect the endpoint or payload to confirm denied meters do not appear and accepted meters still reach the backend.
 
-## Theo dõi việc chạm ngưỡng trong vận hành
+## Monitoring Threshold Saturation in Operations
 
-Một giới hạn chỉ hữu ích khi đội vận hành biết registry có đang tiến gần đến ngưỡng hay không. Có thể quan sát số meter đã đăng ký và so sánh với ngân sách cấu hình. Cần phân biệt số meter trong registry với số time series mà backend nhận được.
+A limit is only useful when operations teams know whether the registry is approaching the threshold. You can observe the count of registered meters and compare it against the configured budget. Distinguish the number of meters in the registry from the number of time series received by the backend.
 
-Khi số meter tăng bất thường, hãy điều tra:
+When meter counts grow abnormally, investigate:
 
-- Meter name nào tăng nhanh?
-- Tag key nào tạo ra nhiều tổ hợp?
-- Có tag nào chứa ID hoặc giá trị tự do không?
-- Thư viện nào đăng ký meter động?
-- Meter có được đăng ký lặp theo request hoặc theo từng object không?
-- Histogram có tạo nhiều chuỗi dữ liệu hơn dự kiến không?
+- Which meter name is growing rapidly?
+- Which tag key generates many combinations?
+- Does any tag contain IDs or free-form values?
+- Which library registers dynamic meters?
+- Are meters registered repeatedly per request or per object?
+- Are histograms generating more time series than expected?
 
-Không nên chỉ tăng ngưỡng để xử lý triệu chứng. Nếu một tag có giá trị duy nhất cho mỗi request, nâng giới hạn chỉ trì hoãn thời điểm registry và backend gặp vấn đề.
+Do not merely raise the threshold to treat the symptom. If a tag has a unique value per request, raising the limit only delays when the registry and backend run into trouble.
 
-Nếu cần cảnh báo khi registry gần ngưỡng, có thể xuất một Gauge nội bộ cho số meter hiện có hoặc dùng cơ chế chẩn đoán phù hợp. Meter giám sát ngân sách cần được đăng ký theo cách không tự tiêu thụ quá nhiều slot và không tạo vòng lặp khi đo chính registry.
+If you need alerts when the registry nears its threshold, you can expose an internal Gauge for the current meter count or use an appropriate diagnostic mechanism. Any meter monitoring the budget must be registered in a way that does not consume too many slots itself and creates no recursion while measuring the registry.
 
-## Những sai lầm thường gặp
+## Common Mistakes
 
-**Coi maximumAllowableMetrics là giới hạn time series.** Filter giới hạn meter registration trong Micrometer. Một Timer có thể xuất nhiều series do count, sum, max và histogram.
+**Treating maximumAllowableMetrics as a time series limit.** The filter limits meter registration in Micrometer. One Timer can export multiple series due to count, sum, max, and histograms.
 
-**Chỉ dùng giới hạn tổng để xử lý tag cardinality.** Các giá trị tag không kiểm soát vẫn chiếm những slot đầu tiên. Dùng tag hữu hạn và maximumAllowableTags khi cần.
+**Using only a global cap to handle tag cardinality.** Uncontrolled tag values still occupy the first slots. Use finite tags and `maximumAllowableTags` when needed.
 
-**Cài filter sau khi ứng dụng đã tạo meter.** Filter không tự xóa các meter đã đăng ký. Cài trước khi instrumentation bắt đầu tạo meter.
+**Installing the filter after the application has created meters.** Filters do not automatically remove already-registered meters. Install before instrumentation starts creating meters.
 
-**Nghĩ rằng meter bị từ chối sẽ ném exception.** Registry thường trả meter no-op. Mã vẫn có thể chạy nhưng dữ liệu không được lưu; cần kiểm tra registry và exporter.
+**Assuming a denied meter throws an exception.** The registry typically returns a no-op meter. Code can still run, but data is not saved; inspect the registry and exporter.
 
-**Đặt ngưỡng quá thấp.** Các meter thiết yếu đăng ký sau có thể bị từ chối. Dựa trên số meter thực tế và dành khoảng dự phòng.
+**Setting the threshold too low.** Essential meters registered later may be denied. Base it on actual meter counts and leave headroom.
 
-**Đặt ngưỡng quá cao.** Hàng rào không còn bảo vệ hiệu quả trước sự tăng trưởng bất thường. Đo bộ nhớ và cardinality backend để chọn giới hạn.
+**Setting the threshold too high.** The guardrail no longer protects effectively against abnormal growth. Measure memory and backend cardinality to choose the limit.
 
-**Cho rằng filter tự ưu tiên meter quan trọng.** Filter không hiểu ý nghĩa nghiệp vụ. Cần kiểm soát thứ tự, từ chối nhóm nhiễu và đăng ký meter cốt lõi sớm.
+**Assuming the filter prioritizes important meters automatically.** The filter has no understanding of business meaning. Control ordering, deny noisy groups, and register core meters early.
 
-**Đăng ký meter theo từng request hoặc object ngắn hạn.** Số danh tính tăng theo workload và có thể làm cạn ngân sách. Đăng ký meter theo nhóm ổn định.
+**Registering meters per request or short-lived object.** Identity counts grow with workload and can exhaust the budget. Register meters by stable groups.
 
-**Giả định nhiều registry dùng chung một ngân sách.** Filter gắn với registry được cấu hình. Kiểm tra từng registry độc lập trong ứng dụng nhiều backend.
+**Assuming multiple registries share one budget.** A filter belongs to the configured registry. Inspect each registry independently in multi-backend applications.
 
-## Checklist triển khai maximumAllowableMetrics
+## maximumAllowableMetrics Implementation Checklist
 
-Trước khi bật giới hạn, hãy xác minh:
+Before enabling the limit, verify:
 
-1. Số meter cố định và số meter động tối đa đã được ước lượng chưa?
-2. Ngưỡng có đủ chỗ cho các meter thiết yếu và khoảng dự phòng không?
-3. Filter được cài trước khi instrumentation đăng ký meter chưa?
-4. Các filter từ chối meter nhiễu có đứng trước giới hạn tổng không?
-5. Có filter ACCEPT sớm nào có thể bỏ qua giới hạn không?
-6. Các tag có tập giá trị hữu hạn và không chứa định danh duy nhất không?
-7. Có cần maximumAllowableTags hoặc filter theo tên bổ sung không?
-8. Đã phân biệt số meter với số time series backend chưa?
-9. Đã kiểm thử meter hiện có, meter mới và meter bị từ chối chưa?
-10. Đã xác nhận filter được áp dụng cho tất cả registry cần bảo vệ chưa?
-11. Có cách theo dõi số meter và phát hiện tiến gần ngưỡng không?
-12. Khi chạm ngưỡng, đội vận hành biết metrics nào có thể bị mất không?
+1. Have fixed meters and maximum dynamic meters been estimated?
+2. Does the threshold leave enough room for essential meters and headroom?
+3. Is the filter installed before instrumentation registers meters?
+4. Do filters denying noisy meters precede the global limit?
+5. Is there any early `ACCEPT` filter that might bypass the limit?
+6. Do tags have finite value sets and contain no unique identifiers?
+7. Are `maximumAllowableTags` or name-based filters needed additionally?
+8. Have meter counts been distinguished from backend time series counts?
+9. Have existing meters, new meters, and denied meters been tested?
+10. Has it been confirmed that the filter applies to all registries needing protection?
+11. Is there a way to track meter counts and detect approaching the threshold?
+12. When the threshold is hit, do operations know which metrics could be lost?
 
-## Kết luận
+## Conclusion
 
-MeterFilter.maximumAllowableMetrics đặt giới hạn tổng số danh tính meter được đăng ký qua filter trong một registry. Khi đạt ngưỡng, meter mới bị từ chối trong khi các meter đã được chấp nhận tiếp tục hoạt động. Cơ chế này giúp giới hạn mức tăng trưởng của registry và giảm rủi ro từ việc tạo meter động quá nhiều.
+`MeterFilter.maximumAllowableMetrics` caps the total number of meter identities registered through the filter in a registry. Once the threshold is reached, new meters are denied while already-accepted meters continue operating. This mechanism helps limit registry growth and reduces risks from excessive dynamic meter creation.
 
-Hãy cài filter trước khi instrumentation đăng ký meter, chọn ngưỡng dựa trên số meter thực tế và khoảng dự phòng, đồng thời kiểm soát tag bằng các quy tắc phù hợp. Phân biệt meter với time series, kiểm tra thứ tự filter và bảo vệ các meter thiết yếu để giới hạn không làm mất những số đo quan trọng.
+Install the filter before instrumentation registers meters, choose the threshold based on real meter counts and headroom, and govern tags with appropriate rules. Distinguish meters from time series, check filter ordering, and protect essential meters so the limit does not drop critical measurements.

@@ -1,114 +1,114 @@
-# Dùng traces để khoanh vùng lời gọi hoặc phụ thuộc chậm
+# Using Traces to Narrow Down Slow Calls or Dependencies
 
-Khi một endpoint chậm, biểu đồ latency cho biết mức suy giảm nhưng chưa chỉ ra request mất thời gian ở đâu. Một trace có thể cho thấy các lời gọi nối tiếp, phần chạy song song, retry hoặc khoảng chưa được instrument. Đọc đúng những quan hệ đó giúp khoanh vùng đoạn cần điều tra trước khi đổi cấu hình hay yêu cầu một đội dependency sửa hệ thống.
+When an endpoint is slow, a latency chart shows the degree of degradation but does not pinpoint where requests spend time. A trace can reveal sequential calls, parallel execution, retries, or uninstrumented gaps. Reading those relationships correctly helps isolate the segment to investigate before changing configs or asking a dependency team to fix their system.
 
-Bài học thuộc chương **Liên kết và điều tra**, hướng dẫn dùng Datadog APM traces để xác định lời gọi hoặc phụ thuộc liên quan tới độ trễ. Các service, spans, khoảng thời gian và số liệu dưới đây đều tự dựng cho lab. Bài không gửi request, tạo tải, sửa instrumentation, chạy SQL hoặc thay đổi production.
+This lesson belongs to the **Correlation and Investigation** chapter and guides you through using Datadog APM traces to identify calls or dependencies related to latency. All services, spans, time ranges, and metrics below are constructed for the lab. The lesson does not send requests, generate load, edit instrumentation, run SQL, or change production.
 
-## 1. Bắt đầu từ endpoint và phạm vi bị chậm
+## 1. Start from the Slow Endpoint and Scope
 
-Một câu hỏi đủ cụ thể:
+A sufficiently specific question:
 
 ```text
-Endpoint tạo đơn của checkout-lab trong prod, region lab-a,
-version release-lab-b có tăng latency trong 02:00–02:15Z ngày 2026-11-29.
-Cần biết phần thời gian nào khác với request bình thường cùng loại.
+The order-creation endpoint of checkout-lab in prod, region lab-a,
+version release-lab-b showed elevated latency during 02:00–02:15Z on 2026-11-29.
+Need to know which time segment differs from normal requests of the same type.
 ```
 
-Đây là scope giảng dạy, không phải incident thật.
+This is a teaching scope, not a real incident.
 
-Chọn service, environment, resource/endpoint, khoảng tuyệt đối và các chiều liên quan. Nếu chỉ tìm “trace chậm nhất toàn hệ thống”, dễ chọn một request ngoại lệ không giải thích vấn đề đang ảnh hưởng người dùng.
+Choose service, environment, resource/endpoint, absolute time range, and relevant dimensions. Searching only for “the slowest trace in the whole system” easily picks an outlier request that does not explain the user-facing issue.
 
-Datadog APM Service/Resource pages cung cấp đồ thị requests, errors, latency và các đường đi tới traces liên quan. Resource thường là một hành động của service, như endpoint hoặc query. [Tài liệu Resource Page](https://docs.datadoghq.com/tracing/services/resource_page/)
+Datadog APM Service/Resource pages provide graphs of requests, errors, latency, and paths to related traces. A resource is typically a service action such as an endpoint or query. [Resource Page Documentation](https://docs.datadoghq.com/tracing/services/resource_page/)
 
-Cần giữ hai mức bằng chứng:
+Keep two levels of evidence:
 
-| Mức | Câu hỏi |
+| Level | Question |
 |---|---|
-| Phân bố/metrics theo scope | Vấn đề phổ biến tới đâu và từ khi nào? |
-| Trace cụ thể | Request được quan sát đã đi qua đâu và chờ ở đoạn nào? |
+| Scoped distributions/metrics | How widespread is the issue and since when? |
+| Specific trace | Where did the observed request travel and where did it wait? |
 
-Một trace giúp hiểu cấu trúc, không tự là tỷ lệ của toàn bộ traffic. Một percentile tăng cũng không tự chỉ tên dependency gây nguyên nhân.
+A trace clarifies structure; it does not by itself represent the rate of all traffic. An elevated percentile also does not by itself name the causal dependency.
 
-## 2. Span là một khoảng được instrument
+## 2. A Span Is an Instrumented Interval
 
-Trace ghép các spans có quan hệ để mô tả quá trình thực thi. Span có định danh, thời điểm bắt đầu/kết thúc, thuộc tính và quan hệ với span khác; context propagation giúp nối công việc qua thành phần. [OpenTelemetry: Traces](https://opentelemetry.io/docs/concepts/signals/traces/)
+A trace stitches together related spans to describe an execution. A span has an identifier, start/end timestamps, attributes, and relationships to other spans; context propagation links work across components. [OpenTelemetry: Traces](https://opentelemetry.io/docs/concepts/signals/traces/)
 
-Trong điều tra, cần đọc:
+During investigation, read:
 
-| Thuộc tính | Giúp trả lời |
+| Attribute | Helps answer |
 |---|---|
-| Service | Thành phần phát span |
-| Operation/resource | Công việc được instrument |
-| Duration và thời điểm | Khoảng được đo dài bao lâu, chồng với phần nào |
-| Parent/child hoặc link | Công việc liên quan theo quan hệ nào |
-| Status/error | Có lỗi được ghi theo cách instrumentation không |
-| Host/container/version | Bối cảnh runtime có sẵn |
-| Peer/dependency metadata | Lời gọi hướng tới đâu theo dữ liệu quan sát |
+| Service | Component emitting the span |
+| Operation/resource | Work being instrumented |
+| Duration and timestamps | How long the measured interval was and what it overlaps |
+| Parent/child or link | How tasks relate to one another |
+| Status/error | Was an error recorded per instrumentation? |
+| Host/container/version | Available runtime context |
+| Peer/dependency metadata | Where the call is directed according to observed data |
 
-Các field thực tế thay đổi theo SDK, integration và loại span. Tên của span là mô tả, không bảo đảm ranh giới đo trùng hoàn toàn với điều người đọc tưởng tượng.
+Actual fields vary by SDK, integration, and span kind. A span's name is descriptive; it does not guarantee measurement boundaries match exactly what the reader imagines.
 
-Ví dụ một span gọi database có thể đại diện đoạn client được instrument. Nó không tự chứng minh toàn bộ duration là thời gian database server thực thi query.
+For example, a database call span may represent an instrumented client segment. It does not prove the entire duration was query execution time on the database server.
 
-Một HTTP request chậm có thể không bị đánh dấu error. Lỗi timeout cũng có thể được phản ánh khác nhau ở client và server; đọc thông điệp, status và ranh giới đo trước khi diễn giải.
+A slow HTTP request may not be marked as an error. Timeout errors can also be reflected differently on client and server; read messages, statuses, and measurement boundaries before interpreting.
 
-## 3. Chọn trace chậm và trace đối chiếu
+## 3. Pick Slow Traces and Comparison Traces
 
-Một cách tìm ban đầu trong môi trường có dữ liệu:
+An initial search in an environment with data:
 
 ```text
 service:checkout-lab env:prod
 ```
 
-Sau đó dùng facet để chọn endpoint/resource, version, region có thật trong nguồn và khoảng thời gian. Có thể lọc duration theo ngưỡng phù hợp với mục tiêu rồi đọc lại query.
+Then use facets to select endpoint/resource, version, real region in the source, and time range. You can filter duration by a threshold matching the goal, then re-read the query.
 
-Datadog phân biệt reserved fields như `service`, `env`, `resource_name` với custom attributes thường dùng tiền tố `@`. Dùng autocomplete và event đã biết để kiểm tra cách lọc. [Tài liệu Trace Query Syntax](https://docs.datadoghq.com/tracing/trace_explorer/query_syntax/)
+Datadog distinguishes reserved fields like `service`, `env`, and `resource_name` from custom attributes typically prefixed with `@`. Use autocomplete and known events to check filtering syntax. [Trace Query Syntax Documentation](https://docs.datadoghq.com/tracing/trace_explorer/query_syntax/)
 
-Chọn một tập mẫu:
+Select a sample set:
 
-- Request chậm nhưng thành công.
-- Request lỗi hoặc timeout.
-- Request bình thường của cùng endpoint/cấu hình.
-- Mẫu ở version/region đối chiếu nếu có và đủ tương đồng.
+- Slow but successful requests.
+- Failed or timed-out requests.
+- Normal requests for the same endpoint/configuration.
+- Samples from a comparison version/region if available and sufficiently similar.
 
-Không chỉ lấy một request có duration lớn nhất. Nó có thể thuộc payload lớn, nhánh nghiệp vụ khác, background work hoặc dữ liệu bị thiếu.
+Do not pick only the single request with the largest duration. It may involve a large payload, a different business branch, background work, or missing data.
 
-Ghi trace ID, span đang xét và thời điểm. Trong một trace dài, span người dùng chọn không luôn trùng root của toàn trace hoặc entry span đo latency endpoint cần phân tích.
+Record trace ID, span under review, and timestamp. In a long trace, the span a user picks does not always match the root of the whole trace or the entry span measuring the endpoint's latency.
 
-Khi so sánh, giữ loại request, environment, version, dữ liệu đầu vào và điều kiện tải tới mức có thể xác minh. Nếu khác, ghi rõ thay vì giả định cùng tên endpoint là hoàn toàn tương đương.
+When comparing, match request type, environment, version, input data, and load conditions as far as verifiable. If they differ, state so clearly rather than assuming the same endpoint name means complete equivalence.
 
-## 4. Đọc Trace View theo timeline và quan hệ
+## 4. Read Trace View by Timeline and Relationships
 
-Datadog Trace View có Flame Graph, Span List, Waterfall và Map. Waterfall đặt từng span trên timeline; flame graph giúp xem cấu trúc cùng thời gian; có thể focus một span và descendants để đọc nhánh liên quan. [Tài liệu Trace View](https://docs.datadoghq.com/tracing/trace_explorer/trace_view/)
+Datadog Trace View provides Flame Graph, Span List, Waterfall, and Map. Waterfall places each span on a timeline; flame graph helps inspect structure alongside timing; you can focus a span and its descendants to read a relevant branch. [Trace View Documentation](https://docs.datadoghq.com/tracing/trace_explorer/trace_view/)
 
-Trình tự đề xuất:
+Recommended sequence:
 
-1. Xác nhận trace/span đúng với scope đang điều tra.
-2. Đọc duration và phần phản hồi mà entry span đại diện.
-3. Xem nhánh dài, lời gọi lặp, các khoảng trống và phần song song.
-4. Chọn span để đọc operation/resource, dependency và metadata.
-5. Đi sâu tới con để tìm đoạn giải thích phần thời gian khác thường.
-6. So với trace bình thường trước khi kết luận.
+1. Confirm the trace/span matches the scope under investigation.
+2. Read the duration and response portion represented by the entry span.
+3. Inspect long branches, repeated calls, gaps, and parallel sections.
+4. Select a span to inspect operation/resource, dependency, and metadata.
+5. Drill into children to find the segment explaining unusual time.
+6. Compare against a normal trace before concluding.
 
-Focus chỉ đổi phần hiển thị, không làm các spans ngoài nhánh biến mất khỏi dữ liệu gốc. Khi bàn giao, nói rõ đã focus vào đâu. [Tài liệu Focus on a span](https://docs.datadoghq.com/tracing/trace_explorer/trace_view/#focus-on-a-span)
+Focusing only changes display; it does not remove spans outside the branch from the underlying data. When handing off, state clearly what was focused. [Focus on a span Documentation](https://docs.datadoghq.com/tracing/trace_explorer/trace_view/#focus-on-a-span)
 
-Màu sắc giúp nhận diện nhóm, không tự là thang mức nghiêm trọng. Span không đỏ vẫn có thể chậm; span đỏ ngắn có thể chỉ là một retry được xử lý.
+Colors help identify groups, not a severity scale. A non-red span can still be slow; a short red span might just be a handled retry.
 
-Các trường “execution time” hoặc phần trăm trong UI cần đọc theo định nghĩa. Đừng coi một cột thời gian là CPU time chỉ vì có chữ execution.
+Fields such as “execution time” or percentages in the UI must be read according to their definitions. Do not treat a time column as CPU time just because it contains the word execution.
 
-## 5. Không cộng duration cha và con như công việc nối tiếp
+## 5. Do Not Sum Parent and Child Durations as Sequential Work
 
-Ví dụ trace lab:
+Lab trace example:
 
-| Span | Khoảng so với entry start | Duration |
+| Span | Offset from entry start | Duration |
 |---|---|---:|
-| Checkout entry | 0–1.000 ms | 1.000 ms |
+| Checkout entry | 0–1,000 ms | 1,000 ms |
 | Payment client call | 100–850 ms | 750 ms |
 | Payment server | 150–800 ms | 650 ms |
-| Database call trong payment | 300–700 ms | 400 ms |
+| Database call in payment | 300–700 ms | 400 ms |
 
-Duration của các span chồng lặp. Cộng 1.000 + 750 + 650 + 400 = 2.800 ms không phải latency của request.
+Span durations overlap. Summing 1,000 + 750 + 650 + 400 = 2,800 ms is not the request latency.
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ```text
 Checkout entry:  [----------------------------------------] 1000 ms
@@ -117,204 +117,204 @@ Payment server:       [--------------------------]            650 ms
 DB call:                    [----------------]               400 ms
 ```
 
-Thời gian của payment đã nằm trong khoảng checkout chờ; database lại nằm trong payment theo mô hình đã cho.
+Payment's duration already sits inside checkout's wait; database sits inside payment per the given model.
 
-Cần hỏi phần nào giải thích latency entry, không phải span nào tạo tổng duration lớn nhất khi cộng mọi tầng. Đặc biệt, client/server spans của cùng lời gọi có thể mô tả hai mặt của một đoạn liên lạc.
+Ask which part explains entry latency, not which span creates the largest total when adding every layer. In particular, client/server spans of the same call can describe two sides of a single communication segment.
 
-Một thao tác dài có thể bao gồm thời gian chờ con, chờ I/O, lock, thread scheduling hoặc công việc chưa được instrument. Duration inclusive không tự là thời gian code riêng của span chạy trên CPU.
+A long operation can include waiting for children, I/O wait, locks, thread scheduling, or uninstrumented work. Inclusive duration does not automatically equal the span's own code running on CPU.
 
-## 6. Song song và đường quyết định thời điểm phản hồi
+## 6. Parallelism and the Response-Determining Path
 
-Giả sử request lab làm:
+Suppose a lab request does:
 
 ```text
-0–100 ms: chuẩn bị.
-100–800 ms: gọi inventory, 700 ms.
-100–600 ms: gọi pricing, 500 ms, song song với inventory.
-800–1000 ms: tổng hợp kết quả và trả phản hồi.
+0–100 ms: preparation.
+100–800 ms: inventory call, 700 ms.
+100–600 ms: pricing call, 500 ms, in parallel with inventory.
+800–1000 ms: assemble results and return response.
 ```
 
-Nếu request chờ cả hai nhánh và không có khoảng khác:
+If the request waits for both branches and there are no other gaps:
 
 ```text
 Latency = 100 + max(700, 500) + 200 = 1000 ms.
 ```
 
-Tổng duration hai lời gọi là 1.200 ms, nhưng đoạn chờ chung dài 700 ms.
+Total duration of the two calls is 1,200 ms, but the shared wait segment is 700 ms.
 
-Nếu inventory giảm từ 700 xuống 400 ms, đoạn chờ thành 500 ms và latency còn 800 ms. Cải thiện 300 ms của inventory chỉ giảm 200 ms latency trong mô hình, vì pricing trở thành ràng buộc.
+If inventory drops from 700 to 400 ms, the wait segment becomes 500 ms and latency drops to 800 ms. Improving inventory by 300 ms only reduces latency by 200 ms in the model, because pricing becomes the constraint.
 
-Nếu request chỉ cần kết quả đầu tiên hoặc có công việc chạy sau response, phép tính khác. Cần hiểu ứng dụng chờ điều kiện gì; quan hệ parent/child một mình chưa mô tả mọi đồng bộ.
+If the request only needs the first result or has work running after responding, the calculation differs. You must understand what condition the application awaits; parent/child relations alone do not describe all synchronization.
 
-Dùng “đường quyết định phản hồi” như cách suy luận theo dependency và join của ứng dụng. Không mặc định một nhãn critical path có sẵn trong mọi APM Trace View hoặc mọi trace đều thể hiện đủ điều kiện đó.
+Use “response-determining path” as a way of reasoning from dependencies and application joins. Do not assume a critical path label exists in every APM Trace View or that every trace captures all join conditions.
 
-Với nhiều nhánh gần nhau, cải thiện một nhánh có thể làm nhánh khác trở thành điểm cần xử lý tiếp. Không hứa giảm latency bằng toàn bộ duration span đang được chọn.
+With multiple close branches, improving one branch can turn another branch into the next bottleneck. Do not promise latency reduction equal to the full duration of the selected span.
 
-## 7. Phần thời gian chưa giải thích không tự là CPU
+## 7. Unexplained Time Is Not Automatically CPU
 
-Trong trường hợp con nằm gọn trong cha và đã biết overlap, có thể phân tích phần cha không được các khoảng con bao phủ. Đây là một cách tính theo mô hình, không tự là số đo CPU.
+When children sit cleanly within a parent and overlap is known, you can analyze the portion of the parent not covered by child intervals. This is a model-based calculation, not automatically a CPU measurement.
 
-Ví dụ lab:
+Lab example:
 
 ```text
 Parent: 1000 ms.
 Child A: 100–500 ms.
 Child B: 300–700 ms.
 
-Union khoảng con: 100–700 ms = 600 ms.
-Phần ngoài union: 1000 - 600 = 400 ms.
+Union of child intervals: 100–700 ms = 600 ms.
+Time outside union: 1000 - 600 = 400 ms.
 ```
 
-Không trừ tổng 400 + 400 để nói phần riêng chỉ 200 ms, vì hai con overlap 200 ms.
+Do not subtract the sum 400 + 400 and claim self time is only 200 ms, because the two children overlap by 200 ms.
 
-400 ms ngoài union có thể gồm code, chờ hoặc thiếu spans. Nếu instrumentation không bao phủ một thao tác chậm, phần này không thể tự cho biết thao tác đó là gì.
+The 400 ms outside the union may include code, waiting, or missing spans. If instrumentation does not cover a slow operation, this figure cannot tell what that operation is.
 
-Resource span summary của Datadog mô tả execution theo các spans đang active, không chờ child; đó là cách phân bổ theo trace được quan sát. Không đổi trực tiếp thành CPU utilization hoặc thời gian máy xử lý. [Tài liệu Span summary](https://docs.datadoghq.com/tracing/services/resource_page/#span-summary)
+Datadog's Resource span summary describes execution based on active spans not waiting on children; that is an allocation according to the observed trace. Do not convert it directly into CPU utilization or machine processing time. [Span summary Documentation](https://docs.datadoghq.com/tracing/services/resource_page/#span-summary)
 
-Khi phần chưa giải thích lớn, bước tiếp theo có thể là profile, runtime/thread metrics, log hoặc thêm một span có mục tiêu. Chọn nguồn theo giả thuyết thay vì gọi mọi khoảng trống là “code chậm”.
-## 8. Phân biệt góc nhìn client, server và dependency được suy ra
+When unexplained time is large, the next step may be profiles, runtime/thread metrics, logs, or adding a targeted span. Choose the source based on a hypothesis instead of calling every gap “slow code.”
+## 8. Distinguish Client, Server, and Inferred Dependency Views
 
-Một client span dài nói rằng phía gọi quan sát một khoảng dài theo ranh giới instrumentation. Nếu có server span tương ứng, nó bổ sung góc nhìn phía nhận. Hai số không nhất thiết bằng nhau.
+A long client span states that the caller observed a long interval per instrumentation boundaries. If a corresponding server span exists, it adds the receiver's perspective. The two durations do not have to be equal.
 
-Ví dụ tự dựng:
+Constructed example:
 
 ```text
 Client call duration: 830 ms.
 Server span duration: 720 ms.
-Chênh lệch số duration: 110 ms.
+Duration difference: 110 ms.
 ```
 
-Không gọi ngay 110 ms là network latency. Cần xem ranh giới span: thời gian kết nối, truyền, xử lý dữ liệu, chờ ở phía gọi/nhận hoặc khoảng không instrument có được tính ở đâu không.
+Do not immediately call 110 ms “network latency.” Examine span boundaries: connection setup, serialization/transmission, data handling, waiting on caller/receiver side, or uninstrumented intervals accounted for on either side.
 
-Nếu dùng start/end từ các máy khác nhau để đặt lên timeline, clock skew và độ chính xác cũng cần được xem xét. Không sửa dịch mọi span theo một chênh lệch tự chọn chỉ để hình lồng nhau đẹp.
+If using start/end timestamps from different machines to lay out a timeline, clock skew and precision must also be considered. Do not shift spans arbitrarily by an invented offset just to make nesting look neat.
 
-Datadog có inferred services để mô tả database, queue hoặc third-party dependency từ outbound calls của service đã instrument. Một node như vậy không có nghĩa dependency đã được cài SDK hoặc có đủ server-side spans. [Tài liệu Inferred services](https://docs.datadoghq.com/tracing/services/inferred_services/)
+Datadog has inferred services to represent databases, queues, or third-party dependencies from outbound calls of instrumented services. Such a node does not mean the dependency has an SDK installed or full server-side spans. [Inferred services Documentation](https://docs.datadoghq.com/tracing/services/inferred_services/)
 
-Khi chỉ có client span, cách viết trung thực là “lời gọi tới dependency mất 830 ms trong trace này”. Chưa đủ để nói server dependency dành 830 ms chạy code hoặc CPU của nó quá tải.
+When only a client span exists, an honest statement is “the call to the dependency took 830 ms in this trace.” That is not enough to say the dependency server spent 830 ms executing code or that its CPU is overloaded.
 
-Cần thêm bằng chứng phù hợp từ phía dependency, network hoặc runtime. Nếu đó là hệ thống bên ngoài chưa có quyền quan sát, giữ giới hạn rõ khi bàn giao.
+Additional relevant evidence from the dependency, network, or runtime is needed. If it is an external system without observability access, keep that limitation explicit during handoff.
 
-## 9. Một lời gọi chậm khác với nhiều lời gọi nhỏ
+## 9. One Slow Call Differs from Many Small Calls
 
-Ba dạng cần phân biệt:
+Three patterns to distinguish:
 
-| Dạng | Dấu hiệu trong mẫu | Câu hỏi tiếp theo |
+| Pattern | Sign in samples | Next question |
 |---|---|---|
-| Một call kéo dài | Một span có duration cao hơn cohort bình thường | Nó chờ gì, phía nào có bằng chứng? |
-| Nhiều call lặp | Cùng resource/operation xuất hiện nhiều lần | Số lần có tăng theo kích thước dữ liệu không? |
-| Retry/fallback | Nhiều attempt có quan hệ với lỗi/timeout hoặc chính sách | Attempt nào, điều kiện nào và khoảng chờ nào? |
+| One prolonged call | Single span with higher duration than normal cohort | What is it waiting on, which side has evidence? |
+| Many repeated calls | Same resource/operation appears repeatedly | Does call count scale with input data size? |
+| Retry/fallback | Multiple attempts tied to errors/timeouts or policy | Which attempts, under what condition, and what wait intervals? |
 
-Ví dụ lab: 50 query nối tiếp, mỗi query 12 ms, có thể tạo 600 ms chờ ở đường request ngay cả khi không query nào đơn lẻ “rất chậm”.
+Lab example: 50 sequential queries at 12 ms each can create 600 ms of wait along the request path even if no single query is “very slow.”
 
-Nếu trước đây chỉ có 5 query với cùng loại input, cần kiểm tra vì sao số call tăng. Có thể là một dạng N+1, thay đổi vòng lặp, mất batch/cache hoặc nhánh nghiệp vụ khác. Trace cho thấy mẫu lặp; kết luận thiết kế cần code và dữ liệu đầu vào hỗ trợ.
+If previously there were only 5 queries for the same input type, investigate why the call count grew. It may be an N+1 pattern, loop change, lost batching/caching, or a different business branch. Traces show the repetition pattern; design conclusions need code and input data support.
 
-Với retry, ba call có thể là ba attempt của một thao tác, không phải ba đơn hàng hoặc ba người dùng. Giữ thứ tự, duration và backoff nếu có thể quan sát:
+For retries, three calls may be three attempts of one operation, not three orders or three users. Preserve ordering, durations, and backoff when observable:
 
 ```text
 Attempt 1: 200 ms, timeout.
-Khoảng chờ được nguồn ghi nhận: 100 ms.
+Wait observed by source: 100 ms.
 Attempt 2: 200 ms, timeout.
-Khoảng chờ: 200 ms.
+Wait interval: 200 ms.
 Attempt 3: 100 ms, success.
 
-Tổng đoạn nối tiếp trong mô hình: 800 ms.
+Total sequential span in model: 800 ms.
 ```
 
-Không coi success cuối là lời gọi chỉ mất 100 ms nếu câu hỏi là người dùng đã chờ bao lâu. Cũng không khẳng định mọi khoảng giữa span là backoff khi chưa có bằng chứng.
+Do not treat the final success as “the call only took 100 ms” if the question is how long the user waited. Also do not claim every gap between spans is backoff without evidence.
 
-Một error span ở attempt đầu có thể không làm entry span lỗi cuối cùng. Ngược lại, không error flag trên một span không chứng minh kết quả nghiệp vụ đúng.
+An error span on the first attempt may not cause the entry span to end in error. Conversely, no error flag on a span does not prove the business outcome succeeded.
 
-Trước đề xuất tăng retry hoặc timeout, đánh giá tải thêm, deadline toàn request và side effect/idempotency theo quy trình ứng dụng. Bài học chỉ khoanh vùng, không tự đổi chính sách.
+Before proposing increased retries or timeouts, evaluate extra load, overall request deadlines, and side effects/idempotency per application workflows. This lesson only isolates the segment; it does not alter policies.
 
-## 10. Database chậm: tìm đúng tầng chờ
+## 10. Slow Database: Find the Right Wait Layer
 
-Tên span database là điểm bắt đầu, không phải kết luận cuối. Những cơ chế có thể cần kiểm tra:
+A database span name is a starting point, not a final conclusion. Mechanisms that may need checking:
 
-| Giả thuyết | Bằng chứng cần bổ sung |
+| Hypothesis | Additional evidence needed |
 |---|---|
-| Chờ connection pool ở ứng dụng | Pool usage/wait, log hoặc span đo đoạn lấy connection |
-| Query thực thi chậm | Dữ liệu database/query tương ứng trong cùng cửa sổ |
-| Lock/blocking | Wait/lock evidence và transaction liên quan |
-| Nhiều query lặp | Count, resource, thứ tự và logic gọi |
-| Kết nối/truyền dữ liệu chậm | Phạm vi client span, telemetry mạng và phía nhận |
-| Kết quả lớn hoặc xử lý sau query | Kích thước/kết quả và phần ứng dụng xử lý theo nguồn |
-| Instrumentation thiếu | Ranh giới span và phần chưa được đo |
+| Waiting on app connection pool | Pool usage/wait, logs, or span measuring connection acquisition |
+| Slow query execution on server | Corresponding database/query telemetry in the same window |
+| Lock/blocking | Wait/lock evidence and involved transactions |
+| Many repeated queries | Counts, resources, ordering, and calling logic |
+| Slow connectivity/data transfer | Client span scope, network telemetry, and receiving side |
+| Large result sets or post-query processing | Result size and app-side processing per sources |
+| Missing instrumentation | Span boundaries and unmeasured segments |
 
-Không chạy lại query production hoặc EXPLAIN có tác động chỉ vì thấy nó trong trace. Trước hết dùng nguồn quan sát đã được phép xem; hành động chẩn đoán thực tế cần đúng quyền và quy trình.
+Do not re-run production queries or impactful `EXPLAIN` statements just because you saw them in a trace. First use permitted observability sources; active diagnostic actions require proper permissions and procedures.
 
-Khi APM và Database Monitoring đã được cấu hình phù hợp, Datadog có khả năng liên kết hai nguồn để điều tra query và request tương ứng. Điều kiện hỗ trợ phụ thuộc database, SDK và propagation mode. [Tài liệu Correlate Database Monitoring and Traces](https://docs.datadoghq.com/database_monitoring/connect_dbm_and_apm/)
+When APM and Database Monitoring are properly configured, Datadog can correlate the two sources to inspect queries and corresponding requests. Support depends on database, SDK, and propagation mode. [Correlate Database Monitoring and Traces Documentation](https://docs.datadoghq.com/database_monitoring/connect_dbm_and_apm/)
 
-Ví dụ nhận định:
-
-```text
-Trong các trace được xem, khoảng client database call dài.
-Chưa có span riêng cho pool acquisition ở mẫu này.
-Cần đối chiếu pool metrics và DBM/query evidence cùng scope trước khi
-quy toàn bộ thời gian cho thực thi query trên server.
-```
-
-Nếu DBM không có dữ liệu query tương ứng, ghi rõ. Không suy “database không lỗi” chỉ từ việc không tìm được một mẫu.
-
-Khi chia sẻ, tránh sao chép giá trị bind, dữ liệu khách hàng hoặc nội dung nhạy cảm từ SQL/log vào ticket rộng quyền. Giữ resource/query identity đủ để người có trách nhiệm truy vết.
-
-## 11. Bất đồng bộ và queue cần mô hình thời gian riêng
-
-Một request HTTP có thể enqueue công việc rồi phản hồi, trong khi xử lý nền xảy ra sau đó. Latency entry không tự là thời gian nghiệp vụ hoàn tất.
-
-Ví dụ lab:
+Example assessment:
 
 ```text
-HTTP request: 0–100 ms, gửi message và phản hồi accepted.
-Message bắt đầu xử lý ở mốc 3000 ms.
-Consumer xử lý 3000–3500 ms.
+In the inspected traces, the client database call interval is long.
+There is no separate span for pool acquisition in these samples.
+Must cross-check pool metrics and DBM/query evidence in the same scope before
+attributing all time to server-side query execution.
 ```
 
-Có ba câu hỏi khác nhau:
+If DBM lacks matching query data, note it explicitly. Do not infer “the database has no errors” just from failing to find one sample.
 
-- Người gọi chờ phản hồi HTTP bao lâu?
-- Message chờ bao lâu trước khi được consumer xử lý?
-- Từ yêu cầu ban đầu tới kết quả nghiệp vụ hoàn tất là bao lâu?
+When sharing, avoid copying bind values, customer data, or sensitive SQL/log contents into broad-access tickets. Keep enough resource/query identity for the responsible team to trace it.
 
-Không cộng hoặc trừ timestamp khác nguồn để tính chính xác queue age nếu chưa hiểu clock và timestamp semantics.
+## 11. Asynchronous Work and Queues Need a Separate Timing Model
 
-Span links hỗ trợ nối các công việc liên quan không có quan hệ parent/child thông thường, gồm bất đồng bộ hoặc batch, trong cùng hoặc khác trace. Cần instrumentation và dữ liệu hỗ trợ. [Tài liệu Span Links](https://docs.datadoghq.com/tracing/trace_collection/span_links/)
+An HTTP request can enqueue work and respond immediately while background processing happens afterward. Entry latency does not equal end-to-end business completion time.
 
-Một link biểu đạt quan hệ đã được instrument, không thay cho điều kiện kiểm chứng tác động hoặc định nghĩa end-to-end của nghiệp vụ.
+Lab example:
 
-Nếu context bị mất khi qua queue, phần consumer có thể hiện thành trace khác. Datadog trace context propagation truyền định danh và ngữ cảnh tracing giữa các thành phần; kiểm tra extract/inject và tích hợp liên quan trước khi kết luận không có downstream work. [Tài liệu Trace Context Propagation](https://docs.datadoghq.com/tracing/trace_collection/trace_context_propagation/)
+```text
+HTTP request: 0–100 ms, publishes message and returns accepted.
+Message starts processing at 3000 ms.
+Consumer processes 3000–3500 ms.
+```
 
-Không ghép trace chỉ vì chúng gần thời gian và có tên giống nhau. Dùng context/link/message identity phù hợp với quyền và chính sách dữ liệu.
+There are three different questions:
 
-## 12. So nhiều trace để biết mẫu nào lặp lại
+- How long did the caller wait for the HTTP response?
+- How long did the message wait before being picked up by a consumer?
+- How long from initial request to business outcome completion?
 
-Sau khi tìm được nhánh nghi ngờ trong một trace, kiểm tra một tập có phạm vi tương đồng. Giữ các nhóm chậm/thường, lỗi/thành công và version/configuration rõ.
+Do not add or subtract timestamps across different sources to compute exact queue age without understanding clock and timestamp semantics.
 
-Mẫu bảng lab:
+Span links help connect related work lacking a standard parent/child relationship, including async or batch work, within the same or across traces. Instrumentation and supporting data are required. [Span Links Documentation](https://docs.datadoghq.com/tracing/trace_collection/span_links/)
 
-| Nhóm | Entry latency | Call count | Duration call liên quan | Giới hạn |
+A link expresses an instrumented relationship; it does not replace impact verification criteria or business end-to-end definitions.
+
+If context is lost across a queue, the consumer side may appear as a separate trace. Datadog trace context propagation passes tracing identifiers and context across components; check extract/inject and relevant integrations before concluding no downstream work happened. [Trace Context Propagation Documentation](https://docs.datadoghq.com/tracing/trace_collection/trace_context_propagation/)
+
+Do not stitch traces together just because they are close in time and share similar names. Use context/links/message identity aligned with permissions and data policies.
+
+## 12. Compare Multiple Traces to Identify Repeating Patterns
+
+After spotting a suspected branch in one trace, inspect a set within a comparable scope. Keep slow/normal, failed/successful, and version/configuration cohorts clear.
+
+Lab table template:
+
+| Cohort | Entry latency | Call count | Related call duration | Limitation |
 |---|---:|---:|---:|---|
-| Bình thường | 250 ms | 5 | Các query ngắn | Cùng endpoint, payload gần tương đương |
-| Chậm loại 1 | 1.200 ms | 5 | Một client call rất dài | Cần server/pool evidence |
-| Chậm loại 2 | 1.100 ms | 60 | Mỗi call nhỏ | Nghi mẫu gọi lặp |
-| Chậm loại 3 | 1.500 ms | 8 | Không đủ giải thích entry | Cần xem chờ/local instrumentation |
+| Normal | 250 ms | 5 | Short queries | Same endpoint, roughly similar payload |
+| Slow type 1 | 1,200 ms | 5 | One very long client call | Needs server/pool evidence |
+| Slow type 2 | 1,100 ms | 60 | Each call small | Suspected repeated-call pattern |
+| Slow type 3 | 1,500 ms | 8 | Insufficient to explain entry | Need to inspect waits/local instrumentation |
 
-Các số là giả định giảng dạy, không phải kết quả thống kê.
+Numbers are teaching assumptions, not statistical results.
 
-Nếu chỉ một nhóm có call count tăng theo payload, ưu tiên giả thuyết vòng lặp/batching. Nếu call count giống nhưng một call kéo dài, ưu tiên câu hỏi về đoạn đó và điều kiện runtime. Nếu phần chờ không được instrument, cần nguồn khác.
+If only one cohort shows call count scaling with payload, prioritize loop/batching hypotheses. If call count matches yet one call stretches out, prioritize questions about that segment and runtime conditions. If the wait is uninstrumented, another source is needed.
 
-Resource Page có span summary và dependency view hỗ trợ xem mẫu trong tập traces; một số breakdown dùng dữ liệu sampled. Đọc nguồn và mẫu số trước khi suy ra mọi request. [Tài liệu Resource Page và Avg Time per Request](https://docs.datadoghq.com/tracing/services/resource_page/#avg-time-per-request)
+The Resource Page has a span summary and dependency view to inspect patterns across traces; some breakdowns use sampled data. Read the source and denominator before generalizing to all requests. [Resource Page and Avg Time per Request Documentation](https://docs.datadoghq.com/tracing/services/resource_page/#avg-time-per-request)
 
-Không trung bình p95 của các nhóm để gọi đó là p95 chung. Không dùng tổng span duration để thay latency entry.
+Do not average group p95s and call that the overall p95. Do not substitute summed span durations for entry latency.
 
-Một mẫu có thể giúp xác định cơ chế dù chưa đủ để tính prevalence. Muốn nói “phần lớn request chậm do X”, cần một tập dữ liệu và phương pháp đếm tương ứng.
+A pattern can identify a mechanism even before prevalence is established. To claim “most slow requests are caused by X,” you need an appropriate dataset and counting method.
 
-## 13. Dùng Trace Queries khi cần tìm quan hệ qua nhiều service
+## 13. Use Trace Queries to Search Relationships Across Services
 
-Query spans thông thường đặt điều kiện lên span được chọn; không nên yêu cầu một span vừa thuộc checkout vừa thuộc payment.
+Regular span queries apply conditions to individual spans; you should not require one span to belong to both checkout and payment.
 
-Datadog Trace Queries cho phép định nghĩa nhiều span queries và nối bằng quan hệ. `a && b` yêu cầu cùng xuất hiện; `a -> b` yêu cầu a upstream của b; `a => b` yêu cầu trực tiếp parent. [Tài liệu Trace Queries](https://docs.datadoghq.com/tracing/trace_explorer/trace_queries/)
+Datadog Trace Queries allow defining multiple span queries and joining them by relationship. `a && b` requires co-occurrence; `a -> b` requires a upstream of b; `a => b` requires direct parent. [Trace Queries Documentation](https://docs.datadoghq.com/tracing/trace_explorer/trace_queries/)
 
-Ví dụ lab trong editor tương ứng:
+Lab example in the corresponding editor:
 
 ```text
 Span query a:
@@ -327,280 +327,280 @@ Traces matching:
 a -> b
 ```
 
-Query hỏi về trace có span checkout upstream của một payment error span. Nó không tự chứng minh payment là nguyên nhân gốc hoặc mọi checkout đều gặp lỗi.
+The query asks for traces containing a checkout span upstream of a payment error span. It does not prove payment is root cause or that all checkouts fail.
 
-Chọn indirect khi giữa entry checkout và payment có client span/nhánh trung gian. Nếu dùng direct chỉ vì “hai service gọi nhau”, có thể bỏ lỡ traces có cấu trúc khác dự định.
+Choose indirect (`->`) when intermediate client spans or branches sit between checkout entry and payment. Using direct (`=>`) just because “the two services call each other” can miss traces with different structures than expected.
 
-Trace-level filter như `trace_duration:>2s` có thể bổ sung trong phần hỗ trợ tương ứng. Đọc đúng duration của view; một duration lấy từ root span không luôn là tổng thời gian mọi công việc bất đồng bộ. [Tài liệu trace-level filters và trace list](https://docs.datadoghq.com/tracing/trace_explorer/trace_queries/)
+Trace-level filters like `trace_duration:>2s` can be added where supported. Read the view's duration accurately; a root-span-derived duration does not always equal the sum of all async work. [Trace-level filters and trace list Documentation](https://docs.datadoghq.com/tracing/trace_explorer/trace_queries/)
 
-Khi query không trả kết quả, kiểm tra scope, context, dữ liệu được giữ và cấu trúc. Sự vắng mặt trong tập searchable không tự chứng minh đường gọi chưa từng xảy ra.
+When a query returns no results, check scope, context, retained data, and structure. Absence in the searchable set does not prove the call path never occurred.
 
-## 14. Nối tới logs, profiles và hạ tầng theo giả thuyết
+## 14. Pivot to Logs, Profiles, and Infrastructure by Hypothesis
 
-Trace giúp biết nơi nhìn tiếp. Chọn nguồn bằng câu hỏi cần trả lời:
+Traces show where to look next. Choose the source based on the question to answer:
 
-| Điều chưa rõ | Nguồn có thể hỗ trợ khi đã cấu hình |
+| What remains unclear | Source that can help when configured |
 |---|---|
-| Retry, deadline, thông điệp lỗi hoặc config hiệu lực | Logs liên quan trace/span |
-| Đoạn local tốn CPU hoặc chờ runtime | Profiles, thread/runtime telemetry |
-| Query/wait trên database | DBM và nguồn database |
-| Host/container có áp lực tài nguyên không | Infrastructure/runtime metrics cùng scope |
-| Kết nối có vấn đề không | Network telemetry được hỗ trợ |
-| Phiên bản mới có khác không | Deployment/version và source metadata |
+| Retries, deadlines, error messages, or effective config | Logs correlated to trace/span |
+| Local segment spending CPU or runtime wait | Profiles, thread/runtime telemetry |
+| Queries/waits on database | DBM and database sources |
+| Host/container under resource pressure | Scoped infrastructure/runtime metrics |
+| Connectivity issues | Supported network telemetry |
+| Did the new version differ? | Deployment/version and source metadata |
 
-Datadog log correlation dùng trace/span IDs cùng service/env/version được parse đúng. Logs và traces có sampling riêng, nên log chứa trace ID vẫn có thể trỏ tới trace không được giữ. [Tài liệu Correlate Logs and Traces](https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/)
+Datadog log correlation relies on trace/span IDs along with properly parsed service/env/version. Logs and traces are sampled independently, so a log with a trace ID can still point to a trace that was not retained. [Correlate Logs and Traces Documentation](https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/)
 
-Đừng đổi sang truy vấn toàn bộ log cùng phút rồi mặc định mọi lỗi tìm được thuộc request đó. Giữ ID, service, timezone và khoảng liên quan.
+Do not switch to querying all logs in the same minute and assume every error found belongs to that request. Keep IDs, service, timezone, and relevant window.
 
-Khi APM và Continuous Profiler hỗ trợ trên runtime đã được bật, có thể đi từ span tới Profiles để xem hoạt động code/thread trong khoảng. Điều kiện ngôn ngữ/nền tảng cần được kiểm tra. [Tài liệu Investigate Slow Traces or Endpoints](https://docs.datadoghq.com/profiler/connect_traces_and_profiles/)
+When APM and Continuous Profiler are enabled on supported runtimes, you can jump from a span to Profiles to inspect code/thread activity in that interval. Language/platform prerequisites must be checked. [Investigate Slow Traces or Endpoints Documentation](https://docs.datadoghq.com/profiler/connect_traces_and_profiles/)
 
-Không có profile gắn span không chứng minh ứng dụng không dùng CPU. Có thể do phạm vi thu thập hoặc chưa bật/tương thích.
+Lack of a span-linked profile does not prove the app uses no CPU. It may be due to collection scope or profiling not being enabled/compatible.
 
-CPU host cao cùng một trace chậm vẫn chỉ là manh mối. Xác minh đúng process/container, window, workload khác và cơ chế trước khi kết luận CPU là điểm gây chậm.
-## 15. Giữ giới hạn của sampling, trace thiếu và instrumentation
+High host CPU alongside a slow trace is still only a clue. Verify the exact process/container, window, other workloads, and mechanism before concluding CPU is the slowdown point.
+## 15. Retain Limitations of Sampling, Missing Traces, and Instrumentation
 
-Một trace nhìn đầy đủ về mặt hình ảnh chưa chắc bao phủ toàn bộ thao tác ứng dụng. Có thể thiếu span cho lock, pool, thư viện không hỗ trợ, đường async hoặc service chưa instrument.
+A visually complete trace may still not cover every application operation. Spans for locks, pools, unsupported libraries, async paths, or uninstrumented services may be missing.
 
-Datadog tách ingestion và retention; có filter giữ spans cụ thể và filter giữ toàn trace phù hợp. Vì vậy phải hiểu tập đang searchable thay vì coi mọi trace được chọn là bản ghi toàn bộ traffic. [Tài liệu Trace Retention](https://docs.datadoghq.com/tracing/trace_pipeline/trace_retention/)
+Datadog separates ingestion and retention; there are filters keeping specific spans and filters keeping entire traces as appropriate. Understand the searchable dataset instead of treating selected traces as a record of all traffic. [Trace Retention Documentation](https://docs.datadoghq.com/tracing/trace_pipeline/trace_retention/)
 
-Các dấu hiệu cần kiểm tra:
+Signs to inspect:
 
-| Dấu hiệu | Điều chưa được phép kết luận |
+| Sign | What must not be concluded |
 |---|---|
-| Client span không có server child | Server chắc không nhận request |
-| Parent có phần lớn thời gian không thấy child | Toàn bộ là CPU local |
-| Một nhánh xuất hiện thành trace riêng | Không có quan hệ với request ban đầu |
-| Không tìm thấy trace từ log ID | Log correlation chắc bị cấu hình sai |
-| Chỉ có các trace rất chậm | Phần lớn traffic production đều chậm như vậy |
-| Graph không vẽ một đoạn | Đoạn đó không tồn tại trong hệ thống |
+| Client span without server child | Server definitely did not receive the request |
+| Parent has large gap without children | All of it is local CPU |
+| Branch appears as separate trace | Unrelated to original request |
+| Trace not found from log ID | Log correlation is definitely misconfigured |
+| Only very slow traces appear | Most production traffic is this slow |
+| Graph does not draw a segment | That segment does not exist in the system |
 
-Với trace rất lớn, Trace View có thể dùng preview và chỉ hiển thị một phần trước. Kiểm tra trạng thái view và dữ liệu chưa mở trước khi đếm hoặc gọi nhánh nào đó là thiếu instrumentation. [Tài liệu Trace preview](https://docs.datadoghq.com/tracing/trace_explorer/trace_view/#trace-preview)
+For very large traces, Trace View may use preview mode and display only part of the trace initially. Check view state and unexpanded data before counting or calling a branch uninstrumented. [Trace preview Documentation](https://docs.datadoghq.com/tracing/trace_explorer/trace_view/#trace-preview)
 
-APM trace metrics và các mẫu trace tìm được có thể có coverage khác nhau; một số cấu hình sampling trước nơi tính metrics cũng ảnh hưởng số tổng. Đọc đường thu thập của tổ chức. [Tài liệu Trace Metrics và sampling impact](https://docs.datadoghq.com/tracing/metrics/metrics_namespace/)
+APM trace metrics and found trace samples can differ in coverage; some sampling configurations upstream of metric calculation also affect totals. Read your organization's collection pipeline. [Trace Metrics and sampling impact Documentation](https://docs.datadoghq.com/tracing/metrics/metrics_namespace/)
 
-Không bật giữ mọi trace vô thời hạn chỉ để bù một câu hỏi chưa rõ. Xác định đoạn cần instrument/giữ, khoảng điều tra và dữ liệu nhạy cảm để cân bằng bằng chứng với chi phí.
+Do not turn on retaining all traces indefinitely just to fill one unclear question. Specify the segment needing instrumentation/retention, investigation duration, and sensitive data considerations to balance evidence against cost.
 
-Nếu đề xuất thêm span, ghi thao tác được đo, start/end, quan hệ context và attributes thật sự cần. Một span quá rộng đặt tên “database” không giúp tách pool wait với query execution nếu ranh giới vẫn bao cả hai.
+If proposing a new span, document the measured operation, start/end boundaries, context relationship, and genuinely needed attributes. An overly broad span named “database” will not separate pool wait from query execution if its boundaries still wrap both.
 
-## 16. Quy trình khoanh vùng và chuyển giao giả thuyết
+## 16. Workflow for Narrowing Down and Handing Off Hypotheses
 
-Một quy trình có thể áp dụng cho từng endpoint:
+A workflow applicable to each endpoint:
 
-### 16.1. Xác nhận vấn đề ở mức tổng quan
+### 16.1. Confirm the Issue at Overview Level
 
-Chọn time range tuyệt đối, service/env/resource, version hoặc region phù hợp. Ghi latency/errors/traffic và phần coverage biết được.
+Pick absolute time range, service/env/resource, version, or region appropriately. Record latency/errors/traffic and known coverage.
 
-Mục tiêu là xác nhận điều cần giải thích: đuôi latency tăng, mọi request chậm hay chỉ một nhóm. Không bắt đầu bằng việc đổ lỗi cho dependency có tên nổi bật trên map.
+The goal is confirming what needs explaining: tail latency shifted, all requests slow, or just one cohort. Do not begin by blaming a prominent dependency name on the map.
 
-### 16.2. Chọn mẫu và đọc đường thực thi
+### 16.2. Pick Samples and Read Execution Paths
 
-Mở trace chậm, trace lỗi và trace bình thường cùng loại. Xác nhận entry span liên quan rồi xem waterfall, không chỉ sort toàn bộ spans theo duration.
+Open slow, error, and normal traces of the same type. Confirm the relevant entry span then inspect the waterfall, rather than simply sorting all spans by duration.
 
-Ghi thứ tự, overlap, join, retry và phần chưa được đo. Phân biệt call count tăng với duration mỗi call tăng.
+Note ordering, overlap, joins, retries, and unmeasured segments. Distinguish increased call count from increased duration per call.
 
-### 16.3. Khoanh vùng đoạn giải thích chênh lệch
+### 16.3. Isolate the Segment Explaining the Difference
 
-So với baseline:
+Compare against baseline:
 
 ```text
-Quan sát:
-Số lời gọi gần tương đương nhưng client call inventory kéo dài.
+Observation:
+Call count is roughly similar, but the inventory client call stretched out.
 
-Điều được hỗ trợ:
-Phần chờ inventory nằm trên đường quyết định phản hồi trong các mẫu đã xem.
+What is supported:
+The inventory wait lies on the response-determining path in the viewed samples.
 
-Chưa xác định:
-Phần nào phía client, network hoặc inventory server tạo ra thời gian đó.
+Undetermined:
+How much is caused by client side, network, or inventory server.
 ```
 
-Đây là kết luận khoanh vùng, chưa là root cause.
+This is a scoping conclusion, not yet a root cause.
 
-### 16.4. Chọn phép kiểm tra tiếp theo
+### 16.4. Choose the Next Verification Check
 
-Lập bảng giả thuyết:
+Build a hypothesis table:
 
-| Giả thuyết | Bằng chứng cần kiểm tra |
+| Hypothesis | Evidence to check |
 |---|---|
-| Server dependency chậm | Server spans/metrics cùng request và scope |
-| Pool phía gọi nghẽn | Pool wait, thread/runtime evidence |
-| Network/connectivity | Telemetry phù hợp với cặp endpoint và cửa sổ |
-| Nhiều call do logic | Count, input và code path |
-| Retry tạo chờ | Attempt, lỗi, backoff và deadline |
-| Local work chưa instrument | Profiles hoặc span có mục tiêu |
+| Dependency server slow | Server spans/metrics for same request and scope |
+| Caller-side pool contention | Pool wait, thread/runtime evidence |
+| Network/connectivity | Telemetry matching endpoint pair and window |
+| Many calls due to logic | Counts, inputs, and code path |
+| Retries creating wait | Attempts, errors, backoff, and deadlines |
+| Uninstrumented local work | Profiles or targeted spans |
 
-Không chạy mọi công cụ cùng lúc. Chọn phép kiểm tra có khả năng phân biệt các giả thuyết quan trọng.
+Do not run every tool at once. Pick the check best able to distinguish key hypotheses.
 
-### 16.5. Giao việc với câu hỏi cụ thể
+### 16.5. Delegate with a Specific Question
 
-Một nội dung bàn giao tự dựng:
+Constructed handoff note:
 
 ```text
-Cần đội inventory hỗ trợ xác minh:
-Trong TRACE-LAB-04, client call inventory dài 800 ms;
-server span tương ứng 720 ms theo dữ liệu lab.
+Need inventory team to help verify:
+In TRACE-LAB-04, the inventory client call took 800 ms;
+corresponding server span took 720 ms per lab data.
 
-Các mẫu cùng scope cho thấy nhánh này thường kết thúc sau pricing,
-nên nó liên quan thời điểm checkout phản hồi.
-Chưa quy 80 ms chênh lệch cho network.
+Samples in the same scope show this branch usually finishes after pricing,
+so it affects when checkout responds.
+Not attributing the 80 ms difference to network yet.
 
-Nhờ kiểm tra server wait/query/runtime trong cửa sổ đã ghi,
-đối chiếu các ID và version liên quan.
-Owner checkout tiếp tục theo dõi tác động và mẫu đối chiếu.
+Please inspect server wait/query/runtime in the recorded window,
+cross-checking relevant IDs and versions.
+Checkout owner continues tracking impact and comparison samples.
 ```
 
-Bàn giao một câu hỏi cùng bằng chứng giúp phối hợp tốt hơn câu “inventory gây lỗi”. Không chuyển trách nhiệm chỉ vì tên service xuất hiện trong trace.
+Handing off a question with evidence enables better coordination than “inventory caused errors.” Do not shift blame just because a service name appears in a trace.
 
-## 17. Bài thực hành: checkout có nhánh inventory chậm
+## 17. Exercise: Checkout with a Slow Inventory Branch
 
-Bài tập làm trên dữ liệu tự dựng. Không cần gửi request hay chạy load test.
+The exercise uses constructed data. No request sending or load testing is needed.
 
-### 17.1. Trace chậm được cung cấp
+### 17.1. Provided Slow Trace
 
-Scope: checkout-lab, prod, region lab-a, một request tạo đơn trong cửa sổ đã chọn.
+Scope: `checkout-lab`, `prod`, region `lab-a`, one order-creation request in the selected window.
 
-| Span/đoạn lab | Khoảng so với entry start | Duration |
+| Lab span/segment | Offset from entry start | Duration |
 |---|---|---:|
-| Checkout entry | 0–1.600 ms | 1.600 ms |
+| Checkout entry | 0–1,600 ms | 1,600 ms |
 | Validate | 0–100 ms | 100 ms |
 | Inventory client | 100–900 ms | 800 ms |
 | Inventory server | 140–860 ms | 720 ms |
-| DB call trong inventory | 200–760 ms | 560 ms |
+| DB call in inventory | 200–760 ms | 560 ms |
 | Pricing client | 100–600 ms | 500 ms |
-| Assemble | 900–1.100 ms | 200 ms |
-| Persist | 1.100–1.500 ms | 400 ms |
-| Serialize/response | 1.500–1.600 ms | 100 ms |
+| Assemble | 900–1,100 ms | 200 ms |
+| Persist | 1,100–1,500 ms | 400 ms |
+| Serialize/response | 1,500–1,600 ms | 100 ms |
 
-Mô hình giả định checkout chờ cả inventory và pricing trước assemble; các đoạn khác nối tiếp như bảng. Không coi mọi trace thực tế đều tuân mô hình này.
+The model assumes checkout awaits both inventory and pricing before assemble; other segments are sequential per the table. Do not assume all real traces follow this model.
 
-### 17.2. Tính thời gian entry đúng overlap
+### 17.2. Compute Entry Time Respecting Overlap
 
 ```text
 100 + max(800, 500) + 200 + 400 + 100 = 1600 ms.
 ```
 
-Inventory server và DB call đã nằm trong khoảng client tương ứng của mô hình; không cộng thêm 720 và 560 vào latency entry.
+Inventory server and DB call already fall inside the corresponding client interval in the model; do not add 720 and 560 onto entry latency.
 
-Trong đoạn song song, inventory kết thúc sau pricing 300 ms. Nếu giảm inventory client từ 800 xuống 300 ms mà mọi thứ khác giữ nguyên:
+In the parallel section, inventory ends 300 ms after pricing. If inventory client drops from 800 to 300 ms while everything else stays unchanged:
 
 ```text
 100 + max(300, 500) + 200 + 400 + 100 = 1300 ms.
 ```
 
-Client call giảm 500 ms nhưng entry chỉ giảm 300 ms, vì pricing trở thành nhánh quyết định join.
+The client call dropped 500 ms, yet entry dropped only 300 ms because pricing becomes the branch determining the join.
 
-Người học cần giải thích vì sao đề xuất “giảm inventory 500 ms thì checkout giảm 500 ms” không đúng trong mô hình này.
+Learners must explain why the claim “reducing inventory by 500 ms reduces checkout by 500 ms” is incorrect in this model.
 
-### 17.3. Giải thích góc nhìn client và server
+### 17.3. Explain Client and Server Perspectives
 
-Chênh duration inventory client/server là 80 ms. Viết một câu quan sát và một giới hạn:
+The inventory client/server duration gap is 80 ms. Write one observation and one limitation:
 
 ```text
-Quan sát:
-Lời gọi client mất 800 ms, server span tương ứng mất 720 ms.
+Observation:
+Client call took 800 ms, corresponding server span took 720 ms.
 
-Giới hạn:
-Chưa có đủ ranh giới và dữ liệu để gọi 80 ms là network latency.
-Cần xem instrumentation, thời gian ngoài server span và nguồn bổ sung.
+Limitation:
+Insufficient boundaries and data to call 80 ms network latency.
+Need to inspect instrumentation, time outside server span, and additional sources.
 ```
 
-DB call 560 ms cũng chưa tự là toàn bộ query execution trên database server. Nêu bằng chứng muốn có để phân biệt query wait, pool acquisition và thực thi.
+The 560 ms DB call is also not automatically pure query execution on the database server. State the evidence desired to separate query wait, pool acquisition, and execution.
 
-### 17.4. Đối chiếu với trace bình thường
+### 17.4. Compare with a Normal Trace
 
-Giả sử baseline cùng loại trong lab có:
+Suppose a baseline of the same type in the lab has:
 
 ```text
 Validate: 100 ms.
 Inventory client: 180 ms.
-Pricing client: 200 ms, song song inventory.
+Pricing client: 200 ms, in parallel with inventory.
 Assemble: 50 ms.
 Persist: 100 ms.
 Serialize: 50 ms.
 
-Entry theo mô hình: 100 + max(180,200) + 50 + 100 + 50 = 500 ms.
+Entry per model: 100 + max(180,200) + 50 + 100 + 50 = 500 ms.
 ```
 
-Trace chậm không chỉ khác inventory: pricing, assemble và persist cũng dài hơn. Một kết luận khoanh vùng nên nêu các đoạn thay đổi và ưu tiên theo mục tiêu, không bỏ dữ kiện để giữ câu chuyện một nguyên nhân.
+The slow trace differs in more than just inventory: pricing, assemble, and persist are also longer. A scoping conclusion should note all changed segments and prioritize per goal, rather than dropping facts to preserve a single-cause story.
 
-Có thể hỏi thay đổi tải/configuration nào giải thích đồng thời nhiều đoạn. Giả thuyết về nguyên nhân chung vẫn cần bằng chứng.
+You can ask what load/configuration change could explain multiple segments simultaneously. A common-cause hypothesis still needs evidence.
 
-### 17.5. Đưa một trace có nhiều call vào tình huống
+### 17.5. Introduce a Many-Call Trace into the Scenario
 
-Trace lab khác có 50 database calls nối tiếp, mỗi call 12 ms; trước/sau là công việc đã đo riêng. Nó có thể chậm vì tổng call count dù không có một call 560 ms.
+Another lab trace has 50 sequential database calls of 12 ms each; work before/after is measured separately. It can be slow from total call count even without a single 560 ms call.
 
-Người học cần chọn hướng kiểm tra khác: số phần tử đầu vào, batching/cache, code path và call count theo cohort. Không dùng hướng “tìm một query chậm nhất” cho mọi trace.
+Learners must choose a different investigation path: input item count, batching/caching, code path, and call count per cohort. Do not use “find the single slowest query” for every trace.
 
-### 17.6. Thêm giới hạn về tập mẫu
+### 17.6. Add Sample Set Limitations
 
-Giả sử đã xem 10 trace được chọn vì chậm; 8 trace có nhánh inventory dài. Không gọi đó là “80% mọi request production bị inventory làm chậm”.
+Suppose you inspected 10 traces selected for being slow; 8 have a long inventory branch. Do not call that “80% of all production requests are slowed down by inventory.”
 
-Kết luận phù hợp:
+Appropriate conclusion:
 
 ```text
-Trong 10 mẫu chậm đã chọn, 8 mẫu có nhánh inventory dài theo tiêu chí lab.
-Cần tập và cách chọn mẫu phù hợp để ước lượng mức phổ biến trong traffic.
-Các mẫu này đủ làm manh mối ưu tiên kiểm tra cơ chế, chưa đủ cho tỷ lệ toàn hệ thống.
+Of 10 slow samples selected, 8 show a long inventory branch per lab criteria.
+An appropriate dataset and sampling method are needed to estimate prevalence in traffic.
+These samples suffice as a clue to prioritize mechanism checks, not for system-wide rates.
 ```
 
-Nếu chỉ 2% request của một nguồn tổng quan phù hợp vượt ngưỡng chậm, giữ rõ số đó thuộc nguồn tổng quan chứ không từ 10 trace được chọn.
+If only 2% of requests in an appropriate overview source exceed the slow threshold, keep that 2% tied to the overview source rather than the 10 selected traces.
 
-### 17.7. Sản phẩm bài thực hành
+### 17.7. Exercise Deliverable
 
-Soạn một hồ sơ có scope, trace/span IDs lab, timeline, cách tính overlap, đoạn cần ưu tiên và hai giả thuyết còn mở. Với mỗi giả thuyết, ghi bằng chứng tiếp theo và đầu mối phù hợp.
+Prepare a brief with scope, lab trace/span IDs, timeline, overlap calculation, prioritized segment, and two open hypotheses. For each hypothesis, record next evidence and appropriate contact.
 
-Không cần sửa code hoặc query database. Bài tập đánh giá khả năng khoanh vùng và giao câu hỏi điều tra đủ rõ.
+No code edits or database queries are required. The exercise evaluates scoping ability and clarity of handed-off investigation questions.
 
-## 18. Những lỗi đọc trace thường gặp
+## 18. Common Trace-Reading Mistakes
 
-| Nhầm lẫn | Cách xử lý phù hợp |
+| Mistake | Appropriate handling |
 |---|---|
-| Span dài nhất luôn là root cause | Đọc ranh giới, con, chờ và cơ chế |
-| Duration entry bằng tổng mọi span | Loại double-count cha/con và overlap |
-| Giảm một nhánh song song bao nhiêu thì entry giảm bấy nhiêu | Xem join và nhánh cạnh tranh |
-| Phần ngoài child là CPU time | Xem wait, runtime và instrumentation còn thiếu |
-| Client duration trừ server duration là network | Xác minh ranh giới và nguồn đo |
-| Node dependency là server đã instrument | Phân biệt inferred service và server-side evidence |
-| Một trace chậm chứng minh mọi request chậm | Đối chiếu phân bố và tập mẫu |
-| Nhiều span database là nhiều thao tác người dùng | Giữ call/attempt/request/giao dịch khác nhau |
-| Retry cuối pass nghĩa không có vấn đề | Đọc tổng thời gian, tải và failure trước |
-| Trace không đỏ nghĩa không chậm | Xem latency độc lập với error status |
-| Không thấy child nghĩa không có thao tác | Kiểm tra instrumentation, context, retention và preview |
-| Root duration luôn là thời gian nghiệp vụ end-to-end | Định nghĩa response, async và công việc sau đó |
-| CPU host cao chứng minh code trong span tốn CPU | Xác minh process, scope và profile/runtime |
-| Query một span phải thuộc hai service | Dùng quan hệ nhiều span khi cần |
-| Dependency tên giống nhau nghĩa cùng môi trường | Kiểm tra env, endpoint/peer và identity |
+| Longest span is always root cause | Read boundaries, children, waits, and mechanisms |
+| Entry duration equals sum of all spans | Remove parent/child double-counting and overlap |
+| Reducing a parallel branch reduces entry by the same amount | Inspect joins and competing branches |
+| Time outside children is CPU time | Inspect waits, runtime, and missing instrumentation |
+| Client duration minus server duration is network | Verify boundaries and measurement sources |
+| Dependency node means instrumented server | Distinguish inferred services from server-side evidence |
+| One slow trace proves all requests are slow | Cross-check distributions and sample sets |
+| Multiple database spans mean multiple user actions | Keep calls/attempts/requests/transactions distinct |
+| Final retry passing means no problem | Read total duration, extra load, and prior failures |
+| Non-red trace means not slow | Inspect latency independently of error status |
+| Missing child means operation did not happen | Check instrumentation, context, retention, and preview |
+| Root duration is always end-to-end business time | Define response, async, and post-response work |
+| High host CPU proves span code is CPU-bound | Verify process, scope, and profiles/runtime |
+| Single-span query must belong to two services | Use multi-span relationships when needed |
+| Identically named dependency means same environment | Check env, endpoint/peer, and identity |
 
-Nếu một kết luận vượt quá dữ liệu, thu hẹp câu kết luận và ghi phép kiểm tra tiếp. Khoanh vùng đúng một ranh giới đã là tiến triển hữu ích.
+If a conclusion goes beyond the data, narrow the statement and document the next check. Correctly isolating a boundary is already meaningful progress.
 
-## 19. Mẫu bàn giao và tiêu chí hoàn thành
+## 19. Handoff Template and Completion Criteria
 
-Mẫu tự dựng:
+Constructed template:
 
 ```text
-Câu hỏi / chức năng:
+Question / feature:
 Service / env / region / resource / version:
-Khoảng tuyệt đối, timezone:
-Nguồn tổng quan và độ bao phủ:
+Absolute time range, timezone:
+Overview source and coverage:
 
 Trace ID / entry span / selected span:
-Duration đang được giải thích:
-Nhánh nối tiếp / song song / điều kiện join:
+Duration being explained:
+Sequential / parallel branches / join conditions:
 Client / server / inferred dependency:
-Call count / attempt / retry:
-Phần overlap và phép tính:
-Phần chưa instrument hoặc chưa quan sát:
+Call count / attempts / retries:
+Overlap and calculation:
+Uninstrumented or unobserved segments:
 
-Mẫu chậm / lỗi / bình thường đối chiếu:
-Điều kiện khác giữa các mẫu:
-Quan sát đã xác nhận:
-Giả thuyết cần kiểm tra:
-Bằng chứng ủng hộ / phản bác:
-Nguồn tiếp theo: logs, profiles, DBM, runtime, network hoặc code:
-Owner và câu hỏi cần hỗ trợ:
-Giới hạn sampling / retention / context / clock:
-Link bằng chứng và mốc xem lại:
+Slow / error / normal comparison samples:
+Differing conditions across samples:
+Confirmed observations:
+Hypotheses to test:
+Supporting / refuting evidence:
+Next source: logs, profiles, DBM, runtime, network, or code:
+Owner and questions needing support:
+Sampling / retention / context / clock limitations:
+Evidence links and review milestone:
 ```
 
-Người học hoàn thành bài khi có thể đọc một trace theo đường thực thi, phân biệt duration inclusive với phần thời gian riêng, đồng thời xử lý đúng cha/con và song song. Với bài lab, cần tính đúng 1.600 ms, giải thích giới hạn client/server và chỉ ra vì sao một mẫu call dài khác một mẫu nhiều call ngắn.
+Learners complete the lesson when they can read a trace along its execution path, distinguish inclusive duration from self time, and handle parent/child and parallelism accurately. For the lab exercise, they must calculate 1,600 ms accurately, explain client/server limitations, and show why a single long call pattern differs from many short calls.
 
-Traces giúp đưa câu hỏi từ “service chậm” tới một đoạn request và một tập giả thuyết có thể kiểm tra. Giữ đúng scope, quan hệ thời gian và giới hạn bằng chứng để khoanh vùng lời gọi chậm mà vẫn để ngỏ những nguyên nhân cần xác minh.
+Traces move the question from “the service is slow” to a specific request segment and a testable set of hypotheses. Keep scope, timing relationships, and evidence limits intact to isolate slow calls while leaving unverified causes open.

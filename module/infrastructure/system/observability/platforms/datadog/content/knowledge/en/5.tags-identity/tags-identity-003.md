@@ -1,75 +1,75 @@
-# Tags ở host, container, pod, integration và ứng dụng
+# Tags at Host, Container, Pod, Integration, and Application Layers
 
-Một dịch vụ chạy trong pod, pod chạy trên node, Agent thu thập metrics từ node và integration kết nối tới một cơ sở dữ liệu. Khi nhìn vào Datadog, bạn có thể thấy tag ở nhiều nơi nhưng không phải tag nào cũng mô tả cùng một đối tượng hoặc tự xuất hiện trên mọi tín hiệu.
+A service runs in a pod, the pod runs on a node, the Agent collects metrics from the node, and an integration connects to a database. When looking at Datadog, you can see tags in many places, yet not every tag describes the same object or automatically appears on every signal.
 
-Một tag `team:platform` gắn ở host có thể nói về nhóm quản lý máy. Trong khi đó, dịch vụ trên máy thuộc nhóm thương mại điện tử. Nếu dùng chung ý nghĩa không rõ ràng hoặc mặc định mọi tag đều được kế thừa, dashboard có thể phân nhóm sai, logs khó nối với traces và chi phí metrics tăng ngoài dự kiến.
+A `team:platform` tag placed on a host might refer to the team managing the machine. Meanwhile, a service on that machine belongs to the e-commerce team. If meanings are shared unclearly or every tag is assumed to be inherited, dashboards can group data incorrectly, logs become hard to link to traces, and metric costs rise unexpectedly.
 
-Bài học giải thích nguồn, phạm vi và cách kiểm chứng tag ở năm lớp: host, container, pod, integration và ứng dụng. Mục tiêu là tạo ngữ cảnh nhất quán cho metrics, logs và APM traces mà vẫn giữ đúng ý nghĩa của từng lớp.
+This lesson explains the source, scope, and verification of tags across five layers: host, container, pod, integration, and application. The goal is to build consistent context for metrics, logs, and APM traces while keeping each layer's meaning accurate.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt đối tượng được tag với thành phần cung cấp tag.
-- Chọn vị trí khai báo phù hợp cho từng loại thông tin.
-- Giải thích vì sao tag ở host, container hoặc pod chưa chắc tự xuất hiện trên mọi telemetry.
-- Cấu hình ngữ cảnh `env`, `service`, `version` tại những thành phần cần thiết.
-- Nhận diện xung đột tag và tránh giả định một thứ tự ghi đè chung.
-- Kiểm tra tag trên dữ liệu thực tế thay vì chỉ nhìn cấu hình.
-- Đánh giá tác động của nhãn động và cardinality.
+- Distinguish the tagged object from the component supplying the tag.
+- Choose the appropriate declaration location for each type of information.
+- Explain why tags on a host, container, or pod do not necessarily appear automatically on all telemetry.
+- Configure `env`, `service`, and `version` context in the required components.
+- Identify tag conflicts and avoid assuming a single universal override order.
+- Inspect tags on live data rather than looking only at configuration.
+- Evaluate the impact of dynamic labels and cardinality.
 
-Bạn nên hiểu host, container, pod và integration check ở mức cơ bản. Những đoạn YAML trong bài là ví dụ cấu hình có phạm vi, không phải bộ triển khai hoàn chỉnh.
+You should understand hosts, containers, pods, and integration checks at a basic level. The YAML snippets in this lesson are scoped configuration examples, not complete deployment manifests.
 
-## 2. Hai câu hỏi phải trả lời cho mỗi tag
+## 2. Two questions to answer for every tag
 
-Với một tag `key:value`, hãy hỏi:
+For any `key:value` tag, ask:
 
-1. Tag này mô tả đối tượng nào?
-2. Thành phần nào có trách nhiệm gắn nó vào dữ liệu?
+1. Which object does this tag describe?
+2. Which component is responsible for attaching it to the data?
 
-Ví dụ:
+Examples:
 
 ```text
 host_owner:platform
-→ Mô tả nhóm quản lý host.
-→ Có thể được khai báo trong cấu hình thu thập hạ tầng.
+→ Describes the team managing the host.
+→ Can be declared in infrastructure collection configuration.
 
 service:checkout-api
-→ Mô tả dịch vụ ứng dụng.
-→ Cần được cấu hình ở nguồn hoặc cơ chế xác định dịch vụ phù hợp.
+→ Describes the application service.
+→ Must be configured at the appropriate source or service-identification mechanism.
 
 version:2.4.0
-→ Mô tả phiên bản của một dịch vụ cụ thể.
-→ Thường đến từ quy trình build và triển khai ứng dụng.
+→ Describes the version of a specific service.
+→ Usually comes from the application build and deployment process.
 ```
 
-Tag có cùng tên nhưng khác ý nghĩa là một nguồn lỗi lớn. Nếu `team` ở host nghĩa là nhóm quản lý máy, còn `team` ở ứng dụng nghĩa là nhóm chịu trách nhiệm dịch vụ, cần thống nhất quy ước hoặc tách thành những key rõ nghĩa.
+Tags with the same name but different meanings are a major source of errors. If `team` on a host means the machine-management team while `team` on an application means the service-owning team, unify the convention or split them into clearly named keys.
 
-### Tag không phải cơ chế định tuyến tài khoản
+### Tags are not an account routing mechanism
 
-Tag `env:production` mô tả môi trường dữ liệu. Nó không chọn organization, không đổi site và không tự cấp quyền xem dữ liệu. Site, thông tin xác thực và cơ chế phân quyền phải được cấu hình riêng.
+The `env:production` tag describes the data environment. It does not select an organization, change the site, or automatically grant permission to view data. Site, credentials, and access-control mechanisms must be configured separately.
 
-Cũng không nên coi một tag là hàng rào bảo vệ dữ liệu chỉ vì dashboard thường dùng nó để lọc. Quyền truy cập cần được quản trị theo khả năng và chính sách của sản phẩm.
+Nor should a tag be treated as a data-protection boundary just because dashboards commonly filter by it. Access permissions must be governed according to product capabilities and policies.
 
-## 3. Năm lớp tag và phạm vi điển hình
+## 3. Five tag layers and typical scopes
 
-| Lớp | Đối tượng chính | Nguồn khai báo thường gặp | Ví dụ phù hợp |
+| Layer | Primary object | Common declaration source | Appropriate examples |
 | --- | --- | --- | --- |
-| Host | Máy hoặc thực thể hạ tầng mà Agent nhận diện | Cấu hình Agent, metadata hoặc integration hạ tầng | `host_owner:platform`, `host_role:worker` |
-| Container | Container và workload tương ứng | Container labels, metadata và cấu hình thu thập | `service:checkout-api`, `version:2.4.0` |
-| Pod | Pod cùng các thuộc tính workload Kubernetes | Pod labels và cơ chế ánh xạ metadata | `env:staging`, `team:commerce` |
-| Integration | Nguồn mà một check đang đọc | Cấu hình integration và từng instance | `component:cache`, `cache_role:session` |
-| Ứng dụng | Dịch vụ và thao tác ứng dụng | Biến môi trường, SDK, tracer, log hoặc mã phát metric | `env:production`, `service:checkout-api`, `version:2.4.0` |
+| Host | Machine or infrastructure entity identified by the Agent | Agent configuration, metadata, or infrastructure integrations | `host_owner:platform`, `host_role:worker` |
+| Container | Container and corresponding workload | Container labels, metadata, and collection configuration | `service:checkout-api`, `version:2.4.0` |
+| Pod | Pod and Kubernetes workload attributes | Pod labels and metadata mapping mechanisms | `env:staging`, `team:commerce` |
+| Integration | Source that a check is reading | Integration and per-instance configuration | `component:cache`, `cache_role:session` |
+| Application | Application service and operations | Environment variables, SDK, tracer, logs, or metric-emitting code | `env:production`, `service:checkout-api`, `version:2.4.0` |
 
-Đây là cách phân loại để thiết kế, không phải quy tắc rằng một tag chỉ được xuất hiện ở đúng một lớp. Một thông tin có thể cần khai báo ở nhiều thành phần để các tín hiệu có cùng ngữ cảnh.
+This is a classification for design, not a rule that a tag may appear at only one layer. One piece of information may need to be declared in multiple components so that signals share the same context.
 
-Điều cần tránh là để những bản sao đó lệch nhau hoặc áp dụng vào dữ liệu không thuộc phạm vi của thông tin.
+What to avoid is letting those copies drift apart or applying them to data outside the information's scope.
 
-## 4. Tag ở host: mô tả hạ tầng dùng chung
+## 4. Host tags: describing shared infrastructure
 
-Tag host hữu ích cho những thuộc tính ổn định của máy hoặc nhóm máy: vai trò hạ tầng, nhóm quản lý, vùng hoặc dự án theo thiết kế.
+Host tags are useful for stable attributes of machines or machine groups: infrastructure role, managing team, region, or project by design.
 
-Ví dụ một phần cấu hình Agent:
+Example portion of Agent configuration:
 
 ```yaml
 tags:
@@ -78,31 +78,31 @@ tags:
   - cost_center:shared-platform
 ```
 
-Hoặc biểu diễn bằng biến môi trường theo định dạng hỗ trợ:
+Or expressed via environment variables in the supported format:
 
 ```text
 DD_TAGS=host_owner:platform host_role:application-worker cost_center:shared-platform
 ```
 
-Cần chọn nguồn cấu hình chính và kiểm tra cách biến môi trường ảnh hưởng cấu hình file. Không quản lý nhiều bản sao mâu thuẫn mà không có quy ước.
+Choose a primary configuration source and check how environment variables affect file configuration. Do not maintain multiple conflicting copies without a convention.
 
-### Khi nào không nên đặt tên dịch vụ ở phạm vi host?
+### When should you not set a service name at host scope?
 
-Nếu một host chạy nhiều ứng dụng, `service:checkout-api` ở cấp chung có thể mô tả sai dữ liệu của những ứng dụng còn lại. Tương tự, một host chứa workload của cả staging và production không nên được diễn giải đơn giản là thuộc một môi trường duy nhất cho mọi dữ liệu.
+If a host runs multiple applications, `service:checkout-api` at the shared level can misdescribe data from the other applications. Similarly, a host running both staging and production workloads should not simply be interpreted as belonging to a single environment for all data.
 
-Ở trường hợp dùng chung, đặt thuộc tính mô tả host tại host; thuộc tính môi trường và dịch vụ đặt tại workload hoặc nguồn dữ liệu phù hợp.
+In shared scenarios, put host-describing attributes on the host; put environment and service attributes on the workload or appropriate data source.
 
-### Tag host không mặc nhiên là tag của mọi span
+### Host tags are not automatically tags on every span
 
-Một giao diện có thể hiển thị quan hệ giữa host và dịch vụ, nhưng điều đó không chứng minh mọi span có đầy đủ tag host như các chiều truy vấn hoặc phân nhóm. Việc gắn và hiển thị phụ thuộc loại dữ liệu cùng cơ chế enrichment.
+A UI view may show the relationship between host and service, but that does not prove every span carries all host tags as query or grouping dimensions. Attachment and display depend on the data type and enrichment mechanisms.
 
-Muốn dùng một tag để lọc traces, hãy kiểm tra nó trên dữ liệu tracing thực tế. Đừng chỉ nhìn tag trong trang host rồi suy ra mọi tín hiệu đều có tag đó.
+To use a tag for filtering traces, check it on actual tracing data. Do not look only at tags on the host page and assume every signal has that tag.
 
-## 5. Tag ở container: metadata cần có đường tới Agent
+## 5. Container tags: metadata needs a path to the Agent
 
-Container có thể mang labels. Labels là metadata của nền tảng container; chúng không tự trở thành mọi tag Datadog nếu chưa có cơ chế thu thập hoặc ánh xạ phù hợp.
+Containers can carry labels. Labels are container-platform metadata; they do not automatically become Datadog tags without an appropriate collection or mapping mechanism.
 
-Ví dụ các Docker labels dùng cho ngữ cảnh dịch vụ:
+Example Docker labels used for service context:
 
 ```yaml
 labels:
@@ -112,38 +112,38 @@ labels:
   com.example.team: commerce
 ```
 
-Các labels chuẩn liên quan `env`, `service`, `version` có vai trò trong unified service tagging theo cơ chế triển khai được hỗ trợ. Label tùy ý như `com.example.team` cần được ánh xạ nếu muốn sử dụng như tag theo cách đó.
+Standard labels related to `env`, `service`, and `version` play a role in unified service tagging under supported deployment mechanisms. Custom labels such as `com.example.team` must be mapped if you want to use them as tags that way.
 
-Một ví dụ cấu hình ánh xạ label Docker:
+Example Docker label mapping configuration:
 
 ```text
 DD_DOCKER_LABELS_AS_TAGS={"com.example.team":"team"}
 ```
 
-Đây là minh họa giá trị cấu hình. Cách biểu diễn chuỗi JSON trong shell, Compose hoặc công cụ triển khai cần đúng cú pháp của nơi chứa nó.
+This illustrates the configuration value. Representing a JSON string in a shell, Compose, or deployment tool must follow the syntax of its container format.
 
-### Điều kiện để enrichment hoạt động
+### Conditions for enrichment to work
 
-- Agent hoặc thành phần liên quan có thể nhận diện container nguồn.
-- Metadata cần thiết có thể được truy cập qua cơ chế được hỗ trợ.
-- Label hoặc mapping đã được cấu hình đúng.
-- Loại telemetry đang dùng có hỗ trợ cơ chế gắn ngữ cảnh tương ứng.
+- The Agent or relevant component can identify the source container.
+- Required metadata is accessible via a supported mechanism.
+- Labels or mappings are configured correctly.
+- The telemetry type in use supports the corresponding context-attachment mechanism.
 
-Không cấp quyền truy cập metadata rộng hơn cần thiết chỉ để mọi tag xuất hiện. Hãy dùng mô hình triển khai phù hợp và đánh giá phạm vi truy cập.
+Do not grant broader metadata access than necessary just to make every tag appear. Use an appropriate deployment model and evaluate access scope.
 
-### Container labels không tự sửa môi trường của ứng dụng
+### Container labels do not automatically update the application's environment
 
-Tracer Java bên trong container có thể cần `DD_ENV`, `DD_SERVICE`, `DD_VERSION` trong môi trường tiến trình hoặc cơ chế cấu hình tương ứng. Việc container có labels không có nghĩa mọi thư viện tự đọc labels đó.
+A Java tracer inside a container may need `DD_ENV`, `DD_SERVICE`, and `DD_VERSION` in the process environment or corresponding configuration mechanism. Having container labels does not mean every library reads those labels automatically.
 
-Nếu dùng cơ chế tự động đưa cấu hình vào ứng dụng, cần xác nhận nó thực sự được bật và áp dụng cho workload. Với cấu hình tường minh, có thể cung cấp cùng giá trị cho labels và biến ứng dụng từ một nguồn triển khai chung.
+If using an automated mechanism to inject configuration into applications, confirm it is actually enabled and applied to the workload. With explicit configuration, you can supply the same values to labels and application variables from a shared deployment source.
 
-## 6. Tag ở pod: labels phải nằm trên pod thực tế
+## 6. Pod tags: labels must reside on the actual pod
 
-Kubernetes labels có thể được khai báo ở đối tượng controller và ở pod template. Hai nơi không đồng nghĩa.
+Kubernetes labels can be declared on the controller object and on the pod template. The two locations are not equivalent.
 
-Nếu muốn pod được tạo ra mang một label, cần đặt label vào phần metadata của pod template theo cấu trúc workload. Chỉ gắn label ở metadata cấp ngoài của Deployment không tự làm label đó xuất hiện trên từng pod.
+If you want created pods to carry a label, put the label in the pod template's metadata according to the workload structure. Placing a label only in the Deployment's outer metadata does not automatically make that label appear on each pod.
 
-Fragment minh họa:
+Illustrative fragment:
 
 ```yaml
 metadata:
@@ -160,7 +160,7 @@ spec:
     spec:
       containers:
         - name: api
-          # image và các cấu hình khác được khai báo theo triển khai thực tế.
+          # image and other settings are declared per actual deployment.
           env:
             - name: DD_ENV
               valueFrom:
@@ -176,35 +176,35 @@ spec:
                   fieldPath: metadata.labels['tags.datadoghq.com/version']
 ```
 
-Fragment trên thể hiện cách lấy cùng giá trị label pod cho biến của container ứng dụng qua Downward API. Nó không phải manifest Deployment hoàn chỉnh.
+The fragment above shows how to pull the same pod label values into application container variables via the Downward API. It is not a complete Deployment manifest.
 
-### Nhãn tùy ý cần mapping phù hợp
+### Custom labels need appropriate mapping
 
-Nếu muốn label `team` trở thành tag qua cơ chế ánh xạ pod labels, một ví dụ cấu hình Agent là:
+If you want the `team` label to become a tag via pod label mapping, an example Agent configuration is:
 
 ```text
 DD_KUBERNETES_POD_LABELS_AS_TAGS={"team":"team"}
 ```
 
-Không ánh xạ toàn bộ nhãn tùy ý theo thói quen. Nhiều label phục vụ triển khai có giá trị thay đổi nhanh hoặc không hữu ích cho điều tra.
+Do not map all custom labels out of habit. Many deployment labels have rapidly changing values or are unhelpful for investigation.
 
-### Pod có nhiều container
+### Multi-container pods
 
-Một pod có thể chứa ứng dụng và sidecar. Các container không nhất thiết cùng service hoặc version ứng dụng. Khi thiết kế tag, xác định thuộc tính nào chung cho pod và thuộc tính nào riêng cho container hoặc tiến trình.
+A pod may contain an application and a sidecar. The containers do not necessarily share the same application service or version. When designing tags, determine which attributes are shared at the pod level and which are specific to a container or process.
 
-Không lấy tên dịch vụ của ứng dụng chính rồi mặc nhiên gán cho mọi sidecar. Việc sử dụng cơ chế tag ở mức container cần theo cấu hình được hỗ trợ cho mô hình triển khai.
+Do not take the main application's service name and blindly assign it to every sidecar. Using container-level tagging mechanisms should follow the configuration supported for the deployment model.
 
-### Thay label không tự đổi mọi tiến trình đang chạy
+### Changing labels does not automatically update running processes
 
-Biến môi trường được cung cấp khi tiến trình được tạo không tự cập nhật chỉ vì metadata thay đổi. Nếu dùng label làm nguồn cho biến, cần hiểu quy trình rollout hoặc khởi tạo lại để phiên bản mới của ứng dụng nhận đúng cấu hình.
+Environment variables supplied when a process is created do not automatically update just because metadata changes. If labels are used as the source for variables, you need to understand the rollout or restart process so the new application instance picks up the right configuration.
 
-Sau triển khai, kiểm tra pod và tiến trình thực tế, không chỉ file manifest trong repository.
+After deployment, inspect the actual pods and processes, not just the manifest files in the repository.
 
-## 7. Tag ở integration: mô tả nguồn mà check đang đọc
+## 7. Integration tags: describing the source the check reads
 
-Một Agent có thể chạy nhiều instance của cùng integration. Tag tại instance giúp phân biệt từng nguồn.
+An Agent can run multiple instances of the same integration. Per-instance tags help distinguish each source.
 
-Ví dụ một phần cấu hình integration Redis:
+Example portion of a Redis integration configuration:
 
 ```yaml
 init_config: {}
@@ -218,27 +218,27 @@ instances:
       - cache_role:session
 ```
 
-Đây là đoạn minh họa tag; quyền, xác thực và các tùy chọn khác cần được cấu hình theo nguồn thực tế.
+This snippet illustrates tags; permissions, authentication, and other options must be configured according to the actual source.
 
-Các tag này mô tả dữ liệu mà instance check tạo theo khả năng của integration. Chúng không tự được chèn vào mọi request của ứng dụng sử dụng Redis.
+These tags describe data emitted by that check instance according to the integration's capabilities. They are not automatically injected into every request from applications using Redis.
 
-### Nguồn được quan sát có thể ở máy khác
+### The observed source may be on another machine
 
-Agent có thể đọc một dịch vụ từ xa. Khi đó, host chạy Agent và hệ thống được quan sát là hai thực thể cần phân biệt.
+The Agent can read a remote service. In that case, the host running the Agent and the observed system are two entities that must be distinguished.
 
-Tag `host_owner:platform` của nơi chạy Agent không nhất thiết nói về nhóm quản lý Redis từ xa. Sử dụng tag của nguồn và quy ước ownership phù hợp để tránh nhầm lẫn.
+A `host_owner:platform` tag on the machine running the Agent does not necessarily describe the team managing the remote Redis. Use source tags and appropriate ownership conventions to avoid confusion.
 
-### Phụ thuộc dùng chung không luôn thuộc một service duy nhất
+### Shared dependencies do not always belong to a single service
 
-Một cache có thể được nhiều ứng dụng sử dụng. Gắn duy nhất `service:checkout-api` vào mọi metric của cache có thể tạo cảm giác cache chỉ phục vụ checkout.
+A cache may be used by multiple applications. Attaching only `service:checkout-api` to every cache metric can create the impression that the cache serves only checkout.
 
-Có thể dùng các chiều mô tả nguồn như `component`, vai trò hoặc tên phụ thuộc ổn định theo quy ước. Nếu cần phân biệt tài nguyên theo ứng dụng, phải có dữ liệu và mô hình sử dụng đủ rõ; không tạo quan hệ chỉ bằng một tag tùy ý.
+You can use source-describing dimensions such as `component`, role, or a stable dependency name by convention. If you need to attribute resources per application, there must be clear usage data and models; do not invent a relationship with an arbitrary tag.
 
-## 8. Tag ở ứng dụng: nơi xác định ngữ cảnh dịch vụ
+## 8. Application tags: where service context is defined
 
-Ứng dụng biết tên dịch vụ, môi trường, phiên bản và thao tác nghiệp vụ của nó. Đây thường là nguồn đáng tin cậy cho ngữ cảnh ở cấp dịch vụ khi được quản lý cùng quá trình triển khai.
+The application knows its service name, environment, version, and business operations. This is usually the trustworthy source for service-level context when managed alongside the deployment process.
 
-Ví dụ biến cho tiến trình có instrumentation hỗ trợ:
+Example variables for an instrumented process:
 
 ```text
 DD_ENV=staging
@@ -246,141 +246,141 @@ DD_SERVICE=checkout-api
 DD_VERSION=2.4.0
 ```
 
-Những giá trị này phải được cung cấp cho đúng tiến trình. Đặt biến ở Agent không tự làm một JVM khác nhận chúng; đặt ở một terminal cũng không tự sửa container đang chạy.
+These values must be supplied to the exact process. Setting variables on the Agent does not automatically pass them to a separate JVM; setting them in a terminal does not automatically modify a running container.
 
-### Metrics ứng dụng
+### Application metrics
 
-Với metrics gửi qua DogStatsD hoặc API được hỗ trợ, tag có thể đến từ client và cơ chế nhận diện nguồn. Enrichment từ container phụ thuộc cấu hình origin detection và khả năng xác định container theo mô hình sử dụng.
+For metrics sent via DogStatsD or supported APIs, tags can come from the client and origin detection mechanisms. Container enrichment depends on origin detection configuration and the ability to identify the container under the deployment model.
 
-Không mặc định metric tùy chỉnh luôn có mọi label của pod. Gửi một metric thử có tên và tag dễ kiểm tra, rồi xem tập tag thực tế.
+Do not assume custom metrics always carry every pod label. Emit a test metric with an easily checkable name and tags, then inspect the actual tag set.
 
-### Logs ứng dụng
+### Application logs
 
-Logs có thể có `service`, `env`, `version` trong payload, trong cấu hình nguồn hoặc được enrichment từ metadata. Cần biết pipeline xử lý thế nào và trường nào được dùng làm ngữ cảnh truy vấn.
+Logs may carry `service`, `env`, and `version` in the payload, in source configuration, or via metadata enrichment. You need to know how the pipeline processes them and which fields are used as query context.
 
-Một trường JSON tên `service` và service hiển thị theo pipeline có thể cần được đối chiếu. Không chỉ nhìn bản ghi gốc rồi suy ra mọi phép tìm kiếm đã sử dụng đúng trường mong muốn.
+A JSON field named `service` and the service displayed by the pipeline may need to be cross-checked. Do not look only at the raw record and assume all searches use the intended field.
 
-### Traces ứng dụng
+### Application traces
 
-Tracer hoặc instrumentation cần nhận cấu hình dịch vụ và môi trường phù hợp. Có cùng `env`, `service`, `version` giúp đối chiếu tín hiệu nhưng chưa tự tạo liên kết giữa một log và một trace cụ thể.
+The tracer or instrumentation must receive appropriate service and environment configuration. Having the same `env`, `service`, and `version` helps correlate signals, but does not by itself create a link between a specific log and a specific trace.
 
-Liên kết theo từng request thường còn cần trace context hoặc các ID tương thích và dữ liệu thực sự được thu thập. Tag dịch vụ giúp khoanh vùng; ID giúp nhận diện lần xử lý.
+Per-request correlation typically also requires trace context or compatible IDs and data that is actually collected. Service tags narrow the scope; IDs identify the individual execution.
 
-## 9. Không có một quy tắc kế thừa và ghi đè chung cho mọi tín hiệu
+## 9. There is no universal inheritance and override rule across all signals
 
-Một tag có thể được khai báo ở host, container, integration và ứng dụng. Cách kết hợp phụ thuộc pipeline, loại dữ liệu, cơ chế metadata và cấu hình.
+A tag can be declared at host, container, integration, and application layers. How they combine depends on the pipeline, data type, metadata mechanism, and configuration.
 
-Đừng giả định:
+Do not assume:
 
 ```text
-Tag ứng dụng luôn ghi đè host.
-Tag host luôn được cộng vào mọi trace.
-Mọi key trùng nhau chỉ còn một giá trị.
+Application tags always override host tags.
+Host tags are always added to every trace.
+Duplicate keys always collapse to one value.
 ```
 
-Trong một số ngữ cảnh, nhiều giá trị cùng key có thể cùng tồn tại; trong ngữ cảnh khác, một nguồn có ưu tiên riêng. Các key quan trọng còn có ngữ nghĩa sản phẩm cụ thể.
+In some contexts, multiple values for the same key can coexist; in others, a specific source takes precedence. Important keys also carry product-specific semantics.
 
-### Xử lý xung đột bằng thiết kế trước
+### Resolving conflicts by design first
 
-Giả sử host có `env:production` nhưng workload có `env:staging`. Trước khi hỏi giá trị nào thắng, cần hỏi vì sao host dùng chung lại được gắn môi trường của một workload.
+Suppose a host has `env:production` while a workload on it has `env:staging`. Before asking which value wins, ask why a shared host was tagged with a single workload's environment.
 
-Một cách sửa bền vững là đưa thuộc tính về đúng phạm vi và thống nhất nguồn. Nếu cần một key cho nhóm quản lý máy và một key cho nhóm quản lý dịch vụ, đặt tên rõ ràng thay vì trông chờ cơ chế ghi đè giải quyết khác biệt ý nghĩa.
+A durable fix is to move each attribute to its proper scope and unify sources. If you need one key for the machine-management team and one for the service-management team, name them clearly instead of expecting an override mechanism to resolve semantic differences.
 
-Với `env`, `service`, `version`, quy trình triển khai nên phát ra các giá trị nhất quán từ một nguồn dữ liệu được quản lý.
+For `env`, `service`, and `version`, the deployment process should emit consistent values from a managed data source.
 
-## 10. Bản đồ tag cho một hệ thống mẫu
+## 10. Tag map for a sample system
 
-Giả sử một node dùng chung chạy hai ứng dụng và một integration đọc cache từ xa.
+Suppose a shared node runs two applications and an integration reading a remote cache.
 
-| Đối tượng | Tag mô tả đúng phạm vi | Nguồn đề xuất |
+| Object | Properly scoped tags | Recommended source |
 | --- | --- | --- |
-| Node dùng chung | `host_owner:platform`, `host_role:worker` | Cấu hình hạ tầng |
-| Pod checkout staging | `env:staging`, `service:checkout-api`, `version:2.4.0` | Metadata workload và cấu hình ứng dụng |
-| Pod catalog production | `env:production`, `service:catalog-api`, `version:5.1.0` | Metadata workload và cấu hình ứng dụng |
-| Cache staging từ xa | `env:staging`, `component:cache`, `cache_role:session` | Instance integration |
-| Traces checkout | Bộ ngữ cảnh của checkout staging | Tracer trong tiến trình checkout |
-| Logs checkout | Bộ ngữ cảnh phù hợp với nguồn checkout | Ứng dụng, cấu hình nguồn và pipeline |
+| Shared node | `host_owner:platform`, `host_role:worker` | Infrastructure configuration |
+| Checkout staging pod | `env:staging`, `service:checkout-api`, `version:2.4.0` | Workload metadata and app configuration |
+| Catalog production pod | `env:production`, `service:catalog-api`, `version:5.1.0` | Workload metadata and app configuration |
+| Remote staging cache | `env:staging`, `component:cache`, `cache_role:session` | Integration instance |
+| Checkout traces | Checkout staging context set | Tracer in the checkout process |
+| Checkout logs | Context matching the checkout source | Application, source configuration, and pipeline |
 
-Node không bị mô tả đơn giản là production hoặc staging cho mọi dữ liệu. Mỗi workload vẫn có môi trường riêng.
+The node is not simply described as production or staging for all data. Each workload retains its own environment.
 
-Bảng là thiết kế mong muốn. Cần kiểm chứng xem từng loại dữ liệu thực tế đã có các tag nào và cơ chế nào gắn chúng.
+The table represents the intended design. You still need to verify which tags each live data type actually has and which mechanism attaches them.
 
-## 11. Cardinality: nhãn động cần được chọn lọc
+## 11. Cardinality: dynamic labels must be selective
 
-Tên pod, container ID, UID và một số nhãn triển khai có thể thay đổi thường xuyên. Chúng hữu ích khi điều tra một thực thể cụ thể nhưng không phải mọi metric đều cần mọi chiều đó.
+Pod names, container IDs, UIDs, and some deployment labels can change frequently. They are useful when investigating a specific entity, but not every metric needs all those dimensions.
 
-Với metric, số tổ hợp tag có thể làm tăng số chuỗi dữ liệu và mức sử dụng liên quan. Mức tác động phụ thuộc dữ liệu thực tế, cách thu thập và sản phẩm; không tính hóa đơn bằng cách nhân mọi label trên manifest.
+For metrics, the number of tag combinations can increase the number of time series and associated usage. The exact impact depends on live data, collection method, and product; do not calculate billing by multiplying every label in a manifest.
 
-Các câu hỏi trước khi ánh xạ label:
+Questions to ask before mapping a label:
 
-- Có cần lọc hoặc phân nhóm theo chiều này không?
-- Giá trị có giới hạn và ổn định không?
-- Tag sẽ được gắn lên những loại dữ liệu nào?
-- Có đang thêm định danh từng request hoặc người dùng vào metrics không?
-- Có một nơi phù hợp hơn để lưu chi tiết, như log hoặc trace không?
+- Is filtering or grouping by this dimension needed?
+- Are the values bounded and stable?
+- Which data types will receive this tag?
+- Are per-request or per-user identifiers being added to metrics?
+- Is there a better place to store the detail, such as logs or traces?
 
-Một số metadata hạ tầng có cơ chế và mức cardinality riêng theo pipeline. Đừng suy ra rằng vì một tag xuất hiện trên dữ liệu container nên thêm cùng tag vào mọi custom metric sẽ không có chi phí.
+Some infrastructure metadata has separate mechanisms and cardinality levels depending on the pipeline. Do not infer that because a tag appears on container data, adding the same tag to every custom metric carries no cost.
 
-Tag cũng không được chứa API key, token, mật khẩu hoặc dữ liệu cá nhân không cần thiết. Metadata có thể lan rộng qua dashboard, truy vấn và thông báo.
+Tags must also never contain API keys, tokens, passwords, or unnecessary personal data. Metadata can spread across dashboards, queries, and notifications.
 
-## 12. Quy trình kiểm tra tag đầu cuối
+## 12. End-to-end tag verification workflow
 
-### Bước 1: chọn một nguồn cụ thể
+### Step 1: pick a specific source
 
-Chọn một workload hoặc một instance integration, ghi thời gian và xác định dữ liệu mong đợi. Không dùng dữ liệu tổng hợp nhiều nguồn để kiểm tra một tag đang xung đột.
+Choose one workload or one integration instance, note the time, and define the expected data. Do not use data aggregated across many sources to debug a conflicting tag.
 
-### Bước 2: kiểm tra metadata thực tế
+### Step 2: check actual metadata
 
-Kiểm tra host, container hoặc pod đang chạy có label và cấu hình đúng không. Với workload Kubernetes, kiểm tra pod đã được tạo từ template nào và có nhận biến cần thiết không.
+Verify that the running host, container, or pod has the right labels and configuration. For Kubernetes workloads, check which template created the pod and whether it received the required variables.
 
-Không in toàn bộ môi trường có secret. Chỉ xem các trường không bí mật cần thiết.
+Do not print an entire environment containing secrets. Inspect only the necessary non-secret fields.
 
-### Bước 3: tạo hoặc chọn một ít dữ liệu mới
+### Step 3: generate or select a small batch of new data
 
-Sử dụng một request lab, một bản ghi hoặc một lần check phù hợp. Giữ đúng phạm vi và tránh tạo tải không cần thiết.
+Use a lab request, a record, or an appropriate check run. Keep the scope tight and avoid generating unnecessary load.
 
-### Bước 4: xem từng tín hiệu
+### Step 4: inspect each signal
 
-| Tín hiệu | Cần đối chiếu |
+| Signal | What to verify |
 | --- | --- |
-| Metrics hạ tầng | Host hoặc container đúng, tag hạ tầng đúng |
-| Metrics ứng dụng | Tên metric, tag dịch vụ và metadata nguồn thực sự có |
-| Logs | Service, môi trường, phiên bản và thuộc tính đã xử lý |
-| Traces | Service, môi trường, phiên bản và các thuộc tính liên quan |
-| Integration | Instance nguồn đúng và các tag của instance |
+| Infrastructure metrics | Right host or container, right infrastructure tags |
+| Application metrics | Metric name, service tags, and actual source metadata present |
+| Logs | Service, environment, version, and processed attributes |
+| Traces | Service, environment, version, and related attributes |
+| Integration | Right source instance and instance tags |
 
-### Bước 5: ghi khoảng trống và sửa đúng nguồn
+### Step 5: record gaps and fix the right source
 
-Nếu traces thiếu version, kiểm tra cấu hình tracer và tiến trình trước khi sửa tag host. Nếu metric integration bị gắn nhầm môi trường, kiểm tra instance và các nguồn tag liên quan.
+If traces lack version, inspect the tracer configuration and process before editing host tags. If an integration metric gets the wrong environment, check the instance and related tag sources.
 
-Sau sửa, dùng dữ liệu mới để xác nhận. Dữ liệu lịch sử có thể vẫn mang tag cũ; đổi cấu hình không tự viết lại mọi dữ liệu đã gửi.
+After fixing, use new data to confirm. Historical data may still carry old tags; changing configuration does not automatically rewrite all previously sent data.
 
-## 13. Bài tập thực hành tư duy
+## 13. Thinking practice exercise
 
-Một node có tag `env:production` và `team:platform`. Trên node có pod `checkout-api` staging. Deployment chỉ có label version ở metadata cấp ngoài; pod template thiếu version. Java tracer trong ứng dụng chưa được cấp `DD_ENV` hoặc `DD_VERSION`. Một integration Redis từ xa cũng đang chạy trên Agent đó.
+A node has tags `env:production` and `team:platform`. Running on the node is a staging `checkout-api` pod. The Deployment only has the version label in outer metadata; the pod template is missing version. The Java tracer inside the application has not been given `DD_ENV` or `DD_VERSION`. A remote Redis integration is also running on that Agent.
 
-Hãy lập phương án:
+Design a plan to answer:
 
-1. Tag nào đang mô tả quá rộng hoặc có ý nghĩa mơ hồ?
-2. Cần đặt môi trường và version của checkout ở đâu?
-3. Vì sao label ở Deployment chưa đủ để xác nhận pod có version?
-4. Làm sao cung cấp cùng ngữ cảnh cho tracer mà không giả định nó tự đọc mọi label?
-5. Tag nào phù hợp để phân biệt Redis từ xa với host chạy Agent?
-6. Bạn sẽ kiểm tra những tín hiệu nào sau khi sửa?
-7. Những tag động nào cần cân nhắc trước khi thêm vào custom metrics?
+1. Which tag is describing too broad a scope or has an ambiguous meaning?
+2. Where should checkout's environment and version be placed?
+3. Why is the label on the Deployment insufficient to confirm the pod has version?
+4. How do you supply the same context to the tracer without assuming it reads every label automatically?
+5. Which tags are appropriate to distinguish the remote Redis from the host running the Agent?
+6. Which signals will you check after the fix?
+7. Which dynamic tags need consideration before adding them to custom metrics?
 
-Bài làm đạt yêu cầu khi tách host dùng chung khỏi môi trường workload, thống nhất nguồn dữ liệu triển khai và kiểm chứng tag trên từng loại telemetry.
+The exercise is complete when the shared host is separated from the workload environment, deployment data sources are unified, and tags are verified on each telemetry type.
 
-## 14. Tự kiểm tra
+## 14. Self-check
 
-1. Đối tượng được tag và thành phần cung cấp tag khác nhau như thế nào?
-2. Khi nào tag host có thể mô tả sai dữ liệu của ứng dụng?
-3. Vì sao Docker label hoặc Kubernetes label không mặc nhiên là tag trên mọi metric, log và span?
-4. Nhãn ở controller khác nhãn trên pod template ra sao?
-5. Vì sao pod nhiều container cần xem xét service và version riêng?
-6. Tag của instance integration mô tả nguồn nào và không tự gắn vào dữ liệu nào?
-7. Vì sao cần xác nhận cơ chế kết hợp tag thay vì giả định một thứ tự ghi đè chung?
-8. Dữ liệu lịch sử có tự đổi tag khi cấu hình mới được triển khai không?
-9. Những câu hỏi nào giúp kiểm soát cardinality khi ánh xạ labels thành tags?
+1. How does the tagged object differ from the component supplying the tag?
+2. When can host tags misdescribe application data?
+3. Why are Docker labels or Kubernetes labels not automatically tags on every metric, log, and span?
+4. How do labels on a controller differ from labels on a pod template?
+5. Why do multi-container pods require separate consideration of service and version?
+6. Which source do integration instance tags describe, and which data do they not attach to automatically?
+7. Why should you verify tag combination behavior rather than assuming a universal override order?
+8. Does historical data automatically change tags when new configuration is deployed?
+9. Which questions help control cardinality when mapping labels to tags?
 
-Hãy trả lời bằng một nguồn dữ liệu cụ thể và đường đi của tag. Thiết kế đúng phạm vi giúp Datadog kết nối tín hiệu đáng tin cậy hơn và giúp người vận hành hiểu chính xác mỗi nhóm dữ liệu đang đại diện cho điều gì.
+Answer using a concrete data source and tag path. Properly scoped design helps Datadog connect signals more reliably and helps operators understand exactly what each data group represents.

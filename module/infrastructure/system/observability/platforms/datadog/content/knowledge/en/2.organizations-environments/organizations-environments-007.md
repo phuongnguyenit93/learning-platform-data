@@ -1,395 +1,395 @@
-# Điều hướng giao diện, tìm kiếm chung và bộ chọn thời gian
+# UI navigation, global search, and the time picker
 
-Một truy vấn đúng vẫn có thể cho kết quả sai kỳ vọng nếu bạn đang ở nhầm organization, dùng nhầm ô tìm kiếm hoặc chọn sai khoảng thời gian. Vì vậy, sử dụng Datadog hiệu quả bắt đầu từ việc định hướng được giao diện và hiểu phạm vi của từng thao tác.
+A valid query can still return unexpected results if you are in the wrong organization, using the wrong search box, or choosing the wrong time range. Therefore, using Datadog effectively starts with orienting yourself in the UI and understanding the scope of each action.
 
-Bài học này hướng dẫn cách tìm đúng khu vực làm việc, phân biệt tìm kiếm chung với truy vấn telemetry, và sử dụng bộ chọn thời gian khi điều tra metrics, logs và APM traces. Vị trí hoặc nhãn của một số điều khiển có thể thay đổi theo giao diện, quyền và sản phẩm được sử dụng; hãy nhận diện theo chức năng thay vì ghi nhớ tọa độ nút bấm.
+This lesson guides you on finding the right workspace area, distinguishing global search from telemetry queries, and using the time picker when investigating metrics, logs, and APM traces. Positions or labels of certain controls may change depending on the UI, permissions, and products used; identify them by function rather than memorizing button coordinates.
 
-## 1. Ba câu hỏi trước khi thao tác
+## 1. Three questions before acting
 
-Trước khi kết luận “Datadog không có dữ liệu”, hãy xác nhận:
+Before concluding "Datadog has no data," confirm:
 
-1. **Tôi đang làm việc trong phạm vi nào?** Site, organization và quyền của tài khoản.
-2. **Tôi đang tìm loại đối tượng nào?** Trang chức năng, dashboard, monitor, log, trace hay metric.
-3. **Tôi đang xem thời điểm nào?** Khoảng thời gian, múi giờ và trạng thái cập nhật.
+1. **Which scope am I working in?** Site, organization, and account permissions.
+2. **Which type of object am I looking for?** Feature page, dashboard, monitor, log, trace, or metric.
+3. **Which time am I viewing?** Time range, time zone, and update state.
 
-Ba câu hỏi này giúp tránh việc sửa cấu hình thu thập khi vấn đề thực chất nằm ở phạm vi xem.
+These three questions help avoid editing collection configurations when the problem actually lies in the viewing scope.
 
-Ví dụ, một người gõ tên dịch vụ vào tìm kiếm chung và không thấy dòng log. Điều đó chưa chứng minh logs của dịch vụ bị mất. Người đó có thể cần mở khu vực tìm logs và truy vấn trong đúng khoảng thời gian.
+For example, someone types a service name into global search and sees no log lines. That does not prove the service's logs are lost. They may need to open the log search area and query within the right time range.
 
-## 2. Nhận diện các vùng chức năng trên giao diện
+## 2. Identify functional areas in the UI
 
-Có thể xem giao diện theo bốn vùng trách nhiệm:
+The UI can be viewed across four areas of responsibility:
 
-| Vùng chức năng | Dùng để làm gì? | Cần chú ý |
+| Functional area | What is it used for? | What to watch out for |
 |---|---|---|
-| Điều hướng sản phẩm và trang | Mở khu vực hạ tầng, APM, logs, dashboard hoặc monitor | Mục xuất hiện phụ thuộc quyền và khả năng được sử dụng |
-| Phạm vi tài khoản và tổ chức | Xác nhận organization, người dùng và thiết lập liên quan | Chuyển organization thay đổi phạm vi làm việc |
-| Tìm kiếm hoặc truy vấn | Tìm tài nguyên hoặc chọn dữ liệu cần phân tích | Ô tìm kiếm chung khác ô truy vấn của một explorer |
-| Thời gian và cách trình bày | Chọn khoảng thời gian, cập nhật và mức tổng hợp | Có thể có điều khiển cấp trang hoặc cấp thành phần |
+| Product and page navigation | Open infrastructure, APM, logs, dashboards, or monitors areas | Visible items depend on permissions and enabled capabilities |
+| Account and organization scope | Confirm organization, user, and related settings | Switching organizations changes working scope |
+| Search or query | Find resources or select data to analyze | Global search box differs from an explorer's query box |
+| Time and presentation | Select time range, live updates, and aggregation level | May have page-level or component-level controls |
 
-Không phải trang nào cũng có đủ bốn vùng. Một trang danh sách tài nguyên khác với một explorer dữ liệu; một trang cấu hình monitor cũng khác với biểu đồ lịch sử của monitor.
+Not every page has all four areas. A resource list page differs from a data explorer; a monitor configuration page also differs from a monitor's historical graph.
 
-### 2.1. Chọn trang theo câu hỏi
+### 2.1. Choose a page by question
 
-| Câu hỏi hiện tại | Điểm bắt đầu phù hợp |
+| Current question | Appropriate starting point |
 |---|---|
-| Dịch vụ nào đang bị chậm? | Khu vực APM hoặc dashboard dịch vụ |
-| Máy hoặc node nào thiếu tài nguyên? | Khu vực hạ tầng hoặc dashboard tài nguyên |
-| Một thông báo lỗi xuất hiện ở đâu? | Logs Explorer hoặc khu vực tìm logs |
-| Những bước nào tạo nên một yêu cầu chậm? | Khu vực tìm và xem traces |
-| Cảnh báo nào đang hoạt động? | Danh sách và trang chi tiết monitor |
-| Cần một góc nhìn tổng hợp cho ca trực | Dashboard được thiết kế cho mục tiêu đó |
+| Which service is slow? | APM area or service dashboard |
+| Which host or node lacks resources? | Infrastructure area or resource dashboard |
+| Where does an error message appear? | Logs Explorer or log search area |
+| Which steps make up a slow request? | Trace search and viewer area |
+| Which alerts are active? | Monitor list and detail pages |
+| Need an overview for an on-call shift | A dashboard designed for that goal |
 
-Không có một trang duy nhất phù hợp cho mọi câu hỏi. Khi mục tiêu thay đổi, nên chuyển sang loại dữ liệu có khả năng trả lời trực tiếp.
+No single page fits every question. When the goal shifts, switch to the data type capable of answering directly.
 
-### 2.2. Điều hướng bằng danh tính đối tượng
+### 2.2. Navigate by object identity
 
-Khi đã biết tên dịch vụ, dashboard hoặc monitor, có thể sử dụng tìm kiếm chung để đi đến tài nguyên được hỗ trợ. Khi đã mở đúng khu vực, tiếp tục dùng bộ lọc và truy vấn ở đó.
+Once you know a service, dashboard, or monitor name, you can use global search to jump to supported resources. Once the right area is open, continue using filters and queries there.
 
-Cách làm này tách hai việc:
+This approach separates two tasks:
 
-- Tìm nơi làm việc.
-- Tìm dữ liệu bên trong nơi đó.
+- Finding the workspace.
+- Finding data inside that workspace.
 
-## 3. Tìm kiếm chung và truy vấn dữ liệu
+## 3. Global search and data queries
 
-### 3.1. Tìm kiếm chung là công cụ điều hướng
+### 3.1. Global search is a navigation tool
 
-Tìm kiếm chung giúp tìm các trang chức năng và những tài nguyên mà chức năng đó hỗ trợ tìm, trong phạm vi người dùng có quyền truy cập.
+Global search helps find feature pages and resources supported by that feature, within the scope the user has access to.
 
-Ví dụ, bạn có thể muốn mở một dashboard đã biết tên hoặc đi đến một khu vực phân tích mà không duyệt toàn bộ menu.
+For example, you may want to open a dashboard whose name you know or go to an analysis area without browsing the entire menu.
 
-Không nên mặc định rằng tìm kiếm chung là một truy vấn hợp nhất trên mọi dòng log, mọi span và mọi điểm metric. Một từ không xuất hiện trong kết quả điều hướng chưa cho biết nó có tồn tại trong telemetry hay không.
+Do not assume global search is a unified query across every log line, every span, and every metric point. A term not appearing in navigation results does not indicate whether it exists in telemetry.
 
-### 3.2. Explorer là nơi truy vấn loại dữ liệu cụ thể
+### 3.2. Explorers are where specific data types are queried
 
-Một explorer làm việc với một loại dữ liệu cùng các thuộc tính và thao tác phù hợp.
+An explorer works with a single data type along with its corresponding attributes and operations.
 
-| Nơi tìm | Đối tượng chính | Ví dụ mục tiêu |
+| Search location | Main target | Example goal |
 |---|---|---|
-| Tìm kiếm chung | Trang hoặc tài nguyên được hỗ trợ | Mở dashboard của nhóm |
-| Logs Explorer | Sự kiện logs trong phạm vi tìm | Tìm lỗi của learning-api |
-| Khu vực tìm traces | Traces hoặc spans có thể tìm theo cấu hình | Tìm yêu cầu có độ trễ cao |
-| Công cụ khám phá metrics | Chuỗi metrics và phép tổng hợp | Xem CPU theo host |
-| Danh sách monitor | Cấu hình và trạng thái monitor | Tìm monitor của dịch vụ |
+| Global search | Pages or supported resources | Open the team's dashboard |
+| Logs Explorer | Log events within search scope | Find errors for learning-api |
+| Trace search area | Searchable traces or spans per configuration | Find high-latency requests |
+| Metrics explorer | Metric series and aggregations | View CPU by host |
+| Monitor list | Monitor configurations and statuses | Find monitors for a service |
 
-Cú pháp và ý nghĩa thuộc tính có thể khác nhau giữa các loại dữ liệu. Không sao chép một truy vấn từ logs sang metrics rồi giả định nó có cùng nghĩa.
+Query syntax and attribute semantics can differ across data types. Do not copy a query from logs to metrics and assume it has the same meaning.
 
-### 3.3. Ví dụ truy vấn logs
+### 3.3. Example log query
 
-Trong một nguồn logs đã được gắn tag nhất quán, truy vấn sau minh họa việc thu hẹp phạm vi:
+In a consistently tagged log source, the following query illustrates narrowing scope:
 
 ```text
 service:learning-api env:production
 ```
 
-Nếu cần tìm logs có trạng thái lỗi và dữ liệu được phân loại trạng thái phù hợp, có thể bổ sung:
+If you need logs with error status and the data has appropriate status classification, you can add:
 
 ```text
 service:learning-api env:production status:error
 ```
 
-Truy vấn chỉ có ích khi nguồn dữ liệu thực sự mang các thuộc tính mong đợi. Nếu log bị gắn sai tên dịch vụ hoặc môi trường, một truy vấn đúng cú pháp vẫn có thể không tìm thấy nó.
+A query is only useful when the data source actually carries the expected attributes. If logs are tagged with the wrong service name or environment, a syntactically valid query may still fail to find them.
 
-Đây là ví dụ dành cho tìm logs. Một truy vấn metrics còn cần tên metric và phép tổng hợp phù hợp; không chỉ là một chuỗi bộ lọc.
+This is an example for log search. A metric query also requires a metric name and appropriate aggregation; it is not merely a filter string.
 
-### 3.4. Tìm từ rộng đến hẹp
+### 3.4. Search from broad to narrow
 
-Một quy trình thực dụng:
+A practical workflow:
 
-1. Chọn loại dữ liệu.
-2. Chọn khoảng thời gian đủ bao quát.
-3. Lọc môi trường.
-4. Lọc dịch vụ.
-5. Bổ sung điều kiện về lỗi, phiên bản hoặc tài nguyên.
-6. Mở một kết quả cụ thể để xem ngữ cảnh.
+1. Select the data type.
+2. Select a sufficiently broad time range.
+3. Filter by environment.
+4. Filter by service.
+5. Add conditions for errors, version, or resources.
+6. Open a specific result to inspect context.
 
-Thêm mọi điều kiện ngay từ đầu có thể làm khó việc nhận ra điều kiện nào đang loại hết dữ liệu.
+Adding every condition from the start can make it hard to tell which condition is filtering out all data.
 
-Nếu không có kết quả, giảm một điều kiện có chủ đích rồi quan sát thay đổi. Không xóa toàn bộ bộ lọc và kết luận từ một tập dữ liệu hoàn toàn khác mà không ghi nhận sự thay đổi phạm vi.
+If there are no results, deliberately remove one condition and observe the change. Do not clear all filters and draw conclusions from a completely different dataset without noting the scope change.
 
-## 4. Bộ chọn thời gian quyết định bằng chứng bạn thấy
+## 4. The time picker determines the evidence you see
 
-Telemetry có dấu thời gian. Truy vấn cần một khoảng để xác định dữ liệu nào được xem xét.
+Telemetry carries timestamps. Queries require a range to determine which data is examined.
 
-Giả sử sự cố xảy ra lúc 09:10 nhưng bạn mở trang lúc 10:00 với phạm vi “15 phút gần nhất”. Khoảng xem chỉ bao gồm phần sau sự cố. Biểu đồ bình thường trong khoảng đó chưa chứng minh sự cố không tồn tại.
+Suppose an incident occurred at 09:10, yet you open the page at 10:00 with the range "last 15 minutes." The viewing range only covers the period after the incident. A normal graph in that range does not prove the incident did not exist.
 
-Cần chọn thời gian dựa trên câu hỏi:
+Choose time based on the question:
 
-- Theo dõi tình trạng hiện tại: khoảng tương đối gần hiện tại.
-- Điều tra sự cố đã xảy ra: khoảng tuyệt đối bao quanh sự cố.
-- So sánh trước và sau thay đổi: khoảng đủ để nhìn cả hai phía của mốc thay đổi.
-- Xem xu hướng: khoảng dài phù hợp, kèm hiểu biết về mức tổng hợp.
+- Monitor current status: relative range near the present.
+- Investigate a past incident: absolute range surrounding the incident.
+- Compare before and after a change: range wide enough to see both sides of the change mark.
+- View trends: appropriately long range, accompanied by understanding of aggregation level.
 
-## 5. Khoảng tương đối và khoảng tuyệt đối
+## 5. Relative range and absolute range
 
-### 5.1. Khoảng tương đối
+### 5.1. Relative range
 
-Khoảng tương đối mô tả thời gian theo hiện tại, chẳng hạn “30 phút gần nhất”.
+A relative range describes time relative to the present, such as "last 30 minutes."
 
-Khi trang cập nhật theo thời gian hiện tại, phạm vi này dịch chuyển. Hai người mở cùng một lựa chọn tương đối cách nhau một giờ có thể nhìn hai tập dữ liệu khác nhau.
+When the page updates with current time, this scope shifts. Two people opening the same relative selection one hour apart may look at two different datasets.
 
-Khoảng tương đối phù hợp với:
+Relative ranges suit:
 
-- Ca trực theo dõi hoạt động mới.
-- Kiểm chứng dữ liệu vừa được gửi.
-- Quan sát diễn biến trong khi đang khắc phục.
-- Phát hiện hệ thống đã trở về trạng thái ổn định chưa.
+- On-call shifts monitoring recent activity.
+- Verifying newly sent data.
+- Observing progress during remediation.
+- Detecting whether the system has returned to a stable state.
 
-### 5.2. Khoảng tuyệt đối
+### 5.2. Absolute range
 
-Khoảng tuyệt đối có thời điểm bắt đầu và kết thúc cụ thể.
+An absolute range has a specific start and end timestamp.
 
-Ví dụ:
+Example:
 
 ```text
-Bắt đầu: 2026-11-29 09:00:00 UTC+07:00
-Kết thúc: 2026-11-29 09:20:00 UTC+07:00
+Start: 2026-11-29 09:00:00 UTC+07:00
+End: 2026-11-29 09:20:00 UTC+07:00
 ```
 
-Khoảng này phù hợp khi phối hợp điều tra và viết báo cáo. Người đọc có thể tái hiện cùng phạm vi thay vì phải suy ra “30 phút gần nhất” được tính tại thời điểm nào.
+This range fits collaborative investigation and report writing. Readers can reproduce the exact same scope instead of guessing when "last 30 minutes" was evaluated.
 
-### 5.3. Chọn đúng cho từng giai đoạn
+### 5.3. Choose the right one for each phase
 
-Một hành trình điều tra thường dùng cả hai:
+An investigation journey typically uses both:
 
-1. Bắt đầu bằng khoảng tương đối để nhận ra vấn đề đang xảy ra.
-2. Chuyển sang khoảng tuyệt đối khi đã xác định mốc sự cố.
-3. Mở rộng để có dữ liệu trước sự cố làm đối chiếu.
-4. Sau khắc phục, dùng khoảng gần hiện tại để kiểm tra diễn biến mới.
+1. Start with a relative range to notice an ongoing problem.
+2. Switch to an absolute range once the incident timestamp is identified.
+3. Expand to include pre-incident data as a baseline.
+4. After remediation, use a near-present range to check recent developments.
 
-Khi chuyển giai đoạn, cần để ý trang đang cập nhật theo hiện tại hay đang giữ một khoảng lịch sử.
+When switching phases, watch whether the page is updating live or holding a historical window.
 
-## 6. Múi giờ và cách ghi mốc thời gian
+## 6. Time zones and timestamp notation
 
-### 6.1. Cùng một thời điểm có nhiều cách hiển thị
+### 6.1. The same point in time has multiple representations
 
-09:10 tại UTC+07:00 tương ứng 02:10 UTC trong cùng ngày.
+09:10 in UTC+07:00 corresponds to 02:10 UTC on the same day.
 
-Ví dụ khoảng điều tra:
+Example investigation range:
 
-| Cách hiển thị | Bắt đầu | Kết thúc |
+| Display format | Start | End |
 |---|---|---|
 | UTC+07:00 | 2026-11-29 09:00 | 2026-11-29 09:20 |
 | UTC | 2026-11-29 02:00 | 2026-11-29 02:20 |
 
-Hai dòng mô tả cùng một khoảng thực tế. Nếu một người nhập 09:00 dưới múi giờ UTC, người đó đã chọn một thời điểm khác.
+Both rows describe the exact same real interval. If someone enters 09:00 under UTC, they have selected a different point in time.
 
-### 6.2. Ngày cũng có thể thay đổi
+### 6.2. The date can also change
 
-00:15 ngày 29/11 ở UTC+07:00 tương ứng 17:15 ngày 28/11 UTC. Vì thế, tìm theo ngày mà không ghi múi giờ dễ gây lệch cả ngày điều tra.
+00:15 on 29/11 in UTC+07:00 corresponds to 17:15 on 28/11 UTC. Thus, searching by date without stating a time zone can easily shift the investigation by an entire day.
 
-Khi trao đổi một mốc quan trọng, nên ghi ngày, giờ và độ lệch múi giờ hoặc dùng dạng thời gian có thông tin múi giờ rõ ràng.
+When communicating an important timestamp, record the date, time, and time zone offset, or use a time format with explicit time zone information.
 
-Ví dụ:
+Example:
 
 ```text
 2026-11-29T09:10:00+07:00
 2026-11-29T02:10:00Z
 ```
 
-Hai cách trên mô tả cùng một thời điểm.
+Both representations describe the same point in time.
 
-### 6.3. Kiểm tra cách giao diện hiển thị
+### 6.3. Check how the UI displays time
 
-Không nên suy ra múi giờ của giao diện chỉ từ vị trí địa lý của người dùng. Hãy kiểm tra thiết lập hoặc chỉ báo thời gian đang được dùng trên trang.
+Do not infer the UI's time zone solely from the user's geographic location. Check the setting or time indicator currently used on the page.
 
-Cũng cần phân biệt dấu thời gian trong nội dung log với dấu thời gian mà hệ thống dùng để sắp xếp và tìm sự kiện. Một thông điệp có thể chứa nhiều mốc thời gian phục vụ những mục đích khác nhau.
+Also distinguish timestamps inside log message content from the timestamp the system uses to sort and search events. One message may contain multiple timestamps serving different purposes.
 
-## 7. Thời gian sự kiện và thời gian dữ liệu đến
+## 7. Event time and arrival time
 
-Một log có thể được tạo lúc 09:10 nhưng đến hệ thống phân tích muộn hơn do bộ đệm, mạng hoặc tuyến chuyển tiếp. Dấu thời gian được dùng để truy vấn phụ thuộc cách nguồn và pipeline xử lý thời gian của sự kiện.
+A log may be generated at 09:10 yet arrive at the analysis system later due to buffering, network, or forwarding pipelines. The timestamp used for querying depends on how the source and pipeline handle event time.
 
-Nếu đang tìm dữ liệu mới mà không thấy, cần xem xét:
+If you are looking for new data and cannot find it, examine:
 
-- Nguồn có phát đúng thời gian không?
-- Đồng hồ của nguồn có hợp lý không?
-- Có độ trễ trên đường thu thập không?
-- Trường thời gian có được phân tích đúng không?
-- Khoảng truy vấn đang bao quát thời điểm liên quan chưa?
+- Is the source emitting the right timestamp?
+- Is the source's clock reasonable?
+- Is there latency along the collection path?
+- Is the timestamp field being parsed properly?
+- Does the query window cover the relevant timestamp?
 
-Không nên chỉ kéo phạm vi thời gian rộng ra vô hạn. Mở rộng là một thao tác chẩn đoán; nếu nguồn ghi thời gian sai, cần xác định và sửa nguyên nhân.
+Do not simply stretch the time range infinitely wide. Expanding is a diagnostic step; if the source records wrong timestamps, identify and fix the cause.
 
-Tương tự, khi dữ liệu xuất hiện muộn trong một khoảng lịch sử, biểu đồ của khoảng đó có thể thay đổi sau lần đầu bạn xem. Cần ghi nhận thời điểm truy vấn và trạng thái dữ liệu khi điều tra những trường hợp có độ trễ thu thập.
+Similarly, when data arrives late into a historical window, the graph for that window may change after you first viewed it. Record the query time and data status when investigating cases involving collection latency.
 
-## 8. Cấp trang, cấp widget và cửa sổ đánh giá
+## 8. Page level, widget level, and evaluation windows
 
-Các khái niệm thời gian sau có thể cùng xuất hiện nhưng có ý nghĩa khác nhau.
+The following time concepts may appear together yet carry different meanings.
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| Khoảng thời gian của trang | Phạm vi dữ liệu được trang dùng cho các thành phần tuân theo nó |
-| Khoảng hoặc tùy chọn riêng của widget | Một thành phần có thể có cách xem thời gian riêng theo cấu hình |
-| Độ chia thời gian của biểu đồ | Dữ liệu được nhóm theo những khoảng nhỏ để trình bày |
-| Cửa sổ đánh giá của monitor | Khoảng dữ liệu được dùng khi đánh giá điều kiện cảnh báo |
-| Khoảng so sánh | Một phạm vi khác được đặt cạnh phạm vi chính để đối chiếu |
+| Page time range | Data range used by the page for components that follow it |
+| Widget-specific range or option | A component may have its own configured time view |
+| Chart time bucket/rollup | Data grouped into smaller intervals for display |
+| Monitor evaluation window | Data range used when evaluating alert conditions |
+| Comparison range | Another range placed alongside the primary range for comparison |
 
-### 8.1. Đổi khoảng xem không tự sửa monitor
+### 8.1. Changing the viewing range does not automatically modify a monitor
 
-Nếu bạn mở lịch sử monitor trong một giờ, điều đó không có nghĩa monitor chuyển sang đánh giá trên một giờ. Cửa sổ đánh giá nằm trong cấu hình của monitor.
+If you open monitor history for one hour, that does not mean the monitor switches to evaluating over one hour. The evaluation window resides in the monitor's configuration.
 
-Khoảng xem giúp đọc bằng chứng; cấu hình đánh giá quyết định cách trạng thái được tính.
+The viewing range helps read evidence; the evaluation configuration determines how status is computed.
 
-### 8.2. Không mặc định mọi widget giống nhau
+### 8.2. Do not assume all widgets behave the same
 
-Khi hai widget cho kết quả khác kỳ vọng, kiểm tra truy vấn, bộ lọc, thời gian riêng và phép tổng hợp. Một số thành phần có thể được thiết kế để hiển thị trạng thái hiện tại hoặc một phạm vi riêng.
+When two widgets show results differing from expectations, check queries, filters, custom time ranges, and aggregations. Some components may be designed to show current status or a separate range.
 
-Không kết luận một widget bị lỗi chỉ vì nó không thay đổi theo cách bạn dự đoán khi đổi thời gian cấp trang.
+Do not conclude a widget is broken just because it does not change the way you predicted when changing page-level time.
 
-### 8.3. Phạm vi dài có thể che đỉnh ngắn
+### 8.3. Long ranges can hide short spikes
 
-Một đợt lỗi kéo dài một phút có thể rất rõ khi xem 15 phút, nhưng khó nhìn hơn trên biểu đồ nhiều ngày với mức tổng hợp lớn.
+A one-minute error burst may be very clear when viewing 15 minutes, yet harder to see on a multi-day graph with heavy aggregation.
 
-Khi điều tra:
+When investigating:
 
-1. Dùng phạm vi rộng để định vị.
-2. Thu hẹp quanh mốc bất thường.
-3. Kiểm tra đơn vị và phép tổng hợp.
-4. Đối chiếu với logs hoặc traces của cùng khoảng.
+1. Use a broad range to locate.
+2. Narrow around the anomalous timestamp.
+3. Check units and aggregations.
+4. Cross-check with logs or traces from the same interval.
 
-Không dùng một biểu đồ dài hạn đã tổng hợp mạnh để bác bỏ một phản ánh ngắn hạn của người dùng.
+Do not use a heavily aggregated long-term chart to dismiss a brief user-reported issue.
 
-## 9. Tự động cập nhật và giữ ảnh chụp điều tra
+## 9. Auto-refresh and preserving investigation snapshots
 
-Trang đang theo hiện tại có thể thay đổi trong khi bạn phân tích. Điều đó hữu ích cho theo dõi trực tiếp nhưng có thể làm mất mốc đang điều tra khỏi cửa sổ.
+Pages tracking current time can shift while you analyze. That is useful for live monitoring, yet can cause the investigated timestamp to fall out of the window.
 
-Khi cần tái hiện:
+When reproducibility is needed:
 
-- Chọn khoảng tuyệt đối.
-- Ghi các bộ lọc đang dùng.
-- Xác nhận trang không còn dịch chuyển theo hiện tại ngoài ý muốn.
-- Nếu dùng liên kết chia sẻ, mở lại để kiểm tra thời gian và bộ lọc được giữ đúng.
-- Ghi riêng thông tin quan trọng nếu liên kết không giữ đủ phạm vi.
+- Select an absolute range.
+- Record the filters in use.
+- Confirm the page is no longer shifting with current time unintentionally.
+- If using a shared link, reopen it to check that time and filters are preserved accurately.
+- Separately note key details if the link does not preserve sufficient scope.
 
-Một liên kết không tự cấp quyền cho người nhận. Người nhận vẫn cần quyền vào đúng organization và dữ liệu.
+A link does not automatically grant permissions to recipients. Recipients still need access to the right organization and data.
 
-Ảnh chụp màn hình giúp ghi nhận một trạng thái hiển thị, nhưng thường không đủ để tái hiện truy vấn. Nếu ảnh dùng cho báo cáo, nên kèm tên dữ liệu, phạm vi thời gian, múi giờ và bộ lọc chính.
+Screenshots capture a displayed state, yet are usually insufficient to reproduce a query. If an image is used in a report, include the data name, time range, time zone, and main filters.
 
-## 10. Một quy trình điều hướng khi có sự cố
+## 10. A navigation workflow during an incident
 
-Giả sử nhóm nhận phản ánh: “Đăng ký khóa học chậm từ khoảng 09:10”.
+Suppose the team receives a report: "Course enrollment slow since around 09:10."
 
-### Bước 1: Xác nhận phạm vi tài khoản
+### Step 1: Confirm account scope
 
-Mở đúng site và organization. Kiểm tra quyền đủ để xem dữ liệu cần thiết. Không bắt đầu bằng việc tìm tên dịch vụ trong một organization khác.
+Open the right site and organization. Check sufficient permissions to view required data. Do not start by searching for the service name in another organization.
 
-### Bước 2: Đặt khoảng điều tra
+### Step 2: Set the investigation window
 
-Chọn 09:00–09:20 với múi giờ rõ ràng. Khoảng này có dữ liệu trước và sau mốc phản ánh.
+Select 09:00–09:20 with a clear time zone. This window includes data before and after the reported mark.
 
-Nếu thời gian được người báo cung cấp chưa rõ múi giờ, ghi nhận giả định và đối chiếu bằng các mốc đã biết như sự kiện triển khai hoặc thời điểm thử có kiểm soát.
+If the time provided by the reporter lacks a clear time zone, note the assumption and cross-check with known markers such as deployment events or controlled test timestamps.
 
-### Bước 3: Mở góc nhìn dịch vụ
+### Step 3: Open the service view
 
-Dùng điều hướng hoặc tìm kiếm chung để đến khu vực APM hay dashboard phù hợp. Chọn `learning-api` và production.
+Use navigation or global search to reach the appropriate APM area or dashboard. Select `learning-api` and production.
 
-Kiểm tra độ trễ, lỗi và lưu lượng. Ghi nhận thời điểm bất thường thay vì chỉ ghi một con số tổng.
+Check latency, errors, and traffic. Note exact anomaly timestamps rather than only recording a single aggregate number.
 
-### Bước 4: Chuyển sang traces
+### Step 4: Pivot to traces
 
-Tìm những yêu cầu chậm trong cùng phạm vi. Mở một trace để xác định bước chiếm thời gian.
+Find slow requests within the same scope. Open a trace to identify the step consuming time.
 
-Khi chuyển trang, xác nhận lại khoảng thời gian và bộ lọc; không mặc định mọi điều kiện đều được truyền theo.
+When switching pages, reconfirm the time range and filters; do not assume all conditions carry over automatically.
 
-### Bước 5: Chuyển sang logs
+### Step 5: Pivot to logs
 
-Tìm logs liên quan đến dịch vụ, thời gian và ngữ cảnh trace nếu có. Một truy vấn quá hẹp có thể bỏ sót log của bước phụ thuộc hoặc log được ghi ngoài ngữ cảnh yêu cầu.
+Find logs related to the service, time, and trace context if available. An overly narrow query may miss logs from downstream steps or logs emitted outside request context.
 
-Mở rộng có chủ đích khi cần, đồng thời ghi rõ phạm vi đã thay đổi.
+Broaden intentionally when needed, while clearly noting the changed scope.
 
-### Bước 6: Đối chiếu hạ tầng
+### Step 6: Correlate infrastructure
 
-Xem tài nguyên liên quan trong cùng khoảng. Kiểm tra liệu thời điểm độ trễ tăng có đi cùng thay đổi tài nguyên hay sự kiện hạ tầng.
+Inspect related resources within the same interval. Check whether the latency spike coincides with resource changes or infrastructure events.
 
-Sự trùng thời điểm là đầu mối; cần thêm bằng chứng trước khi kết luận nguyên nhân.
+Time coincidence is a clue; more evidence is needed before concluding cause.
 
-### Bước 7: Chia sẻ phạm vi tái hiện
+### Step 7: Share reproducible scope
 
-Gửi thông tin đủ để người khác tái hiện:
+Send enough information for others to reproduce:
 
 ```text
-Organization: phạm vi được giao
-Dịch vụ: learning-api
-Môi trường: production
-Khoảng: 2026-11-29 09:00–09:20 UTC+07:00
-Dấu hiệu: độ trễ tăng quanh 09:10
-Dữ liệu đã xem: metrics, trace liên quan, logs tương ứng
+Organization: assigned scope
+Service: learning-api
+Environment: production
+Window: 2026-11-29 09:00–09:20 UTC+07:00
+Symptom: latency increased around 09:10
+Data inspected: metrics, related trace, corresponding logs
 ```
 
-Không đưa bí mật hoặc dữ liệu nhạy cảm không cần thiết vào mô tả chia sẻ.
+Do not put secrets or unnecessary sensitive data into shared descriptions.
 
-## 11. Các lỗi thao tác thường gặp
+## 11. Common UI operation mistakes
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Cách xử lý |
+| Symptom | Causes to check | How to handle |
 |---|---|---|
-| Không thấy trang hoặc tài nguyên | Sai organization, thiếu quyền hoặc tìm sai loại đối tượng | Xác nhận phạm vi và dùng điều hướng phù hợp |
-| Tìm tên lỗi trong tìm kiếm chung không ra log | Dùng công cụ điều hướng thay cho explorer | Mở khu vực logs rồi truy vấn |
-| Biểu đồ bình thường dù vừa có sự cố | Khoảng xem không bao quanh sự cố | Chuyển sang khoảng tuyệt đối |
-| Đồng nghiệp nhìn thấy một đỉnh khác | Khác múi giờ, thời gian hoặc bộ lọc | Ghi rõ thời điểm và đối chiếu phạm vi |
-| Một widget không khớp widget khác | Khác truy vấn, phép tổng hợp hoặc thời gian riêng | Kiểm tra cấu hình từng thành phần |
-| Dữ liệu lúc có lúc không khi đang xem | Cửa sổ tương đối đang dịch chuyển hoặc có độ trễ dữ liệu | Giữ khoảng phù hợp và kiểm tra tuyến thu thập |
-| Không thấy log mới nhưng thấy log cũ | Nguồn mới chưa đến, sai thời gian hoặc lọc sai | Kiểm tra phát dữ liệu, timestamp và bộ lọc |
-| Monitor cảnh báo nhưng biểu đồ đang thấp | Khác thời điểm xem hoặc cách đánh giá | Xem lịch sử và cấu hình cửa sổ monitor |
+| Page or resource not visible | Wrong organization, missing permissions, or searching wrong object type | Confirm scope and use appropriate navigation |
+| Searching error name in global search finds no logs | Using navigation tool instead of explorer | Open logs area and query there |
+| Graph looks normal despite recent incident | Viewing range does not surround incident | Switch to absolute range |
+| Colleague sees a different spike | Different time zone, time range, or filters | State timestamps clearly and compare scopes |
+| One widget disagrees with another | Different query, aggregation, or custom time | Check each component's configuration |
+| Data flickers while viewing | Relative window shifting or data ingestion latency | Lock appropriate range and check collection pipeline |
+| Old logs visible but no new logs | New source has not arrived, wrong time, or wrong filters | Check emission, timestamps, and filters |
+| Monitor alerts yet graph looks low | Different viewing time or evaluation method | Inspect monitor history and window config |
 
-Mục tiêu là xác định khác biệt cụ thể, không thử ngẫu nhiên nhiều điều khiển rồi mất dấu phạm vi ban đầu.
+The goal is to identify concrete differences, not randomly toggle controls and lose track of the initial scope.
 
-## 12. Bài tập thao tác có kiểm chứng
+## 12. Verifiable hands-on exercise
 
-### Bối cảnh
+### Context
 
-Bạn được cấp một môi trường thực hành có dịch vụ `learning-api`, một dashboard, logs và traces. Chỉ sử dụng tài nguyên được giao.
+You are provided a lab environment containing the service `learning-api`, a dashboard, logs, and traces. Only use assigned resources.
 
-### Yêu cầu 1: Phân biệt hai loại tìm kiếm
+### Requirement 1: Distinguish two types of search
 
-Dùng tìm kiếm chung để mở dashboard đã biết tên. Sau đó mở Logs Explorer và tìm logs của dịch vụ trong môi trường thực hành.
+Use global search to open the dashboard whose name is known. Then open Logs Explorer and search for logs of the service in the lab environment.
 
-Ghi lại:
+Record:
 
-- Đối tượng tìm ở mỗi nơi.
-- Bộ lọc nào được dùng.
-- Vì sao hai thao tác không thay thế nhau.
+- The target searched in each place.
+- Which filters were used.
+- Why the two operations do not replace each other.
 
-### Yêu cầu 2: Kiểm tra khoảng tương đối
+### Requirement 2: Test a relative range
 
-Chọn một khoảng gần hiện tại. Ghi thời điểm bắt đầu và kết thúc mà nó đang bao quát. Sau khi trang cập nhật, quan sát phạm vi có dịch chuyển không.
+Select a near-present range. Record the start and end timestamps it covers. After the page refreshes, observe whether the range shifts.
 
-Mục tiêu là nhận ra dữ liệu có thể thay đổi dù bạn không sửa truy vấn.
+The goal is to recognize that data can change even when you do not edit the query.
 
-### Yêu cầu 3: Chuyển sang khoảng tuyệt đối
+### Requirement 3: Switch to an absolute range
 
-Chọn một khoảng cố định có hoạt động thử đã biết. Ghi ngày, giờ và múi giờ.
+Select a fixed range containing known test activity. Record date, time, and time zone.
 
-Mở lại phạm vi đó bằng thao tác hoặc liên kết phù hợp, rồi xác nhận không vô tình quay về “gần hiện tại”.
+Reopen that scope using an appropriate action or link, and confirm it does not accidentally revert to "near present."
 
-### Yêu cầu 4: Đối chiếu ba tín hiệu
+### Requirement 4: Correlate three signals
 
-Xem metrics, logs và traces trong cùng phạm vi. Với mỗi lần chuyển trang, xác nhận:
+Inspect metrics, logs, and traces within the same scope. On each page transition, confirm:
 
 1. Organization.
-2. Dịch vụ và môi trường.
-3. Thời gian.
-4. Múi giờ.
-5. Bộ lọc bổ sung.
+2. Service and environment.
+3. Time range.
+4. Time zone.
+5. Additional filters.
 
-Nếu thiếu một loại tín hiệu, ghi bằng chứng về phạm vi đã kiểm tra trước khi kết luận đường thu thập có lỗi.
+If one signal type is missing, record evidence of the checked scope before concluding the collection path is broken.
 
-### Yêu cầu 5: Tạo một ghi chú tái hiện
+### Requirement 5: Create a reproduction note
 
-Viết một ghi chú ngắn có khoảng thời gian tuyệt đối, truy vấn hoặc bộ lọc, tên tài nguyên và dấu hiệu quan sát. Nhờ một người có quyền phù hợp hoặc dùng phiên kiểm chứng được phép để xác nhận có thể mở lại đúng phạm vi.
+Write a short note containing the absolute time range, query or filters, resource name, and observed symptom. Have someone with appropriate permissions or use an authorized verification session to confirm the exact scope can be reopened.
 
-Không dùng thao tác thay đổi monitor hoặc cấu hình thu thập để hoàn thành bài tập điều hướng.
+Do not use actions that modify monitors or collection configurations to complete navigation exercises.
 
-## 13. Tự kiểm tra kiến thức
+## 13. Knowledge self-check
 
-1. Tìm kiếm chung khác Logs Explorer ở mục tiêu nào?
-2. Vì sao không thấy kết quả tìm kiếm chưa đủ để kết luận không có dữ liệu?
-3. Khi nào nên dùng khoảng tương đối, khi nào nên dùng khoảng tuyệt đối?
-4. 09:10 UTC+07:00 tương ứng thời điểm nào ở UTC?
-5. Vì sao một mốc gần nửa đêm cần ghi cả ngày và múi giờ?
-6. Đổi thời gian xem lịch sử có làm thay đổi cửa sổ đánh giá monitor không?
-7. Vì sao hai widget trên cùng dashboard có thể hiển thị khác nhau?
-8. Phạm vi thời gian dài ảnh hưởng cách nhìn một đỉnh ngắn như thế nào?
-9. Khi chuyển từ trace sang logs, cần xác nhận lại những phạm vi nào?
-10. Một liên kết chia sẻ cần được kiểm tra điều gì để hỗ trợ tái hiện?
+1. How does global search differ from Logs Explorer in purpose?
+2. Why is seeing no search results insufficient to conclude there is no data?
+3. When should you use a relative range, and when an absolute range?
+4. What time in UTC corresponds to 09:10 UTC+07:00?
+5. Why must a timestamp near midnight record both date and time zone?
+6. Does changing the history viewing time alter a monitor's evaluation window?
+7. Why might two widgets on the same dashboard display differently?
+8. How does a long time range affect viewing a short spike?
+9. When pivoting from traces to logs, which scopes need to be reconfirmed?
+10. What should be checked on a shared link to ensure it supports reproduction?
 
-Thao tác giao diện tốt là giữ được câu hỏi và phạm vi dữ liệu trong suốt quá trình điều tra. Khi biết mình đang ở đâu, đang tìm gì và đang xem thời điểm nào, bạn có thể sử dụng Datadog nhất quán hơn và chia sẻ bằng chứng để người khác kiểm chứng.
+Good UI navigation means keeping the investigation question and data scope consistent throughout the investigation. When you know where you are, what you are looking for, and which time you are viewing, you can use Datadog more consistently and share evidence others can verify.

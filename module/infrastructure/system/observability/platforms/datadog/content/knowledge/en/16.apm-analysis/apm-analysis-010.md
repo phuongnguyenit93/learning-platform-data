@@ -1,14 +1,14 @@
-# Phân tích phiên bản triển khai và thay đổi hiệu năng
+# Analyzing Deployment Versions and Performance Changes
 
-Sau một deployment, độ trễ hoặc tỷ lệ lỗi có thể thay đổi. Phiên bản mới là một giả thuyết cần kiểm tra, nhưng thời điểm gần nhau chưa chứng minh nguyên nhân. Traffic, cache, autoscaling, cấu hình và phụ thuộc cũng có thể thay đổi cùng lúc.
+After a deployment, latency or error rates can change. The new version is a hypothesis to test, yet close timing alone does not prove cause. Traffic, caches, autoscaling, configuration, and dependencies can also change at the same time.
 
-Datadog APM cho phép đặt dữ liệu service/resource trong ngữ cảnh phiên bản và mốc triển khai khi instrumentation, tags và khả năng liên quan được cấu hình. Phân tích đúng cần biết phiên bản nào thực sự nhận request, nhóm nào có thể so sánh và bằng chứng nào giải thích cơ chế.
+Datadog APM lets you place service/resource data in the context of versions and deployment milestones when instrumentation, tags, and related capabilities are configured. Accurate analysis requires knowing which version actually receives requests, which groups are comparable, and what evidence explains the mechanism.
 
-Bài học hướng dẫn đánh giá thay đổi hiệu năng từ danh tính version đến so nhóm, đọc traces và kiểm chứng sau hành động. Các số liệu là tình huống tổng hợp; không dùng chúng làm ngưỡng chung cho production.
+This lesson guides you through evaluating performance changes from version identity to group comparison, reading traces, and post-action verification. The metrics are synthetic scenarios; do not treat them as universal production thresholds.
 
-## 1. Phiên bản phải nhận diện được artifact đã chạy
+## 1. Version must identify the running artifact
 
-Một bộ ngữ cảnh minh họa:
+An illustrative context set:
 
 ```text
 service:checkout-api
@@ -16,391 +16,391 @@ env:prod
 version:release-42
 ```
 
-Datadog sử dụng service/env/version trong cách gắn tag thống nhất để hỗ trợ tương quan. Cách đưa chúng vào tracer, logs và nguồn metrics phụ thuộc triển khai.
+Datadog uses `service`/`env`/`version` in unified service tagging to support correlation. How these are passed into tracers, logs, and metric sources depends on deployment.
 
-### 1.1. Version khác container ID
+### 1.1. Version differs from container ID
 
-Container hoặc Pod mới có thể được tạo lại từ cùng artifact. Nếu mỗi lần restart có version ngẫu nhiên mới, dữ liệu bị chia theo vòng đời tài nguyên thay vì bản phát hành.
+A new container or Pod can be recreated from the same artifact. If every restart gets a new random version, data splits by resource lifecycle rather than release.
 
-Giữ version có nghĩa với artifact/build và dùng metadata tài nguyên để phân biệt instance.
+Keep `version` tied to the artifact/build and use resource metadata to distinguish instances.
 
-### 1.2. Nhãn phải có thể đối chiếu
+### 1.2. Labels must be traceable back
 
-Một hồ sơ có thể gồm:
+A record can include:
 
-| Nội dung | Mục đích |
+| Item | Purpose |
 | --- | --- |
-| Service/env | Xác định workload và môi trường |
-| Version | Danh tính bản phát hành |
-| Artifact/image | Bản thực sự được triển khai |
-| Commit/build reference | Tìm mã hoặc quy trình tạo artifact |
-| Cấu hình liên quan | Biết có thay đổi runtime/feature flag nào không |
-| Mốc rollout | Nối thay đổi với dữ liệu phục vụ |
+| Service/env | Identify workload and environment |
+| Version | Release identity |
+| Artifact/image | What was actually deployed |
+| Commit/build reference | Locate code or build pipeline |
+| Related configuration | Check for runtime/feature flag changes |
+| Rollout milestone | Link changes to serving data |
 
-Không dùng lại cùng một version cho nhiều artifact khác nhau nếu cần so sánh theo bản phát hành. Nếu nhãn không duy nhất, phải có một cơ chế phân biệt đủ tin cậy và giải thích rõ.
+Do not reuse the same version across different artifacts if you need release-based comparisons. If labels are not unique, there must be a reliable distinguishing mechanism and clear explanation.
 
-### 1.3. Khai báo không bằng hiệu lực
+### 1.3. Declaration does not equal runtime effect
 
-Biến version trong repository chưa chứng minh tracer đang gửi giá trị đó. Mở spans mới của các instance đại diện và xác nhận version thực tế, source cùng thời điểm.
+A `version` variable in the repository does not prove the tracer is emitting that value. Open fresh spans from representative instances and confirm the actual version, source, and timestamp.
 
-Rollout chưa hoàn tất có thể làm hai version cùng chạy. Đó không tự là lỗi tagging.
+An incomplete rollout can leave two versions running simultaneously. That is not automatically a tagging error.
 
-## 2. Ghi đủ mốc thời gian triển khai
+## 2. Record complete deployment milestones
 
-Có thể có nhiều mốc:
+There can be multiple milestones:
 
 ```text
-Bắt đầu triển khai
-  → tiến trình/Pod mới được tạo
-  → đạt điều kiện sẵn sàng
-  → bắt đầu nhận traffic
-  → mở rộng tỷ lệ traffic
-  → hoàn tất rollout
+Deployment starts
+  → new process/Pod created
+  → passes readiness checks
+  → starts receiving traffic
+  → scales traffic share
+  → rollout completes
 ```
 
-Mốc deploy start không tự là lúc mọi request chuyển sang code mới. Nếu v42 nhận traffic sau vài phút, so latency ngay tại mốc start có thể dẫn tới kết luận sai.
+The deploy start timestamp is not automatically when all requests switch to new code. If `v42` begins receiving traffic several minutes later, comparing latency right at deploy start can lead to wrong conclusions.
 
-Sự kiện deploy, pipeline CI/CD hoặc metadata được tích hợp có thể cung cấp bối cảnh theo khả năng đang dùng. Một sự kiện chỉ hữu ích nếu có service/env/version và thời gian đúng.
+Deploy events, CI/CD pipelines, or integrated metadata can provide context depending on capabilities in use. An event is only useful if it carries the right `service`/`env`/`version` and timestamp.
 
-### Không chỉ có deployment mã
+### It is not only code deployments
 
-Thay đổi feature flag, cấu hình timeout, số replica hoặc schema nguồn có thể ảnh hưởng mà version ứng dụng không đổi. Ghi các thay đổi đó bằng sự kiện/cơ chế quản lý phù hợp.
+Changes to feature flags, timeout configs, replica counts, or upstream/downstream schemas can have impact while application version stays unchanged. Record such changes using appropriate events/change-management mechanisms.
 
-Không nhét mọi giá trị cấu hình hoặc bí mật vào tag chỉ để có bối cảnh. Chọn định danh thay đổi có chủ đích cùng nguồn tham chiếu được phép.
+Do not stuff all configuration values or secrets into tags just for context. Pick intentional change identifiers and authorized reference sources.
 
-## 3. Chọn câu hỏi so sánh
+## 3. Choose the comparison question
 
-Những câu hỏi cần tách:
+Questions to keep separate:
 
-| Câu hỏi | Dữ liệu cần |
+| Question | Required data |
 | --- | --- |
-| Người dùng có bị ảnh hưởng sau rollout không? | Traffic, lỗi, latency và kết quả phục vụ theo phạm vi |
-| Phiên bản mới khác phiên bản cũ không? | Hai nhóm có version đúng, đủ mẫu và điều kiện so sánh |
-| Khác biệt có phải do code/config mới không? | Bằng chứng về cơ chế, yếu tố đồng thời và kiểm chứng phù hợp |
-| Có cần dừng/hoàn nguyên không? | Mức ảnh hưởng, ngưỡng hành động, rủi ro và kế hoạch vận hành |
-| Một tối ưu có đạt mục tiêu không? | Đầu ra phục vụ cùng tài nguyên và chất lượng kết quả |
+| Were users affected after the rollout? | Traffic, errors, latency, and service outcomes within scope |
+| Does the new version differ from the old version? | Two groups with accurate versions, sufficient samples, and comparable conditions |
+| Is the difference caused by new code/config? | Mechanism evidence, concurrent factors, and proper verification |
+| Should we halt/roll back? | Impact severity, action thresholds, risk, and operational plan |
+| Did an optimization meet its goal? | Service output alongside resources and result quality |
 
-Một biểu đồ service tăng sau deploy trả lời một phần câu hỏi đầu. Nó chưa đủ trả lời câu hỏi nguyên nhân hoặc so sánh hiệu năng thuần của code.
+A service chart rising after deploy partially answers the first question. It is insufficient to answer causal questions or pure code-performance comparisons.
 
-## 4. Lập baseline phù hợp
+## 4. Establish a proper baseline
 
-Baseline nên có:
+A baseline should have:
 
-- Cùng service, môi trường và resource/operation.
-- Cùng đơn vị và định nghĩa thành công/lỗi.
-- Traffic cùng loại hoặc được phân nhóm để hiểu khác biệt.
-- Một khoảng hoạt động đại diện, không chỉ thời gian yên tĩnh.
-- Số mẫu và khả năng dữ liệu được giữ/đo.
-- Những điều kiện như tài nguyên, phụ thuộc và tuổi tiến trình.
+- Matching service, environment, and resource/operation.
+- Matching units and success/error definitions.
+- Comparable traffic mix, or grouped slices to understand differences.
+- A representative active window, not only quiet hours.
+- Sample counts and retained/measured data scope.
+- Conditions such as resources, dependencies, and process age.
 
-Một baseline từ ban đêm ít tải có thể không phù hợp để so một rollout giờ cao điểm. Một baseline của toàn service cũng có thể che endpoint quan trọng.
+A low-traffic overnight baseline may be unsuitable for comparing a peak-hour rollout. A service-wide baseline can also mask critical endpoints.
 
-### Hai kiểu đối chiếu
+### Two comparison modes
 
-**Trước–sau:** so giai đoạn trước và sau thay đổi. Dễ sử dụng nhưng chịu nhiều yếu tố thay đổi theo thời gian.
+**Before–after:** compares periods before and after a change. Easy to use, yet exposed to many factors changing over time.
 
-**Nhóm cũ–mới cùng lúc:** so các version cùng nhận traffic. Có thể giảm một số khác biệt theo thời gian nhưng vẫn cần kiểm tra cách traffic được phân phối.
+**Concurrent old–new groups:** compares versions receiving traffic at the same time. Can reduce some time-based differences, yet still requires checking how traffic is distributed.
 
-Không mặc định nhóm canary ngẫu nhiên hoặc đại diện mọi người dùng. Routing có thể chọn theo region, tenant, loại request hoặc vị trí mạng.
+Do not assume a canary group is random or representative of all users. Routing may select by region, tenant, request type, or network location.
 
-## 5. Đọc traffic trước latency
+## 5. Read traffic before latency
 
-Một bảng đầu tiên có thể gồm:
+An initial table might include:
 
-| Nhóm | Request trong khoảng | Version | Region | Ghi chú |
+| Group | Requests in window | Version | Region | Notes |
 | --- | --- | --- | --- | --- |
-| Cũ | 100.000 | `v41` | Nhiều region | Nhóm phục vụ phần lớn traffic |
-| Mới | 1.000 | `v42` | Một region | Canary có phạm vi hẹp |
+| Old | 100,000 | `v41` | Multiple regions | Group serving most traffic |
+| New | 1,000 | `v42` | One region | Narrowly scoped canary |
 
-So hai p99 mà bỏ bảng này dễ dẫn tới diễn giải quá chắc. Nhóm mới có thể khác vị trí và số mẫu.
+Comparing two p99 values while skipping this table invites overconfident interpretation. The new group may differ in location and sample count.
 
-Kiểm tra:
+Check:
 
-- Mỗi nhóm thực sự có traffic không?
-- Tỷ lệ phân phối có thay đổi trong cửa sổ không?
-- Resource/route có cùng composition không?
-- Có nhóm request hoặc phiên bản bị thiếu metadata không?
-- Lỗi/hủy request có được ghi trong nguồn latency theo hợp đồng không?
+- Does each group actually receive traffic?
+- Did distribution ratios shift within the window?
+- Do resources/routes have the same composition?
+- Are any request groups or versions missing metadata?
+- Are errors/cancellations recorded in the latency source per contract?
 
-Nếu nhóm mới ít dữ liệu, có thể cần quan sát thêm trong phạm vi vận hành cho phép. Không tự mở rộng traffic chỉ để có nhiều mẫu khi đã có mức ảnh hưởng cần hành động.
+If the new group has little data, further observation within operational allowances may be needed. Do not blindly expand traffic just for more samples if impact already warrants action.
 
-## 6. Xem nhiều đại lượng cùng nhau
+## 6. Inspect multiple quantities together
 
-| Nhóm dữ liệu | Câu hỏi |
+| Data group | Question |
 | --- | --- |
-| Traffic/throughput | Mức hoạt động có tương đương và hệ thống có còn phục vụ không? |
-| Lỗi và timeout | Kết quả thất bại có tăng, theo đơn vị nào? |
-| Average/median | Trường hợp trung tâm có đổi không? |
-| p95/p99 hoặc phân bố phù hợp | Phần đuôi có suy giảm không? |
-| Kết quả nghiệp vụ | Có hoàn tất công việc cần thiết không? |
-| Tài nguyên/pool/queue | Thay đổi tài nguyên hoặc thời gian chờ có giải thích được không? |
-| Sức khỏe telemetry | Dữ liệu có bị mất, đổi schema hoặc thay lựa chọn không? |
+| Traffic/throughput | Is activity comparable and is the system still serving? |
+| Errors and timeouts | Did failures increase, and in which unit? |
+| Average/median | Did typical cases shift? |
+| p95/p99 or suitable distribution | Did the tail degrade? |
+| Business outcomes | Is required work still completing? |
+| Resources/pools/queues | Do resource or wait-time shifts explain it? |
+| Telemetry health | Was data dropped, schema changed, or selection altered? |
 
-Latency giảm có thể do fail-fast khiến request lỗi sớm. Error rate giảm có thể vì traffic quan trọng không còn được nhận. CPU thấp hơn có thể vì ít công việc được hoàn tất.
+Latency falling can result from fail-fast causing requests to error early. Error rate falling can happen because critical traffic is no longer arriving. Lower CPU can mean less work is being completed.
 
-Một cải thiện cần được đánh giá theo mục tiêu, không chỉ một đường đi xuống.
+An improvement must be judged against targets, not merely a downward curve.
 
-### Tỷ lệ lỗi đúng mẫu số
+### Error rate with the right denominator
 
-Nếu so từng version, tử số lỗi và mẫu số tổng phải cùng version, service/env, loại thao tác và cửa sổ.
+When comparing per version, the error numerator and total denominator must share the same version, service/env, operation type, and window.
 
-Lỗi v42 chia traffic mọi version có thể làm mức lỗi v42 bị pha loãng. Trung bình các tỷ lệ giữa hai nhóm có số request khác nhau cũng không tự là tỷ lệ toàn tập.
+Dividing `v42` errors by total traffic across all versions dilutes `v42`'s error rate. Averaging rates between two groups with different request counts is also not the overall rate.
 
-### Percentile cần cách gộp đúng
+### Percentiles need proper aggregation
 
-Không lấy trung bình p95 của hosts hoặc các phút để suy p95 toàn version. Dùng nguồn phân bố và phép tổng hợp thích hợp.
+Do not average per-host or per-minute p95s to infer a version-wide p95. Use distribution sources and appropriate aggregations.
 
-## 7. Ví dụ composition làm average tăng dù từng nhóm nhanh hơn
+## 7. Example where composition raises average even though each group got faster
 
-Giả sử cùng resource có hai loại request đã được phân loại hợp lệ:
+Suppose the same resource has two validly classified request types:
 
-| Loại request | Duration trung bình v41 | Tỷ trọng v41 | Duration trung bình v42 | Tỷ trọng v42 |
+| Request type | `v41` avg duration | `v41` share | `v42` avg duration | `v42` share |
 | --- | --- | --- | --- | --- |
-| Nhỏ | 100 ms | 90% | 80 ms | 50% |
-| Lớn | 1.000 ms | 10% | 800 ms | 50% |
+| Small | 100 ms | 90% | 80 ms | 50% |
+| Large | 1,000 ms | 10% | 800 ms | 50% |
 
-Average toàn nhóm v41:
-
-```text
-0,9 × 100 + 0,1 × 1000 = 190 ms
-```
-
-Average toàn nhóm v42:
+Overall `v41` average:
 
 ```text
-0,5 × 80 + 0,5 × 800 = 440 ms
+0.9 × 100 + 0.1 × 1000 = 190 ms
 ```
 
-Cả loại nhỏ và lớn đều nhanh hơn ở v42, nhưng average tổng tăng vì tỷ trọng loại lớn cao hơn nhiều.
+Overall `v42` average:
 
-### Bài học
+```text
+0.5 × 80 + 0.5 × 800 = 440 ms
+```
 
-Không kết luận regression chỉ từ average chung. Cần xem composition và so từng nhóm có nghĩa.
+Both small and large types are faster on `v42`, yet the overall average rose because the share of large requests is much higher.
 
-Bảng dùng average có trọng số; không áp cùng phép tính cho percentile. Nếu cần p95 chung của các loại, phải dùng dữ liệu phân bố phù hợp.
+### Takeaway
 
-Đây cũng không phải lý do để bỏ qua tác động thực tế: người dùng hiện đang gặp latency tổng lớn hơn. Chỉ là nguyên nhân có thể nằm ở phân phối workload chứ chưa chắc code mỗi loại chậm đi.
+Do not conclude a regression solely from an overall average. Inspect composition and compare meaningful subgroups.
 
-## 8. Thu hẹp theo resource, version và nơi triển khai
+The table uses weighted averages; do not apply the same arithmetic to percentiles. If an overall p95 across types is needed, use appropriate distribution data.
+
+Nor is this a reason to ignore real impact: users are currently seeing higher overall latency. It simply means the cause may lie in workload distribution rather than code in each subgroup slowing down.
+
+## 8. Narrow down by resource, version, and deployment placement
 
 ```mermaid
 flowchart TD
-    D[Mốc rollout và danh tính version] --> S[Service/env và tập dữ liệu]
-    S --> R[Resource/operation quan trọng]
-    R --> V[Nhóm version cũ và mới]
-    V --> C[So composition, traffic và tài nguyên]
-    C --> T[Trace/log/profile đại diện]
-    T --> H[Giả thuyết cùng phép kiểm chứng]
+    D[Rollout markers and version identity] --> S[Service/env and dataset]
+    S --> R[Key resource/operation]
+    R --> V[Old and new version groups]
+    V --> C[Compare composition, traffic, and resources]
+    C --> T[Representative traces/logs/profiles]
+    T --> H[Hypotheses and verification checks]
 ```
 
 ### Resource
 
-Ưu tiên endpoint quan trọng, có mức thay đổi hoặc vi phạm mục tiêu. Một route báo cáo vốn chậm không nên tự lấn át checkout chỉ vì raw p95 lớn hơn.
+Prioritize critical endpoints, high-change routes, or target violations. An inherently slow reporting route should not automatically overshadow checkout just because its raw p95 is larger.
 
 ### Region/cluster/instance
 
-Nếu v42 chỉ ở một region, cần so với v41 cùng region khi có và ghi giới hạn. Một phụ thuộc hoặc chính sách mạng vùng có thể làm khác latency.
+If `v42` runs in only one region, compare against `v41` in that same region when possible and note limits. Regional dependencies or network policies can alter latency.
 
-### Loại công việc
+### Work type
 
-Route chuẩn hóa, workflow class hoặc nhóm kích thước được phép có thể giúp đối chiếu. Không thu payload đầy đủ hoặc ID cá nhân chỉ để chia nhỏ mọi trường hợp.
+Normalized routes, workflow classes, or authorized size buckets can aid comparison. Do not collect full payloads or personal IDs just to slice every case.
 
-### Thời gian
+### Time
 
-So trong những cửa sổ phản ánh giai đoạn rollout. Một cửa sổ gồm cả lúc chỉ có v41 và lúc đã thay hết bằng v42 không tương đương một thí nghiệm cũ–mới chạy song song.
+Compare over windows reflecting rollout phases. A window spanning both `v41`-only and 100%-`v42` is not equivalent to a concurrent old–new comparison.
 
-## 9. Warm-up, cache và autoscaling
+## 9. Warm-up, caches, and autoscaling
 
-### 9.1. Tuổi tiến trình
+### 9.1. Process age
 
-JVM/runtime có thể nạp lớp, biên dịch, khởi tạo kết nối hoặc cache sau startup. Phiên bản mới vừa khởi động có điều kiện khác instance cũ đã chạy lâu.
+JVM/runtimes may load classes, JIT-compile, initialize connections, or populate caches after startup. A freshly started version has different conditions from long-running older instances.
 
-Phân biệt giai đoạn mới nhận traffic và trạng thái ổn định. Nếu warm-up gây ảnh hưởng người dùng, đó vẫn là vấn đề cần quản lý trong rollout, dù code steady-state có thể nhanh hơn.
+Distinguish the initial traffic-receiving phase from steady state. If warm-up hurts users, it is still a rollout issue to manage, even if steady-state code is faster.
 
-### 9.2. Cache
+### 9.2. Caches
 
-Cold cache có thể tăng lời gọi database/phụ thuộc. Cache được làm nóng có thể làm một lượt benchmark trông tốt hơn nhưng chưa đại diện lần triển khai mới.
+Cold caches can increase database/dependency calls. Pre-warmed caches can make a benchmark look better without representing a fresh rollout.
 
-Đọc cache hit/miss theo nguồn hỗ trợ, số lời gọi và traces. Không kết luận từ CPU hoặc latency tổng riêng lẻ.
+Check cache hits/misses via supported sources, call counts, and traces. Do not conclude from CPU or overall latency alone.
 
-### 9.3. Số replica và tài nguyên
+### 9.3. Replica counts and resources
 
-Một version có nhiều replica hoặc CPU limit cao hơn có thể có latency tốt hơn nhưng dùng nhiều tài nguyên hơn. Một version mới chạy ở quota thấp có thể bị hạn chế dù logic không đổi.
+A version with more replicas or higher CPU limits can achieve better latency while using more resources. A new version running under a lower quota can be throttled even if logic is unchanged.
 
-So công suất, mức sử dụng, queue và throughput. CPU trung bình mỗi instance giảm sau scale out không tự chứng minh mỗi request hiệu quả hơn.
+Compare capacity, utilization, queues, and throughput. Lower average CPU per instance after scaling out does not prove each request is more efficient.
 
-## 10. Chọn traces đại diện để giải thích khác biệt
+## 10. Select representative traces to explain differences
 
-Có thể chọn:
+You can pick:
 
-| Trường hợp | Mục tiêu |
+| Case | Goal |
 | --- | --- |
-| v41 bình thường cùng resource | Mốc cấu trúc thực thi |
-| v42 bình thường | Xem cấu trúc có đổi ngoài trường hợp chậm không |
-| v42 chậm hoặc lỗi | Định vị thao tác liên quan triệu chứng |
-| Nhóm region/workflow khác | Kiểm tra phạm vi giả thuyết |
+| Normal `v41` on same resource | Execution structure baseline |
+| Normal `v42` | See whether structure changed outside slow cases |
+| Slow or failing `v42` | Locate operations tied to symptoms |
+| Different region/workflow group | Test hypothesis scope |
 
-Tập trace tìm được chịu chính sách tiếp nhận/lưu giữ. Dùng metrics/thống kê thích hợp để đo mức phổ biến, traces để kiểm tra cơ chế của trường hợp đã quan sát.
+Found traces are subject to ingest/retention policies. Use appropriate metrics/statistics to measure prevalence, and traces to examine mechanisms in observed cases.
 
-### Những dấu hiệu cần đọc
+### Signals to look for
 
-- Số lời gọi phụ thuộc tăng hoặc tạo N+1.
-- Retry/timeout khác trước.
-- Một đoạn xử lý nội bộ dài hơn.
-- Thay resource/operation làm nhóm thống kê đổi.
-- Đường song song chuyển thành nối tiếp.
-- Thời gian chờ pool/queue nếu có dữ liệu.
+- Dependency call count increased or formed N+1.
+- Retries/timeouts differ from before.
+- An internal processing segment is longer.
+- Changed resource/operation altered statistical grouping.
+- Parallel paths turned sequential.
+- Pool/queue wait times if data exists.
 
-Không cộng mọi spans để so latency; có lồng nhau và song song. Một khoảng trống child spans không tự là CPU time.
+Do not sum all spans to compare latency; nesting and parallelism exist. A gap without child spans is not automatically CPU time.
 
-## 11. Nối logs, profiles và mã đã triển khai
+## 11. Connect logs, profiles, and deployed code
 
 ### Logs
 
-Logs tương quan có thể giải thích lỗi cấu hình, fallback, retry hoặc trạng thái nghiệp vụ. Xác nhận trace/span context hợp lệ, không tự coi request ID là trace ID.
+Correlated logs can explain config errors, fallbacks, retries, or business states. Confirm valid trace/span context; do not assume request ID is trace ID.
 
-Một thông báo mới có thể do đổi logging, không tự là lỗi mới. Count log cũng có thể tăng do mỗi request ghi nhiều dòng hơn.
+A new log message can result from changed logging, not necessarily a new error. Log counts can also rise because each request emits more lines.
 
 ### Profiles
 
-Nếu nghi CPU/allocation/khóa trong tiến trình và runtime hỗ trợ, so profiles cùng service/version cùng điều kiện. Profile CPU không giải thích mọi thời gian chờ mạng.
+If in-process CPU/allocation/lock contention is suspected and supported by the runtime, compare profiles for the same service/version under matching conditions. A CPU profile does not explain all network wait time.
 
 ### Source code
 
-Mở đúng commit/artifact của version, không chỉ nhánh mặc định hiện tại. Stack line có thể khác giữa các commit.
+Open the exact commit/artifact of the version, not just the current default branch. Line numbers in stack traces can differ across commits.
 
-### Cấu hình hiệu lực
+### Effective configuration
 
-Code có thể có giá trị mặc định bị environment hoặc feature flag ghi đè. Tìm cấu hình runtime liên quan trước khi quy hành vi cho một dòng code.
+Code may carry defaults overridden by environment variables or feature flags. Inspect active runtime configuration before attributing behavior to a line of code.
 
-Không đưa giá trị bí mật vào tag hoặc báo cáo để chứng minh cấu hình. Dùng tham chiếu hoặc giá trị phân loại được phép.
+Do not put secret values into tags or reports to prove configuration. Use authorized references or categorical values.
 
-## 12. Thay đổi telemetry cũng có thể làm biểu đồ đổi
+## 12. Telemetry changes can also alter charts
 
-Một deployment có thể đồng thời nâng tracer hoặc sửa schema. Cần kiểm tra:
+A deployment may simultaneously upgrade a tracer or modify schemas. Check:
 
-| Thay đổi | Ảnh hưởng có thể có |
+| Change | Possible effect |
 | --- | --- |
-| Service/resource naming | Dữ liệu tách/gộp sang nhóm khác |
-| Ranh giới span | Duration không còn đo cùng khoảng |
-| Error classification | Tỷ lệ lỗi đổi dù kết quả nghiệp vụ không đổi tương ứng |
-| Sampling/lưu giữ | Tập trace chi tiết khác tính đại diện |
-| Tags/metadata | Nhóm version/region thiếu hoặc mâu thuẫn |
-| Khả năng thu thập | Nguồn mới có thêm/thiếu spans |
+| Service/resource naming | Data splits/merges into different groups |
+| Span boundaries | Duration no longer measures the same interval |
+| Error classification | Error rate changes even if business outcomes do not match |
+| Sampling/retention | Detailed trace set changes representativeness |
+| Tags/metadata | Version/region groups missing or inconsistent |
+| Collection capability | New sources have extra/missing spans |
 
-Kiểm chứng bằng thao tác biết trước và định nghĩa của nguồn. Một metric thay đổi vì instrumentation không nên được đọc như một regression nghiệp vụ mà không phân loại.
+Verify using known operations and source definitions. A metric shifting due to instrumentation should not be read as a business regression without classification.
 
-### Không đồng nhất thống kê và trace list
+### Do not equate statistics with trace lists
 
-APM metrics, dữ liệu spans tiếp nhận và traces còn tìm được có thể qua các giai đoạn khác nhau. Nếu count không khớp, đối chiếu nguồn và semantics trước khi kết luận mất request.
+APM metrics, ingested span data, and searchable retained traces may go through different stages. If counts disagree, cross-check sources and semantics before claiming lost requests.
 
-## 13. Từ tương quan tới giả thuyết có thể kiểm tra
+## 13. From correlation to testable hypothesis
 
-Quan sát:
-
-```text
-Sau khi v42 nhận traffic, p95 checkout tăng trong một nhóm region.
-```
-
-Giả thuyết:
+Observation:
 
 ```text
-Cấu hình retry mới làm một số lần gọi payment bị thực hiện nối tiếp,
-kéo dài request checkout.
+After v42 received traffic, checkout p95 increased in one region group.
 ```
 
-Bằng chứng cần thêm:
+Hypothesis:
 
-- v42 có cấu hình thay đổi đó trong runtime.
-- Traces đại diện thể hiện các attempts nối tiếp.
-- Logs xác nhận timeout/lý do retry phù hợp.
-- Phạm vi resource/region có mẫu tương ứng.
-- Sau thay đổi kiểm soát hoặc khôi phục, các tín hiệu giảm trong điều kiện đủ tương đương.
+```text
+New retry config caused some payment calls to execute sequentially,
+lengthening checkout requests.
+```
 
-Ngay cả rollback cùng phục hồi cũng cần xem yếu tố đồng thời: traffic có giảm, phụ thuộc có hồi phục hoặc routing có đổi không?
+Additional evidence needed:
 
-Mức chắc chắn của kết luận phải phù hợp bằng chứng. Không cần giả vờ có một thí nghiệm hoàn hảo khi chỉ có dữ liệu quan sát.
+- `v42` carries that changed config at runtime.
+- Representative traces show sequential attempts.
+- Logs confirm matching timeouts/retry reasons.
+- Affected resource/region scope matches the pattern.
+- After controlled change or rollback, signals decline under sufficiently comparable conditions.
 
-## 14. Đặt tiêu chí hành động trước khi mở rộng rollout
+Even rollback with recovery requires checking concurrent factors: did traffic drop, did a dependency recover, or did routing change?
 
-Một kế hoạch có thể ghi:
+Confidence in a conclusion must match the evidence. Do not pretend you ran a controlled experiment when you only have observational data.
 
-| Phần | Nội dung |
+## 14. Set action criteria before expanding rollout
+
+A plan might record:
+
+| Item | Content |
 | --- | --- |
-| Phạm vi | Service/env/resource và nhóm canary |
-| Điều kiện dữ liệu | Version đúng, có traffic và nguồn telemetry khỏe |
-| Chỉ số | Latency, lỗi, kết quả và tài nguyên liên quan |
-| Mục tiêu | Ngưỡng/mức suy giảm chấp nhận theo hệ thống |
-| Khoảng quan sát | Đủ chu kỳ và hoạt động đại diện |
-| Tiêu chí dừng | Tác động vượt giới hạn hoặc mất bằng chứng cần thiết |
-| Người quyết định | Chủ service và đường vận hành |
-| Kiểm chứng phục hồi | Dữ liệu mới sau hành động, cùng scope phù hợp |
+| Scope | Service/env/resource and canary group |
+| Data conditions | Accurate version, active traffic, and healthy telemetry sources |
+| Metrics | Latency, errors, outcomes, and related resources |
+| Targets | Acceptable thresholds/degradation per system |
+| Observation window | Sufficient cycles and representative activity |
+| Stop criteria | Impact exceeds limits or loss of essential evidence |
+| Decision owner | Service owner and operational path |
+| Recovery verification | Fresh data after action, matching appropriate scope |
 
-Các giá trị cụ thể phải theo mục tiêu và yêu cầu vận hành. Không lấy một ví dụ p95 trong bài làm ngưỡng cho mọi endpoint.
+Specific values must follow operational targets and requirements. Do not take an example p95 from this lesson as a threshold for every endpoint.
 
-Trong ca ảnh hưởng rõ, hành động giảm tác động có thể cần trước khi phân tích nguyên nhân hoàn tất. Ghi những điều còn chưa chắc và tiếp tục kiểm chứng sau khi hệ thống ổn định theo quy trình.
+In cases with clear user impact, mitigation may be needed before root-cause analysis finishes. Note remaining uncertainties and continue verification once the system stabilizes per process.
 
-## 15. Kiểm chứng sau tối ưu hoặc hoàn nguyên
+## 15. Verify after optimization or rollback
 
-1. Ghi version/config và mốc traffic thực tế.
-2. Xác nhận có đủ request mới trong các nhóm cần so.
-3. So lỗi, latency và kết quả phục vụ, không chỉ một chỉ số.
-4. Kiểm tra tài nguyên/công suất và composition.
-5. Mở traces mới để xem cơ chế nghi ngờ đã thay đổi chưa.
-6. Đọc dữ liệu thiếu hoặc lựa chọn dữ liệu nếu kết quả rỗng.
-7. Theo dõi đủ chu kỳ liên quan và ghi tác động phụ.
+1. Record version/config and actual traffic milestone.
+2. Confirm enough fresh requests exist in the groups to compare.
+3. Compare errors, latency, and service outcomes—not a single metric.
+4. Check resources/capacity and composition.
+5. Open new traces to confirm the suspected mechanism changed.
+6. Check missing data or selection policies if results are empty.
+7. Monitor across relevant cycles and note side effects.
 
-Một version không còn error spans vì nó không nhận traffic không phải bằng chứng code đã khỏe. Một cải thiện latency dùng thêm tài nguyên hoặc thay chất lượng kết quả cần được trình bày như một đánh đổi có chủ đích.
+A version having zero error spans because it receives no traffic is not proof the code is healthy. A latency improvement that uses more resources or alters output quality must be presented as an intentional trade-off.
 
-## 16. Một báo cáo so sánh có thể đánh giá
+## 16. An evaluable comparison report
 
-Có thể dùng cấu trúc:
+You can use this structure:
 
 ```text
-Phạm vi: service/env/resource, version, region và thời gian
-Danh tính: artifact/commit cùng cấu hình liên quan đã xác nhận
-Traffic: số lượng và composition, điểm chưa tương đương
-Thống kê: latency, lỗi, kết quả, tài nguyên và nguồn tính
-Traces/logs/profiles: những trường hợp kiểm tra cơ chế
-Thay đổi đồng thời: deploy, flag, scale hoặc dependency
-Kết luận: quan sát nào được ủng hộ và mức chắc chắn
-Hành động: phạm vi cùng kết quả kiểm chứng sau đó
-Giới hạn: số mẫu, sampling, dữ liệu thiếu hoặc khác biệt điều kiện
+Scope: service/env/resource, version, region, and time
+Identity: confirmed artifact/commit and relevant config
+Traffic: volume and composition, non-equivalent points
+Statistics: latency, errors, outcomes, resources, and calculation sources
+Traces/logs/profiles: cases testing the mechanism
+Concurrent changes: deploys, flags, scaling, or dependencies
+Conclusion: which observations are supported and confidence level
+Action: scope and post-action verification results
+Limitations: sample size, sampling, missing data, or differing conditions
 ```
 
-Ví dụ kết luận có giới hạn:
+Example of a bounded conclusion:
 
-> Trong nhóm checkout cùng region và workflow được chọn, v42 có retry payment nhiều hơn trong các traces quan sát được. Cấu hình runtime và logs phù hợp giả thuyết timeout mới. Sau khi khôi phục cấu hình, latency và tỷ lệ lỗi giảm khi traffic còn tương đương. Chưa đủ bằng chứng khái quát mọi region vì canary chỉ chạy ở một vùng.
+> Within the selected checkout group, region, and workflow, `v42` exhibited more payment retries in observed traces. Runtime config and logs align with the new timeout hypothesis. After reverting the config, latency and error rate dropped while traffic remained comparable. There is insufficient evidence to generalize across all regions because the canary ran in only one region.
 
-Không biến phạm vi đã thử thành kết luận toàn fleet nếu dữ liệu chưa bao phủ.
+Do not turn a tested slice into a fleet-wide conclusion if data does not cover it.
 
-## 17. Những lỗi thường gặp
+## 17. Common mistakes
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Deploy gần sự cố nên chắc chắn là nguyên nhân | Bỏ yếu tố đồng thời | Kiểm tra phạm vi và cơ chế |
-| Version chứa Pod ID/ngẫu nhiên | Phân mảnh bản phát hành | Danh tính artifact ổn định |
-| So p99 mà bỏ số mẫu | Chắc chắn quá mức với traffic thấp | Đặt count cạnh thống kê |
-| So average chung mà bỏ composition | Có thể đảo nghĩa kết quả | So các nhóm có nghĩa và trọng số |
-| Lỗi version mới chia tổng traffic | Pha loãng tỷ lệ nhóm mới | Tử số/mẫu số cùng version/scope |
-| Chỉ xem latency success | Bỏ timeout hoặc lỗi kết thúc sớm | Xem outcome và phạm vi đo |
-| CPU mỗi instance giảm được coi là hiệu quả tăng | Bỏ số replica/công suất | So tổng tài nguyên và lượng việc |
-| Không kiểm tra tracer/schema thay đổi | Nhầm telemetry đổi với hiệu năng đổi | Kiểm chứng hợp đồng đo |
-| Rollback xong biểu đồ giảm là đủ | Bỏ thay traffic/phụ thuộc | Kiểm chứng sau hành động với bối cảnh |
+| Deploy was near incident so it must be the cause | Ignoring concurrent factors | Check scope and mechanism |
+| Version contains Pod ID/randomness | Fragmented releases | Stable artifact identity |
+| Comparing p99 while ignoring sample size | Overconfidence on low traffic | Place counts next to statistics |
+| Comparing overall average while ignoring composition | Can invert result meaning | Compare meaningful groups and weights |
+| Dividing new-version errors by total traffic | Diluting new-group rate | Match numerator/denominator version/scope |
+| Viewing only success latency | Missing timeouts or early-failing errors | Inspect outcomes and measurement scope |
+| Lower CPU per instance treated as higher efficiency | Ignoring replica count/capacity | Compare total resources and work done |
+| Not checking tracer/schema changes | Confusing telemetry shift with performance shift | Verify measurement contracts |
+| Stopping at chart drop after rollback | Missing traffic/dependency shifts | Verify post-action with context |
 
-## 18. Bài thực hành so sánh hai phiên bản
+## 18. Lab exercise: comparing two versions
 
-Trong môi trường lab hoặc dữ liệu được phép:
+In a lab environment or with authorized data:
 
-1. Xác định service/env, artifact và version của hai nhóm.
-2. Ghi các mốc tạo tài nguyên, sẵn sàng và nhận traffic.
-3. Chọn resource/operation cùng baseline có nghĩa.
-4. Đối chiếu số request, composition và công suất.
-5. Xem latency, lỗi và kết quả phục vụ theo cùng scope.
-6. Thử một bảng composition như ví dụ để phân biệt tổng và từng nhóm.
-7. Mở traces đại diện cũ/mới, kiểm tra một cơ chế cụ thể.
-8. Đối chiếu logs/profile/config hoặc source đúng phiên bản khi cần.
-9. Viết tiêu chí dừng/mở rộng và cách kiểm chứng sau thay đổi.
-10. Báo cáo kết luận cùng số mẫu và những điều chưa tương đương.
+1. Identify service/env, artifact, and version for both groups.
+2. Record timestamps for resource creation, readiness, and receiving traffic.
+3. Choose a meaningful resource/operation and baseline.
+4. Cross-check request counts, composition, and capacity.
+5. Inspect latency, errors, and service outcomes under the same scope.
+6. Try a composition table like the example to separate overall vs. subgroup results.
+7. Open representative old/new traces and inspect one concrete mechanism.
+8. Cross-check logs/profiles/config or exact-version source when needed.
+9. Write stop/expand criteria and a post-change verification plan.
+10. Report conclusions alongside sample sizes and non-equivalent conditions.
 
-Bài học hoàn tất khi người học đánh giá được thay đổi hiệu năng của một deployment bằng dữ liệu có phạm vi và điều kiện rõ. Datadog APM cung cấp ngữ cảnh version cùng đường thực thi để kiểm tra giả thuyết; việc hiểu traffic, thời gian, tài nguyên và định nghĩa đo giữ kết luận tránh nhầm tương quan với nguyên nhân.
+This lesson is complete when you can evaluate a deployment's performance change using well-scoped data and clear conditions. Datadog APM provides version context and execution paths to test hypotheses; understanding traffic, timing, resources, and measurement definitions keeps conclusions from confusing correlation with causation.

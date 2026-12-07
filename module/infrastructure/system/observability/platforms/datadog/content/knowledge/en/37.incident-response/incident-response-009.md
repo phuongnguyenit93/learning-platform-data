@@ -1,336 +1,336 @@
-# Theo dõi hành động sau sự cố và đội chịu trách nhiệm
+# Tracking post-incident actions and owning teams
 
-Hệ thống đã phục hồi không có nghĩa mọi điểm yếu làm sự cố kéo dài đã được xử lý. Một biện pháp tạm thời có thể giảm ảnh hưởng ngay, trong khi lỗi code, khoảng trống thu thập dữ liệu hoặc runbook thiếu bước kiểm chứng vẫn còn. Các việc này cần được chuyển thành hành động có người nhận và điều kiện hoàn tất rõ ràng.
+A recovered system does not mean every weakness that prolonged the outage is fixed. A temporary measure can reduce immediate impact while code bugs, telemetry collection gaps, or runbooks missing verification steps remain. Those items must turn into actions with clear owners and completion criteria.
 
-Datadog Incident Management hỗ trợ **follow-up** gắn với incident để giữ công việc cần xử lý sau giai đoạn ứng phó. Có thể ghi nhận follow-up ngay khi phát hiện trong incident, rồi tiếp tục theo dõi sau khi incident đã resolved. [Incident Follow-ups](https://docs.datadoghq.com/incident_response/incident_management/post_incident/follow-ups/)
+Datadog Incident Management supports **follow-ups** linked to incidents to retain work needed beyond active response. Follow-ups can be logged as discovered mid-incident and tracked after the incident resolves. [Incident Follow-ups](https://docs.datadoghq.com/incident_response/incident_management/post_incident/follow-ups/)
 
-Bài dùng tình huống minh họa: `checkout-api` ở `env:prod` gặp thời gian chờ tăng và một số lần gửi đơn thất bại. Đội đã giảm ảnh hưởng, nhưng cần sửa hạn chế kỹ thuật, bổ sung quan sát và cải thiện thao tác ứng phó. Tên nhiệm vụ, người phụ trách và thời hạn trong ví dụ là dữ liệu học tập.
+This lesson uses an illustrative scenario: `checkout-api` in `env:prod` suffered rising wait times and failed order submissions. The team mitigated impact, yet needs to fix technical constraints, add observability, and improve response steps. Task names, owners, and deadlines in examples are study data.
 
-## 1. Tách phục hồi hiện tại khỏi thay đổi cần làm tiếp
+## 1. Separate current recovery from follow-on changes
 
-| Loại việc | Mục đích | Ví dụ sau sự cố checkout |
+| Work category | Purpose | Post-checkout-outage example |
 |---|---|---|
-| Biện pháp ứng phó | Giảm hoặc chấm dứt ảnh hưởng đang diễn ra | Áp dụng biện pháp theo runbook và xác minh request phục hồi |
-| Sửa nguyên nhân hoặc điểm yếu kỹ thuật | Giảm khả năng cùng cơ chế lỗi xảy ra lại | Sửa đường xử lý làm giữ tài nguyên lâu hơn dự kiến |
-| Giới hạn phạm vi ảnh hưởng | Giữ một lỗi cục bộ không lan rộng | Điều chỉnh cơ chế cô lập tài nguyên theo thiết kế đã kiểm chứng |
-| Cải thiện phát hiện | Nhận biết sớm và đúng tác động hơn | Thêm phép đo thời gian chờ đúng workload và monitor phù hợp |
-| Cải thiện điều tra | Tìm nguyên nhân nhanh hơn bằng dữ liệu | Nối trace với log bằng định danh và giữ timestamp đúng |
-| Cải thiện ứng phó | Làm hành động và bàn giao rõ hơn | Bổ sung điều kiện dừng, quay lui và xác minh vào runbook |
-| Dọn thay đổi tạm thời | Đưa hệ thống về trạng thái bền vững được chấp nhận | Xem lại giá trị đã tăng tạm và kế hoạch duy trì hoặc hoàn nguyên |
+| Response mitigation | Reduce or end ongoing impact | Execute runbook step and verify request recovery |
+| Fix technical cause or weakness | Reduce probability same failure mode recurs | Fix execution path holding resources longer than expected |
+| Limit blast radius | Keep localized faults from spreading | Tune resource isolation per verified design |
+| Improve detection | Catch issues earlier and accurately | Add wait-time measurement for exact workload and suitable monitor |
+| Improve investigation | Find causes faster using data | Correlate traces with logs via IDs and preserve accurate timestamps |
+| Improve response | Make actions and handoffs clearer | Add stop, rollback, and verification conditions to runbook |
+| Clean up temporary changes | Return system to sustainable approved state | Revisit temporarily raised limits with keep-or-revert plan |
 
-Đừng chuyển một việc vẫn cần thiết để chấm dứt ảnh hưởng hiện tại sang backlog rồi coi incident đã xong. Ngược lại, cũng không cần ghi người dùng còn bị ảnh hưởng chỉ vì một cải tiến dài hạn vẫn mở. Theo dõi trạng thái tác động, điều tra và công việc sau sự cố bằng đúng ý nghĩa của từng đối tượng.
+Do not push work still needed to stop active impact into a backlog and call the incident done. Conversely, do not keep users marked as impacted solely because a long-term improvement stays open. Track impact status, investigation, and post-incident work according to each object's meaning.
 
-Một follow-up nên trả lời: **điểm yếu nào được xử lý, ai chịu trách nhiệm và bằng chứng nào cho thấy thay đổi đã có hiệu lực?** “Sẽ chú ý hơn lần sau” chưa trả lời được các câu đó.
+A follow-up should answer: **which weakness is addressed, who owns it, and what evidence proves the change took effect?** "Will be more careful next time" answers none of those.
 
-Google SRE nhấn mạnh các action item cần có owner, ưu tiên, nơi theo dõi và kết quả kiểm chứng được; cách viết mơ hồ như “cải thiện” khiến khó xác định hoàn tất. [Postmortem Culture](https://sre.google/workbook/postmortem-culture/)
+Google SRE emphasizes action items need owners, priorities, tracking locations, and verifiable outcomes; vague phrasing like "improve" makes completion hard to verify. [Postmortem Culture](https://sre.google/workbook/postmortem-culture/)
 
-## 2. Chuyển phát hiện thành hành động có thể hoàn thành
+## 2. Turn findings into completable actions
 
-Bắt đầu từ dữ kiện của incident, rồi diễn đạt kết quả cần thay đổi. Tránh nhảy từ một giả thuyết chưa kiểm tra sang một giải pháp lớn đã được coi là bắt buộc.
+Start from incident facts, then express the desired change outcome. Never jump from an untested hypothesis straight to a massive mandatory solution.
 
-| Phát hiện | Cách ghi còn mơ hồ | Hành động rõ hơn |
+| Finding | Vague phrasing | Clearer action |
 |---|---|---|
-| Không thấy thời gian chờ pool ở đúng workload | Cải thiện monitoring | Phát metric chờ pool có service/env/workload phù hợp và kiểm chứng nó phản ánh tình huống đã biết |
-| Log thiếu dữ liệu tương quan | Thêm log | Bổ sung các trường cần nối request với log, rồi xác minh từ một trace tìm được log liên quan |
-| Một bước runbook chỉ nói “kiểm tra đã ổn” | Cập nhật tài liệu | Thêm tín hiệu, phạm vi và điều kiện xác nhận phục hồi; cho người khác thực hiện thử theo tài liệu |
-| Có giả thuyết lỗi giữ tài nguyên nhưng chưa đủ bằng chứng | Sửa pool | Tạo việc điều tra giới hạn, có đầu ra là bằng chứng và đề xuất; tách triển khai giải pháp khi đã đủ căn cứ |
-| Thay đổi tạm đang còn hiệu lực | Dọn sau | Ghi trạng thái tạm, rủi ro còn lại, người quyết định và mốc chọn duy trì hoặc hoàn nguyên |
+| Pool wait time unseen for exact workload | Improve monitoring | Emit pool wait metric with service/env/workload tags and verify it reflects known scenario |
+| Logs lack correlation fields | Add logs | Add fields linking requests to logs, then verify finding matching logs from a trace |
+| Runbook step says only "check looks good" | Update docs | Add signals, scope, and recovery check criteria; have another person dry-run the doc |
+| Unproven hypothesis of resource leak | Fix pool | Create scoped investigation task outputting evidence and recommendation; split solution rollout until grounded |
+| Temporary change still active | Clean up later | Document temporary state, residual risk, decision maker, and milestone to keep or revert |
 
-Một nhiệm vụ có thể chia làm hai giai đoạn nếu còn chưa chắc chắn:
+A task can split into two stages while uncertain:
 
 ```text
-Việc điều tra:
-    Xác định đường xử lý nào giữ tài nguyên quá lâu trong tình huống đã quan sát.
-    Đầu ra: bằng chứng, giới hạn kết luận và phương án xử lý.
+Investigation task:
+    Identify which code path holds resources too long under observed scenario.
+    Output: evidence, conclusion limits, and remediation options.
 
-Việc thay đổi:
-    Triển khai phương án đã được chọn với phạm vi và tiêu chí kiểm chứng riêng.
+Change task:
+    Deploy chosen option with separate scope and verification criteria.
 ```
 
-Việc điều tra có thể hoàn tất mà kết quả là chưa đủ dữ liệu để khẳng định giả thuyết ban đầu. Ghi điều đó và quyết định tiếp theo; không đổi tên kết quả thành “đã sửa” chỉ để đóng mục.
+An investigation task can complete with the finding that data is insufficient to confirm the initial hypothesis. Record that and the next decision; do not relabel it "fixed" just to close the item.
 
-### Mẫu nội dung follow-up
+### Follow-up content template
 
 ```text
-Tiêu đề: <kết quả thay đổi cụ thể>
-Incident liên quan: <ID và URL>
-Phát hiện/bằng chứng: <mốc timeline hoặc nguồn dữ liệu>
-Mục tiêu: <rủi ro hoặc khoảng trống cần giảm>
-Phạm vi: <service, env, thành phần hoặc quy trình>
-Đội chịu trách nhiệm: <team đã tiếp nhận>
-Người chính: <người điều phối việc tới lúc hoàn tất>
-Người hỗ trợ/kiểm chứng: <nếu cần>
-Đầu ra: <thay đổi hoặc kết luận được yêu cầu>
-Tiêu chí hoàn tất: <bằng chứng cụ thể cần có>
-Ưu tiên và lý do: <tác động, khả năng lặp lại, mức phơi nhiễm>
-Mốc xem lại hoặc hạn hoàn thành: <thời điểm đã thống nhất>
-Phụ thuộc/trở ngại: <việc khác, dữ liệu hoặc quyền còn thiếu>
-Nơi theo dõi chính: <follow-up, work item hoặc issue và ID>
+Title: <specific change outcome>
+Related incident: <ID and URL>
+Finding/evidence: <timeline milestone or data source>
+Goal: <risk or gap to reduce>
+Scope: <service, env, component, or process>
+Owning team: <team that accepted>
+Primary owner: <person driving work to completion>
+Helpers/verifiers: <if needed>
+Deliverable: <required change or conclusion>
+Completion criteria: <specific required evidence>
+Priority and rationale: <impact, recurrence likelihood, exposure>
+Review milestone or target date: <agreed time>
+Dependencies/blockers: <other tasks, missing data, or permissions>
+Primary tracking location: <follow-up, work item, or issue and ID>
 ```
 
-Đây là mẫu thông tin, không phải schema API hay yêu cầu mọi field phải tồn tại sẵn trong Datadog. Dùng description, các thuộc tính được hỗ trợ và công cụ quản lý công việc của tổ chức để giữ nội dung cần thiết.
+This is an informational template, not an API schema or requirement that every field exists natively in Datadog. Use descriptions, supported attributes, and your organization's work-tracking tools to capture needed details.
 
-## 3. Đội chịu trách nhiệm và người nhận việc là hai lớp khác nhau
+## 3. Owning team and individual assignee are two distinct layers
 
-Đội chịu trách nhiệm cung cấp năng lực và duy trì kết quả lâu dài. Người chính giúp công việc có điểm liên hệ cụ thể, biết bước tiếp theo và đưa trạng thái trở lại chỗ theo dõi. Hai lớp này bổ sung cho nhau.
+The owning team supplies capacity and long-term maintenance. The primary assignee provides a concrete contact point, tracks next steps, and brings status back to the tracker. Both layers complement each other.
 
-| Trách nhiệm | Cần rõ điều gì? |
+| Responsibility | What must stay clear? |
 |---|---|
-| Đội chịu trách nhiệm | Có thẩm quyền với thành phần hoặc quy trình và đã đồng ý tiếp nhận công việc |
-| Người chính | Giữ tiến độ, điều phối hỗ trợ và báo kết quả hoặc trở ngại |
-| Người thực hiện phần việc | Thực hiện thay đổi hoặc điều tra được phân công |
-| Người kiểm chứng | Đọc bằng chứng theo tiêu chí hoàn tất đã thống nhất |
-| Người quyết định ưu tiên | Cân đối việc này với các rủi ro và công việc khác của đội |
+| Owning team | Holds authority over the component or process and agreed to take the work |
+| Primary owner | Maintains momentum, coordinates help, reports outcomes or blockers |
+| Implementer | Executes assigned change or investigation |
+| Verifier | Reads evidence against agreed completion criteria |
+| Priority decision-maker | Balances this item against team risks and other work |
 
-Không bắt buộc năm người khác nhau. Một kỹ sư có thể kiêm thực hiện và điều phối, nhưng vẫn cần rõ ai xác nhận kết quả và ai quyết định khi phạm vi hoặc ưu tiên thay đổi.
+Five different people are not mandatory. One engineer can both implement and coordinate, provided it stays clear who verifies outcomes and who decides if scope or priority shifts.
 
-### “Giao cho team” cần có tiếp nhận
+### "Assigned to team" requires explicit intake
 
-Một dòng “team database xử lý” chưa chứng minh đội đó biết việc, có phạm vi phù hợp hoặc đã đưa vào kế hoạch. Khi bàn giao, nêu incident, bằng chứng, kết quả cần đạt và phần thuộc trách nhiệm của đội nhận. Có xác nhận hoặc một cơ chế triage rõ ràng để biết việc không bị bỏ giữa hai đội.
+A line saying "database team handles" does not prove that team knows about it, owns the right scope, or scheduled it. When handing off, state incident, evidence, required outcome, and the receiving team's piece. Have an acceptance check or clear triage loop so work does not fall between two teams.
 
-Người từng làm IC hoặc người viết postmortem không tự trở thành owner của mọi action item. Phân công theo hệ thống cần thay đổi và khả năng thực thi, không theo ai có mặt lúc sự cố xảy ra.
+Whoever served as IC or postmortem author does not automatically own every action item. Assign based on which system needs changing and capability to execute, not who happened to be online during the outage.
 
-Với công việc liên quan nhiều đội, nên có một đầu mối chính và các việc con hoặc mốc phụ thuộc rõ. Ví dụ đội ứng dụng bổ sung dữ liệu runtime, đội nền tảng bảo đảm đường thu thập, còn đội vận hành kiểm tra runbook. Một mục chung “tất cả cùng cải thiện observability” khó có người chịu trách nhiệm đến kết quả cuối.
+For cross-team work, designate one primary coordinator alongside clear sub-items or dependency milestones. For example, app team adds runtime telemetry, platform team ensures collection path, and ops team tests the runbook. One generic item "everyone improve observability" rarely keeps anyone accountable through completion.
 
-## 4. Tạo và nối follow-up với hồ sơ incident
+## 4. Create and link follow-ups to the incident record
 
-Trong Datadog, mở incident rồi vào **Post-Incident** để tạo, xem và quản lý follow-up. Các follow-up có hai trạng thái `Open` và `Done`. [Incident Follow-ups](https://docs.datadoghq.com/incident_response/incident_management/post_incident/follow-ups/)
+In Datadog, open the incident and go to **Post-Incident** to create, view, and manage follow-ups. Follow-ups have two statuses: `Open` and `Done`. [Incident Follow-ups](https://docs.datadoghq.com/incident_response/incident_management/post_incident/follow-ups/)
 
-Một trình tự áp dụng cho từng phát hiện:
+A sequence to apply per finding:
 
-1. Chọn bằng chứng hoặc kết luận trong incident làm căn cứ.
-2. Viết kết quả cần đạt trong phạm vi có thể tiếp nhận.
-3. Xác định đội và người chính, bổ sung mốc cần xem lại.
-4. Giữ liên kết tới incident, timeline và tài liệu liên quan trong nội dung công việc.
-5. Chọn nơi đội thực sự theo dõi tiến độ hằng ngày.
-6. Đọc lại bản ghi để kiểm tra owner, phạm vi và điều kiện hoàn tất.
+1. Select supporting evidence or conclusions inside the incident.
+2. Write the target outcome in an actionable scope.
+3. Identify team and primary owner, adding a review milestone.
+4. Preserve links to incident, timeline, and relevant docs inside the item.
+5. Choose where the team genuinely tracks daily progress.
+6. Audit the record to verify owner, scope, and completion criteria.
 
-Không chờ postmortem hoàn chỉnh mới ghi mọi việc cần làm. Có thể ghi một mục ban đầu khi phát hiện còn mới, rồi làm rõ nó sau khi đội có đủ bằng chứng. Tuy nhiên, một ý tưởng được ghi nhận chưa tự trở thành cam kết triển khai; cần triage và xác định phạm vi trước khi giao hạn hoàn thành.
+Do not wait for a finished postmortem to log obvious work. Capture an initial item while findings are fresh, then refine it once evidence solidifies. Still, a logged idea is not automatically a delivery commitment; triage and scope it before assigning due dates.
 
-### Giữ đường truy từ công việc về lý do tồn tại
+### Preserve traceability back to why the work exists
 
-Một người nhận việc sau hai tuần cần hiểu vì sao nó quan trọng mà không phải hỏi lại toàn bộ đội ứng phó. Liên kết nên đưa được về:
+Someone picking up a task two weeks later must see why it matters without polling the entire response crew. Links should trace back to:
 
-- Incident và service/env liên quan.
-- Phát hiện hoặc mốc timeline làm căn cứ.
-- Ảnh hưởng hoặc rủi ro mà thay đổi muốn giảm.
-- Điều đã thử và giới hạn còn biết trong quá trình điều tra.
+- Related incident and service/env.
+- Finding or timeline milestone serving as basis.
+- Impact or risk the change reduces.
+- What was already tried and known investigation limits.
 
-Nếu mục là bổ sung metric, ghi metric sẽ giúp trả lời câu hỏi nào. Nếu mục là sửa runbook, chỉ ra bước nào gây chậm hoặc gây hiểu nhầm. Nếu mục là sửa code, nối đến cơ chế lỗi đã được xác nhận hoặc phần điều tra cần hoàn tất.
+If adding a metric, note which question it answers. If fixing a runbook, note which step caused delay or confusion. If fixing code, link to the confirmed failure mechanism or open investigation piece.
 
-Không cần sao chép toàn bộ log vào task. Một đoạn giải thích và các nguồn đã được chọn có thể đủ, miễn người nhận mở được và biết bằng chứng hỗ trợ nhận định nào.
+Do not dump full logs into tasks. One explanatory paragraph and curated sources suffice, provided the assignee can open them and see what claims the evidence supports.
 
-## 5. Chọn nơi theo dõi chính và hiểu cách đồng bộ
+## 5. Pick one primary tracker and understand sync behavior
 
-Đội có thể giữ follow-up trong incident hoặc đưa sang hệ thống quản lý công việc đang dùng. Điều cần thống nhất là nơi cập nhật tiến độ, owner và bằng chứng hoàn tất, tránh ba bảng khác nhau đều được coi là bản hiện hành.
+Teams can keep follow-ups inside the incident or export them to their existing work tracker. What needs agreement is the single source of truth for progress, owners, and closing evidence—avoiding three boards all claiming to be current.
 
-Datadog hỗ trợ export thủ công hoặc tự động bằng template sang Work Management hoặc Jira. Với Work Management, status/assignee được đồng bộ hai chiều theo cấu hình; work item chỉ nhận assignee đầu tiên nếu follow-up có nhiều người. Với Jira export trực tiếp, status đi từ follow-up sang Jira theo mapping, không phải hai chiều. [Incident Follow-ups](https://docs.datadoghq.com/incident_response/incident_management/post_incident/follow-ups/)
+Datadog supports manual or template-based automatic export to Work Management or Jira. For Work Management, status and assignee sync bidirectionally per config; a work item receives only the first assignee if a follow-up lists several. For direct Jira export, status syncs one-way from Jira or per mapping—specifically, per docs, status pushes from follow-up to Jira per mapping rather than bidirectional sync. [Incident Follow-ups](https://docs.datadoghq.com/incident_response/incident_management/post_incident/follow-ups/)
 
-Các khác biệt này ảnh hưởng việc tiếp nhận và đóng công việc:
+These differences affect intake and closure:
 
-| Câu hỏi | Điều cần xác minh khi thiết lập |
+| Question | What to verify during setup |
 |---|---|
-| Owner cập nhật ở đâu? | Người chính có được biểu diễn đúng ở bản ghi đích không? |
-| Status nào là hoàn tất? | Mapping có chỉ đóng follow-up khi đạt tiêu chí của quy trình không? |
-| Có đủ field cần dùng? | Tiêu đề, mô tả, team và liên kết incident có đến đúng nơi không? |
-| Retry hoặc lỗi tích hợp được xử lý ra sao? | Có phát hiện bản ghi chưa tạo, bị trùng hoặc chưa đồng bộ không? |
-| Ai được sửa cấu hình? | Nguồn quản lý template và quy trình thay đổi có rõ không? |
+| Where are owners updated? | Is the primary owner accurately represented on the target record? |
+| Which status means done? | Does mapping close the follow-up only when workflow criteria are met? |
+| Are needed fields mapped? | Do title, description, team, and incident link land properly? |
+| How are retries or sync errors caught? | Are failed, duplicate, or out-of-sync records detected? |
+| Who edits config? | Is ownership of templates and change control clear? |
 
-Khi triển khai tích hợp, lấy một mục phù hợp để đối chiếu toàn bộ đường đi trong môi trường hoặc phạm vi được phép. Tạo thành công bản ghi đích chưa chứng minh mọi trường và chuyển trạng thái sẽ hoạt động đúng về sau. Thay đổi status ở mỗi đầu theo hướng hỗ trợ thực tế, đọc lại ở đầu còn lại và kiểm tra owner không bị mất.
+When setting up integrations, test one representative item end-to-end in a permitted environment or scope. Successfully creating a target record does not prove every field and state transition will behave right later. Flip status from supported ends, read back the other side, and confirm owner stays intact.
 
-### Team và assignee trong Work Management
+### Teams and assignees in Work Management
 
-Work Management là tên hiện tại của Case Management; một số API và thuật ngữ vẫn dùng `case`. Sản phẩm cung cấp status, priority, assignee và các thuộc tính như team, services, environments để tổ chức công việc. [Work Management](https://docs.datadoghq.com/incident_response/work_management/), [View and Manage Work Items](https://docs.datadoghq.com/incident_response/work_management/view_and_manage/)
+Work Management is the current name for Case Management; some APIs and terms still use `case`. It provides status, priority, assignee, and attributes like team, services, and environments to organize work. [Work Management](https://docs.datadoghq.com/incident_response/work_management/), [View and Manage Work Items](https://docs.datadoghq.com/incident_response/work_management/view_and_manage/)
 
-Với một work item của checkout, có thể giữ ngữ cảnh tương ứng:
+For a checkout work item, keep matching context:
 
 ```text
-Team: đội chịu trách nhiệm đã tiếp nhận
-Assignee: người chính của công việc
+Team: owning team that accepted
+Assignee: primary owner of the task
 Service: checkout-api
 Environment: prod
-Incident: liên kết tới hồ sơ gốc trong nội dung phù hợp
+Incident: link to original record in suitable field/body
 ```
 
-Khối trên mô tả thông tin cần có, không phải tên field chính xác của một API. Dùng các thuộc tính thực tế của project và đối chiếu cách template điền chúng.
+This block describes required information, not exact API field names. Use actual project attributes and verify how templates populate them.
 
-Đừng dùng assignee cá nhân làm nơi duy nhất thể hiện trách nhiệm dài hạn. Khi người đó chuyển đội hoặc nghỉ, team vẫn cần biết mục tiêu và tiếp tục phân công. Ngược lại, chỉ có tag team mà mục vẫn unassigned cũng chưa đủ nếu quy trình không có người triage rõ ràng.
+Never rely solely on an individual assignee for long-term accountability. If that person transfers or goes on leave, the team must still understand the goal and reassign. Conversely, tagging a team while leaving items unassigned is also inadequate without clear triage ownership.
 
-## 6. Ưu tiên theo rủi ro còn lại và giá trị thay đổi
+## 6. Prioritize by residual risk and change value
 
-Không phải mọi action item của một incident có cùng mức ưu tiên. Một thay đổi ngăn cơ chế lỗi lặp lại có thể cần làm sớm hơn một cải thiện cách trình bày dashboard, nhưng giá trị phụ thuộc dữ kiện của hệ thống cụ thể.
+Not every action item from an incident shares the same priority. A fix stopping a recurring failure mode may outrank polishing a dashboard layout, though real value depends on concrete system facts.
 
-Có thể đánh giá các chiều sau:
+Evaluate across these dimensions:
 
-| Chiều đánh giá | Câu hỏi |
+| Dimension | Question |
 |---|---|
-| Tác động | Nếu chưa làm, người dùng hoặc hoạt động nào có thể tiếp tục bị ảnh hưởng? |
-| Khả năng lặp lại | Cơ chế lỗi còn có thể xảy ra trong điều kiện hiện tại không? |
-| Mức phơi nhiễm | Có đang dựa vào biện pháp tạm hoặc hạn chế vận hành để tránh lỗi không? |
-| Hiệu quả kỳ vọng | Thay đổi giảm xác suất, phạm vi ảnh hưởng hay thời gian phát hiện/khắc phục như thế nào? |
-| Mức chắc chắn | Đã có đủ bằng chứng chọn giải pháp hay cần điều tra trước? |
-| Phụ thuộc và nguồn lực | Cần đội khác, dữ liệu, quyền hoặc nền tảng nào trước khi thực hiện? |
+| Impact | If left undone, which users or operations stay at risk? |
+| Recurrence likelihood | Can the failure mechanism still trigger under current conditions? |
+| Exposure | Are we relying on temporary workarounds or manual guardrails to avoid faults? |
+| Expected effect | How does the change cut probability, blast radius, or detection/recovery time? |
+| Certainty | Is there enough evidence for a solution, or is investigation needed first? |
+| Dependencies and resources | Which teams, data, permissions, or platform prerequisites exist? |
 
-Ghi lý do ưu tiên bằng các chiều có ý nghĩa thay vì chỉ ghi một nhãn. Severity của incident phản ánh mức nghiêm trọng của sự kiện đã được đánh giá; nó không tự quyết định mọi follow-up cùng một priority.
+Document priority rationale via meaningful dimensions rather than a bare label. Incident severity reflects the assessed seriousness of the past event; it does not automatically give every follow-up identical priority.
 
-Một task điều tra ngắn có thể cần đi trước task triển khai lớn để tránh sửa nhầm vấn đề. Nhưng đừng dùng nhãn “cần điều tra thêm” vô thời hạn cho rủi ro đã rõ và vẫn đang phơi nhiễm. Giao đầu ra, phạm vi và mốc quyết định cho chính công việc điều tra.
+A short investigation task may need to precede a large implementation task to prevent fixing the wrong problem. Never leave an obvious, exposed risk parked under "needs further investigation" indefinitely. Give the investigation itself a concrete deliverable, scope, and decision date.
 
-### Đặt hạn và mốc xem lại có ý nghĩa
+### Set meaningful due dates and review milestones
 
-Hạn hoàn thành cần được thống nhất với đội nhận dựa trên rủi ro, khả năng thực thi và phụ thuộc. Nếu chưa đủ dữ liệu để cam kết hoàn tất, đặt mốc xem lại hoặc mốc chốt phương án, ghi rõ đó không phải ngày triển khai xong.
+Target completion dates should be agreed upon with the receiving team based on risk, capacity, and dependencies. If data is insufficient to commit a finish date, set a review or solution-lock date and mark explicitly that it is not a deployment deadline.
 
-Một chuỗi mốc minh họa có thể là:
+An illustrative milestone chain:
 
 ```text
-Mốc 1: hoàn tất kiểm tra giả thuyết và chọn phương án.
-Mốc 2: triển khai trong phạm vi đã định, có kế hoạch kiểm chứng.
-Mốc 3: xác nhận bằng chứng hoàn tất và đóng công việc.
+Milestone 1: finish hypothesis testing and choose approach.
+Milestone 2: deploy in defined scope with verification plan.
+Milestone 3: confirm completion evidence and close item.
 ```
 
-Các mốc giúp thấy tiến độ thực chất. Dời hạn mà không ghi rào cản hoặc quyết định sẽ che mất việc công việc đang bị chặn. Nếu một thay đổi bị hoãn, cần người chịu trách nhiệm quyết định, lý do, rủi ro còn lại và thời điểm xem lại, thay vì chỉ giữ mục ở trạng thái mở mãi.
+Milestones expose real progress. Pushing deadlines silently hides blocked work. If delaying a change, record who approved the deferral, why, residual risk, and next review date instead of leaving items open forever.
 
-## 7. Đóng việc bằng bằng chứng phù hợp với mục tiêu
+## 7. Close items using evidence matching the goal
 
-Tiêu chí hoàn tất nên được thống nhất trước khi thực hiện, để người làm và người kiểm chứng có cùng cách hiểu. Nếu chỉ đặt “đã có PR”, công việc có thể được đóng khi code chưa chạy ở phạm vi cần bảo vệ. Nếu chỉ đặt “đã sửa runbook”, tài liệu có thể vẫn không giúp người khác thực hiện đúng.
+Completion criteria should be agreed upfront so implementer and verifier share the same bar. Setting "PR merged" lets items close before code runs in the protected environment. Setting "updated runbook" can still leave instructions nobody else can follow.
 
-Có thể tách bốn mốc:
+Four milestones can be separated:
 
-| Mốc | Điều được xác nhận |
+| Milestone | What is confirmed |
 |---|---|
-| Đã thực hiện thay đổi | Code, cấu hình hoặc tài liệu đã được cập nhật tại nguồn quản lý |
-| Đã đưa vào phạm vi cần dùng | Thay đổi đã đến môi trường, workload hoặc quy trình được yêu cầu |
-| Đã kiểm chứng | Có dữ liệu hoặc phép kiểm tra cho thấy kết quả đáp ứng tiêu chí |
-| Đã bàn giao | Owner vận hành biết cách dùng, theo dõi và duy trì kết quả |
+| Change authored | Code, config, or doc updated in managed source |
+| Reached target scope | Change deployed to required environment, workload, or process |
+| Verified | Data or test proves outcome meets criteria |
+| Handed over | Operational owners know how to use, monitor, and maintain it |
 
-Không phải mục nào cũng có đủ bốn mốc theo cùng cách. Một task điều tra có đầu ra là kết luận và quyết định; một thay đổi metric có đầu ra là telemetry hoạt động; một runbook có đầu ra là hướng dẫn sử dụng được. Chọn bằng chứng theo mục tiêu, thay vì dùng cùng một checklist cho mọi loại việc.
+Not every task hits all four milestones identically. An investigation outputs conclusions and decisions; a metric change outputs live telemetry; a runbook outputs usable instructions. Pick closing evidence to fit the goal rather than forcing one checklist onto every task type.
 
-### Ví dụ tiêu chí cho cải thiện telemetry
+### Example criteria for telemetry improvements
 
-Follow-up minh họa: “Bổ sung dữ liệu thời gian chờ pool của checkout production để phân biệt chờ trước query với thời gian thực thi query.”
+Illustrative follow-up: "Add production checkout pool wait timing data to distinguish pre-query wait from query execution time."
 
-Tiêu chí có thể gồm:
+Criteria could include:
 
-- Metric có định nghĩa và đơn vị rõ, phát từ đúng workload.
-- Dữ liệu nhận diện đúng `service:checkout-api`, `env:prod` và các chiều cần cho quyết định.
-- Có tình huống đã biết để đối chiếu rằng số đo phản ánh đúng phần chờ cần quan sát.
-- Dashboard hiển thị cùng ngữ cảnh thời gian với request/trace liên quan.
-- Có cách nhận biết metric không được phát, tránh hiểu phần trống thành giá trị tốt.
-- Runbook chỉ ra cách đọc dữ liệu và giới hạn của phép đo.
+- Metric has explicit definition and unit, emitted from the right workload.
+- Data accurately identifies `service:checkout-api`, `env:prod`, and decision-critical dimensions.
+- A known scenario cross-checks that readings reflect the intended wait behavior.
+- Dashboard displays it in matching time context alongside related requests/traces.
+- There is a way to detect missing emission rather than misreading gaps as healthy zero.
+- Runbook explains how to read the metric and its measurement limits.
 
-Đây là tiêu chí minh họa, không phải metric tích hợp sẵn hoặc ràng buộc bắt buộc của Datadog. Khi triển khai thật, chọn loại metric và dimension phù hợp với dữ liệu. Không thêm mã request hoặc user ID làm tag chỉ để “đủ chi tiết”; giữ định danh tương quan ở nguồn chi tiết phù hợp.
+These are illustrative criteria, not built-in Datadog metrics or mandatory constraints. In production, choose metric types and dimensions suited to data. Never put request IDs or user IDs into metric tags just for "granularity"; keep correlation IDs in detailed log/trace sources.
 
-Bằng chứng đóng việc có thể là thay đổi tại repository, cấu hình đã áp dụng, graph có khoảng thời gian và query xác định, cùng ghi chú đối chiếu với tình huống đã biết. Một ảnh chart có đường dữ liệu chưa tự chứng minh phép đo đúng ý nghĩa.
+Closing evidence can include repository diffs, applied configs, graphs with fixed timeframes and queries, plus notes validating against a known scenario. A screenshot of a plotted line alone does not prove the measurement means the right thing.
 
-### Ví dụ tiêu chí cho monitor và runbook
+### Example criteria for monitors and runbooks
 
-Nếu mục tiêu là monitor phát hiện đúng tình huống, cần kiểm tra điều kiện, scope, nhóm, dữ liệu thiếu và hành vi phục hồi theo định nghĩa. Nếu mục tiêu còn bao gồm thông báo tới người trực, kiểm tra đường định tuyến tương ứng trong phạm vi thử nghiệm đã thống nhất. Chỉ thấy monitor xuất hiện trên service page chưa đáp ứng toàn bộ mục tiêu.
+If the goal is a monitor catching a specific failure, check condition, scope, grouping, missing data, and recovery behavior per definition. If the goal includes paging on-call, test the routing path in an agreed test scope. Merely seeing a monitor listed on a service page does not satisfy the full goal.
 
-Nếu mục tiêu là runbook giúp người khác giảm ảnh hưởng, nhờ người chưa trực tiếp viết tài liệu đọc và thực hiện đối chiếu trong phạm vi phù hợp. Họ cần tìm được dữ liệu, hiểu điều kiện áp dụng, biết lúc nào dừng và biết cách xác minh kết quả. Ghi những điểm chưa rõ thành việc sửa cụ thể.
+If the goal is a runbook helping others mitigate impact, have someone who did not write it read and dry-run it in a suitable scope. They should locate data, understand applicability, know stop conditions, and verify outcomes. Turn unclear spots into concrete doc fixes.
 
-### PR merge là một bằng chứng, không phải mọi loại kết quả
+### A merged PR is one piece of evidence, not every outcome
 
-Một PR merge chứng minh thay đổi đã được đưa vào nhánh đích theo quy trình repository. Nó không tự chứng minh ứng dụng đã phát hành, metric đã đến Datadog hoặc tác động mong muốn đã có. Trong mục đóng việc, nói rõ phần nào đã xác minh và phần nào cần công việc tiếp nối.
+A merged PR proves code landed in the target branch per repository rules. It does not prove the app released, metrics reached Datadog, or intended behavior took effect. In closing notes, clarify what was verified and what follow-on steps remain.
 
-Nếu phạm vi được thu hẹp hoặc giải pháp bị thay thế, ghi quyết định và lý do. Không dùng trạng thái Done để che việc mục tiêu ban đầu chưa đạt; liên kết mục thay thế nếu rủi ro vẫn cần được theo dõi.
+If scope narrowed or another solution replaced the plan, note the decision and reason. Never use Done status to mask an unmet original goal; link the replacement item if the underlying risk remains tracked.
 
-## 8. Ví dụ một bộ hành động sau sự cố checkout
+## 8. Example post-checkout-outage action set
 
-Giả sử đội ứng phó xác nhận có thời gian chờ trước query và thiếu dữ liệu trực tiếp để điều tra nhanh. Biện pháp tạm đã giúp phục hồi, nhưng nguyên nhân kỹ thuật cuối cùng vẫn cần hoàn thiện bằng chứng. Có thể tổ chức bộ công việc như sau:
+Suppose responders confirmed pre-query waits and lacked direct data for fast triage. A temporary measure restored service, yet final technical cause still needs conclusive evidence. The work can organize as follows:
 
-| Mã minh họa | Kết quả cần đạt | Đội chịu trách nhiệm | Người chính | Phụ thuộc hoặc bằng chứng đóng |
+| Illustrative ID | Target outcome | Owning team | Primary | Dependency or closing evidence |
 |---|---|---|---|---|
-| F01 | Kết luận về đường giữ tài nguyên và giới hạn của kết luận | Đội checkout | Linh | Dựa trên trace/log và kiểm tra có thể lặp lại trong phạm vi phù hợp |
-| F02 | Sửa cơ chế đã được F01 xác nhận | Đội checkout | Minh | Chờ kết luận F01; có bằng chứng thay đổi và kiểm chứng kết quả |
-| F03 | Metric chờ pool có scope và đơn vị đúng | Đội checkout, phối hợp nền tảng | Phúc | Dữ liệu đến Datadog, đối chiếu được với tình huống đã biết |
-| F04 | Runbook có bước đọc dữ liệu và kiểm tra phục hồi | Đội vận hành checkout | Trang | Cần thông tin F03; người khác đọc và dùng được các bước |
-| F05 | Quyết định duy trì hoặc gỡ biện pháp tạm | Đội chịu trách nhiệm runtime | Nam | Có dữ liệu về khả năng vận hành bền vững và kết quả xác minh |
+| F01 | Conclusion on resource-holding path and limits | Checkout team | Linh | Based on traces/logs and repeatable check in right scope |
+| F02 | Fix mechanism confirmed by F01 | Checkout team | Minh | Waits on F01 conclusion; needs change and verification evidence |
+| F03 | Pool wait metric with right scope and unit | Checkout team, with platform | Phuc | Data reaches Datadog, validated against known scenario |
+| F04 | Runbook with data reading and recovery checks | Checkout ops | Trang | Needs F03 info; another responder can read and execute steps |
+| F05 | Decision to keep or remove temporary measure | Runtime owning team | Nam | Sustainable capacity data and verification outcomes |
 
-Các mã chỉ phục vụ ví dụ; dùng ID thực của công cụ quản lý công việc khi áp dụng. Không phải đội nào hỗ trợ cũng cần được ghi như đồng sở hữu của mọi mục. Mỗi mục cần một đầu mối chốt kết quả và những nhóm phối hợp theo đúng phần việc.
+Codes are illustrative only; use real IDs from your tracker in practice. Not every assisting team needs co-ownership on every item. Each task needs one accountable lead driving closure alongside collaborating groups on defined pieces.
 
-### Không để phụ thuộc biến thành chờ đợi không có người quản lý
+### Do not let dependencies turn into unmanaged waiting
 
-F02 phụ thuộc F01, nhưng Minh vẫn có thể chuẩn bị phạm vi và cách kiểm chứng khi có đủ dữ liệu phù hợp. F04 có thể ghi khung tài liệu trước rồi bổ sung đường đọc metric sau F03. Trạng thái phụ thuộc nên chỉ ra việc nào đang chặn và ai sẽ báo khi nó được gỡ.
+F02 depends on F01, yet Minh can still prep scope and verification plans once data allows. F04 can draft doc structure first, then plug in metric paths after F03. Dependency status should mark what blocks whom and who notifies when unblocked.
 
-Nếu F01 không xác nhận giả thuyết ban đầu, không triển khai F02 theo quán tính. Đội xem lại bằng chứng, chọn phương án mới và cập nhật mục tiêu. Việc ghi rõ phụ thuộc giữ được mối nối giữa kết luận điều tra và thay đổi được làm.
+If F01 refutes the initial hypothesis, do not implement F02 out of inertia. Review evidence, choose a new path, and update task goals. Explicit dependencies keep the link intact between investigation findings and deployed fixes.
 
-### Bàn giao sau khi incident resolved
+### Handoff after incident resolves
 
-Trước khi kết thúc giai đoạn phối hợp khẩn cấp, xác nhận:
+Before wrapping up urgent coordination, confirm:
 
 ```text
-Mỗi follow-up có người/đội đã tiếp nhận.
-Các việc còn chưa rõ đã có đầu ra điều tra và mốc xem lại.
-Biện pháp tạm còn hiệu lực đã có owner và điểm quyết định tiếp.
-Đường từ incident sang nơi theo dõi chính đã được đọc lại.
-Người nhận biết tiêu chí hoàn tất và bằng chứng phải giữ.
+Every follow-up has an accepted owner/team.
+Uncertain items have investigation outputs and review dates.
+Active temporary measures have owners and next decision points.
+Links from incident to primary tracker were verified.
+Recipients know completion criteria and required evidence.
 ```
 
-Không cần mọi mục xong mới có thể kết thúc ảnh hưởng người dùng nếu tác động đã hết theo bằng chứng. Nhưng những việc còn mở phải tiếp tục tồn tại trong quy trình công việc của đội, thay vì chỉ nằm trong trí nhớ của người từng làm IC.
+You do not need every item closed before closing customer impact if evidence shows impact ended. Yet open items must live inside active team workflows rather than staying in the former IC's memory.
 
-## 9. Duy trì một nhịp rà soát có quyết định
+## 9. Keep a decision-oriented review cadence
 
-Một danh sách action item chỉ hữu ích nếu có người xem lại những mục chưa hoàn tất. Tổ chức một nhịp phù hợp với rủi ro và lượng công việc, tập trung vào quyết định thay vì chỉ đọc lần lượt status.
+An action list only works if someone regularly reviews unfinished items. Set a cadence matched to risk and workload, focusing on decisions rather than reading statuses aloud.
 
-Với mỗi mục mở, hỏi:
+For each open item, ask:
 
-- Người chính và đội chịu trách nhiệm còn đúng và đã tiếp nhận không?
-- Có thay đổi hoặc kết quả kiểm tra nào từ lần cập nhật trước?
-- Mốc tiếp theo có còn khả thi, và việc nào đang chặn?
-- Rủi ro còn lại có khiến cần đổi ưu tiên hoặc biện pháp tạm không?
-- Tiêu chí hoàn tất có cần làm rõ khi có dữ kiện mới không?
+- Are primary owner and owning team still accurate and committed?
+- What changed or was tested since the last update?
+- Is the next milestone realistic, and what blocks it?
+- Does residual risk demand changing priority or temporary mitigations?
+- Do completion criteria need sharpening given new facts?
 
-Ghi kết quả rà soát ở nơi theo dõi chính: tiếp tục với mốc mới, gỡ trở ngại, chuyển đội đã đồng ý nhận, chia phạm vi hoặc thay bằng một mục khác. Không chỉ ghi “đang xử lý” lặp lại khi chưa có bước tiếp theo.
+Record review outcomes in the primary tracker: continue with updated date, clear blockers, transfer to an agreeing team, split scope, or replace with another item. Never repeat "in progress" without a concrete next step.
 
-Nếu người chính vắng hoặc chuyển đội, bàn giao nội dung, bằng chứng và mốc còn mở cho người nhận mới. Đổi assignee trên UI cần đi kèm tiếp nhận thực tế; nếu không, danh sách vẫn có tên nhưng công việc không có người giữ.
+If a primary owner leaves or switches teams, hand off context, evidence, and open milestones to a new recipient. Swapping assignees in the UI requires real acceptance; otherwise a name sits on the record while nobody holds the work.
 
-## 10. Đọc tiến độ cùng chất lượng và rủi ro còn lại
+## 10. Read progress alongside quality and residual risk
 
-Một bảng hoặc dashboard theo dõi có thể giúp nhìn các mục đang mở theo đội, người chính, ưu tiên và mốc cần xử lý. Work Management Analytics là một nguồn dữ liệu để tổng hợp thống kê công việc trong dashboard hoặc notebook nếu tổ chức dùng Work Management. [View and Manage Work Items](https://docs.datadoghq.com/incident_response/work_management/view_and_manage/)
+A tracking board or dashboard shows open items by team, owner, priority, and due milestone. Work Management Analytics can aggregate work statistics inside dashboards or notebooks when organizations use Work Management. [View and Manage Work Items](https://docs.datadoghq.com/incident_response/work_management/view_and_manage/)
 
-Bắt đầu từ những câu hỏi phục vụ quyết định:
+Start with decision-driving views:
 
-| Góc nhìn | Quyết định được hỗ trợ |
+| View | Decision supported |
 |---|---|
-| Mục chưa có người nhận | Ai cần triage hoặc tiếp nhận ngay? |
-| Mục quá mốc hoặc lâu không có tiến triển | Rào cản nào cần gỡ hoặc ưu tiên nào cần đổi? |
-| Việc đang dựa vào biện pháp tạm | Ai chịu trách nhiệm với rủi ro còn phơi nhiễm? |
-| Công việc bị chặn theo đội/phụ thuộc | Cần phối hợp ở đâu để không chỉ dời hạn? |
-| Mục hoàn tất có bằng chứng | Tiêu chí được đáp ứng thế nào, có thể kiểm tra lại không? |
-| Cơ chế lỗi lặp lại qua nhiều incident | Các hành động cũ đã làm đủ, đúng mục tiêu và có hiệu lực chưa? |
+| Unassigned items | Who needs to triage or accept right away? |
+| Overdue or stale items | Which blocker needs clearing or priority needs shifting? |
+| Work relying on temporary measures | Who owns the ongoing exposed risk? |
+| Items blocked on teams/dependencies | Where is coordination needed instead of sliding dates? |
+| Closed items with evidence | How were criteria met, and can it be audited? |
+| Mechanisms recurring across incidents | Were prior actions sufficient, targeted, and effective? |
 
-Đừng chỉ tối ưu số task đóng. Chín mục sửa câu chữ và một mục kỹ thuật lớn chưa xong không tương đương với việc đã giảm 90% rủi ro. Số lượng, tuổi công việc và completion rate là tín hiệu quản lý; cần đọc cùng nội dung và mức phơi nhiễm.
+Do not optimize purely for closed task count. Nine copy-editing tasks closed while one major technical risk stays open does not mean 90% risk reduction. Volume, age, and completion rate are management signals; read them alongside content and risk exposure.
 
-### Phân biệt hoàn tất, thay thế và quyết định không thực hiện
+### Separate completed, superseded, and won't-do decisions
 
-Không phải đề xuất nào cũng cần được triển khai. Có thể sau điều tra, nó không còn phù hợp; hoặc một thay đổi lớn hơn đã đáp ứng cùng mục tiêu. Ghi kết quả theo đúng bản chất:
+Not every early proposal should be built. Investigation may prove it irrelevant, or a broader change may cover the same goal. Record the true outcome:
 
-- Hoàn tất: có bằng chứng đạt tiêu chí đã thống nhất.
-- Được thay thế hoặc trùng: dẫn tới mục đang giữ trách nhiệm và chỉ ra phần mục tiêu được bao phủ.
-- Quyết định không thực hiện hoặc hoãn: ghi lý do, người quyết định, rủi ro còn lại và mốc xem lại nếu cần.
+- Completed: evidence meets agreed criteria.
+- Superseded or duplicate: link the item retaining ownership and show what goal is covered.
+- Decided not to do or deferred: log reason, decision maker, residual risk, and review date if needed.
 
-Các nhãn trên mô tả kết quả quản lý công việc, không phải bộ status native mới của follow-up. Biểu diễn chúng bằng nội dung và trạng thái phù hợp với công cụ đang dùng. Tránh làm báo cáo khiến một việc không triển khai được hiểu thành một cải tiến đã có hiệu lực.
+These labels describe work-management outcomes, not new native follow-up statuses. Express them using content and states matching your active tool. Avoid reporting unimplemented items as effective improvements.
 
-### Kiểm tra tác dụng sau khi đã đóng
+### Check effectiveness after closure
 
-Bằng chứng kỹ thuật lúc đóng việc cho biết thay đổi đã đạt tiêu chí trong phạm vi được kiểm tra. Dữ liệu vận hành về sau giúp biết điều đó có tiếp tục hữu ích hay không. Ví dụ metric mới có còn được phát đúng sau rollout, runbook có được tìm thấy khi cần và cơ chế lỗi có còn xuất hiện trong những tình huống tương tự.
+Technical evidence at closure proves a change met criteria within tested scope. Ongoing operational data reveals whether it keeps helping later—whether new metrics stay emitted after rollouts, runbooks are found under pressure, and the failure mode stays absent in similar scenarios.
 
-Không có incident lặp lại trong một thời gian ngắn chưa tự chứng minh việc sửa thành công; có thể điều kiện gây lỗi chưa xuất hiện. Ngược lại, một sự cố tương tự xảy ra không có nghĩa mọi hành động trước đó vô ích: có thể phạm vi ảnh hưởng hoặc thời gian phát hiện đã giảm. So sánh bằng bằng chứng và cơ chế lỗi, thay vì chỉ đếm tên incident.
+No repeat incident over a short period does not prove a fix worked; triggering conditions may not have recurred. Conversely, a similar outage recurring does not make all prior work useless: blast radius or detection time may have dropped. Compare mechanisms and evidence rather than counting incident titles.
 
-Khi phát hiện hành động chưa có hiệu quả như mong muốn, liên kết dữ kiện mới với việc cũ và mở công việc cần thiết theo quy trình. Mục tiêu là học và điều chỉnh hệ thống, không giữ trạng thái Done bằng cách bỏ qua bằng chứng mới.
+When a closed action proves ineffective, link new facts to the old record and open necessary follow-on work per process. The goal is learning and tuning the system, not keeping Done green by ignoring new evidence.
 
-## 11. Những điểm dễ làm công việc sau sự cố bị bỏ quên
+## 11. Common traps that leave post-incident work abandoned
 
-| Cách làm | Vì sao không đủ | Cách giữ trách nhiệm rõ hơn |
+| Practice | Why it fails | Better way to keep ownership |
 |---|---|---|
-| Chỉ ghi trong đoạn cuối postmortem | Không nằm trong hàng đợi mà đội dùng hằng ngày | Tạo mục theo dõi có ID và liên kết hai chiều |
-| Gán cho “mọi người” | Không có đầu mối trả kết quả | Chọn đội chịu trách nhiệm và người chính đã nhận |
-| Tất cả cùng ưu tiên cao nhất | Không có cơ sở chọn việc làm trước | Ghi lý do và thứ tự theo rủi ro, phụ thuộc |
-| Tiêu đề chỉ nói “cải thiện”, “xem lại” | Không biết kết quả nào là đủ | Viết đầu ra và cách xác minh cụ thể |
-| Đóng khi PR merge | Có thể chưa tới môi trường hoặc chưa có hiệu lực | Đối chiếu với mục tiêu và bằng chứng triển khai/kiểm chứng |
-| Hai công cụ có trạng thái khác nhau | Không rõ đâu là tiến độ hiện hành | Chọn nguồn chính và kiểm tra mapping/hướng đồng bộ |
-| Chỉ dời hạn mỗi lần rà soát | Che mất trở ngại hoặc thay đổi ưu tiên | Ghi quyết định, owner gỡ chặn và mốc tiếp theo |
-| Sửa người thay vì sửa cơ chế | Khó bảo đảm lần sau hệ thống an toàn hơn | Nhắm vào thiết kế, khả năng phát hiện và quy trình có thể thực hiện |
+| Writing actions only at bottom of postmortem | Lives outside daily team queues | Create tracked items with IDs and two-way links |
+| Assigning to "everyone" | Nobody owns reporting results | Pick an owning team and confirmed individual lead |
+| Marking everything top priority | No basis to sequence work | Give rationale and order by risk and dependencies |
+| Vague titles like "improve" or "review" | Unclear what result suffices | State concrete deliverable and verification method |
+| Closing on PR merge | May not have deployed or taken effect | Verify against goal and deployment/check evidence |
+| Two tools showing different statuses | Unclear what current progress is | Pick one source of truth and audit sync mappings |
+| Simply pushing dates every review | Masks blockers or priority shifts | Record decision, unblock owner, and next milestone |
+| Fixing people instead of mechanisms | Fails to make system safer next time | Target design, detection, and executable workflows |
 
-Những hành động rõ và có bằng chứng giúp kết quả học từ incident đi vào hệ thống. Chủ sở hữu không chỉ là tên trên bản ghi: đội phải tiếp nhận phạm vi, người chính phải giữ bước tiếp theo và người kiểm chứng phải đọc được kết quả.
+Clear, evidence-backed actions turn incident lessons into lasting system improvements. Ownership is more than a name on a ticket: the team commits to the scope, the primary owner drives next steps, and a verifier checks real outcomes.
 
-Khi bàn giao hồ sơ sau sự cố, người nhận cần tìm được mỗi mục tiêu ở đâu, ai đang giữ việc, điều gì còn chặn và bằng chứng nào sẽ đủ để đóng. Chuỗi từ incident tới hành động, từ hành động tới đội và từ thay đổi tới kết quả quan sát được là nền tảng để cải thiện độ tin cậy qua từng sự cố.
+When handing off post-incident records, recipients must easily see where each goal lives, who owns it, what blocks it, and what evidence closes it. The chain from incident to action, action to team, and change to observed result is how reliability improves incident by incident.

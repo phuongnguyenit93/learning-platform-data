@@ -1,191 +1,191 @@
-# Phân biệt instrumentation tự động và thủ công
+# Distinguishing Automatic and Manual Instrumentation
 
-Một trace có thể cho thấy API gọi cơ sở dữ liệu trong 200 ms nhưng chưa giải thích thời gian còn lại dùng để kiểm tra đơn hàng, tính ưu đãi hay chờ một bước nội bộ. Instrumentation tự động thường cung cấp những ranh giới kỹ thuật quen thuộc. Instrumentation thủ công bổ sung các thao tác có ý nghĩa với ứng dụng mà công cụ chưa thể tự suy ra.
+A trace may show that an API called a database in 200 ms, yet fail to explain whether the remaining time was spent validating an order, calculating discounts, or waiting on an internal step. Automatic instrumentation typically provides familiar technical boundaries. Manual instrumentation adds application-meaningful operations that tools cannot infer on their own.
 
-Hai cách bổ sung cho nhau. Chọn đúng phạm vi giúp trace đủ rõ để điều tra lỗi và độ trễ, đồng thời tránh tạo quá nhiều spans, lặp cùng một thao tác hoặc ghi dữ liệu nhạy cảm.
+The two approaches complement each other. Choosing the right scope keeps traces clear enough to investigate errors and latency while avoiding creating too many spans, duplicating the same operation, or recording sensitive data.
 
-Bài học dùng Datadog APM và ứng dụng backend để minh họa. Cách khởi tạo, tên API cùng phạm vi hỗ trợ phụ thuộc ngôn ngữ, tracer, framework và phiên bản. Những đoạn mã có nhãn mã giả thể hiện vòng đời thao tác, không phải API có thể chép nguyên để chạy.
+This lesson uses Datadog APM and a backend application for illustration. Initialization methods, API names, and support coverage depend on language, tracer, framework, and version. Code snippets labeled pseudocode illustrate operation lifecycle, not runnable APIs to copy verbatim.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích instrumentation tạo dữ liệu gì và khác Agent thu nhận traces ra sao.
-- Phân biệt tự động tích hợp tracer với tự động quan sát thao tác.
-- Chọn thao tác nên giữ tự động và thao tác cần bổ sung thủ công.
-- Thiết kế ranh giới, tên, thuộc tính và vòng đời span.
-- Giữ đúng context ở luồng đồng bộ và bất đồng bộ.
-- Tránh duplicate spans khi dùng nhiều cơ chế instrumentation.
-- Kiểm tra trace thực tế cùng overhead, dữ liệu và các chính sách thu thập.
+- Explain what data instrumentation produces and how it differs from the Agent receiving traces.
+- Distinguish automatically deploying a tracer from automatically observing operations.
+- Choose which operations to keep automatic and which require manual additions.
+- Design span boundaries, names, attributes, and lifecycles.
+- Maintain proper context across synchronous and asynchronous flows.
+- Avoid duplicate spans when combining multiple instrumentation mechanisms.
+- Verify real traces along with overhead, data content, and collection policies.
 
-Bạn nên biết một trace gồm nhiều span có quan hệ, còn một request có thể đi qua nhiều dịch vụ. Không cần sửa ứng dụng production để làm bài tập.
+You should know that a trace consists of multiple related spans and a request may cross multiple services. You do not need to modify production applications to do the exercises.
 
-## 2. Instrumentation là gì?
+## 2. What Is Instrumentation?
 
-Instrumentation là việc gắn cơ chế quan sát vào hoạt động ứng dụng để tạo dữ liệu telemetry. Trong phạm vi tracing, nó ghi nhận các thao tác bằng span, gồm những thông tin như:
+Instrumentation is attaching an observation mechanism to application execution to generate telemetry data. Within tracing scope, it records operations as spans containing information such as:
 
-- Thời điểm bắt đầu và kết thúc.
-- Danh tính service cùng ngữ cảnh môi trường, phiên bản.
-- Loại thao tác và resource theo mô hình instrumentation.
-- Quan hệ với span khác.
-- Thuộc tính, trạng thái lỗi hoặc thông tin liên quan theo cách được hỗ trợ.
+- Start and end timestamps.
+- Service identity along with environment and version context.
+- Operation type and resource per the instrumentation model.
+- Relationships to other spans.
+- Attributes, error status, or related details as supported.
 
-Có thể nhìn đường dữ liệu:
+You can view the data path:
 
 ```mermaid
 flowchart LR
-    A[Công việc ứng dụng] --> B[Instrumentation tạo và kết thúc spans]
-    B --> C[Tracer / SDK xử lý và xuất dữ liệu]
-    C --> D[Agent hoặc bộ thu nhận theo triển khai]
+    A[Application work] --> B[Instrumentation creates and finishes spans]
+    B --> C[Tracer / SDK processes and exports data]
+    C --> D[Agent or receiver per deployment]
     D --> E[Datadog APM]
 ```
 
-Agent có đầu vào APM đang chạy không tự biết mọi hàm nội bộ ứng dụng đã làm gì. Nếu thao tác chưa được instrument ở nguồn hoặc qua cơ chế quan sát phù hợp, Agent không thể tự khôi phục toàn bộ cấu trúc từ một request đã hoàn tất.
+An Agent with a running APM intake does not automatically know what every internal application function did. If an operation is not instrumented at the source or through a suitable observation mechanism, the Agent cannot reconstruct the entire structure from a completed request.
 
-### Trace không mặc nhiên ghi mọi thứ
+### Traces do not record everything by default
 
-Chỉ phần được instrument, được xuất và được giữ theo chính sách mới có thể được tìm. Sampling, xử lý dữ liệu và thời gian lưu còn ảnh hưởng tập trace nhìn thấy.
+Only what is instrumented, exported, and retained according to policy can be queried. Sampling, data processing, and retention periods also affect the visible trace set.
 
-Không thấy một span chưa đủ để kết luận thao tác chưa xảy ra. Cần xác định nó có nằm trong phạm vi instrumentation và đường dữ liệu đã được kiểm tra không.
+Not seeing a span is not enough to conclude an operation did not occur. You need to verify whether it falls within instrumentation coverage and whether the data pipeline has been checked.
 
-## 3. Instrumentation tự động hoạt động ở ranh giới được hỗ trợ
+## 3. Automatic Instrumentation Operates at Supported Boundaries
 
-Instrumentation tự động dùng cơ chế tracer hoặc integration để quan sát những thư viện, framework và thao tác đã được hỗ trợ. Tùy ngôn ngữ, nó có thể tham gia lúc khởi động runtime, nạp mã hoặc qua một cách tích hợp cụ thể.
+Automatic instrumentation uses tracer mechanisms or integrations to observe supported libraries, frameworks, and operations. Depending on the language, it may hook in at runtime startup, code loading, or through a specific integration mechanism.
 
-Các ranh giới thường cần kiểm tra hỗ trợ gồm:
+Boundaries commonly checked for support include:
 
-| Ranh giới kỹ thuật | Loại thông tin có thể có theo integration |
+| Technical Boundary | Information Potentially Available via Integration |
 | --- | --- |
-| HTTP server | Thao tác nhận và xử lý request |
-| HTTP client | Lời gọi dịch vụ phụ thuộc |
-| Database client | Thao tác truy vấn theo khả năng instrumentation |
-| Messaging client | Gửi hoặc nhận công việc theo mô hình hỗ trợ |
-| Cache client | Thao tác với cache |
+| HTTP server | Operations receiving and handling requests |
+| HTTP client | Calls to dependent services |
+| Database client | Query operations per instrumentation capabilities |
+| Messaging client | Sending or receiving work per supported model |
+| Cache client | Operations against cache |
 
-Bảng không cam kết mọi thư viện trong các nhóm này đều được hỗ trợ. Cần đối chiếu tên thư viện, phiên bản và cách sử dụng thực tế.
+This table does not guarantee every library in these categories is supported. You must verify the library name, version, and actual usage pattern.
 
-### Giá trị của tự động
+### Value of automatic instrumentation
 
-- Tạo một baseline quan sát với ít sửa mã nghiệp vụ hơn.
-- Dùng quy tắc tương đối nhất quán cho các thư viện được hỗ trợ.
-- Có thể xử lý context propagation ở những ranh giới tương thích.
-- Giúp bắt đầu từ HTTP, phụ thuộc và những thao tác phổ biến.
+- Creates an observability baseline with less business code modification.
+- Applies relatively consistent conventions across supported libraries.
+- Can handle context propagation at compatible boundaries.
+- Helps start from HTTP, dependencies, and common operations.
 
-### Giới hạn
+### Limitations
 
-Công cụ chưa chắc biết một đoạn mã là “tính ưu đãi cho đơn hàng” hay “kiểm tra hạn mức”. Một thư viện không được hỗ trợ, một cách gọi đặc biệt hoặc một ranh giới bất đồng bộ có thể chưa có span hay chưa truyền context đúng.
+Tools may not know whether a piece of code is "calculate order discount" or "check quota." An unsupported library, an unconventional call pattern, or an asynchronous boundary may lack spans or fail to propagate context properly.
 
-Tự động có nghĩa dựa trên những quy tắc instrumentation sẵn có, không có nghĩa bao phủ mọi dòng mã.
+Automatic means based on built-in instrumentation rules, not covering every line of code.
 
-## 4. Tự động triển khai không đồng nghĩa tự động instrument mọi công việc
+## 4. Automatic Deployment Does Not Mean Automatic Instrumentation of All Work
 
-Có thể có cơ chế tự đưa tracer hoặc cấu hình vào workload. Đó là cách phân phối instrumentation, khác câu hỏi thư viện và thao tác nào được quan sát.
+There may be a mechanism to automatically inject a tracer or configuration into workloads. That is how instrumentation is distributed, which is different from which libraries and operations are observed.
 
-Ví dụ các lớp cần tách:
+Example of layers to separate:
 
 ```text
-Triển khai tracer:
-Làm sao tracer được nạp vào tiến trình?
+Tracer deployment:
+How is the tracer loaded into the process?
 
-Instrumentation hỗ trợ:
-Những framework, thư viện và thao tác nào được tạo span?
+Supported instrumentation:
+Which frameworks, libraries, and operations produce spans?
 
-Dữ liệu cuối:
-Những span nào được xuất, tiếp nhận và giữ lại?
+Final data:
+Which spans are exported, ingested, and retained?
 ```
 
-Một tiến trình có tracer được nạp chưa chứng minh mọi dependency đã có span. Một pod có metadata chuẩn cũng chưa chứng minh tracer đã vào đúng container ứng dụng.
+A process with a loaded tracer does not prove every dependency produces spans. A pod with standard metadata also does not prove the tracer entered the right application container.
 
-### Ví dụ JVM
+### JVM example
 
-Trong một mô hình Java được hỗ trợ, tracer có thể được nạp bằng tùy chọn JVM:
+In a supported Java model, the tracer can be loaded via a JVM option:
 
 ```text
 -javaagent:/path/to/dd-java-agent.jar
 ```
 
-Đường dẫn là minh họa. JVM phải nhận tùy chọn đúng lúc và JAR phải tương thích với môi trường. Những integration tự động sau đó vẫn cần được kiểm tra với framework và thư viện thực tế.
+The path is illustrative. The JVM must receive the option at the right time and the JAR must be compatible with the environment. Subsequent automatic integrations still need to be verified against actual frameworks and libraries.
 
-Một cơ chế attach hoặc cấu hình lúc chạy, nếu có, có điều kiện riêng. Không giả định mọi phiên bản runtime cho cùng hành vi như khởi tạo từ đầu.
+An attach mechanism or runtime configuration, if available, has its own conditions. Do not assume every runtime version behaves identically to startup initialization.
 
-## 5. Instrumentation thủ công bổ sung ngữ nghĩa ứng dụng
+## 5. Manual Instrumentation Adds Application Semantics
 
-Instrumentation thủ công dùng API, annotation hoặc cơ chế cấu hình được hỗ trợ để đánh dấu một thao tác cụ thể. Nó có thể gồm:
+Manual instrumentation uses supported APIs, annotations, or configuration mechanisms to mark a specific operation. It can include:
 
-- Tạo span cho một bước nghiệp vụ có ranh giới rõ.
-- Bổ sung thuộc tính cần điều tra lên span hiện có.
-- Ghi nhận exception hoặc trạng thái lỗi phù hợp.
-- Truyền hoặc nối context qua ranh giới chưa được hỗ trợ tự động.
-- Điều chỉnh tên theo cơ chế và hợp đồng được tracer hỗ trợ.
+- Creating a span for a business step with clear boundaries.
+- Adding attributes needed for investigation onto an existing span.
+- Recording exceptions or error status appropriately.
+- Propagating or linking context across boundaries not automatically supported.
+- Adjusting names using tracer-supported mechanisms and contracts.
 
-Không phải mọi bổ sung thủ công đều cần một span mới. Nếu chỉ cần một thuộc tính kết quả trên thao tác HTTP đã có, bổ sung vào span phù hợp có thể rõ hơn tạo một span cực ngắn chỉ chứa thuộc tính đó.
+Not every manual addition needs a new span. If you only need an outcome attribute on an existing HTTP operation, adding it to the appropriate span can be clearer than creating a tiny span solely to hold that attribute.
 
-### Khi đáng bổ sung span
+### When it is worth adding a span
 
-Một thao tác thường có giá trị nếu:
+An operation is usually valuable to instrument if it:
 
-- Chiếm thời gian đáng kể cần tách khỏi handler tổng.
-- Có lỗi hoặc trạng thái riêng cần kiểm tra.
-- Là một giai đoạn nghiệp vụ ổn định.
-- Giúp phân biệt những giả thuyết đang cạnh tranh.
-- Có ranh giới bắt đầu và kết thúc xác định được.
+- Consumes significant time that needs to be separated from the overall handler.
+- Has distinct errors or states that need inspection.
+- Represents a stable business phase.
+- Helps distinguish competing hypotheses.
+- Has definable start and end boundaries.
 
-Ví dụ `validate-order`, `calculate-discount`, `reserve-stock` có thể hữu ích. Không nhất thiết instrument từng phép cộng, getter hoặc vòng lặp chỉ vì có thể.
+For example, `validate-order`, `calculate-discount`, and `reserve-stock` can be useful. It is not necessary to instrument every addition, getter, or loop just because it is possible.
 
-## 6. Hai cách nhìn trên cùng một request checkout
+## 6. Two Views of the Same Checkout Request
 
-Baseline tự động minh họa:
+Illustrative automatic baseline:
 
 ```text
 checkout-api: HTTP request
-├─ database client: đọc giỏ hàng
-├─ HTTP client: gọi thanh toán
-└─ database client: lưu đơn hàng
+├─ database client: read cart
+├─ HTTP client: call payment
+└─ database client: save order
 ```
 
-Sau khi bổ sung những bước thủ công có mục đích:
+After adding purposeful manual steps:
 
 ```text
 checkout-api: HTTP request
 ├─ validate-order
-│  └─ database client: đọc giỏ hàng
+│  └─ database client: read cart
 ├─ calculate-discount
 ├─ charge-payment
-│  └─ HTTP client: gọi thanh toán
+│  └─ HTTP client: call payment
 └─ persist-order
-   └─ database client: lưu đơn hàng
+   └─ database client: save order
 ```
 
-Đây là mô hình ngữ nghĩa, không phải tên operation mặc định của một tracer cụ thể.
+This is a semantic model, not the default operation names of a specific tracer.
 
-Các span tự động của database hoặc HTTP client vẫn có giá trị. Span thủ công biểu diễn giai đoạn rộng hơn khi thực sự cần góc nhìn đó.
+Automatic spans for database or HTTP clients remain valuable. Manual spans represent broader phases when that perspective is genuinely needed.
 
-### Span lồng nhau không phải thời gian độc lập để cộng
+### Nested spans are not independent durations to sum
 
-Nếu `charge-payment` bao gồm lời gọi HTTP, cộng thời lượng cả span cha và con sẽ tính phần thời gian đó nhiều lần.
+If `charge-payment` encloses the HTTP call, summing the durations of both the parent and child spans counts that time multiple times.
 
-Một span cha dài hơn span con có thể chứa xử lý, chờ hoặc các khoảng chưa được instrument. Chênh lệch không tự chứng minh một nguyên nhân cụ thể; cần hiểu ranh giới cùng dữ liệu bổ sung.
+A parent span longer than its child spans may contain processing, waiting, or uninstrumented gaps. The difference does not by itself prove a specific cause; boundaries and supplemental data must be understood.
 
-## 7. So sánh trách nhiệm và đánh đổi
+## 7. Comparing Responsibilities and Trade-offs
 
-| Khía cạnh | Tự động | Thủ công |
+| Aspect | Automatic | Manual |
 | --- | --- | --- |
-| Nguồn quy tắc | Tracer và integrations được hỗ trợ | Thiết kế của ứng dụng trên API/cơ chế hỗ trợ |
-| Mức sửa mã | Có thể ít ở baseline, tùy cách tích hợp | Thường cần sửa mã hoặc cấu hình thao tác |
-| Ngữ nghĩa | Ranh giới kỹ thuật phổ biến | Bước nghiệp vụ hoặc phần còn thiếu |
-| Context | Có thể tự xử lý ở ranh giới hỗ trợ | Người triển khai phải giữ đúng ở phần bổ sung |
-| Vòng đời span | Do integration quản lý theo hành vi được hỗ trợ | Phải bảo đảm bắt đầu, kết thúc và scope đúng |
-| Bảo trì | Kiểm tra tương thích và thay đổi tracer | Kiểm tra khi mã cùng workflow đổi |
-| Rủi ro dữ liệu | Thuộc tính tự động cần được đánh giá | Có thể vô tình thêm ID hoặc payload không phù hợp |
-| Overhead | Phụ thuộc workload và cấu hình | Có thể tăng nhanh nếu chọn phạm vi quá chi tiết |
+| Rule source | Tracer and supported integrations | Application design built on supported APIs/mechanisms |
+| Code changes | Potentially minimal at baseline, depending on integration | Usually requires code changes or operation configuration |
+| Semantics | Common technical boundaries | Business steps or missing gaps |
+| Context | May be handled automatically at supported boundaries | Implementer must maintain it properly in added sections |
+| Span lifecycle | Managed by integration per supported behavior | Must ensure proper start, end, and scope |
+| Maintenance | Check compatibility and tracer changes | Check when code and workflows change |
+| Data risk | Automatic attributes must be evaluated | Can accidentally add inappropriate IDs or payloads |
+| Overhead | Depends on workload and configuration | Can grow rapidly if scope is overly granular |
 
-Không có một tỷ lệ overhead chung cho mọi ứng dụng hoặc một cách luôn tốt hơn. Chọn baseline tự động rồi bổ sung có mục đích là một quy trình thường dễ kiểm chứng, nhưng ứng dụng cụ thể vẫn cần đánh giá riêng.
+There is no single overhead percentage true for every application or one approach that is always better. Choosing an automatic baseline and then adding targeted manual instrumentation is an easily verifiable workflow, though specific applications still need individual evaluation.
 
-## 8. Thiết kế vòng đời span đồng bộ
+## 8. Designing a Synchronous Span Lifecycle
 
-Một span thủ công thường cần được tạo trong ngữ cảnh request đang xử lý, hoạt động trong scope phù hợp và kết thúc dù thành công hay lỗi.
+A manual span typically needs to be created within the active request context, operate in the proper scope, and finish whether execution succeeds or fails.
 
-Mã giả sau mô tả ý định, không phải API Datadog hoặc OpenTelemetry có thể chạy nguyên dạng:
+The following pseudocode illustrates intent, not a runnable Datadog or OpenTelemetry API:
 
 ```text
 function calculateDiscount(order):
@@ -209,41 +209,41 @@ function calculateDiscount(order):
         span.end()
 ```
 
-### Những trách nhiệm được minh họa
+### Responsibilities illustrated
 
-- Span có quan hệ với context hiện tại, không tự tạo một trace tách rời khi mục tiêu là bước con.
-- Chỉ giữ thuộc tính nhóm quy tắc hữu hạn, không đưa toàn bộ đơn hàng vào span.
-- Exception tiếp tục được xử lý theo hành vi ứng dụng, không bị instrumentation nuốt mất.
-- Scope được đóng để không rò ngữ cảnh sang công việc khác.
-- Span được kết thúc theo cơ chế API ngay cả khi có lỗi.
+- The span relates to the current context rather than creating a separate trace when intended as a child step.
+- Only bounded rule-group attributes are kept rather than placing the entire order on the span.
+- Exceptions continue to be handled per application behavior rather than being swallowed by instrumentation.
+- The scope is closed so context does not leak into other work.
+- The span is finished via the API mechanism even when an error occurs.
 
-Thứ tự thao tác và cấu trúc đóng tài nguyên phải theo API tracer thực tế. Dùng cơ chế scope hoặc tài nguyên của thư viện thay vì tự đặt một biến toàn cục để nhớ span hiện hành.
+Operation order and resource-closing constructs must follow the actual tracer API. Use the library's scope or resource mechanisms instead of storing the active span in a global variable.
 
-## 9. Annotation và tracing phương thức cũng là lựa chọn có phạm vi
+## 9. Annotations and Method Tracing Are Also Scoped Choices
 
-Một tracer có thể hỗ trợ annotation hoặc cấu hình tracing một phương thức. Cách này giúp đánh dấu ranh giới mà không phải viết đầy đủ mọi thao tác quản lý span.
+A tracer may support annotations or configuration to trace a method. This marks boundaries without writing full span-management boilerplate.
 
-Tuy nhiên, cần xác nhận:
+However, you must confirm:
 
-- Phương thức nào thực sự được instrument?
-- Tracer đã được nạp và annotation có được xử lý không?
-- Có tạo span mỗi lần gọi, kể cả trong vòng lặp lớn không?
-- Span có ngữ nghĩa HTTP, messaging hay chỉ là method span?
-- Phương thức trả kết quả bất đồng bộ thì span kết thúc lúc nào?
+- Which methods are actually instrumented?
+- Was the tracer loaded and are annotations processed?
+- Does it create a span on every call, even inside a large loop?
+- Does the span carry HTTP/messaging semantics or only a method span?
+- If the method returns an asynchronous result, when does the span end?
 
-Annotation không phải một chế độ tự hiểu mọi nghiệp vụ. Nó vẫn là lựa chọn instrumentation do người viết xác định và cần kiểm chứng vòng đời thực tế.
+Annotations are not a mode that automatically understands all business logic. They remain an instrumentation choice defined by the author and require verifying the actual lifecycle.
 
-### Cấu hình không sửa mã vẫn cần bảo trì
+### Code-free configuration still requires maintenance
 
-Tracing phương thức theo tên class hoặc method có thể mất hiệu lực khi refactor. Overload, proxy hoặc cách gọi cũng có thể ảnh hưởng tùy cơ chế.
+Method tracing by class or method name can break during refactoring. Overloads, proxies, or invocation patterns can also affect it depending on the mechanism.
 
-Ghi hợp đồng cùng phép thử đại diện. Đừng coi một danh sách tên phương thức là mãi đúng chỉ vì không nằm trong source code ứng dụng.
+Document the contract along with representative tests. Do not treat a list of method names as permanently accurate just because it lives outside application source code.
 
-## 10. Bất đồng bộ: kết thúc hàm chưa chắc công việc đã xong
+## 10. Asynchronous Work: Function Return Does Not Mean Work Is Done
 
-Một handler có thể gửi công việc tới executor rồi trả về một future. Nếu span kết thúc ngay khi hàm trả future, nó chỉ đo thời gian lên lịch, không phải thời gian xử lý hoàn tất.
+A handler may submit work to an executor and return a future. If a span ends as soon as the function returns the future, it only measures scheduling time, not completion time.
 
-Mã giả cho ý định quan sát công việc nền:
+Pseudocode illustrating intent for observing background work:
 
 ```text
 parentContext = captureContextAtSubmission()
@@ -262,84 +262,84 @@ submitAsync(function():
 )
 ```
 
-Đoạn này chưa mô tả đầy đủ hủy, timeout, submit thất bại hoặc mô hình future của một ngôn ngữ. Những đường đó phải được thiết kế theo API thực tế.
+This snippet does not fully describe cancellation, timeouts, submission failures, or a specific language's future model. Those paths must be designed according to the actual API.
 
-### Context không phải span dùng chung tùy ý
+### Context is not an arbitrarily shared span
 
-Capture và kích hoạt context cần dùng cơ chế hỗ trợ. Không tự lưu một active scope rồi chia sẻ cùng lúc cho nhiều thread nếu API không quy định như vậy.
+Capturing and activating context must use supported mechanisms. Do not save an active scope and share it concurrently across multiple threads unless the API specifies doing so.
 
-Nếu instrumentation tự động đã xử lý executor hoặc framework bất đồng bộ, bổ sung context thủ công không đúng có thể tạo quan hệ thừa hoặc sai. Kiểm tra baseline trước khi sửa.
+If automatic instrumentation already handles the executor or asynchronous framework, improper manual context additions can create redundant or wrong relationships. Check the baseline before editing.
 
-### Xác định quan hệ công việc
+### Define work relationships
 
-Một công việc tách rời, nhiều đầu vào hoặc xử lý lâu qua queue có thể cần mô hình quan hệ khác một span con đơn giản. Cơ chế liên kết và propagation phải theo tracer, protocol cùng mục tiêu quan sát.
+Decoupled work, multi-input tasks, or long-running queue processing may require a relationship model different from a simple child span. Linking and propagation mechanisms must align with the tracer, protocol, and observability goals.
 
-Không ép mọi job nhiều giờ thành một HTTP request kéo dài nếu ngữ nghĩa workflow không phù hợp.
+Do not force every multi-hour job into a single long-running HTTP request span if the workflow semantics do not fit.
 
-## 11. Propagation giữa dịch vụ là một điều kiện riêng
+## 11. Inter-Service Propagation Is a Separate Requirement
 
-Có span trong hai dịch vụ chưa đủ để chúng thuộc cùng một trace. Context cần được truyền qua ranh giới và được bên nhận diễn giải theo những format tương thích được cấu hình.
+Having spans in two services is not enough for them to belong to the same trace. Context must be transmitted across the boundary and interpreted by the receiver in configured compatible formats.
 
-Instrumentation tự động của HTTP hoặc messaging client/server có thể làm điều này trong những integration được hỗ trợ. Một client tùy chỉnh có thể cần bổ sung thủ công.
+Automatic instrumentation for HTTP or messaging clients/servers can handle this within supported integrations. A custom client may require manual additions.
 
-Cần kiểm tra:
+Check:
 
-- Bên gửi có inject context ở đúng chỗ không?
-- Bên nhận có extract và dùng đúng context không?
-- Có proxy hoặc middleware làm mất hay đổi metadata không?
-- Những format propagation có tương thích không?
-- Có khởi tạo một root span mới ngoài ý định không?
+- Does the sender inject context in the right place?
+- Does the receiver extract and use the right context?
+- Does any proxy or middleware strip or alter metadata?
+- Are propagation formats compatible?
+- Is a new root span unintentionally initialized?
 
-### Tránh sửa ID trực tiếp
+### Avoid editing IDs directly
 
-Không tự tạo hoặc đổi trace ID để ép hai tập dữ liệu trông như liên quan. Sử dụng API context được hỗ trợ và kiểm tra quan hệ trên một request lab có thể nhận diện.
+Do not invent or alter trace IDs to force two datasets to look related. Use supported context APIs and verify relationships on an identifiable lab request.
 
-Thông tin propagation từ bên ngoài cũng cần được xử lý theo mô hình tin cậy của hệ thống. Không nhét secret hoặc toàn bộ trạng thái người dùng vào metadata truyền ngữ cảnh.
+Incoming propagation info from external callers must also be handled according to the system's trust model. Do not stuff secrets or full user state into context-propagation metadata.
 
-## 12. Tránh span trùng khi kết hợp nhiều cơ chế
+## 12. Avoiding Duplicate Spans When Combining Mechanisms
 
-Một HTTP handler có thể đã được tracer instrument tự động. Nếu thêm một span thủ công cũng mang ý nghĩa toàn bộ HTTP request, trace có thể xuất hiện hai lớp gần giống nhau.
+An HTTP handler may already be automatically instrumented by the tracer. Adding a manual span that also represents the entire HTTP request can produce two nearly identical layers in the trace.
 
-Các trường hợp cần xem xét:
+Cases to watch for:
 
-- Tự động HTTP client và wrapper thủ công cùng biểu diễn một lần gọi.
-- Annotation cùng API tạo span trên cùng method.
-- Cấu hình tracing method trùng annotation đã có.
-- Nhiều agent hoặc SDK cùng hook một thư viện.
-- Hai bridge hoặc exporter cùng gửi một loại spans theo cấu hình chồng.
+- Automatic HTTP client and a manual wrapper representing the same call.
+- Annotations combined with manual span creation APIs on the same method.
+- Method tracing configuration overlapping existing annotations.
+- Multiple agents or SDKs hooking the same library.
+- Two bridges or exporters sending the same type of spans due to overlapping configuration.
 
-Không mặc định thêm một SDK khác sẽ chỉ bổ sung phần thiếu mà không trùng. Khả năng tương tác Datadog, OpenTelemetry hoặc bridge cần được thiết kế theo mô hình được hỗ trợ.
+Do not assume adding another SDK will only fill gaps without duplicating data. Interoperability between Datadog, OpenTelemetry, or bridges must be designed per supported models.
 
-### Span cha nghiệp vụ không nhất thiết là span trùng
+### A business parent span is not necessarily a duplicate span
 
-`charge-payment` có thể bao gồm chuẩn bị request, nhiều lần thử và xử lý kết quả. Span HTTP client bên trong đo một lần gọi cụ thể. Nếu hai ranh giới khác nhau và có mục đích, cả hai có thể có ích.
+`charge-payment` may include request preparation, multiple attempts, and result processing. The HTTP client span inside measures one specific call. If the two boundaries are distinct and purposeful, both can be useful.
 
-Điểm phân biệt là hợp đồng thời gian cùng câu hỏi điều tra, không chỉ việc duration gần giống.
+The distinction lies in the timing contract and investigation question, not simply whether their durations look similar.
 
-### Cách kiểm tra
+### How to verify
 
-Xem trace baseline, ghi các span đang có, rồi thêm một phần thủ công ở lab. So số lượng, quan hệ cha con, tên, duration và dữ liệu lỗi. Chỉ tắt instrumentation tự động theo phạm vi được hỗ trợ khi có lý do cùng bằng chứng rõ.
+Inspect the baseline trace, note existing spans, then add one manual piece in the lab. Compare counts, parent-child relationships, names, durations, and error data. Only disable automatic instrumentation within supported scopes when there is clear justification and evidence.
 
-## 13. Tên và thuộc tính cần ổn định
+## 13. Names and Attributes Must Be Stable
 
-Một thao tác thủ công nên có tên mô tả loại công việc, còn các thuộc tính mô tả ngữ cảnh cần dùng.
+A manual operation should have a name describing the type of work, while attributes describe usable context.
 
 ```text
-Tên hoặc resource có ý nghĩa:
+Meaningful names or resources:
 calculate-discount
 reserve-stock
 process-order-batch
 
-Tên dễ chia vụn dữ liệu:
+Names that fragment data:
 calculate-discount-for-user-123
 reserve-order-987654
 ```
 
-Service nên ổn định qua instance cùng phiên bản. `env`, `service`, `version` cần nhất quán với quy ước triển khai để đối chiếu metrics và logs.
+Service should stay consistent across instances and versions. `env`, `service`, and `version` should align with deployment conventions to correlate metrics and logs.
 
-### Thuộc tính có giá trị điều tra
+### Attributes with investigative value
 
-Ví dụ những tập hữu hạn có thể cần theo nhu cầu:
+Examples of bounded sets that may be useful depending on need:
 
 ```text
 order.channel: web / mobile / partner
@@ -347,162 +347,162 @@ result.category: success / rejected / dependency_error
 discount.rule_group: standard / promotion
 ```
 
-Không tự thêm mọi thuộc tính trên vào mọi span. Với ID chi tiết, cần mục đích, quyền cùng chính sách dữ liệu; cũng không mặc định biến chúng thành tag của custom metrics hay metric sinh từ traces.
+Do not automatically add all of the above attributes to every span. For detailed IDs, require purpose, authorization, and data policy compliance; also do not default to turning them into tags on custom metrics or trace-generated metrics.
 
-Tránh token, password, nội dung thanh toán hoặc payload cá nhân không cần thiết. Thông điệp exception và URL cũng có thể chứa dữ liệu nhạy cảm.
+Avoid tokens, passwords, payment details, or unnecessary personal payloads. Exception messages and URLs can also contain sensitive data.
 
-## 14. Lỗi kỹ thuật, phản hồi và kết quả nghiệp vụ
+## 14. Technical Errors, Responses, and Business Outcomes
 
-Một thao tác có thể trả kết quả “không đủ hàng” mà không ném exception. Đó có thể là kết quả nghiệp vụ dự kiến. Một exception lại có thể được xử lý bằng fallback và người dùng cuối vẫn nhận kết quả phù hợp.
+An operation may return "out of stock" without throwing an exception. That can be an expected business outcome. Conversely, an exception may be handled via a fallback and the end user still receives an appropriate response.
 
-Cần định nghĩa:
+Define:
 
-- Span nào chịu trách nhiệm ghi lỗi kỹ thuật?
-- Một lần gọi phụ thuộc lỗi nhưng retry thành công được phản ánh thế nào?
-- Kết quả nghiệp vụ nào là thuộc tính phân loại, không tự là lỗi hệ thống?
-- Mã HTTP, error status của span và log severity có quan hệ gì trong integration?
+- Which span is responsible for recording technical errors?
+- How is a failed dependency call followed by a successful retry reflected?
+- Which business outcomes are classification attributes rather than automatically system errors?
+- How do HTTP codes, span error status, and log severity relate in the integration?
 
-Không đánh dấu mọi nhánh không thành công nghiệp vụ là exception chỉ để APM có màu đỏ. Cũng không xóa lỗi phụ thuộc chỉ vì một bước cha đã fallback thành công.
+Do not mark every unsuccessful business branch as an exception just to make APM show red. Likewise, do not erase a dependency error solely because a parent step fell back successfully.
 
-### Instrumentation không được đổi hành vi ứng dụng ngoài mục đích
+### Instrumentation must not alter application behavior unintentionally
 
-Mã ghi nhận lỗi không nên nuốt exception, trả kết quả khác hoặc giữ tài nguyên lâu hơn một cách ngoài thiết kế.
+Error-recording code should not swallow exceptions, return different results, or hold resources longer than designed.
 
-Nếu thu thập thất bại, hành vi của API instrumentation cùng client cần được hiểu để tránh telemetry làm hỏng đường nghiệp vụ. Không giả định mọi client có cùng chính sách xử lý lỗi hoặc queue.
+If collection fails, instrumentation API and client behavior must be understood so telemetry does not break business paths. Do not assume every client shares the same error-handling or queuing policy.
 
-## 15. Kiểm tra độ đầy đủ trong phạm vi được chọn
+## 15. Verifying Completeness Within the Chosen Scope
 
-Một tập kiểm thử có thể gồm:
+A test suite may include:
 
-| Tình huống | Bằng chứng cần xác nhận |
+| Scenario | Evidence to Confirm |
 | --- | --- |
-| Request bình thường | Baseline tự động và bước thủ công có quan hệ đúng |
-| Exception trong bước thủ công | Span kết thúc, có thông tin lỗi theo hợp đồng |
-| Kết quả nghiệp vụ từ chối | Phân loại đúng, không gắn lỗi ngoài ý định |
-| Request chậm | Thao tác được chọn có duration đúng phạm vi |
-| Async hoàn tất muộn | Span kết thúc ở mốc mong muốn, context không rò |
-| Async bị hủy hoặc submit lỗi | Vòng đời được xử lý, không để span treo |
-| Nhiều request đồng thời | Không lẫn context hoặc thuộc tính giữa request |
-| Qua một phụ thuộc | Propagation đúng theo mô hình hỗ trợ |
-| Sau khi nâng tracer | Không mất coverage hoặc sinh spans trùng ngoài ý định |
+| Normal request | Automatic baseline and manual steps have proper relationships |
+| Exception in manual step | Span ends and contains error info per contract |
+| Business rejection outcome | Classified correctly, not flagged as an unintended error |
+| Slow request | Selected operation has duration matching scope |
+| Late async completion | Span ends at the expected point, context does not leak |
+| Cancelled or failed async submit | Lifecycle handled without leaving hanging spans |
+| Multiple concurrent requests | No mixed context or attributes across requests |
+| Across a dependency | Propagation works per supported model |
+| After tracer upgrade | No lost coverage or unintended duplicate spans |
 
-Không cần instrument mọi nhánh để hoàn thành một bài thử. Chọn những ranh giới đã được quyết định và ghi phần chưa có bằng chứng.
+You do not need to instrument every branch to complete a test. Choose the decided boundaries and document areas lacking evidence.
 
-### Dữ liệu được nhìn thấy là một tập có chính sách
+### Visible data is a policy-filtered subset
 
-Khi không thấy span, kiểm tra cả sampling và đường export. Một bộ thử yêu cầu nhìn thấy từng trace cần một cách thu thập lab phù hợp, có giới hạn theo quyền và ngân sách.
+When spans are missing, check both sampling and the export path. A test suite requiring visibility of every trace needs an appropriate lab collection setup, bounded by permissions and budget.
 
-Không bật thu mọi trace production chỉ để kiểm tra một method nhỏ. Dùng nguồn cùng tải thử riêng, rồi trả cấu hình tạm về trạng thái đã thiết kế khi kết thúc.
+Do not turn on 100% production trace capture just to check one small method. Use separate test sources and load, then restore temporary configuration to its designed state when finished.
 
-## 16. Kiểm chứng từ tiến trình tới Datadog
+## 16. End-to-End Verification from Process to Datadog
 
-Một trình tự hữu ích:
+A helpful sequence:
 
-1. Xác nhận tracer đúng phiên bản đã được nạp vào đúng tiến trình.
-2. Xác nhận service, env, version và địa chỉ bộ thu nhận có hiệu lực.
-3. Tạo một request lab có mốc thời gian rõ.
-4. Xem lỗi instrumentation hoặc export liên quan, không in secret.
-5. Xác nhận Agent hoặc bộ thu nhận nhận và chuyển tiếp theo pipeline.
-6. Tìm trace trong đúng organization, site cùng khoảng thời gian.
-7. Đọc cấu trúc span, thuộc tính, lỗi và duration.
-8. Đối chiếu với mã cùng kịch bản thực thi đã biết.
+1. Confirm the right tracer version is loaded into the right process.
+2. Confirm effective `service`, `env`, `version`, and receiver endpoint.
+3. Generate a lab request with a clear timestamp.
+4. Check relevant instrumentation or export errors without printing secrets.
+5. Confirm the Agent or receiver receives and forwards along the pipeline.
+6. Find the trace in the right organization, site, and time window.
+7. Read span structure, attributes, errors, and duration.
+8. Cross-check against code and the known execution scenario.
 
-Một HTTP 200 chỉ xác nhận phản hồi request, không xác nhận trace đã đi hết đường. Một Agent nhận traces từ dịch vụ khác cũng chưa chứng minh dịch vụ đang thử đã được instrument.
+An HTTP 200 only confirms the request response, not that the trace completed the full path. An Agent receiving traces from another service also does not prove the service under test is instrumented.
 
-Khi dùng logs để đối chiếu, cùng service/env giúp khoanh vùng. Correlation một request còn cần context hoặc ID tương thích cùng dữ liệu còn được giữ.
+When using logs for cross-checking, matching `service`/`env` helps narrow the scope. Correlating a single request also requires compatible context or IDs along with retained data.
 
-## 17. Overhead và chi phí phải đo cùng độ bao phủ
+## 17. Overhead and Cost Must Be Measured Alongside Coverage
 
-Cả tự động lẫn thủ công đều sử dụng tài nguyên để tạo, xử lý và xuất spans. Phạm vi quá chi tiết có thể tăng:
+Both automatic and manual instrumentation consume resources to create, process, and export spans. Overly granular scope can increase:
 
-- Số span mỗi request.
-- CPU cùng bộ nhớ trong tracer.
-- Dữ liệu chờ xuất và áp lực Agent.
-- Khối lượng dữ liệu gửi.
-- Mức sử dụng theo sản phẩm và chính sách giữ.
+- Spans per request.
+- CPU and memory in the tracer.
+- Queued export data and Agent pressure.
+- Transmitted data volume.
+- Product usage and retention costs.
 
-Không có một con số overhead đúng cho mọi runtime, workload hoặc cấu hình. Đo latency, throughput, lỗi, CPU và bộ nhớ trên điều kiện đại diện.
+There is no single overhead figure valid for all runtimes, workloads, or configurations. Measure latency, throughput, errors, CPU, and memory under representative conditions.
 
-So sánh trước/sau với cùng tải và cùng ranh giới công việc. Nếu bản sau ít dữ liệu hơn vì instrumentation không chạy, mức tài nguyên thấp không chứng minh đã tối ưu tốt.
+Compare before/after under the same load and work boundaries. If the after-run emits less data because instrumentation stopped running, low resource usage does not prove good optimization.
 
-### Giảm chi tiết có chủ đích
+### Reduce granularity purposefully
 
-Ưu tiên các bước giúp phân biệt giả thuyết. Đừng tạo span từng phần tử trong một vòng lặp lớn nếu một span batch cùng thuộc tính số lượng hữu hạn đã trả lời câu hỏi cần thiết.
+Prioritize steps that distinguish hypotheses. Do not create a span per element in a large loop if a single batch span with a bounded count attribute answers the needed question.
 
-Tối ưu nguồn spans và tag khác quyết định sampling. Sampling làm thay đổi những trace hoặc dữ liệu được giữ theo cơ chế áp dụng, không tự sửa mọi chi phí tạo span tại nguồn.
+Optimizing span sources and tags is distinct from sampling decisions. Sampling changes which traces or data are kept per the applied mechanism; it does not automatically fix all span-creation costs at the source.
 
-## 18. Bảo trì instrumentation như một phần hợp đồng ứng dụng
+## 18. Maintaining Instrumentation as Part of the Application Contract
 
-Khi đổi framework, thư viện, tracer hoặc workflow, kiểm tra:
+When changing frameworks, libraries, tracers, or workflows, check:
 
-- Integration tự động còn hỗ trợ không?
-- Tên span hoặc resource có thay đổi không?
-- Bước thủ công còn bao quanh đúng công việc không?
-- Một thao tác mới có đi vòng qua ranh giới cũ không?
-- Async hoặc propagation có thay đổi không?
-- Dashboard cùng monitor dựa trên những tên hoặc thuộc tính nào?
+- Does automatic integration still provide support?
+- Have span names or resources changed?
+- Do manual steps still wrap the intended work?
+- Does a new operation bypass old boundaries?
+- Has async behavior or propagation changed?
+- Which names or attributes do dashboards and monitors depend on?
 
-Một method được đổi tên có thể làm cấu hình tracing theo method mất hiệu lực. Một refactor chuyển việc sang async có thể làm span cũ chỉ đo enqueue.
+A renamed method can invalidate method-based tracing configuration. A refactor moving work to async can leave an old span measuring only enqueueing.
 
-Ghi mốc thay đổi và kiểm chứng dữ liệu mới. Lịch sử không tự có thêm span cho phần trước đây chưa được instrument.
+Record change timestamps and verify new data. History does not retroactively gain spans for previously uninstrumented segments.
 
-## 19. Mẫu quyết định bổ sung instrumentation
+## 19. Instrumentation Addition Decision Template
 
 ```text
-Dịch vụ / runtime / framework:
-Tracer và phiên bản:
+Service / runtime / framework:
+Tracer and version:
 Service / env / version:
-Đường gửi tracing:
+Tracing delivery path:
 
-Baseline tự động đã có:
-Câu hỏi điều tra còn thiếu:
-Thao tác cần bổ sung:
-Ranh giới bắt đầu và kết thúc:
-Tên operation / resource theo cơ chế hỗ trợ:
-Quan hệ context dự kiến:
+Existing automatic baseline:
+Missing investigation question:
+Operation to add:
+Start and end boundaries:
+Operation / resource names per supported mechanism:
+Expected context relationship:
 
-Đồng bộ / async / propagation:
-Thành công, lỗi, hủy và timeout:
-Thuộc tính cần giữ và tập giá trị:
-Dữ liệu không được ghi:
-Nguy cơ trùng với instrumentation hiện có:
+Sync / async / propagation:
+Success, error, cancellation, and timeout:
+Attributes to keep and value domain:
+Data prohibited from recording:
+Risk of duplication with existing instrumentation:
 
-Kịch bản thử:
-Bằng chứng trace đầu cuối:
-Tác động tài nguyên và mức sử dụng:
-Downstream phụ thuộc:
-Người phụ trách và điều kiện kiểm tra lại:
+Test scenario:
+End-to-end trace evidence:
+Resource and usage impact:
+Downstream dependencies:
+Owner and re-verification conditions:
 ```
 
-Mẫu không phải cấu hình tracer. Không điền credential hoặc dữ liệu người dùng vào hồ sơ thử.
+This template is not a tracer configuration. Do not put credentials or real user data into test records.
 
-## 20. Bài tập thực hành tư duy
+## 20. Thought Exercise
 
-Một API đã có span HTTP server và HTTP client tự động. Nhóm thêm annotation vào toàn handler, tạo thêm một span thủ công cho cùng lời gọi HTTP, đặt request ID vào resource name và kết thúc span xử lý nền ngay khi trả future.
+An API already has automatic HTTP server and HTTP client spans. A team adds an annotation to the entire handler, creates an extra manual span for the same HTTP call, puts the request ID in the resource name, and finishes the background processing span immediately upon returning a future.
 
-Hãy đề xuất:
+Propose answers to:
 
-1. Những span nào có nguy cơ trùng về ranh giới?
-2. Phần nghiệp vụ nào có thể đáng thêm riêng, nếu câu hỏi điều tra yêu cầu?
-3. Vì sao request ID không nên làm resource name cho mọi lần xử lý?
-4. Span xử lý nền đang đo điều gì, và cần xác định lại mốc nào?
-5. Cần kiểm tra context trên các luồng ra sao?
-6. Khi dependency lỗi rồi retry thành công, cần phân biệt kết quả nào?
-7. Phép thử nào xác nhận không rò context giữa hai request đồng thời?
-8. Cần đo những yếu tố nào trước khi đưa cấu hình mới vào phạm vi rộng?
+1. Which spans risk boundary duplication?
+2. Which business logic part might be worth adding separately, if an investigation question demands it?
+3. Why should the request ID not be used as the resource name for every execution?
+4. What is the background processing span actually measuring, and which boundary needs to be redefined?
+5. How should context be verified across execution flows?
+6. When a dependency fails and a retry succeeds, what outcomes must be distinguished?
+7. Which test confirms there is no context leakage between two concurrent requests?
+8. Which factors should be measured before rolling the new configuration out broadly?
 
-Bài làm đạt yêu cầu khi giữ các span có ranh giới khác nhau có chủ đích, bỏ phần lặp ngoài thiết kế và kiểm chứng async cùng dữ liệu đầu cuối.
+A strong answer purposefully preserves distinct span boundaries, removes unintended duplication, and verifies async behavior along with end-to-end data.
 
-## 21. Tự kiểm tra
+## 21. Self-Check
 
-1. Instrumentation tạo spans khác Agent nhận traces ở trách nhiệm nào?
-2. Tự động triển khai tracer khác tự động instrument thư viện ra sao?
-3. Những câu hỏi nào giúp chọn một bước nghiệp vụ để instrument thủ công?
-4. Khi nào nên thêm thuộc tính lên span hiện có thay vì tạo span mới?
-5. Scope, context và kết thúc span cần được quản lý để tránh lỗi gì?
-6. Async khiến ranh giới hàm và công việc khác nhau thế nào?
-7. Vì sao có spans ở hai dịch vụ chưa chứng minh propagation đúng?
-8. Span lồng nhau khác span trùng ngoài ý định ra sao?
-9. Những bằng chứng nào xác nhận coverage, ngữ nghĩa cùng overhead sau thay đổi?
+1. How do instrumentation creating spans and the Agent receiving traces differ in responsibility?
+2. How does automatically deploying a tracer differ from automatically instrumenting libraries?
+3. Which questions help select a business step for manual instrumentation?
+4. When should you add an attribute to an existing span rather than creating a new span?
+5. What bugs do managing scope, context, and span completion prevent?
+6. How does async cause function boundaries and work boundaries to diverge?
+7. Why does having spans in two services not prove propagation works properly?
+8. How do nested spans differ from unintended duplicate spans?
+9. What evidence confirms coverage, semantics, and overhead after a change?
 
-Hãy trả lời bằng một request, baseline tự động và một thao tác còn thiếu. Instrumentation tốt làm rõ hành vi cần điều tra, giữ đúng quan hệ công việc và tạo lượng dữ liệu tương xứng với câu hỏi vận hành.
+Answer using a concrete request, an automatic baseline, and one missing operation. Good instrumentation clarifies the behavior under investigation, preserves accurate work relationships, and produces data volume proportional to operational questions.

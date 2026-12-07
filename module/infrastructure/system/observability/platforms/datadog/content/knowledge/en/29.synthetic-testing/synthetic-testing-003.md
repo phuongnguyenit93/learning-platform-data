@@ -1,96 +1,96 @@
-# Multistep API tests và chuỗi giao dịch có xác thực
+# Multistep API tests and authenticated transaction chains
 
-Một API trả 200 chưa chứng minh người gọi có thể hoàn tất công việc. Hành trình thực thường cần lấy token, gửi yêu cầu có quyền, nhận định danh tài nguyên rồi dùng chính định danh đó để đọc kết quả. Nếu kiểm tra từng URL độc lập với dữ liệu cố định, ta có thể bỏ sót lỗi ở chỗ nối giữa các bước.
+An API returning 200 does not prove a caller can complete a workflow. Real journeys often require obtaining a token, sending an authorized request, receiving a resource identifier, and then using that exact identifier to read back the result. Checking each URL independently with static data can miss failures at the handoffs between steps.
 
-Bài học thuộc chương **Kiểm thử tổng hợp**, hướng dẫn thiết kế Datadog Synthetic Multistep API test cho một chuỗi có xác thực và dữ liệu liên kết. Ví dụ chính dùng môi trường lab: lấy access token, tạo một draft giả, đọc lại đúng draft rồi xóa nó. Domain, endpoint, quyền, payload và ngưỡng đều được tự dựng để giải thích; cần thay bằng hợp đồng lab đã được phép sử dụng. Không có test thật, giao dịch thật, thông báo hoặc thay đổi bên ngoài nào được thực hiện trong bài viết.
+This lesson belongs to the **Synthetic Testing** chapter and guides you through designing a Datadog Synthetic Multistep API test for an authenticated chain with linked data. The primary example uses a lab environment: obtaining an access token, creating a synthetic draft, reading back that exact draft, and deleting it. Domains, endpoints, permissions, payloads, and thresholds are fabricated for explanation; replace them with lab contracts you are authorized to use. No live tests, real transactions, notifications, or external changes are executed in this article.
 
-## 1. Khi nào cần một test nhiều bước
+## 1. When a multistep test is needed
 
-Multistep API test cho phép ghép các request và dùng dữ liệu từ response của bước trước ở bước sau. Datadog hỗ trợ hành trình API có xác thực và chạy từ managed hoặc private locations. Xem [Multistep API Testing](https://docs.datadoghq.com/synthetics/multistep/).
+A Multistep API test lets you chain requests and use data from an earlier step's response in subsequent steps. Datadog supports authenticated API journeys running from managed or private locations. See [Multistep API Testing](https://docs.datadoghq.com/synthetics/multistep/).
 
-Chọn multistep khi câu hỏi có quan hệ phụ thuộc:
+Choose multistep when your questions have dependencies:
 
 ```text
-Lấy token hợp lệ
-  -> token đó có gọi được API tạo draft không?
-  -> ID vừa nhận có đọc được đúng dữ liệu vừa ghi không?
-  -> tài nguyên thử có được thu hồi không?
+Obtain a valid token
+  -> can that token call the draft creation API?
+  -> can the returned ID read back the exact data just written?
+  -> is the test resource cleaned up?
 ```
 
-Một nhóm single API tests vẫn hữu ích để đo sức khỏe từng endpoint. Tuy nhiên, bốn phép thử độc lập dùng token và ID điền tay không chứng minh luồng truyền dữ liệu và quyền giữa chúng.
+A set of single API tests remains useful for measuring individual endpoint health. However, four independent checks using manually entered tokens and IDs do not prove data flow and permissions between them.
 
-Chuỗi API cũng không thay thế Browser test. Ví dụ dùng danh tính máy để lấy token không kiểm tra màn hình đăng nhập, MFA, cookie của trình duyệt hay thao tác UI. Nó bảo vệ một hợp đồng API xác định, từ vị trí chạy đã chọn.
+An API chain also does not replace a Browser test. Using a machine identity to obtain a token does not test the login screen, MFA, browser cookies, or UI interactions. It protects a defined API contract from the chosen execution location.
 
-## 2. Vẽ trạng thái và phụ thuộc trước khi tạo bước
+## 2. Map states and dependencies before creating steps
 
 ```mermaid
 flowchart LR
-    A[Lấy token cho danh tính lab] --> B[Tạo draft giả]
-    B -->|DRAFT_ID và RUN_KEY| C[Đọc và kiểm chứng draft]
-    C --> D[Xóa đúng draft thử]
-    B -.-> E[Cơ chế thu hồi dự phòng theo TTL của lab]
+    A[Obtain token for lab identity] --> B[Create synthetic draft]
+    B -->|DRAFT_ID and RUN_KEY| C[Read and verify draft]
+    C --> D[Delete exact test draft]
+    B -.-> E[Fallback cleanup via lab TTL]
     C -.-> E
 ```
 
-Mũi tên liền là luồng mong muốn khi mọi bước thực thi được. Đường chấm nhắc rằng test có thể bị ngắt trước cleanup; thu hồi dự phòng là khả năng của môi trường lab, không tự xuất hiện khi thêm bước DELETE.
+Solid arrows represent the desired flow when all steps execute. Dotted lines remind you that a test can be interrupted before cleanup; fallback cleanup is a capability of the lab environment, not something automatically created by adding a DELETE step.
 
-Với mỗi bước, viết ba điều: nó cần dữ liệu nào, nó chứng minh điều gì và nó để lại trạng thái gì. Ví dụ, bước tạo cần token, trả ID và có thể để lại draft ngay cả khi response bị mất trên đường về.
+For each step, write down three things: what data it needs, what it proves, and what state it leaves behind. For example, the create step needs a token, returns an ID, and can leave a draft behind even if the response is lost in transit.
 
-Một multistep test là chuỗi các lời gọi riêng. Nó không tạo một database transaction bao trùm toàn bộ hành trình và không tự rollback các tác dụng đã xảy ra khi bước sau fail.
+A multistep test is a sequence of separate calls. It does not wrap the entire journey in a database transaction and does not automatically roll back side effects when a later step fails.
 
-## 3. Hợp đồng lab dùng xuyên suốt bài
+## 3. Lab contract used throughout this lesson
 
-| Bước | Request của ví dụ | Điều kiện chính | Dữ liệu đưa tiếp |
+| Step | Example request | Key conditions | Data passed forward |
 | --- | --- | --- | --- |
-| 1. Lấy token | `POST TOKEN_URL` | Token response đúng contract | `LAB_ACCESS_TOKEN` |
-| 2. Tạo draft | `POST BASE_URL/synthetic/drafts` | 201 và draft thuộc run hiện tại | `DRAFT_ID` |
-| 3. Đọc draft | `GET BASE_URL/synthetic/drafts/DRAFT_ID` | 200, ID/runKey/state đúng | Bằng chứng nghiệp vụ |
-| 4. Thu hồi | `DELETE BASE_URL/synthetic/drafts/DRAFT_ID` | 204 theo contract lab | Kết quả cleanup |
+| 1. Get token | `POST TOKEN_URL` | Token response matches contract | `LAB_ACCESS_TOKEN` |
+| 2. Create draft | `POST BASE_URL/synthetic/drafts` | 201 and draft belongs to current run | `DRAFT_ID` |
+| 3. Read draft | `GET BASE_URL/synthetic/drafts/DRAFT_ID` | 200, ID/runKey/state match | Business evidence |
+| 4. Clean up | `DELETE BASE_URL/synthetic/drafts/DRAFT_ID` | 204 per lab contract | Cleanup result |
 
-`BASE_URL` là API lab có namespace chỉ dành cho dữ liệu giả. `TOKEN_URL` là endpoint xác thực lab được tin cậy. Cả hai phải là HTTPS và được người quản lý lab xác nhận; không lấy host gọi tiếp tùy ý từ response rồi gửi credential tới đó.
+`BASE_URL` is a lab API with a namespace reserved solely for synthetic data. `TOKEN_URL` is a trusted lab authentication endpoint. Both must be HTTPS and confirmed by the lab owner; do not take an arbitrary next-call host from a response and send credentials to it.
 
-Draft không gửi email, không đặt hàng, không thu tiền và không giữ tài nguyên khách hàng. Nếu lab không có hợp đồng tương tự, bắt đầu bằng chuỗi chỉ đọc hoặc chuẩn bị fixture phù hợp trước khi thực hành phần ghi.
+Drafts do not send emails, place orders, charge money, or hold customer resources. If the lab lacks a similar contract, start with a read-only chain or prepare suitable fixtures before practicing write operations.
 
-Token cần quyền phục vụ đúng chuỗi, chẳng hạn các scope giả định `drafts:read`, `drafts:write`, `drafts:delete`. Đây là tên quyền của ví dụ ứng dụng, không phải quyền hoặc API key của Datadog.
+The token needs permissions scoped for the chain, such as hypothetical scopes `drafts:read`, `drafts:write`, `drafts:delete`. These are example application permission names, not Datadog permissions or API keys.
 
-## 4. Chọn cách xác thực theo mục tiêu quan sát
+## 4. Choose authentication based on observation goals
 
-Datadog có các tùy chọn xác thực cho API/multistep như Basic, Digest, OAuth 2.0, NTLM, AWS Sigv4 và client certificate theo hỗ trợ của loại request. OAuth Client Credentials có thể cấu hình token URL và thông tin client. Xem [Use Authentication in API and Multistep API Tests](https://docs.datadoghq.com/synthetics/guide/authentication-protocols/).
+Datadog offers authentication options for API/multistep tests such as Basic, Digest, OAuth 2.0, NTLM, AWS Sigv4, and client certificates depending on request type support. OAuth Client Credentials can configure a token URL and client info. See [Use Authentication in API and Multistep API Tests](https://docs.datadoghq.com/synthetics/guide/authentication-protocols/).
 
-Có hai thiết kế khác nhau:
+There are two distinct designs:
 
-- **Auth được cấu hình sẵn trên request:** phù hợp khi muốn đo một API có quyền và để cơ chế hỗ trợ xử lý phần xác thực.
-- **Bước lấy token tường minh:** phù hợp khi chính quá trình cấp token là một phần hành trình cần quan sát, có assertions và lỗi riêng.
+- **Pre-configured auth on the request:** suitable when you want to measure an authorized API and let the built-in mechanism handle authentication.
+- **Explicit token acquisition step:** suitable when the token issuance process itself is part of the journey you want to observe, with its own assertions and failures.
 
-Bài dùng thiết kế thứ hai để thấy luồng dữ liệu. Không bật thêm một cơ chế auth tự động có thể ghi đè `Authorization` trên cùng request mà không hiểu thứ tự áp dụng.
+This lesson uses the second design to make the data flow visible. Do not also enable an automatic auth mechanism that might overwrite `Authorization` on the same request without understanding the order of precedence.
 
-Client Credentials đại diện một confidential client trong mô hình OAuth, không mô phỏng người dùng cuối hoàn thành đăng nhập tương tác. Xem [RFC 6749, mục Client Credentials](https://www.rfc-editor.org/rfc/rfc6749#section-4.4). Chỉ dùng khi chính API và máy chủ ủy quyền cho phép danh tính máy thực hiện thao tác lab.
+Client Credentials represents a confidential client in the OAuth model, not an end user completing an interactive login. See [RFC 6749, Client Credentials section](https://www.rfc-editor.org/rfc/rfc6749#section-4.4). Only use it when the API and authorization server explicitly permit a machine identity to perform the lab operations.
 
-Nếu mục tiêu là quyền riêng của người dùng, phiên SSO hoặc login UI, thiết kế một phép đo phù hợp với luồng đó. Không thay thế bằng token có đặc quyền cao rồi tuyên bố đã kiểm tra toàn bộ hành trình đăng nhập của người dùng.
+If the goal is user-specific permissions, an SSO session, or login UI, design a measurement matching that flow. Do not substitute a high-privilege token and claim you have tested the entire user login journey.
 
-## 5. Phân chia biến theo vòng đời dữ liệu
+## 5. Partition variables by data lifecycle
 
-| Biến của ví dụ | Nguồn | Vòng đời thiết kế | Lưu ý |
+| Example variable | Source | Design lifecycle | Notes |
 | --- | --- | --- | --- |
-| `BASE_URL` | Cấu hình lab | Cấu hình test | Origin đã xác nhận |
-| `TOKEN_URL` | Cấu hình lab | Cấu hình test | Không đổi theo dữ liệu không tin cậy |
-| `LAB_CLIENT_ID` | Cấu hình auth | Theo credential lab | Không lẫn với RUM application ID |
-| `LAB_CLIENT_SECRET` | Secret/variable được bảo vệ | Theo vòng xoay credential | Che giá trị và giới hạn quyền truy cập |
-| `RUN_KEY` | Giá trị duy nhất cho lượt thử | Theo thao tác thử đã định nghĩa | Để đối chiếu và chống va chạm |
-| `LAB_ACCESS_TOKEN` | Response bước 1 | Dùng trong chuỗi hiện tại | Che giá trị, không chia sẻ token giữa các run |
-| `DRAFT_ID` | Response bước 2 | Tài nguyên của chuỗi hiện tại | Không có giá trị dự phòng của run cũ |
+| `BASE_URL` | Lab config | Test configuration | Confirmed origin |
+| `TOKEN_URL` | Lab config | Test configuration | Do not change from untrusted data |
+| `LAB_CLIENT_ID` | Auth config | Per lab credential | Do not confuse with RUM application ID |
+| `LAB_CLIENT_SECRET` | Protected secret/variable | Per credential rotation | Mask value and restrict access |
+| `RUN_KEY` | Unique value per test run | Per defined test attempt | For correlation and collision prevention |
+| `LAB_ACCESS_TOKEN` | Step 1 response | Used within current chain | Mask value; do not share token across runs |
+| `DRAFT_ID` | Step 2 response | Current chain resource | No fallback value from an old run |
 
-Global variables dùng lại được trong bộ test; local variables phục vụ phạm vi test. Datadog có tùy chọn obfuscation cho giá trị theo cấu hình. Xem [Synthetic Testing and Monitoring Settings](https://docs.datadoghq.com/synthetics/platform/settings/) và [hướng dẫn xác thực](https://docs.datadoghq.com/synthetics/guide/authentication-protocols/).
+Global variables can be reused across test suites; local variables serve test scope. Both have value-obfuscation options as supported. See [Synthetic Testing and Monitoring Settings](https://docs.datadoghq.com/synthetics/platform/settings/) and [authentication guide](https://docs.datadoghq.com/synthetics/guide/authentication-protocols/).
 
-Không khai báo cùng tên `LAB_ACCESS_TOKEN` vừa là biến global chứa token điền tay, vừa là output dự kiến của bước lấy token. Tên trùng và giá trị dự phòng có thể khiến test chạy bằng credential cũ khi extraction không diễn ra như dự kiến.
+Do not declare the same name `LAB_ACCESS_TOKEN` as both a global variable holding a manually entered token and the expected output of the token step. Duplicate names and fallback values can cause the test to run with stale credentials when extraction does not occur as expected.
 
-RUN_KEY cần duy nhất giữa các thao tác muốn tách biệt, nhưng ổn định giữa những lần gửi lại được coi là cùng một thao tác. Xác minh giá trị thực trên các attempt trong lab, thay vì suy đoán bộ sinh biến luôn cho vòng đời mình muốn.
+`RUN_KEY` should be unique across operations you want to keep separate, yet stable across retries considered part of the same operation. Verify the actual value across attempts in the lab rather than guessing that a generator always yields the lifecycle you want.
 
-## 6. Bước 1: lấy và kiểm chứng access token
+## 6. Step 1: obtain and verify the access token
 
-Ví dụ máy chủ lab hỗ trợ OAuth Client Credentials với client authentication bằng Basic Auth. Trong cấu hình auth của request token, dùng `LAB_CLIENT_ID` và secret được bảo vệ; không tự dán một header Base64 chứa secret vào tài liệu hoặc thông báo.
+In this example, the lab server supports OAuth Client Credentials with Basic Auth client authentication. In the token request's auth settings, use `LAB_CLIENT_ID` and the protected secret; do not paste a Base64 header containing secrets into docs or alerts.
 
-Request body minh họa cho contract này:
+Illustrative request body for this contract:
 
 ```http
 POST /oauth/token HTTP/1.1
@@ -100,9 +100,9 @@ Accept: application/json
 grant_type=client_credentials&scope=drafts%3Aread%20drafts%3Awrite%20drafts%3Adelete
 ```
 
-Cách xác thực client, scope và các trường như audience/resource phải theo máy chủ ủy quyền của lab, không suy ra từ tên biến.
+Client authentication method, scopes, and fields like audience/resource must follow the lab authorization server, not be inferred from variable names.
 
-Response giả để giải thích:
+Synthetic response for illustration:
 
 ```json
 {
@@ -113,32 +113,32 @@ Response giả để giải thích:
 }
 ```
 
-Assertions của ví dụ gồm status thành công theo contract, body JSON, `access_token` là chuỗi không rỗng và `token_type` là Bearer. Kiểm tra TTL đáp ứng thời gian dự kiến của chuỗi nếu contract cung cấp `expires_in`; không chấp nhận một token gần hết hạn rồi dùng nó cho hành trình dài.
+Example assertions include success status per contract, JSON body, non-empty string `access_token`, and `token_type` as Bearer. Check that TTL covers the expected chain duration if the contract provides `expires_in`; do not accept a nearly expired token and pass it into a long journey.
 
-Không yêu cầu mọi nhà cung cấp có nguyên body này. Access token có thể opaque; không giả định nó là JWT. Đọc payload JWT cũng không đồng nghĩa đã xác minh chữ ký hoặc hiệu lực token; quyền sử dụng vẫn phải được API bảo vệ kiểm tra.
+Do not require every provider to return this exact body. Access tokens can be opaque; do not assume they are JWTs. Reading a JWT payload also does not equate to verifying its signature or validity; usage permissions still must be checked by the protected API.
 
-## 7. Extract token cho các bước sau
+## 7. Extract the token for subsequent steps
 
-Ở bước lấy token, trích response body theo JSONPath `$.access_token` thành `LAB_ACCESS_TOKEN`. Datadog cho phép extract dữ liệu response và chèn vào bước sau; xem [Extract variables trong Multistep API Testing](https://docs.datadoghq.com/synthetics/multistep/#extract-variables-from-the-response).
+In the token step, extract `$.access_token` from the response body via JSONPath into `LAB_ACCESS_TOKEN`. Datadog lets you extract response data and inject it into later steps; see [Extract variables in Multistep API Testing](https://docs.datadoghq.com/synthetics/multistep/#extract-variables-from-the-response).
 
-Thiết lập che giá trị extracted token theo khả năng cấu hình. API model có trường `secure` cho extracted values; tham khảo [Create an API test](https://docs.datadoghq.com/api/latest/synthetics/create-an-api-test/). Không in token vào assertion message, tên bước hoặc thông báo lỗi tự viết để kiểm tra extraction.
+Configure obfuscation for the extracted token value as supported. The API model includes a `secure` field for extracted values; refer to [Create an API test](https://docs.datadoghq.com/api/latest/synthetics/create-an-api-test/). Do not print the token in assertion messages, step names, or custom error messages just to check extraction.
 
-Ở request API tiếp theo, chọn biến trong trường header theo cú pháp Datadog:
+In the next API request, reference the variable in the header field using Datadog syntax:
 
 ```http
 Authorization: Bearer {{ LAB_ACCESS_TOKEN }}
 Accept: application/json
 ```
 
-Cách mang Bearer token trong header `Authorization` được mô tả trong [RFC 6750](https://www.rfc-editor.org/rfc/rfc6750#section-2.1). Bảo vệ token trên đường truyền và không đặt vào query string.
+Carrying a Bearer token in the `Authorization` header is described in [RFC 6750](https://www.rfc-editor.org/rfc/rfc6750#section-2.1). Protect the token in transit and do not place it in query strings.
 
-Assertions xác nhận response và extraction là hai việc riêng. Nếu bước auth fail, dừng các request nghiệp vụ phụ thuộc token. Không biến lỗi extraction thành request gửi chuỗi rỗng, `undefined` hoặc token mặc định từ một lần thử trước.
+Assertions verifying the response and extraction are two separate tasks. If the auth step fails, stop business requests that depend on the token. Do not let a failed extraction result in sending an empty string, `undefined`, or a default token from a previous run.
 
-Khi preview riêng một bước sau, hiểu rằng nó có thể cần dữ liệu từ những bước trước. Đánh giá thành công của chuỗi bằng một run đầy đủ với dữ liệu phát sinh trong run đó, không chỉ bằng lần gửi tay đã điền token hợp lệ.
+When previewing a later step in isolation, remember it may need data from earlier steps. Evaluate the chain's success with a full run using data generated during that run, not solely via a manual test filled with a pre-supplied valid token.
 
-## 8. Bước 2: tạo draft trong namespace thử nghiệm
+## 8. Step 2: create a draft in the test namespace
 
-Request tự dựng dưới đây chỉ áp dụng khi lab đã triển khai hợp đồng tương ứng. `RUN_KEY` là biến của lượt thử, đã được cấu hình và kiểm tra vòng đời trước khi chạy.
+The fabricated request below applies only when the lab implements the corresponding contract. `RUN_KEY` is the attempt variable, configured and lifecycle-verified before running.
 
 ```http
 POST /synthetic/drafts HTTP/1.1
@@ -154,9 +154,9 @@ Idempotency-Key: {{ RUN_KEY }}
 }
 ```
 
-`Idempotency-Key` ở đây là hợp đồng giả định của API lab, không phải chức năng tự động mà Datadog bổ sung cho mọi POST. Chỉ dùng khi backend thực sự thực hiện chống trùng theo khóa, payload và phạm vi danh tính đã định nghĩa.
+`Idempotency-Key` here is a hypothetical lab API contract, not an automatic feature Datadog adds to every POST. Only use it when the backend actually enforces deduplication by key, payload, and defined identity scope.
 
-Giả sử response của lab là:
+Suppose the lab response is:
 
 ```json
 {
@@ -167,284 +167,284 @@ Giả sử response của lab là:
 }
 ```
 
-Các chuỗi `draft_demo_a1` và `run_demo_b2` chỉ minh họa. Trong run thật, kiểm tra `runKey` bằng giá trị `RUN_KEY` đã gửi, không bằng chuỗi ví dụ này. Kỳ vọng 201, ID không rỗng theo định dạng lab, `state` là draft và `synthetic` là true.
+The strings `draft_demo_a1` and `run_demo_b2` are illustrative only. In a real run, verify `runKey` equals the sent `RUN_KEY` value, not this example string. Expect 201, a non-empty ID matching lab format, `state` as draft, and `synthetic` as true.
 
-Extract `$.id` thành `DRAFT_ID` để dùng tiếp. Không lấy phần tử đầu trong một danh sách draft chung của mọi run, vì location khác hoặc retry có thể tạo tài nguyên vào cùng lúc.
+Extract `$.id` into `DRAFT_ID` for subsequent use. Do not grab the first element from a shared list of all runs' drafts, because another location or retry might create resources concurrently.
 
-Nếu API không có quyền hoặc khả năng ghi dữ liệu thử tách biệt, đổi hành trình thành lấy token rồi đọc fixture có sẵn. Mục tiêu học là nối dữ liệu và chứng minh hợp đồng, không phải tạo tác dụng ghi trên hệ thống chưa chuẩn bị.
+If the API lacks permission or capability to write isolated test data, change the journey to obtain a token and read an existing fixture. The learning goal is chaining data and proving a contract, not creating write side effects on an unprepared system.
 
-## 9. Bước 3: đọc đúng tài nguyên vừa tạo
+## 9. Step 3: read back the exact resource just created
 
-Cấu hình URL bước đọc theo base URL đã tin cậy và ID được extract:
+Configure the read step URL using the trusted base URL and the extracted ID:
 
 ```text
 {{ BASE_URL }}/synthetic/drafts/{{ DRAFT_ID }}
 ```
 
-Request dùng method GET cùng header Bearer của run hiện tại. Assertions của ví dụ:
+The request uses GET with the current run's Bearer header. Example assertions:
 
-| Điều kiện | Vì sao cần |
+| Condition | Why needed |
 | --- | --- |
-| Status code bằng 200 | Endpoint trả trạng thái thành công dự kiến |
-| `$.id` bằng `DRAFT_ID` | Đang đọc đúng đối tượng vừa tạo |
-| `$.runKey` bằng `RUN_KEY` | Dữ liệu thuộc lượt thử hiện tại |
-| `$.state` bằng `draft` | Trạng thái nghiệp vụ đạt hợp đồng |
-| `$.synthetic` bằng true | Giữ phạm vi dữ liệu thử |
-| Response time trong ngân sách lab | Phát hiện chậm ở bước đọc |
+| Status code is 200 | Endpoint returns expected success status |
+| `$.id` equals `DRAFT_ID` | Reading the exact object just created |
+| `$.runKey` equals `RUN_KEY` | Data belongs to the current attempt |
+| `$.state` equals `draft` | Business state meets contract |
+| `$.synthetic` equals true | Maintains test data scope |
+| Response time within lab budget | Detects latency on the read step |
 
-HTTP assertions có thể kiểm tra status, headers, body và thời gian theo hỗ trợ. Xem [HTTP Testing](https://docs.datadoghq.com/synthetics/api_tests/http_tests/). Bộ điều kiện trên là thiết kế cho lab, không phải payload cấu hình API Datadog để copy nguyên văn.
+HTTP assertions can check status, headers, body, and timing as supported. See [HTTP Testing](https://docs.datadoghq.com/synthetics/api_tests/http_tests/). The condition set above is a lab design, not a Datadog API configuration payload to copy verbatim.
 
-Một response 200 với draft khác phải bị phát hiện. Đây là chỗ multistep có giá trị hơn kiểm tra một URL tồn tại: nó chứng minh quan hệ giữa dữ liệu đầu vào, kết quả tạo và kết quả đọc.
+A 200 response returning a different draft must be caught. This is where multistep adds value over checking if a URL exists: it proves the relationship between input data, creation output, and read output.
 
-Nếu hệ thống có eventual consistency, xác định khoảng chờ hợp lệ và cách quan sát có giới hạn. Retry bước GET có thể phù hợp với một mô hình lab đã định nghĩa; không tăng chờ vô hạn hoặc chấp nhận mọi 404 để che việc đọc không bao giờ thành công.
+If the system has eventual consistency, define a valid wait window and bounded observation mechanism. Retrying the GET step may fit a defined lab model; do not increase waits indefinitely or accept any 404 to mask a read that never succeeds.
 
-## 10. Biến động không được biến thành endpoint tùy ý
+## 10. Dynamic variables must not become arbitrary endpoints
 
-ID ở lab được giả định có định dạng an toàn cho một path segment, chẳng hạn chữ, số, gạch ngang và gạch dưới. Nếu dữ liệu thực có ký tự đặc biệt, áp dụng cách encode phù hợp và kiểm tra URL request đã render. Encode cho URL, form và JSON là các việc khác nhau.
+IDs in the lab are assumed to have a safe format for a path segment, such as letters, numbers, hyphens, and underscores. If real data contains special characters, apply appropriate encoding and inspect the rendered request URL. Encoding for URLs, forms, and JSON are different tasks.
 
-Với body JSON, việc đặt một placeholder giữa dấu nháy không tự chứng minh mọi giá trị thay thế đều thành JSON hợp lệ. RUN_KEY nên có định dạng được kiểm soát; nếu dùng giá trị tùy ý, chọn cơ chế serialize/escape phù hợp theo cách cấu hình hỗ trợ.
+For JSON bodies, placing a placeholder inside quotes does not guarantee every substituted value forms valid JSON. `RUN_KEY` should use a controlled format; if arbitrary values are used, choose proper serialization/escaping per supported configuration.
 
-Không biến `Location` hoặc một URL trả về chưa kiểm chứng thành đích gửi Bearer token. Giữ origin nằm trong tập API được tin cậy và xác minh redirect theo hợp đồng. Một phép thử vừa extract vừa gửi credential cần rõ ranh giới tin cậy của từng giá trị.
+Do not turn a `Location` header or an unverified returned URL into a destination for sending the Bearer token. Keep origins within the trusted API set and verify redirects per contract. A test that both extracts values and sends credentials needs clear trust boundaries on every value.
 
-Không dùng dấu ngoặc kép như một phần giá trị token, không thêm chữ Bearer hai lần và không gộp toàn bộ response JSON vào header. Preview và assertions có thể kiểm tra hình thức mà không cần tiết lộ secret trong ghi chép.
+Do not include quotation marks as part of the token value, do not prepend `Bearer` twice, and do not dump the entire JSON response into a header. Previews and assertions can check format without exposing secrets in notes.
 
-## 11. Bước 4: cleanup đúng ID, đúng quyền
+## 11. Step 4: clean up the exact ID with proper permissions
 
-Request cleanup của ví dụ dùng DELETE tới chính đường dẫn có `DRAFT_ID`, với Bearer token còn hiệu lực. Kỳ vọng 204 là hợp đồng tự dựng; nếu API lab định nghĩa status khác, dùng đúng định nghĩa đó và ghi rõ.
+The example cleanup request sends DELETE to the exact path containing `DRAFT_ID`, using the still-valid Bearer token. Expecting 204 is a fabricated contract; if the lab API defines a different status, use that exact definition and document it.
 
 ```http
 DELETE /synthetic/drafts/{{ DRAFT_ID }} HTTP/1.1
 Authorization: Bearer {{ LAB_ACCESS_TOKEN }}
 ```
 
-Không thêm assertion JSON vào một response 204 không có body. Nếu muốn xác minh việc xóa đã hoàn tất, thiết kế thêm một phép đọc hoặc tín hiệu xác nhận phù hợp với tính nhất quán của lab; đừng mặc định mọi hệ thống xóa đồng bộ.
+Do not add JSON assertions to a 204 response that has no body. If you want to verify deletion completed, design an extra read or confirmation signal matching the lab's consistency model; do not assume every system deletes synchronously.
 
-Cleanup chỉ được phép xóa tài nguyên xác định là của test. Không dùng đường xóa hàng loạt để bù cho việc mất `DRAFT_ID`. Khi ID thiếu hoặc không đạt định dạng/phạm vi, ưu tiên dừng thao tác nguy hiểm và dựa vào cơ chế thu hồi dự phòng đã chuẩn bị.
+Cleanup may only delete the resource confirmed to belong to the test. Do not use a bulk delete endpoint to compensate for losing `DRAFT_ID`. When the ID is missing or fails format/scope checks, prefer halting dangerous actions and relying on the prepared fallback cleanup mechanism.
 
-Cơ chế dự phòng có thể là TTL cho draft synthetic hoặc job thu hồi thuộc quyền owner của lab. Nó phải do hệ thống lab thực hiện, với nhãn và giới hạn rõ; thêm một dòng ghi chú trong test không tạo ra cơ chế đó.
+The fallback mechanism can be a TTL on synthetic drafts or a sweep job owned by the lab owner. It must be implemented by the lab system with clear labels and limits; adding a comment in the test does not create that mechanism.
 
-Nếu token hết hạn trước bước xóa, phân biệt lỗi quyền của cleanup với lỗi nghiệp vụ ở bước đọc. Dự tính đủ TTL hoặc một cơ chế thu hồi độc lập có quyền hẹp, thay vì cấp token toàn quyền để tránh mọi lỗi cleanup.
+If the token expires before the delete step, distinguish a cleanup permission failure from a business error on the read step. Plan adequate TTL or an independent narrow-scope cleanup mechanism instead of granting a token full permissions just to avoid cleanup errors.
 
-## 12. Luồng thực thi phải giữ lại lỗi có ý nghĩa
+## 12. Execution flow must preserve meaningful failures
 
-Datadog có lựa chọn tiếp tục sau step failure và vẫn đánh dấu test failed, hoặc bỏ ảnh hưởng của failure đó tới kết quả. Các thuộc tính như `allowFailure`, `isCritical`, `exitIfSucceed` được mô tả trong [API model của Synthetic test](https://docs.datadoghq.com/api/latest/synthetics/create-an-api-test/). Dùng giao diện và khả năng của đúng loại step đang cấu hình.
+Datadog provides options to continue after a step failure while still marking the test failed, or to ignore that failure's impact on the final result. Attributes such as `allowFailure`, `isCritical`, and `exitIfSucceed` are described in the [Synthetic test API model](https://docs.datadoghq.com/api/latest/synthetics/create-an-api-test/). Use the UI and capabilities of the exact step type being configured.
 
-Một policy cho bốn bước lab:
+A policy for the four lab steps:
 
-| Bước | Khi không đạt | Hướng xử lý thiết kế |
+| Step | When it fails | Design handling |
 | --- | --- | --- |
-| Lấy token | Không có token dùng được | Dừng luồng nghiệp vụ và báo failure |
-| Tạo draft | Không có ID được xác nhận | Dừng bước phụ thuộc; dự phòng thu hồi nếu server đã tạo |
-| Đọc/kiểm chứng | Draft đã tạo nhưng assertion không đạt | Có thể tiếp tục tới cleanup, giữ kết quả test failed |
-| Cleanup | Không thu hồi được tài nguyên | Giữ failure và ghi owner xử lý tồn dư |
+| Get token | No usable token | Stop business flow and report failure |
+| Create draft | No confirmed ID | Stop dependent steps; rely on fallback cleanup if server created it |
+| Read/verify | Draft created but assertion fails | Can continue to cleanup, keep test status failed |
+| Cleanup | Unable to remove resource | Keep failure and record owner to handle leftover |
 
-Điều quan trọng là phân biệt “cho phép đi tiếp” với “coi bước đó là không ảnh hưởng thành công”. Nếu đọc dữ liệu sai rồi cleanup 204, test vẫn phải thể hiện lỗi đọc theo mục tiêu đã đặt.
+The key distinction is between "allow execution to proceed" and "treat that step as irrelevant to success." If reading data fails and cleanup returns 204, the test must still show the read failure per the stated goal.
 
-Tránh cấu hình exit-and-pass ngay sau auth hoặc tạo draft trong luồng này. Nó có thể kết thúc trước khi kiểm chứng nghiệp vụ và trước cleanup. Một bước đầu tiên tốt không thay thế điều kiện hoàn thành cả hành trình.
+Avoid configuring exit-and-pass right after auth or draft creation in this flow. It could terminate before business verification and before cleanup. A passing first step does not replace completion criteria for the whole journey.
 
-Cleanup trong runner vẫn là nỗ lực theo luồng thực thi, không phải cam kết luôn chạy trong mọi hoàn cảnh: worker mất kết nối, test bị dừng hoặc response tạo tài nguyên bị mất đều có thể để lại trạng thái cần xử lý riêng.
+Runner-based cleanup remains best-effort along the execution flow, not a guarantee to run under all conditions: worker disconnection, test cancellation, or lost creation responses can leave state that requires separate handling.
 
-## 13. Phân biệt retry một bước và retry cả chuỗi
+## 13. Distinguish single-step retries from full-chain retries
 
-Datadog có retry ở bước trong multistep theo cấu hình hỗ trợ, và có fast retry của test khi đánh giá kết quả. Xem ví dụ trong [Getting Started with API Tests](https://docs.datadoghq.com/getting_started/synthetics/api_test/) cùng [Understanding Synthetic Monitor Alerting](https://docs.datadoghq.com/synthetics/guide/how-synthetics-monitors-trigger-alerts/).
+Datadog offers step-level retries in multistep tests as supported, as well as test-level fast retries when evaluating results. See examples in [Getting Started with API Tests](https://docs.datadoghq.com/getting_started/synthetics/api_test/) and [Understanding Synthetic Monitor Alerting](https://docs.datadoghq.com/synthetics/guide/how-synthetics-monitors-trigger-alerts/).
 
-Retry bước đọc thường chỉ đọc lại cùng đối tượng. Retry cả chuỗi có thể lấy token mới, gọi tạo mới rồi đọc và cleanup theo một lượt khác. Tác động vào auth server, dữ liệu và tải backend khác nhau.
+Retrying a read step usually just re-reads the same object. Retrying the entire chain can acquire a new token, call create again, then read and clean up in another iteration. The impact on the auth server, data, and backend load differs.
 
-POST không tự có ngữ nghĩa idempotent chỉ vì nó nằm trong test. Theo [HTTP Semantics, RFC 9110](https://www.rfc-editor.org/rfc/rfc9110#section-9.2.2), việc gửi lại một thao tác cần hiểu ngữ nghĩa và khả năng lặp của phương thức/hợp đồng.
+POST does not automatically gain idempotent semantics just by being inside a test. Per [HTTP Semantics, RFC 9110](https://www.rfc-editor.org/rfc/rfc9110#section-9.2.2), resending an operation requires understanding the semantics and repeatability of the method/contract.
 
-Tình huống cần dự tính:
-
-```text
-Runner gửi POST tạo draft
-Server đã lưu draft
-Response bị mất, runner thấy timeout
-Runner gửi lại POST
-```
-
-Nếu backend không chống trùng, có thể tạo hai draft. Nếu ID của lần đầu không tới runner, DELETE theo ID của lần sau không thu hồi tài nguyên đầu tiên.
-
-Với hợp đồng Idempotency-Key của lab, xác minh backend trả lại cùng kết quả hợp lý khi nhận lại cùng khóa và payload. Kiểm tra khóa thực giữa các attempt; không giả định biến random hoặc ID run sẽ giữ nguyên qua mọi tầng retry.
-
-Khi chưa có cơ chế lặp an toàn, tắt retry thao tác ghi hoặc dùng hành trình chỉ đọc để bắt đầu. Tăng retries để làm monitor xanh có thể làm dữ liệu và tải xấu đi mà không sửa nguyên nhân.
-
-## 14. Token, cookie và xác thực tương tác có ranh giới khác nhau
-
-Mẫu Bearer không cần giả định cookie jar giữa các bước. Với hệ thống xác thực theo session cookie, phải kiểm tra cookie nào cần truyền, domain/path áp dụng, CSRF token và điều kiện phía server theo đúng contract.
-
-Không copy nguyên dòng `Set-Cookie` gồm mọi thuộc tính thành header `Cookie`. Cũng không dùng một tùy chọn giữ cookie qua redirect làm bằng chứng rằng toàn bộ trạng thái session qua mọi bước hoặc hành vi browser đã được kiểm tra. API model mô tả `persistCookies` cho redirect; xem [Synthetic API test request model](https://docs.datadoghq.com/api/latest/synthetics/create-an-api-test/).
-
-SSO tương tác hoặc MFA có thể cần một Browser test theo chính sách đăng nhập của tổ chức. Một token máy nhận được bằng Client Credentials không chứng minh người dùng cuối hoàn thành challenge đó.
-
-401 và 403 cũng cần đọc theo response của hệ thống. Phân biệt token thiếu/hết hiệu lực, sai audience, thiếu scope, account bị giới hạn và quyền truy cập tài nguyên. Không chữa mọi lỗi bằng cách tăng scope hoặc thay bằng tài khoản quản trị.
-
-Chuỗi nhiều bước có thể đưa auth server vào đường phụ thuộc của Synthetic. Đó là điều mong muốn nếu mục tiêu là toàn hành trình, nhưng cần ghi rõ để nhóm API không bị quy kết cho failure ở bước cấp token.
-
-## 15. Ngân sách thời gian của chuỗi có nhiều thành phần
-
-Thiết kế riêng timeout request, ngưỡng assertion của từng bước và mục tiêu hoàn thành hành trình. Ví dụ tự dựng:
+Scenario to anticipate:
 
 ```text
-Lấy token:          ngưỡng 800 ms
-Tạo draft:          ngưỡng 1.000 ms
-Đọc kiểm chứng:     ngưỡng 800 ms
-Cleanup:            ngưỡng 800 ms
+Runner sends POST to create draft
+Server saves the draft
+Response is lost, runner sees timeout
+Runner retries POST
 ```
 
-Các con số chỉ minh họa. Tổng thời gian thực có thể bao gồm retry, wait và chi phí runner ngoài từng request. Không coi tổng các ngưỡng vừa điền là một assertion end-to-end đã được Datadog tạo tự động.
+If the backend lacks deduplication, two drafts may be created. If the first attempt's ID never reached the runner, a DELETE using the second attempt's ID will not remove the first resource.
 
-Token còn hiệu lực đủ lâu cho đường đi bình thường vẫn có thể hết hạn nếu thêm backoff và retry. Khi thay chính sách chờ, xem lại TTL cần thiết và bước cleanup. Không yêu cầu token sống nhiều ngày chỉ để né việc lấy token đúng vòng đời.
+With the lab's `Idempotency-Key` contract, verify the backend returns the same reasonable result when receiving the same key and payload again. Inspect the actual key across attempts; do not assume a random variable or run ID stays identical across every retry layer.
 
-Nếu cần đợi dữ liệu đồng bộ, dùng một khoảng hoặc số lần thử có giới hạn theo contract. Một bước wait cố định có thể làm test lâu hơn ngay cả khi dữ liệu đã sẵn sàng; retry có điều kiện đọc lại có thể cho bằng chứng tốt hơn khi cách thực thi được hỗ trợ và đã kiểm tra.
+Without a safe repeatability mechanism, disable write retries or start with a read-only journey. Increasing retries to turn a monitor green can worsen data pollution and load without fixing the root cause.
 
-Phân biệt request chậm với bước bị chờ do điều phối worker hoặc giới hạn thực thi. Ghi loại timeout và phần timing có sẵn; thiếu kết quả cho một bước không luôn đồng nghĩa endpoint của bước đó đang chậm.
+## 14. Tokens, cookies, and interactive auth have different boundaries
 
-## 16. Location phải truy cập được toàn bộ chuỗi
+The Bearer pattern does not assume a cookie jar across steps. For systems authenticating via session cookies, inspect which cookies must be passed, applicable domain/path, CSRF tokens, and server conditions per exact contract.
 
-Một multistep run cần đường mạng tới cả token endpoint lẫn resource API. Private location có thể truy cập API nội bộ nhưng egress tới auth bị chặn; managed location có thể lấy token nhưng không tới backend private. Chọn theo đường đi thực, không theo một bước thuận tiện nhất.
+Do not copy a raw `Set-Cookie` line containing all attributes directly into a `Cookie` header. Also do not use an option that persists cookies across redirects as proof that the entire session state across all steps or browser behavior has been tested. The API model describes `persistCookies` for redirects; see [Synthetic API test request model](https://docs.datadoghq.com/api/latest/synthetics/create-an-api-test/).
 
-Private locations thực thi trong môi trường mạng được triển khai và gửi kết quả về Datadog; xem [Run Synthetic Tests from Private Locations](https://docs.datadoghq.com/synthetics/platform/private_locations/).
+Interactive SSO or MFA may require a Browser test depending on organizational login policy. A machine token obtained via Client Credentials does not prove end users can complete those challenges.
 
-Lập bảng cho mỗi location:
+401 and 403 responses must also be read per the system's contract. Distinguish missing/expired tokens, wrong audience, missing scopes, restricted accounts, and resource access rights. Do not solve every error by expanding scopes or switching to an admin account.
 
-| Đích | Điều phải kiểm tra |
+A multistep chain brings the auth server into Synthetic's dependency path. That is desirable if the goal is the entire journey, but must be documented so the API team is not blamed for failures at the token issuance step.
+
+## 15. Time budget for a multi-component chain
+
+Design request timeouts, per-step assertion thresholds, and overall journey completion targets separately. Fabricated example:
+
+```text
+Get token:          threshold 800 ms
+Create draft:       threshold 1,000 ms
+Read verification:  threshold 800 ms
+Cleanup:            threshold 800 ms
+```
+
+These numbers are illustrative only. Actual total time can include retries, waits, and runner overhead beyond individual requests. Do not treat the sum of entered thresholds as an automatic end-to-end assertion created by Datadog.
+
+A token valid long enough for the happy path can still expire if backoff and retries are added. When changing wait policies, review required TTL and the cleanup step. Do not demand multi-day token lifetimes just to avoid acquiring tokens cleanly per lifecycle.
+
+If waiting for data synchronization is needed, use a bounded interval or retry count per contract. A fixed wait step slows the test even when data is already ready; conditional read retries can provide better evidence when that execution mechanism is supported and verified.
+
+Distinguish slow requests from steps waiting due to worker scheduling or execution limits. Record the timeout type and available timings; missing results for a step do not always mean that step's endpoint was slow.
+
+## 16. Locations must reach the entire chain
+
+A multistep run needs network paths to both the token endpoint and the resource API. A private location may reach the internal API while egress to auth is blocked; a managed location may get a token but cannot reach a private backend. Choose based on the real path, not whichever single step is most convenient.
+
+Private locations execute within the deployed network environment and report results to Datadog; see [Run Synthetic Tests from Private Locations](https://docs.datadoghq.com/synthetics/platform/private_locations/).
+
+Create a table per location:
+
+| Target | What to check |
 | --- | --- |
-| Token endpoint | DNS, HTTPS, trust, quyền truy cập từ nơi chạy |
-| API draft | Route, host, port và chính sách API |
-| Các hop proxy/edge | Có thay đổi auth header hoặc redirect không? |
-| Đường gửi telemetry | Worker có thể nhận cấu hình và gửi kết quả không? |
+| Token endpoint | DNS, HTTPS, trust, access rights from execution host |
+| Draft API | Route, host, port, and API policies |
+| Proxy/edge hops | Do they alter auth headers or redirects? |
+| Telemetry path | Can the worker fetch configs and submit results? |
 
-Không dùng `localhost` trên máy học viên rồi mong worker ở nơi khác thấy cùng endpoint. Xác định đúng namespace mạng, resolver và CA trust của nơi chạy test.
+Do not use `localhost` on a learner's laptop and expect a worker elsewhere to see the same endpoint. Verify the network namespace, resolver, and CA trust of the actual execution environment.
 
-Nếu hai location dùng cùng một credential có giới hạn request, chúng có thể tác động lẫn nhau. Nếu mọi location ghi cùng một draft fixture, chúng có thể xóa tài nguyên của nhau. Cần tách dữ liệu theo lượt thử và hiểu hạn mức trên danh tính dùng chung.
+If two locations share a rate-limited credential, they can affect each other. If every location writes to the same draft fixture, they can delete each other's resources. Isolate data per attempt and understand quotas on shared identities.
 
-## 17. Đọc kết quả theo lỗi đầu tiên và trạng thái để lại
+## 17. Read results by the first failure and leftover state
 
-Khi một chuỗi fail, tìm bước đầu tiên không đáp ứng contract, rồi xem các bước sau đã chạy, bị skip hay chạy để cleanup. Không quy mọi failure vào step cuối cùng đang có màu lỗi.
+When a chain fails, locate the first step that failed to meet the contract, then check whether later steps ran, were skipped, or ran for cleanup. Do not blame every failure on the final red step.
 
-| Triệu chứng | Giả thuyết cần kiểm tra | Bằng chứng phù hợp |
+| Symptom | Hypothesis to check | Appropriate evidence |
 | --- | --- | --- |
-| Bước token lỗi | Credential, token URL, scope hoặc auth service | Response đã giảm dữ liệu nhạy cảm và loại lỗi |
-| Extraction token không có giá trị | Body/error khác contract hoặc parser sai | Status, shape JSON và cấu hình extraction |
-| Tạo trả 401/403 | Token không dùng được hoặc quyền tạo thiếu | Token type/audience/scope theo hệ thống và log auth |
-| Tạo timeout | Chưa tạo, đã tạo nhưng response mất, hoặc backend chậm | Trace/request correlation và dữ liệu lab theo run key |
-| Đọc trả đối tượng khác | ID lấy sai hoặc dữ liệu giữa run bị trộn | DRAFT_ID, RUN_KEY và expected/actual |
-| Đọc chưa thấy tài nguyên | Nhất quán chậm, routing sai hoặc tạo chưa đạt | Lịch sử attempt và backend tương ứng |
-| Cleanup fail | Token, quyền xóa, ID hoặc backend | Kết quả DELETE và tồn dư theo nhãn test |
-| Test pass quá sớm | Exit-on-success hoặc lỗi bị coi là không quan trọng | Execution settings và danh sách step thực thi |
+| Token step errors | Credentials, token URL, scopes, or auth service | Redacted response and error type |
+| Token extraction empty | Body/error differs from contract or parser wrong | Status, JSON shape, and extraction config |
+| Create returns 401/403 | Unusable token or missing create permission | Token type/audience/scopes per system and auth logs |
+| Create times out | Not created, created with lost response, or slow backend | Trace/request correlation and lab data by run key |
+| Read returns different object | Wrong ID extracted or data mixed across runs | `DRAFT_ID`, `RUN_KEY`, and expected/actual |
+| Read does not find resource | Slow consistency, wrong routing, or create failed | Attempt history and corresponding backend |
+| Cleanup fails | Token, delete permission, ID, or backend | DELETE result and leftover data by test label |
+| Test passes too early | Exit-on-success or failure marked non-critical | Execution settings and executed step list |
 
-Một request có thể fail trước assertion do DNS, TCP, TLS hoặc timeout. Xem [API Testing Errors](https://docs.datadoghq.com/synthetics/api_tests/errors/). Sửa JSONPath không giúp request chưa tới được server.
+A request can fail before assertions due to DNS, TCP, TLS, or timeout. See [API Testing Errors](https://docs.datadoghq.com/synthetics/api_tests/errors/). Editing JSONPath will not help a request that never reached the server.
 
-Ghi cả trạng thái tài nguyên để lại sau lỗi. “Test failed ở bước tạo” chưa đủ để quyết định có cần thu hồi: backend có thể đã nhận và thực hiện thao tác dù runner không có response.
+Record leftover resource state after a failure as well. "Test failed at create step" is insufficient to decide whether cleanup is needed: the backend may have received and executed the operation even though the runner missed the response.
 
-Giữ ID kỹ thuật và run key theo phạm vi được phép trong bằng chứng điều tra; không chép access token, client secret hoặc toàn bộ auth response vào issue để đồng nghiệp xem lỗi.
+Keep technical IDs and run keys within permitted investigation scope; do not copy access tokens, client secrets, or full auth responses into issues for colleagues to inspect.
 
-## 18. Một chuỗi nghiệp vụ có thể liên quan nhiều trace
+## 18. One business chain can involve multiple traces
 
-Datadog có tích hợp Synthetic với APM khi endpoint HTTP được instrument và tiếp nhận distributed tracing; xem [Synthetics APM](https://docs.datadoghq.com/tracing/other_telemetry/synthetics/).
+Datadog provides Synthetic–APM integration when HTTP endpoints are instrumented and accept distributed tracing; see [Synthetics APM](https://docs.datadoghq.com/tracing/other_telemetry/synthetics/).
 
-Mỗi HTTP request của chuỗi có thể tương ứng một lần xử lý backend riêng. Không yêu cầu lấy token, tạo, đọc và xóa phải cùng một Trace ID. Quan hệ nghiệp vụ của toàn chuỗi được hiểu qua run, step, ID tài nguyên và run key, còn trace giải thích từng request được nối.
+Each HTTP request in the chain can correspond to a separate backend processing trace. Do not require token fetch, create, read, and delete to share a single Trace ID. Business correlation across the chain is understood through the run, step, resource ID, and run key, while traces explain each linked request.
 
-Nếu bước đọc chậm, mở trace của chính bước đọc, xác nhận endpoint và thời gian rồi xem các span downstream. Sau đó đối chiếu log trong context sẵn có và metrics tài nguyên ở cùng khoảng thời gian.
+If the read step is slow, open the trace for the read step specifically, verify endpoint and timing, then inspect downstream spans. Next, compare logs in the available context and resource metrics over the same period.
 
-Nếu tạo timeout nhưng server đã ghi dữ liệu, bằng chứng backend có thể giúp xác định thao tác đã hoàn thành. Không tự gửi lại yêu cầu ghi chỉ vì chưa có trace trong giao diện; thiếu liên kết cũng có thể do instrumentation hoặc dữ liệu thu nhận/lưu trữ.
+If create times out after the server already wrote data, backend evidence can help determine whether the operation finished. Do not manually resend a write request just because no trace appears in the UI; missing links can also stem from instrumentation or ingestion/retention.
 
-Khi auth fail từ một thành phần bên ngoài phạm vi APM của nhóm, dùng response và bằng chứng được phép từ nhà cung cấp. Không bịa trace của auth service hoặc coi trace resource API chưa tồn tại là nguyên nhân chính.
+When auth fails in a component outside the team's APM scope, use the response and authorized evidence from the provider. Do not fabricate an auth service trace or treat an absent resource API trace as the primary cause.
 
-Tín hiệu tổng hợp phát hiện hợp đồng không đạt; APM, logs và metrics bổ sung cơ chế giải thích. Một biểu đồ tài nguyên tăng cùng lúc vẫn cần bằng chứng để gắn với request và tác động đang điều tra.
+Synthetic signals detect contract failures; APM, logs, and metrics provide explanatory mechanisms. A coinciding resource chart spike still requires evidence to tie it to the specific request and impact under investigation.
 
-## 19. Cảnh báo phải nói rõ phần hành trình bị ảnh hưởng
+## 19. Alerts must clearly state which part of the journey is affected
 
-Tách kết quả một attempt, kết quả test run và trạng thái monitor. Fast retries, location rule và minimum duration cùng ảnh hưởng khi monitor đổi trạng thái; xem [Understanding Synthetic Monitor Alerting](https://docs.datadoghq.com/synthetics/guide/how-synthetics-monitors-trigger-alerts/).
+Separate attempt results, test run results, and monitor state. Fast retries, location rules, and minimum duration jointly affect when a monitor changes state; see [Understanding Synthetic Monitor Alerting](https://docs.datadoghq.com/synthetics/guide/how-synthetics-monitors-trigger-alerts/).
 
-Thông điệp thiết kế nên có bối cảnh tối thiểu:
-
-```text
-Hành trình lab: lấy token -> tạo -> đọc -> thu hồi draft
-Môi trường và service liên quan:
-Step đầu tiên không đạt và loại lỗi:
-Location cùng cửa sổ thời gian:
-ID run hoặc liên kết tới kết quả theo quyền truy cập:
-Tài nguyên thử có thể còn tồn dư không:
-Owner auth / API / cleanup tương ứng:
-Hướng kiểm tra đầu tiên:
-```
-
-Đây là mẫu nội dung bàn giao, không phải một thông báo đã gửi. Không đưa token hoặc credential vào template thông báo, kể cả để giải thích một lỗi xác thực.
-
-Nếu mục tiêu phát hiện một vùng bị gián đoạn, quy tắc đòi mọi location cùng fail có thể che tác động cục bộ. Nếu auth provider chung đang lỗi, nhiều location fail không đồng nghĩa mọi resource API đều hỏng độc lập.
-
-Khi chèn vào CI/CD, xác định rõ mục tiêu gate và dữ liệu lab của pipeline. Một lần fail không tự cấp quyền rollback hay sửa deployment; các hành động đó cần workflow và quyền được thiết kế riêng.
-
-## 20. Độ phủ và chi phí tăng theo request thật được thực hiện
-
-Một test bốn bước chạy ở hai location không chỉ tương đương một lần gọi API. Trong điều kiện mọi bước đều chạy, không retry:
+The designed alert message should include minimal context:
 
 ```text
-Request nghiệp vụ và auth cơ sở/ngày
-  = lượt chạy theo lịch × số location × số request trong chuỗi
-
-Ví dụ tự dựng:
-  288 lượt/ngày × 2 location × 4 request = 2.304 request/ngày
+Lab journey: get token -> create -> read -> delete draft
+Environment and related services:
+First failing step and error type:
+Locations in the time window:
+Run ID or link to results per access permissions:
+Whether test resources might remain behind:
+Corresponding auth / API / cleanup owners:
+First investigation check:
 ```
 
-Ví dụ giả định lịch 5 phút/lần cả ngày. Đây là ước lượng lưu lượng tới các endpoint, không phải công thức tính hóa đơn Datadog. Lỗi dừng sớm, retries, runs bằng tay, pipeline và request auth ẩn trong cơ chế cấu hình có thể làm thực tế khác.
+This is a handover message template, not a notification already sent. Do not include tokens or credentials in notification templates, even to explain an authentication failure.
 
-Theo dõi riêng lượng cấp token, thao tác ghi, cleanup thất bại và tài nguyên tồn dư. Tăng số location hoặc rút ngắn lịch có thể khiến auth quota hay giới hạn ghi của lab thành nút thắt do chính test gây ra.
+If the goal is to detect a single-region outage, a rule requiring all locations to fail can hide localized impact. If a shared auth provider fails, multiple locations failing does not mean every resource API broke independently.
 
-Nếu tách auth thành thành phần dùng lại, giữ đầu vào/đầu ra rõ và kiểm chứng lại extraction cùng vòng đời token. Tái sử dụng cấu hình không có nghĩa được chia sẻ một token global đang thay đổi giữa các run đồng thời.
+When gating CI/CD, clarify pipeline gate criteria and lab data. A single failure does not automatically grant permission to roll back or alter deployments; those actions require separately designed workflows and permissions.
 
-Đặt owner cho credential rotation, schema test và thu hồi dữ liệu. Một chuỗi vẫn gọi endpoint cũ bằng secret sắp hết hạn có thể tạo nhiều báo động vận hành trong khi ứng dụng người dùng thực đã chuyển sang luồng mới.
+## 20. Coverage and cost scale with actual requests executed
 
-## 21. Thực hành trên lab với một lần đạt và một lỗi có kiểm soát
-
-Bài thực hành là hướng dẫn để học viên thực hiện, chưa phải kết quả đã chạy. Cần endpoint lab có contract rõ, credential riêng, dữ liệu giả, quyền dùng location và khả năng thu hồi được xác nhận.
-
-1. **Ghi sơ đồ bốn bước.** Xác định đầu vào, assertions, output, tác dụng ghi và điều kiện dừng của từng bước. Nếu chưa có API draft thử, dùng fixture chỉ đọc trước.
-2. **Tạo cấu hình biến.** Tách URL tin cậy, secret, token output và ID output. Bật che giá trị nhạy cảm, không dùng token có sẵn làm fallback.
-3. **Cấu hình bước token.** Dùng phương thức auth đúng với máy chủ lab, kiểm tra response rồi extract token. Xác nhận không có token thật trong thông báo hoặc tên bước.
-4. **Cấu hình bước tạo và đọc.** Truyền dữ liệu từ run hiện tại; assertions phải kiểm tra cả ID lẫn run key. Chỉ thêm Idempotency-Key khi backend triển khai hợp đồng đó.
-5. **Cấu hình cleanup.** DELETE đúng ID đã tạo; cho phép đi tiếp sau lỗi kiểm chứng khi phù hợp nhưng giữ test failed. Chuẩn bị thu hồi dự phòng cho trường hợp runner bị ngắt.
-6. **Chạy ít lượt có chủ đích.** Kiểm tra mọi step và dữ liệu liên kết qua một run đầy đủ. Quan sát khi chạy hai lượt hoặc hai location nếu lab cho phép, để phát hiện va chạm fixture.
-7. **Tạo lỗi bằng kỳ vọng trong bản test lab tách biệt.** Ví dụ cố ý đặt expected state khác contract ở bước đọc. Xác nhận lỗi đó vẫn làm test failed dù cleanup đạt; không làm hỏng auth server để tạo bài học.
-8. **Kết thúc phép thử.** Pause cấu hình không giữ lại, thu hồi dữ liệu tồn dư và xử lý credential theo thỏa thuận. Lưu bằng chứng đã giảm dữ liệu nhạy cảm.
-
-Nếu muốn kiểm tra retry ghi, dùng khả năng mô phỏng do lab chuẩn bị và quan sát rõ số tài nguyên được tạo. Không gây timeout hoặc phát tải lên dịch vụ dùng chung để đoán hành vi idempotency.
-
-Tiêu chí đạt là chứng minh request sau sử dụng đúng kết quả của request trước, lỗi quan trọng không bị che và dữ liệu thử được quản lý cả khi chuỗi bị gián đoạn. Không ghi “đã kiểm chứng” cho nhánh chưa được thực thi.
-
-## 22. Mẫu bàn giao chuỗi có xác thực
+A four-step test running in two locations is not equivalent to a single API call. When all steps run with no retries:
 
 ```text
-Phạm vi:
-  Tên test, env, service và owner:
-  Mục tiêu nghiệp vụ ở mức API:
-  Locations và đường tới auth/API:
+Baseline business and auth requests/day
+  = scheduled runs × locations × requests in chain
 
-Xác thực:
-  Loại danh tính và cơ chế auth:
-  URL tin cậy, scope/audience theo hợp đồng:
-  Nơi quản lý secret, rotation và TTL cần thiết:
-  Token output được che giá trị và dùng ở đâu:
-
-Dữ liệu giữa các bước:
-  RUN_KEY và vòng đời qua retries:
-  ID được extract, parser và assertions liên quan:
-  Quy tắc tạo/đọc/thu hồi tài nguyên thử:
-
-Luồng thực thi:
-  Bước dừng khi fail, bước tiếp tục và trạng thái cuối:
-  Retry bước, retry test và khả năng lặp thao tác ghi:
-  Cleanup cùng thu hồi dự phòng:
-
-Bằng chứng:
-  Run/location/thời gian và step đầu tiên không đạt:
-  Expected/actual đã giảm dữ liệu nhạy cảm:
-  Trace/log/metrics tương ứng nếu có:
-  Nhánh đã chạy và nhánh mới thiết kế:
-
-Vận hành:
-  Ngân sách thời gian, lịch và quy mô request:
-  Alert rule, owner xử lý và điều kiện pause/thu hồi:
+Fabricated example:
+  288 runs/day × 2 locations × 4 requests = 2,304 requests/day
 ```
 
-Giữ quan hệ giữa các bước là trọng tâm của test: token phải thuộc luồng hiện tại, ID phải đến từ kết quả vừa tạo và assertions phải chứng minh đúng hợp đồng. Khi auth, schema hoặc đường đi thay đổi, cập nhật chuỗi theo thay đổi thực của ứng dụng và kiểm tra lại vòng đời dữ liệu. Nhờ đó, kết quả Synthetic có thể dẫn tới điều tra bằng dữ liệu thay vì chỉ báo một URL đang trả thành công.
+This example assumes a 5-minute schedule all day. It is a traffic estimate against endpoints, not a Datadog billing formula. Early stops, retries, manual runs, pipelines, and hidden auth requests inside configuration mechanisms can make actuals differ.
+
+Track token issuance volume, write operations, failed cleanups, and leftover resources separately. Adding locations or shortening intervals can turn auth quotas or lab write limits into bottlenecks caused by the tests themselves.
+
+If extracting auth into a reusable component, keep inputs/outputs explicit and re-verify extraction and token lifecycles. Reusing configuration does not mean sharing a single mutable global token across concurrent runs.
+
+Assign owners for credential rotation, test schemas, and data cleanup. A chain still calling an old endpoint with a nearly expired secret can generate operational noise while real user applications have already moved to a new flow.
+
+## 21. Lab practice with one passing run and one controlled failure
+
+The lab exercise is an instruction set for learners to carry out, not executed results. You need a lab endpoint with a clear contract, dedicated credentials, synthetic data, authorized locations, and verified cleanup capability.
+
+1. **Draw the four-step diagram.** Define inputs, assertions, outputs, write side effects, and stop conditions for each step. If no test draft API exists yet, use a read-only fixture first.
+2. **Create variable configurations.** Separate trusted URLs, secrets, token outputs, and ID outputs. Enable sensitive value masking, and do not use an existing token as a fallback.
+3. **Configure the token step.** Use the auth method matching the lab server, verify the response, and extract the token. Confirm no real tokens appear in messages or step names.
+4. **Configure create and read steps.** Pass data from the current run; assertions must verify both ID and run key. Only add `Idempotency-Key` when the backend implements that contract.
+5. **Configure cleanup.** DELETE the exact created ID; allow continuing past verification failures where appropriate while keeping the test failed. Prepare fallback cleanup for interrupted runners.
+6. **Run a few intentional executions.** Verify every step and linked data via a full run. Observe running two iterations or two locations if the lab allows, to catch fixture collisions.
+7. **Induce a failure via expectations in an isolated lab test.** For example, intentionally set an expected state differing from the contract on the read step. Confirm that failure still marks the test failed even if cleanup passes; do not break the auth server to create a lesson.
+8. **Conclude the experiment.** Pause configurations not kept, sweep leftover data, and handle credentials as agreed. Store evidence with sensitive data redacted.
+
+If testing write retries, use simulation capabilities prepared by the lab and carefully observe the count of created resources. Do not induce timeouts or generate load against shared services to guess idempotency behavior.
+
+Pass criteria include proving later requests use exact outputs from earlier requests, critical failures are not masked, and test data is managed even when the chain is interrupted. Do not mark unexecuted branches as "verified."
+
+## 22. Handover template for an authenticated chain
+
+```text
+Scope:
+  Test name, env, service, and owner:
+  API-level business goal:
+  Locations and paths to auth/API:
+
+Authentication:
+  Identity type and auth mechanism:
+  Trusted URLs, scopes/audience per contract:
+  Where secrets are managed, rotation, and required TTL:
+  Masked token output and where it is used:
+
+Inter-step data:
+  RUN_KEY and lifecycle across retries:
+  Extracted ID, parser, and related assertions:
+  Create/read/cleanup rules for test resources:
+
+Execution flow:
+  Steps that stop on fail, steps that continue, and final state:
+  Step retries, test retries, and write repeatability:
+  Cleanup and fallback sweep:
+
+Evidence:
+  Run/location/time and first failing step:
+  Redacted expected/actual values:
+  Corresponding trace/logs/metrics if available:
+  Executed branches and newly designed branches:
+
+Operations:
+  Time budget, schedule, and request scale:
+  Alert rule, acting owner, and pause/teardown conditions:
+```
+
+Keeping inter-step relationships intact is the core of the test: tokens must belong to the current flow, IDs must come from the just-created result, and assertions must prove the exact contract. When auth, schemas, or paths change, update the chain to match real application changes and re-verify the data lifecycle. That way, Synthetic results lead to data-driven investigation rather than merely reporting that a URL returns success.

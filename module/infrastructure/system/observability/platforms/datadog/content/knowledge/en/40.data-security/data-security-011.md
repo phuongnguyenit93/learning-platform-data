@@ -1,101 +1,101 @@
-# Phân biệt sản phẩm bảo mật mở rộng với chính sách bảo vệ telemetry
+# Distinguishing Extended Security Products from Telemetry Protection Policies
 
-## 1. Mục tiêu của bài học
+## 1. Lesson Goal
 
-Datadog có các khả năng quan sát hiệu năng, phát hiện mối đe dọa, đánh giá cấu hình và xử lý dữ liệu nhạy cảm. Những khả năng này có thể dùng chung dữ liệu hoặc giao diện, nhưng trả lời các câu hỏi khác nhau. Khi triển khai, cần biết vấn đề thuộc lớp nào để chọn công cụ, chủ sở hữu và bằng chứng phù hợp.
+Datadog includes capabilities for performance observability, threat detection, posture assessment, and sensitive data processing. These capabilities may share underlying data or interfaces, yet they answer different questions. During deployment, you must know which layer an issue belongs to in order to choose the right tools, owners, and evidence.
 
-Bài thuộc chương **Bảo mật dữ liệu**, tập trung vào hai nhóm quyết định:
+This lesson belongs to the **Data Security** chapter and focuses on two decision groups:
 
-- **Năng lực bảo mật cho hệ thống được giám sát**: phát hiện hành vi đáng ngờ, lỗ hổng, cấu hình rủi ro hoặc tấn công vào ứng dụng.
-- **Chính sách bảo vệ telemetry**: xác định dữ liệu nào được thu, xử lý ở đâu, ai được xem, giữ bao lâu và phân phối tới đâu.
+- **Security capabilities for monitored systems**: detecting suspicious behavior, vulnerabilities, risky configurations, or attacks against applications.
+- **Telemetry protection policies**: defining which data is collected, where it is processed, who can view it, how long it is kept, and where it is distributed.
 
-Hai nhóm có thể phối hợp trong cùng một sự cố. Ví dụ, phát hiện một request đáng ngờ có thể cần logs và traces; các logs và traces đó vẫn phải tuân theo chính sách về secret, thông tin người dùng và quyền truy cập.
+Both groups can coordinate during the same incident. For example, detecting a suspicious request may require logs and traces; those logs and traces must still comply with policies on secrets, user data, and access control.
 
-Sau bài học, bạn cần:
+After this lesson, you should be able to:
 
-1. Phân loại một yêu cầu theo mục tiêu bảo mật hoặc bảo vệ telemetry.
-2. Nhận diện vai trò của Cloud SIEM, Cloud Security, App and API Protection và các sản phẩm liên quan.
-3. Chỉ ra điều chưa được chứng minh khi mới bật một sản phẩm.
-4. Lập ma trận trách nhiệm, dữ liệu và kiểm chứng.
-5. Đánh giá thay đổi cùng tác động vận hành và chi phí.
+1. Classify a requirement by security goal vs. telemetry protection goal.
+2. Recognize the roles of Cloud SIEM, Cloud Security, App and API Protection, and related products.
+3. Point out what remains unproven merely by turning on a product.
+4. Build a matrix of responsibilities, data, and verification.
+5. Evaluate changes alongside operational and cost impacts.
 
-Tên hệ thống, sự kiện và số liệu trong bài là **tình huống giả lập**. Tên và phạm vi sản phẩm được đối chiếu với tài liệu Datadog ngày 29/11/2026; khả năng thực tế cần kiểm tra theo site, runtime, plan và cấu hình của organization.
+System names, events, and metrics in this lesson are **simulated scenarios**. Product names and scopes were checked against Datadog documentation as of 2026-11-29; verify actual capabilities by site, runtime, plan, and organization configuration.
 
-## 2. Hai câu hỏi khác nhau cần hai loại bằng chứng
+## 2. Two Different Questions Need Two Types of Evidence
 
-Datadog tách tài liệu **Reducing Data Related Risks**, về bảo vệ dữ liệu gửi tới Datadog, khỏi khu vực tài liệu sản phẩm cloud và application security. Đây là điểm bắt đầu hữu ích để đọc đúng phạm vi. [Reducing Data Related Risks](https://docs.datadoghq.com/data_security/)
+Datadog separates **Reducing Data Related Risks**, on protecting data sent to Datadog, from its cloud and application security product docs. That is a useful starting point for reading scopes accurately. [Reducing Data Related Risks](https://docs.datadoghq.com/data_security/)
 
-| Câu hỏi | Loại mục tiêu | Bằng chứng phù hợp |
+| Question | Goal Type | Appropriate Evidence |
 | --- | --- | --- |
-| Có hành vi đăng nhập bất thường không? | Phát hiện mối đe dọa | Nguồn sự kiện, rule, signal và điều tra |
-| Cloud role có quyền quá rộng không? | Đánh giá cấu hình hoặc danh tính cloud | Finding, cấu hình thực tế và phạm vi tài nguyên |
-| Request có bị một cơ chế bảo vệ chặn không? | Ngăn chặn tại ứng dụng hoặc hạ tầng | Chế độ, quyết định xử lý và kết quả request |
-| Secret có đi vào log không? | Bảo vệ telemetry | Nội dung trước/sau xử lý và phạm vi thu |
-| Ai xem được trace payment? | Phân quyền dữ liệu | Danh tính, policy và kết quả truy vấn |
-| Replay có thu nội dung người dùng không? | Thu thập và privacy | Cấu hình SDK cùng ca thử trên giao diện |
-| Dữ liệu đã ingest được giữ bao lâu? | Vòng đời dữ liệu | Retention và nơi lưu tương ứng |
+| Is there anomalous login activity? | Threat detection | Event sources, rules, signals, and investigation |
+| Does a cloud role hold excessive permissions? | Posture or cloud identity assessment | Findings, actual configs, and resource scope |
+| Was a request blocked by a protection mechanism? | Application or infrastructure prevention | Mode, enforcement decision, and request outcome |
+| Did a secret enter logs? | Telemetry protection | Pre/post-processing content and collection scope |
+| Who can view payment traces? | Data access control | Identities, policies, and query results |
+| Does Replay capture user content? | Collection and privacy | SDK config plus UI test case |
+| How long is ingested data retained? | Data lifecycle | Retention and corresponding storage locations |
 
-Một signal bảo mật không tự trả lời câu hỏi ai có thể đọc log gốc. Một đồ thị không còn chứa secret cũng không chứng minh ứng dụng đã hết lỗ hổng.
+A security signal does not answer who can read raw logs. A chart free of secrets does not prove the application is free of vulnerabilities.
 
 ```mermaid
 flowchart LR
-    A["Hệ thống và người dùng"] --> B["Telemetry đã chọn"]
-    B --> C["Quan sát hiệu năng"]
-    B --> D["Phát hiện và điều tra bảo mật"]
-    E["Chính sách thu thập, xử lý và quyền"] --> B
+    A["Systems and users"] --> B["Selected telemetry"]
+    B --> C["Performance observability"]
+    B --> D["Security detection and investigation"]
+    E["Collection, processing, and permission policies"] --> B
     E --> C
     E --> D
-    D --> F["Quyết định phản ứng"]
-    F --> G["Xác nhận tác động và kết quả"]
+    D --> F["Response decisions"]
+    F --> G["Verify impact and outcome"]
 ```
 
-Sơ đồ là mô hình phân tích của bài. Một thay đổi ở nhánh bảo mật cần được xem cùng các chính sách dữ liệu áp dụng cho nguồn và đầu ra.
+This diagram is the lesson's analytical model. A change on the security branch must be evaluated alongside data policies governing sources and outputs.
 
-## 3. “Sản phẩm mở rộng” có nghĩa gì trong bài này
+## 3. What "Extended Products" Means in This Lesson
 
-Trong bài, cụm “sản phẩm bảo mật mở rộng” dùng để chỉ năng lực phục vụ mục tiêu bảo mật hệ thống ngoài các thao tác observability cơ bản. Đây là cách phân tích phạm vi, không phải tên gói thương mại hay cam kết rằng một tính năng có sẵn trong mọi tài khoản.
+In this lesson, "extended security products" refers to capabilities serving system security goals beyond basic observability operations. This is a scoping lens, not a commercial bundle name or promise that a feature is available on every account.
 
-Datadog Security hiện liệt kê Cloud SIEM, Code Security, Cloud Security, App and API Protection, AI Guard, Workload Protection và Sensitive Data Scanner. Các sản phẩm có thể chia sẻ ngữ cảnh nhưng có cấu hình và mục đích riêng. [Datadog Security](https://docs.datadoghq.com/security/)
+Datadog Security currently lists Cloud SIEM, Code Security, Cloud Security, App and API Protection, AI Guard, Workload Protection, and Sensitive Data Scanner. Products may share context yet retain distinct configurations and purposes. [Datadog Security](https://docs.datadoghq.com/security/)
 
-Trước khi dùng một khả năng, ghi rõ:
+Before using a capability, document clearly:
 
 ```text
-Mục tiêu cần giải quyết:
-Sản phẩm hoặc tính năng dự kiến:
-Nguồn dữ liệu cần:
-Phạm vi host/service/repository/cloud account:
-Điều kiện hỗ trợ:
-Chế độ phát hiện hay có hành động xử lý:
-Quyền quản trị cần:
-Người nhận và xử lý kết quả:
-Điều kiện sử dụng và chi phí cần xác nhận:
+Goal to solve:
+Proposed product or feature:
+Required data sources:
+Host/service/repository/cloud account scope:
+Support prerequisites:
+Detection-only or active enforcement mode:
+Required admin permissions:
+Recipients and handlers of results:
+Usage terms and cost to confirm:
 ```
 
-Không suy từ việc một Agent hoặc SDK đã được cài rằng mọi tính năng bảo mật đã hoạt động. Tương tự, có một mục menu chưa chứng minh nguồn dữ liệu, rule, quyền và workflow phản ứng đã được cấu hình đủ.
+Do not infer from an installed Agent or SDK that all security features are active. Similarly, seeing a menu item does not prove data sources, rules, permissions, and response workflows are sufficiently configured.
 
-Phạm vi bài học là nhận diện và phối hợp các lớp. Bài không yêu cầu bật sản phẩm, tạo trial, thêm integration hay thay đổi hệ thống thật.
+This lesson's scope is identifying and coordinating layers. It does not require enabling products, starting trials, adding integrations, or changing live systems.
 
-## 4. Ma trận mục tiêu của các nhóm khả năng
+## 4. Goal Matrix of Capability Groups
 
-| Nhóm | Câu hỏi chính để bắt đầu | Loại đầu ra thường cần đánh giá |
+| Group | Primary Question to Start | Typical Outputs to Evaluate |
 | --- | --- | --- |
-| Cloud SIEM | Có dấu hiệu mối đe dọa trong các nguồn sự kiện không? | Signal, sự kiện liên quan, kết quả điều tra |
-| Cloud Security | Có cấu hình, danh tính cloud hoặc lỗ hổng cần ưu tiên không? | Finding và ngữ cảnh tài nguyên |
-| App and API Protection | Ứng dụng/API đang đối mặt với hành vi hoặc rủi ro nào? | Attack context, endpoint finding, kết quả bảo vệ khi có cấu hình |
-| Code Security | Code, dependency hoặc secret trong vòng đời phát triển có vấn đề gì? | Finding gắn với code/repository/runtime |
-| Workload Protection | Có hành vi runtime đáng ngờ trên workload không? | Event, signal, finding và hành động tương ứng |
-| Sensitive Data Scanner | Có dữ liệu nhạy cảm trong phạm vi được scan không? | Match, finding và hành động xử lý theo nguồn |
-| Chính sách telemetry | Dữ liệu nào được phép thu, xem, lưu và gửi tiếp? | Quy định, cấu hình và kết quả kiểm chứng |
+| Cloud SIEM | Are there threat signs across event sources? | Signals, related events, investigation outcomes |
+| Cloud Security | Are there misconfigs, cloud identity risks, or vulnerabilities to prioritize? | Findings and resource context |
+| App and API Protection | What behaviors or risks face apps/APIs? | Attack context, endpoint findings, protection results when configured |
+| Code Security | What issues exist in code, dependencies, or secrets across SDLC? | Findings tied to code/repository/runtime |
+| Workload Protection | Is there suspicious runtime behavior on workloads? | Events, signals, findings, and corresponding actions |
+| Sensitive Data Scanner | Is there sensitive data within scanned scope? | Matches, findings, and source-dependent actions |
+| Telemetry policies | Which data may be collected, viewed, stored, and forwarded? | Rules, configs, and verification outcomes |
 
-Các dòng là bản đồ câu hỏi. Chúng không có nghĩa các sản phẩm hoạt động tách biệt hoàn toàn; một sự kiện có thể cần nhiều lớp phối hợp. Phần mô tả chi tiết và nguồn chính thức được trình bày trong các mục tiếp theo.
+Rows represent a map of questions. They do not mean products operate in complete isolation; one event may require coordinating multiple layers. Detailed descriptions and official sources follow in subsequent sections.
 
-Ví dụ, secret lộ trong repository và secret xuất hiện trong log production là hai nơi cần xem khác nhau. Một finding ở repository giúp phát hiện nguồn rò; log đã ingest cần biện pháp xử lý dữ liệu và credential riêng.
+For example, a secret exposed in a repository and a secret appearing in production logs are two separate places to address. A repository finding locates the leak source; already-ingested logs require separate data and credential handling.
 
-## 5. Cloud SIEM: phát hiện và điều tra từ sự kiện
+## 5. Cloud SIEM: Event-Based Detection and Investigation
 
-Cloud SIEM phân tích và tương quan dữ liệu bảo mật từ cloud và hệ thống tại chỗ, tạo security signals để hỗ trợ điều tra và phản ứng. Nó tích hợp với Log Management và có các lựa chọn lưu, truy vấn dữ liệu theo nhu cầu. [Cloud SIEM](https://docs.datadoghq.com/security/cloud_siem/)
+Cloud SIEM analyzes and correlates security data from cloud and on-prem systems, generating security signals for investigation and response. It integrates with Log Management and offers retention and query options matching needs. [Cloud SIEM](https://docs.datadoghq.com/security/cloud_siem/)
 
-Tình huống giả lập:
+Simulated scenario:
 
 ```json
 {
@@ -109,567 +109,567 @@ Tình huống giả lập:
 }
 ```
 
-Đây là event tự soạn để phân tích, không phải schema bắt buộc cho Cloud SIEM.
+This is a self-authored event for analysis, not a mandatory Cloud SIEM schema.
 
-Nhóm bảo mật có thể đặt câu hỏi về chuỗi thất bại, nhiều nguồn hoặc hoạt động tiếp theo. Nhóm telemetry cần đặt các câu hỏi khác:
+Security teams may ask about failure sequences, multiple sources, or follow-up activity. Telemetry teams must ask different questions:
 
-- Có cần gửi credential gốc không?
-- `principal_ref` có thể dùng định danh phù hợp thay cho thông tin cá nhân không?
-- Nguồn và timestamp có được parse đúng không?
-- Ai được xem event gốc và signal?
-- Kết quả có được gửi sang ticket hoặc kênh chung không?
-- Retention phục vụ điều tra cần bao lâu?
+- Does the raw credential need to be sent?
+- Can `principal_ref` use an appropriate identifier instead of personal info?
+- Are source and timestamp parsed accurately?
+- Who can view raw events and signals?
+- Are results sent to tickets or broad channels?
+- How long is investigation retention needed?
 
-Một rule phát hiện đăng nhập bất thường có thể vẫn hoạt động với event được thiết kế tốt, nhưng cần kiểm chứng rằng các trường thiết yếu còn được giữ sau xử lý. Ngược lại, redact toàn bộ event có thể làm mất khả năng tương quan.
+A rule detecting anomalous logins can still function with a well-designed event, yet essential fields must be verified intact after processing. Conversely, redacting the entire event can break correlation.
 
-Có signal là bằng chứng rule và dữ liệu đã tạo ra một phát hiện trong phạm vi đó. Chưa có signal có thể do không có hành vi khớp, nguồn thiếu, rule chưa bật, parsing sai hoặc điều kiện không đạt. Vì thế cần kiểm tra cả coverage và dữ liệu đầu vào trước khi kết luận.
+Seeing a signal proves the rule and data produced a detection in that scope. Zero signals may mean no matching behavior, missing sources, disabled rules, broken parsing, or unmet conditions. Check both coverage and input data before concluding.
 
-Bật Cloud SIEM không thay thế quyết định thu thập, quyền đọc hoặc xử lý secret trong log. Những quyết định đó phải có cấu hình và bằng chứng riêng.
+Enabling Cloud SIEM does not replace collection choices, read permissions, or handling secrets in logs. Those decisions require separate configurations and evidence.
 
-## 6. Cloud Security: cấu hình cloud khác với quyền bên trong Datadog
+## 6. Cloud Security: Cloud Configuration Differs from Permissions Inside Datadog
 
-Cloud Security cung cấp đánh giá cấu hình, rủi ro danh tính, lỗ hổng và ngữ cảnh bảo mật trên hạ tầng cloud. Tài liệu mô tả các nhóm như Misconfigurations, Identity Risks và Vulnerabilities, với cách thu qua Agent hoặc agentless tùy tính năng. [Cloud Security](https://docs.datadoghq.com/security/cloud_security_management/)
+Cloud Security provides posture evaluation, identity risks, vulnerabilities, and security context across cloud infrastructure. Documentation describes areas such as Misconfigurations, Identity Risks, and Vulnerabilities, collected via Agent or agentless depending on feature. [Cloud Security](https://docs.datadoghq.com/security/cloud_security_management/)
 
-Cần phân biệt hai không gian quyền:
+Distinguish two permission spaces:
 
-| Không gian | Ví dụ giả lập | Người cần xử lý |
+| Space | Simulated Example | Who Must Act |
 | --- | --- | --- |
-| Hệ thống được quan sát | Cloud role của ứng dụng có quyền quá rộng | Chủ cloud account và nhóm bảo mật |
-| Datadog | Role của kỹ sư đọc được logs ngoài nhiệm vụ | Chủ quyền truy cập Datadog và chủ dữ liệu |
+| Monitored system | Application's cloud role has overly broad permissions | Cloud account owner and security team |
+| Datadog | Engineer's role can read logs beyond duties | Datadog access owner and data owner |
 
-Một finding về cloud role không tự sửa role Datadog của người xem finding. Một data policy trong Datadog cũng không thu hẹp quyền cloud của ứng dụng.
+A finding on a cloud role does not fix a viewer's Datadog role. A Datadog data policy also does not narrow an application's cloud permissions.
 
-Ví dụ phân tích:
+Analysis example:
 
 ```text
-Finding giả:
-Một workload có quyền đọc một nhóm tài nguyên cloud rộng hơn nhiệm vụ.
+Mock finding:
+A workload has read permissions on a cloud resource set broader than its duty.
 
-Câu hỏi bảo mật hệ thống:
-- Quyền nào thực sự cần?
-- Workload nào đang dùng?
-- Thay đổi có ảnh hưởng tác vụ hợp lệ không?
+System security questions:
+- Which permissions are actually needed?
+- Which workload uses them?
+- Does tightening break valid tasks?
 
-Câu hỏi telemetry:
-- Finding chứa thông tin tài nguyên nào?
-- Nhóm nào được xem?
-- Có dữ liệu nhạy cảm trong metadata hoặc phần giải thích không?
-- Ai nhận thông báo và bản sao?
+Telemetry questions:
+- Which resource details does the finding contain?
+- Which teams can view it?
+- Is sensitive data inside metadata or explanations?
+- Who receives notifications and copies?
 ```
 
-Kết quả đánh giá cấu hình cần được đối chiếu với hiện trạng và nhiệm vụ. “Không thấy finding” không đủ chứng minh mọi cloud account đã được scan; cần biết phạm vi tích hợp, các tính năng được bật và thời điểm dữ liệu.
+Posture findings must be cross-checked against current state and duties. "Zero findings" does not prove every cloud account was scanned; know integration scope, enabled features, and data freshness.
 
-Một điểm posture tốt trong phạm vi rule đang chạy chưa chứng minh toàn bộ chính sách privacy, retention hoặc chia sẻ telemetry đã được đáp ứng. Hãy gắn kết luận với tiêu chí và phạm vi thực sự đã kiểm tra.
+A strong posture score under active rules does not prove telemetry privacy, retention, or sharing policies are satisfied. Tie conclusions to the exact criteria and scope verified.
 
-## 7. App and API Protection: phát hiện, posture và bảo vệ phải được xác nhận
+## 7. App and API Protection: Detection, Posture, and Protection Must Each Be Confirmed
 
-App and API Protection (AAP) gồm các khả năng liên quan API discovery/posture, phát hiện hành vi tấn công và bảo vệ runtime. Tài liệu mô tả In-App WAF và Exploit Prevention theo điều kiện hỗ trợ. Tên cũ ASM có thể còn xuất hiện trong tài liệu hoặc cấu hình cũ. [App and API Protection](https://docs.datadoghq.com/security/application_security/)
+App and API Protection (AAP) includes API discovery/posture, attack detection, and runtime protection. Documentation describes In-App WAF and Exploit Prevention subject to support prerequisites. The older name ASM may still appear in docs or legacy configs. [App and API Protection](https://docs.datadoghq.com/security/application_security/)
 
-Khi đánh giá một request trong sự cố, tách ba câu hỏi:
+When evaluating a request during an incident, separate three questions:
 
-| Câu hỏi | Bằng chứng cần |
+| Question | Needed Evidence |
 | --- | --- |
-| Có nhận diện hành vi đáng ngờ không? | Signal hoặc sự kiện cùng rule và ngữ cảnh |
-| Có hành động ngăn chặn không? | Chế độ, quyết định xử lý và kết quả |
-| Dữ liệu request được bảo vệ ra sao? | Phần được thu, scrub, quyền và nơi lưu |
+| Was suspicious behavior detected? | Signals or events with rule and context |
+| Was a blocking action taken? | Mode, enforcement decision, and outcome |
+| How is request data protected? | Collected portions, scrubbing, permissions, and storage |
 
-Không suy “đã phát hiện” thành “đã chặn”. Cũng không suy “request bị chặn” thành “mọi nội dung request đã được scrub trong telemetry”.
+Do not infer "detected" means "blocked." Nor infer "request blocked" means "all request contents were scrubbed in telemetry."
 
-Ví dụ kế hoạch giả lập:
+Simulated plan example:
 
 ```text
-Ứng dụng: checkout-api trong lab
-Mục tiêu: Hiểu khả năng phát hiện trên ca kiểm tra được cho phép
-Cần xác nhận:
-- Service và runtime có hỗ trợ tính năng đã chọn.
-- Chế độ và rule đang áp dụng.
-- Dữ liệu chẩn đoán nào được ghi.
-- Ai có quyền đọc và thay cấu hình.
-- Ảnh hưởng tới request hợp lệ được theo dõi thế nào.
+Application: checkout-api in lab
+Goal: Understand detection capability on authorized test cases
+Must confirm:
+- Service and runtime support selected features.
+- Active mode and rules.
+- Which diagnostic data is logged.
+- Who can read and edit configs.
+- How impact on legitimate requests is monitored.
 ```
 
-Bài không cung cấp payload tấn công và không yêu cầu thử trên hệ thống thật. Mục đích là thiết kế bằng chứng cho một thay đổi được tổ chức cho phép.
+This lesson provides no attack payloads and does not ask for testing against live systems. The purpose is designing evidence for an organizationally authorized change.
 
-AAP có thể dùng ngữ cảnh traces để hỗ trợ điều tra. Việc dữ liệu đi vào workflow bảo mật làm tăng nhu cầu biết đường đi và quyền của dữ liệu, thay vì loại bỏ nhu cầu đó.
+AAP can use trace context to assist investigation. Data flowing into security workflows increases the need to know data paths and permissions rather than eliminating that need.
 
-## 8. Code Security và Workload Protection nhìn vào các lớp khác nhau
+## 8. Code Security and Workload Protection Examine Different Layers
 
-Code Security có các khả năng phân tích code, dependency, runtime code, secret và IaC. Kết quả giúp tìm vấn đề trong repository hoặc dịch vụ đang chạy theo tính năng được dùng. [Code Security](https://docs.datadoghq.com/security/code_security/)
+Code Security covers code, dependencies, runtime code, secrets, and IaC analysis. Results uncover issues in repositories or running services depending on features used. [Code Security](https://docs.datadoghq.com/security/code_security/)
 
-Workload Protection theo dõi hoạt động runtime như file, network và process, tạo event, signal hoặc finding. Các hành động phản ứng phụ thuộc cấu hình enforcement; phát hiện và thực thi là các bước cần xác nhận riêng. [Workload Protection](https://docs.datadoghq.com/security/workload_protection/)
+Workload Protection monitors runtime activity such as files, network, and processes, producing events, signals, or findings. Response actions depend on enforcement configs; detection and enforcement are steps requiring separate confirmation. [Workload Protection](https://docs.datadoghq.com/security/workload_protection/)
 
-Ví dụ so sánh:
+Comparison example:
 
-| Quan sát giả lập | Câu hỏi cần xử lý | Chính sách telemetry vẫn cần |
+| Simulated Observation | Security Question to Handle | Telemetry Policy Still Needed |
 | --- | --- | --- |
-| Secret được tìm thấy trong repository | Credential còn hiệu lực không, nguồn lộ được sửa chưa? | Có bản sao trong logs, CI output hoặc snapshot không? |
-| Dependency có lỗ hổng | Version, phạm vi sử dụng và cách khắc phục? | Trace hoặc finding chứa dữ liệu nào, ai được xem? |
-| Process có hoạt động đáng ngờ | Hoạt động có hợp lệ không, phạm vi tác động? | Command line hoặc ngữ cảnh runtime có secret không? |
-| IaC có cấu hình rủi ro | Thay code và triển khai thế nào? | Finding và thông tin tài nguyên được chia sẻ tới đâu? |
+| Secret found in repository | Is credential still valid, is leak source fixed? | Are copies in logs, CI output, or snapshots? |
+| Vulnerable dependency | Version, usage scope, and remediation? | What data do traces/findings hold, who views? |
+| Suspicious process activity | Legitimate activity or not, blast radius? | Do command lines or runtime context hold secrets? |
+| Risky IaC configuration | How to update code and deploy? | How widely are findings and resource info shared? |
 
-Nếu scanner tìm thấy secret trong code, việc sửa repository chưa tự chứng minh các bản log đã thu trước đó không còn secret. Nếu một process bị chặn, dữ liệu chẩn đoán về process đó vẫn có vòng đời riêng.
+If a scanner spots a secret in code, fixing the repository does not prove previously collected logs lack that secret. If a process is blocked, diagnostic data about that process still has its own lifecycle.
 
-AI Guard là một ví dụ khác về năng lực bảo vệ hành vi ứng dụng AI trong lúc chạy. Điều khiển hành vi AI không tự định nghĩa toàn bộ quyền, retention hoặc nội dung telemetry của ứng dụng đó. [AI Guard trong Datadog Security](https://docs.datadoghq.com/security/#ai-guard)
+AI Guard is another example of protecting AI application runtime behavior. Governing AI behavior does not automatically define permissions, retention, or telemetry content for that application. [AI Guard in Datadog Security](https://docs.datadoghq.com/security/#ai-guard)
 
-Cách phân biệt hữu ích là ghi rõ **đối tượng được bảo vệ**: code, dependency, workload, API, hành vi AI hay dữ liệu gửi vào nền tảng. Một tổ chức có thể cần nhiều đối tượng cùng lúc nhưng phải nghiệm thu từng mục tiêu.
+A helpful distinction is naming the **protected object**: code, dependencies, workloads, APIs, AI behavior, or data sent to the platform. An organization may need multiple objects simultaneously while accepting each goal separately.
 
-## 9. Chính sách bảo vệ telemetry gồm những quyết định nào
+## 9. What Decisions Constitute a Telemetry Protection Policy
 
-Chính sách là yêu cầu của tổ chức; cấu hình công cụ là một cách thực hiện yêu cầu đó. Mua, bật hoặc cài một sản phẩm chưa thay cho việc xác định yêu cầu.
+Policy is an organizational requirement; tool configuration is one way to implement that requirement. Buying, enabling, or installing a product does not substitute for defining requirements.
 
-| Lớp chính sách | Quyết định cần có | Ví dụ giả lập |
+| Policy Layer | Decision Required | Simulated Example |
 | --- | --- | --- |
-| Thu thập | Dữ liệu nào thực sự cần cho điều tra? | Giữ reason code, bỏ credential gốc |
-| Xử lý | Scrub ở đâu và theo cơ chế nào? | Trước upload cho trường không được phép gửi |
-| Danh tính | Người dùng và automation dùng danh tính gì? | SSO cho người, service account cho job |
-| Quyền dữ liệu | Ai cần xem loại dữ liệu và phạm vi nào? | Chủ service xem logs được giao |
-| Quyền tài nguyên | Ai chỉnh dashboard, rule hoặc pipeline? | Chỉ nhóm phụ trách sửa cấu hình |
-| Vòng đời | Giữ bao lâu và xử lý dữ liệu cũ thế nào? | Retention theo mục đích đã xác nhận |
-| Phân phối | Kết quả đi tới đâu? | Ticket hạn chế quyền, không kèm payload gốc |
-| Chi phí | Thu và scan bao nhiêu dữ liệu là phù hợp? | Phạm vi rõ, có quan sát usage |
-| Kiểm chứng | Làm sao biết chính sách có hiệu lực? | Marker giả và tài khoản đại diện |
+| Collection | Which data is genuinely needed to debug? | Keep reason codes, drop raw credentials |
+| Processing | Where to scrub and via which mechanism? | Pre-upload for fields forbidden from transmission |
+| Identity | What identities do users and automations use? | SSO for humans, service accounts for jobs |
+| Data permissions | Who needs to view which data types and scopes? | Service owners read assigned logs |
+| Resource permissions | Who edits dashboards, rules, or pipelines? | Only assigned team modifies configs |
+| Lifecycle | How long to retain and how to handle old data? | Retention per confirmed purpose |
+| Distribution | Where do results go? | Restricted-access tickets without raw payloads |
+| Cost | How much data collection and scanning fits? | Clear scope with usage observation |
+| Verification | How do we know the policy works? | Mock markers and representative accounts |
 
-Datadog cung cấp các biện pháp xử lý dữ liệu theo nguồn như logs, SDK traces, RUM và Agent. Bảo vệ truyền tải, lưu trữ và công cụ giảm dữ liệu là những phần phối hợp trong mô hình trách nhiệm giữa nền tảng và người sử dụng. [Reducing Data Related Risks](https://docs.datadoghq.com/data_security/)
+Datadog provides data processing controls by source such as logs, SDK traces, RUM, and Agents. Transport protection, storage, and data-reduction tools are coordinated parts of a shared responsibility model between platform and users. [Reducing Data Related Risks](https://docs.datadoghq.com/data_security/)
 
-Ví dụ quy định nghiệp vụ tự soạn:
+Self-authored business rule example:
 
 ```text
-Được thu:
+Permitted to collect:
 - service, env, version
-- error code và trạng thái xử lý
-- correlation ID được tổ chức chấp nhận
-- thời gian, số lần thử và dependency cần điều tra
+- error codes and processing status
+- organization-approved correlation IDs
+- duration, retry count, and dependency needed to debug
 
-Không có nhu cầu thu:
-- credential gốc
-- toàn bộ request/response chỉ để tiện debug
-- nội dung riêng tư không liên quan triệu chứng
+No need to collect:
+- raw credentials
+- entire requests/responses just for debug convenience
+- private content unrelated to symptoms
 
-Cần quyết định riêng:
-- định danh người dùng
-- dữ liệu nghiệp vụ chi tiết
-- snapshot và replay
-- bản sao xuất ra ngoài hệ thống
+Requires separate decision:
+- user identifiers
+- detailed business data
+- snapshots and replays
+- copies exported outside the system
 ```
 
-Đây là mẫu để thảo luận, không phải chính sách áp dụng mặc định cho mọi tổ chức. Cần chủ dữ liệu xác nhận giá trị nào thực sự cần và phạm vi nào được phép.
+This is a discussion template, not a default policy for every organization. Data owners must confirm which values are truly needed and which scopes are allowed.
 
-## 10. Sensitive Data Scanner nằm ở giao điểm hai nhóm mục tiêu
+## 10. Sensitive Data Scanner Sits at the Intersection of Both Goal Groups
 
-Sensitive Data Scanner xuất hiện trong khu vực Security nhưng cũng có thể thực hiện biện pháp bảo vệ telemetry. Vì vậy không phân loại công cụ chỉ bằng vị trí menu.
+Sensitive Data Scanner appears in the Security section yet can also implement telemetry protection controls. Therefore, do not classify tools solely by menu placement.
 
-Tài liệu mô tả SDS có thể phát hiện dữ liệu nhạy cảm trong telemetry, repository và cloud storage; hành động hỗ trợ khác nhau theo nguồn. Trong cloud telemetry scanning, dữ liệu đã tới backend trước khi được xử lý. Với repository hoặc cloud storage, khả năng phát hiện không đồng nghĩa công cụ tự redact dữ liệu nguồn. [Sensitive Data Scanner](https://docs.datadoghq.com/security/sensitive_data_scanner/)
+Documentation notes SDS can detect sensitive data in telemetry, repositories, and cloud storage; supported actions differ by source. In cloud telemetry scanning, data reaches backend before processing. For repositories or cloud storage, detection capability does not mean the tool automatically redacts source data. [Sensitive Data Scanner](https://docs.datadoghq.com/security/sensitive_data_scanner/)
 
-Bảng phân tích tự soạn:
+Self-authored analysis table:
 
-| Mục tiêu | Kết quả cần chứng minh |
+| Goal | What Must Be Proven |
 | --- | --- |
-| Biết có secret trong nguồn | Rule đã phát hiện ca đại diện trong phạm vi scan |
-| Không cho giá trị gốc rời môi trường | Cơ chế trước upload đã thực sự xử lý |
-| Không lưu giá trị khớp trong telemetry hiển thị | Phạm vi scan, action và dữ liệu sau xử lý |
-| Chỉ một nhóm được xem | Data policy và danh tính kiểm tra |
-| Credential bị lộ không còn dùng được | Thu hồi tại hệ thống phát hành |
-| Xử lý bản sao đã tồn tại | Theo quy trình dữ liệu và nơi lưu |
+| Know if secrets appear in source | Rule detected representative cases in scan scope |
+| Prevent raw values leaving environment | Pre-upload mechanism actually processed them |
+| Keep matching values out of displayed telemetry | Scan scope, action, and post-processing data |
+| Allow only one team to view | Data policy and verified test identities |
+| Render exposed credential unusable | Revoked at issuing system |
+| Handle existing copies | Per data workflow and storage locations |
 
-Hành động Mask của SDS có thể được người có quyền `data_scanner_unmask` xem lại. Scan dạng sampling không cho phép dùng action obfuscate theo tài liệu hiện hành. [SDS telemetry setup](https://docs.datadoghq.com/security/sensitive_data_scanner/setup/telemetry_data/)
+SDS's Mask action can be viewed back by users holding `data_scanner_unmask`. Sampled scanning does not permit obfuscation actions per current documentation. [SDS telemetry setup](https://docs.datadoghq.com/security/sensitive_data_scanner/setup/telemetry_data/)
 
-Do đó, hồ sơ nên ghi đầy đủ thay vì chỉ ghi “đã bật scanner”:
+Thus, records should capture full details rather than just "scanner enabled":
 
 ```text
-Nguồn được scan:
-Filter và trường được scan:
+Scanned sources:
+Filter and scanned fields:
 Rule:
-Action khi khớp:
-Vị trí xử lý:
-Dữ liệu ngoài phạm vi:
-Quyền sửa rule và unmask:
-Marker giả đã kiểm tra:
-Kết quả cần giữ cho điều tra:
+Action on match:
+Processing location:
+Out-of-scope data:
+Rule edit and unmask permissions:
+Mock markers tested:
+Results preserved for investigation:
 ```
 
-Cùng một công cụ có thể phục vụ phát hiện và xử lý dữ liệu, nhưng từng cấu hình phải được kiểm chứng đúng mục tiêu. Một finding về secret không tự chứng minh secret đã bị thu hồi hoặc mọi bản sao đã được xóa.
+The same tool can serve both detection and data processing, yet each configuration must be verified against its exact goal. A secret finding does not prove the secret was revoked or all copies deleted.
 
-## 11. Phân biệt quyền cấu hình bảo mật với quyền xem dữ liệu
+## 11. Distinguish Security Config Permissions from Data Read Permissions
 
-Các sản phẩm Security cũng dùng access control. Datadog phân biệt quyền đối với detection rule, suppression hoặc dynamic severity với quyền trên dữ liệu bảo mật. Data Access Control có các phạm vi như Security Signals, Workload Protection Agent Events và Security Findings theo tình trạng hỗ trợ; một số khả năng còn ở Preview. [Security Access Control](https://docs.datadoghq.com/security/access_control/)
+Security products also use access control. Datadog distinguishes permissions on detection rules, suppressions, or dynamic severity from permissions on security data. Data Access Control includes scopes such as Security Signals, Workload Protection Agent Events, and Security Findings depending on support status; some capabilities remain in Preview. [Security Access Control](https://docs.datadoghq.com/security/access_control/)
 
-Bốn danh tính có thể xuất hiện trong một workflow:
+Four identities that may appear in one workflow:
 
-| Danh tính | Vai trò trong ví dụ | Quyền cần xem riêng |
+| Identity | Role in Example | Permissions to Review Separately |
 | --- | --- | --- |
-| Người dùng ứng dụng | Gửi request tới checkout | Quyền ứng dụng |
-| Cloud identity của workload | Truy cập tài nguyên cloud | IAM của môi trường |
-| Người phân tích trong Datadog | Xem signal, trace, log | Role và data/resource policy |
-| Automation phản ứng | Gọi API hoặc thay cấu hình | Service account, scope và quyền đích |
+| Application user | Sends requests to checkout | Application permissions |
+| Workload cloud identity | Accesses cloud resources | Environment IAM |
+| Datadog analyst | Views signals, traces, logs | Roles and data/resource policies |
+| Response automation | Calls APIs or edits configs | Service account, scopes, and target permissions |
 
-Không dùng role Datadog của nhà phân tích để suy ra quyền của automation phản ứng. Một workflow có thể chạy bằng connection hoặc danh tính khác cần được quản lý riêng.
+Do not use an analyst's Datadog role to infer permissions of response automation. A workflow may run via a separate connection or identity needing separate governance.
 
-Tương tự, quyền chỉnh detection rule không chứng minh được phép đọc mọi dữ liệu mà rule liên quan. Cần lập ma trận theo thao tác:
+Similarly, permission to edit detection rules does not prove permission to read all underlying data referenced by rules. Build an action matrix:
 
 ```text
-Xem finding:
-Chỉnh rule:
-Tạo suppression:
-Đọc log gốc:
-Mở trace:
-Chạy phản ứng:
-Sửa connection:
-Gửi kết quả ra ngoài:
+View findings:
+Edit rules:
+Create suppressions:
+Read raw logs:
+Open traces:
+Run responses:
+Edit connections:
+Send results externally:
 ```
 
-Với mỗi dòng, chỉ rõ danh tính, phạm vi và người chịu trách nhiệm. Việc nhóm SOC quản lý một sản phẩm không làm mất quyền quyết định dữ liệu của chủ service.
+For each line, specify identity, scope, and accountable person. SOC management of a product does not strip service owners of data governance decisions.
 
-Khi người dùng cần truy cập tạm cho một incident, ghi mục đích, phạm vi và mốc rà soát. Đừng để quyền ứng cứu trở thành quyền rộng không được xem lại sau sự cố.
+When users need temporary access for an incident, record purpose, scope, and review milestone. Do not let emergency access turn into unreviewed broad privileges post-incident.
 
-## 12. Đánh giá bằng chứng theo mục tiêu
+## 12. Evaluate Evidence by Goal
 
-Một finding, signal, monitor alert và phép kiểm tra privacy có ý nghĩa khác nhau.
+Findings, signals, monitor alerts, and privacy checks mean different things.
 
-| Loại bằng chứng | Có thể hỗ trợ | Không tự chứng minh |
+| Evidence Type | Can Support | Does Not Prove by Itself |
 | --- | --- | --- |
-| Security signal | Có dữ liệu khớp logic phát hiện trong phạm vi | Mọi nguồn đã được bảo vệ hoặc mọi hành vi đã bị chặn |
-| Finding cấu hình | Có trạng thái cần đánh giá hoặc sửa | Tài nguyên chắc chắn đã bị khai thác |
-| Kết quả chặn | Một hành động bảo vệ đã được thực hiện trong ca đó | Không còn đường tấn công khác |
-| Log sau redact | Giá trị khớp đã bị xử lý trong record | Dữ liệu chưa từng rời môi trường |
-| Data policy test | Danh tính thử bị giới hạn theo ca đã chọn | Mọi danh tính và mọi sản phẩm đều có cùng giới hạn |
-| Không có signal | Không quan sát phát hiện trong cửa sổ đó | Không có rủi ro hoặc coverage hoàn chỉnh |
-| Dashboard tốt | Số đo theo query đang hiển thị | Toàn bộ chính sách dữ liệu đã đạt |
+| Security signal | Data matched detection logic within scope | All sources protected or all behavior blocked |
+| Config finding | State needing assessment or remediation | Resource was definitely exploited |
+| Blocking outcome | One protective action ran in that case | No other attack paths remain |
+| Post-redact log | Matched value was processed in record | Data never left the environment |
+| Data policy test | Test identity restricted in chosen case | All identities and products share the limit |
+| No signal | No detections observed in that window | Zero risk or complete coverage |
+| Healthy dashboard | Metrics per displayed query look good | All data policies satisfied |
 
-Trong hồ sơ, ghi:
+In records, capture:
 
 ```text
-Phát biểu cần kiểm tra:
-Nguồn:
-Phạm vi:
-Thời gian và timezone:
-Cấu hình/rule liên quan:
-Quan sát trực tiếp:
-Diễn giải:
-Giới hạn:
-Bước tiếp theo:
+Statement to verify:
+Source:
+Scope:
+Timestamp and timezone:
+Related config/rule:
+Direct observation:
+Interpretation:
+Limitations:
+Next step:
 ```
 
-Ví dụ: “Không thấy login signal trong 15 phút” cần đi cùng thông tin nguồn login events có hoạt động hay không. “Không thấy marker trong log” cần biết event có thực sự được ingest và query đúng cửa sổ không.
+For example, "no login signals in 15 minutes" must accompany whether login event sources are active. "No marker seen in logs" needs proof the event was actually ingested and queried over the right window.
 
-Severity hoặc priority giúp triage nhưng không thay cho kiểm chứng nội dung. Nếu hai công cụ có severity khác nhau, hãy đọc định nghĩa và ngữ cảnh thay vì coi chúng là cùng một thang đo.
+Severity or priority aids triage yet does not replace content verification. When two tools use different severities, read definitions and context instead of treating them as a single scale.
 
-## 13. Tình huống giả lập: lỗi checkout, hành vi đáng ngờ và secret trong log
+## 13. Simulated Scenario: Checkout Errors, Suspicious Behavior, and Secrets in Logs
 
-Tình huống được dựng cho bài:
+Scenario built for this lesson:
 
 ```text
 Service: checkout-api
 Environment: lab
-Cửa sổ: 2026-11-26 10:00–10:20 UTC
-Triệu chứng: lỗi request tăng sau một thay đổi ứng dụng
+Window: 2026-11-26 10:00–10:20 UTC
+Symptom: request errors spiked after an application change
 ```
 
-Sổ quan sát giả lập:
+Simulated observation ledger:
 
-| ID | Quan sát |
+| ID | Observation |
 | --- | --- |
-| E01 | Monitor tỷ lệ lỗi phát cảnh báo ở checkout |
-| E02 | Trace mẫu cho thấy nhánh retry lặp nhiều lần |
-| E03 | Một security signal ghi nhận chuỗi hoạt động cần điều tra |
-| E04 | Log exception có marker secret giả LAB_SECRET_CASE_011 |
-| E05 | Một cloud finding cho thấy quyền của workload cần rà soát |
-| E06 | Chưa có bằng chứng hành động chặn trong ca này |
-| E07 | Một tài khoản không thuộc nhóm phụ trách vẫn xem được log giả |
-| E08 | Sau sửa retry, lỗi giảm nhưng E04 và E07 vẫn cần xử lý |
+| E01 | Error-rate monitor alerted on checkout |
+| E02 | Sample trace shows repeated retry branch |
+| E03 | A security signal recorded activity sequence needing investigation |
+| E04 | Exception log contains mock secret marker `LAB_SECRET_CASE_011` |
+| E05 | A cloud finding shows a workload's permissions need review |
+| E06 | No evidence of blocking action in this case |
+| E07 | An account outside the owning team still viewed mock logs |
+| E08 | After fixing retry, errors dropped, yet E04 and E07 still need handling |
 
-Có ít nhất bốn luồng công việc:
+There are at least four workstreams:
 
-| Luồng | Câu hỏi | Đầu ra |
+| Workstream | Question | Output |
 | --- | --- | --- |
-| Độ tin cậy | Vì sao retry gây lỗi? | Cơ chế lỗi, thay đổi ứng dụng, xác nhận phục hồi |
-| Điều tra bảo mật | Hoạt động trong E03 có ý nghĩa gì? | Bằng chứng, phạm vi và quyết định phản ứng |
-| Bảo vệ telemetry | Vì sao marker vào log và ai xem được? | Sửa nguồn thu, policy và xử lý dữ liệu đã có |
-| Cấu hình cloud | Quyền trong E05 có cần thiết không? | Đánh giá IAM và thay đổi được kiểm chứng |
+| Reliability | Why did retries cause errors? | Failure mechanism, app fix, recovery confirmation |
+| Security investigation | What does activity in E03 mean? | Evidence, scope, and response decision |
+| Telemetry protection | Why did marker enter logs and who saw it? | Source fix, policies, and existing-data handling |
+| Cloud configuration | Are permissions in E05 necessary? | IAM review and verified changes |
 
-Không dùng E03 để khẳng định hoạt động đó gây E01 khi chưa có chuỗi bằng chứng. Cũng không dùng E08 để đóng phần secret và quyền dữ liệu: lỗi ứng dụng giảm không tự sửa log hoặc quyền người đọc.
+Do not use E03 to claim that activity caused E01 without an evidence chain. Nor use E08 to close secret and data permission items: fewer application errors do not automatically fix logs or reader permissions.
 
-Kế hoạch xử lý có thể ghi:
+Remediation plan can record:
 
 ```text
 Checkout owner:
-- Điều tra nhánh retry từ E02.
-- Sửa và xác nhận bằng request giả.
+- Investigate retry branch from E02.
+- Fix and verify with mock requests.
 
 Security responder:
-- Đánh giá E03, tìm bằng chứng hỗ trợ và phản bác.
-- Xác nhận E06: chưa biết có chặn hay không.
+- Assess E03, gather supporting and refuting evidence.
+- Confirm E06: unknown whether blocking occurred.
 
 Telemetry owner:
-- Bỏ marker khỏi exception log.
-- Dùng dữ liệu giả kiểm tra pipeline và quyền.
-- Xử lý dữ liệu cũ theo phạm vi xác định.
+- Remove marker from exception logs.
+- Use mock data to test pipelines and permissions.
+- Handle old data within defined scope.
 
 Cloud owner:
-- Đánh giá E05 theo nhiệm vụ workload.
-- Chuẩn bị thay đổi quyền với tiêu chí xác nhận tác vụ hợp lệ.
+- Assess E05 against workload duties.
+- Prepare permission changes with criteria confirming valid tasks.
 ```
 
-Đây là kế hoạch phân tích, không phải các hành động đã được chạy thật.
+This is an analytical plan, not actions already run in production.
 
-## 14. Giao trách nhiệm giữa SRE, chủ ứng dụng và nhóm bảo mật
+## 14. Assign Accountability Across SRE, App Owners, and Security
 
-Một sản phẩm không tự xác định ai chịu trách nhiệm xử lý kết quả. Cần thống nhất trước khi đưa nguồn mới vào vận hành.
+A product does not automatically decide who handles its results. Agree upfront before putting new sources into operation.
 
-| Việc | Người chủ trì trong ví dụ | Người phối hợp |
+| Task | Primary Lead in Example | Collaborators |
 | --- | --- | --- |
-| Chọn trường log và span | Chủ ứng dụng | SRE, chủ dữ liệu |
-| Quản lý pipeline | Nhóm observability | Chủ ứng dụng và bảo mật |
-| Tuning detection | Nhóm bảo mật | Chủ nguồn dữ liệu |
-| Sửa code hoặc dependency | Chủ ứng dụng | Nhóm bảo mật |
-| Sửa IAM cloud | Chủ cloud account | Bảo mật và chủ workload |
-| Cấp quyền Datadog | Quản trị truy cập | Chủ dữ liệu và nhóm nhận quyền |
-| Quản lý retention | Chủ dữ liệu và nền tảng | Nhóm điều tra liên quan |
-| Chạy phản ứng tự động | Chủ workflow | Chủ hệ thống đích |
-| Xử lý secret lộ | Chủ credential cùng nhóm ứng cứu | Chủ telemetry và ứng dụng |
+| Choose log and span fields | Application owner | SRE, data owner |
+| Manage pipelines | Observability team | Application owner and security |
+| Tune detections | Security team | Data source owner |
+| Fix code or dependencies | Application owner | Security team |
+| Fix cloud IAM | Cloud account owner | Security and workload owner |
+| Grant Datadog permissions | Access admin | Data owner and receiving team |
+| Manage retention | Data owner and platform | Relevant investigation teams |
+| Run automated responses | Workflow owner | Target system owner |
+| Handle exposed secrets | Credential owner with IR team | Telemetry and app owners |
 
-Bảng là mẫu trách nhiệm, cần được thay bằng cơ cấu tổ chức thực tế. Mỗi việc nên có một người hoặc nhóm chịu trách nhiệm chính, không chỉ một danh sách nhiều nhóm cùng được gắn tên.
+This table is a responsibility template to replace with real org structures. Every task should have one primary accountable person or team, not just a list of co-tagged teams.
 
-Một bàn giao tốt cần có câu hỏi, phạm vi, bằng chứng, phần chưa biết và yêu cầu hành động. Ví dụ: “Cần chủ cloud xác nhận quyền X còn phục vụ tác vụ Y không” cụ thể hơn “bảo mật xem giúp finding này”.
+A good handover includes question, scope, evidence, unknowns, and action requested. For instance, "need cloud owner to confirm whether permission X still serves task Y" is clearer than "security please check this finding."
 
-Nếu thay data policy làm mất trường dùng cho detection, chủ pipeline và chủ detection cần cùng đánh giá. Nếu rule cần thêm trường nhạy cảm, chủ dữ liệu phải tham gia quyết định thu và quyền, thay vì chỉ tăng logging để có thêm ngữ cảnh.
+If a data policy change removes a field used for detection, pipeline and detection owners must evaluate together. If a rule requests adding a sensitive field, data owners must co-decide collection and permissions rather than simply ramping up logging for extra context.
 
-## 15. Nghiệm thu theo hai trục độc lập
+## 15. Acceptance Along Two Independent Axes
 
-Một thay đổi có thể đạt mục tiêu phát hiện nhưng chưa đạt mục tiêu dữ liệu, hoặc ngược lại. Vì vậy cần hai bộ tiêu chí.
+A change can satisfy detection goals without meeting data goals, or vice versa. Therefore, two sets of criteria are needed.
 
-| Trục | Câu hỏi nghiệm thu | Bằng chứng tối thiểu |
+| Axis | Acceptance Question | Minimal Evidence |
 | --- | --- | --- |
-| Năng lực bảo mật | Ca đại diện được nhận diện và xử lý đúng không? | Source, rule, signal/finding, chế độ và kết quả |
-| Bảo vệ telemetry | Dữ liệu thu và quyền có đúng chính sách không? | Marker giả, dữ liệu sau xử lý, danh tính kiểm tra, nơi lưu |
+| Security capability | Are representative cases detected and handled right? | Source, rule, signal/finding, mode, and outcome |
+| Telemetry protection | Do collected data and permissions meet policy? | Mock markers, post-processing data, test identities, storage locations |
 
-Ma trận thực hành giả lập:
+Simulated practice matrix:
 
-| Ca | Expected về bảo mật | Expected về telemetry | Actual |
+| Case | Security Expected | Telemetry Expected | Actual |
 | --- | --- | --- | --- |
-| S1: event hợp lệ | Không tạo phát hiện ngoài thiết kế | Các trường cần vẫn có | Chưa kiểm tra |
-| S2: chuỗi event kiểm tra | Có kết quả theo rule đã chọn | Không cần credential gốc | Chưa kiểm tra |
-| T1: marker secret giả trong nguồn | Theo rule scanner hoặc pipeline đã chọn | Marker được xử lý theo mục tiêu | Chưa kiểm tra |
-| A1: tài khoản ngoài nhóm | Theo quyền chức năng được giao | Không thấy dữ liệu ngoài phạm vi | Chưa kiểm tra |
-| R1: đổi trường phục vụ detection | Rule vẫn hoạt động hoặc khoảng trống được biết | Không thêm dữ liệu dư | Chưa kiểm tra |
-| C1: nguồn mất dữ liệu | Có cách phát hiện coverage gap | Không kết luận “an toàn” chỉ từ im lặng | Chưa kiểm tra |
+| S1: valid event | Generates no out-of-design detections | Needed fields remain present | Not tested |
+| S2: test event sequence | Produces result per chosen rule | Raw credentials unnecessary | Not tested |
+| T1: mock secret marker in source | Per chosen scanner or pipeline rule | Marker handled per goal | Not tested |
+| A1: out-of-team account | Per granted functional permissions | Sees no out-of-scope data | Not tested |
+| R1: change field serving detection | Rule stays functional or gap is known | No excess data added | Not tested |
+| C1: source loses data | Way to detect coverage gap exists | Do not conclude "safe" from silence | Not tested |
 
-Một signal xuất hiện trong S2 không đủ để đánh dấu T1 hoặc A1 đạt. Một marker bị che trong T1 cũng không chứng minh S2 còn đủ thông tin tương quan.
+A signal appearing in S2 is insufficient to mark T1 or A1 passing. A marker masked in T1 also does not prove S2 retains sufficient correlation info.
 
-Mẫu ghi kết quả:
+Result recording template:
 
 ```text
-Mục tiêu:
-Cấu hình và phiên bản:
-Service/nguồn/organization:
-Dữ liệu giả đã biết tồn tại:
+Goal:
+Configuration and version:
+Service/source/organization:
+Mock data known to exist:
 Expected:
 Actual:
-Bằng chứng:
-Giới hạn:
-Người xác nhận:
-Việc còn lại:
+Evidence:
+Limitations:
+Approver:
+Remaining work:
 ```
 
-Chỉ ghi actual sau khi quan sát thật trên phạm vi được phép. Với bài học không có tài khoản thực hành, hoàn thành thiết kế kiểm tra và giữ trạng thái chưa xác nhận.
+Only fill in actual after real observation within authorized scope. For lessons without practice accounts, complete test design and keep unconfirmed status.
 
-## 16. Đánh giá chi phí và tác động cùng phạm vi dữ liệu
+## 16. Evaluate Cost and Impact Alongside Data Scope
 
-Bật thêm năng lực có thể cần nguồn dữ liệu mới, quyền tích hợp, Agent hoặc SDK phù hợp, rule và quy trình xử lý kết quả. Chi phí không chỉ là một dòng trong giao diện.
+Enabling additional capabilities can require new data sources, integration permissions, appropriate Agents or SDKs, rules, and result-handling workflows. Cost is not just one line item in a UI.
 
-Tài liệu Cloud Security lưu ý việc thu thập sự kiện có tác động billing. Trước áp dụng, cần kiểm tra điều kiện và phạm vi sử dụng hiện hành của sản phẩm được chọn. [Cloud Security](https://docs.datadoghq.com/security/cloud_security_management/)
+Cloud Security documentation notes event collection carries billing impact. Before applying, check current terms and usage scopes of the selected product. [Cloud Security](https://docs.datadoghq.com/security/cloud_security_management/)
 
-Trong một đề xuất triển khai, tách các yếu tố:
+In a deployment proposal, separate factors:
 
-| Yếu tố | Câu hỏi |
+| Factor | Question |
 | --- | --- |
-| Phạm vi tài nguyên | Bao nhiêu host, workload, cloud account, service hoặc repository? |
-| Lượng dữ liệu | Nguồn nào tăng volume và có trường không cần không? |
-| Scan và xử lý | Có scan đúng nguồn, đúng mức bao phủ không? |
-| Retention | Cần giữ dữ liệu nào cho điều tra thường xuyên và dài hạn? |
-| Tài nguyên chạy | Agent/SDK/pipeline có ảnh hưởng CPU, memory hoặc latency không? |
-| Con người | Ai xử lý finding, signal và false positive? |
-| Workflow | Ai duy trì notification, connection và hành động phản ứng? |
-| Quyền | Có thêm danh tính hoặc permission nào cần rà soát không? |
+| Resource scope | How many hosts, workloads, cloud accounts, services, or repositories? |
+| Data volume | Which sources raise volume and are unneeded fields present? |
+| Scanning and processing | Are right sources scanned at right coverage? |
+| Retention | Which data is needed for routine vs. long-term investigation? |
+| Runtime resources | Do Agent/SDK/pipelines impact CPU, memory, or latency? |
+| People | Who triages findings, signals, and false positives? |
+| Workflows | Who maintains notifications, connections, and response actions? |
+| Permissions | Are extra identities or permissions needing review? |
 
-Không đề xuất giảm lượng dữ liệu chỉ dựa vào volume. Trước hết xác định trường hoặc nguồn nào cần để giữ khả năng phát hiện. Cũng không tăng retention cho mọi log chỉ vì có một nhu cầu điều tra dài hạn ở một tập nhỏ.
+Do not propose cutting data solely by volume. First identify which fields or sources are needed to preserve detection capability. Nor should you raise retention on all logs merely for one long-term investigation need on a small subset.
 
-Ví dụ kế hoạch đo lường tự soạn:
+Self-authored measurement plan example:
 
 ```text
-Trước thay đổi:
-- Volume từng source.
-- Chất lượng parsing và độ trễ dữ liệu.
-- Signal/finding có người phụ trách.
-- Tài nguyên tiêu thụ trên workload đại diện.
+Before change:
+- Volume per source.
+- Parsing quality and data latency.
+- Signals/findings with assigned handlers.
+- Resource consumption on representative workloads.
 
-Sau thay đổi:
-- Volume và usage tăng ở đâu.
-- Ca đại diện có được phát hiện không.
-- Dữ liệu nhạy cảm có phát sinh thêm không.
-- Tác vụ vận hành có còn đáp ứng không.
-- Nhóm có xử lý được kết quả không.
+After change:
+- Where volume and usage increased.
+- Whether representative cases were detected.
+- Whether extra sensitive data appeared.
+- Whether operational tasks still succeed.
+- Whether teams keep up with results.
 ```
 
-Không điền số chi phí khi chưa có dữ liệu của organization và điều kiện sử dụng. Mục đích của bảng là làm rõ đầu vào cần kiểm tra, không dự đoán một mức giá chung cho mọi môi trường.
+Do not fill in cost figures without your organization's data and usage terms. The table's purpose is clarifying inputs to inspect, not predicting one universal price across environments.
 
-## 17. Triển khai theo mục tiêu nhỏ và giữ khả năng phục hồi
+## 17. Deploy in Small Targets and Preserve Rollback Capability
 
-Một kế hoạch nhỏ giúp xác định thay đổi nào tạo ra kết quả. Bắt đầu bằng một nguồn hoặc service đại diện với nhiệm vụ rõ.
+A small plan helps isolate which change produces which outcome. Start with one representative source or service and a clear duty.
 
-Quy trình đề xuất:
+Suggested procedure:
 
-1. Viết vấn đề cần giải quyết bằng một câu cụ thể.
-2. Chọn sản phẩm hoặc cơ chế đúng lớp.
-3. Xác nhận điều kiện hỗ trợ và quyền.
-4. Vẽ đường đi dữ liệu cùng nơi tạo kết quả.
-5. Chốt chính sách thu, xử lý, quyền và retention.
-6. Chuẩn bị dữ liệu giả và hai trục nghiệm thu.
-7. Triển khai trong phạm vi đã được giao.
-8. Theo dõi volume, tác động và người xử lý kết quả.
-9. Ghi giới hạn trước khi mở rộng.
-10. Kết thúc các ngoại lệ hoặc thu thập tạm đã hết nhu cầu.
+1. State the problem to solve in one concrete sentence.
+2. Pick the product or mechanism at the right layer.
+3. Confirm support prerequisites and permissions.
+4. Map data paths and where outputs land.
+5. Finalize collection, processing, permission, and retention policies.
+6. Prepare mock data and both acceptance axes.
+7. Deploy within assigned scope.
+8. Monitor volume, impact, and result handlers.
+9. Document limits before expanding.
+10. Close temporary exceptions or collection once unneeded.
 
-Mẫu yêu cầu:
+Request template:
 
 ```yaml
-# Mô hình thảo luận do bài học tự soạn, không phải schema Datadog.
+# Discussion model authored by this lesson, not a Datadog schema.
 proposal:
-  question: "Phát hiện chuỗi sự kiện đáng ngờ trên checkout"
+  question: "Detect suspicious event sequences on checkout"
   scope:
     environment: lab
     service: checkout-api
     source: authentication_events
   security_acceptance:
-    - ca_thu_dai_dien_co_ket_qua_theo_rule
-    - co_nguoi_danh_gia_va_xu_ly
+    - representative_test_case_matches_rule
+    - owner_reviews_and_handles_outcome
   telemetry_acceptance:
-    - khong_can_credential_goc
-    - quyen_doc_duoc_kiem_tra
-    - vong_doi_du_lieu_duoc_ghi
+    - raw_credentials_unnecessary
+    - read_permissions_verified
+    - data_lifecycle_documented
   operations:
     owner: checkout-and-security
     usage_review: required
-    stop_condition: "Thu dư dữ liệu hoặc tác động ngoài dự kiến"
+    stop_condition: "Over-collection or unexpected side effects"
 ```
 
-Một kế hoạch phục hồi cần biết tắt nguồn thu, tắt rule, dừng hành động phản ứng và xử lý dữ liệu đã tạo là những việc khác nhau. Tắt một sản phẩm không tự giải quyết toàn bộ dữ liệu đã ingest hoặc credential từng bị lộ.
+A rollback plan must recognize turning off a collection source, disabling a rule, halting response actions, and handling already-created data are distinct tasks. Turning off a product does not automatically clean up all ingested data or previously exposed credentials.
 
-Trước mở rộng, cần có người chấp nhận kết quả ở cả hai trục. Nếu một phần chưa đạt, ghi thành giới hạn cụ thể: nguồn nào, nhóm nào, dữ liệu nào và bước nào còn thiếu.
+Before expanding, obtain acceptance sign-off on both axes. If any part fails to pass, record concrete limits: which sources, teams, data, and remaining steps are missing.
 
-## 18. Những nhầm lẫn thường gặp
+## 18. Common Misconceptions
 
-| Nhận định | Cách đánh giá phù hợp |
+| Claim | Appropriate Assessment |
 | --- | --- |
-| “Đã bật Security nên telemetry đã an toàn” | Kiểm tra từng yêu cầu thu, xử lý, quyền, vòng đời và chia sẻ |
-| “Có APM thì AAP chắc chắn đang bảo vệ mọi request” | Xác nhận tính năng, điều kiện hỗ trợ, chế độ và phạm vi |
-| “Có signal nghĩa là đã chặn” | Tìm bằng chứng hành động thực thi và kết quả |
-| “Cloud IAM finding chính là quyền Datadog” | Đây là hai không gian danh tính khác nhau |
-| “Không có finding nghĩa là không có vấn đề” | Kiểm tra coverage, nguồn, rule và độ mới dữ liệu |
-| “Sửa code xong thì log chứa secret cũng hết” | Dữ liệu đã thu và credential cần xử lý riêng |
-| “Scanner phát hiện được là tự redact mọi nguồn” | Hành động phụ thuộc nguồn và cấu hình |
-| “Dữ liệu đã mask thì không ai xem lại được” | Xác định cơ chế và quyền unmask |
-| “Giới hạn editor là giới hạn mọi người xem dữ liệu” | Tách resource permission với data permission |
-| “Tắt sản phẩm là xóa dữ liệu của sản phẩm” | Kiểm tra vòng đời dữ liệu đã tồn tại |
-| “Người trực xử lý mọi finding là đủ” | Cần chủ hệ thống và chủ dữ liệu có nhiệm vụ rõ |
-| “Một chỉ số posture tốt là đạt mọi chính sách” | Gắn kết luận với tiêu chí và phạm vi đã đo |
+| "Security is enabled so telemetry is safe" | Check every requirement: collection, processing, permissions, lifecycle, sharing |
+| "Having APM means AAP protects every request" | Confirm features, prerequisites, mode, and scope |
+| "Seeing a signal means it was blocked" | Look for enforcement action evidence and outcomes |
+| "Cloud IAM findings equal Datadog permissions" | These are two separate identity spaces |
+| "No findings means no issues" | Check coverage, sources, rules, and data freshness |
+| "Fixing code removes secrets from logs" | Already-collected data and credentials need separate handling |
+| "Scanner detecting means all sources auto-redact" | Actions depend on source and config |
+| "Masked data means no one can view it back" | Check mechanism and unmask permissions |
+| "Restricting editors restricts all viewers of data" | Separate resource permissions from data permissions |
+| "Disabling product deletes its data" | Check existing data lifecycle |
+| "On-call handling every finding is enough" | Need system and data owners with clear duties |
+| "Good posture score satisfies all policies" | Tie conclusions to exact measured criteria and scope |
 
-Một cách kiểm tra suy luận là thêm cụm “trong phạm vi nào?” sau mỗi phát biểu. Ví dụ “đã được bảo vệ” phải đi cùng service, môi trường, loại dữ liệu, danh tính và thời gian.
+One way to sanity-check claims is adding "within what scope?" after every statement. For example, "protected" must specify service, environment, data type, identity, and time.
 
-Cũng cần thêm “bằng chứng nào?”. Cấu hình đã bật là bằng chứng về trạng thái cấu hình; kết quả một ca thử là bằng chứng về hành vi ca đó; coverage liên tục cần một cách quan sát riêng.
+Also add "with what evidence?". Enabled config proves configuration status; one test case result proves behavior in that case; continuous coverage requires its own monitoring.
 
-## 19. Bài thực hành và mẫu bàn giao
+## 19. Practice Exercises and Handover Template
 
-### Bài tập A: Phân loại yêu cầu
+### Exercise A: Classify Requirements
 
-Với từng yêu cầu dưới đây, chọn lớp cần xử lý và viết bằng chứng nghiệm thu:
+For each requirement below, pick the layer(s) to address and write acceptance evidence:
 
-1. Tìm hoạt động đăng nhập đáng ngờ trong log.
-2. Không gửi access token vào telemetry.
-3. Chỉ nhóm payment xem được dữ liệu được giao.
-4. Tìm dependency có lỗ hổng trong service.
-5. Phát hiện cloud role rộng hơn nhiệm vụ.
-6. Kiểm tra request bị một tính năng bảo vệ chặn.
-7. Ngăn replay thu nội dung riêng tư của người dùng.
-8. Thu hồi credential đã xuất hiện trong log.
+1. Find suspicious login activity in logs.
+2. Do not send access tokens into telemetry.
+3. Only the payment team may view assigned data.
+4. Find vulnerable dependencies in a service.
+5. Detect cloud roles broader than duties.
+6. Verify a request was blocked by a protection feature.
+7. Prevent replay from capturing users' private content.
+8. Revoke a credential that appeared in logs.
 
-Có yêu cầu cần nhiều lớp. Hãy ghi phần nào thuộc sản phẩm bảo mật và phần nào thuộc chính sách dữ liệu, thay vì chọn duy nhất một tên sản phẩm cho mọi việc.
+Some requirements span multiple layers. Specify which part belongs to security products and which belongs to data policies, instead of picking one product name for everything.
 
-### Bài tập B: Đánh giá một đề xuất chưa đủ
+### Exercise B: Assess an Insufficient Proposal
 
-Đề xuất giả lập:
-
-```text
-Bật Cloud SIEM và AAP cho checkout.
-Sau đó cho toàn nhóm xem dashboard Security.
-Như vậy dữ liệu checkout đã được bảo vệ.
-```
-
-Hãy bổ sung:
-
-- Mục tiêu phát hiện hoặc bảo vệ cụ thể.
-- Nguồn dữ liệu và điều kiện hỗ trợ.
-- Chế độ phát hiện hay ngăn chặn.
-- Chính sách dữ liệu và quyền của người xem.
-- Retention và đường chia sẻ.
-- Hai bộ kiểm tra.
-- Chủ xử lý kết quả và cách theo dõi usage.
-
-### Bài tập C: Xử lý tình huống E01–E08
-
-Lập bốn hồ sơ ngắn theo các luồng ở mục 13. Mỗi hồ sơ cần một câu hỏi, bằng chứng hỗ trợ, phần chưa biết, người xử lý và điều kiện hoàn tất.
-
-Giải thích vì sao lỗi request giảm chưa đóng được phần log chứa secret hoặc phần quyền dữ liệu.
-
-### Bài tập D: Thiết kế phép kiểm tra có thể thất bại
-
-Chọn một mục tiêu bảo mật và một mục tiêu telemetry. Với mỗi mục tiêu, viết một trường hợp expected đạt và một trường hợp giúp phát hiện cấu hình sai. Dùng dữ liệu giả; không thực hiện tấn công hoặc thao tác trên hệ thống chưa được giao.
-
-### Mẫu bàn giao
+Simulated proposal:
 
 ```text
-VẤN ĐỀ
-Hành vi hoặc dữ liệu cần xử lý
-
-MỤC TIÊU BẢO MẬT
-Phát hiện / điều tra / đánh giá cấu hình / ngăn chặn
-
-MỤC TIÊU TELEMETRY
-Thu gì, xử lý ở đâu, ai xem, giữ bao lâu, gửi tới đâu
-
-PHẠM VI
-Organization/site, nguồn, service, env, thời gian
-
-CÔNG CỤ VÀ CẤU HÌNH
-Sản phẩm, tính năng, rule, chế độ, quyền liên quan
-
-BẰNG CHỨNG
-Quan sát trực tiếp, expected, actual, giới hạn
-
-TRÁCH NHIỆM
-Chủ ứng dụng, bảo mật, nền tảng, dữ liệu và workflow
-
-VẬN HÀNH
-Usage, tác động, người xử lý, điều kiện dừng
-
-CÒN LẠI
-Khoảng trống và người chịu trách nhiệm bước tiếp
+Enable Cloud SIEM and AAP for checkout.
+Then let the whole team view the Security dashboard.
+That way checkout data is protected.
 ```
 
-Người hoàn thành bài phải chỉ ra ít nhất một điều sản phẩm hỗ trợ và một điều vẫn cần chính sách hoặc kiểm chứng riêng. Không dùng tên sản phẩm thay cho mô tả trạng thái thực tế.
+Add:
 
-## 20. Tài liệu đối chiếu
+- Specific detection or protection goals.
+- Data sources and support prerequisites.
+- Detection vs. blocking mode.
+- Data policies and viewer permissions.
+- Retention and sharing paths.
+- Two verification suites.
+- Result handlers and how usage is monitored.
 
-Các nguồn chính thức giúp kiểm tra phạm vi sản phẩm và cơ chế dữ liệu:
+### Exercise C: Handle Scenario E01–E08
 
-- [Reducing Data Related Risks](https://docs.datadoghq.com/data_security/): bảo vệ dữ liệu gửi tới Datadog.
-- [Datadog Security](https://docs.datadoghq.com/security/): bản đồ các nhóm sản phẩm.
-- [Cloud SIEM](https://docs.datadoghq.com/security/cloud_siem/): phân tích, tương quan và điều tra sự kiện.
-- [Cloud Security](https://docs.datadoghq.com/security/cloud_security_management/): cấu hình, danh tính và lỗ hổng cloud.
-- [App and API Protection](https://docs.datadoghq.com/security/application_security/): posture, phát hiện và bảo vệ ứng dụng/API.
-- [Code Security](https://docs.datadoghq.com/security/code_security/): code, dependency, secret và IaC.
-- [Workload Protection](https://docs.datadoghq.com/security/workload_protection/): hành vi runtime và phản ứng.
-- [Sensitive Data Scanner](https://docs.datadoghq.com/security/sensitive_data_scanner/): dữ liệu nhạy cảm và hành động theo nguồn.
-- [SDS telemetry setup](https://docs.datadoghq.com/security/sensitive_data_scanner/setup/telemetry_data/): scope, quyền và cấu hình scanner.
-- [Security Access Control](https://docs.datadoghq.com/security/access_control/): quyền trên tài nguyên và dữ liệu bảo mật.
+Write four short records following the workstreams in section 13. Each record needs a question, supporting evidence, unknowns, handler, and completion criteria.
 
-Lưu mục tiêu, phạm vi, cấu hình và bằng chứng cho từng lớp. Năng lực bảo mật hệ thống và chính sách bảo vệ telemetry cần được phối hợp, có chủ sở hữu và được kiểm chứng bằng kết quả thực tế.
+Explain why reduced request errors do not close the log-with-secret item or the data-permission item.
+
+### Exercise D: Design Failable Verification Checks
+
+Pick one security goal and one telemetry goal. For each goal, write one case expected to pass and one case catching misconfiguration. Use mock data; do not run attacks or modify unassigned systems.
+
+### Handover Template
+
+```text
+ISSUE
+Behavior or data needing handling
+
+SECURITY GOAL
+Detection / investigation / posture assessment / prevention
+
+TELEMETRY GOAL
+What to collect, where processed, who views, retention, destinations
+
+SCOPE
+Organization/site, sources, service, env, time range
+
+TOOLS AND CONFIG
+Related products, features, rules, modes, permissions
+
+EVIDENCE
+Direct observations, expected, actual, limitations
+
+ACCOUNTABILITY
+Application, security, platform, data, and workflow owners
+
+OPERATIONS
+Usage, impact, handlers, stopping criteria
+
+REMAINING
+Gaps and owner for next steps
+```
+
+Someone completing this lesson must identify at least one capability the product supports and one aspect still needing separate policy or verification. Do not use product names as substitutes for describing actual state.
+
+## 20. Reference Documentation
+
+Official sources to verify product scope and data mechanisms:
+
+- [Reducing Data Related Risks](https://docs.datadoghq.com/data_security/): protecting data sent to Datadog.
+- [Datadog Security](https://docs.datadoghq.com/security/): map of product groups.
+- [Cloud SIEM](https://docs.datadoghq.com/security/cloud_siem/): event analysis, correlation, and investigation.
+- [Cloud Security](https://docs.datadoghq.com/security/cloud_security_management/): cloud posture, identities, and vulnerabilities.
+- [App and API Protection](https://docs.datadoghq.com/security/application_security/): posture, detection, and app/API protection.
+- [Code Security](https://docs.datadoghq.com/security/code_security/): code, dependencies, secrets, and IaC.
+- [Workload Protection](https://docs.datadoghq.com/security/workload_protection/): runtime behavior and responses.
+- [Sensitive Data Scanner](https://docs.datadoghq.com/security/sensitive_data_scanner/): sensitive data and per-source actions.
+- [SDS telemetry setup](https://docs.datadoghq.com/security/sensitive_data_scanner/setup/telemetry_data/): scanner scopes, permissions, and configs.
+- [Security Access Control](https://docs.datadoghq.com/security/access_control/): permissions on security resources and data.
+
+Save goals, scopes, configurations, and evidence for each layer. System security capabilities and telemetry protection policies must be coordinated, assigned clear owners, and verified by real results.

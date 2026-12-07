@@ -1,92 +1,92 @@
-# Che hoặc loại bỏ dữ liệu tại ứng dụng, Agent và pipeline
+# Masking or Stripping Data at Application, Agent, and Pipeline
 
-Một bản ghi đã được che trong Log Explorer chưa chứng minh dữ liệu gốc chưa từng rời ứng dụng. Nó có thể đã nằm trong file cục bộ, đi qua một forwarder khác hoặc được sao chép sang một thuộc tính trước bước xử lý.
+A record masked in Log Explorer does not prove original data never left the application. It may already sit in a local file, pass through another forwarder, or get copied into another attribute before the processing step.
 
-Muốn kiểm soát dữ liệu quan sát, cần chọn đúng nơi xử lý và xác minh kết quả trên toàn đường đi. Ứng dụng, Datadog Agent và pipeline giải quyết những ranh giới khác nhau.
+To control observability data, choose the right processing layer and verify results across the entire path. The application, Datadog Agent, and pipelines enforce different boundaries.
 
-Bài học tập trung vào logs, đồng thời chỉ ra các đường liên quan như APM spans, tags và bản sao điều tra. Tất cả tokens, payload và tên trường trong ví dụ là dữ liệu tổng hợp phục vụ học tập; không dùng bí mật thật để kiểm tra rule.
+This lesson focuses on logs while pointing out related paths such as APM spans, tags, and investigation copies. All tokens, payloads, and field names in examples are synthetic learning data; do not use real secrets to test rules.
 
-## 1. Bắt đầu từ dữ liệu cần cho công việc
+## 1. Start from Data Needed for the Job
 
-Một lỗi tạo đơn thường cần:
+An order-creation error typically requires:
 
-- Service, môi trường và version.
-- Thời điểm và loại sự kiện.
-- Endpoint hoặc route đã chuẩn hóa.
-- Kết quả và loại lỗi.
-- Thời gian xử lý.
-- Định danh kỹ thuật phù hợp để nối với trace.
-- Thông tin cần thiết để phân biệt các đường xử lý.
+- Service, environment, and version.
+- Timestamp and event type.
+- Normalized endpoint or route.
+- Outcome and error category.
+- Processing duration.
+- Appropriate technical identifier to correlate with traces.
+- Information needed to distinguish execution paths.
 
-Nó thường không cần toàn bộ request body, authorization header hoặc cookie.
+It usually does not need the entire request body, authorization headers, or cookies.
 
-OWASP khuyến nghị thiết kế logging có chủ đích và xử lý các loại dữ liệu không nên ghi trực tiếp, như credentials hoặc thông tin nhạy cảm không cần cho mục tiêu log. [Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
+OWASP recommends purposeful logging design and handling data types that should not be logged directly, such as credentials or sensitive data unnecessary for the log's goal. [Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
 
-Câu hỏi đầu không phải “regex nào che được tất cả?”, mà là:
+The first question is not "which regex masks everything?", but:
 
-> Để điều tra sự kiện này, cần trường nào, ở độ chi tiết nào và trong bao lâu?
+> To investigate this event, which fields are needed, at what detail, and for how long?
 
-Khi không thu giá trị không cần thiết, hệ thống không phải tìm cách nhận diện và che mọi biến thể của giá trị đó về sau.
+When unnecessary values are not collected, the system does not have to detect and mask every variant of those values downstream.
 
-## 2. Phân biệt các thao tác xử lý
+## 2. Distinguish Processing Operations
 
-| Thao tác | Kết quả | Ví dụ |
+| Operation | Result | Example |
 | --- | --- | --- |
-| Không ghi | Dữ liệu không được tạo trong log tại điểm đó | Không serialize authorization header |
-| Xóa thuộc tính | Bỏ một field khỏi event ở bước xử lý | Bỏ raw request body |
-| Redact | Thay phần match bằng một nhãn | `[REDACTED]` |
-| Che một phần | Giữ lại một phần được chủ đích cho phép | Chỉ giữ đoạn cuối của mã không dùng để xác thực |
-| Hash | Biến giá trị thành dạng băm theo cơ chế cụ thể | Tạo giá trị đối chiếu thay vì nội dung gốc |
-| Mask có thể xem lại | Che theo cơ chế có quyền unmask | Dùng khi sản phẩm và policy cho phép |
-| Loại bản ghi | Không chuyển tiếp event thuộc nhóm đã chọn | Bỏ diagnostic raw-payload event |
-| Hạn chế truy cập | Giữ dữ liệu nhưng giới hạn người đọc | Chỉ nhóm được giao đọc tập log |
+| Do not log | Data is not created in logs at that point | Do not serialize authorization header |
+| Exclude attribute | Remove a field from an event at a processing step | Drop raw request body |
+| Redact | Replace matched portion with a label | `[REDACTED]` |
+| Partial masking | Retain a deliberately permitted portion | Keep only trailing characters of a non-auth code |
+| Hash | Convert value into a hashed form via specific mechanism | Create comparison value instead of raw content |
+| Reversible mask | Mask under a mechanism with unmask permission | Use when product and policy permit |
+| Drop record | Do not forward events in a chosen category | Drop diagnostic raw-payload events |
+| Access restriction | Keep data yet limit readers | Only assigned team reads log subset |
 
-Các thao tác không thay thế nhau. Nếu xóa một field nhưng giá trị còn trong `message`, dữ liệu chưa được loại khỏi event.
+These operations are not interchangeable. If you delete a field yet the value remains in `message`, the data has not been removed from the event.
 
-Hash cũng không mặc nhiên biến dữ liệu thành vô danh. Giá trị đầu vào có tập khả năng nhỏ hoặc giá trị băm được nối với nguồn khác vẫn cần được đánh giá theo mục đích và chính sách.
+Hashing also does not automatically make data anonymous. Small input spaces or hashed values joined with other sources still need assessment against purpose and policy.
 
-Không gọi mọi thao tác trên bảng là “masking” khi triển khai. Tên action cụ thể ảnh hưởng khả năng khôi phục, nơi dữ liệu đã đi qua và cách xác minh.
+Do not call every operation in the table "masking" during implementation. The exact action name affects recoverability, where data traveled, and how to verify it.
 
-## 3. Vẽ đường đi trước khi chọn lớp xử lý
+## 3. Map the Path Before Choosing a Processing Layer
 
-Một đường đi giả định:
+A hypothetical path:
 
 ```mermaid
 flowchart LR
-    A[Ứng dụng] --> F[File hoặc stdout]
+    A[Application] --> F[File or stdout]
     F --> G[Datadog Agent]
     G --> P[Cloud log pipeline]
     P --> I[Index]
-    P --> R[Archive hoặc forwarding]
-    A --> T[APM SDK hoặc đường telemetry khác]
-    F --> C[Collector khác nếu có]
+    P --> R[Archive or forwarding]
+    A --> T[APM SDK or other telemetry path]
+    F --> C[Other collector if present]
 ```
 
-Sơ đồ không nói mọi hệ thống đều có đủ các nhánh. Hãy thay bằng đường đi thực tế.
+This diagram does not claim every system has every branch. Substitute actual paths.
 
-Bảng ranh giới:
+Boundary table:
 
-| Lớp | Có thể ngăn dữ liệu đi tới đâu? | Điều cần kiểm tra riêng |
+| Layer | Up to Where Can It Prevent Data Flow? | What to Check Separately |
 | --- | --- | --- |
-| Ứng dụng trước logger | Tránh tạo giá trị ở output logging đã thiết kế | Framework hoặc SDK có đường tự thu khác không? |
-| Agent trên đường thu log | Xử lý trước khi Agent gửi logs đã thu | File/stdout gốc và đường gửi khác |
-| Pipeline trong môi trường của đội | Xử lý trước các destinations nằm sau nó | Nhánh bypass hoặc sink khác |
-| Cloud pipeline | Xử lý dữ liệu sau khi nền tảng nhận | Dữ liệu đã rời môi trường nguồn |
-| Quyền hiển thị | Giới hạn người đọc theo cơ chế | Không thay đổi dữ liệu đã gửi hoặc bản sao cũ |
+| Application before logger | Avoids generating values in designed logging output | Do frameworks or SDKs have separate auto-collection paths? |
+| Agent on log collection path | Processes before Agent sends collected logs | Source file/stdout and other sending paths |
+| Pipeline in team environment | Processes before downstream destinations | Bypass branches or other sinks |
+| Cloud pipeline | Processes data after platform ingestion | Data already left source environment |
+| Display permissions | Restricts readers via mechanism | Does not alter already-sent data or old copies |
 
-Nếu yêu cầu là “giá trị không được gửi ra khỏi môi trường nguồn”, một rule chỉ chạy sau ingest không đáp ứng riêng yêu cầu đó. Cần xử lý ở ranh giới trước khi gửi.
+If the requirement is "values must not be sent out of the source environment," a rule running only after ingestion does not meet that requirement alone. Processing must occur at a pre-egress boundary.
 
-## 4. Thiết kế log ở ứng dụng bằng danh sách trường được chọn
+## 4. Design Application Logs with Explicit Field Selection
 
-Tránh mô hình:
+Avoid patterns like:
 
 ```text
 logger.error("Request failed: " + serialize(entireRequest))
 ```
 
-Nó có thể kéo theo headers, body, query string và các field mới được thêm vào object sau này.
+It can pull in headers, body, query string, and new fields added to the object later.
 
-Một cách thiết kế:
+A deliberate design approach:
 
 ```text
 event = {
@@ -104,15 +104,15 @@ event = {
 logger.write(event)
 ```
 
-Đây là pseudocode, không phải API của một logging library hoặc Datadog SDK.
+This is pseudocode, not an API of a specific logging library or Datadog SDK.
 
-Các giá trị được chọn có chủ đích. Một field mới trong request không tự xuất hiện trong logs chỉ vì object request thay đổi.
+Values are chosen intentionally. A new field in the request will not appear in logs simply because the request object changes.
 
-Giữ định nghĩa field rõ. `error_type` nên là loại kỹ thuật có thể nhóm, không phải toàn bộ thông báo chứa payload. `route` nên là mẫu đường dẫn phù hợp thiết kế thay vì URL đầy đủ có query parameters.
+Keep field definitions clear. `error_type` should be a groupable technical category, not an entire message containing payloads. `route` should be a design-conforming path template rather than a full URL with query parameters.
 
-## 5. Ví dụ trước và sau ở ứng dụng
+## 5. Before and After Examples in the Application
 
-Bản ghi tổng hợp không nên tạo:
+Synthetic record that should not be generated:
 
 ```json
 {
@@ -130,9 +130,9 @@ Bản ghi tổng hợp không nên tạo:
 }
 ```
 
-Token và địa chỉ ở đây chỉ là markers giả định. Trong môi trường thật, raw object có thể chứa dữ liệu không phù hợp.
+The token and address here are hypothetical markers. In real environments, raw objects can contain inappropriate data.
 
-Output ứng dụng được thiết kế lại:
+Redesigned application output:
 
 ```json
 {
@@ -148,25 +148,25 @@ Output ứng dụng được thiết kế lại:
 }
 ```
 
-Ví dụ đã bỏ raw request, giữ thông tin hỗ trợ điều tra. Trường `request_body_logged` chỉ minh họa ý định; nó không phải bằng chứng tự động rằng mọi nhánh code đều tuân thủ.
+This example omits raw request data while keeping investigation details. The `request_body_logged` field only illustrates intent; it is not automatic proof every code branch complies.
 
-Nếu cần nối request cụ thể, dùng định danh kỹ thuật được thiết kế cho việc đó. Không tái dùng access token hoặc session secret làm correlation ID.
+When needing to correlate specific requests, use a technical identifier designed for that purpose. Do not reuse access tokens or session secrets as correlation IDs.
 
-Nếu trace ID có sẵn, ghi theo cơ chế tracing/log correlation đã được đội thiết lập để giữ định dạng đúng.
+If trace IDs are available, log them using the tracing/log correlation mechanism established by the team to preserve formatting.
 
-## 6. Đừng quên đường exception và debug
+## 6. Do Not Forget Exception and Debug Paths
 
-Một ứng dụng có thể không log request ở luồng thành công nhưng lại log nguyên object trong nhánh lỗi:
+An application might avoid logging requests on success paths yet log entire objects on error branches:
 
-- Exception message của client thư viện chứa URL hoặc response body.
-- Middleware tự ghi headers khi status code là lỗi.
-- Debug mode in cấu hình hoặc biến môi trường.
-- Object `toString()` chứa trường nhạy cảm.
-- Validation error ghi lại giá trị người dùng gửi.
-- Retry handler in toàn bộ payload.
-- Stack trace có thông báo chứa dữ liệu nguồn.
+- Library client exception messages containing URLs or response bodies.
+- Middleware automatically logging headers on error status codes.
+- Debug mode printing configuration or environment variables.
+- Object `toString()` containing sensitive fields.
+- Validation errors echoing user-submitted values.
+- Retry handlers printing entire payloads.
+- Stack traces with messages carrying source data.
 
-Vì vậy, kiểm tra cả:
+Therefore, inspect all of these:
 
 ```text
 Success path.
@@ -176,29 +176,29 @@ Dependency error.
 Unexpected exception.
 Retry.
 Startup/configuration error.
-Shutdown hoặc cleanup error.
+Shutdown or cleanup error.
 ```
 
-Không thay mọi error log thành một chuỗi chung không có giá trị. Giữ loại lỗi, vị trí kỹ thuật và định danh phù hợp, đồng thời bỏ giá trị không cần thiết.
+Do not turn every error log into a valueless generic string. Keep error type, technical location, and appropriate identifiers while dropping unnecessary values.
 
-Nếu cần thông báo chi tiết cho điều tra, chọn nội dung cụ thể và kiểm tra nơi nhận. Một thông báo do bên ngoài cung cấp không nên được coi là nội dung an toàn chỉ vì nó nằm trong exception.
+If detailed messages are needed for investigation, pick specific content and check destinations. Externally supplied messages should not be considered safe content merely because they reside inside an exception.
 
-## 7. Agent xử lý trước khi gửi logs đã thu thập
+## 7. Agent Processing Before Sending Collected Logs
 
-Datadog Agent hỗ trợ `mask_sequences` để thay phần match và `exclude_at_match` để không gửi cả log khớp mẫu. Rules dùng cú pháp regex Go và chạy tuần tự. Integration config dùng `log_processing_rules`; global config dùng `logs_config.processing_rules`. Rules riêng của integration ghi đè rules global cho integration đó. [Advanced Log Collection](https://docs.datadoghq.com/agent/logs/advanced_log_collection/).
+Datadog Agent supports `mask_sequences` to replace matches and `exclude_at_match` to drop logs matching a pattern. Rules use Go regex syntax and execute sequentially. Integration configs use `log_processing_rules`; global configs use `logs_config.processing_rules`. Integration-specific rules override global rules for that integration. [Advanced Log Collection](https://docs.datadoghq.com/agent/logs/advanced_log_collection/).
 
-Điểm cần hiểu:
+Key points to understand:
 
-- Agent chỉ xử lý logs đi qua đường collection của nó.
-- Output gốc mà ứng dụng đã ghi vẫn cần được quản lý.
-- Direct API sender hoặc một collector khác có thể không đi qua rule này.
-- Một rule đúng nhưng không được gắn vào đúng source không tạo tác dụng mong muốn.
+- The Agent processes only logs flowing through its collection path.
+- Original output already written by the application still needs management.
+- Direct API senders or other collectors may bypass these rules.
+- A valid rule not attached to the exact source produces no desired effect.
 
-Khi thiết kế, ghi rõ tên source, file/container và phạm vi Agent. Không chỉ ghi “đã bật mask ở Agent” cho toàn hệ thống nếu mới cấu hình một nguồn.
+When designing, record exact source name, file/container, and Agent scope. Do not write "Agent masking enabled" for the whole system if only one source was configured.
 
-## 8. Ví dụ Agent che một marker tổng hợp
+## 8. Agent Example Masking a Synthetic Marker
 
-Giả sử ứng dụng học tập ghi log vào file sau:
+Suppose a learning app writes logs to this file:
 
 ```yaml
 logs:
@@ -213,36 +213,36 @@ logs:
         replace_placeholder: '[REDACTED_TEST_SECRET]'
 ```
 
-Đây là ví dụ theo cấu trúc Agent cho một nguồn file. Đường dẫn và service phải được điều chỉnh theo môi trường học tập được phép. Nó không phải regex nhận diện mọi loại credential.
+This is an example following Agent structure for a file source. Paths and services must be adjusted to the authorized learning environment. It is not a regex recognizing all credential types.
 
-Input tổng hợp:
+Synthetic input:
 
 ```json
 {"event_name":"lab.auth.error","credential":"demo_secret_AB12CD34","message":"Synthetic marker"}
 ```
 
-Output mong đợi trên đường Agent đã áp rule:
+Expected output along the Agent path with the rule applied:
 
 ```json
 {"event_name":"lab.auth.error","credential":"[REDACTED_TEST_SECRET]","message":"Synthetic marker"}
 ```
 
-Pattern chỉ khớp chuỗi marker trong giá trị, không lấy dấu ngoặc hoặc dấu nháy JSON. Cách thay này giúp giữ cấu trúc của ví dụ.
+The pattern matches only the marker string within the value, leaving JSON brackets and quotes untouched. This replacement preserves the example's structure.
 
-Giới hạn cần ghi:
+Limitations to record:
 
-- Marker có format khác sẽ không tự khớp.
-- Giá trị bị tách nhiều dòng hoặc mã hóa có thể khác.
-- Rule này không xóa file nguồn.
-- Rule chưa chứng minh các trường metadata hoặc telemetry khác được xử lý.
+- Markers with other formats will not match automatically.
+- Multi-line split or encoded values may behave differently.
+- This rule does not erase the source file.
+- This rule does not prove metadata fields or other telemetry are handled.
 
-Sau khi đưa cấu hình vào đúng nơi theo cách quản lý Agent, kiểm tra cấu hình được nạp và output thực tế. Không chỉ đọc file cấu hình rồi coi đã hoàn tất.
+After placing config in the right location per Agent management practices, verify config loading and actual output. Do not merely read the config file and assume completion.
 
-## 9. Phân biệt che chuỗi và loại cả bản ghi tại Agent
+## 9. Distinguish Masking Strings from Dropping Whole Records at the Agent
 
-Một loại diagnostic event có thể chỉ dùng để in raw payload và không có giá trị cần giữ. Khi đã quyết định loại nó, có thể dùng rule exclusion có scope cụ thể.
+A diagnostic event type might exist only to dump raw payloads with no value worth keeping. Once deciding to exclude it, you can use a scoped exclusion rule.
 
-Ví dụ học tập với JSON event name:
+Learning example with a JSON event name:
 
 ```yaml
 logs:
@@ -260,82 +260,82 @@ logs:
         replace_placeholder: '[REDACTED_TEST_SECRET]'
 ```
 
-Ý định:
+Intent:
 
-| Event | Kết quả mong đợi |
+| Event | Expected Result |
 | --- | --- |
-| `lab.diagnostic.raw_payload` | Không gửi cả event trên source này |
-| Event lỗi khác có marker | Giữ event, thay marker |
-| Event kỹ thuật không có marker | Giữ nguyên nội dung cần thiết |
+| `lab.diagnostic.raw_payload` | Do not send entire event on this source |
+| Other error event with marker | Keep event, replace marker |
+| Technical event without marker | Keep required content untouched |
 
-Mẫu này dựa trên format JSON cụ thể, không thay thế parser JSON tổng quát. Nếu field nằm trong chuỗi lồng hoặc format khác, cần kiểm tra lại.
+This pattern relies on a specific JSON format rather than replacing a general JSON parser. If the field sits in a nested string or another format, re-check.
 
-Không dùng regex rộng như “có chữ error thì bỏ” để tránh dữ liệu nhạy cảm. Nó có thể làm mất bằng chứng lỗi quan trọng và khiến dashboard trông khỏe vì thiếu dữ liệu.
+Do not use overly broad regexes like "drop anything containing the word error" to avoid sensitive data. That can erase critical error evidence and make dashboards look healthy due to missing data.
 
-Nếu loại cả event, tiêu chí xác minh phải chứng minh collector còn hoạt động bằng một event kiểm soát được giữ lại.
+When dropping whole events, verification criteria must prove the collector still works via a retained control event.
 
-## 10. Kiểm tra cú pháp và escaping theo nơi cấu hình
+## 10. Verify Syntax and Escaping per Configuration Layer
 
-Cùng một regex có thể đi qua YAML, JSON, biến môi trường hoặc annotation. Mỗi lớp biểu diễn có quy tắc escaping riêng.
+The same regex may pass through YAML, JSON, environment variables, or annotations. Each representation layer has its own escaping rules.
 
-Ví dụ, một backslash trong regex có thể cần biểu diễn khác trong JSON string. Vì vậy:
+For example, a backslash in a regex may need different escaping inside a JSON string. Therefore:
 
-- Biết giá trị regex cuối cùng mà engine nhận.
-- Không đếm số backslash chỉ bằng nhìn màn hình template.
-- Dùng dữ liệu tổng hợp để kiểm tra hành vi.
-- Kiểm tra cấu hình đã render, không chỉ template nguồn.
-- Ghi rõ scope rules global và integration-specific.
+- Know the final regex value the engine receives.
+- Do not count backslashes simply by staring at a template screen.
+- Use synthetic data to test behavior.
+- Inspect rendered configurations, not just source templates.
+- Document global vs. integration-specific rule scopes clearly.
 
-Không sao chép một regex từ engine khác rồi mặc định Agent chấp nhận. Những khả năng như lookaround hoặc backreference có thể khác giữa engines.
+Do not copy a regex from another engine and assume the Agent accepts it. Features like lookarounds or backreferences can differ across engines.
 
-Với structured log, kiểm tra output vẫn parse được. Regex match nhầm dấu nháy, dấu phân cách hoặc chuỗi quá dài có thể làm mất cấu trúc và kéo theo lỗi pipeline.
+For structured logs, verify output still parses cleanly. A regex mistakenly matching quotes, delimiters, or overly long strings can break structure and trigger pipeline errors.
 
-Đừng “sửa” bằng cách bỏ dấu nháy toàn bộ JSON. Hãy giới hạn match hoặc chuyển về xử lý theo cấu trúc tại nơi phù hợp.
+Do not "fix" it by stripping quotes from the whole JSON. Constrain the match or move to structured processing at an appropriate layer.
 
-## 11. Không nhầm Agent mask_sequences với SDS mask
+## 11. Do Not Confuse Agent mask_sequences with SDS Mask
 
-Tên có chữ mask nhưng ngữ nghĩa có thể khác.
+Both names contain "mask," yet their semantics differ.
 
-Trong ví dụ Agent, `mask_sequences` thay phần match bằng placeholder theo cấu hình. Còn mask action của Sensitive Data Scanner là cơ chế che có quyền unmask trên các bề mặt được hỗ trợ.
+In the Agent example, `mask_sequences` replaces matched substrings with a configured placeholder. By contrast, Sensitive Data Scanner's mask action is a masking mechanism paired with unmask permissions on supported surfaces.
 
-Datadog mô tả người có `Data Scanner Unmask` có thể xem lại dữ liệu SDS đã mask; có giới hạn riêng cho API, archive và rehydrated logs. [Manage Sensitive Logs Data Access](https://docs.datadoghq.com/logs/guide/manage-sensitive-logs-data-access/#mask-action).
+Datadog notes users with `Data Scanner Unmask` can view SDS-masked data; separate limits apply to APIs, archives, and rehydrated logs. [Manage Sensitive Logs Data Access](https://docs.datadoghq.com/logs/guide/manage-sensitive-logs-data-access/#mask-action).
 
-Do đó, trong hồ sơ cấu hình hãy ghi tên action đầy đủ và kết quả mong muốn:
+Therefore, in configuration records, state the exact action name and expected outcome:
 
 ```text
-Thay marker bằng literal placeholder.
-Xóa một thuộc tính.
-Che có thể xem lại theo quyền.
-Hash để đối chiếu.
-Loại bản ghi.
+Replace marker with literal placeholder.
+Remove an attribute.
+Mask viewably per permissions.
+Hash for comparison.
+Drop record.
 ```
 
-Không cam kết “không thể xem lại” chỉ từ từ “masked” trên một trang cấu hình.
+Do not promise "unrecoverable" solely from the word "masked" on a configuration page.
 
-Nếu yêu cầu là không giữ secret sử dụng được, một cơ chế cho phép unmask cần được đánh giá theo mục tiêu đó. Không coi mask là bản sửa đầy đủ cho credential đã bị ghi ra ngoài ý định.
+If the requirement is keeping no usable secrets, mechanisms allowing unmasking must be evaluated against that goal. Do not treat masking as a complete fix for credentials emitted unintentionally.
 
-## 12. Pipeline trong cloud xử lý sau ranh giới gửi
+## 12. Cloud Pipelines Process After the Sending Boundary
 
-Datadog cloud Sensitive Data Scanner nhận dữ liệu ở backend rồi quét/xử lý trước khi index và hiển thị. Vì vậy, dữ liệu đã rời môi trường nguồn trước khi được redact ở lớp này. Scanner có các actions như redact, partially redact, hash và mask theo nguồn hỗ trợ. [Sensitive Data Scanner](https://docs.datadoghq.com/security/sensitive_data_scanner/).
+Datadog's cloud Sensitive Data Scanner receives data at the backend and scans/processes before indexing and display. Thus, data has already left the source environment before redaction happens at this layer. Scanner supports actions such as redact, partially redact, hash, and mask depending on supported sources. [Sensitive Data Scanner](https://docs.datadoghq.com/security/sensitive_data_scanner/).
 
-Điều đó dẫn tới hai nhu cầu khác nhau:
+That leads to two distinct needs:
 
-| Mục tiêu | Lớp cần có |
+| Goal | Required Layer |
 | --- | --- |
-| Không tạo dữ liệu không cần thiết | Ứng dụng hoặc nguồn phát |
-| Không gửi giá trị gốc qua ranh giới môi trường | Lớp trước egress trên mọi đường liên quan |
-| Xử lý dữ liệu đã vào backend theo policy | Pipeline/scanner cloud phù hợp |
-| Giới hạn người xem dữ liệu còn được giữ | Access control theo cơ chế tổ chức |
+| Do not generate unnecessary data | Application or emitting source |
+| Do not send raw values across environment boundary | Pre-egress layer on all relevant paths |
+| Process data already reaching backend per policy | Appropriate cloud pipeline/scanner |
+| Restrict who views retained data | Access control per organizational mechanism |
 
-Cloud processing vẫn có giá trị cho nguồn khó sửa hoặc lớp kiểm soát bổ sung. Chỉ cần không mô tả nó là xử lý “trước khi gửi” từ ứng dụng.
+Cloud processing remains valuable for hard-to-change sources or defense-in-depth controls. Simply avoid describing it as "before leaving" the application.
 
-Trong sơ đồ kiến trúc, đặt pipeline ở đúng phía ranh giới để người review hiểu dữ liệu gốc đã đi qua đâu.
+In architecture diagrams, place pipelines on the exact side of the boundary so reviewers understand where raw data traveled.
 
-## 13. Xóa attribute bằng processor chuyên dụng
+## 13. Remove Attributes with a Dedicated Processor
 
-Datadog có Exclude Attribute Processor để xóa attribute trong pipeline trước indexes, archives và forwarding destinations. Nó không xóa tags hoặc reserved attributes như `message`; metering ingest xảy ra trước bước này. [Exclude Attribute Processor](https://docs.datadoghq.com/logs/log_configuration/processors/exclude_attribute_processor/).
+Datadog provides the Exclude Attribute Processor to remove attributes in pipelines prior to indexes, archives, and forwarding destinations. It does not remove tags or reserved attributes like `message`; ingest metering occurs before this step. [Exclude Attribute Processor](https://docs.datadoghq.com/logs/log_configuration/processors/exclude_attribute_processor/).
 
-Ví dụ payload của một processor, không phải toàn bộ pipeline:
+Example payload for one processor, not a full pipeline:
 
 ```json
 {
@@ -346,7 +346,7 @@ Ví dụ payload của một processor, không phải toàn bộ pipeline:
 }
 ```
 
-Giả sử log sau parse:
+Suppose a log after parsing:
 
 ```json
 {
@@ -360,479 +360,479 @@ Giả sử log sau parse:
 }
 ```
 
-Output mong đợi không còn `lab_request_body`, nhưng vẫn giữ các field kỹ thuật.
+Expected output drops `lab_request_body` while retaining technical fields.
 
-Điều cần kiểm tra: cùng giá trị có còn trong `message`, một field `raw_event`, tag hoặc attribute đã sao chép trước đó không?
+What to check: does the same value still exist in `message`, a `raw_event` field, tags, or an attribute copied earlier?
 
-Xóa một field theo tên không phải tìm và loại mọi bản sao của nội dung đó. Nếu `message` vẫn chứa raw JSON, cần xử lý nguồn hoặc phần nội dung đó bằng cơ chế phù hợp.
+Deleting one field by name is not searching and purging every copy of that content. If `message` still holds raw JSON, address the source or that content with an appropriate mechanism.
 
-## 14. Chọn thứ tự parse, trích xuất và loại bỏ
+## 14. Choose the Order of Parsing, Extraction, and Removal
 
-Một thiết kế pipeline có thể cần:
+A pipeline design may need:
 
 ```text
-Nhận log
-→ parse cấu trúc cần thiết
-→ giữ các field kỹ thuật được chọn
-→ xử lý hoặc loại phần không cần
-→ xác minh không còn bản sao gốc
-→ gửi tới đích tiếp theo
+Receive log
+→ parse required structure
+→ keep selected technical fields
+→ process or remove unneeded portions
+→ verify no raw copies remain
+→ send to next destination
 ```
 
-Pipelines và processors của Datadog có thứ tự cùng quy tắc ghi đè theo loại processor. Cần đọc cấu hình thực tế, không mặc định processor cuối luôn ghi đè mọi loại field. [Pipelines](https://docs.datadoghq.com/logs/log_configuration/pipelines/).
+Datadog pipelines and processors follow ordering and override rules by processor type. Read actual configuration rather than assuming the last processor always overrides every field type. [Pipelines](https://docs.datadoghq.com/logs/log_configuration/pipelines/).
 
-Hai lỗi thiết kế thường gặp:
+Two common design errors:
 
-| Luồng | Vấn đề |
+| Flow | Problem |
 | --- | --- |
-| Parse raw body thành nhiều field, chỉ xóa raw body | Các field đã trích còn giữ dữ liệu |
-| Che một field, sau đó dựng message từ raw copy | Nội dung gốc có thể xuất hiện lại |
+| Parse raw body into multiple fields, delete only raw body | Extracted fields still hold data |
+| Mask one field, then rebuild message from raw copy | Original content can reappear |
 
-Nếu muốn giữ `error_type` từ response nhưng bỏ response body, hãy chọn đúng phần cần giữ. Không trích toàn bộ object rồi xóa một trường theo cảm tính.
+If you want `error_type` from a response while dropping the response body, extract only what is needed. Do not extract the entire object and delete one field by guesswork.
 
-Trước và sau mỗi bước quan trọng, dùng marker để biết dữ liệu ở vị trí nào. Một log sạch ở cuối preview chưa xác minh mọi nhánh hoặc destination khác.
+Before and after each major step, use markers to track where data sits. A clean log at the end of preview does not verify every branch or other destination.
 
-Không suy thứ tự giữa các sản phẩm chỉ từ thứ tự hiển thị của một trang. Xác định đường xử lý thực sự của integration đang dùng.
+Do not infer cross-product ordering solely from UI page ordering. Identify the true processing path of the integration in use.
 
-## 15. Cấu hình scanner theo phạm vi và dữ liệu thực tế
+## 15. Configure Scanner by Scope and Actual Data
 
-Một rule scanner cần có:
+A scanner rule needs:
 
-| Thành phần | Câu hỏi |
+| Component | Question |
 | --- | --- |
-| Scope | Service hoặc loại telemetry nào được quét? |
-| Field | Message, attribute cụ thể hay phạm vi được hỗ trợ? |
-| Match | Pattern/library rule nào? |
-| Điều kiện bổ sung | Có keywords hoặc điều kiện cần thiết không? |
-| Action | Redact, partial redact, hash hay mask? |
-| Output | Placeholder hoặc định dạng gì? |
-| Quyền | Ai được sửa rule hoặc xem lại nếu có? |
-| Xác minh | Mẫu nào phải match và không match? |
+| Scope | Which services or telemetry types are scanned? |
+| Fields | Message, specific attributes, or supported scope? |
+| Match | Which pattern/library rule? |
+| Additional conditions | Are keywords or extra conditions required? |
+| Action | Redact, partial redact, hash, or mask? |
+| Output | What placeholder or format? |
+| Permissions | Who can edit rules or unmask if applicable? |
+| Verification | Which samples must match and not match? |
 
-Sensitive Data Scanner có predefined library rules và custom rules. Custom regex dùng một tập con của PCRE2; không nên mặc định regex Agent và regex scanner có cùng khả năng. [Sensitive Data Scanning Rules](https://docs.datadoghq.com/security/sensitive_data_scanner/scanning_rules/), [Custom Rules](https://docs.datadoghq.com/security/sensitive_data_scanner/scanning_rules/custom_rules/).
+Sensitive Data Scanner includes predefined library rules and custom rules. Custom regexes use a subset of PCRE2; do not assume Agent regexes and scanner regexes share identical capabilities. [Sensitive Data Scanning Rules](https://docs.datadoghq.com/security/sensitive_data_scanner/scanning_rules/), [Custom Rules](https://docs.datadoghq.com/security/sensitive_data_scanner/scanning_rules/custom_rules/).
 
-Với marker học tập, có thể dùng cùng ý định nhận diện chuỗi `demo_secret_` theo format đã định, nhưng vẫn phải kiểm tra engine và action tại từng lớp.
+With learning markers, you can apply the same intent to match `demo_secret_` under a defined format, yet still test engine and action at each layer.
 
-Không chỉ thử một giá trị. Một rule quá hẹp bỏ sót biến thể; một rule quá rộng có thể che error codes, trace IDs hoặc dữ liệu kỹ thuật không thuộc mục tiêu.
+Do not test only one value. An overly narrow rule misses variants; an overly broad rule can mask error codes, trace IDs, or out-of-target technical data.
 
-## 16. Phân biệt chế độ phát hiện với chế độ xử lý toàn phạm vi
+## 16. Distinguish Detection Mode from Full-Scope Processing Mode
 
-Sensitive Data Scanner cloud có sampling cho quan sát; khi quét sampled data, các actions obfuscation không được chọn. Tài liệu cũng nêu scanner không quét integer/float/double như chuỗi; giá trị dạng string được quét theo quy tắc tương ứng. [Set Up Sensitive Data Scanner](https://docs.datadoghq.com/security/sensitive_data_scanner/setup/telemetry_data/).
+Cloud Sensitive Data Scanner offers sampling for observation; when scanning sampled data, obfuscation actions cannot be selected. Documentation also notes scanner does not scan integer/float/double values as strings; string values are scanned per matching rules. [Set Up Sensitive Data Scanner](https://docs.datadoghq.com/security/sensitive_data_scanner/setup/telemetry_data/).
 
-Hệ quả khi thiết kế:
+Design implications:
 
-- Một chương trình phát hiện trên mẫu không phải cam kết đã che toàn bộ dữ liệu.
-- Cùng một giá trị dạng số và dạng chuỗi có thể đi qua khả năng xử lý khác nhau.
-- Không dùng vài findings đã thấy để suy rằng mọi dữ liệu còn lại đều sạch.
-- Cần xác định phạm vi và action thực sự có hiệu lực.
+- A sampled detection setup is not a commitment to have masked all data.
+- Identical numeric vs. string values may hit different processing capabilities.
+- Do not use a few observed findings to infer all remaining data is clean.
+- Identify the exact effective scope and action.
 
-Ví dụ:
-
-```text
-Mục tiêu A:
-Khảo sát dữ liệu đang có để tìm nguồn cần sửa.
-
-Mục tiêu B:
-Đảm bảo một trường cụ thể không được giữ ở output của luồng đã chọn.
-```
-
-Hai mục tiêu cần tiêu chí khác nhau. A cần độ bao phủ khảo sát được mô tả. B cần xử lý có hiệu lực trên toàn phạm vi cam kết và kiểm tra cả trường hợp format khác.
-
-Không đổi mọi số thành string chỉ để scanner nhận ra mà không xem thiết kế logging. Nếu trường không cần thiết, bỏ nó ở nguồn có thể là quyết định rõ hơn.
-
-## 17. Khi cần xử lý pipeline trong môi trường của tổ chức
-
-Observability Pipelines có Sensitive Data Scanner processor xử lý logs bằng rules phù hợp. Processor có filter và phạm vi field; events không khớp filter vẫn đi tiếp, không tự bị loại. [Sensitive Data Scanner Processor](https://docs.datadoghq.com/observability_pipelines/processors/sensitive_data_scanner/).
-
-Điểm này quan trọng:
+Example:
 
 ```text
-Filter của processor:
-Chọn event nào được scan.
+Goal A:
+Survey existing data to find sources needing fixes.
 
-Không có nghĩa:
-Event ngoài filter bị chặn khỏi destination.
+Goal B:
+Ensure a specific field is not retained in output of the chosen flow.
 ```
 
-Nếu mục tiêu là “mọi logs tới destination X phải được xử lý”, kiểm tra các nhánh routing để không có đường bypass ngoài filter.
+The two goals need different criteria. Goal A requires documented survey coverage. Goal B requires effective processing across the entire committed scope plus format-variant checks.
 
-Ví dụ kiến trúc học tập:
+Do not convert every number into a string solely so scanner can recognize it without reviewing logging design. If the field is unnecessary, dropping it at the source may be a clearer decision.
+
+## 17. When Processing Needs to Happen in an Organization's Own Pipeline
+
+Observability Pipelines includes a Sensitive Data Scanner processor that processes logs using appropriate rules. The processor has a filter and field scope; events not matching the filter still pass through rather than being dropped automatically. [Sensitive Data Scanner Processor](https://docs.datadoghq.com/observability_pipelines/processors/sensitive_data_scanner/).
+
+This point is critical:
+
+```text
+Processor filter:
+Selects which events are scanned.
+
+Does not mean:
+Events outside the filter are blocked from destinations.
+```
+
+If the goal is "all logs reaching destination X must be processed," inspect routing branches so no path bypasses the filter.
+
+Learning architecture example:
 
 ```mermaid
 flowchart TD
-    A[Nguồn logs] --> P[Pipeline trong môi trường đội]
-    P --> S[Chọn và xử lý nội dung]
+    A[Log sources] --> P[Pipeline in team environment]
+    P --> S[Select and process content]
     S --> D1[Datadog]
-    S --> D2[Archive của đội]
+    S --> D2[Team archive]
 ```
 
-Mọi destination trong sơ đồ đều nằm sau bước xử lý theo thiết kế. Nếu còn một nhánh từ A đi thẳng tới archive, nhánh đó phải được đánh giá riêng.
+Every destination in the diagram sits downstream of processing by design. If another branch goes directly from A to the archive, that branch must be evaluated separately.
 
-Không cần thêm Observability Pipelines nếu ứng dụng và Agent đã đáp ứng đầy đủ mục tiêu. Chỉ chọn khi có nhu cầu tập trung xử lý hoặc kiến trúc phù hợp.
+There is no need to add Observability Pipelines if the application and Agent already satisfy all goals. Choose it only when centralized processing or architecture calls for it.
 
-## 18. Đánh giá hash và che một phần theo mục đích
+## 18. Evaluate Hashing and Partial Masking by Purpose
 
-Hash có thể giữ khả năng nhận ra hai giá trị giống nhau trong phạm vi cơ chế đó. Nhưng nó cũng giữ một dạng liên kết có thể không cần thiết.
+Hashing preserves the ability to recognize identical values within that mechanism's scope. Yet it also retains a form of linkability that may be unnecessary.
 
-Câu hỏi trước khi dùng:
+Questions before using:
 
-- Có thật sự cần nối các sự kiện theo giá trị này không?
-- Nối trong một service hay qua nhiều môi trường?
-- Giá trị có tập khả năng nhỏ, dễ đoán không?
-- Có nơi nào lưu mapping hoặc giá trị gốc không?
-- Output có bị dùng làm tag metric không?
-- Có thể dùng một định danh kỹ thuật khác được thiết kế cho truy vết không?
+- Is correlating events by this value truly necessary?
+- Correlating within one service or across multiple environments?
+- Does the value have a small, predictable space?
+- Are mappings or raw values stored anywhere?
+- Will output be used as a metric tag?
+- Can another technical identifier designed for tracing be used instead?
 
-Không tự gọi hash là mã hóa. Không cam kết khả năng khôi phục hoặc mức bảo vệ ngoài đặc tính của cơ chế đang dùng.
+Do not call hashing encryption. Do not promise recoverability or protection levels beyond the mechanism's actual properties.
 
-Với partial redact, phần còn lại vẫn là dữ liệu. Giữ vài ký tự cuối có thể đủ cho một tác vụ hỗ trợ, nhưng cũng có thể không cần thiết. Chọn dựa trên công việc, không theo thói quen.
+With partial redaction, the remaining piece is still data. Keeping trailing characters might suffice for a support task, or might still be unnecessary. Decide by job need, not habit.
 
-Với credentials, không cần giữ một phần token chỉ để nối log. Một identifier không dùng để xác thực thường phù hợp mục tiêu điều tra hơn, nếu hệ thống đã có thiết kế đó.
+For credentials, there is no need to retain part of a token just to correlate logs. A non-authentication identifier usually fits investigation goals better if the system provides one.
 
-## 19. Giữ các trường cần cho correlation và vận hành
+## 19. Preserve Fields Needed for Correlation and Operations
 
-Một rule có thể đạt “không còn marker” nhưng làm mất mọi khả năng điều tra.
+A rule can achieve "no markers left" while destroying all investigation value.
 
-Bộ trường cần bảo toàn tùy tình huống:
+Fields to preserve depending on scenario:
 
-| Nhóm | Ví dụ |
+| Group | Example |
 | --- | --- |
-| Danh tính kỹ thuật | service, env, version |
-| Thời gian | timestamp đúng và duration đúng đơn vị |
-| Kết quả | status, error_type, operation |
-| Phạm vi | region, workload hoặc host phù hợp |
-| Truy vết | trace/span/request identifier được phép |
-| Quản lý | team hoặc access classification đáng tin cậy |
+| Technical identity | `service`, `env`, `version` |
+| Timing | accurate timestamp and duration with right unit |
+| Outcome | `status`, `error_type`, `operation` |
+| Scope | appropriate region, workload, or host |
+| Tracing | permitted trace/span/request identifiers |
+| Governance | trusted team or access classification |
 
-Không đưa toàn bộ ID vào danh sách miễn xử lý chỉ vì tên field có chữ “id”. Một số định danh có thể là bí mật hoặc dữ liệu không cần lưu.
+Do not put every ID onto an allowlist merely because the field name contains "id." Some identifiers can be secrets or unnecessary data.
 
-Cũng không che mọi chuỗi hexadecimal bằng một pattern chung nếu nó làm hỏng trace ID hoặc artifact digest cần thiết. Tăng độ chính xác của rule bằng ngữ cảnh và schema phù hợp.
+Nor should you mask every hexadecimal string with a broad pattern if it breaks trace IDs or required artifact digests. Increase rule precision with appropriate context and schemas.
 
-Nếu phải bỏ một trường từng dùng cho dashboard hoặc monitor, đánh giá query phụ thuộc trước khi triển khai. Một biểu đồ trở về zero vì mất field không phải cải thiện chất lượng dịch vụ.
+If a field previously used by dashboards or monitors must be dropped, review dependent queries before deploying. A chart dropping to zero because a field disappeared is not service quality improvement.
 
-## 20. Kiểm tra các bản sao của cùng một giá trị
+## 20. Check Copies of the Same Value
 
-Một giá trị có thể tồn tại ở nhiều vị trí:
+One value can exist in multiple locations:
 
 ```text
 message
 request.body
 raw_event
 exception.message
-http.url hoặc query string
+http.url or query string
 custom attribute
 tag
 APM span
-bản ghi do thư viện/collector khác tạo
+records created by other libraries/collectors
 ```
 
-Tạo bảng vị trí cho ca cụ thể:
+Build a location table for the specific case:
 
-| Vị trí | Có cần giữ không? | Lớp xử lý | Kết quả đã kiểm tra |
+| Location | Keep? | Processing Layer | Tested Result |
 | --- | --- | --- | --- |
-| Authorization trong request object | Không | Ứng dụng | Theo mẫu |
-| Raw body trong diagnostic log | Không | Bỏ event hoặc nguồn | Theo mẫu |
-| Marker trong message thư viện | Không | Rule phù hợp | Theo mẫu |
-| Trace ID | Có theo thiết kế | Bảo toàn định dạng | Theo mẫu |
-| Tag service/env | Có | Metadata tin cậy | Theo mẫu |
-| APM attribute tương tự | Theo mục tiêu | SDK/đường telemetry riêng | Chưa tự suy từ logs |
+| Authorization in request object | No | Application | Per sample |
+| Raw body in diagnostic log | No | Drop event or source | Per sample |
+| Marker in library message | No | Appropriate rule | Per sample |
+| Trace ID | Yes by design | Preserve format | Per sample |
+| Service/env tags | Yes | Trusted metadata | Per sample |
+| Similar APM attribute | Per goal | Separate SDK/telemetry path | Not inferred from logs |
 
-Không kết luận APM đã sạch vì log Agent rule đã chạy. Hai đường có thể độc lập.
+Do not conclude APM is clean because an Agent log rule ran. The two paths can be independent.
 
-Nếu một giá trị được decode ở bước sau, việc quét bản encoded trước đó có thể không nhận ra nội dung cuối. Không biến pipeline thành bộ giải mã mọi dữ liệu tùy ý; xác định format và phạm vi cần xử lý.
+If a value is decoded in a later step, scanning the pre-decoded encoded form may miss final content. Do not turn pipelines into arbitrary universal decoders; define formats and scopes to handle.
 
-## 21. Dữ liệu nhiều dòng, nested JSON và encoding cần ca thử riêng
+## 21. Multi-Line Data, Nested JSON, and Encoding Need Separate Test Cases
 
-Các biến thể có thể làm rule khác kỳ vọng:
+Variants can make rules behave differently than expected:
 
-- JSON lồng trong một string.
-- Dấu nháy hoặc dấu gạch chéo đã escape.
-- Trường viết hoa/viết thường khác.
-- Khoảng trắng và xuống dòng.
-- Stack trace nhiều dòng.
-- Mảng có nhiều object.
-- Một giá trị bị chia qua nhiều bản ghi.
-- URL encoding hoặc format khác của thư viện.
+- JSON nested inside a string.
+- Escaped quotes or backslashes.
+- Different casing on field names.
+- Whitespace and newlines.
+- Multi-line stack traces.
+- Arrays containing multiple objects.
+- A single value split across multiple records.
+- URL encoding or other library formats.
 
-Một regex chạy trên chuỗi raw không tự có hiểu biết cấu trúc như JSON parser. Ngược lại, một rule theo attribute không tự xử lý giá trị còn nằm trong message chưa parse.
+A regex running on a raw string has no inherent structural awareness like a JSON parser. Conversely, an attribute-targeted rule does not automatically process values sitting inside an unparsed message.
 
-Đặt kỳ vọng cho từng mẫu:
+Set expectations for each sample:
 
 ```text
-Được xử lý.
-Không thuộc scope nhưng không có dữ liệu cần bảo vệ.
-Không thuộc scope và cần bổ sung thiết kế.
-Sai format, cần báo hoặc xử lý theo quy trình.
+Processed.
+Out of scope but contains no data needing protection.
+Out of scope and requires design addition.
+Malformed, needs alerting or process handling.
 ```
 
-Không gộp “không match” thành “an toàn”. Có thể không match vì giá trị khác format hoặc field chưa được quét.
+Do not conflate "no match" with "safe." It may fail to match because of format differences or unscanned fields.
 
-Nếu output bị hỏng JSON, giữ đó là lỗi triển khai cần sửa. Không coi việc không tìm được field sau khi parser lỗi là đã loại dữ liệu thành công.
+If output breaks JSON validity, treat that as an implementation bug to fix. Do not consider failing to locate the field after parser breakage a successful data removal.
 
-## 22. Tạo bộ mẫu thử không chứa bí mật thật
+## 22. Build a Test Sample Set Without Real Secrets
 
-Một bộ kiểm tra gợi ý:
+A suggested test suite:
 
-| Mẫu | Nội dung | Kỳ vọng |
+| Sample | Content | Expectation |
 | --- | --- | --- |
-| T1 | Marker tổng hợp đúng format | Marker bị thay ở output thuộc scope |
-| T2 | Event kỹ thuật không có marker | Giữ nguyên các trường cần thiết |
-| T3 | Hai markers trong cùng event | Cả hai được xử lý theo rule |
-| T4 | Marker trong field lồng | Kết quả theo phạm vi field đã chọn |
-| T5 | Marker còn ở message và raw copy | Không bỏ sót bản sao thuộc cam kết |
-| T6 | JSON escaped hoặc nhiều dòng | Không hỏng cấu trúc và không bỏ sót format được hỗ trợ |
-| T7 | Trace ID/error code trông giống pattern | Không che nhầm ngoài mục tiêu |
-| T8 | Event diagnostic cần bỏ | Không tới đích qua luồng đã chọn |
-| T9 | Event ngoài filter scanner | Hành vi được ghi rõ, không giả định đã quét |
-| T10 | Nguồn bypass Agent | Được phát hiện là đường cần xử lý riêng |
+| T1 | Synthetic marker in exact format | Marker replaced in in-scope output |
+| T2 | Technical event without marker | Required fields preserved untouched |
+| T3 | Two markers in same event | Both handled per rule |
+| T4 | Marker in nested field | Result matches chosen field scope |
+| T5 | Marker present in message and raw copy | No committed copy missed |
+| T6 | Escaped JSON or multi-line | Structure intact and supported formats not missed |
+| T7 | Pattern-like trace ID/error code | Not falsely masked |
+| T8 | Diagnostic event to drop | Does not reach destination via chosen flow |
+| T9 | Event outside scanner filter | Behavior documented, not assumed scanned |
+| T10 | Source bypassing Agent | Identified as path needing separate handling |
 
-Mỗi mẫu nên có một ID kiểm thử độc lập, không dùng giá trị secret làm ID duy nhất. Sau khi redact marker, vẫn cần tìm được mẫu để xác minh nó đã đi qua pipeline.
+Each sample should carry an independent test ID rather than using the secret value as the sole ID. After redacting the marker, you still need to locate the sample to prove it traversed the pipeline.
 
-Không dùng một credential thật rồi gọi là “test”. Nếu vô tình lộ credential thật, cần xử lý theo quy trình phản ứng của tổ chức; chỉnh rule cho dữ liệu tương lai chưa làm credential đó hết giá trị.
+Do not use a real credential and label it "test." If a real credential is accidentally exposed, follow organizational incident response; fixing rules for future data does not invalidate that credential.
 
-## 23. Xác minh tại từng ranh giới
+## 23. Verify at Each Boundary
 
-Một bảng trước/sau:
+A before/after table:
 
-| Điểm kiểm tra | Câu hỏi |
+| Checkpoint | Question |
 | --- | --- |
-| Trước logger | Code có đưa raw object vào event không? |
-| File/stdout nguồn | Giá trị nào đã được ghi thật? |
-| Sau Agent trên luồng test | Marker có được thay hoặc event có bị loại không? |
-| Sau parse/pipeline | Có field sao chép hoặc giá trị gốc tái xuất hiện không? |
-| Log Explorer | Raw message và attributes có đúng không? |
-| Archive/forwarding thuộc scope | Output có giữ policy như mong muốn không? |
-| Traces hoặc telemetry liên quan | Có đường khác còn gửi dữ liệu đó không? |
-| Notebook/export test nếu cần | Bản sao có đúng nội dung được phép không? |
+| Before logger | Does code pass raw objects into events? |
+| Source file/stdout | Which values were actually written? |
+| After Agent on test flow | Was marker replaced or event dropped? |
+| After parse/pipeline | Do copied fields or raw values reappear? |
+| Log Explorer | Are raw message and attributes accurate? |
+| In-scope archive/forwarding | Does output preserve intended policy? |
+| Related traces or telemetry | Does another path still send that data? |
+| Test notebook/export if needed | Do copies contain only permitted content? |
 
-Không cần thu packet hoặc dump toàn bộ production log để kiểm tra. Dùng môi trường và dữ liệu tổng hợp, cùng công cụ xác minh được đội cho phép.
+You do not need packet captures or full production log dumps to test. Use authorized environments, synthetic data, and team-approved verification tools.
 
-Với event bị loại, cần một event kiểm soát chứng minh nguồn vẫn gửi. Nếu cả T8 và event kiểm soát đều không tới, có thể collector hỏng hoặc query sai.
+For dropped events, use a control event proving the source still sends. If neither T8 nor the control event arrives, the collector may be broken or the query wrong.
 
-Với redact, cần thấy event còn tồn tại cùng ID thử, trường kỹ thuật được giữ và marker không còn ở những vị trí đã cam kết.
+For redaction, confirm the event exists with its test ID, technical fields remain intact, and markers are absent from committed locations.
 
-“Không tìm thấy marker” đứng riêng chưa đủ kết luận.
+"Marker not found" standing alone is insufficient for a conclusion.
 
-## 24. Dùng preview nhưng vẫn kiểm tra đường thực thi
+## 24. Use Preview, Yet Still Verify Execution Paths
 
-Datadog pipeline có khả năng preview tác động của thay đổi với dữ liệu theo cơ chế được hỗ trợ. [Preview Pipeline Changes](https://docs.datadoghq.com/logs/log_configuration/pipelines/#preview-pipeline-changes).
+Datadog pipelines support previewing change effects on data via supported mechanisms. [Preview Pipeline Changes](https://docs.datadoghq.com/logs/log_configuration/pipelines/#preview-pipeline-changes).
 
-Preview giúp kiểm tra mapping và output của một cấu hình dự kiến. Nó không thay thế:
+Preview helps check mapping and output of a proposed config. It does not replace:
 
-- Xác nhận pipeline được áp cho đúng source.
-- Cấu hình Agent đã nạp.
-- Routing tới destinations đúng.
-- Dữ liệu nhiều phiên bản hoặc nhiều format.
-- Rule trên đường gửi khác.
-- Hành vi sau khi triển khai.
+- Confirming pipelines apply to the right sources.
+- Loaded Agent configurations.
+- Routing to right destinations.
+- Multi-version or multi-format data.
+- Rules on other sending paths.
+- Post-deployment behavior.
 
-Giữ file mẫu và kỳ vọng dưới cách quản lý cấu hình của đội nếu cần duy trì lâu dài. Bài học không yêu cầu chạy test dự án hoặc thay cấu hình thật; phần này là quy trình áp dụng khi triển khai cơ chế xử lý.
+Maintain sample files and expectations under team config management if long-term maintenance is required. This lesson does not require running project tests or editing real configs; this section outlines an operational workflow when implementing processing.
 
-Một thay đổi đơn giản vẫn cần kiểm tra có ý nghĩa. Không cần xây một bộ kiểm tra khổng lồ chỉ để xác nhận một field bị loại; chọn các biến thể thực tế có thể làm rò dữ liệu hoặc hỏng correlation.
+A simple change still needs meaningful checks. Do not build a massive test suite just to confirm one field was dropped; pick realistic variants that could leak data or break correlation.
 
-## 25. Triển khai theo nguồn, không mở rộng mù
+## 25. Roll Out by Source, Not Blindly Broad
 
-Một kế hoạch rollout có thể là:
+A rollout plan could be:
 
-1. Chọn một nguồn log có owner.
-2. Ghi mục tiêu và ranh giới dữ liệu.
-3. Thử trên markers tổng hợp.
-4. Xác nhận output cùng các trường cần giữ.
-5. Triển khai trong phạm vi đã được phép.
-6. Theo dõi volume, parse errors và dữ liệu correlation.
-7. Mở rộng sang nguồn có format tương tự sau khi kiểm tra.
-8. Ghi ngoại lệ và đường chưa được bao phủ.
+1. Pick one log source with an owner.
+2. Document data goal and boundaries.
+3. Test on synthetic markers.
+4. Confirm output and preserved fields.
+5. Deploy in authorized scope.
+6. Monitor volume, parse errors, and correlation data.
+7. Expand to similarly formatted sources after testing.
+8. Record exceptions and uncovered paths.
 
-Không áp một global regex cho mọi nguồn chỉ vì nó chạy đúng trên một file. Một token pattern có thể match nhầm dữ liệu ở nguồn khác.
+Do not apply a global regex across all sources just because it worked on one file. A token pattern might falsely match legitimate data in another source.
 
-Đặc biệt, rules riêng của integration có thể làm cấu hình global không có hiệu lực ở nguồn đó như người vận hành tưởng. Hồ sơ source cần ghi cấu hình thực sự được dùng.
+In particular, integration-specific rules can prevent global rules from taking effect on that source as operators expect. Source records must list configurations actually in force.
 
-Khi phải khôi phục cấu hình do lỗi, xem tác động tới mục tiêu dữ liệu. Một rollback mở lại raw payload có thể không phù hợp; cần phương án giữ dữ liệu tối thiểu hoặc tạm ngăn nguồn không cần thiết theo quy trình của đội.
+When rolling back config due to errors, assess impact on data goals. A rollback reopening raw payloads may be unacceptable; prepare an option keeping minimal data or temporarily pausing unnecessary sources per team procedure.
 
-## 26. Xử lý dữ liệu đã gửi trước đó như một phạm vi riêng
+## 26. Handle Previously Sent Data as a Separate Scope
 
-Một rule mới chủ yếu thay đổi đường xử lý dữ liệu đi qua nó. Không mặc định nó sửa lại mọi bản ghi đã có trong index, archive hoặc bản sao bên ngoài.
+A new rule primarily alters processing for data passing through it. Do not assume it retroactively modifies every record already in indexes, archives, or external copies.
 
-Datadog hướng dẫn khi đã có dữ liệu nhạy cảm: xác định phạm vi, sửa nguồn upstream và xử lý dữ liệu đã gửi. [Manage Sensitive Logs Data Access](https://docs.datadoghq.com/logs/guide/manage-sensitive-logs-data-access/).
+Datadog advises when sensitive data is already present: identify scope, fix upstream source, and handle already-sent data. [Manage Sensitive Logs Data Access](https://docs.datadoghq.com/logs/guide/manage-sensitive-logs-data-access/).
 
-Hồ sơ cần phân biệt:
+Records should separate:
 
 ```text
-Dữ liệu tương lai:
-Đã sửa nguồn/rule từ thời điểm nào, phạm vi nào.
+Future data:
+From when and what scope source/rules were fixed.
 
-Dữ liệu lịch sử:
-Cửa sổ, nơi lưu và nhóm có thể đã nhận.
+Historical data:
+Window, storage locations, and groups that may have received it.
 
-Credentials nếu có:
-Theo quy trình phản ứng và thay thế phù hợp.
+Credentials if any:
+Handled per incident response and rotated appropriately.
 
-Bản sao:
-Notebook, export, incident hoặc hệ thống downstream.
+Copies:
+Notebooks, exports, incidents, or downstream systems.
 
-Giới hạn:
-Nguồn hoặc thời gian chưa xác định đầy đủ.
+Limitations:
+Sources or windows not yet fully determined.
 ```
 
-Không tự xóa hàng loạt dữ liệu hoặc đổi retention ngoài quyền được giao. Chọn cơ chế xử lý lịch sử theo khả năng sản phẩm và chính sách tổ chức.
+Do not bulk-delete data or change retention outside delegated authority. Choose historical handling based on product capabilities and organizational policy.
 
-Một access restriction có thể là biện pháp quản lý đọc, nhưng không tự thay thế xử lý credential đã lộ hoặc loại dữ liệu không cần thiết ở nguồn.
+An access restriction can serve as a read-governance measure, yet it does not replace rotating exposed credentials or removing unnecessary data at the source.
 
-## 27. Theo dõi cơ chế xử lý mà không ghi lại dữ liệu gốc
+## 27. Monitor the Processing Mechanism Without Logging Raw Data
 
-Có thể quan sát:
+You can observe:
 
-- Rule/config version đang áp dụng.
-- Số events qua source hoặc pipeline.
-- Số match theo loại rule phù hợp.
-- Tỷ lệ parse lỗi.
-- Volume bị loại theo nhóm đã định.
-- Độ trễ hoặc tài nguyên của tầng xử lý.
-- Nguồn có dữ liệu nhưng không qua rule kỳ vọng.
-- Correlation fields còn hoạt động.
+- Active rule/config version.
+- Event counts passing source or pipeline.
+- Match counts by appropriate rule type.
+- Parse error rates.
+- Dropped volume by defined category.
+- Latency or resource usage of the processing tier.
+- Sources emitting data without traversing expected rules.
+- Correlation fields continuing to work.
 
-Không log “giá trị trước khi che” để debug chính rule che dữ liệu. Dùng marker tổng hợp và metadata kết quả.
+Do not log "pre-masking values" to debug a masking rule. Use synthetic markers and result metadata.
 
-Một match count giảm có thể có nhiều lý do:
+A drop in match counts can have several reasons:
 
-| Khả năng | Cách kiểm tra |
+| Possibility | How to Check |
 | --- | --- |
-| Nguồn đã sửa, không còn gửi dữ liệu | So output nguồn và workload |
-| Rule không còn match format mới | Thử bộ mẫu biến thể |
-| Pipeline/source không còn hoạt động | Xem traffic và collector health |
-| Filter đổi | Kiểm tra scope cấu hình |
-| Dữ liệu được gửi qua đường khác | Kiểm kê routing |
+| Source fixed and stopped emitting data | Compare source output and workload |
+| Rule no longer matches new format | Test variant sample set |
+| Pipeline/source inactive | Inspect traffic and collector health |
+| Filter changed | Check configuration scope |
+| Data sent via another path | Inventory routing |
 
-Không dùng chỉ số thấp làm bằng chứng duy nhất rằng hệ thống sạch hơn.
+Do not use low counts as sole proof the system is cleaner.
 
-## 28. Chi phí cần được đọc theo nơi xử lý
+## 28. Costs Must Be Read by Processing Location
 
-Một thay đổi có thể giảm payload mà không giảm mọi khoản usage. Ví dụ, Exclude Attribute Processor không giảm metering ingest theo tài liệu của nó vì xử lý xảy ra sau điểm tính đó.
+A change can reduce payload size without lowering every usage bill. For example, Exclude Attribute Processor does not reduce ingest metering per its documentation because processing happens after that metering point.
 
-Các loại chi phí cần xem:
+Cost categories to review:
 
-| Lớp | Điều có thể thay đổi |
+| Layer | What Can Change |
 | --- | --- |
-| Ứng dụng | Lượng serialization, IO và log volume |
-| Agent | CPU của regex, lượng gửi trên đường đó |
-| Pipeline trong môi trường | Tài nguyên worker và throughput |
-| Cloud scanning | Phạm vi dữ liệu được quét theo cấu hình sản phẩm |
-| Index/archive | Lượng dữ liệu lưu và chính sách tương ứng |
-| Vận hành | Thời gian điều tra nếu dữ liệu bị mất hoặc khó nối |
+| Application | Serialization overhead, IO, and log volume |
+| Agent | Regex CPU, outbound volume on that path |
+| In-environment pipeline | Worker resources and throughput |
+| Cloud scanning | Data scope scanned per product config |
+| Index/archive | Stored data volume and matching policies |
+| Operations | Investigation time if data is lost or hard to correlate |
 
-Không suy “đã bỏ field nên hóa đơn ingest chắc chắn giảm”. Đối chiếu điểm metering và output thực tế của đường đang dùng.
+Do not assume "field dropped so ingest bill definitely goes down." Cross-check metering points and actual outputs of the active path.
 
-Mục tiêu chính của xử lý dữ liệu là nội dung đúng với nhu cầu. Tối ưu chi phí nên đi cùng khả năng quan sát, không làm mất tín hiệu chỉ để volume thấp hơn.
+The primary goal of data processing is content aligned with needs. Cost optimization should accompany observability rather than stripping signals merely for lower volume.
 
-Một log ngắn hơn nhưng thiếu error type có thể khiến đội tốn nhiều thời gian hơn khi sự cố xảy ra.
+A shorter log missing `error_type` can cost teams far more time during an incident.
 
-## 29. Phân công quyền và trách nhiệm
+## 29. Assign Permissions and Responsibilities
 
-Một mô hình của đội:
+A team model:
 
-| Trách nhiệm | Nội dung |
+| Responsibility | Details |
 | --- | --- |
-| Chủ sở hữu ứng dụng | Chọn trường logging và sửa nhánh code |
-| Nhóm Agent/collection | Áp rule đúng source và vận hành collector |
-| Chủ sở hữu pipeline | Scope, processor order và destinations |
-| Data owner | Mục tiêu giữ/loại/che và xử lý lịch sử |
-| Người điều tra | Xác nhận dữ liệu vẫn đủ để tìm lỗi |
-| Người quản lý quyền | Quyền sửa rule, đọc dữ liệu và unmask nếu có |
+| Application owner | Choose log fields and fix code branches |
+| Agent/collection team | Attach rules to exact sources and operate collectors |
+| Pipeline owner | Scope, processor order, and destinations |
+| Data owner | Goals for keeping/dropping/masking and historical handling |
+| Investigators | Confirm data remains sufficient for debugging |
+| Access manager | Permissions to edit rules, read data, and unmask if applicable |
 
-Không bắt buộc mỗi dòng là một team riêng. Điều cần là có người chịu trách nhiệm cho từng ranh giới.
+Every row does not require a separate team. What is required is having someone accountable at each boundary.
 
-Quyền sửa một rule xử lý có thể thay đổi dữ liệu được giữ hoặc gửi. Vì vậy, cấu hình cần có owner và cách theo dõi thay đổi phù hợp.
+Permission to edit a processing rule can change what data is retained or transmitted. Therefore, configurations need owners and appropriate change tracking.
 
-Nếu một service mới tự thêm field hoặc đổi logger, quy trình phát triển cần xem lại contract logging. Một rule trung tâm không thể hiểu mọi thay đổi nghiệp vụ mà không có thông tin từ ứng dụng.
+If a new service adds fields or swaps loggers, development workflows should revisit the logging contract. A central rule cannot understand every business change without input from the application.
 
-## 30. Mẫu hồ sơ hoàn tất
+## 30. Completed Record Template
 
 ```text
-Mục tiêu:
-Dữ liệu nào cần không ghi, xóa hoặc che, để đáp ứng công việc nào?
+Goal:
+Which data must not be logged, deleted, or masked, serving what work?
 
-Nguồn và đường đi:
-Ứng dụng → file/stdout → collector → pipeline → destinations.
-Liệt kê đường bypass nếu có.
+Sources and paths:
+Application → file/stdout → collector → pipeline → destinations.
+List bypass paths if any.
 
 Contract:
-Field được giữ, field bị bỏ, loại event bị loại.
+Kept fields, dropped fields, dropped event types.
 
-Cơ chế:
-Tên action cụ thể và engine/config áp dụng.
-Không dùng từ mask chung nếu ngữ nghĩa khác nhau.
+Mechanism:
+Exact action name and applied engine/config.
+Do not use generic "mask" where semantics differ.
 
-Ranh giới:
-Trước logger, trước egress hay sau ingest.
+Boundary:
+Before logger, pre-egress, or post-ingest.
 
-Xác minh:
-Markers, output trước/sau, cấu trúc log và correlation.
+Verification:
+Markers, before/after outputs, log structure, and correlation.
 
-Dữ liệu cũ:
-Phạm vi lịch sử và cách xử lý theo quy trình.
+Historical data:
+Historical scope and workflow-compliant handling.
 
-Vận hành:
-Owner, version cấu hình, điều kiện xem lại, cách theo dõi.
+Operations:
+Owner, config version, review conditions, monitoring method.
 
-Giới hạn:
-Format, source hoặc destination chưa được kiểm tra.
+Limitations:
+Formats, sources, or destinations not yet tested.
 ```
 
-Một hồ sơ tốt không cần chứa chính giá trị nhạy cảm. Tên field, marker tổng hợp và kết quả đủ để người tiếp nhận hiểu cơ chế.
+A good record does not need to contain the sensitive values themselves. Field names, synthetic markers, and results suffice for recipients to understand the mechanism.
 
-## 31. Bài thực hành với một nguồn log học tập
+## 31. Practice Exercise with a Learning Log Source
 
-### Bước 1: Viết contract logging
+### Step 1: Write a Logging Contract
 
-Chọn một event lỗi. Liệt kê trường kỹ thuật cần giữ và trường không cần ghi. Dùng pseudocode hoặc logger của môi trường thử được phép.
+Pick one error event. List technical fields to keep and fields not to log. Use pseudocode or an authorized test environment logger.
 
-### Bước 2: Tạo dữ liệu tổng hợp
+### Step 2: Create Synthetic Data
 
-Dùng markers như `demo_secret_AB12CD34`, một field body và một trace ID giả phù hợp mục tiêu. Không dùng credential thật.
+Use markers like `demo_secret_AB12CD34`, a body field, and a mock trace ID fitting the goal. Do not use real credentials.
 
-### Bước 3: Thử ở ứng dụng
+### Step 3: Test in the Application
 
-Xác nhận nhánh thành công, lỗi và exception không serialize nguyên request ngoài ý định. So output với contract.
+Confirm success, error, and exception branches do not accidentally serialize whole requests. Compare output against the contract.
 
-### Bước 4: Thử Agent trên đúng source
+### Step 4: Test Agent on the Exact Source
 
-Dùng rule mask hoặc exclusion theo mục tiêu. Xác nhận cấu hình được nạp, event kiểm soát vẫn tới và marker được xử lý.
+Use masking or exclusion rules per goal. Confirm config loads, control event arrives, and marker is handled.
 
-### Bước 5: Thử pipeline
+### Step 5: Test Pipeline
 
-Nếu dùng attribute removal, kiểm tra field bị xóa và các bản sao còn lại. Nếu dùng scanner, kiểm tra scope, action và biến thể format.
+If using attribute removal, check the removed field and remaining copies. If using scanner, check scope, action, and format variants.
 
-### Bước 6: Kiểm tra kết quả quan sát
+### Step 6: Check Observability Results
 
-Log vẫn parse được; service/env/version, thời gian, error type và định danh cần thiết còn đúng. Dashboard hoặc correlation liên quan vẫn có dữ liệu theo kỳ vọng.
+Logs still parse; service/env/version, timestamp, error type, and needed identifiers remain accurate. Related dashboards or correlations continue showing expected data.
 
-### Bước 7: Ghi ranh giới đã đạt
+### Step 7: Record Achieved Boundary
 
-Nêu rõ dữ liệu không được tạo, không được gửi qua Agent hay chỉ được xử lý sau ingest. Nếu file gốc còn marker, ghi đúng thực tế.
+State clearly whether data was not generated, not sent via Agent, or only processed post-ingest. If the source file still contains markers, state reality accurately.
 
-### Bước 8: Viết hồ sơ
+### Step 8: Write the Record
 
-Dùng mẫu contract, đường đi, bằng chứng và giới hạn. Nếu có dữ liệu lịch sử, lập đầu việc riêng theo quyền của đội.
+Use the contract, path, evidence, and limitations template. If historical data exists, open a separate work item per team permissions.
 
-Sản phẩm là một đường xử lý nhỏ đã được kiểm chứng bằng dữ liệu tổng hợp, không phải một lời hứa “mọi dữ liệu nhạy cảm đã được che”.
+The deliverable is one small processing path verified with synthetic data, not a promise that "all sensitive data is masked."
 
-## 32. Những cách hiểu cần điều chỉnh
+## 32. Misconceptions to Correct
 
-| Cách hiểu | Điều cần phân biệt |
+| Misconception | What to Distinguish |
 | --- | --- |
-| “Explorer đã sạch nên dữ liệu chưa rời nguồn” | Cloud processing xảy ra sau khi dữ liệu được gửi |
-| “Agent che xong thì file gốc cũng sạch” | Xử lý đường gửi khác với output đã ghi |
-| “Xóa attribute là xóa mọi bản sao” | Message, raw copy, tags và telemetry khác cần xem riêng |
-| “Filter scanner sẽ drop events ngoài filter” | Phạm vi scan khác với routing/drop |
-| “Mask luôn không thể xem lại” | SDS mask có cơ chế unmask theo quyền |
-| “Hash luôn là dữ liệu vô danh” | Còn liên kết và khả năng đoán theo ngữ cảnh |
-| “Regex nào cũng dùng được ở mọi lớp” | Engine và escaping có thể khác |
-| “Global rule luôn cộng với rule integration” | Kiểm tra hành vi override của Agent |
-| “Không tìm thấy marker là đã đạt” | Cần event kiểm soát, dữ liệu sống và output còn cấu trúc |
-| “Sampling phát hiện nghĩa là đã redact mọi event” | Phát hiện trên mẫu khác với xử lý toàn phạm vi |
-| “Rule mới sửa luôn dữ liệu cũ” | Lịch sử và bản sao là phạm vi riêng |
-| “Bỏ log lỗi là cách bảo vệ dữ liệu tốt nhất” | Giữ tín hiệu cần thiết, loại nội dung không cần |
-| “Bỏ field ở cloud luôn giảm ingest cost” | Xem vị trí xử lý và metering |
-| “Logs sạch thì traces cũng sạch” | Kiểm tra từng đường telemetry |
+| "Explorer is clean so data never left the source" | Cloud processing occurs after data is sent |
+| "Once Agent masks, the source file is clean too" | Processing on transit path differs from already-written output |
+| "Deleting an attribute deletes all copies" | Message, raw copy, tags, and other telemetry need separate checks |
+| "Scanner filter drops events outside filter" | Scan scope differs from routing/dropping |
+| "Mask always means unrecoverable" | SDS mask has permission-based unmask capability |
+| "Hash is always anonymous data" | Linkability and contextual predictability remain |
+| "Any regex works in every layer" | Engines and escaping may differ |
+| "Global rules always add onto integration rules" | Check Agent override behavior |
+| "Marker not found means success" | Need control events, live data, and intact structure |
+| "Sampled detection means every event is redacted" | Detection on samples differs from full-scope processing |
+| "New rules automatically fix old data" | History and copies are a separate scope |
+| "Dropping error logs is the best data protection" | Keep needed signals, remove unnecessary content |
+| "Dropping fields in cloud always lowers ingest cost" | Check processing location and metering |
+| "Clean logs mean traces are clean too" | Verify each telemetry path |
 
-Che hoặc loại dữ liệu đạt mục đích khi đội biết giá trị được xử lý ở đâu, output nào đã được kiểm tra và thông tin kỹ thuật nào vẫn còn để điều tra. Chọn trường tại ứng dụng, dùng Agent đúng source và dùng pipeline đúng ranh giới giúp tạo một cơ chế rõ ràng, có thể duy trì khi hệ thống thay đổi.
+Masking or stripping data achieves its purpose when teams know where values are processed, which outputs were verified, and which technical details remain for investigation. Selecting fields in the application, applying Agent rules on the exact source, and placing pipelines at the right boundary create a clear, maintainable mechanism as the system evolves.

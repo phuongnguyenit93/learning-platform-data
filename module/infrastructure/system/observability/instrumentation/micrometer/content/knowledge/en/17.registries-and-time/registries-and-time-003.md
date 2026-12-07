@@ -1,16 +1,16 @@
-# Tính tốc độ tại ứng dụng hoặc tại hệ thống truy vấn
+# Computing Rate in the Application or in the Query System
 
-Micrometer thường ghi nhận Counter dưới dạng số đếm tích lũy. Tốc độ sự kiện (rate) được suy ra từ mức tăng của counter trong một khoảng thời gian. Có hai nơi có thể thực hiện phép tính này: ngay trong ứng dụng hoặc tại hệ thống truy vấn metrics như Prometheus.
+Micrometer usually records a Counter as a cumulative count. Event rate is derived from the counter's increase over a period of time. There are two places where this calculation can be performed: directly in the application or in a metrics query system such as Prometheus.
 
-Tính ở ứng dụng tạo ra một giá trị rate đã được tổng hợp theo cửa sổ mà ứng dụng chọn. Tính ở hệ thống truy vấn giữ counter tích lũy làm dữ liệu gốc và cho phép người vận hành chọn cửa sổ, nhóm instance hoặc chiều phân tích khi truy vấn. Với hệ thống phân tán, cách thứ hai thường linh hoạt và dễ tổng hợp hơn. Tính tại ứng dụng phù hợp khi chính ứng dụng cần một tốc độ cục bộ hoặc cần xuất một chỉ số rate đã được định nghĩa rõ.
+Computing in the application produces a rate value already aggregated over a window chosen by the application. Computing in the query system keeps the cumulative counter as the raw data and lets operators select the window, instance grouping, or breakdown dimensions at query time. For distributed systems, the second approach is usually more flexible and easier to aggregate. Computing in the application fits cases where the application itself needs a local rate or must export a pre-defined rate metric.
 
-## 1. Counter là dữ liệu gốc để tính tốc độ
+## 1. Counter is the raw data for computing rate
 
-Counter biểu diễn số sự kiện tích lũy. Nó tăng khi sự kiện xảy ra và không giảm trong vòng đời của process.
+A Counter represents a cumulative number of events. It increases when events occur and does not decrease over the lifetime of the process.
 
 ~~~java
 Counter ordersCreated = Counter.builder("orders.created")
-    .description("Tổng số đơn hàng được tạo")
+    .description("Total number of orders created")
     .register(registry);
 
 public void orderCreated() {
@@ -18,29 +18,29 @@ public void orderCreated() {
 }
 ~~~
 
-Nếu trong 10 giây counter tăng từ 100 lên 150, tốc độ trung bình trong khoảng đó là:
+If over 10 seconds the counter increases from 100 to 150, the average rate during that period is:
 
 \[
-rate = \frac{150 - 100}{10} = 5 \text{ sự kiện/giây}
+rate = \frac{150 - 100}{10} = 5 \text{ events/second}
 \]
 
-Counter chỉ cung cấp tổng số lần xảy ra. Nó không tự biểu diễn số sự kiện mỗi giây. Hệ thống truy vấn cần ít nhất hai mẫu counter theo thời gian để tính tốc độ.
+A Counter only provides the total number of occurrences. It does not itself represent events per second. The query system needs at least two counter samples over time to calculate a rate.
 
-Không nên tự tăng counter theo giá trị tốc độ. Ví dụ, nếu mỗi giây có 5 đơn hàng thì vẫn gọi increment() năm lần khi có năm sự kiện. Không ghi 5 vào một counter theo lịch, vì như vậy counter không còn đại diện cho tổng sự kiện.
+Do not increment a counter by a rate value. For example, if 5 orders occur each second, still call increment() five times as the five events occur. Do not write 5 into a counter on a schedule, because then the counter no longer represents total events.
 
-## 2. Tính rate tại hệ thống truy vấn
+## 2. Computing rate in the query system
 
-Với backend hỗ trợ truy vấn theo chuỗi thời gian, ứng dụng chỉ cần xuất counter tích lũy. Backend tính mức tăng trong cửa sổ thời gian được chọn.
+With a backend that supports time-series queries, the application only needs to export the cumulative counter. The backend computes the increase over the selected time window.
 
-Ví dụ Prometheus:
+Prometheus example:
 
 ~~~promql
 rate(orders_created_total[5m])
 ~~~
 
-Biểu thức trên tính tốc độ trung bình mỗi giây trong cửa sổ 5 phút. Tên series thực tế phụ thuộc registry và quy tắc chuyển đổi tên của Prometheus; hãy kiểm tra endpoint scrape để xác nhận tên metric đã xuất.
+The expression above calculates the per-second average rate over a 5-minute window. The actual series name depends on the registry and Prometheus name conversion rules; inspect the scrape endpoint to confirm the exported metric name.
 
-Có thể nhóm tốc độ theo một chiều tag:
+You can group the rate by a tag dimension:
 
 ~~~promql
 sum by (channel) (
@@ -48,13 +48,13 @@ sum by (channel) (
 )
 ~~~
 
-Kết quả là tổng tốc độ tạo đơn hàng theo channel trên tất cả series được chọn, chẳng hạn web, mobile và partner.
+The result is the total order creation rate by channel across all selected series, such as web, mobile, and partner.
 
-### Vì sao phải tính rate trước khi sum?
+### Why compute rate before sum?
 
-Mỗi instance có một counter riêng. Khi instance khởi động lại, counter của instance đó có thể trở về 0. Prometheus nhận diện counter reset khi tính rate trên từng series.
+Each instance has its own counter. When an instance restarts, that instance's counter can reset to 0. Prometheus detects counter resets when calculating rate on each individual series.
 
-Vì vậy, nên tính rate cho từng series trước, sau đó mới tổng hợp:
+Therefore, compute rate for each series first, then aggregate:
 
 ~~~promql
 sum by (service) (
@@ -62,61 +62,61 @@ sum by (service) (
 )
 ~~~
 
-Cách này cho phép rate() xử lý reset của từng counter độc lập trước khi cộng kết quả.
+This approach allows rate() to handle each counter's reset independently before summing the results.
 
-Không nên cộng các counter của nhiều instance trước rồi mới tính rate, vì phép tổng hợp có thể che mất reset của một instance và tạo ra mức giảm giả trong chuỗi tổng hợp.
+Do not sum counters across multiple instances before calculating rate, because aggregation can mask one instance's reset and create an artificial drop in the combined series.
 
-### rate, irate và increase
+### rate, irate, and increase
 
-| Hàm | Ý nghĩa | Dùng khi |
+| Function | Meaning | When to use |
 |---|---|---|
-| rate(counter[5m]) | Tốc độ trung bình mỗi giây trong cửa sổ | Dashboard và alert ổn định |
-| irate(counter[5m]) | Tốc độ tức thời dựa trên hai mẫu gần nhất | Quan sát thay đổi ngắn hạn, chấp nhận nhiễu |
-| increase(counter[1h]) | Tổng mức tăng trong cửa sổ một giờ | Đếm số sự kiện trong khoảng thời gian |
+| rate(counter[5m]) | Per-second average rate over the window | Stable dashboards and alerts |
+| irate(counter[5m]) | Instantaneous rate based on the last two samples | Observing short-term changes, accepting noise |
+| increase(counter[1h]) | Total increase over a one-hour window | Counting events over a time period |
 
-Ví dụ:
+Example:
 
 ~~~promql
 increase(orders_created_total[1h])
 ~~~
 
-Biểu thức này ước tính số đơn hàng được tạo trong một giờ gần nhất. Kết quả có thể là số thập phân vì Prometheus nội suy theo thời gian giữa các mẫu; nếu cần số lượng nghiệp vụ chính xác, hãy đọc dữ liệu giao dịch có thẩm quyền.
+This expression estimates the number of orders created in the last hour. The result may be a decimal because Prometheus extrapolates across the time between samples; if an exact business count is needed, read authoritative transactional data.
 
-Cửa sổ 5 phút làm mượt dao động ngắn hạn. Cửa sổ 30 giây phản ứng nhanh hơn nhưng dễ biến động và nhạy với chu kỳ scrape. Chọn cửa sổ theo mục tiêu dashboard hoặc cảnh báo, đồng thời bảo đảm cửa sổ có đủ mẫu.
+A 5-minute window smooths out short-term fluctuations. A 30-second window reacts faster but is more volatile and sensitive to the scrape interval. Choose a window suited to the dashboard or alert goal while ensuring the window contains enough samples.
 
-## 3. Counter reset khi ứng dụng khởi động lại
+## 3. Counter reset on application restart
 
-Counter trong một process thường bắt đầu lại từ 0 sau khi process khởi động lại. Đây là hành vi bình thường, không phải lỗi của Micrometer.
+A counter in a process typically restarts from 0 after the process restarts. This is normal behavior, not a Micrometer bug.
 
-Ví dụ một instance có các mẫu:
+Example samples from an instance:
 
 ~~~text
-Thời điểm       Counter
+Time            Counter
 10:00:00        100
 10:00:15        120
 10:00:30        140
-10:00:45          3   <- process khởi động lại
+10:00:45          3   <- process restarted
 10:01:00         18
 ~~~
 
-Nếu chỉ lấy hiệu số 18 - 140, kết quả là -122 và không có ý nghĩa là tốc độ sự kiện. Hàm rate dành cho counter sẽ nhận diện reset và ước lượng mức tăng phù hợp qua lần reset.
+Simply subtracting 18 - 140 yields -122, which makes no sense as an event rate. A rate function designed for counters detects the reset and estimates the appropriate increase across the restart.
 
-Đây là một lý do quan trọng để giữ counter tích lũy ở ứng dụng và để backend có khả năng xử lý reset. Nếu ứng dụng tự tính rate rồi xuất Gauge, backend không thể tự khôi phục các sự kiện đã xảy ra trước khi process restart.
+This is a key reason to keep cumulative counters in the application and let a reset-aware backend handle it. If the application computes the rate itself and exports a Gauge, the backend cannot reconstruct events that occurred before the process restarted.
 
-Rate tại ứng dụng thường trở về 0 hoặc bắt đầu lại khi process khởi động. Nếu dashboard tổng hợp nhiều instance, các rate cục bộ có thể được cộng, nhưng phải hiểu rằng mỗi instance đang tính theo cửa sổ và thời điểm riêng.
+An application-computed rate also usually resets to 0 or restarts when the process starts. If a dashboard aggregates multiple instances, local rates can be summed, but you must keep in mind that each instance computes over its own window and timing.
 
-## 4. Tính rate ngay trong ứng dụng
+## 4. Computing rate directly in the application
 
-Có những trường hợp ứng dụng cần một tốc độ cục bộ đã được tính sẵn, ví dụ:
+There are cases where the application needs a precomputed local rate, for example:
 
-- Hiển thị tốc độ xử lý trong một endpoint nội bộ.
-- Theo dõi throughput cục bộ của một worker pool.
-- Xuất một Gauge rate để hệ thống giám sát đọc trực tiếp.
-- Tính thống kê theo cửa sổ nghiệp vụ cố định mà backend không cung cấp thuận tiện.
+- Displaying processing rate in an internal endpoint.
+- Monitoring local throughput of a worker pool.
+- Exporting a rate Gauge for direct reading by a monitoring system.
+- Computing statistics over a fixed business window that the backend does not conveniently provide.
 
-Khi đó, ứng dụng phải giữ số sự kiện trong cửa sổ, đo thời gian thực đã trôi qua và cập nhật một giá trị rate. Gauge chỉ đọc giá trị rate đã tính; không nên để hàm Gauge tự thay đổi trạng thái hoặc tính delta có side effect khi backend scrape.
+In such cases, the application must track the event count within the window, measure actual elapsed time, and update a rate value. The Gauge should only read the computed rate; do not let a Gauge callback mutate state or compute deltas with side effects when the backend scrapes.
 
-Ví dụ dưới đây tính tốc độ trung bình giữa hai lần lấy mẫu định kỳ:
+The example below computes the average rate between two periodic samplings:
 
 ~~~java
 import io.micrometer.core.instrument.Counter;
@@ -137,7 +137,7 @@ public class LocalOrderRate {
 
     public LocalOrderRate(MeterRegistry registry) {
         this.totalCreated = Counter.builder("orders.created")
-            .description("Tổng số đơn hàng được tạo")
+            .description("Total number of orders created")
             .register(registry);
 
         Gauge.builder(
@@ -145,7 +145,7 @@ public class LocalOrderRate {
                 this,
                 LocalOrderRate::eventsPerSecond
             )
-            .description("Tốc độ tạo đơn hàng cục bộ")
+            .description("Local order creation rate")
             .register(registry);
     }
 
@@ -176,85 +176,85 @@ public class LocalOrderRate {
 }
 ~~~
 
-Để kích hoạt @Scheduled, ứng dụng cần bật scheduling, ví dụ bằng @EnableScheduling trên một cấu hình Spring.
+To activate @Scheduled, the application must enable scheduling, for example with @EnableScheduling on a Spring configuration class.
 
-Trong ví dụ:
+In the example:
 
-- Counter orders.created giữ tổng số đơn hàng đã tạo.
-- LongAdder eventsSinceSample tích lũy số sự kiện kể từ lần lấy mẫu gần nhất.
-- refreshRate() đọc số sự kiện, chia cho thời gian thực đã trôi qua và lưu rate mới.
-- Gauge orders.created.rate.local chỉ đọc trường eventsPerSecond đã được cập nhật.
+- Counter orders.created holds the total number of orders created.
+- LongAdder eventsSinceSample accumulates the event count since the last sampling.
+- refreshRate() reads the event count, divides by actual elapsed time, and stores the new rate.
+- Gauge orders.created.rate.local only reads the updated eventsPerSecond field.
 
-Dùng System.nanoTime() để đo khoảng thời gian đã trôi qua. Không dùng System.currentTimeMillis() cho phép tính duration vì đồng hồ hệ thống có thể được điều chỉnh bởi NTP hoặc thao tác quản trị.
+Use System.nanoTime() to measure elapsed time. Do not use System.currentTimeMillis() for duration calculations because the system clock can be adjusted by NTP or administrative operations.
 
-### Vì sao phải chia cho thời gian thực đã trôi qua?
+### Why divide by actual elapsed time?
 
-Lịch chạy mỗi giây không bảo đảm phương thức luôn được gọi đúng mỗi 1.000 ms. Thread có thể bị trì hoãn bởi tải CPU, GC hoặc scheduler.
+A schedule running every second does not guarantee the method is always invoked at exactly 1,000 ms intervals. The thread may be delayed by CPU load, GC, or the scheduler.
 
-Công thức nên là:
+The formula should be:
 
 \[
 rate = \frac{eventCount \times 10^9}{elapsedNanos}
 \]
 
-Nếu scheduler thực tế mất 1,2 giây giữa hai lần lấy mẫu, chia cho 1 giây sẽ làm rate cao hơn thực tế. Dùng elapsedNanos đo bằng nanoTime giúp phản ánh đúng khoảng thời gian quan sát.
+If the scheduler actually takes 1.2 seconds between two samplings, dividing by 1 second inflates the rate above reality. Using elapsedNanos measured with nanoTime accurately reflects the observed interval.
 
-LongAdder phù hợp khi nhiều thread cập nhật số sự kiện đồng thời. sumThenReset() lấy tổng hiện tại và đặt bộ đếm về 0. Khi có cập nhật đúng lúc reset, một số sự kiện có thể thuộc cửa sổ trước hoặc sau; đây là ước lượng rate theo cửa sổ, không phải phép chụp trạng thái tuyệt đối đồng bộ với từng sự kiện.
+LongAdder is suitable when multiple threads concurrently increment event counts. sumThenReset() reads the current sum and resets the counter to 0. When updates occur right at reset time, some events may fall into the previous or next window; this is a windowed rate estimate, not an atomic per-event state snapshot.
 
-### Cẩn thận với vòng đời và ý nghĩa của rate
+### Be careful with lifecycle and rate semantics
 
-Gauge chỉ đọc giá trị gần nhất mà scheduler đã tính. Nếu scheduler dừng, giá trị có thể bị cũ nhưng vẫn được xuất. Trong môi trường Spring, hãy bảo đảm scheduler và bean có vòng đời phù hợp.
+The Gauge only reads the most recent value calculated by the scheduler. If the scheduler stops, the value can become stale yet still be exported. In a Spring environment, ensure the scheduler and bean have appropriate lifecycles.
 
-Rate cục bộ cũng chỉ đại diện cho process hiện tại. Nếu có 10 instance, mỗi instance xuất một rate riêng. Muốn tốc độ toàn hệ thống, có thể cộng các rate cục bộ nếu chúng cùng định nghĩa và cùng đơn vị, nhưng cách này mất khả năng xử lý counter reset từ dữ liệu gốc và có thể có sai lệch do cửa sổ lấy mẫu khác nhau. Thông thường, giữ counter của từng instance và tính rate ở backend sẽ đáng tin cậy hơn.
+A local rate also represents only the current process. With 10 instances, each instance exports its own rate. To get a system-wide rate, local rates can be summed if they share the same definition and unit, but this loses counter reset handling from raw data and may suffer skew from differing sampling windows. Usually, keeping per-instance counters and calculating rate in the backend is more reliable.
 
-## 5. So sánh tính rate tại ứng dụng và tại query system
+## 5. Comparing in-application rate vs. query-system rate
 
-| Tiêu chí | Tính tại ứng dụng | Tính tại hệ thống truy vấn |
+| Criterion | Compute in application | Compute in query system |
 |---|---|---|
-| Dữ liệu xuất | Rate đã tính, thường là Gauge | Counter tích lũy |
-| Cửa sổ thời gian | Thường cố định theo code hoặc scheduler | Người dùng truy vấn có thể chọn |
-| Restart process | Rate state thường reset | Backend xử lý counter reset |
-| Tổng hợp nhiều instance | Phải cộng các rate cục bộ | Tính rate từng series rồi sum |
-| Thay đổi dashboard | Cần sửa code nếu muốn cửa sổ khác | Thay truy vấn |
-| Chi phí ứng dụng | Có bộ đếm cửa sổ và scheduler | Thấp hơn, chỉ tăng counter |
-| Độ chính xác | Phụ thuộc cửa sổ và cách lấy mẫu | Phụ thuộc scrape interval và thuật toán backend |
-| Dùng phù hợp | Rate cục bộ hoặc logic nội bộ cần sẵn giá trị | Dashboard, alert và phân tích toàn hệ thống |
+| Exported data | Computed rate, usually a Gauge | Cumulative Counter |
+| Time window | Usually fixed in code or scheduler | Querying user can choose |
+| Process restart | Rate state usually resets | Backend handles counter resets |
+| Multi-instance aggregation | Must sum local rates | Compute rate per series then sum |
+| Changing dashboards | Requires code changes for a different window | Change the query |
+| Application overhead | Has window counter and scheduler | Lower, just increments counter |
+| Accuracy | Depends on window and sampling method | Depends on scrape interval and backend algorithm |
+| Best suited for | Local rates or internal logic needing a ready value | Dashboards, alerts, and system-wide analysis |
 
-Đối với metrics vận hành thông thường, nên ưu tiên xuất counter tích lũy và tính rate tại backend. Tính tại ứng dụng khi có yêu cầu rõ ràng về rate cục bộ hoặc cửa sổ nghiệp vụ mà backend không đáp ứng.
+For general operational metrics, prefer exporting cumulative counters and computing rates in the backend. Compute in the application only when there is a specific requirement for a local rate or a business window that the backend cannot satisfy.
 
-## 6. Chọn cửa sổ thời gian
+## 6. Choosing the time window
 
-Rate không có ý nghĩa nếu không nói rõ cửa sổ tính. Cùng một counter có thể có nhiều tốc độ khác nhau tùy khoảng quan sát.
+A rate is meaningless without specifying the calculation window. The same counter can have different rates depending on the observation interval.
 
-Giả sử counter tăng 600 sự kiện trong 5 phút:
-
-\[
-rate_{5m} = \frac{600}{300} = 2 \text{ sự kiện/giây}
-\]
-
-Trong một phút cuối có 240 sự kiện:
+Suppose a counter increases by 600 events in 5 minutes:
 
 \[
-rate_{1m} = \frac{240}{60} = 4 \text{ sự kiện/giây}
+rate_{5m} = \frac{600}{300} = 2 \text{ events/second}
 \]
 
-Hai kết quả đều đúng nhưng mô tả hai khoảng thời gian khác nhau. Dashboard nên ghi rõ cửa sổ hoặc đặt tên panel để người xem không nhầm rate trung bình dài hạn với tốc độ gần nhất.
+In the last single minute there were 240 events:
 
-Các nguyên tắc chọn cửa sổ:
+\[
+rate_{1m} = \frac{240}{60} = 4 \text{ events/second}
+\]
 
-- Cửa sổ dài hơn làm mượt dao động và phù hợp dashboard tổng quan.
-- Cửa sổ ngắn hơn phản ứng nhanh nhưng dễ nhiễu khi traffic thấp.
-- Cửa sổ phải đủ dài để chứa nhiều mẫu scrape.
-- Alert cần cân bằng độ nhạy và nguy cơ cảnh báo do dao động ngắn.
-- So sánh các dịch vụ phải dùng cùng định nghĩa cửa sổ và cùng đơn vị.
+Both results are correct, yet they describe two different time intervals. Dashboards should clearly state the window or name panels accordingly so viewers do not confuse a long-term average rate with the most recent speed.
 
-Với Prometheus, rate() cần nhiều hơn một mẫu trong range vector. Nếu cửa sổ quá ngắn so với scrape interval, biểu thức có thể không có đủ mẫu để tính.
+Principles for choosing a window:
 
-## 7. Rate theo instance, route và outcome
+- Longer windows smooth out fluctuations and suit overview dashboards.
+- Shorter windows react quickly but are noisy under low traffic.
+- The window must be long enough to contain multiple scrape samples.
+- Alerts must balance sensitivity against the risk of firing on brief fluctuations.
+- Comparing services requires using the same window definition and the same units.
 
-Counter thường có tag như service, method, route hoặc outcome. Khi truy vấn, có thể giữ hoặc loại bỏ các chiều để trả lời câu hỏi vận hành.
+With Prometheus, rate() requires more than one sample in the range vector. If the window is too short relative to the scrape interval, the expression may not have enough samples to compute.
 
-Tốc độ theo route:
+## 7. Rate by instance, route, and outcome
+
+Counters often carry tags such as service, method, route, or outcome. When querying, you can keep or drop dimensions to answer operational questions.
+
+Rate by route:
 
 ~~~promql
 sum by (uri) (
@@ -262,7 +262,7 @@ sum by (uri) (
 )
 ~~~
 
-Tốc độ lỗi theo service:
+Error rate by service:
 
 ~~~promql
 sum by (service) (
@@ -270,7 +270,7 @@ sum by (service) (
 )
 ~~~
 
-Tỷ lệ lỗi trên tổng request:
+Error ratio over total requests:
 
 ~~~promql
 sum(rate(http_server_requests_seconds_count{status=~"5.."}[5m]))
@@ -278,41 +278,41 @@ sum(rate(http_server_requests_seconds_count{status=~"5.."}[5m]))
 sum(rate(http_server_requests_seconds_count[5m]))
 ~~~
 
-Biểu thức tỷ lệ lỗi cần xử lý trường hợp mẫu số bằng 0 trong dashboard hoặc alert. Tên metric và tag thực tế phụ thuộc cấu hình Spring Boot, Micrometer và registry; kiểm tra dữ liệu scrape trước khi dùng truy vấn.
+The error ratio expression must handle a zero denominator in dashboards or alerts. Actual metric and tag names depend on Spring Boot, Micrometer, and registry configuration; inspect scraped data before using queries.
 
-Chỉ nhóm theo tag có cardinality hữu hạn. Route nên là route template như /orders/{id}, không phải URL chứa ID thực. Không đưa request ID, user ID hoặc dữ liệu tự do vào tag chỉ để tạo chiều phân tích.
+Only group by tags with bounded cardinality. Routes should be route templates like /orders/{id}, not URLs containing actual IDs. Do not put request IDs, user IDs, or unbounded data into tags just to create breakdown dimensions.
 
-## 8. Tốc độ không giống tổng số lượng
+## 8. Rate is not the same as total count
 
-Ba truy vấn sau trả lời ba câu hỏi khác nhau:
+The following three queries answer three different questions:
 
 ~~~promql
 rate(orders_created_total[5m])
 ~~~
 
-Số sự kiện trung bình mỗi giây trong 5 phút gần nhất.
+Average events per second over the last 5 minutes.
 
 ~~~promql
 increase(orders_created_total[1h])
 ~~~
 
-Số sự kiện ước tính tăng trong một giờ gần nhất.
+Estimated event increase over the last hour.
 
 ~~~promql
 orders_created_total
 ~~~
 
-Tổng counter hiện tại của từng series, thường từ lúc process khởi động hoặc từ khi nguồn đếm được khởi tạo.
+Current total counter for each series, usually since process startup or since the counting source was initialized.
 
-Không dùng giá trị counter hiện tại để so sánh throughput giữa các instance đã chạy trong thời gian khác nhau. Instance chạy lâu hơn có thể có counter lớn hơn dù tốc độ hiện tại thấp hơn.
+Do not use current counter values to compare throughput across instances that have been running for different durations. An instance running longer can have a higher counter even if its current rate is lower.
 
-Nếu cần throughput, dùng rate. Nếu cần số lượng trong khoảng, dùng increase. Nếu cần tổng tích lũy của process, đọc counter.
+If you need throughput, use rate. If you need quantity over an interval, use increase. If you need the process cumulative total, read the counter.
 
-## 9. Kiểm thử tính rate
+## 9. Testing rate calculations
 
-Khi tính rate ở ứng dụng, nên kiểm thử logic bằng clock có thể điều khiển hoặc tách phần tính toán ra khỏi scheduler để không phụ thuộc thời gian thực.
+When computing rate in the application, test the logic using a controllable clock or separate the calculation logic from the scheduler so it does not depend on real time.
 
-Ví dụ kiểm thử một hàm thuần tính rate:
+Example of testing a pure rate calculation function:
 
 ~~~java
 static double calculateRate(long eventCount, long elapsedNanos) {
@@ -323,44 +323,43 @@ static double calculateRate(long eventCount, long elapsedNanos) {
 }
 ~~~
 
-Một số trường hợp cần kiểm tra:
+Cases to test:
 
-- 100 sự kiện trong 10 giây cho kết quả 10 sự kiện/giây.
-- Không có sự kiện trong cửa sổ cho kết quả 0.
-- elapsedNanos bằng 0 hoặc âm phải được xử lý rõ.
-- Scheduler bị trễ thì phép tính vẫn dùng thời gian thực đã trôi qua.
-- Nhiều thread cùng tăng bộ đếm không làm mất phần lớn sự kiện.
-- Process restart làm rate cục bộ bắt đầu lại theo đúng chính sách.
+- 100 events in 10 seconds returns 10 events/second.
+- Zero events in the window returns 0.
+- Zero or negative elapsedNanos is handled explicitly.
+- When the scheduler is delayed, the calculation still uses actual elapsed time.
+- Multiple threads incrementing the counter concurrently do not lose significant events.
+- Process restart resets local rate according to policy.
 
-Với query system, nên kiểm thử PromQL hoặc truy vấn backend trên dữ liệu có counter reset. Xác minh rate được tính cho từng series trước khi sum, cửa sổ có đủ mẫu và kết quả có đơn vị mong muốn.
+For the query system, test PromQL or backend queries against data containing counter resets. Verify that rate is computed per series before sum, that windows contain enough samples, and that results have the expected units.
 
-## 10. Các lỗi thường gặp
+## 10. Common mistakes
 
-- **Tính hiệu số counter mà không xử lý reset:** restart có thể làm rate âm hoặc sai.
-- **Cộng counter nhiều instance trước khi tính rate:** có thể che mất reset của từng series.
-- **Dùng Gauge để lưu tổng sự kiện:** Counter phù hợp với số đếm tích lũy.
-- **Tính rate bằng currentTimeMillis:** đồng hồ tường có thể nhảy; dùng nanoTime cho elapsed time.
-- **Giả định scheduler chạy đúng mỗi giây:** phải chia cho elapsed time thực tế.
-- **Để hàm Gauge có side effect:** scrape có thể gọi hàm nhiều lần hoặc vào thời điểm không dự kiến; Gauge chỉ nên đọc snapshot.
-- **Dùng rate cục bộ làm tốc độ toàn hệ thống:** mỗi process chỉ biết phần việc của nó.
-- **Chọn cửa sổ quá ngắn:** thiếu mẫu và tạo rate nhiễu.
-- **Nhầm rate với increase:** một đại lượng là tốc độ mỗi giây, đại lượng kia là tổng mức tăng trong cửa sổ.
-- **Xuất cả rate cục bộ và rate backend nhưng không phân biệt:** dashboard có thể so sánh hai cửa sổ hoặc semantics khác nhau.
+- **Subtracting counter values without handling resets:** restarts can make the rate negative or wrong.
+- **Summing counters across instances before computing rate:** can hide individual series resets.
+- **Using a Gauge to store total events:** Counter is appropriate for cumulative counts.
+- **Computing rate with currentTimeMillis:** wall clocks can jump; use nanoTime for elapsed time.
+- **Assuming the scheduler runs every exact second:** must divide by actual elapsed time.
+- **Giving a Gauge callback side effects:** scrapes may invoke the callback multiple times or at unexpected times; a Gauge should only read a snapshot.
+- **Using local rate as system-wide rate:** each process only knows its own workload.
+- **Choosing too short a window:** lacks samples and produces noisy rates.
+- **Confusing rate with increase:** one is per-second speed, the other is total increase in the window.
+- **Exporting both local rate and backend rate without distinguishing them:** dashboards may compare two different windows or semantics.
 
-## 11. Checklist lựa chọn
+## 11. Selection checklist
 
-- [ ] Xác định cần tốc độ cục bộ hay tốc độ toàn hệ thống.
-- [ ] Giữ Counter tích lũy làm dữ liệu gốc cho sự kiện.
-- [ ] Ưu tiên rate() tại backend cho dashboard và alert phân tán.
-- [ ] Tính rate tại ứng dụng chỉ khi có nhu cầu cụ thể.
-- [ ] Dùng System.nanoTime() để đo thời gian đã trôi qua.
-- [ ] Chia cho elapsed time thực tế thay vì giả định lịch chạy chính xác.
-- [ ] Gauge rate chỉ đọc snapshot đã tính, không tự thay đổi trạng thái.
-- [ ] Xử lý restart và cửa sổ lấy mẫu rõ ràng.
-- [ ] Tính rate từng series trước khi tổng hợp nhiều instance.
-- [ ] Chọn cửa sổ phù hợp với scrape interval và mục tiêu vận hành.
-- [ ] Phân biệt rate, increase và giá trị counter tích lũy.
-- [ ] Dùng tag có cardinality hữu hạn khi nhóm truy vấn.
+- [ ] Determined whether a local rate or system-wide rate is needed.
+- [ ] Keep cumulative Counters as the raw data for events.
+- [ ] Prefer rate() in the backend for distributed dashboards and alerts.
+- [ ] Compute rate in the application only when there is a specific requirement.
+- [ ] Use System.nanoTime() to measure elapsed time.
+- [ ] Divide by actual elapsed time instead of assuming an exact schedule.
+- [ ] Rate Gauge only reads computed snapshots and does not mutate state.
+- [ ] Handle restarts and sampling windows explicitly.
+- [ ] Compute rate per series before aggregating across instances.
+- [ ] Choose windows appropriate for the scrape interval and operational goals.
+- [ ] Distinguish rate, increase, and cumulative counter values.
+- [ ] Use bounded-cardinality tags when grouping queries.
 
-Micrometer cung cấp counter nhất quán để ghi nhận sự kiện. Ứng dụng có thể tính rate cục bộ bằng cửa sổ và đồng hồ monotonic, còn hệ thống truy vấn có thể suy ra rate linh hoạt từ counter tích lũy. Chọn nơi tính dựa trên phạm vi cần quan sát: một process hay toàn bộ hệ thống. Với dashboard và cảnh báo phân tán, giữ counter làm nguồn dữ liệu và tính rate ở backend thường giúp xử lý reset, tổng hợp instance và thay đổi cửa sổ thuận tiện hơn.
-
+Micrometer provides consistent counters for recording events. Applications can compute local rates using windows and a monotonic clock, while query systems can flexibly derive rates from cumulative counters. Choose where to compute based on the scope to observe: a single process or the entire system. For distributed dashboards and alerts, keeping counters as the data source and computing rates in the backend generally makes reset handling, instance aggregation, and window changes more convenient.

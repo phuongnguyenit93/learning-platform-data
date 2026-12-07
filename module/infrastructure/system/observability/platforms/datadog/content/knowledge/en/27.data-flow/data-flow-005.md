@@ -1,42 +1,42 @@
-# Đọc topology, pathway, throughput và payload size
+# Reading Topology, Pathways, Throughput, and Payload Size
 
-Một pipeline có thể tiếp nhận nhiều message nhưng một nhánh xử lý đang ngừng phát dữ liệu. Một pipeline khác giữ nguyên số message nhưng lượng byte tăng vì payload lớn hơn. Nếu chỉ nhìn bản đồ hoặc một con số throughput, người vận hành dễ bỏ sót nơi dữ liệu đổi hướng, bị giữ lại hoặc làm tăng áp lực lên broker và consumer.
+A pipeline may keep ingesting many messages while one processing branch has stopped emitting downstream data. Another pipeline may keep message counts steady while byte volume climbs due to larger payloads. Looking only at a map or a single throughput number makes it easy to miss where data changed direction, got held up, or put pressure on brokers and consumers.
 
-Bài học thuộc chương **Luồng dữ liệu**, sử dụng Datadog Data Streams Monitoring (DSM) để đọc topology, chọn pathway, phân tích throughput và payload size. Trọng tâm là ý nghĩa số liệu và phạm vi phép đo. Các service, topic, đường đi và con số trong bài là ví dụ tự dựng; không phải dữ liệu đã thu từ hệ thống thật.
+This lesson in the **Data Flow** chapter uses Datadog Data Streams Monitoring (DSM) to read topology, select pathways, and analyze throughput and payload size. The focus is on what numbers mean and the scope of each measurement. Services, topics, routes, and figures here are constructed examples, not data collected from a real system.
 
-## 1. Bốn khái niệm cần đọc cùng nhau
+## 1. Four Concepts to Read Together
 
-| Khái niệm | Câu hỏi trả lời | Điều không tự khẳng định |
+| Concept | Question answered | What it does not guarantee |
 | --- | --- | --- |
-| Topology | Các thành phần và quan hệ dữ liệu nào được quan sát? | Đây là toàn bộ kiến trúc hoặc mọi event |
-| Pathway | Dữ liệu được theo dõi đi theo chuỗi nào trong phạm vi chọn? | Mỗi đường hiển thị là một event duy nhất |
-| Throughput | Có bao nhiêu hoạt động/message hoặc byte qua ranh giới trong thời gian? | Nghiệp vụ đã thành công tương ứng từng message |
-| Payload size | Kích thước message được đo phân bố ra sao? | Đây là toàn bộ byte trên đường mạng hay hóa đơn |
+| Topology | Which components and data relationships are observed? | That this is the full architecture or every event |
+| Pathway | Which sequence does tracked data follow within the chosen scope? | That every visible line is one unique event |
+| Throughput | How many operations/messages or bytes cross a boundary over time? | That business processing succeeded for each message |
+| Payload size | How are measured message sizes distributed? | That these are total network bytes or billing figures |
 
-DSM cung cấp topology để quan sát producer/consumer và queue dependencies, cùng các góc nhìn về sức khỏe luồng dữ liệu. Bắt đầu bằng environment, thời gian và pipeline cần điều tra, thay vì đọc bản đồ toàn hệ thống rồi chọn cạnh lớn nhất. [Datadog: Data Streams Monitoring](https://docs.datadoghq.com/data_streams/).
+DSM provides topology to observe producer/consumer and queue dependencies, alongside views into data-stream health. Start with the environment, time range, and pipeline under investigation instead of scanning a whole-system map and picking the thickest edge. [Datadog: Data Streams Monitoring](https://docs.datadoghq.com/data_streams/).
 
-Một thao tác trong hệ thống có thể tạo nhiều message; một message có thể được nhiều nhánh xử lý. Vì vậy cần giữ riêng **event nghiệp vụ**, **lần gửi/nhận** và **quan sát telemetry** khi tính toán.
+One system operation can emit multiple messages; one message can be processed by multiple branches. Keep **business events**, **send/receive operations**, and **telemetry observations** distinct in every calculation.
 
-## 2. Xác nhận phạm vi instrumentation
+## 2. Verify Instrumentation Scope
 
-Trước khi kết luận từ topology, kiểm tra tổ hợp ngôn ngữ, client library, transport, tracer và Agent được hỗ trợ. Có broker metrics không đồng nghĩa producer/consumer đã có DSM checkpoint và propagation.
+Before drawing conclusions from topology, verify the supported combination of language, client library, transport, tracer, and Agent. Having broker metrics does not mean producers and consumers have DSM checkpoints and propagation.
 
-Ghi hồ sơ ngắn:
+Keep a brief record:
 
 ```text
-Environment và thời gian:
-Producer/consumer đã instrument:
-Broker, cluster, topic/queue và subscription/consumer group:
-Bridge/connector hoặc đoạn HTTP/gRPC ở giữa nếu có:
-Tính năng/metric đã được xác nhận:
-Phần chưa có instrumentation hoặc chưa được hỗ trợ:
+Environment and time window:
+Instrumented producers/consumers:
+Broker, cluster, topic/queue, and subscription/consumer group:
+Intermediate bridge/connector or HTTP/gRPC hops if any:
+Verified features/metrics:
+Uninstrumented or unsupported segments:
 ```
 
-Context DSM cần đi cùng message để nối các điểm theo dõi. Với manual instrumentation, produce/consume checkpoints có vai trò riêng và cần đặt đúng ranh giới. Không ghi checkpoint lặp nếu integration đã tự làm. [Datadog: Manual DSM instrumentation](https://docs.datadoghq.com/data_streams/manual_instrumentation/).
+DSM context must travel with the message to link observation points. With manual instrumentation, produce/consume checkpoints have distinct roles and must sit at the right boundaries. Do not record duplicate checkpoints when an integration already handles them automatically. [Datadog: Manual DSM instrumentation](https://docs.datadoghq.com/data_streams/manual_instrumentation/).
 
-Một node vắng mặt có thể do không có traffic trong cửa sổ, thiếu thu thập, scope filter hoặc đặc tính hỗ trợ. Nó chưa chứng minh service đã bị xóa. Một edge xuất hiện cũng chưa xác nhận mọi message trên edge ấy được xử lý đúng.
+A missing node may reflect zero traffic in the window, missing collection, scope filters, or support characteristics—it does not prove the service was deleted. An edge appearing also does not prove every message on that edge was processed correctly.
 
-## 3. Dùng một pipeline giả định làm bản đồ tư duy
+## 3. Use a Hypothetical Pipeline as a Mental Map
 
 ```mermaid
 flowchart LR
@@ -45,316 +45,316 @@ flowchart LR
     B --> Q2[orders.enriched]
     Q2 --> C[billing-worker]
     Q2 --> D[analytics-worker]
-    B --> QR[orders.retry nếu có]
+    B --> QR[orders.retry if any]
     QR --> B
 ```
 
-Trong ví dụ, orders-api phát dữ liệu vào topic đầu. Enricher xử lý và phát sang topic tiếp; billing và analytics là hai nhánh có mục đích khác nhau. Retry là một đường cần có hợp đồng riêng, không phải mọi lỗi đều chắc chắn đi qua nó.
+In this example, `orders-api` emits to the first topic. `enricher` processes and emits to the next topic; `billing-worker` and `analytics-worker` are two branches with different purposes. Retry is a path requiring its own contract, not a route all errors automatically take.
 
-Bản đồ quan sát có thể gom nhiều replica của cùng service thành một node. Cạnh đại diện dữ liệu được thu theo phạm vi, không phải đường vật lý qua switch, số partition hay bản mô tả schema.
+An observation map may group multiple replicas of the same service into one node. Edges represent collected telemetry within scope, not physical switch paths, partition counts, or schema definitions.
 
-Khi dùng map thật, xác nhận node đang đại diện service, queue, connector hay nhóm khác. Nếu tên topic trùng ở hai cluster, giữ cluster/region/account context để tránh nối sai hai pipeline độc lập.
+When reading a real map, verify whether a node represents a service, queue, connector, or another grouping. If topic names repeat across two clusters, preserve cluster/region/account context to avoid merging two independent pipelines.
 
-## 4. Đọc topology từ ranh giới vào tới kết quả cần kiểm tra
+## 4. Read Topology from Ingress Boundary to Verifiable Outcome
 
-Xác định đầu vào mà nghiệp vụ quan tâm rồi theo từng quan hệ downstream. Ghi điểm nào tạo dữ liệu mới, lọc, biến đổi, gom hoặc chia nhánh. Dùng cấu trúc đó để biết throughput nào kỳ vọng bằng nhau và chỗ nào không nên bằng nhau.
+Identify the input the business cares about and follow each downstream relationship. Note where data is newly generated, filtered, transformed, aggregated, or branched. Use that structure to know which throughputs should match and which should not.
 
-Một bảng mô tả hợp đồng giả định:
+A hypothetical contract table:
 
-| Bước | Hành vi dự kiến | Hệ quả khi so count |
+| Step | Expected behavior | Effect when comparing counts |
 | --- | --- | --- |
-| orders-api produce | Một message cho một event được chấp nhận | Cần đối chiếu send result theo client |
-| enricher consume | Có thể có redelivery | Consume attempts có thể vượt event duy nhất |
-| enricher transform | Bỏ event không đủ điều kiện theo hợp đồng | Output có thể thấp hơn input hợp lệ đã nhận |
-| billing consume | Xử lý một nhánh | Không đại diện nhánh analytics |
-| analytics consume | Fan-out độc lập | Tổng hai nhánh không phải event mới |
+| `orders-api` produce | One message per accepted event | Reconcile against client send results |
+| `enricher` consume | Redeliveries may occur | Consume attempts can exceed unique events |
+| `enricher` transform | Drops ineligible events per contract | Output can be lower than valid received input |
+| `billing` consume | Processes one branch | Does not represent the analytics branch |
+| `analytics` consume | Independent fan-out | Sum of both branches is not new events |
 
-Không áp một quy tắc “mọi edge phải cùng số message”. Hãy viết kỳ vọng theo thiết kế thực tế rồi so bằng chứng. Nếu chưa biết hợp đồng transform/filter, một chênh lệch chỉ là câu hỏi cần làm rõ.
+Do not enforce a rule that "every edge must have the same message count." Write expectations from the actual design and compare against evidence. Until you know the transform/filter contract, a count mismatch is simply a question to clarify.
 
-## 5. Pathway giúp tránh trộn các nguồn dữ liệu
+## 5. Pathways Prevent Mixing Data Sources
 
-Hai nguồn có thể cùng đi qua enricher và tới billing nhưng có đặc tính khác nhau. Một đường là API đồng bộ tạo event; đường kia là import batch. Topology tổng hợp cho biết các quan hệ, còn lựa chọn pathway giúp khoanh chuỗi dữ liệu liên quan.
+Two sources can both flow through `enricher` to `billing` while having very different profiles. One path is a synchronous API emitting events; the other is a batch import. Aggregate topology shows overall relationships, whereas selecting a pathway isolates a specific data chain.
 
-Ví dụ bổ sung:
+Extended example:
 
 ```text
 orders-api -> orders.created -> enricher -> orders.enriched -> billing
 batch-import -> orders.created -> enricher -> orders.enriched -> billing
 ```
 
-Nếu chỉ lọc service billing, số liệu có thể chứa cả hai nguồn. Tỷ lệ payload lớn hoặc latency tăng có thể do batch thay đổi tỷ trọng chứ không phải mọi event từ API chậm hơn.
+Filtering only on service `billing` blends both sources together. Larger payloads or higher latency could come from a shift in batch share rather than API events slowing down.
 
-Trong DSM, các tag như pathway mô tả chuỗi service; detailed pathway có thể gồm queue theo định nghĩa sản phẩm. Dùng giá trị thật của dữ liệu và filter được hỗ trợ, không tự ghép tên chuỗi rồi mặc định có metric tương ứng. [Datadog: Metrics and Tags](https://docs.datadoghq.com/data_streams/metrics_and_tags/).
+In DSM, tags such as pathway describe service sequences; detailed pathways may include queues per product definitions. Use real observed values and supported filters rather than manually concatenating chain names and assuming matching metrics exist. [Datadog: Metrics and Tags](https://docs.datadoghq.com/data_streams/metrics_and_tags/).
 
-Pathway là góc nhìn được instrumentation nối, không thay business correlation ID để tìm mọi kết quả của một event cụ thể. Khi cần điều tra một trường hợp, kết hợp log/trace hoặc trạng thái nghiệp vụ có ID phù hợp.
+A pathway is an instrumentation-linked view, not a replacement for business correlation IDs when tracking every outcome of a specific event. When investigating an individual case, combine with logs, traces, or business state carrying the right IDs.
 
-## 6. Chọn start/end và loại ranh giới có chủ ý
+## 6. Choose Start/End and Boundary Types Deliberately
 
-Với đường A→queue→B→queue→C, câu hỏi “từ nguồn A tới C” khác “riêng đoạn B tới C”. Trong metric DSM, `full` gắn với nguồn dữ liệu được theo dõi; `edge` mô tả đoạn producer–consumer; còn `internal` liên quan xử lý từ consume tới produce tiếp theo. [Datadog: định nghĩa pathway_type](https://docs.datadoghq.com/data_streams/metrics_and_tags/#data_streamslatency).
+On path A→queue→B→queue→C, asking "from origin A to C" differs from "just segment B to C." In DSM metrics, `full` ties to the tracked data origin; `edge` describes a producer–consumer hop; `internal` tracks processing from consume to the next produce. [Datadog: pathway_type definitions](https://docs.datadoghq.com/data_streams/metrics_and_tags/#data_streamslatency).
 
-Nếu dữ liệu vốn bắt nguồn từ A, lọc `full` với start B không tự biến metric thành thời gian riêng B→C. Cần chọn phạm vi/loại đúng theo dữ liệu và giao diện.
+If data actually originates at A, filtering `full` with start B does not turn the metric into B→C-only duration. Choose scope and type carefully per data and UI semantics.
 
-Bài này không dùng latency để thay throughput. Việc cùng có start/end tags không chứng minh mọi metric đều có cùng tập quan sát ở mọi loại pathway. Kiểm tra metadata và query phát sinh từ view đang dùng trước khi xây widget riêng.
+Do not substitute latency for throughput. Sharing `start`/`end` tags does not prove every metric shares the exact same observation set across all pathway types. Inspect metadata and generated queries from your view before building custom widgets.
 
-Khi pathway bị đứt hoặc có phần approximation do giới hạn instrumentation/transport, ghi điều đó trong báo cáo. Không tự nối hai đường từ hai nguồn khác nhau bằng hình vẽ rồi coi số đo end-to-end đã đầy đủ.
+When a pathway breaks or includes approximation due to instrumentation/transport limits, state that in your report. Never visually join two paths from different sources and treat the combined end-to-end measurement as complete.
 
-## 7. Khóa bộ lọc và cửa sổ trước khi so sánh
+## 7. Lock Filters and Time Windows Before Comparing
 
-Ghi environment, time range, cluster/queue, service và direction. Xác nhận topic/consumer group khi transport có khái niệm ấy. Hai bảng cùng tên topic nhưng khác group hoặc môi trường không phải cùng tập dữ liệu.
+Record environment, time range, cluster/queue, service, and direction. Confirm topic/consumer group where the transport has them. Two tables sharing a topic name in different groups or environments do not reflect the same dataset.
 
-Với một cửa sổ ngắn, điểm cuối có thể chưa nhận đủ telemetry. Tăng cửa sổ chỉ giúp có thêm dữ liệu, không chứng minh phần mới nhất đã hoàn tất. Ghi thời điểm dữ liệu nhìn thấy nếu đang điều tra một biến động sát hiện tại.
+Over a short window, downstream endpoints may not have received all telemetry yet. Widening the window brings in more data, not proof that the latest events finished. Note the observation timestamp when investigating a live fluctuation.
 
-So rate với rate hoặc count/volume trong các cửa sổ bằng nhau. Nếu một view lấy trung bình theo thời gian còn view khác hiện tổng, đừng lấy chênh lệch trực tiếp để báo mất message.
+Compare rate to rate, or count/volume across equal windows. If one view shows a time average and another shows a sum, do not subtract them directly to claim message loss.
 
-Khi chuyển từ topology sang side panel, kiểm tra filter còn giữ không. Một panel mặc định tổng service có thể rộng hơn pathway vừa chọn; một bộ lọc quá hẹp có thể làm các nhánh chưa có tag biến mất khỏi câu chuyện.
+When switching from topology to a side panel, check whether filters stay intact. A default service summary panel can be broader than the pathway just selected; an overly narrow filter can hide untagged branches from the story.
 
-## 8. Throughput cần đơn vị và điểm đo
+## 8. Throughput Needs Units and Measurement Points
 
-Throughput có thể được biểu diễn bằng message/giây hoặc byte/giây. Số lượt trong một khoảng là count, lượng byte trong một khoảng là volume. Ghi rõ đang đọc gì trước khi nhận xét tăng/giảm.
-
-```text
-Message rate = số quan sát message phù hợp / thời gian
-Byte rate    = tổng kích thước được đo ở ranh giới phù hợp / thời gian
-```
-
-Các công thức chỉ có ý nghĩa khi biết một quan sát đại diện một message, một attempt hay một batch ở integration cụ thể. Không lấy số request HTTP của producer làm số message tự động nếu ứng dụng có filter, batching hoặc fan-out.
-
-Điểm produce, consume, ack/settle và nghiệp vụ hoàn tất là các ranh giới khác nhau. Consumer nhận được message chưa chứng minh transaction đã commit hoặc side effect thành công. Cần tín hiệu kết quả nghiệp vụ nếu đó là mục tiêu giám sát.
-
-Tương tự, broker chấp nhận send khác việc mọi subscription đã tiêu thụ. Đừng dùng throughput đầu vào tăng để báo toàn bộ pipeline đang xử lý được nhiều công việc hơn.
-
-## 9. Đọc inbound và outbound quanh một service
-
-Chọn enricher trong topology rồi đọc phía vào/ra theo cùng cửa sổ và metric. Xác định throughput từ nguồn nào đóng góp vào tổng và output đi tới đâu; DSM có Throughput view hỗ trợ cách đọc lân cận service/queue. [Datadog: Explore Data Streams Monitoring](https://docs.datadoghq.com/data_streams/).
-
-Giả sử giả định nghiệp vụ là một input tạo một output sau xử lý, không có filter/retry. Nếu input tăng còn output không tăng trong giai đoạn ổn định, có thể có bottleneck, lỗi hoặc backlog. Nhưng trong một cửa sổ ngắn, output còn có thể thuộc input của cửa sổ trước.
-
-Khi service có nhiều đích, tách từng đích trước khi cộng. Một message có thể được phát sang billing và analytics, nên outbound tổng gấp đôi inbound có thể là đúng thiết kế.
-
-Xem logs/errors và lượng công việc đang chờ để phân biệt chậm với mất dữ liệu. Throughput bằng nhau cũng chưa bảo đảm nội dung đúng, thứ tự đúng hay không có duplicate bù cho message thiếu.
-
-## 10. Backlog chỉ suy được khi hai vế cùng ý nghĩa
-
-Mô hình đơn giản trong điều kiện ổn định về hợp đồng:
+Throughput can be expressed as messages/second or bytes/second. Operations over an interval are count; byte totals over an interval are volume. State clearly which one you are reading before commenting on rises or drops.
 
 ```text
-Mức thay đổi backlog ≈ tốc độ vào - tốc độ hoàn tất lấy khỏi backlog
+Message rate = matching message observations / time
+Byte rate    = total measured bytes at the matching boundary / time
 ```
 
-Ví dụ queue lab nhận 1.200 message/giây, xử lý hoàn tất 1.000 message/giây liên tục một phút, không có yếu tố khác. Backlog có thể tăng khoảng 12.000 message trong mô hình đó.
+These formulas only make sense when you know whether one observation represents a message, an attempt, or a batch in that integration. Do not equate producer HTTP request counts with message counts when applications filter, batch, or fan out.
 
-Không thay “hoàn tất lấy khỏi backlog” bằng mọi consume attempt nếu message có thể bị giao lại. Expiry, DLQ, filter, compaction, xóa hoặc cách commit của transport cũng làm cách tính cần điều chỉnh.
+Produce, consume, ack/settle, and business completion are different boundaries. A consumer receiving a message does not prove a transaction committed or side effects succeeded. Use business outcome signals when that is your monitoring target.
 
-Dùng broker lag/queue metrics phù hợp để kiểm tra backlog thực. DSM throughput cho ngữ cảnh nguồn/đích nhưng không tự thay tất cả định nghĩa offset, visibility hay acknowledgment của broker.
+Similarly, a broker accepting a send differs from every subscription having consumed it. Never use rising ingress throughput to claim the entire pipeline is completing more work.
 
-Nếu throughput consumer tăng nhưng backlog vẫn tăng, nguồn vào có thể tăng nhanh hơn. Nếu backlog giảm vì message hết hạn hoặc chuyển DLQ, đó không phải bằng chứng xử lý nghiệp vụ đã hồi phục.
+## 9. Read Inbound and Outbound Around a Service
 
-## 11. Fan-out, fan-in và retry làm count khác nhau hợp lệ
+Select `enricher` in topology and inspect inbound and outbound over the same window and metric. Identify which sources contribute to inbound totals and where outbound goes; DSM provides a Throughput view supporting neighbor inspection around services and queues. [Datadog: Explore Data Streams Monitoring](https://docs.datadoghq.com/data_streams/).
 
-| Mẫu xử lý | Điều có thể thấy | Cách diễn giải cần tránh |
+Suppose the business assumption is one input produces one output after processing, with no filtering or retries. If inbound rises while outbound stays flat over a steady interval, a bottleneck, error, or backlog may exist. Over a short window, however, outbound may still reflect inbound from the preceding window.
+
+When a service writes to multiple destinations, break out each destination before summing. A message sent to both billing and analytics makes total outbound double inbound by design.
+
+Check logs/errors and pending work to distinguish slowness from data loss. Equal inbound and outbound throughput also does not guarantee valid contents, correct ordering, or absence of duplicates masking missing messages.
+
+## 10. Backlog Can Only Be Inferred When Both Sides Share Semantics
+
+Simple model under stable contract conditions:
+
+```text
+Backlog change rate ≈ ingress rate - rate of completions removed from backlog
+```
+
+For example, a lab queue receives 1,200 messages/second and completes processing 1,000 messages/second steadily for one minute with no other factors. Backlog can grow by about 12,000 messages under that model.
+
+Do not replace "completions removed from backlog" with raw consume attempts if messages can be redelivered. Expiry, DLQs, filtering, compaction, deletion, or transport commit rules all require adjusting the calculation.
+
+Use proper broker lag or queue metrics to verify real backlog. DSM throughput supplies source/destination context, yet it does not replace all broker definitions of offsets, visibility, or acknowledgments.
+
+If consumer throughput rises while backlog still grows, ingress may simply be growing faster. If backlog drops because messages expired or moved to a DLQ, that is not evidence that business processing recovered.
+
+## 11. Fan-Out, Fan-In, and Retries Create Legitimate Count Differences
+
+| Processing pattern | What you may observe | Interpretation to avoid |
 | --- | --- | --- |
-| Fan-out sang hai nhánh | Tổng consume ở hai nhánh lớn hơn produce nguồn | Gọi phần tăng là duplicate lỗi |
-| Fan-in/gom nhiều input | Ít output hơn input | Gọi mọi chênh lệch là mất message |
-| Filter theo hợp đồng | Một số input không có output | Ép output bằng input để đẹp chart |
-| Retry/redelivery | Nhiều attempt cho một event | Gọi attempts là nhu cầu mới |
-| Replay/backfill | Throughput tăng ngoài traffic hiện tại | Quy toàn bộ cho người dùng tăng tải |
+| Fan-out to two branches | Sum of consumes across branches exceeds source produces | Calling the increase duplicate bugs |
+| Fan-in / aggregating inputs | Fewer outputs than inputs | Calling every difference message loss |
+| Contract-based filtering | Some inputs emit no output | Forcing output to equal input to make charts look neat |
+| Retries / redeliveries | Multiple attempts per event | Calling attempts new user demand |
+| Replay / backfill | Throughput rises outside live traffic | Attributing everything to user load growth |
 
-Giữ ba con số nếu cần điều tra lặp: event duy nhất, lần giao/thực thi và kết quả nghiệp vụ. Chúng thường đến từ các nguồn khác nhau; cần mapping đúng, không dùng một metric như đại diện tuyệt đối cho cả ba.
+Keep three counts separate when investigating duplicates: unique events, deliveries/executions, and business outcomes. They typically come from different sources; map them properly instead of treating one metric as absolute truth for all three.
 
-Với retry quay lại cùng service, topology có thể gom theo các quy tắc của sản phẩm. Đừng dùng hình dạng node lặp hoặc không lặp để đếm chính xác số attempt. Lấy attempt từ nguồn có định nghĩa phù hợp.
+For retries looping back to the same service, topology may consolidate edges per product rules. Do not rely on the presence or absence of self-looping node shapes to count exact attempts. Pull attempt counts from a properly defined source.
 
-## 12. Payload size là phân phối kích thước
+## 12. Payload Size Is a Size Distribution
 
-`data_streams.payload_size` được Datadog định nghĩa là distribution metric về kích thước message theo byte. Nó không phải nội dung body và cũng không tự là traffic mạng vật lý. [Datadog: payload size metric](https://docs.datadoghq.com/data_streams/metrics_and_tags/#data_streamspayload_size).
+`data_streams.payload_size` is defined by Datadog as a distribution metric of message size in bytes. It is neither body content nor raw physical network traffic. [Datadog: payload size metric](https://docs.datadoghq.com/data_streams/metrics_and_tags/#data_streamspayload_size).
 
-Một distribution có thể dùng các phép tổng hợp như count, sum, avg, min/max và percentile khi được hỗ trợ/cấu hình. Chọn phép tính theo câu hỏi, giữ đúng tập quan sát. [Datadog: Distributions](https://docs.datadoghq.com/metrics/distributions/).
+A distribution supports aggregations such as count, sum, avg, min/max, and percentiles when supported/configured. Pick the aggregation matching your question while holding the observation set constant. [Datadog: Distributions](https://docs.datadoghq.com/metrics/distributions/).
 
-- Average size giúp thấy kích thước trung bình ở phạm vi đã chọn.
-- Percentile phù hợp giúp đọc phần đuôi, nơi có thể gây áp lực lớn.
-- Sum của các size là tổng byte được đo trong tập ấy.
-- Count là số quan sát được ghi; chỉ gọi là số message khi instrumentation thực sự có ánh xạ tương ứng.
+- Average size reveals mean size within the chosen scope.
+- Appropriate percentiles reveal the tail, where heavy pressure often hides.
+- Sum of sizes equals total measured bytes in that set.
+- Count equals recorded observations; only call it message count when instrumentation actually maps one-to-one.
 
-Không group toàn bộ start/end/pathway/direction rồi cộng mọi hàng như mỗi message chỉ xuất hiện một lần. Nó có thể được đo ở nhiều checkpoint hoặc nhánh; phép tổng phải có ranh giới duy nhất và mục đích rõ.
+Do not group by all of start/end/pathway/direction and sum every row as if each message appeared once. Size may be recorded at multiple checkpoints or branches; totals require a single boundary and clear purpose.
 
-## 13. Từ message rate và size tới byte rate
+## 13. From Message Rate and Size to Byte Rate
 
-Ví dụ giả định ranh giới đo cố định, mỗi message có một size observation phù hợp:
+Assuming a fixed measurement boundary where each message has one matching size observation:
 
-| Giai đoạn | Message rate | Average size | Byte rate minh họa |
+| Phase | Message rate | Average size | Illustrative byte rate |
 | --- | --- | --- | --- |
-| Trước | 1.000/s | 2KiB | 2.048.000B/s, khoảng 1,95MiB/s |
-| Sau | 3.000/s | 4KiB | 12.288.000B/s, khoảng 11,72MiB/s |
+| Before | 1,000/s | 2KiB | 2,048,000B/s, approx. 1.95MiB/s |
+| After | 3,000/s | 4KiB | 12,288,000B/s, approx. 11.72MiB/s |
 
-Số message tăng ba lần và average size tăng hai lần, nên tổng byte rate trong ví dụ tăng sáu lần. Chỉ nhìn message rate sẽ đánh giá thiếu mức tăng áp lực dữ liệu.
+Message rate tripled and average size doubled, so total byte rate in the example increased sixfold. Watching message rate alone underestimates the jump in data pressure.
 
-Phép nhân rate với **mean size đúng cùng tập** có thể dùng để kiểm tra hợp lý. Không nhân message rate với p95 size rồi gọi kết quả là byte rate thực; percentile không phải trung bình.
+Multiplying rate by the **mean size over the exact same set** serves as a sanity check. Never multiply message rate by p95 size and call the result real byte rate; a percentile is not an average.
 
-Giữ hệ đơn vị rõ: KiB/MiB theo lũy thừa hai khác KB/MB thập phân. Byte/giây cũng khác bit/giây. Chú thích widget và số liệu báo cáo để tránh diễn giải một thay đổi đơn vị thành một sự cố payload.
+Keep unit systems explicit: binary KiB/MiB differ from decimal KB/MB. Bytes/second also differ from bits/second. Annotate widgets and reports to avoid mistaking a unit mismatch for a payload incident.
 
-## 14. Payload size được đo ở ranh giới nào?
+## 14. At Which Boundary Is Payload Size Measured?
 
-Cần xác nhận integration đo body, giá trị serialized, tập record hoặc tham số size do manual instrumentation cung cấp. Định nghĩa có thể khác theo client/transport; đừng hứa mọi metric luôn bao gồm key, headers và envelope.
+Confirm whether the integration measures the body, serialized value, record batch, or a size parameter passed to manual instrumentation. Definitions vary by client/transport; do not promise every metric always includes keys, headers, and envelopes.
 
-Các lớp kích thước có thể khác nhau:
+Size layers can differ:
 
 ```text
-Đối tượng nghiệp vụ trong bộ nhớ
-  -> dữ liệu serialized
-  -> envelope/headers theo transport
-  -> batch/compression của client/broker
-  -> byte trên đường truyền và storage
+In-memory business object
+  -> serialized payload
+  -> transport envelope/headers
+  -> client/broker batching and compression
+  -> wire bytes and storage bytes
 ```
 
-Mã hóa ký tự, compression, protocol overhead, replication và retry có thể tạo khác biệt giữa các lớp. DSM payload size giúp hiểu dữ liệu tại điểm đo, nhưng không tự thay network bytes, broker storage hoặc billable units.
+Character encoding, compression, protocol overhead, replication, and retries create gaps across layers. DSM payload size illuminates data at the measurement point, yet it does not replace network bytes, broker storage, or billable units.
 
-Với manual checkpoint, xác nhận cách tính size thống nhất giữa producer/consumer và các phiên bản. Một bên ghi độ dài chuỗi theo ký tự còn bên kia ghi byte UTF-8 có thể làm số liệu không tương đương dù nội dung logic giống nhau.
+With manual checkpoints, ensure consistent size calculation between producer/consumer and across versions. One side logging string character length while the other logs UTF-8 bytes makes numbers incomparable even for identical logical content.
 
-Không cần ghi payload thật để đo kích thước. Giữ size và metadata có kiểm soát, tránh log body nhạy cảm chỉ để giải thích phân phối.
+You do not need to log real payloads to measure size. Keep sizes and metadata controlled, avoiding logging sensitive bodies just to explain a size distribution.
 
-## 15. Batch làm đổi đơn vị công việc
+## 15. Batching Changes the Unit of Work
 
-Một batch gửi có thể chứa một trăm record, còn transport có thể gọi nó là một request. Một message cũng có thể chứa mảng nhiều event nghiệp vụ. Cần hỏi: checkpoint nào tính record, message, batch hoặc thao tác API?
+A send batch may hold a hundred records while the transport counts it as one request. A single message may also wrap an array of multiple business events. Ask: which checkpoint counts records, messages, batches, or API calls?
 
-Ví dụ ứng dụng chuyển từ mỗi event một message sang mười event một message. Message rate có thể giảm mười lần trong khi event rate không giảm. Size/message tăng không tự có nghĩa hiệu quả xấu hơn; byte/event và chi phí/latency cần được đo theo mục tiêu.
+For example, an app switches from one event per message to ten events per message. Message rate may drop tenfold while event rate stays unchanged. Rising size per message does not automatically mean worse efficiency; bytes per event and cost/latency must be judged against objectives.
 
-Ngược lại, batching lớn hơn có thể làm tăng thời gian chờ, memory hoặc phạm vi phải retry khi một phần lỗi. Theo dõi cả số record trong batch, lỗi từng phần và kết quả nghiệp vụ nếu cần.
+Conversely, larger batches can increase wait times, memory usage, or retry blast radius on partial failures. Track records per batch, partial failures, and business outcomes as needed.
 
-Không đặt ngưỡng “payload không được vượt X” từ một cấu trúc trước khi xác định contract mới. Nếu có giới hạn transport thật, so với kích thước theo định nghĩa giới hạn đó, không tự lấy một percentile DSM khác ranh giới làm bằng chứng tuân thủ tuyệt đối.
+Do not enforce a "payload must stay under X" threshold carried over from an earlier layout without checking the new contract. When facing real transport limits, compare against sizes defined by that limit rather than treating a DSM percentile from a different boundary as absolute compliance proof.
 
-## 16. Phần đuôi payload có thể quan trọng hơn average
+## 16. The Payload Tail Often Matters More Than the Average
 
-Average size ổn định có thể che một nhóm message lớn đang gây consumer lỗi hoặc chậm. Mở phân phối/percentile phù hợp và xem số mẫu; phân nhóm theo producer, pathway hoặc schema khi nguồn và chính sách cho phép.
+A stable average size can hide a subset of oversized messages causing consumer errors or slowdowns. Inspect appropriate distributions/percentiles and sample counts; group by producer, pathway, or schema when sources and policies allow.
 
-Không lấy average p95 của từng service để tạo p95 toàn pipeline. Cũng không so p95 ở hai view có bộ lọc, cửa sổ và cơ chế đo khác rồi khẳng định payload đã tăng đúng một tỷ lệ.
+Do not average each service's p95 to produce a pipeline-wide p95. Nor should you compare p95s from two views with different filters, windows, or collection mechanisms and assert payloads grew by an exact percentage.
 
-Một payload lớn hơn có thể liên quan thêm field, serializer khác, compression đổi hoặc nhóm nghiệp vụ khác. Size chỉ là tín hiệu định hướng; muốn xác nhận schema thay đổi cần metadata schema hoặc contract/version phù hợp. Datadog có Schema Tracking cho các tổ hợp được hỗ trợ, đây là tính năng riêng cần kiểm tra phạm vi. [Datadog: Schema Tracking](https://docs.datadoghq.com/data_streams/schema_tracking/).
+A larger payload can reflect added fields, a changed serializer, altered compression, or a different business mix. Size is only a directional clue; confirming schema changes requires schema metadata or versioned contracts. Datadog provides Schema Tracking for supported combinations as a separate feature whose scope should be verified. [Datadog: Schema Tracking](https://docs.datadoghq.com/data_streams/schema_tracking/).
 
-Đừng suy một số byte thành nội dung cụ thể hoặc PII. Phân phối size không tự giải thích tính đúng, dữ liệu nhạy cảm hay schema tương thích.
+Never infer specific field contents or PII from a byte count. Size distributions do not explain correctness, data sensitivity, or schema compatibility.
 
-## 17. Tình huống: count ổn định nhưng byte throughput tăng
+## 17. Scenario: Count Is Steady, Yet Byte Throughput Rises
 
-Giả sử billing nhận cùng mức message rate như trước, nhưng byte rate và p95 payload tăng sau deploy producer. Consumer CPU/memory tăng và processing errors xuất hiện với một nhóm message.
+Suppose `billing` receives the same message rate as before, while byte rate and p95 payload rise after a producer deploy. Consumer CPU/memory rise and processing errors appear on a subset of messages.
 
-Quy trình điều tra:
+Investigation flow:
 
-1. Giữ cùng environment, queue, group, direction và cửa sổ tương đương.
-2. Kiểm tra payload size tăng ở producer nào và pathway nào, không chỉ tổng queue.
-3. Xác nhận serializer/schema/version hoặc mix dữ liệu có thay đổi không.
-4. Đối chiếu consumer logs/trace và tài nguyên cho nhóm ảnh hưởng.
-5. Thử dữ liệu giả đại diện và một thay đổi có kiểm soát trong lab/canary.
+1. Hold environment, queue, group, direction, and comparable windows steady.
+2. Check which producer and pathway show increased payload size, not just queue totals.
+3. Verify whether serializer/schema/version or data mix changed.
+4. Correlate consumer logs/traces and resources for the affected group.
+5. Test representative synthetic data and a controlled change in lab/canary.
 
-Có thể producer mới đưa thêm một mảng dữ liệu không cần thiết, nhưng cũng có thể batch nghiệp vụ lớn hơn hợp lệ. Kết luận phải theo bằng chứng. Không sửa bằng cách cắt dữ liệu tùy ý để giảm chart size.
+The new producer might be attaching an unnecessary array, or it might be forming legitimately larger business batches. Conclusions must follow evidence. Never fix it by arbitrarily truncating data just to shrink size charts.
 
-Nếu instrumentation size cũng được nâng cùng deploy, xác nhận phép đo trước/sau cùng ranh giới. Một thay đổi cách tính byte có thể tạo spike telemetry mà payload thực không đổi tương ứng.
+If size instrumentation was also upgraded in the same deploy, confirm before/after measurements share the same boundary. A change in byte-counting logic can create a telemetry spike without actual payloads changing proportionally.
 
-## 18. Tình huống: output giảm nhưng không có lỗi rõ
+## 18. Scenario: Output Drops Without Obvious Errors
 
-Input của enricher giữ ổn định, output tới orders.enriched giảm. Topology vẫn còn cả hai edge, logs không có exception đáng chú ý. Có ít nhất vài hướng cần tách:
+Inbound to `enricher` stays steady, while output to `orders.enriched` drops. Topology still shows both edges, and logs show no notable exceptions. Several hypotheses must be separated:
 
-| Giả thuyết | Bằng chứng kiểm tra |
+| Hypothesis | Evidence to check |
 | --- | --- |
-| Xử lý chậm/backlog tăng | Queue lag, thời gian xử lý, công việc đang chờ |
-| Filter theo hợp đồng tăng | Count theo kết quả hợp lệ/bỏ và loại input |
-| Chuyển nhánh retry/DLQ | Throughput đích khác và retry/settle logs |
-| Output thật có nhưng thiếu quan sát | Collector/checkpoint/context và dữ liệu broker |
-| Workload đổi | Phân bố message, schema hoặc source pathway |
+| Slow processing / rising backlog | Queue lag, processing duration, pending internal work |
+| Increased contract filtering | Counts by accept/drop outcome and input type |
+| Diverted to retry/DLQ branch | Throughput to alternate destinations and retry/settle logs |
+| Real output exists, observability missing | Collector/checkpoint/context and broker data |
+| Workload mix shifted | Message distribution, schema, or source pathway |
 
-Không có exception không chứng minh thành công. Handler có thể nhận rồi giữ công việc nội bộ, hoặc logic chủ động bỏ một nhóm mà chưa ghi kết quả đủ rõ.
+Absence of exceptions does not prove success. A handler may accept messages and queue work internally, or intentionally drop a class of messages without logging clear outcomes.
 
-Giữ tiêu chí hoàn tất nghiệp vụ độc lập. Nếu thao tác cuối ghi database, output message hoặc consume count không tự chứng minh commit thành công. Bổ sung metric/result phù hợp trước khi xác nhận pipeline khỏe.
+Keep business completion criteria independent. If the final step writes to a database, output message counts or consume counts do not prove database commits succeeded. Add matching outcome metrics before declaring the pipeline healthy.
 
-## 19. Topology/pathway khác trace và sơ đồ nghiệp vụ
+## 19. Topology/Pathways Differ from Traces and Business Diagrams
 
-DSM topology mô tả quan hệ được theo dõi qua các điểm instrumentation. APM trace có thể chi tiết hơn cho một số lần xử lý được giữ; log/event ID giúp tra trạng thái cụ thể. Không đòi mọi quan hệ DSM đều hiện thành một trace duy nhất.
+DSM topology depicts relationships observed through instrumentation points. APM traces show deeper execution details for retained requests; logs and event IDs look up specific states. Do not expect every DSM relationship to render as one unified trace.
 
-Một đường business có thể chứa event được lưu và replay sau thời gian dài; tracing có sampling/retention riêng. Một topology đẹp cũng có thể đang phản ánh activity chưa hoàn tất nghiệp vụ.
+A business path may store events and replay them much later; tracing has independent sampling and retention. A clean-looking topology can also reflect activity that has not yet completed business processing.
 
-Khi mở Infra, Logs hoặc Traces từ DSM, xác nhận filter, thời gian và service identity còn đúng. Giữ riêng dữ liệu tổng hợp với bằng chứng từng message. Một trace chậm có thể giải thích một trường hợp, chưa đại diện toàn pathway.
+When pivoting to Infra, Logs, or Traces from DSM, confirm filters, time ranges, and service identities remain accurate. Keep aggregated metrics separate from per-message evidence. One slow trace may explain one case without representing the entire pathway.
 
-Không dùng topology như schema contract hoặc danh sách quyền truy cập đầy đủ. Một cạnh chưa thấy không chứng minh hệ thống cấm giao tiếp đó; nó có thể chỉ không xuất hiện trong cửa sổ hoặc nằm ngoài coverage.
+Do not treat topology as a schema contract or complete access-control list. An absent edge does not prove the system forbids that communication; it may simply have had zero traffic in the window or sit outside coverage.
 
-## 20. Ghi mức đầy đủ trước khi nói “mất dữ liệu”
+## 20. Document Coverage Completeness Before Claiming "Data Loss"
 
-| Quan sát | Câu hỏi cần trả lời trước |
+| Observation | Questions to answer first |
 | --- | --- |
-| Service/edge vắng | Không có traffic, bị filter hay thiếu instrumentation? |
-| Pathway dừng giữa chừng | Context mất, async scope sai hay xử lý chưa tới checkpoint sau? |
-| Count lớn bất thường | Fan-out, retry, batch hay checkpoint lặp? |
-| Size bằng zero hoặc thiếu | Message thật nhỏ, integration không đo hay manual size chưa truyền? |
-| Nhánh có broker metrics nhưng không có DSM | Client/transport/version và DSM enablement đã phù hợp? |
-| Sau deploy có topology mới | Kiến trúc đổi thật hay service naming/tagging đổi? |
+| Missing service/edge | No traffic, filtered out, or lacking instrumentation? |
+| Pathway stops mid-stream | Dropped context, broken async scope, or processing not yet reaching next checkpoint? |
+| Unusually high count | Fan-out, retries, batching, or duplicate checkpoints? |
+| Zero or missing size | Truly tiny message, integration lacks size tracking, or manual size omitted? |
+| Branch has broker metrics, no DSM | Client/transport/version and DSM enablement aligned? |
+| New topology appears after deploy | Real architecture change or changed service naming/tagging? |
 
-Không đổi tên service theo mỗi pod hoặc event để “thấy chi tiết”, vì việc đó có thể làm phân mảnh topology và tăng số nhóm. Dùng identity service ổn định, metadata tài nguyên phù hợp và đi sâu theo khả năng nguồn hỗ trợ.
+Do not rename services per pod or per event to "see detail," as this fragments topology and multiplies cardinality. Use stable service identities, proper resource metadata, and drill down via supported sources.
 
-Khi multi-thread xử lý hoặc transport có giới hạn propagation, xem cảnh báo/approximation và hướng dẫn riêng. Cần kiểm chứng trường hợp ứng dụng thật, không suy một demo tuần tự đã bảo đảm số liệu ở pipeline concurrency cao.
+When processing is multi-threaded or a transport has propagation limits, review warnings/approximations and dedicated guides. Verify real application behavior rather than assuming a sequential demo guarantees metrics under high concurrency.
 
-## 21. Dashboard và monitor theo quyết định cần làm
+## 21. Dashboards and Monitors Aligned with Decisions
 
-Một view vận hành có thể đặt cùng nhau: topology phạm vi nhỏ, throughput vào/ra theo message và byte, phân phối payload size, lag/latency và kết quả nghiệp vụ. Chú thích ranh giới, đơn vị và hướng mỗi widget.
+An operational view can group together: a tightly scoped topology, inbound/outbound throughput by messages and bytes, payload size distribution, lag/latency, and business outcomes. Annotate boundaries, units, and direction on every widget.
 
-Chọn monitor theo tác động: input vẫn có nhưng completion dừng, backlog tăng quá ngân sách, byte throughput hoặc phần đuôi size vượt đường cơ sở có ý nghĩa. Không cảnh báo mọi lần edge mới xuất hiện nếu rollout hoặc batch hợp lệ thường thay đổi topology.
+Base monitors on impact: input continues while completions stop, backlog grows beyond budget, or byte throughput / tail size exceeds meaningful baselines. Do not alert on every new edge appearance if rollouts or legitimate batches routinely alter topology.
 
-Template DSM là điểm bắt đầu, cần chỉnh phạm vi queue/service/group và kiểm tra dữ liệu thật. Với tải thấp, phần trăm thay đổi và percentile từ ít mẫu có thể khó diễn giải; dùng quy tắc phù hợp thay vì ngưỡng giống service lưu lượng lớn.
+DSM templates are starting points; adjust queue/service/group scope and validate against real data. Under low traffic, percentage changes and small-sample percentiles can be noisy; choose suitable rules rather than copying high-volume thresholds.
 
-No data phải được phân biệt với zero traffic. Nếu producer dự kiến im lặng ban đêm, đó khác collector hỏng giữa giờ tải. Ghi hợp đồng báo, đường kiểm tra nguồn và ai chịu trách nhiệm xử lý.
+Distinguish No Data from zero traffic. A producer expected to be quiet overnight differs from a collector failing during peak hours. Document alert contracts, source health checks, and response ownership.
 
-## 22. Thực hành đọc một pipeline lab
+## 22. Hands-On Practice Reading a Lab Pipeline
 
-Chuẩn bị producer, consumer và queue thử được phép instrument, dữ liệu giả cùng hạn mức message. Không purge topic, reset offset hoặc redrive DLQ thật chỉ để làm số liệu khớp ví dụ.
+Prepare an instrumentable producer, consumer, and test queue with synthetic data and bounded message limits. Never purge real topics, reset offsets, or redrive real DLQs just to make numbers match an example.
 
-### Bước 1: Xác định hợp đồng xử lý
+### Step 1: Define the Processing Contract
 
-Ghi mỗi event tạo bao nhiêu message, consumer có filter/fan-out/batch/retry không và điểm nào được coi hoàn tất nghiệp vụ. Chọn ranh giới để đếm, tránh tổng hợp mọi checkpoint.
+Record how many messages each event generates, whether the consumer filters/fans out/batches/retries, and what defines business completion. Pick counting boundaries and avoid summing across all checkpoints.
 
-### Bước 2: Kiểm tra topology và pathway
+### Step 2: Inspect Topology and Pathway
 
-Gửi nhóm nhỏ từ một nguồn. Xác nhận node/edge và context nối theo phạm vi cần có. Nếu có hai nguồn, phân biệt đường từng nguồn thay vì chỉ đọc tổng ở consumer.
+Send a small batch from one source. Confirm nodes, edges, and context linkage within expected scope. If two sources exist, isolate each source's path instead of reading only consumer totals.
 
-### Bước 3: Giữ size, đổi message rate
+### Step 3: Hold Size Constant, Vary Message Rate
 
-Dùng payload giả kích thước ổn định, tăng lượng gửi trong giới hạn lab. Ghi rate/count và byte throughput, so với kỳ vọng toán học sau khi xác nhận ranh giới đo.
+Use synthetic payloads of steady size and increase send rate within lab limits. Record message rate/count and byte throughput, comparing against mathematical expectations after verifying measurement boundaries.
 
-### Bước 4: Giữ rate, đổi size
+### Step 4: Hold Rate Constant, Vary Size
 
-Dùng nhóm payload giả lớn hơn theo contract lab. Quan sát average/percentile và tài nguyên consumer. Không vượt giới hạn broker hoặc cố tạo OOM để có một sự cố mẫu.
+Use a larger synthetic payload set per lab contract. Observe averages, percentiles, and consumer resources. Never exceed broker limits or intentionally trigger OOM just to create a sample failure.
 
-### Bước 5: Thử một mẫu biến đổi
+### Step 5: Test a Transformation Pattern
 
-Chọn filter hoặc fan-out có kiểm soát. Ghi vì sao input/output count dự kiến khác. Nếu thử retry, phân biệt attempt và event duy nhất, giữ idempotency theo thiết kế.
+Pick a controlled filter or fan-out. Document why expected input and output counts differ. If testing retries, separate attempts from unique events and preserve idempotency by design.
 
-### Bước 6: Nghiệm thu và kết thúc
+### Step 6: Verify and Conclude
 
-Ghi query/filter, metric, đơn vị, thời gian và kết quả nghiệp vụ. Dừng nguồn thử, thu hồi debug/cấu hình không cần và xác nhận không còn tác vụ chạy ngoài kế hoạch. Phần thiếu dữ liệu hoặc chưa có khả năng hỗ trợ phải được ghi rõ.
+Record queries/filters, metrics, units, time ranges, and business outcomes. Stop the test producer, revert extra debug/configs, and confirm no stray tasks remain. Missing data or unsupported capabilities must be noted explicitly.
 
-## 23. Mẫu ghi nhận một phép đọc DSM
+## 23. Template for Recording a DSM Reading
 
 ```text
-Câu hỏi:
-  Tác động hoặc thay đổi đang điều tra:
+Question:
+  Impact or change under investigation:
 
-Phạm vi:
-  Environment, thời gian, cluster, queue/topic, consumer group:
-  Service/start/end/pathway và direction:
-  Instrumentation, checkpoints và giới hạn hỗ trợ:
+Scope:
+  Environment, time range, cluster, queue/topic, consumer group:
+  Service/start/end/pathway and direction:
+  Instrumentation, checkpoints, and support limitations:
 
 Topology/pathway:
-  Node/edge có nghĩa gì, nguồn dữ liệu bắt đầu ở đâu:
-  Nhánh filter/fan-out/fan-in/retry được kỳ vọng:
+  What nodes/edges represent and where data originates:
+  Expected filter/fan-out/fan-in/retry branches:
 
 Throughput:
-  Message/attempt/record hay thao tác nào được đếm:
-  Count/rate, đơn vị và cửa sổ:
-  Phép so input/output có cùng phạm vi không:
+  Whether messages, attempts, records, or operations are counted:
+  Count/rate, units, and window:
+  Whether inbound/outbound comparison shares the same scope:
 
 Payload:
-  Ranh giới size, byte hay ký tự, serialization/compression:
-  Average/percentile/sum và phần chưa đo:
+  Size boundary, bytes vs characters, serialization/compression:
+  Average/percentile/sum and unmeasured portions:
 
-Bằng chứng bổ sung:
-  Broker lag, logs/traces, tài nguyên, schema và kết quả nghiệp vụ:
+Supplemental evidence:
+  Broker lag, logs/traces, resources, schema, and business outcomes:
 
-Kết luận:
-  Điều xác nhận, giả thuyết, giới hạn và bước kiểm chứng:
+Conclusion:
+  Confirmed facts, hypotheses, limitations, and next verification step:
 ```
 
-Đọc topology và pathway giúp chọn đúng đường dữ liệu; đọc throughput và payload size giúp giải thích số công việc cùng lượng dữ liệu đi qua đường ấy. Kết luận đáng dùng cho vận hành cần giữ ranh giới đo, hợp đồng xử lý và độ đầy đủ instrumentation, rồi đối chiếu với kết quả nghiệp vụ thay vì chỉ dựa vào hình dạng bản đồ hoặc một đường rate.
+Reading topology and pathways helps select the right data route; reading throughput and payload size helps explain both work volume and byte load flowing along that route. Actionable operational conclusions preserve measurement boundaries, processing contracts, and instrumentation coverage, then cross-check against business outcomes rather than relying solely on map shapes or a single rate curve.

@@ -1,28 +1,28 @@
-# Dọn meter của tài nguyên động và kiểm soát thời gian sống
+# Cleaning Up Meters for Dynamic Resources and Controlling Lifetimes
 
-## Vì sao meter của tài nguyên động cần được dọn?
+## Why Do Dynamic Resource Meters Need Cleanup?
 
-Micrometer thường được dùng với các meter tồn tại suốt vòng đời ứng dụng: số request, thời gian xử lý HTTP, bộ nhớ JVM hoặc số kết nối của một pool ổn định. Các meter này thường được đăng ký một lần khi Spring context khởi động và được cập nhật trong suốt thời gian ứng dụng chạy.
+Micrometer is commonly used with meters that live for the entire application lifetime: request counts, HTTP processing durations, JVM memory, or connections of a steady pool. These meters are typically registered once at Spring context startup and updated throughout the application's uptime.
 
-Một số ứng dụng còn tạo và hủy tài nguyên trong lúc chạy, chẳng hạn worker pool, queue, partition, scheduler hoặc connector được nạp động. Nếu mỗi tài nguyên tạo meter riêng, registry có thể tích lũy meter sau khi tài nguyên đã biến mất. Hệ quả là bộ nhớ tăng, số time series tăng, scrape/export chậm hơn và dữ liệu cũ tiếp tục xuất hiện như thể tài nguyên vẫn còn hoạt động.
+Some applications also create and destroy resources at runtime, such as dynamically loaded worker pools, queues, partitions, schedulers, or connectors. If each resource registers its own meters, the registry can accumulate meters after those resources are gone. Consequently, memory usage rises, time series counts grow, scrapes/exports slow down, and stale data keeps appearing as if the resource were still active.
 
-Cần quản lý vòng đời meter cùng vòng đời tài nguyên:
+Meter lifecycles must be managed alongside resource lifecycles:
 
-1. **Create:** đăng ký meter cho tài nguyên khi nó được tạo.
-2. **Update:** ghi nhận số liệu trong khi tài nguyên còn hoạt động.
-3. **Quiesce:** ngừng nhận công việc mới và chờ các lần cập nhật đang chạy hoàn tất.
-4. **Remove:** gỡ các meter do tài nguyên sở hữu khỏi registry.
-5. **Release:** giải phóng tham chiếu đến nguồn dữ liệu và handle meter.
+1. **Create:** register meters for the resource when it is created.
+2. **Update:** record metrics while the resource remains active.
+3. **Quiesce:** stop accepting new work and wait for in-flight updates to finish.
+4. **Remove:** remove meters owned by the resource from the registry.
+5. **Release:** drop references to data sources and meter handles.
 
-Không phải mọi tài nguyên động đều cần meter riêng. Nếu số tài nguyên lớn hoặc thay đổi liên tục, hãy ưu tiên metrics tổng hợp với tag có tập giá trị hữu hạn. Chỉ tạo meter riêng khi số lượng tài nguyên được giới hạn và việc quan sát từng tài nguyên mang lại giá trị vận hành rõ ràng.
+Not every dynamic resource needs dedicated meters. If resources are numerous or change continuously, prefer aggregated metrics with bounded-value tags. Create per-resource meters only when the resource count is bounded and per-resource visibility delivers clear operational value.
 
-## Danh tính meter và lý do meter không tự biến mất
+## Meter Identity and Why Meters Do Not Disappear Automatically
 
-### Registry định danh meter bằng tên và tag
+### The Registry Identifies Meters by Name and Tags
 
-Một meter được nhận diện chủ yếu qua tên và tập tag. Hai lần đăng ký có cùng danh tính trong cùng registry thường trả về cùng meter đã đăng ký. Khi tag thay đổi, một meter khác có thể được tạo.
+A meter is primarily identified by its name and tag set. Two registrations sharing the same identity in the same registry typically return the same registered meter. When tags differ, a different meter can be created.
 
-Ví dụ, mỗi worker pool tạo một Gauge:
+For example, each worker pool creates a `Gauge`:
 
 ~~~java
 Gauge.builder("worker.active", pool, WorkerPool::activeCount)
@@ -30,44 +30,44 @@ Gauge.builder("worker.active", pool, WorkerPool::activeCount)
     .register(registry);
 ~~~
 
-Nếu ứng dụng tạo pool A, B rồi C, registry có thể giữ ba meter tương ứng. Khi pool B bị đóng, meter của B không tự biến mất chỉ vì object pool đã ngừng hoạt động. Ứng dụng phải quản lý việc gỡ meter nếu muốn loại nó khỏi registry.
+If the application creates pools A, B, and C, the registry may retain three corresponding meters. When pool B closes, B's meter does not vanish automatically simply because the pool object stopped running. The application must handle removing the meter if it wants it out of the registry.
 
-### MeterRegistry không tự theo dõi vòng đời object nghiệp vụ
+### MeterRegistry Does Not Automatically Track Business Object Lifecycles
 
-MeterRegistry quản lý meter, không quản lý vòng đời của worker pool, queue hoặc plugin. Việc tài nguyên bị đóng, bị garbage collection hoặc bị xóa khỏi một map nghiệp vụ không đồng nghĩa meter đã được remove.
+`MeterRegistry` manages meters; it does not manage the lifecycle of worker pools, queues, or plugins. Closing a resource, garbage-collecting it, or removing it from a business map does not mean its meters have been removed.
 
-Gauge thường giữ weak reference đến object được quan sát, nên object nguồn có thể bị garbage collection nếu ứng dụng không còn strong reference. Khi đó Gauge có thể không còn đọc được giá trị mong muốn. Với Counter và Timer, meter có thể tiếp tục tồn tại trong registry dù không còn object nghiệp vụ nào cập nhật nó.
+`Gauge`s typically hold a weak reference to the observed object, so the source object can be garbage-collected if the application drops all strong references. When that happens, the `Gauge` may no longer read the intended value. With `Counter` and `Timer`, meters can continue existing in the registry even when no business object updates them anymore.
 
-Do đó, cần phân biệt:
+Therefore, distinguish:
 
-- **Vòng đời object:** tài nguyên được tạo, sử dụng và đóng.
-- **Vòng đời meter:** meter được đăng ký, cập nhật và gỡ khỏi registry.
-- **Vòng đời time series backend:** dữ liệu đã gửi có thể tiếp tục được lưu theo retention và quy tắc của backend.
+- **Object lifecycle:** the resource is created, used, and closed.
+- **Meter lifecycle:** the meter is registered, updated, and removed from the registry.
+- **Backend time series lifecycle:** already-sent data may persist according to backend retention and rules.
 
-Gỡ meter khỏi registry chỉ điều khiển dữ liệu được công bố trong tương lai. Nó không phải lệnh xóa lịch sử đã lưu ở Prometheus, OTLP backend hoặc hệ thống giám sát khác.
+Removing a meter from the registry only controls future published data. It is not a command to delete historical data stored in Prometheus, an OTLP backend, or another monitoring system.
 
-## Khi nào nên tạo meter riêng cho tài nguyên động?
+## When Should You Create Dedicated Meters for Dynamic Resources?
 
-Meter riêng có ích khi số lượng tài nguyên nhỏ, có giới hạn và cần chẩn đoán từng tài nguyên. Ví dụ:
+Dedicated meters are useful when the resource count is small, bounded, and per-resource diagnostics are needed. Examples:
 
-- Một vài worker pool có tên cố định.
-- Một số queue được tạo theo cấu hình triển khai.
-- Một nhóm connector/plugin có số lượng bị giới hạn.
-- Một số partition kỹ thuật ổn định cần theo dõi riêng.
+- A few worker pools with fixed names.
+- A handful of queues created from deployment configuration.
+- A bounded set of connectors/plugins.
+- A few stable technical partitions requiring individual tracking.
 
-Meter riêng thường không phù hợp với:
+Dedicated meters are generally unsuitable for:
 
-- Mỗi HTTP request hoặc session.
-- Mỗi user, order, payment hoặc message.
-- Mỗi tenant nếu số tenant lớn hoặc thay đổi liên tục.
-- Mỗi file, job ID hoặc correlation ID.
-- Tài nguyên tạm thời được tạo hàng nghìn lần mỗi phút.
+- Every HTTP request or session.
+- Every user, order, payment, or message.
+- Every tenant if tenant count is large or fluctuates continuously.
+- Every file, job ID, or correlation ID.
+- Ephemeral resources created thousands of times per minute.
 
-Nếu mỗi tài nguyên có một tag value duy nhất, mỗi vòng đời có thể tạo thêm một series. Dù meter được remove ở ứng dụng, backend vẫn có thể giữ dữ liệu lịch sử. Tạo và hủy meter liên tục làm tăng churn, gây khó cho truy vấn và tiêu tốn chi phí ingest.
+If each resource has a unique tag value, every lifecycle can create a new series. Even after the meter is removed from the application, the backend may retain historical data. Continuously creating and destroying meters increases churn, complicates queries, and drives up ingestion costs.
 
-### Ưu tiên metric tổng hợp khi có thể
+### Prefer Aggregated Metrics Whenever Possible
 
-Nếu chỉ cần số worker đang hoạt động toàn hệ thống, một Gauge tổng hợp thường đủ:
+If you only need the system-wide count of active worker pools, a single aggregated `Gauge` is usually enough:
 
 ~~~java
 @Component
@@ -95,44 +95,44 @@ public class WorkerFleetMetrics {
 }
 ~~~
 
-Một meter theo dõi tổng số pool đang hoạt động có cardinality ổn định, bất kể pool được tạo và hủy bao nhiêu lần. Cần bảo đảm mỗi pool chỉ gọi start/stop một lần và không để giá trị âm khi có lỗi lifecycle.
+A single meter tracking total active pools has stable cardinality regardless of how many times pools are created and destroyed. Ensure each pool calls `start`/`stop` only once and prevent negative counts during lifecycle errors.
 
-Nếu cần phân loại, dùng tag như pool.type hoặc role với tập giá trị hữu hạn. Không dùng pool.id động trừ khi số pool được giới hạn và việc xem từng pool là yêu cầu rõ ràng.
+If breakdown is needed, use a tag such as `pool.type` or `role` with a finite value set. Avoid dynamic `pool.id` tags unless pool count is bounded and per-pool visibility is an explicit requirement.
 
-## API gỡ meter khỏi registry
+## API for Removing Meters from the Registry
 
-Micrometer MeterRegistry cung cấp các thao tác remove theo meter hoặc Meter.Id và thao tác clear cho toàn registry. Trong quản lý tài nguyên động, nên gỡ đúng meter do tài nguyên sở hữu.
+Micrometer's `MeterRegistry` provides `remove` by meter or `Meter.Id`, as well as `clear` for the entire registry. When managing dynamic resources, remove only the meters owned by that resource.
 
 ~~~java
 registry.remove(meter);
 registry.remove(meter.getId());
 ~~~
 
-Giữ reference meter khi đăng ký giúp việc gỡ chính xác và tránh phải dựng lại tên/tag ở thời điểm đóng tài nguyên. Nếu chỉ giữ Meter.Id, cần bảo đảm ID được lấy từ chính meter đã đăng ký và thuộc đúng registry.
+Keeping the meter reference at registration time makes removal exact and avoids reconstructing names/tags when closing the resource. If you only retain `Meter.Id`, ensure the ID comes from the registered meter itself and belongs to the right registry.
 
-### Remove khác với clear
+### Remove vs. Clear
 
-| API | Phạm vi | Trường hợp sử dụng |
+| API | Scope | Use Case |
 |---|---|---|
-| remove(meter) | Một meter cụ thể | Đóng một tài nguyên sở hữu meter đó |
-| remove(meter.getId()) | Meter có danh tính tương ứng | Gỡ meter khi chỉ lưu Meter.Id |
-| clear() | Toàn bộ meter trong registry | Chỉ dùng khi thực sự muốn reset toàn registry trong test hoặc lifecycle riêng |
+| `remove(meter)` | One specific meter | Closing a resource that owns that meter |
+| `remove(meter.getId())` | Meter matching that identity | Removing a meter when only `Meter.Id` is stored |
+| `clear()` | Every meter in the registry | Only when resetting the entire registry in tests or isolated lifecycles |
 
-Không gọi clear() để dọn một worker pool. Registry dùng chung có thể chứa JVM, HTTP, database pool, cache và metrics nghiệp vụ của nhiều component. Clear có thể xóa cả những meter mà tài nguyên đang hoạt động khác cần.
+Never call `clear()` to clean up a single worker pool. A shared registry can hold JVM, HTTP, database pool, cache, and business metrics from many components. Calling `clear()` can wipe out meters needed by other active resources.
 
-### MeterFilter không thay thế remove
+### MeterFilter Does Not Replace Remove
 
-MeterFilter quyết định meter có được chấp nhận hoặc biến đổi khi đăng ký. Filter không phải cơ chế dọn meter đã tồn tại theo vòng đời tài nguyên.
+`MeterFilter` determines whether a meter is accepted or transformed at registration time. Filters are not a mechanism for cleaning up existing meters along resource lifecycles.
 
-Các giới hạn cardinality như maximumAllowableMetrics hoặc maximumAllowableTags cũng không tự quản lý thời điểm tài nguyên đóng. Chúng là hàng rào bảo vệ khi đăng ký meter mới, không phải thay thế cho cleanup.
+Cardinality caps such as `maximumAllowableMetrics` or `maximumAllowableTags` do not manage resource shutdown timing either. They act as guardrails when registering new meters, not as substitutes for cleanup.
 
-## Quản lý meter bằng một handle sở hữu rõ ràng
+## Managing Meters with an Explicit Ownership Handle
 
-### Một handle cho mỗi tài nguyên
+### One Handle per Resource
 
-Có thể tạo một object đại diện cho các meter thuộc về một tài nguyên. Handle giữ registry, meter references, nguồn Gauge và trạng thái đóng. Khi tài nguyên dừng, handle thực hiện cleanup đúng một lần.
+You can create an object representing the meters belonging to a resource. The handle holds the registry, meter references, `Gauge` sources, and closed state. When the resource stops, the handle performs cleanup exactly once.
 
-Ví dụ worker pool có số lượng giới hạn và tên thuộc nhóm cấu hình:
+Example for a worker pool whose count is bounded and whose name comes from configuration:
 
 ~~~java
 public final class WorkerPoolMetrics implements AutoCloseable {
@@ -188,15 +188,15 @@ public final class WorkerPoolMetrics implements AutoCloseable {
 }
 ~~~
 
-Handle sở hữu hai meter và nguồn dữ liệu của Gauge. close() idempotent nên gọi nhiều lần cũng không lặp cleanup. Các method ghi nhận đồng bộ với close() trong ví dụ để không có lần ghi mới sau khi meter bị remove.
+The handle owns both meters and the `Gauge`'s data source. `close()` is idempotent, so calling it multiple times will not repeat cleanup. Recording methods synchronize with `close()` in this example so no new writes occur after the meters are removed.
 
-Đồng bộ bằng synchronized giúp minh họa thứ tự lifecycle rõ ràng, nhưng lock có thể ảnh hưởng hot path nếu record được gọi với tần suất rất cao. Trong hệ thống tải lớn, có thể dùng giao thức dừng nhận việc và drain các writer đang chạy trước khi gọi close(), thay vì khóa từng lần ghi. Dù chọn cách nào, phải bảo đảm không còn writer sử dụng meter sau khi cleanup hoàn tất.
+Using `synchronized` makes lifecycle ordering clear, yet locking can impact hot paths if recording happens at very high frequency. In high-load systems, you can use a protocol that stops admitting new work and drains active writers before calling `close()`, instead of locking every write. Whichever approach you pick, guarantee no writers continue using meters once cleanup completes.
 
-Tên poolName trong ví dụ phải thuộc tập giá trị giới hạn. Nếu poolName được tạo tự do với hàng nghìn hoặc hàng triệu giá trị, hãy chuyển sang meter tổng hợp hoặc tag theo pool type/role.
+`poolName` in this example must belong to a bounded value set. If `poolName` is generated arbitrarily with thousands or millions of values, switch to aggregated meters or tag by pool type/role.
 
-### Quản lý handle ở nơi tạo tài nguyên
+### Managing the Handle Where the Resource Is Created
 
-Component tạo worker pool cũng nên sở hữu handle metrics tương ứng:
+The component creating a worker pool should also own its corresponding metrics handle:
 
 ~~~java
 public final class ManagedWorkerPool implements AutoCloseable {
@@ -218,7 +218,7 @@ public final class ManagedWorkerPool implements AutoCloseable {
             try {
                 task.run();
             } finally {
-                // Cap nhat trang thai theo lifecycle thuc te.
+                // Update state according to actual lifecycle.
             }
         });
     }
@@ -248,46 +248,46 @@ public final class ManagedWorkerPool implements AutoCloseable {
 }
 ~~~
 
-Đoạn mã minh họa quan hệ sở hữu và chờ executor drain. Nếu hết thời gian chờ hoặc thread đóng bị interrupt, close ném lỗi và giữ meter đã đăng ký để task còn chạy không ghi vào meter đã bị remove. Chủ sở hữu cần xử lý tình trạng shutdown chưa hoàn tất rồi gọi lại cleanup sau khi executor đã terminated. Trong hệ thống thực tế, thời hạn chờ và chính sách shutdownNow phải phù hợp với loại công việc.
+This snippet illustrates ownership and waiting for the executor to drain. If termination times out or the closing thread is interrupted, `close` throws an error and leaves meters registered so still-running tasks do not write to removed meters. The owner must handle incomplete shutdown and re-invoke cleanup once the executor terminates. In real systems, wait timeouts and `shutdownNow` policies must match the workload type.
 
-Nếu executor không thể drain trong thời gian cho phép, cần quyết định rõ có bỏ qua metrics của task còn lại hay giữ meter cho đến khi task kết thúc. Không để handle đóng trong khi callback vẫn tiếp tục cập nhật meter.
+If an executor cannot drain within the allotted time, decide explicitly whether to drop metrics from remaining tasks or retain meters until tasks finish. Never allow the handle to close while callbacks still update the meters.
 
-## Đồng bộ cleanup với các lần ghi đang diễn ra
+## Synchronizing Cleanup with In-Flight Writes
 
-### Tránh race giữa record và remove
+### Avoiding Races Between Record and Remove
 
-Một race condition có thể xảy ra:
+A race condition can occur:
 
-1. Thread A kiểm tra tài nguyên còn hoạt động.
-2. Thread B đóng tài nguyên và remove meter.
-3. Thread A tiếp tục increment trên reference cũ.
+1. Thread A checks that the resource is still active.
+2. Thread B closes the resource and removes the meter.
+3. Thread A proceeds to increment on the old reference.
 
-Meter object đã bị remove vẫn có thể còn được giữ bởi reference trong Thread A. Việc gọi increment trên reference đó không tự đăng ký lại meter vào registry, nhưng measurement có thể không còn được scrape/export. Điều này tạo khoảng trống hoặc mất số liệu cuối.
+A removed meter object can still be held via a reference in Thread A. Calling `increment` on that reference does not automatically re-register the meter in the registry, yet measurements may no longer be scraped/exported. This leaves gaps or drops final metrics.
 
-Cần có giao thức lifecycle:
+Define a clear lifecycle protocol:
 
-- Ngừng nhận công việc mới.
-- Đánh dấu tài nguyên đang đóng.
-- Chờ các writer đang chạy hoàn tất.
-- Ghi nhận các số liệu cuối cùng cần thiết.
-- Remove meter.
-- Xóa các reference không còn cần thiết.
+- Stop accepting new work.
+- Mark the resource as closing.
+- Wait for in-flight writers to finish.
+- Record any final required metrics.
+- Remove the meters.
+- Clear unneeded references.
 
-Có thể dùng lock, reference count, Phaser, structured task lifecycle hoặc cơ chế drain sẵn có của executor. Chọn giải pháp theo concurrency model của tài nguyên.
+You can use locks, reference counts, `Phaser`, structured task lifecycles, or the executor's built-in drain mechanism. Choose a solution matching the resource's concurrency model.
 
-### Không để cleanup làm hỏng nghiệp vụ
+### Never Let Cleanup Break Business Logic
 
-Metrics là telemetry. Nếu cleanup thất bại hoặc meter đã bị remove, không nên làm hỏng thao tác đóng tài nguyên hoặc giao dịch nghiệp vụ chính.
+Metrics are telemetry. If cleanup fails or a meter has already been removed, it must not break resource shutdown or core business transactions.
 
-Ghi log hoặc tăng một metric tổng hợp về lỗi cleanup nếu cần. Không tạo một meter mới cho từng lỗi cleanup vì điều đó có thể làm tăng cardinality đúng lúc hệ thống đang gặp vấn đề.
+Log the issue or increment a single aggregated cleanup-error metric if needed. Never create a new meter per cleanup error, as that can spike cardinality right when the system is already unhealthy.
 
-## Gauge và thời gian sống của object nguồn
+## Gauges and Source Object Lifetime
 
-Gauge thường đọc giá trị từ object được đăng ký và Micrometer giữ weak reference đến object nguồn. Điều này giúp registry không giữ toàn bộ object nghiệp vụ sống mãi, nhưng cũng có nghĩa ứng dụng phải giữ strong reference trong thời gian Gauge cần hoạt động.
+`Gauge`s typically read values from a registered object, and Micrometer holds a weak reference to the source object. This prevents the registry from pinning entire business objects forever, yet also means the application must maintain a strong reference for as long as the `Gauge` needs to function.
 
-Trong handle ví dụ, field activeWorkers giữ object nguồn sống trong suốt vòng đời handle. Khi handle đóng, registry.remove(activeGauge) gỡ Gauge; sau đó handle và nguồn AtomicInteger có thể được giải phóng nếu không còn tham chiếu khác.
+In the handle example, the `activeWorkers` field keeps the source object alive throughout the handle's lifetime. When the handle closes, `registry.remove(activeGauge)` removes the `Gauge`; afterward, the handle and `AtomicInteger` source can be garbage-collected if no other references remain.
 
-Không nên đăng ký Gauge bằng một object tạm thời rồi để nó mất tham chiếu:
+Do not register a `Gauge` with a temporary object and let it lose its reference:
 
 ~~~java
 Gauge.builder(
@@ -298,73 +298,73 @@ Gauge.builder(
     .register(registry);
 ~~~
 
-Object được truyền vào có thể bị garbage collection vì không còn strong reference. Gauge khi đó có thể trả về giá trị không còn hữu ích.
+The passed-in object may be garbage-collected because no strong reference remains. The `Gauge` may then return values that are no longer useful.
 
-Không dùng supplier Gauge để thực hiện database query hoặc network call. Khi registry scrape hoặc export, callback có thể được gọi ngoài dự kiến; một callback chậm vừa tăng chi phí thu thập vừa tạo tải phụ lên dependency.
+Never use a `Gauge` supplier to execute database queries or network calls. When the registry scrapes or exports, callbacks can be invoked unpredictably; a slow callback increases collection overhead and puts extra load on dependencies.
 
-## Tài nguyên động có cùng Meter.Id
+## Dynamic Resources Sharing the Same Meter.Id
 
-### Hai chủ sở hữu không nên remove meter dùng chung
+### Two Owners Should Not Remove a Shared Meter
 
-Nếu hai handle đăng ký meter cùng tên và cùng tag trong một registry, registry có thể trả về cùng meter. Khi một handle đóng và remove meter đó, handle còn lại có thể mất meter khỏi registry dù tài nguyên thứ hai vẫn hoạt động.
+If two handles register meters with the same name and tags in one registry, the registry may return the same meter instance. When one handle closes and removes that meter, the other handle loses its meter from the registry even though the second resource is still active.
 
-Vì vậy, meter có lifecycle riêng cần có một chủ sở hữu rõ ràng. Tránh nhiều resource handle cùng sở hữu cùng Meter.Id.
+Therefore, meters with dedicated lifecycles require one clear owner. Avoid having multiple resource handles own the same `Meter.Id`.
 
-Nếu nhiều tài nguyên thực sự cần cập nhật cùng một meter tổng hợp, hãy tạo một component metrics trung tâm sở hữu meter đó. Các tài nguyên gọi component trung tâm để ghi nhận; không để từng resource tự remove meter chung.
+If multiple resources genuinely need to update one aggregated meter, create a central metrics component owning that meter. Resources call the central component to record; never let individual resources remove a shared meter on their own.
 
-Nếu bắt buộc chia sẻ meter giữa nhiều owner, cần quản lý reference count hoặc lifecycle trung tâm: chỉ remove khi owner cuối cùng đã kết thúc. Cách đơn giản và an toàn hơn thường là một owner duy nhất.
+If sharing a meter across multiple owners is unavoidable, manage a reference count or centralized lifecycle: remove only when the final owner finishes. A single owner is usually simpler and safer.
 
-### Không tái sử dụng ID một cách tùy tiện
+### Do Not Reuse IDs Arbitrarily
 
-Khi một tài nguyên đóng và tài nguyên mới dùng lại cùng tên/tag, meter mới có thể được tạo với giá trị bắt đầu lại. Backend có thể quan sát một khoảng trống hoặc một lần reset tùy cách scrape/export và temporality.
+When one resource closes and a new resource reuses the same name/tags, a new meter may be created with values starting over. The backend may observe a gap or a reset depending on scrape/export timing and temporality.
 
-Counter nên được hiểu là tích lũy trong vòng đời meter/series. Nếu mục tiêu là tổng số sự kiện xuyên suốt nhiều vòng đời tài nguyên, hãy dùng meter tổng hợp sống lâu thay vì remove và tạo lại counter theo từng resource.
+Counters should be understood as cumulative over the meter/series lifetime. If the objective is total events across multiple resource lifecycles, use a long-lived aggregated meter rather than removing and recreating counters per resource.
 
-## Ảnh hưởng của remove đến backend
+## Impact of Removal on the Backend
 
-Remove một meter khỏi registry ngăn registry công bố meter đó trong các lần scrape/export tiếp theo. Tuy nhiên, lịch sử đã gửi đến backend vẫn chịu retention và semantics của backend.
+Removing a meter from the registry stops the registry from publishing that meter in subsequent scrapes/exports. However, historical data already sent to the backend remains governed by backend retention and semantics.
 
-Với Prometheus pull, series không còn xuất hiện ở lần scrape thành công tiếp theo có thể được đánh dấu stale theo quy tắc của Prometheus. Dữ liệu lịch sử vẫn có thể được truy vấn trong retention window.
+With Prometheus pull, series absent from the next successful scrape can be marked stale according to Prometheus rules. Historical data remains queryable within the retention window.
 
-Với OTLP push hoặc backend khác, dữ liệu đã gửi thường được giữ theo chính sách retention của backend. Registry.remove không phải API xóa time series từ xa. Không giả định rằng meter bị remove sẽ xóa ngay dashboard hoặc dữ liệu lịch sử.
+With OTLP push or other backends, previously sent data is usually kept per backend retention policies. `Registry.remove` is not an API to delete remote time series. Do not assume removing a meter immediately clears dashboards or historical records.
 
-Khi tạo lại cùng metric name và label set, backend có thể tiếp tục nhìn thấy cùng series identity nhưng giá trị counter bắt đầu lại. Hãy kiểm tra cách backend xử lý khoảng trống, reset, start timestamp và temporality trước khi diễn giải rate/increase.
+When recreating the same metric name and label set, the backend may continue seeing the same series identity while counter values restart. Check how your backend handles gaps, resets, start timestamps, and temporality before interpreting `rate`/`increase`.
 
-## Nhiều registry và CompositeMeterRegistry
+## Multiple Registries and CompositeMeterRegistry
 
-Một ứng dụng có thể xuất meter tới nhiều backend. Khi dùng CompositeMeterRegistry hoặc nhiều registry độc lập, cần xác định meter được đăng ký và remove ở registry nào.
+An application may export meters to multiple backends. When using `CompositeMeterRegistry` or multiple independent registries, verify which registry meters are registered in and removed from.
 
-Không giả định rằng giữ một Meter reference ở một registry tùy chỉnh rồi remove sẽ tự động dọn mọi registry khác. Hành vi của composite và registry thành phần phụ thuộc cách chúng được kết nối và phiên bản Micrometer.
+Do not assume holding a `Meter` reference from one custom registry and removing it automatically cleans up all other registries. Behavior of composites and constituent registries depends on how they are wired and the Micrometer version.
 
-Các nguyên tắc thực tế:
+Practical rules:
 
-- Dùng cùng một lifecycle owner cho meter được xuất đến nhiều backend.
-- Xác định registry nào sở hữu meter và reference dùng để remove.
-- Kiểm tra meter còn tồn tại trong registry thành phần sau cleanup.
-- Không gọi clear() trên registry dùng chung chỉ để dọn một resource.
-- Kiểm thử hành vi remove với đúng loại registry triển khai.
+- Use the same lifecycle owner for meters exported to multiple backends.
+- Know which registry owns the meter and which reference is used for removal.
+- Check whether meters still exist in constituent registries after cleanup.
+- Never call `clear()` on a shared registry just to clean up one resource.
+- Test removal behavior against the actual registry type used in deployment.
 
-Nếu một backend còn hiển thị dữ liệu sau khi registry khác đã remove, đó có thể là khác biệt về thời điểm export hoặc retention, không nhất thiết là remove thất bại.
+If one backend still shows data after another registry removed the meter, that may reflect differences in export timing or retention rather than a failed removal.
 
-## Khi nào không nên remove meter?
+## When Should Meters NOT Be Removed?
 
-Không phải meter nào cũng nên bị gỡ khi một object kết thúc. Meter của JVM, HTTP server, connection pool ứng dụng hoặc service-level business Counter thường thuộc vòng đời ứng dụng và cần tồn tại lâu hơn một request hoặc một tài nguyên ngắn hạn.
+Not every meter should be removed when an object finishes. JVM, HTTP server, application connection pool, or service-level business `Counter` meters belong to the application lifecycle and must outlive individual requests or short-lived resources.
 
-Chỉ remove khi meter thực sự thuộc tài nguyên có vòng đời riêng và việc giữ nó sau khi resource đóng không còn giá trị.
+Remove meters only when they truly belong to a resource with its own lifecycle and keeping them after resource shutdown holds no value.
 
-Một số trường hợp nên giữ meter tổng hợp:
+Cases where aggregated meters should be kept:
 
-- Tổng số job hoàn tất trong service.
-- Tổng số lỗi theo loại operation.
-- Số queue đang hoạt động.
-- Tổng throughput của worker fleet.
-- Timer theo operation type thay vì theo từng worker instance.
+- Total jobs completed in the service.
+- Total errors by operation type.
+- Number of currently active queues.
+- Total throughput of the worker fleet.
+- `Timer`s by operation type rather than per worker instance.
 
-Nếu cần quan sát lịch sử một resource đã đóng, cân nhắc lưu sự kiện hoặc metadata vào hệ thống phù hợp. Metrics không phải kho lưu trữ vòng đời tài nguyên chi tiết.
+If you need historical records for closed resources, consider storing events or metadata in an appropriate system. Metrics are not a detailed resource-lifecycle audit store.
 
-## Kiểm thử cleanup với SimpleMeterRegistry
+## Testing Cleanup with SimpleMeterRegistry
 
-Có thể dùng SimpleMeterRegistry để xác minh meter xuất hiện khi tạo handle và biến mất sau close:
+You can use `SimpleMeterRegistry` to verify meters appear when the handle is created and disappear after `close`:
 
 ~~~java
 @Test
@@ -392,76 +392,76 @@ void removesMetersWhenResourceCloses() {
 }
 ~~~
 
-Test này xác minh registry không còn trả về meter sau cleanup. Có thể bổ sung test gọi close hai lần để xác nhận idempotency và test rằng các registry khác trong ứng dụng vẫn giữ meter của chúng.
+This test verifies the registry no longer returns the meters after cleanup. You can add a test calling `close` twice to verify idempotency, and a test verifying other registries/application meters remain intact.
 
-### Kiểm thử race giữa writer và close
+### Testing Races Between Writers and Close
 
-Với tài nguyên đồng thời, tạo nhiều writer và đóng resource trong khi workload đang chạy. Kết quả cần xác minh:
+For concurrent resources, launch multiple writers and close the resource while workload runs. Verify:
 
-- Không có writer mới sau khi resource chuyển sang trạng thái closing.
-- Các writer đã bắt đầu được drain hoặc kết thúc theo chính sách.
-- Không có exception làm hỏng nghiệp vụ do meter đã remove.
-- Cleanup chỉ xảy ra sau khi không còn writer hợp lệ.
-- Meter không bị đăng ký lại ngoài ý muốn.
-- Các meter không thuộc resource vẫn tồn tại.
+- No new writers proceed once the resource enters the closing state.
+- Already-started writers drain or terminate according to policy.
+- No exceptions break business logic due to removed meters.
+- Cleanup executes only after no valid writers remain.
+- Meters are not unintentionally re-registered.
+- Meters not belonging to the resource remain present.
 
-Dùng CountDownLatch, Phaser hoặc công cụ đồng bộ trong test để điều khiển thứ tự. Tránh phụ thuộc Thread.sleep vì khó tái hiện race ổn định.
+Use `CountDownLatch`, `Phaser`, or synchronization utilities in tests to control ordering. Avoid relying on `Thread.sleep`, which makes race conditions hard to reproduce reliably.
 
-### Kiểm thử cardinality và churn
+### Testing Cardinality and Churn
 
-Chạy một chu kỳ tạo/đóng nhiều resource trong registry cô lập. Kiểm tra số meter sau mỗi giai đoạn:
+Run a loop creating and closing many resources in an isolated registry. Check meter counts after each phase:
 
-1. Tạo N resource có danh tính hợp lệ.
-2. Xác nhận số meter tăng theo số resource dự kiến.
-3. Đóng toàn bộ resource.
-4. Xác nhận meter động được remove.
-5. Xác nhận meter tổng hợp và meter ứng dụng vẫn tồn tại.
-6. Lặp lại chu kỳ để phát hiện meter bị rò rỉ hoặc đăng ký trùng.
+1. Create \(N\) resources with valid identities.
+2. Verify meter count increases by the expected number of resources.
+3. Close all resources.
+4. Verify dynamic meters are removed.
+5. Verify aggregated and application-level meters remain present.
+6. Repeat cycles to catch leaked or duplicate-registered meters.
 
-Ngoài số meter trong registry, kiểm tra số series và kích thước payload ở exporter/backend nếu mục tiêu là đánh giá toàn bộ pipeline.
+Beyond registry meter counts, check series count and payload size at the exporter/backend when evaluating the full pipeline.
 
-## Những sai lầm thường gặp
+## Common Mistakes
 
-**Nghĩ rằng object bị garbage collection thì meter tự mất.** Registry quản lý meter độc lập với vòng đời object nghiệp vụ. Gỡ meter rõ ràng khi resource đóng.
+**Assuming garbage collection automatically removes meters.** The registry manages meters independently of business object lifecycles. Remove meters explicitly when the resource closes.
 
-**Gọi clear() để dọn một resource.** clear() có thể xóa meter của mọi component dùng chung registry. Remove đúng meter do resource sở hữu.
+**Calling `clear()` to clean up one resource.** `clear()` can wipe meters belonging to every component sharing the registry. Remove only meters owned by the resource.
 
-**Remove trước khi writer kết thúc.** Reference cũ vẫn có thể được cập nhật sau khi meter bị gỡ, làm mất measurement cuối. Dừng nhận việc và drain writer trước cleanup.
+**Removing before writers finish.** Old references can still receive updates after meter removal, losing final measurements. Stop admitting work and drain writers before cleanup.
 
-**Tạo meter riêng cho mỗi request hoặc user.** Cardinality và churn tăng rất nhanh. Dùng meter tổng hợp với tag hữu hạn.
+**Creating dedicated meters per request or user.** Cardinality and churn skyrocket. Use aggregated meters with bounded tags.
 
-**Để nhiều handle sở hữu cùng Meter.Id.** Một handle remove có thể ảnh hưởng handle khác. Dùng owner duy nhất hoặc lifecycle/reference count trung tâm.
+**Letting multiple handles own the same `Meter.Id`.** One handle removing the meter affects the other. Use a single owner or centralized lifecycle/reference counting.
 
-**Giữ Gauge source bằng biến cục bộ.** Weak reference có thể khiến object bị thu hồi. Giữ strong reference trong handle hoặc component sống đủ lâu.
+**Holding a `Gauge` source in a local variable.** Weak references allow the object to be collected. Retain a strong reference in a sufficiently long-lived handle or component.
 
-**Cho rằng remove xóa dữ liệu backend.** Remove chỉ ảnh hưởng registry local; backend giữ lịch sử theo retention riêng.
+**Assuming removal deletes backend data.** Removal only affects the local registry; the backend retains history per its retention policy.
 
-**Dùng MeterFilter thay cho cleanup.** Filter chủ yếu áp dụng khi đăng ký; nó không dọn meter đã tồn tại theo lifecycle.
+**Using `MeterFilter` in place of cleanup.** Filters primarily apply at registration; they do not clean up existing meters along resource lifecycles.
 
-**Remove Counter service-level khi một worker kết thúc.** Counter tổng hợp thuộc vòng đời service, không thuộc worker riêng. Chọn đúng owner cho từng meter.
+**Removing a service-level `Counter` when one worker terminates.** Aggregated counters belong to the service lifecycle, not an individual worker. Assign the right owner to each meter.
 
-**Không kiểm thử composite registry.** Registry thành phần có thể có lifecycle khác. Xác minh remove trên đúng cấu hình triển khai.
+**Not testing composite registries.** Constituent registries may behave differently across lifecycles. Verify removal on the actual deployment configuration.
 
-## Checklist quản lý vòng đời meter
+## Meter Lifecycle Management Checklist
 
-Trước khi tạo meter cho tài nguyên động, hãy xác minh:
+Before creating meters for dynamic resources, verify:
 
-1. Tài nguyên có số lượng hữu hạn và thật sự cần meter riêng không?
-2. Có thể dùng metric tổng hợp với tag hữu hạn thay thế không?
-3. Meter có owner duy nhất và lifecycle rõ ràng không?
-4. Handle có giữ Meter reference hoặc Meter.Id để remove chính xác không?
-5. Tài nguyên có ngừng nhận việc mới trước khi cleanup không?
-6. Writer đang chạy có được drain trước remove không?
-7. close() có idempotent và không làm hỏng nghiệp vụ không?
-8. Gauge source có strong reference trong suốt vòng đời cần đo không?
-9. Meter dùng chung có nguy cơ bị một owner khác remove không?
-10. Chỉ remove meter của resource, không clear toàn registry, đúng không?
-11. Đã xác minh hành vi với registry/composite thực tế chưa?
-12. Đã hiểu remove không xóa lịch sử backend và có thể tạo counter reset/churn chưa?
-13. Test có bao phủ cleanup, race, cardinality và lặp create/close không?
+1. Is the resource count finite and does it truly need dedicated meters?
+2. Could an aggregated metric with finite tags serve instead?
+3. Does each meter have a single owner and clear lifecycle?
+4. Does the handle retain the `Meter` reference or `Meter.Id` for exact removal?
+5. Does the resource stop accepting new work before cleanup?
+6. Are in-flight writers drained before removal?
+7. Is `close()` idempotent and safe from breaking business operations?
+8. Does the `Gauge` source have a strong reference throughout the measurement lifetime?
+9. Is there any risk of shared meters being removed by another owner?
+10. Are only the resource's meters removed, without clearing the whole registry?
+11. Has behavior been verified against the real registry/composite setup?
+12. Is it understood that removal does not purge backend history and may cause counter resets/churn?
+13. Do tests cover cleanup, races, cardinality, and repeated create/close cycles?
 
-## Kết luận
+## Conclusion
 
-Meter của tài nguyên động cần có lifecycle owner rõ ràng. Đăng ký khi resource được tạo, cập nhật trong thời gian hoạt động, ngừng writer và drain công việc trước khi remove từng meter bằng reference hoặc Meter.Id. Giữ Gauge source sống đủ lâu, không dùng clear() trên registry dùng chung và không để nhiều owner cùng remove một Meter.Id.
+Meters for dynamic resources require a clear lifecycle owner. Register them when the resource is created, update them while active, stop writers and drain work before removing each meter by reference or `Meter.Id`. Keep `Gauge` sources alive long enough, never call `clear()` on a shared registry, and never allow multiple owners to remove the same `Meter.Id`.
 
-Chỉ tạo meter riêng khi số tài nguyên được giới hạn và việc quan sát từng tài nguyên có giá trị. Với tài nguyên thay đổi liên tục, ưu tiên metrics tổng hợp và tag hữu hạn để giảm cardinality cùng series churn. Cuối cùng, nhớ rằng remove chỉ dừng công bố từ registry; dữ liệu lịch sử ở backend vẫn tuân theo retention và semantics riêng. Kiểm thử cả cleanup, concurrency và hành vi registry thực tế để bảo đảm meter không tồn tại lâu hơn tài nguyên mà nó đại diện.
+Create dedicated meters only when resource counts are bounded and per-resource visibility adds value. For continuously changing resources, prefer aggregated metrics and finite tags to reduce cardinality and series churn. Finally, remember that removal only stops publishing from the registry; historical backend data continues following backend retention and semantics. Test cleanup, concurrency, and real registry behavior to guarantee meters never outlive the resources they represent.

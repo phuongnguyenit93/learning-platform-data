@@ -1,95 +1,95 @@
-# Phân loại dữ liệu trong tag, key-value, mô tả lỗi và ngữ cảnh quan sát
+# Classifying Data in Tags, Key-Values, Error Descriptions, and Observation Context
 
-## Mục tiêu
+## Objectives
 
-Metrics, traces và logs giúp tìm hiểu trạng thái của ứng dụng, nhưng chúng cũng có thể mang theo dữ liệu nghiệp vụ, dữ liệu cá nhân hoặc bí mật vận hành. Một tag tưởng như vô hại có thể chứa email, token hoặc mã khách hàng nếu giá trị được lấy trực tiếp từ request. Một exception message có thể chứa SQL, URL đầy đủ hoặc nội dung đầu vào. Một trace attribute có cardinality cao vẫn có thể làm lộ dữ liệu dù nó không được xuất thành metric.
+Metrics, traces, and logs help reveal the state of an application, but they can also carry business data, personal data, or operational secrets. A seemingly harmless tag can contain an email address, token, or customer ID if the value is taken directly from a request. An exception message can contain SQL, a full URL, or input content. A high-cardinality trace attribute can still expose data even if it is not exported as a metric.
 
-Vì vậy, instrumentation Micrometer cần hai quyết định độc lập:
+Therefore, Micrometer instrumentation requires two independent decisions:
 
-- **Dữ liệu nào được phép ghi?** Đây là quyết định phân loại và bảo vệ dữ liệu.
-- **Dữ liệu nào phù hợp với từng tín hiệu?** Đây là quyết định về cardinality, khả năng truy vấn, chi phí và mục đích sử dụng.
+- **What data is allowed to be recorded?** This is a data classification and protection decision.
+- **What data is suitable for each signal?** This is a decision about cardinality, queryability, cost, and intended use.
 
-Low cardinality không đồng nghĩa với dữ liệu an toàn. High cardinality không đồng nghĩa với dữ liệu bí mật. Việc một key chỉ xuất hiện trong trace thay vì metric cũng không làm nó tự động được phép thu thập.
+Low cardinality does not mean safe data. High cardinality does not mean secret data. The fact that a key only appears in traces instead of metrics does not automatically make it permissible to collect.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân loại dữ liệu trước khi đưa vào meter tags, Observation key-values hoặc Context.
-- Phân biệt low-cardinality và high-cardinality với mức độ nhạy cảm của dữ liệu.
-- Chuẩn hóa giá trị tag thành tập hữu hạn.
-- Ghi nhận lỗi mà không đưa message, payload hoặc thông tin nhạy cảm vào metrics.
-- Kiểm soát exception message, stacktrace, log fields và baggage.
-- Hiểu giới hạn của ObservationFilter và MeterFilter trong bảo vệ dữ liệu.
-- Thiết lập quy tắc kiểm thử và rà soát telemetry trước khi phát hành.
+- Classify data before putting it into meter tags, Observation key-values, or Context.
+- Distinguish low-cardinality and high-cardinality from data sensitivity levels.
+- Normalize tag values into a bounded set.
+- Record errors without putting messages, payloads, or sensitive information into metrics.
+- Control exception messages, stack traces, log fields, and baggage.
+- Understand the limits of `ObservationFilter` and `MeterFilter` in data protection.
+- Establish testing and telemetry review rules before release.
 
-## Hai trục cần đánh giá riêng
+## Two Axes to Evaluate Separately
 
 ### Cardinality
 
-Cardinality mô tả số lượng giá trị hoặc tổ hợp giá trị có thể xuất hiện cho một dimension:
+Cardinality describes the number of values or combinations of values that can appear for a dimension:
 
-- Low cardinality: tập giá trị nhỏ, có giới hạn và được kiểm soát, ví dụ HTTP method, outcome, payment method hoặc deployment region.
-- High cardinality: số giá trị lớn hoặc không thể dự đoán, ví dụ request ID, user ID, URL đầy đủ hoặc message ID.
+- Low cardinality: a small, bounded, and controlled set of values, such as HTTP method, outcome, payment method, or deployment region.
+- High cardinality: a large or unpredictable number of values, such as request ID, user ID, full URL, or message ID.
 
-Micrometer Observation phân loại KeyValues thành hai nhóm:
+Micrometer Observation classifies KeyValues into two groups:
 
-- Low-cardinality key-values được dùng làm metric tags; tracing integration cũng có thể đưa chúng vào span.
-- High-cardinality key-values không được DefaultMeterObservationHandler đưa vào meter tags; tracing integration có thể xuất chúng vào span.
+- Low-cardinality key-values are used as metric tags; tracing integrations can also include them in spans.
+- High-cardinality key-values are not added to meter tags by `DefaultMeterObservationHandler`; tracing integrations can export them into spans.
 
-Quy tắc này giúp tránh tạo hàng triệu time series trong backend metrics. Nó không phải chính sách bảo mật.
+This rule helps avoid creating millions of time series in the metrics backend. It is not a security policy.
 
-Trong đó, DefaultMeterObservationHandler chỉ dùng low-cardinality key-values làm meter tags. Tracing handler có thể xuất metadata của Observation vào span; Spring Boot mô tả low-cardinality values được dùng cho metrics và traces, còn high-cardinality values chỉ dành cho traces. Phạm vi thực tế phụ thuộc handler và integration được đăng ký, vì vậy hãy kiểm tra cả cấu hình Micrometer Tracing thay vì suy luận chỉ từ meter registry.
+Specifically, `DefaultMeterObservationHandler` only uses low-cardinality key-values as meter tags. Tracing handlers can export Observation metadata to spans; Spring Boot describes low-cardinality values as used for metrics and traces, while high-cardinality values are only for traces. The actual scope depends on the registered handlers and integrations, so check the Micrometer Tracing configuration as well rather than inferring solely from the meter registry.
 
-### Mức độ nhạy cảm
+### Sensitivity Levels
 
-Mức độ nhạy cảm phải dựa trên chính sách dữ liệu của tổ chức và mục đích xử lý. Một cách phân loại minh họa:
+Sensitivity levels must be based on the organization's data policy and processing purpose. An illustrative classification:
 
-| Nhóm | Ví dụ | Cách xử lý telemetry |
+| Group | Examples | Telemetry handling |
 |---|---|---|
-| Public | Tên service công khai, phiên bản phát hành | Có thể ghi nếu phục vụ vận hành |
-| Internal | Environment, region, tên operation, loại worker | Chỉ ghi trong hệ thống telemetry nội bộ được phép |
-| Confidential | Tenant reference, customer reference, mã giao dịch | Chỉ ghi khi có mục đích, kiểm soát truy cập và thời hạn lưu phù hợp; ưu tiên mã giả danh |
-| Restricted | Password, access token, private key, session cookie, payment credential, dữ liệu xác thực | Không đưa vào metrics, traces, logs, baggage hoặc Observation Context |
+| Public | Public service name, release version | May be recorded if it serves operations |
+| Internal | Environment, region, operation name, worker type | Record only in authorized internal telemetry systems |
+| Confidential | Tenant reference, customer reference, transaction code | Record only with a clear purpose, access controls, and appropriate retention; prefer pseudonymous identifiers |
+| Restricted | Password, access token, private key, session cookie, payment credential, authentication data | Do not put into metrics, traces, logs, baggage, or Observation Context |
 
-Đây là ví dụ để thiết kế quy tắc; hãy ánh xạ các nhóm trên với chính sách phân loại dữ liệu chính thức của tổ chức.
+This is an example for designing rules; map these groups to your organization's formal data classification policy.
 
-### Ma trận cardinality và độ nhạy cảm
+### Cardinality and Sensitivity Matrix
 
-| Dữ liệu | Cardinality thường gặp | Độ nhạy cảm có thể có | Quyết định |
+| Data | Typical cardinality | Possible sensitivity | Decision |
 |---|---|---|---|
-| HTTP method | Thấp | Thấp | Phù hợp làm metric tag |
-| Outcome success/error | Thấp | Thấp | Phù hợp làm metric tag |
-| Route template | Thấp hoặc hữu hạn | Thường thấp | Phù hợp nếu không chứa dữ liệu động |
-| Raw URL/query string | Cao | Có thể cao | Không dùng làm metric tag; rà soát trước khi đưa vào trace |
-| User ID | Cao | Confidential hoặc PII | Không dùng làm metric tag; chỉ ghi trace/log khi được phê duyệt và cần thiết |
-| Access token | Cao | Restricted | Không thu thập |
-| Exception class | Thường hữu hạn | Thường thấp | Có thể dùng làm error type nếu đã chuẩn hóa |
-| Exception message | Không ổn định | Có thể chứa dữ liệu nhạy cảm | Không đưa nguyên văn vào metric tag; kiểm soát trước khi ghi log/trace |
-| Stacktrace | Nhiều nội dung động | Có thể chứa dữ liệu nội bộ hoặc bí mật | Chỉ ghi khi cần, có chính sách truy cập và redaction phù hợp |
+| HTTP method | Low | Low | Suitable as a metric tag |
+| Outcome success/error | Low | Low | Suitable as a metric tag |
+| Route template | Low or bounded | Usually low | Suitable if it does not contain dynamic data |
+| Raw URL/query string | High | Can be high | Do not use as a metric tag; review before putting into traces |
+| User ID | High | Confidential or PII | Do not use as a metric tag; record in traces/logs only when approved and necessary |
+| Access token | High | Restricted | Do not collect |
+| Exception class | Usually bounded | Usually low | Can be used as error type if normalized |
+| Exception message | Unstable | May contain sensitive data | Do not put verbatim into metric tags; sanitize/control before logging or tracing |
+| Stacktrace | Much dynamic content | May contain internal data or secrets | Record only when needed, with appropriate access policy and redaction |
 
-Một giá trị có cardinality thấp vẫn có thể nhạy cảm. Ví dụ, một tag payment.method chỉ có bốn giá trị nhưng không nên được xuất nếu quy định dữ liệu của tổ chức cấm thu thập thông tin về phương thức thanh toán trong telemetry.
+A low-cardinality value can still be sensitive. For example, a `payment.method` tag with only four values should still not be exported if the organization's data policy prohibits collecting payment method information in telemetry.
 
-## Các vị trí dữ liệu có thể đi vào Micrometer
+## Places Where Data Can Enter Micrometer
 
-Thông tin quan sát có thể xuất hiện ở nhiều lớp:
+Observability information can appear at multiple layers:
 
-| Vị trí | Cách đưa dữ liệu vào | Rủi ro |
+| Location | How data enters | Risk |
 |---|---|---|
-| Meter tag | Counter, Timer, Gauge, DistributionSummary builder | Cardinality và dữ liệu nhạy cảm trong time series |
-| Observation low-cardinality key-value | lowCardinalityKeyValue() | Được đưa vào metrics và traces |
-| Observation high-cardinality key-value | highCardinalityKeyValue() | Có thể xuất trong span và bị lưu trữ lâu |
-| Observation.Context | put(), field của custom Context | Handler hoặc filter có thể đọc và xuất dữ liệu |
-| Error | Observation.error(exception) | Handler có thể ghi exception metadata |
-| Description | Meter builder description | Có thể xuất trong scrape hoặc metadata backend |
-| Log fields | Structured logging, MDC | Dữ liệu có thể được lập chỉ mục và tìm kiếm |
-| Trace baggage | W3C Baggage hoặc tracing API | Có thể được truyền sang service khác |
+| Meter tag | Counter, Timer, Gauge, DistributionSummary builder | Cardinality and sensitive data in time series |
+| Observation low-cardinality key-value | `lowCardinalityKeyValue()` | Sent to metrics and traces |
+| Observation high-cardinality key-value | `highCardinalityKeyValue()` | Can be exported in spans and stored long-term |
+| Observation.Context | `put()`, custom Context fields | Handlers or filters can read and export the data |
+| Error | `Observation.error(exception)` | Handlers can record exception metadata |
+| Description | Meter builder description | Can be exported in scrapes or backend metadata |
+| Log fields | Structured logging, MDC | Data can be indexed and searched |
+| Trace baggage | W3C Baggage or tracing API | Can be propagated to other services |
 
-Không có vị trí nào tự động an toàn chỉ vì nó không phải metric tag. Hãy xem xét toàn bộ đường đi từ nguồn đến exporter, collector, backend và người có quyền truy cập.
+No location is automatically safe simply because it is not a metric tag. Examine the entire path from source to exporter, collector, backend, and authorized viewers.
 
-## Thiết kế meter tag an toàn
+## Designing Safe Meter Tags
 
-### Chỉ dùng giá trị có tập hữu hạn
+### Use Only Bounded Value Sets
 
-Giá trị tag nên được ánh xạ từ input bên ngoài sang một tập giá trị được kiểm soát. Ví dụ, payment method chỉ cho phép card, bank_transfer, wallet và other:
+Tag values should be mapped from external input to a controlled set of values. For example, payment method only allows `card`, `bank_transfer`, `wallet`, and `other`:
 
 ~~~java
 import java.util.Locale;
@@ -115,7 +115,7 @@ public final class TelemetryValues {
 }
 ~~~
 
-Đăng ký meter bằng giá trị đã chuẩn hóa:
+Register the meter using the normalized value:
 
 ~~~java
 Counter.builder("business.payment.attempts")
@@ -125,40 +125,40 @@ Counter.builder("business.payment.attempts")
         .increment();
 ~~~
 
-Không gắn raw input vào meter rồi hy vọng backend sẽ tự giới hạn số series. Chuẩn hóa tại nơi tạo telemetry giúp mọi exporter nhận cùng một giá trị đã được kiểm soát.
+Do not attach raw input to a meter hoping the backend will cap the number of series on its own. Normalizing where telemetry is created ensures every exporter receives the same controlled value.
 
-### Dùng route template thay cho raw URL
+### Use Route Templates Instead of Raw URLs
 
-Với HTTP server metrics, route template như /orders/{orderId} phù hợp hơn raw path như /orders/918273. Query string có thể chứa email, search term, access token hoặc thông tin nghiệp vụ; không đưa URL đầy đủ vào metric tag.
+For HTTP server metrics, a route template such as `/orders/{orderId}` is better than a raw path such as `/orders/918273`. Query strings can contain emails, search terms, access tokens, or business data; do not put the full URL into a metric tag.
 
-Nên dùng các chiều có ý nghĩa và hữu hạn:
+Use meaningful, bounded dimensions:
 
-| Tag | Giá trị phù hợp |
+| Tag | Appropriate values |
 |---|---|
 | method | GET, POST, PUT, DELETE |
 | outcome | SUCCESS, CLIENT_ERROR, SERVER_ERROR |
 | status | 2xx, 3xx, 4xx, 5xx |
 | uri | /orders/{orderId}, /payments/{paymentId} |
 
-Nếu framework cung cấp route template, hãy dùng giá trị đó. Nếu route chưa được phân giải, dùng nhóm fallback như UNKNOWN hoặc NOT_FOUND thay vì raw path.
+If the framework provides a route template, use that value. If the route has not been resolved, use a fallback group such as `UNKNOWN` or `NOT_FOUND` instead of the raw path.
 
-### Không đưa định danh riêng vào metric tag
+### Do Not Put Individual Identifiers in Metric Tags
 
-Các giá trị sau không phù hợp làm metric tag:
+The following values are not suitable as metric tags:
 
 - request ID, trace ID, span ID.
-- user ID, customer ID, tenant ID nếu mỗi khách hàng tạo một series.
+- user ID, customer ID, tenant ID if each customer creates a series.
 - order ID, invoice ID, payment ID, message ID.
-- email, phone number, IP address hoặc session ID.
-- file path, object key, raw SQL hoặc URL đầy đủ.
+- email, phone number, IP address, or session ID.
+- file path, object key, raw SQL, or full URL.
 
-Khi cần tìm một request hoặc giao dịch cụ thể, dùng trace ID hoặc correlation ID trong log/trace theo chính sách truy cập. Metrics nên mô tả xu hướng tổng thể qua những dimension có giới hạn.
+When you need to look up a specific request or transaction, use the trace ID or correlation ID in logs/traces under access controls. Metrics should describe overall trends across bounded dimensions.
 
-## Phân loại Observation key-values
+## Classifying Observation Key-Values
 
-Spring Framework và Micrometer Observation dùng KeyValues để truyền metadata từ instrumentation tới handler. Convention thường là nơi phù hợp để định nghĩa key và giá trị mặc định của một loại Observation.
+Spring Framework and Micrometer Observation use `KeyValues` to pass metadata from instrumentation to handlers. A convention is usually the right place to define the keys and default values for an Observation type.
 
-Ví dụ:
+Example:
 
 ~~~java
 Observation.createNotStarted("payment.authorize", observationRegistry)
@@ -168,43 +168,43 @@ Observation.createNotStarted("payment.authorize", observationRegistry)
         .observe(() -> paymentService.authorize(command));
 ~~~
 
-Ví dụ này chỉ phù hợp khi payment.reference là mã tham chiếu đã được phê duyệt để ghi trong trace. Nó không nên là số thẻ, access token, customer email hoặc dữ liệu xác thực. Nếu không cần điều tra theo reference trong trace, hãy bỏ key này.
+This example is only appropriate when `payment.reference` is an approved reference code for recording in traces. It must not be a card number, access token, customer email, or authentication data. If you do not need to investigate by reference in traces, omit this key.
 
-High-cardinality key-value không được đưa vào metric tag bởi DefaultMeterObservationHandler, nhưng nó vẫn có thể xuất hiện trong span. Trace backend có thể được nhiều người truy cập, được export sang hệ thống khác hoặc lưu trong thời gian dài. Vì vậy, chỉ dùng high cardinality khi có mục đích và quyền xử lý rõ ràng.
+A high-cardinality key-value is not added as a metric tag by `DefaultMeterObservationHandler`, but it can still appear in spans. The trace backend may be accessible to many people, exported to other systems, or retained for a long time. Therefore, use high cardinality only with a clear purpose and authorization.
 
-### Observation.Context không phải vùng lưu bí mật
+### Observation.Context Is Not a Secret Store
 
-Observation.Context có thể chứa request, response, exception và field riêng của instrumentation. Handler, convention, filter hoặc tracing bridge có thể đọc dữ liệu trong Context. Việc gọi context.put("secret", value) không làm giá trị trở thành private.
+`Observation.Context` can hold the request, response, exception, and instrumentation-specific fields. Handlers, conventions, filters, or tracing bridges can read data in the Context. Calling `context.put("secret", value)` does not make the value private.
 
-Chỉ đưa dữ liệu cần cho instrumentation vào Context. Không lưu password, token, credential, request body hoặc object nghiệp vụ đầy đủ nếu handler không cần chúng.
+Only put data needed for instrumentation into the Context. Do not store passwords, tokens, credentials, request bodies, or full business objects if handlers do not need them.
 
-Nếu chỉ cần một giá trị đã phân loại, hãy lưu một enum hoặc mã trạng thái đã chuẩn hóa thay vì toàn bộ object.
+If only a classified value is needed, store an enum or normalized status code instead of the entire object.
 
-### Convention và filter có vai trò khác nhau
+### Conventions and Filters Have Different Roles
 
-- ObservationConvention định nghĩa tên Observation và key-values phù hợp với loại Context.
-- ObservationFilter biến đổi Context khi Observation dừng, trước callback onStop của handler.
-- ObservationHandler tạo metrics, spans hoặc hành vi telemetry khác từ lifecycle.
-- ObservationPredicate quyết định Observation có được tạo hay không.
+- `ObservationConvention` defines the Observation name and key-values appropriate for the Context type.
+- `ObservationFilter` transforms the Context when the Observation stops, before the handler's `onStop` callback.
+- `ObservationHandler` creates metrics, spans, or other telemetry behavior from the lifecycle.
+- `ObservationPredicate` decides whether an Observation is created.
 
-Hãy chuẩn hóa dữ liệu ngay trong convention hoặc instrumentation trước khi thêm vào Observation. Filter có thể là lớp hậu xử lý, nhưng chạy muộn: handler đã nhận onStart, event hoặc onError trước đó có thể đã tiêu thụ dữ liệu.
+Normalize data right inside the convention or instrumentation before adding it to the Observation. A filter can act as a post-processing layer, but it runs late: handlers that received `onStart`, events, or `onError` earlier may have already consumed the data.
 
-## Chuẩn hóa lỗi và exception metadata
+## Normalizing Errors and Exception Metadata
 
-### Dùng error category có tập giá trị nhỏ
+### Use a Small Set of Error Categories
 
-Dashboard thường cần biết lỗi thuộc nhóm nào:
+Dashboards typically need to know which group an error belongs to:
 
-- timeout
-- dependency_unavailable
-- rejected
-- validation
-- rate_limited
-- internal
+- `timeout`
+- `dependency_unavailable`
+- `rejected`
+- `validation`
+- `rate_limited`
+- `internal`
 
-Đây là các category có thể kiểm soát. Chúng phù hợp hơn exception message hoặc mã lỗi tùy ý từ hệ thống ngoài.
+These are controllable categories. They are better than arbitrary exception messages or error codes from external systems.
 
-Ví dụ chuẩn hóa exception:
+Example exception normalization:
 
 ~~~java
 import java.util.concurrent.TimeoutException;
@@ -231,7 +231,7 @@ public final class ErrorCategories {
 }
 ~~~
 
-Có thể ghi category thành low-cardinality key-value:
+The category can be recorded as a low-cardinality key-value:
 
 ~~~java
 Observation observation = Observation.createNotStarted(
@@ -253,123 +253,123 @@ try (Observation.Scope scope = observation.openScope()) {
 }
 ~~~
 
-error.category phục vụ metric và phân tích tổng hợp. observation.error(exception) cung cấp exception cho handler; exporter có thể ghi exception type, message hoặc stacktrace tùy cấu hình. Hãy rà soát handler và exporter trước khi cho phép exception đi vào trace.
+`error.category` serves metrics and aggregate analysis. `observation.error(exception)` provides the exception to handlers; exporters may record the exception type, message, or stack trace depending on configuration. Review handlers and exporters before allowing exceptions into traces.
 
-Không dùng error.message làm metric tag. Không đưa raw error code từ provider vào tag nếu tập mã không được kiểm soát. Hãy ánh xạ mã ngoài sang category nội bộ.
+Do not use `error.message` as a metric tag. Do not put raw provider error codes into tags if the code set is uncontrolled. Map external codes to internal categories.
 
-### Exception message có thể chứa dữ liệu nhạy cảm
+### Exception Messages Can Contain Sensitive Data
 
-OpenTelemetry semantic conventions cảnh báo exception.message có thể chứa dữ liệu nhạy cảm. Message có thể bao gồm:
+OpenTelemetry semantic conventions warn that `exception.message` can contain sensitive data. Messages may include:
 
-- SQL query và giá trị bind parameter.
-- URL hoặc query string chứa token.
-- Email, số điện thoại hoặc dữ liệu người dùng.
-- Nội dung payload hoặc message broker.
-- File path nội bộ, tên bucket hoặc object key.
-- Request header hoặc credential được chèn vào message bởi thư viện.
+- SQL queries and bind parameter values.
+- URLs or query strings containing tokens.
+- Emails, phone numbers, or user data.
+- Payload or message broker contents.
+- Internal file paths, bucket names, or object keys.
+- Request headers or credentials inserted into messages by libraries.
 
-Không giả định exception message đã được làm sạch. Nếu cần message để điều tra, hãy áp dụng redaction ở nơi tạo hoặc chuyển đổi exception trước khi export, giới hạn quyền truy cập và thời gian lưu. Nếu không thể kiểm soát chắc chắn, chỉ ghi exception type và error category.
+Do not assume exception messages are sanitized. If messages are needed for investigation, apply redaction where exceptions are created or transformed before export, and restrict access and retention. If you cannot reliably control them, record only the exception type and error category.
 
-### Stacktrace cũng cần được kiểm soát
+### Stack Traces Also Need Control
 
-Stacktrace có thể tiết lộ tên package nội bộ, đường dẫn file, tên host, SQL, dữ liệu nằm trong exception message hoặc thông tin từ thư viện bên thứ ba. Không đưa stacktrace vào metric tag. Với logs và spans, chỉ bật khi có mục đích vận hành rõ ràng và có chính sách truy cập phù hợp.
+Stack traces can reveal internal package names, file paths, hostnames, SQL, data embedded in exception messages, or third-party library details. Do not put stack traces in metric tags. For logs and spans, enable them only when there is a clear operational purpose and an appropriate access policy.
 
-Nếu cần lưu đầy đủ exception cho debugging, cân nhắc lưu trong log backend có kiểm soát truy cập chặt hơn, rồi liên kết với trace bằng trace ID. Không nhân bản toàn bộ exception vào metrics.
+If full exception details are needed for debugging, consider storing them in a log backend with stricter access control and linking them to traces via trace ID. Do not duplicate full exceptions into metrics.
 
-### Phân biệt exception đã xử lý và lỗi thực sự thoát khỏi thao tác
+### Distinguish Handled Exceptions from Actual Operation Failures
 
-Không phải mọi exception được tạo ra đều có nghĩa operation thất bại. Một exception có thể được bắt và chuyển thành kết quả nghiệp vụ hợp lệ, ví dụ cache miss hoặc fallback sang nguồn dữ liệu khác.
+Not every thrown exception means an operation failed. An exception can be caught and converted into a valid business outcome, such as a cache miss or a fallback to another data source.
 
-Hãy phân biệt:
+Distinguish between:
 
-- Operation result: success, fallback, rejected hoặc failed.
-- Exception event: exception đã xảy ra trong quá trình thực thi.
-- Error status: trạng thái lỗi của span theo semantic convention và chính sách instrumentation.
+- Operation result: success, fallback, rejected, or failed.
+- Exception event: an exception that occurred during execution.
+- Error status: the span's error status according to semantic conventions and instrumentation policy.
 
-Đừng tự động gắn outcome=error cho mọi exception nếu ứng dụng đã xử lý exception thành công. Ngược lại, không che giấu lỗi thật chỉ vì method cuối cùng trả về một response HTTP hợp lệ.
+Do not automatically attach `outcome=error` to every exception if the application handled the exception successfully. Conversely, do not mask real failures just because the method eventually returned a valid HTTP response.
 
-## Mô tả meter và metadata tĩnh
+## Meter Descriptions and Static Metadata
 
-Meter description giúp người vận hành hiểu đại lượng được đo. Description nên là câu mô tả tĩnh, không chứa dữ liệu runtime:
+A meter description helps operators understand what quantity is being measured. The description should be a static sentence without runtime data:
 
 ~~~java
 Timer.builder("payment.authorization.duration")
-        .description("Thời gian xử lý yêu cầu ủy quyền thanh toán")
+        .description("Processing duration for payment authorization requests")
         .tag("payment.method", "card")
         .register(registry);
 ~~~
 
-Không tạo description từ URL, customer name, exception message hoặc request input. Description có thể được exporter công bố cùng metric metadata và được lưu trong backend.
+Do not build descriptions from URLs, customer names, exception messages, or request input. Descriptions can be published by exporters alongside metric metadata and stored in the backend.
 
-Tên metric và tag key cũng không nên chứa dữ liệu động. Dùng một tên ổn định cho một đại lượng và dùng tag có tập giá trị hữu hạn cho các dimension được phép.
+Metric names and tag keys should also not contain dynamic data. Use a stable name for a single quantity and use tags with bounded value sets for allowed dimensions.
 
-## Log fields, MDC và correlation ID
+## Log Fields, MDC, and Correlation IDs
 
-Logs thường phù hợp hơn metrics để lưu chi tiết theo từng sự kiện, nhưng logs cũng có thể chứa dữ liệu nhạy cảm và thường được lập chỉ mục.
+Logs are generally more suitable than metrics for storing per-event details, yet logs can also contain sensitive data and are commonly indexed.
 
-Một log event có cấu trúc có thể chứa:
+A structured log event can contain:
 
-- operation: payment.authorize
-- outcome: rejected
-- error.category: rejected
-- trace_id: mã liên kết với trace nếu chính sách cho phép
-- duration_ms: thời gian xử lý
+- `operation`: `payment.authorize`
+- `outcome`: `rejected`
+- `error.category`: `rejected`
+- `trace_id`: trace correlation ID if allowed by policy
+- `duration_ms`: processing time
 
-Không ghi nguyên request body, authorization header, cookie, token hoặc toàn bộ object nghiệp vụ. Nếu log cần một reference, dùng mã giả danh hoặc mã giao dịch đã được phê duyệt.
+Do not log raw request bodies, authorization headers, cookies, tokens, or full business objects. If logs need a reference, use a pseudonymized code or an approved transaction code.
 
-MDC thường lưu các giá trị theo thread. Khi dùng async executor, phải bảo đảm context propagation và cleanup đúng cách. Nếu không, correlation ID hoặc tenant của request trước có thể xuất hiện trong log của request sau.
+MDC typically stores values per thread. When using an async executor, ensure proper context propagation and cleanup. Otherwise, the correlation ID or tenant of a previous request can appear in the logs of a subsequent request.
 
-Correlation ID có cardinality cao nhưng có thể hữu ích trong log/trace. Nó không nên là metric tag. Không chuyển correlation ID sang baggage hoặc service khác nếu không có mục đích và chính sách rõ ràng.
+Correlation IDs have high cardinality but can be useful in logs/traces. They should not be metric tags. Do not forward correlation IDs into baggage or to other services without a clear purpose and policy.
 
-## Trace attributes và baggage
+## Trace Attributes and Baggage
 
-Trace span có thể mang high-cardinality attributes để điều tra một request cụ thể. Chỉ ghi những giá trị cần thiết:
+Trace spans can carry high-cardinality attributes for investigating a specific request. Record only the necessary values:
 
-- Dùng operation, destination type và outcome để phân tích chung.
-- Dùng reference đã giả danh nếu cần tìm một đối tượng cụ thể.
-- Tránh raw URL, query string, payload, SQL parameter và user input.
-- Không ghi password, token, cookie, private key hoặc credential.
+- Use operation, destination type, and outcome for general analysis.
+- Use a pseudonymized reference if you need to locate a specific entity.
+- Avoid raw URLs, query strings, payloads, SQL parameters, and user input.
+- Do not record passwords, tokens, cookies, private keys, or credentials.
 
-Baggage khác span attribute: baggage được thiết kế để truyền qua ranh giới service. Một key baggage có thể được đưa vào HTTP header hoặc message header và tiếp tục đi qua nhiều hệ thống. Vì vậy:
+Baggage differs from span attributes: baggage is designed to propagate across service boundaries. A baggage key can be placed in HTTP headers or message headers and continue traveling across multiple systems. Therefore:
 
-- Không đưa secret hoặc PII vào baggage.
-- Chỉ cho phép một danh sách key cụ thể.
-- Giới hạn kích thước và số lượng key/value.
-- Không copy toàn bộ request headers hoặc MDC sang baggage.
-- Xác minh downstream service có thực sự cần giá trị đó không.
+- Do not put secrets or PII into baggage.
+- Allow only a specific list of keys.
+- Limit key/value sizes and counts.
+- Do not copy all request headers or MDC into baggage.
+- Verify that downstream services actually need the value.
 
-Context Propagation trong một tiến trình không tự động đồng nghĩa với việc truyền baggage qua mạng. Micrometer Tracing propagator chịu trách nhiệm inject/extract trace context và baggage vào carrier. Hãy quản lý danh sách baggage fields ở cấu hình tracing riêng.
+Context propagation within a single process does not automatically mean propagating baggage over the network. The Micrometer Tracing propagator is responsible for injecting/extracting trace context and baggage into carriers. Manage the list of baggage fields in the dedicated tracing configuration.
 
-## Vì sao MeterFilter không thay thế phân loại dữ liệu?
+## Why MeterFilter Does Not Replace Data Classification
 
-MeterFilter có thể đổi tên meter, thêm hoặc loại tag, từ chối meter và giới hạn số giá trị tag. Ví dụ maximumAllowableTags giúp ngăn một meter tạo quá nhiều series.
+`MeterFilter` can rename meters, add or remove tags, deny meters, and limit the number of tag values. For example, `maximumAllowableTags` helps prevent a meter from creating too many series.
 
-Nhưng filter cardinality không phải data loss prevention:
+However, a cardinality filter is not data loss prevention:
 
-- Giá trị nhạy cảm có thể đã được ghi vào registry trước khi giới hạn được kích hoạt.
-- Một trong những giá trị đầu tiên được chấp nhận có thể chính là token hoặc email.
-- Filter không bảo vệ trace attributes, logs, baggage hoặc exporter khác.
-- Giới hạn số giá trị không làm giá trị đã được chấp nhận trở nên an toàn.
+- Sensitive values may already have been recorded in the registry before the limit is triggered.
+- One of the first accepted values could itself be a token or an email address.
+- Filters do not protect trace attributes, logs, baggage, or other exporters.
+- Limiting the number of values does not make the accepted values safe.
 
-Chuẩn hóa và loại dữ liệu ngay tại nguồn trước khi tạo meter. Dùng MeterFilter như lớp bảo vệ bổ sung cho cardinality và naming.
+Normalize and strip sensitive data right at the source before creating meters. Use `MeterFilter` as an additional guardrail for cardinality and naming.
 
-## Vì sao ObservationFilter không thay thế redaction tại nguồn?
+## Why ObservationFilter Does Not Replace Source Redaction
 
-ObservationFilter chạy khi Observation dừng, trước onStop. Handler có thể đã nhận dữ liệu ở onStart, onEvent hoặc onError. Vì vậy, filter xóa key ở cuối không đảm bảo dữ liệu chưa từng được ghi vào span, log hoặc counter.
+`ObservationFilter` runs when an Observation stops, before `onStop`. Handlers may already have received data during `onStart`, `onEvent`, or `onError`. Therefore, a filter removing a key at the end does not guarantee the data was never written to a span, log, or counter.
 
-Nếu dữ liệu không được phép xuất hiện trong telemetry:
+If data must not appear in telemetry:
 
-1. Không thêm dữ liệu đó vào Observation Context.
-2. Không đưa dữ liệu vào exception message nếu có thể tránh.
-3. Chuẩn hóa hoặc loại giá trị trước khi tạo KeyValue.
-4. Kiểm tra instrumentation và handler bên thứ ba.
-5. Dùng filter như lớp hậu xử lý cho những key hợp lệ cần được điều chỉnh.
+1. Do not add that data to the Observation Context.
+2. Do not put the data into exception messages if avoidable.
+3. Normalize or strip values before creating a `KeyValue`.
+4. Audit third-party instrumentation and handlers.
+5. Use filters as a post-processing layer for valid keys that need adjustment.
 
-Không dùng ObservationFilter để che giấu việc thu thập dữ liệu không cần thiết ở upstream.
+Do not rely on `ObservationFilter` to hide unnecessary data collection upstream.
 
-## Ví dụ: instrumentation thanh toán với dữ liệu đã phân loại
+## Example: Payment Instrumentation with Classified Data
 
-Ví dụ sau chỉ ghi method và outcome có tập giá trị hữu hạn. Exception được đánh dấu trên Observation để handler xử lý, nhưng raw message và payment reference không được thêm vào key-value:
+The following example records only bounded-set `method` and `outcome` values. Exceptions are marked on the Observation for handlers to process, while raw messages and payment references are not added to key-values:
 
 ~~~java
 public AuthorizationResult authorize(PaymentCommand command) {
@@ -382,18 +382,18 @@ public AuthorizationResult authorize(PaymentCommand command) {
     try {
         return observation.observe(() -> gateway.authorize(command));
     } catch (PaymentDeclinedException exception) {
-        // Category hữu hạn có thể được ghi ở metric riêng hoặc convention.
+        // A bounded category can be recorded in a separate metric or convention.
         rejectedPayments.increment();
         throw exception;
     }
 }
 ~~~
 
-Trong hệ thống thực tế, không đưa toàn bộ PaymentCommand vào Observation.Context. Nếu gateway exception có thể chứa credential hoặc provider payload, hãy làm sạch message trước khi handler/exporter ghi exception. Nếu cần phân loại outcome trên cùng Observation, hãy cập nhật low-cardinality value ở thời điểm phù hợp trước khi stop và xác minh handler đọc giá trị ở callback nào.
+In a real system, do not put the entire `PaymentCommand` into `Observation.Context`. If gateway exceptions can contain credentials or provider payloads, sanitize the message before handlers/exporters record the exception. If you need to classify the outcome on the same Observation, update the low-cardinality value at the appropriate time before stopping and verify which callback the handler reads the value in.
 
-## Kiểm thử dữ liệu được xuất
+## Testing Exported Data
 
-Unit test nên kiểm tra cả giá trị hợp lệ và input độc hại:
+Unit tests should check both valid values and malicious inputs:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -412,7 +412,7 @@ class TelemetryValuesTest {
 }
 ~~~
 
-Với Observation, có thể xác minh low-cardinality key-value được đưa vào Timer và high-cardinality value không trở thành metric tag:
+For Observation, you can verify that low-cardinality key-values are added to the Timer and high-cardinality values do not become metric tags:
 
 ~~~java
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -455,97 +455,97 @@ class ObservationDataClassificationTest {
 }
 ~~~
 
-Test này xác minh semantics cardinality của DefaultMeterObservationHandler. Nó không chứng minh high-cardinality value đã được redacted khỏi tracing. Muốn kiểm tra trace, cần test span exporter hoặc test ObservationHandler tương ứng và xác minh attribute thực tế được gửi đi.
+This test verifies the cardinality semantics of `DefaultMeterObservationHandler`. It does not prove that the high-cardinality value was redacted from tracing. To test traces, you need to test the span exporter or the corresponding `ObservationHandler` and verify the actual attributes sent out.
 
-### Kiểm thử log và exception redaction
+### Testing Log and Exception Redaction
 
-Thêm test cho các trường hợp:
+Add tests for these cases:
 
-- Authorization header và cookie không xuất hiện trong log event.
-- Exception message chứa email hoặc token được loại bỏ hoặc thay bằng thông điệp an toàn.
-- Stacktrace chỉ được xuất theo chính sách đã chọn.
-- Raw URL/query string không xuất hiện trong metric tag.
-- Baggage chỉ chứa key trong allow-list.
-- Không có user ID, request ID hoặc message ID trong metric labels.
+- Authorization headers and cookies do not appear in log events.
+- Exception messages containing emails or tokens are stripped or replaced with a safe message.
+- Stack traces are only emitted according to the chosen policy.
+- Raw URLs/query strings do not appear in metric tags.
+- Baggage contains only keys on the allow-list.
+- No user ID, request ID, or message ID appears in metric labels.
 
-Đừng chỉ kiểm tra object trước exporter. Kiểm tra payload cuối cùng sau khi handler, processor và exporter đã biến đổi dữ liệu.
+Do not only inspect objects before the exporter. Inspect the final payload after handlers, processors, and exporters have transformed the data.
 
-## Quy trình phân loại dữ liệu trước khi phát hành
+## Pre-Release Data Classification Process
 
-Với mỗi meter hoặc Observation mới:
+For every new meter or Observation:
 
-1. Liệt kê key, nguồn dữ liệu và ví dụ giá trị thực tế.
-2. Xác định mục đích vận hành của từng key.
-3. Phân loại độ nhạy cảm theo chính sách tổ chức.
-4. Ước lượng cardinality và số tổ hợp tag.
-5. Chọn tín hiệu phù hợp: metrics, traces, logs hoặc không thu thập.
-6. Chuẩn hóa giá trị thành enum hoặc nhóm hữu hạn khi có thể.
-7. Xác định dữ liệu nào phải redaction tại nguồn.
-8. Kiểm tra convention, handler, filter và exporter.
-9. Kiểm thử payload cuối cùng với dữ liệu giả lập chứa secret/PII.
-10. Xác minh quyền truy cập, retention và quy trình xóa dữ liệu ở backend.
+1. List the keys, data sources, and realistic example values.
+2. Identify the operational purpose of each key.
+3. Classify sensitivity according to organizational policy.
+4. Estimate cardinality and the number of tag combinations.
+5. Choose the appropriate signal: metrics, traces, logs, or do not collect.
+6. Normalize values into an enum or bounded group whenever possible.
+7. Identify which data must be redacted at the source.
+8. Inspect conventions, handlers, filters, and exporters.
+9. Test the final payload with synthetic data containing secrets/PII.
+10. Verify backend access controls, retention, and data deletion processes.
 
-Một bảng data contract nhỏ có thể giúp review:
+A small data contract table can help with reviews:
 
-| Key | Nguồn | Phân loại | Cardinality | Signal | Quy tắc |
+| Key | Source | Classification | Cardinality | Signal | Rule |
 |---|---|---|---|---|---|
-| payment.method | Request enum | Internal | Thấp | Metrics, traces | Allow-list |
-| payment.outcome | Kết quả xử lý | Internal | Thấp | Metrics, traces | Enum cố định |
-| payment.reference | Hệ thống thanh toán | Confidential | Cao | Không mặc định | Chỉ pseudonymous trace khi được duyệt |
-| exception.type | Runtime exception | Internal | Thấp/hữu hạn | Logs, traces | Chuẩn hóa wrapper |
-| exception.message | Exception | Có thể confidential | Không ổn định | Không mặc định | Redact hoặc bỏ |
-| authorization | HTTP header | Restricted | Cao | Không thu thập | Loại tại nguồn |
+| payment.method | Request enum | Internal | Low | Metrics, traces | Allow-list |
+| payment.outcome | Processing result | Internal | Low | Metrics, traces | Fixed enum |
+| payment.reference | Payment system | Confidential | High | None by default | Pseudonymous trace only when approved |
+| exception.type | Runtime exception | Internal | Low/bounded | Logs, traces | Normalize wrapper |
+| exception.message | Exception | Potentially confidential | Unstable | None by default | Redact or omit |
+| authorization | HTTP header | Restricted | High | Do not collect | Strip at source |
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-**Đánh đồng high cardinality với dữ liệu an toàn.** High-cardinality key-value vẫn có thể được ghi vào trace và lộ PII hoặc bí mật.
+**Equating high cardinality with safe data.** High-cardinality key-values can still be recorded in traces and expose PII or secrets.
 
-**Dùng user ID làm metric tag.** Mỗi người dùng có thể tạo một time series. Dùng aggregate metrics và trace/log có kiểm soát khi cần điều tra.
+**Using user ID as a metric tag.** Each user can create a time series. Use aggregate metrics and controlled traces/logs when investigation is needed.
 
-**Ghi raw URL hoặc query string.** Route có thể chứa ID, token hoặc thông tin tìm kiếm. Dùng route template.
+**Recording raw URLs or query strings.** Routes can contain IDs, tokens, or search queries. Use route templates.
 
-**Đưa exception message vào tag.** Message vừa có cardinality không giới hạn vừa có thể chứa dữ liệu nhạy cảm.
+**Putting exception messages into tags.** Messages have both unbounded cardinality and potential sensitive data.
 
-**Cho rằng exception type luôn an toàn.** Class name thường ít nhạy cảm hơn message, nhưng vẫn cần chuẩn hóa nếu có class động hoặc tên nội bộ không nên công bố.
+**Assuming exception types are always safe.** Class names are usually less sensitive than messages, but still need normalization if there are dynamic classes or internal names that should not be exposed.
 
-**Đưa payload vào Observation.Context.** Handler có thể đọc và xuất Context. Chỉ lưu metadata tối thiểu.
+**Putting payloads into `Observation.Context`.** Handlers can read and export the Context. Store only minimal metadata.
 
-**Dựa vào ObservationFilter để xóa secret.** Filter chạy ở stop; handler có thể đã tiêu thụ dữ liệu trước đó.
+**Relying on `ObservationFilter` to delete secrets.** Filters run at stop; handlers may have consumed the data earlier.
 
-**Dùng MeterFilter như cơ chế bảo mật.** Giới hạn cardinality không loại bỏ PII hoặc secret đã được chấp nhận.
+**Using `MeterFilter` as a security mechanism.** Cardinality limits do not remove PII or secrets that were already accepted.
 
-**Copy toàn bộ MDC hoặc headers sang baggage.** Baggage có thể truyền sang nhiều service và tạo thêm nơi lưu trữ dữ liệu.
+**Copying the entire MDC or headers into baggage.** Baggage can propagate to many services and create additional data storage locations.
 
-**Cho rằng logs luôn an toàn hơn traces.** Logs thường được lập chỉ mục và có thể được chia sẻ rộng. Cả hai đều cần kiểm soát truy cập và retention.
+**Assuming logs are always safer than traces.** Logs are typically indexed and can be widely shared. Both require access control and retention policies.
 
-**Chỉ test meter trong registry.** Dữ liệu có thể được thêm ở tracing handler hoặc exporter. Cần kiểm tra payload cuối cùng của từng signal.
+**Only testing meters in the registry.** Data can be added in tracing handlers or exporters. Inspect the final payload of each signal.
 
-## Checklist triển khai
+## Implementation Checklist
 
-1. Có danh sách key và data contract cho mỗi Observation.
-2. Phân loại độ nhạy cảm riêng với cardinality.
-3. Không đưa secret/restricted data vào bất kỳ signal nào.
-4. Chỉ dùng low-cardinality values có tập hữu hạn cho metric tags.
-5. Chỉ dùng high-cardinality trace attributes khi có mục đích và phê duyệt.
-6. Dùng route template thay raw URL.
-7. Chuẩn hóa error category và mã lỗi.
-8. Rà soát exception.message và exception.stacktrace.
-9. Giữ meter description tĩnh, không chứa dữ liệu runtime.
-10. Không lưu object nghiệp vụ đầy đủ trong Observation.Context.
-11. Giới hạn baggage keys, kích thước và phạm vi propagation.
-12. Redact tại nguồn; không dựa vào filter chạy muộn.
-13. Kiểm tra metrics, traces, logs và baggage sau exporter.
-14. Xác minh access control, retention và quy trình xóa dữ liệu.
+1. Have a key list and data contract for each Observation.
+2. Classify sensitivity separately from cardinality.
+3. Do not put secret/restricted data into any signal.
+4. Use only bounded-set low-cardinality values for metric tags.
+5. Use high-cardinality trace attributes only with clear purpose and approval.
+6. Use route templates instead of raw URLs.
+7. Normalize error categories and error codes.
+8. Review `exception.message` and `exception.stacktrace`.
+9. Keep meter descriptions static, without runtime data.
+10. Do not store full business objects in `Observation.Context`.
+11. Limit baggage keys, sizes, and propagation scope.
+12. Redact at the source; do not rely on late-running filters.
+13. Inspect metrics, traces, logs, and baggage after the exporter.
+14. Verify access control, retention, and data deletion workflows.
 
-## Kết luận
+## Conclusion
 
-Phân loại dữ liệu trong Micrometer cần xem xét cả cardinality lẫn độ nhạy cảm. DefaultMeterObservationHandler dùng low-cardinality key-values làm meter tags; tracing integration có thể xuất low và high-cardinality values vào span theo cấu hình. High cardinality không làm dữ liệu trở nên an toàn. Hãy chuẩn hóa tag tại nguồn, dùng error category hữu hạn, kiểm soát exception message và stacktrace, coi Observation.Context và baggage là dữ liệu có thể được xuất, đồng thời không dựa vào MeterFilter hoặc ObservationFilter để thay thế redaction. Kiểm thử payload cuối cùng của metrics, traces và logs giúp bảo đảm instrumentation vừa hữu ích cho vận hành vừa tuân thủ chính sách dữ liệu.
+Data classification in Micrometer requires evaluating both cardinality and sensitivity. `DefaultMeterObservationHandler` uses low-cardinality key-values as meter tags; tracing integrations can export both low- and high-cardinality values into spans depending on configuration. High cardinality does not make data safe. Normalize tags at the source, use bounded error categories, control exception messages and stack traces, treat `Observation.Context` and baggage as potentially exported data, and do not rely on `MeterFilter` or `ObservationFilter` as substitutes for redaction. Testing the final payloads of metrics, traces, and logs ensures instrumentation remains both operationally useful and compliant with data policies.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Framework - Observability Support](https://docs.spring.io/spring-framework/reference/integration/observability.html): Observation Context, conventions và low/high-cardinality KeyValues.
-- [Spring Boot - Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): cách Spring Boot dùng Micrometer Observation và phân phối low/high-cardinality tags.
-- [Micrometer - Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html): handler lifecycle, meter tags và giới hạn cardinality.
-- [OpenTelemetry - Exception Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/exceptions/exceptions-spans/): exception type, message, stacktrace và cảnh báo message có thể chứa dữ liệu nhạy cảm.
-- [OpenTelemetry - Semantic Conventions](https://opentelemetry.io/docs/specs/otel/semantic-conventions/): quy ước attributes và key names cho telemetry.
-- [OpenTelemetry - How to Write Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/how-to-write-conventions/): ghi rõ khi attribute có thể chứa PII hoặc dữ liệu nhạy cảm.
+- [Spring Framework - Observability Support](https://docs.spring.io/spring-framework/reference/integration/observability.html): Observation Context, conventions, and low/high-cardinality KeyValues.
+- [Spring Boot - Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): how Spring Boot uses Micrometer Observation and distributes low/high-cardinality tags.
+- [Micrometer - Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html): handler lifecycle, meter tags, and cardinality limits.
+- [OpenTelemetry - Exception Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/exceptions/exceptions-spans/): exception type, message, stack trace, and warnings that messages may contain sensitive data.
+- [OpenTelemetry - Semantic Conventions](https://opentelemetry.io/docs/specs/otel/semantic-conventions/): attribute and key naming conventions for telemetry.
+- [OpenTelemetry - How to Write Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/how-to-write-conventions/): explicitly notes when attributes may contain PII or sensitive data.

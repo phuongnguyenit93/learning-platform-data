@@ -1,12 +1,12 @@
-# Phân biệt endpoint, giao thức và xác thực của từng đường gửi
+# Distinguishing Endpoint, Protocol, and Authentication per Delivery Path
 
-Một cấu hình telemetry có thể có đúng hostname nhưng sai protocol, đúng protocol nhưng sai đường dẫn, hoặc gửi credentials của chặng cuối cho receiver nội bộ không dùng loại credentials đó. Khi đó việc đổi API key liên tục sẽ không giải quyết được lỗi thực sự.
+A telemetry configuration can have the right hostname but the wrong protocol, the right protocol but the wrong path, or send final-hop credentials to an internal receiver that does not use that credential type. In those cases, rotating the API key repeatedly will not fix the underlying failure.
 
-Bài học này hướng dẫn đọc từng đường gửi vào Datadog theo bốn thông tin: ai gửi tới ai, endpoint nào, protocol nào và xác thực ở đâu. Các ví dụ tập trung vào traces, metrics và logs của OpenTelemetry; tên service, URL nội bộ và placeholder là minh họa.
+This lesson walks through reading each delivery path into Datadog using four facts: who sends to whom, which endpoint, which protocol, and where authentication happens. Examples focus on OpenTelemetry traces, metrics, and logs; service names, internal URLs, and placeholders are illustrative.
 
-## 1. Mô tả mỗi chặng bằng một hợp đồng kết nối
+## 1. Describe each hop with a connection contract
 
-Không ghi chung “endpoint Datadog” cho mọi địa chỉ. Với mỗi chặng, ghi:
+Do not write a generic "Datadog endpoint" for every address. For each hop, record:
 
 ```text
 Sender:
@@ -14,181 +14,181 @@ Receiver:
 Signal:
 Protocol/encoding:
 Scheme, host, port, path:
-Credentials/identity cần dùng:
-Nguồn cấu hình có hiệu lực:
-Bằng chứng gửi/nhận thành công:
+Required credentials/identity:
+Source of effective configuration:
+Evidence of successful send/receive:
 ```
 
-Ví dụ:
+Example:
 
 ```text
-Sender: OTel SDK trong orders-api
-Receiver: OTLP HTTP receiver của Agent cùng host
+Sender: OTel SDK in orders-api
+Receiver: OTLP HTTP receiver of same-host Agent
 Signal: traces
 Protocol: http/protobuf
 Base endpoint: http://127.0.0.1:4318
-Credentials của chặng: theo receiver local đã thiết kế
-Credentials gửi Datadog: do Agent quản lý ở chặng tiếp theo
+Hop credentials: per designed local receiver
+Datadog credentials: managed by Agent on the next hop
 ```
 
-Hợp đồng này giúp tách lỗi ứng dụng không tới receiver khỏi lỗi receiver không tới backend. Với một Collector gateway, có thể có ba hoặc nhiều chặng; phải đọc từng chặng riêng.
+This contract separates an app failing to reach a receiver from a receiver failing to reach the backend. With a Collector gateway, there may be three or more hops; each hop must be read individually.
 
-## 2. Bản đồ các đường gửi thường gặp
+## 2. Map of common delivery paths
 
-| Đường gửi | Receiver trực tiếp | Protocol điển hình | Nơi đặt xác thực backend Datadog |
+| Delivery path | Direct receiver | Typical protocol | Where Datadog backend auth lives |
 | --- | --- | --- | --- |
-| Datadog SDK theo mô hình Agent truyền thống | Datadog trace Agent | Protocol SDK/Agent tương ứng, thường qua HTTP hoặc socket được hỗ trợ | Agent |
-| Upstream OTel SDK tới Agent OTLP endpoint | OTLP receiver của Agent | OTLP/gRPC hoặc OTLP/HTTP được hỗ trợ | Agent |
-| OTel SDK tới Collector nội bộ | OTLP receiver của Collector | OTLP theo receiver đã bật | Collector/exporter hoặc tầng cuối được thiết kế |
-| Collector dùng Datadog Exporter | Datadog intake do component xử lý | Protocol do Datadog Exporter triển khai | Cấu hình Datadog Exporter |
-| SDK/Collector dùng OTLP HTTP tới Datadog | Datadog OTLP intake của site/signal | OTLP HTTP theo endpoint hỗ trợ | Sender của chặng trực tiếp tới intake |
+| Datadog SDK via traditional Agent model | Datadog trace Agent | Corresponding SDK/Agent protocol, typically HTTP or supported socket | Agent |
+| Upstream OTel SDK to Agent OTLP endpoint | Agent OTLP receiver | Supported OTLP/gRPC or OTLP/HTTP | Agent |
+| OTel SDK to internal Collector | Collector OTLP receiver | OTLP per enabled receiver | Collector/exporter or designed final tier |
+| Collector using Datadog Exporter | Datadog intake handled by component | Protocol implemented by Datadog Exporter | Datadog Exporter config |
+| SDK/Collector using OTLP HTTP to Datadog | Site/signal Datadog OTLP intake | OTLP HTTP per supported endpoint | Sender on the direct-to-intake hop |
 
-Bảng không có nghĩa mọi biến thể đều có cùng feature support hoặc deployment requirements. Một SDK có thể hỗ trợ OTel API mà chưa export OTLP theo cấu hình đang chạy. Một receiver có thể nghe traces/metrics nhưng chưa bật logs.
+This table does not imply every variant shares identical feature support or deployment requirements. An SDK may support the OTel API without exporting OTLP under its running configuration. A receiver may listen for traces/metrics without logs enabled.
 
-Đầu tiên xác định receiver thật sự, sau đó mới chọn tên biến môi trường. Không dùng một biến quen thuộc của Datadog tracer để thay cho cấu hình upstream OTel exporter.
+First identify the actual receiver, then choose environment variable names. Do not substitute a familiar Datadog tracer variable for upstream OTel exporter configuration.
 
-## 3. Đường Datadog SDK tới trace Agent không phải OTLP mặc định
+## 3. Datadog SDK to trace Agent is not OTLP by default
 
-Trong mô hình Datadog Java tracer truyền thống, một endpoint như:
+In the traditional Datadog Java tracer model, an endpoint like:
 
 ```text
 DD_TRACE_AGENT_URL=http://127.0.0.1:8126
 ```
 
-chỉ nơi tracer gửi tới trace Agent theo khả năng của SDK. Nó không tuyên bố 8126 là OTLP HTTP receiver.
+specifies where the tracer sends to the trace Agent per the SDK's native capability. It does not declare port 8126 to be an OTLP HTTP receiver.
 
-Trong khi đó, upstream OTel exporter có thể cần:
+Meanwhile, an upstream OTel exporter may require:
 
 ```text
 OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
 OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
 ```
 
-Hai cấu hình này không hoán đổi cho nhau chỉ vì đều chứa URL HTTP. Payload và endpoint receiver khác nhau.
+These two configurations are not interchangeable merely because both contain HTTP URLs. Payloads and receiver endpoints differ.
 
-Datadog Agent có OTLP endpoint riêng, phải bật theo protocol và signal. Đường Agent OTLP còn có yêu cầu topology, bao gồm Agent trên host tạo dữ liệu theo mô hình hỗ trợ. Không dùng Agent trên host bất kỳ làm OTLP gateway chỉ bằng cách đổi URL. [Tài liệu Datadog Agent OTLP Endpoint](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest_in_the_agent/).
+The Datadog Agent has a separate OTLP endpoint that must be enabled per protocol and signal. The Agent OTLP path also carries topology requirements, including running the Agent on the host generating data in the supported model. Do not use an Agent on an arbitrary host as an OTLP gateway just by changing a URL. [Datadog Agent OTLP Endpoint documentation](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest_in_the_agent/).
 
-Nếu SDK hỗ trợ Unix domain socket hoặc transport khác, URI/path của socket cũng thuộc hợp đồng protocol riêng. Một socket tồn tại không làm mọi client có thể gửi mọi loại payload qua nó.
+If an SDK supports Unix domain sockets or another transport, the socket URI/path also belongs to its own protocol contract. A socket existing does not allow every client to send arbitrary payload types over it.
 
-## 4. Endpoint gồm nhiều phần có ý nghĩa độc lập
+## 4. An endpoint consists of independently meaningful parts
 
-Ví dụ:
+Example:
 
 ```text
 https://otel-gateway.internal.example:8443/v1/traces
 ```
 
-| Thành phần | Ví dụ | Điều cần kiểm tra |
+| Part | Example | What to check |
 | --- | --- | --- |
-| Scheme | `https` | TLS có được bật ở receiver/terminating proxy không? |
-| Host | `otel-gateway.internal.example` | DNS từ nơi sender chạy có resolve đúng không? |
-| Port | `8443` | Listener thật sự ở port nào? |
-| Path | `/v1/traces` | Proxy/receiver có nhận đúng signal path không? |
-| Protocol/encoding | OTLP HTTP Protobuf | Sender và receiver có cùng cách giải mã không? |
+| Scheme | `https` | Is TLS enabled at the receiver/terminating proxy? |
+| Host | `otel-gateway.internal.example` | Does DNS resolve accurately from where the sender runs? |
+| Port | `8443` | Which port is the listener actually bound to? |
+| Path | `/v1/traces` | Do proxy/receiver accept the right signal path? |
+| Protocol/encoding | OTLP HTTP Protobuf | Do sender and receiver use the same decoding? |
 
-Cổng không tự xác định protocol. Một tổ chức có thể terminate HTTPS ở 443 rồi proxy vào receiver; một lab có thể dùng 4318 trực tiếp. Phải đọc cấu hình thực tế.
+Port alone does not determine protocol. An organization may terminate HTTPS on 443 and proxy to a receiver; a lab may use 4318 directly. Read the actual configuration.
 
-Hostname của giao diện Datadog, API quản lý và telemetry intake cũng không được mặc định là cùng endpoint. Địa chỉ mở dashboard trong trình duyệt không phải nơi exporter gửi spans.
+Hostnames for the Datadog UI, management API, and telemetry intake must also not be assumed to share the same endpoint. The address you open in a browser for dashboards is not where exporters send spans.
 
-Với site Datadog, lấy intake URL đúng từ tài liệu/site configuration. Không tự dựng một hostname bằng cách đổi vài phần của URL quen thuộc rồi dùng cùng credentials để thử.
+For Datadog sites, obtain the right intake URL from site configuration/documentation. Do not construct a hostname by tweaking parts of a familiar URL and testing with the same credentials.
 
-## 5. OTLP/gRPC và OTLP/HTTP có cách định tuyến khác nhau
+## 5. OTLP/gRPC and OTLP/HTTP route differently
 
-| Điểm | OTLP/gRPC | OTLP/HTTP |
+| Aspect | OTLP/gRPC | OTLP/HTTP |
 | --- | --- | --- |
-| Cách gọi | gRPC service/method theo OTLP | HTTP request tới đường signal |
-| Cổng thường gặp nội bộ | 4317 | 4318 |
-| Đường `/v1/traces` | Không dùng theo cách HTTP signal path | Thường là đường traces |
-| Encoding | Protobuf trong gRPC | Protobuf hoặc JSON theo support |
-| Cấu hình phải khớp | gRPC exporter và receiver | HTTP exporter, path, content type/encoding |
+| Invocation | gRPC service/method per OTLP | HTTP request to signal path |
+| Common internal port | 4317 | 4318 |
+| `/v1/traces` path | Not used as an HTTP signal path | Typically the traces path |
+| Encoding | Protobuf over gRPC | Protobuf or JSON per support |
+| Must match in config | gRPC exporter and receiver | HTTP exporter, path, content type/encoding |
 
-Đặt `http://` trong một gRPC target không có nghĩa exporter đã thành OTLP HTTP. Scheme thể hiện cách kết nối theo implementation; protocol vẫn là một cấu hình cần xác định rõ.
+Putting `http://` in a gRPC target does not turn the exporter into OTLP HTTP. Scheme indicates transport connection behavior per implementation; protocol remains an explicit configuration setting.
 
-Với receiver chỉ hỗ trợ HTTP/protobuf, đổi exporter thành HTTP/JSON có thể vẫn lỗi dù port và path giữ nguyên. Support protocol phải được kiểm tra ở cả SDK/exporter và receiver của signal cụ thể.
+Against a receiver supporting only HTTP/protobuf, switching the exporter to HTTP/JSON can still fail even with the same port and path. Protocol support must be verified at both the SDK/exporter and the per-signal receiver.
 
-Đặc tả OTLP exporter phân biệt protocol, endpoint và tùy chọn TLS/headers. Khi SDK có mặc định khác nhau, khai protocol tường minh giúp lần thử có thể tái lập. [Đặc tả OTLP Exporter](https://opentelemetry.io/docs/specs/otel/protocol/exporter/).
+The OTLP exporter specification separates protocol, endpoint, and TLS/headers options. When SDK defaults differ, declaring protocol explicitly keeps tests reproducible. [OTLP Exporter specification](https://opentelemetry.io/docs/specs/otel/protocol/exporter/).
 
-## 6. Base endpoint và signal-specific endpoint
+## 6. Base endpoint and signal-specific endpoint
 
-Với exporter tuân thủ OTLP/HTTP configuration:
+For exporters following OTLP/HTTP configuration:
 
 ```text
 OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
 ```
 
-là base URL để dựng các đường theo signal. Còn:
+is a base URL for building per-signal paths. Whereas:
 
 ```text
 OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://127.0.0.1:4318/v1/traces
 ```
 
-là URL cụ thể của traces được dùng theo quy tắc signal-specific.
+is a traces-specific URL used per signal-specific rules.
 
-Ví dụ ánh xạ:
+Example mapping:
 
-| Signal | URL cuối khi dùng base local ở trên |
+| Signal | Final URL when using the local base above |
 | --- | --- |
 | Traces | `http://127.0.0.1:4318/v1/traces` |
 | Metrics | `http://127.0.0.1:4318/v1/metrics` |
 | Logs | `http://127.0.0.1:4318/v1/logs` |
 
-Không chép `/v1/traces` vào base URL cho mọi signal rồi kỳ vọng exporter biết ý định. Cũng không đặt trace-specific URL chỉ tới root nếu implementation sử dụng nó nguyên dạng.
+Do not copy `/v1/traces` into the base URL for all signals and expect the exporter to infer your intent. Nor should you set a trace-specific URL to just the root if the implementation uses it verbatim.
 
-Signal-specific configuration có thể ghi đè base/general configuration. Khi thay endpoint, kiểm tra còn biến traces/metrics/logs cũ ở deployment, service wrapper hoặc runtime config không. Một signal có thể tiếp tục gửi đích cũ trong khi hai signal còn lại đã đổi.
+Signal-specific configuration can override base/general configuration. When changing endpoints, check whether old traces/metrics/logs variables remain in deployments, service wrappers, or runtime configs. One signal might keep sending to the old target while the other two switched.
 
-SDK tự khởi tạo bằng code không nhất thiết đọc mọi env var. Xác nhận cơ chế cấu hình của exporter đang được dùng. [Tài liệu OTLP Exporter Configuration](https://opentelemetry.io/docs/languages/sdk-configuration/otlp-exporter/).
+SDKs initialized in code do not necessarily read every env var. Verify the configuration mechanism of the exporter in use. [OTLP Exporter Configuration documentation](https://opentelemetry.io/docs/languages/sdk-configuration/otlp-exporter/).
 
-## 7. Ứng dụng tới Agent local: xác thực Datadog ở chặng nào?
+## 7. App to local Agent: at which hop is Datadog authentication?
 
-Trong mô hình local Agent thông thường:
+In the typical local Agent model:
 
 ```text
-Ứng dụng
-  gửi telemetry tới receiver local đã cấu hình
+Application
+  sends telemetry to configured local receiver
        ↓
 Agent
-  dùng API key/site của Agent để gửi backend
+  uses Agent's API key/site to send to backend
        ↓
 Datadog
 ```
 
-Ứng dụng không cần nhét API key Datadog vào header của mọi request local chỉ để Agent chuyển dữ liệu. Receiver local phải được giới hạn theo topology và cách bảo vệ đã chọn, thay vì coi “không có Datadog API key ở app” là lý do mở cổng tự do.
+The application does not need to inject the Datadog API key into every local request header just for the Agent to forward data. The local receiver should be restricted according to the chosen topology and protections, rather than treating "no Datadog API key in the app" as a reason to leave ports wide open.
 
-Ví dụ phân tách cấu hình:
+Example config separation:
 
 ```text
-Ứng dụng:
+Application:
   OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
   OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
 
 Agent:
-  OTLP HTTP receiver đang bật ở 127.0.0.1:4318
-  Datadog API key lấy từ nguồn secret được quản lý
-  Datadog site đúng với tài khoản
+  OTLP HTTP receiver enabled at 127.0.0.1:4318
+  Datadog API key pulled from managed secret source
+  Datadog site matching account
 ```
 
-Đây là hợp đồng local của ví dụ, không phải cam kết rằng mọi receiver/proxy nội bộ đều không xác thực. Nếu tổ chức đặt proxy/auth ở trước receiver, ứng dụng phải đáp ứng cơ chế đó; credentials của proxy vẫn khác credentials gửi tới Datadog.
+This is the example's local contract, not a guarantee that every internal receiver/proxy is unauthenticated. If the organization places a proxy/auth layer in front of the receiver, the app must satisfy that mechanism; proxy credentials remain distinct from Datadog credentials.
 
-## 8. Ứng dụng tới Collector: xác thực theo receiver được thiết kế
+## 8. App to Collector: authenticate per the designed receiver
 
-OTLP không quy định rằng mọi Collector đều tự yêu cầu API key Datadog. Collector có thể nhận từ nguồn nội bộ, dùng TLS/mTLS hoặc authentication extension theo cấu hình.
+OTLP does not mandate that every Collector automatically requires a Datadog API key. A Collector can ingest from internal sources, using TLS/mTLS or an authentication extension as configured.
 
-Phân biệt:
+Distinguish:
 
-| Cơ chế | Chứng minh điều gì? |
+| Mechanism | What does it prove? |
 | --- | --- |
-| TLS server certificate | Client kiểm tra danh tính server và mã hóa đường truyền theo trust config |
-| mTLS | Hai bên kiểm tra certificate của nhau theo cấu hình |
-| Token/OIDC hoặc authenticator khác | Receiver xác thực sender theo cơ chế được bật |
-| Datadog API key ở exporter cuối | Intake Datadog xác thực chặng gửi backend |
+| TLS server certificate | Client verifies server identity and encrypts transit per trust config |
+| mTLS | Both sides verify each other's certificates per config |
+| Token/OIDC or other authenticator | Receiver authenticates sender per enabled mechanism |
+| Datadog API key on final exporter | Datadog intake authenticates the backend-delivery hop |
 
-Authentication extension của Collector cần có trong distribution, được khai báo, bật trong service và được receiver/exporter tham chiếu đúng. Khai một extension nhưng không gắn vào chặng cần bảo vệ chưa làm nó có hiệu lực. [Tài liệu Collector Authentication và TLS](https://opentelemetry.io/docs/collector/configuration/#authentication).
+A Collector authentication extension must exist in the distribution, be declared, enabled in service, and referenced properly by the receiver/exporter. Declaring an extension without attaching it to the hop being protected does not activate it. [Collector Authentication and TLS documentation](https://opentelemetry.io/docs/collector/configuration/#authentication).
 
-Không gửi API key Datadog tới một Collector chỉ vì nó là nơi nhận OTLP. Nếu receiver đang kiểm tra bearer token của tổ chức, key Datadog không thay thế được token đó. Ngược lại, token nội bộ hợp lệ không tự làm exporter cuối được Datadog chấp nhận.
+Do not send the Datadog API key to a Collector just because it receives OTLP. If the receiver validates an organizational bearer token, a Datadog key will not satisfy that check. Conversely, a valid internal token does not automatically get the final exporter accepted by Datadog.
 
-## 9. Collector tới Datadog bằng Datadog Exporter
+## 9. Collector to Datadog via Datadog Exporter
 
-Một Collector distribution có Datadog Exporter có thể cấu hình credentials/site tại component đó:
+A Collector distribution containing the Datadog Exporter can configure credentials/site on that component:
 
 ```yaml
 exporters:
@@ -198,168 +198,168 @@ exporters:
       key: ${env:DD_API_KEY}
 ```
 
-Đây là phần cấu hình component minh họa, chưa phải một pipeline hoàn chỉnh. Exporter phải có trong binary và được tham chiếu trong `service.pipelines`. Giá trị secret đến từ nguồn triển khai, không ghi literal key vào ví dụ.
+This is an illustrative component snippet, not a complete pipeline. The exporter must exist in the binary and be referenced in `service.pipelines`. Secret values come from the deployment source; never write literal keys into examples.
 
-Datadog Exporter xử lý protocol/intake tương ứng của nó. Không tự gán một OTLP `/v1/traces` URL vào field `api.site`; site là định danh khu vực được component hiểu, không phải một signal endpoint tùy ý.
+The Datadog Exporter handles its corresponding protocol/intake. Do not assign an OTLP `/v1/traces` URL into `api.site`; site is a regional identifier understood by the component, not an arbitrary signal endpoint.
 
-Datadog vẫn hỗ trợ Datadog Exporter/Connector, đồng thời có hướng dẫn mới cho pipeline dùng OTLP HTTP exporter. Chọn cấu hình đúng với component thực tế, không trộn schema của hai exporter. [Tài liệu Configure the Datadog Exporter and Connector](https://docs.datadoghq.com/opentelemetry/setup/collector_exporter/datadog_exporter/).
+Datadog still supports the Datadog Exporter/Connector while also offering newer guidance for pipelines using the OTLP HTTP exporter. Match config to the actual component rather than mixing schemas of two exporters. [Configure the Datadog Exporter and Connector documentation](https://docs.datadoghq.com/opentelemetry/setup/collector_exporter/datadog_exporter/).
 
-Nếu app gửi OTLP vào Collector nhưng Collector dùng Datadog Exporter ra ngoài, hai chặng dùng hai hợp đồng riêng. App không cần biết URL intake nội bộ mà Datadog Exporter sử dụng.
+If an app sends OTLP to the Collector while the Collector uses the Datadog Exporter outbound, the two hops use two separate contracts. The app does not need to know the internal intake URL used by the Datadog Exporter.
 
-## 10. Gửi OTLP HTTP trực tiếp tới Datadog
+## 10. Sending OTLP HTTP directly to Datadog
 
-Đường này có thể là SDK gửi trực tiếp hoặc Collector dùng OTLP HTTP exporter tới Datadog intake. Lấy endpoint theo site, signal và loại nguồn, vì managed platforms hoặc serverless có hướng dẫn riêng.
+This path can be an SDK sending directly or a Collector using an OTLP HTTP exporter to Datadog intake. Retrieve endpoints by site, signal, and source type, as managed platforms or serverless have separate guidance.
 
-Cấu hình logic cho traces:
+Logical configuration for traces:
 
 ```text
 Protocol: http/protobuf
-Trace endpoint: <URL_OTLP_TRACES_DUNG_SITE_TU_TAI_LIEU>
-Header xác thực: dd-api-key=<secret được cấp cho chặng này>
+Trace endpoint: <SITE_APPROPRIATE_OTLP_TRACES_URL_FROM_DOCS>
+Auth header: dd-api-key=<secret supplied for this hop>
 ```
 
-Ví dụ env dạng template, cần thay URL và cấp secret qua cơ chế triển khai:
+Template env example, needing URL substitution and secret injection via deployment mechanism:
 
 ```text
 OTEL_EXPORTER_OTLP_TRACES_PROTOCOL=http/protobuf
-OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=<URL_OTLP_TRACES_DUNG_SITE>
+OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=<SITE_APPROPRIATE_OTLP_TRACES_URL>
 OTEL_EXPORTER_OTLP_TRACES_HEADERS=dd-api-key=<DATADOG_API_KEY>
 ```
 
-Các placeholder không phải giá trị có thể chạy nguyên. Không chép secret thật vào source, URL hoặc log chẩn đoán.
+Placeholders cannot be run verbatim. Never copy real secrets into source, URLs, or diagnostic logs.
 
-Datadog OTLP traces intake yêu cầu exporter HTTP và headers phù hợp; trace metrics cũng có điều kiện cấu hình riêng, không được mặc định suy từ authentication thành công. [Tài liệu OTLP Traces Intake](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest/traces/).
+Datadog OTLP traces intake requires an HTTP exporter and appropriate headers; trace metrics also have separate configuration prerequisites and must not be inferred from successful authentication alone. [OTLP Traces Intake documentation](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest/traces/).
 
-Đường trực tiếp không tự thay thế metadata enrichment, xử lý/routing và các tính năng mà Agent/Collector đang cung cấp. Kiểm tra lý do chọn đường đó cùng compatibility trước khi chuyển một workload đang vận hành.
+The direct path does not automatically replace metadata enrichment, processing/routing, and features provided by an Agent/Collector. Review the rationale for choosing that path alongside compatibility before migrating a running workload.
 
-## 11. Từng signal có thể có yêu cầu khác ngoài xác thực
+## 11. Each signal may have requirements beyond authentication
 
-| Signal | Path HTTP thường gặp của OTLP intake | Điều khác cần kiểm tra |
+| Signal | Common OTLP intake HTTP path | Other checks required |
 | --- | --- | --- |
-| Traces | `/v1/traces` | Span mapping, sampling và nguồn trace metrics |
-| Metrics | `/v1/metrics` | Temporality, kiểu metric và unit |
-| Logs | `/v1/logs` | Record body, parsing, index/retention |
+| Traces | `/v1/traces` | Span mapping, sampling, and trace metrics source |
+| Metrics | `/v1/metrics` | Temporality, metric type, and unit |
+| Logs | `/v1/logs` | Record body, parsing, indexing/retention |
 
-Một API key đúng chỉ xác nhận được một phần của yêu cầu. Payload vẫn có thể bị từ chối do signal, schema, kích thước hoặc semantics không được hỗ trợ.
+A valid API key only satisfies part of the requirements. Payloads can still be rejected for unsupported signals, schemas, sizes, or semantics.
 
-Ví dụ direct OTLP metrics intake của Datadog hiện yêu cầu delta metrics; gửi cumulative không trở nên hợp lệ chỉ vì authentication đã qua. Đây là yêu cầu của đường intake cụ thể, không được áp máy móc cho mọi OTLP receiver nội bộ hoặc mọi pipeline Agent/Collector. [Tài liệu OTLP Metrics Intake](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest/metrics/).
+For instance, Datadog's direct OTLP metrics intake currently requires delta metrics; sending cumulative does not become valid just because authentication passed. This is a requirement of that specific intake path, not something to apply blindly to every internal OTLP receiver or every Agent/Collector pipeline. [OTLP Metrics Intake documentation](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest/metrics/).
 
-Logs cũng có xử lý body và mapping riêng. Thấy trace thành công không đủ để bật cùng cấu hình cho logs mà không kiểm tra record source, exporter và đường lưu. [Tài liệu OTLP Logs Intake](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest/logs/).
+Logs also have dedicated body handling and mapping. Seeing traces succeed is not enough to apply the exact same config for logs without verifying record source, exporter, and storage path. [OTLP Logs Intake documentation](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest/logs/).
 
-## 12. Khi chia signal ra nhiều đích, tách headers có chủ ý
+## 12. When splitting signals to multiple destinations, separate headers deliberately
 
-Ví dụ kiến trúc:
+Example architecture:
 
 ```text
-Traces → Collector nội bộ
+Traces → internal Collector
 Metrics → Datadog direct OTLP intake
-Logs → Agent local
+Logs → local Agent
 ```
 
-Một header chung chứa Datadog API key có thể bị gửi tới cả đích nội bộ ngoài nhu cầu nếu SDK áp dụng global headers cho mọi signal. Ngược lại, một trace-specific header cũ có thể làm traces không dùng credentials vừa đổi ở mức chung.
+A shared header containing the Datadog API key can accidentally be sent to internal destinations if the SDK applies global headers to all signals. Conversely, an old trace-specific header can stop traces from picking up newly updated global credentials.
 
-Trước khi cấu hình, ghi bảng:
+Before configuring, fill out a table:
 
-| Signal | Endpoint | Protocol | Headers/auth riêng | Nơi giữ secret |
+| Signal | Endpoint | Protocol | Specific headers/auth | Where secret is kept |
 | --- | --- | --- | --- | --- |
-| Traces | Collector đã chọn | Theo receiver | Token/mTLS nếu được thiết kế | Nguồn cấu hình app |
-| Metrics | Intake đúng site | Theo intake | Header Datadog tương ứng | Nguồn secret cho exporter |
-| Logs | Agent local | Theo receiver | Theo hợp đồng local | Agent giữ backend key |
+| Traces | Selected Collector | Per receiver | Token/mTLS if designed | App config source |
+| Metrics | Site intake | Per intake | Matching Datadog header | Secret source for exporter |
+| Logs | Local Agent | Per receiver | Per local contract | Agent holds backend key |
 
-Đọc quy tắc override của SDK, không giả định headers luôn được merge theo ý muốn. Khi thay đổi đường gửi, loại bỏ cấu hình không còn dùng tại nguồn triển khai; không chỉ sửa một biến ở terminal thử rồi coi manifest/service đã sạch.
+Read the SDK's override rules rather than assuming headers merge as desired. When changing delivery paths, remove unused config from deployment sources; do not merely tweak one variable in a test shell and consider manifests/services clean.
 
-Không in toàn bộ environment hoặc request headers để chứng minh key được cấp. Kiểm tra sự có mặt/nguồn secret bằng công cụ quản lý phù hợp và dùng lỗi xác thực đã được làm sạch khi báo cáo.
+Never print the entire environment or request headers to prove a key is populated. Verify secret presence/source with proper management tools and sanitize auth errors when reporting.
 
-## 13. TLS, credentials và khả năng truy cập là ba lớp khác nhau
+## 13. TLS, credentials, and reachability are three distinct layers
 
-Một kết nối có thể:
+A connection can progress through:
 
 ```text
-Resolve DNS thành công
+DNS resolution succeeds
     ↓
-Kết nối TCP thành công
+TCP connection succeeds
     ↓
-TLS handshake thành công
+TLS handshake succeeds
     ↓
-Authentication/authorization được chấp nhận
+Authentication/authorization accepted
     ↓
-Payload được giải mã và xử lý
+Payload decoded and processed
     ↓
-Dữ liệu được lưu/tìm theo pipeline backend
+Data stored/searchable per backend pipeline
 ```
 
-Đạt một lớp không chứng minh các lớp sau. Server certificate hợp lệ không thay API key; API key đúng không sửa lỗi trust chain; mở port không sửa protocol hoặc signal path.
+Passing one layer does not prove subsequent layers. A valid server certificate does not substitute for an API key; a valid API key does not fix a trust chain error; an open port does not fix protocol or signal path.
 
-Nếu certificate không hợp lệ, kiểm tra hostname, trust store, CA và proxy TLS trong môi trường thực tế. Tắt certificate verification có thể làm phép thử trông qua được nhưng không giải quyết hợp đồng danh tính server.
+If a certificate is invalid, check hostname, trust store, CA, and TLS proxies in the actual environment. Disabling certificate verification may let a test pass temporarily, yet fails to enforce the server identity contract.
 
-Với proxy, phân biệt credentials của proxy với credentials intake. HTTP 407, 401 và 403 từ các lớp khác nhau cần được nhận diện nguồn phản hồi. Một proxy trả trang HTML cho exporter có thể gây lỗi giải mã dù hostname cấu hình trông đúng.
+With proxies, distinguish proxy credentials from intake credentials. HTTP 407, 401, and 403 from different layers require identifying which component responded. A proxy returning an HTML error page to an exporter can trigger decode errors even when the configured hostname looks right.
 
-Các biến proxy/no-proxy và cách exporter đọc chúng phụ thuộc implementation. Kiểm tra từ process/container gửi dữ liệu, không chỉ thử bằng browser hoặc terminal có môi trường khác.
+Proxy/no-proxy variables and how exporters read them depend on the implementation. Test from the process/container sending data, not only from a browser or terminal with a different environment.
 
-## 14. Địa chỉ nhìn từ container hoặc Kubernetes
+## 14. Addresses viewed from containers or Kubernetes
 
-`localhost` là loopback trong network namespace của sender. Nó không mặc định là node, container Agent hoặc Collector khác.
+`localhost` is loopback inside the sender's network namespace. It is not automatically the node, Agent container, or another Collector.
 
-Ví dụ:
+Examples:
 
-| Sender/receiver | Địa chỉ cần giải thích |
+| Sender/receiver | Address requiring explanation |
 | --- | --- |
-| App và receiver cùng namespace phù hợp | Loopback có thể đúng |
-| Hai container cùng mạng riêng | DNS/container service có thể resolve và tới được |
-| App pod tới Node Agent | Endpoint của Agent cùng node theo mô hình hỗ trợ |
-| App tới Collector gateway | Service/DNS cùng TLS/auth thiết kế cho gateway |
-| Collector tới Datadog | Intake đúng site và egress từ Collector |
+| App and receiver in compatible shared namespace | Loopback may be valid |
+| Two containers on a shared private network | Container DNS/service can resolve and connect |
+| App pod to Node Agent | Same-node Agent endpoint per supported model |
+| App to Collector gateway | Service/DNS plus TLS/auth designed for gateway |
+| Collector to Datadog | Site-appropriate intake and Collector egress |
 
-Không thay hostname backend vào `DD_AGENT_HOST` rồi coi upstream OTel exporter đã được cấu hình. Không đặt API key trên container app nếu component gửi backend thực tế là Collector mà Collector chưa nhận secret.
+Do not put a backend hostname into `DD_AGENT_HOST` and consider an upstream OTel exporter configured. Do not place the API key on the app container if the component actually sending to the backend is a Collector lacking that secret.
 
-Vẽ đường mạng từng chặng trước khi đổi firewall hoặc credentials. Nếu receiver chỉ bind loopback trong container A, container B sẽ không truy cập được qua DNS A chỉ bằng việc biết đúng port.
+Map the network path hop by hop before modifying firewalls or credentials. If the receiver only binds loopback inside container A, container B will not reach it via DNS A simply by knowing the right port.
 
-## 15. Chẩn đoán theo lỗi và tầng
+## 15. Diagnostics by error and layer
 
-| Biểu hiện | Nhóm nguyên nhân cần kiểm tra |
+| Symptom | Cause group to inspect |
 | --- | --- |
 | DNS lookup failure | Hostname, DNS scope, network namespace |
-| Connection refused | Không có listener, sai bind/port hoặc process |
-| Timeout | Network route/policy, proxy, overload hoặc đích không tới được |
-| TLS handshake/certificate error | Scheme, hostname, CA/trust và proxy TLS |
-| HTTP 404 | Path, reverse proxy route, sai endpoint/receiver |
-| HTTP 415 hoặc decode error | Content type/encoding/protocol không khớp |
-| gRPC UNIMPLEMENTED | Sai service/receiver hoặc gRPC tới đích không cung cấp phương thức cần dùng |
-| HTTP 401/403 hoặc gRPC authentication error | Credentials/quyền/site hoặc lớp proxy/auth phía trước |
-| HTTP 413 | Payload quá lớn, cần xem batch/limit của intake |
-| HTTP 429 | Giới hạn/rate/khả năng tiếp nhận và retry policy |
-| Thành công nhưng dữ liệu thiếu | Partial success, mapping, filtering, sampling, retention hoặc query scope |
+| Connection refused | No listener, wrong bind/port, or process down |
+| Timeout | Network route/policy, proxy, overload, or unreachable target |
+| TLS handshake/certificate error | Scheme, hostname, CA/trust, and TLS proxy |
+| HTTP 404 | Path, reverse proxy route, wrong endpoint/receiver |
+| HTTP 415 or decode error | Content type/encoding/protocol mismatch |
+| gRPC UNIMPLEMENTED | Wrong service/receiver or gRPC hitting target lacking needed method |
+| HTTP 401/403 or gRPC auth error | Credentials/permissions/site or upstream proxy/auth layer |
+| HTTP 413 | Oversized payload, check intake batch/limits |
+| HTTP 429 | Rate/ingestion limits and retry policy |
+| Success yet data missing | Partial success, mapping, filtering, sampling, retention, or query scope |
 
-Không đổi key để chữa 404 hoặc 415. Không retry vô hạn lỗi cấu hình/xác thực chỉ để chờ nó tự hết. Khoanh đúng tầng và lấy thông tin đã làm sạch: endpoint không chứa secret, protocol, status, sender/receiver version cùng timestamp.
+Do not rotate keys to cure 404 or 415. Do not infinitely retry configuration/authentication errors hoping they resolve themselves. Isolate the exact layer and gather sanitized details: endpoint without secrets, protocol, status, sender/receiver versions, and timestamp.
 
-OTLP response cũng có thể biểu diễn partial success. Một response thành công ở transport không tự bảo đảm mọi record đã được chấp nhận và có thể tìm ngay. Đọc thông tin rejected records hoặc thông điệp liên quan nếu exporter cung cấp.
+OTLP responses can also report partial success. A transport-level success response does not guarantee all records were accepted and became searchable immediately. Inspect rejected record counts or messages if the exporter surfaces them.
 
-## 16. Một kế hoạch kiểm chứng có thể tái lập
+## 16. A reproducible verification plan
 
-Dùng môi trường lab hoặc phạm vi được chọn, tạo telemetry giả có danh tính riêng và thời điểm rõ:
+Use a lab environment or chosen scope, emitting synthetic telemetry with distinct identity and clear timestamps:
 
-1. Chốt một signal và một đường gửi.
-2. Ghi hợp đồng endpoint/protocol/auth của từng chặng.
-3. Xác nhận receiver và exporter config hiệu lực.
-4. Tạo một request/measurement/log event hợp lệ bằng SDK được hỗ trợ.
-5. Đối chiếu diagnostics phía gửi và phía nhận trong cùng cửa sổ.
-6. Tìm dữ liệu cuối theo service/env/version, kiểm tra nội dung và metadata.
-7. Mở rộng từng signal, kiểm tra override và không tạo đường gửi trùng.
+1. Lock down one signal and one delivery path.
+2. Document the endpoint/protocol/auth contract for each hop.
+3. Verify effective receiver and exporter configs.
+4. Emit a valid request/measurement/log event via the supported SDK.
+5. Compare sender-side and receiver-side diagnostics in the same window.
+6. Search final data by service/env/version, inspecting content and metadata.
+7. Expand one signal at a time, checking overrides and avoiding duplicate delivery paths.
 
-Có thể dùng các ca lỗi có kiểm soát để học:
+Controlled failure cases can be used for learning:
 
-| Ca lab | Kỳ vọng học được |
+| Lab case | Expected takeaway |
 | --- | --- |
-| HTTP exporter trỏ gRPC port | Nhận diện protocol mismatch |
-| Trace-specific URL thiếu signal path | Phân biệt base và exact endpoint |
-| Collector receiver yêu cầu token nhưng client thiếu | Xác thực chặng nội bộ khác backend |
-| Exporter cuối thiếu secret Datadog | Lỗi backend auth dù receiver đã nhận |
+| HTTP exporter pointing to gRPC port | Recognize protocol mismatch |
+| Trace-specific URL missing signal path | Distinguish base vs. exact endpoint |
+| Collector receiver requires token but client lacks it | Internal hop auth differs from backend |
+| Final exporter lacks Datadog secret | Backend auth fails even when receiver ingested |
 
-Không dùng `curl GET /` làm bằng chứng exporter gửi OTLP hợp lệ. Một lệnh kiểm tra listener không có payload đúng chỉ đo một phần đường đi. Tương tự, không tạo log chứa key để kiểm tra correlation.
+Do not use `curl GET /` as proof an exporter sends valid OTLP. A listener check without a valid payload only tests part of the path. Likewise, never emit logs containing keys to test correlation.
 
-## 17. Mẫu ghi cấu hình theo chặng
+## 17. Per-hop configuration documentation template
 
-Mẫu phân tích, không phải schema API hoặc cấu hình Collector:
+Analytical template, not an API schema or Collector config:
 
 ```yaml
 hop:
@@ -377,25 +377,25 @@ hop:
     backend_search: pending-verification
 ```
 
-Nếu có Collector, tạo bản ghi khác cho chặng Collector → backend. Nếu có mTLS hoặc token, ghi tham chiếu secret/certificate và owner, không ghi material bí mật.
+If a Collector is present, create another record for the Collector → backend hop. If mTLS or tokens are used, record secret/certificate references and owners without recording secret material.
 
-Mẫu này giúp review thay đổi endpoint mà không vô tình gộp thêm thay đổi protocol hoặc credentials. Nó cũng chỉ rõ phần nào đã được chứng minh, phần nào mới là ý định cấu hình.
+This template helps review endpoint changes without accidentally bundling protocol or credential changes. It also clarifies what is already proven versus merely intended configuration.
 
-## 18. Các nhầm lẫn thường gặp và bài thực hành
+## 18. Common misconceptions and hands-on exercise
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| Mọi URL HTTP đều nhận cùng telemetry | Payload/protocol/path phải khớp receiver |
-| 8126 là OTLP mặc định | Agent OTLP có receiver riêng theo cấu hình |
-| Có OTel API nghĩa đang dùng OTLP | API và transport là hai lựa chọn |
-| API key phải đặt ở mọi ứng dụng | Nó nằm ở component gửi backend theo đường đã chọn |
-| Token Collector thay được key Datadog | Hai cơ chế cho hai chặng khác nhau |
-| HTTPS nghĩa đã đủ xác thực ingest | TLS và intake credentials có trách nhiệm khác |
-| Site là một signal URL | Component `site` và endpoint cụ thể có semantics khác |
-| Đổi base endpoint đổi được mọi signal | Signal-specific override có thể còn hiệu lực |
-| Thành công ở receiver nghĩa backend đã index đủ | Còn forwarding, mapping, partial success và retention |
-| Đổi gRPC sang HTTP chỉ cần đổi cổng | Cần đổi protocol/encoding/path phù hợp |
+| Every HTTP URL accepts the same telemetry | Payload/protocol/path must match the receiver |
+| 8126 is default OTLP | Agent OTLP has its own configured receiver |
+| Having OTel API means using OTLP | API and transport are two separate choices |
+| API key must be placed on every app | It belongs on the backend-sending component per chosen path |
+| Collector token replaces Datadog key | Two mechanisms for two different hops |
+| HTTPS means ingest authentication is handled | TLS and intake credentials carry different responsibilities |
+| Site is a signal URL | Component `site` and specific endpoints have different semantics |
+| Changing base endpoint changes every signal | Signal-specific overrides may still be active |
+| Success at receiver means backend indexed everything | Forwarding, mapping, partial success, and retention still apply |
+| Switching gRPC to HTTP only needs a port change | Protocol/encoding/path must change accordingly |
 
-Bài thực hành: chọn một service thử và viết hợp đồng cho hai đường, chẳng hạn app → Agent → Datadog và app → Collector → Datadog. Chỉ triển khai đường phù hợp môi trường, dùng dữ liệu giả để kiểm chứng một signal trước. Sau đó giải thích nơi đặt credentials, base URL khác signal URL thế nào, và cách phân loại một lỗi mạng, một lỗi protocol cùng một lỗi xác thực.
+Hands-on exercise: pick a test service and write contracts for two paths, such as app → Agent → Datadog and app → Collector → Datadog. Deploy only the path suited to the environment, using synthetic data to verify one signal first. Then explain where credentials live, how a base URL differs from a signal URL, and how to classify a network error, a protocol error, and an authentication error.
 
-Hoàn thành bài khi có thể chỉ rõ receiver của từng chặng, cấu hình nào quyết định endpoint/protocol, ai sở hữu credentials và bằng chứng nào xác nhận dữ liệu đã đi qua toàn bộ đường gửi.
+The exercise is complete when you can point to each hop's receiver, which config sets endpoint/protocol, who owns credentials, and what evidence confirms data traversed the entire delivery path.

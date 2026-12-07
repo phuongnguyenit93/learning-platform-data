@@ -1,125 +1,125 @@
-# Import tài nguyên có sẵn và xử lý configuration drift
+# Importing Existing Resources and Handling Configuration Drift
 
-Một monitor đã được tạo trên UI, dashboard đang có người dùng và SLO đang tham chiếu monitor đó. Đưa chúng vào Terraform không nên bắt đầu bằng việc tạo các đối tượng mới cùng tên. Cần tiếp nhận đúng đối tượng, giữ định danh và xác định cấu hình nào sẽ được quản lý từ đây.
+A monitor was created in the UI, a dashboard already has active users, and an SLO references that monitor. Bringing them into Terraform should not start by creating brand-new objects with the same names. You need to adopt the exact objects, preserve their identifiers, and decide which configuration will be managed from here on.
 
-Sau khi import, công việc chưa kết thúc. Nếu HCL khác cấu hình đang chạy, lần apply tiếp theo có thể sửa query, đổi ngưỡng hoặc thay một danh sách processors. Xử lý configuration drift vì vậy bao gồm hiểu sự khác biệt, tìm nguồn thay đổi và quyết định cách đồng bộ có chủ đích.
+After importing, the work is not finished. If HCL differs from what is running, the next apply can edit queries, change thresholds, or replace a list of processors. Handling configuration drift therefore includes understanding differences, tracing the source of changes, and deciding how to synchronize intentionally.
 
-Bài dùng monitor giả lập của `checkout-api` trong `lab`. Các ID, query và lệnh đều là minh họa cho môi trường thử; không được chạy trên tài nguyên thật chỉ vì chúng xuất hiện trong bài.
+This lesson uses a mock monitor for `checkout-api` in `lab`. IDs, queries, and commands are illustrative for a test environment; never run them against live resources simply because they appear in the text.
 
-## 1. Nhìn rõ ba đối tượng đang được so sánh
+## 1. See Clearly the Three Objects Being Compared
 
-| Đối tượng | Nội dung | Vai trò trong quản lý |
+| Object | Contents | Role in management |
 | --- | --- | --- |
-| Cấu hình Terraform | HCL mô tả trạng thái mong muốn | Quyết định những thuộc tính cần được quản lý |
-| Terraform state | Ánh xạ resource address với đối tượng từ xa và trạng thái được lưu | Giúp Terraform biết đang làm việc với đối tượng nào |
-| Đối tượng tại Datadog | Monitor/dashboard/SLO/log configuration thực tế | Cấu hình có hiệu lực ở nền tảng |
+| Terraform configuration | HCL describing desired state | Determines which attributes should be managed |
+| Terraform state | Maps resource addresses to remote objects and stored state | Tells Terraform which object it is working with |
+| Object in Datadog | Actual monitor/dashboard/SLO/log configuration | Effective configuration on the platform |
 
-Import thiết lập liên hệ giữa tài nguyên đã tồn tại và resource address được quản lý. Nó không tự giải thích lý do của mọi thuộc tính hay quyết định những thay đổi sau đó nên được chấp nhận.
+Import establishes the link between an existing resource and a managed resource address. It does not by itself explain the rationale for every attribute or decide that subsequent changes should be accepted.
 
-Terraform hỗ trợ tiếp nhận tài nguyên có sẵn vào workspace; quy trình import cần định danh phù hợp và địa chỉ đích trong state. [Import resources overview](https://developer.hashicorp.com/terraform/language/import).
+Terraform supports adopting existing resources into a workspace; the import flow requires an appropriate identifier and destination address in state. [Import resources overview](https://developer.hashicorp.com/terraform/language/import).
 
 ```mermaid
 flowchart LR
-    A["Đối tượng Datadog đã có ID"] -->|"Import"| B["Resource address trong state"]
-    C["Cấu hình HCL mong muốn"] --> D["Plan: đọc hiện trạng và so sánh"]
+    A["Datadog object with existing ID"] -->|"Import"| B["Resource address in state"]
+    C["Desired HCL config"] --> D["Plan: read live state and compare"]
     B --> D
     A --> D
-    D --> E["Quyết định xử lý khác biệt"]
-    E --> F["Cấu hình và hành vi được xác minh"]
+    D --> E["Decide how to handle differences"]
+    E --> F["Configuration and behavior verified"]
 ```
 
-### Import thành công chưa có nghĩa cấu hình đã khớp
+### A Successful Import Does Not Mean Configuration Matches
 
-Giả sử monitor đang có ngưỡng 10%, nhưng resource HCL viết ngưỡng 5%. Import có thể gắn đúng ID vào state, còn normal plan tiếp theo sẽ cho thấy thay đổi theo cấu hình mong muốn. Nếu apply mà chưa đọc plan, thao tác tiếp nhận đã bị trộn với một thay đổi chức năng.
+Suppose a live monitor has a 10% threshold, while the HCL resource specifies 5%. Importing can attach the right ID into state, and the next normal plan will show a change toward the desired config. If applied without reading the plan, adoption gets mixed together with a functional change.
 
-Mục tiêu của lần tiếp nhận đầu nên được ghi rõ: chỉ đưa tài nguyên hiện có vào quản lý, hay đồng thời sửa một phần cấu hình. Với tài nguyên quan trọng, tách hai mục tiêu giúp người kiểm tra hiểu từng tác động.
+The goal of the initial adoption should be stated clearly: either solely bring the existing resource under management, or simultaneously alter part of the configuration. For critical resources, separating the two goals helps reviewers understand each impact.
 
-## 2. Kiểm kê trước khi đụng vào state
+## 2. Inventory Before Touching State
 
-### 2.1. Xác nhận nơi quản lý
+### 2.1. Confirm Where It Is Managed
 
-Cần xác nhận đúng repository/root module, backend, workspace, organization/site và provider configuration. Resource address giống nhau trong hai state khác nhau không có nghĩa chúng quản lý cùng một organization.
+Verify the right repository/root module, backend, workspace, organization/site, and provider configuration. Identical resource addresses in two different states do not mean they manage the same organization.
 
-Ghi một hồ sơ tiếp nhận không chứa secret:
+Write a secret-free adoption record:
 
 ```text
-Tài nguyên: monitor tỷ lệ lỗi checkout trong lab
-Datadog organization/site: đã xác nhận
-Định danh từ xa: monitor ID lấy từ đối tượng thực
-Địa chỉ Terraform dự kiến: datadog_monitor.checkout_errors
-Backend/workspace: nơi sẽ chịu trách nhiệm quản lý
-Provider/Terraform version: phiên bản đã chọn và kiểm nghiệm
-Owner hiện tại và owner sau chuyển giao:
-Các consumer phụ thuộc: SLO, dashboard, composite monitor hoặc runbook
-Nguồn ghi khác: UI, API script, job hoặc workspace khác
-Mục tiêu lần tiếp nhận: giữ hành vi hiện tại hay có thay đổi được mô tả riêng
+Resource: checkout error rate monitor in lab
+Datadog organization/site: confirmed
+Remote identifier: monitor ID taken from real object
+Intended Terraform address: datadog_monitor.checkout_errors
+Backend/workspace: where management responsibility will reside
+Provider/Terraform version: selected and tested versions
+Current owner and post-handover owner:
+Dependent consumers: SLOs, dashboards, composite monitors, or runbooks
+Other write sources: UI, API scripts, jobs, or other workspaces
+Goal of this adoption: preserve current behavior or apply separately documented changes
 ```
 
-Không import một đối tượng đang được state khác quản lý mà chưa chuyển giao ownership. Hai nguồn quản lý có thể liên tục ghi đè cùng một đối tượng dù mỗi nguồn đều báo thao tác thành công.
+Never import an object already managed by another state without handing over ownership. Two management sources can continuously overwrite the same object even as each reports success.
 
-### 2.2. Đọc cấu hình và các consumer
+### 2.2. Read Configuration and Consumers
 
-Đọc query, ngưỡng, grouping, missing-data behavior và thông báo của monitor. Với dashboard, đọc widget/variables; với SLO, xác nhận loại SLI và nguồn; với log configuration, đọc filters, processors và các danh sách thứ tự liên quan.
+Read the monitor's query, thresholds, grouping, missing-data behavior, and notifications. For dashboards, read widgets/variables; for SLOs, confirm SLI type and source; for log configurations, read filters, processors, and relevant ordering lists.
 
-Giữ ID trong hồ sơ. Cùng tên không đủ để phân biệt monitor được clone hoặc dashboard đã tạo lại. Kiểm tra các consumer đang tham chiếu ID trước khi xem một thao tác replace là thay đổi vô hại.
+Keep the ID in the record. Identical names are not enough to distinguish cloned monitors or recreated dashboards. Check consumers referencing the ID before treating a replace action as harmless.
 
-### 2.3. Bảo vệ state và artifacts
+### 2.3. Protect State and Artifacts
 
-State và plan có thể chứa thông tin tài nguyên, metadata hoặc giá trị nhạy cảm. Đánh dấu một giá trị `sensitive` không đồng nghĩa mọi bản lưu state/plan không còn chứa nó. Áp dụng quyền truy cập và cơ chế lưu phù hợp thay vì đưa artifacts vào nơi chia sẻ rộng. [Manage sensitive data in Terraform](https://developer.hashicorp.com/terraform/language/manage-sensitive-data).
+State and plans can contain resource details, metadata, or sensitive values. Marking a value `sensitive` does not remove it from saved state/plan files. Apply access controls and storage policies rather than putting artifacts in widely shared locations. [Manage sensitive data in Terraform](https://developer.hashicorp.com/terraform/language/manage-sensitive-data).
 
-Các lệnh đọc state hoặc JSON plan cũng có thể xuất nhiều nội dung. Chỉ chia sẻ phần diff cần điều tra, đã kiểm tra dữ liệu, cùng resource ID và phiên bản định nghĩa.
+Commands that inspect state or JSON plans can also output extensive data. Share only the diff needed for investigation, properly scrubbed, along with resource IDs and definition versions.
 
-## 3. Chọn đúng import ID và resource address
+## 3. Pick the Exact Import ID and Resource Address
 
-Import ID do provider/resource quy định. Không dùng chung một quy tắc cho mọi tài nguyên Datadog.
+Import IDs are defined by the provider/resource. Do not apply a single rule across all Datadog resources.
 
-| Resource | Loại định danh cần đối chiếu | Điều dễ nhầm |
+| Resource | Identifier type to check | Common pitfall |
 | --- | --- | --- |
-| `datadog_monitor` | Monitor ID | Tên monitor không phải ID |
-| `datadog_dashboard` | Dashboard ID dạng chuỗi | Copy tiêu đề hoặc toàn bộ URL vào chỗ ID |
-| `datadog_service_level_objective` | SLO string ID | Lấy ID của monitor nguồn thay cho ID SLO |
-| `datadog_logs_index` | Index name theo import format của resource | Suy từ format của monitor sang index |
+| `datadog_monitor` | Monitor ID | Monitor name is not the ID |
+| `datadog_dashboard` | String dashboard ID | Copying title or full URL as ID |
+| `datadog_service_level_objective` | String SLO ID | Taking source monitor ID instead of SLO ID |
+| `datadog_logs_index` | Index name per resource import format | Guessing monitor format applies to indexes |
 
-Kiểm tra mục Import của tài liệu đúng phiên bản: [Monitor](https://github.com/DataDog/terraform-provider-datadog/blob/master/docs/resources/monitor.md), [Dashboard](https://github.com/DataDog/terraform-provider-datadog/blob/master/docs/resources/dashboard.md), [Service Level Objective](https://github.com/DataDog/terraform-provider-datadog/blob/master/docs/resources/service_level_objective.md), [Logs Index](https://github.com/DataDog/terraform-provider-datadog/blob/master/docs/resources/logs_index.md).
+Check the Import section of docs matching your version: [Monitor](https://github.com/DataDog/terraform-provider-datadog/blob/master/docs/resources/monitor.md), [Dashboard](https://github.com/DataDog/terraform-provider-datadog/blob/master/docs/resources/dashboard.md), [Service Level Objective](https://github.com/DataDog/terraform-provider-datadog/blob/master/docs/resources/service_level_objective.md), [Logs Index](https://github.com/DataDog/terraform-provider-datadog/blob/master/docs/resources/logs_index.md).
 
-### 3.1. Địa chỉ đích phải khớp cấu trúc cấu hình
+### 3.1. Target Address Must Match Configuration Structure
 
-Ví dụ root resource:
+Root resource example:
 
 ```text
 datadog_monitor.checkout_errors
 ```
 
-Nếu resource nằm trong module hoặc dùng `for_each`, địa chỉ phải có module path/instance key tương ứng. Ví dụ về hình thức địa chỉ:
+If the resource sits inside a module or uses `for_each`, the address must include the corresponding module path/instance key. Address format example:
 
 ```text
 module.checkout.datadog_monitor.errors["lab"]
 ```
 
-Địa chỉ chỉ hợp lệ khi cấu trúc module/resource/key đó thực sự tồn tại. Với lệnh CLI, dấu ngoặc và dấu nháy còn phải được truyền nguyên vẹn theo shell đang dùng. Import block giúp biểu diễn địa chỉ trong HCL rõ hơn; nó không thay việc xác nhận đúng instance.
+An address is valid only when that exact module/resource/key structure exists. For CLI commands, brackets and quotes must also be passed intact according to the shell in use. Import blocks express addresses more clearly in HCL; they do not substitute for confirming the exact instance.
 
-### 3.2. Xác minh đã được quản lý hay chưa
+### 3.2. Verify Whether It Is Already Managed
 
-Trong workspace đúng, các lệnh kiểm tra state có thể gồm:
+In the right workspace, state inspection commands can include:
 
 ```text
 terraform state list
 terraform state show datadog_monitor.checkout_errors
 ```
 
-Không suy từ việc địa chỉ chưa có trong state này rằng đối tượng chưa được ai quản lý. Đối chiếu inventory và owner của các pipeline/repository liên quan trước khi tạo liên hệ mới.
+Do not infer from an address being absent in this state that the object is unmanaged everywhere. Cross-check inventories and owners of related pipelines/repositories before creating a new link.
 
-## 4. Quy trình import bằng cấu hình có thể xem trước
+## 4. Import Workflow with Reviewable Configuration
 
-### 4.1. Chuẩn bị resource dựa trên hiện trạng
+### 4.1. Prepare the Resource Based on Current State
 
-Resource dưới đây chỉ minh họa một monitor lab có cấu hình đã được giả định biết rõ. Khi tiếp nhận tài nguyên khác, phải giữ đầy đủ các thuộc tính cần quản lý từ cấu hình hiện tại, không lấy giá trị mẫu ghi đè tài nguyên.
+The resource below only illustrates a lab monitor whose configuration is assumed known. When adopting other resources, preserve all managed attributes from the live configuration rather than overwriting them with sample values.
 
 ```hcl
 resource "datadog_monitor" "checkout_errors" {
   name    = "[lab] checkout error rate"
   type    = "query alert"
-  message = "Lab: kiểm tra tỷ lệ lỗi checkout-api."
+  message = "Lab: check checkout-api error rate."
 
   query = "avg(last_5m):avg:checkout.error_rate{service:checkout-api,env:lab} > 0.05"
 
@@ -131,9 +131,9 @@ resource "datadog_monitor" "checkout_errors" {
 }
 ```
 
-Metric trong ví dụ có giá trị 0–1, nên `0.05` tương ứng 5%. Một monitor thật có thể dùng đơn vị và query hoàn toàn khác. Các field khác như routing, evaluation hoặc missing-data cần được đối chiếu riêng khi viết cấu hình tiếp nhận.
+The metric in this example ranges from 0–1, so `0.05` corresponds to 5%. A real monitor may use completely different units and queries. Other fields such as routing, evaluation, or missing-data must be reconciled individually when writing adoption configuration.
 
-### 4.2. Khai báo ánh xạ import
+### 4.2. Declare the Import Mapping
 
 ```hcl
 import {
@@ -142,11 +142,11 @@ import {
 }
 ```
 
-ID trên là ví dụ. Thay bằng ID đã xác nhận thuộc đúng organization và monitor lab cần tiếp nhận. Destination resource cần khớp địa chỉ `to`. [Import resources overview](https://developer.hashicorp.com/terraform/language/import).
+The ID above is an example. Replace it with the confirmed ID belonging to the target organization and lab monitor to adopt. The destination resource must match the `to` address. [Import resources overview](https://developer.hashicorp.com/terraform/language/import).
 
-### 4.3. Đọc plan trước khi áp dụng import
+### 4.3. Inspect the Plan Before Applying Import
 
-Trong dự án đã có provider, backend và credential đúng:
+In a project with the right provider, backend, and credentials:
 
 ```text
 terraform init
@@ -154,97 +154,97 @@ terraform validate
 terraform plan -out=import.tfplan
 ```
 
-Kiểm tra plan có import đúng một đối tượng dự kiến không và có kèm update, create, destroy hoặc replace nào không. Mục tiêu giữ hiện trạng phải được đánh giá theo toàn bộ plan, không chỉ dòng “to import”.
+Verify that the plan imports exactly the one intended object and check whether any update, create, destroy, or replace actions accompany it. The goal of preserving current state must be evaluated across the entire plan, not just the "to import" line.
 
-Nếu plan đề xuất đổi message, query hoặc xóa tags ngoài ý muốn, sửa HCL cho khớp hiện trạng hoặc mô tả thay đổi đó thành công việc riêng. Đừng apply rồi hứa sẽ sửa lại sau khi đã biết nó làm khác hành vi đang vận hành.
+If the plan proposes altering messages, queries, or dropping tags unintentionally, fix HCL to match current state or document that change as a separate task. Do not apply while promising to fix it later once you already see it alters live behavior.
 
-Khi quy trình cho phép áp dụng plan đã kiểm tra trong môi trường thử:
+When workflow permits applying the reviewed plan in a test environment:
 
 ```text
 terraform apply import.tfplan
 ```
 
-Lệnh này áp dụng nội dung plan, vì vậy có thể bao gồm các thay đổi tài nguyên khác nếu chúng nằm trong plan. Không coi mọi apply có import block là thao tác chỉ ghi state.
+This command applies the plan contents, so it can include other resource changes if they are in the plan. Never assume every apply with an import block is a state-only operation.
 
-### 4.4. Đọc lại sau import
+### 4.4. Read Back After Import
 
-Xác nhận resource address ánh xạ đúng ID. Chạy normal plan và kiểm tra các khác biệt còn lại; đối chiếu cấu hình monitor tại Datadog cùng hành vi quan sát cần giữ.
+Confirm the resource address maps to the right ID. Run a normal plan and inspect remaining differences; cross-check monitor configuration in Datadog and observability behavior to preserve.
 
-Import xong mà plan muốn tạo một monitor mới, xóa tài nguyên hoặc thay nhiều field chưa hiểu thì chưa đạt mục tiêu tiếp nhận. Ghi rõ phần đã import và phần cấu hình còn cần xử lý, thay vì đánh dấu hoàn tất toàn bộ.
+If after importing the plan wants to create a new monitor, delete a resource, or change many unexplained fields, the adoption goal is not met yet. Record what was imported and what config still needs alignment instead of marking everything complete.
 
-## 5. Khi chưa có HCL: sinh cấu hình để làm điểm bắt đầu
+## 5. When HCL Does Not Exist Yet: Generating Config as a Starting Point
 
-Terraform có khả năng sinh HCL cho các resource được khai báo trong import blocks nhưng chưa có cấu hình resource tương ứng. Cấu hình sinh ra là template cần được kiểm tra, điều chỉnh và tổ chức lại; không phải đặc tả nghiệp vụ đã được xác nhận. [Generating configuration](https://developer.hashicorp.com/terraform/language/import/generating-configuration).
+Terraform can generate HCL for resources declared in import blocks that do not yet have corresponding resource configuration. Generated configuration is a template to review, adjust, and organize; it is not a verified business specification. [Generating configuration](https://developer.hashicorp.com/terraform/language/import/generating-configuration).
 
-Đây là nhánh thay thế cho cách tự viết resource ở phần trước. Không đồng thời giữ hai resource definitions cùng địa chỉ.
+This is an alternative branch to writing the resource yourself in the previous section. Never keep two resource definitions with the same address at the same time.
 
-### 5.1. Chuẩn bị import block và provider
+### 5.1. Prepare the Import Block and Provider
 
-Khai báo import tới địa chỉ muốn quản lý, dùng ID thật của tài nguyên thử. Cấu hình provider phải chọn đúng site/organization và credential có khả năng đọc tài nguyên. Chọn phiên bản Terraform/provider hỗ trợ workflow đang dùng.
+Declare the import pointing to the address to manage using the real ID of the test resource. Provider configuration must select the right site/organization and credentials able to read resources. Use Terraform/provider versions supporting this workflow.
 
-Sau đó chạy lệnh minh họa trong dự án thử:
+Then run the illustrative command in a test project:
 
 ```text
 terraform plan -generate-config-out=generated.checkout.tf
 ```
 
-Đường output phải là file mới, chưa tồn tại. Nếu resource đã có cấu hình, không trông chờ flag này ghi đè nó. Tài liệu cũng nêu khả năng gặp các arguments xung đột do schema phức tạp; cần sửa cấu hình sinh ra rồi plan lại. [Generating configuration workflow](https://developer.hashicorp.com/terraform/language/import/generating-configuration).
+The output path must be a new, non-existent file. If the resource already has configuration, do not expect this flag to overwrite it. Documentation also notes possible conflicting arguments from complex schemas; fix the generated config and re-plan. [Generating configuration workflow](https://developer.hashicorp.com/terraform/language/import/generating-configuration).
 
-### 5.2. Đọc cấu hình sinh ra theo nhóm thuộc tính
+### 5.2. Review Generated Config by Attribute Group
 
-Với monitor, rà soát query, thresholds, grouping, message/routing và các giá trị evaluation. Với dashboard, rà soát widgets, variables và links. Với logs, chú ý lists và order chứ không chỉ filter.
+For monitors, review query, thresholds, grouping, message/routing, and evaluation values. For dashboards, review widgets, variables, and links. For logs, inspect lists and order, not just filters.
 
-Không xóa mọi field có vẻ là default để HCL ngắn hơn. Bỏ một field có thể khiến provider áp dụng default khác ở lần cập nhật sau. Ngược lại, không giữ một giá trị không có ý nghĩa chỉ vì công cụ đã xuất nó. Quyết định dựa trên schema và cấu hình thực tế cần được quản lý.
+Do not delete every field that looks like a default just to shorten HCL. Dropping a field may cause the provider to apply a different default on a future update. Conversely, do not keep a meaningless value merely because the tool emitted it. Decide based on schema and actual configuration to manage.
 
-Thay literal IDs bằng references khi các resource liên quan thực sự được quản lý trong cùng cấu hình hoặc có cách lấy ID phù hợp. Giữ các phụ thuộc tới đối tượng nằm ngoài phạm vi trong inventory, không tạo bản sao của chúng chỉ để mọi thứ có resource trong HCL.
+Replace literal IDs with references when related resources are truly managed in the same configuration or have an appropriate lookup. Track dependencies on out-of-scope objects in inventory rather than duplicating them just so everything has a resource in HCL.
 
-### 5.3. Kiểm tra plan sau khi chỉnh HCL
+### 5.3. Check Plan After Editing HCL
 
-Plan phải thể hiện đúng mục tiêu tiếp nhận. Nếu muốn giữ nguyên hành vi, giải thích những khác biệt còn lại trước khi apply. Nếu có thay đổi chức năng cần làm cùng lúc, ghi rõ tác động và phép xác minh; đừng gọi toàn bộ kế hoạch đó là “chỉ import”.
+The plan must reflect the exact adoption goal. If preserving behavior, explain remaining differences before applying. If functional changes are intentionally bundled, state their impact and verification; do not call the entire plan "import only".
 
-Sau khi hoàn tất import, tổ chức code và hồ sơ theo quy ước của dự án. Có thể giữ bằng chứng import trong lịch sử quản lý; không để những import blocks cũ mâu thuẫn với địa chỉ resource sau khi refactor.
+Once import finishes, organize code and records per project conventions. Import evidence can be retained in management history; avoid leaving stale import blocks conflicting with resource addresses after refactoring.
 
-## 6. CLI import: hiểu tác động lên state
+## 6. CLI Import: Understanding Its Effect on State
 
-CLI cung cấp hình thức `terraform import ADDRESS ID`: tìm đối tượng bằng ID và gắn vào state tại address chỉ định. Format ID phụ thuộc resource. [terraform import command](https://developer.hashicorp.com/terraform/cli/commands/import).
+The CLI provides `terraform import ADDRESS ID`: it looks up the object by ID and binds it into state at the specified address. ID format depends on the resource. [terraform import command](https://developer.hashicorp.com/terraform/cli/commands/import).
 
-Ví dụ cho monitor lab có resource block đã chuẩn bị:
+Example for the lab monitor with its resource block prepared:
 
 ```text
 terraform import datadog_monitor.checkout_errors 123456789
 ```
 
-Lệnh không thay cho việc soạn HCL mong muốn. Sau khi import, normal plan vẫn có thể đề xuất cập nhật đối tượng theo resource block đang viết.
+The command does not substitute for writing desired HCL. After importing, a normal plan may still propose updating the object toward the written resource block.
 
-### 6.1. Chọn một workflow và đọc trạng thái sau thao tác
+### 6.1. Pick One Workflow and Check State After Running
 
-Import block cho phép đưa ánh xạ tiếp nhận vào cấu hình và xem plan cùng những thay đổi khác. CLI import hữu ích trong workflow cần thao tác ánh xạ trực tiếp. Đừng chạy cả hai đường nối tiếp chỉ vì một đường đã báo lỗi mà chưa hiểu state hiện tại.
+Import blocks put adoption mappings into configuration so you can review a plan alongside other changes. CLI import is useful in workflows needing direct mapping operations. Do not run both paths back-to-back simply because one threw an error before understanding current state.
 
-Nếu CLI import lỗi hoặc bị gián đoạn, kiểm tra resource address đã có trong state chưa, ID nào đang được gắn và cấu hình hiện tại của đối tượng. Không tự xóa state rồi nhập lại hàng loạt để làm lại từ đầu.
+If CLI import fails or is interrupted, check whether the resource address is in state yet, which ID is attached, and the object's live config. Never delete state and re-import everything in bulk to start over.
 
-### 6.2. Tránh sửa trực tiếp file state
+### 6.2. Avoid Editing State Files Directly
 
-Dùng các khả năng quản lý state được hỗ trợ và quy trình backup/versioning của backend. State có metadata và liên hệ nội bộ; sửa text bằng tay không phải cách thường quy để làm một plan trở nên trống.
+Use supported state management commands and backend backup/versioning procedures. State holds metadata and internal links; manual text editing is not a routine way to make a plan empty.
 
-Khi lỗi khóa state, xác định lượt chạy nào đang giữ khóa và backend có hỗ trợ locking ra sao. Locking giúp ngăn nhiều lượt ghi cùng state; không nên tắt nó để vượt một lượt chạy còn hoạt động. [State Locking](https://developer.hashicorp.com/terraform/language/state/locking).
+On state lock errors, identify which run holds the lock and how the backend supports locking. Locking prevents concurrent writes to the same state; do not disable it to bypass an active run. [State Locking](https://developer.hashicorp.com/terraform/language/state/locking).
 
-Khóa của workspace này cũng không điều phối được người đang sửa tài nguyên bằng UI hoặc state khác. Ownership từ phần kiểm kê vẫn cần thiết.
+A workspace lock also cannot coordinate people editing resources via the UI or another state. Ownership from the inventory remains essential.
 
-## 7. Phát hiện drift và đọc đúng chiều thay đổi
+## 7. Detecting Drift and Reading Change Direction Correctly
 
-Drift xuất hiện khi đối tượng được sửa ngoài luồng cấu hình đã quản lý, làm hiện trạng không còn khớp các thông tin Terraform dùng để lập kế hoạch. Khi có khác biệt, phải quyết định chấp nhận thay đổi thực tế hay đưa đối tượng về cấu hình mong muốn. [Manage resource drift](https://developer.hashicorp.com/terraform/tutorials/state/resource-drift).
+Drift occurs when an object is modified outside the managed config flow, causing live state to no longer match the data Terraform uses for planning. When differences appear, you must decide whether to accept the live change or bring the object back to desired config. [Manage resource drift](https://developer.hashicorp.com/terraform/tutorials/state/resource-drift).
 
-### 7.1. Ví dụ ngưỡng monitor thay đổi trên UI
+### 7.1. Example: Monitor Threshold Changed in the UI
 
-Giả sử sau lần triển khai:
+Suppose after deployment:
 
-| Nơi | Giá trị ngưỡng |
+| Location | Threshold value |
 | --- | --- |
-| HCL được quản lý | 0.05 |
-| State từ lần thành công trước | 0.05 |
-| Monitor tại Datadog sau sửa UI | 0.10 |
+| Managed HCL | 0.05 |
+| State from last successful run | 0.05 |
+| Monitor in Datadog after UI edit | 0.10 |
 
-Một normal plan sau khi đọc hiện trạng có thể đề xuất cập nhật từ giá trị hiện tại `0.10` về giá trị HCL `0.05`. Đoạn dưới chỉ minh họa chiều của diff, không phải output đầy đủ:
+A normal plan after reading live state may propose updating from the current `0.10` back to the HCL value `0.05`. The snippet below only illustrates diff direction, not full output:
 
 ```text
 ~ query = "... > 0.10" -> "... > 0.05"
@@ -253,72 +253,72 @@ Một normal plan sau khi đọc hiện trạng có thể đề xuất cập nh�
   }
 ```
 
-Không đọc nhầm bên trái thành cấu hình muốn áp và bên phải thành giá trị vừa bị ai sửa. Cần phân biệt thông báo về thay đổi ngoài Terraform với phần hành động Terraform dự kiến thực hiện.
+Do not misread the left side as the config you want to apply and the right side as what someone just edited. Distinguish reports of out-of-band changes from the actions Terraform plans to take.
 
-Trong ví dụ, nếu ngưỡng 10% là quyết định khẩn cấp hợp lệ, apply normal plan có thể hoàn nguyên quyết định đó. Nếu 10% là sai, kế hoạch đưa về 5% có thể phù hợp nhưng vẫn cần kiểm tra query, đơn vị, routing và nguồn sửa để thay đổi sai không lặp lại.
+In this example, if 10% was a valid emergency decision, applying the normal plan would revert that decision. If 10% was a mistake, planning back to 5% may fit—yet you still need to check query, units, routing, and the edit source so the mistake does not repeat.
 
-### 7.2. Plan có diff chưa đủ để gọi mọi khác biệt là drift
+### 7.2. A Plan Diff Alone Is Not Enough to Call Every Difference Drift
 
-Diff còn có thể đến từ HCL vừa sửa, biến đầu vào khác, workspace/provider khác, default hoặc schema của provider thay đổi. Trước khi kết luận, so sánh commit, variables, provider version và credential/organization của lần chạy.
+A diff can also come from recently edited HCL, different input variables, a different workspace/provider, or changed provider defaults/schemas. Before concluding, compare commits, variables, provider versions, and the run's credentials/organization.
 
-Nếu một plan đột ngột muốn thay nhiều monitors ở service khác nhau, hãy kiểm tra cấu hình chung và môi trường chạy. Không khắc phục bằng cách mở một PR lớn áp mọi khác biệt về trạng thái code mà chưa biết vì sao chúng xuất hiện.
+If a plan suddenly wants to change many monitors across different services, check shared config and the execution environment. Do not fix it by opening a giant PR forcing every difference back to code without knowing why they appeared.
 
-### 7.3. Tìm nguồn thay đổi
+### 7.3. Trace the Source of Change
 
-Dùng Audit Trail, lịch sử CI/CD và trao đổi với owner tài nguyên để tìm actor, thời điểm, fields trước/sau và mục đích. Một service account trong audit cần nối tiếp với job/commit; chỉ tên actor chưa cho biết vì sao cấu hình đổi.
+Use Audit Trail, CI/CD history, and conversations with resource owners to find the actor, timestamp, before/after fields, and purpose. A service account in audit logs must be traced back to a job/commit; an actor name alone does not explain why config changed.
 
-Với monitor, phân biệt thay query/ngưỡng với thay notification. Với SLO, phân biệt target với nguồn SLI. Với logs, kiểm tra cả phạm vi event và order dùng chung. Bằng chứng giúp chọn hành động, không chỉ giúp đếm số field bị drift.
+For monitors, separate query/threshold edits from notification edits. For SLOs, separate targets from SLI sources. For logs, inspect both event scope and shared ordering. Evidence guides action rather than merely counting drifted fields.
 
-## 8. Refresh-only đồng bộ state, không sửa HCL thay bạn
+## 8. Refresh-Only Syncs State, Not Your HCL
 
-`terraform plan -refresh-only` cho phép xem những thay đổi sẽ được ghi nhận vào state từ hiện trạng. Áp dụng refresh-only cập nhật state/outputs theo đối tượng từ xa, không sửa các remote objects cho khớp HCL. [Manage resource drift — refresh-only](https://developer.hashicorp.com/terraform/tutorials/state/resource-drift).
+`terraform plan -refresh-only` lets you preview changes to be recorded into state from live status. Applying refresh-only updates state/outputs to match remote objects without modifying remote objects to match HCL. [Manage resource drift — refresh-only](https://developer.hashicorp.com/terraform/tutorials/state/resource-drift).
 
-Workflow minh họa có bước xem trước:
+Illustrative workflow with preview:
 
 ```text
 terraform plan -refresh-only -out=refresh.tfplan
 ```
 
-Sau khi kiểm tra đúng những thay đổi state dự kiến, nếu quy trình của môi trường thử cho phép ghi state:
+After verifying the expected state updates, if the test environment's process permits writing state:
 
 ```text
 terraform apply refresh.tfplan
 ```
 
-Đừng chạy bước apply như một thói quen để “hết cảnh báo drift”. Đây là thay đổi bản ghi được quản lý, nên cần biết nó ghi nhận điều gì.
+Never run this apply step out of habit just to "clear drift warnings". It changes the managed record, so you must know what it records.
 
-### 8.1. Điều gì xảy ra với ngưỡng 0.10?
+### 8.1. What Happens to the 0.10 Threshold?
 
-Sau refresh-only, state có thể ghi hiện trạng 0.10, nhưng HCL vẫn là 0.05. Một normal plan sau đó vẫn có thể đề xuất đưa monitor về 0.05. Chỉ refresh state chưa chấp nhận thay đổi ở tầng cấu hình mong muốn.
+After refresh-only, state may record live status 0.10, while HCL still says 0.05. A subsequent normal plan will still propose moving the monitor back to 0.05. Refreshing state alone does not accept the change at the desired configuration layer.
 
-Nếu quyết định giữ 0.10, cập nhật HCL/biến nguồn tương ứng rồi normal plan để kiểm tra trạng thái cuối. Nếu quyết định về 0.05, dùng kế hoạch cập nhật đã được đọc và kiểm chứng hành vi sau thao tác.
+If deciding to keep 0.10, update HCL/source variables accordingly and run a normal plan to check final state. If deciding to return to 0.05, use a reviewed update plan and verify behavior afterward.
 
-### 8.2. Tránh nhầm với lệnh refresh cũ
+### 8.2. Avoid Confusing with the Legacy Refresh Command
 
-`terraform refresh` đã bị deprecate; tài liệu mô tả nó tương đương apply refresh-only với auto-approve, tức không có bước đọc kế hoạch trước theo cách người dùng có thể tưởng. Dùng workflow plan/apply refresh-only khi cần kiểm tra thay đổi state. [terraform refresh command](https://developer.hashicorp.com/terraform/cli/commands/refresh).
+`terraform refresh` is deprecated; docs describe it as equivalent to a refresh-only apply with auto-approve, meaning there is no plan review step as users might assume. Use the plan/apply refresh-only workflow when inspecting state updates. [terraform refresh command](https://developer.hashicorp.com/terraform/cli/commands/refresh).
 
-Không dùng `-refresh=false` để làm khác biệt biến mất rồi coi môi trường đã đồng bộ. Nó thay cách đọc hiện trạng, không sửa nguồn thay đổi hay định nghĩa cần quản lý.
+Never use `-refresh=false` to make differences vanish and claim the environment is in sync. It changes how live state is read, without fixing the source of drift or the managed definition.
 
-## 9. Chọn một cách giải quyết có owner rõ ràng
+## 9. Choose a Resolution with Clear Ownership
 
-| Quyết định | Thao tác ở nguồn quản lý | Bằng chứng kết thúc |
+| Decision | Action on management source | Completion evidence |
 | --- | --- | --- |
-| Giữ thay đổi ngoài Terraform | Cập nhật HCL/variables đúng giá trị được chấp nhận | Normal plan phù hợp và hành vi được xác minh |
-| Hoàn nguyên thay đổi ngoài ý muốn | Giữ/sửa HCL mong muốn, áp kế hoạch cập nhật đã đọc | Đối tượng trở về đúng cấu hình và nguồn ghi sai được xử lý |
-| Chuyển ownership một phần thuộc tính | Ghi quy ước owner và cấu hình cơ chế bỏ qua có giới hạn nếu phù hợp | Biết field nào không được Terraform đồng bộ, có kiểm tra riêng |
-| Chuyển đối tượng sang nguồn quản lý khác | Thực hiện quy trình chuyển giao state/config có kiểm chứng | Chỉ một nguồn còn chịu trách nhiệm ghi |
+| Keep out-of-band change | Update HCL/variables to accepted values | Clean normal plan and verified behavior |
+| Revert unintended change | Keep/fix desired HCL, apply reviewed update plan | Object returns to right config and bad writer addressed |
+| Hand over partial attributes | Document owner rules and configure bounded ignore if appropriate | Known which fields Terraform skips, checked separately |
+| Move object to another manager | Execute verified state/config handover | Only one source remains responsible for writes |
 
-Khi vừa có thay đổi code có chủ đích vừa có drift, tách chúng trong báo cáo và plan review. Người xem cần biết hành động nào triển khai yêu cầu mới, hành động nào xử lý khác biệt đã phát sinh.
+When intentional code edits and drift exist together, separate them in reports and plan reviews. Reviewers need to know which actions implement new requirements and which resolve existing differences.
 
-Không kết thúc ở một lần plan trống nếu monitoring đang sai. Query hợp lệ nhưng không có dữ liệu, recipient sai hoặc exclusion quá rộng vẫn có thể tồn tại ổn định trong cả code và hiện trạng.
+Never stop at an empty plan if monitoring is broken. A valid query with no data, wrong recipients, or overly broad exclusions can remain stably broken across both code and live state.
 
-## 10. Dùng lifecycle theo trách nhiệm quản lý thực sự
+## 10. Use Lifecycle According to Real Management Responsibility
 
-### 10.1. ignore_changes không phải cách sửa mọi drift
+### 10.1. ignore_changes Is Not a Cure-All for Drift
 
-`ignore_changes` cho phép bỏ qua các thuộc tính được chỉ định khi lập kế hoạch update; các thuộc tính đó vẫn được xét khi tạo resource. Nó phù hợp khi có chủ ý chia sẻ ownership với một hệ thống khác, không phải để che khác biệt chưa hiểu. [Lifecycle — ignore_changes](https://developer.hashicorp.com/terraform/language/meta-arguments/lifecycle/#ignore_changes).
+`ignore_changes` ignores specified attributes during update planning; those attributes are still evaluated on resource creation. It fits intentional co-ownership with another system, not hiding unexplained differences. [Lifecycle — ignore_changes](https://developer.hashicorp.com/terraform/language/meta-arguments/lifecycle/#ignore_changes).
 
-Trích đoạn ví dụ bên trong một resource có field `tags`:
+Illustrative snippet inside a resource with a `tags` field:
 
 ```hcl
 lifecycle {
@@ -326,25 +326,25 @@ lifecycle {
 }
 ```
 
-Với monitor, bỏ qua cả `tags` có thể bỏ luôn những thay đổi `service`, `env` hoặc owner mà bạn vẫn muốn kiểm soát. Trước khi dùng, ghi rõ nhóm nào quản lý tags, phạm vi được phép đổi và cách kiểm tra ngoài Terraform.
+For a monitor, ignoring all `tags` may also ignore changes to `service`, `env`, or owner that you still want controlled. Before using it, document which team manages tags, allowed change scope, and how they are checked outside Terraform.
 
-Không bỏ qua query/ngưỡng hoặc toàn bộ widgets chỉ để plan ngắn hơn sau import. Nếu những field đó là mục tiêu quản lý, ignore làm giảm khả năng phát hiện thay đổi quan trọng.
+Do not ignore queries/thresholds or whole widget lists just to shorten a plan after importing. If those fields are the target of management, ignoring them blinds you to critical changes.
 
-Tùy chọn `ignore_changes = all` không phải chế độ chỉ đọc: Terraform vẫn có thể tạo và xóa resource, dù không đề xuất update các thuộc tính theo cơ chế đó. [Lifecycle reference](https://developer.hashicorp.com/terraform/language/meta-arguments/lifecycle/).
+`ignore_changes = all` is not a read-only mode: Terraform can still create and destroy the resource even if it does not propose attribute updates under that rule. [Lifecycle reference](https://developer.hashicorp.com/terraform/language/meta-arguments/lifecycle/).
 
-### 10.2. prevent_destroy có phạm vi rõ ràng
+### 10.2. prevent_destroy Has Explicit Scope
 
-`prevent_destroy = true` làm Terraform từ chối kế hoạch destroy khi quy tắc còn trong cấu hình. Nó không bảo vệ khỏi xóa resource block và cũng không chặn một người có quyền xóa trực tiếp ở Datadog. [Lifecycle — prevent_destroy](https://developer.hashicorp.com/terraform/language/meta-arguments/lifecycle/#prevent_destroy).
+`prevent_destroy = true` makes Terraform reject a destroy plan while the rule remains in configuration. It does not protect against deleting the resource block itself, nor does it block someone with direct delete permissions in Datadog. [Lifecycle — prevent_destroy](https://developer.hashicorp.com/terraform/language/meta-arguments/lifecycle/#prevent_destroy).
 
-Đây là một hỗ trợ trong quy trình, không thay ownership, quyền nền tảng và kiểm tra dependency. Một monitor có SLO tham chiếu vẫn cần kế hoạch chuyển đổi đúng nếu muốn thay đối tượng.
+It is a workflow guardrail, not a substitute for ownership, platform permissions, and dependency checks. A monitor referenced by an SLO still needs a proper transition plan when replacing the object.
 
-## 11. Refactor địa chỉ khác với import lại đối tượng
+## 11. Refactoring Addresses Differs from Re-Importing Objects
 
-Khi muốn đổi tên resource address hoặc chuyển resource vào module trong cùng quá trình quản lý, cần giữ ánh xạ với đối tượng đang có. Không import thêm bản thứ hai cùng ID để giải quyết một lần đổi tên code.
+When renaming a resource address or moving a resource into a module within the same management scope, keep the mapping to the existing object. Never import a second copy of the same ID to work around a code rename.
 
-Terraform hỗ trợ `moved` blocks để thể hiện chuyển địa chỉ mà không coi đó mặc định là xóa đối tượng cũ và tạo mới. [Refactor modules](https://developer.hashicorp.com/terraform/language/modules/develop/refactoring).
+Terraform supports `moved` blocks to represent moving addresses without treating it by default as deleting the old object and creating a new one. [Refactor modules](https://developer.hashicorp.com/terraform/language/modules/develop/refactoring).
 
-Ví dụ đổi tên địa chỉ:
+Address rename example:
 
 ```hcl
 moved {
@@ -353,25 +353,25 @@ moved {
 }
 ```
 
-Resource block đích cần được đổi sang `checkout_error_rate`; những references liên quan và import block còn lưu cũng cần được đối chiếu. Sau đó plan để xác nhận ID được giữ và không có thay đổi chức năng ngoài mục tiêu refactor.
+The destination resource block must be renamed to `checkout_error_rate`; related references and remaining import blocks must also be updated. Then plan to confirm the ID is preserved and no functional changes slip in outside the refactor.
 
-Ví dụ này không phải thủ tục tự động chuyển giữa hai backend/state độc lập. Chuyển ownership giữa workspaces cần một kế hoạch phối hợp riêng để không có hai nguồn cùng quản lý hoặc một khoảng trống không rõ owner.
+This example is not an automatic procedure for moving between two independent backends/states. Moving ownership across workspaces requires a coordinated plan so neither two writers nor an unowned gap occur.
 
-### 11.1. state rm không làm tài nguyên biến mất
+### 11.1. state rm Does Not Make Resources Disappear
 
-`terraform state rm` gỡ liên hệ trong state mà không xóa đối tượng từ xa. Nếu resource vẫn còn trong HCL, plan sau có thể muốn tạo đối tượng mới cho địa chỉ vừa bị quên, dẫn tới trùng hoặc xung đột. Tài liệu cũng mô tả `removed` blocks như cách biểu diễn việc gỡ quản lý trong workflow có plan. [terraform state rm](https://developer.hashicorp.com/terraform/cli/commands/state/rm).
+`terraform state rm` removes the binding in state without deleting the remote object. If the resource remains in HCL, the next plan may want to create a new object for the forgotten address, causing duplicates or conflicts. Docs also describe `removed` blocks for representing unmanaging inside a plan-based workflow. [terraform state rm](https://developer.hashicorp.com/terraform/cli/commands/state/rm).
 
-Không dùng việc xóa liên hệ làm cách thông thường để hết drift. Khi chuyển giao, cần quyết định rõ ai giữ đối tượng, cập nhật code/state theo workflow được hỗ trợ và xác minh chỉ một nguồn còn có ý định quản lý nó.
+Do not use dropping bindings as a routine way to eliminate drift. During handovers, decide clearly who keeps the object, update code/state via supported workflows, and confirm only one source still intends to manage it.
 
-Nếu chỉ muốn đổi tên code trong cùng state, xem xét refactor địa chỉ thay vì quên resource rồi import lại. Nếu nghi nhập nhầm ID, dừng các lượt apply liên quan, kiểm tra mapping và dùng quy trình sửa state có backup, không áp một plan có khả năng đụng nhầm đối tượng.
+If only renaming in code within the same state, consider address refactoring instead of forgetting and re-importing. If suspecting a wrong ID was imported, pause applies, check mappings, and use a backed-up state repair process—never apply a plan that might touch the wrong object.
 
-## 12. Phát hiện khác biệt trong CI mà không tự động hoàn nguyên
+## 12. Detecting Differences in CI Without Auto-Reverting
 
-Một job kiểm tra có thể chạy normal plan từ commit và variables đã xác định, rồi báo thay đổi để owner đánh giá. Không nên coi mọi diff là lệnh phải auto-apply về code.
+A check job can run a normal plan from a defined commit and variables, then report differences for owners to evaluate. Do not treat every diff as an order to auto-apply back to code.
 
-Với `terraform plan -detailed-exitcode`, mã 0 là thành công không có thay đổi, 1 là lỗi và 2 là thành công có thay đổi. Mã 2 không phải lỗi kỹ thuật của plan. [terraform plan — detailed exit code](https://developer.hashicorp.com/terraform/cli/commands/plan/#other-options).
+With `terraform plan -detailed-exitcode`, code 0 means success with no changes, 1 means error, and 2 means success with changes. Code 2 is not a plan failure. [terraform plan — detailed exit code](https://developer.hashicorp.com/terraform/cli/commands/plan/#other-options).
 
-Ví dụ xử lý kết quả trong PowerShell, dành cho dự án/runner đã được cấu hình:
+PowerShell handling example for configured projects/runners:
 
 ```powershell
 terraform plan -detailed-exitcode -out=drift.tfplan
@@ -379,92 +379,92 @@ $planExit = $LASTEXITCODE
 
 switch ($planExit) {
     0 { 'PLAN=NO_CHANGES' }
-    2 { 'PLAN=CHANGES_PRESENT; cần phân loại và kiểm tra' }
-    default { throw 'Plan không hoàn tất thành công; kiểm tra lỗi đã làm sạch.' }
+    2 { 'PLAN=CHANGES_PRESENT; classify and inspect required' }
+    default { throw 'Plan did not complete successfully; inspect sanitized errors.' }
 }
 ```
 
-Đoạn script không apply. Nó phân loại kết quả, không chứng minh mọi thay đổi là drift. Có thể đang chạy với một commit vừa thay HCL hoặc variables mới; báo cáo phải mang ngữ cảnh đó.
+The script does not apply. It classifies outcomes without claiming every difference is drift. It might be running against a commit that just changed HCL or variables; reports must carry that context.
 
-### 12.1. Bằng chứng cần đưa vào kết quả job
+### 12.1. Evidence to Include in Job Output
 
-- Commit, Terraform/provider version và workspace/backend mục tiêu.
-- Organization/site, danh tính consumer và thời điểm kiểm tra.
-- Resource address/ID, action dự kiến và những fields có ý nghĩa.
-- Phân loại: thay đổi code đã dự định, drift đã xác nhận hay chưa rõ nguyên nhân.
-- Owner cần xử lý và liên kết bằng chứng như Audit Trail/lần chạy liên quan.
-- Giới hạn: resources chưa được đọc, lỗi permission, API lỗi hoặc phần kiểm tra bị thiếu.
+- Commit, Terraform/provider versions, and target workspace/backend.
+- Organization/site, consumer identity, and check timestamp.
+- Resource address/ID, proposed action, and meaningful fields.
+- Classification: intended code change, confirmed drift, or unknown cause.
+- Accountable owner and links to evidence like Audit Trail/related runs.
+- Limits: unread resources, permission errors, API errors, or skipped checks.
 
-Không báo “không có drift” khi plan lỗi vì mất credential. Cũng không báo toàn organization sạch khi job chỉ quản lý một tập nhỏ resources trong state.
+Never report "no drift" when plan failed due to missing credentials. Nor report the whole organization clean when the job only manages a small subset of resources in state.
 
-### 12.2. Giữ plan và output phù hợp
+### 12.2. Keep Plans and Outputs Appropriately Restricted
 
-Saved plan và JSON output có thể mang nội dung nhạy cảm của cấu hình. Giới hạn quyền đọc artifacts và thời gian giữ theo quy trình; phần thông báo chỉ nên có diff cần thiết, ID và liên kết tới nơi được kiểm soát.
+Saved plans and JSON outputs can hold sensitive configuration details. Restrict artifact read access and retention per policy; notifications should include only needed diffs, IDs, and links to controlled storage.
 
-Nếu có thay đổi ngoài Terraform sau lúc plan đã xem, lần triển khai cần kiểm tra trạng thái/kế hoạch phù hợp trước khi apply. Không để một file plan cũ trở thành cơ sở cho một lần khắc phục khác mục tiêu.
+If out-of-band changes occur after a plan was reviewed, the deployment run must check current state/plans appropriately before applying. Never use a stale plan file as the basis for a different remediation goal.
 
-## 13. Những điểm riêng cần chú ý với tài nguyên Datadog
+## 13. Datadog-Specific Considerations
 
-### 13.1. Monitor và SLO phụ thuộc nhau
+### 13.1. Monitor and SLO Dependencies
 
-Giữ monitor ID giúp các consumer tiếp tục trỏ đúng đối tượng khi tiếp nhận. Nếu plan đề xuất replace monitor, kiểm tra SLO/composite monitor, runbook và liên kết liên quan trước khi chấp nhận.
+Preserving monitor IDs keeps consumers pointing to the right object during adoption. If a plan proposes replacing a monitor, check SLOs/composite monitors, runbooks, and links before accepting.
 
-Đồng bộ cấu hình không đồng nghĩa SLI vẫn giữ ý nghĩa cũ. Một thay query/ngưỡng của monitor có thể là drift cấu hình đồng thời là thay đổi cách đánh giá SLO dựa trên monitor. Owner SLO cần biết quyết định giữ hoặc hoàn nguyên.
+Syncing configuration does not guarantee the SLI still means the same thing. Changing a monitor query/threshold can be configuration drift and simultaneously a change in how a monitor-based SLO evaluates. The SLO owner needs to weigh in on keeping or reverting.
 
-### 13.2. Dashboard có danh sách widgets lớn
+### 13.2. Dashboards with Large Widget Lists
 
-Sau khi sinh hoặc viết HCL cho dashboard, đọc toàn bộ thay đổi widget/variables có liên quan. Một phần thiếu trong cấu hình mong muốn có thể trở thành kế hoạch rút gọn dashboard, thay vì được hiểu là “không quản lý phần còn lại”.
+After generating or writing dashboard HCL, review all changes to widgets/variables. Omitting part of a dashboard in desired config can become a plan to strip widgets down, rather than meaning "leave the rest unmanaged".
 
-Kiểm tra cùng time range và biến lọc trước/sau. Dashboard không có diff nhưng đang trỏ sai metric hoặc dữ liệu không còn được gửi vẫn cần điều tra ở đường telemetry.
+Check identical time ranges and filter variables before/after. A dashboard with zero diff that points to the wrong metric or stopped receiving data still needs telemetry-path investigation.
 
-### 13.3. Logs configuration có phạm vi dùng chung
+### 13.3. Log Configurations Have Shared Scope
 
-Một pipeline riêng và thứ tự pipelines toàn organization là hai loại đối tượng quản lý khác nhau. Tài liệu `datadog_logs_pipeline_order` yêu cầu tối đa một resource cho mỗi organization, đồng thời lưu ý update có thể ghi đè thứ tự do nguồn khác thay cùng lúc. [datadog_logs_pipeline_order](https://github.com/DataDog/terraform-provider-datadog/blob/master/docs/resources/logs_pipeline_order.md).
+An individual pipeline and the organization-wide pipeline order are two different managed objects. `datadog_logs_pipeline_order` docs require at most one resource per organization and note updates can overwrite concurrent changes to ordering. [datadog_logs_pipeline_order](https://github.com/DataDog/terraform-provider-datadog/blob/master/docs/resources/logs_pipeline_order.md).
 
-Import thêm một resource order trong mỗi service workspace không làm ownership tốt hơn. Chọn owner cho cấu hình dùng chung và kiểm tra những pipeline/index không nằm trong service đang tiếp nhận.
+Importing another order resource into every service workspace will not improve ownership. Pick an owner for the shared config and inspect pipelines/indexes outside the service being adopted.
 
-Với `datadog_logs_index`, import theo index name và tên index không thể đổi tại chỗ theo schema. Đừng diễn giải một plan tạo index mới do đổi tên như một thay đổi nhãn đơn giản. [datadog_logs_index](https://github.com/DataDog/terraform-provider-datadog/blob/master/docs/resources/logs_index.md).
+For `datadog_logs_index`, import uses the index name, and index names cannot be updated in place per schema. Do not interpret a plan creating a new index due to renaming as a simple label edit. [datadog_logs_index](https://github.com/DataDog/terraform-provider-datadog/blob/master/docs/resources/logs_index.md).
 
-Drift ở filter, exclusion hoặc retention còn ảnh hưởng khả năng điều tra và usage. Trước khi hoàn nguyên hay giữ thay đổi, xác định tập logs bị tác động và dữ liệu nào có thể không còn truy vấn được. Plan trống sau đó không khôi phục những dữ liệu đã không được lưu theo cấu hình trước.
+Drift in filters, exclusions, or retention also impacts investigation coverage and usage. Before reverting or keeping changes, determine which log set is affected and what data may no longer be queryable. A clean plan later does not recover logs that were not stored under prior settings.
 
-## 14. Bài thực hành và hồ sơ hoàn tất
+## 14. Practice Scenarios and Completion Record
 
-### Tình huống A — Tiếp nhận monitor có sẵn
+### Scenario A — Adopting an Existing Monitor
 
-Chuẩn bị một monitor lab với ID và cấu hình đã biết. Ghi owner, consumers và nơi quản lý state; xác nhận không có workspace khác đang quản lý cùng đối tượng.
+Prepare a lab monitor with a known ID and configuration. Record owner, consumers, and state location; confirm no other workspace manages the same object.
 
-Chọn import block với HCL tự viết hoặc workflow sinh cấu hình. Đọc plan cho mục tiêu giữ nguyên hành vi, hoàn tất tiếp nhận trong môi trường thử rồi xác nhận mapping address–ID và normal plan.
+Choose an import block with hand-written HCL or config generation. Inspect the plan aiming to preserve behavior, complete adoption in a test environment, and verify address–ID mapping and a subsequent normal plan.
 
-Bằng chứng đạt gồm đúng ID, cấu hình cần giữ không bị đổi ngoài ý muốn và monitor vẫn thể hiện hành vi quan sát đã xác định. Một dòng “Import complete” là chưa đủ.
+Passing evidence includes right ID, desired config left intact without unintended edits, and the monitor still exhibiting defined observability behavior. A line saying "Import complete" is not enough.
 
-### Tình huống B — Drift hợp lệ cần giữ
+### Scenario B — Valid Drift to Keep
 
-Sau khi đã đồng bộ, sửa một thuộc tính có kiểm soát trên UI của tài nguyên thử. Ghi thời gian, lý do và giá trị trước/sau. Chạy plan để đọc chiều thay đổi.
+Once synced, make a controlled edit to one attribute on the test resource in the UI. Record timestamp, reason, and before/after values. Run plan to read the change direction.
 
-Quyết định giữ thay đổi ngoài Terraform: cập nhật HCL/variables nguồn, kiểm tra normal plan và đối chiếu cấu hình. Nếu diễn tập refresh-only, giải thích riêng điều gì được ghi vào state và vì sao HCL vẫn cần cập nhật.
+Decide to keep the out-of-band change: update HCL/source variables, check normal plan, and cross-check config. If rehearsing refresh-only, explain separately what gets written to state and why HCL still needs updating.
 
-### Tình huống C — Drift sai cần hoàn nguyên
+### Scenario C — Wrong Drift to Revert
 
-Tạo một thay đổi thử khác không đáp ứng thiết kế. Tìm bằng chứng về nguồn thay đổi, đọc plan đưa resource về cấu hình mong muốn rồi thực hiện theo quyền của môi trường thử.
+Make another test edit that violates design. Gather evidence of the change source, inspect the plan returning the resource to desired config, and apply within test-environment permissions.
 
-Xác minh cả cấu hình và hành vi, đồng thời xử lý nguồn có thể đưa giá trị sai trở lại. Không chỉ sửa UI rồi bỏ HCL/automation cũ như trước.
+Verify both config and behavior, and address whatever source might reintroduce the wrong value. Do not just fix the UI while leaving old HCL/automation as before.
 
-### Tình huống D — Refactor mà giữ đối tượng
+### Scenario D — Refactoring While Keeping the Object
 
-Đổi resource address của monitor thử, dùng `moved` block phù hợp và cập nhật references. Plan phải thể hiện đúng việc chuyển mapping, không tạo một monitor mới chỉ vì tên block đổi.
+Rename the test monitor's resource address using an appropriate `moved` block and update references. The plan must show moving the mapping, not creating a new monitor just because the block name changed.
 
-Sau thao tác, kiểm tra ID, consumer và bình thường hóa cấu hình theo quy ước repository. Không dùng cùng ví dụ để tự suy ra thủ tục chuyển state giữa các backends.
+Afterward, verify ID, consumers, and normalize configuration per repository conventions. Do not use this same example to infer procedures for moving state across backends.
 
-### Hồ sơ bàn giao
+### Handover Record
 
-| Nội dung | Câu hỏi cần trả lời |
+| Item | Question to answer |
 | --- | --- |
-| Mapping | Resource address nào gắn với ID/organization nào? |
-| Ownership | Ai quản lý đối tượng và những fields nào nằm ngoài phạm vi? |
-| Cấu hình | Định nghĩa hiện tại ở commit/variables nào? |
-| Import | Workflow, thời điểm và những thay đổi đi kèm đã được xác nhận? |
-| Drift | Giá trị nào đổi, nguồn nào và quyết định giữ/hoàn nguyên ra sao? |
-| Bằng chứng | Plan, trạng thái tài nguyên và hành vi nào đã được kiểm chứng? |
-| Giới hạn | Consumer, field hoặc khoảng thời gian nào còn chưa xác minh? |
+| Mapping | Which resource address maps to which ID/organization? |
+| Ownership | Who manages the object and which fields are out of scope? |
+| Configuration | Which commit/variables hold the current definition? |
+| Import | Which workflow, timestamp, and accompanying changes were confirmed? |
+| Drift | Which values changed, from what source, and what keep/revert decision was made? |
+| Evidence | Which plans, resource states, and behaviors were verified? |
+| Limits | Which consumers, fields, or timeframes remain unverified? |
 
-Một lần import tốt giữ đúng đối tượng và tạo nền quản lý rõ ràng. Một lần xử lý drift tốt làm cấu hình, state và hiện trạng thống nhất theo quyết định có owner, đồng thời giữ được khả năng cảnh báo, điều tra và quản lý dữ liệu mà hệ thống observability cần cung cấp.
+A good import preserves the right object and builds a clear management foundation. Good drift handling aligns configuration, state, and live state behind an owner's decision while preserving alerting, investigation, and data management that observability systems must deliver.

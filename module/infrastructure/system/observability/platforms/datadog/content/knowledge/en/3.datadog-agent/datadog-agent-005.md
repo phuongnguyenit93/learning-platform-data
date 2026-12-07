@@ -1,54 +1,54 @@
-# Quản lý dịch vụ Agent và quyền truy cập tài nguyên
+# Managing the Agent Service and Resource Access Permissions
 
-Datadog Agent cần hai điều kiện độc lập để thu dữ liệu: dịch vụ phải hoạt động và tài khoản chạy dịch vụ phải tiếp cận được nguồn dữ liệu. Agent có thể chạy nhưng không đọc được log; ngược lại, quyền đọc đúng cũng không giúp thu dữ liệu nếu dịch vụ đã dừng hoặc cấu hình chưa được áp dụng.
+The Datadog Agent needs two independent conditions to collect data: the service must be running, and the account running the service must be able to access the data sources. The Agent can be running yet fail to read logs; conversely, proper read permissions will not collect data if the service is stopped or configuration has not been applied.
 
-Bài học này hướng dẫn quản lý vòng đời Agent trên host, xác định danh tính chạy dịch vụ và xử lý quyền truy cập theo tài nguyên thực tế. Mục tiêu là duy trì đường metrics, logs và traces đáng tin cậy mà không cấp quyền rộng hơn nhu cầu.
+This lesson guides you through managing the Agent lifecycle on hosts, identifying the service execution identity, and handling access permissions per actual resource. The goal is to maintain reliable metrics, logs, and traces paths without granting broader permissions than necessary.
 
-## 1. Phân biệt người quản trị và tài khoản chạy Agent
+## 1. Distinguishing Administrators from the Agent Service Account
 
-Khi bạn dùng sudo hoặc mở PowerShell với quyền Administrator để khởi động Agent, đó là quyền thực hiện thao tác quản trị dịch vụ. Nó không có nghĩa mọi thành phần Agent chạy bằng danh tính của bạn.
+When you use `sudo` or open PowerShell as Administrator to start the Agent, those are permissions to perform service administration actions. That does not mean all Agent components run under your identity.
 
-Cần phân biệt:
+Distinguish between:
 
-| Định danh hoặc thành phần | Trách nhiệm |
+| Identity or Component | Responsibility |
 |---|---|
-| Người quản trị | Cài đặt, sửa cấu hình và quản lý dịch vụ theo quyền được giao |
-| Trình quản lý dịch vụ | Khởi động, dừng và giám sát tiến trình theo cấu hình của hệ điều hành |
-| Tài khoản chạy Agent | Đọc cấu hình, truy cập nguồn và thực hiện tác vụ thu thập |
-| Thành phần bổ sung | Có thể có yêu cầu quyền riêng theo chức năng |
-| Nguồn dữ liệu | Tệp, socket, endpoint, dịch vụ hoặc tài nguyên cần quan sát |
+| Administrator | Install, edit configuration, and manage the service per assigned permissions |
+| Service manager | Start, stop, and supervise the process per OS configuration |
+| Agent service account | Read configuration, access sources, and execute collection tasks |
+| Supplementary components | May have separate permission requirements per feature |
+| Data source | Files, sockets, endpoints, services, or resources to observe |
 
-Ví dụ, một quản trị viên đọc được tệp log trong terminal nhưng Agent báo lỗi quyền. Không có mâu thuẫn: hai tiến trình có thể dùng hai danh tính và chính sách truy cập khác nhau.
+For example, an administrator can read a log file in a terminal while the Agent reports a permission error. There is no contradiction: the two processes can run under two different identities and access policies.
 
-Không nên đổi toàn bộ Agent sang chạy bằng tài khoản quản trị chỉ để làm một tệp log trở nên đọc được.
+Do not switch the entire Agent to run under an administrator account just to make one log file readable.
 
-## 2. Ba lớp trạng thái cần kiểm tra
+## 2. Three Status Layers to Check
 
-### 2.1. Trạng thái dịch vụ
+### 2.1. Service Status
 
-Cho biết trình quản lý dịch vụ đang xem tiến trình là hoạt động, dừng hay khởi động lỗi. Đây là điểm bắt đầu khi Agent không chạy.
+Indicates whether the service manager considers the process running, stopped, or failed to start. This is the starting point when the Agent is not running.
 
-### 2.2. Trạng thái nội bộ Agent
+### 2.2. Internal Agent Status
 
-Cho biết Agent và các chức năng thu thập đang hoạt động ra sao. Một số checks có thể lỗi trong khi tiến trình chính vẫn chạy.
+Shows how the Agent and collection functions are operating. Individual checks can fail while the main process continues running.
 
-### 2.3. Dữ liệu ở Datadog
+### 2.3. Data in Datadog
 
-Cho biết dữ liệu mới có thực sự đến đúng site và organization, với ngữ cảnh đúng hay không.
+Indicates whether new data actually arrives at the right site and organization with the right context.
 
 ```mermaid
 flowchart LR
-    S[Dịch vụ hoạt động] --> A[Agent và checks hoạt động]
-    A --> P[Đọc hoặc nhận được nguồn]
-    P --> O[Xuất dữ liệu thành công]
-    O --> D[Dữ liệu mới trong Datadog]
+    S[Service active] --> A[Agent and checks active]
+    A --> P[Source read or received]
+    P --> O[Data exported successfully]
+    O --> D[New data in Datadog]
 ```
 
-Sơ đồ là chuỗi điều kiện để điều tra. Mỗi chặng cần bằng chứng riêng; trạng thái tốt ở chặng trước chưa bảo đảm chặng sau đã thành công.
+This diagram is an investigative chain of conditions. Each stage requires separate evidence; healthy status at an earlier stage does not guarantee a later stage succeeded.
 
-## 3. Quản lý dịch vụ trên Linux
+## 3. Managing the Service on Linux
 
-Với Linux dùng systemd:
+For Linux using systemd:
 
 ```bash
 sudo systemctl status datadog-agent
@@ -57,38 +57,38 @@ sudo systemctl stop datadog-agent
 sudo systemctl restart datadog-agent
 ```
 
-Để xem trạng thái Agent:
+To view Agent status:
 
 ```bash
 sudo datadog-agent status
 ```
 
-Chọn một thao tác phù hợp, không chạy liên tiếp mọi lệnh như một kịch bản bảo trì. Hệ thống không dùng systemd cần lệnh quản lý dịch vụ tương ứng. [Datadog Agent on Linux](https://docs.datadoghq.com/agent/supported_platforms/linux/)
+Choose the appropriate action rather than running every command sequentially as a maintenance script. Systems not using systemd require their corresponding service management commands. [Datadog Agent on Linux](https://docs.datadoghq.com/agent/supported_platforms/linux/)
 
-### 3.1. Dùng từng thao tác đúng mục đích
+### 3.1. Use Each Action for Its Purpose
 
-- **Start:** yêu cầu khởi động dịch vụ.
-- **Stop:** yêu cầu dừng dịch vụ; telemetry từ tuyến đó có thể gián đoạn.
-- **Restart:** dừng và khởi động lại để áp dụng hoặc phục hồi theo tình huống.
-- **Status:** quan sát trạng thái mà không chủ động thay đổi vòng đời.
+- **Start:** requests starting the service.
+- **Stop:** requests stopping the service; telemetry from that path may be interrupted.
+- **Restart:** stops and starts again to apply changes or recover depending on the situation.
+- **Status:** observes state without actively changing the lifecycle.
 
-Trạng thái đang chạy và cấu hình tự khởi động khi máy khởi động lại là hai câu hỏi khác nhau. Khi bàn giao, cần xác nhận cả hai theo cơ chế quản lý của máy.
+Current running state and automatic startup configuration on reboot are two different questions. At handover, confirm both according to the machine's management mechanism.
 
-### 3.2. Kiểm tra danh tính thực tế
+### 3.2. Checking the Actual Identity
 
-Trong môi trường systemd, có thể đọc thông tin dịch vụ:
+In a systemd environment, you can inspect service details:
 
 ```bash
 systemctl show datadog-agent   --property=User,Group,MainPID,ActiveState,SubState
 ```
 
-Thông tin này là đầu mối để xác định tài khoản và tiến trình liên quan. Một thuộc tính không có giá trị chưa đủ để suy ra mọi tiến trình con dùng cùng danh tính; cần kiểm tra cấu hình và tiến trình thực tế khi cần.
+This information provides clues to identify the associated account and process. An empty property does not suffice to infer that all child processes use the same identity; inspect actual configuration and processes when needed.
 
-Không dựa hoàn toàn vào tên tài khoản ghi nhớ từ một môi trường khác. Bản cài, cấu hình tùy chỉnh và thành phần bổ sung có thể ảnh hưởng cách chạy.
+Do not rely entirely on an account name remembered from another environment. Installers, custom configs, and supplementary components can affect how it runs.
 
-## 4. Quản lý dịch vụ trên Windows
+## 4. Managing the Service on Windows
 
-Mở PowerShell với quyền Administrator khi thực hiện thao tác quản lý:
+Open PowerShell as Administrator when performing management operations:
 
 ```powershell
 $agentBinary = Join-Path $env:ProgramFiles 'Datadog\Datadog Agent\bin\agent.exe'
@@ -99,30 +99,30 @@ $agentBinary = Join-Path $env:ProgramFiles 'Datadog\Datadog Agent\bin\agent.exe'
 & $agentBinary stopservice
 ```
 
-Chạy lệnh phù hợp với nhu cầu; điều chỉnh đường dẫn nếu cài ở vị trí khác. Agent được quản lý qua Windows Service Control Manager. [Datadog Agent on Windows](https://docs.datadoghq.com/agent/supported_platforms/windows/)
+Run the command matching your need; adjust the path if installed elsewhere. The Agent is managed through the Windows Service Control Manager. [Datadog Agent on Windows](https://docs.datadoghq.com/agent/supported_platforms/windows/)
 
-### 4.1. Xem dịch vụ và danh tính chạy
+### 4.1. Viewing the Service and Running Identity
 
-Có thể dùng công cụ Services hoặc đọc thông tin dịch vụ bằng PowerShell:
+You can use the Services tool or query service details with PowerShell:
 
 ```powershell
 Get-CimInstance Win32_Service -Filter "Name='datadogagent'" |
     Select-Object Name, State, StartMode, StartName
 ```
 
-`State` mô tả trạng thái hiện tại; `StartMode` mô tả cách khởi động; `StartName` là đầu mối về tài khoản chạy dịch vụ.
+`State` describes current status; `StartMode` describes startup type; `StartName` gives a clue about the account running the service.
 
-Một người có quyền chạy lệnh này không đồng nghĩa tài khoản dịch vụ có cùng quyền truy cập tài nguyên.
+Having permission to run this command does not mean the service account has the same resource access permissions.
 
-### 4.2. Tài khoản dịch vụ Windows
+### 4.2. Windows Service Account
 
-Theo cấu hình mặc định, trình cài tạo `ddagentuser` và áp dụng các nhóm, chính sách cần thiết cho việc chạy Agent. Nếu dùng tài khoản tùy chỉnh, nên dành riêng cho Agent thay vì dùng tài khoản cá nhân. Chính sách domain có thể ảnh hưởng quyền chạy dịch vụ. [Datadog Windows Agent User](https://docs.datadoghq.com/agent/guide/windows-agent-ddagent-user/)
+By default, the installer creates `ddagentuser` and applies the groups and policies needed to run the Agent. If using a custom account, dedicate one to the Agent rather than using a personal account. Domain policies can affect service logon rights. [Datadog Windows Agent User](https://docs.datadoghq.com/agent/guide/windows-agent-ddagent-user/)
 
-Khi gặp lỗi đăng nhập dịch vụ, hãy kiểm tra danh tính, trạng thái thông tin xác thực và chính sách áp dụng. Không chỉ thử đổi mật khẩu hoặc mở rộng nhóm quyền mà chưa biết nguyên nhân.
+When encountering service logon errors, inspect the identity, credential status, and applied policies. Do not simply change passwords or broaden group memberships without understanding the root cause.
 
-## 5. Quản lý dịch vụ trên macOS
+## 5. Managing the Service on macOS
 
-Agent dùng launchctl cho vòng đời dịch vụ:
+The Agent uses `launchctl` for service lifecycle:
 
 ```bash
 sudo launchctl print system/com.datadoghq.agent
@@ -131,239 +131,239 @@ sudo launchctl kickstart -k system/com.datadoghq.agent
 sudo launchctl kill SIGTERM system/com.datadoghq.agent
 ```
 
-Xem trạng thái Agent:
+View Agent status:
 
 ```bash
 sudo datadog-agent status
 ```
 
-Tài khoản `_dd-agent` cần quyền truy cập các nguồn bổ sung được giám sát. [Datadog Agent on macOS](https://docs.datadoghq.com/agent/supported_platforms/osx/)
+The `_dd-agent` account needs access to any additional monitored sources. [Datadog Agent on macOS](https://docs.datadoghq.com/agent/supported_platforms/osx/)
 
-Chọn lệnh theo mục đích. Việc gửi tín hiệu kết thúc tiến trình và việc vô hiệu hóa cấu hình khởi động là các thao tác khác nhau; trình quản lý dịch vụ có thể có chính sách khởi động lại. Nếu cần ngừng thu thập dài hạn, phải xử lý theo cấu hình quản lý của môi trường.
+Choose commands by intent. Sending a process termination signal and disabling startup configuration are different actions; the service manager may have a restart policy. If long-term collection needs to stop, handle it through the environment's managed configuration.
 
-## 6. Quyền cần thiết phụ thuộc tài nguyên
+## 6. Required Permissions Depend on the Resource
 
-Không có một quyền duy nhất mang tên “đọc được mọi telemetry”. Mỗi nguồn có cách kiểm soát riêng.
+There is no single permission called “read all telemetry.” Each source has its own access controls.
 
-| Tài nguyên | Nhu cầu truy cập thường gặp | Điều cần kiểm tra |
+| Resource | Typical Access Needed | What to Check |
 |---|---|---|
-| Tệp log | Đọc nội dung và đi qua các thư mục cha | Quyền tệp, quyền thư mục, ACL và chính sách hệ thống |
-| Tệp cấu hình | Đọc cấu hình; quyền sửa thuộc người hoặc công cụ quản lý | Tránh cho tiến trình không liên quan sửa cấu hình |
-| Socket cục bộ | Kết nối hoặc sử dụng socket theo cơ chế nguồn | Chủ sở hữu, nhóm, ACL và phạm vi chức năng của socket |
-| Endpoint metrics | Kết nối mạng và xác thực khi có yêu cầu | Địa chỉ, chính sách mạng và thông tin xác thực |
-| Cơ sở dữ liệu | Thực hiện các truy vấn giám sát được phép | Tài khoản và quyền phía cơ sở dữ liệu |
-| Dịch vụ hoặc sự kiện Windows | Truy cập giao diện hệ thống tương ứng | Nhóm, quyền dịch vụ và chính sách áp dụng |
-| Tài nguyên container | Có đường nhìn thấy nguồn cùng quyền phù hợp | Mount, namespace và danh tính thực tế |
+| Log files | Read content and traverse parent directories | File permissions, directory permissions, ACLs, and system policies |
+| Config files | Read config; write access belongs to admins or management tools | Prevent unrelated processes from modifying config |
+| Local sockets | Connect or use socket per source mechanism | Owner, group, ACLs, and socket functional scope |
+| Metrics endpoints | Network connectivity and authentication when required | Address, network policy, and credentials |
+| Databases | Execute authorized monitoring queries | Database-side account and privileges |
+| Windows services or events | Access corresponding system interfaces | Groups, service permissions, and applied policies |
+| Container resources | Visibility path to source plus appropriate permissions | Mounts, namespaces, and effective identity |
 
-Quyền hệ điều hành và quyền của dịch vụ nguồn là hai lớp khác nhau. Chạy Agent bằng một tài khoản có nhiều quyền trên host không tự tạo ra quyền đọc cơ sở dữ liệu.
+OS permissions and source service permissions are two separate layers. Running the Agent with high host privileges does not automatically grant database read privileges.
 
-Tương tự, nhìn thấy đường dẫn trong container không có nghĩa tài khoản bên trong đọc được nội dung ở host.
+Similarly, seeing a path inside a container does not mean the account inside can read the contents on the host.
 
-## 7. Ví dụ Linux: Agent không đọc được log
+## 7. Linux Example: Agent Cannot Read Logs
 
-Giả sử nguồn log được cấu hình tại:
+Suppose a log source is configured at:
 
 ```text
 /var/log/learning-platform/application.log
 ```
 
-Agent báo “permission denied” hoặc không tìm được nguồn theo mẫu cấu hình.
+The Agent reports “permission denied” or cannot find the source matching the config pattern.
 
-### 7.1. Xác nhận nguồn và quyền theo từng chặng
+### 7.1. Verify Source and Permissions Stage by Stage
 
-Trước hết, xác nhận:
+First, confirm:
 
-1. Tệp thực sự tồn tại ở đúng đường dẫn.
-2. Agent đang chạy trên đúng máy hoặc có đúng mount.
-3. Tài khoản chạy collector đã được xác định.
-4. Tài khoản đó có quyền đi qua các thư mục cha.
-5. Tài khoản đó có quyền đọc tệp.
-6. Chính sách hệ thống khác không chặn truy cập.
+1. The file actually exists at the exact path.
+2. The Agent runs on the right machine or has the right mount.
+3. The account running the collector is identified.
+4. That account has traversal permission on parent directories.
+5. That account has read permission on the file.
+6. Other system policies do not block access.
 
-Có thể đọc quyền từng thành phần đường dẫn:
+You can inspect permissions along each path component:
 
 ```bash
 namei -l /var/log/learning-platform/application.log
 ```
 
-Với tài khoản đã xác minh là `dd-agent`, phép kiểm tra đọc minh họa:
+With the account verified as `dd-agent`, an illustrative read test:
 
 ```bash
 sudo -u dd-agent -- test -r /var/log/learning-platform/application.log
 printf 'readable_exit_code=%s\n' "$?"
 ```
 
-Mã 0 cho biết phép kiểm tra quyền đọc thành công trong ngữ cảnh đó. Thay tên tài khoản theo bản cài thực tế. Phép kiểm tra chưa mô phỏng đầy đủ mọi hạn chế mà dịch vụ có thể chịu, nên vẫn phải xem kết quả collector sau cùng.
+Exit code `0` indicates the read permission check succeeded in that context. Substitute the account name per your actual installation. This test does not fully simulate every restriction the service might face, so always check the collector result afterward.
 
-### 7.2. Chọn cách cấp quyền hẹp
+### 7.2. Choose Minimal Permission Grants
 
-Những phương án cần đánh giá gồm nhóm dùng riêng cho nguồn log hoặc ACL dành cho tài khoản Agent. Lựa chọn phụ thuộc cách ứng dụng tạo tệp và chính sách của máy.
+Options to evaluate include a dedicated group for the log source or an ACL for the Agent account. The choice depends on how the application creates files and machine policies.
 
-Không cần làm toàn bộ cây thư mục công khai hoặc cho mọi người quyền ghi chỉ để Agent đọc một tệp.
+There is no need to make an entire directory tree world-readable or grant everyone write access just for the Agent to read one file.
 
-Với thư mục, quyền đi qua đường dẫn và quyền liệt kê nội dung có ý nghĩa khác nhau. Với tệp log thông thường, nhu cầu chính là đọc; không tự cấp quyền thực thi cho tệp log.
+For directories, traversal permission and listing contents have different meanings. For ordinary log files, the primary need is reading; do not arbitrarily grant execute permission to log files.
 
-### 7.3. Kiểm tra sau log rotation
+### 7.3. Check After Log Rotation
 
-Một tệp mới được tạo có thể có quyền khác tệp cũ. Cần xem cả cấu hình tạo và xoay vòng log, rồi kiểm chứng với dữ liệu mới. Hướng dẫn xử lý log của Datadog cũng nhấn mạnh quyền đường dẫn và việc giữ quyền sau rotation. [Log Collection Troubleshooting Guide](https://docs.datadoghq.com/logs/guide/log-collection-troubleshooting-guide/)
+A newly created file may have different permissions than the old file. Inspect both file creation and log rotation configuration, then verify with new data. Datadog's log troubleshooting guide also emphasizes path permissions and preserving permissions after rotation. [Log Collection Troubleshooting Guide](https://docs.datadoghq.com/logs/guide/log-collection-troubleshooting-guide/)
 
-Không chỉ sửa quyền tệp hiện tại rồi coi vấn đề đã được giải quyết lâu dài.
+Do not just fix permissions on the current file and consider the issue permanently resolved.
 
-## 8. Ví dụ Windows: quyền đọc thư mục log
+## 8. Windows Example: Read Permissions on a Log Directory
 
-Giả sử logs nằm trong `C:\Apps\Learning\Logs`. Trước khi thay quyền, đọc ACL:
+Suppose logs reside in `C:\Apps\Learning\Logs`. Before changing permissions, inspect the ACL:
 
 ```powershell
 Get-Acl -LiteralPath 'C:\Apps\Learning\Logs' |
     Format-List Owner, AccessToString
 ```
 
-Hoặc dùng công cụ ACL:
+Or use the ACL utility:
 
 ```powershell
 icacls 'C:\Apps\Learning\Logs'
 ```
 
-Quy trình đề xuất:
+Recommended workflow:
 
-1. Xác định đúng tài khoản chạy Agent.
-2. Kiểm tra ACL của thư mục và tệp thực tế.
-3. Phân biệt quyền được kế thừa với quyền được đặt riêng.
-4. Cấp đúng quyền đọc và truy cập cần thiết trên nguồn được giao.
-5. Xác nhận tệp mới cũng nhận quyền mong đợi.
-6. Kiểm tra collector bằng log mới có kiểm soát.
+1. Identify the exact account running the Agent.
+2. Inspect the ACLs of the actual directory and files.
+3. Distinguish inherited permissions from explicit permissions.
+4. Grant only the necessary read and access permissions on the assigned source.
+5. Verify new files also receive expected permissions.
+6. Verify the collector with controlled new logs.
 
-Không cấp Full Control cho mọi người như một cách chẩn đoán. Nếu cần thay ACL, ghi rõ đối tượng được cấp, đường dẫn và khả năng kế thừa; chỉ thay trên phạm vi đã được giao.
+Do not grant Full Control to Everyone as a diagnostic step. If modifying ACLs, document the granted principal, path, and inheritance behavior; apply changes only within the assigned scope.
 
-Quyền trên một thư mục cha không bảo đảm mọi tệp con có cùng quyền nếu kế thừa bị tắt hoặc có quy tắc khác.
+Permissions on a parent directory do not guarantee all child files share the same permissions if inheritance is disabled or overridden by other rules.
 
-## 9. Cấu hình đúng nhưng vẫn bị từ chối
+## 9. Configuration Is Right Yet Still Denied
 
-Mode hoặc ACL của tệp không phải lớp kiểm soát duy nhất.
+File mode or ACLs are not the only control layer.
 
-Một số tình huống cần xem xét:
+Situations to consider:
 
-- Chính sách bắt buộc như SELinux hoặc AppArmor trên hệ thống có sử dụng.
-- Hạn chế hoặc sandbox của dịch vụ.
-- Nguồn nằm ngoài filesystem mà tiến trình thấy được.
-- Mount chỉ cho thấy một phần đường dẫn.
-- Chính sách domain ảnh hưởng tài khoản Windows.
-- Nhóm mới chưa được phản ánh vào tiến trình đang chạy.
-- Địa chỉ mạng đúng nhưng thông tin xác thực của nguồn đã hết hiệu lực.
+- Mandatory policies such as SELinux or AppArmor where used.
+- Service restrictions or sandboxing.
+- The source sits outside the filesystem visible to the process.
+- Mounts expose only part of a path.
+- Domain policies affecting Windows accounts.
+- New group memberships not yet reflected in the running process.
+- Network address is correct yet source credentials have expired.
 
-Hãy xác định lớp chặn bằng thông báo và bằng chứng tương ứng. Không tắt toàn bộ chính sách hệ thống chỉ để thử một quyền đọc chưa được hiểu rõ.
+Identify the blocking layer using the corresponding messages and evidence. Do not disable entire system security policies just to test an unclear read permission.
 
-Nếu việc thêm nhóm hoặc thay cấu hình yêu cầu khởi động lại để áp dụng, cần quản lý lần khởi động lại như một thay đổi vận hành, rồi kiểm chứng quyền thực tế sau đó.
+If adding a group or changing configuration requires a restart to take effect, manage that restart as an operational change, then verify effective permissions afterward.
 
-## 10. Quản lý khởi động lại có bằng chứng
+## 10. Managing Restarts with Evidence
 
-Restart có thể cần thiết để áp dụng thay đổi, nhưng không nên trở thành thao tác thay cho chẩn đoán.
+Restarting may be required to apply changes, but it should not become a substitute for diagnosis.
 
-Một quy trình thay đổi đề xuất:
+A recommended change workflow:
 
-### Trước thao tác
+### Before the Action
 
-- Ghi lỗi hoặc lý do cần restart.
-- Xác nhận host và dịch vụ đích.
-- Xác định nguồn cấu hình cần áp dụng.
-- Ghi thời điểm bắt đầu.
-- Đánh giá khoảng gián đoạn telemetry trong phạm vi vận hành.
+- Record the error or reason for restarting.
+- Confirm the target host and service.
+- Identify the configuration source to apply.
+- Record the start time.
+- Assess the telemetry gap within operational scope.
 
-### Sau thao tác
+### After the Action
 
-1. Xác nhận dịch vụ trở lại hoạt động.
-2. Đọc trạng thái nội bộ.
-3. Xác nhận nguồn đã được đọc hoặc nhận.
-4. Tạo dữ liệu thử mới trong phạm vi được phép.
-5. Tìm dữ liệu mới ở đúng organization và môi trường.
-6. Ghi kết quả và lỗi còn tồn tại.
+1. Confirm the service returns to active state.
+2. Inspect internal status.
+3. Confirm the source is read or received.
+4. Generate new test data within authorized bounds.
+5. Locate new data in the right organization and environment.
+6. Record outcomes and any remaining errors.
 
-Nếu restart chỉ làm lỗi biến mất tạm thời, cần tiếp tục tìm nguyên nhân như quyền tệp mới, cấu hình bị ghi đè hoặc nguồn ngắt kết nối.
+If a restart only makes the error disappear temporarily, continue investigating root causes such as new file permissions, overwritten configuration, or source disconnects.
 
-Không mặc định toàn bộ dữ liệu trong thời gian Agent dừng sẽ được gửi bù. Hành vi phụ thuộc loại tín hiệu, nguồn và cơ chế đệm của tuyến thực tế.
+Do not assume all data during Agent downtime will be backfilled. Behavior depends on signal type, source, and the active pipeline's buffering mechanism.
 
-## 11. Tài nguyên và đặc quyền của thành phần bổ sung
+## 11. Resources and Privileges of Supplementary Components
 
-Một số chức năng có thể cần truy cập sâu hơn vào hệ điều hành, tiến trình, mạng hoặc tài nguyên container. Khi kích hoạt, cần đọc yêu cầu của đúng chức năng và phiên bản.
+Some features may require deeper access into the OS, processes, networking, or container resources. When enabling them, review requirements for the exact feature and version.
 
-Bản thiết kế nên ghi:
+The design record should note:
 
-| Nội dung | Câu hỏi phải trả lời |
+| Item | Question to Answer |
 |---|---|
-| Mục tiêu | Tín hiệu nào cần thu và phục vụ câu hỏi nào? |
-| Thành phần | Thành phần nào thực sự sử dụng quyền bổ sung? |
-| Phạm vi | Chỉ nguồn nào được truy cập? |
-| Tác động | Có thêm tài nguyên hoặc quyền nhạy cảm nào? |
-| Kiểm chứng | Làm sao biết quyền đủ và chức năng hoạt động? |
-| Thu hồi | Khi ngừng chức năng, quyền nào cần được gỡ? |
+| Objective | Which signal must be collected and what question does it answer? |
+| Component | Which component actually uses the additional privilege? |
+| Scope | Which exact sources are accessed? |
+| Impact | Are any sensitive resources or privileges added? |
+| Verification | How do we know privileges are sufficient and the feature works? |
+| Revocation | When stopping the feature, which privileges must be removed? |
 
-Một mount chỉ đọc không tự biến mọi nguồn thành ít nhạy cảm. Chẳng hạn, quyền đọc một giao diện quản trị hoặc socket có thể cho phép những khả năng rộng hơn việc đọc một tệp log thông thường. Cần xem chức năng của nguồn chứ không chỉ tên tùy chọn mount.
+A read-only mount does not automatically make every source low-sensitivity. For instance, read access to an administrative interface or socket may enable broader capabilities than reading an ordinary log file. Inspect the source's functionality rather than just the mount option name.
 
-Cấp quyền nên theo từng chức năng được triển khai, không theo giả định “Agent cần tất cả để hoạt động”.
+Grant privileges per deployed feature, not on the assumption that “the Agent needs everything to work.”
 
-## 12. Bảng chẩn đoán nhanh
+## 12. Quick Diagnostic Table
 
-| Triệu chứng | Lớp cần kiểm tra trước | Câu hỏi tiếp theo |
+| Symptom | Layer to Check First | Next Question |
 |---|---|---|
-| Dịch vụ không khởi động | Cấu hình và trình quản lý dịch vụ | Có lỗi định dạng, danh tính hoặc quyền chạy không? |
-| Dịch vụ chạy nhưng một check lỗi | Nguồn và cấu hình check | Địa chỉ, quyền đọc, xác thực có đúng không? |
-| Đọc được tệp bằng tài khoản cá nhân nhưng Agent không đọc được | Danh tính collector | Tài khoản và chính sách dịch vụ khác nhau thế nào? |
-| Thu được trước rotation rồi ngừng | Quyền và đường dẫn của tệp mới | Cấu hình tạo tệp có giữ quyền mong đợi không? |
-| Có log cũ nhưng không có log mới | Hoạt động nguồn và collector | Có sự kiện mới và collector còn theo đúng nguồn không? |
-| Agent khỏe nhưng Datadog không có dữ liệu mới | Đường gửi và phạm vi xem | Site, organization, mạng, xác thực, thời gian có đúng không? |
-| Thêm nhóm nhưng chưa thay đổi hành vi | Danh tính tiến trình đang chạy | Thay đổi đã được áp dụng vào tiến trình chưa? |
-| Quyền tệp có vẻ đúng nhưng vẫn bị chặn | Chính sách bổ sung | Có sandbox, mount hoặc kiểm soát bắt buộc nào liên quan? |
+| Service fails to start | Configuration and service manager | Are there formatting, identity, or execution permission errors? |
+| Service runs yet a check fails | Source and check configuration | Are address, read permissions, and credentials correct? |
+| Personal account reads file yet Agent cannot | Collector identity | How do the service account and policies differ? |
+| Collected before rotation then stopped | New file permissions and path | Does file creation config preserve expected permissions? |
+| Old logs present yet no new logs | Source and collector activity | Are there new events and is the collector still tracking the right source? |
+| Agent healthy yet Datadog lacks new data | Sending path and viewing scope | Are site, organization, network, auth, and time range right? |
+| Added group yet behavior unchanged | Running process identity | Has the change been applied to the active process? |
+| File permissions look right yet still blocked | Supplementary policies | Are sandboxes, mounts, or mandatory controls involved? |
 
-## 13. Bài tập: khắc phục một nguồn log không đọc được
+## 13. Exercise: Fixing an Unreadable Log Source
 
-### Bối cảnh
+### Context
 
-Một host thực hành có Agent hoạt động. Ứng dụng tạo logs trong một thư mục riêng. Bạn được giao quyền kiểm tra và sửa phạm vi đó.
+A practice host has a running Agent. An application creates logs in a dedicated directory. You are authorized to inspect and fix that scope.
 
-### Bước 1: Ghi hiện trạng
+### Step 1: Record Current State
 
-Ghi hệ điều hành, cách quản lý dịch vụ, tài khoản chạy collector, đường dẫn nguồn và thông báo lỗi. Không thay quyền trước khi có hiện trạng.
+Record OS, service management method, collector execution account, source path, and error message. Do not modify permissions before capturing current state.
 
-### Bước 2: Xác minh nguồn mới
+### Step 2: Verify New Source Data
 
-Tạo một sự kiện thử thông qua ứng dụng hoặc cơ chế được giao. Xác nhận log mới thực sự được ghi. Không đưa bí mật vào thông điệp thử.
+Generate a test event through the application or assigned mechanism. Confirm new log lines are actually written. Do not include secrets in the test message.
 
-### Bước 3: Kiểm tra quyền
+### Step 3: Check Permissions
 
-Đối chiếu danh tính Agent với quyền tệp, thư mục và lớp chính sách liên quan. Ghi rõ chặng nào bị từ chối.
+Compare the Agent identity against file, directory, and relevant policy-layer permissions. Document the exact stage where denial occurs.
 
-### Bước 4: Sửa tối thiểu
+### Step 4: Minimal Fix
 
-Chọn nhóm hoặc ACL phù hợp với mô hình máy. Chỉ cấp khả năng cần thiết trên nguồn được giao, đồng thời xem quyền của tệp mới sau rotation.
+Select an appropriate group or ACL matching the machine model. Grant only required capabilities on the assigned source, while checking permissions of new files after rotation.
 
-### Bước 5: Áp dụng và kiểm chứng
+### Step 5: Apply and Verify
 
-Nếu cần restart, ghi thời điểm và dùng lệnh của nền tảng. Sau đó xác nhận dịch vụ, collector và dữ liệu mới trong Datadog.
+If a restart is required, record the timestamp and use the platform command. Then confirm the service, collector, and new data in Datadog.
 
-### Bước 6: Bàn giao
+### Step 6: Handover
 
-Báo cáo cần có:
+The report must include:
 
-- Nguyên nhân và bằng chứng.
-- Danh tính dùng để thu thập.
-- Phạm vi quyền đã thay đổi.
-- Kết quả với tệp hiện tại và tệp mới.
-- Thời điểm kiểm chứng trong Datadog.
-- Nguồn cấu hình cần duy trì để lỗi không quay lại.
+- Root cause and evidence.
+- Identity used for collection.
+- Scope of permissions changed.
+- Results for both current and new files.
+- Verification timestamp in Datadog.
+- Configuration source to maintain so the error does not recur.
 
-Một báo cáo “đã chmod và chạy được” chưa đủ để biết đã sửa đúng và có thể duy trì hay chưa.
+A report saying “ran chmod and it worked” is insufficient to show it was fixed properly and sustainably.
 
-## 14. Tự kiểm tra kiến thức
+## 14. Knowledge Self-Check
 
-1. Quyền chạy lệnh quản trị dịch vụ khác quyền của tiến trình Agent ở đâu?
-2. Vì sao dịch vụ đang chạy chưa chứng minh dữ liệu đã đến Datadog?
-3. Start, stop, restart và cấu hình khởi động cùng hệ điều hành khác nhau như thế nào?
-4. Vì sao cần kiểm tra tài khoản thực tế thay vì đoán từ một bản cài khác?
-5. Khi đọc tệp log trên Linux, quyền thư mục cha có vai trò gì?
-6. Tại sao thay quyền tệp hiện tại có thể không giải quyết lỗi sau rotation?
-7. Một ACL đúng có loại trừ khả năng bị lớp chính sách khác chặn không?
-8. Vì sao quyền đọc socket có thể cần được đánh giá khác quyền đọc tệp log?
-9. Cần xác nhận những gì sau một lần restart Agent?
-10. Làm thế nào chứng minh quyền đã đủ mà không mở rộng ngoài mục tiêu thu thập?
+1. How do permissions to run service management commands differ from the Agent process's permissions?
+2. Why does a running service not prove data has reached Datadog?
+3. How do start, stop, restart, and boot-startup configuration differ?
+4. Why inspect the actual service account rather than guessing from another installation?
+5. When reading a log file on Linux, what role do parent directory permissions play?
+6. Why might changing permissions on the current file fail to fix errors after rotation?
+7. Does a valid ACL rule out blocking by another policy layer?
+8. Why might socket read permissions need different evaluation than log file read permissions?
+9. What must be confirmed after an Agent restart?
+10. How do you prove permissions are sufficient without broadening beyond the collection target?
 
-Quản lý Agent hiệu quả là kết nối được trạng thái dịch vụ, danh tính tiến trình, quyền của nguồn và bằng chứng dữ liệu mới. Khi từng lớp được kiểm chứng, việc bảo trì và xử lý lỗi sẽ có phạm vi rõ ràng hơn.
+Effective Agent management connects service status, process identity, source permissions, and fresh data evidence. When each layer is verified, maintenance and troubleshooting stay clearly scoped.

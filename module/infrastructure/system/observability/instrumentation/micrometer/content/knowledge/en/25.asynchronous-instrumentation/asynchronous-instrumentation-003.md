@@ -1,58 +1,58 @@
-# Timer.Sample qua nhiều callback và điểm kết thúc được xác định rõ
+# Timer.Sample Across Multiple Callbacks and Well-Defined Endpoints
 
-Trong luồng bất đồng bộ, một thao tác có thể bắt đầu trên request thread, đi qua nhiều callback trên các executor khác nhau rồi mới hoàn tất. Nếu tạo và dừng Timer.Sample bên trong cùng một method đồng bộ, phép đo chỉ bao phủ thời gian method đó đăng ký công việc, không bao phủ toàn bộ thao tác. Muốn đo từ lúc bắt đầu đến lúc kết quả cuối cùng được xác định, hãy tạo sample trước khi khởi chạy luồng và giữ nó cho đến callback kết thúc cuối cùng.
+In an asynchronous flow, an operation may start on a request thread, pass through multiple callbacks on different executors, and only then complete. If you create and stop a Timer.Sample inside the same synchronous method, the measurement only covers the time that method took to register the work, not the full operation. To measure from the start until the final outcome is determined, create the sample before launching the flow and carry it through to the final terminal callback.
 
-Timer.Sample là một đối tượng có thể giữ trong closure hoặc state của operation. Nó không yêu cầu callback kết thúc phải chạy trên cùng thread đã tạo sample. Điều quan trọng là chọn đúng điểm bắt đầu, chỉ dừng sample một lần và xác định rõ ý nghĩa của điểm kết thúc khi có success, exception, timeout hoặc cancellation.
+Timer.Sample is an object that can be captured in a closure or operation state. It does not require the completion callback to run on the same thread that created the sample. What matters is choosing the right start point, stopping the sample only once, and clearly defining the meaning of the endpoint under success, exception, timeout, or cancellation.
 
-## Chọn ranh giới thời gian trước khi viết code
+## Choose timing boundaries before writing code
 
-Một luồng bất đồng bộ thường có nhiều khoảng thời gian khác nhau:
+An asynchronous flow often involves several different intervals:
 
-1. Thời gian từ khi nhận yêu cầu đến khi gửi công việc vào executor.
-2. Thời gian công việc nằm trong queue chờ worker.
-3. Thời gian worker thực sự xử lý.
-4. Thời gian chờ các callback hoặc dependency bất đồng bộ.
-5. Thời gian từ lúc bắt đầu đến khi operation đạt trạng thái terminal.
+1. Time from receiving the request to submitting work to the executor.
+2. Time the work sits in the queue waiting for a worker.
+3. Time the worker actually spends processing.
+4. Time waiting on asynchronous callbacks or dependencies.
+5. Time from the start until the operation reaches a terminal state.
 
-Một Timer.Sample chỉ trả lời câu hỏi tương ứng với hai điểm start/stop mà code chọn. Ví dụ, nếu start trước khi submit vào executor và stop sau callback cuối cùng, metric bao gồm cả queue wait, xử lý và thời gian chờ dependency. Nếu start bên trong task khi worker bắt đầu chạy, metric chỉ đo phần xử lý từ worker start đến terminal completion.
+A single Timer.Sample only answers the question corresponding to the two start/stop points the code selects. For example, if you start before submitting to the executor and stop after the last callback, the metric includes queue wait, processing, and dependency wait time. If you start inside the task when the worker begins running, the metric only measures processing from worker start to terminal completion.
 
-| Mục tiêu đo | Điểm start | Điểm stop |
+| Measurement goal | Start point | Stop point |
 |---|---|---|
-| Toàn bộ workflow bất đồng bộ | Ngay trước khi khởi chạy workflow | Callback terminal cuối cùng |
-| Độ trễ chờ executor và xử lý | Trước khi submit task | Khi task hoàn tất |
-| Thời gian worker thực thi | Đầu thân task trên worker | Cuối thân task |
-| Một dependency call | Ngay trước khi gọi dependency | Khi future của dependency hoàn tất |
-| Thời gian đến khi caller nhận kết quả | Trước khi trả future cho caller | Khi stage cuối hoàn tất hoặc bị hủy/timeout theo hợp đồng |
+| Entire asynchronous workflow | Right before launching the workflow | Final terminal callback |
+| Executor wait and processing latency | Before submitting the task | When the task completes |
+| Worker execution time | Start of task body on the worker | End of task body |
+| A dependency call | Right before calling the dependency | When the dependency future completes |
+| Time until the caller receives a result | Before returning the future to the caller | When the final stage completes or is cancelled/timed out per contract |
 
-Đừng đặt tên metric là processing.duration nếu sample thực tế bao gồm queue wait và thời gian chờ nhiều dependency. Tên và description cần mô tả đúng ranh giới đo.
+Do not name a metric processing.duration if the sample actually includes queue wait and time waiting on multiple dependencies. The name and description should accurately describe the measured boundary.
 
-## Timer.Sample có thể đi qua nhiều thread
+## Timer.Sample can cross threads
 
-Timer.Sample giữ mốc thời gian bắt đầu để tính elapsed time khi gọi stop(Timer). Có thể tạo sample ở một thread rồi đóng sample trong callback được thực thi trên thread khác. Không cần dùng ThreadLocal để chuyển sample giữa các callback.
+Timer.Sample stores the start timestamp to compute elapsed time when stop(Timer) is called. You can create a sample on one thread and close it in a callback executed on another thread. You do not need ThreadLocal to pass the sample between callbacks.
 
-Điều này khác với trạng thái gắn với thread như một số cách đo thủ công dùng biến cục bộ hoặc ThreadLocal. Trong luồng async, callback có thể chạy trên event loop, common pool hoặc executor riêng; giữ sample trực tiếp trong closure giúp mối liên hệ giữa operation và phép đo rõ ràng.
+This differs from thread-bound state such as manual timing approaches using local variables or ThreadLocal. In an async flow, callbacks may run on an event loop, common pool, or dedicated executor; holding the sample directly in a closure keeps the link between the operation and the measurement explicit.
 
 ~~~mermaid
 sequenceDiagram
     participant R as Request thread
     participant E as Executor
     participant D as Dependency
-    participant C as Callback cuối
+    participant C as Final callback
     R->>R: Timer.Sample.start()
     R->>E: submit workflow
-    E->>D: gọi dependency async
+    E->>D: call async dependency
     D-->>C: completion callback
-    C->>C: xác định outcome
+    C->>C: determine outcome
     C->>C: sample.stop(timer)
 ~~~
 
-Mỗi operation phải có sample riêng. Không dùng chung một Timer.Sample cho nhiều request hoặc nhiều workflow chạy đồng thời. Nếu nhiều nhánh callback cùng có khả năng kết thúc một operation, cần một cơ chế bảo đảm chỉ một nhánh được stop sample.
+Each operation must have its own sample. Do not share a single Timer.Sample across multiple concurrent requests or workflows. If multiple callback branches can complete an operation, you need a mechanism to ensure only one branch stops the sample.
 
-## Đặt stop tại callback terminal cuối cùng
+## Place stop at the final terminal callback
 
-Với CompletionStage, có thể nối nhiều bước bằng thenApply, thenCompose hoặc thenCombine, rồi gắn một whenComplete ở stage cuối cùng. whenComplete được gọi khi stage đó hoàn tất bình thường hoặc exceptional, vì vậy đây là nơi thích hợp để dừng timer cho toàn bộ workflow.
+With CompletionStage, you can chain multiple steps with thenApply, thenCompose, or thenCombine, and then attach a whenComplete on the final stage. whenComplete is invoked when that stage completes normally or exceptionally, making it the right place to stop the timer for the entire workflow.
 
-Ví dụ, một luồng thanh toán gồm authorize bất đồng bộ, tải biên nhận và tạo kết quả:
+For example, a payment flow consisting of asynchronous authorization, loading a receipt, and building a result:
 
 ~~~java
 import java.util.concurrent.CompletionStage;
@@ -90,8 +90,8 @@ public class PaymentWorkflow {
             return terminalStage.whenComplete((result, error) ->
                     stopOnce(sample, stopped, error));
         } catch (RuntimeException | Error error) {
-            // Xử lý lỗi đồng bộ khi khởi chạy workflow,
-            // trước khi terminalStage được trả về.
+            // Handle synchronous failure when starting the workflow,
+            // before terminalStage is returned.
             stopOnce(sample, stopped, error);
             throw error;
         }
@@ -125,17 +125,17 @@ public class PaymentWorkflow {
 }
 ~~~
 
-Timer.start(registry) được gọi trước khi bắt đầu authorize, vì vậy thời lượng bao gồm toàn bộ chuỗi callback. Sample được giữ trong closure của whenComplete; callback có thể chạy trên thread khác với thread gọi execute(...).
+Timer.start(registry) is called before starting authorization, so the duration covers the entire callback chain. The sample is captured in the closure of whenComplete; the callback may run on a different thread from the thread calling execute(...).
 
-AtomicBoolean bảo vệ điểm stop nếu code sau này bổ sung một đường kết thúc cạnh tranh, ví dụ timeout handler hoặc cancellation handler riêng. Trong một CompletionStage terminal duy nhất, completion callback vốn chỉ được gọi một lần; guard làm rõ invariant của workflow khi nhiều nguồn terminal được phối hợp. compareAndSet bảo đảm chỉ một nhánh thắng và ghi một observation.
+AtomicBoolean protects the stop point if the code later adds a competing termination path, such as a separate timeout handler or cancellation handler. On a single terminal CompletionStage, the completion callback is already invoked only once; the guard makes the workflow invariant explicit when multiple terminal sources coordinate. compareAndSet ensures only one branch wins and records one observation.
 
-Lời gọi registry.timer(...) dùng tag outcome với tập giá trị hữu hạn. Không đưa exception message, request ID, payment ID hoặc nội dung command vào tag. Có thể mở rộng classify(...) để phân biệt success, failure, timeout và cancelled, miễn là các giá trị được kiểm soát.
+The registry.timer(...) call uses an outcome tag with a finite set of values. Do not include exception messages, request IDs, payment IDs, or command contents in tags. You can extend classify(...) to distinguish success, failure, timeout, and cancelled, provided the values remain controlled.
 
-## Xử lý exception hoàn tất bất đồng bộ
+## Handling asynchronous exceptional completion
 
-Khi một stage trong chuỗi ném exception hoặc trả về một stage thất bại, stage cuối sẽ hoàn tất exceptional. whenComplete((result, error) -> ...) vẫn được gọi và error khác null; do đó sample vẫn được dừng.
+When a stage in the chain throws an exception or returns a failed stage, the final stage completes exceptionally. whenComplete((result, error) -> ...) is still invoked with a non-null error; thus the sample is still stopped.
 
-Ví dụ rút gọn:
+Simplified example:
 
 ~~~java
 CompletionStage<PaymentResult> terminalStage =
@@ -151,32 +151,32 @@ return terminalStage.whenComplete((result, error) -> {
 });
 ~~~
 
-whenComplete giữ nguyên kết quả hoặc exception của stage trước đó nếu callback không ném exception mới. Đây thường là lựa chọn phù hợp khi chỉ muốn ghi metric mà không thay đổi kết quả workflow. handle(...) hoặc exceptionally(...) có thể biến lỗi thành kết quả thay thế; nếu dùng chúng, phải quyết định sample kết thúc trước hay sau bước phục hồi tùy định nghĩa success của nghiệp vụ.
+whenComplete preserves the previous stage's result or exception if the callback does not throw a new exception. This is usually the right choice when you only want to record metrics without altering the workflow outcome. handle(...) or exceptionally(...) can turn an error into a fallback result; if you use them, you must decide whether the sample ends before or after recovery depending on the business definition of success.
 
-Nếu gateway.authorizeAsync(...) ném exception đồng bộ trước khi trả về stage, không có whenComplete nào được đăng ký. Vì vậy, nếu API có thể ném lỗi ngay lúc khởi chạy, cần bắt lỗi đồng bộ và dừng sample như ví dụ execute(...) ở trên.
+If gateway.authorizeAsync(...) throws an exception synchronously before returning a stage, no whenComplete is registered. Therefore, if the API can fail synchronously at launch time, catch the synchronous error and stop the sample as in the execute(...) example above.
 
-## Phân biệt timeout, cancellation và kết thúc công việc thật
+## Distinguishing timeout, cancellation, and actual work completion
 
-Timeout hoặc cancellation có thể làm CompletionStage hoàn tất, nhưng không phải lúc nào cũng có nghĩa công việc nền đã dừng:
+A timeout or cancellation can complete a CompletionStage, but it does not always mean the background work has stopped:
 
-- **Timeout:** future được hoàn tất exceptional sau thời hạn. Tác vụ underlying có thể vẫn chạy nếu thư viện không hủy được nó.
-- **Cancellation:** future báo CancellationException. Một số API chuyển tín hiệu hủy đến task, nhưng API khác chỉ đổi trạng thái future.
-- **Completion:** operation trả kết quả cuối cùng hoặc exception cuối cùng theo hợp đồng.
+- **Timeout:** the future is completed exceptionally after a deadline. The underlying task may still be running if the library cannot cancel it.
+- **Cancellation:** the future signals CancellationException. Some APIs propagate the cancellation signal to the task, while others only change the future's state.
+- **Completion:** the operation returns its final result or final exception according to contract.
 
-Nếu metric đo độ trễ mà caller trải qua, stop tại thời điểm future timeout/cancel là hợp lý vì đó là lúc caller nhận trạng thái terminal. Nếu metric đo thời gian worker thực sự chạy, cần stop bên trong worker khi task thực sự kết thúc, kể cả khi caller đã timeout trước đó.
+If the metric measures the latency experienced by the caller, stopping when the future times out or is cancelled makes sense because that is when the caller receives a terminal state. If the metric measures how long the worker actually runs, you must stop inside the worker when the task truly finishes, even if the caller timed out earlier.
 
-Không dùng cùng một timer để trộn hai ý nghĩa này. Có thể có hai meter riêng:
+Do not use the same timer to mix these two meanings. You can have two separate meters:
 
-| Metric | Phạm vi |
+| Metric | Scope |
 |---|---|
-| payment.workflow.duration | Thời gian từ lúc nhận workflow đến khi future trả trạng thái terminal cho caller |
-| payment.worker.execution.duration | Thời gian worker thực sự thực thi task |
+| payment.workflow.duration | Time from receiving the workflow until the future returns a terminal state to the caller |
+| payment.worker.execution.duration | Time the worker actually executes the task |
 
-Nếu thêm timeout bằng orTimeout(...), gắn whenComplete sau khi áp dụng timeout để đo thời gian đến terminal signal. Cần xác nhận API future và thư viện dependency có hủy công việc underlying hay không; đừng suy ra điều đó chỉ từ việc future đã timeout.
+If you add a timeout with orTimeout(...), attach whenComplete after applying the timeout to measure time until the terminal signal. Verify whether the future API and dependency library cancel the underlying work; do not infer this solely from the future timing out.
 
-## Phân loại lỗi mà không tạo cardinality cao
+## Classifying errors without creating high cardinality
 
-Khi cần phân biệt outcome, dùng tập giá trị nhỏ và ổn định. Có thể unwrap CompletionException hoặc ExecutionException để nhận diện nguyên nhân:
+When you need to distinguish outcomes, use a small, stable set of values. You can unwrap CompletionException or ExecutionException to identify the root cause:
 
 ~~~java
 import java.util.concurrent.CancellationException;
@@ -206,13 +206,13 @@ private String classify(Throwable error) {
 }
 ~~~
 
-Các tag outcome ở đây chỉ có bốn giá trị. Không dùng tên class exception đầy đủ làm tag nếu hệ thống có nhiều exception tùy biến hoặc exception có thể sinh theo input. Nếu cần phân tích nguyên nhân chi tiết, dùng log hoặc trace; metric có thể giữ một nhóm lỗi hữu hạn như timeout, cancelled, validation và dependency.
+The outcome tag here has only four values. Do not use the full exception class name as a tag if the system has many custom exceptions or exceptions that can vary by input. If you need detailed root-cause analysis, use logs or traces; metrics can keep a finite group of errors such as timeout, cancelled, validation, and dependency.
 
-## Nhiều callback hoặc nhiều nhánh song song
+## Multiple callbacks or parallel branches
 
-Khi workflow có nhiều callback tuần tự, chỉ gắn whenComplete sau stage cuối. Không stop ở mỗi thenApply hoặc thenCompose, vì như vậy cùng một sample có thể bị stop nhiều lần hoặc chỉ đo một phần workflow.
+When a workflow has multiple sequential callbacks, attach whenComplete only after the last stage. Do not stop on every thenApply or thenCompose, as doing so could stop the same sample multiple times or measure only part of the workflow.
 
-Với hai nhánh chạy song song, dùng một stage hợp nhất như CompletableFuture.allOf(...), sau đó dừng sample ở stage tổng:
+For two parallel branches, use a combining stage such as CompletableFuture.allOf(...), then stop the sample on the combined stage:
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -240,13 +240,13 @@ return terminal.whenComplete((view, error) -> {
 });
 ~~~
 
-allOf đại diện cho điểm mà cả hai nhánh đã hoàn tất. Nếu một nhánh lỗi, stage tổng sẽ hoàn tất exceptional; whenComplete vẫn dừng sample. join() ở đây được gọi sau khi allOf hoàn tất nên các future con đã terminal; trong luồng xử lý khác, tránh gọi join() trên thread có thể bị block không cần thiết.
+allOf represents the point where both branches have completed. If one branch fails, the combined stage completes exceptionally; whenComplete still stops the sample. Here join() is called after allOf finishes, so the child futures are already terminal; in other code flows, avoid calling join() on threads that could be blocked unnecessarily.
 
-Nếu chỉ cần đo một nhánh cụ thể, gắn sample riêng cho nhánh đó. Không dùng một sample chung rồi stop ở callback đầu tiên trong khi nhánh còn lại vẫn chạy.
+If you only need to measure a specific branch, attach a dedicated sample to that branch. Do not use one shared sample and stop it on the first callback while the other branch is still running.
 
-## Đặt ranh giới khi có retry
+## Setting boundaries when retries are present
 
-Nếu workflow thử lại dependency nhiều lần, sample đặt trước toàn bộ workflow sẽ đo tổng thời gian bao gồm retry và backoff. Đây thường là latency mà caller trải qua. Nếu muốn biết từng lần gọi dependency mất bao lâu, tạo Timer riêng cho từng attempt.
+If a workflow retries a dependency multiple times, a sample started before the whole workflow measures the total time including retries and backoff. This is usually the latency the caller experiences. If you want to know how long each dependency call takes, create a separate Timer for each attempt.
 
 ~~~java
 private CompletionStage<Authorization> authorizeAttempt(
@@ -269,34 +269,34 @@ private CompletionStage<Authorization> authorizeAttempt(
 }
 ~~~
 
-Workflow timer và attempt timer trả lời hai câu hỏi khác nhau. Không cộng tổng duration của các attempt với workflow duration vì workflow đã bao gồm các attempt và thời gian chờ giữa chúng.
+The workflow timer and attempt timer answer two different questions. Do not add up attempt durations with workflow duration because the workflow already includes the attempts and the wait time between them.
 
-## Callback phải nhẹ và không có side effect
+## Callbacks must be lightweight and free of side effects
 
-Callback dừng timer nên thực hiện nhanh. Tránh gọi database, ghi file, gửi network request hoặc chờ một future khác bên trong callback chỉ để hoàn tất instrumentation. Nếu callback bị block, nó có thể làm chậm executor hoặc event loop đang hoàn tất operation.
+The callback that stops the timer should execute quickly. Avoid calling a database, writing files, sending network requests, or waiting on another future inside the callback just to complete instrumentation. If the callback blocks, it can slow down the executor or event loop completing the operation.
 
-Việc dừng timer nên là thao tác cuối hoặc gần cuối của callback terminal. Nếu cần xử lý kết quả nghiệp vụ, hãy quyết định ranh giới đo:
+Stopping the timer should be the last or nearly last action in the terminal callback. If business post-processing is needed, decide the measurement boundary:
 
-- Nếu muốn đo đến khi dependency trả kết quả, stop trước bước xử lý hậu kỳ.
-- Nếu muốn đo toàn bộ workflow gồm hậu kỳ, stop sau khi stage hậu kỳ hoàn tất.
-- Nếu muốn cả hai, tạo hai metric có tên và ranh giới rõ ràng.
+- If you want to measure until the dependency returns a result, stop before the post-processing step.
+- If you want to measure the entire workflow including post-processing, stop after the post-processing stage completes.
+- If you want both, create two metrics with clear names and boundaries.
 
-Không để callback ghi nhận lại nghiệp vụ hoặc thay đổi kết quả chỉ để phục vụ metric. Instrumentation cần quan sát luồng thực thi, không trở thành một nhánh xử lý nghiệp vụ mới.
+Do not let the callback re-record business state or alter results solely for metrics. Instrumentation should observe the execution flow, not become a new business-processing branch.
 
-## Tác vụ không bao giờ hoàn tất
+## Tasks that never complete
 
-Timer.Sample chỉ được ghi vào Timer khi gọi stop(...). Nếu future bị treo và không bao giờ hoàn tất, sample không tạo observation; không có một timer đang chạy được xuất tự động chỉ vì sample đã được tạo.
+Timer.Sample is only recorded into a Timer when stop(...) is called. If a future hangs and never completes, the sample produces no observation; no running timer is automatically exported just because a sample was created.
 
-Để bảo đảm có điểm kết thúc, workflow cần chính sách timeout hoặc cancellation rõ ràng. Nếu muốn theo dõi số tác vụ vẫn đang chạy và thời gian của chúng khi chưa hoàn tất, cân nhắc LongTaskTimer cho trạng thái active. Có thể kết hợp:
+To guarantee an endpoint, the workflow needs an explicit timeout or cancellation policy. If you want to track how many tasks are still running and their current duration before completion, consider LongTaskTimer for the active state. You can combine:
 
-- Timer để ghi thời lượng sau khi operation terminal.
-- LongTaskTimer để quan sát số task đang chạy và thời lượng hiện tại của task.
+- Timer to record durations after the operation reaches a terminal state.
+- LongTaskTimer to observe the number of currently running tasks and their current active duration.
 
-Hai meter phục vụ hai mục tiêu khác nhau. Dừng LongTaskTimer.Sample khi task thực sự kết thúc; nếu caller timeout nhưng worker vẫn chạy, cần chọn điểm stop theo trạng thái worker chứ không theo future của caller.
+The two meters serve different goals. Stop LongTaskTimer.Sample when the task actually finishes; if the caller times out while the worker keeps running, choose the stop point based on worker state rather than the caller's future.
 
-## Kiểm thử sample qua nhiều callback
+## Testing samples across multiple callbacks
 
-Test nên chứng minh sample chưa được ghi nhận khi callback trung gian hoàn tất, và chỉ có một observation khi stage terminal kết thúc:
+Tests should prove that the sample is not recorded when intermediate callbacks complete, and that there is only one observation once the terminal stage finishes:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -340,37 +340,37 @@ class AsyncTimerTest {
 }
 ~~~
 
-Test dùng future chưa hoàn tất để kiểm soát thời điểm callback. Trước khi source.complete(...), Timer chưa có observation. Sau khi chuỗi callback hoàn tất, Timer có đúng một observation. Để kiểm tra exception, gọi completeExceptionally(...) và xác nhận series outcome=failure có count bằng một.
+The test uses an incomplete future to control callback timing. Before source.complete(...), the Timer has no observations. After the callback chain completes, the Timer has exactly one observation. To test exceptions, call completeExceptionally(...) and verify the outcome=failure series has a count of one.
 
-Nếu test timeout hoặc cancellation, xác nhận metric được ghi theo định nghĩa đã chọn: caller terminal hay worker terminal. Không dựa vào Thread.sleep(...) ngắn để phỏng đoán callback đã chạy; dùng future hoàn tất tường minh hoặc latch với timeout rõ ràng.
+When testing timeout or cancellation, verify the metric is recorded according to the chosen definition: caller terminal or worker terminal. Do not rely on short Thread.sleep(...) calls to guess whether callbacks ran; use explicit future completion or latches with clear timeouts.
 
-## Những lỗi thường gặp
+## Common pitfalls
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Timer chỉ đo thời gian submit task | Sample được stop ngay sau khi executor nhận task | Giữ sample đến terminal callback |
-| Duration quá lớn so với thời gian worker chạy | Sample bắt đầu trước queue wait hoặc bao gồm backoff/dependency | Đổi tên hoặc tách metric theo ranh giới |
-| Một operation tăng count nhiều lần | Stop ở nhiều callback hoặc nhiều terminal handler | Chỉ có một điểm stop; dùng guard nếu có nhiều terminal path |
-| Exception không được đo | Chỉ stop trong callback success như thenApply | Gắn whenComplete vào stage cuối |
-| Lỗi đồng bộ khi khởi chạy không được đo | API ném exception trước khi trả CompletionStage | Bắt lỗi quanh đoạn tạo workflow và stop sample |
-| Timeout đã ghi xong nhưng worker vẫn chạy | Future timeout không hủy được underlying task | Đo caller latency và worker execution riêng |
-| Metric không có observation | Future không bao giờ terminal nên sample không được stop | Đặt timeout/cancel policy hoặc theo dõi active task bằng LongTaskTimer |
-| Tag tăng cardinality | Dùng exception message, request ID hoặc task ID làm tag | Dùng outcome hữu hạn và chuyển chi tiết vào log/trace |
-| Callback làm chậm event loop | Thực hiện I/O hoặc xử lý nặng trong whenComplete | Giữ callback instrumentation ngắn và không block |
+| Timer only measures task submission time | Sample is stopped right after the executor accepts the task | Hold the sample until the terminal callback |
+| Duration is much larger than worker run time | Sample started before queue wait or includes backoff/dependencies | Rename or split metrics by boundary |
+| One operation increments count multiple times | Stopped in multiple callbacks or multiple terminal handlers | Keep a single stop point; use a guard if multiple terminal paths exist |
+| Exceptions are not measured | Stopped only in a success callback like thenApply | Attach whenComplete to the final stage |
+| Synchronous launch failures are not measured | API throws an exception before returning a CompletionStage | Catch errors around workflow creation and stop the sample |
+| Timeout recorded but worker still running | Future timeout does not cancel the underlying task | Measure caller latency and worker execution separately |
+| Metric has no observations | Future never reaches a terminal state so sample is never stopped | Set timeout/cancel policies or monitor active tasks with LongTaskTimer |
+| High tag cardinality | Using exception messages, request IDs, or task IDs as tags | Use a finite outcome set and move details to logs/traces |
+| Callback slows down the event loop | Performing I/O or heavy work inside whenComplete | Keep instrumentation callbacks short and non-blocking |
 
-## Checklist triển khai
+## Implementation checklist
 
-- [ ] Đã xác định metric đo toàn workflow, queue wait, worker execution hay dependency attempt.
-- [ ] Timer.Sample được tạo đúng trước điểm bắt đầu đã chọn.
-- [ ] Sample được giữ trong closure/state của operation, không dùng chung giữa các operation.
-- [ ] Chỉ stop tại terminal stage cuối cùng của ranh giới đo.
-- [ ] Success và exceptional completion đều đi qua điểm stop.
-- [ ] Lỗi đồng bộ trước khi tạo stage cũng được xử lý.
-- [ ] Timeout và cancellation có ngữ nghĩa rõ đối với caller và worker.
-- [ ] Nhiều terminal path dùng guard để chỉ stop một lần.
-- [ ] Tag outcome có tập giá trị hữu hạn.
-- [ ] Callback không thực hiện I/O hoặc công việc blocking.
-- [ ] Test xác nhận không ghi trước terminal completion và chỉ ghi một observation sau đó.
-- [ ] Task có thể treo được quản lý bằng timeout hoặc metric active phù hợp.
+- [ ] Decided whether the metric measures the full workflow, queue wait, worker execution, or a dependency attempt.
+- [ ] Timer.Sample is created right before the chosen start point.
+- [ ] Sample is held in the operation's closure/state, not shared across operations.
+- [ ] Stopped only at the final terminal stage of the measured boundary.
+- [ ] Both success and exceptional completion go through the stop point.
+- [ ] Synchronous errors before stage creation are also handled.
+- [ ] Timeout and cancellation have clear semantics for caller vs. worker.
+- [ ] Multiple terminal paths use a guard to stop only once.
+- [ ] The outcome tag has a finite set of values.
+- [ ] Callbacks perform no I/O or blocking work.
+- [ ] Tests confirm no recording occurs before terminal completion and only one observation is recorded afterward.
+- [ ] Potentially hanging tasks are managed with timeouts or an appropriate active metric.
 
-Timer.Sample có thể được giữ qua nhiều callback và dừng trên thread khác với thread bắt đầu. Độ chính xác của metric phụ thuộc vào việc chọn đúng ranh giới và dừng sample đúng một lần khi operation đạt trạng thái terminal đã định nghĩa. Với success, exception, timeout và cancellation, hãy quyết định rõ đang đo trải nghiệm của caller hay thời gian worker thực sự chạy; nếu hai câu hỏi đều cần thiết, dùng hai metric riêng thay vì trộn chúng vào một duration.
+Timer.Sample can be carried across multiple callbacks and stopped on a different thread than the one where it started. Metric accuracy depends on choosing the right boundary and stopping the sample exactly once when the operation reaches its defined terminal state. For success, exception, timeout, and cancellation, decide clearly whether you are measuring caller experience or actual worker runtime; if both questions matter, use two separate metrics instead of mixing them into a single duration.

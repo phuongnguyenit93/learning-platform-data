@@ -1,47 +1,47 @@
-# Thêm, đổi hoặc loại tag và đổi tên meter
+# Adding, Renaming, or Removing Tags and Renaming Meters
 
-Micrometer dùng tên meter và tập tag để xác định một meter ID. Tên cho biết đại lượng được đo; tag bổ sung các chiều phân tích như route, method, provider hoặc outcome. Trong một ứng dụng đã có nhiều instrumentation, có thể cần thêm ngữ cảnh chung, chuẩn hóa tag từ thư viện bên thứ ba, loại bỏ tag không phù hợp hoặc chuyển metric sang một tên thống nhất.
+Micrometer uses a meter name and a set of tags to identify a meter ID. The name indicates the quantity being measured; tags add analytical dimensions such as route, method, provider, or outcome. In an application with extensive instrumentation, you may need to add common context, standardize tags from third-party libraries, drop unsuitable tags, or migrate metrics to a unified name.
 
-`MeterFilter` cho phép thực hiện những thay đổi đó tại thời điểm meter được đăng ký. Filter có thể thêm, đổi key, đổi value hoặc bỏ tag; cũng có thể ánh xạ tên meter sang tên mới. Vì các thay đổi này tác động đến meter ID, chúng ảnh hưởng đến cardinality, việc hợp nhất meter và tên chuỗi dữ liệu mà dashboard hoặc alert đang truy vấn.
+`MeterFilter` lets you perform those transformations at the time a meter is registered. Filters can add, rename keys, change values, or drop tags; they can also map a meter name to a new name. Because these changes alter the meter ID, they affect cardinality, meter merging, and the time series names queried by dashboards or alerts.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích `MeterFilter` biến đổi `Meter.Id` trong quá trình đăng ký.
-- Thêm tag chung cho registry hoặc thêm tag có điều kiện cho một nhóm meter.
-- Đổi tên key và chuẩn hóa value của tag.
-- Loại bỏ tag không cần thiết hoặc có cardinality cao.
-- Đổi tên meter bằng cách ánh xạ `Meter.Id`.
-- Dự đoán va chạm khi nhiều meter được ánh xạ về cùng một ID.
-- Cấu hình filter trước khi binder và instrumentation đăng ký meter.
+- Explain how `MeterFilter` transforms `Meter.Id` during registration.
+- Add common tags to a registry or add conditional tags to a group of meters.
+- Rename tag keys and normalize tag values.
+- Remove unnecessary or high-cardinality tags.
+- Rename meters by mapping `Meter.Id`.
+- Anticipate collisions when multiple meters map to the same ID.
+- Configure filters before binders and instrumentation register meters.
 
-## Meter ID và vai trò của MeterFilter
+## Meter ID and the Role of MeterFilter
 
-Một meter ID gồm tên meter và tập tag. Ví dụ:
+A meter ID consists of a meter name and a set of tags. For example:
 
 ~~~text
 http.server.requests{method="GET", route="/orders/{id}", status="2xx"}
 ~~~
 
-Đổi tên meter hoặc thay đổi tag có thể làm thay đổi danh tính này. `MeterFilter` can thiệp khi registry nhận yêu cầu đăng ký meter: nó có thể chấp nhận/từ chối meter, biến đổi ID hoặc điều chỉnh cấu hình thống kê phân phối.
+Renaming a meter or changing tags changes this identity. `MeterFilter` intervenes when the registry receives a meter registration request: it can accept/deny the meter, transform the ID, or adjust distribution statistics configuration.
 
 ~~~mermaid
 flowchart TD
-    A[Code hoặc MeterBinder đăng ký meter] --> B[MeterRegistry nhận Meter.Id]
-    B --> C[Chuỗi MeterFilter]
-    C --> D[Chấp nhận, từ chối hoặc biến đổi ID]
-    D --> E[Registry tìm hoặc tạo meter theo ID sau biến đổi]
-    E --> F[Meter được cập nhật và export]
+    A[Code or MeterBinder registers meter] --> B[MeterRegistry receives Meter.Id]
+    B --> C[MeterFilter chain]
+    C --> D[Accept, deny, or transform ID]
+    D --> E[Registry looks up or creates meter by transformed ID]
+    E --> F[Meter is updated and exported]
 ~~~
 
-Filter được cấu hình trên registry và áp dụng khi meter được đăng ký. Vì vậy, hãy thêm filter trước khi binder hoặc code nghiệp vụ tạo meter. Thêm filter sau khi meter đã tồn tại không tự động quét và sửa lại các meter cũ.
+Filters are configured on the registry and applied when meters are registered. Therefore, add filters before binders or business code create meters. Adding a filter after meters already exist does not automatically scan and retroactively modify old meters.
 
-## Thêm tag
+## Adding Tags
 
-### Thêm tag chung cho registry
+### Adding common tags for a registry
 
-Nếu mọi meter trong một ứng dụng cần chung ngữ cảnh như application và environment, dùng `commonTags` trên registry:
+If all meters in an application need shared context such as application and environment, use `commonTags` on the registry:
 
 ~~~java
 registry.config().commonTags(
@@ -50,7 +50,7 @@ registry.config().commonTags(
 );
 ~~~
 
-Một meter được đăng ký sau đó:
+A meter registered afterward:
 
 ~~~java
 Counter orders = registry.counter(
@@ -59,11 +59,11 @@ Counter orders = registry.counter(
 );
 ~~~
 
-sẽ có cả tag riêng `channel=web` và tag chung `application=checkout`, `environment=prod`. Common tags hữu ích khi mọi meter trong registry cần cùng một ngữ cảnh. Hãy dùng giá trị ổn định, có miền hữu hạn; không thêm request ID, user ID hoặc dữ liệu thay đổi theo từng request.
+will have both its own tag `channel=web` and the common tags `application=checkout`, `environment=prod`. Common tags are useful when every meter in a registry needs the same context. Use stable values with a finite domain; never add request IDs, user IDs, or per-request changing data.
 
-### Thêm tag có điều kiện bằng MeterFilter
+### Adding conditional tags with MeterFilter
 
-Khi chỉ một nhóm meter cần tag bổ sung, có thể viết filter tùy chỉnh để ánh xạ `Meter.Id`. Ví dụ, thêm `component=payment` cho meter có tiền tố `payment.`:
+When only one group of meters needs an extra tag, you can write a custom filter to map `Meter.Id`. For example, adding `component=payment` to meters with the prefix `payment.`:
 
 ~~~java
 import io.micrometer.core.instrument.Meter;
@@ -81,13 +81,13 @@ registry.config().meterFilter(new MeterFilter() {
 });
 ~~~
 
-`withTag` tạo một ID mới có thêm tag; filter không cần thay đổi code tạo meter ở từng service. Nếu ID đã có key `component`, hãy định nghĩa rõ cách xử lý trước khi thêm để tránh hai giá trị cho cùng một key hoặc kết quả không nhất quán.
+`withTag` creates a new ID with the added tag; the filter requires no changes to meter creation code in individual services. If the ID already contains the `component` key, define clear handling beforehand to avoid two values for the same key or inconsistent results.
 
-Không thêm tag có giá trị duy nhất theo từng meter hoặc từng request nếu không có lý do rõ ràng. Mỗi tổ hợp tag có thể tạo một meter ID và time series riêng. Một tag chung có một giá trị cố định thường ít làm tăng số chuỗi trong một registry, nhưng nếu giá trị của nó thay đổi giữa các môi trường hoặc instance thì backend vẫn lưu các chuỗi phân biệt theo giá trị đó.
+Do not add tags with unique values per meter or per request without a clear reason. Each tag combination can produce a distinct meter ID and time series. A common tag with one fixed value typically does not multiply series counts within a single registry, though if its value varies across environments or instances, the backend still stores distinct series for each value.
 
-## Đổi key của tag
+## Renaming Tag Keys
 
-Đổi key khi tên tag cũ không còn theo quy ước hoặc muốn chuẩn hóa tag từ thư viện bên ngoài. `MeterFilter.renameTag` nhận tiền tố tên meter, key cũ và key mới:
+Rename a key when an old tag name no longer follows conventions or when standardizing tags from external libraries. `MeterFilter.renameTag` takes a meter name prefix, old key, and new key:
 
 ~~~java
 registry.config().meterFilter(
@@ -99,23 +99,23 @@ registry.config().meterFilter(
 );
 ~~~
 
-Với meter có tên bắt đầu bằng `http.server.requests`, tag `uri` sẽ được đổi thành `route`. Ví dụ ID đầu vào:
+For meters whose names start with `http.server.requests`, the `uri` tag is renamed to `route`. Example input ID:
 
 ~~~text
 http.server.requests{method="GET", uri="/orders/{id}"}
 ~~~
 
-sẽ được chuẩn hóa thành:
+is normalized to:
 
 ~~~text
 http.server.requests{method="GET", route="/orders/{id}"}
 ~~~
 
-Đây là đổi tên key, không phải đổi giá trị. Giá trị `/orders/{id}` vẫn giữ nguyên. Nếu metric đã có key `route`, hãy tránh ánh xạ thêm `uri` vào cùng key vì hai tag có thể xung đột. Trước khi triển khai, kiểm tra các instrumentation đang phát ra key mới.
+This renames the key, not the value. The value `/orders/{id}` stays unchanged. If the metric already has a `route` key, avoid mapping `uri` into the same key because the two tags can conflict. Before rolling out, check which instrumentation already emits the new key.
 
-## Chuẩn hóa hoặc thay đổi value của tag
+## Normalizing or Replacing Tag Values
 
-Đôi khi key đã đúng nhưng value có nhiều cách viết khác nhau. Ví dụ `SUCCESS`, `success` và `Success` nên được chuẩn hóa về một giá trị thống nhất. Có thể dùng `MeterFilter.replaceTagValues`:
+Sometimes the key is already right, but the value has multiple spellings. For example, `SUCCESS`, `success`, and `Success` should be normalized to one unified value. You can use `MeterFilter.replaceTagValues`:
 
 ~~~java
 import java.util.Locale;
@@ -141,13 +141,13 @@ registry.config().meterFilter(
 );
 ~~~
 
-Trong ví dụ, filter chỉ áp dụng cho meter có tiền tố `payment.requests`. Các value được ánh xạ về tập hữu hạn `success`, `error`, `rejected` hoặc `other`. Nhờ vậy dashboard không phải xử lý nhiều biến thể chữ hoa/chữ thường và cardinality dễ dự đoán hơn.
+In the example, the filter applies only to meters with the prefix `payment.requests`. Values are mapped to the finite set `success`, `error`, `rejected`, or `other`. Consequently, dashboards do not have to handle multiple casing variants and cardinality becomes more predictable.
 
-Chuẩn hóa value nên giữ đúng ý nghĩa nghiệp vụ. Không gom các trạng thái khác bản chất vào cùng một nhóm chỉ để giảm số chuỗi nếu dashboard hoặc alert cần phân biệt chúng. Với dữ liệu đầu vào có thể chứa thông tin cá nhân hoặc bí mật, hãy loại bỏ hoặc thay bằng phân loại an toàn trước khi đưa vào metrics.
+Value normalization should preserve business meaning. Do not collapse fundamentally different states into one group merely to reduce series count if dashboards or alerts need to distinguish them. For input data that might contain personal information or secrets, strip it or replace it with safe categories before putting it into metrics.
 
-## Loại bỏ tag
+## Removing Tags
 
-`MeterFilter.ignoreTags` loại bỏ những key được chỉ định khỏi ID của meter:
+`MeterFilter.ignoreTags` removes the specified keys from the meter's ID:
 
 ~~~java
 registry.config().meterFilter(
@@ -155,22 +155,22 @@ registry.config().meterFilter(
 );
 ~~~
 
-Filter này hữu ích như một lớp phòng vệ khi registry nhận meter từ thư viện hoặc instrumentation mà bạn không kiểm soát trực tiếp. Tuy nhiên, `request_id` và `user_id` không nên được thiết kế làm tag metrics ngay từ đầu. Dùng log hoặc trace có kiểm soát để liên kết sự kiện riêng lẻ.
+This filter is useful as a defensive layer when the registry receives meters from libraries or instrumentation you do not directly control. However, `request_id` and `user_id` should never be designed as metric tags in the first place. Use controlled logs or traces to correlate individual events.
 
-Khi loại một tag, các meter trước đây khác nhau chỉ bởi tag đó có thể được ánh xạ về cùng một meter ID. Ví dụ:
+When removing a tag, meters that previously differed only by that tag may map to the same meter ID. For example:
 
 ~~~text
 orders.created{channel="web", region="north"}
 orders.created{channel="web", region="south"}
 ~~~
 
-Nếu loại `region`, hai ID trên đều trở thành `orders.created{channel="web"}`. Đây là một thay đổi có ý nghĩa: dữ liệu của hai vùng sẽ được gom vào cùng meter sau khi ánh xạ. Điều này có thể đúng nếu mục tiêu là tổng hợp toàn quốc, nhưng không phù hợp nếu dashboard vẫn cần so sánh theo vùng.
+If `region` is removed, both IDs above become `orders.created{channel="web"}`. This is a meaningful change: data from both regions will merge into the same meter after mapping. That may be right if the goal is nationwide aggregation, but inappropriate if dashboards still need regional comparisons.
 
-Đừng xem việc bỏ tag là thao tác xóa một cột dữ liệu vô hại. Nó thay đổi danh tính và có thể hợp nhất các meter. Hãy kiểm tra xem các meter sau biến đổi có cùng loại, cùng đơn vị và cùng ý nghĩa trước khi áp dụng.
+Do not treat dropping a tag as harmlessly deleting a data column. It changes identity and can merge meters. Verify that transformed meters share the same type, unit, and meaning before applying it.
 
-## Đổi tên meter
+## Renaming Meters
 
-Đổi tên meter khi cần chuẩn hóa tên cũ, sửa lỗi đặt tên hoặc chuyển sang quy ước mới. Micrometer cho phép biến đổi `Meter.Id` bằng cách ghi đè `map` trong `MeterFilter` và dùng `withName`:
+Rename meters when standardizing legacy names, fixing naming mistakes, or migrating to a new convention. Micrometer lets you transform `Meter.Id` by overriding `map` in `MeterFilter` and calling `withName`:
 
 ~~~java
 registry.config().meterFilter(new MeterFilter() {
@@ -184,15 +184,15 @@ registry.config().meterFilter(new MeterFilter() {
 });
 ~~~
 
-Filter trên đổi chính xác `legacy.orders.created` thành `orders.created` và giữ nguyên tag. Nếu cần đổi một nhóm tên theo tiền tố, có thể kiểm tra `id.getName().startsWith(...)` rồi xây dựng tên mới một cách xác định.
+The filter above renames exact `legacy.orders.created` to `orders.created` while preserving tags. If you need to rename a group of names by prefix, check `id.getName().startsWith(...)` and construct the new name deterministically.
 
-Đổi tên meter ảnh hưởng trực tiếp đến tên metric được export. Dashboard, alert, recording rule, SLO và truy vấn hiện tại có thể vẫn tham chiếu tên cũ. Trước khi triển khai, hãy tìm các consumer của tên cũ, cập nhật truy vấn cùng đợt và quyết định thời điểm chuyển đổi. Filter không tự tạo alias để backend tiếp tục nhận cả tên cũ lẫn tên mới.
+Renaming a meter directly affects the exported metric name. Existing dashboards, alerts, recording rules, SLOs, and queries may still reference the old name. Before deploying, locate consumers of the old name, update queries in the same rollout, and decide on the cutover timing. Filters do not automatically create aliases so the backend continues receiving both old and new names.
 
-## Kết hợp nhiều phép biến đổi
+## Combining Multiple Transformations
 
-Một registry có thể dùng nhiều filter. Nên gom cấu hình vào một nơi và sắp xếp theo ý nghĩa: thêm ngữ cảnh chung, chuẩn hóa key/value, loại bỏ key không được phép, rồi ánh xạ tên meter theo quy ước cuối cùng. Trình tự cụ thể phải được kiểm thử vì filter sau có thể nhìn thấy ID đã được filter trước biến đổi.
+One registry can use multiple filters. Consolidate configuration in one place and order it meaningfully: add common context, normalize keys/values, remove disallowed keys, and then map meter names to the final convention. The exact sequence must be tested because downstream filters see the ID already transformed by upstream filters.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ~~~java
 import io.micrometer.core.instrument.Meter;
@@ -223,36 +223,36 @@ registry.config()
     });
 ~~~
 
-Đây là ví dụ minh họa các loại biến đổi; trong dự án thực tế hãy chọn những quy tắc phù hợp với metric của mình. Nếu một key bị đổi tên rồi lại bị loại bỏ, hoặc một giá trị được chuẩn hóa trước khi một filter khác so khớp, kết quả phụ thuộc thứ tự cấu hình. Hãy giữ một quy ước duy nhất để nhóm có thể dự đoán ID cuối cùng.
+This example illustrates the types of transformations; in a real project, pick rules tailored to your metrics. If a key is renamed and then dropped, or a value is normalized before another filter matches it, the outcome depends on configuration order. Maintain one consistent convention so the team can predict the final ID.
 
-## Khi nào dùng commonTags và khi nào dùng MeterFilter?
+## When to Use commonTags vs. MeterFilter?
 
-| Nhu cầu | Cách phù hợp |
+| Need | Suitable approach |
 |---|---|
-| Mọi meter cần cùng application/environment | `registry.config().commonTags(...)` |
-| Chỉ meter thuộc một nhóm cần thêm tag | `MeterFilter` tùy chỉnh với `Meter.Id.map` |
-| Đổi key tag cho một họ meter | `MeterFilter.renameTag(...)` |
-| Chuẩn hóa value của tag | `MeterFilter.replaceTagValues(...)` |
-| Bỏ key khỏi các meter | `MeterFilter.ignoreTags(...)` |
-| Đổi tên metric | `MeterFilter` tùy chỉnh và `id.withName(...)` |
+| Every meter needs the same application/environment | `registry.config().commonTags(...)` |
+| Only meters in one group need an extra tag | Custom `MeterFilter` with `Meter.Id.map` |
+| Rename a tag key for a family of meters | `MeterFilter.renameTag(...)` |
+| Normalize tag values | `MeterFilter.replaceTagValues(...)` |
+| Drop keys from meters | `MeterFilter.ignoreTags(...)` |
+| Rename a metric | Custom `MeterFilter` and `id.withName(...)` |
 
-`commonTags` là cách ngắn gọn cho tag chung. `MeterFilter` phù hợp khi cần quy tắc có điều kiện hoặc biến đổi ID. Không nên dùng filter tùy chỉnh cho một việc mà API chuyên biệt đã diễn đạt rõ ràng; code ngắn và cụ thể sẽ dễ review hơn.
+`commonTags` is the concise approach for shared tags. `MeterFilter` fits when conditional rules or ID transformations are needed. Do not write a custom filter for something a dedicated API already expresses clearly; shorter, specific code is easier to review.
 
-## Cấu hình filter trước khi đăng ký meter
+## Configuring Filters Before Registering Meters
 
-Các filter tác động khi registry đăng ký meter. Vì thế hãy cấu hình chúng trước khi binder hoặc code ứng dụng tạo meter:
+Filters take effect when the registry registers a meter. Therefore, configure them before binders or application code create meters:
 
 ~~~java
 MeterRegistry registry = new SimpleMeterRegistry();
 
-// 1. Cấu hình tag và filter.
+// 1. Configure tags and filters.
 registry.config().commonTags("application", "checkout");
 registry.config().meterFilter(MeterFilter.renameTag(
     "http.server.request.events", "uri", "route"
 ));
 registry.config().meterFilter(MeterFilter.ignoreTags("request_id"));
 
-// 2. Đăng ký meter sau khi registry đã được cấu hình.
+// 2. Register the meter after the registry has been configured.
 Counter requests = registry.counter(
     "http.server.request.events",
     "uri", "/orders/{id}",
@@ -261,9 +261,9 @@ Counter requests = registry.counter(
 requests.increment();
 ~~~
 
-Mặc dù code ví dụ đăng ký tag `request_id`, filter loại bỏ tag đó trước khi registry tạo meter. ID cuối cùng vẫn giữ `route` sau khi đổi key và có tag chung `application`. Trong code ứng dụng mới, tốt hơn hết là không tạo tag định danh ngay từ đầu.
+Even though the example code registers the `request_id` tag, the filter removes that tag before the registry creates the meter. The final ID keeps `route` after the key rename and has the common tag `application`. In new application code, it is best not to emit identifier tags in the first place.
 
-Với Spring Boot Actuator, registry thường do auto-configuration quản lý. Dùng `MeterRegistryCustomizer` để thêm common tags và filter trong giai đoạn cấu hình registry, trước khi meter binder và instrumentation nghiệp vụ được sử dụng:
+With Spring Boot Actuator, the registry is usually managed by auto-configuration. Use `MeterRegistryCustomizer` to add common tags and filters during registry configuration, before meter binders and business instrumentation run:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -282,24 +282,24 @@ MeterRegistryCustomizer<MeterRegistry> metricsConfiguration() {
 }
 ~~~
 
-Không tạo một registry riêng nếu mục tiêu là thay đổi registry mà Spring Boot đang dùng. Cấu hình customizer phải được đăng ký trong application context và cần kiểm tra thứ tự nếu dự án có nhiều customizer.
+Do not create a separate registry if the goal is to customize the registry Spring Boot uses. The customizer configuration must be registered in the application context, and ordering should be checked if the project has multiple customizers.
 
-## Va chạm Meter ID khi biến đổi tag hoặc tên
+## Meter ID Collisions When Transforming Tags or Names
 
-Biến đổi ID có thể khiến hai meter khác nhau trở thành cùng một tên và tập tag. Một số trường hợp thường gặp:
+Transforming IDs can cause two distinct meters to end up with the same name and tag set. Common cases include:
 
-- Bỏ `region` khiến meter theo từng vùng được hợp nhất.
-- Đổi `uri` thành `route` trong khi ID đã có tag `route`.
-- Chuẩn hóa `outcome=SUCCESS` và `outcome=success` về cùng một giá trị.
-- Đổi hai tên metric cũ khác nhau về cùng tên mới.
+- Dropping `region` merges per-region meters together.
+- Renaming `uri` to `route` when the ID already has a `route` tag.
+- Normalizing `outcome=SUCCESS` and `outcome=success` to the same value.
+- Renaming two different legacy metric names to the same new name.
 
-Trước khi triển khai, hãy lập danh sách các ID đầu vào và ID sau biến đổi. Nếu hai meter được hợp nhất, xác minh chúng cùng loại meter và cùng đơn vị. Nếu chúng có ý nghĩa khác nhau, hãy giữ một chiều phân biệt hữu ích hoặc đổi tên theo quy tắc không va chạm.
+Before deploying, list the input IDs and transformed IDs. If two meters merge, verify they share the same meter type and unit. If they have different meanings, keep a useful distinguishing dimension or rename them according to a collision-free rule.
 
-Không nên đổi tên hoặc loại tag tùy tiện trong khi hệ thống đang chạy rồi kỳ vọng dữ liệu lịch sử tự chuyển theo. Backend sẽ có chuỗi mới; chuỗi cũ có thể còn tồn tại cho đến khi hết retention. Dashboard có thể hiển thị khoảng trống hoặc hai nhóm dữ liệu trong giai đoạn chuyển đổi.
+Do not casually rename or drop tags on a running system expecting historical data to migrate automatically. The backend will create new series; old series may persist until retention expires. Dashboards may show gaps or two series groups during the transition period.
 
-## Kiểm thử MeterFilter
+## Testing MeterFilter
 
-Dùng `SimpleMeterRegistry` để kiểm tra ID sau biến đổi mà không cần backend. Ví dụ dưới đây xác minh đổi key, bỏ tag và đổi tên meter:
+Use `SimpleMeterRegistry` to test transformed IDs without needing a backend. The example below verifies key renaming, tag removal, and meter renaming:
 
 ~~~java
 SimpleMeterRegistry registry = new SimpleMeterRegistry();
@@ -345,36 +345,36 @@ assertEquals(
 registry.close();
 ~~~
 
-Các assertion trên xác minh metric được tìm bằng key mới và tên mới. Có thể bổ sung kiểm tra `Meter.Id.getTags()` để bảo đảm `request_id` không còn trong ID. Với filter chuẩn hóa value, kiểm tra nhiều biến thể đầu vào để xác nhận chúng được ánh xạ về đúng tập giá trị.
+The assertions above verify that metrics can be retrieved by the new key and new name. You can also inspect `Meter.Id.getTags()` to confirm `request_id` is no longer in the ID. For value-normalization filters, test multiple input variants to confirm they map to the expected set of values.
 
-Kiểm thử `SimpleMeterRegistry` chỉ xác nhận hành vi trong registry tại ứng dụng. Khi đổi tên metric hoặc tag đang được dashboard sử dụng, cần kiểm tra thêm endpoint export và truy vấn của backend trong môi trường tích hợp.
+Testing with `SimpleMeterRegistry` only verifies behavior inside the application registry. When renaming metrics or tags used by dashboards, also verify the export endpoint and backend queries in an integration environment.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Thêm filter sau khi meter đã đăng ký | Meter hiện có không được sửa ngược | Cấu hình trước binder và instrumentation; tạo lại registry khi cần |
-| Dùng commonTags cho tag chỉ áp dụng một metric | Tag không cần thiết xuất hiện trên nhiều meter | Dùng filter có điều kiện hoặc khai báo tag ở builder |
-| Đổi key nhưng ID đã có key đích | Tag trùng hoặc xung đột | Kiểm tra tập tag đầu vào trước khi rename |
-| Loại tag làm nhiều ID hợp nhất | Mất chiều phân tích hoặc meter va chạm | Xác nhận việc tổng hợp là có chủ đích |
-| Chuẩn hóa value quá rộng | Các trạng thái khác nhau bị gom thành một | Giữ các nhóm có ý nghĩa vận hành |
-| Đổi tên meter nhưng không cập nhật dashboard | Truy vấn và alert tiếp tục dùng tên cũ | Lập kế hoạch chuyển đổi consumer cùng thời điểm |
-| Dùng tag ID cá thể | Cardinality và chi phí backend tăng cao | Loại bỏ tag định danh; dùng log/trace để điều tra |
+| Adding filters after meters are already registered | Existing meters are not retroactively modified | Configure before binders and instrumentation; recreate registry if needed |
+| Using commonTags for a tag that applies to one metric | Unnecessary tag appears on many meters | Use a conditional filter or declare the tag on the builder |
+| Renaming a key when the ID already has the target key | Duplicate or conflicting tags | Inspect the input tag set before renaming |
+| Dropping a tag causing multiple IDs to merge | Loss of analytical dimension or meter collision | Confirm the aggregation is intentional |
+| Overly broad value normalization | Distinct states get lumped into one | Keep operationally meaningful groups |
+| Renaming a meter without updating dashboards | Queries and alerts keep using the old name | Plan consumer migration at the same time |
+| Using individual ID tags | High cardinality and backend cost | Drop identifier tags; use logs/traces for investigation |
 
-## Ghi nhớ
+## Key Takeaways
 
-- `MeterFilter` biến đổi hoặc kiểm soát meter trong lúc đăng ký.
-- Dùng `commonTags` cho ngữ cảnh chung; dùng filter tùy chỉnh để thêm tag có điều kiện.
-- `renameTag` đổi key; `replaceTagValues` chuẩn hóa value; `ignoreTags` loại bỏ key.
-- Đổi tên meter bằng cách ánh xạ `Meter.Id` và gọi `withName(...)`.
-- Cấu hình filter trước khi binder và code nghiệp vụ đăng ký meter.
-- Thay đổi tag có thể hợp nhất meter ID; đổi tên có thể ảnh hưởng dashboard, alert và recording rule.
-- Kiểm tra ID sau biến đổi và giữ tag có miền giá trị hữu hạn, ổn định.
-- Dùng log và trace cho request ID hoặc user ID thay vì đưa chúng vào metrics.
+- `MeterFilter` transforms or controls meters during registration.
+- Use `commonTags` for shared context; use custom filters to add conditional tags.
+- `renameTag` renames keys; `replaceTagValues` normalizes values; `ignoreTags` drops keys.
+- Rename meters by mapping `Meter.Id` and calling `withName(...)`.
+- Configure filters before binders and business code register meters.
+- Tag changes can merge meter IDs; name changes can affect dashboards, alerts, and recording rules.
+- Inspect transformed IDs and keep tags within finite, stable value domains.
+- Use logs and traces for request IDs or user IDs instead of putting them into metrics.
 
-Khi quản lý tag và tên meter tại một điểm cấu hình rõ ràng, nhóm có thể chuẩn hóa instrumentation từ nhiều thành phần mà không phải sửa từng nơi tạo meter. Điều quan trọng là hiểu ID cuối cùng sau filter, kiểm soát cardinality và cập nhật các truy vấn tiêu thụ metrics theo cùng quy ước.
+By managing tags and meter names at one clear configuration point, teams can standardize instrumentation across multiple components without modifying every meter creation site. The key is understanding the final ID after filtering, controlling cardinality, and updating metric consumers to follow the same conventions.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer: Meter Filters](https://docs.micrometer.io/micrometer/reference/concepts/meter-filters.html) — các filter có sẵn, cách biến đổi Meter.Id và thứ tự cấu hình.
-- [Micrometer Core: MeterFilter API](https://javadoc.io/doc/io.micrometer/micrometer-core/1.16.6/io/micrometer/core/instrument/config/MeterFilter.html) — API renameTag, ignoreTags, replaceTagValues và custom map.
+- [Micrometer: Meter Filters](https://docs.micrometer.io/micrometer/reference/concepts/meter-filters.html) — built-in filters, Meter.Id transformation, and configuration order.
+- [Micrometer Core: MeterFilter API](https://javadoc.io/doc/io.micrometer/micrometer-core/1.16.6/io/micrometer/core/instrument/config/MeterFilter.html) — renameTag, ignoreTags, replaceTagValues, and custom map APIs.

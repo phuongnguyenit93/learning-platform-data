@@ -1,46 +1,46 @@
-# Khai báo đơn vị thời gian đầu vào và chuyển đổi theo registry
+# Declaring the Input Time Unit and Registry Conversion
 
-Function-tracking timer của Micrometer phù hợp khi một đối tượng hoặc thư viện đã tự duy trì số lần thao tác và tổng thời gian tích lũy. Thay vì gọi record() cho từng sự kiện, ứng dụng cung cấp hai hàm để Micrometer đọc: hàm lấy count và hàm lấy tổng thời gian. Với FunctionTimer, bạn còn phải khai báo đơn vị thời gian mà hàm tổng thời gian trả về.
+Micrometer's function-tracking timer is suitable when an object or library already maintains operation count and cumulative total time itself. Instead of calling `record()` for each event, the application provides two functions for Micrometer to read: a count-fetching function and a total-time-fetching function. With FunctionTimer, you must also declare the time unit returned by the total time function.
 
-Đơn vị đầu vào này rất quan trọng. Một thư viện có thể trả tổng thời gian bằng nanosecond, microsecond hoặc millisecond, trong khi registry đích có quy ước đơn vị riêng. Micrometer dùng TimeUnit được khai báo để chuyển tổng thời gian sang base time unit của registry khi export. Nhờ đó cùng một instrumentation có thể làm việc với nhiều registry mà không phải tự viết phép đổi đơn vị cho từng backend.
+This input unit is critical. A library may return total time in nanoseconds, microseconds, or milliseconds, while the target registry has its own unit convention. Micrometer uses the declared `TimeUnit` to convert the total time into the registry's base time unit when exporting. That allows the same instrumentation to work across multiple registries without writing unit conversion logic manually for each backend.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích FunctionTimer đọc hai hàm tích lũy từ một đối tượng.
-- Khai báo đúng TimeUnit cho giá trị tổng thời gian đầu vào.
-- Hiểu cách registry chuyển dữ liệu sang base time unit của nó.
-- Đọc count, totalTime, mean và baseTimeUnit.
-- Bảo đảm count và total time là các giá trị tích lũy không giảm.
-- Phân biệt FunctionTimer với Timer và FunctionCounter.
+- Explain how FunctionTimer reads two cumulative functions from an object.
+- Declare the correct `TimeUnit` for the input total time value.
+- Understand how a registry converts data to its base time unit.
+- Read `count`, `totalTime`, `mean`, and `baseTimeUnit`.
+- Ensure count and total time are non-decreasing cumulative values.
+- Distinguish FunctionTimer from Timer and FunctionCounter.
 
-## FunctionTimer hoạt động như thế nào?
+## How does FunctionTimer work?
 
-FunctionTimer theo dõi hai hàm đơn điệu (monotonic):
+FunctionTimer tracks two monotonic functions:
 
-- **Count function:** trả về tổng số lần sự kiện đã xảy ra.
-- **Total time function:** trả về tổng thời gian đã tiêu tốn cho các sự kiện đó.
+- **Count function:** returns the total number of times an event has occurred.
+- **Total time function:** returns the total time spent on those events.
 
-Micrometer không nhận từng sự kiện riêng lẻ. Khi registry thu thập hoặc export metrics, implementation đọc các hàm này từ đối tượng nguồn và công bố các giá trị tích lũy. Backend có thể dùng mức tăng của count và total time trong một khoảng để tính throughput và độ trễ trung bình.
+Micrometer does not receive individual events. When the registry collects or exports metrics, the implementation reads these functions from the source object and publishes the cumulative values. The backend can use the increases in count and total time over an interval to compute throughput and average latency.
 
 ~~~mermaid
 flowchart TD
-    A[Đối tượng nguồn] --> B[Count function]
+    A[Source object] --> B[Count function]
     A --> C[Total time function]
     B --> D[FunctionTimer]
     C --> D
-    E[TimeUnit của tổng thời gian đầu vào] --> D
-    D --> F[Chuyển đổi sang base time unit của registry]
-    F --> G[Registry export metrics]
-    G --> H[Backend tính rate và mean latency]
+    E[TimeUnit of input total time] --> D
+    D --> F[Convert to registry base time unit]
+    F --> G[Registry exports metrics]
+    G --> H[Backend computes rate and mean latency]
 ~~~
 
-Khác với Timer thông thường, FunctionTimer không bao quanh một đoạn mã để tự bấm giờ. Nó quan sát các số liệu tích lũy đã có sẵn trong đối tượng nguồn. Đây là lựa chọn phù hợp khi tích hợp với cache, client hoặc thư viện đã cung cấp sẵn số lần thao tác và tổng thời gian.
+Unlike a standard Timer, FunctionTimer does not wrap a block of code to time it itself. It observes cumulative metrics already present in the source object. This is the right choice when integrating with a cache, client, or library that already exposes operation count and total time.
 
-## Khai báo đơn vị của hàm tổng thời gian
+## Declaring the unit of the total time function
 
-Builder của FunctionTimer nhận năm đối số quan trọng:
+The FunctionTimer builder accepts five key arguments:
 
 ~~~java
 FunctionTimer.builder(
@@ -52,26 +52,26 @@ FunctionTimer.builder(
 ).register(registry);
 ~~~
 
-Đối số cuối cùng là đơn vị của giá trị do getTotalGetLatency() trả về. Nếu hàm đó trả tổng millisecond, khai báo MILLISECONDS. Nếu trả tổng nanosecond, khai báo NANOSECONDS. Micrometer cần thông tin này để diễn giải đúng con số và chuyển nó sang đơn vị cơ sở của registry.
+The last argument is the unit of the value returned by `getTotalGetLatency()`. If that function returns total milliseconds, declare `MILLISECONDS`. If it returns total nanoseconds, declare `NANOSECONDS`. Micrometer needs this information to interpret the number correctly and convert it to the registry's base unit.
 
-Đây không phải đơn vị mà backend bắt buộc phải nhận. Đơn vị đầu vào mô tả dữ liệu nguồn; đơn vị export do registry quyết định. Ví dụ, một registry có base time unit là seconds sẽ chuyển tổng millisecond thành seconds trước khi công bố.
+This is not a unit that the backend is forced to receive. The input unit describes the source data; the export unit is decided by the registry. For example, a registry whose base time unit is seconds will convert total milliseconds to seconds before publishing.
 
-### Ví dụ chuyển đổi
+### Conversion example
 
-Giả sử đối tượng nguồn trả về tổng thời gian là 2.500 millisecond:
+Suppose the source object returns a total time of 2,500 milliseconds:
 
-| Đại lượng | Giá trị |
+| Quantity | Value |
 |---|---:|
-| Hàm nguồn trả về | 2.500 |
-| TimeUnit đầu vào khai báo | MILLISECONDS |
-| Base time unit registry ví dụ | SECONDS |
-| Giá trị sau chuyển đổi | 2,5 seconds |
+| Source function returns | 2,500 |
+| Declared input TimeUnit | MILLISECONDS |
+| Example registry base time unit | SECONDS |
+| Converted value | 2.5 seconds |
 
-Nếu khai báo nhầm SECONDS trong khi hàm nguồn thực tế trả millisecond, Micrometer sẽ hiểu 2.500 là 2.500 giây. Kết quả export sai lệch 1.000 lần. Ngược lại, nếu nguồn trả nanosecond nhưng khai báo millisecond, tổng thời gian cũng bị diễn giải sai. Vì vậy TimeUnit phải mô tả đúng đơn vị thực tế của hàm nguồn, không phải đơn vị bạn muốn thấy trên dashboard.
+If `SECONDS` is declared by mistake when the source function actually returns milliseconds, Micrometer will treat 2,500 as 2,500 seconds. The exported result will be off by a factor of 1,000. Conversely, if the source returns nanoseconds but milliseconds is declared, the total time is also misinterpreted. Therefore, `TimeUnit` must describe the actual unit of the source function, not the unit you want to see on a dashboard.
 
-## Ví dụ Java hoàn chỉnh
+## Complete Java example
 
-Giả sử lớp thống kê cache đã đếm số lần get và tổng thời gian xử lý. Lớp này giữ các giá trị tích lũy bằng AtomicLong:
+Suppose a cache statistics class already counts the number of get calls and total processing time. This class stores cumulative values using `AtomicLong`:
 
 ~~~java
 package example;
@@ -101,7 +101,7 @@ public class CacheStats {
 }
 ~~~
 
-Đăng ký FunctionTimer và chỉ rõ rằng hàm tổng thời gian trả về millisecond:
+Register the FunctionTimer and specify that the total time function returns milliseconds:
 
 ~~~java
 package example;
@@ -119,7 +119,7 @@ public class FunctionTimerDemo {
         CacheStats cacheStats = new CacheStats();
 
         try {
-            // Giả lập cache đã xử lý ba thao tác get.
+            // Simulate the cache processing three get operations.
             cacheStats.recordGet(20);
             cacheStats.recordGet(40);
             cacheStats.recordGet(60);
@@ -131,7 +131,7 @@ public class FunctionTimerDemo {
                     CacheStats::getTotalGetLatency,
                     TimeUnit.MILLISECONDS
                 )
-                .description("Số lần get và tổng thời gian get của cache")
+                .description("Cache get count and total get time")
                 .tag("cache", "products")
                 .register(registry);
 
@@ -153,15 +153,15 @@ public class FunctionTimerDemo {
 }
 ~~~
 
-Ba lần get có thời lượng 20, 40 và 60 millisecond. Vì vậy count bằng 3, tổng thời gian bằng 120 millisecond và mean bằng 40 millisecond. Khi đọc cùng tổng thời gian bằng SECONDS, kết quả là 0,12 giây.
+The three get calls have durations of 20, 40, and 60 milliseconds. Thus count equals 3, total time equals 120 milliseconds, and mean equals 40 milliseconds. When reading the same total time in `SECONDS`, the result is 0.12 seconds.
 
-SimpleMeterRegistry được dùng để minh họa API và cách đọc. Base time unit có thể khác nhau giữa các registry; hãy xem cacheGets.baseTimeUnit() hoặc tài liệu registry cụ thể thay vì giả định mọi backend đều dùng seconds.
+`SimpleMeterRegistry` is used to illustrate the API and how values are read. The base time unit can vary across registries; check `cacheGets.baseTimeUnit()` or the specific registry's documentation rather than assuming every backend uses seconds.
 
-## Registry chuyển đổi đơn vị như thế nào?
+## How does the registry convert units?
 
-FunctionTimer nhận TimeUnit của totalTimeFunction. Registry cũng có một base time unit riêng, được implementation chọn theo hệ thống nhận dữ liệu. Khi tạo FunctionTimer, Micrometer giữ đơn vị nguồn và chuyển giá trị tổng thời gian sang base time unit của registry.
+FunctionTimer receives the `TimeUnit` of `totalTimeFunction`. The registry also has its own base time unit, chosen by the implementation to match the target data system. When FunctionTimer is created, Micrometer retains the source unit and converts the total time value to the registry's base time unit.
 
-Khi gọi totalTime(unit), bạn có thể yêu cầu đọc tổng thời gian ở đơn vị khác:
+When calling `totalTime(unit)`, you can request the total time in another unit:
 
 ~~~java
 double millis = cacheGets.totalTime(TimeUnit.MILLISECONDS);
@@ -169,46 +169,46 @@ double seconds = cacheGets.totalTime(TimeUnit.SECONDS);
 double nanos = cacheGets.totalTime(TimeUnit.NANOSECONDS);
 ~~~
 
-Phương thức baseTimeUnit() cho biết đơn vị cơ sở của timer mà registry dùng để công bố metrics. Đây là cách kiểm tra implementation đang sử dụng đơn vị nào:
+The `baseTimeUnit()` method tells you the timer's base unit that the registry uses when publishing metrics. This is how to check which unit the implementation is using:
 
 ~~~java
 TimeUnit exportUnit = cacheGets.baseTimeUnit();
 System.out.println("FunctionTimer base unit: " + exportUnit);
 ~~~
 
-Trong code nghiệp vụ, không cần tự chuyển đổi hàm nguồn sang base time unit của từng registry. Hãy trả về một đơn vị ổn định từ thư viện nguồn và khai báo đúng TimeUnit; Micrometer đảm nhiệm phần chuyển đổi.
+In business code, you do not need to manually convert the source function into each registry's base time unit. Return a stable unit from the source library and declare the matching `TimeUnit`; Micrometer handles the conversion.
 
-## Ý nghĩa của count, total time và mean
+## Meaning of count, total time, and mean
 
-FunctionTimer cung cấp các thống kê chính:
+FunctionTimer provides the following primary statistics:
 
-| API | Ý nghĩa |
+| API | Meaning |
 |---|---|
-| count() | Tổng số lần sự kiện theo hàm count nguồn |
-| totalTime(unit) | Tổng thời gian theo đơn vị được yêu cầu |
-| mean(unit) | Tổng thời gian chia cho count, theo đơn vị được yêu cầu |
-| baseTimeUnit() | Đơn vị thời gian cơ sở mà registry dùng để export |
+| `count()` | Total number of events according to the source count function |
+| `totalTime(unit)` | Total time in the requested unit |
+| `mean(unit)` | Total time divided by count, in the requested unit |
+| `baseTimeUnit()` | Base time unit used by the registry for exporting |
 
-Mean là thời gian trung bình trên toàn bộ sự kiện được tính trong các hàm nguồn. Ví dụ count là 100 và total time là 2.000 millisecond thì mean là 20 millisecond.
+Mean is the average duration across all events counted in the source functions. For example, if count is 100 and total time is 2,000 milliseconds, the mean is 20 milliseconds.
 
-FunctionTimer thường được export thành hai chuỗi tích lũy tương ứng count và total time. Backend có thể tính tốc độ tăng của mỗi chuỗi trong cùng một cửa sổ. Tỷ lệ giữa tốc độ tăng tổng thời gian và tốc độ tăng count cho độ trễ trung bình trong cửa sổ đó.
+FunctionTimer is typically exported as two cumulative series corresponding to count and total time. The backend can calculate the rate of increase of each series over the same window. The ratio between the rate of total time increase and the rate of count increase gives the average latency in that window.
 
-## Truy vấn với Prometheus
+## Querying with Prometheus
 
-Khi dùng registry Prometheus, timer function thường được biểu diễn bằng các chuỗi count và sum với đơn vị thời gian của Prometheus. Ví dụ minh họa:
+When using the Prometheus registry, a function timer is typically represented by count and sum series in Prometheus's time unit. Illustrative example:
 
 ~~~text
 cache_gets_latency_seconds_count{cache="products"} 300
 cache_gets_latency_seconds_sum{cache="products"} 12.0
 ~~~
 
-Throughput get trung bình trong năm phút:
+Average get throughput over five minutes:
 
 ~~~promql
 rate(cache_gets_latency_seconds_count[5m])
 ~~~
 
-Độ trễ trung bình trong cùng cửa sổ:
+Average latency over the same window:
 
 ~~~promql
 rate(cache_gets_latency_seconds_sum[5m])
@@ -216,45 +216,45 @@ rate(cache_gets_latency_seconds_sum[5m])
 rate(cache_gets_latency_seconds_count[5m])
 ~~~
 
-Đơn vị của sum trong ví dụ là seconds, do đó kết quả phép chia cũng là seconds mỗi sự kiện. Có thể nhân 1.000 để hiển thị millisecond. Tên metric cụ thể phụ thuộc quy tắc đặt tên và phiên bản registry; hãy kiểm tra endpoint export của ứng dụng.
+The unit of sum in the example is seconds, so the result of the division is also seconds per event. You can multiply by 1,000 to display milliseconds. Specific metric names depend on naming rules and the registry version; inspect the application's export endpoint.
 
-FunctionTimer cho phép backend tính throughput và mean latency từ hai hàm tích lũy. Nó không giữ từng sample riêng lẻ nên không cung cấp histogram bucket hoặc percentile p95/p99 như một Timer được cấu hình phân phối. Nếu cần phân tích đuôi độ trễ, hãy dùng Timer thông thường hoặc instrumentation hỗ trợ histogram.
+FunctionTimer allows the backend to compute throughput and mean latency from two cumulative functions. It does not retain individual samples, so it does not provide histogram buckets or p95/p99 percentiles like a Timer configured with distributions. If you need tail-latency analysis, use a standard Timer or instrumentation that supports histograms.
 
-## Yêu cầu về tính đơn điệu và vòng đời đối tượng
+## Monotonicity and object lifecycle requirements
 
-Micrometer không thể bảo đảm count function và total time function luôn tăng. Khi đăng ký FunctionTimer, ứng dụng cam kết hai hàm này là đơn điệu: giá trị giữ nguyên hoặc tăng, không giảm.
+Micrometer cannot guarantee that the count function and total time function always increase. When registering a FunctionTimer, the application commits that these two functions are monotonic: values remain unchanged or increase, never decrease.
 
-Các điều kiện cần đáp ứng:
+Conditions that must be met:
 
-- Count là số sự kiện tích lũy từ đầu vòng đời thống kê của đối tượng.
-- Total time là tổng thời gian tích lũy cùng phạm vi sự kiện đó.
-- Không reset hai giá trị về 0 trong khi FunctionTimer vẫn đang được registry giữ.
-- Không dùng giá trị snapshot tạm thời hoặc giá trị chỉ đại diện cho một cửa sổ nếu nó có thể giảm.
-- Các hàm đọc phải nhẹ, an toàn khi được gọi lặp lại và không có side effect.
+- Count is the cumulative number of events from the start of the object's statistics lifecycle.
+- Total time is the cumulative total duration for that same scope of events.
+- Do not reset either value to 0 while the FunctionTimer is still held by the registry.
+- Do not use temporary snapshot values or values representing only a single window if they can decrease.
+- Reader functions must be lightweight, safe to invoke repeatedly, and free of side effects.
 
-Nếu thư viện nguồn reset thống kê khi clear cache hoặc đổi epoch, FunctionTimer có thể thấy giá trị giảm. Khi đó backend có thể hiểu sai mức tăng hoặc tốc độ. Hãy chọn nguồn số liệu tích lũy không reset, hoặc quản lý vòng đời meter và đối tượng sao cho mỗi chuỗi dữ liệu có một vòng đời nhất quán.
+If the source library resets statistics when clearing the cache or changing epochs, FunctionTimer may observe decreasing values. In that case, the backend may misinterpret the increase or rate. Choose a non-resetting cumulative metric source, or manage the meter and object lifecycle so each data series has a consistent lifecycle.
 
-Đối tượng nguồn phải tiếp tục tồn tại và cập nhật trong khi timer được sử dụng. Không truyền một số nguyên hoặc đối tượng wrapper bất biến làm nguồn, vì giá trị đó không thể thay đổi. Cũng không nên tạo đối tượng mới rồi đăng ký lại cùng tên và tag với kỳ vọng registry thay thế nguồn cũ; registry duy trì một meter cho mỗi tổ hợp tên và tag.
+The source object must remain alive and keep updating while the timer is in use. Do not pass an integer or an immutable wrapper object as the source, because that value cannot change. Nor should you create a new object and re-register with the same name and tags expecting the registry to replace the old source; the registry maintains one meter per combination of name and tags.
 
-Với dữ liệu cập nhật đồng thời, hãy dùng bộ đếm và bộ tích lũy thread-safe. Nếu count và total time được đọc riêng lẻ, một lần scrape có thể nhìn thấy hai giá trị ở hai thời điểm rất gần nhau. Với metrics vận hành, sai khác nhỏ này thường chấp nhận được; nếu cần snapshot nhất quán tuyệt đối, nguồn dữ liệu cần cung cấp cơ chế snapshot phù hợp.
+For concurrently updated data, use thread-safe counters and accumulators. If count and total time are read separately, a single scrape might observe the two values at slightly different instants. For operational metrics, this small discrepancy is usually acceptable; if an absolutely consistent snapshot is required, the data source must provide an appropriate snapshot mechanism.
 
-## Chọn FunctionTimer hay Timer?
+## Choosing FunctionTimer or Timer?
 
-| Tiêu chí | FunctionTimer | Timer |
+| Criterion | FunctionTimer | Timer |
 |---|---|---|
-| Nguồn dữ liệu | Hai hàm tích lũy từ đối tượng có sẵn | Ứng dụng ghi nhận từng lần thao tác |
-| Ghi nhận | Registry đọc các hàm khi thu thập | Gọi record hoặc sample khi thao tác diễn ra |
-| Count và total time | Có | Có |
-| Histogram và percentile | Không phải mục đích của FunctionTimer | Có thể cấu hình |
-| Phù hợp | Tích hợp thư viện đã có count và tổng thời gian | Đo thao tác do ứng dụng kiểm soát |
+| Data source | Two cumulative functions from an existing object | Application records each operation |
+| Recording | Registry calls the functions when collecting | Calls record or sample as the operation occurs |
+| Count and total time | Yes | Yes |
+| Histograms and percentiles | Not the purpose of FunctionTimer | Configurable |
+| Best suited for | Integrating libraries that already track count and total time | Measuring operations controlled by the application |
 
-Nếu cache client đã cung cấp tổng số get và tổng latency, FunctionTimer tránh phải thêm một lần record cho từng thao tác. Nếu bạn tự kiểm soát code xử lý và cần histogram, p95 hoặc SLO, Timer thường phù hợp hơn.
+If a cache client already exposes total gets and total latency, FunctionTimer avoids adding a per-operation record call. If you control the processing code yourself and need histograms, p95, or SLOs, Timer is usually more appropriate.
 
-FunctionCounter là lựa chọn tương tự khi nguồn chỉ có một hàm count tích lũy và không có tổng thời gian. TimeGauge lại dành cho một giá trị thời gian hiện tại, chẳng hạn thời gian một lease còn hiệu lực; nó không phải bộ đếm thời lượng tích lũy của nhiều sự kiện.
+FunctionCounter is the analogous choice when the source only has a cumulative count function and no total time. TimeGauge, on the other hand, is meant for a current duration value—such as the remaining time a lease is valid—not a cumulative duration counter across multiple events.
 
-## Kiểm thử đơn vị thời gian
+## Testing time units
 
-Có thể kiểm thử việc khai báo đơn vị đầu vào bằng SimpleMeterRegistry. Ví dụ:
+You can test input unit declaration with `SimpleMeterRegistry`. For example:
 
 ~~~java
 SimpleMeterRegistry registry = new SimpleMeterRegistry();
@@ -279,44 +279,44 @@ assertEquals(1_000.0, timer.mean(TimeUnit.MILLISECONDS));
 registry.close();
 ~~~
 
-Bộ kiểm thử này xác nhận tổng thời gian đầu vào 2.000 millisecond được đọc lại thành 2.000 millisecond hoặc 2 seconds. Không nên chỉ kiểm tra một con số mà bỏ qua đơn vị; một phép so sánh số học có thể vẫn chạy nhưng mang ý nghĩa sai nếu TimeUnit bị khai báo nhầm.
+This test suite confirms that an input total time of 2,000 milliseconds is read back as 2,000 milliseconds or 2 seconds. Do not just assert a raw number while ignoring the unit; a numeric comparison might still pass yet carry the wrong meaning if `TimeUnit` was declared incorrectly.
 
-Các trường hợp nên kiểm tra thêm:
+Additional cases worth testing:
 
-- Nguồn trả millisecond và builder khai báo MILLISECONDS.
-- Nguồn trả nanosecond và builder khai báo NANOSECONDS.
-- Đọc cùng timer bằng nhiều đơn vị qua totalTime(unit).
-- Count và total time không giảm giữa các lần thu thập.
-- Đối tượng nguồn vẫn được cập nhật sau khi meter đăng ký.
-- Không đăng ký lại cùng tên/tag với một đối tượng mới rồi giả định nguồn đã được thay thế.
+- Source returns milliseconds and builder declares `MILLISECONDS`.
+- Source returns nanoseconds and builder declares `NANOSECONDS`.
+- Reading the same timer in multiple units via `totalTime(unit)`.
+- Count and total time do not decrease between collections.
+- Source object continues updating after meter registration.
+- Not re-registering the same name/tags with a new object assuming the source was replaced.
 
-Kiểm thử với SimpleMeterRegistry xác nhận hành vi API và phép chuyển đổi khi đọc. Cần kiểm thử tích hợp với registry đích để xác nhận base unit và tên metric export thực tế.
+Testing with `SimpleMeterRegistry` verifies API behavior and read-time conversions. Integration tests with the target registry are needed to confirm the actual base unit and exported metric name.
 
-## Lỗi thường gặp
+## Common errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Độ trễ lớn hơn hoặc nhỏ hơn 1.000 lần | Khai báo sai TimeUnit của hàm tổng thời gian | Dùng đúng đơn vị mà nguồn thực sự trả về |
-| Count không thay đổi | Đối tượng nguồn không cập nhật hoặc hàm count đọc sai thuộc tính | Kiểm tra nguồn thống kê và method reference |
-| Tổng thời gian giảm | Nguồn reset bộ đếm hoặc chỉ cung cấp giá trị theo cửa sổ | Dùng số liệu tích lũy đơn điệu hoặc quản lý lại vòng đời meter |
-| Timer không theo đối tượng mới | Cùng tên/tag đã được đăng ký nên registry tái sử dụng meter cũ | Dùng danh tính meter phù hợp và vòng đời registry rõ ràng |
-| Không thấy p95/p99 | FunctionTimer chỉ theo dõi count và total time | Dùng Timer với histogram nếu cần percentile |
-| Mean sai | Count và total time không cùng phạm vi sự kiện hoặc đơn vị | Đồng bộ định nghĩa hai hàm và kiểm tra TimeUnit |
+| Latency is 1,000x larger or smaller | Wrong `TimeUnit` declared for the total time function | Use the exact unit actually returned by the source |
+| Count does not change | Source object is not updating or count function reads the wrong property | Check the statistics source and method reference |
+| Total time decreases | Source resets counters or only provides windowed values | Use monotonic cumulative metrics or manage the meter lifecycle properly |
+| Timer does not track new object | Same name/tags already registered so the registry reuses the old meter | Use a proper meter identity and clear registry lifecycle |
+| No p95/p99 seen | FunctionTimer only tracks count and total time | Use Timer with histograms if percentiles are needed |
+| Wrong mean | Count and total time do not cover the same event scope or unit | Align the definitions of both functions and verify `TimeUnit` |
 
-## Ghi nhớ
+## Things to remember
 
-- FunctionTimer quan sát hai hàm tích lũy: count và tổng thời gian.
-- Đối số TimeUnit trong builder mô tả đơn vị của giá trị do totalTimeFunction trả về.
-- Registry chuyển tổng thời gian sang base time unit mà implementation sử dụng khi export.
-- totalTime(unit) và mean(unit) cho phép đọc kết quả theo đơn vị do bên gọi chọn.
-- Count và total time phải đơn điệu; Micrometer không tự sửa hoặc bảo đảm điều kiện này.
-- Đối tượng nguồn phải tiếp tục được cập nhật trong vòng đời meter; không dùng số nguyên bất biến làm nguồn.
-- FunctionTimer phù hợp với thư viện đã có thống kê tích lũy; Timer phù hợp khi ứng dụng tự đo từng thao tác và cần histogram/percentile.
-- Luôn xác minh tên metric và đơn vị export ở registry đích.
+- FunctionTimer observes two cumulative functions: count and total time.
+- The `TimeUnit` argument in the builder describes the unit of the value returned by `totalTimeFunction`.
+- The registry converts total time to the base time unit used by the implementation when exporting.
+- `totalTime(unit)` and `mean(unit)` allow reading results in a caller-selected unit.
+- Count and total time must be monotonic; Micrometer does not fix or enforce this condition automatically.
+- The source object must continue updating over the meter's lifecycle; do not use immutable integers as the source.
+- FunctionTimer suits libraries that already maintain cumulative statistics; Timer suits cases where the application measures each operation itself and needs histograms/percentiles.
+- Always verify the exported metric name and unit in the target registry.
 
-Khi khai báo đúng đơn vị của hàm tổng thời gian, FunctionTimer giúp tái sử dụng số liệu tích lũy từ thư viện hoặc đối tượng sẵn có. Registry chịu trách nhiệm chuyển đổi sang đơn vị phù hợp với backend, còn ứng dụng giữ một định nghĩa nhất quán về count và tổng thời gian.
+When the total time function's unit is declared accurately, FunctionTimer lets you reuse cumulative metrics from existing libraries or objects. The registry handles converting to the unit appropriate for the backend, while the application maintains a consistent definition of count and total time.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer: Timers — Function-tracking Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html) — cách khai báo hai hàm tích lũy, đơn vị đầu vào và chuyển đổi theo base unit của registry.
-- [Micrometer Core: FunctionTimer API](https://javadoc.io/doc/io.micrometer/micrometer-core/1.16.6/io/micrometer/core/instrument/FunctionTimer.html) — chữ ký builder, count, totalTime, mean và baseTimeUnit.
+- [Micrometer: Timers — Function-tracking Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html) — how to declare two cumulative functions, input units, and conversion according to the registry's base unit.
+- [Micrometer Core: FunctionTimer API](https://javadoc.io/doc/io.micrometer/micrometer-core/1.16.6/io/micrometer/core/instrument/FunctionTimer.html) — builder signatures, count, totalTime, mean, and baseTimeUnit.

@@ -1,84 +1,84 @@
-# Renotify, escalation và giới hạn thông báo lặp
+# Renotify, Escalation, and Limiting Repeated Notifications
 
-Một cảnh báo có thể tiếp tục ở Alert nhiều giờ sau lần thông báo đầu. Không nhắc lại có thể làm một việc quan trọng bị quên; nhắc quá thường xuyên có thể khiến người trực bỏ qua cả những thông tin cần thiết. Chính sách tốt cần trả lời rõ: trạng thái nào cần được nhắc, sau bao lâu, nhắc bao nhiêu lần và người nhận phải làm gì tiếp theo.
+An alert can remain in Alert for hours after the initial notification. Not reminding can allow important work to be forgotten; reminding too often can cause on-call responders to ignore even necessary updates. A good policy answers clearly: which states require reminders, after how long, how many times, and what recipients must do next.
 
-Trong Datadog, renotify là cơ chế nhắc lại của monitor. Escalation message có thể bổ sung nội dung hoặc tuyến nhận ở lần nhắc. Nếu cần chuyển việc theo lịch trực và thời hạn acknowledge, cần phân biệt nó với escalation policy của hệ thống On-Call.
+In Datadog, renotify is the monitor's reminder mechanism. An escalation message can add content or routing destinations on reminders. If work needs to be routed by on-call schedules and acknowledgement deadlines, distinguish that from an On-Call system's escalation policy.
 
-Bài dùng các ví dụ giả định trong môi trường học. Những mốc thời gian và giá trị cấu hình không phải khuyến nghị chung cho mọi dịch vụ. Bài không tạo lịch trực, đổi monitor hay gửi thông báo thật.
+This lesson uses hypothetical examples in a learning environment. The timeframes and configuration values are not universal recommendations for every service. The lesson does not create on-call schedules, modify monitors, or send real notifications.
 
-## 1. Phân biệt bốn loại thông báo
+## 1. Distinguish Four Types of Notifications
 
-| Loại | Điều gì tạo ra nó? | Câu hỏi vận hành |
+| Type | What generates it? | Operational question |
 |---|---|---|
-| Thông báo ban đầu | Monitor chuyển vào một trạng thái cần thông báo | Ai cần bắt đầu xử lý? |
-| Renotify | Monitor còn trong trạng thái được chọn và đến điều kiện nhắc | Việc này còn cần được chú ý hoặc cập nhật không? |
-| Recovery hoặc đổi mức | Trạng thái thay đổi theo điều kiện monitor | Điều gì đã phục hồi hoặc giảm mức? |
-| Escalation theo quy trình trực | Quy tắc nhận việc, acknowledge và các bước đã thiết lập | Nếu chưa có người tiếp nhận, chuyển cho ai tiếp theo? |
+| Initial notification | Monitor transitions into a notifiable state | Who needs to start handling this? |
+| Renotify | Monitor stays in a selected state and meets the reminder interval | Does this still need attention or an update? |
+| Recovery or severity change | State changes per monitor condition | What recovered or decreased in severity? |
+| On-call workflow escalation | Intake rules, acknowledgement, and configured steps | If nobody has taken it yet, who does it go to next? |
 
-Nhiều tin liên tiếp không tự chứng minh monitor bị flapping. Nếu nhóm giữ Alert và mỗi 30 phút nhận một tin, đó có thể là renotify theo thiết kế. Ngược lại, một nhóm đổi OK/Alert liên tục có thể phát sinh nhiều thông báo ban đầu mới ngay cả khi không bật renotify.
+Multiple consecutive messages do not by themselves prove a monitor is flapping. If a group stays in Alert and receives a message every 30 minutes, that may be renotify working as designed. Conversely, a group toggling OK/Alert repeatedly can generate many new initial notifications even with renotify turned off.
 
-Vì vậy, trước khi giảm tiếng ồn, kiểm tra lịch sử trạng thái của đúng nhóm. Không chỉ đếm số tin trên một kênh rồi kết luận cần tăng khoảng nhắc.
+Therefore, before reducing noise, inspect the state history of that exact group. Do not just count messages in a channel and conclude you need to increase the reminder interval.
 
-## 2. Mô hình renotify trong Datadog
+## 2. The Renotify Model in Datadog
 
-Datadog cho phép chọn khoảng nhắc, các trạng thái được nhắc trong Alert/No Data/Warn và giới hạn số lần nhắc. Ví dụ tài liệu nêu giới hạn một occurrence tạo một escalation message sau thông báo chính. [Renotify của monitor](https://docs.datadoghq.com/monitors/notify/#renotify)
+Datadog lets you choose the reminder interval, which states renotify among Alert/No Data/Warn, and a cap on reminder count. For instance, documentation gives an example where a limit of one occurrence produces one escalation message after the main notification. [Monitor Renotify](https://docs.datadoghq.com/monitors/notify/#renotify)
 
-Ba quyết định độc lập:
+Three independent decisions:
 
 ```text
-Khoảng nhắc:        Bao lâu sau thông báo trước thì xét nhắc lại?
-Trạng thái áp dụng: Alert, No Data, Warn nào được chọn?
-Giới hạn nhắc:      Cho phép bao nhiêu renotification?
+Reminder interval:  How long after the previous notification to consider reminding?
+Applicable states:  Which of Alert, No Data, Warn are selected?
+Reminder limit:     How many renotifications are allowed?
 ```
 
-Renotify không đổi điều kiện metric, ngưỡng phục hồi hoặc cửa sổ đánh giá. Nếu dữ liệu thật sự không còn vi phạm mà monitor chưa phục hồi, cần xem logic đánh giá và recovery; không dùng giới hạn nhắc để làm trạng thái trông như đã được giải quyết.
+Renotify does not change metric conditions, recovery thresholds, or evaluation windows. If data is truly no longer breaching yet the monitor has not recovered, check evaluation and recovery logic; do not use reminder limits to make a state appear resolved.
 
-### 2.1. Một dòng thời gian đơn giản
+### 2.1. A simple timeline
 
-Giả sử cùng một phạm vi cảnh báo:
+Suppose the same alert scope:
 
 ```text
-Thông báo ban đầu: 14:00.
-Renotify interval: 30 phút.
-Renotify statuses: chỉ Alert.
+Initial notification: 14:00.
+Renotify interval: 30 minutes.
+Renotify statuses: Alert only.
 Renotify occurrences: 2.
 ```
 
-Trong mô hình minh họa, trạng thái liên tục Alert, không có thông báo chuyển trạng thái xen giữa, downtime hoặc vấn đề gửi:
+In this illustrative model, state remains continuously Alert with no intervening state transitions, downtimes, or delivery errors:
 
-| Mốc dự kiến | Loại thông báo | Diễn giải |
+| Expected mark | Notification type | Interpretation |
 |---|---|---|
-| 14:00 | Ban đầu | Nhóm bắt đầu vào trạng thái cần xử lý |
-| Khoảng 14:30 | Nhắc 1 | Vẫn Alert và đạt khoảng nhắc |
-| Khoảng 15:00 | Nhắc 2 | Vẫn Alert, đây là lần nhắc thứ hai |
-| Khoảng 15:30 | Không có nhắc thứ ba theo giới hạn này | Chạm giới hạn nhắc, chưa chứng minh sự cố đã hết |
+| 14:00 | Initial | Group enters a state needing attention |
+| Around 14:30 | Reminder 1 | Still Alert and interval elapsed |
+| Around 15:00 | Reminder 2 | Still Alert; this is the second reminder |
+| Around 15:30 | No third reminder per limit | Reached reminder limit; does not prove the incident ended |
 
-Bảng minh họa lịch logic, không cam kết timestamp giao nhận chính xác tới từng giây. Lần đánh giá, chuyển trạng thái, cấu hình gửi và hệ thống nhận có thể ảnh hưởng thời gian quan sát được.
+The table illustrates logical scheduling, not a guarantee of delivery timestamps down to the second. Evaluation timing, state transitions, delivery configuration, and receiving systems can affect observed times.
 
-Nếu monitor phục hồi sau nhắc 1 và trước mốc nhắc 2, không nên kỳ vọng một renotify Alert tiếp theo chỉ vì đã đặt hai lần. Giới hạn là số lần được phép nhắc, không phải nghĩa vụ gửi đủ N tin bất kể trạng thái.
+If the monitor recovers after Reminder 1 and before Reminder 2, do not expect another Alert renotify just because occurrences was set to 2. The limit is the maximum allowed reminders, not an obligation to send N messages regardless of state.
 
-### 2.2. Occurrences không bao gồm thông báo đầu
+### 2.2. Occurrences exclude the initial notification
 
-Với cùng một diễn tiến liên tục như ví dụ, hai renotification là **hai lần bổ sung** sau thông báo chính. Không đọc giá trị 2 thành “tổng cộng chỉ được hai thông báo trong mọi trường hợp”.
+Over the same continuous progression as the example, two renotifications are **two additional messages** after the main notification. Do not read the value `2` as "at most two notifications total under all circumstances."
 
-Nếu có thêm recovery, đó là một sự kiện thông báo khác. Nếu một nhóm khác bắt đầu Alert hoặc monitor phục hồi rồi gặp vi phạm mới, đó cũng không được gộp đơn giản vào phép đếm của dòng thời gian một trạng thái ở trên.
+If a recovery also occurs, that is a separate notification event. If another group enters Alert, or the monitor recovers and then breaches again, that also is not simply folded into the count of the single-state timeline above.
 
-Điều này quan trọng khi đặt mục tiêu tải thông báo. Một giới hạn renotify không phải ngân sách trần cho mọi sự kiện, mọi nhóm và mọi người nhận của một monitor trong suốt vòng đời.
+This matters when setting notification load targets. A renotify limit is not a ceiling budget across all events, all groups, and all recipients of a monitor over its entire lifetime.
 
-## 3. Các trường cấu hình qua API
+## 3. Configuration Fields via API
 
-Các trường thường dùng:
+Commonly used fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `renotify_interval` | Số phút sau thông báo trước để nhắc lại nếu chưa được giải quyết |
-| `renotify_statuses` | Những trạng thái cho phép nhắc lại |
-| `renotify_occurrences` | Số lần renotification theo khoảng đã chọn |
-| `escalation_message` | Nội dung đi kèm lần nhắc theo cách cấu hình API |
+| `renotify_interval` | Minutes after the prior notification to remind if unresolved |
+| `renotify_statuses` | States permitted to renotify |
+| `renotify_occurrences` | Number of renotifications at the chosen interval |
+| `escalation_message` | Accompanying content on reminders per API configuration |
 
-Tài liệu API nêu khi có interval mà không chọn statuses riêng, mặc định liên quan tới Alert và No Data. Vì vậy, đọc lại danh sách đã lưu; không mặc định bật renotify chỉ áp dụng cho critical. [Renotify options trong Monitors API](https://docs.datadoghq.com/api/latest/monitors/create-a-monitor/)
+API documentation notes that setting an interval without selecting specific statuses defaults to including Alert and No Data. Therefore, check the saved list; do not assume enabling renotify applies only to critical alerts. [Renotify options in Monitors API](https://docs.datadoghq.com/api/latest/monitors/create-a-monitor/)
 
-Một phần options minh họa:
+An illustrative options snippet:
 
 ```json
 {
@@ -90,413 +90,415 @@ Một phần options minh họa:
 }
 ```
 
-Đây chưa phải payload tạo monitor đầy đủ. Query, threshold, scope, message và người nhận cần được xác định riêng; không có thao tác API nào được thực hiện bởi đoạn JSON trong bài.
+This is not a complete monitor creation payload. Query, thresholds, scope, message, and recipients must be defined separately; no API call is executed by the JSON snippet in this lesson.
 
-Nếu muốn không nhắc lại, dùng lựa chọn tương ứng trong cấu hình thực tế và đọc lại giá trị đã lưu. Đừng chỉ xóa đoạn `is_renotify` trong message rồi cho rằng lịch nhắc đã tắt.
+If you want no reminders, choose the corresponding option in the real configuration and verify the saved value. Do not just delete the `is_renotify` block from the message and assume the reminder schedule is off.
 
-### 3.1. Chọn trạng thái có ý nghĩa hành động
+### 3.1. Choose actionable states
 
-Có thể cân nhắc:
+Considerations:
 
-- Alert: cần nhắc khi một ảnh hưởng quan trọng vẫn chưa đạt điều kiện phục hồi.
-- No Data: cần nhắc nếu mất telemetry kéo dài là một việc cần xử lý riêng.
-- Warn: chỉ nhắc nếu mức này có người phụ trách và hành động rõ ràng.
+- Alert: remind when a severe impact has still not met recovery conditions.
+- No Data: remind if prolonged telemetry loss is an item needing separate attention.
+- Warn: remind only if this level has an accountable owner and clear action.
 
-Chọn Warn để nhắc thường xuyên nhưng không có ai làm gì tiếp theo dễ tạo thêm tải mà không cải thiện phản ứng. Ngược lại, bỏ mọi nhắc No Data có thể làm một đường thu thập quan trọng im lặng lâu mà không ai theo dõi. Quyết định phải dựa trên mục tiêu của monitor.
+Setting Warn to remind frequently when nobody acts next easily adds load without improving response. Conversely, omitting all No Data reminders can leave an important collection pipeline silent for a long time unnoticed. The decision must rest on the monitor's goal.
 
-Nếu trạng thái đổi từ Alert sang Warn và Warn không nằm trong danh sách nhắc, không dùng kỳ vọng của lịch Alert để suy ra các tin tiếp theo. Kiểm tra sự kiện chuyển mức, chính sách người nhận và cấu hình renotify hiện tại.
+If state changes from Alert to Warn and Warn is not in the renotify list, do not use Alert-schedule expectations to predict subsequent messages. Inspect the severity-transition event, recipient policy, and current renotify settings.
 
-### 3.2. Đọc cấu hình đã lưu thay vì dựa vào tên monitor
+### 3.2. Read saved settings instead of relying on the monitor name
 
-Một monitor có tên “Nhắc mỗi 30 phút” có thể đã đổi interval từ trước. Một message ghi “chỉ nhắc hai lần” cũng không thiết lập `renotify_occurrences`.
+A monitor named "Remind every 30 minutes" may have had its interval changed earlier. A message saying "remind only twice" also does not configure `renotify_occurrences`.
 
-Khi kiểm tra, ghi cả ba trường và thời điểm cấu hình. Nếu dùng một công cụ quản lý cấu hình, xác minh kết quả trong monitor thật sau thay đổi; đừng chỉ nhìn một đoạn JSON chưa được áp dụng.
+When checking, record all three fields and when they were configured. If using a configuration management tool, verify the result on the real monitor after changes; do not inspect only an unapplied JSON snippet.
 
-## 4. Renotify khác escalation theo acknowledge
+## 4. Renotify Differs from Acknowledgement-Based Escalation
 
-Renotify của monitor dựa vào trạng thái và chính sách nhắc của monitor. Một câu viết trong message như “đã có người xử lý” không tự thay đổi metric hoặc làm monitor đạt recovery. Việc một hệ thống nhận ghi nhận acknowledge cũng cần được hiểu theo tích hợp thực tế.
+Monitor renotify relies on monitor state and reminder policy. A sentence in a message saying "someone is working on it" does not alter the metric or make the monitor reach recovery. How a receiving system records acknowledgement must also be understood per the actual integration.
 
-Datadog On-Call escalation policy có các bước người nhận và thời gian để acknowledge Page trước khi chuyển bước. Nó có thể chọn người hoặc lịch trực tại mỗi bước. Đây là một cơ chế quy trình khác với việc chỉ viết thêm escalation message trong monitor. [On-Call Escalation Policies](https://docs.datadoghq.com/incident_response/on-call/escalation_policies/)
+Datadog On-Call escalation policies have recipient steps and timeouts to acknowledge a Page before moving to the next step. They can select individuals or on-call schedules at each step. This is a workflow mechanism distinct from merely adding an escalation message in a monitor. [On-Call Escalation Policies](https://docs.datadoghq.com/incident_response/on-call/escalation_policies/)
 
-| Nhu cầu | Cơ chế cần thiết kế |
+| Need | Mechanism to design |
 |---|---|
-| Nhắc rằng một nhóm vẫn đang Alert | Monitor renotify |
-| Thêm hướng dẫn khi cảnh báo kéo dài | Renotification/escalation message |
-| Chọn người đang trực theo thời điểm | Cấu hình On-Call hoặc dịch vụ trực được tích hợp |
-| Chuyển cho cấp tiếp theo nếu chưa acknowledge | Escalation policy có quy tắc nhận việc |
-| Ngừng thông báo trong bảo trì đã lên kế hoạch | Downtime/mute theo phạm vi phù hợp |
-| Làm monitor hết vi phạm | Điều kiện đánh giá và recovery, dựa trên dữ liệu |
+| Remind that a group is still in Alert | Monitor renotify |
+| Add guidance when an alert drags on | Renotification/escalation message |
+| Select who is on-call by time of day | On-Call configuration or integrated paging service |
+| Escalate to next tier if unacknowledged | Escalation policy with intake rules |
+| Suppress notifications during planned maintenance | Downtime/mute matching the right scope |
+| Clear monitor breach | Evaluation and recovery conditions based on data |
 
-Nếu cả monitor và hệ thống On-Call cùng lặp thông báo, người trực có thể nhận hai lớp nhắc. Cần phân công rõ lớp nào chịu trách nhiệm nhắc theo trạng thái và lớp nào chịu trách nhiệm tìm người tiếp nhận.
-## 5. Viết escalation message để thêm một việc có ích
+If both the monitor and the On-Call system repeat notifications, responders can receive two layers of reminders. Clearly divide which layer handles state-based reminders and which handles finding an owner.
 
-Một lần nhắc tốt không chỉ sao chép câu “vẫn đang lỗi”. Nó cần giúp người nhận quyết định bước tiếp theo:
+## 5. Write Escalation Messages to Add Useful Work
 
-- Xác nhận ai đang phụ trách phạm vi ảnh hưởng.
-- Kiểm tra dữ liệu mới và xu hướng thay đổi.
-- Ghi lại biện pháp đã thử cùng kết quả.
-- Chuyển sang bước khác trong runbook nếu điều kiện được thỏa.
-- Liên hệ tuyến tiếp theo khi quy trình đã quy định như vậy.
+A good reminder does not merely copy "still failing." It must help recipients decide the next step:
 
-Không viết một chỉ thị khắc phục tự động như “restart mọi instance” chỉ vì đây là lần nhắc. Tình trạng kéo dài không tự chứng minh một hành động kỹ thuật cụ thể là phù hợp. Hướng dẫn cần dựa vào bằng chứng và quy trình của dịch vụ.
+- Confirm who owns the affected scope.
+- Check fresh data and trend direction.
+- Record mitigation steps already tried along with their outcomes.
+- Move to another step in the runbook if conditions are met.
+- Contact the next tier when procedures specify doing so.
 
-Datadog khuyến nghị dùng block `{{#is_renotify}}` trong message gốc để thêm nội dung nhắc. Khi dùng cách này, message gốc cũng được đưa vào renotification, nên chỉ thêm phần thông tin bổ sung để tránh lặp cả nội dung dài. [Cách cấu hình escalation message](https://docs.datadoghq.com/monitors/notify/#renotify)
+Do not write an automatic remediation command like "restart all instances" solely because this is a reminder. Prolonged duration does not by itself prove a specific technical action is appropriate. Guidance must be grounded in evidence and service procedures.
 
-### 5.1. Mẫu thêm nội dung nhắc vào ngữ cảnh chung
+Datadog recommends using the `{{#is_renotify}}` block in the main message to add reminder content. When using this approach, the main message is also included in the renotification, so add only supplemental information to avoid repeating all lengthy content. [How to configure escalation messages](https://docs.datadoghq.com/monitors/notify/#renotify)
 
-Giả sử multi alert được cấu hình theo `region,queue` và các biến này có trong ngữ cảnh:
+### 5.1. Template adding reminder content to shared context
+
+Suppose a multi alert is configured by `region,queue` and those variables exist in context:
 
 ```text
-Phạm vi: queue {{queue.name}} tại {{region.name}}.
+Scope: queue {{queue.name}} in {{region.name}}.
 
 {{#is_alert}}
-ALERT: Backlog đang vi phạm điều kiện của monitor.
-Kiểm tra tốc độ consumer, lượng công việc mới và lỗi phụ thuộc.
+ALERT: Backlog is breaching monitor conditions.
+Check consumer speed, incoming job rate, and dependency errors.
 {{/is_alert}}
 
 {{#is_no_data}}
-NO DATA: Kiểm tra nguồn metric, scope và tag của nhóm.
-Không coi thiếu dữ liệu là bằng chứng queue đã hết công việc.
+NO DATA: Check metric source, scope, and group tags.
+Do not treat missing data as proof the queue has no remaining work.
 {{/is_no_data}}
 
 {{#is_recovery}}
-RECOVERY: Phạm vi này đã đạt điều kiện phục hồi của monitor.
-Đối chiếu ảnh hưởng dịch vụ và công việc còn tồn đọng.
+RECOVERY: This scope met the monitor's recovery condition.
+Cross-check service impact and remaining backlog.
 {{/is_recovery}}
 
 {{#is_renotify}}
-NHẮC LẠI:
-- Xác nhận người đang phụ trách.
-- Cập nhật dữ liệu mới và biện pháp đã thực hiện.
-- Dùng bước tiếp theo trong runbook nếu điều kiện phù hợp.
+REMINDER:
+- Confirm who is handling this.
+- Update fresh data and actions taken so far.
+- Use the next step in the runbook if conditions fit.
 {{/is_renotify}}
 ```
 
-Mẫu tập trung vào nội dung, chưa có người nhận thật. Trong một renotification Alert, đoạn Alert và đoạn nhắc có thể cùng xuất hiện theo thiết kế; phần nhắc không cần chép lại tên nhóm và toàn bộ bước kiểm tra ban đầu.
+The template focuses on content and has no real recipients yet. In an Alert renotification, the Alert section and reminder section can appear together by design; the reminder does not need to repeat the group name and all initial checks.
 
-### 5.2. Tách nội dung thường và nội dung nhắc
+### 5.2. Separating normal content from reminder content
 
-Nếu muốn hai phần khác nhau, dùng cặp điều kiện tương ứng:
+If you want two distinct parts, use the corresponding condition pair:
 
 ```text
-Phạm vi: queue {{queue.name}} tại {{region.name}}.
+Scope: queue {{queue.name}} in {{region.name}}.
 
 {{^is_renotify}}
-Thông báo theo chuyển trạng thái monitor; xem trạng thái và dữ liệu liên quan.
+Notification from monitor state transition; inspect state and related data.
 {{/is_renotify}}
 
 {{#is_renotify}}
-Nhắc lại theo chính sách của monitor.
-Xác minh tiến độ xử lý và điều kiện cần chuyển tuyến.
+Reminder per monitor policy.
+Verify handling progress and escalation conditions.
 {{/is_renotify}}
 ```
 
-Phủ định `is_renotify` không đồng nghĩa “Alert đầu tiên”. Nó có thể bao gồm Recovery hoặc những ngữ cảnh khác không phải nhắc lại. Vì vậy, không dùng đoạn thường để khẳng định chắc chắn một sự cố mới đang bắt đầu.
+Negating `is_renotify` does not mean "first Alert." It can include Recovery or other non-reminder contexts. Therefore, do not use the normal branch to assert with certainty that a new incident is starting.
 
-Nếu cần nội dung riêng theo trạng thái, dùng các block trạng thái rõ ràng ở các phần phù hợp và kiểm thử tổ hợp render. Không lồng Alert và Warning như thể monitor ở cả hai trạng thái cùng lúc. [Conditional variables và is_renotify](https://docs.datadoghq.com/monitors/notify/variables/#conditional-variables)
+If state-specific content is needed, use explicit state blocks in appropriate places and test rendered combinations. Do not nest Alert and Warning as if the monitor were in both states at once. [Conditional variables and is_renotify](https://docs.datadoghq.com/monitors/notify/variables/#conditional-variables)
 
-### 5.3. Không coi dữ liệu nhắc là bản chụp cố định của lần đầu
+### 5.3. Do not treat reminder data as a frozen snapshot of the initial alert
 
-Thuộc tính và tag trong lần nhắc được điền theo dữ liệu đang khả dụng cho monitor lúc nhắc. Đừng mặc định một log message hoặc dữ liệu đại diện luôn giống lần Alert đầu. [Dữ liệu của renotification](https://docs.datadoghq.com/monitors/notify/#renotify)
+Attributes and tags in a reminder are populated from data available to the monitor at reminder time. Do not assume a log message or representative datum always matches the initial Alert. [Renotification data](https://docs.datadoghq.com/monitors/notify/#renotify)
 
-Giữ những thông tin nhận diện cần thiết như monitor, nhóm, đơn vị và lối vào điều tra. Nếu trích dữ liệu sự kiện, mô tả đúng vai trò của nó: ví dụ hỗ trợ điều tra, không phải toàn bộ danh sách request hoặc đối tượng ảnh hưởng.
+Keep essential identifying details such as monitor, group, unit, and investigation entry points. If quoting event data, describe its role accurately: an investigation aid, not the full list of affected requests or targets.
 
-Các biến thời điểm kích hoạt như `last_triggered_at` phản ánh chuyển trạng thái, không phải thời gian của mọi lần nhắc. Giá trị giống nhau qua nhiều renotification không tự chứng minh hệ thống đã gửi lại nhầm cùng một event. [Triggered variables](https://docs.datadoghq.com/monitors/notify/variables/#triggered-variables)
+Trigger time variables such as `last_triggered_at` reflect state transitions, not the timestamp of every reminder. Seeing the same value across multiple renotifications does not prove the system mistakenly resent the exact same event. [Triggered variables](https://docs.datadoghq.com/monitors/notify/variables/#triggered-variables)
 
-## 6. Chọn tuyến nhắc và tuyến phục hồi nhất quán
+## 6. Choose Consistent Reminder and Recovery Paths
 
-Có ba chính sách thường gặp:
+Three common policies:
 
-| Chính sách | Khi phù hợp | Điểm phải kiểm tra |
+| Policy | When suitable | What must be verified |
 |---|---|---|
-| Nhắc lại cùng đội | Cần giữ việc chưa xong trong sự chú ý của đội | Khoảng nhắc có đủ để thực hiện và đánh giá một bước xử lý? |
-| Nhắc tới tuyến bổ sung | Quy trình đã nêu khi nào cần thêm người hỗ trợ | Người bổ sung có quyền, dữ liệu và hành động rõ không? |
-| Giao cho hệ thống On-Call quản lý các cấp | Cần lịch trực và acknowledge theo bước | Có bị lặp chồng với renotify của monitor không? |
+| Remind the same team | Need to keep unfinished work in the team's view | Is the interval long enough to execute and assess one action step? |
+| Remind an additional tier | Procedure specifies when extra support is needed | Do added responders have permissions, data, and clear actions? |
+| Delegate tiers to On-Call system | Need schedules and step-based acknowledgement | Does it overlap/duplicate monitor renotify? |
 
-Nếu người nhận đặt ngoài các block điều kiện, họ có thể nhận cả những lần gửi khác với nhánh bạn đang tập trung. Nếu đặt trong `is_renotify`, họ chỉ được đưa vào theo điều kiện đó, không tự trở thành người nhận recovery.
+If recipients are placed outside conditional blocks, they may receive deliveries beyond the branch you are focusing on. If placed inside `is_renotify`, they are included only under that condition and do not automatically become recovery recipients.
 
-Có thể mô tả vị trí theo marker trong mẫu học tập:
+You can indicate placement using markers in a learning template:
 
 ```text
 {{^is_renotify}}
-Nội dung thông báo thường phù hợp với trạng thái.
-[HANDLE_THONG_BAO_THUONG_DA_THONG_NHAT]
+Normal notification content matching the state.
+[AGREED_NORMAL_NOTIFICATION_HANDLE]
 {{/is_renotify}}
 
 {{#is_renotify}}
-Nội dung nhắc và bước cần thực hiện tiếp theo.
-[HANDLE_TUYEN_NHAC_DA_THONG_NHAT]
+Reminder content and next action to take.
+[AGREED_REMINDER_ROUTE_HANDLE]
 {{/is_renotify}}
 ```
 
-Các marker trong ngoặc vuông là chỗ điền người nhận đã xác nhận, không phải cú pháp Datadog hoặc một đích gửi thật. Trong triển khai thật, thay bằng handle từ recipient/integration phù hợp và kiểm tra đường gửi.
+Bracketed markers are placeholders for confirmed recipients, not Datadog syntax or real destinations. In actual implementation, replace them with handles from appropriate recipients/integrations and test delivery paths.
 
-### 6.1. Ai cần biết rằng monitor đã phục hồi?
+### 6.1. Who needs to know the monitor recovered?
 
-Đội đã nhận cảnh báo cần một cách khép vòng thông tin. Tuy nhiên, không giả định block `is_recovery` tự nhớ chính xác đội nào đã nhận một lần escalation trước đó.
+Teams that received an alert need a way to close the information loop. However, do not assume the `is_recovery` block remembers which exact team received an earlier escalation.
 
-Nếu thêm một đội vào mọi recovery, họ có thể nhận recovery dù trước đó sự cố đã hết trước khi tới mốc nhắc và họ chưa nhận escalation. Nếu yêu cầu là chỉ báo cho người từng nhận việc trong một Page cụ thể, cần dùng cơ chế quản lý vòng đời và người nhận của hệ thống phù hợp.
+If you add a team to every recovery, they may receive recoveries even when an issue resolved before the reminder mark and they never received an escalation. If the requirement is to notify only those who handled a specific Page, use the lifecycle and recipient tracking of the appropriate system.
 
-Viết rõ chính sách:
-
-```text
-Đội nhận ban đầu:
-Đội nhận các lần nhắc:
-Đội nhận Recovery:
-Đội nhận Alert xuống Warning hoặc No Data:
-Cách theo dõi người đã tiếp nhận:
-```
-
-Không coi việc thiếu recovery là giải pháp giảm số tin. Nó có thể làm người xử lý không biết monitor đã đổi trạng thái hoặc tiếp tục điều tra một điều kiện không còn đúng.
-
-### 6.2. Đối chiếu rule tập trung và integration
-
-Notification Rules của tổ chức có thể bổ sung người nhận khi tagset và điều kiện phù hợp; nhiều rule có thể cùng khớp. Cần đọc đường routing thực tế, không chỉ tìm handle trong phần message. [Monitor Notification Rules](https://docs.datadoghq.com/monitors/notify/notification_rules/)
-
-Nếu một sự kiện đi tới nhiều kênh, kiểm tra kênh nào dùng để thông tin, kênh nào dùng để nhận trách nhiệm. Tùy integration và cấu hình, sự kiện nhắc có thể được xử lý trong cùng một vòng đời công việc hoặc theo cách khác; đừng đếm số notification rồi mặc định đó là số sự cố mới.
-
-## 7. Giới hạn occurrences không phải giới hạn tổng tải thông báo
-
-Xét mô hình tính tải đơn giản: có G luồng cảnh báo độc lập thực sự gửi thông báo; mỗi luồng có một tin ban đầu và tối đa N lần nhắc trong diễn tiến đang xét.
+Write the policy clearly:
 
 ```text
-Số sự kiện ban đầu + nhắc tối đa trong mô hình = G × (1 + N).
+Initial recipient team:
+Reminder recipient team:
+Recovery recipient team:
+Alert-to-Warning or No Data recipient team:
+How active ownership is tracked:
 ```
 
-Nếu 10 luồng cùng kéo dài và mỗi luồng có hai nhắc, đã có 30 sự kiện theo mô hình đó. Nếu mỗi sự kiện được chuyển tới hai đích, có thể có 60 lượt giao tới đích trước khi tính recovery hoặc nhắc từ hệ thống nhận.
+Do not treat omitting recovery as a way to reduce message count. It can leave responders unaware the monitor changed state or continuing to investigate a condition that is no longer true.
 
-Đây là phép ước lượng với giả định đã nêu, không phải một cam kết mọi nhóm Datadog đều tạo đúng số tin đó. Thực tế còn phụ thuộc grouping, chuyển trạng thái, rule, downtime và khả năng gộp ở kênh nhận.
+### 6.2. Cross-check centralized rules and integrations
 
-Những thứ giới hạn renotify không tự chặn:
+Organization Notification Rules can add recipients when tagsets and conditions match; multiple rules can match together. Read the actual routing path, not just handles inside the message. [Monitor Notification Rules](https://docs.datadoghq.com/monitors/notify/notification_rules/)
 
-- Những nhóm mới vào Alert.
-- Những lần phục hồi rồi vi phạm mới.
-- Thông báo Warning, No Data hoặc recovery theo cấu hình.
-- Nhiều monitor cùng phản ánh một sự cố dùng chung.
-- Nhiều người nhận hoặc nhiều rule cùng phù hợp.
-- Lặp thông báo bên trong hệ thống On-Call hay một integration khác.
+If an event goes to multiple channels, verify which channel is informational and which records ownership intake. Depending on integrations and settings, reminder events may be handled within the same work lifecycle or separately; do not count notifications and assume that equals the count of new incidents.
 
-Vì vậy, đánh giá tải theo nhóm và đường nhận. Một monitor có hàng trăm nhóm không có cùng đặc điểm vận hành với một simple alert, dù cùng `renotify_occurrences=2`.
+## 7. Occurrences Limit Is Not a Total Notification Load Cap
 
-## 8. Chọn interval và số lần nhắc theo khả năng hành động
-
-Một interval hợp lý cần xét:
-
-1. Mức ảnh hưởng và thời gian cần phản ứng.
-2. Thời gian người trực cần để thực hiện bước đầu.
-3. Tần suất dữ liệu và độ trễ phát hiện/phục hồi của monitor.
-4. Khả năng đã có quy trình acknowledge hoặc escalation khác.
-5. Số nhóm có thể cùng Alert khi một phụ thuộc chung hỏng.
-
-Nếu một bước điều tra thường cần 15 phút mới có kết quả, nhắc mỗi phút có thể không đem thêm thông tin. Nếu một luồng rất quan trọng phải được tiếp nhận nhanh, chỉ nhắc sau nhiều giờ cũng có thể không phù hợp. Cần ghi lý do thay vì chọn giá trị do thói quen.
-
-Một bản chính sách minh họa:
+Consider a simple load model: there are `G` independent alert streams actually sending notifications; each stream has one initial message and at most `N` reminders over the progression examined.
 
 ```text
-Phạm vi: một monitor học tập cho backlog payment.
-Nhắc khi: Alert.
-Khoảng thử nghiệm: 30 phút.
-Số lần thử nghiệm: 2.
-Người nhận: tuyến đã thống nhất cho môi trường học.
-Khi hết số lần nhắc: việc vẫn có owner và được theo dõi trên hồ sơ xử lý.
-Phục hồi: thông báo theo logic recovery đã kiểm tra.
+Max initial + reminder events in model = G × (1 + N).
 ```
 
-Các con số không phải tiêu chuẩn vận hành. Quan trọng là xác định ai tiếp tục giữ trách nhiệm khi hết số lần nhắc. Dừng renotify không tự đóng việc, không sửa dữ liệu và không biến trạng thái Alert thành OK.
+If 10 streams persist and each has two reminders, there are already 30 events under this model. If each event routes to two destinations, there can be 60 deliveries to destinations before counting recovery or reminders from receiving systems.
 
-Nếu không có người nào có thể làm thêm sau một lần nhắc, xem lại nội dung và quy trình nhận việc. Tăng số lần lặp vô hạn không thay thế được một hành động tiếp theo rõ ràng.
-## 9. Giảm tiếng ồn đúng lớp thay vì chỉ tăng interval
+This is an estimate under the stated assumptions, not a guarantee that every Datadog group generates that exact message count. Reality also depends on grouping, state transitions, rules, downtimes, and grouping/threading at the receiving channel.
 
-Chọn công cụ theo nguyên nhân:
+Things a renotify limit does not automatically stop:
 
-| Nguồn gây nhiều tin | Hướng cần xem |
+- New groups entering Alert.
+- Recoveries followed by new breaches.
+- Warning, No Data, or recovery notifications per configuration.
+- Multiple monitors reflecting a shared incident.
+- Multiple recipients or multiple matching rules.
+- Repeated notifications inside On-Call or another integration.
+
+Therefore, evaluate load by group and delivery path. A monitor with hundreds of groups does not share the operational profile of a simple alert, even with the same `renotify_occurrences=2`.
+
+## 8. Choose Interval and Count Based on Actionability
+
+A reasonable interval considers:
+
+1. Impact severity and required response time.
+2. Time needed for the responder to complete the initial step.
+3. Data frequency and monitor detection/recovery delay.
+4. Whether another acknowledgement or escalation workflow already exists.
+5. How many groups could Alert simultaneously when a shared dependency fails.
+
+If an investigation step normally takes 15 minutes to yield results, reminding every minute may add no new information. If a critical flow must be picked up quickly, reminding only after many hours may also be unsuitable. Document the rationale instead of picking values out of habit.
+
+An illustrative policy record:
+
+```text
+Scope: a learning monitor for payment backlog.
+Remind on: Alert.
+Trial interval: 30 minutes.
+Trial count: 2.
+Recipients: agreed route for the learning environment.
+When reminder cap is reached: work retains an owner and is tracked on the handling record.
+Recovery: notify per tested recovery logic.
+```
+
+The numbers are not operational standards. What matters is defining who retains ownership once the reminder limit is reached. Stopping renotify does not close the work, fix the data, or turn Alert into OK.
+
+If nobody can take further action after one reminder, revisit the content and intake workflow. Increasing repeat counts indefinitely cannot replace a clear next step.
+
+## 9. Reduce Noise at the Right Layer Instead of Just Raising Interval
+
+Choose tools by root cause:
+
+| Source of excessive messages | Where to look |
 |---|---|
-| Giữ Alert liên tục nhưng nhắc quá dày | Interval, occurrences, nội dung và người nhận renotify |
-| Liên tục OK/Alert quanh một ranh giới | Ngưỡng recovery, cửa sổ và chất lượng tín hiệu |
-| Nhiều nhóm cùng bị ảnh hưởng | Nhóm thông báo và phạm vi xử lý |
-| Nhiều monitor trùng mục tiêu | Vai trò từng monitor và điều kiện kết hợp |
-| Nhiều lớp trực cùng lặp | Phân công monitor renotify với On-Call escalation |
-| Thiếu dữ liệu gây cảnh báo dài | Nguồn thu thập và chính sách No Data |
-| Bảo trì có kế hoạch | Downtime theo phạm vi và thời hạn phù hợp |
+| Stays in Alert continuously yet reminds too often | Interval, occurrences, renotify content, and recipients |
+| Toggles OK/Alert repeatedly around a boundary | Recovery threshold, window, and signal quality |
+| Many groups affected at once | Notification grouping and handling scope |
+| Multiple monitors covering the same goal | Role of each monitor and composite conditions |
+| Multiple on-call layers repeating | Division between monitor renotify and On-Call escalation |
+| Missing data causing long alerts | Collection source and No Data policy |
+| Planned maintenance | Downtime matching proper scope and expiration |
 
-Tắt renotify có thể giảm tin nhưng không sửa flapping. Tăng ngưỡng để monitor không Alert có thể làm mất khả năng phát hiện. Gộp mọi nhóm chỉ để ít tin hơn có thể làm mất đơn vị xử lý cần thiết.
+Turning off renotify may cut messages without fixing flapping. Raising thresholds so monitors stop alerting can destroy detection coverage. Aggregating all groups solely for fewer messages can erase the actionable handling unit.
 
-Nếu dùng downtime, phân biệt việc mute thông báo với việc dữ liệu đạt recovery hoặc một Page đã được acknowledge. Không giả định một hành động mute đã tự hoàn tất các bước xử lý trong những hệ thống khác.
+If using downtimes, distinguish muting notifications from data reaching recovery or a Page being acknowledged. Do not assume a mute action automatically finishes workflow steps in other systems.
 
-Với monitor ít báo đúng hoặc luôn giữ Alert, cần điều tra lại ý nghĩa điều kiện, nguồn dữ liệu và khả năng hành động. Công cụ Monitor Quality có thể hỗ trợ tìm các cấu hình tạo nhiều cảnh báo hoặc mắc kẹt ở Alert, nhưng lựa chọn chính sách nhắc vẫn cần hiểu hệ thống. [Monitor Quality](https://docs.datadoghq.com/monitors/quality/)
+For monitors that rarely report true issues or stay stuck in Alert, re-examine condition semantics, data sources, and actionability. Monitor Quality can help locate setups generating high alert volume or stuck in Alert, though choosing reminder policy still requires understanding the system. [Monitor Quality](https://docs.datadoghq.com/monitors/quality/)
 
-## 10. Kiểm thử nội dung và kiểm thử lịch nhắc là hai việc
+## 10. Testing Content and Testing the Reminder Schedule Are Two Separate Tasks
 
-Một test message có thể xác nhận một phần render và đường gửi. Nó chưa chứng minh rằng monitor thực sự nhắc sau interval, dừng đúng occurrences hoặc ngừng nhắc khi phục hồi.
+A test message can verify part of rendering and the delivery path. It does not prove the monitor actually reminds after the interval, stops at the right occurrences, or stops reminding on recovery.
 
-### 10.1. Kiểm tra cấu hình và message trước
+### 10.1. Inspect settings and message first
 
-Ghi một bản cấu hình dễ đối chiếu:
-
-```text
-Monitor và môi trường:
-Nhóm hoặc mức gộp thông báo:
-Interval đã lưu:
-Statuses đã lưu:
-Occurrences đã lưu:
-Cách thêm escalation message:
-Người nhận thường:
-Người nhận nhắc:
-Người nhận Recovery:
-Rule tập trung hoặc On-Call có liên quan:
-```
-
-Nếu có `escalation_message` riêng và block `is_renotify`, xác minh nội dung được dùng trong cấu hình thực tế. Không duy trì hai thông điệp mâu thuẫn rồi dựa vào một bản ghi nhớ cũ để giải thích kết quả.
-
-Đọc phần nội dung chung, từng block trạng thái và block nhắc. Một handle ngoài block có thể được dùng ở nhiều lần gửi; một marker mẫu chưa thay bằng handle thật không phải người nhận hợp lệ.
-
-### 10.2. Test Notifications có thể gửi thật
-
-Datadog có `Test Notifications` để chọn ngữ cảnh được hỗ trợ và gửi thử tới người, dịch vụ trong monitor. `Run Test` là bước gửi, không chỉ xem trước. [Test notifications](https://docs.datadoghq.com/monitors/notify/#test-notifications)
-
-Bài học này không thực hiện gửi. Khi thực hành, dùng môi trường và đích nhận đã được thống nhất. Kiểm tra nhóm thật sự được render, tiêu đề, message và người nhận bổ sung từ rule.
-
-Không giả định giao diện test có thể mô phỏng mọi chuỗi thời gian. Nếu một ngữ cảnh nhắc hoặc chuyển trạng thái không được test trực tiếp trong giao diện, ghi giới hạn và kiểm tra bằng một diễn tiến monitor học tập có kiểm soát.
-
-### 10.3. Theo dõi một diễn tiến thực trong môi trường học
-
-Để kiểm chứng interval và giới hạn, cần có một monitor học tập thực sự ở trạng thái phù hợp trong khoảng đủ dài. Chỉ chọn interval mà sản phẩm hỗ trợ và có lý do thử nghiệm; ghi lại giá trị đã lưu.
-
-Theo dõi từng thông báo với:
+Record a reference configuration summary:
 
 ```text
-Thời gian nhận và múi giờ:
-Monitor/nhóm:
-Loại sự kiện: ban đầu, nhắc, đổi mức, Recovery hay test:
-Trạng thái hiện tại:
-Người nhận:
-Rule hoặc integration liên quan:
-Dữ liệu và cấu hình tại thời điểm đó:
+Monitor and environment:
+Grouping or notification aggregation level:
+Saved interval:
+Saved statuses:
+Saved occurrences:
+How escalation message is added:
+Normal recipients:
+Reminder recipients:
+Recovery recipients:
+Related centralized rules or On-Call:
 ```
 
-Nếu chỉ dùng mô phỏng trên giấy, ghi đó là dự đoán lịch logic, không ghi thành kết quả đã đo từ Datadog.
+If both a separate `escalation_message` and an `is_renotify` block exist, verify what content is used in the real configuration. Do not maintain two conflicting messages and rely on an old memo to explain outcomes.
 
-### 10.4. Ma trận tối thiểu
+Read the common body, every state block, and the reminder block. A handle outside blocks may run across more deliveries; a template marker not yet replaced with a real handle is not a valid recipient.
 
-Với ví dụ chỉ renotify Alert, interval 30 phút, giới hạn 2:
+### 10.2. Test Notifications can send for real
 
-| Tình huống | Điều cần xác minh |
+Datadog provides `Test Notifications` to choose supported contexts and send tests to configured people and services on the monitor. `Run Test` is an actual send step, not just a preview. [Test notifications](https://docs.datadoghq.com/monitors/notify/#test-notifications)
+
+This lesson does not perform sending. When practicing, use an agreed environment and test destinations. Verify the actual rendered group, title, message, and added recipients from rules.
+
+Do not assume the test UI can simulate every timeline sequence. If a reminder or state-transition context cannot be tested directly in the UI, note the limitation and test via a controlled learning monitor progression.
+
+### 10.3. Observe a real progression in the learning environment
+
+To verify interval and cap, a learning monitor must actually stay in the target state long enough. Choose only intervals supported by the product with a test rationale; record saved values.
+
+Track each notification with:
+
+```text
+Received time and timezone:
+Monitor/group:
+Event type: initial, reminder, severity change, Recovery, or test:
+Current state:
+Recipients:
+Related rules or integrations:
+Data and configuration at that moment:
+```
+
+If relying only on paper simulation, label it a logical schedule prediction, not measured output from Datadog.
+
+### 10.4. Minimal test matrix
+
+For the Alert-only renotify example, 30-minute interval, limit 2:
+
+| Scenario | What to verify |
 |---|---|
-| Alert kéo dài liên tục | Có các nhắc dự kiến, không thêm nhắc sau giới hạn cho diễn tiến đó |
-| Recovery trước lần nhắc đầu | Không gửi tiếp một nhắc Alert chỉ để đủ occurrences |
-| Recovery sau nhắc đầu | Phần còn lại của lịch không được hiểu như một lịch gửi độc lập trạng thái |
-| Chuyển sang Warn không được chọn nhắc | Phân biệt notification đổi mức với renotify Warn |
-| Chuyển sang No Data không được chọn nhắc | Kiểm tra chính sách No Data riêng và danh sách statuses |
-| Một nhóm khác bắt đầu Alert | Phân biệt vòng đời nhóm mới với các nhắc của nhóm trước |
-| Dừng vì đã hết occurrences nhưng vẫn Alert | Có owner và đường theo dõi việc chưa hoàn tất |
-| Có On-Call liên quan | Không nhầm các nhắc/leo thang của Page với timer monitor |
+| Continuous prolonged Alert | Expected reminders occur; no extra reminder after cap for that progression |
+| Recovery before first reminder | Does not still send an Alert reminder just to fulfill occurrences |
+| Recovery after first reminder | Remainder of schedule is not treated as state-independent delivery |
+| Transition to Warn not selected for renotify | Distinguish severity-change notification from Warn renotify |
+| Transition to No Data not selected for renotify | Verify separate No Data policy and statuses list |
+| Another group enters Alert | Separate new group's lifecycle from prior group's reminders |
+| Stops after hitting occurrences yet still Alert | An owner and tracking path exist for unfinished work |
+| On-Call involved | Do not confuse Page reminders/escalations with monitor timers |
 
-Một diễn tiến mới hoặc một thay đổi trạng thái có thể làm logic lịch khác bảng đơn giản phần 2. Không kéo nguyên các timestamp dự kiến của một trạng thái liên tục sang mọi chuỗi trạng thái phức tạp.
+A new progression or a state change can make schedule logic differ from the simple table in section 2. Do not copy timestamps predicted for a continuous single state across every complex state sequence.
 
-## 11. Điều tra số tin hoặc thời điểm nhắc khác dự kiến
+## 11. Troubleshooting Unexpected Message Counts or Reminder Timing
 
-### Bước 1: Phân loại từng sự kiện
+### Step 1: Classify each event
 
-Đừng bắt đầu bằng giả định “mọi tin sau tin đầu đều là renotify”. Kiểm tra tiêu đề/ngữ cảnh, trạng thái, nhóm và thời điểm.
+Do not start by assuming "every message after the first is a renotify." Check title/context, state, group, and timestamp.
 
-Ví dụ, một tin đầu, hai lần nhắc và một Recovery tạo bốn thông báo trong một mô hình đơn giản. Điều đó không mâu thuẫn với occurrences bằng 2, vì Recovery không phải lần nhắc thứ ba.
+For example, one initial message, two reminders, and one Recovery yield four notifications in a simple model. That does not contradict occurrences equal to 2, because Recovery is not a third reminder.
 
-Tương tự, hai nhóm khác nhau có thể có hai thông báo ban đầu. Nếu chỉ nhìn nội dung gần giống mà bỏ tên nhóm, rất dễ kết luận hệ thống gửi trùng.
+Similarly, two different groups can produce two initial notifications. Looking only at near-identical text while ignoring group names makes it easy to misdiagnose duplicate sending.
 
-### Bước 2: Kiểm tra ba trường renotify đã lưu
+### Step 2: Check all three saved renotify fields
 
-Xác minh interval, statuses và occurrences, cùng thời điểm sửa cấu hình. Đặc biệt kiểm tra No Data nếu trước đó chỉ dự kiến Alert; tài liệu API nêu default có thể bao gồm No Data khi interval được đặt mà statuses không được chọn riêng. [Các trường renotify](https://docs.datadoghq.com/monitors/guide/monitor_api_options/)
+Verify interval, statuses, and occurrences, along with when settings were edited. Especially check No Data if only Alert was expected; API documentation notes defaults can include No Data when interval is set without specifying statuses. [Renotify fields](https://docs.datadoghq.com/monitors/guide/monitor_api_options/)
 
-Nếu không có interval phù hợp, thêm một block message không làm nhắc tự xuất hiện. Nếu interval vẫn bật, xóa block nhắc không tự tắt renotify.
+Without an active interval, adding a message block does not make reminders appear. While interval remains enabled, deleting the reminder block does not disable renotify.
 
-### Bước 3: Đối chiếu lịch sử trạng thái và nhóm
+### Step 3: Cross-check state and group history
 
-Xem cùng một phạm vi: nhóm có phục hồi rồi vi phạm lại không, có chuyển mức hay thiếu dữ liệu không, có đổi group by không? Cửa sổ và ngưỡng recovery có thể làm trạng thái giữ lâu hơn bạn nhìn từ điểm dữ liệu mới nhất.
+Inspect the same scope: did the group recover and re-breach, change severity, lose data, or change `group by`? Windows and recovery thresholds can hold a state longer than looking at the latest data point suggests.
 
-Nếu monitor đáng lẽ đã phục hồi mà vẫn Alert, kiểm tra dữ liệu đánh giá và điều kiện recovery trước. Vấn đề đó khác với việc renotify gửi sai lịch.
+If a monitor should have recovered yet remains Alert, check evaluated data and recovery conditions first. That is a different issue from renotify firing on the wrong schedule.
 
-### Bước 4: Kiểm tra các nơi bổ sung hoặc lặp thông báo
+### Step 4: Check places adding or repeating notifications
 
-Đối chiếu handle trong message, Notification Rules, kênh phụ và quy trình On-Call. Một notification có thể được chuyển tới nhiều nơi; một hệ thống nhận cũng có thể có chính sách nhắc riêng.
+Check handles in the message, Notification Rules, secondary channels, and On-Call workflows. One notification can route to multiple places; a receiving system can also run its own reminder policy.
 
-Nếu thông báo ở hai kênh có cùng ngữ cảnh, xác định đó là định tuyến có chủ đích hay hai cấu hình cùng mục tiêu. Đừng xóa người nhận hoặc tăng interval hàng loạt khi chưa biết nguồn phát sinh.
+If messages in two channels share the same context, determine whether that is intentional routing or two configs targeting the same goal. Do not delete recipients or raise intervals wholesale before knowing the source.
 
-### Bước 5: Kiểm tra khả năng gửi và khoảng mute
+### Step 5: Check delivery capability and mute windows
 
-Nếu thời điểm nhận khác dự kiến, kiểm tra downtime, điều kiện người nhận và lỗi integration. Không coi việc không nhận tin là bằng chứng rằng monitor đã đạt recovery.
+If received times differ from expectations, check downtimes, recipient conditions, and integration failures. Do not treat not receiving a message as proof the monitor reached recovery.
 
-Datadog có hướng dẫn kiểm tra missing notifications và các sự kiện lỗi gửi integration trong Events Explorer. Những lỗi này nằm ở đường giao nhận, không nhất thiết ở timer renotify. [Troubleshooting notification issues](https://docs.datadoghq.com/monitors/guide/troubleshooting-monitor-alerts/#notification-issues)
+Datadog guides checking missing notifications and integration delivery failure events in Events Explorer. Those failures sit in the delivery path, not necessarily in the renotify timer. [Troubleshooting notification issues](https://docs.datadoghq.com/monitors/guide/troubleshooting-monitor-alerts/#notification-issues)
 
-## 12. Bài thực hành: thiết kế một chính sách nhắc có giới hạn
+## 12. Practice Exercise: Design a Bounded Reminder Policy
 
-Dùng monitor học tập hoặc một mô phỏng. Không cần gây lỗi production, sửa tuyến trực thật hoặc gửi thử tới những người chưa được thống nhất.
+Use a learning monitor or simulation. There is no need to cause production outages, alter real on-call routes, or send tests to uncoordinated recipients.
 
-### 12.1. Viết mục tiêu hành động
+### 12.1. Write actionable goals
 
-Chọn một tình huống, chẳng hạn backlog của một queue còn cao. Viết rõ:
-
-```text
-Ai cần biết lần đầu?
-Sau bao lâu cần một thông tin nhắc có ích?
-Điều gì người nhận phải làm khác hoặc cập nhật khi được nhắc?
-Khi nào cần chuyển tuyến thay vì tiếp tục lặp cùng một tin?
-Ai giữ trách nhiệm khi hết giới hạn nhắc?
-```
-
-Nếu chưa trả lời được hành động của lần nhắc, cải thiện mục tiêu và nội dung trước khi chọn số phút.
-
-### 12.2. Chọn cấu hình minh họa
-
-Chọn interval, statuses và occurrences, rồi giải thích vì sao. Có thể dùng bộ giá trị 30 phút/chỉ Alert/2 lần để làm bài toán thời gian, nhưng không coi đó là tiêu chuẩn cho hệ thống thật.
-
-Lập một timeline cho trạng thái liên tục. Sau đó đổi tình huống thành phục hồi trước lần nhắc thứ hai và chỉ ra những sự kiện nào còn hợp lệ.
-
-### 12.3. Viết một message có thêm nội dung nhắc
-
-Giữ phần chung ngắn và đặt hành động bổ sung trong `is_renotify`. Tránh chép hai lần cùng toàn bộ runbook.
-
-Nếu dùng biến nhóm, điền kết quả dự kiến cho ít nhất hai nhóm. Nếu dùng biến sự kiện, kiểm tra một lần nhắc không còn cùng dữ liệu đại diện như tin đầu. Có fallback rõ cho ngữ cảnh không đủ để chọn tuyến chuyên biệt.
-
-### 12.4. Lập bảng người nhận và quy trình trực
-
-Ghi người nhận cho thông báo thường, nhắc, No Data và Recovery. Nếu có On-Call, phân biệt timer monitor với thời hạn acknowledge của Page.
-
-Đánh dấu rõ một phần mới chỉ là ý định, chưa được cấu hình hoặc kiểm thử. Một câu “chuyển cho đội trực” trong message không tạo một schedule hoặc escalation policy thật.
-
-### 12.5. Ước lượng tải thông báo
-
-Chọn số luồng/nhóm có thể đồng thời bị ảnh hưởng. Ước lượng thông báo ban đầu, nhắc và số đích, rồi bổ sung những sự kiện ngoài renotify như Recovery hoặc vi phạm mới.
-
-Giải thích điều gì xảy ra nếu một phụ thuộc chung làm số nhóm Alert tăng gấp mười. Xem liệu nhóm thông báo và tuyến nhận có còn phù hợp, thay vì chỉ giữ cùng số lần nhắc cho mọi quy mô.
-
-### 12.6. Ghi kết quả và giới hạn kiểm thử
+Choose a scenario, such as a queue backlog remaining high. Write clearly:
 
 ```text
-Mục tiêu của renotify:
-Scope và nhóm thông báo:
-Interval/statuses/occurrences đã chọn:
-Lý do chọn:
-Nội dung escalation và người nhận:
-Chính sách Recovery:
-Quan hệ với On-Call hoặc integration khác:
-Timeline dự kiến:
-Kết quả render/gửi/thời gian thực, nếu đã kiểm thử:
-Kế hoạch giữ trách nhiệm khi hết số lần nhắc:
-Tình huống chưa kiểm chứng:
+Who needs to know the first time?
+After how long is a useful reminder needed?
+What must recipients do differently or update when reminded?
+When should it escalate instead of repeating the same message?
+Who retains ownership once the reminder limit expires?
 ```
 
-## 13. Những nhầm lẫn cần tránh
+If you cannot yet answer what the reminder calls for, refine the goal and content before picking the number of minutes.
 
-| Nhầm lẫn | Cách hiểu đúng |
+### 12.2. Choose an illustrative configuration
+
+Pick interval, statuses, and occurrences, then explain why. You can use 30 minutes / Alert only / 2 occurrences as a timing exercise, without treating it as a standard for real systems.
+
+Draw a timeline for a continuous state. Then change the scenario to recover before the second reminder and point out which events remain valid.
+
+### 12.3. Write a message with supplemental reminder content
+
+Keep the common section short and put extra actions in `is_renotify`. Avoid copying the entire runbook twice.
+
+If using group variables, fill in expected output for at least two groups. If using event variables, check that a reminder no longer shares the exact representative datum of the first message. Include a clear fallback for contexts insufficient to choose a specialized route.
+
+### 12.4. Build a table of recipients and on-call workflow
+
+Record recipients for normal, reminder, No Data, and Recovery notifications. If On-Call is involved, distinguish the monitor timer from the Page acknowledgement timeout.
+
+Clearly mark parts that are still design intent, not yet configured or tested. Writing "escalate to on-call team" in a message does not create a real schedule or escalation policy.
+
+### 12.5. Estimate notification load
+
+Pick a number of streams/groups that could be impacted simultaneously. Estimate initial messages, reminders, and destination count, then add non-renotify events like Recovery or new breaches.
+
+Explain what happens if a shared dependency multiplies alerting groups tenfold. Examine whether notification grouping and routes remain suitable, rather than keeping the exact same reminder count at every scale.
+
+### 12.6. Record results and test limitations
+
+```text
+Goal of renotify:
+Scope and notification grouping:
+Chosen interval/statuses/occurrences:
+Rationale for choices:
+Escalation content and recipients:
+Recovery policy:
+Relationship to On-Call or other integrations:
+Expected timeline:
+Render/send/real-timing results, if tested:
+Plan to retain ownership after reminder cap:
+Unverified scenarios:
+```
+
+## 13. Confusions to Avoid
+
+| Misconception | Correct understanding |
 |---|---|
-| Occurrences bằng 2 là mọi thông báo tối đa hai tin | Nó giới hạn số lần nhắc trong ngữ cảnh áp dụng, không bao gồm mọi loại sự kiện |
-| Có is_renotify thì tự có lịch nhắc | Timer và statuses cần cấu hình riêng |
-| Xóa escalation message là tắt nhắc | Renotify options vẫn cần được kiểm tra |
-| Không nhắc nữa nghĩa là đã phục hồi | Có thể chỉ hết giới hạn hoặc không còn ở status được chọn |
-| Người nhận viết đang xử lý thì metric sẽ OK | Trách nhiệm xử lý và điều kiện phục hồi là hai phần khác nhau |
-| Escalation message là một lịch trực | Nó không tự tạo schedule, người trực hay bước acknowledge |
-| Mỗi lần nhắc là một sự cố mới | Cần xem monitor, nhóm và vòng đời tại hệ thống nhận |
-| Tăng interval sửa mọi tiếng ồn | Flapping, nhiều nhóm hoặc nhiều monitor cần được xử lý đúng lớp |
-| Nhánh không phải renotify luôn là Alert đầu | Nó có thể gồm các ngữ cảnh gửi thông thường khác như Recovery |
+| Occurrences = 2 means at most two notifications total | It limits reminders within the applicable progression, excluding other event types |
+| Having `is_renotify` automatically enables a schedule | Timer and statuses require separate configuration |
+| Deleting the escalation message turns off reminders | Renotify options still must be inspected |
+| No more reminders means recovered | It may simply have hit the limit or left selected statuses |
+| Responder writing "investigating" makes metric OK | Handling responsibility and recovery conditions are two separate parts |
+| Escalation message is an on-call schedule | It does not create schedules, responders, or acknowledgement steps |
+| Every reminder is a new incident | Check monitor, group, and lifecycle in the receiving system |
+| Increasing interval fixes all noise | Flapping, many groups, or multiple monitors must be fixed at the right layer |
+| Non-renotify branch is always initial Alert | It can include other normal delivery contexts such as Recovery |
 
-Một chính sách nhắc tốt có giới hạn rõ, nội dung tạo thêm hành động và tuyến nhận hiểu được trách nhiệm. Renotify giữ sự chú ý tới trạng thái chưa giải quyết; escalation theo quy trình tìm người tiếp nhận; recovery khép vòng theo điều kiện monitor. Phân biệt ba vai trò này giúp giảm lặp vô ích mà không để công việc quan trọng rơi khỏi sự theo dõi.
+A good reminder policy has clear bounds, content that drives further action, and routes where ownership is understood. Renotify keeps attention on unresolved states; workflow escalation finds an owner; recovery closes the loop per monitor conditions. Separating these three roles cuts useless repetition without letting critical work drop off the radar.

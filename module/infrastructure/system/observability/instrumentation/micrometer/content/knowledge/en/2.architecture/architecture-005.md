@@ -1,52 +1,52 @@
-# Tổng hợp dữ liệu tại ứng dụng và tính toán khi truy vấn
+# Aggregating Data in the Application vs. Computing at Query Time
 
-Trong một hệ thống Java dùng Micrometer, dữ liệu quan sát thường được xử lý ở hai thời điểm. Ứng dụng ghi nhận sự kiện và cập nhật các meter ngay khi hoạt động xảy ra; hệ thống giám sát lấy những số đo đó, kết hợp nhiều chuỗi thời gian rồi tính toán khi truy vấn. Hai lớp này bổ sung cho nhau: lớp ứng dụng giữ lại những thống kê cần thiết với chi phí thấp, còn lớp truy vấn tạo ra góc nhìn vận hành theo dịch vụ, phiên bản, vùng triển khai hoặc khoảng thời gian.
+In a Java system using Micrometer, observability data is typically processed at two points in time. The application records events and updates meters as operations occur; the monitoring system retrieves those measurements, combines multiple time series, and performs calculations at query time. These two layers complement each other: the application layer retains essential statistics at low cost, while the query layer produces operational views by service, version, deployment region, or time range.
 
-Hiểu rõ ranh giới giữa hai lớp giúp chọn đúng loại meter, tránh tính toán sai khi có nhiều instance và kiểm soát lượng chuỗi thời gian được xuất ra.
+Understanding the boundary between these two layers helps you choose the right meter type, avoid miscalculations across multiple instances, and control the volume of exported time series.
 
-## Hai nơi thực hiện phép tổng hợp
+## Two Places Where Aggregation Happens
 
-Micrometer là lớp instrumentation trung lập với backend. Mã ứng dụng ghi nhận số đo qua các meter như `Counter`, `Timer`, `DistributionSummary` và `Gauge`. `MeterRegistry` quản lý các meter đó và cung cấp dữ liệu cho registry hoặc exporter tương ứng. Backend giám sát tiếp nhận dữ liệu, lưu thành chuỗi thời gian và cho phép người vận hành truy vấn.
+Micrometer is a backend-neutral instrumentation layer. Application code records measurements through meters such as `Counter`, `Timer`, `DistributionSummary`, and `Gauge`. `MeterRegistry` manages those meters and provides data to the corresponding registry or exporter. The monitoring backend ingests the data, stores it as time series, and enables operators to run queries.
 
 ```mermaid
 flowchart LR
-    subgraph App[Trong ứng dụng Java]
-        A[Hoạt động trong ứng dụng] --> B[Instrumentation Micrometer]
-        B --> C[MeterRegistry tích lũy thống kê]
+    subgraph App[Inside the Java Application]
+        A[Application activity] --> B[Micrometer instrumentation]
+        B --> C[MeterRegistry accumulates statistics]
     end
-    subgraph Backend[Hệ thống giám sát]
-        D[Registry hoặc exporter] --> E[Backend lưu chuỗi thời gian]
-        E --> F[Truy vấn, dashboard và cảnh báo]
+    subgraph Backend[Monitoring System]
+        D[Registry or exporter] --> E[Backend stores time series]
+        E --> F[Queries, dashboards, and alerts]
     end
     C --> D
 ```
 
-Có thể phân biệt hai lớp bằng câu hỏi: **Ứng dụng cần ghi nhớ điều gì về các sự kiện đã xảy ra?** và **Người vận hành cần kết hợp các số đo đó như thế nào để trả lời một câu hỏi?**
+You can distinguish the two layers with two questions: **What does the application need to remember about events that occurred?** and **How do operators need to combine those measurements to answer a question?**
 
-- **Tổng hợp tại ứng dụng** diễn ra trong tiến trình Java. Mỗi lần một sự kiện xảy ra, meter cập nhật trạng thái thống kê như số lần, tổng thời gian, giá trị cực đại hoặc số lượng quan sát rơi vào từng bucket. Khi registry thu thập dữ liệu, ứng dụng xuất các thống kê này thay vì phải gửi toàn bộ sự kiện riêng lẻ.
-- **Tính toán khi truy vấn** diễn ra ở backend giám sát. Truy vấn có thể tính tốc độ tăng của counter trong một cửa sổ thời gian, cộng số đo từ nhiều instance, tính tỷ lệ lỗi, lấy trung bình có trọng số hoặc ước lượng percentile từ histogram.
+- **In-application aggregation** takes place inside the Java process. Every time an event occurs, the meter updates statistical state such as count, total time, maximum value, or the number of observations falling into each bucket. When the registry collects data, the application exports these statistics rather than sending every individual event.
+- **Query-time computation** takes place in the monitoring backend. Queries can compute the rate of increase of a counter over a time window, sum measurements across multiple instances, compute error ratios, take weighted averages, or estimate percentiles from histograms.
 
-Ví dụ, một dịch vụ chạy trên sáu instance có thể ghi nhận số request và thời gian xử lý riêng trong từng tiến trình. Truy vấn ở backend cộng số request của sáu instance để tạo lưu lượng toàn dịch vụ, hoặc tính p95 từ các bucket histogram của tất cả instance.
+For example, a service running across six instances can record request counts and processing times independently inside each process. A backend query sums request counts across all six instances to produce service-wide traffic, or computes p95 from the histogram buckets of all instances.
 
-## Ứng dụng tổng hợp những gì?
+## What Does the Application Aggregate?
 
-Mỗi loại meter có ngữ nghĩa và cách tích lũy riêng. Chọn meter dựa trên đại lượng cần quan sát, vì backend chỉ có thể tính toán chính xác trong giới hạn dữ liệu mà ứng dụng đã xuất.
+Each meter type has its own semantics and accumulation behavior. Choose a meter based on the quantity to observe, because the backend can only compute accurately within the limits of the data the application has exported.
 
-| Meter | Dữ liệu được ghi nhận | Câu hỏi thường gặp |
+| Meter | Recorded Data | Common Questions |
 |---|---|---|
-| `Counter` | Tổng số lần một sự kiện xảy ra; giá trị chỉ tăng trong vòng đời của meter | Có bao nhiêu đơn hàng được tạo? |
-| `Timer` | Số lần ghi nhận, tổng thời gian và các thống kê phân phối được cấu hình | Có bao nhiêu request, tổng thời gian xử lý là bao nhiêu, độ trễ phân bố thế nào? |
-| `DistributionSummary` | Số lượng và tổng các giá trị được ghi nhận, cùng thống kê phân phối nếu được bật | Payload có kích thước bao nhiêu? |
-| `Gauge` | Giá trị tại thời điểm đọc, thường phản ánh trạng thái hiện tại | Hàng đợi hiện có bao nhiêu phần tử? |
-| `LongTaskTimer` | Số tác vụ đang chạy và thời gian của các tác vụ chưa hoàn tất | Có bao nhiêu tác vụ dài đang hoạt động? |
+| `Counter` | Total number of times an event occurs; value only increases during the meter's lifecycle | How many orders were created? |
+| `Timer` | Observation count, total duration, and configured distribution statistics | How many requests arrived, what is total processing time, and how is latency distributed? |
+| `DistributionSummary` | Count and sum of recorded values, plus distribution statistics if enabled | How large are the payloads? |
+| `Gauge` | Value at read time, typically reflecting current state | How many items are currently in the queue? |
+| `LongTaskTimer` | Number of active tasks and elapsed time of unfinished tasks | How many long-running tasks are currently active? |
 
-`Counter` phù hợp với sự kiện tích lũy như request hoàn tất hoặc đơn hàng được tạo. Khi cần tốc độ theo thời gian, ứng dụng xuất counter và backend tính tốc độ tăng. Không nên tự tạo một gauge chứa tốc độ bằng cách lấy hiệu hai lần đọc counter trong ứng dụng: cách làm đó phụ thuộc chu kỳ cập nhật, xử lý reset phức tạp và làm mất khả năng chọn cửa sổ thời gian khi truy vấn.
+`Counter` fits cumulative events such as completed requests or created orders. When you need a rate over time, the application exports the counter and the backend calculates the rate of increase. Do not manually build a gauge containing a rate by subtracting two counter reads inside the application: that approach depends on the update interval, complicates reset handling, and loses the ability to pick time windows at query time.
 
-`Timer` là lựa chọn phù hợp để đo thời gian thực hiện một thao tác. Timer tích lũy số lần ghi nhận và tổng thời gian; tùy cấu hình và registry, nó còn xuất histogram hoặc percentile. `DistributionSummary` dùng cho các đại lượng phân phối không phải thời gian, chẳng hạn kích thước payload hoặc số byte xử lý. `Gauge` có ý nghĩa khác: nó đọc một giá trị hiện tại, không tích lũy các giá trị đã xuất hiện trong quá khứ.
+`Timer` is the right choice for measuring the execution time of an operation. A timer accumulates observation count and total duration; depending on configuration and registry, it also exports histograms or percentiles. `DistributionSummary` is used for distributions of non-time quantities, such as payload size or bytes processed. `Gauge` has different semantics: it reads a current value rather than accumulating past values.
 
-### Ví dụ ghi nhận sự kiện và thời gian
+### Example of recording events and duration
 
-Có thể inject `MeterRegistry` vào service để ghi nhận số đơn hàng và thời gian xử lý:
+You can inject `MeterRegistry` into a service to record order counts and processing duration:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -84,13 +84,13 @@ public class CheckoutService {
 }
 ```
 
-Trong ví dụ, counter chỉ tăng khi thanh toán thành công. Timer ghi nhận cả trường hợp thành công và thất bại, với nhãn `result` có hai giá trị hữu hạn. `Timer.Sample` cho phép chọn meter và tag khi thao tác kết thúc, vì vậy có thể gắn kết quả thực tế của thao tác vào số đo.
+In this example, the counter increments only when payment succeeds. The timer records both success and failure cases, with a `result` label taking two finite values. `Timer.Sample` allows selecting the meter and tags once the operation finishes, so the actual outcome of the operation can be attached to the measurement.
 
-Các giá trị tag phải có tập giá trị được kiểm soát. `channel` nên là một tập kênh hữu hạn như `web`, `mobile` hoặc `partner`; không gắn `orderId`, email, mã khách hàng hay URL chứa mã định danh vào meter. Nếu mỗi request tạo ra một tổ hợp tag mới, số chuỗi thời gian sẽ tăng nhanh và gây áp lực lên bộ nhớ, mạng, backend lưu trữ cũng như truy vấn.
+Tag values must have a controlled set of values. `channel` should come from a finite set of channels such as `web`, `mobile`, or `partner`; do not attach `orderId`, email, customer ID, or URLs containing identifiers to meters. If every request generates a new tag combination, the number of time series grows rapidly and puts pressure on memory, network, backend storage, and queries.
 
-### Histogram và percentile
+### Histograms and percentiles
 
-Để truy vấn percentile trên nhiều instance, backend cần dữ liệu phân phối có thể kết hợp. Với `Timer`, có thể bật percentile histogram và các ngưỡng dịch vụ (SLO) phù hợp với câu hỏi vận hành:
+To query percentiles across multiple instances, the backend needs combinable distribution data. With `Timer`, you can enable percentile histograms and service-level objectives (SLOs) aligned with operational questions:
 
 ```java
 import java.time.Duration;
@@ -102,7 +102,7 @@ public class RequestMetrics {
 
     public RequestMetrics(MeterRegistry registry) {
         this.requestTimer = Timer.builder("http.server.request")
-                .description("Thời gian xử lý HTTP request")
+                .description("HTTP request processing duration")
                 .publishPercentileHistogram()
                 .serviceLevelObjectives(
                         Duration.ofMillis(100),
@@ -117,19 +117,19 @@ public class RequestMetrics {
 }
 ```
 
-Các bucket histogram biểu diễn số quan sát nằm trong những khoảng giá trị. Backend có thể cộng số đếm của các bucket tương ứng từ nhiều instance rồi ước lượng percentile. Những ranh giới bucket cần nhất quán giữa các instance để kết quả tổng hợp có ý nghĩa.
+Histogram buckets represent the number of observations falling within value intervals. The backend can sum the counts of matching buckets from multiple instances and then estimate percentiles. Bucket boundaries must be consistent across instances for the aggregated result to be meaningful.
 
-`publishPercentiles(...)` có thể xuất percentile được tính ngay trong từng tiến trình. Các giá trị percentile độc lập này không thể cộng hoặc lấy trung bình để tạo percentile chính xác cho toàn dịch vụ. Ví dụ, p95 của instance A là 100 ms và p95 của instance B là 500 ms không có nghĩa p95 toàn hệ thống là 300 ms. Khi cần percentile tổng hợp, hãy dùng histogram có bucket phù hợp và để backend tính toán từ dữ liệu đã gộp.
+`publishPercentiles(...)` can export percentiles computed locally inside each process. These independent percentiles cannot be summed or averaged to produce an accurate service-wide percentile. For example, a p95 of 100 ms on instance A and a p95 of 500 ms on instance B do not mean the system-wide p95 is 300 ms. When you need aggregated percentiles, use histograms with appropriate buckets and let the backend compute them from merged data.
 
-Khả năng xuất histogram và cách biểu diễn số đo phụ thuộc registry/backend. Cần kiểm tra định dạng metric thực tế mà exporter cung cấp trước khi viết truy vấn.
+Histogram export capabilities and measurement representations depend on the registry and backend. Check the actual metric format produced by the exporter before writing queries.
 
-## Backend tính toán khi truy vấn
+## How the Backend Computes at Query Time
 
-Backend nhận chuỗi thời gian từ nhiều tiến trình và thường gắn chúng với các chiều như `service`, `instance`, `region`, `method` hoặc `status`. Truy vấn quyết định nhóm các chuỗi nào, chọn khoảng thời gian nào và áp dụng phép tính nào. Với Prometheus, PromQL là một ví dụ cụ thể; backend khác có thể dùng ngôn ngữ truy vấn khác nhưng nguyên tắc tổng hợp vẫn tương tự.
+The backend receives time series from multiple processes and usually associates them with dimensions such as `service`, `instance`, `region`, `method`, or `status`. A query decides which series to group, which time range to select, and which calculation to apply. With Prometheus, PromQL is a concrete example; other backends may use different query languages, yet the aggregation principles remain similar.
 
-### Tính tốc độ từ counter
+### Computing rate from a counter
 
-Counter của từng tiến trình tăng theo thời gian và có thể quay về giá trị ban đầu khi tiến trình khởi động lại. Với PromQL, hãy tính `rate` trên từng chuỗi trước rồi mới cộng các chuỗi theo chiều mong muốn:
+A per-process counter increases over time and may reset to its initial value when the process restarts. With PromQL, compute `rate` on each series first before summing series across the desired dimensions:
 
 ```promql
 sum by (service) (
@@ -137,13 +137,13 @@ sum by (service) (
 )
 ```
 
-Truy vấn này ước lượng số request mỗi giây trong cửa sổ năm phút, sau đó cộng các instance cùng dịch vụ. Tên metric minh họa theo quy ước Prometheus của Micrometer cho một `Timer`; tên thực tế còn phụ thuộc tên meter, base unit và registry được sử dụng.
+This query estimates requests per second over a five-minute window, then sums instances belonging to the same service. The metric name illustrates Micrometer's Prometheus convention for a `Timer`; the actual name also depends on the meter name, base unit, and registry used.
 
-Tính tốc độ trước khi cộng giúp Prometheus xử lý việc counter của một instance bị reset. Nếu cộng counter thô từ nhiều instance trước rồi mới tính tốc độ, một lần reset có thể làm sai kết quả của tổng.
+Computing the rate before summing allows Prometheus to handle counter resets on individual instances. If you sum raw counters from multiple instances first and then compute the rate, a single reset can corrupt the aggregated result.
 
-### Tính thời gian xử lý trung bình
+### Computing average processing duration
 
-Với timer được xuất thành tổng thời gian và số lần ghi nhận, thời gian trung bình trong cửa sổ truy vấn là tổng thời gian tăng thêm chia cho số lần ghi nhận tăng thêm:
+For a timer exported as total duration and observation count, the average duration over a query window is the increase in total duration divided by the increase in observation count:
 
 ```promql
 sum by (service) (
@@ -155,11 +155,11 @@ sum by (service) (
 )
 ```
 
-Đây là trung bình có trọng số theo số request. Không lấy trung bình đơn giản của các giá trị trung bình từng instance, vì instance có 10 request và instance có 10.000 request không đóng góp số lượng quan sát ngang nhau.
+This is a request-weighted average. Do not take a simple average of per-instance averages, because an instance handling 10 requests and an instance handling 10,000 requests do not contribute equally to the observations.
 
-### Ước lượng p95 từ histogram
+### Estimating p95 from a histogram
 
-Khi timer xuất histogram bucket, có thể tính p95 trên các instance cùng dịch vụ:
+When a timer exports histogram buckets, you can compute p95 across instances of the same service:
 
 ```promql
 histogram_quantile(
@@ -170,11 +170,11 @@ histogram_quantile(
 )
 ```
 
-`le` là nhãn biểu thị giới hạn trên của bucket trong histogram Prometheus. Truy vấn tính tốc độ tăng của từng bucket, cộng các bucket tương ứng theo dịch vụ rồi ước lượng percentile. Kết quả là ước lượng dựa trên ranh giới bucket, không phải phép tính chính xác từ toàn bộ mẫu request gốc.
+`le` is the label indicating the upper bound of a bucket in a Prometheus histogram. The query computes the rate of increase per bucket, sums corresponding buckets per service, and then estimates the percentile. The result is an estimate based on bucket boundaries, not an exact calculation over all original request samples.
 
-### Tính tỷ lệ lỗi
+### Computing error ratio
 
-Nếu timer hoặc counter request có nhãn trạng thái được chuẩn hóa, có thể lấy lưu lượng lỗi chia cho tổng lưu lượng:
+If the request timer or counter has a normalized status label, you can divide error traffic by total traffic:
 
 ```promql
 sum by (service) (
@@ -186,62 +186,62 @@ sum by (service) (
 )
 ```
 
-Tên nhãn và cách phân loại status phải khớp với dữ liệu thực tế. Khi lưu lượng bằng không, truy vấn có thể không có mẫu hoặc cho kết quả không xác định; dashboard và cảnh báo cần xử lý trường hợp này theo mục đích sử dụng.
+Label names and status classification must match actual data. When traffic is zero, the query may return no samples or an undefined result; dashboards and alerts should handle this case according to their intended purpose.
 
-## Chọn nơi đặt phép tính
+## Choosing Where to Place Computations
 
-| Nhu cầu | Nên xử lý tại ứng dụng | Nên xử lý khi truy vấn |
+| Requirement | Handle in Application | Handle at Query Time |
 |---|---|---|
-| Đếm sự kiện phát sinh | Tăng `Counter` tại thời điểm sự kiện xảy ra | Tính tốc độ, tổng theo dịch vụ hoặc tỷ lệ trong cửa sổ thời gian |
-| Đo thời gian thao tác | Ghi nhận bằng `Timer` | Tính trung bình, p95/p99 hoặc so sánh giữa các phiên bản |
-| Đo kích thước hoặc số lượng phân phối | Ghi nhận bằng `DistributionSummary` | Tổng hợp phân phối và so sánh theo nhóm |
-| Trạng thái tức thời | Cung cấp `Gauge` cho giá trị hiện tại | So sánh, nhóm hoặc áp dụng ngưỡng cảnh báo |
-| Quy tắc thống kê cố định, gắn với từng sự kiện | Tích lũy bằng meter có ngữ nghĩa phù hợp | Dùng lại số liệu để tạo nhiều góc nhìn và cửa sổ khác nhau |
+| Counting occurring events | Increment `Counter` when the event occurs | Compute rate, service-wide total, or ratio over a time window |
+| Measuring operation duration | Record with `Timer` | Compute average, p95/p99, or compare across versions |
+| Measuring size or value distributions | Record with `DistributionSummary` | Aggregate distributions and compare by group |
+| Instantaneous state | Expose `Gauge` for current value | Compare, group, or apply alert thresholds |
+| Fixed statistical rules tied to each event | Accumulate using a meter with matching semantics | Reuse measurements to build multiple views and time windows |
 
-Một nguyên tắc hữu ích là để ứng dụng ghi nhận **sự kiện và thống kê cơ bản**, còn backend thực hiện **phép tính phụ thuộc thời gian hoặc phạm vi tổng hợp**. Ví dụ, ứng dụng ghi nhận từng request vào timer; backend có thể tính p95 trong năm phút, một giờ hoặc theo từng vùng mà không cần thay đổi mã ứng dụng.
+A helpful rule of thumb is to let the application record **events and basic statistics**, while the backend performs **time-window-dependent or aggregation-scope-dependent calculations**. For example, the application records each request into a timer; the backend can compute p95 over five minutes, one hour, or by region without modifying application code.
 
-Phép tính chỉ nên đặt trong ứng dụng khi nó là một phần ổn định của cách đo và có thể biểu diễn bằng meter phù hợp. Nếu ứng dụng tự tổng hợp nhiều sự kiện thành một giá trị duy nhất rồi chỉ xuất giá trị đó, backend sẽ mất khả năng đổi cửa sổ, phân nhóm hoặc kiểm tra phân phối chi tiết hơn.
+Computations should stay inside the application only when they are a stable part of the measurement itself and can be expressed with an appropriate meter. If the application pre-aggregates multiple events into a single value and exports only that value, the backend loses the ability to change windows, group differently, or inspect detailed distributions.
 
-## Những sai lệch thường gặp khi tổng hợp
+## Common Aggregation Pitfalls
 
-### Lấy trung bình của các trung bình
+### Averaging averages
 
-Trung bình từng instance không thể được cộng hoặc lấy trung bình không trọng số để đại diện cho toàn hệ thống. Hãy tổng hợp `sum` và `count`, sau đó chia tổng cho tổng số quan sát. Với percentile, hãy dùng histogram có thể gộp thay vì tổng hợp các percentile riêng lẻ.
+Per-instance averages cannot be summed or averaged unweighted to represent the whole system. Aggregate `sum` and `count`, then divide total sum by total observation count. For percentiles, use mergeable histograms rather than aggregating individual percentiles.
 
-### Cộng counter trước khi xử lý reset
+### Summing counters before handling resets
 
-Counter có thể reset khi tiến trình khởi động lại. Với truy vấn PromQL, áp dụng `rate` hoặc `increase` trên từng chuỗi trước phép `sum` để xử lý reset theo từng instance.
+Counters can reset when a process restarts. In PromQL queries, apply `rate` or `increase` on each individual series before `sum` so resets are handled per instance.
 
-### Tạo quá nhiều tag
+### Creating too many tags
 
-Mỗi tổ hợp tên meter và tag tạo thành một chuỗi thời gian riêng. Tag có giá trị không giới hạn như `userId`, `orderId`, token, địa chỉ IP hoặc URL đầy đủ có thể tạo cardinality rất lớn. Hãy chuẩn hóa đường dẫn thành route template, phân loại kết quả thành các nhóm hữu hạn và chỉ giữ những chiều thực sự cần cho dashboard hoặc cảnh báo.
+Each combination of meter name and tags forms a separate time series. Unbounded tags such as `userId`, `orderId`, tokens, IP addresses, or full URLs can create massive cardinality. Normalize paths into route templates, classify outcomes into finite groups, and keep only dimensions genuinely needed for dashboards or alerts.
 
-### So sánh histogram không tương thích
+### Comparing incompatible histograms
 
-Nếu các instance xuất histogram với cấu hình bucket khác nhau, việc gộp có thể tạo ra phân phối khó diễn giải hoặc không tương thích. Cấu hình histogram và SLO nên được thống nhất trên các instance cùng một dịch vụ. Cũng cần kiểm tra backend có hỗ trợ loại histogram mà registry xuất ra hay không.
+If instances export histograms with different bucket configurations, merging them can produce hard-to-interpret or incompatible distributions. Histogram and SLO configurations should be consistent across all instances of a service. Also verify whether the backend supports the histogram type exported by the registry.
 
-### Nhầm lẫn giữa giá trị tức thời và giá trị tích lũy
+### Confusing instantaneous and cumulative values
 
-Gauge phản ánh trạng thái khi được đọc; counter phản ánh sự kiện tích lũy; timer ghi nhận các lần thực hiện. Dùng gauge cho số sự kiện đã xảy ra có thể làm mất dữ liệu giữa hai lần scrape. Dùng counter để mô tả độ dài hàng đợi hiện tại cũng không phản ánh đúng trạng thái khi phần tử được thêm và lấy ra.
+A gauge reflects state when read; a counter reflects cumulative events; a timer records executions. Using a gauge for occurred event counts can drop data between scrapes. Using a counter to represent current queue length also fails to reflect state accurately as items are added and removed.
 
-### Chọn cửa sổ truy vấn không phù hợp
+### Choosing an inappropriate query window
 
-Khoảng thời gian ngắn phản ứng nhanh nhưng dễ biến động khi lưu lượng thấp; khoảng thời gian dài ổn định hơn nhưng có độ trễ khi sự cố mới xuất hiện. Chọn cửa sổ theo mục tiêu của biểu đồ hoặc cảnh báo, đồng thời xét đến chu kỳ scrape và lưu lượng thực tế.
+Short time ranges react quickly but fluctuate easily under low traffic; long time ranges are smoother but introduce lag when a new incident begins. Choose windows based on chart or alert goals, while accounting for scrape interval and actual traffic volume.
 
-## Kiểm tra thiết kế instrumentation
+## Checking Instrumentation Design
 
-Trước khi đưa metric vào dashboard hoặc cảnh báo, hãy kiểm tra các điểm sau:
+Before adding a metric to a dashboard or alert, check the following points:
 
-1. Mỗi meter phản ánh đúng đại lượng: sự kiện dùng counter, thời lượng dùng timer, phân phối giá trị dùng distribution summary, trạng thái hiện tại dùng gauge.
-2. Tên meter và tag có quy ước nhất quán giữa các instance, phiên bản và môi trường.
-3. Giá trị tag có tập hữu hạn, không chứa định danh hoặc dữ liệu nhạy cảm của từng request hay người dùng.
-4. Nếu cần percentile toàn dịch vụ, histogram được bật và các bucket tương thích trên mọi instance.
-5. Truy vấn xử lý counter reset, tổng hợp theo đúng chiều và dùng cửa sổ thời gian phù hợp.
-6. Trung bình được tính từ tổng thời gian và số lần ghi nhận; percentile được tính từ histogram có thể tổng hợp.
-7. Metric thực tế đã được kiểm tra tại endpoint hoặc trong backend, vì tên và đơn vị xuất ra có thể thay đổi theo registry.
+1. Each meter reflects the right quantity: events use a counter, durations use a timer, value distributions use a distribution summary, and current state uses a gauge.
+2. Meter names and tags follow consistent conventions across instances, versions, and environments.
+3. Tag values belong to finite sets and do not contain per-request or per-user identifiers or sensitive data.
+4. If service-wide percentiles are needed, histograms are enabled and buckets are compatible across all instances.
+5. Queries handle counter resets, aggregate along the right dimensions, and use appropriate time windows.
+6. Averages are computed from total time and observation count; percentiles are computed from aggregatable histograms.
+7. Actual metrics have been inspected at the endpoint or in the backend, because exported names and units can vary by registry.
 
-Có thể kiểm thử phần instrumentation bằng `SimpleMeterRegistry` để xác nhận counter tăng đúng, timer ghi nhận đúng số lần và thời lượng, hoặc gauge đọc đúng giá trị. Sau đó cần kiểm tra riêng exporter và truy vấn ở backend để xác nhận tên metric, tag, đơn vị và bucket đúng với giả định của dashboard.
+You can test instrumentation with `SimpleMeterRegistry` to confirm that counters increment properly, timers record expected counts and durations, or gauges read expected values. Afterward, test the exporter and backend queries separately to verify that metric names, tags, units, and buckets match dashboard assumptions.
 
-## Kết luận
+## Conclusion
 
-Micrometer cung cấp cách ghi nhận số đo thống nhất trong ứng dụng Java; registry chuyển các số đo đó sang hệ thống giám sát. Ứng dụng chịu trách nhiệm chọn meter và tích lũy dữ liệu cơ bản đúng ngữ nghĩa. Backend chịu trách nhiệm kết hợp chuỗi thời gian theo instance, chiều dữ liệu và cửa sổ thời gian để tạo ra tốc độ, tỷ lệ, trung bình hoặc percentile. Khi giữ đúng ranh giới này, số đo có thể được tái sử dụng cho nhiều câu hỏi vận hành mà không làm instrumentation phức tạp hoặc tạo cardinality vượt kiểm soát.
+Micrometer provides a consistent way to record measurements in Java applications; the registry translates those measurements to monitoring systems. The application is responsible for choosing meters and accumulating base data with accurate semantics. The backend is responsible for combining time series across instances, dimensions, and time windows to produce rates, ratios, averages, or percentiles. Keeping this boundary clear allows measurements to be reused across many operational questions without complicating instrumentation or creating runaway cardinality.

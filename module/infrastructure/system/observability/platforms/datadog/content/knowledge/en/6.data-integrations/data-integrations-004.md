@@ -1,146 +1,146 @@
-# Autodiscovery và cấu hình theo container hoặc workload
+# Autodiscovery and Container or Workload Configuration
 
-Trong môi trường container, IP và nơi chạy có thể thay đổi mỗi khi triển khai hoặc thay thế workload. Một cấu hình integration ghi cứng địa chỉ của một container sẽ nhanh chóng trở nên sai. Autodiscovery giải quyết việc gắn cấu hình thu thập với đối tượng động thay vì buộc người vận hành cập nhật từng địa chỉ.
+In container environments, IPs and execution locations can change every time a workload is deployed or replaced. An integration configuration that hardcodes a container's address will quickly become stale. Autodiscovery solves this by attaching collection configuration to dynamic objects instead of forcing operators to update individual addresses.
 
-Bài học trình bày cơ chế tìm đối tượng, ghép template và tạo cấu hình thực thi. Ví dụ chính dùng một HTTP Check gắn với container ứng dụng trong Kubernetes, sau đó đối chiếu cách triển khai với Docker.
+This lesson presents the mechanism for discovering objects, matching templates, and generating executable configuration. The primary example uses an HTTP Check attached to an application container in Kubernetes, followed by a comparison with Docker deployment.
 
-## 1. Autodiscovery làm công việc gì?
+## 1. What work does Autodiscovery perform?
 
-Autodiscovery cho phép khai báo template của Agent checks và chỉ định container mà template áp dụng. Khi nhận những thay đổi của container, Agent có thể tạo hoặc cập nhật cấu hình check bằng cách thay biến template bằng giá trị của đối tượng thực tế. [Basic Agent Autodiscovery](https://docs.datadoghq.com/getting_started/containers/autodiscovery/)
+Autodiscovery allows declaring Agent check templates and specifying which containers a template applies to. When container changes occur, the Agent can create or update check configurations by substituting template variables with values from the actual object. [Basic Agent Autodiscovery](https://docs.datadoghq.com/getting_started/containers/autodiscovery/)
 
-Mô hình:
+Model:
 
 ```mermaid
 flowchart LR
-    EVENT[Container hoặc workload xuất hiện] --> DISC[Agent nhận diện đối tượng]
-    TEMPLATE[Template và quy tắc ghép] --> MATCH[Ghép template]
+    EVENT[Container or workload appears] --> DISC[Agent identifies object]
+    TEMPLATE[Template and matching rules] --> MATCH[Match template]
     DISC --> MATCH
-    MATCH --> RESOLVE[Thay biến theo đối tượng]
-    RESOLVE --> CHECK[Check chạy với cấu hình đã phân giải]
-    CHECK --> DD[Telemetry đến Datadog]
+    MATCH --> RESOLVE[Substitute variables per object]
+    RESOLVE --> CHECK[Check runs with resolved config]
+    CHECK --> DD[Telemetry sent to Datadog]
 ```
 
-Autodiscovery không tự hiểu toàn bộ ứng dụng chỉ vì thấy container. Nó cần một cấu hình phù hợp, thành phần check cần thiết và khả năng tiếp cận nguồn.
+Autodiscovery does not automatically understand the entire application just by seeing a container. It still needs an appropriate configuration, the required check component, and reachability to the source.
 
-### 1.1. Những gì cơ chế này giúp duy trì
+### 1.1. What this mechanism helps maintain
 
-- Cấu hình đi cùng một workload hoặc quy tắc nhận diện.
-- Địa chỉ được phân giải theo đối tượng hiện tại.
-- Khi đối tượng thay đổi, cấu hình không phụ thuộc vào một IP cũ.
-- Nhiều replica có thể được theo dõi theo mô hình đã thiết kế.
+- Configuration travels with a workload or identification rule.
+- Addresses are resolved based on the current object.
+- When objects change, configuration does not depend on an old IP.
+- Multiple replicas can be monitored following the designed model.
 
-### 1.2. Những gì vẫn cần làm riêng
+### 1.2. What still needs to be done separately
 
-- Cài hoặc bảo đảm check có trong Agent.
-- Cấp quyền đọc metadata cần thiết.
-- Thiết lập mạng từ Agent đến nguồn.
-- Quản lý thông tin xác thực.
-- Bật tuyến thu logs nếu dùng.
-- Instrument ứng dụng nếu cần APM traces.
-- Kiểm chứng dữ liệu cuối cùng trong Datadog.
+- Install or ensure the check is present in the Agent.
+- Grant permissions to read required metadata.
+- Set up networking from the Agent to the source.
+- Manage credentials.
+- Enable the log collection path if used.
+- Instrument the application if APM traces are needed.
+- Verify final data in Datadog.
 
-Autodiscovery của integration không đồng nghĩa ứng dụng đã tự được gắn thư viện tracing.
+Integration Autodiscovery does not mean the application is automatically instrumented with tracing libraries.
 
-## 2. Bốn thành phần của một template
+## 2. Four components of a template
 
-| Thành phần | Câu hỏi |
+| Component | Question |
 |---|---|
-| Đối tượng áp dụng | Container hoặc workload nào cần quan sát? |
-| Tên check | Logic thu thập nào cần chạy? |
-| Instance configuration | Nguồn, cổng, thông tin truy cập và tùy chọn là gì? |
-| Biến template | Giá trị nào cần được lấy từ đối tượng tại thời điểm phát hiện? |
+| Target object | Which container or workload needs observation? |
+| Check name | Which collection logic should run? |
+| Instance configuration | What are the source, port, access details, and options? |
+| Template variables | Which values need to be pulled from the object at discovery time? |
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
-Đối tượng: container learning-api
+Object: container learning-api
 Check: http_check
-Nguồn: http://<IP_CUA_CONTAINER>:8080/health
-Ngữ cảnh: staging, learning-api
+Source: http://<CONTAINER_IP>:8080/health
+Context: staging, learning-api
 ```
 
-Tên container ở metadata là đầu mối ghép cấu hình. Tên check lại là integration được thực thi. Hai tên không cần giống nhau.
+The container name in metadata is the anchor for matching configuration. The check name is the integration being executed. The two names do not need to match.
 
-Nếu đổi container name mà không cập nhật khóa cấu hình tương ứng, template có thể không còn gắn vào đối tượng mong đợi.
+If you rename the container without updating the corresponding config key, the template may no longer attach to the intended object.
 
-## 3. Chọn nơi quản lý cấu hình
+## 3. Choosing where to manage configuration
 
-Có thể gắn template trực tiếp với metadata workload hoặc cung cấp qua một nguồn quản lý tập trung, tùy nền tảng.
+You can attach templates directly to workload metadata or supply them through a centralized management source, depending on the platform.
 
-| Cách quản lý | Điểm thuận lợi | Điều cần kiểm soát |
+| Management approach | Advantage | What to control |
 |---|---|---|
-| Pod annotations | Cấu hình gần workload | Đúng vị trí, đúng container name, vòng đời triển khai |
-| Docker labels | Cấu hình đi cùng container | Label nằm trên đúng đối tượng |
-| Tệp template được cung cấp cho Agent | Có thể quản lý tập trung | Quy tắc ghép và cách cập nhật vào Agent |
-| Cơ chế workload chuyên biệt được nền tảng hỗ trợ | Có thể tách cấu hình quan sát khỏi pod spec | Điều kiện cài và phiên bản hỗ trợ |
-| Nguồn cấu hình khác được hỗ trợ | Phù hợp mô hình tổ chức | Quyền, ưu tiên nguồn và vòng đời |
+| Pod annotations | Configuration stays close to workload | Correct placement, exact container name, deployment lifecycle |
+| Docker labels | Configuration travels with container | Label resides on the right object |
+| Template files provided to Agent | Can be centrally managed | Matching rules and how updates reach the Agent |
+| Platform-supported specialized workload mechanisms | Can decouple observability config from pod spec | Installation prerequisites and supported versions |
+| Other supported config sources | Fits organizational model | Permissions, source precedence, and lifecycle |
 
-Kubernetes hỗ trợ nhiều phương thức, gồm annotations, tệp hoặc ConfigMap và các cơ chế khác theo môi trường. Không phải mọi integration đều tương thích Autodiscovery; cần đọc yêu cầu riêng của integration. [Kubernetes and Integrations](https://docs.datadoghq.com/containers/kubernetes/integrations/)
+Kubernetes supports multiple methods, including annotations, files or ConfigMaps, and other mechanisms depending on the environment. Not every integration is Autodiscovery-compatible; read each integration's specific requirements. [Kubernetes and Integrations](https://docs.datadoghq.com/containers/kubernetes/integrations/)
 
-Không dùng đồng thời nhiều nguồn cho cùng mục tiêu mà chưa biết chúng tương tác ra sao. Tồn tại một template đúng chưa chứng minh đó là template có hiệu lực.
+Do not use multiple sources simultaneously for the same target without knowing how they interact. The existence of a valid template does not prove it is the effective template.
 
-## 4. Các biến template cần hiểu
+## 4. Template variables to understand
 
-Một số biến hữu ích:
+Useful variables:
 
-| Biến | Ý nghĩa |
+| Variable | Meaning |
 |---|---|
-| %%host%% | IP mạng của container theo cơ chế phân giải |
-| %%host_<NETWORK_NAME>%% | Chọn mạng cụ thể khi được hỗ trợ |
-| %%port_<NAME>%% | Cổng theo tên khi nền tảng cung cấp |
-| %%kube_namespace%% | Namespace Kubernetes |
-| %%kube_pod_name%% | Tên Pod Kubernetes |
-| %%env_<ENV_VAR>%% | Biến môi trường nhìn thấy từ tiến trình Agent |
+| `%%host%%` | Container network IP per the resolution mechanism |
+| `%%host_<NETWORK_NAME>%%` | Selects a specific network when supported |
+| `%%port_<NAME>%%` | Port by name when provided by the platform |
+| `%%kube_namespace%%` | Kubernetes namespace |
+| `%%kube_pod_name%%` | Kubernetes Pod name |
+| `%%env_<ENV_VAR>%%` | Environment variable visible from the Agent process |
 
-Khả năng hỗ trợ khác nhau theo nền tảng. Đặc biệt, %%env_<ENV_VAR>%% không nên được hiểu mặc định là đọc mọi biến bí mật trong container ứng dụng. [Autodiscovery Template Variables](https://docs.datadoghq.com/containers/guide/template_variables/)
+Support varies by platform. In particular, `%%env_<ENV_VAR>%%` should not be assumed by default to read every secret variable inside the application container. [Autodiscovery Template Variables](https://docs.datadoghq.com/containers/guide/template_variables/)
 
-### 4.1. localhost khác %%host%%
+### 4.1. localhost differs from %%host%%
 
-Nếu Agent và ứng dụng ở hai container hoặc hai không gian mạng khác nhau, localhost của Agent không mặc định là ứng dụng.
+If the Agent and application are in two separate containers or network namespaces, the Agent's `localhost` does not default to the application.
 
-Ví dụ:
+For example:
 
 ```text
 http://127.0.0.1:8080/health
 ```
 
-có thể trỏ vào chính container Agent.
+may point to the Agent container itself.
 
-Trong template:
+In a template:
 
 ```text
 http://%%host%%:8080/health
 ```
 
-địa chỉ được lấy theo đối tượng ghép. Sau khi phân giải vẫn phải kiểm tra Agent thực sự tiếp cận được địa chỉ đó.
+the address is resolved based on the matched object. After resolution, you must still verify the Agent can actually reach that address.
 
-### 4.2. Không chọn cổng bằng phỏng đoán
+### 4.2. Do not guess ports
 
-Một container có thể khai báo nhiều cổng cho HTTP, metrics và quản trị. Một biến lấy cổng mặc định chưa chắc chọn đúng mục tiêu.
+A container may declare multiple ports for HTTP, metrics, and administration. A variable retrieving a default port may not choose the intended target.
 
-Trong ví dụ, dùng 8080 vì đó là hợp đồng của health endpoint. Nếu dùng biến cổng, xác nhận quy tắc chọn và giá trị sau phân giải.
+In the example, `8080` is used because that is the health endpoint contract. If using a port variable, confirm the selection rule and resolved value.
 
-### 4.3. Biến template không phải kho bí mật
+### 4.3. Template variables are not a secret store
 
-Tham chiếu biến chỉ là một cơ chế lấy giá trị theo quy tắc. Nó không tự cung cấp lưu trữ, phân quyền, thay khóa hoặc bảo vệ đầu ra.
+Variable referencing is only a rule-based value retrieval mechanism. It does not automatically provide storage, access control, rotation, or output protection.
 
-Đối với bí mật, chọn cơ chế được hỗ trợ và phù hợp tổ chức. Kiểm tra output cấu hình trước khi chia sẻ.
+For secrets, choose a mechanism supported and appropriate for your organization. Inspect configuration output before sharing.
 
-## 5. Ví dụ Kubernetes với annotations v2
+## 5. Kubernetes example with annotations v2
 
-### 5.1. Bối cảnh
+### 5.1. Context
 
-Deployment hiện có một container tên learning-api, cung cấp endpoint:
+An existing Deployment has a container named `learning-api`, exposing the endpoint:
 
 ```text
 http://<POD_IP>:8080/health
 ```
 
-Agent trong cluster có thể nhận diện Pod và truy cập endpoint theo chính sách mạng. HTTP Check có trong bản Agent được dùng.
+The Agent in the cluster can recognize the Pod and access the endpoint per network policy. HTTP Check is included in the Agent version used.
 
-Ví dụ dưới dùng annotations v2, được tài liệu mô tả cho Agent 7.36 trở lên. Với Pod do Deployment tạo, annotation đặt tại spec.template.metadata. [Kubernetes and Integrations](https://docs.datadoghq.com/containers/kubernetes/integrations/)
+The example below uses annotations v2, documented for Agent 7.36 and above. For Pods created by a Deployment, annotations are placed under `spec.template.metadata`. [Kubernetes and Integrations](https://docs.datadoghq.com/containers/kubernetes/integrations/)
 
-### 5.2. Phần cấu hình ghép vào Deployment hiện có
+### 5.2. Configuration snippet merged into an existing Deployment
 
 ```yaml
 spec:
@@ -169,34 +169,34 @@ spec:
           }
 ```
 
-Đây là đoạn cấu hình để ghép, không phải manifest Deployment đầy đủ. Nó không khai báo image, selector, container spec hoặc cài Agent.
+This is a configuration snippet to merge, not a complete Deployment manifest. It does not declare the image, selector, container spec, or Agent installation.
 
-Khóa learning-api.checks phải khớp tên thực trong spec.containers[].name. Các lựa chọn của http_check cần phù hợp integration đang cài. [HTTP Check Configuration Example](https://github.com/DataDog/integrations-core/blob/master/http_check/datadog_checks/http_check/data/conf.yaml.example)
+The key `learning-api.checks` must match the actual name in `spec.containers[].name`. `http_check` options must match the installed integration. [HTTP Check Configuration Example](https://github.com/DataDog/integrations-core/blob/master/http_check/datadog_checks/http_check/data/conf.yaml.example)
 
-### 5.3. Vai trò của từng phần
+### 5.3. Role of each part
 
-- Labels mô tả danh tính workload.
-- Annotation chọn container và cung cấp template check.
-- http_check là tên integration.
-- instances mô tả nguồn cần kiểm tra.
-- %%host%% được thay theo container đã ghép.
-- probe là tag riêng để truy vấn ví dụ này.
+- Labels describe workload identity.
+- Annotation selects the container and provides the check template.
+- `http_check` is the integration name.
+- `instances` describes the source to check.
+- `%%host%%` is substituted per the matched container.
+- `probe` is a custom tag to query this example.
 
-Labels không tự cài thư viện APM. Annotation checks cũng không tự bật mọi nguồn logs.
+Labels do not automatically install APM libraries. Check annotations also do not automatically enable all log sources.
 
-### 5.4. Workload nhiều container
+### 5.4. Multi-container workloads
 
-Một Pod có thể chứa ứng dụng và sidecar. Cần xác định template thuộc container nào, cổng nào và ngữ cảnh nào.
+A Pod can contain an application and a sidecar. You must specify which container, port, and context the template belongs to.
 
-Không lấy tên Deployment thay container name trong khóa annotation chỉ vì hai tên thường giống nhau trong một ví dụ đơn giản.
+Do not use the Deployment name instead of the container name in the annotation key just because the two names often match in simple examples.
 
-Khi các container cần danh tính khác nhau, dùng cách gắn metadata theo container mà nền tảng và cấu hình Datadog hỗ trợ.
+When containers require different identities, use the per-container metadata attachment supported by the platform and Datadog configuration.
 
-## 6. Đối chiếu với Docker
+## 6. Comparison with Docker
 
-Trong Docker, cấu hình có thể đặt dưới label com.datadoghq.ad.checks cho Agent hỗ trợ định dạng tương ứng. Docker Compose đặt labels trên service container cần quan sát. [Docker and Integrations](https://docs.datadoghq.com/containers/docker/integrations/)
+In Docker, configuration can be placed under the label `com.datadoghq.ad.checks` for Agents supporting that format. Docker Compose places labels on the service container to be observed. [Docker and Integrations](https://docs.datadoghq.com/containers/docker/integrations/)
 
-Ví dụ phần khai báo container:
+Example container declaration snippet:
 
 ```yaml
 services:
@@ -218,54 +218,54 @@ services:
         }
 ```
 
-Image chỉ là ví dụ; đoạn này chưa cung cấp Agent hoặc toàn bộ mạng và danh tính dịch vụ.
+The image is only an example; this snippet does not provide the Agent or full service networking and identity.
 
-Cấu hình phải được gắn vào container ứng dụng. Đặt cùng label lên container Agent không tự làm nó mô tả container learning-api.
+Configuration must be attached to the application container. Putting the same label on the Agent container does not make it describe the `learning-api` container.
 
-Sau khi triển khai, đọc labels thực trên container và cấu hình đã phân giải trong Agent. Đừng chỉ xem tệp Compose ở máy phát triển.
+After deploying, inspect the actual labels on the container and resolved configuration in the Agent. Do not just look at the Compose file on a development machine.
 
-## 7. Logs và checks là hai cấu hình cần phân biệt
+## 7. Logs and checks are two configurations to distinguish
 
-Trong Kubernetes, cấu hình log cho container có thể dùng annotation riêng theo dạng:
+In Kubernetes, log configuration for a container can use a separate annotation shaped like:
 
 ```yaml
 ad.datadoghq.com/learning-api.logs: |
   [{"source":"learning-platform","service":"learning-api"}]
 ```
 
-Đây là phần metadata minh họa cho tuyến logs, không phải bổ sung bắt buộc cho HTTP Check.
+This is illustrative metadata for the log pipeline, not a mandatory addition for HTTP Check.
 
-Cần xác định trước:
+Determine beforehand:
 
-- Agent đã được bật thu container logs chưa?
-- Nguồn là stdout/stderr hay một tệp?
-- Container và nguồn nào được chọn?
-- Có cấu hình loại trừ không?
-- Service và source cuối cùng là gì?
+- Has container log collection been enabled on the Agent?
+- Is the source `stdout`/`stderr` or a file?
+- Which containers and sources are selected?
+- Are there exclusion configs applied?
+- What are the final `service` and `source`?
 
-Một annotation logs không tự giúp Agent đọc mọi tệp bên trong container nếu chưa có cơ chế truy cập tệp tương ứng.
+A logs annotation does not automatically allow the Agent to read every file inside a container without a corresponding file-access mechanism.
 
-Tương tự, kiểm tra http_check thành công không chứng minh dòng log ứng dụng đã được gửi.
+Similarly, a passing `http_check` does not prove application log lines have been sent.
 
-## 8. Kiểm chứng tại workload và Agent
+## 8. Verifying at the workload and Agent
 
-### 8.1. Workload thực nhận metadata chưa?
+### 8.1. Did the workload actually receive the metadata?
 
-Kiểm tra Pod hoặc container đang chạy:
+Inspect the running Pod or container:
 
-1. Tên container có khớp khóa template không?
-2. Labels và annotations có thực sự tồn tại không?
-3. JSON trong annotation có hợp lệ không?
-4. Có đang xem Pod cũ chưa nhận rollout không?
-5. Cổng và endpoint có phù hợp bản ứng dụng đó không?
+1. Does the container name match the template key?
+2. Are labels and annotations actually present?
+3. Is the JSON inside the annotation valid?
+4. Are you looking at an old Pod that has not received the rollout?
+5. Do the port and endpoint match that application version?
 
-Với Deployment, sửa pod template có thể kéo theo thay đổi workload theo cơ chế triển khai. Hãy ghi mốc để đối chiếu dữ liệu mới.
+With a Deployment, editing the pod template can trigger workload changes per deployment mechanism. Record the timestamp to compare against fresh data.
 
-### 8.2. Chọn đúng Agent
+### 8.2. Pick the right Agent
 
-Nếu Agent chạy theo node, cần xác định Agent nào đang quan sát Pod liên quan. Một Agent ở node khác có thể không có cùng cấu hình instance.
+If the Agent runs per node, identify which Agent is observing the relevant Pod. An Agent on another node will not have the same instance configuration.
 
-Lệnh minh họa để đọc trạng thái và cấu hình trong container Agent:
+Illustrative commands to read status and configuration inside the Agent container:
 
 ```text
 kubectl exec -n <AGENT_NAMESPACE> <AGENT_POD> -c <AGENT_CONTAINER> -- agent status
@@ -273,160 +273,160 @@ kubectl exec -n <AGENT_NAMESPACE> <AGENT_POD> -c <AGENT_CONTAINER> -- agent stat
 kubectl exec -n <AGENT_NAMESPACE> <AGENT_POD> -c <AGENT_CONTAINER> -- agent configcheck
 ```
 
-Thay các placeholder theo môi trường. Không sao chép tên Pod từ một lần triển khai cũ.
+Replace placeholders according to the environment. Do not copy a Pod name from an old deployment.
 
-Status và configcheck giúp đối chiếu hoạt động cùng cấu hình đã được nạp, phân giải. [Agent Commands](https://docs.datadoghq.com/agent/configuration/agent-commands/)
+`status` and `configcheck` help cross-check active behavior alongside loaded, resolved configuration. [Agent Commands](https://docs.datadoghq.com/agent/configuration/agent-commands/)
 
-### 8.3. Kiểm tra kết quả phân giải
+### 8.3. Verify resolved results
 
-Với instance ví dụ, xác nhận:
+For the example instance, confirm:
 
-| Mục | Kỳ vọng |
+| Item | Expectation |
 |---|---|
-| Check | http_check |
-| Container nguồn | Đúng learning-api đang điều tra |
-| URL | Đã có địa chỉ thực, không còn biến chưa phân giải ngoài dự định |
-| Cổng | Đúng 8080 theo thiết kế |
-| Tags | Đúng môi trường và probe |
-| Trạng thái thực thi | Không còn lỗi chặn cấu hình hoặc kết nối |
-| Số instance | Phù hợp số đối tượng và mô hình thu |
+| Check | `http_check` |
+| Source container | The exact `learning-api` under investigation |
+| URL | Has actual address, no unintended unresolved variables |
+| Port | Exact `8080` per design |
+| Tags | Correct environment and `probe` |
+| Execution status | No blocking config or connection errors |
+| Instance count | Matches object count and collection model |
 
-Không chỉ tìm thấy chữ http_check rồi kết luận mọi replica đã được quan sát.
+Do not just find the string `http_check` and conclude all replicas are being observed.
 
-### 8.4. Chạy check thủ công khi cần
+### 8.4. Run a manual check when needed
 
-Có thể dùng lệnh check có mục tiêu theo phạm vi được giao. Nhớ rằng một check có thể có nhiều instance và lần thử có thể tạo yêu cầu mạng đến các nguồn đó.
+You can run a targeted `check` command within your assigned scope. Remember a check can have multiple instances and testing may send network requests to those sources.
 
-Sau lần thử, vẫn xác nhận Agent theo lịch hoạt động và dữ liệu mới đến Datadog.
+After testing, still confirm the scheduled Agent is active and fresh data reaches Datadog.
 
-## 9. Kiểm chứng dữ liệu ở Datadog
+## 9. Verifying data in Datadog
 
-Chọn đúng site, organization và thời gian sau triển khai.
+Select the right site, organization, and time range after deployment.
 
-Với HTTP Check, có thể truy vấn thời gian phản hồi:
+For HTTP Check, you can query response time:
 
 ```text
 avg:network.http.response_time{env:staging,probe:learning-api-ad}
 ```
 
-Metric này có đơn vị giây và được tạo theo cấu hình HTTP Check. [HTTP Check](https://docs.datadoghq.com/integrations/http_check/)
+This metric is in seconds and is created per HTTP Check configuration. [HTTP Check](https://docs.datadoghq.com/integrations/http_check/)
 
-Sau đó:
+Then:
 
-1. Đối chiếu tag và nguồn thực.
-2. Kiểm tra điểm dữ liệu mới.
-3. Xác định những replica hoặc vị trí đo có đóng góp.
-4. Kiểm tra service check phù hợp nếu mục tiêu là trạng thái endpoint.
-5. Xác nhận không có nguồn ngoài dự định cùng dùng probe.
+1. Cross-check tags and actual sources.
+2. Verify fresh data points.
+3. Identify which replicas or measurement locations contribute.
+4. Check the corresponding service check if the goal is endpoint status.
+5. Confirm no unintended source is sharing the `probe` tag.
 
-Không tự ép số đường biểu đồ bằng số replica nếu truy vấn đang tổng hợp nhiều instance thành một đường. Cần xem cách nhóm cùng các tag thật có trên dữ liệu.
+Do not force the number of chart lines to equal the number of replicas if the query aggregates multiple instances into one series. Inspect the grouping and actual tags on the data.
 
-## 10. Các lỗi thường gặp
+## 10. Common errors
 
-| Dấu hiệu | Nguyên nhân cần kiểm tra |
+| Symptom | Cause to inspect |
 |---|---|
-| Không có instance được tạo | Agent không nhận metadata, template không ghép hoặc JSON sai |
-| Chỉ một số Pod có check | Khác labels, container name, rollout hoặc Agent quan sát |
-| Template còn địa chỉ cũ | Cấu hình tĩnh khác đang có hiệu lực hoặc nguồn cập nhật chưa đúng |
-| Có instance nhưng kết nối lỗi | IP sau phân giải, cổng, chính sách mạng, trạng thái ứng dụng |
-| localhost trỏ sai | Không gian mạng của Agent khác ứng dụng |
-| Không lấy được biến môi trường | Đang giả định biến thuộc container ứng dụng thay vì ngữ cảnh Agent |
-| Một nguồn có nhiều check ngoài dự định | Template trùng, default configuration hoặc nhiều cơ chế cùng áp dụng |
-| Có metrics nhưng không có logs | Tuyến logs chưa bật hoặc chưa có nguồn phù hợp |
-| Logs có service khác | Metadata, payload hoặc cấu hình log mâu thuẫn |
-| Container biến mất nhưng dashboard vẫn có đường cũ | Phạm vi lịch sử và cách hiển thị dữ liệu |
+| No instance created | Agent did not receive metadata, template did not match, or invalid JSON |
+| Only some Pods have the check | Different labels, container name, rollout state, or observing Agent |
+| Template still has old address | Another static config is in effect or update source is wrong |
+| Instance exists but connection fails | Resolved IP, port, network policy, application state |
+| `localhost` points wrong | Agent network namespace differs from application |
+| Failed to get env variable | Assuming variable belongs to application container rather than Agent context |
+| One source has unintended multiple checks | Duplicate templates, default configuration, or multiple mechanisms applying |
+| Metrics present but no logs | Log pipeline not enabled or no matching source |
+| Logs have wrong service | Conflicting metadata, payload, or log config |
+| Container gone but dashboard still shows old line | Historical time range and data rendering behavior |
 
-Mỗi lỗi cần một lớp kiểm chứng. Không restart toàn cluster để xử lý một annotation sai container name.
+Each error requires its own verification layer. Do not restart an entire cluster to fix an annotation with a misspelled container name.
 
-## 11. Cấu hình mặc định và nhiều nguồn template
+## 11. Default configuration and multiple template sources
 
-Một số integrations có auto-configuration cho công nghệ phổ biến. Nếu đồng thời có template riêng, cần hiểu quy tắc áp dụng của cách triển khai.
+Some integrations have auto-configuration for common technologies. If a custom template also exists, understand the precedence rules of your deployment.
 
-Trước khi bổ sung, ghi:
+Before adding, record:
 
-- Template mặc định nào đang tồn tại?
-- Template riêng ghép theo đối tượng nào?
-- Có cấu hình qua tệp hoặc nguồn tập trung không?
-- Có cơ chế loại trừ nào áp dụng không?
-- Cấu hình cuối cùng có bao nhiêu instance?
+- Which default templates currently exist?
+- Which objects does the custom template match?
+- Is there file-based or centralized configuration?
+- Are any exclusion rules applied?
+- How many instances does the final configuration have?
 
-Không mặc định annotation luôn thay thế mọi nguồn khác theo cùng một quy tắc. Kiểm tra tài liệu về ưu tiên của đúng cơ chế và xác nhận bằng cấu hình đã phân giải.
+Do not assume annotations always override every other source by the same rule. Check documentation on precedence for the exact mechanism and confirm via resolved configuration.
 
-Khi chuyển từ tệp tĩnh sang metadata workload, cần kế hoạch kết thúc nguồn cũ để tránh đo trùng ngoài dự định.
+When migrating from static files to workload metadata, plan to retire the old source to avoid unintended duplicate measurement.
 
-## 12. Chọn granularity của việc kiểm tra
+## 12. Choosing check granularity
 
-### 12.1. Theo từng container hoặc Pod
+### 12.1. Per container or Pod
 
-Phù hợp khi cần biết replica cụ thể có đáp ứng không. Địa chỉ được lấy theo đối tượng phát hiện.
+Suitable when you need to know whether a specific replica responds. The address is taken per discovered object.
 
-### 12.2. Theo Service hoặc endpoint ổn định
+### 12.2. Per Service or stable endpoint
 
-Phù hợp khi câu hỏi là đường truy cập qua một địa chỉ chung có hoạt động không. Kết quả không nhất thiết đại diện riêng cho mọi backend.
+Suitable when the question is whether access through a shared address works. Results do not necessarily represent every individual backend.
 
-### 12.3. Theo tài nguyên dùng chung
+### 12.3. Per shared resource
 
-Cơ sở dữ liệu hoặc dịch vụ dùng chung có thể cần cách lập lịch kiểm tra khác để tránh mỗi node đều thực hiện cùng một phép đo ngoài dự định.
+Databases or shared services may need a different check scheduling approach so every node does not unintentionally run the same measurement.
 
-Autodiscovery giúp chọn cấu hình theo đối tượng, nhưng bạn vẫn phải quyết định một phép đo nên chạy bao nhiêu lần và ở đâu.
+Autodiscovery helps bind configuration to objects, yet you still must decide how often and where a measurement should run.
 
-| Mục tiêu | Điều phải giữ rõ |
+| Goal | What must remain clear |
 |---|---|
-| Sức khỏe từng replica | Danh tính từng đối tượng và độ bao phủ |
-| Khả năng truy cập từ một vị trí | Vị trí collector và đường mạng |
-| Trạng thái dịch vụ chung | Endpoint được đo và giới hạn suy luận |
-| Thu metrics nguồn dùng chung | Số collector, quyền và cách tổng hợp |
+| Per-replica health | Per-object identity and coverage |
+| Reachability from a location | Collector location and network path |
+| Shared service status | Measured endpoint and inference limits |
+| Collecting shared-source metrics | Number of collectors, permissions, and aggregation |
 
-## 13. Bảo trì cùng vòng đời workload
+## 13. Maintaining alongside the workload lifecycle
 
-Khi đổi container name, cổng, endpoint hoặc danh tính dịch vụ, cập nhật phần cấu hình quan sát liên quan.
+When changing container name, port, endpoint, or service identity, update the related observability configuration.
 
-Quy trình đề xuất:
+Recommended workflow:
 
-1. Kiểm tra template ở nguồn trước triển khai.
-2. Kiểm tra metadata thực sau triển khai.
-3. Kiểm tra cấu hình Agent đã phân giải.
-4. Kiểm tra dữ liệu mới cùng ngữ cảnh.
-5. Kiểm tra nguồn cũ không còn chạy ngoài ý muốn.
+1. Check template at source before deployment.
+2. Check actual metadata after deployment.
+3. Check resolved Agent configuration.
+4. Check fresh data along with context.
+5. Check that old sources are no longer running unintentionally.
 
-Không chỉ kiểm tra tệp YAML hợp lệ. YAML có thể hợp lệ nhưng annotation đặt sai vị trí hoặc container name không khớp.
+Do not only validate YAML syntax. YAML can be valid while the annotation sits in the wrong place or the container name does not match.
 
-Tương tự, JSON hợp lệ không chứng minh endpoint có thể truy cập và thông tin xác thực có quyền phù hợp.
+Similarly, valid JSON does not prove the endpoint is reachable or credentials have appropriate permissions.
 
-## 14. Bài tập thực hành
+## 14. Practice exercise
 
-### Bối cảnh
+### Context
 
-Một workload thực hành có container learning-api và health endpoint ở cổng 8080. Bạn được giao cấu hình integration qua metadata.
+A practice workload has a container `learning-api` and a health endpoint on port 8080. You are tasked with configuring the integration via metadata.
 
-### Yêu cầu
+### Requirements
 
-1. Ghi tên workload, container và phiên bản Agent.
-2. Chọn phương thức cấu hình được môi trường hỗ trợ.
-3. Khai báo template có biến host và tag probe riêng.
-4. Triển khai trong phạm vi được giao.
-5. Xác nhận metadata trên đối tượng đang chạy.
-6. Chọn đúng Agent và xem cấu hình phân giải.
-7. Xác nhận dữ liệu mới ở Datadog.
-8. Nếu được phép tạo replica mới, kiểm tra replica đó nhận cấu hình theo thiết kế.
-9. Kiểm tra không có nguồn tĩnh trùng ngoài dự định.
-10. Ghi trách nhiệm duy trì template khi workload thay đổi.
+1. Record the workload name, container name, and Agent version.
+2. Choose the configuration method supported by the environment.
+3. Declare a template with a host variable and dedicated `probe` tag.
+4. Deploy within the assigned scope.
+5. Confirm metadata on the running object.
+6. Select the right Agent and inspect resolved configuration.
+7. Confirm fresh data in Datadog.
+8. If permitted to create a new replica, verify it picks up the configuration as designed.
+9. Verify there is no unintended duplicate static source.
+10. Document ownership for maintaining the template when the workload changes.
 
-Không cần triển khai toàn bộ các nền tảng Docker và Kubernetes để hoàn thành bài; chọn môi trường được cấp.
+You do not need to deploy both Docker and Kubernetes platforms to complete the exercise; choose the provided environment.
 
-Báo cáo nên ghi template nguồn, đối tượng ghép, URL sau phân giải, số instance, dữ liệu mới và giới hạn quan sát. Loại bỏ thông tin nhạy cảm trước khi chia sẻ output.
+Reports should record the source template, matched object, resolved URL, instance count, fresh data, and observability limits. Strip sensitive information before sharing output.
 
-## 15. Tự kiểm tra kiến thức
+## 15. Self-check questions
 
-1. Autodiscovery khác một cấu hình ghi cứng IP ở điểm nào?
-2. Tên container và tên check có hai vai trò nào?
-3. Với Deployment, annotation dành cho Pod đặt ở đâu?
-4. Vì sao localhost có thể sai khi Agent ở container khác?
-5. Biến env trong template cần được hiểu theo ngữ cảnh nào?
-6. Labels Unified Service Tagging có tự cài instrumentation APM không?
-7. Cấu hình checks và logs khác nhau ở trách nhiệm nào?
-8. Tại sao phải chọn đúng Agent khi kiểm chứng một Pod?
-9. Vì sao truy vấn tổng hợp có một đường chưa chứng minh chỉ có một instance?
-10. Khi chuyển từ cấu hình tĩnh sang Autodiscovery, cần xử lý nguồn cũ ra sao?
+1. How does Autodiscovery differ from a hardcoded-IP configuration?
+2. What two roles do container name and check name play?
+3. For a Deployment, where are Pod-targeted annotations placed?
+4. Why can `localhost` be wrong when the Agent is in another container?
+5. In what context must `env` variables in templates be understood?
+6. Do Unified Service Tagging labels automatically install APM instrumentation?
+7. How do check and log configurations differ in responsibility?
+8. Why must you pick the right Agent when verifying a Pod?
+9. Why does an aggregated query showing one line not prove there is only one instance?
+10. When migrating from static configuration to Autodiscovery, how should the old source be handled?
 
-Autodiscovery giúp cấu hình thu thập đi cùng đối tượng động. Độ tin cậy của cơ chế này được chứng minh bằng chuỗi đối chiếu: metadata đúng, template ghép đúng, biến phân giải đúng, check thực thi và telemetry mới xuất hiện ở đích.
+Autodiscovery lets collection configuration follow dynamic objects. Its reliability is proven through a verification chain: right metadata, right template match, right variable resolution, check execution, and fresh telemetry appearing at the destination.

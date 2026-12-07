@@ -1,199 +1,199 @@
-# Tổng hợp theo thời gian và lựa chọn rollup
+# Time Aggregation and Rollup Selection
 
-Một biểu đồ nhìn trong 15 phút có thể thấy một đỉnh rõ ràng, nhưng khi mở rộng ra một ngày thì đường trở nên phẳng hơn. Điều này chưa chắc do dữ liệu thay đổi. Các điểm nguồn có thể đã được tổng hợp vào những khoảng thời gian lớn hơn để biểu đồ thể hiện được cả cửa sổ dài.
+A graph viewed over 15 minutes may show a sharp spike, yet when expanded to one day the line becomes flatter. This does not necessarily mean the data changed. Source points may have been aggregated into larger time intervals so the graph can display the entire long window.
 
-**Rollup** liên quan việc gom dữ liệu theo thời gian và áp dụng phép tổng hợp phù hợp. Chọn khoảng cùng phép tổng hợp quyết định bạn đang xem mức trung bình, đỉnh, tổng số hay một thống kê khác.
+**Rollup** involves grouping data over time and applying an appropriate aggregation. Choosing the interval together with the aggregation determines whether you are looking at an average level, a peak, a total count, or another statistic.
 
-Bài học giải thích time aggregation trong Datadog, phân biệt nó với tổng hợp giữa các nguồn, và cách giữ đúng ngữ nghĩa khi dữ liệu là gauge, count, rate hoặc distribution. Các bộ số trong bài được dùng để tính toán minh họa, không mô tả mặc định của mọi truy vấn.
+This lesson explains time aggregation in Datadog, distinguishes it from cross-source aggregation, and shows how to preserve correct semantics when data is gauge, count, rate, or distribution. Numerical sets in the lesson are for illustrative calculation, not descriptions of defaults for all queries.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt time aggregation với space aggregation.
-- Giải thích ảnh hưởng của độ rộng rollup tới số điểm và hình dạng biểu đồ.
-- Chọn avg, max, min hoặc sum theo đại lượng cần đo.
-- Nhận diện việc cộng gauge hoặc rate sai ngữ nghĩa.
-- Phân biệt bucket cố định với cửa sổ trượt.
-- Giải thích tác động của bucket chưa hoàn tất, dữ liệu muộn và missing.
-- Kiểm tra rollup trong dashboard và monitor theo câu hỏi vận hành.
+- Distinguish time aggregation from space aggregation.
+- Explain how rollup width affects point count and graph shape.
+- Choose avg, max, min, or sum based on the quantity being measured.
+- Identify semantically incorrect summing of gauges or rates.
+- Distinguish fixed buckets from sliding windows.
+- Explain the effects of incomplete buckets, late data, and missing points.
+- Verify rollups in dashboards and monitors against the operational question.
 
-Bạn nên hiểu metric type, tag và đơn vị. Không cần thay truy vấn production để làm bài tập.
+You should understand metric types, tags, and units. You do not need to modify production queries to do the exercises.
 
-## 2. Hai chiều tổng hợp cần tách
+## 2. Two Aggregation Axes to Separate
 
-### Tổng hợp giữa nguồn: space aggregation
+### Cross-Source Aggregation: Space Aggregation
 
-Nhiều host hoặc instance có thể gửi cùng một tên metric với tag khác nhau. Space aggregation kết hợp các chuỗi theo nhóm được chọn.
+Multiple hosts or instances can emit the same metric name with different tags. Space aggregation combines series according to the selected groups.
 
-Ví dụ:
+Example:
 
 ```text
 avg:lab.queue_depth{env:lab}
 ```
 
-Phần `avg:` nói về phép kết hợp các nguồn phù hợp với truy vấn, theo ngữ nghĩa và nhóm liên quan.
+The `avg:` part specifies how sources matching the query are combined, according to the relevant semantics and groups.
 
-Nếu thêm nhóm:
+If you add grouping:
 
 ```text
 avg:lab.queue_depth{env:lab} by {service}
 ```
 
-Bạn xem từng nhóm service thay vì một tập tổng hợp chung.
+You view each service group instead of one combined aggregate set.
 
-### Tổng hợp theo thời gian: time aggregation
+### Aggregation Over Time: Time Aggregation
 
-Một chuỗi có nhiều mẫu trong một khoảng. Time aggregation gom các mẫu vào bucket thời gian để trả ra ít điểm hơn hoặc một đại lượng phù hợp với khoảng đó.
+One series has multiple samples within an interval. Time aggregation groups samples into time buckets to return fewer points or a quantity suitable for that interval.
 
-Ví dụ gauge:
+Gauge example:
 
 ```text
 avg:lab.queue_depth{env:lab}.rollup(avg,60)
 ```
 
-Phần `.rollup(avg,60)` yêu cầu tổng hợp theo thời gian bằng avg với khoảng 60 giây trong phạm vi được hỗ trợ. `avg:` ở đầu và `avg` trong rollup có vai trò khác nhau.
+The `.rollup(avg,60)` part requests time aggregation by avg with a 60-second interval within supported bounds. The leading `avg:` and the `avg` inside rollup play different roles.
 
-Không đọc một chữ avg rồi bỏ qua chiều còn lại. Cần biết đang kết hợp những nguồn nào và đang tổng hợp qua khoảng nào.
+Do not read one word `avg` and ignore the other axis. You must know which sources are being combined and over which interval they are being aggregated.
 
-## 3. Rollup làm gì với các mẫu?
+## 3. What Does Rollup Do to Samples?
 
-Giả sử một gauge có sáu mẫu trong một phút, với phạm vi và điều kiện đã được xác định:
+Suppose a gauge has six samples in one minute, with scope and conditions already defined:
 
 ```text
 10, 10, 10, 100, 10, 10
 ```
 
-Các phép tổng hợp cho kết quả:
+The aggregations yield:
 
-| Phép | Kết quả | Câu hỏi khái niệm |
+| Operation | Result | Conceptual question |
 | --- | --- | --- |
-| Avg | 25 | Mức trung bình của các mẫu đang xét là bao nhiêu? |
-| Max | 100 | Giá trị lớn nhất đã quan sát là bao nhiêu? |
-| Min | 10 | Giá trị nhỏ nhất đã quan sát là bao nhiêu? |
-| Sum | 150 | Tổng số học của các giá trị mẫu là bao nhiêu? |
+| Avg | 25 | What is the average level of the samples under consideration? |
+| Max | 100 | What is the largest value observed? |
+| Min | 10 | What is the smallest value observed? |
+| Sum | 150 | What is the arithmetic sum of the sample values? |
 
-Nếu gauge là độ sâu queue, 150 không có nghĩa đã có 150 công việc đi vào queue. Bạn đã cộng nhiều snapshot của một trạng thái.
+If the gauge is queue depth, 150 does not mean 150 jobs entered the queue. You summed multiple snapshots of a state.
 
-Nếu chỉ xem avg 25, bạn có thể không thấy rõ đỉnh 100. Nếu chỉ xem max 100, bạn chưa biết đỉnh kéo dài bao lâu hoặc phần lớn thời gian ở mức nào.
+If you only look at avg 25, you might miss the peak of 100. If you only look at max 100, you do not yet know how long the peak lasted or what level it stayed at most of the time.
 
-Chọn phép tổng hợp theo câu hỏi, không theo đường biểu diễn trông rõ nhất.
+Choose the aggregation based on the question, not on which plotted line looks clearest.
 
-## 4. Chọn phép tổng hợp theo đại lượng
+## 4. Choosing Aggregation by Quantity
 
-| Đại lượng | Phép có thể phù hợp | Điều cần tránh |
+| Quantity | Potentially suitable operation | What to avoid |
 | --- | --- | --- |
-| Queue depth, CPU, bộ nhớ | Avg để xem mức nền; max để xem đỉnh; lựa chọn khác theo nhu cầu | Gọi tổng snapshot là lượng công việc hoặc tài nguyên đã tiêu thụ |
-| Count trong các khoảng không chồng nhau | Sum để xem tổng số theo phạm vi | Cộng những cửa sổ đã chồng nhau |
-| Rate theo giây | Cách tổng hợp hoặc chuyển sang count phù hợp với thời gian | Cộng các giá trị rate rồi bỏ qua độ dài khoảng |
-| Độ trễ phân bố | Phép tổng hợp phân bố được hỗ trợ | Trung bình các P95 cục bộ để gọi là P95 toàn cửa sổ |
-| Giá trị gần nhất | Cách biểu diễn phù hợp với mục tiêu gần nhất | Dùng nó như đại diện chắc chắn cho toàn khoảng |
+| Queue depth, CPU, memory | Avg to see baseline; max to see peaks; other choices as needed | Calling the sum of snapshots the amount of work or resource consumed |
+| Count in non-overlapping intervals | Sum to see total count by scope | Summing overlapping windows |
+| Rate per second | Aggregation or conversion to count suited to time | Summing rate values while ignoring interval length |
+| Latency distribution | Supported distribution aggregation | Averaging local P95s and calling it the whole-window P95 |
+| Latest value | Representation matching a latest-state goal | Using it as a certain representative of the entire interval |
 
-Một metric có thể cần nhiều góc nhìn. Dashboard có avg và max cạnh nhau có thể giúp phân biệt mức nền với đỉnh, miễn là ghi rõ phạm vi và đơn vị.
+A metric may require multiple views. A dashboard with avg and max side by side can help separate baseline from peaks, provided scope and units are clearly stated.
 
-### Avg theo mẫu không luôn là trung bình theo thời gian vật lý
+### Sample Avg Is Not Always Time-Weighted Average
 
-Nếu mẫu được gửi không đều, một giai đoạn gửi dày có thể đóng góp nhiều mẫu hơn. Không mặc định avg số học của mẫu bằng trung bình có trọng số theo thời gian của trạng thái liên tục.
+If samples are emitted unevenly, a period of dense emission can contribute more samples. Do not assume the arithmetic average of samples equals the time-weighted average of a continuous state.
 
-Cách lấy mẫu, interpolation và rollup ảnh hưởng phép tính. Nếu câu hỏi đòi diện tích theo thời gian hoặc lượng tiêu thụ, cần phương pháp phù hợp với đơn vị và dữ liệu nguồn.
+Sampling behavior, interpolation, and rollup affect the calculation. If the question requires area over time or consumption volume, use a method suited to the unit and source data.
 
-## 5. Ví dụ truy vấn gauge có rollup rõ ràng
+## 5. Gauge Query Examples with Explicit Rollup
 
-Xem mức trung bình theo phút:
+View per-minute average level:
 
 ```text
 avg:lab.queue_depth{env:lab,service:checkout-worker}.rollup(avg,60)
 ```
 
-Xem đỉnh quan sát theo phút trong tập nguồn phù hợp:
+View per-minute observed peak across the matching source set:
 
 ```text
 max:lab.queue_depth{env:lab,service:checkout-worker}.rollup(max,60)
 ```
 
-Những truy vấn này khác cả phép kết hợp nguồn và phép tổng hợp thời gian. Khi muốn chỉ đổi một yếu tố để so sánh, giữ những phần còn lại ổn định và đọc rõ ngữ nghĩa kết quả.
+These queries differ in both source combination and time aggregation. When you want to change only one factor to compare, keep the rest constant and read the resulting semantics carefully.
 
-Tên metric là ví dụ. Kiểm tra nó thực sự là gauge, có tag mong muốn và không bị thu trùng từ nhiều collector trước khi dùng phép tổng.
+The metric name is illustrative. Verify it is actually a gauge, has the expected tags, and is not duplicated across collectors before using sum.
 
-### Đơn vị sau rollup vẫn cần giải thích
+### Units After Rollup Still Need Explanation
 
-Avg hoặc max của queue depth vẫn biểu diễn số phần tử theo cách tương ứng. Tổng snapshot có đơn vị kiểu “tổng các mẫu số phần tử”, không tự là số công việc duy nhất.
+Avg or max of queue depth still represents item count in the corresponding way. The sum of snapshots has units like "sum of item-count samples", not automatically unique jobs.
 
-Một đường CPU max theo phút phản ánh đỉnh đã quan sát và tổng hợp, không bảo đảm bắt được mọi biến động xảy ra giữa các lần nguồn đo.
+A per-minute max CPU line reflects the observed and aggregated peak, and does not guarantee capturing every fluctuation occurring between source measurements.
 
-## 6. Count và rate cần cách tổng hợp đúng
+## 6. Count and Rate Need Proper Aggregation
 
-Giả sử dữ liệu thể hiện 12 request/giây đều trong một phút, đầy đủ theo giả định ví dụ:
+Suppose data represents a steady 12 requests/second over one minute, complete by example assumption:
 
 ```text
-Cường độ trung bình: 12 request/giây.
-Tổng trong phút: 12 × 60 = 720 request.
+Average rate: 12 requests/second.
+Total in the minute: 12 × 60 = 720 requests.
 ```
 
-Nếu có sáu giá trị rate đều bằng 12, cộng sáu số thành 72 rồi gọi là tổng request sẽ sai. Mỗi giá trị đại diện một khoảng thời gian, không phải một count độc lập.
+If there are six rate values each equal to 12, summing the six numbers to 72 and calling that total requests would be wrong. Each value represents a time interval, not an independent count.
 
-Trong Datadog, count/rate modifiers như `.as_count()` hoặc `.as_rate()` có hành vi tổng hợp theo kiểu metric tương ứng. Cần dùng đúng loại và kiểm tra rollup, thay vì tự đổi đơn vị bằng một phép nhân cố định cho mọi biểu đồ.
+In Datadog, count/rate modifiers like `.as_count()` or `.as_rate()` have aggregation behavior tied to the corresponding metric type. Use the right type and check the rollup, rather than manually converting units with a fixed multiplier across every graph.
 
-Ví dụ hình dạng truy vấn count:
+Example count query shape:
 
 ```text
 sum:lab.requests{env:lab,service:checkout-api}.as_count()
 ```
 
-Khi bổ sung khoảng rollup, kiểm tra cấu hình cùng cú pháp được nơi truy vấn hỗ trợ và giữ phép tổng hợp phù hợp với số lượng. Không áp một rollup avg của gauge vào count mà không đọc hợp đồng dữ liệu.
+When adding a rollup interval, check the configuration and syntax supported where you query and keep the aggregation consistent with quantity semantics. Do not apply a gauge avg rollup to a count without reading the data contract.
 
-### Nguồn counter tích lũy cần được chuyển đổi từ trước
+### Cumulative Counter Sources Need Prior Conversion
 
-Nếu nguồn trả tổng từ khi tiến trình chạy, việc tổng hợp theo thời gian không tự sửa được việc gửi sai kiểu. Collector cần xử lý chênh lệch và reset theo cơ chế phù hợp.
+If a source reports a total since process start, time aggregation cannot fix submitting the wrong type. The collector needs to handle deltas and resets through an appropriate mechanism.
 
-Không cộng các snapshot tích lũy rồi coi đó là số request trong giờ. Kiểm tra kiểu nguồn và pipeline trước khi chỉnh rollup.
+Do not sum cumulative snapshots and treat that as requests in the hour. Check the source type and pipeline before adjusting rollups.
 
-## 7. Vì sao khoảng xem dài làm độ phân giải thay đổi?
+## 7. Why Does a Long Viewing Window Change Resolution?
 
-Một chuỗi trong 24 giờ với điểm mỗi giây có rất nhiều giá trị. Nền tảng và giao diện có giới hạn hoặc chính sách về số điểm, độ phân giải và dữ liệu lưu theo thời gian.
+One series over 24 hours with a point every second has very many values. The platform and UI have limits or policies on point count, resolution, and historical data storage.
 
-Datadog có thể thực hiện rollup tự động theo cửa sổ, loại truy vấn và khả năng dữ liệu. Khi mở rộng khoảng xem, các bucket có thể lớn hơn và đường biểu diễn thay đổi.
+Datadog can perform automatic rollups depending on window, query type, and data capabilities. When expanding the viewing range, buckets can become larger and the plotted line changes.
 
-Không giả định mọi loại metric hoặc mọi chế độ truy vấn có cùng quy tắc tự động. Count/rate modifiers và distribution còn có ngữ nghĩa riêng.
+Do not assume every metric type or every query mode shares the same automatic rules. Count/rate modifiers and distributions also have their own semantics.
 
-### Yêu cầu nhỏ hơn không tạo lại dữ liệu chi tiết
+### Smaller Requests Do Not Recreate Detailed Data
 
-Nếu dữ liệu khả dụng hoặc cơ chế truy vấn chỉ hỗ trợ độ phân giải thô hơn, yêu cầu rollup rất ngắn không khôi phục những mẫu đã không còn hoặc không được trả về.
+If available data or query mechanics only support coarser resolution, requesting a very short rollup does not restore samples that are no longer kept or not returned.
 
-Khi điều tra một đỉnh, thu hẹp khoảng thời gian và kiểm tra độ phân giải thực tế. Đồng thời biết nguồn có đo được đỉnh đó không. Dữ liệu không được quan sát tại nguồn không thể được tạo ra bằng zoom.
+When investigating a spike, narrow the time range and check the actual resolution. Also know whether the source could measure that spike. Data not observed at the source cannot be created by zooming in.
 
-### Không kết luận sự cố biến mất vì đường phẳng hơn
+### Do Not Conclude an Incident Disappeared Because the Line Is Flatter
 
-Một đợt tăng ngắn có thể bị làm mờ bởi avg trên bucket lớn. Ngược lại, rollup max có thể giữ một đỉnh nhưng làm người xem khó biết nó tồn tại bao lâu.
+A short surge can be smoothed out by avg over large buckets. Conversely, a max rollup can preserve a peak while making it hard for viewers to tell how long it lasted.
 
-Ghi rõ khoảng rollup khi chia sẻ hình hoặc so sánh dashboard để người đọc không đánh đồng hai độ phân giải.
+Record the rollup interval explicitly when sharing screenshots or comparing dashboards so readers do not equate two different resolutions.
 
-## 8. Số điểm là ước lượng truy vấn, không phải hóa đơn metrics
+## 8. Point Count Is a Query Estimate, Not a Metrics Bill
 
-Một ước lượng đơn giản cho một chuỗi:
+A simple estimate for one series:
 
 ```text
-Số điểm hiển thị gần đúng ≈ độ dài khoảng xem / khoảng rollup.
+Approximate displayed points ≈ viewing window length / rollup interval.
 ```
 
-Ví dụ một ngày có 86.400 giây:
+For example, one day has 86,400 seconds:
 
-| Rollup | Điểm gần đúng mỗi chuỗi | Với 120 chuỗi hiển thị |
+| Rollup | Approximate points per series | With 120 displayed series |
 | --- | --- | --- |
-| 60 giây | 1.440 | 172.800 |
-| 300 giây | 288 | 34.560 |
+| 60 seconds | 1,440 | 172,800 |
+| 300 seconds | 288 | 34,560 |
 
-Các con số chỉ minh họa quy mô. Thực tế còn có ranh giới bucket, giới hạn kết quả và cách trả dữ liệu.
+The numbers only illustrate scale. Reality also involves bucket boundaries, result limits, and how data is returned.
 
-Rollup lớn hơn có thể giảm lượng điểm cần xem hoặc xử lý trong truy vấn, nhưng không tự xóa những tổ hợp tag đã được thu thập. Không dùng số điểm trên biểu đồ như công thức tính custom metrics.
+A larger rollup can reduce the points viewed or processed in a query, but it does not automatically remove tag combinations that were already collected. Do not use the point count on a graph as a formula for custom metrics billing.
 
-Nếu mục tiêu là giảm cardinality hoặc mức thu thập, cần thay đổi nguồn hoặc cơ chế quản lý dữ liệu phù hợp. Việc bỏ group-by hay tăng rollup chỉ thay cách xem chưa chắc giải quyết mức sử dụng ở phía trước.
+If the goal is to reduce cardinality or ingestion volume, change the source or use an appropriate data management mechanism. Removing group-by or increasing rollup only changes how you view and does not necessarily solve upstream usage.
 
-## 9. Bucket cố định khác cửa sổ trượt
+## 9. Fixed Buckets Differ from Sliding Windows
 
-### Bucket cố định
+### Fixed Buckets
 
-Có thể hình dung dữ liệu được chia thành các khoảng không chồng nhau theo một mốc căn chỉnh:
+You can picture data divided into non-overlapping intervals along an aligned boundary:
 
 ```text
 [10:00, 10:01)
@@ -201,195 +201,195 @@ Có thể hình dung dữ liệu được chia thành các khoảng không chồ
 [10:02, 10:03)
 ```
 
-Đây là minh họa ranh giới. Khi truy vấn thật, kiểm tra cách căn chỉnh, múi giờ hoặc tùy chọn lịch nếu có; không suy đoán từ vị trí nhãn trên trục.
+This illustrates boundaries. When running real queries, check alignment, timezone, or calendar options if available; do not guess from axis label placement.
 
-### Cửa sổ trượt
+### Sliding Windows
 
-Mỗi điểm có thể tổng hợp dữ liệu của khoảng gần nhất, chẳng hạn 60 giây trước điểm đó. Những cửa sổ liên tiếp thường chồng nhau.
+Each point can aggregate data from the most recent interval, such as the 60 seconds before that point. Consecutive windows usually overlap.
 
 ```text
-Tại 10:01:00: xem 60 giây gần nhất.
-Tại 10:01:10: tiếp tục xem 60 giây gần nhất.
+At 10:01:00: look at the last 60 seconds.
+At 10:01:10: again look at the last 60 seconds.
 ```
 
-Hai kết quả có nhiều dữ liệu chung. Cộng số đếm của mọi cửa sổ trượt có thể đếm cùng sự kiện nhiều lần.
+The two results share a lot of data. Summing counts across all sliding windows can count the same event multiple times.
 
-### Làm mượt và đánh đổi
+### Smoothing and Trade-offs
 
-Cửa sổ trượt hoặc các phép làm mượt giúp nhìn xu hướng, nhưng có thể làm một thay đổi đột ngột xuất hiện từ từ hoặc ảnh hưởng các điểm sau đó.
+Sliding windows or smoothing functions help reveal trends, but can cause a sudden change to appear gradually or affect subsequent points.
 
-Phân biệt thao tác làm mượt với thay nhịp thu thập nguồn. Chúng không tạo thêm mẫu và không sửa một pipeline mất dữ liệu.
+Distinguish smoothing operations from changing source collection cadence. They do not create extra samples and do not fix a lossy pipeline.
 
-## 10. Bucket đang mở và dữ liệu đến muộn
+## 10. Open Buckets and Late-Arriving Data
 
-Bucket cuối của biểu đồ có thể chưa thu đủ khoảng thời gian. Tổng số trong bucket đó có thể thấp hơn các bucket đã hoàn tất chỉ vì thời gian chưa trôi qua hết.
+The last bucket of a graph may not have collected the full interval yet. The total in that bucket may be lower than completed buckets simply because time has not finished elapsing.
 
-Giả sử bạn xem một bucket một phút khi mới qua 10 giây. Số request tích lũy của 10 giây không nên so trực tiếp với tổng một phút đầy đủ rồi kết luận lưu lượng giảm mạnh.
+Suppose you view a one-minute bucket when only 10 seconds have passed. Accumulated requests from 10 seconds should not be compared directly against a full-minute total to conclude traffic dropped sharply.
 
-Rate, avg hoặc các thống kê khác có ngữ nghĩa riêng, nhưng vẫn cần kiểm tra lượng dữ liệu và độ bao phủ.
+Rate, avg, or other statistics have their own semantics, but you still need to check data volume and coverage.
 
-### Dữ liệu có thể tới sau thời điểm đánh giá
+### Data Can Arrive After Evaluation Time
 
-Khi mẫu có timestamp thuộc bucket trước nhưng tới muộn, truy vấn lại có thể thay đổi kết quả lịch sử theo khả năng tiếp nhận của pipeline.
+When a sample has a timestamp belonging to an earlier bucket but arrives late, re-querying can change historical results depending on pipeline ingestion capabilities.
 
-Cần phân biệt:
+Distinguish:
 
-- Thời điểm giá trị có ý nghĩa ở nguồn.
-- Thời điểm collector đọc.
-- Thời điểm dữ liệu sẵn cho truy vấn.
+- Time when the value was meaningful at the source.
+- Time when the collector read it.
+- Time when the data became available for querying.
 
-Không mặc định mọi dữ liệu muộn đều được giữ hoặc mọi quyết định monitor trước đó được tự đánh giá lại. Kiểm tra hành vi của loại dữ liệu và monitor đang dùng.
+Do not assume all late data is kept or that every earlier monitor decision is automatically re-evaluated. Check the behavior of the data type and monitor in use.
 
-### Khi so sánh trước và sau
+### When Comparing Before and After
 
-Dùng những khoảng đã có độ bao phủ tương đương, ghi mốc thời gian tuyệt đối và cùng độ phân giải khi có thể. Tránh so một bucket mới mở với một bucket hoàn chỉnh mà không ghi rõ.
+Use intervals with comparable coverage, record absolute timestamps, and use the same resolution when possible. Avoid comparing a newly opened bucket with a complete bucket without noting it clearly.
 
-## 11. Missing, zero và interpolation có thể đổi kết quả
+## 11. Missing, Zero, and Interpolation Can Change Results
 
-Một bucket không có mẫu không có nghĩa giá trị đại lượng bằng 0. Nó có thể là không có sự kiện, mất thu thập, dữ liệu trễ hoặc lọc sai tag.
+A bucket with no samples does not mean the quantity's value is 0. It could be no events, lost collection, delayed data, or a wrong tag filter.
 
-Với gauge, interpolation hoặc giữ giá trị có thể làm đường biểu diễn liên tục. Những giá trị được tạo để biểu diễn không phải các phép đo mới từ nguồn.
+For gauges, interpolation or holding values can make a plotted line look continuous. Values generated for display are not new measurements from the source.
 
-Khi cần điều tra khoảng trống của gauge, có thể xem cách tắt fill tương ứng, ví dụ:
+When investigating gauge gaps, you can look at disabling fill accordingly, for example:
 
 ```text
 avg:lab.queue_depth{env:lab}.fill(null)
 ```
 
-Truy vấn vẫn chịu rollup và các phép tổng hợp khác. Nó không bảo đảm trả từng raw sample ban đầu.
+The query is still subject to rollup and other aggregations. It does not guarantee returning every original raw sample.
 
-### Một nguồn biến mất làm tập tổng hợp thay đổi
+### A Disappearing Source Changes the Aggregated Set
 
-Nếu trung bình qua các host mà một host tải cao không còn dữ liệu, giá trị có thể giảm vì tập nguồn còn lại khác. Nếu có giữ mẫu cũ, hình dạng có thể lại khác.
+If averaging across hosts and a high-load host stops having data, the value can drop because the remaining source set changed. If stale samples are carried forward, the shape can look different again.
 
-Kiểm tra cả số nguồn mới có dữ liệu và vòng đời workload. Một pod bị kết thúc đúng kế hoạch không nên được diễn giải giống mất telemetry bất ngờ.
+Check both the count of active reporting sources and workload lifecycle. A planned pod termination should not be interpreted the same way as unexpected telemetry loss.
 
-## 12. Tỷ lệ: tổng hợp tử và mẫu trước hay sau phép chia?
+## 12. Ratios: Aggregate Numerator and Denominator Before or After Division?
 
-Hai công thức có thể trả lời hai câu hỏi khác nhau:
+Two formulas can answer two different questions:
 
 ```text
-Trung bình các tỷ lệ của từng bucket.
+Average of the ratios of each bucket.
 
-Tổng lỗi qua các bucket / tổng request qua các bucket.
+Total errors across buckets / total requests across buckets.
 ```
 
-Ví dụ:
+Example:
 
-| Bucket | Request | Lỗi | Tỷ lệ lỗi |
+| Bucket | Requests | Errors | Error rate |
 | --- | --- | --- | --- |
-| A | 1.000 | 10 | 1% |
+| A | 1,000 | 10 | 1% |
 | B | 10 | 5 | 50% |
 
-Trung bình hai tỷ lệ là 25,5%. Tỷ lệ lỗi trên toàn bộ request là:
+The average of the two rates is 25.5%. The error rate across all requests is:
 
 ```text
-(10 + 5) / (1.000 + 10) ≈ 1,49%.
+(10 + 5) / (1,000 + 10) ≈ 1.49%.
 ```
 
-Nếu câu hỏi là tỷ lệ request lỗi trong toàn cửa sổ, công thức thứ hai phù hợp với dữ liệu đã cho. Phải giữ cùng phạm vi nguồn, cửa sổ và độ bao phủ của tử số cùng mẫu số.
+If the question is the failed request rate over the entire window, the second formula fits the given data. You must keep the same source scope, window, and coverage for both numerator and denominator.
 
-Trong Datadog, metric type, modifier và cách formula hoặc monitor đánh giá có thể ảnh hưởng thứ tự tổng hợp. Kiểm tra biểu thức cuối cùng bằng tập số nhỏ thay vì chỉ nhìn đường tỷ lệ có vẻ hợp lý.
+In Datadog, metric type, modifiers, and how a formula or monitor evaluates can affect aggregation order. Verify the final expression using a small set of numbers rather than just looking at a ratio line that seems plausible.
 
-Mẫu số bằng 0 hoặc missing còn cần hành vi riêng; không ép mọi trường hợp thành tỷ lệ 0%.
+Zero or missing denominators also need explicit handling; do not force every case to a 0% ratio.
 
-## 13. Phân vị không phải một gauge để trung bình tùy ý
+## 13. Percentiles Are Not a Gauge to Average Arbitrarily
 
-Nếu một metric là P95 đã được tính cục bộ trong từng khoảng, rollup avg của các giá trị P95 chỉ là trung bình những P95 đó. Nó không tự là P95 của mọi request trong khoảng lớn hơn.
+If a metric is a P95 already computed locally per interval, an avg rollup of those P95 values is only the average of those P95s. It is not automatically the P95 of all requests over the larger interval.
 
-Rollup max cho biết giá trị P95 cục bộ lớn nhất được quan sát trong phạm vi, một câu hỏi khác nữa.
+A max rollup indicates the largest local P95 value observed within the scope, which is yet another question.
 
-Khi cần phân vị của tập request hợp nhất, sử dụng dữ liệu phân bố và phép tổng hợp được hỗ trợ. Distribution có cơ chế tổng hợp riêng; không áp mọi tham số aggregator của gauge một cách máy móc cho loại này.
+When you need a percentile of the combined set of requests, use distribution data and supported aggregations. Distributions have their own aggregation mechanics; do not mechanically apply every gauge aggregator parameter to this type.
 
-Kiểm tra nguồn phân vị, tập tag, số quan sát và cấu hình hỗ trợ. Nếu những quan sát đã bị mất do tổng hợp trước, đổi truy vấn không khôi phục được toàn bộ tập dữ liệu.
+Check the percentile source, tag set, observation count, and enabled configuration. If individual observations were lost due to prior aggregation, changing the query cannot recover the full dataset.
 
-## 14. Rollup và cửa sổ monitor là hai lớp
+## 14. Rollup and Monitor Window Are Two Layers
 
-Rollup quyết định cách dữ liệu được gom theo thời gian trong truy vấn. Cửa sổ monitor quyết định khoảng dữ liệu mà điều kiện cảnh báo đánh giá theo cơ chế loại monitor.
+Rollup determines how data is grouped over time in a query. The monitor window determines the data interval evaluated by the alert condition according to the monitor type's mechanics.
 
-Một monitor xem vài phút gần nhất có thể chứa nhiều bucket rollup. Lựa chọn avg, sum hoặc max ở các lớp cần phù hợp với mục tiêu.
+A monitor looking at the last few minutes can contain multiple rollup buckets. Choices of avg, sum, or max at each layer must align with the goal.
 
-Trước khi dùng explicit rollup trong monitor, kiểm tra:
+Before using an explicit rollup in a monitor, check:
 
-- Bucket có căn chỉnh phù hợp với cửa sổ đánh giá không?
-- Có bucket đang mở hoặc dữ liệu thường tới muộn không?
-- Loại monitor yêu cầu hoặc xử lý cửa sổ chưa đủ dữ liệu thế nào?
-- Hành vi no-data có đúng kỳ vọng không?
-- Ngưỡng đang nói về trung bình, đỉnh hay số lượng?
+- Do buckets align properly with the evaluation window?
+- Are there open buckets or data that regularly arrives late?
+- How does the monitor type require or handle windows with insufficient data?
+- Is the no-data behavior as expected?
+- Is the threshold referring to an average, peak, or count?
 
-Một lựa chọn đánh giá trễ nếu được hỗ trợ có thể giúp chờ dữ liệu đầy đủ hơn, đồng thời làm chậm phản ứng. Không dùng nó để che pipeline thường xuyên lỗi.
+An evaluation delay option, if supported, can help wait for more complete data while slowing reaction time. Do not use it to mask a frequently failing pipeline.
 
-Đừng coi một query đẹp trên dashboard là bằng chứng monitor sẽ phản ứng đúng. Cần kiểm tra những trạng thái liên quan đến dữ liệu và thời gian của monitor.
+Do not treat a nice-looking query on a dashboard as proof that a monitor will react properly. You need to verify the monitor's data- and time-related states.
 
-## 15. Quy trình chọn rollup
+## 15. Procedure for Choosing a Rollup
 
-1. Viết rõ câu hỏi: mức nền, đỉnh, tổng số hay phân vị.
-2. Kiểm tra metric type, đơn vị và biến đổi từ nguồn.
-3. Xác định tập nguồn cùng các nhóm cần xem.
-4. Xem nhịp thu thập, độ phân giải khả dụng và độ trễ thông thường.
-5. Chọn khoảng rollup đủ chi tiết cho câu hỏi nhưng có thể đọc được.
-6. Chọn phép tổng hợp đúng ngữ nghĩa.
-7. Kiểm tra một đoạn ngắn với dữ liệu đã biết, rồi mở rộng khoảng xem.
-8. Đối chiếu bucket cuối, missing, interpolation và dữ liệu muộn.
-9. Nếu dùng cảnh báo, kiểm tra thêm cửa sổ và quy tắc đánh giá.
+1. Write down the question clearly: baseline, peak, total count, or percentile.
+2. Check metric type, unit, and transformations from the source.
+3. Determine the source set and groups to inspect.
+4. Check collection cadence, available resolution, and typical latency.
+5. Pick a rollup interval detailed enough for the question yet readable.
+6. Choose the semantically correct aggregation.
+7. Test on a short segment with known data, then expand the viewing window.
+8. Cross-check the last bucket, missing points, interpolation, and late data.
+9. If alerting, also verify the monitor window and evaluation rules.
 
-Không có một khoảng rollup duy nhất tốt cho mọi dịch vụ. Một góc xem theo tháng phục vụ xu hướng có mục tiêu khác màn hình điều tra sự cố trong vài phút.
+There is no single rollup interval best for every service. A monthly trend view has a different goal from a few-minute incident investigation screen.
 
-## 16. Mẫu ghi nhận truy vấn
+## 16. Query Documentation Template
 
 ```text
-Câu hỏi vận hành:
-Metric / kiểu / đơn vị:
-Nguồn và tag được chọn:
-Nhóm kết quả:
+Operational question:
+Metric / type / unit:
+Selected sources and tags:
+Result grouping:
 
-Khoảng thời gian và múi giờ:
-Nhịp dữ liệu nguồn:
-Phép tổng hợp giữa nguồn:
-Rollup theo thời gian:
+Time range and timezone:
+Source data cadence:
+Cross-source aggregation:
+Time rollup:
 Fill / interpolation / modifier:
 
-Bucket cuối có hoàn tất không?
-Có dữ liệu tới muộn hoặc nguồn bị thiếu không?
-Cách diễn giải kết quả bằng một câu:
-Monitor phụ thuộc và cửa sổ nếu có:
+Is the last bucket complete?
+Is there late data or missing sources?
+One-sentence interpretation of the result:
+Dependent monitors and windows if any:
 ```
 
-Mẫu giúp người khác hiểu ý nghĩa biểu đồ và tái hiện phép xem. Không chỉ gửi một ảnh chụp không có khoảng thời gian hoặc độ phân giải.
+The template helps others understand what a graph means and reproduce the view. Do not just send a screenshot without time range or resolution.
 
-## 17. Bài tập thực hành tư duy
+## 17. Thought Practice Exercises
 
-Một gauge có sáu mẫu trong một phút:
+A gauge has six samples in one minute:
 
 ```text
 5, 5, 5, 80, 5, 5
 ```
 
-Hãy trả lời:
+Answer:
 
-1. Avg, max và sum của tập mẫu là bao nhiêu?
-2. Nếu đây là queue depth, mỗi kết quả nói điều gì và không nói điều gì?
-3. Vì sao avg có thể che một đỉnh đáng quan tâm?
-4. Nếu chỉ có một đỉnh rất ngắn nằm giữa hai lần đo nguồn, đổi rollup có thể tạo lại nó không?
+1. What are the avg, max, and sum of the sample set?
+2. If this is queue depth, what does each result say and what does it not say?
+3. Why can avg hide an interesting peak?
+4. If a very short spike occurs between two source measurements, can changing the rollup recreate it?
 
-Tiếp theo, một biểu đồ count theo phút có bucket cuối mới qua 10 giây:
+Next, a per-minute count graph has an open last bucket only 10 seconds in:
 
-5. Vì sao không nên so tổng hiện tại với một phút đầy đủ mà không ghi bối cảnh?
-6. Nếu mẫu đến muộn, truy vấn lại khoảng cũ có thể thay đổi ra sao?
-7. Nếu muốn dùng làm monitor, cần kiểm tra những lớp thời gian nào?
+5. Why should you not compare the current sum with a full minute without noting context?
+6. If samples arrive late, how might re-querying the old range change?
+7. If you want to use it as a monitor, what time layers must you verify?
 
-Bài làm đạt yêu cầu khi tách đại lượng nguồn, phép tổng hợp, độ bao phủ và mục tiêu cảnh báo.
+Your work is complete when you separate the source quantity, aggregation, coverage, and alerting goal.
 
-## 18. Tự kiểm tra
+## 18. Self-Check
 
-1. `avg:` đầu truy vấn và `avg` trong `.rollup(avg,60)` khác vai trò thế nào?
-2. Vì sao tổng các snapshot gauge không tự là tổng công việc?
-3. Khi rate đều 12 request/giây trong một phút, tổng request theo giả định đầy đủ là bao nhiêu?
-4. Vì sao khoảng xem dài có thể làm đỉnh trông thấp đi?
-5. Rollup lớn hơn có tự giảm cardinality đã thu thập không?
-6. Bucket cố định khác cửa sổ trượt ở điểm nào?
-7. Vì sao tổng các cửa sổ count chồng nhau có thể đếm trùng?
-8. Khi nào trung bình tỷ lệ khác tỷ lệ của tổng?
-9. Vì sao rollup avg của P95 không tự là P95 của cửa sổ lớn hơn?
+1. How do the `avg:` at the start of a query and the `avg` inside `.rollup(avg,60)` differ in role?
+2. Why is the sum of gauge snapshots not automatically total work?
+3. When rate is a steady 12 requests/second for one minute, what is the total requests under complete-data assumptions?
+4. Why can a long viewing window make peaks look lower?
+5. Does a larger rollup automatically reduce collected cardinality?
+6. How do fixed buckets differ from sliding windows?
+7. Why can summing overlapping count windows double-count?
+8. When does the average of ratios differ from the ratio of sums?
+9. Why is an avg rollup of P95s not automatically the P95 of the larger window?
 
-Hãy trả lời bằng loại dữ liệu, tập nguồn và khoảng thời gian cụ thể. Rollup có ích khi nó giữ đúng câu hỏi cần trả lời và làm rõ những thông tin đã được tổng hợp đi.
+Answer using concrete data types, source sets, and time intervals. Rollup is useful when it preserves the question to be answered and makes clear what information has been aggregated away.

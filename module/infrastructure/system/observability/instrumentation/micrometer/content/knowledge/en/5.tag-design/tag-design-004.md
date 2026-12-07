@@ -1,65 +1,65 @@
-# Chuẩn hóa URI, trạng thái và loại lỗi thành tập giá trị được kiểm soát
+# Normalizing URI, Status, and Error Type into Controlled Value Sets
 
-## Mục tiêu
+## Objective
 
-Một metric HTTP thường cần cho biết request đi đến endpoint nào, kết thúc với trạng thái gì và thất bại vì nguyên nhân nào. Những thông tin này giúp nhóm vận hành tìm ra endpoint chậm, tỷ lệ lỗi tăng ở nhóm request nào và dịch vụ phụ thuộc nào đang gặp sự cố.
+An HTTP metric typically needs to show which endpoint a request hit, what status it finished with, and why it failed. This information helps operations teams identify slow endpoints, see which request groups have rising error rates, and pinpoint which downstream dependency is failing.
 
-Nếu đưa trực tiếp URI, mã trạng thái hoặc tên exception từ request vào tag mà không kiểm soát, mỗi giá trị mới có thể tạo thêm một meter/time series. Ví dụ, các URI như /orders/10001, /orders/10002 và /orders/10003 thực chất cùng thuộc endpoint /orders/{orderId}. Ghi nhận từng URI cụ thể làm dữ liệu tăng theo số lượng đơn hàng mà không đem lại góc nhìn vận hành tương xứng.
+If raw URIs, status codes, or exception names from requests are put directly into tags without control, every new value can create another meter and time series. For example, URIs such as `/orders/10001`, `/orders/10002`, and `/orders/10003` actually belong to the same `/orders/{orderId}` endpoint. Recording each concrete URI grows metric data proportionally with order volume without providing corresponding operational insight.
 
-Thiết kế tag tốt cần biến dữ liệu đầu vào thành một tập giá trị nhỏ, ổn định và có ý nghĩa. Bài này tập trung vào ba chiều thường gặp:
+Good tag design turns raw inputs into a small, stable, meaningful set of values. This lesson focuses on three common dimensions:
 
-- **URI:** dùng route template hoặc allow-list endpoint.
-- **Trạng thái:** dùng HTTP status class hoặc một tập status code đã xác định.
-- **Loại lỗi:** ánh xạ exception và lỗi nghiệp vụ vào taxonomy hữu hạn.
+- **URI:** use route templates or an endpoint allow-list.
+- **Status:** use HTTP status classes or a defined set of status codes.
+- **Error type:** map exceptions and business errors into a finite taxonomy.
 
-Sau bài này, bạn có thể thiết kế bộ tag cho metrics HTTP, viết hàm chuẩn hóa, giới hạn cardinality, tích hợp với Spring Boot Observation và kiểm thử các giá trị ngoài allow-list.
+After this lesson, you will be able to design a tag set for HTTP metrics, write normalization functions, bound cardinality, integrate with Spring Boot Observation, and test values outside the allow-list.
 
-## Vì sao phải chuẩn hóa tag?
+## Why normalize tags?
 
-Micrometer xác định một meter bằng tên và các dimension/tag của nó. Mỗi tổ hợp tên cùng giá trị tag có thể trở thành một meter riêng. Khi một tag nhận dữ liệu gần như không giới hạn, số meter tăng theo dữ liệu thực tế.
+Micrometer identifies a meter by its name and its dimensions/tags. Every combination of name and tag values can become a separate meter. When a tag accepts nearly unbounded input, the number of meters grows alongside real-world traffic data.
 
-Ví dụ, một metric có ba tag:
+For example, a metric with three tags:
 
-| Tag | Giá trị được kiểm soát | Giá trị không kiểm soát |
+| Tag | Controlled value | Uncontrolled value |
 |---|---|---|
 | uri | /orders/{orderId} | /orders/10001 |
-| status_class | 2xx, 4xx, 5xx | Chuỗi trạng thái tùy ý từ request |
-| error_type | timeout, validation, internal | Message exception hoặc tên lỗi do người dùng nhập |
+| status_class | 2xx, 4xx, 5xx | Arbitrary status string from request |
+| error_type | timeout, validation, internal | Exception message or user-supplied error name |
 
-Một tổ hợp tag đại diện cho một nhóm request có cùng đặc điểm. Nhờ chuẩn hóa, dashboard có thể trả lời câu hỏi như “p95 của endpoint orders trong nhóm lỗi 5xx là bao nhiêu?” mà không tạo một time series cho từng đơn hàng.
+One tag combination represents a group of requests sharing the same characteristics. Thanks to normalization, a dashboard can answer questions like "what is the p95 latency of the orders endpoint within the 5xx error group?" without creating a separate time series for every order.
 
-Cardinality là số lượng tổ hợp giá trị có thể xuất hiện. Có thể ước lượng giới hạn trên bằng cách nhân số giá trị của từng tag. Nếu một metric có 4 route, 5 nhóm trạng thái, 5 loại lỗi và 5 HTTP method thì có tối đa:
+Cardinality is the number of value combinations that can occur. You can estimate an upper bound by multiplying the value count of each tag. If a metric has 4 routes, 5 status classes, 5 error types, and 5 HTTP methods, there are at most:
 
 \[
 4 \times 5 \times 5 \times 5 = 500
 \]
 
-tổ hợp trên mỗi instance. Nếu chạy 10 instance và backend phân biệt từng instance, số chuỗi time series có thể lên tới khoảng 5.000. Đây chỉ là ước lượng cho một metric; histogram có thể tạo thêm chuỗi cho từng bucket và các thống kê đi kèm.
+combinations per instance. Running 10 instances where the backend distinguishes each instance can yield up to roughly 5,000 time series. This is only an estimate for one metric; histograms can create additional series for each bucket and accompanying statistics.
 
-Các giá trị như user ID, request ID, trace ID, email, timestamp, full URL hoặc dữ liệu người dùng nhập thường có cardinality cao. Nếu cần tra cứu một request hoặc một người dùng cụ thể, hãy ghi dữ liệu đó vào log hoặc trace. Observation API cho phép đánh dấu metadata high-cardinality để dùng ở trace/log; metadata này không nên trở thành tag metrics.
+Values such as user ID, request ID, trace ID, email, timestamp, full URL, or user-supplied input typically have high cardinality. If you need to look up a specific request or user, record that data in logs or traces. The Observation API supports marking high-cardinality metadata for use in traces/logs; such metadata should not become metric tags.
 
-## Thiết kế tag URI
+## Designing the URI tag
 
-### Dùng URI template thay cho URI thực tế
+### Use URI templates instead of concrete URIs
 
-URI thực tế thường chứa dữ liệu động:
+Concrete URIs often contain dynamic data:
 
-| URI thực tế | URI template |
+| Concrete URI | URI template |
 |---|---|
 | /orders/10001 | /orders/{orderId} |
 | /orders/10002 | /orders/{orderId} |
 | /customers/8f2a... | /customers/{customerId} |
 | /products/42/reviews/7 | /products/{productId}/reviews/{reviewId} |
 
-Các request trên cùng một route nên dùng chung một giá trị tag. Router của framework thường biết route nào đã được khớp và có thể cung cấp route template. Hãy lấy template từ framework sau khi định tuyến thay vì tự ghép URL từ request.
+Requests on the same route should share the same tag value. The framework router usually knows which route matched and can supply the route template. Obtain the template from the framework after routing instead of assembling or rewriting the request URL yourself.
 
-Với Spring Boot, Actuator tự instrument các request được xử lý bởi Spring MVC và Spring WebFlux bằng metric mặc định http.server.requests. Có thể bổ sung tag bằng bean kế thừa DefaultServerRequestObservationConvention, hoặc thay toàn bộ tag bằng implementation của ServerRequestObservationConvention. Cách tùy chỉnh tương ứng cũng có extension point riêng cho WebFlux. Kiểm tra tài liệu của đúng phiên bản Spring Boot đang dùng vì package và API có thể thay đổi giữa các major version.
+With Spring Boot, Actuator automatically instruments requests handled by Spring MVC and Spring WebFlux via the default `http.server.requests` metric. You can add tags using a bean extending `DefaultServerRequestObservationConvention`, or replace the entire tag set by implementing `ServerRequestObservationConvention`. Equivalent extension points also exist for WebFlux. Check the documentation for your exact Spring Boot version since packages and APIs can change across major versions.
 
-Nếu framework không cung cấp route template, hãy dùng allow-list các endpoint mà ứng dụng hỗ trợ. Không lấy nguyên request URI rồi thay vài chuỗi theo phỏng đoán. Một quy tắc thay thế thiếu trường hợp có thể để lọt ID, slug, mã giao dịch hoặc dữ liệu nhạy cảm vào metrics.
+If the framework does not supply a route template, use an allow-list of endpoints supported by the application. Do not take the raw request URI and replace a few substrings based on guesswork. A replacement rule missing edge cases can leak IDs, slugs, transaction codes, or sensitive data into metrics.
 
-### Không đưa query string vào tag
+### Do not include query strings in tags
 
-Các URL sau có thể cùng trỏ đến một route:
+The following URLs may all point to the same route:
 
 ~~~text
 /search?q=micrometer&page=1
@@ -67,18 +67,18 @@ Các URL sau có thể cùng trỏ đến một route:
 /search?q=secret-token&page=1
 ~~~
 
-Tag URI nên là /search. Query string có thể chứa từ khóa, email, token hoặc dữ liệu cá nhân; đồng thời mỗi giá trị truy vấn có thể tạo một chuỗi metrics mới. Nếu cần phân tích tham số tìm kiếm, hãy đo theo nhóm đã định nghĩa như query_type=product hoặc page_bucket=1-5, sau khi xác định rõ nhu cầu và giới hạn giá trị.
+The URI tag should be `/search`. Query strings can contain keywords, emails, tokens, or personal data; meanwhile, each query value can create a new metric series. If you need to analyze search parameters, measure them via defined buckets such as `query_type=product` or `page_bucket=1-5` after clearly establishing the need and bounding the values.
 
-Không dùng các dữ liệu sau làm tag URI:
+Do not use any of the following as a URI tag:
 
-- Full URL gồm scheme, host, path và query string.
-- Path đã thay biến bằng ID thật, UUID, slug hoặc mã giao dịch.
-- Fragment sau ký tự #.
-- Giá trị path do người dùng tự nhập nếu chưa được ánh xạ vào route đã biết.
+- Full URLs including scheme, host, path, and query string.
+- Paths where variables have been substituted with real IDs, UUIDs, slugs, or transaction codes.
+- Fragments after the `#` character.
+- User-supplied path values that have not been mapped to a known route.
 
-### Chuẩn hóa URI bằng allow-list
+### Normalizing URIs with an allow-list
 
-Một hàm chuẩn hóa đơn giản có thể nhận route template và chỉ cho phép những route ứng dụng cần theo dõi:
+A simple normalization function can accept a route template and allow only the routes the application needs to track:
 
 ~~~java
 public final class UriTagNormalizer {
@@ -101,9 +101,9 @@ public final class UriTagNormalizer {
 }
 ~~~
 
-Kết quả:
+Results:
 
-| Đầu vào | Giá trị tag |
+| Input | Tag value |
 |---|---|
 | /orders | /orders |
 | /orders/{orderId} | /orders/{orderId} |
@@ -111,34 +111,34 @@ Kết quả:
 | /orders/10001?expand=items | UNMATCHED |
 | null | UNMATCHED |
 
-Hàm này cố ý chỉ chấp nhận route template. Nếu đưa URI thực tế vào, nó không cố suy đoán ID nào cần thay; giá trị không được nhận diện sẽ rơi vào một nhóm cố định. Trong ứng dụng thực tế, hãy điều chỉnh allow-list theo route template thật của router.
+This function intentionally accepts only route templates. If a concrete URI is passed in, it does not try to guess which ID to substitute; unrecognized values fall into a fixed group. In a real application, align the allow-list with the actual route templates defined in the router.
 
-Nếu cần theo dõi mọi route trong một ứng dụng có nhiều endpoint, hãy bảo đảm router cung cấp template đã chuẩn hóa và có cơ chế fallback cố định. Không tạo tag bằng cách nối trực tiếp chuỗi path.
+If you need to monitor every route in an application with many endpoints, ensure the router provides normalized templates and a fixed fallback mechanism. Never build tags by concatenating raw path strings.
 
-## Thiết kế tag trạng thái HTTP
+## Designing the HTTP status tag
 
-### Chọn giữa status code và status class
+### Choosing between status code and status class
 
-HTTP status code nằm trong miền số hữu hạn, thường từ 100 đến 599. Vì vậy, dùng mã như 200, 404 hoặc 503 không tự động là cardinality vô hạn. Tuy nhiên, nếu mục tiêu là dashboard tổng quan, status class thường đủ và giúp giảm số chiều:
+HTTP status codes fall within a finite numeric domain, typically 100 to 599. Thus, using codes like 200, 404, or 503 does not automatically result in unbounded cardinality. However, if the goal is an overview dashboard, status classes are usually sufficient and reduce dimensionality:
 
-| Status class | Ý nghĩa | Ví dụ |
+| Status class | Meaning | Examples |
 |---|---|---|
 | 1xx | Informational | 100, 101 |
 | 2xx | Success | 200, 201, 204 |
 | 3xx | Redirection | 301, 302, 304 |
 | 4xx | Client error | 400, 401, 404, 429 |
 | 5xx | Server error | 500, 502, 503 |
-| other | Giá trị ngoài miền hợp lệ hoặc chưa xác định | 0, 700 |
+| other | Out-of-range or undetermined value | 0, 700 |
 
-Hãy chọn theo câu hỏi cần trả lời:
+Choose based on the question to answer:
 
-- Dùng status class khi cần so sánh tỷ lệ thành công, redirect, lỗi client và lỗi server.
-- Dùng status code cụ thể khi cần phân biệt các tình huống như 401, 404, 429 hoặc 503.
-- Có thể giữ cả hai chiều nếu chúng thực sự phục vụ các truy vấn khác nhau, nhưng cần tính tổng số tổ hợp tag.
+- Use status class when comparing success, redirect, client error, and server error rates.
+- Use specific status codes when you need to distinguish cases like 401, 404, 429, or 503.
+- You can keep both dimensions if they genuinely serve different queries, provided you calculate the total tag combinations.
 
-Các convention HTTP của Spring phân biệt status code và outcome. Ví dụ, tài liệu Spring Boot mô tả outcome 4xx là CLIENT_ERROR và 5xx là SERVER_ERROR; với Jersey, tag status chứa mã HTTP và uri chứa URI template nếu xác định được. Chi tiết tag mặc định có thể phụ thuộc integration và phiên bản framework. Khi dùng metric có sẵn, hãy kiểm tra các tag thực tế để tránh thêm một metric custom trùng lặp chỉ nhằm đếm lại cùng dữ liệu.
+Spring's HTTP conventions distinguish between `status` code and `outcome`. For instance, Spring Boot documentation describes 4xx outcomes as `CLIENT_ERROR` and 5xx as `SERVER_ERROR`; with Jersey, the `status` tag contains the HTTP code and `uri` contains the URI template when determined. Default tag details can depend on the integration and framework version. When using built-in metrics, inspect the actual emitted tags to avoid adding a redundant custom metric just to recount the same data.
 
-### Hàm chuẩn hóa status class
+### Status class normalization function
 
 ~~~java
 public final class StatusTagNormalizer {
@@ -166,23 +166,23 @@ public final class StatusTagNormalizer {
 }
 ~~~
 
-Không lấy chuỗi trạng thái từ header, query parameter hoặc nội dung exception. Giá trị tag phải được suy ra từ response status đã được server xác định. Với status code cụ thể, hãy xác nhận nó thuộc miền HTTP hợp lệ trước khi ghi nhận.
+Do not take status strings from headers, query parameters, or exception content. The tag value must be derived from the server-determined response status. For specific status codes, validate that the code falls within the valid HTTP range before recording.
 
-### Phân biệt status và error
+### Distinguishing status and error
 
-HTTP status mô tả kết quả trao đổi HTTP. Loại lỗi mô tả nhóm nguyên nhân kỹ thuật hoặc nghiệp vụ. Hai thông tin này liên quan nhưng không đồng nghĩa:
+HTTP status describes the outcome of the HTTP exchange. Error type describes the technical or business cause category. These two pieces of information are related but not synonymous:
 
-- Request trả 404 có thể là kết quả hợp lệ khi tài nguyên không tồn tại; không nhất thiết là lỗi hệ thống.
-- Request trả 503 thường phản ánh dịch vụ không thể phục vụ, nhưng nguyên nhân có thể là timeout, dependency unavailable hoặc quá tải.
-- Request trả 400 có thể là dữ liệu đầu vào không hợp lệ; không nên gộp nó với lỗi nội bộ 500.
+- A request returning 404 may be a valid result when a resource does not exist; it is not necessarily a system error.
+- A request returning 503 usually indicates the service is unavailable, but the cause could be a timeout, unavailable dependency, or overload.
+- A request returning 400 may be invalid input; it should not be lumped together with internal 500 errors.
 
-Vì vậy, giữ hai dimension riêng giúp dashboard phân biệt “response thuộc nhóm nào” và “nguyên nhân được phân loại ra sao”.
+Therefore, keeping two separate dimensions lets dashboards distinguish "which group the response belongs to" from "how the cause is categorized."
 
-## Thiết kế taxonomy cho loại lỗi
+## Designing an error type taxonomy
 
-### Vì sao không dùng exception message?
+### Why not use exception messages?
 
-Exception message thường chứa dữ liệu biến động:
+Exception messages often contain variable data:
 
 ~~~text
 Order 10001 was not found
@@ -191,29 +191,29 @@ Connection to db-10.internal timed out after 3000ms
 Invalid email alice@example.com
 ~~~
 
-Nếu dùng message làm tag, mỗi order ID, hostname hoặc email có thể tạo thêm một giá trị mới. Message cũng có thể chứa dữ liệu nhạy cảm và thay đổi theo phiên bản thư viện.
+If messages are used as tags, every order ID, hostname, or email can create a new value. Messages can also contain sensitive data and change across library versions.
 
-Tên class exception ít biến động hơn message, nhưng vẫn có thể tạo ra quá nhiều loại nếu ứng dụng có nhiều thư viện hoặc exception tùy chỉnh. Với metrics, hãy ánh xạ exception vào một taxonomy nhỏ do ứng dụng kiểm soát.
+Exception class names are less variable than messages, yet they can still produce too many categories if the application uses many libraries or custom exceptions. For metrics, map exceptions into a small application-controlled taxonomy.
 
-### Đề xuất taxonomy
+### Proposed taxonomy
 
-Một taxonomy cơ bản có thể gồm:
+A basic taxonomy might include:
 
-| Giá trị error_type | Ý nghĩa | Ví dụ |
+| `error_type` value | Meaning | Example |
 |---|---|---|
-| none | Không có exception được ghi nhận | Request hoàn tất bình thường |
-| validation | Dữ liệu đầu vào không hợp lệ | Thiếu trường bắt buộc |
-| not_found | Không tìm thấy tài nguyên | Order không tồn tại |
-| conflict | Xung đột trạng thái hoặc tài nguyên | Trùng mã đơn |
-| timeout | Hết thời gian chờ | Gọi payment provider quá hạn |
-| dependency | Dịch vụ hoặc hệ thống phụ thuộc lỗi | Database unavailable |
-| internal | Lỗi nội bộ chưa phân loại cụ thể | Unexpected exception |
+| none | No exception recorded | Request completed normally |
+| validation | Invalid input data | Missing required field |
+| not_found | Resource not found | Order does not exist |
+| conflict | State or resource conflict | Duplicate order code |
+| timeout | Wait time exceeded | Payment provider call timed out |
+| dependency | Dependent service or system failed | Database unavailable |
+| internal | Unclassified internal error | Unexpected exception |
 
-Tập giá trị cần phù hợp với domain. Không cần tạo đủ mọi loại nếu ứng dụng không có các tình huống đó. Điều quan trọng là các nhóm có định nghĩa rõ ràng, ổn định qua các phiên bản và không tăng theo từng exception mới.
+The value set should fit the domain. You do not need to create every category if the application lacks those scenarios. What matters is that groups are clearly defined, stable across versions, and do not grow with each new exception.
 
-### Ánh xạ exception vào taxonomy
+### Mapping exceptions into the taxonomy
 
-Ví dụ dưới đây minh họa cách ánh xạ một số exception Java vào nhóm lỗi. Trong dự án thật, nên ưu tiên exception domain của ứng dụng và phân loại ở lớp xử lý lỗi:
+The example below illustrates mapping several Java exceptions to error categories. In a real project, prefer the application's domain exceptions and classify them at the error-handling layer:
 
 ~~~java
 import java.io.IOException;
@@ -227,14 +227,14 @@ public final class ErrorTagNormalizer {
         if (error == null) {
             return "none";
         }
-        // Chỉ dùng ánh xạ này nếu ứng dụng quy ước IllegalArgumentException là lỗi đầu vào.
+        // Only use this mapping if the application treats IllegalArgumentException as an input error.
         if (error instanceof IllegalArgumentException) {
             return "validation";
         }
         if (error instanceof TimeoutException) {
             return "timeout";
         }
-        // Chỉ phân loại IOException là lỗi dependency khi nó đến từ I/O tới hệ thống phụ thuộc.
+        // Only classify IOException as a dependency error when it originates from I/O to a downstream system.
         if (error instanceof IOException) {
             return "dependency";
         }
@@ -243,15 +243,15 @@ public final class ErrorTagNormalizer {
 }
 ~~~
 
-Đây là ví dụ tối giản. Trong ứng dụng thực tế, có thể bổ sung ánh xạ cho các exception nghiệp vụ như ResourceNotFoundException hoặc DuplicateOrderException. Hãy đặt các nhánh theo thứ tự từ loại cụ thể đến loại tổng quát để exception con được phân loại đúng.
+This is a minimal example. In a real application, you can add mappings for business exceptions such as `ResourceNotFoundException` or `DuplicateOrderException`. Order the branches from most specific to most general so subclasses are classified properly.
 
-Không dùng error.getMessage(), stack trace, tên class đầy đủ có chứa dữ liệu sinh động hoặc tên exception do client gửi lên làm tag. Nếu cần điều tra chi tiết, ghi exception vào log có correlation ID hoặc gắn dữ liệu high-cardinality vào trace.
+Do not use `error.getMessage()`, stack traces, full class names containing dynamically generated data, or client-sent exception names as tags. If detailed investigation is needed, log the exception with a correlation ID or attach high-cardinality data to traces.
 
-Một exception được xử lý bên trong controller có thể không còn xuất hiện tại lớp instrumentation bên ngoài. Khi đó, hãy truyền loại lỗi đã chuẩn hóa từ exception handler hoặc gắn thông tin vào Observation context theo extension point của framework. Không suy ra chính xác loại lỗi chỉ từ HTTP status nếu status có thể đại diện cho nhiều nguyên nhân.
+An exception handled inside a controller may no longer be visible at the outer instrumentation layer. In that case, pass the normalized error type from the exception handler or attach the information to the Observation context via the framework's extension points. Do not infer the exact error type solely from the HTTP status if that status can represent multiple causes.
 
-## Kết hợp ba chiều trong instrumentation
+## Combining the three dimensions in instrumentation
 
-Sau khi có các hàm chuẩn hóa, lớp instrumentation có thể nhận route template, response status, exception và thời lượng request. Ví dụ:
+Once normalization functions are ready, the instrumentation layer can accept the route template, response status, exception, and request duration. Example:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -273,7 +273,7 @@ public final class HttpRequestMetrics {
             Duration elapsed) {
 
         Timer.builder("http.server.request.duration")
-                .description("Thời gian xử lý HTTP request")
+                .description("HTTP request processing duration")
                 .tag("uri", UriTagNormalizer.normalize(routeTemplate))
                 .tag("status_class", StatusTagNormalizer.toStatusClass(statusCode))
                 .tag("error_type", ErrorTagNormalizer.normalize(error))
@@ -283,40 +283,40 @@ public final class HttpRequestMetrics {
 }
 ~~~
 
-Phương thức này được gọi sau khi request hoàn tất. Lớp tích hợp HTTP cần truyền vào route template đã được router xác định, response status cuối cùng và exception đã được xử lý/phân loại. Thời lượng phải được đo từ thời điểm bắt đầu xử lý đến thời điểm kết thúc theo định nghĩa của metric.
+This method is called after the request completes. The HTTP integration layer must pass the route template determined by the router, the final response status, and the handled/classified exception. Duration must be measured from processing start to completion according to the metric's definition.
 
-Ví dụ các kết quả ghi nhận:
+Example recorded results:
 
-| Route template | HTTP status | Exception | Tag được ghi |
+| Route template | HTTP status | Exception | Recorded tags |
 |---|---:|---|---|
-| /orders/{orderId} | 200 | Không có | /orders/{orderId}, 2xx, none |
-| /orders/{orderId} | 404 | Không có | /orders/{orderId}, 4xx, none |
+| /orders/{orderId} | 200 | None | /orders/{orderId}, 2xx, none |
+| /orders/{orderId} | 404 | None | /orders/{orderId}, 4xx, none |
 | /payments | 503 | TimeoutException | /payments, 5xx, timeout |
-| URI không khớp allow-list | 500 | IOException | UNMATCHED, 5xx, dependency |
+| URI not matching allow-list | 500 | IOException | UNMATCHED, 5xx, dependency |
 
-Metric này chỉ là ví dụ custom để minh họa taxonomy. Nếu Spring Boot đã cung cấp http.server.requests với các chiều cần thiết, hãy ưu tiên tùy chỉnh Observation convention của metric hiện có. Chỉ tạo metric riêng khi nó trả lời một câu hỏi bổ sung hoặc có ý nghĩa khác rõ ràng.
+This metric is only a custom example to illustrate the taxonomy. If Spring Boot already provides `http.server.requests` with the necessary dimensions, prefer customizing the Observation convention of the existing metric. Only create a separate metric when it answers an additional question or has a clearly distinct meaning.
 
-## Tích hợp với Spring Boot Observation
+## Integrating with Spring Boot Observation
 
-Spring Boot Actuator tự instrument request của Spring MVC và Spring WebFlux thông qua Micrometer Observation. Metric mặc định là http.server.requests. Có thể thêm tag bằng DefaultServerRequestObservationConvention hoặc thay bộ tag bằng ServerRequestObservationConvention.
+Spring Boot Actuator automatically instruments Spring MVC and Spring WebFlux requests via Micrometer Observation. The default metric is `http.server.requests`. You can add tags via `DefaultServerRequestObservationConvention` or replace the tag set via `ServerRequestObservationConvention`.
 
-Khi cần chuẩn hóa tag:
+When normalizing tags:
 
-1. Lấy URI template từ thông tin định tuyến, không lấy raw request URI.
-2. Chuẩn hóa giá trị vào allow-list route.
-3. Lấy status code từ response cuối cùng và nhóm thành status class nếu dashboard không cần mã chi tiết.
-4. Ánh xạ exception vào error taxonomy nhỏ.
-5. Giữ nguyên các tag chuẩn mà dashboard đang sử dụng, hoặc thay đổi có chủ đích và cập nhật dashboard/alert đi kèm.
+1. Obtain the URI template from routing information, not the raw request URI.
+2. Normalize the value against the route allow-list.
+3. Obtain the status code from the final response and group into status classes if dashboards do not need individual codes.
+4. Map exceptions into a small error taxonomy.
+5. Preserve the standard tags used by dashboards, or change them deliberately and update accompanying dashboards and alerts.
 
-Spring Boot có thể không ghi nhận exception đã được xử lý trong controller như một exception tag của request metrics. Nếu cần quan sát các lỗi đã được chuyển thành response bình thường, ứng dụng phải cung cấp thông tin exception cho observation theo cơ chế request attribute hoặc convention tương ứng với phiên bản framework.
+Spring Boot may not record an exception already handled inside a controller as an exception tag on request metrics. If you need to observe errors converted into normal responses, the application must supply the exception information to the observation using request attributes or the convention appropriate for the framework version.
 
-Không nên thêm tag động bằng MeterFilter dựa trên request context. MeterFilter được thiết kế để chấp nhận/từ chối meter, biến đổi meter ID hoặc cấu hình thống kê; việc lấy thông tin động theo từng request nên được thực hiện tại instrumentation hoặc Observation convention.
+Do not add dynamic tags using `MeterFilter` based on request context. `MeterFilter` is designed to accept/deny meters, transform meter IDs, or configure statistics; extracting per-request dynamic data should happen in instrumentation or the Observation convention.
 
-## Dùng MeterFilter làm hàng rào dự phòng
+## Using MeterFilter as a fallback guardrail
 
-Chuẩn hóa tại nguồn là biện pháp chính. MeterFilter có thể bổ sung giới hạn để tránh một lỗi instrumentation làm số meter tăng quá mức.
+Normalizing at the source is the primary measure. `MeterFilter` can add a cap to prevent an instrumentation bug from causing the meter count to grow excessively.
 
-Ví dụ giới hạn số giá trị uri cho metric custom:
+Example capping `uri` values for the custom metric:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -339,23 +339,23 @@ public final class MetricsRegistryConfiguration {
 }
 ~~~
 
-Hãy cài filter trong giai đoạn cấu hình registry, trước khi meter đầu tiên được đăng ký. Filter này giới hạn số giá trị tag uri được đăng ký cho metric có tên bắt đầu bằng http.server.request.duration. Khi vượt giới hạn, meter mới bị từ chối đăng ký. Filter không tự chuyển URI lạ thành UNMATCHED; do đó, không xem nó là hàm chuẩn hóa. Nếu filter kích hoạt, dữ liệu mới có thể bị bỏ, vì vậy cần log hoặc cảnh báo để tìm và sửa nguyên nhân tại instrumentation.
+Install the filter during registry configuration, before the first meter is registered. This filter limits the number of `uri` tag values registered for metrics whose names start with `http.server.request.duration`. Once the limit is exceeded, new meters are denied registration. The filter does not automatically rewrite unknown URIs to `UNMATCHED`; therefore, do not treat it as a normalization function. If the filter triggers, new data may be dropped, so log or alert to locate and fix the cause in instrumentation.
 
-Một số phiên bản Micrometer có thêm High Cardinality Tags Detector để phát hiện tên meter có quá nhiều meter khác nhau. Detector hữu ích trong kiểm thử và giám sát, nhưng chỉ là công cụ phát hiện. Nó không thay thế allow-list và cũng không phát hiện mọi trường hợp như giá trị ngẫu nhiên được ghép vào tên metric.
+Some Micrometer versions also include a High Cardinality Tags Detector to detect metric names with too many distinct meters. The detector is useful in testing and monitoring, though it is only a detection tool. It does not replace an allow-list and does not catch every case, such as random values concatenated into the metric name itself.
 
-## Kiểm thử quy tắc chuẩn hóa
+## Testing normalization rules
 
-Hãy kiểm thử các nhóm đầu vào sau:
+Test the following input groups:
 
-- Route hợp lệ được chấp nhận đúng template.
-- URI thực tế chứa ID hoặc query string bị đưa về nhóm fallback.
-- Status code thuộc các lớp 1xx đến 5xx được phân loại chính xác.
-- Status code ngoài miền hợp lệ trở thành other.
-- Không có exception trở thành none.
-- Exception đã biết được ánh xạ đúng taxonomy.
-- Exception chưa biết trở thành internal.
+- Valid routes are accepted with their exact template.
+- Concrete URIs containing IDs or query strings fall back to the fallback group.
+- Status codes in classes 1xx through 5xx are classified accurately.
+- Status codes outside the valid range become `other`.
+- Absent exception becomes `none`.
+- Known exceptions map to the correct taxonomy value.
+- Unknown exceptions become `internal`.
 
-Ví dụ unit test cho các hàm chuẩn hóa:
+Unit test example for the normalization functions:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -397,7 +397,7 @@ class TagNormalizerTest {
 }
 ~~~
 
-Ngoài unit test cho hàm chuẩn hóa, nên kiểm tra meter thực tế trong SimpleMeterRegistry:
+In addition to unit tests for normalization functions, verify actual meters in `SimpleMeterRegistry`:
 
 ~~~java
 import io.micrometer.core.instrument.Timer;
@@ -437,28 +437,28 @@ class HttpRequestMetricsTest {
 }
 ~~~
 
-Một bài kiểm thử tích hợp có thể tạo nhiều request với ID khác nhau rồi xác minh chúng cùng đi vào một URI template. Đồng thời gửi một số route không nhận diện được và xác nhận chỉ xuất hiện một giá trị fallback. Đây là cách kiểm tra cardinality theo hành vi thật của router, không chỉ kiểm tra riêng hàm tiện ích.
+An integration test can send multiple requests with different IDs and verify they all land on the same URI template. At the same time, send a few unrecognized routes and confirm only one fallback value appears. This tests cardinality against real router behavior, not just utility functions in isolation.
 
-## Checklist trước khi đưa tag vào production
+## Checklist before deploying tags to production
 
-1. Mỗi tag có danh sách giá trị hợp lệ hoặc quy tắc chuẩn hóa rõ ràng.
-2. URI lấy từ route template; query string và path variable không xuất hiện trong tag.
-3. Status lấy từ response cuối cùng; dùng status class nếu không cần phân tích từng mã.
-4. Error type là taxonomy nghiệp vụ/kỹ thuật hữu hạn; không dùng message hoặc stack trace.
-5. Giá trị null, không xác định và ngoài allow-list đều có fallback cố định.
-6. Ước lượng số tổ hợp tag, tính cả method, instance, environment và histogram.
-7. Không tạo metric custom trùng với metric HTTP mặc định nếu không có mục đích riêng.
-8. Có unit test và integration test cho các trường hợp bình thường lẫn dữ liệu bất thường.
-9. Có cảnh báo khi MeterFilter từ chối meter hoặc detector phát hiện cardinality tăng đột biến.
-10. Dashboard và alert sử dụng đúng tên tag, taxonomy và ý nghĩa của metric.
+1. Each tag has a clear list of valid values or normalization rule.
+2. URI is obtained from the route template; query strings and path variables do not appear in tags.
+3. Status is taken from the final response; use status class if per-code analysis is unnecessary.
+4. Error type is a finite business/technical taxonomy; do not use messages or stack traces.
+5. Null, unknown, and out-of-allow-list values have a fixed fallback.
+6. Tag combinations are estimated, including method, instance, environment, and histogram.
+7. Custom metrics duplicating default HTTP metrics are not created without a distinct purpose.
+8. Unit tests and integration tests cover both normal cases and abnormal inputs.
+9. Alerts exist when `MeterFilter` denies meters or a detector detects sudden cardinality growth.
+10. Dashboards and alerts use the exact tag names, taxonomy, and metric semantics.
 
-## Kết luận
+## Conclusion
 
-Thiết kế tag URI, status và error type cần bắt đầu từ câu hỏi vận hành, sau đó xác định tập giá trị hữu hạn. URI nên là route template, status có thể được nhóm thành status class, còn exception cần được ánh xạ vào taxonomy ổn định. Chuẩn hóa ở instrumentation hoặc Observation convention giúp giữ cardinality trong giới hạn; MeterFilter và detector hỗ trợ phát hiện, chặn sự cố khi có dữ liệu ngoài dự kiến. Khi các quy tắc được kiểm thử và thống nhất, metrics vừa đủ chi tiết để phân tích vừa ổn định cho dashboard, cảnh báo và lưu trữ lâu dài.
+Designing URI, status, and error type tags should start from operational questions, followed by defining finite value sets. URIs should be route templates, statuses can be grouped into status classes, and exceptions should be mapped into a stable taxonomy. Normalizing in instrumentation or Observation conventions keeps cardinality bounded; `MeterFilter` and detectors help detect and block incidents caused by unexpected data. When rules are tested and aligned, metrics remain detailed enough for analysis while staying stable for dashboards, alerting, and long-term storage.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot - Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): HTTP server metrics, Observation convention và cách tùy chỉnh tag.
-- [Micrometer - High Cardinality Tags Detector](https://docs.micrometer.io/micrometer/reference/concepts/high-cardinality-tags-detector.html): ví dụ high-cardinality, URI template, status grouping, Observation high-cardinality metadata và biện pháp giới hạn.
-- [Micrometer - Meter Filters](https://docs.micrometer.io/micrometer/reference/concepts/meter-filters.html): chấp nhận/từ chối meter, biến đổi tag và maximum allowable tags.
-- [Micrometer - Meters](https://docs.micrometer.io/micrometer/reference/concepts/meters.html): định danh meter bằng tên và tags/dimensions.
+- [Spring Boot - Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): HTTP server metrics, Observation conventions, and tag customization.
+- [Micrometer - High Cardinality Tags Detector](https://docs.micrometer.io/micrometer/reference/concepts/high-cardinality-tags-detector.html): high-cardinality examples, URI templates, status grouping, Observation high-cardinality metadata, and limiting measures.
+- [Micrometer - Meter Filters](https://docs.micrometer.io/micrometer/reference/concepts/meter-filters.html): accepting/denying meters, transforming tags, and maximum allowable tags.
+- [Micrometer - Meters](https://docs.micrometer.io/micrometer/reference/concepts/meters.html): meter identity by name and tags/dimensions.

@@ -1,68 +1,68 @@
-# Quản lý dashboard, monitors và SLO bằng Terraform
+# Managing Dashboards, Monitors, and SLOs with Terraform
 
-Khi dashboard, monitors và SLO được sửa thủ công ở nhiều nơi, một thay đổi nhỏ có thể làm chúng nói về những tập dữ liệu khác nhau. Dashboard lọc `lab`, monitor vẫn lọc `staging`, còn SLO dùng định nghĩa thành công cũ. Terraform giúp ghi nhận cấu hình mong muốn, xem trước thay đổi và quản lý quan hệ giữa các tài nguyên qua cùng một quy trình.
+When dashboards, monitors, and SLOs are edited manually in multiple places, a small tweak can make them describe completely different datasets. The dashboard filters `lab`, a monitor still filters `staging`, and the SLO uses an outdated success definition. Terraform records desired state, previews diffs, and manages relationships across resources through one workflow.
 
-Bài thực hành tạo một dashboard, hai monitors và một metric-based SLO cho API mẫu. Bạn sẽ đi từ hợp đồng dữ liệu tới HCL, chạy quy trình kiểm tra và plan/apply trong môi trường học tập, sau đó thực hành drift, import và đổi tên resource mà không vô tình tạo bản sao.
+This hands-on lab creates one dashboard, two monitors, and one metric-based SLO for a sample API. You move from a data contract to HCL, run validation and `plan`/`apply` in a learning environment, and then practice handling drift, imports, and resource renames without accidentally creating duplicates.
 
-Các snippets là cấu hình để người học chuẩn bị trong thư mục lab riêng. Tên metrics và tags là giả định phải ánh xạ hoặc phát dữ liệu trước; Terraform tạo cấu hình quan sát, không tự tạo traffic hay biến một query không có dữ liệu thành phép đo đáng tin.
+These snippets are configurations for learners to assemble in a dedicated lab directory. Metric names and tags are assumptions that must be mapped or emitted beforehand; Terraform provisions observability configs, rather than generating traffic or turning an empty query into a trustworthy measurement.
 
-## 1. Mục tiêu và ranh giới quản lý
+## 1. Goals and management boundaries
 
-Sản phẩm của bài gồm:
+Lab deliverables:
 
-| Tài nguyên | Vai trò | Nguồn và cửa sổ |
+| Resource | Role | Source and window |
 | --- | --- | --- |
-| Dashboard | Xem tốc độ request, tỷ lệ lỗi và IDs tài nguyên liên quan | Metric nguồn theo khoảng đang xem |
-| Error ratio monitor | Phát hiện tổng errors / tổng requests vượt ngưỡng | Cửa sổ 5 phút |
-| Error count monitor | Theo dõi lượng errors tuyệt đối | Cửa sổ 5 phút |
-| Availability SLO | Theo dõi tỷ lệ good / total requests | Cửa sổ 7 ngày, mục tiêu lab 99,5% |
+| Dashboard | View request rate, error ratio, and related resource IDs | Source metrics over the viewed timeframe |
+| Error ratio monitor | Detect total errors / total requests exceeding threshold | 5-minute window |
+| Error count monitor | Track absolute error volume | 5-minute window |
+| Availability SLO | Track good / total request ratio | 7-day window, 99.5% lab target |
 
-Hai monitors dùng ngưỡng minh họa, không phải bộ cảnh báo sản xuất đã được hiệu chỉnh. Monitor count giúp người học thấy tỷ lệ và lượng tuyệt đối là hai câu hỏi khác nhau; không mặc định cả hai cần cùng một kênh gọi trực.
+The two monitors use illustrative thresholds, not tuned production alerts. The count monitor highlights that ratio and absolute volume answer different questions; do not assume both belong on the same paging channel.
 
 ```mermaid
 flowchart LR
-    I[Biến môi trường và hợp đồng metrics] --> Q[Locals: scope và queries]
-    Q --> M[Hai monitors]
+    I[Environment variables and metric contract] --> Q[Locals: scope and queries]
+    Q --> M[Two monitors]
     Q --> S[Metric-based SLO]
     Q --> D[Dashboard]
-    M -->|Tham chiếu IDs| D
-    S -->|Tham chiếu ID| D
-    C[Terraform configuration + state] --> P[Plan được xem xét]
-    P --> A[Apply đúng kế hoạch]
-    A --> V[Xác minh cấu hình và dữ liệu trên Datadog]
+    M -->|Reference IDs| D
+    S -->|Reference ID| D
+    C[Terraform configuration + state] --> P[Reviewed plan]
+    P --> A[Applied per plan]
+    A --> V[Verified config and data in Datadog]
 ```
 
-SLO trong bài dựa trực tiếp vào metrics, không dựa vào thời gian monitor ở trạng thái OK. Hai loại SLO có semantics khác nhau; việc chúng cùng dùng service name không làm chúng thay thế nhau.
+The SLO here reads metrics directly rather than monitor uptime in `OK` state. Those two SLO types have different semantics; sharing a service name does not make them interchangeable.
 
-### 1.1. Một tài nguyên có một owner quản lý
+### 1.1. One resource has one management owner
 
-Một dashboard hoặc monitor không nên được quản lý đồng thời bởi hai Terraform states, hoặc vừa một state vừa một công cụ khác cùng ghi các fields đó. Tên hiển thị giống nhau không làm Terraform tự nhận diện một object có sẵn.
+A dashboard or monitor must not be managed concurrently by two Terraform states, or by one state plus another tool writing the same fields. Matching display names do not make Terraform adopt an existing remote object automatically.
 
-Nếu object đã tồn tại và cần tiếp quản, dùng quy trình import ở phần sau. Nếu tạo mới cho lab, dùng prefix/tag riêng và ghi rõ state nào sở hữu nó. Không tạo một object mới rồi xóa object cũ chỉ để làm cho tên trong code khớp hơn.
+If an object already exists and needs adoption, use the import workflow later in this guide. If creating new lab objects, use a distinct prefix/tag and document which state owns them. Never create a duplicate object and delete the original just to make resource names in code look cleaner.
 
-### 1.2. HCL đúng chưa chứng minh dữ liệu đúng
+### 1.2. Valid HCL does not prove valid data
 
-Cần phân biệt ba tầng kiểm tra:
+Distinguish three verification layers:
 
-- HCL và schema của provider hợp lệ.
-- API chấp nhận query/options cho tài nguyên đích.
-- Query có dữ liệu đúng scope, unit và định nghĩa cần đo.
+- Valid HCL syntax and provider schema.
+- API accepts the queries and options on the target resources.
+- Queries return real data matching the intended scope, unit, and definition.
 
-`terraform validate` chưa thay thế hai tầng còn lại. Một apply thành công chưa chứng minh monitor đã đánh giá đúng traffic hoặc SLO có đủ coverage.
+`terraform validate` does not substitute for the other two layers. A clean `apply` does not prove monitors evaluate traffic properly or that the SLO has sufficient coverage.
 
-## 2. Chuẩn bị môi trường, provider và state
+## 2. Preparing environment, provider, and state
 
-### 2.1. Chọn một môi trường lab riêng
+### 2.1. Choosing an isolated lab environment
 
-Cần Terraform phù hợp với provider đã chọn và tài khoản Datadog có quyền đọc/ghi các loại tài nguyên của bài. Ghi organization/site, người quản lý, phiên bản CLI/provider và nơi lưu state trước lần apply đầu.
+You need a Terraform version compatible with the chosen provider and a Datadog account with read/write permissions for the lab resource types. Record organization/site, owner, CLI/provider versions, and state storage location before the first `apply`.
 
-API key của Agent dùng để gửi telemetry không tự bảo đảm quyền quản lý dashboard/monitor/SLO. Luồng API/application keys hoặc cơ chế xác thực khác của provider phải có quyền phù hợp với công việc. Chọn một cơ chế được tổ chức hỗ trợ thay vì đưa nhiều kiểu credentials chồng lên nhau.
+An Agent API key used for submitting telemetry does not grant permissions to manage dashboards, monitors, or SLOs. Provider API/application keys or another authentication mechanism must have permissions suited to the task. Use one organization-approved auth path rather than stacking overlapping credentials.
 
-Mẫu provider phía dưới dùng API key và application key được cấp qua environment của tiến trình chạy Terraform. Không đặt giá trị thật vào HCL hoặc `lab.tfvars`. Provider Datadog công bố các phương thức xác thực và cấu hình API URL trong [tài liệu provider](https://registry.terraform.io/providers/DataDog/datadog/latest/docs).
+The provider block below expects API and application keys supplied via the Terraform process environment. Never place real keys into HCL or `lab.tfvars`. The Datadog provider documents authentication and API URL settings in the [provider documentation](https://registry.terraform.io/providers/DataDog/datadog/latest/docs).
 
-### 2.2. Thư mục cấu hình của người học
+### 2.2. Learner configuration directory
 
-Bố cục đề xuất:
+Suggested layout:
 
 ```text
 datadog-iac-lab/
@@ -77,11 +77,11 @@ datadog-iac-lab/
   .terraform.lock.hcl
 ```
 
-Các files `.tf` trong cùng thư mục thuộc một root configuration; chia file chỉ giúp đọc, không tạo nhiều states hoặc nhiều bước apply riêng.
+`.tf` files in the same directory belong to one root configuration; splitting files aids readability without creating separate states or apply steps.
 
-Không đưa thư mục `.terraform/`, state files, saved plan, crash logs hoặc credential files vào source control. Commit HCL và dependency lock file theo quy trình của đội. Nếu `lab.tfvars` chỉ chứa giá trị không nhạy cảm đã được duyệt, có thể quản lý nó cùng code; đừng mặc định mọi tfvars đều an toàn.
+Never commit `.terraform/`, state files, saved plans, crash logs, or credential files to source control. Commit HCL and the dependency lock file per team workflow. If `lab.tfvars` holds only approved non-sensitive inputs, you can version it with code; never assume all `.tfvars` files are safe to commit.
 
-### 2.3. Pin phiên bản ở `versions.tf`
+### 2.3. Pinning versions in `versions.tf`
 
 ```hcl
 terraform {
@@ -96,23 +96,23 @@ terraform {
 }
 ```
 
-Thay `<DATADOG_PROVIDER_VERSION>` bằng một version số cụ thể đã kiểm tra trước khi chạy init. Đây là placeholder bắt buộc, không phải constraint chạy được nguyên trạng. Chọn version hỗ trợ các fields sử dụng trong bài và đọc tài liệu đúng version đó.
+Replace `<DATADOG_PROVIDER_VERSION>` with an exact verified version number before running `init`. This is a required placeholder, not a verbatim runnable constraint. Pick a version supporting all fields used below and read documentation for that exact version.
 
-Dependency lock file ghi provider selections; constraints và lock file phối hợp để các lần chạy dùng phiên bản được kiểm soát. [Tài liệu HashiCorp về provider versioning](https://developer.hashicorp.com/terraform/tutorials/configuration-language/provider-versioning).
+The dependency lock file records selected providers; version constraints and the lock file work together to keep runs deterministic. [HashiCorp Provider Versioning](https://developer.hashicorp.com/terraform/tutorials/configuration-language/provider-versioning).
 
-Không chạy `init -upgrade` trong mọi lượt CI như một phần mặc định. Upgrade provider là một thay đổi cần xem release notes, lock diff và plan mới.
+Do not run `init -upgrade` blindly on every CI run. Provider upgrades are changes requiring review of release notes, lockfile diffs, and fresh plans.
 
-### 2.4. State local cho lab và state dùng chung
+### 2.4. Local lab state vs. shared state
 
-Một người thực hành có thể bắt đầu bằng local state trong thư mục được bảo vệ. Khi nhiều người hoặc CI cùng quản lý, chọn remote backend có kiểm soát truy cập, lưu giữ/versioning và locking phù hợp. Không sao chép state qua chat để phối hợp hai lượt apply.
+An individual learner can start with local state inside a protected directory. When multiple people or CI share management, choose a remote backend with access control, versioning/backups, and state locking. Never pass state files around over chat to coordinate applies.
 
-Terraform khóa state ở các thao tác ghi khi backend hỗ trợ; không phải mọi backend đều có locking. [Tài liệu State Locking](https://developer.hashicorp.com/terraform/language/state/locking).
+Terraform locks state during writes when the backend supports it; not every backend supports locking. [State Locking](https://developer.hashicorp.com/terraform/language/state/locking).
 
-Lock của một backend không ngăn một state khác quản lý nhầm cùng object. Cần cả locking và quy tắc ownership, không chỉ một trong hai.
+A backend lock does not prevent a *different* state from accidentally managing the same remote object. You need both locking and clear ownership rules, not just one.
 
-## 3. Hợp đồng dữ liệu của service mẫu
+## 3. Sample service data contract
 
-Bài giả định metric `shop.requests` nhận COUNT events qua nguồn phù hợp, mỗi request hoàn tất được ghi đúng một lần. Nó có tags:
+This lab assumes `shop.requests` receives `COUNT` events from an appropriate source, recorded exactly once per completed request, with tags:
 
 ```text
 env:lab
@@ -120,11 +120,11 @@ service:checkout-api
 outcome:ok | error
 ```
 
-`outcome:error` là server error hoặc lỗi chưa được xử lý theo quy tắc của API. `outcome:ok` là phần còn lại của cùng tập request. Các request health checks không thuộc phạm vi mẫu này. Một 4xx được phân loại theo quy tắc đó không có nghĩa người dùng đã hoàn thành hành trình mua hàng.
+`outcome:error` covers server errors or unhandled exceptions per API contract. `outcome:ok` covers the rest of that request set. Health checks are excluded from this sample scope. A 4xx classified under `ok` by this rule does not imply the user completed a purchase.
 
-Tổng good và bad phải khớp tổng request trong cùng phạm vi. Không dùng error count của downstream chia cho request count ingress nếu chúng có retry hoặc boundaries khác nhau.
+Good plus bad counts must equal total requests in the same scope. Never divide downstream error counts by ingress request counts if retries or boundaries differ.
 
-### 3.1. Các query nền tảng
+### 3.1. Foundational queries
 
 ```text
 Total: sum:shop.requests{env:lab,service:checkout-api}.as_count()
@@ -132,24 +132,24 @@ Good:  sum:shop.requests{env:lab,service:checkout-api,outcome:ok}.as_count()
 Bad:   sum:shop.requests{env:lab,service:checkout-api,outcome:error}.as_count()
 ```
 
-Kiểm tra submission type và in-app type của metric thực tế, cùng cách `.as_count()` biểu diễn tổng trong interval. Không dùng một gauge được đặt tên `requests` rồi giả định có thể cộng như COUNT events.
+Check the actual metric's submission type and in-app type, along with how `.as_count()` represents interval sums. Do not take a gauge named `requests` and assume it sums like `COUNT` events.
 
-### 3.2. Monitor ratio và SLO khác cửa sổ, khác unit
+### 3.2. Ratio monitor and SLO differ in window and unit
 
-Error ratio monitor của bài so `bad / total` trong 5 phút với `0.05`, tức 5%. Dashboard nhân tỷ lệ với 100 để hiển thị percent. SLO dùng `good / total` trong 7 ngày với target `99.5`, vì target SLO dùng thang phần trăm.
+The lab's error ratio monitor compares `bad / total` over 5 minutes against `0.05` (5%). The dashboard multiplies the ratio by 100 to display percentages. The SLO tracks `good / total` over 7 days against target `99.5`, since SLO targets use a percentage scale.
 
-Ví dụ 10.000 requests và 40 errors cho good ratio 99,6%. Với target 99,5%, lượng bad events được phép trong tập đó là 50; đã dùng 40. Đây là minh họa theo số sự kiện, không chuyển trực tiếp thành số phút downtime.
+For example, 10,000 requests and 40 errors give a 99.6% good ratio. Against a 99.5% target, allowed bad events in that set are 50, with 40 spent. This illustrates event-count math rather than translating directly into downtime minutes.
 
-Không có requests hoặc telemetry bị thiếu cần được kiểm tra coverage. Một object SLO tồn tại và một monitor chưa báo lỗi không chứng minh service hoạt động tốt trong khoảng không được đo.
+Missing traffic or missing telemetry requires checking coverage. An existing SLO object and a silent monitor do not prove the service performed well during an unmeasured gap.
 
-## 4. Tạo biến và queries dùng chung
+## 4. Creating shared variables and queries
 
 ### 4.1. `variables.tf`
 
 ```hcl
 variable "datadog_api_url" {
   type        = string
-  description = "API endpoint của đúng Datadog site/organization."
+  description = "API endpoint for the target Datadog site/organization."
 }
 
 variable "environment" {
@@ -158,7 +158,7 @@ variable "environment" {
 
   validation {
     condition     = can(regex("^[a-z0-9][a-z0-9_.-]*$", var.environment))
-    error_message = "environment phải là tag value đơn, không chứa cú pháp filter."
+    error_message = "environment must be a single tag value without filter syntax."
   }
 }
 
@@ -168,7 +168,7 @@ variable "service_name" {
 
   validation {
     condition     = can(regex("^[a-z0-9][a-z0-9_.-]*$", var.service_name))
-    error_message = "service_name phải là tag value đơn đã được chuẩn hóa."
+    error_message = "service_name must be a single normalized tag value."
   }
 }
 
@@ -178,7 +178,7 @@ variable "name_prefix" {
 }
 ```
 
-Validation giữ hai giá trị được chèn vào metric filters ở dạng đơn giản theo hợp đồng lab. Nếu môi trường cần tag values khác, thiết kế và kiểm tra việc escape/query thay vì mở rộng input tùy ý vào chuỗi filter.
+Validation keeps the two values interpolated into metric filters constrained per the lab contract. If your environment needs other tag characters, design and test proper escaping/quoting rather than letting arbitrary strings into filter expressions.
 
 ### 4.2. `main.tf`
 
@@ -209,11 +209,11 @@ locals {
 }
 ```
 
-Đưa credentials vào environment bằng secret injection của môi trường chạy; với phương thức đã chọn, provider đọc API/application keys từ các biến như `DD_API_KEY`, `DD_APP_KEY`. Không in chúng trong bước debug CI hoặc outputs.
+Supply credentials via your runtime's secret injection; under standard setup, the provider reads API/application keys from `DD_API_KEY` and `DD_APP_KEY`. Never print them in CI debug logs or outputs.
 
-Giá trị `api_url` phải là API endpoint của site, không phải URL một dashboard hay tên môi trường. Đối chiếu endpoint với organization trước khi plan; site sai có thể gây lỗi xác thực hoặc tác động sai đích.
+`api_url` must be the site's API endpoint, not a dashboard URL or environment name. Verify the endpoint against your organization before planning; a wrong site causes auth errors or targets the wrong org.
 
-Tags gắn lên monitor/SLO giúp quản lý tài nguyên. Chúng không tự thêm tags vào metric nguồn hoặc thay đổi filter của query; scope nằm trong các chuỗi query ở trên.
+Tags attached to monitors/SLOs help organize assets. They do not add tags to source metrics or alter query filters; query scope lives inside the query strings above.
 
 ### 4.3. `lab.tfvars`
 
@@ -224,11 +224,11 @@ service_name    = "checkout-api"
 name_prefix     = "dd-iac-lab"
 ```
 
-API URL trong ví dụ là cho US1; phải thay khi organization thuộc site khác. File này không chứa credentials. Chọn prefix riêng nếu nhiều người làm lab trong cùng organization, và quản lý state riêng cho từng bộ resources.
+The API URL shown is for US1; replace it if your organization is on another site. This file contains no credentials. Pick a unique prefix if multiple learners share an organization, and keep separate states for each resource set.
 
-## 5. Khai báo hai monitors trong `monitors.tf`
+## 5. Declaring two monitors in `monitors.tf`
 
-### 5.1. Error ratio trên tổng cửa sổ
+### 5.1. Window-wide error ratio
 
 ```hcl
 resource "datadog_monitor" "error_ratio" {
@@ -239,9 +239,9 @@ resource "datadog_monitor" "error_ratio" {
 
   message = <<-EOT
     Scope: ${local.scope}.
-    Đối chiếu errors và tổng requests trong cùng cửa sổ 5 phút.
-    Kiểm tra traffic, deployment và logs/traces trước khi kết luận nguyên nhân.
-    Tỷ lệ không có mẫu số hoặc telemetry thiếu cần được điều tra riêng.
+    Compare errors and total requests within the same 5-minute window.
+    Inspect traffic, deployments, and logs/traces before concluding a root cause.
+    Ratios with zero denominator or missing telemetry must be investigated separately.
   EOT
 
   monitor_thresholds {
@@ -257,15 +257,15 @@ resource "datadog_monitor" "error_ratio" {
 }
 ```
 
-Query và `monitor_thresholds.critical` lấy cùng một local để tránh ngưỡng trong chuỗi khác ngưỡng cấu hình. Nếu đổi ngưỡng, sửa cả tiêu đề đang mô tả 5% để người đọc không thấy tên cũ.
+The query and `monitor_thresholds.critical` reference the same local so the query threshold never drifts from the threshold block. If changing thresholds, update the title mentioning `5%` too so readers aren't misled by stale names.
 
-Trong monitor dùng arithmetic với `.as_count()`, Datadog có evaluation path cộng theo thời gian trước phép chia. Với `sum(last_5m)`, query ở đây hướng tới tổng bad / tổng total trong cửa sổ. [Tài liệu as_count trong Monitor Evaluations](https://docs.datadoghq.com/monitors/guide/as-count-in-monitor-evaluations/).
+In monitors using arithmetic with `.as_count()`, Datadog uses an evaluation path that sums over time before dividing. With `sum(last_5m)`, this query evaluates `total bad / total requests` over the window. [as_count in Monitor Evaluations](https://docs.datadoghq.com/monitors/guide/as-count-in-monitor-evaluations/).
 
-Ví dụ một bucket có 1.000 requests/10 errors và bucket khác có 10 requests/5 errors: tỷ lệ chung là `15/1.010`, khoảng 1,49%, không phải trung bình `1%` với `50%`.
+For instance, one bucket with 1,000 requests / 10 errors and another with 10 requests / 5 errors give an overall ratio of `15 / 1,010` (~1.49%), not the average of `1%` and `50%`.
 
-`on_missing_data` và lựa chọn full window cần được xác minh cho monitor type/provider version đang dùng. Cấu hình bài chọn hiển thị no data khi evaluation không có dữ liệu và không yêu cầu cửa sổ đầy đủ; điều đó chưa đặt ra toàn bộ chính sách phát hiện mất telemetry.
+Verify `on_missing_data` and full-window options for your monitor type and provider version. This lab sets missing evaluations to show no data and disables full-window gating; that alone does not define a complete telemetry-loss alerting policy.
 
-### 5.2. Error count tuyệt đối
+### 5.2. Absolute error count
 
 ```hcl
 resource "datadog_monitor" "error_count" {
@@ -276,8 +276,8 @@ resource "datadog_monitor" "error_count" {
 
   message = <<-EOT
     Scope: ${local.scope}.
-    Error count đã vượt ngưỡng của lab trong cửa sổ 5 phút.
-    Đối chiếu total requests và error ratio để hiểu mức ảnh hưởng.
+    Error count exceeded the lab threshold over a 5-minute window.
+    Compare total requests and error ratio to understand impact.
   EOT
 
   monitor_thresholds {
@@ -292,17 +292,17 @@ resource "datadog_monitor" "error_count" {
 }
 ```
 
-Một lỗi trên một request tạo ratio 100% nhưng count nhỏ; 100 lỗi trên một triệu requests có ratio thấp nhưng nhiều lỗi tuyệt đối. Hai monitors nhằm thể hiện khác biệt đó. Trong vận hành thực tế, cần thêm chính sách traffic tối thiểu, mức độ tác động và routing phù hợp thay vì để mọi cảnh báo cùng gọi trực.
+One error in one request is a 100% ratio with tiny count; 100 errors in one million requests is a tiny ratio with significant absolute errors. The two monitors illustrate that distinction. In real operations, add minimum-traffic guards, impact tiers, and appropriate routing rather than paging identically on both.
 
-Schema provider định nghĩa query, thresholds và options; monitor query có thể được API validate trong plan theo cấu hình/provider hỗ trợ. Không tắt validation chỉ để bỏ qua query bị từ chối. [Tài liệu datadog_monitor](https://registry.terraform.io/providers/DataDog/datadog/latest/docs/resources/monitor).
+The provider schema defines queries, thresholds, and options; monitor queries may be API-validated during `plan` depending on configuration and provider support. Never disable validation just to push through a rejected query. [datadog_monitor Resource](https://registry.terraform.io/providers/DataDog/datadog/latest/docs/resources/monitor).
 
-### 5.3. Cấu hình tài nguyên khác với thông báo thực tế
+### 5.3. Resource configuration vs. actual notification delivery
 
-Messages mẫu không chứa handles nhận tin. Tuy nhiên organization có thể có routing/notification rules áp theo tags hoặc loại monitor. Kiểm tra luồng của môi trường lab trước khi tạo và thử trạng thái cảnh báo; không dùng kênh vận hành thật làm nơi thử mặc định.
+These sample messages contain no notification handles. However, your organization may have tag-based or monitor-type routing rules. Check lab routing paths before creating and testing alert states; never use real on-call channels as a default playground.
 
-`renotify_interval = 0` không có nghĩa monitor đã bị disable. Dữ liệu thử vẫn có thể làm nó chuyển trạng thái theo điều kiện. Nếu cần thử routing, thực hiện một bài kiểm tra có người nhận lab và ghi lại cả lần trigger lẫn recovery.
+`renotify_interval = 0` does not disable the monitor. Test data can still trigger state transitions. When testing routing, run a scoped test with a lab recipient and record both trigger and recovery.
 
-## 6. Khai báo metric-based SLO trong `slo.tf`
+## 6. Declaring a metric-based SLO in `slo.tf`
 
 ```hcl
 locals {
@@ -313,7 +313,7 @@ locals {
 resource "datadog_service_level_objective" "availability" {
   name        = "[${var.name_prefix}] ${var.service_name} server availability"
   type        = "metric"
-  description = "Good / total completed API requests; env=${var.environment}. Không đại diện toàn bộ hành trình người dùng."
+  description = "Good / total completed API requests; env=${var.environment}. Does not represent the entire user journey."
 
   query {
     numerator   = local.good_count
@@ -333,25 +333,25 @@ resource "datadog_service_level_objective" "availability" {
 }
 ```
 
-Provider có resource `datadog_service_level_objective` cho metric-based SLO với numerator/denominator và thresholds. Warning của SLO phải lớn hơn target; các giá trị primary timeframe cần khớp threshold tương ứng. [Tài liệu Terraform SLO Resource](https://registry.terraform.io/providers/DataDog/datadog/latest/docs/resources/service_level_objective).
+The provider offers `datadog_service_level_objective` for metric-based SLOs with numerator/denominator and thresholds. SLO `warning` must be higher than `target`, and top-level primary timeframe fields must align with the matching `thresholds` block. [Terraform SLO Resource](https://registry.terraform.io/providers/DataDog/datadog/latest/docs/resources/service_level_objective).
 
-Không lấy error ratio monitor đang alert hay OK làm tử số good events trong resource này. SLO đo từ metric contract; monitor đánh giá cửa sổ ngắn và điều kiện riêng.
+Do not feed the error-ratio monitor's `ALERT`/`OK` state as the good-event numerator here. This SLO measures from the metric contract; monitors evaluate short windows and separate conditions.
 
-### 6.1. Thay SLO target là một thay đổi có ý nghĩa
+### 6.1. Changing an SLO target is a meaningful change
 
-Đổi 99,5% thành 99,9% làm thay đổi error budget và cách đội diễn giải kết quả. Không xem đó là sửa một con số để plan đẹp hơn. Ghi lý do, phạm vi và người sở hữu mục tiêu trong review.
+Changing 99.5% to 99.9% alters the error budget and how teams interpret results. Do not treat it as tweaking a number to tidy up a plan. Record the rationale, scope, and owner during review.
 
-Nếu đổi scope hoặc định nghĩa good, cần ghi mốc chuyển ngữ nghĩa. Đổi filter mà giữ nguyên tên không làm lịch sử trước/sau trở thành cùng một phép đo.
+If changing the scope or `good` definition, mark the semantic boundary timestamp. Changing filters while keeping the same name does not make before/after history comparable.
 
-### 6.2. Gói dữ liệu còn thiếu
+### 6.2. Accounting for missing data
 
-SLO mới tạo không tự đảm bảo có đủ bảy ngày dữ liệu hợp lệ. Kiểm tra thời gian metric đã phát, coverage, quy tắc zero/missing và khả năng dữ liệu còn được truy vấn.
+A newly created SLO does not automatically have seven days of valid data. Check how long the metric has been emitted, coverage, zero/missing policies, and data retention.
 
-Một query valid nhưng không có events cần được trình bày như giới hạn đo. Không phát số good giả để làm SLO xanh trong lúc chưa có telemetry thực.
+A valid query with zero events must be presented as a measurement limitation. Never emit fake good events to turn an SLO green while real telemetry is absent.
 
-## 7. Khai báo dashboard trong `dashboard.tf`
+## 7. Declaring the dashboard in `dashboard.tf`
 
-Bài dùng `datadog_dashboard` với HCL có schema, giúp theo dõi từng widget và tham chiếu IDs trực tiếp. `datadog_dashboard_json` là một lựa chọn khác; không quản lý cùng dashboard bằng cả hai resource types.
+This lab uses `datadog_dashboard` with typed HCL schema, tracking each widget cleanly and referencing resource IDs directly. `datadog_dashboard_json` is an alternative; never manage the same dashboard with both resource types.
 
 ```hcl
 resource "datadog_dashboard" "checkout" {
@@ -368,7 +368,7 @@ resource "datadog_dashboard" "checkout" {
         Monitor count ID: ${datadog_monitor.error_count.id}
         Metric SLO ID: ${datadog_service_level_objective.availability.id}
         SLO: good/total completed requests over 7d, target ${local.slo_target}%.
-        Không dùng average của error-percent buckets làm tỷ lệ toàn kỳ.
+        Do not average per-bucket error percentages as the overall period rate.
       EOT
     }
   }
@@ -427,23 +427,23 @@ resource "datadog_dashboard" "checkout" {
 }
 ```
 
-Cấu trúc widgets, metric queries và formulas được resource dashboard của provider hỗ trợ. Đối chiếu schema với version đã pin khi thêm loại widget/options khác. [Tài liệu datadog_dashboard](https://registry.terraform.io/providers/DataDog/datadog/latest/docs/resources/dashboard).
+Widget structures, metric queries, and formulas are supported by the provider's dashboard resource. Check the schema for your pinned provider version when adding other widget types or options. [datadog_dashboard Resource](https://registry.terraform.io/providers/DataDog/datadog/latest/docs/resources/dashboard).
 
-Dashboard cố định scope theo input của state này. Nó không có dropdown đổi environment; điều đó giúp tránh việc monitor/SLO vẫn cố định `lab` trong khi dashboard đã được người đọc chuyển sang một scope khác mà không nhận ra.
+The dashboard fixes its scope to this state's inputs without an environment dropdown, preventing a reader from switching the dashboard to another environment while monitors and SLOs stay fixed on `lab`.
 
-### 7.1. Tham chiếu tạo dependency thật
+### 7.1. References create real dependencies
 
-Dashboard tham chiếu monitor và SLO IDs nên Terraform hiểu quan hệ giữa chúng. Không cần điền một dãy ID thủ công sau lần apply rồi commit IDs đó vào HCL.
+Because the dashboard references monitor and SLO IDs, Terraform understands the dependency graph automatically. You do not need to apply once, copy IDs by hand, and commit hardcoded IDs into HCL.
 
-Giữ chiều dependency rõ. Nếu monitor message lại tham chiếu URL dashboard trong khi dashboard tham chiếu monitor ID, bạn có thể tạo cycle. Muốn bổ sung liên kết hai chiều, thiết kế lại cấu trúc/tham chiếu theo nhu cầu; đừng thêm `depends_on` ngẫu nhiên vì nó không xóa được cycle dữ liệu.
+Keep dependency direction clear. If monitor messages reference the dashboard URL while the dashboard references monitor IDs, you create a dependency cycle. If bidirectional links are required, redesign the structure; do not add `depends_on` randomly because it cannot break a data cycle.
 
-### 7.2. Resource metadata không phải data tags
+### 7.2. Resource metadata is not metric data tags
 
-Không giả định mọi loại tài nguyên đều chấp nhận cùng một danh sách tags hoặc cùng schema quyền chỉnh sửa. Mẫu dashboard ghi owner/phạm vi trong description và content; monitor/SLO dùng tags từ locals theo schema của chúng.
+Do not assume every resource type accepts the exact same `tags` list or permissions schema. The sample dashboard places owner/scope in its description and note widget; monitors and SLOs use `tags` from `locals` per their schemas.
 
-Quyền sửa hoặc restriction policy, nếu cần quản lý bằng Terraform, là một phần cấu hình riêng phải đối chiếu provider/API. Một dòng `managed-by:terraform` không ngăn người khác sửa qua UI.
+Edit permissions or restriction policies, if managed via Terraform, require separate configuration checked against the provider/API. A `managed-by:terraform` tag does not stop someone from editing a resource in the UI.
 
-## 8. Outputs và lần plan đầu tiên
+## 8. Outputs and first plan
 
 ### 8.1. `outputs.tf`
 
@@ -468,11 +468,11 @@ output "slo_id" {
 }
 ```
 
-Outputs phục vụ bàn giao và đối chiếu object thật. Không output credentials hoặc raw provider configuration để thuận tiện debug.
+Outputs aid handoff and reconciling real remote objects. Never output credentials or raw provider configs just for debugging convenience.
 
-### 8.2. Init, format và validate
+### 8.2. Init, format, and validate
 
-Sau khi thay provider version placeholder và chuẩn bị environment xác thực:
+After replacing the provider version placeholder and setting auth env vars:
 
 ```shell
 terraform init
@@ -480,112 +480,112 @@ terraform fmt -check -recursive
 terraform validate
 ```
 
-Nếu format check báo khác, chạy `terraform fmt` trong thư mục lab rồi đọc diff. `validate` kiểm tra cấu hình/schema theo provider đã cài, không xác nhận query đã có dữ liệu đúng kỳ vọng.
+If formatting fails, run `terraform fmt` in the lab folder and inspect the diff. `validate` checks syntax and schema against the installed provider, not whether queries return expected data.
 
-Giữ `.terraform.lock.hcl` được init tạo và kiểm tra provider/version trong đó. Lần chạy tiếp theo phải dùng cùng lock file của cấu hình đã được xem xét.
+Keep `.terraform.lock.hcl` generated by `init` and verify the recorded provider/version. Subsequent runs must use the exact reviewed lock file.
 
-### 8.3. Tạo saved plan và đọc nội dung
+### 8.3. Creating and reading a saved plan
 
 ```shell
 terraform plan -var-file=lab.tfvars -out=review.tfplan
 terraform show -no-color review.tfplan
 ```
 
-Với state lab mới và chỉ các resources của bài, kỳ vọng bốn objects được tạo: hai monitors, một SLO, một dashboard. Nếu có import, state cũ hoặc cấu hình bổ sung, đọc theo tình trạng thực tế thay vì ép số lượng phải bằng bốn.
+With a fresh lab state and only these resources, expect four objects to be created: two monitors, one SLO, and one dashboard. If importing or modifying existing state, verify against actual circumstances rather than assuming the count is always four.
 
-IDs chưa biết trước apply là bình thường. Điều cần xem gồm đúng site/inputs, queries, ngưỡng, options missing data, target SLO và các actions create/update/delete/replace. Một dòng summary không đủ để đánh giá nội dung thay đổi.
+Unknown IDs prior to `apply` are normal. Inspect site/inputs, queries, thresholds, missing-data options, SLO targets, and `create`/`update`/`delete`/`replace` actions. Reading only the summary line is not enough to evaluate a change.
 
-Terraform cho phép lưu plan để apply chính kế hoạch đó; saved plan cần được quản lý như artifact có thể chứa thông tin cấu hình nhạy cảm. [Tài liệu terraform plan](https://developer.hashicorp.com/terraform/cli/commands/plan).
+Terraform lets you save plans so `apply` executes that exact reviewed artifact; treat saved plans as artifacts that can hold sensitive config details. [terraform plan](https://developer.hashicorp.com/terraform/cli/commands/plan).
 
-Nếu cấu hình hoặc dữ liệu đầu vào thay đổi sau review, tạo plan mới và đọc lại. Không apply một plan cũ chỉ vì tên file vẫn là `review.tfplan`.
+If config or inputs change after review, generate and inspect a fresh plan. Never apply a stale plan just because its filename is still `review.tfplan`.
 
-## 9. Apply và kiểm tra cả cấu hình lẫn hành vi
+## 9. Applying and verifying both configuration and behavior
 
-### 9.1. Apply đúng saved plan đã đọc
+### 9.1. Applying the exact reviewed saved plan
 
-Sau khi kế hoạch phù hợp phạm vi lab và quy trình review của đội:
+Once the plan aligns with lab scope and team review:
 
 ```shell
 terraform apply review.tfplan
 terraform output
 ```
 
-Lệnh apply saved plan thực thi kế hoạch đã lưu; việc kiểm tra/review phải diễn ra trước bước này. Không thay nó bằng một lệnh apply tạo plan mới nếu mục tiêu là thực hiện đúng artifact đã được xem xét.
+Applying a saved plan executes the exact reviewed plan; review happens *before* this step. Do not replace it with a plain `apply` that re-plans if your workflow requires executing the reviewed artifact.
 
-Nếu apply lỗi giữa chừng, một phần tài nguyên có thể đã được tạo hoặc cập nhật. Đọc lỗi, trạng thái và ID thực tế; tạo plan mới sau khi hiểu tình trạng. Không xóa state rồi chạy lại để “làm sạch”, vì object đã tạo có thể vẫn còn trên Datadog.
+If `apply` fails partway through, some resources may already be created or updated. Read the error, state, and actual IDs, then generate a new plan once you understand the state. Never delete state and re-run to "start clean," because created objects still exist in Datadog.
 
-### 9.2. Kiểm tra object thật theo IDs
+### 9.2. Verifying real objects by ID
 
-Dùng outputs và mở đúng site. Đối chiếu:
+Use the outputs and open the exact site. Check:
 
-| Object | Nội dung cần kiểm tra |
+| Object | What to verify |
 | --- | --- |
-| Dashboard | Scope, rate unit, công thức percent và IDs ở note |
-| Ratio monitor | Query 5 phút, ngưỡng 0,02/0,05 và hành vi missing data |
-| Count monitor | Ngưỡng 50 errors trong 5 phút, không phải 50 errors/second |
-| SLO | Metric-based, good/total, cửa sổ 7 ngày và target 99,5% |
+| Dashboard | Scope, rate unit, percentage formula, and IDs in the note |
+| Ratio monitor | 5m query, 0.02/0.05 thresholds, missing-data setting |
+| Count monitor | Threshold 50 errors in 5m (not 50 errors/second) |
+| SLO | Metric-based, `good`/`total`, 7d window, 99.5% target |
 
-Xem dữ liệu nguồn của một khoảng có traffic đã biết. Nếu widget rỗng, kiểm tra metric/tag/timeframe trước khi sửa HCL thành filter rộng hơn.
+Inspect source data for a window with known traffic. If a widget is empty, verify metrics/tags/timeframe before widening HCL filters.
 
-Sau khi xác minh cấu hình:
+After verifying the live objects:
 
 ```shell
 terraform plan -var-file=lab.tfvars -detailed-exitcode
 ```
 
-`-detailed-exitcode` dùng `0` cho plan không có thay đổi, `1` cho lỗi và `2` cho plan có thay đổi. CI phải phân biệt các trường hợp này. [Tài liệu terraform plan về exit codes](https://developer.hashicorp.com/terraform/cli/commands/plan#other-options).
+`-detailed-exitcode` returns `0` for no changes, `1` for errors, and `2` for a non-empty plan. CI pipelines must handle these codes properly. [terraform plan exit codes](https://developer.hashicorp.com/terraform/cli/commands/plan#other-options).
 
-Một plan sạch chứng minh sự đồng bộ cấu hình theo phạm vi provider/state đang đọc, không chứng minh SLO đạt mục tiêu hoặc monitor đã thử thành công.
+A clean plan proves config matches state as read by the provider—not that the SLO meets target or that alerts have been tested.
 
-### 9.3. Thử hành vi bằng dữ liệu có giới hạn
+### 9.3. Testing behavior with bounded data
 
-Chuẩn bị traffic hoặc bộ phát metric lab đúng hợp đồng, ghi timestamp và chờ cửa sổ đánh giá tương ứng. Ví dụ các tập quan sát riêng:
+Prepare lab traffic or a metric emitter matching the contract, record timestamps, and wait for evaluation windows. Illustrative distinct test sets:
 
-| Tổng requests | Errors | Error ratio | Điều cần phân biệt |
+| Total requests | Errors | Error ratio | What to distinguish |
 | ---: | ---: | ---: | --- |
-| 500 | 5 | 1% | Dưới các ngưỡng minh họa |
-| 200 | 20 | 10% | Ratio vượt 5%, count chưa vượt 50 |
-| 10.000 | 60 | 0,6% | Count vượt 50, ratio dưới warning 2% |
-| 0 | 0 | Không xác định | Không thể suy service thành công 100% |
+| 500 | 5 | 1% | Below all illustrative thresholds |
+| 200 | 20 | 10% | Ratio exceeds 5%, count stays below 50 |
+| 10,000 | 60 | 0.6% | Count exceeds 50, ratio below 2% warning |
+| 0 | 0 | Undefined | Cannot infer 100% service success |
 
-Các số là dữ liệu bài tập, không yêu cầu tạo tải lớn trên một service thật. Nếu windows chồng nhau hoặc có traffic khác, kết quả monitor dựa trên toàn tập đúng cửa sổ, không chỉ batch vừa chạy.
+These numbers are lab exercises—no heavy load on a real service is needed. If windows overlap or other traffic runs, monitors evaluate the entire window contents, not just your latest batch.
 
-Đối chiếu warning, alert và recovery cùng query thực tế. Với SLO, dùng good/total của khoảng được đo để kiểm tra; đừng lấy trạng thái monitor 5 phút thay cho tỷ lệ bảy ngày.
+Verify warnings, alerts, and recoveries against actual queries. For the SLO, check `good`/`total` over the measured period rather than treating the 5-minute monitor status as a 7-day ratio.
 
-## 10. Xử lý drift qua một thay đổi nhỏ có chủ đích
+## 10. Handling drift via a small intentional change
 
-### 10.1. Tạo drift trong tài nguyên lab
+### 10.1. Introducing drift on a lab resource
 
-Sau baseline apply, chọn ratio monitor do state này sở hữu và đổi một trường dễ đối chiếu qua UI, ví dụ warning từ 2% sang 3%. Ghi ID, field và mốc thay đổi; chỉ làm trong phạm vi lab đã chuẩn bị.
+After the baseline apply, pick the ratio monitor owned by this state and edit one easily verifiable field in the UI—for instance, changing warning from `2%` (`0.02`) to `3%` (`0.03`). Record the ID, field, and timestamp; do this strictly inside your lab scope.
 
-Chạy plan lại với cùng inputs. Terraform cần cho thấy khác biệt liên quan giữa cấu hình mong muốn và object đang đọc. Phân biệt thay đổi do người sửa UI với thay đổi do defaults/provider normalization.
+Re-run `plan` with the same inputs. Terraform should detect the diff between desired HCL and live remote state. Distinguish manual UI edits from provider defaults/normalization diffs.
 
-Nếu không thấy diff, kiểm tra có đang dùng đúng state, đúng organization/ID, đúng field được provider quản lý hoặc có cơ chế ignore nào đã áp dụng hay không. Không mặc định drift detection bị hỏng chỉ từ một plan ở nhầm thư mục.
+If no diff appears, check whether you are in the right directory/state, targeting the right org/ID, modifying a provider-managed field, or hitting an `ignore_changes` rule. Do not assume drift detection is broken from one misplaced command.
 
-### 10.2. Chọn nguồn cấu hình sẽ được giữ
+### 10.2. Choosing which source of truth wins
 
-Có hai hướng hợp lệ theo mục đích:
+Two valid resolutions depending on intent:
 
-- Giữ HCL làm cấu hình mong muốn: đọc plan khôi phục warning về giá trị trong code, rồi apply kế hoạch đó.
-- Tiếp nhận thay đổi UI: cập nhật HCL có review, kiểm tra query/threshold/title liên quan và tạo plan mới.
+- Keep HCL as desired state: review the plan restoring warning back to code's value, then apply it.
+- Accept the UI change: update HCL through code review—checking related queries/thresholds/titles—and generate a new plan.
 
-Không giữ một thay đổi khẩn cấp chỉ ở UI nhiều ngày rồi tiếp tục các lần apply khác như thể code đã phản ánh nó. Ghi lại thay đổi và đưa nó về cùng quy trình quản lý.
+Never leave an emergency UI edit unreconciled for days while continuing unrelated applies as if code reflected reality. Document the change and bring it back under one workflow.
 
-### 10.3. Đừng che drift quan trọng
+### 10.3. Do not mask critical drift
 
-`ignore_changes` rộng cho query, thresholds hoặc cả tài nguyên có thể khiến plan im lặng trong khi semantics đã đổi. Chỉ dùng cơ chế bỏ qua field khi có chủ sở hữu và lý do cụ thể, hiểu khả năng provider/API của đúng version.
+Broad `ignore_changes` on queries, thresholds, or whole resources can silence plans while semantics silently diverge. Use ignore rules only with an explicit owner, clear rationale, and understanding of provider/API behavior for your version.
 
-Một tag quản trị được hệ thống khác bổ sung có thể cần mô hình ownership riêng; điều đó không tự là lý do bỏ qua mọi tags và options. Plan sạch do bỏ qua phần quan trọng không đạt tiêu chí của bài.
+Governance tags added externally by another system might justify a separate ownership pattern; that does not justify ignoring all tags and options. A clean plan achieved by ignoring critical fields fails the lab criteria.
 
-## 11. Tiếp quản tài nguyên có sẵn bằng import
+## 11. Adopting an existing resource with import
 
-Phần này là quy trình cho một object chưa thuộc state, không phải bước cần chạy lại trên bốn resources vừa tạo. Trước import, xác nhận object không đang được quản lý bởi state/công cụ khác và xác định người sở hữu việc tiếp quản.
+This section shows how to adopt an unmanaged object—not something to re-run on the four resources already in state. Before importing, verify the object is not owned by another state/tool and identify the owner taking it over.
 
-### 11.1. Chuẩn bị cấu hình sát object hiện có
+### 11.1. Writing configuration matching the existing object
 
-Đọc đúng monitor cần nhận quản lý, ghi ID, query/type, thresholds, message, tags và options liên quan. Viết resource block với trạng thái mong muốn có chủ đích; đừng lấy nguyên mẫu monitor ratio để gắn vào một monitor có loại và ý nghĩa khác.
+Inspect the target monitor and record its ID, query/type, thresholds, message, tags, and options. Write a resource block matching the intended state; never copy the ratio monitor template onto a monitor with a completely different type and meaning.
 
-Ví dụ import block cho monitor chưa được quản lý:
+Example `import` block for an unmanaged monitor:
 
 ```hcl
 import {
@@ -594,32 +594,32 @@ import {
 }
 ```
 
-Thay ID bằng giá trị thực tế đã xác minh. Resource `datadog_monitor.error_ratio` phải có trong cấu hình và chưa gắn với một remote object khác ở state này.
+Replace the ID with the verified value. The resource `datadog_monitor.error_ratio` must exist in HCL and must not already be bound to another remote object in this state.
 
-Terraform hỗ trợ import blocks trong vòng plan/apply; định dạng ID phụ thuộc resource/provider. [Tài liệu import block](https://developer.hashicorp.com/terraform/language/block/import).
+Terraform supports declarative `import` blocks in the plan/apply cycle; ID formats depend on the resource/provider. [Import Block](https://developer.hashicorp.com/terraform/language/block/import).
 
-### 11.2. Đọc cả import và các updates đi kèm
+### 11.2. Reading both the import and accompanying updates
 
 ```shell
 terraform plan -var-file=lab.tfvars -out=adopt.tfplan
 terraform show -no-color adopt.tfplan
 ```
 
-Plan có thể vừa nhận object vào state vừa dự kiến cập nhật fields để khớp HCL. Việc thấy chữ import không có nghĩa lần apply chỉ đọc metadata. Nếu chưa muốn đổi ngữ nghĩa object lúc tiếp quản, điều chỉnh cấu hình và đọc lại cho tới khi các actions đúng mục tiêu.
+The plan may both import the object into state and propose field updates to match your HCL. Seeing `import` does not mean `apply` is read-only. If you want zero semantic changes during adoption, adjust HCL and re-plan until the actions match your intent.
 
-Khi áp dụng kế hoạch đã kiểm tra, đối chiếu ID trước/sau và tạo plan xác minh. Ghi object đã chuyển ownership sang state nào. Các dashboard/SLO nhận quản lý cũng theo nguyên tắc đó, với ID/schema import của từng resource.
+After applying the reviewed plan, verify the ID before/after and run a fresh verification plan. Document which state now owns the object. Dashboards and SLOs follow the same adoption pattern using each resource's ID and import schema.
 
-### 11.3. Import không tái tạo ý định thiết kế
+### 11.3. Importing does not reconstruct design intent
 
-Import không biết lý do ngưỡng được chọn, ai được gọi khi alert hoặc query có bao phủ service không. Terraform cũng không tự dựng đầy đủ quan hệ nghiệp vụ giữa các objects chỉ từ ID. [Tài liệu HashiCorp về giới hạn import](https://developer.hashicorp.com/terraform/tutorials/state/state-import).
+Importing cannot tell you why a threshold was chosen, who gets paged, or whether the query actually covers the service. Nor does Terraform infer business relationships across objects from IDs alone. [HashiCorp State Import Limits](https://developer.hashicorp.com/terraform/tutorials/state/state-import).
 
-Cần bổ sung mô tả contract, owner và các tham chiếu trong code. Không đặt một object dưới Terraform rồi coi như đã hoàn tất việc hiểu và nghiệm thu nó.
+Add contract descriptions, owners, and code references explicitly. Putting an object under Terraform does not finish understanding or validating it.
 
-## 12. Đổi resource address mà giữ object
+## 12. Changing a resource address while keeping the remote object
 
-Tên `error_ratio` trong `datadog_monitor.error_ratio` là địa chỉ Terraform, khác với `name` hiển thị trên Datadog và khác với ID remote object. Đổi một loại tên có tác động khác với đổi các loại còn lại.
+The label `error_ratio` in `datadog_monitor.error_ratio` is a Terraform resource address—distinct from Datadog's display `name` and remote object ID. Renaming each one has different consequences.
 
-Giả sử muốn đổi label resource thành `server_error_ratio` để rõ nghĩa. Đổi resource label, cập nhật tất cả references trong dashboard/outputs và thêm:
+Suppose you want to rename the resource label to `server_error_ratio` for clarity. Rename the resource block, update all references in the dashboard and outputs, and add:
 
 ```hcl
 moved {
@@ -628,121 +628,121 @@ moved {
 }
 ```
 
-Đọc plan để xác minh đây là address move và không có destroy/create ngoài ý định. Chỉ riêng việc đổi tên block không chứng minh Terraform hiểu bạn muốn giữ object cũ.
+Inspect the plan to confirm Terraform treats it as an address move with zero unintended destroy/create. Renaming the block alone does not tell Terraform to preserve the existing object.
 
-`moved` block cho Terraform biết mapping địa chỉ khi refactor, tránh diễn giải một thao tác đổi địa chỉ như xóa/tạo lại trong trường hợp phù hợp. [Tài liệu Refactor Modules](https://developer.hashicorp.com/terraform/language/modules/develop/refactoring).
+A `moved` block informs Terraform of address refactoring so it updates state mappings instead of destroying/recreating when compatible. [Refactor Modules](https://developer.hashicorp.com/terraform/language/modules/develop/refactoring).
 
-Giữ mapping trong thời gian những states dùng phiên bản cấu hình cũ còn cần nâng cấp theo đường đó. Khi chuyển sang module hoặc `for_each`, lập mapping theo địa chỉ từng instance, không suy từ tên hiển thị giống nhau.
+Keep `moved` blocks as long as states using older config versions might still upgrade along that path. When refactoring into modules or `for_each`, map exact instance addresses rather than relying on matching display names.
 
-Một replacement thật có thể làm ID đổi, ảnh hưởng links/references và cách đội sử dụng object. Cần đọc field nào gây replacement và các hệ thống ngoài Terraform còn tham chiếu ID trước khi thực hiện.
+An actual replacement changes the remote ID, breaking external links/references and team workflows. Inspect which attributes force replacement and check external systems referencing IDs before proceeding.
 
-## 13. Đưa quy trình vào CI với state và credentials được quản lý
+## 13. Moving the workflow into CI with managed state and credentials
 
-Luồng đề xuất:
+Suggested pipeline flow:
 
 ```text
 Pull request
-  → init với provider lock và backend đúng
+  → init with matching provider lock and backend
   → fmt / validate
-  → plan đúng môi trường
-  → xem diff, đặc biệt delete/replace/query/target/routing
-  → apply saved plan tương ứng theo quy trình của đội
-  → plan xác minh và kiểm tra dữ liệu/đối tượng thật
+  → plan against the right environment
+  → inspect diff, especially delete/replace/query/target/routing
+  → apply the matching saved plan per team approval process
+  → verification plan and live data/object checks
 ```
 
-Chạy init trước validate để provider và backend của job được xác định. Giữ các bước theo phụ thuộc của chúng và lưu kết quả cùng code revision được kiểm tra.
+Run `init` before `validate` so the job loads the proper provider and backend. Keep steps ordered by dependencies and tie outputs to the reviewed code revision.
 
-### 13.1. Inputs của plan và apply phải thuộc cùng môi trường
+### 13.1. Plan and apply inputs must target the same environment
 
-Giữ nhất quán code revision, lock file, backend/state, organization/site và var file. Saved plan không thể được coi là artifact dùng chung giữa `lab` và `prod` chỉ vì HCL giống nhau.
+Keep code revision, lock file, backend/state, organization/site, and var files aligned. A saved plan cannot be shared across `lab` and `prod` just because HCL looks similar.
 
-Tách states theo ranh giới owner/môi trường được đội chọn. Terraform workspace là một công cụ tổ chức state, không tự tạo ra đầy đủ cách ly credentials, quyền và quy trình review. Đừng đổi một biến `environment` trong cùng state rồi tưởng đang quản lý thêm môi trường thứ hai độc lập.
+Separate states along team-defined owner/environment boundaries. Terraform workspaces organize state files, yet do not automatically isolate credentials, permissions, or approval gates. Never swap one `environment` variable inside the same state and imagine you now manage an independent second environment.
 
-### 13.2. Credentials và plan/state artifacts
+### 13.2. Credentials and plan/state artifacts
 
-Secret injection cần giới hạn cho job và đúng môi trường. Chỉ job cần ghi mới được dùng quyền ghi theo mô hình của tổ chức; plan có thể cần đọc và validate qua API, nên xác định quyền theo thao tác thực tế.
+Scope secret injection tightly per job and environment. Only apply jobs should carry write permissions under your org's access model; `plan` may need read and API-validation access, so grant permissions matching actual operations.
 
-`sensitive` giúp che giá trị khỏi một số output, không tự mã hóa hoặc loại nó khỏi state/plan. HashiCorp lưu ý state và saved plans có thể chứa thông tin nhạy cảm và phải được quản lý tương ứng. [Tài liệu quản lý sensitive data](https://developer.hashicorp.com/terraform/language/manage-sensitive-data).
+`sensitive` hides values from certain console outputs; it does not encrypt or scrub them from state or saved plans. HashiCorp warns that state and saved plans can contain sensitive data and must be protected accordingly. [Manage Sensitive Data](https://developer.hashicorp.com/terraform/language/manage-sensitive-data).
 
-Không upload full state hoặc plan JSON lên một artifact store công khai để tiện review. Giới hạn truy cập, thời gian giữ và logs theo nhu cầu. Source control chứa HCL/lock file không thay thế việc bảo vệ backend.
+Never upload full state or plan JSON to public artifact stores for convenient review. Restrict access, retention, and logs as needed. Protecting HCL/lock files in Git does not replace protecting the state backend.
 
-### 13.3. Một state chỉ có một lượt ghi tại một thời điểm
+### 13.3. One write at a time per state
 
-Dùng locking của backend và cơ chế concurrency của CI cho cùng state. Nếu lock còn tồn tại, tìm lượt chạy đang giữ nó trước khi làm gì khác; không tự chạy `-lock=false` để vượt qua.
+Use backend locking and CI concurrency controls for a given state. If a lock persists, find the active run holding it before doing anything—never pass `-lock=false` to force past it.
 
-State lock không ngăn người sửa object qua UI, vì vậy vẫn cần ownership và cách xử lý thay đổi khẩn cấp. Nếu apply thành công một phần, lượt tiếp theo cần đọc tình trạng mới thay vì dùng lại một artifact cũ không còn phù hợp.
+State locks do not prevent someone from editing objects in the Datadog UI, so ownership rules and emergency-change workflows are still required. After a partial failed apply, the next run must inspect live state rather than reusing a stale plan artifact.
 
-## 14. Các lỗi thực hành thường gặp
+## 14. Common lab pitfalls
 
-| Hiện tượng | Điều cần xác minh |
+| Symptom | What to verify |
 | --- | --- |
-| Init từ chối version constraint | Placeholder đã thay, version tồn tại, registry/network và CLI phù hợp |
-| Validate báo field không được hỗ trợ | Provider đang khóa khác schema tài liệu đang đọc |
-| Plan bị API từ chối query | Monitor type, cú pháp, modifier, threshold và scope |
-| 401/403 hoặc lỗi đọc tài nguyên | Cơ chế xác thực, site/organization và quyền thực tế |
-| Apply tạo bản sao object có sẵn | Object chưa import, state/address/ownership không đúng |
-| Sau apply plan luôn đổi cùng một field | Defaults/normalization, provider version hoặc field do hệ thống khác quản lý |
-| Dashboard xanh nhưng monitor báo lỗi | Unit, aggregation, scope và cửa sổ của hai phép tính |
-| SLO không có dữ liệu | Metric contract, good/total, time range, coverage và data availability |
-| Rename dẫn tới destroy/create | Mapping `moved` hoặc địa chỉ/ID chưa đúng |
-| Xóa monitor bị chặn bởi dependency | References trong/ngoài state và kế hoạch tháo liên kết |
+| `init` rejects version constraint | Placeholder replaced, version exists, registry/network access, compatible CLI |
+| `validate` rejects a supported-looking field | Pinned provider version differs from the doc version you read |
+| `plan` fails API query validation | Monitor type, syntax, modifiers, thresholds, and scope |
+| 401/403 or resource read failure | Auth method, site/organization match, and effective permissions |
+| `apply` creates duplicate of existing object | Object not imported, or wrong state/address/ownership |
+| Post-apply `plan` always diffs the same field | Defaults/normalization, provider version, or external system managing that field |
+| Dashboard green while monitor alerts | Units, aggregation, scope, and window alignment between the two formulas |
+| SLO shows no data | Metric contract, `good`/`total`, timeframe, coverage, data availability |
+| Rename triggers destroy/create | Missing `moved` block or wrong address/ID mapping |
+| Monitor deletion blocked by dependencies | References inside/outside state and unlink plan |
 
-Không tắt validate hoặc force delete như phản xạ đầu tiên. Giữ lỗi cụ thể cùng resource address, ID và version để xác định đúng chỗ cần sửa.
+Do not disable validation or force-delete as a first reflex. Preserve exact error messages, resource addresses, IDs, and versions to fix the exact cause.
 
-Khi plan bất ngờ muốn xóa nhiều objects, dừng dependent apply và kiểm tra đang ở đúng thư mục, backend, workspace, var file và code revision. Một lỗi context có thể có tác động rộng dù diff của file vừa sửa rất nhỏ.
+Whenever a plan unexpectedly proposes deleting many objects, stop any dependent apply and verify working directory, backend, workspace, var file, and code revision. A context mistake can have massive blast radius even from a tiny file diff.
 
-## 15. Nghiệm thu và dọn tài nguyên lab
+## 15. Acceptance and cleaning up lab resources
 
-### 15.1. Tiêu chí hoàn thành của người học
+### 15.1. Learner completion criteria
 
-| Nội dung | Đạt khi |
+| Area | Met when |
 | --- | --- |
-| Hợp đồng dữ liệu | Giải thích được good/bad/total, units và boundaries |
-| Cấu hình | Bốn objects có scope nhất quán, query/threshold/target đúng |
-| Phiên bản | Provider cụ thể và lock file được ghi nhận |
-| State | Biết backend/state sở hữu IDs nào, không có hai chủ quản lý |
-| Plan/apply | Có saved plan được đọc, apply đúng và kiểm tra lại |
-| Hành vi | Phân biệt ratio/count, warning/alert/recovery và no data |
-| Drift | Phát hiện thay đổi UI và đưa quyết định về code |
-| Tiếp quản/refactor | Hiểu khi dùng import, khi dùng moved, kiểm tra IDs trước/sau |
-| Credentials | Không đưa secrets/state/plan nhạy cảm vào nơi chia sẻ không phù hợp |
+| Data contract | Can explain `good`/`bad`/`total`, units, and boundaries |
+| Configuration | All four objects share consistent scope, queries, thresholds, and targets |
+| Versioning | Specific provider version and lock file documented |
+| State | Know which backend/state owns which IDs, with no dual ownership |
+| Plan/apply | Saved plan reviewed, applied faithfully, and re-verified |
+| Behavior | Distinguish ratio vs. count, warning/alert/recovery, and no data |
+| Drift | Detect UI changes and reconcile back to code |
+| Adoption/refactor | Know when to use `import` vs. `moved`, checking IDs before/after |
+| Credentials | No secrets or sensitive state/plan artifacts exposed improperly |
 
-Mẫu bàn giao ngắn:
+Short handoff template:
 
 ```text
-Organization/site và môi trường:
+Organization/site and environment:
 Code revision / Terraform / provider / lock file:
 Backend/state owner:
-Dashboard ID, monitor IDs và SLO ID:
-Metric contract, mục tiêu và các giới hạn:
-Plan/apply đã thực hiện, thời điểm và kết quả:
-Khoảng dữ liệu đã đối chiếu, timezone:
-Drift/import/move đã thử và bằng chứng:
-Các phần chưa kiểm tra:
-Quyết định giữ hoặc dọn resources lab:
+Dashboard ID, monitor IDs, and SLO ID:
+Metric contract, target, and limits:
+Plans/applies executed, timestamps, and outcomes:
+Data window reconciled, timezone:
+Drift/import/move tests and evidence:
+Untested items:
+Decision to retain or destroy lab resources:
 ```
 
-### 15.2. Dọn qua kế hoạch destroy có phạm vi rõ
+### 15.2. Cleaning up via a scoped destroy plan
 
-Nếu đây là state riêng chỉ chứa tài nguyên lab và không còn người sử dụng, tạo kế hoạch dọn:
+If this state is dedicated solely to lab resources and no longer needed, generate a destroy plan:
 
 ```shell
 terraform plan -destroy -var-file=lab.tfvars -out=destroy.tfplan
 terraform show -no-color destroy.tfplan
 ```
 
-Kiểm tra đúng IDs, dependencies và tác động tới những đối tượng bên ngoài state. Khi đã thống nhất dọn đúng phạm vi, thực hiện kế hoạch đó:
+Verify exact IDs, dependencies, and impact on anything outside this state. Once scoped cleanup is confirmed, execute that plan:
 
 ```shell
 terraform apply destroy.tfplan
 ```
 
-Nếu một tài nguyên đang được dashboard, SLO, monitor khác hoặc quy trình vận hành tham chiếu, giải quyết quan hệ đó theo owner trước. Không bật force delete chỉ để bước dọn lab hoàn tất.
+If another dashboard, SLO, monitor, or operational workflow still references any resource, resolve those dependencies with its owner first. Never enable force-delete just to push lab cleanup through.
 
-### 15.3. Xóa khỏi state khác với xóa object
+### 15.3. Removing from state differs from destroying an object
 
-`terraform state rm` bỏ binding khỏi state và để remote object tiếp tục tồn tại; nếu cấu hình vẫn còn, lần plan sau có thể dự kiến tạo object khác. [Tài liệu terraform state rm](https://developer.hashicorp.com/terraform/cli/commands/state/rm).
+`terraform state rm` removes a binding from state while leaving the remote object alive; if the resource block stays in HCL, the next `plan` will propose creating another object. [terraform state rm](https://developer.hashicorp.com/terraform/cli/commands/state/rm).
 
-Vì thế, không dùng thao tác này như một cách dọn dashboard/monitor/SLO. Bàn giao ra khỏi Terraform cũng cần quy trình ownership và cấu hình tương ứng, khác với kế hoạch destroy.
+Therefore, never use `state rm` to clean up dashboards, monitors, or SLOs. Handing ownership outside Terraform also requires updating ownership metadata and removing HCL blocks cleanly, unlike a destroy plan.
 
-Kết quả có giá trị của bài là một cấu hình có thể xem xét, áp dụng và đối chiếu với objects thật, cùng khả năng giải thích vì sao mỗi query và ngưỡng tồn tại. Quản lý bằng Terraform giữ được ý định vận hành khi dashboard, monitors và SLO cùng thay đổi theo hệ thống.
+The valuable outcome of this lab is a reviewable, applied configuration reconciled against real remote objects, plus the ability to explain why every query and threshold exists. Managing observability with Terraform preserves operational intent as dashboards, monitors, and SLOs evolve alongside the system.

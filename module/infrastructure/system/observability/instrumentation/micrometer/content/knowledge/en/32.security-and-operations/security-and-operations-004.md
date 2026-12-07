@@ -1,56 +1,56 @@
-# TLS, chính sách mạng và quyền gửi dữ liệu tới hệ thống nhận
+# TLS, Network Policies, and Authorization for Sending Data to Receiving Systems
 
-Micrometer giúp ứng dụng Java ghi nhận metrics, nhưng dữ liệu chỉ có ích khi được chuyển đến đúng hệ thống nhận và được bảo vệ trong suốt quá trình truyền. Metrics có thể tiết lộ tên service, route, trạng thái giao dịch, cấu trúc dependency, lưu lượng và tình trạng nội bộ. Endpoint export vì vậy cần được bảo vệ như một giao diện vận hành có quyền truy cập riêng.
+Micrometer helps Java applications record metrics, but the data is only useful when delivered to the right receiving system and protected throughout transit. Metrics can reveal service names, routes, transaction states, dependency topology, traffic volume, and internal health. Export endpoints must therefore be protected as an operational interface with dedicated access controls.
 
-Khi thiết kế đường truyền metrics, cần trả lời ba câu hỏi:
+When designing the metrics transport path, three questions must be answered:
 
-1. **Ai kết nối với ai?** Prometheus thường chủ động scrape endpoint của ứng dụng; với registry push hoặc OTLP, ứng dụng chủ động gửi dữ liệu đến collector/backend.
-2. **Kết nối có được bảo vệ không?** TLS xác thực máy chủ và mã hóa đường truyền; mTLS có thể xác thực cả client.
-3. **Bên gửi có được phép gửi hoặc đọc dữ liệu không?** Cần xác thực danh tính, phân quyền, chính sách mạng và giới hạn endpoint.
+1. **Who connects to whom?** Prometheus typically initiates scrapes against the application's endpoint; with push registries or OTLP, the application initiates connections to the collector/backend.
+2. **Is the connection protected?** TLS authenticates the server and encrypts transit; mTLS can authenticate the client as well.
+3. **Is the sender allowed to send or read data?** Identity authentication, authorization, network policies, and endpoint restrictions are required.
 
-TLS, network policy và authorization giải quyết các lớp khác nhau. Chỉ bật HTTPS chưa đủ để giới hạn ai được scrape; chỉ có NetworkPolicy chưa mã hóa dữ liệu; token hợp lệ cũng không nên được gửi qua kết nối không được bảo vệ.
+TLS, network policies, and authorization address different layers. Enabling HTTPS alone does not restrict who can scrape; having a `NetworkPolicy` alone does not encrypt data; and valid tokens should never be transmitted over unprotected connections.
 
-## 1. Xác định mô hình truyền metrics trước khi cấu hình bảo mật
+## 1. Identify the Metrics Transport Model Before Configuring Security
 
-Micrometer hỗ trợ nhiều kiểu registry. Cách bảo vệ phụ thuộc vào hướng truyền dữ liệu.
+Micrometer supports multiple registry models. How you protect them depends on the direction of data transfer.
 
-| Mô hình | Bên khởi tạo kết nối | Endpoint cần bảo vệ | Quyền cần cấp |
+| Model | Connection initiator | Endpoint to protect | Permissions to grant |
 |---|---|---|---|
-| Prometheus pull | Prometheus kết nối đến ứng dụng | `/actuator/prometheus` hoặc endpoint scrape tương ứng | Prometheus được phép đọc metrics của service |
-| OTLP push qua collector | Ứng dụng kết nối đến OpenTelemetry Collector | OTLP receiver của collector | Workload được phép gửi telemetry đến collector |
-| Registry push trực tiếp | Ứng dụng kết nối đến metrics backend | API ingest của backend | Service identity được phép ghi metrics vào đúng project/account |
-| Pushgateway | Ứng dụng hoặc job kết nối đến Pushgateway | API Pushgateway | Job được phép ghi nhóm metrics được quản lý |
+| Prometheus pull | Prometheus connects to the application | `/actuator/prometheus` or the corresponding scrape endpoint | Prometheus is permitted to read the service's metrics |
+| OTLP push via collector | Application connects to the OpenTelemetry Collector | Collector's OTLP receiver | Workload is permitted to send telemetry to the collector |
+| Direct registry push | Application connects to the metrics backend | Backend ingest API | Service identity is permitted to write metrics to the right project/account |
+| Pushgateway | Application or job connects to Pushgateway | Pushgateway API | Job is permitted to write its managed metric group |
 
-Trong mô hình Prometheus pull, ứng dụng không cần chủ động gửi metrics ra Prometheus. Prometheus truy cập endpoint export của ứng dụng theo lịch scrape.
+In the Prometheus pull model, the application does not actively push metrics to Prometheus. Prometheus accesses the application's export endpoint on a scrape schedule.
 
-Trong mô hình OTLP hoặc push registry, ứng dụng cần quyền egress đến receiver. Collector có thể tiếp tục chuyển tiếp dữ liệu đến backend bằng một kết nối khác; quyền gửi của ứng dụng và quyền gửi của collector nên được quản lý riêng.
+In the OTLP or push registry model, the application needs egress permission to the receiver. The collector may then forward data to the backend over a separate connection; the application's send permissions and the collector's send permissions should be managed separately.
 
-Không mở cả ingress và egress rộng chỉ vì chưa xác định được mô hình. Hãy lập sơ đồ luồng dữ liệu và chỉ cấp quyền cho các đích, cổng và danh tính cần thiết.
+Do not open both ingress and egress broadly simply because the model has not been determined. Diagram the data flow and grant permissions only for the required destinations, ports, and identities.
 
-## 2. Phân biệt TLS, mTLS, xác thực và phân quyền
+## 2. Distinguish TLS, mTLS, Authentication, and Authorization
 
-| Cơ chế | Bảo vệ điều gì? | Ví dụ |
+| Mechanism | What does it protect? | Example |
 |---|---|---|
-| TLS | Mã hóa dữ liệu trên đường truyền và xác thực certificate của server | Prometheus xác minh certificate của ứng dụng |
-| Mutual TLS (mTLS) | TLS hai chiều; server cũng xác minh certificate của client | Ứng dụng chỉ nhận kết nối từ Prometheus có client certificate hợp lệ |
-| HTTP authentication | Xác minh danh tính ở tầng ứng dụng | Bearer token hoặc OAuth2 access token |
-| Authorization | Quyết định danh tính được làm gì | Chỉ role `METRICS_SCRAPER` được đọc endpoint Prometheus |
-| Network policy | Giới hạn nguồn/đích có thể kết nối ở tầng mạng | Chỉ namespace monitoring được vào cổng management |
-| Secret management | Bảo vệ token, private key và password | Kubernetes Secret hoặc secret manager |
+| TLS | Encrypts data in transit and authenticates the server certificate | Prometheus verifies the application's certificate |
+| Mutual TLS (mTLS) | Two-way TLS; the server also verifies the client certificate | Application accepts connections only from Prometheus with a valid client certificate |
+| HTTP authentication | Verifies identity at the application layer | Bearer token or OAuth2 access token |
+| Authorization | Decides what an identity can do | Only the `METRICS_SCRAPER` role can read the Prometheus endpoint |
+| Network policy | Restricts sources/destinations allowed to connect at the network layer | Only the monitoring namespace can reach the management port |
+| Secret management | Protects tokens, private keys, and passwords | Kubernetes Secret or secret manager |
 
-TLS không tự cấp quyền đọc metrics. Một client có thể hoàn tất TLS handshake nhưng vẫn nhận HTTP 401 hoặc 403 nếu thiếu credential hoặc không có quyền.
+TLS does not automatically grant permission to read metrics. A client can complete the TLS handshake and still receive HTTP 401 or 403 if it lacks credentials or authorization.
 
-mTLS xác minh certificate client ở tầng transport. Hệ thống vẫn cần quy tắc ánh xạ danh tính certificate sang quyền đọc hoặc ghi. Không nên coi mọi certificate được ký bởi cùng CA đều có quyền giống nhau nếu CA đó cấp cho nhiều loại workload.
+mTLS verifies the client certificate at the transport layer. The system still needs rules mapping the certificate identity to read or write permissions. Do not treat every certificate signed by the same CA as having identical permissions if that CA issues certificates for multiple workload types.
 
-## 3. Bảo vệ endpoint scrape của Spring Boot Actuator
+## 3. Secure the Spring Boot Actuator Scrape Endpoint
 
-Với Prometheus registry, endpoint thường là:
+With the Prometheus registry, the endpoint is typically:
 
 ```text
 /actuator/prometheus
 ```
 
-Chỉ expose endpoint cần thiết:
+Expose only the required endpoints:
 
 ```yaml
 management:
@@ -60,9 +60,9 @@ management:
         include: health,prometheus
 ```
 
-Exposure chỉ làm endpoint có thể được publish qua web layer. Nó không thay thế authentication hoặc authorization.
+Exposure only allows the endpoint to be published through the web layer. It does not replace authentication or authorization.
 
-Một cách cô lập endpoint quản trị là dùng cổng management riêng:
+One way to isolate management endpoints is to use a separate management port:
 
 ```yaml
 server:
@@ -77,13 +77,13 @@ management:
         include: health,prometheus
 ```
 
-Khi dùng cổng riêng, cấu hình firewall hoặc NetworkPolicy để chỉ Prometheus và các thành phần vận hành được phép truy cập cổng management. Cổng ứng dụng phục vụ người dùng không nên vô tình expose endpoint metrics.
+When using a separate port, configure a firewall or `NetworkPolicy` so only Prometheus and operational components can access the management port. The user-facing application port should not accidentally expose metrics endpoints.
 
-Không bind management server ra mọi interface nếu kiến trúc triển khai không cần điều đó. Địa chỉ bind, service type, ingress và load balancer phải phù hợp với mạng nội bộ dành cho scraping.
+Do not bind the management server to all interfaces if the deployment architecture does not require it. The bind address, service type, ingress, and load balancer must match the internal network dedicated to scraping.
 
-## 4. Bật TLS cho management endpoint
+## 4. Enable TLS on the Management Endpoint
 
-Nếu management server dùng cổng riêng, Spring Boot có thể cấu hình SSL cho management server. Ví dụ dưới đây dùng PKCS12 keystore được mount từ secret volume:
+If the management server uses a separate port, Spring Boot can configure SSL for the management server. The example below uses a PKCS12 keystore mounted from a secret volume:
 
 ```yaml
 management:
@@ -97,19 +97,19 @@ management:
       key-alias: metrics
 ```
 
-Giá trị password trong ví dụ là placeholder môi trường. Trong ứng dụng thật, inject giá trị từ secret manager hoặc secret volume theo cơ chế của nền tảng. Không commit password, private key hoặc keystore chứa private key vào repository.
+The password value in the example is an environment placeholder. In a real application, inject the value from a secret manager or secret volume using the platform's mechanism. Do not commit passwords, private keys, or keystores containing private keys into the repository.
 
-Certificate server cần:
+The server certificate must:
 
-- Chưa hết hạn và có chuỗi CA tin cậy.
-- SAN khớp hostname mà Prometheus dùng để kết nối.
-- Có mục đích sử dụng phù hợp cho TLS server authentication.
-- Được rotate trước khi hết hạn.
-- Có private key được giới hạn quyền đọc ở mức process cần thiết.
+- Be unexpired and have a trusted CA chain.
+- Have a SAN matching the hostname Prometheus uses to connect.
+- Have appropriate key usage for TLS server authentication.
+- Be rotated before expiration.
+- Have its private key restricted to read access only for the necessary process.
 
-Client phải xác minh certificate và hostname. Không dùng cấu hình bỏ qua xác minh certificate để làm cho scrape hoạt động. Nếu hostname mismatch, sửa DNS/target hoặc cấp certificate có SAN đúng.
+The client must verify the certificate and hostname. Do not use settings that skip certificate verification just to make scraping work. If there is a hostname mismatch, fix the DNS/target or issue a certificate with the correct SAN.
 
-Nếu yêu cầu mTLS, management server cần truststore chứa CA phát hành client certificate và bật yêu cầu client certificate. Ví dụ phần bổ sung:
+If mTLS is required, the management server needs a truststore containing the CA that issued the client certificate and must enable client certificate enforcement. Example addition:
 
 ```yaml
 management:
@@ -121,11 +121,11 @@ management:
       client-auth: need
 ```
 
-Ở tầng ứng dụng, tiếp tục ánh xạ certificate/client principal sang quyền đọc endpoint. `client-auth: need` yêu cầu client trình certificate hợp lệ khi bắt tay TLS; nó không tự cấp authority `SCOPE_metrics.read`.
+At the application layer, continue mapping the certificate/client principal to endpoint read permissions. `client-auth: need` requires the client to present a valid certificate during the TLS handshake; it does not automatically grant the `SCOPE_metrics.read` authority.
 
-## 5. Cấu hình Prometheus scrape qua HTTPS
+## 5. Configure Prometheus to Scrape Over HTTPS
 
-Ví dụ Prometheus scrape endpoint management bằng HTTPS và bearer token:
+Example of Prometheus scraping the management endpoint using HTTPS and a bearer token:
 
 ```yaml
 scrape_configs:
@@ -141,16 +141,16 @@ scrape_configs:
       server_name: order-service.app.svc
 ```
 
-Trong ví dụ:
+In this example:
 
-- `scheme: https` yêu cầu TLS.
-- `ca_file` cung cấp CA để Prometheus xác minh certificate server.
-- `server_name` là hostname được dùng để xác minh SAN và SNI.
-- `bearer_token_file` cung cấp token để xác thực ở tầng HTTP.
+- `scheme: https` requires TLS.
+- `ca_file` provides the CA for Prometheus to verify the server certificate.
+- `server_name` is the hostname used to verify SAN and SNI.
+- `bearer_token_file` provides the token for HTTP-layer authentication.
 
-Token file cần được mount từ secret store và có quyền đọc tối thiểu. Không ghi token vào log, dashboard, cấu hình công khai hoặc command line dễ bị lộ qua process listing.
+The token file must be mounted from a secret store with minimal read permissions. Do not write tokens to logs, dashboards, public configs, or command lines easily exposed via process listings.
 
-Nếu service yêu cầu mTLS, Prometheus có thể gửi thêm client certificate:
+If the service requires mTLS, Prometheus can additionally send a client certificate:
 
 ```yaml
 tls_config:
@@ -160,13 +160,13 @@ tls_config:
   key_file: /etc/prometheus/secrets/prometheus-client.key
 ```
 
-Certificate client và private key cần được quản lý như credential. Server phải tin cậy CA phát hành client certificate và có chính sách xác định certificate nào được phép truy cập endpoint.
+The client certificate and private key must be managed like credentials. The server must trust the CA that issued the client certificate and have a policy determining which certificates are allowed to access the endpoint.
 
-Không cấu hình `insecure_skip_verify: true` trong môi trường production. Cấu hình đó vô hiệu hóa xác minh certificate server và làm giảm khả năng chống giả mạo endpoint.
+Do not configure `insecure_skip_verify: true` in production environments. That setting disables server certificate verification and weakens protection against endpoint spoofing.
 
-## 6. Phân quyền endpoint bằng Spring Security
+## 6. Authorize the Endpoint with Spring Security
 
-Ngay cả khi endpoint chỉ nằm trên management port, vẫn cần xác thực và phân quyền ở tầng HTTP. Ví dụ dưới đây cho phép health endpoint công khai trong mạng đã kiểm soát, chỉ cho token có authority `SCOPE_metrics.read` đọc Prometheus endpoint và từ chối các actuator endpoint khác:
+Even when the endpoint only listens on the management port, HTTP-layer authentication and authorization are still required. The example below permits the health endpoint within a controlled network, allows only tokens with authority `SCOPE_metrics.read` to read the Prometheus endpoint, and denies all other actuator endpoints:
 
 ```java
 import org.springframework.boot.actuate.autoconfigure.security.servlet.EndpointRequest;
@@ -198,13 +198,13 @@ class ActuatorSecurityConfiguration {
 }
 ```
 
-Ví dụ giả định ứng dụng đã cấu hình JWT decoder hoặc issuer phù hợp. Token của Prometheus cần có scope `metrics.read`; token của workload khác không nên tự động có scope đó.
+This example assumes the application already has a suitable JWT decoder or issuer configured. Prometheus's token needs the `metrics.read` scope; tokens for other workloads should not automatically receive that scope.
 
-Nếu hệ thống dùng API key, Basic Authentication hoặc X.509 thay cho JWT, áp dụng cơ chế tương ứng và giới hạn quyền vào đúng endpoint. Khi tùy chỉnh Spring Security, phải kiểm tra cả request của ứng dụng và actuator; một SecurityFilterChain chỉ match actuator mà không có chain khác có thể để các request còn lại không được bảo vệ như mong muốn.
+If the system uses API keys, Basic Authentication, or X.509 instead of JWT, apply the corresponding mechanism and restrict permissions to the exact endpoint. When customizing Spring Security, test both application requests and actuator requests; a `SecurityFilterChain` that only matches actuator without another chain can leave remaining requests unprotected.
 
-## 7. Giới hạn dữ liệu được expose
+## 7. Restrict Exposed Data
 
-Metrics endpoint thường không cần mọi actuator endpoint. Hãy expose đúng danh sách:
+A metrics endpoint generally does not need all actuator endpoints. Expose only the exact list:
 
 ```yaml
 management:
@@ -214,23 +214,23 @@ management:
         include: health,prometheus
 ```
 
-Tránh expose không cần thiết các endpoint có thể cung cấp cấu hình, environment, bean inventory, heap dump, thread dump hoặc thông tin nội bộ khác. Quyền truy cập các endpoint nhạy cảm cần được xem xét riêng, không dùng chung role scrape metrics.
+Avoid unnecessarily exposing endpoints that can disclose configuration, environment, bean inventory, heap dumps, thread dumps, or other internal information. Access to sensitive endpoints must be reviewed separately and should not share the metrics-scraping role.
 
-Metrics cũng có thể chứa thông tin nhạy cảm nếu instrumentation dùng tag sai. Trước khi export, rà soát:
+Metrics can also contain sensitive information if instrumentation uses improper tags. Before exporting, verify:
 
-- Không có access token, API key, password hoặc session ID.
-- Không có email, số điện thoại hoặc dữ liệu định danh cá nhân.
-- Không có URL đầy đủ chứa ID động hoặc query string nhạy cảm.
-- Không có SQL, exception message hoặc payload tùy ý làm tag.
-- Tên service, environment, region và tenant group chỉ chứa giá trị được phép công bố.
+- No access tokens, API keys, passwords, or session IDs.
+- No emails, phone numbers, or personally identifiable data.
+- No full URLs containing dynamic IDs or sensitive query strings.
+- No SQL, exception messages, or arbitrary payloads as tags.
+- Service names, environments, regions, and tenant groups contain only approved public/internal values.
 
-Không đưa secret vào tag hoặc description. Việc che endpoint không sửa được một meter đã chứa dữ liệu nhạy cảm trong label values.
+Do not put secrets into tags or descriptions. Hiding an endpoint does not fix a meter that already contains sensitive data in its label values.
 
-## 8. NetworkPolicy cho Prometheus pull và OTLP push
+## 8. NetworkPolicy for Prometheus Pull and OTLP Push
 
-Trong Kubernetes, NetworkPolicy có thể giới hạn pod nào được kết nối đến management port và ứng dụng được kết nối đến OTLP collector nào.
+In Kubernetes, a `NetworkPolicy` can restrict which pods may connect to the management port and which OTLP collector the application may connect to.
 
-Ví dụ dưới đây minh họa service vừa được Prometheus scrape ở cổng 8443, vừa gửi OTLP đến collector cổng 4317:
+The example below illustrates a service that is both scraped by Prometheus on port 8443 and sends OTLP to a collector on port 4317:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -281,17 +281,17 @@ spec:
           port: 53
 ```
 
-Đây là ví dụ theo label và port giả định. Cần thay namespace, pod labels, port và DNS labels theo cluster thực tế. NetworkPolicy có hiệu lực phụ thuộc CNI hỗ trợ enforcement.
+This is an example with hypothetical labels and ports. Replace namespaces, pod labels, ports, and DNS labels to match your actual cluster. `NetworkPolicy` effectiveness depends on CNI enforcement support.
 
-Khi policy chọn `Ingress` và `Egress`, các luồng khác có thể bị chặn nếu chưa có rule cho database, service discovery, API nghiệp vụ hoặc dependency khác. Hãy hợp nhất các luồng hợp lệ cần thiết vào chính sách của workload. Kubernetes NetworkPolicy có tính additive giữa các policy áp dụng cho pod; một policy allow khác có thể mở thêm luồng.
+When a policy selects `Ingress` and `Egress`, other flows may be blocked if there are no rules yet for databases, service discovery, business APIs, or other dependencies. Consolidate all valid required flows into the workload's policy. Kubernetes `NetworkPolicy` objects are additive across policies applied to a pod; another allow policy can open additional flows.
 
-Nếu service chỉ dùng Prometheus pull, không cần rule egress đến OTLP collector. Nếu service chỉ push OTLP, không cần mở ingress scrape port cho Prometheus. Chỉ cấp cả hai khi ứng dụng thực sự dùng cả hai mô hình.
+If a service only uses Prometheus pull, no egress rule to the OTLP collector is needed. If a service only pushes OTLP, do not open an ingress scrape port for Prometheus. Grant both only when the application genuinely uses both models.
 
-## 9. Cấu hình bảo mật cho OTLP metrics push
+## 9. Security Configuration for OTLP Metrics Push
 
-Với OTLP push, ứng dụng kết nối đến receiver của collector. Endpoint phải dùng TLS và cơ chế xác thực được collector/backend hỗ trợ.
+With OTLP push, the application connects to the collector's receiver. The endpoint must use TLS and an authentication mechanism supported by the collector/backend.
 
-Ví dụ cấu hình Spring Boot cho OTLP metrics exporter (cần đối chiếu prefix và thuộc tính với phiên bản Spring Boot/Micrometer đang dùng):
+Example Spring Boot configuration for the OTLP metrics exporter (cross-check prefixes and properties with your Spring Boot/Micrometer version):
 
 ```yaml
 management:
@@ -304,50 +304,50 @@ management:
           Authorization: Bearer ${OTLP_METRICS_TOKEN}
 ```
 
-Token được inject khi deploy từ secret store. Không lưu token thật trong file YAML hoặc source control. Collector cần xác minh credential và chỉ chấp nhận dữ liệu từ workload được cấp quyền.
+The token is injected at deploy time from a secret store. Do not store real tokens in YAML files or source control. The collector must verify credentials and accept data only from authorized workloads.
 
-Với OTLP/gRPC, endpoint và port thường khác OTLP/HTTP. Không nhầm cổng 4317 của gRPC với cổng 4318 của HTTP; cấu hình exporter phải khớp receiver đang bật. Nếu collector dùng CA nội bộ, cấu hình trust material cho JVM/exporter để xác minh certificate của collector. Cách cung cấp truststore hoặc SSL bundle phụ thuộc exporter và phiên bản.
+With OTLP/gRPC, the endpoint and port typically differ from OTLP/HTTP. Do not confuse gRPC port 4317 with HTTP port 4318; exporter configuration must match the enabled receiver. If the collector uses an internal CA, configure trust material for the JVM/exporter to verify the collector's certificate. How a truststore or SSL bundle is supplied depends on the exporter and version.
 
-Nếu dùng registry push khác như Datadog hoặc New Relic, cấu hình API key, endpoint, TLS và quyền project theo hướng dẫn của registry tương ứng. Micrometer không có một property chung áp dụng cho mọi backend.
+If using another push registry such as Datadog or New Relic, configure the API key, endpoint, TLS, and project permissions according to that registry's guidance. Micrometer does not have a single universal property across all backends.
 
-## 10. Cấp quyền tối thiểu cho workload
+## 10. Least Privilege for Workloads
 
-Danh tính gửi metrics nên được tách theo service hoặc nhóm service. Không dùng một API key quản trị chung cho mọi ứng dụng.
+Identities that send metrics should be separated per service or service group. Do not share a single administrative API key across all applications.
 
-Một thiết kế quyền tối thiểu có thể gồm:
+A least-privilege design may include:
 
-- Service A chỉ ghi metrics vào project hoặc tenant của Service A.
-- Service B dùng credential riêng và chỉ ghi vào namespace được cấp.
-- Prometheus chỉ đọc endpoint scrape đã khai báo.
-- Collector chỉ gửi telemetry đến backend đích được cho phép.
-- Dashboard user chỉ đọc dữ liệu thuộc phạm vi được cấp.
-- Operator có quyền thay đổi cấu hình credential nhưng không cần quyền truy cập dữ liệu nghiệp vụ không liên quan.
+- Service A only writes metrics to Service A's project or tenant.
+- Service B uses its own credentials and writes only to its assigned namespace.
+- Prometheus only reads declared scrape endpoints.
+- The collector only sends telemetry to permitted destination backends.
+- Dashboard users only read data within their granted scope.
+- Operators have permission to update credential configuration without needing access to unrelated business data.
 
-Nếu backend hỗ trợ workload identity, cloud IAM hoặc service account token ngắn hạn, ưu tiên cơ chế đó hơn API key dài hạn. Nếu phải dùng API key, tạo key riêng theo workload, đặt expiry/rotation và giới hạn quyền ingest.
+If the backend supports workload identity, cloud IAM, or short-lived service account tokens, prefer those over long-lived API keys. If API keys must be used, create separate keys per workload, set expiry/rotation, and limit permissions to ingest only.
 
-Không cấp quyền ghi metrics đồng nghĩa quyền quản trị dashboard hoặc xóa dữ liệu. Ghi telemetry và quản trị backend là hai quyền khác nhau.
+Granting permission to write metrics does not mean granting dashboard administration or data deletion permissions. Writing telemetry and administering the backend are two separate permissions.
 
-## 11. Quản lý certificate và secret
+## 11. Certificate and Secret Management
 
-Certificate và credential cần có vòng đời rõ ràng:
+Certificates and credentials need a clear lifecycle:
 
-1. Cấp certificate từ CA tin cậy của tổ chức hoặc nhà cung cấp.
-2. Lưu private key và token trong secret manager hoặc secret volume.
-3. Cấp quyền đọc chỉ cho process cần sử dụng.
-4. Ghi nhận ngày hết hạn và owner.
-5. Rotate trước hạn, tránh thay đổi đồng thời mọi workload.
-6. Xác minh kết nối sau rotation.
-7. Thu hồi credential cũ sau khi các bên đã chuyển sang credential mới.
+1. Issue certificates from a trusted organizational or provider CA.
+2. Store private keys and tokens in a secret manager or secret volume.
+3. Grant read permissions only to the process that needs them.
+4. Record expiration dates and owners.
+5. Rotate ahead of expiration, avoiding changing all workloads simultaneously.
+6. Verify connectivity after rotation.
+7. Revoke old credentials after all parties have switched to the new ones.
 
-Với certificate, kiểm tra chain, SAN, key usage, thời gian hệ thống và truststore. Với token, kiểm tra audience, issuer, expiry, scope và project/resource được phép ghi.
+For certificates, verify the chain, SAN, key usage, system clock, and truststore. For tokens, verify audience, issuer, expiry, scope, and permitted projects/resources.
 
-Không ghi secret vào log, exception message, metric tag, trace attribute hoặc endpoint debug. Khi khởi động, log chỉ nên ghi trạng thái cấu hình an toàn như “OTLP authentication configured”, không ghi giá trị token hoặc private key.
+Do not write secrets into logs, exception messages, metric tags, trace attributes, or debug endpoints. At startup, logs should only record safe configuration status such as "OTLP authentication configured," never the token value or private key.
 
-## 12. Bảo vệ đường truyền giữa collector và backend
+## 12. Securing the Path Between Collector and Backend
 
-Nếu ứng dụng gửi đến collector, dữ liệu còn có thể đi tiếp đến metrics backend hoặc tracing backend. TLS giữa ứng dụng và collector không tự bảo vệ chặng collector đến backend.
+If the application sends to a collector, the data may travel onward to a metrics backend or tracing backend. TLS between the application and the collector does not protect the collector-to-backend leg.
 
-Hãy lập danh sách từng hop:
+List every hop:
 
 ```text
 Application
@@ -359,38 +359,38 @@ OpenTelemetry Collector
 Metrics Backend
 ```
 
-Mỗi hop cần:
+Each hop requires:
 
-- Endpoint và port cụ thể.
-- TLS validation và CA trust.
-- Danh tính client.
-- Quyền ingest theo project/tenant.
-- Network egress/ingress rule.
-- Retry, queue và giới hạn dữ liệu.
-- Logging không làm lộ credential.
+- Specific endpoint and port.
+- TLS validation and CA trust.
+- Client identity.
+- Ingest permissions scoped to project/tenant.
+- Network egress/ingress rules.
+- Retry, queue, and data limits.
+- Logging that does not expose credentials.
 
-Nếu collector nhận OTLP từ nhiều namespace, không nên dùng một receiver mở cho toàn cluster nếu không có xác thực và giới hạn mạng. Dùng receiver listener nội bộ, mTLS hoặc authentication extension phù hợp với khả năng triển khai.
+If a collector receives OTLP from multiple namespaces, do not expose a single open receiver to the entire cluster without authentication and network restrictions. Use internal receiver listeners, mTLS, or authentication extensions suitable for your deployment capabilities.
 
-## 13. Retry, queue và quyền gửi không thành công
+## 13. Retries, Queues, and Failed Send Permissions
 
-Bảo mật tốt không có nghĩa dữ liệu luôn được gửi thành công. Token hết hạn, certificate hết hạn, DNS lỗi, NetworkPolicy sai hoặc receiver quá tải đều có thể làm export thất bại.
+Strong security does not mean data will always be delivered successfully. Expired tokens, expired certificates, DNS failures, incorrect `NetworkPolicy` rules, or overloaded receivers can all cause export failures.
 
-Cần theo dõi:
+Monitor:
 
-- Export request thất bại hoặc bị từ chối.
-- HTTP 401/403 do credential hoặc authorization.
-- TLS handshake error và certificate validation failure.
-- Timeout, connection refused và DNS failure.
-- HTTP 429 hoặc 5xx từ receiver/backend.
-- Queue đầy, retry exhausted hoặc dropped telemetry nếu exporter/collector cung cấp các chỉ số này.
+- Failed or rejected export requests.
+- HTTP 401/403 caused by credentials or authorization.
+- TLS handshake errors and certificate validation failures.
+- Timeouts, connection refused, and DNS failures.
+- HTTP 429 or 5xx from the receiver/backend.
+- Full queues, exhausted retries, or dropped telemetry if exposed by the exporter/collector.
 
-Không retry vô hạn với tốc độ cao khi nhận 401/403; credential sai cần được sửa. Với 429 hoặc lỗi tạm thời, dùng retry/backoff theo cơ chế exporter/collector. Giới hạn queue và memory để telemetry không làm cạn heap của ứng dụng.
+Do not retry endlessly at high speed when receiving 401/403; invalid credentials need to be fixed. For 429 or transient errors, use retry/backoff according to the exporter/collector mechanism. Bound queues and memory so telemetry cannot exhaust the application's heap.
 
-Metrics export cũng có thể tạo feedback loop nếu lỗi export được ghi bằng chính exporter đang lỗi. Dùng log hoặc health signal độc lập cho các lỗi nghiêm trọng của telemetry pipeline.
+Metrics export can also create a feedback loop if export errors are recorded only via the failing exporter itself. Use logs or an independent health signal for critical telemetry pipeline failures.
 
-## 14. Kiểm tra TLS và quyền truy cập
+## 14. Verifying TLS and Access Permissions
 
-Có thể kiểm tra certificate chain và hostname bằng OpenSSL:
+You can inspect the certificate chain and hostname using OpenSSL:
 
 ```bash
 openssl s_client \
@@ -399,7 +399,7 @@ openssl s_client \
   -CAfile metrics-ca.crt
 ```
 
-Kiểm tra HTTP endpoint bằng CA tin cậy và credential được cấp:
+Verify the HTTP endpoint using the trusted CA and issued credentials:
 
 ```bash
 curl --cacert metrics-ca.crt \
@@ -407,80 +407,79 @@ curl --cacert metrics-ca.crt \
   https://order-service.app.svc:8443/actuator/prometheus
 ```
 
-Không dùng `curl -k` để bỏ qua xác minh certificate trong kiểm thử nghiệm thu. Nếu muốn kiểm tra endpoint yêu cầu authentication, thử request không có token và xác nhận server trả 401; dùng token thiếu scope để xác nhận 403; dùng token đúng quyền để xác nhận 200.
+Do not use `curl -k` to bypass certificate verification in acceptance tests. To verify the endpoint requires authentication, test a request without a token and confirm the server returns 401; use a token lacking scope to confirm 403; and use a properly authorized token to confirm 200.
 
-Với NetworkPolicy, kiểm tra từ đúng namespace/pod nguồn. Một lệnh curl từ laptop hoặc pod quản trị có thể thành công trong khi Prometheus pod vẫn bị chặn vì nguồn mạng khác nhau.
+For `NetworkPolicy`, test from the exact source namespace/pod. A `curl` command from a laptop or admin pod might succeed while the Prometheus pod remains blocked because the network sources differ.
 
-## 15. Phân biệt lỗi kết nối và lỗi quyền
+## 15. Distinguishing Connection Errors from Permission Errors
 
-| Hiện tượng | Lớp có thể gây lỗi | Hướng kiểm tra |
+| Symptom | Layer that may cause the error | What to check |
 |---|---|---|
-| DNS lookup thất bại | DNS/network | Service name, namespace, DNS egress |
+| DNS lookup failure | DNS/network | Service name, namespace, DNS egress |
 | Connection refused | Service/port/listener | Management port, target port, pod readiness |
-| Timeout | NetworkPolicy, route, firewall hoặc receiver quá tải | Luồng nguồn/đích, packet path, timeout |
+| Timeout | NetworkPolicy, route, firewall, or overloaded receiver | Source/destination flows, packet path, timeout |
 | TLS unknown CA | Trust configuration | CA file, truststore, chain |
-| Hostname mismatch | Certificate identity | SAN và hostname target |
-| Certificate expired | Certificate lifecycle | NotAfter, rotation và clock |
+| Hostname mismatch | Certificate identity | SAN and target hostname |
+| Certificate expired | Certificate lifecycle | `NotAfter`, rotation, and clock |
 | HTTP 401 | Authentication | Token, issuer, expiry, header |
 | HTTP 403 | Authorization | Scope, role, service identity |
-| HTTP 404 | Path/exposure | Metrics path và Actuator exposure |
-| HTTP 429 | Ingest quota/rate limit | Backend quota và retry/backoff |
-| HTTP 5xx | Receiver/backend | Receiver health, capacity và exporter retry |
+| HTTP 404 | Path/exposure | Metrics path and Actuator exposure |
+| HTTP 429 | Ingest quota/rate limit | Backend quota and retry/backoff |
+| HTTP 5xx | Receiver/backend | Receiver health, capacity, and exporter retry |
 
-Không giải quyết lỗi TLS bằng cách tắt certificate verification; không giải quyết 403 bằng cách cấp quyền quản trị toàn hệ thống. Hãy xác định đúng lớp đang từ chối kết nối và sửa đúng cấu hình.
+Do not solve TLS errors by disabling certificate verification; do not solve 403 errors by granting system-wide admin privileges. Identify the exact layer rejecting the connection and fix the corresponding configuration.
 
-## 16. Kiểm tra hoạt động sau triển khai
+## 16. Post-Deployment Operational Verification
 
-Với Prometheus pull, kiểm tra:
+For Prometheus pull, verify:
 
-- Target có trạng thái `UP`.
-- Scrape endpoint trả HTTP 200.
-- Scrape duration và số samples nằm trong dự kiến.
-- Series có label set đúng, không chứa dữ liệu nhạy cảm.
-- Token/certificate rotation không làm target mất kết nối.
+- The target status is `UP`.
+- The scrape endpoint returns HTTP 200.
+- Scrape duration and sample count are within expectations.
+- Series have the expected label set without sensitive data.
+- Token/certificate rotation does not drop target connectivity.
 
-Ví dụ PromQL kiểm tra target:
+PromQL example to check the target:
 
 ```promql
 up{job="order-service"}
 ```
 
-Có thể theo dõi thêm:
+You can also monitor:
 
 ```promql
 scrape_duration_seconds{job="order-service"}
 ```
 
-Với OTLP push, kiểm tra metric của exporter/collector về request accepted, rejected, failed, queue size và dropped telemetry theo đúng phiên bản collector. Tên metric của collector có thể thay đổi theo component và cấu hình; hãy khám phá endpoint telemetry của collector thay vì đoán tên.
+For OTLP push, check exporter/collector metrics for accepted, rejected, and failed requests, queue size, and dropped telemetry matching your exact collector version. Collector metric names vary by component and configuration; inspect the collector's telemetry endpoint rather than guessing names.
 
-Không chỉ kiểm tra một lần khi vừa deploy. Hãy xác minh sau restart, sau rotate token/certificate và khi receiver tạm thời không khả dụng.
+Do not verify only once immediately after deployment. Re-verify after restarts, after token/certificate rotation, and during temporary receiver unavailability.
 
-## 17. Checklist bảo mật trước khi phát hành
+## 17. Pre-Release Security Checklist
 
-- [ ] Đã xác định mô hình pull hay push cho từng luồng metrics.
-- [ ] Endpoint management chỉ được expose trên mạng cần thiết.
-- [ ] Chỉ expose health và metrics endpoint thực sự cần.
-- [ ] TLS được bật và client xác minh certificate server.
-- [ ] SAN khớp hostname dùng để kết nối.
-- [ ] mTLS được bật khi yêu cầu xác thực client ở tầng transport.
-- [ ] HTTP authentication và authorization giới hạn đúng service identity.
-- [ ] Prometheus token hoặc OTLP credential được lưu trong secret manager.
-- [ ] NetworkPolicy chỉ cho phép nguồn/đích và port cần thiết.
-- [ ] Egress policy vẫn cho phép dependency hợp lệ như DNS và backend nghiệp vụ.
-- [ ] Không có secret hoặc dữ liệu cá nhân trong metric tags.
-- [ ] Collector-to-backend hop cũng được bảo vệ.
-- [ ] Có quy trình rotation, expiry và thu hồi credential.
-- [ ] Retry/backoff và queue có giới hạn.
-- [ ] Đã kiểm tra 401, 403, TLS failure và NetworkPolicy từ đúng workload.
-- [ ] Có cảnh báo khi scrape hoặc export bị gián đoạn.
+- [ ] Identified pull or push model for each metrics flow.
+- [ ] Management endpoint exposed only on necessary networks.
+- [ ] Only strictly required health and metrics endpoints exposed.
+- [ ] TLS enabled and clients verify the server certificate.
+- [ ] SAN matches the hostname used to connect.
+- [ ] mTLS enabled when transport-layer client authentication is required.
+- [ ] HTTP authentication and authorization restricted to the proper service identities.
+- [ ] Prometheus tokens or OTLP credentials stored in a secret manager.
+- [ ] NetworkPolicy allows only required sources/destinations and ports.
+- [ ] Egress policy still permits valid dependencies such as DNS and business backends.
+- [ ] No secrets or personal data in metric tags.
+- [ ] Collector-to-backend hop is also protected.
+- [ ] Rotation, expiry, and revocation procedures exist for credentials.
+- [ ] Retry/backoff and queues are bounded.
+- [ ] Tested 401, 403, TLS failures, and NetworkPolicy from the actual workloads.
+- [ ] Alerts configured when scraping or exporting is interrupted.
 
-Metrics là một giao diện vận hành có thể tiết lộ cấu trúc và trạng thái nội bộ của hệ thống. Hãy xác định hướng truyền dữ liệu trước, bảo vệ từng hop bằng TLS, giới hạn đường mạng bằng policy và cấp quyền đọc/ghi theo danh tính tối thiểu. Với Prometheus pull, bảo vệ endpoint scrape của ứng dụng; với OTLP hoặc registry push, bảo vệ receiver và credential egress. Kiểm tra certificate, token, authorization, rotation và trạng thái export định kỳ để dữ liệu quan sát vừa sẵn có vừa được gửi đến đúng hệ thống nhận.
+Metrics are an operational interface that can reveal the internal structure and state of a system. Determine the direction of data flow first, protect every hop with TLS, restrict network paths with policies, and grant read/write permissions using least-privilege identities. For Prometheus pull, protect the application's scrape endpoint; for OTLP or push registries, protect the receiver and egress credentials. Periodically verify certificates, tokens, authorization, rotation, and export health so observability data stays both available and delivered to the right receiving system.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html) — exposure và bảo vệ endpoint quản trị.
-- [Spring Boot SSL](https://docs.spring.io/spring-boot/reference/features/ssl.html) — cấu hình SSL và certificate trong Spring Boot.
-- [Prometheus Configuration](https://prometheus.io/docs/prometheus/latest/configuration/configuration/) — scrape configuration, TLS và authentication.
-- [Kubernetes Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/) — giới hạn ingress và egress theo pod/namespace.
-- [OpenTelemetry Collector Security](https://opentelemetry.io/docs/security/config-best-practices/) — bảo vệ receiver, exporter và telemetry pipeline.
-
+- [Spring Boot Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html) — exposure and securing management endpoints.
+- [Spring Boot SSL](https://docs.spring.io/spring-boot/reference/features/ssl.html) — SSL and certificate configuration in Spring Boot.
+- [Prometheus Configuration](https://prometheus.io/docs/prometheus/latest/configuration/configuration/) — scrape configuration, TLS, and authentication.
+- [Kubernetes Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/) — restricting ingress and egress by pod/namespace.
+- [OpenTelemetry Collector Security](https://opentelemetry.io/docs/security/config-best-practices/) — securing receivers, exporters, and telemetry pipelines.

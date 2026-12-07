@@ -1,81 +1,81 @@
-# Giới hạn lô, thời gian chờ và hành vi lỗi phụ thuộc từng registry
+# Batch Limits, Timeouts, and Error Behavior Per Registry
 
-Micrometer cung cấp API chung để ghi nhận metrics, nhưng mỗi registry có cách chuyển dữ liệu đến backend khác nhau. Prometheus thường đọc dữ liệu từ endpoint của ứng dụng theo mô hình pull; các registry push như OTLP hoặc dịch vụ giám sát có thể gom dữ liệu theo chu kỳ rồi gửi qua HTTP hoặc giao thức riêng. Vì thế, giới hạn lô, timeout, retry, buffer và cách xử lý lỗi phải được hiểu theo registry và transport đang dùng.
+Micrometer provides a common API for recording metrics, yet each registry has a different way of transferring data to a backend. Prometheus typically reads data from an application endpoint via the pull model; push registries such as OTLP or monitoring services may aggregate data periodically and send it over HTTP or a custom protocol. Therefore, batch limits, timeouts, retries, buffers, and error handling must be understood according to the specific registry and transport in use.
 
-Trong module **OBSERVABILITY_INSTRUMENTATION_MICROMETER**, cấu hình export ảnh hưởng trực tiếp đến độ trễ dữ liệu, bộ nhớ ứng dụng, tải mạng và khả năng mất mẫu khi backend gặp sự cố. Bài này phân biệt các loại giới hạn thường gặp, giải thích cách đọc cấu hình theo từng registry, đưa ví dụ Prometheus và OTLP, đồng thời trình bày cách kiểm tra timeout và lỗi export trong môi trường tích hợp.
+In the **OBSERVABILITY_INSTRUMENTATION_MICROMETER** module, export configuration directly affects data latency, application memory, network load, and the risk of losing samples when the backend encounters issues. This article distinguishes common limit types, explains how to read configuration per registry, provides Prometheus and OTLP examples, and shows how to test timeouts and export errors in an integration environment.
 
-## 1. Không có một bộ giới hạn export chung cho mọi MeterRegistry
+## 1. There Is No Single Set of Export Limits Shared Across All MeterRegistries
 
-MeterRegistry thống nhất cách tạo Counter, Gauge, Timer và DistributionSummary. Registry cụ thể quyết định cách những meter đó được xuất.
+MeterRegistry standardizes creating Counter, Gauge, Timer, and DistributionSummary meters. The concrete registry determines how those meters are exported.
 
-| Kiểu registry | Ai khởi tạo lần truyền dữ liệu? | Chu kỳ/lô được quản lý ở đâu? | Timeout thuộc về đâu? |
+| Registry type | Who initiates the data transfer? | Where are intervals/batches managed? | Where do timeouts apply? |
 |---|---|---|---|
-| Prometheus pull | Prometheus server gọi endpoint ứng dụng | Scrape interval, scrape timeout và giới hạn scrape do Prometheus cấu hình | Chủ yếu ở phía Prometheus scrape; ứng dụng cũng cần xử lý request HTTP |
-| Push/step registry | Ứng dụng gửi dữ liệu đến backend | Step và cách đóng gói payload do registry hoặc exporter quy định | HTTP client, transport hoặc cấu hình riêng của registry |
-| OTLP metrics export | Ứng dụng gửi metrics đến OTLP receiver | Step, batch size và cấu hình export theo phiên bản registry/Spring Boot | Connect/read timeout và hành vi lỗi của OTLP exporter |
-| StatsD hoặc agent-based registry | Ứng dụng gửi packet hoặc agent đọc dữ liệu | Kích thước packet, buffer và flush phụ thuộc giao thức/agent | Socket, packet delivery hoặc agent; có thể không có phản hồi xác nhận |
+| Prometheus pull | Prometheus server calls the application endpoint | Scrape interval, scrape timeout, and scrape limits configured by Prometheus | Primarily on the Prometheus scrape side; the application must also serve HTTP requests |
+| Push/step registry | Application sends data to the backend | Step and payload packaging defined by the registry or exporter | HTTP client, transport, or registry-specific configuration |
+| OTLP metrics export | Application sends metrics to an OTLP receiver | Step, batch size, and export settings per registry/Spring Boot version | Connect/read timeouts and error handling of the OTLP exporter |
+| StatsD or agent-based registry | Application sends packets or an agent reads data | Packet size, buffers, and flushing depend on protocol/agent | Sockets, packet delivery, or agent; may lack acknowledgment |
 
-Do đó, không nên tìm một thuộc tính batch-size hay timeout chung trong MeterRegistry rồi áp dụng cho mọi backend. Hãy xác định registry thực tế, phiên bản Micrometer/Spring Boot và tài liệu cấu hình của chính registry đó.
+Consequently, you should not look for a single generic batch-size or timeout property on MeterRegistry and apply it to every backend. Identify the actual registry, Micrometer/Spring Boot version, and the configuration documentation of that specific registry.
 
-Cùng một khái niệm có thể mang ý nghĩa khác nhau. Step thường là khoảng thời gian gom số liệu trước khi xuất; batch-size thường giới hạn số meter hoặc điểm dữ liệu trong một lần gửi; scrape_timeout là thời gian Prometheus chờ ứng dụng trả lời. Chúng không thể thay thế cho nhau.
+The same concept can carry different meanings. Step is usually the aggregation interval before exporting; batch-size usually caps the number of meters or data points in one transmission; scrape_timeout is how long Prometheus waits for the application to respond. They are not interchangeable.
 
-## 2. Phân biệt step, batch size, payload limit và buffer
+## 2. Distinguishing Step, Batch Size, Payload Limit, and Buffer
 
-Các giới hạn export thường bị nhầm lẫn vì đều có thể ảnh hưởng đến lượng dữ liệu gửi trong một lần.
+Export limits are often confused because all of them can affect how much data is sent at once.
 
-| Khái niệm | Ý nghĩa | Điều nó không có nghĩa |
+| Concept | Meaning | What it does NOT mean |
 |---|---|---|
-| Step | Khoảng thời gian registry gom hoặc luân chuyển số liệu trước lần export | Không nhất thiết là số meter tối đa trong một request |
-| Batch size | Số meter/điểm dữ liệu tối đa được gom vào một batch, nếu registry hỗ trợ | Không phải số request nghiệp vụ được xử lý |
-| Payload/body limit | Kích thước dữ liệu tối đa mà transport hoặc backend chấp nhận | Không nhất thiết bằng batch size cố định |
-| Buffer/queue capacity | Số lượng phần tử hoặc payload có thể chờ gửi | Không bảo đảm dữ liệu được lưu bền vững khi tiến trình dừng |
-| Scrape interval | Tần suất Prometheus đọc endpoint | Không phải chu kỳ push của ứng dụng |
-| Timeout | Thời gian chờ một giai đoạn của thao tác mạng hoặc export | Không nhất thiết hủy được thao tác ở phía backend |
+| Step | Interval during which the registry aggregates or rolls over measurements before export | Not necessarily the maximum number of meters in a single request |
+| Batch size | Maximum number of meters/data points grouped into one batch, if supported by the registry | Not the number of business requests processed |
+| Payload/body limit | Maximum data size accepted by the transport or backend | Not necessarily equal to a fixed batch size |
+| Buffer/queue capacity | Number of items or payloads that can wait to be sent | Does not guarantee durable persistence if the process stops |
+| Scrape interval | Frequency at which Prometheus reads the endpoint | Not an application push interval |
+| Timeout | Wait limit for one stage of a network or export operation | Does not necessarily cancel work on the backend side |
 
-Ví dụ, một registry có step 30 giây và batch size 1.000. Mỗi 30 giây, exporter thu thập số liệu của interval rồi có thể chia chúng thành các batch không vượt quá giới hạn cấu hình. Nếu payload có histogram với nhiều bucket và tag, số chuỗi được xuất có thể lớn hơn nhiều so với số meter logic trong ứng dụng.
+For example, a registry has a 30-second step and a batch size of 1,000. Every 30 seconds, the exporter collects the interval's measurements and may split them into batches not exceeding the configured limit. If payloads include histograms with many buckets and tags, the number of exported series can be far larger than the number of logical meters in the application.
 
-Batch size cũng không đồng nghĩa với số time series cuối cùng. Một Timer hoặc DistributionSummary có histogram có thể tạo nhiều series như bucket, count và sum; registry có thể đóng gói những phần đó theo quy tắc riêng. Hãy xem tài liệu exporter để biết batch size đếm meter, data point, metric family hay request payload.
+Batch size also does not equal the final number of time series. A Timer or DistributionSummary with histograms can produce multiple series such as buckets, count, and sum; the registry may package those parts according to its own rules. Check exporter documentation to see whether batch size counts meters, data points, metric families, or request payloads.
 
-## 3. Batch lớn và batch nhỏ có trade-off khác nhau
+## 3. Large Batches vs. Small Batches Have Different Trade-offs
 
-Batch lớn làm giảm số lần gọi mạng và chi phí xử lý cố định ở mỗi request. Tuy nhiên, payload lớn hơn cần nhiều bộ nhớ để tạo và serialize, tốn thời gian truyền, dễ vượt giới hạn body của backend và có thể hết timeout trước khi gửi xong.
+Large batches reduce network round-trips and fixed per-request processing overhead. However, larger payloads require more memory to construct and serialize, take longer to transmit, risk exceeding backend body limits, and can hit timeouts before transmission finishes.
 
-Batch nhỏ giảm kích thước mỗi request và giúp backend xử lý từng phần dễ hơn. Đổi lại, số lần gọi mạng tăng, tạo thêm overhead TLS/HTTP, header, scheduling và logging. Nếu backend bị chậm, nhiều batch nhỏ vẫn có thể tạo hàng đợi lớn.
+Small batches reduce per-request size and make incremental processing easier for the backend. In return, network call counts rise, adding TLS/HTTP, header, scheduling, and logging overhead. If the backend slows down, many small batches can still build up a large queue.
 
-Có thể dùng bảng sau để định hướng:
+You can use the following table as a guide:
 
-| Tình huống | Hướng cân nhắc |
+| Scenario | Direction to consider |
 |---|---|
-| Số meter ít, payload nhỏ | Batch mặc định của registry thường đủ |
-| Nhiều histogram và nhiều tag | Theo dõi kích thước payload; giảm cardinality trước khi tăng batch |
-| Backend giới hạn request body | Chia batch theo giới hạn được tài liệu backend công bố |
-| Backend xử lý chậm | Kiểm tra timeout, queue và backpressure trước khi tăng batch |
-| Nhiều request nhỏ gây overhead | Có thể tăng batch nếu bộ nhớ và latency cho phép |
-| Export tạo áp lực heap | Giảm batch, giảm histogram/bucket hoặc giảm số meter cần xuất |
+| Few meters, small payloads | Default registry batching is usually sufficient |
+| Many histograms and many tags | Monitor payload size; reduce cardinality before increasing batch size |
+| Backend limits request body size | Split batches according to limits published in backend documentation |
+| Backend processes slowly | Check timeouts, queues, and backpressure before increasing batch size |
+| Many small requests cause overhead | May increase batch size if memory and latency permit |
+| Export creates heap pressure | Reduce batch size, reduce histograms/buckets, or reduce exported meters |
 
-Không nên tăng batch size chỉ để che giấu cardinality quá cao. Nếu hàng nghìn chuỗi thời gian phát sinh từ tag có ID duy nhất, cần sửa thiết kế tag trước; batch lớn chỉ gom một lượng dữ liệu không cần thiết vào payload lớn hơn.
+Do not increase batch size merely to hide excessive cardinality. If thousands of time series originate from tags with unique IDs, fix the tag design first; larger batches just pack unnecessary data into larger payloads.
 
-## 4. Timeout có thể áp dụng ở nhiều giai đoạn
+## 4. Timeouts Can Apply at Multiple Stages
 
-Một lần export qua HTTP có thể bao gồm nhiều giai đoạn:
+An HTTP export operation can involve several stages:
 
-1. Chờ lấy kết nối hoặc tạo socket.
-2. Kết nối đến host và hoàn tất TLS handshake.
-3. Gửi request body.
-4. Chờ backend phản hồi.
-5. Đọc và xử lý response.
+1. Waiting to acquire a connection or create a socket.
+2. Connecting to the host and completing the TLS handshake.
+3. Sending the request body.
+4. Waiting for the backend to respond.
+5. Reading and processing the response.
 
-Các thư viện có thể cung cấp connect timeout, read/response timeout hoặc request timeout. Không phải registry nào cũng expose tất cả các tham số này; tên thuộc tính và giá trị mặc định phụ thuộc phiên bản.
+Libraries may offer connect timeouts, read/response timeouts, or request timeouts. Not every registry exposes all of these parameters; property names and defaults depend on the version.
 
-Timeout quá ngắn có thể khiến export thất bại khi backend có tải cao hoặc mạng có độ trễ. Timeout quá dài có thể khiến thread export bị giữ lâu, buffer tăng và các lần export sau bị chậm hoặc chồng lấn. Cần chọn timeout dựa trên kích thước payload, latency backend, step và ngân sách độ trễ chấp nhận được.
+Timeouts that are too short can cause exports to fail under high backend load or network latency. Timeouts that are too long can hold export threads longer, grow buffers, and delay or overlap subsequent exports. Choose timeouts based on payload size, backend latency, step, and acceptable latency budgets.
 
-Một điều quan trọng: client hết thời gian chờ không chứng minh backend chưa nhận dữ liệu. Backend có thể đã nhận và xử lý request nhưng response bị trễ hoặc thất lạc. Nếu exporter retry, dữ liệu có thể được gửi lại. Hành vi trùng lặp hoặc khả năng khử trùng lặp phụ thuộc giao thức, temporality và backend.
+Crucially, a client timing out does not prove the backend failed to receive the data. The backend may have received and processed the request while the response was delayed or lost. If the exporter retries, data may be sent again. Duplicate behavior or deduplication capability depends on protocol, temporality, and backend.
 
-## 5. Prometheus pull: timeout và giới hạn nằm ở phía scrape
+## 5. Prometheus Pull: Timeouts and Limits Live on the Scrape Side
 
-Với Prometheus registry, ứng dụng expose endpoint metrics; Prometheus chủ động gọi endpoint theo scrape interval. Ứng dụng không push một batch theo step đến Prometheus server.
+With the Prometheus registry, the application exposes a metrics endpoint; Prometheus actively calls the endpoint on the scrape interval. The application does not push a batch per step to the Prometheus server.
 
-Ví dụ prometheus.yml:
+Example prometheus.yml:
 
 ~~~yaml
 global:
@@ -93,24 +93,24 @@ scrape_configs:
           - checkout-service:8080
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- scrape_interval là khoảng cách giữa các lần scrape.
-- scrape_timeout là thời gian Prometheus chờ lần scrape hoàn tất; nó không được lớn hơn scrape interval.
-- sample_limit giới hạn số sample của một lần scrape theo khả năng và phiên bản Prometheus.
-- metrics_path xác định endpoint ứng dụng cần đọc.
+- scrape_interval is the time between scrapes.
+- scrape_timeout is how long Prometheus waits for a scrape to finish; it must not exceed scrape interval.
+- sample_limit caps the number of samples in a single scrape according to Prometheus capabilities and version.
+- metrics_path specifies the application endpoint to read.
 
-Nếu endpoint mất 12 giây để tạo response nhưng scrape timeout là 8 giây, Prometheus đánh dấu lần scrape thất bại. Có thể kiểm tra up{job="checkout-service"} và trang Targets để xem lỗi. up=0 cho biết lần scrape gần nhất không thành công; nó không chứng minh ứng dụng không tạo meter.
+If the endpoint takes 12 seconds to build a response while scrape timeout is 8 seconds, Prometheus marks the scrape as failed. You can check up{job="checkout-service"} and the Targets page to see the error. up=0 indicates the latest scrape failed; it does not prove the application failed to create meters.
 
-Ứng dụng cũng nên giữ endpoint scrape đủ nhanh. Các thao tác tốn thời gian như truy vấn database không nên chạy lại cho từng lần scrape nếu có thể lấy snapshot theo lịch và expose giá trị đã cập nhật. Kiểm soát số meter, histogram bucket và tag cardinality giúp giảm thời gian tạo response.
+Applications should also keep the scrape endpoint fast. Expensive operations like database queries should not re-run on every scrape if a scheduled snapshot can be taken and its updated value exposed instead. Controlling meter counts, histogram buckets, and tag cardinality reduces response generation time.
 
-Với pull model, lỗi scrape thường dẫn đến thiếu mẫu ở lần đó. Prometheus có thể lưu trạng thái scrape và báo up=0; ứng dụng không nhất thiết nhận được thông báo lỗi từ Prometheus. Không áp dụng retry push ở phía ứng dụng cho một scrape mà ứng dụng không khởi tạo.
+With the pull model, a scrape failure usually results in missing samples for that cycle. Prometheus records scrape status and reports up=0; the application does not necessarily receive an error notification from Prometheus. Do not add application-side push retries for a scrape that the application does not initiate.
 
-## 6. OTLP push: step, batch size và timeout theo cấu hình exporter
+## 6. OTLP Push: Step, Batch Size, and Timeouts Per Exporter Configuration
 
-Với OTLP metrics registry, ứng dụng gửi dữ liệu đến OTLP receiver, thường là OpenTelemetry Collector hoặc backend tương thích. Spring Boot có thể cung cấp các thuộc tính export trong namespace management.otlp.metrics.export.
+With the OTLP metrics registry, the application sends data to an OTLP receiver, typically an OpenTelemetry Collector or compatible backend. Spring Boot may provide export properties under the management.otlp.metrics.export namespace.
 
-Ví dụ cấu hình minh họa:
+Illustrative configuration example:
 
 ~~~yaml
 management:
@@ -124,186 +124,186 @@ management:
         read-timeout: 10s
 ~~~
 
-Các thuộc tính batch-size, connect-timeout và read-timeout phụ thuộc phiên bản Spring Boot và OTLP registry được sử dụng. Trước khi áp dụng, đối chiếu metadata configuration của đúng phiên bản dự án; nếu phiên bản không hỗ trợ một thuộc tính, không tự giả định nó có hiệu lực. Giá trị trên chỉ là ví dụ để minh họa các loại giới hạn.
+The properties batch-size, connect-timeout, and read-timeout depend on the Spring Boot and OTLP registry versions in use. Before applying, verify against your exact project version's configuration metadata; if your version does not support a property, do not assume it takes effect. The values above are examples solely to illustrate types of limits.
 
-- url trỏ đến endpoint nhận OTLP metrics; giao thức HTTP/gRPC và đường dẫn phải khớp receiver.
-- step xác định chu kỳ export hoặc khoảng gom số liệu theo semantics của registry.
-- batch-size giới hạn số phần tử trong một batch nếu exporter hỗ trợ thuộc tính đó.
-- connect-timeout giới hạn thời gian thiết lập kết nối.
-- read-timeout giới hạn thời gian chờ phản hồi/đọc dữ liệu từ endpoint theo transport.
+- url points to the OTLP metrics ingestion endpoint; HTTP/gRPC protocol and path must match the receiver.
+- step defines the export interval or aggregation window according to registry semantics.
+- batch-size limits the number of items in a batch if the exporter supports that property.
+- connect-timeout limits connection establishment time.
+- read-timeout limits time spent waiting for response/reading data from the endpoint per transport.
 
-Không đưa token thật vào file cấu hình được commit. Dùng biến môi trường hoặc secret manager để cấp headers, credential và chứng thư TLS. Với HTTPS, xác minh trust chain và hostname.
+Do not place real tokens in committed configuration files. Use environment variables or a secret manager to supply headers, credentials, and TLS certificates. With HTTPS, verify the trust chain and hostname.
 
-Nếu backend là Collector, cần kiểm tra receiver OTLP có bật đúng giao thức và cổng, pipeline metrics có exporter đến backend đích và Collector không từ chối payload vì kích thước hoặc giới hạn tài nguyên. Việc ứng dụng gửi thành công đến Collector mới chỉ xác nhận hop đầu tiên; cần theo dõi tiếp Collector export đến backend cuối.
+If the backend is a Collector, verify the OTLP receiver enables the matching protocol and port, the metrics pipeline has an exporter to the target backend, and the Collector does not reject payloads due to size or resource limits. The application successfully sending to the Collector only confirms the first hop; continue monitoring Collector export to the final backend.
 
-## 7. Push registry và step: điều gì xảy ra khi export lỗi?
+## 7. Push Registries and Step: What Happens When Export Fails?
 
-Push registry thường chạy tác vụ export theo step. Trong step hiện tại, số liệu được tích lũy; khi đến chu kỳ, registry chuẩn bị dữ liệu và gửi đến backend.
+Push registries typically run an export task per step. During the current step, measurements accumulate; when the interval arrives, the registry prepares data and sends it to the backend.
 
-Khi export thất bại, kết quả phụ thuộc cách registry quản lý dữ liệu:
+When export fails, the outcome depends on how the registry manages data:
 
-- Có registry chỉ log lỗi và tiếp tục chu kỳ tiếp theo.
-- Có registry giữ hoặc retry payload theo cơ chế riêng.
-- Có exporter dùng queue/buffer và có thể làm đầy queue khi backend chậm.
-- Có giao thức chỉ gửi datagram hoặc packet không có xác nhận từ server, nên ứng dụng không biết backend đã nhận hay chưa.
+- Some registries merely log the error and move on to the next cycle.
+- Some registries retain or retry payloads via their own mechanisms.
+- Some exporters use a queue/buffer and can fill the queue when the backend is slow.
+- Some protocols only send datagrams or packets without server acknowledgment, so the application does not know whether the backend received them.
 
-Không được suy ra mọi PushMeterRegistry đều retry, giữ payload hoặc bảo đảm giao hàng ít nhất một lần. Hãy kiểm tra tài liệu registry và transport. Nếu registry poll dữ liệu của step rồi export thất bại mà không có buffer/replay, dữ liệu của interval đó có thể không được gửi lại. Nếu exporter retry sau timeout, backend có thể nhận dữ liệu lặp trong trường hợp response bị mất sau khi đã xử lý.
+Do not deduce that every PushMeterRegistry retries, retains payloads, or guarantees at-least-once delivery. Check the registry and transport documentation. If a registry polls step data and export fails without buffering/replay, that interval's data may not be re-sent. If an exporter retries after a timeout, the backend may receive duplicate data when a response was lost after processing.
 
-Đặc biệt, cần phân biệt:
+Specifically, distinguish:
 
-- Lỗi trước khi gửi: DNS, connection refused hoặc TLS handshake thất bại; request có thể chưa đến backend.
-- Lỗi trong khi gửi: socket bị đóng hoặc write timeout; backend có thể đã nhận một phần payload.
-- Timeout khi chờ response: backend có thể đã xử lý xong nhưng client không nhận được phản hồi.
-- HTTP 4xx: thường là cấu hình, schema, xác thực hoặc payload không hợp lệ; retry cùng request không sửa được nguyên nhân.
-- HTTP 429/5xx: có thể do throttling hoặc backend tạm thời lỗi; cần theo chính sách retry/backoff của exporter.
+- Failure before sending: DNS, connection refused, or TLS handshake failure; the request likely did not reach the backend.
+- Failure during sending: socket closed or write timeout; the backend may have received part of the payload.
+- Timeout waiting for response: the backend may have finished processing while the client never received the reply.
+- HTTP 4xx: usually invalid configuration, schema, authentication, or payload; retrying the exact request will not fix the cause.
+- HTTP 429/5xx: may be caused by throttling or temporary backend failure; follow the exporter's retry/backoff policy.
 
-## 8. Retry, backoff và nguy cơ gửi trùng
+## 8. Retries, Backoff, and Duplicate Delivery Risks
 
-Retry giúp phục hồi lỗi tạm thời, nhưng cũng làm thay đổi semantics giao nhận. Khi client timeout sau khi backend đã nhận payload, lần retry có thể gửi cùng dữ liệu lần nữa.
+Retries help recover from transient failures, but also alter delivery semantics. When a client times out after the backend already received the payload, a retry can send the same data again.
 
-Các câu hỏi cần xác minh với registry:
+Questions to verify for your registry:
 
-1. Registry có retry tự động không?
-2. Retry cho mọi lỗi hay chỉ lỗi tạm thời như timeout, 429 và 5xx?
-3. Có exponential backoff và jitter không?
-4. Có giới hạn số lần retry hoặc tổng thời gian retry không?
-5. Payload được giữ trong memory queue, persistent queue hay được tạo lại từ meter?
-6. Khi queue đầy, exporter block thread, drop payload hay từ chối ghi nhận?
-7. Giao thức/backend có cơ chế nhận diện hoặc khử trùng lặp không?
+1. Does the registry retry automatically?
+2. Does it retry on all errors or only transient ones such as timeouts, 429, and 5xx?
+3. Are exponential backoff and jitter applied?
+4. Is there a cap on retry count or total retry duration?
+5. Are payloads held in an in-memory queue, a persistent queue, or regenerated from meters?
+6. When the queue is full, does the exporter block threads, drop payloads, or reject recording?
+7. Does the protocol/backend have mechanisms to detect or deduplicate duplicates?
 
-Không tự thêm vòng retry quanh thao tác ghi Counter hoặc Timer nếu exporter đã có retry. Retry ở tầng instrumentation có thể ghi nhận cùng một sự kiện hai lần. Retry gửi payload phải được quản lý ở tầng exporter/transport và phải hiểu rõ tính idempotent của giao thức.
+Do not add your own retry loop around Counter or Timer recording if the exporter already retries. Retrying at the instrumentation layer can record the same event twice. Payload transmission retries must be managed at the exporter/transport layer with a clear understanding of protocol idempotency.
 
-Với metrics, nhiều backend sử dụng timestamp, temporality và quy tắc ingest để xử lý dữ liệu lặp hoặc out-of-order. Không mặc định rằng mọi backend đều khử trùng lặp giống nhau.
+For metrics, many backends use timestamps, temporality, and ingest rules to handle duplicate or out-of-order data. Do not assume every backend deduplicates identically.
 
-## 9. Buffer, backpressure và nguy cơ tăng bộ nhớ
+## 9. Buffers, Backpressure, and Memory Growth Risks
 
-Nếu tốc độ tạo metrics cao hơn tốc độ exporter gửi, hàng đợi export có thể tăng. Tác động gồm:
+If the rate of generating metrics exceeds the rate at which the exporter sends them, the export queue can grow. Effects include:
 
-- Heap tăng do payload hoặc batch đang chờ.
-- Garbage collection thường xuyên hơn khi serialize nhiều object.
-- Độ trễ export tăng, dữ liệu đến dashboard muộn.
-- Queue đầy khiến exporter phải block hoặc drop theo chính sách triển khai.
-- Một backend chậm có thể ảnh hưởng thread hoặc tài nguyên ứng dụng nếu export đồng bộ.
+- Heap growth due to pending payloads or batches.
+- More frequent garbage collection when serializing many objects.
+- Higher export latency, causing data to arrive late on dashboards.
+- Full queues forcing the exporter to block or drop according to its implementation policy.
+- A slow backend impacting application threads or resources if exports are synchronous.
 
-Không phải registry nào cũng có queue có thể cấu hình. Một số registry chỉ giữ accumulator cho step hiện tại và xuất theo lịch; một số exporter có buffer riêng. Hãy kiểm tra cụ thể trước khi điều chỉnh queue capacity.
+Not every registry has a configurable queue. Some registries only maintain accumulators for the current step and export on schedule; some exporters maintain their own buffers. Check specifics before tuning queue capacity.
 
-Nếu có backpressure, xử lý theo thứ tự:
+If backpressure occurs, address it in order:
 
-1. Xác định backend chậm hay ứng dụng tạo quá nhiều metric.
-2. Kiểm tra batch size, payload size và thời gian serialize.
-3. Giảm cardinality, tag động và số histogram bucket không cần thiết.
-4. Kiểm tra step và tốc độ export.
-5. Kiểm tra queue capacity, drop policy và retry nếu exporter hỗ trợ.
-6. Chỉ tăng buffer khi đã hiểu mức bộ nhớ tối đa và thời gian backend có thể gián đoạn.
+1. Determine whether the backend is slow or the application is generating too many metrics.
+2. Check batch size, payload size, and serialization duration.
+3. Reduce cardinality, dynamic tags, and unnecessary histogram buckets.
+4. Check step and export throughput.
+5. Check queue capacity, drop policy, and retries if supported by the exporter.
+6. Only increase buffers once you understand maximum memory usage and how long the backend might be disrupted.
 
-Tăng buffer chỉ trì hoãn thời điểm đầy queue nếu tốc độ gửi vẫn thấp hơn tốc độ tạo dữ liệu. Buffer lớn hơn cũng làm tăng lượng dữ liệu có thể mất khi tiến trình dừng đột ngột nếu buffer chỉ nằm trong memory.
+Increasing buffer size only delays when the queue fills if sending remains slower than data generation. Larger buffers also increase how much data can be lost on an abrupt process termination if the buffer lives solely in memory.
 
-## 10. Giới hạn payload và phản ứng của backend
+## 10. Payload Limits and Backend Responses
 
-Backend hoặc proxy có thể giới hạn kích thước HTTP request, số data point, số metric trong batch hoặc thời gian xử lý. Khi payload vượt ngưỡng, server có thể trả 413 Payload Too Large, 400 Bad Request, 429 Too Many Requests hoặc 5xx tùy nguyên nhân.
+Backends or proxies may cap HTTP request size, data point count, metrics per batch, or processing time. When a payload exceeds thresholds, the server may return 413 Payload Too Large, 400 Bad Request, 429 Too Many Requests, or 5xx depending on the cause.
 
-Các bước xử lý:
+Resolution steps:
 
-- Xem HTTP status và response body trong log exporter.
-- Kiểm tra giới hạn body của Collector, reverse proxy và backend cuối.
-- Xác minh batch-size được tính theo metric, data point hay request.
-- Kiểm tra histogram bucket và tag có làm payload phình lớn.
-- Giảm batch hoặc chia lô nếu exporter hỗ trợ.
-- Không bỏ metric quan trọng chỉ để làm request nhỏ; hãy loại meter debug và tag cardinality cao trước.
+- Inspect HTTP status and response body in exporter logs.
+- Check body limits of the Collector, reverse proxy, and final backend.
+- Verify whether batch-size counts metrics, data points, or requests.
+- Check whether histogram buckets and tags are inflating payloads.
+- Reduce batch size or split batches if supported by the exporter.
+- Do not drop important metrics just to shrink requests; eliminate debug meters and high-cardinality tags first.
 
-Nếu Collector nhận payload nhưng backend cuối từ chối, kiểm tra log và metrics của Collector. Thành công ở tầng HTTP đầu tiên không đồng nghĩa dữ liệu đã được lưu ở hệ thống truy vấn cuối.
+If the Collector accepts the payload but the final backend rejects it, check the Collector's logs and metrics. Success at the first HTTP hop does not guarantee data is persisted in the final querying system.
 
-## 11. Đóng ứng dụng và flush dữ liệu cuối
+## 11. Application Shutdown and Final Data Flush
 
-Khi ứng dụng shutdown, push registry có thể cần dừng scheduler và gửi dữ liệu còn lại. Hành vi đóng registry, flush cuối cùng hoặc chờ export hoàn tất phụ thuộc implementation và phiên bản.
+When the application shuts down, push registries may need to stop schedulers and send remaining data. Closing behavior, final flushing, or waiting for export completion depends on implementation and version.
 
-Không giả định mọi close() đều bảo đảm gửi thành công toàn bộ dữ liệu cuối. Hãy kiểm tra:
+Do not assume every close() guarantees successfully sending all final data. Check:
 
-- Registry có flush hoặc publish cuối khi close không?
-- Shutdown timeout của ứng dụng có đủ cho thao tác đó không?
-- Export đang chạy có bị interrupt khi JVM dừng không?
-- Buffer có persistent hay chỉ nằm trong heap?
-- Backend có thể truy cập được trong giai đoạn shutdown không?
+- Does the registry perform a final flush or publish on close?
+- Is the application's shutdown timeout long enough for that operation?
+- Are in-flight exports interrupted when the JVM exits?
+- Are buffers persistent or solely in-heap?
+- Is the backend reachable during the shutdown phase?
 
-Nếu metrics cuối cùng rất quan trọng, hãy thiết kế shutdown hook/lifecycle theo API được registry hỗ trợ và đặt thời gian dừng phù hợp. Metrics thường phục vụ quan sát vận hành, không nên được dùng làm kho dữ liệu giao dịch cần bảo đảm không mất bản ghi.
+If final metrics are critical, design shutdown hooks/lifecycles using APIs supported by the registry and set appropriate stop timeouts. Metrics generally serve operational observability and should not be used as a transactional data store requiring zero record loss.
 
-## 12. Theo dõi chính đường export
+## 12. Monitoring the Export Path Itself
 
-Không thể vận hành exporter tốt nếu chỉ quan sát metric nghiệp vụ. Cần theo dõi cả đường truyền metrics:
+You cannot operate an exporter reliably by watching business metrics alone. Monitor the metrics pipeline itself:
 
-- Thời gian một lần export và phân vị latency của export nếu có.
-- Số lần export thành công/thất bại.
-- Số timeout, lỗi kết nối, HTTP 4xx/5xx và 429.
-- Kích thước payload hoặc số data point trong batch nếu exporter cung cấp.
-- Queue depth, số payload bị drop và số lần retry nếu có.
-- Thời điểm export thành công gần nhất.
-- Trạng thái Prometheus target đối với pull registry.
-- Log từ Collector và backend cuối.
+- Duration of each export and export latency percentiles if available.
+- Successful vs. failed export counts.
+- Timeouts, connection errors, HTTP 4xx/5xx, and 429 responses.
+- Payload size or data points per batch if provided by the exporter.
+- Queue depth, dropped payloads, and retry counts if applicable.
+- Timestamp of the latest successful export.
+- Prometheus target status for pull registries.
+- Logs from the Collector and final backend.
 
-Tên metric nội bộ để theo dõi exporter thay đổi theo registry và phiên bản; không giả định một tên chung. Nếu registry không expose số đo tự giám sát, dùng log, HTTP client instrumentation, Collector telemetry hoặc health check của backend.
+Internal metric names for monitoring exporters vary by registry and version; do not assume a universal name. If the registry does not expose self-monitoring measurements, use logs, HTTP client instrumentation, Collector telemetry, or backend health checks.
 
-## 13. Kiểm thử batch, timeout và lỗi theo registry
+## 13. Testing Batches, Timeouts, and Failures Per Registry
 
-SimpleMeterRegistry phù hợp để kiểm tra logic ghi meter trong bộ nhớ, nhưng nó không kiểm tra hành vi export, batch, timeout hay retry. Các kiểm thử đó cần registry/exporter thật hoặc test double đúng giao thức.
+SimpleMeterRegistry is suitable for verifying in-memory meter recording logic, but it does not test export, batching, timeout, or retry behavior. Those tests require a real registry/exporter or protocol-accurate test doubles.
 
-### Kiểm thử push/HTTP registry
+### Testing a Push/HTTP Registry
 
-Dùng mock HTTP server hoặc một endpoint test để:
+Use a mock HTTP server or a test endpoint to:
 
-1. Nhận request export và ghi lại headers, body, số data point.
-2. Xác nhận payload được chia theo batch-size nếu registry hỗ trợ.
-3. Trả response thành công và xác nhận exporter tiếp tục chu kỳ sau.
-4. Trả 401/400 để kiểm tra lỗi cấu hình/payload.
-5. Trả 429 hoặc 503 để quan sát retry/backoff thực tế.
-6. Giữ response lâu hơn read timeout để kiểm tra timeout.
-7. Ngắt kết nối trong lúc gửi để quan sát log và hành vi buffer.
-8. Đếm request lặp để phát hiện retry có thể gửi trùng.
+1. Receive export requests and record headers, body, and data point count.
+2. Verify payloads are split according to batch-size if the registry supports it.
+3. Return success responses and confirm the exporter continues in the next cycle.
+4. Return 401/400 to test configuration/payload errors.
+5. Return 429 or 503 to observe actual retry/backoff behavior.
+6. Hold responses longer than read timeout to test timeouts.
+7. Drop connections mid-send to observe logging and buffer behavior.
+8. Count duplicate requests to detect retries that may resend data.
 
-Không dùng Thread.sleep() tùy tiện để chờ step trong unit test. Ưu tiên clock giả, scheduler có thể điều khiển hoặc cấu hình step ngắn trong integration test.
+Do not use arbitrary Thread.sleep() calls to wait for steps in unit tests. Prefer fake clocks, controllable schedulers, or short step settings in integration tests.
 
-### Kiểm thử Prometheus pull
+### Testing Prometheus Pull
 
-Với Prometheus, kiểm tra theo phía scrape:
+For Prometheus, test from the scrape side:
 
-1. Xác nhận endpoint metrics trả response hợp lệ.
-2. Tạo response chậm hơn scrape timeout để xác nhận target chuyển DOWN.
-3. Xác nhận up và scrape error phản ánh đúng lỗi.
-4. Tạo nhiều meter/histogram để kiểm tra sample_limit hoặc giới hạn scrape đã cấu hình.
-5. Khôi phục endpoint và xác nhận scrape thành công trở lại.
+1. Confirm the metrics endpoint returns a valid response.
+2. Simulate a response slower than scrape timeout to confirm the target goes DOWN.
+3. Confirm up and scrape errors accurately reflect the failure.
+4. Create many meters/histograms to test sample_limit or configured scrape limits.
+5. Restore the endpoint and confirm scrapes succeed again.
 
-### Kiểm thử phục hồi
+### Testing Recovery
 
-Ngoài lỗi đơn lẻ, hãy kiểm tra chuỗi tình huống: backend dừng một khoảng thời gian, ứng dụng tiếp tục tạo metrics, backend hoạt động lại và exporter tiếp tục gửi. Ghi nhận liệu dữ liệu trong thời gian gián đoạn được giữ, mất, gửi bù hay gửi lặp. Đây là hành vi quan trọng nhất để biết registry có đáp ứng kỳ vọng vận hành hay không.
+Beyond isolated failures, test a full sequence: the backend stops for a period, the application keeps generating metrics, the backend comes back up, and the exporter resumes sending. Observe whether data generated during the outage is retained, lost, backfilled, or duplicated. This is the most important behavior to determine whether the registry meets operational expectations.
 
-## 14. Quy trình chọn cấu hình an toàn
+## 14. Safe Configuration Selection Workflow
 
-Khi triển khai một registry mới, thực hiện lần lượt:
+When rolling out a new registry, proceed step by step:
 
-1. Xác định pull hay push và thành phần nào khởi tạo request.
-2. Xác định step, batch-size, payload limit và queue có tồn tại hay không.
-3. Xác định connect/read/request timeout và giá trị mặc định theo phiên bản.
-4. Xác định lỗi nào được retry, retry bao nhiêu lần và có backoff không.
-5. Xác định dữ liệu được giữ, drop hay replay khi export thất bại.
-6. Đo payload thực tế với histogram và cardinality production-like.
-7. Kiểm thử timeout, 4xx, 429, 5xx, mất kết nối và backend phục hồi.
-8. Theo dõi export latency, failure, queue và dropped data sau triển khai.
+1. Identify pull vs. push and which component initiates requests.
+2. Identify step, batch-size, payload limits, and whether a queue exists.
+3. Identify connect/read/request timeouts and version defaults.
+4. Identify which errors are retried, retry limits, and backoff behavior.
+5. Identify whether data is retained, dropped, or replayed when export fails.
+6. Measure real payloads with production-like histograms and cardinality.
+7. Test timeouts, 4xx, 429, 5xx, disconnects, and backend recovery.
+8. Monitor export latency, failures, queues, and dropped data post-deployment.
 
-Không sao chép nguyên cấu hình timeout hoặc batch size từ registry này sang registry khác. Cùng một giá trị có thể có semantics khác nhau, và backend khác nhau có giới hạn payload cũng như chính sách retry khác nhau.
+Do not copy timeout or batch size configurations verbatim from one registry to another. The same value can carry different semantics, and different backends have different payload limits and retry policies.
 
-## 15. Checklist vận hành
+## 15. Operational Checklist
 
-Trước khi đưa metrics export vào production, xác nhận:
+Before moving metrics export to production, verify:
 
-- Đã biết registry và phiên bản chính xác.
-- Đã phân biệt step với batch-size.
-- Đã biết giới hạn payload và nơi áp dụng giới hạn đó.
-- Đã xác định connect timeout, read timeout và request timeout nếu có.
-- Đã kiểm tra retry, backoff, queue và hành vi khi queue đầy.
-- Đã hiểu dữ liệu step bị mất, giữ hay replay khi export thất bại.
-- Đã kiểm tra khả năng gửi trùng sau timeout.
-- Đã cấu hình Prometheus scrape timeout phù hợp với endpoint nếu dùng pull.
-- Đã đánh giá tác động histogram và cardinality đến kích thước payload.
-- Có kiểm thử lỗi và phục hồi bằng registry/exporter thực tế.
-- Có giám sát exporter, Collector và backend nhận dữ liệu.
+- Exact registry and version are known.
+- Step and batch-size are clearly distinguished.
+- Payload limits and where they are enforced are known.
+- Connect timeout, read timeout, and request timeout (if applicable) are defined.
+- Retries, backoff, queues, and queue-full behavior have been checked.
+- Whether step data is lost, retained, or replayed on export failure is understood.
+- Duplicate delivery risk after timeouts has been checked.
+- Prometheus scrape timeout matches endpoint performance if using pull.
+- Impact of histograms and cardinality on payload size has been evaluated.
+- Failure and recovery scenarios have been tested with the real registry/exporter.
+- Exporter, Collector, and receiving backend are monitored.
 
-Giới hạn lô, timeout và hành vi lỗi là thuộc tính của đường export cụ thể. Micrometer cung cấp mô hình meter thống nhất, còn registry và transport quyết định cách gom, gửi, retry và xử lý thất bại. Khi xác định đúng từng giới hạn, kiểm thử tình huống lỗi và theo dõi chính đường export, ứng dụng có thể gửi metrics ổn định mà vẫn kiểm soát được độ trễ, bộ nhớ và nguy cơ mất hoặc lặp dữ liệu.
+Batch limits, timeouts, and error behavior are properties of the specific export path. Micrometer provides a unified meter model, while the registry and transport decide how to aggregate, send, retry, and handle failures. Once you properly identify every limit, test failure modes, and monitor the export path itself, the application can export metrics reliably while keeping latency, memory, and the risk of data loss or duplication under control.

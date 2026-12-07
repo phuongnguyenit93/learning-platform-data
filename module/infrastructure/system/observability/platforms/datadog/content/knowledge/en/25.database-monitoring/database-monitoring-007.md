@@ -1,87 +1,87 @@
-# Liên kết APM với truy vấn SQL trong DBM
+# Correlating APM with SQL queries in DBM
 
-Khi một API chậm, APM giúp xác định thời gian đã đi vào database call nào. Database Monitoring giúp nhìn workload, trạng thái và hành vi query từ phía database. Liên kết hai phía cho phép đi từ ảnh hưởng với người dùng tới bằng chứng ở database, rồi quay lại xác định service và đường thực thi liên quan.
+When an API slows down, APM pinpoints which database call consumed the time. Database Monitoring shows workload, state, and query behavior from the database side. Linking both sides lets you move from user impact to database evidence, then back to the exact calling service and execution path.
 
-Trong bài này, bạn sẽ thiết lập và kiểm chứng mối liên hệ giữa database spans trong APM với SQL được thu trong DBM. Ví dụ chính dùng Python và PostgreSQL. Mục tiêu là điều tra có căn cứ, phân biệt một lần thực thi với thống kê tổng hợp và hiểu vì sao có SQL hoặc trace nhưng chưa có liên kết giữa chúng.
+In this lesson, you will configure and verify correlation between database spans in APM and SQL collected in DBM. Primary examples use Python and PostgreSQL. The goal is evidence-based investigation, distinguishing a single execution from aggregate statistics and understanding why SQL or traces can exist without being linked yet.
 
-## 1. Hai góc nhìn có đơn vị đo khác nhau
+## 1. Two perspectives with different units of measurement
 
-Xét luồng `orders-api` đọc thông tin đơn hàng:
+Consider the `orders-api` flow reading order details:
 
 ```mermaid
 flowchart LR
-    R[Yêu cầu người dùng] --> A[orders-api]
+    R[User request] --> A[orders-api]
     A -->|Database client call| P[(PostgreSQL instance)]
-    A -->|Trace và database span| AP[APM]
-    AG[Agent có Postgres check] -->|Đọc statistics và hoạt động| P
-    AG -->|Query metrics và samples| DM[DBM]
-    AP <-->|Context liên kết| DM
+    A -->|Trace and database span| AP[APM]
+    AG[Agent with Postgres check] -->|Reads statistics and activity| P
+    AG -->|Query metrics and samples| DM[DBM]
+    AP <-->|Correlation context| DM
 ```
 
-Trong APM, một database span thuộc một trace của ứng dụng. Trong DBM, một normalized query có thể đại diện nhiều lần chạy từ nhiều service và user. Query sample là một quan sát ở một thời điểm; nó không phải bản ghi của mọi lần SQL được thực thi.
+In APM, a database span belongs to a single application trace. In DBM, a normalized query can represent many executions across multiple services and users. A query sample is a point-in-time observation; it is not a record of every SQL execution.
 
-| Dữ liệu | Câu hỏi phù hợp | Giới hạn cần nhớ |
+| Data | Appropriate question | Limit to remember |
 |---|---|---|
-| Trace ứng dụng | Yêu cầu này đã đi qua thao tác nào? | Không đại diện toàn bộ workload database |
-| Database client span | Thao tác database nhìn từ ứng dụng mất bao lâu? | Không tự chứa đủ nguyên nhân bên trong database |
-| Query metrics | Nhóm SQL này thay đổi hiệu năng thế nào? | Là dữ liệu tổng hợp theo phạm vi và khoảng thời gian |
-| Query sample | Tại thời điểm được thu, SQL đang có đặc điểm gì? | Không bao phủ mọi lần chạy |
-| Explain plan | Database dự kiến hoặc ghi nhận cách thực thi ra sao theo loại plan? | Không đồng nghĩa toàn bộ thời gian người dùng chờ |
+| Application trace | Which operations did this request traverse? | Does not represent total database workload |
+| Database client span | How long did the database operation take from the app's view? | Does not contain internal database causes by itself |
+| Query metrics | How is this SQL group's performance changing? | Aggregated over scope and time range |
+| Query sample | At collection time, what were the SQL's attributes? | Does not cover every run |
+| Explain plan | How did the database intend or record execution per plan type? | Not synonymous with full user wait time |
 
-Việc hai phía nhìn cùng một hình dạng SQL chưa chứng minh chúng đang mô tả cùng một lần chạy. Nếu muốn trả lời “query sample này đến từ trace nào”, cần liên kết ở cấp lần thực thi và trace phải có dữ liệu truy vấn được.
+Both sides showing the same SQL shape does not prove they describe the same execution. To answer "which trace did this query sample come from," execution-level correlation is needed and the trace must be retrievable.
 
-## 2. Điều kiện cần có trước khi bật correlation
+## 2. Prerequisites before enabling correlation
 
-Datadog yêu cầu APM và DBM đã được thiết lập; khả năng correlation phụ thuộc engine, SDK, driver, propagation mode và phiên bản Agent. Với Python/PostgreSQL, tài liệu có liệt kê các driver được hỗ trợ như `psycopg2`, `psycopg` và `asyncpg` theo phiên bản tương ứng. [Correlate Database Monitoring and Traces](https://docs.datadoghq.com/database_monitoring/connect_dbm_and_apm/).
+Datadog requires both APM and DBM to be set up; correlation support depends on engine, SDK, driver, propagation mode, and Agent version. For Python/PostgreSQL, documentation lists supported drivers such as `psycopg2`, `psycopg`, and `asyncpg` in corresponding versions. [Correlate Database Monitoring and Traces](https://docs.datadoghq.com/database_monitoring/connect_dbm_and_apm/).
 
-Chuẩn bị một bản ghi ngắn trước khi thay đổi:
+Prepare a brief record before making changes:
 
 ```text
-Ứng dụng / môi trường / version:
-Runtime và Datadog SDK version:
-ORM và database driver thực tế:
+Application / environment / version:
+Runtime and Datadog SDK version:
+Actual ORM and database driver:
 Database engine / version:
-Database endpoint mà ứng dụng gọi:
-Instance mà DBM đang giám sát:
-Agent thu APM / Agent chạy database check:
-Propagation mode dự định:
-Đường có proxy hoặc pooler:
+Database endpoint called by the application:
+Instance monitored by DBM:
+Agent collecting APM / Agent running database check:
+Planned propagation mode:
+Whether proxies or poolers are in the path:
 ```
 
-ORM là lớp thao tác của ứng dụng; driver phía dưới mới có thể là nơi instrumentation thực hiện SQL call. “Ứng dụng dùng ORM được hỗ trợ” chưa đủ nếu driver, phiên bản hoặc cách khởi tạo thực tế nằm ngoài đường hỗ trợ correlation.
+The ORM is the application's abstraction layer; the underlying driver is often where instrumentation intercepts SQL calls. "The app uses a supported ORM" is not enough if the actual driver, version, or initialization falls outside correlation support.
 
-Kiểm tra hai nền tảng độc lập trước:
+Verify the two foundations independently first:
 
-1. APM nhìn thấy một trace lab và database span của ứng dụng.
-2. DBM nhìn thấy query metrics hoặc sample từ đúng instance.
+1. APM sees a lab trace and the application's database span.
+2. DBM sees query metrics or samples from the exact instance.
 
-Nếu APM chưa có database span, ưu tiên sửa instrumentation. Nếu DBM chưa có SQL nào từ instance đích, ưu tiên quyền/prerequisite và check database. Bật propagation không thay thế hai phần này.
+If APM lacks database spans, fix instrumentation first. If DBM lacks SQL from the target instance, fix permissions/prerequisites and the database check. Turning on propagation does not replace either foundation.
 
-PostgreSQL DBM cần các bước cấu hình statistics, quyền Agent và check tương ứng; Agent thu SQL trực tiếp bằng user quan sát. Với nguồn tự quản lý, kết nối thu thập cần gắn đúng host, tránh đường pooler/load balancer làm đổi nguồn statistics giữa các lần thu. [Postgres DBM setup](https://docs.datadoghq.com/database_monitoring/setup_postgres/selfhosted/).
+PostgreSQL DBM requires statistics setup, Agent permissions, and the corresponding check; the Agent queries SQL stats directly with the monitoring user. For self-hosted sources, collection connections should bind directly to the target host, avoiding poolers/load balancers that switch statistics sources between collections. [Postgres DBM setup](https://docs.datadoghq.com/database_monitoring/setup_postgres/selfhosted/).
 
-## 3. Service identity và execution identity là hai mức liên hệ
+## 3. Service identity and execution identity are two correlation levels
 
-Ở Python, `DD_DBM_PROPAGATION_MODE` có các lựa chọn cơ bản sau:
+In Python, `DD_DBM_PROPAGATION_MODE` has these basic options:
 
-| Mode | Mục tiêu kiểm chứng |
+| Mode | Verification target |
 |---|---|
-| `disabled` | Chưa truyền context DBM từ ứng dụng |
-| `service` | Liên hệ workload database với service gọi |
-| `full` | Liên hệ database span với query event cụ thể khi có dữ liệu |
+| `disabled` | No DBM context propagated from the application |
+| `service` | Correlate database workload with the calling service |
+| `full` | Correlate database spans with specific query events when data exists |
 
-Giá trị mặc định và hỗ trợ cần đối chiếu với SDK đang chạy. [Python SDK: Database Monitoring configuration](https://docs.datadoghq.com/tracing/trace_collection/library_config/python/#database-monitoring).
+Default values and support must be checked against your running SDK. [Python SDK: Database Monitoring configuration](https://docs.datadoghq.com/tracing/trace_collection/library_config/python/#database-monitoring).
 
-Một service thực hiện một triệu lần cùng SQL thì liên hệ cấp service không tự chọn ra một trace duy nhất. Ngược lại, một sample có liên kết tới trace cụ thể không chứng minh mọi lần chạy cùng query đều có trace được giữ.
+When a service runs the same SQL a million times, service-level correlation alone does not pick out a single trace. Conversely, a sample linking to a specific trace does not prove every run of that query has a retained trace.
 
-Các SDK/engine khác có thể có thêm mode hoặc cách truyền context riêng. Không sao chép cấu hình từ PostgreSQL sang Oracle, SQL Server hay driver khác rồi mặc định cơ chế giống nhau. Đối chiếu ma trận hiện hành của tổ hợp thực tế trước khi triển khai.
+Other SDKs/engines may offer additional modes or propagation mechanisms. Do not copy configuration from PostgreSQL to Oracle, SQL Server, or another driver assuming identical behavior. Check the current compatibility matrix for your exact stack before deploying.
 
-Với các đường SQL-comment propagation, tracer đưa metadata vào comment của statement. Database Agent đọc thông tin có thể dùng để liên hệ. Đây không phải cơ chế chuyển query qua Agent APM; ứng dụng vẫn kết nối database qua driver và đường mạng của nó.
+With SQL-comment propagation paths, the tracer injects metadata into statement comments. The Database Agent reads data usable for correlation. This does not route queries through the APM Agent; the application still connects to the database through its driver and network path.
 
-Không tự ghép trace ID vào comment bằng chuỗi SQL. Trace/span context phải tương ứng với thao tác đang thực thi và được integration quản lý. Một comment có tên service tùy ý cũng không phải bằng chứng trace cụ thể đã được nối đúng.
+Do not hand-concatenate trace IDs into SQL comments. Trace/span context must correspond to the executing operation and be managed by the integration. A comment with an arbitrary service name is not proof that a specific trace is properly linked either.
 
-## 4. Giữ đúng danh tính của ứng dụng và database
+## 4. Keep application and database identities accurate
 
-Ở ứng dụng, đặt danh tính ổn định:
+On the application side, set stable identities:
 
 ```text
 DD_SERVICE=orders-api
@@ -89,43 +89,43 @@ DD_ENV=lab
 DD_VERSION=1.0
 ```
 
-`env`, `service`, `version` là các tag chuẩn giúp liên kết telemetry và phân biệt tác động bản triển khai. [Unified Service Tagging](https://docs.datadoghq.com/getting_started/tagging/unified_service_tagging/).
+`env`, `service`, and `version` are standard tags helping correlate telemetry and isolate release impact. [Unified Service Tagging](https://docs.datadoghq.com/getting_started/tagging/unified_service_tagging/).
 
-Trong bài lab, ứng dụng tên `orders-api`; instance database có danh tính của instance và có thể mang service quản lý như `orders-db`. Không đổi mọi database span và DBM instance thành cùng một tên để tạo cảm giác liên kết. Service gọi, tên hiển thị của dependency và danh tính database host có vai trò khác nhau.
+In the lab, the application is named `orders-api`; the database instance has its own instance identity and may carry a managed service name like `orders-db`. Do not rename every database span and DBM instance to the exact same string to create an illusion of linkage. Calling service, dependency display name, and database host identity play distinct roles.
 
-Khi có nhiều nguồn như writer, replica và database analytics, xác nhận chính xác query đi tới đâu. Cùng SQL `SELECT ... FROM orders` có thể chạy trên nhiều database khác nhau. Nếu APM đang gọi replica B nhưng bạn chỉ lọc DBM ở writer A, thiếu sample khớp là điều cần dự kiến.
+When multiple sources exist such as writer, replica, and analytics database, confirm exactly where the query goes. The same `SELECT ... FROM orders` can run on different databases. If APM calls replica B while you filter DBM only on writer A, missing matching samples is expected.
 
-Không dùng host ứng dụng trong trace làm bằng chứng host database. Kiểm tra endpoint/dependency attributes thực tế, inventory database và phạm vi DBM cùng lúc. Với managed database, bổ sung Region hoặc định danh tài nguyên để tránh nhầm hai instance cùng tên logic.
+Do not use the application host from a trace as evidence of the database host. Inspect actual endpoint/dependency attributes, database inventory, and DBM scope together. For managed databases, include Region or resource IDs to avoid confusing two instances sharing a logical name.
 
-## 5. Chuẩn bị lab có thể quan sát được
+## 5. Prepare an observable lab
 
-Lab dùng một PostgreSQL riêng và một ứng dụng Python ngắn, không tạo bảng hoặc sửa dữ liệu nghiệp vụ. Chuẩn bị:
+The lab uses an isolated PostgreSQL instance and a small Python script, without creating tables or altering business data. Prepare:
 
-- DBM đã thu được workload lab trên đúng instance, gồm query activity/samples theo cấu hình được hỗ trợ.
-- User ứng dụng có quyền kết nối; user Agent giám sát là principal riêng với quyền phù hợp.
-- APM đã có đường gửi dữ liệu từ ứng dụng tới Agent hoặc cơ chế được hỗ trợ trong môi trường.
-- Python, `ddtrace` và `psycopg2` có phiên bản tương thích đã được cố định trong môi trường lab.
-- DSN của ứng dụng được cấp qua secret/configuration riêng và không được in ra log.
+- DBM already collecting lab workload on the target instance, including query activity/samples per supported config.
+- An application user with connect rights; the Agent monitoring user is a separate principal with appropriate privileges.
+- APM sending data from the application to the Agent or environment-supported endpoint.
+- Compatible Python, `ddtrace`, and `psycopg2` versions pinned in the lab environment.
+- Application DSN provided via a separate secret/config mechanism and never printed to logs.
 
-Với Python, có thể instrument bằng cách khởi động entry point qua `ddtrace-run`; cấu hình chẩn đoán `ddtrace-run --info` giúp xem thiết lập khởi động, nhưng không phản ánh mọi thay đổi runtime trong code. [Tracing Python Applications](https://docs.datadoghq.com/tracing/trace_collection/automatic_instrumentation/dd_libraries/python/).
+In Python, you can instrument by starting the entry point via `ddtrace-run`; diagnostic `ddtrace-run --info` inspects startup settings, though it does not reflect every runtime code change. [Tracing Python Applications](https://docs.datadoghq.com/tracing/trace_collection/automatic_instrumentation/dd_libraries/python/).
 
-Integration `psycopg` của Datadog hỗ trợ instrument cả `psycopg` và `psycopg2`, được bật qua đường khởi tạo như `ddtrace-run` hoặc `ddtrace.auto`. [Python SDK integrations: psycopg](https://ddtrace.readthedocs.io/en/stable/integrations.html#psycopg).
+Datadog's `psycopg` integration instruments both `psycopg` and `psycopg2`, enabled via entrypoints like `ddtrace-run` or `ddtrace.auto`. [Python SDK integrations: psycopg](https://ddtrace.readthedocs.io/en/stable/integrations.html#psycopg).
 
-Đặt propagation trong môi trường của process ứng dụng, trước khi process khởi động:
+Set propagation in the application process environment before process startup:
 
 ```text
 DD_DBM_PROPAGATION_MODE=full
 DD_SERVICE=orders-api
 DD_ENV=lab
 DD_VERSION=1.0
-LAB_PG_DSN=<DSN_LAB_DO_SECRET_BACKEND_CAP>
+LAB_PG_DSN=<LAB_DSN_PROVIDED_BY_SECRET_BACKEND>
 ```
 
-Đây là danh sách cấu hình, không phải tệp chứa secret để commit vào repository. `DD_DBM_PROPAGATION_MODE` đặt trên Agent database thay vì process ứng dụng không tự làm driver đang chạy bắt đầu inject context.
+This is a configuration list, not a secret file to commit to a repository. Setting `DD_DBM_PROPAGATION_MODE` on the database Agent instead of the application process will not make the running driver inject context.
 
-## 6. Tạo workload có trace cha và SQL con
+## 6. Generate a workload with parent traces and child SQL
 
-Đoạn code sau tạo 30 thao tác tuần tự, mỗi thao tác có một span cha và một query tổng hợp. Thời gian chờ được giới hạn để query có cơ hội xuất hiện trong activity sampling, đồng thời không tạo tải song song lớn.
+The following code runs 30 sequential operations, each with a parent span and a synthetic query. Sleep duration is bounded so the query has a chance of appearing in activity sampling without creating heavy concurrency.
 
 ```python
 # lab_dbm.py
@@ -175,240 +175,240 @@ if __name__ == "__main__":
     main()
 ```
 
-Khởi động sau khi các biến cấu hình đã được cấp cho môi trường lab:
+Launch after providing the configuration variables to the lab environment:
 
 ```sh
 ddtrace-run python lab_dbm.py
 ```
 
-`tracer.trace` tạo phạm vi thao tác ứng dụng; database span do integration của driver tạo bên trong phạm vi đó. Custom span không thay instrumentation của `psycopg2`. [Python custom instrumentation](https://docs.datadoghq.com/tracing/trace_collection/custom_instrumentation/python/).
+`tracer.trace` creates the application operation scope; the database span is created inside that scope by the driver integration. A custom span does not replace `psycopg2` instrumentation. [Python custom instrumentation](https://docs.datadoghq.com/tracing/trace_collection/custom_instrumentation/python/).
 
-Query dùng parameter binding qua `execute`, không ghép dữ liệu vào chuỗi SQL. Dùng cách truyền tham số đúng của Psycopg khi chuyển ví dụ sang query nghiệp vụ. [Psycopg basic usage](https://www.psycopg.org/docs/usage.html#passing-parameters-to-sql-queries).
+The query uses parameter binding via `execute` rather than interpolating strings into SQL. Follow Psycopg's proper parameter-passing methods when adapting examples to business queries. [Psycopg basic usage](https://www.psycopg.org/docs/usage.html#passing-parameters-to-sql-queries).
 
-`pg_sleep` ở đây cố ý làm chậm một câu SQL tổng hợp; nó không mô phỏng thiếu index, đọc nhiều page hoặc contention của workload thật. Không giữ lock trong transaction rồi sleep trên database phục vụ người dùng. [PostgreSQL delaying execution](https://www.postgresql.org/docs/18/functions-datetime.html#FUNCTIONS-DATETIME-DELAY).
+`pg_sleep` deliberately slows a synthetic SQL statement here; it does not simulate missing indexes, large page reads, or real workload contention. Never hold locks inside a transaction and sleep on a user-facing database. [PostgreSQL delaying execution](https://www.postgresql.org/docs/18/functions-datetime.html#FUNCTIONS-DATETIME-DELAY).
 
-Vòng chạy có giới hạn và chỉ dùng lab. Việc chạy một lần không bảo đảm có query sample khớp vì DBM sampling và APM sampling là những bước thu độc lập. Nếu cần thêm bằng chứng, lặp một đợt nhỏ trong phạm vi đã chọn sau khi xác nhận cấu hình, thay vì tăng mạnh concurrency hoặc kéo dài sleep vô hạn.
+The loop is bounded and lab-only. Running once does not guarantee a matching query sample because DBM sampling and APM sampling are independent steps. If more evidence is needed, run another small batch within the chosen scope after verifying config, rather than ramping up concurrency or extending sleep indefinitely.
 
-`lab.run_id` là dấu để tìm đợt thử trong trace; nó không phải trace ID và không tự liên kết DBM. Không đưa ID này vào metric tags hoặc tên service. Log chỉ ghi marker tổng hợp, không in DSN, mật khẩu hoặc SQL có dữ liệu khách hàng.
+`lab.run_id` is a marker to locate the run in traces; it is not a trace ID and does not automatically link DBM. Do not put this ID into metric tags or service names. Logs only emit synthetic markers, never printing DSNs, passwords, or SQL with customer data.
 
-## 7. Kiểm chứng từ DBM trở lại APM
+## 7. Verify from DBM back to APM
 
-Sau khi chạy workload, chọn khoảng thời gian bao phủ đúng đợt thử và xác nhận instance/database đích. Trong DBM, mở Query Samples, tìm câu SQL lab rồi xem dấu hiệu APM correlation. Khi trace tương ứng được APM thu, Datadog cho phép xem sample trong ngữ cảnh trace. [Verify DBM/APM integration](https://docs.datadoghq.com/database_monitoring/connect_dbm_and_apm/#verify-the-integration).
+After running the workload, pick a time range covering the exact test batch and confirm target instance/database. In DBM, open Query Samples, locate the lab SQL, and look for APM correlation indicators. When the corresponding trace is captured by APM, Datadog lets you view the sample in trace context. [Verify DBM/APM integration](https://docs.datadoghq.com/database_monitoring/connect_dbm_and_apm/#verify-the-integration).
 
-Đối chiếu ít nhất các dữ kiện sau:
+Cross-check at least these facts:
 
-| Dữ kiện | Điều cần khớp |
+| Fact | What must match |
 |---|---|
-| Môi trường | Cùng `lab`, không phải một bản production có SQL tương tự |
-| Database source | Đúng PostgreSQL instance đã dùng trong DSN |
-| Database/user | Phù hợp workload lab và user ứng dụng |
-| Thời gian | Nằm trong đợt chạy được ghi lại |
-| Service gọi | `orders-api` theo cấu hình ứng dụng |
-| Trace/span mở được | Có span cha lab và database call dự kiến |
+| Environment | Same `lab`, not a production instance with similar SQL |
+| Database source | Exact PostgreSQL instance used in the DSN |
+| Database/user | Matches lab workload and application user |
+| Timestamp | Falls within the recorded test run |
+| Calling service | `orders-api` per application config |
+| Openable trace/span | Contains lab parent span and expected database call |
 
-Không dừng ở việc nhìn thấy tên service. Đối với bài thử `full`, bằng chứng mạnh hơn là từ sample đi được tới trace cụ thể và xác định đúng database span trong trace đó.
+Do not stop at merely seeing the service name. For the `full` test, stronger evidence is navigating from a sample to a specific trace and locating the exact database span within that trace.
 
-Query Samples là snapshot của query đang chạy hoặc vừa hoàn tất; nó không biểu diễn mọi query. Có thể lọc theo nguồn, host, database, user và các thuộc tính có trong dữ liệu thu. [Exploring Query Samples](https://docs.datadoghq.com/database_monitoring/query_samples/).
+Query Samples are snapshots of running or recently completed queries; they do not represent every query. You can filter by source, host, database, user, and attributes present in collected data. [Exploring Query Samples](https://docs.datadoghq.com/database_monitoring/query_samples/).
 
-Nếu sample có nhưng link chưa mở được trace, ghi nhận trạng thái này riêng. Không cần chạy lại ngay với quyền database cao hơn: query đã được thu là một bằng chứng giúp chuyển hướng kiểm tra sang context, sampling, retention hoặc quyền xem dữ liệu trong Datadog.
+If a sample exists yet the link cannot open a trace, record that state separately. There is no need to re-run immediately with higher database permissions: the collected query already proves DBM capture works and shifts inspection toward context propagation, sampling, retention, or Datadog viewing permissions.
 
-## 8. Kiểm chứng từ APM sang DBM
+## 8. Verify from APM to DBM
 
-Tìm trace lab bằng môi trường, service, resource và `lab.run_id` nếu thuộc tính đó đã có thể tìm trong scope truy vấn. Nếu chưa tìm được theo tag, mở service và khoảng thời gian đợt chạy để tìm thao tác `orders.lab.request`.
+Find the lab trace by environment, service, resource, and `lab.run_id` if that attribute is searchable in query scope. If not searchable by tag, open the service and time window to locate `orders.lab.request`.
 
-Trong trace, chọn database span rồi kiểm tra:
+Inside the trace, select the database span and check:
 
-1. Database call nằm trong span cha nào?
-2. SQL resource có hình dạng đúng câu lab không?
-3. Dependency và database attributes có chỉ tới đích dự kiến không?
-4. Có thông tin hoặc đường điều hướng DBM tương ứng không?
-5. Dữ liệu được mở là một query group, một instance hay sample của lần chạy cụ thể?
+1. Which parent span encloses the database call?
+2. Does the SQL resource match the lab query shape?
+3. Do dependency and database attributes point to the expected target?
+4. Is corresponding DBM information or navigation available?
+5. Does the link open a query group, an instance, or a specific execution sample?
 
-Giao diện có thể cung cấp thông tin ở những mức khác nhau. Một đường dẫn tới trang database instance giúp xem trạng thái nguồn; một đường tới nhóm normalized query giúp xem xu hướng; liên kết với query event cụ thể giúp kiểm chứng một lần thực thi. Ghi đúng loại liên kết đã đạt, không gộp cả ba thành “đã nối hoàn toàn”.
+The UI can surface information at different levels. A link to the database instance page shows source health; a link to the normalized query group shows trends; a link to a specific query event verifies a single execution. Record the exact correlation level achieved rather than calling all three "fully linked."
 
-Khi điều hướng, giữ nguyên mốc thời gian và nguồn cần so sánh. Nếu trang mới mở với filter mặc định rộng hơn, kiểm tra lại host/database/service trước khi diễn giải kết quả.
+When navigating, preserve the timestamp and source under comparison. If the destination page opens with broader default filters, re-check host/database/service before interpreting results.
 
-## 9. Dùng một lần thực thi để mở rộng sang xu hướng
+## 9. Pivot from one execution to trends
 
-Sau khi có sample/trace khớp, chuyển từ câu hỏi “lần này chậm ở đâu?” sang “đây là bất thường riêng lẻ hay workload đã đổi?”.
+Once a sample/trace pair matches, shift from "where was this run slow?" to "is this an isolated outlier or has the workload changed?"
 
-DBM Query Metrics theo dõi hiệu năng lịch sử của normalized queries. Khi lọc một query cụ thể, `query_signature` phù hợp hơn việc chỉ so chuỗi SQL có thể dài hoặc bị rút gọn. Query group vẫn phải được đọc trong scope instance và thời gian phù hợp. [Exploring Query Metrics](https://docs.datadoghq.com/database_monitoring/query_metrics/).
+DBM Query Metrics track historical performance of normalized queries. When filtering for a specific query, `query_signature` is more reliable than matching SQL strings that may be long or truncated. Query groups must still be read within the right instance and time scope. [Exploring Query Metrics](https://docs.datadoghq.com/database_monitoring/query_metrics/).
 
-Ví dụ tổng hợp:
+Composite example:
 
 ```text
-Sample đang điều tra: query mất khoảng 900 ms
-Trung bình nhóm trong cửa sổ: khoảng 25 ms
-Số lần thực thi nhóm tăng: từ 200 lên 2.000 lần/phút
-Service có thay đổi version: orders-api 1.0 -> 1.1
+Sample under investigation: query took ~900 ms
+Group average in window: ~25 ms
+Group execution rate rose: from 200 to 2,000 calls/min
+Service version changed: orders-api 1.0 -> 1.1
 ```
 
-Dữ liệu này gợi ra hai hướng khác nhau: query có outlier và tổng số lần gọi tăng. Nó chưa chứng minh version mới gây lỗi. Cần kiểm tra thời điểm rollout, traffic, đường code và những workload cùng dùng database.
+This data points in two distinct directions: the query has outliers and total call volume rose. It does not yet prove the new version caused a bug. Check rollout timing, traffic, code paths, and other workloads sharing the database.
 
-Có thể ghi giả thuyết để kiểm chứng:
+Record hypotheses to test:
 
-| Giả thuyết | Bằng chứng còn cần |
+| Hypothesis | Evidence still needed |
 |---|---|
-| Version mới gọi query nhiều lần trên mỗi request | So số database spans trên các trace tương đương |
-| Query chờ lock trong một số thời điểm | Wait/lock evidence đúng instance và thời gian |
-| Dependency database quá tải toàn cục | Workload và tài nguyên từ nhiều service cùng lúc |
-| Chỉ một đường request có vấn đề | So resource, version và distribution latency trong APM |
+| New version calls the query more times per request | Compare database span counts across equivalent traces |
+| Query waits on locks at certain moments | Wait/lock evidence on the exact instance and timestamp |
+| Database dependency globally overloaded | Workloads and resources across multiple services simultaneously |
+| Only one request path has an issue | Compare resources, versions, and latency distributions in APM |
 
-Một nhóm SQL có trung bình thấp không phủ nhận việc có vài request rất chậm. Ngược lại, một outlier dài không chứng minh phần lớn traffic bị ảnh hưởng. Đối chiếu distribution và số lần thực thi theo đúng đơn vị đo.
+A SQL group with a low average does not rule out a few very slow requests. Conversely, one long outlier does not prove most traffic is affected. Compare distributions and execution counts in consistent units.
 
-## 10. Normalized query không phải execution ID
+## 10. A normalized query is not an execution ID
 
-Các query khác tham số có thể được gom về một normalized query. Ví dụ:
+Queries with different parameters can collapse into one normalized query. For example:
 
 ```sql
 SELECT status FROM lab_orders WHERE id = 101;
 SELECT status FROM lab_orders WHERE id = 202;
 ```
 
-Có thể được nhìn như cùng một hình dạng:
+Can appear as the same shape:
 
 ```sql
 SELECT status FROM lab_orders WHERE id = ?;
 ```
 
-DBM chuẩn hóa query để nhóm workload và theo dõi xu hướng; từng sample và trace cung cấp ngữ cảnh riêng của lần quan sát. [DBM normalized queries](https://docs.datadoghq.com/database_monitoring/data_collected/#normalized-queries).
+DBM normalizes queries to group workloads and track trends; individual samples and traces provide per-observation context. [DBM normalized queries](https://docs.datadoghq.com/database_monitoring/data_collected/#normalized-queries).
 
-Vì vậy:
+Therefore:
 
-- Query signature không thay trace ID.
-- Hai span cùng SQL resource không mặc nhiên là cùng lần chạy.
-- Số sample không phải số lần thực thi tổng cộng.
-- Một query group có thể được nhiều service gọi.
-- Một request có thể gọi cùng query group nhiều lần.
+- A query signature does not replace a trace ID.
+- Two spans with the same SQL resource are not automatically the same run.
+- Sample count is not total execution count.
+- One query group can be called by multiple services.
+- One request can call the same query group multiple times.
 
-Nếu một endpoint có 100 database calls ngắn nối tiếp, tổng thời gian người dùng chờ có thể lớn dù từng query chưa nổi bật. APM giúp nhìn cấu trúc gọi lặp; DBM giúp đánh giá workload và chi phí SQL từ phía server. Đây là một trường hợp hai góc nhìn bổ sung cho nhau.
+If an endpoint issues 100 short sequential database calls, total user wait time can be large even when no individual query stands out. APM exposes repeated call structure; DBM evaluates SQL workload and cost from the server side. This is where the two views complement each other.
 
-## 11. So sánh latency theo đúng ranh giới
+## 11. Compare latencies with accurate boundaries
 
-Database client span và thời gian phía database không nhất thiết bằng nhau. Ranh giới đo phụ thuộc instrumentation, driver và dữ liệu DBM đang xem. Trước khi so số, xác định mỗi số mô tả gì.
+Database client spans and database-side durations need not be identical. Measurement boundaries depend on instrumentation, driver, and which DBM data you view. Before comparing numbers, confirm what each number measures.
 
-Ví dụ giả định:
-
-```text
-Span ứng dụng bao thao tác nghiệp vụ: 1.200 ms
-Database client span trong trace:       900 ms
-Query sample tại database:              620 ms
-Trung bình normalized query:             40 ms
-```
-
-Không được tự tính `900 - 620 = 280 ms mạng` rồi kết luận network có vấn đề. Khoảng chênh có thể liên quan đến phạm vi instrumentation, bước xử lý ở client hoặc việc bạn đang so một sample khác lần chạy. Trước hết phải chứng minh sample và span thực sự có liên hệ cụ thể.
-
-Cũng không dùng 40 ms trung bình để thay cho thời gian query của request chậm. Trung bình nhóm được tính trên nhiều lần chạy trong cửa sổ, còn trace mô tả một đường thực thi.
-
-Khi cần tìm thời gian chờ connection pool, instrument và xem đoạn lấy connection tương ứng. Không mặc định mọi driver span đều bao gồm toàn bộ thời gian ứng dụng chờ pool. Nếu đoạn này nằm ngoài database span, DBM không thể giải thích thay cho tín hiệu còn thiếu ở ứng dụng.
-
-Với query song song, không cộng toàn bộ duration của các span chồng nhau để suy ra latency request. Với query nối tiếp, quan sát số lần gọi và tổng phần thời gian trên critical path. Cả hai tình huống đều cần trace để hiểu thứ tự thực thi.
-
-### Explain plan là bằng chứng cần đặt đúng ngữ cảnh
-
-Khi có explain plan, đối chiếu loại plan, nguồn instance, thời điểm và query group. Không mặc định mọi plan là kết quả thực thi của chính request đang mở. Tính năng thu plan và khả năng biểu diễn khác nhau theo engine/cấu hình.
-
-Explain cost là giá trị không có đơn vị thời gian, phục vụ so sánh kế hoạch theo mô hình của database; không đọc cost bằng số ms hoặc chi phí cloud. [Query Samples: explain plan cost](https://docs.datadoghq.com/database_monitoring/query_samples/#explain-plan-cost).
-
-Nếu plan gợi ý thiếu index, vẫn cần xem selectivity, workload ghi, kích thước bảng và tác động triển khai. Liên kết APM–DBM giúp tìm bằng chứng để quyết định; nó không tự xác nhận một thay đổi schema sẽ cải thiện toàn hệ thống.
-
-## 12. Sampling và retention quyết định phần dữ liệu nhìn được
-
-Để một query sample mở được trace cụ thể, các mảnh dữ liệu liên quan phải hiện diện trong phạm vi truy vấn. Có thể hình dung các bước kiểm tra:
+Hypothetical example:
 
 ```text
-Driver có instrumentation
-  -> Span và context được tạo
-  -> Context đi qua đường SQL phù hợp
-  -> DBM thu được query event liên quan
-  -> APM gửi trace
-  -> Dữ liệu còn được giữ và người xem truy cập được
+Application span wrapping business operation: 1,200 ms
+Database client span in trace:                   900 ms
+Query sample on database:                        620 ms
+Normalized query average:                         40 ms
 ```
 
-APM ingestion controls ảnh hưởng traces được ứng dụng gửi về Datadog. Đổi một retention filter không làm dữ liệu đã bị loại trước ingestion tự xuất hiện trở lại. [APM Ingestion Controls](https://docs.datadoghq.com/tracing/trace_pipeline/ingestion_controls/).
+You must not compute `900 - 620 = 280 ms network` and blame the network. The gap could involve instrumentation boundaries, client processing steps, or comparing a sample from a different execution. First prove the sample and span actually belong to the same run.
 
-Retention filters áp dụng sau ingestion để giữ những spans phù hợp chính sách tài khoản. Một trace từng có trong lúc kiểm thử không có nghĩa sẽ còn truy vấn được ở mọi thời điểm sau đó. [Trace Retention](https://docs.datadoghq.com/tracing/trace_pipeline/trace_retention/).
+Do not substitute the 40 ms average for the query time of a slow request either. Group averages summarize many runs in a window, while a trace describes a single execution path.
 
-DBM sampling lại là một đường thu riêng. Một query rất nhanh và hiếm có thể không có sample tại thời điểm bạn kiểm tra, dù APM đã instrument call đó. Ngược lại, DBM có thể thấy workload từ một batch job không có APM instrumentation.
+When hunting for connection pool wait time, instrument and inspect the connection-acquisition segment directly. Do not assume every driver span covers time spent waiting on the pool. If pool acquisition sits outside the database span, DBM cannot explain that missing application-side signal.
 
-Khi kiểm chứng trong lab, chọn lưu lượng nhỏ có giới hạn và chính sách đủ quan sát những lần thử theo phạm vi được phép. Nếu tăng sampling tạm thời, ghi lại thay đổi và khôi phục khi đã có bằng chứng. Không tăng thu thập toàn bộ hệ thống chỉ vì thiếu một link của một đợt lab.
+For parallel queries, do not sum all overlapping span durations to infer request latency. For sequential queries, inspect call counts and total time on the critical path. Both cases require traces to understand execution order.
 
-Đếm số APM spans, số query samples và số lần SQL thực thi là các phép đo khác nhau. Muốn tính tỷ lệ liên kết trong một đợt thử, định nghĩa rõ mẫu số là những event nào đủ điều kiện được thu, thay vì chia mọi số đếm nhìn thấy với nhau.
+### Explain plans are evidence requiring context
 
-## 13. Điều tra khi liên kết chưa xuất hiện
+When an explain plan exists, verify plan type, source instance, timestamp, and query group. Do not assume every plan reflects the execution of the exact request you opened. Plan collection and representations vary by engine/configuration.
 
-| Hiện tượng | Giả thuyết cần ưu tiên | Bước kiểm chứng |
+Explain cost is a unitless value for comparing plans under the database's model; do not read cost as milliseconds or cloud billing cost. [Query Samples: explain plan cost](https://docs.datadoghq.com/database_monitoring/query_samples/#explain-plan-cost).
+
+If a plan hints at a missing index, still check selectivity, write workload, table size, and rollout impact. APM–DBM correlation surfaces evidence to decide; it does not automatically validate that a schema change improves the whole system.
+
+## 12. Sampling and retention govern what data is visible
+
+For a query sample to open a specific trace, the linked pieces must exist within query scope. Picture the verification chain:
+
+```text
+Driver has instrumentation
+  -> Span and context created
+  -> Context traverses valid SQL path
+  -> DBM collects matching query event
+  -> APM sends trace
+  -> Data is retained and viewer has access
+```
+
+APM ingestion controls affect which traces the application sends to Datadog. Changing a retention filter does not bring back traces dropped prior to ingestion. [APM Ingestion Controls](https://docs.datadoghq.com/tracing/trace_pipeline/ingestion_controls/).
+
+Retention filters run post-ingestion to keep spans matching account policies. A trace visible during testing is not guaranteed to remain queryable indefinitely afterward. [Trace Retention](https://docs.datadoghq.com/tracing/trace_pipeline/trace_retention/).
+
+DBM sampling is a separate pipeline. A very fast, rare query may lack a sample when you check even though APM instrumented that call. Conversely, DBM can observe workloads from an uninstrumented batch job lacking APM.
+
+When verifying in a lab, use small bounded traffic and policies sufficient to observe test runs within permitted scope. If you temporarily increase sampling, document the change and revert it once evidence is captured. Do not raise system-wide collection just for one missing lab link.
+
+Counting APM spans, query samples, and SQL executions measures different things. If computing a link rate in a test run, explicitly define the denominator as eligible captured events rather than dividing arbitrary counts.
+
+## 13. Troubleshoot when correlation does not appear
+
+| Symptom | First hypothesis | Verification step |
 |---|---|---|
-| APM có request nhưng không có database span | Driver chưa instrument hoặc khởi tạo sai | Kiểm tra driver thực tế và thứ tự khởi tạo tracer |
-| DBM có SQL nhưng không có service gọi | Propagation chưa bật hoặc context bị mất | Xem cấu hình hiệu lực ở process ứng dụng và đường SQL |
-| Có service nhưng chưa chọn được trace cụ thể | Đang ở mức service hoặc trace không sẵn có | Kiểm tra mode, sampling và thời gian |
-| Có trace nhưng không có query sample | DBM chưa bắt được event hoặc sai scope | Xem instance/database, thời điểm và activity collection |
-| Chỉ một pod/version không liên kết | Rollout cấu hình chưa đồng đều | So runtime configuration của các instance ứng dụng |
-| SQL trực tiếp có link, ORM không có | Đường thực thi/driver hoặc prepared statements khác | So call thực tế, phiên bản và hỗ trợ của tổ hợp |
-| Qua proxy mất link, trực tiếp có link | Metadata hoặc semantics kết nối thay đổi | Kiểm tra comment/session context và routing trong lab |
-| Link trước đây hoạt động nhưng không mở được | Retention, scope hoặc quyền truy cập | Kiểm tra dữ liệu còn lưu và quyền xem |
-| SQL giống nhau nhưng số liệu khác lớn | Khác execution, instance hoặc cửa sổ | Đối chiếu context thay vì so riêng text SQL |
+| APM has request, no database span | Driver uninstrumented or wrong init order | Check actual driver and tracer initialization order |
+| DBM has SQL, no calling service | Propagation disabled or context stripped | Check effective config on app process and SQL path |
+| Has service, cannot open specific trace | Only at service level or trace unavailable | Check mode, sampling, and time range |
+| Has trace, no query sample | DBM missed event or wrong scope | Check instance/database, timing, and activity collection |
+| Only one pod/version lacks correlation | Inconsistent config rollout | Compare runtime configuration across app instances |
+| Raw SQL links, ORM does not | Different execution path/driver or prepared statements | Compare actual calls, versions, and stack support |
+| Link drops behind proxy, works direct | Metadata or connection semantics altered | Inspect comment/session context and routing in lab |
+| Link worked earlier, now fails to open | Retention, scope, or viewing permissions | Check retained data and access permissions |
+| Identical SQL, vastly different numbers | Different execution, instance, or window | Compare context rather than SQL text alone |
 
-Để phân biệt lỗi truyền context với lỗi thu thập, dùng một đường chuẩn đơn giản: một process, một driver được hỗ trợ, một query lab, một instance DBM. Sau khi thành công mới đưa từng lớp ORM, proxy hoặc pooler trở lại và ghi thay đổi gây mất liên kết.
+To separate context-propagation bugs from collection bugs, use a minimal baseline path: one process, one supported driver, one lab query, one DBM instance. Once working, reintroduce ORM, proxy, or pooler layers one by one and record which change breaks linkage.
 
-Prepared statements cần kiểm tra theo tracer, driver và engine; không thể suy luận chỉ từ việc query dùng tham số. Chẳng hạn, một số đường Java có cấu hình riêng và tác động lên session/pooling. Dùng hướng dẫn đúng tổ hợp hiện hành thay vì bật một biến cấu hình dành cho runtime khác.
+Prepared statements must be checked by tracer, driver, and engine; you cannot infer behavior solely from parameterized SQL. For example, some Java paths have dedicated settings affecting sessions/pooling. Follow the guide for your exact stack instead of toggling a config variable meant for another runtime.
 
-Với pool ứng dụng, cần bảo đảm context thuộc thao tác hiện tại thay vì người dùng trước đã mượn cùng connection. Hãy để integration được hỗ trợ quản lý context; tránh tự lưu trace ID vào biến toàn cục hoặc session rồi quên cập nhật khi connection được tái sử dụng.
+With application pools, ensure context belongs to the current operation rather than a previous borrower of the connection. Let supported integrations manage context; never stash trace IDs into global or session variables where they can go stale across connection reuse.
 
-Nếu cần kiểm tra SQL comment, chỉ xem dữ liệu lab và vùng metadata cần thiết. Không bật log toàn bộ SQL production chỉ để tìm context. Nếu một proxy loại bỏ comment, sửa hoặc thay cơ chế theo hỗ trợ của hệ thống thay vì tăng quyền SQL của Agent.
+If inspecting SQL comments is necessary, check only lab data and needed metadata regions. Do not enable full production SQL logging just to inspect context. If a proxy strips comments, fix or switch mechanisms per supported patterns rather than escalating Agent SQL privileges.
 
-Một kết luận chẩn đoán có ích là: “driver span có ở version 1.1, DBM thu đúng instance, nhưng link chỉ mất khi qua adapter X”. Nó chỉ ra một ranh giới để kiểm chứng, thay vì yêu cầu cài lại toàn bộ APM và DBM.
+A useful diagnostic finding looks like: "driver spans appear in version 1.1, DBM collects the right instance, and correlation breaks only through adapter X." That isolates a testable boundary rather than asking to reinstall all of APM and DBM.
 
-## 14. SQL comments, custom tags và dữ liệu cần giữ kín
+## 14. SQL comments, custom tags, and data to keep private
 
-Datadog cho phép thêm tags qua SQL comments theo định dạng được hỗ trợ; chúng có thể xuất hiện trong Propagated Tags của query sample. Custom tagging là cách thêm ngữ cảnh, không tự thay thế propagation của trace. [Tagging SQL Statements](https://docs.datadoghq.com/database_monitoring/guide/tag_database_statements/).
+Datadog allows adding tags via SQL comments in supported formats; they can appear under Propagated Tags on a query sample. Custom tagging adds context and does not replace trace propagation. [Tagging SQL Statements](https://docs.datadoghq.com/database_monitoring/guide/tag_database_statements/).
 
-Nếu cần một tag ứng dụng bổ sung, chọn giá trị có tập hữu hạn như tên worker hoặc loại tác vụ. Không đưa password, token, email, nội dung đơn hàng hoặc customer ID vào comment để làm dấu tìm kiếm.
+If an extra application tag is needed, use bounded-cardinality values such as worker name or job type. Do not put passwords, tokens, emails, order contents, or customer IDs into comments as search handles.
 
-SQL comments có thể được thu và gửi mà không qua cùng bước obfuscation của bind parameters. Vì vậy không được suy luận rằng mọi dữ liệu đưa vào comment đều sẽ được che. [DBM query comments and sensitive information](https://docs.datadoghq.com/database_monitoring/data_collected/#query-comments).
+SQL comments can be collected and transmitted without going through the exact same obfuscation step as bind parameters. Therefore, never assume data placed in comments will be masked. [DBM query comments and sensitive information](https://docs.datadoghq.com/database_monitoring/data_collected/#query-comments).
 
-Đánh giá cả người có thể đọc thông tin trong database, logs, proxy và Datadog. Việc propagation phục vụ observability không làm metadata trở thành cơ chế xác thực hoặc phân quyền. Không dùng tên service trong comment để quyết định ứng dụng được phép truy cập bảng nào.
+Assess everyone who can read data across databases, logs, proxies, and Datadog. Propagation exists for observability and does not make metadata an authentication or authorization mechanism. Never use a service name in a comment to decide which tables an application may access.
 
-Khi rollback, thay propagation mode theo cơ chế triển khai đã chọn và khởi động lại/rollout process để áp dụng cấu hình hiệu lực. Sau đó xác nhận trạng thái thực tế bằng một đợt lab mới. Tắt propagation không đồng nghĩa tắt APM spans hoặc dừng DBM thu statistics.
+When rolling back, change the propagation mode via your deployment mechanism and restart/roll out processes to apply effective configuration. Then confirm the active state with a new lab batch. Disabling propagation does not disable APM spans or stop DBM from collecting statistics.
 
-## 15. Thực hành so sánh ba mode và bàn giao kết quả
+## 15. Practice comparing three modes and handing off results
 
-Giữ nguyên code workload, database và driver. Mỗi lượt chạy thay đúng propagation mode ở process ứng dụng, ghi thời gian và run ID riêng.
+Keep workload code, database, and driver constant. On each run, change only the propagation mode in the application process, recording timestamps and distinct run IDs.
 
-| Lượt | Cấu hình | Điều cần kiểm tra |
+| Run | Configuration | What to verify |
 |---|---|---|
-| A | `disabled` | APM và DBM độc lập vẫn hoạt động; chưa mong execution correlation từ lượt này |
-| B | `service` | Có ngữ cảnh service phù hợp; không dùng nó làm bằng chứng trace cụ thể |
-| C | `full` | Tìm ít nhất một sample/trace khớp nếu được các đường sampling thu |
+| A | `disabled` | Independent APM and DBM still work; do not expect execution correlation |
+| B | `service` | Appropriate service context appears; do not treat as proof of a specific trace |
+| C | `full` | Locate at least one matching sample/trace if captured by sampling pipelines |
 
-Mỗi mode cần một process khởi động với cấu hình tương ứng. Không chỉ sửa biến môi trường trong terminal rồi mặc định một worker đang chạy từ trước đã nhận thay đổi.
+Each mode requires a process started with that configuration. Do not just export an environment variable in a terminal and assume an already-running worker picked it up.
 
-Nếu lượt C chưa có sample khớp, báo đúng bằng chứng hiện có và bước tiếp theo. Không đánh dấu thành công chỉ vì đã đặt biến `full`; cũng không đánh dấu thất bại về propagation chỉ vì một lần query không được sample.
+If run C lacks a matching sample, report the exact evidence observed and the next step. Do not mark it successful simply because `full` was set; do not mark propagation broken merely because one run was not sampled.
 
-Sau khi có liên kết, thực hiện hai bài điều tra nhỏ:
+Once linked, perform two mini-investigations:
 
-1. Từ trace lab, chỉ ra database span và tìm dữ liệu DBM liên quan; ghi loại liên kết đạt được.
-2. Từ query sample, tìm service/trace, rồi mở rộng sang query metrics để phân biệt lần chạy đó với xu hướng nhóm SQL.
+1. From a lab trace, locate the database span and find related DBM data; note the level of linkage reached.
+2. From a query sample, locate the service/trace, then pivot to query metrics to distinguish that single run from SQL group trends.
 
-Mẫu ghi kết quả:
+Report template:
 
 ```text
 Environment / app service / version:
 Runtime / SDK / ORM / driver:
 Database engine / instance / database:
-Agent version và nơi thu APM/DBM:
-Propagation mode thực tế:
-Thời điểm và run ID:
-APM trace / database span đã thấy:
-DBM query signature / sample đã thấy:
-Mức liên kết đạt được: instance / query group / execution
-Sampling và phạm vi thời gian đã kiểm tra:
-So sánh latency nào hợp lệ:
-Khoảng dữ liệu còn thiếu:
-Giả thuyết và probe tiếp theo:
-Cấu hình tạm thời cần khôi phục:
+Agent version and APM/DBM collectors:
+Actual propagation mode:
+Timestamp and run ID:
+Observed APM trace / database span:
+Observed DBM query signature / sample:
+Correlation level achieved: instance / query group / execution
+Sampling and time range checked:
+Valid latency comparisons:
+Missing data gaps:
+Hypotheses and next probe:
+Temporary config needing restoration:
 ```
 
-Kết thúc lab bằng cách dừng workload, khôi phục sampling hoặc cấu hình tạm thời và giữ lại bằng chứng không chứa secrets. Nếu thử nhiều version hoặc mode, ghi rõ lượt nào tạo ra sample và trace nào để tránh lấy dữ liệu cũ làm kết quả cho cấu hình mới.
+Wrap up the lab by stopping the workload, reverting temporary sampling or config changes, and keeping evidence free of secrets. If testing multiple versions or modes, explicitly record which run produced which sample and trace so stale data is never mistaken for results of a new setting.
 
-Bạn đạt mục tiêu khi đi được giữa ngữ cảnh request trong APM và bằng chứng SQL trong DBM, đồng thời nói rõ mình đang xem service, nhóm query hay một lần thực thi. Từ đó, việc điều tra lỗi và độ trễ có thể bám vào đúng nguồn dữ liệu, thay vì dựa trên sự giống nhau của câu SQL hoặc một đường dẫn có sẵn trong giao diện.
+You achieve the objective when you can move between request context in APM and SQL evidence in DBM while clearly stating whether you are viewing a service, a query group, or a single execution. Error and latency investigations can then rest on the right data sources rather than surface similarity in SQL strings or convenient UI links.

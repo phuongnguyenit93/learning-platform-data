@@ -1,14 +1,14 @@
-# Đăng ký nhiều lần cùng tên và tag sử dụng lại meter như thế nào
+# How Repeated Registrations with the Same Name and Tags Reuse a Meter
 
-Trong module `OBSERVABILITY_INSTRUMENTATION_MICROMETER`, Micrometer giúp ứng dụng Java ghi nhận counter, gauge, timer và distribution summary qua một API thống nhất. Để các số liệu có thể tổng hợp và phân tích, ứng dụng cần đăng ký meter với tên và tag ổn định. Khi nhiều thành phần trong cùng ứng dụng đăng ký lại cùng một meter, `MeterRegistry` có cơ chế nhận diện và tái sử dụng meter đã tồn tại.
+In the `OBSERVABILITY_INSTRUMENTATION_MICROMETER` module, Micrometer helps Java applications record counters, gauges, timers, and distribution summaries through a unified API. For metrics to be aggregatable and analyzable, applications must register meters with stable names and tags. When multiple components within the same application register the same meter again, `MeterRegistry` has a mechanism to identify and reuse the existing meter.
 
-Bài này giải thích cách Micrometer xác định một meter, điều gì xảy ra khi đăng ký lặp, các trường hợp tạo meter riêng, xung đột loại meter và những điểm cần chú ý với `Gauge`. Các ví dụ sử dụng API Micrometer Core và `SimpleMeterRegistry` để minh họa hành vi trong một registry.
+This lesson explains how Micrometer identifies a meter, what happens on repeated registrations, cases that create separate meters, meter-type conflicts, and caveats with `Gauge`. The examples use the Micrometer Core API and `SimpleMeterRegistry` to illustrate behavior within a single registry.
 
-## 1. Meter được nhận diện bằng tên và tag
+## 1. Meters Are Identified by Name and Tags
 
-Trong một `MeterRegistry`, định danh của meter dựa trên tên và tập tag của nó. Có thể hiểu một meter là một chuỗi số liệu có tên, được chia thành các chiều phân tích bởi các cặp key/value của tag.
+Within a `MeterRegistry`, a meter's identity is based on its name and its tag set. You can think of a meter as a named measurement series sliced into analytical dimensions by tag key/value pairs.
 
-Ví dụ, hai lời gọi sau đăng ký cùng một meter:
+For example, the following two calls register the same meter:
 
 ```java
 Counter first = registry.counter(
@@ -20,7 +20,7 @@ Counter second = registry.counter(
     "channel", "web");
 ```
 
-Vì tên đều là `orders.created` và tag đều là `channel=web`, registry tìm thấy meter đã đăng ký và trả lại chính meter đó. `first` và `second` tham chiếu cùng một đối tượng `Counter`; chúng không phải hai bộ đếm độc lập.
+Because both have the name `orders.created` and the tag `channel=web`, the registry finds the already registered meter and returns that exact meter. `first` and `second` reference the same `Counter` object; they are not two independent counters.
 
 ```java
 first.increment();
@@ -30,21 +30,21 @@ System.out.println(first.count());  // 2.0
 System.out.println(second.count()); // 2.0
 ```
 
-Việc đăng ký lần thứ hai không đặt counter về 0 và không tạo thêm một series riêng. Hai biến cùng cập nhật một counter đã được registry quản lý.
+The second registration does not reset the counter to 0 and does not create a separate series. Both variables update the single counter managed by the registry.
 
-| Lời gọi đăng ký | Kết quả trong cùng registry |
+| Registration Call | Result in the Same Registry |
 | --- | --- |
-| Cùng tên, cùng key/value tag | Tái sử dụng meter đã có |
-| Cùng tên, tag có value khác | Tạo meter có định danh khác |
-| Cùng tên, có thêm hoặc thiếu tag | Tạo meter có định danh khác |
-| Tên khác, tag giống nhau | Tạo meter có định danh khác |
-| Cùng tên và tag nhưng loại meter khác | Xung đột loại meter; không thể dùng chung định danh cho hai loại |
+| Same name, same tag keys/values | Reuses the existing meter |
+| Same name, different tag value | Creates a meter with a different identity |
+| Same name, extra or missing tag | Creates a meter with a different identity |
+| Different name, same tags | Creates a meter with a different identity |
+| Same name and tags, different meter type | Meter type conflict; cannot share one identity across two types |
 
-Thứ tự truyền các tag không mang ý nghĩa phân biệt. Điều cần giữ ổn định là tập cặp key/value tag. Ví dụ, `channel=web` và `region=apac` mô tả cùng tập chiều dù thứ tự các cặp được truyền vào khác nhau.
+The order in which tags are passed does not distinguish identities. What must stay consistent is the set of tag key/value pairs. For example, `channel=web` and `region=apac` describe the same set of dimensions regardless of the order in which the pairs are passed.
 
-## 2. Cùng tên nhưng tag khác sẽ tạo chuỗi số liệu khác
+## 2. Same Name with Different Tags Creates Different Measurement Series
 
-Tag là chiều phân tích của meter. Khi một tag value thay đổi, Micrometer xem đó là một định danh khác. Điều này cho phép phân tích số đơn hàng theo kênh:
+Tags are analytical dimensions of a meter. When a tag value changes, Micrometer treats it as a different identity. This enables analyzing order counts by channel:
 
 ```java
 Counter webCounter = registry.counter(
@@ -56,15 +56,15 @@ webCounter.increment(3);
 mobileCounter.increment(5);
 ```
 
-Hai meter có cùng tên `orders.created`, nhưng có tag lần lượt là `channel=web` và `channel=mobile`. Chúng giữ số đếm riêng. Với backend dạng time series như Prometheus, chúng thường được biểu diễn thành hai series cùng tên metric nhưng khác label.
+Both meters share the name `orders.created`, but have tags `channel=web` and `channel=mobile`, respectively. They maintain separate counts. In a time-series backend such as Prometheus, they are typically represented as two series with the same metric name but different labels.
 
-Tag cần có tập giá trị hữu hạn và mang ý nghĩa phân tích rõ ràng. Các giá trị như `channel`, `payment_method`, `result` có thể phù hợp nếu được giới hạn trong danh sách đã biết. Những giá trị thay đổi gần như theo từng request như `orderId`, `userId`, email, trace ID, URL thô hoặc timestamp sẽ tạo rất nhiều định danh khác nhau.
+Tags should have a finite value set and clear analytical meaning. Values such as `channel`, `payment_method`, and `result` can be suitable if bounded to a known list. Values that change nearly on every request—such as `orderId`, `userId`, email, trace ID, raw URL, or timestamp—create a huge number of distinct identities.
 
-Ví dụ, nếu mỗi đơn hàng dùng một `orderId` làm tag thì mỗi ID tạo một meter riêng. Số lượng meter và time series có thể tăng liên tục, làm tăng bộ nhớ, dung lượng lưu trữ và chi phí truy vấn. Hãy dùng tag để mô tả nhóm có thể tổng hợp; dùng log hoặc trace để tra cứu một đơn hàng hay request cụ thể.
+For example, if each order uses an `orderId` as a tag, each ID creates a separate meter. The number of meters and time series can grow continuously, increasing memory usage, storage capacity, and query costs. Use tags to describe aggregatable groups; use logs or traces to look up a specific order or request.
 
-## 3. Cơ chế tái sử dụng trong MeterRegistry
+## 3. Reuse Mechanism in MeterRegistry
 
-Các phương thức tiện ích của registry như `counter(...)`, `timer(...)` hoặc `summary(...)` thực hiện việc tìm hoặc đăng ký meter theo định danh. Các builder cũng kết thúc bằng việc đăng ký vào registry:
+Convenience methods on the registry such as `counter(...)`, `timer(...)`, or `summary(...)` look up or register a meter by identity. Builders also end by registering into the registry:
 
 ```java
 Counter counter = Counter.builder("orders.created")
@@ -78,15 +78,15 @@ Timer timer = Timer.builder("orders.create.duration")
     .register(registry);
 ```
 
-Khi một meter cùng định danh và cùng loại đã tồn tại, lời gọi `register(registry)` trả về meter hiện có. Hành vi này cũng áp dụng khi hai bean khác nhau cùng dùng một `MeterRegistry` được Spring Boot quản lý và đăng ký đúng cùng tên/tag.
+When a meter with the same identity and same type already exists, calling `register(registry)` returns the existing meter. This behavior also applies when two different beans share one Spring Boot-managed `MeterRegistry` and register with the exact same name and tags.
 
-Phạm vi tái sử dụng là từng registry. Hai đối tượng `SimpleMeterRegistry` khác nhau có bộ meter và số liệu độc lập. Tương tự, hai tiến trình ứng dụng có registry riêng; hệ thống giám sát thường tổng hợp series từ nhiều instance dựa trên các label của môi trường triển khai.
+The scope of reuse is per registry. Two different `SimpleMeterRegistry` instances maintain independent sets of meters and measurements. Similarly, two application processes have their own registries; monitoring systems typically aggregate series across instances based on deployment environment labels.
 
-Vì vậy, hãy để các thành phần trong cùng ứng dụng nhận `MeterRegistry` dùng chung qua dependency injection. Không tự tạo registry mới trong controller, service hoặc mỗi lần xử lý request. Việc tạo registry riêng khiến meter bị tách khỏi registry mà exporter đang đọc.
+Therefore, let components within the same application receive the shared `MeterRegistry` via dependency injection. Do not instantiate a new registry inside a controller, service, or on every request. Creating a separate registry isolates meters from the registry that the exporter reads.
 
-## 4. Đăng ký một lần, giữ tham chiếu để ghi nhận nhiều lần
+## 4. Register Once, Keep a Reference to Record Many Times
 
-Registry có thể trả về meter đã có ngay cả khi code gọi phương thức đăng ký nhiều lần. Tuy nhiên, với đường xử lý thường xuyên, nên đăng ký meter một lần trong lúc khởi tạo bean và giữ tham chiếu để dùng lại. Cách này làm rõ nơi định nghĩa metric, tránh lặp cấu hình và không phải tra cứu registry trên mỗi thao tác.
+The registry can return an existing meter even if code calls the registration method repeatedly. However, on frequent execution paths, register the meter once during bean initialization and keep a reference for reuse. This clarifies where the metric is defined, avoids repeating configuration, and avoids looking up the registry on every operation.
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -122,43 +122,43 @@ public class OrderMetrics {
 }
 ```
 
-Trong ví dụ này, constructor đăng ký hai meter khi Spring tạo bean `OrderMetrics`. Mỗi lần nghiệp vụ tạo đơn hoàn tất, ứng dụng gọi `orderCreatedFromWeb()` để tăng counter; `recordCreate(...)` ghi thời lượng vào timer đã đăng ký. Các lần ghi nhận tiếp theo cập nhật meter hiện có.
+In this example, the constructor registers two meters when Spring creates the `OrderMetrics` bean. Each time order creation succeeds, the application calls `orderCreatedFromWeb()` to increment the counter; `recordCreate(...)` records duration into the registered timer. Subsequent recordings update the existing meters.
 
-Nếu nhiều bean cùng đăng ký một meter, chúng vẫn có thể nhận về cùng đối tượng. Dù vậy, nên thống nhất tên, tag, đơn vị và ý nghĩa metric tại một vị trí dễ tìm. Hai nhóm code vô tình dùng chung tên/tag cho hai khái niệm khác nhau sẽ làm số liệu bị cộng dồn và rất khó phát hiện chỉ bằng cách xem dashboard.
+If multiple beans register the same meter, they can still receive the same object. Even so, standardize the name, tags, unit, and metric meaning in one easy-to-find location. Two pieces of code accidentally sharing a name/tags for two different concepts will cause measurements to be added together—a bug that is very hard to spot just by looking at dashboards.
 
-## 5. Loại meter cũng phải nhất quán
+## 5. Meter Type Must Also Be Consistent
 
-Tên và tag xác định định danh. Loại meter quyết định cách ghi nhận và cách diễn giải số liệu. Vì vậy, cùng tên và tag phải được dùng cho cùng một loại meter.
+Name and tags determine identity. Meter type determines how measurements are recorded and interpreted. Therefore, the same name and tags must be used for the same meter type.
 
-Ví dụ, đoạn code sau tạo xung đột:
+For example, the following code creates a conflict:
 
 ```java
 Counter databaseCalls = registry.counter(
     "database.operation", "system", "orders");
 
-// Cùng tên và tag nhưng yêu cầu loại Timer.
+// Same name and tags, but requests a Timer type.
 Timer databaseLatency = registry.timer(
     "database.operation", "system", "orders");
 ```
 
-Lời gọi thứ hai không thể biến counter hiện có thành timer. Registry phát hiện cùng định danh nhưng khác loại meter và báo lỗi đăng ký (thường là `IllegalArgumentException`). Không dùng chung tên/tag cho `Counter`, `Timer`, `Gauge` hoặc `DistributionSummary` nếu chúng biểu diễn các phép đo khác nhau.
+The second call cannot turn the existing counter into a timer. The registry detects the same identity with a different meter type and throws a registration error (typically `IllegalArgumentException`). Do not share name/tags across `Counter`, `Timer`, `Gauge`, or `DistributionSummary` if they represent different measurements.
 
-Hãy chọn tên mô tả đúng đại lượng và loại meter ngay từ đầu:
+Choose names that accurately describe the quantity and meter type from the start:
 
-| Mục đích | Ví dụ tên | Loại phù hợp |
+| Purpose | Example Name | Appropriate Type |
 | --- | --- | --- |
-| Đếm số đơn được tạo | `orders.created` | `Counter` |
-| Đo thời gian tạo đơn | `orders.create.duration` | `Timer` |
-| Quan sát số đơn đang chờ xử lý | `orders.queue.depth` | `Gauge` |
-| Đo kích thước payload đơn hàng | `orders.payload.size` | `DistributionSummary` |
+| Count created orders | `orders.created` | `Counter` |
+| Measure order creation time | `orders.create.duration` | `Timer` |
+| Observe pending orders count | `orders.queue.depth` | `Gauge` |
+| Measure order payload size | `orders.payload.size` | `DistributionSummary` |
 
-Tên khác nhau giúp người đọc hiểu ý nghĩa của số liệu và tránh xung đột khi nhiều thành phần cùng đăng ký meter.
+Different names help readers understand measurement semantics and prevent conflicts when multiple components register meters.
 
-## 6. Cấu hình ở lần đăng ký đầu tiên
+## 6. Configuration Happens on the First Registration
 
-Builder cho phép khai báo description, base unit và cấu hình phân phối như histogram, percentile hoặc SLO. Các thông tin này mô tả cách meter được xuất và thống kê. Chúng không phải chiều tag để tạo một meter song song.
+Builders allow declaring description, base unit, and distribution settings such as histograms, percentiles, or SLOs. These settings describe how the meter is exported and summarized. They are not tag dimensions that create a parallel meter.
 
-Ví dụ, hai đoạn code sau dùng cùng tên và tag nhưng khai báo histogram khác nhau:
+For example, the following two snippets use the same name and tags but declare different histogram settings:
 
 ```java
 Timer first = Timer.builder("orders.create.duration")
@@ -171,13 +171,13 @@ Timer second = Timer.builder("orders.create.duration")
     .register(registry);
 ```
 
-`second` nhận lại timer đã đăng ký. Lời gọi thứ hai không tạo timer thứ hai và cũng không thay thế cấu hình histogram của meter đang tồn tại. Vì thế, cần định nghĩa cấu hình meter nhất quán ở nơi khởi tạo, trước khi các thành phần khác bắt đầu sử dụng nó.
+`second` receives the already registered timer. The second call neither creates a second timer nor replaces the histogram configuration of the existing meter. Therefore, define meter configuration consistently at initialization before other components begin using it.
 
-Điều tương tự cần được lưu ý với description và base unit: đăng ký lặp không phải cơ chế cập nhật metadata cho meter đã tạo. Tránh để các bean khác nhau khai báo cùng tên/tag với mô tả hoặc cấu hình phân phối mâu thuẫn.
+The same applies to description and base unit: repeated registration is not a mechanism for updating metadata of an already created meter. Avoid having different beans declare the same name/tags with conflicting descriptions or distribution settings.
 
-## 7. Trường hợp đặc biệt của Gauge
+## 7. Special Case of Gauge
 
-`Gauge` khác với counter và timer ở chỗ nó quan sát giá trị hiện tại của một đối tượng. Nó không tích lũy số lần sự kiện xảy ra. Khi registry lấy số liệu, hàm đọc của gauge được gọi để lấy giá trị mới nhất.
+`Gauge` differs from counter and timer in that it observes the current value of an object. It does not accumulate event occurrences. When the registry collects metrics, the gauge's reader function is invoked to retrieve the latest value.
 
 ```java
 import io.micrometer.core.instrument.Gauge;
@@ -193,9 +193,9 @@ pendingOrders.incrementAndGet();
 pendingOrders.addAndGet(2);
 ```
 
-Gauge quan sát `pendingOrders`; giá trị sẽ là 3 khi registry đọc nó sau các cập nhật trên. Ứng dụng thay đổi đối tượng được quan sát, còn registry chỉ đọc giá trị khi cần xuất metric.
+The gauge observes `pendingOrders`; the value will be 3 when the registry reads it after the updates above. The application mutates the observed object, while the registry only reads its value when exporting metrics.
 
-Một lưu ý quan trọng: nếu đăng ký lại cùng tên/tag bằng một đối tượng khác, registry trả về gauge đã tồn tại. Gauge cũ tiếp tục quan sát đối tượng được truyền vào ở lần đăng ký đầu tiên; đối tượng mới không tự thay thế nguồn dữ liệu.
+An important caveat: if you re-register with the same name/tags using a different object, the registry returns the existing gauge. The old gauge continues observing the object passed during the first registration; the new object does not automatically replace the data source.
 
 ```java
 AtomicInteger firstQueue = new AtomicInteger(2);
@@ -210,15 +210,15 @@ Gauge secondGauge = Gauge.builder(
     .register(registry);
 ```
 
-Hai lời gọi có cùng định danh. `secondGauge` trỏ đến gauge đã đăng ký; gauge đó vẫn quan sát `firstQueue`. Vì vậy, không dùng thao tác đăng ký lặp để chuyển gauge từ một collection hoặc object sang object khác. Hãy giữ một object sống lâu và cập nhật chính object đó.
+Both calls have the same identity. `secondGauge` points to the already registered gauge; that gauge still observes `firstQueue`. Therefore, do not use repeated registration to switch a gauge from one collection or object to another. Keep one long-lived object and update that object itself.
 
-Một số gauge giữ tham chiếu yếu đến object được quan sát. Nếu object không còn tham chiếu mạnh ở nơi khác, garbage collector có thể thu hồi nó và gauge có thể trả về `NaN`. Hãy giữ collection, queue hoặc atomic value trong một bean sống lâu; chỉ dùng tùy chọn giữ tham chiếu mạnh khi đã cân nhắc vòng đời và bộ nhớ của object.
+Some gauges hold weak references to the observed object. If the object has no strong references elsewhere, the garbage collector may reclaim it and the gauge may return `NaN`. Keep collections, queues, or atomic values in a long-lived bean; only use strong-reference options after considering the object's lifecycle and memory footprint.
 
-## 8. Bộ lọc có thể thay đổi định danh
+## 8. Filters Can Alter Identity
 
-`MeterFilter` cho phép từ chối meter, đổi tên, thêm/bớt tag hoặc cấu hình thống kê trước khi meter được đăng ký. Vì vậy, định danh cuối cùng trong registry có thể khác với tên/tag ban đầu mà code truyền vào.
+`MeterFilter` allows denying meters, renaming them, adding/removing tags, or configuring statistics before the meter is registered. Consequently, the final identity in the registry can differ from the original name/tags passed in by code.
 
-Ví dụ, một filter chuẩn hóa tên hoặc bỏ một tag có thể khiến hai lời gọi vốn khác nhau trở thành cùng một định danh sau khi áp dụng filter. Khi đó chúng có thể dùng chung meter. Ngược lại, filter có thể từ chối đăng ký khiến meter không xuất hiện trong registry.
+For example, a filter that normalizes names or drops a tag can cause two originally distinct calls to end up with the same identity after the filter is applied. In that case, they can share the same meter. Conversely, a filter can deny registration so the meter does not appear in the registry.
 
 ```java
 import io.micrometer.core.instrument.MeterFilter;
@@ -238,11 +238,11 @@ MeterFilter commonPrefix() {
 }
 ```
 
-Đây là ví dụ minh họa việc chuẩn hóa key tag. Khi dùng filter trong ứng dụng thật, hãy kiểm tra kỹ các key/value sau khi biến đổi để tránh làm hai chiều phân tích khác nhau bị gộp ngoài ý muốn. Cấu hình filter nên được thiết lập sớm, nhất quán trước khi meter được đăng ký.
+This example illustrates normalizing a tag key. When using filters in a real application, inspect the transformed keys/values carefully to avoid accidentally merging two distinct analytical dimensions. Filter configuration should be set up early and consistently before meters are registered.
 
-## 9. Kiểm thử hành vi đăng ký lặp
+## 9. Testing Repeated Registration Behavior
 
-`SimpleMeterRegistry` phù hợp để kiểm thử logic đăng ký mà không cần kết nối backend metrics. Test có thể xác minh hai lần đăng ký cùng định danh trả về cùng meter, số đếm được cộng dồn, và tag khác tạo meter riêng.
+`SimpleMeterRegistry` is well suited for testing registration logic without connecting to a metrics backend. Tests can verify that two registrations with the same identity return the same meter, counts accumulate, and different tags create separate meters.
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -291,10 +291,10 @@ class MeterIdentityTest {
 }
 ```
 
-Hai kiểm thử trên chứng minh hành vi cốt lõi của định danh. Có thể bổ sung kiểm thử cho trường hợp đăng ký khác loại meter cùng tên/tag và trường hợp Gauge được đăng ký lại với object khác. Ở cấp tích hợp, hãy kiểm tra endpoint metrics của ứng dụng để xác nhận tên và tag thực tế sau khi các `MeterFilter` đã được áp dụng.
+The two tests above demonstrate the core identity behavior. You can add tests for registering a different meter type with the same name/tags and for re-registering a Gauge with a different object. At the integration level, check the application's metrics endpoint to confirm the actual names and tags after `MeterFilter` rules have been applied.
 
-## 10. Quy tắc thực hành
+## 10. Practical Guidelines
 
-Khi thiết kế instrumentation, hãy thống nhất tên meter và tập tag trước khi nhiều thành phần cùng sử dụng. Mỗi tổ hợp tên/tag nên biểu diễn đúng một ý nghĩa và một loại meter. Đăng ký meter trong constructor hoặc cấu hình bean, giữ tham chiếu để ghi nhận ở đường xử lý thường xuyên, và để Spring Boot cung cấp registry dùng chung.
+When designing instrumentation, standardize meter names and tag sets before multiple components use them. Each name/tag combination should represent exactly one meaning and one meter type. Register meters in constructors or bean configurations, retain references to record on hot execution paths, and let Spring Boot provide the shared registry.
 
-Khi xem số liệu, hãy nhớ rằng đăng ký lặp cùng tên/tag trong cùng registry dùng chung một meter và cộng dồn các lần ghi nhận. Tag khác tạo chuỗi số liệu khác; registry khác giữ dữ liệu độc lập. Với `Gauge`, object được quan sát ở lần đăng ký đầu tiên cần có vòng đời đủ dài. Những nguyên tắc này giúp metric ổn định, dễ đọc và có cardinality được kiểm soát khi ứng dụng mở rộng.
+When reading measurements, remember that repeated registrations with the same name/tags in the same registry share a single meter and accumulate recordings. Different tags create different measurement series; different registries hold independent data. For `Gauge`, the object observed on first registration must have a sufficiently long lifecycle. These principles keep metrics stable, readable, and bounded in cardinality as the application grows.

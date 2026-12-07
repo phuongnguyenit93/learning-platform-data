@@ -1,33 +1,33 @@
-# Ngăn phép đo trùng khi framework đã tự động quan sát thao tác
+# Preventing Duplicate Measurements When the Framework Already Observes an Operation
 
-Spring Boot và Micrometer có thể tự động quan sát nhiều hoạt động như HTTP request phía máy chủ. Ứng dụng cũng có thể bổ sung instrumentation bằng annotation như @Timed, @Counted hoặc @Observed và các aspect AOP tương ứng. Nếu cả hai lớp cùng đo một sự kiện với cùng mục đích, dữ liệu có thể bị ghi nhận hai lần hoặc dashboard có thể cộng hai meter đang mô tả cùng một tập sự kiện.
+Spring Boot and Micrometer can automatically observe many operations such as server-side HTTP requests. Applications can also add instrumentation via annotations like `@Timed`, `@Counted`, or `@Observed` and their corresponding AOP aspects. If both layers measure the same event for the same purpose, data may be recorded twice or dashboards may sum two meters describing the exact same set of events.
 
-Để tránh trùng, trước khi thêm annotation cần xác định framework đã quan sát thao tác nào, ranh giới bắt đầu/kết thúc ở đâu và metric mới sẽ trả lời câu hỏi nào. Một HTTP request và một thao tác thanh toán bên trong request có thể được đo riêng vì chúng có ranh giới khác nhau. Nhưng nếu mục tiêu chỉ là đếm tổng số HTTP request, không nên vừa dùng meter tự động của framework vừa thêm một Counter annotation hoặc lời gọi increment cho chính request đó.
+To avoid duplication, before adding an annotation you must determine what the framework already observes, where the start/end boundaries lie, and what question the new metric will answer. An HTTP request and a payment operation inside that request can be measured separately because they have different boundaries. However, if the goal is solely to count total HTTP requests, do not use both the framework's automatic meter and an extra `@Counted` annotation or `increment()` call for that same request.
 
-## Hai kiểu trùng cần phân biệt
+## Two Types of Duplication to Distinguish
 
-Trùng instrumentation có thể xảy ra theo hai cách:
+Duplicate instrumentation can happen in two ways:
 
-1. **Ghi cùng sự kiện nhiều lần:** một lần request hoàn tất làm tăng hai counter cùng ý nghĩa, ví dụ built-in HTTP observation đã đếm request nhưng controller lại gọi Counter.increment() cho cùng request.
-2. **Đo chồng lấn cùng ranh giới:** hai meter khác tên cùng đo toàn bộ thời gian HTTP request, ví dụ http.server.requests và một @Timed đặt trên controller. Cả hai meter vẫn có thể hợp lệ về mặt kỹ thuật, nhưng nếu dashboard cộng số lượng hoặc so sánh như hai nhóm request độc lập thì kết quả bị hiểu sai.
+1. **Recording the same event multiple times:** a single completed request increments two counters with the same meaning—for instance, the built-in HTTP observation already counts the request while the controller also calls `Counter.increment()` for the same request.
+2. **Overlapping measurements on the same boundary:** two differently named meters both measure total HTTP request duration, such as `http.server.requests` and a `@Timed` placed on the controller. Both meters may be technically valid, yet if a dashboard sums their counts or compares them as two independent request groups, the results are misinterpreted.
 
-Không phải mọi meter trên cùng một luồng đều là trùng. HTTP observation có thể đo toàn bộ request, trong khi một Timer riêng đo thời gian gọi payment provider. Hai phép đo này bổ sung góc nhìn nếu được đặt tên, gắn tag và giải thích theo đúng phạm vi.
+Not every meter along the same execution flow is a duplicate. An HTTP observation can measure the entire request, while a separate `Timer` measures the call to a payment provider. These two measurements provide complementary perspectives when named, tagged, and interpreted according to their true scope.
 
-| Tình huống | Đánh giá | Hướng xử lý |
+| Scenario | Assessment | Resolution |
 |---|---|---|
-| Built-in HTTP timer và @Timed cùng đặt trên controller để đo toàn bộ request | Chồng lấn ranh giới | Giữ built-in HTTP timer; bỏ annotation dư thừa |
-| Built-in HTTP observation và @Counted trên controller cùng đếm request | Cùng sự kiện được đếm ở hai meter | Chọn một nguồn cho request count |
-| @Observed và @Timed cùng bọc một service method với cùng mục tiêu latency | Hai instrumentation cùng quan sát một method | Chọn một cơ chế hoặc tách rõ mục tiêu và tên metric |
-| HTTP timer và Timer cho riêng thao tác gọi payment provider | Ranh giới khác nhau | Giữ cả hai, đặt tên và diễn giải riêng |
-| @Counted và Counter.increment() cùng chạy trong một method cho cùng event | Có thể tăng hai lần | Chỉ giữ annotation hoặc cập nhật thủ công |
+| Built-in HTTP timer and `@Timed` both placed on a controller to measure full request time | Overlapping boundaries | Keep the built-in HTTP timer; remove the redundant annotation |
+| Built-in HTTP observation and `@Counted` on a controller both counting requests | Same event counted in two meters | Choose a single source for request counts |
+| `@Observed` and `@Timed` wrapping the same service method for the same latency goal | Two instrumentations observing one method | Pick one mechanism or separate goals and metric names |
+| HTTP timer and a `Timer` specifically for calling a payment provider | Different boundaries | Keep both, with distinct names and interpretations |
+| `@Counted` and `Counter.increment()` both running in one method for the same event | Likely double-counted | Keep only the annotation or manual update |
 
-## Framework đã tự động quan sát HTTP request
+## The Framework Already Automatically Observes HTTP Requests
 
-Khi ứng dụng Spring Boot dùng Actuator và web stack được hỗ trợ, Spring Boot tích hợp Observation để đo request phía máy chủ. Với Micrometer metrics registry, observation thường tạo meter http.server.requests dạng Timer.
+When a Spring Boot application uses Actuator and a supported web stack, Spring Boot integrates Observation to measure server-side requests. With a Micrometer metrics registry, that observation typically creates the `http.server.requests` `Timer` meter.
 
-Meter này đã ghi nhận thời lượng và số request hoàn tất cùng các chiều như method, URI template, status và outcome. Tập tag cụ thể phụ thuộc phiên bản Spring Boot và web stack. Có thể kiểm tra tại /actuator/metrics/http.server.requests hoặc endpoint exposition của backend.
+This meter already records duration and completed request counts along with dimensions such as method, URI template, status, and outcome. The exact tag set depends on the Spring Boot version and web stack. You can inspect it at `/actuator/metrics/http.server.requests` or your backend's exposition endpoint.
 
-Vì vậy, đoạn controller sau thường không cần thêm một @Timed chỉ để đo thời gian HTTP:
+Therefore, a controller like the following usually does not need an added `@Timed` just to measure HTTP duration:
 
 ~~~java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -51,31 +51,31 @@ public class OrderController {
 }
 ~~~
 
-Built-in observation bao quanh request ở tầng web. Nếu thêm @Timed vào get(...), một aspect có thể tạo thêm timer cho method controller. Hai timer có thể có tên khác nhau và không nhất thiết gây xung đột Meter.Id, nhưng chúng đo các khoảng thời gian gần như trùng nhau. Khi dashboard cộng count của cả hai hoặc coi chúng là hai loại request, số liệu bị nhân đôi về mặt diễn giải.
+The built-in observation wraps the request at the web layer. Adding `@Timed` to `get(...)` causes an aspect to create an extra timer for the controller method. The two timers may have different names and avoid a `Meter.Id` collision, yet they measure nearly identical intervals. When dashboards add the counts of both or treat them as two kinds of requests, figures are effectively doubled in interpretation.
 
-Nếu mục tiêu là đo riêng thời gian xử lý nghiệp vụ của OrderService, đặt instrumentation ở service method với tên riêng và diễn giải là thời gian nội bộ. Không cộng timer nghiệp vụ này với HTTP timer để tính tổng số request.
+If your goal is measuring only the business processing time of `OrderService`, place instrumentation on the service method with its own name and interpret it as internal processing time. Do not add that business timer to the HTTP timer to compute total requests.
 
-## Phân biệt Observation, Timed và Counted
+## Distinguishing `Observation`, `Timed`, and `Counted`
 
-Các cơ chế annotation có vai trò khác nhau:
+Each annotation mechanism serves a distinct role:
 
-| Cơ chế | Mục đích | Điều cần lưu ý |
+| Mechanism | Purpose | Things to Note |
 |---|---|---|
-| Built-in HTTP Observation | Tự động quan sát vòng đời request phía máy chủ | Đã có timer và tag HTTP khi web stack được hỗ trợ |
-| @Observed | Tạo Observation quanh method hoặc operation | Có thể cung cấp metrics và tracing qua ObservationHandler |
-| @Timed | Ghi nhận thời lượng method | Cần TimedAspect được đăng ký nếu dùng annotation AOP |
-| @Counted | Đếm số lần method được gọi | Cần CountedAspect; tránh đếm lại cùng event bằng Counter thủ công |
-| Timer/Counter API | Ghi nhận thủ công tại điểm nghiệp vụ | Phù hợp khi cần chọn chính xác ranh giới và điều kiện ghi nhận |
+| Built-in HTTP Observation | Automatically observes server-side request lifecycle | Already includes timer and HTTP tags on supported web stacks |
+| `@Observed` | Creates an `Observation` around a method or operation | Can feed metrics and tracing via `ObservationHandler` |
+| `@Timed` | Records method duration | Requires `TimedAspect` to be registered when using AOP annotations |
+| `@Counted` | Counts method invocations | Requires `CountedAspect`; avoid recounting the same event with a manual `Counter` |
+| `Timer`/`Counter` API | Manual recording at a business point | Best when exact boundaries and recording conditions are needed |
 
-@Observed không đơn thuần là một Timer khác. Nó tạo Observation, có thể được xử lý bởi nhiều handler như metrics và tracing. Khi ObservationRegistry được cấu hình với metrics handler, Observation có thể tạo meter cho operation. Nếu @Observed và @Timed cùng bọc một method, TimedAspect tạo thêm một timer riêng cho gần như cùng khoảng thời gian. Với cùng mục tiêu latency, chọn một cơ chế. Nếu cần đo một đoạn con, giữ @Observed ở method ngoài và dùng Timer.record(...) quanh đoạn con bên trong.
+`@Observed` is not merely another `Timer`. It creates an `Observation`, which can be handled by multiple handlers such as metrics and tracing. When `ObservationRegistry` is configured with a metrics handler, the `Observation` can produce a meter for the operation. If `@Observed` and `@Timed` wrap the same method, `TimedAspect` creates an additional separate timer covering almost the same interval. For the same latency goal, pick one mechanism. If you need to measure a sub-section, keep `@Observed` on the outer method and use `Timer.record(...)` around the inner section.
 
-Annotation không tự hoạt động chỉ vì có mặt trên method. Các aspect tương ứng phải được cấu hình và method phải được gọi qua proxy AOP. Kiểm tra cấu hình ứng dụng và phiên bản Micrometer/Spring Boot trước khi giả định annotation đang được xử lý.
+Annotations do not work merely by being present on a method. The corresponding aspects must be configured and the method must be called through an AOP proxy. Check your application configuration and Micrometer/Spring Boot version before assuming annotations are being processed.
 
-## Chọn một nguồn đo cho HTTP request
+## Choosing One Source of Truth for HTTP Requests
 
-Nếu built-in HTTP observation đã cung cấp request count, latency, status và URI template, dashboard HTTP nên dùng nguồn này làm số liệu chuẩn. Không cần thêm @Counted trên controller để đếm lại request.
+If built-in HTTP observation already supplies request count, latency, status, and URI template, HTTP dashboards should use this source as the canonical metric. There is no need to add `@Counted` on controllers to count requests again.
 
-Ví dụ không nên thêm:
+Example of what not to add:
 
 ~~~java
 import java.util.List;
@@ -103,13 +103,13 @@ public class OrderController {
 }
 ~~~
 
-Đoạn code trên chỉ đếm request đi qua method list(), trong khi built-in HTTP timer đã đếm request ở tầng web. Nếu dashboard cộng http.server.requests với http.requests, cùng một request xuất hiện trong cả hai nhóm. Ngoài ra, nếu method ném exception trước khi trả về, Counter vẫn đã tăng dù request có thể được phân loại là lỗi; điều này có thể đúng với metric attempt nhưng không phải metric success.
+The snippet above only counts requests entering `list()`, whereas the built-in HTTP timer already counts requests at the web layer. If a dashboard sums `http.server.requests` and `http.requests`, the same request appears in both groups. Moreover, if the method throws an exception before returning, the `Counter` has still been incremented even though the request may be classified as an error; that might fit an attempt metric, not a success metric.
 
-Thay vào đó, dùng http.server.requests cho số request tổng thể. Nếu cần đo số lần nghiệp vụ tìm danh sách được thực thi, hãy đặt tên thể hiện rõ nghiệp vụ như orders.search.executions và xác định đó là số lần gọi use case, có thể khác số request do retry nội bộ hoặc nhiều caller.
+Instead, use `http.server.requests` for overall request volume. If you need to measure how often the list-search business operation executes, choose a clear business name like `orders.search.executions` and define it as use-case invocations, which may differ from HTTP requests due to internal retries or multiple callers.
 
-## Đo phần nghiệp vụ con bằng metric riêng
+## Measuring Business Sub-Operations with Separate Metrics
 
-Một HTTP request có thể gọi nhiều thành phần. Đo riêng thao tác thanh toán có thể giúp xác định latency đến từ logic ứng dụng hay dependency:
+An HTTP request can invoke multiple components. Measuring a payment operation separately helps isolate whether latency originates in application logic or a dependency:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -124,7 +124,7 @@ public class PaymentService {
     public PaymentService(MeterRegistry registry, PaymentGateway gateway) {
         this.gateway = gateway;
         this.paymentTimer = Timer.builder("checkout.payment.duration")
-                .description("Thời gian gọi cổng thanh toán")
+                .description("Duration of payment gateway call")
                 .tag("operation", "authorize")
                 .register(registry);
     }
@@ -135,15 +135,15 @@ public class PaymentService {
 }
 ~~~
 
-Trong trường hợp này, http.server.requests đo toàn bộ request, còn checkout.payment.duration chỉ đo lời gọi gateway.authorize(...). Hai timer có thể được giữ cùng lúc vì chúng có phạm vi khác nhau. Dashboard nên đặt chúng cạnh nhau để so sánh, không cộng count hay duration như thể chúng là hai request độc lập.
+In this case, `http.server.requests` measures the entire request, while `checkout.payment.duration` measures only the `gateway.authorize(...)` call. Both timers can coexist because they cover different scopes. Dashboards should place them side-by-side for comparison rather than summing counts or durations as if they were two independent requests.
 
-Tag operation trong ví dụ có tập giá trị cố định. Không dùng orderId, customerId, requestId hoặc URL gateway có tham số làm tag.
+The `operation` tag in the example has a fixed value set. Do not use `orderId`, `customerId`, `requestId`, or parameterized gateway URLs as tags.
 
-## Tránh đếm trùng giữa @Counted và Counter.increment()
+## Avoiding Double Counting Between `@Counted` and `Counter.increment()`
 
-Nếu dùng @Counted, CountedAspect sẽ ghi nhận lần gọi method theo cấu hình annotation. Không thêm một Counter.increment() trong cùng method cho đúng sự kiện đó.
+If using `@Counted`, `CountedAspect` records method invocations per the annotation configuration. Do not add a `Counter.increment()` inside the same method for that exact same event.
 
-Ví dụ annotation:
+Annotation example:
 
 ~~~java
 import io.micrometer.core.annotation.Counted;
@@ -152,14 +152,14 @@ import org.springframework.stereotype.Service;
 @Service
 public class InventoryService {
     @Counted(value = "inventory.reservation.calls",
-             description = "Số lần gọi use case giữ hàng")
+             description = "Number of inventory reservation use-case calls")
     public Reservation reserve(ReservationCommand command) {
         return reservationRepository.reserve(command);
     }
 }
 ~~~
 
-Nếu aspect CountedAspect đã được đăng ký, mỗi lần lời gọi đi qua proxy sẽ được đếm. Đừng đồng thời viết:
+If `CountedAspect` is registered, every call passing through the proxy is counted. Do not simultaneously write:
 
 ~~~java
 public Reservation reserve(ReservationCommand command) {
@@ -168,13 +168,13 @@ public Reservation reserve(ReservationCommand command) {
 }
 ~~~
 
-với cùng ý nghĩa và cùng đường thực thi. Chọn annotation khi muốn áp dụng chính sách đếm ở ranh giới method; chọn API Counter khi cần điều khiển chính xác nhánh nào được tính, chẳng hạn chỉ đếm sau commit hoặc chỉ đếm kết quả thành công.
+with the same meaning on the same execution path. Choose the annotation when applying a counting policy at a method boundary; choose the `Counter` API when you need precise control over which branch is counted, such as counting only after commit or only successful outcomes.
 
-Đặc biệt, xác định annotation đếm attempt hay success. @Counted trên method thường phản ánh lời gọi được aspect quan sát, không tự hiểu rằng giao dịch nghiệp vụ đã commit. Nếu cần đếm thành công sau commit, đặt increment tại event/listener AFTER_COMMIT hoặc cập nhật counter theo logic nghiệp vụ có kiểm soát.
+Specifically, clarify whether an annotation counts attempts or successes. `@Counted` on a method typically reflects invocations observed by the aspect, without knowing whether a business transaction committed. If you need to count post-commit successes, place `increment()` in an `AFTER_COMMIT` event/listener or update the counter under controlled business logic.
 
-## Tránh bọc cùng method bằng @Observed và @Timed
+## Avoiding Wrapping the Same Method with Both `@Observed` and `@Timed`
 
-Ví dụ sau có thể tạo hai phép đo thời gian bao quanh cùng method:
+The following example can create two timing measurements wrapping the same method:
 
 ~~~java
 import io.micrometer.core.annotation.Timed;
@@ -191,15 +191,15 @@ public class ReportService {
 }
 ~~~
 
-Nếu cả ObservedAspect và TimedAspect đều hoạt động, method có thể được quan sát bởi hai aspect. Tên meter khác nhau nên registry có thể lưu cả hai, nhưng cả hai duration đều phản ánh gần như toàn bộ generate(...). Nếu mục tiêu là metrics latency và trace cho cùng operation, thường chỉ cần @Observed cùng ObservationRegistry được cấu hình metrics/tracing handlers; không cần thêm @Timed cho cùng phạm vi.
+If both `ObservedAspect` and `TimedAspect` are active, the method can be observed by both aspects. Because the meter names differ, the registry stores both, yet both durations reflect almost the entirety of `generate(...)`. If the goal is latency metrics and traces for the same operation, `@Observed` paired with an `ObservationRegistry` configured with metrics/tracing handlers is usually enough; there is no need to add `@Timed` for the same scope.
 
-Nếu muốn Timer cho một đoạn con trong method, đặt nó ở method con hoặc dùng Timer.record(...) quanh đúng đoạn đó với tên thể hiện ranh giới. Đừng đặt annotation trên cùng method chỉ để tạo thêm một bản sao của latency.
+If you want a `Timer` for a sub-section inside the method, place it on a child method or use `Timer.record(...)` around that specific block with a name reflecting its boundary. Do not stack annotations on the same method just to produce a duplicate copy of latency.
 
-## Cấu hình các aspect một cách có chủ đích
+## Configuring Aspects Intentionally
 
-Micrometer cung cấp aspect cho một số annotation. Trong ứng dụng Spring AOP, cần đăng ký bean tương ứng; không tạo nhiều bean aspect cho cùng annotation:
+Micrometer provides aspects for several annotations. In a Spring AOP application, register the corresponding beans without creating multiple aspect beans for the same annotation:
 
-Nếu dự án chưa có Spring AOP infrastructure, thêm starter:
+If the project lacks Spring AOP infrastructure, add the starter:
 
 ~~~kotlin
 dependencies {
@@ -235,30 +235,30 @@ public class MetricsAopConfiguration {
 }
 ~~~
 
-Đoạn cấu hình trên chỉ là ví dụ khi ứng dụng thực sự dùng cả ba annotation. Nếu chỉ dùng @Observed, không cần tạo TimedAspect và CountedAspect. Nếu chỉ dùng @Timed, chỉ đăng ký TimedAspect. Spring Boot có thể auto-configure một số thành phần tùy phiên bản và dependency; kiểm tra ApplicationContext để tránh tự khai báo thêm một aspect đã có.
+The configuration above is only an example for applications genuinely using all three annotations. If you only use `@Observed`, do not create `TimedAspect` and `CountedAspect`. If you only use `@Timed`, register only `TimedAspect`. Spring Boot may auto-configure some components depending on version and dependencies; inspect the `ApplicationContext` to avoid declaring an aspect that already exists.
 
-Với Spring AOP proxy, thêm spring-boot-starter-aop nếu dự án chưa có AOP infrastructure. Proxy-based AOP thường chỉ chặn lời gọi đi qua proxy. Gọi một method được annotate từ method khác trong cùng object (self-invocation) có thể bỏ qua aspect. Method private hoặc final cũng có giới hạn proxy tùy loại proxy. Đây thường là nguyên nhân annotation không ghi nhận; không nên chữa bằng cách thêm một annotation hoặc aspect thứ hai.
+With Spring AOP proxies, add `spring-boot-starter-aop` if the project lacks AOP infrastructure. Proxy-based AOP normally intercepts only calls passing through the proxy. Calling an annotated method from another method within the same object (self-invocation) can bypass the aspect. `private` or `final` methods also carry proxy limitations depending on proxy type. These are typically why an annotation fails to record; do not try to fix it by adding a second annotation or aspect.
 
-## Đặt annotation ở đúng ranh giới
+## Placing Annotations at the Right Boundaries
 
-Một quy tắc thực tế là chọn một lớp sở hữu cho từng loại phép đo:
+A practical rule is choosing one owning layer for each type of measurement:
 
-| Ranh giới | Nguồn đo ưu tiên | Ví dụ |
+| Boundary | Preferred Measurement Source | Example |
 |---|---|---|
-| Toàn bộ HTTP request | Built-in server Observation | http.server.requests |
-| Thao tác nghiệp vụ độc lập | @Observed hoặc Timer API | checkout.payment |
-| Số lần use case được gọi | @Counted hoặc Counter API | inventory.reservation.calls |
-| Thời lượng dependency call | Timer API hoặc annotation trên method gateway chuyên biệt | payment.gateway.duration |
-| Số tác vụ đang chạy | LongTaskTimer | reports.generation.active |
-| Kết quả thành công sau transaction commit | Counter API tại điểm commit | orders.created |
+| Entire HTTP request | Built-in server Observation | `http.server.requests` |
+| Independent business operation | `@Observed` or `Timer` API | `checkout.payment` |
+| Use-case invocation count | `@Counted` or `Counter` API | `inventory.reservation.calls` |
+| Dependency call duration | `Timer` API or annotation on dedicated gateway method | `payment.gateway.duration` |
+| Active running tasks | `LongTaskTimer` | `reports.generation.active` |
+| Success after transaction commit | `Counter` API at commit point | `orders.created` |
 
-Không đặt annotation một cách máy móc ở controller, service, repository và client cho cùng một metric. Mỗi tầng có thể có phép đo riêng, nhưng tên và mô tả phải cho biết tầng đó đang đo điều gì.
+Do not mechanically annotate controller, service, repository, and client layers for the same metric. Each layer can have its own measurement, provided names and descriptions state clearly what that layer measures.
 
-Với annotation trên interface và implementation, hãy xác minh aspect/proxy đọc annotation theo quy tắc của phiên bản đang dùng. Cách an toàn là đặt annotation tại method implementation được Spring proxy và viết integration test xác nhận meter thực sự được tạo.
+For annotations on interfaces versus implementations, verify how aspects/proxies read annotations under your version's rules. The safe approach is placing annotations on implementation methods proxied by Spring and writing integration tests verifying the meter is actually created.
 
-## Kiểm thử số lần đo để phát hiện trùng
+## Testing Measurement Counts to Catch Duplication
 
-Unit test với SimpleMeterRegistry giúp xác minh Counter API hoặc Timer API thủ công. Để kiểm tra annotation AOP, cần khởi tạo Spring context có aspect và gọi bean qua proxy. Ví dụ với @Counted:
+Unit tests with `SimpleMeterRegistry` help verify manual `Counter` or `Timer` API calls. To test AOP annotations, initialize a Spring context with the aspect and call the bean through its proxy. Example with `@Counted`:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -293,56 +293,56 @@ class CountedServiceTest {
 }
 ~~~
 
-Test này giả định không có invocation nền hoặc lời gọi đồng thời khác trong lúc đo. Vì Spring test context có thể được dùng lại giữa các test, việc lấy count ban đầu rồi so sánh delta giúp tránh phụ thuộc vào giá trị tuyệt đối của counter.
+This test assumes no background or concurrent invocations occur during measurement. Because Spring test contexts can be shared across tests, capturing the initial count and comparing deltas avoids dependence on absolute counter values.
 
-Để phát hiện trùng giữa built-in HTTP observation và annotation, gọi endpoint qua HTTP thật rồi kiểm tra:
+To detect duplication between built-in HTTP observation and annotations, invoke the endpoint over real HTTP and verify:
 
-1. Count của http.server.requests tăng đúng một lần cho request.
-2. Không xuất hiện meter phụ có cùng ý nghĩa do annotation thừa, hoặc nếu có thì được xác định rõ là metric của một ranh giới khác.
-3. Dashboard không cộng meter tổng request với meter method-level thành một tổng giả.
+1. The `http.server.requests` count increments by exactly one per request.
+2. No extra meter with the same meaning appears from redundant annotations—or if one exists, it is clearly identified as a metric for a different boundary.
+3. Dashboards do not sum request-wide meters with method-level meters into an artificial total.
 
-Test AOP cũng nên kiểm tra self-invocation nếu code có gọi nội bộ method annotate. Kiểm tra cả success và exception để xác định annotation đếm mọi invocation hay chỉ các kết quả thành công theo cấu hình aspect.
+AOP tests should also check self-invocation if code calls annotated methods internally. Test both success and exception paths to confirm whether the annotation counts every invocation or only successful outcomes per aspect configuration.
 
-## Chẩn đoán khi metric tăng gấp đôi
+## Diagnosing Doubled Metrics
 
-Khi dashboard hiển thị count hoặc latency cao gấp đôi, đi theo thứ tự:
+When a dashboard shows doubled counts or latency, check in order:
 
-1. Tìm tên meter và toàn bộ tag để xác định có một series hay nhiều series.
-2. Tìm các điểm ghi nhận thủ công như increment(), record(...) và các annotation trên cùng đường gọi.
-3. Kiểm tra framework đã tự tạo Observation hoặc meter built-in nào.
-4. Kiểm tra TimedAspect, CountedAspect, ObservedAspect có bị đăng ký trùng bean hay không.
-5. Kiểm tra một method có bị bọc bởi nhiều aspect hoặc decorator.
-6. So sánh ranh giới thời gian: HTTP request, service method, repository call hay dependency call.
-7. Kiểm tra dashboard có đang cộng các meter khác tên nhưng cùng tập sự kiện không.
-8. Viết test xác nhận một sự kiện nghiệp vụ tạo đúng số observation dự kiến.
+1. Find meter names and all tags to see whether there is one series or multiple series.
+2. Search for manual recording calls like `increment()`, `record(...)`, and annotations along the same call path.
+3. Check which Observations or built-in meters the framework creates automatically.
+4. Check whether `TimedAspect`, `CountedAspect`, or `ObservedAspect` beans are registered twice.
+5. Check whether a single method is wrapped by multiple aspects or decorators.
+6. Compare timing boundaries: HTTP request, service method, repository call, or dependency call.
+7. Check whether dashboards are summing differently named meters covering the same set of events.
+8. Write a test confirming that one business event creates the expected number of observations.
 
-Nếu meter cùng tên và tag được đăng ký nhiều lần, Micrometer thường trả về meter tương ứng đã có trong registry; việc đăng ký lại không có nghĩa là mỗi lần tạo builder sẽ tạo một chuỗi độc lập. Vấn đề đếm trùng thường nằm ở việc nhiều đường code cùng cập nhật meter hoặc nhiều meter khác tên cùng mô tả một sự kiện.
+When a meter with the same name and tags is registered multiple times, Micrometer typically returns the existing meter from the registry; re-registering with a builder does not create an independent time series. Double counting usually comes from multiple code paths updating the meter or differently named meters describing the same event.
 
-## Lỗi thường gặp
+## Common Mistakes
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Fix |
 |---|---|---|
-| HTTP request count lớn hơn lưu lượng thực | Built-in HTTP metric và @Counted/Counter thủ công cùng đếm request | Dùng built-in HTTP meter làm nguồn chuẩn |
-| Latency controller gần giống HTTP latency nhưng có hai series | @Timed chồng lên server Observation | Bỏ @Timed nếu không có mục tiêu riêng |
-| @Timed không tạo meter | Thiếu TimedAspect hoặc method không đi qua proxy | Kiểm tra bean aspect và đường gọi qua proxy |
-| @Counted tăng hai lần | CountedAspect và increment() cùng ghi một sự kiện | Chọn một cơ chế ghi nhận |
-| @Observed và @Timed xuất hai duration tương tự | Hai aspect cùng bọc method | Chọn Observation hoặc Timer cho cùng ranh giới |
-| Annotation không hoạt động khi gọi nội bộ cùng class | Self-invocation bỏ qua Spring proxy | Tách bean hoặc gọi qua proxy phù hợp |
-| Metric đếm attempt nhưng dashboard gọi là success | Annotation đếm lời gọi method, không gắn với commit | Đổi tên/ý nghĩa hoặc ghi Counter sau commit |
-| Hai meter khác tên bị cộng vào một panel | Dashboard gộp các phạm vi khác nhau | Phân nhóm theo ranh giới và chỉ cộng metric tương thích |
+| HTTP request count exceeds actual traffic | Built-in HTTP metric and `@Counted`/manual `Counter` both count requests | Use built-in HTTP meter as canonical source |
+| Controller latency matches HTTP latency but shows two series | `@Timed` overlaps server Observation | Remove `@Timed` if it has no distinct goal |
+| `@Timed` produces no meter | Missing `TimedAspect` or method bypasses proxy | Check aspect bean and proxy call path |
+| `@Counted` increments twice | `CountedAspect` and `increment()` both record one event | Pick one recording mechanism |
+| `@Observed` and `@Timed` emit two similar durations | Two aspects wrap the same method | Pick `Observation` or `Timer` for the same boundary |
+| Annotation fails when called within the same class | Self-invocation bypasses Spring proxy | Extract bean or invoke through a proxy |
+| Metric counts attempts while dashboard labels them successes | Annotation counts method calls, not transaction commits | Rename/redefine or record `Counter` after commit |
+| Differently named meters summed in one panel | Dashboard merges distinct scopes | Group by boundary and sum only compatible metrics |
 
-## Checklist triển khai
+## Implementation Checklist
 
-- [ ] Đã kiểm tra framework có tự động tạo Observation hoặc meter cho thao tác đó chưa.
-- [ ] Mỗi sự kiện có một nguồn sở hữu cho phép đếm tổng thể.
-- [ ] Không dùng @Counted và Counter.increment() cùng đếm một event.
-- [ ] Không dùng @Timed chồng lên built-in HTTP timer nếu cùng mục tiêu.
-- [ ] Không bọc cùng method bằng @Observed và @Timed nếu hai phép đo không có mục tiêu riêng.
-- [ ] Metric cho thao tác con có tên và ranh giới khác metric của request tổng thể.
-- [ ] Aspect cần thiết được đăng ký đúng một lần và AOP proxy thực sự chặn lời gọi.
-- [ ] Đã xem xét self-invocation, method visibility và proxy type.
-- [ ] Tag của annotation có cardinality thấp và không chứa ID từng request.
-- [ ] Integration test xác nhận một invocation tạo đúng số observation mong đợi.
-- [ ] Dashboard không cộng các meter khác phạm vi như cùng một tập sự kiện.
+- [ ] Checked whether the framework already automatically creates an Observation or meter for the operation.
+- [ ] Each event has one authoritative source for overall counting.
+- [ ] `@Counted` and `Counter.increment()` are not both counting the same event.
+- [ ] `@Timed` does not overlap built-in HTTP timers with the same objective.
+- [ ] The same method is not wrapped in both `@Observed` and `@Timed` unless both serve distinct goals.
+- [ ] Sub-operation metrics have distinct names and boundaries from request-level metrics.
+- [ ] Required aspects are registered exactly once and AOP proxies actually intercept calls.
+- [ ] Self-invocation, method visibility, and proxy types have been accounted for.
+- [ ] Annotation tags have low cardinality and contain no per-request IDs.
+- [ ] Integration tests verify one invocation produces the expected number of observations.
+- [ ] Dashboards do not sum meters of different scopes as if they were the same event set.
 
-Ngăn phép đo trùng bắt đầu bằng việc lập bản đồ các ranh giới đã được framework quan sát. Giữ built-in instrumentation cho hoạt động tổng thể, chỉ thêm annotation hoặc API thủ công khi cần đo một operation riêng, và kiểm thử số observation cho mỗi sự kiện. Khi tên metric phản ánh đúng ranh giới, dữ liệu có thể được so sánh mà không bị đếm lặp hoặc hiểu nhầm.
+Preventing duplicate measurements starts by mapping the boundaries already observed by the framework. Keep built-in instrumentation for overall operations, add annotations or manual APIs only when measuring a distinct operation, and test the observation count per event. When metric names accurately reflect their boundaries, data can be compared without double counting or misinterpretation.

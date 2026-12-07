@@ -1,23 +1,23 @@
-# CompositeMeterRegistry để kết nối nhiều registry thành phần
+# CompositeMeterRegistry for Connecting Multiple Component Registries
 
-Một ứng dụng Java có thể cần gửi cùng một số đo đến nhiều hệ thống quan sát, chẳng hạn Prometheus để scrape metric và một backend OTLP để tập trung dữ liệu. Micrometer cung cấp `CompositeMeterRegistry` để kết nối nhiều `MeterRegistry` thành phần dưới một điểm ghi nhận chung. Mã nghiệp vụ chỉ cần làm việc với composite registry; mỗi meter được chuyển tiếp đến các registry con đã đăng ký.
+A Java application may need to send the same measurements to multiple observability systems—for example, Prometheus for metric scraping and an OTLP backend for centralized collection. Micrometer provides `CompositeMeterRegistry` to connect multiple component `MeterRegistry` instances under a single recording point. Business code only needs to work with the composite registry; each meter is forwarded to the registered child registries.
 
-`CompositeMeterRegistry` hoạt động như một bộ phân phối số đo. Nó không hợp nhất dữ liệu của nhiều backend thành một kết quả thống kê duy nhất, cũng không tự cung cấp giao thức xuất dữ liệu. Mỗi registry con vẫn chịu trách nhiệm định dạng và chuyển số đo đến hệ thống đích của nó.
+`CompositeMeterRegistry` acts as a measurement distributor. It neither merges data from multiple backends into a single statistical result nor provides an export protocol of its own. Each child registry remains responsible for formatting and delivering measurements to its target system.
 
-## Vai trò của CompositeMeterRegistry
+## Role of CompositeMeterRegistry
 
-`MeterRegistry` là nơi đăng ký và quản lý meter như `Counter`, `Timer`, `Gauge` và `DistributionSummary`. Một registry cụ thể thường gắn với một cách xuất dữ liệu hoặc một backend. Ví dụ:
+`MeterRegistry` is where meters such as `Counter`, `Timer`, `Gauge`, and `DistributionSummary` are registered and managed. A concrete registry is usually tied to a specific export method or backend. For example:
 
-- `PrometheusMeterRegistry` cung cấp định dạng để Prometheus scrape.
-- `OtlpMeterRegistry` xuất metric qua OpenTelemetry Protocol (OTLP).
-- `StatsdMeterRegistry` gửi metric theo giao thức StatsD.
-- `SimpleMeterRegistry` giữ số đo trong bộ nhớ, phù hợp cho ví dụ và kiểm thử.
+- `PrometheusMeterRegistry` exposes formatting for Prometheus to scrape.
+- `OtlpMeterRegistry` exports metrics over OpenTelemetry Protocol (OTLP).
+- `StatsdMeterRegistry` sends metrics using the StatsD protocol.
+- `SimpleMeterRegistry` holds measurements in memory, suitable for examples and testing.
 
-`CompositeMeterRegistry` chứa nhiều registry con và chuyển tiếp thao tác ghi nhận đến từng registry đó. Luồng dữ liệu có thể hình dung như sau:
+`CompositeMeterRegistry` holds multiple child registries and forwards recording operations to each of them. The data flow can be visualized as follows:
 
 ```mermaid
 flowchart TD
-    A[Service nghiệp vụ] --> B[CompositeMeterRegistry]
+    A[Business Service] --> B[CompositeMeterRegistry]
     B --> C[PrometheusMeterRegistry]
     B --> D[OtlpMeterRegistry]
     B --> E[StatsdMeterRegistry]
@@ -26,11 +26,11 @@ flowchart TD
     E --> H[StatsD Agent]
 ```
 
-Mỗi nhánh có thể dùng cấu hình, endpoint, nhãn và chu kỳ xuất riêng. Việc thêm hoặc bỏ một registry con không yêu cầu thay đổi nơi service gọi `counter(...)` hay `timer(...)`, miễn là service chỉ phụ thuộc vào registry chung.
+Each branch can have its own configuration, endpoint, labels, and export interval. Adding or removing a child registry does not require changing where the service calls `counter(...)` or `timer(...)`, provided the service only depends on the shared registry.
 
-## Tạo composite và thêm registry con
+## Creating a Composite and Adding Child Registries
 
-`CompositeMeterRegistry` thuộc Micrometer Core. Khi dùng độc lập, có thể tạo một composite rồi thêm các registry con bằng `add(...)`:
+`CompositeMeterRegistry` belongs to Micrometer Core. When used standalone, you can create a composite and then add child registries with `add(...)`:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -60,7 +60,7 @@ public class CompositeRegistryExample {
                 .counter();
 
         if (firstCounter == null || secondCounter == null) {
-            throw new IllegalStateException("Meter chưa được chuyển tiếp đến registry con");
+            throw new IllegalStateException("Meter has not been forwarded to child registries");
         }
 
         System.out.println("First registry = " + firstCounter.count());
@@ -69,15 +69,15 @@ public class CompositeRegistryExample {
 }
 ```
 
-Kết quả ở cả hai registry con là `3.0`. Mã nghiệp vụ chỉ tăng `orders` một lần theo mỗi thao tác; composite chuyển tiếp các lần tăng đến cả `first` và `second`. Hai `SimpleMeterRegistry` trong ví dụ đóng vai trò minh họa hai đích nhận dữ liệu. Trong hệ thống thật, thay chúng bằng các registry tương ứng với backend cần kết nối.
+The result in both child registries is `3.0`. Business code only increments `orders` once per operation; the composite forwards the increments to both `first` and `second`. The two `SimpleMeterRegistry` instances in the example represent two data destinations. In a real system, replace them with the registries corresponding to the backends to connect.
 
-Các registry con phải được tạo với cấu hình riêng phù hợp với hệ thống đích. Ví dụ Prometheus registry cần cấu hình scrape và endpoint exposition; OTLP registry cần endpoint, giao thức và thông tin xác thực phù hợp. Chỉ gọi `composite.add(...)` không tự cấu hình hạ tầng nhận dữ liệu.
+Child registries must be created with their own configuration suited to their target system. For example, a Prometheus registry needs scrape configuration and an exposition endpoint; an OTLP registry needs an endpoint, protocol, and appropriate authentication details. Calling `composite.add(...)` alone does not configure the data-receiving infrastructure.
 
-## Meter được tạo trước hay sau khi thêm registry?
+## Meters Created Before or After Adding a Registry?
 
-Một composite có thể được tạo trước khi các registry con sẵn sàng. Tuy nhiên, composite chưa có registry con thì không có đích để chuyển tiếp phép đo. Các lần ghi nhận xảy ra trong thời gian này không được lưu lại để phát bù sau đó.
+A composite can be created before child registries are ready. However, a composite with no child registries has no destination to forward measurements to. Recordings that happen during this time are not buffered to be replayed later.
 
-Ví dụ dưới đây minh họa việc thêm registry thứ hai sau khi meter đã được tạo:
+The example below illustrates adding a second registry after a meter has already been created:
 
 ```java
 CompositeMeterRegistry composite = new CompositeMeterRegistry();
@@ -102,13 +102,13 @@ double secondCount = second.find("jobs.completed")
         .count();
 ```
 
-Sau đoạn mã này, `firstCount` là `3.0`, còn `secondCount` là `1.0`. Registry thứ hai bắt đầu nhận số đo từ lúc được thêm vào; hai lần tăng trước đó không được tái tạo trong registry mới. Khi cần dữ liệu nhất quán giữa các backend ngay từ đầu, hãy cấu hình và thêm đầy đủ registry con trước khi nhận lưu lượng nghiệp vụ.
+After this snippet, `firstCount` is `3.0`, whereas `secondCount` is `1.0`. The second registry starts receiving measurements from the moment it is added; the two earlier increments are not replayed into the new registry. When consistent data across backends is needed from the start, configure and add all child registries before accepting business traffic.
 
-Đây là điểm quan trọng trong quá trình khởi động ứng dụng. Nếu registry con được thêm muộn do khởi tạo bất đồng bộ hoặc kết nối backend chưa sẵn sàng, dữ liệu trong khoảng thời gian chờ có thể không xuất hiện ở đích đó. Cần quyết định rõ liệu ứng dụng chấp nhận mất số đo trong giai đoạn khởi động hay phải trì hoãn nhận lưu lượng đến khi cấu hình quan sát hoàn tất.
+This is an important consideration during application startup. If a child registry is added late due to asynchronous initialization or a backend connection not yet being ready, data during the waiting window may not appear at that destination. Decide explicitly whether the application tolerates losing startup measurements or must delay accepting traffic until observability configuration completes.
 
-## Ghi Counter và Timer qua một composite
+## Recording Counter and Timer Through a Composite
 
-Service không cần biết có bao nhiêu registry con. Nó chỉ cần nhận `MeterRegistry` và đăng ký meter tại điểm nghiệp vụ phù hợp:
+A service does not need to know how many child registries exist. It only needs to accept `MeterRegistry` and register meters at appropriate business points:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -146,15 +146,15 @@ public class CheckoutService {
 }
 ```
 
-Nếu registry được inject là một `CompositeMeterRegistry`, counter và timer sẽ được chuyển tiếp đến các registry con. Service không phải tạo một counter cho Prometheus và một counter khác cho OTLP. Cách ghi nhận một lần qua registry chung cũng giúp các backend nhận cùng ngữ nghĩa và tập tag ở lớp instrumentation.
+If the injected registry is a `CompositeMeterRegistry`, the counter and timer are forwarded to the child registries. The service does not have to create one counter for Prometheus and another counter for OTLP. Recording once through a shared registry also ensures backends receive consistent semantics and tag sets at the instrumentation layer.
 
-Các tag như `channel` và `result` phải có tập giá trị hữu hạn. Mỗi registry con có thể áp dụng filter hoặc quy tắc xuất riêng, vì vậy cần kiểm tra metric thực tế ở từng backend. Không dùng tag động như `orderId`, email hoặc URL chứa mã định danh chỉ vì composite có thể gửi metric đến nhiều nơi.
+Tags such as `channel` and `result` must have a finite value set. Each child registry may apply its own filters or export rules, so inspect actual metrics in each backend. Do not use dynamic tags such as `orderId`, email, or URLs containing identifiers just because a composite can send metrics to multiple places.
 
-## Kết nối nhiều registry trong Spring Boot
+## Connecting Multiple Registries in Spring Boot
 
-Khi dùng Spring Boot Actuator, các registry implementation tương ứng thường được cấu hình tự động dựa trên dependency có mặt trong classpath và các thuộc tính cấu hình. Nếu ứng dụng có nhiều registry implementation được hỗ trợ, Spring Boot có thể tạo `CompositeMeterRegistry` và thêm các registry thành phần vào đó.
+When using Spring Boot Actuator, corresponding registry implementations are typically auto-configured based on dependencies on the classpath and configuration properties. If the application has multiple supported registry implementations, Spring Boot can create a `CompositeMeterRegistry` and add the component registries to it.
 
-Ví dụ dependency Gradle cho ứng dụng muốn có Actuator, Prometheus và OTLP:
+Example Gradle dependencies for an application wanting Actuator, Prometheus, and OTLP:
 
 ```kotlin
 dependencies {
@@ -164,7 +164,7 @@ dependencies {
 }
 ```
 
-Ví dụ Maven tương ứng:
+Corresponding Maven example:
 
 ```xml
 <dependency>
@@ -183,9 +183,9 @@ Ví dụ Maven tương ứng:
 </dependency>
 ```
 
-Các ví dụ giả định phiên bản Spring Boot đang dùng quản lý phiên bản Micrometer tương thích. Hãy dùng dependency management của Spring Boot hoặc BOM Micrometer phù hợp; không tự ghép các phiên bản registry khác dòng.
+These examples assume the Spring Boot version in use manages compatible Micrometer versions. Use Spring Boot's dependency management or the appropriate Micrometer BOM; do not manually mix registry versions from different release lines.
 
-Trong bean nghiệp vụ, tiếp tục inject kiểu `MeterRegistry`:
+In business beans, continue injecting the `MeterRegistry` type:
 
 ```java
 @Component
@@ -203,54 +203,54 @@ public class OrderMetrics {
 }
 ```
 
-Spring Boot có thể tự tạo composite khi điều kiện auto-configuration phù hợp được đáp ứng. Việc chỉ thêm dependency chưa đảm bảo dữ liệu đã đến backend: cần cấu hình endpoint và thông tin kết nối cho từng exporter, expose endpoint scrape nếu dùng Prometheus, và bảo đảm mạng cho phép kết nối tới hệ thống nhận. Tên thuộc tính cấu hình cụ thể có thể thay đổi theo phiên bản Boot và registry; dùng metadata cấu hình của phiên bản đang chạy để thiết lập.
+Spring Boot can automatically create a composite when the appropriate auto-configuration conditions are met. Adding dependencies alone does not guarantee data reaches a backend: configure endpoints and connection details for each exporter, expose the scrape endpoint if using Prometheus, and ensure network connectivity to the receiving system. Specific configuration property names may vary across Boot and registry versions; consult configuration metadata for the version you are running.
 
-Không tự khai báo thêm một `SimpleMeterRegistry` trong service hoặc component để ghi metric vận hành. Làm vậy tạo một registry độc lập, có thể không nằm trong composite do Spring Boot quản lý. Hãy inject `MeterRegistry` từ container Spring và kiểm tra bean thực tế khi cần xác nhận cấu hình.
+Do not declare an extra `SimpleMeterRegistry` inside a service or component to record operational metrics. Doing so creates an independent registry that may not be inside the composite managed by Spring Boot. Inject `MeterRegistry` from the Spring container and inspect the actual bean when verifying configuration.
 
-## Thêm hoặc loại bỏ registry trong lúc ứng dụng chạy
+## Adding or Removing Registries at Runtime
 
-Composite hỗ trợ `add(...)` và `remove(...)` để thay đổi tập registry con. Điều này hữu ích khi tích hợp có vòng đời động, nhưng thay đổi registry trong lúc có lưu lượng cần được kiểm soát:
+A composite supports `add(...)` and `remove(...)` to alter the set of child registries. This is useful when integrations have dynamic lifecycles, though modifying registries under live traffic must be controlled:
 
 ```java
 composite.add(prometheusRegistry);
 composite.add(otlpRegistry);
 
-// Khi ngừng gửi dữ liệu đến một backend:
+// When stopping sending data to a backend:
 composite.remove(otlpRegistry);
 ```
 
-Sau khi remove, composite ngừng chuyển tiếp các lần ghi nhận tiếp theo đến registry đó. Dữ liệu đã được gửi hoặc lưu ở backend không tự động bị xóa; backend vẫn giữ dữ liệu theo chính sách retention của nó. Việc remove cũng không chuyển số liệu lịch sử sang registry còn lại.
+After removal, the composite stops forwarding subsequent recordings to that registry. Data already sent or stored in the backend is not automatically deleted; the backend keeps data according to its retention policy. Removing a registry also does not transfer historical measurements to the remaining registries.
 
-Nếu registry con bị đóng hoặc không còn khả năng gửi dữ liệu, hãy xử lý vòng đời của nó theo cách triển khai cụ thể. Không đóng một registry dùng chung trong khi bean hoặc thành phần khác vẫn phụ thuộc vào nó. Trong Spring Boot, ưu tiên để container quản lý vòng đời bean registry; chỉ tự add/remove khi có nhu cầu rõ ràng và có kiểm thử cho quá trình thay đổi.
+If a child registry is closed or can no longer send data, manage its lifecycle according to its specific implementation. Do not close a shared registry while other beans or components still depend on it. In Spring Boot, prefer letting the container manage registry bean lifecycles; only call `add`/`remove` manually when there is a clear requirement and tests covering the transition.
 
-## Composite không phải bộ cộng gộp dữ liệu
+## Composite Is Not a Data Aggregator
 
-Composite chuyển cùng một phép đo đến nhiều đích. Nếu một counter tăng 5 lần, mỗi registry con nhận số tăng tương ứng; composite không cộng số liệu từ các registry con rồi trả về một counter tổng. Tương tự, timer được ghi nhận một lần ở ứng dụng và từng backend lưu bản số liệu của riêng nó.
+A composite forwards the same measurement to multiple destinations. If a counter increments 5 times, each child registry receives the corresponding increment; the composite does not sum values across child registries to return a combined total counter. Likewise, a timer is recorded once in the application and each backend stores its own copy of the metrics.
 
-Điều này có hai hệ quả:
+This has two consequences:
 
-- **Không cộng kết quả của các backend để tính tổng nghiệp vụ.** Nếu Prometheus và OTLP đều nhận cùng metric, cộng hai kết quả truy vấn sẽ đếm trùng cùng một sự kiện.
-- **Không giả định các backend có dữ liệu giống hệt nhau.** Filter, cấu hình histogram, đơn vị, thời điểm scrape, lỗi mạng hoặc chính sách ingest có thể làm dữ liệu cuối cùng khác nhau.
+- **Do not sum results across backends to compute business totals.** If both Prometheus and OTLP receive the same metric, adding the two query results double-counts the same event.
+- **Do not assume backends have identical data.** Filters, histogram configuration, units, scrape timing, network errors, or ingestion policies can make final data differ.
 
-Nếu cần một góc nhìn tổng hợp, hãy truy vấn một backend làm nguồn dữ liệu chuẩn hoặc thiết kế quy trình hợp nhất dữ liệu có chủ đích. Composite chỉ đảm nhiệm việc phân phối instrumentation đến nhiều registry.
+If you need a unified view, query a single backend as the canonical data source or design a deliberate data-consolidation pipeline. The composite is only responsible for distributing instrumentation to multiple registries.
 
-## Cardinality và chi phí khi dùng nhiều registry
+## Cardinality and Cost When Using Multiple Registries
 
-Một meter được ghi nhận qua composite có thể được xuất thành nhiều chuỗi trong từng backend. Histogram và các tag có nhiều giá trị làm số chuỗi tăng trong mỗi đích; thêm backend làm tăng lượng dữ liệu được gửi và lưu trên tổng các hệ thống. Composite không làm giảm cardinality của tag.
+A meter recorded through a composite can be exported as multiple series in each backend. Histograms and tags with many values multiply the series count in every destination; adding a backend increases the total volume of data transmitted and stored across systems. A composite does not reduce tag cardinality.
 
-Trước khi thêm một registry, hãy xác định:
+Before adding a registry, determine:
 
-1. Backend đó cần những metric nào và có cần toàn bộ histogram hay percentile không.
-2. Tập tag có giới hạn hay có thể tăng theo người dùng, request hoặc tài nguyên.
-3. Registry con có filter, common tags hoặc quy tắc đổi tên riêng nào.
-4. Tần suất xuất, dung lượng lưu trữ và chi phí ingest ở backend mới.
-5. Hành vi khi backend mất kết nối hoặc registry con khởi tạo chậm.
+1. Which metrics that backend actually needs and whether full histograms or percentiles are required.
+2. Whether the tag set is bounded or could grow per user, request, or resource.
+3. What filters, common tags, or renaming rules the child registry applies.
+4. Export frequency, storage capacity, and ingestion cost at the new backend.
+5. Behavior when the backend loses connectivity or the child registry initializes slowly.
 
-Nếu hai backend có nhu cầu khác nhau, có thể cấu hình filter ở registry con để loại bỏ hoặc điều chỉnh metric không cần thiết ở đích đó. Cần bảo đảm các filter không vô tình loại bỏ metric phục vụ cảnh báo quan trọng.
+If two backends have different needs, you can configure filters on the child registry to drop or adjust metrics unnecessary for that destination. Ensure filters do not accidentally drop metrics backing critical alerts.
 
-## Kiểm thử CompositeMeterRegistry
+## Testing CompositeMeterRegistry
 
-Có thể dùng hai `SimpleMeterRegistry` để kiểm tra việc chuyển tiếp mà không cần kết nối Prometheus hoặc OTLP:
+You can use two `SimpleMeterRegistry` instances to verify forwarding without connecting to Prometheus or OTLP:
 
 ```java
 CompositeMeterRegistry composite = new CompositeMeterRegistry();
@@ -273,35 +273,35 @@ Counter secondValue = second.find("test.events")
 if (firstValue == null || secondValue == null
         || firstValue.count() != 4.0
         || secondValue.count() != 4.0) {
-    throw new AssertionError("Composite không chuyển tiếp đúng số đo");
+    throw new AssertionError("Composite did not forward measurements properly");
 }
 ```
 
-Một bài test hữu ích nên kiểm tra cả ba tình huống: meter được ghi nhận sau khi đã add các registry; registry được add sau khi meter đã tồn tại chỉ nhận các lần ghi nhận về sau; và registry đã remove không nhận các lần ghi nhận tiếp theo. Với timer, kiểm tra `count()` ở từng registry con để xác nhận một thao tác được ghi nhận ở tất cả đích đang hoạt động.
+A thorough test should cover all three scenarios: meters recorded after registries are added; a registry added after a meter already exists only receives subsequent recordings; and a removed registry stops receiving further recordings. For timers, check `count()` in each child registry to confirm an operation is recorded across all active destinations.
 
-Kiểm thử bằng `SimpleMeterRegistry` xác nhận hành vi fan-out trong JVM. Nó không xác minh endpoint Prometheus, OTLP exporter, chứng thư TLS, xác thực, khả năng kết nối mạng, retry hay dữ liệu thực sự được backend lưu. Những phần đó cần kiểm thử tích hợp riêng với registry và hệ thống nhận tương ứng.
+Testing with `SimpleMeterRegistry` verifies fan-out behavior inside the JVM. It does not verify Prometheus endpoints, OTLP exporters, TLS certificates, authentication, network connectivity, retries, or data actually stored by the backend. Those parts require dedicated integration tests with the corresponding registry and receiving system.
 
-## Lỗi thường gặp
+## Common Mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Không thấy metric ở bất kỳ backend nào | Composite chưa có registry con hoặc registry con chưa được cấu hình | Kiểm tra các registry đã được add và exporter đã khởi tạo |
-| Backend thứ hai thiếu số đo ở giai đoạn đầu | Registry thứ hai được add sau khi ứng dụng đã ghi nhận dữ liệu | Thêm đầy đủ registry trước khi nhận lưu lượng; không kỳ vọng dữ liệu cũ được phát bù |
-| Chỉ một backend nhận metric | Chỉ một registry con được add hoặc filter ở backend khác từ chối metric | Kiểm tra danh sách registry con, filter và log exporter |
-| Backend có số liệu khác nhau | Khác chu kỳ scrape, filter, histogram, lỗi gửi hoặc thời điểm nhận | So sánh cấu hình và trạng thái ingest của từng đích |
-| Dữ liệu bị đếm hai lần khi xem tổng | Cộng kết quả từ nhiều backend cùng nhận một sự kiện | Chọn một nguồn chuẩn hoặc loại trừ bản sao khi hợp nhất |
-| Metric biến mất sau khi thay cấu hình | Registry con bị remove, đóng hoặc meter bị filter | Kiểm tra vòng đời registry và cấu hình filter |
+| No metrics appear in any backend | Composite has no child registries yet or child registries are unconfigured | Check added registries and verify exporters are initialized |
+| Second backend misses early measurements | Second registry was added after the application already recorded data | Add all registries before accepting traffic; do not expect old data to be replayed |
+| Only one backend receives metrics | Only one child registry was added or a filter on the other backend denied the metrics | Inspect the child registry list, filters, and exporter logs |
+| Backends show different numbers | Different scrape intervals, filters, histograms, delivery errors, or receipt timestamps | Compare configuration and ingestion status at each destination |
+| Data is double-counted when viewing totals | Summing results from multiple backends receiving the same event | Pick one canonical source or deduplicate when merging |
+| Metrics disappear after a configuration change | Child registry was removed, closed, or meters were filtered | Check registry lifecycle and filter configuration |
 
-## Checklist triển khai
+## Implementation Checklist
 
-- [ ] Service chỉ phụ thuộc vào `MeterRegistry` và ghi nhận mỗi sự kiện một lần.
-- [ ] Composite có đầy đủ registry con trước khi ứng dụng nhận lưu lượng.
-- [ ] Mỗi registry con đã cấu hình endpoint, giao thức và xác thực cần thiết.
-- [ ] Đã xác nhận metric được chuyển tiếp đến từng registry con bằng kiểm thử.
-- [ ] Đã kiểm tra exposition hoặc dữ liệu thực tế ở từng backend.
-- [ ] Filter, common tags, histogram và percentile được chọn theo nhu cầu từng đích.
-- [ ] Không cộng dữ liệu từ các backend cùng nhận một metric để tạo tổng giả.
-- [ ] Vòng đời add/remove/close của registry con được quản lý rõ ràng.
-- [ ] Chi phí ingest, cardinality và hành vi khi backend gián đoạn đã được xem xét.
+- [ ] Services depend only on `MeterRegistry` and record each event once.
+- [ ] The composite has all child registries added before the application accepts traffic.
+- [ ] Each child registry has the required endpoint, protocol, and authentication configured.
+- [ ] Forwarding to each child registry has been verified with tests.
+- [ ] Exposition or actual data in each backend has been inspected.
+- [ ] Filters, common tags, histograms, and percentiles are chosen according to each destination's needs.
+- [ ] Data from backends receiving the same metric is never summed to create a false total.
+- [ ] The `add`/`remove`/`close` lifecycle of child registries is explicitly managed.
+- [ ] Ingestion cost, cardinality, and behavior during backend outages have been reviewed.
 
-`CompositeMeterRegistry` giúp ứng dụng ghi nhận metric qua một API thống nhất và phân phối số đo đến nhiều hệ thống quan sát. Để triển khai ổn định, hãy khởi tạo registry con trước lưu lượng, quản lý vòng đời rõ ràng, kiểm thử fan-out và kiểm tra độc lập dữ liệu ở từng backend. Mỗi backend vẫn có cấu hình, trạng thái và chi phí lưu trữ riêng.
+`CompositeMeterRegistry` enables applications to record metrics through one unified API and distribute measurements to multiple observability systems. For reliable operation, initialize child registries ahead of traffic, manage lifecycles clearly, test fan-out behavior, and independently verify data in each backend. Each backend still maintains its own configuration, state, and storage cost.

@@ -1,85 +1,85 @@
-# Viết, thử và bảo trì quy tắc Grok với mẫu dữ liệu
+# Writing, Testing, and Maintaining Grok Rules with Sample Data
 
-Một log text có thể chứa timestamp, mức log, service, route, trạng thái HTTP và thời lượng trong cùng một dòng. Nếu chỉ tìm chuỗi trong message, bạn khó tổng hợp thời lượng hoặc lọc đúng mã lỗi. Grok giúp trích những phần có cấu trúc thành thuộc tính, nhưng một rule khớp được một mẫu chưa đủ để dùng lâu dài.
+A text log may contain timestamp, log level, service, route, HTTP status, and duration on a single line. If you only search substrings in message, it is difficult to aggregate duration or accurately filter error codes. Grok helps extract structured parts into attributes, but a rule matching one sample is not enough for long-term use.
 
-Quy tắc cần có hợp đồng format rõ, tập mẫu đại diện, kết quả mong đợi và cách phát hiện những record không còn khớp. Khi ứng dụng đổi logger hoặc thêm trường, parser cũng là một phụ thuộc cần được quản lý.
+Rules need an explicit format contract, a representative sample set, expected outputs, and a way to detect records that stop matching. When an application changes its logger or adds fields, the parser is also a dependency that must be managed.
 
-Bài học dùng cú pháp Grok của Datadog Logs. Matchers, filters và khả năng regex có thể khác các hệ Grok khác; không sao chép nguyên rule của một công cụ rồi mặc định mọi tên pattern cùng hành vi đều tương thích.
+This lesson uses Datadog Logs Grok syntax. Matchers, filters, and regex capabilities may differ from other Grok systems; do not copy a rule verbatim from another tool and assume all pattern names and behaviors are compatible.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn Grok cho nguồn text có cấu trúc và nhận biết khi nên dùng dữ liệu JSON.
-- Đọc matcher, tên thuộc tính và filter trong một phép trích.
-- Viết rule cụ thể theo format nguồn.
-- Dùng thứ tự rule cùng fallback có chủ đích.
-- Thử đúng kiểu dữ liệu, timestamp, ranh giới và mẫu không hợp lệ.
-- Phân biệt preview parser với đường xử lý thực tế.
-- Bảo trì khi format có nhiều phiên bản hoặc tỷ lệ không parse tăng.
+- Choose Grok for structured text sources and recognize when to use JSON data.
+- Read matchers, attribute names, and filters in an extraction expression.
+- Write specific rules tailored to the source format.
+- Use rule ordering together with intentional fallbacks.
+- Properly test data types, timestamps, boundaries, and invalid samples.
+- Distinguish parser preview from the live processing path.
+- Maintain parsers when formats have multiple versions or unparsed rates rise.
 
-Bạn nên hiểu pipeline chọn logs theo phạm vi và processor xử lý từng record. Không cần gửi log production để làm bài.
+You should understand that pipelines select logs by scope and processors handle individual records. You do not need to send production logs to do the exercises.
 
-## 2. Khi nào Grok phù hợp?
+## 2. When Is Grok Appropriate?
 
-Grok hữu ích với text có dấu hiệu cấu trúc ổn định, chẳng hạn timestamp đầu dòng, các phần phân cách rõ và key-value theo quy ước.
+Grok is useful for text with stable structural markers, such as a leading timestamp, clear delimiters, and key-value conventions.
 
-Ví dụ nguồn lab:
+Example lab source:
 
 ```text
 2026-11-29T09:00:00.123+0000 INFO service=checkout-api route=/orders/{order_id} status=200 duration_ms=125.5 request_id=lab-r001 message="checkout completed"
 ```
 
-Nguồn này có format có thể mô tả. Ngược lại, một thông điệp tự do thay đổi tùy nhánh mã sẽ khó có parser ổn định nếu producer không có hợp đồng.
+This source has a describable format. By contrast, a free-form message that varies by code branch is hard to parse reliably if the producer has no contract.
 
-### JSON đã có cấu trúc
+### Already Structured JSON
 
-Nếu ứng dụng có thể xuất JSON một dòng với kiểu trường đúng, hãy kiểm tra khả năng xử lý JSON và chuẩn hóa thuộc tính trước khi dùng regex để bóc JSON như text.
+If the application can output single-line JSON with proper field types, examine JSON handling and attribute normalization before using regex to peel JSON apart as text.
 
-JSON có escaping, mảng và cấu trúc lồng nhau. Một Grok rule dựa vào dấu phẩy hoặc dấu nháy đơn giản không thay thế bộ đọc JSON đúng nghĩa.
+JSON has escaping, arrays, and nested structures. A Grok rule relying on commas or simple quotes does not replace a true JSON reader.
 
-Grok là công cụ xử lý nguồn text phù hợp, không phải yêu cầu phải chuyển mọi nguồn về cùng một regex.
+Grok is the right tool for text sources, not a requirement to force every source through the same regex.
 
-## 3. Viết hợp đồng format trước rule
+## 3. Write the Format Contract Before the Rule
 
-Với mẫu lab, định nghĩa:
+For the lab sample, define:
 
 ```text
 Timestamp:
-yyyy-MM-dd'T'HH:mm:ss.SSSZ, offset dạng +0000 trong mẫu.
+yyyy-MM-dd'T'HH:mm:ss.SSSZ, offset formatted as +0000 in the sample.
 
-Mức log:
-Một token theo quy ước nguồn.
+Log level:
+One token per source convention.
 
-Các trường cố định theo thứ tự:
+Fixed fields in order:
 service, route, status, duration_ms, request_id.
 
-Thông điệp:
-Nằm sau message= và trong dấu nháy theo hợp đồng nguồn.
+Message:
+Follows message= and enclosed in quotes per source contract.
 ```
 
-Những câu hỏi cần trả lời:
+Questions to answer:
 
-- Trường nào bắt buộc, trường nào thực sự tùy chọn?
-- Khoảng trắng có thay đổi không?
-- Message có chứa dấu nháy hoặc newline không?
-- Timestamp có nhiều múi giờ hoặc độ chính xác khác nhau không?
-- Thời lượng luôn là số và dùng đơn vị nào?
-- Producer có thay thứ tự key không?
+- Which fields are required and which are genuinely optional?
+- Can whitespace vary?
+- Can message contain quotes or newlines?
+- Can timestamps have different timezones or precisions?
+- Is duration always numeric and in what unit?
+- Can the producer change key order?
 
-Nếu câu trả lời là “có thể bất kỳ”, cần thu hẹp hoặc chuẩn hóa nguồn. Đừng giấu mọi bất định trong một matcher rộng rồi gọi đó là hợp đồng.
+If the answer is "it could be anything," narrow or standardize the source. Do not hide every uncertainty inside a broad matcher and call it a contract.
 
-## 4. Thành phần của một phép trích Grok
+## 4. Parts of a Grok Extraction Expression
 
-Hình dạng thường gặp trong Datadog:
+Common form in Datadog:
 
 ```text
 %{MATCHER:attribute_name:FILTER}
 ```
 
-Không phải mọi phần đều bắt buộc trong mọi cách sử dụng. Matcher nhận diện nội dung, tên thuộc tính quyết định nơi trích, filter nếu có thực hiện xử lý được hỗ trợ.
+Not every part is mandatory in every usage. Matcher recognizes content, attribute name determines where to extract, and filter (if present) performs supported processing.
 
-Một số ví dụ:
+Some examples:
 
 ```text
 %{word:log_level}
@@ -89,328 +89,328 @@ Một số ví dụ:
 %{data:event_message}
 ```
 
-| Matcher | Vai trò trong ví dụ | Điều cần cân nhắc |
+| Matcher | Role in example | Considerations |
 | --- | --- | --- |
-| `word` | Một token từ | Không nên dùng cho mọi giá trị có dấu gạch, slash hoặc ký tự đặc biệt |
-| `notSpace` | Phần không có khoảng trắng | Phải có dấu phân cách và hợp đồng giá trị phù hợp |
-| `integer` | Số nguyên | Kiểm tra kiểu số trong output |
-| `number` | Giá trị số theo khả năng matcher | Kiểm tra thập phân, dấu và đơn vị nguồn |
-| `data` | Phần nội dung rộng | Chỉ dùng ở vị trí mà phạm vi đã được kiểm soát |
+| `word` | A word token | Should not be used for values containing hyphens, slashes, or special characters |
+| `notSpace` | Non-whitespace portion | Must have delimiters and an appropriate value contract |
+| `integer` | Integer | Verify numeric type in output |
+| `number` | Numeric value per matcher capability | Check decimals, sign, and source unit |
+| `data` | Broad content segment | Use only where scope is controlled |
 
-Tên `http.status_code` biểu diễn thuộc tính có cấu trúc theo quy ước trường. Đừng chỉ nhìn số trong preview; xác nhận nó là số để phép range hoặc tổng hợp hoạt động như mong muốn.
+A name like `http.status_code` represents a structured attribute by field convention. Do not merely look at the number in preview; confirm it is numeric so range filters or aggregations work as expected.
 
-### Matcher không tự xác thực mọi ngữ nghĩa
+### Matchers Do Not Validate All Semantics Automatically
 
-`word` có thể nhận một token không nằm trong tập mức log hợp lệ. Nếu cần ràng buộc tập giá trị, dùng cách nhận diện phù hợp, ví dụ matcher regex được hỗ trợ:
+`word` can match a token outside the valid set of log levels. If value constraints are needed, use an appropriate matching method, such as a supported regex matcher:
 
 ```text
 %{regex("TRACE|DEBUG|INFO|WARN|ERROR|FATAL"):log_level}
 ```
 
-Một chuỗi khớp về cú pháp chưa chắc có ý nghĩa nghiệp vụ đúng. Cần kiểm tra domain giá trị theo hợp đồng.
+A syntactically matching string is not necessarily semantically valid. Value domains must be checked against the contract.
 
-## 5. Một rule cụ thể cho nguồn lab
+## 5. A Concrete Rule for the Lab Source
 
-Trong Grok parser, khai báo rule có tên và pattern:
+In the Grok parser, declare a named rule and pattern:
 
 ```text
 checkout_v1 %{date("yyyy-MM-dd'T'HH:mm:ss.SSSZ"):event_time} %{word:log_level} service=%{notSpace:service_name} route=%{notSpace:http.route} status=%{integer:http.status_code} duration_ms=%{number:duration_ms} request_id=%{notSpace:request_id} message="%{data:event_message}"
 ```
 
-Rule này được viết cho format đã mô tả, gồm timestamp có ba số mili giây và offset theo mẫu. Không dùng nó cho timestamp khác mà chưa thử.
+This rule is written for the described format, including a timestamp with three millisecond digits and sample offset. Do not apply it to another timestamp without testing.
 
-### Kết quả mong đợi
+### Expected Results
 
-| Thuộc tính | Giá trị hoặc ngữ nghĩa từ mẫu |
+| Attribute | Value or semantics from sample |
 | --- | --- |
-| `event_time` | Thời gian được date matcher trích theo format |
+| `event_time` | Time extracted by date matcher per format |
 | `log_level` | `INFO` |
 | `service_name` | `checkout-api` |
 | `http.route` | `/orders/{order_id}` |
-| `http.status_code` | Số nguyên 200 |
-| `duration_ms` | Số 125,5 theo đơn vị ms của nguồn |
+| `http.status_code` | Integer 200 |
+| `duration_ms` | Number 125.5 in source ms unit |
 | `request_id` | `lab-r001` |
 | `event_message` | `checkout completed` |
 
-Kiểm tra cách biểu diễn trường thời gian trong preview và cấu hình date remapper phù hợp nếu muốn dùng nó làm timestamp chuẩn. Không suy ra tên thuộc tính `event_time` tự làm nền tảng tìm theo thời điểm đó.
+Check how the time field is represented in preview and configure a date remapper accordingly if you want to use it as the standard timestamp. Do not assume an attribute named `event_time` automatically makes the platform search by that time.
 
-Tương tự, `log_level` và `service_name` là các trường đã trích. Status remapper và service remapper có thể cần thiết theo pipeline để đưa chúng vào thuộc tính chuẩn.
+Similarly, `log_level` and `service_name` are extracted fields. Status remapper and service remapper may be needed in the pipeline to map them into standard attributes.
 
-### Giữ nguyên message làm bằng chứng
+### Keep Original Message as Evidence
 
-Ví dụ dùng `event_message` thay vì cố ghi đè ngay message gốc. Điều này giúp đối chiếu khi thử. Quyết định giữ, đổi hoặc loại dữ liệu nguồn cần theo nhu cầu và chính sách, không giữ mọi raw payload một cách mặc định.
+The example uses `event_message` rather than trying to overwrite the original message immediately. This helps cross-check during testing. Decisions to keep, alter, or drop source data should follow requirements and policy, rather than keeping every raw payload by default.
 
-## 6. Khớp toàn record và vị trí matcher rộng
+## 6. Whole-Record Matching and Placement of Broad Matchers
 
-Rule cần được thiết kế cho toàn record theo cách Grok parser đánh giá. Đừng kỳ vọng một đoạn khớp giữa dòng là đủ nếu phần còn lại không được mô tả.
+Rules should be designed for the entire record per how Grok parser evaluates. Do not expect a mid-line partial match to suffice if the rest is left undescribed.
 
-Những lỗi hay gặp:
+Common errors:
 
-- Có prefix mới trước timestamp.
-- Producer thêm trường sau dấu nháy kết thúc message.
-- Message có escaping khác hợp đồng.
-- Có dấu cách hoặc tab ở vị trí rule chỉ chấp nhận dạng khác.
-- Stack trace nhiều dòng chưa được ghép thành một record.
+- A new prefix appears before the timestamp.
+- Producer appends a field after the closing quote of message.
+- Message contains escaping outside the contract.
+- Spaces or tabs appear where the rule only accepts another form.
+- Multi-line stack traces were not merged into a single record.
 
-`data` ở cuối sau một prefix cụ thể có thể hợp lý cho message tự do. Dùng nó ở mọi vị trí sẽ dễ lấy nhầm dữ liệu hoặc làm rule rộng hơn nhu cầu.
+`data` at the end after a specific prefix can be reasonable for free-form messages. Using it everywhere easily captures the wrong data or makes the rule broader than needed.
 
-### Dấu nháy trong message cần hợp đồng thật
+### Quotes in Message Require a Real Contract
 
-Rule mẫu không phải một bộ đọc mọi quy tắc escaping. Nếu message chứa JSON lồng nhau hoặc các chuỗi có dấu nháy theo nhiều cách, thử các trường hợp đó hoặc chuyển nguồn sang định dạng có cấu trúc phù hợp.
+The sample rule is not a parser for every escaping convention. If message contains nested JSON or quoted strings in multiple ways, test those cases or switch the source to a suitable structured format.
 
-Không tuyên bố đã xử lý escaping chỉ vì một mẫu đơn giản có dấu nháy khớp.
+Do not claim escaping is handled just because one simple sample with quotes matched.
 
-## 7. Nhiều rule: từ cụ thể tới tổng quát
+## 7. Multiple Rules: From Specific to General
 
-Trong Grok parser, thứ tự rule có ý nghĩa; không nên thiết kế với giả định mọi rule khớp đều được dùng để cộng dồn thuộc tính. Cần kiểm tra cơ chế chọn rule và đặt rule cụ thể trước fallback.
+In Grok parser, rule order matters; do not design assuming every matching rule runs to accumulate attributes. Check the rule-selection mechanism and place specific rules before fallbacks.
 
-Giả sử có một format cũ không có request ID, nhưng đây là biến thể được chấp nhận. Có thể viết một rule riêng:
+Suppose there is a legacy format without a request ID, and this is an accepted variant. A separate rule can be written:
 
 ```text
 checkout_without_request_id %{date("yyyy-MM-dd'T'HH:mm:ss.SSSZ"):event_time} %{word:log_level} service=%{notSpace:service_name} route=%{notSpace:http.route} status=%{integer:http.status_code} duration_ms=%{number:duration_ms} message="%{data:event_message}"
 ```
 
-Đặt sau rule đầy đủ nếu đó là thứ tự mong muốn. Mục tiêu là mỗi format được nhận diện có chủ đích, không để tùy chọn lỏng lẻo che việc producer làm mất một trường bắt buộc.
+Place it after the full rule if that is the desired order. The goal is for each format to be recognized intentionally, rather than letting loose optionality mask a producer dropping a required field.
 
-### Fallback cần được nhận diện riêng
+### Fallbacks Must Be Identified Separately
 
-Một rule cuối có thể giữ phần chưa parse:
+A final rule can preserve the unparsed portion:
 
 ```text
 unparsed %{data:unparsed_message}
 ```
 
-Fallback như vậy giúp giữ bằng chứng, nhưng không được tính là mọi thuộc tính nghiệp vụ đã parse thành công. Nếu nó luôn khớp, tỷ lệ “có rule khớp” có thể đạt cao trong khi phần lớn record chỉ rơi vào fallback.
+Such a fallback helps preserve evidence, yet it must not be counted as all business attributes having parsed successfully. If it always matches, the "rule matched" rate can look high while most records are merely falling into fallback.
 
-Theo dõi trường như `unparsed_message` hoặc một phân loại tương ứng để biết chất lượng thực sự. Đừng để catch-all đầu danh sách chặn các rule cụ thể phía sau.
+Monitor fields like `unparsed_message` or a corresponding classification to know actual quality. Do not let a catch-all at the top of the list block specific rules below it.
 
-## 8. Tách phần dùng lại bằng helper rule
+## 8. Extract Reusable Parts with Helper Rules
 
-Khi nhiều format có cùng prefix, helper hoặc support rule trong phạm vi parser có thể giảm lặp.
+When multiple formats share a prefix, helper or support rules scoped to the parser can reduce duplication.
 
-Ví dụ phần hỗ trợ:
+Example support rule:
 
 ```text
 checkout_prefix %{date("yyyy-MM-dd'T'HH:mm:ss.SSSZ"):event_time} %{word:log_level} service=%{notSpace:service_name}
 ```
 
-Một rule sử dụng prefix:
+A rule using the prefix:
 
 ```text
 checkout_v1 %{checkout_prefix} route=%{notSpace:http.route} status=%{integer:http.status_code} duration_ms=%{number:duration_ms} request_id=%{notSpace:request_id} message="%{data:event_message}"
 ```
 
-Cần đặt helper ở phần hỗ trợ tương ứng của Grok parser và kiểm tra cú pháp của nơi cấu hình. Nó không tự trở thành một định nghĩa dùng chung cho mọi processor trong organization.
+Place helpers in the Grok parser's corresponding support section and verify syntax where configured. It does not automatically become a shared definition across all processors in the organization.
 
-Helper có ích khi phần chung thực sự cùng hợp đồng. Đừng gom những timestamp hoặc prefix khác nghĩa chỉ để có ít dòng rule hơn.
+Helpers are useful when the shared part truly shares a contract. Do not merge timestamps or prefixes with different meanings just to have fewer rule lines.
 
-Khi sửa helper, chạy lại mọi mẫu của các rule phụ thuộc. Một thay đổi nhỏ có thể ảnh hưởng nhiều format cùng lúc.
+When editing a helper, rerun all samples for dependent rules. A small change can affect multiple formats at once.
 
-## 9. Xây tập mẫu có kết quả mong đợi
+## 9. Build a Sample Set with Expected Outcomes
 
-Một tập fixture nên chứa cả trường hợp hợp lệ và không hợp lệ theo thiết kế.
+A fixture set should include both valid and intentionally invalid cases.
 
-| Mẫu | Mục tiêu kiểm tra | Kỳ vọng |
+| Sample | Test objective | Expectation |
 | --- | --- | --- |
-| INFO thành công đủ trường | Đường thông thường | Parse đầy đủ và đúng kiểu |
-| ERROR với thời lượng lớn | Severity và số | Trích đúng, không phụ thuộc message thành công |
-| Service có dấu gạch ngang | Lựa chọn matcher | Không bị cắt như một token quá hẹp |
-| Format cũ thiếu request ID | Nhánh tương thích nếu được chấp nhận | Đi vào rule riêng |
-| `duration_ms=N/A` | Dữ liệu số lỗi | Không giả thành giá trị 0 |
-| Timestamp khác offset hoặc dấu phân cách | Hợp đồng thời gian | Chỉ khớp khi đã hỗ trợ và thử rõ |
-| Message có dấu nháy | Escaping | Kết quả phải đúng nội dung, không chỉ khớp |
-| Trường mới xuất hiện cuối dòng | Thay đổi format | Không được âm thầm hiểu sai |
-| Record nguồn khác | Phạm vi pipeline | Không bị thay đổi ngoài dự kiến |
+| INFO success with all fields | Normal path | Fully parsed with right types |
+| ERROR with large duration | Severity and numbers | Extracted accurately, independent of success message |
+| Hyphenated service | Matcher choice | Not truncated by an overly narrow token |
+| Legacy format missing request ID | Compatibility branch if accepted | Goes into separate rule |
+| `duration_ms=N/A` | Bad numeric data | Not faked as value 0 |
+| Timestamp with different offset or delimiter | Time contract | Matches only when explicitly supported and tested |
+| Message containing quotes | Escaping | Output has right content, not just match |
+| New field appearing at end of line | Format drift | Not silently misinterpreted |
+| Record from another source | Pipeline scope | Untouched unexpectedly |
 
-Dùng dữ liệu giả hoặc đã loại thông tin nhạy cảm. Fixture thật chứa token hoặc dữ liệu cá nhân không nên được sao chép vào công cụ thử parser.
+Use synthetic or sanitized data. Real fixtures containing tokens or personal data should not be copied into parser testing tools.
 
-### Giá trị mong đợi phải cụ thể
+### Expected Values Must Be Specific
 
-Không chỉ ghi “PASS”. Ghi service, level, timestamp, status code, duration và phần message mong muốn cho từng mẫu.
+Do not just write "PASS." Write expected service, level, timestamp, status code, duration, and message content for each sample.
 
-Nếu request ID là tùy chọn trong một format, ghi rõ khi nào nó được thiếu. Nếu đơn vị thời lượng đổi, đó là thay đổi hợp đồng cần được xử lý, không chỉ thêm một regex nhận số.
+If request ID is optional in a format, specify when it is absent. If duration unit changes, that is a contract change requiring handling, not just adding a regex that accepts numbers.
 
-## 10. Thử trên preview trước, rồi kiểm tra dữ liệu mới
+## 10. Test in Preview First, Then Verify with New Data
 
-### Bước 1: chọn source attribute
+### Step 1: Choose Source Attribute
 
-Grok parser phải đọc đúng thuộc tính chứa text. Thường là message, nhưng một pipeline trước có thể đã đặt nội dung vào trường khác.
+Grok parser must read the right attribute containing text. Usually this is message, though an earlier pipeline may have placed content in another field.
 
-### Bước 2: chạy từng mẫu và so output
+### Step 2: Run Each Sample and Compare Output
 
-Kiểm tra rule nào được chọn, tên trường, kiểu số, thời gian và nội dung cuối. Nếu chỉ nhìn highlight phần khớp, bạn có thể bỏ qua phần capture sai.
+Check which rule was selected, field names, numeric types, timestamp, and final content. If you only look at highlighted matches, you can miss bad captures.
 
-### Bước 3: kiểm tra mẫu không nên khớp
+### Step 3: Check Samples That Should Not Match
 
-Một parser nhận mọi thứ bằng `data` không tự là parser tốt. Các mẫu không hợp lệ cần rơi vào đường đã thiết kế để được phát hiện.
+A parser accepting everything via `data` is not automatically a good parser. Invalid samples should fall into a designed path for detection.
 
-### Bước 4: kiểm tra thứ tự processor
+### Step 4: Check Processor Order
 
-Sau parsing có thể cần date, status hoặc service remapper. Phạm vi pipeline phải dựa trên thông tin có sẵn, chẳng hạn source ổn định, không vô tình đòi một trường chỉ được parser trong chính luồng đó tạo ra.
+After parsing, date, status, or service remappers may be needed. Pipeline scope must rely on already available information, such as a stable source, rather than accidentally requiring a field only created by the parser inside that same stream.
 
-### Bước 5: gửi một ít record lab mới
+### Step 5: Send a Few New Lab Records
 
-Dùng timestamp phù hợp cùng dấu mốc hữu hạn để tìm. Xác nhận đường collector, pipeline thực tế, routing index và query, không chỉ preview.
+Use an appropriate timestamp and bounded marker for searching. Verify the collector path, live pipeline, index routing, and queries—not only preview.
 
-Preview không chứng minh source đã gửi cùng format, pipeline nhận đúng record hoặc index giữ record.
+Preview does not prove the source sends the same format, the pipeline receives the right records, or the index retains them.
 
-## 11. Kiểm tra kiểu số và đơn vị
+## 11. Verify Numeric Types and Units
 
-Một trường `duration_ms="125.5"` dưới dạng chuỗi không giống thuộc tính số 125,5 khi dùng cho phép range hoặc tổng hợp.
+A string field `duration_ms="125.5"` is not the same as numeric attribute 125.5 when used for ranges or aggregations.
 
-Với field đã parse, kiểm tra:
+For parsed fields, verify:
 
-- Kết quả là số hay chuỗi?
-- Giá trị có đổi do dấu thập phân hoặc ký hiệu không?
-- Đơn vị nguồn là ms hay giây?
-- Có những giá trị đặc biệt như `N/A`, rỗng hoặc timeout không?
-- Một giá trị âm có hợp lệ với đại lượng không?
+- Is the output a number or a string?
+- Did the value change due to decimal separators or notation?
+- Is the source unit ms or seconds?
+- Are there special values such as `N/A`, empty, or timeout?
+- Is a negative value valid for this quantity?
 
-Không tự đổi dữ liệu số lỗi thành zero. Làm vậy có thể khiến latency hoặc dung lượng trông tốt hơn thực tế.
+Do not turn bad numeric data into zero. Doing so can make latency or volume look better than reality.
 
-Nếu cần đổi đơn vị bằng filter hoặc processor hỗ trợ, ghi rõ hệ số và thử cả những giá trị dễ kiểm tra. Đổi tên trường sang `_ms` không tự chuyển con số từ giây sang ms.
+If unit conversion is needed via supported filters or processors, specify the multiplier and test easy-to-verify values. Renaming a field to `_ms` does not convert seconds into ms.
 
-## 12. Timestamp, severity và service cần thử sau remapping
+## 12. Timestamp, Severity, and Service Must Be Tested After Remapping
 
-Grok có thể trích được một trường thời gian, nhưng record vẫn chưa chắc dùng nó làm timestamp chuẩn. Tương tự, thuộc tính `log_level` chưa tự là status chuẩn của mọi luồng.
+Grok can extract a time field, yet the record is still not guaranteed to use it as the standard timestamp. Likewise, an attribute `log_level` is not automatically the official status in all streams.
 
-Kiểm tra bằng các kết quả cuối:
+Verify using final outcomes:
 
-- Record nằm trong khoảng sự kiện mong đợi.
-- Status dùng đúng ngữ nghĩa để tìm lỗi.
-- Service khớp danh tính chuẩn.
-- Các trường nguồn được giữ hoặc loại theo thiết kế.
+- Record falls within the expected event range.
+- Status uses the right semantics to search errors.
+- Service matches the canonical identity.
+- Source fields are kept or dropped per design.
 
-Nếu log vừa gửi mang timestamp cũ, nó có thể không nằm trong cửa sổ hiện tại sau date remapping. Khi kiểm tra, không dùng sự vắng mặt trong “gần đây” làm bằng chứng parser không chạy.
+If a newly sent log carries an old timestamp, it may not fall in the current window after date remapping. When testing, do not use absence from "recent" as proof the parser did not run.
 
-Với nhiều remapper hoặc pipeline cùng tác động, xác nhận quy tắc ưu tiên theo processor. Đừng giả định mọi loại đều đơn giản là bước cuối ghi đè bước trước.
+When multiple remappers or pipelines apply, confirm precedence rules per processor. Do not assume every type simply overwrites the previous step.
 
-## 13. Theo dõi chất lượng parser sau triển khai
+## 13. Monitor Parser Quality After Deployment
 
-Một rule có thể đúng hôm nay và sai sau lần đổi logger. Cần quan sát các dấu hiệu:
+A rule that works today can break after a logger change. Watch for signals:
 
-- Tỷ lệ hoặc số record rơi vào fallback.
-- Trường quan trọng bị thiếu.
-- Kiểu số hoặc giá trị bất thường.
-- Service hoặc status bị phân tán theo tên mới.
-- Lưu lượng nguồn thay đổi nhưng số record parse thành công không theo kịp.
+- Rate or count of records falling into fallback.
+- Missing key fields.
+- Unusual numeric types or values.
+- Service or status splitting under new names.
+- Source volume changing while successfully parsed record count does not keep pace.
 
-Ví dụ một truy vấn giúp tìm fallback khi trường đó đã được tạo:
+Example query to find fallback records when that field is created:
 
 ```text
 source:checkout-text @unparsed_message:*
 ```
 
-Cần đối chiếu với tổng record của cùng nguồn và khoảng thời gian để hiểu mức độ. Không coi fallback bằng 0 là tốt nếu nguồn đã ngừng gửi hoàn toàn.
+Compare against total records for the same source and time range to understand severity. Do not treat zero fallbacks as healthy if the source stopped sending completely.
 
-Một mẫu query theo status code số sau khi xác nhận field:
+A sample query on numeric status code after verifying the field:
 
 ```text
 @http.status_code:[500 TO 599]
 ```
 
-Nếu query không trả như mong đợi, kiểm tra field thực tế và kiểu, không chỉ tên trên rule.
+If the query does not return expected results, inspect the actual fields and types, not just names in the rule.
 
-## 14. Bảo trì nhiều phiên bản format
+## 14. Maintain Multiple Format Versions
 
-Khi ứng dụng đổi format, chọn một kế hoạch rõ:
+When an application changes format, follow a clear plan:
 
-1. Định nghĩa format mới và phần thay đổi.
-2. Thu fixture của cả bản cũ cùng bản mới.
-3. Thêm rule có tên phản ánh phạm vi, giữ thứ tự cụ thể hợp lý.
-4. Chạy lại các mẫu phụ thuộc helper.
-5. Triển khai cùng thay đổi pipeline hoặc remapper cần thiết.
-6. Theo dõi nguồn mới, fallback và các query quan trọng.
-7. Chỉ bỏ hỗ trợ format cũ khi đã xác nhận phạm vi còn dùng theo kế hoạch.
+1. Define the new format and what changed.
+2. Gather fixtures for both old and new versions.
+3. Add a rule named to reflect its scope, keeping reasonable specificity order.
+4. Rerun samples dependent on helpers.
+5. Deploy alongside necessary pipeline or remapper changes.
+6. Monitor new sources, fallback rates, and key queries.
+7. Remove support for the old format only after confirming remaining usage per plan.
 
-Không thêm nhiều phần tùy chọn không kiểm soát để một rule chấp nhận mọi phiên bản. Cách đó dễ ghép sai trường và làm lỗi producer bị che.
+Do not pile up uncontrolled optional sections so one rule accepts every version. That approach easily misaligns fields and masks producer errors.
 
-Dữ liệu lịch sử đã được xử lý không tự đổi chỉ vì rule mới. Ghi mốc cấu hình để đọc kết quả trước và sau cùng bối cảnh.
+Already processed historical data does not change automatically just because of a new rule. Record configuration timestamps to interpret before-and-after results in context.
 
-## 15. Những lỗi thiết kế thường gặp
+## 15. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Dùng `data` ở mọi vị trí | Rule quá rộng, capture khó kiểm soát | Dùng matcher cụ thể ở phần có cấu trúc |
-| Copy pattern Grok từ nền tảng khác | Matcher hoặc filter không tương thích | Đối chiếu cú pháp Datadog và thử thực tế |
-| Chỉ thử một dòng thành công | Không biết biến thể hoặc lỗi | Dùng tập mẫu có kết quả mong đợi |
-| Catch-all đặt trước | Rule cụ thể không còn cơ hội theo cơ chế chọn | Đặt fallback cuối và theo dõi riêng |
-| Nhiều rule để cộng thuộc tính | Hiểu sai cơ chế chọn rule | Tách nhiệm vụ qua processor hoặc helper phù hợp |
-| Ép thời lượng lỗi thành 0 | Làm sai phân tích hiệu năng | Giữ trạng thái lỗi parse rõ ràng |
-| Rule nhận offset nhưng không kiểm tra thời gian cuối | Tìm sai cửa sổ | Thử timestamp sau date remapping |
-| Chỉ kiểm preview | Bỏ qua collector, routing và quyền | Dùng probe mới đầu cuối |
+| Using `data` everywhere | Overly broad rule, hard-to-control captures | Use specific matchers on structured portions |
+| Copying Grok patterns from another platform | Incompatible matchers or filters | Cross-check Datadog syntax and test in practice |
+| Testing only one successful line | Unknown variants or failures | Use a sample set with expected outcomes |
+| Placing catch-all first | Specific rules never get a chance per selection mechanism | Place fallback last and monitor separately |
+| Multiple rules to accumulate attributes | Misunderstanding rule selection | Split responsibilities via processors or appropriate helpers |
+| Forcing failed durations to 0 | Distorts performance analysis | Keep parse failure state explicit |
+| Rule accepts offset without checking final time | Searching wrong window | Test timestamp after date remapping |
+| Checking only preview | Misses collector, routing, and permissions | Use new probes end-to-end |
 
-Một rule ngắn nhưng có hợp đồng rõ thường dễ bảo trì hơn một rule dài cố hiểu mọi text. Độ dài không phải tiêu chí duy nhất; khả năng giải thích cùng tập mẫu mới là bằng chứng.
+A short rule with a clear contract is usually easier to maintain than a long rule trying to understand every text. Length is not the sole criterion; explainability alongside a sample set is the proof.
 
-## 16. Quyền, dữ liệu nhạy cảm và downstream
+## 16. Permissions, Sensitive Data, and Downstream Impact
 
-Grok có thể biến một đoạn text khó tìm thành một thuộc tính dễ truy vấn. Điều đó có thể hữu ích cho điều tra và cũng làm dữ liệu nhạy cảm dễ được sử dụng hơn nếu nguồn chứa nó.
+Grok can turn hard-to-search text into easily queryable attributes. That helps investigations and also makes sensitive data easier to consume if the source contains it.
 
-Trước khi extract user reference, URL hoặc payload, xác định mục đích, quyền và chính sách lưu. Không đưa những thuộc tính high cardinality đó thành tag log-based metric một cách tự động.
+Before extracting user references, URLs, or payloads, determine purpose, permissions, and retention policy. Do not automatically turn high-cardinality attributes into log-based metric tags.
 
-Các downstream cần kiểm tra khi đổi parser:
+Downstream assets to check when changing a parser:
 
-- Query theo field hoặc kiểu số.
-- Date, status và service remapper.
-- Routing index cùng exclusion dựa trên thuộc tính.
-- Dashboard, metric từ logs và monitor.
-- Archive hoặc đường dữ liệu khác đã được cấu hình.
+- Queries relying on fields or numeric types.
+- Date, status, and service remappers.
+- Index routing and exclusions based on attributes.
+- Dashboards, log-based metrics, and monitors.
+- Archives or other configured data paths.
 
-Một field đổi tên có thể làm monitor im lặng dù record vẫn tới. Kiểm chứng dựa trên kết quả sử dụng, không chỉ parser báo khớp.
+A renamed field can silence a monitor even though records still arrive. Verify based on consumer outcomes, not merely parser match status.
 
-## 17. Mẫu quản lý một bộ quy tắc
+## 17. Template for Managing a Rule Set
 
 ```text
-Nguồn và pipeline filter:
-Source attribute cần parse:
-Format và phiên bản producer:
+Source and pipeline filter:
+Source attribute to parse:
+Format and producer version:
 
-Tên rule, thứ tự:
-Helper phụ thuộc:
-Trường bắt buộc và tùy chọn:
-Kiểu số, đơn vị, timestamp và múi giờ:
-Escaping và multiline:
-Fallback và cách nhận diện:
+Rule names, order:
+Helper dependencies:
+Required and optional fields:
+Numeric types, units, timestamp, and timezone:
+Escaping and multiline:
+Fallback and how it is detected:
 
-Fixture hợp lệ:
-Fixture không hợp lệ:
-Kết quả field mong đợi:
-Remapper và downstream cần kiểm tra:
+Valid fixtures:
+Invalid fixtures:
+Expected field outputs:
+Remappers and downstream assets to check:
 
-Bằng chứng preview:
-Bằng chứng probe mới:
-Mốc triển khai:
-Người phụ trách và điều kiện cập nhật:
+Preview evidence:
+New probe evidence:
+Deployment timestamp:
+Owner and update conditions:
 ```
 
-Mẫu là ghi chú bảo trì, không phải một cấu hình API. Giữ fixture được phép chia sẻ và không chứa secret thật.
+The template is a maintenance note, not an API configuration. Keep fixtures shareable and free of real secrets.
 
-## 18. Bài tập thực hành tư duy
+## 18. Thought Exercise
 
-Một parser dùng `word` cho service có dấu gạch ngang, `data` cho mọi trường và fallback đầu danh sách. Preview báo mọi mẫu có rule khớp. Sau khi ứng dụng thêm `request_id`, field duration của một phần record chứa cả đoạn text và monitor theo duration không còn đáng tin.
+A parser uses `word` for a hyphenated service, `data` for every field, and puts the fallback at the top of the list. Preview reports every sample has a matching rule. After the application adds `request_id`, the duration field of some records contains a chunk of text, and duration monitors are no longer reliable.
 
-Hãy đề xuất:
+Propose:
 
-1. Hợp đồng format cần được mô tả lại như thế nào?
-2. Matcher nào cần cụ thể hơn và phần nào cần giữ rộng?
-3. Vì sao “có rule khớp” chưa đủ để xác nhận parse thành công?
-4. Thứ tự rule và fallback nên được quản lý ra sao?
-5. Những fixture nào cần thêm cho format cũ, mới và dữ liệu lỗi?
-6. Cần kiểm tra kiểu cùng đơn vị duration ở đâu?
-7. Làm sao xác nhận monitor hoạt động sau khi sửa, ngoài preview?
+1. How should the format contract be re-specified?
+2. Which matchers need to be more specific and which parts should stay broad?
+3. Why is "a rule matched" not enough to confirm successful parsing?
+4. How should rule order and fallback be managed?
+5. What fixtures should be added for old format, new format, and invalid data?
+6. Where must duration type and unit be checked?
+7. How do you confirm the monitor works after fixing, beyond preview?
 
-Bài làm đạt yêu cầu khi giữ ngữ nghĩa trường, phân biệt format hợp lệ với fallback và có bằng chứng đầu cuối.
+An answer meets requirements when it preserves field semantics, distinguishes valid formats from fallback, and provides end-to-end evidence.
 
-## 19. Tự kiểm tra
+## 19. Self-Check
 
-1. Grok phù hợp với loại nguồn nào và khi nào nên giữ JSON có cấu trúc?
-2. Matcher, thuộc tính và filter có vai trò khác nhau ra sao?
-3. Vì sao `word` không phù hợp với mọi service name hoặc route?
-4. Thứ tự rule và fallback ảnh hưởng kết quả như thế nào?
-5. Helper giúp giảm lặp nhưng tạo phụ thuộc bảo trì gì?
-6. Một parser trích timestamp hoặc level chưa tự chứng minh những gì?
-7. Những mẫu nào giúp phát hiện rule quá rộng hoặc quá hẹp?
-8. Vì sao không nên dùng zero để che dữ liệu số không hợp lệ?
-9. Khi format đổi cần kiểm tra những downstream nào?
+1. Which sources suit Grok and when should structured JSON be kept?
+2. How do matchers, attributes, and filters differ in role?
+3. Why is `word` unsuitable for every service name or route?
+4. How do rule order and fallback affect outcomes?
+5. Helpers reduce duplication, but what maintenance dependency do they create?
+6. What does a parser extracting timestamp or level not prove by itself?
+7. Which samples help detect rules that are too broad or too narrow?
+8. Why should zero not be used to mask invalid numeric data?
+9. Which downstream consumers must be checked when a format changes?
 
-Hãy trả lời bằng một dòng log, bộ field mong đợi và một mẫu không nên parse thành công. Cách làm đó giúp quy tắc Grok trở thành hợp đồng dữ liệu có thể kiểm chứng thay vì một regex chỉ khớp được ví dụ ban đầu.
+Answer using a sample log line, expected field set, and a sample that should not parse successfully. Doing so turns Grok rules into a verifiable data contract instead of a regex that only matches the initial example.

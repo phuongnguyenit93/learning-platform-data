@@ -1,57 +1,57 @@
-# Tạo log-based metric, dashboard và monitor từ truy vấn
+# Creating Log-Based Metrics, Dashboards, and Monitors from Queries
 
-Một truy vấn Log Explorer thường bắt đầu từ câu hỏi tức thời: “Dịch vụ đang phát sinh lỗi gì?”. Khi truy vấn đã có ý nghĩa ổn định, ta có thể tái sử dụng nó để theo dõi xu hướng và cảnh báo.
+A Log Explorer query often starts as an ad-hoc question: "What errors is the service generating?" Once a query has a stable meaning, you can reuse it to track trends and alert on issues.
 
-Trong Datadog, ba kết quả có mục đích khác nhau:
+In Datadog, three outputs serve distinct purposes:
 
-- **Log-based metric** biến các log phù hợp khi ingest thành chuỗi số liệu.
-- **Dashboard widget** trình bày một góc nhìn để con người theo dõi và điều tra.
-- **Monitor** đánh giá điều kiện để phát hiện tình trạng cần hành động.
+- **Log-based metric** turns matching logs at ingest into numeric time series.
+- **Dashboard widget** presents a view for humans to monitor and investigate.
+- **Monitor** evaluates a condition to detect situations requiring action.
 
-Bài này hướng dẫn chuyển một truy vấn đã hiểu rõ thành ba thành phần đó. Tình huống thực hành là theo dõi các sự kiện hoàn tất HTTP request của một dịch vụ, đếm phản hồi 5xx và quan sát độ trễ. Mọi cấu hình, ngưỡng và tên metric bên dưới đều là ví dụ cho môi trường lab.
+This lesson walks through turning a well-understood query into those three components. The practice scenario tracks a service's HTTP request completion events, counts 5xx responses, and observes latency. All configurations, thresholds, and metric names below are examples for a lab environment.
 
-## 1. Chọn kết quả cần tạo trước khi bấm Export
+## 1. Choose the output to create before clicking Export
 
-Một truy vấn không tự quyết định nó nên trở thành metric, widget hay monitor.
+A query does not decide for itself whether it should become a metric, widget, or monitor.
 
-| Nhu cầu | Kết quả phù hợp | Câu hỏi cần trả lời |
+| Need | Suitable output | Question to answer |
 |---|---|---|
-| Mở lại bối cảnh điều tra | Saved View | Lọc gì, xem thời gian nào? |
-| Theo dõi một góc nhìn từ log còn truy vấn được | Widget có nguồn Logs | Những log nào tạo ra đồ thị? |
-| Có chuỗi số liệu từ luồng log mới để theo dõi liên tục | Log-based metric | Đếm hay đo gì, giữ những tag nào? |
-| Cảnh báo dựa trên log được index | Log monitor | Có bao nhiêu log hoặc giá trị tổng hợp nào vượt ngưỡng? |
-| Cảnh báo dựa trên chuỗi metric đã sinh | Metric monitor | Phép tính trong cửa sổ đánh giá là gì? |
+| Reopen investigation context | Saved View | What to filter, and which time range? |
+| Monitor a view from queryable logs | Logs-backed widget | Which logs generate the chart? |
+| Continuous numeric series from incoming logs | Log-based metric | What to count or measure, and which tags to keep? |
+| Alert based on indexed logs | Log monitor | How many logs or what aggregated value crosses threshold? |
+| Alert based on generated metric series | Metric monitor | What is the calculation over the evaluation window? |
 
-Log Explorer có thể xuất hoặc lưu góc nhìn thành Saved View, dashboard widget, monitor hoặc metric tùy kiểu tổng hợp hiện tại. Các lựa chọn này là những đích khác nhau, không phải các tên gọi tương đương. [Tài liệu Export Logs](https://docs.datadoghq.com/logs/explorer/export/)
+Log Explorer can export or save a view as a Saved View, dashboard widget, monitor, or metric depending on the active aggregation type. These options are distinct destinations, not interchangeable labels. [Export Logs documentation](https://docs.datadoghq.com/logs/explorer/export/)
 
-Ví dụ, xuất một timeseries của log sang dashboard giúp lưu cách nhìn đó. Nó chưa chứng minh đã có một log-based metric chạy trên luồng ingest. Khi cần metric, phải kiểm tra cấu hình metric và datapoint của chính metric ấy.
+For example, exporting a log timeseries to a dashboard saves that view. It does not prove a log-based metric is running on the ingest stream. When you need a metric, verify the metric configuration and its own datapoints.
 
-## 2. Hiểu hai đường dữ liệu trước khi đối chiếu kết quả
+## 2. Understand both data paths before reconciling results
 
-Log-based metric được tính trên luồng log tại ingest, có thể bao gồm log không được giữ trong index. Trong khi đó, log monitor đánh giá indexed logs và hiện chỉ hỗ trợ Standard Tier, không hỗ trợ Flex Tier. [Tài liệu tạo metric từ log](https://docs.datadoghq.com/logs/log_configuration/logs_to_metrics/), [Tài liệu Log Monitor](https://docs.datadoghq.com/monitors/types/log/)
+Log-based metrics are computed on the log stream at ingest, which can include logs not retained in an index. Meanwhile, log monitors evaluate indexed logs and currently support Standard Tier only, not Flex Tier. [Generate Metrics from Logs documentation](https://docs.datadoghq.com/logs/log_configuration/logs_to_metrics/), [Log Monitor documentation](https://docs.datadoghq.com/monitors/types/log/)
 
-Sơ đồ dưới đây chỉ mô tả quan hệ phân tích, không thể hiện mọi bước của kiến trúc Datadog:
+The diagram below depicts analytical relationships only, not every step of Datadog's architecture:
 
 ```mermaid
 flowchart TD
-    A["Log tới Datadog"] --> B["Luồng log với các trường cần dùng"]
-    B --> C["Bộ lọc tạo metric khi ingest"]
+    A["Log arrives at Datadog"] --> B["Log stream with needed fields"]
+    B --> C["Metric generation filter at ingest"]
     C --> D["Log-based metric"]
-    D --> E["Widget nguồn Metrics"]
+    D --> E["Metrics-backed widget"]
     D --> F["Metric monitor"]
-    B --> G["Chính sách index và retention"]
-    G --> H["Log có thể truy vấn"]
-    H --> I["Widget nguồn Logs"]
-    H --> J["Log monitor với dữ liệu được hỗ trợ"]
+    B --> G["Index and retention policies"]
+    G --> H["Queryable logs"]
+    H --> I["Logs-backed widget"]
+    H --> J["Log monitor on supported data"]
 ```
 
-Một log bị loại bởi exclusion filter có thể vẫn đóng góp vào metric được sinh từ log. Bởi vậy, số đếm metric và số đếm trong index không nhất thiết bằng nhau. [Tài liệu Indexes](https://docs.datadoghq.com/logs/log_configuration/indexes/)
+A log dropped by an exclusion filter can still contribute to a log-based metric. Therefore, metric counts and index counts do not necessarily match. [Indexes documentation](https://docs.datadoghq.com/logs/log_configuration/indexes/)
 
-Cũng cần hiểu ranh giới của lợi ích này: log-based metric không thể khôi phục sự kiện chưa bao giờ đến được luồng ingest phù hợp, chẳng hạn log đã bị ứng dụng bỏ qua hoặc bị loại trước đó trên đường thu thập.
+Also understand the boundary of this benefit: a log-based metric cannot recover events that never reached the appropriate ingest stream, such as logs dropped by the application or earlier in the collection path.
 
-## 3. Xây dựng hợp đồng sự kiện cho ví dụ
+## 3. Build an event contract for the example
 
-Dịch vụ mẫu là `shop-api`, môi trường `lab`. Ứng dụng ghi một sự kiện hoàn tất cho mỗi HTTP request:
+The sample service is `shop-api`, environment `lab`. The application emits one completion event per HTTP request:
 
 ```json
 {
@@ -70,72 +70,72 @@ Dịch vụ mẫu là `shop-api`, môi trường `lab`. Ứng dụng ghi một s
 }
 ```
 
-Trong ví dụ, `env` đã được đưa vào tag có thể tìm bằng `env:lab`; `service` là thuộc tính dịch vụ. Các trường còn lại giữ cấu trúc như trên.
+In this example, `env` is already attached as a tag searchable via `env:lab`; `service` is the service attribute. Remaining fields keep the structure above.
 
-Hợp đồng cần thống nhất:
+Contract agreements:
 
-1. Một request tạo đúng một sự kiện `http_request_completed`.
-2. HTTP status được ghi bằng số.
-3. `duration_ms` là số và mọi nguồn dùng mili giây.
-4. `http.route` là mẫu route ổn định, chẳng hạn `/orders/{order_id}`.
-5. Request ID dùng để điều tra, không dùng làm chiều metric.
-6. Cách xử lý retry được xác định rõ: trong bài, mỗi lần phục vụ HTTP request là một lần đếm.
+1. One request emits strictly one `http_request_completed` event.
+2. HTTP status is recorded as a number.
+3. `duration_ms` is numeric and all sources use milliseconds.
+4. `http.route` is a stable route template, such as `/orders/{order_id}`.
+5. `request_id` is for investigation, not for metric dimensions.
+6. Retry handling is explicit: here, each HTTP request execution is one count.
 
-Nếu một request tạo nhiều log debug và một log hoàn tất, Count của mọi log không phải số request. Điều kiện theo `event.name` giữ cho đơn vị đếm có ý nghĩa.
+If a request emits multiple debug logs and one completion log, Count of all logs is not request count. Filtering on `event.name` keeps the counting unit meaningful.
 
-### Truy vấn nền
+### Base query
 
 ```text
 env:lab service:shop-api @event.name:http_request_completed
 ```
 
-### Truy vấn phản hồi 5xx
+### 5xx response query
 
 ```text
 env:lab service:shop-api @event.name:http_request_completed
 @http.status_code:[500 TO 599]
 ```
 
-Bài dùng “5xx” làm tiêu chí lỗi phía máy chủ. Một hệ thống khác có thể cần theo dõi thêm lỗi nghiệp vụ hoặc lỗi phụ thuộc; khi đó phải thiết kế trường và điều kiện tương ứng, không chỉ thay tên biểu đồ.
+This lesson uses "5xx" as the server-side error criterion. Another system may need to track business or dependency errors too; in that case, design corresponding fields and conditions rather than just renaming a chart.
 
-## 4. Kiểm tra truy vấn có thể dùng tại ingest
+## 4. Verify the query works at ingest
 
-Trước khi tạo metric, đọc một vài log phù hợp và kiểm tra từng trường. Một truy vấn thấy kết quả trong Log Explorer chưa bảo đảm bộ lọc metric sẽ nhận đúng luồng sự kiện mới.
+Before creating a metric, inspect a few matching logs and check each field. A query showing results in Log Explorer does not guarantee a metric filter will match the incoming event stream properly.
 
-Full-text search với cú pháp `*:...` không dùng được trong bộ lọc log-based metric. Tìm theo trường cụ thể giúp diễn đạt điều kiện rõ hơn. [Tài liệu Log Search Syntax](https://docs.datadoghq.com/logs/explorer/search_syntax/#full-text-search)
+Full-text search with `*:` syntax cannot be used in log-based metric filters. Filtering on specific fields expresses conditions more clearly. [Log Search Syntax documentation](https://docs.datadoghq.com/logs/explorer/search_syntax/#full-text-search)
 
-Ví dụ chuyển từ tìm kiếm điều tra sang điều kiện bền vững:
+Examples moving from exploratory search to durable conditions:
 
-| Truy vấn điều tra | Thiết kế nên cân nhắc cho metric |
+| Exploratory query | Design to consider for metrics |
 |---|---|
-| `*:checkout_failed` | Một trường sự kiện đã được chuẩn hóa, ví dụ `@event.name:checkout_failed` |
-| Tìm một request ID cụ thể | Lọc loại sự kiện chung, giữ ID để điều tra log |
-| Chọn riêng một index | Lọc theo thuộc tính hoặc tag của luồng log |
-| Tìm mọi message chứa “error” | Chọn định nghĩa lỗi rõ ràng, như HTTP 5xx |
+| `*:checkout_failed` | A normalized event field, e.g., `@event.name:checkout_failed` |
+| Searching a specific `request_id` | Filter general event type; keep ID for log investigation |
+| Selecting a specific index | Filter by log stream attributes or tags |
+| Searching all messages containing "error" | Pick an explicit error definition, like HTTP 5xx |
 
-Các cách viết này không tự tương đương về tập kết quả. Trước khi chuyển, xác nhận trường mới thực sự tồn tại và mô tả đúng sự kiện cần đo.
+These formulations do not produce equivalent result sets automatically. Before switching, confirm the new field actually exists and describes the event you want to measure.
 
-Theo tài liệu hiện tại, quá trình tạo metric chỉ xét log ingest có timestamp trong 20 phút gần nhất; bộ lọc không nên chứa index. Hãy kiểm tra bằng log mới với timestamp đúng, rồi xác nhận datapoint trong Metrics Explorer. [Tài liệu tạo metric từ log](https://docs.datadoghq.com/logs/log_configuration/logs_to_metrics/#add-a-new-log-based-metric)
+According to current documentation, metric creation only evaluates ingested logs with timestamps within the last 20 minutes; filters should not reference indexes. Test with new logs carrying current timestamps, then verify datapoints in Metrics Explorer. [Generate Metrics from Logs documentation](https://docs.datadoghq.com/logs/log_configuration/logs_to_metrics/#add-a-new-log-based-metric)
 
-Do metric được tạo khi ingest, không coi thao tác tạo mới là một yêu cầu tính lại mọi log lịch sử đang xem. Khi đánh giá biểu đồ trước và sau thời điểm tạo, đánh dấu rõ mốc bắt đầu quan sát của metric.
+Because metrics are generated at ingest, do not treat creating one as a backfill over all historical logs currently visible. When reviewing charts before and after creation time, mark clearly when metric observation began.
 
-## 5. Thiết kế bộ metric tối thiểu
+## 5. Design a minimal metric set
 
-Bộ metric thực hành gồm:
+The practice metric set includes:
 
-| Metric mẫu | Bộ lọc | Kiểu dữ liệu | Mục đích |
+| Sample metric | Filter | Data type | Purpose |
 |---|---|---|---|
-| `lab.shop.http.completed` | Truy vấn nền | Count | Đếm sự kiện hoàn tất |
-| `lab.shop.http.server_error` | Truy vấn 5xx | Count | Đếm sự kiện hoàn tất có 5xx |
-| `lab.shop.http.duration_ms` | Truy vấn nền | Distribution trên `duration_ms` | Phân tích độ trễ |
+| `lab.shop.http.completed` | Base query | Count | Count completion events |
+| `lab.shop.http.server_error` | 5xx query | Count | Count 5xx completion events |
+| `lab.shop.http.duration_ms` | Base query | Distribution on `duration_ms` | Latency analysis |
 
-API tạo log-based metric phân biệt hai kiểu `count` và `distribution`; distribution chỉ định đường dẫn đến giá trị số cần đo. [Tài liệu API Create a log-based metric](https://docs.datadoghq.com/api/latest/logs-metrics/create-a-log-based-metric/)
+The log-based metric creation API distinguishes two types: `count` and `distribution`; distribution specifies the path to the numeric value to measure. [Create a log-based metric API documentation](https://docs.datadoghq.com/api/latest/logs-metrics/create-a-log-based-metric/)
 
-Tên ở đây do người học lựa chọn cho lab, không phải metric mặc định Datadog tự cung cấp. Khi triển khai thật, dùng quy ước tên của tổ chức và ghi mô tả về đơn vị, loại sự kiện, phạm vi.
+Names here are chosen by the learner for lab use, not default built-in Datadog metrics. In real deployments, follow organizational naming conventions and document unit, event type, and scope.
 
-### Chọn tag theo câu hỏi vận hành
+### Choose tags based on operational questions
 
-Giữ ba chiều ban đầu:
+Start with three dimensions:
 
 ```text
 env
@@ -143,235 +143,235 @@ service
 http.route
 ```
 
-Những câu hỏi có thể trả lời:
+Questions this answers:
 
-- Môi trường nào đang gặp vấn đề?
-- Dịch vụ nào chịu ảnh hưởng?
-- Route nào có thay đổi rõ nhất?
+- Which environment has an issue?
+- Which service is affected?
+- Which route changed most noticeably?
 
-Không thêm `request_id`, `session_id`, timestamp hoặc đường dẫn chứa ID chỉ vì chúng đã có trong log.
+Do not add `request_id`, `session_id`, per-event timestamps, or ID-bearing URLs just because they exist in the log.
 
-Metric sinh từ log không tự nhận toàn bộ tag của log; cần thêm các chiều cần giữ trong cấu hình group by. Với cách đặt mặc định, tên tag metric lấy từ tên trường hoặc tag gốc, bỏ tiền tố `@` của thuộc tính. [Tài liệu tạo metric từ log](https://docs.datadoghq.com/logs/log_configuration/logs_to_metrics/#add-a-new-log-based-metric)
+Metrics generated from logs do not automatically inherit all log tags; dimensions to retain must be added in the `group by` configuration. By default, metric tag names come from the original field or tag name, stripping the `@` attribute prefix. [Generate Metrics from Logs documentation](https://docs.datadoghq.com/logs/log_configuration/logs_to_metrics/#add-a-new-log-based-metric)
 
-Ví dụ:
+Example:
 
-| Chiều chọn từ log | Tag metric dự kiến |
+| Dimension selected from log | Expected metric tag |
 |---|---|
 | `env` | `env` |
 | `service` | `service` |
 | `@http.route` | `http.route` |
 
-Sau khi có dữ liệu, kiểm tra tag thực tế trong Metrics Explorer. Không thêm một bộ lọc metric theo tag chưa được sinh rồi kết luận metric không hoạt động.
+Once data arrives, verify actual tags in Metrics Explorer. Do not filter a metric by a tag that was never generated and conclude the metric is broken.
 
-## 6. Tạo metric Count đầu tiên
+## 6. Create the first Count metric
 
-Có thể bắt đầu ở trang Generate Metrics hoặc từ lựa chọn tạo metric trong Export của Log Explorer. [Tài liệu tạo metric từ log](https://docs.datadoghq.com/logs/log_configuration/logs_to_metrics/#generate-a-log-based-metric)
+You can start from the Generate Metrics page or from the metric export option in Log Explorer. [Generate Metrics from Logs documentation](https://docs.datadoghq.com/logs/log_configuration/logs_to_metrics/#generate-a-log-based-metric)
 
-Một quy trình thực hành:
+Practice workflow:
 
-1. Mở truy vấn nền và kiểm tra vài bản ghi.
-2. Chọn tạo metric mới.
-3. Đặt bộ lọc là truy vấn nền, không mang điều kiện index sang.
-4. Chọn đếm tất cả log phù hợp, thay vì chọn một thuộc tính để đo.
-5. Đặt tên `lab.shop.http.completed`.
-6. Chọn các chiều `env`, `service`, `@http.route`.
-7. Kiểm tra lại phạm vi lab và lưu cấu hình.
-8. Cho ứng dụng thử nghiệm tạo một số sự kiện mới.
-9. Mở Metrics Explorer và tìm metric vừa tạo.
+1. Open the base query and inspect a few records.
+2. Choose to create a new metric.
+3. Set the filter to the base query, without carrying over any index condition.
+4. Select counting all matching logs rather than measuring an attribute.
+5. Name it `lab.shop.http.completed`.
+6. Select dimensions `env`, `service`, `@http.route`.
+7. Double-check lab scope and save the configuration.
+8. Have the test application generate several new events.
+9. Open Metrics Explorer and search for the new metric.
 
-Nếu công cụ hoặc tài khoản không cho phép lưu, kiểm tra quyền tương ứng. API tạo metric yêu cầu quyền `logs_generate_metrics`; không nên xử lý thiếu quyền bằng cách chuyển cấu hình sang tài khoản khác mà chưa rõ phạm vi quản lý. [Tài liệu API Create a log-based metric](https://docs.datadoghq.com/api/latest/logs-metrics/create-a-log-based-metric/)
+If the tool or account blocks saving, check the required permission. The metric creation API requires `logs_generate_metrics`; do not work around missing permissions by moving configs to another account without clear governance. [Create a log-based metric API documentation](https://docs.datadoghq.com/api/latest/logs-metrics/create-a-log-based-metric/)
 
-Sau khi có datapoint, lần lượt kiểm tra:
+Once datapoints appear, verify step by step:
 
-- Metric có đúng loại dữ liệu mong đợi không?
-- Có tag `env:lab` và `service:shop-api` không?
-- Route có giữ dạng ổn định không?
-- Mốc thời gian có gần lúc phát sinh thử nghiệm không?
-- Phép hiển thị đang là số đếm hay tốc độ?
+- Does the metric have the expected data type?
+- Are `env:lab` and `service:shop-api` tags present?
+- Does `http.route` keep a stable format?
+- Do timestamps match when tests ran?
+- Is the display showing counts or rates?
 
-Một truy vấn metric minh họa:
+Illustrative metric query:
 
 ```text
 sum:lab.shop.http.completed{env:lab,service:shop-api}.as_count()
 ```
 
-Để chia theo route:
+To break down by route:
 
 ```text
 sum:lab.shop.http.completed{env:lab,service:shop-api} by {http.route}.as_count()
 ```
 
-Đây là cú pháp truy vấn Metrics, khác truy vấn Log Explorer. Không đặt `@http.status_code:[500 TO 599]` vào phần tag filter của metric rồi mong hệ thống tự tìm lại log.
+This is Metrics query syntax, distinct from Log Explorer queries. Do not put `@http.status_code:[500 TO 599]` into a metric's tag filter expecting it to re-query logs.
 
-## 7. Tạo metric 5xx và metric độ trễ
+## 7. Create the 5xx metric and latency metric
 
-### Count của phản hồi 5xx
+### Count of 5xx responses
 
-Tạo `lab.shop.http.server_error` giống metric Count đầu tiên, nhưng thêm điều kiện HTTP 5xx vào bộ lọc.
+Create `lab.shop.http.server_error` like the first Count metric, adding the HTTP 5xx condition to the filter.
 
-Giữ cùng bộ tag để dễ đối chiếu:
+Keep the same tag set for easy alignment:
 
 ```text
 env, service, http.route
 ```
 
-Tử số và mẫu số của tỷ lệ sau này phải cùng định nghĩa sự kiện, cùng nhóm và cùng phạm vi. Không dùng một metric đếm mọi request của nhiều dịch vụ làm mẫu số cho một metric chỉ đếm lỗi của một route, trừ khi đó đúng là câu hỏi muốn đo.
+Numerator and denominator of a future rate must share event definition, grouping, and scope. Do not use a metric counting all requests across multiple services as the denominator for an error metric covering only one route, unless that is literally the question you want to measure.
 
-### Distribution của duration
+### Distribution of duration
 
-Với `lab.shop.http.duration_ms`:
+For `lab.shop.http.duration_ms`:
 
 ```text
-Filter: truy vấn nền
+Filter: base query
 Value: @duration_ms
 Type: Distribution
 Group by: env, service, @http.route
-Unit thực tế của giá trị: millisecond
+Actual value unit: millisecond
 ```
 
-Distribution hỗ trợ thống kê phân bố và percentile khi được bật, giúp quan sát đuôi độ trễ thay vì chỉ xem average. [Tài liệu Distributions](https://docs.datadoghq.com/metrics/distributions/)
+Distributions support distributional statistics and percentiles when enabled, exposing latency tails instead of averages alone. [Distributions documentation](https://docs.datadoghq.com/metrics/distributions/)
 
-Ví dụ truy vấn p95, sau khi khả năng percentile đã được cấu hình:
+Example p95 query once percentile computation is enabled:
 
 ```text
 p95:lab.shop.http.duration_ms{env:lab,service:shop-api} by {http.route}
 ```
 
-Đối chiếu đơn vị trước khi đặt ngưỡng. Nếu giá trị gửi vào là 840 ms nhưng biểu đồ hoặc monitor được hiểu như 840 giây, hệ thống có thể hiển thị và cảnh báo sai dù số liệu gốc chưa đổi.
+Verify units before setting thresholds. If incoming values are 840 ms yet a chart or monitor interprets them as 840 seconds, display and alerting will be wrong even though raw values did not change.
 
-Không cần bật mọi percentile ngay khi tạo. Bắt đầu từ câu hỏi cần trả lời, chẳng hạn p95 có giúp phát hiện đuôi độ trễ mà average đang che khuất hay không.
+You do not need to enable every percentile at creation. Start from the question to answer—for instance, whether p95 catches a latency tail hidden by the average.
 
-## 8. Tạo dashboard theo hai nguồn dữ liệu
+## 8. Build a dashboard using both data sources
 
-### Widget trực tiếp từ log
+### Direct logs-backed widget
 
-Từ góc nhìn Log Explorer đã kiểm tra, dùng Export để thêm widget vào dashboard phù hợp. Mở lại widget sau khi lưu để xác nhận nguồn dữ liệu vẫn là Logs và các điều kiện đã được giữ đúng. [Tài liệu Export Logs](https://docs.datadoghq.com/logs/explorer/export/)
+From a verified Log Explorer view, use Export to add a widget to an appropriate dashboard. Reopen the widget after saving to confirm its data source remains Logs and conditions were preserved. [Export Logs documentation](https://docs.datadoghq.com/logs/explorer/export/)
 
-Widget này hữu ích cho việc xem nhóm log cần điều tra. Nó tiếp tục phụ thuộc phạm vi log có thể truy vấn, retention và cách chọn dữ liệu.
+This widget helps inspect log groups during investigation. It remains subject to queryable log scope, retention, and data selection.
 
-Đặt tên rõ:
+Name clearly:
 
-> “5xx của shop-api — log hoàn tất được index, theo route”.
+> "shop-api 5xx — indexed completion logs, by route".
 
-### Widget từ log-based metric
+### Log-based metric widget
 
-Trong dashboard, tạo widget nguồn Metrics và chọn metric đã sinh. Trình chỉnh sửa cho phép chọn metric, filter, phép tổng hợp và hình thức hiển thị. [Tài liệu Dashboard Querying](https://docs.datadoghq.com/dashboards/querying/)
+In the dashboard, create a Metrics-backed widget and select the generated metric. The editor lets you pick metric, filter, aggregation, and visualization type. [Dashboard Querying documentation](https://docs.datadoghq.com/dashboards/querying/)
 
-Một dashboard lab nhỏ có thể gồm:
+A small lab dashboard could include:
 
-| Widget | Nguồn | Nội dung |
+| Widget | Source | Content |
 |---|---|---|
-| Số hoàn tất theo route | Metrics | `lab.shop.http.completed` |
-| Số 5xx theo route | Metrics | `lab.shop.http.server_error` |
-| Tỷ lệ 5xx | Metrics | Công thức từ hai Count cùng phạm vi |
+| Completions by route | Metrics | `lab.shop.http.completed` |
+| 5xx by route | Metrics | `lab.shop.http.server_error` |
+| 5xx rate | Metrics | Formula from the two scoped Counts |
 | p95 duration | Metrics | `lab.shop.http.duration_ms` |
-| Log 5xx để đọc chi tiết | Logs | Truy vấn 5xx |
+| 5xx logs for detail reading | Logs | 5xx query |
 
-Cách bố trí này kết nối xu hướng với bằng chứng: metric giúp nhận ra thời điểm và nhóm bất thường, danh sách log giúp đọc nguyên nhân cụ thể trong phần dữ liệu còn được giữ.
+This layout links trends to evidence: metrics pinpoint anomalous times and groups, while the log list shows concrete causes within retained data.
 
-### Thiết kế tỷ lệ 5xx
+### Designing the 5xx rate
 
-Trong trình soạn thảo widget:
+In the widget editor:
 
 ```text
-a = Count của lab.shop.http.server_error
-b = Count của lab.shop.http.completed
+a = Count of lab.shop.http.server_error
+b = Count of lab.shop.http.completed
 
 Formula = 100 * a / b
 ```
 
-Cả hai truy vấn cần cùng filter và cùng cách chia nhóm. Nếu đang xem từng route, hai bên đều phải giữ chiều route tương ứng.
+Both queries must share the same filter and grouping. If viewing by route, both sides must keep the corresponding `http.route` dimension.
 
-Cần đọc rõ ý nghĩa theo thời gian. Một đường tỷ lệ của từng bucket khác với một con số tỷ lệ của toàn cửa sổ. Để tính tỷ lệ toàn cửa sổ theo số sự kiện:
-
-```text
-100 × tổng số 5xx trong cửa sổ
-    / tổng số hoàn tất trong cửa sổ
-```
-
-Không lấy trung bình đơn giản các tỷ lệ khi số request trong từng bucket khác nhau.
-
-Ví dụ:
+Read time semantics clearly. A rate line across per-bucket intervals differs from a single window-wide rate figure. To compute window-wide rate by event count:
 
 ```text
-Phút A: 1 lỗi / 2 request = 50%
-Phút B: 9 lỗi / 98 request ≈ 9,18%
-
-Trung bình hai tỷ lệ ≈ 29,59%
-Tỷ lệ toàn hai phút = 10 / 100 = 10%
+100 × total 5xx in window
+    / total completions in window
 ```
 
-Một dashboard đúng cần giúp người xem phân biệt hai phép tính này bằng nhãn và cấu hình, không chỉ bằng màu sắc.
+Do not take a simple average of per-bucket rates when request counts differ across buckets.
 
-## 9. Tạo log monitor trực tiếp từ truy vấn
+Example:
 
-Log monitor phù hợp khi điều kiện cảnh báo dựa trên tập log được index và được monitor hỗ trợ.
+```text
+Minute A: 1 error / 2 requests = 50%
+Minute B: 9 errors / 98 requests ≈ 9.18%
 
-Ví dụ:
+Average of two rates ≈ 29.59%
+Rate across full two minutes = 10 / 100 = 10%
+```
 
-> Cảnh báo khi có hơn 20 sự kiện hoàn tất HTTP 5xx của shop-api trong 5 phút.
+A proper dashboard helps viewers tell these two calculations apart via labels and configuration, not just color.
 
-Thiết kế ban đầu:
+## 9. Create a log monitor directly from a query
+
+A log monitor fits when alert conditions rely on indexed logs supported by monitors.
+
+Example:
+
+> Alert when there are more than 20 `shop-api` HTTP 5xx completion events in 5 minutes.
+
+Initial design:
 
 ```text
 Monitor type: Logs
-Query: truy vấn 5xx của lab
+Query: lab 5xx query
 Compute: Count
-Evaluation window: 5 phút
+Evaluation window: 5 minutes
 Critical: above 20
-Grouping: chưa chia nhóm
+Grouping: ungrouped
 ```
 
-Có thể bắt đầu từ Export của Log Explorer hoặc mục tạo Logs monitor. Sau khi mở trình tạo monitor, kiểm tra lại query, phép tính và nguồn dữ liệu thay vì chỉ dựa vào hình xem trước.
+You can start from Log Explorer Export or the Logs monitor creation flow. Once in the monitor editor, double-check query, compute, and data source instead of trusting the preview thumbnail alone.
 
-Ví dụ năm phút có số lỗi:
+Example five minutes with error counts:
 
 ```text
 2, 3, 2, 4, 14
 ```
 
-Tổng là 25. Điều kiện “hơn 20 trong 5 phút” cần đánh giá tổng số sự kiện phù hợp trong cửa sổ đó, không phải kiểm tra mỗi phút riêng có hơn 20 hay không.
+The sum is 25. The condition "above 20 in 5 minutes" evaluates total matching events in that window, not whether any single minute exceeded 20.
 
-Ngưỡng 20 chỉ dùng cho bài tập. Khi áp dụng thật, cân nhắc mức ảnh hưởng, lưu lượng, khả năng phản ứng của đội trực và mức biến động bình thường.
+Threshold `20` is for the exercise only. In production, weigh impact, traffic, on-call capacity, and normal variance.
 
-### Simple alert hay multi alert?
+### Simple alert vs. multi alert?
 
-- Simple alert phù hợp khi cần một trạng thái cho tổng thể phạm vi.
-- Multi alert phù hợp khi mỗi nhóm, chẳng hạn từng route, cần trạng thái riêng.
+- Simple alert suits needing one status for the entire scope.
+- Multi alert suits needing separate status per group, such as each route.
 
-Nhóm cảnh báo càng chi tiết càng cần quản lý số nhóm và người nhận. Đừng chia theo request ID để nhận một cảnh báo cho từng sự kiện.
+The finer the alert grouping, the more carefully you must manage group count and recipients. Never group by `request_id` to receive an alert per event.
 
-Log monitor có giới hạn các nhóm được xét; các giá trị đứng đầu được chọn theo chiều chia nhóm. Vì vậy, không coi monitor nhiều chiều như phép kiểm tra không giới hạn cho mọi tổ hợp có thể xuất hiện. [Tài liệu Log Monitor](https://docs.datadoghq.com/monitors/types/log/)
+Log monitors cap how many groups are evaluated; top values are selected per the group-by dimension. Therefore, do not treat a multi-dimensional monitor as an unbounded check over every possible combination. [Log Monitor documentation](https://docs.datadoghq.com/monitors/types/log/)
 
-### Không có log cần được cấu hình rõ
+### Missing logs must be configured explicitly
 
-Với Count, thiếu dữ liệu có thể được đánh giá như 0 theo hành vi mặc định của log monitor. Có tùy chọn thay đổi sang hiển thị NO DATA và thông báo. [Tài liệu Log Monitor](https://docs.datadoghq.com/monitors/types/log/#no-data-and-below-alerts)
+With Count, missing data may evaluate as 0 under default log monitor behavior. An option exists to switch to `NO DATA` display and alerting. [Log Monitor documentation](https://docs.datadoghq.com/monitors/types/log/#no-data-and-below-alerts)
 
-“Không thấy log lỗi” có thể là ứng dụng khỏe, cũng có thể là nguồn log đã ngừng gửi. Một monitor đếm lỗi đơn thuần không tự phân biệt được hai tình huống này.
+"Zero error logs seen" could mean the application is healthy, or that the log source stopped sending. A plain error-counting monitor cannot tell those two apart by itself.
 
-Nếu cần giám sát hoạt động thu thập, thiết kế tín hiệu riêng cho sự có mặt của dữ liệu hoặc tình trạng dịch vụ. Với hệ thống ít lưu lượng, xác định rõ lúc nào việc không có request là bình thường trước khi dùng điều kiện “dưới 1”.
+If you need to monitor collection activity, design a dedicated signal for data presence or service health. For low-traffic systems, define clearly when zero requests is normal before using a "below 1" condition.
 
-## 10. Tạo metric monitor trên metric đã sinh
+## 10. Create a metric monitor on the generated metric
 
-Metric monitor dùng chuỗi metric làm đầu vào. Một ví dụ đếm 5xx:
+A metric monitor uses metric series as input. Example 5xx count:
 
 ```text
 sum(last_5m):sum:lab.shop.http.server_error{env:lab,service:shop-api}.as_count() > 20
 ```
 
-Ý nghĩa mong muốn:
+Intended meaning:
 
-- Lấy metric 5xx của lab và shop-api.
-- Cộng qua các chuỗi phù hợp.
-- Diễn giải dưới dạng số đếm.
-- Cộng trong cửa sổ 5 phút.
-- So sánh với 20.
+- Take the 5xx metric for `lab` and `shop-api`.
+- Sum across matching series.
+- Interpret as counts.
+- Sum over a 5-minute window.
+- Compare against 20.
 
-Trong giao diện tạo Metric monitor, chọn phép tính và điều kiện tương ứng rồi kiểm tra truy vấn hệ thống tạo ra. Metric monitor cho phép đánh giá ngưỡng trong một khoảng thời gian với phép tổng hợp phù hợp. [Tài liệu Metric Monitor](https://docs.datadoghq.com/monitors/types/metric/)
+In the Metric monitor creation UI, choose the corresponding calculation and condition, then verify the generated query. Metric monitors evaluate thresholds over a window using the selected aggregation. [Metric Monitor documentation](https://docs.datadoghq.com/monitors/types/metric/)
 
-### Tỷ lệ trên cả cửa sổ
+### Window-wide ratio
 
-Để phát hiện tỷ lệ 5xx trên 5%, thiết kế công thức từ hai Count. Dạng minh họa:
+To detect a 5xx rate above 5%, build a formula from two Counts. Illustrative form:
 
 ```text
 sum(last_5m):
@@ -381,219 +381,219 @@ sum(last_5m):
 > 0.05
 ```
 
-Các dòng xuống hàng nhằm trình bày. Khi nhập, dùng định dạng mà trình soạn thảo hỗ trợ.
+Line breaks are for readability. When entering it, use the format supported by the editor.
 
-Trong monitor có phép chia và `.as_count()`, thứ tự đánh giá có thể tổng hợp theo thời gian trước khi thực hiện phép chia. Đây là điểm quan trọng khi mục tiêu là tỷ lệ giữa tổng số lỗi và tổng số request trong cửa sổ. [Hướng dẫn as_count trong monitor](https://docs.datadoghq.com/monitors/guide/as-count-in-monitor-evaluations/)
+In monitors with division and `.as_count()`, evaluation order can aggregate over time before performing division. This is important when targeting the ratio of total errors to total requests in the window. [as_count in monitor evaluations guide](https://docs.datadoghq.com/monitors/guide/as-count-in-monitor-evaluations/)
 
-Ngưỡng `0.05` là tỷ lệ 5%. Nếu nhân công thức với 100 thì ngưỡng tương ứng là 5. Không dùng công thức trả phần trăm với ngưỡng dành cho tỷ lệ thập phân.
+Threshold `0.05` represents a 5% ratio. If you multiply the formula by 100, the corresponding threshold is `5`. Do not pair a percentage-returning formula with a decimal-ratio threshold.
 
-Tử số bằng 0, tử số không có datapoint và mẫu số bằng 0 là các tình huống khác nhau. Hãy kiểm tra hành vi dữ liệu thưa thực tế; không mặc định rằng metric Count sẽ luôn tự tạo một datapoint 0 cho mọi nhóm.
+A numerator of 0, a numerator with no datapoints, and a denominator of 0 are different cases. Verify actual sparse-data behavior; do not assume a Count metric automatically generates a `0` datapoint for every group.
 
-### Tránh cảnh báo tỷ lệ từ mẫu quá nhỏ
+### Avoid ratio alerts from tiny samples
 
-Một lỗi trên một request là 100%, nhưng cách phản ứng có thể khác 1000 lỗi trên 1000 request.
+One error out of one request is 100%, yet the response needed differs from 1000 errors out of 1000 requests.
 
-Cần thiết kế điều kiện lưu lượng tối thiểu hoặc một monitor bổ sung khi phù hợp. Mô tả rõ chính sách, ví dụ:
+Design a minimum-traffic condition or complementary monitor when appropriate. State the policy clearly, for example:
 
 ```text
-Tỷ lệ 5xx cao hơn 5%
-và có đủ số request trong cửa sổ để đánh giá
+5xx rate exceeds 5%
+and sufficient requests exist in the window for evaluation
 ```
 
-Đây là yêu cầu thiết kế, không phải lời khẳng định mọi trình soạn thảo monitor tự thêm điều kiện đó. Chọn cách hiện thực phù hợp với khả năng monitor của tài khoản và kiểm tra kết quả đánh giá trước khi vận hành.
+This is a design requirement, not a claim that every monitor editor adds it automatically. Choose an implementation supported by your account's monitors and verify evaluation results before operating.
 
-## 11. Kiểm chứng từ sự kiện thử đến trạng thái monitor
+## 11. Verify from test events to monitor state
 
-Dùng một tập thử nhỏ và có thể đếm được. Giả sử sau khi metric đã bắt đầu hoạt động, ứng dụng lab tạo trong năm phút:
+Use a small, countable test batch. Suppose after the metric becomes active, the lab app generates over five minutes:
 
-| Phút | Hoàn tất | 5xx |
+| Minute | Completions | 5xx |
 |---|---:|---:|
 | 1 | 100 | 2 |
 | 2 | 100 | 3 |
 | 3 | 100 | 2 |
 | 4 | 100 | 4 |
 | 5 | 100 | 14 |
-| Tổng | 500 | 25 |
+| Total | 500 | 25 |
 
-Giả định mọi sự kiện cần đo đều tới Datadog và phù hợp bộ lọc.
+Assume all measured events reach Datadog and match filters.
 
-Kết quả mong muốn theo logic bài tập:
+Expected results per exercise logic:
 
 ```text
-Tổng hoàn tất: 500
-Tổng 5xx: 25
-Tỷ lệ toàn cửa sổ: 25 / 500 = 5%
+Total completions: 500
+Total 5xx: 25
+Window-wide rate: 25 / 500 = 5%
 
-Count monitor: >20 → vượt ngưỡng
-Ratio monitor: >5% → bằng ngưỡng, chưa vượt
-Ratio monitor: >=5% → đạt điều kiện
+Count monitor: >20 → threshold breached
+Ratio monitor: >5% → at threshold, not breached
+Ratio monitor: >=5% → condition met
 ```
 
-Sự khác biệt giữa `>` và `>=` có thể thay đổi trạng thái ngay cả khi phép tính đúng.
+The difference between `>` and `>=` can flip alert state even when the math is identical.
 
-Các bước xác nhận:
+Verification steps:
 
-1. Kiểm tra thời điểm phát sinh và ingest của log thử.
-2. Xem datapoint metric từ sau khi cấu hình được lưu.
-3. Dùng cùng phạm vi và cửa sổ để đối chiếu số đếm.
-4. Kiểm tra tag của từng nhóm.
-5. Quan sát phần dữ liệu nguồn và phần giá trị đã đánh giá của monitor.
-6. Xác nhận trạng thái khi vượt ngưỡng, hồi phục và khi không còn dữ liệu.
-7. Thực hiện thông báo thử vào đích thử nghiệm phù hợp với quy trình của tổ chức.
+1. Check emission and ingestion times of test logs.
+2. Inspect metric datapoints after saving the configuration.
+3. Use matching scope and window to reconcile counts.
+4. Inspect tags of each group.
+5. Inspect both source data and Evaluated Data in the monitor.
+6. Confirm states on breach, recovery, and missing data.
+7. Test notifications to a safe test destination per organizational workflow.
 
-Monitor preview có thể hiển thị cả dữ liệu nguồn và dữ liệu đã được đánh giá theo cấu hình. Dùng nó để phát hiện sai điều kiện trước khi lưu hoặc thay đổi vận hành. [Tài liệu Configure Monitors](https://docs.datadoghq.com/monitors/configuration/#preview-graphs)
+Monitor preview can show both raw source data and evaluated data per configuration. Use it to catch bad conditions before saving or changing operations. [Configure Monitors documentation](https://docs.datadoghq.com/monitors/configuration/#preview-graphs)
 
-Không coi đồ thị có đường đi lên là đủ. Cần kiểm tra con số mà monitor thực sự đem so sánh với ngưỡng và thời điểm nó làm việc đó.
+Do not treat an upward-sloping line on a chart as sufficient. Check the exact value the monitor compares against the threshold and when it evaluates.
 
-### Vì sao số đếm log có thể nhỏ hơn metric?
+### Why can log count be smaller than metric count?
 
-Giả sử index giữ toàn bộ 25 lỗi nhưng chỉ giữ 95 trong 475 sự kiện thành công:
+Suppose the index keeps all 25 errors but retains only 95 of 475 success events:
 
 ```text
 Indexed logs: 25 + 95 = 120
-Log-based completed metric: 500 sự kiện
-Log-based error metric: 25 sự kiện
+Log-based completed metric: 500 events
+Log-based error metric: 25 events
 ```
 
-Tỷ lệ trong tập log được index là:
+Rate in the indexed log set:
 
 ```text
-25 / 120 ≈ 20,83%
+25 / 120 ≈ 20.83%
 ```
 
-Tỷ lệ từ hai metric của toàn luồng quan sát là:
+Rate from the two ingest-stream metrics:
 
 ```text
 25 / 500 = 5%
 ```
 
-Hai kết quả khác nhau do tập đầu vào. Một dashboard đặt chúng cạnh nhau phải ghi rõ ý nghĩa. Việc log-based metric dùng luồng ingest giúp tránh sai lệch do exclusion tại index, nhưng vẫn cần xác nhận độ đầy đủ của chính luồng đó.
+The two results differ because of input sets. A dashboard placing them side by side must document their meanings. Generating log-based metrics at ingest avoids index-exclusion bias, yet you still must verify completeness of that ingest stream itself.
 
-## 12. Viết thông báo để người trực có thể hành động
+## 12. Write notifications so on-call responders can act
 
-Một monitor có ngưỡng đúng nhưng thiếu ngữ cảnh vẫn làm chậm xử lý.
+A monitor with the right threshold but missing context still slows response.
 
-Mẫu nội dung thông báo cho lab:
+Lab notification template:
 
 ```text
-Tiêu đề:
-Shop API có nhiều phản hồi HTTP 5xx
+Title:
+Shop API experiencing elevated HTTP 5xx responses
 
-Phạm vi:
-Môi trường lab, dịch vụ shop-api
+Scope:
+Lab environment, shop-api service
 
-Điều kiện:
-Hơn 20 sự kiện http_request_completed có HTTP 5xx trong 5 phút
+Condition:
+More than 20 http_request_completed events with HTTP 5xx in 5 minutes
 
-Cần kiểm tra:
-1. Mở dashboard của dịch vụ và xác định route tăng mạnh.
-2. Mở truy vấn 5xx trong cùng cửa sổ thời gian.
-3. Đọc nhóm lỗi nổi bật và đối chiếu trace nếu có.
-4. Kiểm tra sự kiện triển khai hoặc thay đổi cấu hình liên quan.
+Checks to perform:
+1. Open the service dashboard and identify the spiking route.
+2. Open the 5xx query in the same time window.
+3. Read prominent error groups and check traces if available.
+4. Check related deployment or configuration change events.
 
-Giới hạn:
-Monitor này đo số sự kiện theo định nghĩa đã ghi,
-không tự xác nhận nguyên nhân gốc hoặc tính đầy đủ của mọi request.
+Limitations:
+This monitor measures event count per the documented definition;
+it does not confirm root cause or completeness of all requests.
 ```
 
-Khi triển khai thật, thay phạm vi lab, thêm liên kết dashboard, truy vấn điều tra, runbook và người sở hữu phù hợp. Ghi rõ người trực cần xác nhận gì trước khi chọn hành động khắc phục.
+In real deployments, replace lab scope, add dashboard links, investigation queries, runbook, and owner. Specify what on-call responders must verify before taking remediation actions.
 
-Các biến, điều kiện theo trạng thái và tuyến thông báo phải được kiểm tra trong giao diện monitor. Không sao chép một mẫu có tên nhóm hoặc biến chưa tồn tại rồi giả định thông báo sẽ có đủ thông tin.
+Template variables, conditional blocks by state, and notification routes must be verified inside the monitor UI. Do not copy a template referencing nonexistent group names or variables and assume alerts will carry full context.
 
-Nếu cần nhắc lại cảnh báo, đặt tần suất gắn với nhu cầu vận hành. Một monitor chưa có người chịu trách nhiệm hoặc chưa có bước xử lý cụ thể thường chưa đủ sẵn sàng để đánh thức người trực.
+If setting re-notifications, align cadence with operational needs. A monitor lacking an owner or concrete response steps is usually not ready to page on-call.
 
-## 13. Kiểm soát tag và chi phí trước khi mở rộng
+## 13. Control tags and cost before scaling
 
-Log-based metrics được tính là custom metrics. Chính sách tính phí cụ thể phụ thuộc hợp đồng và mô hình pricing của tổ chức; không thể suy ra hóa đơn chỉ từ số tên metric. [Tài liệu tạo metric từ log](https://docs.datadoghq.com/logs/log_configuration/logs_to_metrics/), [Tài liệu Custom Metrics Billing](https://docs.datadoghq.com/account_management/billing/custom_metrics/)
+Log-based metrics count as custom metrics. Exact billing depends on your organization's contract and pricing model; invoices cannot be inferred purely from metric name count. [Generate Metrics from Logs documentation](https://docs.datadoghq.com/logs/log_configuration/logs_to_metrics/), [Custom Metrics Billing documentation](https://docs.datadoghq.com/account_management/billing/custom_metrics/)
 
-Một ước lượng tổ hợp để cân nhắc thiết kế:
+A combination estimate to weigh design:
 
 ```text
-2 môi trường × 4 dịch vụ × 30 route = 240 tổ hợp tiềm năng
+2 environments × 4 services × 30 routes = 240 potential combinations
 ```
 
-Không phải mọi tổ hợp đều phát sinh, và số này chưa phải dự báo hóa đơn. Nó giúp nhận ra tác động khi thêm một chiều mới.
+Not every combination occurs, and this number is not a billing forecast. It helps spot the impact of adding a new dimension.
 
-Nếu thêm request ID với giá trị khác nhau gần như mỗi sự kiện, số tổ hợp sẽ tăng theo lượng request thay vì theo cấu trúc dịch vụ. Điều đó ít giúp các câu hỏi tổng quan đã đặt ra.
+If you add `request_id` with a distinct value on nearly every event, combinations scale with request volume rather than service topology. That adds little value to the overview questions asked.
 
-Một cách rà soát thiết kế:
+Design review example:
 
-| Chiều | Câu hỏi vận hành | Quyết định mẫu |
+| Dimension | Operational question | Sample decision |
 |---|---|---|
-| env | Phân biệt lab với production | Giữ |
-| service | Chọn dịch vụ bị ảnh hưởng | Giữ |
-| route chuẩn hóa | Tìm endpoint có vấn đề | Giữ |
-| version | So sánh thay đổi phiên bản | Chỉ thêm khi cần và có quản lý |
-| request_id | Đọc một request cụ thể | Giữ ở log, không đưa vào metric này |
-| timestamp từng sự kiện | Không giúp chia nhóm ổn định | Không dùng làm tag |
-| URL chứa ID | Quá chi tiết cho câu hỏi hiện tại | Chuẩn hóa thành route |
+| `env` | Separate lab from production | Keep |
+| `service` | Select affected service | Keep |
+| Normalized route | Find problematic endpoint | Keep |
+| `version` | Compare version changes | Add only when needed and governed |
+| `request_id` | Inspect a specific request | Keep in logs; exclude from this metric |
+| Per-event timestamp | Does not provide stable grouping | Do not use as tag |
+| URL containing ID | Too granular for current questions | Normalize to route |
 
-Với distribution, cân nhắc cả nhu cầu percentile. Kiểm tra mức sử dụng thực tế sau một thời gian chạy, thay vì chỉ đánh giá số lượng cấu hình vừa tạo.
+For distributions, evaluate percentile requirements as well. Review actual usage after running for a period rather than judging solely by newly created config counts.
 
-Cũng tránh tạo nhiều metric trùng nghĩa cho cùng một câu hỏi. Hai đội có thể dùng chung một định nghĩa đã được quản lý tốt, còn dashboard và monitor thể hiện phạm vi họ cần.
+Also avoid creating duplicate metrics answering the same question. Two teams can share one well-governed metric definition while using dashboards and monitors for their respective scopes.
 
-## 14. Xử lý các lỗi thường gặp
+## 14. Troubleshooting common issues
 
-| Hiện tượng | Khả năng cần kiểm tra | Hướng xác minh |
+| Symptom | Possibilities to check | How to verify |
 |---|---|---|
-| Explorer có log nhưng metric trống | Đang xem log cũ, filter không phù hợp ingest, timestamp không đạt điều kiện | Tạo sự kiện mới đúng thời gian và kiểm tra từng điều kiện |
-| Metric có dữ liệu nhưng lọc theo service lại trống | Chưa giữ service làm tag | Xem tag thực tế của metric |
-| Tổng metric lớn hơn tổng log | Exclusion, phạm vi index hoặc thời gian đối chiếu khác | So sánh tập dữ liệu trước khi sửa phép tính |
-| Metric đếm nhiều hơn số request | Nhiều log phù hợp cho một request, retry hoặc gửi trùng | Kiểm tra hợp đồng event và request ID mẫu |
-| Duration cao gấp 1000 | Nhầm đơn vị hoặc nguồn dữ liệu dùng đơn vị khác nhau | Đối chiếu giá trị số trong log và đơn vị dự kiến |
-| Dashboard có vẻ vượt ngưỡng nhưng monitor chưa alert | Khác cửa sổ, phép tổng hợp, delay hoặc điều kiện ngưỡng | Xem Evaluated Data và query của monitor |
-| Monitor không báo khi log ngừng gửi | Chính sách thiếu dữ liệu chưa phù hợp | Kiểm tra cấu hình và tín hiệu giám sát thu thập |
-| Không thấy một route trong kết quả nhóm | Giới hạn nhóm, tag thiếu hoặc filter sai | Lọc trực tiếp route và kiểm tra trường/tag |
-| Tỷ lệ quá cao dù lỗi ít | Mẫu số thiếu dữ liệu, sai phạm vi hoặc lưu lượng quá thấp | Xem cả tử số, mẫu số và số mẫu |
-| Sau khi đổi filter, xu hướng nhảy bậc | Định nghĩa metric đã đổi | Đối chiếu thời điểm thay đổi cấu hình |
+| Explorer has logs but metric is empty | Viewing old logs, filter invalid at ingest, timestamp out of window | Generate new event with current time and check each condition |
+| Metric has data but filtering by `service` is empty | `service` not retained as tag | Inspect actual metric tags |
+| Metric total exceeds log total | Exclusions, index scope, or different reconciliation time | Compare datasets before editing math |
+| Metric counts more than requests | Multiple matching logs per request, retries, or duplicates | Check event contract and sample `request_id` |
+| Duration is 1000x too high | Wrong unit or sources using mixed units | Compare raw log numeric value vs. expected unit |
+| Dashboard appears above threshold yet monitor stays green | Different window, aggregation, delay, or threshold condition | Check Evaluated Data and monitor query |
+| Monitor stays silent when logs stop | Missing-data policy misconfigured | Check config and collection health signal |
+| Route missing from grouped results | Group limit, missing tag, or wrong filter | Filter route directly and inspect field/tag |
+| Rate too high despite few errors | Missing denominator data, wrong scope, or tiny traffic | Check numerator, denominator, and sample counts |
+| Trend jumps after filter edit | Metric definition changed | Align with config change timestamp |
 
-Không sửa đồng thời filter, tag, đơn vị và ngưỡng khi chưa rõ nguyên nhân. Thay đổi từng giả thuyết có thể quan sát để biết điều gì tạo ra kết quả mới.
+Do not change filters, tags, units, and thresholds simultaneously when root cause is unclear. Change one observable hypothesis at a time to see what produces the new outcome.
 
-## 15. Quản lý thay đổi và bài tập
+## 15. Change management and practice exercise
 
-Một metric có tên cố định nên có ý nghĩa ổn định. Nếu thay định nghĩa lỗi từ HTTP 5xx sang mọi `status:error`, chuỗi trước và sau thay đổi không còn mô tả cùng tập sự kiện.
+A metric with a fixed name should keep a stable meaning. If you change error definition from HTTP 5xx to all `status:error`, series before and after the change no longer describe the same event set.
 
-Khi điều chỉnh, ghi lại:
+When modifying, record:
 
 ```text
-Tên metric hoặc monitor
-Người sở hữu
-Định nghĩa sự kiện và đơn vị
+Metric or monitor name
+Owner
+Event definition and unit
 Filter
-Các tag được giữ
-Thời điểm bắt đầu hoặc thay đổi
-Ngưỡng và cửa sổ monitor
-Dashboard và runbook liên quan
-Giả định về độ đầy đủ của dữ liệu
+Retained tags
+Start or change timestamp
+Monitor threshold and window
+Related dashboards and runbooks
+Data completeness assumptions
 ```
 
-Nếu cần đổi loại metric hoặc tên, tạo cấu hình mới thay vì giả định đó là thao tác chỉnh sửa tại chỗ. Kiểm tra tham chiếu ở dashboard và monitor trước khi ngừng dùng định nghĩa cũ. [Tài liệu tạo metric từ log](https://docs.datadoghq.com/logs/log_configuration/logs_to_metrics/#update-a-log-based-metric)
+If you need to change metric type or name, create a new configuration rather than assuming an in-place edit. Check references in dashboards and monitors before retiring the old definition. [Generate Metrics from Logs documentation](https://docs.datadoghq.com/logs/log_configuration/logs_to_metrics/#update-a-log-based-metric)
 
-### Bài tập thực hành
+### Hands-on exercise
 
-Thiết kế một bộ theo dõi cho `shop-api` trong lab gồm:
+Design a monitoring suite for `shop-api` in `lab` comprising:
 
-1. Count của sự kiện hoàn tất.
-2. Count của phản hồi 5xx.
-3. Distribution của duration theo mili giây.
-4. Dashboard có số hoàn tất, số lỗi, tỷ lệ và p95.
-5. Một log monitor đếm 5xx.
-6. Một metric monitor đếm 5xx từ metric đã sinh.
-7. Mô tả cách kiểm chứng hai monitor khi index loại bớt log thành công.
+1. Count of completion events.
+2. Count of 5xx responses.
+3. Distribution of duration in milliseconds.
+4. Dashboard with completions, errors, rate, and p95.
+5. A log monitor counting 5xx.
+6. A metric monitor counting 5xx from the generated metric.
+7. Description of how to validate both monitors when the index drops a subset of success logs.
 
-Sản phẩm bài tập cần có truy vấn, bộ tag, nguồn của từng widget, điều kiện đánh giá và kết quả mong muốn của tập thử. Không chỉ nộp ảnh dashboard.
+Deliverables must include queries, tag sets, each widget's data source, evaluation conditions, and expected results on a test batch—not dashboard screenshots alone.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Xuất widget từ Log Explorer có tự tạo log-based metric không?
-2. Vì sao không mang điều kiện index vào bộ lọc metric tại ingest?
-3. Điều gì xảy ra khi chỉ kiểm tra metric mới bằng các log lịch sử?
-4. Tại sao tag có trong log chưa chắc có trong metric?
-5. Vì sao request ID thích hợp để điều tra nhưng không phù hợp với bộ tag trong ví dụ?
-6. Khi nào nên chọn log monitor, khi nào nên chọn metric monitor?
-7. Phép tính tỷ lệ trên toàn cửa sổ khác trung bình các tỷ lệ từng phút ra sao?
-8. Số 0 và không có datapoint có thể dẫn đến quyết định cảnh báo khác nhau thế nào?
-9. Làm sao biết monitor đang đánh giá cùng câu hỏi với dashboard?
-10. Khi metric và log count lệch nhau, bạn sẽ kiểm tra tập dữ liệu và thời gian trước như thế nào?
+1. Does exporting a widget from Log Explorer automatically create a log-based metric?
+2. Why should you not carry index conditions into a metric filter at ingest?
+3. What happens if you test a new metric only against historical logs?
+4. Why might a tag present on a log be missing from the metric?
+5. Why is `request_id` suitable for investigation but unsuitable for the metric tag set in the example?
+6. When should you choose a log monitor vs. a metric monitor?
+7. How does computing a window-wide rate differ from averaging per-minute rates?
+8. How can `0` vs. no datapoints lead to different alerting decisions?
+9. How do you verify a monitor evaluates the exact same question as a dashboard?
+10. When metric and log counts diverge, how do you inspect datasets and timing first?
 
-Bạn đã nắm được quy trình khi có thể đi từ một sự kiện được định nghĩa rõ, tạo các góc nhìn và cảnh báo tương ứng, rồi giải thích nguồn dữ liệu, đơn vị, tag và điều kiện đánh giá của từng kết quả.
+You have mastered this workflow when you can start from a well-defined event, build the corresponding views and alerts, and explain the data source, units, tags, and evaluation conditions behind every result.

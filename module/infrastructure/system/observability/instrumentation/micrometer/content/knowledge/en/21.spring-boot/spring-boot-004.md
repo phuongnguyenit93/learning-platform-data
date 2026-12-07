@@ -1,12 +1,12 @@
-# Đăng ký MeterFilter hoặc MeterBinder dưới dạng bean
+# Registering MeterFilter or MeterBinder as Beans
 
-Trong ứng dụng Spring Boot có Actuator, không cần tự tạo `MeterRegistry` hoặc gọi `bindTo(...)` từ service nghiệp vụ. Spring Boot quản lý registry và tự phát hiện các bean Micrometer chuyên dụng: `MeterFilter` để quyết định meter nào được chấp nhận, đổi tên hoặc điều chỉnh; `MeterBinder` để đăng ký các meter phản ánh trạng thái của một thành phần.
+In a Spring Boot application with Actuator, there is no need to manually create a `MeterRegistry` or call `bindTo(...)` from business services. Spring Boot manages the registry and automatically discovers specialized Micrometer beans: `MeterFilter` to decide which meters are accepted, renamed, or adjusted; and `MeterBinder` to register meters reflecting the state of a component.
 
-Hai loại bean có vai trò khác nhau. `MeterFilter` tác động đến quá trình đăng ký meter trong registry. `MeterBinder` tạo meter và gắn chúng với dữ liệu mà ứng dụng đang quản lý. Khi khai báo đúng trong ApplicationContext, Spring Boot kết nối chúng với registry được cấu hình, giúp mã nghiệp vụ không phải biết chi tiết filter hay cách đăng ký từng meter.
+The two bean types have distinct roles. `MeterFilter` affects the meter registration process inside the registry. `MeterBinder` creates meters and binds them to data managed by the application. When properly declared in the ApplicationContext, Spring Boot connects them to the configured registry, keeping business code free from knowing filter details or how each meter is registered.
 
-## Thêm Actuator và để Spring Boot quản lý registry
+## Adding Actuator and Letting Spring Boot Manage the Registry
 
-Với Gradle:
+With Gradle:
 
 ```kotlin
 dependencies {
@@ -14,7 +14,7 @@ dependencies {
 }
 ```
 
-Với Maven:
+With Maven:
 
 ```xml
 <dependency>
@@ -23,13 +23,13 @@ Với Maven:
 </dependency>
 ```
 
-Ví dụ giả định dự án dùng Spring Boot dependency management hoặc BOM tương thích để quản lý phiên bản Micrometer. Actuator tích hợp Micrometer và cấu hình registry dựa trên các registry implementation có trong classpath. Nếu ứng dụng xuất metric đến Prometheus hoặc OTLP, thêm registry tương ứng theo backend đang sử dụng.
+The examples assume the project uses Spring Boot dependency management or a compatible BOM to manage Micrometer versions. Actuator integrates Micrometer and configures registries based on the registry implementations on the classpath. If the application exports metrics to Prometheus or OTLP, add the corresponding registry for the backend in use.
 
-Trong service, inject `MeterRegistry` qua constructor để ghi nhận metric. Spring Boot cung cấp registry đã được cấu hình cho ứng dụng; không tự tạo `new SimpleMeterRegistry()` trong bean vận hành, vì registry độc lập đó không nhất thiết được Actuator hoặc exporter sử dụng.
+In services, inject `MeterRegistry` via constructor to record metrics. Spring Boot provides the registry configured for the application; do not manually create `new SimpleMeterRegistry()` inside runtime beans, as that standalone registry will not necessarily be used by Actuator or exporters.
 
-## Đăng ký MeterFilter bằng @Bean
+## Registering MeterFilter with @Bean
 
-`MeterFilter` được dùng để kiểm soát meter trước khi chúng được đăng ký. Ví dụ, từ chối meter debug và giới hạn số giá trị của tag `uri` trên metric HTTP:
+`MeterFilter` is used to control meters before they are registered. For example, denying debug meters and limiting the number of `uri` tag values on HTTP metrics:
 
 ```java
 import io.micrometer.core.instrument.config.MeterFilter;
@@ -54,17 +54,17 @@ public class MetricsConfiguration {
 }
 ```
 
-Spring Boot phát hiện các bean có kiểu `MeterFilter` và áp dụng chúng cho các `MeterRegistry` do ứng dụng quản lý. Filter đầu tiên từ chối tên bắt đầu bằng `debug.`. Filter thứ hai giới hạn tối đa 100 giá trị khác nhau cho tag `uri` của meter `http.server.requests`; khi vượt giới hạn, meter mới có giá trị tag vượt ngưỡng bị từ chối.
+Spring Boot detects beans of type `MeterFilter` and applies them to the `MeterRegistry` instances managed by the application. The first filter denies names starting with `debug.`. The second filter limits `http.server.requests` to at most 100 distinct `uri` tag values; once exceeded, new meters with values beyond the threshold are denied.
 
-Các filter trên không cần được gọi thủ công từ controller hoặc service. Chúng được áp dụng ở tầng registry, vì vậy cả meter do code nghiệp vụ đăng ký lẫn meter được binder hoặc instrumentation tự động tạo đều chịu ảnh hưởng nếu khớp điều kiện.
+These filters do not need to be invoked manually from controllers or services. They are applied at the registry layer, so both meters registered by business code and meters created by binders or auto-instrumentation are affected if they match the conditions.
 
-`MeterFilter` có thể trả về `ACCEPT`, `DENY` hoặc `NEUTRAL`. `NEUTRAL` để filter tiếp theo quyết định; `ACCEPT` hoặc `DENY` kết thúc chuỗi quyết định. Vì vậy, không đặt một filter `accept()` toàn cục trước các filter giới hạn hoặc từ chối cần thực thi. Nếu có nhiều filter phụ thuộc thứ tự, hãy cấu hình và kiểm thử thứ tự rõ ràng.
+`MeterFilter` can return `ACCEPT`, `DENY`, or `NEUTRAL`. `NEUTRAL` delegates the decision to the next filter; `ACCEPT` or `DENY` terminates the decision chain. Therefore, do not place a global `accept()` filter before limiting or denying filters that need to run. If multiple filters depend on order, configure and test the ordering explicitly.
 
-Filter cần có mặt khi registry được cấu hình, trước khi các meter được đăng ký. Thêm filter sau khi meter đã tồn tại không tự đánh giá lại hoặc xóa những meter cũ. Khi thay đổi cấu hình filter trong ứng dụng, cần kiểm tra thời điểm khởi tạo registry và các binder.
+Filters must be present when the registry is configured, before meters are registered. Adding a filter after meters already exist does not automatically re-evaluate or remove older meters. When changing filter configuration in an application, check the initialization timing of the registry and binders.
 
-## Dùng MeterRegistryCustomizer cho cấu hình chung
+## Using MeterRegistryCustomizer for Shared Configuration
 
-Nếu cần thêm common tags hoặc cấu hình registry theo quy ước của ứng dụng, Spring Boot cung cấp `MeterRegistryCustomizer`:
+If you need to add common tags or configure the registry according to application conventions, Spring Boot provides `MeterRegistryCustomizer`:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -83,13 +83,13 @@ public class RegistryCustomization {
 }
 ```
 
-Customizer không thay thế `MeterFilter` hoặc `MeterBinder`. Nó cấu hình registry, ví dụ thêm tag chung. Filter quyết định meter có được đăng ký hoặc được biến đổi ra sao; binder đăng ký meter từ các thành phần ứng dụng.
+A customizer does not replace `MeterFilter` or `MeterBinder`. It configures the registry, such as adding shared tags. A filter decides whether or how meters are registered or transformed; a binder registers meters from application components.
 
-Common tags nên có tập giá trị ổn định. Nếu Prometheus đã tự gắn nhãn target như `job` hoặc `instance`, tránh thêm common tag trùng tên gây xung đột. Không thêm user ID, request ID hoặc dữ liệu nhạy cảm làm common tag.
+Common tags should have a stable set of values. If Prometheus already attaches target labels such as `job` or `instance`, avoid adding common tags with colliding names. Do not add user ID, request ID, or sensitive data as common tags.
 
-## Đăng ký MeterBinder dưới dạng bean
+## Registering MeterBinder as a Bean
 
-`MeterBinder` gom logic đăng ký các meter liên quan đến một thành phần. Ví dụ, một queue có trạng thái độ sâu thay đổi theo số tác vụ được đưa vào và lấy ra. Tạo một bean trạng thái để sở hữu dữ liệu, sau đó tạo binder để đăng ký gauge đọc trạng thái đó.
+`MeterBinder` groups the registration logic for meters related to a component. For example, a queue whose depth changes as tasks are enqueued and dequeued. Create a state bean to own the data, then create a binder to register a gauge reading that state.
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -114,9 +114,9 @@ public class QueueState {
 }
 ```
 
-`QueueState` là nguồn dữ liệu hiện tại. `AtomicInteger` cho phép nhiều luồng đọc và cập nhật số lượng an toàn. Trong ứng dụng thực tế, nếu queue đã có API đọc độ dài chính xác, nên bind trực tiếp API đó thay vì duy trì thêm một biến đếm có thể lệch với queue thật.
+`QueueState` is the current data source. `AtomicInteger` allows multiple threads to read and update the count safely. In a real application, if the queue already exposes an API to read its exact length, bind directly to that API instead of maintaining an extra counter that could drift from the actual queue.
 
-Binder nhận trạng thái qua constructor và đăng ký gauge:
+The binder receives the state via constructor and registers the gauge:
 
 ```java
 import io.micrometer.core.instrument.Gauge;
@@ -133,13 +133,13 @@ public class QueueMetrics implements MeterBinder {
     @Override
     public void bindTo(MeterRegistry registry) {
         Gauge.builder("worker.queue.depth", queueState, QueueState::depth)
-                .description("Số tác vụ đang chờ xử lý")
+                .description("Number of tasks waiting for processing")
                 .register(registry);
     }
 }
 ```
 
-Khai báo binder dưới dạng bean trong cấu hình:
+Declare the binder as a bean in configuration:
 
 ```java
 import io.micrometer.core.instrument.binder.MeterBinder;
@@ -155,15 +155,15 @@ public class QueueMetricsConfiguration {
 }
 ```
 
-Spring Boot phát hiện bean triển khai `MeterBinder` và gọi `bindTo(...)` cho registry được quản lý. Service nghiệp vụ chỉ cần inject `QueueState` để cập nhật trạng thái; không cần biết meter được đăng ký ở đâu.
+Spring Boot detects beans implementing `MeterBinder` and invokes `bindTo(...)` for managed registries. Business services only need to inject `QueueState` to update state; they do not need to know where meters are registered.
 
-Có thể dùng `@Component` trực tiếp trên class `QueueMetrics` thay cho phương thức `@Bean`, miễn là class nằm trong phạm vi component scan. Chọn một cách đăng ký cho mỗi binder; không vừa khai báo `@Component` vừa tạo thêm bean `QueueMetrics` từ `@Bean`, vì như vậy có thể tạo hai binder cùng đăng ký một meter.
+You can use `@Component` directly on the `QueueMetrics` class instead of a `@Bean` method, provided the class is within component scan scope. Choose one registration approach per binder; do not simultaneously annotate with `@Component` and declare a `QueueMetrics` `@Bean`, as doing so can create two binders registering the same meter.
 
-## Kết hợp MeterFilter và MeterBinder
+## Combining MeterFilter and MeterBinder
 
-Filter và binder có thể cùng tồn tại trong ApplicationContext. Binder yêu cầu registry đăng ký `worker.queue.depth`; filter có thể chấp nhận hoặc từ chối meter đó theo chính sách tên hoặc tag.
+Filters and binders can coexist in the ApplicationContext. The binder asks the registry to register `worker.queue.depth`; a filter can accept or deny that meter based on naming or tag policy.
 
-Ví dụ, bổ sung filter từ chối metric thử nghiệm vào ApplicationContext đang có binder cho queue:
+For example, adding a filter that denies experimental metrics to an ApplicationContext that already has a queue binder:
 
 ```java
 import io.micrometer.core.instrument.config.MeterFilter;
@@ -179,13 +179,13 @@ public class ObservabilityConfiguration {
 }
 ```
 
-Giữ bean `queueMetrics` đã khai báo trong `QueueMetricsConfiguration` ở phần trước; `ObservabilityConfiguration` chỉ bổ sung filter. Hai cấu hình cùng nằm trong ApplicationContext. Meter do binder đăng ký cũng đi qua quy tắc filter của registry. Nếu tên meter bị từ chối, thao tác đăng ký có thể trả về meter no-op; gọi các phương thức trên meter đó không tạo dữ liệu trong registry. Vì vậy, khi binder đã được phát hiện nhưng metric không xuất hiện, hãy kiểm tra filter trước khi kết luận binder không chạy.
+Keep the `queueMetrics` bean declared in `QueueMetricsConfiguration` from the previous section; `ObservabilityConfiguration` only adds the filter. Both configurations reside in the ApplicationContext. Meters registered by binders also pass through the registry's filter rules. If a meter name is denied, the registration operation may return a no-op meter; calling methods on that meter produces no data in the registry. Therefore, when a binder is detected but the metric does not appear, check filters before concluding the binder did not run.
 
-## Giữ nguồn Gauge sống cùng bean
+## Keeping the Gauge Source Alive with the Bean
 
-Gauge thường giữ tham chiếu yếu đến đối tượng nguồn. Trong ví dụ, binder giữ `QueueState` bằng field `final`, còn Spring quản lý vòng đời bean `QueueMetrics` và `QueueState`. Nhờ đó, nguồn trạng thái vẫn có tham chiếu mạnh khi registry đọc gauge.
+Gauges typically hold a weak reference to the source object. In the example, the binder holds `QueueState` in a `final` field, while Spring manages the lifecycle of `QueueMetrics` and `QueueState` beans. As a result, the state source maintains a strong reference when the registry reads the gauge.
 
-Không tạo đối tượng trạng thái cục bộ trong `bindTo(...)` rồi chỉ truyền nó cho `Gauge.builder(...)`:
+Do not create a local state object inside `bindTo(...)` and pass only that to `Gauge.builder(...)`:
 
 ```java
 @Override
@@ -196,25 +196,25 @@ public void bindTo(MeterRegistry registry) {
 }
 ```
 
-Sau khi phương thức kết thúc, đối tượng có thể bị garbage collector thu hồi vì binder không giữ tham chiếu mạnh đến nó. Gauge có thể trả về `NaN` khi nguồn không còn tồn tại. Giữ field `Gauge` cũng không thay thế việc giữ đối tượng nguồn; chính `QueueState` hoặc queue thực tế cần được bean có vòng đời dài sở hữu.
+After the method finishes, the object may be collected by the garbage collector because the binder does not hold a strong reference to it. The gauge may return `NaN` when the source no longer exists. Keeping a `Gauge` field also does not substitute for retaining the source object; `QueueState` or the actual queue itself must be owned by a long-lived bean.
 
-## Binder phải an toàn khi có nhiều registry
+## Making Binders Safe for Multiple Registries
 
-Một ứng dụng có thể có nhiều registry, ví dụ Prometheus và OTLP. Spring Boot có thể áp dụng cùng một binder cho các registry được quản lý. Vì vậy, `bindTo(...)` nên chỉ đăng ký meter dựa trên trạng thái hiện có; không thực hiện nghiệp vụ hoặc tăng counter mỗi khi phương thức được gọi.
+An application can have multiple registries, such as Prometheus and OTLP. Spring Boot may apply the same binder to managed registries. Therefore, `bindTo(...)` should only register meters based on existing state; do not run business logic or increment counters every time the method is called.
 
-Các nguyên tắc nên giữ:
+Rules to follow:
 
-1. Tạo nguồn trạng thái trong constructor hoặc inject bean sở hữu trạng thái; không tạo đối tượng tạm trong `bindTo(...)`.
-2. Dùng tên và tag ổn định để cùng một binder tạo ra meter có ý nghĩa nhất quán ở các registry.
-3. Không gọi `increment()` hoặc `record(...)` trong `bindTo(...)` chỉ để khởi tạo meter; thao tác này sẽ ghi nhận một observation không phải sự kiện nghiệp vụ.
-4. Không mở kết nối, tạo thread hoặc khởi chạy job nền trong `bindTo(...)`; binder có thể được gọi cho nhiều registry.
-5. Giữ getter của gauge nhanh, không có side effect và an toàn khi được gọi đồng thời.
+1. Create the state source in the constructor or inject the bean owning the state; do not create temporary objects inside `bindTo(...)`.
+2. Use stable names and tags so the same binder creates meters with consistent semantics across registries.
+3. Do not call `increment()` or `record(...)` inside `bindTo(...)` just to initialize a meter; doing so records a spurious observation that is not a business event.
+4. Do not open connections, spawn threads, or launch background jobs in `bindTo(...)`; a binder may be invoked for multiple registries.
+5. Keep the gauge getter fast, side-effect-free, and safe for concurrent calls.
 
-Nếu cần cấu hình khác nhau cho từng registry, dùng `MeterRegistryCustomizer` có kiểu registry cụ thể hoặc cấu hình riêng theo cơ chế được Spring Boot và registry hỗ trợ. Không giả định mọi registry xuất cùng tên metric, đơn vị hoặc histogram chỉ vì chúng dùng chung một binder.
+If per-registry configuration is needed, use a `MeterRegistryCustomizer` typed to the specific registry or configure separately via mechanisms supported by Spring Boot and the registry. Do not assume all registries export the exact same metric name, unit, or histogram merely because they share a binder.
 
-## Kiểm thử MeterFilter và MeterBinder riêng lẻ
+## Testing MeterFilter and MeterBinder Individually
 
-Có thể kiểm thử hành vi filter bằng `SimpleMeterRegistry`:
+Filter behavior can be tested with `SimpleMeterRegistry`:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -241,9 +241,9 @@ class MetricsFilterTest {
 }
 ```
 
-Test xác nhận meter bị từ chối không được đăng ký và API trả về hoạt động như no-op. Có thể bổ sung test cho meter hợp lệ để xác nhận filter không chặn nhầm tên ngoài phạm vi.
+The test verifies that denied meters are not registered and the returned API acts as a no-op. Additional tests for valid meters can be added to verify the filter does not accidentally block names outside its scope.
 
-Kiểm thử binder bằng một nguồn trạng thái được giữ rõ ràng:
+Test a binder with an explicitly retained state source:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -274,11 +274,11 @@ class QueueMetricsTest {
 }
 ```
 
-Test xác nhận gauge đọc giá trị hiện tại từ đúng đối tượng nguồn và phản ánh thay đổi sau khi bind. Không cần gọi `System.gc()` để kiểm thử weak reference vì garbage collector không bảo đảm thu hồi một đối tượng cụ thể theo yêu cầu.
+The test verifies that the gauge reads the current value from the right source object and reflects changes after binding. There is no need to call `System.gc()` to test weak references because the garbage collector does not guarantee collecting a specific object on demand.
 
-## Kiểm thử Spring phát hiện bean
+## Testing Spring Bean Discovery
 
-Unit test trên kiểm tra logic filter và binder, nhưng chưa chứng minh Spring Boot tự phát hiện bean. Có thể dùng `@SpringBootTest` để kiểm tra ApplicationContext:
+The unit tests above check filter and binder logic, but do not prove Spring Boot discovers the beans automatically. You can use `@SpringBootTest` to inspect the ApplicationContext:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -306,33 +306,33 @@ class MetricsBeanDiscoveryTest {
 }
 ```
 
-Test này giả định `QueueMetricsConfiguration`, `MetricsConfiguration` và `QueueState` nằm trong phạm vi component scan của ứng dụng kiểm thử. Nếu filter hoặc binder được khai báo trong một package ngoài phạm vi scan, hãy import cấu hình tương ứng hoặc điều chỉnh component scan. Với ứng dụng có nhiều registry, nên xác minh từng registry đích thay vì chỉ kiểm tra một bean `MeterRegistry` được inject.
+This test assumes `QueueMetricsConfiguration`, `MetricsConfiguration`, and `QueueState` are within the test application's component scan scope. If a filter or binder is declared in a package outside the scan scope, import the corresponding configuration or adjust component scanning. For applications with multiple registries, verify each target registry rather than only checking a single injected `MeterRegistry` bean.
 
-## Các lỗi thường gặp
+## Common Mistakes
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Filter không được áp dụng | Bean không nằm trong ApplicationContext hoặc registry được tạo ngoài Spring | Kiểm tra component scan và nguồn tạo registry |
-| Meter do binder đăng ký không xuất hiện | Filter từ chối meter hoặc binder chưa được phát hiện | Kiểm tra bean binder, filter và `registry.find(...)` |
-| Binder chạy nhưng gauge thành `NaN` | Đối tượng nguồn chỉ là biến cục bộ và bị GC thu hồi | Giữ nguồn trong field của bean có vòng đời dài |
-| Gauge không phản ánh trạng thái mới | Binder và nghiệp vụ dùng hai đối tượng khác nhau | Inject cùng bean trạng thái vào binder và service |
-| Metric bị đếm thêm khi ứng dụng khởi động | Có lời gọi `increment()` trong `bindTo(...)` | Chỉ đăng ký meter trong binder; cập nhật tại điểm nghiệp vụ |
-| Cùng meter được đăng ký nhiều lần | Vừa dùng `@Component` vừa khai báo `@Bean`, hoặc nhiều binder cùng sở hữu tên/tag | Chọn một bean owner và một nơi đăng ký meter |
-| Filter giới hạn không có tác dụng | Filter `ACCEPT` rộng được đánh giá trước filter giới hạn | Kiểm tra thứ tự accept filter và tránh accept toàn cục |
-| Common tag bị trùng hoặc xung đột | Ứng dụng thêm tag đã có ở scrape target hoặc registry khác | Thống nhất nguồn sở hữu từng chiều label |
+| Filter is not applied | Bean not in ApplicationContext or registry created outside Spring | Check component scan and where the registry is created |
+| Meter registered by binder does not appear | Filter denies the meter or binder was not discovered | Check binder bean, filters, and `registry.find(...)` |
+| Binder runs but gauge becomes `NaN` | Source object is only a local variable and gets garbage collected | Hold the source in a field of a long-lived bean |
+| Gauge does not reflect new state | Binder and business logic use two different objects | Inject the same state bean into both binder and service |
+| Metric is counted extra times at startup | `increment()` called inside `bindTo(...)` | Only register meters in the binder; update at business call sites |
+| Same meter registered multiple times | Both `@Component` and `@Bean` used, or multiple binders own the same name/tags | Choose one bean owner and one registration site |
+| Limiting filter has no effect | Broad `ACCEPT` filter evaluated before the limiting filter | Check accept filter ordering and avoid global accept |
+| Duplicate or conflicting common tags | Application adds tags already provided by scrape target or another registry | Align ownership of each label dimension |
 
-## Checklist triển khai
+## Deployment Checklist
 
-- [ ] Ứng dụng có `spring-boot-starter-actuator` và registry implementation phù hợp.
-- [ ] `MeterFilter` được khai báo thành bean và có phạm vi áp dụng rõ ràng.
-- [ ] Thứ tự filter không khiến `ACCEPT` rộng bỏ qua các giới hạn cần thiết.
-- [ ] `MeterBinder` được đăng ký duy nhất dưới dạng `@Bean` hoặc `@Component`.
-- [ ] Binder chỉ đăng ký meter trong `bindTo(...)`, không chạy nghiệp vụ hoặc ghi observation giả.
-- [ ] Nguồn Gauge được giữ bằng tham chiếu mạnh trong bean có vòng đời dài.
-- [ ] Binder và service dùng cùng một nguồn trạng thái.
-- [ ] Tag và common tags có tập giá trị hữu hạn, không chứa dữ liệu nhạy cảm.
-- [ ] Unit test xác nhận filter và binder hoạt động với registry đơn giản.
-- [ ] Integration test xác nhận Spring Boot phát hiện bean và áp dụng chúng lên registry.
-- [ ] Đã kiểm tra metric tại endpoint hoặc backend thực tế nếu ứng dụng có exporter.
+- [ ] Application has `spring-boot-starter-actuator` and appropriate registry implementation.
+- [ ] `MeterFilter` is declared as a bean with clear scope.
+- [ ] Filter ordering does not let a broad `ACCEPT` bypass necessary limits.
+- [ ] `MeterBinder` is registered uniquely as either `@Bean` or `@Component`.
+- [ ] Binder only registers meters in `bindTo(...)`, without running business logic or recording fake observations.
+- [ ] Gauge source is held by a strong reference in a long-lived bean.
+- [ ] Binder and service share the same state source.
+- [ ] Tags and common tags come from a finite value set and contain no sensitive data.
+- [ ] Unit tests verify filters and binders work with a simple registry.
+- [ ] Integration tests verify Spring Boot discovers the beans and applies them to the registry.
+- [ ] Metrics have been verified at the actual endpoint or backend if the application has an exporter.
 
-Đăng ký `MeterFilter` và `MeterBinder` dưới dạng bean giúp Spring Boot quản lý chính sách và instrumentation tập trung. Filter kiểm soát meter được chấp nhận; binder đăng ký meter gắn với trạng thái của thành phần. Khi nguồn Gauge có vòng đời rõ ràng, filter được cấu hình trước lúc đăng ký meter và bean chỉ có một chủ sở hữu, metric sẽ ổn định hơn khi ứng dụng mở rộng hoặc sử dụng nhiều registry.
+Registering `MeterFilter` and `MeterBinder` as beans lets Spring Boot manage policies and instrumentation centrally. Filters control which meters are accepted; binders register meters tied to component state. When gauge sources have clear lifecycles, filters are configured before meter registration, and beans have single ownership, metrics remain stable as the application scales or uses multiple registries.

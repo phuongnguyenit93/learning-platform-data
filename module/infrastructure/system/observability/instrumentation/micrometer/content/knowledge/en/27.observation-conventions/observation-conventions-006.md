@@ -1,64 +1,64 @@
-# Thứ tự ưu tiên giữa quy ước tùy chỉnh, quy ước dùng chung và mặc định
+# Precedence Order Between Custom, Global, and Default Conventions
 
-Micrometer Observation cho phép instrumentation định nghĩa cách đặt tên Observation và cách tạo các key-value đi kèm thông qua `ObservationConvention`. Một thư viện có thể cung cấp convention mặc định để ứng dụng dùng ngay; ứng dụng cũng có thể truyền một convention riêng cho từng lần tạo Observation hoặc đăng ký convention dùng chung trên `ObservationRegistry`.
+Micrometer Observation lets instrumentation define how an Observation is named and how its associated key-values are generated via `ObservationConvention`. A library can provide a default convention out of the box; an application can also pass a custom convention for an individual Observation creation call or register a shared convention on `ObservationRegistry`.
 
-Khi nhiều convention cùng có thể áp dụng, Micrometer chọn đúng một convention theo thứ tự ưu tiên:
+When multiple conventions are applicable, Micrometer selects exactly one convention according to this precedence order:
 
-1. **Custom convention** được truyền trực tiếp khi tạo Observation.
-2. **Global convention** đã đăng ký trên `ObservationRegistry` và có `supportsContext(context)` trả về `true`.
-3. **Default convention** do instrumentation cung cấp, dùng khi không có custom hoặc global convention phù hợp.
+1. **Custom convention** passed directly when creating the Observation.
+2. **Global convention** registered on `ObservationRegistry` whose `supportsContext(context)` returns `true`.
+3. **Default convention** provided by instrumentation, used when no matching custom or global convention exists.
 
-Ba cấp này không được ghép tự động với nhau. Convention được chọn chịu trách nhiệm cung cấp tên, contextual name và key-value của Observation. Nếu cần thêm một số key-value chung cho mọi Observation bất kể convention nào thắng, hãy dùng `ObservationFilter`.
+These three levels are not merged automatically. The selected convention is responsible for supplying the Observation's name, contextual name, and key-values. If you need to add common key-values to every Observation regardless of which convention wins, use an `ObservationFilter`.
 
-## 1. ObservationConvention định nghĩa những gì?
+## 1. What Does ObservationConvention Define?
 
-`ObservationConvention<T>` mô tả cách đặt tên và các key-value dựa trên một `Observation.Context` cụ thể. Các phương thức thường được triển khai gồm:
+`ObservationConvention<T>` describes how to produce names and key-values based on a specific `Observation.Context`. Commonly implemented methods include:
 
-| Phương thức | Vai trò |
+| Method | Role |
 |---|---|
-| `getName()` | Tên Observation ổn định, thường được dùng làm tên metric hoặc span |
-| `getContextualName(context)` | Tên mô tả thao tác cụ thể trong ngữ cảnh, hữu ích cho tracing |
-| `getLowCardinalityKeyValues(context)` | Các key-value có số lượng giá trị hữu hạn, phù hợp để tạo metric tags |
-| `getHighCardinalityKeyValues(context)` | Các key-value có thể có rất nhiều giá trị, thường hữu ích cho trace |
-| `supportsContext(context)` | Xác định convention có áp dụng cho loại context này hay không |
+| `getName()` | Stable Observation name, typically used as the metric or span name |
+| `getContextualName(context)` | Name describing the specific operation in context, useful for tracing |
+| `getLowCardinalityKeyValues(context)` | Key-values with a bounded number of values, suited for metric tags |
+| `getHighCardinalityKeyValues(context)` | Key-values that may have many distinct values, typically useful for traces |
+| `supportsContext(context)` | Determines whether the convention applies to this context type |
 
-Một convention có thể cung cấp tên và tag mặc định cho instrumentation. Ứng dụng có thể thay đổi cách đặt tên hoặc cách phân loại mà không cần sửa phần code thực hiện nghiệp vụ.
+A convention can supply default names and tags for instrumentation. An application can change naming or classification rules without modifying business execution code.
 
-Ví dụ, một thư viện thuế có thể cung cấp Observation tên `tax.calculate`, low-cardinality key `tax.type` và high-cardinality key `tax.user.id`. Ứng dụng có thể giữ nguyên tên nhưng thêm tag môi trường hoặc thay cách biểu diễn loại thuế.
+For example, a tax library might provide an Observation named `tax.calculate`, a low-cardinality key `tax.type`, and a high-cardinality key `tax.user.id`. The application can keep the name while adding an environment tag or altering how tax types are represented.
 
-## 2. Ba cấp convention và thứ tự chọn
+## 2. Three Convention Levels and Selection Order
 
-Micrometer chọn convention theo quy tắc:
+Micrometer selects a convention according to this rule:
 
-| Thứ tự | Loại convention | Nơi cấu hình | Phạm vi |
+| Order | Convention Type | Where Configured | Scope |
 |---:|---|---|---|
-| 1 | Custom `ObservationConvention` | Truyền trực tiếp vào lời gọi tạo Observation hoặc API builder của instrumentation | Một instrumentation/lần tạo cụ thể |
-| 2 | `GlobalObservationConvention` | `ObservationRegistry.observationConfig().observationConvention(...)` | Mọi Observation có context phù hợp trong registry |
-| 3 | Default `ObservationConvention` | Do thư viện hoặc instrumentation truyền làm fallback | Chỉ dùng khi hai cấp trước không áp dụng |
+| 1 | Custom `ObservationConvention` | Passed directly to the Observation creation call or instrumentation builder API | A specific instrumentation or creation call |
+| 2 | `GlobalObservationConvention` | `ObservationRegistry.observationConfig().observationConvention(...)` | Every Observation with a matching context in the registry |
+| 3 | Default `ObservationConvention` | Passed as a fallback by the library or instrumentation | Used only when the preceding two levels do not apply |
 
-Quy tắc quyết định:
+Decision flow:
 
 ~~~text
-Có custom convention được truyền trực tiếp?
-    Có  -> Dùng custom convention
-    Không
+Was a custom convention passed directly?
+    Yes -> Use custom convention
+    No
       |
       v
-Có GlobalObservationConvention hỗ trợ context?
-    Có  -> Dùng global convention phù hợp đầu tiên
-    Không
+Does a GlobalObservationConvention support the context?
+    Yes -> Use the first matching global convention
+    No
       |
       v
-Dùng default convention của instrumentation
+Use instrumentation's default convention
 ~~~
 
-Custom convention thắng global convention kể cả khi global convention được đăng ký trên registry trước đó. Global convention thắng default convention nếu `supportsContext(context)` trả về `true`. Default chỉ là fallback.
+A custom convention beats a global convention even if the global convention was registered on the registry earlier. A global convention beats the default convention if `supportsContext(context)` returns `true`. The default convention serves strictly as a fallback.
 
-## 3. Context là cơ sở để chọn convention
+## 3. Context Is the Basis for Convention Selection
 
-Convention không được chọn chỉ bằng tên class hoặc tên metric. Micrometer truyền `Observation.Context` cho `supportsContext` để xác định convention có áp dụng hay không.
+A convention is not chosen solely by class name or metric name. Micrometer passes `Observation.Context` to `supportsContext` to determine whether the convention applies.
 
-Tạo một context riêng cho thao tác tính thuế:
+Create a dedicated context for a tax calculation operation:
 
 ~~~java
 import io.micrometer.observation.Observation;
@@ -82,19 +82,19 @@ final class TaxContext extends Observation.Context {
 }
 ~~~
 
-Context mang dữ liệu mà convention cần để tạo key-value. Ví dụ `taxType` có tập giá trị hữu hạn như `income`, `vat`, `service`; `userId` có thể có số lượng giá trị rất lớn.
+The context carries the data that conventions need to generate key-values. For example, `taxType` has a bounded value set such as `income`, `vat`, `service`; `userId` can have a very large number of values.
 
-Khi đăng ký global convention, `supportsContext` có thể kiểm tra kiểu context:
+When registering a global convention, `supportsContext` can check the context type:
 
 ~~~java
 return context instanceof TaxContext;
 ~~~
 
-Nhờ vậy, convention thuế không áp dụng nhầm cho Observation HTTP, database hoặc các context của instrumentation khác.
+This prevents the tax convention from mistakenly applying to HTTP, database, or other instrumentation contexts.
 
-## 4. Default convention do instrumentation cung cấp
+## 4. Default Convention Provided by Instrumentation
 
-Instrumentation nên có một default convention để người dùng không phải tự cấu hình mọi Observation. Default convention định nghĩa tên ổn định và các key-value cơ bản có ý nghĩa với instrumentation.
+Instrumentation should provide a default convention so users do not have to configure every Observation manually. The default convention defines a stable name and basic key-values meaningful to the instrumentation.
 
 ~~~java
 import io.micrometer.common.KeyValue;
@@ -140,13 +140,13 @@ class DefaultTaxObservationConvention
 }
 ~~~
 
-Default convention thường do thư viện instrumentation tạo và truyền vào khi bắt đầu Observation. Ứng dụng có thể dùng nguyên bản hoặc thay thế bằng convention riêng.
+The default convention is typically created by the instrumentation library and passed when starting the Observation. Applications can use it as-is or replace it with their own convention.
 
-Giữ default convention có ý nghĩa quan trọng: nếu ứng dụng không đăng ký custom hay global convention, instrumentation vẫn tạo Observation với tên và key-value nhất quán.
+Maintaining a sensible default convention is important: if an application registers neither a custom nor a global convention, instrumentation still produces Observations with consistent names and key-values.
 
-## 5. Đăng ký GlobalObservationConvention trên ObservationRegistry
+## 5. Registering a GlobalObservationConvention on ObservationRegistry
 
-`GlobalObservationConvention<T>` là convention dùng chung. Nó được đăng ký vào cấu hình của registry và chỉ được chọn khi `supportsContext` phù hợp.
+`GlobalObservationConvention<T>` is a shared convention. It is registered in the registry configuration and is selected only when `supportsContext` matches.
 
 ~~~java
 import io.micrometer.common.KeyValue;
@@ -177,7 +177,7 @@ final class GlobalTaxObservationConvention
 }
 ~~~
 
-Đăng ký convention:
+Registering the convention:
 
 ~~~java
 ObservationRegistry observationRegistry = ObservationRegistry.create();
@@ -186,13 +186,13 @@ observationRegistry.observationConfig()
         .observationConvention(new GlobalTaxObservationConvention());
 ~~~
 
-Global convention áp dụng cho mọi instrumentation dùng registry này và tạo context mà convention hỗ trợ. Nó là cách chia sẻ naming/tag policy giữa nhiều thành phần mà không cần truyền cùng một object convention vào từng lời gọi.
+A global convention applies to every instrumentation using this registry that creates a context supported by the convention. It provides a way to share a naming/tagging policy across multiple components without passing the same convention object at every call site.
 
-Không nên đăng ký một global convention có `supportsContext` trả về `true` cho mọi context nếu nó chỉ được thiết kế cho một loại Observation. Một convention quá rộng có thể ghi đè default convention của các instrumentation không liên quan.
+Do not register a global convention whose `supportsContext` returns `true` for every context if it was only designed for one type of Observation. An overly broad convention can override default conventions of unrelated instrumentations.
 
-## 6. Custom convention truyền trực tiếp có ưu tiên cao nhất
+## 6. Directly Passed Custom Convention Has Highest Precedence
 
-Custom convention được truyền trực tiếp khi tạo Observation:
+A custom convention is passed directly when creating an Observation:
 
 ~~~java
 Observation.createNotStarted(
@@ -203,9 +203,9 @@ Observation.createNotStarted(
 ).observe(this::calculateInterest);
 ~~~
 
-Nếu `customConvention` khác null, Micrometer dùng nó ngay. Registry không tìm global convention cho lần tạo này và default convention cũng không được chọn.
+If `customConvention` is non-null, Micrometer uses it immediately. The registry does not search for a global convention for this call, and the default convention is not chosen either.
 
-Ví dụ custom convention kế thừa default để giữ lại các tag chuẩn rồi bổ sung hoặc điều chỉnh:
+Example of a custom convention extending the default to preserve standard tags while adding or adjusting values:
 
 ~~~java
 final class CustomTaxObservationConvention
@@ -224,11 +224,11 @@ final class CustomTaxObservationConvention
 }
 ~~~
 
-Kế thừa default convention giúp tái sử dụng key-value đã có. Nếu custom convention triển khai trực tiếp interface và trả về bộ key-value mới, nó chịu trách nhiệm cung cấp đầy đủ những key-value mà instrumentation cần.
+Extending the default convention lets you reuse existing key-values. If a custom convention implements the interface directly and returns a fresh set of key-values, it is responsible for supplying all key-values expected by the instrumentation.
 
-## 7. Minh họa cả ba cấp trong cùng một luồng
+## 7. Demonstrating All Three Levels in One Flow
 
-Tạo registry có global convention, sau đó tạo ba Observation với cấu hình khác nhau:
+Create a registry with a global convention, then create Observations with different configurations:
 
 ~~~java
 ObservationRegistry registry = ObservationRegistry.create();
@@ -239,7 +239,7 @@ TaxContext context = new TaxContext("income", "user-123");
 DefaultTaxObservationConvention defaultConvention =
         new DefaultTaxObservationConvention();
 
-// Không truyền custom: global convention được chọn.
+// No custom passed: global convention is selected.
 Observation.createNotStarted(
         null,
         defaultConvention,
@@ -247,7 +247,7 @@ Observation.createNotStarted(
         registry
 ).observe(this::calculateInterest);
 
-// Truyền custom: custom convention thắng global convention.
+// Custom passed: custom convention beats global convention.
 Observation.createNotStarted(
         new CustomTaxObservationConvention(),
         defaultConvention,
@@ -256,13 +256,13 @@ Observation.createNotStarted(
 ).observe(this::calculateInterest);
 ~~~
 
-Nếu registry không có global convention phù hợp, lời gọi đầu tiên dùng `DefaultTaxObservationConvention`. Khi global convention được đăng ký và hỗ trợ `TaxContext`, lời gọi đầu tiên dùng global convention. Lời gọi thứ hai luôn dùng custom convention.
+If the registry has no matching global convention, the first call uses `DefaultTaxObservationConvention`. When a global convention is registered and supports `TaxContext`, the first call uses the global convention. The second call always uses the custom convention.
 
-## 8. Khi có nhiều GlobalObservationConvention cùng hỗ trợ context
+## 8. When Multiple GlobalObservationConventions Support the Same Context
 
-Registry có thể chứa nhiều global convention. Khi tìm convention phù hợp, Micrometer duyệt danh sách đã đăng ký và dùng convention đầu tiên có `supportsContext(context)` trả về `true`.
+A registry can hold multiple global conventions. When searching for a matching convention, Micrometer scans the registered list and selects the first convention whose `supportsContext(context)` returns `true`.
 
-Điều này có nghĩa hai convention có điều kiện hỗ trợ chồng lấn có thể làm kết quả phụ thuộc thứ tự đăng ký:
+This means two conventions with overlapping support conditions can make the outcome depend on registration order:
 
 ~~~java
 registry.observationConfig()
@@ -270,39 +270,39 @@ registry.observationConfig()
         .observationConvention(new GeneralBusinessConvention());
 ~~~
 
-Nếu cả hai đều hỗ trợ `TaxContext`, `SpecificTaxConvention` được chọn trước vì được đăng ký trước. Nên thiết kế `supportsContext` đủ cụ thể để các convention không tranh nhau cùng một loại context.
+If both support `TaxContext`, `SpecificTaxConvention` is chosen first because it was registered earlier. Design `supportsContext` specifically enough so conventions do not compete for the same context type.
 
-Một chiến lược dễ kiểm soát là:
+A manageable strategy is:
 
-- Global convention chuyên biệt kiểm tra context class hoặc interface cụ thể.
-- Global convention dùng chung cho một họ context kiểm tra marker interface.
-- Không đăng ký một convention tổng quát trước các convention chuyên biệt nếu nó sẽ nhận tất cả context.
+- Specialized global conventions check a concrete context class or interface.
+- Shared global conventions for a family of contexts check a marker interface.
+- Do not register a broad convention ahead of specialized conventions if it would match all contexts.
 
-Custom convention truyền trực tiếp vẫn thắng mọi global convention, không phụ thuộc thứ tự đăng ký.
+A directly passed custom convention still beats every global convention, regardless of registration order.
 
-## 9. Convention không tự động hợp nhất
+## 9. Conventions Are Not Merged Automatically
 
-Giả sử:
+Suppose:
 
-- Default convention thêm `tax.type`.
-- Global convention thêm `application`.
-- Custom convention thêm `channel`.
+- The default convention adds `tax.type`.
+- The global convention adds `application`.
+- The custom convention adds `channel`.
 
-Không có quy tắc tự động tạo kết quả gồm cả ba key-value. Chỉ một convention được chọn, và bộ key-value của convention đó được dùng cho Observation.
+There is no rule that automatically produces a result containing all three key-values. Only one convention is selected, and that convention's key-value set is used for the Observation.
 
-Nếu custom convention chỉ trả `channel`, các key-value của global và default convention không tự được giữ lại. Muốn kết hợp, hãy chủ động:
+If the custom convention returns only `channel`, key-values from the global and default conventions are not automatically retained. To combine them, do so explicitly:
 
-1. Kế thừa default convention rồi bổ sung key-value.
-2. Delegate đến convention khác rồi hợp nhất `KeyValues`.
-3. Dùng `ObservationFilter` cho các key-value cần thêm bất kể convention nào được chọn.
+1. Extend the default convention and append key-values.
+2. Delegate to another convention and merge `KeyValues`.
+3. Use an `ObservationFilter` for key-values that must be added regardless of which convention is selected.
 
-Chọn cách kết hợp theo mục đích. Convention quyết định danh tính và bộ key-value của một loại Observation; filter phù hợp với dữ liệu chung của toàn registry.
+Choose the composition strategy according to purpose. Conventions govern the identity and key-value set of an Observation type; filters suit registry-wide shared data.
 
-## 10. Dùng ObservationFilter cho key-value dùng chung
+## 10. Using ObservationFilter for Shared Key-Values
 
-`ObservationFilter` được gọi khi Observation dừng, trước khi các handler xử lý sự kiện `onStop`. Filter nhận context hiện tại, có thể thêm hoặc loại bỏ key-value rồi trả lại context.
+`ObservationFilter` is invoked when the Observation stops, before handlers process the `onStop` event. A filter receives the current context, can add or remove key-values, and returns the context.
 
-Ví dụ, thêm cloud zone vào low cardinality và instance ID vào high cardinality cho mọi Observation:
+For example, adding `cloud.zone` to low cardinality and `cloud.instance.id` to high cardinality for every Observation:
 
 ~~~java
 import io.micrometer.common.KeyValue;
@@ -323,45 +323,45 @@ final class CloudObservationFilter implements ObservationFilter {
 }
 ~~~
 
-Đăng ký:
+Registration:
 
 ~~~java
 registry.observationConfig()
         .observationFilter(new CloudObservationFilter());
 ~~~
 
-Filter được áp dụng bất kể custom, global hay default convention được chọn. Đây là điểm khác biệt cốt lõi: convention được chọn theo thứ tự ưu tiên; filter là bước biến đổi bổ sung trên context.
+The filter is applied regardless of whether a custom, global, or default convention was selected. This is the core distinction: conventions are chosen by precedence order, while filters are an additional transformation step on the context.
 
-Nếu cần thêm tag chung cho tất cả Observation, filter thường là công cụ phù hợp hơn việc tạo một GlobalObservationConvention quá rộng.
+If you need to add a common tag to all Observations, a filter is usually more suitable than creating an overly broad `GlobalObservationConvention`.
 
-## 11. Low cardinality và high cardinality vẫn phải tách biệt
+## 11. Low Cardinality and High Cardinality Must Still Stay Separate
 
-Convention có thể cung cấp hai nhóm key-value:
+A convention can supply two groups of key-values:
 
-| Nhóm | Đặc điểm | Ví dụ | Dùng trong metrics |
+| Group | Characteristics | Examples | Used in Metrics |
 |---|---|---|---|
-| Low cardinality | Tập giá trị hữu hạn, có giới hạn | `tax.type=income`, `channel=online`, `cloud.zone=ap-southeast-1a` | Có |
-| High cardinality | Có thể có rất nhiều giá trị khác nhau | `tax.user.id=user-123`, `request.id=...`, `cloud.instance.id=...` | Không được đưa vào meter tags bởi DefaultMeterObservationHandler |
+| Low cardinality | Bounded, limited set of values | `tax.type=income`, `channel=online`, `cloud.zone=ap-southeast-1a` | Yes |
+| High cardinality | Potentially very many distinct values | `tax.user.id=user-123`, `request.id=...`, `cloud.instance.id=...` | Excluded from meter tags by `DefaultMeterObservationHandler` |
 
-`DefaultMeterObservationHandler` dùng low-cardinality key-value để tạo metric tags. High-cardinality key-value không được đưa vào metrics vì có thể làm số lượng time series tăng rất lớn. Các tracing handler có thể sử dụng high-cardinality values cho span attributes.
+`DefaultMeterObservationHandler` uses low-cardinality key-values to create metric tags. High-cardinality key-values are omitted from metrics because they can cause time series counts to grow dramatically. Tracing handlers can use high-cardinality values for span attributes.
 
-Không chuyển user ID, order ID, session ID hoặc request ID sang low cardinality chỉ để nhìn thấy chúng trong metrics. Nếu cần tra cứu theo định danh, hãy dùng trace hoặc log.
+Do not move user IDs, order IDs, session IDs, or request IDs into low cardinality merely to see them in metrics. If lookup by identifier is needed, use traces or logs.
 
-## 12. ObservationFilter và convention có vai trò khác nhau
+## 12. ObservationFilter and Conventions Have Different Roles
 
-| Thành phần | Quyết định điều gì? | Thời điểm |
+| Component | What It Decides | Timing |
 |---|---|---|
-| Custom convention | Tên và key-value cho một lần tạo Observation | Khi tạo Observation |
-| Global convention | Convention dùng chung cho context phù hợp | Khi tạo Observation |
-| Default convention | Fallback do instrumentation cung cấp | Khi tạo Observation |
-| ObservationFilter | Chỉnh sửa context, thêm/bớt key-value chung | Khi Observation dừng, trước handler onStop |
-| ObservationPredicate | Cho phép hoặc bỏ qua Observation | Khi tạo Observation |
+| Custom convention | Name and key-values for a specific Observation creation | When creating the Observation |
+| Global convention | Shared convention for matching contexts | When creating the Observation |
+| Default convention | Fallback provided by instrumentation | When creating the Observation |
+| `ObservationFilter` | Modifies context, adds/removes shared key-values | When Observation stops, before handler `onStop` |
+| `ObservationPredicate` | Permits or skips the Observation | When creating the Observation |
 
-Không dùng ObservationFilter để thay thế việc chọn convention nếu mục tiêu là đổi tên Observation cho một loại instrumentation. Đổi tên nên thuộc convention. Không dùng convention toàn cục để thêm một tag giống nhau cho mọi loại context; filter phù hợp hơn.
+Do not use `ObservationFilter` to replace convention selection when the goal is renaming an Observation for a specific instrumentation type. Renaming belongs in a convention. Do not use a global convention to add the same tag across every context type; a filter is more appropriate.
 
-## 13. ObservationPredicate không phải một cấp convention
+## 13. ObservationPredicate Is Not a Convention Level
 
-`ObservationPredicate` quyết định Observation có được tạo thật hay trở thành no-op. Predicate có thể dựa trên tên hoặc context:
+`ObservationPredicate` decides whether a real Observation is created or turned into a no-op. A predicate can inspect the name or context:
 
 ~~~java
 registry.observationConfig()
@@ -370,32 +370,32 @@ registry.observationConfig()
         );
 ~~~
 
-Predicate không chọn giữa custom, global và default convention. Nó là một bước kiểm soát việc Observation có được bật hay không. Nếu predicate từ chối, các handler sẽ không ghi metrics hoặc tracing cho Observation no-op đó.
+A predicate does not choose between custom, global, and default conventions. It is a control step determining whether the Observation is enabled. If the predicate rejects it, handlers will not record metrics or traces for that no-op Observation.
 
-Khi debug một metric không xuất hiện, kiểm tra cả:
+When debugging a missing metric, check all of the following:
 
-- Convention nào được chọn và tên Observation cuối cùng.
-- Predicate có từ chối tên/context đó không.
-- Handler cần thiết đã đăng ký trên registry chưa.
-- Observation đã được start và stop đúng vòng đời chưa.
+- Which convention was selected and what final Observation name was produced.
+- Whether a predicate rejected that name or context.
+- Whether the required handler is registered on the registry.
+- Whether the Observation started and stopped properly through its lifecycle.
 
-## 14. Thứ tự xử lý tổng thể
+## 14. Overall Processing Order
 
-Luồng tạo và hoàn tất Observation có thể hiểu như sau:
+The flow of creating and completing an Observation can be understood as follows:
 
 ~~~text
-Instrumentation tạo Context
+Instrumentation creates Context
         |
         v
-Chọn Convention
-  1. Custom truyền trực tiếp
-  2. Global hỗ trợ Context đầu tiên
+Select Convention
+  1. Directly passed Custom
+  2. First Global supporting Context
   3. Default fallback
         |
         v
-Predicate kiểm tra có bật Observation?
+Predicate checks whether Observation is enabled?
         |
-        +---- Không ----> No-op Observation
+        +---- No ----> No-op Observation
         |
         v
 Observation start / scope / event / error
@@ -404,34 +404,34 @@ Observation start / scope / event / error
 Observation stop
         |
         v
-ObservationFilter biến đổi Context
+ObservationFilter transforms Context
         |
         v
-ObservationHandler xử lý onStop
+ObservationHandler processes onStop
         |
         v
 Metrics / Tracing / Logging
 ~~~
 
-Convention xác định metadata nền của Observation; predicate kiểm soát việc bật; filter bổ sung hoặc điều chỉnh context; handler tiêu thụ context theo mục đích của nó.
+Conventions define the Observation's baseline metadata; predicates control enablement; filters enrich or adjust the context; handlers consume the context for their own outputs.
 
-## 15. Tích hợp với ObservationDocumentation
+## 15. Integration with ObservationDocumentation
 
-Instrumentation có thể dùng `ObservationDocumentation` để khai báo tên và danh sách key-name được tài liệu hóa. Enum documentation thường cung cấp:
+Instrumentation can use `ObservationDocumentation` to declare documented names and key-name lists. A documentation enum typically provides:
 
-- Prefix của Observation.
-- Contextual name.
+- The Observation prefix.
+- The contextual name.
 - Low-cardinality key names.
 - High-cardinality key names.
-- Class của default convention.
+- The default convention class.
 
-Khi tạo Observation qua documentation, instrumentation truyền custom convention nếu có và default convention tương ứng. Micrometer vẫn áp dụng cùng thứ tự ưu tiên: custom, global phù hợp, rồi default.
+When creating an Observation via documentation, instrumentation passes a custom convention if present along with the corresponding default convention. Micrometer still applies the same precedence order: custom, matching global, then default.
 
-Documentation giúp thống nhất key names và tạo tài liệu instrumentation. Nó không làm thay đổi quy tắc ưu tiên convention.
+Documentation helps standardize key names and generate instrumentation docs. It does not alter convention precedence rules.
 
-## 16. Kiểm thử thứ tự ưu tiên bằng SimpleMeterRegistry
+## 16. Testing Precedence Order with SimpleMeterRegistry
 
-Có thể đăng ký `DefaultMeterObservationHandler` để quan sát tên và low-cardinality tags được tạo thành Timer:
+You can register `DefaultMeterObservationHandler` to observe the name and low-cardinality tags created as a Timer:
 
 ~~~java
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -445,7 +445,7 @@ observations.observationConfig()
         .observationHandler(new DefaultMeterObservationHandler(meters));
 ~~~
 
-Test fallback:
+Testing fallback:
 
 ~~~java
 Observation.createNotStarted(
@@ -458,7 +458,7 @@ Observation.createNotStarted(
 assertThat(meters.find("tax.calculate").timer()).isNotNull();
 ~~~
 
-Test global override:
+Testing global override:
 
 ~~~java
 observations.observationConfig()
@@ -474,7 +474,7 @@ Observation.createNotStarted(
 assertThat(meters.find("tax.calculate.global").timer()).isNotNull();
 ~~~
 
-Test custom override:
+Testing custom override:
 
 ~~~java
 Observation.createNotStarted(
@@ -487,11 +487,11 @@ Observation.createNotStarted(
 assertThat(meters.find("billing.tax.calculate").timer()).isNotNull();
 ~~~
 
-Trong test thực tế, nên tạo registry và meter registry mới cho từng trường hợp để tránh các meter đã đăng ký từ lần chạy trước ảnh hưởng kết quả. Cũng nên xác minh low-cardinality tags được chọn đúng và high-cardinality key-value không trở thành metric tags.
+In real tests, create a fresh `ObservationRegistry` and `MeterRegistry` per test case so meters registered by earlier runs do not skew results. Also verify that low-cardinality tags are chosen properly and high-cardinality key-values do not become metric tags.
 
-## 17. Kiểm thử nhiều global convention
+## 17. Testing Multiple Global Conventions
 
-Nếu nhiều global convention cùng có thể hỗ trợ một context, kiểm thử thứ tự đăng ký:
+If multiple global conventions can support the same context, test registration order:
 
 ~~~java
 ObservationRegistry registry = ObservationRegistry.create();
@@ -502,54 +502,54 @@ registry.observationConfig()
         .observationConvention(new GeneralBusinessConvention());
 ~~~
 
-Tạo Observation với `TaxContext` rồi xác minh tên do `SpecificTaxConvention` cung cấp. Đổi thứ tự đăng ký trong một test khác để xác nhận convention đầu tiên phù hợp được chọn theo cấu hình hiện tại.
+Create an Observation with `TaxContext` and verify the name supplied by `SpecificTaxConvention`. Reverse the registration order in another test to confirm the first matching convention is chosen under the current setup.
 
-Đây là lý do nên thiết kế `supportsContext` không chồng lấn. Nếu thứ tự đăng ký không được kiểm soát, một convention tổng quát có thể vô tình che khuất convention chuyên biệt.
+This is why `supportsContext` should be designed without overlaps. If registration order is uncontrolled, a broad convention can accidentally shadow a specialized one.
 
-## 18. Những lỗi thường gặp
+## 18. Common Mistakes
 
-**Cho rằng global convention luôn thắng custom convention.** Custom convention truyền trực tiếp có ưu tiên cao nhất.
+**Assuming a global convention always beats a custom convention.** A directly passed custom convention has the highest precedence.
 
-**Cho rằng default convention được hợp nhất với global.** Khi global phù hợp, nó thay thế default trong lần tạo đó. Muốn giữ default key-values, hãy kế thừa hoặc delegate.
+**Assuming the default convention is merged with the global convention.** When a global convention matches, it replaces the default for that creation. To keep default key-values, extend or delegate.
 
-**Đăng ký nhiều global convention có supportsContext quá rộng.** Convention phù hợp đầu tiên được chọn. Thu hẹp điều kiện hỗ trợ và kiểm soát thứ tự đăng ký.
+**Registering multiple global conventions with overly broad `supportsContext`.** The first matching convention wins. Narrow support conditions and control registration order.
 
-**Dùng GlobalObservationConvention để thêm tag cho mọi Observation.** Nếu chỉ cần bổ sung key-value chung, dùng ObservationFilter.
+**Using `GlobalObservationConvention` to add a tag to every Observation.** If you only need to append shared key-values, use an `ObservationFilter`.
 
-**Đưa user ID vào low-cardinality key.** User ID có cardinality lớn; giữ nó ở high-cardinality cho tracing hoặc dùng log.
+**Putting user IDs in low-cardinality keys.** User IDs have high cardinality; keep them in high cardinality for tracing or use logs.
 
-**Nghĩ high-cardinality key-value luôn xuất thành metric tag.** DefaultMeterObservationHandler chỉ dùng low-cardinality values cho meter.
+**Assuming high-cardinality key-values are always exported as metric tags.** `DefaultMeterObservationHandler` uses only low-cardinality values for meters.
 
-**Dùng Predicate để thay convention.** Predicate chỉ quyết định Observation có được bật hay không; nó không thay tên hoặc key-value.
+**Using a Predicate to swap conventions.** A predicate only decides whether the Observation is enabled; it does not alter names or key-values.
 
-**Không truyền context khi convention cần contextual name.** Convention phải nhận context đúng kiểu để tạo contextual name và key-value.
+**Omitting the context when the convention needs a contextual name.** The convention must receive the proper context type to generate contextual names and key-values.
 
-**Đổi tên Observation trong filter.** Naming thuộc convention; filter dành cho biến đổi context và key-value.
+**Renaming an Observation inside a filter.** Naming belongs in conventions; filters are for context and key-value transformations.
 
-## 19. Checklist chọn và cấu hình convention
+## 19. Checklist for Selecting and Configuring Conventions
 
-Trước khi đưa quy ước vào ứng dụng, hãy xác minh:
+Before introducing conventions into an application, verify:
 
-- [ ] Instrumentation có default convention với tên và key-value ổn định.
-- [ ] Custom convention chỉ được truyền khi cần override riêng cho instrumentation đó.
-- [ ] Global convention đăng ký trên đúng ObservationRegistry.
-- [ ] `supportsContext` kiểm tra đúng kiểu context cần áp dụng.
-- [ ] Thứ tự custom > global phù hợp > default được hiểu rõ.
-- [ ] Nhiều global convention không có điều kiện hỗ trợ chồng lấn ngoài chủ ý.
-- [ ] Nếu custom cần giữ tag mặc định, nó kế thừa hoặc delegate đúng cách.
-- [ ] Key-value dùng chung được thêm qua ObservationFilter.
-- [ ] Low-cardinality values có tập giá trị hữu hạn.
-- [ ] High-cardinality values không bị đưa vào metric tags.
-- [ ] ObservationPredicate chỉ dùng để bật/tắt Observation.
-- [ ] Có test xác minh tên, tags và convention được chọn.
+- [ ] Instrumentation has a default convention with stable names and key-values.
+- [ ] Custom conventions are passed only when a specific override is needed for that instrumentation.
+- [ ] Global conventions are registered on the intended `ObservationRegistry`.
+- [ ] `supportsContext` checks the exact target context type.
+- [ ] Precedence order (custom > matching global > default) is clearly understood.
+- [ ] Multiple global conventions do not have unintended overlapping support conditions.
+- [ ] When a custom convention needs to preserve default tags, it extends or delegates properly.
+- [ ] Shared key-values are added through `ObservationFilter`.
+- [ ] Low-cardinality values have a bounded value set.
+- [ ] High-cardinality values are excluded from metric tags.
+- [ ] `ObservationPredicate` is used strictly to enable/disable Observations.
+- [ ] Tests verify names, tags, and which convention was selected.
 
-## 20. Kết luận
+## 20. Conclusion
 
-Micrometer chọn đúng một ObservationConvention cho mỗi Observation. Custom convention truyền trực tiếp có độ ưu tiên cao nhất; nếu không có, registry chọn GlobalObservationConvention đầu tiên hỗ trợ context; nếu không tìm được global convention phù hợp, instrumentation dùng default convention.
+Micrometer selects exactly one `ObservationConvention` for each Observation. A directly passed custom convention has the highest precedence; otherwise, the registry selects the first `GlobalObservationConvention` supporting the context; if no matching global convention is found, instrumentation falls back to its default convention.
 
-Ba convention không tự động hợp nhất. Muốn giữ key-value của default khi custom override, hãy kế thừa hoặc delegate. Muốn bổ sung key-value cho mọi Observation bất kể convention được chọn, hãy dùng ObservationFilter. Giữ low-cardinality values cho metrics, high-cardinality values cho tracing và thiết kế `supportsContext` cụ thể sẽ giúp quy ước dễ dự đoán, nhất quán và tránh tăng cardinality không kiểm soát.
+The three conventions do not merge automatically. To retain default key-values during a custom override, extend or delegate. To attach key-values to every Observation regardless of the chosen convention, use an `ObservationFilter`. Keeping low-cardinality values for metrics, high-cardinality values for tracing, and designing specific `supportsContext` checks makes conventions predictable, consistent, and free from uncontrolled cardinality growth.
 
-## Tài liệu tham khảo
+## References
 
 - [Micrometer – Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html)
 - [Micrometer – ObservationConvention API](https://javadoc.io/doc/io.micrometer/micrometer-observation/latest/io/micrometer/observation/ObservationConvention.html)

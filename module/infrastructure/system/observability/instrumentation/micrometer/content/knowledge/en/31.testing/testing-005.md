@@ -1,22 +1,22 @@
-# Kiểm thử Gauge với đối tượng có vòng đời được kiểm soát
+# Testing Gauges with Lifecycle-Controlled Objects
 
-Gauge biểu diễn giá trị hiện tại của một đối tượng hoặc trạng thái có thể thay đổi: số phần tử đang chờ trong queue, số kết nối đang mở, kích thước cache hoặc số worker đang hoạt động. Khác với Counter, Gauge không tích lũy tổng số lần sự kiện xảy ra; registry đọc giá trị hiện tại thông qua một hàm khi backend thu thập metrics hoặc khi test truy vấn meter.
+A Gauge represents the current value of an object or mutable state: the number of items waiting in a queue, open connections, cache size, or active workers. Unlike a Counter, a Gauge does not accumulate the total number of event occurrences; the registry reads the current value through a function when the backend collects metrics or when a test queries the meter.
 
-Một điểm quan trọng khi kiểm thử Gauge là **vòng đời của đối tượng được quan sát**. Micrometer thường giữ tham chiếu yếu đến đối tượng mà Gauge đọc. Vì vậy, việc đăng ký Gauge không đảm bảo đối tượng đó sống đủ lâu. Nếu đối tượng bị garbage collector thu hồi, Gauge có thể trả về `NaN`. Test cần giữ tham chiếu mạnh đến state object trong suốt thời gian kiểm tra, thay đổi state có kiểm soát và đọc lại giá trị Gauge sau mỗi thay đổi.
+An important point when testing Gauges is **the lifecycle of the observed object**. Micrometer typically holds a weak reference to the object the Gauge reads from. Therefore, registering a Gauge does not guarantee that object lives long enough. If the object is collected by the garbage collector, the Gauge can return `NaN`. Tests need to hold a strong reference to the state object throughout the test, mutate state in a controlled manner, and re-read the Gauge value after each change.
 
-Trong module **OBSERVABILITY_INSTRUMENTATION_MICROMETER**, bài này hướng dẫn kiểm thử Gauge bằng `SimpleMeterRegistry`, quản lý object lifetime, quan sát mutable state, đo kích thước collection và queue, kiểm tra registry isolation và tránh các test phụ thuộc vào thời điểm garbage collection.
+In the **OBSERVABILITY_INSTRUMENTATION_MICROMETER** module, this article covers testing Gauges with `SimpleMeterRegistry`, managing object lifetimes, observing mutable state, measuring collection and queue sizes, verifying registry isolation, and avoiding tests that depend on garbage collection timing.
 
-## 1. Gauge đo giá trị hiện tại
+## 1. Gauge Measures the Current Value
 
-Gauge phù hợp với dữ liệu có thể tăng hoặc giảm theo thời gian:
+Gauge is suitable for data that can increase or decrease over time:
 
-- Số tác vụ đang chờ trong executor queue.
-- Số kết nối hiện đang được pool sử dụng.
-- Số entry hiện có trong cache.
-- Số request đang xử lý đồng thời.
-- Dung lượng hiện tại của một buffer.
+- Tasks waiting in an executor queue.
+- Connections currently in use by a pool.
+- Entries currently in a cache.
+- Requests currently being processed concurrently.
+- Current occupancy of a buffer.
 
-Ví dụ một queue có thể tăng khi submit task và giảm khi worker lấy task:
+For example, a queue can grow when tasks are submitted and shrink when a worker pulls tasks:
 
 ~~~text
 Queue size
@@ -28,13 +28,13 @@ Queue size
   0|──┴────────────────────────> time
 ~~~
 
-Gauge trả lời câu hỏi "hiện tại có bao nhiêu phần tử?". Nếu cần tổng số tác vụ đã được submit trong suốt vòng đời ứng dụng, hãy dùng Counter. Nếu cần thời gian một tác vụ chờ hoặc xử lý, dùng Timer.
+A Gauge answers the question "how many items are there right now?". If you need the total number of tasks submitted over the application's lifetime, use a Counter. If you need how long a task waited or took to process, use a Timer.
 
-Không dùng Gauge để mô tả một đại lượng chỉ tăng đơn điệu. Counter và FunctionCounter phù hợp hơn với tổng số sự kiện; Gauge dành cho trạng thái có thể thay đổi theo cả hai chiều.
+Do not use a Gauge to describe a monotonically increasing quantity. Counter and FunctionCounter are better suited for total event counts; Gauge is for state that can change in both directions.
 
-## 2. Gauge tham chiếu đến object được quan sát
+## 2. Gauge References the Observed Object
 
-Có thể đăng ký Gauge bằng một object và hàm lấy giá trị:
+You can register a Gauge with an object and a value-extraction function:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -64,13 +64,13 @@ public class QueueMetrics {
 }
 ~~~
 
-Gauge không chụp một bản sao của giá trị `queueDepth` khi đăng ký. Nó giữ tham chiếu đến object và gọi `AtomicInteger::get` khi đọc giá trị. Vì `queueDepth` là mutable object, mỗi lần đọc có thể nhận được giá trị mới nhất.
+The Gauge does not take a copy of `queueDepth` upon registration. It holds a reference to the object and invokes `AtomicInteger::get` when reading the value. Because `queueDepth` is a mutable object, each read can receive the latest value.
 
-Micrometer thường giữ weak reference đến object được quan sát. Trong ví dụ, field `queueDepth` của `QueueMetrics` giữ strong reference nên object tồn tại cùng component. Nếu chỉ tạo object trong một biến local rồi bỏ tham chiếu sau khi đăng ký, object có thể bị garbage collector thu hồi.
+Micrometer generally holds a weak reference to the observed object. In the example, the `queueDepth` field of `QueueMetrics` holds a strong reference so the object stays alive with the component. If you only create the object in a local variable and drop the reference after registration, the object may be collected by the garbage collector.
 
-## 3. Vì sao test phải giữ strong reference?
+## 3. Why Must Tests Hold a Strong Reference?
 
-Ví dụ sau dễ tạo Gauge không ổn định:
+The following example easily produces an unstable Gauge:
 
 ~~~java
 void registerGauge(MeterRegistry registry) {
@@ -81,9 +81,9 @@ void registerGauge(MeterRegistry registry) {
 }
 ~~~
 
-Khi method kết thúc, biến local `depth` không còn được giữ bởi scope bên ngoài. Vì Gauge thường giữ weak reference, object có thể bị thu hồi. Khi đó, đọc Gauge có thể trả `NaN`.
+When the method exits, the local variable `depth` is no longer held by any outer scope. Because the Gauge typically holds a weak reference, the object may be collected. Reading the Gauge can then return `NaN`.
 
-Test đúng cần giữ object trong một biến hoặc field sống đến khi assertion hoàn tất:
+A proper test must keep the object in a variable or field that lives until assertions finish:
 
 ~~~java
 AtomicInteger depth = new AtomicInteger(3);
@@ -96,15 +96,15 @@ assertThat(registry.get("worker.queue.depth")
         .value()).isEqualTo(3.0);
 ~~~
 
-Biến `depth` vẫn đang được test giữ strong reference. Điều này làm test có vòng đời rõ ràng và không phụ thuộc vào thời điểm GC.
+The `depth` variable remains strongly referenced by the test. This gives the test a clear lifecycle and avoids dependence on GC timing.
 
-Không gọi `System.gc()` để ép object biến mất rồi khẳng định Gauge trả `NaN` trong unit test thông thường. JVM không đảm bảo thời điểm chạy GC; test kiểu đó dễ chập chờn giữa các môi trường.
+Do not call `System.gc()` to force the object to disappear and assert that the Gauge returns `NaN` in normal unit tests. The JVM does not guarantee when GC runs; such tests are prone to flakiness across environments.
 
-## 4. Dùng SimpleMeterRegistry để kiểm thử không cần backend
+## 4. Using SimpleMeterRegistry to Test Without a Backend
 
-`SimpleMeterRegistry` lưu meter trong bộ nhớ và cho phép đọc trực tiếp giá trị, phù hợp với unit test cho instrumentation. Test không cần Prometheus, OTLP Collector hoặc monitoring server.
+`SimpleMeterRegistry` stores meters in memory and allows direct reading of values, making it well suited for instrumentation unit tests. Tests do not need Prometheus, an OTLP Collector, or a monitoring server.
 
-Ví dụ kiểm tra Gauge phản ánh state sau khi thay đổi:
+Example verifying that the Gauge reflects state after mutations:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -149,17 +149,17 @@ class QueueGaugeTest {
 }
 ~~~
 
-Test xác nhận ba trạng thái:
+The test verifies three states:
 
-1. Giá trị ban đầu là 2.
-2. Sau khi state chuyển thành 7, Gauge đọc được 7.
-3. Sau khi state về 0, Gauge đọc được 0.
+1. Initial value is 2.
+2. After state changes to 7, the Gauge reads 7.
+3. After state returns to 0, the Gauge reads 0.
 
-Giá trị Gauge là `double`, do đó assertion có thể so sánh với `2.0` hoặc `7.0`. `SimpleMeterRegistry` không cần đợi một chu kỳ scrape định kỳ; test đọc meter trực tiếp.
+The Gauge value is a `double`, so assertions can compare against `2.0` or `7.0`. `SimpleMeterRegistry` does not need to wait for a periodic scrape cycle; the test reads the meter directly.
 
-## 5. Không dùng boxed immutable value làm state thay đổi
+## 5. Do Not Use Boxed Immutable Values as Mutable State
 
-Một lỗi thường gặp là đăng ký Gauge với một giá trị `Integer` hoặc `Long` rồi mong Gauge tự nhận biến local mới:
+A common mistake is registering a Gauge with an `Integer` or `Long` value and expecting the Gauge to automatically pick up a reassigned local variable:
 
 ~~~java
 Integer size = 5;
@@ -170,9 +170,9 @@ Gauge.builder("cache.size", size, Number::doubleValue)
 size = 10;
 ~~~
 
-Phép gán `size = 10` chỉ làm biến local trỏ sang object `Integer` mới. Gauge vẫn tham chiếu object cũ có giá trị 5. Ngoài ra, object cũ có thể bị GC vì Gauge không giữ strong reference.
+The assignment `size = 10` only points the local variable to a new `Integer` object. The Gauge still references the old object with value 5. Moreover, the old object can be garbage collected because the Gauge does not hold a strong reference.
 
-Hãy dùng một object mutable có vòng đời ổn định:
+Use a mutable object with a stable lifecycle:
 
 ~~~java
 AtomicInteger size = new AtomicInteger(5);
@@ -183,11 +183,11 @@ Gauge.builder("cache.size", size, AtomicInteger::get)
 size.set(10);
 ~~~
 
-Với dữ liệu cần cập nhật đồng thời từ nhiều thread, ưu tiên `AtomicInteger`, `AtomicLong`, `LongAdder` hoặc cấu trúc concurrent phù hợp. Tránh đọc một field mutable không có cơ chế đồng bộ nếu ứng dụng cập nhật nó đồng thời.
+For data updated concurrently from multiple threads, prefer `AtomicInteger`, `AtomicLong`, `LongAdder`, or an appropriate concurrent structure. Avoid reading a mutable field without synchronization if the application updates it concurrently.
 
-## 6. Kiểm thử kích thước collection và queue
+## 6. Testing Collection and Queue Size
 
-Gauge thường đo trực tiếp một collection hoặc queue:
+Gauges often measure a collection or queue directly:
 
 ~~~java
 import java.util.concurrent.BlockingQueue;
@@ -223,7 +223,7 @@ public class PendingTasksMetrics {
 }
 ~~~
 
-Test có thể thêm và lấy task khỏi queue rồi đọc Gauge:
+The test can add and poll tasks from the queue and then read the Gauge:
 
 ~~~java
 @Test
@@ -251,15 +251,15 @@ void gaugeTracksQueueSize() {
 }
 ~~~
 
-`PendingTasksMetrics` giữ queue bằng field, nên object queue còn sống khi component còn sống. Test giữ `metrics` trong biến local cho đến khi kiểm tra xong.
+`PendingTasksMetrics` retains the queue via a field, so the queue object stays alive as long as the component stays alive. The test keeps `metrics` in a local variable until verification completes.
 
-Với collection đồng thời thay đổi, `size()` thường là snapshot gần đúng tại thời điểm gọi. Không dùng Gauge để khẳng định một invariant nghiệp vụ cần tính chính xác tuyệt đối trong lúc nhiều thread đang thêm/xóa phần tử.
+For concurrently mutated collections, `size()` is generally an approximate snapshot at the time of the call. Do not use a Gauge to assert a strict business invariant while multiple threads are adding/removing elements.
 
-## 7. Gauge đọc giá trị khi được poll
+## 7. Gauge Reads Values When Polled
 
-Gauge không nhận callback mỗi khi object thay đổi. Thay vào đó, registry gọi hàm lấy giá trị khi meter được đọc hoặc khi registry export metrics.
+A Gauge does not receive a callback every time the object changes. Instead, the registry invokes the value function when the meter is read or when the registry exports metrics.
 
-Ví dụ:
+For example:
 
 ~~~java
 AtomicInteger activeRequests = new AtomicInteger();
@@ -271,23 +271,23 @@ Gauge.builder(
 ).register(registry);
 ~~~
 
-Khi request bắt đầu, ứng dụng tăng `activeRequests`; khi request kết thúc, ứng dụng giảm. Gauge sẽ phản ánh state ở lần đọc tiếp theo.
+When a request begins, the application increments `activeRequests`; when the request ends, the application decrements it. The Gauge will reflect the state at the next read.
 
-Vì vậy:
+Therefore:
 
-- Thay đổi state không tự tạo một sample ngay lập tức.
-- Nếu không có scrape hoặc lần đọc meter, backend chưa thấy giá trị mới.
-- Nếu state đổi nhiều lần giữa hai lần scrape, backend chỉ nhận giá trị ở lần quan sát tiếp theo; các giá trị trung gian không được lưu lại.
-- Một scrape có thể đọc state ở thời điểm hơi khác so với thời điểm test vừa cập nhật.
-- Với unit test dùng SimpleMeterRegistry, đọc trực tiếp `gauge().value()` để kiểm tra đồng bộ.
+- Changing state does not immediately produce a sample.
+- Without a scrape or meter read, the backend does not yet see the new value.
+- If state changes multiple times between two scrapes, the backend only receives the value at the next observation; intermediate values are not stored.
+- A scrape may read state at a slightly different time from when the test updated it.
+- In unit tests using SimpleMeterRegistry, read `gauge().value()` directly to verify synchronously.
 
-Không viết test kiểu "đợi 1 giây rồi hy vọng scrape đã chạy" khi đang kiểm tra logic Gauge. Hãy đọc meter trực tiếp ở unit test; dùng integration test riêng khi cần xác minh endpoint export.
+Do not write tests like "wait 1 second and hope a scrape ran" when testing Gauge logic. Read the meter directly in unit tests; use a separate integration test when you need to verify the export endpoint.
 
-## 8. Đăng ký Gauge một lần và giữ object ổn định
+## 8. Registering the Gauge Once and Keeping the Object Stable
 
-Gauge nên được đăng ký khi component hoặc meter owner được khởi tạo, sau đó object state được cập nhật trong suốt vòng đời component.
+A Gauge should be registered when the component or meter owner is initialized, and then the state object is updated over the component's lifetime.
 
-Không nên tạo Gauge mỗi lần xử lý request:
+Do not create a Gauge on every request:
 
 ~~~java
 public void handleRequest(MeterRegistry registry) {
@@ -298,9 +298,9 @@ public void handleRequest(MeterRegistry registry) {
 }
 ~~~
 
-Mỗi lần gọi method có thể tạo một object mới nhưng cùng tên và tag. Registry không tạo một Gauge độc lập cho từng request như cách code có thể tưởng; meter identity vẫn là name + tags, và đăng ký trùng có thể trả về meter đã tồn tại. Function của lần đăng ký đầu tiên tiếp tục được dùng, trong khi object mới không phải object mà Gauge đang quan sát.
+Each method call may create a new object with the same name and tags. The registry does not create an independent Gauge per request as the code might assume; meter identity remains name + tags, and duplicate registration can return the already existing meter. The function from the first registration continues to be used, while the new object is not the object the Gauge is observing.
 
-Cách đúng là dùng một state object ổn định cho một đại lượng tổng hợp:
+The right approach is to use one stable state object for an aggregate quantity:
 
 ~~~java
 public class RequestMetrics {
@@ -321,11 +321,11 @@ public class RequestMetrics {
 }
 ~~~
 
-Một Gauge đại diện số request đang hoạt động của component, không đại diện một Gauge mới cho mỗi request.
+One Gauge represents the component's active request count, not a new Gauge per request.
 
-## 9. Nếu đối tượng được thay thế, Gauge vẫn trỏ đến object cũ
+## 9. If the Object Is Replaced, the Gauge Still Points to the Old Object
 
-Giả sử component thay một queue bằng queue mới:
+Suppose a component replaces one queue with a new queue:
 
 ~~~java
 private BlockingQueue<Runnable> queue = new LinkedBlockingQueue<>();
@@ -335,9 +335,9 @@ public void replaceQueue() {
 }
 ~~~
 
-Nếu Gauge được đăng ký trực tiếp với object queue ban đầu, phép gán `queue = ...` không tự đổi object mà Gauge đang quan sát. Gauge tiếp tục tham chiếu yếu đến queue ban đầu.
+If the Gauge was registered directly against the initial queue object, assigning `queue = ...` does not automatically switch the object the Gauge observes. The Gauge continues holding a weak reference to the original queue.
 
-Nếu state object cần được thay thế, có thể dùng một holder ổn định như `AtomicReference`:
+If the state object needs to be replaceable, use a stable holder such as `AtomicReference`:
 
 ~~~java
 import java.util.concurrent.BlockingQueue;
@@ -370,30 +370,30 @@ public class ReplaceableQueueMetrics {
 }
 ~~~
 
-Gauge giữ weak reference đến `AtomicReference` ổn định; component giữ strong reference đến holder. Mỗi lần đọc, hàm lấy queue hiện tại từ holder. Khi thay queue, Gauge tự đọc object mới mà không cần đăng ký meter lần nữa.
+The Gauge holds a weak reference to the stable `AtomicReference`; the component holds a strong reference to the holder. On each read, the function obtains the current queue from the holder. When the queue is replaced, the Gauge automatically reads the new object without re-registering the meter.
 
-Test cần giữ `ReplaceableQueueMetrics` sống và kiểm tra trước/sau khi thay queue.
+Tests should keep `ReplaceableQueueMetrics` alive and verify before/after replacing the queue.
 
-## 10. Kiểm thử object lifetime mà không phụ thuộc GC
+## 10. Testing Object Lifetime Without Depending on GC
 
-Unit test nên kiểm tra contract mà ứng dụng kiểm soát được:
+Unit tests should verify the contract controlled by the application:
 
-- Component giữ state object bằng field.
-- Gauge được đăng ký một lần.
-- State được cập nhật.
-- Gauge đọc lại đúng giá trị.
-- Khi thay state, holder ổn định trỏ đến state mới.
-- Registry được đóng hoặc meter được loại bỏ khi fixture kết thúc.
+- The component retains the state object via a field.
+- The Gauge is registered once.
+- State is updated.
+- The Gauge reads back the correct value.
+- When replacing state, the stable holder points to the new state.
+- The registry is closed or meters are cleaned up when the fixture ends.
 
-Không nên dựa vào `System.gc()`, `Thread.sleep()` hoặc kiểm tra thời gian object bị thu hồi. GC là hoạt động do JVM quyết định; việc gọi `System.gc()` chỉ là gợi ý và không bảo đảm object bị thu hồi ngay.
+Do not rely on `System.gc()`, `Thread.sleep()`, or checking when an object gets collected. GC is controlled by the JVM; calling `System.gc()` is only a hint and does not guarantee immediate collection.
 
-Nếu cần kiểm tra hành vi khi owner kết thúc, hãy kiểm thử ở mức lifecycle của component hoặc integration test với context đóng/mở. Không dùng một assertion dựa vào NaN ngay sau khi bỏ biến local vì compiler/JIT và GC có thể làm thời điểm thu hồi thay đổi.
+If you need to test behavior when the owner shuts down, test at the component lifecycle level or in an integration test opening/closing the context. Do not write an assertion expecting `NaN` immediately after dropping a local variable because compiler/JIT optimizations and GC can alter collection timing.
 
-## 11. Kiểm thử registry isolation và meter identity
+## 11. Testing Registry Isolation and Meter Identity
 
-MeterRegistry giữ meter đã đăng ký. Nếu dùng chung một registry cho nhiều test, meter từ test trước có thể làm test sau đọc nhầm state hoặc gặp meter identity đã tồn tại.
+MeterRegistry retains registered meters. If one registry is shared across multiple tests, meters from an earlier test can cause later tests to read stale state or hit an existing meter identity.
 
-Nên tạo registry mới cho từng test:
+Create a fresh registry for each test:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -438,13 +438,13 @@ class CacheGaugeTest {
 }
 ~~~
 
-Mỗi test có registry riêng nên không bị ảnh hưởng bởi meter cùng tên từ test khác. Nếu cần test nhiều meter có cùng tên nhưng tag khác nhau, hãy khai báo tag rõ ràng và truy vấn đúng tag set.
+Each test has its own registry and is unaffected by meters of the same name from other tests. If you need to test multiple meters with the same name but different tags, declare tags explicitly and query the exact tag set.
 
-Nếu hai Gauge có cùng name và tag trong cùng registry, registry coi chúng có cùng meter identity. Đừng kỳ vọng đăng ký lần thứ hai sẽ thay thế function hoặc object mà Gauge đầu tiên đang quan sát.
+If two Gauges have the same name and tags in the same registry, the registry treats them as the same meter identity. Do not expect a second registration to replace the function or object observed by the first Gauge.
 
-## 12. Kiểm thử function gauge cho cache hoặc pool
+## 12. Testing Function Gauges for Caches or Pools
 
-Function gauge phù hợp khi object đã có API đọc trạng thái:
+A function gauge works well when the object already exposes a state-reading API:
 
 ~~~java
 Map<String, Object> cache = new ConcurrentHashMap<>();
@@ -471,13 +471,13 @@ assertThat(registry.get("cache.entries")
         .value()).isEqualTo(1.0);
 ~~~
 
-Hàm đọc Gauge nên nhẹ và nhanh. Không thực hiện truy vấn database, gọi HTTP hoặc quét một cấu trúc dữ liệu rất lớn mỗi lần scrape. Nếu giá trị cần tính toán tốn kém, cập nhật một state snapshot bằng tác vụ riêng rồi để Gauge đọc snapshot đó.
+The Gauge reader function should be lightweight and fast. Do not run database queries, make HTTP calls, or scan a very large data structure on every scrape. If a value is expensive to compute, update a state snapshot from a separate task and have the Gauge read that snapshot.
 
-Với cache có API `estimatedSize()` hoặc pool có API `getActiveCount()`, có thể dùng trực tiếp nếu hàm đọc an toàn và đủ nhẹ. Kiểm tra semantics của API; một số giá trị là ước lượng hoặc snapshot nhất thời.
+For caches with `estimatedSize()` or pools with `getActiveCount()`, you can use them directly if the reader function is safe and lightweight enough. Check the API's semantics; some values are estimates or transient snapshots.
 
-## 13. Test nhiều trạng thái của queue bằng một kịch bản có thể lặp lại
+## 13. Testing Multiple Queue States with a Repeatable Scenario
 
-Một test tốt không chỉ kiểm tra một giá trị ban đầu. Hãy tạo các chuyển trạng thái rõ ràng:
+A good test does not only check an initial value. Create clear state transitions:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -530,11 +530,11 @@ class QueueGaugeLifecycleTest {
 }
 ~~~
 
-Test này không dùng thread hoặc sleep nên kết quả lặp lại được. Nếu cần kiểm tra trạng thái queue trong executor thực tế, dùng `CountDownLatch` để giữ task đang chạy và đặt task khác vào queue; tránh dựa vào timing ngẫu nhiên.
+This test uses neither threads nor sleep, so its result is repeatable. If you need to test queue state in a real executor, use a `CountDownLatch` to hold a running task while enqueueing others; avoid relying on random timing.
 
-## 14. Kiểm thử concurrent update
+## 14. Testing Concurrent Updates
 
-Trong ứng dụng thật, nhiều thread có thể cập nhật state cùng lúc. Hãy dùng cấu trúc thread-safe:
+In real applications, multiple threads may update state simultaneously. Use thread-safe structures:
 
 ~~~java
 LongAdder completedInWindow = new LongAdder();
@@ -546,57 +546,57 @@ Gauge.builder(
 ).register(registry);
 ~~~
 
-Tuy nhiên, nếu `completedInWindow` chỉ tăng và biểu diễn tổng số công việc đã hoàn tất, Counter thường phù hợp hơn. Gauge chỉ nên dùng khi giá trị có thể được reset hoặc thay đổi theo một cửa sổ trạng thái có ý nghĩa.
+However, if `completedInWindow` only increases and represents total completed work, a Counter is usually more appropriate. Gauge should only be used when the value can be reset or changes across a meaningful state window.
 
-Với test concurrent, không nên assert một giá trị trung gian trong lúc worker vẫn đang cập nhật. Dùng `CountDownLatch` hoặc `Future.get()` để đợi tất cả task hoàn tất, rồi đọc Gauge. Điều đó giúp test xác nhận một trạng thái ổn định.
+In concurrent tests, do not assert an intermediate value while workers are still mutating state. Use `CountDownLatch` or `Future.get()` to wait for all tasks to complete before reading the Gauge. That ensures the test verifies a stable state.
 
-## 15. Khi Gauge trả NaN hoặc giá trị không như mong đợi
+## 15. When a Gauge Returns NaN or Unexpected Values
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| Gauge trả NaN | Object được quan sát đã bị GC | Kiểm tra strong reference ở component/test |
-| Gauge luôn giữ giá trị cũ | Dùng boxed immutable value hoặc đăng ký với object cũ | Dùng AtomicInteger/holder ổn định |
-| Gauge không thay đổi khi collection thay đổi | Function đọc nhầm object hoặc meter identity bị đăng ký trước | Kiểm tra object truyền vào builder |
-| Gauge không xuất hiện | Meter bị MeterFilter deny hoặc registry chưa nhận meter | Kiểm tra registry và filter |
-| Test đọc nhầm state | Dùng registry chung giữa nhiều test hoặc meter name/tag trùng | Tạo registry mới cho mỗi test |
-| Gauge trả số liệu chập chờn | State bị nhiều thread cập nhật không đồng bộ hoặc API trả snapshot gần đúng | Dùng atomic/concurrent state và hiểu semantics |
-| Gauge tạo meter trùng lặp | Đăng ký nhiều lần với cùng name/tag | Bind một lần trong lifecycle component |
+| Gauge returns NaN | Observed object was garbage collected | Check strong references in component/test |
+| Gauge always keeps old value | Using boxed immutable value or registered against old object | Use AtomicInteger/stable holder |
+| Gauge does not change when collection changes | Function reads wrong object or meter identity was registered earlier | Check object passed to builder |
+| Gauge does not appear | Meter denied by MeterFilter or registry has not received meter | Check registry and filters |
+| Test reads wrong state | Shared registry across tests or duplicate meter name/tags | Create a new registry for each test |
+| Gauge returns fluctuating values | State mutated concurrently without sync or API returns approximate snapshot | Use atomic/concurrent state and understand semantics |
+| Duplicate Gauge behavior | Registered multiple times with same name/tags | Bind once in component lifecycle |
 
-Nếu Gauge trả NaN trong production, đừng chỉ đổi sang strong reference ngay. Trước hết xác định object nào đang bị quan sát và component nào phải sở hữu object đó. Giữ strong reference đúng nơi giúp lifecycle rõ ràng; giữ quá nhiều object không cần thiết có thể gây memory retention.
+If a Gauge returns NaN in production, do not immediately switch to a strong reference blindly. First identify which object is being observed and which component should own that object. Holding a strong reference in the right place keeps the lifecycle clear; holding too many objects unnecessarily can cause memory retention.
 
-## 16. Kiểm tra Gauge qua endpoint export
+## 16. Checking a Gauge via an Export Endpoint
 
-Unit test với SimpleMeterRegistry xác nhận logic đọc state. Nếu muốn xác minh endpoint Prometheus hoặc registry khác, cần một integration test riêng:
+Unit tests with SimpleMeterRegistry verify state-reading logic. To verify a Prometheus endpoint or another registry, write a separate integration test:
 
-1. Tạo ứng dụng context với registry/exporter tương ứng.
-2. Đăng ký Gauge bằng một state object được component giữ.
-3. Thay đổi state qua API hoặc test fixture.
-4. Gọi endpoint metrics.
-5. Kiểm tra sample có tên và tag mong đợi, cùng giá trị mới.
-6. Đóng context sau test để dọn executor, registry và các tài nguyên liên quan.
+1. Create an application context with the corresponding registry/exporter.
+2. Register the Gauge with a state object held by a component.
+3. Mutate state via API or test fixture.
+4. Call the metrics endpoint.
+5. Verify the sample has the expected name and tags, along with the new value.
+6. Close the context after the test to clean up executors, registries, and related resources.
 
-Không dùng một test unit SimpleMeterRegistry để kết luận Prometheus exposition đã đúng. Registry cụ thể có thể chuẩn hóa tên, thêm suffix hoặc biểu diễn Gauge theo quy ước riêng.
+Do not use a SimpleMeterRegistry unit test to conclude that Prometheus exposition is correct. Specific registries may normalize names, add suffixes, or represent Gauges according to their own conventions.
 
-## 17. Checklist kiểm thử Gauge
+## 17. Gauge Testing Checklist
 
-Trước khi chấp nhận một Gauge trong production, xác nhận:
+Before accepting a Gauge in production, confirm:
 
-- Gauge đại diện một trạng thái có thể tăng và giảm.
-- Đối tượng được quan sát có owner giữ strong reference trong thời gian cần thiết.
-- Gauge được đăng ký một lần với name/tag ổn định.
-- State mutable dùng atomic hoặc concurrent structure phù hợp.
-- Test giữ object trong scope và kiểm tra nhiều giá trị sau mutation.
-- Không dùng boxed immutable value để mong Gauge tự theo dõi phép gán mới.
-- Không dùng `System.gc()` hoặc `Thread.sleep()` để đồng bộ test.
-- Test tạo registry riêng và đóng registry sau khi chạy.
-- Nếu object có thể thay thế, Gauge đọc qua holder ổn định.
-- Hàm đọc Gauge nhẹ, không gọi I/O hoặc tính toán tốn kém.
-- Đã phân biệt số liệu snapshot của Gauge với tổng sự kiện của Counter.
-- Có integration test riêng nếu cần xác minh endpoint export.
+- The Gauge represents a state that can both rise and fall.
+- An owner holds a strong reference to the observed object for as long as needed.
+- The Gauge is registered once with a stable name and tags.
+- Mutable state uses appropriate atomic or concurrent structures.
+- Tests keep the object in scope and verify multiple values after mutations.
+- Boxed immutable values are not used in hopes the Gauge will track reassignments.
+- `System.gc()` or `Thread.sleep()` is not used for test synchronization.
+- Tests create an isolated registry and close it after running.
+- If the object can be replaced, the Gauge reads through a stable holder.
+- The Gauge reader function is lightweight, making no I/O or expensive calls.
+- Snapshot Gauge metrics are distinguished from total event Counts of Counters.
+- A separate integration test exists if export endpoint verification is needed.
 
-Gauge kiểm thử ổn định khi test kiểm soát được cả state và vòng đời object. Giữ strong reference đến đối tượng được quan sát, dùng mutable state có cơ chế đồng bộ, đăng ký meter một lần và đọc lại giá trị sau từng thay đổi sẽ giúp xác nhận Gauge phản ánh đúng trạng thái. Tránh phụ thuộc vào GC hoặc timing ngẫu nhiên; dùng `SimpleMeterRegistry` cho unit test và integration test riêng cho endpoint export.
+Gauge testing is reliable when the test controls both state and object lifecycle. Holding a strong reference to the observed object, using synchronized mutable state, registering the meter once, and re-reading values after each change will confirm the Gauge reflects the true state. Avoid depending on GC or arbitrary timing; use `SimpleMeterRegistry` for unit tests and dedicated integration tests for export endpoints.
 
-## Tài liệu tham khảo
+## References
 
 - [Micrometer - Gauges](https://docs.micrometer.io/micrometer/reference/concepts/gauges.html)
 - [Micrometer - MeterRegistry](https://docs.micrometer.io/micrometer/reference/concepts/registry.html)

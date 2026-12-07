@@ -1,75 +1,75 @@
-# Tạo Observation có Context, convention và handler tạo phép đo
+# Create an Observation with Context, Convention, and Handler to Produce Metrics
 
-Bài thực hành này xây dựng một Observation cho thao tác tính báo giá. Observation có Context riêng để giữ dữ liệu của một lần thực hiện, Convention chuẩn hóa tên và key-value, còn Handler dùng lifecycle để ghi Timer và Counter vào Micrometer registry.
+This hands-on exercise builds an Observation for a quote calculation operation. The Observation has its own Context to hold data for a single execution, a Convention to standardize names and key-values, and a Handler that uses the lifecycle to record a Timer and Counter into the Micrometer registry.
 
-Kết quả cần đạt:
+Expected outcomes:
 
-- Mỗi lần tính báo giá có một Observation với tên ổn định.
-- Context giữ channel, quote ID và outcome của lần thực hiện.
-- Convention đưa channel vào low-cardinality key-values và quote ID vào high-cardinality key-values.
-- Handler bắt đầu đo ở `onStart`, đánh dấu lỗi ở `onError` và ghi Timer/Counter ở `onStop`.
-- Test xác nhận success, decline và exception được ghi nhận đúng.
-- Metric tags chỉ chứa các giá trị có tập hữu hạn; quote ID không trở thành tag.
+- Each quote calculation has an Observation with a stable name.
+- The Context holds `channel`, `quote ID`, and `outcome` for that execution.
+- The Convention puts `channel` into low-cardinality key-values and `quote ID` into high-cardinality key-values.
+- The Handler starts timing in `onStart`, marks errors in `onError`, and records the Timer/Counter in `onStop`.
+- Tests verify that success, decline, and exception are recorded accurately.
+- Metric tags contain only bounded values; `quote ID` does not become a tag.
 
-Bài dùng Java 17 và API Micrometer Observation. Có thể chạy như một ví dụ Java độc lập với `SimpleMeterRegistry`; sau đó tích hợp cùng ý tưởng vào Spring Boot.
+The exercise uses Java 17 and the Micrometer Observation API. It can run as a standalone Java example with `SimpleMeterRegistry`; afterward, the same design can be integrated into Spring Boot.
 
-## 1. Xác định thao tác cần quan sát
+## 1. Identify the Operation to Observe
 
-Giả sử hệ thống thương mại điện tử có use case tính báo giá. Một lần thực hiện nhận:
+Suppose an e-commerce system has a quote calculation use case. Each execution receives:
 
-- Mã báo giá.
-- Kênh bán hàng: web, mobile hoặc store.
-- Giá trị giỏ hàng.
+- Quote ID.
+- Sales channel: `web`, `mobile`, or `store`.
+- Cart subtotal.
 
-Kết quả có thể là:
+Outcomes can be:
 
-- `approved`: báo giá hợp lệ.
-- `declined`: nghiệp vụ từ chối báo giá.
-- `error`: thao tác ném exception.
+- `approved`: valid quote.
+- `declined`: business logic declines the quote.
+- `error`: the operation throws an exception.
 
-Ta muốn trả lời các câu hỏi:
+We want to answer these questions:
 
-| Câu hỏi | Phép đo |
+| Question | Measurement |
 |---|---|
-| Có bao nhiêu lần tính báo giá theo channel và outcome? | Counter |
-| Thời gian tính báo giá theo channel và outcome là bao lâu? | Timer |
-| Một quote cụ thể đã được xử lý thế nào? | Trace/log dùng quote ID nếu chính sách dữ liệu cho phép |
+| How many quote calculations occurred by channel and outcome? | Counter |
+| How long did quote calculations take by channel and outcome? | Timer |
+| How was a specific quote processed? | Trace/logs using quote ID if permitted by data policy |
 
-Counter và Timer được tổng hợp qua nhiều lần thực hiện. Quote ID chỉ dùng để truy vết một lần thực hiện, không dùng làm metric tag.
+Counter and Timer are aggregated across many executions. Quote ID is only used to trace a single execution, not as a metric tag.
 
-## 2. Thiết kế các thành phần
+## 2. Design the Components
 
-Bài thực hành có bốn thành phần chính:
+The exercise has four main components:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| `QuoteObservationContext` | Giữ dữ liệu của một lần tính báo giá và trạng thái Timer.Sample |
-| `QuoteObservationConvention` | Đặt observation name, contextual name và key-values |
-| `QuoteMetricsHandler` | Tạo Timer.Sample khi bắt đầu, ghi Timer/Counter khi dừng |
-| `QuoteService` | Tạo Observation và thực thi use case trong lifecycle đó |
+| `QuoteObservationContext` | Holds data for a single quote calculation and `Timer.Sample` state |
+| `QuoteObservationConvention` | Sets observation name, contextual name, and key-values |
+| `QuoteMetricsHandler` | Creates `Timer.Sample` on start, records Timer/Counter on stop |
+| `QuoteService` | Creates the Observation and executes the use case within that lifecycle |
 
-Luồng xử lý:
+Processing flow:
 
 ```mermaid
 flowchart TD
     A["QuoteService.quote()"]
-    B["Tạo QuoteObservationContext"]
+    B["Create QuoteObservationContext"]
     C["QuoteObservationConvention"]
     D["ObservationRegistry"]
     E["QuoteMetricsHandler.onStart"]
     F["QuoteEngine.calculate"]
-    G["Context cập nhật outcome"]
+    G["Context updates outcome"]
     H["QuoteMetricsHandler.onStop"]
-    I["Timer + Counter trong MeterRegistry"]
+    I["Timer + Counter in MeterRegistry"]
 
     A --> B --> C --> D --> E --> F --> G --> H --> I
 ```
 
-Convention mô tả thao tác; Handler phản ứng với lifecycle. Không đặt logic nghiệp vụ vào Handler và không để QuoteService tự tạo Timer nếu Handler đã chịu trách nhiệm ghi phép đo.
+The Convention describes the operation; the Handler reacts to the lifecycle. Do not place business logic inside the Handler, and do not let `QuoteService` create a Timer itself if the Handler is already responsible for recording metrics.
 
-## 3. Chuẩn bị dependency
+## 3. Prepare Dependencies
 
-Nếu dự án chưa dùng Spring Boot dependency management, cần chọn phiên bản Micrometer tương thích và quản lý đồng bộ. Ví dụ các dependency tối thiểu cho bài độc lập:
+If the project does not yet use Spring Boot dependency management, choose compatible Micrometer versions and manage them consistently. Example minimal dependencies for the standalone exercise:
 
 ```xml
 <dependencies>
@@ -97,11 +97,11 @@ Nếu dự án chưa dùng Spring Boot dependency management, cần chọn phiê
 </dependencies>
 ```
 
-Với Spring Boot 3, các dependency Actuator/Micrometer thường đã được quản lý qua BOM. Không thêm phiên bản riêng lẻ cho từng module Micrometer nếu Spring Boot đang quản lý chúng.
+With Spring Boot 3, Actuator/Micrometer dependencies are usually managed via the BOM. Do not add individual versions for separate Micrometer modules if Spring Boot manages them.
 
-## 4. Tạo Context riêng cho báo giá
+## 4. Create a Dedicated Context for Quotes
 
-Context kế thừa `Observation.Context`. Đây là nơi giữ dữ liệu của một lần thực hiện, không phải một singleton dùng chung cho mọi request.
+The Context extends `Observation.Context`. It holds data for a single execution, not a singleton shared across all requests.
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -149,16 +149,16 @@ public final class QuoteObservationContext extends Observation.Context {
 }
 ```
 
-Context giữ hai loại dữ liệu:
+The Context holds two types of data:
 
-- `quoteId` và `channel` có sẵn khi tạo Observation.
-- `outcome` chỉ xác định sau khi use case hoàn tất hoặc phát sinh lỗi.
+- `quoteId` and `channel` are available when creating the Observation.
+- `outcome` is only determined after the use case completes or throws an error.
 
-`Timer.Sample` được lưu trong Context để Handler bắt đầu đo ở `onStart` và kết thúc ở `onStop`. Mỗi Observation có Context riêng nên sample không bị dùng chung giữa các request.
+`Timer.Sample` is stored in the Context so the Handler starts measuring in `onStart` and finishes in `onStop`. Each Observation has its own Context, so samples are never shared across requests.
 
-## 5. Viết ObservationConvention
+## 5. Write ObservationConvention
 
-Convention quy định cách đặt tên và key-values cho loại Context này.
+The Convention defines naming and key-values for this Context type.
 
 ```java
 import io.micrometer.common.KeyValues;
@@ -199,24 +199,24 @@ public final class QuoteObservationConvention
 }
 ```
 
-Convention tạo hai nhóm thuộc tính:
+The Convention produces two groups of attributes:
 
-| Key-value | Loại | Lý do |
+| Key-value | Type | Reason |
 |---|---|---|
-| `channel=web` | Low cardinality | Chỉ có một tập channel hữu hạn |
-| `quote.id=Q-...` | High cardinality | Mỗi lần báo giá có thể có ID khác nhau |
+| `channel=web` | Low cardinality | Only a finite set of channels exists |
+| `quote.id=Q-...` | High cardinality | Each quote can have a different ID |
 
-Low-cardinality values có thể trở thành metric dimensions. High-cardinality values dành cho tracing hoặc tín hiệu có thể truy vết từng lần thực hiện. Không đưa quote ID vào tag của Timer hoặc Counter.
+Low-cardinality values can become metric dimensions. High-cardinality values are intended for tracing or signals capable of tracing individual executions. Do not put quote ID into Timer or Counter tags.
 
-Tên `business.quote.calculate` ổn định và không chứa ID. Contextual name `calculate-quote` ngắn gọn để hiển thị trong công cụ tracing.
+The name `business.quote.calculate` is stable and contains no ID. The contextual name `calculate-quote` is concise for display in tracing tools.
 
-## 6. Viết Handler tạo phép đo
+## 6. Write the Handler That Produces Metrics
 
-Handler là nơi chuyển lifecycle Observation thành metrics. Ta dùng:
+The Handler turns the Observation lifecycle into metrics. We use:
 
-- `onStart`: khởi tạo Timer.Sample.
-- `onError`: đổi outcome thành `error`.
-- `onStop`: record duration và tăng execution Counter theo channel/outcome.
+- `onStart`: initializes `Timer.Sample`.
+- `onError`: sets outcome to `error`.
+- `onStop`: records duration and increments the execution Counter by channel/outcome.
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -269,15 +269,15 @@ public final class QuoteMetricsHandler
 }
 ```
 
-Handler chỉ hỗ trợ `QuoteObservationContext`, vì vậy nó không xử lý mọi Observation trong ứng dụng. Đây là cách giới hạn phạm vi handler theo loại Context.
+The Handler only supports `QuoteObservationContext`, so it does not process every Observation in the application. This is how you scope a handler by Context type.
 
-Timer và Counter dùng cùng hai tag có cardinality giới hạn: `channel` và `outcome`. Handler không đưa `quote.id` vào meter. High-cardinality key-value vẫn có thể được tracing handler sử dụng theo cấu hình của tracing stack.
+Both Timer and Counter use the same two bounded-cardinality tags: `channel` and `outcome`. The Handler does not pass `quote.id` to meters. High-cardinality key-values can still be used by tracing handlers according to your tracing stack configuration.
 
-Handler không tự quyết định kết quả nghiệp vụ thành công hay từ chối. QuoteService cập nhật outcome cho kết quả nghiệp vụ; Handler chỉ chuyển lỗi kỹ thuật thành outcome `error` và ghi phép đo khi Observation dừng.
+The Handler does not decide whether the business result succeeded or was declined. `QuoteService` updates outcome for business results; the Handler only converts technical exceptions into outcome `error` and records measurements when the Observation stops.
 
-## 7. Đăng ký Handler vào ObservationRegistry
+## 7. Register the Handler with ObservationRegistry
 
-Trong bài độc lập, tạo registry tường minh:
+In the standalone exercise, create the registry explicitly:
 
 ```java
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -290,13 +290,13 @@ observationRegistry.observationConfig()
     .observationHandler(new QuoteMetricsHandler(meterRegistry));
 ```
 
-Registry này có một custom handler ghi Timer và Counter. Không đăng ký thêm một handler khác cũng ghi cùng hai metric name/tag set, nếu không mỗi Observation có thể tạo phép đo trùng.
+This registry has one custom handler recording Timer and Counter. Do not register another handler that also records the same two metric names/tag sets, otherwise each Observation could produce duplicate measurements.
 
-Trong Spring Boot, thường inject `ObservationRegistry` do framework quản lý và đăng ký custom handler vào registry đó bằng cơ chế customizer phù hợp với phiên bản Spring Boot. Kiểm tra các handler auto-configured trước khi thêm handler mới. Nếu dùng `DefaultMeterObservationHandler` đồng thời, hãy bảo đảm metric name do handler tùy chỉnh tạo không trùng với meter mà handler mặc định đã tạo.
+In Spring Boot, you typically inject the framework-managed `ObservationRegistry` and register custom handlers into it using the customizer mechanism appropriate for your Spring Boot version. Inspect auto-configured handlers before adding new ones. If using `DefaultMeterObservationHandler` concurrently, ensure metric names created by the custom handler do not collide with meters already created by the default handler.
 
-## 8. Tạo QuoteService sử dụng Context và Convention
+## 8. Create QuoteService Using Context and Convention
 
-Service tạo Context cho mỗi lần gọi, tạo Observation bằng Convention và thực thi logic trong `observe(...)`.
+The service creates a Context per call, creates an Observation using the Convention, and executes the logic inside `observe(...)`.
 
 ```java
 import io.micrometer.observation.Observation;
@@ -376,21 +376,21 @@ interface QuoteEngine {
 }
 ```
 
-Luồng thực thi:
+Execution flow:
 
-1. QuoteService tạo Context mới với quote ID và channel.
-2. Convention cung cấp tên, contextual name và key-values.
-3. Observation bắt đầu; Handler tạo Timer.Sample.
-4. QuoteEngine tính báo giá.
-5. Service đặt outcome thành `approved` hoặc `declined`.
-6. Observation dừng; Handler ghi Timer và Counter.
-7. Nếu QuoteEngine ném exception, Observation gọi `onError`; Handler đặt outcome thành `error`, sau đó `onStop` vẫn ghi phép đo.
+1. `QuoteService` creates a new Context with `quote ID` and `channel`.
+2. The Convention supplies the name, contextual name, and key-values.
+3. The Observation starts; the Handler creates `Timer.Sample`.
+4. `QuoteEngine` calculates the quote.
+5. The Service sets `outcome` to `approved` or `declined`.
+6. The Observation stops; the Handler records Timer and Counter.
+7. If `QuoteEngine` throws an exception, the Observation invokes `onError`; the Handler sets `outcome` to `error`, and then `onStop` still records the metrics.
 
-Dùng enum cho channel giúp giá trị tag thuộc tập hữu hạn. Nếu nhận channel từ request, hãy xác thực hoặc chuẩn hóa trước khi tạo Context; không đưa chuỗi tùy ý trực tiếp vào metric tag.
+Using an enum for `channel` keeps tag values within a bounded set. If receiving `channel` from a request, validate or normalize it before creating the Context; never pass arbitrary strings directly into metric tags.
 
-## 9. Chạy thử với SimpleMeterRegistry
+## 9. Run a Demo with SimpleMeterRegistry
 
-Tạo registry và service trong một chương trình nhỏ:
+Create the registries and service in a small program:
 
 ```java
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -450,24 +450,24 @@ public class QuoteObservationDemo {
 }
 ```
 
-Sau hai lần gọi, registry có các meter theo channel/outcome tương ứng. Timer count của mỗi tổ hợp bằng số lần Observation hoàn tất với tổ hợp đó. Counter execution cũng tăng một lần cho mỗi Observation.
+After two calls, the registry holds meters for the respective channel/outcome combinations. The Timer count for each combination equals the number of Observations completed with that combination. The execution Counter also increments once per Observation.
 
-`SimpleMeterRegistry` giữ dữ liệu trong bộ nhớ để kiểm thử và minh họa. Nó không export metrics đến Prometheus. Khi tích hợp Prometheus, thay registry cụ thể bằng registry được cấu hình trong ứng dụng và giữ nguyên API `MeterRegistry`.
+`SimpleMeterRegistry` keeps data in memory for testing and demonstration. It does not export metrics to Prometheus. When integrating Prometheus, swap the concrete registry for the registry configured in your application while keeping the `MeterRegistry` API unchanged.
 
-## 10. Kiểm tra dữ liệu được tạo ra
+## 10. Inspect the Generated Data
 
-Sau khi chạy demo, kiểm tra:
+After running the demo, verify:
 
-| Meter | Tags | Kết quả mong đợi |
+| Meter | Tags | Expected result |
 |---|---|---|
 | `business.quote.executions` | `channel=web,outcome=approved` | Counter = 1 |
 | `business.quote.executions` | `channel=mobile,outcome=approved` | Counter = 1 |
 | `business.quote.duration` | `channel=web,outcome=approved` | Timer count = 1 |
 | `business.quote.duration` | `channel=mobile,outcome=approved` | Timer count = 1 |
 
-Không có tag `quote.id`. Mỗi quote có ID khác nhau nhưng không làm tăng số meter identity. Nếu đưa quote ID thành tag, số time series có thể tăng theo số lần báo giá.
+There is no `quote.id` tag. Each quote has a different ID without increasing the number of meter identities. Making `quote ID` a tag would cause time series to grow with the number of quotes.
 
-Có thể kiểm tra trực tiếp:
+You can check directly:
 
 ```java
 double webCount = meters.get("business.quote.executions")
@@ -483,11 +483,11 @@ long webTimerCount = meters.get("business.quote.duration")
     .count();
 ```
 
-Với một lần gọi thành công qua channel web, cả hai giá trị đều bằng 1. Timer count là số lần record duration, không phải số giây.
+With one successful call through the `web` channel, both values equal 1. Timer count is the number of duration recordings, not the number of seconds.
 
-## 11. Thêm test cho success, decline và exception
+## 11. Add Tests for Success, Decline, and Exception
 
-Test nên tạo registry mới cho mỗi trường hợp để meter state không rò rỉ giữa các test.
+Tests should create a fresh registry per case so meter state does not leak between tests.
 
 ```java
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -580,21 +580,21 @@ class QuoteObservationTest {
 }
 ```
 
-Test exception xác nhận hai điều: lỗi được truyền lại cho caller và Handler vẫn ghi nhận lần thực thi với outcome `error`. Không nuốt exception chỉ để metrics được ghi; lifecycle Observation chịu trách nhiệm hoàn tất phép đo.
+The exception test confirms two things: the error is rethrown to the caller and the Handler still records the execution with outcome `error`. Do not swallow exceptions just to record metrics; the Observation lifecycle is responsible for completing the measurement.
 
-Trong test suite thực tế, nên dùng `@BeforeEach`/`@AfterEach` hoặc fixture tương đương để khởi tạo và đóng registry ngay cả khi assertion thất bại.
+In a real test suite, use `@BeforeEach`/`@AfterEach` or an equivalent fixture so the registry is initialized and closed even when assertions fail.
 
-## 12. Kiểm tra convention và cardinality
+## 12. Verify Convention and Cardinality
 
-Convention phải tạo tên ổn định và phân loại key-value đúng:
+The Convention must produce stable names and classify key-values correctly:
 
-- `getName()` luôn trả về `business.quote.calculate`.
-- `getContextualName()` luôn trả về `calculate-quote`.
-- Low-cardinality chỉ chứa channel đã chuẩn hóa.
-- High-cardinality chứa quote ID nếu tracing pipeline được cấu hình để dùng nó.
-- Handler metrics chỉ dùng channel và outcome.
+- `getName()` always returns `business.quote.calculate`.
+- `getContextualName()` always returns `calculate-quote`.
+- Low-cardinality contains only normalized channel.
+- High-cardinality contains quote ID if the tracing pipeline is configured to use it.
+- The metrics handler uses only `channel` and `outcome`.
 
-Có thể thêm assertion cho tags của meter:
+You can add an assertion for the meter's tags:
 
 ```java
 assertThat(
@@ -610,13 +610,13 @@ assertThat(
     .doesNotContain("quote.id");
 ```
 
-Nếu phiên bản AssertJ hoặc kiểu collection trong dự án không hỗ trợ cách trích xuất trên, hãy kiểm tra danh sách `Tag` bằng stream và assertion thông thường. Mục tiêu là xác nhận quote ID không xuất hiện trong metric tags.
+If your AssertJ version or collection type does not support that extraction style, inspect the `Tag` list using streams and standard assertions. The goal is to confirm `quote.id` does not appear in metric tags.
 
-Không đưa raw customer ID, email, payment reference hoặc payload vào high-cardinality tracing attributes nếu dữ liệu đó không được phép export. High-cardinality không đồng nghĩa với dữ liệu được phép công khai.
+Do not put raw customer IDs, emails, payment references, or payloads into high-cardinality tracing attributes if that data is not permitted for export. High cardinality does not mean publicly permissible data.
 
-## 13. Tích hợp vào Spring Boot
+## 13. Integrate into Spring Boot
 
-Trong Spring Boot, inject `ObservationRegistry` do framework quản lý:
+In Spring Boot, inject the framework-managed `ObservationRegistry`:
 
 ```java
 @Service
@@ -628,67 +628,66 @@ class SpringQuoteService {
         this.observationRegistry = observationRegistry;
     }
 
-    // Tạo Observation với custom Context và Convention như ví dụ trước.
+    // Create Observation with custom Context and Convention as in the previous example.
 }
 ```
 
-Đăng ký custom handler vào registry được Spring Boot quản lý bằng cơ chế customizer của phiên bản Spring Boot đang dùng. Không tạo một `ObservationRegistry.create()` riêng trong mỗi service, vì handler auto-configured của framework sẽ không nhận các Observation thuộc registry độc lập đó.
+Register the custom handler into the Spring Boot-managed registry using the customizer mechanism of the Spring Boot version in use. Do not create a separate `ObservationRegistry.create()` in each service, because framework auto-configured handlers will not receive Observations belonging to that standalone registry.
 
-Nếu Actuator và Prometheus registry đã có, metrics handler mặc định có thể tạo meter cho Observation. Custom Handler trong bài thực hành tạo hai metric business riêng. Hãy kiểm tra meter names để tránh ghi trùng với metric mặc định; nếu muốn chỉ dùng handler mặc định, có thể thay custom handler bằng convention và cấu hình meter handler theo khả năng của framework.
+If Actuator and the Prometheus registry are present, the default metrics handler may create meters for the Observation. The custom Handler in this exercise creates two dedicated business metrics. Check meter names to avoid duplicating metrics from the default handler; if you want to use only the default handler, you can replace the custom handler with a convention and configure the meter handler as supported by the framework.
 
-Tracing handler có thể sử dụng high-cardinality key-value từ convention để gắn thuộc tính vào span. Metrics handler không nên đưa các giá trị đó thành tags.
+Tracing handlers can use high-cardinality key-values from the convention to attach attributes to spans. Metrics handlers should not turn those values into tags.
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | How to fix |
 |---|---|---|
-| Dùng một Context singleton cho mọi lần gọi | Dữ liệu giữa request bị ghi đè và Timer.Sample dùng sai | Tạo Context mới cho mỗi Observation |
-| Convention dùng quote ID làm low-cardinality | Cardinality metrics tăng theo số quote | Đưa ID vào high-cardinality hoặc log có kiểm soát |
-| Handler không kiểm tra Context type | Handler xử lý cả Observation không thuộc nghiệp vụ này | Cài `supportsContext()` chính xác |
-| Chỉ tạo Observation nhưng không có handler | Không có phép đo tùy chỉnh được ghi | Đăng ký Handler vào đúng ObservationRegistry |
-| Handler ghi Timer ở cả onStop và service tự record | Duration/count tăng hai lần | Chọn một nơi chịu trách nhiệm ghi |
-| Không đặt outcome trước khi stop | Meter có tag `unknown` | Cập nhật Context trước khi Observation kết thúc |
-| Không xử lý onError | Exception có thể bị ghi với outcome mặc định | Đặt outcome `error` trong `onError` |
-| Dùng registry riêng trong Spring Boot | Auto-configured handlers không nhận Observation | Inject registry do Boot quản lý |
-| Đăng ký cùng custom handler hai lần | Counter/Timer có thể ghi lặp | Kiểm tra cấu hình registry và handler |
-| Cho rằng SimpleMeterRegistry export Prometheus | Không thấy endpoint scrape | Dùng Prometheus registry phù hợp khi triển khai |
+| Using a singleton Context for all calls | Data across requests gets overwritten and Timer.Sample is misused | Create a new Context for each Observation |
+| Convention puts quote ID in low-cardinality | Metrics cardinality grows with quote count | Put ID in high-cardinality or controlled logs |
+| Handler does not check Context type | Handler processes Observations not belonging to this use case | Implement `supportsContext()` accurately |
+| Creating Observation without a handler | No custom metrics are recorded | Register Handler into the right ObservationRegistry |
+| Handler records Timer in onStop and service also records | Duration/count doubles | Pick one place responsible for recording |
+| Not setting outcome before stop | Meter gets `unknown` tag | Update Context before Observation finishes |
+| Not handling onError | Exceptions may be recorded with default outcome | Set outcome `error` inside `onError` |
+| Using a standalone registry in Spring Boot | Auto-configured handlers miss Observations | Inject the Boot-managed registry |
+| Registering the same custom handler twice | Counter/Timer may record duplicates | Check registry and handler configuration |
+| Assuming SimpleMeterRegistry exports Prometheus | Scrape endpoint does not appear | Use an appropriate Prometheus registry in deployment |
 
-## 15. Bài tập mở rộng
+## 15. Extension Exercises
 
-Sau khi hoàn thành phiên bản cơ bản, thử các yêu cầu sau:
+After completing the basic version, try these requirements:
 
-1. Thêm tag `currency` với tập giá trị hữu hạn.
-2. Thêm outcome `rejected` riêng cho lỗi validation nghiệp vụ.
-3. Đo riêng thời gian gọi pricing provider bằng một Observation con có tên khác.
-4. Thêm một handler chỉ ghi log lifecycle để kiểm tra thứ tự `onStart`, `onError`, `onStop`.
-5. Viết test xác nhận hai quote ID khác nhau vẫn dùng cùng meter identity khi channel/outcome giống nhau.
-6. Tích hợp Prometheus registry và kiểm tra output exposition.
-7. Tích hợp tracing bridge và xác nhận `quote.id` xuất hiện trên span nhưng không xuất hiện trong metric labels.
+1. Add a `currency` tag with a bounded set of values.
+2. Add a `rejected` outcome specifically for business validation failures.
+3. Separately measure calls to a pricing provider using a child Observation with a different name.
+4. Add a handler that only logs lifecycle events to inspect the order of `onStart`, `onError`, and `onStop`.
+5. Write a test verifying that two different quote IDs still use the same meter identity when `channel`/`outcome` are identical.
+6. Integrate the Prometheus registry and inspect exposition output.
+7. Integrate a tracing bridge and confirm `quote.id` appears on spans but not in metric labels.
 
-Với mỗi phần mở rộng, hãy viết rõ câu hỏi quan sát cần trả lời trước khi thêm metric hoặc tag. Đừng thêm dimension chỉ vì dữ liệu đang có sẵn trong Context.
+For each extension, clearly write down the observability question to answer before adding a metric or tag. Do not add a dimension merely because the data happens to be available in the Context.
 
-## 16. Tiêu chí hoàn thành
+## 16. Completion Criteria
 
-- [ ] Context riêng được tạo cho từng lần tính báo giá.
-- [ ] Convention hỗ trợ đúng Context type.
-- [ ] Observation name và contextual name ổn định.
-- [ ] Channel là low-cardinality key-value.
-- [ ] Quote ID là high-cardinality key-value.
-- [ ] Handler tạo Timer.Sample ở `onStart`.
-- [ ] Handler đổi outcome thành error ở `onError`.
-- [ ] Handler record Timer và Counter ở `onStop`.
-- [ ] Success, decline và exception đều có test.
-- [ ] Metric tags không chứa quote ID.
-- [ ] Không có handler hoặc instrumentation khác ghi trùng cùng metric.
-- [ ] Spring Boot sử dụng registry do framework quản lý khi tích hợp.
-- [ ] Đã xác minh output trên registry/exporter thực tế.
+- [ ] A dedicated Context is created for each quote calculation.
+- [ ] The Convention supports the right Context type.
+- [ ] Observation name and contextual name are stable.
+- [ ] `channel` is a low-cardinality key-value.
+- [ ] `quote.id` is a high-cardinality key-value.
+- [ ] The Handler creates `Timer.Sample` in `onStart`.
+- [ ] The Handler changes outcome to `error` in `onError`.
+- [ ] The Handler records Timer and Counter in `onStop`.
+- [ ] Success, decline, and exception all have tests.
+- [ ] Metric tags do not contain `quote.id`.
+- [ ] No other handler or instrumentation records duplicate metrics.
+- [ ] Spring Boot uses the framework-managed registry when integrated.
+- [ ] Output verified on an actual registry/exporter.
 
-Bài thực hành hoàn tất khi một lần tính báo giá tạo đúng một Observation, Context mang dữ liệu của lần đó, Convention chuẩn hóa tên và key-values, còn Handler ghi đúng một Timer sample và một execution count. Cách chia trách nhiệm này giúp instrumentation có thể tái sử dụng, kiểm thử độc lập và mở rộng sang tracing mà không đưa chi tiết backend vào logic nghiệp vụ.
+The exercise is complete when one quote calculation creates exactly one Observation, the Context carries data for that execution, the Convention standardizes names and key-values, and the Handler records exactly one Timer sample and one execution count. Separating responsibilities this way makes instrumentation reusable, independently testable, and extensible to tracing without leaking backend details into business logic.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer Observation](https://docs.micrometer.io/micrometer/reference/observation.html) — Context, Convention, Handler và lifecycle.
-- [Micrometer Observation Instrumentation](https://docs.micrometer.io/micrometer/reference/observation/instrumenting.html) — tạo Observation và instrument thao tác.
-- [Micrometer Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html) — Timer.Sample và ghi thời lượng.
-- [Spring Boot Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html) — ObservationRegistry, metrics và tracing trong Spring Boot.
-
+- [Micrometer Observation](https://docs.micrometer.io/micrometer/reference/observation.html) — Context, Convention, Handler, and lifecycle.
+- [Micrometer Observation Instrumentation](https://docs.micrometer.io/micrometer/reference/observation/instrumenting.html) — creating Observations and instrumenting operations.
+- [Micrometer Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html) — `Timer.Sample` and recording duration.
+- [Spring Boot Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html) — `ObservationRegistry`, metrics, and tracing in Spring Boot.

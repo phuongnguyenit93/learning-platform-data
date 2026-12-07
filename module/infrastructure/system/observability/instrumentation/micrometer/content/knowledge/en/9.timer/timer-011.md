@@ -1,86 +1,86 @@
-# Đối chiếu count, totalTime, mean và max bằng dữ liệu có thời lượng biết trước
+# Verifying count, totalTime, mean, and max Using Known Durations
 
-Micrometer Timer đo thời lượng của các lần thực hiện một thao tác và số lần thao tác được ghi nhận. Bốn thống kê cơ bản giúp trả lời bốn câu hỏi khác nhau: có bao nhiêu lần thực hiện, tổng thời gian đã tiêu tốn là bao nhiêu, thời lượng trung bình là bao nhiêu và lần thực hiện dài nhất trong cửa sổ thống kê là bao nhiêu.
+Micrometer `Timer` measures the duration of executions of an operation and the number of times the operation is recorded. Four basic statistics help answer four different questions: how many executions occurred, how much total time was spent, what the average duration was, and what the longest execution within the statistics window was.
 
-Để hiểu chính xác các thống kê này, hãy bắt đầu bằng một bộ dữ liệu có thời lượng đã biết. Khi ghi trực tiếp các Duration cố định vào Timer, ta có thể tính kết quả bằng tay rồi đối chiếu với API. Cách kiểm chứng này tách biệt ngữ nghĩa thống kê khỏi sai số của đồng hồ và thời gian thực thi trên máy.
+To understand these statistics precisely, start with a dataset of known durations. By recording fixed `Duration` values directly into a Timer, you can calculate the results by hand and verify them against the API. This verification approach separates statistical semantics from clock jitter and machine execution time.
 
-Bài học thuộc module OBSERVABILITY_INSTRUMENTATION_MICROMETER. Module này hướng dẫn sử dụng Micrometer để đo lường ứng dụng Java bằng counter, gauge, timer, distribution summary và nhãn có kiểm soát; tích hợp Spring Boot, xuất metrics đến hệ giám sát, kiểm soát cardinality, kiểm thử instrumentation và diễn giải số đo vận hành.
+This lesson belongs to the `OBSERVABILITY_INSTRUMENTATION_MICROMETER` module. The module teaches how to instrument Java applications with Micrometer using counters, gauges, timers, distribution summaries, and controlled tags; integrate Spring Boot, export metrics to monitoring systems, control cardinality, test instrumentation, and interpret operational metrics.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích ý nghĩa của count, totalTime, mean và max trong Timer.
-- Tính thủ công bốn thống kê từ một tập thời lượng đã biết.
-- Ghi các Duration cố định vào Timer và đọc kết quả bằng TimeUnit.
-- Viết kiểm thử đối chiếu kết quả mong đợi với giá trị Micrometer trả về.
-- Phân biệt mean với median và percentile.
-- Hiểu giới hạn của max theo cửa sổ thời gian và cách tổng hợp dữ liệu từ nhiều instance.
+- Explain the meaning of `count`, `totalTime`, `mean`, and `max` in a Timer.
+- Manually calculate all four statistics from a set of known durations.
+- Record fixed `Duration` values into a Timer and read results using `TimeUnit`.
+- Write tests comparing expected results against the values returned by Micrometer.
+- Distinguish `mean` from `median` and percentiles.
+- Understand the time-window limitation of `max` and how to aggregate data across multiple instances.
 
-## 1. Bốn thống kê trả lời bốn câu hỏi
+## 1. Four Statistics Answer Four Questions
 
-Timer ghi nhận các lần thực hiện cùng một loại thao tác. Mỗi lần ghi nhận đóng góp vào số lần thực hiện và tổng thời lượng.
+A Timer records executions of the same type of operation. Each recording contributes to the execution count and total duration.
 
-| Thống kê | Câu hỏi | Ý nghĩa |
+| Statistic | Question | Meaning |
 | --- | --- | --- |
-| `count()` | Có bao nhiêu lần được ghi nhận? | Tổng số lần thực hiện đã được Timer ghi nhận trong phạm vi thống kê của registry |
-| `totalTime(unit)` | Tất cả các lần cộng lại mất bao lâu? | Tổng thời lượng của các lần thực hiện, được chuyển sang đơn vị yêu cầu |
-| `mean(unit)` | Trung bình một lần mất bao lâu? | Tổng thời lượng chia cho số lần ghi nhận |
-| `max(unit)` | Lần dài nhất mất bao lâu? | Thời lượng lớn nhất được quan sát trong cửa sổ thống kê max |
+| `count()` | How many times was it recorded? | Total number of executions recorded by the Timer within the registry's statistical scope |
+| `totalTime(unit)` | How long did all executions take combined? | Total duration of recorded executions, converted to the requested unit |
+| `mean(unit)` | How long did one execution take on average? | Total duration divided by the number of recordings |
+| `max(unit)` | How long did the longest one take? | Largest duration observed within the max statistics window |
 
-Bốn giá trị có liên hệ với nhau nhưng không thể thay thế nhau. Count cao không có nghĩa latency cao. Total time lớn có thể do có nhiều request, do từng request chậm hoặc do cả hai. Mean cho biết mức trung bình, trong khi max cho biết một cực trị quan sát được trong cửa sổ max.
+These four values are related but cannot replace one another. High `count` does not imply high latency. Large `totalTime` can result from many requests, slow individual requests, or both. `mean` indicates the average level, whereas `max` indicates an extreme observed within the max window.
 
-## 2. Dùng bộ dữ liệu có thời lượng biết trước
+## 2. Using a Dataset with Known Durations
 
-Giả sử một thao tác thanh toán được ghi nhận bốn lần với thời lượng:
+Suppose a payment operation is recorded four times with these durations:
 
-| Lần thực hiện | Thời lượng |
+| Execution | Duration |
 | ---: | ---: |
 | 1 | 100 ms |
 | 2 | 200 ms |
 | 3 | 300 ms |
 | 4 | 400 ms |
 
-Từ dữ liệu này, có thể tính thủ công:
+From this data, you can calculate manually:
 
 **Count**
 
-Có bốn lần thực hiện nên:
+There are four executions, so:
 
 `count = 4`
 
 **Total time**
 
-Cộng tất cả thời lượng:
+Sum all durations:
 
-`totalTime = 100 + 200 + 300 + 400 = 1.000 ms`
+`totalTime = 100 + 200 + 300 + 400 = 1,000 ms`
 
 **Mean**
 
-Lấy tổng thời lượng chia cho số lần:
+Divide total duration by the count:
 
-`mean = 1.000 / 4 = 250 ms`
+`mean = 1,000 / 4 = 250 ms`
 
 **Max**
 
-Thời lượng lớn nhất trong bốn lần là:
+The largest duration among the four runs is:
 
 `max = 400 ms`
 
-Kết quả mong đợi:
+Expected results:
 
-| Thống kê | Kết quả |
+| Statistic | Result |
 | --- | ---: |
 | count | 4 |
-| totalTime | 1.000 ms |
+| totalTime | 1,000 ms |
 | mean | 250 ms |
 | max | 400 ms |
 
-Bộ dữ liệu cố định giúp ta biết chính xác kết quả phải nhận được. Nếu dùng `System.nanoTime()` hoặc đo một lời gọi dịch vụ thực, thời lượng phụ thuộc CPU, lịch chạy thread, GC và môi trường, nên không phù hợp để kiểm chứng phép tính cơ bản.
+A fixed dataset lets you know the exact results to expect. If you use `System.nanoTime()` or measure a real service call, the duration depends on CPU, thread scheduling, GC, and environment, making it unsuitable for verifying basic calculations.
 
-## 3. Ghi Duration đã biết vào Timer
+## 3. Recording Known Durations into a Timer
 
-Có thể tạo Timer từ MeterRegistry rồi ghi trực tiếp từng Duration:
+You can create a Timer from a `MeterRegistry` and record each `Duration` directly:
 
 ```java
 import java.time.Duration;
@@ -94,7 +94,7 @@ public final class PaymentMetrics {
 
     public PaymentMetrics(MeterRegistry registry) {
         this.paymentDuration = Timer.builder("checkout.payment.duration")
-                .description("Thời lượng xử lý thanh toán")
+                .description("Payment processing duration")
                 .register(registry);
     }
 
@@ -111,7 +111,7 @@ public final class PaymentMetrics {
 }
 ```
 
-Mỗi lời gọi `record(Duration)` ghi nhận một quan sát. Sau bốn lần ghi nhận, Timer có bốn mẫu thời lượng. Khi đọc thống kê, hãy chỉ rõ đơn vị mong muốn:
+Each `record(Duration)` call logs one observation. After four recordings, the Timer holds four duration samples. When reading statistics, specify the desired unit explicitly:
 
 ```java
 long count = paymentDuration.count();
@@ -120,17 +120,17 @@ double meanMillis = paymentDuration.mean(TimeUnit.MILLISECONDS);
 double maxMillis = paymentDuration.max(TimeUnit.MILLISECONDS);
 ```
 
-Trong đoạn mã này, cần import thêm:
+In this code snippet, you also need to import:
 
 ```java
 import java.util.concurrent.TimeUnit;
 ```
 
-Micrometer lưu thời lượng theo độ chính xác nội bộ của implementation và chuyển đổi sang TimeUnit khi đọc hoặc xuất. Dùng cùng một đơn vị cho totalTime, mean và max giúp so sánh trực tiếp, tránh nhầm lẫn giữa nanosecond, millisecond và second.
+Micrometer stores durations at the implementation's internal precision and converts them to `TimeUnit` when reading or exporting. Using the same unit for `totalTime`, `mean`, and `max` allows direct comparison and avoids confusion between nanoseconds, milliseconds, and seconds.
 
-## 4. Kiểm thử đối chiếu bốn thống kê
+## 4. Testing and Verifying the Four Statistics
 
-SimpleMeterRegistry cho phép kiểm tra Timer mà không cần khởi động backend giám sát. Ta tạo registry mới, ghi bốn Duration cố định, rồi đối chiếu kết quả.
+`SimpleMeterRegistry` lets you test a Timer without starting a monitoring backend. Create a new registry, record four fixed `Duration` values, and verify the results.
 
 ```java
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
@@ -149,7 +149,7 @@ class TimerStatisticsTest {
         var registry = new SimpleMeterRegistry();
 
         Timer timer = Timer.builder("checkout.payment.duration")
-                .description("Thời lượng xử lý thanh toán")
+                .description("Payment processing duration")
                 .register(registry);
 
         timer.record(Duration.ofMillis(100));
@@ -165,11 +165,11 @@ class TimerStatisticsTest {
 }
 ```
 
-Kiểm thử trên kiểm tra bốn thuộc tính riêng biệt. Nếu count đúng nhưng totalTime sai, hãy kiểm tra đơn vị hoặc cách ghi duration. Nếu totalTime đúng nhưng mean sai, hãy kiểm tra số lần được ghi nhận và cách tính trung bình. Nếu max khác kết quả mong đợi, hãy xem cấu hình cửa sổ max và thời điểm đọc.
+The test above verifies four distinct properties. If `count` is right but `totalTime` is wrong, check the units or how durations are recorded. If `totalTime` is right but `mean` is wrong, check the number of recordings and how the average is computed. If `max` differs from expectations, inspect the max window configuration and read timing.
 
-### Kiểm tra qua MeterRegistry
+### Querying Through MeterRegistry
 
-Nếu muốn kiểm tra cách lấy Timer theo tên và tag từ registry, có thể dùng:
+If you want to verify looking up a Timer by name and tags from the registry, you can use:
 
 ```java
 Timer timer = registry.get("checkout.payment.duration")
@@ -177,60 +177,60 @@ Timer timer = registry.get("checkout.payment.duration")
         .timer();
 ```
 
-Tên và tag trong truy vấn phải khớp với Meter.Id đã đăng ký. Nếu có nhiều provider, mỗi tổ hợp tag tương ứng với một meter riêng và các thống kê được tính riêng cho từng meter.
+The name and tags in the query must match the registered `Meter.Id`. If there are multiple providers, each tag combination corresponds to a separate meter and statistics are calculated independently for each meter.
 
-## 5. Công thức và cách diễn giải
+## 5. Formulas and Interpretation
 
-Với các thời lượng được ghi nhận `d1, d2, ..., dn`, các thống kê có thể diễn giải như sau:
+Given recorded durations `d1, d2, ..., dn`, the statistics can be interpreted as follows:
 
 **Count**
 
 `count = n`
 
-Count là số quan sát Timer đã ghi nhận. Nó không phải số thread, số người dùng hay số lần gọi dự kiến. Một lần thực hiện chỉ đóng góp khi code instrumentation thực sự ghi thời lượng vào Timer.
+Count is the number of observations the Timer has recorded. It is not the number of threads, users, or expected calls. An execution only contributes when instrumentation code actually records a duration into the Timer.
 
 **Total time**
 
 `totalTime = d1 + d2 + ... + dn`
 
-Total time cộng thời lượng của mọi lần được ghi nhận. Nếu cùng một Timer đo xử lý request, total time là tổng thời gian xử lý của các request đã ghi nhận, không phải thời gian đồng hồ thực tế mà tiến trình đã tồn tại.
+Total time sums the durations of every recorded execution. If a single Timer measures request processing, total time is the sum of processing times across recorded requests, not the wall-clock time the process has been alive.
 
 **Mean**
 
 `mean = totalTime / count`
 
-Mean là trung bình số học. Nếu chưa có quan sát nào, count bằng 0 và không có thời lượng trung bình có ý nghĩa để diễn giải. Không nên tự chia cho 0 trong truy vấn hoặc code phân tích.
+Mean is the arithmetic average. If there are no observations yet, `count` is 0 and there is no meaningful average duration to interpret. Avoid dividing by 0 in queries or analysis code.
 
 **Max**
 
 `max = max(d1, d2, ..., dn)`
 
-Max là thời lượng lớn nhất mà cơ chế thống kê max đang giữ. Với Micrometer, max của Timer thường là thống kê theo cửa sổ thời gian (time-window max), không nhất thiết là giá trị lớn nhất kể từ lúc ứng dụng khởi động.
+Max is the largest duration currently retained by the max statistics mechanism. In Micrometer, a Timer's max is usually a time-window max rather than the largest value since application startup.
 
-## 6. Phân biệt max theo cửa sổ với max trọn đời
+## 6. Distinguishing Time-Window Max from Lifetime Max
 
-Một điểm quan trọng khi đọc Timer là max có thể được quản lý theo cửa sổ thời gian. Micrometer sử dụng cơ chế time-window cho thống kê max; thời hạn và số cửa sổ đệm phụ thuộc DistributionStatisticConfig và cấu hình registry.
+An important detail when reading a Timer is that `max` can be managed using a time window. Micrometer uses a time-window mechanism for max statistics; expiration duration and buffer window count depend on `DistributionStatisticConfig` and registry configuration.
 
-Điều đó có nghĩa:
+This means:
 
-- Max phản ánh giá trị lớn nhất còn nằm trong cửa sổ thống kê hiện tại.
-- Khi quan sát cũ hết hạn và không có mẫu mới lớn hơn, max có thể giảm hoặc trở về 0 sau khi cửa sổ hết hiệu lực.
-- Max không nên được hiểu là đỉnh lớn nhất từ khi process khởi động.
-- Các registry và cấu hình khác nhau có thể có hành vi cửa sổ khác nhau.
+- Max reflects the largest value still inside the current statistics window.
+- When older observations expire and no larger new samples arrive, max can decrease or return to 0 once the window expires.
+- Max should not be interpreted as the highest peak since process startup.
+- Different registries and configurations can exhibit different window behaviors.
 
-Ví dụ, một request mất 2 giây được ghi nhận và trở thành max. Sau khi cửa sổ chứa quan sát đó hết hạn, nếu chỉ có các request 100–200 ms được ghi nhận trong cửa sổ mới, max có thể phản ánh 200 ms. Điều đó không có nghĩa request 2 giây chưa từng xảy ra; nó đã ra khỏi cửa sổ max.
+For example, a 2-second request is recorded and becomes max. After the window containing that observation expires, if only 100–200 ms requests are recorded in the new window, max may reflect 200 ms. That does not mean the 2-second request never occurred; it has simply aged out of the max window.
 
-Nếu cần giữ lịch sử các cực trị trong thời gian dài, hãy dựa vào hệ thống lưu trữ metrics và khoảng thời gian truy vấn phù hợp. Không dùng một lần đọc `timer.max()` như một kho lưu lịch sử.
+If you need to retain peak history over long periods, rely on your metrics storage system and appropriate query intervals. Do not treat a single `timer.max()` read as a historical archive.
 
-## 7. Mean không phải median hay percentile
+## 7. Mean Is Not Median or Percentile
 
-Mean là trung bình số học, còn median (p50) và percentile mô tả vị trí trong phân phối. Chúng có thể khác xa nhau khi dữ liệu lệch hoặc có một số request rất chậm.
+Mean is the arithmetic average, whereas median (p50) and percentiles describe positions within a distribution. They can diverge widely when data is skewed or when a few requests are very slow.
 
-Ví dụ, với các thời lượng:
+For example, given durations:
 
 `10 ms, 10 ms, 10 ms, 10 ms, 950 ms`
 
-Ta có:
+We have:
 
 - Count = 5.
 - Total time = 990 ms.
@@ -238,56 +238,56 @@ Ta có:
 - Median = 10 ms.
 - Max = 950 ms.
 
-Mean bị kéo lên bởi một quan sát rất lớn. Nó không cho biết phần lớn request hoàn tất trong khoảng bao lâu. Nếu cần phân tích phân phối latency, hãy cấu hình histogram hoặc percentile phù hợp với backend và mục tiêu quan sát. Percentile được tính và tổng hợp có quy tắc riêng; không thể khôi phục chính xác phân phối chỉ từ count, totalTime, mean và max.
+Mean is pulled upward by one very large observation. It does not indicate how quickly most requests finish. If you need to analyze latency distributions, configure histograms or percentiles tailored to your backend and observability goals. Percentiles have specific calculation and aggregation rules; you cannot accurately reconstruct a distribution from `count`, `totalTime`, `mean`, and `max` alone.
 
-## 8. Tổng hợp dữ liệu từ nhiều instance
+## 8. Aggregating Data Across Multiple Instances
 
-Khi một dịch vụ chạy trên nhiều instance, không nên lấy trung bình cộng các mean riêng lẻ nếu số request mỗi instance khác nhau.
+When a service runs across multiple instances, do not take the simple average of individual means if each instance handles a different number of requests.
 
-Giả sử:
+Suppose:
 
 | Instance | Count | Total time | Mean |
 | --- | ---: | ---: | ---: |
-| A | 100 | 10.000 ms | 100 ms |
-| B | 10 | 5.000 ms | 500 ms |
+| A | 100 | 10,000 ms | 100 ms |
+| B | 10 | 5,000 ms | 500 ms |
 
-Trung bình cộng hai mean là 300 ms, nhưng không phản ánh trung bình của toàn bộ 110 request.
+The simple average of the two means is 300 ms, which does not reflect the true average across all 110 requests.
 
-Mean tổng hợp đúng được tính từ tổng thời lượng chia tổng số lần:
+The proper aggregated mean is calculated from total duration divided by total count:
 
-`global mean = (10.000 + 5.000) / (100 + 10) ≈ 136,36 ms`
+`global mean = (10,000 + 5,000) / (100 + 10) ≈ 136.36 ms`
 
-Vì vậy, khi truy vấn metrics từ nhiều instance, hãy tổng hợp total time và count trước, rồi tính tỷ lệ. Cách này giữ trọng số theo số quan sát của từng instance.
+Therefore, when querying metrics across multiple instances, sum `totalTime` and `count` first, and then compute the ratio. This preserves proper weighting by each instance's observation count.
 
-## 9. Những lỗi thường gặp
+## 9. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Nhầm totalTime với thời gian chạy của process | Đánh giá sai mức tiêu thụ thời gian | Hiểu totalTime là tổng các duration được ghi |
-| Dùng count làm số request thành công | Bao gồm mọi lần được ghi, có thể cả request lỗi | Phân loại kết quả bằng tag hoặc meter riêng |
-| Đọc mean mà không kiểm tra count | Diễn giải trung bình khi chưa có quan sát | Kiểm tra count trước khi kết luận |
-| So sánh thời lượng ở đơn vị khác nhau | Sai lệch hàng nghìn hoặc hàng triệu lần | Dùng cùng TimeUnit |
-| Coi max là đỉnh từ lúc khởi động | Bỏ sót ý nghĩa time-window | Kiểm tra cấu hình expiry và buffer |
-| Dùng mean thay cho p95 hoặc p99 | Không nhận biết được đuôi latency | Cấu hình histogram/percentile |
-| Trung bình cộng mean của từng instance | Instance ít request có trọng số quá lớn | Cộng totalTime và count trước |
-| Dùng thời gian thực để test phép tính | Test phụ thuộc môi trường và tải | Ghi Duration cố định đã biết |
+| Confusing `totalTime` with process uptime | Misjudging time consumption | Understand `totalTime` is the sum of recorded durations |
+| Using `count` as successful request count | Includes every recorded run, potentially including failed requests | Classify outcomes using tags or separate meters |
+| Reading `mean` without checking `count` | Interpreting an average when no observations exist | Check `count` before drawing conclusions |
+| Comparing durations in different units | Off by thousands or millions of times | Use the same `TimeUnit` |
+| Treating `max` as peak since startup | Overlooking time-window semantics | Check expiry and buffer configuration |
+| Using `mean` instead of p95 or p99 | Missing latency tails | Configure histograms/percentiles |
+| Averaging per-instance means | Low-traffic instances get excessive weight | Sum `totalTime` and `count` first |
+| Using real wall time to test calculations | Tests depend on environment and load | Record fixed, known `Duration` values |
 
-## 10. Checklist kiểm chứng Timer
+## 10. Timer Verification Checklist
 
-Khi xây dựng hoặc review instrumentation, hãy kiểm tra:
+When building or reviewing instrumentation, verify:
 
-1. Mỗi lần thực hiện cần đo có gọi Timer record đúng một lần không?
-2. Bộ dữ liệu kiểm thử có thời lượng biết trước không?
-3. Count có bằng số mẫu đã ghi không?
-4. Total time có bằng tổng các mẫu sau khi đổi sang cùng đơn vị không?
-5. Mean có bằng totalTime chia count không?
-6. Max có bằng mẫu lớn nhất trong cửa sổ max hiện tại không?
-7. Có hiểu rõ cấu hình time-window của registry không?
-8. Có phân biệt mean với median và percentile không?
-9. Khi tổng hợp nhiều instance, có cộng count và totalTime trước khi tính mean không?
+1. Does each operation to measure call Timer `record` exactly once?
+2. Does the test dataset have known durations?
+3. Does `count` equal the number of recorded samples?
+4. Does `totalTime` equal the sum of samples after converting to the same unit?
+5. Does `mean` equal `totalTime` divided by `count`?
+6. Does `max` equal the largest sample in the current max window?
+7. Is the registry's time-window configuration clearly understood?
+8. Is `mean` distinguished from median and percentiles?
+9. When aggregating multiple instances, are `count` and `totalTime` summed before calculating `mean`?
 
-## Kết luận
+## Conclusion
 
-Count cho biết số lần được ghi nhận; totalTime là tổng thời lượng; mean là totalTime chia count; max là giá trị lớn nhất mà thống kê max đang giữ trong cửa sổ của nó. Dùng các Duration cố định như 100, 200, 300 và 400 ms giúp kiểm chứng chính xác count = 4, totalTime = 1.000 ms, mean = 250 ms và max = 400 ms.
+Count shows how many times an operation was recorded; `totalTime` is the total duration; `mean` is `totalTime` divided by `count`; `max` is the largest value currently held by the max statistic within its window. Using fixed `Duration` values such as 100, 200, 300, and 400 ms allows exact verification of `count = 4`, `totalTime = 1,000 ms`, `mean = 250 ms`, and `max = 400 ms`.
 
-Khi đọc metrics production, cần xem đơn vị, phạm vi thống kê và cấu hình cửa sổ. Mean không mô tả đầy đủ phân phối latency, còn max không nhất thiết là cực trị trọn đời. Kết hợp count, totalTime, mean, max với histogram hoặc percentile khi cần sẽ giúp diễn giải hiệu năng chính xác hơn.
+When reading production metrics, pay attention to units, statistical scope, and window configuration. `mean` does not fully describe latency distributions, and `max` is not necessarily a lifetime peak. Combining `count`, `totalTime`, `mean`, and `max` with histograms or percentiles when needed enables more accurate performance interpretation.

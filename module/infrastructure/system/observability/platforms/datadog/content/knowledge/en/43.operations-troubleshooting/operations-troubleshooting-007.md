@@ -1,261 +1,261 @@
-# Điều tra dữ liệu lệch giữa dashboard, monitor và SLO
+# Investigating discrepancies across dashboards, monitors, and SLOs
 
-Dashboard hiển thị 1% lỗi, monitor đang ALERT, còn SLO cho biết mức đạt mục tiêu khác hẳn. Ba kết quả có thể xuất phát từ một cấu hình sai, nhưng cũng có thể đều đúng vì đang đo các câu hỏi khác nhau. Nếu sửa ngưỡng chỉ để màu sắc trùng nhau, đội vận hành có thể che mất một sự cố thật hoặc làm thay đổi ý nghĩa SLO.
+A dashboard shows 1% errors, a monitor is in ALERT, and an SLO reports an entirely different compliance level. These three results can stem from a misconfiguration, or all three can be accurate because they measure different questions. Adjusting thresholds simply to make colors match can mask a real incident or alter the meaning of an SLO.
 
-Bài học thuộc chương **Vận hành và khắc phục**, hướng dẫn đối chiếu dữ liệu trong Datadog theo một trình tự có bằng chứng: nguồn, phạm vi, thời gian, toán học, chính sách dữ liệu thiếu và trạng thái. Trọng tâm là giải thích kết quả, sửa đúng phần sai và kiểm chứng khả năng sử dụng sau thay đổi.
+This lesson is part of the **Operations and Troubleshooting** chapter and presents an evidence-based reconciliation sequence in Datadog: source, scope, time, math, missing-data policy, and state semantics. The focus is explaining results, fixing actual mistakes, and verifying usability after changes.
 
-Các tên metric, tags, mốc thời gian và số liệu trong bài đều là giả định học tập. Ví dụ query không bảo đảm tồn tại trong tài khoản. Không cần tạo monitor, sửa SLO hoặc thay dashboard production để hoàn thành bài.
+Metric names, tags, timestamps, and figures in this lesson are hypothetical learning models. Query examples are not guaranteed to exist in any live account. You do not need to create monitors, edit SLOs, or modify production dashboards to complete this lesson.
 
-## 1. Phân biệt giá trị hiển thị, kết quả đánh giá và chỉ số mục tiêu
+## 1. Distinguish displayed value, evaluation outcome, and target indicator
 
-Ba đối tượng thường có vai trò khác nhau:
+The three objects serve distinct purposes:
 
-| Đối tượng | Câu hỏi thường trả lời | Thông tin cần đọc |
+| Object | Typical question answered | Details to inspect |
 |---|---|---|
-| Dashboard widget | Dữ liệu trong phạm vi đang chọn trông thế nào? | Query, nguồn, bộ chọn thời gian, phép giảm về một giá trị |
-| Monitor | Điều kiện cảnh báo có thỏa trong lần đánh giá không? | Query, cửa sổ đánh giá, ngưỡng, group và chính sách trạng thái |
-| SLO | Mức đạt SLI trong kỳ mục tiêu là bao nhiêu? | Loại SLO, định nghĩa good/bad hoặc uptime, kỳ và target |
+| Dashboard widget | What does data look like in the selected scope? | Query, source, time picker, value-reduction method |
+| Monitor | Did the alert condition hold during evaluation? | Query, evaluation window, threshold, grouping, state policy |
+| SLO | What is the SLI attainment over the target period? | SLO type, good/bad or uptime definition, target window, target |
 
-Một dashboard có thể hiển thị điểm cuối, trung bình hoặc giá trị tổng hợp. Query Value widget của Datadog cho phép lựa chọn cách giảm dữ liệu trong cửa sổ; một số lớn trên màn hình không mặc định là giá trị tức thời. [Tài liệu Query Value Widget](https://docs.datadoghq.com/dashboards/widgets/query_value/).
+A dashboard can display the last point, average, or aggregated total. Datadog's Query Value widget lets you choose how points in the window reduce to a single number; a large number on screen is not automatically the instantaneous value. [Query Value Widget](https://docs.datadoghq.com/dashboards/widgets/query_value/).
 
-Monitor không chỉ là một đường biểu đồ có màu. Nó còn có thời điểm đánh giá, điều kiện kích hoạt, điều kiện khôi phục và xử lý dữ liệu thiếu.
+A monitor is not simply a colored line on a chart. It carries evaluation timing, trigger conditions, recovery conditions, and missing-data rules.
 
-SLO cũng không mặc định là trung bình của các giá trị mà dashboard đang vẽ. Cần xác định nó đo tỷ lệ sự kiện hay tỷ lệ thời gian có hành vi tốt.
+An SLO is likewise not automatically the average of values plotted by a dashboard. Determine whether it measures event ratios or time ratios of good behavior.
 
-Một báo cáo ban đầu nên mô tả:
+An initial report should state:
 
-> Tại thời điểm quan sát T, widget W hiển thị giá trị X với phạm vi A; monitor M có trạng thái Y cho group G; SLO S hiển thị SLI Z trên kỳ P.
+> At observation time T, widget W displays value X with scope A; monitor M is in state Y for group G; SLO S shows SLI Z over period P.
 
-Cách viết này chưa khẳng định có lỗi, nhưng tạo ra các đối tượng và phạm vi có thể kiểm tra. Câu “Datadog bị lệch số” không cho biết ba giá trị nào cần đối chiếu.
+This phrasing avoids assuming a bug prematurely while naming exact objects and scopes to audit. Saying "Datadog numbers disagree" does not tell anyone which three values need reconciling.
 
-## 2. Chọn một câu hỏi chuẩn để làm mốc
+## 2. Establish one canonical baseline question
 
-Trước khi cố làm ba con số bằng nhau, hãy thống nhất câu hỏi:
+Before trying to make three numbers equal, agree on the question:
 
 ```text
-Dịch vụ:
-Môi trường:
-Nhóm request hoặc đối tượng:
-Định nghĩa lỗi hoặc hành vi không đạt:
-Nguồn dữ liệu:
-Khoảng thời gian tuyệt đối:
-Đơn vị kết quả:
-Cách tính mong muốn:
+Service:
+Environment:
+Request group or target:
+Definition of failure or bad behavior:
+Data source:
+Absolute time window:
+Result unit:
+Intended calculation:
 ```
 
-Ví dụ giả định:
+Hypothetical example:
 
-> Trong checkout ở prod, với các yêu cầu thuộc nhóm thanh toán được xác định, bao nhiêu phần trăm yêu cầu đã thất bại trong khoảng UTC từ A đến B?
+> In checkout in prod, for defined payment requests, what percentage of requests failed between UTC timestamps A and B?
 
-Câu hỏi này yêu cầu tỷ lệ theo requests. Nó không đồng nghĩa “bao nhiêu phút monitor báo lỗi” hoặc “giá trị lớn nhất của tỷ lệ lỗi mỗi phút”.
+This question asks for a ratio of requests. It does not mean "how many minutes was the monitor alerting" or "peak per-minute error rate."
 
-Lập bảng ý nghĩa:
+Map each expression to its denominator:
 
-| Cách biểu đạt | Mẫu số |
+| Expression | Denominator |
 |---|---|
-| Tỷ lệ requests thất bại | Tổng requests thuộc phạm vi |
-| Tỷ lệ khoảng thời gian vi phạm | Số khoảng hoặc thời lượng được đánh giá |
-| Phần trăm thời gian monitor không ALERT | Thời gian theo cách tính SLO dựa trên monitor |
-| Error budget còn lại | Ngân sách lỗi theo target cùng kỳ SLO |
-| Số nhóm đang ALERT | Tập nhóm của monitor tại thời điểm |
+| Failed request ratio | Total in-scope requests |
+| Breaching interval ratio | Number of evaluated intervals or duration |
+| Percentage of time monitor is not ALERT | Time per monitor-based SLO calculation |
+| Remaining error budget | Allowed failure budget for the SLO target period |
+| Number of groups in ALERT | Monitor's active groups at that instant |
 
-Các đại lượng có thể liên quan nhưng không hoán đổi. Một nhóm nhỏ có tỷ lệ lỗi cao có thể làm monitor theo nhóm cảnh báo trong khi tỷ lệ toàn service thấp.
+These quantities relate to each other, yet they are not interchangeable. A small cohort with a high error rate can trigger a grouped monitor while the service-wide error ratio stays low.
 
-Mục tiêu đối chiếu có hai loại:
+Reconciliation has two valid outcomes:
 
-1. Chứng minh các đối tượng có cùng định nghĩa phải cho kết quả phù hợp.
-2. Giải thích vì sao các đối tượng cố ý khác định nghĩa có kết quả khác.
+1. Prove objects sharing the exact same definition produce consistent results.
+2. Explain why objects with intentionally different definitions produce different results.
 
-Loại thứ hai cũng là kết quả điều tra hợp lệ. Không nên đổi một SLO dựa trên thời gian thành dựa trên requests chỉ để nó giống một dashboard nếu mục tiêu vận hành vẫn yêu cầu thời gian.
+The second outcome is equally valid. Never rewrite a time-based SLO into a request-based one just to mirror a dashboard if operational goals still require time-based tracking.
 
-## 3. Chụp cấu hình và kết quả tại cùng mốc
+## 3. Capture configuration and results at the same timestamp
 
-Một ảnh chụp màn hình thường thiếu điều kiện ẩn trong editor. Cần giữ cả dữ liệu cấu hình đủ để giải thích con số.
+A screenshot often omits settings hidden inside editors. Preserve enough configuration context to explain the numbers.
 
-| Thuộc tính | Dashboard | Monitor | SLO |
+| Property | Dashboard | Monitor | SLO |
 |---|---|---|---|
-| Định danh đối tượng | Widget và dashboard | Monitor ID hoặc tên | SLO ID hoặc tên |
-| Nguồn | Metrics, logs, indexed spans hoặc nguồn khác | Loại monitor và query | Metric-based, monitor-based hoặc Time Slice |
-| Query đầy đủ | Kể cả formula/functions | Kể cả toán học và modifiers | Queries hoặc monitor nguồn |
-| Filter và groups | Kể cả template variables | Group đang đánh giá | Phạm vi và nhóm được chọn |
-| Thời gian | Dashboard/widget | Cửa sổ và delay | Kỳ SLO hoặc cửa sổ xem |
-| Giá trị | Số gốc và đơn vị | Giá trị đánh giá cùng trạng thái | SLI, target hoặc budget |
-| Chính sách thiếu dữ liệu | Fill và phép giảm | No-data, full-window và các lựa chọn liên quan | Cách diễn giải theo loại |
-| Thay đổi gần đây | Phiên bản query | Ngưỡng hoặc query đổi | Định nghĩa hoặc corrections |
+| Object ID | Widget and dashboard | Monitor ID or name | SLO ID or name |
+| Source | Metrics, logs, indexed spans, or other | Monitor type and query | Metric-based, monitor-based, or Time Slice |
+| Full query | Including formulas/functions | Including math and modifiers | Queries or source monitors |
+| Filters and groups | Including template variables | Evaluated group | Scope and selected groups |
+| Timing | Dashboard/widget window | Evaluation window and delay | SLO period or viewing window |
+| Value | Raw value and unit | Evaluated value and state | SLI, target, or budget |
+| Missing-data policy | Fill and reduction | No-data, full-window, and options | Behavior per SLO type |
+| Recent edits | Query revisions | Threshold or query edits | Definition edits or corrections |
 
-Không cần xuất toàn bộ cấu hình tổ chức. Chọn đúng ba đối tượng đang tranh luận và một group hoặc phạm vi nhỏ.
+You do not need to export the entire organization's configuration. Pick the three disputed objects and one narrow group or scope.
 
-Ghi thời điểm quan sát theo UTC giúp tránh việc người này đọc “hiện tại” sau khi dữ liệu đã bổ sung còn người kia nhìn trạng thái đánh giá trước đó.
+Recording observation time in UTC prevents one person from reading "now" after late data arrived while another inspects an earlier evaluation snapshot.
 
-Nếu cấu hình vừa được sửa, cần phân biệt:
+If configurations were edited recently, separate:
 
-- Cấu hình hiện tại sẽ tính thế nào.
-- Monitor thực sự đã đánh giá thế nào tại thời điểm sự cố.
-- SLO hiển thị lịch sử dưới định nghĩa và điều chỉnh nào.
+- How the current configuration will evaluate going forward.
+- How the monitor actually evaluated at incident time.
+- Under which definition and corrections the SLO displays history.
 
-Không dùng query hiện tại để giải thích một lần cảnh báo cũ mà không kiểm tra timeline thay đổi.
+Never use a freshly edited query to explain an older alert without checking the edit timeline.
 
-## 4. Xác minh nguồn và định nghĩa sự kiện
+## 4. Verify the data source and event definition
 
-Cùng nhãn “error rate” không chứng minh cùng nguồn dữ liệu.
+Sharing the label "error rate" does not prove two queries share a data source.
 
-| Nguồn giả định | Phạm vi cần xác nhận |
+| Hypothetical source | Scope to confirm |
 |---|---|
-| Metric do ứng dụng phát | Một điểm hoặc count đại diện điều gì? |
-| Metric có sẵn của APM | Cấp service/operation/resource và cách đo |
-| Metric tạo từ logs | Filter tại đường tạo metric và dimensions |
-| Truy vấn indexed logs | Tập bản ghi được giữ và có thể truy vấn |
-| Truy vấn indexed spans | Tập spans được giữ và lựa chọn query |
-| Synthetic hoặc service check | Các lần kiểm tra, không phải toàn bộ requests người dùng |
+| Application-emitted metric | What does one point or count represent? |
+| Built-in APM metric | Service/operation/resource level and measurement semantics |
+| Log-generated metric | Filter at metric-generation path and dimensions |
+| Indexed logs query | Subset of records retained and queryable |
+| Indexed spans query | Subset of spans retained and query criteria |
+| Synthetic or service check | Probe checks, not all end-user traffic |
 
-Ví dụ, một dashboard đếm log lỗi còn monitor dùng count requests thất bại. Một request có thể tạo nhiều log, hoặc một số lỗi không ghi cùng loại log. Kết quả không có lý do phải bằng nhau.
+For example, a dashboard counts error logs while a monitor uses failed request counts. One request can emit multiple error logs, or some failures might not emit that log category. Their numbers have no reason to match.
 
-Cần thống nhất định nghĩa:
+Align on exact definitions:
 
 ```text
-Một request đủ điều kiện là gì?
-Thất bại được xác định ở đâu?
-Retry được đếm như request riêng hay cùng giao dịch?
-Lỗi client có tính bad không?
-Request bị loại khỏi phạm vi theo điều kiện nào?
-Có sampling hoặc lựa chọn giữ ở nguồn không?
+What qualifies as an eligible request?
+Where is failure determined?
+Are retries counted per attempt or per business transaction?
+Do client errors count as bad?
+Under what conditions are requests excluded from scope?
+Is sampling or selective retention active at the source?
 ```
 
-Không lấy các chính sách nghiệp vụ này từ tên metric. Người sở hữu SLI và instrumentation cần xác nhận.
+Do not infer business rules from metric names alone. The SLI and instrumentation owners must confirm them.
 
-Khi chưa thể làm hai nguồn tương đương, hãy ghi rõ giới hạn. Có thể dùng logs để điều tra ví dụ lỗi và metrics để tính tỷ lệ, nhưng không dùng số log mẫu làm bằng chứng rằng số đếm metric phải khớp từng dòng.
+When two sources cannot be made equivalent, document the boundary. Logs can investigate failure examples while metrics calculate rates, without expecting log sample counts to match metric totals line for line.
 
-Một thay đổi giảm indexing có thể thay tập logs tìm kiếm mà không có cùng tác động lên một nguồn metric độc lập. Phải lần theo nguồn thật của từng đối tượng trước khi sửa công thức.
+Lowering log indexing changes searchable log sets without affecting an independent metric stream in the same way. Trace each object back to its true underlying source before editing formulas.
 
-## 5. Đối chiếu filters, template variables và group
+## 5. Reconcile filters, template variables, and grouping
 
-Sau nguồn, kiểm tra tập đối tượng được tính.
+After source, verify which entities are included.
 
-Bảng ví dụ:
+Example table:
 
-| Thuộc tính | Dashboard giả định | Monitor giả định | SLO giả định |
+| Attribute | Hypothetical Dashboard | Hypothetical Monitor | Hypothetical SLO |
 |---|---|---|---|
 | Service | checkout | checkout | checkout |
-| Env | Tất cả | prod | prod |
-| Region | Toàn bộ | Từng region | Chọn hai region |
-| Endpoint | Tất cả | payment | payment |
-| Phiên bản | Phiên bản mới | Mọi phiên bản | Mọi phiên bản |
-| Nhóm loại trừ | Có nhóm test | Không có | Không có |
+| Env | All | prod | prod |
+| Region | All | Per region | Two selected regions |
+| Endpoint | All | payment | payment |
+| Version | New version only | All versions | All versions |
+| Excluded groups | Excludes test cohort | None | None |
 
-Chỉ một dòng khác đã có thể giải thích một phần lệch.
+A single differing row can explain large discrepancies.
 
-Đặc biệt, tags gắn để mô tả monitor hoặc SLO không tự chứng minh query đang lọc theo tags đó. Cần đọc điều kiện dữ liệu trong query và lựa chọn nhóm, không chỉ nhãn của tài sản.
+In particular, tags attached to describe a monitor or SLO asset do not mean its underlying query filters by those tags. Read the data query filters and group selection, not asset metadata labels.
 
-Một quy trình nhỏ:
+Short workflow:
 
-1. Chọn một service, env và group cụ thể.
-2. Ghi query sau khi các biến dashboard được thay bằng giá trị thực.
-3. So điều kiện include và exclude.
-4. Kiểm tra trường hợp tag thiếu hoặc giá trị đã đổi tên.
-5. Chỉ mở rộng về tổng sau khi nhóm nhỏ đã được giải thích.
+1. Pick one specific service, env, and group.
+2. Expand dashboard query with template variables substituted by live values.
+3. Compare include and exclude conditions.
+4. Check for missing tags or renamed tag values.
+5. Only scale back up to service totals once small groups are explained.
 
-Nếu monitor theo từng region còn dashboard hiển thị tổng service, một region lỗi có thể bị làm mờ trong tổng. Đó có thể là thiết kế mong muốn: dashboard nhìn quy mô chung, monitor bảo vệ từng vùng.
+If a monitor groups by region while a dashboard plots the service total, one failing region can be diluted inside the global total. That can be intentional design: the dashboard tracks global scale while the monitor protects each region.
 
-Đừng sửa group của monitor thành tổng chỉ để cảnh báo biến mất. Trước hết cần xác nhận yêu cầu vận hành có cho phép một nhóm lỗi bị bù bởi các nhóm tốt hay không.
+Never flatten monitor grouping to global average just to clear alerts. First confirm operational requirements permit good regions to mask a failing region.
 
-## 6. Căn cửa sổ dữ liệu theo thời điểm đánh giá
+## 6. Align data windows to evaluation timing
 
-“Last 5 minutes” trên hai màn hình chưa chắc là cùng năm phút nếu chúng được xem hoặc đánh giá ở hai mốc khác nhau.
+"Last 5 minutes" on two screens rarely covers the exact same five minutes if inspected or evaluated at different times.
 
-Monitor có thể có evaluation delay, tức cửa sổ được đẩy lùi để chờ dữ liệu đến. Khi đối chiếu history và evaluation graphs, Datadog yêu cầu tính cả độ trễ này để nhìn đúng vùng dữ liệu. [Tài liệu Monitor History and Evaluation Graphs](https://docs.datadoghq.com/monitors/guide/history_and_evaluation_graphs/).
+Monitors can configure an evaluation delay, shifting the window backward to wait for incoming data. When reconciling monitor history and evaluation graphs, Datadog instructs factoring in this delay to inspect the exact evaluated interval. [Monitor History and Evaluation Graphs](https://docs.datadoghq.com/monitors/guide/history_and_evaluation_graphs/).
 
-Ví dụ giả định:
-
-```text
-Thời điểm đánh giá T:       10:10 UTC
-Cửa sổ monitor:            5 phút
-Evaluation delay:          2 phút
-
-Khoảng cần đối chiếu:      khoảng 10:03–10:08 UTC
-Dashboard đang xem:        10:05–10:10 UTC
-```
-
-Đây là minh họa cửa sổ; khi kiểm chứng cần dùng chi tiết mốc và cách chia bucket của cấu hình thật.
-
-Cần ghi thêm:
-
-- Rolling hay cumulative window.
-- Thời điểm bắt đầu của kỳ cumulative nếu có.
-- Timezone hiển thị.
-- Độ trễ của nguồn dữ liệu.
-- Thời gian bản chụp được lấy.
-- Group và thời điểm chuyển trạng thái.
-
-Một monitor đánh giá lúc dữ liệu chưa đủ có thể khác truy vấn lịch sử chạy sau khi dữ liệu muộn đã đến. Hãy phân biệt “kết quả với dữ liệu có tại T” và “kết quả khi đọc lại khoảng T về sau”.
-
-Không đặt evaluation delay tùy ý để ép số trùng. Nếu cần thay, phải có căn cứ từ độ trễ nguồn và yêu cầu phát hiện. Chờ lâu hơn có thể cho dữ liệu đầy hơn nhưng cũng làm cảnh báo đến chậm hơn.
-
-## 7. Tách tổng hợp theo nhóm và theo thời gian
-
-Một query có thể thực hiện nhiều phép tổng hợp:
+Hypothetical example:
 
 ```text
-Dữ liệu từng nguồn
-  -> gộp theo tags hoặc nguồn
-  -> tạo điểm theo bucket thời gian
-  -> tính formula
-  -> giảm cả cửa sổ thành một giá trị
-  -> áp điều kiện hoặc định nghĩa SLI
+Evaluation timestamp T:    10:10 UTC
+Monitor window:            5 minutes
+Evaluation delay:          2 minutes
+
+Interval to compare:       ~10:03–10:08 UTC
+Dashboard view:            10:05–10:10 UTC
 ```
 
-Thứ tự cụ thể cần đọc theo loại query. Sơ đồ chỉ ra những bước cần đối chiếu, không khẳng định mọi sản phẩm dùng cùng thứ tự.
+This illustrates window alignment; real verification must match exact bucket alignment and timestamps of active configuration.
 
-Với metric query, rollup điều khiển cách gom điểm theo thời gian; Datadog cũng áp dụng rollup tự động theo cách hiển thị. Vì vậy, một biểu đồ ở cửa sổ rộng có thể dùng độ phân giải khác cửa sổ ngắn. [Tài liệu Rollup](https://docs.datadoghq.com/dashboards/functions/rollup/).
+Also record:
 
-Ví dụ giả định có một lần tăng rất ngắn:
+- Rolling vs. cumulative window.
+- Start timestamp of any cumulative window.
+- Display timezone.
+- Source delivery latency.
+- Timestamp when snapshot was taken.
+- Group and state-transition timestamps.
 
-| Điểm trong một nhóm thời gian | Giá trị |
+A monitor evaluating before late data arrives can differ from a historical query run afterward. Distinguish "result from data available at T" from "result re-queried for interval T later."
+
+Do not invent arbitrary evaluation delays just to force numbers to match. Any delay change must balance source latency against detection speed requirements. Waiting longer yields fuller data but delays alerts.
+
+## 7. Separate space aggregation and time aggregation
+
+A query can apply several aggregation stages:
+
+```text
+Data per source
+  -> aggregate across tags or sources (space)
+  -> form time buckets (time rollup)
+  -> evaluate formula
+  -> reduce entire window to single scalar
+  -> apply threshold or SLI definition
+```
+
+Verify exact stage ordering for your query type. This outline marks checkpoints to verify, not a claim that all products evaluate identically.
+
+For metric queries, `rollup` governs time bucketing; Datadog also applies automatic rollup matching display resolution. Thus, wide windows can bucket at different granularity than short windows. [Rollup](https://docs.datadoghq.com/dashboards/functions/rollup/).
+
+Hypothetical spike example:
+
+| Point in time group | Value |
 |---|---:|
 | 1 | 0 |
 | 2 | 0 |
 | 3 | 100 |
 | 4 | 0 |
 
-Trung bình là 25, lớn nhất là 100 và điểm cuối là 0. Ba giá trị cùng tính từ một tập điểm, nhưng không mô tả cùng đặc điểm.
+Average is 25, max is 100, and last is 0. All three values compute from the exact same points yet describe completely different behaviors.
 
-Một dashboard dùng last có thể hiển thị 0 sau khi đợt tăng đã qua. Monitor dùng max của cửa sổ có thể còn đánh giá giá trị cao. Cần đọc cấu hình thay vì so màu.
+A dashboard using `last` can show 0 once the spike passes. A monitor evaluating `max` over the window may still see 100. Inspect query settings instead of comparing status colors.
 
-Hai câu hỏi cần tách:
+Separate two questions:
 
-- Có đủ bằng chứng về lần tăng hay không?
-- Phép tổng hợp đang được dùng có đúng ý định cảnh báo hay không?
+- Is there sufficient evidence that the spike occurred?
+- Does the chosen aggregator match the alerting intent?
 
-Không chọn một rollup mới chỉ vì nó làm đỉnh biến mất. Khi cần đối chiếu, căn phạm vi và phép tổng hợp trên một bản xem chẩn đoán; khi cần sửa sản phẩm vận hành, phải dựa vào câu hỏi cần bảo vệ.
+Never pick a new rollup just to smooth away a spike. For reconciliation, match scopes and aggregators in a diagnostic view; for editing operational assets, follow what needs protection.
 
-## 8. Tính tỷ lệ bằng tử số và mẫu số trước
+## 8. Compute ratios from numerators and denominators first
 
-Với count events, tỷ lệ trên toàn bộ requests và trung bình tỷ lệ của từng bucket thường khác nhau.
+For event counts, the ratio across total requests usually differs from the average of per-bucket ratios.
 
-Tập dữ liệu hoàn toàn giả định, gồm hai khoảng năm phút:
+Purely hypothetical dataset spanning two 5-minute intervals:
 
-| Khoảng | Tổng requests | Failed requests | Tỷ lệ lỗi |
+| Interval | Total requests | Failed requests | Error rate |
 |---|---:|---:|---:|
 | A | 100 | 10 | 10% |
 | B | 900 | 0 | 0% |
-| Tổng | 1.000 | 10 | 1% trên toàn bộ requests |
+| Total | 1,000 | 10 | 1% across all requests |
 
-Hai phép tính:
+Two calculations:
 
 ```text
-Tỷ lệ lỗi của toàn bộ requests:
+Error rate across all requests:
   (10 + 0) / (100 + 900) = 1%
 
-Trung bình hai tỷ lệ theo thời gian:
+Time-weighted average of the two interval rates:
   (10% + 0%) / 2 = 5%
 ```
 
-Mức lớn nhất theo bucket là 10%; tỷ lệ ở bucket cuối là 0%. Bốn kết quả 1%, 5%, 10% và 0% đều có phép tính rõ ràng. Chỉ có thể chọn kết quả đúng khi biết câu hỏi.
+Max bucket rate is 10%; last bucket rate is 0%. Four values—1%, 5%, 10%, and 0%—all follow valid math. Only the agreed question selects the right one.
 
-Nếu mục tiêu là “phần requests thất bại trong cả cửa sổ”, tỷ lệ từ tổng tử và tổng mẫu trả lời trực tiếp câu hỏi đó. Nếu mục tiêu là “trung bình tình trạng mỗi khoảng”, đó là một chỉ tiêu khác và cần được đặt tên tương ứng.
+If the goal is "share of requests that failed over the window," ratio of sums directly answers it. If the goal is "average per-interval health," that is a distinct indicator and must be named accordingly.
 
-Trong monitor Datadog, query arithmetic có `.as_count()` có đường đánh giá thay đổi thứ tự tổng hợp thời gian so với đường thông thường. Đối với tỷ lệ lỗi, cần kiểm tra modifiers và thứ tự tính; không chỉ nhìn tên metric cùng ký hiệu chia. [Tài liệu as_count() in Monitor Evaluations](https://docs.datadoghq.com/monitors/guide/as-count-in-monitor-evaluations/).
+In Datadog monitors, arithmetic queries using `.as_count()` follow an evaluation path changing time-aggregation order compared to default paths. For error rates, inspect modifiers and evaluation order rather than trusting metric names and a `/` symbol. [as_count() in Monitor Evaluations](https://docs.datadoghq.com/monitors/guide/as-count-in-monitor-evaluations/).
 
-Ví dụ cấu trúc query cho metric giả định, chỉ để đọc ý nghĩa:
+Illustrative query structure for hypothetical metrics, for semantic reading only:
 
 ```text
 sum(last_10m):
@@ -264,383 +264,383 @@ sum(last_10m):
   sum:checkout.requests.total{env:prod}.as_count()
 ```
 
-Cấu trúc này phải được điều chỉnh theo metric type và nguồn thực tế trước khi dùng. Bài không yêu cầu lưu hoặc thực thi query.
+Adjust structure to actual metric types and sources before use. This lesson does not require saving or running queries.
 
-Trong điều tra, vẽ tử và mẫu riêng trước. Một formula rỗng hoặc bất thường có thể xuất phát từ một nhánh không có dữ liệu, filter khác nhau hoặc mẫu số không hợp lệ.
+During investigation, plot numerator and denominator separately first. An empty or anomalous formula result often stems from one branch lacking data, mismatched filters, or an invalid denominator.
 
-## 9. Kiểm tra đơn vị, phần trăm và ý nghĩa metric type
+## 9. Check units, percentages, and metric type semantics
 
-Một giá trị 0,01 có thể biểu thị tỷ lệ 1%. Một giá trị 1 có thể là 1%, một request hoặc một request mỗi giây tùy định nghĩa. Nhãn hiển thị không tự sửa dữ liệu gốc.
+A value of `0.01` can represent 1%. A value of `1` can represent 1%, one request, or one request per second depending on definition. Display labels do not alter underlying math.
 
-Danh sách kiểm tra:
+Checklist:
 
-| Thành phần | Ví dụ vấn đề |
+| Component | Example pitfall |
 |---|---|
-| Hệ số phần trăm | Một nơi nhân 100, nơi khác dùng fraction |
-| Đơn vị thời gian | Nanoseconds, milliseconds và seconds bị lẫn |
-| Count và rate | Đếm sự kiện của cửa sổ bị so với tốc độ mỗi giây |
-| Gauge | Giá trị trạng thái bị cộng như sự kiện |
-| Histogram/distribution | Phép tổng hợp không tương đương giữa các nguồn |
-| Percentile | Trung bình p95 của các nhóm bị coi là p95 toàn bộ |
+| Percentage scaling | One asset multiplies by 100 while another leaves as fraction |
+| Time units | Nanoseconds, milliseconds, and seconds mixed |
+| Count vs. rate | Interval event counts compared with per-second rates |
+| Gauge | State values summed like event counts |
+| Histogram/distribution | Non-equivalent aggregations across sources |
+| Percentile | Averaging group p95s treated as global p95 |
 
-Ví dụ giả định: widget hiển thị 250 ms, monitor so với ngưỡng 0,2 nhưng query đang mang đơn vị seconds hay milliseconds chưa rõ. Không thể đánh giá ngưỡng trước khi xác nhận đơn vị gốc và cách format.
+Hypothetical example: a widget displays `250 ms`, while a monitor compares against threshold `0.2`, leaving unclear whether the underlying query carries seconds or milliseconds. Never evaluate thresholds before confirming raw units and formatting rules.
 
-Query Value cho phép đơn vị và conditional formatting; quy tắc màu cần được xét theo giá trị gốc, không chỉ đơn vị đã được tự format trên màn hình. [Tài liệu Query Value Widget](https://docs.datadoghq.com/dashboards/widgets/query_value/).
+Query Value widgets support custom units and conditional formatting; color rules evaluate against raw values rather than auto-formatted display units. [Query Value Widget](https://docs.datadoghq.com/dashboards/widgets/query_value/).
 
-Đối với percentile, cần hiểu tập quan sát mà phép percentile áp dụng. Hai p95 của hai vùng không đủ để tái tạo p95 trên mọi requests chỉ bằng phép trung bình đơn giản.
+For percentiles, track the exact observation set each percentile summarizes. Two regional p95s cannot reconstruct the true combined p95 across all requests via simple averaging.
 
-Nếu SLO đo “phần requests dưới ngưỡng độ trễ”, mẫu số là requests. Nếu dashboard vẽ p95, nó mô tả một thống kê phân phối. Hai đại lượng liên quan nhưng không là cùng một chỉ số.
+If an SLO tracks "share of requests under latency threshold," the denominator is requests. If a dashboard plots p95, it tracks a distribution quantile. The two relate but are not identical metrics.
 
-Một kết luận tốt sẽ nêu “sai hệ số phần trăm ở widget” hoặc “khác phép percentile”, không ghi chung “dashboard tính sai” khi chưa có bằng chứng về phép tính.
+A sharp conclusion states "widget missing 100x percent factor" or "different percentile semantics," never "dashboard math is wrong" without arithmetic proof.
 
-## 10. Xác định đúng loại SLO
+## 10. Confirm the exact SLO type
 
-Datadog có các loại SLO với ngữ nghĩa khác nhau. Cần đọc loại đang dùng trước khi so số:
+Datadog offers SLO types with distinct semantics. Check the active type before comparing numbers:
 
-| Loại | Căn cứ chính | Câu hỏi đối chiếu |
+| Type | Primary basis | Reconciliation question |
 |---|---|---|
-| Metric-based | Các counts good và bad thuộc phạm vi | Đã tính cùng tập sự kiện chưa? |
-| Monitor-based | Lịch sử trạng thái của monitor nguồn | Đã xem cùng monitor, group và trạng thái chưa? |
-| Time Slice | Điều kiện tốt trên từng khoảng bằng nhau | Đã dùng cùng độ dài slice và điều kiện chưa? |
+| Metric-based | In-scope good and bad event counts | Are the exact same event sets counted? |
+| Monitor-based | State history of source monitors | Are the same monitors, groups, and states checked? |
+| Time Slice | Good condition per equal time interval | Are slice length and condition aligned? |
 
-Metric-based SLO tính SLI theo các sự kiện tốt trên tổng sự kiện đủ điều kiện. Trong trải nghiệm hiện hành, cấu hình mới dùng good và bad; các định nghĩa tổng events cũ có xử lý tương thích riêng. Cần đọc cấu hình thật, không tự thay denominator chỉ vì quen giao diện cũ. [Tài liệu Metric-based SLOs](https://docs.datadoghq.com/service_level_objectives/metric/).
+Metric-based SLOs compute SLI as good events over total eligible events. Current UI setups use `good` and `bad` queries; legacy `total` definitions follow compatibility handling. Read actual config rather than assuming legacy patterns. [Metric-based SLOs](https://docs.datadoghq.com/service_level_objectives/metric/).
 
-Với mô hình good/bad của bài:
+In this lesson's good/bad model:
 
 ```text
 SLI = good / (good + bad)
 ```
 
-Điều kiện cần kiểm tra:
+Conditions to check:
 
-- Good và bad có cùng service, env và thời gian.
-- Hai tập có bị giao nhau ngoài ý định không.
-- Có loại sự kiện nào không thuộc good lẫn bad không.
-- Retry và lỗi client có được phân loại đúng chính sách.
-- Nhóm tổng và nhóm con có cùng phạm vi không.
+- `good` and `bad` share the same service, env, and time range.
+- The two sets do not overlap unintentionally.
+- No eligible events fall outside both `good` and `bad`.
+- Retries and client errors follow agreed policy.
+- Parent totals and subgroups share the same scope.
 
-Nếu denominator bằng 0 hoặc một nhánh không có dữ liệu, không tự tuyên bố SLI là 100%. Cần xem cách loại SLO và dữ liệu nguồn xử lý, cùng yêu cầu nghiệp vụ cho lúc không có tải.
+If the denominator is 0 or one branch has no data, do not automatically declare 100% SLI. Check how the SLO type and underlying data behave, plus business requirements during zero-traffic periods.
 
-Tên SLO hoặc tag “availability” không đủ để biết định nghĩa. Query và cấu hình là bằng chứng.
+An SLO name or `availability` tag does not reveal its definition. Queries and settings are the evidence.
 
-## 11. Phân biệt độ tin cậy theo requests và theo thời gian
+## 11. Distinguish request-based reliability from time-based reliability
 
-Quay lại hai khoảng A và B:
+Return to intervals A and B:
 
 ```text
 A: 100 requests, 10 failed
 B: 900 requests, 0 failed
 ```
 
-SLI theo requests trong tập giả định:
+Request-based SLI in this hypothetical dataset:
 
 ```text
 Good = 990
 Bad = 10
-SLI = 990 / 1.000 = 99%
+SLI = 990 / 1,000 = 99%
 ```
 
-Giả sử một định nghĩa theo thời gian coi mỗi khoảng năm phút là tốt khi tỷ lệ lỗi không quá 2%. A không tốt, B tốt. Có một trong hai khoảng tốt, nên SLI theo thời gian của mô hình là 50%.
+Suppose a time-based definition marks each 5-minute interval as good when its error rate does not exceed 2%. A is bad; B is good. One of two intervals is good, so the model's time-based SLI is 50%.
 
-Time Slice SLO của Datadog đánh giá uptime trên các khoảng bằng nhau theo điều kiện metric; có thể chọn độ dài slice được sản phẩm hỗ trợ. Khi nhập định nghĩa từ monitor, không nên mặc định rolling window của monitor được giữ nguyên. [Tài liệu Time Slice SLOs](https://docs.datadoghq.com/service_level_objectives/time_slice/).
+Datadog Time Slice SLOs evaluate uptime over equal slices using a metric condition; slice durations can be chosen from supported intervals. When importing a monitor definition, do not assume the monitor's rolling window carries over unchanged. [Time Slice SLOs](https://docs.datadoghq.com/service_level_objectives/time_slice/).
 
-Chênh lệch 99% và 50% không chứng minh hệ thống tính sai. Một bên đặt trọng số theo số requests, một bên theo thời lượng các khoảng trong ví dụ.
+The gap between 99% and 50% does not prove a calculation bug. One weights by request count, the other by interval duration in the example.
 
-Với Monitor-based SLO, SLI dựa trên lịch sử trạng thái monitor, không trực tiếp là tỷ lệ requests. Khi có nhiều monitor hoặc group, cần kiểm tra cách tính trạng thái tổng; không tự lấy trung bình uptime các hàng. `WARN` cũng không được coi như `ALERT` trong cách tính này. [Tài liệu Monitor-based SLOs](https://docs.datadoghq.com/service_level_objectives/monitor/).
+For Monitor-based SLOs, SLI derives from monitor state history rather than direct request ratios. With multiple monitors or groups, verify overall status rollup rules; never simply average row uptimes. `WARN` is also not treated the same as `ALERT` in these calculations. [Monitor-based SLOs](https://docs.datadoghq.com/service_level_objectives/monitor/).
 
-Một monitor hiện OK sau khoảng B vẫn có thể đi cùng SLO chưa đạt mục tiêu vì SLO còn tính lịch sử A. Cần so đúng kỳ trước khi gọi đó là mâu thuẫn.
+A monitor currently `OK` after interval B can coexist with a breaching SLO because the SLO still includes historical interval A. Compare matching periods before calling it a contradiction.
 
-Không sửa SLO để các phần trăm trùng nhau nếu chưa thống nhất thay đổi mục tiêu đo lường.
+Never edit an SLO just to make percentages match without agreeing on a change to the reliability objective.
 
-## 12. Dữ liệu thiếu, fill và trạng thái không đồng nghĩa
+## 12. Missing data, fill modifiers, and non-equivalent states
 
-Một đường biểu đồ được nối không chứng minh có mẫu thật tại mọi thời điểm. Interpolation có thể hỗ trợ căn các series để tính toán; lựa chọn fill ảnh hưởng cách diễn giải dữ liệu thưa. Cần kiểm tra type và modifiers cùng cấu hình query. [Tài liệu Interpolation and the Fill Modifier](https://docs.datadoghq.com/metrics/guide/interpolation-the-fill-modifier-explained/).
+A connected line on a graph does not prove real samples existed at every timestamp. Interpolation aligns series for arithmetic; `fill` choices govern how sparse series are handled. Check types, modifiers, and query configuration. [Interpolation and the Fill Modifier](https://docs.datadoghq.com/metrics/guide/interpolation-the-fill-modifier-explained/).
 
-Bốn trạng thái cần tách:
+Separate four states:
 
-| Trạng thái | Ý nghĩa cần xác minh |
+| State | Meaning to verify |
 |---|---|
-| Có giá trị 0 | Nguồn hoặc phép tính thực sự cho ra 0 theo ngữ nghĩa đã biết |
-| Không có điểm | Không có dữ liệu trả về trong phạm vi |
-| NaN hoặc không tính được | Formula thiếu nhánh hoặc phép toán không xác định |
-| Giữ giá trị/trạng thái trước | Một quy tắc đang sử dụng lịch sử thay cho quan sát mới |
+| Actual zero | Source or calculation genuinely yielded 0 per known semantics |
+| No data points | No data returned in scope |
+| NaN or uncomputable | Formula missing a branch or undefined operation |
+| Carry-forward value/state | A rule holds prior history instead of new observations |
 
-Monitor có lựa chọn xử lý missing data khác nhau; ảnh hưởng tới Monitor-based SLO cũng khác. Ví dụ, Show NO DATA và Show NO DATA and notify có thể dẫn tới cách tính uptime/downtime khác nhau theo tài liệu hiện hành. Không coi mọi cấu hình no-data có cùng ý nghĩa. [Tài liệu On Missing Data Configuration](https://docs.datadoghq.com/monitors/guide/on_missing_data/).
+Monitors offer distinct missing-data behaviors, impacting Monitor-based SLOs differently. For instance, `Show NO DATA` versus `Show NO DATA and notify` can affect uptime/downtime accounting per current docs. Never treat all no-data options as identical. [On Missing Data Configuration](https://docs.datadoghq.com/monitors/guide/on_missing_data/).
 
-Bài kiểm tra nên có các trường hợp:
+Test cases should cover:
 
 ```text
-Có requests và không lỗi
-Có requests và có lỗi
-Không có requests theo nghiệp vụ hợp lệ
-Nguồn telemetry ngừng gửi
-Chỉ tử số hoặc mẫu số thiếu
-Một group mới xuất hiện hoặc ngừng hoạt động
+Traffic present, zero errors
+Traffic present, errors present
+Valid zero-traffic period
+Telemetry source stopped sending
+Only numerator or denominator missing
+A new group appears or stops reporting
 ```
 
-Không thêm `default_zero()` chỉ để đường biểu đồ và monitor đều xanh. Trước hết phải biết số 0 có đúng ý nghĩa của đại lượng không.
+Never add `default_zero()` just to keep graphs and monitors green. First confirm whether 0 accurately reflects the underlying quantity.
 
-Khi formula có nhiều nhánh, kiểm tra từng nhánh riêng để xác định phần không có dữ liệu. Datadog cũng hướng dẫn cách tách các thành phần arithmetic khi điều tra no-data. [Tài liệu Troubleshooting No Data in Monitors](https://docs.datadoghq.com/monitors/guide/troubleshooting-no-data/).
+With multi-branch formulas, inspect each sub-query separately to isolate missing branches. Datadog also documents isolating arithmetic terms when debugging no-data. [Troubleshooting No Data in Monitors](https://docs.datadoghq.com/monitors/guide/troubleshooting-no-data/).
 
-Kết quả “không biết vì thiếu telemetry” cần được giữ khác với “dịch vụ không có lỗi”.
+Keep "unknown due to missing telemetry" distinct from "service had zero errors."
 
-## 13. Đọc giá trị monitor đã đánh giá và trạng thái theo thời gian
+## 13. Read evaluated monitor values and state timelines
 
-Sau khi query được hiểu, cần xem cách monitor chuyển giá trị thành trạng thái.
+Once the query is understood, examine how the monitor turns values into states.
 
-Datadog phân biệt Source Data với Evaluated Data trong preview. Một bên cho biết series hoặc query output, một bên cho biết monitor sẽ đánh giá theo query và thresholds hiện tại. Không dùng riêng một đường dữ liệu gốc để suy ra toàn bộ hành vi cảnh báo. [Tài liệu Configure Monitors](https://docs.datadoghq.com/monitors/configuration/).
+Datadog separates Source Data from Evaluated Data in previews. One shows underlying series/query output, while the other shows what the monitor evaluates against current query and thresholds. Never infer full alerting behavior from raw source lines alone. [Configure Monitors](https://docs.datadoghq.com/monitors/configuration/).
 
-Bảng đối chiếu:
+Checklist table:
 
-| Thành phần | Câu hỏi |
+| Component | Question |
 |---|---|
-| Aggregator | Average, max, min hay sum của cửa sổ? |
-| Comparator | Lớn hơn hay lớn hơn hoặc bằng? |
-| Alert threshold | Có đúng đơn vị không? |
-| Recovery threshold | Có khác ngưỡng kích hoạt không? |
-| Full window | Có cần đủ dữ liệu để đánh giá không? |
-| Evaluation delay | Đang chờ dữ liệu tới đến mốc nào? |
-| New group | Nhóm đã qua giai đoạn chờ chưa? |
-| Missing data | Giá trị và trạng thái được diễn giải ra sao? |
+| Aggregator | Average, max, min, or sum over the window? |
+| Comparator | Strictly greater (`>`) or greater/equal (`>=`)? |
+| Alert threshold | Matching units? |
+| Recovery threshold | Different from trigger threshold (hysteresis)? |
+| Full window | Must the full window contain data to evaluate? |
+| Evaluation delay | How far back is data delayed? |
+| New group | Has the group passed its startup evaluation delay? |
+| Missing data | How are gaps and states interpreted? |
 
-Ví dụ logic giả định: alert khi giá trị vượt 5, recovery khi về dưới 3. Sau khi có giá trị 6 rồi giảm còn 4, trạng thái có thể vẫn chưa thỏa điều kiện recovery theo chính sách. Widget tô xanh nếu dưới 5 sẽ không tự tương đương.
+Hypothetical logic example: alert above 5, recover below 3. After hitting 6 and dropping to 4, state may remain unrecovered per hysteresis policy. A widget turning green below 5 is not equivalent.
 
-Trạng thái và notification cũng là hai lớp. Monitor bị mute hoặc đang downtime không đồng nghĩa phép đo phía dưới bằng 0 hoặc SLI tự được loại khoảng đó.
+Monitor state and notifications are also two layers. Muting or scheduling downtime on a monitor does not set underlying metrics to 0 or automatically exclude that interval from an SLO.
 
-Đối với Monitor-based SLO, tài liệu Datadog lưu ý mute monitor không thay đổi cách tính SLO. Vì vậy, nếu một đội kỳ vọng “không gửi thông báo thì không tính downtime”, cần sửa hiểu biết và kiểm tra chính sách SLO tương ứng. [Tài liệu Monitor-based SLOs](https://docs.datadoghq.com/service_level_objectives/monitor/).
+For Monitor-based SLOs, Datadog explicitly notes muting a monitor does not alter SLO calculation. Thus, if a team expects "silenced notifications mean no downtime," correct that assumption and verify appropriate SLO rules. [Monitor-based SLOs](https://docs.datadoghq.com/service_level_objectives/monitor/).
 
-Khi điều tra một lần cảnh báo lịch sử, lấy thời điểm chuyển trạng thái, giá trị evaluated và cấu hình có hiệu lực. Một monitor vừa sửa query không đủ để tái hiện chính xác lần đánh giá trước thay đổi.
+When investigating a historical alert, retrieve transition timestamps, evaluated values, and active config at that time. A monitor whose query was edited afterward cannot faithfully reproduce pre-edit evaluations.
 
-## 14. Đọc đúng SLI, error budget và status corrections
+## 14. Read SLI, error budget, and status corrections accurately
 
-Một con số phần trăm trên trang SLO có thể là SLI hoặc phần error budget còn lại. Chúng không dùng cùng mẫu số.
+A percentage on an SLO page may be the SLI or the remaining error budget. They use different denominators.
 
-Ví dụ toán học giả định:
+Hypothetical math example:
 
 ```text
-Target:             99,9%
-SLI đang quan sát:  99,95%
-Phần không đạt:      0,05%
-Phần cho phép:       0,1%
+Target:              99.9%
+Observed SLI:        99.95%
+Failure portion:     0.05%
+Allowed budget:      0.1%
 
-Budget đã dùng trong mô hình: 0,05 / 0,1 = 50%
-Budget còn lại: 50%
+Budget consumed in model: 0.05 / 0.1 = 50%
+Budget remaining:         50%
 ```
 
-Không có mâu thuẫn giữa SLI 99,95% và budget còn 50%. Một phần trăm đo chất lượng, phần trăm kia đo ngân sách không đạt còn lại so với target.
+There is no contradiction between a 99.95% SLI and 50% remaining budget. One percentage measures attainment; the other measures remaining failure margin against the target.
 
-Datadog trình bày error budget dựa trên target và SLI; khi đối chiếu cần ghi đúng tên trường và kỳ mục tiêu đang xem. SLO status corrections còn có thể làm phép tính khác dữ liệu thô trong khoảng được điều chỉnh, với hành vi cần đọc theo từng loại SLO. [Tài liệu Service Level Objectives](https://docs.datadoghq.com/service_level_objectives/).
+Datadog calculates error budgets from target and SLI; record exact field names and target periods when reconciling. SLO status corrections can also shift calculations away from raw telemetry during adjusted windows, with behavior specific to each SLO type. [Service Level Objectives](https://docs.datadoghq.com/service_level_objectives/).
 
-Kiểm tra:
+Verify:
 
-- Có đang so SLI với budget không?
-- Target nào đang được chọn?
-- Kỳ SLO nào đang hiển thị?
-- Có correction một lần hoặc lặp lại áp dụng không?
-- Correction thuộc đúng SLO hay khớp qua tags?
-- Góc nhìn chi tiết có hiển thị với corrections không?
+- Are you comparing SLI against error budget?
+- Which target is selected?
+- Which SLO period is displayed?
+- Is a one-off or recurring correction active?
+- Does the correction belong to this SLO directly or match via tags?
+- Is the detailed view toggling corrections on/off?
 
-Không tạo correction chỉ để làm số khớp một dashboard. Correction cần phản ánh chính sách được phép và có căn cứ về khoảng thời gian hoặc điều kiện được điều chỉnh.
+Never apply a status correction just to force numbers to align with a dashboard. Corrections must reflect authorized policy and documented evidence for adjusted intervals or conditions.
 
-Nếu lệch do correction hợp lệ, báo cáo nên nêu sự khác biệt này và cung cấp cách đọc tương đương. Nếu correction sai phạm vi, xử lý như thay đổi chính sách có tác động, không như một thao tác format.
+If valid corrections explain the difference, report the divergence and show equivalent unadjusted readings. If a correction was mis-scoped, treat it as an impactful policy edit rather than a formatting tweak.
 
-Một SLO còn đạt mục tiêu trong kỳ dài cũng không phủ nhận monitor đang phát hiện một đợt lỗi hiện tại. Phần lịch sử tốt trước đó có thể làm SLI tổng còn cao.
+An SLO still meeting its long-window target does not invalidate a monitor firing on a current outage. Earlier healthy history keeps the rolling SLI high.
 
-## 15. Runbook đối chiếu theo một cửa sổ cố định
+## 15. Runbook for reconciling over a fixed window
 
-Có thể dùng trình tự dưới đây cho một cuộc điều tra cụ thể.
+Follow this sequence for a focused reconciliation.
 
-### Bước 1: xác định hai kết quả cần so trước
+### Step 1: pick two concrete results to compare first
 
-Không so mọi widget cùng mọi monitor. Chọn một widget và một lần đánh giá, hoặc một SLO và một metric tương ứng. Ghi ID, group và thời điểm.
+Do not compare every widget with every monitor at once. Pick one widget and one evaluation, or one SLO and one matching metric. Record IDs, group, and timestamp.
 
-### Bước 2: đặt câu hỏi chuẩn
+### Step 2: define the canonical question
 
-Ghi xem cần đo requests, thời gian, percentile, số lượng hay budget. Nếu hai đối tượng cố ý trả lời khác câu hỏi, chuyển sang giải thích thay vì ép bằng nhau.
+State whether you are measuring requests, time, quantiles, counts, or budget. If the two assets intentionally answer different questions, explain the distinction instead of forcing parity.
 
-### Bước 3: kiểm tra nguồn và phạm vi
+### Step 3: inspect sources and scope
 
-So metric hoặc tập events, filters, env, service, endpoint, groups và template variables. Tách tử số cùng mẫu số khi có formula.
+Compare underlying metrics or event sets, filters, env, service, endpoints, groups, and template variables. Inspect numerator and denominator separately in formulas.
 
-### Bước 4: khóa thời gian
+### Step 4: lock the time window
 
-Dùng mốc tuyệt đối, ghi evaluation delay, nhịp đánh giá và kỳ SLO. Tránh vừa điều tra vừa tiếp tục dùng một cửa sổ “hiện tại” đang trượt.
+Use absolute timestamps and record evaluation delay, cadence, and SLO period. Avoid chasing a sliding "now" window while investigating.
 
-### Bước 5: tính một tập nhỏ bằng tay
+### Step 5: calculate a small subset by hand
 
-Dùng một group và vài bucket đủ để phân biệt: tổng tỷ lệ hay tỷ lệ từ tổng; max hay avg; event-based hay time-based. Không cần tải toàn bộ lịch sử để tìm một khác biệt toán học.
+Take one group and a few buckets to separate ratio-of-sums vs. average-of-ratios, max vs. avg, and event-based vs. time-based math. You do not need full history to spot a formula difference.
 
-### Bước 6: kiểm tra dữ liệu thiếu và trạng thái
+### Step 6: inspect missing data and state rules
 
-Đọc fill, missing-data, full-window, alert/recovery cùng history. Nếu chỉ một nhánh query thiếu, ghi rõ thay vì đổi mọi nhánh thành 0.
+Inspect fill, missing-data settings, full-window options, alert/recovery thresholds, and transition history. If one query branch lacks data, note it explicitly rather than replacing all branches with zero.
 
-### Bước 7: kiểm tra phần riêng của SLO
+### Step 7: check SLO-specific rules
 
-Xác định loại SLO, target, kỳ, groups và corrections. Phân biệt SLI, budget và trạng thái cảnh báo.
+Identify SLO type, target, period, groups, and corrections. Keep SLI, budget, and alert state distinct.
 
-### Bước 8: kết luận theo loại
+### Step 8: classify the conclusion
 
-| Loại kết luận | Ví dụ cách viết |
+| Conclusion category | Example phrasing |
 |---|---|
-| Khác biệt hợp lệ | Dashboard theo requests, SLO theo thời gian |
-| Sai cấu hình | Dashboard chứa staging trong khi mục tiêu chỉ prod |
-| Dữ liệu chưa đầy đủ tại thời điểm đánh giá | Metric muộn làm kết quả live khác truy vấn lại |
-| Thay đổi định nghĩa | Monitor đã đổi query sau lần cảnh báo |
-| Chưa đủ bằng chứng | Không có cấu hình hoặc dữ liệu theo mốc cần xét |
+| Valid difference | Dashboard measures requests; SLO measures time slices |
+| Misconfiguration | Dashboard includes staging while goal is prod only |
+| Incomplete data at evaluation time | Late metrics caused live evaluation to differ from backfill query |
+| Definition changed | Monitor query edited after the alert fired |
+| Insufficient evidence | Historical config or point-in-time data unavailable |
 
-Chỉ thay đổi sau khi nguyên nhân và ý định được làm rõ. Khi thay, ghi trước/sau cùng phép kiểm chứng để người khác xem xét được tác động.
+Change configs only after root cause and intent are clear. When editing, record before/after definitions and verification steps so others can audit impact.
 
-## 16. Các tình huống luyện phân biệt
+## 16. Practice scenarios for distinguishing causes
 
-### Tình huống A: tổng service tốt nhưng một region lỗi
+### Scenario A: service total looks fine while one region fails
 
-Giả định:
+Hypothetical numbers:
 
-| Region | Requests | Failed | Tỷ lệ lỗi |
+| Region | Requests | Failed | Error rate |
 |---|---:|---:|---:|
 | region-a | 100 | 20 | 20% |
-| region-b | 9.900 | 0 | 0% |
-| Toàn service | 10.000 | 20 | 0,2% |
+| region-b | 9,900 | 0 | 0% |
+| Service total | 10,000 | 20 | 0.2% |
 
-Dashboard tổng hiển thị 0,2%. Monitor theo từng region có thể cảnh báo region-a theo một ngưỡng đã đặt. Hai kết quả không mâu thuẫn.
+The global dashboard displays 0.2%. A per-region monitor can alert on `region-a` against a configured threshold. Neither result contradicts the other.
 
-Phép thử phân biệt là lọc dashboard về region-a hoặc tính lại tổng theo cùng phạm vi. Không tắt grouping chỉ để màu tổng và trạng thái từng vùng khớp nhau.
+The distinguishing test filters the dashboard to `region-a` or recomputes totals over identical scope. Never remove grouping just to make global colors match regional alerts.
 
-### Tình huống B: last và max của cùng cửa sổ
+### Scenario B: `last` vs. `max` over the same window
 
-Một metric giả định trong cửa sổ có các giá trị 1, 1, 9, 1. Widget dùng last hiển thị 1; monitor dùng max đánh giá 9.
+A hypothetical metric takes values `1, 1, 9, 1` across a window. A widget using `last` displays `1`; a monitor using `max` evaluates `9`.
 
-Nếu mục tiêu là phát hiện một đỉnh nguy hiểm trong cửa sổ, max có thể phù hợp. Nếu mục tiêu đòi trạng thái xấu kéo dài, cần một định nghĩa khác có căn cứ. Việc hai số khác nhau chỉ ra khác phép tổng hợp, chưa cho biết phép nào sai.
+If the goal is catching any dangerous spike inside the window, `max` fits. If the goal requires sustained bad state, a different justified definition is needed. Differing numbers reflect different reducers, not necessarily a broken query.
 
-### Tình huống C: dữ liệu tới muộn
+### Scenario C: late-arriving data
 
-Tại thời điểm đánh giá, mẫu số chưa đầy đủ. Sau vài phút, nguồn đã bổ sung thêm dữ liệu. Truy vấn lịch sử lúc này khác kết quả ghi nhận trước đó.
+At evaluation time, the denominator was incomplete. A few minutes later, late points arrived. A historical query run afterward differs from the monitor's recorded evaluation.
 
-Cần xác minh timestamp và độ trễ thực tế. Nếu phù hợp, đánh giá lại delay hoặc nguồn đo; không gọi một truy vấn đọc lại là bản sao chính xác của mọi dữ liệu mà monitor từng có.
+Verify actual timestamps and ingestion lag. If warranted, review evaluation delay or source delivery; never treat a later re-query as an exact replay of what the monitor saw live.
 
-### Tình huống D: SLO hiện có budget nhưng monitor đang ALERT
+### Scenario D: SLO has remaining budget while monitor is ALERT
 
-SLO tính trong kỳ dài; monitor phát hiện vấn đề gần đây. Một đợt mới có thể nghiêm trọng mà chưa dùng hết budget của kỳ.
+The SLO evaluates a long window; the monitor detects a fresh outage. A severe new incident can fire alerts long before exhausting the entire period's budget.
 
-Phép kiểm tra là đặt đúng kỳ và đọc SLI/budget, đồng thời xem đợt hiện tại theo monitor. Hệ thống có thể cần hành động ngay dù SLO tổng còn đạt.
+Verify by checking exact SLO period and budget alongside current monitor state. Immediate intervention may still be required even while the overall SLO remains compliant.
 
-### Tình huống E: dashboard nối đường trong khoảng telemetry ngừng
+### Scenario E: dashboard bridges lines during telemetry outage
 
-Một đường biểu đồ nhìn liên tục không đủ chứng minh dữ liệu nguồn đầy đủ. Xem các điểm thật, fill và bằng chứng đường thu thập. Nếu monitor báo no-data, cần giải thích dựa trên chính sách thiếu dữ liệu, không dựa vào vẻ ngoài của đường nối.
+A continuous-looking chart line does not prove source continuity. Check actual raw points, fill rules, and pipeline health evidence. If a monitor reports no-data, explain it via missing-data policy rather than the visual continuity of interpolated lines.
 
-Mỗi tình huống cần một kết luận nêu đúng đại lượng. “Khác nhau hợp lệ” chỉ được dùng khi có phép tính hoặc cấu hình chứng minh.
+Each scenario demands a conclusion naming the exact measured quantity. "Valid difference" applies only when supported by explicit math or configuration evidence.
 
-## 17. Thực hành: tính và đối chiếu ba ý nghĩa
+## 17. Exercise: calculate and reconcile three meanings
 
-Bài tập có thể làm trên giấy, không cần thao tác tài khoản thật. Cho hai khoảng năm phút không giao nhau:
+This exercise works on paper without touching live accounts. Consider two disjoint 5-minute intervals:
 
-| Khoảng | Total | Failed | Good |
+| Interval | Total | Failed | Good |
 |---|---:|---:|---:|
 | A | 100 | 10 | 90 |
 | B | 900 | 0 | 900 |
 
-Các giả định:
+Assumptions:
 
-- Tập requests đầy đủ và cùng phạm vi.
-- Good và failed không giao nhau, bao phủ total.
-- Không có dữ liệu thiếu.
-- Không có corrections hoặc thay đổi cấu hình.
-- Hai khoảng được dùng làm hai slices bằng nhau trong mô hình.
-- Điều kiện tốt của một slice: tỷ lệ lỗi không quá 2%.
+- Request set is complete and identically scoped.
+- Good and failed are disjoint and partition total.
+- No missing data.
+- No status corrections or config changes.
+- Both intervals serve as two equal slices in the model.
+- Good criterion per slice: error rate at or below 2%.
 
-### Phần 1: tính bốn giá trị dashboard có thể hiển thị
+### Part 1: compute four possible dashboard values
 
 ```text
-Tỷ lệ từ tổng:
-  10 / 1.000 = 1%
+Ratio of sums:
+  10 / 1,000 = 1%
 
-Trung bình tỷ lệ của hai khoảng:
+Average of the two interval rates:
   (10% + 0%) / 2 = 5%
 
-Tỷ lệ lớn nhất:
+Maximum rate:
   10%
 
-Tỷ lệ cuối:
+Last rate:
   0%
 ```
 
-Người học cần đặt tên đầy đủ cho từng giá trị. Chỉ viết “error rate” cho cả bốn sẽ tái tạo chính vấn đề đang học.
+Label each value with its exact full name. Calling all four "error rate" reproduces the exact ambiguity this lesson addresses.
 
-### Phần 2: tính SLI theo requests
+### Part 2: compute request-based SLI
 
 ```text
 Good / (Good + Bad)
 = (90 + 900) / (90 + 900 + 10 + 0)
-= 990 / 1.000
+= 990 / 1,000
 = 99%
 ```
 
-Đây là tỷ lệ trên requests của tập mẫu. Nó tương ứng với 1% lỗi từ tổng, không phải trung bình hai tỷ lệ 5%.
+This is the request-level ratio for the sample set. It corresponds to the 1% error ratio of sums, not the 5% average of interval rates.
 
-### Phần 3: tính SLI theo hai slices
+### Part 3: compute two-slice SLI
 
-A có 10% lỗi nên không tốt. B có 0% lỗi nên tốt. Có một trong hai slices tốt:
-
-```text
-SLI theo slices trong mô hình = 1 / 2 = 50%
-```
-
-Không kết luận metric SLO 99% hoặc time-based 50% sai chỉ vì hai số khác nhau. Người học cần nêu rõ mẫu số.
-
-### Phần 4: thêm một thay đổi phạm vi
-
-Giả định widget vô tình thêm staging với 1.000 requests và không lỗi trong cùng hai khoảng. Tỷ lệ tổng mới là:
+A has 10% errors so it fails; B has 0% errors so it passes. One of two slices is good:
 
 ```text
-10 / (1.000 + 1.000) = 0,5%
+Model slice-based SLI = 1 / 2 = 50%
 ```
 
-Nếu monitor cùng SLO vẫn chỉ prod, khác biệt có thêm một nguyên nhân về filter. Cần sửa theo yêu cầu phạm vi, không theo mong muốn con số nào đẹp hơn.
+Do not claim either the 99% metric SLI or the 50% time-based SLI is wrong simply because they differ. State the denominator clearly.
 
-### Phần 5: thiết kế bảng chứng minh
+### Part 4: introduce one scope change
 
-| Hạng mục | Cần nộp |
+Suppose a widget accidentally includes staging with 1,000 error-free requests across those two intervals. The new ratio of sums becomes:
+
+```text
+10 / (1,000 + 1,000) = 0.5%
+```
+
+If monitor and SLO remain prod-only, a filter discrepancy adds another divergence layer. Fix according to actual scope requirements, not whichever number looks nicer.
+
+### Part 5: build the proof table
+
+| Item | Deliverable |
 |---|---|
-| Câu hỏi chuẩn | Tỷ lệ requests hay thời gian |
-| Nguồn | Tập mẫu và giả định |
-| Phạm vi | Service/env/group |
-| Thời gian | Hai khoảng tuyệt đối trong mô hình |
-| Toán học | Tử, mẫu, thứ tự tổng hợp |
-| SLO | Loại và định nghĩa good |
-| Kết luận | Khác biệt nào hợp lệ, phần nào cần sửa |
+| Canonical question | Request ratio vs. time ratio |
+| Source | Sample set and assumptions |
+| Scope | Service/env/group |
+| Timing | Two absolute model intervals |
+| Math | Numerator, denominator, aggregation order |
+| SLO | Type and good definition |
+| Conclusion | Which differences are valid, which require fixes |
 
-Nếu có lab Datadog được phép sử dụng, có thể đối chiếu một bản xem chẩn đoán với dữ liệu tương ứng. Không cần tạo các corrections hoặc thay ngưỡng thật để ép số theo bảng.
+If an authorized Datadog lab is available, compare a diagnostic view against equivalent data. Do not create real corrections or edit live thresholds just to match exercise numbers.
 
-## 18. Xác nhận sau sửa và để lại một định nghĩa có thể dùng lại
+## 18. Verify post-fix and leave a reusable definition
 
-Một thay đổi được nghiệm thu khi đáp ứng câu hỏi vận hành đã thống nhất, không chỉ khi ba màu giống nhau.
+A fix passes acceptance when it answers the agreed operational question, not simply when three UI colors align.
 
-| Tiêu chí | Bằng chứng |
+| Criterion | Evidence |
 |---|---|
-| Nguồn đúng | Tên metric hoặc định nghĩa events có chủ sở hữu |
-| Phạm vi đúng | Filters và groups đã đối chiếu |
-| Thời gian đúng | Cửa sổ tuyệt đối cùng delay đã giải thích |
-| Toán học đúng | Đơn vị, rollup, formula và phép giảm có căn cứ |
-| Dữ liệu thiếu đúng | Có tình huống thử và cách diễn giải rõ |
-| Trạng thái đúng | Trigger/recovery phù hợp yêu cầu |
-| SLO đúng | Loại, kỳ, target và corrections được xác minh |
-| Lịch sử được mô tả | Phân biệt dữ liệu cũ, định nghĩa cũ và thay đổi mới |
+| Right source | Metric name or event definition has an owner |
+| Right scope | Filters and groups reconciled |
+| Right timing | Absolute windows and delays explained |
+| Right math | Units, rollup, formula, and reductions justified |
+| Missing data accurate | Edge cases tested and semantics explicit |
+| State accurate | Trigger/recovery thresholds fit requirements |
+| SLO accurate | Type, period, target, and corrections verified |
+| History documented | Old data, old definitions, and new changes separated |
 
-Một ghi chú kết thúc ngắn:
+Short closing note:
 
 ```text
-Chênh lệch được quan sát:
-Đại lượng cần đo:
-Nguyên nhân đã xác minh:
-Cấu hình hoặc định nghĩa đã thay:
-Phép tính kiểm chứng:
-Tác động tới cảnh báo và SLO:
-Phần lịch sử không tái hiện được:
-Chủ sở hữu và việc theo dõi:
+Observed discrepancy:
+Target quantity to measure:
+Verified root cause:
+Config or definition changed:
+Verification calculation:
+Impact on alerts and SLOs:
+Non-reproducible historical portion:
+Owner and follow-up:
 ```
 
-Nên lưu mô tả ý nghĩa ngay trong tài sản hoặc tài liệu được tổ chức sử dụng: requests nào đủ điều kiện, good/bad nghĩa gì, đơn vị, kỳ và group nào được bảo vệ. Khi nguồn hoặc tags đổi, người sửa cần biết những tài sản phụ thuộc.
+Embed semantic notes directly inside assets or team docs: what qualifies as an eligible request, what good/bad mean, units, period, and protected groups. When sources or tags change, editors need to know which downstream assets depend on them.
 
-Không tăng thu thập, mở rộng indexing hoặc đổi sampling chỉ vì một sự khác biệt do phép tổng hợp. Ngược lại, khi nguyên nhân là nguồn dữ liệu không đủ, sửa formula đơn thuần cũng không tạo lại bằng chứng chưa được thu.
+Never widen collection, indexing, or sampling merely to resolve an aggregation discrepancy. Conversely, when underlying source data is insufficient, tweaking formulas alone will not conjure missing evidence.
 
-Đối chiếu dashboard, monitor và SLO hoàn thành khi mỗi kết quả đều có thể lần về nguồn, phạm vi, thời gian và phép tính của nó; phần khác biệt có chủ đích được giải thích, còn phần sai được sửa và kiểm chứng theo đúng yêu cầu vận hành.
+Reconciling dashboards, monitors, and SLOs succeeds when every figure traces cleanly back to its source, scope, time window, and calculation; intentional differences are explained, and actual defects are repaired and verified against operational requirements.

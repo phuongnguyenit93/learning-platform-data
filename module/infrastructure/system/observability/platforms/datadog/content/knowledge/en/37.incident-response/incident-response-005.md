@@ -1,91 +1,91 @@
-# Datadog On-Call và quy trình nhận, chuyển, leo thang cảnh báo
+# Datadog On-Call and alert acknowledgment, reassignment, and escalation workflows
 
-Một cảnh báo chỉ có giá trị vận hành khi tới được người có thể tiếp nhận và hành động. Đường đi từ monitor tới người trực phải trả lời được: ai được gọi trước, khi nào gọi người tiếp theo, người nhận đã thực sự nhận trách nhiệm chưa và việc bàn giao có bỏ rơi vấn đề hay không.
+An alert only has operational value when it reaches someone who can acknowledge and act. The path from monitor to on-call responder must answer: who gets paged first, when the next person is called, whether the recipient truly took ownership, and whether handoffs drop the issue.
 
-Bài học thuộc chương **Ứng phó sự cố**, hướng dẫn dùng Datadog On-Call để tổ chức quá trình đó và kết nối với việc điều tra bằng metrics, logs, APM traces và dashboard. Tên đội, người trực, lịch và thời gian dưới đây đều tự dựng cho lab. Nội dung minh họa không gửi Page, thử số điện thoại, thay lịch trực hay chạy API trên tài khoản thật.
+This lesson belongs to the **Incident Response** chapter, guiding how to use Datadog On-Call to organize that flow and connect it with investigations via metrics, logs, APM traces, and dashboards. Team names, responders, schedules, and times below are fabricated for the lab. Illustrative examples do not send real Pages, dial phone numbers, alter real schedules, or invoke live account APIs.
 
-## 1. Phân biệt monitor, Page và incident
+## 1. Distinguish monitors, Pages, and incidents
 
-| Thành phần | Vai trò | Câu hỏi chính |
+| Component | Role | Primary question |
 |---|---|---|
-| Monitor | Đánh giá tín hiệu theo điều kiện đã cấu hình | Có điều gì cần chú ý? |
-| On-Call Page | Yêu cầu người ứng phó tiếp nhận | Ai đang chịu trách nhiệm phản hồi? |
-| Incident | Tập hợp bối cảnh và phối hợp ứng phó sự cố | Tác động là gì, các đội đang làm gì? |
-| Schedule | Xác định ca trực theo thời gian | Ai thuộc ca đang có hiệu lực? |
-| Escalation policy | Quy định các tầng gọi hỗ trợ | Không có phản hồi thì tiếp tục tới đâu? |
-| Routing rule | Chọn cách xử lý đầu vào của đội | Sự kiện này đi theo đường nào? |
+| Monitor | Evaluates signals against configured conditions | Is there something needing attention? |
+| On-Call Page | Requests responder acknowledgment | Who is responsible for responding? |
+| Incident | Gathers context and coordinates outage response | What is the impact, and what are teams doing? |
+| Schedule | Determines shifts over time | Who is currently on the active shift? |
+| Escalation policy | Defines support call tiers | Where does it go next if unanswered? |
+| Routing rule | Selects how team inputs are handled | Which path does this event take? |
 
-Datadog On-Call kết nối Teams, routing rules, escalation policies và schedules để đưa Page tới người ứng phó. Team là điểm tổ chức của luồng này; một nhãn owner trong metadata không tự thay cho cấu hình On-Call. [Tài liệu On-Call](https://docs.datadoghq.com/incident_response/on-call/)
+Datadog On-Call connects Teams, routing rules, escalation policies, and schedules to deliver Pages to responders. A Team is this flow's organizational anchor; an owner label in metadata does not replace On-Call configuration. [On-Call docs](https://docs.datadoghq.com/incident_response/on-call/)
 
-Một incident có thể cần nhiều Page để mời các đội tham gia. Một Page cũng có thể được xử lý mà không cần mở incident nếu vấn đề nhỏ và quy trình tổ chức cho phép.
+An incident may require multiple Pages to bring in teams. A Page can also be handled without opening an incident if the issue is minor and organizational policy permits.
 
-Không dùng số lượng Page làm số lượng sự cố một cách máy móc. Một vấn đề có thể phát nhiều tín hiệu; ngược lại, nhiều vấn đề độc lập có thể xuất hiện trong cùng ca trực.
+Do not mechanically equate Page count with outage count. One issue can emit multiple signals; conversely, multiple independent issues can appear in the same shift.
 
 ```mermaid
 flowchart LR
-    A["Monitor hoặc nguồn phát"] --> B["On-Call Team"]
+    A["Monitor or emitter"] --> B["On-Call Team"]
     B --> C["Routing rule"]
     C --> D["Escalation policy"]
     D --> E["Schedule / user / team"]
     E --> F["Notification preferences"]
-    F --> G["Người nhận Page"]
-    G --> H["Nhận xử lý hoặc chuyển / leo thang"]
+    F --> G["Page recipient"]
+    G --> H["Acknowledge or reassign / escalate"]
 ```
 
-Sơ đồ thể hiện luồng điển hình qua escalation policy, không khẳng định mọi target routing đều phải đi qua từng khối.
+The diagram shows a typical flow through an escalation policy; it does not assert every routing target passes through every box.
 
-## 2. Chuẩn bị Team trước khi dựa vào paging
+## 2. Prepare a Team before relying on paging
 
-On-Call Team mở rộng Datadog Team và cần được onboard để có cấu hình tiếp nhận. Quy trình onboarding cho phép dùng đội có sẵn hoặc tạo đội, thiết lập escalation policy và lịch trực. [Tài liệu Onboard a Team](https://docs.datadoghq.com/incident_response/on-call/teams/)
+An On-Call Team extends a Datadog Team and must be onboarded to handle intake. Onboarding allows using an existing team or creating one, configuring escalation policies, and setting up schedules. [Onboard a Team docs](https://docs.datadoghq.com/incident_response/on-call/teams/)
 
-Một thiết kế lab có thể bắt đầu bằng:
+A lab design can start with:
 
 ```text
 Team: checkout-lab
-Phạm vi trách nhiệm: luồng tạo và xác nhận đơn hàng trong bài tập
-Primary: người kiểm tra đầu tiên
-Secondary: người hỗ trợ khi primary không phản hồi hoặc cần chuyên môn
-Đầu mối phối hợp: điều phối incident khi tác động cần nhiều đội
+Responsibility scope: order creation and confirmation flows in exercise
+Primary: first-line checker
+Secondary: backup when primary does not respond or expertise is needed
+Coordination lead: coordinates incident when impact requires multiple teams
 ```
 
-Các tên Primary, Secondary và đầu mối phối hợp trong ví dụ là vai trò vận hành của nhóm. Cần liên kết chúng với resource thực tế; việc viết tên vào mô tả chưa tạo lịch hoặc tuyến thông báo.
+Titles Primary, Secondary, and coordination lead in the example are team operational roles. They must be bound to real resources; writing names in a description creates neither schedules nor notification routes.
 
-Trước khi coi đội đã sẵn sàng, kiểm tra bốn lớp:
+Before treating a team as ready, check four layers:
 
-1. **Con người:** có người nhận trách nhiệm trong ca và người thay thế.
-2. **Thời gian:** lịch đang có hiệu lực, đúng múi giờ và không có khoảng trống ngoài chủ đích.
-3. **Đường đi:** nguồn phát có thể tới đúng Team, rule và policy.
-4. **Khả năng nhận:** người trực có phương thức liên hệ và notification preferences phù hợp.
+1. **People:** someone owns the shift alongside a backup.
+2. **Time:** schedule is active, in the right timezone, with no unintended gaps.
+3. **Path:** emitters reach the intended Team, rule, and policy.
+4. **Reachability:** on-call responders have working contact methods and notification preferences.
 
-Kiểm tra được một lớp không chứng minh ba lớp còn lại hoạt động. Một schedule hiển thị tên đúng vẫn có thể đi cùng số liên hệ cũ; một thông báo gửi thành công vẫn có thể tới đội không có quyền điều tra hệ thống đó.
+Verifying one layer does not prove the other three work. A schedule showing the right name can still pair with an outdated phone number; a successfully delivered notification can still go to a team lacking access to investigate that system.
 
-Ghi phạm vi trách nhiệm đủ rõ để giảm chuyển nhầm: đội checkout xử lý lỗi ở luồng đặt hàng nào, điều kiện nào cần đội nền tảng hoặc thanh toán tham gia, ai quyết định huy động thêm.
+Define responsibility scopes clearly enough to reduce misroutes: which ordering errors the checkout team handles, what conditions require platform or payment teams, and who decides to mobilize more people.
 
-## 3. Schedule xác định người trực theo thời gian thực
+## 3. Schedules determine the real-time on-call responder
 
-Datadog schedules có các layer, múi giờ, thời điểm bắt đầu, handoff, điều kiện thời gian và override. Cần xem **Final Schedule** để biết kết quả hợp nhất; layer thấp hơn có độ ưu tiên cao hơn layer phía trên. Override dùng cho thay đổi tạm thời như đổi ca hoặc nghỉ phép. [Tài liệu Schedules](https://docs.datadoghq.com/incident_response/on-call/schedules/)
+Datadog schedules support layers, timezones, start times, handoffs, time restrictions, and overrides. Check **Final Schedule** to see the merged result; lower layers take higher priority over upper layers. Overrides handle temporary changes such as shift swaps or time off. [Schedules docs](https://docs.datadoghq.com/incident_response/on-call/schedules/)
 
-Ví dụ tự dựng:
+Fabricated example:
 
-| Khoảng thời gian lab | Người dự kiến | Điều cần xác minh |
+| Lab timeframe | Expected person | What to verify |
 |---|---|---|
-| 09:00–13:00 +07:00 | An | Layer đã có hiệu lực chưa? |
-| 13:00–17:00 +07:00 | Bình | Handoff có đúng 13:00 không? |
-| 14:00–15:00 +07:00 | Chi thay Bình | Override đã được áp dụng vào Final Schedule chưa? |
+| 09:00–13:00 +07:00 | An | Is the layer active yet? |
+| 13:00–17:00 +07:00 | Binh | Did handoff occur right at 13:00? |
+| 14:00–15:00 +07:00 | Chi covering Binh | Was the override applied into Final Schedule? |
 
-Các mốc trên là dữ liệu huấn luyện, không phải lịch đã tạo. Khi đánh giá một Page lúc 14:30, đừng chỉ nhìn tên Bình trong rotation gốc rồi kết luận sai người được gọi.
+These milestones are training data, not live schedules. When evaluating a Page at 14:30, do not look only at Binh's name in the base rotation and draw the wrong conclusion about who gets paged.
 
-Khi nhiều nhóm làm việc ở các múi giờ khác nhau, ghi ngày, giờ và timezone trong bàn giao. `2026-11-29T14:30:00+07:00` tương ứng `2026-11-29T07:30:00Z`. “Chiều nay” không đủ rõ cho người trực ở nơi khác.
+When teams work across timezones, write date, time, and timezone in handoffs. `2026-11-29T14:30:00+07:00` corresponds to `2026-11-29T07:30:00Z`. "This afternoon" is ambiguous to responders elsewhere.
 
-Lịch có timezone áp dụng giờ mùa hè cần được xem ở cả thời điểm chuyển mùa. Không suy ra một ca bắt đầu theo giờ địa phương sẽ luôn giữ nguyên giờ UTC quanh năm.
+Schedules in timezones with daylight saving time should be checked around transition dates. Do not assume a shift starting at a local hour keeps the exact same UTC hour year-round.
 
-Đổi lịch cho các Page sắp tới và chuyển trách nhiệm một Page đang mở là hai việc cần kiểm tra riêng. Không giả định việc handoff ca tự hoàn tất bàn giao mọi vấn đề đang điều tra.
+Updating schedules for future Pages and transferring ownership of an open Page are two separate checks. Do not assume shift handoff automatically hands over all active investigations.
 
-## 4. Routing đưa đúng đầu vào vào đúng đường ứng phó
+## 4. Routing sends inputs down the right response path
 
-Routing rules của Datadog được cấu hình theo Team, xét từ trên xuống và cần rule fallback cuối. Cú pháp phân biệt hoa thường; thuộc tính có thể gồm `tags`, `groups`, `priority`, `alert_status`. [Tài liệu Routing Rules](https://docs.datadoghq.com/incident_response/on-call/routing_rules/)
+Datadog routing rules are configured per Team, evaluated top-to-bottom, and need a final fallback rule. Syntax is case-sensitive; attributes can include `tags`, `groups`, `priority`, `alert_status`. [Routing Rules docs](https://docs.datadoghq.com/incident_response/on-call/routing_rules/)
 
-Ví dụ các biểu thức được tài liệu hỗ trợ:
+Examples of documented expressions:
 
 ```text
 tags.env:prod
@@ -94,303 +94,305 @@ groups.service:checkout-lab
 alert_status:(error OR warn)
 ```
 
-Các dòng là ví dụ điều kiện riêng, không phải một file cấu hình hoàn chỉnh. Dữ liệu đầu vào thực tế phải có đúng thuộc tính và giá trị. Không lấy một tag thấy trong Logs Explorer rồi mặc định alert gửi vào On-Call cũng chứa tag đó.
+These lines are standalone condition examples, not a complete config file. Live incoming data must contain the exact attributes and values. Do not see a tag in Logs Explorer and assume an alert sent to On-Call automatically carries that tag.
 
-Thiết kế logic lab:
+Lab logic design:
 
-| Trường hợp đầu vào | Hướng xử lý dự kiến |
+| Input case | Intended handling |
 |---|---|
-| Production, chức năng trọng yếu, cần xử lý ngay | Policy ứng phó liên tục |
-| Suy giảm nhẹ được nhóm cho phép xử lý trong giờ hỗ trợ | Đường xử lý ít khẩn hơn theo chính sách |
-| Metadata thiếu hoặc không khớp điều kiện cụ thể | Fallback có người chịu trách nhiệm xem xét |
+| Production, critical function, immediate action needed | Continuous response policy |
+| Minor degradation team permits handling during support hours | Less urgent path per policy |
+| Missing metadata or unmatched specific conditions | Fallback with a responsible reviewer |
 
-Đây là ý định thiết kế, không phải cấu hình Datadog đã áp dụng. Trước khi dùng, chuyển ý định thành các điều kiện và target được site hỗ trợ, sau đó xác minh bằng dữ liệu lab đã biết.
+This is design intent, not applied Datadog config. Before using, translate intent into conditions and targets supported by your site, then verify with known lab inputs.
 
-Một fallback hữu ích giúp phát hiện cảnh báo chưa phân loại. Nó không phải nơi để đẩy các vấn đề không ai muốn nhận. Cần có người xem lại vì sao đầu vào rơi vào fallback và chỉnh metadata hoặc thiết kế tuyến khi phù hợp.
+A useful fallback catches unclassified alerts. It is not a dumping ground for issues nobody wants. Someone must review why inputs hit fallback and fix metadata or routing design where needed.
 
-## 5. Urgency và support hours ảnh hưởng cách gọi
+## 5. Urgency and support hours shape paging behavior
 
-Urgency của Page khác severity của incident và priority của monitor. Một giá trị có thể được dùng làm đầu vào để quyết định giá trị khác, nhưng cần có cấu hình rõ.
+Page urgency differs from incident severity and monitor priority. One value can serve as input to decide another, provided configuration makes that explicit.
 
-Routing có thể đặt urgency HIGH, LOW hoặc DYNAMIC. Với DYNAMIC từ monitor, trạng thái warn tương ứng low và error tương ứng high. [Tài liệu urgency trong routing](https://docs.datadoghq.com/incident_response/on-call/routing_rules/#routing-rule-examples)
+Routing can set urgency to HIGH, LOW, or DYNAMIC. With DYNAMIC from monitors, warn maps to low and error maps to high. [Urgency in routing docs](https://docs.datadoghq.com/incident_response/on-call/routing_rules/#routing-rule-examples)
 
-Không tự hiểu mọi cảnh báo production đều high hoặc mọi cảnh báo cảnh báo sớm đều có thể để tới sáng. Quyết định phụ thuộc tác động và thời gian cần phản ứng.
+Do not assume every production alert is high or every early-warning alert can wait until morning. Decisions depend on impact and required reaction time.
 
-Support hours có hai cách xử lý ngoài giờ: bật giữ thông báo thì Page được tạo nhưng hoãn escalation notifications tới cửa sổ tiếp theo; nếu không bật giữ, rule bị bỏ qua để xét rule tiếp. [Tài liệu Support hours](https://docs.datadoghq.com/incident_response/on-call/routing_rules/#support-hours)
+Support hours offer two out-of-hours behaviors: enabling hold notifications creates the Page while delaying escalation notifications until the next window; if disabled, the rule is skipped to evaluate the next rule. [Support hours docs](https://docs.datadoghq.com/incident_response/on-call/routing_rules/#support-hours)
 
-Vì vậy, việc không nhận cuộc gọi ngoài giờ có thể là hành vi đã cấu hình, chưa chắc lỗi gửi. Cũng không được mặc định mọi cảnh báo ngoài giờ sẽ được xếp hàng; phải xem lựa chọn cụ thể.
+Thus not receiving an after-hours call may be configured behavior rather than a delivery failure. Nor should you assume every out-of-hours alert queues up; inspect the exact option selected.
 
-Bài tập nên có hai trường hợp riêng: một đầu vào được phép chờ và một đầu vào bắt buộc phản ứng ngay. Kiểm tra đường đi của từng trường hợp cả trong giờ, ngoài giờ và sát ranh giới chuyển cửa sổ.
+Exercises should include two separate cases: one input allowed to wait and one input requiring immediate reaction. Trace both paths during hours, after hours, and right near window boundaries.
 
-## 6. Notification preferences quyết định người trực nhận bằng cách nào
+## 6. Notification preferences determine how responders get reached
 
-Trong My On-Call Profile, người dùng cấu hình contact methods và notification preferences theo urgency. Datadog hỗ trợ push qua ứng dụng di động, email, SMS và cuộc gọi; khả năng dùng số điện thoại phụ thuộc quốc gia được hỗ trợ. [Tài liệu Notification Preferences](https://docs.datadoghq.com/incident_response/on-call/notification_preferences/)
+In My On-Call Profile, users configure contact methods and notification preferences by urgency. Datadog supports mobile app push, email, SMS, and phone calls; phone availability depends on supported countries. [Notification Preferences docs](https://docs.datadoghq.com/incident_response/on-call/notification_preferences/)
 
-Phân biệt:
+Distinguish:
 
-| Lớp | Nội dung |
+| Layer | Content |
 |---|---|
-| Contact method | Địa chỉ email, số điện thoại hoặc thiết bị có thể dùng |
-| Notification preference | Thứ tự và thời gian dùng phương thức đó khi được page |
-| Escalation policy | Khi nào chuyển việc gọi sang tầng ứng phó khác |
-| Routing urgency | Chọn nhóm preference phù hợp với Page |
+| Contact method | Email address, phone number, or device available to use |
+| Notification preference | Order and timing of those methods when paged |
+| Escalation policy | When paging moves to another response tier |
+| Routing urgency | Picks which preference group matches the Page |
 
-Có một contact method chưa chứng minh preference đang dùng nó. Có preference cũng chưa chứng minh thiết bị thực sự có thể hiển thị hoặc phát âm thanh lúc người trực cần nhận.
+Having a contact method does not prove preferences actually use it. Having preferences also does not prove the device can actually display or ring when the responder needs alerting.
 
-Thiết kế lab tự dựng có thể ghi “push trước, rồi phương thức liên hệ thứ hai nếu chưa tiếp nhận”. Đây là ý tưởng cần cân nhắc với điều kiện sử dụng thực tế, không phải mặc định Datadog.
+A fabricated lab design might say "push first, then second contact method if unacknowledged." That is an idea to weigh against practical usage, not a Datadog default.
 
-Tài liệu có chức năng thử contact method và fallback email cho trường hợp high urgency chưa có preferences. Fallback không thay cho việc chuẩn bị và kiểm chứng đường nhận của ca trực. [Tài liệu contact methods và high urgency](https://docs.datadoghq.com/incident_response/on-call/notification_preferences/)
+Docs include a test contact method feature and email fallback when high-urgency preferences are unset. Fallback does not replace preparing and verifying shift delivery paths. [Contact methods and high urgency docs](https://docs.datadoghq.com/incident_response/on-call/notification_preferences/)
 
-Một lần thử SMS hoặc cuộc gọi có thể liên hệ người thật. Trong bài đọc, chỉ ghi kế hoạch và kết quả mẫu; nếu tổ chức thực hành thực tế, thống nhất người nhận, thời gian và phương thức trước khi gửi.
-## 7. Nhận Page và acknowledge có trách nhiệm
+An SMS or voice call test can reach a real person. In reading exercises, document only plans and sample outputs; if an organization runs live tests, agree on recipients, timing, and methods before sending.
 
-Page có các trạng thái Triggered, Acknowledged và Resolved. Acknowledge thể hiện nhận xử lý và dừng escalation thông thường. [Tài liệu vòng đời Page](https://docs.datadoghq.com/incident_response/on-call/pages/)
+## 7. Receive Pages and acknowledge responsibly
 
-Một người đọc được email hoặc tin nhắn chưa đồng nghĩa hệ thống đã ghi nhận acknowledge. Cần xác minh thao tác trên đúng Page và đọc lại trạng thái, người nhận cùng timeline.
+Pages have Triggered, Acknowledged, and Resolved states. Acknowledge signals taking ownership and pauses normal escalation. [Page lifecycle docs](https://docs.datadoghq.com/incident_response/on-call/pages/)
 
-Quy trình tiếp nhận đề xuất:
+Reading an email or message does not mean the system recorded acknowledgment. Verify the action on the right Page and read back status, assignee, and timeline.
 
-1. Mở đúng Page từ đường dẫn hoặc khu vực On-Call > Pages.
-2. Xác định nguồn, thời điểm, environment, service và phạm vi ban đầu.
-3. Nếu có khả năng tiếp nhận, acknowledge bằng thao tác được giao diện cung cấp.
-4. Đọc lại kết quả và bắt đầu kiểm tra bằng chứng.
-5. Ghi điều đang làm, điều chưa biết và mốc cập nhật tiếp theo.
+Suggested intake workflow:
 
-Đây là quy trình làm việc của bài học; tên và bố trí thao tác có thể thay đổi theo giao diện. Trọng tâm là trách nhiệm được xác nhận, không phải tốc độ bấm một nút.
+1. Open the exact Page from the link or On-Call > Pages.
+2. Identify source, timestamp, environment, service, and initial scope.
+3. If able to take it on, acknowledge via the UI action provided.
+4. Read back the outcome and begin inspecting evidence.
+5. Record what is being checked, what is unknown, and the next update time.
 
-Ví dụ ghi nhận lab:
+This is a lesson workflow; action names and layout may change across UI updates. The focus is confirmed accountability, not how fast a button is clicked.
+
+Lab log example:
 
 ```text
-09:02 +07:00 — An tiếp nhận PAGE-LAB-01.
-Nguồn: monitor checkout timeout, env:prod, region:lab-a.
-Đang kiểm tra tỷ lệ lỗi, traces và thay đổi phiên bản gần thời điểm phát hiện.
-Chưa xác định ảnh hưởng giao dịch; cập nhật tiếp lúc 09:07 hoặc khi phạm vi tăng.
+09:02 +07:00 — An acknowledged PAGE-LAB-01.
+Source: checkout timeout monitor, env:prod, region:lab-a.
+Checking error rate, traces, and version changes near detection time.
+Transaction impact undetermined; next update at 09:07 or if scope grows.
 ```
 
-Acknowledge không chứng minh service đã phục hồi, root cause đã được tìm ra hoặc incident đã được điều phối. Người nhận cần có khả năng làm việc tiếp hoặc tổ chức hỗ trợ.
+Acknowledge does not prove the service recovered, root cause is found, or an incident is coordinated. The recipient must be able to keep working or organize assistance.
 
-Nếu đang không thể xử lý, đừng acknowledge chỉ để làm im chuông rồi bỏ đó. Chọn cách chuyển trách nhiệm hoặc gọi hỗ trợ theo quy trình, đồng thời giữ rõ ai đang tiếp tục theo dõi.
+If unable to handle it, do not acknowledge just to silence alerts and leave it sitting. Choose reassignment or escalation per workflow, keeping clear who continues watching.
 
-## 8. Reassign là bàn giao đúng đích
+## 8. Reassign is targeted handoff
 
-Trong Datadog, Reassign áp dụng với Page Triggered hoặc Acknowledged, giữ lịch sử và thông báo ngay cho user hoặc Team mới. [Tài liệu Reassign a Page](https://docs.datadoghq.com/incident_response/on-call/pages/#reassign-a-page)
+In Datadog, Reassign applies to Triggered or Acknowledged Pages, retains history, and notifies the new user or Team immediately. [Reassign a Page docs](https://docs.datadoghq.com/incident_response/on-call/pages/#reassign-a-page)
 
-Việc chuyển bản ghi và việc người mới hiểu tình huống là hai phần của bàn giao. Không nên coi một thao tác thành công là đủ để người cũ rời cuộc điều tra mà không kiểm tra tiếp nhận.
+Transferring the record and ensuring the new person understands the situation are two parts of handoff. Do not treat a successful click as enough for the outgoing responder to leave without checking intake.
 
-Nội dung bàn giao tối thiểu:
+Minimum handoff content:
 
 ```text
 Page: PAGE-LAB-01
-Chuyển từ: checkout-lab
-Chuyển tới: payment-lab
-Lý do: bằng chứng mới chỉ ra cần kiểm tra đường gọi xác nhận thanh toán.
+From: checkout-lab
+To: payment-lab
+Reason: new evidence points to checking the payment confirmation call path.
 
-Đã xác nhận:
-Checkout timeout trong một tập request production tại region lab-a.
+Confirmed:
+Checkout timeouts in a subset of production requests in region lab-a.
 
-Đã kiểm tra:
-Không thấy cùng triệu chứng ở tập staging; đã mở trace lỗi và thành công
-theo cùng cửa sổ thời gian.
+Checked:
+Same symptom not seen in staging sample; opened failed and successful traces
+for the same time window.
 
-Chưa kết luận:
-Payment là root cause; chưa đối chiếu trạng thái giao dịch.
+Inconclusive:
+Payment as root cause; transaction statuses not yet reconciled.
 
-Cần người nhận:
-Kiểm tra đường gọi thanh toán và xác nhận tiếp nhận trách nhiệm.
-Người theo dõi trong lúc chuyển:
-An, tới khi đầu mối mới xác nhận theo quy trình lab.
+Needed from recipient:
+Inspect payment call path and confirm ownership intake.
+Watching during transfer:
+An, until new lead confirms per lab workflow.
 ```
 
-Ví dụ là mẫu trao đổi nội bộ, không phải nội dung đã gửi. Không chuyển chỉ vì thấy dependency có tên một đội khác; cần giải thích vì sao đội đó có thông tin hoặc quyền cần thiết.
+The example is an internal exchange template, not a sent message. Do not reassign solely because a dependency shows another team's name; explain why that team has needed info or access.
 
-Nếu vấn đề cần cả hai đội cùng điều tra, có thể cần huy động thêm qua incident thay vì chuyển qua lại một Page. Quyết định phải giữ được trách nhiệm và tránh tạo vòng lặp “đội này nói thuộc đội kia”.
+If an issue needs both teams investigating together, mobilize via an incident rather than bouncing one Page back and forth. Decisions must keep ownership intact and avoid "this team says it belongs to that team" loops.
 
-Đừng resolve Page rồi tạo một Page mới chỉ để đổi người nhận nếu việc đó làm mất liên hệ diễn biến. Dùng khả năng chuyển phù hợp và giữ lại bằng chứng cùng lý do.
+Do not resolve a Page and open a new one just to swap recipients if that breaks timeline continuity. Use proper transfer capabilities while preserving evidence and rationale.
 
-## 9. Leo thang tự động và yêu cầu hỗ trợ chủ động
+## 9. Automatic escalation and proactive support requests
 
-Escalation policy có các bước, target và thời gian chờ acknowledge; target có thể là user, team hoặc người đang trực trong schedule. Có thể cấu hình lặp các bước khi chưa ai nhận. [Tài liệu Escalation Policies](https://docs.datadoghq.com/incident_response/on-call/escalation_policies/)
+Escalation policies have steps, targets, and acknowledge wait times; targets can be users, teams, or on-call schedule responders. Steps can repeat if no one acknowledges. [Escalation Policies docs](https://docs.datadoghq.com/incident_response/on-call/escalation_policies/)
 
-Ví dụ chính sách lab, không phải mặc định Datadog:
+Lab policy example, not Datadog defaults:
 
-| Bước | Đối tượng dự kiến | Thời gian chờ lab |
+| Step | Intended target | Lab wait time |
 |---|---|---|
-| 1 | Schedule primary | 5 phút để tiếp nhận |
-| 2 | Schedule secondary | 5 phút để tiếp nhận |
-| 3 | Đầu mối ứng phó đã chỉ định | Theo chính sách lab |
-| Cuối chuỗi | Có lặp hay kết thúc | Phải ghi rõ khi thiết kế |
+| 1 | Primary schedule | 5 minutes to acknowledge |
+| 2 | Secondary schedule | 5 minutes to acknowledge |
+| 3 | Designated response lead | Per lab policy |
+| End of chain | Repeat or stop | Must state clearly in design |
 
-Các khoảng chờ mô tả thời gian tìm người tiếp nhận, không phải cam kết service được sửa xong trong cùng khoảng đó.
+Wait intervals describe time looking for an owner, not an SLA that the service gets fixed in that duration.
 
-Người đã nhận có thể cần hỗ trợ trước khi bộ đếm kết thúc: thiếu quyền, tác động mở rộng, chuyên môn khác hoặc quá nhiều công việc đồng thời. Khi giao diện có Escalate, kiểm tra hành động, policy và target liên quan trước khi thực hiện; sau đó xem timeline để biết hệ thống đã gọi tới đâu.
+An owner who already acknowledged may need support before timers expire: missing permissions, expanding impact, different expertise, or too much parallel work. Where the UI offers Escalate, check the action, policy, and target before executing; then inspect the timeline to see whom the system called.
 
-Datadog cũng cung cấp thao tác API riêng cho escalation. Điều này phân biệt yêu cầu leo thang với yêu cầu reroute; không dùng tên hai thao tác thay thế cho nhau trong tích hợp. [Tài liệu API Escalate On-Call Page](https://docs.datadoghq.com/api/latest/on-call-paging/escalate-on-call-page/)
+Datadog also provides a separate API action for escalation. That distinguishes an escalation request from a reroute request; do not treat the two action names interchangeably in integrations. [Escalate On-Call Page API docs](https://docs.datadoghq.com/api/latest/on-call-paging/escalate-on-call-page/)
 
-Leo thang paging không tự làm severity của incident tăng. Severity cần được đánh giá bằng tác động và chính sách incident; nhu cầu gọi thêm người có thể xuất hiện ngay cả khi severity không đổi.
+Paging escalation does not automatically raise incident severity. Severity must be evaluated from impact and incident policy; needing more people can arise even when severity stays unchanged.
 
-Một thông tin yêu cầu hỗ trợ hữu ích nêu điều cần giúp, bằng chứng và mức khẩn cấp. “Cần người có quyền đọc cấu hình pool kết nối để xác minh giả thuyết” cụ thể hơn “nhờ ai đó xem giúp”.
+A useful help request states what help is needed, evidence, and urgency. "Need someone with permission to read connection pool config to verify hypothesis" is far more specific than "can someone take a look."
 
-## 10. Snooze là tạm hoãn, không phải tiếp nhận
+## 10. Snooze is a pause, not intake
 
-Snooze dành cho responder đang được thông báo; Page vẫn Triggered, escalation tạm dừng rồi báo lại tầng hiện tại khi hết hạn. [Tài liệu Snooze a Page](https://docs.datadoghq.com/incident_response/on-call/pages/#snooze-a-page)
+Snooze is for a notified responder; the Page remains Triggered, escalation pauses, then re-notifies the current tier when expired. [Snooze a Page docs](https://docs.datadoghq.com/incident_response/on-call/pages/#snooze-a-page)
 
-Snooze có thể phù hợp với một sự chờ ngắn đã biết và được quy trình cho phép. Cần có lý do, thời điểm kết thúc và người theo dõi; không dùng nó để né một vấn đề đang ảnh hưởng khách hàng mà chưa có ai chịu trách nhiệm.
+Snooze can fit a known short wait allowed by policy. It requires a reason, end time, and watcher; never use it to dodge an active customer-impacting issue with no owner.
 
-Bảng chọn hành động theo mục đích:
+Action selection table by goal:
 
-| Mục đích | Hành động cần cân nhắc |
+| Goal | Action to consider |
 |---|---|
-| Tôi bắt đầu chịu trách nhiệm điều tra | Acknowledge |
-| Đầu mối nhận ban đầu không phù hợp | Reassign, có nội dung bàn giao |
-| Cần tầng hỗ trợ tiếp theo hoặc thêm nguồn lực | Escalate hoặc huy động theo quy trình incident |
-| Tạm chờ ngắn, chưa nhận ownership, có thời điểm xem lại | Snooze nếu đủ điều kiện |
-| Vấn đề được xử lý và đủ bằng chứng kết thúc | Resolve theo quy trình |
+| I am taking ownership to investigate | Acknowledge |
+| Initial recipient is not the right fit | Reassign, with handoff content |
+| Need next support tier or more resources | Escalate or mobilize via incident workflow |
+| Known short wait, not taking full ownership, review time set | Snooze if criteria allow |
+| Issue handled with closing evidence | Resolve per workflow |
 
-Đây là bảng hỗ trợ quyết định của bài học. Quyền, trạng thái Page và cấu hình thực tế vẫn quyết định hành động nào khả dụng.
+This is a lesson decision aid. Permissions, Page status, and real configuration still govern which actions are available.
 
-Snooze một Page, downtime một monitor và giới hạn support hours giải quyết những vấn đề khác nhau. Không dùng từ “mute” chung cho cả ba rồi mặc định tác động giống nhau tới lịch, trạng thái hoặc nguồn đánh giá.
+Snoozing a Page, muting a monitor via downtime, and restricting support hours solve different problems. Do not call all three "mute" and assume identical effects on schedules, status, or evaluation sources.
 
-## 11. Phân biệt các bộ đếm thời gian
+## 11. Distinguish the timers
 
-Một luồng paging có thể có nhiều đồng hồ độc lập:
+A paging flow can contain several independent clocks:
 
-| Đồng hồ | Mục đích | Cần đọc ở đâu trong thiết kế |
+| Clock | Purpose | Where to read in design |
 |---|---|---|
-| Chu kỳ đánh giá monitor | Khi nào tín hiệu được phát hiện | Cấu hình monitor |
-| Renotification monitor | Khi nào nguồn nhắc lại | Cấu hình monitor |
-| Khoảng chờ của escalation step | Khi nào thử tầng tiếp theo nếu chưa nhận | Escalation policy |
-| Notification preferences | Khi nào dùng phương thức tiếp theo cho người đang được gọi | Profile người nhận |
-| Acknowledgment timeout | Khi nào Page đã nhận nhưng chưa resolve bị kích hoạt lại | Routing có target policy |
-| Snooze | Khoảng tạm dừng được yêu cầu cho Page | Hành động và timeline Page |
-| Support hours | Cửa sổ cho phép thông báo theo rule | Routing rule |
+| Monitor evaluation interval | When signal is detected | Monitor config |
+| Monitor renotification | When source re-alerts | Monitor config |
+| Escalation step wait | When to try next tier if unacknowledged | Escalation policy |
+| Notification preferences | When to use next method for currently paged person | Recipient profile |
+| Acknowledgment timeout | When an acknowledged-but-unresolved Page re-triggers | Routing targeting policy |
+| Snooze | Requested pause duration for a Page | Page actions and timeline |
+| Support hours | Window allowing notifications per rule | Routing rule |
 
-Datadog cho phép cấu hình acknowledgment timeout: Page đã acknowledge nhưng chưa resolve trong thời gian đặt sẽ trở lại Triggered và thông báo lại người trực đang hoạt động. [Tài liệu Acknowledgment timeout](https://docs.datadoghq.com/incident_response/on-call/routing_rules/#acknowledgment-timeout)
+Datadog allows configuring acknowledgment timeout: a Page acknowledged but unresolved within the set time reverts to Triggered and re-notifies active on-call. [Acknowledgment timeout docs](https://docs.datadoghq.com/incident_response/on-call/routing_rules/#acknowledgment-timeout)
 
-Tên này dễ bị nhầm với thời gian chờ acknowledge ở từng escalation step. Một cái xử lý việc chưa có người nhận; cái kia xử lý Page đã được nhận nhưng còn mở quá thời gian cấu hình.
+This name is easily confused with acknowledge wait time on each escalation step. One handles no one acknowledging yet; the other handles an acknowledged Page staying open longer than configured.
 
-Ví dụ tự dựng:
+Fabricated example:
 
 ```text
-09:00 — Page bắt đầu.
-09:02 — Người trực nhận và bắt đầu điều tra.
-09:07 — Người trực cập nhật bằng chứng, vấn đề vẫn tồn tại.
+09:00 — Page starts.
+09:02 — Responder acknowledges and starts investigating.
+09:07 — Responder updates evidence; issue still ongoing.
 ```
 
-Nếu policy lab có bước chờ 5 phút, không được suy ra rằng 09:05 luôn phải gọi secondary dù đã có người nhận lúc 09:02. Ngược lại, đừng suy ra Page sẽ im vô thời hạn sau 09:02: nguồn nhắc lại hoặc acknowledgment timeout có thể tạo diễn biến mới.
+If the lab policy has a 5-minute step wait, do not infer 09:05 must always call secondary even though someone acknowledged at 09:02. Conversely, do not assume the Page stays silent forever after 09:02: source renotifications or acknowledgment timeouts can create new activity.
 
-Khi giải thích một thông báo, dùng timeline và cấu hình đang có thay vì cộng các con số từ những bộ đếm khác nhau thành một công thức duy nhất. Thời gian chờ cố ý ngoài support hours cũng cần tách khỏi độ trễ gửi không mong muốn.
+When explaining a notification, use timeline and live config rather than adding numbers from different timers into one formula. Intentional waiting outside support hours also needs separating from unintended delivery lag.
 
-## 12. Round Robin, khoảng trống lịch và cuối chuỗi
+## 12. Round Robin, schedule gaps, and end of chain
 
-Notify All gọi đồng thời các target của bước. Round Robin phân phối Page luân phiên giữa target; không nhận đúng hạn thì đi sang bước policy tiếp theo, không mặc định sang người kế tiếp trong rotation đó. Schedule không có ai trực có thể bị bỏ qua. Policy còn có tùy chọn tự resolve sau khi hết các bước và lượt lặp. [Tài liệu các kiểu thông báo và hành vi escalation](https://docs.datadoghq.com/incident_response/on-call/escalation_policies/)
+Notify All pages a step's targets simultaneously. Round Robin rotates Pages among targets; failing to acknowledge in time moves to the next policy step, not automatically to the next person inside that rotation. Empty schedules can be skipped. Policies also offer an option to auto-resolve after exhausting steps and repeats. [Notification types and escalation behavior docs](https://docs.datadoghq.com/incident_response/on-call/escalation_policies/)
 
-Các lựa chọn này cần được ghi rõ trong contract vận hành:
+These choices must be written explicitly in the operational contract:
 
-- Một bước gọi nhiều người có tạo quá nhiều gián đoạn không?
-- Khi một schedule trống, đầu mối tiếp theo có thực sự tồn tại không?
-- Nếu hết mọi bước mà chưa ai nhận, nhóm phát hiện bằng cách nào?
-- Nếu tự resolve cuối chuỗi, người xem có phân biệt đó với khôi phục dịch vụ không?
+- Does one step paging many people create excessive disruption?
+- When a schedule is empty, does a next contact actually exist?
+- If all steps finish unacknowledged, how does the team detect it?
+- If auto-resolving at chain end, do viewers distinguish that from service recovery?
 
-Một Page đã đóng vì hết chuỗi không phải bằng chứng vấn đề kỹ thuật đã biến mất. Quy trình cần giữ được lý do đóng và phát hiện các trường hợp không ai tiếp nhận.
+A Page closed by chain exhaustion is not proof the technical issue vanished. Processes must preserve close reasons and catch unacknowledged cases.
 
-Round Robin giúp phân phối tải, nhưng không thay cho backup khi một target không thể nhận. Nếu thiết kế mong muốn người kế tiếp được gọi khi người đầu không phản hồi, phải kiểm tra policy thực tế đáp ứng điều đó; không chỉ nhìn có chữ Round Robin rồi kết luận.
+Round Robin distributes load, yet does not replace backup when one target cannot answer. If design expects the next person to be paged when the first does not respond, verify the real policy implements that; do not see the words Round Robin and assume it.
 
-Khoảng trống lịch cũng không được che bằng số lượng thành viên Team. Có nhiều người trong đội chưa chứng minh ở thời điểm Page phát có ai thuộc schedule đang được dùng.
+Schedule gaps are also not covered by Team headcount. Having many team members does not prove anyone is on the active schedule at the moment a Page fires.
 
-## 13. Recovery và renotification phải khớp luồng
+## 13. Recovery and renotification must match the flow
 
-Monitor recovery tự resolve Page khi thông báo recovery có mention On-Call Team. Chỉ đặt mention trong nhánh `is_alert` không đủ. [Tài liệu Resolving Pages automatically](https://docs.datadoghq.com/incident_response/on-call/pages/#resolving-pages-automatically)
+Monitor recovery auto-resolves Pages when the recovery notification mentions the On-Call Team. Putting the mention only in the `is_alert` branch is insufficient. [Resolving Pages automatically docs](https://docs.datadoghq.com/incident_response/on-call/pages/#resolving-pages-automatically)
 
-Ví dụ template minh họa:
+Illustrative template example:
 
 ```text
 {{#is_alert}}
-Checkout timeout tăng; mở bằng chứng theo environment và region.
+Checkout timeouts up; open evidence by environment and region.
 {{/is_alert}}
 
 {{#is_recovery}}
-Tín hiệu monitor đã recovery; kiểm tra chức năng trước khi kết luận tác động hết.
+Monitor signal recovered; verify functionality before concluding impact ended.
 {{/is_recovery}}
 
 @oncall-checkout-lab
 ```
 
-Đây là minh họa cho vị trí mention xuất hiện trong cả hai loại thông báo, không phải template hoàn chỉnh cho mọi trạng thái monitor. Team handle là dữ liệu lab; gắn vào một monitor thật có thể gọi người thật.
+This illustrates placing the mention across both notification types, not a complete template for every monitor state. The Team handle is lab data; attaching it to a real monitor can page real people.
 
-Renotification của monitor có thể retrigger một Page đã acknowledge và tiếp tục policy từ bước đã dừng. [Tài liệu Monitor renotification](https://docs.datadoghq.com/incident_response/on-call/pages/#monitor-renotification)
+Monitor renotification can retrigger an acknowledged Page and resume the policy from where it stopped. [Monitor renotification docs](https://docs.datadoghq.com/incident_response/on-call/pages/#monitor-renotification)
 
-Vì vậy, khi có người nói “tôi đã nhận rồi nhưng vẫn bị gọi”, kiểm tra nguồn nhắc lại và acknowledgment timeout trước khi cho rằng hệ thống bỏ qua thao tác acknowledge. Đồng thời xác minh có phải cùng Page hay một Page khác.
+So when someone says "I acknowledged it and still got paged," check source renotification and acknowledgment timeout before assuming the system ignored acknowledgment. Also verify whether it is the same Page or a different Page.
 
-Recovery của một monitor chỉ phản ánh điều kiện được monitor đó đo. Nếu còn giao dịch chưa đối chiếu hoặc luồng người dùng chưa phục hồi, tiếp tục theo dõi công việc liên quan qua incident hay hồ sơ ứng phó; không lấy trạng thái Page làm bằng chứng đầy đủ về tác động khách hàng.
-## 14. Kết nối Page với quy trình incident
+A monitor's recovery reflects only the condition that monitor measures. If unreconciled transactions or unrecovered user flows remain, keep tracking related work via an incident or response record; do not treat Page status as full proof of customer impact.
 
-Khi cần phối hợp nhiều đội, theo dõi tác động hoặc truyền thông có tổ chức, Page là đầu vào để mở rộng ứng phó. Không để toàn bộ cuộc điều tra chỉ nằm trong thông báo trên điện thoại của một người.
+## 14. Connect Pages with the incident workflow
 
-Datadog Incident Management tích hợp On-Call để huy động người ứng phó và liên kết hoạt động paging với incident. Trong incident, phần Pages hỗ trợ gọi team hoặc user và có thể gắn vai trò cho người acknowledge. [Tài liệu Trigger a Page from an incident](https://docs.datadoghq.com/incident_response/incident_management/investigate/notification/#trigger-a-page-from-an-incident)
+When multi-team coordination, impact tracking, or organized communications is needed, a Page is the entry point to expand response. Do not leave an entire investigation sitting inside one person's phone alerts.
 
-Thiết kế phối hợp lab:
+Datadog Incident Management integrates On-Call to mobilize responders and link paging activity to incidents. Inside an incident, the Pages section supports paging teams or users and can attach roles to whoever acknowledges. [Trigger a Page from an incident docs](https://docs.datadoghq.com/incident_response/incident_management/investigate/notification/#trigger-a-page-from-an-incident)
 
-| Trách nhiệm | Người hoặc nhóm trong tình huống |
+Lab coordination design:
+
+| Responsibility | Person or group in scenario |
 |---|---|
-| Theo dõi Page và tiếp nhận ban đầu | Người trực checkout |
-| Xác nhận tác động tới chức năng | Đầu mối ứng dụng và nguồn nghiệp vụ |
-| Điều phối nhiều đội | Incident Commander được chỉ định |
-| Kiểm tra hạ tầng hoặc dependency | Đội có chuyên môn, quyền và bằng chứng phù hợp |
-| Cập nhật tình hình | Người được giao theo quy trình incident |
+| Watch Page and initial intake | Checkout on-call |
+| Confirm functional impact | App lead and business data source |
+| Coordinate multiple teams | Designated Incident Commander |
+| Check infrastructure or dependency | Team with matching expertise, permissions, and evidence |
+| Status updates | Assignee per incident workflow |
 
-Người acknowledge đầu tiên không tự trở thành chuyên gia của mọi dependency hoặc người được phép thao tác production. Phân công cần phù hợp với năng lực và quyền hiện có.
+The first person to acknowledge does not automatically become an expert in every dependency or authorized to touch production. Assignments must match capability and current permissions.
 
-Nếu gọi thêm một đội từ incident, cung cấp câu hỏi cụ thể, phạm vi và liên kết bằng chứng. Không gửi cùng một Page tới nhiều đội chỉ để “chắc có người xem” mà không rõ ai điều phối.
+When paging another team from an incident, supply a concrete question, scope, and evidence links. Do not send the same Page to multiple teams just to "be sure someone looks" without clear coordination.
 
-Khi một Page resolve, kiểm tra riêng trạng thái và công việc còn lại của incident. Một đơn vị paging kết thúc chưa chứng minh toàn bộ quá trình ứng phó, hậu kiểm hay remediation đã hoàn tất.
+When a Page resolves, check incident status and remaining work separately. One paging unit ending does not prove full response, postmortem, or remediation is done.
 
-## 15. Bàn giao ca trực cần cả lịch và vấn đề đang mở
+## 15. Shift handoffs need both schedule and open issues
 
-Bàn giao lịch giải quyết ai sẽ nhận Page mới. Bàn giao điều tra giải quyết ai tiếp tục công việc đã nhận. Cần có đủ cả hai để tránh khoảng trống trách nhiệm.
+Schedule handoff solves who receives new Pages. Investigation handoff solves who continues accepted work. Both are needed to avoid accountability gaps.
 
-Mẫu nội dung bàn giao lab:
+Lab handoff content template:
 
 ```text
-Ca cũ / ca mới:
-An -> Bình, mốc 17:00 +07:00 ngày 2026-11-29.
+Outgoing / incoming shift:
+An -> Binh, effective 17:00 +07:00 on 2026-11-29.
 
-Page còn mở:
-PAGE-LAB-01, đang kiểm tra checkout timeout tại region lab-a.
-Trạng thái thực tế: đọc lại trước khi bàn giao.
+Open Pages:
+PAGE-LAB-01, checking checkout timeouts in region lab-a.
+Actual status: read back before handoff.
 
-Đã biết:
-Tập request checkout có timeout; chưa khẳng định dependency là nguyên nhân.
+Known:
+Checkout request subset has timeouts; dependency not confirmed as cause.
 
-Đã thực hiện:
-Các truy vấn điều tra được liên kết theo cùng cửa sổ, environment và version.
+Done:
+Investigation queries linked for matching window, environment, and version.
 
-Còn phải làm:
-Đối chiếu nguồn nghiệp vụ và kiểm tra đường gọi thanh toán.
+Remaining:
+Reconcile business source and inspect payment call path.
 
-Các bộ đếm cần chú ý:
-Renotification, acknowledgment timeout, snooze hoặc thời gian giữ thông báo nếu có.
+Timers to watch:
+Renotification, acknowledgment timeout, snooze, or notification hold if active.
 
-Quyết định bàn giao:
-Ai giữ trách nhiệm tới khi người mới tiếp nhận?
-Có cần chuyển Page hoặc huy động thêm người theo quy trình không?
+Handoff decision:
+Who holds responsibility until incoming responder confirms intake?
+Need to reassign Page or mobilize more people per workflow?
 
-Mốc cập nhật tiếp:
-17:10 +07:00 hoặc sớm hơn nếu tác động tăng.
+Next update time:
+17:10 +07:00 or sooner if impact grows.
 ```
 
-Không ghi “đã bàn giao” chỉ vì tin nhắn được gửi. Cần xác nhận người mới hiểu việc đang mở, có thể truy cập bằng chứng và biết hành động tiếp theo.
+Do not mark "handed off" solely because a message was sent. Confirm the incoming person understands open work, can access evidence, and knows the next action.
 
-Nếu người thay ca chưa sẵn sàng, kích hoạt phương án backup theo quy trình thay vì để lịch mới tạo cảm giác đã có người nhận. Việc này cần được xử lý trước ca nếu có thể, không đợi một Page khẩn cấp tới mới phát hiện.
+If the incoming shift responder is unavailable, activate backup per policy instead of letting the new schedule create an illusion of coverage. Handle this before the shift starts if possible, rather than discovering it when an urgent Page arrives.
 
-Với override, kiểm tra khoảng thời gian bắt đầu/kết thúc và Final Schedule sau thay đổi. Một yêu cầu đổi ca trong chat chưa tự chứng minh lịch đã cập nhật đúng.
+For overrides, check start/end timestamps and Final Schedule after edits. A shift-swap request in chat does not prove the schedule updated accurately.
 
-Thông tin handoff nên giúp người mới tiếp tục điều tra mà không lặp lại toàn bộ bước đã làm. Ghi cả giả thuyết bị bác bỏ và giới hạn bằng chứng để tránh mất thời gian vào cùng một ngõ cụt.
+Handoff info should let the incoming responder continue investigating without repeating completed steps. Include ruled-out hypotheses and evidence limits to prevent wasting time down the same dead end.
 
-## 16. Phân biệt các thao tác trong API hoặc tích hợp
+## 16. Distinguish actions in APIs or integrations
 
-API paging có các thao tác riêng cho acknowledge, escalate, resolve và reroute. Đường dẫn được tài liệu liệt kê dưới nhóm On-Call Paging; host phụ thuộc Datadog site và không nên suy ra từ API sản phẩm khác. [Tài liệu API On-Call Paging](https://docs.datadoghq.com/api/latest/on-call-paging/)
+The paging API provides separate actions for acknowledge, escalate, resolve, and reroute. Paths are documented under On-Call Paging; hosts depend on Datadog site and must not be inferred from other product APIs. [On-Call Paging API docs](https://docs.datadoghq.com/api/latest/on-call-paging/)
 
-Các đường dẫn dưới đây chỉ là bản tham chiếu để đọc:
+Paths below are read-only references:
 
 ```text
 POST <ONCALL_API_BASE>/api/v2/on-call/pages/<PAGE_ID>/acknowledge
@@ -399,16 +401,16 @@ POST <ONCALL_API_BASE>/api/v2/on-call/pages/<PAGE_ID>/resolve
 POST <ONCALL_API_BASE>/api/v2/on-call/pages/<PAGE_ID>/reroute
 ```
 
-Không thay placeholder bằng dữ liệu tài khoản thật trong một bài tập đọc. Khi xây tích hợp thực tế, dùng tài liệu hiện hành của site, cơ chế xác thực, quyền và chính sách quản lý thông tin bí mật của tổ chức.
+Do not replace placeholders with real account data in a reading exercise. When building live integrations, consult current site docs, auth mechanisms, permissions, and organizational secret-management policies.
 
-Ví dụ body reroute tự dựng:
+Fabricated reroute body example:
 
 ```json
 {
   "data": {
     "type": "reroute",
     "attributes": {
-      "comment": "Lab: cần đội thanh toán kiểm tra đường gọi; giữ liên kết bằng chứng.",
+      "comment": "Lab: payment team needed to inspect call path; keep evidence links.",
       "target": {
         "type": "team_handle",
         "identifier": "payment-lab"
@@ -418,161 +420,161 @@ Ví dụ body reroute tự dựng:
 }
 ```
 
-API reroute mô tả target bằng loại và identifier; `team_handle`, `team_id`, `user_id` là các kiểu được hỗ trợ. Không thay UUID, tên hiển thị và handle cho nhau một cách tùy ý. [Tài liệu API Reroute On-Call Page](https://docs.datadoghq.com/api/latest/on-call-paging/reroute-on-call-page/)
+The reroute API describes targets by type and identifier; `team_handle`, `team_id`, and `user_id` are supported types. Do not swap UUIDs, display names, and handles arbitrarily. [Reroute On-Call Page API docs](https://docs.datadoghq.com/api/latest/on-call-paging/reroute-on-call-page/)
 
-Endpoint acknowledge trả Accepted theo tài liệu. Một response được chấp nhận không chứng minh người được gọi đã đọc bối cảnh hoặc dịch vụ đã khôi phục; cần readback trạng thái và timeline phù hợp. [Tài liệu API Acknowledge On-Call Page](https://docs.datadoghq.com/api/latest/on-call-paging/acknowledge-on-call-page/)
+The acknowledge endpoint returns Accepted per docs. An accepted response does not prove the paged person read context or the service recovered; read back status and timeline appropriately. [Acknowledge On-Call Page API docs](https://docs.datadoghq.com/api/latest/on-call-paging/acknowledge-on-call-page/)
 
-Tích hợp nên lưu đủ ngữ cảnh để biết request nào tác động Page nào, lỗi nào cần xử lý và kết quả nào đã được xác minh. Không ghi token vào log điều tra hoặc retry liên tục một thao tác có thể tạo thêm thông báo mà chưa hiểu kết quả lần trước.
+Integrations should retain enough context to know which request touched which Page, which errors need handling, and which results are verified. Do not log tokens in investigation logs or blindly retry actions that could spawn extra notifications without understanding prior outcomes.
 
-## 17. Bài thực hành: từ cảnh báo tới người xử lý phù hợp
+## 17. Exercise: from alert to the right handler
 
-Bài tập có thể thực hiện bằng bản nháp. Nếu tổ chức cho chạy paging thật trong sandbox, cần thống nhất người nhận và thời gian trước; các thao tác Page có thể liên hệ người thật.
+Exercises can be completed as drafts. If your organization permits live paging in a sandbox, align on recipients and timing beforehand; Page actions can contact real people.
 
-### 17.1. Định nghĩa cấu hình lab
+### 17.1. Define lab configuration
 
 ```text
-Team nguồn: checkout-lab
-Đầu vào: monitor timeout cho luồng checkout
-Environment / region mô phỏng: prod / lab-a
+Source team: checkout-lab
+Input: timeout monitor for checkout flow
+Simulated environment / region: prod / lab-a
 
-Policy lab:
-Bước 1: primary, chờ 5 phút nếu chưa có người nhận.
-Bước 2: secondary, chờ theo cấu hình lab.
-Cuối chuỗi: ghi rõ cách lặp/kết thúc và cách phát hiện chưa ai nhận.
+Lab policy:
+Step 1: primary, wait 5 minutes if unacknowledged.
+Step 2: secondary, wait per lab config.
+End of chain: state explicitly how repeat/stop works and how unacknowledged Pages are caught.
 
-Người trực theo Final Schedule:
+On-call per Final Schedule:
 09:00–13:00 +07:00: An.
-13:00–17:00 +07:00: Bình.
-Backup: Chi theo thiết kế bài tập.
+13:00–17:00 +07:00: Binh.
+Backup: Chi per exercise design.
 
-Nguồn bằng chứng:
-Metrics lỗi và độ trễ, logs, traces cùng cửa sổ và bộ lọc.
+Evidence sources:
+Error and latency metrics, logs, traces with matching window and filters.
 ```
 
-Đây là contract tự dựng, chưa phải policy hoặc schedule được tạo. Mỗi người học cần mô tả các giả định của mình trước khi suy ra diễn biến.
+This is a fabricated contract, not a created policy or schedule. Each learner must state their assumptions before tracing outcomes.
 
-### 17.2. Nhánh A: primary tiếp nhận
+### 17.2. Branch A: primary acknowledges
 
-Diễn biến giả định:
+Hypothetical timeline:
 
-| Thời điểm +07:00 | Dữ kiện lab | Việc cần ghi |
+| Time +07:00 | Lab facts | What to record |
 |---|---|---|
-| 09:00 | Tín hiệu checkout phát | Đúng nguồn, Team, environment và region |
-| 09:01 | An nhận được thông báo | Chưa coi là acknowledge nếu chỉ thấy tin nhắn |
-| 09:02 | An tiếp nhận Page | Trạng thái readback, người nhận, mốc cập nhật |
-| 09:05 | Đang điều tra, tác động chưa hết | Tiến độ và bằng chứng; không resolve để tắt chuông |
-| 09:07 | Cần quyền/chuyên môn từ đội khác | Yêu cầu hỗ trợ có câu hỏi cụ thể |
+| 09:00 | Checkout signal fires | Right source, Team, environment, and region |
+| 09:01 | An receives notification | Do not treat merely seeing message as acknowledge |
+| 09:02 | An acknowledges Page | Readback status, assignee, update milestone |
+| 09:05 | Investigating, impact ongoing | Progress and evidence; do not resolve just to stop alerts |
+| 09:07 | Need access/expertise from another team | Support request with specific question |
 
-Giải thích vì sao việc có người tiếp nhận thay đổi cách tìm người phản hồi, nhưng không chứng minh lỗi đã được sửa. Chỉ ra cấu hình nào có thể làm Page bị kích hoạt lại sau đó.
+Explain why having someone acknowledge changes the responder-search path without proving the bug is fixed. Point out which configs could still retrigger the Page later.
 
-### 17.3. Nhánh B: primary không phản hồi
+### 17.3. Branch B: primary does not respond
 
-Giữ riêng nhánh này với nhánh A. Giả sử từ 09:00 chưa có người acknowledge.
+Keep this branch separate from Branch A. Suppose no one acknowledges starting from 09:00.
 
-Người học phải xác định:
+Learners must identify:
 
-- Bước nào được kỳ vọng tiếp theo theo contract lab.
-- Final Schedule và target nào cần kiểm tra ở thời điểm đó.
-- Có support hours, snooze, khoảng trống lịch hoặc lỗi phương thức nhận nào giải thích diễn biến không.
-- Timeline cho thấy policy đang chạy, bị giữ hay bỏ qua một bước.
-- Khi nào quy trình tổ chức cần người can thiệp thay vì tiếp tục chờ.
+- Which step is expected next per the lab contract.
+- Which Final Schedule and target to check at that moment.
+- Whether support hours, snooze, schedule gaps, or contact method errors explain the flow.
+- Whether the timeline shows the policy running, held, or skipping a step.
+- When organizational process requires human intervention rather than waiting further.
 
-Không kết luận “An không làm việc” chỉ từ một thông báo chưa được nhận. Có thể là sai lịch, sai routing, thiết bị không nhận, Page ngoài phạm vi hoặc một sự chờ đã cấu hình. Điều tra luồng trước khi gán nguyên nhân cho con người.
+Do not conclude "An is not working" solely from an unacknowledged notification. It could be wrong schedules, wrong routing, unreachable devices, out-of-scope Pages, or configured waits. Investigate the flow before attributing cause to a person.
 
-### 17.4. Nhánh C: chuyển đúng đội nhưng giữ trách nhiệm
+### 17.4. Branch C: transfer to the right team while keeping accountability
 
-Giả sử An đã nhận, sau đó thấy bằng chứng cần đội `payment-lab` kiểm tra. Chọn giữa chuyển Page và huy động thêm qua incident theo mục tiêu phối hợp.
+Suppose An acknowledged, then saw evidence needing `payment-lab` team inspection. Choose between reassigning the Page and mobilizing via an incident based on coordination goals.
 
-Viết nội dung bàn giao với:
+Write handoff content with:
 
-1. Tác động đã xác nhận và phần còn chưa biết.
-2. Bằng chứng dẫn tới nhu cầu đội khác tham gia.
-3. Công việc cụ thể cần người nhận.
-4. Người theo dõi trong lúc chờ tiếp nhận.
-5. Mốc cập nhật và cách phát hiện việc chuyển chưa hoàn tất.
+1. Confirmed impact and remaining unknowns.
+2. Evidence driving the need for the other team's involvement.
+3. Concrete task needed from the recipient.
+4. Who watches while awaiting acceptance.
+5. Update time and how to detect an incomplete transfer.
 
-Không ghi payment là root cause nếu chỉ mới thấy span chờ lâu. Cần trao câu hỏi điều tra, không chỉ chuyển một kết luận chưa kiểm chứng.
+Do not label payment as root cause just from seeing a long wait span. Hand over an investigation question, not an unverified conclusion.
 
-### 17.5. Nhánh D: tín hiệu recovery
+### 17.5. Branch D: recovery signal
 
-Giả sử monitor recovery lúc 09:20. Kiểm tra luồng recovery, trạng thái Page và bằng chứng chức năng đã ổn định.
+Suppose the monitor recovers at 09:20. Inspect recovery flow, Page status, and evidence of functional stability.
 
-Người học phải phân biệt:
+Learners must distinguish:
 
-- Hệ thống đã ghi nhận tín hiệu recovery hay chưa.
-- Page đóng do hành động nào hoặc cấu hình nào.
-- Luồng nghiệp vụ đã hết tác động hay còn việc cần đối chiếu.
-- Incident và các công việc theo dõi còn cần xử lý gì.
+- Whether the system recorded the recovery signal.
+- Which action or config closed the Page.
+- Whether business flow is impact-free or reconciliation remains.
+- What incident and follow-up work still need handling.
 
-Không tạo thêm tác động bằng việc thử gọi backup chỉ để hoàn tất bài tập. Bản nháp đủ để đánh giá khả năng giải thích nếu môi trường chưa được chuẩn bị cho thử nghiệm thật.
+Do not create extra noise by testing backup paging just to finish the exercise. A draft suffices to evaluate reasoning if the environment is not prepared for live testing.
 
-## 18. Điều tra khi luồng paging không như kỳ vọng
+## 18. Investigating when paging flow behaves unexpectedly
 
-Bắt đầu từ thời điểm và Page cụ thể. Đừng chỉnh nhiều lớp cấu hình cùng lúc vì sẽ khó biết thay đổi nào giải quyết vấn đề.
+Start from the specific timestamp and Page. Do not tweak multiple config layers at once, as it becomes hard to know which change fixed the issue.
 
-| Hiện tượng | Các lớp cần kiểm tra |
+| Symptom | Layers to inspect |
 |---|---|
-| Monitor báo nhưng không thấy Page kỳ vọng | Nguồn gửi, Team handle, metadata, rule và điều kiện ngoài giờ |
-| Page có nhưng chưa gọi người | Policy, support hours, snooze, schedule và target |
-| Gọi sai người | Final Schedule, timezone, override, target trực tiếp trong policy |
-| Gọi đúng người nhưng họ không nhận được | Contact methods, preferences, thiết bị, khả năng phương thức được hỗ trợ |
-| Đã tiếp nhận rồi vẫn bị gọi | Cùng Page hay Page khác, renotification, acknowledgment timeout, timeline |
-| Chuyển rồi không rõ ai xử lý | Target chuyển, lịch sử, thông báo và xác nhận tiếp nhận |
-| Một bước không chờ đủ như dự kiến | Schedule có người không, trạng thái bước, nguồn triggering đặc thù |
-| Page đóng nhưng monitor vẫn lỗi | Ai đóng, policy cuối chuỗi, tín hiệu nguồn và lý do resolve |
-| Recovery nhưng Page còn mở | Thông báo recovery có đúng mention và ngữ cảnh không |
-| Ca đổi rồi vấn đề còn người cũ giữ | Bàn giao điều tra có được thực hiện và readback không |
+| Monitor alerts but expected Page does not appear | Emitter, Team handle, metadata, rules, and out-of-hours conditions |
+| Page exists but hasn't called anyone | Policy, support hours, snooze, schedule, and targets |
+| Calls the wrong person | Final Schedule, timezone, overrides, direct targets in policy |
+| Calls right person but they don't receive it | Contact methods, preferences, devices, supported method capabilities |
+| Already acknowledged yet still paged | Same Page or different Page, renotification, acknowledgment timeout, timeline |
+| Reassigned but unclear who handles it | Transfer target, history, notifications, and intake confirmation |
+| A step didn't wait as long as expected | Whether schedule has coverage, step status, specific trigger source |
+| Page closed while monitor still errors | Who closed, end-of-chain policy, source signal, resolve reason |
+| Recovered yet Page remains open | Whether recovery notification has right mention and context |
+| Shift changed while issue stays with old responder | Whether investigation handoff ran and was read back |
 
-Bảng là hướng điều tra, không khẳng định mỗi hiện tượng chỉ có một nguyên nhân. Lưu dữ kiện trước khi sửa để có thể giải thích điều đã xảy ra.
+This table guides investigation; it does not assert each symptom has only one cause. Save facts before editing so you can explain what happened.
 
-Cần kiểm tra quyền riêng cho schedule, policy và routing. Datadog có granular access control cho các resource này; việc thuộc Team hoặc có tên trên lịch không tự chứng minh có quyền chỉnh mọi cấu hình. [Tài liệu On-Call granular access control](https://docs.datadoghq.com/incident_response/on-call/#granular-access-control)
+Check permissions separately for schedules, policies, and routing. Datadog provides granular access control for these resources; belonging to a Team or appearing on a schedule does not prove permission to edit every configuration. [On-Call granular access control docs](https://docs.datadoghq.com/incident_response/on-call/#granular-access-control)
 
-Trong lúc sự cố đang diễn ra, ưu tiên duy trì một đầu mối phản hồi phù hợp. Việc sửa tận gốc lịch hoặc routing có thể là công việc tiếp theo, nhưng cần ghi rõ biện pháp tạm thời và người theo dõi.
+During an ongoing outage, prioritize maintaining a proper response owner. Fixing root schedule or routing bugs can be follow-up work, yet temporary measures and watchers must be stated clearly.
 
-Sau thay đổi, xác minh đúng lớp vừa sửa và đọc lại cấu hình cùng kết quả có liên quan. Không coi việc lưu form thành công là bằng chứng toàn bộ đường paging đã hoạt động.
+After changes, verify the specific layer edited and read back relevant config and outputs. Do not treat saving a form successfully as proof the entire paging path works.
 
-## 19. Đo chất lượng phản hồi và giữ hồ sơ bàn giao
+## 19. Measure response quality and keep handoff records
 
-Datadog On-Call Analytics hỗ trợ xem số Page, thời gian acknowledge/resolve và các sự kiện như escalated, reassigned, notification sent, shift change. Có thể dùng dữ liệu đó để phân tích tải và diễn biến phản hồi. [Tài liệu On-Call Analytics](https://docs.datadoghq.com/incident_response/on-call/analytics/)
+Datadog On-Call Analytics supports viewing Page counts, acknowledge/resolve times, and events such as escalated, reassigned, notification sent, and shift change. Use that data to analyze load and response trends. [On-Call Analytics docs](https://docs.datadoghq.com/incident_response/on-call/analytics/)
 
-Ví dụ truy vấn lọc Team trong Explorer:
+Example Team filter query in Explorer:
 
 ```text
 page.target.team_handle:checkout-lab
 ```
 
-Cần chọn đúng event type và cửa sổ thời gian theo câu hỏi. Đếm Notification Sent không giống đếm số Page; một Page có thể tạo nhiều lần liên hệ.
+Select the right event type and time window for your question. Counting Notification Sent differs from counting Pages; one Page can generate many contact attempts.
 
-Các câu hỏi cải thiện hữu ích:
+Useful improvement questions:
 
-- Page nào mất nhiều thời gian mới có người tiếp nhận, và vì sao?
-- Bao nhiêu lần chuyển do sai owner hoặc metadata thiếu?
-- Có ca nào thường xuyên thiếu người hoặc phương thức nhận chưa sẵn sàng?
-- Có monitor phát nhiều Page nhưng ít yêu cầu hành động?
-- Có Page đóng mà chưa ai tiếp nhận, và lý do có phù hợp không?
-- Các biện pháp giảm gián đoạn có làm chậm phản ứng cho tác động quan trọng không?
+- Which Pages take longest to be acknowledged, and why?
+- How many transfers stem from wrong owners or missing metadata?
+- Do any shifts frequently lack coverage or ready contact methods?
+- Do monitors generate many Pages requiring little action?
+- Were Pages closed without acknowledgment, and were reasons appropriate?
+- Do noise-reduction measures slow down reaction to critical impacts?
 
-Không tối ưu thời gian acknowledge bằng cách khuyến khích bấm nhận hàng loạt khi không thể xử lý. Một chỉ số thấp cần đi cùng trách nhiệm rõ và chất lượng ứng phó; Page resolve nhanh cũng chưa tự chứng minh tác động khách hàng ngắn.
+Do not optimize acknowledge times by encouraging bulk clicking acknowledge when unable to handle issues. A low metric must pair with clear ownership and response quality; fast Page resolution also does not prove short customer impact.
 
-Tài liệu On-Call lưu ý việc thử nghiệm nên tách khỏi môi trường production và resource paging được giữ cho lịch sử. Chuẩn bị sandbox phù hợp trước khi thực hành có gửi Page, thay vì dựa vào việc sẽ xóa lịch sử sau. [Tài liệu bắt đầu sử dụng On-Call](https://docs.datadoghq.com/incident_response/on-call/#start-using-datadog-on-call)
+On-Call docs note testing should stay separated from production and paging resources are retained for history. Prepare an appropriate sandbox before practicing live Pages rather than relying on deleting history afterward. [Start using Datadog On-Call docs](https://docs.datadoghq.com/incident_response/on-call/#start-using-datadog-on-call)
 
-Mẫu bàn giao cuối bài:
+End-of-lesson handoff template:
 
 ```text
-Page / nguồn phát:
-Team và phạm vi trách nhiệm:
-Routing rule / urgency / support hours liên quan:
-Escalation policy, target và khoảng chờ:
-Final Schedule, timezone, override cần biết:
-Người đang theo dõi:
-Trạng thái và bằng chứng readback:
-Việc đã làm / điều đã loại trừ:
-Việc còn lại / người cần hỗ trợ:
-Reassign hoặc escalation: lý do và kết quả:
-Các bộ đếm có thể tạo thông báo tiếp:
-Điều kiện resolve / bằng chứng phục hồi:
-Incident hoặc công việc liên quan:
-Mốc cập nhật và người nhận bàn giao:
+Page / emitter:
+Team and responsibility scope:
+Related routing rule / urgency / support hours:
+Escalation policy, targets, and wait intervals:
+Final Schedule, timezone, overrides to know:
+Current watcher:
+Status and readback evidence:
+Work done / ruled out:
+Remaining work / needed help:
+Reassign or escalation: reason and outcome:
+Timers that may trigger further notifications:
+Resolve criteria / recovery evidence:
+Related incident or work items:
+Next update time and handoff recipient:
 ```
 
-Người học hoàn thành bài khi có thể theo dõi đường đi từ nguồn cảnh báo tới người tiếp nhận, chọn đúng giữa nhận xử lý, chuyển và leo thang, đồng thời giải thích các bộ đếm tạo diễn biến mới. Mục tiêu của quy trình là giữ được trách nhiệm liên tục và đưa đủ bằng chứng tới đúng người để hệ thống được xử lý.
+Learners complete the lesson when they can trace the path from alert emitter to recipient, choose correctly among acknowledge, reassign, and escalate, and explain timers driving new developments. The workflow's goal is preserving continuous ownership and delivering enough evidence to the right person so the system gets handled.

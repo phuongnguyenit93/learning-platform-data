@@ -1,144 +1,144 @@
-# Quan sát AWS Lambda và vai trò extension, SDK, forwarder
+# Observing AWS Lambda and the Roles of Extension, SDK, and Forwarder
 
-Quan sát Lambda không bắt đầu bằng việc tìm một host để cài Agent. Ta cần biết tín hiệu nào đến từ AWS, tín hiệu nào được tạo trong application runtime và thành phần nào chuyển dữ liệu tới Datadog. Extension, SDK/Lambda Library và Forwarder có thể xuất hiện trong cùng kiến trúc nhưng không làm cùng một việc.
+Observing Lambda does not start with finding a host to install the Agent on. We need to know which signals come from AWS, which are generated inside the application runtime, and which component delivers data to Datadog. The Extension, SDK/Lambda Library, and Forwarder can appear in the same architecture yet perform different jobs.
 
-Bài này tập trung vào Lambda Event Functions theo mô hình thông thường, với một function lab có invocation thành công và lỗi biết trước. Những chế độ compute/runtime đặc biệt, như Managed Instances, Durable Functions hoặc các loại Lambda mới, cần được đối chiếu tài liệu hỗ trợ riêng thay vì áp mọi giả định lifecycle của bài.
+This lesson focuses on standard Lambda Event Functions, using a lab function with known successful and failing invocations. Special compute/runtime modes—such as Managed Instances, Durable Functions, or newer Lambda types—must be checked against separate support documentation rather than applying every lifecycle assumption in this lesson.
 
-## 1. Ba lớp tín hiệu trong một ứng dụng Lambda
+## 1. Three Signal Layers in a Lambda Application
 
-| Lớp | Câu hỏi | Nguồn điển hình |
-| --- | --- | --- |
-| Platform/service | Function có bị throttle, lỗi hoặc tăng concurrency không? | AWS Lambda/CloudWatch và AWS integration |
-| Invocation/runtime | Lần chạy nào cold start, dùng memory ra sao, runtime mất bao lâu? | Lambda telemetry và khả năng enhanced metrics |
-| Application | Handler gọi dependency nào, lỗi ở đâu, thao tác nghiệp vụ nào? | Datadog SDK/Lambda Library và application logs |
+| Layer | Question | Typical Source |
+|---|---|---|
+| Platform/service | Is the function throttled, failing, or spiking in concurrency? | AWS Lambda/CloudWatch and AWS integration |
+| Invocation/runtime | Which runs cold-started, how is memory used, how long did runtime take? | Lambda telemetry and enhanced metrics capabilities |
+| Application | Which dependencies did the handler call, where did it error, which business operations ran? | Datadog SDK/Lambda Library and application logs |
 
-Một function có CloudWatch invocation metrics chưa chắc có traces. Có application logs chưa chắc có custom spans. Có trace của handler cũng chưa chứng minh đã quan sát toàn bộ queue/API/database xung quanh.
+A function having CloudWatch invocation metrics does not guarantee it has traces. Having application logs does not guarantee custom spans. Having a handler trace does not prove all surrounding queues, APIs, and databases are observed either.
 
-Datadog có các đường lấy CloudWatch metrics, enhanced metrics và custom metrics cho Lambda. Chọn nguồn theo câu hỏi, không cộng những metric cùng đếm một quần thể invocation chỉ vì chúng có namespace khác. [Tài liệu AWS Lambda metrics của Datadog](https://docs.datadoghq.com/serverless/aws_lambda/metrics/).
+Datadog provides paths for collecting CloudWatch metrics, enhanced metrics, and custom metrics for Lambda. Choose sources by question; do not sum metrics counting the same invocation population simply because they live in different namespaces. [Datadog AWS Lambda Metrics Documentation](https://docs.datadoghq.com/serverless/aws_lambda/metrics/).
 
-Một hợp đồng quan sát nhỏ nên ghi function ARN, account/region, alias/version, service/env/version, đường metrics, đường logs và cách instrument runtime.
+A small observability contract should record function ARN, account/region, alias/version, `service`/`env`/`version`, metrics path, logs path, and runtime instrumentation method.
 
-## 2. SDK, Extension và Forwarder khác nhau thế nào?
+## 2. How Do SDK, Extension, and Forwarder Differ?
 
-| Thành phần | Chạy ở đâu? | Vai trò chính |
-| --- | --- | --- |
-| Datadog SDK/Lambda Library | Trong application runtime/package/layer phù hợp | Instrument handler/thư viện, tạo traces/custom spans/custom metrics theo hỗ trợ |
-| Datadog Lambda Extension | Cùng execution environment với function | Nhận/xử lý và gửi telemetry từ môi trường Lambda tới Datadog |
-| Datadog Forwarder | Một Lambda function riêng | Nhận nguồn logs/events AWS được cấu hình rồi chuyển dữ liệu tới Datadog |
-| Datadog AWS integration | Kết nối cloud integration | Thu CloudWatch metrics cùng metadata/quyền được cấu hình |
+| Component | Where Does It Run? | Primary Role |
+|---|---|---|
+| Datadog SDK/Lambda Library | Inside the application runtime/package/compatible layer | Instruments handlers/libraries; creates traces/custom spans/custom metrics as supported |
+| Datadog Lambda Extension | Same execution environment as the function | Receives/processes and sends telemetry from the Lambda environment to Datadog |
+| Datadog Forwarder | A separate Lambda function | Receives configured AWS log/event sources and forwards data to Datadog |
+| Datadog AWS integration | Cloud integration connection | Pulls CloudWatch metrics and configured metadata/permissions |
 
-SDK biết ngữ cảnh runtime và các thư viện ứng dụng. Extension có vị trí gần invocation để nhận telemetry và vận chuyển. Forwarder nằm ngoài execution environment của application Lambda.
+The SDK knows runtime context and application libraries. The Extension sits close to the invocation to receive and transport telemetry. The Forwarder lives outside the application Lambda's execution environment.
 
-Không dùng ba câu sau thay nhau:
+Do not use these three statements interchangeably:
 
 ```text
-Đã thêm Extension
-Đã instrument application runtime
-Đã có log subscription tới Forwarder
+Added the Extension
+Instrumented the application runtime
+Configured a log subscription to the Forwarder
 ```
 
-Mỗi câu cần một loại bằng chứng khác. Thêm layer Extension không tự chứng minh một Python/Java/Node.js dependency đã có spans.
+Each statement requires different evidence. Adding the Extension layer does not automatically prove a Python/Java/Node.js dependency emits spans.
 
-## 3. Luồng Extension cùng SDK
+## 3. Flow of Extension with SDK
 
 ```mermaid
 flowchart LR
-    H[Handler và thư viện ứng dụng] --> S[SDK hoặc Datadog Lambda Library]
+    H[Handler and application libraries] --> S[SDK or Datadog Lambda Library]
     S --> E[Datadog Lambda Extension]
     P[Lambda Telemetry API] --> E
-    E --> D[Datadog metrics, logs và traces]
-    P --> C[CloudWatch theo cấu hình AWS]
+    E --> D[Datadog metrics, logs, and traces]
+    P --> C[CloudWatch per AWS configuration]
 ```
 
-Datadog Lambda Extension hỗ trợ gửi telemetry từ execution environment, còn runtime-specific library phối hợp để tạo dữ liệu ứng dụng. Tài liệu hiện hành khuyến nghị Extension cho Serverless Monitoring của Lambda. [Tài liệu Datadog Lambda Extension](https://docs.datadoghq.com/serverless/libraries_integrations/extension/).
+The Datadog Lambda Extension handles sending telemetry out of the execution environment, while the runtime-specific library collaborates to produce application data. Current documentation recommends the Extension for Lambda Serverless Monitoring. [Datadog Lambda Extension Documentation](https://docs.datadoghq.com/serverless/libraries_integrations/extension/).
 
-Phân biệt:
+Distinguish:
 
-- Platform telemetry cho biết điều gì xảy ra với Lambda environment/invocation.
-- SDK instrumentation bổ sung cấu trúc hoạt động bên trong ứng dụng.
-- Transport thành công không bảo đảm instrumentation có đủ coverage.
+- Platform telemetry tells what happened to the Lambda environment/invocation.
+- SDK instrumentation adds structural visibility inside the application.
+- Successful transport does not guarantee instrumentation has sufficient coverage.
 
-Một function chỉ dùng thư viện không được auto-instrument vẫn có thể cần custom spans cho phần nghiệp vụ. Ngược lại, tự tạo span cho mọi dòng code không phải cách làm tốt hơn; chọn ranh giới thao tác có ý nghĩa khi điều tra.
+A function using libraries that are not auto-instrumented may still need custom spans for business logic. Conversely, creating spans for every line of code is not better; pick operation boundaries meaningful for investigation.
 
-## 4. Extension dùng lifecycle của Lambda, không phải Agent trên VM
+## 4. The Extension Uses the Lambda Lifecycle, Not a VM Agent
 
-AWS external extensions chạy như process riêng trong execution environment và tham gia các giai đoạn khởi tạo, invoke/shutdown theo cơ chế được hỗ trợ. Chúng chia sẻ CPU, memory, storage tạm và execution role/security context với function. [Tài liệu AWS Lambda Extensions API](https://docs.aws.amazon.com/lambda/latest/dg/runtimes-extensions-api.html).
+AWS external extensions run as separate processes in the execution environment and participate in init, invoke, and shutdown phases per supported mechanics. They share CPU, memory, ephemeral storage, and the execution role/security context with the function. [AWS Lambda Extensions API Documentation](https://docs.aws.amazon.com/lambda/latest/dg/runtimes-extensions-api.html).
 
-Hệ quả vận hành:
+Operational implications:
 
-| Đặc điểm | Điều cần đánh giá |
-| --- | --- |
-| Có startup/init | Cold-start behavior có thể thay đổi |
-| Chia sẻ resources | Cần memory/CPU đủ cho runtime và extension |
-| Cùng quyền IAM | Quyền đọc secret cho extension cũng thuộc role của function |
-| Cùng đường network | VPC/egress của function ảnh hưởng telemetry |
-| Có flush/buffering | Thời gian dữ liệu tới backend có thể khác thời điểm response |
+| Characteristic | What to Evaluate |
+|---|---|
+| Has startup/init | Cold-start behavior may change |
+| Shares resources | Requires enough memory/CPU for both runtime and extension |
+| Shares IAM role | Extension secret-read permissions belong to the function's role |
+| Shares network path | Function VPC/egress settings affect telemetry |
+| Uses flush/buffering | Time data reaches backend can differ from response time |
 
-Không cài một Docker host Agent với `/proc`, Docker socket và host networking vào Lambda. Extension được đóng gói qua layer cho ZIP deployment hoặc theo cách đưa vào container image được hỗ trợ.
+Do not install a Docker host Agent expecting `/proc`, Docker socket, and host networking inside Lambda. The Extension is packaged via a layer for ZIP deployments or included in a supported container image.
 
-Đồng thời, không giả định mọi compute mode của Lambda có cùng một invocation trên một environment hoặc cùng flush strategy. Kiểm tra hướng dẫn của mode/version thực tế khi rời phạm vi Lambda thông thường trong lab.
+Also, do not assume every Lambda compute mode uses one invocation per environment or the same flush strategy. Check documentation for the actual mode/version when moving beyond standard lab Lambda functions.
 
-## 5. Telemetry API và CloudWatch không phải một công tắc loại trừ
+## 5. Telemetry API and CloudWatch Are Not Mutually Exclusive
 
-AWS Telemetry API cho extension nhận platform telemetry, function logs và extension logs theo subscription. Việc extension đăng ký không tự tắt việc AWS gửi logs/metrics tới CloudWatch hoặc traces tới X-Ray khi được cấu hình. [Tài liệu AWS Lambda Telemetry API](https://docs.aws.amazon.com/lambda/latest/dg/telemetry-api.html).
+The AWS Telemetry API lets extensions subscribe to platform telemetry, function logs, and extension logs. Registering the extension does not turn off AWS sending logs/metrics to CloudWatch or traces to X-Ray when configured. [AWS Lambda Telemetry API Documentation](https://docs.aws.amazon.com/lambda/latest/dg/telemetry-api.html).
 
-Vì vậy, khi dùng Extension để gửi Lambda logs trực tiếp tới Datadog, bạn vẫn phải hiểu CloudWatch logging và các subscriptions hiện có. “Không cần CloudWatch làm chặng trung gian cho đường Datadog này” khác “CloudWatch không còn lưu logs”.
+Thus, when using the Extension to send Lambda logs directly to Datadog, you still need to account for CloudWatch logging and existing subscriptions. “Not needing CloudWatch as an intermediate hop for this Datadog path” differs from “CloudWatch no longer stores logs.”
 
-Một tình huống trùng dữ liệu:
+A duplicate-data scenario:
 
 ```text
-Cùng application log
+Same application log
   → Extension → Datadog
   → CloudWatch subscription → Forwarder → Datadog
 ```
 
-Hai bản có thể khác metadata hoặc thời gian đến nhưng vẫn mô tả cùng record. Đừng xem đó là hai lỗi application chỉ vì query trả hai hàng.
+The two copies may differ in metadata or arrival time yet describe the same record. Do not treat them as two application errors just because a query returns two rows.
 
-Chọn một đường chủ động cho mỗi nguồn log khi không có mục đích thu song song rõ ràng. Việc chuyển đường cần xác minh dữ liệu mới và duplicate trước khi bỏ đường cũ.
+Pick one active path per log source when parallel collection has no clear purpose. Migrating paths requires verifying new data and checking duplicates before removing the old path.
 
-## 6. Forwarder vẫn có vai trò trong hệ sinh thái AWS
+## 6. The Forwarder Still Has a Role in the AWS Ecosystem
 
-Datadog Forwarder là một Lambda riêng có thể nhận CloudWatch/S3 logs và các nguồn được hỗ trợ rồi gửi sang Datadog. Với application Lambda telemetry, Datadog khuyến nghị dùng Extension; Forwarder vẫn phục vụ các nguồn logs AWS khác và các triển khai phù hợp. [Tài liệu Datadog Forwarder](https://docs.datadoghq.com/logs/guide/forwarder/).
+The Datadog Forwarder is a separate Lambda that receives CloudWatch/S3 logs and supported sources and forwards them to Datadog. For application Lambda telemetry, Datadog recommends the Extension; the Forwarder continues serving other AWS log sources and appropriate deployments. [Datadog Forwarder Documentation](https://docs.datadoghq.com/logs/guide/forwarder/).
 
-Ví dụ kiến trúc:
+Example architecture:
 
-| Nguồn | Đường được chọn |
-| --- | --- |
-| Application Lambda logs/traces | SDK cùng Extension trong function |
-| API Gateway access logs | Đường cloud logging/Forwarder đã cấu hình |
-| Logs dịch vụ ghi S3 | Trigger/delivery qua Forwarder phù hợp |
+| Source | Chosen Path |
+|---|---|
+| Application Lambda logs/traces | SDK with Extension inside the function |
+| API Gateway access logs | Configured cloud logging/Forwarder path |
+| Service logs written to S3 | Trigger/delivery via appropriate Forwarder |
 | CloudWatch Lambda service metrics | AWS integration |
 
-Không cần gỡ toàn bộ Forwarder của một account chỉ vì đã chuyển một function sang Extension. Nó có thể còn phục vụ những log groups/buckets khác.
+You do not need to remove an account's entire Forwarder just because one function moved to the Extension. It may still serve other log groups or buckets.
 
-Forwarder cần được deploy và gắn triggers/subscriptions đúng nguồn. Một stack Forwarder tồn tại mà không có nguồn gửi vào không tự thu mọi logs trong account.
+The Forwarder must be deployed and wired with triggers/subscriptions to the right sources. An existing Forwarder stack with no feeding sources does not automatically collect all logs in the account.
 
-Khi nâng Forwarder, kiểm tra version, architecture, template và dependencies hiện hành. Đừng dùng khả năng của phiên bản mới để suy rằng một Forwarder cũ trong môi trường đang có cùng support.
+When upgrading the Forwarder, check current version, architecture, template, and dependencies. Do not use a newer version's capabilities to assume an older Forwarder in the environment shares the same support.
 
-## 7. Chọn một đường cài đặt để giữ cấu hình bền vững
+## 7. Pick One Installation Path to Keep Configuration Sustainable
 
-Datadog có nhiều cách instrument Lambda, bao gồm tooling và tích hợp IaC theo runtime. Chọn cách phù hợp nguồn quản lý của function để lần deploy tiếp theo không xóa cấu hình vừa bật. [Tài liệu Instrument AWS Lambda applications](https://docs.datadoghq.com/serverless/aws_lambda/instrumentation/).
+Datadog offers multiple ways to instrument Lambda, including tooling and runtime-specific IaC integrations. Pick an approach matching the function's management source so the next deployment does not overwrite enabled configuration. [Instrument AWS Lambda Applications Documentation](https://docs.datadoghq.com/serverless/aws_lambda/instrumentation/).
 
-Trước thay đổi, ghi:
+Before making changes, record:
 
 ```text
-Function account/region/ARN và alias/version
+Function account/region/ARN and alias/version
 Runtime, architecture, package type
-Original handler hoặc image command
+Original handler or image command
 Existing layers/extensions/tracers
 Memory/timeout/concurrency settings
-Execution role, network/VPC và secret references
-Đường logs hiện tại, bao gồm Forwarder subscriptions
-Nguồn IaC hoặc deployment pipeline
+Execution role, network/VPC, and secret references
+Current log path, including Forwarder subscriptions
+IaC source or deployment pipeline
 ```
 
-Một thay đổi trực tiếp trong console có thể giúp thử nhanh trên function lab, nhưng phải được đưa về nguồn quản lý nếu muốn giữ lâu dài. Ngược lại, không chạy một công cụ sửa toàn bộ functions theo regex rộng khi mục tiêu mới là một function thử.
+A direct change in the console can help iterate quickly on a lab function, but it must be brought back into the management source to persist. Conversely, never run a tool modifying all functions via a broad regex when the target is just one test function.
 
-Với layer ARN, chọn đúng region, partition, architecture và runtime support. Không hardcode một ARN sao chép từ account/region khác rồi xem lỗi startup là lỗi application.
+For layer ARNs, choose the right region, partition, architecture, and runtime support. Do not hardcode an ARN copied from another account/region and treat startup failures as application bugs.
 
-## 8. Ví dụ hợp đồng cấu hình Python
+## 8. Example Python Configuration Contract
 
-Lab dùng file `app.py` với handler gốc `app.handler`. Với cách handler redirection được tài liệu Python hỗ trợ, cấu hình cuối có dạng:
+The lab uses `app.py` with original handler `app.handler`. Using handler redirection supported by Python documentation, the final configuration looks like:
 
 ```yaml
 Handler: datadog_lambda.handler.handler
@@ -157,22 +157,22 @@ Environment:
     DD_VERSION: "1.0"
 ```
 
-Đây là fragment mô tả cấu hình cần hợp nhất, không phải template deploy đầy đủ. Thay mọi placeholder và chọn versions/architecture phù hợp trước khi dùng. Secret được hướng dẫn theo định dạng mà cơ chế này yêu cầu và role cần quyền đọc secret tương ứng. [Tài liệu instrumentation Lambda Python](https://docs.datadoghq.com/serverless/aws_lambda/instrumentation/python/).
+This is a configuration fragment to merge, not a complete deployable template. Replace all placeholders and select matching versions/architecture before use. Secrets must follow the format required by this mechanism, and the role needs permission to read that secret. [Python Lambda Instrumentation Documentation](https://docs.datadoghq.com/serverless/aws_lambda/instrumentation/python/).
 
-Đọc riêng hai handler:
+Inspect the two handlers separately:
 
-| Handler | Vai trò |
-| --- | --- |
-| `datadog_lambda.handler.handler` | Entry point wrapper theo phương án cài này |
-| `app.handler` trong `DD_LAMBDA_HANDLER` | Handler ứng dụng thật mà wrapper gọi |
+| Handler | Role |
+|---|---|
+| `datadog_lambda.handler.handler` | Wrapper entry point under this installation method |
+| `app.handler` in `DD_LAMBDA_HANDLER` | Actual application handler invoked by the wrapper |
 
-Đặt wrapper nhưng thiếu package/layer có thể gây import error trước khi code lab chạy. Đổi handler gốc nhưng quên cập nhật cấu hình chuyển tiếp cũng có thể làm function lỗi.
+Setting the wrapper without the package/layer can cause an import error before lab code runs. Renaming the original handler without updating the forwarding variable can also break the function.
 
-Với runtime khác, dùng hướng dẫn tương ứng; không chuyển tên Python wrapper sang Java/Node.js/.NET. Nếu dùng wrapper trong code thay vì handler redirection, tránh bọc hai lần ngoài ý định.
+For other runtimes, follow their respective guides; do not port the Python wrapper name to Java/Node.js/.NET. If wrapping in code instead of handler redirection, avoid double-wrapping unintentionally.
 
-## 9. Function lab tạo bằng chứng biết trước
+## 9. Lab Function Producing Known Evidence
 
-Code thử trong `app.py`:
+Test code in `app.py`:
 
 ```python
 import json
@@ -203,25 +203,25 @@ def handler(event, context):
     }
 ```
 
-Code chỉ phát marker và hành vi giả; không log toàn bộ event, authorization headers hoặc payload thật. `lab_request_id` là field lab do ta chọn, không phải lời hứa parser tự biến nó thành field correlation chuẩn.
+The code only emits markers and simulated behavior; never log full events, authorization headers, or real payloads. `lab_request_id` is a lab field we chose, not a guarantee the parser automatically promotes it into a standard correlation field.
 
-Ba chế độ:
+Three modes:
 
-| Mode | Điều chủ động tạo |
-| --- | --- |
-| `ok` | Handler trả thành công |
-| `slow` | Thêm khoảng sleep nhỏ trong handler |
-| `error` | Ném exception có tên dễ tìm |
+| Mode | Behavior Intentionally Triggered |
+|---|---|
+| `ok` | Handler returns success |
+| `slow` | Adds a small sleep inside the handler |
+| `error` | Raises a clearly named exception |
 
-Sleep không mô phỏng mọi loại latency production và không chứng minh CPU pressure. Nó chỉ tạo một khoảng handler runtime biết trước để đối chiếu.
+Sleep does not simulate all production latency types and does not demonstrate CPU pressure. It merely creates a known handler runtime duration for cross-checking.
 
-Triển khai code bằng pipeline/IaC của lab với cấu hình instrumentation đã chọn. Không thay production handler bằng code thử này.
+Deploy the code using the lab's pipeline/IaC with the chosen instrumentation configuration. Never replace a production handler with this test code.
 
-## 10. Gọi đúng function/version và đọc kết quả invoke
+## 10. Invoke the Right Function/Version and Read Results
 
-Trước thử, xác minh AWS caller và region theo môi trường lab. Chọn function/alias cụ thể, tránh vô tình gọi một version đang phục vụ production.
+Before testing, verify AWS caller identity and region against the lab environment. Target a specific function/alias to avoid accidentally invoking a production-serving version.
 
-Ví dụ AWS CLI v2, thay placeholders:
+AWS CLI v2 example, replacing placeholders:
 
 ```bash
 aws lambda invoke \
@@ -232,218 +232,218 @@ aws lambda invoke \
   ok-response.json
 ```
 
-Lặp lại có chủ đích với `slow` và `error`, dùng tên response file khác nếu muốn giữ bằng chứng. Lệnh invoke có tác động thực thi function; chỉ dùng function thử không làm thay đổi dữ liệu thật.
+Repeat deliberately with `slow` and `error`, using different response filenames to preserve evidence. The invoke command executes the function; only use a test function that does not modify real data.
 
-Synchronous invocation trả thông tin API invoke cùng response của function. API call được chấp nhận không tự chứng minh handler thành công; đọc cả dấu hiệu function error và response payload. [Tài liệu AWS synchronous invocation](https://docs.aws.amazon.com/lambda/latest/dg/invocation-sync.html).
+Synchronous invocation returns invoke API metadata alongside the function response. An accepted API call does not prove the handler succeeded; inspect both the function error indicator and the response payload. [AWS Synchronous Invocation Documentation](https://docs.aws.amazon.com/lambda/latest/dg/invocation-sync.html).
 
-Ghi:
+Record:
 
 ```text
-Thời gian gọi và timezone
-Function ARN/qualifier cùng executed version
-Mode được gửi
-Request ID nếu có trong response/logs
-Kết quả handler hoặc lỗi chủ động
-Instrumentation revision đã deploy
+Invocation timestamp and time zone
+Function ARN/qualifier and executed version
+Mode sent
+Request ID if present in response/logs
+Handler outcome or intentional error
+Deployed instrumentation revision
 ```
 
-Một response object chứa trường HTTP `statusCode` theo convention ứng dụng cũng không tự có cùng ý nghĩa với Lambda function error. Tách lớp API gateway/client response và exception/runtime outcome.
+A response object containing an application-convention HTTP `statusCode` field does not automatically carry the same meaning as a Lambda function error. Separate API gateway/client response layers from runtime exceptions/outcomes.
 
-## 11. Xác minh theo ba loại telemetry
+## 11. Verify Across Three Telemetry Types
 
-Trong Datadog, chọn đúng organization/site và timeframe sau lần deploy/invoke. Dùng service/env/version cùng function/account/region thực tế để thu hẹp.
+In Datadog, select the right organization/site and a timeframe after deployment/invocation. Narrow down using `service`/`env`/`version` and the actual function/account/region.
 
-| Tín hiệu | Bằng chứng tối thiểu |
-| --- | --- |
-| Metrics | Có invocation/resource/runtime signal mới đúng function |
-| Logs | Tìm marker `lambda-observability-001` đúng lần thử |
-| Traces | Có trace/span của handler hoặc request theo instrumentation hỗ trợ |
-| Error | Invocation mode error gắn với lỗi chủ động trong dữ liệu phù hợp |
-| Identity | Version/alias/account/region không bị trộn với function khác |
+| Signal | Minimum Evidence |
+|---|---|
+| Metrics | New invocation/resource/runtime signal for the right function |
+| Logs | Locate marker `lambda-observability-001` for the exact test run |
+| Traces | Trace/span of handler or request per supported instrumentation |
+| Error | Error-mode invocation tied to intentional error in matching data |
+| Identity | Version/alias/account/region not mixed with another function |
 
-Không yêu cầu mọi invocation phải thành một trace được giữ và tìm thấy; sampling/retention cùng cấu hình ảnh hưởng dữ liệu có thể query. Ngược lại, một metric invocation tăng không chứng minh SDK đã nạp.
+Do not demand every invocation become a retained and searchable trace; sampling/retention and configuration affect queryable data. Conversely, an incrementing invocation metric does not prove the SDK loaded.
 
-Đọc timestamps cụ thể. Một function có dữ liệu lịch sử từ một lần instrument cũ chưa chứng minh cấu hình mới đang hoạt động.
+Check exact timestamps. A function showing historical data from an older instrumentation attempt does not prove the new configuration works.
 
-Nếu chỉ logs tới, kiểm tra SDK/handler/tracing trước. Nếu trace được tạo nhưng submission lỗi, xem Extension/site/network. Nếu AWS metrics có nhưng mọi telemetry trực tiếp thiếu, ưu tiên kiểm tra execution environment instrumentation và đường egress.
+If only logs arrive, check SDK/handler/tracing first. If traces are created yet submission fails, check Extension/site/network. If AWS metrics exist while all direct telemetry is missing, check execution-environment instrumentation and egress paths first.
 
-## 12. CloudWatch metrics và enhanced metrics không được cộng trùng
+## 12. CloudWatch Metrics and Enhanced Metrics Must Not Be Double-Counted
 
-Ví dụ một batch có 100 invocations được cả CloudWatch và enhanced metrics quan sát. Tổng công việc vẫn là 100 invocations theo cùng định nghĩa, không phải 200.
+Suppose a batch of 100 invocations is observed by both CloudWatch and enhanced metrics. Total work remains 100 invocations under that definition, not 200.
 
-| Nguồn | Điều cần đối chiếu |
-| --- | --- |
-| AWS Lambda/CloudWatch | Service metric definition, dimensions, period/statistic và độ trễ |
-| `aws.lambda.enhanced.*` | Kiểu metric/aggregation, runtime metadata và thời gian cập nhật |
-| Custom business metric | Điểm ghi trong code, đơn vị nghiệp vụ và tags |
+| Source | What to Reconcile |
+|---|---|
+| AWS Lambda/CloudWatch | Service metric definition, dimensions, period/statistic, and latency |
+| `aws.lambda.enhanced.*` | Metric type/aggregation, runtime metadata, and update timing |
+| Custom business metric | Recording point in code, business unit, and tags |
 
-AWS phân biệt invocations, function errors và throttles; một invocation request bị throttle không tự tham gia mẫu số giống lần handler đã chạy. Error rate phải có tử/mẫu cùng semantics. [Tài liệu AWS Lambda metric types](https://docs.aws.amazon.com/lambda/latest/dg/monitoring-metrics-types.html).
+AWS distinguishes invocations, function errors, and throttles; a throttled invocation request does not enter the denominator like an invocation whose handler ran. Error rates must have matching numerator/denominator semantics. [AWS Lambda Metric Types Documentation](https://docs.aws.amazon.com/lambda/latest/dg/monitoring-metrics-types.html).
 
-Không tính error rate bằng một tử từ đường enhanced và mẫu từ CloudWatch trong cửa sổ ngắn mà chưa đánh giá alignment/coverage. Cùng namespace cũng chưa đủ nếu dimensions/function versions khác nhau.
+Do not compute an error rate with a numerator from enhanced metrics and a denominator from CloudWatch over a short window without assessing alignment/coverage. Sharing a namespace is insufficient if dimensions/function versions differ.
 
-Một job nghiệp vụ có thể retry nhiều invocations; số Lambda invocations khác số đơn hàng hoặc số message xử lý thành công cuối cùng. Đặt custom metrics cho câu hỏi nghiệp vụ, không đổi tên infrastructure metric để che khác biệt.
+A business job may retry across multiple invocations; Lambda invocation counts differ from unique orders or finally completed messages. Emit custom metrics for business questions rather than renaming infrastructure metrics to mask differences.
 
-## 13. Cold start và overhead cần nhiều mốc thời gian
+## 13. Cold Starts and Overhead Require Multiple Time Milestones
 
-Tách các đại lượng:
+Separate quantities:
 
 ```text
 Client/end-to-end latency
 Runtime/handler duration
 Initialization/cold-start components
 Post-runtime extension work
-Billed duration và tài nguyên liên quan
+Billed duration and related resources
 ```
 
-Một synchronous response có thể được trả trước khi external extension hoàn tất phần việc của nó. Nhưng extension vẫn chia sẻ resources và có init overhead, nên không được kết luận instrumentation không thể ảnh hưởng latency hoặc mức tài nguyên.
+A synchronous response may return before the external extension finishes its work. However, the extension still shares resources and adds init overhead, so you cannot conclude instrumentation can never affect latency or resource usage.
 
-Datadog có metrics như `aws.lambda.enhanced.runtime_duration` và `aws.lambda.enhanced.post_runtime_duration` để tách góc nhìn theo định nghĩa được cung cấp. Đọc đơn vị thật trước khi so sánh; không giả định mọi metric có chữ duration cùng dùng milliseconds.
+Datadog provides metrics such as `aws.lambda.enhanced.runtime_duration` and `aws.lambda.enhanced.post_runtime_duration` to separate perspectives per provided definitions. Check actual units before comparing; do not assume every metric containing “duration” uses milliseconds.
 
-Đừng tự cộng mọi duration có sẵn để ra end-to-end latency. Một số giai đoạn có thể chồng nhau hoặc có phạm vi đo khác; client/network/upstream cũng có phần thời gian ngoài handler.
+Do not sum every available duration metric to produce end-to-end latency. Some phases overlap or measure different scopes; client/network/upstream time also sits outside the handler.
 
-Một phép so sánh có ích giữ app code, traffic, memory và version nhất quán, rồi ghi cả cold/warm samples. Một invocation duy nhất sau deploy không đủ đại diện p95 của workload.
+A useful comparison holds app code, traffic, memory, and version constant, recording both cold and warm samples. A single post-deploy invocation cannot represent workload p95.
 
-Không khẳng định lần gọi thứ hai chắc chắn dùng cùng environment. Scaling, lifecycle và cấu hình concurrency ảnh hưởng environment thực tế; dùng metadata cold start/initialization để phân loại bằng chứng.
+Do not assert the second call definitely reuses the same environment. Scaling, lifecycle, and concurrency settings govern actual environments; use cold-start/initialization metadata to classify evidence.
 
-## 14. Flush và dữ liệu tới trễ khác lỗi application
+## 14. Flush and Delayed Data Differ from Application Errors
 
-Telemetry cần được gửi ra khỏi environment trong các điều kiện lifecycle và buffering cụ thể. Extension version/compute mode có thể thay đổi flush strategy; giữ hướng dẫn đúng version thay vì sao chép một biến cũ rồi coi mọi hành vi giống nhau.
+Telemetry must be flushed out of the environment under specific lifecycle and buffering conditions. Extension versions/compute modes can alter flush strategy; follow version-matched docs instead of copying an old variable and assuming identical behavior.
 
-Các tình huống cần xem:
+Situations to examine:
 
-| Quan sát | Điều cần kiểm tra |
-| --- | --- |
-| Response đã về nhưng dữ liệu chưa xuất hiện | Flush/ingest latency, timeframe và site |
-| Chỉ một phần cuối invocation thiếu | Timeout/shutdown, buffer và lỗi gửi |
-| Function ít traffic có độ trễ khác function bận | Flush behavior theo workload/cấu hình |
-| Enhanced metrics có nhưng không có app spans | SDK/instrumentation support và sampling |
-| Logs có exception của Extension | Phân biệt lỗi bộ thu với lỗi handler |
+| Observation | What to Check |
+|---|---|
+| Response returned but data not yet visible | Flush/ingest latency, timeframe, and site |
+| Only the tail of an invocation is missing | Timeout/shutdown, buffers, and send errors |
+| Low-traffic function has different latency than busy function | Flush behavior under workload/configuration |
+| Enhanced metrics present without app spans | SDK/instrumentation support and sampling |
+| Logs show Extension exceptions | Separate collector errors from handler errors |
 
-Không sleep lâu trong handler chỉ để cho tracing “kịp gửi” nếu đang dùng cơ chế Lambda được hỗ trợ. Trước tiên kiểm tra cấu hình lifecycle và diagnostics của phiên bản đã triển khai.
+Do not add long sleeps inside handlers just to give tracing “time to send” when using supported Lambda mechanisms. First verify lifecycle settings and diagnostics for the deployed version.
 
-Cũng không dùng việc invocation trả thành công làm chứng nhận telemetry không thể bị mất. Tính liên tục của pipeline quan sát cần được kiểm tra bằng dữ liệu mới và lỗi bộ thu.
+Nor does a successful invocation response guarantee telemetry can never be lost. Pipeline continuity must be verified via fresh data and collector errors.
 
-## 15. Correlation cần đúng invocation và trace context
+## 15. Correlation Needs Proper Invocation and Trace Context
 
-Các identifiers có vai trò khác nhau:
+Identifiers play different roles:
 
-| Identifier | Dùng để nối gì? |
-| --- | --- |
-| Function ARN/name | Tài nguyên function |
+| Identifier | What Does It Connect? |
+|---|---|
+| Function ARN/name | Function resource |
 | Alias/executed version | Revision/traffic routing |
-| AWS Lambda request ID | Một invocation cụ thể |
-| Trace ID/span ID | Chuỗi thao tác trong distributed tracing |
-| Business/message ID | Nghiệp vụ hoặc event mà ứng dụng xử lý |
+| AWS Lambda request ID | One specific invocation |
+| Trace ID/span ID | Operation chain in distributed tracing |
+| Business/message ID | Business item or event processed by the application |
 
-Request ID không tự là trace ID. Một trace phân tán có thể gồm upstream/downstream khác, và một business event có thể tạo nhiều invocations do retry.
+A request ID is not automatically a trace ID. A distributed trace may span upstream/downstream callers, and one business event may spawn multiple invocations via retries.
 
-Datadog có cơ chế correlation logs/traces Lambda tùy đường Extension/Forwarder cùng runtime/logger. Kiểm tra fields đã parse thật, không chỉ tìm hai record cùng service name. [Tài liệu Lambda Log Collection và correlation](https://docs.datadoghq.com/serverless/aws_lambda/logs/).
+Datadog correlates Lambda logs and traces depending on the Extension/Forwarder path and runtime/logger. Verify actually parsed fields rather than just finding two records sharing a service name. [Lambda Log Collection and Correlation Documentation](https://docs.datadoghq.com/serverless/aws_lambda/logs/).
 
-Trong lab, dùng request ID cùng thời gian để tìm đúng invocation, rồi mở trace liên quan nếu có. Nếu log marker xuất hiện hai lần, đối chiếu route trước khi gọi đó là retry của ứng dụng.
+In the lab, use request ID and timestamp to locate the exact invocation, then open its linked trace if present. If a log marker appears twice, verify the route before calling it an application retry.
 
-Giữ request IDs trong logs/traces phù hợp; không đưa mỗi request ID thành tag của một custom metric dài hạn. Điều đó có thể tăng số series mà không giúp aggregate workload.
+Keep request IDs in appropriate logs/traces; do not attach each request ID as a tag on a long-lived custom metric. That inflates series counts without helping workload aggregation.
 
-## 16. IAM và network của Extension khác Forwarder
+## 16. Extension IAM and Networking Differ from Forwarder
 
-Extension dùng execution role/security context của application function. Forwarder có execution role và triggers của Lambda riêng. AWS integration có role đọc cloud riêng. Ba identities không thay nhau.
+The Extension uses the application function's execution role/security context. The Forwarder has its own Lambda execution role and triggers. The AWS integration has its own cloud-reading role. These three identities are not interchangeable.
 
-| Đường | Quyền/kết nối cần xét |
-| --- | --- |
-| Function/Extension đọc API-key secret | Secret ARN, GetSecretValue và KMS permissions nếu áp dụng |
-| Extension gửi Datadog | Site, DNS, TLS, proxy/egress/VPC routing |
-| CloudWatch/S3 gửi Forwarder | Subscription/trigger/invoke permissions và source setup |
-| Forwarder gửi Datadog | Credential, endpoint và network của Forwarder |
-| AWS integration đọc service metrics | Role trust/policies và scope cloud |
+| Path | Permissions/Connectivity to Review |
+|---|---|
+| Function/Extension reading API-key secret | Secret ARN, `GetSecretValue`, and KMS permissions if applicable |
+| Extension sending to Datadog | Site, DNS, TLS, proxy/egress/VPC routing |
+| CloudWatch/S3 sending to Forwarder | Subscription/trigger/invoke permissions and source setup |
+| Forwarder sending to Datadog | Forwarder credential, endpoint, and network |
+| AWS integration reading service metrics | Role trust/policies and cloud scope |
 
-Không cấp quyền đọc mọi secret chỉ để tiện cấu hình một API key. Cũng không thêm application key vào runtime nếu mục tiêu chỉ là gửi telemetry.
+Do not grant read access to all secrets just to conveniently configure one API key. Nor should you put an application key into the runtime if the goal is solely sending telemetry.
 
-Một Lambda trong VPC không tự có đường outbound tới mọi endpoint ngoài VPC. Đọc route, NAT/private networking options theo môi trường, kiểm tra cả đường secret và đường telemetry. Image/code deploy thành công chưa chứng minh hai đường đó hoạt động.
+A Lambda inside a VPC does not automatically have outbound routes to all external endpoints. Check routes and NAT/private networking options for your environment, verifying both the secret path and telemetry path. A successful image/code deploy does not prove those two paths work.
 
-Khi logs đi qua Forwarder, lỗi gửi ở Forwarder có thể làm nhiều application functions cùng mất logs trong Datadog dù mỗi handler vẫn chạy bình thường.
+When logs pass through the Forwarder, a send failure on the Forwarder can cause many application functions to lose logs in Datadog even while every handler runs normally.
 
-## 17. Chuyển từ Forwarder sang Extension theo từng nguồn
+## 17. Migrating from Forwarder to Extension Source by Source
 
-Kế hoạch cho một function lab hoặc canary:
+Plan for a lab or canary function:
 
 ```text
-Ghi đường thu hiện tại và danh sách subscriptions/triggers
-Lưu cấu hình handler/layers/env trước thay đổi
-Chọn library/Extension versions tương thích
-Triển khai trên một function/alias thử
-Chứng minh metrics/logs/traces mới từ đường Extension
-Kiểm tra record trùng nếu còn Forwarder cho cùng log group
-Chuyển hoặc gỡ đúng subscription không cần nữa
-Giữ Forwarder cho các nguồn khác vẫn phụ thuộc
+Document current collection paths and list of subscriptions/triggers
+Save handler/layers/env configuration before changing
+Select compatible library/Extension versions
+Deploy on one test function/alias
+Prove new metrics/logs/traces from the Extension path
+Check duplicate records if the Forwarder still serves the same log group
+Switch or remove the exact unneeded subscription
+Keep the Forwarder for other sources that still depend on it
 ```
 
-Datadog mô tả Extension là đường khuyến nghị cho Lambda telemetry, trong khi Forwarder còn vai trò với các AWS service logs khác. [Hướng dẫn cân nhắc migration sang Extension](https://docs.datadoghq.com/serverless/guide/extension_motivation/).
+Datadog describes the Extension as the recommended path for Lambda telemetry while the Forwarder still serves other AWS service logs. [Extension Migration Considerations Guide](https://docs.datadoghq.com/serverless/guide/extension_motivation/).
 
-Đừng tắt toàn bộ Forwarder trước rồi mới xem function nào chưa được instrument. Một migration có thể chạy theo tập function/alias và lưu coverage của từng nhóm.
+Do not disable the entire Forwarder upfront and then see which functions lack instrumentation. A migration can progress by function/alias group while tracking coverage per group.
 
-Khi rollback, khôi phục đồng bộ handler/library/layers/environment và log route theo dependency. Gỡ library nhưng giữ wrapper handler có thể làm function lỗi khởi động; bật lại Forwarder mà quên tắt đường logs trùng cũng chưa phải quay lại trạng thái cũ rõ ràng.
+When rolling back, restore handler/library/layers/environment and log routes together per dependencies. Removing the library while leaving the wrapper handler causes startup errors; re-enabling the Forwarder without turning off duplicate log paths leaves state ambiguous.
 
-## 18. Sampling, payload và chi phí thu phải có mục đích
+## 18. Sampling, Payloads, and Collection Cost Must Be Intentional
 
-Tăng observability không có nghĩa thu mọi payload và giữ mọi trace. Một event Lambda có thể chứa dữ liệu khách hàng, token hoặc nội dung message không nên được gửi nguyên vẹn chỉ để thử correlation.
+More observability does not mean capturing every payload and keeping every trace. A Lambda event may contain customer data, tokens, or message bodies that should not be shipped verbatim just to test correlation.
 
-Các lựa chọn nên được ghi:
+Decisions to document:
 
-| Lựa chọn | Câu hỏi |
-| --- | --- |
-| Trace sampling/retention | Cần đại diện workload nào và giữ lỗi ra sao? |
-| Log route/filters | Record nào phục vụ điều tra, có trùng đường không? |
-| Payload capture | Có cần và có được phép thu các fields cụ thể không? |
-| Custom metric tags | Có stable dimensions hay IDs thay đổi từng request? |
-| Memory/timeout | Có đủ cho runtime và bộ thu khi tải thay đổi? |
-| Layer/SDK/Extension versions | Có kế hoạch nâng cấp và kiểm tra overhead không? |
+| Choice | Question |
+|---|---|
+| Trace sampling/retention | What workload representation is needed and how are errors retained? |
+| Log route/filters | Which records aid investigation, and are paths duplicated? |
+| Payload capture | Are specific fields needed and permitted to collect? |
+| Custom metric tags | Are dimensions stable, or per-request varying IDs? |
+| Memory/timeout | Sufficient for runtime and collector under varying load? |
+| Layer/SDK/Extension versions | Is there an upgrade and overhead-testing plan? |
 
-Đo observed usage/startup/duration sau instrument trước khi mở rộng. Không giảm memory để bù overhead một cách máy móc; CPU allocation và thời gian chạy cũng có thể thay đổi theo cấu hình Lambda.
+Measure observed usage/startup/duration after instrumenting before scaling out. Do not mechanically reduce memory to offset overhead; CPU allocation and execution speed also change with Lambda memory settings.
 
-Đối với function gọi theo batch/async, retries và partial failures cần được đọc theo semantics nguồn. Một error spike có thể là nhiều lần thử cùng business event, không phải từng ấy khách hàng khác nhau.
+For batch/async functions, interpret retries and partial failures by source semantics. An error spike may reflect repeated attempts on the same business event rather than that many distinct customers.
 
-## 19. Chẩn đoán theo thành phần chịu trách nhiệm
+## 19. Diagnosing by Responsible Component
 
-| Triệu chứng | Kiểm tra trước |
-| --- | --- |
-| Import error trước handler | Library/layer/runtime và wrapper handler |
-| Extension không khởi tạo | Layer/image architecture, version và startup diagnostics |
-| Có logs nhưng không có trace | SDK nạp, handler wrapping, tracing config và request |
-| Trace tạo nhưng không gửi được | Extension credential/site/network |
-| Chỉ CloudWatch metrics có | Cloud integration đang chạy, runtime instrumentation có thể chưa đạt |
-| Logs trùng trong Datadog | Extension và Forwarder cùng log group/source |
-| Nhiều functions cùng mất forwarded logs | Forwarder errors/throttles/credential/trigger path |
-| Duration tăng sau instrument | Tách init/runtime/post-runtime/client latency và resource usage |
-| Lỗi mode error không thấy metric mong đợi | Cùng function/version/time, aggregation và nguồn metrics |
-| Request ID khớp nhưng không có trace giữ lại | Sampling/retention/instrumentation coverage |
-| Đổi layer không có hiệu lực với alias thử | Published version/alias routing và cấu hình thật được invoke |
-| Rollback làm handler không import được | Wrapper và library phải được thay đồng bộ |
+| Symptom | First Check |
+|---|---|
+| Import error before handler runs | Library/layer/runtime and wrapper handler |
+| Extension fails to initialize | Layer/image architecture, version, and startup diagnostics |
+| Logs present, no traces | SDK loaded, handler wrapping, tracing config, and request |
+| Traces created, fail to send | Extension credential/site/network |
+| Only CloudWatch metrics appear | Cloud integration running; runtime instrumentation may not be active |
+| Duplicate logs in Datadog | Extension and Forwarder on same log group/source |
+| Many functions lose forwarded logs simultaneously | Forwarder errors/throttles/credential/trigger path |
+| Duration increases after instrumenting | Separate init/runtime/post-runtime/client latency and resource usage |
+| Error-mode failure missing expected metric | Same function/version/time, aggregation, and metric source |
+| Request ID matches, no trace retained | Sampling/retention/instrumentation coverage |
+| Layer update has no effect on test alias | Published version/alias routing and actually invoked config |
+| Rollback causes handler import failure | Wrapper and library must be reverted together |
 
-Đọc cả application logs, Extension diagnostics và Forwarder status nếu dùng. Một exception của handler khác một lỗi auth của telemetry pipeline.
+Read application logs, Extension diagnostics, and Forwarder status if used. A handler exception differs from a telemetry pipeline auth error.
 
-Không tăng timeout hoặc cấp IAM rộng như phản xạ đầu tiên. Xác định lỗi xảy ra khi import, invoke, flush, trigger hay query backend rồi sửa đúng chặng.
+Do not increase timeouts or widen IAM as a first reflex. Identify whether failure happens during import, invoke, flush, trigger, or backend query, then fix the exact hop.
 
-## 20. Bài thực hành hoàn chỉnh
+## 20. Complete Lab Exercise
 
-Bài thử gồm bốn mốc:
+The lab covers four milestones:
 
-1. Xác nhận cấu hình function lab: runtime/architecture, handler gốc, SDK/library, Extension và log route.
-2. Gọi `ok`, `slow`, `error`, ghi time/request ID/executed version và response.
-3. Tìm metric mới, log marker và trace tương ứng theo khả năng/sampling; giải thích phần nào còn thiếu.
-4. Kiểm tra không thu trùng log qua Forwarder, ghi overhead/giới hạn và cách rollback.
+1. Confirm lab function configuration: runtime/architecture, original handler, SDK/library, Extension, and log route.
+2. Invoke `ok`, `slow`, and `error`, recording timestamps, request IDs, executed version, and responses.
+3. Locate the new metric, log marker, and corresponding trace per capabilities/sampling; explain anything still missing.
+4. Confirm no duplicate log collection via the Forwarder, and record overhead/limits and rollback steps.
 
-Một báo cáo lab ngắn nên có:
+A short lab report should include:
 
 ```text
-Function account/region/ARN và alias/version
+Function account/region/ARN and alias/version
 Datadog service/env/version/site
-Library/SDK và Extension versions
-Đường logs chủ động
-Kết quả ba chế độ invoke
-Metric + log + trace bằng chứng mới
-Cách phân biệt handler error với pipeline error
-Giới hạn sampling/retention và phần chưa xác minh
+Library/SDK and Extension versions
+Active log path
+Results of the three invoke modes
+New metric + log + trace evidence
+How to distinguish handler errors from pipeline errors
+Sampling/retention limits and unverified items
 ```
 
-Dọn đúng function/resources lab theo nguồn quản lý khi không dùng tiếp, giữ các Forwarder/subscriptions dùng chung còn cần thiết. Không xóa mọi layer hoặc toàn bộ log group production để kết thúc bài thử.
+Clean up lab functions/resources via the management source when finished, keeping shared Forwarders/subscriptions still needed elsewhere. Do not delete all layers or production log groups to wrap up the lab.
 
-Bạn đạt mục tiêu khi giải thích được SDK tạo ngữ cảnh ứng dụng nào, Extension nhận/gửi gì trong execution environment và Forwarder còn phục vụ nguồn nào bên ngoài. Từ đó, mỗi khoảng thiếu dữ liệu hoặc record trùng đều có một đường kiểm chứng cụ thể thay vì được gom vào kết luận “Datadog Lambda bị lỗi”.
+You achieve the objective when you can explain what application context the SDK generates, what the Extension receives and sends inside the execution environment, and which external sources the Forwarder still serves. From there, any missing data or duplicate record has a specific verification path rather than being lumped into “Datadog Lambda is broken.”

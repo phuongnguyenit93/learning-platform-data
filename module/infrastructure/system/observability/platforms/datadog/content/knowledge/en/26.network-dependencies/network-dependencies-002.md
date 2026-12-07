@@ -1,29 +1,29 @@
-# Luồng mạng, kết nối và quan hệ client-server
+# Network Flows, Connections, and Client-Server Relationships
 
-Một service gửi ít byte nhưng tạo nhiều kết nối mới có thể gặp vấn đề khác với service tải một file lớn trên một kết nối ổn định. Một request chậm cũng có thể do xử lý ứng dụng dù TCP round-trip time vẫn thấp. Muốn đọc dữ liệu mạng trong Datadog, trước hết cần biết mỗi hàng, mỗi đường nối và mỗi chỉ số đang đại diện cho đơn vị nào.
+A service that sends few bytes yet opens many new connections may face a different problem than a service downloading a large file over one stable connection. A slow request can also stem from application processing even while TCP round-trip time remains low. To read network data in Datadog, you first need to know what unit each row, edge, and metric represents.
 
-Bài này giải thích packet, kết nối, request và luồng tổng hợp; cách nhận diện client–server; và cách dùng các khái niệm đó để điều tra dependency. Lab dùng HTTP giữa hai máy riêng để quan sát địa chỉ, port, connection reuse và thời gian chờ do ứng dụng tạo ra.
+This lesson explains packets, connections, requests, and aggregated flows; how to identify client–server roles; and how to apply those concepts to dependency investigation. The lab uses HTTP between two separate machines to observe addresses, ports, connection reuse, and application-induced wait time.
 
-## 1. Bốn đơn vị cần phân biệt
+## 1. Four units to distinguish
 
-| Đơn vị | Ý nghĩa trong bài | Ví dụ |
+| Unit | Meaning in this lesson | Example |
 |---|---|---|
-| Packet | Một đơn vị dữ liệu truyền ở lớp mạng | Gói mang một phần dữ liệu hoặc thông tin điều khiển |
-| Kết nối TCP | Phiên truyền byte giữa hai endpoint | Client `10.20.1.10:51042` tới server `10.20.2.20:8080` |
-| Request ứng dụng | Một thao tác theo giao thức ứng dụng | `GET /lab` hoặc một câu SQL |
-| Flow/luồng tổng hợp | Nhóm dữ liệu trao đổi theo khóa và cửa sổ quan sát | Traffic từ nhóm client service tới nhóm server service |
+| Packet | A unit of data transmitted at the network layer | A packet carrying a piece of data or control information |
+| TCP connection | A byte-stream session between two endpoints | Client `10.20.1.10:51042` to server `10.20.2.20:8080` |
+| Application request | An operation at the application protocol layer | `GET /lab` or an SQL query |
+| Flow/aggregated stream | Exchanged data grouped by key and observation window | Traffic from a client service group to a server service group |
 
-TCP cung cấp byte stream có thứ tự và cơ chế truyền lại; ranh giới packet không phải ranh giới request. Một request có thể trải qua nhiều packet, và một kết nối có thể mang nhiều request. [TCP specification, RFC 9293](https://www.rfc-editor.org/rfc/rfc9293.html).
+TCP provides an ordered byte stream with retransmission mechanisms; packet boundaries are not request boundaries. A single request may span multiple packets, and a single connection may carry multiple requests. [TCP specification, RFC 9293](https://www.rfc-editor.org/rfc/rfc9293.html).
 
-Trong một hệ thống HTTP dùng connection reuse, 100 request không nhất thiết tạo 100 TCP connections. Với HTTP/2, nhiều trao đổi còn có thể đồng thời dùng cùng kết nối. [HTTP/2, RFC 9113](https://www.rfc-editor.org/rfc/rfc9113.html).
+In an HTTP system using connection reuse, 100 requests do not necessarily create 100 TCP connections. With HTTP/2, multiple exchanges can even share the same connection concurrently. [HTTP/2, RFC 9113](https://www.rfc-editor.org/rfc/rfc9113.html).
 
-Ngược lại, một thao tác nghiệp vụ có retry, redirect hoặc gọi nhiều dependency có thể tạo nhiều request và nhiều kết nối. Không dùng số TCP connections thay trực tiếp cho request rate, cũng không dùng số packet thay cho số giao dịch thành công.
+Conversely, a business operation with retries, redirects, or calls to multiple dependencies can generate multiple requests and connections. Do not use TCP connection count as a direct substitute for request rate, nor packet count for successful transactions.
 
-Từ “flow” không có cùng khóa trong mọi sản phẩm. Trước khi diễn giải, xem dữ liệu đến từ Agent trên host, thiết bị xuất NetFlow hay một công cụ khác; kiểm tra protocol, endpoint, hướng, cửa sổ tổng hợp và những tag đang dùng.
+The word "flow" does not share the same grouping key across all products. Before interpreting, check whether data comes from the host Agent, a NetFlow-exporting device, or another tool; verify protocol, endpoints, direction, aggregation window, and tags in use.
 
-## 2. Đọc endpoint và chiều truyền trên một kết nối
+## 2. Reading endpoints and transmission direction on a connection
 
-Xét một client chủ động gọi server:
+Consider a client actively calling a server:
 
 ```text
 TCP
@@ -31,186 +31,186 @@ Client: 10.20.1.10:51042
 Server: 10.20.2.20:8080
 ```
 
-Địa chỉ và port của hai phía phân biệt các socket. Trong bối cảnh định danh một lượt trao đổi mạng, người vận hành thường ghi thêm protocol để tạo bộ thông tin gồm source IP, source port, destination IP, destination port và protocol.
+The address and port of both sides distinguish sockets. When identifying a network exchange, operators typically include the protocol to form a tuple of source IP, source port, destination IP, destination port, and protocol.
 
 ```text
 Request data:  10.20.1.10:51042 -> 10.20.2.20:8080
 Response data: 10.20.2.20:8080  -> 10.20.1.10:51042
 ```
 
-Phản hồi đi ngược chiều byte, nhưng server không biến thành bên khởi tạo một kết nối mới chỉ vì nó gửi response. Client/server là vai trò trên kết nối; source/destination trong một packet phụ thuộc packet đang xem.
+Responses travel in the reverse byte direction, yet the server does not become the initiator of a new connection just because it sends a response. Client/server are roles on the connection; source/destination in a packet depend on which packet is inspected.
 
-Với ví dụ này, `51042` là port được client dùng cho lượt kết nối; `8080` là port mà server phục vụ. Port nhỏ hơn không phải bằng chứng chắc chắn về vai trò. Một chương trình có thể chọn port khác thường; proxy và cơ chế chuyển tiếp còn làm thay đổi những gì từng điểm quan sát nhìn thấy.
+In this example, `51042` is the port used by the client for this connection; `8080` is the port on which the server serves. A lower port number is not conclusive proof of role. A program may choose an unusual port; proxies and forwarding mechanisms also alter what each observation point sees.
 
-Datadog Network Analytics xác định client là bên mở kết nối và server là bên đáp ứng. Vì vậy, một hàng client A → server B không cần có hàng B → A tương đương chỉ để biểu diễn response của cùng kết nối. [Network Analytics: traffic direction](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/network_analytics/#understanding-client-and-server-roles-in-relation-to-traffic-direction).
+Datadog Network Analytics defines the client as the connection initiator and the server as the responder. Therefore, a row `client A → server B` does not need a mirror row `B → A` merely to represent responses on the same connection. [Network Analytics: traffic direction](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/network_analytics/#understanding-client-and-server-roles-in-relation-to-traffic-direction).
 
-Ví dụ: A gọi B 1.000 lần và nhận nhiều dữ liệu trả về. Nếu B không chủ động mở kết nối tới A, thiếu dependency B-client → A-server không chứng minh response bị mất.
+For example, A calls B 1,000 times and receives substantial return data. If B does not actively open connections to A, the absence of a `B-client → A-server` dependency does not prove responses were lost.
 
-## 3. Vai trò gắn với từng chặng, không gắn cố định với một máy
+## 3. Roles are bound per hop, not fixed to a machine
 
-Một API có thể vừa là server của người dùng vừa là client của database:
+An API can act as both a server to users and a client to a database:
 
 ```mermaid
 flowchart LR
-    U[Người dùng: client] -->|Kết nối 1| A[API: server ở chặng 1]
-    A -->|Kết nối 2| D[(Database: server ở chặng 2)]
+    U[User: client] -->|Connection 1| A[API: server on hop 1]
+    A -->|Connection 2| D[(Database: server on hop 2)]
 ```
 
-Ở kết nối 2, process API giữ vai trò client. Nếu API còn gọi DNS, cache và một dịch vụ thanh toán, nó có thêm các quan hệ riêng với các endpoint đó.
+On connection 2, the API process acts as the client. If the API also calls DNS, cache, and a payment service, it holds separate relationships with each of those endpoints.
 
-| Chặng | Bên khởi tạo | Bên đáp ứng | Câu hỏi vận hành |
+| Hop | Initiator | Responder | Operational question |
 |---|---|---|---|
-| Trình duyệt → API | Trình duyệt | API hoặc gateway | Người dùng tới được điểm vào không? |
-| API → database | API | Database endpoint | Kết nối, wait hoặc query có bất thường không? |
-| API → resolver | API/OS resolver | DNS resolver | Tên đích có được phân giải không? |
-| Worker → dịch vụ ngoài | Worker | API bên ngoài | Phần nào của dependency nằm trong khả năng quan sát? |
+| Browser → API | Browser | API or gateway | Can users reach the entry point? |
+| API → database | API | Database endpoint | Are connections, waits, or queries abnormal? |
+| API → resolver | API/OS resolver | DNS resolver | Is the target name being resolved? |
+| Worker → external service | Worker | External API | Which part of the dependency lies within observability? |
 
-Vì thế, câu “máy A là server nên chỉ có traffic vào” thường quá đơn giản. Hãy viết quan hệ bằng từng chặng và loại thao tác trước khi lọc dữ liệu.
+Hence, "machine A is a server so it only has inbound traffic" is usually oversimplified. Write relationships by individual hop and operation type before filtering data.
 
-### UDP cần cách đọc phù hợp
+### UDP requires an appropriate reading method
 
-UDP cung cấp datagrams, không có vòng đời kết nối TCP và bảo đảm delivery giống TCP. Công cụ có thể gom các datagrams theo endpoint và thời gian để biểu diễn luồng, nhưng không nên đọc đó là một TCP session với handshake hoặc retransmit của TCP. [UDP, RFC 768](https://www.rfc-editor.org/rfc/rfc768.html).
+UDP delivers datagrams without a TCP connection lifecycle or TCP-like delivery guarantees. Tools may group datagrams by endpoint and time to represent flows, but this should not be read as a TCP session with handshakes or TCP retransmits. [UDP, RFC 768](https://www.rfc-editor.org/rfc/rfc768.html).
 
-Với DNS, xác định client gửi query và resolver trả lời. Nếu phân giải thất bại trước khi gọi HTTP, có thể chưa tồn tại kết nối TCP nào tới server HTTP đích. Thiếu flow tới API trong trường hợp này không tự chứng minh firewall API chặn kết nối.
+For DNS, identify the client sending queries and the resolver replying. If resolution fails before calling HTTP, there may be no TCP connection to the target HTTP server at all. A missing flow to the API in this case does not by itself prove the API firewall blocked the connection.
 
-## 4. Từ kết nối thô tới dependency trong Datadog
+## 4. From raw connections to dependencies in Datadog
 
-Cloud Network Monitoring (CNM) tổng hợp dữ liệu ở mức IP, port và process thành quan hệ giữa các thực thể có ý nghĩa như service, container hoặc availability zone. Nhờ đó, bạn có thể điều tra theo danh tính ứng dụng thay vì ghi nhớ từng IP. [Cloud Network Monitoring](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/).
+Cloud Network Monitoring (CNM) aggregates data at the IP, port, and process levels into relationships between meaningful entities such as services, containers, or availability zones. This lets you investigate by application identity instead of memorizing IPs. [Cloud Network Monitoring](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/).
 
-Một hàng minh họa:
+An illustrative row:
 
 ```text
 client_service = orders-api
 server_service = inventory-api
-Khoảng quan sát = cửa sổ thời gian đã chọn
-Các chỉ số = volume, throughput và tín hiệu TCP có sẵn
+Observation interval = selected time window
+Metrics = volume, throughput, and available TCP signals
 ```
 
-Hàng này có thể gom traffic từ nhiều process, pod hoặc kết nối. Nó không phải một trace và không tự tương ứng với request người dùng đang báo lỗi.
+This row may aggregate traffic across multiple processes, pods, or connections. It is not a trace and does not automatically map to the specific user request reporting an error.
 
-Thay cách group sẽ thay câu hỏi:
+Changing the grouping changes the question:
 
-| Group phía client | Group phía server | Câu hỏi |
+| Client grouping | Server grouping | Question |
 |---|---|---|
-| Service | Service | Ứng dụng nào phụ thuộc ứng dụng nào? |
-| Host | Host | Cặp máy nào có dấu hiệu bất thường? |
-| Pod | Pod | Vấn đề có tập trung ở một workload cụ thể không? |
-| Availability zone | Availability zone | Traffic hoặc latency có khác giữa các zone không? |
-| Service | Domain | Ứng dụng đang gọi endpoint ngoài nào? |
+| Service | Service | Which application depends on which? |
+| Host | Host | Which machine pair shows anomalies? |
+| Pod | Pod | Is the issue concentrated on a specific workload? |
+| Availability zone | Availability zone | Does traffic or latency differ across zones? |
+| Service | Domain | Which external endpoints is the application calling? |
 
-CNM có các tag phía `client_*` và `server_*` để lọc/group theo hai đầu. Dùng các facet đang hiện có để chọn đúng tên tag và xem coverage của dữ liệu. [CNM tags reference](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/tags_reference/).
+CNM provides `client_*` and `server_*` tags to filter/group both ends. Use available facets to select exact tag names and inspect data coverage. [CNM tags reference](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/tags_reference/).
 
-Nếu group theo service nhưng endpoint không có service metadata, nó có thể nằm ở nhóm chưa phân giải. Đừng xóa mọi traffic không có tên ngay từ đầu: bạn có thể đang bỏ chính dependency cần điều tra.
+If grouping by service when an endpoint lacks service metadata, it may appear in an unresolved group. Do not strip out all unnamed traffic at the outset: you might be discarding the exact dependency under investigation.
 
-Network Map giúp nhìn topology và thu hẹp một vùng quan hệ. Đường nối trên bản đồ phản ánh dữ liệu và cách group trong scope đang xem; nó không phải bản thiết kế toàn bộ hệ thống hay sơ đồ định tuyến từng router. [Network Map](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/network_map/).
+Network Map helps visualize topology and narrow a region of relationships. Edges on the map reflect the data and grouping within the current scope; it is neither the full system design blueprint nor a per-router routing diagram. [Network Map](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/network_map/).
 
-## 5. Ba góc quan sát không thay thế nhau
+## 5. Observation perspectives do not replace one another
 
-| Nguồn tín hiệu | Mục tiêu chính trong bài | Khi cần dùng thêm nguồn khác |
+| Signal source | Primary focus in this lesson | When another source is needed |
 |---|---|---|
-| CNM connection data | Quan hệ endpoint và hành vi mạng nhìn từ nơi có coverage | Cần nội dung giao dịch hoặc nguyên nhân trong code |
-| APM traces | Đường đi và timing của các thao tác được instrument | Cần xem transport của nhiều traffic không có trace |
-| Logs | Lỗi và sự kiện do thành phần phát ra | Cần tổng hợp xu hướng hoặc kiểm chứng endpoint thực tế |
-| NetFlow từ thiết bị | Lưu lượng qua thiết bị/interface được xuất dữ liệu | Cần quy về process/ứng dụng cụ thể |
-| Network Path | Đường đi và phép đo từ nguồn tới đích | Cần chứng minh một request nghiệp vụ cụ thể thành công |
+| CNM connection data | Endpoint relationships and network behavior where covered | Need transaction contents or root cause in code |
+| APM traces | Path and timing of instrumented operations | Need transport visibility for untraced traffic |
+| Logs | Errors and events emitted by components | Need aggregated trends or actual endpoint verification |
+| NetFlow from devices | Traffic through exported devices/interfaces | Need attribution down to specific processes/applications |
+| Network Path | Path and probes from source to destination | Need to prove a specific business request succeeded |
 
-NetFlow Monitoring nhận dữ liệu flow từ thiết bị như router hoặc firewall; nguồn và cách tổng hợp khác với CNM trên host. Không cộng tùy ý số byte của hai nguồn thành một tổng lưu lượng nếu chưa xác định trùng lặp. [NetFlow Monitoring](https://docs.datadoghq.com/network_monitoring/netflow/).
+NetFlow Monitoring ingests flow data from devices like routers or firewalls; its source and aggregation differ from host-based CNM. Do not arbitrarily add bytes from both sources into a total traffic figure without checking for overlap. [NetFlow Monitoring](https://docs.datadoghq.com/network_monitoring/netflow/).
 
-Network Path dùng các phép thăm dò ở mức host để thể hiện route tới đích. Đây là bằng chứng bổ sung cho vấn đề đường đi, không thay câu trả lời của ứng dụng đối với một request cụ thể. [Network Path](https://docs.datadoghq.com/network_monitoring/network_path/).
+Network Path uses host-level probes to show routes to destinations. This is supplementary evidence for path issues, not a substitute for an application's response to a specific request. [Network Path](https://docs.datadoghq.com/network_monitoring/network_path/).
 
-Khi có TLS, metadata kết nối vẫn có thể hữu ích, nhưng không suy ra chỉ từ số byte và TCP metrics rằng HTTP trả 200, database đã commit hoặc payload nghiệp vụ đúng. Những câu hỏi đó cần tín hiệu ở lớp tương ứng.
+When TLS is present, connection metadata remains useful, but do not deduce from byte counts and TCP metrics alone that HTTP returned 200, the database committed, or the business payload was valid. Those questions require signals at their respective layers.
 
-## 6. Proxy, load balancer và NAT làm đổi điểm nhìn
+## 6. Proxies, load balancers, and NAT change the vantage point
 
-Không phải mọi đường gọi logic đều là một kết nối TCP duy nhất. Xét một reverse proxy kết thúc kết nối phía ngoài rồi mở kết nối tới backend:
+Not every logical call path is a single TCP connection. Consider a reverse proxy terminating the external connection and then opening a connection to the backend:
 
 ```mermaid
 flowchart LR
-    C[Client A] -->|TCP chặng 1| P[Reverse proxy]
-    P -->|TCP chặng 2| S[Backend B]
+    C[Client A] -->|TCP hop 1| P[Reverse proxy]
+    P -->|TCP hop 2| S[Backend B]
 ```
 
-Proxy là server ở chặng 1 và client ở chặng 2. Hai chặng có thể khác port, TLS, connection pool và thời gian sống. Một lỗi trên backend không nhất thiết tạo cùng dấu hiệu TCP ở kết nối client–proxy.
+The proxy is the server on hop 1 and the client on hop 2. The two hops may differ in ports, TLS, connection pools, and lifetimes. A backend error does not necessarily produce the same TCP symptom on the client–proxy connection.
 
-Đây là ví dụ proxy kết thúc kết nối. Không suy ra mọi load balancer đều hoạt động giống sơ đồ này; cần biết cơ chế forwarding, termination và địa chỉ nào được giữ hoặc thay.
+This is an example of a connection-terminating proxy. Do not assume all load balancers behave identically to this diagram; you need to know the forwarding mechanism, termination, and which addresses are preserved or rewritten.
 
-NAT có thể dịch địa chỉ/port giữa các điểm quan sát. Client nhìn local endpoint riêng, còn dịch vụ ngoài có thể nhìn địa chỉ NAT. Muốn đối chiếu, ghi cả nơi quan sát và topology dự kiến; không kết luận hai bản ghi không liên quan chỉ vì IP nguồn khác nhau.
+NAT can translate addresses/ports between observation points. The client sees its local private endpoint, while the external service may see the NAT address. To reconcile, record both the observation point and expected topology; do not conclude two records are unrelated simply because source IPs differ.
 
-Ví dụ tổng hợp:
+Combined example:
 
 ```text
-Phía workload: 10.20.1.10:51042 -> endpoint ngoài:443
-Phía ngoài:    địa chỉ NAT:62011 -> endpoint ngoài:443
+Workload side: 10.20.1.10:51042 -> external endpoint:443
+External side: NAT address:62011 -> external endpoint:443
 ```
 
-Tên service và metadata hỗ trợ nối ngữ cảnh, nhưng tag không tự chứng minh mọi bước đã được ánh xạ chính xác. Nếu server chỉ nhìn thấy proxy IP, cần thêm access logs hoặc tracing để biết nguồn request logic. Không dùng một header ứng dụng như `X-Forwarded-For` làm bằng chứng địa chỉ socket mà kernel quan sát.
+Service names and metadata aid context correlation, yet tags do not prove every step was mapped accurately. If the server only sees the proxy IP, add access logs or tracing to identify the logical request source. Do not treat an application header like `X-Forwarded-For` as evidence of the socket address observed by the kernel.
 
-Với service mesh, có thể còn thêm proxy cục bộ hoặc đường loopback. Hãy vẽ chặng ứng dụng–proxy và proxy–đích trước khi cộng byte, so RTT hoặc quy trách nhiệm cho một service.
+With a service mesh, there may also be local proxies or loopback paths. Draw the `application–proxy` and `proxy–destination` hops before summing bytes, comparing RTT, or attributing responsibility to a service.
 
-## 7. Đọc chỉ số theo đơn vị và khoảng thời gian
+## 7. Reading metrics by unit and time window
 
-Dữ liệu mạng cần được xem cùng workload và baseline. Giữ nguyên hai đầu, protocol, cửa sổ thời gian và cách group khi so sánh.
+Network data must be read alongside workload and baseline. Keep both endpoints, protocol, time window, and grouping consistent when comparing.
 
-| Tín hiệu | Câu hỏi gợi ra | Kiểm chứng tiếp |
+| Signal | Question raised | Follow-up verification |
 |---|---|---|
-| Volume gửi/nhận | Bên nào đang truyền nhiều dữ liệu? | Kích thước response, batch, retry hoặc tải file |
-| Throughput | Tốc độ truyền thay đổi ra sao? | So với khả năng link và mức tải trước đó |
-| Kết nối mới/đóng | Client có đang tạo connection thường xuyên? | Pool, keep-alive, deploy và timeout |
-| TCP RTT | Vòng gửi–ACK nhìn từ transport thay đổi thế nào? | Cặp endpoint, zone, route và điều kiện host |
-| Retransmits | Có nhiều dữ liệu phải truyền lại hơn không? | Quy mô traffic, congestion và các nguồn lỗi phù hợp |
-| Refusals/resets/timeouts | Lỗi ở giai đoạn hoặc phía nào? | Listener, proxy, policy, logs và thời điểm |
+| Volume sent/received | Which side is transmitting more data? | Response size, batching, retries, or file transfers |
+| Throughput | How is transmission speed changing? | Compare with link capacity and prior load levels |
+| Connections established/closed | Is the client opening connections frequently? | Pooling, keep-alive, deploys, and timeouts |
+| TCP RTT | How does transport-observed send–ACK round trip change? | Endpoint pair, zone, route, and host conditions |
+| Retransmits | Is more data being retransmitted? | Traffic scale, congestion, and relevant error sources |
+| Refusals/resets/timeouts | At which stage or side did failure occur? | Listener, proxy, policy, logs, and timestamps |
 
-CNM biểu diễn TCP latency bằng smoothed RTT; các metric và coverage có giới hạn theo phiên bản/nền tảng. Kiểm tra định nghĩa cột, đơn vị và phía đo trong môi trường thực tế trước khi đặt ngưỡng. [Network Analytics TCP metrics](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/network_analytics/#tcp).
+CNM represents TCP latency using smoothed RTT; metrics and coverage have version/platform limits. Verify column definitions, units, and measurement side in the actual environment before setting thresholds. [Network Analytics TCP metrics](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/network_analytics/#tcp).
 
-### Volume không đồng nghĩa request count
+### Volume is not request count
 
-Giả sử trong một cửa sổ, client gửi 2 MiB và nhận 40 MiB. Điều đó phù hợp với một ứng dụng gửi yêu cầu nhỏ nhưng nhận response lớn; không cần có chiều byte cân bằng.
+Suppose within a window, a client sends 2 MiB and receives 40 MiB. That fits an application sending small requests and receiving large responses; byte directions do not need to be balanced.
 
-Nếu 40 MiB được truyền trong 20 giây, tốc độ trung bình minh họa là 2 MiB/s. Khi đổi sang bit/s, còn phải đổi đơn vị byte sang bit và xác định dùng tiền tố nhị phân hay thập phân. Giữ đơn vị thống nhất với chart đang đọc.
+If 40 MiB transfers in 20 seconds, the illustrative average rate is 2 MiB/s. When converting to bit/s, you must convert bytes to bits and clarify binary versus decimal prefixes. Keep units consistent with the chart being read.
 
-Cũng không dùng volume của một dependency như hóa đơn cloud hoàn chỉnh. Cần thêm nguồn đo, billing boundary, vị trí tính phí và mức trùng lặp trước khi ước lượng chi phí cross-zone hoặc egress.
+Also do not treat one dependency's volume as a complete cloud bill. You need measurement sources, billing boundaries, metering points, and overlap checks before estimating cross-zone or egress costs.
 
-### RTT không phải thời gian xử lý request
+### RTT is not request processing time
 
-Một server có thể ACK dữ liệu TCP sớm rồi mất 400 ms xử lý nghiệp vụ mới gửi HTTP response. Vì vậy RTT thấp và request latency cao không mâu thuẫn.
+A server can ACK TCP data quickly and then spend 400 ms on business processing before sending the HTTP response. Thus, low RTT and high request latency are not contradictory.
 
-Ngược lại, RTT tăng đúng lúc request chậm là dấu hiệu cần điều tra, chưa đủ để chỉ ra router hoặc máy cụ thể gây lỗi. Chỉ số tổng hợp có thể đang trộn nhiều endpoint hoặc route. Thu hẹp scope rồi dùng logs, traces và host metrics để kiểm chứng.
+Conversely, RTT rising at the same time requests slow down is a clue to investigate, not sufficient to pinpoint a specific faulty router or host. Aggregated metrics may blend multiple endpoints or routes. Narrow the scope, then verify with logs, traces, and host metrics.
 
-### Retransmits cần đặt cạnh quy mô traffic
+### Retransmits must be placed beside traffic scale
 
-So hai đợt có tổng traffic khác nhau, số retransmits tuyệt đối có thể tăng cùng lượng trao đổi. Muốn tính tỷ lệ, phải xác định mẫu số đúng với metric đang dùng; không lấy requests làm mẫu số rồi gọi là tỷ lệ packet loss.
+Comparing two bursts with different total traffic, absolute retransmits may rise alongside exchange volume. To compute a ratio, define the denominator appropriate for the metric used; do not use requests as the denominator and call it packet loss rate.
 
-Một lần retransmit cũng không tự mô tả lỗi ở phía nào. Tránh chọn hành động như đổi firewall hoặc tăng server capacity chỉ từ một chart. Giữ giả thuyết cùng bằng chứng bổ sung cần có.
+A single retransmit also does not indicate which side is at fault. Avoid actions like changing firewall rules or scaling server capacity from a single chart. Pair the hypothesis with required supplementary evidence.
 
-## 8. Chuẩn bị coverage cho lab
+## 8. Preparing lab coverage
 
-Dùng hai máy lab hoặc hai workload đã được phép quan sát:
+Use two lab machines or two observable workloads:
 
 ```text
-Client host: chạy curl, có Agent/CNM phù hợp.
-Server host: chạy HTTP server lab, có Agent/CNM phù hợp.
-Đường kết nối: private IP server, TCP 8080, chỉ cho nguồn lab dự kiến.
-Dữ liệu: một response tổng hợp nhỏ, không có credentials.
+Client host: runs curl, has appropriate Agent/CNM.
+Server host: runs lab HTTP server, has appropriate Agent/CNM.
+Connection path: server private IP, TCP 8080, allowing only expected lab source.
+Data: small synthetic response, no credentials.
 ```
 
-Gắn danh tính dễ phân biệt, chẳng hạn client `service:flow-client`, server `service:flow-server`, cùng `env:lab`. Tag phải được cấu hình qua cơ chế mà Agent và môi trường hỗ trợ; tên file script hoặc URL không tự trở thành service tag.
+Assign distinguishable identities, such as client `service:flow-client`, server `service:flow-server`, both with `env:lab`. Tags must be configured via mechanisms supported by the Agent and environment; script filenames or URLs do not automatically become service tags.
 
-CNM cần platform và thành phần thu thập được hỗ trợ. Linux dùng eBPF; Windows dùng network driver, và hỗ trợ không giống mọi loại container. Đối chiếu hướng dẫn setup cho đúng OS, kernel, Agent và cách triển khai. [Cloud Network Monitoring setup](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/setup/).
+CNM requires supported platforms and collection components. Linux uses eBPF; Windows uses a network driver, and support varies across container types. Check the setup guide for the exact OS, kernel, Agent, and deployment method. [Cloud Network Monitoring setup](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/setup/).
 
-Với một Agent host được hỗ trợ, cấu hình bật mạng có thể có phần sau trong `system-probe.yaml`:
+On a supported host Agent, network-enabling configuration may include the following in `system-probe.yaml`:
 
 ```yaml
 network_config:
   enabled: true
 ```
 
-Đây là một phần cấu hình, không thay toàn bộ bước cài đặt hoặc yêu cầu quyền của platform. Áp dụng qua cách triển khai của lab, xác nhận trạng thái Agent/system-probe và dữ liệu mới trước khi chạy thử. Không suy ra Agent thu host CPU được thì CNM chắc chắn đã hoạt động.
+This is a configuration snippet, not a replacement for full installation steps or platform privilege requirements. Apply via your lab's deployment method, then verify Agent/`system-probe` status and fresh data before testing. Do not assume CNM works merely because the Agent collects host CPU.
 
-Nếu chỉ có một máy, có thể học bằng socket local, nhưng kết quả đó không đại diện đường giữa hai host. `localhost` trong container còn phụ thuộc network namespace. Trong bài này, hai host giúp giữ rõ điểm quan sát và endpoint.
+If only one machine is available, you can study with local sockets, though results do not represent a two-host path. `localhost` inside containers also depends on network namespaces. In this lesson, two hosts keep observation points and endpoints distinct.
 
-## 9. HTTP server lab có delay ở ứng dụng
+## 9. Lab HTTP server with application-side delay
 
-Ví dụ Node.js dùng module dựng sẵn `http`. Server chỉ phục vụ response cố định; query parameter được giới hạn để thử delay, không thực thi thao tác nghiệp vụ thật.
+Node.js example using the built-in `http` module. The server only serves a fixed response; query parameters are clamped for delay testing and execute no real business operations.
 
 ```javascript
 // flow-server.js
@@ -257,153 +257,153 @@ server.listen(8080, bindAddress, () => {
 });
 ```
 
-Chạy bằng Node.js phù hợp môi trường. Đặt `LAB_BIND_IP` thành địa chỉ private interface của máy server để client lab khác máy tới được; mặc định loopback chỉ dùng từ môi trường local tương ứng. Dùng network policy chỉ cho phạm vi lab, không mở endpoint thử delay ra Internet.
+Run with an environment-appropriate Node.js runtime. Set `LAB_BIND_IP` to the server's private interface address so a separate lab client can reach it; the loopback default only works from the corresponding local environment. Apply network policies restricting to lab scope, and never expose delay-testing endpoints to the Internet.
 
-Log ghi endpoint mà socket server nhìn thấy. Nó không khẳng định đó là IP người dùng ban đầu nếu có proxy/NAT. Module HTTP cung cấp request/socket cùng cơ chế response cần cho ví dụ này. [Node.js HTTP API](https://nodejs.org/api/http.html).
+Logs record endpoints observed by the server socket. They do not confirm that this is the original user IP if proxy/NAT is present. The HTTP module provides the request/socket and response mechanisms needed for this example. [Node.js HTTP API](https://nodejs.org/api/http.html).
 
-## 10. Gọi một request và ghi lại endpoint thực tế
+## 10. Calling one request and recording actual endpoints
 
-Trên client lab, thay `<SERVER_PRIVATE_IP>` rồi gọi endpoint. Ví dụ shell Linux:
+On the lab client, replace `<SERVER_PRIVATE_IP>` and call the endpoint. Linux shell example:
 
 ```sh
 curl --http1.1 --connect-timeout 2 --max-time 5 --silent --show-error --output /dev/null --write-out 'local=%{local_ip}:%{local_port} remote=%{remote_ip}:%{remote_port} code=%{http_code} new=%{num_connects} connect=%{time_connect} first_byte=%{time_starttransfer} total=%{time_total}\n' 'http://<SERVER_PRIVATE_IP>:8080/lab?delay_ms=0'
 ```
 
-Trên PowerShell có thể dùng `curl.exe` và thay `/dev/null` bằng `NUL`. Giữ placeholder IP trong URL cho tới khi có đích lab cụ thể; không gọi dải địa chỉ hoặc scan các port ngoài bài thực hành.
+On PowerShell, you can use `curl.exe` and replace `/dev/null` with `NUL`. Keep placeholder IPs in URLs until a specific lab target is set; do not probe IP ranges or scan ports outside the exercise.
 
-Các giá trị curl cho biết local/remote endpoint, số kết nối mới và các mốc thời gian của lượt transfer. `time_connect` và `time_starttransfer` là thời gian tính từ lúc bắt đầu, không phải hai khoảng độc lập để cộng lại. [curl write-out reference](https://curl.se/docs/manpage.html#-w).
+The curl values report local/remote endpoints, number of new connections, and transfer timing milestones. `time_connect` and `time_starttransfer` are elapsed times from the start, not two independent durations to add together. [curl write-out reference](https://curl.se/docs/manpage.html#-w).
 
-Lưu thời điểm, URL lab, exit result và output đo; đối chiếu local client endpoint với remote endpoint trong server log. Nếu có khác biệt địa chỉ, kiểm tra topology trước khi cho rằng log sai.
+Record the timestamp, lab URL, exit result, and measured output; cross-check the client's local endpoint against `remote_address`/`remote_port` in the server log. If addresses differ, inspect topology before assuming the log is wrong.
 
-Chạy thêm lượt `delay_ms=400`. So sánh thời gian đến byte đầu và total với lượt không delay. Bạn đang cố ý làm ứng dụng chờ, không chèn độ trễ vào mạng. Nếu CNM RTT vẫn gần baseline nhưng request lâu hơn khoảng 400 ms, đó là kết quả hợp lý cần được giải thích đúng lớp.
+Run another call with `delay_ms=400`. Compare time-to-first-byte and total time against the zero-delay run. You are intentionally making the application wait, not injecting network latency. If CNM RTT stays near baseline while the request takes roughly 400 ms longer, that is an expected result to explain at the right layer.
 
-Với endpoint đang dùng proxy môi trường, remote endpoint curl có thể là proxy. Ghi điều này vào kết quả; nếu mục tiêu lab là đường trực tiếp, dùng cấu hình không qua proxy đã được chọn cho môi trường thử và xác minh lại endpoint thay vì tự coi URL là socket đích.
+With endpoints using an environment proxy, curl's remote endpoint may be the proxy. Record this in the results; if the lab goal is a direct path, use a proxy-bypass configuration selected for the test environment and re-verify endpoints rather than assuming the URL is the destination socket.
 
-## 11. So sánh connection reuse với kết nối mới
+## 11. Comparing connection reuse with new connections
 
-Thực hiện hai request tuần tự trong cùng process curl để client có cơ hội dùng lại connection. Ví dụ shell Linux:
+Execute two sequential requests within the same curl process so the client has the opportunity to reuse the connection. Linux shell example:
 
 ```sh
 curl --http1.1 --silent --show-error --connect-timeout 2 --max-time 5 --write-out 'local_port=%{local_port} new=%{num_connects} code=%{http_code}\n' --output /dev/null 'http://<SERVER_PRIVATE_IP>:8080/lab?delay_ms=0' --output /dev/null 'http://<SERVER_PRIVATE_IP>:8080/lab?delay_ms=0'
 ```
 
-Trong điều kiện reuse được thực hiện, lượt sau có thể cho `new=0` và cùng local port. Server log vẫn có hai request. Nếu server, proxy hoặc client đóng connection, kết quả có thể khác; dùng output để kiểm chứng thay vì coi reuse luôn được bảo đảm.
+When reuse occurs, the second transfer may report `new=0` and the same local port. The server log still records two requests. If the server, proxy, or client closes the connection, results may differ; verify via output instead of assuming reuse is always guaranteed.
 
-Sau đó gọi lệnh một request ở phần trước bằng hai process curl riêng. Hai process không chia sẻ cùng connection pool, nên kết quả sẽ khác với hai transfer tuần tự trong một process có reuse. Không cần tạo hàng nghìn request để thấy khái niệm này.
+Then run the single-request command from the previous section using two separate curl processes. Two processes do not share a connection pool, so results will differ from two sequential transfers in one process with reuse. You do not need thousands of requests to observe this concept.
 
-So sánh bằng đơn vị rõ ràng:
+Compare using explicit units:
 
-| Bằng chứng | Điều có thể xác nhận |
+| Evidence | What it can confirm |
 |---|---|
-| Hai server log entries | Server đã nhận hai HTTP requests trong lab |
-| Curl ghi số kết nối mới theo transfer | Client có mở thêm connection cho lượt đó không |
-| Endpoint giữ nguyên qua hai request | Phù hợp giả thuyết dùng cùng socket, cần xem cùng thời gian |
-| CNM connections/volume trong cửa sổ | Bức tranh tổng hợp của traffic được thu |
+| Two server log entries | The server received two HTTP requests in the lab |
+| Curl reporting new connections per transfer | Whether the client opened an additional connection for that transfer |
+| Unchanged endpoint across two requests | Consistent with reusing the same socket, when viewed with timing |
+| CNM connections/volume in the window | Aggregated picture of captured traffic |
 
-Đừng kỳ vọng số request và số connections trong CNM bằng nhau. Giữ scope riêng cho traffic lab để không trộn kết nối của Agent, SSH, DNS hoặc những ứng dụng khác.
+Do not expect request count and CNM connection count to be equal. Keep lab traffic scoped separately so Agent, SSH, DNS, or other application connections are not mixed in.
 
-### Kiểm tra socket hiện tại nếu cần
+### Inspecting current sockets if needed
 
-Trên Windows client, có thể xem các TCP connections tới port lab:
+On a Windows client, you can inspect TCP connections to the lab port:
 
 ```powershell
 Get-NetTCPConnection -RemotePort 8080 |
     Select-Object LocalAddress, LocalPort, RemoteAddress, RemotePort, State, OwningProcess
 ```
 
-Trên Windows server, lọc `-LocalPort 8080` để xem phía socket server. Đây là ảnh chụp trạng thái hiện tại, có thể bỏ lỡ kết nối rất ngắn; không dùng nó làm bản ghi lịch sử đầy đủ. [Microsoft Get-NetTCPConnection](https://learn.microsoft.com/en-us/powershell/module/nettcpip/get-nettcpconnection).
+On a Windows server, filter `-LocalPort 8080` to view server-side sockets. This is a point-in-time snapshot that can miss very short-lived connections; do not treat it as a complete historical record. [Microsoft Get-NetTCPConnection](https://learn.microsoft.com/en-us/powershell/module/nettcpip/get-nettcpconnection).
 
-Nếu xem trạng thái `Established` ở OS, bạn đang đếm socket ở một thời điểm. Một chart có đơn vị connections/second mô tả tốc độ sự kiện theo cửa sổ. Hai số đó không thể so trực tiếp mà không xét cách đo.
+When viewing OS `Established` state, you are counting sockets at a single instant. A chart in connections/second describes an event rate over a window. Those two numbers cannot be compared directly without considering how each is measured.
 
-## 12. Đối chiếu trong Datadog theo nhiều mức chi tiết
+## 12. Reconciling in Datadog across detail levels
 
-Vào Network Analytics, chọn thời gian bao phủ lượt thử và bắt đầu từ môi trường lab. Nếu đã có tags phù hợp, một truy vấn minh họa là:
+Open Network Analytics, select the time range covering your test runs, and start with the lab environment. If appropriate tags exist, an illustrative query is:
 
 ```text
 client_env:lab client_service:flow-client server_service:flow-server
 ```
 
-Group client và server theo service để xem quan hệ tổng thể. Sau đó chuyển sang host hoặc IP để xác nhận đúng cặp máy. Dùng facet port/protocol có trong dữ liệu thực tế để thu hẹp tới HTTP lab.
+Group client and server by service to see the overall relationship. Then switch to host or IP to verify the exact machine pair. Use available port/protocol facets in the actual data to narrow down to lab HTTP traffic.
 
-Nếu chưa có service mapping, dùng IP/host để tìm bằng chứng gốc trước. Việc tên service chưa hiện không có nghĩa traffic chưa tồn tại; nó có thể là vấn đề metadata. Đồng thời, không gán tag thủ công cho một IP động mà bỏ qua thời điểm IP được tái sử dụng.
+If service mapping is not yet present, use IP/host to locate the raw evidence first. A missing service name does not mean traffic does not exist; it may be a metadata issue. Also, do not manually tag a dynamic IP while ignoring when the IP was reassigned.
 
-Thực hiện theo thứ tự:
+Follow this order:
 
-1. Xác định cặp endpoint đã quan sát bằng curl và server log.
-2. Tìm traffic của cặp đó ở đúng cửa sổ và protocol.
-3. Kiểm tra byte gửi/nhận và các tín hiệu TCP hiện có.
-4. So lượt bình thường với lượt server chủ động delay.
-5. So lượt có reuse với lượt dùng process client riêng.
-6. Ghi những metric không có đủ dữ liệu thay vì coi giá trị thiếu là 0.
+1. Identify the endpoint pair observed via curl and server logs.
+2. Locate traffic for that pair in the exact window and protocol.
+3. Check bytes sent/received and available TCP signals.
+4. Compare normal runs with runs where the server intentionally delays.
+5. Compare reuse runs with runs using separate client processes.
+6. Document metrics lacking sufficient data rather than treating missing values as 0.
 
-Trong dữ liệu lab ít traffic, các chỉ số có thể rất nhỏ và một phần tín hiệu chưa xuất hiện. Nếu không thấy flow, trước hết kiểm tra thời gian gửi, scope, CNM status và nơi Agent quan sát; không cần tăng tải mạnh chỉ để làm một đường trên bản đồ đậm hơn.
+In low-traffic lab data, metrics may be tiny and some signals may not appear. If no flows appear, first check send time, scope, CNM status, and where the Agent observes; do not generate heavy load merely to make a line on the map thicker.
 
-Network Analytics có thể hỗ trợ điều hướng sang logs, processes hoặc traces liên quan khi những tín hiệu đó đã được thu. Trace không được tạo chỉ từ việc bật CNM. Nếu muốn phân tích thao tác HTTP bên trong request, instrument ứng dụng và kiểm chứng APM riêng.
+Network Analytics can support pivoting to related logs, processes, or traces when those signals are already collected. Traces are not created simply by enabling CNM. If you want to analyze HTTP operations inside a request, instrument the application and verify APM separately.
 
-### Dùng DNS để phân tách một failure sớm
+### Using DNS to isolate an early failure
 
-Lab ban đầu dùng IP để giữ bài thử đơn giản. Khi chuyển sang hostname, bổ sung câu hỏi: hostname đã được phân giải thành IP nào, bởi resolver nào và trong thời gian nào?
+The initial lab uses IPs to keep testing simple. When switching to hostnames, add the questions: which IP did the hostname resolve to, via which resolver, and at what time?
 
-DNS Monitoring giúp điều tra quan hệ client–DNS server và các tín hiệu phân giải. Đó là một dependency riêng với quan hệ HTTP tới application server. [DNS Monitoring](https://docs.datadoghq.com/network_monitoring/dns/).
+DNS Monitoring helps investigate client–DNS server relationships and resolution signals. That is a separate dependency from the HTTP relationship to the application server. [DNS Monitoring](https://docs.datadoghq.com/network_monitoring/dns/).
 
-Một hostname được phân giải từ cache có thể không tạo DNS request mới trong cửa sổ lab. Một request HTTP tái sử dụng connection có thể không thực hiện lại bước connect. Khi so timing, ghi rõ những gì đã được thực hiện mới, thay vì mặc định mỗi request đều có đầy đủ DNS, TCP và TLS handshake.
+A hostname resolved from cache may not generate a new DNS request during the lab window. An HTTP request reusing a connection may not repeat the connect step. When comparing timing, note what actually ran fresh instead of assuming every request performs full DNS, TCP, and TLS handshakes.
 
-## 13. Chẩn đoán bằng giả thuyết có thể kiểm chứng
+## 13. Diagnosing with testable hypotheses
 
-| Dấu hiệu | Giả thuyết có thể xem xét | Bằng chứng cần thêm |
+| Symptom | Hypothesis to consider | Additional evidence needed |
 |---|---|---|
-| Connect bị từ chối nhanh | Không có listener hoặc thành phần trung gian từ chối | Listener đích, route/proxy và log cùng thời điểm |
-| Connect timeout | Đường đi, policy, host hoặc điều kiện tải | Endpoint thực tế, probe từ nguồn và tín hiệu phía đích |
-| Connect ổn, byte đầu chậm | Xử lý/queue ở server hoặc dependency phía sau | Server logs/traces và tài nguyên |
-| Request chậm, RTT tăng cùng lúc | Một phần delay có liên quan transport | Scope hẹp theo host/zone, retransmits và path evidence |
-| Nhiều connections mới, request rate tương đối ổn | Pool/keep-alive hoặc vòng đời client thay đổi | Config/version client, logs và thời gian connection |
-| Nhóm service có N/A | Thiếu metadata hoặc endpoint ngoài coverage | IP/port gốc, nơi chạy Agent và danh tính tài nguyên |
-| Volume tăng, connection count gần như cũ | Payload lớn hơn hoặc truyền nhiều trên connection có sẵn | Kích thước response và loại tác vụ |
-| Một server IP biến mất sau rollout | Endpoint/pod đã thay hoặc traffic đổi nguồn | Inventory theo thời gian và trạng thái workload mới |
+| Connect refused quickly | No listener or an intermediary actively rejecting | Target listener, route/proxy, and logs at the same time |
+| Connect timeout | Path, policy, host, or load condition | Actual endpoint, probe from source, and target-side signals |
+| Connect succeeds, slow first byte | Server processing/queuing or downstream dependency | Server logs/traces and resources |
+| Slow request, RTT rises concurrently | Part of delay is transport-related | Narrow by host/zone, retransmits, and path evidence |
+| Many new connections, relatively steady request rate | Pooling/keep-alive or client lifecycle changed | Client config/version, logs, and connection duration |
+| Service group shows N/A | Missing metadata or endpoint outside coverage | Raw IP/port, where Agent runs, and resource identity |
+| Volume increases, connection count stays similar | Larger payloads or more data transferred over existing connections | Response sizes and operation types |
+| A server IP disappears after rollout | Endpoint/pod replaced or traffic shifted source | Inventory over time and new workload status |
 
-Không coi `timeout` là tên của một nguyên nhân duy nhất. Timeout connect, timeout đọc response và deadline tổng của ứng dụng giới hạn các giai đoạn khác nhau. Đọc lỗi của client cùng các mốc thời gian trước khi xác định chặng tiếp theo.
+Do not treat `timeout` as the name of a single root cause. Connect timeout, response read timeout, and total application deadline bound different stages. Read client errors alongside timing milestones before identifying the next hop.
 
-Không có traffic trong CNM cũng chưa chứng minh không có lần gọi. Nó có thể xảy ra trước khi kết nối, ngoài điểm quan sát, do filter hoặc collector chưa thu. Kết hợp positive control của lab với log từ client/server để thu hẹp.
+Absence of traffic in CNM also does not prove no call was attempted. It could happen prior to connection, outside observation points, due to filters, or because a collector failed to capture. Combine lab positive controls with client/server logs to narrow down.
 
-Khi chỉ thấy traffic ở một phía, ghi rõ phía nào có Agent và loại metric có sẵn. Không so byte từ hai điểm quan sát như thể chúng chắc chắn được tính cùng lớp, cùng cửa sổ và cùng cơ chế loại trùng.
+When traffic is visible on only one side, note which side has the Agent and which metrics are available. Do not compare byte counts from two observation points as if they were guaranteed to be counted at the same layer, window, and deduplication method.
 
-Với downstream nằm ngoài quyền quản lý, bạn vẫn có bằng chứng phía client và một phần metadata. Dừng kết luận ở ranh giới đã quan sát; cần đối soát với nhà cung cấp hoặc telemetry bên kia để giải thích nội bộ server.
+For downstream services outside your management control, you still have client-side evidence and partial metadata. Stop conclusions at the observed boundary; coordinate with the provider or remote telemetry to explain server internals.
 
-## 14. Bài thực hành và mẫu bàn giao
+## 14. Practice exercise and handoff template
 
-Hoàn thành các lượt thử sau bằng lượng request nhỏ, có thời điểm riêng:
+Complete the following test runs with small request counts and distinct timestamps:
 
-| Lượt | Thay đổi | Kết quả cần giải thích |
+| Run | Variation | Result to explain |
 |---|---|---|
-| A | Một HTTP request trực tiếp | Vai trò client/server và endpoint hai phía |
-| B | Server delay 400 ms | Thời gian ứng dụng có thể tăng mà TCP RTT không tăng tương đương |
-| C | Hai transfer cùng process có reuse | Hai requests không nhất thiết tạo hai kết nối mới |
-| D | Hai process client riêng | Khác vòng đời connection pool so với lượt C |
-| E, tùy chọn | Gọi qua proxy lab đã có | Chặng TCP và địa chỉ quan sát được thay đổi thế nào |
-| F, tùy chọn | Gọi bằng hostname | Dependency DNS và hostname/IP được sử dụng |
+| A | One direct HTTP request | Client/server roles and endpoints on both sides |
+| B | Server delay 400 ms | Application time can rise without a corresponding TCP RTT increase |
+| C | Two transfers in one process with reuse | Two requests do not necessarily create two new connections |
+| D | Two separate client processes | Different connection pool lifecycle compared to run C |
+| E, optional | Call through an existing lab proxy | How TCP hops and observed addresses change |
+| F, optional | Call by hostname | DNS dependency and hostname/IP used |
 
-Không chèn lỗi firewall, packet loss hoặc thay routing trên tài nguyên dùng chung để hoàn thành bài. Nếu chưa có proxy lab, vẽ topology và mô tả bằng chứng dự định kiểm tra cho lượt E.
+Do not inject firewall drops, packet loss, or routing changes on shared resources to complete the exercise. If no lab proxy is available, draw the topology and describe the evidence you would inspect for run E.
 
-Mẫu ghi kết quả:
+Result recording template:
 
 ```text
-Thời điểm / environment:
-Nguồn client / process:
-URL logic và remote endpoint thực tế:
-Server listener / endpoint nhìn trong log:
-Protocol và port:
-Điểm quan sát có Agent/CNM:
-Tag client và server đang dùng:
-Số requests đã tạo:
-Kết nối mới / reuse đã kiểm chứng:
-Volume / throughput / RTT: đơn vị và scope:
-Thời gian connect / byte đầu / total phía client:
-Proxy, NAT, mesh hoặc DNS liên quan:
-Dữ kiện phù hợp / khác với topology dự kiến:
-Giả thuyết và probe tiếp theo:
-Giới hạn coverage:
+Timestamp / environment:
+Client source / process:
+Logical URL and actual remote endpoint:
+Server listener / endpoint seen in logs:
+Protocol and port:
+Observation points with Agent/CNM:
+Client and server tags in use:
+Number of requests generated:
+New connections / verified reuse:
+Volume / throughput / RTT: units and scope:
+Client-side connect / first byte / total times:
+Related proxy, NAT, mesh, or DNS:
+Facts matching / differing from expected topology:
+Hypothesis and next probe:
+Coverage limitations:
 ```
 
-Sau lab, dừng đúng process server thử nghiệm, khôi phục cấu hình quan sát tạm thời nếu có và gỡ network rule lab khi không còn dùng theo phạm vi sở hữu. Giữ lại kết quả tổng hợp, tránh đưa credentials hoặc nội dung payload thật vào bản bàn giao.
+After the lab, stop the test server process cleanly, restore temporary observation configs if any, and remove lab network rules once unused per ownership scope. Retain summary findings while keeping real credentials or payloads out of the handoff record.
 
-Bạn đạt mục tiêu khi có thể đọc một đường A → B và nói rõ đó là vai trò kết nối nào, có bao nhiêu request được kiểm chứng, những chỉ số mô tả transport hay ứng dụng và điểm quan sát còn thiếu ở đâu. Từ nền tảng đó, bản đồ dependency trong Datadog trở thành công cụ đặt giả thuyết và kiểm chứng lỗi, thay vì chỉ là sơ đồ các máy đang trao đổi dữ liệu.
+You have met the objective when you can look at an `A → B` edge and state clearly which connection role it represents, how many requests were verified, which metrics describe transport versus application, and where observation points are missing. From that foundation, the dependency map in Datadog becomes a tool for forming hypotheses and verifying failures, rather than merely a diagram of machines exchanging data.

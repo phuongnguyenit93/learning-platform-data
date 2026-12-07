@@ -1,394 +1,394 @@
-# Điều kiện SDK, site và giới hạn tích hợp theo ứng dụng
+# SDK Requirements, Sites, and Application-Level Integration Limits
 
-Một ứng dụng có Datadog APM chưa chắc đã thu được model calls dưới dạng AI spans. Một provider client được hỗ trợ trong Python chưa chắc có cùng coverage ở Node.js hoặc Java. Một tính năng có trong tài liệu cũng cần được đối chiếu với site, quyền và phiên bản đang triển khai.
+An application running Datadog APM does not necessarily collect model calls as AI spans. A provider client supported in Python does not necessarily have matching coverage in Node.js or Java. A documented feature must also be verified against the site, permissions, and version actually deployed.
 
-Để tích hợp quan sát AI đáng tin cậy, cần kiểm tra cả chuỗi: runtime chạy được SDK, library/method được instrument, dữ liệu đi tới đúng Datadog site/account, người dùng có quyền xem và tính năng cần dùng thực sự có bằng chứng trên ứng dụng đó.
+For reliable AI observability integration, verify the entire chain: the runtime can run the SDK, the library/method is instrumented, data reaches the right Datadog site/account, users have permission to view it, and the required feature has concrete evidence on that application.
 
-Tài liệu Datadog hiện gọi khả năng này là Agent Observability, với định danh SDK/đường tài liệu như `llmobs`. Bài học tập trung vào điều kiện và giới hạn triển khai; các số phiên bản nêu để minh họa cách đối chiếu, không phải khuyến nghị giữ mãi một release cũ.
+Datadog documentation currently calls this capability Agent Observability, with SDK/doc identifiers such as `llmobs`. This lesson focuses on deployment requirements and limits; version numbers are cited to show how to verify compatibility, not as advice to pin outdated releases.
 
-## 1. Kiểm tra nhiều lớp hỗ trợ
+## 1. Check Multiple Layers of Support
 
 ```mermaid
 flowchart LR
-    R[Runtime và nền tảng] --> S[SDK/tracer branch]
-    S --> F[Framework/provider và methods]
-    F --> C[Tính năng AI cần dùng]
-    C --> T[Transport và Datadog site]
-    T --> A[Account, quyền và dữ liệu hiển thị]
+    R[Runtime and platform] --> S[SDK/tracer branch]
+    S --> F[Frameworks/providers and methods]
+    F --> C[Required AI features]
+    C --> T[Transport and Datadog site]
+    T --> A[Account, permissions, and visible data]
 ```
 
-Các lớp này có thể đạt khác nhau:
+These layers can succeed or fail independently:
 
-| Quan sát | Có thể kết luận | Chưa thể kết luận |
+| Observation | What can be concluded | What cannot yet be concluded |
 |---|---|---|
-| Dependency cài được | Package resolve trong môi trường đó | Mọi integration đã hoạt động |
-| Có HTTP spans APM | Một phần tracing hạ tầng chạy | Đã có semantic LLM/retrieval/tool spans |
-| Có một LLM span manual | Đường gửi và kiểu span đó hoạt động trong lượt thử | Framework auto tracing, prompt tracking và streaming đều đủ |
-| Có dữ liệu ở một site | Luồng gửi tới site đó có bằng chứng | Site khác hoặc mọi tính năng đều được bật |
-| Admin xem được trace | Dữ liệu tồn tại với quyền đó | Team ứng dụng đã có quyền cần thiết |
-| Một model call có usage | Call đó có usage được thu | Toàn bộ calls/providers đều có đủ token/cost |
+| Dependency installs cleanly | Package resolves in that environment | Every integration is active |
+| APM HTTP spans appear | Part of infrastructure tracing works | Semantic LLM/retrieval/tool spans exist |
+| One manual LLM span appears | Export path and that span kind worked in the trial | Framework auto tracing, prompt tracking, and streaming are complete |
+| Data appears in one site | Delivery to that site has evidence | Other sites or all features are enabled |
+| Admin can view traces | Data exists under that role | Application teams have needed permissions |
+| One model call has usage | That call collected usage | All calls/providers have complete tokens/costs |
 
-Mỗi kết luận cần đi cùng phạm vi ứng dụng, SDK, site và một ví dụ thực thi. Không ghi “đã hỗ trợ AI Observability” như trạng thái duy nhất nếu thực tế mới kiểm chứng một phần.
+Every conclusion should accompany the app scope, SDK, site, and an execution example. Never mark "AI Observability supported" as a single status when only part of the chain was verified.
 
-## 2. Lập inventory cho ứng dụng trước khi chọn cách tích hợp
+## 2. Inventory the Application Before Choosing Integration
 
-Một bản inventory ngắn:
+A short inventory:
 
 ```text
-Ứng dụng/owner và chức năng AI:
+Application/owner and AI functionality:
 Language/runtime/OS/architecture:
-SDK/tracer package, major/minor và cách khởi tạo:
-Framework/provider clients và versions thực tế:
-Modules/startup: Python import, Node CJS/ESM, Java agent hoặc đường khác:
-API/methods được app gọi, sync/async/streaming:
-Các wrappers/gateways/tool/retrieval adapters riêng:
-Datadog site/account và quyền mục tiêu:
+SDK/tracer package, major/minor, and init method:
+Actual framework/provider clients and versions:
+Modules/startup: Python imports, Node CJS/ESM, Java agent, or other path:
+API/methods called by app, sync/async/streaming:
+Custom wrappers/gateways/tool/retrieval adapters:
+Target Datadog site/account and permissions:
 Agent/agentless/OTel/API transport:
-ml_app, service, env và release identity:
-Các tính năng bắt buộc và policy payload:
+ml_app, service, env, and release identity:
+Required features and payload policy:
 ```
 
-Giữ package version thực được resolve trong môi trường triển khai, không chỉ range trong manifest. Cùng một repository có thể có API server, background worker và serverless function với runtimes/startup khác nhau; mỗi thành phần cần được đánh giá đúng context.
+Keep actual resolved package versions in the deployment environment, not just manifest ranges. A single repository may contain an API server, background worker, and serverless function with different runtimes/startups; evaluate each component in its true context.
 
-Phân biệt mục tiêu:
+Separate goals:
 
-- Chỉ thu latency/error và model calls.
-- Quan sát toàn workflow, tools, retrieval và context qua services.
-- Liên kết prompt/version hoặc agent attribution.
-- Theo dõi usage/cost, streaming timing hoặc evaluations.
-- Quản lý dữ liệu, sampling và phân quyền theo ứng dụng.
+- Collecting only latency/errors and model calls.
+- Observing full workflows, tools, retrieval, and cross-service context.
+- Linking prompt/versions or agent attribution.
+- Tracking usage/cost, streaming timing, or evaluations.
+- Governing data, sampling, and per-application permissions.
 
-Mỗi mục tiêu có thể có yêu cầu phiên bản riêng. Không lấy minimum của một mục tiêu làm minimum cho tất cả.
+Each goal can carry distinct version requirements. Do not take one goal's minimum as the minimum for all.
 
-## 3. Đối chiếu SDK với runtime và vòng đời hỗ trợ
+## 3. Match SDK Against Runtime and Support Lifecycle
 
-Datadog có SDKs cho Python, Node.js, Java và Go; Go hiện được mô tả experimental và manual instrumentation only. Coverage giữa các ngôn ngữ khác nhau. [Agent Observability SDKs](https://docs.datadoghq.com/llm_observability/instrument/sdk/).
+Datadog provides SDKs for Python, Node.js, Java, and Go; Go is currently described as experimental and manual instrumentation only. Coverage varies across languages. [Agent Observability SDKs](https://docs.datadoghq.com/llm_observability/instrument/sdk/).
 
-| Stack | Điều kiện cần kiểm tra |
+| Stack | Conditions to verify |
 |---|---|
-| Python | Python runtime, nhánh `ddtrace`, OS/architecture và startup/import order |
-| Node.js | Node runtime, nhánh `dd-trace`, CJS/ESM/bundler và loader/init |
-| Java | JVM, `dd-trace-java`/Java agent và integrations tương ứng |
-| Go | Go toolchain, `dd-trace-go/v2`, API experimental và phạm vi manual |
+| Python | Python runtime, `ddtrace` branch, OS/architecture, and startup/import order |
+| Node.js | Node runtime, `dd-trace` branch, CJS/ESM/bundler, and loader/init |
+| Java | JVM, `dd-trace-java`/Java agent, and matching integrations |
+| Go | Go toolchain, `dd-trace-go/v2`, experimental APIs, and manual scope |
 
-### Minimum tính năng và runtime hiện hành khác nhau
+### Feature Minimums and Current Runtime Requirements Differ
 
-Ví dụ bảng compatibility Python hiện nêu nhánh `ddtrace >=4,<5` cho CPython 3.9+ và minimum Datadog Agent 7.63.0 cho nhánh đó. Một trang tính năng có thể nhắc mốc tracer cũ hơn; cần kiểm tra cả compatibility branch khi chọn phiên bản triển khai. [Python tracer compatibility](https://docs.datadoghq.com/tracing/trace_collection/compatibility/python/).
+For example, the Python compatibility table currently lists the `ddtrace >=4,<5` branch for CPython 3.9+ and minimum Datadog Agent 7.63.0 for that branch. A feature page might cite an older tracer milestone; always verify the branch compatibility matrix when choosing deployment versions. [Python tracer compatibility](https://docs.datadoghq.com/tracing/trace_collection/compatibility/python/).
 
-Không diễn giải một dòng “Python 3.7+” ở ví dụ hoặc hướng dẫn cũ thành “bản SDK mới nhất luôn cài được trên Python 3.7”. Xác minh requirements của package/release và support matrix đúng nhánh.
+Do not interpret a "Python 3.7+" line in an old guide or example as "the latest SDK always installs on Python 3.7". Verify package/release requirements and the exact branch support matrix.
 
-Với Go, tài liệu SDK phân biệt toolchain theo các nhánh module: các mốc hỗ trợ không thể suy từ việc ngôn ngữ Go nói chung có thể biên dịch ứng dụng. Với Java cũng cần phân biệt Java agent dùng cho instrumentation với thư viện API được code import. Chọn đúng artifacts và versions theo tài liệu nền tảng.
+For Go, SDK docs distinguish toolchains by module branch: support milestones cannot be inferred from the Go language compiling an app in general. For Java, distinguish the Java agent used for instrumentation from API libraries imported in code. Pick exact artifacts and versions per platform docs.
 
-### Duy trì một nhánh được hỗ trợ
+### Maintain a Supported Branch
 
-Một minimum version chỉ cho biết từ đâu capability xuất hiện, không có nghĩa đó là bản phù hợp để pin cho hệ thống mới. Đánh giá branch được hỗ trợ, dependency compatibility và thay đổi instrumentation khi nâng cấp.
+A minimum version only shows where a capability first appeared, not that it is a suitable pin for new systems. Evaluate supported branches, dependency compatibility, and instrumentation changes on upgrade.
 
-Ghi phiên bản của app và SDK trong hồ sơ vận hành. Nếu sau deploy mất một loại span, thông tin này giúp phân biệt thay đổi code/framework với thay đổi tracer mà không phải suy từ ngày deployment.
+Record app and SDK versions in operational records. If a span kind disappears after a deploy, this separates code/framework edits from tracer updates without guessing from deploy dates.
 
-## 4. Framework support phải đọc tới methods và kiểu chạy
+## 4. Framework Support Must Be Read Down to Methods and Execution Modes
 
-Automatic instrumentation có bảng phiên bản library và tracer riêng cho từng ngôn ngữ. Ví dụ hiện hành:
+Automatic instrumentation maintains per-language tables of library and tracer versions. Current examples:
 
-| Trường hợp | Mốc minh họa trong integration matrix |
+| Case | Illustrative milestone in integration matrix |
 |---|---|
-| Python LangGraph | Library từ `0.2.23`, tracer từ `3.10.1` |
-| Node.js LangChain CJS | Library từ `0.1.0`, tracer từ `5.32.0` |
-| Node.js LangChain ESM | Library từ `0.1.0`, tracer từ `5.38.0` |
+| Python LangGraph | Library from `0.2.23`, tracer from `3.10.1` |
+| Node.js LangChain CJS | Library from `0.1.0`, tracer from `5.32.0` |
+| Node.js LangChain ESM | Library from `0.1.0`, tracer from `5.38.0` |
 
-Đây là ví dụ đọc ma trận, không phải toàn bộ requirements của một ứng dụng. Đối chiếu bảng mới nhất của đúng integration và nhánh tracer. [Automatic instrumentation matrix](https://docs.datadoghq.com/llm_observability/instrument/auto_instrumentation/#supported-frameworks-and-libraries).
+These are examples of reading the matrix, not complete application requirements. Check the latest table for your exact integration and tracer branch. [Automatic instrumentation matrix](https://docs.datadoghq.com/llm_observability/instrument/auto_instrumentation/#supported-frameworks-and-libraries).
 
-### Tên framework chưa đủ
+### Framework Name Alone Is Not Enough
 
-Đọc danh sách methods được traced: inference, chat, stream, tools, graph nodes, vector-store operations có thể khác coverage. Một request đi qua wrapper tùy biến hoặc một method mới chưa nằm trong integration có thể không tạo span mong đợi.
+Read the list of traced methods: inference, chat, stream, tools, graph nodes, and vector-store operations can have different coverage. Requests passing through custom wrappers or newly added methods not yet in the integration may fail to emit expected spans.
 
-Ví dụ app dùng LangChain ở một số bước nhưng gọi HTTP trực tiếp tới model gateway ở bước khác. Có thể thấy chain spans nhưng thiếu semantic model span của đường HTTP custom. Việc gateway tương thích một payload không tự chứng minh tracer đã hỗ trợ mọi behavior streaming/tool-calling của đường đó.
+For example, an app uses LangChain in some steps while making direct HTTP calls to a model gateway in others. You may see chain spans while missing semantic model spans on the custom HTTP path. Payload compatibility on a gateway does not prove the tracer covers all streaming/tool-calling behaviors on that path.
 
-Lập bảng theo operation thực tế:
+Map actual operations:
 
 ```text
-Operation → library/method → auto/manual/OTel → fields cần có → bằng chứng lab
+Operation → library/method → auto/manual/OTel → required fields → lab evidence
 ```
 
-Phân biệt operation không có trong app với operation app đã thực hiện nhưng chưa có instrumentation. Nếu không có retrieval trong luồng thì không cần thêm một retrieval span giả để làm dashboard đầy đủ.
+Distinguish operations absent from the app from operations executed by the app without instrumentation. If the flow performs no retrieval, do not add a synthetic retrieval span just to fill out dashboards.
 
-### Init đúng thời điểm
+### Initialize at the Right Time
 
-Python cần setup theo hướng dẫn trước những imports cần instrument. Node CJS và ESM có đường khởi tạo/loader khác nhau; một snippet `require()` không tự bao phủ ứng dụng ESM hoặc bundle đã được đóng gói khác. Java agent cần được gắn từ startup theo hướng dẫn JVM. [Language setup](https://docs.datadoghq.com/llm_observability/instrument/auto_instrumentation/).
+Python requires setup per instructions before imports needing instrumentation. Node CJS and ESM use different init/loader paths; a `require()` snippet does not cover ESM apps or bundled outputs. Java agents must attach at JVM startup per instructions. [Language setup](https://docs.datadoghq.com/llm_observability/instrument/auto_instrumentation/).
 
-Nếu ứng dụng có framework/server runtime chuyên biệt, dùng hướng dẫn dành cho runtime đó. Không chỉ thấy chữ JavaScript rồi áp backend Node SDK vào mọi browser hoặc edge runtime.
+If the app uses specialized frameworks/server runtimes, follow instructions for that runtime. Do not spot "JavaScript" and apply the backend Node SDK across browsers or edge runtimes.
 
-## 5. Kiểm tra minimum của chính tính năng cần dùng
+## 5. Check Minimums for the Exact Features Needed
 
-Hai ứng dụng cùng gửi được LLM spans vẫn có thể khác nhau về prompt tracking, agent attribution, sampling hoặc payload support.
+Two apps both sending LLM spans can still differ on prompt tracking, agent attribution, sampling, or payload support.
 
-| Capability | Ví dụ điều kiện phiên bản theo tài liệu hiện hành |
+| Capability | Example version conditions per current docs |
 |---|---|
-| Structured Prompt Tracking | Python `ddtrace` từ 3.16.0; Node.js `dd-trace` từ 5.83.0 |
-| Agent attribution | Python từ 4.13.0; Node.js từ 5.121.0 hoặc 6.10.0; Java từ 1.66.0 |
-| Trace sampling của Agent Observability | Python từ 4.12.0; Node.js từ 5.110.0; Java từ 1.66.0; Go SDK hiện chưa hỗ trợ capability này |
+| Structured Prompt Tracking | Python `ddtrace` from 3.16.0; Node.js `dd-trace` from 5.83.0 |
+| Agent attribution | Python from 4.13.0; Node.js from 5.121.0 or 6.10.0; Java from 1.66.0 |
+| Agent Observability trace sampling | Python from 4.12.0; Node.js from 5.110.0; Java from 1.66.0; Go SDK currently unsupported |
 
-Các mốc là ví dụ về feature gating. Runtime, framework, site và branch support vẫn cần đạt riêng. [Prompt Tracking requirements](https://docs.datadoghq.com/llm_observability/instrument/prompt_tracking/), [Agent attribution requirements](https://docs.datadoghq.com/llm_observability/instrument/agent_tracking/), [Trace sampling requirements](https://docs.datadoghq.com/llm_observability/instrument/sdk/#trace-sampling).
+These milestones illustrate feature gating. Runtime, framework, site, and branch support must still be met separately. [Prompt Tracking requirements](https://docs.datadoghq.com/llm_observability/instrument/prompt_tracking/), [Agent attribution requirements](https://docs.datadoghq.com/llm_observability/instrument/agent_tracking/), [Trace sampling requirements](https://docs.datadoghq.com/llm_observability/instrument/sdk/#trace-sampling).
 
-Không chỉ ghi “sampling đã bật” nếu đang dùng một SDK không hỗ trợ option đó. Không gắn một tag tên agent rồi suy ra toàn bộ Agent Tracking đã có attribution/manifest/version tương ứng. Kiểm chứng dữ liệu và semantics của capability cụ thể.
+Do not merely write "sampling enabled" if running an SDK that lacks that option. Do not attach an agent tag and assume full Agent Tracking attribution/manifests/versions exist. Verify actual data and semantics of each capability.
 
-### Một capability có thể có nhiều phần
+### A Capability Can Have Multiple Parts
 
-Ví dụ Agent Tracking gồm attribution, agent version và manifest, với mức tự động/thủ công tùy stack/framework. Prompt Tracking cũng cần một LLM span thật, prompt metadata và scope liên kết đúng; chỉ lấy được template chưa phải đã có trace.
+For example, Agent Tracking spans attribution, agent version, and manifests, with varying auto/manual coverage by stack/framework. Prompt Tracking likewise needs a real LLM span, prompt metadata, and proper linking scope; merely fetching a template is not tracing.
 
-Tương tự, token metrics có thể tự xuất hiện ở một provider được hỗ trợ nhưng cần manual annotation ở provider custom. Không thấy cost có thể do identity/usage/pricing coverage, không nhất thiết do toàn bộ SDK hỏng.
+Similarly, token metrics may appear automatically for a supported provider yet require manual annotations for custom providers. Missing cost may stem from identity/usage/pricing coverage rather than total SDK failure.
 
-Nên ghi mỗi tính năng ở một trong các trạng thái: đã kiểm chứng, được hỗ trợ nhưng chưa kiểm chứng, cần manual bổ sung, chưa hỗ trợ hoặc chưa xác định. Giữ bằng chứng và ngày/phiên bản đối chiếu thay vì một dấu tick chung cho app.
+Record each feature as one of: verified, supported but unverified, requires manual addition, unsupported, or unknown. Keep evidence and check dates/versions rather than a single app-wide checkmark.
 
-## 6. Chọn đúng Datadog site và account
+## 6. Select the Right Datadog Site and Account
 
-Site là nơi dữ liệu Datadog được gửi và truy cập. Nó khác `env=prod`, region của model provider hoặc vùng chạy ứng dụng.
+Site is where Datadog data is sent and accessed. It differs from `env=prod`, model provider regions, or where the app runs.
 
-Một số ánh xạ minh họa:
+Illustrative mappings:
 
-| Site | URL giao diện minh họa | Site parameter |
+| Site | Illustrative UI URL | Site parameter |
 |---|---|---|
 | US1 | `https://app.datadoghq.com` | `datadoghq.com` |
 | EU1 | `https://app.datadoghq.eu` | `datadoghq.eu` |
 | AP1 | `https://ap1.datadoghq.com` | `ap1.datadoghq.com` |
 
-Dùng site parameter theo SDK, không chép nguyên URL giao diện vào `DD_SITE`. Tài liệu Datadog có site selector vì functionality có thể khác theo site. [Datadog sites](https://docs.datadoghq.com/getting_started/site/).
+Pass the site parameter expected by the SDK; do not copy the full UI URL into `DD_SITE`. Datadog docs include a site selector because functionality can vary by site. [Datadog sites](https://docs.datadoghq.com/getting_started/site/).
 
-### Availability cần được kiểm tra theo tính năng
+### Check Availability per Feature
 
-Trước triển khai, chọn đúng site trong tài liệu của capability: tracing, evaluations, prompt management hoặc một tính năng preview có thể có điều kiện riêng. Sau đó đối chiếu quyền và trạng thái sản phẩm trong organization thực tế.
+Before deploying, select the target site in the capability's docs: tracing, evaluations, prompt management, or preview features may carry separate requirements. Then check permissions and product enablement in the real organization.
 
-Danh sách sites ở đầu một API reference hoặc một endpoint URL không đủ để khẳng định mọi khả năng Agent Observability đều sẵn có cho tài khoản đó. Một trang có banner không hỗ trợ cho site được chọn cần được xem đúng context; không tự đổi SDK destination sang site khác để bỏ qua điều kiện tài khoản.
+A site list at the top of an API reference or an endpoint URL does not confirm all Agent Observability capabilities are available to that account. Pages displaying an unsupported-site banner must be read in context; never point SDK destinations at another site to bypass account conditions.
 
-Nếu tính năng cần dùng chưa có ở site/account mục tiêu, ghi rõ giới hạn và chọn phạm vi có thể thực hiện. Không trình bày dashboard thiếu dữ liệu như lỗi instrumentation khi capability hoặc quyền chưa đạt.
+If a needed feature is unavailable in the target site/account, document the limitation and choose an achievable scope. Do not present missing dashboard data as an instrumentation bug when the capability or permission is missing.
 
-### Xác nhận cùng organization ở cả đường gửi và đường xem
+### Confirm Same Organization on Both Send and View Paths
 
-Ghi account/site mục tiêu, khóa/runtime secret theo đường triển khai và quyền của nhóm sẽ dùng dữ liệu. Nếu có nhiều organizations, một lần gửi thành công vào nơi khác không giúp người vận hành tìm được trace trong organization đang mở.
+Document the target account/site, runtime keys/secrets per deployment path, and viewer permissions for teams using the data. With multiple organizations, sending successfully to another org does not help operators find traces in the org they have open.
 
-Giữ site là lựa chọn có chủ đích. Không thử tuần tự nhiều destinations với cùng payload nhạy cảm để xem nơi nào nhận; trước tiên xác định đúng account và endpoint từ cấu hình được quản lý.
+Make site selection deliberate. Do not probe multiple destinations sequentially with sensitive payloads to see which accepts them; first verify the exact account and endpoint from managed configuration.
 
-## 7. Chọn đường gửi: qua Agent hoặc agentless
+## 7. Choose Transport: Via Agent or Agentless
 
 ```mermaid
 flowchart LR
-    A[Ứng dụng với SDK] -->|Đường qua Agent| G[Datadog Agent phù hợp]
+    A[App with SDK] -->|Via Agent| G[Compatible Datadog Agent]
     G --> D[Datadog site/account]
-    A -->|Agentless của capability| D
-    O[OTel hoặc HTTP API theo hướng dẫn] --> D
+    A -->|Capability agentless mode| D
+    O[OTel or HTTP API per guide] --> D
 ```
 
-Qua Agent cần kiểm tra SDK–Agent compatibility, địa chỉ kết nối, network/container topology và cấu hình Agent. Agentless cần enable đúng chế độ, credentials và egress tới site. Hai đường có requirements khác nhau; việc host đã có một Agent process không tự bảo đảm app container kết nối được nó.
+Routing via Agent requires checking SDK–Agent compatibility, connection addresses, network/container topology, and Agent configuration. Agentless requires enabling the mode, credentials, and egress to the site. Both paths have distinct requirements; having an Agent process on the host does not guarantee an app container can reach it.
 
-SDK reference dùng `DD_LLMOBS_AGENTLESS_ENABLED` cho đường không qua Agent và yêu cầu API key cho trường hợp đó. Đối chiếu hướng dẫn của đúng ngôn ngữ, không dùng một option có tên tương tự trong thư viện khác. [SDK transport configuration](https://docs.datadoghq.com/llm_observability/instrument/sdk/#setup).
+SDK reference specifies `DD_LLMOBS_AGENTLESS_ENABLED` for bypassing the Agent and requires an API key in that case. Check instructions for your exact language rather than copying a similarly named option from another library. [SDK transport configuration](https://docs.datadoghq.com/llm_observability/instrument/sdk/#setup).
 
-Một bản cấu hình agentless lab có thể được mô tả bằng các giá trị sau:
+An agentless lab configuration can be described with these values:
 
 ```text
 DD_SITE=datadoghq.eu
 DD_LLMOBS_ENABLED=1
 DD_LLMOBS_ML_APP=assistant-lab
 DD_LLMOBS_AGENTLESS_ENABLED=1
-DD_API_KEY=<secret được runtime cấp>
+DD_API_KEY=<runtime-provided secret>
 DD_ENV=lab
 DD_SERVICE=assistant-api
 DD_VERSION=lab-1
 ```
 
-Đây là bản kê giá trị minh họa, không phải lệnh đã chạy hoặc file cần chép nguyên vào mọi shell. Site EU1 chỉ là ví dụ; đổi theo account được chọn. Secret phải được cấp qua cơ chế của môi trường và không lưu literal trong repository.
+This is an illustrative value listing, not an executed command or file to copy verbatim into every shell. EU1 is only an example; adjust for your selected account. Secrets must come from environment mechanisms and never be committed literally to repositories.
 
-### Phân biệt các credentials
+### Distinguish Credentials
 
-| Credential | Phục vụ việc gì? |
+| Credential | Purpose |
 |---|---|
-| Datadog API key theo đường gửi | Xác thực telemetry/Agent với Datadog theo cơ chế triển khai |
-| Model-provider credentials | Cho app hoặc thành phần được phép gọi model provider |
-| Datadog application key khi API/tính năng yêu cầu | Quyền thao tác API tương ứng, không thay cho mọi loại key khác |
+| Datadog API key per export path | Authenticates telemetry/Agent with Datadog per deployment mechanism |
+| Model-provider credentials | Lets the app or authorized component invoke the model provider |
+| Datadog application key where API/features require | API operation permissions; never substitutes for other key types |
 
-Không lấy model API key điền vào Datadog exporter. Không đưa Datadog API key backend vào browser/mobile client để bật Agent Observability. Client-side RUM có mô hình SDK và credentials khác với instrumentation backend.
+Never put a model API key into a Datadog exporter. Never embed a backend Datadog API key into browser/mobile clients to enable Agent Observability. Client-side RUM follows a different SDK and credential model than backend instrumentation.
 
-### Transport của AI spans chưa phải toàn bộ APM
+### AI Span Transport Is Not Full APM
 
-Chọn agentless cho Agent Observability không tự chứng minh mọi APM/logs/metrics khác đang được gửi theo cùng đường. Nếu mục tiêu là nối AI traces với backend APM, kiểm tra cả hai loại dữ liệu và context/correlation tương ứng.
+Choosing agentless for Agent Observability does not prove APM/logs/metrics are delivered on the same path. If your goal is linking AI traces with backend APM, verify both data types and matching context/correlation.
 
-Tương tự, connect provider account trong một giao diện phục vụ evaluations/Playground khác với instrument lời gọi model mà backend đang thực hiện. Ghi rõ bạn đang cấp điều kiện cho tracing, inference hay evaluation, tránh cấu hình thêm một integration không liên quan chỉ vì chưa thấy spans.
+Similarly, connecting a provider account in the UI for evaluations/Playground differs from instrumenting model calls executed by your backend. Clarify whether you are provisioning tracing, inference, or evaluation rather than configuring unrelated integrations just because spans are missing.
 
-## 8. Lựa chọn khi integration tự động chưa bao phủ
+## 8. Options When Auto-Integration Does Not Cover Everything
 
-| Cách tích hợp | Phù hợp khi | Giới hạn cần tự chịu trách nhiệm |
+| Integration approach | Fits when | Limits you own directly |
 |---|---|---|
-| Native auto instrumentation | Client/framework/method nằm trong coverage | Startup/version và behavior thực tế phải đúng |
-| Manual SDK | Có custom orchestration, tool, retrieval hoặc provider | Ranh giới span, I/O, errors, usage và context |
-| OpenTelemetry | App/framework đã phát spans theo conventions được hỗ trợ | Semantic mapping, exporter, attributes và context |
-| HTTP API | Runtime/ngôn ngữ cần tự submit spans | Schema, timestamp/IDs/relationships, batching và lỗi gửi |
+| Native auto-instrumentation | Client/framework/method is within coverage | Startup/versions and real behavior must align |
+| Manual SDK | Custom orchestration, tools, retrieval, or providers | Span boundaries, I/O, errors, usage, and context |
+| OpenTelemetry | App/framework already emits spans using supported conventions | Semantic mapping, exporter, attributes, and context |
+| HTTP API | Runtime/language must submit spans directly | Schema, timestamps/IDs/links, batching, and send errors |
 
-OpenTelemetry cần GenAI/OpenInference conventions hoặc mapping tương ứng, không chỉ span tên `model_call`. HTTP API cũng cần dữ liệu có cấu trúc hợp lệ; có response từ intake chưa đủ làm bằng chứng mọi span đã hiển thị đúng như dự kiến. [OpenTelemetry instrumentation](https://docs.datadoghq.com/llm_observability/instrument/otel_instrumentation/), [Agent Observability HTTP API](https://docs.datadoghq.com/llm_observability/instrument/api/).
+OpenTelemetry requires GenAI/OpenInference conventions or matching mappings, not just a span named `model_call`. The HTTP API also requires valid structured payloads; receiving an intake response alone does not prove every span displays as expected. [OpenTelemetry instrumentation](https://docs.datadoghq.com/llm_observability/instrument/otel_instrumentation/), [Agent Observability HTTP API](https://docs.datadoghq.com/llm_observability/instrument/api/).
 
-Đừng instrument cùng một inference hai lần ở hai tầng rồi cộng tokens/cost như hai calls. Nhưng một workflow span, LLM span và HTTP span có thể là ba lớp quan sát hợp lệ của một hành trình; phân biệt semantic duplication với quan sát nhiều lớp.
+Do not instrument the same inference twice across two layers and sum tokens/cost as two calls. Yet a workflow span, LLM span, and HTTP span can represent three valid observability layers of one journey; separate semantic duplication from multi-layer observability.
 
-### Kiểm tra runtime lifecycle
+### Check Runtime Lifecycles
 
-Serverless/job ngắn có thể kết thúc trước khi telemetry hoàn tất export nếu lifecycle không được xử lý phù hợp. Dùng cơ chế flush/shutdown của đúng SDK/runtime khi cần; không thêm sleep tùy ý rồi coi là bảo đảm gửi đủ.
+Short-lived serverless/jobs can exit before telemetry finishes exporting unless lifecycle flushing is handled. Use your exact SDK/runtime's flush/shutdown mechanism where needed; never add arbitrary sleeps claiming delivery is guaranteed.
 
-Streaming cần đóng span sau lifecycle response/stream phù hợp, kể cả error/cancel. Async workers cần context được truyền và kích hoạt trước khi tạo spans con. Một integration thu sync calls chưa chứng minh đã bao phủ tất cả async/streaming/custom adapters của ứng dụng.
+Streaming must close spans after the response/stream lifecycle completes, including errors and cancellations. Async workers require context propagation and activation before starting child spans. An integration covering sync calls does not prove async/streaming/custom adapters are covered.
 
-Với proxy hoặc network egress hạn chế, kiểm tra đường SDK–Agent hoặc SDK–Datadog thực sự được dùng. Lỗi DNS/TLS/auth của exporter là một nhánh điều tra riêng với lỗi inference của model provider.
+Behind proxies or restricted egress, check the actual SDK–Agent or SDK–Datadog path used. Exporter DNS/TLS/auth errors form a separate investigation branch from model provider inference errors.
 
-## 9. Thiết kế identity và phạm vi theo ứng dụng
+## 9. Design Identity and Scope per Application
 
-`ml_app`, service, environment và version phục vụ các lớp phân loại khác nhau:
+`ml_app`, service, environment, and version serve different classification layers:
 
-| Identity | Phạm vi điển hình |
+| Identity | Typical scope |
 |---|---|
-| `ml_app` | Ứng dụng AI hoặc nhóm chức năng AI được quản lý có chủ đích |
-| `service` | Dịch vụ thực thi trong hệ thống |
-| `env` | Môi trường như lab, staging, production |
-| `version` | Bản phát hành ứng dụng theo convention dịch vụ |
-| Prompt/agent version | Revision của thành phần AI tương ứng |
-| Session/request context | Lượt hoặc phiên cần correlation |
+| `ml_app` | Deliberately managed AI application or AI feature group |
+| `service` | Executing service in the system |
+| `env` | Environment such as lab, staging, production |
+| `version` | Application release following service conventions |
+| Prompt/agent version | Revision of the corresponding AI component |
+| Session/request context | Turn or session needing correlation |
 
-Tên application nên ổn định, theo naming rules SDK và dễ nhận diện owner. Ví dụ `policy-assistant` tốt hơn tên chứa timestamp/request ID. Không đưa toàn bộ user input hoặc một giá trị tenant thay đổi vô hạn vào application name chỉ để lọc dữ liệu.
+Application names should be stable, follow SDK naming rules, and identify owners clearly. For example, `policy-assistant` beats names embedding timestamps or request IDs. Never stuff full user inputs or unbounded tenant values into application names just for filtering.
 
-### Nhiều ứng dụng trong cùng service
+### Multiple Applications in One Service
 
-Một backend có thể phục vụ trợ lý chính sách và trợ lý vận hành. SDK có khả năng chỉ định application theo phạm vi/span phù hợp; cần đối chiếu cách override và kế thừa của ngôn ngữ đang dùng. Giữ identity nhất quán cho cây thực thi và kiểm chứng các nhánh async. [Multiple applications and naming](https://docs.datadoghq.com/llm_observability/instrument/sdk/#tracing-multiple-applications).
+One backend may serve both a policy assistant and an operations assistant. The SDK can specify application per appropriate scope/span; check override and inheritance behavior in your language. Keep identity consistent across the execution tree and verify async branches. [Multiple applications and naming](https://docs.datadoghq.com/llm_observability/instrument/sdk/#tracing-multiple-applications).
 
-Không đổi biến môi trường toàn process theo từng request. Hai requests đồng thời có thể nhận sai application/site/config. Dùng cơ chế context được SDK hỗ trợ hoặc tách runtime/exporter architecture theo yêu cầu thực tế.
+Never mutate process-wide environment variables per request. Concurrent requests can pick up the wrong application/site/config. Use SDK-supported context mechanisms or split runtime/exporter architectures when required.
 
-Nếu hai ứng dụng cần gửi tới hai Datadog sites/accounts khác nhau, đó là một yêu cầu kiến trúc transport/credentials, không chỉ thêm hai giá trị `ml_app`. Thiết kế rõ đường gửi được SDK hỗ trợ và policy dữ liệu; không suy rằng đổi tag sẽ chuyển destination.
+If two apps must send to two different Datadog sites/accounts, that is a transport/credentials architecture requirement, not simply adding two `ml_app` values. Design supported SDK export paths and data policies explicitly; never assume changing a tag reroutes destinations.
 
-### Tags không tự tạo phân quyền
+### Tags Do Not Enforce Permissions
 
-Đổi `ml_app` giúp tổ chức dữ liệu, nhưng không tự bảo đảm team A không đọc dữ liệu team B. Kiểm tra Data Access Control của Agent Observability và quyền trên các telemetry khác có thể chứa cùng payload.
+Varying `ml_app` organizes data, yet does not stop team A from reading team B's data. Check Agent Observability Data Access Control and permissions on other telemetry that may carry identical payloads.
 
-Một người không thấy application có thể do quyền hoặc restriction, không nhất thiết do exporter không gửi dữ liệu. Nếu AI data còn đi vào APM, access controls của APM cũng cần được xem theo đường thu đó. [Agent Observability access control](https://docs.datadoghq.com/llm_observability/data_governance/access_control/).
+Someone unable to see an application may be hitting permissions or restrictions rather than a broken exporter. If AI data also flows into APM, review APM access controls along that path as well. [Agent Observability access control](https://docs.datadoghq.com/llm_observability/data_governance/access_control/).
 
-## 10. Các giới hạn cần ghi ở cấp ứng dụng
+## 10. Limits to Document at the Application Level
 
-### Payload, model metadata và usage
+### Payloads, Model Metadata, and Usage
 
-Một integration thu được text calls không tự chứng minh đã thu đủ images/audio, tool definitions, structured outputs hoặc mọi streaming path. Kiểm tra chính methods và dạng payload app dùng, sau đó đối chiếu fields trên span.
+An integration capturing text calls does not prove it captures images/audio, tool definitions, structured outputs, or every streaming path. Test the exact methods and payload shapes used by the app, then inspect fields on resulting spans.
 
-Usage có thể chỉ được provider trả khi response hoàn tất. Custom adapter hoặc stream bị hủy có thể không có đầy đủ token counts; giữ missing data đúng nghĩa. Estimated cost còn phụ thuộc model/provider identity và coverage pricing, nên thiếu cost chưa đủ kết luận SDK hỏng.
+Usage may only be returned by providers upon response completion. Custom adapters or cancelled streams may omit full token counts; preserve missing data accurately. Estimated cost also relies on model/provider identity and pricing coverage, so missing cost does not prove the SDK is broken.
 
-Không tự tạo token counts hoặc model name giả để làm UI hiện biểu đồ. Với mocks, gắn rõ môi trường/data lab và không dùng chúng làm bằng chứng chi phí thực.
+Never fabricate token counts or fake model names just to populate UI charts. For mocks, label lab environment/data clearly and never treat them as real cost evidence.
 
-### Sampling, spans và metrics không có cùng phạm vi
+### Sampling, Spans, and Metrics Do Not Share the Same Scope
 
-Phân biệt APM sampling, Agent Observability trace sampling và cách tạo platform metrics. Theo SDK reference hiện hành, Agent Observability trace sampling có cơ chế riêng và không làm giảm các operational/token/cost metrics được mô tả ở phần đó. Điều này vẫn chỉ áp dụng traffic đã được instrument, không tự bao phủ calls chưa thu. [Agent Observability trace sampling](https://docs.datadoghq.com/llm_observability/instrument/sdk/#trace-sampling).
+Distinguish APM sampling, Agent Observability trace sampling, and platform metric generation. Per current SDK reference, Agent Observability trace sampling follows its own mechanism and does not reduce the operational/token/cost metrics described there. That still applies only to instrumented traffic and never covers uncaptured calls. [Agent Observability trace sampling](https://docs.datadoghq.com/llm_observability/instrument/sdk/#trace-sampling).
 
-Một số liệu metrics đầy đủ không đồng nghĩa mọi raw trace được giữ. Ngược lại, nhìn thấy một nhóm traces không đủ để lấy span count làm tổng calls của toàn ứng dụng. Ghi policy và coverage thực tế khi tạo báo cáo.
+Complete metrics do not mean every raw trace is retained. Conversely, seeing a batch of traces does not justify taking span counts as total system call volume. State actual policies and coverage when reporting.
 
-Custom tags có trên spans không tự là dimensions của mọi metric. Khi muốn breakdown theo prompt/agent/customer tier, kiểm tra metric schema và cơ chế tag được hỗ trợ, đồng thời kiểm soát cardinality. [Agent Observability metrics](https://docs.datadoghq.com/llm_observability/investigate/metrics/).
+Custom tags on spans do not automatically become dimensions on every metric. When breaking down by prompt/agent/customer tier, check metric schemas and supported tag rules while controlling cardinality. [Agent Observability metrics](https://docs.datadoghq.com/llm_observability/investigate/metrics/).
 
-### I/O policy là điều kiện triển khai
+### I/O Policy Is a Deployment Prerequisite
 
-Automatic integrations có thể thu prompts, completions và metadata. Trước production, xác định payload nào được phép ghi, dữ liệu nào phải che hoặc chỉ giữ định danh. Kiểm tra cả errors, tool results và retrieved documents, không chỉ model output.
+Automatic integrations can capture prompts, completions, and metadata. Before production, decide which payloads may be recorded, what must be redacted, or whether only identifiers should remain. Check errors, tool results, and retrieved documents—not just model output.
 
-Span processors có thể sửa/lọc dữ liệu trước khi gửi theo SDK. Tính năng redaction và dữ liệu được phép xem cần được kiểm chứng trên chính app, gồm cả auto/manual paths. [Data governance](https://docs.datadoghq.com/llm_observability/data_governance/).
+Span processors can edit/filter data before sending per SDK support. Redaction and permitted visibility must be tested on the actual app, covering both auto and manual paths. [Data governance](https://docs.datadoghq.com/llm_observability/data_governance/).
 
-Đừng coi một tag `sensitive=false` hoặc việc không ghi API key trong code là đã bảo vệ mọi payload. Giới hạn dữ liệu nên được thiết kế theo operation và được thử bằng sentinel lab không chứa secret thật.
+Do not treat a tag `sensitive=false` or omitting API keys from source code as protecting all payloads. Design data limits per operation and test with lab sentinels containing no real secrets.
 
-## 11. Đọc các tình huống tương thích
+## 11. Reading Compatibility Scenarios
 
-Các tình huống sau là giả định để thực hành đối chiếu requirements, không phải kết quả chạy thực tế.
+The scenarios below are hypothetical exercises for checking requirements, not executed test results.
 
-| Ứng dụng giả định | Yêu cầu | Nhận định ban đầu |
+| Hypothetical application | Requirement | Initial assessment |
 |---|---|---|
-| Python 3.7 với tracer cũ đang có vài LLM spans | Muốn Agent attribution mới | Không thể kết luận chỉ nâng một feature flag; cần kiểm tra runtime–branch–feature cùng lúc |
-| Node ESM, LangChain, tracer 5.32 | Muốn dùng auto instrumentation như ví dụ CJS | Mốc CJS không đủ cho ESM; đối chiếu ESM setup và nhánh/version phù hợp |
-| Go dùng manual SDK | Muốn providers tự tạo spans như Python | Go SDK hiện manual only; chọn instrumentation phù hợp, không mong cùng behavior tự động |
-| Java có SDK 1.51 | Muốn Agent attribution | Minimum cho SDK cơ bản không đủ cho capability yêu cầu từ 1.66 |
+| Python 3.7 with older tracer emitting some LLM spans | Wants new Agent attribution | Cannot conclude by flipping a feature flag; check runtime–branch–feature together |
+| Node ESM, LangChain, tracer 5.32 | Wants auto-instrumentation like CJS examples | CJS milestone does not satisfy ESM; check ESM setup and matching branch/version |
+| Go using manual SDK | Expects providers to auto-emit spans like Python | Go SDK is currently manual only; choose matching instrumentation rather than expecting auto behavior |
+| Java with SDK 1.51 | Wants Agent attribution | Base SDK minimum does not satisfy capability requiring 1.66+ |
 
-Bước tiếp theo không phải chép một số version từ bảng rồi nâng ngay production. Cần xem runtime/framework dependencies, test startup/instrumentation trong lab và giữ phương án rollback cấu hình theo quy trình ứng dụng.
+The next step is never copying a version number from a table and upgrading production immediately. Review runtime/framework dependencies, test startup/instrumentation in the lab, and keep config rollback plans per app workflow.
 
-### Tách “không hỗ trợ” với “chưa kiểm chứng”
+### Separate "Unsupported" From "Unverified"
 
-- Không có language tab hoặc capability trong SDK: cần xác định giới hạn thực của SDK.
-- Có hỗ trợ nhưng app dùng method khác: có thể cần manual instrumentation.
-- Có hỗ trợ và code đúng nhưng không gửi được: kiểm tra transport/site/auth/network.
-- Dữ liệu đã gửi nhưng team không thấy: kiểm tra account, identity, quyền và filters.
-- Trace có nhưng thiếu trường: kiểm tra payload/response, version và coverage của integration.
+- Language tab or capability absent in SDK docs: confirm real SDK limitation.
+- Supported, yet app calls a different method: manual instrumentation may be needed.
+- Supported and code correct, yet nothing arrives: inspect transport/site/auth/network.
+- Data arrived, yet team cannot see it: inspect account, identity, permissions, and filters.
+- Traces appear, yet fields are missing: inspect payload/response, versions, and integration coverage.
 
-Một triệu chứng giống nhau có thể xuất hiện ở nhiều lớp. Ghi điều đã biết và bước kiểm chứng tiếp theo để tránh nâng SDK hoặc thay site theo thử–sai.
+Identical symptoms can arise at multiple layers. Record what is known and the next verification step to avoid trial-and-error SDK bumps or site swaps.
 
-## 12. Quy trình kiểm chứng trên một ứng dụng lab
+## 12. Verification Workflow on a Lab Application
 
-Dùng dữ liệu giả, account lab và một model/tool adapter có phạm vi rõ. Những bước dưới đây là kế hoạch áp dụng cho môi trường được bố trí; không ngầm xác nhận đã thay đổi hay chạy app nào.
+Use synthetic data, a lab account, and a scoped model/tool adapter. These steps form an implementation plan for a prepared environment; they do not claim any app was modified or executed.
 
-### A. Lập ma trận điều kiện
+### A. Build a Requirements Matrix
 
-Chọn một app và ghi runtime, SDK/tracer, framework/provider versions, startup mode, site/account, transport và capabilities bắt buộc. Đối chiếu từng capability với nguồn chính thức và ghi những điều chưa biết.
+Pick an application and record runtime, SDK/tracer, framework/provider versions, startup mode, site/account, transport, and required capabilities. Cross-check each capability against official sources and list unknowns.
 
-Mẫu record có thể là:
+A sample record might look like:
 
 ```text
 Application: assistant-lab
-Runtime/OS/architecture: <giá trị thực>
-Tracer/SDK: <package và version resolve>
-Framework/provider/methods: <đường gọi thực tế>
-Startup: <CJS/ESM/import/java-agent hoặc cách khác>
-Datadog site/account: <đích đã xác định>
-Transport/credentials owner: <đường gửi và owner>
+Runtime/OS/architecture: <actual value>
+Tracer/SDK: <package and resolved version>
+Framework/provider/methods: <actual call paths>
+Startup: <CJS/ESM/import/java-agent or other method>
+Datadog site/account: <selected destination>
+Transport/credentials owner: <export path and owner>
 Capabilities: <supported / manual needed / not verified / unsupported>
-Payload policy: <phạm vi được phép thu>
+Payload policy: <permitted capture scope>
 ```
 
-Đây là mẫu hồ sơ, không phải config được Datadog đọc. Không chép secret values vào record.
+This is a record template, not a config file parsed by Datadog. Never paste secret values into the record.
 
-### B. Kiểm tra đường gửi tối thiểu
+### B. Verify Minimal Export Path
 
-Tạo một operation manual lab hoặc dùng đường auto đã hỗ trợ để sinh một trace có identity rõ. Nếu app chưa có provider client phù hợp, mock giúp kiểm tra transport/shape nhưng không chứng minh coverage provider thật.
+Create a manual lab operation or use a supported auto path to emit one trace with clear identity. If the app lacks a live provider client, mocks verify transport/shape without proving real provider coverage.
 
-Tìm dữ liệu trong đúng site/account/application/time range. Kiểm tra root/span kind, environment/service/version, outcome và payload theo policy. Lưu result/trace evidence, không chỉ console báo “initialized”.
+Locate data in the right site/account/application/time range. Check root/span kind, environment/service/version, outcome, and payload per policy. Save trace/result evidence rather than trusting console "initialized" messages.
 
-Nếu chưa thấy dữ liệu, đi theo thứ tự: SDK enable/init, operation thực được instrument, export errors/network, site/account, sampling/retention và quyền/filter. Không đổi tất cả cùng lúc.
+If data is missing, inspect in order: SDK enable/init, actual instrumented operation, export errors/network, site/account, sampling/retention, and permissions/filters. Never change everything at once.
 
-### C. Kiểm chứng đường gọi thực của ứng dụng
+### C. Verify Real Application Call Paths
 
-Với từng method quan trọng, thực hiện một lượt có kiểm soát và ghi:
+For each key method, execute a controlled turn and record:
 
 ```text
-Có span tương ứng không?
-Tên/kind và parent relationship đúng không?
-Input/output được ghi trong phạm vi cho phép không?
-Model/provider và usage đúng nguồn không?
-Error/cancel/stream completion được phản ánh ra sao?
-Có duplicate semantic inference không?
+Does a matching span exist?
+Are name/kind and parent relationships accurate?
+Are inputs/outputs captured within permitted scope?
+Are model/provider and usage accurately sourced?
+How are errors/cancels/stream completions reflected?
+Is there duplicate semantic inference?
 ```
 
-Mỗi kết luận gắn với method/version và test case. Một sync call pass không đủ đánh dấu async/streaming path đã được kiểm chứng.
+Tie each finding to method/version and test case. Passing a sync call does not mark async/streaming paths verified.
 
-### D. Thử một capability nâng cao
+### D. Test One Advanced Capability
 
-Chọn prompt tracking hoặc agent attribution nếu app/SDK/site hỗ trợ. Xác nhận các field/relationships thực sự xuất hiện trên spans đúng, thay vì chỉ xem environment variable đã được đặt.
+Choose prompt tracking or agent attribution if supported by app/SDK/site. Confirm actual fields/relationships appear on the right spans rather than merely checking an environment variable is set.
 
-Nếu chưa đạt requirements, ghi capability đó là giới hạn hiện tại và chọn phương án manual hoặc nâng cấp có kế hoạch. Không tạo dữ liệu metadata giả để mô phỏng một capability chưa có.
+If requirements are not met, record the capability as a current limit and choose manual handling or a planned upgrade. Never synthesize fake metadata to simulate an unavailable capability.
 
-### E. Kiểm tra ranh giới ứng dụng và quyền
+### E. Test Application Boundaries and Permissions
 
-Nếu có nhiều `ml_app`, dùng hai lượt lab với identity riêng và xem dữ liệu có bị gắn nhầm không, đặc biệt khi chạy đồng thời hoặc qua background workers. Kiểm tra người dùng/team mục tiêu có quyền cần thiết.
+If running multiple `ml_app` identities, run two lab turns with distinct identities and verify data never crosses, especially concurrently or across background workers. Verify target users/teams hold required permissions.
 
-Tạo sentinel giả để kiểm tra policy I/O, bao gồm error path và spans tự động. Nếu raw payload xuất hiện ngoài phạm vi dự kiến, điều chỉnh trước khi mở rộng traffic.
+Use synthetic sentinels to verify I/O policy across error paths and automatic spans. If raw payloads appear outside expected bounds, fix before widening traffic.
 
-### F. Hoàn tất hồ sơ bằng chứng
+### F. Complete the Evidence Record
 
 ```text
-Capability đã kiểm chứng:
-Trace/span hoặc result tham chiếu:
-Runtime/SDK/framework/site của lần thử:
-Cách init và transport thực dùng:
-Model/tool/retrieval methods đã thử:
-Quyền người xem đã xác nhận:
-Fields/metrics có và phần dữ liệu thiếu:
-Payload policy và kết quả sentinel:
-Capabilities chưa hỗ trợ hoặc chưa thử:
-Owner và bước xử lý tiếp:
+Verified capabilities:
+Reference trace/span or result:
+Runtime/SDK/framework/site of trial:
+Actual init method and transport used:
+Model/tool/retrieval methods tested:
+Confirmed viewer permissions:
+Present fields/metrics and missing data:
+Payload policy and sentinel results:
+Unsupported or untested capabilities:
+Owner and next action items:
 ```
 
-## 13. Duy trì compatibility sau thay đổi
+## 13. Maintain Compatibility Across Changes
 
-Xem lại ma trận khi nâng SDK/runtime, đổi provider API, thêm framework, chuyển CJS sang ESM, thay bundler/serverless platform hoặc đổi transport/site. Cũng xem lại khi mở rộng một capability như prompt tracking, sampling hay multimodal I/O.
+Revisit the matrix when upgrading SDKs/runtimes, switching provider APIs, adding frameworks, migrating CJS to ESM, changing bundlers/serverless platforms, or changing transport/site. Also review when expanding capabilities like prompt tracking, sampling, or multimodal I/O.
 
-Giữ baseline lab và ghi version trước/sau để biết thay đổi nào làm mất spans hoặc thay đổi shape/usage. Chỉ mở rộng production sau khi các đường quan trọng của app có bằng chứng phù hợp; các điểm chưa kiểm chứng vẫn phải được ghi rõ.
+Maintain a lab baseline and log before/after versions so you know which change dropped spans or altered shapes/usage. Expand to production only after critical app paths have solid evidence; unverified items must stay documented.
 
-Bài thực hành đạt mục tiêu khi người học xác định được tổ hợp runtime–SDK–integration–site hợp lệ cho ứng dụng, biết giới hạn của từng capability và có bằng chứng cho phạm vi đã triển khai. Cách làm này giúp dữ liệu AI observability nối được với APM, logs và metrics mà không đặt kỳ vọng vượt quá coverage thực tế.
+This exercise succeeds when you can determine a valid runtime–SDK–integration–site combination for an application, know each capability's limits, and hold evidence for the deployed scope. This connects AI observability data cleanly with APM, logs, and metrics without setting expectations beyond actual coverage.

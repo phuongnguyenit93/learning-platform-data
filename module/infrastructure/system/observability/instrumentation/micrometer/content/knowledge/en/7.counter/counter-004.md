@@ -1,14 +1,14 @@
-# Giá trị tích lũy, thời gian sống tiến trình và tốc độ phát sinh sự kiện
+# Cumulative Values, Process Lifetime, and Event Occurrence Rates
 
-Counter trong Micrometer dùng để đếm số lần một sự kiện xảy ra. Giá trị của Counter tăng theo thời gian và không giảm trong vòng đời của meter. Ví dụ, ứng dụng có thể đếm số đơn hàng được tạo, số lần xác thực thất bại hoặc số thông điệp đã xử lý.
+A Counter in Micrometer is used to count how many times an event occurs. A Counter's value increases over time and does not decrease during the meter's lifecycle. For example, an application can count created orders, failed authentications, or processed messages.
 
-Giá trị Counter trong tiến trình là tổng số lần đã ghi nhận kể từ khi meter được tạo hoặc registry bắt đầu hoạt động. Khi tiến trình khởi động lại, bộ đếm trong bộ nhớ thường bắt đầu lại từ đầu. Vì vậy, giá trị tích lũy tại một thời điểm và tốc độ phát sinh sự kiện là hai cách nhìn khác nhau: count cho biết tổng số sự kiện mà tiến trình đã ghi nhận, còn rate cho biết sự kiện đang xảy ra nhanh đến mức nào trong một khoảng thời gian.
+A Counter's value inside a process is the total number of recordings since the meter was created or the registry started operating. When the process restarts, the in-memory counter usually starts over from the beginning. Therefore, the cumulative value at a point in time and the event occurrence rate are two different perspectives: count tells you the total number of events the process has recorded, whereas rate tells you how fast events are occurring over a time interval.
 
-Hiểu đúng hai khái niệm này giúp xây dựng dashboard và cảnh báo có ý nghĩa, đặc biệt khi ứng dụng chạy nhiều instance hoặc thường xuyên được triển khai lại.
+Understanding these two concepts properly helps build meaningful dashboards and alerts, especially when an application runs multiple instances or is frequently redeployed.
 
-## 1. Counter biểu diễn điều gì?
+## 1. What Does a Counter Represent?
 
-Counter là một meter đơn điệu: giá trị chỉ tăng khi ứng dụng ghi nhận sự kiện. Với API Micrometer, có thể tăng một đơn vị hoặc tăng theo một lượng dương:
+A Counter is a monotonic meter: its value only increases when the application records events. With the Micrometer API, you can increment by one unit or by a positive amount:
 
 ~~~java
 Counter ordersCreated = meterRegistry.counter("orders.created");
@@ -17,42 +17,42 @@ ordersCreated.increment();
 ordersCreated.increment(3.0);
 ~~~
 
-Sau hai lệnh trên, Counter đã tăng tổng cộng bốn đơn vị. Giá trị không đại diện cho trạng thái hiện tại của hệ thống; nó biểu diễn tổng số sự kiện đã ghi nhận trong vòng đời của meter.
+After these two calls, the Counter has increased by a total of four units. The value does not represent the current state of the system; it represents the total number of events recorded over the meter's lifecycle.
 
-Các ví dụ phù hợp với Counter:
+Examples well suited for a Counter:
 
-- Số đơn hàng đã được chấp nhận.
-- Số lần gửi thông điệp thành công.
-- Số lần xác thực bị từ chối.
-- Số lần một cache miss xảy ra.
-- Số lần một tác vụ nền hoàn tất.
+- Number of accepted orders.
+- Number of successfully sent messages.
+- Number of rejected authentications.
+- Number of cache misses.
+- Number of completed background jobs.
 
-Sự kiện cần có định nghĩa rõ ràng. Ví dụ, `orders.created` có thể chỉ tăng khi đơn hàng đã được tạo thành công và được ghi nhận ở điểm nghiệp vụ đã chọn. Nếu tăng Counter trước khi thao tác lưu dữ liệu thành công, số đo có thể bao gồm cả các lần thất bại.
+The event needs a clear definition. For example, `orders.created` might only increment when an order has been successfully created and recorded at the chosen business point. If the Counter increments before the data save operation succeeds, the measurement may include failures.
 
-Counter không phù hợp để biểu diễn:
+A Counter is not suitable for representing:
 
-- Số kết nối hiện đang mở.
-- Số tác vụ đang chờ trong hàng đợi.
-- Số người dùng đang trực tuyến tại thời điểm hiện tại.
-- Dung lượng bộ nhớ hiện đang sử dụng.
-- Số phần tử đang tồn tại trong cache.
+- Number of currently open connections.
+- Number of jobs waiting in a queue.
+- Number of users currently online at this moment.
+- Amount of memory currently in use.
+- Number of items currently present in a cache.
 
-Đây là các trạng thái có thể tăng hoặc giảm. Hãy dùng Gauge để quan sát giá trị hiện tại. Nếu cần đếm số lần trạng thái chuyển đổi, chẳng hạn số lần kết nối được mở, đó lại là một sự kiện phù hợp với Counter.
+These are states that can rise or fall. Use a Gauge to observe current values. If you need to count state transitions—such as the number of times a connection was opened—that is again an event suited for a Counter.
 
-## 2. Giá trị tích lũy trong vòng đời tiến trình
+## 2. Cumulative Values Within a Process Lifecycle
 
-Counter thường tích lũy từ khi meter được đăng ký trong tiến trình. Ví dụ, một instance của dịch vụ xử lý đơn hàng có thể ghi nhận:
+A Counter typically accumulates from the moment the meter is registered in the process. For example, one instance of an order processing service might record:
 
-| Thời điểm | Sự kiện mới | Giá trị Counter |
+| Point in time | New events | Counter value |
 |---|---:|---:|
-| Khi tiến trình bắt đầu | 0 | 0 |
-| Sau đơn hàng thứ nhất | 1 | 1 |
-| Sau ba đơn hàng tiếp theo | 3 | 4 |
-| Sau hai đơn hàng tiếp theo | 2 | 6 |
+| When process starts | 0 | 0 |
+| After the first order | 1 | 1 |
+| After the next three orders | 3 | 4 |
+| After the next two orders | 2 | 6 |
 
-Giá trị sáu có nghĩa instance đã ghi nhận sáu sự kiện kể từ khi bộ đếm bắt đầu. Nó không có nghĩa hệ thống chỉ có sáu đơn hàng trong cơ sở dữ liệu.
+A value of six means the instance has recorded six events since the counter started. It does not mean the system only has six orders in the database.
 
-Ví dụ một thành phần đo lường:
+Example of a measurement component:
 
 ~~~java
 @Component
@@ -71,7 +71,7 @@ final class OrderMetrics {
 }
 ~~~
 
-Service nghiệp vụ gọi `recordCreated()` tại đúng điểm mà sự kiện được xem là đã xảy ra:
+The business service calls `recordCreated()` at the exact point where the event is considered to have occurred:
 
 ~~~java
 @Service
@@ -92,53 +92,53 @@ final class OrderService {
 }
 ~~~
 
-Trong ví dụ này, Counter tăng sau khi thao tác lưu trả về thành công. Vị trí ghi nhận cần phản ánh đúng định nghĩa nghiệp vụ của sự kiện. Nếu nghiệp vụ coi một đơn hàng được tạo khi transaction commit, cần cân nhắc ghi nhận sau commit hoặc qua cơ chế sự kiện phù hợp để tránh đếm cả transaction rollback.
+In this example, the Counter increments after the save operation returns successfully. The recording location must reflect the business definition of the event. If the business considers an order created when the transaction commits, consider recording after commit or via an appropriate event mechanism to avoid counting rolled-back transactions.
 
-### Counter được reset khi tiến trình khởi động lại
+### Counters Reset When a Process Restarts
 
-Counter của Micrometer thường được lưu trong bộ nhớ của tiến trình. Khi JVM dừng và một tiến trình mới khởi động, registry mới tạo meter mới; giá trị tích lũy trong bộ nhớ của tiến trình trước không tự được khôi phục.
+Micrometer Counters are typically stored in process memory. When the JVM stops and a new process starts, the new registry creates new meters; the in-memory cumulative value from the previous process is not automatically restored.
 
-Ví dụ một instance có thể trải qua các giai đoạn:
+For example, an instance may go through these phases:
 
 ~~~text
-Tiến trình A: 0 -> 10 -> 25 -> dừng
-Tiến trình B: 0 -> 4 -> 9 -> tiếp tục chạy
+Process A: 0 -> 10 -> 25 -> stopped
+Process B: 0 -> 4 -> 9 -> continues running
 ~~~
 
-Giá trị chuyển từ 25 xuống 0 là hệ quả của việc tiến trình mới bắt đầu một vòng đời mới. Đây không phải sự kiện nghiệp vụ làm giảm số đơn hàng đã tạo.
+The drop from 25 to 0 is a consequence of the new process starting a new lifecycle. It is not a business event reducing the number of created orders.
 
-Điều này có ý nghĩa khi đọc biểu đồ. Nếu nhìn vào một chuỗi Counter thô, sau lần khởi động lại có thể thấy giá trị giảm. Backend như Prometheus nhận biết các lần reset Counter để các hàm như `rate()` và `increase()` tính toán phù hợp qua điểm reset.
+This matters when reading charts. Looking at a raw Counter series, you may see the value drop after a restart. Backends such as Prometheus detect Counter resets so functions like `rate()` and `increase()` calculate properly across reset points.
 
-Counter trong ứng dụng là telemetry của tiến trình, không phải sổ cái bền vững. Nếu ứng dụng dừng đột ngột trước lần scrape tiếp theo, một phần số tăng trong bộ nhớ có thể chưa được backend quan sát. Không dùng Counter làm nguồn dữ liệu duy nhất cho hóa đơn, thanh toán, kiểm toán hoặc đối soát nghiệp vụ. Những dữ liệu đó cần được lưu bằng cơ chế bền vững của hệ thống nghiệp vụ.
+An in-application Counter is process telemetry, not a durable ledger. If the application stops abruptly before the next scrape, some in-memory increments may not yet have been observed by the backend. Do not use a Counter as the sole data source for invoicing, payments, auditing, or business reconciliation. That data must be persisted using the business system's durable storage mechanisms.
 
-## 3. Phân biệt count và rate
+## 3. Distinguishing Count and Rate
 
-Count và rate trả lời hai câu hỏi khác nhau:
+Count and rate answer two different questions:
 
-- **Count:** đã ghi nhận bao nhiêu sự kiện trong một khoảng hoặc trong vòng đời meter?
-- **Rate:** sự kiện đang phát sinh với tốc độ bao nhiêu trong một đơn vị thời gian?
+- **Count:** how many events have been recorded over an interval or over the meter's lifecycle?
+- **Rate:** at what speed are events occurring per unit of time?
 
-Giả sử một instance ghi nhận 600 sự kiện trong 10 phút. Tổng count là 600; tốc độ trung bình trong khoảng đó là:
+Suppose an instance records 600 events in 10 minutes. The total count is 600; the average rate over that interval is:
 
 \[
 \text{rate} = \frac{600\ \text{events}}{600\ \text{seconds}} = 1\ \text{event/second}
 \]
 
-Nếu 600 sự kiện xảy ra dồn trong một phút đầu rồi không có sự kiện nào trong chín phút còn lại, count vẫn là 600 nhưng tốc độ thay đổi đáng kể theo từng cửa sổ thời gian. Vì vậy, biểu đồ rate hữu ích để theo dõi lưu lượng và phát hiện đột biến.
+If 600 events occurred in a burst during the first minute and zero events occurred during the remaining nine minutes, the count is still 600, but the rate changes significantly across time windows. Therefore, rate charts are useful for tracking traffic and detecting spikes.
 
-| Đại lượng | Ý nghĩa | Câu hỏi vận hành |
+| Quantity | Meaning | Operational question |
 |---|---|---|
-| Counter count | Tổng sự kiện đã ghi nhận | Instance này đã xử lý bao nhiêu sự kiện kể từ khi bắt đầu? |
-| Increase trong một khoảng | Số sự kiện ước tính trong cửa sổ | Trong 15 phút qua đã có bao nhiêu sự kiện? |
-| Rate | Số sự kiện trung bình trên một đơn vị thời gian | Mỗi giây hệ thống đang xử lý bao nhiêu sự kiện? |
+| Counter count | Total recorded events | How many events has this instance processed since starting? |
+| Increase over an interval | Estimated number of events in the window | How many events occurred in the last 15 minutes? |
+| Rate | Average number of events per unit of time | How many events per second is the system processing? |
 
-Không lấy giá trị Counter hiện tại chia cho thời gian chạy rồi coi đó là tốc độ hiện tại. Phép chia đó chỉ tạo ra tốc độ trung bình từ lúc meter bắt đầu, có thể che khuất thay đổi gần đây. Hãy dùng rate trên một cửa sổ thời gian phù hợp với mục tiêu quan sát.
+Do not divide the current Counter value by uptime and treat that as the current rate. That division only yields the average rate since the meter started, which can mask recent changes. Use rate over a time window aligned with your observability goal.
 
-## 4. Ghi nhận Counter đúng thời điểm và đúng một lần
+## 4. Recording Counters at the Right Time and Exactly Once
 
-Counter nên tăng khi sự kiện đã đạt đến trạng thái mà định nghĩa đo lường yêu cầu. Đặt lệnh tăng ở sai vị trí sẽ khiến số liệu không phản ánh hành vi thực tế.
+A Counter should increment when the event reaches the state required by the measurement definition. Placing the increment in the wrong location will cause metrics to fail to reflect actual behavior.
 
-Ví dụ:
+Example:
 
 ~~~java
 PaymentResult result = paymentGateway.charge(command);
@@ -150,7 +150,7 @@ if (result.isApproved()) {
 }
 ~~~
 
-Trong ví dụ này, hai Counter phân biệt kết quả nghiệp vụ. Nếu muốn dùng chung một meter, có thể thêm tag `outcome` với tập giá trị hữu hạn:
+In this example, two Counters distinguish business outcomes. If you want to share one meter, you can add an `outcome` tag with a bounded set of values:
 
 ~~~java
 Counter approved = Counter.builder("payments.processed")
@@ -162,27 +162,27 @@ Counter declined = Counter.builder("payments.processed")
         .register(registry);
 ~~~
 
-Hai cách trên đều có thể dùng. Dùng một tên kèm tag thường thuận tiện cho truy vấn tổng hợp theo kết quả; tên riêng có thể dễ đọc trong những hệ thống có quy ước metric tách biệt. Hãy chọn một cách thống nhất cho cùng một nhóm chỉ số.
+Both approaches can be used. Using one name with a tag is often convenient for aggregate queries by outcome; separate names can be easier to read in systems with separate metric conventions. Choose one consistent approach for the same group of metrics.
 
-### Tránh đếm hai lần do retry
+### Avoiding Double Counting Due to Retries
 
-Một request có thể được thử lại nhiều lần. Cần xác định muốn đếm số lần thử hay số nghiệp vụ cuối cùng thành công.
+A request may be retried multiple times. Decide whether you want to count attempts or final successful business outcomes.
 
-- Nếu muốn đếm mọi lần gọi gateway, tăng Counter tại mỗi lần gọi.
-- Nếu muốn đếm số giao dịch được chấp nhận, chỉ tăng sau khi có kết quả chấp nhận theo định nghĩa nghiệp vụ.
-- Nếu retry có thể tạo nhiều lần xử lý cùng một sự kiện, dùng idempotency hoặc cơ chế sự kiện nghiệp vụ để bảo đảm vị trí ghi nhận đúng.
+- If you want to count every gateway call, increment the Counter on each call.
+- If you want to count approved transactions, only increment after receiving an approved result per the business definition.
+- If retries can cause multiple processings of the same event, use idempotency or business event mechanisms to ensure the recording location is accurate.
 
-Không tăng Counter ở cả tầng controller, service và repository cho cùng một sự kiện rồi cộng các meter đó như thể chúng là ba loại sự kiện riêng. Mỗi phép đo phải có một ranh giới rõ ràng.
+Do not increment Counters in the controller, service, and repository layers for the same event and then add those meters together as if they were three distinct event types. Every measurement must have a clear boundary.
 
-### Counter và xử lý đồng thời
+### Counters and Concurrent Processing
 
-Micrometer thiết kế meter để có thể được cập nhật từ các luồng xử lý đồng thời. Ứng dụng có thể gọi `increment()` từ nhiều thread mà không cần tự bảo vệ bằng một biến số nguyên dùng chung. Tuy nhiên, vẫn phải đặt lệnh tăng ở đúng điểm nghiệp vụ và tránh ghi trùng do logic retry hoặc gọi lặp.
+Micrometer designs meters to be updated from concurrent threads. Applications can call `increment()` from multiple threads without manually guarding a shared integer variable. However, you must still place the increment at the right business point and avoid duplicate recording caused by retry logic or repeated calls.
 
-## 5. Dùng Counter cùng Timer như thế nào?
+## 5. How to Use Counter Alongside Timer
 
-Timer cũng có count: số lần một thao tác được ghi nhận. Timer còn lưu tổng thời lượng và có thể cung cấp phân bố hoặc histogram tùy cấu hình.
+A Timer also has a count: the number of times an operation was recorded. A Timer also stores total duration and can provide distributions or histograms depending on configuration.
 
-Nếu câu hỏi là “có bao nhiêu lần gọi thanh toán và mất bao lâu?”, Timer thường đã đủ:
+If the question is "how many payment calls were made and how long did they take?", a Timer is usually sufficient:
 
 ~~~java
 Timer authorization = Timer.builder("payment.authorization")
@@ -191,66 +191,66 @@ Timer authorization = Timer.builder("payment.authorization")
 authorization.record(() -> paymentGateway.authorize(command));
 ~~~
 
-Không cần tạo thêm Counter chỉ để đếm đúng số lần `payment.authorization` được ghi nhận. Counter riêng có thể cần thiết khi nó biểu diễn một sự kiện khác, chẳng hạn số giao dịch được phê duyệt, số lần từ chối do chính sách hoặc số lần retry.
+There is no need to create an additional Counter just to count the exact same number of `payment.authorization` recordings. A separate Counter is useful when it represents a different event, such as the number of approved transactions, policy rejections, or retries.
 
-| Nhu cầu | Meter phù hợp |
+| Need | Suitable meter |
 |---|---|
-| Đếm số đơn hàng được tạo | Counter |
-| Đếm số lần gọi dịch vụ và đo thời gian gọi | Timer |
-| Đếm số lần thanh toán được chấp nhận, độc lập với số lần gọi gateway | Counter |
-| Đo số công việc hiện đang chờ | Gauge |
+| Count the number of created orders | Counter |
+| Count service calls and measure call duration | Timer |
+| Count approved payments, independent of gateway call count | Counter |
+| Measure the number of jobs currently waiting | Gauge |
 
-Hãy tránh ghi hai meter cho cùng một ý nghĩa. Việc đo trùng làm dashboard khó diễn giải và có thể khiến người vận hành cộng nhầm số liệu.
+Avoid recording two meters with the same meaning. Duplicate measurement makes dashboards harder to interpret and can lead operators to double-count metrics by mistake.
 
-## 6. Chuyển Counter thành tốc độ bằng Prometheus
+## 6. Converting Counters to Rates with Prometheus
 
-Với Prometheus, registry thường xuất Counter dưới dạng một chuỗi thời gian tích lũy, thường có hậu tố `_total`. Ví dụ, Counter logic `orders.created` có thể được xuất thành `orders_created_total`. Tên cuối cùng phụ thuộc naming convention và phiên bản registry.
+With Prometheus, the registry typically exports a Counter as a cumulative time series, usually with a `_total` suffix. For example, the logical Counter `orders.created` may be exported as `orders_created_total`. The final name depends on the naming convention and registry version.
 
-Prometheus scrape giá trị Counter theo chu kỳ. Mỗi sample là giá trị tích lũy mà instance báo cáo tại thời điểm scrape. PromQL cung cấp các hàm để tính toán trên chuỗi sample đó.
+Prometheus scrapes Counter values periodically. Each sample is the cumulative value reported by the instance at scrape time. PromQL provides functions to compute over that series of samples.
 
-### rate(): tốc độ trung bình mỗi giây
+### rate(): Average Rate Per Second
 
 ~~~promql
 rate(orders_created_total[5m])
 ~~~
 
-`rate()` ước tính số sự kiện trung bình mỗi giây trong cửa sổ năm phút, có xử lý các lần Counter reset. Cửa sổ cần đủ dài để chứa nhiều sample scrape. Nếu cửa sổ quá ngắn so với scrape interval, kết quả có thể không ổn định hoặc không có đủ dữ liệu.
+`rate()` estimates the average events per second over a five-minute window while handling Counter resets. The window must be long enough to contain multiple scrape samples. If the window is too short relative to the scrape interval, the result may be unstable or lack sufficient data.
 
-Để tổng hợp tốc độ của tất cả instance:
+To aggregate the rate across all instances:
 
 ~~~promql
 sum(rate(orders_created_total[5m]))
 ~~~
 
-Thứ tự này quan trọng: tính rate trên từng chuỗi thời gian trước, sau đó mới cộng các rate. Mỗi instance có thể khởi động lại ở thời điểm khác nhau; `rate()` cần nhìn thấy reset trên từng chuỗi để tính đúng.
+This order matters: compute the rate on each time series first, then sum the rates. Each instance may restart at different times; `rate()` needs to see the reset on each individual series to calculate accurately.
 
-### increase(): số sự kiện trong cửa sổ
+### increase(): Event Count in a Window
 
 ~~~promql
 increase(orders_created_total[1h])
 ~~~
 
-`increase()` ước tính số sự kiện phát sinh trong một giờ. Do Prometheus chỉ lấy mẫu theo chu kỳ, kết quả có thể là số thập phân vì hàm ngoại suy về hai đầu cửa sổ. Đây là số liệu quan sát ước tính, không phải bản ghi giao dịch chính xác.
+`increase()` estimates the number of events occurring over one hour. Because Prometheus only samples periodically, the result can be a decimal number as the function extrapolates to the edges of the window. This is an estimated observability metric, not an exact transactional record.
 
-Tổng số sự kiện ước tính của tất cả instance:
+Estimated total events across all instances:
 
 ~~~promql
 sum(increase(orders_created_total[1h]))
 ~~~
 
-### Tốc độ theo tag
+### Rate by Tag
 
-Nếu Counter có tag `outcome`, Prometheus có thể xuất label tương ứng:
+If the Counter has an `outcome` tag, Prometheus can export the corresponding label:
 
 ~~~promql
 sum by (outcome) (rate(payments_processed_total[5m]))
 ~~~
 
-Truy vấn này cho biết tốc độ xử lý theo từng kết quả. Tên metric và label cụ thể phải được kiểm tra tại endpoint scrape vì registry có thể chuẩn hóa chúng.
+This query shows the processing rate per outcome. Specific metric and label names must be verified at the scrape endpoint because the registry may normalize them.
 
-### Tỷ lệ thất bại
+### Failure Ratio
 
-Giả sử Counter `payments.processed` có hai giá trị `outcome=approved` và `outcome=declined`, có thể tính tỷ lệ declined:
+Suppose the Counter `payments.processed` has two values, `outcome=approved` and `outcome=declined`; you can calculate the declined ratio:
 
 ~~~promql
 sum(rate(payments_processed_total{outcome="declined"}[5m]))
@@ -258,68 +258,68 @@ sum(rate(payments_processed_total{outcome="declined"}[5m]))
 sum(rate(payments_processed_total[5m]))
 ~~~
 
-Nếu mẫu số bằng không, biểu thức không tạo ra tỷ lệ hữu ích. Dashboard hoặc alert nên xử lý trường hợp không có lưu lượng, chẳng hạn hiển thị no data hoặc dùng biểu thức có điều kiện phù hợp với quy ước của đội vận hành.
+If the denominator is zero, the expression does not produce a useful ratio. Dashboards or alerts should handle the no-traffic case, such as displaying no data or using conditional expressions consistent with operations team conventions.
 
-## 7. Scrape interval và cửa sổ tính rate
+## 7. Scrape Interval and Rate Calculation Windows
 
-Prometheus không quan sát mọi lần gọi `increment()`. Nó chỉ lấy mẫu giá trị Counter khi scrape. Vì thế, backend nhìn thấy các điểm tích lũy cách nhau theo scrape interval, sau đó ước tính tốc độ giữa các điểm.
+Prometheus does not observe every call to `increment()`. It only samples the Counter value during scrapes. Thus, the backend sees cumulative points spaced by the scrape interval, and then estimates the rate between those points.
 
-Ví dụ với scrape interval 15 giây:
+Example with a 15-second scrape interval:
 
-| Thời điểm scrape | Giá trị Counter |
+| Scrape time | Counter value |
 |---|---:|
 | 10:00:00 | 100 |
 | 10:00:15 | 112 |
 | 10:00:30 | 121 |
 | 10:00:45 | 145 |
 
-Các sample cho biết Counter tăng 12, 9 và 24 trong ba khoảng 15 giây. Tốc độ trung bình tương ứng là 0,8; 0,6 và 1,6 sự kiện mỗi giây. Truy vấn rate trên cửa sổ dài hơn sẽ làm mượt dao động ngắn hạn.
+The samples show the Counter increased by 12, 9, and 24 over the three 15-second intervals. The corresponding average rates are 0.8, 0.6, and 1.6 events per second. Querying rate over a longer window smooths out short-term fluctuations.
 
-Lựa chọn cửa sổ phụ thuộc mục tiêu:
+Window selection depends on the goal:
 
-- Cửa sổ ngắn phản ứng nhanh nhưng nhạy với dao động và số sample ít.
-- Cửa sổ dài ổn định hơn nhưng có thể làm chậm việc nhận biết thay đổi đột ngột.
-- Cửa sổ nên tương thích với scrape interval và khoảng thời gian đánh giá dashboard/alert.
+- Short windows react quickly but are sensitive to jitter and low sample counts.
+- Long windows are more stable but can delay recognition of sudden changes.
+- Windows should align with the scrape interval and dashboard/alert evaluation intervals.
 
-Đối với dashboard lưu lượng, cửa sổ năm phút là điểm bắt đầu phổ biến. Với cảnh báo, cần chọn cửa sổ phù hợp thời gian phản ứng và tránh báo động chỉ vì một khoảng scrape bị trễ.
+For traffic dashboards, a five-minute window is a common starting point. For alerting, choose a window suited to reaction time while avoiding false alarms caused by a single delayed scrape.
 
-## 8. Nhiều instance và tổng hợp Counter
+## 8. Multiple Instances and Counter Aggregation
 
-Trong môi trường nhiều replica, mỗi tiến trình có Counter riêng. Ví dụ:
+In a multi-replica environment, each process has its own Counter. For example:
 
-| Instance | Counter hiện tại |
+| Instance | Current Counter |
 |---|---:|
 | `orders-1` | 120 |
 | `orders-2` | 95 |
 | `orders-3` | 210 |
 
-Tổng các giá trị sample hiện tại là 425, nhưng con số đó chỉ cộng các giá trị tích lũy kể từ khi từng instance bắt đầu. Nếu một instance mới vừa được tạo và hai instance khác đã chạy nhiều ngày, tổng này không tương đương với tổng số đơn hàng trong cơ sở dữ liệu hoặc tổng số đơn hàng của toàn bộ lịch sử hệ thống.
+The sum of current sample values is 425, but that number only adds the cumulative values since each instance started. If one new instance was just created and two others have been running for days, this sum does not equal the total orders in the database or the system's entire historical order count.
 
-Để theo dõi throughput toàn hệ thống, hãy tính rate từng chuỗi thời gian rồi cộng:
+To track system-wide throughput, calculate the rate per time series and then sum:
 
 ~~~promql
 sum(rate(orders_created_total[5m]))
 ~~~
 
-Không nên cộng Counter thô trước khi áp dụng `rate()`:
+Do not sum raw Counters before applying `rate()`:
 
 ~~~promql
 rate(sum(orders_created_total)[5m:])
 ~~~
 
-Cách tính trên có thể che mất reset của từng instance vì việc cộng diễn ra trước khi hàm rate phân tích chuỗi. Hãy giữ từng chuỗi riêng đến khi đã tính rate hoặc increase.
+The calculation above can hide individual instance resets because summing happens before the rate function analyzes the series. Keep each series separate until rate or increase has been calculated.
 
-Khi có label `instance`, `pod` hoặc `service`, có thể nhóm theo một chiều để điều tra:
+When `instance`, `pod`, or `service` labels exist, you can group by one dimension to investigate:
 
 ~~~promql
 sum by (instance) (rate(orders_created_total[5m]))
 ~~~
 
-Truy vấn này giúp phát hiện một instance có throughput khác biệt. Tuy nhiên, tránh giữ label có giá trị thay đổi liên tục hoặc tạo ra số lượng chuỗi thời gian quá lớn.
+This query helps spot an instance with abnormal throughput. However, avoid keeping labels whose values change continuously or generate an excessive number of time series.
 
-## 9. Cardinality và tag cho Counter
+## 9. Cardinality and Tags for Counters
 
-Counter thường được phân loại bằng các tag có tập giá trị nhỏ:
+Counters are typically categorized using tags with small value sets:
 
 ~~~java
 Counter processed = Counter.builder("orders.processed")
@@ -328,23 +328,23 @@ Counter processed = Counter.builder("orders.processed")
         .register(registry);
 ~~~
 
-Các giá trị như `outcome=success|failure` hoặc `channel=web|mobile|partner` có thể kiểm soát được nếu danh mục được giới hạn.
+Values like `outcome=success|failure` or `channel=web|mobile|partner` are controllable if the catalog is bounded.
 
-Không gắn các giá trị sau vào tag metrics:
+Do not attach the following values to metric tags:
 
-- Order ID hoặc customer ID.
-- Request ID, trace ID hoặc session ID.
-- Email, số điện thoại hoặc tên người dùng.
-- URL đầy đủ có path hoặc query string động.
-- Nội dung exception hoặc thông báo lỗi tùy ý.
+- Order ID or customer ID.
+- Request ID, trace ID, or session ID.
+- Email, phone number, or username.
+- Full URLs with dynamic paths or query strings.
+- Exception messages or arbitrary error strings.
 
-Nếu một Counter có 3 outcome, 4 channel và 5 region, số chuỗi thời gian tối đa từ ba chiều này có thể lên đến 60 cho mỗi instance. Khi thêm chiều có hàng triệu giá trị, số chuỗi tăng không kiểm soát. Hãy dự tính cardinality từ số lượng giá trị của từng tag trước khi triển khai.
+If a Counter has 3 outcomes, 4 channels, and 5 regions, the maximum number of time series from these three dimensions can reach 60 per instance. Adding a dimension with millions of values causes the series count to grow out of control. Estimate cardinality from each tag's value count before deployment.
 
-Đặt tên meter ổn định và đưa chiều phân loại vào tag. Không tạo tên khác nhau cho từng order hoặc request.
+Keep meter names stable and place classification dimensions into tags. Do not create different names for each order or request.
 
-## 10. Kiểm thử Counter
+## 10. Testing Counters
 
-Có thể dùng `SimpleMeterRegistry` để xác minh Counter tăng đúng:
+You can use `SimpleMeterRegistry` to verify that a Counter increments properly:
 
 ~~~java
 class OrderMetricsTest {
@@ -363,40 +363,40 @@ class OrderMetricsTest {
 }
 ~~~
 
-Ngoài phép kiểm tra giá trị, nên kiểm tra ranh giới sự kiện:
+Beyond value checks, test event boundaries:
 
-1. Khi tạo đơn hàng thành công, Counter tăng đúng một lần.
-2. Khi validation thất bại trước khi tạo đơn, Counter không tăng.
-3. Khi transaction rollback, số đo không được ghi như thể đơn hàng đã được tạo thành công nếu định nghĩa sự kiện là sau commit.
-4. Khi retry, Counter phản ánh đúng điều muốn đo: số lần thử hay số giao dịch thành công.
-5. Tag chỉ dùng tập giá trị đã định nghĩa.
+1. When an order is created successfully, the Counter increments exactly once.
+2. When validation fails before order creation, the Counter does not increment.
+3. When a transaction rolls back, the measurement is not recorded as if the order were created successfully if the event is defined as post-commit.
+4. On retries, the Counter reflects what is meant to be measured: attempts or successful transactions.
+5. Tags only use the defined value set.
 
-Với Prometheus registry, cần có kiểm thử tích hợp để xác minh tên xuất ra, label và định dạng Counter. Unit test bằng SimpleMeterRegistry không chứng minh rằng backend nhận dữ liệu đúng.
+With a Prometheus registry, integration tests are needed to verify exported names, labels, and Counter formatting. Unit tests with SimpleMeterRegistry do not prove that the backend receives the data properly.
 
-## 11. Cảnh báo và dashboard dựa trên Counter
+## 11. Alerts and Dashboards Based on Counters
 
-Counter thô thường hữu ích khi điều tra tổng số tích lũy trong vòng đời instance. Với giám sát vận hành, rate và tỷ lệ thường hữu ích hơn vì chúng phản ánh xu hướng trong một cửa sổ thời gian.
+Raw Counters are often useful when investigating cumulative totals over an instance's lifecycle. For operational monitoring, rates and ratios are usually more useful because they reflect trends within a time window.
 
-Ví dụ, dashboard có thể hiển thị:
+For example, a dashboard can display:
 
-- Số đơn hàng được tạo mỗi giây.
-- Số lần xử lý thất bại mỗi giây.
-- Tỷ lệ lỗi trong tổng số lần xử lý.
-- Số sự kiện ước tính trong 1 giờ.
+- Orders created per second.
+- Processing failures per second.
+- Error ratio out of total processings.
+- Estimated events in 1 hour.
 
-Truy vấn tốc độ xử lý:
+Processing rate query:
 
 ~~~promql
 sum(rate(orders_processed_total[5m]))
 ~~~
 
-Truy vấn tốc độ thất bại:
+Failure rate query:
 
 ~~~promql
 sum(rate(orders_processed_total{outcome="failure"}[5m]))
 ~~~
 
-Truy vấn tỷ lệ lỗi:
+Error ratio query:
 
 ~~~promql
 sum(rate(orders_processed_total{outcome="failure"}[5m]))
@@ -404,44 +404,44 @@ sum(rate(orders_processed_total{outcome="failure"}[5m]))
 sum(rate(orders_processed_total[5m]))
 ~~~
 
-Nếu cần hiển thị phần trăm, nhân kết quả tỷ lệ với 100. Cần xác định rõ mẫu số có bao gồm tất cả kết quả hay chỉ các kết quả được xem là hoàn tất. Nếu mẫu số có cả request đang chạy hoặc bị bỏ qua, tỷ lệ sẽ có ý nghĩa khác.
+If you need to display a percentage, multiply the ratio result by 100. Clearly define whether the denominator includes all outcomes or only completed ones. If the denominator includes in-flight or skipped requests, the ratio will have a different meaning.
 
-Không cảnh báo chỉ dựa trên việc Counter không tăng nếu hệ thống vốn không có lưu lượng vào thời điểm đó. Có thể kết hợp điều kiện về lưu lượng kỳ vọng, health check hoặc lịch hoạt động. Với dịch vụ luôn phải nhận request, một khoảng thời gian không có sự kiện có thể là dấu hiệu cần điều tra, nhưng phải được xác nhận bằng ngữ cảnh vận hành.
+Do not alert solely on a Counter not increasing if the system naturally has no traffic at that time. You can combine conditions on expected traffic, health checks, or operating schedules. For services that should continuously receive requests, a period with zero events may warrant investigation, but it must be validated with operational context.
 
-## 12. Các lỗi thường gặp
+## 12. Common Mistakes
 
-**Dùng Counter để biểu diễn trạng thái hiện tại.** Counter không giảm khi hàng đợi được xử lý hoặc kết nối đóng. Dùng Gauge cho trạng thái hiện tại.
+**Using a Counter to represent current state.** A Counter does not decrease when a queue drains or connections close. Use a Gauge for current state.
 
-**Cho rằng Counter giữ tổng số sự kiện vĩnh viễn.** Giá trị trong tiến trình thường reset khi tiến trình khởi động lại và có thể mất phần chưa được scrape. Dùng kho dữ liệu nghiệp vụ bền vững cho đối soát.
+**Assuming a Counter holds permanent event totals.** In-process values typically reset when the process restarts and unscraped increments may be lost. Use durable business data stores for reconciliation.
 
-**Diễn giải count như rate.** Giá trị tích lũy lớn không có nghĩa tốc độ hiện tại cao. Dùng rate hoặc increase với cửa sổ phù hợp.
+**Interpreting count as rate.** A large cumulative value does not mean the current rate is high. Use rate or increase with an appropriate window.
 
-**Cộng các Counter thô của nhiều instance rồi mới tính rate.** Cách này có thể che khuất reset của từng instance. Tính rate theo từng chuỗi rồi mới cộng.
+**Summing raw Counters across multiple instances before computing rate.** This can mask individual instance resets. Compute rate per series first, then sum.
 
-**Tăng Counter trước khi sự kiện thực sự xảy ra.** Đặt phép tăng sau điểm nghiệp vụ được xác định là thành công, hoặc ghi nhận riêng số lần thử và số lần hoàn tất.
+**Incrementing a Counter before the event actually occurs.** Place the increment after the business point defined as successful, or record attempts and completions separately.
 
-**Đếm trùng ở nhiều tầng.** Xác định một ranh giới instrumentation cho mỗi sự kiện để tránh một nghiệp vụ tạo nhiều lần tăng không chủ ý.
+**Double counting across multiple layers.** Define a single instrumentation boundary for each event to avoid one business action producing multiple unintended increments.
 
-**Tạo tag có cardinality cao.** Không đưa ID động hoặc dữ liệu người dùng vào label metrics.
+**Creating high-cardinality tags.** Do not put dynamic IDs or user data into metric labels.
 
-**Tạo Counter trùng với Timer count.** Nếu Timer đã đếm số lần của thao tác, chỉ tạo Counter khác khi nó biểu diễn một sự kiện nghiệp vụ khác.
+**Creating a Counter that duplicates Timer count.** If a Timer already counts the occurrences of an operation, only create another Counter when it represents a different business event.
 
-## 13. Checklist thiết kế Counter
+## 13. Counter Design Checklist
 
-Trước khi thêm Counter, hãy tự kiểm tra:
+Before adding a Counter, check yourself:
 
-- [ ] Sự kiện được đếm có định nghĩa rõ ràng và có thời điểm ghi nhận cụ thể.
-- [ ] Giá trị chỉ tăng; nếu cần quan sát trạng thái có thể tăng hoặc giảm, dùng Gauge.
-- [ ] Meter được đăng ký một lần và tái sử dụng.
-- [ ] Counter không được xem là dữ liệu nghiệp vụ bền vững.
-- [ ] Đã phân biệt count, increase và rate trong dashboard.
-- [ ] Với Prometheus, rate được tính trên từng chuỗi trước khi tổng hợp nhiều instance.
-- [ ] Retry và transaction rollback không làm số đo sai ngữ nghĩa.
-- [ ] Tag có tập giá trị nhỏ, ổn định và không chứa định danh động.
-- [ ] Không ghi trùng số lần với Timer count nếu cùng một ý nghĩa.
+- [ ] The counted event has a clear definition and a specific recording point.
+- [ ] The value only increases; if you need to observe state that can rise or fall, use a Gauge.
+- [ ] The meter is registered once and reused.
+- [ ] The Counter is not treated as durable business data.
+- [ ] Dashboards distinguish between count, increase, and rate.
+- [ ] With Prometheus, rate is computed per series before aggregating across instances.
+- [ ] Retries and transaction rollbacks do not distort measurement semantics.
+- [ ] Tags have small, stable value sets and contain no dynamic identifiers.
+- [ ] Counts are not duplicated with Timer count if they share the same meaning.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Counter cung cấp giá trị tích lũy của các sự kiện đã ghi nhận trong vòng đời meter hoặc tiến trình. Giá trị này tăng theo thời gian và thường bắt đầu lại khi tiến trình mới được tạo. Để hiểu tốc độ phát sinh sự kiện, hãy dùng rate trên một cửa sổ thời gian; để ước tính số sự kiện trong một khoảng, dùng increase.
+A Counter provides the cumulative value of events recorded within a meter's or process's lifecycle. This value grows over time and usually restarts when a new process is created. To understand the event occurrence rate, use rate over a time window; to estimate event counts in an interval, use increase.
 
-Trong hệ thống nhiều instance, tính rate hoặc increase cho từng chuỗi Counter trước khi tổng hợp để xử lý đúng các lần reset. Chọn điểm tăng Counter theo ranh giới nghiệp vụ, giữ tag ở cardinality thấp và dùng kho dữ liệu bền vững cho dữ liệu cần độ chính xác kiểm toán. Khi đó, Counter trở thành tín hiệu vận hành đáng tin cậy để theo dõi throughput, lỗi và xu hướng xử lý.
+In multi-instance systems, compute rate or increase for each Counter series before aggregating to handle resets properly. Choose the Counter increment point along business boundaries, keep tags low-cardinality, and use durable data stores for data requiring audit accuracy. With that, Counters become reliable operational signals for tracking throughput, errors, and processing trends.

@@ -1,272 +1,272 @@
-# Điều tra lỗi parsing, timestamp và log rotation
+# Investigating parsing, timestamp, and log rotation issues
 
-Một service vừa deploy và dashboard lỗi đột nhiên trống. Trên máy ứng dụng vẫn có logs, Agent vẫn chạy, nhưng chưa đủ bằng chứng để kết luận log đã mất. Có thể parser không còn nhận format mới, timestamp bị dịch sang một cửa sổ khác hoặc file sau rotation không còn được Agent đọc. Ba vấn đề này có biểu hiện giống nhau ở đầu ra nhưng cần cách sửa khác nhau.
+A service just deployed and the error dashboard suddenly went empty. Logs still exist on the application host and the Agent is still running, yet that is not enough evidence to conclude logs were lost. The parser may no longer match the new format, timestamps may have shifted to a different window, or post-rotation files may no longer be readable by the Agent. These three problems produce similar symptoms at the output but require different fixes.
 
-Điều tra cần lần theo **một event đại diện qua từng bước**, từ dữ liệu ứng dụng ghi ra, cách Agent tạo event, pipeline xử lý, timestamp chính thức đến truy vấn trong Datadog. Sau sửa, xác nhận cả log mới, các trường cấu trúc và tính liên tục qua rotation; chỉ thấy một dòng trong Explorer chưa đủ để kết luận toàn bộ đường thu thập đã ổn định.
+The investigation must trace **one representative event through every step**, from what the application writes, how the Agent frames events, pipeline processing, and the official timestamp, to the query in Datadog. After fixing, verify new logs, structured fields, and continuity across rotation; seeing a single line in Explorer does not prove the entire collection pipeline is stable.
 
-Bài học tập trung vào logs ghi ra file và được Datadog Agent thu thập, rồi xử lý bằng Log Pipelines. Với container stdout/stderr, cloud forwarder hoặc Observability Pipelines Worker, cần xác định đúng thành phần tạo event và cơ chế rotation; không áp nguyên cấu hình file tailing vào mọi kiến trúc. Các logs và kết quả trong ví dụ là giả định để thực hành.
+This lesson focuses on logs written to files, collected by the Datadog Agent, and processed by Log Pipelines. For container stdout/stderr, cloud forwarders, or Observability Pipelines Worker, identify the exact event-framing component and rotation mechanism; do not blindly apply file-tailing config to every architecture. Sample logs and outputs are hypothetical for practice.
 
-## 1. Phân biệt dữ liệu mất, dữ liệu sai cấu trúc và dữ liệu nằm sai thời gian
+## 1. Distinguish lost data, malformed structure, and misplaced timestamps
 
-| Dấu hiệu | Giả thuyết cần ưu tiên | Bằng chứng để kiểm tra |
+| Symptom | Priority hypothesis | Evidence to check |
 | --- | --- | --- |
-| Message còn nguyên nhưng thiếu `request_id` hoặc duration | Pipeline không khớp, parser sai hoặc lấy sai source attribute | Event thô, filter pipeline, đầu vào và đầu ra processor |
-| Tìm bằng message được nhưng lọc theo trường thì không | Trường chưa được tạo, sai tên hoặc sai kiểu | JSON attributes của chính event đó |
-| Log xuất hiện lệch đúng vài giờ | Timezone, offset hoặc display timezone | Timestamp gốc, thời gian chính thức, cấu hình ngày giờ |
-| Log xuất hiện với thời gian lúc nhận thay vì lúc phát sinh | Chưa chọn đúng trường timestamp | Date remapper, preprocessing và processor trước đó |
-| Ngừng ở đúng mốc rotation | Quyền file mới, đường dẫn, file identity hoặc đọc không kịp | Metadata trước/sau rotation, Agent logs/status |
-| Stack trace bị tách nhiều events | Ranh giới multi-line không phù hợp | Dữ liệu gốc, cấu hình aggregation và message Datadog nhận |
-| Nhiều events bị ghép thành một message rất dài | Rule bắt đầu log không nhận format mới | Hai event liên tiếp và kết quả aggregation |
-| Có cảnh báo unread bytes sau rotation | Agent đóng file khi còn dữ liệu chưa đọc | Cảnh báo, số bytes, thời điểm và backpressure |
+| Message intact, missing `request_id` or duration | Pipeline mismatch, wrong parser, or wrong source attribute | Raw event, pipeline filter, processor input and output |
+| Searchable by message, fails when filtering by field | Field not created, wrong name, or wrong type | JSON attributes of that exact event |
+| Logs appear shifted by an exact number of hours | Timezone, offset, or display timezone | Original timestamp, official time, date/time settings |
+| Logs appear with ingest time instead of emission time | Wrong timestamp field selected | Date remapper, preprocessing, and earlier processors |
+| Stops right at a rotation boundary | New file permissions, path, file identity, or read lag | Pre/post-rotation metadata, Agent logs/status |
+| Stack trace split into multiple events | Inappropriate multi-line boundaries | Raw input, aggregation config, and message received by Datadog |
+| Multiple events merged into one giant message | Log-start rule misses new format | Two consecutive events and aggregation result |
+| Unread bytes warning after rotation | Agent closed file while unread data remained | Warning, byte count, timestamp, and backpressure |
 
-Bảng chỉ hướng điều tra. Một service có thể đồng thời đổi format timestamp và cách rotation trong cùng release. Cần giữ từng giả thuyết độc lập cho tới khi có bằng chứng.
+This table guides investigation. One service can change both timestamp format and rotation behavior in the same release. Keep hypotheses independent until supported by evidence.
 
-### 1.1. Vẽ lại đường dữ liệu thực tế
+### 1.1. Map the actual data path
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng tạo log] --> B[File hoặc stdout/stderr]
-    B --> C[Agent đọc nguồn]
-    C --> D[Chia event, multi-line và rules phía Agent]
-    D --> E[Gửi tới Datadog]
-    E --> F[JSON preprocessing và pipelines]
-    F --> G[Parser và remappers]
-    G --> H[Định tuyến, retention và tập dữ liệu truy vấn]
-    H --> I[Explorer với scope và time range]
+    A[Application generates log] --> B[File or stdout/stderr]
+    B --> C[Agent reads source]
+    C --> D[Event framing, multi-line, and Agent-side rules]
+    D --> E[Send to Datadog]
+    E --> F[JSON preprocessing and pipelines]
+    F --> G[Parsers and remappers]
+    G --> H[Routing, retention, and queryable dataset]
+    H --> I[Explorer with scope and time range]
 ```
 
-Sơ đồ là mô hình để xác định vị trí, không yêu cầu mọi triển khai có đúng một đường như trên. Ghi thêm shipper, gateway hoặc Worker nếu chúng thực sự nằm giữa ứng dụng và Datadog.
+This diagram is a localization model and does not require every deployment to look identical. Add shippers, gateways, or Workers if they actually sit between the application and Datadog.
 
-Datadog cung cấp nhiều phương thức log collection như file tailing, container logs và forwarder; cần chọn tài liệu khớp phương thức của mình. [Tài liệu Log Collection and Integrations](https://docs.datadoghq.com/logs/log_collection/).
+Datadog provides multiple log collection methods such as file tailing, container logs, and forwarders; consult documentation matching your method. [Log Collection and Integrations](https://docs.datadoghq.com/logs/log_collection/).
 
-Nếu message đã bị ghép sai trước ingest, sửa Grok phía Datadog chưa chắc khôi phục đúng event boundary. Nếu Agent không đọc được file mới, sửa date remapper cũng không làm dữ liệu đó xuất hiện.
+If messages are merged incorrectly before ingest, editing a Datadog Grok rule will not reliably restore event boundaries. If the Agent cannot read the new file, editing a date remapper will not make that data appear.
 
-## 2. Chuẩn bị mẫu và mốc thời gian trước khi sửa
+## 2. Prepare samples and timestamps before editing
 
-Chọn một nhóm nhỏ logs đại diện, gồm ít nhất một mẫu thành công và một mẫu lỗi từ cùng service. Giữ lại format, dấu phân cách, khoảng trắng và newline khi che thông tin nhạy cảm; thay chúng tùy tiện có thể làm mất điều kiện gây lỗi parser.
+Collect a small set of representative logs, including at least one successful sample and one failing sample from the same service. Preserve format, delimiters, whitespace, and newlines when redacting sensitive data; altering them arbitrarily can hide the exact condition breaking the parser.
 
-Với mỗi mẫu, ghi:
+For each sample, record:
 
 ```text
 Service / env / version:
-Host hoặc pod/container:
-Đường dẫn file và cách thu thập:
-Thời điểm ứng dụng ghi theo log:
-Timezone hoặc offset của nguồn:
-Thời điểm Agent quan sát nếu xác định được:
-Thời điểm hiển thị trong Datadog:
-Message và attributes thực nhận:
-Pipeline/processor dự kiến áp dụng:
-Rotation xảy ra khi nào nếu liên quan:
+Host or pod/container:
+File path and collection method:
+Time application wrote per log:
+Source timezone or offset:
+Time Agent observed, if determinable:
+Time displayed in Datadog:
+Actual received message and attributes:
+Expected pipeline/processor:
+When rotation occurred, if relevant:
 ```
 
-Không đưa tokens, dữ liệu khách hàng hoặc credentials thật vào sample của parser. Khi cần giá trị để thử pattern, dùng giá trị giả có cùng kiểu và đặc điểm định dạng.
+Do not put tokens, customer data, or real credentials into parser test samples. When values are needed to test patterns, use fake values sharing the same type and formatting characteristics.
 
-### 2.1. Tìm event từ truy vấn rộng có kiểm soát
+### 2.1. Find the event with a controlled broad query
 
-Bắt đầu bằng đúng organization, service và một khoảng thời gian đủ để bao quanh mốc nghi vấn. Tạm bỏ bộ lọc dựa trên các trường đang nghi parsing lỗi. Ví dụ nếu `@request_id` chưa được trích xuất, tìm bằng một chuỗi nhận diện còn trong message sẽ hữu ích hơn cứ lặp lại bộ lọc theo trường đó.
+Start with the right organization, service, and a time range wide enough to span the suspected timestamp. Temporarily remove filters based on fields suspected of failing parsing. For example, if `@request_id` was not extracted, searching for an identifying string still inside `message` is more useful than repeating the broken field filter.
 
-Phân biệt các kết quả:
+Distinguish outcomes:
 
-- Tìm được event nhưng thiếu trường: tập trung vào processing và schema.
-- Tìm được event ở giờ khác: tập trung vào timestamp.
-- Không tìm được event: chưa đủ bằng chứng về parsing; cần kiểm tra collection, gửi, routing/retention và scope tìm kiếm.
+- Event found but missing fields: focus on processing and schema.
+- Event found at another hour: focus on timestamp.
+- Event not found: insufficient evidence regarding parsing; check collection, delivery, routing/retention, and search scope.
 
-Live Tail có cửa sổ thời gian riêng; timestamp lệch có thể khiến logs mong đợi không xuất hiện ở đó. [Tài liệu Live Tail Troubleshooting](https://docs.datadoghq.com/logs/troubleshooting/live_tail/). Không dùng riêng việc Live Tail trống để kết luận file tailer không đọc.
+Live Tail has its own time window; skewed timestamps can prevent expected logs from appearing there. [Live Tail Troubleshooting](https://docs.datadoghq.com/logs/troubleshooting/live_tail/). Do not conclude the file tailer stopped reading solely from an empty Live Tail view.
 
-### 2.2. Đọc trạng thái Agent tại nguồn đang lỗi
+### 2.2. Read Agent status at the failing source
 
-Trên Linux có Host Agent:
+On Linux with a Host Agent:
 
 ```shell
 sudo datadog-agent status
 ```
 
-Trên Windows với vị trí cài đặt mặc định:
+On Windows with the default installation path:
 
 ```powershell
 & "$env:ProgramFiles\Datadog\Datadog Agent\bin\agent.exe" status
 ```
 
-Dùng `status` để kiểm tra phần Logs Agent và các nguồn đang thu thập. Lệnh theo nền tảng được mô tả trong [Agent Commands](https://docs.datadoghq.com/agent/configuration/agent-commands/).
+Use `status` to inspect the Logs Agent section and active tailing sources. Platform-specific commands are documented in [Agent Commands](https://docs.datadoghq.com/agent/configuration/agent-commands/).
 
-Ghi phiên bản Agent, đường dẫn nguồn, lỗi quyền hoặc gửi dữ liệu và các cảnh báo quanh mốc thiếu log. Nếu chạy trong container/pod, thực hiện kiểm tra trên đúng thành phần đang đọc nguồn; trạng thái một Agent khác không chứng minh nguồn này hoạt động.
+Record the Agent version, source paths, permission or delivery errors, and warnings near the missing-log timestamp. In containers/pods, run the check on the specific component reading that source; another Agent's status does not prove this source works.
 
-Không xóa registry hoặc trạng thái offset như bước thử đầu tiên. Điều đó thay đổi vị trí đọc, có thể tạo gửi lại dữ liệu và làm mất bằng chứng về điểm dừng ban đầu.
+Do not delete the registry or offset state as a first test. Doing so shifts read positions, can cause duplicate resends, and destroys evidence of where reading stopped.
 
-## 3. Điều tra parsing theo đường pipeline thật
+## 3. Investigate parsing along the real pipeline
 
-Datadog tự parse logs JSON hợp lệ. Với text không cấu trúc, Grok có thể trích attributes. Quy tắc Grok phải khớp toàn event; trong cùng parser, rule khớp đầu tiên theo thứ tự sẽ xử lý event. [Tài liệu Parsing](https://docs.datadoghq.com/logs/log_configuration/parsing/).
+Datadog automatically parses valid JSON logs. For unstructured text, Grok extracts attributes. Grok rules must match the entire event; within a single parser, the first matching rule in order processes the event. [Parsing](https://docs.datadoghq.com/logs/log_configuration/parsing/).
 
-Nếu một rule hoạt động trong trình thử mẫu nhưng logs mới vẫn thiếu trường, cần kiểm tra event thật có đi vào đúng pipeline và parser hay không. Việc rule hợp lệ chỉ trả lời về mẫu đã thử.
+If a rule works in the sample tester yet live logs still lack fields, verify whether real events actually enter that pipeline and parser. A valid rule only speaks for the tested sample.
 
-### 3.1. Kiểm tra filter và thứ tự processors
+### 3.1. Check pipeline filters and processor ordering
 
-Log Pipelines áp dụng processors theo thứ tự; mỗi log được kiểm tra với pipeline filters và có thể tiếp tục qua pipeline khác. JSON preprocessing diễn ra trước processing trong pipeline. [Tài liệu Pipelines](https://docs.datadoghq.com/logs/log_configuration/pipelines/).
+Log Pipelines apply processors sequentially; each log is evaluated against pipeline filters and can continue through subsequent pipelines. JSON preprocessing occurs before pipeline processing. [Pipelines](https://docs.datadoghq.com/logs/log_configuration/pipelines/).
 
-Rà soát theo thứ tự:
+Inspect in order:
 
-1. Service/source/tags của event mới có còn khớp filter không?
-2. Parser đang lấy `message` hay một attribute text khác?
-3. Processor phía trước có đổi message hoặc tên trường không?
-4. Parser tạo ra những attributes nào, đúng kiểu chưa?
-5. Processor phía sau có remap hoặc ghi đè kết quả không?
-6. Một pipeline tiếp theo có tiếp tục thay đổi event không?
+1. Do the new event's `service`/`source`/tags still match the filter?
+2. Is the parser reading `message` or another text attribute?
+3. Did an earlier processor modify `message` or rename fields?
+4. Which attributes did the parser emit, and are their types right?
+5. Does a later processor remap or overwrite the result?
+6. Does a downstream pipeline modify the event further?
 
-Nếu release đổi `source` hoặc `service`, filter cũ có thể không còn nhận event dù format message vẫn đúng. Ngược lại, filter quá rộng có thể đưa format của service khác vào một parser dành riêng cho checkout.
+If a release changed `source` or `service`, the old filter may stop catching events even while the message format stayed identical. Conversely, an overly broad filter may pull another service's format into a parser meant exclusively for checkout.
 
-### 3.2. So raw input với input thực của parser
+### 3.2. Compare raw input against actual parser input
 
-Xét ứng dụng dự kiến ghi một JSON event:
+Consider an application expected to write a JSON event:
 
 ```json
 {"event_time":"2026-11-30T10:15:00.123+07:00","level":"ERROR","request_id":"req-demo-17","duration_ms":245,"message":"payment provider timeout"}
 ```
 
-Kiểm tra dữ liệu tại từng chỗ. Có thể file thật chứa JSON như trên, nhưng forwarder bọc nó vào một trường string. Hoặc JSON bị thêm prefix text, hoặc mỗi dòng của pretty-printed JSON bị gửi thành event riêng. Tất cả khác với “một JSON object hợp lệ cho mỗi event”.
+Inspect the data at each stage. The real file might hold JSON as above, yet a forwarder wraps it inside a string field. Or JSON gets a text prefix prepended, or each line of pretty-printed JSON is shipped as a separate event. All of those differ from "one valid JSON object per event."
 
-Khi dữ liệu được bọc, xác định attribute chứa nội dung cần parse. Không viết Grok cho toàn bộ JSON hiển thị trong panel nếu parser thực tế chỉ lấy chuỗi `message` bên trong.
+When data is wrapped, identify which attribute holds the payload to parse. Do not write Grok against the whole JSON shown in the side panel if the parser actually reads only the inner `message` string.
 
-### 3.3. Ví dụ Grok cho một format text cụ thể
+### 3.3. Grok example for a specific text format
 
-Mẫu log giả định có một event trên một dòng:
+Hypothetical single-line log sample:
 
 ```text
 2026-11-30T03:15:00.123+00:00 ERROR request_id=req-demo-17 duration_ms=245 payment provider timeout
 ```
 
-Rule minh họa cho ingest-time Grok Parser:
+Illustrative rule for an ingest-time Grok Parser:
 
 ```text
 checkout_v1 %{date("yyyy-MM-dd'T'HH:mm:ss.SSSZZ"):event_time} %{word:log_level} request_id=%{notSpace:request_id} duration_ms=%{integer:duration_ms} %{data:details}
 ```
 
-Kết quả cần kiểm tra là `request_id` bằng `req-demo-17`, `duration_ms` là số 245, `log_level` bằng `ERROR`, `details` giữ phần thông báo và `event_time` là kết quả parse ngày giờ. Cú pháp matcher/extract và date pattern dựa trên [tài liệu Datadog Parsing](https://docs.datadoghq.com/logs/log_configuration/parsing/).
+Expected parsed results to verify: `request_id` equals `req-demo-17`, `duration_ms` is integer 245, `log_level` equals `ERROR`, `details` retains the message details, and `event_time` holds the parsed date/time. Matcher/extractor syntax and date patterns follow [Datadog Parsing](https://docs.datadoghq.com/logs/log_configuration/parsing/).
 
-Đây là rule cho đúng format ví dụ, không phải parser cho mọi checkout log. Dán mẫu vào công cụ thử Grok, xác nhận output rồi thử thêm biến thể thực tế trước khi lưu. Date được trích xuất chưa tự trở thành official timestamp; phần timestamp sẽ xử lý bước remap riêng.
+This rule fits this exact format, not all checkout logs. Paste the sample into the Grok tester, confirm output, and test real variations before saving. An extracted date does not automatically become the official timestamp; timestamp promotion is handled by a separate remapper step.
 
-### 3.4. Tạo bộ mẫu thay vì chỉ thử một dòng
+### 3.4. Build a sample suite instead of testing one line
 
-| Mẫu | Điều cần xác nhận |
+| Sample | What to verify |
 | --- | --- |
-| Success log thông thường | Các trường luôn có được trích đúng |
-| Error kèm stack trace | Event boundary và phần message không bị mất |
-| Có request ID chứa dấu gạch nối | Matcher không dừng ở ký tự hợp lệ của định danh |
-| Không có trường tùy chọn | Rule phản ánh đúng schema, không thất bại toàn dòng ngoài ý muốn |
-| Duration có số thập phân nếu ứng dụng cho phép | Kiểu matcher đúng với dữ liệu |
-| Phiên bản format cũ và mới | Thứ tự rule không làm format này bị rule kia nhận nhầm |
-| Message dài hoặc có Unicode | Dấu phân cách và nội dung được giữ như mong đợi |
+| Normal success log | Common fields extract consistently |
+| Error with stack trace | Event boundary and message payload are preserved |
+| Request ID with hyphens | Matcher does not stop on valid identifier characters |
+| Optional field omitted | Rule reflects schema accurately without failing whole line |
+| Decimal duration if allowed | Matcher type handles actual data values |
+| Old and new format versions | Rule order prevents one format from mis-matching the other |
+| Long message or Unicode | Delimiters and content remain intact |
 
-Grok Parser có khu vực thử với log samples và lựa chọn source attribute. [Tài liệu Grok Parser](https://docs.datadoghq.com/logs/log_configuration/processors/grok_parser/).
+The Grok Parser provides a sample test area and source attribute selector. [Grok Parser](https://docs.datadoghq.com/logs/log_configuration/processors/grok_parser/).
 
-Một rule chỉ thử với success log có thể thất bại đúng lúc cần dùng nhất: khi exception thêm newline, dấu phân cách hoặc trường rỗng. Giữ các mẫu format quan trọng cùng mô tả parser để lần đổi logging sau có dữ liệu đối chiếu.
+A rule tested only against success logs can fail right when needed most: when exceptions add newlines, punctuation, or empty fields. Keep key format samples alongside parser notes so future logging changes have a baseline.
 
-### 3.5. Thu hẹp lỗi thay vì mở rộng wildcard vô hạn
+### 3.5. Narrow mismatches instead of expanding wildcards indefinitely
 
-Có thể thử trích từng đoạn để xác định vị trí không khớp, rồi hoàn thiện rule cho toàn event. Hướng dẫn parsing khuyến nghị dùng matcher đơn giản phù hợp dữ liệu và kiểm tra từng attribute. [Tài liệu Log Parsing Best Practices](https://docs.datadoghq.com/logs/guide/log-parsing-best-practice/).
+You can test extracting prefix segments to isolate where matching fails, then complete the rule for the full event. Parsing guidance recommends simple matchers suited to the data and inspecting every attribute. [Log Parsing Best Practices](https://docs.datadoghq.com/logs/guide/log-parsing-best-practice/).
 
-Khi rule gần đúng nhưng không match, xem kỹ một ký tự: dấu cách thừa, tab, CRLF, dấu nháy, chữ hoa/thường hoặc timestamp đổi precision. Không thay mọi đoạn bằng `.*` chỉ để mẫu báo match.
+When a rule almost matches yet fails, inspect single characters carefully: extra spaces, tabs, CRLF, quotes, casing, or changed timestamp precision. Do not replace every segment with `.*` just to force a match.
 
-Các wildcard rộng và mơ hồ có thể làm regex backtracking nhiều; Datadog khuyến nghị pattern rõ ràng để tránh parsing timeout. [Tài liệu Writing Effective Grok Rules](https://docs.datadoghq.com/logs/guide/regex_log_parsing/).
+Broad, ambiguous wildcards can cause heavy regex backtracking; Datadog recommends explicit patterns to avoid parsing timeouts. [Writing Effective Grok Rules](https://docs.datadoghq.com/logs/guide/regex_log_parsing/).
 
-Nếu rule nhận cả những format ngoài dự kiến, kết quả có thể sai âm thầm thay vì hiện lỗi. Điều cần đạt là trường có ý nghĩa đúng, không chỉ trạng thái match.
+If a rule absorbs unexpected formats, outputs can silently corrupt instead of throwing errors. The goal is semantically accurate fields, not merely a match status.
 
-## 4. Điều tra timestamp bằng ba mốc khác nhau
+## 4. Investigate timestamps using three distinct anchors
 
-Phân biệt:
+Distinguish:
 
-1. **Event time gốc**: ứng dụng muốn ghi nhận sự kiện xảy ra lúc nào.
-2. **Official timestamp**: thời gian Datadog dùng cho log trong truy vấn và biểu đồ.
-3. **Display timezone**: cách thời gian đó được trình bày cho người đang xem.
+1. **Original event time**: when the application intended to record the event occurring.
+2. **Official timestamp**: the time Datadog assigns to the log for queries and graphs.
+3. **Display timezone**: how that time is rendered for the current viewer.
 
-Datadog lưu timestamps ở UTC và hiển thị theo timezone của người dùng. Trước khi sửa parser, kiểm tra phần Time zone trong Preferences. [Tài liệu Logs Not Showing the Expected Timestamp](https://docs.datadoghq.com/logs/guide/logs-not-showing-expected-timestamp/).
+Datadog stores timestamps in UTC and displays them in the user's configured timezone. Before editing parsers, check Time zone under Preferences. [Logs Not Showing the Expected Timestamp](https://docs.datadoghq.com/logs/guide/logs-not-showing-expected-timestamp/).
 
-Ví dụ hai chuỗi sau chỉ cùng một thời điểm:
+For example, these two strings denote the exact same instant:
 
 ```text
 2026-11-30T10:15:00.123+07:00
 2026-11-30T03:15:00.123Z
 ```
 
-Thấy chênh 7 giờ giữa phần text và giao diện chưa đủ kết luận timestamp sai. Trước tiên chuyển cả hai về UTC hoặc cùng offset rồi so.
+Seeing a 7-hour difference between raw text and the UI is not enough to conclude the timestamp is wrong. Convert both to UTC or the same offset before comparing.
 
-### 4.1. Lập bảng đối chiếu thời gian cho một event
+### 4.1. Build a time comparison table for one event
 
-| Thuộc tính | Giá trị giả định |
+| Property | Hypothetical value |
 | --- | --- |
-| Chuỗi trong ứng dụng | `2026-11-30 10:15:00.123` |
-| Timezone của nguồn đã xác nhận | UTC+07:00 |
-| UTC kỳ vọng | `2026-11-30T03:15:00.123Z` |
-| Official timestamp quan sát | `2026-11-30T10:15:00.123Z` |
-| Sai khác sau quy về cùng múi giờ | +7 giờ |
+| String in application | `2026-11-30 10:15:00.123` |
+| Confirmed source timezone | UTC+07:00 |
+| Expected UTC | `2026-11-30T03:15:00.123Z` |
+| Observed official timestamp | `2026-11-30T10:15:00.123Z` |
+| Offset after normalizing to same timezone | +7 hours |
 
-Trong ví dụ này, nguồn đã ghi giờ địa phương nhưng bước xử lý có vẻ diễn giải như UTC. Đây là giả thuyết cần đối chiếu với parser/date mapping thực tế, không phải lý do cộng hoặc trừ 7 giờ cho mọi service.
+In this example, the source wrote local time while processing appears to have interpreted it as UTC. That is a hypothesis to check against the actual parser/date mapping, not a rule to add or subtract 7 hours across every service.
 
-Nếu sai khác không cố định và tăng theo thời gian, kiểm tra đồng hồ nguồn hoặc độ trễ chuyển dữ liệu. Nếu chỉ một máy xem có chênh lệch, kiểm tra display timezone trước.
+If the discrepancy drifts over time rather than staying constant, inspect source clocks or delivery lag. If only one viewer's machine shows an offset, check display timezone first.
 
-### 4.2. Trích xuất date và remap là hai bước khác nhau
+### 4.2. Date extraction and remapping are two separate steps
 
-Log Date Remapper chọn attribute làm official timestamp. Nếu format chưa được nhận, cần parse hoặc chuẩn hóa trước, rồi mới remap. Tài liệu nhận ISO8601, Unix epoch milliseconds và RFC3164; nếu không có trường thời gian được định nghĩa phù hợp, log dùng thời gian nhận. [Tài liệu Log Date Remapper](https://docs.datadoghq.com/logs/log_configuration/processors/log_date_remapper/).
+Log Date Remapper designates an attribute as the official timestamp. If the format is not yet recognized, parse or normalize it first, then remap. Documentation lists ISO8601, Unix epoch milliseconds, and RFC3164; without a valid recognized date field, logs fall back to intake time. [Log Date Remapper](https://docs.datadoghq.com/logs/log_configuration/processors/log_date_remapper/).
 
-Một đường xử lý có thể là:
+A typical processing path looks like:
 
 ```text
-Message hoặc custom time attribute
+Message or custom time attribute
           ↓
-Parser/chuẩn hóa → event_time
+Parser/normalization → event_time
           ↓
-Log Date Remapper dùng event_time
+Log Date Remapper using event_time
           ↓
-Official timestamp để truy vấn
+Official timestamp for querying
 ```
 
-Với mẫu Grok ở mục 3, xem output `event_time` đã đúng UTC kỳ vọng chưa. Sau đó thêm Date Remapper dùng trường này. Kiểm tra cả hai đầu ra; không chỉ thấy `event_time` trong JSON rồi mặc định biểu đồ đã dùng nó.
+With the Grok example in Section 3, verify `event_time` output matches expected UTC. Next, add a Date Remapper targeting that field. Verify both outputs; do not see `event_time` in JSON and assume charts automatically use it.
 
-Nếu timestamp gốc không chứa offset, xác định timezone của nguồn và dùng date matcher với timezone phù hợp. Hướng dẫn Datadog có cách chuyển timestamp địa phương về UTC trước khi remap. [Tài liệu Logs Troubleshooting về timestamp](https://docs.datadoghq.com/logs/troubleshooting/).
+If the original timestamp lacks an offset, confirm the source timezone and configure the date matcher with that timezone. Datadog guidance explains converting local timestamps to UTC before remapping. [Logs Troubleshooting on timestamps](https://docs.datadoghq.com/logs/troubleshooting/).
 
-Giữ timezone rõ trong format ứng dụng là cách giảm sự mơ hồ. Một chuỗi ngày giờ không có offset dễ bị diễn giải khác khi ứng dụng hoặc hạ tầng chuyển vùng.
+Including explicit offsets in application log formats reduces ambiguity. Naive date-time strings without offsets are easily misinterpreted when applications or infrastructure migrate regions.
 
-### 4.3. Phân biệt epoch seconds, milliseconds và precision khác
+### 4.3. Distinguish epoch seconds, milliseconds, and other precisions
 
-Ví dụ các giá trị biểu diễn cùng một mốc về mặt đơn vị:
+Example values representing the same instant across units:
 
 ```text
 Epoch seconds      : t
-Epoch milliseconds : t × 1 000
-Epoch microseconds : t × 1 000 000
+Epoch milliseconds : t × 1,000
+Epoch microseconds : t × 1,000,000
 ```
 
-Nếu gửi seconds vào chỗ cần milliseconds, giá trị ngày giờ sẽ lệch rất xa. Nếu format chứa microseconds hoặc nanoseconds, cũng phải kiểm tra parser và nguồn nhận đang mong đơn vị nào; không đoán chỉ theo số chữ số mà bỏ qua hợp đồng dữ liệu của ứng dụng.
+Sending seconds where milliseconds are expected shifts the date drastically. If a format uses microseconds or nanoseconds, verify what unit the parser and remapper expect; do not guess solely by digit count while ignoring the application's data contract.
 
-Với một attribute số đã xác nhận là epoch seconds, có thể tạo trường mới theo phép tính:
+For a numeric attribute confirmed as epoch seconds, you can compute a new field:
 
 ```text
 event_time_ms = event_time_seconds * 1000
 ```
 
-Arithmetic Processor hỗ trợ tạo attribute từ công thức với các toán tử số học. [Tài liệu Arithmetic Processor](https://docs.datadoghq.com/logs/log_configuration/processors/arithmetic_processor/). Sau đó cấu hình Date Remapper dùng trường milliseconds đã được kiểm tra.
+The Arithmetic Processor supports creating attributes from arithmetic formulas. [Arithmetic Processor](https://docs.datadoghq.com/logs/log_configuration/processors/arithmetic_processor/). Then point the Date Remapper at the verified milliseconds field.
 
-Giữ trường gốc trong giai đoạn thử để đối chiếu. Không nhân hoặc chia một timestamp đã ở milliseconds chỉ vì một nguồn khác dùng seconds.
+Keep the original field during testing for cross-checking. Never multiply or divide a timestamp already in milliseconds simply because another source uses seconds.
 
-### 4.4. Kiểm tra thứ tự remappers và JSON preprocessing
+### 4.4. Check remapper ordering and JSON preprocessing
 
-Nếu cùng event có nhiều trường như `timestamp`, `date`, `event_time`, xem trường nào thực sự được chọn. JSON preprocessing có thể xử lý các reserved attributes trước pipeline. [Tài liệu Pipelines và JSON Preprocessing](https://docs.datadoghq.com/logs/log_configuration/pipelines/#preprocessing).
+If an event contains multiple fields such as `timestamp`, `date`, and `event_time`, inspect which field actually takes effect. JSON preprocessing can handle reserved attributes before pipelines run. [Pipelines and JSON Preprocessing](https://docs.datadoghq.com/logs/log_configuration/pipelines/#preprocessing).
 
-Với nhiều Date Remappers áp dụng cho cùng log, tài liệu nêu remapper cuối theo thứ tự pipeline được tính đến. Log còn có giới hạn thời gian gửi thông thường: tối đa 18 giờ trong quá khứ và 2 giờ trong tương lai. [Tài liệu Log Date Remapper](https://docs.datadoghq.com/logs/log_configuration/processors/log_date_remapper/).
+When multiple Date Remappers apply to the same log, documentation notes that the last remapper in pipeline order takes precedence. Logs also have standard submission limits: up to 18 hours in the past and 2 hours in the future. [Log Date Remapper](https://docs.datadoghq.com/logs/log_configuration/processors/log_date_remapper/).
 
-Vì vậy, một timestamp bị hiểu lệch xa có thể ảnh hưởng cả khả năng nhận hoặc tìm log, không chỉ cách xếp thứ tự. Khi cần dữ liệu lịch sử ngoài cửa sổ thông thường, dùng quy trình nhập dữ liệu phù hợp được tài khoản hỗ trợ; không giả thời gian hiện tại để làm như sự kiện vừa xảy ra.
+Thus, a badly skewed timestamp can affect ingestion acceptance or searchability, not only sort order. When historical data beyond normal windows is needed, use an ingestion workflow supported for your account; never fake current timestamps to pretend old events just occurred.
 
-### 4.5. Xác minh bằng logs mới sau thay đổi
+### 4.5. Verify with new logs after changes
 
-Thay đổi pipeline chỉ tác động logs mới được xử lý tại ingest, không tự sửa lại mọi event đã lưu. [Tài liệu sửa timestamp trong Pipeline](https://docs.datadoghq.com/logs/guide/logs-not-showing-expected-timestamp/).
+Pipeline edits apply only to newly ingested logs; they do not retroactively update already stored events. [Fixing timestamps in Pipelines](https://docs.datadoghq.com/logs/guide/logs-not-showing-expected-timestamp/).
 
-Sau khi lưu thay đổi trong phạm vi được phép, tạo một event thử mới có định danh riêng và timestamp đã biết. So message, attribute đã parse, official timestamp và vị trí trong cửa sổ tìm kiếm. Nếu mở lại một event cũ để chờ nó đổi timestamp, phép thử sẽ không phản ánh tác dụng cấu hình mới.
+After saving an authorized edit, emit a fresh test event with a distinct identifier and known timestamp. Compare message, parsed attributes, official timestamp, and search-window placement. Reopening an old event expecting its timestamp to change will not reflect the new configuration.
 
-## 5. Kiểm tra multi-line và encoding trước khi đổ lỗi cho Grok
+## 5. Check multi-line framing and encoding before blaming Grok
 
-### 5.1. Ranh giới event sai làm đầu vào parser khác dự kiến
+### 5.1. Wrong event boundaries alter parser input
 
-Mẫu stack trace:
+Sample stack trace:
 
 ```text
 2026-11-30 10:15:00.123 ERROR request_id=req-demo-21 payment failed
@@ -275,11 +275,11 @@ Mẫu stack trace:
 2026-11-30 10:15:01.000 INFO request_id=req-demo-22 payment accepted
 ```
 
-Mục tiêu trong ví dụ là hai events: event lỗi chứa ba dòng đầu, event INFO là event tiếp theo. Nếu Agent gửi từng dòng thành event, rule dành cho header không thể trích timestamp từ dòng `at ...`. Nếu hai header bị ghép cùng nhau, một official timestamp có thể bị áp cho phần nội dung chứa nhiều sự kiện.
+The target in this example is two events: the error event spanning the first three lines, and the INFO event as the next event. If the Agent ships each line individually, header rules cannot parse timestamps from `at ...` lines. If two headers merge together, one official timestamp applies to content spanning multiple events.
 
-Manual multi-line của Agent dùng pattern nhận biết đầu event mới. Pattern cần khớp từ đầu log; rule không bao giờ khớp có thể gây mất dữ liệu. [Tài liệu Advanced Log Collection](https://docs.datadoghq.com/agent/logs/advanced_log_collection/#manually-aggregate-multi-line-logs).
+Agent manual multi-line aggregation uses a regex matching the start of a new event. Patterns must match from the start of a log; a rule that never matches can cause data loss. [Advanced Log Collection](https://docs.datadoghq.com/agent/logs/advanced_log_collection/#manually-aggregate-multi-line-logs).
 
-Đoạn cấu hình minh họa cho đúng format thời gian ở trên:
+Illustrative configuration snippet for that exact time format:
 
 ```yaml
 logs:
@@ -293,44 +293,44 @@ logs:
         pattern: '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}'
 ```
 
-Dùng đoạn này như mẫu định dạng, không như cấu hình chung cho mọi Java log. Nếu nguồn đổi sang timestamp ISO có ký tự `T`, pattern phải được đánh giá lại. Khi đặt regex trong JSON annotations thay vì YAML như trên, kiểm tra escaping theo cú pháp bao bọc tương ứng.
+Treat this as a format-specific example, not a universal config for all Java logs. If the source switches to ISO timestamps containing `T`, the pattern must be re-evaluated. When placing regex inside JSON annotations instead of YAML above, verify escaping per the enclosing syntax.
 
-### 5.2. Chọn cơ chế multi-line đúng phiên bản
+### 5.2. Choose a multi-line mechanism matching your version
 
-Datadog có Automatic Multi-line Detection and Aggregation; cơ chế hiện tại có điều kiện phiên bản và hành vi mặc định khác nhau giữa các phiên bản Agent. [Tài liệu Automatic Multi-line Detection](https://docs.datadoghq.com/agent/logs/auto_multiline_detection/).
+Datadog provides Automatic Multi-line Detection and Aggregation; current behavior has version requirements and default rules that vary across Agent releases. [Automatic Multi-line Detection](https://docs.datadoghq.com/agent/logs/auto_multiline_detection/).
 
-Ghi trong hồ sơ nguồn đang dùng manual rule, auto detection hay cơ chế của runtime/shipper trước Agent. Kiểm tra với header bình thường, exception dài, event ngay sau exception và lúc file được rotate. Đừng chỉ thử một stack trace đứng riêng.
+Record in your notes whether the source uses manual rules, auto detection, or runtime/shipper framing upstream of the Agent. Test normal headers, long exceptions, the event immediately following an exception, and rollover across file rotation. Do not test only an isolated stack trace.
 
-Không bật nhiều tầng aggregation mà chưa biết tầng trước đã tạo event hoàn chỉnh hay chưa. Mục tiêu là Datadog nhận đúng một event logic; mỗi tầng thêm phải có vai trò rõ ràng.
+Do not enable multiple aggregation layers without confirming whether the upstream layer already emits complete events. The goal is for Datadog to receive one logical event; each extra layer must have a clear role.
 
-### 5.3. Encoding khác khiến ký tự và dấu phân cách thay đổi
+### 5.3. Different encodings alter characters and delimiters
 
-Agent mặc định đọc UTF-8; cấu hình file logs có trường `encoding` cho các encoding được hỗ trợ. [Tài liệu Log File Encodings](https://docs.datadoghq.com/agent/logs/advanced_log_collection/#log-file-encodings).
+The Agent reads UTF-8 by default; file log configs provide an `encoding` field for supported encodings. [Log File Encodings](https://docs.datadoghq.com/agent/logs/advanced_log_collection/#log-file-encodings).
 
-Nếu ký tự bị biến dạng, xuất hiện ký tự NUL hoặc timestamp trông đúng trong editor nhưng parser không match, kiểm tra bytes/encoding tại nguồn. Xác nhận editor có đang tự chuyển encoding khi mở hay không.
+If characters appear garbled, NUL bytes appear, or timestamps look normal in an editor while parsers fail to match, inspect raw bytes and encoding at the source. Verify whether your editor silently converts encoding on open.
 
-Đổi encoding của file đang được tail có thể làm offset byte cũ không khớp ranh giới ký tự. Tài liệu nêu cần xử lý việc bắt đầu đọc đúng encoding khi thay đổi. [Lưu ý thay encoding khi Agent đang tail](https://docs.datadoghq.com/agent/logs/advanced_log_collection/#log-file-encodings).
+Changing the encoding of a file currently being tailed can misalign old byte offsets against character boundaries. Documentation notes the need to handle reading cleanly with the new encoding when switching. [Encoding changes while tailing](https://docs.datadoghq.com/agent/logs/advanced_log_collection/#log-file-encodings).
 
-Lập kế hoạch trên môi trường thử trước khi áp dụng. Không reset offset toàn bộ để “thử xem có hết lỗi” vì có thể đọc lại nhiều dữ liệu. Ghi rõ dữ liệu nào có nguy cơ lặp và cách nhận biết event thử mới.
+Plan changes in a test environment before rollout. Do not reset all offsets just to "see if the error goes away," as that can re-read large volumes of data. Record which data risks duplication and how new test events will be identified.
 
-## 6. Điều tra rotation bằng file identity, quyền và tốc độ đọc
+## 6. Investigate rotation via file identity, permissions, and read throughput
 
-Rotation thay đổi quan hệ giữa đường dẫn, file đang mở và nơi ứng dụng tiếp tục ghi. Kiểm tra cơ chế thật sự dùng: ứng dụng tự rotate, logrotate, runtime container hay một tác nhân khác.
+Rotation alters the relationship between path, open file handle, and where the application keeps writing. Identify the mechanism actually in use: application self-rotation, `logrotate`, container runtime, or another agent.
 
-### 6.1. Phân biệt rename/create với copytruncate
+### 6.1. Distinguish rename/create from copytruncate
 
-| Cơ chế | Thay đổi ở nguồn | Điều cần kiểm tra |
+| Mechanism | Source change | What to check |
 | --- | --- | --- |
-| Rename rồi tạo file mới | File cũ đổi tên, đường dẫn active trỏ tới file mới | Agent còn đọc file cũ và có đọc được file mới không; ứng dụng đã ghi vào đâu |
-| Copytruncate | Nội dung được copy, file gốc bị truncate | Khoảng copy/truncate, kích thước file và việc nhận biết thay đổi |
-| Ứng dụng tự mở file theo ngày | Tên file active thay đổi theo lịch | Path pattern có chọn file mới, giới hạn tailing và quyền |
-| Container/runtime rotation | Runtime quản lý nguồn logs | Cấu hình runtime, lifecycle container và phương thức Agent thu thập |
+| Rename then create new file | Old file renamed; active path points to new file | Does Agent still finish old file and read new file; where is app writing? |
+| Copytruncate | Content copied; original file truncated | Copy/truncate race window, file size, and change detection |
+| App opens daily-named files | Active filename changes on schedule | Does path pattern match new file, tailing limits, and permissions? |
+| Container/runtime rotation | Runtime manages log files | Runtime config, container lifecycle, and Agent collection method |
 
-Mỗi cơ chế có hành vi riêng; không đổi cơ chế rotation chỉ để khớp một giả thuyết chưa được kiểm chứng. Với copytruncate, cần chú ý dữ liệu ghi đồng thời trong cửa sổ copy/truncate và kiểm tra trên tải đại diện.
+Each mechanism has distinct behavior; do not change the rotation strategy merely to fit an unverified hypothesis. For `copytruncate`, watch for writes occurring during the copy/truncate window and test under representative load.
 
-### 6.2. Thu metadata ngay trước và sau rotation
+### 6.2. Collect metadata immediately before and after rotation
 
-Trên Linux, ví dụ lệnh chỉ đọc cho một nguồn đã biết:
+On Linux, read-only example commands for a known source:
 
 ```shell
 stat /var/log/checkout/app.log
@@ -338,9 +338,9 @@ ls -li /var/log/checkout/
 getfacl /var/log/checkout/app.log
 ```
 
-Ghi inode/file identity, kích thước, modification time, owner/group và ACL. Xem ứng dụng còn ghi vào file cũ sau khi đường dẫn đã đổi hay không bằng công cụ phù hợp của hệ thống.
+Record inode/file identity, size, modification time, owner/group, and ACLs. Check whether the application keeps writing to the old unlinked/renamed file after the path switched using appropriate OS tools.
 
-Trên Windows, có thể bắt đầu bằng metadata và ACL:
+On Windows, start with file metadata and ACLs:
 
 ```powershell
 Get-Item -LiteralPath 'C:\Logs\Checkout\app.log' |
@@ -348,221 +348,221 @@ Get-Item -LiteralPath 'C:\Logs\Checkout\app.log' |
 Get-Acl -LiteralPath 'C:\Logs\Checkout\app.log'
 ```
 
-Những lệnh này giúp thu bằng chứng, chưa xác nhận service account có thể đọc theo cùng ngữ cảnh với shell. Kiểm tra quyền của danh tính Agent và mọi thư mục cha cần đi qua.
+These commands gather evidence; they do not verify that the service account can read in the same context as your interactive shell. Check permissions for the Agent's identity and every parent directory along the traversal path.
 
-### 6.3. File mới có thể không kế thừa quyền của file cũ
+### 6.3. New files may not inherit the old file's permissions
 
-Một log được đọc bình thường cho tới lần rotation đầu tiên thường gợi ý quyền hoặc path mới. Nếu chỉ cấp quyền trên file hiện có, file mới do rotation tạo có thể không giữ quyền đó.
+Logs reading cleanly until the very first rotation strongly suggest permissions or a new path. If permissions were granted manually only on the existing file, newly created post-rotation files may lack those permissions.
 
-Datadog hướng dẫn dùng quyền đọc phù hợp và duy trì ACL qua rotation trên Linux. Default ACL chỉ giúp các file mới được tạo trong điều kiện phù hợp; copytruncate giữ file gốc thay vì tạo file mới. [Tài liệu File Permissions for Rotating Logs](https://docs.datadoghq.com/logs/guide/setting-file-permissions-for-rotating-logs/).
+Datadog documents granting read permissions and preserving ACLs across rotation on Linux. Default ACLs only apply to newly created files under matching conditions; `copytruncate` retains the original file rather than creating a new one. [File Permissions for Rotating Logs](https://docs.datadoghq.com/logs/guide/setting-file-permissions-for-rotating-logs/).
 
-Sửa quyền có phạm vi: danh tính Agent cần đọc log và truy cập thư mục cần thiết. Không dùng mở quyền ghi rộng cho mọi người như cách chữa thiếu quyền đọc.
+Apply scoped permissions: the Agent identity needs read access to logs and traversal access to parent directories. Never grant world-writable permissions as a workaround for missing read access.
 
-Nếu cần hook trong logrotate, sửa cấu hình đang quản lý đúng nguồn; tránh tạo hai rule quản lý cùng file. Tài liệu Datadog có lưu ý lỗi duplicate log entry khi cấu hình trùng. [Hướng dẫn duy trì ACL khi rotation](https://docs.datadoghq.com/logs/guide/setting-file-permissions-for-rotating-logs/).
+If a `logrotate` hook is needed, edit the rule managing that exact source; avoid creating two rules matching the same file. Datadog documentation warns of duplicate log entries caused by overlapping rotation configs. [Maintaining ACLs across rotation](https://docs.datadoghq.com/logs/guide/setting-file-permissions-for-rotating-logs/).
 
-### 6.4. Kiểm tra path và giới hạn số files được tail
+### 6.4. Check path patterns and open-file tailing limits
 
-Nếu ứng dụng đổi tên file theo ngày, path chỉ khớp tên hôm qua sẽ không thu file hôm nay. Nếu wildcard quá rộng, Agent có thể phải xem rất nhiều files ngoài dự kiến.
+If the application rotates into daily filenames, a path matching yesterday's name misses today's file. If a wildcard is too broad, the Agent may monitor far more files than intended.
 
-Agent hỗ trợ wildcard paths, `exclude_paths` và giới hạn `logs_config.open_files_limit` cho số files tail đồng thời. [Tài liệu Tail Directories Using Wildcards](https://docs.datadoghq.com/agent/logs/advanced_log_collection/#tail-directories-using-wildcards).
+The Agent supports wildcard paths, `exclude_paths`, and `logs_config.open_files_limit` for concurrent tailed files. [Tail Directories Using Wildcards](https://docs.datadoghq.com/agent/logs/advanced_log_collection/#tail-directories-using-wildcards).
 
-Đối chiếu danh sách path thật với cấu hình và status. Không mở rộng thành `/var/log/*` chỉ để tìm lại một nguồn; phạm vi mới có thể thu dữ liệu ngoài nhu cầu, tăng volume hoặc tạo nhiều đường đọc chồng nhau.
+Compare actual filesystem paths against config and status. Do not widen paths to `/var/log/*` just to recover one source; broad globs pull unwanted data, inflate volume, or create overlapping readers.
 
-Tách ba câu hỏi: file có tồn tại, nó có khớp cấu hình, và Agent có đang tail nó. Câu trả lời “có” cho câu đầu chưa chứng minh hai câu sau.
+Separate three questions: does the file exist, does it match config, and is the Agent actively tailing it. Answering "yes" to the first does not prove the other two.
 
-## 7. Nhận biết unread bytes và backpressure sau rotation
+## 7. Recognize unread bytes and backpressure after rotation
 
-Sau khi phát hiện rotation, Agent tiếp tục đọc file cũ trong `logs_config.close_timeout`, mặc định 60 giây. Nếu còn bytes chưa đọc khi hết thời gian, Agent đóng file và ghi cảnh báo. Từ Agent 7.82 trở lên, status có thông tin Logs Agent Backpressure để hỗ trợ khoanh vùng. [Tài liệu Troubleshoot Missing Log Bytes](https://docs.datadoghq.com/agent/troubleshooting/missing_log_bytes/).
+After detecting rotation, the Agent keeps reading the rotated file for `logs_config.close_timeout`, defaulting to 60 seconds. If unread bytes remain when the timeout expires, the Agent closes the file and logs a warning. From Agent 7.82 onward, status includes Logs Agent Backpressure details to aid isolation. [Troubleshoot Missing Log Bytes](https://docs.datadoghq.com/agent/troubleshooting/missing_log_bytes/).
 
-Nếu có cảnh báo unread bytes, đó là bằng chứng cụ thể về dữ liệu chưa đọc trong phạm vi file và thời điểm được nêu. Không quy nó thành số events chính xác nếu chưa biết kích thước/ranh giới từng event.
+An unread-bytes warning is concrete evidence of unread data for that specific file and timestamp. Do not convert it into an exact event count without knowing individual event sizes and boundaries.
 
-### 7.1. Gắn cảnh báo với nguồn và thời điểm
+### 7.1. Tie the warning to source and timestamp
 
-Ghi:
+Record:
 
 ```text
-File bị ảnh hưởng:
-Thời điểm phát hiện/cảnh báo:
-Số unread bytes:
-Mốc rotation tương ứng:
-Volume và tốc độ ghi của ứng dụng:
-Trạng thái gửi logs quanh cùng thời điểm:
-Backpressure của Agent nếu phiên bản có cung cấp:
+Affected file:
+Warning detection timestamp:
+Unread byte count:
+Corresponding rotation timestamp:
+Application write volume and rate:
+Logs delivery status around the same time:
+Agent backpressure metrics/status if provided by version:
 ```
 
-Nếu cảnh báo lặp lại đúng lúc tải cao, xem đường gửi, CPU, network và xử lý trong Agent. Một Agent chưa gửi được logs do lỗi mạng có thể chậm đọc nguồn; việc parser phía Datadog trông đúng không giải quyết được điểm nghẽn đó.
+If warnings repeat during high load, check delivery path, CPU, network, and internal Agent processing. An Agent failing to flush logs over the network can stall reading sources; an accurate Datadog parser will not clear that bottleneck.
 
-Tài liệu Datadog nêu các nguyên nhân như delivery errors, tốc độ log lớn, processing/multi-line và giới hạn tài nguyên. Metric `datadog.agent.logs.bytes_missed` hỗ trợ theo dõi lượng bytes không đọc kịp từ rotated files. [Tài liệu Missing Log Bytes](https://docs.datadoghq.com/agent/troubleshooting/missing_log_bytes/).
+Datadog documentation cites causes such as delivery errors, high log throughput, processing/multi-line overhead, and resource limits. The metric `datadog.agent.logs.bytes_missed` tracks unread bytes missed from rotated files. [Missing Log Bytes](https://docs.datadoghq.com/agent/troubleshooting/missing_log_bytes/).
 
-### 7.2. Tăng timeout cần đi cùng điều tra điểm nghẽn
+### 7.2. Raising timeout must accompany bottleneck investigation
 
-Ví dụ cấu hình khi bằng chứng cho thấy Agent cần thêm thời gian đọc file cũ:
+Example configuration when evidence shows the Agent needs extra time to drain rotated files:
 
 ```yaml
 logs_config:
   close_timeout: 180
 ```
 
-Đây là giá trị minh họa, không phải mức khuyến nghị cho mọi nguồn. Timeout dài hơn giữ rotated files mở lâu hơn và có thể tăng file descriptors hoặc disk usage. [Hướng dẫn điều chỉnh Close Timeout](https://docs.datadoghq.com/agent/troubleshooting/missing_log_bytes/#give-the-agent-more-time-to-read-rotated-files).
+This is an illustrative value, not a universal recommendation for all sources. Longer timeouts hold rotated files open longer and can increase file descriptors or disk usage. [Adjusting Close Timeout](https://docs.datadoghq.com/agent/troubleshooting/missing_log_bytes/#give-the-agent-more-time-to-read-rotated-files).
 
-Nếu tốc độ ghi luôn vượt tốc độ xử lý hoặc gửi, kéo dài timeout chỉ thêm thời gian chờ. Sau mỗi thay đổi, quan sát dưới tải đại diện và qua nhiều chu kỳ rotation. Kiểm tra cảnh báo mới, backlog, tài nguyên và dữ liệu thực nhận trước khi điều chỉnh tiếp.
+If write rate persistently exceeds processing or delivery rate, lengthening timeouts only delays closure. After any change, observe under representative load and across multiple rotation cycles. Check new warnings, backlog, resources, and received data before adjusting further.
 
-### 7.3. Giữ file đủ lâu để có cơ hội đọc
+### 7.3. Keep rotated files long enough to be read
 
-Agent lưu vị trí đọc cho file logs; khả năng tiếp tục đọc phụ thuộc dữ liệu nguồn còn truy cập được. Với container, nếu nguồn bị gỡ trước khi việc gửi phục hồi, dữ liệu có thể không còn để đọc tiếp. [Tài liệu Mechanisms to Ensure Logs are Not Lost](https://docs.datadoghq.com/logs/guide/mechanisms-ensure-logs-not-lost/).
+The Agent tracks read offsets for log files; resuming reads depends on source files remaining accessible. In containers, if a source container is removed before delivery recovers, buffered data may no longer exist to read. [Mechanisms to Ensure Logs are Not Lost](https://docs.datadoghq.com/logs/guide/mechanisms-ensure-logs-not-lost/).
 
-Đối chiếu chính sách rotation, nén, xóa và thời gian giữ nguồn với tốc độ thu thập thực tế. Không xóa hoặc truncate file còn là bằng chứng chỉ để hết cảnh báo. Nếu dữ liệu đã mất, ghi rõ khoảng và phạm vi đã xác nhận; không dùng cách sửa cho dữ liệu tương lai để tuyên bố dữ liệu cũ đã được khôi phục.
+Compare rotation, compression, deletion, and source retention policies against actual collection throughput. Never delete or truncate files holding evidence just to silence warnings. If data was lost, record the confirmed window and scope; do not use fixes for future logs to claim historical data was recovered.
 
-## 8. Ba tình huống phân biệt nguyên nhân
+## 8. Three scenarios to distinguish root causes
 
-Các tình huống dưới đây là giả định. Mục tiêu là luyện cách nối dấu hiệu với bằng chứng, không mô tả sự cố đã xảy ra trên một hệ thống cụ thể.
+These scenarios are hypothetical. The goal is to practice linking symptoms to evidence, not to describe an actual incident on a specific system.
 
-### 8.1. Deploy đổi format làm parser không còn khớp
+### 8.1. Deployment changed format, breaking the parser
 
-**Hiện tượng:** biểu đồ dựa trên `duration_ms` trống sau release mới. Message vẫn tìm được bằng một chuỗi nhận diện riêng.
+**Symptom:** charts built on `duration_ms` go empty after a new release. Messages remain searchable via an identifying substring.
 
-**Bằng chứng:** format cũ có `duration_ms=245`; format mới đổi thành `duration=245.7ms`. Rule cũ chờ đúng tên trường và số nguyên. Pipeline filter vẫn khớp, timestamp đúng, Agent không có lỗi đọc hoặc gửi.
+**Evidence:** the old format had `duration_ms=245`; the new format switched to `duration=245.7ms`. The old rule expected the exact field name and an integer. Pipeline filters still match, timestamps are accurate, and the Agent reports no read or send errors.
 
-**Kết luận:** dữ liệu đến nhưng cấu trúc không còn phù hợp với parser. Chưa có bằng chứng mất logs tại nguồn.
+**Conclusion:** data arrives, but its structure no longer matches the parser. There is no evidence of source log loss.
 
-**Cách xử lý:** thống nhất schema duration và đơn vị, cập nhật rule có phạm vi cho format mới hoặc giữ tương thích các format còn tồn tại. Thử số nguyên, số thập phân, lỗi và trường tùy chọn; kiểm tra metric/dashboard phụ thuộc có còn dùng đúng kiểu số.
+**Remediation:** standardize duration schema and units, update scoped rules for the new format or preserve compatibility for surviving formats. Test integers, decimals, error lines, and optional fields; verify dependent metrics/dashboards still receive the right numeric type.
 
-**Xác minh:** tạo event mới của cả format còn được hỗ trợ, xem trường đã trích, đơn vị và truy vấn. Không chỉ kiểm tra rule báo match với một mẫu.
+**Verification:** emit new events for every supported format, inspecting extracted fields, units, and queries. Do not stop after testing a rule against a single sample.
 
-### 8.2. Timestamp thiếu offset khiến event đi sang cửa sổ khác
+### 8.2. Missing timezone offset shifts events to another window
 
-**Hiện tượng:** logs được tạo lúc 10:15 giờ Việt Nam không xuất hiện trong cửa sổ mong đợi. Mở rộng tìm kiếm thấy event có official timestamp 10:15 UTC.
+**Symptom:** logs emitted at 10:15 Vietnam time do not appear in the expected window. Expanding the search reveals the events carrying official timestamp 10:15 UTC.
 
-**Bằng chứng:** ứng dụng ghi `2026-11-30 10:15:00.123`, nguồn được xác nhận UTC+07:00. Parser xử lý như UTC. Event time kỳ vọng là 03:15 UTC, nên sai khác +7 giờ sau khi so cùng múi giờ.
+**Evidence:** the application writes `2026-11-30 10:15:00.123`, and the source is confirmed as UTC+07:00. The parser treated it as UTC. Expected event time is 03:15 UTC, creating a +7 hour offset when compared in the same timezone.
 
-**Kết luận:** lỗi nằm ở diễn giải timestamp; không phải dữ liệu đến muộn 7 giờ chỉ từ dấu hiệu này.
+**Conclusion:** the bug lies in timestamp interpretation; this symptom alone does not mean data arrived 7 hours late.
 
-**Cách xử lý:** chuẩn hóa timestamp ứng dụng có offset hoặc cấu hình parse với timezone đúng, rồi remap trường đã parse thành official timestamp. Đọc toàn bộ preprocessing/pipelines để tránh remapper khác đổi lại kết quả.
+**Remediation:** normalize application timestamps to include offsets or configure parsing with the right timezone, then remap the parsed field to official timestamp. Review all preprocessing and pipelines so no later remapper overwrites it.
 
-**Xác minh:** gửi event mới có thời điểm và định danh đã biết, so UTC kỳ vọng với official timestamp, rồi xem trong display timezone của người trực. Dữ liệu cũ vẫn cần được phân biệt với dữ liệu sau sửa.
+**Verification:** emit a fresh event with a known time and ID, compare expected UTC against official timestamp, and check in the operator's display timezone. Old data must still be distinguished from post-fix data.
 
-### 8.3. Mất logs sau rotation do file mới thiếu quyền
+### 8.3. Logs lost after rotation because new file lacks permissions
 
-**Hiện tượng:** trước nửa đêm thu thập ổn định; sau rotation, service vẫn ghi log nhưng không thấy events mới.
+**Symptom:** collection runs smoothly before midnight; after rotation, the service keeps logging while no new events appear.
 
-**Bằng chứng:** path active có file mới với owner/ACL khác. Quyền từng được cấp chỉ trên file cũ. Agent báo lỗi đọc file mới, trong khi pipeline vẫn parse được những logs đã tới trước đó.
+**Evidence:** the active path points to a new file with different owner/ACLs. Permissions were previously granted only to the old file. The Agent logs read errors on the new file, while pipelines continue parsing logs received earlier.
 
-**Kết luận:** điểm thiếu dữ liệu nằm tại quyền đọc sau rotation. Sửa Grok hoặc mở rộng time range không làm file mới được đọc.
+**Conclusion:** missing data stems from post-rotation read permissions. Editing Grok or widening the time range will not make the new file readable.
 
-**Cách xử lý:** duy trì quyền đọc và truy cập thư mục cho danh tính Agent qua cơ chế rotation đang dùng, rồi kiểm tra lại trên file mới kế tiếp.
+**Remediation:** preserve read permissions and directory traversal access for the Agent identity through the active rotation mechanism, then verify on the next created file.
 
-**Xác minh:** tạo event trước và sau một lần rotation thử được kiểm soát; xác nhận Agent đọc cả hai, metadata file mới đúng và dữ liệu tới Datadog. Nếu còn cảnh báo unread bytes, điều tra thêm backpressure thay vì coi việc sửa ACL đã giải quyết mọi nguyên nhân.
+**Verification:** generate events before and after a controlled test rotation; confirm the Agent reads both, new file metadata is right, and data reaches Datadog. If unread-bytes warnings still appear, investigate backpressure rather than assuming the ACL fix solved everything.
 
-## 9. Thực hiện thay đổi nhỏ và kiểm chứng đầu cuối
+## 9. Make small changes and verify end-to-end
 
-Giữ chuỗi lập luận:
-
-```text
-Dấu hiệu → event/file đại diện → lớp thất bại → thay đổi cụ thể
-         → dữ liệu mới → kết quả qua tải và rotation đại diện
-```
-
-### 9.1. Trước thay đổi
-
-Lưu cấu hình liên quan và bộ mẫu đã che thông tin nhạy cảm. Ghi source path, version ứng dụng, version Agent, filter pipeline, parser source, date mapping và cơ chế rotation.
-
-Chọn tiêu chí đạt theo lỗi đang xử lý. Ví dụ:
-
-| Vấn đề | Tiêu chí xác minh |
-| --- | --- |
-| Thiếu attributes | Mẫu đại diện có trường đúng tên, đúng kiểu và đúng nội dung |
-| Timestamp sai | Official timestamp trùng thời điểm kỳ vọng khi quy về UTC |
-| Multi-line sai | Một event logic có đủ stack trace và không ghép header event tiếp theo |
-| Không đọc file mới | Agent đọc file sau rotation bằng danh tính vận hành |
-| Unread bytes | Không còn cảnh báo mới dưới tải/rotation đã chọn và nguồn thử tới đủ |
-| Nghi gửi trùng | Các event thử có định danh riêng không xuất hiện lặp ngoài dự kiến |
-
-Các tiêu chí được giới hạn trong phạm vi và điều kiện thử. Nếu chỉ thử tải thấp, ghi rõ còn cần quan sát giờ cao điểm.
-
-### 9.2. Sau thay đổi
-
-Tạo logs mới bằng cách ứng dụng hỗ trợ trong môi trường thử hoặc phạm vi vận hành cho phép. Đặt định danh thử rõ ràng, chẳng hạn `diagnostic_id=rotation-demo-01`, để lần theo dữ liệu mà không cần dùng thông tin người dùng thật.
-
-Theo dõi các mốc:
-
-1. Event được ứng dụng ghi đúng format và timestamp.
-2. Agent đọc đúng source, không lỗi quyền/encoding hoặc gửi dữ liệu.
-3. Message trong Datadog có event boundary đúng.
-4. Fields và official timestamp đúng.
-5. Query, dashboard hoặc monitor phụ thuộc đọc được event mới.
-6. Sau rotation, file mới tiếp tục được thu và không có dấu hiệu mất/lặp bất thường.
-
-Không chờ một event cũ tự thay đổi sau khi sửa ingest pipeline. Đồng thời, không dùng một dòng test gửi qua API trực tiếp để chứng minh đường file tailing đã hoạt động: hai đường khác nhau.
-
-### 9.3. Theo dõi tác động tới volume và correlation
-
-Sửa multi-line có thể làm số events giảm trong khi tổng nội dung vẫn gần tương đương vì các dòng stack trace được ghép đúng. Sửa parser có thể làm biểu đồ duration xuất hiện trở lại mà lượng bytes ingest không thay đổi. Giữ cả ngữ nghĩa event và các phép đếm để giải thích kết quả.
-
-Nếu log phục vụ correlation với APM, kiểm tra request/trace identifiers cần thiết vẫn được giữ đúng. Nếu pipeline đổi tên field dùng trong truy vấn hay cảnh báo, rà lại các tài nguyên liên quan trong phạm vi thay đổi. Không coi field đẹp hơn trong panel là đủ khi monitor quan trọng còn tìm tên cũ.
-
-Sau sửa timestamp, hình dạng biểu đồ theo giờ có thể đổi. Ghi mốc cấu hình và phân biệt dữ liệu trước/sau để tránh giải thích nhầm một thay đổi processing thành biến động của ứng dụng.
-
-## 10. Ghi hồ sơ và chuẩn bị hỗ trợ
-
-Hồ sơ điều tra có thể theo mẫu:
+Maintain a clear reasoning chain:
 
 ```text
-Triệu chứng và câu hỏi cần trả lời:
-Site/org, service/env/version và nguồn file/container:
-Thời gian sự cố, timezone và mốc rotation:
-Phiên bản Agent và phương thức thu thập:
-Mẫu raw đã che thông tin nhạy cảm:
-Message/attributes/timestamp thực nhận:
-Pipeline filter, parser source và thứ tự processors liên quan:
-Cấu hình multi-line/encoding liên quan:
-File metadata và quyền trước/sau rotation:
-Agent errors, unread bytes hoặc backpressure tại cùng mốc:
-Giả thuyết đã loại trừ và bằng chứng:
-Thay đổi đã làm:
-Kết quả logs mới và vòng rotation sau sửa:
-Khoảng dữ liệu mất hoặc chưa xác minh:
-Owner và bước tiếp theo:
+Symptom → representative event/file → failing layer → targeted change
+        → fresh data → results under representative load and rotation
 ```
 
-Gửi kèm mẫu đủ đại diện và thời điểm chính xác khi cần đội khác hỗ trợ. Đừng chỉ gửi ảnh dashboard trống: ảnh không cho biết Agent đã đọc chưa, event có timestamp nào hoặc query đang phụ thuộc field bị lỗi.
+### 9.1. Before making changes
 
-Nếu không thể khôi phục phần logs đã mất, ghi nhận giới hạn đó cùng nguyên nhân đã xác nhận. Biện pháp phòng ngừa cần gắn với điểm hỏng: kiểm tra schema khi đổi logging, giữ timezone rõ, kiểm tra quyền qua rotation và theo dõi unread bytes thay vì chỉ nhìn Agent service còn chạy.
+Save relevant configurations and redacted sample sets. Record source paths, application version, Agent version, pipeline filters, parser source attributes, date mappings, and rotation mechanism.
 
-## 11. Bài thực hành
+Define pass criteria matching the active issue. Example:
 
-### 11.1. Chọn lớp điều tra cho từng dấu hiệu
-
-| Dấu hiệu giả định | Bước đầu phù hợp |
+| Issue | Verification criterion |
 | --- | --- |
-| Message tìm được, `@duration_ms` không có | Xem raw event và đường pipeline/parser |
-| Event có giờ lệch 7 tiếng | Quy về cùng UTC, kiểm tra nguồn timezone và official timestamp |
-| Chỉ ngừng sau tạo file mới | So quyền, identity, path và Agent status sau rotation |
-| Stack trace mỗi dòng một event | Kiểm tra framing/multi-line trước Grok |
-| Có warning bytes chưa đọc sau rotation | Gắn warning với file, tải và backpressure |
-| Parser test đúng nhưng event mới sai | Kiểm tra filter, source attribute và processors trong đường thật |
+| Missing attributes | Representative samples carry accurate field names, types, and values |
+| Wrong timestamp | Official timestamp matches expected instant when normalized to UTC |
+| Broken multi-line | One logical event holds full stack trace without merging next header |
+| New file unreadable | Agent reads post-rotation file under operational identity |
+| Unread bytes | No new warnings under selected load/rotation and test source arrives intact |
+| Suspected duplicates | Uniquely identified test events do not appear multiple times unexpectedly |
 
-Với mỗi dòng, viết thêm một điều chưa thể kết luận. Chẳng hạn “chưa có duration_ms” chưa chứng minh mất logs; “Agent chạy” chưa chứng minh file mới đọc được.
+Criteria are bounded by the tested scope and conditions. If tested only under low load, note that peak-hour observation is still required.
 
-### 11.2. Tạo bộ mẫu và kết quả kỳ vọng
+### 9.2. After making changes
 
-Chuẩn bị trong môi trường học:
+Generate new logs via mechanisms supported by the application in a test or authorized operational scope. Include a clear test identifier, such as `diagnostic_id=rotation-demo-01`, to trace data without using real user data.
 
-- Một log bình thường và một error có stack trace.
-- Một mẫu timestamp có offset và một mẫu không có offset nhưng biết timezone nguồn.
-- Hai format cũ/mới nếu đang thay schema.
-- Một event ngay trước và một event ngay sau rotation thử.
+Track these checkpoints:
 
-Lập bảng expected fields, expected UTC và expected event boundaries trước khi thử parser. Nếu không có môi trường Agent, hoàn thành phần phân tích mẫu và mô tả phép thử rotation cần làm; đánh dấu chưa kiểm chứng thực tế thay vì tự điền kết quả thành công.
+1. Event is written by the application in the expected format and timestamp.
+2. Agent reads the right source without permission, encoding, or send errors.
+3. Message in Datadog has accurate event boundaries.
+4. Parsed fields and official timestamp are right.
+5. Dependent queries, dashboards, or monitors read the new event.
+6. After rotation, the new file continues collecting with no unexpected loss or duplication.
 
-### 11.3. Kết quả cần bàn giao
+Do not wait for an old event to change after editing an ingest pipeline. Likewise, do not send a test line directly via HTTP API to prove file tailing works: those are two separate paths.
 
-Một kết quả đạt yêu cầu trả lời được:
+### 9.3. Monitor impact on volume and correlation
 
-1. Event bị mất tại nguồn/collection hay vẫn tồn tại nhưng sai cấu trúc/thời gian?
-2. Cấu hình có hiệu lực nào gây ra hoặc liên quan đến lỗi?
-3. Bằng chứng nào loại trừ các giả thuyết còn lại?
-4. Sau sửa, event mới có trường và official timestamp đúng chưa?
-5. Qua rotation và tải đã chọn, Agent còn đọc liên tục và không tạo trùng ngoài dự kiến không?
-6. Có khoảng dữ liệu nào còn mất hoặc chưa đủ bằng chứng để xác nhận không?
+Fixing multi-line framing can reduce event counts while total byte volume stays roughly equal because stack trace lines are merged properly. Fixing a parser can make duration charts reappear without changing ingested byte volume. Track both event semantics and raw counts to explain changes.
 
-Giữ kết luận đúng phạm vi đã thử. Nhờ đó, người trực có thể tiếp tục điều tra từ bằng chứng cụ thể, thay vì lặp lại việc sửa parser, giờ và rotation cùng lúc mà không biết thay đổi nào thực sự có tác dụng.
+If logs support APM correlation, verify required request/trace identifiers remain intact. If a pipeline renames a field used in queries or alerts, audit all affected assets in scope. Making a field look cleaner in a panel is insufficient if a critical monitor still queries the old name.
+
+After fixing timestamps, hourly chart shapes may shift. Record the config change timestamp and separate pre/post data so processing fixes are not mistaken for application traffic swings.
+
+## 10. Record findings and prepare escalation
+
+An investigation record can follow this template:
+
+```text
+Symptom and question to answer:
+Site/org, service/env/version, and file/container source:
+Incident time, timezone, and rotation anchor:
+Agent version and collection method:
+Redacted raw sample:
+Actual received message/attributes/timestamp:
+Pipeline filter, parser source, and relevant processor order:
+Relevant multi-line/encoding settings:
+File metadata and permissions pre/post-rotation:
+Agent errors, unread bytes, or backpressure at same timestamp:
+Ruled-out hypotheses and evidence:
+Changes applied:
+Results on new logs and post-fix rotation cycle:
+Lost or unverified data window:
+Owner and next step:
+```
+
+Include representative samples and exact timestamps when escalating to another team. Never send only an empty dashboard screenshot: a screenshot does not show whether the Agent read the file, what timestamp events carried, or which broken field the query depends on.
+
+If lost logs cannot be recovered, document that limitation alongside the verified root cause. Prevention must target the breaking point: validate schemas on logging updates, keep offsets explicit in timestamps, enforce permissions across rotation, and monitor unread bytes instead of merely checking that the Agent service is running.
+
+## 11. Lab exercise
+
+### 11.1. Select the investigation layer for each symptom
+
+| Hypothetical symptom | Appropriate first step |
+| --- | --- |
+| Message searchable, `@duration_ms` missing | Inspect raw event and pipeline/parser path |
+| Events shifted by 7 hours | Normalize to UTC; check source timezone and official timestamp |
+| Stops only after new file creation | Compare permissions, identity, path, and Agent status post-rotation |
+| Stack trace split one event per line | Check framing/multi-line rules before Grok |
+| Warning for unread bytes after rotation | Tie warning to file, throughput, and backpressure |
+| Parser test passes, live events still wrong | Inspect pipeline filter, source attribute, and live processor chain |
+
+For each row, write one thing that cannot yet be concluded. For example, "missing `duration_ms`" does not prove log loss; "Agent running" does not prove the new file is readable.
+
+### 11.2. Build a sample set and expected outputs
+
+Prepare in a learning environment:
+
+- One normal log and one error with a stack trace.
+- One timestamp sample with offset and one without offset where source timezone is known.
+- Both old and new formats if changing schemas.
+- One event right before and one right after a test rotation.
+
+Create a table of expected fields, expected UTC timestamps, and expected event boundaries before testing parsers. If you lack an Agent environment, complete the sample analysis and outline the required rotation test; mark what was not verified live rather than fabricating passing test results.
+
+### 11.3. Deliverables
+
+A passing deliverable answers:
+
+1. Were events lost at source/collection, or present with broken structure/timestamps?
+2. Which active configuration caused or contributed to the failure?
+3. What evidence rules out competing hypotheses?
+4. Post-fix, do new events carry accurate fields and official timestamps?
+5. Across selected rotation and load, does the Agent keep reading continuously without unexpected duplication?
+6. Is any data window still lost or lacking sufficient evidence to confirm?
+
+Keep conclusions bounded to the tested scope. This allows the next on-call engineer to continue from concrete evidence instead of simultaneously tweaking parsers, clocks, and rotation without knowing which change actually worked.

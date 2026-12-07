@@ -1,196 +1,196 @@
-# Jobs Monitoring trong Data Observability cho tác vụ dữ liệu
+# Jobs Monitoring in Data Observability for Data Workloads
 
-Một báo cáo chưa có dữ liệu mới có thể do job chưa được khởi chạy, job thất bại, một stage xử lý quá lâu hoặc đầu ra đã ghi nhưng không đạt yêu cầu dữ liệu. Chỉ nhìn CPU của cluster hoặc trạng thái cuối cùng của scheduler sẽ khó phân biệt các trường hợp này.
+A report missing fresh data could mean the job never started, the job failed, one stage ran far too long, or output was written without meeting data requirements. Looking only at cluster CPU or final scheduler status makes it hard to tell those cases apart.
 
-Data Observability: Jobs Monitoring trong Datadog tập trung vào việc thực thi tác vụ dữ liệu: độ tin cậy, thời gian chạy, tài nguyên và hiệu quả sử dụng compute. Bài này trình bày cách chọn đường thu phù hợp, định danh job/run, điều tra một lần chạy, nối với lineage và kiểm chứng bằng các events OpenLineage tổng hợp.
+Data Observability: Jobs Monitoring in Datadog focuses on data-job execution: reliability, runtime duration, resources, and compute efficiency. This lesson explains how to choose the right collection path, identify jobs/runs, investigate a run, link with lineage, and verify using synthetic OpenLineage events.
 
-## 1. Đặt Jobs Monitoring vào đúng phạm vi quan sát
+## 1. Place Jobs Monitoring in the Right Observability Scope
 
-| Góc nhìn | Câu hỏi chính | Ví dụ |
+| Perspective | Primary question | Example |
 |---|---|---|
-| Jobs Monitoring | Tác vụ nào lỗi, chạy lâu hoặc dùng tài nguyên kém hiệu quả? | Job tổng hợp đơn hàng mất 45 phút thay vì 10 phút |
-| Quality Monitoring | Dữ liệu đầu ra có đạt điều kiện mong đợi không? | Bảng cập nhật nhưng thiếu rows hoặc tăng nulls |
-| Data Streams Monitoring | Event đi qua producer, queue và consumer ra sao? | Lag của luồng Kafka trước bước tổng hợp |
-| Infrastructure Monitoring | Máy/cluster có giới hạn hoặc lỗi gì? | Executor thiếu memory, CPU throttling hoặc disk pressure |
-| Scheduler/orchestrator | Tác vụ nào được lên lịch, chờ hoặc điều phối? | DAG chưa được cấp slot để khởi chạy |
+| Jobs Monitoring | Which jobs fail, run slow, or use compute inefficiently? | Daily orders aggregation took 45 minutes instead of 10 |
+| Quality Monitoring | Does output data meet expected conditions? | Table updated, yet missing rows or elevated nulls |
+| Data Streams Monitoring | How do events move across producers, queues, and consumers? | Kafka stream lag ahead of an aggregation step |
+| Infrastructure Monitoring | What limits or faults exist on hosts/clusters? | Executor out of memory, CPU throttling, or disk pressure |
+| Scheduler/orchestrator | Which tasks are scheduled, queued, or orchestrated? | DAG still waiting on a slot to launch |
 
-Jobs Monitoring cho phép xem các jobs/runs, lỗi thực thi và tài nguyên liên quan, rồi so sánh nhiều lần chạy. Khả năng chi tiết phụ thuộc công nghệ và đường tích hợp. [Data Observability: Jobs Monitoring](https://docs.datadoghq.com/data_observability/jobs_monitoring/).
+Jobs Monitoring lets you inspect jobs/runs, execution errors, and associated resources, and compare across runs. Granularity depends on technology and integration path. [Data Observability: Jobs Monitoring](https://docs.datadoghq.com/data_observability/jobs_monitoring/).
 
-Một run báo thành công chưa chứng minh dữ liệu đúng hoặc đã sẵn sàng đúng hạn cho mọi downstream consumer. Ngược lại, một freshness alert không tự cho biết stage nào của job gây chậm. Hai góc nhìn cần được nối bằng định danh dữ liệu, lineage và timeline.
+A run reporting success does not prove data is valid or ready on time for every downstream consumer. Conversely, a freshness alert does not pinpoint which job stage caused slowness. Both perspectives should connect via data identifiers, lineage, and timelines.
 
-Tên sản phẩm cũng không có nghĩa mọi Kubernetes Job đã tự xuất hiện thành data job. Nếu workload chạy trên Kubernetes, vẫn phải chọn đường Jobs Monitoring được hỗ trợ cho công nghệ thực thi hoặc gửi events theo integration phù hợp.
+Product naming also does not mean every Kubernetes Job automatically appears as a data job. If workloads run on Kubernetes, you must still choose a supported Jobs Monitoring path for the execution engine or emit events via a suitable integration.
 
-## 2. Phân biệt job, run và những cấp thực thi bên trong
+## 2. Distinguish Jobs, Runs, and Internal Execution Levels
 
-Một job là định nghĩa logic có thể chạy nhiều lần. Một run là một lần thực thi cụ thể của định nghĩa đó. Tùy công nghệ, bên trong còn có workflow tasks, Spark jobs, stages hoặc tasks của Spark.
+A job is a logical definition that can execute repeatedly. A run is one concrete execution of that definition. Depending on technology, execution may further break into workflow tasks, Spark jobs, stages, or Spark tasks.
 
 ```mermaid
 flowchart TD
-    J[Job logic: daily_orders] --> R1[Run ngày thứ nhất]
-    J --> R2[Run ngày thứ hai]
+    J[Logical job: daily_orders] --> R1[Day 1 run]
+    J --> R2[Day 2 run]
     R2 --> T1[Task ingest]
     R2 --> T2[Task aggregate]
-    T2 --> S1[Spark stage đọc và lọc]
-    T2 --> S2[Spark stage shuffle và tổng hợp]
+    T2 --> S1[Spark stage read and filter]
+    T2 --> S2[Spark stage shuffle and aggregate]
     S2 --> K1[Parallel task 1]
     S2 --> K2[Parallel task 2]
     S2 --> K3[Parallel task 3]
 ```
 
-Không gọi mọi ô trong sơ đồ là cùng một “job”. Scheduler task thành công có thể chỉ chứng minh đã gửi một application đi chạy nếu code không đợi kết quả cuối. Một workflow có retry hoặc nhiều nhánh cũng có thể che một attempt lỗi trong kết quả tổng cuối cùng.
+Do not call every box in the diagram the same "job." A scheduler task succeeding may only mean it submitted an application if code does not await final completion. A workflow with retries or multiple branches can also mask a failed attempt inside the final overall status.
 
-Bản ghi điều tra cần giữ các lớp định danh:
+Investigation records should keep identifier layers distinct:
 
 ```text
 Platform / account / workspace / environment:
-Job name và định danh ổn định:
-Run ID và khoảng thời gian:
-Logical date hoặc data interval:
-Attempt / retry / backfill nếu có:
-Task/application/stage đang điều tra:
-Release/code version và cluster configuration:
-Inputs / outputs cùng partition dữ liệu liên quan:
+Job name and stable identifier:
+Run ID and time window:
+Logical date or data interval:
+Attempt / retry / backfill if applicable:
+Task/application/stage under investigation:
+Release/code version and cluster configuration:
+Inputs / outputs and involved data partitions:
 ```
 
-Các dòng trên là mẫu quản lý bằng chứng, không phải danh sách field được mọi integration cung cấp giống nhau. Dùng attributes thật của nguồn đang xem; ghi rõ phần do ứng dụng bổ sung.
+These lines form an evidence template, not a field list provided identically by every integration. Use the actual attributes from your source and note which ones are application-supplied.
 
-Giữ tên job ổn định qua các lần chạy. Không thêm UUID vào tên job để phân biệt runs vì cách đó làm mất lịch sử so sánh của cùng một tác vụ. Run ID và logical date phục vụ những mục đích khác: retry cùng kỳ dữ liệu vẫn cần xác định được từng lần thực thi.
+Keep job names stable across runs. Never append a UUID to a job name to distinguish runs, as that destroys historical comparison for the same job. Run IDs and logical dates serve distinct purposes: retries for the same data interval still need to identify each individual execution.
 
-## 3. Chọn đường thu theo công nghệ và cách triển khai
+## 3. Pick the Collection Path by Technology and Deployment Model
 
-Tài liệu Jobs Monitoring có hướng dẫn riêng cho Databricks, Airflow, dbt, AWS Glue, Azure Data Factory và Spark trên Kubernetes, EMR, Dataproc. Hãy chọn theo workload thật, không suy ra từ tên cloud provider. [Supported Jobs Monitoring setup paths](https://docs.datadoghq.com/data_observability/jobs_monitoring/#setup).
+Jobs Monitoring documentation provides separate guides for Databricks, Airflow, dbt, AWS Glue, Azure Data Factory, and Spark on Kubernetes, EMR, and Dataproc. Choose based on the actual workload rather than guessing from the cloud provider name. [Supported Jobs Monitoring setup paths](https://docs.datadoghq.com/data_observability/jobs_monitoring/#setup).
 
-| Workload | Điều cần xác định trước khi cấu hình |
+| Workload | What to confirm before configuring |
 |---|---|
-| Databricks | Workspace, kiểu compute, cách thu job metadata và tài nguyên |
-| Spark trên nền tảng quản lý hoặc Kubernetes | Driver/executors, phiên bản và cơ chế cài integration |
-| Airflow hoặc dbt | Integration/provider hoặc cơ chế events tương ứng |
-| Tác vụ nội bộ/custom ETL | Có thể phát lifecycle/lineage events theo contract nào |
-| Pipeline nhiều công nghệ | Nguồn nào sở hữu mỗi cấp run và quan hệ giữa chúng |
+| Databricks | Workspace, compute type, how job metadata and resources are collected |
+| Spark on managed platforms or Kubernetes | Driver/executors, versions, and integration installation method |
+| Airflow or dbt | Matching integration/provider or event mechanism |
+| In-house / custom ETL jobs | Which lifecycle/lineage event contract can be emitted |
+| Multi-technology pipelines | Which source owns each run level and how they link |
 
-Spark metric collection thông thường và Jobs Monitoring là hai khả năng cần phân biệt. Tài liệu Spark integration nêu rõ check đó phục vụ metrics/logs; có Spark dashboard chưa đủ để kết luận Jobs Monitoring đã có run timeline tương ứng. [Spark integration](https://docs.datadoghq.com/integrations/spark/).
+Standard Spark metric collection and Jobs Monitoring are two separate capabilities to distinguish. Spark integration docs note that check serves metrics/logs; having a Spark dashboard does not prove Jobs Monitoring has run timelines. [Spark integration](https://docs.datadoghq.com/integrations/spark/).
 
-### Ví dụ Databricks classic và serverless
+### Example: Databricks Classic and Serverless
 
-Đường Jobs Monitoring cho Databricks bắt đầu từ integration của workspace. Với all-purpose/job clusters, Agent được cài lên clusters; serverless không yêu cầu bước cài Agent lên compute. Global init script còn phụ thuộc access mode, nên cần chọn nhánh setup phù hợp thay vì áp một cách lên mọi cluster. [Jobs Monitoring for Databricks](https://docs.datadoghq.com/data_observability/jobs_monitoring/databricks/).
+Databricks Jobs Monitoring starts with the workspace integration. For all-purpose/job clusters, the Agent is installed on clusters; serverless requires no Agent installation on compute. Global init script support also depends on access mode, so pick the matching setup branch rather than applying one setup to all clusters. [Jobs Monitoring for Databricks](https://docs.datadoghq.com/data_observability/jobs_monitoring/databricks/).
 
-Kiểm tra job metadata và cluster telemetry như hai lớp bằng chứng. Thấy workspace trong integration không tự chứng minh tất cả clusters đã chạy init script thành công. Với serverless, cũng không nên tìm một host Agent giống classic cluster để làm tiêu chí bắt buộc.
+Verify job metadata and cluster telemetry as two separate layers of evidence. Seeing a workspace in integrations does not prove every cluster executed init scripts successfully. For serverless, also do not look for a classic-style host Agent as a mandatory prerequisite.
 
-### Ví dụ OpenLineage và Agent proxy
+### Example: OpenLineage and Agent Proxy
 
-Custom jobs có thể gửi OpenLineage events trực tiếp tới Datadog. Khi muốn tập trung API key và cấu hình đường gửi, Datadog Agent có thể đóng vai trò OpenLineage proxy; lúc đó ứng dụng gửi tới địa chỉ proxy đã cấu hình. [OpenLineage Agent proxy](https://docs.datadoghq.com/data_observability/jobs_monitoring/openlineage/datadog_agent_for_openlineage/).
+Custom jobs can send OpenLineage events directly to Datadog. To centralize API keys and submission routing, the Datadog Agent can act as an OpenLineage proxy; applications then send to the configured proxy address. [OpenLineage Agent proxy](https://docs.datadoghq.com/data_observability/jobs_monitoring/openlineage/datadog_agent_for_openlineage/).
 
-Proxy chỉ là đường chuyển events. Nó không tự tạo lifecycle cho một script chưa phát events, và không biến metadata ít ỏi thành Spark stage metrics. Tránh nạp hai đường phát cho cùng một run nếu chưa có quy tắc chống trùng và định danh thống nhất.
+The proxy is only an event forwarder. It does not invent lifecycles for a script that emits no events, nor turn sparse metadata into Spark stage metrics. Avoid feeding two emitters for the same run without deduplication rules and unified identifiers.
 
-## 4. Định nghĩa thành công và thời gian trước khi đọc biểu đồ
+## 4. Define Success and Timing Before Reading Charts
 
-Một job chạy lâu có thể do nhiều khoảng thời gian khác nhau:
+A job taking too long can stem from different intervals:
 
 ```text
-Giờ dự kiến bắt đầu
-  -> chờ scheduler / dependency
-  -> cấp hoặc khởi động compute
-  -> bắt đầu thực thi
-  -> đọc / biến đổi / ghi
-  -> kết thúc run
-  -> dữ liệu sẵn sàng cho consumer
+Scheduled start time
+  -> waiting on scheduler / dependencies
+  -> compute provisioning or startup
+  -> execution starts
+  -> read / transform / write
+  -> run ends
+  -> data ready for consumers
 ```
 
-Kiểm tra duration trong giao diện bao phủ khoảng nào theo công nghệ đó. Đừng mặc định mọi nền tảng tính cả queue time, compute startup và thời gian xuất bản dữ liệu giống nhau.
+Check which interval "duration" covers in the UI for that technology. Never assume every platform counts queue wait, compute startup, and data publishing time identically.
 
-Ví dụ một tác vụ cần dữ liệu sẵn sàng trước 08:00:
+Example of a job whose data must be ready before 08:00:
 
-| Run minh họa | Bắt đầu thực thi | Kết thúc | Duration | Dữ liệu sẵn sàng | Đánh giá nghiệp vụ |
+| Illustrative run | Execution start | Finish | Duration | Data ready | Business assessment |
 |---|---|---|---:|---|---|
-| A | 07:00 | 07:20 | 20 phút | 07:22 | Đúng hạn |
-| B | 07:45 | 08:05 | 20 phút | 08:07 | Trễ dù runtime không tăng |
-| C | 07:00 | 07:40 | 40 phút | 07:42 | Runtime tăng nhưng còn đúng hạn |
+| A | 07:00 | 07:20 | 20 min | 07:22 | On time |
+| B | 07:45 | 08:05 | 20 min | 08:07 | Late despite unchanged runtime |
+| C | 07:00 | 07:40 | 40 min | 07:42 | Runtime doubled yet still on time |
 
-Duration alert giúp phát hiện C khác baseline; để phát hiện B cần quan sát lịch thực thi, deadline hoặc độ mới dữ liệu thích hợp. Một job không khởi chạy có thể không tạo run để monitor failure/duration đánh giá, nên phải có cơ chế kiểm tra lần chạy được kỳ vọng hoặc freshness ở đầu ra.
+Duration alerts catch C deviating from baseline; catching B requires schedule, deadline, or data-freshness checks. A job that never started may not emit a run for failure/duration monitors to evaluate, so include expected-run or output-freshness checks.
 
-Không phát COMPLETE ngay khi code mới gửi một câu lệnh ghi bất đồng bộ. Thành công phải tương ứng với mốc do job contract quy định, chẳng hạn output đã commit và bước kiểm tra bắt buộc đã hoàn tất. Những yêu cầu chất lượng riêng vẫn cần được đo ở lớp dữ liệu phù hợp.
+Never emit `COMPLETE` as soon as code submits an asynchronous write statement. Success must match the milestone defined by the job contract, such as committed output and passed mandatory checks. Dedicated data-quality rules still require measurement at the data layer.
 
-## 5. Duyệt từ danh sách jobs tới một run bất thường
+## 5. Navigate from Jobs List to an Anomalous Run
 
-Trong Jobs Monitoring, chọn phạm vi account/workspace/environment và thời gian điều tra. Bắt đầu bằng những jobs lỗi, duration thay đổi hoặc dùng nhiều compute. Chọn một job để xem lịch sử runs, rồi mở run cụ thể và các lỗi/cấu hình liên quan. Với Spark, run view có thể cung cấp breakdown theo job/stage, resource metrics và task metrics để điều tra skew. [Explore Jobs Monitoring](https://docs.datadoghq.com/data_observability/jobs_monitoring/#explore-data-observability-jobs-monitoring).
+In Jobs Monitoring, select the account/workspace/environment scope and investigation window. Start with failing jobs, shifted durations, or heavy compute usage. Open a job to view run history, then inspect a specific run and its errors/configs. For Spark, run views can show job/stage breakdowns, resource metrics, and task metrics to investigate skew. [Explore Jobs Monitoring](https://docs.datadoghq.com/data_observability/jobs_monitoring/#explore-data-observability-jobs-monitoring).
 
-Một lần so sánh có ích cần giữ cùng điều kiện càng nhiều càng tốt:
+A useful comparison holds conditions as constant as possible:
 
-- Cùng job logic và loại chạy: lịch thường, backfill hay retry.
-- Khối lượng/phạm vi input tương đương hoặc có ghi khác biệt.
-- Cùng phiên bản code, hoặc biết rõ release thay đổi gì.
-- Cấu hình compute, số workers và loại node được lưu lại.
-- Cùng mốc duration và cách đếm attempts.
+- Same logical job and run type: regular schedule, backfill, or retry.
+- Comparable input volume/range, or explicit notes on differences.
+- Same code version, or clear visibility into release changes.
+- Recorded compute configuration, worker counts, and node types.
+- Consistent duration boundaries and attempt counting.
 
-So một backfill sáu tháng với một run xử lý một ngày có thể tạo kết luận sai về regression. Ngược lại, runtime giữ nguyên nhưng input giảm mạnh có thể che việc hiệu suất đã kém đi.
+Comparing a six-month backfill against a single-day run yields false conclusions about regression. Conversely, flat runtime while input drops sharply can mask performance degradation.
 
-## 6. Điều tra lỗi và Spark stage chạy lâu
+## 6. Investigate Failures and Slow Spark Stages
 
-### Từ failure tới nguyên nhân có thể sửa
+### From Failure to Fixable Cause
 
-Giữ run ID và thời điểm lỗi trước khi xem stack trace. Phân biệt lỗi logic, schema/permissions, thiếu dữ liệu đầu vào, dependency timeout, mất executor và lỗi compute startup.
+Capture run ID and failure timestamp before reading stack traces. Separate logic errors, schema/permission errors, missing inputs, dependency timeouts, lost executors, and compute startup failures.
 
-| Bằng chứng | Giả thuyết cần kiểm tra | Probe tiếp theo |
+| Evidence | Hypothesis to test | Next probe |
 |---|---|---|
-| Lỗi parse/cast tại cùng transformation | Schema hoặc dữ liệu đầu vào thay đổi | Schema, partition và code version |
-| Permission denied trước khi xử lý | Quyền truy cập nguồn/đích | Identity và grants của runtime |
-| Executor mất/OOM trong một stage | Memory pressure hoặc partition quá lớn | Task sizes, spill, GC và executor logs |
-| Hàng loạt timeouts tới một hệ thống | Dependency hoặc network | Dependency metrics cùng network/runtime config |
-| Retry thành công nhưng tổng thời gian tăng | Lỗi tạm thời hoặc capacity không ổn định | Attempts, thời điểm retry và tài nguyên |
-| Scheduler báo thành công nhưng output thiếu | Mốc success của wrapper chưa đủ | Kết quả thực thi bên trong và commit đầu ra |
+| Parse/cast errors in same transformation | Input schema or data shifted | Schema, partitions, and code version |
+| Permission denied before processing | Source/target access grants | Runtime identity and permissions |
+| Executor lost / OOM in one stage | Memory pressure or oversized partition | Task sizes, spill, GC, and executor logs |
+| Burst of timeouts to one system | Dependency or network issue | Dependency metrics and network/runtime config |
+| Retries succeed yet total duration climbs | Transient faults or unstable capacity | Attempts, retry timestamps, and resources |
+| Scheduler reports success yet output is missing | Wrapper success milestone is too shallow | Internal execution results and output commits |
 
-Một stack trace chỉ ra nơi phát hiện lỗi, chưa chắc là nơi đầu tiên tạo lỗi. Ví dụ bước ghi thất bại vì một phép biến đổi trước đó làm phình dữ liệu. Nối trace/logs với input/output và timeline thực thi để tránh sửa ở triệu chứng cuối cùng.
+A stack trace shows where an error was caught, not necessarily where it originated. For instance, a write step may fail because an earlier join inflated row volume. Link traces/logs with inputs/outputs and execution timelines to avoid patching only the final symptom.
 
-Nếu gửi lỗi dưới dạng metadata, loại bỏ credentials, SQL chứa giá trị nhạy cảm và payload khách hàng. Giữ error class, thông điệp đã rút gọn và định danh run đủ cho điều tra.
+When sending errors as metadata, scrub credentials, SQL containing sensitive literals, and customer payloads. Keep error class, sanitized message, and run identifiers sufficient for investigation.
 
-### Từ duration tới stage và task phân bố lệch
+### From Duration to Skewed Stages and Tasks
 
-Với Spark, bắt đầu từ stage chiếm thời gian hoặc lệch nhiều so với run baseline. Kiểm tra input, shuffle, spill, thời gian tasks và tài nguyên driver/executors trong cùng khoảng thời gian. CPU trung bình thấp toàn cluster có thể đi cùng một task cuối rất chậm.
+For Spark, start with the stage consuming the most time or diverging most from baseline runs. Inspect input, shuffle, spill, task durations, and driver/executor resources in the same window. Low cluster-wide average CPU can coincide with one very slow tail task.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
-Run baseline:
-  stage đọc: 2 phút
-  stage join: 4 phút
-  stage ghi: 2 phút
+Baseline run:
+  read stage: 2 min
+  join stage: 4 min
+  write stage: 2 min
 
-Run bất thường:
-  stage đọc: 2 phút
-  stage join: 22 phút
-  stage ghi: 2 phút
+Anomalous run:
+  read stage: 2 min
+  join stage: 22 min
+  write stage: 2 min
 ```
 
-Không bắt đầu bằng tăng toàn bộ workers. Trước hết kiểm tra stage join:
+Do not start by scaling up all workers. Inspect the join stage first:
 
-| Dạng bằng chứng | Hướng điều tra |
+| Evidence pattern | Investigation direction |
 |---|---|
-| Một vài tasks đọc nhiều dữ liệu và chạy lâu hơn phần lớn | Skew theo key hoặc partition |
-| Nhiều tasks spill mạnh | Memory/partition sizing và kiểu phép toán |
-| Shuffle tăng sau release | Join strategy, plan và dữ liệu trung gian |
-| Rất nhiều tasks nhỏ, overhead lớn | Phân mảnh input hoặc partition quá nhỏ |
-| Executors rảnh nhưng một task còn chạy | Parallelism hữu dụng hoặc straggler |
-| Driver bận hoặc thiếu memory | Phần xử lý tập trung ở driver |
+| A few tasks read far more data and run much longer than most | Key or partition skew |
+| Many tasks spill heavily | Memory/partition sizing and operation type |
+| Shuffle grows after a release | Join strategy, execution plan, and intermediate data |
+| Very many tiny tasks, high overhead | Input fragmentation or over-partitioning |
+| Executors sit idle while one task runs | Effective parallelism or straggler node |
+| Driver busy or out of memory | Driver-centralized processing |
 
-Spark có các cơ chế tối ưu partitions, join strategy và Adaptive Query Execution; hành vi cụ thể phụ thuộc phiên bản và plan. Đối chiếu tài liệu/runtime thật trước khi đổi cấu hình, rồi kiểm chứng bằng workload tương đương. [Apache Spark performance tuning](https://spark.apache.org/docs/latest/sql-performance-tuning.html).
+Spark provides tuning mechanisms for partitions, join strategies, and Adaptive Query Execution; exact behavior depends on version and plan. Consult real runtime docs before changing configs, then validate against an equivalent workload. [Apache Spark performance tuning](https://spark.apache.org/docs/latest/sql-performance-tuning.html).
 
-Các mẫu trên là giả thuyết vận hành. Một task dài có thể do node hoặc I/O bất thường, không chỉ skew. Cần kiểm tra nhiều bằng chứng trước khi sửa key distribution hay tăng memory.
+These patterns are operational hypotheses. A long task may result from a degraded node or I/O anomaly rather than skew alone. Corroborate multiple signals before altering key distribution or raising memory.
 
-### So sánh hiệu quả với cùng đơn vị
+### Compare Efficiency Using Consistent Units
 
-Có thể bổ sung phép tính nội bộ:
+You can add internal calculations:
 
 ```text
-Throughput hữu ích = lượng dữ liệu/record hợp lệ được xử lý / thời gian
-Chi phí trên đơn vị = chi phí được phân bổ / output hữu ích
-Tỷ lệ retry = số attempts thêm / số runs logic theo định nghĩa đã chọn
+Useful throughput = valid data/records processed / time
+Cost per unit     = allocated cost / useful output
+Retry rate        = extra attempts / logical runs per chosen definition
 ```
 
-Định nghĩa denominator trước khi tính. Không chia chi phí của cả cluster shared cho output của một job rồi coi đó là giá chính xác của job ấy. Output lớn hơn cũng chưa chắc hữu ích hơn nếu đó là dữ liệu trùng do retry hoặc join sai.
+Define the denominator before computing. Never divide an entire shared cluster's cost by one job's output and treat it as that job's exact unit cost. Larger output is also not automatically better if it stems from duplicates caused by retries or bad joins.
 
-## 7. Dùng lineage để đánh giá nguyên nhân và ảnh hưởng
+## 7. Use Lineage to Assess Causes and Blast Radius
 
-Một job thất bại không chỉ ảnh hưởng chính run đó. Nó có thể làm bảng phục vụ báo cáo không cập nhật, rồi làm model hoặc dashboard downstream dùng dữ liệu cũ.
+A failed job affects more than that single run. It can leave reporting tables stale, causing downstream models or dashboards to read outdated data.
 
 ```mermaid
 flowchart LR
@@ -200,103 +200,103 @@ flowchart LR
     F --> B[Finance dashboard]
 ```
 
-Trong Lineage, chọn job hoặc output asset làm anchor để xem upstream/downstream. Quan hệ được suy ra từ metadata và hoạt động đã thu; cửa sổ thời gian ảnh hưởng những dependencies xuất hiện. [Data Observability Lineage](https://docs.datadoghq.com/data_observability/lineage/).
+In Lineage, anchor on a job or output asset to trace upstream and downstream. Relationships are inferred from collected metadata and activity; the time window affects which dependencies appear. [Data Observability Lineage](https://docs.datadoghq.com/data_observability/lineage/).
 
-Các câu hỏi nên trả lời:
+Questions to answer:
 
-1. Job đang lỗi có chờ dữ liệu từ một upstream job trễ không?
-2. Output nào chưa được cập nhật trong kỳ đang điều tra?
-3. Downstream jobs/dashboards nào có thể dùng output đó?
-4. Owner và deadline quan trọng nhất của nhánh ảnh hưởng là gì?
-5. Nếu chạy lại, partition/data interval nào cần được sửa?
+1. Is the failing job waiting on data from a delayed upstream job?
+2. Which outputs failed to update for the period under investigation?
+3. Which downstream jobs/dashboards consume those outputs?
+4. Who are the owners and what are the tightest deadlines on affected branches?
+5. If rerunning, which partitions or data intervals need remediation?
 
-Lineage thể hiện quan hệ và phạm vi ảnh hưởng tiềm năng. Một cạnh trên graph không chứng minh mọi downstream lần này đã đọc đúng phiên bản output lỗi. Đối chiếu runtime, kỳ dữ liệu và freshness/quality để xác định ảnh hưởng thực tế.
+Lineage depicts relationships and potential blast radius. An edge on the graph does not prove every downstream run already read the bad output version. Cross-check runtimes, data intervals, and freshness/quality to determine actual impact.
 
-Một cạnh không xuất hiện cũng chưa chứng minh không có dependency. Kiểm tra coverage integration, tên dataset và cửa sổ hoạt động. Sai namespace hoặc đổi cách đặt tên có thể tách một asset logic thành nhiều nodes.
+A missing edge also does not prove zero dependency. Verify integration coverage, dataset names, and activity windows. Mismatched namespaces or naming changes can split one logical asset into multiple nodes.
 
-Khi xử lý sự cố, tránh retry toàn bộ DAG ngay nếu chỉ một partition thiếu hoặc output chưa được ghi theo kiểu idempotent. Quyết định rerun cần đi kèm kiểm tra side effects, dữ liệu đã commit và những downstream đã chạy.
+During remediation, avoid blindly retrying an entire DAG if only one partition is missing or output writes are not idempotent. Rerun decisions must check side effects, committed data, and downstream runs that already executed.
 
-## 8. Thiết kế cảnh báo cho failure và duration
+## 8. Design Alerts for Failures and Duration
 
-Job monitors yêu cầu Jobs Monitoring đã có dữ liệu từ công nghệ hỗ trợ. Hai check chính là failure theo số runs thất bại liên tiếp và duration theo ngưỡng cố định hoặc Anomalies; chọn cả hai sẽ tạo hai monitors. Duration đang ở Preview, và Anomalies cần 24 giờ lịch sử completed runs trước khi đánh giá. dbt Cloud được đánh giá khi run kết thúc; đa số công nghệ khác có thể được theo dõi lúc đang chạy. [Data Observability job monitors](https://docs.datadoghq.com/monitors/types/data_observability/#job-monitors).
+Job monitors require Jobs Monitoring data from a supported technology. Two core checks are failures across consecutive failed runs and duration via fixed thresholds or Anomalies; selecting both creates two monitors. Duration is in Preview, and Anomalies requires 24 hours of completed-run history before evaluating. dbt Cloud evaluates on run completion; most other technologies can be monitored while running. [Data Observability job monitors](https://docs.datadoghq.com/monitors/types/data_observability/#job-monitors).
 
-Trong luồng tạo monitor, chọn Technology, tập jobs và các checks phù hợp. Dùng bộ lọc thật của integration để kiểm tra đúng jobs được match. Nhóm jobs có runtime rất khác nhau cần ngưỡng hoặc mô hình phù hợp, thay vì một số cố định áp cho tất cả.
+In monitor creation, choose Technology, target jobs, and appropriate checks. Use actual integration filters to verify the right jobs match. Jobs with widely varying runtimes need tailored thresholds or baseline models rather than one fixed limit applied across all jobs.
 
-Ví dụ quyết định vận hành:
+Operational design examples:
 
-| Tình huống | Thiết kế cảnh báo có thể dùng |
+| Situation | Alert design option |
 |---|---|
-| Job tài chính không được phép lỗi một kỳ | Failure alert ngay theo chính sách criticality |
-| Job thường tự phục hồi qua retry | Phân biệt attempt failure với kết quả run logic |
-| Job có runtime ổn định và deadline rõ | Duration threshold còn đủ thời gian điều tra |
-| Nhiều jobs có runtime khác nhau | Xem phương pháp theo baseline và lịch sử đủ dùng |
-| Không có lần chạy được kỳ vọng | Bổ sung schedule/deadline hoặc freshness check |
+| Finance job must never fail a period | Immediate failure alert per criticality policy |
+| Job routinely self-heals via retries | Separate attempt failures from logical run outcome |
+| Job has stable runtime and clear deadline | Duration threshold leaving time to investigate |
+| Multiple jobs have diverse runtimes | Consider baseline-driven methods with sufficient history |
+| Expected run never launched | Supplement with schedule/deadline or freshness checks |
 
-Không giả định duration alert bao luôn trường hợp job chưa từng bắt đầu. Một integration chỉ gửi terminal event cũng không thể cung cấp cùng mức phát hiện đang chạy với một đường có progress updates.
+Do not assume a duration alert covers cases where a job never started. An integration emitting only terminal events also cannot provide the same in-progress detection as one emitting progress updates.
 
-Mẫu thông điệp vận hành nên có:
+An actionable alert template should contain:
 
 ```text
-Job và môi trường:
-Tại sao job quan trọng / deadline đầu ra:
-Run và khoảng dữ liệu liên quan:
-Liên kết job/run và dashboard điều tra:
-Owner và runbook:
-Kiểm tra đầu tiên: input, lỗi, compute hay stage bất thường:
-Điều kiện cho phép retry/rerun:
+Job and environment:
+Why the job matters / output deadline:
+Run and affected data interval:
+Links to job/run and investigation dashboard:
+Owner and runbook:
+First probes: input, errors, compute, or anomalous stage:
+Conditions permitting retry/rerun:
 ```
 
-Sau khi cấu hình, thử có kiểm soát bằng job lab. Kiểm tra cả route thông báo, tập jobs được chọn và trạng thái phục hồi thực tế. Việc một monitor chuyển về OK không thay cho đối soát output của run từng thất bại.
+After configuring, run a controlled test with a lab job. Verify notification routing, matched job set, and real recovery state. A monitor returning to OK does not replace reconciling outputs from a previously failed run.
 
-## 9. Contract lifecycle cho custom jobs dùng OpenLineage
+## 9. Lifecycle Contract for Custom Jobs Using OpenLineage
 
-OpenLineage mô hình hóa các cập nhật trạng thái của một run, kèm job và datasets liên quan. Một lần thực thi cần định danh nhất quán qua các events; metadata có thể được bổ sung trong vòng đời run. [OpenLineage run cycle](https://openlineage.io/docs/spec/run-cycle/).
+OpenLineage models status updates of a run alongside its job and datasets. A single execution needs consistent identifiers across events; metadata can be enriched across the run lifecycle. [OpenLineage run cycle](https://openlineage.io/docs/spec/run-cycle/).
 
-Trong đường custom jobs của Datadog, cần `jobType` job facet. Gửi START, có thể gửi RUNNING để cập nhật lúc đang chạy, rồi COMPLETE hoặc FAIL với cùng run ID. Inputs/outputs phục vụ lineage và phải dùng cách đặt tên dataset mà Datadog hiểu. [Custom Jobs using OpenLineage](https://docs.datadoghq.com/data_observability/jobs_monitoring/openlineage/).
+For Datadog's custom jobs path, the `jobType` job facet is required. Emit `START`, optionally `RUNNING` for in-progress updates, then `COMPLETE` or `FAIL` with the exact same run ID. Inputs/outputs drive lineage and must follow dataset naming recognized by Datadog. [Custom Jobs using OpenLineage](https://docs.datadoghq.com/data_observability/jobs_monitoring/openlineage/).
 
-Ví dụ thiết kế:
+Design example:
 
 ```text
-Job ổn định:
+Stable job:
   namespace = lab://data-platform/jobs
   name = orders_daily_lab
 
-Lần thực thi A:
+Execution A:
   runId = UUID-A
   START -> RUNNING -> COMPLETE
 
-Lần thực thi B:
+Execution B:
   runId = UUID-B
   START -> RUNNING -> FAIL
 ```
 
-Mỗi run mới dùng UUID mới. Không tạo một UUID khác cho COMPLETE của cùng lần chạy, vì như vậy backend không còn cùng khóa để ghép lifecycle. Khi retry việc gửi telemetry, giữ định danh và nội dung event cần gửi lại thay vì giả tạo một run mới.
+Each new run uses a new UUID. Never generate a different UUID for `COMPLETE` of the same run, or the backend loses the key joining the lifecycle. When retrying telemetry submission, retain the original identifiers and payload rather than inventing a new run.
 
-Không phát COMPLETE trong `finally` bất kể công việc thực sự lỗi. Chọn terminal event dựa trên kết quả của tác vụ. Đồng thời, lỗi gửi telemetry và lỗi job là hai loại lỗi riêng: cần ghi nhận cả hai, tránh biến mất tín hiệu thành job thành công hoặc tự khai job nghiệp vụ thất bại chỉ vì endpoint quan sát tạm thời không tới được.
+Never emit `COMPLETE` inside a `finally` block regardless of whether the work actually failed. Choose the terminal event from the task's true outcome. Also treat telemetry delivery failures and job failures separately: log both so telemetry drops neither hide a failed job as successful nor falsely mark a healthy business job failed simply because an intake endpoint was briefly unreachable.
 
-## 10. Lab: kiểm chứng lifecycle bằng custom events tổng hợp
+## 10. Lab: Verify Lifecycle with Synthetic Custom Events
 
-Lab này kiểm tra đường ingest và hiển thị job/run. Nó không chạy Spark, không đọc bảng và không tạo kết quả ETL thật. Vì vậy kết quả không thể dùng để kết luận executor metrics, lineage datasets hoặc chi phí cluster đã được thu đủ.
+This lab verifies the ingest path and job/run display. It does not run Spark, read tables, or produce real ETL outputs. Therefore, results cannot confirm executor metrics, dataset lineage, or cluster costs are fully collected.
 
-Chuẩn bị:
+Prerequisites:
 
-1. Một Datadog organization/site có khả năng sử dụng Jobs Monitoring và phạm vi lab phù hợp.
-2. API key được cấp qua secret mechanism của môi trường cho direct HTTP intake.
-3. Node.js 22 trở lên, có `fetch` và `AbortSignal.timeout` phục vụ lời gọi HTTP có deadline.
-4. Outbound HTTPS tới đúng intake endpoint của site và quyền xem job/run.
+1. A Datadog organization/site with Jobs Monitoring available and appropriate lab scope.
+2. An API key supplied via the environment's secret mechanism for direct HTTP intake.
+3. Node.js 22 or newer, providing `fetch` and `AbortSignal.timeout` for deadline-bounded HTTP calls.
+4. Outbound HTTPS to your site's exact intake endpoint and permissions to view jobs/runs.
 
-Node có các API HTTP và timeout dùng trong ví dụ dưới đây. [Node.js global APIs](https://nodejs.org/api/globals.html#fetch).
+Node provides the HTTP and timeout APIs used below. [Node.js global APIs](https://nodejs.org/api/globals.html#fetch).
 
-Đặt biến môi trường theo shell/secret mechanism đang dùng:
+Set environment variables via your shell or secret mechanism:
 
 ```text
-DD_API_KEY=<API_KEY_DUOC_CAP_CHO_LAB>
-DD_DATA_OBS_LINEAGE_URL=<FULL_HTTPS_INTAKE_URL_CUA_SITE>
+DD_API_KEY=<LAB_ISSUED_API_KEY>
+DD_DATA_OBS_LINEAGE_URL=<SITE_FULL_HTTPS_INTAKE_URL>
 ```
 
-Với site US1, tài liệu Datadog dùng `https://data-obs-intake.datadoghq.com/api/v1/lineage` và Bearer API key. Site khác phải chọn đúng endpoint của site; đừng tự thay một hostname phỏng đoán. Đây là ví dụ direct intake, cách xác thực/địa chỉ khi dùng Agent proxy cần theo cấu hình proxy riêng. [Custom jobs intake](https://docs.datadoghq.com/data_observability/jobs_monitoring/openlineage/#step-1-send-a-start-event).
+For the US1 site, Datadog docs use `https://data-obs-intake.datadoghq.com/api/v1/lineage` with Bearer API key auth. Other sites must use their exact site endpoint; never guess a hostname. This is a direct-intake example; authentication and URL when using the Agent proxy follow proxy configuration. [Custom jobs intake](https://docs.datadoghq.com/data_observability/jobs_monitoring/openlineage/#step-1-send-a-start-event).
 
-Lưu ví dụ sau thành `jobs-lab.mjs` trong môi trường lab:
+Save the example below as `jobs-lab.mjs` in your lab environment:
 
 ```javascript
 import { randomUUID } from "node:crypto";
@@ -385,11 +385,11 @@ main().catch(() => {
 });
 ```
 
-Ví dụ dùng schema pointer tới RunEvent và facet schema riêng. Giữ chúng gắn với contract/schema đã đối chiếu khi sửa emitter. [OpenLineage RunEvent schema](https://openlineage.io/spec/2-0-2/OpenLineage.json).
+The example uses schema pointers to `RunEvent` and the dedicated facet schema. Keep them aligned with verified contracts/schemas when modifying an emitter. [OpenLineage RunEvent schema](https://openlineage.io/spec/2-0-2/OpenLineage.json).
 
-Mỗi lần gọi script tạo một UUID mới, còn mọi event trong lần đó giữ cùng UUID và job identity. `producer` là URI định danh emitter, không phải địa chỉ mà script truy cập. Không có dataset giả trong inputs/outputs nên lab không kiểm chứng graph lineage.
+Each invocation generates a new UUID, while all events in that invocation share the same UUID and job identity. `producer` is a URI identifying the emitter, not an address the script connects to. With no synthetic datasets in `inputs`/`outputs`, this lab does not test the lineage graph.
 
-Chạy từng chế độ một trong terminal lab đã được cấp cấu hình:
+Run each mode one at a time in a configured lab terminal:
 
 ```sh
 node jobs-lab.mjs success
@@ -397,77 +397,77 @@ node jobs-lab.mjs failure
 node jobs-lab.mjs slow
 ```
 
-Chế độ failure kết thúc với exit code 1 theo kịch bản tổng hợp; lỗi gửi telemetry dùng code 2. Chế độ slow chờ khoảng 90 giây cộng thời gian HTTP và phát progress updates có giới hạn. Các lệnh này gửi metadata tới Datadog, nên dùng namespace/job lab rõ ràng và không chèn dữ liệu nghiệp vụ vào payload.
+Failure mode exits with code 1 per the synthetic scenario; telemetry submission failures exit with code 2. Slow mode waits roughly 90 seconds plus HTTP latency and emits bounded progress updates. These commands transmit metadata to Datadog, so keep the explicit lab namespace/job and never insert business data into payloads.
 
-### Kiểm tra kết quả trong Jobs Monitoring
+### Verify Results in Jobs Monitoring
 
-Ghi run IDs từ console, rồi tìm `orders_daily_lab` trong cửa sổ thời gian vừa chạy. Xác nhận một job logic có các runs tương ứng, trạng thái kết thúc và duration hợp lý với timestamps đã gửi.
+Copy the run IDs from the console, then look up `orders_daily_lab` in the run's time window. Confirm one logical job holds the corresponding runs, terminal statuses, and durations matching the emitted timestamps.
 
-| Trường hợp lab | Bằng chứng cần thấy |
+| Lab case | Evidence to observe |
 |---|---|
-| Success | START/progress và terminal COMPLETE thuộc cùng run |
-| Failure | Một run khác kết thúc FAIL |
-| Slow | Một run có thời gian dài hơn và progress updates |
-| Lỗi intake | HTTP/configuration evidence, không gọi là run thành công |
+| Success | `START`/progress and terminal `COMPLETE` under the same run |
+| Failure | A distinct run ending in `FAIL` |
+| Slow | A run with longer duration and progress updates |
+| Intake error | HTTP/configuration evidence; do not treat as a successful run |
 
-HTTP 2xx chỉ xác nhận request đã được intake chấp nhận ở lớp HTTP. Cần thêm bằng chứng job/run được xử lý và hiển thị đúng; đợi chu kỳ ingest theo môi trường trước khi kết luận thiếu dữ liệu.
+HTTP 2xx only confirms the request was accepted at the HTTP intake layer. Verify that the job/run is processed and rendered properly; wait for environment ingest cycles before concluding data is missing.
 
-Nếu thử duration monitor với slow run, đặt ngưỡng lab phù hợp và kiểm tra trạng thái Preview, evaluation/ingest timing thực tế. Một lần thử ngắn không bảo đảm alert sẽ tới trước terminal event. Anomalies cũng không có baseline chỉ nhờ ba runs tổng hợp.
+If testing a duration monitor against the slow run, set a suitable lab threshold and verify Preview status and real evaluation/ingest timing. A single short test does not guarantee an alert fires before the terminal event. Anomalies also cannot build a baseline from just three synthetic runs.
 
-Ví dụ chưa có error facet hoặc stack trace cho run FAIL. Thêm chúng theo schema và policy dữ liệu của emitter khi cần chẩn đoán chi tiết. Dùng integration thực nếu mục tiêu là quan sát Spark stages, logs hoặc resources; script tổng hợp không tạo các bằng chứng đó.
+The example includes no error facet or stack trace for the `FAIL` run. Add those per emitter schemas and data policies when detailed diagnostics are needed. Use real integrations when the goal is observing Spark stages, logs, or resources; synthetic scripts do not produce that evidence.
 
-## 11. Chẩn đoán thiếu job/run hoặc dữ liệu không khớp
+## 11. Diagnosing Missing Jobs/Runs or Mismatched Data
 
-| Hiện tượng | Kiểm tra trước | Bằng chứng tiếp theo |
+| Symptom | Check first | Next evidence |
 |---|---|---|
-| Không thấy job nào | Site/org, sản phẩm, phạm vi thời gian và đường gửi | Intake status hoặc integration diagnostics |
-| Một run dường như không kết thúc | Terminal event, run ID và emitter shutdown | Event delivery cùng lifecycle thật |
-| Mỗi event thành một đối tượng khác | Job identity và run ID có thay đổi sai không | So namespace/name/runId giữa events |
-| Job có status nhưng không có tài nguyên Spark | Đường tích hợp và loại workload | Agent/listener/driver-executor telemetry |
-| Không có lineage datasets | Inputs/outputs và naming convention | Dataset identity được integration nhận diện |
-| Cùng run xuất hiện không nhất quán | Nguồn phát trùng hoặc khóa không đồng nhất | Xác định integration/emitter sở hữu lifecycle |
-| Duration alert chưa đánh giá | Tập jobs, lịch sử, updates và giới hạn công nghệ | Run evidence và trạng thái monitor |
+| No jobs appear | Site/org, product, time window, and submission path | Intake status or integration diagnostics |
+| Run appears stuck open | Terminal event, run ID, and emitter shutdown | Event delivery and real lifecycle |
+| Every event creates a separate entity | Did job identity or run ID change improperly? | Diff namespace/name/runId across events |
+| Job has status, no Spark resources | Integration path and workload type | Agent/listener/driver-executor telemetry |
+| No lineage datasets | Inputs/outputs and naming conventions | Dataset identity recognized by integration |
+| Same run displays inconsistently | Duplicate emitters or mismatched keys | Identify which integration/emitter owns lifecycle |
+| Duration alert not evaluating | Job set, history, updates, and tech limits | Run evidence and monitor state |
 
-Với native integration, dùng chẩn đoán của nền tảng tương ứng. Ví dụ init script chỉ chạy lúc cluster startup; cần xác nhận nó đã được chạy thành công trên cluster đang thử theo hướng dẫn Databricks. Đừng restart mọi production cluster chỉ vì một filter trong UI chưa đúng.
+For native integrations, use that platform's diagnostics. For example, init scripts run only at cluster startup; verify the script ran cleanly on the target cluster per Databricks guides. Never restart all production clusters just because a UI filter is misconfigured.
 
-Với custom emitter, giữ local evidence không nhạy cảm gồm run ID, event type, timestamp và trạng thái gửi. Một tiến trình bị kill có thể không kịp gửi terminal event; cần kết hợp scheduler/process evidence để phân biệt job còn chạy với emitter đã mất.
+For custom emitters, keep non-sensitive local evidence including run ID, event type, timestamp, and submission status. A killed process may fail to emit a terminal event; combine scheduler/process evidence to distinguish a still-running job from a dead emitter.
 
-Emitter production cần thiết kế delivery tin cậy: timeout, retry có giới hạn, backoff, khả năng giữ event chưa gửi và cách xử lý shutdown. Khi retry cùng event, giữ nguyên định danh và event time của sự kiện đó. Ví dụ lab chủ động dừng khi lỗi gửi, nên không đóng vai trò hàng đợi telemetry bền vững.
+Production emitters require reliable delivery design: timeouts, bounded retries, backoff, buffering unsent events, and clean shutdown handling. When retrying the same event, keep its original identifiers and event time intact. The lab script intentionally aborts on send errors, so it does not serve as a durable telemetry queue.
 
-## 12. Quản lý overhead, metadata và chi phí
+## 12. Manage Overhead, Metadata, and Cost
 
-Jobs Monitoring có hai họ đường thu đáng chú ý: Agent/listener trên compute và lifecycle events từ OpenLineage. Trên Spark, listener phản ứng theo sự kiện scheduler; Agent còn thu metrics và có thể thu logs. Overhead thực phụ thuộc cấu hình và workload, nên đo trên môi trường của bạn. [Data Observability integration overhead](https://docs.datadoghq.com/data_observability/integration_overhead/#jobs-monitoring-overhead).
+Jobs Monitoring has two notable collection families: Agents/listeners on compute and OpenLineage lifecycle events. On Spark, listeners react to scheduler events; Agents also collect metrics and optionally logs. Actual overhead depends on configuration and workload, so measure in your own environment. [Data Observability integration overhead](https://docs.datadoghq.com/data_observability/integration_overhead/#jobs-monitoring-overhead).
 
-Một baseline triển khai nên ghi:
+A deployment baseline should record:
 
 ```text
 Runtime/client/integration versions:
-CPU/memory footprint của thành phần quan sát:
-Số jobs/runs/stages và telemetry volume:
-Driver/worker logs đang được thu:
-Sampling/filtering hoặc cấu hình tạm thời:
-Chi phí compute và dữ liệu chi phí thực có:
+CPU/memory footprint of observability components:
+Job/run/stage counts and telemetry volume:
+Collected driver/worker logs:
+Sampling/filtering or temporary configs:
+Compute cost and available billing data:
 ```
 
-Tắt hoặc lọc logs không cần thiết sau đợt điều tra, nhưng giữ bằng chứng lỗi đủ dùng cho owner. Không bật mọi nguồn cùng lúc rồi kết luận một con số overhead chung áp dụng cho toàn bộ data platform.
+Disable or filter unnecessary logs after investigations, while retaining enough error evidence for owners. Never enable every source simultaneously and assume one universal overhead figure applies to the entire data platform.
 
-Trong Databricks, các khả năng Jobs Monitoring, Infrastructure Monitoring, Log Management và Cloud Cost Management bổ sung những góc nhìn khác nhau. Có compute metrics không tự chứng minh DBU/cloud cost đã được tích hợp đầy đủ. [Databricks monitoring capabilities](https://docs.datadoghq.com/integrations/databricks/).
+In Databricks, Jobs Monitoring, Infrastructure Monitoring, Log Management, and Cloud Cost Management contribute distinct views. Having compute metrics does not prove DBU/cloud cost is fully integrated. [Databricks monitoring capabilities](https://docs.datadoghq.com/integrations/databricks/).
 
-Khi đọc hiệu quả chi phí, phân biệt resource allocation, utilization và chi phí được phân bổ. Idle CPU là một dấu hiệu cần điều tra, không tự chứng minh có thể giảm workers mà không ảnh hưởng deadline hoặc memory.
+When reading cost efficiency, distinguish resource allocation, utilization, and allocated cost. Idle CPU is an investigation signal—not automatic proof you can remove workers without violating deadlines or memory limits.
 
-Giữ metadata ổn định như environment, team, job logic và workspace. Run ID là định danh điều tra, không nên được biến thành tên job mới hoặc custom metric dimension không giới hạn. Dataset names, SQL và lỗi cũng cần được xem là metadata có thể nhạy cảm; chỉ gửi phần cần thiết cho quan sát.
+Keep metadata stable: environment, team, logical job, and workspace. Run IDs are investigation identifiers and should never become new job names or unbounded custom metric dimensions. Dataset names, SQL, and error messages must also be treated as potentially sensitive metadata; emit only what observation requires.
 
-## 13. Kết thúc bằng bằng chứng về run và đầu ra
+## 13. Finish with Evidence of Both Runs and Outputs
 
-Một triển khai đạt mục tiêu khi trả lời được:
+An implementation meets its goal when it can answer:
 
-- Job nào và những lần chạy nào đã được thu đúng phạm vi?
-- Trạng thái, duration và mốc success được định nghĩa ra sao?
-- Có thể nối một run lỗi/chậm với log, stage hoặc resource evidence phù hợp không?
-- Inputs/outputs và downstream ảnh hưởng đã có coverage nào, còn thiếu gì?
-- Cảnh báo chọn đúng jobs và có hành động điều tra cụ thể không?
-- Output thực đã sẵn sàng và đạt yêu cầu dữ liệu nào, ngoài trạng thái run?
+- Which jobs and runs were collected within the right scope?
+- How are status, duration, and success milestones defined?
+- Can a failing or slow run be linked to matching logs, stages, or resource evidence?
+- What coverage exists for inputs/outputs and downstream impact, and what is missing?
+- Do alerts select the right jobs and provide concrete investigation actions?
+- Is the real output ready and meeting data requirements beyond run status alone?
 
-Với lab tổng hợp, lưu ba run IDs, timestamps, HTTP results và kết quả hiển thị; ghi rõ chưa kiểm chứng Spark internals, chi phí hoặc dataset quality. Gỡ cấu hình/monitor lab không còn dùng theo phạm vi sở hữu và khôi phục mức log thu thập tạm thời.
+For the synthetic lab, record all three run IDs, timestamps, HTTP results, and rendered outcomes; explicitly note that Spark internals, costs, and dataset quality remain unverified. Remove unused lab configs and monitors within your owned scope, and revert any temporary log collection levels.
 
-Jobs Monitoring giúp biến câu hỏi “pipeline dữ liệu hôm nay có chạy không” thành bằng chứng cụ thể về lần chạy, chặng lỗi, tài nguyên và ảnh hưởng. Kết hợp nó với lineage và kiểm tra chất lượng đầu ra giúp phân biệt thực thi thành công với dữ liệu thực sự sẵn sàng cho người sử dụng.
+Jobs Monitoring turns "did today's data pipeline run?" into concrete evidence of runs, failing stages, resources, and downstream impact. Combining it with lineage and output quality checks separates execution success from data truly ready for users.

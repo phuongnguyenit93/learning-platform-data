@@ -1,36 +1,36 @@
-# Xóa meter, đóng registry và phạm vi ảnh hưởng đến dữ liệu đã xuất
+# Removing Meters, Closing Registries, and Scope of Impact on Exported Data
 
-Micrometer quản lý meter trong bộ nhớ của ứng dụng thông qua MeterRegistry. Trong vòng đời ứng dụng, đôi khi cần gỡ một meter đã đăng ký, dọn toàn bộ meter của một registry tạm hoặc đóng registry để giải phóng tài nguyên. Ba thao tác này ảnh hưởng đến trạng thái đo lường trong tiến trình Java và hoạt động export tiếp theo.
+Micrometer manages meters in application memory through MeterRegistry. During an application's lifecycle, you may sometimes need to remove a registered meter, clear all meters from a temporary registry, or close a registry to release resources. These three operations affect measurement state inside the Java process and subsequent export behavior.
 
-Điều quan trọng là phải phân biệt vòng đời meter trong ứng dụng với dữ liệu đã được hệ thống giám sát nhận. Xóa meter khỏi registry không phải là lệnh xóa lịch sử metrics ở backend. Khi một mẫu đo đã được gửi hoặc scrape thành công, dữ liệu đó thuộc hệ thống nhận và tuân theo chính sách lưu trữ, truy vấn và xóa dữ liệu của backend.
+It is essential to distinguish a meter's lifecycle in the application from data already received by the monitoring system. Removing a meter from a registry is not a command to delete historical metrics in the backend. Once a measurement sample has been pushed or scraped successfully, that data belongs to the receiving system and follows the backend's retention, query, and deletion policies.
 
-## 1. Hai phạm vi dữ liệu trong pipeline
+## 1. Two Data Scopes in the Pipeline
 
-Có thể chia dữ liệu metrics thành hai phạm vi:
+Metrics data can be divided into two scopes:
 
-1. **Trạng thái trong ứng dụng:** meter, số đo hiện tại, tags và registry đang quản lý chúng.
-2. **Dữ liệu đã xuất:** các mẫu đã được scrape hoặc push đến backend và được backend lưu trữ.
+1. **In-application state:** meters, current measurements, tags, and the registry managing them.
+2. **Exported data:** samples that have already been scraped or pushed to the backend and stored by the backend.
 
 ~~~mermaid
 flowchart LR
-    subgraph APP["Trong tiến trình ứng dụng"]
+    subgraph APP["Inside Application Process"]
         A["Instrumentation"] --> B["Meter"]
         B --> C["MeterRegistry"]
-        C --> D["Endpoint scrape / exporter"]
+        C --> D["Scrape endpoint / exporter"]
     end
-    D --> E["Backend giám sát"]
-    E --> F["Chuỗi thời gian đã lưu"]
+    D --> E["Monitoring Backend"]
+    E --> F["Stored Time Series"]
     G["remove / clear / close"] -.-> B
     G -.-> C
 ~~~
 
-Các thao tác remove, clear và close tác động đến registry hoặc meter trong vùng ứng dụng. Chúng không tự động gửi yêu cầu xóa các mẫu đã lưu trong vùng backend.
+The `remove`, `clear`, and `close` operations act on the registry or meters within the application scope. They do not automatically send requests to delete already-stored samples in the backend scope.
 
-Ví dụ, một counter orders.created đã tăng lên 25 và được Prometheus scrape. Nếu ứng dụng xóa counter đó khỏi registry, endpoint sẽ không còn xuất meter này trong những lần scrape tiếp theo. Các mẫu trước đó vẫn thuộc lịch sử lưu trữ của Prometheus và được giữ theo retention của hệ thống.
+For example, suppose an `orders.created` counter has incremented to 25 and been scraped by Prometheus. If the application removes that counter from the registry, the endpoint will stop exposing that meter in future scrapes. Earlier samples remain part of Prometheus's stored history and are kept according to the system's retention policy.
 
-## 2. Xóa một meter bằng remove
+## 2. Removing a Single Meter with remove
 
-MeterRegistry cung cấp thao tác remove để gỡ một meter cụ thể khỏi registry. Có thể truyền đối tượng meter hoặc Meter.Id của nó. Ví dụ:
+MeterRegistry provides the `remove` operation to detach a specific meter from the registry. You can pass the meter object or its `Meter.Id`. Example:
 
 ~~~java
 import io.micrometer.core.instrument.Counter;
@@ -54,20 +54,20 @@ public class TemporaryMetrics {
 
         counter.increment();
 
-        // Gỡ meter khỏi registry hiện tại.
+        // Remove the meter from the current registry.
         registry.remove(counter);
     }
 }
 ~~~
 
-Sau khi remove hoàn tất:
+After `remove` completes:
 
-- Registry không còn quản lý meter vừa bị gỡ và không đưa meter đó vào những lần thu thập tiếp theo.
-- Những tham chiếu Java đã giữ đến đối tượng meter cũ vẫn có thể còn tồn tại trong code. Gọi increment() trên tham chiếu cũ không làm meter đó tự đăng ký lại vào registry.
-- Nếu ứng dụng gọi registry.counter(...) với cùng tên và tags sau đó, registry có thể đăng ký một meter mới. Meter mới có trạng thái đo trong tiến trình mới, ví dụ counter bắt đầu lại từ 0.
-- Việc remove không thu hồi các mẫu đã được backend nhận trước đó.
+- The registry no longer manages the removed meter and omits it from subsequent collections.
+- Existing Java references held to the old meter object may still remain in code. Calling `increment()` on the stale reference does not re-register that meter back into the registry.
+- If the application later calls `registry.counter(...)` with the same name and tags, the registry may register a fresh meter. The new meter starts with fresh in-process state—for example, a counter starts back at 0.
+- Removing does not retract samples previously received by the backend.
 
-Nếu cần xóa theo định danh thay vì giữ đối tượng meter, có thể dùng Meter.Id:
+If you need to remove by identity instead of holding the meter object, you can use `Meter.Id`:
 
 ~~~java
 Counter counter = registry.counter(
@@ -78,29 +78,29 @@ Counter counter = registry.counter(
 registry.remove(counter.getId());
 ~~~
 
-Chỉ gỡ meter khi ứng dụng thực sự quản lý vòng đời của meter đó. Không nên remove một meter dùng chung trong khi các thành phần khác vẫn đang ghi nhận vào nó. Nếu một luồng vẫn giữ tham chiếu cũ, số đo của luồng đó có thể tiếp tục tăng trên đối tượng đã bị tách khỏi registry và không được export.
+Only remove a meter when the application explicitly manages that meter's lifecycle. Do not remove a shared meter while other components are still recording into it. If another thread still holds the old reference, that thread's recordings may keep incrementing an object detached from the registry and never exported.
 
-## 3. Xóa toàn bộ meter bằng clear
+## 3. Clearing All Meters with clear
 
-clear() gỡ toàn bộ meter đang được registry quản lý. Đây là thao tác có phạm vi lớn hơn remove:
+`clear()` removes all meters currently managed by the registry. This is a broader operation than `remove`:
 
 ~~~java
 registry.clear();
 ~~~
 
-Sau clear, registry không còn các meter đã đăng ký trước đó. Khi code đăng ký lại meter, registry tạo hoặc trả về meter mới theo tên và tags được yêu cầu. Các giá trị tích lũy trong meter cũ không được khôi phục từ backend.
+After `clear`, the registry holds none of the previously registered meters. When code registers meters again, the registry creates or returns new meters for the requested names and tags. Values accumulated in old meters are not restored from the backend.
 
-Chỉ dùng clear khi thực sự muốn dọn toàn bộ registry, ví dụ:
+Only use `clear` when you genuinely want to wipe the entire registry, for example:
 
-- Kết thúc một lần chạy kiểm thử và dọn registry riêng của test.
-- Kết thúc một phiên đo tạm có registry riêng, không dùng chung với phần còn lại của ứng dụng.
-- Thay thế toàn bộ tập meter của một thành phần có vòng đời độc lập và đã bảo đảm không còn ghi nhận đang diễn ra.
+- At the end of a test run to clean up a test-owned registry.
+- At the end of a temporary measurement session with a dedicated registry not shared with the rest of the application.
+- Replacing the entire meter set of an independently scoped component when no recordings are currently active.
 
-Không gọi clear trên registry dùng chung của ứng dụng chỉ để xóa một metric sai. Thao tác này có thể làm biến mất cả metrics JVM, HTTP server, database pool và metrics nghiệp vụ đang được các thành phần khác sử dụng. Hãy dùng remove cho một meter cụ thể hoặc sửa cấu hình/đăng ký để ngăn meter không mong muốn.
+Do not call `clear` on the application's shared registry just to delete one erroneous metric. Doing so can wipe out JVM, HTTP server, database pool, and business metrics being used by other components. Use `remove` for a specific meter or fix the configuration/registration to prevent unwanted meters.
 
-## 4. Đóng registry bằng close
+## 4. Closing a Registry with close
 
-close() kết thúc vòng đời của registry và giải phóng tài nguyên mà implementation đó quản lý. Tùy registry, tài nguyên có thể gồm scheduler xuất metrics định kỳ, kết nối hoặc thành phần hỗ trợ exporter.
+`close()` ends the lifecycle of a registry and releases resources managed by that implementation. Depending on the registry, resources may include periodic export schedulers, connections, or exporter support components.
 
 ~~~java
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -109,87 +109,87 @@ SimpleMeterRegistry registry = new SimpleMeterRegistry();
 
 try {
     registry.counter("batch.completed").increment();
-    // Thực hiện công việc sử dụng registry tạm.
+    // Perform work using the temporary registry.
 } finally {
     registry.close();
 }
 ~~~
 
-Đóng registry phù hợp với registry được tạo riêng cho một tác vụ hoặc một phạm vi sở hữu rõ ràng. Sau khi close, không tiếp tục sử dụng registry đó như một registry đang hoạt động. Nếu cần đo lường tiếp, hãy tạo và cấu hình một registry mới với vòng đời mới.
+Closing a registry is appropriate for a registry created specifically for a task or a clearly owned scope. After `close`, do not continue using that registry as an active registry. If further measurement is required, create and configure a new registry with a new lifecycle.
 
-Trong ứng dụng Spring Boot, MeterRegistry thường được tạo và quản lý bởi application context. Các service nên inject registry dùng chung và để Spring quản lý vòng đời bean khi ứng dụng dừng. Không tự gọi close() trên registry được inject từ một service nghiệp vụ; làm vậy có thể ảnh hưởng đến mọi thành phần đang dùng registry đó.
+In Spring Boot applications, `MeterRegistry` is typically created and managed by the application context. Services should inject the shared registry and let Spring manage bean lifecycles on shutdown. Do not call `close()` yourself on an injected registry from a business service; doing so can disrupt every component using that registry.
 
-Đặc biệt, không đóng Metrics.globalRegistry hoặc registry dùng chung của ứng dụng từ một component có vòng đời ngắn. Registry dùng chung chỉ nên được đóng bởi thành phần sở hữu vòng đời toàn ứng dụng.
+In particular, never close `Metrics.globalRegistry` or the application's shared registry from a short-lived component. A shared registry should only be closed by the component owning the entire application lifecycle.
 
-## 5. So sánh remove, clear và close
+## 5. Comparing remove, clear, and close
 
-| Thao tác | Phạm vi | Mục đích | Tác động đến backend |
+| Operation | Scope | Purpose | Impact on Backend |
 | --- | --- | --- | --- |
-| remove(meter) hoặc remove(meterId) | Một meter | Gỡ meter cụ thể khỏi registry | Ngừng xuất meter đó ở những lần thu thập sau; không xóa lịch sử đã nhận |
-| clear() | Tất cả meter trong registry | Dọn toàn bộ meter đã đăng ký | Ngừng xuất các meter đã bị gỡ; không xóa lịch sử đã nhận |
-| close() | Vòng đời registry và tài nguyên của nó | Kết thúc sử dụng registry, giải phóng tài nguyên | Dừng hoạt động export/thu thập do registry quản lý; không xóa dữ liệu backend |
+| `remove(meter)` or `remove(meterId)` | One meter | Detach a specific meter from the registry | Stops exporting that meter in future collections; does not delete already-received history |
+| `clear()` | All meters in the registry | Clear all registered meters | Stops exporting the removed meters; does not delete already-received history |
+| `close()` | Registry lifecycle and its resources | End registry usage and release resources | Stops export/collection activity managed by the registry; does not delete backend data |
 
-Các thao tác có thể có chi tiết triển khai khác nhau giữa các loại registry. Hãy xem tài liệu của registry cụ thể khi cần dựa vào hành vi shutdown, flush cuối cùng hoặc tài nguyên exporter. Không coi close() là một cơ chế xóa dữ liệu từ xa.
+Implementation details can vary across registry types. Consult the specific registry's documentation when relying on shutdown behavior, final flushes, or exporter resources. Never treat `close()` as a remote data-deletion mechanism.
 
-## 6. Điều gì xảy ra với dữ liệu đã export?
+## 6. What Happens to Exported Data?
 
-### Với mô hình pull như Prometheus
+### With Pull Models Like Prometheus
 
-Prometheus chủ động scrape endpoint metrics của ứng dụng. Khi meter bị remove hoặc clear, endpoint của registry sẽ không còn cung cấp meter đó trong những lần scrape sau.
+Prometheus actively scrapes the application's metrics endpoint. When a meter is removed or cleared, the registry's endpoint stops emitting that meter in subsequent scrapes.
 
-Prometheus xử lý việc một chuỗi thời gian không còn xuất hiện theo cơ chế staleness và quy tắc truy vấn của chính Prometheus. Các mẫu lịch sử đã lưu vẫn có thể truy vấn trong khoảng retention. Xóa meter khỏi ứng dụng không tương đương với xóa chuỗi thời gian khỏi TSDB.
+Prometheus handles a time series disappearing according to Prometheus's own staleness mechanism and query rules. Stored historical samples remain queryable within the retention window. Removing a meter from the application is not equivalent to deleting the time series from the TSDB.
 
-Nếu meter được đăng ký lại với cùng tên và tags, backend có thể nhìn thấy lại cùng identity chuỗi thời gian sau một khoảng gián đoạn. Với Counter, giá trị trong tiến trình mới có thể bắt đầu từ 0; hệ thống truy vấn cần xử lý counter reset theo semantics của backend.
+If the meter is registered again with the same name and tags, the backend may see the same time series identity again after a gap. For a Counter, the value in the new lifecycle may start from 0; the query system must handle counter resets according to backend semantics.
 
-### Với mô hình push
+### With Push Models
 
-Registry hoặc exporter gửi dữ liệu đến backend theo chu kỳ. Khi meter bị remove, các lần publish tiếp theo sẽ không còn chứa meter đó, tùy cơ chế của registry.
+The registry or exporter periodically sends data to the backend. When a meter is removed, subsequent publish cycles will no longer include that meter, depending on the registry's mechanism.
 
-Các mẫu đã push trước đó vẫn nằm trong backend cho đến khi hết retention hoặc được xóa bằng cơ chế quản trị riêng của backend. Nếu đang có một lần publish hoặc batch gửi dữ liệu diễn ra, việc remove không nhất thiết thu hồi được payload đã được tạo hoặc gửi đi.
+Samples pushed earlier remain in the backend until retention expires or they are removed via the backend's own administrative mechanisms. If a publish or batch send is already in flight, removing the meter will not necessarily recall payloads already built or transmitted.
 
-### Với close
+### With close
 
-Đóng registry thường dừng scheduler hoặc tài nguyên export mà registry quản lý. Sau đó, ứng dụng không còn luồng scrape/push bình thường từ registry đó. Tuy nhiên, các mẫu đã nhận ở backend vẫn tồn tại theo chính sách lưu trữ.
+Closing a registry usually stops the scheduler or export resources managed by the registry. Afterward, the application no longer maintains its normal scrape/push stream from that registry. However, samples already received in the backend persist according to storage policy.
 
-Không giả định mọi registry đều tự động gửi một lần flush cuối cùng khi close. Nếu hệ thống cần bảo đảm flush trước khi dừng, hãy kiểm tra hợp đồng và cấu hình của registry/exporter cụ thể.
+Do not assume every registry automatically sends a final flush on `close`. If the system must guarantee a flush before shutdown, verify the contract and configuration of the specific registry/exporter.
 
-## 7. Muốn xóa dữ liệu ở backend thì phải làm gì?
+## 7. What Must You Do to Delete Backend Data?
 
-Micrometer tập trung vào instrumentation và chuyển đổi metrics từ ứng dụng. API remove, clear và close quản lý meter/registry ở phía ứng dụng. Việc xóa các chuỗi thời gian hoặc mẫu đã lưu cần thao tác theo khả năng của hệ thống nhận.
+Micrometer focuses on instrumentation and translating metrics from the application. The `remove`, `clear`, and `close` APIs manage meters and registries on the application side. Deleting stored time series or samples must be done using the receiving system's capabilities.
 
-Quy trình thường gồm:
+The typical workflow includes:
 
-1. Xác định backend đang lưu dữ liệu, metric name, tags và khoảng thời gian cần xử lý.
-2. Kiểm tra backend có hỗ trợ xóa series, xóa dữ liệu theo selector hoặc chính sách retention hay không.
-3. Dùng API, giao diện quản trị hoặc quy trình vận hành được backend hỗ trợ để thực hiện xóa nếu thực sự cần.
-4. Xác minh truy vấn sau thao tác và kiểm tra xem ứng dụng còn tiếp tục xuất lại metric đó hay không.
+1. Identify the backend storing the data, the metric name, tags, and time range to address.
+2. Check whether the backend supports deleting series, deleting data by selector, or retention policies.
+3. Use the API, admin UI, or operational procedure supported by the backend to perform deletion if truly needed.
+4. Verify queries afterward and check whether the application is still emitting that metric again.
 
-Ví dụ, nếu chỉ remove meter ở ứng dụng nhưng instrumentation vẫn đăng ký lại meter trong mỗi request, dữ liệu sẽ tiếp tục xuất hiện. Nếu muốn ngừng thu thập, cần sửa hoặc tắt đường instrumentation tương ứng. Nếu muốn xóa lịch sử đã lưu, phải dùng cơ chế xóa của backend.
+For example, if you only remove a meter in the application while instrumentation still re-registers it on every request, data will keep appearing. To stop collection, fix or disable the corresponding instrumentation path. To erase stored history, use the backend's deletion mechanism.
 
-Chính sách xóa dữ liệu từ xa thường có ảnh hưởng lớn hơn remove cục bộ và có thể phụ thuộc quyền quản trị, retention hoặc cơ chế tombstone của backend. Không suy luận rằng một thao tác trong Micrometer sẽ xóa dữ liệu trên mọi hệ thống nhận.
+Remote deletion policies typically have broader impact than local removal and may depend on admin permissions, retention rules, or backend tombstone mechanisms. Never infer that a Micrometer operation deletes data across all receiving systems.
 
-## 8. Tránh dùng remove để xử lý cardinality cao
+## 8. Avoid Using remove to Handle High Cardinality
 
-Một cách làm không phù hợp là tạo meter cho từng request hoặc từng người dùng rồi remove meter sau khi xử lý xong. Cách này vẫn có thể tạo ra lượng meter rất lớn trong thời gian chạy, gây áp lực cho registry và backend. Việc remove liên tục còn làm vòng đời meter khó dự đoán và tạo ra khoảng trống trong dữ liệu.
+An inappropriate pattern is creating a meter per request or per user and then removing the meter once processing finishes. This can still create huge numbers of meters at runtime, putting pressure on both the registry and the backend. Continuous removal also makes meter lifecycles unpredictable and introduces gaps in data.
 
-Hãy giới hạn tag value ngay từ đầu:
+Bound tag values up front:
 
-- Dùng route template thay cho URL chứa ID thực tế.
-- Dùng enum hoặc danh sách value hữu hạn cho result, operation và channel.
-- Không đưa user ID, order ID, session ID, email hoặc request ID vào tags.
-- Dùng MeterFilter để giới hạn hoặc từ chối các tổ hợp meter ngoài dự kiến.
-- Đưa định danh chi tiết vào trace hoặc log khi cần truy vết một request cụ thể.
+- Use route templates instead of URLs containing actual IDs.
+- Use enums or finite value lists for `result`, `operation`, and `channel`.
+- Never put user ID, order ID, session ID, email, or request ID into tags.
+- Use `MeterFilter` to cap or deny unexpected meter combinations.
+- Put detailed identifiers into traces or logs when tracing a specific request is needed.
 
-Ví dụ, thay vì tạo metric riêng cho mỗi mã đơn hàng:
+For example, instead of creating a separate metric per order ID:
 
 ~~~java
-// Không nên: orderId tạo ra cardinality gần như không giới hạn.
+// Avoid: orderId produces nearly unbounded cardinality.
 registry.counter(
     "orders.processed",
     "order_id", order.getId()
 ).increment();
 
-// Nên: dùng các chiều có tập giá trị hữu hạn.
+// Prefer: use dimensions with a finite set of values.
 registry.counter(
     "orders.processed",
     "channel", normalizeChannel(order.getChannel()),
@@ -197,9 +197,9 @@ registry.counter(
 ).increment();
 ~~~
 
-## 9. Quản lý vòng đời registry trong Spring Boot
+## 9. Managing Registry Lifecycle in Spring Boot
 
-Trong ứng dụng Spring Boot, registry thường là bean được auto-configuration tạo dựa trên dependency và cấu hình. Service nhận registry qua constructor injection:
+In Spring Boot applications, the registry is normally a bean created by auto-configuration based on dependencies and settings. Services receive the registry via constructor injection:
 
 ~~~java
 @Service
@@ -220,24 +220,24 @@ public class PaymentMetrics {
 }
 ~~~
 
-Service không sở hữu vòng đời của registry nên không nên đóng registry trong destroy method của chính service đó. Application context quản lý việc khởi tạo và shutdown các bean theo cấu hình của Spring Boot.
+Because the service does not own the registry's lifecycle, it should not close the registry in its own destroy method. The application context manages bean initialization and shutdown according to Spring Boot configuration.
 
-Nếu cần một registry độc lập trong một tác vụ hoặc bài kiểm thử, hãy tự tạo, dùng trong phạm vi đó và đóng ở điểm kết thúc:
+If you need an independent registry inside a task or test, create it yourself, use it within that scope, and close it at the end:
 
 ~~~java
 SimpleMeterRegistry registry = new SimpleMeterRegistry();
 try {
-    // Đăng ký meter và thực hiện assertions.
+    // Register meters and run assertions.
 } finally {
     registry.close();
 }
 ~~~
 
-Tách registry riêng cho test giúp việc clear hoặc close không ảnh hưởng đến registry đang dùng bởi các thành phần khác. Trong production, ưu tiên registry dùng chung do framework quản lý, trừ khi có yêu cầu kiến trúc rõ ràng về nhiều registry với vòng đời tách biệt.
+Isolating a separate registry for tests ensures `clear` or `close` does not affect the registry used by other components. In production, prefer the shared framework-managed registry unless there is an explicit architectural requirement for multiple registries with separate lifecycles.
 
-## 10. Kiểm thử hành vi remove và clear
+## 10. Testing remove and clear Behavior
 
-SimpleMeterRegistry phù hợp để kiểm tra trạng thái cục bộ mà không cần backend:
+`SimpleMeterRegistry` is well suited for testing local state without needing a backend:
 
 ~~~java
 import io.micrometer.core.instrument.Counter;
@@ -266,7 +266,7 @@ assertThat(replacement).isNotSameAs(counter);
 assertThat(replacement.count()).isEqualTo(0.0);
 ~~~
 
-Có thể kiểm tra clear riêng:
+You can test `clear` separately:
 
 ~~~java
 registry.counter("test.first").increment();
@@ -277,19 +277,19 @@ registry.clear();
 assertThat(registry.getMeters()).isEmpty();
 ~~~
 
-Những kiểm thử này chỉ xác minh registry trong bộ nhớ. Chúng không thể chứng minh backend đã xóa lịch sử hoặc đã đánh dấu chuỗi thời gian stale. Để xác minh luồng đầy đủ, cần integration test với registry/exporter thực tế và backend thử nghiệm.
+These tests only verify the in-memory registry. They cannot prove the backend deleted history or marked time series stale. To verify the full flow, you need integration tests with a real registry/exporter and a test backend.
 
-## 11. Checklist trước khi xóa meter hoặc đóng registry
+## 11. Checklist Before Removing Meters or Closing a Registry
 
-Trước khi thao tác, hãy xác định:
+Before acting, determine:
 
-- Meter này có được thành phần khác sử dụng hoặc giữ tham chiếu không?
-- Cần gỡ một meter hay dọn toàn bộ registry?
-- Registry có phải bean dùng chung do Spring Boot quản lý không?
-- Có thao tác nghiệp vụ đang chạy và ghi nhận vào meter không?
-- Backend đang dùng pull hay push?
-- Dữ liệu lịch sử đã xuất có cần giữ theo retention không?
-- Mục tiêu là ngừng xuất metrics hay xóa lịch sử đã lưu?
-- Nếu cần xóa từ xa, backend có cơ chế quản trị riêng nào?
+- Is this meter used or referenced by other components?
+- Do you need to remove a single meter or clear the entire registry?
+- Is the registry a shared bean managed by Spring Boot?
+- Are business operations actively running and recording into the meter?
+- Does the backend use pull or push?
+- Does already-exported historical data need to be retained under retention?
+- Is the goal to stop exporting metrics or to delete stored history?
+- If remote deletion is required, what administrative mechanism does the backend provide?
 
-Remove phù hợp khi cần gỡ một meter khỏi registry; clear dùng cho việc dọn toàn bộ meter của registry; close dùng khi kết thúc vòng đời registry và giải phóng tài nguyên. Cả ba đều quản lý trạng thái ở phía ứng dụng. Dữ liệu đã được backend nhận tiếp tục tuân theo chính sách của backend, vì vậy cần chọn đúng công cụ theo phạm vi dữ liệu muốn thay đổi.
+`remove` is appropriate for detaching one meter from a registry; `clear` is for wiping all meters in a registry; `close` is for ending a registry's lifecycle and releasing resources. All three manage application-side state. Data already received by the backend continues to follow the backend's policies, so choose the right tool for the scope of data you intend to affect.

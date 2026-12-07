@@ -1,39 +1,39 @@
-# Metrics without Limits và tag indexing của custom metrics
+# Metrics without Limits and Custom Metric Tag Indexing
 
-Một custom metric có thể cần nhiều tags để mô tả dữ liệu, nhưng không phải tag nào cũng cần được truy vấn thường xuyên. Các giá trị như host hoặc pod thay đổi liên tục có thể tạo nhiều tổ hợp series, trong khi câu hỏi vận hành chỉ cần service, môi trường và region.
+A custom metric may need many tags to describe data, yet not every tag needs to be queried routinely. Values such as host or pod that change constantly can create many series combinations, whereas operational questions only require service, environment, and region.
 
-Metrics without Limits™ cho phép lựa chọn những tag keys còn queryable trong Datadog, tách indexing khỏi ingestion. Quyết định này cần được xem là thay đổi khả năng điều tra, không chỉ là một thao tác giảm volume.
+Metrics without Limits™ lets you choose which tag keys remain queryable in Datadog, decoupling indexing from ingestion. This decision must be treated as a change to investigative capability, not merely an operation to reduce volume.
 
-Bài học dùng metric giả `learning.checkout.requests` để thiết kế cấu hình, ước lượng tác động và kiểm chứng query. Các con số là dữ liệu học tập; các ví dụ API không thực hiện thay đổi trên một tài khoản thật.
+This lesson uses the hypothetical metric `learning.checkout.requests` to design configurations, estimate impact, and verify queries. The figures are learning data; API examples do not make changes on a real account.
 
-## 1. Ingested tags và queryable tags khác nhau
+## 1. Ingested tags and queryable tags are different
 
-Datadog mô tả Metrics without Limits là cơ chế tách custom metric ingestion khỏi indexing, với hai lựa chọn Include tags và Exclude tags. Tags không được index không còn queryable theo cấu hình, trong khi dữ liệu vẫn được ingest. [Metrics without Limits](https://docs.datadoghq.com/metrics/metrics-without-limits/).
+Datadog describes Metrics without Limits as a mechanism decoupling custom metric ingestion from indexing, with two options: Include tags and Exclude tags. Tags that are not indexed are no longer queryable per the configuration, while data continues to be ingested. [Metrics without Limits](https://docs.datadoghq.com/metrics/metrics-without-limits/).
 
-Một mô hình:
+A model:
 
 ```text
-Ứng dụng/Agent gửi metric cùng tags
-→ Datadog ingest dữ liệu
-→ tag configuration quyết định các chiều queryable
-→ dashboard, monitor, notebook và API sử dụng các chiều đó
+Application/Agent emits metric with tags
+→ Datadog ingests data
+→ tag configuration determines queryable dimensions
+→ dashboards, monitors, notebooks, and APIs use those dimensions
 ```
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| Submitted tags | Tags nguồn gửi cùng metric |
-| Ingested volume | Volume ghi nhận ở ingestion theo model |
-| Queryable tags | Keys/chiều còn sử dụng được khi query |
-| Indexed volume | Volume còn queryable theo model |
-| Tag configuration | Mode Include/Exclude và các thuộc tính liên quan |
+| Submitted tags | Tags emitted by the source along with the metric |
+| Ingested volume | Volume recorded at ingestion per the model |
+| Queryable tags | Keys/dimensions remaining usable in queries |
+| Indexed volume | Volume remaining queryable per the model |
+| Tag configuration | Include/Exclude mode and related attributes |
 
-Không dùng “indexed giảm” để suy “ingested đã giảm cùng tỷ lệ”.
+Do not use "indexed decreased" to infer "ingested decreased at the same rate."
 
-Nếu mục tiêu là ngừng truyền một trường ra khỏi ứng dụng, cần xử lý tại nguồn hoặc đường thu thập phù hợp. Tag indexing sau ingestion không thay thế việc đó.
+If the goal is to stop transmitting a field out of the application, handle it at the source or appropriate collection path. Post-ingestion tag indexing does not replace that.
 
-## 2. Tag key khác tag value và query filter
+## 2. Tag key differs from tag value and query filter
 
-Ví dụ tập tags:
+Example tag set:
 
 ```text
 env:learning
@@ -44,7 +44,7 @@ host:node-a
 pod_name:checkout-abc
 ```
 
-Tag configuration chọn keys như:
+Tag configuration selects keys such as:
 
 ```text
 env
@@ -53,25 +53,25 @@ region
 version
 ```
 
-chứ không phải chọn một giá trị `env:learning`. API định nghĩa danh sách tag keys và mode xử lý chúng. [Create a Tag Configuration](https://docs.datadoghq.com/api/latest/metrics/create-a-tag-configuration/).
+rather than selecting a value like `env:learning`. The API defines a list of tag keys and the mode for processing them. [Create a Tag Configuration](https://docs.datadoghq.com/api/latest/metrics/create-a-tag-configuration/).
 
-Phân biệt:
+Distinguish:
 
-| Việc | Ví dụ |
+| Action | Example |
 | --- | --- |
-| Chọn key được query | Giữ `region` |
-| Lọc dữ liệu của một query | `region:ap` |
-| Giới hạn quyền đọc | Policy áp dụng cho danh tính/phạm vi |
+| Select queryable key | Keep `region` |
+| Filter data in a query | `region:ap` |
+| Restrict read access | Policy applied to identity/scope |
 
-Giữ `env` không có nghĩa chỉ giữ môi trường learning. Bỏ `customer_id` khỏi indexing cũng không chứng minh trường đó chưa được gửi vào Datadog.
+Keeping `env` does not mean keeping only the learning environment. Excluding `customer_id` from indexing also does not prove that field was never sent to Datadog.
 
-Không dùng cấu hình cost/indexing làm ranh giới bảo mật. Quyền đọc và loại bỏ dữ liệu nhạy cảm cần cơ chế riêng phù hợp.
+Do not use cost/indexing configurations as a security boundary. Read permissions and scrubbing sensitive data require separate appropriate mechanisms.
 
-## 3. Nhiều tổ hợp không có nghĩa nhiều metric names
+## 3. Many combinations do not mean many metric names
 
-Trong Timeseries/cardinality pricing, custom metric được nhận diện từ tên và tổ hợp tag values, gồm host tag theo định nghĩa billing. Đếm tên metric chưa đủ. [Custom Metrics Billing](https://docs.datadoghq.com/account_management/billing/custom_metrics/).
+Under Timeseries/cardinality pricing, a custom metric is identified by the metric name and combination of tag values, including the host tag per billing definitions. Counting metric names is not enough. [Custom Metrics Billing](https://docs.datadoghq.com/account_management/billing/custom_metrics/).
 
-Giả sử metric mẫu có các tổ hợp sau trong một cửa sổ:
+Suppose the sample metric has the following combinations in one window:
 
 | Region | Version | Host | Pod |
 | --- | --- | --- | --- |
@@ -84,62 +84,62 @@ Giả sử metric mẫu có các tổ hợp sau trong một cửa sổ:
 | eu | lab-2 | n7 | p7 |
 | eu | lab-2 | n8 | p8 |
 
-Tất cả cùng `env:learning` và `service:checkout`.
+All share `env:learning` and `service:checkout`.
 
-Xét phép chiếu trên các keys:
+Consider projecting onto subsets of keys:
 
 ```text
 env, service, region, version, host, pod_name:
-8 tổ hợp trong ví dụ.
+8 combinations in the example.
 
 env, service, region, version:
-4 tổ hợp.
+4 combinations.
 
 env, service, region:
-2 tổ hợp.
+2 combinations.
 ```
 
-Đây là ví dụ về chiều dữ liệu, không phải billable quantity cuối kỳ hoặc cam kết estimator luôn trả đúng các con số đó.
+This is an example of data dimensionality, not an end-of-period billable quantity or a guarantee that the estimator always returns those exact figures.
 
-Giữ version có thể đáng giá để điều tra canary hoặc deploy. Mục tiêu là giữ độ chi tiết cần thiết cho quyết định, không chỉ đạt số tổ hợp thấp nhất.
+Keeping version can be worthwhile for canary or deploy investigations. The goal is preserving the granularity needed for decisions, not simply achieving the lowest combination count.
 
-## 4. Bỏ một key không luôn giảm cardinality
+## 4. Dropping a key does not always reduce cardinality
 
-Trong bảng trên, host và pod đều phân biệt các dòng. Nếu chỉ bỏ host nhưng giữ một pod khác nhau cho mỗi dòng, độ chi tiết có thể vẫn tương tự.
+In the table above, host and pod both distinguish the rows. Dropping only host while keeping a different pod per row can leave granularity similar.
 
-Không tính “bỏ một trong sáu tags nên giảm một phần sáu”. Cần xem:
+Do not calculate "dropping one of six tags cuts volume by one-sixth." Check:
 
-- Các tags có tương quan không?
-- Key khác có còn phân biệt cùng các dòng không?
-- Những tổ hợp nào thực sự xuất hiện?
-- Cửa sổ có chứa deploy hoặc workload khác không?
-- Metric type và cấu hình liên quan có gì đặc thù?
+- Are the tags correlated?
+- Does another key still distinguish the same rows?
+- Which combinations actually appear?
+- Does the window contain deploys or different workloads?
+- Are there specific rules for the metric type and related configuration?
 
-Tài liệu billing cũng giải thích thêm một tag không luôn làm tăng số custom metrics nếu tag đó không tăng mức chi tiết đã có. [Tag Cardinality Examples](https://docs.datadoghq.com/account_management/billing/custom_metrics/#counting-custom-metrics).
+Billing documentation also explains that an additional tag does not always increase custom metric counts if it does not increase existing granularity. [Tag Cardinality Examples](https://docs.datadoghq.com/account_management/billing/custom_metrics/#counting-custom-metrics).
 
-Giữ nhãn của các loại số rõ ràng:
+Keep labels of number types clear:
 
 ```text
-Tổ hợp quan sát được
-Ước lượng của cấu hình đề xuất
-Usage sau thay đổi
-Billable quantity của kỳ
+Observed combinations
+Estimate for proposed configuration
+Post-change usage
+Period billable quantity
 ```
 
-Không lấy một ước lượng cardinality ngắn hạn làm hóa đơn dự báo chắc chắn.
+Do not treat a short-term cardinality estimate as a guaranteed billing forecast.
 
-## 5. Include và Exclude phản ứng khác nhau với key mới
+## 5. Include and Exclude react differently to new keys
 
-API biểu diễn mode bằng `exclude_tags_mode`:
+The API represents mode using `exclude_tags_mode`:
 
-| Mode | Giá trị | Hành vi |
+| Mode | Value | Behavior |
 | --- | --- | --- |
-| Include/allowlist | `false` | Giữ keys trong danh sách, keys khác không queryable |
-| Exclude/blocklist | `true` | Loại keys trong danh sách, giữ các submitted keys còn lại |
+| Include/allowlist | `false` | Keep keys in the list; other keys are not queryable |
+| Exclude/blocklist | `true` | Exclude keys in the list; keep remaining submitted keys |
 
-Đây là ngữ nghĩa cấu hình. [Update a Tag Configuration](https://docs.datadoghq.com/api/latest/metrics/update-a-tag-configuration/).
+These are configuration semantics. [Update a Tag Configuration](https://docs.datadoghq.com/api/latest/metrics/update-a-tag-configuration/).
 
-Hai đề xuất:
+Two proposals:
 
 ```text
 A — Include:
@@ -149,182 +149,182 @@ B — Exclude:
 host, pod_name
 ```
 
-Với tập keys hiện tại chúng có thể tương tự, nhưng khác khi ứng dụng gửi một key mới:
+For the current key set they may look similar, yet they behave differently when the application emits a new key:
 
-| Key mới | Include bốn keys | Exclude chỉ host/pod |
+| New key | Include four keys | Exclude only host/pod |
 | --- | --- | --- |
-| request_id | Không tự được đưa vào tập queryable | Có thể còn queryable theo mode |
-| deployment_ring | Cần xem lại nếu muốn giữ | Có thể được giữ theo mode |
+| request_id | Not automatically added to queryable set | Can remain queryable per mode |
+| deployment_ring | Requires review if intended to keep | May be kept per mode |
 
-Allowlist giúp định nghĩa tập chiều chủ động. Blocklist phù hợp khi muốn loại một số chiều đã biết, đồng thời cần quản lý tags mới.
+An allowlist defines the dimension set proactively. A blocklist fits when excluding known dimensions while still requiring governance of new tags.
 
-Không đổi mode mà giữ nguyên danh sách rồi mong kết quả không đổi. Cùng một danh sách có thể mang ý nghĩa ngược nhau.
+Do not switch mode while keeping the same key list and expect unchanged results. The exact same list can take on the opposite meaning.
 
-## 6. Xác định câu hỏi trước khi chọn tags
+## 6. Identify questions before selecting tags
 
-Đội checkout trong ví dụ cần:
+The checkout team in the example needs to:
 
 ```text
-So sánh request volume theo environment.
-Định vị region thay đổi tải.
-Đối chiếu phiên bản deploy.
-Duy trì monitor tổng hợp theo service.
+Compare request volume by environment.
+Pinpoint the region experiencing load changes.
+Compare deployed versions.
+Maintain aggregate monitors by service.
 ```
 
-Lập bảng:
+Build a table:
 
-| Key | Nhu cầu | Đề xuất |
+| Key | Need | Proposal |
 | --- | --- | --- |
-| env | Tách môi trường | Giữ |
-| service | Phạm vi service | Giữ |
-| region | Điều tra khu vực | Giữ |
-| version | Điều tra deploy/canary | Giữ |
-| host | Chưa thấy nhu cầu với metric ứng dụng mẫu | Xác minh assets trước khi bỏ |
-| pod_name | Nhiều giá trị ngắn hạn | Xác minh trước khi bỏ |
-| request_id | Không phục vụ tổng hợp mẫu | Xem thiết kế tại nguồn nếu có |
+| env | Separate environments | Keep |
+| service | Service scope | Keep |
+| region | Regional investigation | Keep |
+| version | Deploy/canary investigation | Keep |
+| host | No observed need for sample app metric | Verify assets before dropping |
+| pod_name | Many ephemeral values | Verify before dropping |
+| request_id | Does not serve sample aggregations | Review source design if present |
 
-Đây là quyết định cho metric cụ thể. Với metric hạ tầng hoặc phát hiện instance riêng, host có thể là chiều thiết yếu.
+This is a decision for a specific metric. For infrastructure metrics or isolating individual instances, host may be an essential dimension.
 
-Một tag ít dùng trong tuần bình thường có thể cần cho sự cố hiếm. Ghi rõ nhu cầu đó trước khi loại.
+A tag rarely used in normal weeks might be needed during rare incidents. Document that need before removing it.
 
-Không áp cùng allowlist cho mọi metric chỉ vì chúng nằm trong một organization.
+Do not apply the same allowlist to every metric solely because they belong to one organization.
 
-## 7. Kiểm kê assets và consumers
+## 7. Inventory assets and consumers
 
-Metrics Catalog cung cấp metadata, tags, related assets và query activity. Metric có thể được dùng trong asset dù chưa được query gần đây. [Metrics Catalog](https://docs.datadoghq.com/metrics/catalog/).
+Metrics Catalog provides metadata, tags, related assets, and query activity. A metric can be used in an asset even if not queried recently. [Metrics Catalog](https://docs.datadoghq.com/metrics/catalog/).
 
-Kiểm tra:
+Check:
 
-| Nơi dùng | Cần tìm |
+| Usage location | What to look for |
 | --- | --- |
-| Dashboard | Filter, template variables, group-by |
-| Monitor | Scope, nhóm đánh giá và thông báo |
-| Notebook | Query phục vụ điều tra |
-| SLO | Phạm vi và cách tính |
-| API/automation | Query ở consumer ngoài giao diện |
-| Runbook | Chiều dữ liệu cần cho tình huống hiếm |
+| Dashboard | Filters, template variables, group-by |
+| Monitor | Scope, evaluation groups, and notifications |
+| Notebook | Investigation queries |
+| SLO | Scope and calculation |
+| API/automation | Consumer queries outside the UI |
+| Runbook | Dimensions needed for rare scenarios |
 
-Phiếu dependency:
+Dependency ticket:
 
 ```text
 Metric:
 Asset/consumer:
-Keys dùng trong filter:
-Keys dùng trong grouping:
-Mục đích:
+Keys used in filters:
+Keys used in grouping:
+Purpose:
 Owner:
-Có thể đổi query không:
-Kết quả đối chiếu:
+Can the query be changed:
+Verification result:
 ```
 
-Đừng chỉ tìm `by {host}`. Query có thể lọc `host:node-a` mà không group theo host. Cả hai cần xem xét.
+Do not search only for `by {host}`. A query may filter `host:node-a` without grouping by host. Both need inspection.
 
-Kết hợp thông tin sản phẩm với cấu hình/code và owner trong phạm vi được giao. Một danh sách asset quen thuộc không đảm bảo đã nhận diện mọi API consumer.
+Combine product information with code/configs and owners within your assigned scope. A familiar asset list does not guarantee every API consumer has been identified.
 
-## 8. Query activity là đầu mối để hỏi tiếp
+## 8. Query activity is a clue for follow-up questions
 
-Giao diện MWL gợi ý tags từ hoạt động query gần đây và các assets. Tài liệu khuyến khích giữ cả tags có trong assets dù chưa được query tích cực. [Choosing Tags](https://docs.datadoghq.com/metrics/metrics-without-limits/#configuration-of-tags-for-a-single-metric).
+The MWL interface suggests tags from recent query activity and assets. Documentation recommends keeping tags present in assets even when not actively queried. [Choosing Tags](https://docs.datadoghq.com/metrics/metrics-without-limits/#configuration-of-tags-for-a-single-metric).
 
-Không có query trong cửa sổ có thể nghĩa là:
+Having no queries in the window can mean:
 
-- Tag đã hết giá trị.
-- Chỉ dùng khi có sự cố hiếm.
-- Dùng trong công việc định kỳ dài hơn cửa sổ.
-- Metric/tag mới, chưa đủ lịch sử.
-- Lần kiểm kê chưa tìm được consumer.
+- The tag is no longer valuable.
+- It is only used during rare incidents.
+- It is used in periodic work longer than the window.
+- The metric/tag is new without enough history.
+- The inventory missed a consumer.
 
-Hỏi “chiều này giúp quyết định gì?” thay cho “không thấy query nên bỏ”.
+Ask "what decision does this dimension support?" instead of "no queries seen so drop it."
 
 ```text
 Tag:
-Cửa sổ query activity:
-Assets liên quan:
-Nhu cầu hiếm:
+Query activity window:
+Related assets:
+Rare need:
 Owner:
-Quyết định:
-Ngày xem lại:
+Decision:
+Review date:
 ```
 
-Thiếu owner là vấn đề cần xử lý, không phải bằng chứng dữ liệu không cần.
+A missing owner is an issue to resolve, not proof that the data is unneeded.
 
-## 9. MWL khác sửa nguồn và đổi query
+## 9. MWL differs from fixing the source and changing queries
 
-| Biện pháp | Bước thay đổi |
+| Measure | Step changed |
 | --- | --- |
-| Ngừng gửi tag từ ứng dụng | Trước ingestion |
-| Agent aggregation/filtering theo khả năng | Trước gửi tới Datadog |
+| Stop sending tag from application | Pre-ingestion |
+| Agent aggregation/filtering where supported | Before sending to Datadog |
 | Metrics without Limits | Indexing/queryability |
-| Query không group theo tag | Một góc nhìn |
-| Access policy | Quyền đọc theo danh tính/phạm vi |
+| Query without grouping by tag | Single view |
+| Access policy | Read permissions by identity/scope |
 
-Một graph có ít đường hơn không chứng minh indexed usage đã giảm. Tag vẫn có thể đang được index dù query không dùng nó.
+A graph with fewer lines does not prove indexed usage decreased. The tag may still be indexed even when a query does not use it.
 
-Nếu muốn giảm ingested volume, xem meter và đường nguồn tương ứng. Nếu tag nhạy cảm, xử lý việc gửi trước khi nó đến ingestion.
+If the goal is to reduce ingested volume, inspect the corresponding meter and source path. If a tag is sensitive, handle emission before it reaches ingestion.
 
-Metrics Catalog phân biệt các khả năng quản lý tại Agent và tag indexing; kiểm tra trạng thái hỗ trợ của đúng cơ chế định dùng. [Metric Management Options](https://docs.datadoghq.com/metrics/catalog/).
+Metrics Catalog distinguishes Agent-side management options from tag indexing; verify the support status of the exact mechanism you plan to use. [Metric Management Options](https://docs.datadoghq.com/metrics/catalog/).
 
-Đừng sửa nguồn và indexing cùng lúc khi mục đích là đo tác động riêng của MWL, trừ khi công việc đã có thiết kế đối chiếu rõ.
+Do not change the source and indexing at the same time when the goal is measuring MWL's isolated impact, unless the work has an explicit comparative design.
 
-## 10. Xác nhận billing model
+## 10. Confirm the billing model
 
 ### Timeseries/cardinality
 
-Tài liệu cardinality-based phân biệt ingested và indexed custom metrics; chỉ các metrics được cấu hình MWL góp vào ingested custom metrics volume theo quy tắc model đó. [Custom Metrics Billing](https://docs.datadoghq.com/account_management/billing/custom_metrics/).
+Cardinality-based documentation distinguishes ingested and indexed custom metrics; only metrics configured with MWL contribute to ingested custom metrics volume under that model's rules. [Custom Metrics Billing](https://docs.datadoghq.com/account_management/billing/custom_metrics/).
 
-Indexed giảm chưa đủ để kết luận tổng phí giảm cùng tỷ lệ. Cần xem cả các thành phần usage, allowances và commitment.
+Lower indexed usage alone is insufficient to conclude total fees drop by the same percentage. Inspect all usage components, allowances, and commitments.
 
 ### Metric Name
 
-Metric Name pricing có các SKUs liên quan tên metric, indexed points và ingested points. Mọi datapoints gửi vào góp vào ingested volume theo model, không chỉ metric có MWL. [Metric Name Pricing](https://docs.datadoghq.com/account_management/billing/metric_name_pricing/).
+Metric Name pricing has SKUs tied to metric names, indexed points, and ingested points. All submitted datapoints contribute to ingested volume under this model, not just metrics with MWL. [Metric Name Pricing](https://docs.datadoghq.com/account_management/billing/metric_name_pricing/).
 
-Phiếu cần ghi:
+Tickets must record:
 
 ```text
-Model/hợp đồng:
-Đơn vị ingested:
-Đơn vị indexed:
-Allowances/commitments liên quan:
-Nguồn estimated usage:
-Nguồn billable usage:
+Model/contract:
+Ingested unit:
+Indexed unit:
+Related allowances/commitments:
+Estimated usage source:
+Billable usage source:
 ```
 
-Không dùng câu “tần suất points không ảnh hưởng billing” cho mọi tổ chức. Cũng không hứa tiết kiệm một tỷ lệ tiền từ một tỷ lệ giảm cardinality khi model khác.
+Do not apply "point frequency does not affect billing" across all organizations. Nor promise a dollar savings percentage from a cardinality reduction percentage when the model differs.
 
-## 11. Baseline phải có đơn vị và cửa sổ
+## 11. Baselines must include unit and window
 
-Một field tên `indexed_volume` chưa đủ cho biết đơn vị. API metric volumes mô tả ý nghĩa volume theo pricing model; cần đọc schema cùng nguồn tài khoản. [Metric Volumes API](https://docs.datadoghq.com/api/latest/metrics/list-all-metrics-with-volumes-and-query-activity/).
+A field named `indexed_volume` does not by itself state the unit. The metric volumes API describes volume meaning per pricing model; read the schema alongside account sources. [Metric Volumes API](https://docs.datadoghq.com/api/latest/metrics/list-all-metrics-with-volumes-and-query-activity/).
 
-Giữ các trường:
+Keep fields:
 
-| Trường | Nội dung |
+| Field | Content |
 | --- | --- |
-| Metric/type | Đúng tên và loại hiện có |
-| Organization/site | Đúng phạm vi |
-| Configuration | Mode và keys hiện tại |
+| Metric/type | Exact existing name and type |
+| Organization/site | Exact scope |
+| Configuration | Current mode and keys |
 | Ingested volume | Quantity, unit, window |
 | Indexed volume | Quantity, unit, window |
-| Workload | Tải/deploy có ảnh hưởng |
-| Dependencies | Các nhu cầu đã xác minh |
-| Capture time | Thời điểm lấy số liệu |
+| Workload | Traffic/deploys affecting values |
+| Dependencies | Verified needs |
+| Capture time | Timestamp of measurement |
 
-Không so indexed của giờ ít tải với ingested của giờ cao tải rồi gán chênh lệch cho MWL.
+Do not compare indexed volume from a low-traffic hour against ingested volume from a peak hour and attribute the difference to MWL.
 
-`null`, thiếu dữ liệu và số 0 khác nhau. Không thay mọi trường hợp không đọc được thành “không có usage”.
+`null`, missing data, and 0 are distinct. Do not turn every unreadable case into "zero usage."
 
-Khi đối chiếu trước/sau, giữ loại nguồn và các cửa sổ đủ tương đồng để hiểu tác động.
+When comparing before/after, keep source types and windows sufficiently comparable to understand impact.
 
 
-## 12. Dùng estimator cho một cấu hình đề xuất
+## 12. Use the estimator for a proposed configuration
 
-Tag Configuration Cardinality Estimator là operation đọc:
+Tag Configuration Cardinality Estimator is a read operation:
 
 ```text
 GET /api/v2/metrics/{metric_name}/estimate
 ```
 
-Các tham số gồm danh sách keys, Include/Exclude mode và cửa sổ ước lượng. Response có `estimated_output_series`. [Cardinality Estimator API](https://docs.datadoghq.com/api/latest/metrics/tag-configuration-cardinality-estimator/).
+Parameters include key list, Include/Exclude mode, and estimation window. The response contains `estimated_output_series`. [Cardinality Estimator API](https://docs.datadoghq.com/api/latest/metrics/tag-configuration-cardinality-estimator/).
 
-Ví dụ Bash/cURL cho EU1, giả định token phù hợp đã được cung cấp qua môi trường:
+Bash/cURL example for EU1, assuming an appropriate token is provided via the environment:
 
 ```bash
 DD_API_BASE="https://api.datadoghq.eu"
@@ -346,9 +346,9 @@ curl --silent --show-error --get \
   --write-out '\nHTTP_STATUS=%{http_code}\n'
 ```
 
-Đây là phép ước lượng, không ghi tag configuration. Chọn đúng site của organization; tên metric mẫu phải được thay bằng metric học tập tồn tại khi thực hành.
+This is an estimation, not writing a tag configuration. Select the organization's exact site; the sample metric name must be replaced with an existing learning metric when practicing.
 
-Giữ kết quả cùng chính proposal đã dùng:
+Keep results tied to the exact proposal used:
 
 ```text
 Metric:
@@ -358,41 +358,41 @@ Window:
 Estimated at:
 Estimated output series:
 Current comparable volume:
-Điều kiện workload:
-Dependencies đã xem:
-Giới hạn:
+Workload conditions:
+Reviewed dependencies:
+Limitations:
 ```
 
-Không lấy estimator của proposal A rồi lưu proposal B.
+Do not take the estimator output of proposal A and then save proposal B.
 
-Một phép thử trên giờ bình thường có thể không đại diện cho deploy hoặc giờ cao điểm. Chọn các cửa sổ liên quan tới công việc; không cần gọi lặp vô hạn để tìm một con số thấp nhất.
+A test on a normal hour may not represent deploys or peak hours. Choose windows relevant to the workload; there is no need to loop endlessly trying to find the lowest possible number.
 
-Estimator không xác nhận query quan trọng vẫn hoạt động. Nó trả lời một câu hỏi volume; bài kiểm chứng khả năng quan sát là phần riêng.
+The estimator does not verify critical queries still work. It answers a volume question; observability verification is a separate step.
 
-## 13. Phân biệt không có dữ liệu với ước lượng bằng 0
+## 13. Distinguish no data from an estimate of 0
 
-API estimator mô tả 404 khi không có metric theo tên và 400 cho tham số không hợp lệ hoặc không có dữ liệu trong cửa sổ, cùng thông tin lỗi tương ứng. Đọc body thay vì suy chỉ từ status. [Estimator Errors](https://docs.datadoghq.com/api/latest/metrics/tag-configuration-cardinality-estimator/).
+The estimator API documents 404 when the metric does not exist by name and 400 for invalid parameters or no data in the window, along with corresponding error messages. Read the body instead of guessing solely from status. [Estimator Errors](https://docs.datadoghq.com/api/latest/metrics/tag-configuration-cardinality-estimator/).
 
-| Kết quả | Cách xử lý |
+| Result | How to handle |
 | --- | --- |
-| Estimate hợp lệ | Ghi proposal, quantity và window |
-| Không có dữ liệu | Chọn cửa sổ có bằng chứng dữ liệu phù hợp |
-| Không tìm thấy metric | Kiểm tra tên, organization và site |
-| Sai tham số | Đối chiếu schema |
-| Không đủ quyền | Xác định quyền cho operation |
-| Output bất thường | Giữ trạng thái chưa xác minh, không coi là tiết kiệm |
+| Valid estimate | Record proposal, quantity, and window |
+| No data | Choose a window with evidence of matching data |
+| Metric not found | Check name, organization, and site |
+| Invalid parameter | Verify against schema |
+| Insufficient permissions | Identify permissions for the operation |
+| Abnormal output | Keep unverified status; do not treat as savings |
 
-Metrics Catalog nêu yêu cầu metric đủ lịch sử cho cardinality estimator trong giao diện. [Metrics Catalog — Metrics without Limits](https://docs.datadoghq.com/metrics/catalog/#metrics-without-limits).
+Metrics Catalog notes requirements for sufficient metric history for the UI cardinality estimator. [Metrics Catalog — Metrics without Limits](https://docs.datadoghq.com/metrics/catalog/#metrics-without-limits).
 
-Nếu metric mới tạo chưa đủ điều kiện, ghi rõ phần chưa ước lượng được. Không dùng một metric production không liên quan chỉ để lấy một response hợp lệ.
+If a newly created metric does not yet qualify, document what could not be estimated. Do not use an unrelated production metric solely to obtain a valid response.
 
-Tài liệu MWL hướng dẫn không lưu proposal khi estimate indexed lớn hơn ingested. Đối chiếu metric type, unit và cấu hình trước khi tiếp tục. [Estimate Before Saving](https://docs.datadoghq.com/metrics/metrics-without-limits/#getting-started-with-metrics-without-limits).
+MWL documentation instructs not saving a proposal when estimated indexed exceeds ingested. Verify metric type, unit, and configuration before proceeding. [Estimate Before Saving](https://docs.datadoghq.com/metrics/metrics-without-limits/#getting-started-with-metrics-without-limits).
 
-Một con số không đọc được không phải 0; một con số thấp bất thường không tự là kết quả tốt.
+An unreadable figure is not 0; an unusually low figure is not automatically a good outcome.
 
-## 14. Lưu cấu hình theo metric với Include hoặc Exclude
+## 14. Save per-metric configuration with Include or Exclude
 
-Một proposal JSON để giữ bốn keys cho metric count mẫu:
+A JSON proposal keeping four keys for the sample count metric:
 
 ```json
 {
@@ -413,19 +413,19 @@ Một proposal JSON để giữ bốn keys cho metric count mẫu:
 }
 ```
 
-Đây là payload minh họa của create operation, không phải log đã áp dụng thành công.
+This is an illustrative payload for a create operation, not a log of successful application.
 
-API phân biệt:
+The API distinguishes:
 
 | Operation | Method/path |
 | --- | --- |
-| Đọc tag configuration | `GET /api/v2/metrics/{metric_name}/tags` |
-| Tạo | `POST /api/v2/metrics/{metric_name}/tags` |
-| Sửa cấu hình đã có | `PATCH /api/v2/metrics/{metric_name}/tags` |
+| Read tag configuration | `GET /api/v2/metrics/{metric_name}/tags` |
+| Create | `POST /api/v2/metrics/{metric_name}/tags` |
+| Update existing config | `PATCH /api/v2/metrics/{metric_name}/tags` |
 
-Nguồn: [Read Configuration](https://docs.datadoghq.com/api/latest/metrics/list-tag-configuration-by-name/), [Create](https://docs.datadoghq.com/api/latest/metrics/create-a-tag-configuration/) và [Update](https://docs.datadoghq.com/api/latest/metrics/update-a-tag-configuration/).
+Sources: [Read Configuration](https://docs.datadoghq.com/api/latest/metrics/list-tag-configuration-by-name/), [Create](https://docs.datadoghq.com/api/latest/metrics/create-a-tag-configuration/), and [Update](https://docs.datadoghq.com/api/latest/metrics/update-a-tag-configuration/).
 
-Đối với Exclude mode, phần attributes sẽ dùng danh sách cần loại:
+For Exclude mode, the attributes section uses the list to exclude:
 
 ```json
 {
@@ -437,195 +437,195 @@ Nguồn: [Read Configuration](https://docs.datadoghq.com/api/latest/metrics/list
 }
 ```
 
-Không gửi đoạn attributes riêng như toàn bộ request body khi operation yêu cầu envelope `data`.
+Do not send the attributes snippet alone as the full request body when the operation requires the `data` envelope.
 
-Các nguyên tắc thực hiện:
+Execution principles:
 
-1. Đọc trạng thái hiện tại.
-2. Xác định metric type thật, không đổi type để lách lỗi cấu hình.
-3. Ước lượng đúng mode/keys.
-4. Đọc các dependencies cần giữ.
-5. Thực hiện đúng create hoặc update khi công việc được phép.
-6. Đọc lại cấu hình và kiểm tra đầu ra.
+1. Read the current state.
+2. Identify the true metric type; do not change the type to bypass config errors.
+3. Estimate using the exact mode/keys.
+4. Review dependencies that must be preserved.
+5. Perform the appropriate create or update when authorized.
+6. Read back the configuration and verify outputs.
 
-API ghi yêu cầu quyền `metric_tags_write`; yêu cầu xác thực phải theo operation được dùng. [Create Permissions](https://docs.datadoghq.com/api/latest/metrics/create-a-tag-configuration/).
+Write APIs require the `metric_tags_write` permission; authentication requirements follow the operation used. [Create Permissions](https://docs.datadoghq.com/api/latest/metrics/create-a-tag-configuration/).
 
-Không coi quyền đọc/query metric là quyền sửa indexing. Ngược lại, một người sửa được tag configuration vẫn cần hiểu consumers của metric.
+Do not mistake permission to read/query a metric for permission to edit indexing. Conversely, someone authorized to edit tag configurations still needs to understand the metric's consumers.
 
-## 15. Đọc cấu hình hiện tại đúng nghĩa
+## 15. Read current configuration accurately
 
-Read Tag Configuration trả về cấu hình theo metric name. Tài liệu phân biệt trường hợp metric tồn tại nhưng chưa có tag configuration với metric không tồn tại; cả hai có thể có status 404 nhưng message khác nhau. [Read Tag Configuration](https://docs.datadoghq.com/api/latest/metrics/list-tag-configuration-by-name/).
+Read Tag Configuration returns the configuration by metric name. Documentation distinguishes a metric that exists without a tag configuration from a nonexistent metric; both may return status 404 with different messages. [Read Tag Configuration](https://docs.datadoghq.com/api/latest/metrics/list-tag-configuration-by-name/).
 
-Vì vậy:
+Therefore:
 
 ```text
-Không có direct tag configuration
-≠ metric không có dữ liệu
-≠ metric chắc chắn không chịu tác động của mọi rule
-≠ mọi tag đều queryable theo suy đoán
+No direct tag configuration
+≠ metric has no data
+≠ metric is definitely unaffected by any rule
+≠ every tag is queryable by assumption
 ```
 
-Cần xem cả cấu hình theo metric, rules và kết quả queryable thực tế trong môi trường.
+You must inspect per-metric configurations, rules, and actual queryable results in the environment.
 
-Khi ghi snapshot trước thay đổi, giữ đủ mode và keys. Một danh sách `env,service,region,version` không có mode thì chưa thể tái lập ý nghĩa.
+When capturing a pre-change snapshot, keep both mode and keys. A list `env,service,region,version` without mode cannot reconstruct its meaning.
 
-Đối với metric có percentiles hoặc các thuộc tính liên quan, giữ cả các thuộc tính cần thiết. Không dùng một payload tối giản để vô tình thay đổi nhiều chức năng ngoài mục đích.
+For metrics with percentiles or related attributes, preserve necessary attributes as well. Do not send a minimal payload that unintentionally alters unrelated features.
 
-Phân biệt các nhãn:
+Distinguish the labels:
 
-| Nhãn | Nội dung |
+| Label | Content |
 | --- | --- |
-| Submitted | Nguồn đang gửi gì |
-| Direct configuration | Cấu hình trực tiếp của metric |
-| Rules | Các quy tắc nhóm có liên quan |
-| Effective/queryable | Kết quả thực sự được dùng |
-| Proposal | Điều định thay đổi |
+| Submitted | What the source is currently sending |
+| Direct configuration | Per-metric direct configuration |
+| Rules | Relevant group rules |
+| Effective/queryable | What is actually active and usable |
+| Proposal | Intended change |
 
-Một proposal đẹp trong tài liệu chưa chứng minh effective configuration đã đổi.
+A neat proposal in documentation does not prove the effective configuration changed.
 
-## 16. Thực hiện qua giao diện và kiểm tra readback
+## 16. Apply via UI and verify readback
 
-Đối với một custom metric trong Metrics Catalog, luồng được tài liệu mô tả là mở metric, chọn Manage Tags, Include hoặc Exclude, xem volume preview rồi Save. [Metrics without Limits in Catalog](https://docs.datadoghq.com/metrics/catalog/#metrics-without-limits).
+For a custom metric in Metrics Catalog, the documented workflow is to open the metric, choose Manage Tags, Include or Exclude, inspect the volume preview, and Save. [Metrics without Limits in Catalog](https://docs.datadoghq.com/metrics/catalog/#metrics-without-limits).
 
-Trước khi Save, đối chiếu:
+Before saving, verify:
 
 ```text
-Đúng organization/site?
-Đúng metric?
-Đúng Include hay Exclude?
-Đúng tag keys?
-Đã đọc proposal estimate?
-Đã ghi cấu hình trước thay đổi?
-Đã xác định consumers?
+Right organization/site?
+Right metric?
+Right Include vs. Exclude?
+Right tag keys?
+Read the proposal estimate?
+Recorded pre-change configuration?
+Identified consumers?
 ```
 
-Sau Save, đọc lại từ giao diện hoặc API phù hợp. Kiểm tra mode/keys thực tế, rồi kiểm tra queryability và usage theo cửa sổ.
+After saving, read back from the appropriate UI or API. Verify actual mode/keys, then test queryability and usage over a window.
 
-Đừng chỉ thấy thông báo Save thành công rồi ghi “không ảnh hưởng monitor”. Thao tác lưu xác nhận một lớp kết quả; hoạt động của consumers là lớp khác.
+Do not see a Save success toast and immediately write "no impact on monitors." Saving confirms one layer of outcome; consumer behavior is another layer.
 
-Nếu kết quả chưa xuất hiện như dự kiến, ghi thời điểm và kiểm tra đường cấu hình. Không sửa tiếp nhiều rules và nguồn dữ liệu cùng lúc để làm mất khả năng giải thích.
+If expected results do not appear, record the timestamp and check the configuration path. Do not edit multiple rules and data sources simultaneously and lose explainability.
 
-Một bảng kết quả:
+A result table:
 
-| Mặt | Trước | Đề xuất | Đọc lại |
+| Aspect | Before | Proposed | Readback |
 | --- | --- | --- | --- |
-| Mode | Giá trị đã đọc | Giá trị dự kiến | Giá trị thực tế |
-| Keys | Tập cũ | Tập mới | Tập hiện tại |
-| Percentiles/thuộc tính khác | Trạng thái cũ | Giữ hoặc thay rõ | Trạng thái đọc lại |
-| Queryable tags | Đã kiểm tra | Nhu cầu mong muốn | Kết quả |
-| Volume | Baseline | Estimate | Quan sát sau |
+| Mode | Read value | Expected value | Actual value |
+| Keys | Old set | New set | Current set |
+| Percentiles/other attributes | Old state | Explicitly kept or changed | Readback state |
+| Queryable tags | Checked | Desired need | Result |
+| Volume | Baseline | Estimate | Post-change observation |
 
-## 17. Tag Indexing Rules cho nhiều metrics
+## 17. Tag Indexing Rules for multiple metrics
 
-Tag Indexing Rules áp dụng theo metric names hoặc prefixes, có phạm vi và lựa chọn Include/Exclude. Tài liệu hiện mô tả thứ tự đánh giá, Merge/Override và tùy chọn chỉ áp cho metrics mới. [Tag Indexing Rules](https://docs.datadoghq.com/metrics/guide/tag-indexing-rules/).
+Tag Indexing Rules apply by metric names or prefixes, with scope and Include/Exclude options. Current documentation describes evaluation order, Merge/Override, and an option to apply only to new metrics. [Tag Indexing Rules](https://docs.datadoghq.com/metrics/guide/tag-indexing-rules/).
 
-Khi mở rộng từ một metric sang namespace:
+When scaling from one metric to a namespace:
 
 ```text
-Một metric:
+One metric:
 learning.checkout.requests
 
-Một namespace:
+One namespace:
 learning.checkout.*
 
-Một nhóm rộng:
-Cần kiểm kê nhiều consumers và loại metric khác nhau.
+Broad group:
+Must inventory diverse consumers and metric types.
 ```
 
-Không áp một rule rộng chỉ vì đã thử thành công trên một metric count.
+Do not apply a broad rule just because a test succeeded on a single count metric.
 
-Ví dụ namespace có thể gồm:
+A namespace example might include:
 
-| Metric | Nhu cầu |
+| Metric | Need |
 | --- | --- |
-| requests | Tổng hợp lưu lượng theo region/version |
-| queue_depth | Phân biệt hàng đợi hoặc instance có vấn đề |
-| dependency_latency | Giữ chiều dependency cần thiết |
-| canary_errors | Giữ version/deployment ring |
+| requests | Aggregate traffic by region/version |
+| queue_depth | Isolate troubled queue or instance |
+| dependency_latency | Keep necessary dependency dimensions |
+| canary_errors | Keep version/deployment ring |
 
-Một tập keys tối thiểu cho requests có thể không đủ cho những metric còn lại.
+A minimal key set for requests may be insufficient for the remaining metrics.
 
-Tài liệu MWL nêu các cấu hình theo metric hiện có được ưu tiên hơn Tag Indexing Rules. Vì vậy, kiểm tra cấu hình riêng và kết quả hiệu lực, không chỉ tên rule. [Multiple Metrics Configuration](https://docs.datadoghq.com/metrics/metrics-without-limits/#configure-multiple-metrics-at-a-time).
+MWL documentation states that existing per-metric configurations take precedence over Tag Indexing Rules. Therefore, check individual configurations and effective outcomes, not just rule names. [Multiple Metrics Configuration](https://docs.datadoghq.com/metrics/metrics-without-limits/#configure-multiple-metrics-at-a-time).
 
-Một hồ sơ rule:
+A rule record:
 
 ```text
-Tên/mục đích:
+Name/purpose:
 Names/prefixes:
 Exceptions:
 Apply-existing/new:
-Mode và keys:
-Order/interaction với rules khác:
-Các cấu hình metric riêng:
+Mode and keys:
+Order/interaction with other rules:
+Per-metric configurations:
 Preview:
 Owner:
-Cách kiểm chứng:
+Verification method:
 ```
 
-Đừng dùng “rule đã tạo” làm bằng chứng mọi metric trong namespace đã có đúng tập queryable tags.
+Do not treat "rule created" as proof that every metric in the namespace now has the right set of queryable tags.
 
-## 18. Scope và thứ tự rules cần được đọc cụ thể
+## 18. Rule scope and order must be read concretely
 
-Theo tài liệu Tag Indexing Rules, pattern hỗ trợ một dấu `*` ở cuối; thứ tự cùng Merge/Override ảnh hưởng kết quả của các rules chồng lấn. [Rule Scope and Precedence](https://docs.datadoghq.com/metrics/guide/tag-indexing-rules/).
+Per Tag Indexing Rules documentation, patterns support a trailing `*`; rule order along with Merge/Override governs outcomes of overlapping rules. [Rule Scope and Precedence](https://docs.datadoghq.com/metrics/guide/tag-indexing-rules/).
 
-Ví dụ scope có chủ đích:
+Intentional scope example:
 
 ```text
 learning.checkout.*
 ```
 
-khác với một chuỗi substring tùy ý. Preview không có affected metric có thể là pattern sai hoặc không có metric phù hợp; không tự coi đó là “rule không có tác động nên an toàn”.
+differs from an arbitrary substring. A preview showing zero affected metrics may mean a wrong pattern or no matching metrics; do not automatically assume "the rule affects nothing so it is safe."
 
-Khi hai rules trùng phạm vi, không suy từ tên rằng rule “cụ thể hơn” chắc chắn thắng. Đọc thứ tự, behavior, exceptions và cấu hình metric riêng.
+When two rules overlap in scope, do not assume from the name that the "more specific" rule always wins. Read the order, behavior, exceptions, and per-metric configurations.
 
-Một phiếu thử có ba nhóm:
+A test sheet has three groups:
 
-| Nhóm metric | Mục đích |
+| Metric group | Purpose |
 | --- | --- |
-| Cần bị rule tác động | Xác nhận rule có hiệu lực đúng |
-| Không thuộc scope | Xác nhận không bị mở rộng |
-| Có ngoại lệ/cấu hình riêng | Xác nhận kết quả hiệu lực mong đợi |
+| Should be affected by rule | Confirm rule takes effect properly |
+| Outside scope | Confirm scope did not spill over |
+| Has exception/direct config | Confirm expected effective outcome |
 
-Rule mới áp cho metrics tương lai cũng cần owner. Nếu không theo dõi khi namespace có thêm metric mang nhu cầu khác, giới hạn cũ có thể không còn phù hợp.
+Rules applying to future metrics also need an owner. Without monitoring when new metrics with different needs join the namespace, old restrictions can become inappropriate.
 
-Không đổi thứ tự rules chỉ để một metric hoạt động trở lại mà chưa xem các metrics khác bị ảnh hưởng.
+Do not reorder rules solely to make one metric work again without checking other affected metrics.
 
-## 19. Percentiles, metric type và aggregations cần được giữ riêng
+## 19. Percentiles, metric type, and aggregations must be kept separate
 
-MWL không có nghĩa phải thay metric type hoặc bỏ percentile cần thiết để giảm volume.
+MWL does not require changing metric type or dropping needed percentiles to reduce volume.
 
-Create/Update API có thuộc tính `include_percentiles` cho các metric types được hỗ trợ. Các trường cấu hình aggregations cũ hiện được đánh dấu deprecated; không chép một payload cũ rồi coi mọi field còn là yêu cầu bắt buộc. [Create Schema](https://docs.datadoghq.com/api/latest/metrics/create-a-tag-configuration/), [Update Schema](https://docs.datadoghq.com/api/latest/metrics/update-a-tag-configuration/).
+Create/Update APIs include the `include_percentiles` attribute for supported metric types. Legacy aggregation configuration fields are currently marked deprecated; do not copy an old payload and assume all fields remain required. [Create Schema](https://docs.datadoghq.com/api/latest/metrics/create-a-tag-configuration/), [Update Schema](https://docs.datadoghq.com/api/latest/metrics/update-a-tag-configuration/).
 
-Trước khi thay:
+Before changing:
 
 ```text
-Metric type hiện tại:
-Các phép query quan trọng:
-Có percentile nào cần giữ không?
-Proposal chỉ thay tags hay cả thuộc tính khác?
-Các fields được API hiện tại hỗ trợ:
+Current metric type:
+Critical queries:
+Any percentiles that must be kept?
+Does the proposal change only tags or other attributes too?
+Fields supported by the current API:
 ```
 
-Với latency distribution, giữ region và version có thể cần cho p95 theo khu vực/phiên bản. Bỏ version làm mất khả năng phân biệt phiên bản có vấn đề dù p95 toàn service vẫn có dữ liệu.
+For a latency distribution, keeping region and version may be needed for p95 by region/version. Dropping version loses the ability to distinguish problematic releases even if service-wide p95 still has data.
 
-Không tính p95 toàn bộ từ trung bình các p95 nhóm rồi coi tương đương. Một thay đổi cấu hình queryability không làm những phép tổng hợp khác nhau trở thành cùng ý nghĩa.
+Do not compute overall p95 by averaging group p95s and treat them as equivalent. A queryability config change does not give different aggregations the same meaning.
 
-Nếu mục tiêu chỉ là bỏ pod_name, giữ các quyết định percentiles ngoài phạm vi thay đổi trừ khi đã được phân tích riêng.
+If the goal is solely to drop `pod_name`, keep percentile decisions out of scope unless analyzed separately.
 
-## 20. Kiểm chứng query theo câu hỏi, không chỉ theo graph còn hiện
+## 20. Verify queries by question, not just by visible graphs
 
-Chuẩn bị một tập query hoặc asset cần bảo toàn trước thay đổi.
+Prepare a set of queries or assets to preserve before making changes.
 
-| Câu hỏi | Key cần |
+| Question | Required key |
 | --- | --- |
-| Checkout learning có lưu lượng không? | env, service |
-| Region nào tăng tải? | region |
-| Phiên bản mới có khác phiên bản cũ không? | version |
-| Một pod cụ thể có lỗi không? | pod_name nếu đây là nhu cầu của metric |
+| Does checkout learning have traffic? | env, service |
+| Which region saw increased load? | region |
+| Does the new version differ from the old version? | version |
+| Does a specific pod have errors? | pod_name if this is a requirement of the metric |
 
-Với proposal giữ bốn keys, ba câu đầu có thể là các yêu cầu phải duy trì. Câu cuối cần một quyết định rõ: có đường dữ liệu khác đủ phục vụ điều tra hay phải giữ pod_name trên metric này?
+With the proposal keeping four keys, the first three questions can be mandatory to preserve. The last needs an explicit decision: is there another data path sufficient for investigation, or must `pod_name` stay on this metric?
 
-Ví dụ query mẫu cho một metric count, cần được xác minh với semantics nguồn:
+Sample queries for a count metric, to be verified against source semantics:
 
 ```text
 sum:learning.checkout.requests{env:learning,service:checkout}.as_count()
@@ -635,218 +635,218 @@ sum:learning.checkout.requests{env:learning,service:checkout} by {region}.as_cou
 sum:learning.checkout.requests{env:learning,service:checkout} by {version}.as_count()
 ```
 
-Không áp `.as_count()` cho mọi metric type chỉ vì ví dụ dùng nó.
+Do not apply `.as_count()` to every metric type just because the example uses it.
 
-Mỗi query cần có expected behavior và dữ liệu để đối chiếu:
+Each query needs expected behavior and data for comparison:
 
 ```text
 Query/asset:
-Cửa sổ:
-Dữ liệu kiểm chứng:
-Kết quả trước:
-Kết quả mong muốn sau:
-Kết quả sau:
-Giới hạn:
+Window:
+Verification data:
+Before result:
+Expected after result:
+After result:
+Limitations:
 ```
 
-Graph toàn service vẫn hiện chưa chứng minh filter theo region hoặc monitor theo version hoạt động.
+A service-wide graph still showing data does not prove region filters or version-grouped monitors work.
 
-Ngược lại, một query theo key chủ động loại có thể không còn đáp ứng mục đích cũ; không xem đó là lỗi bất ngờ nếu chưa có quyết định thay consumer tương ứng.
+Conversely, a query on an intentionally excluded key may stop serving its old purpose; do not treat that as an unexpected bug unless no decision was made to update the corresponding consumer.
 
-## 21. No data, ít groups và lượng bằng nhau là các kết quả khác nhau
+## 21. No data, fewer groups, and equal totals are different outcomes
 
-Sau thay đổi có thể thấy:
+After a change, you may observe:
 
-| Dấu hiệu | Câu hỏi tiếp theo |
+| Sign | Next question |
 | --- | --- |
-| Graph không có dữ liệu | Query dùng key nào, dữ liệu/cửa sổ có tồn tại không? |
-| Ít nhóm hơn | Đúng mức tổng hợp mong muốn hay mất chiều cần thiết? |
-| Tổng gần như cũ | Có đủ giữ mọi phép so sánh quan trọng không? |
-| Volume chưa giảm | Key khác còn giữ độ chi tiết, workload hoặc rule hiệu lực là gì? |
-| Volume giảm mạnh | Scope/queryability có bị thu hẹp ngoài dự kiến không? |
+| Graph has no data | Which key does the query use; do data/window exist? |
+| Fewer groups | Desired level of aggregation or lost needed dimension? |
+| Total stays nearly the same | Are all critical comparisons still preserved? |
+| Volume has not dropped | What other key preserves granularity, workload, or effective rule? |
+| Volume plunged sharply | Did scope/queryability narrow unexpectedly? |
 
-Một tổng số bằng nhau không chứng minh tất cả chiều điều tra được giữ. Hai dataset có thể cùng tổng requests nhưng chỉ một dataset phân biệt được phiên bản.
+An equal total does not prove all investigative dimensions were kept. Two datasets can have identical total requests while only one distinguishes versions.
 
-Khi tổng thay đổi, xem metric type, aggregation, thiếu dữ liệu, cửa sổ và nguồn. Không mặc định MWL bảo đảm mọi phép tính tự viết trước/sau đều tương đương.
+When totals change, inspect metric type, aggregation, missing data, window, and source. Do not assume MWL guarantees every custom expression before and after is equivalent.
 
-Đối với monitors, kiểm tra scope, grouping và trạng thái đánh giá. Không chỉ xem monitor definition còn tồn tại.
+For monitors, check scope, grouping, and evaluation status. Do not check only whether the monitor definition still exists.
 
-Đối với SLO hoặc notebook dùng lâu dài, kiểm tra các cửa sổ và thao tác thực tế phục vụ nhiệm vụ. Một lần mở dashboard không đại diện cho mọi consumer.
+For SLOs or long-lived notebooks, test the actual windows and operations serving the task. Opening a dashboard once does not represent every consumer.
 
-## 22. Đánh giá kết quả volume và chi phí theo đúng model
+## 22. Evaluate volume and cost outcomes per the right model
 
-Ghi ít nhất ba lớp:
+Record at least three layers:
 
 ```text
 Estimator:
-Ước lượng trước thay đổi.
+Pre-change estimate.
 
 Observed usage:
-Volume sau thay đổi, với đơn vị và window.
+Post-change volume, with unit and window.
 
 Billing impact:
-Đối chiếu kỳ và điều khoản thực tế.
+Reconciled against actual period and terms.
 ```
 
-Trong Timeseries model, theo dõi indexed và ingested components phù hợp. Trong Metric Name model, đọc names/points và các allowances liên quan. Tài liệu phân biệt hai mô hình, nên không chuyển công thức của mô hình này sang mô hình khác. [Timeseries Billing](https://docs.datadoghq.com/account_management/billing/custom_metrics/), [Metric Name Billing](https://docs.datadoghq.com/account_management/billing/metric_name_pricing/).
+In the Timeseries model, monitor the appropriate indexed and ingested components. In the Metric Name model, read names/points and relevant allowances. Documentation separates the two models, so do not transfer one model's formula to the other. [Timeseries Billing](https://docs.datadoghq.com/account_management/billing/custom_metrics/), [Metric Name Billing](https://docs.datadoghq.com/account_management/billing/metric_name_pricing/).
 
-Một kết quả giả định có thể viết:
+A hypothetical result might read:
 
 ```text
-Indexed quantity đã giảm trong các cửa sổ được chọn.
-Các query region/version đã được kiểm chứng.
-Ingested quantity vẫn được theo dõi riêng.
-Chưa kết luận mức giảm phí của cả kỳ.
+Indexed quantity decreased in the selected windows.
+Region/version queries were verified.
+Ingested quantity continues to be monitored separately.
+Full-period fee reduction is not yet concluded.
 ```
 
-Không viết “giảm 70% chi phí” chỉ vì indexed estimate giảm 70%.
+Do not write "70% cost reduction" just because the indexed estimate dropped 70%.
 
-Nếu có commitment hoặc lượng included, việc giảm một quantity có thể ảnh hưởng phần vượt khác với tổng phí. Đánh giá theo tài khoản đang dùng, không dùng bảng giá công khai làm hóa đơn của mọi organization.
+If commitments or included allowances exist, reducing one quantity may affect overages differently than total fees. Evaluate according to the active account rather than treating public pricing tables as every organization's invoice.
 
-Giữ giá trị vận hành trong cùng báo cáo: nhóm đã mất/giữ khả năng trả lời những câu hỏi nào.
+Keep operational value in the same report: which questions did the team keep or lose the ability to answer.
 
-## 23. Hoàn tác là khôi phục cấu hình có thể kiểm chứng
+## 23. Rollback means verifiable configuration restoration
 
-Trước thay đổi, giữ một bản ghi mode, keys, các thuộc tính liên quan và rules/cấu hình riêng có thể tác động.
+Before making changes, keep a record of mode, keys, related attributes, and rules/direct configurations that could interact.
 
-Nếu query thiết yếu bị ảnh hưởng:
+If essential queries are affected:
 
-1. Xác định đúng metric và chiều bị thiếu.
-2. Kiểm tra proposal cùng cấu hình thực tế.
-3. Quyết định khôi phục hoặc bổ sung key cần thiết.
-4. Thực hiện thay đổi được phép tại đúng lớp.
-5. Đọc lại mode/keys.
-6. Kiểm chứng query và theo dõi volume.
+1. Identify the exact metric and missing dimension.
+2. Check the proposal alongside the actual configuration.
+3. Decide to restore or add back the needed key.
+4. Apply the authorized change at the right layer.
+5. Read back mode/keys.
+6. Verify queries and monitor usage.
 
-Không mặc định xóa direct configuration luôn khôi phục trạng thái trước đó. Rules khác có thể tiếp tục ảnh hưởng metric.
+Do not assume deleting a direct configuration always restores the prior state. Other rules may continue affecting the metric.
 
-Cũng không hứa việc bật lại key sẽ tự tái tạo mọi góc nhìn lịch sử như chưa từng thay đổi. Xác minh cửa sổ cần dùng và khả năng sản phẩm thực tế.
+Nor promise that re-enabling a key automatically recreates all historical views as if nothing changed. Verify the required window and actual product behavior.
 
-Một hồ sơ kết quả:
+An incident record:
 
 ```text
-Thời điểm thay đổi:
-Thời điểm phát hiện:
-Asset/query bị ảnh hưởng:
-Cấu hình đã khôi phục:
-Rules liên quan:
+Change timestamp:
+Detection timestamp:
+Affected asset/query:
+Restored configuration:
+Related rules:
 Readback:
-Cửa sổ đã thử:
-Kết quả:
-Phần chưa xác minh:
+Tested window:
+Result:
+Unverified items:
 ```
 
-Hoàn tác cần trả lời đúng nhu cầu vận hành, không chỉ khiến danh sách keys trông giống một ảnh chụp cũ.
+Rollback needs to satisfy operational needs, not just make the key list look like an old snapshot.
 
-## 24. Tình huống hoàn chỉnh: giữ version để điều tra canary
+## 24. Full scenario: keeping version to investigate canaries
 
-Đội checkout phát hiện metric requests có nhiều tổ hợp pod/host. Đội cần giảm chiều không cần thiết nhưng vẫn so sánh canary với phiên bản trước.
+The checkout team discovers their requests metric has many pod/host combinations. They need to cut unnecessary dimensions while still comparing canaries with previous releases.
 
-### Xác định nhu cầu
+### Identify needs
 
 ```text
-Giữ:
+Keep:
 env, service, region, version
 
-Cần xem trước khi loại:
+Review before excluding:
 host, pod_name
 
-Không thuộc mục đích:
-Phân biệt từng request bằng ID trên metric.
+Out of scope:
+Distinguishing individual requests by ID on the metric.
 ```
 
-Kiểm kê cho thấy dashboard tổng và monitor theo service cần env/service. Notebook canary cần version và region. Một runbook cũ dùng pod_name, nên owner phải quyết định có consumer thay thế phù hợp hay vẫn cần key đó.
+The inventory shows the overview dashboard and service monitors need env/service. The canary notebook needs version and region. An older runbook uses pod_name, so the owner must decide whether an alternative consumer suffices or that key is still needed.
 
-Đội không bỏ pod_name chỉ dựa vào việc runbook chưa mở trong tháng.
+The team does not drop pod_name solely because the runbook was not opened this month.
 
-### Lập proposal
+### Draft proposals
 
-Proposal A giữ env/service/region/version. Proposal B bỏ cả version để được ít tổ hợp hơn.
+Proposal A keeps env/service/region/version. Proposal B also drops version to yield even fewer combinations.
 
-Bảng quyết định:
+Decision table:
 
-| Mặt | A | B |
+| Aspect | A | B |
 | --- | --- | --- |
-| Điều tra region | Giữ chiều | Giữ chiều |
-| Điều tra canary theo version | Giữ chiều | Mất chiều trong metric này |
-| Indexed estimate | Cần đo | Cần đo |
-| Phù hợp nhiệm vụ hiện tại | Đánh giá sau kiểm chứng | Chưa đáp ứng nhu cầu canary |
+| Regional investigation | Keeps dimension | Keeps dimension |
+| Canary investigation by version | Keeps dimension | Loses dimension in this metric |
+| Indexed estimate | Must measure | Must measure |
+| Fits current mission | Evaluate after verification | Fails canary requirement |
 
-Không chọn B chỉ vì estimator nhỏ hơn.
+Do not pick B solely because its estimator output is smaller.
 
-### Thực hiện và kiểm chứng
+### Execute and verify
 
-Đội lưu baseline và proposal, chọn cửa sổ có dữ liệu cả hai versions, ước lượng rồi áp dụng trong phạm vi được phép.
+The team saves the baseline and proposal, chooses a window with data for both versions, runs the estimate, and applies within permitted scope.
 
-Sau đó đọc lại configuration, chạy các query tổng/region/version và xem consumers. Nếu một rule namespace ảnh hưởng kết quả, kiểm tra cấu hình hiệu lực thay vì sửa proposal ngẫu nhiên.
+Next, they read back the configuration, run total/region/version queries, and inspect consumers. If a namespace rule affects the outcome, check the effective configuration rather than randomly editing the proposal.
 
-### Báo cáo
+### Report
 
-Báo cáo gồm lượng indexed/ingested đúng đơn vị, các query đã kiểm chứng và phần chi phí cần đối chiếu theo model.
+The report includes indexed/ingested quantities in proper units, verified queries, and cost items awaiting reconciliation per the model.
 
-Kết quả thành công là giảm độ chi tiết không cần mà vẫn trả lời được câu hỏi canary. Số indexed nhỏ nhất không phải tiêu chí duy nhất.
+A successful result reduces unnecessary granularity while still answering canary questions. Lowest indexed count is not the sole criterion.
 
-## 25. Sai lầm thường gặp
+## 25. Common mistakes
 
-| Sai lầm | Cách xử lý |
+| Mistake | How to handle |
 | --- | --- |
-| MWL ngừng gửi tags | Phân biệt ingestion và indexing |
-| Danh sách tags là các key:value filters | Đọc schema theo tag keys |
-| Cùng danh sách ở Include/Exclude là tương đương | Đọc mode trước |
-| Bỏ một key chắc chắn giảm một tỷ lệ cố định | Xem tổ hợp thực tế và estimator |
-| Không query 30 ngày nghĩa là không cần | Kiểm tra assets, nhu cầu hiếm và owner |
-| Global graph còn hiện là đủ | Thử filters, groups và consumers quan trọng |
-| Một rule namespace đúng cho mọi metric | Kiểm kê scope, type và các ngoại lệ |
-| Không có direct configuration nghĩa là không có tác động khác | Kiểm tra rules và kết quả hiệu lực |
-| Estimate lỗi nghĩa là cardinality 0 | Đọc status/body/window |
-| Indexed giảm bằng phí giảm cùng tỷ lệ | Đối chiếu toàn model và các thành phần |
-| Đổi type/percentiles cùng lúc cho tiện | Giữ phạm vi thay đổi rõ |
-| Khôi phục keys là đã phục hồi mọi lịch sử | Kiểm chứng cửa sổ cần thiết |
-| Một tag nhạy cảm được unindex là đã loại khỏi ingestion | Xử lý đường nguồn phù hợp |
-| Xóa cấu hình riêng là luôn về trạng thái cũ | Kiểm tra rules còn lại |
+| MWL stops sending tags | Separate ingestion from indexing |
+| Tag list consists of key:value filters | Read schema by tag keys |
+| Same list in Include/Exclude is equivalent | Read mode first |
+| Dropping one key always cuts a fixed percentage | Check actual combinations and estimator |
+| No queries in 30 days means unneeded | Check assets, rare needs, and owner |
+| Global graph still renders is enough | Test filters, groups, and critical consumers |
+| One namespace rule fits every metric | Inventory scope, types, and exceptions |
+| No direct configuration means no other effect | Check rules and effective outcomes |
+| Estimator error means 0 cardinality | Read status/body/window |
+| Lower indexed equals lower fees at same rate | Check entire model and components |
+| Changing type/percentiles together for convenience | Keep change scope clean |
+| Restoring keys restores all history | Verify required windows |
+| Unindexing a sensitive tag removes it from ingestion | Handle at appropriate source path |
+| Deleting direct config always reverts to old state | Check remaining rules |
 
-## 26. Bài thực hành với một metric học tập
+## 26. Practice exercise with a learning metric
 
-### Chuẩn bị
+### Preparation
 
-Chọn một custom metric đủ dữ liệu trong môi trường được phép. Không tạo dữ liệu khách hàng hoặc secret để thử tags.
+Choose a custom metric with sufficient data in a permitted environment. Do not create customer data or secrets to test tags.
 
-Ghi metric/type, organization/site, model billing và owner. Nếu chưa xác nhận model, giữ pending và chưa đưa ra kết luận tiền tiết kiệm.
+Record metric/type, organization/site, billing model, and owner. If the model is unconfirmed, mark pending and refrain from cost-savings conclusions.
 
-### Kiểm kê
+### Inventory
 
-Liệt kê submitted keys, queryable keys, direct configuration và rules liên quan. Chọn ba câu hỏi vận hành phải bảo toàn.
+List submitted keys, queryable keys, direct configuration, and related rules. Select three operational questions that must be preserved.
 
-Tạo bảng dependencies gồm filters và group-by, không chỉ tên assets.
+Create a dependencies table showing filters and group-bys, not just asset names.
 
-### Ước lượng
+### Estimation
 
-Chuẩn bị hai proposals có mode và keys rõ ràng. Ước lượng trên các cửa sổ có dữ liệu phù hợp; giữ kết quả với chính cấu hình đã dùng.
+Prepare two proposals with clear mode and keys. Estimate over windows with suitable data; tie results to the exact configuration used.
 
-Giải thích tại sao proposal thấp nhất có thể không phù hợp nhu cầu.
+Explain why the lowest proposal may not fit operational needs.
 
-### Thực hiện khi thuộc phạm vi được phép
+### Execution when within permitted scope
 
-Áp dụng một proposal đã chọn. Nếu chưa được cấp quyền ghi, hoàn thành thiết kế và ghi rõ chưa thực hiện thay đổi.
+Apply a chosen proposal. If write permissions are not granted, complete the design and note that no change was applied.
 
-Sau ghi, đọc lại cấu hình rồi kiểm tra queryability và các consumers. Không ghi “PASS” cho những phần chưa thử.
+After writing, read back configuration and verify queryability and consumers. Do not mark "PASS" for untested items.
 
-### Bàn giao
+### Handoff
 
 ```text
 Metric/type:
 Organization/site:
 Billing model:
-Baseline và cửa sổ:
-Cấu hình trước:
+Baseline and window:
+Prior configuration:
 Proposal/estimate:
-Cấu hình đọc lại:
-Rules/ngoại lệ:
-Queries/assets đã thử:
+Readback configuration:
+Rules/exceptions:
+Tested queries/assets:
 Observed indexed/ingested usage:
-Giới hạn chi phí:
-Owner/cách khôi phục:
-Thời điểm xem lại:
+Cost limitations:
+Owner/rollback method:
+Review date:
 ```
 
-Bài thực hành đạt mục tiêu khi lựa chọn tags có lý do, tác động được đo với đơn vị rõ và các khả năng điều tra thiết yếu đã được kiểm chứng hoặc được ghi nhận là chưa xác minh.
+The exercise succeeds when tag choices have rationale, impacts are measured in clear units, and essential investigative capabilities are either verified or documented as unverified.

@@ -1,12 +1,12 @@
-# Kiểm thử Timer.Sample và thời lượng trên nhánh thành công hoặc ngoại lệ
+# Testing Timer.Sample and Duration on Success or Exception Paths
 
-`Timer.Sample` cho phép bắt đầu đo trước khi biết meter đích cần dùng. Khi operation kết thúc, code chọn `Timer` phù hợp rồi gọi `sample.stop(timer)`. Cách này hữu ích khi tag của timer phụ thuộc kết quả operation, chẳng hạn `outcome=success` hoặc `outcome=failure`.
+`Timer.Sample` allows starting timing before knowing which target meter will be used. When the operation finishes, the code selects the appropriate `Timer` and calls `sample.stop(timer)`. This is useful when a timer's tags depend on the operation's outcome, such as `outcome=success` or `outcome=failure`.
 
-Một phép kiểm thử tốt cần xác nhận cả hai nhánh đều ghi nhận đúng một observation, thời lượng được tính từ thời điểm start đến stop, và exception vẫn được truyền về caller. Không nên dùng `Thread.sleep()` để tạo khoảng thời gian trong unit test: test sẽ chậm và phụ thuộc scheduler của hệ điều hành. Dùng `MockClock` cùng `SimpleMeterRegistry` để kiểm soát thời gian một cách xác định.
+A good test must verify that both branches record exactly one observation, duration is computed from start to stop, and exceptions still propagate back to the caller. Do not use `Thread.sleep()` to create intervals in unit tests: tests become slow and dependent on the OS scheduler. Use `MockClock` with `SimpleMeterRegistry` to control time deterministically.
 
-## Timer.Sample hoạt động ra sao?
+## How Does Timer.Sample Work?
 
-`Timer.Sample` lưu mốc thời gian bắt đầu từ clock của `MeterRegistry`. Khi gọi `stop(timer)`, Micrometer lấy thời gian hiện tại từ clock, tính elapsed duration rồi ghi một observation vào Timer được truyền vào.
+`Timer.Sample` stores the start timestamp from the `MeterRegistry`'s clock. When `stop(timer)` is called, Micrometer reads the current time from the clock, computes the elapsed duration, and records one observation into the passed Timer.
 
 ~~~mermaid
 sequenceDiagram
@@ -15,15 +15,15 @@ sequenceDiagram
     participant Clock as MockClock
     participant Timer
     Test->>Sample: start(registry)
-    Sample->>Clock: đọc monotonic time
+    Sample->>Clock: read monotonic time
     Test->>Clock: advance 125 ms
     Test->>Sample: stop(timer)
-    Sample->>Clock: đọc monotonic time
+    Sample->>Clock: read monotonic time
     Sample->>Timer: record elapsed duration
     Timer-->>Test: count=1, totalTime=125 ms
 ~~~
 
-Điểm quan trọng là `Timer.Sample` không tự chọn tên meter hoặc tag. Code quyết định Timer khi dừng sample. Vì vậy, có thể dùng kết quả operation để chọn tag mà không cần tạo trước nhiều sample:
+An important point is that `Timer.Sample` does not choose the meter name or tags itself. The code decides the Timer when stopping the sample. Thus, you can use the operation's result to choose tags without creating multiple samples upfront:
 
 ~~~java
 Timer.Sample sample = Timer.start(registry);
@@ -41,11 +41,11 @@ try {
 }
 ~~~
 
-Trong ví dụ, `finally` đảm bảo sample được dừng ở cả nhánh trả về bình thường và nhánh ném unchecked exception. Exception vẫn được ném lại; instrumentation chỉ ghi nhận thời lượng và không biến lỗi thành kết quả thành công.
+In the example, `finally` ensures the sample is stopped on both the normal return branch and the unchecked exception branch. The exception is still rethrown; instrumentation only records duration and does not turn an error into a success result.
 
-## Vì sao nên dùng MockClock?
+## Why Should You Use MockClock?
 
-Đo thời gian thực trong test thường tạo ra assertion không ổn định:
+Measuring real time in tests often produces unstable assertions:
 
 ~~~java
 long started = System.nanoTime();
@@ -53,20 +53,20 @@ Thread.sleep(100);
 long elapsed = System.nanoTime() - started;
 ~~~
 
-Thời gian thực tế có thể dài hơn 100 ms do tải máy, lịch chạy thread hoặc độ phân giải clock. Nếu assertion yêu cầu một con số chính xác, test sẽ thất bại ngẫu nhiên. Nếu dùng một khoảng quá rộng, test lại khó phát hiện lỗi tính duration.
+Actual time may exceed 100 ms due to machine load, thread scheduling, or clock resolution. If the assertion requires an exact number, the test will fail randomly. If you use an overly wide range, the test struggles to catch duration calculation bugs.
 
-`MockClock` cho phép test chủ động tiến đồng hồ:
+`MockClock` allows tests to actively advance the clock:
 
 ~~~java
 MockClock clock = new MockClock();
 clock.add(Duration.ofMillis(125));
 ~~~
 
-Khi registry dùng clock này, `Timer.Sample` đo đúng khoảng thời gian test đã điều khiển. Test có thể khẳng định `totalTime` chính xác mà không phải chờ thật.
+When the registry uses this clock, `Timer.Sample` measures the exact interval controlled by the test. The test can assert exact `totalTime` without real waiting.
 
-## Tạo registry với MockClock
+## Creating a Registry with MockClock
 
-`SimpleMeterRegistry` phù hợp cho unit test vì giữ meter trong bộ nhớ và không cần backend export. Truyền cùng một `MockClock` vào registry để sample và timer dùng chung nguồn thời gian:
+`SimpleMeterRegistry` is suitable for unit tests because it keeps meters in memory and needs no export backend. Pass the same `MockClock` into the registry so that samples and timers share the same time source:
 
 ~~~java
 import io.micrometer.core.instrument.MockClock;
@@ -80,11 +80,11 @@ SimpleMeterRegistry registry =
         new SimpleMeterRegistry(SimpleConfig.DEFAULT, clock);
 ~~~
 
-Không tạo `Timer.Sample` bằng một clock khác với clock của registry đang ghi Timer. Cách khởi tạo `Timer.start(registry)` đảm bảo sample dùng clock của chính registry.
+Do not create `Timer.Sample` with a clock different from the clock of the registry recording the Timer. Initializing with `Timer.start(registry)` ensures the sample uses the registry's own clock.
 
-## Kiểm thử nhánh thành công
+## Testing the Success Path
 
-Ví dụ service nhỏ đo thời gian xử lý thanh toán. `Supplier<T>` giữ ví dụ gọn vì thao tác được kiểm thử chỉ phát sinh unchecked exception:
+Example of a small service timing payment processing. `Supplier<T>` keeps the example concise because the tested operation only throws unchecked exceptions:
 
 ~~~java
 import java.util.function.Supplier;
@@ -117,7 +117,7 @@ public class PaymentMetrics {
 }
 ~~~
 
-Unit test điều khiển clock tăng 125 ms trong operation:
+Unit test advancing the clock by 125 ms during the operation:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -157,17 +157,17 @@ class PaymentMetricsTest {
 }
 ~~~
 
-Test xác nhận ba điều:
+The test verifies three things:
 
-1. Operation trả kết quả bình thường.
-2. Timer có đúng một observation.
-3. Tổng thời lượng bằng chính xác 125 ms mà test đã thêm vào `MockClock`.
+1. The operation returns its normal result.
+2. The Timer has exactly one observation.
+3. Total duration equals the exact 125 ms that the test added to `MockClock`.
 
-Không cần kiểm tra `max` trong bài test cơ bản này. Mục tiêu là xác nhận `Timer.Sample` ghi đúng count và elapsed duration.
+There is no need to check `max` in this basic test. The goal is to confirm `Timer.Sample` records the right count and elapsed duration.
 
-## Kiểm thử nhánh ném exception
+## Testing the Exception Path
 
-Nhánh lỗi cần xác nhận duration vẫn được ghi và exception không bị nuốt. Dùng `assertThatThrownBy` để kiểm tra exception đi ra ngoài service:
+The error path needs to verify that duration is still recorded and the exception is not swallowed. Use `assertThatThrownBy` to check that the exception exits the service:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -209,24 +209,24 @@ class PaymentMetricsFailureTest {
 }
 ~~~
 
-Test này phát hiện một lỗi phổ biến: chỉ gọi `sample.stop(...)` trước câu lệnh `return` ở nhánh thành công. Nếu operation ném exception, timer khi đó không được ghi. Đặt thao tác stop trong `finally` giải quyết cả hai đường kết thúc.
+This test catches a common bug: calling `sample.stop(...)` only before the `return` statement in the success branch. If the operation throws an exception, the timer is never recorded. Placing the stop call in `finally` handles both exit paths.
 
-## Kiểm tra hai nhánh dùng đúng tag
+## Verifying Both Branches Use the Right Tags
 
-Sau hai test, có thể kiểm tra registry có hai series riêng:
+After running both tests, we can see the registry has two separate series:
 
 | Series | Count | Total time |
 |---|---:|---:|
 | `payment.processing{outcome="success"}` | 1 | 125 ms |
 | `payment.processing{outcome="failure"}` | 1 | 80 ms |
 
-Tag `outcome` chỉ có hai giá trị nên cardinality được giới hạn. Không dùng exception message hoặc ID giao dịch làm tag. Nếu cần phân loại lỗi sâu hơn, ánh xạ về một tập hữu hạn như `timeout`, `dependency`, `validation` hoặc `unexpected`.
+The `outcome` tag has only two values, keeping cardinality bounded. Do not use exception messages or transaction IDs as tags. If finer error classification is needed, map them to a finite set such as `timeout`, `dependency`, `validation`, or `unexpected`.
 
-Nếu cả hai nhánh đều được ghi vào cùng một Timer mà không có tag outcome, vẫn có thể kiểm tra tổng count và duration, nhưng dashboard không thể phân biệt thời lượng thành công với thất bại. Chọn tag theo câu hỏi vận hành thực tế, tránh thêm tag chỉ để lưu mọi chi tiết exception.
+If both branches were recorded into the same Timer without an outcome tag, you could still check total count and duration, but dashboards could not distinguish successful latency from failed latency. Choose tags based on actual operational questions, avoiding tags added merely to store every exception detail.
 
-## Kiểm thử exception checked
+## Testing Checked Exceptions
 
-Ví dụ `PaymentMetrics.measure(Supplier<T>)` chỉ nhận thao tác có thể ném unchecked exception. Nếu API được đo khai báo checked exception, có thể tạo functional interface riêng:
+The `PaymentMetrics.measure(Supplier<T>)` example only accepts operations that throw unchecked exceptions. If the measured API declares checked exceptions, you can create a custom functional interface:
 
 ~~~java
 @FunctionalInterface
@@ -235,7 +235,7 @@ public interface ThrowingSupplier<T> {
 }
 ~~~
 
-Service có thể bắt `Exception` và `Error`, ghi outcome rồi ném lại đúng đối tượng:
+The service can catch `Exception` and `Error`, record the outcome, and rethrow the exact object:
 
 ~~~java
 public <T> T measureChecked(ThrowingSupplier<T> operation) throws Exception {
@@ -255,25 +255,25 @@ public <T> T measureChecked(ThrowingSupplier<T> operation) throws Exception {
 }
 ~~~
 
-Không bọc mọi checked exception thành `RuntimeException` chỉ để phù hợp với `Supplier`; việc bọc có thể thay đổi hợp đồng API và làm mất kiểu exception mà caller đang xử lý.
+Do not wrap every checked exception into a `RuntimeException` just to fit `Supplier`; wrapping can alter the API contract and obscure the exception type callers handle.
 
-## Kiểm tra sample chỉ được stop một lần
+## Verifying the Sample Is Stopped Only Once
 
-Một `Timer.Sample` nên được dùng như trạng thái của một lần đo. API không tự đánh dấu sample là đã dừng để ngăn lần gọi tiếp theo; mỗi lần gọi `stop(...)` đều có thể ghi thêm một observation với elapsed time tính từ cùng mốc bắt đầu. Vì vậy, gọi hai lần thường tạo dữ liệu trùng:
+A `Timer.Sample` should be used as state for a single measurement. The API does not automatically mark a sample as stopped to block subsequent calls; each call to `stop(...)` can record another observation with elapsed time calculated from the same start timestamp. Therefore, calling it twice typically creates duplicate data:
 
 ~~~java
 Timer.Sample sample = Timer.start(registry);
 sample.stop(successTimer);
-sample.stop(failureTimer); // Ghi thêm một observation, dùng lại cùng elapsed time.
+sample.stop(failureTimer); // Records an additional observation reusing the same elapsed time.
 ~~~
 
-Nếu thật sự cần ghi cùng duration vào nhiều meter, hãy làm điều đó có chủ đích và kiểm thử count của từng meter. Với luồng thông thường, chọn một Timer đích và stop đúng một lần trong `finally`.
+If you genuinely need to record the same duration into multiple meters, do so intentionally and test each meter's count. For normal flows, pick one target Timer and stop it exactly once in `finally`.
 
-Không tái sử dụng một sample làm field của singleton service. Nhiều request có thể chạy đồng thời; mỗi operation phải tạo sample cục bộ riêng. Đặt sample trong biến cục bộ hoặc state riêng của operation.
+Do not reuse a sample as a field on a singleton service. Multiple requests can run concurrently; each operation must create its own local sample. Keep the sample in a local variable or per-operation state.
 
-## Kiểm thử trực tiếp Timer.Sample mà không qua service
+## Testing Timer.Sample Directly Without a Service
 
-Khi muốn kiểm tra riêng hành vi Micrometer, có thể viết test ngắn không cần lớp service:
+When you want to test Micrometer behavior in isolation, you can write a short test without a service layer:
 
 ~~~java
 MockClock clock = new MockClock();
@@ -293,49 +293,49 @@ assertThat(stoppedNanos).isEqualTo(TimeUnit.MILLISECONDS.toNanos(40));
 registry.close();
 ~~~
 
-Giá trị trả về từ `sample.stop(timer)` là elapsed time theo nanosecond. Test này hữu ích để xác nhận API và clock; test qua service ở các phần trước còn xác nhận code ứng dụng chọn đúng outcome và giữ nguyên exception.
+The value returned from `sample.stop(timer)` is the elapsed time in nanoseconds. This test is useful for confirming the API and clock; tests through the service in previous sections further verify that application code selects the right outcome and preserves exceptions.
 
-## Những assertion nên có
+## Recommended Assertions
 
-Khi viết test cho Timer.Sample, nên kiểm tra:
+When writing tests for Timer.Sample, check:
 
-- `count()` tăng đúng một lần cho mỗi operation hoàn tất.
-- `totalTime(unit)` phản ánh chính xác khoảng thời gian được điều khiển.
-- Nhánh success dùng tag `outcome=success`.
-- Nhánh exception dùng tag `outcome=failure` hoặc nhóm lỗi hữu hạn đã chọn.
-- Exception vẫn được ném về caller với kiểu và message mong đợi.
-- Không xuất hiện series sai do code dừng sample ở nhiều nhánh.
+- `count()` increments exactly once per completed operation.
+- `totalTime(unit)` matches the exact controlled duration.
+- The success branch uses the `outcome=success` tag.
+- The exception branch uses `outcome=failure` or the chosen finite error group.
+- The exception still reaches the caller with the expected type and message.
+- No spurious series appear due to stopping the sample in multiple branches.
 
-Không nên chỉ kiểm tra meter tồn tại. Meter có thể được đăng ký nhưng không có observation nếu sample chưa được stop. Ngược lại, không nên chỉ kiểm tra count mà bỏ qua totalTime; một lỗi có thể dừng timer ở thời điểm sai nhưng count vẫn tăng.
+Do not only check that the meter exists. A meter can be registered without any observations if the sample was never stopped. Conversely, do not check only count while ignoring totalTime; a bug could stop the timer at the wrong point while count still increments.
 
-## Lỗi thường gặp khi kiểm thử
+## Common Testing Mistakes
 
-| Hiện tượng | Nguyên nhân | Cách khắc phục |
+| Symptom | Cause | Fix |
 |---|---|---|
-| `count()` bằng 0 | Sample chưa được stop hoặc test lấy nhầm tag | Kiểm tra `finally` và tag trên Timer |
-| Duration bằng 0 | MockClock không được truyền vào registry hoặc chưa advance clock | Dùng cùng một MockClock và gọi `clock.add(...)` trước stop |
-| Duration thay đổi giữa các lần chạy | Dùng `Thread.sleep()` hoặc system clock | Dùng MockClock |
-| Nhánh lỗi không có metric | Chỉ stop ở đường return thành công | Stop trong `finally` |
-| Exception không đến caller | Catch rồi không rethrow hoặc trả fallback ngoài ý muốn | Ném lại exception sau khi cập nhật outcome |
-| Count tăng hai lần | Stop cùng sample ở catch và finally | Chọn một điểm stop duy nhất, thường là finally |
-| Test tìm không thấy meter | Tên meter hoặc tag không khớp | Tìm bằng đúng tên và đầy đủ tag |
-| Test phụ thuộc thứ tự chạy | Dùng registry static hoặc dùng chung giữa test | Tạo registry mới cho mỗi test và đóng sau khi dùng |
-| Tag tạo quá nhiều series | Dùng exception message hoặc ID làm tag | Dùng outcome hữu hạn |
+| `count()` is 0 | Sample was not stopped or test queried the wrong tags | Check `finally` and tags on the Timer |
+| Duration is 0 | MockClock was not passed to registry or clock was not advanced | Use the same MockClock and call `clock.add(...)` before stop |
+| Duration varies across runs | Using `Thread.sleep()` or system clock | Use MockClock |
+| Error path has no metric | Stop only placed on the normal return path | Stop in `finally` |
+| Exception does not reach caller | Caught without rethrowing or unexpected fallback returned | Rethrow the exception after updating outcome |
+| Count increments twice | Stopped the same sample in both catch and finally | Choose a single stop point, typically finally |
+| Test cannot find meter | Meter name or tags do not match | Query with the exact name and full tags |
+| Tests depend on run order | Using a static or shared registry across tests | Create a new registry per test and close after use |
+| Tags create too many series | Using exception message or ID as tag | Use finite outcome values |
 
-## Checklist hoàn thành
+## Completion Checklist
 
-- [ ] Registry thử nghiệm dùng `MockClock`.
-- [ ] `Timer.Sample` được tạo từ chính registry đó.
-- [ ] Test success advance clock trước khi operation hoàn tất.
-- [ ] Test exception advance clock rồi ném exception.
-- [ ] Cả hai nhánh đều stop sample đúng một lần.
-- [ ] Timer count bằng một ở mỗi series được kỳ vọng.
-- [ ] Total time khớp chính xác thời gian đã advance.
-- [ ] Exception vẫn được truyền về caller.
-- [ ] Tag outcome có tập giá trị hữu hạn.
-- [ ] Registry được tạo mới và đóng sau mỗi test.
-- [ ] Không dùng `Thread.sleep()` để đồng bộ hoặc đo thời gian.
+- [ ] Test registry uses `MockClock`.
+- [ ] `Timer.Sample` is created from that exact registry.
+- [ ] Success test advances the clock before the operation completes.
+- [ ] Exception test advances the clock and then throws the exception.
+- [ ] Both branches stop the sample exactly once.
+- [ ] Timer count equals one in each expected series.
+- [ ] Total time matches the exact advanced duration.
+- [ ] Exception still propagates back to the caller.
+- [ ] Outcome tag has a finite set of values.
+- [ ] Registry is created fresh and closed after each test.
+- [ ] `Thread.sleep()` is not used for synchronization or timing.
 
-## Tóm tắt
+## Summary
 
-Kiểm thử `Timer.Sample` cần xác minh cả thời điểm dừng và Timer đích. Tạo sample từ registry, dùng `MockClock` để điều khiển elapsed time, rồi kiểm tra `count` và `totalTime` trên nhánh thành công lẫn nhánh exception. Đặt `sample.stop(...)` trong `finally`, chọn tag outcome có cardinality thấp và ném lại exception giúp phép đo phản ánh đúng thời lượng mà không thay đổi hành vi của operation.
+Testing `Timer.Sample` requires verifying both when it stops and which target Timer is used. Create the sample from the registry, use `MockClock` to control elapsed time, and verify `count` and `totalTime` on both success and exception paths. Placing `sample.stop(...)` in `finally`, choosing low-cardinality outcome tags, and rethrowing exceptions ensure measurements reflect true duration without altering the operation's behavior.

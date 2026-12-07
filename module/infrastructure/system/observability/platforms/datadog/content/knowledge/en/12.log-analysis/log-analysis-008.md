@@ -1,66 +1,66 @@
-# Đi từ log đến trace, host, container và source code
+# Pivoting from Logs to Traces, Hosts, Containers, and Source Code
 
-Một log lỗi là điểm vào của cuộc điều tra, chưa phải toàn bộ câu chuyện. Trace có thể cho thấy request đi qua những thao tác nào; host và container giúp đọc điều kiện tài nguyên; source code giúp hiểu logic của đúng phiên bản đang chạy.
+An error log is an entry point to an investigation, not the whole story. A trace can show which operations a request went through; host and container views reveal resource conditions; source code helps explain the logic of the exact running version.
 
-Datadog có thể cung cấp những đường chuyển giữa các góc nhìn khi dữ liệu, instrumentation và các tích hợp tương ứng đã được cấu hình. Việc cùng có trong một nền tảng không tự tạo mọi liên kết. Mỗi đường cần định danh đúng và dữ liệu đích còn khả dụng trong phạm vi truy cập.
+Datadog can provide transitions across these views when corresponding data, instrumentation, and integrations are configured. Coexisting in one platform does not automatically wire every link. Each pivot requires valid identifiers and target data still available within your access scope.
 
-Bài học hướng dẫn bắt đầu từ một log, kiểm tra ngữ cảnh rồi đi sâu mà không nhầm liên hệ thời gian với bằng chứng nguyên nhân.
+This lesson walks through starting from a log, checking context, and drilling deeper without mistaking time correlation for causal proof.
 
-## 1. Bốn hướng điều tra từ một log
+## 1. Four investigation paths from a log
 
 ```mermaid
 flowchart TD
-    L[Log đang điều tra] --> T[Trace: đường thực thi và thời gian]
-    L --> H[Host: điều kiện của máy hoặc node]
-    L --> C[Container/Pod: workload cụ thể và vòng đời]
-    L --> S[Source code: logic của artifact đã triển khai]
-    X[Service, env, version và thời gian] --> L
+    L[Log under investigation] --> T[Trace: execution path and timing]
+    L --> H[Host: machine or node conditions]
+    L --> C[Container/Pod: specific workload and lifecycle]
+    L --> S[Source code: logic of deployed artifact]
+    X[Service, env, version, and time] --> L
     X --> T
     X --> H
     X --> C
     X --> S
 ```
 
-| Hướng | Câu hỏi chính | Định danh/ngữ cảnh cần có |
+| Pivot target | Primary question | Required identifier/context |
 | --- | --- | --- |
-| Trace | Thao tác nào lỗi hoặc chậm, request đi đâu? | Trace ID, span ID khi áp dụng, service/env và thời gian |
-| Host | Máy/node có dấu hiệu hạn chế tài nguyên không? | Host đúng nguồn, vòng đời và thời gian |
-| Container/Pod | Workload nào phát log, có restart/giới hạn/thay thế không? | Định danh container/Pod và metadata triển khai phù hợp |
-| Source code | Logic nào tạo tình huống và ở phiên bản nào? | Repository, commit/artifact, file/line hoặc thông tin mapping cần thiết |
+| Trace | Which operation failed or was slow, and where did the request go? | Trace ID, span ID where applicable, `service`/`env`, and time |
+| Host | Does the machine/node show signs of resource constraints? | Source-accurate host, lifecycle, and time |
+| Container/Pod | Which workload emitted the log; were there restarts/limits/replacements? | Container/Pod identifiers and deployment metadata |
+| Source code | Which logic produced the situation and in which version? | Repository, commit/artifact, file/line, or required mapping info |
 
-Không phải mọi nguồn có host hoặc container. Một log serverless hoặc dịch vụ managed có mô hình tài nguyên khác. Không tạo host giả chỉ để có một liên kết.
+Not every source has a host or container. Serverless or managed service logs have different resource models. Do not fabricate a host just to create a link.
 
-## 2. Kiểm tra log trước khi chuyển màn hình
+## 2. Inspect the log before switching screens
 
-Mở chi tiết một bản ghi đại diện và ghi:
+Open the details of a representative record and note:
 
-- Service, môi trường và phiên bản khi có.
-- Timestamp chính thức và khoảng điều tra.
-- Loại sự kiện, kết quả và mức độ.
-- Trace/span ID đã được nhận diện nếu có.
-- Host, container, Pod, namespace, cluster theo nguồn.
-- Error type, message và stack trace nếu liên quan.
-- Metadata phiên bản/source code theo cơ chế hỗ trợ.
+- `service`, environment, and `version` when present.
+- Official timestamp and investigation window.
+- Event type, outcome, and severity level.
+- Recognized trace/span ID if present.
+- Host, container, Pod, namespace, and cluster per source.
+- Error type, message, and stack trace if relevant.
+- Version/source code metadata per supported mechanisms.
 
-### 2.1. Phân biệt field nguồn với field chuẩn
+### 2.1. Distinguish source fields from normalized fields
 
-Một chuỗi JSON có `hostname` hoặc `trace_id` chưa tự chứng minh Datadog đã nhận diện chúng để tạo liên kết. Pipeline có thể cần parse hoặc remap theo định dạng được hỗ trợ.
+A JSON string containing `hostname` or `trace_id` does not prove Datadog recognized them for linking. A pipeline may need to parse or remap them into supported formats.
 
-Kiểm tra ngữ cảnh cuối trong bản ghi. Nếu một field vẫn nằm trong message dạng text, nó có thể chưa tham gia tương quan như mong muốn.
+Check the final context in the record. If a field still sits inside `message` as plain text, it may not participate in correlation as intended.
 
-### 2.2. Giữ thời gian khi điều hướng
+### 2.2. Preserve time across pivots
 
-Một log có thể đến muộn hơn thời điểm sự kiện. Các góc nhìn đích cần khoảng thời gian chứa sự kiện, không chỉ thời điểm người dùng đang mở log.
+A log can arrive later than the event timestamp. Target views need a time window containing the event, not just the moment the user opened the log.
 
-Ghi một cửa sổ chung, có bối cảnh trước/sau đủ cho giả thuyết. Nếu đổi cửa sổ, ghi lý do để tránh so dữ liệu khác giai đoạn.
+Note a shared window with enough pre/post context for the hypothesis. If changing windows, record why so you avoid comparing data from different phases.
 
-## 3. Từ log đến trace
+## 3. From log to trace
 
-### 3.1. Trace ID và span ID có vai trò riêng
+### 3.1. Trace ID and span ID have distinct roles
 
-Trace ID nhận diện trace của một công việc được theo dõi. Span ID nhận diện thao tác bên trong trace. Một trace phân tán có thể đi qua nhiều service.
+A Trace ID identifies the trace of a tracked unit of work. A Span ID identifies an operation within that trace. A distributed trace can cross multiple services.
 
-Ngữ cảnh tracing có thể được thư viện hỗ trợ đưa vào log. Ví dụ minh họa:
+Tracing context can be injected into logs by supported libraries. Illustrative example:
 
 ```json
 {
@@ -69,156 +69,156 @@ Ngữ cảnh tracing có thể được thư viện hỗ trợ đưa vào log. V
   "version": "lab-v1",
   "message": "Synthetic payment timeout",
   "request_id": "lab-demo-001",
-  "dd.trace_id": "<TRACE_ID_DO_TRACER_CUNG_CAP>",
-  "dd.span_id": "<SPAN_ID_DO_TRACER_CUNG_CAP>"
+  "dd.trace_id": "<TRACE_ID_PROVIDED_BY_TRACER>",
+  "dd.span_id": "<SPAN_ID_PROVIDED_BY_TRACER>"
 }
 ```
 
-Các ID là placeholder, không dùng để tạo dữ liệu tương quan thật. Tên trường và định dạng thực tế phải theo thư viện cùng pipeline đang dùng.
+These IDs are placeholders, not for generating real correlation data. Actual field names and formats must follow your active library and pipeline.
 
-### 3.2. Request ID không tự là trace ID
+### 3.2. Request ID is not automatically a trace ID
 
-Ứng dụng có thể tạo request ID để tìm logs. Giá trị này hữu ích nhưng không tự mở được một trace nếu chưa có cơ chế liên hệ tương ứng.
+An application may generate a `request_id` for log searching. That value is helpful, but it cannot automatically open a trace without a corresponding correlation mechanism.
 
-Không cắt, đổi kiểu số hoặc tự sao chép request ID vào field trace chỉ để xuất hiện một trường giống tên. Giữ nguyên định dạng định danh được tracer cung cấp, tránh mất độ chính xác hoặc đổi biểu diễn ngoài hỗ trợ.
+Do not truncate, cast numerically, or copy `request_id` into a trace field just to populate a matching field name. Keep the identifier format emitted by the tracer intact to avoid precision loss or unsupported representations.
 
-### 3.3. Chuyển bằng đường liên kết được cung cấp
+### 3.3. Pivot via the provided link
 
-Nếu chi tiết log có đường tương quan đến trace, mở nó rồi xác nhận:
+If log details include a correlation link to a trace, open it and verify:
 
-1. Trace chứa service và thao tác phù hợp.
-2. Timestamp cùng khoảng điều tra.
-3. Span liên quan có ngữ cảnh hợp lý với log.
-4. Route, dependency hoặc kết quả không mâu thuẫn.
+1. The trace contains the expected service and operation.
+2. Timestamps align with the investigation window.
+3. The associated span makes contextual sense for the log.
+4. Route, dependency, or outcome do not contradict.
 
-Một link mở được vẫn cần kiểm tra nội dung. Ngữ cảnh truyền sai giữa các công việc có thể làm ID có mặt nhưng không mô tả đúng thao tác.
+Even an active link needs content verification. Mispropagated context across async tasks can attach an ID that does not describe the right operation.
 
-### 3.4. Đọc trace để đặt log vào đường thực thi
+### 3.4. Read the trace to place the log in the execution path
 
-Log có thể nói “payment timeout”, còn trace cho biết:
+The log might say "payment timeout", while the trace shows:
 
-- Thời gian chờ nằm ở lời gọi nào.
-- Có retry hay nhiều lời gọi nối tiếp không.
-- Lỗi child span có được request phục hồi không.
-- Có phần thời gian chưa được instrument không.
+- Which call spent the wait time.
+- Whether retries or sequential calls occurred.
+- Whether the request recovered from a child span error.
+- Whether portions of time are uninstrumented.
 
-Không cộng mọi span để suy tổng độ trễ; span có thể lồng nhau hoặc chạy song song. Một child span lỗi cũng không tự chứng minh kết quả cuối của request là lỗi.
+Do not sum all span durations to infer total latency; spans can nest or run in parallel. A failing child span also does not automatically prove the final request outcome failed.
 
-### 3.5. Vì sao log có ID nhưng trace không mở được?
+### 3.5. Why might a log have an ID yet fail to open a trace?
 
-Các khả năng gồm:
+Possibilities include:
 
-| Khả năng | Cần kiểm tra |
+| Possibility | What to check |
 | --- | --- |
-| ID chưa được nhận diện đúng | Field, kiểu và định dạng sau parse/remap |
-| Trace không được tiếp nhận/giữ | Sampling và chính sách dữ liệu theo đường tracing |
-| Trace/log hết phạm vi lưu giữ | Thời gian khả dụng của từng loại dữ liệu |
-| Sai service/env hoặc cửa sổ | Cấu hình danh tính và thời gian |
-| Thiếu quyền | Phạm vi truy cập dữ liệu đích |
-| Context sai trong async/thread | Cơ chế instrumentation và vòng đời ngữ cảnh |
+| ID not recognized properly | Field, type, and format after parse/remap |
+| Trace not ingested/retained | Sampling and data policies along the tracing path |
+| Trace/log past retention | Availability window for each telemetry type |
+| Wrong `service`/`env` or window | Identity and time configuration |
+| Missing permissions | Target data access scope |
+| Context lost in async/threads | Instrumentation mechanism and context lifecycle |
 
-Không thấy trace không chứng minh request chưa từng xảy ra. Log và trace có đường thu, lựa chọn và lưu giữ khác nhau.
+Not finding a trace does not prove the request never occurred. Logs and traces have separate collection, sampling, and retention paths.
 
-## 4. Từ log đến host
+## 4. From log to host
 
-### 4.1. Host phải là nguồn liên quan
+### 4.1. Host must be the relevant source
 
-Trong một tuyến có forwarder hoặc collector, host của thành phần vận chuyển có thể khác máy ứng dụng. Nếu gán nhầm, liên kết sẽ dẫn đến tài nguyên không giải thích được lỗi.
+In pipelines using a forwarder or collector, the transport component's host can differ from the application machine. If misattributed, pivoting leads to a resource that cannot explain the error.
 
-Với container, host thường liên quan node chạy container, không phải một máy riêng chỉ phục vụ service. Cần giữ rõ phạm vi.
+For containers, `host` typically relates to the node running the container, not a dedicated machine exclusive to one service. Keep scope clear.
 
-### 4.2. Kiểm tra tài nguyên trong cùng thời gian
+### 4.2. Check resources in the same time window
 
-Ở góc host phù hợp, xem những dữ liệu có thể kiểm tra giả thuyết:
+In the appropriate host view, inspect data that can test the hypothesis:
 
-- CPU và mức công suất/giới hạn tương ứng.
-- Bộ nhớ, áp lực hoặc dấu hiệu tiến trình bị kết thúc.
-- Đĩa/filesystem và I/O.
-- Mạng/kết nối theo khả năng thu thập.
-- Tiến trình hoặc workload khác có thể dùng chung tài nguyên.
+- CPU usage and capacity/limits.
+- Memory, pressure, or signs of process termination.
+- Disk/filesystem and I/O.
+- Network/connections per collection capabilities.
+- Other processes or workloads sharing resources.
 
-Một CPU host cao cùng lúc log lỗi là tương quan cần kiểm tra thêm. Nó có thể đến từ workload khác hoặc phản ánh hệ thống xử lý nhiều việc hợp lệ.
+High host CPU coinciding with error logs is a correlation requiring further inspection. It could come from another workload or reflect legitimate heavy processing.
 
-### 4.3. Danh tính và vòng đời host
+### 4.3. Host identity and lifecycle
 
-Tên host có thể được dùng lại hoặc tài nguyên có thể đã bị thay thế. Dữ liệu hiện tại không nhất thiết mô tả cùng tài nguyên tại thời điểm log cũ.
+Hostnames can be reused or underlying instances replaced. Current metrics do not necessarily describe the same resource present when an older log occurred.
 
-Kết hợp thời gian, định danh tài nguyên cloud/instance và metadata được cung cấp. Không chỉ dựa vào một tên hiển thị giống nhau.
+Combine time, cloud/instance resource identifiers, and provided metadata. Do not rely solely on matching display names.
 
-### 4.4. Nếu không có dữ liệu host
+### 4.4. When no host data exists
 
-Có thể nguồn là managed/serverless, host chưa được quan sát hoặc lịch sử không còn khả dụng. Ghi khoảng trống và dùng góc tài nguyên phù hợp với nền tảng.
+The source may be managed/serverless, host monitoring may not be enabled, or history may have expired. Document the gap and use a resource view suited to the platform.
 
-Không đổi hostname trong pipeline chỉ để ép log gắn với một host đang có dữ liệu.
+Do not overwrite `hostname` in a pipeline just to force logs onto a host that happens to have data.
 
-## 5. Từ log đến container hoặc Pod
+## 5. From log to container or Pod
 
-### 5.1. Container ID khác tên logic
+### 5.1. Container ID differs from logical name
 
-Container ID nhận diện một lần hiện thực tài nguyên. Service, Deployment hoặc tên ứng dụng nhận diện lớp logic có thể sống lâu hơn container.
+A container ID identifies one concrete resource instance. A `service`, Deployment, or application name identifies a logical layer that outlives individual containers.
 
-Một service rollout có thể tạo nhiều container qua thời gian. Cần xác nhận container trong log là container đã chạy tại thời điểm sự kiện.
+A service rollout creates multiple containers over time. Verify the container in the log was the one running at event time.
 
-### 5.2. Metadata Kubernetes cần đặt trong ngữ cảnh
+### 5.2. Kubernetes metadata needs full context
 
-Những chiều như Pod, namespace, cluster và node giúp tìm workload. Namespace cùng tên có thể tồn tại ở nhiều cluster.
+Dimensions like Pod, namespace, cluster, and node help pinpoint workloads. Identical namespace names can exist across multiple clusters.
 
-Pod nhiều container cần phân biệt ứng dụng với sidecar. Một log của proxy sidecar không tự là log của mã ứng dụng, dù chúng phục vụ cùng hành trình request.
+In multi-container Pods, distinguish the application container from sidecars. A proxy sidecar log is not automatically an application code log, even though both serve the same request journey.
 
-### 5.3. Những dấu hiệu cần xem
+### 5.3. Signals to inspect
 
-| Nhóm thông tin | Câu hỏi |
+| Info group | Question |
 | --- | --- |
-| Vòng đời | Container/Pod có restart, bị thay thế hoặc chưa sẵn sàng không? |
-| Tài nguyên | Có tiến gần giới hạn CPU/bộ nhớ hoặc bị hạn chế không? |
-| Công suất | Số replica/worker có thay đổi không? |
-| Phiên bản | Container chạy image/artifact nào? |
-| Ngữ cảnh | Node, namespace và cluster có khớp nguồn log không? |
+| Lifecycle | Did the container/Pod restart, get replaced, or fail readiness? |
+| Resources | Did it approach CPU/memory limits or get throttled? |
+| Capacity | Did replica/worker counts change? |
+| Version | Which image/artifact is the container running? |
+| Context | Do node, namespace, and cluster match the log source? |
 
-Các khả năng này phụ thuộc metadata và dữ liệu đã được thu. Có container ID trong log chưa chắc đã có mọi metric hoặc sự kiện lịch sử của container đó.
+These capabilities depend on collected metadata and metrics. Having a container ID in a log does not guarantee full historical metrics or events remain for that container.
 
-### 5.4. Liên hệ container và host
+### 5.4. Relating containers and hosts
 
-Nếu nhiều Pod trên cùng node cùng lỗi, góc host/node giúp kiểm tra miền tài nguyên dùng chung. Nếu chỉ một container bị ảnh hưởng, xem giới hạn và cấu hình riêng của workload.
+If multiple Pods on the same node fail together, the host/node view helps check shared resource domains. If only one container is affected, inspect that workload's limits and configuration.
 
-Đây là hướng thu hẹp, không phải quy tắc nguyên nhân tuyệt đối. Một phụ thuộc từ xa cũng có thể chỉ ảnh hưởng một nhóm Pod do routing hoặc cấu hình.
+This is a narrowing heuristic, not an absolute causal rule. A remote dependency can also affect only a subset of Pods due to routing or config.
 
-## 6. Từ log hoặc stack trace đến source code
+## 6. From log or stack trace to source code
 
-### 6.1. Điều kiện của liên kết source code
+### 6.1. Conditions for source code links
 
-Muốn mở đúng mã cần có đủ thông tin để xác định:
+Opening the right code requires enough information to identify:
 
-- Repository chứa mã.
-- Commit hoặc phiên bản artifact đã triển khai.
-- File và line tương ứng, hoặc metadata/debug mapping theo runtime.
-- Kết nối và quyền đọc source code được hỗ trợ.
+- The repository containing the code.
+- The deployed commit or artifact version.
+- The corresponding file and line, or runtime metadata/debug mapping.
+- Supported connectivity and repository read permissions.
 
-Chỉ có `service:checkout-api` chưa đủ biết repository hay dòng code nào.
+Having `service:checkout-api` alone does not tell you which repository or line of code ran.
 
-Datadog có các khả năng Source Code Integration và liên kết mã trong những ngữ cảnh được hỗ trợ. Cần cấu hình theo runtime, cách build và tích hợp thực tế; không mặc định mọi stack trace đều tự có link chính xác.
+Datadog provides Source Code Integration and code linking in supported contexts. It must be configured for your runtime, build process, and integration; do not assume every stack trace automatically produces accurate links.
 
-### 6.2. Metadata Git và phiên bản
+### 6.2. Git and version metadata
 
-Các trường/tag như repository URL và commit SHA có thể tham gia cơ chế liên kết theo khả năng được hỗ trợ. Nhiều đường build/instrumentation có cách cung cấp metadata tương ứng, nhưng cần xác nhận với triển khai đang dùng.
+Fields/tags like repository URL and commit SHA can participate in linking per supported capabilities. Various build/instrumentation flows provide this metadata differently, so confirm against your active deployment.
 
-`version` là danh tính phát hành; nó có thể là một nhãn build chứ chưa phải commit SHA. Nếu một nhãn được dùng lại cho nhiều artifact, việc tìm đúng mã sẽ khó tin cậy.
+`version` is a release identity; it may be a build label rather than a commit SHA. If a label is reused across artifacts, pinpointing exact source becomes unreliable.
 
-Một hợp đồng có thể ghi:
+A contract might document:
 
 ```text
 Service: checkout-api
 Release version: release-42
-Repository: repository đã được quản lý
-Commit: SHA của mã tạo artifact release-42
-Artifact/image: bản đã triển khai và có thể đối chiếu
+Repository: managed repository
+Commit: SHA of the code building artifact release-42
+Artifact/image: deployed and verifiable build
 ```
 
-Không đưa token hoặc mật khẩu vào repository URL trong telemetry.
+Never place tokens or passwords inside repository URLs in telemetry.
 
-### 6.3. Dòng code phải khớp bản đã triển khai
+### 6.3. Line numbers must match the deployed build
 
-Giả sử stack trace tổng hợp:
+Suppose a synthetic stack trace shows:
 
 ```text
 SyntheticPaymentTimeout: payment attempt timed out
@@ -226,153 +226,153 @@ SyntheticPaymentTimeout: payment attempt timed out
   at com.example.checkout.CheckoutService.submit(CheckoutService.java:142)
 ```
 
-Các file/line là minh họa. Dòng 87 trên nhánh mặc định hiện tại có thể khác dòng 87 của commit đã build ứng dụng.
+Files and line numbers are illustrative. Line 87 on the current default branch may differ from line 87 of the commit built for deployment.
 
-Khi mở source, kiểm tra commit và đường dẫn trước khi phân tích. Một tên file trùng không chứng minh nội dung đang xem là nội dung đã chạy.
+When opening source, verify commit and path before analyzing. Matching filenames do not prove the code you are reading is the code that ran.
 
-### 6.4. Thông tin debug và mapping
+### 6.4. Debug info and mapping
 
-Một số runtime/artifact cần thông tin dòng, source map hoặc cơ chế mapping tương ứng để liên kết chính xác. Mã đã tối ưu, bundle hoặc biến đổi có thể cần dữ liệu hỗ trợ riêng.
+Some runtimes/artifacts need line tables, source maps, or equivalent mapping artifacts to link accurately. Optimized, bundled, or transpiled code may need dedicated supporting data.
 
-Cần biết bước build có tạo và cung cấp những dữ liệu đó theo cơ chế được hỗ trợ không. Không đoán một dòng code từ message khi thiếu bằng chứng ánh xạ.
+Know whether the build step generates and supplies those artifacts via supported mechanisms. Do not guess a line of code from a message when mapping evidence is missing.
 
-### 6.5. Nơi phát lỗi khác nguyên nhân sâu hơn
+### 6.5. Where the error throws differs from deeper cause
 
-Dòng throw timeout có thể là nơi ghi nhận vấn đề, không phải nơi làm phụ thuộc chậm. Một stack có thể có wrapper và nguyên nhân bên trong.
+The line throwing a timeout may be where the issue was caught, not what slowed the dependency. A stack can include wrappers and inner causes.
 
-Dùng source để hiểu timeout, retry, exception handling và logic ghi log, rồi đối chiếu trace cùng cấu hình hiệu lực. Giá trị trong source có thể còn bị môi trường triển khai ghi đè.
+Use source to understand timeout, retry, exception handling, and logging logic, then compare with traces and effective runtime config. Values hardcoded in source may also be overridden by environment config.
 
-## 7. Giữ đúng phạm vi khi di chuyển giữa các góc nhìn
+## 7. Keep scope consistent when moving across views
 
-Một lần chuyển màn hình có thể thay filter hoặc cửa sổ. Trước khi kết luận, đối chiếu:
+Switching screens can alter filters or time bounds. Before concluding, verify:
 
-| Ngữ cảnh | Điều cần giữ rõ |
+| Context | What to keep explicit |
 | --- | --- |
-| Service | Dịch vụ đang điều tra hay một phụ thuộc trong trace? |
-| Env | Lab/test/prod có bị đổi không? |
-| Version | Đang xem bản phát hành nào? |
-| Time | Khoảng sự kiện có chứa log và dữ liệu đích không? |
-| Resource | Host/container có đúng vòng đời và nguồn không? |
-| Dataset/quyền | Dữ liệu nào đang khả dụng cho danh tính hiện tại? |
+| `service` | The service under investigation or a dependency in the trace? |
+| `env` | Did lab/test/prod shift? |
+| `version` | Which release is being viewed? |
+| Time | Does the window include both the log and target telemetry? |
+| Resource | Do host/container match lifecycle and source? |
+| Dataset/permissions | Which data is available to the current identity? |
 
-Một trace có thể hợp lệ chứa nhiều service, nên giữ service gốc để hiểu điểm xuất phát nhưng không ép mọi span phải có cùng tên.
+A valid trace can span multiple services, so keep the originating service in mind to anchor entry without forcing every span to share one name.
 
-Một góc host có thể tổng hợp nhiều workload, nên không tự coi mọi biến động ở đó chỉ do service đang xem.
+A host view aggregates multiple workloads, so do not attribute every fluctuation there solely to the service under review.
 
-## 8. Ví dụ điều tra từ một log timeout
+## 8. Example investigation from a timeout log
 
-### Điểm bắt đầu
+### Starting point
 
-Log của `checkout-api`, môi trường lab, phiên bản thử đã xác định báo timeout đến phụ thuộc thanh toán. Bản ghi có ngữ cảnh trace và metadata container phù hợp.
+A log from `checkout-api`, in `lab`, from a specific test version reports a timeout to the payment dependency. The record includes trace context and container metadata.
 
-### Bước 1: xem trace
+### Step 1: inspect the trace
 
-Trace cho thấy request mất phần lớn thời gian ở hai lần gọi nối tiếp đến phụ thuộc. Log thuộc một attempt timeout; kết quả cuối cùng cần được đọc ở span/response tương ứng.
+The trace shows the request spent most of its duration in two sequential calls to the dependency. The log corresponds to one timed-out attempt; the final outcome must be read from the corresponding parent span/response.
 
-Điều này giúp phân biệt lỗi của một lần thử với lỗi cuối của request người dùng.
+This separates a single attempt's error from the end-user request's final failure.
 
-### Bước 2: xem container
+### Step 2: inspect the container
 
-Kiểm tra container có restart hoặc chạm giới hạn trong cùng khoảng không. Nếu không có dấu hiệu đó, giả thuyết tài nguyên container chưa được ủng hộ bởi dữ liệu đang có.
+Check whether the container restarted or hit resource limits in the same window. If no such signs appear, the container-resource hypothesis lacks support from available data.
 
-Không kết luận tuyệt đối “container không liên quan” chỉ từ một metric bình thường; ghi giới hạn thu thập và tiếp tục câu hỏi chưa trả lời.
+Do not assert absolutely "container is unrelated" from a single normal metric; note collection limits and carry forward unanswered questions.
 
-### Bước 3: xem host/node
+### Step 3: inspect the host/node
 
-Đối chiếu CPU, bộ nhớ, I/O hoặc dữ liệu phù hợp. Nếu các workload khác cùng node bình thường, đây là thêm bối cảnh cho phạm vi ảnh hưởng, chưa tự chứng minh phụ thuộc là nguyên nhân.
+Check CPU, memory, I/O, or relevant data. If sibling workloads on the same node look normal, that adds context on blast radius without proving the dependency is root cause.
 
-### Bước 4: mở source đúng commit
+### Step 4: open source at the exact commit
 
-Xem logic timeout/retry tại các frame liên quan. Đối chiếu với cấu hình runtime của phiên bản triển khai, vì code có thể chỉ là giá trị mặc định.
+Inspect timeout/retry logic at relevant frames. Compare against runtime config for the deployed version, since code may hold only defaults.
 
-Nếu thấy một thay đổi chính sách retry, đó là giả thuyết cần kiểm chứng bằng mốc deploy, trace đại diện và dữ liệu trước/sau.
+If you spot a retry policy change, treat it as a hypothesis to verify against deploy timestamps, representative traces, and before/after data.
 
-### Bước 5: xác nhận sau hành động
+### Step 5: confirm after action
 
-Sau điều chỉnh theo quy trình lab, tạo request mới và kiểm tra traffic, độ trễ, lỗi, trace và logs. Một log không còn xuất hiện khi traffic đã dừng không phải bằng chứng đủ về phục hồi.
+After adjusting per lab procedure, generate new requests and check traffic, latency, errors, traces, and logs. A log disappearing once traffic stops is not sufficient proof of recovery.
 
-## 9. Khi liên kết không có hoặc dẫn sai nơi
+## 9. When links are missing or point to the wrong place
 
-| Hiện tượng | Hướng kiểm tra |
+| Symptom | Where to check |
 | --- | --- |
-| Log không có trace ID | Instrumentation, log injection và ngữ cảnh thực thi |
-| Có ID nhưng link trace không hoạt động | Parse/định dạng, lấy mẫu/lưu giữ, quyền và thời gian |
-| Log dẫn tới host collector | Mapping nguồn/hostname của tuyến chuyển tiếp |
-| Container không tìm thấy hiện tại | Tài nguyên đã thay thế, thời gian lịch sử và dữ liệu còn giữ |
-| Namespace đúng nhưng workload sai | Cluster, Pod, container và danh tính logic |
-| Source link mở nhánh hiện tại | Repository/commit mapping chưa đúng artifact |
-| File có nhưng dòng khác nghĩa | Commit, build artifact, debug/source mapping |
-| Có stack trace nhưng không có code link | Khả năng hỗ trợ, metadata repository/commit và quyền repo |
-| Một dòng lỗi xuất hiện ở nhiều trace | Kiểm tra context propagation, nhiều sự kiện hay ghi log lặp |
+| Log has no trace ID | Instrumentation, log injection, and execution context |
+| ID present but trace link fails | Parse/format, sampling/retention, permissions, and time range |
+| Log links to collector host | Source/hostname mapping in forwarding path |
+| Container not found now | Resource replaced, historical window, and retained data |
+| Namespace right, workload wrong | Cluster, Pod, container, and logical identity |
+| Source link opens current branch | Repository/commit mapping mismatch with artifact |
+| File matches, line meaning differs | Commit, build artifact, debug/source mapping |
+| Stack trace exists without code link | Feature support, repo/commit metadata, and repo permissions |
+| One error line appears in many traces | Check context propagation, multiple events, or duplicate logging |
 
-Nếu liên kết tự động không có, vẫn có thể tìm thủ công bằng định danh đáng tin cậy. Ghi rõ các bước và độ chắc chắn, không tự bịa repository, commit hoặc host để lấp chỗ trống.
+When automatic links are missing, you can still pivot manually using reliable identifiers. Record steps and certainty; never invent repositories, commits, or hosts to fill gaps.
 
-## 10. Chất lượng metadata là một phần của instrumentation
+## 10. Metadata quality is part of instrumentation
 
-Các điểm cần duy trì:
+Points to maintain:
 
-- Service/env/version nhất quán giữa logs và traces.
-- Trace context được giữ đúng qua async, thread và ranh giới service.
-- Host/container metadata phản ánh nguồn thực, không chỉ bộ vận chuyển.
-- Timestamp được parse/remap theo hợp đồng.
-- Build metadata nối được version với artifact/commit.
-- Error fields và stack trace được parse theo khả năng tương ứng.
+- Consistent `service`/`env`/`version` across logs and traces.
+- Trace context preserved across async calls, threads, and service boundaries.
+- Host/container metadata reflects true origin, not only transport layers.
+- Timestamps parsed/remapped per contract.
+- Build metadata links `version` to artifact/commit.
+- Error fields and stack traces parsed per supported capabilities.
 
-Một thay đổi thư viện logging, tracer, image hoặc forwarder có thể làm một mắt xích mất tác dụng. Kiểm chứng sau những thay đổi này bằng một thao tác tổng hợp có thể nhận diện.
+Updating a logging library, tracer, image, or forwarder can break one link in the chain. Verify after such changes with an identifiable synthetic operation.
 
-Không thêm trace ID vào mọi metric tag để tạo tương quan. Metrics tổng hợp và định danh thao tác có vai trò khác nhau; logs/traces giữ chi tiết theo cơ chế được thiết kế.
+Do not add `trace_id` to every metric tag just to correlate. Aggregated metrics and operation identifiers play different roles; logs and traces hold per-operation detail via designed mechanisms.
 
-## 11. Quyền truy cập và chia sẻ bằng chứng
+## 11. Access permissions and sharing evidence
 
-Có quyền đọc logs không tự có quyền xem trace, host hoặc repository. Các đường liên kết có thể mở đến dữ liệu ngoài phạm vi của một danh tính.
+Having read access to logs does not automatically grant access to traces, hosts, or repositories. Links can point to data outside an identity's scope.
 
-Khi kiểm tra, dùng quyền được cấp cho nhiệm vụ và ghi rõ giới hạn. Một link không mở do quyền không đồng nghĩa dữ liệu nguồn sai.
+When investigating, work within assigned permissions and document limitations. A link blocked by permissions does not mean source data is broken.
 
-Khi chia sẻ báo cáo, giữ query, cửa sổ, định danh phiên bản và những trường cần chứng minh. Không sao chép khóa, headers hoặc payload không cần thiết. Với bài thực hành, dùng dữ liệu tổng hợp và các repository/artifact được phép truy cập.
+When sharing reports, include queries, time windows, version identifiers, and supporting fields. Do not copy unnecessary keys, headers, or payloads. For exercises, use synthetic data and authorized repositories/artifacts.
 
-## 12. Báo cáo điều tra có thể tái hiện
+## 12. Reproducible investigation report
 
-Một ghi chép ngắn có thể gồm:
+A brief note can cover:
 
 ```text
-Log bắt đầu: service/env/version, thời gian và loại lỗi
-Trace: ID/context hợp lệ, thao tác và bằng chứng thời lượng/kết quả
-Container/Pod: nguồn đúng vòng đời, giới hạn và sự kiện liên quan
-Host/node: điều kiện cùng khoảng, workload dùng chung cần lưu ý
-Source: repository, commit/artifact, file/frame đã kiểm tra
-Giả thuyết: điều gì được dữ liệu ủng hộ
-Giới hạn: dữ liệu thiếu, sampling, lưu giữ hoặc quyền
-Kiểm chứng tiếp: hành động hoặc phép thử cần làm
+Starting log: service/env/version, time, and error type
+Trace: valid ID/context, operation, and latency/outcome evidence
+Container/Pod: lifecycle-accurate origin, limits, and related events
+Host/node: same-window conditions, co-located workloads to note
+Source: repository, commit/artifact, files/frames inspected
+Hypothesis: what the data supports
+Limitations: missing data, sampling, retention, or permissions
+Next check: action or test to perform
 ```
 
-Không cần mọi cuộc điều tra đều dùng đủ bốn hướng. Chọn hướng trả lời câu hỏi còn mở. Một lỗi dữ liệu đầu vào có thể được giải thích ở source mà chưa cần xem mọi metric host.
+Not every investigation needs all four paths. Follow the path that answers the open question. An input-data validation error might be explained in source without inspecting every host metric.
 
-## 13. Những lỗi thường gặp
+## 13. Common mistakes
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | How to improve |
 | --- | --- | --- |
-| Request ID được coi là trace ID | Liên kết không đúng hoặc không có trace | Dùng ngữ cảnh tracer và định dạng hỗ trợ |
-| Host của forwarder bị coi là host ứng dụng | Điều tra sai tài nguyên | Giữ nguồn gốc trong mapping |
-| Xem container hiện tại cho log của lần chạy trước | Nhầm phiên bản/tài nguyên | Đối chiếu định danh và vòng đời |
-| Nhìn CPU cùng lúc rồi kết luận nguyên nhân | Nhầm tương quan với cơ chế | Kiểm tra trace, phạm vi và workload khác |
-| Child span lỗi được gọi là request cuối lỗi | Đánh giá sai tác động | Đọc kết quả cùng retry và span cha |
-| Mở main branch theo line stack trace | Đọc sai code đã chạy | Khớp commit/artifact |
-| Source mặc định được coi là config runtime | Bỏ qua override môi trường | Kiểm tra cấu hình hiệu lực |
-| Thiếu link được coi là không có sự kiện | Bỏ qua sampling/quyền/lưu giữ | Phân loại mắt xích thiếu |
+| Treating `request_id` as `trace_id` | Broken link or missing trace | Use tracer context and supported formats |
+| Treating forwarder host as app host | Investigating wrong resource | Preserve origin in mapping |
+| Checking current container for old run's log | Mismatched version/resource | Match identifiers and lifecycle |
+| Seeing high CPU simultaneously and claiming cause | Confusing correlation with mechanism | Check traces, scope, and other workloads |
+| Calling a child span error a failed request | Misjudging impact | Read outcome with retries and parent span |
+| Opening `main` branch at stack trace line | Reading wrong deployed code | Match commit/artifact |
+| Treating source defaults as runtime config | Overlooking env overrides | Verify effective config |
+| Treating missing link as no event | Ignoring sampling/permissions/retention | Classify the missing link |
 
-## 14. Bài thực hành điều tra từ một log
+## 14. Hands-on exercise: investigating from one log
 
-Trong môi trường được phép:
+In an authorized environment:
 
-1. Tạo hoặc chọn một log tổng hợp của một thao tác được instrument.
-2. Ghi service/env/version và thời gian chính thức.
-3. Kiểm tra trace/span ID đã được nhận diện đúng.
-4. Mở trace hoặc tìm bằng ID, xác nhận thao tác liên quan.
-5. Xác định host/container/Pod thực sự phát log nếu mô hình nguồn có những tài nguyên đó.
-6. Xem một tín hiệu tài nguyên cùng thời gian và nêu điều nó chứng minh được.
-7. Xác định artifact hoặc commit đã triển khai.
-8. Mở frame/file đúng phiên bản nếu source integration và quyền cho phép.
-9. Nêu một liên kết chưa có và nguyên nhân cần kiểm tra, không tự tạo metadata giả.
-10. Viết kết luận gồm quan sát, giả thuyết và bước kiểm chứng tiếp theo.
+1. Generate or select a synthetic log from an instrumented operation.
+2. Record `service`/`env`/`version` and official timestamp.
+3. Verify trace/span IDs are properly recognized.
+4. Open the trace or search by ID; confirm the related operation.
+5. Identify the host/container/Pod that actually emitted the log if the source model uses those resources.
+6. Inspect one same-time resource signal and state what it proves.
+7. Identify the deployed artifact or commit.
+8. Open the version-accurate frame/file if source integration and permissions allow.
+9. Identify one missing link and what to check—do not fabricate metadata.
+10. Write a conclusion with observations, hypothesis, and next verification step.
 
-Bài học hoàn tất khi người học đi từ một log sang các ngữ cảnh đúng nguồn, đúng thời gian và đúng phiên bản. Những liên kết trong Datadog lúc đó trở thành đường dẫn tới bằng chứng bổ sung, giúp điều tra có phương pháp thay vì chỉ mở nhiều màn hình rồi suy nguyên nhân từ sự trùng hợp.
+This lesson is complete when you move from a log to context matching the right origin, time, and version. Datadog's links then become pathways to corroborating evidence, enabling methodical investigation rather than opening multiple screens and inferring causality from coincidence.

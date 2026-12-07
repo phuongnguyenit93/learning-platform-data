@@ -1,60 +1,60 @@
-# Xung đột danh tính sau khi bỏ tag hoặc đổi tên
+# Identity Collisions After Dropping Tags or Renaming
 
-`MeterFilter` cho phép chuẩn hóa, đổi tên hoặc loại bỏ tag và thay đổi tên meter trước khi meter được đăng ký vào `MeterRegistry`. Đây là cách hữu ích để kiểm soát cardinality và thống nhất quy ước metrics giữa các thành phần. Tuy nhiên, một phép biến đổi có thể khiến hai meter vốn có danh tính khác nhau trở thành cùng một danh tính.
+`MeterFilter` lets you normalize, rename, or remove tags and change meter names before meters are registered into a `MeterRegistry`. This is a useful way to control cardinality and standardize metric conventions across components. However, a transformation can cause two meters that originally had distinct identities to end up with the same identity.
 
-Ví dụ, hai meter `orders.process{tenant=acme}` và `orders.process{tenant=globex}` là hai meter riêng trước khi áp dụng filter. Nếu filter loại bỏ tag `tenant`, cả hai cùng trở thành `orders.process`. Registry lúc này chỉ còn một vị trí cho danh tính đã biến đổi đó.
+For example, two meters `orders.process{tenant=acme}` and `orders.process{tenant=globex}` are two separate meters before applying a filter. If a filter drops the `tenant` tag, both become `orders.process`. The registry now has only one slot for that transformed identity.
 
-Kết quả phụ thuộc loại meter và ngữ nghĩa dữ liệu:
+The outcome depends on meter type and data semantics:
 
-- Nếu hai meter cùng loại, registry thường tái sử dụng meter đã đăng ký. Các lần ghi nhận từ hai nguồn sẽ được cộng vào cùng một meter.
-- Nếu hai meter khác loại, ví dụ Counter và Gauge, đăng ký có thể thất bại do cùng danh tính không thể đại diện cho hai loại meter khác nhau.
-- Ngay cả khi đăng ký thành công, việc gộp dữ liệu có thể làm mất chiều phân tích quan trọng, chẳng hạn tenant, route hoặc nguồn phát sinh.
+- If both meters are the same type, the registry typically reuses the already-registered meter. Recordings from both sources are summed into the same meter.
+- If the two meters have different types, such as Counter and Gauge, registration can fail because the same identity cannot represent two different meter types.
+- Even when registration succeeds, merging data can lose important analytical dimensions such as tenant, route, or origin.
 
-Vì vậy, khi cấu hình MeterFilter, cần đánh giá danh tính sau biến đổi, không chỉ nhìn tên và tag ban đầu.
+Therefore, when configuring `MeterFilter`, evaluate the post-transformation identity rather than looking only at original names and tags.
 
-## 1. Danh tính meter trước và sau MeterFilter
+## 1. Meter Identity Before and After MeterFilter
 
-Trong một registry, meter được tra cứu theo tên và tập tag. Khi ứng dụng đăng ký meter, các filter cấu hình trên registry có thể biến đổi `Meter.Id` trước khi registry tìm hoặc tạo meter tương ứng.
+Within a registry, meters are looked up by name and tag set. When the application registers a meter, filters configured on the registry can transform `Meter.Id` before the registry looks up or creates the corresponding meter.
 
-Có thể mô tả luồng này như sau:
+You can describe this flow as follows:
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng đăng ký meter<br/>name + tags ban đầu"]
-    B["Chuỗi MeterFilter"]
-    C["Meter.Id sau biến đổi<br/>name + tags đã chuẩn hóa"]
-    D{"Registry đã có ID này?"}
-    E["Đăng ký meter mới"]
-    F{"Loại meter có tương thích?"}
-    G["Tái sử dụng meter hiện có<br/>các lần ghi nhận được gộp"]
-    H["Đăng ký thất bại<br/>xung đột loại meter"]
+    A["Application registers meter<br/>initial name + tags"]
+    B["MeterFilter chain"]
+    C["Transformed Meter.Id<br/>normalized name + tags"]
+    D{"Does registry already have this ID?"}
+    E["Register new meter"]
+    F{"Is meter type compatible?"}
+    G["Reuse existing meter<br/>recordings are merged"]
+    H["Registration fails<br/>meter type conflict"]
 
     A --> B --> C --> D
-    D -->|Chưa có| E
-    D -->|Đã có| F
-    F -->|Có| G
-    F -->|Không| H
+    D -->|No| E
+    D -->|Yes| F
+    F -->|Yes| G
+    F -->|No| H
 ```
 
-Ví dụ, hai danh tính ban đầu:
+For example, two initial identities:
 
 ```text
 orders.process{operation=create, tenant=acme}
 orders.process{operation=create, tenant=globex}
 ```
 
-Sau khi bỏ tag `tenant`:
+After dropping the `tenant` tag:
 
 ```text
 orders.process{operation=create}
 orders.process{operation=create}
 ```
 
-Hai meter đã nhập thành một danh tính. Registry không còn thông tin để phân biệt dữ liệu đến từ tenant nào.
+The two meters have merged into one identity. The registry no longer retains information to distinguish which tenant the data came from.
 
-## 2. Bỏ tag có thể gộp nhiều meter
+## 2. Dropping Tags Can Merge Multiple Meters
 
-Một cách phổ biến để bỏ tag là dùng `MeterFilter.ignoreTags(...)`:
+A common way to drop tags is using `MeterFilter.ignoreTags(...)`:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -75,25 +75,25 @@ class MetricsConfiguration {
 }
 ```
 
-Sau cấu hình này, tag `tenant` bị loại khỏi danh tính meter khi registry xử lý đăng ký. Nếu hai meter chỉ khác nhau ở tag đó, chúng có thể được gộp.
+After this configuration, the `tenant` tag is stripped from meter identities when the registry processes registration. If two meters differ only by that tag, they can be merged.
 
-Ví dụ:
+Example:
 
-| Danh tính trước filter | Danh tính sau filter |
+| Identity before filter | Identity after filter |
 |---|---|
 | `orders.created{tenant=acme, channel=web}` | `orders.created{channel=web}` |
 | `orders.created{tenant=globex, channel=web}` | `orders.created{channel=web}` |
 | `orders.created{tenant=acme, channel=mobile}` | `orders.created{channel=mobile}` |
 
-Việc bỏ tag `tenant` có thể là chủ đích nếu dashboard chỉ cần tổng số đơn hàng theo kênh. Nhưng nếu cần so sánh từng tenant, filter đã loại bỏ chiều dữ liệu cần thiết.
+Dropping the `tenant` tag may be intentional if dashboards only need total orders by channel. However, if per-tenant comparisons are needed, the filter has stripped a required data dimension.
 
-Không nên xem việc giảm cardinality là lý do đủ để xóa mọi tag. Trước khi bỏ một tag, hãy xác định liệu các giá trị khác nhau có thể được gộp mà vẫn giữ đúng ý nghĩa của metric hay không.
+Do not treat cardinality reduction as sufficient reason to delete every tag. Before dropping a tag, determine whether distinct values can be merged while preserving the metric's meaning.
 
-## 3. Đổi tên tag có thể khiến hai danh tính nhập lại
+## 3. Renaming Tags Can Cause Two Identities to Merge
 
-`MeterFilter.renameTag(...)` đổi key của một tag cho các meter có tên phù hợp với prefix đã cấu hình. Điều này hữu ích khi hợp nhất quy ước tag giữa các thư viện hoặc module.
+`MeterFilter.renameTag(...)` renames a tag key for meters matching a configured prefix. This is useful when unifying tag conventions across libraries or modules.
 
-Ví dụ:
+Example:
 
 ```java
 registry.config().meterFilter(
@@ -105,24 +105,24 @@ registry.config().meterFilter(
 );
 ```
 
-Giả sử một thành phần đăng ký meter với tag `channel=web`, còn một thành phần khác đã dùng tag `source=web`:
+Suppose one component registers a meter with `channel=web`, while another already uses `source=web`:
 
 ```text
 orders.process{channel=web, operation=create}
 orders.process{source=web, operation=create}
 ```
 
-Sau khi đổi `channel` thành `source`, cả hai cùng có danh tính:
+After renaming `channel` to `source`, both share the identity:
 
 ```text
 orders.process{source=web, operation=create}
 ```
 
-Đổi tên tag không phải lúc nào cũng gây xung đột. Xung đột xảy ra khi kết quả biến đổi trùng với một danh tính khác đã tồn tại hoặc sẽ được đăng ký sau đó. Vì vậy, cần kiểm tra cả các key tag cũ lẫn key tag đích đang được dùng trong ứng dụng.
+Renaming a tag does not always cause a collision. A collision occurs when the transformed result matches another identity that already exists or will be registered later. Therefore, inspect both old tag keys and target tag keys currently used in the application.
 
-## 4. Chuẩn hóa giá trị tag cũng có thể gộp meter
+## 4. Normalizing Tag Values Can Also Merge Meters
 
-Một filter có thể thay nhiều giá trị tag thành một giá trị chuẩn. Ví dụ, các route động:
+A filter can replace multiple tag values with a canonical value. For example, dynamic routes:
 
 ```text
 /orders/101
@@ -130,26 +130,26 @@ Một filter có thể thay nhiều giá trị tag thành một giá trị chu�
 /orders/987
 ```
 
-có thể được chuẩn hóa thành route template:
+can be normalized to a route template:
 
 ```text
 /orders/{id}
 ```
 
-Đây thường là điều nên làm vì URL đầy đủ chứa ID động có thể tạo cardinality cao. Nhưng nếu hai giá trị có ý nghĩa vận hành khác nhau bị chuẩn hóa về cùng một giá trị, metrics sẽ bị gộp.
+This is generally desirable because full URLs containing dynamic IDs can create high cardinality. However, if two operationally distinct values are normalized to the same value, metrics get merged.
 
-Ví dụ, chuẩn hóa `region=sg` và `region=ap-southeast-1` thành cùng một tag có thể hợp lý nếu chúng thực sự chỉ cùng một vùng triển khai. Ngược lại, gộp `result=success` và `result=failure` thành `result=other` sẽ làm mất thông tin lỗi.
+For instance, normalizing `region=sg` and `region=ap-southeast-1` to the same tag can make sense if they genuinely represent the same deployment region. Conversely, collapsing `result=success` and `result=failure` into `result=other` loses failure information.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Chuẩn hóa có chủ đích:** nhiều giá trị biểu diễn cùng một khái niệm được chuyển về một giá trị chuẩn.
-- **Gộp nhầm:** các giá trị có ý nghĩa khác nhau bị chuyển thành cùng một giá trị và làm sai cách diễn giải metrics.
+- **Intentional normalization:** multiple values representing the same concept are converted to one canonical value.
+- **Accidental merging:** values with distinct meanings are converted to the same value and distort metric interpretation.
 
-## 5. Cùng loại meter: dữ liệu có thể bị gộp
+## 5. Same Meter Type: Data Can Be Merged
 
-Khi hai meter sau filter có cùng danh tính và cùng loại, registry thường trả lại meter đã tồn tại thay vì tạo meter độc lập thứ hai.
+When two meters after filtering share the same identity and same type, the registry usually returns the existing meter instead of creating a second independent meter.
 
-Ví dụ, hai tenant cùng ghi nhận số đơn hàng:
+For example, two tenants both record order counts:
 
 ```java
 Counter acmeOrders = registry.counter(
@@ -163,17 +163,17 @@ Counter globexOrders = registry.counter(
 );
 ```
 
-Nếu registry đã cấu hình `MeterFilter.ignoreTags("tenant")`, hai lời gọi có thể trả về cùng một Counter. Khi mỗi tenant tăng counter, tổng số đơn hàng được ghi vào cùng meter.
+If the registry has `MeterFilter.ignoreTags("tenant")` configured, both calls can return the same `Counter`. When each tenant increments its counter, total orders are recorded into the same meter.
 
-Điều này có thể hữu ích nếu mục tiêu là đo tổng số đơn hàng toàn hệ thống. Nhưng nó sẽ không còn phù hợp nếu dashboard cần so sánh từng tenant.
+This can be useful if the goal is measuring system-wide total orders. However, it is no longer suitable if dashboards need to compare tenants individually.
 
-Một hậu quả khó nhận biết là code vẫn chạy bình thường và số liệu vẫn tăng, nhưng chiều phân tích đã biến mất. Vì vậy, test cần kiểm tra danh tính meter sau filter và xác nhận việc gộp có đúng với yêu cầu nghiệp vụ hay không.
+A subtle consequence is that code still runs normally and numbers keep rising, yet the analytical dimension has vanished. Therefore, tests must check post-filter meter identities and confirm whether merging matches business requirements.
 
-## 6. Khác loại meter: đăng ký có thể thất bại
+## 6. Different Meter Types: Registration Can Fail
 
-Nếu hai meter khác loại bị biến đổi thành cùng danh tính, registry không thể sử dụng cùng ID cho cả hai loại.
+If two meters of different types are transformed into the same identity, the registry cannot use the same ID for both types.
 
-Ví dụ, một thành phần đăng ký Counter:
+For example, one component registers a Counter:
 
 ```java
 Counter queueDepth = registry.counter(
@@ -183,7 +183,7 @@ Counter queueDepth = registry.counter(
 );
 ```
 
-Thành phần khác lại đăng ký Gauge:
+Another component registers a Gauge:
 
 ```java
 AtomicInteger currentDepth = new AtomicInteger(5);
@@ -198,57 +198,57 @@ Gauge.builder(
     .register(registry);
 ```
 
-Nếu registry bỏ tag `tenant`, hai ID sau biến đổi đều là:
+If the registry drops the `tenant` tag, both transformed IDs become:
 
 ```text
 worker.queue.depth{queue=email}
 ```
 
-Một meter là Counter, meter kia là Gauge. Việc đăng ký meter thứ hai có thể ném `IllegalArgumentException` vì loại meter không khớp với meter đã có.
+One meter is a Counter, and the other is a Gauge. Registering the second meter can throw `IllegalArgumentException` because the meter type mismatches the existing meter.
 
-Đây là lỗi cần được phát hiện sớm trong quá trình khởi tạo ứng dụng hoặc trong test instrumentation. Không nên xử lý bằng cách đổi tag tùy tiện chỉ để tránh exception; cần xem lại ý nghĩa đo lường và chọn tên meter phù hợp.
+This is an error that should be caught early during application startup or in instrumentation tests. Do not handle it by arbitrarily changing tags just to avoid the exception; review the measurement semantics and choose appropriate meter names.
 
-## 7. Đổi tên metric cũng có thể tạo xung đột
+## 7. Renaming Metrics Can Also Create Collisions
 
-MeterFilter có thể thay đổi tên metric. Nếu hai tên khác nhau được chuyển thành cùng tên và có cùng tag sau biến đổi, registry sẽ coi chúng là cùng danh tính.
+`MeterFilter` can change a metric name. If two different names are converted into the same name and share the same tags after transformation, the registry treats them as the same identity.
 
-Ví dụ:
+For example:
 
 ```text
 legacy.orders.created{channel=web}
 orders.created{channel=web}
 ```
 
-Nếu một filter đổi `legacy.orders.created` thành `orders.created`, hai meter có thể nhập thành một ID.
+If a filter renames `legacy.orders.created` to `orders.created`, the two meters can merge into one ID.
 
-Việc hợp nhất tên có thể hữu ích khi di chuyển từ quy ước cũ sang quy ước mới, nhưng cần xem xét:
+Consolidating names can be helpful when migrating from an old convention to a new one, but consider:
 
-- Hai meter có cùng đơn vị và cùng ngữ nghĩa không?
-- Chúng có cùng loại meter không?
-- Có đang đo cùng một tập sự kiện không?
-- Có cần giữ lại cả hai metric trong giai đoạn chuyển đổi không?
-- Dashboard, alert và consumer hiện tại có đang phụ thuộc vào tên cũ không?
+- Do both meters share the same unit and semantics?
+- Do they have the same meter type?
+- Are they measuring the same set of events?
+- Do both metrics need to be retained during a transition period?
+- Do existing dashboards, alerts, and consumers depend on the old name?
 
-Nếu hai meter cùng tên sau biến đổi nhưng đo hai đại lượng khác nhau, cần giữ tên riêng. Không nên dùng rename để che đi sự khác biệt ngữ nghĩa.
+If two meters end up with the same name after transformation but measure two different quantities, keep distinct names. Do not use renaming to mask semantic differences.
 
-## 8. Thứ tự filter và thời điểm cấu hình
+## 8. Filter Order and Configuration Timing
 
-MeterFilter được áp dụng khi meter được đăng ký. Vì vậy, nên cấu hình filter trước khi các component nghiệp vụ hoặc instrumentation tự động tạo meter.
+`MeterFilter` is applied when meters are registered. Thus, configure filters before business components or auto-instrumentation create meters.
 
-Ví dụ, nếu một bean tạo Timer trong constructor trước khi filter được thêm vào registry, Timer đã được đăng ký với ID tại thời điểm đó. Việc thêm filter sau đó không tự động đổi lại danh tính của meter hiện có. Những lần đăng ký tiếp theo mới chịu ảnh hưởng của cấu hình filter mới.
+For example, if a bean creates a Timer in its constructor before filters are added to the registry, the Timer is already registered with its ID at that point. Adding a filter afterward does not automatically re-identify the existing meter. Only subsequent registrations are affected by the new filter configuration.
 
-Nếu có nhiều filter biến đổi cùng ID, thứ tự cấu hình cũng cần được xem xét. Ví dụ:
+If multiple filters transform the same ID, configuration order also matters. For example:
 
-1. Đổi tên tag `channel` thành `source`.
-2. Bỏ tag `source`.
+1. Rename tag `channel` to `source`.
+2. Drop tag `source`.
 
-Kết quả cuối cùng sẽ khác với việc bỏ tag trước rồi mới đổi tên. Khi nhiều filter phối hợp, cần kiểm tra danh tính sau toàn bộ chuỗi biến đổi.
+The final result differs from dropping the tag first and then renaming. When multiple filters collaborate, inspect the identity after the entire transformation chain.
 
-Một cấu hình rõ ràng nên tập trung ở nơi khởi tạo registry, có chú thích lý do từng phép biến đổi và được kiểm thử cùng các meter quan trọng.
+A clean configuration should be centralized where the registry is initialized, comment the rationale for each transformation, and be tested alongside critical meters.
 
-## 9. Kiểm thử xung đột sau khi bỏ tag
+## 9. Testing Collisions After Dropping Tags
 
-Có thể dùng `SimpleMeterRegistry` để kiểm tra hai meter khác nhau trước filter có trở thành cùng một meter sau filter hay không.
+You can use `SimpleMeterRegistry` to test whether two distinct pre-filter meters become the same post-filter meter.
 
 ```java
 import io.micrometer.core.instrument.Timer;
@@ -295,13 +295,13 @@ class MeterFilterIdentityTest {
 }
 ```
 
-Test chứng minh hai Timer cùng loại được gộp sau khi bỏ tag `tenant`. Hai lần ghi nhận từ hai biến tham chiếu cùng cập nhật một meter.
+The test proves that two Timers of the same type merge after dropping the `tenant` tag. Two recordings via two references update the same meter.
 
-Nếu đây là hành vi mong muốn, test giúp bảo vệ quy tắc tổng hợp. Nếu cần tách dữ liệu theo tenant, hãy giữ tag hoặc chọn một cách phân nhóm khác.
+If this is desired behavior, the test protects the aggregation rule. If data needs to stay separated by tenant, keep the tag or choose another grouping scheme.
 
-## 10. Kiểm thử xung đột khác loại meter
+## 10. Testing Cross-Type Meter Collisions
 
-Có thể kiểm tra trường hợp cùng danh tính sau filter nhưng khác loại:
+You can test the case of identical post-filter identities with different types:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -347,56 +347,55 @@ class MeterFilterTypeConflictTest {
 }
 ```
 
-Counter được đăng ký trước. Khi Gauge được đăng ký, filter loại bỏ tag `tenant`, khiến Gauge có cùng danh tính với Counter. Vì loại meter không tương thích, đăng ký thất bại.
+The Counter is registered first. When the Gauge is registered, the filter removes the `tenant` tag, giving the Gauge the same identity as the Counter. Because meter types are incompatible, registration fails.
 
-Hai test trên giúp xác nhận cả hai kết quả quan trọng: cùng loại thì có thể gộp dữ liệu; khác loại thì phát hiện xung đột. Không nên chỉ kiểm tra số lượng meter vì điều đó không cho biết việc gộp có đúng ngữ nghĩa hay không.
+The two tests above verify both key outcomes: same type can merge data; different types detect conflict. Do not only check meter counts because that does not tell whether merging is semantically valid.
 
-## 11. Cách thiết kế filter an toàn
+## 11. Designing Safe Filters
 
-Trước khi bỏ tag, đổi tên hoặc chuẩn hóa giá trị, hãy đánh giá theo các nguyên tắc sau:
+Before dropping tags, renaming, or normalizing values, evaluate against these principles:
 
-1. **Xác định mục tiêu tổng hợp.** Nếu muốn số liệu toàn hệ thống, việc bỏ tag tenant có thể phù hợp. Nếu cần phân tích theo tenant, phải giữ chiều này.
-2. **Kiểm tra tất cả meter cùng tên.** Một filter áp dụng cho prefix rộng có thể ảnh hưởng đến nhiều instrumentation khác nhau.
-3. **Giữ nguyên ngữ nghĩa.** Chỉ gộp những meter đo cùng đại lượng, cùng đơn vị và cùng loại.
-4. **Kiểm tra tên sau biến đổi.** Đảm bảo rename không khiến metric khác ý nghĩa nhập vào cùng tên.
-5. **Kiểm tra tag sau biến đổi.** Xem cả key và value; hai bộ tag ban đầu khác nhau có thể trở thành giống nhau.
-6. **Cấu hình filter sớm.** Thêm filter trước khi các meter được đăng ký.
-7. **Viết test cho các trường hợp biên.** Kiểm tra meter cùng loại, khác loại và các tag có khả năng nhập lại.
-8. **Theo dõi dashboard sau triển khai.** Xác nhận count, total time và các phân nhóm vẫn phản ánh đúng dữ liệu mong muốn.
+1. **Define the aggregation goal.** If you want system-wide numbers, dropping the tenant tag may fit. If per-tenant breakdown is needed, keep that dimension.
+2. **Inspect all meters with the same name.** A filter applied to a broad prefix can affect multiple distinct instrumentations.
+3. **Preserve semantics.** Merge only meters measuring the same quantity, unit, and type.
+4. **Check post-transformation names.** Ensure renaming does not fold metrics of different meanings into the same name.
+5. **Check post-transformation tags.** Inspect both keys and values; two originally different tag sets can become identical.
+6. **Configure filters early.** Add filters before meters are created.
+7. **Write tests for edge cases.** Test same-type meters, cross-type meters, and tags prone to colliding.
+8. **Monitor dashboards after deployment.** Confirm counts, total times, and breakdowns still reflect expected data.
 
-Nếu mục tiêu chỉ là giảm cardinality, có thể chuẩn hóa route động thành route template hoặc gom các giá trị lỗi vào một tập hữu hạn. Nhưng không nên xóa một tag có ý nghĩa nghiệp vụ mà chưa xác định tác động tới dashboard và alert.
+If the goal is purely reducing cardinality, normalize dynamic routes into route templates or fold error values into a finite set. Do not delete a business-meaningful tag without assessing its impact on dashboards and alerts.
 
-## 12. Phân biệt gộp có chủ đích và xung đột ngoài ý muốn
+## 12. Distinguishing Intentional Merging from Accidental Collisions
 
-| Tình huống | Đánh giá | Cách xử lý |
+| Situation | Assessment | Handling |
 |---|---|---|
-| Gộp tenant để chỉ theo dõi tổng số đơn hàng | Có thể hợp lệ | Ghi rõ metric là số tổng hợp và kiểm thử |
-| Bỏ tag route nhưng cần dashboard theo endpoint | Không phù hợp | Giữ route template làm tag |
-| Đổi tên tag để thống nhất schema, nhưng key đích chưa được dùng | Có thể hợp lệ | Kiểm tra toàn bộ ID sau biến đổi |
-| Đổi tên tag khiến hai meter khác loại trùng ID | Xung đột | Sửa quy tắc map hoặc tên/loại meter |
-| Chuẩn hóa nhiều URL động về cùng route template | Thường hợp lý | Giữ route template có tập giá trị giới hạn |
-| Đổi tên hai metric khác đơn vị thành cùng tên | Không hợp lệ về ngữ nghĩa | Duy trì tên metric riêng |
+| Merging tenants to track only total orders | Potentially valid | Document the metric as aggregated and test it |
+| Dropping route tag when dashboards need per-endpoint breakdowns | Unsuitable | Keep route template as a tag |
+| Renaming tag to unify schema where target key is unused | Potentially valid | Inspect all post-transformation IDs |
+| Renaming tag causing two different meter types to share an ID | Collision | Fix map rule or meter name/type |
+| Normalizing multiple dynamic URLs to one route template | Usually reasonable | Keep route templates within a bounded value set |
+| Renaming two metrics with different units to the same name | Semantically invalid | Maintain separate metric names |
 
-Gộp dữ liệu không tự động là lỗi. Nó chỉ đúng khi metric sau khi gộp vẫn trả lời được câu hỏi vận hành ban đầu. Một dashboard tổng hợp có thể chấp nhận mất chiều tenant, trong khi báo cáo SLA theo tenant thì không.
+Merging data is not automatically an error. It is valid only when the merged metric still answers the original operational question. An aggregate dashboard may accept losing the tenant dimension, whereas a per-tenant SLA report will not.
 
-## 13. Checklist trước khi triển khai MeterFilter
+## 13. Pre-Deployment MeterFilter Checklist
 
-- [ ] Liệt kê tên và tag của các meter trước khi biến đổi.
-- [ ] Xác định chính xác các filter sẽ bỏ tag, đổi key, đổi value hoặc đổi tên.
-- [ ] Tính danh tính sau toàn bộ chuỗi filter cho các meter quan trọng.
-- [ ] Kiểm tra các ID sau biến đổi có trùng nhau không.
-- [ ] Nếu trùng, xác nhận chúng cùng loại meter và cùng ngữ nghĩa.
-- [ ] Kiểm tra việc gộp có làm mất chiều phân tích cần thiết không.
-- [ ] Đăng ký filter trước khi meter được tạo.
-- [ ] Viết test cho cả trường hợp cùng loại và khác loại meter.
-- [ ] Kiểm tra dashboard, alert và tên series sau khi export.
-- [ ] Theo dõi cardinality và số liệu thực tế sau triển khai.
+- [ ] List pre-transformation meter names and tags.
+- [ ] Identify exact filters that drop tags, rename keys, replace values, or rename meters.
+- [ ] Compute identities after the full filter chain for key meters.
+- [ ] Check whether post-transformation IDs collide.
+- [ ] If they collide, confirm they share the same meter type and semantics.
+- [ ] Check whether merging removes a needed analytical dimension.
+- [ ] Register filters before meters are created.
+- [ ] Write tests for both same-type and cross-type meter cases.
+- [ ] Verify dashboards, alerts, and exported series names.
+- [ ] Monitor cardinality and real metrics after rollout.
 
-MeterFilter là công cụ mạnh để chuẩn hóa danh tính meter và kiểm soát cardinality. Nhưng mọi phép bỏ tag, đổi tên hoặc chuẩn hóa giá trị đều có thể khiến những meter riêng biệt nhập thành một. Hãy kiểm tra danh tính sau biến đổi, xác nhận ngữ nghĩa và loại meter tương thích, rồi dùng test để bảo vệ hành vi tổng hợp mong muốn. Như vậy, việc giảm cardinality sẽ không vô tình làm sai số liệu hoặc gây lỗi đăng ký khi ứng dụng khởi động.
+`MeterFilter` is a powerful tool for standardizing meter identities and controlling cardinality. Yet any tag removal, renaming, or value normalization can cause separate meters to collapse into one. Inspect post-transformation identities, confirm compatible semantics and meter types, and use tests to protect intended aggregation behavior. That way, reducing cardinality will not silently skew metrics or trigger registration failures at application startup.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer Meter Filters](https://docs.micrometer.io/micrometer/reference/concepts/meter-filters.html) — các filter để đổi tên, chuẩn hóa tag và giới hạn meter.
-- [Micrometer MeterRegistry API](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/MeterRegistry.html) — quy trình đăng ký và quản lý meter trong registry.
-- [Micrometer MeterFilter API](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/config/MeterFilter.html) — các filter dựng sẵn như ignoreTags và renameTag.
-
+- [Micrometer Meter Filters](https://docs.micrometer.io/micrometer/reference/concepts/meter-filters.html) — filters for renaming, tag normalization, and meter limits.
+- [Micrometer MeterRegistry API](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/MeterRegistry.html) — registration flow and meter management in registries.
+- [Micrometer MeterFilter API](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/config/MeterFilter.html) — built-in filters such as `ignoreTags` and `renameTag`.

@@ -1,70 +1,70 @@
-# Phát hiện và điều tra API chậm do truy vấn SQL
+# Detecting and Investigating a Slow API Caused by SQL Queries
 
-Bài thực hành này đi từ một API có latency cao tới bằng chứng về truy vấn SQL, rồi kiểm tra một biện pháp cải thiện trên PostgreSQL lab. Bạn dùng Datadog để phát hiện phạm vi ảnh hưởng, chọn trace đại diện, nối logs và đối chiếu dữ liệu database nếu có Database Monitoring.
+This hands-on lab moves from a high-latency API to evidence of an underlying SQL query, then tests an improvement on a lab PostgreSQL instance. You use Datadog to identify the scope of impact, select representative traces, correlate logs, and inspect database evidence if Database Monitoring is available.
 
-Kết luận cần là một chuỗi nguyên nhân có thể kiểm chứng: request chậm ở thao tác nào, SQL nào liên quan, database làm công việc gì và thay đổi nào làm giảm công việc ấy mà giữ nguyên kết quả. Không kết luận “database chậm” chỉ vì thấy một span có tên SQL.
+The conclusion must be a verifiable causal chain: which operation made the request slow, which SQL statement was involved, what work the database performed, and which change reduced that work while preserving exact query results. Do not conclude "the database is slow" simply because you see a span named SQL.
 
-Phần SQL chỉ áp dụng cho database thử có dữ liệu tổng hợp. Các lệnh tạo bảng và index là thao tác của bài lab; triển khai schema hoặc index vào hệ thống thật cần kế hoạch thay đổi riêng theo quy trình của đội.
+The SQL portion applies only to a test database containing synthetic data. The table and index creation commands are lab exercises; applying schema or index changes to real systems requires a separate change plan under your team's process.
 
-## 1. Kết quả cần đạt
+## 1. Required outcomes
 
-Bạn cần hoàn thành:
+You need to complete:
 
-- Một API đọc danh sách đơn hàng với danh tính telemetry rõ.
-- Bộ dữ liệu PostgreSQL lab và một query có thể đo.
-- Biểu đồ hoặc monitor phát hiện latency theo scope.
-- Trace chậm cùng phân tích đường xử lý.
-- Log liên quan và bằng chứng ở database.
-- Execution plan trước/sau.
-- Một thay đổi có giả thuyết rõ.
-- Kết quả so sánh cùng tải, cùng query semantics.
-- Báo cáo có nguyên nhân, bằng chứng và giới hạn.
+- An order-listing API with clear telemetry identity.
+- A lab PostgreSQL dataset and a measurable query.
+- A chart or monitor detecting latency within scope.
+- Slow traces along with execution-path analysis.
+- Related logs and database-side evidence.
+- Before/after execution plans.
+- A change backed by an explicit hypothesis.
+- Comparison results under identical load and identical query semantics.
+- A report containing root cause, evidence, and limits.
 
-Nếu có DBM, thêm bằng chứng query metrics/samples và correlation với APM. Nếu chưa có DBM, dùng SQL span và execution plan trực tiếp trên lab; ghi rõ phạm vi kết luận tương ứng.
+If DBM is available, include query metrics/samples evidence and APM correlation. Without DBM, use SQL spans and execution plans directly on the lab database and state the corresponding scope of conclusions.
 
-## 2. Kiến trúc tham chiếu
+## 2. Reference architecture
 
 ```text
 Load generator
     → orders-api
         → connection pool
         → JDBC/driver
-        → PostgreSQL lab
+        → lab PostgreSQL
 
 orders-api → SDK/Agent → APM, logs, metrics
-PostgreSQL → Agent DBM nếu đã thiết lập → query metrics/samples
+PostgreSQL → DBM Agent if configured → query metrics/samples
 ```
 
-Danh tính minh họa:
+Illustrative identity:
 
 ```text
 env:lab
 service:orders-api
 version:0.9.0
 team:commerce
-Database lab: nguồn riêng có thể nhận diện trong quan sát
+Lab database: dedicated source identifiable in observability
 Route: GET /customers/{id}/orders
 ```
 
-Route phải được chuẩn hóa theo framework, không tạo một resource riêng cho mỗi customer ID. Không đưa customer ID thành metric tag hoặc service name.
+The route must be normalized by the framework rather than creating a distinct resource per customer ID. Never put customer IDs into metric tags or service names.
 
-Giữ version của ứng dụng theo code thực tế. Nếu chỉ thêm index và không đổi code, không tự đổi app version để biểu đồ trông như một deploy mới; ghi mốc schema/index change riêng.
+Keep the application `version` tied to actual code. If you only add an index without changing code, do not change the app `version` just to make charts look like a new deploy; record the schema/index change timestamp separately.
 
-## 3. Điều kiện chuẩn bị
+## 3. Prerequisites
 
-Cần có PostgreSQL lab, ứng dụng được instrument cho HTTP và driver SQL, logs có correlation IDs và quyền đọc các góc nhìn Datadog liên quan.
+You need a lab PostgreSQL instance, an application instrumented for HTTP and the SQL driver, logs with correlation IDs, and permissions to view the relevant Datadog views.
 
-Ghi phiên bản database, SDK, Agent, driver và connection pool. Xác minh một request nhỏ đã tạo HTTP span và SQL span trước khi bắt đầu điều tra hiệu năng.
+Record the database, SDK, Agent, driver, and connection pool versions. Verify that a small request produces both an HTTP span and a SQL span before starting performance investigation.
 
-Nếu dùng DBM, chọn hướng thiết lập đúng hosting và phiên bản PostgreSQL được hỗ trợ. DBM cần cấu hình/quyền ở database và Agent phù hợp, không tự có chỉ vì đã bật APM. [Setting up Postgres](https://docs.datadoghq.com/database_monitoring/setup_postgres/)
+If using DBM, follow the setup guide matching your hosting model and supported PostgreSQL version. DBM requires specific database and Agent configuration/permissions; it does not appear automatically just because APM is enabled. [Setting up Postgres](https://docs.datadoghq.com/database_monitoring/setup_postgres/)
 
-Không thay cấu hình database production để hoàn thành lab. Dùng dữ liệu tổng hợp, credential lab và giới hạn thời gian/tải rõ.
+Never alter production database configurations to complete this lab. Use synthetic data, lab credentials, and clear time/load limits.
 
-Đồng bộ thời gian đủ cho việc đối chiếu. Ghi cửa sổ UTC cho mỗi lượt đo và nguồn đối chứng ở load generator.
+Ensure clock synchronization is sufficient for correlation. Record the UTC window for each run and ground-truth output from the load generator.
 
-## 4. Tạo dữ liệu tổng hợp có phạm vi
+## 4. Creating scoped synthetic data
 
-Dùng một database lab mới hoặc namespace riêng đã xác nhận chưa chứa dữ liệu cần giữ. Ví dụ tạo schema và bảng mới:
+Use a fresh lab database or a dedicated namespace confirmed to hold no data that must be preserved. Example creating a new schema and table:
 
 ```sql
 CREATE SCHEMA dd_sql_lab;
@@ -93,24 +93,24 @@ FROM generate_series(1, 500000) AS s(g);
 ANALYZE dd_sql_lab.orders;
 ```
 
-Nếu schema đã tồn tại, dừng để xác định nội dung và chọn namespace thử khác; không xóa hoặc chạy lại INSERT một cách mù quáng.
+If the schema already exists, stop to inspect its contents and pick another test namespace; do not drop it or re-run `INSERT` blindly.
 
-500.000 dòng chỉ là quy mô minh họa. Điều chỉnh theo tài nguyên lab, ghi số dòng và kích thước thực tế. Tập dữ liệu có quy luật đơn giản, không đại diện phân bố khách hàng production.
+500,000 rows is an illustrative scale. Adjust to lab resources and record the actual row count and size. This synthetic dataset follows a uniform pattern and does not represent production customer distributions.
 
-Chỉ có primary key theo id trong trạng thái ban đầu. Nó không tự phục vụ hiệu quả mọi query lọc customer/status và lấy các dòng mới nhất.
+Initially, only the primary key on `id` exists. It does not efficiently serve queries filtering by customer/status and fetching the newest rows.
 
-## 5. Xây endpoint có query và kết quả rõ
+## 5. Building an endpoint with clear query and output
 
-Hợp đồng endpoint:
+Endpoint contract:
 
 ```text
 GET /customers/42/orders
 
-Trả tối đa 20 đơn completed mới nhất của customer 42,
-sắp xếp created_at giảm dần, rồi id giảm dần để ổn định thứ tự.
+Return up to 20 of the newest completed orders for customer 42,
+ordered by created_at DESC, then id DESC for deterministic ordering.
 ```
 
-Query ứng dụng dùng bind parameters:
+Application query using bind parameters:
 
 ```sql
 SELECT id, customer_id, status, created_at, total_cents
@@ -121,9 +121,9 @@ ORDER BY created_at DESC, id DESC
 LIMIT 20;
 ```
 
-Dấu ? minh họa JDBC PreparedStatement. Dùng cơ chế bind của driver, không ghép customer ID trực tiếp thành SQL string.
+The `?` placeholders illustrate a JDBC `PreparedStatement`. Use the driver's parameter binding rather than concatenating `customer_id` directly into a SQL string.
 
-Mã giả:
+Pseudocode:
 
 ```text
 handle_orders(customer_id):
@@ -144,194 +144,194 @@ handle_orders(customer_id):
     return result
 ```
 
-Nếu cần đo thời gian chờ connection riêng, dùng instrumentation hoặc span có phạm vi phù hợp. Không đặt nhãn “SQL time” cho toàn bộ handler gồm pool wait, mapping và JSON serialization.
+If you need to measure connection wait time separately, use appropriately scoped instrumentation or spans. Do not label the entire handler—including pool wait, mapping, and JSON serialization—as "SQL time".
 
-Giữ kết quả trước/sau để xác minh tối ưu không làm mất điều kiện lọc hoặc đổi thứ tự.
+Save before/after responses to verify the optimization does not drop filter conditions or alter row ordering.
 
-## 6. Thiết lập phép đo trước khi tối ưu
+## 6. Establishing measurement baselines before optimizing
 
-Giữ cố định:
+Hold constant:
 
-- Query semantics và tập tham số thử.
-- Kích thước dữ liệu.
-- App/database version và tài nguyên.
-- Pool size, timeout và cấu hình driver.
-- Tốc độ/concurrency và số request.
-- Warm-up và cửa sổ ghi kết quả.
-- Sampling/indexing đủ để quan sát phạm vi lab.
+- Query semantics and test parameter set.
+- Dataset size.
+- App/database versions and compute resources.
+- Pool size, timeouts, and driver configuration.
+- Request rate/concurrency and request count.
+- Warm-up and measurement windows.
+- Sampling/indexing sufficient to observe the lab scope.
 
-Bảng đo:
+Measurement checklist:
 
-| Lớp | Đại lượng |
+| Layer | Metrics/quantities |
 | --- | --- |
-| Client | Offered rate, throughput thực đạt, lỗi, timeout, latency |
+| Client | Offered rate, achieved throughput, errors, timeouts, latency |
 | API | Request volume, latency distribution, error rate |
-| Trace | SQL duration, số SQL calls, đoạn chờ hoặc xử lý khác |
-| Pool | Active/idle/pending và thời gian acquire nếu có |
-| Database | Query duration, executions, wait, CPU/I/O, rows/buffers |
-| Telemetry | Freshness, sample coverage và lỗi gửi |
+| Trace | SQL duration, SQL call count, wait or other processing gaps |
+| Pool | Active/idle/pending counts and acquisition time if available |
+| Database | Query duration, executions, waits, CPU/I/O, rows/buffers |
+| Telemetry | Freshness, sample coverage, and submission errors |
 
-Không thay pool size trong khi thêm index nếu mục đích là đo tác động index. Nếu thay nhiều yếu tố, ghi đó là một biến thể khác, không quy hết kết quả cho SQL.
+Do not change pool size while adding an index if the goal is measuring the index's effect. If you change multiple factors, record it as a separate variant rather than attributing the entire change to SQL.
 
-## 7. Phát traffic lab có giới hạn
+## 7. Generating bounded lab traffic
 
-Bắt đầu với concurrency thấp và số lượt hữu hạn. Sau warm-up, chạy cửa sổ có độ dài phù hợp để thấy hành vi lặp lại.
+Start with low concurrency and a bounded iteration count. After warm-up, run a window long enough to observe repeatable behavior.
 
-Ví dụ một request từ shell có curl:
+Example single request using `curl` from the shell:
 
 ```shell
 curl --max-time 10 "http://localhost:8080/customers/42/orders"
 ```
 
-Địa chỉ chỉ đúng khi API lab expose như vậy. Load generator thực tế cần ghi timestamp, HTTP status và latency; nó phải đủ năng lực phát tải để không trở thành bottleneck.
+The URL is valid only if the lab API exposes it there. A real load generator should log timestamps, HTTP status, and latency; it must have enough capacity not to become the bottleneck itself.
 
-Mức tải minh họa có thể bắt đầu từ một request mỗi giây rồi tăng từng bước trong giới hạn tài nguyên. Không tạo hàng nghìn kết nối chỉ để ép database chậm.
+An illustrative load can start at one request per second and step up within resource limits. Do not open thousands of connections just to force the database to slow down.
 
-Chọn thêm vài customer ID khác có dữ liệu phù hợp. Ghi tập tham số để so sau sửa. Một ID không có dòng có thể có hành vi khác một ID có nhiều dòng.
+Include several other customer IDs with matching data. Record the parameter set for post-change comparison. An ID with zero rows may behave very differently from an ID with many rows.
 
-Nếu query đã nhanh hơn mục tiêu trên lab nhỏ, ghi đúng kết quả. Có thể phân tích plan và tài nguyên hoặc tăng quy mô thử có kiểm soát; không bịa một cảnh báo đã kích hoạt.
+If the query is already faster than your target on a small lab dataset, record the actual measurement. You can still analyze the execution plan and resources or scale the test dataset in a controlled manner; never fabricate an alert trigger.
 
-## 8. Phát hiện API chậm trong Datadog
+## 8. Detecting the slow API in Datadog
 
-Xác nhận scope env:lab, service:orders-api và route/resource thực tế được framework tạo. Xem volume, errors và latency cùng cửa sổ.
+Confirm the scope `env:lab`, `service:orders-api`, and the actual framework-generated route/resource. Inspect volume, errors, and latency over the same window.
 
-APM monitor có thể theo dõi latency như average hoặc p99 theo scope service/resource và cửa sổ cấu hình. Chọn loại metric và đơn vị từ dữ liệu thực nhận, không nhập một tên metric đoán trước. [APM Monitors](https://docs.datadoghq.com/monitors/types/apm/)
+An APM monitor can track latency such as average or p99 scoped by service/resource over a configured window. Choose the metric type and unit from actual ingested data rather than typing a guessed metric name. [APM Monitors](https://docs.datadoghq.com/monitors/types/apm/)
 
-Cấu hình dự kiến bằng ngôn ngữ rõ:
+Intended configuration in plain terms:
 
 ```text
-Scope: env lab, service orders-api, route danh sách orders
-Chỉ báo: latency đã chọn và xác minh
-Cửa sổ: phù hợp nhịp traffic thử
-Ngưỡng: mục tiêu lab hoặc baseline đã thống nhất
-Thiếu dữ liệu: xử lý rõ, không tự coi là latency bằng zero
+Scope: env lab, service orders-api, order-list route
+Indicator: selected and verified latency metric
+Window: suited to the test traffic cadence
+Threshold: agreed lab target or baseline
+Missing data: explicit handling; do not treat missing data as zero latency
 Owner: commerce
-Thông báo: tuyến thử hoặc ghi nhận trạng thái trong lab
-Runbook: chọn trace chậm và kiểm tra SQL/queue/wait
+Notification: test channel or lab status log
+Runbook: pick slow trace and inspect SQL/queue/wait
 ```
 
-Ngưỡng cụ thể phụ thuộc baseline và mục tiêu. Một con số ví dụ như 200 ms không phải khuyến nghị cho mọi API.
+Specific thresholds depend on baseline and targets. An illustrative figure like 200 ms is not a universal recommendation for every API.
 
-Với traffic nhỏ, p99 có ít dữ liệu và dễ biến động. Báo số request, average và phân bố phù hợp; không kết luận từ một percentile không đủ mẫu.
+With low traffic, p99 has few samples and fluctuates easily. Report request count, average, and an appropriate distribution; do not draw conclusions from an under-sampled percentile.
 
-## 9. Chọn trace đại diện thay vì chỉ trace chậm nhất
+## 9. Selecting representative traces instead of only the slowest one
 
-Lấy một vài trace trong cùng đợt:
+Collect several traces from the same run:
 
-- Một trace gần mức thông thường.
-- Một trace chậm điển hình.
-- Một trace rất chậm hoặc timeout nếu thực sự xảy ra.
+- One trace near typical duration.
+- One typically slow trace.
+- One very slow or timed-out trace if one actually occurred.
 
-Giữ cùng route, version và tham số có đặc điểm tương đương khi so.
+Keep route, version, and comparable parameters consistent when comparing.
 
-Trace Explorer phân biệt Live Search của dữ liệu ingested mới với tìm kiếm dữ liệu đã index. Khi không tìm được trace, kiểm tra chế độ, thời gian và sampling trước khi suy nguyên nhân ở SQL. [Trace Explorer](https://docs.datadoghq.com/tracing/trace_explorer/)
+Trace Explorer distinguishes Live Search over newly ingested data from searching indexed data. When a trace cannot be found, check the search mode, time window, and sampling before blaming SQL. [Trace Explorer](https://docs.datadoghq.com/tracing/trace_explorer/)
 
-Trong trace, ghi:
+Within a trace, record:
 
 ```text
 Trace ID:
-Service/version và route:
-Thời gian request:
+Service/version and route:
+Request duration:
 HTTP status:
-SQL spans liên quan:
-Số lần SQL:
-Thời gian từng span:
-Các span song song hoặc nested:
-Khoảng chưa được giải thích:
+Related SQL spans:
+SQL call count:
+Per-span durations:
+Parallel or nested spans:
+Unexplained gaps:
 ```
 
-Một trace đại diện giúp đặt giả thuyết; nhiều trace và số liệu tổng hợp giúp biết vấn đề có lặp lại và tác động rộng hay không.
+A single representative trace forms a hypothesis; multiple traces and aggregate figures tell you whether the issue repeats and has broad impact.
 
-## 10. Đọc đường xử lý chậm đúng cách
+## 10. Reading slow execution paths properly
 
-Giả sử một trace có 800 ms tổng, trong đó SQL span kéo dài khoảng 720 ms và phần khác nằm ngoài SQL khoảng 80 ms trên đường đồng bộ.
+Suppose a trace totals 800 ms, with a SQL span taking about 720 ms and non-SQL work on the synchronous path taking about 80 ms.
 
-Điều này cho thấy SQL nằm trên phần lớn đường xử lý của request mẫu. Nó chưa chứng minh 720 ms đều là CPU database: driver, network, chờ phía server hoặc thời gian liên quan khác có thể nằm trong phạm vi đo.
+This indicates SQL sits on most of the sample request's execution path. It does not prove all 720 ms were database CPU: driver overhead, network, server-side waits, or related work may be inside that span.
 
-Không cộng mọi duration của spans lồng nhau. Nếu parent chứa child, cộng cả hai sẽ đếm lại thời gian. Với spans song song, tổng duration cũng có thể lớn hơn wall time request.
+Do not sum durations of nested spans. If a parent wraps a child, adding both double-counts time. With parallel spans, summed durations can also exceed request wall time.
 
-Hãy hỏi:
+Ask:
 
-- Request chờ SQL hoàn tất hay có công việc khác song song?
-- Có một query dài hay nhiều query ngắn?
-- SQL span bắt đầu sau một khoảng chờ pool đáng kể không?
-- Phần map rows hoặc serialize response có lớn không?
-- Có retry hoặc timeout làm nhiều lần gọi không?
+- Does the request wait for SQL to finish, or is other work running in parallel?
+- Is there one long query or many short queries?
+- Does the SQL span start after a significant pool-wait gap?
+- Is row mapping or response serialization large?
+- Are retries or timeouts causing repeated calls?
 
-Bằng chứng quan trọng là mối quan hệ và thứ tự trên đường xử lý, không chỉ một phần trăm được tính từ duration chưa hiểu rõ.
+What matters as evidence is the relationship and ordering on the critical path, not a percentage computed from poorly understood durations.
 
-## 11. Phân biệt các nguyên nhân gần giống nhau
+## 11. Distinguishing similar-looking causes
 
-| Dạng vấn đề | Dấu hiệu cần tìm | Hướng xác minh |
+| Issue pattern | Clues to look for | Verification path |
 | --- | --- | --- |
-| Query scan/sort nhiều | Một hoặc vài SQL spans dài | Plan, rows, buffers, workload |
-| N+1 | Nhiều SQL spans cùng mẫu trong một request | Đếm query/request và logic ORM |
-| Chờ connection pool | Khoảng acquire/pending tăng | Pool telemetry và span acquire phù hợp |
-| Lock contention | Query chờ, database có wait/blocker | Session/wait tại DB |
-| I/O hoặc CPU saturation | Nhiều query chịu ảnh hưởng, resource tăng | Database/node metrics cùng cửa sổ |
-| Network/driver | Client span dài nhưng DB execution khác | Đối chiếu cùng query/instance, network |
-| Mapping/serialization | SQL ngắn, app xử lý ngoài SQL dài | Spans/profiles và kích thước response |
+| Heavy scan/sort query | One or a few long SQL spans | Execution plan, rows, buffers, workload |
+| N+1 | Many SQL spans with the same pattern in one request | Queries/request count and ORM logic |
+| Connection pool wait | Acquire/pending gaps growing | Pool telemetry and acquire spans if present |
+| Lock contention | Query waiting, database shows wait/blocker | DB sessions/waits |
+| I/O or CPU saturation | Many queries affected, resource usage elevated | Database/node metrics in the same window |
+| Network/driver | Long client span while DB execution differs | Compare same query/instance and network |
+| Mapping/serialization | Short SQL, long app processing outside SQL | Spans/profiles and response size |
 
-Không tự gán khoảng trống trong trace cho pool nếu chưa có đo acquire. Không tự gán mọi wait cho thiếu index.
+Do not automatically blame trace gaps on the pool without acquire measurements. Do not attribute every wait to a missing index.
 
-Bài chính kiểm tra một giả thuyết về đường truy cập/sort cho query cụ thể. Các nhánh khác là đối chứng để tránh sửa sai lớp.
+The primary lab tests a hypothesis about access/sort paths for a specific query. The other branches serve as controls to avoid fixing the wrong layer.
 
-## 12. Nối log với request và query mục tiêu
+## 12. Correlating logs with the request and target query
 
-Từ trace chậm, mở log liên quan và xem:
+From a slow trace, open the related logs and check:
 
-- Timestamp, service, env, version.
+- Timestamp, `service`, `env`, `version`.
 - Correlation IDs.
-- Event handler bắt đầu/kết thúc.
-- Số dòng trả về.
-- Timeout hoặc lỗi driver nếu có.
-- Mốc schema/deploy liên quan.
+- Handler start/completion events.
+- Returned row count.
+- Driver timeouts or errors if any.
+- Related schema/deploy markers.
 
-Không log credential, toàn payload người dùng hoặc giá trị SQL nhạy cảm. Query chuẩn hóa và mã nhận diện operation thường đủ để đặt phạm vi điều tra.
+Never log credentials, full user payloads, or sensitive SQL parameter values. A normalized query and an operation identifier are usually enough to scope an investigation.
 
-Số dòng API trả về ít không có nghĩa database chỉ đọc từng ấy dòng. Query có thể scan hoặc sort nhiều dòng để trả 20 dòng cuối cùng. Đây là lý do cần execution plan.
+A small number of rows returned by the API does not mean the database read only that many rows. A query may scan or sort many rows just to return the latest 20. That is why an execution plan is needed.
 
-Log “query finished” với duration đo bằng timer của ứng dụng cũng cần biết timer bao quanh phạm vi nào: acquire, execute, fetch hay map. Đặt tên trường rõ để so với SQL span và dữ liệu phía database.
+A "query finished" log with an app-measured duration also requires knowing what the timer wraps: acquire, execute, fetch, or map. Name the field clearly so it can be compared fairly against SQL spans and database-side metrics.
 
-## 13. Dùng DBM khi đã có
+## 13. Using DBM when available
 
-DBM Query Metrics cho biết xu hướng của normalized queries và các chỉ báo như requests, average latency, total time. Dùng database/host/scope và query signature để theo query, không chỉ một chuỗi SQL hiển thị có thể bị rút gọn. [Exploring Query Metrics](https://docs.datadoghq.com/database_monitoring/query_metrics/)
+DBM Query Metrics show trends for normalized queries and indicators like requests, average latency, and total time. Track queries by database/host/scope and query signature rather than relying solely on a SQL string snippet that may be truncated. [Exploring Query Metrics](https://docs.datadoghq.com/database_monitoring/query_metrics/)
 
-Kiểm tra:
+Check:
 
-1. Query mục tiêu có xuất hiện trong tập được theo dõi không.
-2. Số lần chạy và average latency thay đổi ra sao.
-3. Total time có lớn do chạy thường xuyên hay do từng lần chậm.
-4. Instance/database có đúng đích API không.
-5. Cùng thời điểm có wait hoặc tải DB khác không.
+1. Does the target query appear in the monitored set?
+2. How did execution counts and average latency change?
+3. Is total time high due to high frequency or slow individual runs?
+4. Do the instance and database match the API's target?
+5. Were there concurrent waits or other DB load at the same time?
 
-Query Samples là snapshot, không đại diện mọi execution. Một lần chạy không có sample không chứng minh nó chưa chạy; sample hữu ích để xem trường hợp cụ thể và so với xu hướng. [Exploring Query Samples](https://docs.datadoghq.com/database_monitoring/query_samples/)
+Query Samples are snapshots, not every execution. A single run lacking a sample does not prove it did not execute; samples are useful for inspecting concrete cases alongside trends. [Exploring Query Samples](https://docs.datadoghq.com/database_monitoring/query_samples/)
 
-Không so p99 API với average query latency rồi kỳ vọng bằng nhau. Hai đại lượng có scope, phân bố và nguồn dữ liệu khác nhau.
+Do not compare API p99 directly to average query latency and expect them to match. Those two metrics have different scopes, distributions, and data sources.
 
-Nếu không có DBM, ghi bằng chứng còn thiếu và thực hiện kiểm tra trực tiếp trên database lab. Đừng tạo ảnh hoặc số liệu DBM giả để hoàn thành báo cáo.
+If DBM is unavailable, note the missing evidence and perform checks directly on the lab database. Never fabricate DBM screenshots or numbers to complete a report.
 
-## 14. Correlate APM với DBM nếu được hỗ trợ
+## 14. Correlating APM with DBM when supported
 
-DBM–APM correlation cần cả hai sản phẩm được thiết lập, cùng SDK/driver hỗ trợ. Propagation mode full phục vụ liên kết trace cụ thể; mode service chủ yếu phục vụ attribution theo service. Với Java prepared statements, cần đối chiếu phiên bản hỗ trợ hiện hành. [Correlate Database Monitoring and Traces](https://docs.datadoghq.com/database_monitoring/connect_dbm_and_apm/)
+DBM–APM correlation requires both products to be configured along with supported SDK/driver versions. `full` propagation mode links specific traces; `service` mode mainly provides service-level attribution. For Java prepared statements, verify current version support. [Correlate Database Monitoring and Traces](https://docs.datadoghq.com/database_monitoring/connect_dbm_and_apm/)
 
-Trong lab phù hợp có thể cấu hình:
+In a suitable lab you can set:
 
 ```text
 DD_DBM_PROPAGATION_MODE=full
 ```
 
-Đây là cấu hình cho integration hỗ trợ, không phải bảo đảm mọi query đều xuất hiện trong samples hoặc mọi runtime đều có cùng hành vi.
+This configures a supported integration; it does not guarantee every query appears in samples or every runtime behaves identically.
 
-Xác minh bằng dữ liệu mới và liên kết/badge APM trên query sample khi có sample phù hợp. Đối chiếu service, database và query thay vì chỉ coi một icon là đủ.
+Verify with fresh data and the APM link/badge on a query sample when one appears. Cross-check service, database, and query rather than treating an icon alone as proof.
 
-SQL comment propagation truyền metadata tới database. Chỉ bật trong phạm vi đã thống nhất, không thêm nội dung người dùng hoặc bí mật vào comments để cố nhận diện request.
+SQL comment propagation passes metadata to the database. Enable it only within agreed scope, and never put user content or secrets into comments to identify requests.
 
-Nếu không có liên kết trực tiếp, vẫn có thể đối chiếu signature, instance và thời gian, nhưng phải ghi rằng đó là tương quan theo phạm vi thay vì khẳng định cùng một execution.
+If direct linking is unavailable, you can still correlate by signature, instance, and timestamp, while noting it is scope-level correlation rather than claiming proof of the exact same execution.
 
-## 15. Lấy execution plan của query lab
+## 15. Capturing the lab query execution plan
 
-Trên đúng database lab, dùng tham số đại diện:
+On the lab database, using representative parameters:
 
 ```sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -343,49 +343,49 @@ ORDER BY created_at DESC, id DESC
 LIMIT 20;
 ```
 
-EXPLAIN ANALYZE thực thi statement để thu số liệu actual; không chỉ tạo plan. Chỉ chạy SELECT lab đã biết ở đây và dùng timeout/phạm vi phù hợp, không chép cách này lên statement ghi dữ liệu thật. [PostgreSQL EXPLAIN](https://www.postgresql.org/docs/current/sql-explain.html)
+`EXPLAIN ANALYZE` actually executes the statement to gather runtime numbers; it does not merely estimate a plan. Run this here only on the known lab `SELECT` with appropriate timeouts/scope—never apply this blindly to write statements on real data. [PostgreSQL EXPLAIN](https://www.postgresql.org/docs/current/sql-explain.html)
 
-Lưu output đầy đủ và thời điểm. Ghi số lần chạy, cache state có thể ảnh hưởng và tài nguyên liên quan.
+Save the full output and timestamp. Record execution count, cache state effects, and relevant resources.
 
-Query literal ở trên giúp minh họa. Khi ứng dụng dùng prepared statement, plan thực tế còn phụ thuộc tham số và chế độ lập plan. Không khẳng định plan literal luôn giống plan của application; đối chiếu execution thực khi cần.
+The literal query above is illustrative. When the app uses a `PreparedStatement`, actual plans also depend on parameter binding and plan-caching modes. Do not assert that a literal plan is always identical to the application's plan; verify actual executions when needed.
 
-Không cần dựng một plan có con số cố định. Planner có thể chọn sequential/parallel scan và sort khác nhau tùy dữ liệu, thống kê, cấu hình và phiên bản.
+Do not expect fixed numbers in the plan. The planner may choose sequential/parallel scans and different sorts depending on data, statistics, configuration, and PostgreSQL version.
 
-## 16. Đọc plan theo câu hỏi
+## 16. Reading the plan by question
 
-Tập trung:
+Focus on:
 
-| Mục | Câu hỏi |
+| Item | Question |
 | --- | --- |
-| Scan | Đọc phần nào của bảng/index? |
-| Filter | Loại bao nhiêu dữ liệu để tìm tập cần? |
-| Sort | Có phải sắp xếp riêng để lấy 20 dòng không? |
-| Rows | Ước lượng và thực tế lệch lớn không? |
-| Loops | Node chạy lại bao nhiêu lần? |
-| Buffers | Công việc đọc/hit thể hiện ở đâu? |
-| Execution time | Thời gian đo trong phép chạy lab là bao nhiêu? |
+| Scan | Which part of the table or index is read? |
+| Filter | How much data is discarded to find matching rows? |
+| Sort | Must it sort separately just to take 20 rows? |
+| Rows | Is there a large gap between estimated and actual rows? |
+| Loops | How many times did a node execute? |
+| Buffers | Where do buffer hits and reads appear? |
+| Execution time | What was the measured time in the lab run? |
 
-PostgreSQL trình bày plan dạng cây; estimated cost không phải millisecond. Đọc cả cấu trúc, actual rows/loops và thời gian thay vì chỉ nhìn một số cost. [Using EXPLAIN](https://www.postgresql.org/docs/current/using-explain.html)
+PostgreSQL displays plans as trees; estimated cost is not milliseconds. Read the tree structure, actual rows/loops, and execution times instead of staring at a single cost number. [Using EXPLAIN](https://www.postgresql.org/docs/current/using-explain.html)
 
-Không cộng các thời gian parent/child như các khoản độc lập. Không coi shared hit là disk read vật lý. Một query chạy nhanh hơn ở lần hai có thể hưởng cache dù chưa đổi plan.
+Do not add parent and child node times as independent costs. Do not treat `shared hit` as physical disk reads. A query running faster on the second try may simply be warm in cache without any plan change.
 
-Sequential scan không tự là lỗi. Nó có thể phù hợp bảng nhỏ hoặc tập kết quả lớn. Cần chứng minh nó làm công việc không cần thiết cho query chọn lọc và mục tiêu của lab.
+A sequential scan is not automatically a bug. It can be optimal for small tables or wide result sets. You must show it performs unnecessary work for a selective query relative to the lab goal.
 
-## 17. Viết giả thuyết trước khi thêm index
+## 17. Writing a hypothesis before adding an index
 
-Ví dụ giả thuyết:
+Example hypothesis:
 
 ```text
-Query lọc customer_id/status rồi lấy 20 dòng mới nhất.
-Trạng thái đầu chỉ có primary key id.
-Plan và các phép đo cho thấy cần đọc/lọc/sort nhiều dữ liệu
-so với tập kết quả trả về.
+The query filters on customer_id/status and fetches the 20 newest rows.
+Initially only the primary key on id exists.
+Plans and measurements show excessive reading/filtering/sorting
+relative to the small returned result set.
 
-Một B-tree phù hợp điều kiện equality và thứ tự có thể
-giảm phạm vi đọc và tránh hoặc giảm bước sort.
+A B-tree matching the equality filters and sort order can
+narrow the scan range and avoid or reduce the sort step.
 ```
 
-Index đề xuất cho bài:
+Proposed index for the lab:
 
 ```sql
 CREATE INDEX orders_customer_status_created_id_idx
@@ -397,177 +397,177 @@ ON dd_sql_lab.orders (
 );
 ```
 
-B-tree nhiều cột có thể tận dụng điều kiện ở các cột đầu; lựa chọn cột cần dựa trên query và dữ liệu, không phải quy tắc “cột nào cũng index”. [Multicolumn Indexes](https://www.postgresql.org/docs/current/indexes-multicolumn.html)
+A multi-column B-tree can leverage leading columns matching conditions; column choice should fit queries and data rather than following a "index every column" rule. [Multicolumn Indexes](https://www.postgresql.org/docs/current/indexes-multicolumn.html)
 
-Index phù hợp ORDER BY kết hợp LIMIT có thể lấy các dòng đầu mà không phải sort toàn tập phù hợp theo cách cũ. Planner vẫn quyết định theo chi phí dự kiến. [Indexes and ORDER BY](https://www.postgresql.org/docs/current/indexes-ordering.html)
+An index matching `ORDER BY` combined with `LIMIT` can retrieve the first rows without sorting the entire matching set as before. The planner still chooses based on estimated cost. [Indexes and ORDER BY](https://www.postgresql.org/docs/current/indexes-ordering.html)
 
-Lệnh tạo index này chỉ dành cho bảng lab riêng. Trong production, xây index có tác động tới tài nguyên, khóa, ghi và storage; không coi snippet lab là kế hoạch triển khai hoàn chỉnh.
+This index creation command is strictly for the isolated lab table. In production, building indexes impacts resources, locking, writes, and storage; do not treat a lab snippet as a complete rollout plan.
 
-## 18. Xác minh plan và kết quả sau thay đổi
+## 18. Verifying the plan and results after the change
 
-Chạy lại đúng EXPLAIN ANALYZE/BUFFERS và SELECT theo cùng phạm vi.
+Re-run the exact same `EXPLAIN (ANALYZE, BUFFERS)` and `SELECT` over the same scope.
 
-Kiểm tra:
+Check:
 
-- Plan có sử dụng đường truy cập dự kiến không.
-- Phần đọc/lọc/sort thay đổi ra sao.
-- Actual rows và thứ tự kết quả còn đúng không.
-- Execution time có cải thiện qua các lượt tương đương không.
-- Tác động có giữ được trên nhiều customer ID không.
+- Does the plan use the expected access path?
+- How did read/filter/sort work change?
+- Are actual rows and result ordering still exact?
+- Did execution time improve across comparable runs?
+- Does the improvement hold across multiple customer IDs?
 
-Không ép planner bằng cách tắt sequential scan chỉ để có một dòng Index Scan trong báo cáo. Nếu planner không chọn index, điều tra selectivity, statistics, query khác với dự kiến hoặc kích thước bảng.
+Never force the planner by disabling sequential scans just to get an `Index Scan` line in your report. If the planner ignores the index, investigate selectivity, statistics, query mismatch, or table size.
 
-Index được dùng chưa tự chứng minh toàn API nhanh. Nó chỉ là một mảnh bằng chứng; quay lại request path và đo từ client.
+Seeing an index used does not automatically prove the whole API is fast. It is one piece of evidence; return to the request path and measure from the client.
 
-Vì index build và query đầu có thể làm thay đổi cache, ghi rõ warm-up và so theo quy trình nhất quán. Không dùng một lượt cold trước với một lượt warm sau rồi quy toàn bộ mức giảm cho index.
+Because index creation and initial queries warm caches, record warm-up explicitly and compare using a consistent protocol. Never compare a cold run before the change against a warm run after and credit the entire drop to the index.
 
-## 19. Lặp lại workload API cùng điều kiện
+## 19. Repeating the API workload under identical conditions
 
-Giữ app version và code nếu chỉ đổi index. Chạy cùng tập tham số, concurrency, nhịp và độ dài cửa sổ.
+Keep app version and code constant if only an index was added. Run the same parameter set, concurrency, pacing, and window length.
 
-Bảng trước/sau:
+Before/after comparison table:
 
-| Đại lượng | Trước | Sau | Cửa sổ/phạm vi |
+| Metric | Before | After | Window/scope |
 | --- | --- | --- | --- |
-| Offered/achieved requests | Ghi thực tế | Ghi thực tế | Cùng mix |
-| Lỗi/timeout | Ghi thực tế | Ghi thực tế | Cùng định nghĩa |
-| Latency client | Phân bố | Phân bố | Số mẫu rõ |
-| API latency | Chỉ báo đã chọn | Cùng chỉ báo | Cùng resource |
-| SQL calls/request | Số lần | Số lần | Trace mẫu/đo phù hợp |
-| SQL duration | Phân bố/mẫu | Tương ứng | Không trộn nguồn |
-| DB execution/buffers | Output plan | Output plan | Cùng query |
-| CPU/I/O/pool | Quan sát | Quan sát | Scope rõ |
-| Kết quả API | IDs/order/count | So khớp | Cùng tham số |
+| Offered/achieved requests | Actual recorded | Actual recorded | Identical mix |
+| Errors/timeouts | Actual recorded | Actual recorded | Identical definition |
+| Client latency | Distribution | Distribution | Explicit sample count |
+| API latency | Selected indicator | Same indicator | Same resource |
+| SQL calls/request | Count | Count | Matching sample traces/metrics |
+| SQL duration | Distribution/samples | Matching | Do not mix sources |
+| DB execution/buffers | Plan output | Plan output | Same query |
+| CPU/I/O/pool | Observed | Observed | Clear scope |
+| API output | IDs/order/count | Verified match | Same parameters |
 
-Chạy lặp để xem độ biến thiên. Nếu thay đổi nhỏ hơn nhiễu, báo chưa đủ phân biệt thay vì chọn lượt đẹp nhất.
+Run multiple iterations to gauge variance. If the shift is smaller than noise, report it as inconclusive rather than cherry-picking the best run.
 
-Quan sát monitor có phục hồi với dữ liệu mới và đúng điều kiện không. Một monitor xanh do không có traffic hoặc missing data chưa chứng minh latency đã giảm.
+Check whether monitors recover with fresh data and valid conditions. A green monitor caused by zero traffic or missing data does not prove latency improved.
 
-## 20. Ví dụ giải thích kết quả có điều kiện
+## 20. Example conditional interpretation of results
 
-Giả sử trace đồng bộ trước thay đổi:
+Suppose a synchronous trace before the change showed:
 
 ```text
 Request: 800 ms
-SQL trên đường xử lý: khoảng 720 ms
-Phần ngoài SQL: khoảng 80 ms
+SQL on execution path: ~720 ms
+Outside SQL: ~80 ms
 ```
 
-Sau thay đổi ở tải tương đương:
+After the change under equivalent load:
 
 ```text
 Request: 110 ms
-SQL trên đường xử lý: khoảng 30 ms
-Phần ngoài SQL: khoảng 80 ms
+SQL on execution path: ~30 ms
+Outside SQL: ~80 ms
 ```
 
-Cùng lúc, plan cho thấy công việc đọc/sort giảm và kết quả API giữ nguyên. Đây là chuỗi bằng chứng hỗ trợ giả thuyết tối ưu query path có tác động tới latency.
+At the same time, the plan shows reduced read/sort work and API output stays identical. This chain of evidence supports the hypothesis that optimizing the query path reduced latency.
 
-Các số chỉ minh họa, không phải kết quả mặc định của fixture. Báo số thực của lab.
+These numbers are illustrative, not expected fixture defaults. Report your actual lab measurements.
 
-Nếu SQL giảm nhưng request vẫn 800 ms, tìm phần còn lại: pool wait, service khác, mapping, network hoặc khác biệt tải. Nếu plan đổi mà latency không khác, xem query vốn không phải phần chi phối hoặc phép đo chưa đủ phân biệt.
+If SQL drops while the request remains 800 ms, investigate the remainder: pool wait, another service, mapping, network, or load differences. If the plan changes while latency stays flat, check whether the query wasn't dominant or the measurement lacked resolution.
 
-Không lấy mức giảm của một trace mẫu làm phần trăm cải thiện p99 toàn hệ thống. Chỉ báo tổng hợp cần đo lại trên tập request phù hợp.
+Do not take the drop in one sample trace as the percentage improvement of system-wide p99. Aggregate metrics must be re-measured over an appropriate request set.
 
-## 21. Nhánh mở rộng: N+1, lock và pool
+## 21. Extended branches: N+1, locks, and pool
 
 ### N+1
 
-Nếu một request có nhiều SQL spans ngắn cùng mẫu, đếm query/request và xem logic ORM. Biện pháp có thể là batch, join hoặc fetch strategy phù hợp, không nhất thiết thêm index.
+If a request shows many short SQL spans with the same pattern, count queries per request and inspect ORM logic. The fix may be batching, joining, or an appropriate fetch strategy—not necessarily an index.
 
-Sau sửa phải kiểm tra kết quả và số query/request. Một query join rộng có thể làm nhiều dữ liệu hơn, nên vẫn cần đo.
+After fixing, verify both correctness and query count per request. A wide join query can transfer more data, so you still need to measure.
 
 ### Lock
 
-Nếu duration chủ yếu là wait/blocking, xem session và giao dịch gây chặn trong lab hoặc nguồn quan sát đã có. Không chấm dứt session thật chỉ vì nó nằm trong một ảnh chụp; cần xác định tác động và owner.
+If duration is mostly wait/blocking, check blocking sessions and transactions in the lab or available observability views. Never terminate a real session just because it appears in a snapshot; determine its impact and owner first.
 
-Index có thể không xử lý nguyên nhân khóa hoặc transaction kéo dài. Phải có bằng chứng chặng wait đã giảm sau thay đổi phù hợp.
+An index might not solve lock contention or long-running transactions. You need evidence that the wait segment decreased after an appropriate change.
 
 ### Pool
 
-Nếu nhiều request chờ connection, kiểm tra active/idle/pending, thời gian acquire và database capacity. Tăng pool tùy ý có thể chuyển nghẽn xuống database.
+If many requests wait for connections, inspect active/idle/pending counts, acquisition time, and database capacity. Increasing pool size blindly can shift bottlenecks down into the database.
 
-Sửa query chậm có thể giảm thời gian giữ connection, nhưng cần đo để biết. Không gọi mọi timeout pool là “SQL execution timeout”.
+Fixing a slow query can reduce connection hold time, though you must measure to confirm. Do not label every pool timeout an "SQL execution timeout".
 
-## 22. Giữ đúng quyền riêng tư, scope và chi phí thu thập
+## 22. Preserving privacy, scope, and collection cost
 
-Dùng dữ liệu tổng hợp. Không log bind values nhạy cảm hoặc payload chỉ để nhìn query dễ hơn. Giữ tên route/resource chuẩn hóa và tags hữu hạn.
+Use synthetic data. Never log sensitive bind values or payloads just to make queries easier to read. Keep route/resource names normalized and tags bounded.
 
-Chọn sampling/retention đủ cho bài lab, có thời hạn. Không giữ 100% toàn bộ traffic production để bắt một request thử.
+Choose time-bounded sampling/retention sufficient for the lab. Never keep 100% of production traffic just to catch one test request.
 
-DBM samples và traces có tập dữ liệu khác nhau. Đừng thêm customer ID vào metric tags để cố nối chúng. Dùng correlation được hỗ trợ hoặc đối chiếu theo query signature, database và thời gian, với mức chắc chắn được nêu rõ.
+DBM samples and traces cover different datasets. Do not add customer IDs to metric tags to join them. Use supported correlation or align by query signature, database, and timestamp, stating your confidence level clearly.
 
-Theo dõi lượng spans, logs và tài nguyên database trong thử nghiệm. Kết thúc load generator và cấu hình debug tạm khi xong.
+Watch span volume, log volume, and database resources during tests. Shut down load generators and temporary debug settings when done.
 
-Index có lợi cho query đọc cụ thể nhưng cần storage và công việc duy trì khi ghi. Trong báo cáo lab, nêu phần chưa đánh giá như write-heavy workload, không khẳng định giải pháp tối ưu mọi tình huống.
+Indexes benefit specific read queries while adding storage and write-maintenance overhead. In the lab report, explicitly list untested aspects like write-heavy workloads rather than claiming a solution optimizes every scenario.
 
-## 23. Báo cáo điều tra có thể kiểm tra lại
+## 23. Verifiable investigation report
 
 ```text
-Mục tiêu và scope:
+Objective and scope:
 API/route, env, service, version:
-Database/driver/pool và phiên bản:
-Dữ liệu lab: số dòng, phân bố, kích thước:
-Tập tham số và workload:
-Cửa sổ UTC, warm-up, số lượt:
+Database/driver/pool and versions:
+Lab dataset: row count, distribution, size:
+Parameter set and workload:
+UTC window, warm-up, iteration count:
 
-Phát hiện:
+Detection:
   latency, volume, errors, monitor
 Trace:
-  ID, đường xử lý, SQL calls, các đoạn chưa giải thích
+  ID, execution path, SQL calls, unexplained gaps
 Logs:
-  correlation và event liên quan
+  correlation and relevant events
 Database:
-  query/signature, instance, metrics/samples nếu có
-Plan trước:
+  query/signature, instance, metrics/samples if available
+Plan before:
   scan/filter/sort, rows/loops, buffers, time
 
-Giả thuyết:
-Thay đổi:
-  index/schema change hoặc code change
-Plan sau:
-Kết quả API trước/sau:
-Kết quả hiệu năng cùng tải:
-Consumer/monitor sau sửa:
-Chi phí và phần đánh đổi:
-Giới hạn dữ liệu/sampling/DBM:
-Việc cần tiếp tục:
+Hypothesis:
+Change:
+  index/schema change or code change
+Plan after:
+Before/after API results:
+Performance under identical load:
+Consumer/monitor post-fix:
+Costs and trade-offs:
+Data/sampling/DBM limits:
+Follow-up work:
 ```
 
-Phân biệt quan sát, suy luận và điều đã xác minh. “SQL span dài” là quan sát; “thiếu đường truy cập phù hợp gây phần lớn độ trễ” cần plan, thử thay đổi và kết quả đối chứng.
+Distinguish observations, inferences, and verified facts. "Long SQL span" is an observation; "missing access path caused most latency" requires plans, a tested change, and controlled comparison results.
 
-Không lưu credential hoặc dữ liệu không liên quan trong artifact báo cáo. Query link cần ghi scope và thời gian để người khác mở lại đúng.
+Do not store credentials or unrelated data in the report artifact. Query links must specify scope and time range so others can reopen the exact view.
 
-## 24. Tiêu chí nghiệm thu
+## 24. Acceptance criteria
 
-| Tiêu chí | Đạt khi |
+| Criterion | Met when |
 | --- | --- |
-| Phát hiện | Có bằng chứng latency theo scope, không chỉ cảm nhận |
-| Query identity | Biết SQL/operation và database thực sự liên quan |
-| Phân rã | Tách một query dài, N+1, pool và wait theo bằng chứng |
-| Plan | Có output thật trước/sau và giải thích đúng |
-| Giả thuyết | Nêu việc index/query dự kiến giảm công việc nào |
-| Tính đúng | Response lọc, thứ tự và số dòng giữ đúng |
-| Đối chứng | Cùng workload, cấu hình chính và đơn vị |
-| Hiệu quả | Đo lại client/API/SQL, không chỉ nhìn Index Scan |
-| Giới hạn | Nêu cache, sampling, sample size và DBM availability |
-| Vận hành | Kết thúc thử, ghi schema change và việc theo sau |
+| Detection | Scoped latency evidence exists, not just intuition |
+| Query identity | Actual SQL/operation and database involved are identified |
+| Breakdown | Distinguishes one slow query, N+1, pool, and waits using evidence |
+| Plan | Actual before/after plan outputs are present and accurately explained |
+| Hypothesis | States which database work the index/query change expects to reduce |
+| Correctness | Response filtering, ordering, and row counts remain identical |
+| Controlled test | Identical workload, core settings, and units |
+| Effectiveness | Client/API/SQL re-measured, not just looking at `Index Scan` |
+| Limits | Mentions cache, sampling, sample size, and DBM availability |
+| Operations | Tests stopped; schema change and follow-ups documented |
 
-Nếu không có cảnh báo kích hoạt vì workload lab vốn nhanh hơn mục tiêu, báo điều đó và dùng số liệu đo được để đánh giá. Không đánh dấu một trạng thái giả.
+If no alert fired because the lab workload was already faster than the threshold, state that clearly and use measured numbers to evaluate. Never fake an alert state.
 
-Nếu query chưa chi phối latency, kết quả tốt là chứng minh được giả thuyết ban đầu chưa đúng và chọn nhánh điều tra tiếp có căn cứ.
+If the query turned out not to dominate latency, proving the initial hypothesis wrong and picking the next evidence-based branch is a successful outcome.
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-check questions
 
-1. Vì sao SQL span dài không tự chứng minh database dùng CPU lâu?
-2. Vì sao trả 20 dòng không có nghĩa chỉ đọc 20 dòng?
-3. Vì sao không cộng duration của mọi span trong trace?
-4. Query chạy thường xuyên nhưng nhanh có thể chiếm total time lớn như thế nào?
-5. Query Samples không có một execution có chứng minh query chưa chạy không?
-6. Vì sao estimated plan cost không phải millisecond?
-7. Khi prepared statement khác plan literal, cần ghi giới hạn gì?
-8. Vì sao không đổi app version nếu chỉ thêm index?
-9. Tăng pool có thể làm vấn đề database nặng hơn trong trường hợp nào?
-10. Bằng chứng nào nối thay đổi SQL với cải thiện latency API?
+1. Why does a long SQL span not by itself prove the database spent that time on CPU?
+2. Why does returning 20 rows not mean only 20 rows were read?
+3. Why should you not sum durations of every span in a trace?
+4. How can a fast but frequently run query dominate total database time?
+5. Does Query Samples lacking an execution prove the query never ran?
+6. Why is estimated plan cost not milliseconds?
+7. When a prepared statement's plan differs from a literal plan, what limitation must be noted?
+8. Why should app `version` not be changed if only an index is added?
+9. When can increasing pool size worsen a database problem?
+10. Which evidence links a SQL change to an API latency improvement?
 
-Bài thực hành hoàn tất khi bạn giải thích được đường từ triệu chứng tới query, từ query tới công việc database và từ thay đổi tới kết quả. Datadog cung cấp các góc nhìn để chọn đúng nơi điều tra; execution plan và phép đo có đối chứng giúp xác minh nguyên nhân thay vì tối ưu theo phỏng đoán.
+The lab is complete when you can explain the path from symptom to query, from query to database work, and from change to measured result. Datadog gives you the views to choose where to investigate; execution plans and controlled measurements verify the cause instead of optimizing by guesswork.

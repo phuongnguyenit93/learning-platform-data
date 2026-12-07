@@ -1,79 +1,79 @@
-# Giữ tập khóa tag nhất quán cho các meter cùng tên
+# Keeping Tag Key Sets Consistent Across Meters with the Same Name
 
-Trong Micrometer, tag biến một meter thành các chuỗi số liệu theo từng chiều phân loại. Với cùng một tên meter, các lần đăng ký cần tuân theo một **hợp đồng khóa tag ổn định**: cùng những khóa, cùng cách viết và cùng ý nghĩa. Giá trị của các khóa có thể thay đổi theo từng lần đo, nhưng cấu trúc khóa phải nhất quán ở mọi nhánh mã tạo ra meter đó.
+In Micrometer, tags turn a meter into series of measurements along classification dimensions. For a given meter name, registrations must follow a **stable tag-key contract**: the same keys, the same spelling, and the same semantics. Tag values can vary per measurement, but the key structure must remain consistent across every code branch that creates that meter.
 
-Ví dụ, meter **orders.process** có thể phân loại theo **operation**, **result** và **channel**. Lần xử lý thành công và lần xử lý thất bại vẫn dùng đủ ba khóa này; chỉ giá trị **result** thay đổi. Nếu nhánh thành công chỉ gửi **result**, còn nhánh thất bại gửi thêm **exception**, cùng một tên meter sẽ có hai cấu trúc nhãn khác nhau. Một số registry hoặc backend chấp nhận các meter ID khác nhau, nhưng hệ thống như Prometheus yêu cầu các chuỗi trong cùng metric family có cùng tập label name. Schema không ổn định có thể làm đăng ký hoặc xuất dữ liệu thất bại, khiến truy vấn và dashboard khó duy trì.
+For example, the meter **orders.process** can be classified by **operation**, **result**, and **channel**. Both successful and failed executions still provide all three keys; only the **result** value changes. If the success branch only sends **result**, while the failure branch also sends **exception**, the same meter name will have two different label structures. Some registries or backends accept differing meter IDs, but systems like Prometheus require series within the same metric family to share the exact same set of label names. An unstable schema can cause registration or export failures and make queries and dashboards hard to maintain.
 
-## 1. Phân biệt tên meter, khóa tag và giá trị tag
+## 1. Distinguishing meter name, tag keys, and tag values
 
-Một meter được nhận diện bởi tên, loại meter và các tag đi kèm. Tên mô tả đại lượng được đo; khóa tag mô tả những chiều phân loại; giá trị tag xác định một nhóm cụ thể trong chiều đó.
+A meter is identified by its name, meter type, and associated tags. The name describes the quantity measured; tag keys describe classification dimensions; tag values identify a specific group within each dimension.
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Component | Example | Meaning |
 |---|---|---|
-| Tên meter | **orders.process** | Số lần xử lý đơn hàng |
-| Khóa tag | **operation** | Loại thao tác |
-| Giá trị tag | **create**, **cancel** | Nhóm thao tác cụ thể |
-| Khóa tag | **result** | Kết quả xử lý |
-| Giá trị tag | **success**, **failure**, **rejected** | Nhóm kết quả |
-| Khóa tag | **channel** | Kênh tiếp nhận |
-| Giá trị tag | **web**, **mobile**, **batch** | Nhóm kênh |
+| Meter name | **orders.process** | Order processing count |
+| Tag key | **operation** | Operation type |
+| Tag value | **create**, **cancel** | Specific operation group |
+| Tag key | **result** | Processing outcome |
+| Tag value | **success**, **failure**, **rejected** | Outcome group |
+| Tag key | **channel** | Intake channel |
+| Tag value | **web**, **mobile**, **batch** | Channel group |
 
-Có thể hình dung cấu trúc này như một bảng dữ liệu: tên meter là đại lượng, khóa tag là các cột phân loại, còn giá trị tag là dữ liệu của từng cột. Tập cột nên ổn định để các chuỗi số liệu có thể được so sánh và tổng hợp cùng nhau.
+You can picture this structure as a data table: the meter name is the measurement, tag keys are the grouping columns, and tag values are cell data in each column. The column set should stay stable so series can be compared and aggregated together.
 
-**Khóa tag** và **giá trị tag** có vai trò khác nhau:
+**Tag keys** and **tag values** play different roles:
 
-- Khóa tag thuộc schema của meter. Với một tên meter, tập khóa phải được giữ cố định.
-- Giá trị tag thay đổi theo hoạt động thực tế, nhưng nên lấy từ tập giá trị hữu hạn và có ý nghĩa.
-- Thêm hoặc bỏ khóa ở một nhánh mã làm thay đổi schema.
-- Thêm một giá trị mới vào khóa hiện có mở rộng số chuỗi thời gian, nhưng không thay đổi tập khóa.
+- Tag keys belong to the meter's schema. For a given meter name, the key set must remain fixed.
+- Tag values vary with runtime activity, but should come from a finite, meaningful value set.
+- Adding or omitting a key in one code branch alters the schema.
+- Adding a new value to an existing key expands time series count, but does not alter the key set.
 
-Tập khóa là một tập hợp; thứ tự truyền các cặp tag không nên được dùng để biểu diễn ý nghĩa. Điều cần nhất quán là tên khóa chính xác và ý nghĩa của chúng.
+The key set is a set; the order in which tag pairs are passed should not carry meaning. What must be consistent are the exact key names and their semantics.
 
-## 2. Vì sao cùng tên meter cần cùng tập khóa?
+## 2. Why do meters with the same name need the same key set?
 
-Tên meter thường được dùng để nhóm dữ liệu thành một đại lượng logic. Khi các meter cùng tên có schema khác nhau, hệ thống nhận dữ liệu phải xử lý những chuỗi có cấu trúc không giống nhau.
+Meter names are typically used to group data into a single logical measurement. When meters sharing a name have differing schemas, the ingestion system must handle series with mismatched structures.
 
-Các hệ quả thường gặp gồm:
+Common consequences include:
 
-- **Không tương thích với backend**: một số backend yêu cầu cùng metric name phải có cùng tập label name. Prometheus là ví dụ điển hình.
-- **Truy vấn phức tạp**: dashboard phải xử lý những chuỗi có các nhãn khác nhau, làm biểu thức truy vấn khó đọc và khó tái sử dụng.
-- **Thiếu dữ liệu khi lọc**: truy vấn dựa trên một khóa chỉ tồn tại ở một nhánh có thể bỏ qua các chuỗi còn lại.
-- **Khó đặt cảnh báo**: quy tắc cảnh báo dựa trên một chiều phân loại không có mặt đồng đều sẽ tạo kết quả thiếu nhất quán.
-- **Khó bảo trì**: thay đổi một nhánh nghiệp vụ có thể vô tình làm thay đổi schema metrics của toàn ứng dụng.
+- **Backend incompatibility**: some backends require metrics with the same name to share the same set of label names. Prometheus is a prime example.
+- **Complex queries**: dashboards have to handle series with differing labels, making query expressions hard to read and reuse.
+- **Missing data on filters**: queries filtering on a key present in only one branch can omit the remaining series.
+- **Difficult alerting**: alert rules based on an inconsistently present dimension yield inconsistent results.
+- **Harder maintenance**: modifying one business branch can inadvertently alter the metrics schema across the application.
 
-Với cùng một tên, cũng cần giữ cùng ý nghĩa đo lường. Không nên dùng **orders.process** lúc thì đếm số đơn, lúc thì đo thời gian xử lý, hoặc dùng cùng tên cho hai đơn vị không tương thích. Nếu đại lượng, loại meter hoặc đơn vị thay đổi về bản chất, hãy thiết kế tên meter riêng phù hợp.
+With the same name, keep the measurement semantics consistent too. Do not use **orders.process** to count orders in one place and measure duration in another, or reuse the same name for incompatible units. If the measured quantity, meter type, or unit changes fundamentally, design an appropriate separate meter name.
 
-## 3. Thiết kế schema trước khi đăng ký meter
+## 3. Designing the schema before registering meters
 
-Trước khi viết instrumentation, hãy xác định tên meter và tập khóa tag cần thiết. Mỗi khóa cần trả lời một câu hỏi vận hành cụ thể.
+Before writing instrumentation, define the meter name and required tag key set. Every key must answer a specific operational question.
 
-Ví dụ với **orders.process**:
+For example, with **orders.process**:
 
-| Khóa tag | Ý nghĩa | Tập giá trị gợi ý |
+| Tag key | Meaning | Suggested value set |
 |---|---|---|
-| **operation** | Thao tác nghiệp vụ | **create**, **update**, **cancel** |
-| **result** | Kết quả xử lý | **success**, **failure**, **rejected**, **unknown** |
-| **channel** | Nguồn tiếp nhận | **web**, **mobile**, **batch**, **unknown** |
-| **error_type** | Nhóm lỗi đã phân loại | **none**, **validation**, **dependency**, **timeout**, **other** |
+| **operation** | Business operation | **create**, **update**, **cancel** |
+| **result** | Processing outcome | **success**, **failure**, **rejected**, **unknown** |
+| **channel** | Intake source | **web**, **mobile**, **batch**, **unknown** |
+| **error_type** | Classified error group | **none**, **validation**, **dependency**, **timeout**, **other** |
 
-Nếu cần dùng cả bốn chiều, mọi lần đăng ký **orders.process** đều phải cung cấp đủ bốn khóa. Khi không có lỗi, **error_type** có thể nhận giá trị **none**. Khi không xác định được kênh, dùng **unknown**. Những giá trị thay thế này phải được quy ước trước để tất cả call site sử dụng giống nhau.
+If all four dimensions are needed, every registration of **orders.process** must supply all four keys. When there is no error, **error_type** can take the value **none**. When the channel cannot be determined, use **unknown**. These placeholder values must be agreed upon upfront so all call sites use them identically.
 
-Không nên thêm khóa chỉ khi có dữ liệu. Thay vào đó, giữ khóa hiện diện và biểu diễn trạng thái không áp dụng bằng một giá trị có nghĩa, chẳng hạn **none** hoặc **not_applicable**. Chọn một giá trị duy nhất cho mỗi tình huống và dùng nhất quán.
+Do not add a key only when data happens to be present. Instead, keep the key present and represent the non-applicable state with a meaningful value such as **none** or **not_applicable**. Choose a single value for each scenario and use it consistently.
 
-### Chọn khóa theo câu hỏi vận hành
+### Choosing keys by operational question
 
-Một khóa tag tốt giúp phân nhóm số liệu theo một chiều có ích:
+A good tag key groups measurements along a useful dimension:
 
-- **operation** giúp so sánh các thao tác nghiệp vụ.
-- **result** giúp tính tỷ lệ thành công và thất bại.
-- **channel** giúp xác định kênh có tỷ lệ lỗi hoặc độ trễ cao.
-- **error_type** giúp phân biệt nhóm lỗi mà không phải đưa thông điệp lỗi cụ thể vào metrics.
+- **operation** compares business operations.
+- **result** calculates success and failure rates.
+- **channel** identifies channels with high error rates or latency.
+- **error_type** distinguishes error categories without putting specific error messages into metrics.
 
-Không đưa các định danh của từng request, người dùng, đơn hàng hoặc chuỗi URL chứa ID vào tag. Các giá trị như request ID và order ID có thể hữu ích khi điều tra trace, nhưng không phù hợp làm chiều phân loại metrics vì số lượng giá trị có thể tăng theo lưu lượng.
+Do not put per-request, user, or order identifiers or URLs containing IDs into tags. Values like request ID and order ID are useful for trace investigation, but unsuitable as metric dimensions because value counts grow with traffic.
 
-## 4. Ví dụ lỗi: mỗi nhánh tạo một tập khóa khác nhau
+## 4. Faulty example: each branch creates a different key set
 
-Đoạn mã sau tạo meter cùng tên với cấu trúc tag không giống nhau:
+The following snippet creates meters with the same name but mismatched tag structures:
 
 ~~~java
 if (exception == null) {
@@ -90,13 +90,13 @@ if (exception == null) {
 }
 ~~~
 
-Nhánh thành công chỉ có khóa **result**. Nhánh thất bại có hai khóa **result** và **exception**. Tên meter giống nhau nhưng tập khóa khác nhau. Giá trị của **exception** còn phụ thuộc vào lớp exception thực tế; nếu ứng dụng có nhiều loại exception, số chuỗi có thể tăng và schema trở nên khó kiểm soát.
+The success branch has only the **result** key. The failure branch has two keys: **result** and **exception**. The meter name is the same, yet the key sets differ. Moreover, the **exception** value depends on the concrete exception class; if the application throws many exception types, series counts can grow and the schema becomes hard to manage.
 
-Một backend có thể từ chối meter thứ hai vì label name không khớp với metric family đã đăng ký. Backend khác có thể lưu được cả hai dạng, nhưng dashboard và truy vấn sẽ phải xử lý hai cấu trúc khác nhau. Cả hai đều là dấu hiệu instrumentation cần được chuẩn hóa.
+One backend may reject the second meter because its label names do not match the already registered metric family. Another backend may accept both forms, forcing dashboards and queries to handle two distinct structures. Both indicate instrumentation that needs standardization.
 
-## 5. Ví dụ đúng: mọi nhánh dùng cùng tập khóa
+## 5. Correct example: every branch uses the same key set
 
-Có thể tạo một hàm chung để đăng ký meter, buộc mọi nhánh nghiệp vụ đi qua cùng schema:
+You can create a shared helper method to register the meter, forcing every business branch through the same schema:
 
 ~~~java
 public final class OrderMetrics {
@@ -148,9 +148,9 @@ public final class OrderMetrics {
 }
 ~~~
 
-Mỗi lần gọi **record** đều đăng ký meter với các khóa **operation**, **result**, **channel** và **error_type**. Các hàm chuẩn hóa đưa dữ liệu đầu vào về tập giá trị đã quy định. Điều này giúp tránh việc một giá trị tùy ý từ exception, request hoặc dữ liệu bên ngoài trở thành tag.
+Every call to **record** registers the meter with keys **operation**, **result**, **channel**, and **error_type**. Normalization functions coerce inputs into the defined value sets. This prevents arbitrary values from exceptions, requests, or external inputs from becoming tags.
 
-Ví dụ cách sử dụng:
+Usage example:
 
 ~~~java
 try {
@@ -166,42 +166,42 @@ try {
 }
 ~~~
 
-Cả ba nhánh đều dùng chung hàm ghi nhận. Khóa tag không phụ thuộc loại exception hoặc kết quả. Các giá trị **success**, **rejected**, **failure**, **validation**, **timeout** và **other** thuộc tập giá trị được kiểm soát.
+All branches use the same recording method. Tag keys do not depend on exception type or outcome. The values **success**, **rejected**, **failure**, **validation**, **timeout**, and **other** belong to controlled value sets.
 
-Trong mã sản xuất, nên dùng enum hoặc kiểu dữ liệu miền nghiệp vụ cho các giá trị đã biết thay vì truyền chuỗi tùy ý. Hàm chuẩn hóa là lớp bảo vệ cuối cùng khi đầu vào đến từ nguồn không đáng tin cậy hoặc có thể thiếu.
+In production code, prefer enums or domain types for known values rather than passing arbitrary strings. Normalization acts as the last line of defense when inputs originate from untrusted sources or may be absent.
 
-## 6. Giá trị thay thế khi dữ liệu không có
+## 6. Placeholder values when data is absent
 
-Một số chiều phân loại không có giá trị trong mọi trường hợp. Ví dụ, một thao tác nội bộ có thể không có channel, hoặc một lần xử lý thành công không có lỗi.
+Some classification dimensions lack a value in every case. For instance, an internal operation may have no channel, or a successful execution has no error.
 
-Cách xử lý cần được quy định thống nhất:
+Handle this consistently according to agreed rules:
 
-| Tình huống | Giá trị tag nên dùng | Ghi chú |
+| Scenario | Recommended tag value | Notes |
 |---|---|---|
-| Không biết kênh tiếp nhận | **unknown** | Có thông tin về chiều nhưng chưa xác định được giá trị |
-| Chiều không áp dụng | **not_applicable** | Không có ý nghĩa trong hoạt động này |
-| Xử lý thành công, không có lỗi | **none** | Không có nhóm lỗi |
-| Có lỗi nhưng chưa phân loại được | **other** | Có lỗi, nhưng không thuộc nhóm đã định nghĩa |
-| Thiếu dữ liệu do lỗi đầu vào | **unknown** | Không tạo một schema riêng bằng cách bỏ khóa |
+| Unknown intake channel | **unknown** | Dimension applies, but value could not be determined |
+| Dimension does not apply | **not_applicable** | Not meaningful for this operation |
+| Successful processing, no error | **none** | No error category |
+| Error occurred, unclassified | **other** | Error present, outside defined categories |
+| Missing data due to input error | **unknown** | Do not create a separate schema by omitting the key |
 
-Không nên tùy tiện dùng lẫn **null**, chuỗi rỗng, **unknown**, **none** và **not_applicable** cho cùng một ý nghĩa. Các giá trị này có thể tạo thành các chuỗi riêng biệt, làm phân tán số liệu và gây nhầm lẫn khi truy vấn.
+Do not arbitrarily mix **null**, empty strings, **unknown**, **none**, and **not_applicable** for the same meaning. These values can create separate series, fragmenting measurements and causing query confusion.
 
-Cũng cần tránh biến giá trị thay thế thành nơi chứa nội dung tự do. Ví dụ, không dùng nguyên văn thông báo lỗi làm giá trị **error_type**. Hãy phân loại thông báo thành một nhóm hữu hạn như **validation**, **dependency**, **timeout** hoặc **other**.
+Also avoid turning placeholder values into containers for free-form content. For example, do not put verbatim error messages into **error_type**. Classify messages into a finite group such as **validation**, **dependency**, **timeout**, or **other**.
 
-## 7. Giữ khóa nhất quán giữa nhiều call site
+## 7. Keeping keys consistent across multiple call sites
 
-Trong một ứng dụng, cùng meter có thể được ghi từ controller, service, consumer message hoặc tác vụ nền. Nếu mỗi nơi tự chọn khóa, schema sẽ dễ bị lệch.
+In an application, the same meter may be recorded from controllers, services, message consumers, or background jobs. If each place picks keys independently, the schema easily drifts.
 
-Có thể áp dụng các quy tắc sau:
+Apply these rules:
 
-1. Đặt tên meter và tập khóa trong một tài liệu hoặc class quy ước chung.
-2. Tập trung việc tạo meter vào component instrumentation hoặc hàm factory dùng chung.
-3. Tạo hằng số cho tên meter và khóa tag để tránh lỗi chính tả.
-4. Chuẩn hóa giá trị qua enum hoặc hàm phân loại có giới hạn.
-5. Viết kiểm thử cho từng nhánh tạo meter để xác nhận tập khóa.
-6. Khi thêm chiều mới, cập nhật đồng bộ mọi call site và đánh giá tác động đến backend, dashboard, truy vấn và cảnh báo.
+1. Document meter names and tag key sets in a shared specification or convention class.
+2. Centralize meter creation in a shared instrumentation component or factory method.
+3. Define constants for meter names and tag keys to prevent typos.
+4. Normalize values via enums or bounded classification functions.
+5. Write tests covering every meter-registration branch to verify the key set.
+6. When adding a new dimension, update all call sites together and evaluate impact on the backend, dashboards, queries, and alerts.
 
-Ví dụ khai báo hằng số:
+Example constant declarations:
 
 ~~~java
 public final class OrderMetricNames {
@@ -218,13 +218,13 @@ public final class OrderMetricNames {
 }
 ~~~
 
-Hằng số giúp các call site dùng cùng tên khóa. Tuy nhiên, chỉ tạo hằng số chưa đủ để bảo đảm schema nhất quán nếu từng nơi vẫn tự quyết định khóa nào được thêm vào. Tốt nhất là kết hợp hằng số với một API ghi nhận chung, trong đó mọi tham số bắt buộc đều được truyền vào.
+Constants help call sites use identical key names. However, constants alone do not guarantee schema consistency if each site still decides which keys to attach. Best practice combines constants with a shared recording API where all required parameters must be passed.
 
-## 8. Common tags và ảnh hưởng đến schema
+## 8. Common tags and their impact on the schema
 
-Micrometer cho phép cấu hình common tags trên MeterRegistry. Những tag này được thêm vào các meter thuộc registry, thường dùng cho các chiều chung như service, environment hoặc region.
+Micrometer allows configuring common tags on `MeterRegistry`. These tags are added to meters in the registry, typically for shared dimensions such as `service`, `environment`, or `region`.
 
-Ví dụ cấu hình trong Spring:
+Spring configuration example:
 
 ~~~java
 @Bean
@@ -237,34 +237,34 @@ MeterRegistryCustomizer<MeterRegistry> commonTags(Environment environment) {
 }
 ~~~
 
-Các common tags tạo thành một phần của schema xuất dữ liệu. Vì vậy:
+Common tags become part of the exported schema. Therefore:
 
-- Cấu hình common tags một cách tập trung, trước khi meter được đăng ký.
-- Giữ cùng tập common tag keys giữa các registry xuất cùng một metric family.
-- Không thêm một common tag chỉ trong một nhánh hoặc một instance nếu backend yêu cầu label schema đồng nhất.
-- Không trùng khóa common tag với khóa do meter tự khai báo.
-- Chỉ chọn những chiều chung thật sự cần thiết; mỗi chiều mới có thể nhân số chuỗi thời gian.
+- Configure common tags centrally before meters are registered.
+- Keep the same set of common tag keys across registries exporting the same metric family.
+- Do not add a common tag only in one branch or one instance if the backend requires a uniform label schema.
+- Do not collide common tag keys with keys declared by individual meters.
+- Choose only genuinely needed common dimensions; each new dimension can multiply time series counts.
 
-Trong môi trường nhiều instance, hãy xác định rõ tag nào là chiều dùng chung của ứng dụng và tag nào mô tả từng instance. Việc gắn định danh instance có thể cần thiết cho một số mục đích vận hành, nhưng phải cân nhắc số lượng instance, vòng đời triển khai và khả năng truy vấn của backend. Dù chọn cấu hình nào, các khóa vẫn phải ổn định trong phạm vi metric name.
+In multi-instance environments, clearly distinguish tags representing shared application dimensions from tags describing individual instances. Attaching instance identifiers may be necessary for certain operational purposes, but account for instance count, deployment lifecycle, and backend query capacity. Regardless of configuration, keys must remain stable within a metric name's scope.
 
-## 9. Kiểm soát schema ở registry và backend
+## 9. Enforcing schema at the registry and backend
 
-Thiết kế ở call site là lớp kiểm soát chính. Có thể bổ sung MeterFilter hoặc cơ chế kiểm tra của backend làm lớp bảo vệ để giới hạn số meter, loại bỏ tag không cần thiết hoặc từ chối một số cấu hình vượt giới hạn.
+Design at the call site is the primary control. You can add `MeterFilter` or backend validation as a guardrail to cap meter counts, strip unnecessary tags, or reject configurations exceeding limits.
 
-Các lớp kiểm soát có mục tiêu khác nhau:
+Control layers serve different purposes:
 
-| Lớp | Nhiệm vụ | Giới hạn |
+| Layer | Responsibility | Limitations |
 |---|---|---|
-| API instrumentation dùng chung | Bắt buộc các khóa và chuẩn hóa giá trị | Phụ thuộc mọi call site có dùng API chung hay không |
-| Unit test | Phát hiện nhánh đăng ký meter thiếu hoặc thừa khóa | Chỉ bao phủ những nhánh được kiểm thử |
-| MeterFilter | Giới hạn, bỏ hoặc điều chỉnh một số meter/tag theo cấu hình | Không thay thế thiết kế schema rõ ràng ở cấp nghiệp vụ |
-| Registry/backend | Kiểm tra ràng buộc tên, kiểu và label của hệ thống nhận | Hành vi khác nhau giữa các implementation |
+| Shared instrumentation API | Enforce keys and normalize values | Depends on all call sites using the shared API |
+| Unit tests | Detect branches registering meters with missing or extra keys | Cover only tested branches |
+| MeterFilter | Limit, drop, or transform specific meters/tags by config | Does not replace clear schema design at the business level |
+| Registry/backend | Enforce naming, type, and label constraints of ingestion system | Behavior varies across implementations |
 
-Không nên dựa vào backend để tự sửa một schema không nhất quán. Nếu backend từ chối dữ liệu, số đo có thể không được xuất. Nếu backend âm thầm chuẩn hóa hoặc bỏ một số tag, ý nghĩa dữ liệu cũng có thể bị thay đổi. Hãy giữ hợp đồng tag ngay từ nơi tạo meter và xác minh ở đầu ra thực tế.
+Do not rely on the backend to automatically fix an inconsistent schema. If the backend rejects data, measurements may fail to export. If the backend silently normalizes or drops certain tags, data semantics can be altered. Maintain the tag contract where meters are created and verify the actual output.
 
-## 10. Kiểm thử tập khóa tag
+## 10. Testing tag key sets
 
-Có thể dùng SimpleMeterRegistry để tạo meter trong bộ nhớ và kiểm tra tất cả meter có cùng tên đều có cùng tập khóa.
+You can use `SimpleMeterRegistry` to create meters in memory and verify that all meters with the same name share the exact same key set.
 
 ~~~java
 @Test
@@ -303,45 +303,44 @@ void metersWithSameNameUseTheSameTagKeys() {
 }
 ~~~
 
-Kiểm thử này gom các khóa của từng meter có tên **orders.process** thành một tập hợp, rồi xác nhận chỉ có đúng một schema. Nó sẽ phát hiện trường hợp một nhánh đăng ký meter với tập khóa khác. Trong dự án thực tế, nên đóng registry trong khối try-with-resources hoặc cấu hình cleanup của test để tài nguyên luôn được giải phóng kể cả khi assertion thất bại.
+This test collects the key sets of every meter named **orders.process** into a set of sets, then asserts there is exactly one schema. It detects any branch registering the meter with a different key set. In real projects, close the registry in a try-with-resources block or test cleanup hook so resources are always released even if an assertion fails.
 
-Ngoài kiểm thử tập khóa, nên kiểm tra:
+Beyond testing the key set, verify:
 
-- Tất cả giá trị tag đều thuộc tập giá trị được cho phép.
-- Giá trị thiếu được thay bằng **unknown**, **none** hoặc **not_applicable** theo quy ước.
-- Không có request ID, user ID, order ID hoặc thông báo lỗi tự do trong tag metrics.
-- Common tags xuất hiện đồng nhất trên các meter cần so sánh.
-- Registry đích có thể đăng ký và xuất các meter mà không báo lỗi schema.
-- Dashboard và truy vấn vẫn hoạt động sau khi thêm hoặc thay đổi tag.
+- All tag values belong to allowed value sets.
+- Missing values are replaced with **unknown**, **none**, or **not_applicable** per convention.
+- No request IDs, user IDs, order IDs, or free-form error messages appear in metric tags.
+- Common tags appear uniformly across comparable meters.
+- The target registry can register and export the meters without schema errors.
+- Dashboards and queries still work after adding or modifying tags.
 
-## 11. Khi cần thay đổi schema tag
+## 11. When the tag schema needs to change
 
-Một khi dashboard, cảnh báo và truy vấn đã phụ thuộc vào metric name cùng tập khóa, việc thay đổi schema là một thay đổi hợp đồng dữ liệu. Ví dụ, thêm khóa **payment_method** vào **orders.process** cần được xem xét như một thay đổi có ảnh hưởng đến toàn bộ nơi tiêu thụ metric.
+Once dashboards, alerts, and queries depend on a metric name and its key set, changing the schema is a data contract change. For example, adding the **payment_method** key to **orders.process** must be treated as a change impacting all consumers of the metric.
 
-Trước khi triển khai, hãy xác định:
+Before rolling out, determine:
 
-1. Khóa mới có trả lời câu hỏi vận hành thực sự cần thiết không?
-2. Tập giá trị có hữu hạn và được kiểm soát không?
-3. Mọi nơi tạo meter cùng tên đã được cập nhật chưa?
-4. Các instance chạy song song trong giai đoạn rolling deployment có xuất schema khác nhau không?
-5. Dashboard, truy vấn, cảnh báo và quy trình lưu trữ có cần cập nhật không?
+1. Does the new key answer a genuinely needed operational question?
+2. Is the value set finite and controlled?
+3. Have all places creating meters with the same name been updated?
+4. Will instances running concurrently during a rolling deployment emit differing schemas?
+5. Do dashboards, queries, alerts, and storage pipelines need updates?
 
-Nếu backend yêu cầu label schema cố định, việc triển khai đồng thời phiên bản cũ và mới có thể làm cùng một metric name xuất ra hai tập khóa. Khi thay đổi không thể triển khai đồng bộ, hãy cân nhắc tạo metric name mới cho schema mới, chuyển dashboard và cảnh báo theo lộ trình, rồi ngừng metric cũ sau khi các consumer đã chuyển đổi. Không thêm một tag **schema_version** chỉ để che giấu việc các tập khóa khác nhau; khóa version cũng làm tăng số chuỗi và không giải quyết ràng buộc label name của backend.
+If the backend requires a fixed label schema, running old and new versions side by side can cause the same metric name to emit two different key sets. When a change cannot be rolled out synchronously, consider creating a new metric name for the new schema, migrating dashboards and alerts along a timeline, and retiring the old metric once consumers have switched. Do not add a **schema_version** tag merely to paper over differing key sets; a version key also increases series counts and does not resolve backend label-name constraints.
 
-## 12. Checklist cho mỗi meter name
+## 12. Checklist per meter name
 
-Trước khi đưa meter vào sử dụng, hãy xác nhận:
+Before putting a meter into service, confirm:
 
-- [ ] Tên meter biểu thị một đại lượng và ý nghĩa thống nhất.
-- [ ] Các meter cùng tên có cùng loại đo lường và đơn vị tương thích.
-- [ ] Tập khóa tag được định nghĩa rõ ràng và không thay đổi giữa các nhánh.
-- [ ] Mọi call site dùng cùng cách viết và ý nghĩa của từng khóa.
-- [ ] Giá trị tag lấy từ tập hữu hạn hoặc được chuẩn hóa về nhóm có giới hạn.
-- [ ] Trường hợp thiếu hoặc không áp dụng có giá trị thay thế nhất quán.
-- [ ] Không đưa định danh riêng của request, người dùng, đơn hàng hoặc thông báo lỗi tự do vào tag.
-- [ ] Common tags được cấu hình tập trung và không xung đột với tag riêng.
-- [ ] Unit test kiểm tra tập khóa của mọi meter cùng tên.
-- [ ] Registry/backend đích chấp nhận schema và dữ liệu được xuất đúng.
+- [ ] The meter name represents a single, consistent quantity and meaning.
+- [ ] Meters with the same name share the same measurement type and compatible units.
+- [ ] The tag key set is explicitly defined and invariant across branches.
+- [ ] All call sites use identical spelling and meaning for each key.
+- [ ] Tag values come from finite sets or are normalized into bounded groups.
+- [ ] Missing or non-applicable cases have consistent placeholder values.
+- [ ] Per-request, user, or order identifiers and free-form error messages are excluded from tags.
+- [ ] Common tags are configured centrally and do not conflict with per-meter tags.
+- [ ] Unit tests check the key set across all meters with the same name.
+- [ ] The target registry/backend accepts the schema and exports data properly.
 
-Tập khóa tag nhất quán giúp một tên meter duy trì hợp đồng dữ liệu ổn định từ mã Java đến registry và hệ thống giám sát. Hãy thiết kế khóa trước, kiểm soát giá trị, dùng chung API ghi nhận và kiểm thử các nhánh nghiệp vụ. Nhờ đó, metrics có thể được tổng hợp, truy vấn và cảnh báo một cách đáng tin cậy khi ứng dụng phát triển.
-
+Consistent tag key sets allow a metric name to maintain a stable data contract from Java code through the registry to the monitoring system. Design keys upfront, control values, share a recording API, and test business branches. As a result, metrics can be aggregated, queried, and alerted on reliably as the application evolves.

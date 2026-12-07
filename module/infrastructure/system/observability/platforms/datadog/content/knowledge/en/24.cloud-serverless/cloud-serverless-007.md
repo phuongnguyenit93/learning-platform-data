@@ -1,199 +1,199 @@
-# Điều tra cold start, timeout, lỗi và thời gian thực thi
+# Investigating Cold Starts, Timeouts, Errors, and Execution Duration
 
-Một yêu cầu tới ứng dụng serverless có thể chậm trước khi handler chạy, trong lúc gọi dịch vụ phụ thuộc, hoặc sau khi handler đã trả kết quả. Một lần gọi cũng có thể bị phía khách coi là thất bại trong khi thao tác ghi dữ liệu đã thành công. Điều tra hiệu quả cần đặt metrics, logs và traces lên cùng một dòng thời gian, xác định giới hạn nào đã bị chạm và kiểm tra kết quả nghiệp vụ cuối cùng.
+A request to a serverless application can slow down before the handler runs, while calling a dependency, or after the handler has returned a response. An invocation can also appear failed to the caller while a data write actually succeeded. Effective investigation requires placing metrics, logs, and traces onto a single timeline, identifying which limit was hit, and checking the final business outcome.
 
-Bài học thuộc chương **Cloud và serverless**, sử dụng Datadog để phân biệt cold start, timeout, lỗi thực thi và biến động duration. Ví dụ chính là AWS Lambda với lời gọi sự kiện thông thường ở chế độ on-demand. Với Azure Functions, Google Cloud hoặc các chế độ Lambda khác, giữ phương pháp điều tra nhưng tra lại vòng đời, đơn vị metric, chính sách retry và phạm vi timeout tương ứng. Các con số trong tình huống thực hành là dữ liệu minh họa.
+This lesson belongs to the **Cloud and Serverless** chapter, using Datadog to distinguish cold starts, timeouts, execution errors, and duration variance. The main example is AWS Lambda with standard on-demand event invocations. For Azure Functions, Google Cloud, or other Lambda modes, keep the investigation method while checking the corresponding lifecycle, metric units, retry policies, and timeout scopes. Numbers in the practice scenario are illustrative data.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài học, người học có thể thực hiện một cuộc điều tra có bằng chứng:
+After this lesson, learners can perform an evidence-backed investigation:
 
-- Khoanh đúng function, môi trường, account, region và phiên bản thực sự xử lý yêu cầu.
-- Tách thời gian khởi tạo, thực thi, chờ dịch vụ phụ thuộc và độ trễ mà người dùng nhận thấy.
-- Kiểm tra cold start có giải thích được nhóm yêu cầu chậm hay chỉ xuất hiện cùng thời điểm.
-- Phân biệt timeout của client, tầng trung gian, function và lời gọi downstream.
-- Liên kết lỗi, tài nguyên, retry và kết quả nghiệp vụ thay vì chỉ dựa vào một biểu đồ duration.
-- Đề xuất thay đổi có thể kiểm chứng bằng cùng loại tải và chỉ số trước/sau.
+- Isolate the exact function, environment, account, region, and version that actually handled the request.
+- Separate initialization time, execution time, dependency wait time, and user-perceived latency.
+- Test whether cold starts explain the slow request group or merely coincided with it.
+- Distinguish client, intermediary, function, and downstream call timeouts.
+- Correlate errors, resources, retries, and business outcomes instead of relying on a single duration chart.
+- Propose changes verifiable under equivalent load and before/after metrics.
 
-Không cần bật mọi nguồn telemetry để bắt đầu. Cần biết mỗi nguồn hiện có quan sát được đoạn nào, bị trễ bao lâu và thiếu nhóm yêu cầu nào.
+You do not need every telemetry source enabled to begin. You need to know which segment each available source observes, how delayed it is, and which request subsets are missing.
 
-## 2. Bắt đầu bằng dòng thời gian của một yêu cầu
+## 2. Start with the Request Timeline
 
-Hãy vẽ đường đi thực tế của yêu cầu trước khi đọc percentile. Với API đồng bộ, phía gọi thường quan tâm thời điểm nhận đủ phản hồi. Với xử lý bất đồng bộ, thời điểm API chấp nhận sự kiện và thời điểm nghiệp vụ hoàn tất có thể cách nhau đáng kể.
+Map the request's actual path before reading percentiles. For synchronous APIs, callers generally care when the full response arrives. For asynchronous processing, when the API accepts the event and when business work finishes can be far apart.
 
 ```mermaid
 flowchart LR
-    A[Client hoặc nguồn sự kiện] --> B[Gateway hoặc hàng đợi]
-    B --> C[Chuẩn bị môi trường nếu cần]
-    C --> D[Khởi tạo runtime và mã ứng dụng]
-    D --> E[Handler xử lý]
-    E --> F[Dịch vụ phụ thuộc]
+    A[Client or event source] --> B[Gateway or queue]
+    B --> C[Environment preparation if needed]
+    C --> D[Runtime and application code init]
+    D --> E[Handler execution]
+    E --> F[Dependent services]
     F --> E
-    E --> G[Trả phản hồi hoặc xác nhận kết quả]
-    G --> H[Công việc sau runtime nếu có]
+    E --> G[Return response or acknowledge result]
+    G --> H[Post-runtime work if any]
 ```
 
-Sơ đồ biểu diễn các vùng cần kiểm tra, không khẳng định mọi vùng luôn chạy tuần tự. Khởi tạo extension, runtime và ứng dụng có thể tương tác; telemetry có thể được gửi trong khi xử lý. Nhiều lời gọi downstream có thể chạy song song. Đừng cộng tổng thời lượng các span con để suy ra độ trễ toàn yêu cầu.
+The diagram shows regions to inspect, not a claim that every region runs strictly sequentially. Extension, runtime, and application initialization can interact; telemetry may be sent during processing. Multiple downstream calls can run in parallel. Do not add child span durations together to infer total request latency.
 
-Lập ba mốc quan sát riêng: **client bắt đầu/nhận phản hồi**, **function nhận/trả lời**, **nghiệp vụ được xác nhận hoàn tất**. Một HTTP 202 nhanh không chứng minh công việc trong hàng đợi đã chạy nhanh. Một client timeout cũng chưa chứng minh dữ liệu chưa được ghi.
+Establish three separate observation milestones: **client start/response received**, **function received/replied**, **business work confirmed complete**. A fast HTTP 202 does not prove queued work ran quickly. A client timeout does not prove data was not written either.
 
-## 3. Định danh phạm vi trước khi so sánh
+## 3. Identify Scope Before Comparing
 
-Một tên function giống nhau có thể tồn tại ở nhiều account và region. Alias có thể chuyển sang phiên bản mới hoặc chia tải; tag `version` của ứng dụng cũng chưa chắc trùng số phiên bản do nền tảng cấp. Ghi cả hai khi điều tra triển khai.
+The same function name can exist across multiple accounts and regions. An alias can point to a new version or split traffic; an application `version` tag may not match the platform-assigned version number. Record both when investigating deployments.
 
-| Chiều định danh | Giá trị ví dụ | Mục đích |
-| --- | --- | --- |
-| Môi trường | `env:staging` | Tránh trộn dữ liệu production |
-| Dịch vụ logic | `service:order-enricher` | Nối metrics, logs và APM |
-| Phiên bản ứng dụng | `version:2026.11.29.1` | So sánh bản phát hành |
-| Function thực | `order-enricher-handler` | Khoanh tài nguyên thực thi |
-| Account và region | account thử nghiệm, region đã chọn | Phân biệt tài nguyên cùng tên |
-| Phiên bản đã thực thi | giá trị lấy từ telemetry nền tảng | Xác nhận alias đi tới bản nào |
-| Nguồn gọi | API, queue hoặc lịch chạy | Tách workload và retry |
+| Identity Dimension | Example Value | Purpose |
+|---|---|---|
+| Environment | `env:staging` | Avoid mixing production data |
+| Logical service | `service:order-enricher` | Connect metrics, logs, and APM |
+| Application version | `version:2026.11.29.1` | Compare releases |
+| Physical function | `order-enricher-handler` | Isolate execution resource |
+| Account and region | test account, selected region | Distinguish identically named resources |
+| Executed version | value from platform telemetry | Confirm where the alias routed |
+| Caller source | API, queue, or schedule | Separate workloads and retries |
 
-Tên tag có thể khác giữa metric từ cloud integration, enhanced metrics, logs và spans. Mở một điểm dữ liệu mẫu của từng nguồn, xác nhận tag thực tế rồi mới tạo bộ lọc. Nếu bộ lọc trả về rỗng, kiểm tra tag và khoảng thời gian trước khi kết luận function không được gọi.
+Tag names can differ among cloud integration metrics, enhanced metrics, logs, and spans. Open one sample data point from each source, confirm actual tags, and then build filters. If a filter returns empty, check tags and time range before concluding the function was not invoked.
 
-Request ID, event ID và trace ID hữu ích cho việc mở đúng sự kiện trong logs/traces. Không đưa các định danh gần như duy nhất này thành tag của custom metric vì chúng tạo số lượng chuỗi thời gian rất lớn.
+Request ID, event ID, and trace ID are helpful for opening exact events in logs/traces. Do not put these nearly unique identifiers into custom metric tags, as they create massive time-series cardinality.
 
-## 4. Đọc tên metric cùng định nghĩa và đơn vị
+## 4. Read Metric Names Together with Definitions and Units
 
-Datadog có thể nhận metric Lambda từ cloud integration và enhanced metrics. Hai nguồn có độ chi tiết và thời điểm đến khác nhau; một đường biểu đồ không thay thế mọi thông tin ở đường còn lại. Với metric enhanced, tài liệu hiện hành mô tả:
+Datadog can receive Lambda metrics from cloud integration and enhanced metrics. The two sources differ in granularity and arrival timing; one chart line does not replace all information from the other. For enhanced metrics, current documentation describes:
 
-| Metric | Ý nghĩa ngắn | Đơn vị trong tài liệu |
-| --- | --- | --- |
-| `aws.lambda.enhanced.init_duration` | Khởi tạo khi cold start | giây |
-| `aws.lambda.enhanced.duration` | Thời gian thực thi được ghi nhận | giây |
-| `aws.lambda.enhanced.runtime_duration` | Đến khi trả phản hồi, loại phần sau runtime | mili giây |
-| `aws.lambda.enhanced.post_runtime_duration` | Phần sau phản hồi do extension | mili giây |
-| `aws.lambda.enhanced.timeouts` | Số timeout | số lần |
+| Metric | Brief Meaning | Unit in Documentation |
+|---|---|---|
+| `aws.lambda.enhanced.init_duration` | Initialization during cold start | seconds |
+| `aws.lambda.enhanced.duration` | Recorded execution duration | seconds |
+| `aws.lambda.enhanced.runtime_duration` | Up to returning response, excluding post-runtime | milliseconds |
+| `aws.lambda.enhanced.post_runtime_duration` | Post-response portion by extension | milliseconds |
+| `aws.lambda.enhanced.timeouts` | Number of timeouts | count |
 
-Luôn kiểm tra metadata và tính sẵn có trên chính dữ liệu thu được. [Datadog: AWS Lambda metrics](https://docs.datadoghq.com/serverless/aws_lambda/metrics/).
+Always inspect metadata and availability on the actual collected data. [Datadog: AWS Lambda metrics](https://docs.datadoghq.com/serverless/aws_lambda/metrics/).
 
-Một biểu đồ hiển thị `2` giây và biểu đồ khác hiển thị `2000` mili giây có thể mô tả cùng cỡ thời gian. Chuẩn hóa đơn vị trước khi đặt chúng cạnh nhau. Chú thích widget bằng đơn vị; kiểm tra cả phép tổng hợp và loại metric, không chỉ nhãn trục.
+One chart showing `2` seconds and another showing `2000` milliseconds describe the same magnitude. Normalize units before placing them side by side. Annotate widgets with units; check aggregations and metric types too, not just axis labels.
 
-Không dùng duration làm hóa đơn ước tính bằng một phép nhân tùy ý. Thời gian tính phí, chi phí tài nguyên bổ sung, kiểu triển khai và chính sách nền tảng cần được đối chiếu riêng. Mục tiêu đầu tiên ở đây là giải thích hành vi thực thi.
+Do not turn duration into a billing estimate via an arbitrary multiplier. Billed time, extra resource costs, deployment types, and platform pricing policies must be checked separately. The first goal here is explaining execution behavior.
 
-## 5. Thiết lập cửa sổ điều tra trong Datadog
+## 5. Set the Investigation Window in Datadog
 
-Chọn một cửa sổ bao gồm thời gian bình thường trước sự cố, thời điểm thay đổi và một phần sau sự cố. Ghi múi giờ, thời điểm triển khai và thời điểm nguồn telemetry được nhìn thấy. Metric đến chậm không nhất thiết có nghĩa sự cố bắt đầu muộn.
+Choose a window covering normal baseline before the incident, the change timestamp, and part of the post-incident period. Note the time zone, deployment time, and when telemetry sources became visible. Delayed metrics do not mean the incident started late.
 
-Trong giao diện Serverless hoặc nơi liệt kê function tương ứng, lọc tài nguyên đã xác định. Mở đồng thời số lượt gọi, duration, lỗi, timeout, throttling và concurrency nếu đã thu thập. Sau đó chuyển sang logs và APM với cùng phạm vi. Tên mục và đường dẫn giao diện có thể thay đổi theo cấu hình tài khoản; giữ nguyên tiêu chí lọc khi chuyển màn hình.
+In the Serverless UI or corresponding function view, filter to the identified resource. Open invocations, duration, errors, timeouts, throttling, and concurrency together if collected. Then pivot to logs and APM with the same scope. UI menu names and paths can vary by account setup; keep filter criteria identical when switching screens.
 
-Tạo ba nhóm so sánh khi đủ dữ liệu:
+Construct three comparison groups when data suffices:
 
-1. Cùng function, cùng version, trước và sau sự cố.
-2. Cùng version và loại yêu cầu, cold so với warm.
-3. Cùng khoảng thời gian và workload, version mới so với bản đối chứng.
+1. Same function, same version, before vs. after the incident.
+2. Same version and request type, cold vs. warm.
+3. Same time window and workload, new version vs. control version.
 
-Nếu lượng tải hoặc kích thước payload thay đổi mạnh, so sánh trung bình toàn bộ trước/sau dễ dẫn tới kết luận sai. Ghi rõ số mẫu mỗi nhóm và phần workload chưa có telemetry.
+If traffic volume or payload sizes shifted sharply, comparing overall before/after averages easily misleads. Note sample sizes per group and any workload portions lacking telemetry.
 
-## 6. Cold start là một giả thuyết cần kiểm tra
+## 6. Cold Start Is a Hypothesis to Test
 
-Cold start liên quan việc chuẩn bị môi trường và khởi tạo trước khi xử lý. Lambda mô tả các pha Init, Invoke và Shutdown; lỗi sau một lần Invoke có thể dẫn tới khởi tạo lại được gọi là suppressed init. Lần khởi tạo này có thể không xuất hiện thành một dòng INIT riêng trong log thông thường. [AWS: vòng đời môi trường thực thi](https://docs.aws.amazon.com/lambda/latest/dg/lambda-runtime-environment.html).
+Cold starts involve preparing the environment and initializing before handling requests. Lambda describes Init, Invoke, and Shutdown phases; a failure after Invoke can trigger re-initialization called a suppressed init, which may not appear as a separate INIT line in normal logs. [AWS: Lambda execution environment lifecycle](https://docs.aws.amazon.com/lambda/latest/dg/lambda-runtime-environment.html).
 
-Khi thấy nhóm yêu cầu chậm, tìm bằng chứng cho cả ba điều kiện:
+When seeing a slow request group, look for evidence across all three conditions:
 
-- Những invocation chậm có được đánh dấu cold start hoặc có thông tin init đáng tin cậy không?
-- Init chiếm phần đáng kể trong độ trễ của chính các invocation ấy không?
-- Nhóm warm tương đương có còn chậm không?
+- Were the slow invocations flagged as cold starts or backed by reliable init data?
+- Did init account for a substantial portion of latency in those exact invocations?
+- Did comparable warm invocations remain fast or also slow down?
 
-Nếu warm cũng chậm và span gọi cơ sở dữ liệu tăng cùng mức, tối ưu package khởi tạo sẽ không giải quyết phần lớn sự cố. Nếu chỉ một số yêu cầu cold vi phạm mục tiêu độ trễ, cần đo tác động của chúng trên người dùng thay vì chỉ theo dõi tỷ lệ cold start toàn hệ thống.
+If warm calls also slowed and database spans grew by the same amount, optimizing initialization packages will not fix most of the incident. If only a few cold requests breach latency targets, measure their user impact rather than tracking system-wide cold-start rate alone.
 
-Đừng tự đặt quy tắc “không có traffic trong đúng N phút thì lần sau chắc chắn cold”. Tuổi thọ môi trường và khả năng tái sử dụng không phải hợp đồng mà ứng dụng kiểm soát được. Việc tái sử dụng tài nguyên đã khởi tạo cần có phương án khi môi trường mới hoặc kết nối cũ mất hiệu lực.
+Do not invent rules like “zero traffic for N minutes guarantees the next run is cold.” Environment lifetime and reuse are not contracts controlled by the application. Reused initialized resources must handle cases where a new environment spins up or stale connections fail.
 
-## 7. Phân tích nguyên nhân thời gian khởi tạo tăng
+## 7. Break Down Causes of Increased Initialization Time
 
-Tách thay đổi trong bản phát hành thành các nhóm có thể kiểm chứng: package/layer lớn hơn, import thư viện mới, tải cấu hình, tạo SDK client, dựng dependency container, kết nối database, hoặc tải mô hình. “Init tăng sau deploy” là dấu hiệu định hướng; chưa xác định bước nào gây tăng.
+Split release changes into testable categories: larger packages/layers, new library imports, config loading, SDK client construction, dependency container wiring, database connections, or model loading. “Init rose after deploy” is a directional clue; it does not yet identify which step grew.
 
-Dùng log có mốc thời gian cho các giai đoạn khởi tạo quan trọng hoặc tính năng quan sát init được runtime và instrumentation hỗ trợ. Ghi tên bước, thời lượng và kết quả. Tránh ghi toàn bộ cấu hình, secret hoặc payload để tìm một vài mili giây.
+Use timestamped logs for key init stages or init-observability features supported by runtime and instrumentation. Record step name, duration, and outcome. Avoid logging full configurations, secrets, or payloads just to chase a few milliseconds.
 
-Ví dụ dữ liệu tự thiết kế trong môi trường thử nghiệm:
+Example self-designed data in a test environment:
 
 ```text
 version=A: import=70ms, config=40ms, client_setup=25ms
 version=B: import=75ms, config=610ms, client_setup=28ms
 ```
 
-Giả thuyết tiếp theo là đường tải cấu hình ở B, cần đối chiếu lỗi mạng, retry và cache. Nếu dời bước tải ấy từ init vào handler, `init_duration` có thể giảm trong khi người dùng vẫn chờ cùng lượng thời gian. Đo cả tổng thời gian phản hồi và chi phí thực thi để xác định có cải thiện thực sự.
+The next hypothesis is the config-loading path in B, checking network errors, retries, and caching. Moving that load from init into the handler may lower `init_duration` while users still wait just as long. Measure both total response time and execution cost to confirm real improvement.
 
-Khởi tạo client dùng lại ngoài handler có thể giảm công việc lặp lại; trạng thái riêng từng yêu cầu phải được giữ trong phạm vi yêu cầu. AWS cũng khuyến nghị xử lý lặp an toàn và cẩn trọng với dữ liệu tồn tại giữa các lần gọi. [AWS: thực hành tốt cho Lambda](https://docs.aws.amazon.com/lambda/latest/dg/best-practices.html).
+Initializing reusable clients outside the handler reduces repeated work; per-request state must stay scoped to the request. AWS also recommends idempotent handling and care with state surviving across invocations. [AWS: Best practices for working with AWS Lambda](https://docs.aws.amazon.com/lambda/latest/dg/best-practices.html).
 
-## 8. Phân biệt các loại timeout bằng bên đặt deadline
+## 8. Distinguish Timeout Types by Who Sets the Deadline
 
-| Vị trí | Dấu hiệu cần tìm | Bằng chứng bổ sung |
-| --- | --- | --- |
-| Client hoặc SDK phía gọi | Client ngừng chờ, hủy hoặc thử lại | Timeout cấu hình và số attempt |
-| Gateway/proxy | Phản hồi lỗi tại tầng trung gian | Access log, integration latency |
-| Function | Báo cáo runtime/platform ghi timeout | Request ID và trạng thái kết thúc |
-| HTTP/database phía downstream | Lời gọi con vượt giới hạn của client thư viện | Span, exception và deadline con |
-| Hàng đợi/sự kiện | Công việc quá hạn trước khi hoàn tất | Tuổi sự kiện, backlog, retry |
+| Location | Signs to Look For | Additional Evidence |
+|---|---|---|
+| Caller client or SDK | Client stops waiting, cancels, or retries | Configured timeout and attempt count |
+| Gateway/proxy | Error response at intermediary layer | Access logs, integration latency |
+| Function | Platform/runtime report records timeout | Request ID and termination status |
+| Downstream HTTP/database | Child call exceeds client library limit | Span, exception, and child deadline |
+| Queue/event | Work expires before completion | Event age, backlog, retries |
 
-Câu “request timeout” cần được thay bằng “bên nào ngừng chờ, tại thời điểm nào, với giới hạn nào”. Nếu gateway hết thời gian chờ trước function, tăng timeout của function không làm gateway chờ lâu hơn. Nếu dependency không đáp ứng, tăng mọi timeout có thể chỉ giữ thêm nhiều invocation đang chờ.
+Replace “request timeout” with “which party stopped waiting, at what point, under which limit.” If the gateway times out before the function, raising the function timeout will not make the gateway wait longer. If a dependency is unresponsive, raising all timeouts may simply hold more concurrent invocations waiting.
 
-Giới hạn timeout và hành vi sau deadline phụ thuộc loại function, runtime và chế độ triển khai. Đọc cấu hình thực tế cùng tài liệu hiện hành; bên gọi đồng bộ có thể hết thời gian chờ trước function. [AWS: cấu hình timeout](https://docs.aws.amazon.com/lambda/latest/dg/configuration-timeout.html).
+Timeout limits and post-deadline behavior depend on function type, runtime, and deployment mode. Check actual configuration and current documentation; synchronous callers can time out ahead of the function. [AWS: Configuring Lambda timeouts](https://docs.aws.amazon.com/lambda/latest/dg/configuration-timeout.html).
 
-Không mặc định mọi chế độ Lambda đều có cùng mô hình xử lý một invocation trong một môi trường. Khi đổi chế độ triển khai, xác nhận lại cách chia sẻ tài nguyên, kết thúc tác vụ và cách đo duration.
+Do not assume every Lambda mode runs one invocation per environment. When changing deployment modes, re-verify resource sharing, task termination, and how duration is measured.
 
-## 9. Xây ngân sách thời gian có khoảng dự phòng
+## 9. Build a Time Budget with Headroom
 
-Xét một API thử nghiệm với mục tiêu phản hồi trong 2.5 giây. Một kế hoạch ngân sách có thể dành thời gian cho giao tiếp gateway, xử lý cục bộ, các dependency và trả lỗi có kiểm soát. Đây là kế hoạch của ứng dụng, không phải giá trị cấu hình mẫu áp dụng cho mọi hệ thống.
+Consider a test API targeting a 2.5-second response. A budget plan might allocate time for gateway transit, local processing, dependencies, and controlled error handling. This is an application plan, not a template configuration value for every system.
 
 ```text
-Ngân sách còn lại khi chuẩn bị gọi dependency: 1400ms
-Giữ lại để đóng tác vụ và tạo phản hồi:          250ms
-Giới hạn cho bước tiếp theo:                 <=1150ms
+Remaining budget when preparing dependency call: 1400ms
+Reserved to close work and build response:        250ms
+Limit for next step:                            <=1150ms
 ```
 
-Nếu cần retry, mọi attempt và thời gian backoff phải nằm trong ngân sách còn lại. Không đặt mỗi attempt được dùng toàn bộ timeout của function. Với các lời gọi song song, lập ngân sách theo đường găng và điểm phải đợi, không cộng cơ học mọi lời gọi.
+If retries are needed, all attempts and backoff must fit within the remaining budget. Never let each attempt consume the entire function timeout. For parallel calls, budget by critical path and synchronization points rather than mechanically summing all calls.
 
-Trong code thực tế, truyền deadline hoặc giới hạn thời gian đến các thư viện hỗ trợ. Kiểm tra việc hủy có thực sự ngừng I/O hay chỉ ngừng chờ kết quả. Tác vụ ghi đã gửi tới dependency vẫn có thể hoàn tất sau khi caller bỏ cuộc.
+In actual code, pass deadlines or timeouts into supporting libraries. Verify whether cancellation actually aborts I/O or merely stops awaiting results. A write already sent to a dependency can still complete after the caller gives up.
 
-Timeout cấu hình sát thời gian trung bình dễ thất bại ở phần đuôi phân phối. Chọn ngân sách theo yêu cầu nghiệp vụ, dữ liệu thực tế và biên độ cần thiết; song song giảm nguyên nhân chậm. Một timeout dài hơn chỉ là thay đổi giới hạn, chưa phải bằng chứng hiệu năng được cải thiện.
+Timeouts set close to average duration easily fail in the distribution tail. Pick budgets from business requirements, real data, and necessary margin while reducing underlying slowness. A longer timeout is only a limit change, not proof of improved performance.
 
-## 10. Phân loại lỗi trước khi tính tỷ lệ
+## 10. Classify Errors Before Calculating Rates
 
-Một function có thể trả một phản hồi HTTP lỗi theo hợp đồng ứng dụng nhưng vẫn kết thúc thực thi bình thường. Ngược lại, exception không được xử lý, runtime lỗi hoặc timeout có thể làm invocation thất bại ở tầng nền tảng. Vì vậy cần các chỉ số cho cả **kết quả invocation** lẫn **kết quả nghiệp vụ**.
+A function can return an application-contract HTTP error response while finishing execution normally. Conversely, an unhandled exception, runtime crash, or timeout fails the invocation at the platform layer. Therefore, track indicators for both **invocation outcome** and **business outcome**.
 
-Với metric AWS Lambda, `Invocations` không gồm request bị throttle; `Errors` đếm invocation có lỗi function/runtime. `Throttles` là nhóm riêng. Không dùng `Errors / Invocations` để suy ra mọi yêu cầu người dùng thất bại. [AWS: các loại metric Lambda](https://docs.aws.amazon.com/lambda/latest/dg/monitoring-metrics-types.html).
+For AWS Lambda metrics, `Invocations` excludes throttled requests; `Errors` counts invocations with function/runtime errors. `Throttles` is a separate group. Never use `Errors / Invocations` to infer all failed user requests. [AWS: Lambda metric types](https://docs.datadoghq.com/lambda/latest/dg/monitoring-metrics-types.html).
 
-Lập bảng phân loại cục bộ cho dịch vụ:
+Create a local classification table for the service:
 
-| Loại | Ví dụ | Hướng điều tra |
-| --- | --- | --- |
-| Validation/nghiệp vụ | Dữ liệu không hợp lệ | Hợp đồng API và loại người gọi |
-| Dependency | Database từ chối kết nối | Pool, quota, mạng, latency |
-| Runtime/cấu hình | Không nạp được thư viện | Runtime, kiến trúc, package, quyền |
-| Tài nguyên | Thiếu bộ nhớ hoặc giới hạn khác | Dữ liệu tài nguyên, log kết thúc |
-| Timeout | Vượt deadline đã xác định | Bước đang chạy và ngân sách |
-| Chấp nhận yêu cầu | Throttle hoặc bị từ chối trước handler | Concurrency, quota, tốc độ nguồn gọi |
+| Category | Example | Investigation Direction |
+|---|---|---|
+| Validation/business | Invalid input data | API contract and caller type |
+| Dependency | Database refuses connection | Pool, quota, network, latency |
+| Runtime/configuration | Failed to load library | Runtime, architecture, package, permissions |
+| Resource | Out of memory or other limits | Resource metrics, termination log |
+| Timeout | Exceeded defined deadline | Active step and budget |
+| Request acceptance | Throttled or rejected pre-handler | Concurrency, quota, caller rate |
 
-Một batch có thể có nhiều bản ghi thành công và một số thất bại. Xác nhận cơ chế phản hồi từng phần và retry của nguồn sự kiện trước khi dùng “một invocation = một giao dịch” trong báo cáo.
+A batch can contain multiple successful records and some failures. Confirm partial-response and retry behavior for the event source before reporting “one invocation = one transaction.”
 
-## 11. Đọc phân phối duration thay vì chỉ xem trung bình
+## 11. Read Duration Distributions Rather Than Averages Alone
 
-Trung bình thấp có thể che nhóm yêu cầu rất chậm. Mở phân phối hoặc các percentile được nguồn metric hỗ trợ, đi kèm số lượng mẫu và giá trị lớn nhất. Với lưu lượng thấp, p99 có thể gần với một quan sát đơn lẻ; cần đọc các invocation cụ thể thay vì suy diễn thành xu hướng ổn định.
+A low average can hide a very slow request group. Open distributions or percentiles supported by the metric source, alongside sample counts and maximums. Under low traffic, p99 can reflect a single observation; inspect specific invocations rather than extrapolating a steady trend.
 
-Tách dữ liệu theo version, nguồn gọi và loại workload có số giá trị hữu hạn. Nếu cold start tag tồn tại ở nguồn tương ứng, có thể dùng nó để so sánh nhóm. Tránh chia quá nhiều chiều khiến mỗi nhóm còn rất ít mẫu.
+Slice data by version, caller source, and bounded workload categories. If a cold-start tag exists on that source, use it to compare groups. Avoid splitting across too many dimensions, leaving too few samples per bucket.
 
-Không tính p95 chung bằng cách lấy trung bình p95 của nhiều function hoặc nhiều phút. Không lấy percentile của các điểm metric trung bình rồi gọi là percentile của invocation. Chọn loại dữ liệu và phép tổng hợp phù hợp; khi không có phân phối đầy đủ, ghi rõ giới hạn của con số.
+Never compute an overall p95 by averaging p95s across functions or minutes. Never take percentiles of averaged metric points and call them invocation percentiles. Choose proper data types and aggregations; when full distributions are unavailable, note the limitation of the numbers.
 
-Những invocation bị timeout thường bị chặn ở một giới hạn. Duration ghi nhận của chúng không nói công việc thực sự cần bao lâu để hoàn tất. Nếu chỉ thống kê request thành công, có thể vô tình loại bỏ phần chậm nhất và làm biểu đồ đẹp hơn trong lúc lỗi tăng.
+Timed-out invocations are usually capped at a limit. Their recorded duration does not tell how long the work truly needed to finish. Reporting only successful requests can accidentally strip out the slowest cases and make charts look better while errors climb.
 
-## 12. Dùng traces để tìm đường găng
+## 12. Use Traces to Find the Critical Path
 
-Trong APM, mở một trace đại diện cho từng nhóm: thành công bình thường, thành công chậm, cold chậm và lỗi/timeout nếu có. Kiểm tra root/span function, downstream và các khoảng không có span giải thích. Trace cần được nối đúng service và version để tránh xem một yêu cầu khác tình cờ cùng thời điểm.
+In APM, open a representative trace for each group: normal success, slow success, slow cold start, and error/timeout if available. Inspect the root/function span, downstream spans, and unexplained gaps. Traces must be filtered to the exact service and version to avoid inspecting an unrelated concurrent request.
 
-Ví dụ handler mất khoảng 1.2 giây: hai lời gọi HTTP chạy song song, mỗi lời khoảng 900ms, sau đó chuyển đổi dữ liệu 200ms. Tổng span con có thể gần 2 giây nhưng đường găng của handler vẫn gần 1.2 giây. Tối ưu dependency không nằm trên đường găng có thể không giảm phản hồi.
+For example, a handler takes roughly 1.2 seconds: two HTTP calls run in parallel taking ~900ms each, followed by 200ms of data transformation. Child span totals may approach 2 seconds while the handler's critical path stays near 1.2 seconds. Optimizing a dependency off the critical path may not reduce response time.
 
-Khoảng trống trên trace chỉ cho biết chưa có span giải thích khoảng đó. Nó có thể là CPU, chờ I/O chưa instrument, hàng đợi trong ứng dụng hoặc giới hạn thu thập. Dùng log mốc thời gian và dữ liệu tài nguyên để phân biệt.
+A gap on a trace only indicates no span explains that interval. It may represent CPU, uninstrumented I/O wait, in-app queuing, or collection limits. Use timestamped logs and resource data to tell them apart.
 
-Khi runtime bị dừng hoặc tác vụ bị hủy, span cuối có thể chưa được đóng hay gửi. Trace không có span báo lỗi không chứng minh request thành công. Đối chiếu log nền tảng, mã phản hồi và kết quả nghiệp vụ. Trace được giữ lại cũng có thể chỉ là tập con do sampling; số lỗi từ các trace đang thấy không mặc nhiên là số lỗi toàn bộ hệ thống.
+When a runtime stops or work is canceled, the final span might not close or flush. A trace lacking an error span does not prove the request succeeded. Cross-check platform logs, response codes, and business outcomes. Retained traces can also be a sampled subset; errors seen in traces do not automatically represent total system errors.
 
-## 13. Dùng logs để ghép một invocation
+## 13. Use Logs to Stitch Together One Invocation
 
-Tìm log theo request ID của nền tảng, rồi nối thêm event ID hoặc trace ID nếu có. Giữ định danh ở dạng chuỗi và tránh chuyển đổi làm mất độ chính xác. Với xử lý bất đồng bộ, một event nghiệp vụ có thể liên quan nhiều request ID do nhiều attempt.
+Search logs by the platform request ID, then link event ID or trace ID if present. Keep identifiers as strings and avoid conversions that lose precision. With asynchronous processing, one business event can span multiple request IDs across attempts.
 
-Ví dụ một log ứng dụng có cấu trúc do nhóm phát triển tự định nghĩa:
+Example of a team-defined structured application log:
 
 ```json
 {
@@ -209,147 +209,147 @@ Ví dụ một log ứng dụng có cấu trúc do nhóm phát triển tự đ�
 }
 ```
 
-Các field trong ví dụ không phải schema bắt buộc của Datadog. Cấu hình pipeline và correlation theo dữ liệu thật. Nếu cần trace ID, để thư viện tương thích chèn context theo định dạng được hỗ trợ; đừng tự tạo một ID giả rồi kỳ vọng Datadog nối được trace.
+Fields in this example are not a mandatory Datadog schema. Configure pipelines and correlation to match real data. If trace IDs are needed, let a compatible library inject context in its supported format; never invent a fake ID expecting Datadog to link traces automatically.
 
-Đọc log khởi tạo, log kết thúc/báo cáo và log ứng dụng theo cả timestamp lẫn request ID. Một dòng `handler_started` không chứng minh handler hoàn tất. Một dòng `write_requested` cũng không chứng minh giao dịch đã commit. Không bật log toàn bộ payload, token hoặc dữ liệu cá nhân để thay thế việc ghi mốc và mã kết quả.
+Read init logs, completion/report logs, and application logs by both timestamp and request ID. A `handler_started` line does not prove the handler finished. A `write_requested` line does not prove the transaction committed either. Never enable logging of full payloads, tokens, or personal data in place of recording milestones and outcome codes.
 
-## 14. Kiểm tra tài nguyên và downstream bằng giả thuyết cụ thể
+## 14. Test Resource and Downstream Hypotheses Specifically
 
-| Quan sát | Giả thuyết hợp lý | Bằng chứng cần thêm |
-| --- | --- | --- |
-| Duration tăng theo kích thước dữ liệu | CPU hoặc thuật toán | Thời gian xử lý cục bộ, profile nếu hỗ trợ |
-| Bộ nhớ tăng dần qua nhiều lần gọi | Cache không chặn hoặc giữ đối tượng | Xu hướng theo môi trường, heap/runtime phù hợp |
-| Nhiều thời gian trong connect | Thiết lập kết nối, pool hoặc mạng | DNS, TCP/TLS, pool wait, lỗi dependency |
-| Concurrency tăng, DB chậm theo | Quá nhiều kết nối hoặc tải downstream | Kết nối đang dùng, quota, DB latency |
-| Duration ổn, backlog tăng | Tốc độ xử lý tổng không theo kịp nguồn vào | Tuổi sự kiện, throughput, retry và throttle |
+| Observation | Plausible Hypothesis | Additional Evidence Needed |
+|---|---|---|
+| Duration grows with payload size | CPU or algorithm | Local processing time, profile if supported |
+| Memory climbs steadily across invocations | Unbounded cache or retained objects | Per-environment trend, matching heap/runtime data |
+| Heavy time spent connecting | Connection setup, pool, or network | DNS, TCP/TLS, pool wait, dependency errors |
+| Concurrency rises, DB slows in lockstep | Too many connections or downstream load | Active connections, quota, DB latency |
+| Duration steady, backlog rises | Total throughput trails incoming rate | Event age, throughput, retries, and throttles |
 
-Đo bộ nhớ function cùng phạm vi báo cáo của metric. Một giá trị cực đại không đủ chứng minh memory leak; một invocation có payload lớn có thể tạo đỉnh hợp lệ. Log/runtime về thiếu bộ nhớ giúp củng cố giả thuyết, nhưng không nên chỉ dựa vào một bộ phát hiện tự động.
+Evaluate function memory alongside the metric's reporting scope. One peak value does not prove a memory leak; an invocation with a large payload can legitimately spike. Runtime/OOM logs strengthen the hypothesis rather than relying solely on an automated detector.
 
-Tăng memory có thể làm thay đổi cả năng lực tính toán tùy nền tảng. Nếu thử, giữ workload tương đương và đo latency, lỗi, throughput cùng chi phí. Nếu database đã quá tải, mở thêm concurrency có thể làm thời gian chờ tệ hơn.
+Increasing memory can also change compute capacity depending on the platform. If testing it, hold workload constant and measure latency, errors, throughput, and cost. If a database is already saturated, raising concurrency can worsen wait times.
 
-## 15. Đánh giá overhead của quan sát một cách công bằng
+## 15. Evaluate Observability Overhead Fairly
 
-Thêm instrumentation hoặc extension có thể thay đổi thời gian khởi tạo và tài nguyên sử dụng. Trong chế độ Lambda thông thường, phần gửi telemetry sau phản hồi có thể tăng duration được báo cáo mà không tăng tương ứng thời gian client chờ. Cách flush còn phụ thuộc chế độ triển khai. [Datadog: Lambda Extension và overhead](https://docs.datadoghq.com/serverless/libraries_integrations/extension/).
+Adding instrumentation or an extension can alter initialization time and resource consumption. In standard Lambda mode, post-response telemetry flushing can increase reported duration without increasing client wait time proportionally. Flush behavior also depends on deployment mode. [Datadog: Lambda Extension and overhead](https://docs.datadoghq.com/serverless/libraries_integrations/extension/).
 
-Khi nghi overhead, so sánh các bản có cùng runtime, memory, package, input và traffic. Ghi phiên bản thư viện/extension. Quan sát riêng client latency, runtime duration, phần sau runtime, init và mức tài nguyên. Một lần gọi đơn lẻ có thể chưa đại diện cho cơ chế gửi dữ liệu ở tải ổn định.
+When suspecting overhead, compare builds sharing runtime, memory, package, inputs, and traffic. Record library/extension versions. Observe client latency, runtime duration, post-runtime duration, init, and resource consumption separately. A single invocation may not represent steady-load delivery behavior.
 
-Không tắt quan sát trên toàn bộ production chỉ vì một biểu đồ duration tăng. Thử thay đổi nhỏ trong môi trường kiểm soát hoặc nhóm canary, giữ một đường thu thập đủ để đánh giá kết quả. Nếu giảm tần suất gửi telemetry, ghi lại hệ quả với độ trễ dữ liệu và khả năng mất phần cuối khi môi trường kết thúc.
+Do not disable observability across all of production just because one duration chart rose. Test small changes in a controlled environment or canary group, keeping one collection path sufficient to assess results. If lowering telemetry flush frequency, document effects on data latency and potential tail loss when environments shut down.
 
-Nếu thiếu metric/log/trace, điều tra đường thu thập như một vấn đề riêng. Trùng log qua hai tuyến gửi có thể làm số dòng lỗi tăng mà số invocation không tăng. Ngược lại, telemetry bị rơi không làm các invocation thực tế biến mất.
+If metrics/logs/traces are missing, investigate the collection path as its own issue. Duplicate logs over two routes can raise error line counts without increasing invocations. Conversely, dropped telemetry does not make real invocations disappear.
 
-## 16. Theo dõi retry và kết quả nghiệp vụ
+## 16. Track Retries and Business Outcomes
 
-Một yêu cầu nghiệp vụ có thể sinh nhiều invocation thực sự. Phân biệt điều này với một invocation có nhiều bản sao telemetry. Cặp **event ID nghiệp vụ + request ID thực thi + attempt** giúp nhìn rõ hai tình huống khi các định danh ấy được thiết kế và ghi nhận phù hợp.
+One business request can trigger multiple real invocations. Distinguish this from one invocation emitting duplicate telemetry copies. The tuple **business event ID + execution request ID + attempt** clarifies both situations when designed and logged properly.
 
-Retry phụ thuộc bên gọi và nguồn sự kiện; lời gọi trực tiếp, bất đồng bộ và event source mapping có cơ chế khác nhau. Không áp một số lần retry cố định cho mọi nguồn. [AWS: hành vi retry của Lambda](https://docs.aws.amazon.com/lambda/latest/dg/invocation-retries.html).
+Retries depend on the caller and event source; direct calls, async calls, and event source mappings behave differently. Never assume one fixed retry count across all sources. [AWS: Lambda retry behavior](https://docs.aws.amazon.com/lambda/latest/dg/invocation-retries.html).
 
-Tình huống cần đặc biệt chú ý: function gửi yêu cầu thanh toán, downstream đã ghi thành công, nhưng phản hồi về bị chậm. Function hoặc client timeout, lần retry có thể lặp thao tác. Điều tra cả trạng thái ở downstream và cơ chế idempotency; một metric timeout không cho biết giao dịch đã xảy ra hay chưa.
+Pay special attention to this scenario: the function sends a payment request, downstream commits successfully, yet the response returns slowly. The function or client times out, and a retry repeats the operation. Investigate downstream state and idempotency; a timeout metric does not indicate whether the transaction occurred.
 
-Với queue hoặc stream, thêm backlog, tuổi sự kiện, số lần nhận lại, lỗi bản ghi và đường xử lý thất bại được cấu hình. Một invocation thành công sau nhiều lần thử vẫn có thể vi phạm mục tiêu thời gian hoàn tất nghiệp vụ. Số invocation tăng cũng có thể là chi phí retry, không phải lượng công việc mới tăng.
+For queues or streams, add backlog, event age, receive counts, record errors, and configured failure destinations. An invocation succeeding after retries can still violate end-to-end business completion targets. Rising invocation counts can also reflect retry cost rather than new demand.
 
-## 17. Tình huống: sau deploy, cả cold start và timeout cùng tăng
+## 17. Scenario: After Deploy, Both Cold Starts and Timeouts Rise
 
-Giả sử function `order-enricher` có bản B mới. Quan sát trong cửa sổ tải tương đương:
+Suppose function `order-enricher` deploys version B. Observations in an equivalent load window:
 
-| Nhóm | Init quan sát được | Runtime tiêu biểu | Kết quả |
-| --- | --- | --- | --- |
-| A, warm | Không cần khởi tạo mới | 180ms | Bình thường |
-| B, warm | Không cần khởi tạo mới | 210ms hoặc gần deadline | Một nhóm timeout |
-| B, cold | Khoảng 700ms | 220ms hoặc gần deadline | Có request chậm và timeout |
+| Group | Observed Init | Typical Runtime | Outcome |
+|---|---|---|---|
+| A, warm | No new init needed | 180ms | Normal |
+| B, warm | No new init needed | 210ms or near deadline | A group of timeouts |
+| B, cold | Around 700ms | 220ms or near deadline | Slow requests and timeouts |
 
-Một số trace B có span database khoảng 180ms, một số chờ connect rất lâu. Log init cho thấy tải cấu hình tốn hơn A. Đồng thời số kết nối database tăng theo concurrency sau deploy.
+Some B traces show ~180ms database spans, while others wait very long to connect. Init logs show config loading takes longer than A. Simultaneously, database connection counts climb with concurrency post-deploy.
 
-Có ít nhất hai hướng điều tra độc lập: init chậm giải thích nhóm cold thành công nhưng phản hồi trễ; kết nối database giải thích cả warm timeout. Không gộp mọi triệu chứng thành “cold start gây lỗi”.
+There are at least two independent investigation tracks: slow init explains cold runs that succeed yet respond late; database connectivity explains warm timeouts as well. Do not lump every symptom into “cold starts caused errors.”
 
-Bước kiểm chứng đề xuất là giới hạn tải trong môi trường thử nghiệm, so sánh đường tải cấu hình và cách tạo/kết thúc kết nối giữa A/B, rồi thay đổi từng yếu tố. Nếu giảm init mà warm timeout vẫn còn, giữ kết luận giới hạn ở phần init. Nếu điều chỉnh kết nối làm timeout giảm, đo lại concurrency, DB latency và tỷ lệ hoàn tất để xem có chuyển nút thắt sang nơi khác không.
+Suggested verification steps: bound load in a test environment, compare config-loading and connection creation/teardown paths between A and B, and change one factor at a time. If reducing init leaves warm timeouts intact, keep the conclusion scoped to init. If fixing connections lowers timeouts, re-measure concurrency, DB latency, and completion rates to verify the bottleneck did not simply shift elsewhere.
 
-## 18. Dashboard và cảnh báo phục vụ quyết định
+## 18. Decision-Oriented Dashboards and Alerts
 
-Một dashboard điều tra gọn có thể bố trí theo bốn câu chuyện:
+A compact investigation dashboard can follow four storylines:
 
-1. **Tác động:** latency ở client/gateway, lỗi API và tỷ lệ hoàn tất nghiệp vụ.
-2. **Function:** lượt gọi, lỗi thực thi, timeout, throttle, duration và concurrency.
-3. **Giải thích:** init/cold nếu có, runtime, phần sau runtime, tài nguyên và dependency.
-4. **Ngữ cảnh:** version, triển khai, thay đổi cấu hình, backlog và retry.
+1. **Impact:** client/gateway latency, API errors, and business completion rate.
+2. **Function:** invocations, execution errors, timeouts, throttles, duration, and concurrency.
+3. **Explanation:** init/cold where available, runtime, post-runtime, resources, and dependencies.
+4. **Context:** versions, deployments, config changes, backlog, and retries.
 
-Các nguồn phải có cùng phạm vi lọc hoặc chú thích rõ phạm vi khác nhau. Không đặt một widget tổng mọi account cạnh widget một version rồi diễn giải chúng là cùng tập request.
+Sources must share the same filter scope or explicitly label differing scopes. Do not place an all-accounts widget next to a single-version widget and interpret them as the same request population.
 
-Chọn monitor theo ảnh hưởng và loại tải. Với API quan trọng, theo dõi lỗi và latency cùng điều kiện đủ lưu lượng. Với công việc bất đồng bộ, tuổi công việc và tỷ lệ hoàn tất có thể thiết thực hơn p95 handler. Với function chạy theo lịch ít lần, một thất bại có thể cần điều tra ngay, còn cảnh báo tỷ lệ trên mẫu nhỏ cần diễn giải riêng.
+Choose monitors by impact and load pattern. For critical APIs, monitor errors and latency conditioned on sufficient traffic. For async work, work age and completion rate can be more practical than handler p95. For infrequently scheduled functions, a single failure may warrant immediate investigation, whereas rate alerts on tiny samples require special interpretation.
 
-Datadog có các cảnh báo gợi ý về duration cao, cold start và tài nguyên. Xem chúng như điểm bắt đầu kiểm tra, rồi đặt ngưỡng theo dịch vụ và mục tiêu nghiệp vụ của mình. [Datadog: Serverless Warnings](https://docs.datadoghq.com/serverless/guide/serverless_warnings/).
+Datadog provides recommended insights/warnings for high duration, cold starts, and resources. Treat them as starting points, setting thresholds to match your service and business goals. [Datadog: Serverless Warnings](https://docs.datadoghq.com/serverless/guide/serverless_warnings/).
 
-## 19. Thực hành có kiểm soát
+## 19. Controlled Hands-On Practice
 
-Thực hành trên function thử nghiệm, dữ liệu giả và một dependency do mình kiểm soát. Chuẩn bị khả năng trở về cấu hình ban đầu, hạn mức số invocation và thời điểm kết thúc. Không tạo timeout, thiếu bộ nhớ hoặc đột biến concurrency trên tài nguyên đang phục vụ người dùng để lấy dữ liệu mẫu.
+Practice on a test function, synthetic data, and a dependency you control. Prepare a fast revert to baseline configuration, invocation caps, and a stop time. Never induce timeouts, out-of-memory conditions, or concurrency spikes on user-serving resources just to collect samples.
 
-### Bước 1: Ghi đường cơ sở
+### Step 1: Record the Baseline
 
-Gửi một nhóm yêu cầu có kích thước cố định. Lưu version, memory, timeout, nguồn gọi, mức tải, số mẫu và thời gian. Xác định đơn vị từng metric. Chọn một invocation bình thường để đối chiếu log và trace.
+Send a fixed-size batch of requests. Record version, memory, timeout, caller source, load level, sample count, and timestamp. Confirm each metric's unit. Pick one normal invocation to cross-check logs and traces.
 
-### Bước 2: Quan sát khởi tạo
+### Step 2: Observe Initialization
 
-Dùng một bản thử nghiệm mới có bước init nhỏ được đo bằng mốc log. Gửi nhóm yêu cầu đầu và nhóm tiếp theo, rồi kiểm tra dữ liệu có thực sự cho thấy cold/warm không. Việc chờ một thời gian tùy ý không bảo đảm có cold start; không ghi nhãn chỉ bằng suy đoán.
+Deploy a test revision with a small init step measured by log milestones. Send an initial batch and a follow-up batch, then check whether data actually distinguishes cold vs. warm runs. Waiting an arbitrary time does not guarantee a cold start; never label runs by guesswork.
 
-### Bước 3: Làm chậm dependency
+### Step 3: Slow Down a Dependency
 
-Cho dependency giả lập trả phản hồi trễ trong giới hạn đã đặt. Theo dõi span con và runtime. Sau đó đặt timeout con ngắn hơn ngân sách còn lại để quan sát lỗi có kiểm soát. Ghi bên nào đặt deadline và bên nào vẫn tiếp tục công việc.
+Have the mock dependency delay responses within a bounded limit. Watch child spans and runtime. Then set a child timeout shorter than remaining budget to observe a controlled failure. Record who set the deadline and who kept working.
 
-### Bước 4: Quan sát timeout thực thi
+### Step 4: Observe Execution Timeout
 
-Trong bài thử riêng có hạn mức chặt, tạo một tác vụ vượt giới hạn function đã chọn. Kiểm tra trạng thái nền tảng, log cuối và phần trace còn nhìn thấy. Không kỳ vọng mọi span luôn được gửi trước khi runtime kết thúc.
+In a tightly capped test, run a task exceeding the function's chosen timeout. Check platform status, final logs, and remaining visible trace parts. Do not expect every span to flush before runtime termination.
 
-### Bước 5: Quan sát retry nghiệp vụ
+### Step 5: Observe Business Retries
 
-Dùng một sự kiện giả có định danh ổn định và đường ghi idempotent. Thực hiện thử lại theo cơ chế của nguồn gọi đã chọn. Đếm số sự kiện logic, số invocation và số kết quả ghi riêng biệt; không dùng số dòng log làm đại diện cho tất cả.
+Use a synthetic event with a stable identifier and an idempotent write path. Trigger retries per your chosen caller source's mechanics. Count logical events, invocations, and distinct write results separately; do not let log line count stand in for all of them.
 
-### Bước 6: Kết thúc và thu hồi
+### Step 6: Conclude and Clean Up
 
-Trở về cấu hình thử nghiệm ban đầu, dừng nguồn tạo tải, tắt debug bổ sung và kiểm tra tài nguyên không tiếp tục phát sinh yêu cầu. Kết quả bài thực hành là bảng bằng chứng cho từng triệu chứng cùng giới hạn quan sát, không chỉ ảnh một dashboard.
+Revert to baseline test config, stop load generators, turn off extra debug logging, and verify resources stop receiving requests. The lab output is an evidence table for each symptom plus observability limits, not merely a dashboard screenshot.
 
-## 20. Mẫu ghi nhận điều tra
+## 20. Investigation Record Template
 
 ```text
-Phạm vi:
+Scope:
   service / env / account / region / function:
-  app version / phiên bản thực thi / nguồn gọi:
-  cửa sổ thời gian và múi giờ:
+  app version / executed version / caller source:
+  time window and time zone:
 
-Tác động:
-  yêu cầu hoặc sự kiện bị ảnh hưởng:
-  lỗi ở client, platform hay nghiệp vụ:
-  số mẫu và phần dữ liệu còn thiếu:
+Impact:
+  affected requests or events:
+  errors at client, platform, or business layer:
+  sample count and missing data portions:
 
-Bằng chứng:
-  metric, đơn vị, aggregation và bộ lọc:
-  request ID / event ID / trace liên quan:
-  bước init hoặc downstream đang chậm:
-  deadline của từng bên:
+Evidence:
+  metrics, units, aggregations, and filters:
+  related request ID / event ID / trace:
+  slow init or downstream steps:
+  each party's deadline:
 
-Giả thuyết và phép kiểm chứng:
-  quan sát nào ủng hộ, quan sát nào chưa giải thích:
-  một thay đổi dự kiến, phạm vi thử và điều kiện dừng:
+Hypotheses and tests:
+  supporting observations and unexplained observations:
+  one proposed change, test scope, and stop criteria:
 
-Kết quả:
-  latency / lỗi / hoàn tất / retry / tài nguyên trước và sau:
-  tác động chi phí, độ đầy đủ telemetry và việc thu hồi thử nghiệm:
+Results:
+  before/after latency / errors / completions / retries / resources:
+  cost impact, telemetry completeness, and test cleanup:
 ```
 
-Một báo cáo tốt có thể nói “đã xác nhận chờ database ở các mẫu timeout, chưa đủ dữ liệu quy mọi request chậm cho cold start”. Mức chắc chắn của kết luận phải theo bằng chứng thu được.
+A strong report might state “confirmed database connection wait in timeout samples; insufficient evidence to blame all slow requests on cold starts.” Conclusion certainty must match gathered evidence.
 
-## 21. Các bẫy làm lệch kết luận
+## 21. Pitfalls That Skew Conclusions
 
-- **Dùng thời gian handler làm thời gian người dùng chờ:** bỏ sót gateway, queue, init hoặc truyền phản hồi.
-- **Quy mọi spike sau deploy cho cold start:** không kiểm tra nhóm warm và thay đổi dependency.
-- **Tăng timeout rồi gọi là sửa hiệu năng:** chưa đo lại phản hồi, concurrency và kết quả nghiệp vụ.
-- **Xem HTTP lỗi bằng lỗi invocation:** trộn hợp đồng ứng dụng với kết quả thực thi nền tảng.
-- **Cộng duration khác đơn vị hoặc cộng span chạy song song:** tạo một thời gian không tồn tại trên đường găng.
-- **Chỉ xem trace có đủ span:** bỏ sót timeout, sự kiện không được giữ và vấn đề xuất telemetry.
-- **Đếm retry như nhu cầu mới:** bỏ qua một sự kiện logic có nhiều lần thực thi.
-- **Đưa ID sự kiện vào metric tag:** tăng cardinality trong khi log/trace phù hợp hơn cho tra cứu chi tiết.
-- **Soi một mẫu rồi khẳng định toàn hệ thống:** thiếu so sánh tải, version, số lượng và phần dữ liệu vắng mặt.
+- **Treating handler duration as user wait time:** misses gateway, queue, init, or response transfer.
+- **Blaming every post-deploy spike on cold starts:** skips checking warm runs and dependency changes.
+- **Raising timeouts and calling it a performance fix:** fails to re-measure response times, concurrency, and business outcomes.
+- **Equating HTTP errors with invocation failures:** conflates application contract with platform execution outcome.
+- **Summing durations with mismatched units or parallel spans:** invents time that does not exist on the critical path.
+- **Looking only at traces with complete spans:** misses timeouts, unsampled events, and telemetry export issues.
+- **Counting retries as new demand:** overlooks one logical event spawning multiple executions.
+- **Putting event IDs into metric tags:** inflates cardinality where logs/traces are better suited for detailed lookup.
+- **Inspecting one sample and generalizing to the whole system:** lacks comparisons of load, version, sample size, and missing data.
 
-## 22. Tiêu chí kết thúc cuộc điều tra
+## 22. Investigation Exit Criteria
 
-Cuộc điều tra có thể khép lại khi xác định được phạm vi ảnh hưởng, tầng gây chậm/lỗi, deadline liên quan và trạng thái nghiệp vụ của các trường hợp quan trọng. Thay đổi xử lý cần có phép so sánh trước/sau phù hợp, theo dõi cả phần đuôi latency, lỗi, retry và tài nguyên.
+An investigation can close once impacted scope, the slowing/failing layer, relevant deadlines, and business state of critical cases are identified. Remediation changes require proper before/after comparisons monitoring tail latency, errors, retries, and resources.
 
-Nếu vẫn thiếu telemetry cho một nhóm invocation, ghi giới hạn đó và bổ sung phép đo tối thiểu cần thiết. Giữ các định danh, đơn vị, bộ lọc và mốc thời gian trong báo cáo để người khác có thể dựng lại cùng cách đọc dữ liệu. Sau khi lấy đủ bằng chứng, thu hồi debug và cấu hình thử nghiệm để chi phí thu thập quay về mức đã thống nhất.
+If telemetry remains missing for an invocation group, document that limitation and add the minimal required measurements. Preserve identifiers, units, filters, and timestamps in the report so others can reproduce the exact same data view. Once sufficient evidence is collected, turn off debug settings and test configurations so collection costs return to agreed levels.

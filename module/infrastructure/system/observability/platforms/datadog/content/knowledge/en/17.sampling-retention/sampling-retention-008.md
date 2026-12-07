@@ -1,58 +1,58 @@
-# Trace metrics, span-based metrics và ảnh hưởng của lấy mẫu
+# Trace Metrics, Span-Based Metrics, and the Impact of Sampling
 
-Một trang service báo 10.000 request trong một khoảng, còn tìm traces chỉ thấy một phần nhỏ. Sau khi giảm ingestion sampling, một custom metric tạo từ spans giảm rõ trong khi request rate của service vẫn gần mức cũ. Hai hiện tượng này có thể phù hợp với thiết kế vì những số liệu được tạo từ các tập dữ liệu khác nhau.
+A service page reports 10,000 requests in an interval, while searching traces shows only a small fraction. After lowering ingestion sampling, a custom metric generated from spans drops noticeably while the service's request rate stays near its previous level. Both phenomena can be consistent with the design because those figures are produced from different datasets.
 
-Trong Datadog APM, cần phân biệt **trace metrics chuẩn của luồng APM được hỗ trợ**, **span-based metrics được cấu hình từ spans đã ingest**, và **phép đếm trực tiếp tập spans đang tìm kiếm**. Chúng không tự có cùng mẫu số hoặc cùng quan hệ với sampling.
+In Datadog APM, you must distinguish **standard trace metrics from supported APM flows**, **span-based metrics configured from ingested spans**, and **direct counts of the span set being searched**. They do not automatically share the same denominator or the same relationship to sampling.
 
-Bài học giải thích điểm tạo metrics, phạm vi dữ liệu và cách đối chiếu. Thông tin cụ thể cần được kiểm tra theo tracer, Agent, đường OpenTelemetry nếu có, cùng phiên bản sản phẩm đang dùng. Không dùng nhãn “APM metric” như một bảo đảm rằng mọi nguồn đều có độ bao phủ giống nhau.
+This lesson explains where metrics are generated, data scopes, and how to reconcile them. Specific details must be checked against the tracer, Agent, OpenTelemetry path if any, and product versions in use. Do not treat the label "APM metric" as a guarantee that all sources share identical coverage.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt nguồn của trace metrics, span-based metrics và số đếm trong search.
-- Giải thích vì sao giảm trace ingestion có thể không làm trace metrics chuẩn giảm tương ứng.
-- Nhận diện trường hợp sampling xảy ra trước điểm tạo thống kê và làm thay đổi độ bao phủ.
-- Đọc đúng đơn vị hit, error, span count và duration.
-- Phân biệt ingestion sampling với indexed retention.
-- Đánh giá sai lệch, lượng mẫu nhỏ và giới hạn của phép nhân ngược theo tỷ lệ.
-- Thiết kế metrics từ spans có tag hữu hạn và kiểm tra bằng workload biết trước.
+- Distinguish sources of trace metrics, span-based metrics, and search counts.
+- Explain why lowering trace ingestion may not reduce standard trace metrics proportionally.
+- Identify cases where sampling occurs before the statistics generation point and changes coverage.
+- Correctly interpret units for hits, errors, span counts, and duration.
+- Distinguish ingestion sampling from indexed retention.
+- Evaluate bias, small sample sizes, and the limits of scaling up inversely by rate.
+- Design metrics from spans with bounded tags and verify using known workloads.
 
-Bạn nên hiểu một request có thể tạo nhiều span và trace được giữ là một tập có chính sách, không mặc định toàn bộ hoạt động ứng dụng.
+You should understand that one request can generate multiple spans and retained traces are a policy-selected set, not automatically all application activity.
 
-## 2. Bắt đầu từ câu hỏi: metric được tạo ở đâu?
+## 2. Start with the question: where is the metric generated?
 
-Một sơ đồ khái niệm:
+A conceptual diagram:
 
 ```mermaid
 flowchart TD
-    A[Thao tác ứng dụng được instrument] --> B[Thu thập thông tin span và thống kê theo luồng APM]
-    B --> C[Trace metrics chuẩn theo cơ chế hỗ trợ]
-    B --> D[Quyết định xuất / ingestion sampling]
-    D --> E[Spans được ingest vào Datadog]
-    E --> F[Span-based metrics theo query đã cấu hình]
-    E --> G[Chọn spans để index]
-    G --> H[Tìm kiếm tập index còn được giữ]
+    A[Instrumented application operation] --> B[Collect span info and statistics along APM flow]
+    B --> C[Standard trace metrics per supported mechanism]
+    B --> D[Export decision / ingestion sampling]
+    D --> E[Spans ingested into Datadog]
+    E --> F[Span-based metrics per configured query]
+    E --> G[Select spans to index]
+    G --> H[Search retained indexed set]
 ```
 
-Sơ đồ minh họa việc các thống kê có thể có nhánh riêng trước quyết định giữ raw trace. Nó không khẳng định mọi SDK hoặc collector thực hiện đúng topology này.
+The diagram illustrates that statistics can have a separate branch before raw trace retention decisions. It does not assert that every SDK or collector implements this exact topology.
 
-### Quy tắc đọc ảnh hưởng sampling
+### Rule for reading sampling impact
 
 ```text
-Sampling xảy ra trước điểm tạo metric
-→ metric có thể chỉ nhận phần dữ liệu sau sampling,
-  trừ khi có cơ chế thống kê hoặc hiệu chỉnh được thiết kế rõ.
+Sampling occurs before the metric generation point
+→ the metric may only receive the post-sampling portion of data,
+  unless an explicitly designed stats or adjustment mechanism exists.
 
-Sampling hoặc retention xảy ra sau điểm tạo metric
-→ không tự làm phép tạo metric trước đó mất đầu vào.
+Sampling or retention occurs after the metric generation point
+→ does not automatically deprive earlier metric generation of input.
 ```
 
-Muốn biết con số có đại diện toàn bộ hoạt động không, phải xác định điểm đó thay vì chỉ nhìn tên metric.
+To know whether a number represents all activity, you must identify that point rather than just looking at the metric name.
 
-## 3. Trace metrics chuẩn trong luồng Datadog APM
+## 3. Standard trace metrics in the Datadog APM flow
 
-Trace metrics chuẩn là những thống kê APM phục vụ lưu lượng, lỗi và thời lượng của các thao tác thuộc phạm vi được hệ thống đo. Bạn có thể gặp tên theo dạng:
+Standard trace metrics are APM statistics serving traffic, errors, and latency for operations within the system's measured scope. You may encounter names shaped like:
 
 ```text
 trace.<operation>.hits
@@ -60,475 +60,475 @@ trace.<operation>.errors
 trace.<operation>.duration
 ```
 
-`<operation>` là phần mô tả hình dạng tên; tên thực tế do instrumentation cùng cơ chế đặt tên quyết định. Không nhập nguyên placeholder vào query.
+`<operation>` describes the naming shape; the actual name is determined by instrumentation and naming mechanisms. Do not paste the literal placeholder into a query.
 
-Trong những luồng Datadog tracer/Agent hỗ trợ tạo thống kê tương ứng, trace metrics được thiết kế để phản ánh toàn bộ lưu lượng được instrument thuộc phạm vi đó, thay vì chỉ đếm những traces còn được giữ để xem. Cơ chế có thể tính hoặc chuyển thống kê riêng để việc giảm ingestion sampling tương thích không tự làm request metrics giảm cùng tỷ lệ.
+In Datadog tracer/Agent flows supporting corresponding stats generation, trace metrics are designed to reflect all instrumented traffic within that scope, rather than only counting traces kept for viewing. Mechanisms may compute or forward stats separately so that lowering compatible ingestion sampling does not automatically reduce request metrics by the same ratio.
 
-### “Toàn bộ” phải có đối tượng
+### "All" must have a defined subject
 
-Cần đọc là lưu lượng được instrument và thuộc loại thao tác được thống kê, không phải mọi gói mạng, người dùng hoặc giao dịch nghiệp vụ ngoài phạm vi đó.
+Read this as instrumented traffic belonging to measured operation types, not every network packet, user, or business transaction outside that scope.
 
-Một thao tác chưa được instrument không tự có trace metrics. Một job không đi qua operation đang chọn cũng không được biến thành HTTP request chỉ vì service có tên giống nhau.
+An uninstrumented operation does not automatically have trace metrics. Nor does a job bypassing the selected operation turn into an HTTP request just because the service name looks similar.
 
-### Không phải mọi span đều tự có cùng bộ metric chuẩn
+### Not every span automatically gets the same standard metric suite
 
-Việc tạo thống kê có thể liên quan những span cấp service hoặc các span được đánh dấu đo theo cơ chế tracer. Một span nội bộ tùy chỉnh không nên được mặc định có toàn bộ hit/error/duration chuẩn giống request đầu vào.
+Stats generation can relate to service-level spans or spans marked for measurement per tracer mechanisms. A custom internal span should not be assumed to automatically have the full standard hit/error/duration suite like an incoming request.
 
-Kiểm tra operation, loại span, những cờ hoặc cấu hình đo được hỗ trợ và tên metric thực tế. Không bật đo mọi span chỉ để có thêm tên metric mà chưa đánh giá cardinality cùng nhu cầu.
+Check operations, span kinds, supported measurement flags or configs, and actual metric names. Do not enable measurement on every span just to get more metric names without evaluating cardinality and need.
 
-## 4. Tại sao trace search ít hơn request metric?
+## 4. Why does trace search show fewer items than request metrics?
 
-Giả sử trong năm phút có 10.000 request được instrument đúng. Luồng thống kê APM chuẩn đã được xác nhận bao phủ tập đó. Trace ingestion giữ một phần để điều tra và retention tiếp tục chọn một phần cho tìm lịch sử.
+Suppose in five minutes 10,000 requests are properly instrumented. The standard APM stats flow is confirmed to cover that set. Trace ingestion keeps a fraction for investigation and retention further selects a fraction for historical search.
 
-Có thể có:
-
-```text
-Trace metric hits: 10.000 request theo cửa sổ cùng cách biểu diễn count.
-Spans ingest để quan sát: một phần tập span được tạo.
-Spans index để tìm lịch sử: một phần trong tập đã ingest.
-```
-
-Không có mâu thuẫn chỉ vì ba con số khác nhau.
-
-Trace metrics trả lời câu hỏi định lượng về hoạt động trong phạm vi thống kê. Trace search giúp mở dữ liệu của những thao tác hoặc lần thực thi thực sự còn sẵn.
-
-### Không so số dòng với một tổng khác đơn vị
-
-Danh sách search có thể hiển thị spans hoặc traces, có giới hạn kết quả hoặc cách nhóm. Một request lại có nhiều spans.
-
-Trước khi đối chiếu, ghi rõ:
-
-- Một hit trong metric đại diện operation nào?
-- Một dòng search đại diện cho gì?
-- Khoảng thời gian và filter có giống nhau không?
-- Có đang đọc rate mỗi giây hay count trong cửa sổ không?
-- Tập search là live hay index?
-
-Không lấy số dòng đang thấy chia cho hits để gọi đó là sampling rate chính xác nếu các điều kiện trên chưa được xác nhận.
-
-## 5. Span-based metrics được tạo từ tập đã ingest
-
-Span-based metrics là custom metrics được cấu hình từ query cùng những thuộc tính của spans đã vào ingestion theo khả năng sản phẩm. Chúng có thể phục vụ những câu hỏi vượt phạm vi bộ trace metrics chuẩn.
-
-Ví dụ nhu cầu:
+You may see:
 
 ```text
-Đếm những span xác nhận thanh toán thuộc một loại kết quả hữu hạn.
-
-Theo dõi phân bố một thuộc tính số trên operation được chọn.
-
-Phân nhóm một thao tác nội bộ theo kênh web, mobile hoặc partner.
+Trace metric hits: 10,000 requests per window and count representation.
+Ingested spans for observation: a fraction of generated spans.
+Indexed spans for historical search: a fraction of ingested spans.
 ```
 
-Chọn đúng kiểu count hoặc phân bố số theo khả năng cấu hình. Không ép một ID thành đại lượng đo chỉ vì field chứa chữ số.
+There is no contradiction merely because the three numbers differ.
 
-### Tập đầu vào không phải chỉ indexed spans
+Trace metrics answer quantitative questions about activity within the stats scope. Trace search lets you open data of operations or executions actually remaining available.
 
-Trong mô hình span-based metrics từ ingested spans, dữ liệu được tạo từ tập spans ingest phù hợp, không chỉ những spans được retention filter chọn index.
+### Do not compare row counts with totals in a different unit
 
-Vì vậy, giảm retention sau ingestion không tự làm metric này giảm nếu mọi yếu tố đầu vào còn như cũ.
+A search list may display spans or traces, with result limits or grouping. Meanwhile, one request has multiple spans.
 
-Nhưng nếu giảm lượng spans tới ingestion, số đầu vào để tạo metric có thể giảm. Không suy cơ chế thống kê đầy đủ của trace metrics chuẩn sẽ tự áp dụng cho mọi custom metric tạo từ span.
+Before reconciling, clarify:
 
-### Một trace có nhiều span phù hợp
+- Which operation does one hit in the metric represent?
+- What does one search row represent?
+- Are time ranges and filters identical?
+- Are you reading a per-second rate or a count over the window?
+- Is the search set Live or indexed?
 
-Nếu query chọn cả ba attempts thanh toán, count đo ba thao tác, không tự là một đơn hàng thất bại hay một request đầu vào lỗi.
+Do not take visible row count divided by hits and call it the exact sampling rate if the conditions above have not been verified.
 
-Hợp đồng metric phải ghi rõ đơn vị: span, attempt, batch hoặc thao tác logic đã được instrument.
+## 5. Span-based metrics are generated from the ingested set
 
-## 6. Bảng so sánh ba nguồn số liệu
+Span-based metrics are custom metrics configured from queries and attributes of spans that entered ingestion per product capabilities. They can answer questions beyond the standard trace metrics suite.
 
-| Nguồn | Tập dữ liệu cần hiểu | Ảnh hưởng điển hình của ingestion sampling | Ảnh hưởng của retention index phía sau |
+Example needs:
+
+```text
+Count ingested payment confirmation spans belonging to a finite result category.
+
+Track the distribution of a numeric attribute on a selected operation.
+
+Break down an internal operation by web, mobile, or partner channel.
+```
+
+Choose the right count or numeric distribution type per configuration capabilities. Do not force an ID into a measured quantity just because the field contains digits.
+
+### The input set is not only indexed spans
+
+In the span-based metrics model from ingested spans, data is generated from matching ingested spans, not only spans selected for indexing by retention filters.
+
+Therefore, reducing retention after ingestion does not automatically shrink this metric if all input factors stay unchanged.
+
+However, if reducing spans reaching ingestion, the input count generating the metric can drop. Do not assume the full stats mechanism of standard trace metrics automatically applies to every custom metric built from spans.
+
+### One trace may have multiple matching spans
+
+If a query selects all three payment attempts, the count measures three operations, not automatically one failed order or one errored incoming request.
+
+The metric contract must explicitly state the unit: span, attempt, batch, or instrumented logical operation.
+
+## 6. Comparison table of the three data sources
+
+| Source | Dataset to understand | Typical impact of ingestion sampling | Impact of downstream index retention |
 | --- | --- | --- | --- |
-| Trace metrics chuẩn trong luồng hỗ trợ | Thống kê hoạt động được instrument theo phạm vi APM | Có thể được bảo toàn qua cơ chế thống kê tương thích; cần xác nhận đường dùng | Không tự phụ thuộc số raw spans được index |
-| Span-based metric từ ingested spans | Những spans ingest khớp query, field và rule | Có thể giảm đầu vào hoặc đổi thành phần tập | Không tự chỉ tính phần đã index |
-| Đếm hoặc tổng hợp search trên indexed spans | Tập spans được giữ, còn thời gian lưu và người dùng được xem | Đầu vào đã chịu những quyết định trước đó | Phụ thuộc trực tiếp tập được index và truy vấn |
+| Standard trace metrics in supported flow | Activity stats instrumented per APM scope | Can be preserved via compatible stats mechanisms; verify path in use | Does not automatically depend on raw indexed span counts |
+| Span-based metric from ingested spans | Ingested spans matching query, fields, and rules | Can reduce input or change set composition | Does not automatically count only indexed portion |
+| Search counts or aggregations on indexed spans | Retained spans still within retention and visible to user | Input already underwent prior decisions | Directly depends on indexed set and query |
 
-Bảng là hướng đọc, không cho phép bỏ qua cấu hình thật. Những đường SDK, Agent và collector khác nhau có thể làm một metric không còn thuộc giả định cột đầu.
+This table is a reading guide, not a license to skip actual configuration. Different SDK, Agent, and collector paths can cause a metric to fall outside the first column's assumptions.
 
-Khi báo kết quả, nêu loại nguồn thay vì chỉ gọi chung là “số APM”.
+When reporting results, state the source type rather than just calling them "APM numbers."
 
-## 7. Sampling ở OpenTelemetry SDK có thể xảy ra quá sớm
+## 7. Sampling in the OpenTelemetry SDK can happen too early
 
-Một OpenTelemetry SDK có thể quyết định không ghi hoặc không xuất một phần span trước khi collector hoặc Agent có cơ hội tạo thống kê từ chúng.
+An OpenTelemetry SDK can decide not to record or export a portion of spans before the collector or Agent has a chance to generate stats from them.
 
-Nếu không có một nhánh thống kê khác được thiết kế và hỗ trợ để bao phủ phần đó, bộ thu nhận phía sau chỉ biết dữ liệu nó nhận được.
+Without another explicitly designed and supported stats branch covering that portion, the downstream receiver only knows the data it received.
 
 ```text
-Thao tác thật
-→ SDK chọn một phần
-→ collector chỉ nhận phần được chọn
-→ thống kê tạo tại đây không tự thấy phần chưa từng đến.
+Real operations
+→ SDK selects a portion
+→ collector only receives selected portion
+→ stats generated here cannot automatically see what never arrived.
 ```
 
-Không áp câu “trace metrics tính trên toàn bộ lưu lượng” một cách vô điều kiện cho mọi đường có dữ liệu đi tới Datadog.
+Do not apply the statement "trace metrics are calculated on all traffic" unconditionally to every pipeline sending data to Datadog.
 
-### Cần xác nhận pipeline cụ thể
+### Verify the specific pipeline
 
-Ghi:
+Record:
 
-- SDK, sampler và phiên bản.
-- Agent hoặc collector nhận dữ liệu ở đâu.
-- Thành phần nào tạo metrics hoặc thống kê.
-- Sampling xảy ra trước hay sau thành phần đó.
-- Có nhánh thống kê riêng hay cơ chế điều chỉnh nào được hỗ trợ không?
-- Dữ liệu được biểu diễn trong Datadog bằng tên và kiểu nào?
+- SDK, sampler, and version.
+- Where the Agent or collector receives data.
+- Which component generates metrics or statistics.
+- Whether sampling occurs before or after that component.
+- Is a separate stats branch or adjustment mechanism supported?
+- With which names and types is data represented in Datadog?
 
-Không dùng biến sampling của Datadog tracer để kỳ vọng một SDK khác tự đổi. Cũng không mặc định một connector thống kê giữ toàn bộ thông tin mà nó chưa nhận.
+Do not use Datadog tracer sampling variables expecting a different SDK to change automatically. Nor assume a stats connector retains all information it never received.
 
-## 8. Những giới hạn khác cũng làm thay đổi độ bao phủ
+## 8. Other limits also change coverage
 
-Ngay trong một luồng có thống kê tương thích, cần kiểm tra các lỗi ngoài quyết định sampling:
+Even within a flow with compatible stats, check errors outside sampling decisions:
 
-- Tracer chưa được nạp ở một số instance.
-- Integration chưa bao phủ route hoặc thao tác.
-- Agent hoặc exporter không nhận được dữ liệu thống kê.
-- Queue, cap hoặc tài nguyên gây drop ngoài dự kiến.
-- Service, env hoặc operation bị đổi tên.
-- Bộ lọc bỏ một nhóm nguồn.
-- Timestamp hoặc đơn vị không đúng.
+- Tracer not loaded on some instances.
+- Integrations not covering a route or operation.
+- Agent or exporter failing to receive stats data.
+- Queues, caps, or resources causing unexpected drops.
+- Renamed service, env, or operation.
+- Filters dropping a source group.
+- Incorrect timestamps or units.
 
-Không dùng việc metrics chuẩn không phụ thuộc retention để suy rằng chúng không thể bị lỗi thu thập.
+Do not use the fact that standard metrics do not depend on retention to infer they cannot suffer collection failures.
 
-### Sampling có chủ đích khác mất dữ liệu do quá tải
+### Intentional sampling differs from overload loss
 
-Một sampler theo thiết kế có phạm vi cùng cơ chế được hiểu. Drop do quá tải có thể tập trung vào burst, nguồn lớn hoặc thời điểm nhất định, tạo sai lệch khó biết.
+A sampler by design has an understood scope and mechanism. Overload drops can concentrate on bursts, large sources, or specific intervals, creating obscure biases.
 
-Nếu ingestion giảm sau khi queue đầy, không được gọi đó là một lần tối ưu sampling thành công mà chưa kiểm tra độ bao phủ metrics và dữ liệu điều tra.
+If ingestion drops after queues fill up, you must not call it a successful sampling optimization without checking metrics coverage and investigative data.
 
-## 9. Một ví dụ trước và sau thay tỷ lệ
+## 9. A before-and-after rate change example
 
-Giả định để tính tay:
+Assumptions for hand calculation:
 
-- Cùng cửa sổ có 10.000 request đầu vào đã được instrument.
-- Mỗi request tạo đúng một server span thuộc operation đang xét.
-- Luồng trace metrics chuẩn đã xác nhận bao phủ toàn bộ 10.000.
-- Ingestion sampling là lựa chọn đồng đều theo request trong mô hình bài toán.
-- Custom span-based count chỉ đếm server spans đó sau ingestion.
-- Không có giới hạn hoặc mất dữ liệu khác.
+- In the same window, 10,000 incoming requests are instrumented.
+- Each request generates strictly one server span for the operation under test.
+- Standard trace metrics flow is confirmed to cover all 10,000.
+- Ingestion sampling is uniform per-request selection in the problem model.
+- A custom span-based count counts only those server spans after ingestion.
+- No other limits or data loss.
 
-| Tỷ lệ ingest giả định | Hits chuẩn kỳ vọng theo phạm vi đã xác nhận | Đầu vào span-based count kỳ vọng |
+| Assumed ingest rate | Expected standard hits per confirmed scope | Expected span-based count input |
 | --- | --- | --- |
-| 20% | 10.000 | Khoảng 2.000 |
-| 5% | 10.000 | Khoảng 500 |
+| 20% | 10,000 | About 2,000 |
+| 5% | 10,000 | About 500 |
 
-Nếu giữ raw spans để index còn giảm thêm, nó có thể làm tập search lịch sử nhỏ hơn nữa mà không tự thay hai nhánh metrics đã được tạo trước đó.
+If retaining raw spans for indexing decreases further, it can make the historical search set even smaller without automatically changing the two metrics branches generated earlier.
 
-### Cần đọc kiểu và cửa sổ
+### Read type and window
 
-10.000 là count trong cửa sổ giả định. Trên biểu đồ rate, giá trị sẽ được biểu diễn theo đơn vị thời gian phù hợp, không nhất thiết hiện nguyên số này tại mỗi điểm.
+10,000 is the count in the assumed window. On a rate chart, values are represented in appropriate time units, not necessarily showing this exact number at every point.
 
-Các lượng 2.000 và 500 là kỳ vọng dưới mô hình chọn mẫu, không phải bảo đảm mỗi lần thử đúng từng con số.
+The quantities 2,000 and 500 are expectations under the sampling model, not guarantees that every trial yields exact figures.
 
-Ví dụ không khẳng định mọi request luôn tạo một span hoặc mọi custom metric có cùng đơn vị tính mức sử dụng.
+The example does not assert every request always creates one span or every custom metric has the same usage billing unit.
 
-## 10. Có thể nhân ngược theo tỷ lệ không?
+## 10. Can you scale up inversely by rate?
 
-Trong một mô hình thống kê đơn giản, nếu mỗi sự kiện của tập được quan tâm được chọn độc lập với xác suất biết trước `p > 0`, có thể dùng:
-
-```text
-Ước lượng số sự kiện = số mẫu đã chọn / p.
-```
-
-Ví dụ 500 mẫu với `p=0,05` cho ước lượng 10.000. Đây là một ước lượng với giả định, không phải sổ ghi đầy đủ.
-
-### Khi không được áp máy móc
-
-- Có nhiều rule với xác suất khác nhau.
-- Có cap làm tỷ lệ hiệu dụng thay đổi theo tải.
-- Sampling ưu tiên lỗi hoặc độ trễ.
-- Có single-span sampling bổ sung.
-- Một request tạo số span khác nhau.
-- Mất dữ liệu không ngẫu nhiên do queue hoặc mạng.
-- Query chỉ xem tập index hoặc top nhóm.
-
-Không mặc định custom span-based metric đã tự nhân ngược bằng một tỷ lệ bạn nhớ từ cấu hình. Nếu một sản phẩm có cơ chế hiệu chỉnh hoặc trọng số cụ thể, phải xác nhận hợp đồng đó.
-
-### Tỷ lệ mục tiêu khác xác suất hiệu dụng đã biết
-
-Một rule đặt 20% không chứng minh từng span trong một tập hỗn hợp có xác suất 0,2. Remote decision, điều kiện khớp, giới hạn và nhiều nguồn có thể thay mô hình.
-
-Đo cùng hiểu điểm quyết định trước khi dùng một con số làm hệ số.
-
-## 11. Khi nào tỷ lệ lỗi có thể gần giữ nguyên trong mẫu?
-
-Nếu mẫu chọn đồng đều, độc lập với lỗi và có đủ quan sát, tỷ lệ lỗi trong mẫu có thể là một ước lượng hữu ích của tỷ lệ thật theo những giả định đó.
-
-Không có nghĩa phép chia chắc chắn giữ nguyên trên mọi khoảng nhỏ.
-
-Giả sử có 1.000 request, trong đó 10 lỗi. Với mô hình độc lập `p=0,05`, kỳ vọng có khoảng 50 request và 0,5 request lỗi trong mẫu.
-
-Xác suất không chọn được lỗi nào trong 10 lỗi:
+In a simple statistical model, if every event in the set of interest is selected independently with known probability `p > 0`, you can use:
 
 ```text
-(1 - 0,05)^10 ≈ 0,599.
+Estimated event count = selected sample count / p.
 ```
 
-Khoảng 59,9% theo mô hình minh họa. Một tập mẫu có 0 lỗi không tự chứng minh dịch vụ không có lỗi.
+For example, 500 samples with `p=0.05` gives an estimate of 10,000. This is an assumption-based estimate, not a complete ledger.
 
-### Chọn ưu tiên lỗi làm tỷ lệ thay đổi hẳn
+### When not to apply mechanically
 
-Nếu giữ mọi lỗi nhưng chỉ một phần thành công, tập đó có giá trị tìm lỗi nhưng thiên lệch để tính error rate toàn request.
+- Multiple rules with different probabilities exist.
+- Caps change effective rates under load.
+- Sampling prioritizes errors or latency.
+- Supplementary single-span sampling exists.
+- One request generates varying span counts.
+- Non-random data loss occurs due to queues or network.
+- Queries only view indexed sets or top groups.
 
-Không dùng số error spans riêng bổ sung chia cho số server spans đại diện khác để tạo một tỷ lệ mà hai phần không có cùng hợp đồng.
+Do not assume a custom span-based metric automatically scales up by a rate you remember from config. If a product has a specific adjustment or weighting mechanism, that contract must be verified.
 
-Tỷ lệ cần tử và mẫu cùng đơn vị công việc, cùng phạm vi thời gian và độ bao phủ.
+### Target rate differs from known effective probability
 
-## 12. Duration không được nhân như count
+A rule set to 20% does not prove every span in a mixed set has probability 0.2. Remote decisions, matching conditions, limits, and multiple sources can alter the model.
 
-Một span đo 200 ms trong mẫu vẫn là một thao tác đo 200 ms. Với `p=0,1`, nhân duration thành 2.000 ms không khôi phục “thời gian thật” của thao tác.
+Measure and understand decision points before using a number as a multiplier.
 
-Sampling giảm số quan sát, không làm mỗi request chạy nhanh hơn theo tỷ lệ.
+## 11. When can error rates stay nearly preserved in a sample?
 
-Những câu hỏi cần tách:
+If sampling selects uniformly, independently of errors, and with enough observations, the error rate in the sample can be a useful estimate of the true rate under those assumptions.
+
+That does not mean the ratio stays exact over every small interval.
+
+Suppose there are 1,000 requests, of which 10 error. With an independent `p=0.05` model, expect about 50 requests and 0.5 errored requests in the sample.
+
+Probability of selecting zero errors out of 10 errors:
 
 ```text
-Độ trễ của một thao tác cụ thể.
-Trung bình độ trễ của tập quan sát.
-Tổng thời lượng của những thao tác trong một phạm vi.
-Phân vị của phân bố toàn request.
+(1 - 0.05)^10 ≈ 0.599.
 ```
 
-Với mẫu đại diện, trung bình hoặc phân vị có thể được ước lượng nhưng có bất định và yêu cầu dữ liệu phù hợp. Với mẫu chỉ gồm request chậm, chúng mô tả tập chậm được giữ, không tự là toàn service.
+About 59.9% under the illustrative model. A sample set with 0 errors does not automatically prove the service has no errors.
 
-### Không trung bình phân vị nhóm
+### Error-prioritized selection drastically shifts rates
 
-Avg P95 của từng service, instance hoặc bucket không tự là P95 của tập request hợp nhất. Cần dữ liệu phân bố cùng phép tổng hợp hỗ trợ.
+If keeping all errors yet only a fraction of successes, that set is valuable for finding errors yet biased for computing all-request error rates.
 
-Một span-based distribution từ một thuộc tính số giúp phân tích phân bố của tập spans ingest khớp điều kiện. Nó không tự khôi phục các quan sát trước ingestion đã không tới.
+Do not take extra individual error spans divided by other representative server spans to produce a rate where the two parts lack the same contract.
 
-## 13. Chọn hit/error/duration đúng loại span
+Rates require numerator and denominator to share the same unit of work, time scope, and coverage.
 
-Một request checkout có thể tạo:
+## 12. Duration is not multiplied like counts
+
+A span measuring 200 ms in the sample is still an operation measuring 200 ms. With `p=0.1`, multiplying duration to 2,000 ms does not recover the operation's "true time."
+
+Sampling reduces observation count; it does not make individual requests run proportionally faster.
+
+Questions to separate:
 
 ```text
-Một HTTP server span checkout.
-Hai HTTP client attempts tới payment.
-Một HTTP server span payment cho mỗi attempt được xử lý.
-Nhiều database spans bên trong.
+Latency of a specific operation.
+Average latency of the observed set.
+Total duration of operations within a scope.
+Percentiles of the all-request distribution.
 ```
 
-Nếu query span-based metric chọn mọi span có `service:checkout-api`, count có thể gồm cả thao tác nội bộ và client theo mô hình naming, không chỉ server request đầu vào.
+With a representative sample, averages or percentiles can be estimated, subject to uncertainty and appropriate data requirements. With a sample containing only slow requests, they describe the kept slow set, not automatically the entire service.
 
-Ghi rõ:
+### Do not average group percentiles
 
-- Operation hoặc loại span cần chọn.
-- Resource logic nếu cần.
-- Service cùng environment.
-- Field phân loại kết quả.
-- Một span đại diện cho attempt, request hay batch.
+The average of P95s across individual services, instances, or buckets is not automatically the P95 of the combined request set. Distribution data and supported aggregation functions are needed.
 
-### Lỗi span con khác lỗi request cha
+A span-based distribution from a numeric attribute helps analyze the distribution of matching ingested spans. It does not automatically recover observations before ingestion that never arrived.
 
-Attempt đầu thất bại, attempt sau thành công có thể tạo error ở một span nhưng request cha vẫn thành công. Cả hai số đều có giá trị nếu được đặt tên đúng.
+## 13. Select hits/errors/duration on the right span type
 
-Không gọi metric `failed_orders` nếu nó thực chất đếm attempts HTTP lỗi mà chưa xác nhận kết quả logic của đơn hàng.
-
-## 14. Giữ theo service có thể làm thành phần tập thay đổi
-
-Giả sử request đi qua A→B→C. Trace-level decision có thể được truyền từ entry point theo cơ chế hỗ trợ, trong khi một số span ở C được giữ riêng khi trace-level không chọn.
-
-Một span-based metric của C có thể nhận:
+A checkout request may generate:
 
 ```text
-Spans từ trace-level phần được giữ.
-Cộng phần spans bổ sung khớp single-span rule.
+One checkout HTTP server span.
+Two HTTP client attempts to payment.
+One payment HTTP server span per processed attempt.
+Multiple internal database spans.
 ```
 
-Đây không còn là một tập mà bạn có thể nhân ngược bằng duy nhất tỷ lệ trace-level mà bỏ qua phần bổ sung.
+If a span-based metric query selects every span with `service:checkout-api`, counts can include internal and client operations per naming models, not just incoming server requests.
 
-Tương tự, một cap theo tiến trình và số replica thay đổi có thể làm lượng ingest theo service đổi dù request tổng gần như không đổi.
+Explicitly specify:
 
-Xác định những nguồn và quyết định thật sự đóng góp cho metric trước khi so giữa dịch vụ hoặc version.
+- Operation or span kind to select.
+- Logical resource if needed.
+- Service and environment.
+- Outcome classification field.
+- Whether one span represents an attempt, request, or batch.
 
-## 15. Retention thay đổi nhưng metrics đã sinh có thể còn
+### Child span errors differ from parent request errors
 
-Một span có thể ra khỏi cửa sổ live hoặc không được index trong thời gian dài, trong khi metric đã tạo từ nó vẫn thuộc vòng đời metrics tương ứng.
+A failed first attempt followed by a successful later attempt can create an error on one span while the parent request still succeeds. Both numbers have value if named accurately.
 
-Do đó có thể:
+Do not name a metric `failed_orders` if it actually counts errored HTTP attempts without verifying the logical outcome of the order.
+
+## 14. Per-service retention can change set composition
+
+Suppose requests pass through A→B→C. A trace-level decision can be propagated from the entry point per supported mechanisms, while some spans at C are kept individually when trace-level did not select.
+
+A span-based metric on C may receive:
 
 ```text
-Có điểm metric cho thời gian cũ.
-Không còn mở được từng span đã đóng góp.
+Spans from the trace-level kept portion.
+Plus supplementary spans matching the single-span rule.
 ```
 
-Điều đó không tự là lỗi correlation. Dữ liệu tổng hợp không chứa đủ payload để dựng lại từng request.
+This is no longer a set you can scale up solely by the trace-level rate while ignoring the supplementary portion.
 
-### Định nghĩa metric mới không tự tạo lịch sử
+Similarly, a per-process cap and changing replica counts can alter ingested volume per service even when total requests stay nearly constant.
 
-Khi cấu hình span-based metric mới, kiểm tra thời điểm bắt đầu và khả năng lịch sử mà sản phẩm hỗ trợ. Không mặc định mọi spans cũ đã từng index sẽ được quét lại để tạo dữ liệu metric từ đầu.
+Identify which sources and decisions truly contribute to the metric before comparing across services or versions.
 
-Sửa query metric hôm nay cũng không tự diễn giải lại mọi điểm cũ theo hợp đồng mới.
+## 15. Retention changes yet generated metrics can remain
 
-Ghi mốc để phân biệt dữ liệu trước và sau thay đổi.
+A span can age out of the Live window or not be indexed long-term, while metrics generated from it still belong to their corresponding metrics lifecycle.
 
-## 16. Thiết kế span-based metric có hợp đồng rõ
-
-Một ví dụ nhu cầu:
+Hence it is possible to:
 
 ```text
-Đếm attempts xác nhận thanh toán đã ingest,
-chọn đúng operation payment.confirm,
-phân nhóm theo env, service và result.category hữu hạn.
+Have metric points for past timestamps.
+No longer be able to open individual contributing spans.
 ```
 
-Tên có thể phản ánh rõ đây là tập thao tác quan sát, chẳng hạn một namespace nội bộ dành cho metrics tạo từ spans. Không đặt tên hứa đầy đủ mọi giao dịch nếu nguồn chưa có đảm bảo đó.
+That is not automatically a correlation bug. Aggregated data does not contain enough payload to reconstruct every individual request.
 
-Với metric số:
+### New metric definitions do not generate history automatically
+
+When configuring a new span-based metric, verify start times and historical capabilities supported by the product. Do not assume previously indexed old spans will be re-scanned to generate metric data retroactively.
+
+Editing a metric query today also does not automatically reinterpret all historical points under the new contract.
+
+Record timestamps to distinguish data before and after changes.
+
+## 16. Design span-based metrics with a clear contract
+
+An example requirement:
 
 ```text
-Thuộc tính: duration_ms hoặc một đại lượng số đã xác nhận.
-Đơn vị: ms.
-Tập span: cùng thao tác và ranh giới.
-Loại kết quả: phân bố hoặc phép tổng hợp được hỗ trợ.
+Count ingested payment confirmation attempts,
+select exact operation payment.confirm,
+group by env, service, and finite result.category.
 ```
 
-Không dùng request ID, user ID hoặc URL đầy đủ làm chiều mặc định. Những field đó có thể có ích trong trace nhưng tạo số tổ hợp rất lớn khi dùng để sinh metrics.
+The name can clearly reflect that this is an observed operation set, such as an internal namespace for span-generated metrics. Do not choose a name promising every transaction if the source lacks that guarantee.
 
-### Chuẩn hóa resource có ích cho cả phạm vi query
+For numeric metrics:
 
-`GET /orders/{order_id}` giúp chọn loại công việc. Nếu mỗi ID là một resource mới, metric hoặc group có thể bị chia vụn và những filter theo tên dự kiến không khớp.
+```text
+Attribute: duration_ms or a verified numeric quantity.
+Unit: ms.
+Span set: same operation and boundary.
+Result type: distribution or supported aggregation.
+```
 
-Chuẩn hóa ở đúng cơ chế hỗ trợ và kiểm tra record/span cuối, không chỉ tên được dựng trong mã.
+Do not use request IDs, user IDs, or full URLs as default dimensions. Those fields can help in traces yet create huge combinations when used to generate metrics.
 
-## 17. Quy trình kiểm chứng sampling ảnh hưởng metric nào
+### Resource normalization helps query scope too
 
-### Bước 1: xác định đường thật
+`GET /orders/{order_id}` helps select work types. If each ID becomes a new resource, metrics or groupings can fragment and expected name filters will fail to match.
 
-Ghi tracer/SDK, Agent/collector, nơi tạo thống kê và những quyết định sampling. Vẽ retention sau ingestion riêng.
+Normalize at the right supported mechanism and check final records/spans, not just names constructed in code.
 
-### Bước 2: chọn workload lab biết đơn vị
+## 17. Workflow to verify which metrics sampling affects
 
-Ví dụ một route tạo một server span và một số child spans cố định theo mô hình đã được kiểm tra. Ghi số request thật từ nguồn phù hợp, không dùng chính tập trace đã chọn làm nguồn sự thật duy nhất.
+### Step 1: identify the real path
 
-### Bước 3: ghi baseline
+Record tracer/SDK, Agent/collector, where stats are generated, and sampling decisions. Map post-ingestion retention separately.
 
-Xem trace metrics chuẩn, span-based metric cùng số liệu ingest theo cùng env/time/operation. Kiểm tra lỗi pipeline không đang tăng.
+### Step 2: choose a lab workload with known units
 
-### Bước 4: đổi một yếu tố
+For example, a route creating one server span and a fixed number of child spans per a verified model. Record true request counts from an appropriate source, rather than using the selected trace set itself as the sole source of truth.
 
-Chỉ thay một chính sách ingestion sampling trong phạm vi được giao. Xác nhận cấu hình có hiệu lực và những instance liên quan đã nhận.
+### Step 3: record baseline
 
-### Bước 5: đối chiếu đúng kỳ vọng
+Check standard trace metrics, span-based metrics, and ingestion figures across the same env/time/operation. Confirm pipeline errors are not rising.
 
-Nếu luồng trace metrics đã được xác nhận có thống kê đầy đủ tương thích, nó nên tiếp tục phản ánh workload theo hợp đồng. Span-based count có thể thay theo phần ingest.
+### Step 4: change one factor
 
-Nếu cả hai giảm, kiểm tra workload, vị trí sampling và nhánh thống kê trước khi nói sản phẩm hỏng. Nếu custom metric không giảm, kiểm tra có nguồn bổ sung, rule không khớp hoặc một giả định khác sai không.
+Modify only one ingestion sampling policy within assigned scope. Confirm configuration took effect and affected instances received it.
 
-### Bước 6: kiểm retention riêng
+### Step 5: reconcile against expectations
 
-Thay đổi retention ở một phép thử riêng nếu thuộc phạm vi. Kỳ vọng khác giữa tập search index và metrics tạo trước retention cần được ghi rõ.
+If the trace metrics flow is confirmed to have compatible full stats, it should continue reflecting workload per contract. Span-based counts can change with the ingested portion.
 
-Không cùng lúc thay sampling, instrumentation và resource naming nếu điều đó làm bạn không biết yếu tố nào tạo khác biệt.
+If both drop, check workload, sampling position, and stats branches before claiming the product is broken. If the custom metric does not drop, check whether supplementary sources, non-matching rules, or another wrong assumption exist.
 
-## 18. Những biến số cần giữ khi so trước và sau
+### Step 6: test retention separately
 
-| Nhóm | Cần xác nhận |
+Change retention in a separate test if within scope. Divergent expectations between indexed search sets and metrics created before retention must be documented explicitly.
+
+Do not simultaneously change sampling, instrumentation, and resource naming if doing so leaves you unable to tell which factor caused the difference.
+
+## 18. Variables to hold constant when comparing before and after
+
+| Group | Must verify |
 | --- | --- |
-| Workload | Request/job cùng loại và lượng đại diện |
-| Nguồn | Số instance, version, những entry point |
-| Instrumentation | Operation và số span mỗi công việc |
-| Sampling | Rule, remote decision, cap, single-span policy nếu có |
-| Pipeline | Lỗi export, Agent, queue và đường chuyển tiếp |
-| Metrics | Loại, đơn vị, query, group cùng rollup |
-| Search | Live hay index, thời gian, quyền và giới hạn |
-| Thời gian | Timestamp, bucket đủ hay đang mở, dữ liệu tới muộn |
+| Workload | Comparable request/job types and representative volume |
+| Source | Instance count, versions, entry points |
+| Instrumentation | Operations and spans per unit of work |
+| Sampling | Rules, remote decisions, caps, single-span policies if any |
+| Pipeline | Export, Agent, queue, and forwarding errors |
+| Metrics | Type, unit, query, grouping, and rollup |
+| Search | Live vs. indexed, time range, permissions, and limits |
+| Timing | Timestamps, full vs. still-open buckets, late-arriving data |
 
-Một count giảm ở bucket cuối chưa đầy không đủ chứng minh ảnh hưởng sampling. Một rate từ cửa sổ khác cũng không so trực tiếp với tổng request chưa được quy đổi.
+A count drop in an incomplete final bucket is insufficient to prove sampling impact. Nor can a rate from a different window be compared directly with unconverted total requests.
 
-Ghi giả định và phần chưa đo được. Không yêu cầu mọi kết quả phải khớp tuyệt đối một công thức khi còn ranh giới thời gian hoặc chọn mẫu chưa tương đương.
+Record assumptions and unmeasured portions. Do not demand every result fit a formula strictly when time boundaries or sample selections are not yet equivalent.
 
-## 19. Bảng khoanh vùng khác biệt số liệu
+## 19. Metric discrepancy triage table
 
-| Hiện tượng | Hướng kiểm tra |
+| Symptom | Direction to check |
 | --- | --- |
-| Hits chuẩn cao hơn trace search | Phạm vi thống kê so với tập spans được giữ, giới hạn search và đơn vị |
-| Span-based count giảm sau ingestion rate giảm | Đầu vào metric từ ingested spans, số workload và những rule khác |
-| Span-based metric không đổi khi giảm index retention | Metric được tạo trước quyết định index, cần xác nhận đường thật |
-| Trace metrics giảm sau SDK head sampling | Sampling trước nơi tạo thống kê, nguồn SDK/collector và nhánh thống kê riêng |
-| Error rate từ search cao hơn service metric | Tập được giữ ưu tiên lỗi hoặc khác loại span |
-| Duration rất lớn sau nhân theo tỷ lệ | Nhầm phép hiệu chỉnh count với giá trị thời lượng |
-| Số metric tăng nhanh | Tag động, resource không chuẩn hóa hoặc metrics mới sinh |
-| Có metric cũ nhưng không mở span được | Vòng đời aggregate khác raw/indexed data |
-| Mức sử dụng giảm cùng queue drop tăng | Mất dữ liệu ngoài dự kiến, không chỉ tối ưu có chủ đích |
+| Standard hits higher than trace search | Stats scope vs. retained span set, search limits, and units |
+| Span-based count drops after ingestion rate lowers | Metric input from ingested spans, workload count, and other rules |
+| Span-based metric unchanged when index retention drops | Metric created before index decision; verify real path |
+| Trace metrics drop after SDK head sampling | Sampling before stats generation point, SDK/collector source, and separate stats branches |
+| Error rate from search higher than service metric | Retained set prioritizes errors or different span types |
+| Very large duration after scaling by rate | Confusing count correction with duration values |
+| Metric count grows rapidly | Dynamic tags, unnormalized resources, or newly generated metrics |
+| Old metrics exist yet spans cannot be opened | Aggregate lifecycle differs from raw/indexed data |
+| Usage drops alongside rising queue drops | Unexpected data loss, not just intentional optimization |
 
-Mỗi dòng là hướng kiểm tra. Cần bằng chứng theo pipeline cùng phiên bản trước khi xác nhận nguyên nhân.
+Each row is an inspection direction. Pipeline- and version-specific evidence is needed before confirming root cause.
 
-## 20. Chi phí và quyền dữ liệu
+## 20. Costs and data governance
 
-Trace metrics chuẩn và custom span-based metrics có cơ chế dữ liệu cùng mức sử dụng riêng theo sản phẩm. Không xem mọi metric xuất phát từ APM là cùng một loại tài nguyên tính phí.
+Standard trace metrics and custom span-based metrics have separate data mechanisms and usage accounting per product. Do not treat every metric originating from APM as the same billable resource type.
 
-Những yếu tố cần đánh giá:
+Factors to evaluate:
 
 ```text
-Lượng traces hoặc spans ingest.
-Phần được index.
-Metric mới được tạo và loại metric.
-Số tổ hợp tag hoặc chiều.
-Phân vị hoặc những cấu hình số liệu được bật.
-Tài nguyên tracer, Agent và pipeline liên quan.
+Ingested trace or span volume.
+Indexed portion.
+Newly created metrics and metric types.
+Tag combination or dimension cardinality.
+Percentiles or enabled numeric configurations.
+Related tracer, Agent, and pipeline resources.
 ```
 
-Không đưa giá hoặc công thức hóa đơn từ một tổ chức khác vào quyết định. Dùng dữ liệu sử dụng cùng điều khoản hiện hành của organization.
+Do not bring pricing or billing formulas from another organization into decisions. Use your organization's actual usage data and current terms.
 
-Một thuộc tính span nhạy cảm vẫn cần được bảo vệ dù chỉ dùng để tạo số liệu. Không gửi token hoặc dữ liệu cá nhân chỉ để lấy một nhóm thống kê. Metric đầu ra dạng số không có nghĩa dữ liệu nguồn chưa từng được xử lý.
+Sensitive span attributes still require protection even if used only to generate metrics. Do not send tokens or personal data just to get a stats grouping. Numeric output metrics do not mean source data was never processed.
 
-## 21. Mẫu hợp đồng nguồn thống kê
+## 21. Statistical source contract template
 
 ```text
-Câu hỏi vận hành:
-Metric / kiểu / đơn vị:
+Operational question:
+Metric / type / unit:
 
-Loại: trace metric chuẩn / span-based metric / tổng hợp search
-SDK/tracer và phiên bản:
-Agent hoặc collector:
-Điểm tạo metric:
-Một hit hoặc một quan sát đại diện cho:
+Type: standard trace metric / span-based metric / search aggregation
+SDK/tracer and version:
+Agent or collector:
+Metric generation point:
+One hit or observation represents:
 Operation / service / env / resource:
 
-Sampling trước điểm tạo:
-Nhánh thống kê đầy đủ nếu có và bằng chứng:
-Single-span sampling hoặc giới hạn khác:
-Retention sau điểm tạo:
-Độ bao phủ còn thiếu:
+Sampling before generation point:
+Full stats branch if any and evidence:
+Single-span sampling or other limits:
+Retention after generation point:
+Remaining coverage gaps:
 
-Query, group và rollup:
-Workload kiểm chứng cùng thời gian UTC:
-Kết quả trước và sau:
-Giới hạn thống kê hoặc ước lượng:
-Tag và mức sử dụng:
-Mốc thay đổi cùng người phụ trách:
+Query, grouping, and rollup:
+Verification workload and UTC timestamps:
+Before and after results:
+Statistical or estimation limits:
+Tags and usage:
+Change timestamp and owner:
 ```
 
-Mẫu là ghi chú kiểm chứng, không phải schema cấu hình Datadog. Không điền credential hoặc payload thật không cần thiết.
+This template is a verification note, not a Datadog configuration schema. Do not enter credentials or unnecessary real payloads.
 
-## 22. Bài tập thực hành tư duy
+## 22. Thought exercise
 
-Một dịch vụ nhận 10.000 request, mỗi request có một server span và nhiều child spans. Trace metrics chuẩn trong luồng đã được xác nhận bao phủ server requests. Ingestion sampling giảm từ 20% xuống 5%. Một custom metric đếm server spans ingest giảm, còn người vận hành tính error rate từ tập index ưu tiên lỗi và dùng giá trị đó làm tỷ lệ toàn service.
+A service receives 10,000 requests, each with one server span and multiple child spans. Standard trace metrics in the flow are confirmed to cover server requests. Ingestion sampling drops from 20% to 5%. A custom metric counting ingested server spans drops, while an operator computes error rate from an error-prioritized indexed set and uses that value as the service-wide rate.
 
-Hãy trả lời:
+Answer the following:
 
-1. Hits chuẩn và đầu vào custom metric có kỳ vọng khác nhau ra sao?
-2. Vì sao không đếm mọi child spans như request đầu vào?
-3. Giảm retention index có làm nhánh span-based metrics từ ingest tự mất đầu vào không?
-4. Error rate tính từ tập ưu tiên lỗi có thể bị lệch như thế nào?
-5. Nếu một OpenTelemetry SDK lấy mẫu trước collector tạo thống kê, cần xác nhận lại giả định nào?
-6. Khi nào phép count chia cho `p` chỉ là ước lượng và khi nào không có đủ cơ sở áp dụng?
-7. Vì sao không nhân duration từng span với `1/p`?
-8. Những yếu tố nào cần giữ tương đương trong phép thử trước và sau?
+1. How do standard hits and custom metric inputs differ in expectation?
+2. Why not count all child spans as incoming requests?
+3. Does lowering index retention automatically deprive the ingest-based span metrics branch of input?
+4. How can the error rate computed from an error-prioritized set be skewed?
+5. If an OpenTelemetry SDK samples before the collector generates stats, which assumption must be re-verified?
+6. When is `count / p` merely an estimate, and when does it lack sufficient basis to apply?
+7. Why not multiply individual span durations by `1/p`?
+8. Which factors must be held equivalent in a before-and-after test?
 
-Bài làm đạt yêu cầu khi xác định đúng điểm tạo số liệu, đơn vị quan sát cùng tập được chọn, thay vì dùng cùng một lời giải “sampling không ảnh hưởng metrics” cho mọi đường.
+A satisfactory response accurately identifies metric generation points, observation units, and selected sets, rather than applying one blanket explanation "sampling does not affect metrics" to every pipeline.
 
-## 23. Tự kiểm tra
+## 23. Self-check
 
-1. Trace metrics chuẩn khác span-based metrics ở tập đầu vào và cơ chế thống kê nào?
-2. Vì sao “toàn bộ lưu lượng” phải gắn với phạm vi instrumentation cùng operation?
-3. Sampling xảy ra trước điểm tạo metric có thể làm gì mà retention sau đó không làm?
-4. Những điều kiện nào có thể khiến SDK hoặc collector không còn giả định thống kê đầy đủ?
-5. Vì sao trace search và service metrics không nhất thiết có cùng số lượng?
-6. Một tỷ lệ lấy mẫu đồng đều còn có bất định gì với lỗi hiếm?
-7. Single-span sampling cùng rate limit có thể làm một hệ số hiệu chỉnh chung sai ra sao?
-8. Metric đã tạo có thể còn trong khi span gốc không còn tìm được như thế nào?
-9. Những bằng chứng nào xác nhận vừa kiểm soát ingestion vừa giữ số liệu vận hành có ý nghĩa?
+1. How do standard trace metrics differ from span-based metrics in input set and stats mechanics?
+2. Why must "all traffic" be tied to instrumentation scope and operations?
+3. What can sampling occurring before the metric generation point do that downstream retention cannot?
+4. Which conditions can invalidate the full-stats assumption for an SDK or collector?
+5. Why do trace search and service metrics not necessarily have the same counts?
+6. What uncertainty does a uniform sampling rate still carry for rare errors?
+7. How can single-span sampling and rate limits break a single global correction factor?
+8. How can generated metrics remain while original spans are no longer searchable?
+9. What evidence confirms both controlled ingestion and meaningful operational metrics?
 
-Hãy trả lời bằng đường dữ liệu, thời điểm tạo metrics và đơn vị công việc. Khi ba phần đó rõ, bạn có thể dùng trace metrics để định lượng, span-based metrics để trả lời câu hỏi tùy chỉnh và traces để điều tra mà không trộn những tập dữ liệu khác nhau.
+Answer using data paths, metric generation timing, and work units. When those three parts are clear, you can use trace metrics to quantify, span-based metrics to answer custom questions, and traces to investigate without mixing different datasets.

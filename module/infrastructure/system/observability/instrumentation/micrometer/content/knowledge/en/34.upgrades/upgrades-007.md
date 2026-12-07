@@ -1,51 +1,51 @@
-# Triển khai từng phần với dữ liệu đối chứng và phương án quay lui
+# Partial Rollouts with Ground-Truth Comparison and Rollback Plans
 
-## Vì sao cần nâng cấp theo từng giai đoạn?
+## Why Upgrade in Stages?
 
-Nâng cấp Micrometer, Spring Boot, registry hoặc exporter có thể thay đổi cách ứng dụng tạo meter, chuẩn hóa tên, gắn tag, ghi histogram và gửi dữ liệu. Một thay đổi compile thành công vẫn có thể làm dashboard mất series, alert đổi ngưỡng, Collector từ chối payload hoặc số liệu trước và sau nâng cấp không còn cùng semantics.
+Upgrading Micrometer, Spring Boot, a registry, or an exporter can change how an application creates meters, normalizes names, attaches tags, records histograms, and sends data. A change that compiles cleanly can still cause dashboards to lose series, alerts to shift thresholds, the Collector to reject payloads, or pre- and post-upgrade metrics to diverge semantically.
 
-Triển khai từng phần giúp phát hiện khác biệt ở phạm vi nhỏ trước khi ảnh hưởng toàn bộ service. Mỗi giai đoạn cần có dữ liệu đối chứng, tiêu chí tiếp tục và điều kiện quay lui. Dữ liệu đối chứng có thể là workload kiểm thử đã biết kết quả, event ledger/database, traffic của phiên bản đang chạy hoặc một nhóm instance ổn định làm control.
+Staged rollouts surface discrepancies on a small blast radius before impacting the entire service. Every stage requires ground-truth comparison data, promotion criteria, and rollback triggers. Control/ground-truth data can be a test workload with known outcomes, an event ledger/database, traffic from the currently running version, or a stable group of control instances.
 
-Trong module OBSERVABILITY_INSTRUMENTATION_MICROMETER, ứng dụng Java dùng Counter, Gauge, Timer, DistributionSummary và tag có kiểm soát; tích hợp Spring Boot và xuất metrics đến hệ giám sát. Vì vậy, nâng cấp cần kiểm tra cả instrumentation trong tiến trình lẫn pipeline export, đồng thời bảo toàn khả năng diễn giải dữ liệu trong dashboard và SLO.
+In the `OBSERVABILITY_INSTRUMENTATION_MICROMETER` module, Java applications use `Counter`, `Gauge`, `Timer`, `DistributionSummary`, and controlled tags, integrate with Spring Boot, and export metrics to monitoring systems. Therefore, upgrades must verify both in-process instrumentation and the export pipeline while preserving interpretability in dashboards and SLOs.
 
-Một quy trình an toàn thường gồm:
+A safe workflow typically consists of:
 
-1. Kiểm kê phiên bản, meter contract và consumer.
-2. Ghi baseline cùng dữ liệu đối chứng.
-3. Kiểm tra tương thích và chạy test trong môi trường staging.
-4. Phát hành canary với một phần nhỏ traffic.
-5. So sánh phiên bản mới với control và ground truth.
-6. Tăng dần tỷ lệ triển khai qua các cổng kiểm soát.
-7. Chuyển dashboard, alert và consumer nếu schema thay đổi.
-8. Giữ sẵn artifact/cấu hình cũ và thực hiện rollback khi vượt ngưỡng.
+1. Inventory versions, meter contracts, and consumers.
+2. Capture a baseline together with ground-truth data.
+3. Verify compatibility and run tests in staging.
+4. Release a canary to a small fraction of traffic.
+5. Compare the new version against the control group and ground truth.
+6. Gradually increase rollout percentage through verification gates.
+7. Migrate dashboards, alerts, and consumers if the schema changed.
+8. Keep prior artifacts/configs ready and roll back if thresholds are breached.
 
-Không xem việc ứng dụng khởi động thành công là bằng chứng đủ để nâng cấp hoàn tất. Cần chứng minh số liệu vẫn đúng và người vận hành vẫn đọc được chúng.
+Never treat successful application startup as sufficient proof that an upgrade succeeded. You must prove the metrics remain accurate and operators can still read them.
 
-## Phạm vi nâng cấp và các thành phần phụ thuộc
+## Upgrade Scope and Dependent Components
 
-### Kiểm kê toàn bộ chuỗi telemetry
+### Inventory the Entire Telemetry Chain
 
-Trước khi sửa dependency, ghi lại những thành phần đang tham gia:
+Before modifying dependencies, document every participating component:
 
-| Thành phần | Thông tin cần kiểm kê | Rủi ro khi nâng cấp |
+| Component | Information to inventory | Upgrade risk |
 |---|---|---|
-| Java runtime | Phiên bản JDK, vendor, JVM flags | API/runtime không tương thích |
-| Spring Boot | Phiên bản, dependency management | Thay đổi auto-configuration và property |
-| Micrometer core | Phiên bản được resolve thực tế | API, meter behavior, Observation |
-| Registry | Prometheus, OTLP hoặc registry khác | Naming, temporality, histogram, export |
-| Instrumentation | HTTP, JDBC, cache, executor, custom binder | Meter bị đổi tên hoặc điều kiện bind |
-| AOP/Observation | TimedAspect, CountedAspect, handlers, conventions | Annotation hoặc context không còn được xử lý như trước |
-| OpenTelemetry Collector | Receiver, processor, exporter, pipeline | Payload hoặc cấu hình không tương thích |
-| Backend | Prometheus, metrics backend, retention | Query, aggregation và ingestion thay đổi |
-| Consumers | Dashboard, alert, SLO, recording rule, script | Mất series hoặc đổi semantics |
+| Java runtime | JDK version, vendor, JVM flags | API/runtime incompatibility |
+| Spring Boot | Version, dependency management | Changes to auto-configuration and properties |
+| Micrometer core | Actually resolved version | APIs, meter behavior, Observation |
+| Registry | Prometheus, OTLP, or other registry | Naming, temporality, histograms, export |
+| Instrumentation | HTTP, JDBC, cache, executor, custom binders | Renamed meters or changed binding conditions |
+| AOP/Observation | `TimedAspect`, `CountedAspect`, handlers, conventions | Annotations or contexts no longer processed as before |
+| OpenTelemetry Collector | Receivers, processors, exporters, pipelines | Incompatible payloads or configurations |
+| Backend | Prometheus, metrics backend, retention | Changes in queries, aggregation, and ingestion |
+| Consumers | Dashboards, alerts, SLOs, recording rules, scripts | Lost series or shifted semantics |
 
-Đừng chỉ xem phiên bản khai báo trong build file. Kiểm tra dependency thực tế sau khi resolve để phát hiện phiên bản Micrometer bị override hoặc kéo vào từ thư viện khác.
+Do not inspect only the versions declared in the build file. Inspect the resolved dependencies to detect Micrometer versions overridden or pulled in by other libraries.
 
-### Để Spring Boot quản lý phiên bản tương thích
+### Let Spring Boot Manage Compatible Versions
 
-Khi dùng Spring Boot dependency management, nên để BOM của Boot quản lý phiên bản Micrometer đã được kiểm thử cùng nền tảng đó. Không nâng Micrometer core hoặc registry lên phiên bản riêng một cách tùy tiện trong khi vẫn giữ Boot cũ.
+When using Spring Boot dependency management, let Boot's BOM manage the Micrometer versions tested alongside that platform. Do not arbitrarily bump Micrometer core or registries to a different version while staying on an older Boot release.
 
-Ví dụ Gradle dùng Spring Boot plugin và dependency management:
+Example Gradle setup using the Spring Boot plugin and dependency management:
 
 ~~~kotlin
 plugins {
@@ -60,187 +60,187 @@ dependencies {
 }
 ~~~
 
-Các placeholder phải được thay bằng phiên bản đã chọn trong kế hoạch nâng cấp. Với Maven, dùng Spring Boot parent hoặc BOM tương ứng. Nếu cần override Micrometer độc lập, ghi rõ lý do, dependency compatibility matrix và bằng chứng test; không để override ngẫu nhiên qua transitive dependency.
+Placeholders must be replaced with the versions chosen in the upgrade plan. With Maven, use the corresponding Spring Boot parent or BOM. If an independent Micrometer override is necessary, document the reason, dependency compatibility matrix, and test evidence; never allow accidental overrides via transitive dependencies.
 
-Có thể dùng dependency insight/tree để xác minh phiên bản đã resolve. Ví dụ Gradle:
+Use dependency insight/tree to verify resolved versions. Gradle example:
 
 ~~~powershell
 .\gradlew dependencyInsight --dependency micrometer-core --configuration runtimeClasspath
 .\gradlew dependencyInsight --dependency micrometer-registry-prometheus --configuration runtimeClasspath
 ~~~
 
-Lưu output vào hồ sơ nâng cấp để so với bản trước. Không dựa vào phiên bản trong một file build nếu dependency resolution thực tế khác.
+Save the output in the upgrade record to compare against the previous baseline. Do not rely on a version listed in a build file if actual dependency resolution differs.
 
-### Lập compatibility matrix
+### Build a Compatibility Matrix
 
-Ghi rõ tổ hợp đã kiểm tra trước khi rollout:
+Document the verified combination before rollout:
 
-| Thành phần | Bản đang chạy | Bản đích | Kiểm tra bắt buộc |
+| Component | Currently running | Target version | Mandatory checks |
 |---|---|---|---|
-| JDK | Phiên bản hiện tại | Phiên bản mục tiêu | Startup, GC, runtime compatibility |
-| Spring Boot | Bản hiện tại | Bản đích | Auto-configuration, property, Actuator |
-| Micrometer core | Bản resolve hiện tại | Bản do Boot quản lý hoặc override đã kiểm thử | API, meter semantics, Observation |
-| Registry | Bản hiện tại | Bản tương thích | Naming, histogram, temporality, scrape/export |
-| Collector | Cấu hình hiện tại | Cấu hình/bản đích | Receiver, processor, exporter |
-| Backend | Hiện trạng | Hiện trạng hoặc bản nâng cấp | Ingestion và query |
-| Dashboard/alert | Query hiện tại | Query tương thích | Kết quả trước/sau |
+| JDK | Current version | Target version | Startup, GC, runtime compatibility |
+| Spring Boot | Current version | Target version | Auto-configuration, properties, Actuator |
+| Micrometer core | Currently resolved version | Boot-managed or tested override | APIs, meter semantics, Observation |
+| Registry | Current version | Compatible version | Naming, histograms, temporality, scrape/export |
+| Collector | Current config | Target config/version | Receivers, processors, exporters |
+| Backend | Current state | Current state or upgraded version | Ingestion and queries |
+| Dashboard/alert | Current queries | Compatible queries | Before/after results |
 
-Không nhất thiết phải nâng tất cả thành phần cùng lúc. Nếu nâng cả Boot, Micrometer, Collector và backend trong một lần, khi có sai lệch sẽ khó xác định nguyên nhân. Tách thay đổi theo khả năng tương thích và khả năng rollback của từng lớp.
+You do not have to upgrade every component simultaneously. Upgrading Boot, Micrometer, Collector, and backend in one step makes diagnosing discrepancies difficult. Separate changes according to compatibility and per-layer rollback capability.
 
-## Đóng băng metric contract trước khi nâng cấp
+## Freeze the Metric Contract Before Upgrading
 
-### Ghi lại danh mục meter quan trọng
+### Record the Catalog of Critical Meters
 
-Chọn các meter có ảnh hưởng vận hành hoặc nghiệp vụ và ghi lại:
+Select operationally or business-critical meters and document:
 
-- Micrometer name và tên xuất ở backend.
-- Loại meter: Counter, Gauge, Timer, DistributionSummary hoặc Function meter.
-- Unit và quy tắc chuyển đổi.
-- Sự kiện làm meter tăng hoặc ranh giới bắt đầu/kết thúc Timer.
-- Tag keys, allow-list và cardinality dự kiến.
-- Histogram buckets, SLO boundaries, percentile và expiry nếu có.
-- Resource attributes như service.name, service.version, environment.
-- Owner, dashboard, alert, SLO và query đang sử dụng.
-- Nguồn tạo meter: auto-configuration, MeterBinder, Observation, AOP hay code trực tiếp.
+- Micrometer name and exported backend name.
+- Meter type: Counter, Gauge, Timer, DistributionSummary, or Function meter.
+- Unit and conversion rules.
+- Event that increments the meter or start/stop boundaries of the Timer.
+- Tag keys, allow-lists, and expected cardinality.
+- Histogram buckets, SLO boundaries, percentiles, and expiry if any.
+- Resource attributes such as `service.name`, `service.version`, `environment`.
+- Owner, dashboards, alerts, SLOs, and active queries.
+- Meter origin: auto-configuration, `MeterBinder`, `Observation`, AOP, or direct code.
 
-Đây là contract dùng để đối chiếu. Một meter tên orders.completed phải tiếp tục đếm cùng loại sự kiện sau nâng cấp. Nếu bản mới thay đổi điểm ghi từ “request được nhận” sang “transaction đã commit”, đó là thay đổi semantics dù tên meter không đổi.
+This serves as the contract for verification. A meter named `orders.completed` must continue counting the same event type after upgrading. If the new version shifts recording from "request received" to "transaction committed," that is a semantic change even though the meter name stayed identical.
 
-### Phân loại thay đổi
+### Classify Changes
 
-| Loại thay đổi | Ví dụ | Mức độ tương thích |
+| Change type | Example | Compatibility level |
 |---|---|---|
-| Không đổi contract | Nâng patch dependency nhưng giữ tên, tag, unit, semantics | Thường dễ so sánh; vẫn cần xác minh |
-| Thay đổi cách xuất | Naming convention hoặc định dạng exposition khác | Consumer có thể cần cập nhật |
-| Thêm dimension hữu hạn | Thêm tag outcome với allow-list nhỏ | Tăng cardinality; query có thể cần điều chỉnh |
-| Đổi histogram | Thêm/bỏ bucket hoặc đổi SLO boundary | Phân phối trước/sau khó so trực tiếp |
-| Đổi semantics | Đếm completion thay vì attempt | Breaking change |
-| Đổi tên hoặc unit | Đổi orders.processing thành orders.processing.duration | Consumer cần migration |
-| Đổi temporality | Cumulative sang delta hoặc ngược lại | Query/aggregation phải phù hợp |
+| Contract unchanged | Patch dependency bump keeping name, tags, unit, semantics | Usually easy to compare; still requires verification |
+| Export format change | Different naming convention or exposition format | Consumers may need updates |
+| Finite dimension added | Adding `outcome` tag with a small allow-list | Raises cardinality; queries may need adjustment |
+| Histogram changed | Adding/removing buckets or changing SLO boundaries | Pre/post distributions hard to compare directly |
+| Semantics changed | Counting completions instead of attempts | Breaking change |
+| Name or unit changed | Renaming `orders.processing` to `orders.processing.duration` | Consumers require migration |
+| Temporality changed | Cumulative to delta or vice versa | Queries/aggregations must match |
 
-Không gom tất cả vào một thay đổi “nâng version”. Tách dependency upgrade, instrumentation refactor và metric schema migration thành các thay đổi có thể review riêng nếu kế hoạch cho phép.
+Do not bundle everything into a single "version upgrade" change. Separate dependency upgrades, instrumentation refactors, and metric schema migrations into independently reviewable changes whenever the plan allows.
 
-## Xây dựng baseline và dữ liệu đối chứng
+## Establish a Baseline and Ground-Truth Data
 
-### Baseline production
+### Production Baseline
 
-Trước khi triển khai, thu thập baseline từ phiên bản đang chạy trong một khoảng đại diện. Bao gồm cả giờ cao điểm và thời gian ít tải nếu hai giai đoạn có hành vi khác nhau.
+Before deploying, capture a baseline from the running version over a representative period. Include both peak hours and low-traffic intervals if behavior differs between them.
 
-Các nhóm cần ghi:
+Groups to record:
 
-- Request rate và throughput nghiệp vụ.
-- Error rate theo outcome/status.
-- p50, p95, p99 latency của các operation quan trọng.
-- Queue depth, worker active, connection pool active/pending.
-- JVM memory, GC pause, CPU và thread count.
-- Số meter, số series và cardinality theo service.
-- Thời gian scrape/export, kích thước payload và lỗi exporter.
-- Tình trạng target/Collector/backend và độ trễ dữ liệu.
+- Request rate and business throughput.
+- Error rate by outcome/status.
+- p50, p95, p99 latencies of key operations.
+- Queue depth, active workers, active/pending connection pools.
+- JVM memory, GC pauses, CPU, and thread counts.
+- Meter counts, series counts, and cardinality per service.
+- Scrape/export duration, payload size, and exporter errors.
+- Target/Collector/backend health and data latency.
 
-Lưu lại cửa sổ thời gian, số instance, traffic volume, phiên bản ứng dụng, cấu hình registry và dashboard query. Nếu không có ngữ cảnh này, con số baseline không thể so sánh công bằng với canary.
+Save the time window, instance count, traffic volume, application version, registry configuration, and dashboard queries. Without this context, baseline numbers cannot be fairly compared with the canary.
 
-### Dữ liệu đối chứng độc lập
+### Independent Ground-Truth Data
 
-Không chỉ so metric của bản mới với metric của bản cũ. Cả hai có thể cùng sai do bug nghiệp vụ hoặc cùng dùng một định nghĩa sai.
+Do not compare the new version's metrics only against the old version's metrics. Both could suffer from the same business bug or use the same flawed definition.
 
-Chọn một nguồn độc lập phù hợp với meter:
+Choose an independent source suited to each meter:
 
-| Meter | Dữ liệu đối chứng |
+| Meter | Ground-truth source |
 |---|---|
-| orders.completed | Số order duy nhất đã commit trong database/event ledger |
-| payments.failed | Ledger attempt hoặc event thất bại theo đúng semantics |
-| http.server.requests | Access log/load generator và số request server thực nhận |
-| orders.processing Timer | Trace/test harness đo cùng ranh giới operation |
-| jobs.queue.depth Gauge | Snapshot từ queue thực tế tại thời điểm gần scrape |
-| payload DistributionSummary | Dataset payload có kích thước đã biết |
-| executor.active | Trạng thái worker/executor tại cùng thời điểm |
+| `orders.completed` | Count of unique committed orders in the database/event ledger |
+| `payments.failed` | Attempt ledger or failed events matching exact semantics |
+| `http.server.requests` | Access logs/load generator and actual requests received by the server |
+| `orders.processing` Timer | Traces/test harness measuring the exact same operation boundary |
+| `jobs.queue.depth` Gauge | Snapshot from the actual queue taken close to scrape time |
+| `payload` DistributionSummary | Payload dataset with known sizes |
+| `executor.active` | Worker/executor state at the same point in time |
 
-Nếu metric đếm attempt thì nguồn đối chứng cũng phải đếm attempt; nếu metric đếm business completion thì nguồn đối chứng phải đếm kết quả nghiệp vụ duy nhất. Không ép hai đại lượng khác semantics phải bằng nhau.
+If the metric counts attempts, the ground-truth source must also count attempts; if the metric counts business completions, the ground-truth source must count unique business outcomes. Never force two semantically different quantities to match.
 
-### Workload xác định trong staging
+### Deterministic Staging Workload
 
-Chuẩn bị workload có số lượng và outcome đã biết, ví dụ:
+Prepare a workload with known counts and outcomes, for example:
 
-| Kịch bản | Input | Kết quả dự kiến |
+| Scenario | Input | Expected outcome |
 |---|---:|---:|
-| Order hợp lệ | 700 | 700 order commit |
-| Validation rejected | 150 | 150 rejected, không commit |
-| Dependency failure | 100 | 100 attempt thất bại |
-| Client timeout | 50 | Xác minh riêng server có tiếp tục xử lý hay không |
-| Tổng | 1.000 | 1.000 request được phát |
+| Valid orders | 700 | 700 orders committed |
+| Validation rejected | 150 | 150 rejected, not committed |
+| Dependency failure | 100 | 100 failed attempts |
+| Client timeout | 50 | Verify separately whether the server continued processing |
+| Total | 1,000 | 1,000 requests sent |
 
-Gắn run ID vào dataset, log hoặc test report để truy vấn kết quả. Không đưa run ID duy nhất vào metric tag production chỉ để đối chiếu. Cô lập registry hoặc environment test nếu cần tách các lượt chạy.
+Attach a run ID to the dataset, logs, or test report for querying results. Do not insert a unique run ID into production metric tags solely for comparison. Isolate registries or test environments if separate runs must be kept distinct.
 
-Chia thử nghiệm thành baseline, warm-up, load, drain và snapshot. Chờ transaction, queue, registry step, exporter và scrape hoàn tất trước khi chốt số liệu. Client timeout không chứng minh server đã hủy xử lý; cần kiểm tra ground truth phía server.
+Split the test into baseline, warm-up, load, drain, and snapshot phases. Wait for transactions, queues, registry steps, exporters, and scrapes to complete before finalizing numbers. A client timeout does not prove the server aborted processing; check server-side ground truth.
 
-## Kiểm thử trước khi triển khai
+## Pre-Deployment Testing
 
-### Unit test instrumentation
+### Instrumentation Unit Tests
 
-Dùng SimpleMeterRegistry để kiểm tra logic ghi nhận:
+Use `SimpleMeterRegistry` to test recording logic:
 
-- Counter tăng đúng số lần.
-- Timer count và total time theo duration xác định.
-- Gauge đọc đúng trạng thái nguồn và giữ strong reference.
-- DistributionSummary ghi đúng count/total amount.
-- Tag và MeterFilter tuân thủ allow-list.
-- Meter count không tăng theo request ID hoặc dữ liệu động.
+- Counters increment the exact number of times.
+- Timer counts and total times match deterministic durations.
+- Gauges read the right source state and retain strong references.
+- DistributionSummaries record exact counts/total amounts.
+- Tags and `MeterFilter` adhere to allow-lists.
+- Meter counts do not grow with request IDs or dynamic data.
 
-Tạo registry riêng cho mỗi test để tránh count bị nhiễm từ test khác. Những test này xác nhận instrumentation trong tiến trình, không chứng minh exporter hoạt động.
+Create an isolated registry per test so counts do not leak between tests. These tests verify in-process instrumentation, not exporter functionality.
 
-### Spring Boot integration test
+### Spring Boot Integration Tests
 
-Khởi tạo ApplicationContext thật để xác minh:
+Boot a real `ApplicationContext` to verify:
 
-- Dependency và auto-configuration.
-- JVM, HTTP, DataSource, cache hoặc executor binder cần thiết.
-- management.metrics.enable và MeterFilter.
-- ObservationRegistry, ObservationHandler, convention.
-- TimedAspect/CountedAspect và proxy nếu dùng annotation.
-- Actuator metrics hoặc Prometheus endpoint được expose đúng.
-- Registry được inject là registry mà exporter sử dụng.
+- Dependencies and auto-configuration.
+- Required JVM, HTTP, DataSource, cache, or executor binders.
+- `management.metrics.enable` and `MeterFilter`.
+- `ObservationRegistry`, `ObservationHandler`, and conventions.
+- `TimedAspect`/`CountedAspect` and proxies when annotations are used.
+- Actuator metrics or Prometheus endpoint exposed properly.
+- The injected registry is the same registry used by the exporter.
 
-Với AOP, gọi bean qua Spring context; không dùng new nếu mục tiêu là kiểm tra proxy. Với Observation, xác minh handler metrics đã đăng ký; tạo Observation trên registry rỗng không tự tạo Timer.
+With AOP, invoke beans through the Spring context; do not instantiate with `new` when testing proxying. With Observation, verify the metrics handler is registered; creating an Observation against an empty registry will not automatically create a Timer.
 
-### Exporter và backend integration test
+### Exporter and Backend Integration Tests
 
-Kiểm tra exposition hoặc payload theo backend:
+Verify exposition or payloads against the backend:
 
-- PrometheusMeterRegistry.scrape() tạo sample và label đúng.
-- /actuator/prometheus trả exposition đúng.
-- Prometheus server scrape target và truy vấn được series.
-- OTLP exporter gửi đúng protocol, endpoint, resource attributes và metric data.
-- Collector nhận metrics và chuyển qua pipeline.
-- Backend query được name, unit, tags, histogram và temporality.
+- `PrometheusMeterRegistry.scrape()` emits expected samples and labels.
+- `/actuator/prometheus` returns expected exposition.
+- Prometheus server scrapes the target and series are queryable.
+- OTLP exporter sends the right protocol, endpoint, resource attributes, and metric data.
+- Collector receives metrics and passes them through its pipeline.
+- Backend queries return names, units, tags, histograms, and temporality properly.
 
-scrape() chỉ kiểm tra exposition trong ứng dụng; nó không chứng minh Prometheus server đã scrape và lưu dữ liệu. Mock receiver xác nhận exporter gửi request; end-to-end test mới chứng minh receiver/backend chấp nhận và có thể truy vấn dữ liệu.
+`scrape()` only checks in-application exposition; it does not prove Prometheus server scraped and stored the data. Mock receivers confirm the exporter sends requests; end-to-end tests prove the receiver/backend accepts and queries the data.
 
-## Staging: chạy song song và so sánh
+## Staging: Parallel Runs and Comparison
 
-### Giữ điều kiện so sánh tương đương
+### Keep Comparison Conditions Equivalent
 
-Triển khai phiên bản mới vào staging với cấu hình gần production. Giữ cùng workload, dataset, số instance, scrape/export interval và backend hoặc receiver tương đương.
+Deploy the new version to staging with production-like configuration. Keep workload, dataset, instance count, scrape/export intervals, and backend or receiver equivalent.
 
-Nếu có thể, phát cùng một workload xác định đến hai phiên bản trong môi trường cô lập. Với traffic production, có thể dùng một nhóm instance cũ làm control và một nhóm mới làm canary. Tránh gửi cùng một giao dịch thật vào hai phiên bản nếu có thể gây side effect; dùng replay an toàn, shadow traffic chỉ đọc hoặc dữ liệu test đã cô lập.
+Where feasible, send the same deterministic workload to both versions in isolated environments. With production traffic, use an existing instance group as control and a new group as canary. Avoid sending the same live transaction to both versions if side effects occur; use safe replay, read-only shadow traffic, or isolated test data.
 
-### Phân vùng dữ liệu theo phiên bản
+### Partition Data by Version
 
-Khi so sánh canary, cần biết series nào đến từ phiên bản nào. Ưu tiên dùng resource attribute service.version trong OTLP hoặc target/deployment label có cardinality giới hạn trong Prometheus.
+When comparing a canary, you must distinguish which series come from which version. Prefer the `service.version` resource attribute in OTLP or a bounded-cardinality target/deployment label in Prometheus.
 
-Không thêm build hash, request ID hoặc release ID có giá trị không giới hạn vào meter tag. Một label phiên bản release có thể hữu ích trong thời gian chuyển đổi, nhưng cần quy định retention và loại bỏ dimension không còn cần thiết sau khi rollout hoàn tất.
+Do not add build hashes, request IDs, or unbounded release IDs to meter tags. A release version label can help during transitions, but define retention and drop unnecessary dimensions once rollout completes.
 
-Nếu bản cũ và mới cùng phát metric có cùng tên và tag nhưng semantics khác nhau, backend có thể gộp chúng vào cùng series. Khi semantics thay đổi, phải dùng metric name mới hoặc một dimension schema được thiết kế rõ ràng để tách dữ liệu trong giai đoạn migration.
+If old and new versions emit metrics with the same name and tags but different semantics, the backend may merge them into a single series. When semantics change, use a new metric name or a clearly designed schema dimension to separate data during migration.
 
-### So sánh theo semantics, không chỉ so raw value
+### Compare by Semantics, Not Raw Values Alone
 
-Đối với Counter cumulative, tính rate/increase theo từng instance trước rồi mới tổng hợp để xử lý reset. Không so raw counter của hai process có thời điểm khởi động khác nhau.
+For cumulative Counters, compute `rate`/`increase` per instance first before aggregating to handle resets properly. Do not compare raw counters from two processes with different start times.
 
-Đối với Timer, so count, total time và histogram trên cùng tập operation và cùng đơn vị. Không lấy trung bình p95 của từng instance để đại diện p95 toàn service; tổng hợp bucket đúng cách rồi mới tính quantile.
+For Timers, compare count, total time, and histograms over the same set of operations and units. Never average per-instance p95 values to represent service-wide p95; aggregate buckets properly before computing quantiles.
 
-Đối với Gauge, so snapshot tại thời điểm gần nhau. Đối với DistributionSummary, so cùng dataset và unit. Với OTLP, xác minh cumulative/delta temporality trước khi dùng cùng query hoặc công thức.
+For Gauges, compare snapshots taken close in time. For DistributionSummaries, compare across the same dataset and unit. For OTLP, verify cumulative/delta temporality before applying the same query or formula.
 
-### Ví dụ query so sánh theo version
+### Example Version-Split Comparison Queries
 
-Nếu Prometheus có target label version, có thể tính throughput theo từng phiên bản:
+If Prometheus has a `version` target label, compute throughput per version:
 
 ~~~promql
 sum by (version) (
@@ -248,7 +248,7 @@ sum by (version) (
 )
 ~~~
 
-Với histogram latency:
+For histogram latency:
 
 ~~~promql
 histogram_quantile(
@@ -259,221 +259,221 @@ histogram_quantile(
 )
 ~~~
 
-Các tên metric và label trong ví dụ phải được thay bằng exposition thực tế. Nếu version là resource attribute được chuyển đổi theo quy tắc khác, query phải theo label tương ứng của backend. Không giả định mọi exporter giữ nguyên tên hoặc thuộc tính.
+Replace the metric and label names in these examples with actual exposition names. If `version` comes from a resource attribute transformed by different rules, query using the backend's actual label name. Never assume every exporter preserves names or attributes verbatim.
 
-## Canary và progressive rollout
+## Canary and Progressive Rollout
 
-### Tăng traffic theo từng cổng
+### Increase Traffic Through Gated Steps
 
-Một rollout có thể dùng các mức như 1%, 5%, 10%, 25%, 50% và 100%. Đây là ví dụ về các bước; tỷ lệ và thời gian giữ phải phù hợp với khả năng chịu lỗi, traffic và thời gian quan sát của service.
+A rollout can step through stages such as 1%, 5%, 10%, 25%, 50%, and 100%. These percentages are examples; step sizes and soak durations must match the service's fault tolerance, traffic rate, and observation latency.
 
-Tại mỗi bước:
+At each step:
 
-1. Chuyển một phần traffic sang phiên bản mới.
-2. Chờ đủ request và ít nhất các chu kỳ scrape/export cần thiết.
-3. Kiểm tra health, error rate, latency, throughput và saturation.
-4. So sánh meter mới với control và ground truth.
-5. Kiểm tra exporter, Collector, backend và cardinality.
-6. Chỉ tăng tỷ lệ khi tất cả cổng kiểm soát đạt.
+1. Shift a fraction of traffic to the new version.
+2. Wait for sufficient requests and at least the required number of scrape/export cycles.
+3. Check health, error rate, latency, throughput, and saturation.
+4. Compare new meters against the control group and ground truth.
+5. Inspect the exporter, Collector, backend, and cardinality.
+6. Advance the percentage only when all gates pass.
 
-Không chuyển từ 1% lên 100% chỉ vì readiness probe xanh. Readiness chứng minh ứng dụng có thể nhận traffic, không chứng minh metrics đúng.
+Never jump from 1% to 100% solely because the readiness probe is green. Readiness proves the app can serve traffic; it does not prove metrics are accurate.
 
-### Các tín hiệu cần theo dõi
+### Signals to Monitor
 
-| Nhóm | Tín hiệu | Điều cần phát hiện |
+| Group | Signal | What to detect |
 |---|---|---|
-| Availability | HTTP 5xx, failed operation, health | Lỗi tăng sau rollout |
-| Latency | p95/p99 theo operation | Tail latency tăng |
-| Throughput | Request và business completion rate | Mất hoặc nhân đôi sự kiện |
-| Saturation | CPU, memory, GC, queue, pool | Overhead hoặc nghẽn |
-| Metrics quality | Meter count, series count, missing series | Cardinality tăng hoặc meter biến mất |
-| Export pipeline | Scrape failure, export error, Collector queue | Dữ liệu không đến backend |
-| Semantics | So sánh với ledger/test workload | Count, unit hoặc outcome sai |
-| Cost | Payload size, ingest rate, storage | Histogram/tag làm chi phí tăng |
+| Availability | HTTP 5xx, failed operations, health | Error spikes after rollout |
+| Latency | p95/p99 per operation | Tail latency increases |
+| Throughput | Requests and business completion rate | Dropped or double-counted events |
+| Saturation | CPU, memory, GC, queues, pools | Overhead or bottlenecks |
+| Metrics quality | Meter count, series count, missing series | Cardinality growth or vanished meters |
+| Export pipeline | Scrape failures, export errors, Collector queues | Data failing to reach backend |
+| Semantics | Comparison with ledger/test workload | Wrong counts, units, or outcomes |
+| Cost | Payload size, ingest rate, storage | Histograms/tags inflating cost |
 
-Đặt ngưỡng dừng trước rollout. Ví dụ: error rate vượt SLO hoặc tăng đáng kể so với control; p95/p99 vượt ngưỡng; business count lệch ground truth; scrape/export failure tăng; cardinality vượt ngân sách. Ngưỡng cụ thể phải dựa trên baseline và SLO của service, không lấy một con số chung cho mọi hệ thống.
+Define stop thresholds before rollout—for example: error rate breaching SLO or rising sharply over control; p95/p99 exceeding threshold; business counts diverging from ground truth; rising scrape/export failures; cardinality exceeding budget. Specific thresholds must derive from your service's baseline and SLOs rather than generic numbers.
 
-### Cổng quyết định tại mỗi giai đoạn
+### Decision Gates at Each Stage
 
-| Cổng | Điều kiện tiếp tục | Hành động nếu không đạt |
+| Gate | Promotion criteria | Action on failure |
 |---|---|---|
-| Build/compatibility | Dependency tree và compile/test đạt | Dừng trước deploy |
-| Staging | Meter contract, endpoint và exporter đúng | Sửa hoặc quay về dependency cũ |
-| Canary nhỏ | Không có regression và dữ liệu đối chứng khớp | Dừng tăng traffic, rollback canary |
-| 25–50% | Chất lượng telemetry và nghiệp vụ ổn định | Chuyển traffic về bản cũ |
-| 100% | Dashboard, alert, SLO và backend ổn định | Giữ giám sát tăng cường, rollback nếu cần |
-| Sau rollout | Không có lỗi trễ, consumer đã chuyển | Tiếp tục duy trì đường quay lui |
+| Build/compatibility | Dependency tree and compile/tests pass | Stop before deployment |
+| Staging | Meter contract, endpoint, and exporter valid | Fix or revert dependencies |
+| Small canary | No regressions and ground truth matches | Halt traffic increase, roll back canary |
+| 25–50% | Telemetry quality and business behavior stable | Shift traffic back to old version |
+| 100% | Dashboards, alerts, SLOs, and backend stable | Keep heightened monitoring, roll back if needed |
+| Post-rollout | No delayed failures, consumers migrated | Retain rollback path |
 
-Giữ mỗi giai đoạn đủ lâu để quan sát peak load, chu kỳ batch, scrape/export và độ trễ backend. Với workload theo giờ hoặc theo ngày, một cửa sổ vài phút có thể không đủ.
+Hold each stage long enough to observe peak load, batch cycles, scrape/export intervals, and backend latency. For hourly or daily workloads, a window of a few minutes may be insufficient.
 
-## Chuyển đổi metric schema an toàn
+## Safe Metric Schema Transitions
 
-### Không đổi nghĩa dưới cùng một tên
+### Never Change Meaning Under the Same Name
 
-Nếu phiên bản mới thay đổi semantics, hãy tạo metric mới. Ví dụ, metric cũ đếm attempt còn metric mới đếm order commit duy nhất:
+If the new version changes semantics, create a new metric. For instance, if the old metric counted attempts while the new metric counts unique committed orders:
 
-- orders.processing.attempts
-- orders.completed
+- `orders.processing.attempts`
+- `orders.completed`
 
-Có thể ghi cả hai trong giai đoạn chuyển tiếp nếu chi phí và cardinality cho phép. Dashboard và alert cần được chuyển sang metric mới sau khi đã xác minh số liệu. Sau đó đánh dấu metric cũ deprecated và ngừng ghi theo lịch đã thông báo.
+Both can be recorded during a transition period if cost and cardinality permit. Migrate dashboards and alerts to the new metric after verifying values. Then deprecate the old metric and stop recording it on the announced schedule.
 
-Không dùng cùng tên và tag cho hai định nghĩa khác nhau. Dữ liệu lịch sử sẽ bị trộn, làm rate và trend mất ý nghĩa.
+Never reuse the same name and tags for two different definitions. Historical data will mix, rendering rates and trends meaningless.
 
-### Thay đổi tag hoặc histogram
+### Tag or Histogram Changes
 
-Thêm tag làm tăng cardinality và có thể khiến query cũ tạo nhiều nhóm hơn. Đổi tag key có thể làm dashboard/alert không còn tìm thấy series. Đổi histogram bucket khiến phân phối trước/sau khó so trực tiếp.
+Adding tags increases cardinality and can cause existing queries to emit more groups. Renaming tag keys can prevent dashboards/alerts from finding series. Changing histogram buckets makes pre/post distributions hard to compare directly.
 
-Với mỗi thay đổi, ghi rõ:
+For each change, document:
 
-- Tên metric cũ và mới.
-- Tag cũ/mới cùng allow-list.
-- Unit và semantics.
+- Old and new metric names.
+- Old/new tags and allow-lists.
+- Units and semantics.
 - Histogram/SLO boundaries.
-- Query và dashboard cần sửa.
-- Thời điểm bắt đầu dual publish và thời điểm ngừng metric cũ.
-- Owner phê duyệt và phương án quay lui.
+- Queries and dashboards requiring updates.
+- Dual-publish start date and old metric retirement date.
+- Approving owner and rollback plan.
 
-Nếu chỉ đổi cách hiển thị hoặc naming convention, xác minh exposition trước khi sửa consumer. Nếu đổi temporality cumulative/delta, kiểm tra pipeline và backend query vì cách tính rate/increase có thể khác.
+If only display formatting or naming conventions changed, verify exposition before modifying consumers. If cumulative/delta temporality changed, inspect the pipeline and backend queries because rate/increase formulas may differ.
 
-### Dual publish có giới hạn
+### Time-Bounded Dual Publishing
 
-Dual publish nghĩa là phiên bản mới tạm thời ghi cả metric cũ và metric mới để consumer chuyển đổi. Chỉ dùng khi có lý do tương thích rõ ràng. Nó làm tăng số meter và có thể tăng CPU, memory, series và ingest.
+Dual publishing means the new version temporarily records both old and new metrics while consumers migrate. Use it only when there is a clear compatibility need. It increases meter count and can raise CPU, memory, series count, and ingest load.
 
-Đặt thời hạn kết thúc dual publish, theo dõi cardinality và bảo đảm hai metric không bị cộng chung như hai nguồn độc lập trong dashboard. Không dual publish vô thời hạn.
+Set an end date for dual publishing, monitor cardinality, and ensure both metrics are never summed as two independent sources on dashboards. Never dual publish indefinitely.
 
-## Chuẩn bị phương án quay lui trước khi canary
+## Prepare a Rollback Plan Before Canary
 
-### Những thứ phải lưu trước rollout
+### Items to Save Before Rollout
 
-Trước khi triển khai, lưu lại:
+Before deploying, preserve:
 
-- Artifact/container image của phiên bản hiện tại.
-- Lockfile hoặc dependency tree đã resolve.
-- Cấu hình Spring Boot, registry, common tags và MeterFilter.
-- Cấu hình Prometheus scrape hoặc OTLP exporter.
-- Cấu hình Collector receiver/processor/exporter.
-- Dashboard, alert, recording rule và SLO query hiện tại.
-- Baseline, test report và metric catalog.
-- Tỷ lệ traffic, routing rule và feature flag trước rollout.
-- Quy trình deploy lại phiên bản trước và người có quyền thực hiện.
+- Artifact/container image of the current version.
+- Lockfile or resolved dependency tree.
+- Spring Boot, registry, common tags, and `MeterFilter` configurations.
+- Prometheus scrape or OTLP exporter configurations.
+- Collector receiver/processor/exporter configurations.
+- Current dashboards, alerts, recording rules, and SLO queries.
+- Baselines, test reports, and metric catalog.
+- Pre-rollout traffic weights, routing rules, and feature flags.
+- Redeployment procedure for the previous version and authorized operators.
 
-Không để rollback phụ thuộc vào việc phải build lại phiên bản cũ trong lúc đang có sự cố. Artifact và cấu hình cũ cần sẵn sàng, đã xác minh có thể triển khai.
+Never let rollback depend on rebuilding the old version during an incident. Prior artifacts and configurations must be ready and verified deployable.
 
-### Xác định trigger rollback
+### Define Rollback Triggers
 
-Trigger phải đo được và được thống nhất trước:
+Triggers must be measurable and agreed upon upfront:
 
-- Error rate hoặc failed business operation vượt ngưỡng.
-- p95/p99 latency tăng vượt ngưỡng so với control.
-- Throughput hoặc business completion lệch ground truth.
-- JVM CPU, allocation, GC hoặc memory tăng bất thường.
-- Số meter/time series vượt cardinality budget.
-- Prometheus scrape thất bại hoặc OTLP export/Collector queue lỗi.
-- Dashboard/alert trọng yếu không còn dữ liệu.
-- Backend từ chối payload hoặc không truy vấn được metric cần thiết.
+- Error rate or failed business operations exceed threshold.
+- p95/p99 latency rises beyond threshold relative to control.
+- Throughput or business completions diverge from ground truth.
+- Abnormal increases in JVM CPU, allocations, GC, or memory.
+- Meter/time series count exceeds cardinality budget.
+- Prometheus scrapes fail or OTLP export/Collector queues error.
+- Critical dashboards/alerts lose data.
+- Backend rejects payloads or required metrics cannot be queried.
 
-Không chờ đủ mọi chỉ số cùng xấu mới rollback. Một lỗi semantics làm mất khả năng giám sát SLO cũng có thể là lý do dừng rollout dù request vẫn thành công.
+Do not wait for every signal to degrade simultaneously before rolling back. A semantic flaw that blinds SLO monitoring can justify halting rollout even while requests succeed.
 
-## Quy trình rollback
+## Rollback Procedure
 
-### Quay lui theo thứ tự có thể kiểm soát
+### Controlled Rollback Sequence
 
-Khi trigger xảy ra:
+When a trigger fires:
 
-1. **Dừng rollout:** không tăng thêm traffic hoặc instance mới.
-2. **Giữ bằng chứng:** lưu log, deployment version, registry exposition, Collector status và query kết quả.
-3. **Chuyển traffic về bản cũ:** dùng deployment/traffic controller hoặc feature flag đã chuẩn bị.
-4. **Khôi phục cấu hình tương thích:** registry, exporter, endpoint, Collector và resource attributes.
-5. **Xác minh bản cũ:** health, request flow, meter count, scrape/export và dashboard hoạt động lại.
-6. **Kiểm tra consumer:** khôi phục query/alert cũ nếu đã thay đổi trong rollout.
-7. **Đối chiếu dữ liệu:** xác định khoảng thời gian bị thiếu, trùng hoặc khác semantics.
-8. **Đóng rollout:** ghi nguyên nhân, thời điểm, phạm vi ảnh hưởng và bằng chứng.
+1. **Halt rollout:** stop increasing traffic or launching new instances.
+2. **Preserve evidence:** save logs, deployment versions, registry exposition, Collector status, and query outputs.
+3. **Shift traffic back to the old version:** use prepared deployment/traffic controllers or feature flags.
+4. **Restore compatible configuration:** registry, exporter, endpoint, Collector, and resource attributes.
+5. **Verify old version:** confirm health, request flow, meter counts, scrapes/exports, and dashboards recover.
+6. **Check consumers:** revert queries/alerts if they were modified during rollout.
+7. **Reconcile data:** note time ranges with missing, duplicated, or semantically shifted data.
+8. **Close rollout:** document root cause, timestamps, blast radius, and evidence.
 
-Nếu chỉ exporter hoặc Collector bị lỗi, có thể rollback riêng cấu hình pipeline mà không cần rollback toàn bộ ứng dụng, miễn là phiên bản ứng dụng vẫn tương thích với pipeline cũ. Nếu lỗi nằm ở instrumentation hoặc API incompatibility, cần quay lại artifact ứng dụng đã biết tốt.
+If only the exporter or Collector configuration broke, you can roll back the pipeline configuration independently without rolling back the whole application—provided the application version remains compatible with the prior pipeline. If the fault lies in instrumentation or API incompatibility, revert to the known-good application artifact.
 
-### Rollback không xóa dữ liệu backend
+### Rollback Does Not Erase Backend Data
 
-Quay lui ứng dụng không tự xóa time series đã gửi. Backend có thể giữ dữ liệu của canary trong retention window. Phân vùng theo version/resource attributes giúp loại dữ liệu canary khỏi query so sánh hoặc đánh dấu giai đoạn bị ảnh hưởng.
+Rolling back the application does not delete time series already ingested. The backend may retain canary data for its retention window. Partitioning by version/resource attributes helps filter canary data out of comparison queries or annotate the impacted window.
 
-Không xóa lịch sử backend để che chênh lệch. Ghi chú thời điểm rollback và loại series bị ảnh hưởng để dashboard và phân tích sau sự cố hiểu đúng dữ liệu.
+Never delete backend history to hide discrepancies. Annotate the rollback timestamp and affected series so dashboards and post-incident reviews interpret the data accurately.
 
-### Nếu schema đã thay đổi
+### If the Schema Already Changed
 
-Nếu rollout đã bắt đầu dual publish hoặc consumer đã chuyển một phần:
+If rollout already started dual publishing or consumers partially migrated:
 
-- Khôi phục query/alert cũ trước hoặc đồng thời với traffic.
-- Giữ metric mới ở trạng thái chỉ đọc nếu cần điều tra, nhưng tránh tiếp tục ghi nếu nó gây cardinality hoặc exporter overload.
-- Không đổi ngược semantics của metric mới dưới cùng tên.
-- Để metric cũ tiếp tục hoạt động nếu phiên bản cũ cần nó.
-- Ghi rõ khoảng dữ liệu thiếu hoặc bị trộn.
-- Lập kế hoạch migration lại sau khi nguyên nhân được sửa.
+- Revert queries/alerts prior to or alongside traffic rollback.
+- Keep new metrics read-only if needed for investigation, but avoid continuing to emit them if they overload cardinality or exporters.
+- Never silently invert the semantics of a new metric under the same name.
+- Keep old metrics active if the prior version depends on them.
+- Document windows where data is missing or mixed.
+- Schedule a fresh migration after fixing the root cause.
 
-Nếu dashboard đã dùng metric mới nhưng application rollback về bản cũ không phát metric đó, dashboard có thể trống. Vì vậy, consumer migration phải có phương án quay lui độc lập với application deployment.
+If a dashboard already switched to a new metric and the application rolls back to an older version that does not emit it, the dashboard goes blank. Therefore, consumer migrations must be reversible independently of application deployments.
 
-## Ví dụ kế hoạch rollout
+## Example Rollout Plan
 
-| Giai đoạn | Phiên bản mới nhận traffic | Dữ liệu cần xác minh | Quyết định |
+| Stage | Traffic to new version | Data to verify | Decision |
 |---|---:|---|---|
-| Baseline | 0% | Metrics, business ledger, latency, exporter | Chốt mốc tham chiếu |
-| Staging | Traffic test | Unit/integration/E2E, workload xác định | Cho phép canary |
-| Canary 1 | 1% | Error, latency, series, ground truth | Giữ hoặc rollback |
-| Canary 2 | 5–10% | Peak sample, scrape/export, business rate | Tăng hoặc dừng |
-| Progressive | 25–50% | So với control và SLO | Tăng hoặc rollback |
-| Full rollout | 100% | Dashboard, alert, backend, consumer | Chấp nhận hoặc rollback |
-| Stabilization | 100% | Một chu kỳ nghiệp vụ đại diện | Kết thúc giám sát tăng cường |
+| Baseline | 0% | Metrics, business ledger, latency, exporter | Lock reference baseline |
+| Staging | Test traffic | Unit/integration/E2E, deterministic workload | Approve canary |
+| Canary 1 | 1% | Errors, latency, series, ground truth | Hold or roll back |
+| Canary 2 | 5–10% | Peak samples, scrape/export, business rate | Advance or halt |
+| Progressive | 25–50% | Comparison vs. control and SLOs | Advance or roll back |
+| Full rollout | 100% | Dashboards, alerts, backend, consumers | Accept or roll back |
+| Stabilization | 100% | One representative business cycle | End heightened monitoring |
 
-Tỷ lệ chỉ là ví dụ. Với service ít traffic, canary 1% có thể không đủ mẫu để kết luận; dùng traffic replay hoặc thời gian quan sát dài hơn. Với service có side effect, không replay production request nếu không có cơ chế an toàn.
+Percentages are examples. For low-traffic services, a 1% canary may yield too few samples to conclude; use traffic replay or longer observation windows. For services with side effects, never replay production requests without safety mechanisms.
 
-## Hồ sơ nâng cấp cần lưu
+## Upgrade Record to Archive
 
-Mỗi lần nâng cấp nên có một báo cáo ngắn với:
+Every upgrade should leave a concise report containing:
 
-- Mục tiêu và phạm vi thay đổi.
-- Phiên bản JDK, Spring Boot, Micrometer, registry và Collector.
-- Dependency tree trước/sau.
-- Metric contract có thay đổi hay không.
-- Baseline và nguồn ground truth.
-- Test unit, Spring integration, exporter và end-to-end.
-- Canary percentage và thời gian giữ từng bước.
-- Query so sánh, ngưỡng stop và kết quả.
-- Sự cố hoặc sai lệch phát hiện được.
-- Quyết định tiếp tục hoặc rollback.
-- Artifact/cấu hình cũ và người chịu trách nhiệm.
+- Goal and scope of the change.
+- JDK, Spring Boot, Micrometer, registry, and Collector versions.
+- Pre/post dependency trees.
+- Whether the metric contract changed.
+- Baseline and ground-truth sources.
+- Unit, Spring integration, exporter, and end-to-end test results.
+- Canary percentages and hold durations per step.
+- Comparison queries, stop thresholds, and results.
+- Any incidents or discrepancies discovered.
+- Continue or rollback decision.
+- Prior artifacts/configs and responsible owners.
 
-Báo cáo giúp lần nâng cấp sau có dữ liệu lịch sử thay vì phải suy đoán tại thời điểm sự cố.
+This report gives future upgrades historical context instead of forcing guesswork during incidents.
 
-## Checklist trước khi bắt đầu rollout
+## Pre-Rollout Checklist
 
-1. Dependency tree thực tế đã được lưu và compatibility matrix đã được xác nhận chưa?
-2. Spring Boot có đang quản lý phiên bản Micrometer theo BOM không?
-3. Registry, exporter, Collector và backend có nằm trong phạm vi kiểm thử không?
-4. Metric contract, unit, tags, histogram và temporality đã được ghi lại chưa?
-5. Dashboard, alert, SLO và consumer phụ thuộc đã được kiểm kê chưa?
-6. Baseline có đủ traffic và bao phủ chu kỳ nghiệp vụ đại diện không?
-7. Ground truth độc lập có thể truy vấn theo test run hoặc time window không?
-8. Unit, Spring integration và exporter/E2E tests đã đạt chưa?
-9. Canary có phân biệt version mà không tạo tag cardinality không kiểm soát không?
-10. Stop threshold và người quyết định rollback đã rõ chưa?
-11. Artifact và cấu hình cũ có sẵn để triển khai lại không?
-12. Query/alert cũ có thể khôi phục nếu schema migration thất bại không?
+1. Was the actual dependency tree saved and the compatibility matrix confirmed?
+2. Is Spring Boot managing Micrometer versions via the BOM?
+3. Are the registry, exporter, Collector, and backend within test scope?
+4. Have the metric contract, units, tags, histograms, and temporality been documented?
+5. Have dependent dashboards, alerts, SLOs, and consumers been inventoried?
+6. Does the baseline have enough traffic and cover a representative business cycle?
+7. Can independent ground truth be queried by test run or time window?
+8. Have unit, Spring integration, and exporter/E2E tests passed?
+9. Does the canary distinguish versions without creating unbounded tag cardinality?
+10. Are stop thresholds and rollback decision-makers clear?
+11. Are prior artifacts and configs ready to redeploy?
+12. Can prior queries/alerts be restored if schema migration fails?
 
-## Checklist trong và sau rollout
+## During- and Post-Rollout Checklist
 
-1. Mỗi bước có đủ traffic và thời gian chờ scrape/export không?
-2. Error rate, p95/p99, throughput và saturation có nằm trong ngưỡng không?
-3. Counter/Timer có khớp semantics và ground truth không?
-4. Gauge có được so với snapshot cùng thời điểm không?
-5. Histogram bucket và percentile có được tổng hợp đúng không?
-6. Số meter, series và payload có nằm trong ngân sách không?
-7. Exporter, Collector, scrape target và backend có khỏe không?
-8. Dashboard, alert và SLO có dữ liệu đúng từ version mới không?
-9. Dual publish có được kết thúc theo lịch không?
-10. Metric cũ có được deprecate sau khi consumer chuyển thành công không?
-11. Nếu rollback, traffic, config và consumer có thể quay về trạng thái đã biết tốt không?
-12. Báo cáo có ghi lại bằng chứng và thời điểm thay đổi không?
+1. Did each stage receive enough traffic and scrape/export wait time?
+2. Are error rate, p95/p99, throughput, and saturation within thresholds?
+3. Do Counters/Timers match semantics and ground truth?
+4. Were Gauges compared against contemporaneous snapshots?
+5. Are histogram buckets and percentiles aggregated properly?
+6. Are meter counts, series counts, and payload sizes within budget?
+7. Are the exporter, Collector, scrape targets, and backend healthy?
+8. Do dashboards, alerts, and SLOs receive accurate data from the new version?
+9. Was dual publishing retired on schedule?
+10. Were old metrics deprecated once consumers migrated successfully?
+11. If rolled back, can traffic, configs, and consumers return to a known-good state?
+12. Does the report record evidence and change timestamps?
 
-## Kết luận
+## Conclusion
 
-Nâng cấp Micrometer và pipeline metrics nên được triển khai theo từng phần, có baseline và dữ liệu đối chứng độc lập. Trước khi rollout, kiểm kê dependency, registry, exporter, Collector, backend và consumer; đóng băng metric contract; chạy unit, Spring integration và end-to-end test. Trong rollout, dùng canary/progressive delivery, phân vùng dữ liệu theo version và so sánh count, latency, histogram, cardinality cùng business ground truth.
+Upgrading Micrometer and the metrics pipeline should be rolled out incrementally with a baseline and independent ground-truth data. Before rollout, inventory dependencies, registries, exporters, Collectors, backends, and consumers; freeze the metric contract; and run unit, Spring integration, and end-to-end tests. During rollout, use canary/progressive delivery, partition data by version, and compare counts, latency, histograms, cardinality, and business ground truth.
 
-Nếu metric name, tag, unit hoặc semantics thay đổi, coi đó là migration contract: dual publish có thời hạn, cập nhật dashboard/alert và giữ metric cũ cho đến khi consumer chuyển xong. Chuẩn bị artifact, cấu hình, routing và query cũ trước khi bắt đầu. Khi vượt ngưỡng, dừng rollout, chuyển traffic và cấu hình về bản đã biết tốt, xác minh pipeline hoạt động lại và ghi rõ khoảng dữ liệu bị ảnh hưởng. Cách làm này giúp nâng cấp có bằng chứng, giới hạn phạm vi rủi ro và giữ được khả năng quay lui thực tế.
+If metric names, tags, units, or semantics change, treat it as a contract migration: use time-bounded dual publishing, update dashboards/alerts, and keep old metrics until consumers finish migrating. Prepare prior artifacts, configs, routing, and queries before starting. When thresholds are breached, halt the rollout, revert traffic and configs to the known-good baseline, verify pipeline recovery, and document affected data intervals. This discipline keeps upgrades evidence-driven, limits blast radius, and preserves a practical rollback path.

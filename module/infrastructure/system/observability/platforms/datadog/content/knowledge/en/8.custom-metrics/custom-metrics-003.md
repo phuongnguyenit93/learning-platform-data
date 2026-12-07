@@ -1,67 +1,67 @@
-# Sử dụng Unix Domain Socket và nhận diện nguồn gửi khi được hỗ trợ
+# Using Unix Domain Sockets and Origin Detection When Supported
 
-Trong hệ thống container, ứng dụng có thể gửi được custom metric nhưng metric vẫn thiếu thông tin về workload đã tạo ra nó. Một đường truyền hoạt động và một danh tính nguồn gửi đúng là hai kết quả cần kiểm tra riêng. Bài này hướng dẫn gửi DogStatsD qua Unix Domain Socket, sau đó xác minh khả năng bổ sung tag từ container hoặc pod.
+In containerized systems, an application may successfully send a custom metric yet the metric still lacks information about the workload that produced it. A working transport path and an accurate sender identity are two separate outcomes that must be verified independently. This lesson explains how to send DogStatsD over a Unix Domain Socket (UDS), then verify tag enrichment from a container or pod.
 
-Sau bài học, bạn có thể chọn UDS cho một mô hình triển khai phù hợp, cấu hình hai đầu socket, kiểm tra lỗi quyền và mount, đồng thời giải thích vì sao đổi từ UDP sang UDS chưa đủ để nhận diện đúng nguồn gửi. Các ví dụ dùng môi trường Linux thử nghiệm và tên metric bắt đầu bằng `learning.uds.`.
+After this lesson, you will be able to choose UDS for an appropriate deployment model, configure both ends of the socket, troubleshoot permission and mount errors, and explain why switching from UDP to UDS is not enough on its own to identify the sender accurately. The examples use a Linux test environment and metric names starting with `learning.uds.`.
 
-## 1. UDS nằm ở đâu trong luồng dữ liệu?
+## 1. Where Does UDS Sit in the Data Flow?
 
-DogStatsD là thành phần nhận metric của Agent. Client trong ứng dụng tạo bản tin; DogStatsD nhận, xử lý và chuyển dữ liệu qua luồng gửi của Agent đến Datadog. UDS thay đổi đoạn truyền từ ứng dụng tới Agent, còn dashboard và monitor vẫn truy vấn metric đã vào nền tảng.
+DogStatsD is the metric-receiving component of the Agent. The client in the application creates messages; DogStatsD receives, processes, and forwards the data through the Agent's submission pipeline to Datadog. UDS changes the transport segment from the application to the Agent, while dashboards and monitors still query the metrics once they enter the platform.
 
 ```mermaid
 flowchart LR
-    A["Ứng dụng: tạo metric và tag nghiệp vụ"] --> B["DogStatsD client"]
-    B -->|"Datagram qua socket cục bộ"| C["DogStatsD trong Agent"]
-    M["Metadata container hoặc pod"] -->|"Bổ sung tag khi nhận diện được nguồn"| C
-    C --> D["Luồng gửi của Agent"]
-    D --> E["Datadog: truy vấn, dashboard, monitor"]
+    A["Application: create metric and business tags"] --> B["DogStatsD client"]
+    B -->|"Datagram via local socket"| C["DogStatsD in Agent"]
+    M["Container or pod metadata"] -->|"Enrich tags when origin is detected"| C
+    C --> D["Agent submission pipeline"]
+    D --> E["Datadog: query, dashboard, monitor"]
 ```
 
-UDS dùng một đường dẫn socket trên máy thay cho cặp IP và port. DogStatsD hỗ trợ UDS từ Agent 6; đường truyền này cục bộ trên host và không được hỗ trợ trên Windows. Vì vậy, ứng dụng trên node A không thể dùng socket nằm riêng trên node B. [DogStatsD qua Unix Domain Socket](https://docs.datadoghq.com/extend/dogstatsd/unix_socket/).
+UDS uses a socket path on the machine instead of an IP and port pair. DogStatsD has supported UDS since Agent 6; this transport is local to the host and is not supported on Windows. Therefore, an application on node A cannot use a socket located solely on node B. [DogStatsD over Unix Domain Socket](https://docs.datadoghq.com/extend/dogstatsd/unix_socket/).
 
-Ví dụ, hai container có thể cùng nhìn thấy một thư mục được mount từ host:
+For example, two containers can share visibility into a directory mounted from the host:
 
 ```text
-Host Linux
+Linux Host
 └── /var/run/datadog/
     └── dsd.socket
-         ↑ Agent tạo và lắng nghe
-         ↑ ứng dụng gửi bản tin
+         ↑ Agent creates and listens
+         ↑ application sends messages
 ```
 
-Đây không phải tệp để ứng dụng mở rồi ghi các dòng bằng thao tác ghi file thông thường. Client phải sử dụng kiểu socket được DogStatsD hỗ trợ. Trong bài này, đó là UDS dạng datagram; không đổi sang stream chỉ vì cả hai cùng có một đường dẫn.
+This is not a regular file for the application to open and append lines using standard file-write operations. The client must use a socket type supported by DogStatsD. In this lesson, that is datagram UDS; do not switch to stream just because both use a filesystem path.
 
-## 2. Chọn đường truyền theo mô hình triển khai
+## 2. Choose the Transport Path by Deployment Model
 
-| Câu hỏi triển khai | UDS phù hợp khi | Điều phải xác minh |
+| Deployment question | UDS fits when | What must be verified |
 |---|---|---|
-| Ứng dụng chạy trực tiếp trên Linux host | Có Agent cục bộ và truy cập được socket | Đúng đường dẫn, quyền của tài khoản chạy ứng dụng |
-| Agent và ứng dụng ở hai container | Cùng host và cùng mount thư mục socket | Hai đường dẫn trong container cùng trỏ đến một thư mục host |
-| Kubernetes dùng Agent trên mỗi node | Pod ứng dụng truy cập socket của node đang chạy | Agent có mặt trên node, chính sách cho phép volume cần dùng |
-| Agent chạy sidecar | Các container chia sẻ được volume socket | Cách chia sẻ volume và phương án nhận diện nguồn của môi trường đó |
-| Ứng dụng cần gửi tới Agent trên máy khác | Cần một giải pháp truyền qua mạng | Không dùng một đường dẫn socket cục bộ để thay thế kết nối liên máy |
-| Nền tảng hạn chế namespace hoặc host volume | Chỉ chọn sau khi kiểm tra khả năng được hỗ trợ | Không sao chép cấu hình của host Linux sang serverless một cách máy móc |
+| App runs directly on a Linux host | A local Agent exists and the socket is reachable | Correct path, permissions for the account running the app |
+| Agent and app are in two containers | Same host and both mount the socket directory | Both container paths point to the same host directory |
+| Kubernetes using a per-node Agent | App Pod accesses the socket on its current node | Agent is present on the node, policy allows the required volume |
+| Agent runs as a sidecar | Containers can share a socket volume | How the volume is shared and the origin detection method in that environment |
+| App needs to send to an Agent on another machine | A network transport is required | Do not use a local socket path to replace inter-machine connectivity |
+| Platform restricts namespaces or host volumes | Choose only after checking supported capabilities | Do not mechanically copy a Linux host config to serverless |
 
-Khi đánh giá lựa chọn, ghi lại cả đường truyền và cách gắn danh tính. Chẳng hạn: “UDS đến Agent cùng node, tag `env` và `service` do ứng dụng gửi, tag Kubernetes do origin detection bổ sung”. Mô tả này giúp người vận hành biết cần tìm bằng chứng ở đâu nếu metric thiếu tag.
+When evaluating an option, document both the transport path and how identity is attached. For example: "UDS to same-node Agent, `env` and `service` tags sent by the app, Kubernetes tags enriched by origin detection." This description helps operators know where to look for evidence if a metric is missing tags.
 
-UDS có thể giảm chi phí xử lý truyền cục bộ và cung cấp thông tin lỗi gửi tốt hơn UDP. Điều đó không biến metric thành một giao dịch có xác nhận lưu thành công trên Datadog. Không dùng việc hàm gửi trả về thành công làm bằng chứng duy nhất cho toàn bộ luồng.
+UDS can reduce local transmission overhead and provide better send-error feedback than UDP. That does not turn a metric into a transaction with confirmed persistence in Datadog. Do not treat a successful send-call return as the sole proof for the entire flow.
 
-## 3. Cấu hình Agent trên Linux host
+## 3. Configure the Agent on a Linux Host
 
-Giả sử Agent đã được cài, kết nối đúng organization và có quyền quản trị cấu hình trong môi trường lab. Trước tiên, kiểm tra cấu hình đang có; một số phương thức cài đặt đã bật sẵn socket. Không thêm hai khóa trùng nhau vào cùng file.
+Assume the Agent is installed, connected to the right organization, and you have configuration admin rights in the lab environment. First check the existing configuration; some installation methods enable the socket by default. Do not add duplicate keys to the same file.
 
-Đoạn cấu hình mục tiêu trong `datadog.yaml`:
+Target configuration snippet in `datadog.yaml`:
 
 ```yaml
 use_dogstatsd: true
 dogstatsd_socket: /var/run/datadog/dsd.socket
 ```
 
-Thư mục cha phải tồn tại và cho phép tài khoản dịch vụ Agent tạo socket. Sau khi thay đổi cấu hình, khởi động lại Agent theo cơ chế quản lý dịch vụ của bản cài đặt. Agent tạo endpoint socket; không tạo một file thường tên `dsd.socket` để thay thế.
+The parent directory must exist and allow the Agent service account to create the socket. After changing configuration, restart the Agent using the service manager for your installation. The Agent creates the socket endpoint; do not create a regular file named `dsd.socket` as a substitute.
 
-Các khóa `dogstatsd_socket` và `dogstatsd_origin_detection` thuộc cấu hình DogStatsD. Một khóa socket khác, `dogstatsd_stream_socket`, dành cho stream và không phải endpoint được các ví dụ datagram của bài này sử dụng. [Cấu hình mẫu Agent trên Linux](https://github.com/DataDog/datadog-agent/blob/main/pkg/config/example/datadog-agent_linux.yaml.example).
+The `dogstatsd_socket` and `dogstatsd_origin_detection` keys belong to DogStatsD configuration. Another socket key, `dogstatsd_stream_socket`, is for stream sockets and is not the endpoint used by the datagram examples in this lesson. [Example Agent configuration on Linux](https://github.com/DataDog/datadog-agent/blob/main/pkg/config/example/datadog-agent_linux.yaml.example).
 
-Trên Linux có công cụ GNU, có thể kiểm tra loại đối tượng và quyền bằng:
+On Linux with GNU tools, you can inspect object type and permissions with:
 
 ```bash
 stat -c '%F %A %U:%G %n' /var/run/datadog
@@ -69,13 +69,13 @@ stat -c '%F %A %U:%G %n' /var/run/datadog/dsd.socket
 sudo datadog-agent status
 ```
 
-Cần nhìn từ tài khoản thực sự chạy ứng dụng, không chỉ từ tài khoản quản trị. Agent có thể tạo được socket nhưng ứng dụng vẫn không có quyền đi qua thư mục cha hoặc gửi tới socket. Với container, tiếp tục kiểm tra UID/GID và chính sách bảo mật của runtime.
+Inspect from the perspective of the account actually running the application, not only from an administrative account. The Agent may be able to create the socket while the application still lacks permission to traverse the parent directory or send to the socket. With containers, also check UID/GID and runtime security policies.
 
-Không dùng `chmod 777` như một bước cấu hình mặc định. Xác định nhóm hoặc cơ chế cấp quyền thích hợp, giữ thay đổi đó trong cấu hình triển khai và kiểm tra lại sau khi Agent khởi động lại. Quyền trên một socket tạm thời có thể khác với quyền sẽ được áp dụng khi endpoint được tạo lại.
+Do not use `chmod 777` as a default setup step. Determine the appropriate group or permission mechanism, keep that change in deployment configuration, and re-verify after restarting the Agent. Permissions on a temporary socket may differ from those applied when the endpoint is recreated.
 
-## 4. Gửi một metric bằng Go client
+## 4. Send a Metric Using the Go Client
 
-Ví dụ dưới đây dùng module `github.com/DataDog/datadog-go/v5/statsd`. Dự án cần khai báo một phiên bản thư viện đã được đội vận hành chấp thuận. Đường dẫn trong địa chỉ là đường dẫn **nhìn từ tiến trình ứng dụng**.
+The example below uses the `github.com/DataDog/datadog-go/v5/statsd` module. Your project should declare a library version approved by operations. The path in the address is the path **as seen from the application process**.
 
 ```go
 package main
@@ -89,7 +89,7 @@ import (
 func main() {
     client, err := statsd.New("unix:///var/run/datadog/dsd.socket")
     if err != nil {
-        log.Printf("Không khởi tạo được DogStatsD client: %v", err)
+        log.Printf("Failed to initialize DogStatsD client: %v", err)
         return
     }
     defer client.Close()
@@ -102,47 +102,47 @@ func main() {
     }
 
     if err := client.Gauge("learning.uds.queue_depth", 7, tags, 1); err != nil {
-        log.Printf("Không gửi được gauge thử nghiệm: %v", err)
+        log.Printf("Failed to send test gauge: %v", err)
     }
 
     if err := client.Flush(); err != nil {
-        log.Printf("Không flush được dữ liệu thử nghiệm: %v", err)
+        log.Printf("Failed to flush test data: %v", err)
     }
 }
 ```
 
-Go client hỗ trợ địa chỉ `unix:///...`. Khi khởi tạo với địa chỉ rỗng, client có thể lấy endpoint từ `DD_DOGSTATSD_URL`; cách này thuận tiện khi cùng một image ứng dụng được triển khai ở nhiều nơi. [Hướng dẫn Go client](https://github.com/DataDog/datadog-go/blob/master/README.md).
+The Go client supports `unix:///...` addresses. When initialized with an empty address, the client can read the endpoint from `DD_DOGSTATSD_URL`, which is convenient when the same application image is deployed across multiple environments. [Go client guide](https://github.com/DataDog/datadog-go/blob/master/README.md).
 
-Ví dụ dùng địa chỉ tường minh để dễ nhìn thấy endpoint. Nếu chuyển sang đọc biến môi trường, chọn một nguồn cấu hình rõ ràng; tránh vừa hardcode địa chỉ vừa mong biến môi trường ghi đè nó. Cũng không mặc định mọi thư viện ngôn ngữ đều dùng cùng tên biến hoặc cùng quy tắc ưu tiên.
+The example uses an explicit address so the endpoint is easy to see. If you switch to reading an environment variable, pick one clear source of truth; avoid both hardcoding an address and expecting the environment variable to override it. Also do not assume every language library uses the same variable name or precedence rules.
 
-`Gauge` và `Flush` có thể trả lỗi; `Flush` đẩy dữ liệu đang chờ trong client. Nó không xác nhận Datadog đã lưu hoặc lập chỉ mục metric. Trong dịch vụ chạy dài, tái sử dụng client và quản lý việc đóng client trong vòng đời ứng dụng thay vì tạo một client mới cho từng request. [Giao diện Go client](https://github.com/DataDog/datadog-go/blob/master/statsd/statsd.go).
+`Gauge` and `Flush` can return errors; `Flush` pushes pending data held in the client. It does not confirm that Datadog has stored or indexed the metric. In a long-running service, reuse the client and manage closing it within the application lifecycle rather than creating a new client per request. [Go client interface](https://github.com/DataDog/datadog-go/blob/master/statsd/statsd.go).
 
-Trong chương trình thử nghiệm ngắn, flush giúp tách vấn đề “tiến trình thoát quá sớm” khỏi vấn đề socket. Trong đường xử lý request thật, không thêm flush đồng bộ sau từng metric; việc đó có thể đưa công việc thu thập vào đường xử lý có yêu cầu độ trễ thấp.
+In a short test program, flushing helps separate "process exited too early" from socket problems. On a real request path, do not add a synchronous flush after every metric; doing so can push collection work into low-latency request handling.
 
-## 5. Chia sẻ thư mục socket trong Docker
+## 5. Share the Socket Directory in Docker
 
-Xem bảng sau như hợp đồng giữa hai container:
+Treat the following table as a contract between the two containers:
 
-| Thành phần | Giá trị mẫu | Vai trò |
+| Component | Sample value | Role |
 |---|---|---|
-| Agent: biến môi trường | `DD_DOGSTATSD_SOCKET=/var/run/datadog/dsd.socket` | Endpoint Agent lắng nghe trong container Agent |
-| Agent: volume | Host `/var/run/datadog` đến container `/var/run/datadog`, đọc ghi | Tạo và thay thế socket |
-| Ứng dụng: volume | Cùng thư mục host đến `/var/run/datadog`, chỉ đọc theo mô hình được hỗ trợ | Nhìn thấy endpoint mà không quản lý file của Agent |
-| Client Go nếu đọc biến môi trường | `DD_DOGSTATSD_URL=unix:///var/run/datadog/dsd.socket` | Chọn endpoint bên trong container ứng dụng |
+| Agent: environment variable | `DD_DOGSTATSD_SOCKET=/var/run/datadog/dsd.socket` | Endpoint the Agent listens on inside the Agent container |
+| Agent: volume | Host `/var/run/datadog` to container `/var/run/datadog`, read-write | Create and replace the socket |
+| Application: volume | Same host directory to `/var/run/datadog`, read-only per supported model | See the endpoint without managing Agent files |
+| Go client if reading env var | `DD_DOGSTATSD_URL=unix:///var/run/datadog/dsd.socket` | Select endpoint inside the application container |
 
-Phải mount **thư mục cha**, thay vì chỉ bind mount file socket. Agent có thể thay socket khi khởi động lại; mount thư mục giúp ứng dụng nhìn thấy endpoint mới. [Thiết lập UDS cho Docker](https://docs.datadoghq.com/extend/dogstatsd/unix_socket/#setup).
+You must mount the **parent directory**, rather than bind-mounting only the socket file. The Agent can replace the socket on restart; mounting the directory lets the application see the new endpoint. [UDS setup for Docker](https://docs.datadoghq.com/extend/dogstatsd/unix_socket/#setup).
 
-Một lỗi dễ bỏ sót là mount `/var/run/datadog` của host vào `/sockets` trong ứng dụng nhưng vẫn cấu hình client gửi đến `/var/run/datadog/dsd.socket`. Hai container không bắt buộc dùng cùng đường dẫn nội bộ; nếu dùng khác nhau, địa chỉ của client phải tương ứng với đường dẫn của chính nó.
+An easily overlooked mistake is mounting host `/var/run/datadog` to `/sockets` in the app while still configuring the client to send to `/var/run/datadog/dsd.socket`. The two containers do not have to use the same internal path; if they differ, the client address must match its own path.
 
-Một volume gắn ở chế độ chỉ đọc không tự chứng minh ứng dụng có quyền gửi. Vẫn cần quyền trên socket và thư mục, cùng các điều kiện của hệ điều hành và runtime. Kiểm tra trong container ứng dụng bằng đúng tài khoản chạy chương trình; việc host nhìn thấy socket chưa đủ.
+A volume mounted read-only does not by itself prove the application has permission to send. Socket and directory permissions, along with OS and runtime constraints, still apply. Test inside the application container as the exact account running the program; seeing the socket from the host is not enough.
 
-Khi socket đã hoạt động, thử khởi động lại Agent trong lab và gửi lại metric từ ứng dụng vẫn đang chạy. Quan sát cả lỗi client, thời gian phục hồi và dữ liệu phía Datadog. Bài thử này phát hiện cách mount sai hoặc thư viện cũ xử lý endpoint được tạo lại không phù hợp.
+Once the socket works, try restarting the Agent in the lab and sending metrics again from the still-running application. Observe client errors, recovery time, and data in Datadog. This test catches wrong mounts or older libraries that handle recreated endpoints poorly.
 
-## 6. Kubernetes: socket phải thuộc đúng node
+## 6. Kubernetes: The Socket Must Belong to the Right Node
 
-Với Agent dạng DaemonSet, Pod ứng dụng cần dùng Agent trên node mà Pod đang chạy. Một Kubernetes Service cân bằng tải không thay thế điều kiện chia sẻ socket cục bộ.
+With a DaemonSet Agent, an application Pod must use the Agent on the node where that Pod is running. A load-balanced Kubernetes Service does not substitute for the local socket-sharing requirement.
 
-Ví dụ đoạn values dành cho Datadog Helm chart có hỗ trợ các khóa sau:
+Example values snippet for a Datadog Helm chart supporting these keys:
 
 ```yaml
 datadog:
@@ -155,9 +155,9 @@ datadog:
     tagCardinality: low
 ```
 
-Đây là phần bổ sung vào bản cấu hình Agent đã có, không phải bộ cài đặt hoàn chỉnh. Xác minh các khóa theo phiên bản chart đang dùng. Chart hiện hành dùng `datadog.useHostPID`; khóa `datadog.dogstatsd.useHostPID` cũ được đánh dấu deprecated. [Values chính thức của Datadog Helm chart](https://github.com/DataDog/helm-charts/blob/main/charts/datadog/values.yaml).
+This is an addition to an existing Agent configuration, not a complete installation manifest. Verify the keys against your chart version. Current charts use `datadog.useHostPID`; the older `datadog.dogstatsd.useHostPID` key is marked deprecated. [Official Datadog Helm chart values](https://github.com/DataDog/helm-charts/blob/main/charts/datadog/values.yaml).
 
-Ví dụ phần Pod template của workload để ứng dụng nhìn thấy thư mục host:
+Example workload Pod template snippet so the application sees the host directory:
 
 ```yaml
 spec:
@@ -180,147 +180,147 @@ spec:
             type: Directory
 ```
 
-Thay image mẫu bằng image có chương trình và client phù hợp. Đoạn này giả định thư mục đã được Agent tạo trên node và client thật sự đọc `DD_DOGSTATSD_URL`. Ví dụ Go ở mục trước dùng địa chỉ tường minh nên không cần biến môi trường này.
+Replace the sample image with an image containing the appropriate program and client. This snippet assumes the directory has already been created by the Agent on the node and that the client actually reads `DD_DOGSTATSD_URL`. The Go example in the previous section uses an explicit address and therefore does not need this environment variable.
 
-Không đặt `hostPID: true` lên mọi workload ứng dụng để xử lý việc nhận diện. Trong cơ chế dựa vào tiến trình của Agent, quyền nhìn namespace tiến trình thuộc phía Agent. Nếu chính sách cluster không cho phép cách triển khai đó, chọn cơ chế được hỗ trợ khác và kiểm tra khả năng thực tế; không coi quyền bổ sung là điều kiện có thể tự động bỏ qua.
+Do not set `hostPID: true` on every application workload to handle detection. In the Agent's process-based mechanism, access to the process namespace belongs on the Agent side. If cluster policy forbids that deployment approach, choose another supported mechanism and verify actual capability; do not treat extra privileges as something you can bypass automatically.
 
-Một `emptyDir` của Pod không chia sẻ dữ liệu với Agent DaemonSet trong Pod khác. `emptyDir` chỉ phù hợp khi các container cần dùng socket cùng nằm trong một Pod và được cấu hình volume tương ứng, chẳng hạn một mô hình sidecar đã được thiết kế rõ ràng.
+A Pod's `emptyDir` does not share data with a DaemonSet Agent in another Pod. `emptyDir` is only suitable when the containers sharing the socket reside in the same Pod and have matching volume configuration, such as an explicitly designed sidecar model.
 
-## 7. Hai cơ chế nhận diện nguồn gửi cần phân biệt
+## 7. Two Origin Detection Mechanisms to Distinguish
 
-“Origin detection” là việc tìm nguồn tạo metric để Agent bổ sung tag phù hợp. Nguồn đó thường là container hoặc pod, không phải người dùng cuối của request.
+"Origin detection" is finding the source that produced a metric so the Agent can attach matching tags. That source is typically a container or pod, not the end user of a request.
 
-| Cơ chế | Agent dựa vào đâu? | Điều kiện quan trọng |
+| Mechanism | What does the Agent rely on? | Important condition |
 |---|---|---|
-| Nhận diện ở phía nhận UDS | Thông tin tiến trình gửi và metadata container mà Agent truy cập được | `dogstatsd_origin_detection` và khả năng nhìn tiến trình phù hợp của Agent |
-| Nhận diện từ thông tin client gửi | Container ID, thông tin cgroup hoặc dữ liệu nhận diện được client cung cấp | Client hỗ trợ và Agent cho phép sử dụng thông tin nguồn từ client |
-| Tag do ứng dụng khai báo | Ví dụ `service:checkout-worker`, `operation:consume` | Ứng dụng gửi đúng tag; đây là khai báo trực tiếp, không chứng minh đã suy ra container |
+| Detection on the UDS receiver side | Sender process info and container metadata accessible to the Agent | `dogstatsd_origin_detection` and appropriate process visibility for the Agent |
+| Detection from client-supplied info | Container ID, cgroup info, or origin data provided by the client | Client supports it and Agent allows using client-supplied origin info |
+| Tags declared by the application | E.g., `service:checkout-worker`, `operation:consume` | App sends the right tags; this is direct declaration, not proof that the container was inferred |
 
-Ở cơ chế phía nhận UDS, biến `DD_DOGSTATSD_ORIGIN_DETECTION` tương ứng tùy chọn `dogstatsd_origin_detection`. Khi Agent nằm trong container, tài liệu cấu hình yêu cầu khả năng nhìn PID namespace của host cho mô hình này. Cơ chế client cung cấp nguồn sử dụng tùy chọn khác: `dogstatsd_origin_detection_client`, tương ứng `DD_DOGSTATSD_ORIGIN_DETECTION_CLIENT`. Hai tên gần giống nhau nhưng không thay thế nhau. [Các tùy chọn nhận diện trong cấu hình Agent](https://github.com/DataDog/datadog-agent/blob/main/pkg/config/example/datadog-agent_linux.yaml.example).
+In the UDS receiver-side mechanism, `DD_DOGSTATSD_ORIGIN_DETECTION` corresponds to `dogstatsd_origin_detection`. When the Agent runs in a container, configuration docs require access to the host PID namespace for this model. The client-supplied origin mechanism uses a different option: `dogstatsd_origin_detection_client`, corresponding to `DD_DOGSTATSD_ORIGIN_DETECTION_CLIENT`. The two names look similar but are not interchangeable. [Origin detection options in Agent config](https://github.com/DataDog/datadog-agent/blob/main/pkg/config/example/datadog-agent_linux.yaml.example).
 
-Với client hiện đại, thông tin nguồn có thể được suy ra từ cgroup. Kubernetes còn có phương án truyền UID của Pod qua `DD_ENTITY_ID` hoặc thông tin được Admission Controller cung cấp qua `DD_EXTERNAL_ENV`. Khả năng này phụ thuộc client và Agent; việc client bật phát thông tin nguồn không tự bật xử lý tương ứng ở Agent. [Origin detection trong DogStatsD](https://docs.datadoghq.com/extend/dogstatsd/#origin-detection).
+With modern clients, origin info can be inferred from cgroups. Kubernetes also supports passing the Pod UID via `DD_ENTITY_ID` or information injected by the Admission Controller via `DD_EXTERNAL_ENV`. This capability depends on both client and Agent; enabling client-side origin emission does not automatically enable the corresponding handling on the Agent. [Origin detection in DogStatsD](https://docs.datadoghq.com/extend/dogstatsd/#origin-detection).
 
-Để vận hành rõ ràng, ghi thành một chuỗi bằng chứng:
+For clear operations, write down an evidence chain:
 
-1. Ứng dụng gửi từ container nào?
-2. Client có phát thông tin nhận diện, hay Agent nhận diện từ tiến trình gửi?
-3. Agent có metadata của container đó không?
-4. Tag nào sẽ được bổ sung với mức cardinality đã chọn?
-5. Metric thực tế nhận được có các tag đó không?
+1. Which container did the app send from?
+2. Did the client emit origin info, or did the Agent detect from the sending process?
+3. Does the Agent have metadata for that container?
+4. Which tags will be added at the chosen cardinality level?
+5. Do the metrics actually received carry those tags?
 
-Tag `service` có thể xuất hiện vì ứng dụng gửi nó trực tiếp. Vì vậy, chỉ nhìn thấy `service:checkout-worker` chưa chứng minh Agent đã xác định được container. Cần chọn thêm một tag do môi trường tạo và đối chiếu với workload.
+The `service` tag can appear simply because the application sent it directly. Therefore, seeing `service:checkout-worker` does not prove the Agent identified the container. Pick an environment-generated tag and reconcile it against the workload.
 
-Tương tự, origin detection không tự biết một request thuộc khách hàng, đơn hàng hay tenant nào. Những thông tin đó phải được thiết kế ở lớp ứng dụng; tránh đưa định danh biến đổi không giới hạn vào tag của metric tổng hợp.
+Similarly, origin detection does not automatically know which customer, order, or tenant a request belongs to. Those must be designed at the application layer; avoid putting unbounded identifiers into aggregated metric tags.
 
-## 8. Bài kiểm tra đường truyền và danh tính
+## 8. Transport and Identity Test
 
-Dùng hai workload lab, chẳng hạn `checkout-worker` và `payment-worker`, cùng gửi metric `learning.uds.queue_depth`. Mỗi workload gửi tag `service` khác nhau, giá trị gauge khác nhau và một tag cố định `transport_test:socket`.
+Use two lab workloads, such as `checkout-worker` and `payment-worker`, both sending `learning.uds.queue_depth`. Each workload sends a different `service` tag, different gauge value, and a fixed tag `transport_test:socket`.
 
-### Bước 1: Xác nhận endpoint từ phía ứng dụng
+### Step 1: Confirm the Endpoint from the App Side
 
-Kiểm tra đường dẫn trong container ứng dụng và chạy client thử nghiệm bằng cùng tài khoản với dịch vụ. Ghi lại lỗi socket nếu có. Không dùng một lần gửi từ host để kết luận container ứng dụng cũng có quyền tương tự.
+Check the path inside the application container and run a test client under the same account as the service. Record any socket errors. Do not use a send from the host to conclude the application container has the same permissions.
 
-### Bước 2: Xác nhận Agent nhận bản tin
+### Step 2: Confirm the Agent Receives Messages
 
-Xem phần DogStatsD trong `datadog-agent status`, log Agent và các thông tin chẩn đoán hiện có của phiên bản đang dùng. So sánh trước và sau khi phát dữ liệu thử. Một chỉ số tổng số bản tin tăng chứng minh có lưu lượng tới Agent; nó chưa chứng minh mọi metric đúng cú pháp hoặc mọi nguồn đã được gắn tag.
+Inspect the DogStatsD section of `datadog-agent status`, Agent logs, and diagnostic info available in your version. Compare before and after emitting test data. An increasing total message count proves traffic reached the Agent; it does not prove every metric was well-formed or every source was tagged.
 
-Nếu cần tách lỗi client khỏi lỗi endpoint, có thể dùng bản `netcat` hỗ trợ UDS datagram trong lab:
+If you need to separate client errors from endpoint errors, you can use a `netcat` build that supports UDS datagrams in the lab:
 
 ```bash
 printf '%s' 'learning.uds.probe:1|g|#env:lab,service:socket-probe' |
   nc -U -u -w1 /var/run/datadog/dsd.socket
 ```
 
-Các tùy chọn phụ thuộc bản netcat. Thử gửi từ shell chỉ chứng minh nguồn là tiến trình thử đó; muốn kiểm tra nhận diện container, phải thử từ đúng container cần khảo sát. [Kiểm tra UDS bằng netcat](https://docs.datadoghq.com/extend/dogstatsd/unix_socket/#test-with-netcat).
+Options depend on the `netcat` version. Sending from a shell only proves the origin is that test process; to test container detection, run the test from the exact container under investigation. [Test UDS with netcat](https://docs.datadoghq.com/extend/dogstatsd/unix_socket/#test-with-netcat).
 
-### Bước 3: Xác nhận dữ liệu trên Datadog
+### Step 3: Confirm Data in Datadog
 
-Chọn đúng organization và khoảng thời gian bao phủ lúc phát metric. Trong Metrics Explorer, bắt đầu bằng tên metric và bộ lọc tối thiểu:
+Select the right organization and a time range covering when metrics were emitted. In Metrics Explorer, start with the metric name and minimal filters:
 
 ```text
 avg:learning.uds.queue_depth{env:lab,transport_test:socket} by {service}
 ```
 
-Sau đó xem các tag thực tế có sẵn. Chọn một tag môi trường phù hợp với cơ chế triển khai, chẳng hạn `kube_namespace`, `kube_container_name` hoặc tag workload đã cấu hình trích xuất. Chỉ group theo tag đã xác nhận có mặt.
+Then inspect the tags actually available. Pick an environment tag matching your deployment model, such as `kube_namespace`, `kube_container_name`, or a configured workload-extracted tag. Only group by tags confirmed to be present.
 
-### Bước 4: Xác nhận không gắn nhầm nguồn
+### Step 4: Confirm No Misattributed Origins
 
-Đối chiếu giá trị, service và metadata với từng workload. Nếu hai workload cùng báo một tag container, xem lại cách client cung cấp ID, client có được khởi tạo trước khi tách tiến trình hay không, endpoint dùng có đúng Agent cùng node và metadata có tương ứng không.
+Reconcile values, services, and metadata with each workload. If both workloads report the same container tag, check how the client supplies the ID, whether the client was initialized before forking processes, whether the endpoint is the Agent on the same node, and whether metadata matches.
 
-Trong Kubernetes, mức cardinality ảnh hưởng những tag được thêm. Ví dụ `kube_namespace` thuộc mức low, còn `pod_name` thuộc orchestrator và `container_id` thuộc high. Không thấy `pod_name` ở mức low không đủ để kết luận nhận diện thất bại. [Kubernetes Tag Extraction](https://docs.datadoghq.com/containers/kubernetes/tag/).
+In Kubernetes, cardinality level determines which tags are added. For example, `kube_namespace` is `low`, while `pod_name` is `orchestrator` and `container_id` is `high`. Not seeing `pod_name` at `low` is not enough to conclude detection failed. [Kubernetes Tag Extraction](https://docs.datadoghq.com/containers/kubernetes/tag/).
 
-## 9. Phân biệt triệu chứng để khoanh vùng lỗi
+## 9. Distinguish Symptoms to Isolate Faults
 
-| Triệu chứng | Giả thuyết cần kiểm tra | Bằng chứng tiếp theo |
+| Symptom | Hypothesis to check | Next evidence |
 |---|---|---|
-| Không tìm thấy socket | DogStatsD chưa tạo endpoint, sai đường dẫn hoặc thiếu mount | Cấu hình Agent, loại volume, đường dẫn từ cả hai container |
-| Có socket nhưng báo permission denied | UID/GID, quyền thư mục, quyền socket hoặc chính sách runtime | Kiểm tra bằng tài khoản ứng dụng, xem log hệ điều hành/runtime |
-| Connection refused sau lần restart | Endpoint cũ, Agent chưa nghe lại hoặc client chưa phục hồi | Kiểu mount thư mục, thời điểm Agent sẵn sàng, phiên bản client |
-| Không có lỗi gửi nhưng metric chưa xuất hiện | Client còn buffer, dữ liệu chưa được xử lý, sai nơi hoặc thời gian truy vấn | Flush thử trong lab, status Agent, log gửi dữ liệu và bộ lọc |
-| Metric xuất hiện, thiếu tag container | Chưa bật đúng cơ chế, metadata thiếu, namespace không phù hợp | Hai tùy chọn origin detection, thông tin client, metadata Agent |
-| Metric thiếu đúng `pod_name` | Mức tag cardinality không gồm tag đó | Đối chiếu danh sách tag với mức low/orchestrator/high |
-| Một số nguồn mất metric khi tải cao | Hàng đợi, gói bị bỏ, Agent thiếu tài nguyên hoặc bản tin quá lớn | Telemetry client, tài nguyên Agent và số liệu trước/sau thay đổi |
-| Tag service sai hoặc có nhiều giá trị | Ứng dụng và môi trường khai báo không nhất quán | Tag trực tiếp, tag toàn cục, metadata của container được nhận diện |
+| Socket not found | DogStatsD has not created the endpoint, wrong path, or missing mount | Agent config, volume type, paths from both containers |
+| Socket exists but permission denied | UID/GID, directory permissions, socket permissions, or runtime policy | Test as app account, check OS/runtime logs |
+| Connection refused after restart | Stale endpoint, Agent not listening again yet, or client not recovering | Directory mount type, Agent readiness timing, client version |
+| No send errors but metric missing | Client still buffering, data not yet processed, wrong target or query time | Flush in lab, Agent status, submission logs, and filters |
+| Metric appears, missing container tags | Mechanism not enabled, missing metadata, mismatched namespace | Both origin detection options, client info, Agent metadata |
+| Metric missing specifically `pod_name` | Tag cardinality level does not include that tag | Compare tag list against low/orchestrator/high |
+| Some sources lose metrics under high load | Full queues, dropped packets, Agent under-resourced, or oversized messages | Client telemetry, Agent resources, before/after counts |
+| Wrong or multi-valued service tag | Inconsistent app and environment declarations | Direct tags, global tags, metadata of detected container |
 
-Giữ cách điều tra theo lớp: endpoint → quyền và mount → bản tin → Agent nhận → Agent gửi → Datadog có dữ liệu → danh tính đúng. Cách này tránh thay đổi tag cardinality để xử lý một lỗi vốn do sai đường dẫn socket.
+Keep investigation layered: endpoint → permissions and mounts → message → Agent receives → Agent forwards → Datadog has data → identity is right. This prevents changing tag cardinality to fix what is actually a wrong socket path.
 
-Một socket tồn tại chỉ là bằng chứng về đối tượng filesystem. Một lời gọi gửi thành công chỉ là bằng chứng tại chặng client. Một biểu đồ có điểm chỉ là bằng chứng đã có dữ liệu phù hợp truy vấn. Kết luận “luồng chạy đúng” cần nối các bằng chứng này với cùng workload và cùng thời gian thử.
+An existing socket is only evidence of a filesystem object. A successful send call is only evidence at the client stage. A chart showing points is only evidence that data matched the query. Concluding "the pipeline works properly" requires linking this evidence to the same workload and the same test window.
 
-## 10. Hiệu năng và mất dữ liệu vẫn cần được quan sát
+## 10. Performance and Data Loss Still Need Observation
 
-Ở tải lớn, UDS vẫn có thể gặp hàng đợi đầy hoặc phía nhận xử lý không kịp. Trước khi điều chỉnh buffer, giữ một mức tải thử có thể lặp lại và ghi lại tần suất gọi, số tag, tài nguyên Agent, lỗi client cùng số liệu mất gói.
+At high load, UDS can still encounter full queues or slow receiver processing. Before tuning buffers, maintain a repeatable test load and record call rates, tag counts, Agent resources, client errors, and packet-loss metrics.
 
-Client chính thức có các lựa chọn buffering và telemetry. Những metric như `datadog.dogstatsd.client.packets_sent`, `datadog.dogstatsd.client.packets_dropped` và tag `client_transport:uds`, khi được thư viện hỗ trợ và bật, giúp kiểm tra chặng phát. Tăng buffer có thể tăng mức dùng bộ nhớ; phải đo thay vì coi đó là cách chữa mọi lỗi. [Gửi số lượng lớn metric](https://docs.datadoghq.com/extend/dogstatsd/high_throughput/).
+The official client provides buffering and telemetry options. Metrics such as `datadog.dogstatsd.client.packets_sent`, `datadog.dogstatsd.client.packets_dropped`, and the `client_transport:uds` tag—when supported and enabled by the library—help inspect the emission stage. Increasing buffers can raise memory usage; measure rather than treating it as a fix-all. [High-throughput metric submission](https://docs.datadoghq.com/extend/dogstatsd/high_throughput/).
 
-Không đặt tiêu chí thành công chỉ là “không có exception”. Với đường gửi bất đồng bộ, lỗi có thể xuất hiện ở telemetry hoặc log thay vì ngay tại lời gọi tạo metric. Cũng cần cân nhắc trường hợp đường truyền thu thập đang hỏng khiến chính telemetry của client không tới được Datadog.
+Do not define success merely as "no exceptions." With asynchronous sending, errors may appear in telemetry or logs rather than at the metric call itself. Also consider the case where a broken collection path prevents the client's own telemetry from reaching Datadog.
 
-Nếu đổi từ UDP sang UDS, giữ nguyên một bài thử nhỏ trước khi tăng tải. So sánh cùng nguồn, cùng tên metric và cùng quy tắc tag; nếu đồng thời thay cả transport, client, loại metric và tag thì rất khó giải thích nguyên nhân thay đổi.
+If switching from UDP to UDS, keep a small baseline test before increasing load. Compare the same source, metric name, and tagging rules; changing transport, client, metric type, and tags all at once makes it very hard to explain what caused any difference.
 
-## 11. Nhận diện nguồn và chi phí tag
+## 11. Origin Detection and Tag Cost
 
-Nguồn được nhận diện chính xác giúp tìm lỗi theo workload, nhưng thêm định danh của từng instance có thể tạo thêm nhiều chuỗi thời gian. Hãy tách nhu cầu “biết ứng dụng nào bị lỗi” khỏi nhu cầu “giữ mọi container ID trong mọi metric lâu dài”.
+Accurate origin detection helps isolate issues by workload, but adding per-instance identifiers can create many more time series. Separate the need to "know which application is failing" from "keep every container ID on every metric long-term."
 
-Ví dụ giả định có ba dịch vụ, hai môi trường và một metric. Nếu mỗi dịch vụ có nhiều replica thay đổi liên tục, thêm tag container ID sẽ làm các replica không còn gộp vào cùng bộ tag ổn định. Đây là mô hình lý giải sự tăng số chuỗi, không phải công thức tính hóa đơn.
+Hypothetically, consider three services, two environments, and one metric. If each service has multiple churning replicas, adding a container ID tag prevents replicas from aggregating into the same stable tag set. This illustrates series growth, not a billing formula.
 
-Một thiết kế thực tế có thể dùng `env`, `service`, `operation` với tập giá trị hữu hạn cho dashboard tổng quan. Khi cần điều tra instance, sử dụng tập tag được hỗ trợ và đã cân nhắc theo nhu cầu vận hành. Không đặt tất cả sang high chỉ để làm xuất hiện một tag chưa hiểu nguồn gốc.
+A practical design might use `env`, `service`, and `operation` with finite values for overview dashboards. When instance-level investigation is needed, use supported tag sets weighed against operational needs. Do not set everything to `high` just to surface a tag whose origin you have not traced.
 
-Quyết định cardinality cần được kiểm tra với dữ liệu thật: tag nào được thêm, số tổ hợp nào tăng và dashboard hoặc monitor nào thực sự dùng chúng. Sau khi rollout, quan sát cả khả năng điều tra lẫn lượng custom metric thay đổi; chuyển sang UDS không tự giảm số chuỗi phát sinh từ thiết kế tag.
+Cardinality decisions should be checked with real data: which tags were added, which combination counts grew, and which dashboards or monitors actually use them. After rollout, watch both troubleshooting effectiveness and custom metric volume changes; switching to UDS does not automatically reduce series created by tag design.
 
-## 12. Bài thực hành có thể lặp lại
+## 12. Repeatable Lab Exercise
 
-Chuẩn bị một host Linux hoặc cluster lab có Agent đang hoạt động. Chỉ thay đổi cấu hình của môi trường thử nghiệm đã được cho phép.
+Prepare a Linux host or lab cluster with a running Agent. Only modify configuration in an authorized test environment.
 
-1. Ghi lại phiên bản Agent, client, mô hình host/container và đường dẫn socket nhìn từ ứng dụng.
-2. Bật hoặc xác minh endpoint UDS; kiểm tra loại đối tượng và quyền.
-3. Phát gauge thử từ ứng dụng và tìm metric theo `env:lab`.
-4. Xác nhận tag do ứng dụng gửi xuất hiện, sau đó kiểm tra riêng tag do môi trường bổ sung.
-5. Chạy nguồn gửi thứ hai với service và giá trị khác; đối chiếu dữ liệu hai nguồn.
-6. Khởi động lại Agent trong lab, tiếp tục phát metric và ghi lại khả năng phục hồi.
-7. Tạo một lỗi có chủ ý bằng cách dùng đường dẫn socket sai ở một nguồn thử; xác nhận vị trí lỗi được quan sát.
-8. Khôi phục cấu hình đúng, gửi lại và chứng minh cả đường truyền lẫn danh tính nguồn đã phục hồi.
+1. Record the Agent version, client version, host/container model, and socket path seen by the application.
+2. Enable or verify the UDS endpoint; check object type and permissions.
+3. Emit a test gauge from the application and locate the metric via `env:lab`.
+4. Confirm app-sent tags appear, then separately verify environment-added tags.
+5. Run a second sender with a different service and value; reconcile data from both sources.
+6. Restart the Agent in the lab, continue emitting metrics, and record recovery behavior.
+7. Deliberately introduce an error using a wrong socket path on one test source; confirm where the error is observed.
+8. Restore the correct config, send again, and prove both transport and origin identity recovered.
 
-Kết quả thực hành nên ghi bằng bảng ngắn:
+Record lab results in a short table:
 
-| Bằng chứng | Nội dung cần lưu |
+| Evidence | Details to save |
 |---|---|
-| Cấu hình endpoint | Đường dẫn trong Agent và trong ứng dụng |
-| Điều kiện nền tảng | Cùng host/node, cách mount, tài khoản chạy |
-| Lần gửi thử | Thời điểm, tên metric, giá trị, service |
-| Nhận diện nguồn | Cơ chế sử dụng, tag kỳ vọng và tag thực tế |
-| Phục hồi | Kết quả sau Agent restart và sau khi sửa đường dẫn sai |
-| Giới hạn | Tag không có ở mức cardinality đang chọn hoặc tính năng chưa được môi trường hỗ trợ |
+| Endpoint configuration | Paths in Agent and in application |
+| Platform conditions | Same host/node, mount setup, run account |
+| Test send | Timestamp, metric name, value, service |
+| Origin detection | Mechanism used, expected tags, and actual tags |
+| Recovery | Result after Agent restart and after fixing wrong path |
+| Limitations | Tags absent at chosen cardinality level or features unsupported by environment |
 
-Không ghi API key vào báo cáo. Ứng dụng gửi qua DogStatsD cục bộ không cần chứa API key của Agent chỉ để phát các metric trong bài.
+Do not include API keys in the report. An application sending via local DogStatsD does not need the Agent's API key just to emit the metrics in this exercise.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-- Vì sao mount một file socket có thể hoạt động ban đầu nhưng hỏng sau khi Agent khởi động lại?
-- Endpoint tồn tại trên host có chứng minh tiến trình trong container truy cập được không?
-- `DD_DOGSTATSD_ORIGIN_DETECTION` khác `DD_DOGSTATSD_ORIGIN_DETECTION_CLIENT` ở điểm nào?
-- Vì sao tag `service` xuất hiện chưa chứng minh origin detection hoạt động?
-- Nếu metric có `kube_namespace` nhưng không có `pod_name`, cần kiểm tra điều gì trước khi kết luận lỗi?
-- Khi cả Agent và ứng dụng đều không báo lỗi nhưng metric vắng trên Datadog, bạn sẽ kiểm tra những chặng nào?
-- Tại sao tăng cardinality có thể cải thiện khả năng điều tra nhưng cũng làm tăng lượng custom metric?
-- Với nền tảng không cho host PID namespace hoặc host volume, bạn cần xác minh khả năng hỗ trợ nào trước khi chọn giải pháp?
+- Why can bind-mounting a single socket file work initially and then break after an Agent restart?
+- Does the endpoint existing on the host prove a container process can access it?
+- How does `DD_DOGSTATSD_ORIGIN_DETECTION` differ from `DD_DOGSTATSD_ORIGIN_DETECTION_CLIENT`?
+- Why does seeing the `service` tag not prove origin detection is working?
+- If a metric has `kube_namespace` but lacks `pod_name`, what should you check before concluding there is an error?
+- When neither the Agent nor the app reports errors yet the metric is absent in Datadog, which hops will you inspect?
+- Why can increasing cardinality improve troubleshooting while also increasing custom metric volume?
+- On a platform that disallows host PID namespaces or host volumes, what support must you verify before selecting a solution?
 
-Một cấu hình có thể vận hành được cần trả lời rõ ba điểm: ứng dụng gửi đến endpoint nào, Agent dùng thông tin gì để nhận diện nguồn và bằng chứng nào xác nhận metric có đúng tag trên Datadog.
+An operable configuration must clearly answer three things: which endpoint the application sends to, what information the Agent uses to detect origin, and what evidence confirms the metric carries the right tags in Datadog.

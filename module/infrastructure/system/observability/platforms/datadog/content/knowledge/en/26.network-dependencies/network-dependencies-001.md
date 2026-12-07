@@ -1,175 +1,175 @@
-# Phân biệt Cloud Network Monitoring và Network Device Monitoring
+# Distinguishing Cloud Network Monitoring and Network Device Monitoring
 
-Khi một API chậm, nhóm ứng dụng cần biết dịch vụ nào đang gọi dịch vụ nào, luồng nào tăng độ trễ và kết nối nào thất bại. Khi một đường uplink bất ổn, nhóm mạng cần biết thiết bị nào bị ảnh hưởng, interface nào tăng lỗi hoặc băng thông nào gần giới hạn. Hai góc nhìn có liên hệ nhưng cần nguồn dữ liệu khác nhau.
+When an API is slow, the application team needs to know which service is calling which, which flow has increased latency, and which connections are failing. When an uplink is unstable, the network team needs to know which device is affected, which interface is seeing increased errors, or which bandwidth is near its limit. The two perspectives are related but require different data sources.
 
-Trong Datadog, **Cloud Network Monitoring (CNM)** tập trung vào giao tiếp giữa các endpoint và workload; **Network Device Monitoring (NDM)** tập trung vào thiết bị mạng cùng interface và trạng thái của chúng. Bài học thuộc chương **Mạng và phụ thuộc**, hướng dẫn chọn đúng góc nhìn, hiểu giới hạn và kết hợp dữ liệu để điều tra. Các topology, tên dịch vụ và số liệu trong bài là ví dụ giả định, không phải dữ liệu đã thu từ một hệ thống thật.
+In Datadog, **Cloud Network Monitoring (CNM)** focuses on communication between endpoints and workloads; **Network Device Monitoring (NDM)** focuses on network devices along with their interfaces and status. This lesson belongs to the **Network and Dependencies** chapter, guiding how to choose the right perspective, understand limitations, and combine data for investigation. The topologies, service names, and figures in this lesson are hypothetical examples, not data collected from a real system.
 
-## 1. Bắt đầu từ câu hỏi vận hành
+## 1. Start from the operational question
 
-Không chọn sản phẩm chỉ vì hệ thống đang ở cloud hay on-premises. Hãy chỉ rõ điều cần giải thích:
+Do not choose a product solely because the system is on cloud or on-premises. Specify what needs to be explained:
 
-| Câu hỏi | Góc nhìn cần ưu tiên | Bằng chứng tiếp theo |
+| Question | Perspective to prioritize | Next evidence |
 | --- | --- | --- |
-| Dịch vụ orders đang giao tiếp với những endpoint nào? | CNM | Tag workload, hướng client/server và thời gian |
-| Luồng từ một nhóm pod tới database có bất thường không? | CNM | TCP, lưu lượng, metadata và APM/DBM |
-| Switch có interface lỗi hoặc gần đầy băng thông không? | NDM | Counter, tốc độ, trạng thái và profile |
-| Router hoặc firewall có vấn đề phần cứng không? | NDM | Metrics thiết bị được hỗ trợ, traps/logs |
-| Traffic nào chiếm đường uplink? | Flow records từ thiết bị nếu có | NetFlow Monitoring và metrics interface |
-| Gói tin đi qua những hop nào, đường đi đổi ở đâu? | Network Path hoặc phép đo đường đi phù hợp | Góc nhìn nguồn, giao thức và giới hạn phản hồi |
-| Vì sao một request trả HTTP 500? | APM, logs và dữ liệu ứng dụng | Mạng có thể là một thành phần nguyên nhân |
+| Which endpoints is the orders service communicating with? | CNM | Workload tags, client/server direction, and time |
+| Is the flow from a group of pods to the database abnormal? | CNM | TCP, traffic volume, metadata, and APM/DBM |
+| Does the switch have interface errors or near-saturated bandwidth? | NDM | Counters, throughput rate, status, and profile |
+| Does the router or firewall have a hardware issue? | NDM | Supported device metrics, traps/logs |
+| Which traffic is consuming the uplink? | Flow records from the device if available | NetFlow Monitoring and interface metrics |
+| Which hops do packets traverse, and where does the path change? | Network Path or appropriate path measurement | Source perspective, protocol, and response limitations |
+| Why did a request return HTTP 500? | APM, logs, and application data | Network may be one contributing component |
 
-Câu hỏi tốt chứa đối tượng, phạm vi và thời gian. “Mạng có lỗi không?” quá rộng. “Các kết nối từ orders ở zone A tới database B tăng RTT sau 10:00 hay không?” có thể kiểm tra bằng dữ liệu cụ thể.
+A good question contains the target, scope, and time. "Is the network broken?" is too broad. "Did connections from orders in zone A to database B show increased RTT after 10:00?" can be verified with concrete data.
 
-## 2. So sánh ngắn gọn hai góc nhìn
+## 2. Brief comparison of the two perspectives
 
-| Tiêu chí | Cloud Network Monitoring | Network Device Monitoring |
+| Criterion | Cloud Network Monitoring | Network Device Monitoring |
 | --- | --- | --- |
-| Đối tượng chính | Endpoint, host, container, service và giao tiếp | Router, switch, firewall, thiết bị vật lý hoặc ảo |
-| Đơn vị phân tích | Cặp client–server và nhóm theo tag | Thiết bị, interface, thành phần hoặc đối tượng quản lý |
-| Nguồn điển hình | Quan sát kết nối ở host và metadata | SNMP polling, API vendor cùng nguồn bổ sung |
-| Agent thường đặt ở đâu? | Trên các host/workload được hỗ trợ cần quan sát | Collector có đường quản lý tới thiết bị |
-| Câu hỏi mạnh | Ai giao tiếp với ai, traffic và kết nối biến động ra sao? | Thiết bị/cổng có khỏe và còn dung lượng không? |
-| Bản đồ điển hình | Quan hệ giao tiếp được quan sát | Quan hệ thiết bị/interface được thu thập |
-| Phần cần bổ sung | Logic request, đường hop và phần mạng không được quan sát | Ngữ cảnh ứng dụng và traffic chi tiết nếu chưa có flow data |
+| Primary targets | Endpoints, hosts, containers, services, and communication | Routers, switches, firewalls, physical or virtual appliances |
+| Unit of analysis | Client–server pairs and tag-based groupings | Devices, interfaces, components, or managed objects |
+| Typical sources | Host-level connection observation and metadata | SNMP polling, vendor APIs, and supplementary sources |
+| Where is the Agent typically placed? | On supported hosts/workloads to be observed | Collector with management reachability to devices |
+| Strong questions | Who communicates with whom, and how do traffic and connections fluctuate? | Are devices/ports healthy and do they have remaining capacity? |
+| Typical map | Observed communication relationships | Collected device/interface relationships |
+| What needs supplementation | Request logic, hop path, and unobserved network segments | Application context and detailed traffic if flow data is absent |
 
-Đây là cách chọn điểm bắt đầu, không phải danh sách tính năng đóng kín. Mỗi sản phẩm có các tích hợp và khả năng mở rộng; kiểm tra tính hỗ trợ của môi trường và phiên bản hiện hành trước khi thiết kế triển khai.
+This is a way to pick a starting point, not a closed feature list. Each product has integrations and extensibility; verify support for your current environment and version before designing a deployment.
 
-“Cloud” trong CNM không có nghĩa chỉ dùng được cho máy ở public cloud. “Device” trong NDM cũng không có nghĩa chỉ dành cho thiết bị vật lý trong trung tâm dữ liệu. Đối tượng và cơ chế thu thập mới quyết định mức phù hợp.
+"Cloud" in CNM does not mean it can only be used for machines in a public cloud. "Device" in NDM also does not mean it is only for physical hardware in a data center. The target objects and collection mechanism determine the fit.
 
-## 3. CNM tổ chức dữ liệu giao tiếp như thế nào?
+## 3. How does CNM organize communication data?
 
-CNM tổng hợp dữ liệu kết nối ở mức IP, port và process thành quan hệ giữa các endpoint có ý nghĩa như service, container, host hoặc availability zone. Các tag giúp người vận hành đọc traffic theo cấu trúc hệ thống thay vì chỉ theo địa chỉ IP. [Datadog: Cloud Network Monitoring](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/).
+CNM aggregates connection data at the IP, port, and process levels into relationships between meaningful endpoints such as services, containers, hosts, or availability zones. Tags help operators read traffic according to system structure rather than IP addresses alone. [Datadog: Cloud Network Monitoring](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/).
 
-Ví dụ hạ tầng có ba nhóm workload:
+For example, an infrastructure has three workload groups:
 
 ```text
 orders-api -> inventory-api
 orders-api -> orders-db
-orders-api -> dịch vụ thanh toán bên ngoài
+orders-api -> external payment service
 ```
 
-Theo góc nhìn ứng dụng, chúng là phụ thuộc. Theo góc nhìn host, chúng được biểu hiện bằng các kết nối có địa chỉ và cổng cụ thể. Khi tag và metadata đầy đủ, người dùng có thể gom nhiều pod ngắn hạn thành một nhóm dễ theo dõi hơn.
+From the application perspective, these are dependencies. From the host perspective, they are represented by connections with specific addresses and ports. When tags and metadata are complete, users can group many ephemeral pods into a single easier-to-track entity.
 
-Một cạnh giao tiếp chỉ cho biết có hoạt động quan sát được giữa hai đầu theo cách thu hiện tại. Nó không tự xác nhận một giao dịch nghiệp vụ đã thành công, một request đã được xử lý đúng hay hệ thống luôn phụ thuộc vào cạnh đó. Một tác vụ backup cũng có thể tạo traffic lớn nhưng không nằm trên đường xử lý API trực tiếp.
+A communication edge only indicates observed activity between two ends under the current collection method. It does not by itself confirm that a business transaction succeeded, that a request was processed properly, or that the system always depends on that edge. A backup job can also generate heavy traffic without being on the direct API request path.
 
-## 4. NDM tổ chức dữ liệu thiết bị như thế nào?
+## 4. How does NDM organize device data?
 
-NDM cung cấp góc nhìn về thiết bị mạng và interface: trạng thái, lưu lượng, mức sử dụng cùng metrics do thiết bị/profile hỗ trợ. Agent thường chạy trên một collector có đường truy cập tới thiết bị, thay vì được cài như phần mềm thông thường lên từng switch. [Datadog: Network Device Monitoring](https://docs.datadoghq.com/network_monitoring/devices/), [NDM Setup](https://docs.datadoghq.com/network_monitoring/devices/setup/).
+NDM provides visibility into network devices and interfaces: status, traffic, utilization, and metrics supported by the device/profile. The Agent typically runs on a collector with reachability to the device, rather than being installed like regular software onto each switch. [Datadog: Network Device Monitoring](https://docs.datadoghq.com/network_monitoring/devices/), [NDM Setup](https://docs.datadoghq.com/network_monitoring/devices/setup/).
 
-Ví dụ nhóm mạng cần theo dõi:
+Example of a network group to monitor:
 
 ```text
 switch-rack-a
-  uplink-1: trạng thái, byte rate, errors, discards
-  access-ports: thiết bị kết nối và mức sử dụng
+  uplink-1: status, byte rate, errors, discards
+  access-ports: connected devices and utilization
 
 edge-firewall
-  trạng thái thiết bị, tài nguyên, interface và sự kiện hỗ trợ
+  device status, resources, interfaces, and supported events
 ```
 
-Không phải thiết bị nào cũng cung cấp cùng một bộ metric. Một profile nhận diện model và ánh xạ các đối tượng quản lý cần thiết; một số chỉ số chỉ tồn tại trên vendor, firmware hoặc cấu hình nhất định.
+Not every device provides the same metric set. A profile identifies the model and maps the required managed objects; some indicators only exist on specific vendors, firmware versions, or configurations.
 
-Thiết bị quản lý còn phản hồi không chứng minh mọi traffic đi qua nó đều tốt. Một interface mang dữ liệu có thể lỗi trong khi management plane vẫn khỏe. Ngược lại, collector không đọc được SNMP không tự chứng minh thiết bị đã ngừng chuyển tiếp lưu lượng.
+A management interface still responding does not prove all traffic passing through it is healthy. A data-carrying interface can fail while the management plane remains healthy. Conversely, a collector failing to read SNMP does not by itself prove the device has stopped forwarding traffic.
 
-## 5. Nguồn dữ liệu CNM và điều kiện triển khai
+## 5. CNM data sources and deployment prerequisites
 
-Trên Linux được hỗ trợ, CNM dùng cơ chế quan sát như eBPF; trên Windows dùng network driver phù hợp. Điều kiện kernel, Agent, runtime container và nền tảng quản lý có khác biệt. Một số môi trường có cách triển khai riêng, nên không lấy một công thức quyền từ host Linux áp cho mọi cluster. [Datadog: Cloud Network Monitoring Setup](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/setup/).
+On supported Linux systems, CNM uses observation mechanisms such as eBPF; on Windows, it uses an appropriate network driver. Kernel, Agent, container runtime, and managed platform requirements differ. Some environments have specific deployment methods, so do not take one permission recipe from a Linux host and apply it to every cluster. [Datadog: Cloud Network Monitoring Setup](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/setup/).
 
-Việc đã cài Agent cho metrics cơ bản không chứng minh system-probe hoặc thành phần mạng đã hoạt động. Cần kiểm tra cấu hình hiệu lực, trạng thái thu, quyền và một luồng thử có thể nhận diện.
+Having the Agent installed for basic metrics does not prove that `system-probe` or the network component is operational. You must check effective configuration, collection status, permissions, and an identifiable test flow.
 
-Thu thập ở host tạo ranh giới quan sát rõ: nếu workload hoặc môi trường không được hỗ trợ, không có collector cần thiết hoặc đường đi không nằm trong phạm vi thu, dữ liệu có thể thiếu. Có thể nhìn thấy traffic tới endpoint không cài Agent từ phía được quan sát, nhưng mức metadata và thông tin hai phía có thể khác nhau.
+Host-based collection creates clear observation boundaries: if a workload or environment is unsupported, lacks the required collector, or the path lies outside collection scope, data may be missing. Traffic to an endpoint without the Agent installed can be seen from the observed side, but metadata depth and two-sided details may differ.
 
-Chuẩn bị collector đủ để quan sát đường giao tiếp quan trọng. Cài thử trên một máy không có workload đại diện thường chưa đủ để đánh giá giá trị của bản đồ phụ thuộc.
+Prepare sufficient collectors to observe critical communication paths. A trial install on a single machine without representative workloads is usually insufficient to evaluate the value of a dependency map.
 
-## 6. Nguồn dữ liệu NDM: polling, API và sự kiện
+## 6. NDM data sources: polling, API, and events
 
-SNMP polling đọc các đối tượng quản lý theo chu kỳ. Agent cần đường tới địa chỉ quản lý, credential và profile phù hợp. NDM hỗ trợ SNMP v1/v2/v3; các metric có được còn phụ thuộc đối tượng thiết bị cung cấp. [Datadog: SNMP Metrics](https://docs.datadoghq.com/network_monitoring/devices/snmp_metrics/).
+SNMP polling reads managed objects periodically. The Agent needs reachability to the management address, credentials, and an appropriate profile. NDM supports SNMP v1/v2/v3; available metrics also depend on the objects exposed by the device. [Datadog: SNMP Metrics](https://docs.datadoghq.com/network_monitoring/devices/snmp_metrics/).
 
-API integration của vendor có thể thu từ controller hoặc manager. Nguồn ấy có vòng đời xác thực, hạn mức API, độ trễ và phạm vi thiết bị riêng; không suy kết quả từ SNMP và API luôn giống nhau.
+Vendor API integrations can collect from a controller or manager. That source has its own authentication lifecycle, API rate limits, latency, and device scope; do not assume results from SNMP and API are always identical.
 
-SNMP traps là thông báo do thiết bị gửi khi có sự kiện. Chúng có thể bổ sung biến động ngắn giữa hai lần polling, nhưng không thay toàn bộ chuỗi metric. Cần cấu hình phía gửi, phía nhận và đường mạng; bật polling không tự bật trap receiver. [Datadog: SNMP Traps](https://docs.datadoghq.com/network_monitoring/devices/snmp_traps/).
+SNMP traps are notifications sent by a device when an event occurs. They can supplement short-lived changes between polling intervals, but do not replace the full metric series. Both sender, receiver, and network path must be configured; enabling polling does not automatically enable the trap receiver. [Datadog: SNMP Traps](https://docs.datadoghq.com/network_monitoring/devices/snmp_traps/).
 
-Syslog và dữ liệu cấu hình, nếu được thu bằng nhánh hỗ trợ, cũng giúp giải thích thay đổi. “NDM đã nhận thiết bị” không có nghĩa mọi nguồn bổ sung đã được bật. Nghiệm thu từng nguồn và ghi rõ phần nào chưa có.
+Syslog and configuration data, if collected through a supported path, also help explain changes. "NDM detected the device" does not mean all supplementary sources are enabled. Validate each source and explicitly document which parts are missing.
 
-## 7. Hai loại bản đồ không có cùng ý nghĩa
+## 7. Two map types do not share the same meaning
 
 ```mermaid
 flowchart TB
-    subgraph Goc_nhin_workload[CNM: giao tiếp được quan sát]
+    subgraph Workload_view[CNM: observed communication]
         A[orders-api] --> B[inventory-api]
         A --> C[orders-db]
     end
-    subgraph Goc_nhin_thiet_bi[NDM: quan hệ thiết bị và interface]
-        D[Switch rack] --- E[Switch aggregation]
-        E --- F[Firewall hoặc router]
+    subgraph Device_view[NDM: device and interface relationships]
+        D[Rack switch] --- E[Aggregation switch]
+        E --- F[Firewall or router]
     end
 ```
 
-Hai sơ đồ có thể liên quan cùng lưu lượng thực tế nhưng không tự ánh xạ một-một. Một cạnh orders→database có thể qua nhiều hop; một uplink có thể mang traffic của hàng trăm dịch vụ.
+The two diagrams may relate to the same live traffic but do not automatically map one-to-one. An `orders→database` edge may traverse multiple hops; a single uplink may carry traffic for hundreds of services.
 
-Device Topology Map dựa vào dữ liệu topology được thiết bị cung cấp; các điều kiện như LLDP/CDP và SNMP cần được đáp ứng theo hướng dẫn. Nó không phải bản ghi đường đi thực tế của từng packet. [Datadog: Device Topology Map](https://docs.datadoghq.com/network_monitoring/devices/topology/).
+Device Topology Map relies on topology data provided by devices; prerequisites such as LLDP/CDP and SNMP must be met according to the documentation. It is not a record of the actual path of every packet. [Datadog: Device Topology Map](https://docs.datadoghq.com/network_monitoring/devices/topology/).
 
-Tương tự, bản đồ CNM không tự vẽ chính xác chuỗi cổng vật lý giữa hai workload. Route bất đối xứng, overlay, NAT, load balancer hoặc firewall có thể làm việc ánh xạ cần thêm bằng chứng.
+Similarly, a CNM map does not automatically draw the exact sequence of physical ports between two workloads. Asymmetric routing, overlays, NAT, load balancers, or firewalls may require additional evidence to map.
 
-Khi bàn giao ảnh bản đồ, ghi rõ loại quan hệ mà cạnh đại diện. Tránh gọi mọi hình có node và cạnh là “toàn bộ topology mạng” mà không nêu nguồn và ranh giới.
+When handing over map screenshots, state clearly what relationship the edges represent. Avoid calling every diagram with nodes and edges "the entire network topology" without stating its source and boundaries.
 
-## 8. Phân biệt metric mạng với metric ứng dụng
+## 8. Distinguishing network metrics from application metrics
 
-Trong CNM Network Analytics có các góc nhìn về volume, throughput, TCP retransmits và RTT theo cặp endpoint/nhóm dữ liệu được chọn. Metadata chưa phân giải có thể xuất hiện dưới dạng chưa xác định, không đồng nghĩa không có traffic. [Datadog: Network Analytics](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/network_analytics/).
+In CNM Network Analytics, there are views for volume, throughput, TCP retransmits, and RTT by selected endpoint pair or data group. Unresolved metadata may appear as unidentified, which does not mean there is no traffic. [Datadog: Network Analytics](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/network_analytics/).
 
-Đọc các đại lượng cùng phạm vi:
+Read quantities within the same scope:
 
-| Đại lượng | Có thể giúp biết | Không tự chứng minh |
+| Metric | Can help reveal | Does not by itself prove |
 | --- | --- | --- |
-| Throughput/volume | Lượng dữ liệu quan sát trong thời gian | Số giao dịch nghiệp vụ thành công |
-| TCP RTT | Đặc tính round trip ở tầng TCP theo cách đo | Tổng latency của API |
-| Retransmissions | TCP có phát lại dữ liệu | Tỷ lệ packet loss chính xác ở một cổng cụ thể |
-| Connection failures | Nhóm thất bại kết nối được thu | Mọi lỗi HTTP hoặc logic ứng dụng |
-| DNS metrics | Đặc tính truy vấn DNS được quan sát | Mọi cơ chế phân giải tên của mọi workload |
+| Throughput/volume | Observed data volume over time | Number of successful business transactions |
+| TCP RTT | Transport-layer round-trip characteristics per measurement method | Total API latency |
+| Retransmissions | TCP is retransmitting data | Exact packet loss rate on a specific port |
+| Connection failures | Collected connection failure groups | All HTTP errors or application logic failures |
+| DNS metrics | Observed DNS query characteristics | Every name resolution mechanism of all workloads |
 
-RTT thấp vẫn có thể đi cùng một API rất chậm do database, CPU hoặc chờ pool. RTT tăng có thể củng cố giả thuyết liên quan đường mạng, nhưng chưa chỉ ra router nào có lỗi.
+Low RTT can still accompany a very slow API caused by database, CPU, or pool waiting. Increased RTT can reinforce a network-related hypothesis, but does not point out which router has a fault.
 
-Retransmissions có nhiều ngữ cảnh như mất gói, tắc nghẽn hoặc hành vi đường truyền. Đối chiếu tốc độ gửi, thời gian, endpoint và dữ liệu thiết bị trước khi quy lỗi cho một hop.
+Retransmissions have multiple contexts such as packet loss, congestion, or link behavior. Cross-check send rate, timing, endpoints, and device data before blaming a single hop.
 
-## 9. Đọc metric interface cùng dung lượng thật
+## 9. Reading interface metrics alongside real capacity
 
-NDM thường cho góc nhìn theo interface, nhưng cần xác nhận counter và đơn vị của từng metric. Counter byte tích lũy khác tốc độ byte/giây. Tốc độ cổng vật lý khác băng thông circuit được cấp hoặc giới hạn shaping.
+NDM typically provides an interface-level view, but the counter and unit of each metric must be verified. A cumulative byte counter differs from a bytes-per-second rate. Physical port speed differs from provisioned circuit bandwidth or shaping limits.
 
-Ví dụ một cổng 1Gbps nối circuit chỉ được cấp 100Mbps. Nếu dashboard dùng 1Gbps làm mẫu số, traffic 90Mbps trông như 9%; so với circuit 100Mbps, nó đã là 90%. Chỉ số utilization cần mẫu số phù hợp mục tiêu vận hành.
+For example, a 1Gbps port connects a circuit provisioned for only 100Mbps. If a dashboard uses 1Gbps as the denominator, 90Mbps of traffic looks like 9%; relative to the 100Mbps circuit, it is already 90%. Utilization metrics require a denominator suited to the operational goal.
 
-Đơn vị cũng cần thống nhất: byte/giây nhân tám mới thành bit/giây, trước khi áp các tiền tố tương ứng. Không so một widget MB/s với một ngưỡng Mbps mà giữ nguyên số.
+Units must also be consistent: bytes/second multiplied by eight equals bits/second before applying corresponding prefixes. Do not compare an MB/s widget directly against an Mbps threshold using the raw number.
 
-Các giá trị errors và discards là đầu mối theo định nghĩa của thiết bị. Không đồng nhất mọi discard với hỏng cáp; queue policy, congestion hoặc cơ chế nền tảng khác có thể liên quan. Phân biệt admin down, operational down và trạng thái dự kiến của cổng không dùng.
+Errors and discards values are clues according to device definitions. Do not equate every discard with a bad cable; queue policy, congestion, or other underlying mechanisms may be involved. Distinguish admin down, operational down, and the expected state of unused ports.
 
-Counter có thể reset sau reboot hoặc thay đổi interface; định danh/ifIndex có thể đổi theo thiết bị. Kiểm tra nguồn và cách tính rate trước khi diễn giải một đỉnh bất thường thành sự cố traffic thật.
+Counters can reset after a reboot or interface change; identifiers/ifIndex can change depending on the device. Verify the source and rate calculation method before interpreting an anomalous spike as a real traffic incident.
 
-## 10. NetFlow Monitoring khác dữ liệu kết nối CNM
+## 10. NetFlow Monitoring differs from CNM connection data
 
-Datadog NetFlow Monitoring nhận flow records từ thiết bị có khả năng export, chẳng hạn NetFlow, IPFIX hoặc sFlow theo nhánh được hỗ trợ. Nó hữu ích để phân tích top talkers và traffic qua thiết bị/interface. Thu SNMP không phải điều kiện bắt buộc để nhận flow, dù metadata thiết bị có thể bổ sung giá trị. [Datadog: NetFlow Monitoring](https://docs.datadoghq.com/network_monitoring/netflow/).
+Datadog NetFlow Monitoring receives flow records from capable exporting devices, such as NetFlow, IPFIX, or sFlow via supported paths. It is useful for analyzing top talkers and traffic through devices/interfaces. SNMP collection is not strictly required to receive flows, though device metadata can add value. [Datadog: NetFlow Monitoring](https://docs.datadoghq.com/network_monitoring/netflow/).
 
-Từ “flow” được dùng trong nhiều ngữ cảnh. CNM có dữ liệu kết nối từ góc nhìn host; NetFlow có record xuất từ thiết bị. Không giả định bật CNM là thiết bị đã gửi NetFlow, hoặc bật SNMP polling là traffic detail đã có.
+The word "flow" is used in multiple contexts. CNM has connection data from the host perspective; NetFlow has records exported from devices. Do not assume enabling CNM means devices are sending NetFlow, or enabling SNMP polling means traffic details are already available.
 
-Flow export có thể có sampling, thời gian timeout/flush và phạm vi interface khác nhau. Khi so volume với metric interface, cần hiểu bộ lọc, hướng ingress/egress và việc record đại diện phần lưu lượng nào.
+Flow exports may have sampling, timeout/flush intervals, and differing interface scopes. When comparing volume against interface metrics, understand filters, ingress/egress direction, and which portion of traffic the records represent.
 
-Không cộng volume từ CNM, flow export và counter interface như ba tập độc lập. Cùng dữ liệu có thể được nhìn ở nhiều vị trí, thậm chí qua nhiều hop. Chọn nguồn phù hợp câu hỏi và đối chiếu có giải thích để tránh đếm lặp.
+Do not sum volumes from CNM, flow exports, and interface counters as three independent sets. The same data may be observed at multiple locations, even across multiple hops. Choose the source fitting the question and reconcile with explanations to avoid double counting.
 
-## 11. Network Path và APM bổ sung phần nào?
+## 11. What do Network Path and APM add?
 
-Network Path phục vụ phép đo đường đi từ một nguồn kiểm tra tới đích. Nó có thể bổ sung thông tin hop và đặc tính đường đo theo cấu hình, khác dữ liệu giao tiếp workload đã quan sát. Tính năng scheduled/dynamic tests cần được kiểm tra theo phiên bản và thiết lập thực tế. [Datadog: Network Path Setup](https://docs.datadoghq.com/network_monitoring/network_path/setup/).
+Network Path serves path measurements from a probe source to a destination. It can supplement hop information and measured path characteristics according to configuration, differing from observed workload communication data. Scheduled/dynamic test features should be checked against the actual version and setup. [Datadog: Network Path Setup](https://docs.datadoghq.com/network_monitoring/network_path/setup/).
 
-Một hop không phản hồi phép đo không tự chứng minh nó làm rơi traffic ứng dụng. Thiết bị có thể giới hạn hoặc không trả loại phản hồi dùng trong phép kiểm tra. Đường đo cũng có thể khác theo giao thức, nguồn, thời điểm hoặc route.
+A hop not responding to probes does not by itself prove it is dropping application traffic. A device may rate-limit or omit responses for the probe type used. The measured path may also vary by protocol, source, time, or route.
 
-APM giúp đọc request, span và dependency ở tầng ứng dụng khi được instrument. Nó trả lời câu hỏi như thời gian chờ SQL hay HTTP lỗi, nhưng không tự cung cấp toàn bộ counter cổng switch. CNM có thể thấy kết nối mà ứng dụng chưa được instrument, nhưng cũng không thay mọi ngữ nghĩa request của APM.
+APM helps inspect requests, spans, and dependencies at the application layer when instrumented. It answers questions such as SQL wait time or HTTP errors, but does not automatically provide all switch port counters. CNM can see connections where the application is not yet instrumented, yet it does not replace all request semantics of APM.
 
-Giữ mỗi nguồn ở đúng vai trò: APM cho ngữ cảnh request, CNM cho giao tiếp workload, NDM cho sức khỏe thiết bị, NetFlow cho traffic xuất từ thiết bị và Network Path cho phép đo đường đi. Không cần bật tất cả nếu câu hỏi hiện tại đã có bằng chứng đủ.
+Keep each source in its proper role: APM for request context, CNM for workload communication, NDM for device health, NetFlow for device-exported traffic, and Network Path for path measurement. There is no need to enable everything if the current question already has sufficient evidence.
 
-## 12. Tags và identity quyết định khả năng nối dữ liệu
+## 12. Tags and identity determine data correlation capability
 
-Với CNM, cần xác nhận endpoint được gắn đúng service, environment, cluster, namespace hoặc zone mà query sử dụng. Metadata thiếu có thể làm traffic hiện dưới IP hoặc nhóm chưa phân giải. Không xóa traffic đó khỏi điều tra chỉ vì nhãn chưa đẹp.
+For CNM, verify that endpoints carry the right service, environment, cluster, namespace, or zone tags used by queries. Missing metadata can cause traffic to appear under raw IPs or unresolved groups. Do not remove that traffic from the investigation simply because the labels look messy.
 
-Với NDM, cần quản lý định danh thiết bị, site/location, role, vendor/model và interface. Địa chỉ quản lý trùng ở hai mạng tách biệt phải được phân biệt trong thiết kế namespace/identity phù hợp. Tên collector không nên được nhầm thành tên mọi thiết bị nó đọc.
+For NDM, manage device identity, site/location, role, vendor/model, and interfaces. Overlapping management addresses in two isolated networks must be distinguished in an appropriate namespace/identity design. A collector's name should not be mistaken for the name of every device it polls.
 
-Ví dụ danh mục tự thiết kế để phối hợp hai nhóm:
+Example self-designed catalog for coordinating two teams:
 
 ```text
 workload group: orders-api / staging / cluster-a
@@ -178,90 +178,90 @@ uplink owner:  network-platform
 collector:     collector-staging-01
 ```
 
-Danh mục chỉ gợi điểm nối; nó không chứng minh mỗi packet orders đã đi qua một interface cụ thể. Muốn gán quan hệ đó cần topology, route, flow hoặc dữ liệu phù hợp khác.
+The catalog only suggests connection points; it does not prove every `orders` packet traversed a specific interface. Assigning that relationship requires topology, routing, flows, or other appropriate data.
 
-Giữ số giá trị tag có kiểm soát. Không thêm request ID, session ID hoặc toàn bộ DNS name ngẫu nhiên vào custom metric tag. Định danh chi tiết nên ở nguồn tra cứu phù hợp và tuân theo phạm vi dữ liệu được phép gửi.
+Keep tag cardinality controlled. Do not add request IDs, session IDs, or arbitrary full DNS names into custom metric tags. Granular identifiers belong in appropriate lookup sources and must comply with allowed data scope.
 
-## 13. NAT, proxy, load balancer và service mesh tạo ranh giới
+## 13. NAT, proxies, load balancers, and service meshes create boundaries
 
-Traffic từ ứng dụng có thể đi qua proxy hoặc sidecar, đổi IP bởi NAT rồi tới load balancer. Một quan sát ở host có thể thấy peer gần nhất hoặc một identity được hệ thống phân giải, tùy khả năng thu và metadata.
+Traffic from an application may pass through a proxy or sidecar, have its IP translated by NAT, and then reach a load balancer. A host-level observation may see the nearest peer or a system-resolved identity, depending on collection capability and metadata.
 
-Điều tra bằng cách vẽ từng đoạn:
-
-```text
-Ứng dụng -> sidecar/proxy -> load balancer -> backend
-```
-
-Xác nhận nguồn nào nhìn được đoạn nào. Không suy một endpoint proxy đại diện duy nhất cho mọi backend phía sau; cũng không gán IP công khai dùng chung cho một dịch vụ cụ thể khi chưa có dữ liệu nhận diện.
-
-Mã hóa không xóa mọi thông tin kết nối như địa chỉ và lượng traffic có thể quan sát, nhưng cũng không bảo đảm nhìn thấy nội dung request. Giao thức, TLS termination và vị trí instrumentation quyết định ngữ nghĩa nào có được. Không coi CNM là hệ thống tự giải mã mọi payload.
-
-Với UDP hoặc giao thức không mang đặc tính giống TCP, không áp nguyên cách đọc RTT/retransmission của TCP. Tính năng và metric có thể khác; kiểm tra dữ liệu thực của workload thay vì lấy một bảng TCP đại diện toàn mạng.
-
-## 14. Tình huống chọn CNM làm điểm bắt đầu
-
-Sau deploy, chỉ nhóm pod orders ở một zone gọi inventory chậm hơn. Nhóm mạng chưa thấy uplink nào bị báo lỗi. Câu hỏi đầu là nhóm workload nào bị ảnh hưởng và traffic đi tới đâu.
-
-Quy trình có thể là lọc environment, client workload và đích trong CNM; tách theo zone/host nếu tag có thật. Đọc throughput, RTT, retransmits và thất bại kết nối được thu trong cùng cửa sổ. Nối trace lỗi để xác định tác động request.
-
-Nếu chỉ một nhóm host có bất thường mạng, kiểm tra cấu hình, route, DNS, policy hoặc tài nguyên của nhóm ấy. Nếu RTT bình thường nhưng trace cho thấy phần xử lý inventory kéo dài, chuyển sang ứng dụng/database theo bằng chứng.
-
-NDM chưa cần là nơi đầu tiên nếu không có vấn đề thiết bị cụ thể, nhưng có thể bổ sung khi luồng bị ảnh hưởng cùng đi qua một vùng mạng. “NDM chưa có alert” không loại trừ sự cố vì polling, phạm vi và loại metric có giới hạn.
-
-## 15. Tình huống chọn NDM làm điểm bắt đầu
-
-Nhiều ứng dụng cùng suy giảm khi đi qua một khu vực mạng. Dashboard cho thấy một thiết bị có interface flapping hoặc lỗi tăng. Câu hỏi đầu là sức khỏe thiết bị/cổng và phạm vi ảnh hưởng.
-
-Mở đúng device/interface theo thời gian. Kiểm tra trạng thái, traffic, errors/discards, dung lượng đúng và sự kiện thay đổi nếu đã thu. Đối chiếu thiết bị bên kia, topology và sự kiện cấu hình được phép xem.
-
-Sau đó dùng CNM để khoanh nhóm workload bị tác động và APM để xác định request/nghiệp vụ. Có thể bổ sung flow records để nhận diện traffic tăng đột ngột trên đường ấy. Một biểu đồ utilization cao chỉ là một phần bằng chứng; vẫn cần xem queue, policy và metric được thiết bị cung cấp.
-
-Không sửa routing, reset interface hoặc reboot thiết bị chỉ từ một đường metric. Kết quả của bước quan sát là giả thuyết và phạm vi đủ rõ để hành động vận hành theo quy trình đã được giao.
-
-## 16. Kết hợp hai góc nhìn trong một cuộc điều tra
-
-Giả sử lúc 09:40, API từ site A tới dịch vụ ở site B bắt đầu timeout. CNM cho thấy các cặp endpoint liên quan tăng RTT/retransmits. NDM cho thấy discards trên uplink site A cùng tăng; flow records ghi nhận một job sao lưu chiếm thêm lưu lượng.
-
-Chuỗi bằng chứng có thể hỗ trợ giả thuyết cạnh tranh băng thông trên đoạn mạng ấy. Tuy nhiên, cần kiểm tra phạm vi nguồn, hướng traffic, tốc độ circuit và thời gian trước khi kết luận. Cả ba đường cùng tăng không tự loại trừ một nguyên nhân chung khác.
-
-Báo cáo nên nêu mức chắc chắn:
+Investigate by drawing each segment:
 
 ```text
-Đã xác nhận: nhóm giao tiếp A->B và uplink được chỉ định
-có bất thường cùng cửa sổ; job backup tăng traffic trong record đã thu.
-
-Chưa xác nhận: mọi timeout đều đi qua uplink đó;
-chưa có phép kiểm chứng tác động của giới hạn job backup.
+Application -> sidecar/proxy -> load balancer -> backend
 ```
 
-Nếu được phép thử thay đổi, giữ phạm vi nhỏ và điều kiện dừng. Theo dõi cả metric mạng lẫn kết quả ứng dụng sau thay đổi. Một interface hết discards nhưng API vẫn timeout cho biết còn phần nguyên nhân cần điều tra.
+Confirm which source sees which segment. Do not infer a single proxy endpoint represents every backend behind it; nor assign a shared public IP to one specific service without identifying data.
 
-## 17. Lập ma trận phủ trước khi triển khai rộng
+Encryption does not erase all observable connection information such as addresses and traffic volume, nor does it guarantee visibility into request contents. Protocol, TLS termination, and instrumentation placement determine what semantics are available. Do not treat CNM as a system that automatically decrypts all payloads.
 
-| Thành phần | CNM quan sát ở đâu? | NDM/nguồn thiết bị ở đâu? | Khoảng trống cần ghi |
+For UDP or protocols without TCP-like characteristics, do not apply TCP RTT/retransmission interpretation verbatim. Capabilities and metrics may differ; inspect actual workload data rather than letting one TCP table represent the entire network.
+
+## 14. Scenario for choosing CNM as the starting point
+
+After a deploy, only the `orders` pod group in one zone calls `inventory` more slowly. The network team sees no uplink errors reported. The initial question is which workload group is affected and where the traffic goes.
+
+A workflow can filter environment, client workload, and destination in CNM; break down by zone/host if real tags exist. Read collected throughput, RTT, retransmits, and connection failures in the same window. Link error traces to determine request impact.
+
+If only one group of hosts has network anomalies, check configuration, routing, DNS, policies, or resources of that group. If RTT is normal while traces show `inventory` processing taking longer, pivot to the application/database based on the evidence.
+
+NDM does not need to be the first stop if there is no specific device issue, though it can be added when affected flows traverse a common network area. "NDM has no alerts" does not rule out an incident because polling, scope, and metric types have limits.
+
+## 15. Scenario for choosing NDM as the starting point
+
+Multiple applications degrade simultaneously when traversing a network region. A dashboard shows a device with interface flapping or rising errors. The initial question is device/port health and blast radius.
+
+Open the specific device/interface over time. Check status, traffic, errors/discards, true capacity, and change events if collected. Cross-check the peer device, topology, and viewable configuration events.
+
+Then use CNM to narrow down the affected workload group and APM to identify affected requests/business operations. Flow records can be added to identify sudden traffic spikes on that path. A high utilization chart is only one piece of evidence; queues, policies, and device-provided metrics still need review.
+
+Do not change routing, reset an interface, or reboot a device based on a single metric line. The output of the observation step is a hypothesis and scope clear enough for operational action under established procedures.
+
+## 16. Combining both perspectives in one investigation
+
+Suppose at 09:40, APIs from site A to services in site B start timing out. CNM shows related endpoint pairs experiencing increased RTT/retransmits. NDM shows discards rising concurrently on the site A uplink; flow records capture a backup job consuming extra traffic.
+
+The chain of evidence may support a bandwidth contention hypothesis on that network segment. However, verify source scope, traffic direction, circuit speed, and timing before concluding. All three curves rising together does not automatically rule out another common cause.
+
+Reports should state confidence levels:
+
+```text
+Confirmed: communication group A->B and the designated uplink
+show anomalies in the same window; backup job increased traffic in collected records.
+
+Unconfirmed: whether all timeouts traverse that uplink;
+impact of throttling the backup job has not yet been verified.
+```
+
+If permitted to test a change, keep the scope small and define stop conditions. Monitor both network metrics and application outcomes after the change. An interface clearing its discards while the API still times out indicates another part of the cause remains to be investigated.
+
+## 17. Build a coverage matrix before broad rollout
+
+| Component | Where does CNM observe? | Where is NDM/device source? | Gaps to document |
 | --- | --- | --- | --- |
-| VM ứng dụng | Host được hỗ trợ | Thiết bị vùng mạng nếu có | Host chưa bật thu mạng |
-| Kubernetes | Node/workload theo nhánh hỗ trợ | Underlay qua thiết bị quản lý được | Overlay/metadata và node không phủ |
-| Managed database | Thường từ phía client và metadata có được | API/cloud metrics phù hợp | Không cài Agent vào host do provider quản lý |
-| Switch/router | Không suy có CNM workload Agent | SNMP/API/profile | Model hoặc metric chưa hỗ trợ |
-| SaaS bên ngoài | Góc nhìn phía client nếu quan sát được | Thường không có quyền quản lý thiết bị đích | Nội bộ mạng nhà cung cấp ngoài phạm vi |
+| Application VM | Supported hosts | Network region devices if available | Hosts without network collection enabled |
+| Kubernetes | Nodes/workloads per supported path | Underlay via manageable devices | Overlays/metadata and uncovered nodes |
+| Managed database | Typically from client side and available metadata | Appropriate API/cloud metrics | Cannot install Agent on provider-managed hosts |
+| Switch/router | Do not assume CNM workload Agent exists | SNMP/API/profile | Unsupported models or metrics |
+| External SaaS | Client-side view if observable | Typically no management access to target devices | Provider internal network out of scope |
 
-Đây là mẫu hoạch định, không phải cam kết hỗ trợ từng nền tảng. Điền theo phiên bản, quyền và cấu hình thật. Mỗi khoảng trống cần được ghi như giới hạn của cuộc điều tra, không phải giá trị zero.
+This is a planning template, not a support guarantee for every platform. Fill it in according to actual versions, permissions, and configurations. Every gap should be recorded as an investigation limitation, not as a zero value.
 
-Đặc biệt với môi trường được quản lý chặt hoặc serverless, đừng mặc định có quyền triển khai thành phần host cần thiết. Chọn đường được hỗ trợ hoặc nguồn thay thế và đánh giá lại câu hỏi có thể trả lời.
+Especially in tightly managed or serverless environments, do not assume permission to deploy required host components. Choose a supported path or alternative source and re-evaluate which questions can be answered.
 
-## 18. Phác thảo cấu hình thử tối thiểu
+## 18. Minimal test configuration sketch
 
-Ví dụ khái niệm cho CNM trên host Linux đã đáp ứng yêu cầu, trong cấu hình system-probe tương ứng:
+Conceptual example for CNM on a Linux host meeting prerequisites, in the corresponding `system-probe` configuration:
 
 ```yaml
 network_config:
   enabled: true
 ```
 
-Ba dòng trên chỉ thể hiện cờ chức năng, không bao gồm cài Agent, quyền, tương thích kernel, cách restart hay đặc thù container. Đối chiếu hướng dẫn triển khai chính thức của môi trường trước khi áp dụng.
+These three lines only represent a feature flag, excluding Agent installation, permissions, kernel compatibility, restart procedures, or container specifics. Consult the official deployment guide for your environment before applying.
 
-Với NDM, ví dụ một thiết bị lab SNMPv3 trong cấu hình SNMP check:
+For NDM, example of an SNMPv3 lab device in the SNMP check configuration:
 
 ```yaml
 init_config:
@@ -281,84 +281,84 @@ instances:
       - location:lab-a
 ```
 
-IP thuộc dải minh họa, không phải thiết bị có thể truy cập. Credential, thuật toán và view đọc phải khớp thiết bị; secret backend phải được cấu hình để giải quyết `ENC[...]`. SNMPv3 cần thiết lập đúng chế độ xác thực/bảo vệ mà hai phía hỗ trợ, không phải chỉ đổi số phiên bản trong YAML.
+The IP belongs to an illustrative range, not a reachable device. Credentials, algorithms, and read views must match the device; a secret backend must be configured to resolve `ENC[...]`. SNMPv3 requires configuring the authentication/privacy modes supported by both sides, not merely changing the version number in YAML.
 
-Chỉ cấu hình một đích được phép trong bài thử đầu. Autodiscovery là một thao tác quét/thu chủ động theo phạm vi; không mở cả mạng chỉ vì công cụ có hỗ trợ phát hiện tự động.
+Configure only one authorized target in the initial test. Autodiscovery is an active scoped scan/collection operation; do not open up the entire network just because the tool supports automatic discovery.
 
-## 19. Quyền và dữ liệu cần quản lý
+## 19. Permissions and data to manage
 
-CNM có thể cần thành phần hệ thống và quyền quan sát ở host. NDM cần đường quản lý, SNMP credential hoặc token API của vendor. Cả hai đều có đường gửi telemetry tới Datadog và quyền người dùng xem dữ liệu đã gửi.
+CNM may require system components and host observation privileges. NDM requires a management path, SNMP credentials, or vendor API tokens. Both involve telemetry egress paths to Datadog and user permissions to view ingested data.
 
-Quyền cho read-only monitoring không đồng nghĩa dữ liệu vô hại. IP, hostname, quan hệ dịch vụ, tên thiết bị, vị trí và topology có thể mô tả kiến trúc nội bộ. Review phạm vi thu, nơi lưu secret và ai được xem trước khi mở rộng.
+Permissions for read-only monitoring do not mean the data is benign. IPs, hostnames, service relationships, device names, locations, and topologies can describe internal architecture. Review collection scope, secret storage, and viewer access before expanding.
 
-Giữ credential riêng cho giám sát, giới hạn nguồn mạng và đối tượng quản lý khi thiết bị cho phép. Với secrets, dùng cơ chế phù hợp của Agent; placeholder không tự bảo vệ một mật khẩu đã bị ghi vào log hoặc kho mã. [Datadog: Secrets Management](https://docs.datadoghq.com/agent/configuration/secrets-management/).
+Keep credentials dedicated to monitoring, restricting network sources and managed objects where devices allow. For secrets, use the Agent's supported mechanism; a placeholder does not protect a password already written into logs or a code repository. [Datadog: Secrets Management](https://docs.datadoghq.com/agent/configuration/secrets-management/).
 
-Chẩn đoán bằng dữ liệu vừa đủ. Packet capture hoặc debug chuyên sâu có thể cần thiết trong một cuộc điều tra riêng nhưng có chi phí, quyền và dữ liệu khác; không bật rộng như bước mặc định để phân biệt CNM với NDM.
+Diagnose with just enough data. Packet capture or deep debugging may be necessary in a separate investigation but carries different costs, permissions, and data exposure; do not enable it broadly as a default step to distinguish CNM from NDM.
 
-## 20. Dashboard và monitor theo hành động cần làm
+## 20. Dashboards and monitors aligned with required actions
 
-Chuẩn bị một nhóm widget về tác động ứng dụng, một nhóm giao tiếp workload và một nhóm thiết bị liên quan. Ghi rõ nguồn, đơn vị, cửa sổ và bộ lọc. Không đặt throughput từ host cạnh rate interface rồi coi chúng là hai số phải bằng tuyệt đối.
+Prepare one widget group for application impact, one for workload communication, and one for related devices. Clearly document sources, units, windows, and filters. Do not place host throughput next to interface rate and treat them as two numbers that must match exactly.
 
-Monitor CNM có thể khoanh cặp endpoint/nhóm giao tiếp theo vấn đề cần phát hiện. Monitor NDM có thể theo thiết bị/interface, trạng thái và dung lượng. Ngưỡng phải gắn với vai trò: cổng dự phòng administratively down có thể là trạng thái dự kiến, khác uplink đang phục vụ tự rơi.
+CNM monitors can target endpoint pairs or communication groups based on the issue to detect. NDM monitors can track devices/interfaces, status, and capacity. Thresholds must reflect role: a standby port that is administratively down may be expected, unlike an active uplink dropping on its own.
 
-Tính đến chu kỳ polling, thời gian flow export và độ trễ telemetry. Một sự kiện ngắn có thể nằm giữa hai lần polling; trap hoặc nguồn khác chỉ hữu ích nếu đã được thu đúng. Không có dữ liệu cần cách xử lý riêng, tránh để collector ngừng chạy biến thành thiết bị khỏe.
+Account for polling intervals, flow export timing, and telemetry latency. A brief event may fall between two polling cycles; traps or other sources only help if collected properly. Missing data needs dedicated handling so a stopped collector does not appear as a healthy device.
 
-Không tạo alert cho mọi cạnh mới mà chưa có ngữ cảnh. Deploy, autoscaling và batch hợp lệ có thể tạo quan hệ mới. Chọn cảnh báo có owner và bước kiểm tra rõ, đồng thời kiểm chứng nó trên dữ liệu đại diện trước khi dùng để gọi trực.
+Do not alert on every new edge without context. Deploys, autoscaling, and legitimate batch jobs can create new relationships. Choose alerts with clear owners and verification steps, and validate them on representative data before using them for paging.
 
-## 21. Thực hành phân biệt trong môi trường lab
+## 21. Lab practice for distinguishing in a lab environment
 
-Chuẩn bị hai host/workload được phép quan sát và, nếu có, một thiết bị lab hỗ trợ nguồn quản lý phù hợp. Không cần sở hữu switch thật để hoàn thành phần khái niệm; có thể dùng dữ liệu minh họa và ghi rõ phần NDM chưa nghiệm thu.
+Prepare two observable hosts/workloads and, if available, one lab device supporting an appropriate management source. You do not need to own a physical switch to complete the conceptual part; illustrative data can be used while clearly marking the NDM portion as unverified.
 
-### Bước 1: Chọn câu hỏi và phạm vi
+### Step 1: Choose the question and scope
 
-Ví dụ CNM: xác nhận workload A có giao tiếp với B và một đích ngoài. Ví dụ NDM: xác nhận collector đọc được đúng thiết bị/interface lab. Ghi owner, địa chỉ, nguồn, thời gian và số lượng đích cho phép.
+CNM example: confirm workload A communicates with B and an external target. NDM example: confirm the collector reads the correct lab device/interface. Record owner, addresses, sources, timing, and allowed target count.
 
-### Bước 2: Kiểm tra điều kiện thu
+### Step 2: Check collection prerequisites
 
-Với CNM, xác nhận platform, Agent và thành phần mạng theo hướng dẫn phù hợp. Với NDM, xác nhận management route, SNMP/API, credential và profile. Không sửa một lỗi bằng cách mở rộng toàn bộ quyền hoặc phạm vi mạng.
+For CNM, confirm platform, Agent, and network component per the appropriate guide. For NDM, confirm management route, SNMP/API, credentials, and profile. Do not fix an error by opening up all permissions or network scope.
 
-### Bước 3: Tạo hoạt động nhỏ có thể nhận diện
+### Step 3: Generate small, identifiable activity
 
-Gửi số request giới hạn giữa A và B, ghi timestamp và tên workload. Không gây packet loss, làm đầy uplink hay flap interface trên hệ thống dùng chung để có một đường metric bất thường.
+Send a limited number of requests between A and B, recording timestamps and workload names. Do not induce packet loss, saturate uplinks, or flap interfaces on shared systems just to produce an anomalous metric curve.
 
-### Bước 4: Đọc hai màn hình theo câu hỏi
+### Step 4: Read both screens against the question
 
-Trong CNM, tìm giao tiếp và tag đúng; ghi volume cùng các metric có thật. Trong NDM, kiểm tra identity thiết bị, interface, trạng thái và metric liên quan. Chú thích phần chưa có dữ liệu thay vì tự coi là zero.
+In CNM, locate the communication and correct tags; record volume and actual metrics. In NDM, check device identity, interfaces, status, and related metrics. Annotate areas without data instead of treating them as zero.
 
-### Bước 5: Giải thích một giới hạn
+### Step 5: Explain one limitation
 
-Chọn một điều chưa thể biết, chẳng hạn CNM không xác nhận cổng vật lý cụ thể, hoặc SNMP không cho biết service nào tạo traffic. Đề xuất đúng nguồn bổ sung cần thu mà chưa tự bật nếu ngoài phạm vi lab.
+Pick one thing that cannot yet be known, such as CNM not confirming a specific physical port, or SNMP not showing which service generated the traffic. Propose the right supplementary source to collect without enabling it if outside lab scope.
 
-### Bước 6: Kết thúc
+### Step 6: Wrap up
 
-Dừng nguồn request thử, thu hồi debug/cấu hình không còn cần và kiểm tra collector chỉ còn các đích đã thống nhất. Lưu bảng bằng chứng và giới hạn. Kết quả học là chọn đúng góc nhìn, không phải cài càng nhiều chức năng càng tốt.
+Stop the test request source, revert unneeded debug/configurations, and verify the collector retains only the agreed targets. Save the evidence and limitations table. The learning outcome is choosing the right perspective, not enabling as many features as possible.
 
-## 22. Mẫu ghi nhận để bàn giao
+## 22. Handoff documentation template
 
 ```text
-Câu hỏi vận hành:
-  Đối tượng, ảnh hưởng và cửa sổ thời gian:
+Operational question:
+  Target, impact, and time window:
 
-Góc nhìn đã chọn:
-  CNM / NDM / nguồn bổ sung và lý do:
+Chosen perspective:
+  CNM / NDM / supplementary sources and rationale:
 
-Phạm vi thu:
-  Host/workload hoặc device/interface:
+Collection scope:
+  Host/workload or device/interface:
   Agent/platform/profile/protocol:
-  Tag và identity đã xác nhận:
+  Confirmed tags and identity:
 
-Bằng chứng:
-  Giao tiếp hoặc trạng thái được nhìn thấy:
-  Metric, đơn vị, hướng và aggregation:
-  Map thể hiện loại quan hệ nào:
+Evidence:
+  Observed communication or status:
+  Metric, unit, direction, and aggregation:
+  What type of relationship the map depicts:
 
-Giới hạn:
-  Endpoint chưa phân giải, thiết bị/đoạn đường chưa phủ:
-  Polling/sampling/export delay và dữ liệu chưa có:
+Limitations:
+  Unresolved endpoints, uncovered devices/path segments:
+  Polling/sampling/export delay and missing data:
 
-Bước tiếp:
-  Giả thuyết cần kiểm chứng, nguồn bổ sung và owner:
-  Điều kiện dừng/thu hồi cấu hình thử:
+Next steps:
+  Hypothesis to verify, supplementary sources, and owner:
+  Stop/rollback conditions for test configurations:
 ```
 
-Phân biệt được CNM và NDM nghĩa là chọn nguồn theo câu hỏi: giao tiếp giữa workload hay sức khỏe thiết bị/interface. Khi kết hợp, giữ rõ nguồn, thời gian và phạm vi của từng bằng chứng để biến một triệu chứng mạng rộng thành một cuộc điều tra có thể kiểm tra và hành động.
+Distinguishing CNM and NDM means choosing sources by the question: workload communication or device/interface health. When combining them, keep the source, time, and scope of each piece of evidence clear to turn a broad network symptom into a testable, actionable investigation.

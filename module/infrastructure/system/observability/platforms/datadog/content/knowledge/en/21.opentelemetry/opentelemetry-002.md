@@ -1,445 +1,445 @@
-# Chọn đường tích hợp theo bảng tương thích tính năng
+# Choosing an Integration Path Based on the Feature Compatibility Matrix
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Một ứng dụng gửi được OTLP tới một nơi nhận chưa có nghĩa mọi tính năng Datadog cần dùng đều hoạt động. Đường vận chuyển, cách tạo telemetry, ánh xạ dữ liệu và tính năng sản phẩm là các lớp khác nhau. Chọn tích hợp phải dựa trên yêu cầu quan sát cụ thể và tổ hợp phiên bản thực tế.
+An application successfully sending OTLP to a destination does not mean every Datadog feature you need will work. Transport path, telemetry generation, data mapping, and product features are separate layers. Selecting an integration must be based on concrete observability requirements and actual version combinations.
 
-Ví dụ, đội ứng dụng muốn giữ instrumentation theo OpenTelemetry, còn đội vận hành cần APM, runtime metrics, profiling và một số khả năng gỡ lỗi động. Một bảng chỉ đánh dấu “có hỗ trợ OpenTelemetry” chưa đủ để quyết định. Cần biết từng tính năng được tạo ở đâu, đi qua đường nào và điều kiện nào còn thiếu.
+For example, the application team wants to keep OpenTelemetry instrumentation, while the operations team needs APM, runtime metrics, profiling, and certain dynamic debugging capabilities. A table with generic "supports OpenTelemetry" checkmarks is not enough to decide. You need to know where each feature is generated, which path it travels, and which prerequisites are missing.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt instrumentation, SDK, giao thức OTLP, Collector, Datadog Agent và backend.
-- So sánh các đường tích hợp phổ biến theo kiến trúc cùng tính năng cần thiết.
-- Xây dựng ma trận có version, điều kiện và bằng chứng, thay vì các dấu tích chung chung.
-- Tách điều kiện bắt buộc khỏi tiêu chí ưu tiên để chọn đường phù hợp.
-- Kiểm chứng traces, metrics, logs, định danh và các khả năng bổ sung trong một lab nhỏ.
-- Tránh mất dữ liệu, instrumentation trùng lặp và kết luận sai về tính năng sau chuyển đổi.
+- Distinguish instrumentation, SDK, the OTLP protocol, Collector, Datadog Agent, and backend.
+- Compare common integration paths by architecture and required features.
+- Build a matrix with versions, conditions, and evidence instead of generic checkmarks.
+- Separate mandatory requirements from preferred criteria to choose the right path.
+- Verify traces, metrics, logs, identity, and additional capabilities in a small lab.
+- Avoid data loss, duplicate instrumentation, and false conclusions about features after switching.
 
-Các bảng trong bài là khung lựa chọn và kiểm chứng. Chúng không thay thế bảng hỗ trợ hiện hành của đúng phiên bản SDK, tracer, Collector distribution, exporter, Agent và sản phẩm đang dùng.
+The tables in this lesson serve as a selection and verification framework. They do not replace the current support matrix for the exact versions of the SDK, tracer, Collector distribution, exporter, Agent, and products in use.
 
-## 2. “Hỗ trợ OpenTelemetry” có nhiều nghĩa
+## 2. "OpenTelemetry support" has multiple meanings
 
-Một thành phần có thể hỗ trợ API, nhận OTLP hoặc chuyển dữ liệu sang backend. Đây không phải cùng một năng lực.
+A component may support the API, accept OTLP, or forward data to a backend. These are not the same capability.
 
-| Lớp | Vai trò | Câu hỏi cần kiểm tra |
+| Layer | Role | Questions to verify |
 |---|---|---|
-| Instrumentation | Tạo span, measurement hoặc log record | Framework và thao tác nào được quan sát? |
-| API | Giao diện mà code gọi để ghi telemetry | Implementation nào thực sự xử lý lời gọi? |
-| SDK | Quản lý dữ liệu, sampling, processors và export | Cấu hình nào có hiệu lực trong ứng dụng? |
-| OTLP | Giao thức và mô hình truyền dữ liệu | Signal, transport và endpoint có tương thích không? |
-| Collector | Nhận, xử lý và chuyển telemetry | Distribution có đủ component và pipeline không? |
-| Datadog Agent | Thu thập và chuyển dữ liệu theo khả năng triển khai | Có bật đúng receiver hoặc integration cần thiết không? |
-| Backend/tính năng | Lưu, phân tích, tương quan và hiển thị | Dữ liệu nhận có đủ semantics để tính năng hoạt động không? |
+| Instrumentation | Creates spans, measurements, or log records | Which frameworks and operations are observed? |
+| API | Interface called by code to record telemetry | Which implementation actually handles the calls? |
+| SDK | Manages data, sampling, processors, and export | Which configuration is effective in the application? |
+| OTLP | Protocol and data transmission model | Are signal, transport, and endpoint compatible? |
+| Collector | Receives, processes, and forwards telemetry | Does the distribution include the required components and pipelines? |
+| Datadog Agent | Collects and forwards data per deployment capabilities | Are the required receivers or integrations enabled? |
+| Backend/features | Stores, analyzes, correlates, and displays data | Does received data contain sufficient semantics for features to work? |
 
-Một API không tự gửi dữ liệu. Một receiver không tự tạo span còn thiếu. Một exporter cũng không tự bổ sung trạng thái runtime mà ứng dụng chưa thu.
+An API does not send data on its own. A receiver does not create missing spans. Nor does an exporter add runtime state that the application never collected.
 
-Vì vậy, ma trận phải mô tả toàn bộ đường từ nguồn tới tính năng cuối, không chỉ đánh giá một component ở giữa.
+Therefore, the matrix must describe the entire path from source to end feature, not just evaluate a single component in the middle.
 
-## 3. Bắt đầu từ yêu cầu quan sát
+## 3. Start from observability requirements
 
-Trước khi chọn công cụ, viết yêu cầu bằng kết quả cần nhận:
+Before choosing tools, write requirements in terms of desired outcomes:
 
 ```text
-Theo dõi latency và lỗi của HTTP request.
-Thấy lời gọi JDBC/HTTP hoặc messaging cần thiết.
-Giữ context qua các service và ranh giới async quan trọng.
-Đối chiếu logs với traces.
-Quan sát JVM/runtime cùng tài nguyên hạ tầng.
-Có profiling hoặc gỡ lỗi động nếu đó là yêu cầu bắt buộc.
-Áp dụng xử lý dữ liệu hoặc xuất tới nhiều backend nếu cần.
+Track HTTP request latency and errors.
+See required JDBC/HTTP or messaging calls.
+Preserve context across services and key async boundaries.
+Correlate logs with traces.
+Observe JVM/runtime along with infrastructure resources.
+Have profiling or dynamic debugging if it is a mandatory requirement.
+Apply data processing or export to multiple backends if needed.
 ```
 
-Sau đó phân loại:
+Then classify them:
 
-- **Bắt buộc:** thiếu thì đường đó không đáp ứng mục tiêu.
-- **Ưu tiên:** có ích nhưng có thể đánh đổi với chi phí và vận hành.
-- **Chưa cần:** không nên dùng làm lý do tăng độ phức tạp ngay lúc này.
+- **Mandatory:** if missing, that path does not meet the goal.
+- **Preferred:** useful, but can be traded off against cost and operational overhead.
+- **Not yet needed:** should not be used to justify extra complexity right now.
 
-Không biến mọi tính năng có trong danh sách sản phẩm thành yêu cầu của ứng dụng. Cũng không bỏ qua một yêu cầu quan trọng chỉ vì traces đầu tiên đã xuất hiện.
+Do not turn every feature in a product catalog into an application requirement. Nor should you overlook a critical requirement just because the first traces appeared.
 
-## 4. Ba đường kiến trúc để so sánh
+## 4. Three architectural paths to compare
 
-### Đường A: instrumentation/tracer Datadog và Agent
+### Path A: Datadog instrumentation/tracer and Agent
 
 ```mermaid
 flowchart LR
-    A[Ứng dụng với instrumentation Datadog] --> B[Đường gửi được hỗ trợ]
-    B --> C[Datadog Agent hoặc thành phần theo triển khai]
+    A[Application with Datadog instrumentation] --> B[Supported delivery path]
+    B --> C[Datadog Agent or deployment component]
     C --> D[Datadog]
 ```
 
-Đường này đặt cơ chế instrumentation Datadog ở ứng dụng. Một số runtime có thể hỗ trợ API OpenTelemetry qua cơ chế tương thích, nhưng cần kiểm tra phạm vi API và cấu hình cụ thể; đó không tự đồng nghĩa ứng dụng đang dùng đầy đủ OpenTelemetry SDK.
+This path places Datadog's instrumentation mechanism in the application. Some runtimes can support the OpenTelemetry API via a compatibility mechanism, but you must verify the specific API scope and configuration; that does not automatically mean the application uses the full OpenTelemetry SDK.
 
-Traces, runtime metrics, logs hoặc profiling cũng không nhất thiết dùng cùng một pipeline. Cần kiểm tra riêng thành phần thu và gửi cho từng loại dữ liệu.
+Traces, runtime metrics, logs, and profiling do not necessarily use the same pipeline. You must verify collection and delivery components separately for each data type.
 
-### Đường B: OpenTelemetry SDK/instrumentation gửi OTLP tới Agent
+### Path B: OpenTelemetry SDK/instrumentation sending OTLP to Agent
 
 ```mermaid
 flowchart LR
-    A[Ứng dụng với OpenTelemetry] --> B[OTLP]
-    B --> C[OTLP receiver của Agent nếu được hỗ trợ và bật]
+    A[Application with OpenTelemetry] --> B[OTLP]
+    B --> C[Agent OTLP receiver if supported and enabled]
     C --> D[Datadog]
 ```
 
-Ứng dụng tạo telemetry theo OpenTelemetry. Agent nhận các signal và transport mà phiên bản cùng cấu hình hỗ trợ, sau đó xử lý theo đường tích hợp đó. Phải xác nhận riêng traces, metrics và logs; không suy ra nhận một signal là nhận mọi signal.
+The application generates telemetry using OpenTelemetry. The Agent receives the signals and transports supported by its version and configuration, then processes them along that integration path. You must verify traces, metrics, and logs independently; do not infer from receiving one signal that all signals are received.
 
-### Đường C: OpenTelemetry SDK qua Collector có đường xuất Datadog
+### Path C: OpenTelemetry SDK through a Collector with a Datadog export path
 
 ```mermaid
 flowchart LR
-    A[Ứng dụng với OpenTelemetry] --> B[OTLP receiver trong Collector]
-    B --> C[Processors được cấu hình]
-    C --> D[Datadog exporter hoặc đường xuất được hỗ trợ]
+    A[Application with OpenTelemetry] --> B[OTLP receiver in Collector]
+    B --> C[Configured processors]
+    C --> D[Datadog exporter or supported export path]
     D --> E[Datadog]
-    C -. nếu cần và đã cấu hình .-> F[Backend khác]
+    C -. if needed and configured .-> F[Other backend]
 ```
 
-Collector cho phép bố trí các bước xử lý và nhiều đích theo component được phân phối. Cần xác nhận distribution có receiver, processor và exporter mong muốn, cùng version tương thích.
+A Collector allows configuring processing steps and multiple destinations according to distributed components. You must confirm the distribution includes the desired receiver, processors, and exporter at compatible versions.
 
-Một distribution hoặc cách triển khai tích hợp có thể gộp các thành phần. Hãy ghi đúng implementation đang dùng, không chỉ ghi “Collector”. Nếu đưa một đường nhận trực tiếp khác vào lựa chọn, phải xác nhận riêng signal, xác thực, site và tính năng của đường đó thay vì suy từ ba sơ đồ này.
+A distribution or integrated deployment may bundle components together. Record the exact implementation in use rather than just writing "Collector." If adding another direct intake path to the options, verify its signal support, authentication, site, and features independently rather than inferring from these three diagrams.
 
-## 5. Bảng kiến trúc khác bảng tính năng
+## 5. Architecture table vs. feature matrix
 
-Bảng sau nói về trách nhiệm kiến trúc, không phải cam kết mọi tính năng sản phẩm:
+The following table covers architectural responsibilities, not guarantees for every product feature:
 
-| Tiêu chí | Đường A | Đường B | Đường C |
+| Criterion | Path A | Path B | Path C |
 |---|---|---|---|
-| Nguồn instrumentation chính | Datadog theo runtime | OpenTelemetry | OpenTelemetry |
-| Điểm nhận gần ứng dụng | Theo kiến trúc Agent/triển khai | OTLP receiver Agent | OTLP receiver Collector |
-| Nơi xử lý trung gian | Thành phần Datadog được cấu hình | Agent và cơ chế ánh xạ liên quan | Pipeline Collector và đường xuất |
-| Nhu cầu cấu hình Collector riêng | Không phải thành phần bắt buộc của sơ đồ A | Không phải thành phần bắt buộc của sơ đồ B | Có trách nhiệm quản lý pipeline Collector |
-| Xuất nhiều backend | Cần thiết kế theo khả năng thành phần | Không tự có từ việc bật receiver | Có thể thiết kế fan-out bằng các exporter phù hợp |
-| Bằng chứng tính năng cuối | Tracer/runtime cùng backend | Instrumentation, receiver, ánh xạ cùng backend | Instrumentation, pipeline, exporter cùng backend |
+| Primary instrumentation source | Datadog per runtime | OpenTelemetry | OpenTelemetry |
+| Ingestion point near app | Per Agent/deployment architecture | Agent OTLP receiver | Collector OTLP receiver |
+| Intermediate processing location | Configured Datadog components | Agent and related mapping logic | Collector pipeline and export path |
+| Need for separate Collector config | Not a required component in diagram A | Not a required component in diagram B | Responsible for managing Collector pipelines |
+| Multi-backend export | Must be designed per component capability | Not automatically included by enabling receiver | Can design fan-out with appropriate exporters |
+| End-feature evidence | Tracer/runtime and backend | Instrumentation, receiver, mapping, and backend | Instrumentation, pipeline, exporter, and backend |
 
-“Có thể thiết kế” không có nghĩa miễn phí hoặc luôn sẵn sàng. Fan-out cần theo dõi độc lập lỗi gửi, queue, lượng dữ liệu và chính sách từng đích. Collector không tự bảo đảm giao đúng một lần hay không mất dữ liệu trong mọi sự cố.
+"Can design" does not mean free or out-of-the-box. Fan-out requires independently monitoring export errors, queues, data volume, and per-destination policies. A Collector does not automatically guarantee exactly-once delivery or zero data loss under every failure.
 
-## 6. Dùng trạng thái tương thích có bằng chứng
+## 6. Use evidence-backed compatibility statuses
 
-Thay dấu tích chung chung bằng trạng thái có ý nghĩa:
+Replace generic checkmarks with meaningful statuses:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| Đã xác nhận yêu cầu hỗ trợ | Đúng tổ hợp phiên bản và điều kiện đã được đối chiếu |
-| Đã kiểm chứng | Có kết quả lab hoặc môi trường đại diện cho yêu cầu đó |
-| Có điều kiện | Cần component, cấu hình hoặc giới hạn cụ thể |
-| Chưa biết | Chưa có đủ bằng chứng, không được coi là đạt |
-| Không đáp ứng yêu cầu | Đường đang đánh giá không đạt điều kiện đã đặt |
+| Support requirements confirmed | Exact version combination and prerequisites cross-checked |
+| Verified | Lab or representative environment result confirms the requirement |
+| Conditional | Requires specific components, configuration, or limits |
+| Unknown | Insufficient evidence; must not be treated as passing |
+| Does not meet requirement | The evaluated path fails the stated condition |
 
-Một ô nên có thêm lý do, version và bằng chứng. Ví dụ:
+Each cell should include rationale, versions, and evidence. For example:
 
 ```text
-Traces HTTP: đã kiểm chứng trên runtime/framework đã ghi nhận.
-Log correlation: có điều kiện, còn phải cấu hình đường logs và context injection.
-Profiling: chưa biết, chưa xác nhận thành phần thu và association.
+HTTP traces: verified on the recorded runtime/framework.
+Log correlation: conditional, still need to configure logs path and context injection.
+Profiling: unknown, collector component and association not yet confirmed.
 ```
 
-“Chưa biết” khác “không hỗ trợ”. Nhưng một yêu cầu bắt buộc ở trạng thái chưa biết vẫn chưa đủ điều kiện để chốt kiến trúc.
+"Unknown" is different from "unsupported." However, a mandatory requirement in an unknown state is not sufficient to finalize an architecture.
 
-## 7. Khung ma trận tính năng
+## 7. Feature matrix framework
 
-| Yêu cầu | Điều phải xác nhận ở A | Điều phải xác nhận ở B | Điều phải xác nhận ở C |
+| Requirement | Must verify in A | Must verify in B | Must verify in C |
 |---|---|---|---|
-| HTTP/framework traces | Integration tracer và semantics span | OTel instrumentation, OTLP receiver và ánh xạ | OTel instrumentation, pipeline/exporter và ánh xạ |
-| JDBC/HTTP client/messaging | Coverage theo tracer/runtime | Coverage của instrumentation nguồn | Coverage nguồn cùng bảo toàn dữ liệu qua pipeline |
-| Async/context propagation | Thư viện và propagator được hỗ trợ | OTel context cùng đường giao tiếp | Tương tự B; Collector không sửa được context đã thiếu ở ứng dụng |
-| Metrics ứng dụng | Nguồn thu cùng pipeline cần thiết | SDK metrics, loại dữ liệu và receiver | SDK metrics, processors/exporter và loại dữ liệu |
-| Logs | Logger/collector cùng pipeline logs | Có đường logs phù hợp; không chỉ đường traces | Logs pipeline và exporter hỗ trợ |
-| Log-trace correlation | Injection, định dạng và ingestion | Trace context trong logs cùng ánh xạ ID | Như B, thêm kiểm tra processors không phá liên kết |
-| Service/env/version | Cấu hình tracer và nguồn khác nhất quán | Resource mapping tới định danh Datadog | Resource mapping và các bước biến đổi |
-| Profiling | Thành phần profiling của runtime và đường gửi | Thành phần bổ sung được hỗ trợ, không suy từ OTLP traces | Thành phần bổ sung cùng đường gửi/association phù hợp |
-| Dynamic Instrumentation | Runtime, capability, quyền và cấu hình từ xa | Cần xác nhận cơ chế riêng; OTLP không tự tạo capability | Collector không tự cài probe vào ứng dụng |
-| Error Tracking | Dữ liệu lỗi cùng điều kiện sản phẩm | Error data/stack và ánh xạ theo nguồn | Error data được bảo toàn và đường sản phẩm đủ điều kiện |
+| HTTP/framework traces | Tracer integrations and span semantics | OTel instrumentation, OTLP receiver, and mapping | OTel instrumentation, pipeline/exporter, and mapping |
+| JDBC/HTTP client/messaging | Coverage per tracer/runtime | Source instrumentation coverage | Source coverage plus data preservation through pipeline |
+| Async/context propagation | Supported libraries and propagators | OTel context and communication path | Same as B; Collector cannot fix context missing in the app |
+| Application metrics | Collection source and required pipeline | SDK metrics, data types, and receiver | SDK metrics, processors/exporter, and data types |
+| Logs | Logger/collector and logs pipeline | Appropriate logs path; not just traces path | Logs pipeline and supported exporter |
+| Log-trace correlation | Injection, format, and ingestion | Trace context in logs and ID mapping | Like B, plus verify processors do not break links |
+| Service/env/version | Consistent tracer and other source config | Resource mapping to Datadog identity | Resource mapping and transformation steps |
+| Profiling | Runtime profiling component and delivery path | Supported additional component, not inferred from OTLP traces | Additional component and appropriate delivery/association |
+| Dynamic Instrumentation | Runtime, capability, permissions, and remote config | Must verify separate mechanism; OTLP does not create capability | Collector does not automatically inject probes into apps |
+| Error Tracking | Error data and product prerequisites | Error data/stack and source mapping | Preserved error data and eligible product path |
 
-Bảng đặt câu hỏi, không đánh dấu A luôn có và B/C luôn thiếu. Một tính năng có thể cần component ngoài đường traces ở cả ba lựa chọn.
+This table asks questions; it does not claim A always has features and B/C always lack them. A feature may require components outside the traces path across all three options.
 
-Điểm quan trọng là không dùng “có traces” để thay mọi ô. Mỗi ô phải có tiêu chí riêng.
+The key point is never using "has traces" as a proxy for every cell. Each cell must have its own criteria.
 
-## 8. Kiểm tra coverage ngay tại nguồn
+## 8. Check coverage right at the source
 
-Nếu instrumentation không tạo span cho Kafka consumer cần điều tra, Collector không tự biết nghiệp vụ bên trong để bổ sung span tương đương. Tương tự, một HTTP span có thể tồn tại nhưng thiếu route chuẩn hóa hoặc thông tin lỗi cần thiết.
+If instrumentation does not create a span for the Kafka consumer under investigation, the Collector cannot deduce internal business logic to synthesize an equivalent span. Similarly, an HTTP span might exist without a normalized route or needed error details.
 
-Lập danh sách thao tác thực tế:
+List actual operations:
 
 ```text
-HTTP entry và route.
-HTTP client gọi downstream.
+HTTP entry and route.
+Downstream HTTP client calls.
 Database client.
-Producer/consumer messaging.
-Executor, CompletableFuture hoặc reactive boundary.
-Manual span nghiệp vụ quan trọng.
+Messaging producer/consumer.
+Executor, CompletableFuture, or reactive boundary.
+Important manual business spans.
 ```
 
-Với từng thao tác, kiểm tra tên operation, parent-child hoặc link theo semantics phù hợp, thời gian, lỗi và thuộc tính quan trọng. Không chỉ đếm có bao nhiêu span.
+For each operation, inspect the operation name, parent-child or link relationships per appropriate semantics, duration, errors, and key attributes. Do not merely count how many spans exist.
 
-Một thư viện có tên trong danh sách hỗ trợ cũng cần đúng version và cách dùng. Wrapper riêng, custom transport hoặc cách lập lịch khác có thể làm đường thực thi khác integration thông thường.
+Even a library listed as supported needs the right version and usage pattern. Custom wrappers, custom transports, or non-standard scheduling can cause execution paths to differ from standard integrations.
 
-## 9. OTLP transport tương thích chưa đủ
+## 9. Compatible OTLP transport is not enough
 
-OTLP có các transport và cấu hình endpoint cụ thể. Cần đồng nhất exporter của ứng dụng với receiver:
+OTLP has specific transports and endpoint configurations. The application's exporter must match the receiver:
 
-- Signal nào đang gửi?
-- Transport là gRPC hay HTTP theo cấu hình được hỗ trợ?
-- Endpoint, port, path và TLS có đúng không?
-- Receiver có bind vào địa chỉ mà ứng dụng thật sự kết nối được không?
-- Proxy, routing và giới hạn request có phù hợp không?
-- Thành phần nào giữ thông tin xác thực tới backend?
+- Which signal is being sent?
+- Is the transport gRPC or HTTP per supported configuration?
+- Are endpoint, port, path, and TLS correct?
+- Is the receiver bound to an address the application can actually reach?
+- Are proxy, routing, and request limits appropriate?
+- Which component holds backend authentication credentials?
 
-Trong container, `localhost` chỉ đúng trong phạm vi network tương ứng, không mặc định trỏ tới Collector ở pod hoặc máy khác. Endpoint gửi traces cũng không tự cấu hình đường metrics/logs của mọi SDK.
+Inside containers, `localhost` only resolves within the respective network namespace and does not automatically point to a Collector in another pod or host. A traces endpoint also does not automatically configure metrics/logs paths for every SDK.
 
-Không đổi port theo phỏng đoán khi exporter và receiver không cùng transport. Dùng trạng thái nhận/gửi, lỗi được ghi và một payload thử nhỏ để kiểm chứng từng đoạn.
+Do not change ports by guessing when exporter and receiver use different transports. Use send/receive status, logged errors, and a small test payload to verify each segment.
 
-Một kết nối thành công mới chứng minh một phần vận chuyển. Cần tiếp tục kiểm tra dữ liệu trong Datadog có đúng định danh và semantics không.
+A successful connection only proves part of transport. You must continue verifying that data in Datadog has the right identity and semantics.
 
-## 10. Resource attributes và định danh dịch vụ
+## 10. Resource attributes and service identity
 
-OpenTelemetry phân biệt resource của thực thể tạo dữ liệu với attributes của từng span hoặc record. Những giá trị như `service.name` và `service.version` cần được cấu hình và ánh xạ phù hợp để đối chiếu trong Datadog.
+OpenTelemetry distinguishes the resource of the entity producing data from the attributes of each span or record. Values such as `service.name` and `service.version` must be configured and mapped properly for correlation in Datadog.
 
-Đối với môi trường triển khai, tên attribute theo semantic convention và quy tắc ánh xạ có thể phụ thuộc version. Không tự coi mọi tên cũ/mới đều được hiểu như nhau. Ghi đúng attribute thực tế và kết quả định danh sau ánh xạ.
+For deployment environment, semantic convention attribute names and mapping rules can depend on version. Do not assume all old/new names are interpreted identically. Record the actual emitted attribute and the resulting identity after mapping.
 
-Ví dụ hợp đồng mong muốn:
+Example desired contract:
 
 ```text
-Ứng dụng logic: checkout-api
-Môi trường: staging
+Logical application: checkout-api
+Environment: staging
 Artifact/version: checkout-42
-Instance/process: định danh tài nguyên riêng nếu cần
+Instance/process: distinct resource identity if needed
 ```
 
-Kiểm chứng cùng hợp đồng ở traces, metrics và logs. Đặt một span attribute tên giống service không tự chứng minh resource service đã đổi đúng.
+Verify the same contract across traces, metrics, and logs. Setting a span attribute with a service-like name does not prove the resource service changed properly.
 
-Processors có thể sửa resource hoặc attributes. Một quy tắc đặt lại service quá rộng có thể làm nhiều ứng dụng bị gộp. Một version lấy từ pod ID có thể làm phép so sánh release trở nên vô nghĩa.
+Processors can modify resources or attributes. An overly broad rule resetting service can merge multiple applications together. A version derived from a pod ID can make release comparisons meaningless.
 
-## 11. Metrics cần kiểm tra cả loại dữ liệu và ý nghĩa
+## 11. Metrics require checking both data type and meaning
 
-Metrics không chỉ là tên và giá trị. Kiểm tra:
+Metrics are not just names and values. Check:
 
-| Chiều | Câu hỏi |
+| Dimension | Question |
 |---|---|
-| Loại phép đo | Counter, gauge, histogram hoặc loại nào? |
-| Temporality | Giá trị biểu diễn delta hay cumulative theo đường đang dùng? |
-| Aggregation | Histogram và phân bố được xử lý thế nào? |
-| Đơn vị | Seconds, milliseconds, bytes hay đơn vị nào? |
-| Dimensions | Attributes nào trở thành chiều tổng hợp/tag? |
-| Reset | Restart hoặc thay instance ảnh hưởng chuỗi ra sao? |
-| Mapping | Tên và semantics sau chuyển đổi có còn đúng mục tiêu không? |
+| Measurement type | Counter, gauge, histogram, or another type? |
+| Temporality | Do values represent delta or cumulative along the path in use? |
+| Aggregation | How are histograms and distributions handled? |
+| Unit | Seconds, milliseconds, bytes, or which unit? |
+| Dimensions | Which attributes become aggregation dimensions/tags? |
+| Reset | How do restarts or instance replacements affect the series? |
+| Mapping | Do names and semantics after conversion still match the goal? |
 
-Một biểu đồ có điểm dữ liệu chưa đủ chứng minh counter rate hay P95 đang đúng. Dùng workload biết trước để đối chiếu phép đếm, đơn vị và phân bố.
+A chart showing data points does not prove a counter rate or P95 is accurate. Use a known workload to verify counts, units, and distributions.
 
-Runtime metrics từ một SDK hoặc integration có thể có tên, tập dữ liệu và semantics khác nguồn Datadog trước đó. Không mặc định dashboard cũ hoạt động nguyên vẹn sau đổi đường.
+Runtime metrics from an SDK or integration may have different names, datasets, and semantics from a previous Datadog source. Do not assume old dashboards keep working intact after changing paths.
 
-Cũng kiểm tra cardinality: attributes biến thiên theo request, user hoặc URL thô có thể tạo nhiều chuỗi. Collector có thể biến đổi dữ liệu theo cấu hình nhưng cần hiểu thông tin nào bị mất và tác động lên phép tổng hợp.
+Also check cardinality: attributes varying per request, user, or raw URL can create numerous series. A Collector can transform data as configured, but you need to understand what information is lost and how aggregations are affected.
 
-## 12. Logs và correlation là một đường kiểm chứng riêng
+## 12. Logs and correlation are a separate verification path
 
-Có traces từ OpenTelemetry không có nghĩa stdout của ứng dụng tự được đưa vào cùng pipeline. Cần xác định logger, SDK hoặc collector nào tạo và chuyển logs.
+Having traces from OpenTelemetry does not mean application stdout is automatically routed into the same pipeline. You must identify which logger, SDK, or collector generates and forwards logs.
 
-Để log-trace correlation có ích, cần:
+For log-trace correlation to be useful, you need:
 
-1. Context đúng tại nơi log được tạo.
-2. Trace/span identifiers được đưa vào record theo cơ chế hỗ trợ.
-3. Format và parser giữ đúng các trường cần thiết.
-4. Đường gửi ánh xạ identifiers theo yêu cầu của nơi nhận.
-5. Trace liên quan còn có thể truy cập trong phạm vi cần điều tra.
+1. Valid context where the log is emitted.
+2. Trace/span identifiers injected into the record via a supported mechanism.
+3. Formatting and parsers that preserve the required fields.
+4. A delivery path that maps identifiers as required by the receiver.
+5. Related traces still accessible within the investigation window.
 
-Không tự cắt ngắn hoặc đổi định dạng ID bằng thao tác chuỗi. Cũng không hard-code ID để làm một lần thử trông đúng. Với async hoặc reactive code, cần kiểm tra nhiều request và worker tái sử dụng để tránh nối nhầm context.
+Do not manually truncate or reformat IDs with string manipulation. Nor should you hard-code an ID to make a single test look right. With async or reactive code, test across multiple requests and reused workers to avoid attaching the wrong context.
 
-Một pipeline logs riêng vẫn có thể phù hợp với traces qua Collector. Điều cần thiết là hợp đồng dữ liệu và kết quả liên kết đã được kiểm chứng, không phải tất cả tín hiệu bắt buộc đi qua cùng một tiến trình.
+A separate logs pipeline can still correlate with traces alongside a Collector. What matters is a verified data contract and linking result, not forcing every signal through a single process.
 
-## 13. Các tính năng bổ sung không tự sinh từ OTLP traces
+## 13. Additional features do not emerge automatically from OTLP traces
 
-Profiling, runtime-specific debugging hoặc tính năng bảo vệ ứng dụng cần thông tin và thành phần vượt ngoài một tập spans thông thường. Đường nhận OTLP không tự gắn profiler hoặc probe vào process.
+Profiling, runtime-specific debugging, or application protection features require information and components beyond a normal set of spans. An OTLP intake path does not automatically attach a profiler or probe to a process.
 
-Với mỗi tính năng bắt buộc, hỏi:
-
-```text
-Dữ liệu được tạo bởi thành phần nào trong ứng dụng?
-Runtime/version nào được hỗ trợ?
-Có cần cấu hình, quyền hoặc đường điều khiển riêng không?
-Dữ liệu được gửi theo đường nào?
-Có association với service/version/trace ở mức nào?
-Đã kiểm chứng đầu ra trong đúng sản phẩm chưa?
-```
-
-Không kết luận một đường OpenTelemetry không thể kết hợp thành phần bổ sung chỉ vì sơ đồ ban đầu chưa có nó. Nhưng cũng không đánh dấu tính năng đã đạt khi chưa thiết kế và kiểm chứng phần bổ sung.
-
-Một ma trận tốt ghi cả component phải thêm và chi phí vận hành của chúng. Điều đó giúp quyết định dựa trên toàn kiến trúc thay vì nhãn công nghệ.
-
-## 14. Sampling, filtering và phép đếm
-
-Dữ liệu có thể bị chọn ở ứng dụng, Collector hoặc backend. Cần ghi rõ từng bước để hiểu trace nào được giữ, metrics nào được tính và lỗi nào còn quan sát được.
-
-Ví dụ các lớp cần kiểm tra:
-
-- Head sampling ở SDK.
-- Processor lọc hoặc tail sampling nếu được dùng.
-- Export failure, queue limit hoặc drop khi quá tải.
-- Chính sách thu thập/lưu ở nơi nhận.
-
-Không mặc định áp dụng nhiều lớp sampling vẫn giữ nguyên đại diện cho error rate hoặc mọi trace chậm. Collector cũng không thể phục hồi spans chưa từng được gửi từ ứng dụng.
-
-Nếu dùng tail sampling, cần kiến trúc đưa dữ liệu của cùng trace tới nơi có thể quyết định phù hợp, cùng giới hạn bộ nhớ và thời gian chờ. Chỉ thêm một processor vào file cấu hình chưa đủ chứng minh quyết định đầy đủ dưới tải phân tán.
-
-Đối chiếu số request và lỗi với nguồn metrics đáng tin cậy. Số trace tìm thấy sau lọc/lưu không tự bằng tổng request thực tế.
-
-## 15. Tránh instrumentation trùng lặp
-
-Trong chuyển đổi, một ứng dụng có thể vô tình chạy nhiều cơ chế cùng instrument HTTP, JDBC hoặc thư viện khác. Điều đó có thể tạo span trùng, context khó hiểu và overhead tăng.
-
-Trước khi bật thêm thành phần, ghi:
+For each mandatory feature, ask:
 
 ```text
-Instrumentation tự động nào đang chạy?
-API manual spans do implementation nào xử lý?
-Có OpenTelemetry SDK và tracer khác cùng sở hữu pipeline không?
-Cơ chế tương thích/bridge được runtime hỗ trợ ra sao?
-Integration nào cần tắt hoặc cấu hình để không chồng lấn?
+Which component in the application generates the data?
+Which runtimes/versions are supported?
+Are separate configurations, permissions, or control paths needed?
+Which path delivers the data?
+What level of association exists with service/version/trace?
+Has the output been verified in the target product?
 ```
 
-Không giải quyết bằng cách xóa span trùng ở backend trước khi hiểu nguồn tạo. Span đã được tạo vẫn có chi phí và có thể làm context sai.
+Do not conclude an OpenTelemetry path cannot combine additional components just because the initial diagram omitted them. But equally, do not mark a feature as met before designing and verifying the additional components.
 
-Nếu mục tiêu là giữ API OpenTelemetry trong code nhưng dùng implementation khác, kiểm chứng phạm vi API, attribute và lifecycle được hỗ trợ. API tương thích không có nghĩa mọi extension của SDK hoặc exporter khác đều chạy nguyên vẹn.
+A good matrix records both the components that must be added and their operational costs. That bases the decision on the full architecture rather than a technology label.
 
-## 16. Trách nhiệm vận hành của Agent và Collector
+## 14. Sampling, filtering, and counts
 
-Đường C có thể giúp tập trung xử lý dữ liệu hoặc fan-out, nhưng bổ sung trách nhiệm:
+Data can be selected in the application, Collector, or backend. Document each step to understand which traces are kept, which metrics are computed, and which errors remain observable.
 
-- Quản lý version distribution và các component có trong build.
-- Cấu hình pipelines theo signal.
-- Theo dõi receiver, processor, exporter, queue và lỗi gửi.
-- Giới hạn bộ nhớ, batching, retry và lưu trữ nếu được dùng.
-- Thiết kế tính sẵn sàng, scale và thay đổi cấu hình.
-- Kiểm tra xử lý dữ liệu nhạy cảm trước khi gửi qua biên mạng cần kiểm soát.
+Example layers to inspect:
 
-Đường B giảm một số thành phần của sơ đồ riêng nhưng vẫn cần quản lý Agent, receiver, mạng và mapping. Đường A cũng có trách nhiệm runtime/tracer, integration và pipeline dữ liệu.
+- Head sampling in the SDK.
+- Filtering or tail-sampling processors if used.
+- Export failures, queue limits, or drops under overload.
+- Ingestion/retention policies at the destination.
 
-Không có đường nào “không cần vận hành”. Lựa chọn phù hợp phụ thuộc đội có thể sở hữu rõ những phần nào và yêu cầu có cần các phần đó không.
+Do not assume stacking multiple sampling layers still preserves a representative error rate or every slow trace. Nor can the Collector recover spans never sent from the application.
 
-Fan-out còn làm tăng egress và lượng sử dụng ở nhiều nơi. Hai backend nhận cùng nguồn không bảo đảm tạo cùng biểu đồ nếu mapping, sampling hoặc semantics khác.
+If using tail sampling, you need an architecture that routes data from the same trace to a place able to make the decision, along with memory limits and wait windows. Merely adding a processor to a config file does not prove complete decisions under distributed load.
 
-## 17. Quyết định theo điều kiện bắt buộc trước
+Cross-check request and error counts against a reliable metric source. The number of traces found after filtering/retention does not automatically equal actual total requests.
 
-Một quy trình chọn đường:
+## 15. Avoid duplicate instrumentation
 
-1. Liệt kê use case cùng signal và tính năng bắt buộc.
-2. Ghi tổ hợp runtime/framework/version ứng viên.
-3. Điền ma trận bằng bằng chứng, để rõ các ô chưa biết.
-4. Loại hoặc bổ sung kiến trúc cho đường không đạt yêu cầu bắt buộc.
-5. Chạy lab để xác nhận các ô quan trọng.
-6. So sánh chi phí vận hành, hiệu năng, tính linh hoạt và lượng dữ liệu.
-7. Chọn phạm vi rollout cùng tiêu chí quay lại khi không đạt.
+During migration, an application might accidentally run multiple mechanisms instrumenting HTTP, JDBC, or other libraries simultaneously. This can produce duplicate spans, confusing context, and extra overhead.
 
-Sau các điều kiện bắt buộc, có thể chấm điểm các tiêu chí ưu tiên theo trọng số của tổ chức. Không dùng điểm tổng cao để bỏ qua một yêu cầu bắt buộc còn thiếu.
+Before enabling another component, document:
 
-Ví dụ, nếu gỡ lỗi động ở một runtime là bắt buộc, cần xác nhận cơ chế hỗ trợ thật sự trong đường đã chọn. Nếu xuất nhiều backend và xử lý tập trung là bắt buộc, cần thiết kế thành phần có năng lực đó. Một lựa chọn chỉ nhận traces chưa trả lời đầy đủ hai yêu cầu này.
+```text
+Which auto instrumentation is currently running?
+Which implementation handles API manual spans?
+Are both an OpenTelemetry SDK and another tracer owning pipelines?
+How does the runtime support compatibility/bridge mechanisms?
+Which integrations need to be disabled or configured to prevent overlap?
+```
 
-## 18. Tình huống lựa chọn: nhóm muốn giữ OpenTelemetry API
+Do not solve this by dropping duplicate spans at the backend before understanding the source. Generated spans still carry overhead and can corrupt context.
 
-Một nhóm đã có manual instrumentation dùng API OpenTelemetry và muốn giữ code đó. Đồng thời họ dùng Datadog để điều tra latency và logs, còn profiling là yêu cầu đang xem xét.
+If the goal is keeping the OpenTelemetry API in code while using a different implementation, verify the supported API surface, attributes, and lifecycle. API compatibility does not mean every SDK extension or external exporter runs unmodified.
 
-Các câu hỏi quyết định:
+## 16. Operational responsibilities of Agent and Collector
 
-- Có cần giữ cả API lẫn SDK/exporter hiện tại, hay chỉ API trong code?
-- Runtime có cơ chế tương thích API với tracer ứng viên không?
-- Instrumentation tự động của lựa chọn nào phủ đủ framework?
-- OTLP qua Agent hoặc Collector bảo toàn những attributes nào cần cho APM?
-- Profiling cần component gì và liên kết ở mức nào?
-- Đội nào quản lý Collector nếu thêm vào?
+Path C can help centralize data processing or fan-out, but adds responsibilities:
 
-Không nên chọn đường chỉ từ câu “muốn OpenTelemetry”. Ý định có thể là portability ở API, tiêu chuẩn giao thức, mô hình dữ liệu hoặc fan-out. Mỗi mục tiêu có hệ quả khác nhau.
+- Managing distribution versions and built-in components.
+- Configuring pipelines per signal.
+- Monitoring receivers, processors, exporters, queues, and send errors.
+- Memory limits, batching, retries, and storage if used.
+- Designing availability, scaling, and configuration updates.
+- Verifying sensitive data handling before crossing controlled network boundaries.
 
-Kết quả là một kiến trúc và ma trận đã kiểm chứng, không phải một nhãn duy nhất. Ghi rõ phần giữ nguyên, phần thay implementation và phần cần thêm.
+Path B reduces some standalone diagram components but still requires managing the Agent, receiver, networking, and mapping. Path A also carries runtime/tracer, integration, and data pipeline responsibilities.
 
-## 19. Tình huống lựa chọn: dữ liệu tới nhưng dashboard khác
+No path is "zero-operations." The right choice depends on which parts the team can clearly own and whether requirements actually demand those capabilities.
 
-Sau khi chuyển metrics qua một đường OTLP mới, service vẫn có traces nhưng dashboard latency hoặc throughput khác trước. Đội vận hành nghi backend tính sai.
+Fan-out also increases egress and usage across multiple destinations. Two backends receiving the same source are not guaranteed to render identical charts if mapping, sampling, or semantics differ.
 
-Kiểm tra trước:
+## 17. Decide based on mandatory requirements first
 
-1. Metric nào đến từ traces, metric nào từ SDK hoặc runtime?
-2. Tên, đơn vị và temporality có thay đổi không?
-3. Histograms và aggregation được ánh xạ thế nào?
-4. Service/env/version và dimensions có làm chuỗi bị gộp hoặc tách không?
-5. Sampling/filtering có làm tập dữ liệu khác trước không?
-6. Dashboard còn truy vấn đúng nguồn và semantics không?
+A path-selection workflow:
 
-Nhận được dữ liệu không bảo đảm dashboard cũ giữ nguyên ý nghĩa. Cần xác nhận phép đo, mapping và truy vấn. Chỉ khi các lớp đó rõ mới đánh giá tính năng có đáp ứng yêu cầu hay không.
+1. List use cases along with mandatory signals and features.
+2. Record candidate runtime/framework/version combinations.
+3. Fill the matrix with evidence, leaving unknown cells explicit.
+4. Eliminate or augment architectures for paths failing mandatory requirements.
+5. Run a lab to confirm critical cells.
+6. Compare operational cost, performance, flexibility, and data volume.
+7. Select a rollout scope along with rollback criteria if targets are missed.
 
-## 20. Bộ kiểm chứng nhỏ cho ma trận
+After mandatory conditions, preferred criteria can be scored according to organizational weights. Do not use a high total score to overlook a missing mandatory requirement.
 
-Dùng một ứng dụng lab với dữ liệu giả, có các thao tác biết trước:
+For example, if dynamic debugging in a runtime is mandatory, verify an actual supported mechanism in the chosen path. If multi-backend export and centralized processing are mandatory, design components with that capability. A trace-only option does not fully answer either requirement.
 
-| Phép kiểm chứng | Bằng chứng cần xem |
+## 18. Selection scenario: the team wants to keep the OpenTelemetry API
+
+A team already has manual instrumentation using the OpenTelemetry API and wants to keep that code. At the same time, they use Datadog to investigate latency and logs, while profiling is under consideration.
+
+Decision questions:
+
+- Do you need to keep both the API and the current SDK/exporter, or only the API in code?
+- Does the runtime offer an API compatibility mechanism with the candidate tracer?
+- Which option's auto instrumentation covers the required frameworks?
+- Which attributes needed for APM does OTLP via Agent or Collector preserve?
+- What components does profiling need and at what level does it correlate?
+- Which team manages the Collector if one is added?
+
+Do not pick a path merely from the phrase "we want OpenTelemetry." The intent could be API portability, protocol standardization, data model, or fan-out. Each goal carries different consequences.
+
+The outcome is a verified architecture and matrix, not a single label. Document what stays the same, what changes implementation, and what must be added.
+
+## 19. Selection scenario: data arrives but dashboards differ
+
+After migrating metrics through a new OTLP path, a service still has traces, but latency or throughput dashboards differ from before. Operations suspects the backend is miscalculating.
+
+Check first:
+
+1. Which metrics come from traces, and which come from the SDK or runtime?
+2. Did names, units, or temporality change?
+3. How are histograms and aggregations mapped?
+4. Do service/env/version and dimensions cause series to merge or split?
+5. Did sampling/filtering alter the underlying dataset?
+6. Are dashboards still querying the right source and semantics?
+
+Receiving data does not guarantee old dashboards keep their original meaning. Measurements, mappings, and queries must be confirmed. Only once those layers are clear can you evaluate whether the feature meets requirements.
+
+## 20. Small verification suite for the matrix
+
+Use a lab application with synthetic data and known operations:
+
+| Verification check | Evidence to inspect |
 |---|---|
-| Request thành công | Entry span, định danh và duration hợp lý |
-| Dependency call | Quan hệ span và attributes cần thiết |
-| Exception | Error data, stack và kết quả cuối |
-| Async boundary | Context đúng qua worker/callback, không dính request khác |
-| Counter biết trước | Phép đếm và đơn vị sau export/mapping |
-| Histogram có giá trị biết trước | Phân bố/aggregation và query đúng semantics |
-| Log trong request | Liên kết log-trace qua pipeline thật |
-| Hai version | Lọc và đối chiếu đúng artifact |
-| Mất kết nối ngắn có kiểm soát | Hành vi queue/retry/drop theo cấu hình |
-| Tính năng bổ sung bắt buộc | Đầu ra thực sự trong sản phẩm tương ứng |
+| Successful request | Entry span, identity, and reasonable duration |
+| Dependency call | Span relationship and required attributes |
+| Exception | Error data, stack trace, and final outcome |
+| Async boundary | Correct context across worker/callback, no bleed from other requests |
+| Known counter | Count and unit after export/mapping |
+| Known-value histogram | Distribution/aggregation and query with right semantics |
+| Log inside request | Log-trace linkage through the real pipeline |
+| Two versions | Filtering and comparing the right artifacts |
+| Controlled brief disconnect | Queue/retry/drop behavior per configuration |
+| Mandatory additional feature | Actual output in the corresponding product |
 
-Không cần tạo tải lớn để xác nhận bước đầu. Đối với khả năng chịu tải và overhead, dùng workload đại diện trong vòng kiểm chứng phù hợp sau đó.
+Large load is not needed for initial verification. For capacity and overhead, use a representative workload in a subsequent verification round.
 
-Ghi cả kết quả không đạt và giới hạn. Một ô “đã kiểm chứng” phải có phạm vi; thử một HTTP request chưa xác nhận messaging hoặc mọi thư viện async.
+Record failures and limitations too. A "verified" cell must declare its scope; testing one HTTP request does not validate messaging or every async library.
 
-## 21. Mẫu ma trận quyết định có thể duy trì
+## 21. Maintainable decision matrix template
 
 ```text
-Ứng dụng / service / env:
-Ngày đánh giá:
-Người sở hữu:
-Runtime và framework:
+Application / service / env:
+Evaluation date:
+Owner:
+Runtime and framework:
 
-Đường ứng viên:
+Candidate path:
 Instrumentation / API implementation:
-SDK hoặc tracer version:
-Collector distribution và component versions:
-Agent version và receiver:
+SDK or tracer version:
+Collector distribution and component versions:
+Agent version and receiver:
 Transport / endpoint / signal:
-Datadog site và sản phẩm cần dùng:
+Datadog site and required products:
 
-Mỗi yêu cầu:
-Tên use case:
-Bắt buộc hay ưu tiên:
-Component tạo dữ liệu:
-Đường dữ liệu:
-Điều kiện hỗ trợ đã xác nhận:
-Mapping/giới hạn:
-Trạng thái chưa biết / có điều kiện / đã kiểm chứng / không đáp ứng:
-Bằng chứng lab và phạm vi:
+Per requirement:
+Use case name:
+Mandatory or preferred:
+Data-generating component:
+Data path:
+Confirmed support conditions:
+Mapping/limitations:
+Status (unknown / conditional / verified / does not meet):
+Lab evidence and scope:
 
-Vận hành:
+Operations:
 Sampling / filtering:
-Cardinality và dữ liệu nhạy cảm:
+Cardinality and sensitive data:
 Queue/retry/drop:
-CPU / bộ nhớ / egress / lượng telemetry:
-Đội sở hữu và cách chẩn đoán:
+CPU / memory / egress / telemetry volume:
+Owning team and diagnostic method:
 
-Quyết định:
-Đường được chọn và lý do:
-Các ô chưa hoàn tất:
-Phạm vi rollout:
-Tiêu chí đạt và cách quay lại:
+Decision:
+Chosen path and rationale:
+Incomplete cells:
+Rollout scope:
+Acceptance criteria and rollback plan:
 ```
 
-Ma trận phải được xem lại khi đổi runtime, SDK/tracer, Collector distribution, exporter, Agent hoặc yêu cầu sản phẩm. “Đã đạt năm trước” không tự đại diện cho một tổ hợp mới.
+The matrix must be reviewed whenever runtime, SDK/tracer, Collector distribution, exporter, Agent, or product requirements change. "Passed last year" does not represent a new combination.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-check questions
 
-1. API OpenTelemetry, SDK và OTLP khác nhau ở đâu?
-2. Nhận OTLP traces có bảo đảm nhận metrics/logs cùng cấu hình không?
-3. Vì sao Collector không tự sửa được context đã mất trong ứng dụng?
-4. Một profiler có tự xuất hiện khi backend nhận được spans không?
-5. Khi giữ API OpenTelemetry, vì sao vẫn phải chọn implementation và pipeline?
-6. Cần kiểm tra những chiều nào của histogram hoặc counter sau chuyển đổi?
-7. Resource attributes khác span attributes ra sao trong việc định danh service?
-8. Vì sao số trace tìm thấy không tự bằng số request thực tế?
-9. Hai bộ instrumentation tự động cùng chạy có thể gây hệ quả gì?
-10. Fan-out nhiều backend bổ sung trách nhiệm vận hành nào?
-11. Một yêu cầu bắt buộc đang ở trạng thái “chưa biết” có đủ để chốt đường không?
-12. Bằng chứng nào giúp đổi một ô từ “có điều kiện” thành “đã kiểm chứng”?
+1. How do the OpenTelemetry API, SDK, and OTLP differ?
+2. Does receiving OTLP traces guarantee receiving metrics/logs with the same config?
+3. Why cannot the Collector fix context lost inside the application?
+4. Does a profiler automatically appear once the backend receives spans?
+5. When keeping the OpenTelemetry API, why must you still choose an implementation and pipeline?
+6. Which dimensions of a histogram or counter must be checked after switching paths?
+7. How do resource attributes differ from span attributes in identifying a service?
+8. Why does the number of traces found not automatically equal actual request counts?
+9. What consequences can arise from two auto-instrumentation suites running simultaneously?
+10. What operational responsibilities does multi-backend fan-out add?
+11. Is a mandatory requirement in an "unknown" state sufficient to finalize a path?
+12. What evidence upgrades a cell from "conditional" to "verified"?
 
-Chọn đường tích hợp bằng một ma trận có use case, version, điều kiện và bằng chứng. Khi tách rõ nguồn tạo dữ liệu, đường vận chuyển và tính năng cuối, bạn có thể dùng OpenTelemetry cùng Datadog theo kiến trúc đáp ứng nhu cầu thực tế và biết chính xác những giới hạn còn lại.
+Select an integration path using a matrix grounded in use cases, versions, prerequisites, and evidence. When you cleanly separate data generation, transport path, and end features, you can use OpenTelemetry with Datadog in an architecture that meets real needs and makes remaining limitations explicit.

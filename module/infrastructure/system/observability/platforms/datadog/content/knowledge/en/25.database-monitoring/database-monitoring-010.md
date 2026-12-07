@@ -1,229 +1,229 @@
-# Tạo dashboard và monitor cho sức khỏe database
+# Building dashboards and monitors for database health
 
-Một dashboard database có nhiều biểu đồ vẫn có thể bỏ sót câu hỏi quan trọng: database có phục vụ được ứng dụng không, vấn đề nằm ở instance nào và người trực cần làm gì tiếp theo?
+A database dashboard full of charts can still miss the key questions: can the database serve the application, which instance has the problem, and what should the on-call engineer do next?
 
-Tương tự, một monitor báo CPU cao chưa chắc đủ để đánh thức đội vận hành. Nó cần phạm vi đúng, dữ liệu đủ mới, điều kiện phản ánh rủi ro và một hành động có thể thực hiện.
+Similarly, a monitor firing on high CPU may not justify waking operations. It needs the right scope, fresh enough data, a condition tied to real risk, and an actionable next step.
 
-Bài học thuộc phần **Cơ sở dữ liệu** của chương trình học Datadog. Bạn sẽ xây dựng một thiết kế dashboard cùng các monitor theo sức khỏe database, kết hợp integration metrics, Database Monitoring, metrics hạ tầng, logs và APM. Mục tiêu là phát hiện vấn đề và đi vào điều tra bằng cùng một ngữ cảnh.
+This lesson belongs to the **Databases** section of the Datadog curriculum. You will design a database health dashboard and monitors combining integration metrics, Database Monitoring, infrastructure metrics, logs, and APM. The goal is detecting issues and entering investigation within the same context.
 
-Ví dụ sử dụng PostgreSQL để minh họa. Với MySQL, SQL Server hoặc engine khác, phải thay dữ liệu bằng những metrics, service checks và khả năng được hỗ trợ trong môi trường thực tế.
+Examples use PostgreSQL for illustration. For MySQL, SQL Server, or other engines, substitute metrics, service checks, and capabilities supported in your actual environment.
 
-## 1. Kết quả cần đạt
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Chuyển câu hỏi vận hành thành các nhóm widgets và monitor.
-- Xác định nguồn, đơn vị, tags và phép tổng hợp của mỗi biểu đồ.
-- Thiết kế dashboard đi từ tác động ứng dụng tới instance và truy vấn.
-- Chọn metric monitor, integration check monitor hoặc DBM monitor theo dữ liệu.
-- Cấu hình cửa sổ đánh giá, grouping, recovery và missing data có chủ đích.
-- Viết thông báo có phạm vi, chủ sở hữu và bước điều tra.
-- Kiểm chứng query, logic cảnh báo, notification và recovery bằng các bước riêng.
+- Translate operational questions into widget groups and monitors.
+- Identify the source, unit, tags, and aggregation of every chart.
+- Design a dashboard flowing from application impact down to instance and query level.
+- Choose metric monitors, integration check monitors, or DBM monitors based on data type.
+- Configure evaluation windows, grouping, recovery, and missing-data behavior intentionally.
+- Write notifications with scope, owner, and investigation steps.
+- Verify queries, alerting logic, notifications, and recovery in distinct steps.
 
-Đây là bài hướng dẫn thiết kế và thực hành trong tài khoản được phép sử dụng. Những ngưỡng ví dụ là dữ liệu học tập, cần được điều chỉnh từ baseline và mục tiêu của hệ thống.
+This is a design and hands-on guide for an authorized account. Example thresholds are learning values and must be calibrated from your system's baseline and goals.
 
-## 2. Định nghĩa sức khỏe bằng khả năng phục vụ
+## 2. Define health by ability to serve
 
-Sức khỏe database có nhiều khía cạnh:
+Database health spans multiple dimensions:
 
-| Khía cạnh | Câu hỏi cần trả lời |
+| Dimension | Question to answer |
 |---|---|
-| Khả dụng từ điểm quan sát | Agent hoặc ứng dụng có kết nối và thực hiện hoạt động cần thiết không? |
-| Hiệu năng ứng dụng | Request hoặc tác vụ có đáp ứng thời gian mong muốn không? |
-| Workload database | Số lần gọi, thời gian thực thi và hoạt động thay đổi ra sao? |
-| Contention | Có lock, wait hoặc transaction làm hoạt động khác bị chặn không? |
-| Capacity | Connections, CPU, memory và storage còn khoảng an toàn không? |
-| Replication và vai trò | Replica có đáp ứng yêu cầu của tác vụ đọc hoặc phục hồi không? |
-| Khả năng quan sát | Dữ liệu có đang đến đúng và đủ mới để đánh giá không? |
+| Availability from observer | Can the Agent or app connect and run required work? |
+| Application performance | Do requests or jobs meet expected latency? |
+| Database workload | How are call volume, execution time, and activity changing? |
+| Contention | Are locks, waits, or transactions blocking other work? |
+| Capacity | Do connections, CPU, memory, and storage have safe headroom? |
+| Replication and roles | Are replicas meeting read or recovery requirements? |
+| Observability health | Is data arriving accurately and freshly enough to evaluate? |
 
-Một trạng thái xanh chỉ đại diện cho điều kiện đã được kiểm tra.
+A green status represents only the conditions actually checked.
 
-Ví dụ, check kết nối thành công không chứng minh endpoint checkout nhanh. CPU thấp không loại trừ lock contention. Không có log lỗi không chứng minh pipeline logs đang hoạt động.
+For example, a passing connect check does not prove checkout endpoints are fast. Low CPU does not rule out lock contention. Zero error logs does not prove the log pipeline is working.
 
-Viết phạm vi ngay trên dashboard:
+Write the scope directly on the dashboard:
 
-> Dashboard theo dõi database phục vụ checkout production, gồm khả năng kết nối từ Agent, hoạt động và tài nguyên của từng instance. APM và DBM được dùng để điều tra workload liên quan.
+> Dashboard monitoring databases serving production checkout, covering Agent connectivity, activity, and resources per instance. APM and DBM are used to investigate related workloads.
 
-Nếu một phần chưa triển khai, ghi rõ phần đó thay vì tạo widget trống rồi gọi cả dashboard là hoàn chỉnh.
+If a piece is not yet deployed, state that explicitly rather than leaving blank widgets and calling the dashboard complete.
 
-## 3. Phân biệt vai trò dashboard và monitor
+## 3. Distinguish the roles of dashboards and monitors
 
 | Dashboard | Monitor |
 |---|---|
-| Hỗ trợ con người nhìn bối cảnh và thay đổi theo thời gian | Đánh giá điều kiện tự động theo cấu hình |
-| Cho phép đổi biến và khoảng thời gian | Có query, scope và cửa sổ đánh giá riêng |
-| Dùng nhiều góc nhìn để tìm giả thuyết | Cần tiêu chí kích hoạt và phục hồi rõ |
-| Có thể ưu tiên giá trị tổng hợp hoặc xu hướng | Phải quyết định cách xử lý missing data và nhóm mới |
-| Dẫn đến DBM, APM, logs hoặc runbook | Gửi người trực vào ngữ cảnh phù hợp |
+| Helps humans inspect context and trends over time | Automatically evaluates conditions per configuration |
+| Allows switching variables and time windows | Has its own query, scope, and evaluation window |
+| Uses multiple angles to form hypotheses | Requires explicit trigger and recovery criteria |
+| May prioritize aggregate views or trends | Must decide how to handle missing data and new groups |
+| Leads into DBM, APM, logs, or runbooks | Routes on-call responders straight into context |
 
-Một đường màu đỏ trong dashboard không tự tạo cảnh báo. Một Query Value màu xanh cũng chưa có nghĩa monitor đang OK.
+A red line on a dashboard does not automatically alert. A green Query Value does not mean the monitor is OK either.
 
-Bộ lọc template trên dashboard chỉ tác động tới widgets được cấu hình sử dụng nó. Nó không tự sửa scope của monitor mà bạn đã tạo từ trước.
+Dashboard template filters affect only widgets configured to reference them. They never alter the scope of an existing monitor.
 
-Khi một người chọn staging trên dashboard rồi mở monitor production, hai màn hình có thể đang xem hai phạm vi khác nhau. Vì vậy, tiêu đề, tags và liên kết phải giúp người xem nhận ra ngữ cảnh.
+When someone selects staging on a dashboard and clicks into a production monitor, the two screens may show completely different scopes. Titles, tags, and links must help viewers verify context immediately.
 
-## 4. Lập danh mục dữ liệu trước khi bố trí widgets
+## 4. Inventory data before laying out widgets
 
-Với mỗi dữ liệu, tạo một mô tả ngắn:
+For each data point, create a short specification:
 
 ```text
-Câu hỏi vận hành:
-Nguồn:
-Metric/check hoặc loại dữ liệu:
-Instance và vai trò:
-Tags có thật:
-Đơn vị:
-Loại metric:
-Phép tổng hợp:
-Tần suất/độ trễ:
-Điều kiện dữ liệu được kỳ vọng tồn tại:
-Chủ sở hữu:
+Operational question:
+Source:
+Metric/check or data type:
+Instance and role:
+Actual tags present:
+Unit:
+Metric type:
+Aggregation:
+Frequency/latency:
+Conditions when data is expected to exist:
+Owner:
 ```
 
-Ví dụ:
+Example:
 
-| Câu hỏi | Nguồn dự kiến | Điều phải xác nhận |
+| Question | Expected source | What to verify |
 |---|---|---|
-| Có kết nối được không? | Database integration service check | Điểm xuất phát, credential và grouping của check |
-| Connections tăng không? | Database integration | Phạm vi server/database và tags trạng thái |
-| Query đang chờ không? | DBM hoặc activity metrics | Tùy chọn thu và ngữ nghĩa wait |
-| Query nào tạo tải? | DBM Query Metrics | Signature, instance và giới hạn collection |
-| Tài nguyên có áp lực không? | Host Agent hoặc cloud integration | Đúng database host, không nhầm host chạy collector |
-| Ứng dụng có bị ảnh hưởng không? | APM và metrics ứng dụng | Service, env, traffic và instrumentation |
-| Có lỗi cụ thể nào? | Database/application logs | Pipeline, timestamp và khả năng truy vấn |
+| Is it reachable? | Database integration service check | Origin, credentials, and check grouping |
+| Are connections rising? | Database integration | Server/database scope and state tags |
+| Are queries waiting? | DBM or activity metrics | Collection options and wait semantics |
+| Which query drives load? | DBM Query Metrics | Signature, instance, and collection limits |
+| Are resources strained? | Host Agent or cloud integration | Exact database host, not the collector host |
+| Is the app affected? | APM and application metrics | Service, env, traffic, and instrumentation |
+| What specific errors occur? | Database/application logs | Pipeline, timestamps, and queryability |
 
-Datadog graph editor cho phép xem metadata như unit, type, interval và tags của metric. Hãy dùng thông tin này khi chọn dữ liệu, thay vì suy đoán ý nghĩa chỉ từ tên. [Dashboard Querying](https://docs.datadoghq.com/dashboards/querying/).
+Datadog's graph editor lets you inspect metadata such as unit, type, interval, and metric tags. Use that metadata when picking data rather than guessing meaning from names alone. [Dashboard Querying](https://docs.datadoghq.com/dashboards/querying/).
 
-### 4.1. Không dùng CPU của collector làm CPU database
+### 4.1. Do not use collector CPU as database CPU
 
-Với managed database, Agent có thể chạy trên một host riêng và kết nối từ xa. Khi đó, system metrics của host Agent không đại diện cho tài nguyên database server.
+With managed databases, the Agent may run on a separate host connecting remotely. System metrics of the Agent host do not represent the database server's resources.
 
-Đặt nhãn nguồn rõ ràng, chẳng hạn:
+Label sources explicitly, such as:
 
-- CPU database instance từ cloud integration.
-- CPU máy chạy collector.
-- Connections từ PostgreSQL integration.
-- Query time từ DBM.
+- Database instance CPU from cloud integration.
+- Collector host CPU.
+- Connections from PostgreSQL integration.
+- Query time from DBM.
 
-Một widget “CPU” không có nguồn và phạm vi dễ dẫn người trực tới sai kết luận.
+A generic "CPU" widget lacking source and scope easily misleads responders.
 
-### 4.2. Không giả định mọi tag có trên mọi nguồn
+### 4.2. Do not assume every tag exists on every source
 
-DBM có thể dùng identity của database, cloud metrics có resource identifier riêng và APM dùng service. Không mặc định một tag tùy chỉnh đã có trên cả ba.
+DBM may use database identity, cloud metrics carry cloud resource IDs, and APM uses `service`. Never assume a custom tag is present across all three.
 
-Trước khi tạo biến chung, tìm một điểm dữ liệu của từng nguồn và xem tags thật.
+Before creating a shared variable, inspect one data point from each source and view its actual tags.
 
-Nếu cần mapping, mô tả mapping đó. Đừng thêm bộ lọc không tồn tại chỉ để mọi query trông giống nhau.
+If mapping is needed, document the mapping. Do not add non-existent filters just to make queries look uniform.
 
-## 5. Thiết kế dashboard theo đường điều tra
+## 5. Design dashboards along the investigation path
 
-Một bố cục phù hợp có thể gồm sáu nhóm:
+An effective layout can organize six sections:
 
 ```text
-1. Phạm vi và hướng dẫn
-2. Tác động ứng dụng và trạng thái cảnh báo
-3. Connections, waits và transactions
-4. Tài nguyên và capacity
-5. Query workload và replication
-6. Logs, thay đổi và đường vào điều tra
+1. Scope and guidance
+2. Application impact and alert status
+3. Connections, waits, and transactions
+4. Resources and capacity
+5. Query workload and replication
+6. Logs, changes, and investigation links
 ```
 
-Thứ tự giúp người trực đi từ “có ảnh hưởng không?” tới “phạm vi và loại vấn đề nào đáng kiểm tra?”.
+This sequence guides responders from "is there user impact?" toward "which scope and failure class should we check?"
 
-Không bắt buộc mọi hệ thống có đủ sáu nhóm. Chỉ thêm widget khi có câu hỏi, dữ liệu và hành động tiếp theo.
+Not every system needs all six sections. Add widgets only where there is a question, data, and a next action.
 
-### 5.1. Nhóm phạm vi và hướng dẫn
+### 5.1. Scope and guidance section
 
-Dùng text widget để ghi:
+Use a text widget to record:
 
-- Mục đích và chủ sở hữu dashboard.
-- Engine và loại hosting.
-- Ý nghĩa các biến.
-- Độ trễ đáng chú ý của nguồn cloud.
-- Các phần dữ liệu chưa triển khai.
-- Liên kết runbook và DBM/APM phù hợp.
+- Dashboard purpose and owner.
+- Engine and hosting type.
+- Meaning of template variables.
+- Notable latency on cloud data sources.
+- Unimplemented data sections.
+- Links to runbooks and relevant DBM/APM views.
 
-Một người mới tham gia ca trực phải hiểu dashboard đang nói về tập database nào.
+Someone joining an on-call shift for the first time should immediately grasp which databases the dashboard covers.
 
-### 5.2. Nhóm tác động và cảnh báo
+### 5.2. Impact and alert status section
 
-Gợi ý:
+Suggestions:
 
-| Widget | Mục đích |
+| Widget | Purpose |
 |---|---|
-| Monitor Summary | Biết monitor hoặc group nào đang có trạng thái cần chú ý |
-| Request latency theo service liên quan | Kiểm tra tác động ứng dụng |
-| Error rate cùng request volume | Phân biệt lỗi khi có tải với khoảng không hoạt động |
-| Check status | Thấy trạng thái kết nối ở điểm quan sát được thiết kế |
+| Monitor Summary | Show which monitors or groups need attention |
+| Request latency by related service | Check application impact |
+| Error rate alongside request volume | Distinguish errors under load from idle periods |
+| Check status | Confirm connectivity from designated observer |
 
-Monitor Summary có chế độ xem monitor, group hoặc kết hợp. Với multi alert, xem theo group giúp phân biệt instance bị ảnh hưởng thay vì chỉ nhìn trạng thái tổng của monitor. [Monitor Summary Widget](https://docs.datadoghq.com/dashboards/widgets/monitor_summary/).
+Monitor Summary supports monitor view, group view, or combined view. For multi-alerts, viewing by group helps isolate affected instances instead of seeing only an aggregate monitor state. [Monitor Summary Widget](https://docs.datadoghq.com/dashboards/widgets/monitor_summary/).
 
-Không gắn nhãn “toàn bộ database khỏe” cho một summary chỉ bao gồm ba monitors chưa kiểm tra đủ các khía cạnh.
+Never label a summary of three incomplete monitors "All databases healthy."
 
-### 5.3. Nhóm hoạt động và contention
+### 5.3. Activity and contention section
 
-Dùng timeseries cho:
+Use timeseries for:
 
-- Connections theo trạng thái hoặc nhóm phù hợp.
+- Connections by state or appropriate group.
 - Active waiting queries.
-- Tuổi transaction theo dữ liệu có.
-- Pool pending ở ứng dụng nếu đã thu.
-- Các chỉ số blocking được hỗ trợ.
+- Transaction age where collected.
+- Application pool pending if collected.
+- Supported blocking indicators.
 
-Đặt các biểu đồ trên cùng trục thời gian để đọc thứ tự phát sinh. Connections tăng sau lock waits có ý nghĩa khác việc số replica tăng trước rồi database hết connection slots.
+Place charts on a shared time axis to read sequence of events. Connections rising after lock waits tells a different story from app replicas scaling up first and exhausting slots.
 
-### 5.4. Nhóm tài nguyên
+### 5.4. Resources section
 
-Chọn dữ liệu đúng hosting:
+Pick data matching hosting model:
 
-| Loại | Nội dung cần xem |
+| Type | What to show |
 |---|---|
-| CPU | Mức sử dụng cùng workload hoặc throughput |
-| Memory | Available/freeable, swap hoặc dấu hiệu áp lực theo nguồn |
-| Storage | Dung lượng trống và tốc độ thay đổi |
-| I/O | Latency, IOPS, throughput hoặc queue phù hợp |
-| Giới hạn | Cấu hình hoặc capacity của đúng tài nguyên |
+| CPU | Utilization alongside workload or throughput |
+| Memory | Available/freeable, swap, or pressure signals per source |
+| Storage | Free capacity and rate of change |
+| I/O | Relevant latency, IOPS, throughput, or queue |
+| Limits | Configuration or capacity ceiling of the exact resource |
 
-Đừng chỉ vẽ một con số phần trăm. Mức trống 10% trên hai volume có kích thước và tốc độ tăng khác nhau tạo rủi ro khác nhau.
+Never plot just a percentage alone. Having 10% free on two volumes of different sizes and growth rates creates vastly different risks.
 
-### 5.5. Nhóm query workload và replication
+### 5.5. Query workload and replication section
 
-DBM giúp đi vào query metrics, samples và ngữ cảnh thực thi khi được cấu hình. Các bảng query không phải bản ghi đầy đủ của mọi lần chạy; giữ giới hạn collection trong cách diễn giải. [Database Monitoring Data Collected](https://docs.datadoghq.com/database_monitoring/data_collected/).
+DBM links into query metrics, samples, and execution context when configured. Query tables are not complete logs of every run; keep collection limits in mind when interpreting. [Database Monitoring Data Collected](https://docs.datadoghq.com/database_monitoring/data_collected/).
 
-Gợi ý:
+Suggestions:
 
-- Xu hướng số lần gọi.
-- Tổng thời gian theo những chiều phù hợp.
-- Đường tới top queries trên đúng instance.
-- Replication metrics đúng vai trò và topology.
+- Call count trends.
+- Total time across appropriate dimensions.
+- Links to top queries on the exact instance.
+- Replication metrics matching roles and topology.
 
-Không vẽ replication lag cho mọi host mà không biết host nào là replica hoặc metric đó được lấy ở đâu.
+Do not plot replication lag for every host without knowing which hosts are replicas or where the metric originates.
 
-### 5.6. Nhóm logs và thay đổi
+### 5.6. Logs and changes section
 
-Nếu có logs, thêm một đường dẫn hoặc widget có phạm vi liên quan, cùng deployment/change context khi nguồn đã được thiết lập.
+If logs exist, add a scoped link or widget alongside deployment/change context where configured.
 
-Giữ timestamp và múi giờ thống nhất. Sự kiện gần thời điểm latency tăng là đầu mối, chưa phải kết luận nguyên nhân.
+Keep timestamps and time zones consistent. Events near a latency spike are clues, not proof of root cause.
 
-## 6. Chọn widget theo câu hỏi
+## 6. Pick widgets by question
 
-| Widget | Phù hợp khi | Điểm phải ghi rõ |
+| Widget | Best when | Must specify |
 |---|---|---|
-| Timeseries | Xem diễn biến và quan hệ thời gian | Scope, unit, rollup và grouping |
-| Query Value | Xem một giá trị tổng hợp nổi bật | Last, avg, max hay giá trị nào trong cửa sổ |
-| Top List/Table | So instance hoặc workload nổi bật | Tiêu chí xếp hạng và giới hạn kết quả |
-| Monitor Summary | Xem trạng thái monitor/group | Bộ lọc monitor và cách hiển thị group |
-| Text/Note | Giải thích phạm vi, giới hạn và bước điều tra | Chủ sở hữu và nội dung còn hiệu lực |
+| Timeseries | Viewing trends and time correlation | Scope, unit, rollup, and grouping |
+| Query Value | Highlighting a single summary value | Last, avg, max, or other window aggregation |
+| Top List/Table | Comparing prominent instances or workloads | Ranking criteria and result limit |
+| Monitor Summary | Checking monitor/group states | Monitor filter and group display mode |
+| Text/Note | Explaining scope, limits, and investigation steps | Owner and current validity |
 
-Query Value có thể hiển thị giá trị cuối hoặc giá trị tổng hợp trong khoảng; nó không mặc định là phép đo tức thời. Màu điều kiện còn phải dựa trên raw value, dù giao diện tự đổi đơn vị hiển thị. [Query Value Widget](https://docs.datadoghq.com/dashboards/widgets/query_value/).
+Query Value can display the latest point or an aggregate over the window; it is not inherently an instantaneous measurement. Conditional colors also evaluate against the raw value, even if the UI auto-formats display units. [Query Value Widget](https://docs.datadoghq.com/dashboards/widgets/query_value/).
 
-Ví dụ, widget hiển thị giây sau autoformat không có nghĩa ngưỡng màu luôn nhập bằng giây nếu metric gốc dùng nanosecond.
+For instance, a widget auto-formatting to seconds does not mean color thresholds are entered in seconds if the underlying metric uses nanoseconds.
 
-Timeseries cũng tổng hợp dữ liệu thành các khoảng theo độ phân giải. Khi mở rộng từ 15 phút sang nhiều ngày, các đỉnh ngắn có thể trông khác. [Timeseries Widget](https://docs.datadoghq.com/dashboards/widgets/timeseries/).
+Timeseries also bucket data according to resolution. Expanding from 15 minutes to several days can alter how brief spikes appear. [Timeseries Widget](https://docs.datadoghq.com/dashboards/widgets/timeseries/).
 
-### 6.1. Đặt tiêu đề có thể hiểu độc lập
+### 6.1. Write self-contained titles
 
-Thay vì:
+Instead of:
 
 ```text
 Connections
@@ -231,67 +231,67 @@ CPU
 Time
 ```
 
-Dùng:
+Use:
 
 ```text
-PostgreSQL connections theo trạng thái — instance đã chọn
-CPU database instance từ cloud — %
-Tuổi transaction lớn nhất đã quan sát — giây
+PostgreSQL connections by state — selected instance
+Database instance CPU from cloud — %
+Max observed transaction age — seconds
 ```
 
-Nếu widget dùng một time override khác thời gian chung, ghi rõ. Nếu lấy giá trị max trong cửa sổ, đừng gọi nó là “hiện tại”.
+If a widget overrides the global timeframe, label it explicitly. If showing the window maximum, never label it "current."
 
-### 6.2. Bắt đầu bằng dashboard có sẵn rồi chỉnh có mục đích
+### 6.2. Start from a built-in dashboard and tailor deliberately
 
-Datadog cho phép clone dashboard để tạo bản độc lập và thay widgets theo nhu cầu. Đây là cách khởi đầu hữu ích nếu dashboard integration đã có dữ liệu phù hợp. [Getting Started with Dashboards](https://docs.datadoghq.com/getting_started/dashboards/).
+Datadog lets you clone dashboards to create independent copies and customize widgets. This is a practical starting point when an integration dashboard already has fitting data. [Getting Started with Dashboards](https://docs.datadoghq.com/getting_started/dashboards/).
 
-Sau clone:
+After cloning:
 
-1. Kiểm tra từng nguồn dữ liệu.
-2. Xóa widgets không thuộc phạm vi.
-3. Sửa tiêu đề và đơn vị.
-4. Thêm ngữ cảnh ứng dụng.
-5. Tạo biến phù hợp tags thực tế.
-6. Kiểm chứng toàn bộ với một instance đã biết.
+1. Verify every data source.
+2. Remove out-of-scope widgets.
+3. Fix titles and units.
+4. Add application context.
+5. Build variables matching actual tags.
+6. Validate everything against a known instance.
 
-Clone thành công không chứng minh mọi widget trong bản mới có dữ liệu đúng.
+A successful clone does not prove every widget in the new dashboard pulls accurate data.
 
-## 7. Template variables và tính nhất quán phạm vi
+## 7. Template variables and scope consistency
 
-Một bộ biến khởi đầu có thể gồm:
+A starter set of variables might include:
 
-- `env`: môi trường.
-- `host` hoặc identity phù hợp: database host/instance theo nguồn.
-- `db`: database logic khi dữ liệu có chiều này.
-- `service`: ứng dụng, chỉ áp dụng ở những nguồn hỗ trợ.
+- `env`: environment.
+- `host` or matching identity: database host/instance per source.
+- `db`: logical database where data carries that dimension.
+- `service`: application, applied only to supporting sources.
 
-Ví dụ query timeseries cho metrics đã xác nhận có các tags tương ứng:
+Example timeseries query for metrics confirmed to carry those tags:
 
 ```text
 sum:postgresql.connections{$env,$host} by {state}
 ```
 
-Đây là query minh họa khi đã tạo các biến `env`, `host` và xác nhận metric có tags cần thiết. Phải xem kết quả tại môi trường thực tế trước khi dùng.
+This is an illustrative query once `env` and `host` variables exist and the metric's tags are verified. Test results in your real environment before relying on it.
 
-Nếu Agent báo `host` là một identity khác mong đợi, chỉnh thiết kế dựa trên dữ liệu và cấu hình đúng; không coi tên máy collector luôn là database instance.
+If the Agent reports `host` as a different identity than expected, adapt the design based on real data and fix configuration; never assume the collector machine name is always the database instance.
 
-Template variables chỉ lọc/group những widgets tham chiếu chúng. Các nguồn cũng có quy tắc truy vấn khác nhau; monitor summary hoặc logs cần cấu hình riêng theo loại dữ liệu. [Template Variables](https://docs.datadoghq.com/dashboards/template_variables/).
+Template variables filter/group only widgets that reference them. Different sources also follow different query syntax; monitor summaries or logs need separate configuration per data type. [Template Variables](https://docs.datadoghq.com/dashboards/template_variables/).
 
-### 7.1. Kiểm tra biến bằng tài nguyên đối chứng
+### 7.1. Test variables with control resources
 
-Chọn hai tài nguyên A và B đã có dữ liệu.
+Pick two resources A and B that both have data.
 
-1. Chọn A trong biến.
-2. Kiểm tra mọi widget dự kiến chỉ còn phạm vi A.
-3. Xác nhận B không bị đưa vào vì query thiếu biến.
-4. Thử lại với B.
-5. Kiểm tra trạng thái khi chọn một giá trị không có dữ liệu.
+1. Select A in the variable.
+2. Confirm every intended widget narrows to A only.
+3. Confirm B is not leaking in because a query omitted the variable.
+4. Repeat with B.
+5. Check behavior when selecting a value with no data.
 
-Không dùng giá trị `*` để nghiệm thu scope. Nó có thể che lỗi widget chưa dùng biến.
+Never use `*` to validate scoping. It hides widgets that forgot to reference the variable.
 
-### 7.2. Monitor tags khác tags dữ liệu
+### 7.2. Monitor tags differ from data tags
 
-Tags của monitor dùng để quản lý monitor, chẳng hạn:
+Monitor tags manage monitors, for example:
 
 ```text
 team:payments
@@ -300,504 +300,504 @@ component:database
 purpose:health
 ```
 
-Chúng không tự thêm bộ lọc `env:production` vào query dữ liệu. Query phải có scope tương ứng.
+They do not automatically inject `env:production` into the data query. The query itself must include the proper scope.
 
-Tương tự, Monitor Summary có thể lọc bằng tags của monitor, trong khi timeseries lọc bằng tags trên metric. Hai cơ chế cần được kiểm tra riêng.
+Similarly, Monitor Summary can filter by monitor tags while timeseries filter by metric tags. Check both mechanisms independently.
 
-## 8. Chọn bộ monitor tối thiểu có hành động
+## 8. Pick a minimal, actionable starter monitor set
 
-Một bộ khởi đầu có thể là:
+A starter set might cover:
 
-| Mục tiêu | Loại monitor | Người xử lý |
+| Goal | Monitor type | Responder |
 |---|---|---|
-| Agent không kết nối được database | Integration check monitor | Đội quản lý database/integration |
-| Connections tiến gần ngân sách | Metric monitor | Database và ứng dụng liên quan |
-| Active query waits tăng kéo dài | Metric hoặc DBM monitor theo nguồn | Đội database cùng chủ workload |
-| Dung lượng còn thấp | Metric monitor từ nguồn storage đúng | Database/platform |
-| Replication không đáp ứng yêu cầu | Metric monitor theo topology | Đội quản lý database |
-| Dữ liệu giám sát ngừng tới | Monitor theo tín hiệu báo đều phù hợp | Đội observability/platform |
+| Agent cannot reach database | Integration check monitor | Database/integration team |
+| Connections approaching budget | Metric monitor | Database and related app teams |
+| Active query waits rising persistently | Metric or DBM monitor per source | Database team and workload owner |
+| Low storage space | Metric monitor from exact storage source | Database/platform |
+| Replication falling behind requirements | Metric monitor per topology | Database team |
+| Monitoring data stopped arriving | Monitor on appropriate heartbeat signal | Observability/platform team |
 
-Không cần biến mọi metric thành monitor. Với mỗi monitor, hỏi:
+Do not turn every metric into a monitor. For each monitor, ask:
 
-> Khi nhận thông báo này, ai cần thực hiện việc gì và trong bao lâu?
+> When this alert fires, who needs to do what, and how fast?
 
-Nếu chưa trả lời được, dữ liệu đó có thể phù hợp với dashboard hoặc báo cáo hơn là paging.
+If there is no answer, that signal belongs on a dashboard or report rather than a page.
 
-Các mức severity và kênh thông báo nên theo quy trình của tổ chức. Chỉ gửi cảnh báo cấp khẩn khi cần phản ứng khẩn.
+Severities and routing channels should follow organizational standards. Page urgently only when urgent human response is required.
 
-## 9. Monitor mẫu 1: kiểm tra kết nối PostgreSQL
+## 9. Sample monitor 1: PostgreSQL connectivity check
 
-Postgres integration có service check `postgres.can_connect`: CRITICAL khi Agent không kết nối được instance được theo dõi, OK khi kết nối được. [Postgres Service Checks](https://docs.datadoghq.com/integrations/postgres/#service-checks).
+The Postgres integration provides the `postgres.can_connect` service check: CRITICAL when the Agent fails to connect to the monitored instance, OK when it connects. [Postgres Service Checks](https://docs.datadoghq.com/integrations/postgres/#service-checks).
 
-Phạm vi phát biểu là:
+Its exact claim is:
 
-> Từ điểm đặt Agent, bằng cấu hình và credential của check, kết nối tới instance có thành công không?
+> From the Agent's location, using the check's config and credentials, did connecting to the instance succeed?
 
-Nó không trực tiếp chứng minh mọi ứng dụng đều kết nối được từ mọi mạng.
+It does not directly prove every application can connect from every network.
 
-### Cách thiết kế
+### Design steps
 
-1. Vào **Monitors → New Monitor → Integration**.
-2. Chọn Postgres và service check phù hợp.
-3. Giới hạn môi trường cùng instance cần theo dõi.
-4. Xác nhận các group thực tế của check.
-5. Chọn số lần thất bại liên tiếp để cảnh báo.
-6. Chọn số lần thành công liên tiếp để phục hồi.
-7. Cấu hình xử lý không còn check và người nhận theo khả năng giao diện.
-8. Xem preview rồi lưu trong phạm vi thực hành.
+1. Go to **Monitors → New Monitor → Integration**.
+2. Pick Postgres and the appropriate service check.
+3. Restrict environment and instances to monitor.
+4. Confirm the check's actual groups.
+5. Choose consecutive failures before alerting.
+6. Choose consecutive successes before recovering.
+7. Configure missing-check handling and recipients per UI capabilities.
+8. Preview and save within practice scope.
 
-Integration check monitor hỗ trợ điều kiện theo các trạng thái liên tiếp; grouping của integration phải được xác nhận, chẳng hạn các chiều được Postgres check báo. [Integration Monitor](https://docs.datadoghq.com/monitors/types/integration/).
+Integration check monitors support conditions based on consecutive statuses; check grouping must be verified, such as the dimensions reported by the Postgres check. [Integration Monitor](https://docs.datadoghq.com/monitors/types/integration/).
 
-Một phương án học tập là cảnh báo sau 3 CRITICAL liên tiếp và phục hồi sau 2 OK liên tiếp. Đây là ví dụ, không phải khuyến nghị mặc định cho mọi hệ thống.
+A learning configuration is alerting after 3 consecutive CRITICALs and recovering after 2 consecutive OKs. That is an example, not a default recommendation for all systems.
 
-Nếu chu kỳ check thực tế khác dự kiến, thời gian phát hiện cũng khác. Không gọi “3 lần” là “45 giây” nếu chưa xác nhận chu kỳ và khoảng cách dữ liệu.
+If the actual check interval differs from expectations, detection time differs too. Do not call "3 checks" "45 seconds" without verifying the check interval and data cadence.
 
-### Diễn giải khi lỗi
+### Interpreting failures
 
-Các giả thuyết gồm database không sẵn sàng, credential sai, network/TLS gặp lỗi hoặc quyền/cấu hình check thay đổi.
+Hypotheses include database unavailability, wrong credentials, network/TLS failure, or altered check permissions/config.
 
-Không đặt thông báo “database đã chết” chỉ từ check này. Viết đúng bằng chứng rồi dẫn người trực tới kiểm tra.
+Never title a message "Database is down" from this check alone. State the exact evidence and guide the responder to check connectivity.
 
-## 10. Monitor mẫu 2: active query waits tăng
+## 10. Sample monitor 2: rising active query waits
 
-Giả sử đã xác nhận:
+Suppose you confirmed:
 
-- `postgresql.active_waiting_queries` đang được thu.
-- Các chuỗi được cộng là những nhóm phân tách hợp lệ, không phải bản thu trùng.
-- Instance thử có tag `host:db-staging-01`.
-- Dữ liệu xuất hiện đều ở mức phù hợp.
+- `postgresql.active_waiting_queries` is collected.
+- Summed series are valid distinct groups, not duplicate collections.
+- The test instance carries `host:db-staging-01`.
+- Data arrives consistently at an expected cadence.
 
-Query mẫu:
+Sample query:
 
 ```text
 avg(last_5m):sum:postgresql.active_waiting_queries{env:staging,host:db-staging-01} by {host} > 5
 ```
 
-Cách đọc:
+How to read it:
 
-- Scope giới hạn staging và host đã nêu.
-- `sum` tổng hợp các chuỗi trong mỗi group host.
-- `avg(last_5m)` đánh giá giá trị trung bình trong 5 phút.
-- Điều kiện ví dụ là lớn hơn 5.
+- Scope restricts to staging and the named host.
+- `sum` aggregates series within each host group.
+- `avg(last_5m)` evaluates the 5-minute average.
+- Example condition is greater than 5.
 
-Điều kiện này **không** có nghĩa mọi điểm trong 5 phút đều lớn hơn 5. Nếu mục đích là “tất cả các điểm đều cao”, phải chọn phép đánh giá phản ánh mục đích đó và xem dữ liệu có đủ hay không.
+This condition does **not** mean every point in the 5 minutes exceeded 5. If the goal is "all points are high," choose an evaluator matching that intent and check data density.
 
-Ngưỡng 5 là ví dụ học tập. Tài nguyên nhỏ và lớn, tải tương tác và batch có baseline khác nhau.
+Threshold 5 is a learning example. Small versus large instances and interactive versus batch loads have different baselines.
 
-### Không cộng gauge qua thời gian như đếm giao dịch
+### Do not sum gauges over time like transaction counts
 
-Metric này là gauge về số query tại lúc quan sát. Cộng các điểm qua một cửa sổ không tự tạo ra số query duy nhất đã chờ.
+This metric is a gauge of waiting queries at observation time. Summing points across a window does not produce the number of unique queries that waited.
 
-Đừng viết thông báo:
+Do not write in an alert:
 
-> Có đúng 500 truy vấn riêng biệt bị chặn.
+> Exactly 500 distinct queries were blocked.
 
-nếu monitor chỉ tổng hợp snapshots.
+if the monitor merely aggregates snapshots.
 
-### Hướng điều tra
+### Investigation steps
 
-Thông báo nên dẫn tới:
+The notification should guide toward:
 
-1. Đúng instance và khoảng cảnh báo.
-2. Wait types và active connections.
+1. Exact instance and alert timeframe.
+2. Wait types and active connections.
 3. Blocking activity.
-4. Transaction đang giữ tài nguyên.
-5. Pool và tác động ứng dụng.
+4. Resource-holding transactions.
+5. Application pools and impact.
 
-Waits cao cần được phân loại. Nó chưa tự chứng minh tăng CPU hoặc tăng connections sẽ giải quyết được vấn đề.
+High waits need classification. They do not automatically prove adding CPU or connections will fix the issue.
 
-## 11. Monitor mẫu 3: connection utilization và storage
+## 11. Sample monitor 3: connection utilization and storage
 
-### 11.1. Connections: xác nhận mẫu số trước
+### 11.1. Connections: verify the denominator first
 
-Có thể dùng metric fraction được integration cung cấp nếu phù hợp câu hỏi. Nếu tự tính, phải xác nhận phạm vi numerator/denominator.
+Use an integration-provided fraction metric if it matches your question. If computing a ratio yourself, verify numerator and denominator scopes match.
 
-Một mô hình khái niệm:
+Conceptual model:
 
 ```text
 Connection utilization
-  = connections thuộc phạm vi đã chọn
-    / giới hạn tương ứng cùng phạm vi
+  = connections in selected scope
+    / corresponding limit in same scope
 ```
 
-Những điều cần tránh:
+Pitfalls to avoid:
 
-- Cộng `max_connections` lặp theo nhiều database logic.
-- Dùng số connections của một database làm số connections toàn server.
-- Trộn writer với replica.
-- Bỏ qua reserved slots hoặc ngân sách cho client khác.
-- So fraction 0,85 với ngưỡng nhập nhầm là 85.
+- Summing `max_connections` repeatedly across logical databases.
+- Using one database's connections as total server connections.
+- Mixing writers and replicas.
+- Ignoring reserved slots or budgets for other clients.
+- Comparing a 0.85 fraction against a mistakenly entered threshold of 85.
 
-Ví dụ thiết kế từ metric fraction đã xác minh:
+Example design using a verified fraction metric:
 
-| Thuộc tính | Giá trị minh họa |
+| Attribute | Illustrative value |
 |---|---|
-| Cửa sổ | Trung bình 10 phút |
-| Warning | Trên 0,75 |
-| Alert | Trên 0,85 |
-| Recovery cho alert | Về hoặc dưới 0,75 nếu điều kiện là `>` |
-| Group | Instance phù hợp dữ liệu |
-| Hành động | Xem nguồn connections, pool và workload |
+| Window | 10-minute average |
+| Warning | Above 0.75 |
+| Alert | Above 0.85 |
+| Recovery for alert | At or below 0.75 if condition is `>` |
+| Group | Appropriate instance dimension |
+| Action | Check connection sources, pools, and workloads |
 
-Các số minh họa cần thay bằng ngân sách thật. Nếu một instance có nhiều pool và rollout chồng phiên bản, cần kiểm tra capacity trước khi chỉ tăng giới hạn.
+Replace illustrative numbers with real budgets. When an instance serves multiple pools and overlapping rollouts, check capacity before blindly raising limits.
 
-### 11.2. Storage: tách mức khẩn và xu hướng
+### 11.2. Storage: separate urgency and trend
 
-Một monitor dung lượng nên biết metric là dung lượng trống, đã dùng, tỷ lệ hay giới hạn logic.
+A storage monitor must know whether the metric tracks free space, used space, percentage, or a logical limit.
 
-Ví dụ định nghĩa:
+Example definitions:
 
-- Monitor khẩn: dung lượng trống dưới mức đội vận hành cần để xử lý an toàn.
-- Monitor xu hướng: dự báo hoặc tốc độ tăng cho thấy cần lập kế hoạch mở rộng.
+- Urgent monitor: free space below the buffer operations needs to act safely.
+- Trend monitor: forecast or growth rate showing expansion planning is needed.
 
-Chọn dữ liệu đúng volume hoặc managed instance. `postgresql.database_size` là kích thước database, không trực tiếp cho biết filesystem còn bao nhiêu chỗ.
+Pick data for the exact volume or managed instance. `postgresql.database_size` is database size, not directly how much space remains on the filesystem.
 
-Không dùng ngưỡng “10%” mà không xem giá trị tuyệt đối và tốc độ tăng. Cũng đừng coi một đường storage tự mở rộng là vô hạn; xem giới hạn và thời gian phản ứng thực tế của dịch vụ.
+Never set a "10%" threshold without inspecting absolute bytes and growth rate. Do not treat autoscaling storage as infinite either; check actual service caps and provisioning lag.
 
-## 12. Monitor mẫu 4: DBM waiting hoặc long running queries
+## 12. Sample monitor 4: DBM waiting or long running queries
 
-Nếu đã có DBM data phù hợp:
+When appropriate DBM data exists:
 
-1. Vào **Monitors → New Monitor → Database Monitoring**.
-2. Chọn tình huống có sẵn như Waiting Queries hoặc Long Running Queries, hoặc chọn dữ liệu cần dùng.
-3. Giới hạn engine, instance, môi trường và các facets có thật.
-4. Xác nhận đối tượng đang được đếm hoặc tổng hợp.
-5. Chọn cửa sổ và grouping theo người xử lý.
-6. Xem lịch sử cùng evaluated data.
-7. Viết hành động điều tra rồi cấu hình trạng thái thiếu dữ liệu.
+1. Go to **Monitors → New Monitor → Database Monitoring**.
+2. Select a preset such as Waiting Queries or Long Running Queries, or select needed data.
+3. Restrict engine, instance, environment, and real facets.
+4. Confirm what entity is being counted or aggregated.
+5. Choose window and grouping matching the responder.
+6. Inspect history alongside evaluated data.
+7. Write investigation steps and configure missing-data behavior.
 
-DBM monitor có thể đánh giá Query Samples hoặc Explain Plans theo cấu hình; không xem count từ snapshots như tổng mọi lần thực thi query. [Database Monitoring Monitor](https://docs.datadoghq.com/monitors/types/database_monitoring/).
+DBM monitors can evaluate Query Samples or Explain Plans per configuration; do not treat snapshot counts as total query executions. [Database Monitoring Monitor](https://docs.datadoghq.com/monitors/types/database_monitoring/).
 
-### 12.1. Metric waits và DBM monitor không luôn cùng câu hỏi
+### 12.1. Wait metrics and DBM monitors do not always ask the same question
 
-Một metric gauge có thể mô tả số hoạt động chờ tại lúc check. Một DBM monitor có thể dựa trên tập samples và các facets được chọn.
+A gauge metric can describe waiting operations at check time. A DBM monitor can evaluate sampled events and selected facets.
 
-Hai monitor có thể cùng giúp phát hiện contention nhưng không bắt buộc trả cùng giá trị. Trước khi so, kiểm tra nguồn, cách thu và phép tính.
+Both can help catch contention without necessarily returning identical numbers. Before comparing them, check sources, collection methods, and formulas.
 
-Chỉ giữ cả hai khi chúng có mục đích khác nhau rõ ràng. Nếu cả hai tạo cùng một thông báo cho cùng người trực mà không thêm thông tin, xem lại thiết kế để giảm trùng lặp.
+Keep both only when they serve clearly distinct purposes. If both fire identical notifications to the same responder with no extra insight, simplify to cut duplicate noise.
 
-### 12.2. Query signature cần vòng đời quản lý
+### 12.2. Query signatures need lifecycle management
 
-Nếu monitor gắn một signature cụ thể, cấu trúc SQL đổi sau rollout có thể tạo identity query khác.
+If a monitor pins a specific signature, changing SQL shape after a rollout can create a new query identity.
 
-Theo dõi thay đổi đó trong quy trình phát hành. Sự vắng mặt của signature cũ có thể do workload đổi, collection thay đổi hoặc query được thay thế; chưa đủ để gọi là tối ưu thành công.
+Track those changes during releases. A vanished old signature can mean workload shifted, collection changed, or the query was replaced—not necessarily successful optimization.
 
-Với cảnh báo sức khỏe toàn instance, tránh chia nhỏ theo mọi signature nếu người trực thực tế xử lý theo instance.
+For instance-wide health alerting, avoid splitting alerts by every signature if responders actually triage by instance.
 
-## 13. Cửa sổ đánh giá, grouping và recovery
+## 13. Evaluation windows, grouping, and recovery
 
-### 13.1. Space aggregation khác time aggregation
+### 13.1. Space aggregation differs from time aggregation
 
-Metric monitor có thể tổng hợp giữa các chuỗi và trong cửa sổ thời gian. Avg, min, max hoặc sum tạo ý nghĩa khác nhau. [Metric Monitor](https://docs.datadoghq.com/monitors/types/metric/).
+Metric monitors aggregate across series and across time windows. Avg, min, max, or sum carry distinct meanings. [Metric Monitor](https://docs.datadoghq.com/monitors/types/metric/).
 
-Ví dụ:
+Examples:
 
-| Điều kiện | Ý nghĩa cần hiểu |
+| Condition | Meaning to understand |
 |---|---|
-| Avg trong 5 phút cao | Trung bình cửa sổ vượt ngưỡng |
-| Max trong 5 phút cao | Có giá trị cao trong cửa sổ |
-| Min trong 5 phút cao | Các giá trị được đánh giá đều ở phía cao |
-| Sum count trong cửa sổ | Tổng hoạt động theo cách metric count được xử lý |
+| High 5-minute avg | Window average exceeded threshold |
+| High 5-minute max | At least one high value occurred in the window |
+| High 5-minute min | Evaluated values stayed consistently high |
+| Sum count over window | Total activity per how count metrics are handled |
 
-Một avg toàn fleet có thể che instance xấu. Một max có thể quá nhạy với spike ngắn. Chọn theo rủi ro và hành động.
+A fleet-wide average can hide one bad instance. A max can be overly sensitive to brief spikes. Choose based on risk and response.
 
-### 13.2. Simple alert và multi alert
+### 13.2. Simple alert versus multi-alert
 
-| Cách | Phù hợp khi | Rủi ro |
+| Mode | Best when | Risk |
 |---|---|---|
-| Một trạng thái cho phạm vi chung | Đội xử lý theo tổng workload | Instance xấu có thể bị che nếu tổng hợp không phù hợp |
-| Multi alert theo instance | Mỗi instance cần điều tra riêng | Nhiều group có thể tạo nhiều notifications |
-| Group thêm database/user | Trách nhiệm hoặc vấn đề cần phân biệt tới mức đó | Tăng số group và độ khó quản lý |
+| Single status for whole scope | Team triages aggregate workload | One bad instance hidden by aggregation |
+| Multi-alert by instance | Each instance requires separate triage | Many groups can generate many notifications |
+| Group further by database/user | Ownership or issues diverge at that level | Increases group count and management overhead |
 
-Group chỉ theo chiều dữ liệu tồn tại và giúp hành động. Không thêm user, app, query signature cùng mọi tag chỉ vì sản phẩm cho phép.
+Group only by dimensions that exist and aid action. Do not add user, app, query signature, and every tag merely because the UI allows it.
 
-### 13.3. Recovery threshold giảm dao động
+### 13.3. Recovery thresholds reduce flapping
 
-Với một metric monitor alert khi `value > 0,85`, có thể chọn recovery ở `value <= 0,75` để tạo khoảng phân biệt giữa kích hoạt và phục hồi.
+For a metric monitor alerting at `value > 0.85`, setting recovery at `value <= 0.75` creates a hysteresis band between triggering and resolving.
 
-Recovery threshold là điều kiện bổ sung để chuyển khỏi trạng thái cảnh báo; không phải một phép đo database đã hồi phục về mọi mặt. [Recovery Thresholds](https://docs.datadoghq.com/monitors/guide/recovery-thresholds/).
+A recovery threshold is an extra requirement to exit alert state; it is not proof the database is healthy in every aspect. [Recovery Thresholds](https://docs.datadoghq.com/monitors/guide/recovery-thresholds/).
 
-Đối với check monitor, có thể dùng số lần OK liên tiếp. Với loại monitor khác, dùng các tùy chọn được hỗ trợ thay vì mặc định mọi loại đều có cùng cơ chế recovery.
+For check monitors, consecutive OK counts can be used. For other monitor types, use supported options rather than assuming every monitor shares identical recovery mechanics.
 
-Sau cảnh báo database, vẫn kiểm tra request, backlog hoặc workload còn tồn đọng. Metric về dưới ngưỡng chưa chắc người dùng đã hết lỗi.
+After a database alert clears, still verify requests, backlogs, and lingering workloads. A metric dropping below threshold does not guarantee user errors have ended.
 
-## 14. Dữ liệu thiếu và dữ liệu đến chậm
+## 14. Missing data and delayed data
 
-### 14.1. Zero khác missing
+### 14.1. Zero differs from missing
 
-| Trạng thái | Cách hiểu |
+| State | Meaning |
 |---|---|
-| Giá trị 0 | Nguồn đã báo một giá trị bằng 0 |
-| Không có điểm | Chưa đủ kết luận về giá trị thực |
-| Không có nhóm | Query không tìm được group để đánh giá |
-| Dữ liệu đến trễ | Cửa sổ gần hiện tại có thể chưa hoàn chỉnh |
+| Value 0 | Source explicitly reported zero |
+| No data points | Insufficient evidence about actual value |
+| No groups | Query found no groups to evaluate |
+| Delayed data | Most recent window may be incomplete |
 
-Không thêm `default_zero()` cho mọi metric để làm dashboard đẹp. Với dung lượng hoặc CPU, thiếu dữ liệu bị đổi thành 0 có thể tạo cảnh báo hoặc trạng thái khỏe sai ý nghĩa.
+Do not blindly wrap every metric in `default_zero()` to make charts look neat. For capacity or CPU, turning missing data into 0 can produce false alerts or false healthy states.
 
-Các hàm interpolation/default zero thay đổi cách biểu diễn hoặc đánh giá khoảng trống; chúng không khôi phục phép đo chưa được thu. [Interpolation](https://docs.datadoghq.com/dashboards/functions/interpolation/).
+Interpolation and `default_zero` functions change how gaps are rendered or evaluated; they never restore uncollected measurements. [Interpolation](https://docs.datadoghq.com/dashboards/functions/interpolation/).
 
-### 14.2. Chọn missing-data behavior theo kỳ vọng
+### 14.2. Choose missing-data behavior by expectation
 
-Ví dụ:
+Examples:
 
-- Metric collection báo đều từ instance luôn hoạt động: thiếu dữ liệu cần điều tra.
-- Samples về query chậm: không có sample khớp có thể là bình thường.
-- Replica chỉ hoạt động theo lịch: cần scope và kỳ vọng phù hợp lịch đó.
-- Instance đã ngừng theo kế hoạch: kiểm tra quy trình vòng đời và downtime.
+- Metrics regularly reported from an always-on instance: missing data warrants investigation.
+- Slow-query samples: having zero matching samples can be completely normal.
+- Scheduled-only replica: needs scope and expectations matching its schedule.
+- Planned decommissioned instance: follow lifecycle and downtime procedures.
 
-Các tùy chọn như Show NO DATA, notify, giữ trạng thái hoặc coi là zero phụ thuộc loại monitor và cấu hình. Chọn bằng câu mô tả mong muốn trước, rồi đối chiếu UI. [Configure Monitors](https://docs.datadoghq.com/monitors/configuration/).
+Options like Show NO DATA, notify, keep last state, or treat as zero depend on monitor type and config. Decide the desired behavior in plain words first, then match the UI setting. [Configure Monitors](https://docs.datadoghq.com/monitors/configuration/).
 
-Monitor mới chưa từng nhận một group không tự chứng minh việc missing-data alert sẽ phát hiện mọi instance chưa được onboard. Cần một inventory hoặc danh sách mục tiêu để xác nhận coverage.
+A brand-new monitor that has never seen a group does not prove its missing-data alert will catch every un-onboarded instance. Keep an inventory or target list to verify coverage.
 
-### 14.3. Evaluation delay khác new group delay
+### 14.3. Evaluation delay differs from new group delay
 
-- **Evaluation delay:** lùi thời điểm đánh giá để chờ dữ liệu đến.
-- **New group delay:** trì hoãn đánh giá nhóm mới trong khoảng được cấu hình.
+- **Evaluation delay:** shifts evaluation back to wait for data arrival.
+- **New group delay:** defers evaluating newly appeared groups for a configured period.
 
-Ví dụ, với delay 10 phút và cửa sổ 5 phút, tại 10:30 monitor nhìn khoảng 10:15–10:20. Đây là ví dụ số học để hiểu độ trễ phát hiện.
+For example, with a 10-minute delay and 5-minute window, at 10:30 the monitor evaluates 10:15–10:20. This arithmetic example illustrates detection latency.
 
-Với cloud metrics, tham khảo độ trễ nguồn và xem khoảng dữ liệu thực tế. Không lấy cấu hình của Agent metrics áp dụng cho mọi crawler metric.
+For cloud metrics, check provider lag and inspect real data arrival. Do not copy Agent metric settings blindly to every crawler metric.
 
-### 14.4. Require full window cần phù hợp độ thưa
+### 14.4. Require full window must match data sparsity
 
-Nếu dữ liệu thưa mà yêu cầu cửa sổ đầy đủ, một số lần đánh giá có thể bị bỏ qua. Kiểm tra source data và evaluated data để thấy monitor thực sự đánh giá được gì. [Troubleshooting No Data in Monitors](https://docs.datadoghq.com/monitors/guide/troubleshooting-no-data/).
+If data is sparse while requiring a full window, evaluations can be skipped. Inspect both source data and evaluated data to see what the monitor actually evaluated. [Troubleshooting No Data in Monitors](https://docs.datadoghq.com/monitors/guide/troubleshooting-no-data/).
 
-Không tăng hàng loạt delay để che lỗi collection. Trước hết xác nhận dữ liệu có tại nguồn và đường thu đang hoạt động.
+Do not crank up delays across the board to mask collection failures. First verify data exists at the source and collection is running.
 
-## 15. Viết thông báo để người trực bắt đầu được ngay
+## 15. Write notifications so responders can start immediately
 
-Một thông báo nên trả lời:
+A notification should answer:
 
-1. Điều gì vượt điều kiện?
-2. Instance và môi trường nào?
-3. Trong cửa sổ nào?
-4. Tác động hoặc rủi ro là gì?
-5. Bắt đầu kiểm tra ở đâu?
-6. Ai chịu trách nhiệm?
-7. Khi nào coi là phục hồi?
+1. What crossed the condition?
+2. Which instance and environment?
+3. Over what window?
+4. What is the impact or risk?
+5. Where to start checking?
+6. Who owns it?
+7. What defines recovery?
 
-Ví dụ nội dung cho monitor được group theo host:
+Example template for a host-grouped monitor:
 
 ```text
 {{#is_alert}}
-Database active waits vượt điều kiện trên {{host.name}}.
-Giá trị đánh giá: {{value}}. Ngưỡng: {{threshold}}.
+Database active waits exceeded condition on {{host.name}}.
+Evaluated value: {{value}}. Threshold: {{threshold}}.
 
-Kiểm tra:
-1. Xác nhận instance và khoảng thời gian.
-2. Mở active connections và blocking activity.
-3. Đối chiếu pool pending, request errors và transaction kéo dài.
+Check:
+1. Confirm instance and time range.
+2. Open active connections and blocking activity.
+3. Cross-check pool pending, request errors, and long transactions.
 
 Dashboard: <DASHBOARD_URL>
 Runbook: <RUNBOOK_URL>
-Chủ sở hữu: đội database và service liên quan.
+Owner: database team and related service team.
 {{/is_alert}}
 
 {{#is_recovery}}
-Điều kiện active waits đã phục hồi trên {{host.name}}.
-Xác nhận thêm request thành công và backlog được xử lý.
+Active waits condition recovered on {{host.name}}.
+Verify request successes and that backlogs have drained.
 {{/is_recovery}}
 
 {{#is_no_data}}
-Chưa đủ dữ liệu để đánh giá điều kiện.
-Kiểm tra Agent/check, tags và độ mới của dữ liệu.
+Insufficient data to evaluate condition.
+Check Agent/check, tags, and data freshness.
 {{/is_no_data}}
 ```
 
-Các URL là chỗ giữ cần thay bằng tài nguyên thật. Các tag variables phải được kiểm tra theo group monitor thực tế; không giả định một biến host luôn có trong mọi loại monitor.
+URL placeholders must be replaced with real resources. Tag variables must be tested against actual monitor groups; never assume a host variable exists on every monitor type.
 
-Datadog hỗ trợ variables, conditional blocks và cấu hình người nhận để tạo thông báo có ngữ cảnh. [Monitor Notifications](https://docs.datadoghq.com/monitors/notify/).
+Datadog supports variables, conditional blocks, and recipient targeting for contextual notifications. [Monitor Notifications](https://docs.datadoghq.com/monitors/notify/).
 
-Người nhận phải được chọn theo cơ chế và tên đích hợp lệ của tổ chức. Ghi tên đội trong văn bản chưa bảo đảm notification đã được định tuyến đến đội đó.
+Recipients must use valid routing mechanisms and handles for your organization. Mentioning a team name in prose does not route the notification to that team.
 
-Không đưa hành động “kill blocker” hay “restart database” làm bước mặc định. Hướng dẫn người trực xác minh phạm vi và tác động trước khi can thiệp.
+Never instruct "kill blocker" or "restart database" as an automatic step. Guide responders to verify scope and impact before intervening.
 
-## 16. Kiểm chứng dashboard và monitor theo bốn lớp
+## 16. Verify dashboards and monitors across four layers
 
-### 16.1. Kiểm chứng dữ liệu
+### 16.1. Verify data
 
-Với mỗi widget/monitor:
+For each widget/monitor:
 
-- Query có điểm dữ liệu thật không?
-- Tags và instance có đúng không?
-- Đơn vị và loại metric có đúng không?
-- Có hai collector hoặc nguồn trùng đang được cộng không?
-- Timestamp và độ trễ có phù hợp không?
+- Does the query return real data points?
+- Are tags and instances accurate?
+- Are units and metric types accurate?
+- Are two collectors or duplicate sources being summed?
+- Are timestamps and latency as expected?
 
-So ít nhất một tài nguyên dương tính với một tài nguyên đối chứng. Một query trả dữ liệu chưa đủ chứng minh scope.
+Compare at least one positive resource against a control resource. A query returning points is not enough to prove scope.
 
-### 16.2. Kiểm chứng logic đánh giá
+### 16.2. Verify evaluation logic
 
-Dùng preview để xem monitor đã tính giá trị và chuyển trạng thái thế nào trên lịch sử có sẵn.
+Use preview to inspect how the monitor computed values and changed state over available history.
 
-Datadog tách Source Data và Evaluated Data; phần evaluated cho thấy tác động của query, ngưỡng và logic đánh giá, không chỉ biểu đồ nguồn. [Monitor Configuration Preview](https://docs.datadoghq.com/monitors/configuration/#preview-graphs).
+Datadog separates Source Data and Evaluated Data; evaluated data reflects the query, threshold, and evaluation logic rather than raw source series alone. [Monitor Configuration Preview](https://docs.datadoghq.com/monitors/configuration/#preview-graphs).
 
-Chọn các đoạn biết trước:
+Test known historical slices:
 
-| Kịch bản | Kết quả cần xác nhận |
+| Scenario | Expected verification outcome |
 |---|---|
-| Bình thường | Không tạo cảnh báo sai |
-| Vượt điều kiện | Đúng group chuyển trạng thái |
-| Về vùng recovery | Phục hồi theo thiết kế |
-| Thiếu dữ liệu | Trạng thái và thông báo đúng kỳ vọng |
-| Nhóm mới | Delay và phạm vi được áp dụng đúng |
-| Một instance xấu trong nhiều instance | Không bị che bởi phép tổng hợp |
+| Normal | No false alerts |
+| Threshold breach | Right group transitions state |
+| Return to recovery zone | Recovers as designed |
+| Missing data | State and notification match intent |
+| New group | Delay and scope apply properly |
+| One bad instance among many | Not masked by aggregation |
 
-Không chỉ kéo ngưỡng để biểu đồ “có màu đỏ”. Giữ lý do chọn ngưỡng và đánh giá lịch sử hợp lý.
+Do not drag thresholds arbitrarily just to make a preview turn red. Keep rationale for chosen thresholds grounded in history.
 
-### 16.3. Kiểm chứng notification
+### 16.3. Verify notifications
 
-Test Notifications giúp kiểm tra nội dung và đường gửi. Nó không chứng minh metric đã vượt ngưỡng hoặc monitor phát hiện được sự cố thật.
+Test Notifications verify message formatting and delivery routing. They do not prove a metric crossed threshold or that the monitor detects real incidents.
 
-Khi làm bài trong môi trường được phép gửi thông báo thử, chọn đích test phù hợp, xác nhận người nhận và nhãn thử. Không gửi vào kênh trực production chỉ để kiểm tra định dạng.
+When testing in an authorized environment, choose a safe test channel, verify recipients, and mark it as a test. Never send test alerts to live production on-call channels just to check formatting.
 
-Kiểm tra link, variables, ALERT, RECOVERY và NO DATA. Một nội dung đẹp nhưng link mở sai instance vẫn không đạt yêu cầu.
+Check links, variables, ALERT, RECOVERY, and NO DATA blocks. A clean message linking to the wrong instance still fails acceptance.
 
-### 16.4. Kiểm chứng vận hành
+### 16.4. Verify operationally
 
-Trong môi trường thực hành, dùng dữ liệu lịch sử hoặc tình huống kiểm soát phù hợp để kiểm tra toàn bộ đường.
+In a lab environment, use historical data or controlled conditions to validate the full path.
 
-Không tạo sự cố production bằng cách làm đầy disk, cạn connections hoặc giữ lock để ép cảnh báo. Có thể sử dụng monitor thử giới hạn scope và ngưỡng test riêng rồi ghi rõ kết quả cùng cách hoàn nguyên.
+Never induce a production incident by filling disks, exhausting connections, or holding locks just to trigger an alert. You may use a scoped test monitor with dedicated test thresholds, recording results and cleanup steps.
 
-Tách các trạng thái báo cáo:
+Separate verification status lines:
 
 ```text
-Query có dữ liệu:
-Logic đã xem bằng preview:
-Notification đã test:
-Đã kiểm chứng điều kiện thực tế:
-Recovery đã kiểm chứng:
-Phần chưa kiểm chứng:
+Query returns data:
+Logic checked via preview:
+Notification tested:
+Actual condition verified:
+Recovery verified:
+Unverified items:
 ```
 
-Không ghi “monitor đã được test đầy đủ” nếu chỉ hoàn thành một trong các dòng.
+Never write "monitor fully tested" if only one line above was completed.
 
-## 17. Bảo trì, downtime và coverage
+## 17. Maintenance, downtimes, and coverage
 
-### 17.1. Downtime không làm database khỏe
+### 17.1. Downtimes do not make a database healthy
 
-Downtime dùng để im thông báo trong phạm vi và thời gian được chọn, nhưng không ngăn monitor chuyển trạng thái. [Datadog Downtimes](https://docs.datadoghq.com/monitors/downtimes/).
+Downtimes suppress notifications for selected scopes and timeframes, without stopping monitors from evaluating state transitions. [Datadog Downtimes](https://docs.datadoghq.com/monitors/downtimes/).
 
-Khi bảo trì:
+During maintenance:
 
-- Chọn đúng monitor và group.
-- Có thời điểm kết thúc rõ ràng.
-- Xem preview phạm vi bị ảnh hưởng.
-- Giữ khả năng xem trạng thái và dữ liệu.
-- Sau bảo trì, xác nhận collection và monitor hoạt động trở lại.
+- Pick exact monitors and groups.
+- Set a clear end time.
+- Preview affected scope.
+- Retain visibility into status and underlying data.
+- Afterward, verify collection and monitors resume cleanly.
 
-Không mute toàn bộ database monitors vô thời hạn vì một sự cố gây nhiều cảnh báo.
+Never mute all database monitors indefinitely because one incident is noisy.
 
-### 17.2. Manual resolve không phải bằng chứng xử lý xong
+### 17.2. Manual resolve is not proof of resolution
 
-Resolve thủ công có thể đổi trạng thái hiện tại; lần đánh giá tiếp theo vẫn dựa trên dữ liệu. Nó không sửa metric, query hay database. [Monitor Status Page](https://docs.datadoghq.com/monitors/status/).
+Manual resolve flips current status; the next evaluation cycle still uses live data. It does not fix metrics, queries, or the database. [Monitor Status Page](https://docs.datadoghq.com/monitors/status/).
 
-Khi đóng sự cố, ghi bằng chứng phục hồi thực tế, không chỉ trạng thái đã được người dùng đặt về OK.
+When closing an incident, record evidence of actual recovery rather than merely a manually reset OK state.
 
-### 17.3. Coverage cần inventory
+### 17.3. Coverage requires an inventory
 
-Lập bảng database mục tiêu:
+Maintain a target database inventory:
 
-| Instance | Vai trò | Integration | DBM | Dashboard | Monitor cốt lõi | Chủ sở hữu |
+| Instance | Role | Integration | DBM | Dashboard | Core monitors | Owner |
 |---|---|---|---|---|---|---|
-| Writer A | Ghi | Đã xác nhận | Đã xác nhận | Có | Có, đã kiểm chứng | Đội A |
-| Replica B | Đọc | Đã xác nhận | Theo nhu cầu | Có | Đúng topology | Đội A |
-| Instance C | Mới onboard | Chưa kiểm chứng | Chưa triển khai | Chưa | Chưa | Đội B |
+| Writer A | Write | Verified | Verified | Yes | Yes, verified | Team A |
+| Replica B | Read | Verified | As needed | Yes | Matches topology | Team A |
+| Instance C | Newly onboarded | Unverified | Not deployed | No | No | Team B |
 
-Một Monitor Summary không biết instance C tồn tại nếu nó chưa nằm trong dữ liệu hoặc phạm vi theo dõi. Inventory giúp phát hiện khoảng trống đó.
+A Monitor Summary cannot know Instance C exists if it is absent from data and monitor scope. An inventory surfaces those blind spots.
 
-Khi đổi hostname, endpoint, tags hoặc topology, kiểm tra lại scope. Khi xóa instance, kiểm tra monitor/group còn lại thay vì chỉ để alerts cũ tồn tại.
+When hostnames, endpoints, tags, or topology change, re-check scope. When decommissioning an instance, clean up orphaned monitors/groups rather than leaving stale alerts behind.
 
-## 18. Tình huống: dashboard xanh nhưng người dùng vẫn lỗi
+## 18. Scenario: green dashboard while users fail
 
-Giả sử dashboard ban đầu chỉ có CPU, memory và một Query Value connections. Ba widget đều màu xanh.
+Suppose an initial dashboard only showed CPU, memory, and one connections Query Value. All three widgets were green.
 
-Trong khi đó, checkout có nhiều timeout.
+Meanwhile, checkout experienced heavy timeouts.
 
-Nhóm bổ sung ngữ cảnh:
+The team adds context:
 
-1. Xác nhận CPU thuộc đúng database.
-2. Thêm request errors và pool pending.
-3. Xem active waits, transaction và blocking.
-4. Mở DBM trên đúng writer.
-5. Đối chiếu phiên bản cùng thời điểm rollout.
+1. Confirmed CPU belonged to the actual database.
+2. Added request errors and pool pending.
+3. Inspected active waits, transactions, and blocking.
+4. Opened DBM on the exact writer.
+5. Correlated release versions with rollout timestamps.
 
-Họ phát hiện một transaction giữ tài nguyên làm các request chờ. CPU thấp là kết quả hợp lý vì nhiều hoạt động không tiến triển.
+They discovered a transaction holding resources and blocking checkout requests. Low CPU made complete sense because work was stalled rather than running.
 
-### Thiết kế sau điều tra
+### Design after the investigation
 
-| Thành phần | Thay đổi |
+| Component | Change |
 |---|---|
-| Dashboard | Thêm tác động ứng dụng, waits và đường vào blocking |
-| Monitor | Điều kiện active waits có baseline và hành động |
-| Notification | Dẫn tới instance, pool và transaction |
-| Coverage | Xác nhận cả writer và replicas có monitor đúng vai trò |
-| Kiểm chứng | Xem lại lịch sử sự cố và trạng thái recovery |
+| Dashboard | Added application impact, waits, and links to blocking |
+| Monitor | Active waits condition with baseline and runbook action |
+| Notification | Points to instance, pool, and transaction context |
+| Coverage | Verified both writer and replicas have role-appropriate monitors |
+| Verification | Reviewed incident history and recovery transitions |
 
-Nhóm không thêm cảnh báo cho mọi chỉ số vừa tìm thấy. Họ chọn những tín hiệu giúp phát hiện sớm và có người phản ứng rõ.
+The team did not create alerts for every metric they looked at. They chose signals that detect issues early with clear responders.
 
-Sau khắc phục, kiểm tra request thành công, pool hết pending và workload tồn đọng được xử lý. Một metric trở về ngưỡng chưa thay thế các bằng chứng đó.
+After fixing, they verified request success, drained pool pending counts, and cleared backlogged work. A single metric returning under threshold does not replace those checks.
 
-## 19. Bài thực hành và tiêu chí hoàn thành
+## 19. Lab exercise and completion criteria
 
-### Nhiệm vụ
+### Task
 
-Chọn một database staging hoặc một tập dữ liệu đã được phép dùng.
+Pick a staging database or an authorized dataset.
 
-1. Viết phạm vi và mục đích dashboard.
-2. Lập danh mục nguồn, units và tags.
-3. Clone dashboard có sẵn hoặc tạo dashboard theo các nhóm đã chọn.
-4. Thêm ít nhất một đường đi từ tổng quan tới DBM/APM/logs phù hợp.
-5. Kiểm tra template variables bằng hai tài nguyên.
-6. Thiết kế một integration check monitor.
-7. Thiết kế một metric monitor có scope và phép tính được giải thích.
-8. Nếu có DBM, thiết kế một monitor theo dữ liệu hỗ trợ.
-9. Ghi warning/alert/recovery và missing-data behavior.
-10. Viết notification cùng owner, links và bước điều tra.
-11. Kiểm chứng dữ liệu, preview, notification và recovery theo phạm vi cho phép.
-12. Lập bảng coverage cùng những phần chưa hoàn thành.
+1. Write the dashboard's scope and purpose.
+2. Inventory sources, units, and tags.
+3. Clone a built-in dashboard or build one matching chosen sections.
+4. Add at least one drill-down path from overview to DBM/APM/logs as appropriate.
+5. Test template variables against two resources.
+6. Design one integration check monitor.
+7. Design one metric monitor with explained scope and math.
+8. If DBM is available, design one monitor on supported DBM data.
+9. Document warning/alert/recovery and missing-data behavior.
+10. Write a notification including owner, links, and investigation steps.
+11. Verify data, preview, notification, and recovery within permitted scope.
+12. Build a coverage table noting uncompleted items.
 
-Nếu chưa có tài khoản hoặc môi trường, làm bản thiết kế và giữ trạng thái “chưa triển khai/chưa kiểm chứng”. Không ghi đã tạo monitor khi mới có query trong tài liệu.
+If no account or environment is available, produce the design document and mark status as "not deployed/unverified." Never claim a monitor was created when only draft queries exist in notes.
 
-### Mẫu hồ sơ monitor
+### Monitor specification template
 
 ```text
-Tên và mục đích:
+Name and purpose:
 Database/engine/hosting:
-Loại monitor:
-Nguồn và query:
+Monitor type:
+Source and query:
 Scope:
 Group:
-Đơn vị và phép tổng hợp:
-Cửa sổ đánh giá:
-Độ trễ dữ liệu/evaluation delay:
-New group behavior nếu có:
+Unit and aggregation:
+Evaluation window:
+Data latency/evaluation delay:
+New group behavior if applicable:
 Warning:
 Alert:
 Recovery:
 Missing-data behavior:
-Owner và notification destination:
+Owner and notification destination:
 Dashboard/runbook:
-Bằng chứng dữ liệu:
-Bằng chứng logic:
+Data evidence:
+Logic evidence:
 Notification test:
 Recovery test:
-Giới hạn/chưa kiểm chứng:
-Ngày và người xem lại:
+Limits/unverified items:
+Date and reviewer:
 ```
 
-### Tiêu chí hoàn thành
+### Completion criteria
 
-Bài thực hành đạt yêu cầu khi:
+The lab passes when:
 
-- Mỗi widget trả lời một câu hỏi cụ thể.
-- Nguồn hạ tầng và database được phân biệt đúng.
-- Scope thống nhất, biến dashboard có tác dụng thật.
-- Monitor có query riêng, không phụ thuộc việc người xem đang chọn gì trên dashboard.
-- Đơn vị, grouping và cửa sổ đánh giá được giải thích.
-- Missing data không bị nhầm với zero hoặc trạng thái khỏe.
-- Notification mở được đúng ngữ cảnh và có người chịu trách nhiệm.
-- Preview, gửi thử và kiểm chứng điều kiện được ghi thành các bằng chứng riêng.
-- Coverage cho biết tài nguyên nào còn chưa được bảo vệ.
+- Each widget answers a specific question.
+- Infrastructure and database sources are cleanly distinguished.
+- Scope is consistent and dashboard variables genuinely filter widgets.
+- Monitors carry independent queries unaffected by whatever a user selects on a dashboard.
+- Units, grouping, and evaluation windows are explained.
+- Missing data is never confused with zero or healthy status.
+- Notifications link to the right context and name accountable owners.
+- Preview, test sends, and live condition verification are logged as separate evidence items.
+- Coverage identifies which resources still lack protection.
 
-Kết quả là một dashboard hỗ trợ điều tra và một bộ monitor có thể vận hành: biết điều gì được theo dõi, tại đâu, khi nào cần hành động và bằng chứng nào xác nhận hệ thống đã phục hồi.
+The result is an investigative dashboard and an actionable set of monitors: knowing what is watched, where, when to act, and what evidence confirms the system has recovered.

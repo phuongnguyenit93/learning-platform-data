@@ -1,192 +1,192 @@
-# Thiết kế thông báo có tác động, bằng chứng và bước xử lý
+# Designing Notifications with Impact, Evidence, and Next Steps
 
-Một monitor phát hiện đúng điều kiện nhưng gửi thông báo “CPU cao, kiểm tra ngay” vẫn để người trực tự tìm lại hầu hết bối cảnh. Họ cần biết tài nguyên nào, phạm vi nào, dữ liệu đang nói gì, tác động có thể là gì và nên mở bằng chứng nào trước.
+A monitor that detects the right condition yet sends a message saying "CPU high, check now" still leaves the on-call engineer to rediscover most of the context. They need to know which resource, which scope, what the data is saying, what the potential impact is, and which evidence to open first.
 
-Thông báo tốt rút ngắn đoạn đường từ “có cảnh báo” tới “có người hiểu và xử lý đúng việc”. Trong Datadog, nội dung có thể kết hợp tên monitor, biến dữ liệu, điều kiện theo trạng thái và liên kết điều tra. Thiết kế cần giữ ba phần rõ ràng: tác động, bằng chứng và bước xử lý.
+Good notifications shorten the path from "an alert fired" to "someone understands and is working on the right thing." In Datadog, the content can combine the monitor name, data variables, state-based conditions, and investigation links. The design should keep three parts clear: impact, evidence, and next steps.
 
-Bài học hướng dẫn viết thông báo có thể dùng khi trực ca, kèm một mẫu cho API tăng HTTP 5xx. Ví dụ chỉ là nội dung và thiết kế để điều chỉnh; không tạo monitor, thay routing hay gửi tin tới một kênh thật.
+This lesson guides writing notifications usable during on-call shifts, along with a template for an API HTTP 5xx spike. The example is purely content and design to be adapted; it does not create a monitor, change routing, or send messages to a real channel.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Viết tiêu đề cho biết điều kiện và phạm vi.
-- Phân biệt tác động đã quan sát với tác động mới là giả thuyết.
-- Đưa giá trị, đơn vị, cửa sổ và nhóm vào phần bằng chứng.
-- Chọn vài bước điều tra đầu tiên có mục đích.
-- Dùng biến và conditional blocks để nội dung phù hợp trạng thái.
-- Tạo liên kết giữ đúng ngữ cảnh và thời gian.
-- Kiểm tra thông báo trên kênh nhận và duy trì nội dung cùng cấu hình monitor.
+- Write a title that states the condition and scope.
+- Distinguish observed impact from impact that is still a hypothesis.
+- Include the value, unit, window, and group in the evidence section.
+- Choose a few purposeful first investigation steps.
+- Use variables and conditional blocks so content fits the state.
+- Create links that preserve the right context and timeframe.
+- Verify notifications on the receiving channel and maintain the content alongside the monitor configuration.
 
-## 1. Thông báo là một giao diện làm việc
+## 1. Notifications Are an Operational Interface
 
-Người nhận thường đọc thông báo trong bối cảnh thiếu thời gian. Họ có thể không phải tác giả monitor, chưa nhớ kiến trúc dịch vụ và đang xem trên điện thoại.
+Recipients often read notifications under time pressure. They may not be the monitor author, may not recall the service architecture, and may be viewing on a phone.
 
-Trong vài dòng đầu, họ cần trả lời được:
+In the first few lines, they need to answer:
 
-| Câu hỏi | Thông tin thông báo cần cung cấp |
+| Question | Information the notification should provide |
 | --- | --- |
-| Chuyện gì đang được phát hiện? | Trạng thái, điều kiện hoặc triệu chứng |
-| Ở đâu? | Service, environment và nhóm cụ thể |
-| Có thể ảnh hưởng điều gì? | Chức năng, người dùng hoặc năng lực vận hành liên quan |
-| Bằng chứng nào? | Giá trị đánh giá, ngưỡng, đơn vị, khoảng thời gian |
-| Làm gì trước? | Một số bước xác minh có thứ tự |
-| Ai chịu trách nhiệm? | Đội hoặc vai trò nhận việc |
-| Mở đâu? | Monitor, dashboard, Explorer và runbook phù hợp |
+| What is being detected? | State, condition, or symptom |
+| Where? | Specific service, environment, and group |
+| What might be affected? | Related feature, users, or operational capacity |
+| What is the evidence? | Evaluated value, threshold, unit, time window |
+| What to do first? | A few ordered verification steps |
+| Who is responsible? | Team or role taking ownership |
+| Where to open? | Appropriate monitor, dashboard, Explorer, and runbook |
 
-Không phải thông báo nào cũng cần cùng số dòng. Một cảnh báo tác động người dùng có thể cần mô tả chức năng; một NO DATA quan trọng cần giải thích khả năng quan sát đang mất.
+Not every notification needs the same number of lines. A user-impacting alert may need to describe the feature; a critical NO DATA alert needs to explain what observability is being lost.
 
-Datadog dùng Monitor Name làm tiêu đề và Monitor Message làm nội dung. Tài liệu khuyến nghị tên thể hiện tín hiệu và tài nguyên để người nhận hiểu ngữ cảnh nhanh. [Notification Message Best Practices](https://docs.datadoghq.com/monitors/guide/notification-message-best-practices/)
+Datadog uses the Monitor Name as the title and the Monitor Message as the body. Documentation recommends a name that reflects the signal and resource so recipients grasp the context quickly. [Notification Message Best Practices](https://docs.datadoghq.com/monitors/guide/notification-message-best-practices/)
 
-## 2. Từ một thông báo mơ hồ tới một thông báo có thể xử lý
+## 2. From a Vague Notification to an Actionable One
 
-### 2.1. Ví dụ chưa đủ thông tin
+### 2.1. An under-informative example
 
 ```text
 API error high!!!
 Check service.
 ```
 
-Người nhận chưa biết:
+The recipient does not yet know:
 
-- API nào và môi trường nào.
-- Nhóm nào đang lỗi.
-- Error nghĩa là HTTP 5xx, lỗi nghiệp vụ hay error log.
-- Tỷ lệ, số lượng hoặc đơn vị nào đã vượt.
-- Khoảng thời gian liên quan.
-- Có ảnh hưởng người dùng hay chỉ môi trường thử.
-- Mở trang nào để bắt đầu.
+- Which API and which environment.
+- Which group is failing.
+- Whether "error" means HTTP 5xx, business errors, or error logs.
+- Which rate, count, or unit was exceeded.
+- The relevant time window.
+- Whether users are affected or only a test environment.
+- Which page to open to get started.
 
-### 2.2. Ví dụ đã có cấu trúc
+### 2.2. A structured example
 
 ```text
-ALERT — invoice-api ở prod, region ap-southeast-1
+ALERT — invoice-api in prod, region ap-southeast-1
 
-Tác động:
-Có request HTTP 5xx trong luồng tạo hoặc tra cứu hóa đơn.
-Cần xác nhận endpoint và lượng request bị ảnh hưởng.
+Impact:
+HTTP 5xx requests are occurring in the invoice creation or lookup flow.
+Need to confirm the affected endpoints and request volume.
 
-Bằng chứng:
-Tỷ lệ request 5xx của nhóm đang đánh giá là 4,2% trong cửa sổ 5 phút,
-cao hơn ngưỡng 2%. Chưa xác định nguyên nhân gốc.
+Evidence:
+The 5xx request rate for the evaluated group is 4.2% over a 5-minute window,
+above the 2% threshold. Root cause is not yet determined.
 
-Xử lý đầu tiên:
-1. Mở monitor đúng region để xác nhận lưu lượng và thời điểm bắt đầu.
-2. Xem traces/logs lỗi cùng scope để tìm endpoint và nhóm lỗi.
-3. Đối chiếu deployment hoặc dependency theo bằng chứng thu được.
+First steps:
+1. Open the monitor for the right region to confirm traffic and start time.
+2. Inspect error traces/logs in the same scope to find the endpoint and error group.
+3. Cross-check deployments or dependencies based on the evidence gathered.
 
-Đội phụ trách: Billing Platform.
-Liên kết: Monitor | Dashboard | Traces lỗi | Runbook HTTP 5xx.
+Owning team: Billing Platform.
+Links: Monitor | Dashboard | Error traces | HTTP 5xx Runbook.
 ```
 
-Các con số và tên trong ví dụ là giả định. Mẫu cho thấy cách tách dữ kiện khỏi kết luận chưa có bằng chứng.
+The numbers and names in the example are hypothetical. The template shows how to separate facts from unproven conclusions.
 
-### 2.3. Thông báo không cần kể toàn bộ kiến trúc
+### 2.3. A notification does not need to explain the entire architecture
 
-Nội dung đầu tiên chỉ cần giúp bắt đầu đúng hướng. Danh sách toàn bộ dependency, các lệnh xử lý chi tiết và những nhánh ít gặp nên nằm trong runbook.
+The initial content only needs to point in the right direction. The full list of dependencies, detailed remediation commands, and rare branches belong in the runbook.
 
-Một thông báo quá dài có thể đẩy dữ kiện quan trọng xuống dưới phần bị thu gọn. Khi phải lựa chọn, ưu tiên phạm vi, tác động, bằng chứng và bước đầu tiên.
+An overly long notification can push critical facts below the fold. When forced to choose, prioritize scope, impact, evidence, and first steps.
 
-## 3. Viết tác động theo mức chắc chắn
+## 3. Writing Impact According to Level of Certainty
 
-### 3.1. Phân biệt dữ kiện và giả thuyết
+### 3.1. Distinguish facts from hypotheses
 
-| Loại thông tin | Ví dụ |
+| Information type | Example |
 | --- | --- |
-| Đã quan sát | Tỷ lệ HTTP 5xx của invoice-api vượt ngưỡng |
-| Tác động có thể có | Một phần thao tác tạo hoặc tra cứu hóa đơn có thể thất bại |
-| Cần xác nhận | Endpoint, lượng request và nhóm khách hàng bị ảnh hưởng |
-| Giả thuyết nguyên nhân | Lỗi dependency, thay đổi ứng dụng hoặc giới hạn tài nguyên |
-| Chưa biết | Nguyên nhân gốc và phạm vi tác động cuối cùng |
+| Observed | HTTP 5xx rate of `invoice-api` exceeded the threshold |
+| Possible impact | A portion of invoice creation or lookup operations may fail |
+| Needs confirmation | Affected endpoints, request volume, and customer segments |
+| Cause hypothesis | Dependency failure, application change, or resource limit |
+| Unknown | Root cause and final blast radius |
 
-Nếu monitor chỉ đo CPU, không nên viết chắc chắn “Khách hàng không thanh toán được”. Có thể viết “CPU cao có thể làm tăng thời gian xử lý; kiểm tra latency và lỗi để xác nhận tác động”.
+If a monitor only measures CPU, do not state with certainty "Customers cannot check out." Write "High CPU may increase processing time; check latency and errors to confirm impact."
 
-Nếu monitor dựa trên một Synthetic journey fail, thông báo nên nói hành trình kiểm tra fail từ location nào, rồi yêu cầu xác nhận tác động thực. Nó chưa đại diện mọi người dùng ở mọi vùng.
+If a monitor is based on a failed Synthetic journey, the notification should state which test journey failed from which location, then ask to confirm real user impact. It does not yet represent all users across all regions.
 
-### 3.2. Nêu chức năng liên quan
+### 3.2. Name the related functionality
 
-“Tác động: service degraded” thường quá chung. Có thể diễn đạt cụ thể hơn:
+"Impact: service degraded" is usually too generic. Phrase it more specifically:
 
-- Request tạo hóa đơn có thể trả 5xx.
-- Báo cáo có thể hoàn thành muộn vì job cũ nhất đang chờ lâu.
-- Người dùng phiên bản mới có thể gặp lỗi ở bước xác nhận.
-- Khả năng quan sát database đang thiếu dữ liệu.
-- Volume có nguy cơ chạm ngưỡng dự phòng trong horizon dự báo.
+- Invoice creation requests may return 5xx.
+- Reports may finish late because the oldest job has been waiting a long time.
+- Users on the new version may encounter errors at the confirmation step.
+- Database observability is missing data.
+- Volume is at risk of hitting the reserve threshold within the forecast horizon.
 
-Chọn mức mô tả mà tín hiệu cho phép. Không thêm số khách hàng hoặc doanh thu ảnh hưởng nếu monitor không cung cấp bằng chứng đó.
+Choose the level of description supported by the signal. Do not add affected customer counts or revenue numbers if the monitor does not provide that evidence.
 
-### 3.3. Tác động là lý do cần hành động
+### 3.3. Impact is the reason to act
 
-Một câu tác động tốt giúp người nhận hiểu vì sao cảnh báo cần được ưu tiên. Nó cũng giúp phân biệt các mức:
+A good impact statement helps recipients understand why the alert needs prioritization. It also helps distinguish levels:
 
-| Loại tình trạng | Tác động nên làm rõ |
+| Condition type | Impact to clarify |
 | --- | --- |
-| Hiện có lỗi request | Chức năng có request thất bại trong phạm vi nào |
-| Cảnh báo sớm tài nguyên | Rủi ro và thời gian chuẩn bị hành động |
-| Dữ liệu thiếu | Đang mất khả năng xác nhận điều gì |
-| Recovery | Quy tắc monitor đã phục hồi; điều gì cần kiểm chứng thêm |
+| Active request errors | Which feature has failing requests and in what scope |
+| Early resource warning | Risk and lead time available to act |
+| Missing data | What verification capability is currently lost |
+| Recovery | Monitor rule has recovered; what else needs verification |
 
-Không dùng cùng một câu tác động cho ALERT và NO DATA nếu hai trạng thái có ý nghĩa khác nhau.
+Do not use the same impact statement for ALERT and NO DATA when the two states have different meanings.
 
-## 4. Bằng chứng cần đủ để kiểm tra
+## 4. Evidence Must Be Sufficient to Verify
 
-### 4.1. Bộ thông tin tối thiểu
+### 4.1. Minimum information set
 
-Một phần bằng chứng nên có:
+An evidence section should include:
 
 ```text
-Đại lượng:
-Giá trị đánh giá:
-Ngưỡng và toán tử:
-Đơn vị:
-Cửa sổ hoặc điều kiện thời gian:
+Metric / signal:
+Evaluated value:
+Threshold and operator:
+Unit:
+Window or time condition:
 Scope:
-Nhóm:
-Mốc thời gian liên quan:
+Group:
+Relevant timestamps:
 ```
 
-Ví dụ:
+Example:
 
 ```text
-Đại lượng: tỷ lệ HTTP request hoàn thành có status 5xx.
-Giá trị: 4,2%.
-Điều kiện: > 2%.
-Cửa sổ: 5 phút.
+Metric / signal: rate of completed HTTP requests with status 5xx.
+Value: 4.2%.
+Condition: > 2%.
+Window: 5 minutes.
 Scope: prod / invoice-api.
-Nhóm: region ap-southeast-1.
+Group: region ap-southeast-1.
 ```
 
-Điểm mới nhất của đường biểu đồ không luôn là giá trị monitor đánh giá. Nội dung nên nói “giá trị đánh giá” hoặc mô tả phép tính phù hợp, thay vì tự gọi mọi con số là “giá trị tức thời”.
+The latest point on a chart line is not always the value the monitor evaluates. The content should say "evaluated value" or describe the appropriate calculation, rather than calling every number an "instantaneous value."
 
-### 4.2. Đơn vị là một phần của ý nghĩa
+### 4.2. Units are part of the meaning
 
-Các cặp sau rất dễ gây hiểu nhầm:
+The following pairs easily cause confusion:
 
-| Hiển thị | Điều cần kiểm tra |
+| Displayed | What to check |
 | --- | --- |
-| 0.02 và 2% | Công thức có nhân 100 không? |
-| 0.5 s và 500 ms | Threshold và giá trị đang cùng thang chưa? |
-| 20 GB và 20 GiB | Quy đổi sử dụng 1.000 hay 1.024? |
-| 10 lỗi và 10 lỗi/phút | Count hay rate? |
-| 95 và p95 | Giá trị hay tên percentile? |
+| 0.02 and 2% | Does the formula multiply by 100? |
+| 0.5 s and 500 ms | Are the threshold and value on the same scale? |
+| 20 GB and 20 GiB | Does conversion use 1,000 or 1,024? |
+| 10 errors and 10 errors/min | Count or rate? |
+| 95 and p95 | Value or percentile name? |
 
-Đừng thêm ký hiệu % vào `{{value}}` chỉ vì muốn thông báo đẹp. Nó phải khớp đầu ra của query. Một công thức cho tỷ lệ từ 0 đến 1 cần cách diễn đạt khác công thức đã nhân 100.
+Do not append a `%` symbol to `{{value}}` just to make the message look nice. It must match the query output. A formula producing a ratio from 0 to 1 requires different phrasing than a formula already multiplied by 100.
 
-### 4.3. Phạm vi quan sát cần nhìn thấy
+### 4.3. Observed scope must be visible
 
-Trong multi alert monitor, người nhận phải biết nhóm nào kích hoạt. Có thể là region, host, queue, database instance hoặc cặp client/server.
+In a multi alert monitor, recipients must know which group triggered. It could be a region, host, queue, database instance, or client/server pair.
 
-Một title chỉ có service nhưng body không có group khiến người nhận phải mở monitor để xác định đối tượng cần xử lý. Đưa nhóm ổn định vào tiêu đề hoặc những dòng đầu.
+A title with only the service and a body without the group forces recipients to open the monitor to identify the target to investigate. Put the stable group in the title or the first few lines.
 
-### 4.4. Không biến một con số thành một câu chuyện chắc chắn
+### 4.4. Do not turn a single number into a certain story
 
-Nếu chỉ biết tỷ lệ lỗi, không tự suy số request lỗi khi chưa có tổng request phù hợp. Nếu biết số error logs, không gọi đó là số người dùng bị lỗi.
+If only the error rate is known, do not infer the number of failed requests without the corresponding total request count. If you know the number of error logs, do not call that the number of affected users.
 
-Ví dụ 100 error events có thể tới từ ít request bị lặp hoặc nhiều lỗi trong cùng session. Hãy đặt tên đại lượng đúng với query và dùng bằng chứng bổ sung để đánh giá tác động.
+For example, 100 error events could come from a few retried requests or many errors within the same session. Name the quantity accurately according to the query and use supplementary evidence to assess impact.
 
-## 5. Bước xử lý: ít, có mục đích và có nhánh
+## 5. Next Steps: Few, Purposeful, and Branched
 
-### 5.1. Mỗi bước nên giải quyết một điều chưa biết
+### 5.1. Each step should resolve an unknown
 
-Thay vì:
+Instead of:
 
 ```text
 1. Check logs.
@@ -194,145 +194,145 @@ Thay vì:
 3. Fix issue.
 ```
 
-Hãy viết:
+Write:
 
 ```text
-1. Mở monitor đúng region để xác nhận thời điểm và lượng request.
-2. Mở traces/logs 5xx cùng scope để tìm endpoint và nhóm lỗi chiếm ưu thế.
-3. Nếu có thay đổi deployment gần thời điểm bắt đầu, đối chiếu version và
-   bằng chứng lỗi theo runbook trước khi chọn phương án.
+1. Open the monitor for the right region to confirm the start time and request volume.
+2. Open 5xx traces/logs in the same scope to find the dominant endpoint and error group.
+3. If there was a deployment change near the start time, compare the version and
+   error evidence against the runbook before choosing an action.
 ```
 
-Các bước này cho biết xem gì và để trả lời câu hỏi nào.
+These steps state what to look at and which question they answer.
 
-### 5.2. Tách xác minh khỏi biện pháp thay đổi
+### 5.2. Separate verification from system changes
 
-Một triệu chứng có thể có nhiều nguyên nhân. Không dùng cùng một chỉ dẫn “restart tất cả” cho mọi cảnh báo API chậm.
+One symptom can have multiple causes. Do not use the same instruction "restart everything" for every slow-API alert.
 
-Thông báo có thể chỉ rõ nhánh:
+The notification can state branches clearly:
 
-| Quan sát | Bước tiếp theo |
+| Observation | Next step |
 | --- | --- |
-| Lỗi tập trung ở một version mới | So thay đổi và khả năng giảm tác động theo runbook |
-| Traces chủ yếu chờ database | Mở DBM, kiểm tra wait/blocker hoặc query liên quan |
-| Chỉ một network path có dấu hiệu xấu | Kiểm tra nguồn-đích và đường truy cập |
-| Metric ngừng gửi | Kiểm tra đường thu thập trước khi kết luận workload đã hết lỗi |
+| Errors concentrated in a new version | Compare changes and mitigation options per the runbook |
+| Traces mainly waiting on database | Open DBM, check waits/blockers or related queries |
+| Only one network path shows issues | Check source–destination and access path |
+| Metric stopped reporting | Check the collection pipeline before concluding the workload is error-free |
 
-Các biện pháp thay đổi hệ thống cần nằm trong quy trình phù hợp, có điều kiện áp dụng và cách kiểm chứng. Nội dung thông báo không tự cấp quyền thao tác.
+System-changing actions belong in an appropriate procedure with eligibility conditions and verification steps. Notification text does not grant operational authorization by itself.
 
-### 5.3. Runbook giải quyết phần dài hơn
+### 5.3. Runbooks handle the longer details
 
-Một runbook hữu ích nên có:
+A useful runbook should include:
 
-- Cách xác nhận scope và tác động.
-- Các giả thuyết thường gặp cùng bằng chứng phân biệt.
-- Điều kiện chọn từng biện pháp.
-- Cách giảm tác động và khôi phục nếu biện pháp không hiệu quả.
-- Cách xác nhận phục hồi.
-- Chủ sở hữu và đường escalation.
+- How to confirm scope and impact.
+- Common hypotheses along with distinguishing evidence.
+- Conditions for choosing each action.
+- Mitigation and rollback steps if an action does not work.
+- How to confirm recovery.
+- Owners and escalation path.
 
-Thông báo chỉ cần liên kết tới phần runbook đúng triệu chứng. Một liên kết tới trang chủ tài liệu chung thường chưa giúp người trực bắt đầu nhanh.
+The notification only needs to link to the runbook section matching the symptom. A link to a general documentation homepage rarely helps the on-call engineer start quickly.
 
-## 6. Dùng biến Datadog để giữ nội dung chính xác
+## 6. Using Datadog Variables to Keep Content Accurate
 
-### 6.1. Biến giá trị và threshold
+### 6.1. Value and threshold variables
 
-Datadog hỗ trợ các biến như `{{value}}`, `{{threshold}}`, `{{warn_threshold}}` và các threshold phục hồi. Biến giúp giảm việc số trong nội dung bị lệch khi cấu hình đổi. [Notification Variables — Template Variables](https://docs.datadoghq.com/monitors/notify/variables/#template-variables)
+Datadog supports variables such as `{{value}}`, `{{threshold}}`, `{{warn_threshold}}`, and recovery thresholds. Variables help reduce drift between numbers in the message and changed settings. [Notification Variables — Template Variables](https://docs.datadoghq.com/monitors/notify/variables/#template-variables)
 
-Tuy vậy, mô tả đơn vị và cửa sổ viết tĩnh vẫn phải được duy trì. Không có nghĩa mọi chi tiết của query tự xuất hiện chỉ vì dùng một vài biến.
+However, static descriptions of units and windows still must be maintained. Using a few variables does not mean every detail of the query appears automatically.
 
-Ví dụ, nếu monitor đổi từ cửa sổ năm phút sang mười lăm phút, câu “trong 5 phút” cần được cập nhật cùng cấu hình.
+For example, if a monitor changes from a five-minute window to a fifteen-minute window, the phrase "over a 5-minute window" must be updated alongside the configuration.
 
-### 6.2. Biến nhóm cần tồn tại trong monitor
+### 6.2. Group variables must exist in the monitor
 
-Với tag được group phù hợp, cú pháp như `{{region.name}}` đưa giá trị nhóm vào tin. Một facet hoặc tag có dấu chấm có thể cần cú pháp ngoặc theo tài liệu.
+With an appropriately grouped tag, syntax like `{{region.name}}` inserts the group value into the message. A facet or tag containing a dot may require bracket syntax according to the documentation.
 
-Cách chắc chắn là dùng danh sách Add Variable hoặc message template variables của đúng monitor, rồi kiểm tra kết quả preview. Đừng suy rằng một tag quản lý gắn lên monitor luôn tương đương biến của nhóm dữ liệu.
+The safest approach is to use the Add Variable list or message template variables of that specific monitor, then check the preview output. Do not assume that a management tag attached to a monitor is always equivalent to a data group variable.
 
-Trong ví dụ bài này, service và environment cố định được viết tĩnh; region là group by nên dùng biến region. Với monitor theo nhiều service, phải điều chỉnh query, biến và routing tương ứng.
+In this lesson's example, the fixed service and environment are written statically; `region` is in the `group by`, so the region variable is used. For a monitor spanning multiple services, the query, variables, and routing must be adjusted accordingly.
 
-### 6.3. Mốc trigger không phải thời điểm nhận tin
+### 6.3. Trigger timestamps are not message delivery times
 
-Các biến first_triggered_at và last_triggered_at phản ánh mốc chuyển trạng thái theo quy tắc của monitor. Một renotification không nhất thiết làm last_triggered_at đổi; triggered_duration_sec biểu thị thời gian chu kỳ đang triggered theo ngữ cảnh đó.
+The `first_triggered_at` and `last_triggered_at` variables reflect state transition timestamps under the monitor's rules. A renotification does not necessarily change `last_triggered_at`; `triggered_duration_sec` represents the duration of the currently triggered cycle in that context.
 
-Vì vậy, đừng gắn nhãn last_triggered_at là “thời điểm tin này được gửi” hoặc coi triggered_duration_sec luôn là thời gian riêng ở ALERT. Một nhóm có thể đã WARN trước khi vào ALERT.
+Therefore, do not label `last_triggered_at` as "time this message was sent" or treat `triggered_duration_sec` as always being exclusively the duration in ALERT. A group may have been in WARN before entering ALERT.
 
-### 6.4. Biến theo loại monitor
+### 6.4. Variables depend on monitor type
 
-Log, Trace Analytics, RUM hoặc Synthetics có các biến riêng. Không đưa `{{log.message}}` vào mọi metric monitor rồi mong có một log mẫu.
+Log, Trace Analytics, RUM, or Synthetics monitors have their own variables. Do not put `{{log.message}}` into every metric monitor and expect a sample log.
 
-Nếu cần bằng chứng chi tiết, dùng biến hoặc Explorer link được hỗ trợ cho đúng nguồn, hoặc liên kết đã cấu hình và kiểm tra riêng. Khi biến không có dữ liệu, tin phải vẫn còn đủ ngữ cảnh để người trực tìm tiếp.
+If detailed evidence is needed, use supported variables or Explorer links for that specific source, or links configured and tested separately. When a variable has no data, the message must still retain enough context for the on-call engineer to continue investigating.
 
-## 7. Viết nội dung theo trạng thái
+## 7. Writing Content by State
 
-### 7.1. Mỗi trạng thái cần một mục đích
+### 7.1. Each state needs a purpose
 
-| Nhánh | Mục đích |
+| Branch | Purpose |
 | --- | --- |
-| ALERT | Nêu điều kiện nghiêm trọng và bước xác nhận tác động |
-| WARN | Nêu tín hiệu sớm và hành động phù hợp |
-| NO DATA | Nêu khả năng quan sát đang thiếu và hướng kiểm tra dữ liệu |
-| ALERT → WARN | Đã giảm mức nhưng còn warning |
-| Recovery | Ghi nhận phục hồi theo monitor và yêu cầu kiểm chứng tác động khi cần |
-| Renotify | Nhắc tình trạng chưa kết thúc, bổ sung escalation hoặc việc cần xác nhận |
+| ALERT | State the severe condition and impact confirmation steps |
+| WARN | State the early signal and appropriate action |
+| NO DATA | State what observability is missing and how to check data flow |
+| ALERT → WARN | Severity decreased, but still in warning |
+| Recovery | Record monitor recovery and ask to verify impact when needed |
+| Renotify | Remind that the condition has not ended; add escalation or verification tasks |
 
-Datadog có conditional variables tương ứng như is_alert, is_warning, is_no_data, is_recovery, is_alert_to_warning và is_renotify. Các khối phải có cặp mở/đóng đúng và các điều kiện trạng thái được viết thành nhánh phù hợp. [Conditional Variables](https://docs.datadoghq.com/monitors/notify/variables/#conditional-variables)
+Datadog provides corresponding conditional variables such as `is_alert`, `is_warning`, `is_no_data`, `is_recovery`, `is_alert_to_warning`, and `is_renotify`. Blocks must have matching open/close pairs, and state conditions must be written into appropriate branches. [Conditional Variables](https://docs.datadoghq.com/monitors/notify/variables/#conditional-variables)
 
-### 7.2. Không gán giá trị lỗi cho nhánh NO DATA
+### 7.2. Do not assign error values to the NO DATA branch
 
-Một NO DATA message không nên tiếp tục ghi “Tỷ lệ hiện tại là …” như thể có phép đo mới hợp lệ.
+A NO DATA message should not continue printing "Current rate is …" as if a fresh valid measurement existed.
 
-Nên viết:
-
-```text
-Không có dữ liệu phù hợp để đánh giá tỷ lệ theo chính sách monitor.
-Kiểm tra request metric, scope, timestamp và đường thu thập.
-Chưa thể suy tỷ lệ lỗi bằng 0 hoặc dịch vụ đã phục hồi.
-```
-
-Nếu thiếu dữ liệu là hành vi bình thường của workload, quy tắc monitor và nội dung cần phản ánh điều đó.
-
-### 7.3. Recovery không luôn là mọi thứ đã tốt
-
-Một monitor phục hồi có thể chỉ nói điều kiện theo query không còn đạt, hoặc trạng thái được xử lý theo chính sách dữ liệu.
-
-Nội dung nên cho biết điều đã xác nhận: “Monitor ghi nhận chuyển trạng thái phục hồi”. Sau đó, nếu quy trình yêu cầu, kiểm tra request mới, người dùng hoặc hành trình Synthetic tương ứng.
-
-ALERT → WARN nên có câu riêng, vì tình trạng warning còn cần theo dõi.
-
-### 7.4. Renotify bổ sung điều cần làm tiếp
-
-Không cần lặp toàn bộ runbook trong phần renotify. Có thể thêm:
+Write instead:
 
 ```text
-Đây là tin nhắc của chu kỳ chưa phục hồi.
-Xác nhận người đang xử lý và cập nhật kết quả điều tra.
-Nếu chưa có chủ sở hữu, thực hiện escalation theo runbook.
+No matching data available to evaluate the rate per monitor policy.
+Check the request metric, scope, timestamp, and collection pipeline.
+Cannot conclude that the error rate is 0 or the service has recovered.
 ```
 
-Tin nhắc không tự là một sự cố mới và không chứng minh chưa ai đang làm việc. Nội dung cần hỗ trợ phối hợp, tránh kết luận về tình trạng xử lý khi không có dữ liệu đó.
+If missing data is normal behavior for the workload, the monitor rules and message content should reflect that.
 
-## 8. Mẫu hoàn chỉnh cho invoice-api
+### 7.3. Recovery does not always mean everything is fine
 
-### 8.1. Giả định của ví dụ
+A recovering monitor may only mean the query condition is no longer met, or the state was handled according to the data policy.
 
-- Monitor theo tỷ lệ HTTP request hoàn thành có status 5xx.
-- Query đã cho kết quả trên thang phần trăm 0–100.
-- Scope cố định env:prod và service:invoice-api.
-- Group by region.
-- Cửa sổ năm phút.
-- Warning, alert và chính sách dữ liệu đã được cấu hình.
-- Runbook, dashboard và đích nhận bên dưới phải được thay bằng cấu hình thật.
+The content should state what has been confirmed: "Monitor recorded a transition to recovery." Then, if the procedure requires, verify new requests, users, or the corresponding Synthetic journey.
 
-Các giả định này là điều kiện dùng mẫu. Nếu query thay đổi, nội dung cũng cần thay.
+ALERT → WARN should have its own sentence, because the warning state still requires monitoring.
 
-### 8.2. Tên monitor
+### 7.4. Renotify adds what to do next
+
+There is no need to repeat the entire runbook in the renotify section. You can add:
 
 ```text
-[prod] invoice-api — tỷ lệ HTTP 5xx theo region
+This is a reminder for an unrecovered alert cycle.
+Confirm who is handling it and update investigation findings.
+If there is no owner yet, escalate per the runbook.
 ```
 
-Tên mô tả đối tượng và tín hiệu ổn định. Trạng thái được thể hiện theo notification hoặc nhánh body, tránh đóng cứng chữ “đang ALERT” vào tên cho cả lúc recovery.
+A reminder is not itself a new incident and does not prove nobody is working on it. The content should support coordination and avoid asserting handling status without data supporting it.
+
+## 8. Complete Template for invoice-api
+
+### 8.1. Example assumptions
+
+- Monitor tracks the rate of completed HTTP requests with status 5xx.
+- Query returns results on a 0–100 percentage scale.
+- Fixed scope `env:prod` and `service:invoice-api`.
+- Group by `region`.
+- Five-minute window.
+- Warning, alert, and missing-data policies are configured.
+- Runbook, dashboard, and destinations below must be replaced with real configurations.
+
+These assumptions are preconditions for using the template. If the query changes, the message must change as well.
+
+### 8.2. Monitor name
+
+```text
+[prod] invoice-api — HTTP 5xx rate by region
+```
+
+The name describes the stable target and signal. State is conveyed via the notification or body branches, avoiding hardcoding "is ALERTing" into the name during recovery as well.
 
 ### 8.3. Message template
 
@@ -340,481 +340,481 @@ Tên mô tả đối tượng và tín hiệu ổn định. Trạng thái đư�
 {{#is_alert}}
 **ALERT — invoice-api / prod / region {{region.name}}**
 
-**Tác động:** Có request HTTP 5xx trong phạm vi đang theo dõi.
-Thao tác tạo hoặc tra cứu hóa đơn có thể thất bại; cần xác nhận endpoint
-và lượng request bị ảnh hưởng.
+**Impact:** HTTP 5xx requests are occurring in the monitored scope.
+Invoice creation or lookup operations may fail; confirm affected endpoints
+and request volume.
 
-**Bằng chứng:** Tỷ lệ đánh giá là {{value}}%, vượt ngưỡng alert
-{{threshold}}% trong cửa sổ 5 phút.
-Mốc bắt đầu chu kỳ không OK: {{first_triggered_at}} (UTC).
-Chưa xác định nguyên nhân gốc.
+**Evidence:** Evaluated rate is {{value}}%, exceeding the alert threshold of
+{{threshold}}% over a 5-minute window.
+Non-OK cycle started at: {{first_triggered_at}} (UTC).
+Root cause is not yet determined.
 
-**Xử lý đầu tiên:**
-1. Mở monitor đúng region để kiểm tra lưu lượng và thời điểm bắt đầu.
-2. Mở traces/logs 5xx cùng scope để tìm endpoint và nhóm lỗi.
-3. Đối chiếu thay đổi deployment hoặc dependency theo bằng chứng và runbook.
+**First steps:**
+1. Open the monitor for the right region to check traffic and start time.
+2. Open 5xx traces/logs in the same scope to find the endpoint and error group.
+3. Cross-check deployment changes or dependencies using the evidence and runbook.
 {{/is_alert}}
 
 {{#is_warning}}
 **WARN — invoice-api / prod / region {{region.name}}**
 
-Tỷ lệ đánh giá {{value}}% đã vượt mức warning {{warn_threshold}}%
-trong cửa sổ 5 phút.
-Kiểm tra xu hướng, lưu lượng và nhóm lỗi trước khi chọn mức phản ứng.
+Evaluated rate {{value}}% exceeded the warning threshold {{warn_threshold}}%
+over a 5-minute window.
+Check trend, traffic, and error groups before choosing a response level.
 {{/is_warning}}
 
 {{#is_no_data}}
 **NO DATA — invoice-api / prod / region {{region.name}}**
 
-Không có dữ liệu phù hợp để đánh giá theo chính sách monitor.
-Kiểm tra metric request/5xx, tag region, timestamp và đường thu thập.
-Chưa thể kết luận tỷ lệ lỗi bằng 0 hoặc dịch vụ đã phục hồi.
+No matching data available to evaluate per monitor policy.
+Check the request/5xx metric, region tag, timestamp, and collection pipeline.
+Cannot conclude that the error rate is 0 or the service has recovered.
 {{/is_no_data}}
 
 {{#is_alert_to_warning}}
-**Đã thoát ALERT, còn WARN — invoice-api / prod / region {{region.name}}**
+**Exited ALERT, still WARN — invoice-api / prod / region {{region.name}}**
 
-Tiếp tục theo dõi điều kiện warning và kiểm tra tác động còn lại.
-Chưa đóng điều tra chỉ vì đã giảm khỏi mức alert.
+Continue monitoring the warning condition and check for remaining impact.
+Do not close the investigation just because it dropped below the alert level.
 {{/is_alert_to_warning}}
 
 {{#is_recovery}}
-**Monitor ghi nhận phục hồi — invoice-api / prod / region {{region.name}}**
+**Monitor recorded recovery — invoice-api / prod / region {{region.name}}**
 
-Xác nhận dữ liệu mới đang đến và request/hành trình liên quan đã cải thiện.
-Ghi lại hành động đã thực hiện và phần việc còn lại nếu có.
+Confirm new data is arriving and related requests/journeys have improved.
+Record actions taken and any remaining follow-up work.
 {{/is_recovery}}
 
 {{#is_renotify}}
-**Tin nhắc của chu kỳ chưa phục hồi.**
-Thời gian chu kỳ triggered: {{triggered_duration_sec}} giây.
-Xác nhận người đang xử lý; escalation theo runbook nếu chưa có người nhận việc.
+**Reminder for an unrecovered cycle.**
+Triggered cycle duration: {{triggered_duration_sec}} seconds.
+Confirm who is handling it; escalate per the runbook if no owner has taken it.
 {{/is_renotify}}
 
-**Đội sở hữu:** Billing Platform.
+**Owning team:** Billing Platform.
 **Runbook:** https://runbooks.example.invalid/invoice-api/http-5xx
-**Dashboard:** <URL_DASHBOARD_ĐÃ_KIỂM_TRA_SCOPE_VÀ_THỜI_GIAN>
+**Dashboard:** <DASHBOARD_URL_WITH_VERIFIED_SCOPE_AND_TIMEFRAME>
 
 @slack-invoice-ops-example
 ```
 
-Domain example.invalid và handle invoice-ops-example là chỗ minh họa, không phải hệ thống hay đích nhận đã được cấu hình. Thay chúng bằng URL và recipient hợp lệ trong môi trường được phép thử.
+The `example.invalid` domain and `invoice-ops-example` handle are illustrative placeholders, not configured systems or destinations. Replace them with valid URLs and recipients in an authorized test environment.
 
-### 8.4. Vì sao có phần chung ngoài conditional blocks?
+### 8.4. Why keep a common section outside conditional blocks?
 
-Đội sở hữu, runbook và đường nhận chung vẫn cần được xác định ở các chuyển trạng thái liên quan. Một handle chỉ nằm trong is_alert có thể không phục vụ các nhánh warning, no-data hoặc recovery như bạn mong muốn.
+The owning team, runbook, and shared destination still need to be visible across relevant state transitions. A handle placed only inside `is_alert` may fail to serve the warning, no-data, or recovery branches as intended.
 
-Nếu tổ chức quản lý người nhận bằng Notification Rules, kiểm tra Recipient Summary để biết đích thực tế. Không suy từ một dòng tên đội trong body rằng routing đã được cấu hình.
+If the organization manages recipients using Notification Rules, check the Recipient Summary to know the actual destinations. Do not infer from a team name line in the body that routing has been configured.
 
-### 8.5. Mẫu phải được thử trên đúng monitor
+### 8.5. The template must be tested on the actual monitor
 
-Biến region chỉ có ý nghĩa nếu nhóm và dữ liệu hỗ trợ. First trigger, value và threshold cần được xem trong trạng thái phù hợp.
+The region variable is only meaningful if grouping and data support it. First trigger, value, and threshold need to be reviewed in the appropriate state.
 
-Nếu không có đủ dữ liệu để render một biến ở recovery hoặc NO DATA, phần còn lại của tin vẫn phải giúp người nhận tìm đúng monitor và phạm vi. Không dựa toàn bộ định danh vào một trường chỉ xuất hiện trong event lỗi.
+If there is not enough data to render a variable during recovery or NO DATA, the rest of the message must still help recipients locate the right monitor and scope. Do not rely entirely for identification on a field that only appears in error events.
 
-## 9. Liên kết điều tra phải giữ ngữ cảnh
+## 9. Investigation Links Must Preserve Context
 
-### 9.1. Liên kết mở được chưa đủ
+### 9.1. A clickable link is not enough
 
-Một link tới Log Explorer nhưng mặc định mọi service trong một giờ gần nhất vẫn buộc người nhận dựng lại câu hỏi. Một dashboard đúng service nhưng sai region cũng có thể làm họ xem nhầm dữ liệu.
+A link to Log Explorer that defaults to all services over the last hour still forces recipients to rebuild the query. A dashboard for the right service but the wrong region can also make them look at the wrong data.
 
-Với mỗi link, ghi rõ mục đích:
+For each link, make its purpose explicit:
 
-| Link | Câu hỏi người nhận cần trả lời |
+| Link | Question the recipient needs to answer |
 | --- | --- |
-| Monitor | Vì sao điều kiện và trạng thái này được tạo? |
-| Dashboard | Tác động và xu hướng của đúng scope ra sao? |
-| Logs hoặc traces | Endpoint, nhóm lỗi hoặc span nào liên quan? |
-| Runbook | Chọn nhánh xác minh và biện pháp nào? |
-| Ghi nhận sự cố | Ai đang xử lý và đã biết điều gì? |
+| Monitor | Why were this condition and state triggered? |
+| Dashboard | What are the impact and trend for the exact scope? |
+| Logs or traces | Which endpoint, error group, or span is involved? |
+| Runbook | Which verification branch and action should be chosen? |
+| Incident record | Who is working on it and what is already known? |
 
-Ưu tiên vài link có vai trò rõ. Một danh sách dài link chung không tự tạo đường điều tra tốt hơn.
+Prefer a few links with clear roles. A long list of generic links does not automatically create a better investigation path.
 
-### 9.2. Chọn mốc sự kiện hoặc hiện tại
+### 9.2. Choose event time or current time
 
-Có hai nhu cầu:
+There are two needs:
 
-- Xem bối cảnh lúc cảnh báo bắt đầu hoặc đổi mức.
-- Xem tình trạng mới nhất khi đang xử lý.
+- View the context when the alert started or changed level.
+- View the latest status while actively investigating.
 
-Một link cố định theo mốc trigger hữu ích khi mở lại sự kiện cũ. Một link live hữu ích để xem tình hình đang diễn ra. Có thể cung cấp cả hai với nhãn rõ.
+A link pinned to the trigger timestamp is useful when reopening an older event. A live link is useful for viewing the ongoing situation. Both can be provided with clear labels.
 
-Với renotification, last_triggered_at có thể vẫn là mốc chuyển trạng thái trước đó. Đừng tự gọi link neo vào mốc này là “dữ liệu của lần nhắc mới nhất”.
+For a renotification, `last_triggered_at` may still be the previous state-transition timestamp. Do not label a link anchored to this timestamp as "data from the latest reminder."
 
-### 9.3. Ví dụ link dashboard theo thời gian trigger
+### 9.3. Example dashboard link anchored to trigger time
 
-Giả sử dashboard đã giới hạn đúng invoice-api/prod và có template variable tên region. Một mẫu URL có thể là:
+Suppose the dashboard is already scoped to `invoice-api/prod` and has a template variable named `region`. A URL template could be:
 
 ```text
 https://app.datadoghq.com/dashboard/<DASHBOARD_ID>/<SLUG>?tpl_var_region={{urlencode "region.name"}}&from_ts={{eval "last_triggered_at_epoch-15*60*1000"}}&to_ts={{eval "last_triggered_at_epoch+5*60*1000"}}&live=false
 ```
 
-Datadog hỗ trợ tính toán trên template variables cho mốc thời gian và xây dynamic links; epoch trong ví dụ là milliseconds. [Notification Variables — Dynamic Links](https://docs.datadoghq.com/monitors/notify/variables/#dynamic-links)
+Datadog supports arithmetic on template variables for timestamps and constructing dynamic links; epoch values in the example are in milliseconds. [Notification Variables — Dynamic Links](https://docs.datadoghq.com/monitors/notify/variables/#dynamic-links)
 
-Trước khi dùng:
+Before using:
 
-1. Thay site, ID và slug bằng URL của tài khoản thực.
-2. Xác nhận tên biến dashboard đúng là region.
-3. Xác nhận scope service và environment của dashboard.
-4. Kiểm tra biến region render đúng và URL được encode phù hợp.
-5. Bấm từ thông báo thử, đọc lại filter và hai mốc thời gian.
+1. Replace the site, ID, and slug with the URL from the real account.
+2. Confirm the dashboard variable name is actually `region`.
+3. Confirm the dashboard's `service` and `environment` scope.
+4. Check that the `region` variable renders properly and the URL is encoded appropriately.
+5. Click from a test notification and verify the filters and both timestamps.
 
-Khoảng trước 15 phút và sau 5 phút chỉ là ví dụ điều tra. Nó không tự bằng evaluation window, đặc biệt khi monitor có evaluation delay hoặc khi sự cố kéo dài.
+The 15 minutes before and 5 minutes after window is only an investigation example. It does not automatically equal the evaluation window, especially when the monitor has an evaluation delay or when an incident drags on.
 
-### 9.4. URL của nguồn chi tiết
+### 9.4. Detail source URLs
 
-Một số loại monitor có Explorer link riêng như log.link, span.link hoặc rum.link cho dữ liệu khớp query. Không phải monitor nào cũng có mọi biến này.
+Some monitor types have dedicated Explorer links such as `log.link`, `span.link`, or `rum.link` for query-matching data. Not every monitor has all of these variables.
 
-Với URL phức tạp, bắt đầu từ một trang đang hoạt động đúng, sao chép link và thay từng phần bằng biến phù hợp. Kiểm tra kết quả sau render thay vì tự đoán tất cả tham số.
+For complex URLs, start from a working page, copy the link, and replace parts one by one with appropriate variables. Inspect the rendered output instead of guessing all parameters.
 
-Nếu trang đích không có một dimension giống nguồn, ghi rõ mapping hoặc giới hạn. Đừng đặt nhãn “cùng scope” khi đã âm thầm bỏ một bộ lọc quan trọng.
+If the target page lacks a dimension present in the source, explicitly state the mapping or limitation. Do not label it "same scope" if an important filter was silently dropped.
 
-### 9.5. Runbook cần tới đúng phần
+### 9.5. Runbooks must link to the exact section
 
-Ví dụ runbook cho invoice-api có thể có các phần:
+For example, a runbook for `invoice-api` could have these sections:
 
 ```text
 http-5xx:
-- Xác nhận tỷ lệ, lưu lượng và endpoint
-- Kiểm tra deployment/version
-- Kiểm tra dependency
-- Chọn phương án giảm tác động
-- Xác nhận phục hồi
+- Confirm rate, traffic, and endpoint
+- Check deployment/version
+- Check dependencies
+- Choose mitigation option
+- Confirm recovery
 ```
 
-Link từ thông báo nên đưa tới phần này, không chỉ tới danh sách hàng trăm tài liệu của đội. Người đang trực không nên phải tìm bằng từ khóa mà tác giả monitor đã biết sẵn.
+The link from the notification should lead directly to this section, not just to a list of hundreds of team documents. The on-call engineer should not have to search using keywords the monitor author already knew.
 
-## 10. Nội dung cần đọc được trên kênh nhận
+## 10. Content Must Be Readable on Receiving Channels
 
-### 10.1. Thiết kế theo phần xem trước
+### 10.1. Design for the preview
 
-Tiêu đề và vài dòng đầu cần cho biết:
+The title and first few lines need to convey:
 
 ```text
-Trạng thái / service / environment / nhóm
-Tác động hoặc khả năng quan sát đang thiếu
-Giá trị và điều kiện chính
+State / service / environment / group
+Impact or missing observability
+Key value and condition
 ```
 
-Nếu những dòng đầu chỉ là lịch sử xây monitor, chú thích dài hoặc link chung, phần xem trước chưa giúp người trực quyết định.
+If the first lines are only monitor history, long notes, or generic links, the preview does not help the on-call engineer make a decision.
 
-Thông tin nền vẫn có ích, nhưng nên đặt sau dữ kiện cần phản ứng hoặc trong runbook.
+Background information is still useful, but should be placed after the actionable facts or in the runbook.
 
-### 10.2. Markdown không giống nhau ở mọi nơi
+### 10.2. Markdown differs across destinations
 
-Datadog hỗ trợ Markdown trong message, nhưng khả năng hiển thị tùy kênh. Slack hỗ trợ các định dạng cơ bản; heading và bảng Markdown có thể hiển thị như văn bản. Email cũng không render bảng theo cùng cách tài liệu Markdown. [Notifications — Message Formatting](https://docs.datadoghq.com/monitors/notify/#constructing-effective-titles-and-messages)
+Datadog supports Markdown in messages, but rendering varies by channel. Slack supports basic formatting; Markdown headings and tables may render as plain text. Email also does not render tables the same way Markdown documentation does. [Notifications — Message Formatting](https://docs.datadoghq.com/monitors/notify/#constructing-effective-titles-and-messages)
 
-Vì vậy, bảng trong bài học phù hợp để phân tích thiết kế; message thực nên dùng nhãn ngắn, chữ đậm, đoạn ngắn và danh sách đơn giản.
+Therefore, tables in this lesson are suitable for design analysis; actual messages should use short labels, bold text, short paragraphs, and simple lists.
 
-Đừng phụ thuộc vào một bảng nhiều cột để người nhận hiểu giá trị và threshold trên điện thoại.
+Do not rely on a multi-column table for recipients to read values and thresholds on a phone.
 
-### 10.3. Đừng dựa hoàn toàn vào ảnh snapshot
+### 10.3. Do not rely completely on snapshot images
 
-Notification có thể kèm query, snapshot hoặc footer link tùy loại monitor và cấu hình. Một số metric percentile không tạo snapshot trong thông báo. [Notifications — Additional Content](https://docs.datadoghq.com/monitors/notify/#toggle-additional-content)
+Notifications may include queries, snapshots, or footer links depending on monitor type and configuration. Some percentile metrics do not generate snapshots in notifications. [Notifications — Additional Content](https://docs.datadoghq.com/monitors/notify/#toggle-additional-content)
 
-Body vẫn cần mô tả scope, điều kiện và bằng chứng chính. Nếu ảnh không hiện hoặc bị thu gọn, người nhận vẫn phải biết mở link nào.
+The body still needs to describe the scope, condition, and main evidence. If the image does not appear or is collapsed, recipients must still know which link to open.
 
-### 10.4. Tên và mức ưu tiên cần nhất quán
+### 10.4. Names and priority levels must be consistent
 
-Nếu mức ưu tiên được tổ chức cấu hình trong metadata hoặc routing, tránh một câu viết tĩnh mâu thuẫn như “P1 khẩn cấp” trên mọi WARN và recovery.
+If priority is configured by the organization in metadata or routing, avoid a contradictory static phrase like "Urgent P1" on every WARN and recovery.
 
-Tên monitor ổn định giúp tìm kiếm và nhận ra cùng một điều kiện qua nhiều trạng thái. Nội dung nhánh cho biết mức phản ứng hiện tại.
+A stable monitor name helps with searching and recognizing the same condition across multiple states. Branch content communicates the current response level.
 
-Không cần dùng nhiều dấu chấm than hoặc viết hoa cả đoạn để thể hiện ưu tiên. Dữ kiện và cơ chế routing phải làm được việc đó.
+There is no need to use multiple exclamation marks or all-caps paragraphs to convey priority. Facts and routing mechanisms should do that job.
 
-## 11. Nội dung và routing cần được kiểm tra cùng nhau
+## 11. Content and Routing Must Be Tested Together
 
-### 11.1. Nêu đội sở hữu không tự tạo đích nhận
+### 11.1. Naming an owning team does not create a destination
 
-Dòng “Đội phụ trách: Billing Platform” giúp người đọc hiểu trách nhiệm, nhưng không tự gửi tin tới đội đó.
+The line "Owning team: Billing Platform" helps readers understand responsibility, but it does not automatically send messages to that team.
 
-Datadog có thể thêm người nhận trực tiếp hoặc dùng Notification Rules theo tagset của notification. Quy tắc và recipients cần được cấu hình và kiểm tra riêng. [Notification Rules](https://docs.datadoghq.com/monitors/notify/notification_rules/)
+Datadog can add recipients directly or use Notification Rules based on the notification's tagset. Rules and recipients need to be configured and tested separately. [Notification Rules](https://docs.datadoghq.com/monitors/notify/notification_rules/)
 
-Trong phạm vi bài này, mục tiêu là bảo đảm message được thiết kế cho người thực sự nhận, không đi sâu tạo mọi quy tắc routing.
+Within the scope of this lesson, the goal is to ensure the message is designed for the people who actually receive it, rather than diving deep into creating every routing rule.
 
-### 11.2. Kiểm tra Recipient Summary
+### 11.2. Check the Recipient Summary
 
-Một monitor có thể nhận người nhận từ nhiều rule. Khi nhiều rule khớp, recipients được hợp và loại trùng theo cơ chế của Datadog.
+A monitor can receive recipients from multiple rules. When multiple rules match, recipients are merged and deduplicated according to Datadog's mechanism.
 
-Kiểm tra Recipient Summary và scope của từng nhánh hoặc nhóm. Không chỉ tìm handle trong message rồi kết luận đó là toàn bộ người sẽ nhận.
+Check the Recipient Summary and the scope of each branch or group. Do not just look for handles in the message and conclude those are all the people who will receive it.
 
-### 11.3. Đích theo trạng thái phải phù hợp nội dung
+### 11.3. Destinations by state must match the content
 
-Ví dụ thiết kế:
+Design example:
 
-| Nhánh | Người đọc cần hiểu | Routing cần kiểm tra |
+| Branch | What readers need to understand | Routing to verify |
 | --- | --- | --- |
-| WARN | Tín hiệu sớm và cách theo dõi | Kênh sở hữu có theo dõi không? |
-| ALERT | Điều cần phản ứng và bằng chứng | Người trực có được gọi đúng không? |
-| NO DATA | Tín hiệu nào mất và cần ai kiểm tra | Chủ sở hữu ứng dụng/thu thập có nhận không? |
-| Recovery | Điều đã phục hồi theo monitor | Người đã nhận alert có thấy kết quả không? |
-| Renotify | Việc cần xác nhận hoặc escalation | Có gửi nhắc đúng mục đích không? |
+| WARN | Early signal and how to monitor | Does the owning channel monitor it? |
+| ALERT | What requires action and evidence | Is the right on-call responder paged? |
+| NO DATA | Which signal is lost and who needs to check | Do app/collection owners receive it? |
+| Recovery | What recovered per the monitor | Do alert recipients see the outcome? |
+| Renotify | What needs confirmation or escalation | Does it send reminders purposefully? |
 
-Không đặt người nhận của recovery vào một nhánh không bao giờ được render. Cũng không gửi “hết sự cố” tới một kênh chỉ thấy cảnh báo khác mà thiếu ngữ cảnh liên quan.
+Do not place recovery recipients inside a branch that never renders. Also do not send "incident resolved" to a channel that only sees other alerts without the relevant context.
 
-### 11.4. Thiếu biến có thể ảnh hưởng cả routing
+### 11.4. Missing variables can affect routing too
 
-Nếu handle được tạo từ biến, một giá trị trống có thể làm đích không hợp lệ. Khi chọn cách đó, phải có fallback và kiểm thử theo thiết kế.
+If a handle is built from a variable, an empty value can make the destination invalid. When choosing that approach, there must be a fallback and testing matching the design.
 
-Đối với một mẫu bài học hoặc một monitor mới, recipient tĩnh đã cấu hình hoặc rule có fallback thường dễ xác minh hơn một chuỗi handle được suy từ nhiều biến chưa ổn định.
+For a lesson template or a new monitor, a configured static recipient or a rule with a fallback is usually easier to verify than a handle string derived from multiple unstable variables.
 
-Không dùng dynamic handle chỉ vì cú pháp trông gọn hơn. Cần biết nó sẽ render thành đích nào với từng nhóm.
+Do not use a dynamic handle just because the syntax looks cleaner. You need to know which destination it will render into for each group.
 
-## 12. Kiểm tra thông báo trước khi sử dụng
+## 12. Testing Notifications Before Use
 
-### 12.1. Kiểm tra nội dung và logic dữ liệu riêng
+### 12.1. Test content and data logic separately
 
-Có hai loại kiểm tra:
+There are two types of checks:
 
-| Loại | Điều xác nhận |
+| Type | What it confirms |
 | --- | --- |
-| Kiểm tra query/evaluation | Dữ liệu nào làm điều kiện đạt, theo group và window nào |
-| Test notification | Nội dung, biến, recipients và cách hiển thị trên đường gửi |
+| Query/evaluation check | Which data satisfies the condition, for which group and window |
+| Test notification | Content, variables, recipients, and rendering on the delivery path |
 
-Test notification không tự chứng minh tỷ lệ lỗi hoặc cửa sổ monitor sẽ kích hoạt đúng trong sản xuất.
+A test notification does not by itself prove the error rate or monitor window will trigger accurately in production.
 
-Ngược lại, preview đánh giá đúng chưa chứng minh kênh nhận render link và biến chính xác.
+Conversely, a correct evaluation preview does not prove the receiving channel renders links and variables accurately.
 
-### 12.2. Thử từng nhánh được cấu hình
+### 12.2. Test each configured branch
 
-Datadog có Test Notifications cho các loại monitor được hỗ trợ, cho chọn chuyển trạng thái và nhóm theo khả năng của cấu hình. Chạy thử sẽ gửi tới người và dịch vụ được cấu hình, nên sử dụng đích đã được phép cho môi trường kiểm tra. [Notifications — Test Notifications](https://docs.datadoghq.com/monitors/notify/#test-notifications)
+Datadog provides Test Notifications for supported monitor types, letting you select state transitions and groups as supported by the configuration. Running a test sends to the configured people and services, so use destinations authorized for test environments. [Notifications — Test Notifications](https://docs.datadoghq.com/monitors/notify/#test-notifications)
 
-Danh sách thử nên gồm:
+The test list should include:
 
 - ALERT.
-- WARN nếu có.
-- NO DATA nếu có.
+- WARN if present.
+- NO DATA if present.
 - Recovery.
-- ALERT → WARN nếu thiết kế sử dụng.
-- Renotify nếu đã bật.
-- Một nhóm có dữ liệu đầy đủ.
-- Trường hợp biến có thể thiếu.
+- ALERT → WARN if used by the design.
+- Renotify if enabled.
+- A group with complete data.
+- A case where variables might be missing.
 
-Không chỉ thử nhánh ALERT thuận lợi nhất rồi coi mọi trạng thái đã đủ nội dung.
+Do not test only the happiest ALERT branch and assume all states have adequate content.
 
-### 12.3. Đọc bản tin thực tế
+### 12.3. Read the actual message
 
-Ở kênh nhận, kiểm tra:
+On the receiving channel, check:
 
-1. Tiêu đề có phân biệt được monitor và phạm vi không?
-2. Dòng đầu có nói đúng trạng thái không?
-3. Biến có render, có bị trống hoặc còn placeholder không?
-4. Value và threshold có đúng đơn vị không?
-5. Group có đúng với thử nghiệm không?
-6. Link có giữ filter và thời gian không?
-7. Người nhận có quyền xem trang đích không?
-8. Các bước đầu có dẫn tới hành động rõ không?
-9. Recovery và NO DATA có tránh khẳng định quá dữ liệu không?
-10. Có bị trùng nội dung hoặc quá dài trên điện thoại không?
+1. Does the title distinguish the monitor and scope?
+2. Does the first line state the right state?
+3. Do variables render, or are any empty or still placeholders?
+4. Do value and threshold have the right units?
+5. Does the group match the test case?
+6. Do links preserve filters and timeframe?
+7. Do recipients have permission to view the target pages?
+8. Do the first steps lead to clear actions?
+9. Do Recovery and NO DATA avoid overclaiming beyond the data?
+10. Is there duplicated content or excessive length on mobile?
 
-Một link mở sai scope nhưng không báo lỗi rất dễ bị bỏ qua nếu chỉ kiểm tra nó có click được.
+A link that opens the wrong scope without throwing an error is easily missed if you only check whether it is clickable.
 
-### 12.4. Kiểm tra với người không viết monitor
+### 12.4. Test with someone who did not write the monitor
 
-Nhờ một người trong vai người trực đọc tin mà không giải thích thêm. Họ cần nói được:
+Ask someone acting as the on-call engineer to read the message with no extra explanation. They should be able to state:
 
 ```text
-Tôi đang nhận cảnh báo gì?
-Đối tượng nào cần xem?
-Bằng chứng đã có là gì?
-Điều gì còn chưa biết?
-Tôi sẽ mở đâu và kiểm tra điều gì trước?
+What alert am I receiving?
+What target needs inspection?
+What evidence is already available?
+What is still unknown?
+Where will I open first and what will I check?
 ```
 
-Nếu họ phải hỏi tác giả để biết endpoint, region hoặc runbook, thông báo chưa tự chứa đủ ngữ cảnh cần thiết.
+If they have to ask the author for the endpoint, region, or runbook, the notification is not yet self-contained enough.
 
-## 13. Tình huống: cải thiện một thông báo bị hiểu sai
+## 13. Scenario: Improving a Misunderstood Notification
 
-### 13.1. Nội dung ban đầu
+### 13.1. Initial content
 
 ```text
 Database issue on invoice-api.
 Restart service if needed.
 ```
 
-Monitor thực tế chỉ đo HTTP 5xx của API. Khi cảnh báo, người trực bắt đầu tìm lỗi database trước khi biết loại lỗi trả về.
+In reality, the monitor only measures API HTTP 5xx. When alerted, the on-call engineer started looking for database failures before even knowing what error type was returned.
 
-Hai vấn đề chính:
+Two main issues:
 
-- Message gọi tên một nguyên nhân chưa được monitor xác nhận.
-- Bước xử lý quá mơ hồ và hướng tới thay đổi trước khi có bằng chứng.
+- The message names a cause not confirmed by the monitor.
+- Next steps are too vague and push toward making changes before having evidence.
 
-### 13.2. Sửa theo bằng chứng hiện có
+### 13.2. Fixing based on available evidence
 
-Nội dung mới:
+New content:
 
 ```text
-HTTP 5xx tăng trên invoice-api/prod tại region đang cảnh báo.
-Có request thất bại; cần xác nhận endpoint và mức ảnh hưởng.
+HTTP 5xx increased on invoice-api/prod in the alerting region.
+Requests are failing; confirm affected endpoints and impact level.
 
-Mở traces/logs lỗi cùng scope để xác định nhóm lỗi.
-Nếu thời gian nằm ở database hoặc có lỗi database tương ứng,
-mở DBM instance được trace chỉ ra.
-Nếu tập trung theo version mới, đối chiếu deployment theo runbook.
+Open error traces/logs in the same scope to identify the error group.
+If time is spent in the database or corresponding database errors appear,
+open the DBM instance pointed to by the trace.
+If concentrated on a new version, cross-check deployments per the runbook.
 ```
 
-Thông báo vẫn nhắc database như một nhánh điều tra có điều kiện. Nó không khẳng định database là nguyên nhân ngay từ tiêu đề.
+The notification still mentions the database as a conditional investigation branch. It does not assert the database is the cause right in the title.
 
-### 13.3. Bằng chứng mới làm hướng điều tra thay đổi
+### 13.3. New evidence shifts the investigation direction
 
-Người trực mở logs/traces và thấy lỗi xác thực từ một dependency khác, chỉ trên một version mới. Database vẫn có dữ liệu và không có dấu hiệu tương ứng.
+The on-call engineer opens logs/traces and sees authentication errors from another dependency, only on a new version. The database still has data and shows no corresponding symptoms.
 
-Một message dựa trên triệu chứng và bằng chứng cho phép đổi giả thuyết nhanh. Một message đóng cứng nguyên nhân dễ tạo thiên kiến, khiến đội mất thời gian ở tầng không liên quan.
+A message grounded in symptoms and evidence allows changing hypotheses quickly. A message that hardcodes a cause easily creates bias, causing the team to waste time on an unrelated layer.
 
-### 13.4. Thông báo phục hồi cũng được sửa
+### 13.4. Recovery notification is also fixed
 
-Nội dung cũ:
+Old content:
 
 ```text
 All systems recovered.
 ```
 
-Nội dung mới:
+New content:
 
 ```text
-Monitor tỷ lệ HTTP 5xx của nhóm này đã phục hồi.
-Xác nhận request mới và hành trình liên quan đã cải thiện.
-Ghi lại version hoặc hành động giảm tác động và công việc còn lại.
+The HTTP 5xx rate monitor for this group has recovered.
+Confirm new requests and related journeys have improved.
+Record the version or mitigation action and any remaining work.
 ```
 
-Câu mới phù hợp với điều monitor thực sự biết. Việc đóng sự cố toàn hệ thống vẫn dựa trên quy trình xác minh tác động.
+The new wording matches what the monitor actually knows. Closing the system-wide incident still depends on the impact verification procedure.
 
-## 14. Thông báo theo các kiểu bằng chứng khác
+## 14. Notifications for Other Types of Evidence
 
-### 14.1. Tài nguyên và capacity
+### 14.1. Resources and capacity
 
-Một CPU hoặc pool monitor nên nêu đại lượng và nguy cơ liên quan:
+A CPU or pool monitor should state the metric and associated risk:
 
 ```text
-Pool sử dụng cao trong phạm vi workload đang cảnh báo.
-Có nguy cơ tăng thời gian chờ lấy kết nối.
-Kiểm tra thời gian chờ và traces trước khi chọn phương án capacity.
+Pool utilization is high within the alerting workload scope.
+Risk of increased wait time to acquire connections.
+Check wait times and traces before choosing a capacity action.
 ```
 
-Tránh khẳng định mọi request chậm nếu chưa có tín hiệu tác động.
+Avoid claiming all requests are slow if there is no impact signal yet.
 
 ### 14.2. Forecast
 
-Forecast message cần ghi horizon và mép dải liên quan:
+A forecast message needs to state the horizon and relevant band edge:
 
 ```text
-Dải dự báo có thể chạm ngưỡng dung lượng dự phòng trong ba ngày tới.
-Giá trị hiện tại chưa vượt ngưỡng.
-Kiểm tra tốc độ ghi, retention, resize và thời gian cần xử lý.
+Forecast band may hit the reserve capacity threshold within the next three days.
+Current value has not yet exceeded the threshold.
+Check write rate, retention, resizing, and lead time needed to act.
 ```
 
-Đừng dùng “đã hết dung lượng” cho một forecast alert. Phần dự báo và dữ liệu hiện tại cần được tách.
+Do not use "out of capacity" for a forecast alert. The forecast and current data must be separated.
 
 ### 14.3. Anomaly
 
-Anomaly message cần nói hướng lệch, scope và cửa sổ:
+An anomaly message needs to state the deviation direction, scope, and window:
 
 ```text
-Lưu lượng thấp hơn dải kỳ vọng theo cấu hình anomaly.
-Cần xác nhận giảm nhu cầu hợp lệ, mất đường vào hay thiếu thu thập.
-Đối chiếu Synthetic, gateway và dữ liệu ingest.
+Traffic is below the expected band per anomaly configuration.
+Confirm whether this is a legitimate demand drop, lost ingress path, or missing collection.
+Cross-check Synthetics, gateway, and ingestion data.
 ```
 
-Bất thường không tự chứng minh một outage. Cần bước xác nhận tác động.
+An anomaly does not by itself prove an outage. An impact confirmation step is needed.
 
 ### 14.4. Synthetics
 
-Synthetic message cần test, location và assertion hoặc step:
+A synthetic message needs the test, location, and assertion or step:
 
 ```text
-Hành trình kiểm tra đăng nhập không đạt tại các location liên quan.
-Mở failed step và kết quả lần chạy, kiểm tra retry và thời gian cảnh báo.
-Xác nhận đường vào người dùng và tình trạng location nếu thiếu kết quả.
+Login check journey failed at the relevant locations.
+Open the failed step and run result; check retries and alert timing.
+Verify user ingress paths and location status if results are missing.
 ```
 
-Nếu test không có kết quả, điều cần điều tra khác với test đã chạy và assertion fail.
+If a test has no results, what needs investigation differs from when the test ran and an assertion failed.
 
-### 14.5. NO DATA của một tín hiệu quan trọng
+### 14.5. NO DATA on a critical signal
 
-Một nội dung có ích:
+Useful content:
 
 ```text
-Không có dữ liệu của heartbeat bộ thu queue theo chính sách monitor.
-Hiện không thể dùng tín hiệu này để xác nhận queue khỏe.
-Kiểm tra nguồn gửi, cấu hình và tín hiệu độc lập của workload.
+No data for the queue collector heartbeat per monitor policy.
+Cannot currently use this signal to confirm queue health.
+Check the sender source, configuration, and independent workload signals.
 ```
 
-Nó cho biết điều đang mất khả năng xác nhận, thay vì một câu chung “No data, check Datadog”.
+It tells you what verification capability is lost, instead of a generic "No data, check Datadog."
 
-## 15. Duy trì message cùng monitor và runbook
+## 15. Maintaining Messages Alongside Monitors and Runbooks
 
-### 15.1. Thay query phải xem lại nội dung
+### 15.1. Query changes require reviewing the message
 
-Cần cập nhật message khi đổi:
+The message needs updating when changing:
 
-- Đại lượng hoặc định nghĩa lỗi.
-- Thang đơn vị.
-- Cửa sổ hoặc evaluation delay.
+- The metric or error definition.
+- The unit scale.
+- The window or evaluation delay.
 - Group by.
-- Scope environment/service.
-- Warning, recovery hoặc missing data.
-- Kiểu nguồn, sampling hoặc retention liên quan.
-- Dashboard, runbook hoặc chủ sở hữu.
+- Environment/service scope.
+- Warning, recovery, or missing data settings.
+- Source type, sampling, or relevant retention.
+- Dashboard, runbook, or owner.
 
-Biến threshold giúp một phần, nhưng không tự sửa các câu diễn giải viết tĩnh.
+Threshold variables help partially, but they do not automatically fix statically written explanations.
 
-### 15.2. Chủ sở hữu phải còn có thể xử lý
+### 15.2. Owners must remain able to act
 
-Một runbook lỗi link, một dashboard không còn dữ liệu hoặc tên đội cũ đều làm giảm giá trị thông báo.
+A broken runbook link, a dashboard with no data, or an outdated team name all reduce the value of a notification.
 
-Gắn việc kiểm tra message với các thay đổi dịch vụ và các lần nhận phản hồi từ người trực. Không cần chỉnh câu chữ liên tục nếu nội dung đang dùng tốt; ưu tiên các chỗ gây hiểu nhầm hoặc cản trở điều tra.
+Tie message reviews to service changes and feedback from on-call responders. There is no need to constantly tweak wording if the content is working well; prioritize places that cause confusion or slow down investigation.
 
-### 15.3. Ghi lại lý do của mẫu
+### 15.3. Document the template rationale
 
-Một ghi chú bảo trì ngắn có thể gồm:
+A short maintenance note could include:
 
 ```text
-Mẫu dùng cho metric monitor HTTP 5xx trên thang phần trăm.
-Service/env cố định; region là biến nhóm.
-Window mô tả trong body phải đổi cùng query.
-NO DATA không in value vì không có phép đo hợp lệ để diễn giải.
-Runbook và routing do Billing Platform sở hữu.
+Template used for the HTTP 5xx metric monitor on a percentage scale.
+Service/env are fixed; region is the group variable.
+The window described in the body must be changed alongside the query.
+NO DATA does not print value because there is no valid measurement to interpret.
+Runbook and routing are owned by Billing Platform.
 ```
 
-Ghi chú này giúp người sửa sau biết những điều kiện mà mẫu phụ thuộc.
+This note helps future editors understand the conditions the template depends on.
 
-### 15.4. Đánh giá bằng công việc thực tế
+### 15.4. Evaluate through real operational work
 
-Một thông báo tốt giúp:
+A good notification helps:
 
-- Người trực nhận ra đúng phạm vi.
-- Mở được bằng chứng cần thiết.
-- Không bị dẫn vào nguyên nhân chưa có cơ sở.
-- Xác định được bước đầu và người phối hợp.
-- Phân biệt sự cố mới, nhắc lại và phục hồi.
-- Bàn giao được điều đã biết và còn thiếu.
+- On-call responders recognize the right scope.
+- Open the needed evidence.
+- Avoid being led toward an unsubstantiated cause.
+- Identify first steps and collaborators.
+- Distinguish new incidents, reminders, and recoveries.
+- Hand off what is known and what is missing.
 
-Có thể thu thập phản hồi sau sự cố về những chỗ phải hỏi lại, link sai hoặc biến trống. Không cần dùng độ dài message hay số link làm chỉ số chất lượng chính.
+You can collect post-incident feedback on parts that required asking questions, broken links, or empty variables. Do not use message length or link count as the primary quality metric.
 
-## 16. Những lỗi thường gặp
+## 16. Common Mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Tiêu đề chỉ ghi tên metric | Không rõ điều kiện và tài nguyên | Nêu triệu chứng, service và scope |
-| Tác động khẳng định quá dữ liệu | Dẫn tới ưu tiên hoặc điều tra sai | Tách đã quan sát, có thể ảnh hưởng và cần xác nhận |
-| Gọi một giả thuyết là nguyên nhân | Tạo thiên kiến | Đưa nguyên nhân vào nhánh kiểm tra có điều kiện |
-| Không ghi đơn vị | So sai threshold | Ghi thang đo khớp query |
-| Value ghi như tức thời dù là window aggregate | Hiểu sai tình trạng | Mô tả giá trị đánh giá và cửa sổ |
-| Group bị trống | Không biết tài nguyên cần xử lý | Kiểm tra biến theo group và có định danh thay thế |
-| NO DATA vẫn in câu tỷ lệ lỗi hiện tại | Tạo bằng chứng giả | Viết nhánh dữ liệu thiếu riêng |
-| ALERT → WARN được gọi hết sự cố | Đóng điều tra quá sớm | Nêu còn warning |
-| Chỉ người nhận trong is_alert | Bỏ sót nhánh khác | Kiểm tra routing theo toàn bộ chuyển trạng thái |
-| Link dùng thời gian hiện tại cho sự kiện cũ | Mất bối cảnh | Có link theo sự kiện và nhãn thời gian rõ |
-| Quá nhiều link chung | Người trực phải tự chọn đường | Giữ link theo câu hỏi |
-| Lệnh xử lý không có điều kiện | Thay đổi không phù hợp nguyên nhân | Đưa vào runbook có bước xác minh |
-| Chỉ thử ALERT | Các nhánh còn lại trống hoặc sai | Thử trạng thái, nhóm và biến có thể thiếu |
-| Message không đổi sau khi query đổi | Diễn giải không còn đúng | Duy trì cấu hình và nội dung cùng nhau |
+| Title only lists metric name | Condition and resource are unclear | State symptom, service, and scope |
+| Impact claims beyond the data | Leads to wrong prioritization or investigation | Separate observed, possible impact, and needs confirmation |
+| Calling a hypothesis the root cause | Creates confirmation bias | Put causes into conditional check branches |
+| Omitting units | Threshold comparison misread | Write scale matching the query |
+| Writing value as instantaneous when it is a window aggregate | Misinterprets the situation | Describe evaluated value and window |
+| Empty group | Unknown which resource to act on | Verify group variable and provide fallback identifier |
+| NO DATA still prints current error rate | Creates false evidence | Write a dedicated missing-data branch |
+| ALERT → WARN called "incident resolved" | Closes investigation prematurely | State that warning still persists |
+| Recipients only inside `is_alert` | Misses other branches | Verify routing across all state transitions |
+| Link uses current time for old events | Loses context | Provide event-anchored link and clear time label |
+| Too many generic links | On-call engineer must guess the path | Keep links mapped to specific questions |
+| Unconditional remediation commands | Changes unsuitable for the root cause | Move into a runbook with verification steps |
+| Testing only ALERT | Remaining branches are empty or wrong | Test states, groups, and potentially missing variables |
+| Message unchanged after query changes | Interpretation becomes inaccurate | Maintain configuration and content together |
 
-## 17. Bài thực hành
+## 17. Practice Exercises
 
-### Phần A: Viết lại thông báo
+### Part A: Rewrite a notification
 
-Thông báo ban đầu:
+Initial notification:
 
 ```text
 Latency high.
@@ -822,20 +822,20 @@ Probably database.
 Please fix ASAP.
 ```
 
-Viết lại với:
+Rewrite it with:
 
-- Service, environment và nhóm.
-- Đại lượng latency được đo ở đâu.
-- Giá trị, threshold và cửa sổ.
-- Tác động có thể xác nhận được.
-- Hai hoặc ba bước đầu theo mục đích.
-- Link và đội sở hữu.
+- Service, environment, and group.
+- Where the latency metric is measured.
+- Value, threshold, and window.
+- Verifiable potential impact.
+- Two or three purposeful first steps.
+- Links and owning team.
 
-Không gán database là nguyên nhân nếu chỉ có dữ liệu latency.
+Do not blame the database as the cause if only latency data is available.
 
-### Phần B: Thiết kế bảng nhánh
+### Part B: Design a branch table
 
-Với một monitor có warning, alert và missing data, viết câu chính cho:
+For a monitor with warning, alert, and missing data, write the main statement for:
 
 1. ALERT.
 2. WARN.
@@ -844,66 +844,66 @@ Với một monitor có warning, alert và missing data, viết câu chính cho:
 5. Recovery.
 6. Renotify.
 
-Mỗi câu cần nói đúng điều trạng thái cho phép. Kiểm tra NO DATA không giả định value bằng zero và recovery không khẳng định mọi hệ thống tốt.
+Each statement must accurately reflect what the state allows. Check that NO DATA does not assume `value` is zero and recovery does not assert all systems are healthy.
 
-### Phần C: Kiểm tra biến và đơn vị
+### Part C: Verify variables and units
 
-Một query cho kết quả 0.035, threshold 0.02. Message đang viết:
+A query returns `0.035`, threshold `0.02`. The message currently reads:
 
 ```text
 Error rate {{value}}%, threshold {{threshold}}%.
 ```
 
-Chỉ ra vấn đề. Viết một cách diễn đạt theo tỷ lệ 0–1 hoặc một thiết kế chuyển sang thang phần trăm đã được kiểm chứng trong query/template.
+Point out the issue. Write an expression using a 0–1 ratio or a verified percentage-scale design in the query/template.
 
-Kết quả 0.035 tương ứng 3,5%, không phải 0,035%. Việc thêm ký hiệu % không chuyển đổi giá trị.
+The result `0.035` corresponds to 3.5%, not 0.035%. Appending a `%` sign does not convert the value.
 
-### Phần D: Kiểm tra link điều tra
+### Part D: Check investigation links
 
-Chọn một link dashboard trong sandbox:
+Choose a dashboard link in a sandbox:
 
-- Bấm từ notification thử.
-- Xác nhận environment, service và group.
-- Xác nhận hai mốc thời gian.
-- Mở lại sau một khoảng thời gian để xem bối cảnh còn đúng không.
-- Ghi rõ link là theo sự kiện hay hiện tại.
+- Click from a test notification.
+- Confirm environment, service, and group.
+- Confirm both timestamps.
+- Reopen after some time to see if the context remains accurate.
+- Clearly note whether the link is event-anchored or live.
 
-Không chỉ đánh dấu thành công vì trang đã mở.
+Do not mark it as passed simply because the page loaded.
 
-### Phần E: Bàn giao cho người trực khác
+### Part E: Hand off to another on-call responder
 
-Đưa message cho một người không viết monitor. Yêu cầu họ nói điều kiện, scope, bằng chứng, điều chưa biết và bước tiếp theo.
+Give the message to someone who did not write the monitor. Ask them to state the condition, scope, evidence, unknowns, and next step.
 
-Ghi những thông tin họ phải hỏi lại. Sửa các phần thiếu hoặc khó hiểu rồi kiểm tra trên kênh nhận thực tế được phép thử.
+Record any details they had to ask about. Fix missing or confusing parts, then verify on an authorized test receiving channel.
 
-### Phần F: Kiểm tra sau thay đổi
+### Part F: Post-change verification
 
-Giả sử monitor đổi từ năm phút sang mười lăm phút và group by từ region sang region/version.
+Suppose the monitor changes from five minutes to fifteen minutes and `group by` changes from `region` to `region/version`.
 
-Liệt kê phần cần cập nhật:
+List the parts to update:
 
-- Câu mô tả cửa sổ.
-- Biến nhóm và title.
+- Window description text.
+- Group variables and title.
 - Dashboard/Explorer links.
-- Routing nếu phụ thuộc nhóm.
+- Routing if group-dependent.
 - Runbook.
-- Các nhánh notification cần thử lại.
+- Notification branches that need retesting.
 
-Không giả định việc sửa query tự cập nhật toàn bộ message và link.
+Do not assume editing the query automatically updates the entire message and links.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Ba phần tác động, bằng chứng và bước xử lý phục vụ những câu hỏi nào?
-2. Khi nào cần viết “có thể ảnh hưởng” thay vì khẳng định tác động đã xảy ra?
-3. Vì sao không nên đặt một nguyên nhân chưa xác minh vào tiêu đề?
-4. Value và threshold cần đi kèm những thông tin nào?
-5. Biến nhóm cần điều kiện gì để render đúng?
-6. Mốc last_triggered_at có luôn là thời điểm renotify được gửi không?
-7. Vì sao NO DATA và recovery cần câu chữ riêng?
-8. ALERT → WARN nên được diễn đạt thế nào?
-9. Một link mở được cần kiểm tra thêm điều gì?
-10. Tên đội trong body có tự cấu hình routing không?
-11. Test notification xác nhận được gì và chưa xác nhận được gì?
-12. Khi query đổi, phần nào của message và runbook cần được xem lại?
+1. Which questions do the three parts—impact, evidence, and next steps—serve?
+2. When should you write "may affect" instead of asserting that impact has occurred?
+3. Why should an unverified cause not be placed in the title?
+4. What information must accompany `value` and `threshold`?
+5. What conditions are required for a group variable to render properly?
+6. Is `last_triggered_at` always the time a renotify was sent?
+7. Why do NO DATA and recovery need dedicated wording?
+8. How should ALERT → WARN be phrased?
+9. What else needs checking for a link that opens successfully?
+10. Does naming a team in the body automatically configure routing?
+11. What does a test notification confirm, and what does it not confirm?
+12. When a query changes, which parts of the message and runbook need review?
 
-Một thông báo có ích giúp người nhận hiểu đúng điều đang xảy ra, biết bằng chứng ở đâu và bắt đầu một bước xử lý có mục đích. Nội dung đó cần được thử theo trạng thái, nhóm và kênh nhận, rồi duy trì cùng dữ liệu và quy trình vận hành mà monitor đang phục vụ.
+A useful notification helps recipients understand what is happening, know where the evidence is, and start a purposeful investigation step. That content should be tested across states, groups, and receiving channels, then maintained alongside the data and operational processes the monitor serves.

@@ -1,71 +1,71 @@
-# Xác định kết quả sau giao dịch hoàn tất và tránh số liệu thành công sai
+# Determining Outcomes After Transaction Completion and Avoiding False Success Metrics
 
-Business metrics giúp quan sát kết quả nghiệp vụ như đơn hàng được tạo, thanh toán được chấp thuận, giao dịch bị từ chối hoặc báo cáo được phát hành. Để các con số có ý nghĩa, ứng dụng phải xác định chính xác thời điểm một kết quả được xem là hoàn tất. Nếu tăng Counter trước khi transaction commit, dashboard có thể báo thành công cho một giao dịch sau đó bị rollback.
+Business metrics help observe business outcomes such as orders created, payments approved, transactions declined, or reports issued. For these numbers to be meaningful, the application must define the exact moment an outcome is considered complete. If a Counter increments before the transaction commits, dashboards can report success for a transaction that is subsequently rolled back.
 
-Nguyên tắc quan trọng là đo đúng sự kiện nghiệp vụ đã xảy ra. Với thao tác được bảo vệ bởi transaction, chỉ ghi nhận kết quả thành công sau khi commit. Lần thử, yêu cầu được tiếp nhận, lỗi validation, lỗi kỹ thuật và kết quả hoàn tất cần có semantics riêng. Một metric tên orders.created phải phản ánh đơn hàng thực sự được tạo, không phải số lần người dùng nhấn nút hoặc số lần service bắt đầu xử lý.
+The core principle is to measure the actual business event that occurred. For operations protected by a transaction, record the success outcome only after commit. Attempts, accepted requests, validation errors, technical errors, and completed outcomes need separate semantics. A metric named orders.created must reflect orders actually created, not how many times a user clicked a button or how many times a service began processing.
 
-## 1. Xác định rõ một business outcome
+## 1. Clearly define a business outcome
 
-Trước khi tạo meter, hãy viết định nghĩa cho sự kiện cần đo. Định nghĩa nên trả lời:
+Before creating a meter, write a definition for the event to measure. The definition should answer:
 
-- Sự kiện nghiệp vụ nào đã xảy ra?
-- Điều kiện nào chứng minh sự kiện hoàn tất?
-- Thời điểm nào hệ thống có thể khẳng định kết quả?
-- Một yêu cầu retry có được tính thành một kết quả mới không?
-- Có những trạng thái trung gian nào cần đo riêng?
+- Which business event occurred?
+- What condition proves the event completed?
+- At what moment can the system assert the result?
+- Should a retried request count as a new outcome?
+- Which intermediate states need separate measurement?
 
-Ví dụ với quy trình đặt hàng:
+Example with an order placement workflow:
 
-| Sự kiện | Ý nghĩa | Metric gợi ý |
+| Event | Meaning | Suggested metric |
 |---|---|---|
-| Người dùng gửi yêu cầu | Một lần thử tạo đơn | orders.create.attempts |
-| Hệ thống chấp nhận đưa vào xử lý | Yêu cầu đã được nhận | orders.create.accepted |
-| Transaction tạo đơn commit | Đơn hàng được tạo thành công | orders.created |
-| Validation từ chối | Dữ liệu không đáp ứng quy tắc | orders.create.rejected |
-| Xử lý lỗi trước commit | Thao tác không hoàn tất do lỗi | orders.create.failures |
+| User sends request | One attempt to create an order | orders.create.attempts |
+| System accepts for processing | Request has been received | orders.create.accepted |
+| Order creation transaction commits | Order was successfully created | orders.created |
+| Validation rejects | Data fails rule checks | orders.create.rejected |
+| Processing fails before commit | Operation did not complete due to error | orders.create.failures |
 
-Các metric này trả lời những câu hỏi khác nhau. Không gộp tất cả vào một Counter tên orders.created, vì khi đó số liệu thành công sẽ bị phóng đại và không thể phân biệt lỗi nghiệp vụ với lỗi kỹ thuật.
+These metrics answer different questions. Do not collapse all of them into a single Counter named orders.created, because doing so inflates success counts and makes it impossible to distinguish business rejections from technical errors.
 
-Định nghĩa sự kiện cần khớp với ngôn ngữ nghiệp vụ. Ví dụ “payment authorized” không nhất thiết đồng nghĩa “payment captured”, và “order accepted” không đồng nghĩa “order fulfilled”. Chọn tên phản ánh đúng trạng thái mà hệ thống đã xác nhận.
+Event definitions must match business language. For instance, "payment authorized" does not necessarily mean "payment captured", and "order accepted" does not mean "order fulfilled". Pick names that accurately reflect the state the system has confirmed.
 
-## 2. Không tăng Counter trước khi biết transaction đã thành công
+## 2. Do not increment Counter before knowing the transaction succeeded
 
-Một lỗi phổ biến là tăng Counter ngay trong phương thức @Transactional sau khi gọi repository.save():
+A common mistake is incrementing a Counter right inside a @Transactional method after calling repository.save():
 
 ~~~java
 @Transactional
 public Order createOrder(CreateOrder command) {
     Order order = repository.save(toOrder(command));
 
-    // Không an toàn: transaction vẫn có thể rollback sau dòng này.
+    // Unsafe: transaction can still roll back after this line.
     ordersCreated.increment();
 
     return order;
 }
 ~~~
 
-Repository.save() thường chỉ đưa thay đổi vào persistence context. Việc ghi dữ liệu xuống database và commit transaction có thể diễn ra sau khi method trả về, trong transaction interceptor. Nếu một thao tác tiếp theo ném exception hoặc commit thất bại, dữ liệu bị rollback nhưng Counter trong process đã tăng.
+Repository.save() often only stages changes in the persistence context. Writing to the database and committing the transaction can happen after the method returns, inside the transaction interceptor. If a subsequent operation throws an exception or commit fails, the data rolls back while the in-process Counter has already incremented.
 
-Ví dụ:
+Example:
 
 ~~~text
-1. createOrder() bắt đầu
-2. repository.save() đưa Order vào persistence context
-3. orders.created tăng lên 1
-4. thao tác ghi audit gặp lỗi
-5. transaction rollback
-6. database không có Order mới, Counter vẫn tăng
+1. createOrder() starts
+2. repository.save() puts Order into persistence context
+3. orders.created increments to 1
+4. audit write operation fails
+5. transaction rolls back
+6. database has no new Order, Counter remains incremented
 ~~~
 
-Dashboard lúc này thể hiện một đơn hàng thành công dù database không lưu đơn hàng đó. Metric đã ghi nhận một sự kiện không xảy ra.
+The dashboard now shows a successful order even though the database saved no such order. The metric recorded an event that never occurred.
 
-Với Counter mô tả kết quả sau commit, hãy đặt thao tác tăng sau ranh giới commit hoặc phát một domain event chỉ được xử lý sau commit.
+For a Counter describing post-commit outcomes, place the increment after the commit boundary or emit a domain event processed only after commit.
 
-## 3. Dùng TransactionalEventListener với AFTER_COMMIT
+## 3. Use TransactionalEventListener with AFTER_COMMIT
 
-Spring cung cấp @TransactionalEventListener để xử lý event theo pha của transaction. Với business outcome chỉ hợp lệ sau commit, dùng TransactionPhase.AFTER_COMMIT.
+Spring provides @TransactionalEventListener to handle events according to transaction phases. For business outcomes valid only after commit, use TransactionPhase.AFTER_COMMIT.
 
-Service tạo đơn hàng phát event trong transaction:
+The order service publishes an event inside the transaction:
 
 ~~~java
 import org.springframework.context.ApplicationEventPublisher;
@@ -97,9 +97,9 @@ public class OrderService {
 }
 ~~~
 
-Event được publish khi transaction còn đang chạy. Listener chỉ được gọi ở pha AFTER_COMMIT:
+The event is published while the transaction is still running. The listener is invoked only in the AFTER_COMMIT phase:
 
-Ví dụ giả định createOrder luôn tạo một đơn hàng mới. Nếu service hỗ trợ idempotency và có thể trả về đơn hàng đã tồn tại, chỉ publish OrderCreated trong nhánh thực sự tạo mới; không phát lại event khi trả kết quả cũ cho request retry.
+The example assumes createOrder always creates a new order. If the service supports idempotency and may return an existing order, publish OrderCreated only in the branch that actually creates a new one; do not re-emit the event when returning a cached result for a retried request.
 
 ~~~java
 import io.micrometer.core.instrument.Counter;
@@ -119,7 +119,7 @@ public class OrderBusinessMetrics {
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onOrderCreated(OrderCreated event) {
         Counter.builder("orders.created")
-            .description("Số đơn hàng đã được tạo và commit")
+            .description("Number of orders created and committed")
             .tag("channel", event.channel().metricValue())
             .register(registry)
             .increment();
@@ -127,11 +127,11 @@ public class OrderBusinessMetrics {
 }
 ~~~
 
-Nếu transaction commit, listener được gọi và Counter tăng. Nếu transaction rollback, listener ở pha AFTER_COMMIT không được gọi nên Counter không tăng.
+If the transaction commits, the listener runs and the Counter increments. If the transaction rolls back, the AFTER_COMMIT listener does not run, so the Counter does not increment.
 
-Mặc định, transactional event listener yêu cầu có transaction đang hoạt động. Nếu event được publish ngoài transaction, listener không chạy khi fallbackExecution vẫn là false. Chỉ bật fallbackExecution khi nghiệp vụ thực sự muốn xử lý cả event không gắn với transaction; không bật chỉ để “cho chắc”.
+By default, a transactional event listener requires an active transaction. If an event is published outside a transaction, the listener does not run while fallbackExecution remains false. Enable fallbackExecution only when the business genuinely intends to handle events not bound to a transaction; do not enable it merely "to be safe."
 
-Ví dụ dùng enum cho channel để tag có tập giá trị hữu hạn:
+Example using an enum for channel so the tag has a bounded set of values:
 
 ~~~java
 public enum SalesChannel {
@@ -153,11 +153,11 @@ public enum SalesChannel {
 public record OrderCreated(SalesChannel channel) {}
 ~~~
 
-Không đưa order ID, customer ID hoặc URL vào tag. Những giá trị đó định danh từng giao dịch và có thể tạo cardinality rất cao.
+Do not put order ID, customer ID, or URL into tags. Those values identify individual transactions and can cause very high cardinality.
 
-## 4. Đăng ký Counter một lần và dùng tag ổn định
+## 4. Register Counter once and use stable tags
 
-Trong ví dụ trên, registry được tra cứu khi listener chạy. Với tập tag nhỏ và cố định, có thể tạo trước các Counter trong constructor để bảo đảm schema metric rõ ràng:
+In the example above, the registry is looked up whenever the listener runs. With a small, fixed tag set, you can pre-create the Counters in the constructor to ensure a clear metric schema:
 
 ~~~java
 import io.micrometer.core.instrument.Counter;
@@ -181,7 +181,7 @@ public class OrderBusinessMetrics {
             counters.put(
                 channel,
                 Counter.builder("orders.created")
-                    .description("Số đơn hàng đã được tạo và commit")
+                    .description("Number of orders created and committed")
                     .tag("channel", channel.metricValue())
                     .register(registry)
             );
@@ -197,63 +197,63 @@ public class OrderBusinessMetrics {
 }
 ~~~
 
-Mỗi channel được đăng ký một meter identity. Khi event đến, listener chỉ cập nhật Counter tương ứng. Số lượng time series bị giới hạn bởi số enum value.
+Each channel gets a registered meter identity. When an event arrives, the listener simply updates the corresponding Counter. The number of time series is bounded by the number of enum values.
 
-Nếu channel đến từ request tự do, hãy map nó sang enum hoặc nhóm giá trị được cho phép trước khi phát event. Không dùng raw string của request làm tag. Việc chuẩn hóa ở nguồn vừa giảm cardinality vừa giúp metric phản ánh các nhóm nghiệp vụ mà dashboard thực sự cần.
+If channel comes from a free-form request field, map it to an enum or an allowed group of values before publishing the event. Do not use raw request strings as tags. Normalizing at the source both limits cardinality and ensures metrics reflect the business groupings dashboards actually need.
 
-## 5. Phân biệt AFTER_COMMIT với các pha transaction khác
+## 5. Distinguish AFTER_COMMIT from other transaction phases
 
-Spring transactional event listener hỗ trợ các pha khác nhau. Chọn pha theo ý nghĩa của event:
+Spring's transactional event listener supports different phases. Choose the phase according to the event's meaning:
 
-| Phase | Thời điểm | Ví dụ sử dụng |
+| Phase | Timing | Example usage |
 |---|---|---|
-| BEFORE_COMMIT | Ngay trước khi transaction commit | Kiểm tra hoặc chuẩn bị công việc cần hoàn tất trước commit |
-| AFTER_COMMIT | Sau khi commit thành công | Đếm kết quả đã được lưu thành công |
-| AFTER_ROLLBACK | Sau khi transaction rollback | Quan sát giao dịch bị rollback |
-| AFTER_COMPLETION | Sau khi transaction kết thúc, bất kể commit hay rollback | Cleanup hoặc xử lý phụ thuộc kết quả hoàn tất |
+| BEFORE_COMMIT | Right before transaction commit | Checks or preparation work that must complete before commit |
+| AFTER_COMMIT | After successful commit | Counting outcomes successfully persisted |
+| AFTER_ROLLBACK | After transaction rollback | Observing rolled-back transactions |
+| AFTER_COMPLETION | After transaction ends, regardless of commit or rollback | Cleanup or handling depending on completion |
 
-Với Counter orders.created, AFTER_COMMIT là lựa chọn phù hợp vì metric mô tả kết quả đã được commit.
+For the orders.created Counter, AFTER_COMMIT is the right choice because the metric describes committed outcomes.
 
-Nếu cần đo số transaction rollback, có thể dùng listener ở AFTER_ROLLBACK và một metric riêng như orders.create.rollbacks. Không tăng orders.created trong AFTER_COMPLETION vì pha này cũng chạy khi rollback.
+If you need to measure rolled-back transactions, use a listener at AFTER_ROLLBACK and a separate metric such as orders.create.rollbacks. Do not increment orders.created in AFTER_COMPLETION because that phase also runs on rollback.
 
-Không dùng BEFORE_COMMIT để khẳng định dữ liệu đã được lưu thành công. Commit vẫn có thể thất bại sau callback ở pha trước commit.
+Do not use BEFORE_COMMIT to assert that data was persisted successfully. Commit can still fail after pre-commit callbacks run.
 
-## 6. Tách attempts, accepted, completed và failures
+## 6. Separate attempts, accepted, completed, and failures
 
-Một quy trình bất đồng bộ thường có nhiều trạng thái. Ví dụ API nhận yêu cầu xuất báo cáo và trả HTTP 202:
+An asynchronous workflow often has multiple states. For example, an API accepts a report export request and returns HTTP 202:
 
 ~~~text
-Request đến
+Request arrives
     |
     v
-Tăng report.export.attempts
+Increment report.export.attempts
     |
-    +---- validation lỗi ------> report.export.rejected
-    |
-    v
-Đưa job vào queue thành công
+    +---- validation error ------> report.export.rejected
     |
     v
-Tăng report.export.accepted
+Job enqueued successfully
     |
     v
-Worker bắt đầu
+Increment report.export.accepted
     |
     v
-Tạo báo cáo
-    |
-    +---- lỗi -----------------> report.export.failures
+Worker starts
     |
     v
-Báo cáo được lưu hoàn tất
+Generate report
+    |
+    +---- error -----------------> report.export.failures
     |
     v
-Tăng report.export.completed
+Report saved completely
+    |
+    v
+Increment report.export.completed
 ~~~
 
-HTTP 202 chỉ nói rằng yêu cầu đã được chấp nhận xử lý bất đồng bộ. Nó không chứng minh báo cáo đã tạo xong. Nếu tăng report.export.completed ngay khi trả 202, metric sẽ báo thành công trước khi worker thực hiện công việc.
+HTTP 202 only states that the request was accepted for asynchronous processing. It does not prove the report has finished generating. If you increment report.export.completed when returning 202, the metric reports success before the worker even executes the job.
 
-Có thể định nghĩa các Counter riêng:
+You can define separate Counters:
 
 ~~~java
 Counter attempts = registry.counter("report.export.attempts");
@@ -263,50 +263,50 @@ Counter failures = registry.counter("report.export.failures");
 Counter rejected = registry.counter("report.export.rejected");
 ~~~
 
-Tăng từng Counter tại đúng transition:
+Increment each Counter at the exact transition:
 
-- attempts: khi hệ thống bắt đầu xử lý một yêu cầu.
-- accepted: khi queue hoặc workflow engine xác nhận đã nhận công việc.
-- completed: khi kết quả cuối cùng được xác nhận và lưu thành công.
-- failures: khi công việc kết thúc do lỗi kỹ thuật hoặc lỗi xử lý theo định nghĩa đã chọn.
-- rejected: khi quy tắc nghiệp vụ từ chối yêu cầu trước khi chấp nhận.
+- attempts: when the system begins processing a request.
+- accepted: when the queue or workflow engine confirms receipt of the job.
+- completed: when the final output is confirmed and persisted successfully.
+- failures: when the job terminates with a technical or processing error per the chosen definition.
+- rejected: when business rules reject the request before acceptance.
 
-Nếu cần phân biệt failure theo nhóm, dùng tag hữu hạn như dependency, timeout, validation hoặc internal. Không dùng exception message làm tag.
+If failures need breakdown by group, use a bounded tag such as dependency, timeout, validation, or internal. Do not use exception messages as tags.
 
-## 7. Retry và idempotency: một kết quả không phải nhiều lần thử
+## 7. Retries and idempotency: one outcome is not multiple attempts
 
-Một request có thể được gửi lại do timeout, mất kết nối hoặc client không nhận được response. Nếu server đã commit đơn hàng nhưng response bị mất, client có thể retry cùng idempotency key.
+A request can be resent due to timeout, dropped connection, or the client missing the response. If the server already committed the order but the response was lost, the client may retry with the same idempotency key.
 
-Ví dụ:
+Example:
 
 ~~~text
-Lần 1: request được xử lý -> order được commit -> response bị mất
-Lần 2: client retry cùng idempotency key
-       -> server tìm thấy kết quả đã có
-       -> trả lại order cũ
+Attempt 1: request processed -> order committed -> response lost
+Attempt 2: client retries with same idempotency key
+       -> server finds existing result
+       -> returns prior order
 ~~~
 
-Nếu cả hai lần đều tăng orders.created, dashboard sẽ đếm hai đơn hàng trong khi database chỉ có một.
+If both attempts increment orders.created, dashboards will count two orders while the database holds only one.
 
-Hãy tách hai khái niệm:
+Separate the two concepts:
 
-- Một lần request hoặc attempt có thể được đếm mỗi lần hệ thống nhận xử lý.
-- Một business outcome chỉ được đếm khi có transition mới thực sự xảy ra.
+- A request or attempt can be counted each time the system receives work.
+- A business outcome is counted only when a new transition actually occurs.
 
-Khi xử lý idempotency, chỉ phát OrderCreated nếu transaction thực sự tạo mới kết quả. Nếu request là replay của một kết quả đã commit, trả lại kết quả cũ mà không phát business event mới.
+When handling idempotency, emit OrderCreated only if the transaction genuinely created a new result. If the request is a replay of an already committed outcome, return the prior result without emitting a new business event.
 
-Nếu sự kiện được truyền qua message broker, consumer có thể nhận lại message. Khi đó cần deduplication bằng event ID hoặc cơ chế idempotent tương ứng trước khi tăng business counter. Không giả định delivery exactly-once chỉ vì producer gửi một lần.
+If events travel through a message broker, a consumer can receive the same message again. Deduplicate by event ID or an equivalent idempotent mechanism before incrementing the business counter. Do not assume exactly-once delivery simply because the producer sent once.
 
-## 8. Event sau commit và transactional outbox
+## 8. Post-commit events and transactional outbox
 
-@TransactionalEventListener chạy trong process của ứng dụng. Nó phù hợp cho công việc phụ trợ không cần độ bền độc lập, như cập nhật Counter cục bộ sau commit.
+@TransactionalEventListener runs inside the application's process. It suits ancillary work that does not require independent durability, such as updating a local Counter after commit.
 
-Tuy nhiên, có một khoảng thời gian nhỏ giữa database commit và lúc listener hoàn tất. Nếu process bị dừng đột ngột trong khoảng đó, callback có thể không chạy hoặc metrics chưa kịp được scrape. In-process event không phải một hàng đợi bền vững.
+However, there is a small window between database commit and listener completion. If the process crashes abruptly in that window, the callback may not run or metrics may not yet be scraped. In-process events are not a durable queue.
 
-Khi cần chuyển business event sang hệ thống khác với độ tin cậy cao, cân nhắc transactional outbox:
+When business events must be delivered to another system with high reliability, consider a transactional outbox:
 
 ~~~text
-Một database transaction
+Single database transaction
     |
     +--> INSERT Order
     |
@@ -316,42 +316,42 @@ Một database transaction
 COMMIT
     |
     v
-Outbox publisher đọc event chưa gửi
+Outbox publisher reads unsent events
     |
     v
 Message broker
     |
     v
-Consumer xử lý idempotent
+Idempotent consumer processing
     |
     v
 Business metrics / downstream workflow
 ~~~
 
-Order và OutboxEvent được ghi trong cùng transaction. Nếu rollback, cả hai đều không tồn tại. Nếu commit, publisher có thể gửi lại event cho đến khi được xác nhận theo chính sách của hệ thống.
+Order and OutboxEvent are written in the same transaction. On rollback, neither exists. On commit, the publisher can resend the event until acknowledged per system policy.
 
-Outbox thường cung cấp delivery at-least-once, nên consumer vẫn phải xử lý duplicate. Khi consumer đã xử lý event duy nhất theo event ID, nó mới cập nhật business metric hoặc trạng thái tổng hợp.
+An outbox typically provides at-least-once delivery, so the consumer must still handle duplicates. Once the consumer processes a unique event by event ID, it updates business metrics or aggregate state.
 
-Không cần dùng outbox chỉ để tăng một Counter trong cùng process nếu sai số nhỏ có thể chấp nhận. Hãy dùng outbox khi business event phải được truyền bền vững tới hệ thống khác hoặc khi workflow cần phục hồi sau crash.
+You do not need an outbox solely to increment a Counter in the same process if slight discrepancies are acceptable. Use an outbox when business events must be reliably propagated to other systems or when workflows must recover from crashes.
 
-## 9. Metrics không phải sổ cái nghiệp vụ
+## 9. Metrics are not a business ledger
 
-Micrometer Counter là số đếm trong vòng đời registry/process. Nó có thể reset khi ứng dụng restart, bị mất nếu process dừng trước lần scrape, hoặc không phản ánh đầy đủ event nếu export backend gặp sự cố.
+A Micrometer Counter is a count over the registry/process lifetime. It can reset on application restart, lose increments if the process stops before a scrape, or miss events if the export backend experiences issues.
 
-Vì vậy:
+Therefore:
 
-- Dùng Counter để quan sát xu hướng, throughput, tỷ lệ lỗi và cảnh báo vận hành.
-- Dùng database, ledger hoặc event store làm nguồn dữ liệu có thẩm quyền cho số lượng giao dịch và doanh thu.
-- Dùng truy vấn hoặc báo cáo đối soát để xác nhận số liệu tài chính.
-- Dùng outbox và consumer idempotent khi cần luồng event bền vững.
+- Use Counters to observe trends, throughput, error rates, and operational alerts.
+- Use the database, ledger, or event store as the authoritative data source for transaction counts and revenue.
+- Use reconciliation queries or reports to confirm financial figures.
+- Use an outbox and idempotent consumers when durable event streams are required.
 
-Ví dụ, orders.created_total của Prometheus có thể thấp hơn số đơn trong database do process restart hoặc scrape gián đoạn. Đây không nhất thiết là lỗi nghiệp vụ. Metric phục vụ quan sát, không thay thế báo cáo tài chính hoặc dữ liệu giao dịch chính thức.
+For example, Prometheus orders.created_total can be lower than the order count in the database due to process restarts or scrape gaps. This is not necessarily a business bug. Metrics serve observability, not official financial reporting or authoritative transaction records.
 
-Nếu cần so sánh, hãy xác định khoảng thời gian, phạm vi instance và semantics của từng nguồn. Không lấy giá trị Counter hiện tại làm tổng số đơn hàng từ trước đến nay.
+When comparing numbers, match the time range, instance scope, and semantics of each source. Do not treat a Counter's current value as the all-time total number of orders.
 
-## 10. Kiểm thử commit và rollback
+## 10. Test commit and rollback
 
-Kiểm thử quan trọng nhất là xác nhận Counter chỉ tăng khi transaction commit. Có thể dùng TransactionTemplate để điều khiển kết quả transaction:
+The most important test is verifying that the Counter increments only when the transaction commits. You can use TransactionTemplate to control transaction outcomes:
 
 ~~~java
 import io.micrometer.core.instrument.Counter;
@@ -418,58 +418,57 @@ class OrderBusinessMetricsTest {
 }
 ~~~
 
-Test này giả sử OrderBusinessMetrics và các Counter đã được tạo trong Spring context, TransactionManager hoạt động và event được publish bên trong transaction. Với test commit, listener AFTER_COMMIT được gọi. Với test rollback, listener không chạy và giá trị Counter giữ nguyên.
+This test assumes OrderBusinessMetrics and its Counters are created in the Spring context, TransactionManager is active, and events are published inside a transaction. In the commit test, the AFTER_COMMIT listener runs. In the rollback test, the listener does not run and the Counter stays unchanged.
 
-Nên bổ sung test cho các trường hợp:
+Add tests for these additional scenarios:
 
-- Event được phát khi transaction không tồn tại và fallbackExecution mặc định không bật.
-- Request retry cùng idempotency key không phát business event lần thứ hai.
-- Validation rejection tăng rejected nhưng không tăng created.
-- Lỗi trước commit không tăng created.
-- Nhiều transaction commit đồng thời không làm mất lần tăng.
-- Tag channel luôn thuộc tập giá trị cho phép.
+- Event published without an active transaction when default fallbackExecution is disabled.
+- Retried request with the same idempotency key does not emit a second business event.
+- Validation rejection increments rejected without incrementing created.
+- Error before commit does not increment created.
+- Concurrent committed transactions do not drop increments.
+- The channel tag always belongs to the allowed value set.
 
-## 11. Xử lý lỗi trong listener sau commit
+## 11. Handle errors in post-commit listeners
 
-Listener AFTER_COMMIT chạy sau khi dữ liệu đã commit. Nếu listener ném exception, transaction không thể rollback lại dữ liệu đã commit. Tùy cách exception lan truyền qua transaction synchronization và caller, request có thể nhận lỗi dù đơn hàng đã được lưu thành công.
+An AFTER_COMMIT listener runs after the data has already committed. If the listener throws an exception, the transaction cannot roll back the committed data. Depending on how the exception propagates through transaction synchronization and the caller, the request might receive an error even though the order was saved successfully.
 
-Điều này nguy hiểm nếu client hiểu response lỗi là giao dịch chưa thành công rồi retry. Vì vậy, listener đo metrics nên ngắn, ít phụ thuộc và không thực hiện nghiệp vụ có thể thất bại.
+This is dangerous if the client interprets the error response as a failed transaction and retries. Therefore, metric listeners should be short, have minimal dependencies, and avoid performing operations that can fail.
 
-Đối với thao tác tăng Counter trong registry cục bộ, giữ logic đơn giản và không gọi database hoặc network. Nếu listener cần gửi message, gọi dịch vụ bên ngoài hoặc thực hiện công việc có thể lỗi, hãy dùng outbox hoặc cơ chế retry bền vững thay vì đặt toàn bộ công việc trong callback AFTER_COMMIT.
+For incrementing a Counter in the local registry, keep logic simple and make no database or network calls. If a listener must send messages, call external services, or perform fallible work, use an outbox or durable retry mechanism rather than putting all that work inside an AFTER_COMMIT callback.
 
-Không bắt mọi exception rồi âm thầm bỏ qua nếu điều đó che giấu lỗi nghiêm trọng. Hãy định nghĩa cách ghi log, retry hoặc phát cảnh báo phù hợp, đồng thời bảo đảm lỗi phụ trợ không khiến caller hiểu sai trạng thái transaction đã commit.
+Do not catch and silently swallow every exception if that hides serious bugs. Define appropriate logging, retry, or alerting behavior while ensuring auxiliary errors do not mislead callers about committed transaction state.
 
-## 12. Các lỗi thường gặp
+## 12. Common mistakes
 
-- **Tăng Counter ngay sau repository.save():** save chưa đồng nghĩa transaction đã commit.
-- **Dùng một metric cho attempt và success:** số liệu thành công bị phóng đại.
-- **Tăng Counter trước validation:** request bị từ chối vẫn bị đếm là thành công.
-- **Đếm mỗi lần retry thành một business outcome:** một giao dịch có thể bị tính nhiều lần.
-- **Dùng HTTP 200 hoặc 202 làm bằng chứng hoàn tất:** response status không nhất thiết tương đương trạng thái nghiệp vụ cuối.
-- **Dùng AFTER_COMPLETION để đếm success:** pha này cũng chạy sau rollback.
-- **Bật fallbackExecution tùy tiện:** event ngoài transaction có thể được xử lý dù chưa có commit boundary.
-- **Cho rằng in-process event bền vững:** process crash có thể làm mất callback hoặc dữ liệu metrics chưa scrape.
-- **Dùng metrics làm sổ cái:** Counter có thể reset hoặc mất mẫu và không bảo đảm đối soát.
-- **Đưa ID hoặc exception message vào tag:** cardinality tăng và có thể lộ dữ liệu nhạy cảm.
-- **Đặt logic network trong AFTER_COMMIT listener:** lỗi phụ trợ có thể làm caller hiểu nhầm kết quả đã commit.
-- **Không kiểm thử rollback:** dễ bỏ sót Counter tăng sai khi transaction thất bại.
+- **Incrementing Counter right after repository.save():** save does not mean the transaction has committed.
+- **Using one metric for both attempts and successes:** inflates success figures.
+- **Incrementing Counter before validation:** rejected requests get counted as successes.
+- **Counting every retry as a business outcome:** one transaction can be counted multiple times.
+- **Using HTTP 200 or 202 as proof of completion:** response status does not necessarily match final business state.
+- **Using AFTER_COMPLETION to count successes:** this phase also runs after rollback.
+- **Enabling fallbackExecution carelessly:** events outside transactions can be processed without a commit boundary.
+- **Assuming in-process events are durable:** a process crash can lose callbacks or unscraped metrics.
+- **Using metrics as a ledger:** Counters can reset or drop samples and do not guarantee reconciliation.
+- **Putting IDs or exception messages into tags:** increases cardinality and may expose sensitive data.
+- **Putting network logic inside an AFTER_COMMIT listener:** auxiliary errors can mislead callers about committed outcomes.
+- **Not testing rollbacks:** easy to miss Counters incrementing erroneously when transactions fail.
 
-## 13. Checklist xác định business outcome
+## 13. Business outcome definition checklist
 
-- [ ] Định nghĩa chính xác sự kiện nghiệp vụ được tính là thành công.
-- [ ] Phân biệt attempt, accepted, completed, rejected và failure.
-- [ ] Chỉ tăng success Counter sau khi transaction commit.
-- [ ] Dùng AFTER_COMMIT cho event cần xác nhận commit.
-- [ ] Không dùng AFTER_COMPLETION thay cho AFTER_COMMIT.
-- [ ] Giữ fallbackExecution mặc định nếu event phải gắn với transaction.
-- [ ] Chỉ phát event khi có business state transition mới.
-- [ ] Xử lý retry bằng idempotency key hoặc event ID.
-- [ ] Dùng tag có tập giá trị hữu hạn và chuẩn hóa ở nguồn.
-- [ ] Giữ listener metrics ngắn và không phụ thuộc network.
-- [ ] Dùng transactional outbox khi cần event bền vững tới hệ thống khác.
-- [ ] Dùng database/ledger làm nguồn dữ liệu đối soát chính thức.
-- [ ] Kiểm thử cả commit, rollback, retry và rejection.
-- [ ] Theo dõi Counter như tín hiệu vận hành, không xem là sổ cái.
+- [ ] Define the exact business event counted as a success.
+- [ ] Separate attempt, accepted, completed, rejected, and failure.
+- [ ] Increment the success Counter only after transaction commit.
+- [ ] Use AFTER_COMMIT for events requiring commit confirmation.
+- [ ] Do not use AFTER_COMPLETION in place of AFTER_COMMIT.
+- [ ] Keep default fallbackExecution if events must be tied to transactions.
+- [ ] Emit events only when a new business state transition occurs.
+- [ ] Handle retries via idempotency keys or event IDs.
+- [ ] Use bounded-value tags normalized at the source.
+- [ ] Keep metric listeners short and free of network dependencies.
+- [ ] Use a transactional outbox when durable events to other systems are required.
+- [ ] Use the database/ledger as the official source of truth for reconciliation.
+- [ ] Test commit, rollback, retry, and rejection paths.
+- [ ] Treat Counters as operational signals, not a ledger.
 
-Một business metric chỉ có ý nghĩa khi nó được tăng tại đúng thời điểm kết quả nghiệp vụ được xác nhận. Với thao tác có transaction, phát domain event trong transaction và xử lý bằng AFTER_COMMIT giúp tránh ghi nhận thành công cho dữ liệu đã rollback. Tách riêng attempt, accepted, completed và failure; kết hợp idempotency, tag hữu hạn và nguồn dữ liệu có thẩm quyền để dashboard phản ánh đúng hoạt động mà không biến metrics thành sổ cái giao dịch.
-
+A business metric is meaningful only when incremented at the exact moment the business outcome is confirmed. For transactional operations, publishing a domain event inside the transaction and handling it with AFTER_COMMIT prevents recording success for rolled-back data. Separate attempts, accepted, completed, and failures; combine idempotency, bounded tags, and authoritative data sources so dashboards accurately reflect activity without turning metrics into a transaction ledger.

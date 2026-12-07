@@ -1,66 +1,66 @@
-# Phân biệt CPU time, wall-clock time và các kiểu profile
+# Distinguishing CPU Time, Wall-Clock Time, and Profile Types
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Một request mất 2 giây không có nghĩa nó dùng CPU trong 2 giây. Một profile có tổng 30 giây CPU không nhất thiết đến từ một khoảng quan sát dài 30 giây. Một nhánh chiếm 60% flame graph cũng chưa cho biết nó chiếm 60% latency của người dùng.
+A request taking 2 seconds does not mean it used the CPU for 2 seconds. A profile totaling 30 seconds of CPU does not necessarily come from a 30-second observation window. A branch occupying 60% of a flame graph also does not tell you it accounts for 60% of user latency.
 
-Để dùng Continuous Profiler trong Datadog, bạn cần xác định ba điều trước khi nhìn hotspot: **đang đo tài nguyên gì, trong phạm vi nào và bằng đơn vị nào**. Nếu ba điều này không rõ, một biểu đồ chính xác vẫn có thể dẫn tới cách tối ưu sai.
+To use Continuous Profiler in Datadog effectively, you need to determine three things before looking at hotspots: **what resource is being measured, within what scope, and in what unit**. If these three are unclear, an accurate chart can still lead to the wrong optimization.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt elapsed time, CPU time và thời gian chờ trong một luồng xử lý.
-- Đọc thời gian ở cấp request, thread, process và nhiều instance mà không cộng sai các khoảng chồng lấn.
-- Giải thích khác biệt giữa CPU profile, wall-time profile, allocation profile và dữ liệu về locks hoặc bộ nhớ.
-- Đọc đúng trọng số, mẫu số và phạm vi của flame graph.
-- Chọn tín hiệu bổ sung khi profile không đủ để giải thích latency.
-- Thiết kế bài kiểm chứng nhỏ để xác nhận loại profile đang dùng thực sự phản ánh điều gì.
+- Distinguish elapsed time, CPU time, and wait time in a processing flow.
+- Interpret time at request, thread, process, and multi-instance levels without mis-summing overlapping intervals.
+- Explain the differences among CPU profiles, wall-time profiles, allocation profiles, and lock or memory data.
+- Read flame graph weights, denominators, and scopes accurately.
+- Choose complementary signals when profiles alone cannot explain latency.
+- Design small verification experiments to confirm what a profile type actually reflects.
 
-Các tên kiểu profile trong bài mô tả nhóm ngữ nghĩa. Khả năng có sẵn, cơ chế thu thập và đơn vị cụ thể phụ thuộc runtime, phiên bản profiler/tracer và cấu hình Datadog đang sử dụng. Không mặc định mọi ứng dụng đều có đủ mọi loại profile.
+The profile type names in this lesson describe semantic categories. Availability, collection mechanisms, and exact units depend on the runtime, profiler/tracer version, and Datadog configuration in use. Do not assume every application provides every profile type.
 
-## 2. Ba câu hỏi về thời gian
+## 2. Three Questions About Time
 
-Hãy bắt đầu từ một thao tác đọc dữ liệu rồi tạo phản hồi:
-
-```text
-0 ms       request đến, task được gửi vào pool
-0–100 ms   task chờ được chạy
-100–140 ms task xử lý trên CPU
-140–340 ms task chờ I/O
-340–350 ms task xử lý kết quả và hoàn tất
-```
-
-Trong mô hình đơn giản này:
+Start with an operation that reads data and builds a response:
 
 ```text
-Thời gian từ request đến hoàn tất: 350 ms
-Thời gian từ task bắt đầu đến hoàn tất: 250 ms
-CPU time của phần task minh họa: 50 ms
-Thời gian trước khi task bắt đầu: 100 ms
-Thời gian chờ I/O trong task: 200 ms
+0 ms       request arrives, task submitted to pool
+0–100 ms   task waits to be scheduled/run
+100–140 ms task executes on CPU
+140–340 ms task waits for I/O
+340–350 ms task processes result and finishes
 ```
 
-Đây là mô hình minh họa với các đoạn không chồng lấn. Trong chương trình thật có thể có nhiều thread, các nhánh song song, xử lý runtime hoặc công việc ngoài phạm vi được đo.
+In this simplified model:
 
-Ba câu hỏi tương ứng là:
+```text
+Time from request arrival to completion: 350 ms
+Time from task start to completion: 250 ms
+CPU time of the illustrated task work: 50 ms
+Time before task started: 100 ms
+I/O wait time inside the task: 200 ms
+```
 
-1. Người gọi phải chờ bao lâu để nhận kết quả?
-2. Công việc thực sự tiêu thụ bao nhiêu thời gian xử lý trên CPU?
-3. Phần thời gian còn lại đang chờ ở đâu và do điều kiện gì?
+This is an illustrative model with non-overlapping segments. In real programs there can be multiple threads, parallel branches, runtime work, or work outside the measured scope.
 
-Không một loại profile đơn lẻ tự trả lời đầy đủ cả ba câu hỏi.
+The three corresponding questions are:
 
-## 3. Wall-clock time trong profiling là elapsed time
+1. How long did the caller have to wait for the result?
+2. How much CPU processing time did the work actually consume?
+3. Where was the remaining time spent waiting, and due to what condition?
 
-Trong ngữ cảnh phân tích hiệu năng, wall-clock time thường chỉ thời gian trôi qua giữa hai mốc. Nó bao gồm cả lúc hoạt động đang chạy, bị tạm dừng, chờ I/O, chờ khóa, chờ được lập lịch hoặc chờ một hoạt động khác, tùy ranh giới bạn đặt.
+No single profile type answers all three questions completely on its own.
 
-Cần phân biệt hai cách dùng từ “đồng hồ”:
+## 3. Wall-Clock Time in Profiling Is Elapsed Time
 
-| Cách dùng | Mục đích |
+In performance analysis, wall-clock time usually refers to elapsed time between two points. It includes time when the operation is running, paused, waiting on I/O, waiting for a lock, waiting to be scheduled, or waiting on another operation, depending on where you place the boundaries.
+
+Distinguish two uses of the word “clock”:
+
+| Usage | Purpose |
 |---|---|
-| Timestamp theo lịch | Định vị sự kiện trong ngày, đối chiếu giữa hệ thống |
-| Đồng hồ đơn điệu đo khoảng | Tính duration của một hoạt động trong cùng môi trường đo |
+| Wall/calendar timestamp | Locating events in time of day, correlating across systems |
+| Monotonic interval clock | Computing an operation's duration within the same measurement environment |
 
-Trong Java, ví dụ sau đo elapsed time của khối code; nó không đo CPU time:
+In Java, the following measures elapsed time of a code block; it does not measure CPU time:
 
 ```java
 long started = System.nanoTime();
@@ -68,363 +68,363 @@ doWork();
 long elapsedNanos = System.nanoTime() - started;
 ```
 
-`doWork()` có thể chờ network, ngủ, chờ khóa hoặc chạy tính toán. Tất cả đều làm thời gian trôi qua tăng. Giá trị từ đồng hồ đơn điệu này phục vụ tính khoảng trong JVM; không dùng giá trị thô của nó làm timestamp chung để ghép với một máy khác.
+`doWork()` may wait on the network, sleep, wait on a lock, or run computation. All of these increase elapsed time. Values from this monotonic clock serve interval measurement inside the JVM; do not use its raw value as a shared timestamp to join with another machine.
 
-Khi đối chiếu traces, metrics và profiles giữa nhiều máy, cần hiểu timestamp, múi giờ hiển thị và cửa sổ thu thập. Một khoảng bị lệch hoặc một cửa sổ rộng hơn có thể khiến bạn gán công việc ngoài sự cố vào phần đang phân tích.
+When correlating traces, metrics, and profiles across multiple hosts, understand timestamps, display time zones, and collection windows. A misaligned range or a wider window can pull unrelated work into the incident you are analyzing.
 
-## 4. CPU time là thời gian được thực thi trên CPU
+## 4. CPU Time Is Time Executed on the CPU
 
-CPU time phản ánh thời gian thực thi trên CPU của phạm vi được đo, chẳng hạn một thread hoặc một process. Tùy nguồn số đo và cơ chế profiler, việc phân loại user time, system time hoặc native work có thể khác nhau.
+CPU time reflects execution time on the CPU for the measured scope, such as a thread or process. Depending on the metric source and profiler mechanism, classification of user time, system time, or native work may vary.
 
-Về khái niệm:
-
-```text
-elapsed time của một thread
-    gồm thời gian chạy trên CPU
-    và thời gian không chạy trong khoảng quan sát
-```
-
-Phần “không chạy” có nhiều nguyên nhân. Thread có thể đang ngủ, chờ khóa, chờ I/O, chờ kết quả khác, hoặc có thể sẵn sàng chạy nhưng chưa được scheduler cấp CPU. Vì vậy, CPU thấp không tự chứng minh rằng ứng dụng không thiếu tài nguyên.
-
-Nếu container bị giới hạn hoặc throttling CPU, tác vụ có thể chậm dù mức CPU nhìn ở host không cao. Cần đọc số đo theo đúng quota, process và host. Một phần trăm CPU chỉ có ý nghĩa khi biết mẫu số của nó.
-
-CPU profile giúp điều tra đường gọi tiêu thụ CPU. Nó không tự mô tả đầy đủ mọi khoảng không chạy trên CPU, và cũng không tự quy CPU của một process cho từng request nếu thiếu cơ chế liên kết phù hợp.
-
-## 5. Đơn vị tổng hợp thay đổi cách đọc con số
-
-Giả sử một process dùng tổng cộng 180 CPU-seconds trong cửa sổ 60 giây:
+Conceptually:
 
 ```text
-180 CPU-seconds / 60 elapsed-seconds = trung bình 3 core đang bận
+a thread's elapsed time
+    consists of time running on CPU
+    and time not running during the observation window
 ```
 
-Nếu công cụ lấy một core làm 100%, giá trị tương ứng có thể là 300%. Nếu chuẩn hóa theo bốn core khả dụng thì cùng lượng xử lý tương ứng 75%. Hai biểu đồ có thể mô tả cùng hiện tượng bằng mẫu số khác nhau.
+The “not running” portion has many causes. A thread may be sleeping, waiting on a lock, waiting for I/O, waiting on another result, or runnable yet waiting for the scheduler to allocate CPU. Therefore, low CPU does not prove an application is not resource-constrained.
 
-Điều này không có nghĩa mỗi request mất 3 giây hoặc process chạy nhanh gấp ba lần. Nó chỉ mô tả mức sử dụng CPU tổng hợp trong khoảng quan sát.
+If a container is CPU-limited or throttled, tasks can slow down even if host-level CPU looks modest. Read measurements according to the right quota, process, and host. A CPU percentage is meaningful only when you know its denominator.
 
-| Phạm vi | Điều cần xác định |
+A CPU profile helps investigate call paths consuming CPU. It does not completely describe all off-CPU intervals, nor does it automatically attribute a process's CPU to individual requests without an appropriate correlation mechanism.
+
+## 5. Aggregate Units Change How Numbers Are Read
+
+Suppose a process uses 180 CPU-seconds total in a 60-second window:
+
+```text
+180 CPU-seconds / 60 elapsed-seconds = average of 3 busy cores
+```
+
+If a tool treats one core as 100%, the corresponding value may be 300%. If normalized by four available cores, the same processing corresponds to 75%. Two charts can describe the same phenomenon using different denominators.
+
+This does not mean each request took 3 seconds or that the process ran three times faster. It simply describes aggregate CPU utilization over the observation window.
+
+| Scope | What to determine |
 |---|---|
-| Thread | CPU của đúng thread nào, có công việc khác xen vào không |
-| Process | Có gồm GC, scheduler và tác vụ nền không |
-| Container | Quota và cách chuẩn hóa tài nguyên là gì |
-| Host | Số core và workload khác đang chạy |
-| Service | Có cộng nhiều process hoặc instance không |
-| Request | Cách quy thuộc CPU cho request được thực hiện ra sao |
+| Thread | Which exact thread's CPU, and whether other work shares it |
+| Process | Whether GC, schedulers, and background tasks are included |
+| Container | What the quota and resource normalization method are |
+| Host | Core count and other workloads running |
+| Service | Whether multiple processes or instances are summed |
+| Request | How CPU attribution per request is performed |
 
-Nếu một dashboard cộng CPU của mười instance còn profile chỉ lấy một process, hai tổng số không nên được so sánh trực tiếp. Chọn cùng phạm vi trước khi tìm lý do chúng khác nhau.
+If a dashboard sums CPU across ten instances while a profile covers only one process, the two totals should not be compared directly. Match scopes before looking for reasons they differ.
 
-## 6. Concurrency làm tổng thời gian lớn hơn thời gian người dùng chờ
+## 6. Concurrency Makes Total Time Larger Than User Wait Time
 
-Một request tạo hai tác vụ chạy song song:
+One request spawns two tasks running in parallel:
 
 ```text
-Thời gian trôi qua: 0--------------------------------500 ms
-Nhánh A:           [-----------400 ms CPU-----------]
-Nhánh B:           [-----------400 ms CPU-----------]
-Tổng hợp:                                          [50 ms]
+Elapsed time: 0--------------------------------500 ms
+Branch A:     [-----------400 ms CPU-----------]
+Branch B:     [-----------400 ms CPU-----------]
+Merge/final:                                    [50 ms]
 ```
 
-Hai nhánh có thể tiêu thụ tổng khoảng 800 ms CPU, trong khi request chỉ chờ khoảng 450–500 ms trong ví dụ. Phải có đủ khả năng thực thi song song và các giả định khác phù hợp; con số minh họa không bảo đảm cho mọi máy hoặc mọi tải.
+Both branches can consume roughly 800 ms of CPU combined while the request only waits around 450–500 ms in this example. Sufficient parallel execution capacity and matching assumptions must hold; illustrative numbers are not guaranteed across every machine or load.
 
-Chiều ngược lại cũng xảy ra: một request chờ 2 giây nhưng chỉ tiêu thụ 20 ms CPU nếu phần lớn thời gian là I/O hoặc chờ tài nguyên.
+The opposite also happens: a request waits 2 seconds while consuming only 20 ms of CPU if most of the time is I/O or resource waiting.
 
-Với wall-time profile tổng hợp theo thread, tổng trọng số thời gian cũng có thể vượt chiều dài cửa sổ. Nếu tám thread đều thuộc phạm vi quan sát trong 60 giây và cơ chế đo tính đủ thời gian của chúng, tổng khái niệm có thể là 480 thread-seconds. Đó không phải 480 giây latency của một request.
+With a wall-time profile aggregated by thread, total time weight can also exceed the window length. If eight threads are within the observation scope for 60 seconds and the measurement sums all of their time, the conceptual total can be 480 thread-seconds. That is not 480 seconds of latency for one request.
 
-Khi đọc dữ liệu cụ thể, cần kiểm tra profiler tính trọng số thế nào và có bao gồm mọi trạng thái thread hay không. Không tự giả định mọi wall-time profile đều cộng thời gian của mọi thread theo cùng một quy tắc.
+When reading actual data, check how the profiler computes weights and whether all thread states are included. Do not assume every wall-time profile sums every thread's time under the exact same rule.
 
-## 7. CPU profile thực sự cho biết gì?
+## 7. What Does a CPU Profile Actually Tell You?
 
-CPU profile thường quy hoạt động CPU hoặc trọng số lấy mẫu tương ứng về stack. Nó giúp trả lời:
+A CPU profile typically attributes CPU activity or corresponding sampling weights to stacks. It helps answer:
 
-- Code path nào đóng góp nhiều vào CPU trong phạm vi được chọn?
-- Một thay đổi đã làm công việc CPU chuyển từ nhánh nào sang nhánh nào?
-- CPU nằm trong code ứng dụng, thư viện, runtime hay native work có thể quan sát được?
+- Which code paths contribute most to CPU in the selected scope?
+- From which branch to which branch did a change shift CPU work?
+- Does CPU sit in application code, libraries, the runtime, or observable native work?
 
-Những công việc thường đáng điều tra gồm serialize/deserialize, parse, mã hóa, nén, tính toán, copy dữ liệu và GC. Một tên phương thức xuất hiện lớn chưa đủ để kết luận nó được triển khai kém; có thể nó đang xử lý nhiều công việc hợp lệ.
+Work frequently worth investigating includes serialization/deserialization, parsing, encryption, compression, computation, data copying, and GC. A method appearing large is not enough to conclude it is poorly implemented; it may simply be handling a large amount of legitimate work.
 
-Đơn vị hiển thị có thể là thời gian ước tính, số mẫu hoặc trọng số khác. Chỉ quy đổi từ số mẫu sang thời gian khi cơ chế thu thập và công cụ định nghĩa phép quy đổi đó. Không mặc định một mẫu luôn tương ứng một khoảng cố định trong mọi profile.
+Displayed units may be estimated time, sample count, or another weight. Only convert sample counts to time when the collection mechanism and tool define that conversion. Do not assume one sample always equals a fixed duration in every profile.
 
-Nếu một hàm không xuất hiện, có thể nó chưa được lấy mẫu, nằm ngoài bộ lọc, quá ngắn trong cửa sổ, không có symbol rõ hoặc thuộc phần không được thu thập. “Không có mẫu” yếu hơn nhiều so với “không chạy”.
+If a function does not appear, it may not have been sampled, may sit outside filters, may be too brief in the window, may lack clear symbols, or may reside in an uncollected area. “No samples” is a much weaker statement than “did not execute.”
 
-## 8. Wall-time profile có ích ở đâu?
+## 8. Where Is a Wall-Time Profile Useful?
 
-Một wall-time hoặc elapsed-time profile, nếu được hỗ trợ, có thể cung cấp góc nhìn về stack gắn với thời gian trôi qua, bao gồm một số trạng thái không chạy trên CPU theo thiết kế của profiler. Nó thường có ích khi latency cao nhưng CPU profile chưa giải thích được.
+A wall-time or elapsed-time profile, if supported, can provide visibility into stacks associated with elapsed time, including certain off-CPU states depending on profiler design. It is often helpful when latency is high yet a CPU profile does not explain it.
 
-Ví dụ các stack có thể liên quan đến:
+Examples of stacks it may surface:
 
-- Chờ I/O hoặc kết quả của client.
-- Chờ khóa hoặc điều kiện đồng bộ.
-- Chờ future, worker hoặc một giai đoạn điều phối.
-- Công việc dài nhưng chỉ chạy CPU một phần nhỏ thời gian.
+- Waiting on I/O or client responses.
+- Waiting on locks or synchronization conditions.
+- Waiting on futures, workers, or a coordination stage.
+- Long-running work that spends only a small fraction on CPU.
 
-Tuy nhiên, kiểu profile này không tự xác định nguyên nhân cuối cùng của việc chờ. Một stack đang đợi connection cho biết điểm chờ trong ứng dụng; để hiểu vì sao pool hết connection, cần thêm metrics pool, transaction hoặc dependency.
+However, this profile type does not automatically pinpoint the root cause of the waiting. A stack waiting for a connection shows where the application waits; to understand why the pool ran out of connections, you also need pool, transaction, or dependency metrics.
 
-Cũng không nên hiểu frame chờ rộng là frame đó “lãng phí CPU”. Nó có thể đang tiêu thụ rất ít CPU nhưng giữ một thread hoặc tài nguyên trong thời gian dài. Tối ưu cần nhắm đúng tài nguyên và mục tiêu.
+Nor should a wide waiting frame be interpreted as “wasting CPU.” It may consume very little CPU while holding a thread or resource for a long time. Optimization must target the right resource and goal.
 
-Hãy đọc định nghĩa của loại profile đang có: tập thread nào được tính, các trạng thái được phân loại ra sao, stack được lấy tại mốc nào và trọng số có ý nghĩa gì. Cùng từ “wall” không bảo đảm hai công cụ khác nhau có hoàn toàn cùng ngữ nghĩa.
+Read the definition of the profile type you have: which threads are counted, how states are classified, when stacks are captured, and what the weight means. Sharing the word “wall” does not guarantee two tools have identical semantics.
 
-## 9. Queue wait không tự xuất hiện như stack của task
+## 9. Queue Wait Does Not Automatically Appear as the Task's Stack
 
-Một task nằm trong hàng đợi chưa được worker thực thi thì chưa có call stack thực thi của chính phần thân task trên worker đó. Vì vậy, có wall-time profile không đồng nghĩa bạn tự nhìn thấy đầy đủ thời gian từ enqueue đến start của từng task.
+A task sitting in a queue before a worker picks it up does not yet have an execution call stack for the task body on that worker. Therefore, having a wall-time profile does not mean you automatically see full enqueue-to-start wait time for every task.
 
 ```mermaid
 flowchart LR
-    A[Submit task] --> B[Chờ trong queue]
-    B --> C[Worker bắt đầu]
-    C --> D[Code và dependency]
-    D --> E[Task hoàn tất]
+    A[Submit task] --> B[Wait in queue]
+    B --> C[Worker starts]
+    C --> D[Code and dependencies]
+    D --> E[Task completes]
 ```
 
-Để điều tra queue wait, có thể cần:
+To investigate queue wait, you may need:
 
-- Timestamp hoặc duration từ lúc submit đến lúc bắt đầu.
-- Kích thước queue, số worker active và task bị từ chối.
-- Traces hoặc instrumentation có ranh giới lập lịch phù hợp.
-- Logs trạng thái tác vụ khi cần điều tra một trường hợp cụ thể.
+- Timestamps or durations from submit time to start time.
+- Queue size, active worker count, and rejected task count.
+- Traces or instrumentation with appropriate scheduling boundaries.
+- Task status logs when investigating a specific case.
 
-Profile có thể cho thấy worker đang bận ở đâu hoặc thread gọi đang chờ kết quả gì. Những dữ liệu đó giúp hiểu áp lực, nhưng chưa thay thế phép đo thời gian task bị giữ trong queue.
+A profile can show where workers are busy or what a calling thread is waiting on. That data helps explain pressure, but it does not replace measuring how long tasks sit in a queue.
 
-Đây là ví dụ về việc chọn đúng ranh giới đo. Thời gian phần thân task là 100 ms không mâu thuẫn với việc người dùng chờ 1 giây nếu task đã chờ worker 900 ms.
+This is an example of choosing the right measurement boundary. A task-body duration of 100 ms does not contradict a user waiting 1 second if the task waited 900 ms for a worker.
 
-## 10. Các kiểu profile là các phép đo khác nhau
+## 10. Profile Types Are Different Measurements
 
-| Kiểu dữ liệu | Trọng số có thể gặp | Câu hỏi phù hợp | Cần tránh nhầm |
+| Data type | Weights you may see | Appropriate question | Confusion to avoid |
 |---|---|---|---|
-| CPU | Thời gian CPU, mẫu hoặc trọng số CPU | Code nào tiêu thụ xử lý? | CPU time với request duration |
-| Wall/elapsed | Thời gian hoặc trọng số theo stack/thực thi được quan sát | Thời gian trôi qua gắn với đâu? | Tổng thời gian thread với thời gian một request |
-| Allocation size | Bytes cấp phát theo dữ liệu lấy mẫu/ước lượng | Code nào tạo nhiều dữ liệu trên heap? | Bytes cấp phát với bytes còn sống |
-| Allocation count | Số lượng đối tượng theo cơ chế đo | Code nào tạo nhiều đối tượng? | Nhiều đối tượng với nhiều bytes |
-| Live/in-use memory, nếu có | Bytes hoặc đối tượng còn tồn tại trong phạm vi đo | Bộ nhớ đang được giữ ở đâu? | Một ảnh quan sát với bằng chứng leak dài hạn |
-| Lock/contention, nếu có | Thời gian chờ, số lần hoặc trọng số sự kiện | Đồng bộ hóa có gây trì hoãn không? | Chờ khóa với CPU hoặc thời gian giữ khóa |
+| CPU | CPU time, samples, or CPU weight | Which code consumes processing? | CPU time vs. request duration |
+| Wall/elapsed | Time or weight by observed stack/execution | Where is elapsed time associated? | Total thread time vs. single request duration |
+| Allocation size | Bytes allocated per sampled/estimated data | Which code creates lots of heap data? | Bytes allocated vs. live bytes |
+| Allocation count | Object count per measurement mechanism | Which code creates many objects? | Many objects vs. many bytes |
+| Live/in-use memory, if available | Bytes or objects still alive within measured scope | Where is memory being retained? | Single snapshot vs. long-term leak proof |
+| Lock/contention, if available | Wait duration, count, or event weight | Does synchronization cause delays? | Lock wait vs. CPU or lock hold duration |
 
-Danh sách này không phải ma trận tính năng Datadog cho mọi runtime. Xác nhận loại profile thực sự nhận được, cơ chế sampling và đơn vị trên giao diện đang dùng.
+This list is not a Datadog feature matrix for every runtime. Verify the profile types actually received, the sampling mechanism, and the units shown in your UI.
 
-Không đặt phần trăm CPU cạnh phần trăm allocation rồi cộng chúng thành một “tỷ lệ tổng”. Chúng có tài nguyên, mẫu số và thường cả tập sự kiện khác nhau.
+Do not place CPU percentages beside allocation percentages and sum them into a “total percentage.” They have different resources, denominators, and usually different event sets.
 
-## 11. Allocation size khác allocation count
+## 11. Allocation Size Differs from Allocation Count
 
-Hai đoạn code có thể tạo:
+Two pieces of code can produce:
 
 ```text
-A: 1.000.000 đối tượng nhỏ
-B: 100 đối tượng rất lớn
+A: 1,000,000 small objects
+B: 100 very large objects
 ```
 
-Nếu đang xem số đối tượng, A có thể nổi bật. Nếu đang xem tổng bytes, B có thể quan trọng hơn, tùy kích thước thực tế. Mỗi góc nhìn giúp trả lời một câu hỏi khác nhau về chi phí cấp phát, quản lý đối tượng và áp lực GC.
+If you inspect object count, A may stand out. If you inspect total bytes, B may matter more depending on actual sizes. Each view answers a different question about allocation cost, object management, and GC pressure.
 
-Allocation profile có thể dùng sự kiện lấy mẫu và trọng số ước lượng. Không mặc định số hiển thị là phép đếm đầy đủ từng đối tượng. Cần giữ cùng cách thu thập và cùng đơn vị khi so sánh.
+Allocation profiles may use sampled events and estimated weights. Do not assume displayed numbers are an exact count of every individual object. Keep the same collection method and unit when comparing.
 
-Quan trọng hơn, một đối tượng được cấp phát rồi thu gom nhanh không còn góp vào bộ nhớ sống sau đó. Tổng bytes cấp phát trong một phút có thể lớn hơn rất nhiều kích thước heap tại một thời điểm mà vẫn không có rò rỉ bộ nhớ.
+More importantly, an object allocated and collected shortly afterward no longer contributes to live memory later. Total bytes allocated in one minute can be many times larger than the heap size at any instant without any memory leak.
 
-Muốn điều tra memory leak, cần bằng chứng về retention bất thường qua thời gian, workload và vòng đời dữ liệu. Allocation profile giúp tìm nơi tạo đối tượng; nó không tự chứng minh ai đang giữ chúng và trong bao lâu.
+To investigate a memory leak, you need evidence of abnormal retention over time, workload, and data lifecycle. Allocation profiles help locate where objects are created; by themselves they do not prove who is holding them and for how long.
 
-## 12. Lock wait, lock hold và số lần tranh chấp
+## 12. Lock Wait, Lock Hold, and Contention Count
 
-Ba đại lượng sau dễ bị gộp nhầm:
+Three quantities are often conflated:
 
-- **Wait duration:** một bên phải chờ để có quyền đi tiếp bao lâu.
-- **Hold duration:** bên đang nắm giữ tài nguyên giữ nó bao lâu.
-- **Contention count:** bao nhiêu lần xảy ra tranh chấp theo cơ chế ghi nhận.
+- **Wait duration:** how long a party has to wait to acquire permission to proceed.
+- **Hold duration:** how long the party holding the resource retains it.
+- **Contention count:** how many times contention occurred according to the recording mechanism.
 
-Một khóa có thể ít lần tranh chấp nhưng mỗi lần chờ rất dài. Khóa khác có nhiều lần chờ rất ngắn. Tùy mục tiêu latency hoặc throughput, ưu tiên xử lý có thể khác nhau.
+One lock may have few contentions yet very long waits per contention. Another may have many very short waits. Depending on latency or throughput goals, remediation priorities may differ.
 
-Dữ liệu contention có thể quy về stack của waiter, owner hoặc loại sự kiện khác theo công cụ. Đừng đọc stack của thread đang chờ như chắc chắn đó là code giữ khóa gây chậm. Cần biết dữ liệu đang quy thuộc cho bên nào.
+Contention data may be attributed to the waiter's stack, the owner's stack, or another event type depending on the tool. Do not read a waiting thread's stack as certainly being the lock-holding code causing the slowdown. Know which side the data is attributed to.
 
-Không phải mọi loại đồng bộ hoặc chờ đều được ghi trong một lock profile. I/O, queue, connection pool, coordination native hoặc thư viện khác có thể cần dữ liệu riêng. Vắng sự kiện contention không loại trừ toàn bộ thời gian chờ.
+Not every form of synchronization or waiting is captured in a lock profile. I/O, queues, connection pools, native coordination, or other libraries may need separate telemetry. Absence of contention events does not rule out all waiting time.
 
-Trước khi thay đổi cơ chế đồng bộ, xác nhận tài nguyên được bảo vệ, tính đúng đắn và tác động dưới concurrency. Giảm thời gian khóa bằng cách bỏ điều kiện bảo vệ bắt buộc có thể làm dữ liệu sai dù biểu đồ nhìn đẹp hơn.
+Before changing synchronization mechanisms, verify the protected resource, correctness, and behavior under concurrency. Reducing lock time by removing mandatory protection can corrupt data even if charts look better.
 
-## 13. Đọc flame graph theo tài nguyên đang chọn
+## 13. Read Flame Graphs According to the Selected Resource
 
-Một flame graph tổng hợp thường thể hiện chiều rộng theo phần trọng số của stack trong tập dữ liệu được chọn. Các tầng thể hiện quan hệ trong call stack, không phải mức độ nghiêm trọng. Vị trí ngang thường không phải thứ tự thời gian của request.
+An aggregated flame graph typically displays width proportional to a stack's share of weight in the selected dataset. Vertical layers show call-stack relationships, not severity. Horizontal position usually does not represent request chronological order.
 
-Cùng một frame có thể rộng trong allocation profile nhưng nhỏ trong CPU profile. Điều đó phù hợp nếu nó tạo nhiều bytes mà bản thân không chiếm nhiều CPU so với các công việc khác. Ngược lại, thuật toán tính toán có thể tốn CPU nhưng cấp phát rất ít.
+The same frame can be wide in an allocation profile yet narrow in a CPU profile. That makes sense if it allocates many bytes without taking much CPU relative to other work. Conversely, a compute algorithm can be CPU-intensive while allocating very little.
 
-| Điều cần đọc | Câu hỏi kiểm tra |
+| What to read | Verification question |
 |---|---|
-| Loại profile | CPU, wall, bytes, đối tượng hay contention? |
-| Đơn vị | Thời gian, mẫu hoặc trọng số nào? |
-| Phạm vi | Process, thread, service, version và thời gian nào? |
-| Frame cha/con | Inclusive hay self weight? |
-| Bộ lọc | Mẫu số đã thay đổi như thế nào sau khi lọc? |
-| Call path | Cùng method được gọi từ đường nào? |
+| Profile type | CPU, wall, bytes, objects, or contention? |
+| Unit | Time, samples, or which weight? |
+| Scope | Which process, thread, service, version, and time range? |
+| Parent/child frames | Inclusive or self weight? |
+| Filters | How did the denominator change after filtering? |
+| Call path | From which paths was the same method called? |
 
-Inclusive weight của frame cha thường bao gồm phần con theo cách tổng hợp của công cụ. Đừng cộng lại cha và con như hai khoản độc lập. Frame framework rộng có thể chỉ vì nó là tổ tiên của phần lớn xử lý.
+A parent frame's inclusive weight normally includes its children according to the tool's aggregation. Do not sum parent and child as two independent costs. A wide framework frame may simply be the ancestor of most processing.
 
-Một phương thức xuất hiện trên nhiều call path cần được đọc cả theo tổng hợp và theo từng caller. Tên method giống nhau chưa đủ để hiểu loại công việc và dữ liệu đầu vào.
+A method appearing across multiple call paths should be read both aggregated and per caller. A matching method name alone is not enough to understand the type of work and input data.
 
-## 14. Phần trăm luôn có mẫu số
+## 14. Percentages Always Have a Denominator
 
-Giả sử một nhánh có trọng số CPU như sau, trong hai cửa sổ đã được chọn:
+Suppose a branch has the following CPU weights across two selected windows:
 
-| Cửa sổ | Tổng trọng số CPU | Trọng số nhánh X | Tỷ lệ X |
+| Window | Total CPU weight | Branch X weight | Share of X |
 |---|---:|---:|---:|
-| A | 100 đơn vị | 40 đơn vị | 40% |
-| B | 200 đơn vị | 50 đơn vị | 25% |
+| A | 100 units | 40 units | 40% |
+| B | 200 units | 50 units | 25% |
 
-Phần trăm X giảm nhưng trọng số tuyệt đối X tăng. Không thể nói X đã dùng ít tài nguyên hơn chỉ từ chiều rộng tương đối.
+X's percentage dropped while X's absolute weight increased. You cannot say X used fewer resources based only on relative width.
 
-Chiều ngược lại cũng có thể xảy ra: sau tối ưu một nhánh khác, X giữ nguyên chi phí nhưng chiếm tỷ lệ lớn hơn trong tổng. Đây là thay đổi mẫu số, không tự chứng minh X bị hồi quy.
+The reverse can also happen: after optimizing another branch, X keeps the same cost yet occupies a larger share of the total. That is a denominator change, not proof that X regressed.
 
-Ngoài mẫu số của tài nguyên, còn có mẫu số của workload. Nếu số request tăng gấp đôi, CPU tổng tăng không nhất thiết là hiệu quả kém đi. Nên xem tài nguyên trên một đơn vị công việc tương đương, cùng latency, lỗi và throughput.
+Beyond the resource denominator, there is also the workload denominator. If requests double, higher total CPU does not necessarily mean worse efficiency. Look at resources per equivalent unit of work alongside latency, errors, and throughput.
 
-Khi lọc một endpoint hoặc thread, mẫu số có thể đổi từ toàn process sang tập con. Ghi lại bộ lọc trước khi chia sẻ nhận xét “nhánh này chiếm 70%”. Thiếu phạm vi, câu nói đó không đủ để người khác đánh giá.
+When filtering to one endpoint or thread, the denominator can switch from the whole process to a subset. Record filters before sharing a claim like “this branch takes 70%.” Without scope, others cannot evaluate that statement.
 
-## 15. Vì sao CPU metric và CPU profile có thể không khớp trực tiếp?
+## 15. Why CPU Metrics and CPU Profiles May Not Match Directly
 
-Metrics và profiles có thể dùng cơ chế thu thập, thời điểm, phạm vi và đơn vị khác nhau. Trước khi kết luận dữ liệu sai, kiểm tra:
+Metrics and profiles can use different collection mechanisms, timing, scopes, and units. Before concluding the data is broken, check:
 
-1. Metric của host, container, process hay toàn service?
-2. Profile có bao gồm cùng process và cùng cửa sổ không?
-3. Metric là tỷ lệ đã chuẩn hóa theo quota/core hay thời gian CPU tích lũy?
-4. Profile đang hiển thị mẫu, thời gian ước tính hay phần trăm sau lọc?
-5. Có thread, native frame, runtime work hoặc symbol chưa được biểu diễn đầy đủ không?
-6. Có warm-up, restart, dữ liệu đến trễ hoặc khoảng thiếu thu thập không?
+1. Is the metric for the host, container, process, or whole service?
+2. Does the profile cover the same processes and time window?
+3. Is the metric normalized by quota/cores or cumulative CPU time?
+4. Is the profile showing samples, estimated time, or filtered percentages?
+5. Are there threads, native frames, runtime work, or symbols not fully represented?
+6. Were there warm-ups, restarts, delayed ingestion, or collection gaps?
 
-Ví dụ CPU process có thể gồm GC và công việc nền. Nếu profile đang lọc một nhóm stack của request, tổng của nó đương nhiên không nên bằng toàn bộ process CPU.
+For example, process CPU can include GC and background work. If a profile is filtered to a subset of request stacks, its total naturally will not equal total process CPU.
 
-CPU profiler cũng có độ phân giải và giới hạn quan sát. Chênh lệch nhỏ trong cửa sổ ngắn không đủ để suy ra một regression. Cần đủ dữ liệu, điều kiện so sánh hợp lý và hiểu cách công cụ xử lý trọng số.
+CPU profilers also have resolution and observation limits. Small differences in short windows are insufficient to infer a regression. You need enough data, fair comparison conditions, and an understanding of how the tool handles weights.
 
-## 16. APM span duration không phải CPU profile theo request
+## 16. APM Span Duration Is Not a Per-Request CPU Profile
 
-Một span đo một hoạt động trong khoảng từ bắt đầu đến kết thúc. Duration thường là elapsed time của hoạt động đó theo ranh giới instrumentation. Nó có thể bao gồm chờ I/O, queue, khóa hoặc công việc của các thread khác.
+A span measures an operation from start to finish. Its duration is typically the elapsed time of that operation according to instrumentation boundaries. It can include I/O waiting, queuing, locks, or work across other threads.
 
-Một parent span và child spans có thể chồng lấn. Hai child span chạy song song không cộng tuyến tính thành duration của parent. “Thời gian còn lại” trên một waterfall cũng cần đọc theo ngữ nghĩa của công cụ, không tự gọi toàn bộ là CPU.
+A parent span and child spans can overlap. Two parallel child spans do not sum linearly to the parent's duration. “Remaining time” on a waterfall also needs to be read according to the tool's semantics, not automatically labeled entirely as CPU.
 
-Liên kết APM với profiles, nếu runtime và cấu hình hỗ trợ, giúp thu hẹp khoảng thời gian hoặc hoạt động cần xem. Nhưng mức quy thuộc profile cho request phải theo khả năng thật của integration; không tự coi toàn bộ profile cùng phút là tài nguyên của trace đang mở.
+Linking APM with profiles, where supported by runtime and configuration, helps narrow the time range or activity to inspect. However, the degree of profile-to-request attribution follows the integration's actual capability; do not treat the entire profile from the same minute as belonging to the open trace.
 
-Một cách sử dụng hợp lý là:
+A sound way to use them together is:
 
 ```text
-APM: phần latency nào và đường xử lý nào cần giải thích?
-CPU profile: code nào đang tiêu thụ CPU trong phạm vi phù hợp?
-Wall/lock dữ liệu: thời gian không chạy có thể gắn với đâu?
-Metrics: tài nguyên và tải có hỗ trợ giả thuyết không?
-Logs: sự kiện, timeout, retry hoặc thay đổi nào diễn ra?
+APM: which latency segment and execution path need explanation?
+CPU profile: which code is consuming CPU in the relevant scope?
+Wall/lock data: what might off-CPU time be tied to?
+Metrics: do resources and load support the hypothesis?
+Logs: what events, timeouts, retries, or changes occurred?
 ```
 
-Nếu chưa có dữ liệu để quy thuộc chính xác, hãy ghi rõ đây là giả thuyết cấp tiến trình hoặc cấp service. Không biến tương quan thời gian thành khẳng định nguyên nhân cho từng request.
+If you lack data for exact attribution, state clearly that this is a process-level or service-level hypothesis. Do not turn temporal correlation into a per-request causal claim.
 
-## 17. Chọn kiểu profile từ triệu chứng
+## 17. Choose Profile Types from Symptoms
 
-| Triệu chứng ban đầu | Dữ liệu ưu tiên | Bằng chứng bổ sung |
+| Initial symptom | Priority data | Complementary evidence |
 |---|---|---|
-| CPU tăng, throughput tương tự | CPU profile | CPU/quota, version, workload, traces |
-| Latency tăng, CPU thấp | Wall/chờ/lock nếu có | Queue, pool, dependency, scheduler |
-| GC nhiều và allocation tăng | Allocation size/count | Heap, GC, CPU, workload |
-| Bộ nhớ sống tăng kéo dài | Dữ liệu live/retained phù hợp nếu có | GC, cache, vòng đời đối tượng, heap analysis |
-| Tail latency tăng khi concurrency cao | Contention/chờ nếu có | Locks, pools, thread state, traces |
-| Chỉ một version bất thường | Cùng loại profile giữa version | Phân bố request, cấu hình, tài nguyên |
-| Background job ảnh hưởng API | CPU/wall trong đúng process | Lịch job, throughput API, queue và giới hạn |
+| CPU rises, similar throughput | CPU profile | CPU/quota, version, workload, traces |
+| Latency rises, CPU low | Wall/wait/lock if available | Queues, pools, dependencies, scheduler |
+| Frequent GC and rising allocations | Allocation size/count | Heap, GC, CPU, workload |
+| Live memory rises steadily | Suitable live/retained data if available | GC, caches, object lifetimes, heap analysis |
+| Tail latency rises under high concurrency | Contention/wait if available | Locks, pools, thread states, traces |
+| Only one version is abnormal | Same profile type across versions | Request distribution, config, resources |
+| Background job impacts API | CPU/wall in the right process | Job schedule, API throughput, queues, and limits |
 
-Bảng là điểm bắt đầu. Một triệu chứng có thể có nhiều nguyên nhân, và mỗi loại profile chỉ quan sát một phần. Chẳng hạn CPU tăng vì GC có thể liên quan đến allocation; allocation tăng lại có thể do retry từ một dependency lỗi. Cần nối các bằng chứng theo đường nhân quả có thể kiểm tra.
+The table is a starting point. One symptom can have multiple causes, and each profile type observes only one slice. For instance, CPU rising from GC may stem from allocations; rising allocations may stem from retries triggered by a failing dependency. Connect evidence along testable causal chains.
 
-Không bật hoặc phân tích một loại profile chỉ vì nó có sẵn. Hãy nêu trước câu hỏi mà dữ liệu đó cần trả lời và điều gì sẽ làm bạn thay đổi giả thuyết.
+Do not enable or analyze a profile type solely because it exists. State beforehand what question that data needs to answer and what would make you change your hypothesis.
 
-## 18. Ba tình huống với cùng latency 1 giây
+## 18. Three Scenarios with the Same 1-Second Latency
 
-### Trường hợp A: tính toán chiếm phần lớn
+### Case A: Computation Dominates
 
-Một request chủ yếu chạy một thuật toán trên CPU. CPU profile có stack ứng dụng nổi bật; CPU metrics tăng theo tải. Wall duration cũng dài, nhưng phần chờ nhỏ trong giả thuyết này.
+A request mainly executes a CPU-bound algorithm. The CPU profile shows prominent application stacks; CPU metrics rise with load. Wall duration is also long, while waiting is small under this hypothesis.
 
-Hướng kiểm tra là thuật toán, dữ liệu đầu vào, số lần gọi và công việc lặp. Cần xác nhận thay đổi code vẫn cho kết quả đúng và có tác động đáng kể ở workload thật.
+The direction to check is algorithm, input data, invocation counts, and repeated work. Verify that code changes preserve correct results and deliver meaningful impact on real workloads.
 
-### Trường hợp B: chờ dependency
+### Case B: Waiting on a Dependency
 
-Request chỉ dùng ít CPU rồi chờ HTTP downstream. CPU profile ít giải thích được 1 giây, trong khi trace của client và dependency cho thấy phần chờ dài.
+The request uses little CPU and then waits on a downstream HTTP call. The CPU profile explains very little of the 1 second, while client and dependency traces show a long wait.
 
-Hướng kiểm tra là downstream, network, retry và deadline. Tối ưu vòng lặp nhỏ trong ứng dụng có thể không cải thiện latency đáng kể nếu dependency vẫn chiếm gần toàn bộ đường quan trọng.
+The direction to check is downstream, network, retries, and deadlines. Optimizing a small loop inside the application may not noticeably improve latency if the dependency still dominates the critical path.
 
-### Trường hợp C: chờ được thực thi
+### Case C: Waiting to Execute
 
-Request gửi task vào pool. Task chờ lâu rồi thực thi nhanh. Profile của phần thân task có thể hoàn toàn bình thường, còn metrics queue và submit-to-start tăng mạnh.
+The request submits a task to a pool. The task waits a long time and then executes quickly. The profile of the task body may look completely normal, while queue and submit-to-start metrics climb sharply.
 
-Hướng kiểm tra là pool, workload cạnh tranh, task quá hạn vẫn chạy và năng lực downstream. Tăng worker không tự bảo đảm tốt hơn nếu tài nguyên thật bị giới hạn ở database hoặc CPU quota.
+The direction to check is the pool, competing workloads, expired tasks still executing, and downstream capacity. Adding workers does not automatically improve things if the real bottleneck is a database or CPU quota.
 
-Cùng con số latency nhưng ba tình huống cần ba hướng điều tra khác nhau. Phân biệt thời gian giúp tránh tối ưu sai tầng.
+The same latency figure in these three cases demands three different investigations. Separating time types prevents optimizing the wrong layer.
 
-## 19. Thử nghiệm nhỏ để hiểu dữ liệu đang có
+## 19. Small Experiments to Understand Your Available Data
 
-Chuẩn bị môi trường lab với dữ liệu giả, giới hạn tải, duration ngắn và khả năng dọn tài nguyên. Không gây nghẽn hoặc cấp phát không giới hạn trên hệ thống dùng chung.
+Prepare a lab environment with synthetic data, bounded load, short durations, and resource cleanup. Do not induce saturation or unbounded allocations on shared systems.
 
-Thực hiện lần lượt:
+Run sequentially:
 
-| Kịch bản | Mục đích | Điều dự kiến cần kiểm chứng |
+| Scenario | Purpose | Expected item to verify |
 |---|---|---|
-| Tính toán có giới hạn | Tạo hoạt động CPU | CPU profile và metrics phản ánh công việc |
-| Chờ có giới hạn | Tạo elapsed time với ít CPU | Duration tăng, CPU không tăng tương đương |
-| Hai nhánh song song | Quan sát tổng và chồng lấn | CPU tổng có thể khác elapsed của request |
-| Queue nhỏ có kiểm soát | Phân biệt wait trước start | Task duration khác submit-to-end |
-| Nhiều đối tượng nhỏ | Xem allocation count | Count và bytes có thể có thứ hạng khác |
-| Ít đối tượng lớn | Xem allocation size | Không suy retained heap chỉ từ bytes |
+| Bounded computation | Generate CPU activity | CPU profile and metrics reflect the work |
+| Bounded wait | Generate elapsed time with low CPU | Duration rises, CPU does not rise proportionally |
+| Two parallel branches | Observe totals and overlap | Total CPU can differ from request elapsed time |
+| Controlled small queue | Separate pre-start wait | Task duration differs from submit-to-end |
+| Many small objects | Inspect allocation count | Count and bytes can rank differently |
+| Few large objects | Inspect allocation size | Do not infer retained heap from bytes alone |
 
-Đừng coi “dự kiến” là kết quả đã xác nhận. Ghi loại profile thực sự nhận được, độ dài cửa sổ, bộ lọc và đơn vị, rồi đối chiếu với những mốc ứng dụng tự đo.
+Do not treat “expected” as confirmed results. Record the actual profile types received, window lengths, filters, and units, and compare them against the application's own measurements.
 
-Nếu không có wall hoặc contention profile trong môi trường đó, hãy ghi giới hạn và dùng metrics/traces phù hợp. Không giả lập tên một loại profile rồi diễn giải CPU profile như thể nó đã đo thời gian chờ.
+If wall or contention profiles are unavailable in that environment, document the limitation and use appropriate metrics/traces. Do not pretend a profile type exists or interpret a CPU profile as though it measured wait time.
 
-## 20. Giữ phép so sánh có ý nghĩa
+## 20. Keep Comparisons Meaningful
 
-Trước và sau một thay đổi, cố gắng giữ:
+Before and after a change, try to maintain:
 
-- Cùng phạm vi service, env, version hoặc nhóm version được so sánh rõ ràng.
-- Cùng loại tài nguyên và đơn vị profile.
-- Workload tương đương về endpoint, kích thước dữ liệu, concurrency và cache.
-- Khoảng quan sát đủ đại diện, tránh chỉ đo warm-up.
-- Cùng cách lọc và hiểu rõ việc chuẩn hóa theo request hoặc đơn vị nghiệp vụ.
-- Theo dõi latency, lỗi, throughput và tài nguyên phụ để phát hiện đánh đổi.
+- The same service, env, version, or clearly compared version groups.
+- The same resource type and profile unit.
+- Comparable workloads in endpoints, payload sizes, concurrency, and caching.
+- Sufficiently representative observation windows, avoiding measuring only warm-up.
+- Consistent filtering and a clear understanding of normalization per request or business unit.
+- Monitoring of latency, errors, throughput, and auxiliary resources to spot trade-offs.
 
-Nếu workload không thể giữ giống nhau, ghi nhận sự khác biệt và giới hạn kết luận. Một profile production có thể cho hướng điều tra tốt nhưng chưa phải phép thử đối chứng hoàn hảo.
+If workloads cannot be kept identical, record the differences and scope limits of the conclusion. A production profile can give good investigative direction without being a perfect controlled experiment.
 
-Đánh giá overhead của chính profiling khi triển khai hoặc đổi cấu hình: CPU, bộ nhớ, GC, latency, throughput và lượng telemetry. Mức ảnh hưởng phụ thuộc môi trường, không có một tỷ lệ cố định cho mọi ứng dụng.
+Evaluate the overhead of profiling itself when deploying or changing settings: CPU, memory, GC, latency, throughput, and telemetry volume. Impact depends on the environment; no single fixed percentage fits every application.
 
-Kiểm soát nhãn và dữ liệu thu thập. `service`, `env`, `version` ổn định có ích cho so sánh; các định danh request hoặc user biến thiên liên tục thường không phù hợp làm tag cho mọi metric. Không đưa dữ liệu nhạy cảm vào profile label chỉ để tạo liên kết thuận tiện.
+Control labels and collected data. Stable `service`, `env`, and `version` tags aid comparison; continuously varying request or user IDs are usually unsuitable as tags on every metric. Do not put sensitive data into profile labels just for convenient linking.
 
-## 21. Mẫu ghi nhận một phát hiện từ profile
+## 21. Template for Recording a Profile Finding
 
 ```text
-Mục tiêu điều tra:
+Investigation goal:
 Service / env / version:
-Runtime và phiên bản profiler/tracer:
-Khoảng thời gian:
-Workload và concurrency:
+Runtime and profiler/tracer version:
+Time window:
+Workload and concurrency:
 
-Loại profile:
-Đơn vị và ý nghĩa trọng số:
-Phạm vi process / thread / instance:
-Bộ lọc đang áp dụng:
+Profile type:
+Unit and weight meaning:
+Process / thread / instance scope:
+Applied filters:
 
-Phát hiện:
-Call path hoặc frame:
-Self hay inclusive weight:
-Giá trị tuyệt đối và tỷ lệ:
-Mẫu số của tỷ lệ:
+Finding:
+Call path or frame:
+Self or inclusive weight:
+Absolute value and percentage:
+Percentage denominator:
 
-Đối chiếu:
-Elapsed time của hoạt động:
-CPU metrics và cách chuẩn hóa:
-Queue / I/O / lock / GC liên quan:
-Trace hoặc logs hỗ trợ:
+Cross-checks:
+Operation elapsed time:
+CPU metrics and normalization:
+Related queue / I/O / lock / GC:
+Supporting traces or logs:
 
-Giả thuyết:
-Phép kiểm chứng:
-Kết quả và điều chưa chứng minh:
+Hypothesis:
+Verification check:
+Result and what remains unproven:
 ```
 
-Mẫu giúp một người khác hiểu chính xác câu nói “code này tốn nhiều thời gian”. Họ cần biết đó là CPU, elapsed, thời gian chờ hay một trọng số khác để đánh giá hướng xử lý.
+The template helps someone else understand exactly what “this code takes a lot of time” means. They need to know whether it is CPU, elapsed time, wait time, or another weight to evaluate the next step.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-1. Vì sao `System.nanoTime()` bao quanh một thao tác không tự đo CPU time?
-2. Một process có thể dùng 180 CPU-seconds trong 60 giây không? Con số đó có ý nghĩa gì?
-3. CPU 300% và CPU 75% có thể mô tả cùng lượng xử lý trong điều kiện nào?
-4. Hai nhánh song song làm quan hệ giữa tổng CPU và request latency thay đổi thế nào?
-5. Vì sao tổng thread-wall time có thể lớn hơn cửa sổ quan sát?
-6. Một task đang nằm trong queue đã có stack thực thi phần thân trên worker chưa?
-7. Allocation count và allocation bytes trả lời hai câu hỏi nào?
-8. Vì sao bytes cấp phát lớn chưa đủ kết luận memory leak?
-9. Một lock profile quy dữ liệu cho waiter có thể bị đọc sai ra sao?
-10. Tỷ lệ hotspot giảm có bảo đảm chi phí tuyệt đối giảm không?
-11. Cần kiểm tra gì trước khi so CPU metric của service với CPU profile của một process?
-12. Nếu latency tăng nhưng CPU profile không có hotspot rõ, bước tiếp theo của bạn là gì?
+1. Why doesn't `System.nanoTime()` wrapping an operation measure CPU time?
+2. Can a process use 180 CPU-seconds in 60 seconds? What does that figure mean?
+3. Under what conditions can 300% CPU and 75% CPU describe the same amount of processing?
+4. How do two parallel branches change the relationship between total CPU and request latency?
+5. Why can total thread-wall time exceed the observation window?
+6. Does a task sitting in a queue already have an execution stack for its task body on a worker?
+7. Which two questions do allocation count and allocation bytes answer?
+8. Why is high allocated bytes insufficient to conclude a memory leak?
+9. How can a lock profile attributed to waiters be misread?
+10. Does a drop in hotspot percentage guarantee absolute cost dropped?
+11. What must be checked before comparing a service's CPU metric against a single process's CPU profile?
+12. If latency rises while the CPU profile has no clear hotspot, what is your next step?
 
-Hãy mô tả mỗi phát hiện bằng tài nguyên, đơn vị, phạm vi và ranh giới thời gian. Khi bốn yếu tố này rõ ràng, bạn có thể chọn đúng kiểu profile, kết nối với APM cùng metrics và kiểm chứng thay đổi code bằng mục tiêu vận hành thực tế.
+Describe each finding by resource, unit, scope, and time boundary. When those four elements are clear, you can pick the right profile type, connect it with APM and metrics, and verify code changes against real operational goals.

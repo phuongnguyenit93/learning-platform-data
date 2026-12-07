@@ -1,199 +1,199 @@
-# Đánh dấu deployment và sự kiện lên đồ thị
+# Annotating Deployments and Events on Graphs
 
-Một spike lỗi có thể xuất hiện ngay sau release, đổi feature flag, tăng số replicas hoặc sửa cấu hình database. Đặt các thay đổi liên quan lên cùng trục thời gian với metrics giúp tìm những giả thuyết cần kiểm tra nhanh hơn.
+An error spike can appear right after a release, feature flag change, replica scale-up, or database config update. Placing relevant changes on the same timeline as metrics helps surface hypotheses to test faster.
 
-Dấu mốc chỉ có giá trị khi biết đó là thay đổi gì, ảnh hưởng service/environment nào và timestamp biểu diễn giai đoạn nào. Một vạch “deployment” không có version hoặc bị gắn vào thời điểm nhận event có thể làm người điều tra hiểu sai thứ tự diễn biến.
+Markers are only valuable when you know what changed, which service/environment was affected, and which stage the timestamp represents. A "deployment" line lacking a version or stamped at event receipt time can mislead investigators about chronological order.
 
-Trong Datadog, có thể dùng deployment information theo version, Change Tracking/Change Overlays và event overlays của Timeseries. Bài này hướng dẫn chọn nguồn dấu mốc, gắn ngữ cảnh và sử dụng chúng để điều tra thay đổi mà không nhầm tương quan thời gian với nguyên nhân.
+In Datadog, you can use version-based deployment info, Change Tracking/Change Overlays, and Timeseries event overlays. This lesson shows how to pick marker sources, attach context, and use them to investigate changes without confusing temporal correlation with causation.
 
-## 1. Phân biệt ba loại thông tin trên đồ thị
+## 1. Distinguish Three Types of Information on Graphs
 
-| Loại | Trả lời câu hỏi | Ví dụ |
+| Type | Answers the question | Example |
 |---|---|---|
-| Timeseries | Hệ thống đang có giá trị/xu hướng nào? | Error ratio, p95 latency, CPU |
-| Change/event overlay | Điều gì xảy ra tại thời gian liên quan? | Release nhận traffic, flag đổi, scale event |
-| Line/range marker | Giá trị hoặc vùng tham chiếu là gì? | Ngưỡng latency 500 ms hoặc khoảng giá trị cần chú ý |
+| Timeseries | What values/trends is the system showing? | Error ratio, p95 latency, CPU |
+| Change/event overlay | What happened at relevant times? | Release receiving traffic, flag toggle, scale event |
+| Line/range marker | What is the reference value or band? | 500 ms latency threshold or attention value band |
 
-Trong Timeseries editor, phần Markers dùng line/range theo giá trị; Event Overlays dùng queries để hiển thị sự kiện theo thời gian. Không dùng một đường ngưỡng trục giá trị thay cho một deployment event. [Timeseries overlays and markers](https://docs.datadoghq.com/dashboards/widgets/timeseries/).
+In the Timeseries editor, Markers draw value-based lines/ranges; Event Overlays use queries to show time-based events. Never use a value-axis threshold line as a stand-in for a deployment event. [Timeseries overlays and markers](https://docs.datadoghq.com/dashboards/widgets/timeseries/).
 
-Một deployment cũng có thể tạo nhiều loại tín hiệu: pipeline lifecycle events, version xuất hiện trong traces và change record từ integration. Chúng bổ sung cho nhau nhưng không mặc định có cùng timestamp hoặc cùng ý nghĩa.
+A single deployment can also produce multiple signals: pipeline lifecycle events, versions appearing in traces, and change records from integrations. They complement each other but do not automatically share timestamps or meanings.
 
-### Bắt đầu bằng câu hỏi điều tra
+### Start with Investigation Questions
 
-Ví dụ dashboard checkout lab cần trả lời:
+For example, the lab checkout dashboard needs to answer:
 
 ```text
-Sau thay đổi nào error ratio/latency bắt đầu khác thường?
-Thay đổi ảnh hưởng version, region hoặc nhóm traffic nào?
-Pipeline đã xong nhưng traffic còn chạy bản cũ hay không?
-Sau rollback, traffic và triệu chứng đã hồi phục tới đâu?
+After which change did error ratio/latency start behaving abnormally?
+Which version, region, or traffic cohort did the change affect?
+Did the pipeline finish while traffic is still hitting the old version?
+After rollback, how far have traffic and symptoms recovered?
 ```
 
-Chỉ đưa các nguồn changes có thể hỗ trợ câu hỏi đó vào overlay mặc định. Một timeline chứa mọi event trong organization thường quá nhiễu để thấy thay đổi liên quan.
+Include only change sources that support those questions in default overlays. A timeline filled with every event in the organization is usually too noisy to spot relevant changes.
 
-## 2. Xác định timestamp của từng giai đoạn
+## 2. Identify Timestamps of Each Stage
 
-Một release có thể đi qua:
+A release can pass through:
 
 ```mermaid
 flowchart LR
-    B[Build artifact] --> S[Bắt đầu deploy]
-    S --> C[Canary bắt đầu nhận traffic]
-    C --> F[Hoàn tất rollout theo pipeline]
-    F --> O[Quan sát sau rollout]
-    O --> R[Rollback nếu quy trình yêu cầu]
+    B[Build artifact] --> S[Deploy started]
+    S --> C[Canary starts receiving traffic]
+    C --> F[Rollout completed per pipeline]
+    F --> O[Post-rollout observation]
+    O --> R[Rollback if required by process]
 ```
 
-Định nghĩa dấu mốc cần rõ:
+Marker definitions must be explicit:
 
-| Mốc | Ý nghĩa | Không tự chứng minh |
+| Marker | Meaning | Does not prove on its own |
 |---|---|---|
-| Build completed | Artifact đã được tạo | Artifact đã chạy ở environment mục tiêu |
-| Deploy started | Quy trình bắt đầu | Version mới đã nhận request |
-| First traffic observed | Có telemetry ghi nhận version | Mọi instances đã rollout xong |
-| Rollout completed | Điều kiện hoàn tất của hệ thống deploy đạt | Mọi nhóm người dùng không còn lỗi |
-| Rollback started/completed | Quy trình quay lại bản trước | Traffic, cache và dependency đã phục hồi hoàn toàn |
+| Build completed | Artifact was built | Artifact is running in target environment |
+| Deploy started | Process began | New version is serving requests |
+| First traffic observed | Telemetry recorded the version | All instances finished rolling out |
+| Rollout completed | Deploy system's completion condition met | No user cohorts are seeing errors |
+| Rollback started/completed | Process reverting to prior version | Traffic, caches, and dependencies fully recovered |
 
-Tên event nên nêu giai đoạn, chẳng hạn “Checkout canary traffic enabled”, thay vì tất cả đều ghi “Deploy”. Nếu chỉ có một event, ghi rõ nó đại diện giai đoạn nào.
+Event names should state the stage, such as "Checkout canary traffic enabled," instead of labeling every event "Deploy." If only one event exists, specify which stage it represents.
 
-### Event time và ingest time
+### Event Time vs. Ingest Time
 
-Timestamp nguồn nên phản ánh lúc thay đổi thực sự xảy ra theo contract, còn ingest time cho biết lúc Datadog nhận được dữ liệu. Nếu pipeline hoặc mạng gửi muộn, lấy thời điểm nhận làm deployment time có thể đảo thứ tự với spike lỗi.
+Source timestamps should reflect when the change actually occurred per contract, whereas ingest time shows when Datadog received the data. If pipelines or networks deliver late, using receipt time as deployment time can invert the order relative to an error spike.
 
-Dùng timezone rõ hoặc UTC/ISO 8601, đồng bộ clock của nguồn và giữ thời gian nguồn khi API/integration hỗ trợ. Không lấy thời gian laptop của người đang viết ghi chú làm timestamp thay thế cho event hệ thống.
+Use explicit timezones or UTC/ISO 8601, synchronize source clocks, and preserve source time when APIs/integrations support it. Never use the note-taker's laptop clock as a substitute timestamp for system events.
 
-Nếu timestamp chỉ là ước lượng, ghi đó là annotation/ước lượng. Không làm một ghi chú thủ công trông như deployment record có độ chính xác mà dữ liệu không cung cấp.
+If a timestamp is an estimate, label it as an annotation/estimate. Do not make manual notes look like deployment records with precision the data does not provide.
 
-## 3. Chuẩn hóa service, environment, version và change identity
+## 3. Standardize Service, Environment, Version, and Change Identity
 
-Bộ tags nền tảng gồm `env`, `service`, `version` giúp nối deployment với metrics, logs và traces. Datadog dành `version` cho application version và kỳ vọng những bản code khác nhau có version khác nhau. [Unified Service Tagging](https://docs.datadoghq.com/getting_started/tagging/unified_service_tagging/).
+The core tags `env`, `service`, and `version` link deployments with metrics, logs, and traces. Datadog reserves `version` for application version and expects distinct code releases to have distinct versions. [Unified Service Tagging](https://docs.datadoghq.com/getting_started/tagging/unified_service_tagging/).
 
-Một hợp đồng event/release lab:
+A lab event/release contract:
 
-| Trường hoặc metadata | Ví dụ | Vai trò |
+| Field or metadata | Example | Role |
 |---|---|---|
-| Service | `checkout-api` | Ghép với service đang vẽ metrics |
-| Environment | `lab` | Tránh lẫn staging/production |
-| Version/artifact | `lab-42` | Biết bản code/config được quan sát |
-| Deployment/change ID | `checkout-lab-run-42` | Correlate các giai đoạn cùng một lần thay đổi |
-| Stage/outcome | `started`, `traffic-enabled`, `completed`, `rolled-back` | Phân biệt lifecycle và kết quả |
-| Region/cluster nếu cần | Nhóm triển khai cụ thể | Khoanh vùng tác động |
-| Owner/source | Team và hệ thống phát | Chọn đầu mối điều tra |
-| Links | Pipeline, commit, runbook hoặc change record | Đi tới bằng chứng chi tiết |
+| Service | `checkout-api` | Matches service plotted in metrics |
+| Environment | `lab` | Avoids mixing staging/production |
+| Version/artifact | `lab-42` | Identifies observed code/config build |
+| Deployment/change ID | `checkout-lab-run-42` | Correlates stages of one change run |
+| Stage/outcome | `started`, `traffic-enabled`, `completed`, `rolled-back` | Distinguishes lifecycle from outcome |
+| Region/cluster if needed | Specific deployment group | Isolates impact scope |
+| Owner/source | Emitting team and system | Identifies investigation contact |
+| Links | Pipeline, commit, runbook, or change record | Leads to detailed evidence |
 
-Bảng là contract thiết kế, không phải toàn bộ field names chuẩn của một API. Chọn mappings theo integration/schema thực tế.
+This table is a design contract, not an exhaustive API field specification. Map fields according to actual integrations/schemas.
 
-### Version và deployment ID có thể khác nhau
+### Version and Deployment ID Can Differ
 
-Cùng một artifact/version có thể được redeploy nhiều lần hoặc rollout ở nhiều regions. Ngược lại, một change về feature flag/config có thể không làm code version đổi.
+The same artifact/version may be redeployed multiple times or rolled out across regions. Conversely, a feature flag/config change may leave the code version unchanged.
 
-Dùng version để so hành vi của bản ứng dụng; dùng change/deployment ID để nối các giai đoạn của một lần thay đổi. Đừng thay version bằng request ID hoặc phát version mới cho từng pod chỉ để tăng số dấu mốc.
+Use version to compare application build behavior; use change/deployment ID to tie stages of one change together. Do not replace version with request ID or mint new versions per pod just to get more markers.
 
-Nếu nhiều hệ thống cùng phát event cho một thay đổi, ghi nguồn và correlation để nhận ra các bản ghi liên quan. Deployment ID không tự làm API gửi event có idempotency; retries của pipeline có thể tạo duplicates nếu chưa có thiết kế tương ứng.
+If multiple systems emit events for one change, record sources and correlation keys to recognize related records. A deployment ID does not automatically give the event API idempotency; pipeline retries can create duplicates without corresponding design.
 
-## 4. Quan sát deployment theo version trong APM
+## 4. Observe Deployments by Version in APM
 
-Khi service có version tags phù hợp, APM Service page có thông tin versions hoạt động, traffic và errors để so sánh. Các biểu đồ Requests/Errors theo version có thể đưa lên dashboards. [APM Deployment Tracking](https://docs.datadoghq.com/tracing/services/deployment_tracking/).
+When a service carries proper version tags, the APM Service page displays active versions, traffic, and errors for comparison. Requests/Errors by version charts can be placed on dashboards. [APM Deployment Tracking](https://docs.datadoghq.com/tracing/services/deployment_tracking/).
 
-Điều này giúp theo dõi canary hoặc rollout song song: version mới đã có traffic chưa, error rate khác bản cũ thế nào và endpoints nào cần xem sâu.
+This helps monitor canaries or parallel rollouts: is the new version receiving traffic yet, how does its error rate compare to the prior version, and which endpoints need closer inspection?
 
-### First/last seen là thời gian quan sát telemetry
+### First/Last Seen Are Telemetry Observation Times
 
-APM hiển thị thời điểm đầu/cuối của traces có version tương ứng. Chúng là bằng chứng version được quan sát trong khoảng đó, không tự là thời điểm pipeline bắt đầu hoặc kết thúc deployment. [Service deployment information](https://docs.datadoghq.com/tracing/services/service_page/#deployments).
+APM shows the first and last timestamps of traces carrying a given version. They are evidence the version was observed during that window, not automatically when the pipeline started or finished deploying. [Service deployment information](https://docs.datadoghq.com/tracing/services/service_page/#deployments).
 
-Traffic thấp, sampling/coverage hoặc delays của telemetry có thể làm thời điểm quan sát khác pipeline event. Khi điều tra, giữ cả hai và giải thích khác biệt thay vì ép chúng khớp bằng cách sửa timestamp tùy ý.
+Low traffic, sampling/coverage, or telemetry delays can make observation times differ from pipeline events. When investigating, keep both and explain discrepancies instead of arbitrarily editing timestamps to force alignment.
 
-### So sánh có mẫu số
+### Compare with Denominators
 
-Error count của version mới lớn hơn có thể chỉ vì nó nhận nhiều traffic hơn. Dùng requests và error ratio trong cùng scope/version, cùng units và aggregation. Với latency, xác định average hay percentile và có đủ mẫu phù hợp không.
+A higher error count on the new version may simply mean it serves more traffic. Use requests and error ratios within the same scope/version, units, and aggregations. For latency, specify average vs. percentile and confirm sufficient valid samples.
 
-Ví dụ metric lab đã có tag version:
+Example lab metric already carrying a version tag:
 
 ```text
 sum:lab.checkout.requests{env:lab,service:checkout-api} by {version}.as_count()
 ```
 
-Tên metric này là custom metric minh họa, không phải metric APM mặc định. Nếu dùng trace metrics thật, chọn đúng operation/resource và tags mà nguồn có. Không suy rằng mọi metric trên dashboard đều tự được group theo version vì traces đã có tag đó.
+This metric name is an illustrative custom metric, not a default APM metric. When using real trace metrics, choose exact operations/resources and tags the source provides. Do not assume every dashboard metric can automatically group by version just because traces have that tag.
 
-## 5. Bật Change Overlays cho service cần điều tra
+## 5. Enable Change Overlays for the Target Service
 
-Change Overlays cho phép bật timeline và các overlays thay đổi trên Timeseries của dashboard. Trong giao diện hiện hành, chọn Show Overlays rồi kiểm tra service được chọn. Datadog có thể đề xuất Most Relevant service dựa trên các queries; đó không bảo đảm luôn là service mà người điều tra đang quan tâm. [Dashboard Change Overlays](https://docs.datadoghq.com/dashboards/change_overlays/).
+Change Overlays let you toggle a change timeline and overlays on dashboard Timeseries. In the current UI, select Show Overlays and check the selected service. Datadog may suggest the Most Relevant service based on queries; that does not guarantee it is the service the investigator cares about. [Dashboard Change Overlays](https://docs.datadoghq.com/dashboards/change_overlays/).
 
-Các bước áp dụng:
+Steps to apply:
 
-1. Mở dashboard có ít nhất Timeseries phù hợp với chỉ số cần xem.
-2. Chọn thời gian và scope của tình huống.
-3. Bật overlays/timeline nếu capability có trên account/site.
-4. Xác nhận service của change timeline và filters liên quan.
-5. Click change để xem details và đi tới nguồn bằng chứng.
+1. Open a dashboard with at least a Timeseries matching the signal to inspect.
+2. Select the scenario's timeframe and scope.
+3. Enable overlays/timeline if the capability exists on the account/site.
+4. Confirm the change timeline's service and relevant filters.
+5. Click a change to inspect details and follow source evidence.
 
-Với dashboard nhiều services, chọn service có chủ đích. Một dashboard tổng quan có nhiều widgets về API A có thể khiến auto-selection chọn A trong khi spike đang nằm ở dependency B.
+On multi-service dashboards, pick the service intentionally. An overview dashboard heavy on API A widgets can cause auto-selection to pick A while the spike sits in dependency B.
 
-### Không giả định mọi loại thay đổi đều tự xuất hiện
+### Do Not Assume Every Change Type Appears Automatically
 
-Change Tracking nhận các loại thay đổi từ những sources/integrations tương ứng: deployments, feature flags, cấu hình, database, scaling và những thay đổi khác có điều kiện thu riêng. Cần đối chiếu source và requirements của từng loại. [Tracked change types](https://docs.datadoghq.com/change_tracking/change_types/).
+Change Tracking ingests change types from corresponding sources/integrations: deployments, feature flags, configuration, databases, scaling, and others with distinct collection requirements. Check each type's source and prerequisites. [Tracked change types](https://docs.datadoghq.com/change_tracking/change_types/).
 
-Bật overlay chỉ thay cách nhìn dữ liệu hiện có, không tự tạo một lịch sử thay đổi chưa được thu. Nếu team chưa gửi hoặc chưa bật nguồn config changes, việc timeline trống không chứng minh không có config change.
+Enabling overlays only changes how existing data is viewed; it does not create uncollected change history. If a team has not enabled or sent config change sources, an empty timeline does not prove no config change happened.
 
-### Change Tracking cũng có thể là data source
+### Change Tracking Can Also Be a Data Source
 
-Ngoài overlay, có thể dùng Change Tracking trong supported widgets của dashboard hoặc Notebook. Cấu hình theo service và các filters cần thiết; chọn graph/table/list phù hợp khi mật độ thay đổi cao. [Change Tracking widgets](https://docs.datadoghq.com/change_tracking/#widgets).
+Beyond overlays, Change Tracking can power supported dashboard or Notebook widgets. Filter by service and required criteria; choose graphs/tables/lists suited to high change density. [Change Tracking widgets](https://docs.datadoghq.com/change_tracking/#widgets).
 
-Giữ chart hiệu năng bên cạnh một bảng thay đổi có links khi overlay quá dày. Mục tiêu là đi từ điểm bất thường tới change details, không phải chất nhiều vạch lên mọi graph.
+Keep performance charts beside a linked change table when overlays grow too dense. The goal is stepping from anomalies to change details, not piling vertical bars across every chart.
 
-## 6. Thêm event overlay bằng query
+## 6. Add Event Overlays Using Queries
 
-Với Timeseries, mở editor, tìm Event Overlays, chọn Add Event Overlay và nhập query đã kiểm tra. Overlays có thể bổ sung ngữ cảnh cho các data sources của Timeseries, không chỉ metrics. [Event overlays in graph queries](https://docs.datadoghq.com/dashboards/querying/#event-overlays).
+On Timeseries, open the editor, locate Event Overlays, choose Add Event Overlay, and enter a tested query. Overlays add context to Timeseries data sources, not only metrics. [Event overlays in graph queries](https://docs.datadoghq.com/dashboards/querying/#event-overlays).
 
-### Kiểm tra query trong Events Explorer trước
+### Test Queries in Events Explorer First
 
-Bắt đầu từ query đơn giản:
+Start with a simple query:
 
 ```text
 service:checkout-api env:lab
 ```
 
-Thu hẹp bằng tag của nguồn event lab, ví dụ:
+Narrow using tags from the lab event source, for example:
 
 ```text
 service:checkout-api env:lab change_kind:feature_flag
 ```
 
-`change_kind` là tag tùy biến trong ví dụ ở phần sau, không phải field bắt buộc của mọi integration. Đọc event thực để biết tag/attribute nào có và dùng đúng cú pháp.
+`change_kind` is a custom tag in the later example, not a required field across all integrations. Inspect actual events to see available tags/attributes and use exact syntax.
 
-Events Explorer dùng search syntax tương tự logs: Boolean operators, tag `key:value` và attributes với `@` khi cần. Ví dụ source hiện hành có dạng `source:jenkins`; không chép cú pháp event-stream cũ từ dashboard/script lâu năm mà chưa kiểm tra. [Events search syntax](https://docs.datadoghq.com/events/explorer/searching/), [Event query migration](https://docs.datadoghq.com/events/guides/migrating_to_new_events_features/).
+Events Explorer uses search syntax similar to logs: Boolean operators, `key:value` tags, and `@` attributes when needed. Current source syntax looks like `source:jenkins`; do not copy legacy event-stream syntax from old dashboards/scripts without checking. [Events search syntax](https://docs.datadoghq.com/events/explorer/searching/), [Event query migration](https://docs.datadoghq.com/events/guides/migrating_to_new_events_features/).
 
-Với tags search, cũng có thể dùng dạng explicit theo tag đã được gửi:
+For tag searches, you can also use explicit syntax matching submitted tags:
 
 ```text
 tags:(service:checkout-api AND env:lab)
 ```
 
-Chỉ thêm điều kiện khi biết dữ liệu có trường đó. Một query tìm tiêu đề chứa “deploy” có thể bỏ lỡ deployment do integration đặt tên khác hoặc bắt nhầm một cảnh báo nhắc tới deployment.
+Add conditions only when you know the data carries those fields. Querying for titles containing "deploy" can miss deployments named differently by an integration or catch an alert mentioning deployment.
 
-### Dùng template variables nhưng vẫn đọc expanded query
+### Use Template Variables While Still Reading Expanded Queries
 
-Overlay phải đi cùng service/environment của graph. Chọn variables trong editor theo cơ chế được hỗ trợ; tài liệu Timeseries có dạng `tags:$<TEMPLATE_VARIABLE>` để lọc event theo variable. [Timeseries event overlay configuration](https://docs.datadoghq.com/dashboards/widgets/timeseries/#event-overlay).
+Overlays must follow the graph's service/environment. Select variables in the editor per supported mechanisms; Timeseries docs show forms like `tags:$<TEMPLATE_VARIABLE>` to filter events by variables. [Timeseries event overlay configuration](https://docs.datadoghq.com/dashboards/widgets/timeseries/#event-overlay).
 
-Sau khi đổi environment/service, kiểm tra cả metric query và overlay query. Một graph đã đổi sang lab nhưng overlay còn production có thể tạo giả thuyết sai về một change không liên quan.
+After switching environment/service, check both metric queries and overlay queries. A graph switched to lab with an overlay still showing production creates false hypotheses about unrelated changes.
 
-Không mặc định chọn version trên dashboard luôn là filter thích hợp cho mọi events. Khi so bản cũ và mới, có thể cần events của cả lần rollout và rollback, với version tags khác nhau. Giữ phạm vi hiển thị có chủ đích và ghi ngoại lệ.
+Do not assume dashboard version selection always makes a good filter for all events. Comparing old vs. new builds may require rollout and rollback events carrying different version tags. Keep visibility intentional and document exceptions.
 
-### Chọn subset dễ đọc
+### Pick a Readable Subset
 
-Nếu một deploy tạo hàng nghìn pod events, đừng mặc định overlay tất cả lên graph error ratio. Dùng release-level change để đánh dấu chính, giữ pod details ở một view khác và link từ change record.
+If one deploy emits thousands of pod events, avoid overlaying all of them on an error-ratio graph by default. Use release-level changes for primary markers, keep pod details in another view, and link from the change record.
 
-Bổ sung bảng/list sự kiện cùng scope để đọc title, timestamp, source và links. Một vạch trên graph chỉ là điểm vào; event details mới cho biết stage/outcome và nguồn của nó.
+Pair with an event table/list in the same scope to read titles, timestamps, sources, and links. A bar on a graph is only an entry point; event details reveal its stage/outcome and origin.
 
-## 7. Gửi custom change events khi nguồn chưa có integration phù hợp
+## 7. Send Custom Change Events When No Integration Fits
 
-Ưu tiên nguồn change/integration phù hợp trước. Nếu cần custom event, thiết kế schema, thời gian và correlation rồi dùng Events API hiện hành của đúng site.
+Prefer native change/integration sources first. If custom events are needed, design schema, timing, and correlation, then use the current Events API for the right site.
 
-Tài liệu hiện hướng dẫn Events V2 cho triển khai mới; endpoint V1 đã deprecated và chỉ còn cho organizations đã dùng trước đó. V2 có category-specific schema và endpoint intake riêng, nên không chỉ đổi số phiên bản trong một URL V1 cũ. [Post an event API](https://docs.datadoghq.com/api/latest/events/post-an-event/).
+Current docs guide new implementations toward Events V2; V1 endpoints are deprecated and retained only for previously using organizations. V2 uses category-specific schemas and dedicated intake endpoints, so do not just bump a version number in an old V1 URL. [Post an event API](https://docs.datadoghq.com/api/latest/events/post-an-event/).
 
-### Ví dụ: thay đổi feature flag phục vụ canary
+### Example: Feature Flag Change for a Canary
 
-Payload minh họa dưới đây mô tả flag tăng từ 10% lên 50% trong lab. Nó không tuyên bố toàn bộ code deployment đã hoàn tất, và cũng chưa chứng minh tỷ lệ requests thực đo được đúng bằng 50%.
+The illustrative payload below describes raising a flag from 10% to 50% in lab. It does not claim a full code deployment finished, nor prove observed traffic split equals exactly 50%.
 
 ```json
 {
@@ -231,194 +231,194 @@ Payload minh họa dưới đây mô tả flag tăng từ 10% lên 50% trong lab
 }
 ```
 
-Timestamp trong payload là mốc ví dụ, phải thay bằng thời gian thay đổi thực khi áp dụng. V2 dùng ISO 8601 và giới hạn độ cũ của event theo API; không dùng một payload lịch sử cố định để gửi lại tùy thời điểm.
+The timestamp in this payload is an example; replace it with the actual change time when applying. V2 uses ISO 8601 and enforces API age limits on events; never replay a fixed historical payload arbitrarily.
 
-Schema của custom changes quy định các resource types được hỗ trợ. Đừng tự đặt `changed_resource.type=deployment` nếu endpoint/version không định nghĩa giá trị đó. Dùng deployment source/integration tương ứng cho code deployments, hoặc biểu diễn đúng một configuration/feature-flag change theo schema phù hợp.
+Custom change schemas specify supported resource types. Do not arbitrarily set `changed_resource.type=deployment` if the endpoint/version does not define that value. Use corresponding deployment sources/integrations for code deployments, or accurately model a configuration/feature-flag change under the right schema.
 
-`change_id`, `stage`, `change_kind` và `change_stage` trong ví dụ là conventions của lab. Trường impacted service giúp gắn change đúng nơi; chỉ nhắc service trong title chưa chắc đã tạo quan hệ mà Change Tracking cần.
+`change_id`, `stage`, `change_kind`, and `change_stage` are lab conventions in this example. Impacted service fields anchor changes to the right place; merely mentioning a service in the title may not build the relationship Change Tracking needs.
 
-### Pipeline cần ghi đúng outcome và xử lý gửi lỗi
+### Pipelines Must Record Accurate Outcomes and Handle Delivery Errors
 
-Thiết kế phát event theo giai đoạn thực của hệ thống deploy, không gửi “success” từ bước build khi rollout chưa xảy ra. Nếu workflow bị fail/cancel trước traffic, ghi đúng trạng thái thay vì phát completed event ở mọi nhánh cleanup.
+Emit events according to real deployment stages; never emit "success" from the build step before rollout happens. If a workflow fails or cancels before traffic, record that state instead of emitting completed events in every cleanup branch.
 
-Một lần gửi bị timeout không chứng minh intake chưa nhận dữ liệu. Trước khi retry, hiểu semantics grouping/deduplication của API/integration và giữ correlation ổn định. Đừng giả định một custom `change_id` tự là idempotency key.
+A send timeout does not prove the intake missed the payload. Before retrying, understand API/integration grouping and deduplication semantics and keep correlation stable. Do not assume a custom `change_id` acts as an idempotency key on its own.
 
-Ghi lỗi event publishing để theo dõi coverage của timeline. Một release thành công nhưng không có event phải được phân biệt với release không chạy. Nếu organization coi publishing là điều kiện bắt buộc, xử lý theo policy pipeline đã định nghĩa; không âm thầm bỏ qua failure rồi xem timeline như lịch sử đầy đủ.
+Log event publishing failures to track timeline coverage. A successful release missing an event must be distinguished from a release that never ran. If the organization treats publishing as mandatory, handle it per pipeline policy; never silently drop failures and treat the timeline as complete history.
 
-### Giữ event nhỏ, có thể điều hướng
+### Keep Events Compact and Navigable
 
-Event nên có thông tin nhận diện và links cần thiết, không chứa toàn bộ CI logs, environment dump, access token hoặc nội dung khách hàng. Dùng links tới commit/pipeline/runbook được phân quyền phù hợp.
+Events should carry identity and required links, not entire CI logs, environment dumps, access tokens, or customer data. Link to appropriately permissioned commits, pipelines, or runbooks.
 
-Nếu một thay đổi ảnh hưởng nhiều services, chọn cách ghi impacted resources theo nguồn/schema hỗ trợ và giữ scope rõ. Không phát một title chung “production deploy” rồi mong mọi dashboard tự biết phần nào liên quan.
+If one change impacts multiple services, follow source/schema support for impacted resources and keep scope clear. Never emit a generic "production deploy" title expecting every dashboard to guess what applies.
 
-## 8. Đồng bộ time range và ngữ cảnh hiển thị
+## 8. Synchronize Time Ranges and Display Context
 
-Đặt graph và timeline vào khoảng thời gian chứa cả phần trước và sau change. Với điều tra cụ thể, dùng fixed range và timezone rõ; một link “Past 1 hour” được mở muộn có thể không còn chứa deployment.
+Set graphs and timelines to a range covering both before and after the change. For specific investigations, use a fixed range and explicit timezone; a "Past 1 hour" link opened late may no longer include the deployment.
 
-Một Notebook ghi điều tra nên lưu:
+An investigation Notebook should record:
 
 ```text
-Scope: env:lab, service:checkout-api, region/version nếu có
-Khoảng thời gian và timezone:
-Nguồn event/change và ý nghĩa timestamp:
+Scope: env:lab, service:checkout-api, region/version if applicable
+Timeframe and timezone:
+Event/change source and timestamp meaning:
 Change/deployment IDs:
-Metric queries, units và aggregation:
-Links tới change details, log/trace examples:
+Metric queries, units, and aggregations:
+Links to change details, log/trace examples:
 ```
 
-Kiểm tra local/global time của widgets. Overlay không thấy event có thể do event ngoài time range, delay ingest hoặc scope query sai, không chỉ do nguồn phát lỗi.
+Verify widget local/global time. An overlay missing an event could reflect an event outside the time range, ingest delay, or wrong query scope—not necessarily a broken emitter.
 
-Nếu dùng Compare Time để so trước/sau hoặc chu kỳ trước, giữ traffic mix và điều kiện vận hành trong nhận định. So một giờ ít traffic với giờ cao điểm rồi gán chênh lệch cho deployment sẽ thiếu bằng chứng.
+If using Compare Time for before/after or prior cycles, keep traffic mix and operational conditions in mind. Comparing a low-traffic hour against peak hours and blaming the difference on a deployment lacks evidence.
 
-## 9. Đọc tác động của rollout bằng nhiều bằng chứng
+## 9. Evaluate Rollout Impact Using Multiple Lines of Evidence
 
-Một mốc change giúp thu hẹp khoảng điều tra. Để kết luận thay đổi gây vấn đề, cần nối thêm dữ liệu về nhóm bị ảnh hưởng và cơ chế lỗi.
+A change marker narrows the investigation window. Concluding a change caused an issue requires connecting affected cohorts and failure mechanisms.
 
-Trình tự đề xuất:
+Recommended sequence:
 
-1. Xác định change stage và thời gian nguồn.
-2. Kiểm tra version/group nào bắt đầu nhận traffic.
-3. So traffic, error ratio và latency theo nhóm phù hợp.
-4. Mở logs/traces trong khoảng liên quan để tìm failure cụ thể.
-5. Đối chiếu các thay đổi đồng thời ở dependency/config/feature flags.
-6. Ghi giả thuyết, mức tin cậy và bước kiểm chứng tiếp.
+1. Identify the change stage and source timestamp.
+2. Verify which version/group started receiving traffic.
+3. Compare traffic, error ratio, and latency across matching groups.
+4. Open logs/traces in the relevant window to find concrete failures.
+5. Check concurrent changes in dependencies, configs, or feature flags.
+6. Document hypotheses, confidence levels, and next verification steps.
 
-### Canary cần đối chứng đúng nhóm
+### Canaries Require Proper Cohort Comparison
 
-So canary với bản đang phục vụ trong cùng khoảng giúp giảm một số khác biệt về tải theo thời gian, nhưng còn phải kiểm tra routing, loại requests, regions và dữ liệu người dùng. Canary chỉ nhận một nhóm đặc biệt có thể có workload khác bản cũ.
+Comparing a canary against the active baseline in the same window reduces some time-based load differences, yet you still must check routing, request types, regions, and user data. A canary receiving only a special subset may see a different workload than the baseline.
 
-Một canary ít requests chưa đủ để dùng p99 hoặc số errors rất nhỏ làm kết luận chắc chắn. Ghi volume và khoảng quan sát, dùng cùng định nghĩa error/latency giữa các versions.
+A low-traffic canary lacks sufficient data to draw firm conclusions from p99 or tiny error counts. Record volume and observation window, using identical error/latency definitions across versions.
 
-Nếu một flag mới chỉ tác động tới 10% traffic, toàn-service average có thể che ảnh hưởng của nhóm đó. Tìm cohort/tag hoặc request context phù hợp nếu hệ thống thu được, thay vì chỉ nhìn một đường trung bình rồi cho rằng rollout không có tác động.
+If a new flag touches only 10% of traffic, service-wide averages can hide its impact. Find matching cohorts/tags or request context where collected, instead of glancing at one average line and declaring the rollout impact-free.
 
-### Rolling deployment có giai đoạn chồng lấp
+### Rolling Deployments Have Overlap Phases
 
-Trong rolling rollout, nhiều versions có thể cùng hoạt động. Một event “completed” của pipeline chưa chứng minh mọi metrics, logs hoặc background jobs đã đổi version tức thì.
+In a rolling rollout, multiple versions operate simultaneously. A pipeline "completed" event does not prove all metrics, logs, or background jobs switched versions instantaneously.
 
-Xem sự thay đổi traffic của từng version và phạm vi instance/region. Nếu graph đang lọc riêng bản mới nhưng overlay không ghi rõ region, dễ gán lỗi của vùng khác cho deployment đang xem.
+Inspect per-version traffic shifts and instance/region scope. If a graph filters only the new build while overlays omit region, it is easy to blame another region's errors on the viewed deployment.
 
-### Rollback là thêm một thay đổi cần quan sát
+### Rollback Is Another Change to Observe
 
-Đánh dấu rollback bằng event/stage riêng, giữ liên kết tới lần deploy ban đầu. Sau đó kiểm tra traffic có quay lại version mong muốn không và triệu chứng phục hồi ở những nhóm nào.
+Mark rollbacks with their own event/stage while linking back to the original deploy. Then verify traffic shifts back to the desired version and check which groups recover.
 
-Recovery sau rollback bổ sung bằng chứng nhưng vẫn cần xem tác động của cache, database changes hoặc các thao tác đồng thời. Một migration hoặc thay đổi dữ liệu có thể không được đảo ngược chỉ bằng quay lại binary cũ.
+Post-rollback recovery adds evidence, yet still check caches, database changes, or concurrent operations. A migration or data mutation may not revert merely by running the old binary.
 
-Không dùng một dấu mốc gần spike nhất để tự động chọn nguyên nhân hoặc quyết định rollout tiếp. Phân tích impact và hành động cần theo quy trình vận hành của dịch vụ.
+Never let the marker closest to a spike automatically pick root cause or greenlight further rollout. Impact analysis and action must follow service operational procedures.
 
-## 10. Tình huống minh họa trên một timeline
+## 10. Illustrative Scenario on One Timeline
 
-Giả sử lab có diễn biến:
+Suppose the lab timeline unfolds as:
 
-| Thời gian | Dữ kiện giả định |
+| Time | Hypothetical event |
 |---|---|
-| 10:00 | Pipeline bắt đầu deploy `lab-42` |
-| 10:02 | APM bắt đầu thấy requests có version mới |
-| 10:03 | Flag canary tăng phạm vi phục vụ |
-| 10:04 | Error ratio tăng ở một region |
-| 10:05 | Có thêm config change của connection pool |
-| 10:08 | Rollback bắt đầu |
-| 10:10 | Traffic bản mới giảm, lỗi còn tồn tại ở một nhóm |
+| 10:00 | Pipeline starts deploying `lab-42` |
+| 10:02 | APM begins observing requests on new version |
+| 10:03 | Canary flag widens serving scope |
+| 10:04 | Error ratio rises in one region |
+| 10:05 | Connection pool config change also occurs |
+| 10:08 | Rollback starts |
+| 10:10 | New version traffic drops; errors persist in one cohort |
 
-Không thể kết luận chỉ từ bảng rằng code deploy hay config change là nguyên nhân. Cần hỏi:
+From the table alone, you cannot conclude whether the code deploy or config change was the cause. Ask:
 
-- Lỗi đã xuất hiện ở bản mới trước 10:05 hay chỉ sau config change?
-- Bản cũ trong cùng region có cùng error không?
-- Requests lỗi có đi qua dependency vừa đổi không?
-- Sau rollback, nhóm còn lỗi đang chạy version/config nào?
-- Timeline đang dùng event time hay receipt time, clock có nhất quán không?
+- Did errors appear in the new version before 10:05, or only after the config change?
+- Did the old version in the same region show the same error?
+- Do failing requests traverse the newly changed dependency?
+- After rollback, which version/config is running in the still-failing cohort?
+- Does the timeline use event time or receipt time, and are clocks synchronized?
 
-Một trace có timeout ở connection pool, gắn đúng service/version/region và cùng request log, giúp điều tra sâu hơn. Tuy nhiên, một trace mẫu không tự chứng minh toàn bộ traffic có cùng nguyên nhân.
+A trace showing a connection-pool timeout, tagged with matching service/version/region and correlated request logs, supports deeper investigation. Still, one sample trace does not prove every request shares the same cause.
 
-### Đọc đúng độ phân giải graph
+### Read Graph Resolution Correctly
 
-Nếu metrics được rollup theo bucket 5 phút, một điểm đặt ở đầu bucket có thể đại diện nhiều thời điểm bên trong. Event timestamp có thể chính xác tới giây, nhưng đồ thị metrics không có cùng độ phân giải.
+If metrics roll up into 5-minute buckets, a point placed at bucket start can represent many instants inside. Event timestamps may be second-accurate while metric graphs lack that resolution.
 
-Zoom để xem chi tiết dữ liệu còn có và đọc bucket boundaries trước khi nói lỗi bắt đầu “trước deployment vài giây”. Cũng phân biệt bucket cuối còn partial data với một đoạn đã ổn định.
+Zoom in to inspect remaining granularity and check bucket boundaries before claiming errors started "a few seconds before deployment." Also distinguish a partial trailing bucket from a stabilized segment.
 
-Khi ghi nhận định, dùng ngôn ngữ tương xứng: “error ratio tăng trong bucket chứa canary expansion” chính xác hơn “flag chắc chắn gây lỗi tại đúng giây này” nếu chưa có dữ liệu mịn.
+When stating findings, match precision to data: "error ratio rose in the bucket containing the canary expansion" is more accurate than "the flag definitely caused errors at this exact second" when finer data is unavailable.
 
-## 11. Kiểm tra các lỗi hiển thị dấu mốc
+## 11. Troubleshoot Marker Display Issues
 
-| Triệu chứng | Hướng kiểm tra |
+| Symptom | Where to check |
 |---|---|
-| Event có trong Explorer nhưng không có trên graph | Time range, overlay query, tags, quyền và widget configuration |
-| Change Overlay chọn nhầm service | Most Relevant auto-selection và service search hiện tại |
-| Graph lab có events production | Env/service variables và expanded overlay filter |
-| Marker xuất hiện sau spike quá xa | Event timestamp nguồn, receipt time, timezone và ingest delay |
-| Thời điểm pipeline khác APM first seen | Stage semantics, traffic/coverage và độ trễ telemetry |
-| Một deploy tạo nhiều vạch giống nhau | Nhiều sources/stages, publish retries hoặc grouping/dedup chưa phù hợp |
-| Redeploy cùng version không dễ thấy ở APM | Version history không phải đầy đủ lịch sử mọi pipeline run; cần change lifecycle tương ứng |
-| Chỉ thấy build event, không biết rollout | Nguồn phát chưa mô tả các giai đoạn phục vụ |
-| Mở event nhưng thiếu service association | Tag/impacted resource/schema của nguồn |
-| Một số users không xem được details/links | Quyền ở Datadog và hệ thống pipeline/repository đích |
+| Event appears in Explorer but not on graph | Time range, overlay query, tags, permissions, and widget config |
+| Change Overlay selects wrong service | Most Relevant auto-selection and current service search |
+| Lab graph shows production events | Env/service variables and expanded overlay filters |
+| Marker appears far after the spike | Source event timestamp, receipt time, timezone, and ingest delay |
+| Pipeline time differs from APM first seen | Stage semantics, traffic/coverage, and telemetry delay |
+| One deploy creates multiple identical bars | Multiple sources/stages, publish retries, or unconfigured grouping/dedup |
+| Redeploying same version is hard to see in APM | Version history is not full pipeline run history; need change lifecycle |
+| Only build events visible, rollout unclear | Emitter does not describe serving stages |
+| Opened event lacks service association | Source tags, impacted resources, or schema |
+| Some users cannot view details/links | Permissions in Datadog and target pipeline/repository systems |
 
-Khi event đến trễ, kiểm tra có bỏ trống timestamp khiến API dùng receipt time hay không. Với V2, dùng đúng kiểu timestamp của schema; không đưa field POSIX của payload V1 cũ sang rồi mong nó có cùng semantics.
+When events arrive late, verify whether omitting timestamp caused the API to fall back to receipt time. With V2, use the schema's exact timestamp format; do not reuse legacy V1 POSIX fields assuming identical semantics.
 
-Nếu dashboard được quản lý bằng API/IaC, đối chiếu schema hiện hành khi sửa overlays. Tài liệu Timeseries đánh dấu field `events` cũ là deprecated và hướng tới overlay request type; đồng bộ cấu hình nguồn thay vì chỉ sửa UI rồi để lần apply sau ghi đè. [Timeseries API schema](https://docs.datadoghq.com/dashboards/widgets/timeseries/#api).
+If dashboards are managed via API/IaC, check current schemas when editing overlays. Timeseries docs mark the legacy `events` field deprecated in favor of overlay request types; update source configs rather than editing the UI only to be overwritten on the next apply. [Timeseries API schema](https://docs.datadoghq.com/dashboards/widgets/timeseries/#api).
 
-### Kiểm tra coverage của nguồn change
+### Verify Change Source Coverage
 
-Timeline thiếu event có thể do không có thay đổi, nhưng cũng có thể do nguồn chưa bật, pipeline chưa gửi, tag sai, event bị từ chối hoặc người xem không có quyền. Cần kiểm tra nguồn phát và dữ liệu nhận trước khi khẳng định “không có deploy”.
+An empty timeline may mean zero changes occurred, or that sources were not enabled, pipelines failed to send, tags mismatched, events were rejected, or viewers lacked permissions. Verify emitters and ingested records before asserting "no deploys occurred."
 
-Đừng sửa timestamp hoặc scope chỉ để overlay đứng đúng cạnh spike. Nếu bản ghi nguồn sai, sửa theo quy trình có thể kiểm toán; nếu chỉ có ghi chú ước lượng, giữ nhãn phân biệt với event tự động.
+Never alter timestamps or scopes just to align an overlay right next to a spike. If a source record is wrong, fix it through an auditable workflow; if only an estimated note exists, keep it clearly distinct from automated events.
 
-## 12. Thực hành đánh dấu một thay đổi lab
+## 12. Hands-On Exercise: Annotating a Lab Change
 
-Dùng dashboard và service lab có metrics/traces được phép xem. Không cần deployment production hoặc thay flag thật của khách hàng để làm bài.
+Use a lab dashboard and service with metrics/traces you are permitted to view. Production deployments or live customer flag changes are not needed for this exercise.
 
-### A. Chọn một metric và một loại change
+### A. Choose One Metric and One Change Type
 
-Ví dụ chọn error ratio hoặc latency của `checkout-api` và một canary/feature-flag change của lab. Ghi service/env, metric contract, event source, version/change ID và ý nghĩa timestamp.
+For example, select error ratio or latency for `checkout-api` and a lab canary/feature-flag change. Record service/env, metric contract, event source, version/change ID, and timestamp meaning.
 
-Nếu dùng dữ liệu giả lập, ghi rõ đó là dữ liệu lab. Nếu không có nguồn changes được bố trí, hoàn tất thiết kế query/schema và ghi phần chưa kiểm chứng; không tạo dấu mốc tưởng tượng rồi mô tả như lịch sử deploy thật.
+If using simulated data, state explicitly that it is lab data. If no change source is configured, complete the query/schema design and mark execution unverified; never invent fictional markers and describe them as real deploy history.
 
-### B. Xác nhận source data trước overlay
+### B. Verify Source Data Before Overlaying
 
-Tìm event/change trong Explorer hoặc view nguồn, đọc title, tags, timestamp và impacted service. Đối chiếu với pipeline/change record của lab để biết giai đoạn nào đã xảy ra.
+Locate the event/change in Explorer or the source view; check title, tags, timestamp, and impacted service. Cross-check against lab pipeline/change records to see which stage ran.
 
-Với custom Events V2, kiểm tra schema và endpoint/site của môi trường trước khi phát. Payload trong bài là ví dụ cấu trúc, không phải một event lịch sử cần gửi lại nguyên xi. Secrets và API credentials không nằm trong dashboard hay Notebook.
+For custom Events V2, check schema and environment endpoint/site before emitting. The payload in this article is a structural example, not a historical event to replay verbatim. Secrets and API credentials never belong in dashboards or Notebooks.
 
-### C. Bật overlay trên graph
+### C. Enable Overlay on the Graph
 
-Chọn fixed time range có phần trước/sau change, thêm overlay bằng query đã trả đúng event. Nếu dùng Change Overlays, kiểm tra service được chọn và data source có sẵn.
+Pick a fixed time range spanning before and after the change, and add an overlay using a query confirmed to return the target event. If using Change Overlays, check the selected service and available sources.
 
-Click dấu mốc, xác nhận details tương ứng change ID và stage. Thử đổi env/service variable hoặc mở một khoảng không chứa event để chắc rằng filters và time range thực sự điều khiển kết quả.
+Click the marker to confirm details match change ID and stage. Test changing env/service variables or viewing a range without events to verify filters and time bounds actually drive results.
 
-### D. So sánh hiệu năng trong phạm vi phù hợp
+### D. Compare Performance Within Appropriate Scope
 
-Xem traffic/error/latency theo version hoặc nhóm có tags phù hợp. Ghi điều đã thấy trước và sau change, đồng thời kiểm tra logs/traces của ví dụ liên quan nếu có.
+Inspect traffic/errors/latency by version or matching tagged groups. Record observations before and after the change, alongside correlated logs/traces if available.
 
-Không cần tạo lỗi thật. Một thay đổi không làm metrics xấu đi vẫn có thể dùng để chứng minh overlay và correlation metadata hoạt động; nó chưa kiểm chứng khả năng phát hiện regression trong mọi tình huống.
+Real errors need not be induced. A change that leaves metrics healthy still proves overlays and metadata correlation work; note that it does not test regression detection under failure.
 
-### E. Kiểm tra một trường hợp ranh giới
+### E. Test One Boundary Case
 
-Chọn một tình huống lab phù hợp: event gửi trễ có timestamp nguồn, hai stages cùng change ID, hoặc redeploy cùng version nhưng deployment ID khác. Xác nhận cách graph/details biểu diễn và ghi điều cần lưu ý khi điều tra.
+Choose an applicable lab case: a delayed event carrying source timestamp, two stages sharing one change ID, or redeploying the same version with a new deployment ID. Verify how graphs/details represent it and note investigation caveats.
 
-Không cố gây duplicate production events hoặc thay configuration dùng chung để minh họa. Nếu tình huống chỉ được phân tích từ payload mẫu, ghi rõ chưa có run thực tế.
+Do not generate duplicate production events or alter shared configs for illustration. If a case is analyzed only from sample payloads, note explicitly that no live run occurred.
 
-### F. Lưu Notebook điều tra
+### F. Save an Investigation Notebook
 
-Lưu graph với time range cố định và bổ sung câu chuyện ngắn: change nào, xảy ra ở đâu, chỉ số nào thay đổi, bằng chứng nào hỗ trợ và điều gì chưa xác nhận. Notebook giữ fixed-range graphs và nội dung điều tra nhưng không tự giữ raw events/traces vô hạn. [Notebooks](https://docs.datadoghq.com/notebooks/).
+Save the graph with a fixed time range and add a brief narrative: what changed, where it occurred, which metrics shifted, supporting evidence, and unconfirmed items. Notebooks keep fixed-range graphs and prose without retaining raw events/traces indefinitely. [Notebooks](https://docs.datadoghq.com/notebooks/).
 
-Biên bản bàn giao:
+Handoff record:
 
 ```text
-Dashboard/Notebook và owner:
+Dashboard/Notebook and owner:
 Service/environment/region/version scope:
-Metric query, unit và aggregation:
-Change source và schema/integration:
-Change/deployment ID, stage và outcome:
-Event time, receipt delay nếu biết, timezone:
-Overlay query và variables đã kiểm chứng:
-Link tới pipeline/commit/change details:
-Log/trace evidence và giới hạn coverage:
-Nhận định, mức tin cậy và bước tiếp:
+Metric query, unit, and aggregation:
+Change source and schema/integration:
+Change/deployment ID, stage, and outcome:
+Event time, receipt delay if known, timezone:
+Overlay query and verified variables:
+Links to pipeline/commit/change details:
+Log/trace evidence and coverage limits:
+Assessment, confidence level, and next steps:
 ```
 
-## 13. Duy trì dấu mốc như một nguồn dữ liệu vận hành
+## 13. Maintain Markers as an Operational Data Source
 
-Đưa event/change publishing vào quy trình release và theo dõi lỗi gửi, schema drift, tag drift và độ trễ. Khi đổi CI/CD hoặc integration, kiểm tra lại một change lab từ nguồn tới graph trước khi coi timeline tiếp tục đầy đủ.
+Integrate event/change publishing into release pipelines and monitor delivery errors, schema drift, tag drift, and latency. When changing CI/CD or integrations, verify one lab change end-to-end from source to graph before assuming timelines remain complete.
 
-Giữ overlay mặc định gọn: một số loại changes liên quan tới service, links tới details và cách mở rộng khi cần. Khi mật độ thay đổi tăng, dùng thêm table/list thay vì làm mọi chart không còn đọc được.
+Keep default overlays concise: a few service-relevant change types, links to details, and ways to expand when needed. As change density grows, add tables/lists rather than rendering every chart unreadable.
 
-Bài thực hành đạt mục tiêu khi người học xác định đúng thời điểm và phạm vi của một thay đổi, nhìn thấy nó trên graph, đi tới bằng chứng chi tiết và phân biệt được dấu hiệu tương quan với kết luận nguyên nhân. Khi đó, deployment/events trở thành ngữ cảnh có thể dùng để điều tra cùng metrics, logs và traces.
+The exercise succeeds when the learner identifies the true time and scope of a change, sees it on the graph, navigates to detailed evidence, and separates correlation signals from causal conclusions. Deployments and events then become reliable context alongside metrics, logs, and traces.

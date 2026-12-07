@@ -1,29 +1,29 @@
-# Đăng ký trùng, khác loại meter hoặc thiếu nhất quán tập khóa tag
+# Duplicate registration, mismatched meter type, or inconsistent tag key sets
 
-## Mục tiêu
+## Objectives
 
-Micrometer cho phép nhiều thành phần trong ứng dụng cùng sử dụng một MeterRegistry. Điều đó thuận tiện khi controller, service, binder và thư viện đều muốn ghi metrics. Tuy nhiên, nếu các thành phần đặt tên meter hoặc tag không theo cùng một quy ước, registry có thể trả lại meter đã tồn tại, từ chối meter mới hoặc exporter không xuất được dữ liệu như mong đợi.
+Micrometer allows multiple components in an application to share a single MeterRegistry. This is convenient when controllers, services, binders, and libraries all want to record metrics. However, if components name meters or tags without following a shared convention, the registry may return an existing meter, reject a new meter, or the exporter may fail to output data as expected.
 
-Ba tình huống cần phân biệt:
+Three situations must be distinguished:
 
-- Cùng meter name và cùng tag values được đăng ký nhiều lần.
-- Cùng meter identity nhưng một nơi tạo Counter, nơi khác tạo Timer hoặc Gauge.
-- Cùng metric name nhưng các meter dùng tập tag keys khác nhau.
+- The same meter name and the same tag values are registered multiple times.
+- The same meter identity is used, but one place creates a Counter while another creates a Timer or Gauge.
+- The same metric name is used, but meters use different sets of tag keys.
 
-Hai tình huống đầu liên quan đến identity và loại meter trong MeterRegistry. Tình huống thứ ba còn phụ thuộc registry backend và phiên bản exporter. Prometheus đặc biệt khuyến nghị schema metric nhất quán; một số phiên bản Micrometer Prometheus cũ còn thực thi giới hạn tập tag keys ngay khi đăng ký.
+The first two situations involve identity and meter type in MeterRegistry. The third situation also depends on the backend registry and exporter version. Prometheus in particular strongly recommends a consistent metric schema; some older Micrometer Prometheus versions even enforced tag key set restrictions at registration time.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Nhận biết đăng ký lặp có chủ đích và đăng ký lặp do lỗi thiết kế.
-- Xử lý xung đột khi cùng identity được dùng cho nhiều loại meter.
-- Chuẩn hóa tập tag keys cho mọi series của cùng metric name.
-- Chọn giá trị fallback cho tag tùy chọn mà vẫn giữ đúng ý nghĩa.
-- Dùng MeterFilter mà không vô tình gộp hoặc làm mất series.
-- Bật thông báo lỗi đăng ký meter và kiểm tra dữ liệu thực tế được export.
+- Distinguish intentional repeated registration from repeated registration caused by a design error.
+- Handle conflicts when the same identity is used for multiple meter types.
+- Standardize the tag key set across all series of the same metric name.
+- Choose fallback values for optional tags while preserving exact semantics.
+- Use MeterFilter without accidentally merging or dropping series.
+- Enable meter registration failure notifications and inspect actual exported data.
 
-## Meter identity được hình thành như thế nào?
+## How is meter identity formed?
 
-Một meter có tên và các tag mô tả dimension. Ví dụ:
+A meter has a name and tags describing dimensions. Example:
 
 ~~~text
 http.server.requests{
@@ -33,25 +33,25 @@ http.server.requests{
 }
 ~~~
 
-Trong một registry, name cùng các tag key/value xác định meter cần tìm hoặc tạo. MeterFilter có thể biến đổi Meter.Id trước khi registry lưu meter, vì vậy identity cuối cùng còn phụ thuộc các filter đã cấu hình.
+Within a registry, the name together with tag key/value pairs identifies the meter to look up or create. MeterFilter can transform Meter.Id before the registry stores the meter, so the final identity also depends on configured filters.
 
-Các trường description và base unit giúp mô tả meter hoặc quy đổi khi export; chúng không phải cách để tạo một meter độc lập cùng name/tag. Nếu cùng identity được đăng ký lần nữa, registry dùng meter đã có. Thay description hoặc cấu hình histogram trong lần register sau không phải cách cập nhật meter cũ.
+Description and base unit fields help describe the meter or convert units on export; they are not a way to create an independent meter with the same name/tags. If the same identity is registered again, the registry reuses the existing meter. Changing the description or histogram configuration in a later registration does not update the old meter.
 
-| Trường hợp | Kết quả thường gặp |
+| Case | Typical outcome |
 |---|---|
-| Cùng name, cùng tag keys và values, cùng loại meter | Dùng lại meter đã đăng ký |
-| Cùng name và tags nhưng khác loại meter | MeterRegistry ném IllegalArgumentException |
-| Cùng name và tag keys nhưng khác tag values | Tạo các meter/series khác nhau |
-| Cùng name nhưng khác tập tag keys | Phụ thuộc registry; Prometheus khuyến nghị schema keys nhất quán |
-| MeterFilter biến đổi hai ID khác nhau thành cùng ID | Các registration có thể hội tụ vào cùng meter |
+| Same name, same tag keys and values, same meter type | Reuses the already-registered meter |
+| Same name and tags, but different meter type | MeterRegistry throws IllegalArgumentException |
+| Same name and tag keys, but different tag values | Creates distinct meters/series |
+| Same name, but different tag key sets | Depends on registry; Prometheus recommends a consistent key schema |
+| MeterFilter transforms two different IDs into the same ID | Registrations may converge onto the same meter |
 
-Tag values khác nhau là cách thông thường để tạo các series của cùng một metric. Tag keys cần có schema ổn định để các series có thể được truy vấn và export nhất quán.
+Different tag values are the standard way to create series for the same metric. Tag keys need a stable schema so series can be queried and exported consistently.
 
-## Tình huống 1: đăng ký cùng meter nhiều lần
+## Situation 1: registering the same meter multiple times
 
-### Cùng Counter hoặc Timer được đăng ký lặp
+### Same Counter or Timer registered repeatedly
 
-Đăng ký cùng name, tags và type nhiều lần không tạo nhiều meter độc lập. Registry trả về meter đã tồn tại:
+Registering the same name, tags, and type multiple times does not create multiple independent meters. The registry returns the existing meter:
 
 ~~~java
 Counter first = registry.counter(
@@ -68,15 +68,15 @@ first.increment();
 second.increment();
 ~~~
 
-Hai biến tham chiếu cùng một meter. Sau hai lần increment, count của series là 2. Đây có thể là hành vi mong muốn khi nhiều component cùng ghi một sự kiện vào cùng metric.
+Both variables reference the same meter. After two increments, the series count is 2. This can be the desired behavior when multiple components record the same event into the same metric.
 
-Tuy nhiên, đăng ký lặp có thể che giấu cấu hình không nhất quán. Ví dụ, component đầu tạo Timer không bật histogram; component sau đăng ký cùng name/tags nhưng bật percentile histogram. Lần đăng ký sau không tạo một Timer mới để thay cấu hình trước. Hãy cấu hình meter tại một nơi có thẩm quyền và dùng lại meter đó ở các component khác.
+However, repeated registration can hide inconsistent configuration. For example, the first component creates a Timer without histograms enabled; a later component registers the same name/tags with percentile histograms enabled. The later registration does not create a new Timer to replace the previous configuration. Configure the meter in one authoritative place and reuse that meter across other components.
 
-### Gauge đăng ký lặp cần chú ý hơn
+### Repeated Gauge registration requires closer attention
 
-Gauge thường quan sát một object bằng weak reference. Khi cùng name/tags được đăng ký lại với object khác, registry giữ gauge đầu tiên và bỏ qua registration sau; một số loại meter như Gauge, FunctionCounter và FunctionTimer còn ghi cảnh báo double registration.
+A Gauge typically observes an object via a weak reference. When the same name/tags are registered again with a different object, the registry keeps the first gauge and ignores the later registration; some meter types such as Gauge, FunctionCounter, and FunctionTimer also log a double registration warning.
 
-Ví dụ dễ gây lỗi:
+Error-prone example:
 
 ~~~java
 import io.micrometer.core.instrument.Gauge;
@@ -93,9 +93,9 @@ void registerQueueGauge(MeterRegistry registry) {
 }
 ~~~
 
-Sau khi phương thức kết thúc, không còn strong reference nào giữ queueSize. Vì Gauge giữ weak reference, object có thể bị garbage collector thu hồi và giá trị gauge có thể không còn hữu ích.
+Once the method finishes, no strong reference holds `queueSize`. Because Gauge holds a weak reference, the object may be garbage collected and the gauge value may stop being useful.
 
-Giữ state object trong một bean hoặc field có vòng đời dài:
+Keep the state object in a bean or field with a long lifecycle:
 
 ~~~java
 public final class EmailQueueMetrics {
@@ -113,24 +113,24 @@ public final class EmailQueueMetrics {
 }
 ~~~
 
-Chỉ đăng ký gauge một lần cho state object có vòng đời rõ ràng. Những nơi khác cập nhật state object thay vì tạo gauge mới với cùng identity.
+Register a gauge only once for a state object with a clear lifecycle. Other places update the state object rather than creating a new gauge with the same identity.
 
-### Cách xử lý đăng ký lặp
+### How to handle repeated registration
 
-1. Xác định việc nhiều component dùng chung meter có phải chủ đích hay không.
-2. Nếu cùng sự kiện cần được cộng dồn, inject meter đã tạo hoặc dùng cùng name/tags/type.
-3. Nếu cần đại lượng khác, đặt metric name riêng.
-4. Đưa description, base unit và distribution configuration về một nơi cấu hình.
-5. Với Gauge, giữ state object bằng một field có vòng đời đủ dài.
-6. Kiểm tra cảnh báo double registration trong startup log.
+1. Determine whether sharing the meter across multiple components is intentional.
+2. If the same event should be accumulated, inject the created meter or use the same name/tags/type.
+3. If a different quantity is needed, give it a distinct metric name.
+4. Centralize description, base unit, and distribution configuration in one place.
+5. For Gauges, keep the state object in a field with a sufficiently long lifecycle.
+6. Check startup logs for double registration warnings.
 
-Không cố tạo meter mới bằng cách thêm tag giả chỉ để tránh cảnh báo. Làm vậy tạo thêm series và thay đổi ý nghĩa metric.
+Do not try to force a new meter by adding fake tags just to silence a warning. Doing so creates extra series and alters metric meaning.
 
-## Tình huống 2: cùng identity nhưng khác loại meter
+## Situation 2: same identity, different meter type
 
-### Vì sao xảy ra xung đột?
+### Why does a conflict occur?
 
-Giả sử một component tạo Counter:
+Suppose one component creates a Counter:
 
 ~~~java
 registry.counter(
@@ -139,7 +139,7 @@ registry.counter(
 ).increment();
 ~~~
 
-Component khác lại tạo Timer với cùng name và tags:
+Another component creates a Timer with the same name and tags:
 
 ~~~java
 registry.timer(
@@ -148,18 +148,18 @@ registry.timer(
 ).record(Duration.ofMillis(120));
 ~~~
 
-Đây là cùng identity nhưng hai loại meter khác nhau. MeterRegistry không thể trả về một Counter khi caller yêu cầu Timer. Micrometer ném IllegalArgumentException với thông báo tương tự:
+This is the same identity with two different meter types. MeterRegistry cannot return a Counter when the caller requests a Timer. Micrometer throws `IllegalArgumentException` with a message similar to:
 
 ~~~text
 There is already a registered meter of a different type
 (CumulativeCounter vs. CumulativeTimer) with the same name
 ~~~
 
-Tên class cụ thể phụ thuộc registry implementation. Hãy đọc đầy đủ exception để xác định meter đã được đăng ký trước và loại meter đang được yêu cầu.
+Exact class names depend on the registry implementation. Read the full exception to identify the previously registered meter and the requested meter type.
 
-### Đặt tên theo đại lượng được đo
+### Naming after the measured quantity
 
-Counter đếm số sự kiện. Timer đo thời lượng và đồng thời cung cấp count cùng total time. Nếu cần cả số job và thời gian chạy, có thể dùng hai metric name khác nhau:
+A Counter counts events. A Timer measures duration and also provides count and total time. If you need both job counts and execution duration, you can use two distinct metric names:
 
 ~~~java
 import io.micrometer.core.instrument.Counter;
@@ -191,44 +191,44 @@ public final class JobMetrics {
 }
 ~~~
 
-Trong ví dụ, Counter đếm lượt submit còn Timer đo thời gian thực thi đã hoàn tất; đây là hai sự kiện khác nhau nên có hai tên riêng. Nếu chỉ cần số lần Timer hoàn tất, không cần tạo Counter thứ hai cho cùng sự kiện. Dùng Timer.count() hoặc metric count do backend export.
+In this example, the Counter counts submissions while the Timer measures completed execution time; these are two different events so they have two separate names. If you only need the number of Timer completions, do not create a second Counter for the same event. Use `Timer.count()` or the count metric exported by the backend.
 
-Quy ước đặt tên gợi ý:
+Suggested naming conventions:
 
-| Đại lượng | Meter | Ví dụ tên |
+| Quantity | Meter | Example name |
 |---|---|---|
-| Số lần job hoàn tất | Counter | worker.jobs.completed |
-| Thời gian chạy job | Timer | worker.job.duration |
-| Queue size hiện tại | Gauge | worker.queue.size |
-| Tổng byte xử lý theo từng payload | DistributionSummary | worker.payload.size |
-| Số tác vụ đang chạy và thời gian hiện tại | LongTaskTimer | worker.job.active |
+| Completed job count | Counter | worker.jobs.completed |
+| Job execution duration | Timer | worker.job.duration |
+| Current queue size | Gauge | worker.queue.size |
+| Total bytes processed per payload | DistributionSummary | worker.payload.size |
+| Active running tasks and current elapsed time | LongTaskTimer | worker.job.active |
 
-Không dùng cùng một name/tag set cho Counter, Timer, Gauge, DistributionSummary hoặc FunctionCounter. Nếu hai đại lượng khác semantics, chúng cần tên metric riêng ngay cả khi cùng được nhóm trong một dashboard.
+Do not reuse the same name/tag set across Counter, Timer, Gauge, DistributionSummary, or FunctionCounter. If two quantities have different semantics, they need separate metric names even when grouped on the same dashboard.
 
-### Cùng name nhưng tag values khác nhau vẫn có thể xung đột ở backend
+### Same name with different tag values can still conflict at the backend
 
-Trong MeterRegistry lõi, tag values khác nhau tạo identity khác nhau. Nhưng một backend như Prometheus còn có quy tắc cho metric family: cùng tên metric không nên đại diện cho các loại dữ liệu khác nhau.
+In core MeterRegistry, different tag values create different identities. However, a backend such as Prometheus also enforces metric family rules: the same metric name should not represent different data types.
 
-Vì vậy, đừng dựa vào việc thêm tag value để phân biệt Counter với Timer có cùng tên. Đặt metric name riêng theo đại lượng và xác minh tên sau khi registry áp dụng naming convention.
+Therefore, do not rely on adding a tag value to distinguish a Counter from a Timer sharing the same name. Give each quantity its own metric name and verify names after the registry applies its naming convention.
 
-### Hai tên Micrometer khác nhau có thể trùng tên sau khi export
+### Two distinct Micrometer names can collide upon export
 
-Prometheus exporter có thể thêm hậu tố hoặc sinh các series phụ. Ví dụ, Counter có hậu tố _total; Timer có thể xuất các series count, sum, max và bucket. Vì vậy, hai tên Micrometer khác nhau vẫn có thể ánh xạ thành cùng metric name ở Prometheus:
+The Prometheus exporter can add suffixes or generate auxiliary series. For example, a Counter gets a `_total` suffix; a Timer can emit count, sum, max, and bucket series. Thus, two different Micrometer names can still map to the same metric name in Prometheus:
 
 ~~~java
 registry.counter("test").increment();
 registry.counter("test.total").increment(42);
 ~~~
 
-Ở các phiên bản Micrometer cũ, trường hợp này có thể khiến một meter bị che khuất trong scrape. Hướng dẫn migration 1.17.0 mô tả cơ chế phát hiện duplicate Prometheus names và registration failure cho trường hợp ánh xạ trùng. Một va chạm khác là Gauge dùng tên trùng với series phụ do Timer tạo ra, chẳng hạn hậu tố _seconds_max.
+In older Micrometer versions, this case could cause one meter to shadow the other in scrapes. The 1.17.0 migration guide describes duplicate Prometheus name detection and registration failure handling for overlapping mappings. Another collision is a Gauge whose name matches an auxiliary series generated by a Timer, such as the `_seconds_max` suffix.
 
-Khi chẩn đoán, kiểm tra cả tên Micrometer lẫn tên cuối cùng mà exporter sinh ra. Tránh đặt tên ứng dụng trùng với các hậu tố chuẩn mà registry dùng để xuất Counter, Timer hoặc histogram.
+When diagnosing, inspect both the Micrometer name and the final name produced by the exporter. Avoid naming application metrics in ways that collide with standard suffixes used by the registry to export Counters, Timers, or histograms.
 
-## Tình huống 3: tập tag keys không nhất quán
+## Situation 3: inconsistent tag key sets
 
-### Ví dụ thiếu tag key
+### Example of a missing tag key
 
-Hai component cùng tạo metric business.payment.attempts:
+Two components both create the metric `business.payment.attempts`:
 
 ~~~java
 registry.counter(
@@ -242,13 +242,13 @@ registry.counter(
 ).increment();
 ~~~
 
-Meter thứ nhất có tag key channel; meter thứ hai có tag key outcome. Chúng là hai Meter.Id khác nhau, nhưng cùng metric name lại có schema dimension khác nhau.
+The first meter has tag key `channel`; the second meter has tag key `outcome`. They are two distinct `Meter.Id`s, yet share the same metric name with different dimension schemas.
 
-Prometheus khuyến nghị mọi meter có cùng tên dùng cùng tập tag keys. Các phiên bản Micrometer Prometheus cũ có thể từ chối registration tiếp theo và chỉ ghi warning; điều này khiến một series không xuất hiện trong scrape.
+Prometheus recommends that all meters sharing a name use the same set of tag keys. Older Micrometer Prometheus versions may reject the subsequent registration and only log a warning; this causes a series to disappear from scrapes.
 
-### Cách sửa: luôn cung cấp đủ keys
+### The fix: always provide the full set of keys
 
-Nếu hai dimension đều thuộc cùng metric, mọi registration phải cung cấp cả hai key:
+If both dimensions belong to the same metric, every registration must supply both keys:
 
 ~~~java
 registry.counter(
@@ -264,31 +264,31 @@ registry.counter(
 ).increment();
 ~~~
 
-Trong trường hợp thứ hai, channel=not_applicable có nghĩa dimension channel không áp dụng cho sự kiện đó. Nếu channel thực sự không biết, dùng unknown; nếu giá trị không nằm trong danh sách được hỗ trợ, dùng other. Đừng dùng các giá trị này thay thế lẫn nhau nếu chúng có ý nghĩa nghiệp vụ khác nhau.
+In the second case, `channel=not_applicable` means the `channel` dimension does not apply to that event. If `channel` is genuinely unknown, use `unknown`; if the value is outside the supported list, use `other`. Do not use these values interchangeably if they carry distinct business meanings.
 
-Nếu một dimension hoàn toàn không có ý nghĩa đối với một nhóm sự kiện, hãy cân nhắc đặt metric name khác thay vì ép tất cả sự kiện vào cùng schema.
+If a dimension makes no sense at all for a group of events, consider using a separate metric name rather than forcing all events into the same schema.
 
-### Phân biệt thiếu tag key và thiếu tag value
+### Distinguishing a missing tag key from a missing tag value
 
-Đây là hai trường hợp khác nhau:
+These are two different situations:
 
 ~~~java
-// Thiếu key: schema không nhất quán.
+// Missing key: inconsistent schema.
 registry.counter("business.payment.attempts", "channel", "web");
 registry.counter("business.payment.attempts", "outcome", "success");
 
-// Có đủ key nhưng giá trị thể hiện không áp dụng.
+// Full keys present, with value indicating not applicable.
 registry.counter("business.payment.attempts",
         "channel", "web", "outcome", "success");
 registry.counter("business.payment.attempts",
         "channel", "not_applicable", "outcome", "rejected");
 ~~~
 
-Không bỏ cặp key/value khi dữ liệu đầu vào null. Chuẩn hóa thành một giá trị fallback trước khi tạo meter.
+Do not omit a key/value pair when the input data is null. Normalize it into a fallback value before creating the meter.
 
-## Xây dựng schema tag tập trung
+## Building a centralized tag schema
 
-Một cách hiệu quả để tránh sai khác giữa các component là tạo helper sinh tags. Helper phải luôn trả về cùng tập key theo cùng thứ tự quy ước:
+An effective way to prevent discrepancies across components is creating a helper that produces tags. The helper must always return the same set of keys in the same conventional order:
 
 ~~~java
 import io.micrometer.core.instrument.Tags;
@@ -331,7 +331,7 @@ public final class PaymentMetricTags {
 }
 ~~~
 
-Mọi component dùng cùng helper:
+Every component uses the same helper:
 
 ~~~java
 Counter.builder("business.payment.attempts")
@@ -340,35 +340,35 @@ Counter.builder("business.payment.attempts")
         .increment();
 ~~~
 
-Không tạo helper riêng trong từng service với quy tắc normalize khác nhau. Nếu cần thêm dimension, cập nhật schema có kiểm soát và thay đổi mọi điểm đăng ký liên quan.
+Do not create separate helpers inside each service with differing normalization rules. If a new dimension is needed, update the schema in a controlled manner and update all related registration points.
 
-### Tag key là một phần của hợp đồng metric
+### Tag keys are part of the metric contract
 
-Với mỗi metric name, ghi rõ:
+For each metric name, document:
 
-- Danh sách tag keys bắt buộc.
-- Ý nghĩa của từng key.
-- Tập giá trị cho phép.
-- Giá trị fallback khi không có dữ liệu.
-- Component hoặc module sở hữu schema.
+- List of required tag keys.
+- Meaning of each key.
+- Allowed value set.
+- Fallback values when data is missing.
+- Component or module owning the schema.
 
-Ví dụ:
+Example:
 
-| Metric name | Tag keys bắt buộc | Giá trị fallback |
+| Metric name | Required tag keys | Fallback values |
 |---|---|---|
 | business.payment.attempts | channel, outcome | unknown, other |
 | worker.job.duration | queue, result | unknown, other |
 | http.server.requests | method, route, outcome | UNKNOWN, NOT_FOUND, UNKNOWN |
 
-Thay đổi tag key cần được review như thay đổi API telemetry. Dashboard, alert, recording rule và truy vấn có thể phụ thuộc vào schema đó.
+Tag key changes should be reviewed like telemetry API changes. Dashboards, alerts, recording rules, and queries may depend on that schema.
 
-## MeterFilter có thể giúp gì?
+## How can MeterFilter help?
 
-MeterFilter cho phép từ chối meter, biến đổi Meter.Id hoặc cấu hình distribution statistics. Filter được áp dụng theo thứ tự và nên được đăng ký trước khi meter đầu tiên được tạo.
+MeterFilter can deny meters, transform Meter.Id, or configure distribution statistics. Filters are applied in order and should be registered before the first meter is created.
 
-### Thêm common tags
+### Adding common tags
 
-Nếu mọi meter cần cùng tag application và region, có thể thêm ở registry:
+If every meter needs the same `application` and `region` tags, you can add them at the registry:
 
 ~~~java
 registry.config().commonTags(
@@ -377,11 +377,11 @@ registry.config().commonTags(
 );
 ~~~
 
-Common tags hữu ích cho dimension triển khai dùng chung. Chúng không thay thế schema tag riêng của metric. Không khai báo cùng key ở cả common tags và meter-specific tags với giá trị khác nhau; chọn một nguồn có thẩm quyền cho mỗi key.
+Common tags are useful for shared deployment dimensions. They do not replace a metric's own tag schema. Do not declare the same key in both common tags and meter-specific tags with different values; designate a single authoritative source for each key.
 
-### Bỏ tag hoặc chuẩn hóa tag value
+### Dropping tags or normalizing tag values
 
-Một số filter tiện ích:
+Some utility filters:
 
 ~~~java
 import io.micrometer.core.instrument.config.MeterFilter;
@@ -398,36 +398,36 @@ registry.config()
         ));
 ~~~
 
-ignoreTags() loại tag key khỏi các meter trong registry. replaceTagValues() chuẩn hóa value của một key. Các filter này có thể giảm cardinality hoặc loại dimension không cần thiết, nhưng chúng cũng có thể làm nhiều identity khác nhau hội tụ thành cùng một meter.
+`ignoreTags()` removes tag keys from meters in the registry. `replaceTagValues()` normalizes values of a key. These filters can reduce cardinality or drop unnecessary dimensions, but they can also cause distinct identities to converge into the same meter.
 
-Trước khi dùng filter để gộp giá trị, hãy xác nhận việc tổng hợp đó có đúng nghĩa nghiệp vụ. Filter không thể biến hai loại meter khác nhau thành hai metric family hợp lệ nếu chúng vẫn dùng cùng tên.
+Before using a filter to merge values, confirm that the aggregation makes business sense. A filter cannot turn two different meter types into two valid metric families if they still share the same name.
 
-### Giới hạn số tag values không sửa được schema thiếu key
+### Limiting tag value counts does not fix a missing-key schema
 
-maximumAllowableTags() giới hạn số giá trị của một tag key cho một nhóm meter name. Nó bảo vệ cardinality; nó không tự thêm tag key bị thiếu cho những meter khác.
+`maximumAllowableTags()` caps the number of values for a tag key across a meter name prefix. It protects cardinality; it does not add missing tag keys to other meters.
 
-Nếu cần chuyển đổi schema, hãy thực hiện ở helper hoặc instrumentation trước khi đăng ký. Dùng MeterFilter như lớp bảo vệ bổ sung, không dùng thay cho một schema thống nhất.
+If schema conversion is needed, perform it in a helper or instrumentation prior to registration. Use MeterFilter as an extra safeguard, not as a substitute for a consistent schema.
 
-### Cẩn thận khi filter làm hai ID hội tụ
+### Watch out when filters make two IDs converge
 
-Ví dụ, filter đổi mọi channel ngoài allow-list thành other. Nếu các registration trước đó khác nhau chỉ ở channel, chúng có thể cùng ánh xạ thành một Meter.Id. Cùng type thì dữ liệu có thể được gộp; khác type có thể gây xung đột.
+For example, a filter maps every channel outside an allow-list to `other`. If prior registrations differed only by channel, they can map to the exact same `Meter.Id`. Same type means data may merge; different types can cause conflicts.
 
-Hãy xem xét cả ID trước filter và sau filter khi chẩn đoán. Không đổi tag key hoặc value toàn cục mà chưa kiểm tra tác động tới các meter đã đăng ký.
+Inspect both pre-filter and post-filter IDs when diagnosing. Do not change tag keys or values globally without checking the impact on already-registered meters.
 
-## Khác biệt phiên bản Prometheus registry
+## Prometheus registry version differences
 
-Không phải mọi phiên bản Prometheus registry xử lý tập tag keys khác nhau theo cùng một cách:
+Not all Prometheus registry versions handle differing tag key sets the same way:
 
-- Các phiên bản Micrometer Prometheus cũ yêu cầu meter cùng name có cùng tập tag keys. Registration không phù hợp có thể bị từ chối; mặc định thường chỉ có warning nên lỗi dễ bị bỏ qua.
-- Hướng dẫn migration Micrometer 1.17.0 ghi nhận việc nâng Prometheus Java client lên 1.7.0 và loại bỏ restriction cũ ở registry đối với tập tag names khác nhau.
-- Tài liệu Micrometer hiện hành vẫn khuyến nghị mạnh rằng các meter cùng name nên dùng cùng tập tag keys. Cách này giữ schema dễ hiểu, dễ truy vấn và tương thích hơn giữa backend.
-- micrometer-registry-prometheus dùng Prometheus Java client mới; micrometer-registry-prometheus-simpleclient dùng client legacy. Hãy kiểm tra dependency và version thực tế trước khi suy luận hành vi.
+- Older Micrometer Prometheus versions required meters sharing a name to have the same tag key set. Non-conforming registrations could be rejected; by default only a warning was logged, making failures easy to miss.
+- The Micrometer 1.17.0 migration guide notes upgrading Prometheus Java client to 1.7.0 and removing the legacy registry restriction on differing tag name sets.
+- Current Micrometer documentation still strongly recommends that meters with the same name use the same tag key set. This keeps schemas clear, easy to query, and more compatible across backends.
+- `micrometer-registry-prometheus` uses the newer Prometheus Java client; `micrometer-registry-prometheus-simpleclient` uses the legacy client. Check actual dependencies and versions before assuming behavior.
 
-Vì vậy, schema nhất quán vẫn là lựa chọn an toàn cho instrumentation đa backend và giúp tránh thay đổi hành vi khi nâng cấp.
+Therefore, a consistent schema remains the safest choice for multi-backend instrumentation and helps avoid behavior shifts during upgrades.
 
-## Bật lỗi registration để phát hiện sớm
+## Enabling registration errors to catch issues early
 
-Mặc định một số registration failure có thể chỉ được ghi log. Trong môi trường test, có thể chuyển registration failure thành exception:
+By default, some registration failures may only be logged. In test environments, you can turn registration failures into exceptions:
 
 ~~~java
 registry.config().onMeterRegistrationFailed((id, reason) -> {
@@ -437,31 +437,31 @@ registry.config().onMeterRegistrationFailed((id, reason) -> {
 });
 ~~~
 
-Với PrometheusMeterRegistry ở các phiên bản hỗ trợ shortcut, có thể bật:
+With `PrometheusMeterRegistry` on versions supporting the shortcut, you can enable:
 
 ~~~java
 prometheusRegistry.throwExceptionOnRegistrationFailure();
 ~~~
 
-Đặt cấu hình này trong test hoặc môi trường phát triển để lỗi schema xuất hiện ngay tại điểm đăng ký. Trong production, chọn chính sách phù hợp với khả năng chịu lỗi của ứng dụng; tối thiểu phải thu thập và cảnh báo registration failure.
+Configure this in tests or development environments so schema errors surface immediately at registration time. In production, choose a policy matching your application's fault tolerance; at minimum, collect and alert on registration failures.
 
-Listener này xử lý các registration failure được registry báo về. Xung đột cùng identity nhưng khác loại meter được kiểm tra trực tiếp trong MeterRegistry và ném IllegalArgumentException; hãy kiểm thử hoặc bắt lỗi đó riêng.
+This listener handles registration failures reported by the registry. Conflicts with the same identity but different meter types are checked directly inside MeterRegistry and throw `IllegalArgumentException`; test or catch that error separately.
 
-## Quy trình chẩn đoán
+## Diagnostic workflow
 
-Khi một metric không xuất hiện, bị gộp hoặc có warning, kiểm tra theo thứ tự:
+When a metric does not appear, gets merged, or logs warnings, check in order:
 
-1. Tìm warning hoặc exception tại thời điểm ứng dụng khởi động và khi meter được tạo.
-2. Xác định metric name chính xác trước và sau naming convention.
-3. Liệt kê tất cả meter cùng name trong registry.
-4. So sánh loại meter và tập tag keys của từng Meter.Id.
-5. Kiểm tra giá trị tag có null, thiếu hoặc được chuẩn hóa khác nhau không.
-6. Kiểm tra common tags và toàn bộ MeterFilter theo thứ tự.
-7. Kiểm tra các meter có cùng name nhưng khác loại hoặc bị Prometheus đổi thành cùng metric family không.
-8. Đọc scrape output để xác minh meter thật sự được export.
-9. So sánh hành vi với version của Micrometer và Prometheus client đang chạy.
+1. Look for warnings or exceptions at application startup and when meters are created.
+2. Identify the exact metric name before and after naming conventions.
+3. List all meters sharing the same name in the registry.
+4. Compare the meter type and tag key set of each `Meter.Id`.
+5. Check whether tag values are null, missing, or normalized differently.
+6. Check common tags and all MeterFilters in order.
+7. Check whether meters share a name with different types or are converted by Prometheus into the same metric family.
+8. Read the scrape output to confirm the meter is actually exported.
+9. Compare behavior against the running Micrometer and Prometheus client versions.
 
-Có thể liệt kê meter trong registry:
+You can list meters in the registry:
 
 ~~~java
 registry.getMeters().stream()
@@ -475,25 +475,25 @@ registry.getMeters().stream()
         });
 ~~~
 
-Đoạn này cho thấy meter đã được đăng ký trong registry và các tag hiện có. Nó không thay thế việc kiểm tra scrape output vì exporter còn áp dụng naming convention và quy tắc riêng.
+This snippet shows meters registered in the registry and their current tags. It does not replace checking scrape output, because the exporter still applies naming conventions and its own rules.
 
-### Dấu hiệu và nguyên nhân thường gặp
+### Common symptoms and causes
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Cảnh báo Gauge đã đăng ký | Nhiều component tạo Gauge cùng ID | Chỉ đăng ký một lần, dùng chung state object |
-| IllegalArgumentException khác loại meter | Counter và Timer dùng cùng name/tags | Đổi metric name theo đại lượng |
-| Prometheus báo khác tập tag keys | Một số registration thiếu tag | Chuẩn hóa schema và dùng fallback value |
-| Meter có trong registry nhưng không có trong scrape | Registration failure hoặc tên export xung đột | Bật failure listener và kiểm tra scrape |
-| Histogram config không thay đổi | Meter đã được đăng ký trước với cùng ID | Cấu hình trước registration hoặc dùng ID riêng khi semantics khác |
-| Nhiều series ngoài dự kiến | Tag values không được chuẩn hóa hoặc filter tạo ID khác nhau | Chuẩn hóa values và rà soát cardinality |
-| Hai meter biến thành cùng series | MeterFilter bỏ/đổi tag làm ID hội tụ | Kiểm tra mapping và ý nghĩa tổng hợp |
+| Gauge already registered warning | Multiple components create Gauges with the same ID | Register only once, share the state object |
+| IllegalArgumentException for different meter type | Counter and Timer use the same name/tags | Rename metrics per measured quantity |
+| Prometheus reports differing tag key sets | Some registrations omit tags | Standardize the schema and use fallback values |
+| Meter in registry, missing from scrape | Registration failure or export name collision | Enable failure listener and inspect scrape |
+| Histogram config unchanged | Meter already registered under the same ID | Configure before registration or use a separate ID for different semantics |
+| Unexpectedly many series | Unnormalized tag values or filters creating distinct IDs | Normalize values and review cardinality |
+| Two meters turn into the same series | MeterFilter drops/renames tags, causing IDs to converge | Check mappings and aggregation semantics |
 
-## Kiểm thử để ngăn lỗi quay lại
+## Testing to prevent regressions
 
-### Kiểm thử đăng ký lặp và khác loại
+### Testing repeated and mismatched-type registrations
 
-SimpleMeterRegistry phù hợp để kiểm tra hành vi lõi của MeterRegistry:
+`SimpleMeterRegistry` is well suited for testing core `MeterRegistry` behavior:
 
 ~~~java
 import io.micrometer.core.instrument.Counter;
@@ -537,11 +537,11 @@ class MeterIdentityTest {
 }
 ~~~
 
-Test thứ nhất xác nhận đăng ký cùng identity không tạo meter thứ hai. Test thứ hai xác nhận xung đột type được phát hiện ngay trong registry lõi.
+The first test verifies that registering the same identity does not create a second meter. The second test verifies that type conflicts are caught immediately in the core registry.
 
-### Kiểm thử schema tag keys
+### Testing the tag key schema
 
-Kiểm tra helper luôn tạo đủ key, kể cả khi input null:
+Verify that the helper always generates the full set of keys, even when inputs are null:
 
 ~~~java
 import io.micrometer.core.instrument.Tag;
@@ -573,64 +573,64 @@ class PaymentMetricTagsTest {
 }
 ~~~
 
-### Kiểm thử Prometheus exporter
+### Testing the Prometheus exporter
 
-SimpleMeterRegistry không mô phỏng các quy tắc export của Prometheus. Nếu production dùng Prometheus, cần thêm integration test với đúng dependency và version registry mà ứng dụng triển khai:
+`SimpleMeterRegistry` does not simulate Prometheus export rules. If production uses Prometheus, add integration tests using the exact dependency and registry version deployed by the application:
 
-- Tạo các meter cùng name qua mọi code path đại diện.
-- Gọi scrape() và xác minh các series cần thiết xuất hiện.
-- Bật registration failure exception trong test nếu registry version hỗ trợ.
-- Xác minh không có warning hoặc registration failure bị bỏ qua.
-- Kiểm tra metric names sau khi áp dụng Prometheus naming convention.
+- Create meters sharing the same name across all representative code paths.
+- Call `scrape()` and verify the required series appear.
+- Enable registration failure exceptions in tests if supported by the registry version.
+- Verify there are no ignored warnings or registration failures.
+- Check metric names after applying Prometheus naming conventions.
 
-Không khóa test vào một hành vi khác phiên bản nếu dự án nâng Micrometer/Prometheus client. Hãy kiểm thử schema mà ứng dụng yêu cầu: các tag keys ổn định, meter type rõ ràng và scrape output hợp lệ.
+Do not lock tests to version-specific behavior if the project upgrades Micrometer/Prometheus client. Test the schema the application requires: stable tag keys, clear meter types, and valid scrape output.
 
-## Những lỗi thường gặp
+## Common mistakes
 
-**Cho rằng gọi builder nhiều lần tạo nhiều meter.** Cùng identity thường trả về meter đã tồn tại. Nếu muốn đại lượng khác, đặt tên khác.
+**Assuming calling a builder multiple times creates multiple meters.** The same identity usually returns the existing meter. If you want a different quantity, use a different name.
 
-**Dùng cùng name cho Counter và Timer.** Cùng name/tag identity nhưng khác type sẽ gây exception. Timer đã có count nên thường không cần Counter trùng tên.
+**Using the same name for Counter and Timer.** Same name/tag identity with different types throws an exception. A Timer already has count, so a duplicate-named Counter is rarely needed.
 
-**Đăng ký Gauge từ object cục bộ.** Gauge có thể giữ weak reference; giữ state object trong bean hoặc field có vòng đời dài.
+**Registering a Gauge from a local object.** A Gauge can hold a weak reference; keep the state object in a long-lived bean or field.
 
-**Chỉ thêm tag khi có giá trị.** Các registration của cùng metric name sẽ có tập keys khác nhau. Luôn cung cấp fallback hoặc tách metric name.
+**Adding a tag only when a value is present.** Registrations of the same metric name will end up with different key sets. Always supply a fallback or split the metric name.
 
-**Dùng giá trị fallback không có semantics.** unknown, other và not_applicable cần ý nghĩa riêng, không dùng tùy tiện.
+**Using fallback values without semantics.** `unknown`, `other`, and `not_applicable` should have distinct meanings, not be used arbitrarily.
 
-**Cho rằng Prometheus registry mọi version đều xử lý tag keys giống nhau.** Kiểm tra Micrometer và Prometheus client version; vẫn giữ schema thống nhất để tương thích.
+**Assuming every Prometheus registry version handles tag keys identically.** Check Micrometer and Prometheus client versions; maintain a consistent schema regardless for compatibility.
 
-**Dùng MeterFilter để che lỗi thiết kế.** Filter có thể loại hoặc đổi tag, nhưng cũng có thể gộp series. Sửa schema ở nguồn trước.
+**Using MeterFilter to hide schema design flaws.** Filters can drop or rename tags, but can also merge series. Fix the schema at the source first.
 
-**Đặt common tag trùng với tag cục bộ.** Nhiều nguồn cùng sở hữu một key có thể gây giá trị không nhất quán. Chỉ định một nguồn có thẩm quyền.
+**Defining a common tag that collides with a local tag.** Multiple sources owning the same key can cause inconsistent values. Designate one authoritative source.
 
-**Bỏ qua registration warning.** Một meter không được đăng ký có thể khiến dashboard thiếu dữ liệu dù code vẫn chạy.
+**Ignoring registration warnings.** An unregistered meter can leave dashboards missing data even though code still executes.
 
-**Chỉ test SimpleMeterRegistry.** Test lõi không xác minh naming convention và quy tắc scrape của backend. Thêm integration test exporter đang dùng.
+**Testing only with SimpleMeterRegistry.** Core tests do not verify backend naming conventions and scrape rules. Add integration tests for the active exporter.
 
-## Checklist triển khai
+## Implementation checklist
 
-1. Định nghĩa metric name theo một đại lượng và semantics rõ ràng.
-2. Xác định tag key set cố định cho mỗi metric name.
-3. Chuẩn hóa tag values và xử lý null bằng fallback có ý nghĩa.
-4. Dùng cùng meter type cho cùng identity.
-5. Tách Counter, Timer, Gauge và DistributionSummary bằng metric names phù hợp.
-6. Đăng ký Gauge một lần và giữ state object đủ lâu.
-7. Cấu hình description, base unit và histogram trước lần registration đầu.
-8. Đăng ký common tags và MeterFilter trước khi meter được tạo.
-9. Kiểm tra filter không làm các ID khác nhau hội tụ ngoài ý muốn.
-10. Bật registration failure listener trong test.
-11. Kiểm tra tag keys và Meter.Id trong registry.
-12. Kiểm tra scrape output bằng đúng Prometheus registry version.
-13. Rà soát warning sau khi nâng cấp Micrometer hoặc exporter.
+1. Define each metric name around a single quantity and clear semantics.
+2. Define a fixed tag key set for each metric name.
+3. Normalize tag values and handle nulls with meaningful fallbacks.
+4. Use the same meter type for the same identity.
+5. Separate Counter, Timer, Gauge, and DistributionSummary with appropriate metric names.
+6. Register Gauges once and keep state objects alive long enough.
+7. Configure description, base unit, and histograms before the first registration.
+8. Register common tags and MeterFilters before meters are created.
+9. Verify filters do not cause distinct IDs to converge unintentionally.
+10. Enable registration failure listeners in tests.
+11. Inspect tag keys and `Meter.Id` in the registry.
+12. Verify scrape output with the exact Prometheus registry version.
+13. Review warnings after upgrading Micrometer or exporters.
 
-## Kết luận
+## Conclusion
 
-Lỗi đăng ký meter thường xuất phát từ việc nhiều thành phần không dùng chung một quy ước về name, type và tag schema. Cùng identity được đăng ký lặp sẽ dùng meter đầu tiên; cùng identity nhưng khác type gây lỗi; còn cùng metric name với tập tag keys khác nhau có thể làm exporter từ chối hoặc xử lý khác nhau theo phiên bản. Hãy đặt metric name theo đại lượng, dùng helper tạo tag schema cố định, chuẩn hóa giá trị thiếu, cấu hình MeterFilter trước registration và kiểm thử cả registry lẫn scrape output. Những quy tắc này giúp metrics nhất quán khi ứng dụng mở rộng hoặc thay đổi backend.
+Meter registration errors usually stem from multiple components not sharing a single convention for names, types, and tag schemas. Repeated registration of the same identity reuses the first meter; same identity with different types throws an error; and sharing a metric name with differing tag key sets can cause exporters to reject registrations or behave differently across versions. Name metrics after their measured quantities, use a helper for a fixed tag schema, normalize missing values, configure MeterFilters prior to registration, and test both the registry and scrape output. These practices keep metrics consistent as applications grow or change backends.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer - MeterRegistry API](https://docs.micrometer.io/micrometer/reference/api.html): cách registry quản lý meter và identity.
-- [Micrometer - Prometheus Registry](https://docs.micrometer.io/micrometer/reference/implementations/prometheus): yêu cầu schema tag keys nhất quán, scrape output và xử lý registration failure.
-- [Micrometer - Meter Filters](https://docs.micrometer.io/micrometer/reference/concepts/meter-filters.html): biến đổi Meter.Id, common tags, ignoreTags, replaceTagValues và giới hạn tag values.
-- [Micrometer 1.17 Migration Guide](https://github.com/micrometer-metrics/micrometer/wiki/1.17-Migration-Guide): thay đổi Prometheus Java client và hành vi metric name/label khi nâng cấp.
-- [Micrometer MeterRegistry source](https://github.com/micrometer-metrics/micrometer/blob/main/micrometer-core/src/main/java/io/micrometer/core/instrument/MeterRegistry.java): hành vi đăng ký cùng ID và kiểm tra meter type.
+- [Micrometer - MeterRegistry API](https://docs.micrometer.io/micrometer/reference/api.html): how the registry manages meters and identity.
+- [Micrometer - Prometheus Registry](https://docs.micrometer.io/micrometer/reference/implementations/prometheus): consistent tag key schema requirements, scrape output, and registration failure handling.
+- [Micrometer - Meter Filters](https://docs.micrometer.io/micrometer/reference/concepts/meter-filters.html): Meter.Id transformations, common tags, ignoreTags, replaceTagValues, and tag value limits.
+- [Micrometer 1.17 Migration Guide](https://github.com/micrometer-metrics/micrometer/wiki/1.17-Migration-Guide): Prometheus Java client changes and metric name/label behavior on upgrade.
+- [Micrometer MeterRegistry source](https://github.com/micrometer-metrics/micrometer/blob/main/micrometer-core/src/main/java/io/micrometer/core/instrument/MeterRegistry.java): registration behavior for the same ID and meter type checks.

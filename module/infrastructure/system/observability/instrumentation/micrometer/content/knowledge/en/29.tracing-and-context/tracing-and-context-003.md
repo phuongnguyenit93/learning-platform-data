@@ -1,42 +1,42 @@
-# Phân biệt MeterRegistry, ObservationRegistry và cấu hình xuất trace
+# Distinguishing MeterRegistry, ObservationRegistry, and Trace Export Configuration
 
-Micrometer dùng hai registry có trách nhiệm khác nhau. MeterRegistry quản lý các meter như Counter, Gauge, Timer và DistributionSummary, đồng thời là điểm kết nối với registry implementation để xuất metrics. ObservationRegistry quản lý vòng đời Observation, current scope, convention, predicate và các ObservationHandler. Một handler có thể chuyển Observation thành metrics; handler tracing có thể chuyển Observation thành span.
+Micrometer uses two registries with different responsibilities. MeterRegistry manages meters such as Counter, Gauge, Timer, and DistributionSummary, and serves as the integration point with a registry implementation for exporting metrics. ObservationRegistry manages the Observation lifecycle, current scope, conventions, predicates, and ObservationHandlers. One handler can turn an Observation into metrics; a tracing handler can turn an Observation into a span.
 
-Vì vậy, ObservationRegistry không phải nơi lưu metrics và MeterRegistry không phải nơi tạo hay xuất trace. Hai registry có thể cùng tham gia một luồng instrumentation: ứng dụng tạo Observation, handler metrics ghi meter vào MeterRegistry, handler tracing tạo span qua Micrometer Tracing, rồi exporter gửi span đến collector hoặc backend.
+Therefore, ObservationRegistry is not where metrics are stored, and MeterRegistry is not where traces are created or exported. Both registries can participate in the same instrumentation flow: the application creates an Observation, a metrics handler records meters into MeterRegistry, a tracing handler creates spans via Micrometer Tracing, and an exporter sends spans to a collector or backend.
 
-Bài học thuộc module OBSERVABILITY_INSTRUMENTATION_MICROMETER. Module này hướng dẫn sử dụng Micrometer để đo lường ứng dụng Java bằng counter, gauge, timer, distribution summary và nhãn có kiểm soát; tích hợp Spring Boot, xuất metrics đến hệ giám sát, kiểm soát cardinality, kiểm thử instrumentation và diễn giải số đo vận hành.
+This lesson belongs to the OBSERVABILITY_INSTRUMENTATION_MICROMETER module. This module teaches how to instrument Java applications with Micrometer using counters, gauges, timers, distribution summaries, and controlled tags; integrate with Spring Boot, export metrics to monitoring systems, control cardinality, test instrumentation, and interpret operational measurements.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt vai trò và vòng đời của MeterRegistry với ObservationRegistry.
-- Giải thích Observation, Observation.Context, ObservationConvention và ObservationHandler.
-- Mô tả cách một Observation tạo metrics và tracing span qua các handler khác nhau.
-- Phân biệt registry metrics với tracing bridge và span exporter.
-- Chọn dependency cho Prometheus, OTLP, OpenTelemetry hoặc Zipkin.
-- Cấu hình sampling và endpoint xuất trace trong Spring Boot.
-- Hiểu vì sao cấu hình OTLP metrics không tự bật OTLP trace export.
-- Kiểm soát low-cardinality và high-cardinality attributes.
-- Kiểm thử metrics và trace theo từng pipeline.
+- Distinguish the roles and lifecycles of MeterRegistry and ObservationRegistry.
+- Explain Observation, Observation.Context, ObservationConvention, and ObservationHandler.
+- Describe how one Observation generates metrics and tracing spans through different handlers.
+- Distinguish a metrics registry from a tracing bridge and a span exporter.
+- Select dependencies for Prometheus, OTLP, OpenTelemetry, or Zipkin.
+- Configure trace sampling and export endpoints in Spring Boot.
+- Understand why configuring OTLP metrics does not automatically enable OTLP trace export.
+- Control low-cardinality and high-cardinality attributes.
+- Test metrics and traces independently per pipeline.
 
-## 1. Hai registry giải quyết hai bài toán khác nhau
+## 1. Two Registries Solve Two Different Problems
 
-MeterRegistry là nơi đăng ký và truy xuất các meter. Một meter có tên, loại, tag và metadata; registry implementation chuyển dữ liệu sang định dạng hoặc giao thức của hệ thống giám sát.
+MeterRegistry is where meters are registered and retrieved. A meter has a name, type, tags, and metadata; the registry implementation converts the data into the format or protocol of the monitoring system.
 
-ObservationRegistry quản lý các Observation được tạo trong ứng dụng. Nó giữ cấu hình về convention, predicate và handler; đồng thời hỗ trợ truy xuất Observation hiện hành trong scope. Bản thân ObservationRegistry không lưu time series và không gửi span đến backend.
+ObservationRegistry manages Observations created in the application. It holds configuration for conventions, predicates, and handlers, and supports retrieving the current in-scope Observation. ObservationRegistry itself does not store time series and does not send spans to a backend.
 
-| Tiêu chí | MeterRegistry | ObservationRegistry |
+| Criterion | MeterRegistry | ObservationRegistry |
 | --- | --- | --- |
-| Mục đích | Quản lý và xuất metrics | Điều phối vòng đời Observation |
-| Đối tượng chính | Counter, Gauge, Timer, DistributionSummary | Observation và Observation.Context |
-| API thường dùng | counter(), timer(), gauge(), register() | createNotStarted(), start(), observe(), openScope() |
-| Cấu hình | MeterFilter, common tags, naming convention | ObservationHandler, ObservationConvention, ObservationPredicate |
-| Đầu ra | Metrics qua registry exporter hoặc scrape endpoint | Sự kiện Observation cho các handler |
-| Có tự xuất trace không? | Không | Không; cần tracing handler và exporter |
-| Có tự lưu metrics không? | Có, qua các meter của registry | Không |
+| Purpose | Manage and export metrics | Coordinate the Observation lifecycle |
+| Primary objects | Counter, Gauge, Timer, DistributionSummary | Observation and Observation.Context |
+| Common APIs | counter(), timer(), gauge(), register() | createNotStarted(), start(), observe(), openScope() |
+| Configuration | MeterFilter, common tags, naming convention | ObservationHandler, ObservationConvention, ObservationPredicate |
+| Output | Metrics via registry exporter or scrape endpoint | Observation events for handlers |
+| Exports traces on its own? | No | No; requires a tracing handler and exporter |
+| Stores metrics on its own? | Yes, through the registry's meters | No |
 
-Có thể inject cả hai registry vào cùng một component:
+Both registries can be injected into the same component:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -59,11 +59,11 @@ public class CheckoutInstrumentation {
 }
 ```
 
-Trong Spring Boot, các bean này thường được auto-configure. Khi dùng ứng dụng Java độc lập, cần tạo và cấu hình chúng phù hợp với các handler và exporter muốn sử dụng.
+In Spring Boot, these beans are usually auto-configured. In a standalone Java application, create and configure them according to the handlers and exporters you want to use.
 
-## 2. MeterRegistry quản lý metrics
+## 2. MeterRegistry Manages Metrics
 
-MeterRegistry là abstraction trung tâm của Micrometer Metrics. Ứng dụng có thể đăng ký meter trực tiếp:
+MeterRegistry is the central abstraction of Micrometer Metrics. An application can register meters directly:
 
 ```java
 Counter completed = meterRegistry.counter(
@@ -81,19 +81,19 @@ completed.increment();
 paymentDuration.record(() -> paymentService.pay());
 ```
 
-MeterRegistry có thể là:
+MeterRegistry can be:
 
-- SimpleMeterRegistry để kiểm thử hoặc giữ số liệu trong bộ nhớ.
-- PrometheusMeterRegistry để cung cấp dữ liệu qua endpoint scrape.
-- OtlpMeterRegistry để xuất metrics bằng OTLP.
-- Một registry implementation khác như Datadog, Graphite hoặc Wavefront.
-- CompositeMeterRegistry để phân phối cùng phép ghi nhận đến nhiều registry thành viên.
+- SimpleMeterRegistry for testing or holding measurements in memory.
+- PrometheusMeterRegistry for exposing data via a scrape endpoint.
+- OtlpMeterRegistry for exporting metrics via OTLP.
+- Another registry implementation such as Datadog, Graphite, or Wavefront.
+- CompositeMeterRegistry for distributing the same recordings to multiple member registries.
 
-MeterRegistry tập trung vào metrics. Nó không quản lý quan hệ parent-child giữa span, trace context, propagation header hoặc vòng đời Observation.
+MeterRegistry focuses on metrics. It does not manage parent-child relationships between spans, trace context, propagation headers, or the Observation lifecycle.
 
-### Metrics được xuất như thế nào?
+### How Are Metrics Exported?
 
-Luồng phổ biến với Prometheus:
+Common flow with Prometheus:
 
 ```mermaid
 flowchart LR
@@ -104,7 +104,7 @@ flowchart LR
     D --> E
 ```
 
-Với OTLP metrics:
+With OTLP metrics:
 
 ```mermaid
 flowchart LR
@@ -114,29 +114,29 @@ flowchart LR
     D --> E["Metrics backend"]
 ```
 
-Exporter và backend có thể khác nhau, nhưng điểm ghi nhận vẫn là MeterRegistry. Nếu dùng CompositeMeterRegistry, một phép ghi nhận có thể được gửi đến nhiều registry thành viên.
+The exporter and backend can differ, but the recording point remains MeterRegistry. When using CompositeMeterRegistry, one recording can be sent to multiple member registries.
 
-## 3. ObservationRegistry điều phối Observation
+## 3. ObservationRegistry Coordinates Observations
 
-Observation biểu diễn một thao tác cần quan sát, chẳng hạn xử lý checkout, truy vấn repository hoặc gọi dịch vụ thanh toán. ObservationRegistry là nơi cấu hình các handler sẽ nhận sự kiện khi Observation bắt đầu, mở scope, ghi nhận lỗi hoặc kết thúc.
+An Observation represents an operation to observe, such as processing a checkout, querying a repository, or calling a payment service. ObservationRegistry is where you configure handlers that receive events when an Observation starts, opens a scope, records an error, or stops.
 
-Các thành phần quan trọng:
+Key components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| Observation | Đại diện một thao tác được quan sát |
-| Observation.Context | Lưu dữ liệu dùng chung trong vòng đời Observation |
-| ObservationRegistry | Quản lý cấu hình và current Observation |
-| ObservationHandler | Phản ứng với các sự kiện lifecycle |
-| ObservationConvention | Chuẩn hóa tên, contextual name và key-value |
-| ObservationPredicate | Quyết định Observation có được tạo hoặc xử lý hay không |
-| Observation.Scope | Đặt Observation thành current trong một phạm vi thực thi |
+| Observation | Represents an observed operation |
+| Observation.Context | Holds shared data across the Observation lifecycle |
+| ObservationRegistry | Manages configuration and the current Observation |
+| ObservationHandler | Reacts to lifecycle events |
+| ObservationConvention | Standardizes names, contextual names, and key-values |
+| ObservationPredicate | Decides whether an Observation is created or processed |
+| Observation.Scope | Sets an Observation as current within an execution scope |
 
-Một Observation có thể được nhiều handler xử lý. Ví dụ, một handler tạo Timer và handler khác tạo span. Nhờ vậy, instrumentation nghiệp vụ chỉ cần khai báo một Observation mà vẫn có thể tạo ra nhiều loại telemetry.
+One Observation can be handled by multiple handlers. For example, one handler creates a Timer and another creates a span. Consequently, business instrumentation only needs to declare one Observation and can still produce multiple telemetry types.
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng tạo Observation"] --> B["ObservationRegistry"]
+    A["Application creates Observation"] --> B["ObservationRegistry"]
     B --> C["Observation lifecycle"]
     C --> D["ObservationHandler"]
     D --> E["DefaultMeterObservationHandler"]
@@ -147,11 +147,11 @@ flowchart TD
     I --> J["Span exporter"]
 ```
 
-ObservationRegistry không quyết định backend metrics hoặc trace. Nó điều phối handler; từng handler kết nối với abstraction tương ứng.
+ObservationRegistry does not decide the metrics or trace backend. It coordinates handlers; each handler connects to its corresponding abstraction.
 
-## 4. Một Observation có thể tạo metrics và trace
+## 4. One Observation Can Produce Both Metrics and Traces
 
-Ví dụ tạo Observation cho một luồng checkout:
+Example creating an Observation for a checkout flow:
 
 ```java
 import io.micrometer.observation.Observation;
@@ -176,95 +176,95 @@ public final class CheckoutService {
     }
 
     private CheckoutResult processCheckout(CheckoutCommand command) {
-        // Xác thực, thanh toán và tạo đơn hàng
+        // Validate, process payment, and create order
         return CheckoutResult.completed();
     }
 }
 ```
 
-Đoạn code tạo một Observation, thêm key-value và bao quanh logic nghiệp vụ bằng observe(). Các handler được cấu hình trong ObservationRegistry quyết định cách xử lý:
+The code creates an Observation, attaches key-values, and wraps business logic with observe(). The handlers configured on ObservationRegistry decide how it is processed:
 
-- Meter handler có thể tạo Timer cho thời gian checkout và gắn low-cardinality key-value làm metric tags.
-- Tracing handler có thể tạo span, gắn thông tin phù hợp và liên kết với trace hiện hành.
-- Logging hoặc handler tùy chỉnh có thể dùng context để bổ sung metadata cho log.
+- A meter handler can create a Timer for checkout duration and attach low-cardinality key-values as metric tags.
+- A tracing handler can create a span, attach appropriate details, and link it to the current trace.
+- A logging or custom handler can use the context to enrich logs with metadata.
 
-Nếu không có meter handler, Observation không tự tạo Timer. Nếu không có tracing handler, Observation cũng không tự tạo span. Việc gọi observe() chỉ phát lifecycle events cho các handler đã đăng ký.
+Without a meter handler, an Observation does not automatically create a Timer. Without a tracing handler, an Observation does not automatically create a span either. Calling observe() simply emits lifecycle events to the registered handlers.
 
-### Metrics trực tiếp và metrics từ Observation
+### Direct Metrics vs. Metrics from Observation
 
-Có hai cách instrument thường gặp:
+There are two common ways to instrument:
 
-| Cách | API | Khi phù hợp |
+| Approach | API | When appropriate |
 | --- | --- | --- |
-| Ghi meter trực tiếp | MeterRegistry.counter(), Timer.record() | Đo sự kiện hoặc trạng thái có ngữ nghĩa metric rõ ràng |
-| Instrument qua Observation | Observation.createNotStarted(...).observe(...) | Đo một thao tác nghiệp vụ có thể cần metrics, trace và context chung |
+| Record meters directly | MeterRegistry.counter(), Timer.record() | Measuring an event or state with clear metric semantics |
+| Instrument via Observation | Observation.createNotStarted(...).observe(...) | Measuring a business operation that may need metrics, traces, and shared context |
 
-Không cần chuyển mọi Counter hoặc Gauge sang Observation. Ví dụ, queue depth là trạng thái hiện tại phù hợp với Gauge trực tiếp. Một request hoặc thao tác nghiệp vụ có thời gian thực thi thường phù hợp với Observation vì có thể tạo cả Timer và span.
+There is no need to convert every Counter or Gauge to an Observation. For example, queue depth is a current state well suited to a direct Gauge. A request or business operation with execution duration usually fits Observation because it can produce both a Timer and a span.
 
-## 5. ObservationHandler nối Observation với registry tương ứng
+## 5. ObservationHandler Connects Observations to the Corresponding Registry
 
-ObservationHandler nhận sự kiện từ Observation lifecycle. Một số handler tiêu biểu:
+ObservationHandler receives events from the Observation lifecycle. Typical handlers include:
 
-- DefaultMeterObservationHandler chuyển Observation thành meter trong MeterRegistry.
-- Tracing handler của Micrometer Tracing chuyển Observation thành span thông qua Tracer.
-- Handler tùy chỉnh có thể cập nhật MDC, ghi log hoặc bổ sung metadata cho một hệ thống nội bộ.
+- DefaultMeterObservationHandler translates Observations into meters in MeterRegistry.
+- Micrometer Tracing handlers translate Observations into spans via Tracer.
+- Custom handlers can update MDC, write logs, or add metadata for an internal system.
 
-Với Spring Boot, các handler phù hợp thường được auto-configure khi dependency tương ứng có trên classpath. Nếu ứng dụng chỉ thêm Actuator và Prometheus registry, metrics có thể được xuất nhưng chưa chắc có tracing span. Để tạo span, cần thêm tracing bridge và exporter phù hợp.
+With Spring Boot, the appropriate handlers are usually auto-configured when the corresponding dependencies are on the classpath. If an application only adds Actuator and a Prometheus registry, metrics can be exported, but tracing spans will not necessarily exist. To produce spans, add a suitable tracing bridge and exporter.
 
-Trong ứng dụng độc lập, cần tự cấu hình ObservationRegistry và các handler mong muốn. Tránh tạo một ObservationRegistry mới bên trong mỗi service nếu mục tiêu là dùng chung tracing, metrics và context đã cấu hình ở cấp ứng dụng.
+In a standalone application, configure ObservationRegistry and the desired handlers manually. Avoid creating a new ObservationRegistry inside each service if the goal is to share application-wide configured tracing, metrics, and context.
 
-### ObservationConvention và ObservationPredicate
+### ObservationConvention and ObservationPredicate
 
-ObservationConvention quyết định tên Observation, contextual name và key-value chuẩn hóa. Ví dụ, convention có thể dùng tên `checkout.process`, thêm low-cardinality key `operation=checkout` và high-cardinality key `order.id`.
+ObservationConvention determines the Observation name, contextual name, and standardized key-values. For example, a convention might use the name `checkout.process`, add low-cardinality key `operation=checkout`, and high-cardinality key `order.id`.
 
-ObservationPredicate cho phép bỏ qua một Observation theo điều kiện. Ví dụ, có thể loại các thao tác health check hoặc một số request nội bộ khỏi instrumentation nếu chúng không có giá trị phân tích.
+ObservationPredicate allows skipping an Observation conditionally. For example, health check operations or certain internal requests can be excluded from instrumentation if they add no analytical value.
 
-Convention và predicate thuộc ObservationRegistry; MeterFilter thuộc MeterRegistry. Không nhầm hai cơ chế này:
+Conventions and predicates belong to ObservationRegistry; MeterFilter belongs to MeterRegistry. Do not confuse these two mechanisms:
 
-| Cơ chế | Áp dụng ở đâu? | Mục đích |
+| Mechanism | Where applied | Purpose |
 | --- | --- | --- |
-| ObservationConvention | Khi tạo Observation | Chuẩn hóa tên và key-value |
-| ObservationPredicate | Khi đánh giá Observation | Bỏ qua Observation không cần thiết |
-| MeterFilter | Khi đăng ký meter | Accept, deny, map và configure meter |
-| MeterRegistryCustomizer | Khi cấu hình registry | Common tags và chính sách chung |
+| ObservationConvention | When creating an Observation | Standardize names and key-values |
+| ObservationPredicate | When evaluating an Observation | Skip unnecessary Observations |
+| MeterFilter | When registering meters | Accept, deny, map, and configure meters |
+| MeterRegistryCustomizer | When configuring the registry | Common tags and shared policies |
 
-## 6. Tracing cần Micrometer Tracing bridge và exporter
+## 6. Tracing Requires a Micrometer Tracing Bridge and Exporter
 
-Micrometer Tracing cung cấp abstraction để ứng dụng và instrumentation không phải phụ thuộc trực tiếp vào API riêng của Brave hoặc OpenTelemetry. Bridge chuyển abstraction Micrometer Tracing sang tracer implementation cụ thể.
+Micrometer Tracing provides an abstraction so applications and instrumentation do not depend directly on Brave- or OpenTelemetry-specific APIs. A bridge translates the Micrometer Tracing abstraction to a concrete tracer implementation.
 
-Các thành phần trong pipeline:
+Components in the pipeline:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| ObservationRegistry | Điều phối Observation lifecycle |
-| TracingObservationHandler | Chuyển Observation thành tracing operation |
-| Micrometer Tracer | Abstraction tạo và quản lý span |
-| Tracing bridge | Kết nối Micrometer Tracing với Brave hoặc OpenTelemetry |
-| Span exporter/reporter | Gửi span ra khỏi process |
-| Collector/backend | Nhận, xử lý, lưu trữ và truy vấn trace |
+| ObservationRegistry | Coordinates the Observation lifecycle |
+| TracingObservationHandler | Translates an Observation into a tracing operation |
+| Micrometer Tracer | Abstraction for creating and managing spans |
+| Tracing bridge | Connects Micrometer Tracing to Brave or OpenTelemetry |
+| Span exporter/reporter | Sends spans out of the process |
+| Collector/backend | Receives, processes, stores, and queries traces |
 
-Hai lựa chọn phổ biến:
+Two common choices:
 
-- OpenTelemetry bridge: dùng `micrometer-tracing-bridge-otel`, kết hợp exporter tương ứng như `opentelemetry-exporter-otlp`.
-- Brave bridge: dùng `micrometer-tracing-bridge-brave`, kết hợp reporter như `zipkin-reporter-brave`.
+- OpenTelemetry bridge: use `micrometer-tracing-bridge-otel`, paired with a corresponding exporter such as `opentelemetry-exporter-otlp`.
+- Brave bridge: use `micrometer-tracing-bridge-brave`, paired with a reporter such as `zipkin-reporter-brave`.
 
-Chỉ thêm tracing bridge chưa chắc đã gửi span ra ngoài. Cần có exporter hoặc reporter được cấu hình và endpoint nhận dữ liệu có thể truy cập.
+Simply adding a tracing bridge does not guarantee spans are sent out. You need a configured exporter or reporter and a reachable receiving endpoint.
 
-### OTLP metrics registry không phải OTLP trace exporter
+### OTLP Metrics Registry Is Not an OTLP Trace Exporter
 
-Đây là điểm dễ nhầm khi cấu hình:
+This is a frequent point of confusion during configuration:
 
-- `micrometer-registry-otlp` là registry xuất metrics qua OTLP.
-- `micrometer-tracing-bridge-otel` kết nối Micrometer Tracing với OpenTelemetry.
-- `opentelemetry-exporter-otlp` gửi span qua OTLP.
+- `micrometer-registry-otlp` is a registry that exports metrics over OTLP.
+- `micrometer-tracing-bridge-otel` connects Micrometer Tracing to OpenTelemetry.
+- `opentelemetry-exporter-otlp` sends spans over OTLP.
 
-Nếu ứng dụng chỉ thêm `micrometer-registry-otlp`, backend có thể nhận metrics nhưng không vì thế mà nhận trace. Muốn xuất cả hai, phải cấu hình riêng metrics pipeline và tracing pipeline.
+If an application only adds `micrometer-registry-otlp`, the backend can receive metrics, but that does not cause it to receive traces. To export both, configure the metrics pipeline and the tracing pipeline separately.
 
-## 7. Cấu hình trong Spring Boot
+## 7. Configuration in Spring Boot
 
-Spring Boot Actuator có thể auto-configure MeterRegistry và ObservationRegistry. Khi tracing bridge và exporter tương ứng có trên runtime classpath, Boot có thể cấu hình Tracer, propagation và các ObservationHandler phù hợp.
+Spring Boot Actuator can auto-configure MeterRegistry and ObservationRegistry. When the corresponding tracing bridge and exporter are on the runtime classpath, Boot can configure Tracer, propagation, and the appropriate ObservationHandlers.
 
-Ví dụ với Gradle, dùng Prometheus cho metrics và OpenTelemetry OTLP cho trace:
+Example with Gradle, using Prometheus for metrics and OpenTelemetry OTLP for traces:
 
 ```kotlin
 dependencies {
@@ -277,9 +277,9 @@ dependencies {
 }
 ```
 
-Spring Boot dependency management nên quản lý phiên bản tương thích. Không tự nâng riêng Micrometer Tracing, bridge hoặc OpenTelemetry exporter nếu chưa kiểm tra BOM và compatibility matrix của phiên bản Boot đang dùng.
+Spring Boot dependency management should manage compatible versions. Do not upgrade Micrometer Tracing, bridges, or OpenTelemetry exporters individually without checking the BOM and compatibility matrix for your Boot version.
 
-Nếu dùng Brave và Zipkin, thay các dependency tracing bằng:
+If using Brave and Zipkin, replace the tracing dependencies with:
 
 ```kotlin
 dependencies {
@@ -288,69 +288,69 @@ dependencies {
 }
 ```
 
-Không đưa cả hai bridge vào cùng ứng dụng trừ khi có lý do rõ ràng và cấu hình riêng. Một ứng dụng thông thường nên chọn một tracer implementation để tránh tạo nhiều tracing pipeline không cần thiết.
+Do not put both bridges into the same application unless there is an explicit reason and separate configuration. A typical application should pick one tracer implementation to avoid creating multiple unnecessary tracing pipelines.
 
-### Sampling và endpoint Zipkin
+### Sampling and Zipkin Endpoint
 
-Ví dụ cấu hình sampling và Zipkin exporter trong Spring Boot:
+Example sampling and Zipkin exporter configuration in Spring Boot:
 
 ```properties
 management.tracing.sampling.probability=0.1
 management.zipkin.tracing.endpoint=http://zipkin:9411/api/v2/spans
 ```
 
-Sampling probability bằng 0.1 yêu cầu lấy mẫu khoảng 10% trace mới theo chính sách sampler. Giá trị phù hợp phụ thuộc lưu lượng, chi phí lưu trữ và yêu cầu điều tra. Trong môi trường phát triển có thể tăng tỷ lệ để dễ quan sát; production nên chọn theo ngân sách và nhu cầu vận hành.
+A sampling probability of 0.1 requests sampling roughly 10% of new traces under the sampler policy. The right value depends on traffic volume, storage cost, and investigation needs. In development environments you can raise the rate for easier observation; production should be chosen based on budget and operational needs.
 
-Với OpenTelemetry OTLP exporter, có thể cấu hình endpoint theo property được phiên bản Spring Boot hỗ trợ hoặc dùng các biến môi trường chuẩn của OpenTelemetry SDK khi exporter được cấu hình để đọc chúng:
+With the OpenTelemetry OTLP exporter, you can configure the endpoint via properties supported by your Spring Boot version or use standard OpenTelemetry SDK environment variables when the exporter is configured to read them:
 
 ```bash
 OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://otel-collector:4318/v1/traces
 OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
 ```
 
-Biến `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` chỉ định endpoint riêng cho traces. Nếu dùng `OTEL_EXPORTER_OTLP_ENDPOINT`, exporter có thể tự thêm signal path như `/v1/traces`; hãy kiểm tra semantics của exporter và phiên bản SDK. HTTP/protobuf thường dùng port 4318, còn OTLP gRPC thường dùng port 4317.
+The `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` variable specifies the endpoint specifically for traces. If using `OTEL_EXPORTER_OTLP_ENDPOINT`, the exporter may append a signal path such as `/v1/traces`; check the semantics of your exporter and SDK version. HTTP/protobuf typically uses port 4318, while OTLP gRPC typically uses port 4317.
 
-Không dùng property metrics như `management.otlp.metrics.export.url` để suy ra endpoint trace. Cấu hình export metrics và traces là hai cấu hình riêng.
+Do not use a metrics property such as `management.otlp.metrics.export.url` to infer the trace endpoint. Metrics export and trace export are two separate configurations.
 
-### Công bố metrics và trace không giống nhau
+### Publishing Metrics and Traces Works Differently
 
-Với Prometheus, endpoint metrics thường cần expose:
+With Prometheus, the metrics endpoint usually needs to be exposed:
 
 ```properties
 management.endpoints.web.exposure.include=health,prometheus
 ```
 
-Prometheus server chủ động scrape endpoint. Với tracing exporter dạng push, ứng dụng hoặc SDK gửi span đến Zipkin, Collector hoặc backend theo cơ chế exporter. Không cần expose một HTTP Actuator endpoint cho Prometheus để span được gửi đi.
+The Prometheus server actively scrapes the endpoint. With push-based tracing exporters, the application or SDK sends spans to Zipkin, a Collector, or a backend via the exporter mechanism. There is no need to expose a Prometheus-style HTTP Actuator endpoint for spans to be sent.
 
-## 8. Sampling ảnh hưởng trace, không phải phép đo metrics thông thường
+## 8. Sampling Affects Traces, Not Normal Metric Measurements
 
-Tracing sampling quyết định trace/span nào được giữ và xuất. Metrics có mục tiêu khác: tổng hợp số lượng, thời gian và trạng thái theo cửa sổ thời gian.
+Tracing sampling decides which traces/spans are kept and exported. Metrics have a different goal: aggregating counts, durations, and states over time windows.
 
-Ví dụ, nếu tracing sampling probability là 0.1:
+For example, if the tracing sampling probability is 0.1:
 
-- Khoảng 10% trace mới có thể được chọn theo sampler.
-- Observation metrics handler vẫn có thể ghi Timer và Counter cho các Observation được instrument.
-- Dashboard metrics vẫn phản ánh tổng lưu lượng theo cơ chế meter.
-- Trace backend chỉ lưu các span được sampling policy chấp nhận.
+- Roughly 10% of new traces may be selected by the sampler.
+- The Observation metrics handler can still record Timers and Counters for instrumented Observations.
+- Metrics dashboards still reflect total traffic per the meter mechanism.
+- The trace backend only stores spans accepted by the sampling policy.
 
-Không dùng tỷ lệ trace được lấy mẫu để ước lượng trực tiếp request count nếu metric Counter đã có sẵn. Sampling trace có thể bỏ qua nhiều request; metrics được tổng hợp theo pipeline riêng.
+Do not use the rate of sampled traces to directly estimate request counts if a Counter metric is already available. Trace sampling can skip many requests; metrics are aggregated on a separate pipeline.
 
-### Head sampling và tail sampling
+### Head Sampling and Tail Sampling
 
-Head sampling quyết định giữ trace ở đầu hoặc khi trace được tạo. Nó tiết kiệm tài nguyên sớm nhưng chưa biết toàn bộ kết quả của request.
+Head sampling decides whether to keep a trace at the start or when the trace is created. It saves resources early but does not yet know the full outcome of the request.
 
-Tail sampling được thực hiện sau khi collector đã nhận các span cần thiết của trace. Collector có thể chọn giữ trace dựa trên lỗi, latency hoặc thuộc tính cuối cùng. Tail sampling cần collector giữ và xử lý trạng thái trace; không thể thực hiện chỉ bằng một property sampling trong ứng dụng.
+Tail sampling is performed after the collector has received the necessary spans of a trace. The collector can choose to keep traces based on errors, latency, or final attributes. Tail sampling requires the collector to buffer and process trace state; it cannot be achieved with just a single sampling property in the application.
 
-Nếu dùng tail sampling, ứng dụng cần gửi đủ span đến collector để collector đưa ra quyết định. Không áp dụng head sampling quá thấp nếu mục tiêu là để collector chọn các trace chậm hoặc lỗi mà ứng dụng chưa biết trước khi kết thúc.
+If using tail sampling, the application must send enough spans to the collector for the collector to decide. Do not set head sampling too low if the goal is for the collector to pick slow or errored traces that the application cannot know before completion.
 
-## 9. Low-cardinality và high-cardinality trong Observation
+## 9. Low-Cardinality and High-Cardinality in Observation
 
-Observation hỗ trợ hai nhóm key-value:
+Observation supports two groups of key-values:
 
-- Low-cardinality key-value: phù hợp với metrics và trace attributes.
-- High-cardinality key-value: phù hợp với trace, không nên chuyển thành metric tag.
+- Low-cardinality key-values: suitable for metrics and trace attributes.
+- High-cardinality key-values: suitable for traces; should not be turned into metric tags.
 
-Ví dụ:
+Example:
 
 ```java
 Observation.createNotStarted("checkout.process", observationRegistry)
@@ -360,31 +360,31 @@ Observation.createNotStarted("checkout.process", observationRegistry)
         .observe(() -> processCheckout(orderId));
 ```
 
-`channel` và `outcome` có tập giá trị hữu hạn, có thể được đưa vào metric tags. `order.id` gần như duy nhất cho mỗi tác vụ, chỉ phù hợp với trace nếu chính sách dữ liệu cho phép.
+`channel` and `outcome` have finite value sets and can be included in metric tags. `order.id` is nearly unique per operation and is only appropriate for traces if data policy permits.
 
-| Dữ liệu | Nên là | Lý do |
+| Data | Should be | Reason |
 | --- | --- | --- |
-| HTTP method | Low cardinality | Tập giá trị nhỏ |
-| Route template | Low cardinality | Được chuẩn hóa theo route |
-| Result: success/failure | Low cardinality | Tập kết quả hữu hạn |
-| Order ID | High cardinality | Gần như duy nhất cho mỗi đơn |
-| Request ID | High cardinality | Duy nhất theo request |
-| Trace ID | Trace context | Định danh trace, không phải metric dimension |
-| Email hoặc token | Không thu thập | Dữ liệu nhạy cảm |
+| HTTP method | Low cardinality | Small value set |
+| Route template | Low cardinality | Normalized by route |
+| Result: success/failure | Low cardinality | Finite outcome set |
+| Order ID | High cardinality | Nearly unique per order |
+| Request ID | High cardinality | Unique per request |
+| Trace ID | Trace context | Trace identifier, not a metric dimension |
+| Email or token | Do not collect | Sensitive data |
 
-High-cardinality không đồng nghĩa với có thể đưa mọi dữ liệu vào trace. Trace vẫn cần chính sách bảo vệ dữ liệu cá nhân, bí mật, retention và quyền truy cập.
+High-cardinality does not mean any data can be placed into traces. Traces still require policies for personal data protection, secrets, retention, and access control.
 
-### Baggage và span attributes
+### Baggage and Span Attributes
 
-Baggage là dữ liệu context được truyền qua ranh giới service theo propagation format. Span attributes mô tả một span cụ thể. Metric tags lại tạo chiều phân tích cho time series.
+Baggage is context data propagated across service boundaries according to the propagation format. Span attributes describe a specific span. Metric tags create analysis dimensions for time series.
 
-Không dùng baggage thay cho metric tags nếu cần truy vấn tổng hợp; cũng không đưa baggage có giá trị không giới hạn vào metrics. Baggage có thể được truyền sang các service khác, nên chỉ truyền các trường cần thiết và có kiểm soát.
+Do not use baggage as a replacement for metric tags when aggregate queries are needed, and do not put unbounded baggage values into metrics. Baggage can be transmitted to other services, so propagate only necessary, controlled fields.
 
-## 10. Kiểm thử hai registry và hai pipeline riêng biệt
+## 10. Testing the Two Registries and Two Pipelines Separately
 
-Một test xác nhận MeterRegistry hoạt động không chứng minh trace exporter hoạt động. Tương tự, trace được xuất thành công không chứng minh Timer hoặc Counter được ghi đúng.
+A test verifying that MeterRegistry works does not prove the trace exporter works. Likewise, successfully exporting traces does not prove Timers or Counters are recorded accurately.
 
-### Kiểm thử MeterRegistry
+### Testing MeterRegistry
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -411,75 +411,75 @@ class MeterRegistryTest {
 }
 ```
 
-Test này xác nhận metric được ghi trong registry. Nó không kiểm tra network exporter hoặc backend.
+This test verifies that the metric is recorded in the registry. It does not test the network exporter or backend.
 
-### Kiểm thử Observation lifecycle
+### Testing the Observation Lifecycle
 
-Có thể dùng ObservationRegistry và handler thử nghiệm để xác nhận Observation được start, mở scope, ghi nhận lỗi và stop đúng trình tự. Nếu muốn xác nhận metrics được tạo từ Observation, test cần đăng ký meter handler hoặc dùng Spring context đã auto-configure handler.
+You can use ObservationRegistry and test handlers to verify that an Observation starts, opens a scope, records errors, and stops in the proper order. To verify metrics are created from an Observation, the test must register a meter handler or use a Spring context with auto-configured handlers.
 
-Các điểm cần kiểm tra:
+Points to check:
 
-- Observation có tên đúng không?
-- Low-cardinality key-value có được đưa vào meter tags không?
-- Observation có được stop sau khi công việc hoàn tất không?
-- Exception có được ghi vào context không?
-- Scope có được đóng và current Observation được khôi phục không?
+- Does the Observation have the right name?
+- Are low-cardinality key-values placed into meter tags?
+- Is the Observation stopped after the work completes?
+- Are exceptions recorded into the context?
+- Is the scope closed and the current Observation restored?
 
-### Kiểm thử tracing exporter
+### Testing the Tracing Exporter
 
-Dùng exporter thử nghiệm hoặc in-memory span exporter phù hợp với tracer implementation. Xác nhận:
+Use a test exporter or an in-memory span exporter appropriate for the tracer implementation. Verify:
 
-- Một thao tác tạo span theo kỳ vọng.
-- Span có đúng tên và parent-child relationship.
-- Error được ghi nhận đúng.
-- Propagation context được truyền qua HTTP hoặc Executor.
-- Sampling policy được áp dụng.
-- Exporter gửi span đến endpoint test hoặc collector thử nghiệm.
+- An operation creates the expected span.
+- The span has the right name and parent-child relationship.
+- Errors are recorded properly.
+- Propagation context is passed across HTTP or Executors.
+- The sampling policy is applied.
+- The exporter sends spans to a test endpoint or test collector.
 
-Đối với kiểm thử tích hợp, có thể dùng OpenTelemetry Collector hoặc Zipkin trong môi trường test. Không chỉ kiểm tra log của ứng dụng; cần xác nhận span thực sự đến receiver.
+For integration tests, you can run OpenTelemetry Collector or Zipkin in a test environment. Do not only inspect application logs; verify that spans actually arrive at the receiver.
 
-## 11. Chẩn đoán khi có metrics nhưng không có trace
+## 11. Diagnosing When Metrics Exist Without Traces
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| Prometheus có metrics nhưng trace backend trống | Chưa thêm tracing bridge hoặc exporter | Kiểm tra runtime dependency và auto-configuration |
-| Có Observation nhưng không có Timer | Meter handler chưa được đăng ký hoặc Observation bị predicate loại | Kiểm tra ObservationRegistry và handlers |
-| Có Timer nhưng không có span | TracingObservationHandler hoặc tracer chưa được cấu hình | Kiểm tra bridge và Tracer bean |
-| Có span trong app log nhưng backend không thấy | Exporter endpoint, protocol hoặc network sai | Kiểm tra exporter error và Collector receiver |
-| Trace bị thiếu một phần | Sampling hoặc propagation không nhất quán | Kiểm tra sampler và traceparent |
-| Mỗi service tạo trace mới | Header propagation không được truyền | Kiểm tra HTTP client/server instrumentation |
-| Metrics cardinality tăng mạnh | High-cardinality key-value bị đưa vào meter | Kiểm tra convention và metric tags |
-| Span được tạo nhưng không có parent | Context bị mất qua thread hoặc reactive boundary | Kiểm tra Context Propagation |
-| Chỉ có một số request có trace | Sampling đang hoạt động | Kiểm tra sampling probability và parent-based behavior |
-| OTLP metrics đến Collector nhưng trace không đến | Chỉ cấu hình metrics exporter | Cấu hình tracing bridge và span exporter riêng |
+| Prometheus has metrics but trace backend is empty | Missing tracing bridge or exporter | Check runtime dependencies and auto-configuration |
+| Observation exists but no Timer | Meter handler not registered or Observation rejected by predicate | Check ObservationRegistry and handlers |
+| Timer exists but no span | TracingObservationHandler or tracer not configured | Check bridge and Tracer bean |
+| Spans appear in app logs but not in backend | Wrong exporter endpoint, protocol, or network | Check exporter errors and Collector receiver |
+| Traces are partially missing | Inconsistent sampling or propagation | Check sampler and traceparent |
+| Each service creates a new trace | Propagation headers not transmitted | Check HTTP client/server instrumentation |
+| Metrics cardinality spikes sharply | High-cardinality key-value put into meters | Check conventions and metric tags |
+| Spans created without parent | Context lost across thread or reactive boundary | Check Context Propagation |
+| Only some requests have traces | Sampling is active | Check sampling probability and parent-based behavior |
+| OTLP metrics reach Collector but traces do not | Only metrics exporter configured | Configure tracing bridge and span exporter separately |
 
-## 12. Checklist thiết kế
+## 12. Design Checklist
 
-Trước khi triển khai Micrometer metrics và tracing, hãy xác nhận:
+Before rolling out Micrometer metrics and tracing, confirm:
 
-1. Component nghiệp vụ inject đúng MeterRegistry và ObservationRegistry dùng chung chưa?
-2. MeterRegistry có registry implementation phù hợp với backend metrics không?
-3. ObservationRegistry có meter handler nếu muốn Observation tạo metrics không?
-4. Có tracing bridge và Tracer implementation nếu muốn tạo span không?
-5. Có span exporter/reporter và endpoint nhận trace không?
-6. Đã phân biệt cấu hình metrics export với traces export chưa?
-7. Sampling probability có phù hợp với lưu lượng và chi phí không?
-8. Low-cardinality key-value có tập giá trị hữu hạn không?
-9. High-cardinality values có được giới hạn trong trace và không chứa dữ liệu nhạy cảm không?
-10. Context có được truyền qua HTTP, Executor và reactive pipeline không?
-11. Test đã xác nhận metrics và trace ở hai pipeline riêng biệt chưa?
-12. Backend đã nhận đúng service identity, span parentage và metric tags chưa?
+1. Do business components inject the shared MeterRegistry and ObservationRegistry?
+2. Does MeterRegistry have the right registry implementation for the metrics backend?
+3. Does ObservationRegistry have a meter handler if Observations should produce metrics?
+4. Are a tracing bridge and Tracer implementation present if spans should be created?
+5. Are a span exporter/reporter and trace-receiving endpoint configured?
+6. Are metrics export and trace export configurations kept separate?
+7. Is the sampling probability appropriate for traffic and cost?
+8. Do low-cardinality key-values have finite value sets?
+9. Are high-cardinality values confined to traces and free of sensitive data?
+10. Is context propagated across HTTP, Executors, and reactive pipelines?
+11. Do tests verify metrics and traces across two separate pipelines?
+12. Does the backend receive accurate service identity, span parentage, and metric tags?
 
-## Kết luận
+## Conclusion
 
-MeterRegistry quản lý meter và kết nối với metrics exporter. ObservationRegistry điều phối Observation lifecycle và gọi các ObservationHandler. Meter handler có thể tạo metrics trong MeterRegistry; tracing handler có thể tạo span qua Micrometer Tracing, bridge và exporter. Hai registry phối hợp trong cùng instrumentation nhưng không thay thế nhau.
+MeterRegistry manages meters and connects to metrics exporters. ObservationRegistry coordinates the Observation lifecycle and invokes ObservationHandlers. A meter handler can create metrics in MeterRegistry; a tracing handler can create spans via Micrometer Tracing, a bridge, and an exporter. Both registries collaborate within the same instrumentation without replacing one another.
 
-Khi triển khai, hãy cấu hình metrics registry và tracing bridge/exporter như hai pipeline riêng. Đừng nhầm `micrometer-registry-otlp` với OTLP span exporter; đừng dùng trace sampling để suy ra request count; và hãy giữ metric tags ở cardinality thấp. Kiểm thử riêng MeterRegistry, ObservationHandler và trace exporter giúp xác nhận dữ liệu đi đúng backend và có thể được diễn giải chính xác.
+When implementing, configure the metrics registry and the tracing bridge/exporter as two separate pipelines. Do not confuse `micrometer-registry-otlp` with an OTLP span exporter; do not use trace sampling to infer request counts; and keep metric tags low-cardinality. Testing MeterRegistry, ObservationHandler, and the trace exporter separately verifies that data reaches the right backend and can be interpreted accurately.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer Observation](https://docs.micrometer.io/micrometer/reference/observation.html) — ObservationRegistry, Observation lifecycle, conventions và handlers.
-- [Micrometer Tracing](https://docs.micrometer.io/tracing/reference/) — Tracer abstraction, Brave/OpenTelemetry bridge, propagation và span export.
-- [Spring Boot Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html) — tracing auto-configuration, sampling, propagation và exporter.
-- [Spring Boot Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html) — MeterRegistry, registry implementations và metrics export.
-- [OpenTelemetry OTLP Exporter Configuration](https://opentelemetry.io/docs/specs/otel/protocol/exporter/) — OTLP endpoint, transport và protocol configuration.
+- [Micrometer Observation](https://docs.micrometer.io/micrometer/reference/observation.html) — ObservationRegistry, Observation lifecycle, conventions, and handlers.
+- [Micrometer Tracing](https://docs.micrometer.io/tracing/reference/) — Tracer abstraction, Brave/OpenTelemetry bridges, propagation, and span export.
+- [Spring Boot Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html) — tracing auto-configuration, sampling, propagation, and exporters.
+- [Spring Boot Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html) — MeterRegistry, registry implementations, and metrics export.
+- [OpenTelemetry OTLP Exporter Configuration](https://opentelemetry.io/docs/specs/otel/protocol/exporter/) — OTLP endpoint, transport, and protocol configuration.

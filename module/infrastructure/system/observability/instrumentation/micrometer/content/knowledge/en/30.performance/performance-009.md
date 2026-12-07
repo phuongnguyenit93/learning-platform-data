@@ -1,12 +1,12 @@
-# Đo chi phí bằng tải thực tế và so sánh khi bật hoặc tắt phép đo
+# Measuring Overhead Under Realistic Load and Comparing Instrumentation On vs. Off
 
-Instrumentation của Micrometer thường có chi phí nhỏ trên mỗi lần ghi nhận, nhưng chi phí tổng thể phụ thuộc vào tần suất operation, số meter, số tag, histogram, handler, exporter và tải đồng thời. Một Timer đơn giản có thể rất rẻ ở tải thấp nhưng trở nên đáng kể khi được gọi hàng trăm nghìn lần mỗi giây hoặc khi mỗi lần ghi tạo thêm nhiều series.
+Micrometer instrumentation typically carries low overhead per recording, yet total cost depends on operation frequency, meter count, tag count, histograms, handlers, exporters, and concurrent load. A simple `Timer` can look practically free under low traffic while becoming noticeable when invoked hundreds of thousands of times per second or when every recording updates many series.
 
-Muốn biết chi phí thực tế, hãy chạy cùng một workload đại diện cho production với instrumentation bật và tắt, giữ nguyên môi trường và điều kiện tải. So sánh latency, throughput, CPU, allocation, GC và error rate. Đo ở cấp ứng dụng giúp đánh giá tác động tổng thể; benchmark vi mô như JMH chỉ nên bổ trợ để tìm chi phí của một thao tác riêng lẻ.
+To learn the actual cost, run the same production-representative workload with instrumentation enabled and disabled while holding the environment and load conditions constant. Compare latency, throughput, CPU, allocations, GC, and error rates. Application-level measurements evaluate overall system impact; microbenchmarks like JMH should only supplement them to isolate the cost of an individual operation.
 
-## 1. Những thành phần tạo nên chi phí instrumentation
+## 1. Components That Make Up Instrumentation Cost
 
-Chi phí không chỉ nằm ở lệnh `counter.increment()`. Một pipeline quan sát có thể bao gồm nhiều bước:
+Cost does not live solely inside `counter.increment()`. An observability pipeline can involve multiple stages:
 
 ~~~text
 Request / business operation
@@ -36,51 +36,51 @@ Scrape endpoint or scheduled exporter
 Network, collector and backend ingestion
 ~~~
 
-Các nhóm chi phí thường gặp:
+Common cost components:
 
-| Thành phần | Chi phí có thể phát sinh |
+| Component | Potential Cost |
 |---|---|
-| Tạo Observation | Tạo context, object, scope và callback |
-| Tạo hoặc tra meter | Lookup, tag matching, registry bookkeeping |
-| Ghi Counter/Timer | Atomic update, đo thời gian, đồng bộ nội bộ |
-| Tag values | Tạo chuỗi, chuẩn hóa, tìm meter theo identity |
-| Histogram/SLO | Cập nhật nhiều bucket và tăng số series |
-| Tracing handler | Tạo span, attributes, event và sampling |
-| Exporter | Batch, serialize, nén, network và retry |
-| Scrape endpoint | Đọc registry, serialize payload và phục vụ HTTP |
-| Backend | Ingest, index, lưu trữ và truy vấn |
+| Creating `Observation` | Allocating context, objects, scopes, and callbacks |
+| Creating or looking up meters | Lookup, tag matching, registry bookkeeping |
+| Recording `Counter`/`Timer` | Atomic updates, timing measurements, internal synchronization |
+| Tag values | String allocation, normalization, identity lookup |
+| Histogram/SLO | Updating multiple buckets and increasing series count |
+| Tracing handler | Creating spans, attributes, events, and sampling |
+| Exporter | Batching, serialization, compression, network, and retries |
+| Scrape endpoint | Reading registry, serializing payload, serving HTTP |
+| Backend | Ingestion, indexing, storage, and querying |
 
-Cần phân biệt chi phí trên đường request với chi phí nền. Ví dụ Timer.record() ảnh hưởng trực tiếp tới thread xử lý request; exporter chạy theo chu kỳ có thể tiêu thụ CPU và network ở thread riêng. Khi chỉ đo latency request, bạn có thể bỏ sót chi phí nền của pipeline metrics.
+Distinguish costs on the request path from background costs. For instance, `Timer.record()` directly impacts the request-handling thread; a periodic exporter can consume CPU and network on a separate thread. Looking solely at request latency can miss background costs of the metrics pipeline.
 
-## 2. Đặt câu hỏi đo lường trước khi chạy benchmark
+## 2. Define Measurement Questions Before Running Benchmarks
 
-Một phép thử hữu ích phải trả lời một câu hỏi cụ thể. Ví dụ:
+A useful experiment must answer a specific question. For example:
 
-- Việc tạo Observation và mở scope làm tăng bao nhiêu latency?
-- DefaultMeterObservationHandler ghi Timer/Counter tốn bao nhiêu CPU?
-- Bật histogram làm tăng allocation và số series bao nhiêu?
-- Thêm tracing handler với sampling có làm giảm throughput không?
-- Exporter và scrape endpoint tiêu thụ bao nhiêu CPU, memory và network?
-- Với cùng latency SLO, hệ thống còn xử lý được bao nhiêu request mỗi giây?
+- How much latency does creating an `Observation` and opening a scope add?
+- How much CPU does `DefaultMeterObservationHandler` spend recording `Timer`/`Counter`?
+- How much do histograms increase allocations and series counts?
+- Does adding a tracing handler with sampling reduce throughput?
+- How much CPU, memory, and network do the exporter and scrape endpoint consume?
+- Under the same latency SLO, how many requests per second can the system still handle?
 
-Không gộp mọi thay đổi vào một lần so sánh duy nhất. Nếu đồng thời bật Observation, histogram, tracing và exporter, bạn chỉ biết tổng tác động, không biết thành phần nào gây ra thay đổi.
+Do not bundle every change into a single comparison. If you enable `Observation`, histograms, tracing, and exporters simultaneously, you only observe the aggregate delta without knowing which component caused the change.
 
-## 3. Xây dựng các cấu hình so sánh
+## 3. Designing Comparison Configurations
 
-Nên có một baseline và các mức bật instrumentation tăng dần:
+Prepare a baseline and incremental instrumentation levels:
 
-| Biến thể | Nội dung | Chi phí được cô lập |
+| Variant | Contents | Isolated Cost |
 |---|---|---|
-| A — baseline | Không tạo Observation hoặc gọi meter trong đường được thử | Chi phí xử lý nghiệp vụ |
-| B — Observation only | Tạo Observation với handler rỗng, không ghi meter | Context, lifecycle và scope |
-| C — metrics | Observation + DefaultMeterObservationHandler + Timer/Counter | Chi phí ghi meter |
-| D — histogram | Như C, thêm histogram/SLO | Chi phí bucket và series |
-| E — tracing | Như C hoặc D, thêm tracing handler và sampling | Chi phí span và context propagation |
-| F — full pipeline | Registry, exporter/scrape và cấu hình gần production | Chi phí vận hành tổng thể |
+| A — baseline | No `Observation` creation or meter calls on the tested path | Business processing cost |
+| B — `Observation` only | Create `Observation` with a no-op handler that records no meters | Context, lifecycle, and scope |
+| C — metrics | `Observation` + `DefaultMeterObservationHandler` + `Timer`/`Counter` | Meter recording cost |
+| D — histogram | Same as C, plus histograms/SLOs | Bucket and series cost |
+| E — tracing | Same as C or D, plus tracing handler and sampling | Span and context propagation cost |
+| F — full pipeline | Registry, exporter/scrape, and production-like config | Overall operational cost |
 
-Các mức này giúp xác định chi phí tăng ở đâu. Không phải ứng dụng nào cũng cần đủ sáu biến thể; chọn những lớp thực sự được triển khai.
+These tiers help pinpoint where cost increases. Not every application needs all six variants; pick the layers actually deployed.
 
-Để biến thể B thực sự đi qua lifecycle, đăng ký một handler chỉ hỗ trợ context và không ghi meter. Nếu registry không có handler và phiên bản Micrometer tối ưu Observation thành no-op, biến thể đó có thể không đo được chi phí lifecycle:
+To ensure Variant B genuinely exercises the lifecycle, register a handler that supports the context without recording meters. If the registry has no handlers and the Micrometer version optimizes `Observation` to a no-op, that variant might fail to measure lifecycle cost:
 
 ~~~java
 import io.micrometer.observation.Observation;
@@ -97,11 +97,11 @@ ObservationHandler<Observation.Context> lifecycleOnly =
 registry.observationConfig().observationHandler(lifecycleOnly);
 ~~~
 
-Khi so sánh A và C, chỉ thay đổi instrumentation thuộc phạm vi đang nghiên cứu. Giữ nguyên business logic, database, cache, thread pool, JVM flags, resource limits và traffic mix. Nếu hệ thống có auto-instrumentation của Spring Boot, cần ghi rõ nó còn bật hay đã được loại khỏi cả hai biến thể.
+When comparing A and C, change only the instrumentation within scope. Keep business logic, databases, caches, thread pools, JVM flags, resource limits, and traffic mix identical. If the system uses Spring Boot auto-instrumentation, explicitly document whether it remains enabled or was disabled in both variants.
 
-## 4. Tắt đúng phạm vi instrumentation
+## 4. Toggling the Right Instrumentation Scope
 
-Một cờ cấu hình có thể giúp bật/tắt instrumentation thủ công:
+A configuration flag can toggle manual instrumentation on and off:
 
 ~~~java
 import io.micrometer.observation.Observation;
@@ -141,109 +141,109 @@ public class CheckoutObservation {
 }
 ~~~
 
-Đăng ký configuration properties bằng `@ConfigurationPropertiesScan` hoặc `@EnableConfigurationProperties(ObservationProperties.class)`. Cấu hình biến thể:
+Register configuration properties using `@ConfigurationPropertiesScan` or `@EnableConfigurationProperties(ObservationProperties.class)`. Variant configuration:
 
 ~~~properties
-# Instrumentation bật
+# Instrumentation enabled
 app.observation.checkout-enabled=true
 
-# Baseline cho riêng checkout wrapper
+# Baseline for the checkout wrapper alone
 app.observation.checkout-enabled=false
 ~~~
 
-Cờ này chỉ tắt Observation được tạo qua wrapper trên. Nó không tự tắt Spring MVC observations, datasource instrumentation, các Counter/Timer gọi trực tiếp hoặc exporter khác. Muốn đo toàn bộ pipeline, phải liệt kê rõ thành phần nào còn hoạt động trong từng biến thể.
+This flag only disables `Observation`s created through the wrapper above. It does not automatically disable Spring MVC observations, datasource instrumentation, direct `Counter`/`Timer` calls, or other exporters. To measure the entire pipeline, explicitly inventory which components remain active in each variant.
 
-Không thay đổi business behavior khi tắt đo. Hai nhánh phải gọi cùng một hàm work, cùng transaction và cùng downstream operations. Không dùng hai build khác nhau nếu có thể giữ một binary và thay đổi bằng cấu hình.
+Never change business behavior when turning measurements off. Both branches must invoke the exact same `work` function, transactions, and downstream operations. Avoid separate builds when a single binary toggled via configuration suffices.
 
-## 5. Chọn workload gần với production
+## 5. Selecting a Production-Representative Workload
 
-Tải thử nên đại diện cho cách ứng dụng thực sự được sử dụng:
+Test traffic should reflect how the application is actually used:
 
-- Tỷ lệ request theo endpoint hoặc use case.
-- Kích thước payload và phân bố dữ liệu.
-- Tỷ lệ cache hit/miss.
-- Số lần gọi database và downstream service.
-- Tỷ lệ thành công, validation failure và lỗi kỹ thuật.
-- Mức đồng thời và phân bố thời gian giữa các request.
-- Các tác vụ nền, batch và scheduled jobs.
-- Kích thước tag set và số lượng meter đã đăng ký.
+- Request mix across endpoints or use cases.
+- Payload sizes and data distributions.
+- Cache hit/miss ratios.
+- Number of database and downstream service calls.
+- Rates of success, validation failures, and technical errors.
+- Concurrency level and inter-arrival distribution.
+- Background tasks, batches, and scheduled jobs.
+- Tag set sizes and registered meter counts.
 
-Nếu chỉ benchmark một endpoint nhẹ với cache nóng, kết quả không đại diện cho một workflow có nhiều query, event và histogram. Nếu database chiếm gần toàn bộ thời gian, overhead của instrumentation có thể bị che khuất; điều đó vẫn có ý nghĩa cho production nhưng không giúp hiểu chi phí riêng của meter.
+Benchmarking a single lightweight endpoint with a warm cache does not represent a workflow involving multiple queries, events, and histograms. If the database dominates almost all request time, instrumentation overhead may be obscured; that remains valid for production impact, yet does not isolate meter-specific cost.
 
-Nên dùng dữ liệu đã được chuẩn bị và lặp lại được. Tránh để mỗi lần chạy có dataset, cache state hoặc downstream latency khác nhau.
+Use prepared, repeatable datasets. Avoid runs with differing datasets, cache states, or downstream latencies.
 
-## 6. Chọn mô hình tải: arrival rate hay concurrency
+## 6. Choosing a Load Model: Arrival Rate vs. Concurrency
 
-Hai mô hình tải phổ biến trả lời những câu hỏi khác nhau:
+Two common load models answer different questions:
 
-| Mô hình | Cách tạo tải | Phù hợp |
+| Model | How Load Is Generated | Best For |
 |---|---|---|
-| Open workload / fixed arrival rate | Gửi số request mục tiêu mỗi giây, bất kể latency hiện tại | So sánh latency ở cùng offered load |
-| Closed workload / fixed virtual users | Mỗi virtual user chờ response rồi mới gửi request tiếp | Mô phỏng nhóm client có concurrency cố định |
+| Open workload / fixed arrival rate | Sends target requests per second regardless of current latency | Comparing latency under equal offered load |
+| Closed workload / fixed virtual users | Each virtual user waits for a response before sending the next request | Simulating a fixed-concurrency client pool |
 
-Với fixed arrival rate, nếu hệ thống chậm lại, request có thể xếp hàng hoặc generator báo không đủ VU để duy trì tốc độ. Đây là tín hiệu quan trọng khi đánh giá khả năng chịu tải.
+With a fixed arrival rate, if the system slows down, requests queue or the generator warns of insufficient VUs to sustain the rate. This is a critical signal when evaluating capacity.
 
-Với fixed virtual users, khi latency tăng thì tốc độ gửi request tự giảm. Nếu chỉ nhìn throughput, biến thể chậm hơn có thể trông như đang chịu tải nhẹ hơn. Vì vậy, cần biết rõ load model và theo dõi cả offered rate lẫn completed rate.
+With fixed virtual users, rising latency automatically reduces request rate. Looking solely at throughput can make the slower variant appear to carry lighter load. Understand your load model and track both offered rate and completed rate.
 
-Khi so sánh instrumentation, hãy bắt đầu ở một mức tải ổn định dưới ngưỡng bão hòa, sau đó tăng tải theo các nấc để tìm điểm mà latency hoặc error rate vượt SLO.
+When comparing instrumentation, start at a steady load below saturation, then step load upward to locate the point where latency or error rates breach SLOs.
 
-## 7. Warm-up, steady state và lặp lại phép thử
+## 7. Warm-Up, Steady State, and Repeatable Trials
 
-JVM cần thời gian để nạp class, biên dịch JIT, khởi tạo connection pool và làm nóng cache. Đo ngay sau khi process khởi động có thể phản ánh startup cost thay vì chi phí steady-state.
+The JVM needs time to load classes, JIT-compile code, initialize connection pools, and warm caches. Measuring immediately after process startup reflects startup overhead rather than steady-state cost.
 
-Một lần chạy nên có các giai đoạn:
+A test run should include these phases:
 
-1. **Khởi động:** chờ ứng dụng sẵn sàng, kiểm tra health và kết nối downstream.
-2. **Warm-up:** phát workload đại diện nhưng chưa dùng kết quả làm số đo chính.
-3. **Steady-state measurement:** giữ offered load ổn định trong một khoảng đủ dài.
-4. **Cool-down:** dừng tải và quan sát GC, queue, exporter hoặc tác vụ nền còn tồn đọng.
-5. **Lặp lại:** chạy lại từng biến thể nhiều lần để biết độ dao động.
+1. **Startup:** wait for application readiness, health checks, and downstream connections.
+2. **Warm-up:** drive representative load without recording primary measurements yet.
+3. **Steady-state measurement:** hold offered load steady for a sufficiently long window.
+4. **Cool-down:** stop load and inspect trailing GC, queues, exporters, or background tasks.
+5. **Repetition:** run each variant multiple times to capture variance.
 
-Không chọn warm-up chỉ theo một con số cố định. Hãy quan sát throughput, latency, CPU và JIT/GC cho tới khi các chỉ số ổn định tương đối. Mỗi lần chạy cần cùng thời lượng warm-up và measurement.
+Do not pick warm-up duration using an arbitrary constant alone. Observe throughput, latency, CPU, and JIT/GC until metrics stabilize. Every run must share identical warm-up and measurement durations.
 
-Nếu có thể, đổi thứ tự biến thể giữa các lần lặp, ví dụ A-B-B-A hoặc ngẫu nhiên có kiểm soát. Cách này giảm ảnh hưởng của nhiệt độ CPU, noisy neighbor, cache state và tải nền thay đổi theo thời gian.
+When possible, alternate variant order across iterations—such as A-B-B-A or controlled randomization. This reduces bias from CPU thermal throttling, noisy neighbors, cache states, and shifting background loads.
 
-## 8. Giữ môi trường thử nghiệm giống nhau
+## 8. Keeping the Test Environment Identical
 
-Để kết quả có thể so sánh, ghi lại và giữ cố định:
+To keep results comparable, record and hold constant:
 
-- JDK vendor/version và JVM flags.
-- CPU model, số core được cấp và container CPU quota.
-- Memory limit, heap size và GC algorithm.
-- Số replica, thread pool, connection pool và autoscaling policy.
-- Database version, dataset, cache state và downstream dependencies.
-- Network path, TLS và proxy.
-- Prometheus scrape interval, OTLP export step và tracing sampling.
-- Phiên bản ứng dụng, cấu hình feature flags và traffic mix.
+- JDK vendor/version and JVM flags.
+- CPU model, allocated core count, and container CPU quotas.
+- Memory limits, heap size, and GC algorithm.
+- Replica counts, thread pools, connection pools, and autoscaling policies.
+- Database version, dataset, cache state, and downstream dependencies.
+- Network path, TLS, and proxies.
+- Prometheus scrape interval, OTLP export step, and tracing sampling.
+- Application version, feature flags, and traffic mix.
 
-Không chạy load generator trên cùng một CPU quota với ứng dụng nếu điều đó làm hai bên tranh tài nguyên. Theo dõi load generator để chắc chắn nó đủ khả năng phát offered rate và không trở thành bottleneck.
+Do not run the load generator on the same CPU quota as the application if both compete for resources. Monitor the load generator to confirm it can sustain the offered rate without becoming the bottleneck.
 
-Nếu dùng Kubernetes, ghi nhận request/limit CPU và memory, node placement, throttling và restart. Hai pod chạy trên node có mức tranh chấp khác nhau có thể tạo kết quả sai lệch dù cấu hình ứng dụng giống nhau.
+On Kubernetes, record CPU and memory requests/limits, node placement, throttling, and restarts. Two pods scheduled onto nodes with different contention can skew results even under identical application configs.
 
-## 9. Các chỉ số cần thu thập
+## 9. Metrics to Collect
 
-Đừng chỉ nhìn latency trung bình. Hãy thu thập tối thiểu:
+Do not inspect only average latency. Collect at minimum:
 
-| Nhóm | Chỉ số |
+| Group | Metrics |
 |---|---|
-| Client/load generator | Offered RPS, completed RPS, p50/p95/p99 latency, timeout và error rate |
-| Ứng dụng | CPU, memory, thread count, queue depth, active requests |
-| JVM | Allocation rate, heap occupancy, GC count/time/pause, safepoint |
-| Metrics pipeline | Số meter/series, scrape duration, payload size, export failures |
-| Hạ tầng | CPU throttling, network bytes, disk/collector ingest nếu có |
+| Client/load generator | Offered RPS, completed RPS, p50/p95/p99 latency, timeouts, and error rate |
+| Application | CPU, memory, thread count, queue depth, active requests |
+| JVM | Allocation rate, heap occupancy, GC count/time/pauses, safepoints |
+| Metrics pipeline | Meter/series count, scrape duration, payload size, export failures |
+| Infrastructure | CPU throttling, network bytes, disk/collector ingestion if applicable |
 
-Dùng load generator để đo latency từ góc nhìn client. Timer của Micrometer rất hữu ích để phân tích operation bên trong ứng dụng, nhưng không bao gồm toàn bộ network, queue và thời gian chờ phía client.
+Use the load generator to measure latency from the client perspective. Micrometer `Timer`s are helpful for internal operations, yet omit full network, queueing, and client-side wait times.
 
-Nếu chỉ dùng Timer do chính instrumentation đang được thử tạo ra để chứng minh overhead của nó, phép đo có thể tự ảnh hưởng đến kết quả. Vì vậy, cần một nguồn quan sát độc lập như load generator, process CPU metrics hoặc JFR được bật giống nhau trong mọi biến thể.
+Using a `Timer` produced by the very instrumentation under test to prove its own overhead can distort the measurement. You need an independent signal source such as the load generator, process CPU metrics, or JFR enabled identically across all variants.
 
-## 10. Tính overhead và chuẩn hóa kết quả
+## 10. Calculating Overhead and Normalizing Results
 
-Giả sử cùng offered load và cùng workload:
+Given identical offered load and workload:
 
-- p95 baseline là 40 ms.
-- p95 khi bật instrumentation là 42 ms.
+- Baseline p95 is 40 ms.
+- Instrumented p95 is 42 ms.
 
-Mức tăng tuyệt đối là 2 ms. Tỷ lệ tăng:
+The absolute increase is 2 ms. Percentage increase:
 
 \[
 \text{latency overhead (\%)} =
@@ -251,9 +251,9 @@ Mức tăng tuyệt đối là 2 ms. Tỷ lệ tăng:
      {p95_{\text{off}}} \times 100
 \]
 
-Với ví dụ trên, mức tăng là 5%. Đây chỉ là minh họa cách tính, không phải mức overhead mặc định của Micrometer.
+In this example, the increase is 5%. This only illustrates the calculation, not a default overhead for Micrometer.
 
-Có thể chuẩn hóa CPU theo số request hoàn tất:
+You can normalize CPU by completed requests:
 
 \[
 \text{CPU seconds/request} =
@@ -261,7 +261,7 @@ Có thể chuẩn hóa CPU theo số request hoàn tất:
      {\text{completed requests}}
 \]
 
-Chỉ số này hữu ích hơn CPU percentage đơn lẻ khi hai lần chạy có throughput khác nhau. Có thể chuẩn hóa allocation tương tự:
+This metric is more informative than raw CPU percentage alone when two runs differ in throughput. Allocations can be normalized similarly:
 
 \[
 \text{allocated bytes/request} =
@@ -269,13 +269,13 @@ Chỉ số này hữu ích hơn CPU percentage đơn lẻ khi hai lần chạy c
      {\text{completed requests}}
 \]
 
-Khi báo cáo, hãy giữ cả giá trị tuyệt đối và tỷ lệ thay đổi. Phần trăm có thể gây hiểu nhầm nếu baseline rất nhỏ; giá trị tuyệt đối giúp đánh giá tác động lên SLO.
+When reporting, include both absolute values and percentage changes. Percentages can mislead when baselines are tiny; absolute figures show actual SLO impact.
 
-Nếu thử nghiệm ở vùng bão hòa, so sánh sustainable throughput tại cùng giới hạn p95/p99 và error rate. Không kết luận từ maximum RPS nếu một biến thể đã vi phạm latency SLO hoặc làm timeout tăng.
+When testing near saturation, compare sustainable throughput at the same p95/p99 and error rate bounds. Never draw conclusions from peak RPS if one variant already breached latency SLOs or spiked timeouts.
 
-## 11. Ví dụ load test với fixed arrival rate
+## 11. Fixed-Arrival-Rate Load Test Example
 
-Có thể dùng k6 để phát một tốc độ request ổn định. Ví dụ sau minh họa cấu hình, các giá trị cần điều chỉnh theo năng lực hệ thống:
+You can use k6 to generate a steady request rate. The example below illustrates configuration; adjust values to match your system's capacity:
 
 ~~~javascript
 import http from 'k6/http';
@@ -302,32 +302,31 @@ export default function () {
 }
 ~~~
 
-Chạy cùng script cho từng biến thể. Chỉ thay đổi cấu hình instrumentation; giữ nguyên target workload, test data, duration và load generator. Ghi lại dropped iterations hoặc cảnh báo thiếu VU vì chúng cho biết generator không duy trì được offered rate.
+Run the same script for every variant. Change only the instrumentation config; keep target workload, test data, duration, and load generator unchanged. Record dropped iterations or insufficient-VU warnings because they indicate the generator failed to hold the offered rate.
 
-Nếu endpoint có nhiều loại request, dùng scenario mix với tỷ lệ gần production thay vì chỉ gọi một route. Với workflow cần đăng nhập hoặc ghi dữ liệu, chuẩn bị dữ liệu và reset state giữa các lần chạy để kết quả có thể lặp lại.
+If endpoints serve multiple request types, use a scenario mix matching production proportions rather than hitting a single route. For workflows requiring login or writes, prepare data and reset state between runs so results stay repeatable.
 
-## 12. Theo dõi CPU, allocation và GC
+## 12. Tracking CPU, Allocations, and GC
 
-Instrumentation có thể làm tăng allocation do tạo Observation context, key-value, scope, span hoặc chuỗi tag. Allocation cao có thể dẫn tới GC thường xuyên hơn và làm p99 tăng dù CPU trung bình chỉ thay đổi ít.
+Instrumentation can increase allocations via `Observation` contexts, key-values, scopes, spans, or tag strings. High allocation rates can trigger more frequent GC cycles and push p99 upward even when average CPU barely moves.
 
-Dùng Java Flight Recorder (JFR) hoặc profiler phù hợp để kiểm tra:
+Use Java Flight Recorder (JFR) or an appropriate profiler to examine:
 
-- Hot methods liên quan đến Observation, registry và meter recording.
-- Object allocation theo class và call stack.
-- Lock contention hoặc thread parking.
-- GC pause, allocation pressure và heap occupancy.
-- CPU time ở exporter, serializer hoặc tracing SDK.
+- Hot methods related to `Observation`, registries, and meter recording.
+- Object allocations by class and call stack.
+- Lock contention or thread parking.
+- GC pauses, allocation pressure, and heap occupancy.
+- CPU time inside exporters, serializers, or tracing SDKs.
 
-Chạy profiler với cấu hình giống nhau ở cả baseline và instrumented run, hoặc thực hiện một lượt profiling riêng sau khi đã xác định được chênh lệch. Profiler cũng có overhead; không bật nó chỉ ở một biến thể rồi so sánh trực tiếp.
+Run the profiler with identical configuration across both baseline and instrumented runs, or perform a separate profiling pass once a delta is found. Profilers carry overhead of their own; never enable one on only a single variant and compare directly.
 
-Nếu chạy trong container, theo dõi CPU throttling. Một biến thể có thêm công việc nhỏ có thể bị throttle và tạo latency tail lớn hơn khi đã chạm quota. Đây là tác động vận hành thực tế cần được ghi nhận, không nên bỏ qua bằng cách chỉ đo trên máy developer không giới hạn CPU.
+If running inside containers, watch CPU throttling. A variant performing slightly more work can hit quota throttling and suffer severe tail latency. This is a real operational effect worth capturing rather than overlooking by testing only on an uncapped developer laptop.
 
+## 13. Using JMH to Isolate Single-Operation Cost
 
-## 13. Dùng JMH để cô lập chi phí một thao tác
+Load tests measure system-level impact. When you need the isolated cost of `Timer.record()` or creating an `Observation`, use JMH to microbenchmark a small snippet inside the JVM.
 
-Load test đo tác động ở cấp hệ thống. Khi cần biết riêng chi phí của Timer.record() hoặc tạo Observation, có thể dùng JMH để benchmark một đoạn code nhỏ trong JVM.
-
-Ví dụ so sánh một phép tính với và không ghi Timer:
+Example comparing an operation with and without `Timer` recording:
 
 ~~~java
 import io.micrometer.core.instrument.Timer;
@@ -365,34 +364,34 @@ public class TimerRecordingBenchmark {
 }
 ~~~
 
-JMH tự quản lý warm-up, measurement iterations và forks theo cấu hình benchmark. Kết quả cho biết chi phí tương đối của thao tác trong điều kiện cô lập, không dự đoán trực tiếp latency của HTTP request trong production.
+JMH handles warm-up, measurement iterations, and forks according to benchmark annotations. Results show the relative cost of an operation in isolation, not a direct prediction of production HTTP request latency.
 
-Khi benchmark Observation, tạo các biến thể riêng: không Observation, Observation với registry không có meter handler và Observation với DefaultMeterObservationHandler. Như vậy có thể phân biệt chi phí tạo context/lifecycle với chi phí ghi meter.
+When benchmarking `Observation`, create separate variants: no `Observation`, `Observation` with a registry lacking meter handlers, and `Observation` with `DefaultMeterObservationHandler`. That distinguishes context/lifecycle creation cost from meter recording cost.
 
-Không tự viết vòng lặp gọi System.nanoTime() để thay JMH. Cách đo đơn giản dễ bị ảnh hưởng bởi JIT, dead-code elimination, timer resolution và scheduling.
+Do not write manual loops calling `System.nanoTime()` in place of JMH. Naive measurements are easily distorted by JIT optimizations, dead-code elimination, timer resolution, and scheduling.
 
-## 14. Tách các lớp để tìm nguồn overhead
+## 14. Separating Layers to Locate Overhead Sources
 
-Một ma trận thử nghiệm có thể giúp định vị phần tốn kém:
+An experimental matrix helps isolate expensive components:
 
-| Thử nghiệm | Observation | Meter handler | Histogram | Tracing | Export/scrape |
+| Test | Observation | Meter Handler | Histogram | Tracing | Export/Scrape |
 |---|---:|---:|---:|---:|---:|
-| Baseline | Tắt | Tắt | Tắt | Tắt | Tắt |
-| Lifecycle | Bật | Tắt | Tắt | Tắt | Tắt |
-| Basic metrics | Bật | Bật | Tắt | Tắt | Tắt hoặc cố định |
-| Histogram | Bật | Bật | Bật | Tắt | Tắt hoặc cố định |
-| Tracing | Bật | Bật | Theo cấu hình | Bật | Theo cấu hình |
-| Full pipeline | Bật | Bật | Theo production | Theo production | Bật |
+| Baseline | Off | Off | Off | Off | Off |
+| Lifecycle | On | Off | Off | Off | Off |
+| Basic metrics | On | On | Off | Off | Off or fixed |
+| Histogram | On | On | On | Off | Off or fixed |
+| Tracing | On | On | Per config | On | Per config |
+| Full pipeline | On | On | Production-like | Production-like | On |
 
-Giữ cùng registry backend trong các biến thể cần so sánh. Nếu thay SimpleMeterRegistry bằng Prometheus registry cùng lúc với bật histogram, bạn đang thay hai yếu tố. Khi cần đánh giá backend cụ thể, tách thành một thử nghiệm riêng.
+Keep the same registry backend across compared variants. Switching from `SimpleMeterRegistry` to a Prometheus registry at the same time as enabling histograms changes two variables at once. When evaluating a specific backend, isolate it in its own experiment.
 
-Đối với Prometheus pull, ghi meter thường diễn ra trong request, còn serialize payload xảy ra khi scrape. Chạy scrape đồng thời để đo tác động export lên CPU và latency. Với push registry, giữ export step, batch size và collector giống nhau giữa các lần chạy.
+For Prometheus pull, meter writes happen on requests while payload serialization occurs during scrapes. Run concurrent scrapes to measure export impact on CPU and latency. For push registries, keep export step, batch size, and collector settings identical across runs.
 
-Tracing sampling là một biến độc lập. So sánh tracing tắt, sampling thấp và sampling cao nếu cần biết chi phí span. Sampling trace không thay thế metrics và không nên dùng để giảm tần suất Counter/Timer nghiệp vụ.
+Tracing sampling is an independent variable. Compare tracing off, low sampling, and high sampling if you need span costs. Trace sampling does not replace metrics and should not be used to reduce business `Counter`/`Timer` frequencies.
 
-## 15. Kiểm tra cách đăng ký và tái sử dụng meter
+## 15. Checking Meter Registration and Reuse
 
-Meter nên được đăng ký một lần và tái sử dụng. Tìm meter trong registry hoặc tạo builder cùng tag trên mỗi request có thể thêm lookup và allocation không cần thiết.
+Meters should be registered once and reused. Looking up meters in the registry or creating builders with tags on every request adds unnecessary lookups and allocations.
 
 ~~~java
 @Component
@@ -401,7 +400,7 @@ public class OrderMetrics {
 
     public OrderMetrics(MeterRegistry registry) {
         this.created = Counter.builder("orders.created")
-            .description("Số đơn hàng đã tạo")
+            .description("Number of orders created")
             .register(registry);
     }
 
@@ -411,35 +410,35 @@ public class OrderMetrics {
 }
 ~~~
 
-Tránh tạo tag value từ dữ liệu thay đổi theo request:
+Avoid creating tag values from per-request varying data:
 
 ~~~java
-// Không nên: mỗi order ID có thể tạo một meter identity mới.
+// Avoid: each order ID can create a new meter identity.
 registry.counter("orders.created", "order.id", orderId).increment();
 ~~~
 
-Chi phí của cardinality cao không chỉ là lookup trong ứng dụng. Nó còn làm tăng số series, memory, network payload, index và backend storage. Trong benchmark, hãy dùng cùng tập tag và cùng số series ở mọi biến thể, sau đó chạy một thí nghiệm riêng để đánh giá tác động của cardinality.
+The cost of high cardinality goes beyond in-app lookups. It also inflates series counts, memory, network payloads, indexes, and backend storage. In benchmarks, keep the same tag set and series count across variants, then run a separate experiment to evaluate cardinality impact.
 
-## 16. Đánh giá histogram và percentile
+## 16. Evaluating Histograms and Percentiles
 
-Histogram có thể làm tăng chi phí ghi vì mỗi observation cập nhật cấu trúc phân phối và có thể cập nhật nhiều bucket. Số bucket và số tổ hợp tag quyết định số series được xuất.
+Histograms can raise recording cost because each observation updates distribution structures and potentially multiple buckets. Bucket count and tag combinations determine exported series counts.
 
-Nên so sánh ít nhất:
+Compare at least:
 
-- Timer không bật histogram.
-- Timer bật percentile histogram với bucket mặc định.
-- Timer có SLO boundaries theo nhu cầu.
-- Các cấu hình tag đại diện cho production.
+- `Timer` with histograms disabled.
+- `Timer` with percentile histograms using default buckets.
+- `Timer` with targeted SLO boundaries.
+- Tag configurations representative of production.
 
-Không so sánh histogram với non-histogram nếu traffic hoặc số meter khác nhau. Ghi lại số series và payload size để giải thích mức tăng backend ingest.
+Do not compare histogram vs. non-histogram runs if traffic or meter counts differ. Record series counts and payload sizes to explain backend ingestion increases.
 
-Client-side percentile có thể cần bộ đệm và thống kê trong process. Histogram bucket thường hữu ích hơn khi cần tổng hợp phân phối trên nhiều instance. Hãy chọn theo backend và câu hỏi vận hành, không bật tất cả percentile chỉ để dashboard có nhiều con số.
+Client-side percentiles may require in-process buffers and statistics. Histogram buckets are usually more helpful when distributions must be aggregated across instances. Choose according to backend support and operational questions—never enable every percentile just to put more numbers on a dashboard.
 
-## 17. Mẫu ghi nhận kết quả
+## 17. Results Recording Template
 
-Điền số đo thực tế sau mỗi lần chạy. Không dùng số liệu từ một lần chạy đơn lẻ nếu hệ thống có độ dao động đáng kể.
+Record actual measurements after each run. Avoid relying on a single run if the environment shows noticeable variance.
 
-| Chỉ số | A — baseline | C — metrics | D — histogram | F — full pipeline |
+| Metric | A — baseline | C — metrics | D — histogram | F — full pipeline |
 |---|---:|---:|---:|---:|
 | Offered RPS | | | | |
 | Completed RPS | | | | |
@@ -454,57 +453,56 @@ Client-side percentile có thể cần bộ đệm và thống kê trong process
 | Scrape/export duration | | | | |
 | Payload size (bytes) | | | | |
 
-Ghi kèm cấu hình test: commit/build, JDK, CPU/memory limit, replica count, load model, request mix, warm-up duration, measurement duration, scrape interval, export step và tracing sampling rate.
+Include test configuration alongside results: commit/build, JDK, CPU/memory limits, replica count, load model, request mix, warm-up duration, measurement duration, scrape interval, export step, and tracing sampling rate.
 
-Báo cáo median của nhiều lần chạy cùng độ phân tán, ví dụ min/max hoặc percentile của các kết quả theo run. Nếu hai biến thể chênh lệch ít hơn mức dao động tự nhiên của môi trường, chưa đủ bằng chứng để kết luận có regression.
+Report the median across multiple runs along with dispersion—such as min/max or percentiles of per-run results. If two variants differ by less than natural environmental noise, there is insufficient evidence to claim a regression.
 
-## 18. Diễn giải kết quả và ra quyết định
+## 18. Interpreting Results and Making Decisions
 
-Một số cách đọc kết quả:
+Ways to read measurement patterns:
 
-- p95 tăng nhưng CPU/request không đổi: kiểm tra allocation, lock contention, queueing và GC.
-- CPU/request tăng cùng allocation/request: kiểm tra context, tag construction, histogram hoặc span creation.
-- Request latency ổn định nhưng CPU nền tăng: kiểm tra exporter, scrape serialization, batch và retry.
-- Throughput giảm khi offered rate cố định: kiểm tra CPU saturation, thread pool, queue depth và downstream capacity.
-- Chỉ p99 tăng: kiểm tra GC pause, scheduling, contention và scrape/export trùng thời điểm.
-- Số series tăng mạnh khi bật histogram: kiểm tra bucket count, tag combinations và instance count.
+- p95 rises while CPU/request stays flat: check allocations, lock contention, queueing, and GC.
+- CPU/request rises alongside allocations/request: inspect context creation, tag building, histograms, or span creation.
+- Request latency is stable while background CPU climbs: check exporters, scrape serialization, batching, and retries.
+- Throughput drops under fixed offered rate: check CPU saturation, thread pools, queue depth, and downstream capacity.
+- Only p99 degrades: investigate GC pauses, scheduling, contention, and scrape/export overlap.
+- Series count surges when enabling histograms: inspect bucket counts, tag combinations, and instance counts.
 
-Không kết luận rằng Micrometer quá tốn kém chỉ từ một biến thể có histogram, tracing và high-cardinality tags. Trước tiên xác định phần nào tạo chi phí và liệu cấu hình đó có thật sự cần thiết.
+Do not conclude that Micrometer is too expensive from a single variant mixing histograms, tracing, and high-cardinality tags. First identify which layer drives the cost and whether that configuration is genuinely needed.
 
-Quyết định nên dựa trên tác động so với SLO và ngân sách tài nguyên. Nếu overhead nhỏ hơn mức biến động đo được và không làm giảm capacity, giữ instrumentation có giá trị vận hành. Nếu chi phí vượt ngân sách, tối ưu tag, giảm histogram không cần thiết, điều chỉnh sampling tracing, cache meter reference hoặc tách exporter; sau đó chạy lại đúng workload để xác nhận.
+Base decisions on SLO impact and resource budgets. If overhead is smaller than measurement noise and preserves capacity, keep the instrumentation that provides operational value. If cost exceeds budget, optimize tags, remove unnecessary histograms, tune tracing sampling, cache meter references, or decouple exporters; then re-run the exact same workload to confirm.
 
-## 19. Các lỗi thường gặp
+## 19. Common Pitfalls
 
-- **Đo ngay sau khi khởi động JVM:** kết quả bị chi phối bởi JIT, class loading và cache warm-up.
-- **So sánh hai workload khác nhau:** chênh lệch không thể quy cho instrumentation.
-- **Chỉ nhìn latency trung bình:** tail latency và error rate có thể xấu đi.
-- **Dùng fixed VU nhưng bỏ qua offered rate:** biến thể chậm có thể tự nhận ít request hơn.
-- **Chạy load generator chung CPU với ứng dụng:** hai bên tranh tài nguyên.
-- **Tắt wrapper nhưng quên auto-instrumentation:** baseline vẫn còn metrics khác.
-- **Bật profiler ở một biến thể:** profiler tạo overhead không đồng đều.
-- **Đo một lần duy nhất:** kết quả có thể là nhiễu môi trường.
-- **Bật histogram và tracing cùng lúc mà không tách lớp:** không biết thành phần nào gây overhead.
-- **Dùng JMH để dự đoán trực tiếp production throughput:** benchmark vi mô không mô phỏng network, DB và queueing.
-- **Bỏ qua chi phí scrape/export:** chỉ nhìn request path sẽ thiếu phần chi phí nền.
-- **Không ghi lại số series:** bỏ qua tác động cardinality và storage.
+- **Measuring right after JVM startup:** results are skewed by JIT compilation, class loading, and cold caches.
+- **Comparing two different workloads:** differences cannot be attributed to instrumentation.
+- **Looking only at average latency:** tail latency and error rates can still degrade.
+- **Using fixed VUs while ignoring offered rate:** the slower variant naturally receives fewer requests.
+- **Running the load generator on shared CPU with the app:** both compete for resources.
+- **Disabling a wrapper while forgetting auto-instrumentation:** baseline still carries other metrics.
+- **Enabling a profiler on only one variant:** profiler overhead skews the comparison.
+- **Running only a single trial:** results may reflect environmental noise.
+- **Enabling histograms and tracing simultaneously without layering:** impossible to tell which component caused overhead.
+- **Using JMH to directly predict production throughput:** microbenchmarks omit networks, DBs, and queueing.
+- **Ignoring scrape/export costs:** focusing solely on the request path misses background pipeline costs.
+- **Omitting series counts:** overlooks cardinality and storage impacts.
 
-## 20. Checklist benchmark
+## 20. Benchmark Checklist
 
-- [ ] Viết rõ câu hỏi và phạm vi instrumentation cần đánh giá.
-- [ ] Có baseline không thực hiện phép đo trong đường code được thử.
-- [ ] Tách Observation lifecycle, meter handler, histogram, tracing và exporter.
-- [ ] Giữ nguyên binary, JVM, resource limit và downstream dependencies.
-- [ ] Dùng dataset và request mix đại diện production.
-- [ ] Chọn open hoặc closed load model và ghi rõ offered rate.
-- [ ] Warm-up đến khi hệ thống ổn định tương đối.
-- [ ] Đo steady state đủ lâu và lặp lại nhiều lần.
-- [ ] Theo dõi p50/p95/p99, throughput và error rate.
-- [ ] Chuẩn hóa CPU và allocation theo request hoàn tất.
-- [ ] Theo dõi GC, queue, throttling, series count và payload size.
-- [ ] Dùng JMH chỉ để cô lập thao tác nhỏ.
-- [ ] Giữ profiler giống nhau giữa các biến thể hoặc tách riêng lượt profiling.
-- [ ] Ghi lại cấu hình và kết quả để có thể tái lập.
-- [ ] Chỉ tối ưu sau khi xác định được nguồn overhead.
+- [ ] Clearly write down the question and instrumentation scope under evaluation.
+- [ ] Include a baseline performing no measurements on the tested code path.
+- [ ] Isolate `Observation` lifecycle, meter handlers, histograms, tracing, and exporters.
+- [ ] Hold binary, JVM, resource limits, and downstream dependencies constant.
+- [ ] Use production-representative datasets and request mixes.
+- [ ] Choose an open or closed load model and explicitly record offered rate.
+- [ ] Warm up until the system reaches relative stability.
+- [ ] Measure steady state long enough and repeat multiple times.
+- [ ] Track p50/p95/p99, throughput, and error rates.
+- [ ] Normalize CPU and allocations per completed request.
+- [ ] Monitor GC, queues, throttling, series counts, and payload sizes.
+- [ ] Use JMH only to isolate small operations.
+- [ ] Keep profiler settings identical across variants or run a separate profiling pass.
+- [ ] Record configurations and results for reproducibility.
+- [ ] Optimize only after pinpointing the source of overhead.
 
-Đánh giá chi phí Micrometer cần kết hợp tải thực tế và phép thử cô lập. Load test cho biết tác động tổng thể lên latency, throughput và tài nguyên; JMH giúp hiểu chi phí của một thao tác trong JVM. Khi bật/tắt từng lớp có kiểm soát, giữ workload và môi trường ổn định, bạn có thể xác định chính xác phần instrumentation nào tiêu tốn ngân sách và tối ưu mà vẫn giữ lại tín hiệu vận hành cần thiết.
-
+Evaluating Micrometer overhead requires combining realistic load tests with isolated experiments. Load tests reveal system-wide impact on latency, throughput, and resources; JMH clarifies per-operation JVM cost. By toggling layers methodically while holding workloads and environments steady, you can identify exactly which instrumentation consumes budget and optimize without sacrificing essential operational signals.

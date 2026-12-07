@@ -1,42 +1,42 @@
-# Kiểm soát khoảng thu thập, timeout và số instance
+# Controlling Collection Interval, Timeout, and Instance Count
 
-Một integration thu thập chậm chưa chắc cần được chạy thường xuyên hơn. Nếu nguồn đang quá tải hoặc mỗi lần đọc mất nhiều thời gian, giảm khoảng thu thập có thể làm tình hình xấu đi. Ngược lại, timeout quá ngắn có thể loại bỏ nhiều lần thu thập hợp lệ và tạo khoảng trống dữ liệu.
+A slowly collecting integration does not necessarily need to run more frequently. If the source is overloaded or each read takes a long time, shortening the collection interval can worsen the situation. Conversely, an overly short timeout can drop many valid collections and create data gaps.
 
-Ba yếu tố cần được thiết kế cùng nhau là **khoảng thu thập**, **ngân sách thời gian chờ** và **số instance thực sự chạy**. Chúng ảnh hưởng tới độ mới dữ liệu, tải nguồn, tài nguyên Agent và mức sử dụng Datadog.
+Three factors must be designed together: **collection interval**, **timeout budget**, and **actual running instance count**. They affect data freshness, source load, Agent resources, and Datadog usage.
 
-Bài học hướng dẫn cách ước lượng, chọn cấu hình và kiểm chứng. Các công thức là mô hình gần đúng để lập kế hoạch; lịch chạy, retry, timeout và số phép đọc cụ thể phụ thuộc integration, phiên bản và môi trường triển khai.
+This lesson walks through estimating, choosing configuration, and verifying. The formulas are approximate models for planning; exact scheduling, retries, timeouts, and read counts depend on the integration, version, and deployment environment.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích sự khác nhau giữa khoảng thu thập được cấu hình và nhịp dữ liệu thực tế.
-- Phân biệt timeout từng thao tác với thời gian toàn bộ một lần check.
-- Ước lượng tải khi thay khoảng thu thập hoặc số instance.
-- Nhận diện cấu hình chồng chéo khiến cùng nguồn bị đọc nhiều lần.
-- Cân bằng freshness, khả năng phát hiện và tác động lên nguồn.
-- Kiểm tra thay đổi bằng trạng thái Agent, dữ liệu mới và tài nguyên nguồn.
-- Chọn bước xử lý khi check chậm thay vì tăng tần suất hoặc quyền một cách tùy ý.
+- Explain the difference between configured collection interval and actual data cadence.
+- Distinguish per-operation timeouts from total duration of a check run.
+- Estimate load when changing collection interval or instance count.
+- Spot overlapping configurations causing the same source to be read multiple times.
+- Balance freshness, detection capability, and source impact.
+- Verify changes via Agent status, fresh data, and source resources.
+- Choose remediation steps when a check is slow instead of arbitrarily raising frequency or permissions.
 
-Bạn nên biết một integration có thể có nhiều instance và mỗi instance đọc một nguồn hoặc một phạm vi dữ liệu.
+You should know an integration can have multiple instances and each instance reads a source or data scope.
 
-## 2. Ba tham số giải quyết ba câu hỏi
+## 2. Three parameters answer three questions
 
-| Yếu tố | Câu hỏi | Tác động chính |
+| Factor | Question | Primary impact |
 | --- | --- | --- |
-| Khoảng thu thập | Bao lâu dự kiến bắt đầu hoặc lặp lại hoạt động thu thập theo cơ chế check? | Freshness, số lần đọc và lượng dữ liệu |
-| Timeout | Một thao tác được phép chờ bao lâu theo định nghĩa của integration? | Khả năng kết thúc khi nguồn chậm và nguy cơ bỏ lần đọc hợp lệ |
-| Số instance | Có bao nhiêu cấu hình nguồn thực sự được thực thi? | Tổng tải, mức song song và phạm vi dữ liệu |
+| Collection interval | How often is collection expected to start or repeat per the check mechanism? | Freshness, read count, and data volume |
+| Timeout | How long is an operation allowed to wait as defined by the integration? | Ability to exit when source is slow and risk of dropping valid reads |
+| Instance count | How many source configurations are actually executed? | Total load, concurrency level, and data scope |
 
-Ba yếu tố không thể bù trừ tùy ý. Nhiều instance không làm nguồn trả nhanh hơn. Timeout dài không làm phép đọc chắc chắn thành công. Khoảng ngắn không tạo thông tin mới nếu nguồn chỉ cập nhật chậm.
+The three factors cannot compensate arbitrarily. More instances do not make a source respond faster. Long timeouts do not guarantee a read succeeds. Short intervals do not create new information if the source updates slowly.
 
-Cần xác định câu hỏi vận hành trước: dữ liệu phải mới đến mức nào, mức tải nào chấp nhận được và khi thiếu dữ liệu thì đội vận hành làm gì.
+Define the operational question first: how fresh must data be, what load level is acceptable, and what does the operations team do when data is missing?
 
-## 3. Khoảng thu thập được cấu hình khác nhịp thực tế
+## 3. Configured collection interval differs from actual cadence
 
-Với nhiều Agent check, `min_collection_interval` là một tùy chọn dùng để điều chỉnh khoảng thu thập theo cơ chế được hỗ trợ.
+For many Agent checks, `min_collection_interval` is an option used to adjust collection interval via supported mechanisms.
 
-Ví dụ một phần cấu hình HTTP check:
+Example snippet of an HTTP check config:
 
 ```yaml
 init_config: {}
@@ -52,351 +52,351 @@ instances:
       - purpose:availability-check
 ```
 
-Tên miền trong ví dụ là địa chỉ minh họa. Cấu hình cần được đặt trong integration HTTP check phù hợp; thông tin xác thực, TLS và lựa chọn khác phải theo nguồn thực tế.
+The domain in the example is illustrative. Configuration must sit in the appropriate HTTP check integration; authentication, TLS, and other options must match the real source.
 
-`30` và `3` là giá trị minh họa theo đơn vị mà các tùy chọn tương ứng sử dụng, không phải khuyến nghị cho mọi dịch vụ.
+`30` and `3` are illustrative values in the units used by those options, not universal recommendations for every service.
 
-### Vì sao nhịp thực tế có thể khác?
+### Why can actual cadence differ?
 
-- Check mất thời gian thực thi.
-- Thành phần chạy check còn phục vụ các tác vụ khác.
-- Môi trường đang chịu áp lực CPU, bộ nhớ hoặc mạng.
-- Có hoạt động kết nối, retry hoặc backoff.
-- Cấu hình chưa được nhận hoặc bị ghi đè.
-- Instance được phát hiện hay phân phối theo một cơ chế khác.
+- The check itself takes time to execute.
+- The component running checks also serves other tasks.
+- The environment is under CPU, memory, or network pressure.
+- Connection setup, retries, or backoff occur.
+- Configuration was not picked up or was overridden.
+- Instances are discovered or distributed via another mechanism.
 
-Không đọc `min_collection_interval: 30` rồi coi đó là cam kết cứ đúng 30 giây sẽ có một mẫu mới ở Datadog. Cần đo khoảng thực thi và thời điểm dữ liệu mới thực sự xuất hiện.
+Do not read `min_collection_interval: 30` and treat it as a guarantee that a new sample appears in Datadog every 30 seconds on the dot. Measure actual execution interval and when fresh data truly arrives.
 
-### Không suy ra một mô hình lịch chạy duy nhất
+### Do not infer a single scheduling model
 
-Các hệ thống lập lịch có thể chạy theo mốc mục tiêu, theo khoảng sau khi hoàn thành hoặc có quy tắc bỏ qua khi tác vụ trước chưa kết thúc. Không áp một mô hình lý thuyết vào mọi Agent check.
+Schedulers may run on target ticks, at an interval after completion, or skip when a previous run has not finished. Do not apply one theoretical model to every Agent check.
 
-Khi check chạy lâu, kiểm tra hành vi thực tế của phiên bản và integration. Mục tiêu là biết nhịp thu thập đạt được và nguyên nhân chậm, không chỉ sửa một số trong YAML.
+When a check runs slowly, inspect actual behavior of the version and integration. The goal is knowing the achieved collection cadence and why it is slow, not just editing a number in YAML.
 
-## 4. Nguồn cập nhật chậm hơn thì polling nhanh chưa chắc có ích
+## 4. When the source updates slower, fast polling may not help
 
-Giả sử nguồn chỉ cập nhật thống kê mỗi phút. Đọc mỗi năm giây có thể trả lại nhiều lần cùng một snapshot. Bạn tăng số request thu thập nhưng chưa chắc tăng độ mới thông tin.
+Suppose a source only updates statistics once per minute. Reading every five seconds may return the same snapshot repeatedly. You increase collection requests without necessarily increasing information freshness.
 
-Đồng thời cần phân biệt:
-
-```text
-Thời điểm Agent đọc dữ liệu.
-Thời điểm giá trị nguồn thực sự được cập nhật.
-Thời điểm dữ liệu có thể được truy vấn tại Datadog.
-```
-
-Một mẫu metric có timestamp mới không luôn chứng minh nội dung nguồn vừa thay đổi. Nếu nguồn công bố thời điểm cập nhật hoặc tuổi dữ liệu, đó có thể là tín hiệu freshness quan trọng.
-
-### Tần suất thấp có thể bỏ lỡ biến động ngắn
-
-Với gauge đọc theo thời điểm, một đợt tăng ngắn xảy ra giữa hai lần đọc có thể không được quan sát. Nếu cần biết các biến động đó, cân nhắc dữ liệu nguồn có giữ bộ đếm, phân bố hoặc thống kê trong khoảng hay không.
-
-Không thể khôi phục đầy đủ một đỉnh ngắn chỉ từ những mẫu gauge thưa không ghi nhận đỉnh đó. Việc tăng tần suất cần dựa trên mục tiêu và giới hạn nguồn.
-
-## 5. Timeout cần được đọc đúng phạm vi
-
-Một integration có thể có timeout cho kết nối, đọc phản hồi, truy vấn, thao tác riêng hoặc một phạm vi tổng thể. Tên và cách tính phụ thuộc integration.
-
-Đừng mặc định một trường `timeout` luôn giới hạn toàn bộ lần check.
-
-Ví dụ một check giả định thực hiện tuần tự:
+At the same time, distinguish:
 
 ```text
-Kết nối nguồn
-→ đọc trạng thái A
-→ đọc trạng thái B
-→ đọc trạng thái C
-→ xử lý kết quả
+Time the Agent reads data.
+Time the source value was actually updated.
+Time data becomes queryable in Datadog.
 ```
 
-Nếu mỗi phép đọc có timeout riêng, toàn bộ lần chạy có thể dài hơn một giá trị timeout đơn lẻ. DNS, thiết lập kết nối, retry hoặc thời gian xử lý có thể có ngân sách khác.
+A metric sample with a fresh timestamp does not always prove the source content just changed. If the source exposes an update timestamp or data age, that can be an important freshness signal.
 
-### Timeout quá ngắn
+### Low frequency can miss brief fluctuations
 
-- Bỏ các lần đọc hợp lệ khi nguồn có độ trễ bình thường cao hơn dự kiến.
-- Tạo lỗi hoặc khoảng trống không phản ánh nguồn thực sự ngừng hoạt động.
-- Có thể kích hoạt retry và tăng thêm tải theo cơ chế được dùng.
+With a point-in-time gauge, a brief spike occurring between two reads may go unobserved. If you need to know about such fluctuations, consider whether the source holds counters, distributions, or interval statistics.
 
-### Timeout quá dài
+You cannot fully reconstruct a brief peak solely from sparse gauge samples that missed it. Increasing frequency must be grounded in goals and source limits.
 
-- Giữ tài nguyên thu thập lâu khi nguồn không phản hồi.
-- Làm các tác vụ khác phải chờ trong một môi trường có giới hạn thực thi.
-- Kéo dài thời gian để nhận biết lần thu thập thất bại.
+## 5. Timeouts must be read at the right scope
 
-Chọn timeout từ đặc điểm thao tác, độ trễ đại diện và ngân sách freshness. Không dùng một giá trị duy nhất cho mọi dịch vụ chỉ vì đó là giá trị quen thuộc.
+An integration may have timeouts for connecting, reading responses, querying, individual operations, or an overall budget. Names and calculations depend on the integration.
 
-### Hết thời gian chờ không luôn đồng nghĩa công việc nguồn đã dừng
+Do not assume a `timeout` field always caps the entire check run.
 
-Bộ thu thập có thể ngừng chờ trong khi phía nguồn vẫn tiếp tục xử lý. Điều này phụ thuộc giao thức và cơ chế hủy của nguồn.
-
-Nếu ngay sau đó thực hiện thêm request hoặc retry, có thể tạo tải chồng lên công việc cũ. Khi điều tra nguồn chậm, cần hiểu cả phía client lẫn server thay vì coi timeout là cơ chế hủy chắc chắn.
-
-## 6. Thời gian một lần check và khoảng thu thập
-
-Ký hiệu để lập kế hoạch:
+Example hypothetical sequential check:
 
 ```text
-I: khoảng thu thập mục tiêu, tính bằng giây.
-D: thời gian thực thi một lần check, tính bằng giây.
-N: số instance cần chạy theo cùng giả định.
+Connect to source
+→ read status A
+→ read status B
+→ read status C
+→ process results
 ```
 
-Nếu `D` gần hoặc vượt `I`, nhịp mục tiêu có nguy cơ không đạt trong điều kiện triển khai. Hành vi cụ thể phụ thuộc scheduler và giới hạn thực thi.
+If each read has its own timeout, the entire run can take longer than a single timeout value. DNS, connection setup, retries, or processing time may have separate budgets.
 
-Đặt timeout nhỏ hơn `I` chưa đủ để đảm bảo `D < I`, vì một check có thể có nhiều thao tác hoặc thời gian ngoài phần được timeout bao phủ.
+### Overly short timeout
 
-### Ngân sách freshness gồm nhiều phần
+- Drops valid reads when the source experiences higher-than-expected normal latency.
+- Creates errors or gaps that do not reflect the source actually being down.
+- May trigger retries and add further load depending on the mechanism used.
 
-Một mô hình đơn giản:
+### Overly long timeout
+
+- Holds collection resources for a long time when the source is unresponsive.
+- Makes other tasks wait in an environment with execution limits.
+- Delays recognizing that a collection attempt failed.
+
+Pick timeouts from operation characteristics, representative latency, and freshness budgets. Do not use one value for every service simply because it is familiar.
+
+### Timing out does not always mean source work stopped
+
+The collector may stop waiting while the source side continues processing. This depends on the protocol and source cancellation mechanics.
+
+If more requests or retries run immediately afterward, new load can pile onto old work. When investigating a slow source, understand both client and server sides instead of treating timeout as guaranteed cancellation.
+
+## 6. Single check duration and collection interval
+
+Notation for planning:
 
 ```text
-Thời gian từ sự kiện tới kết quả quan sát
-≈ thời gian chờ lần thu thập tiếp theo
-+ thời gian thực thi check
-+ thời gian chuyển tiếp và xử lý
-+ thời gian phép đánh giá hoặc truy vấn có thể nhìn thấy dữ liệu.
+I: target collection interval, in seconds.
+D: execution duration of one check run, in seconds.
+N: number of instances running under the same assumptions.
 ```
 
-Trong điều kiện lý tưởng, phần chờ lần thu thập có thể dao động theo vị trí sự kiện trong chu kỳ. Khi có lỗi, backlog hoặc lịch chạy bị chậm, mô hình đơn giản này cần bổ sung.
+If `D` approaches or exceeds `I`, the target cadence risks slipping under deployment conditions. Exact behavior depends on the scheduler and execution limits.
 
-Giảm một phần không đảm bảo tổng giảm tương ứng. Ví dụ, polling nhanh hơn nhưng làm nguồn chậm hơn có thể khiến dữ liệu cuối cùng không mới hơn.
+Setting timeout smaller than `I` is not enough to guarantee `D < I`, because a check can run multiple operations or spend time outside what the timeout covers.
 
-## 7. Ước lượng tải từ số instance
+### Freshness budget has multiple parts
 
-Giả sử mỗi instance thực hiện trung bình `k` thao tác nguồn trong một lần chạy. Nếu nhịp mục tiêu đạt được và chưa xét retry:
+A simple model:
 
 ```text
-Số thao tác nguồn trung bình mỗi giây ≈ N × k / I
+Time from event to observable result
+≈ wait time until next collection
++ check execution duration
++ forwarding and processing time
++ time until evaluation or query can see the data.
 ```
 
-Ví dụ có 12 instance, mỗi lần 4 thao tác, khoảng 30 giây:
+Under ideal conditions, waiting for the next collection varies depending on where the event falls in the cycle. When errors, backlogs, or delayed schedules occur, this simple model needs adjustment.
+
+Reducing one part does not guarantee the total drops proportionally. For instance, polling faster in a way that slows down the source can result in final data arriving no fresher.
+
+## 7. Estimating load from instance count
+
+Suppose each instance executes an average of `k` source operations per run. If the target cadence is achieved and retries are not yet counted:
 
 ```text
-12 × 4 / 30 = 1,6 thao tác/giây
+Average source operations per second ≈ N × k / I
 ```
 
-Nếu giảm khoảng còn 15 giây:
+For example, 12 instances, 4 operations each, 30-second interval:
 
 ```text
-12 × 4 / 15 = 3,2 thao tác/giây
+12 × 4 / 30 = 1.6 operations/second
 ```
 
-Nếu đồng thời tăng lên 24 instance:
+If the interval is reduced to 15 seconds:
 
 ```text
-24 × 4 / 15 = 6,4 thao tác/giây
+12 × 4 / 15 = 3.2 operations/second
 ```
 
-Trong mô hình này, vừa tăng gấp đôi số instance vừa giảm một nửa khoảng thu thập tạo tải trung bình gấp bốn lần.
-
-### Những gì công thức chưa thể hiện
-
-- Chi phí mỗi thao tác khác nhau.
-- Các instance có thể cùng chạy tạo đợt tải dồn.
-- Retry làm tăng số lần thử.
-- Một check có thao tác điều kiện hoặc biến thiên theo dữ liệu.
-- Nguồn có giới hạn kết nối hoặc mức song song.
-- Agent có thể không đạt nhịp mục tiêu khi tác vụ chậm.
-
-Dùng công thức để nhận diện quy mô thay đổi, rồi đo dữ liệu thực tế. Không dùng kết quả trung bình để kết luận nguồn chắc chắn chịu được đỉnh tải.
-
-## 8. Ước lượng nhu cầu thực thi song song
-
-Một mô hình gần đúng cho lượng công việc đồng thời trung bình được yêu cầu là:
+If simultaneously scaled to 24 instances:
 
 ```text
-Nhu cầu thực thi trung bình ≈ N × D / I
+24 × 4 / 15 = 6.4 operations/second
 ```
 
-Ví dụ với 12 instance, mỗi lần mất khoảng 2 giây và khoảng thu thập mục tiêu 30 giây:
+In this model, doubling instance count while halving collection interval quadruples average load.
+
+### What the formula does not capture
+
+- Cost varies per operation.
+- Instances may run concurrently, creating load bursts.
+- Retries increase attempt counts.
+- A check may have conditional operations or vary with data size.
+- The source has connection or concurrency limits.
+- The Agent may fail to hit the target cadence when tasks are slow.
+
+Use the formula to gauge scale of change, then measure actual data. Do not use average numbers to conclude the source can definitely handle peak load.
+
+## 8. Estimating parallel execution demand
+
+An approximate model for average concurrent work required is:
 
 ```text
-12 × 2 / 30 = 0,8 tác vụ đồng thời trung bình
+Average execution demand ≈ N × D / I
 ```
 
-Nếu mỗi lần kéo dài thành 20 giây:
+For example, 12 instances, each taking ~2 seconds with a 30-second target interval:
 
 ```text
-12 × 20 / 30 = 8 tác vụ đồng thời trung bình
+12 × 2 / 30 = 0.8 average concurrent tasks
 ```
 
-Đây là mô hình năng lực thực thi, không phải mô tả số worker mặc định của Agent. Nếu khả năng thực thi không đáp ứng nhu cầu, nhịp thực tế có thể bị kéo dài hoặc có hành vi khác theo scheduler.
-
-### Tăng song song có thể chuyển vấn đề sang nguồn
-
-Thêm năng lực chạy check có thể giúp khi bộ thu thập là điểm nghẽn. Nhưng nếu nguồn đã chậm do quá nhiều kết nối hoặc truy vấn, tăng song song có thể làm nguồn xấu hơn.
-
-Trước khi tăng runner hoặc chia workload, xác định phần thời gian nằm ở CPU bộ thu thập, chờ mạng, xác thực hay xử lý tại nguồn. Chọn hành động theo bằng chứng.
-
-## 9. Đếm instance thực sự, không chỉ số dòng trong một file
-
-Instance có thể được cung cấp từ cấu hình tĩnh, discovery hoặc cơ chế phân phối. Cùng một nguồn có thể vô tình được thu ở nhiều nơi.
-
-Ví dụ:
+If each run stretches to 20 seconds:
 
 ```text
-File thủ công trên Agent A → đọc trạng thái cluster X.
-Discovery trên Agent A → cũng đọc trạng thái cluster X.
-Agent B và Agent C → tiếp tục đọc cùng trạng thái cluster X.
+12 × 20 / 30 = 8 average concurrent tasks
 ```
 
-Nếu mục tiêu chỉ cần một phép đọc tổng thể cluster, đây có thể là thu trùng. Nếu mỗi Agent đọc thống kê riêng của node mà nó phụ trách, nhiều instance có thể là đúng thiết kế.
+This is an execution-capacity model, not a description of the Agent's default worker count. If execution capacity cannot meet demand, actual cadence may stretch or exhibit other scheduler-dependent behavior.
 
-Cần xác định **đối tượng được đo**, không chỉ hostname của bộ thu thập.
+### Increasing parallelism can shift the bottleneck to the source
 
-### Dấu hiệu cần kiểm tra thu trùng
+Adding check execution capacity can help when the collector is the bottleneck. However, if the source is already slow from too many connections or queries, increasing parallelism can degrade the source further.
 
-- Nhiều instance có cùng endpoint và cùng phạm vi dữ liệu.
-- Cùng nguồn xuất hiện từ cả file tĩnh lẫn discovery.
-- Các node đều đọc một endpoint trả dữ liệu toàn cluster.
-- Tăng số Agent làm mức sử dụng nguồn tăng dù số đối tượng cần đo không đổi.
+Before increasing runners or splitting workloads, determine how much time lies in collector CPU, network wait, authentication, or source processing. Choose actions based on evidence.
 
-Thêm tag `collector_id` giúp nhìn nơi thu thập nhưng không tự loại bỏ dữ liệu trùng. Nó còn có thể tạo thêm tổ hợp metric.
+## 9. Count actual instances, not just lines in one file
 
-### Tác động tới cách tổng hợp
+Instances can come from static configs, discovery, or distribution mechanisms. The same source may accidentally be collected in multiple places.
 
-Dữ liệu trùng có thể làm các phép tổng số hoặc tốc độ bị sai theo loại metric và pipeline. Với một số gauge, phép trung bình có thể che việc thu trùng nhưng không làm mất tải nguồn.
+For example:
 
-Không khẳng định mọi luồng đều có cơ chế khử trùng tự động. Cần kiểm tra ngữ nghĩa metric và mô hình thực thi của integration.
+```text
+Manual file on Agent A → reads cluster X status.
+Discovery on Agent A → also reads cluster X status.
+Agent B and Agent C → continue reading the same cluster X status.
+```
 
-## 10. Chọn cấu hình theo một quy trình có căn cứ
+If the goal needs only one cluster-wide read, this may be duplicate collection. If each Agent reads statistics specific to the node it owns, multiple instances may be by design.
 
-### Bước 1: xác định nhu cầu
+Identify **the object being measured**, not just the collector's hostname.
 
-Viết rõ dữ liệu phục vụ dashboard xu hướng, điều tra hay cảnh báo phản ứng nhanh. Mức freshness cần thiết có thể khác nhau.
+### Signs to check for duplicate collection
 
-### Bước 2: hiểu nguồn
+- Multiple instances share the same endpoint and data scope.
+- The same source appears from both static files and discovery.
+- All nodes read an endpoint returning cluster-wide data.
+- Increasing Agent count raises source utilization even though measured targets stay constant.
 
-Xác định tốc độ cập nhật, chi phí đọc, giới hạn kết nối và những thao tác integration thực hiện. Kiểm tra quyền tối thiểu và độ trễ đại diện.
+Adding a `collector_id` tag helps show where collection occurred but does not automatically deduplicate data. It can also create additional metric combinations.
 
-### Bước 3: chọn phạm vi thu thập
+### Impact on aggregation
 
-Chỉ bật những dữ liệu cần dùng. Giảm số thao tác không cần thiết có thể hữu ích hơn tăng timeout cho một check đang đọc quá nhiều.
+Duplicate data can distort sums or rates depending on metric type and pipeline. For some gauges, averaging can mask duplicate collection while still leaving the source load intact.
 
-### Bước 4: chọn khoảng và timeout
+Do not assert that every stream has automatic deduplication. Verify metric semantics and the integration's execution model.
 
-Dùng yêu cầu của integration, mức nền đã đo và ngân sách freshness. Ghi rõ timeout áp dụng cho phần nào.
+## 10. Choosing configuration via an evidence-based workflow
 
-### Bước 5: kiểm kê instance
+### Step 1: define the need
 
-Xác nhận mỗi instance có nguồn và vai trò rõ ràng. Kiểm tra cấu hình tĩnh, discovery và nơi được giao thực thi.
+Write clearly whether data serves trend dashboards, investigations, or fast-reacting alerts. Required freshness levels can differ.
 
-### Bước 6: áp dụng ở phạm vi nhỏ
+### Step 2: understand the source
 
-Thử trên một nguồn đại diện theo quyền được giao. Đo thời gian check, lỗi, tài nguyên Agent, tải nguồn và thời điểm dữ liệu mới xuất hiện.
+Identify update speed, read cost, connection limits, and operations the integration performs. Check minimum permissions and representative latency.
 
-### Bước 7: mở rộng và theo dõi
+### Step 3: choose collection scope
 
-Khi đạt tiêu chí, mở rộng có kiểm soát. Tiếp tục so sánh với giả định ban đầu và có phương án trả cấu hình nếu nguồn chịu ảnh hưởng.
+Enable only needed data. Cutting unnecessary operations can help more than raising timeouts on an over-reading check.
 
-## 11. Kiểm tra cấu hình có hiệu lực và thực thi
+### Step 4: choose interval and timeout
 
-Trên triển khai Linux phù hợp, có thể sử dụng:
+Use integration requirements, measured baseline, and freshness budget. Record clearly what the timeout covers.
+
+### Step 5: inventory instances
+
+Confirm every instance has a clear source and role. Inspect static configs, discovery, and assigned execution locations.
+
+### Step 6: apply in a small scope
+
+Test on one representative source within authorized permissions. Measure check duration, errors, Agent resources, source load, and when fresh data appears.
+
+### Step 7: expand and monitor
+
+Once criteria are met, expand in a controlled way. Continue comparing against initial assumptions and keep a rollback plan if the source is impacted.
+
+## 11. Verifying effective configuration and execution
+
+On a suitable Linux deployment, you can run:
 
 ```bash
 sudo datadog-agent configcheck
 sudo datadog-agent status
 ```
 
-Cách gọi và output phụ thuộc môi trường. Không chia sẻ nguyên output trước khi kiểm tra secret hoặc metadata nhạy cảm.
+Invocation and output depend on environment. Do not share raw output before checking for secrets or sensitive metadata.
 
-Cần đối chiếu:
+Cross-check:
 
-| Nhóm bằng chứng | Cần xem |
+| Evidence group | What to inspect |
 | --- | --- |
-| Cấu hình | Instance đúng, giá trị được nhận và không có nguồn khai báo dư |
-| Thực thi | Thời điểm chạy, lần thành công, lỗi và thời gian thực thi nếu có |
-| Chuyển tiếp | Lỗi gửi, dữ liệu chờ hoặc dấu hiệu chậm theo pipeline |
-| Nguồn | Số kết nối, tải, độ trễ và lỗi tương ứng |
-| Datadog | Dữ liệu mới đúng organization, thời gian và tag |
+| Configuration | Exact instances, accepted values, and no redundant source declarations |
+| Execution | Run timestamps, last success, errors, and execution duration if available |
+| Forwarding | Delivery errors, queued data, or pipeline slowness signs |
+| Source | Connection counts, load, latency, and corresponding errors |
+| Datadog | Fresh data in the right organization, time range, and tags |
 
-Nếu không có đủ trường thời gian trong output, dùng log hoặc công cụ chẩn đoán phù hợp với phiên bản. Không suy ra thời gian check từ một con số không có ngữ nghĩa rõ.
+If status output lacks sufficient timing fields, use logs or diagnostic tools matching your version. Do not infer check duration from a number with unclear semantics.
 
-Tổng số lần chạy từ khi khởi động không thay thế đo nhịp hiện tại. Một Agent vừa restart cũng không thể so tổng bộ đếm trực tiếp với Agent đã chạy nhiều ngày.
+Total run counts since startup do not substitute for measuring current cadence. A recently restarted Agent also cannot have its cumulative counter compared directly with an Agent running for many days.
 
-## 12. Cảnh báo cần phù hợp với nhịp dữ liệu
+## 12. Alerts must fit the data cadence
 
-Một monitor đánh giá thường xuyên không làm nguồn phát dữ liệu thường xuyên hơn. Nếu khoảng thu thập dài hơn cửa sổ được sử dụng mà không có cách xử lý phù hợp, có thể gặp kết quả thiếu mẫu hoặc biến động khó diễn giải.
+Evaluating a monitor frequently does not make the source emit data more frequently. If the collection interval is longer than the evaluation window without appropriate handling, you can encounter missing-sample results or noisy fluctuations.
 
-Khi thiết kế cảnh báo, kiểm tra:
+When designing alerts, verify:
 
-- Nhịp dữ liệu thực tế và độ trễ thông thường.
-- Cửa sổ đánh giá, cách tổng hợp và số mẫu phù hợp.
-- Cách xử lý no-data của loại monitor được dùng.
-- Khác biệt giữa nguồn không có sự kiện và pipeline không còn gửi.
-- Hành động người trực cần thực hiện.
+- Actual data cadence and typical latency.
+- Evaluation window, aggregation method, and suitable sample count.
+- No-data handling of the monitor type used.
+- Difference between a source having no events and a pipeline no longer sending.
+- Action the on-call responder should take.
 
-Không kéo dài cửa sổ chỉ để che một pipeline thường xuyên lỗi. Cũng không giảm khoảng thu thập chỉ để đáp ứng một cấu hình cảnh báo chưa được thiết kế đúng.
+Do not lengthen windows just to hide a frequently failing pipeline. Also do not shorten collection intervals merely to satisfy a poorly designed alert configuration.
 
-## 13. Hai tình huống thay đổi cần đánh giá khác nhau
+## 13. Two change scenarios requiring different evaluations
 
-### Tình huống A: dữ liệu không đủ mới nhưng check nhanh
+### Scenario A: data not fresh enough yet check is fast
 
-Check hoàn thành nhanh, nguồn chịu tải thấp và dữ liệu nguồn cập nhật thường xuyên hơn nhịp đang đọc. Nếu yêu cầu vận hành cần mới hơn, giảm khoảng có thể là lựa chọn hợp lý sau khi ước lượng mức sử dụng tăng.
+The check finishes quickly, source load is low, and source data updates more frequently than the current read cadence. If operations require fresher data, shortening the interval can be reasonable after estimating increased usage.
 
-Cần kiểm tra dữ liệu mới thực sự đến sớm hơn và nguồn không phát sinh tác động đáng kể. Đồng thời xem chi phí dữ liệu và các metric được sinh thêm theo loại integration.
+Confirm fresh data actually arrives sooner and the source incurs no significant impact. Also check data costs and additional metrics generated per integration type.
 
-### Tình huống B: check đã gần hết ngân sách thời gian
+### Scenario B: check is already near its time budget
 
-Check thường xuyên chậm hoặc timeout, nguồn có áp lực kết nối. Giảm khoảng có thể tăng số lần đọc hoặc nhu cầu thực thi, không giải quyết nguyên nhân.
+The check is frequently slow or timing out, and the source has connection pressure. Shortening the interval can raise read attempts or execution demand without solving the root cause.
 
-Ưu tiên kiểm tra thao tác đắt, dữ liệu không cần thiết, lỗi mạng, giới hạn nguồn và số instance trùng. Chỉ tăng timeout khi hiểu lý do nguồn cần thời gian đó và tác động tới freshness cùng tài nguyên.
+Prioritize checking expensive operations, unnecessary data, network errors, source limits, and duplicate instances. Only raise timeouts when you understand why the source needs that time and the impact on freshness and resources.
 
-Hai tình huống đều có biểu hiện “dữ liệu chậm”, nhưng hướng xử lý khác nhau vì bằng chứng về điểm nghẽn khác nhau.
+Both scenarios show "slow data", yet remediation differs because the bottleneck evidence differs.
 
-## 14. Mẫu ngân sách thu thập
+## 14. Collection budget template
 
 ```text
-Integration / nguồn / môi trường:
-Câu hỏi vận hành:
-Freshness cần đạt:
+Integration / source / environment:
+Operational question:
+Required freshness:
 
-Số instance thực tế:
-Đối tượng mà mỗi instance đo:
-Số thao tác nguồn mỗi lần, theo ước lượng:
-Khoảng thu thập mục tiêu:
-Thời gian thực thi đại diện và khi chậm:
-Timeout và phạm vi nó bao phủ:
-Retry / backoff nếu có:
+Actual instance count:
+Object each instance measures:
+Estimated source operations per run:
+Target collection interval:
+Representative and slow execution duration:
+Timeout and the scope it covers:
+Retry / backoff if any:
 
-Tải trung bình và nguy cơ tải dồn:
-Giới hạn hoặc điều kiện của nguồn:
-Bằng chứng không thu trùng:
+Average load and burst risk:
+Source limits or constraints:
+Evidence of no duplicate collection:
 
-Phạm vi thử:
-Tiêu chí đạt:
-Điều kiện trả cấu hình:
-Người phụ trách:
+Test scope:
+Pass criteria:
+Rollback trigger:
+Owner:
 ```
 
-Mẫu này không phải schema cấu hình Datadog. Nó ghi lại giả định để người khác có thể đánh giá và kiểm chứng.
+This template is not a Datadog configuration schema. It records assumptions so others can review and verify them.
 
-## 15. Bài tập thực hành tư duy
+## 15. Reasoning practice exercise
 
-Một integration có 20 instance, mỗi lần thực hiện 3 thao tác, khoảng mục tiêu 30 giây. Khi nguồn chậm, mỗi instance giữ tài nguyên khoảng 15 giây. Nhóm dự định giảm khoảng còn 10 giây và tăng số instance lên 40 để “thu nhanh hơn”.
+An integration has 20 instances, each performing 3 operations, with a 30-second target interval. When the source is slow, each instance holds resources for about 15 seconds. The team plans to reduce the interval to 10 seconds and increase instances to 40 to "collect faster".
 
-Hãy trả lời:
+Answer:
 
-1. Theo mô hình đơn giản chưa có retry, tải thao tác trung bình ban đầu là bao nhiêu?
-2. Với cấu hình dự định, tải trung bình thay đổi bao nhiêu lần?
-3. Nhu cầu thực thi đồng thời trung bình theo mô hình `N × D / I` thay đổi thế nào nếu thời gian mỗi lần vẫn là 15 giây?
-4. Những giả định nào khiến các con số đó chưa phải kết quả thực tế chắc chắn?
-5. Vì sao cần kiểm tra trùng nguồn trước khi thêm instance?
-6. Cần bằng chứng gì để xác định nguồn hay bộ thu thập là điểm nghẽn?
-7. Bạn sẽ thử một thay đổi nhỏ nào trước và xác nhận bằng những chỉ số nào?
+1. Under the simple no-retry model, what is the initial average operation load?
+2. With the planned configuration, by what factor does average load change?
+3. How does average concurrent execution demand under `N × D / I` change if per-run duration remains 15 seconds?
+4. Which assumptions prevent those numbers from being guaranteed real-world outcomes?
+5. Why check for source duplication before adding instances?
+6. What evidence is needed to determine whether the source or collector is the bottleneck?
+7. What small change would you test first, and with which metrics would you verify it?
 
-Bài làm đạt yêu cầu khi nhận ra cấu hình dự định tăng tải nhiều lần, không xem số instance như cách làm nguồn trả nhanh hơn và nêu được điều kiện kiểm tra trước khi áp dụng.
+Your solution meets requirements when it recognizes the planned change multiplies load severalfold, does not treat instance count as a way to make a source respond faster, and states pre-rollout verification criteria.
 
-## 16. Tự kiểm tra
+## 16. Self-check
 
-1. `min_collection_interval` khác nhịp dữ liệu xuất hiện thực tế như thế nào?
-2. Vì sao timeout của một thao tác chưa chắc giới hạn toàn bộ lần check?
-3. Đặt timeout nhỏ hơn khoảng thu thập có đủ để đảm bảo check hoàn thành trong khoảng không?
-4. Vì sao polling nhanh hơn tốc độ cập nhật nguồn có thể không tăng freshness?
-5. Công thức `N × k / I` có ích và bỏ qua những yếu tố nào?
-6. Tăng mức song song có thể gây tác động gì nếu nguồn là điểm nghẽn?
-7. Làm sao phân biệt nhiều instance cần thiết với thu trùng?
-8. Vì sao bỏ chờ ở client chưa chắc dừng công việc trên server?
-9. Sau thay đổi cần xem gì ngoài việc Agent còn chạy?
+1. How does `min_collection_interval` differ from the actual cadence at which data appears?
+2. Why might a single operation's timeout not cap the entire check run?
+3. Is setting timeout smaller than the collection interval enough to guarantee the check finishes within the interval?
+4. Why can polling faster than the source update rate fail to increase freshness?
+5. What is `N × k / I` useful for, and which factors does it omit?
+6. What impact can increasing parallelism have if the source is the bottleneck?
+7. How do you distinguish necessary multiple instances from duplicate collection?
+8. Why might dropping a wait on the client fail to stop work on the server?
+9. After a change, what should be inspected beyond checking that the Agent is still running?
 
-Hãy trả lời bằng nhu cầu dữ liệu, ngân sách thời gian, số nguồn thực tế và bằng chứng đo được. Kiểm soát ba yếu tố này giúp dữ liệu Datadog đủ mới cho vận hành mà vẫn giữ tải thu thập và chi phí trong phạm vi được thiết kế.
+Answer using data needs, time budgets, actual source counts, and measured evidence. Controlling these three factors keeps Datadog data fresh enough for operations while holding collection load and costs within the designed bounds.

@@ -1,108 +1,108 @@
-# Khởi chạy JVM với dd-java-agent.jar
+# Launching the JVM with dd-java-agent.jar
 
-Để quan sát một ứng dụng Spring Boot bằng Datadog APM theo cách gắn agent thủ công, cần nạp `dd-java-agent.jar` vào JVM ngay khi tiến trình khởi động. Việc tải file JAR về máy hoặc thêm một biến vào `application.yml` chưa làm JVM tự instrument ứng dụng.
+To observe a Spring Boot application with Datadog APM using manual agent attachment, `dd-java-agent.jar` must be loaded into the JVM at process startup. Downloading the JAR file to disk or adding a variable to `application.yml` does not cause the JVM to automatically instrument the application.
 
-Bài học này hướng dẫn chuẩn bị artifact, đặt đúng JVM arguments, cấu hình danh tính service và kiểm tra dữ liệu đi từ ứng dụng đến Datadog. Các ví dụ dùng ứng dụng `orders-api`, môi trường `dev` và phiên bản ứng dụng `1.4.0`. Đường dẫn, endpoint và tên image là ví dụ cần điều chỉnh theo nơi triển khai.
+This lesson guides you through preparing the artifact, placing JVM arguments properly, configuring service identity, and verifying data flowing from the application to Datadog. The examples use the `orders-api` application, the `dev` environment, and application version `1.4.0`. Paths, endpoints, and image names are examples that must be adjusted for your deployment target.
 
-## 1. Phân biệt Java agent với Datadog Agent
+## 1. Distinguish the Java Agent from the Datadog Agent
 
-Hai thành phần có tên gần nhau nhưng chạy ở hai vị trí khác nhau:
+These two components have similar names but run in two different places:
 
-| Thành phần | Chạy ở đâu | Vai trò trong mô hình thông thường |
+| Component | Where it runs | Role in the standard model |
 | --- | --- | --- |
-| `dd-java-agent.jar` | Bên trong JVM của ứng dụng | Instrument thư viện được hỗ trợ, tạo span và gửi dữ liệu APM |
-| Datadog Agent | Tiến trình riêng trên host hoặc trong môi trường container | Nhận dữ liệu từ tracer và chuyển tới Datadog theo cấu hình Agent |
-| Ứng dụng Spring Boot | Cùng JVM có Java agent | Thực hiện logic nghiệp vụ và phát sinh hoạt động cần quan sát |
+| `dd-java-agent.jar` | Inside the application's JVM | Instruments supported libraries, creates spans, and sends APM data |
+| Datadog Agent | Separate process on the host or in a container environment | Receives data from the tracer and forwards it to Datadog per Agent configuration |
+| Spring Boot application | Same JVM that holds the Java agent | Executes business logic and generates the activity to observe |
 
-Luồng tối thiểu:
+Minimal flow:
 
 ```text
 HTTP request
     ↓
-Spring Boot + dd-java-agent.jar trong JVM
-    ↓ kết nối tới trace receiver
+Spring Boot + dd-java-agent.jar inside JVM
+    ↓ connects to trace receiver
 Datadog Agent
-    ↓ kết nối tới site Datadog đã cấu hình
+    ↓ connects to configured Datadog site
 Datadog APM
 ```
 
-Nếu JVM nạp Java agent thành công nhưng không kết nối được Datadog Agent, ứng dụng vẫn có thể phục vụ request trong khi trace không xuất hiện. Nếu Datadog Agent hoạt động nhưng JVM chưa nạp Java agent, việc nhìn thấy host hoặc container trong Datadog cũng chưa chứng minh ứng dụng đã có APM tracing.
+If the JVM loads the Java agent successfully but cannot reach the Datadog Agent, the application can still serve requests while traces fail to appear. If the Datadog Agent is running but the JVM has not loaded the Java agent, seeing the host or container in Datadog still does not prove the application has APM tracing.
 
-Trong mô hình gửi trace qua Agent này, API key và cấu hình site được quản lý ở Datadog Agent. Không cần đưa API key vào lệnh khởi chạy Java chỉ để gửi APM tới Agent. Một mô hình agentless của sản phẩm khác có thể có yêu cầu riêng; không áp dụng lẫn với luồng trong bài.
+In this Agent-based trace shipping model, the API key and site configuration are managed on the Datadog Agent. You do not need to put an API key in the Java startup command just to send APM data to the Agent. An agentless model in another product may have separate requirements; do not mix them with the flow in this lesson.
 
-## 2. Java agent được nạp vào thời điểm nào?
+## 2. When Is the Java Agent Loaded?
 
-Cú pháp JVM là:
+The JVM syntax is:
 
 ```text
--javaagent:<đường-dẫn-đến-agent.jar>
+-javaagent:<path-to-agent.jar>
 ```
 
-JVM nạp agent trong quá trình khởi động để agent có thể tham gia instrumentation trước khi các lớp ứng dụng cần quan sát được sử dụng. Đây là JVM option, nên phải đi vào lệnh chạy JVM thật sự. [Tài liệu lệnh java của Oracle](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html).
+The JVM loads the agent during startup so the agent can participate in instrumentation before the application classes to be observed are used. This is a JVM option, so it must go into the actual JVM launch command. [Oracle java command documentation](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html).
 
-Với executable JAR của Spring Boot, dạng lệnh là:
+For a Spring Boot executable JAR, the command form is:
 
 ```bash
 java -javaagent:/opt/datadog/dd-java-agent.jar -jar /opt/orders/orders-api.jar
 ```
 
-Điểm phân tách cần nhớ:
+The key separation point to remember:
 
 ```text
 java [JVM options] -jar application.jar [application arguments]
 ```
 
-Do đó, đây là một lệnh đặt sai vị trí:
+Therefore, this command places the option in the wrong position:
 
 ```bash
 java -jar /opt/orders/orders-api.jar -javaagent:/opt/datadog/dd-java-agent.jar
 ```
 
-Phần sau tên application JAR được truyền cho ứng dụng, không còn là nơi khai báo `-javaagent` cho JVM. `-Ddd.service=...` và các system property cấu hình tracer cũng phải đặt ở phần JVM options. [Hướng dẫn khởi chạy Java tracer của Datadog](https://docs.datadoghq.com/tracing/trace_collection/dd_libraries/java/).
+Anything after the application JAR name is passed to the application and is no longer the place to declare `-javaagent` to the JVM. `-Ddd.service=...` and tracer configuration system properties must also be placed in the JVM options section. [Datadog Java tracer setup guide](https://docs.datadoghq.com/tracing/trace_collection/dd_libraries/java/).
 
-Bài học sử dụng cách nạp lúc startup. Nó không hướng dẫn attach vào JVM đang chạy và không coi sửa file cấu hình sau startup là đã áp dụng Java agent cho tiến trình hiện tại.
+This lesson uses startup-time loading. It does not cover attaching to an already running JVM and does not treat editing a config file after startup as applying the Java agent to the current process.
 
-## 3. Kiểm tra điều kiện trước khi thay lệnh chạy
+## 3. Check Prerequisites Before Changing the Launch Command
 
-Trước khi sửa cấu hình triển khai, xác nhận:
+Before modifying deployment configuration, verify:
 
-| Điều cần biết | Lý do |
+| What to know | Why |
 | --- | --- |
-| JDK/JRE thực sự chạy ứng dụng | Runtime của terminal có thể khác runtime của service hoặc container |
-| Phiên bản Spring Boot và thư viện quan trọng | Phạm vi auto instrumentation phụ thuộc compatibility |
-| Phiên bản tracer được chọn | Tránh thay đổi ngầm giữa các lần triển khai |
-| Cách khởi chạy hiện tại | IDE, service wrapper, container và script có nơi truyền JVM options khác nhau |
-| User chạy tiến trình | User đó phải đọc được agent JAR và đi qua được các thư mục cha |
-| Địa chỉ trace receiver | Phải truy cập được từ môi trường mạng của JVM |
-| Cơ chế instrumentation đã có | Tránh nạp lại agent khi nền tảng đã tự inject |
+| JDK/JRE actually running the application | The terminal's runtime may differ from the service's or container's runtime |
+| Spring Boot and key library versions | Auto-instrumentation scope depends on compatibility |
+| Selected tracer version | Avoids silent changes across deployments |
+| Current launch method | IDEs, service wrappers, containers, and scripts pass JVM options in different places |
+| Process user | That user must be able to read the agent JAR and traverse parent directories |
+| Trace receiver address | Must be reachable from the JVM's network environment |
+| Existing instrumentation mechanism | Avoids double-loading the agent when the platform already injects it |
 
-Kiểm tra phiên bản Java bằng lệnh phù hợp trong chính môi trường chạy:
+Check the Java version with the appropriate command in the actual runtime environment:
 
 ```bash
 java -version
 ```
 
-Không suy compatibility chỉ từ việc ứng dụng dùng Spring Boot. Cần đối chiếu runtime, framework và phiên bản tracer; nếu có HTTP client, JDBC, messaging hoặc reactive stack thì kiểm tra cả các thư viện đó. [Bảng Java Compatibility Requirements](https://docs.datadoghq.com/tracing/trace_collection/compatibility/java/).
+Do not infer compatibility solely from the fact that the application uses Spring Boot. You must cross-check the runtime, framework, and tracer version; if HTTP clients, JDBC, messaging, or a reactive stack are present, check those libraries as well. [Java Compatibility Requirements](https://docs.datadoghq.com/tracing/trace_collection/compatibility/java/).
 
-Với native executable được biên dịch từ GraalVM hoặc một quy trình AOT đặc thù, không sao chép nguyên lệnh `java -javaagent ... -jar ...` của bài. Đó là đường chạy cần hướng dẫn tương thích riêng. Một executable JAR vẫn chạy trên JVM là trường hợp khác với native binary.
+For a native executable compiled with GraalVM or a specialized AOT pipeline, do not copy this lesson's `java -javaagent ... -jar ...` command verbatim. That execution path requires separate compatibility guidance. An executable JAR still running on a JVM is a different case from a native binary.
 
-## 4. Chuẩn bị dd-java-agent.jar như một artifact triển khai
+## 4. Prepare dd-java-agent.jar as a Deployment Artifact
 
-Đặt file agent ở đường dẫn ổn định, tách với application JAR, ví dụ:
+Place the agent file at a stable path separate from the application JAR, for example:
 
 ```text
 /opt/datadog/dd-java-agent.jar
 /opt/orders/orders-api.jar
 ```
 
-Trên Windows có thể là:
+On Windows, it could be:
 
 ```text
 C:\Observability\dd-java-agent.jar
 C:\Apps\orders-api\orders-api.jar
 ```
 
-Trong môi trường học tập, sau khi chuẩn bị thư mục đích và quyền ghi phù hợp, có thể tải tracer qua đường dẫn được Datadog công bố:
+In a learning environment, after preparing the target directory and appropriate write permissions, you can download the tracer via the URL published by Datadog:
 
 ```bash
 curl --fail --location \
@@ -110,7 +110,7 @@ curl --fail --location \
   https://dtdg.co/latest-java-tracer
 ```
 
-PowerShell tương đương:
+PowerShell equivalent:
 
 ```powershell
 Invoke-WebRequest `
@@ -118,53 +118,53 @@ Invoke-WebRequest `
   -OutFile 'C:\Observability\dd-java-agent.jar'
 ```
 
-Endpoint trên chọn bản latest tại thời điểm tải. Trong một quy trình triển khai cần tái lập, chọn phiên bản tracer cụ thể từ kênh phân phối chính thức, kiểm thử rồi đưa artifact đã chốt vào kho nội bộ hoặc build image. Datadog cũng dẫn tới Maven repository để lấy phiên bản cụ thể. [Hướng dẫn tải Java tracer](https://docs.datadoghq.com/tracing/trace_collection/dd_libraries/java/).
+The endpoint above selects the latest release at download time. In a deployment pipeline requiring reproducibility, select a specific tracer version from official distribution channels, test it, and place the pinned artifact into an internal repository or image build. Datadog also points to the Maven repository for fetching specific versions. [Java tracer download guide](https://docs.datadoghq.com/tracing/trace_collection/dd_libraries/java/).
 
-Ghi phiên bản, nguồn artifact và giá trị kiểm tra toàn vẹn theo quy trình của nhóm. Có thể tính SHA-256 cục bộ:
+Record the version, artifact source, and integrity check value per your team's process. You can compute SHA-256 locally:
 
 ```bash
 sha256sum /opt/datadog/dd-java-agent.jar
 ```
 
-Hoặc:
+Or:
 
 ```powershell
 Get-FileHash -LiteralPath 'C:\Observability\dd-java-agent.jar' -Algorithm SHA256
 ```
 
-Một hash tự tính chỉ cho biết định danh bytes đang có. Muốn xác minh nguồn hoặc đối chiếu bản đã duyệt, cần so với giá trị lấy từ nguồn tin cậy trong quy trình phát hành; không tự tạo ra một hash kỳ vọng rồi xem đó là xác minh nhà cung cấp.
+A locally computed hash only identifies the bytes currently on disk. To verify the source or match an approved build, compare against a value obtained from a trusted source in your release process; do not invent an expected hash yourself and treat it as vendor verification.
 
-Không tải lại artifact mỗi lần JVM khởi động. Việc gắn tải mạng vào startup làm thời gian khởi động và khả năng khởi chạy phụ thuộc thêm vào mạng cùng nội dung artifact có thể đổi.
+Do not re-download the artifact every time the JVM starts. Coupling network downloads to startup makes startup time and launch reliability depend on the network as well as potentially changing artifact contents.
 
-## 5. Cấu hình nhận diện service trước khi chạy
+## 5. Configure Service Identity Before Running
 
-Ba giá trị cần thống nhất là:
+Three values need to be aligned:
 
-| Biến môi trường | System property tương ứng | Ví dụ |
+| Environment variable | Corresponding system property | Example |
 | --- | --- | --- |
 | `DD_SERVICE` | `dd.service` | `orders-api` |
 | `DD_ENV` | `dd.env` | `dev` |
 | `DD_VERSION` | `dd.version` | `1.4.0` |
 
-Đây là nền tảng của Unified Service Tagging, giúp lọc và nối telemetry theo service, môi trường và phiên bản ứng dụng. [Tài liệu Unified Service Tagging](https://docs.datadoghq.com/getting_started/tagging/unified_service_tagging/).
+This is the foundation of Unified Service Tagging, helping filter and correlate telemetry by service, environment, and application version. [Unified Service Tagging documentation](https://docs.datadoghq.com/getting_started/tagging/unified_service_tagging/).
 
-Chọn `service` theo danh tính logic của ứng dụng. Không gắn pod ID hoặc timestamp vào tên service mỗi lần khởi động. `version` là phiên bản ứng dụng, không phải phiên bản `dd-java-agent.jar`. Ghi riêng tracer version trong thông tin triển khai để có thể kiểm tra thay đổi instrumentation.
+Choose `service` according to the application's logical identity. Do not attach a pod ID or timestamp to the service name on every startup. `version` is the application version, not the `dd-java-agent.jar` version. Record the tracer version separately in deployment metadata so instrumentation changes can be tracked.
 
-Cấu hình ví dụ:
+Example configuration:
 
 ```text
-Ứng dụng: orders-api
-Môi trường: dev
+Application: orders-api
+Environment: dev
 Application version: 1.4.0
-Tracer version: phiên bản đã được nhóm chọn và kiểm thử
-Trace receiver: http://127.0.0.1:8126 trong ví dụ chạy cùng host
+Tracer version: version selected and tested by the team
+Trace receiver: http://127.0.0.1:8126 in the same-host example
 ```
 
-Đặt các giá trị trong môi trường của đúng tiến trình. Một máy chạy nhiều ứng dụng có thể cần nhiều `DD_SERVICE` khác nhau; biến toàn máy dùng chung dễ làm các JVM bị nhận diện nhầm.
+Set these values in the environment of the exact process. A machine running multiple applications may need different `DD_SERVICE` values; machine-wide shared variables can easily misidentify JVMs.
 
-## 6. Chạy trực tiếp trên Linux bằng system properties
+## 6. Run Directly on Linux Using System Properties
 
-Giả sử Agent APM đang nhận TCP trên loopback của cùng host, ứng dụng có thể chạy bằng:
+Assuming the APM Agent is receiving TCP on loopback on the same host, the application can be started with:
 
 ```bash
 java \
@@ -177,14 +177,14 @@ java \
   --server.port=8080
 ```
 
-Trong lệnh:
+In this command:
 
-- `-javaagent` yêu cầu JVM nạp artifact agent.
-- Các `-Ddd.*` là cấu hình tracer nhận từ JVM system properties.
-- `-jar` chọn executable JAR của ứng dụng.
-- `--server.port=8080` là argument của Spring Boot, nên nằm sau application JAR.
+- `-javaagent` tells the JVM to load the agent artifact.
+- The `-Ddd.*` flags are tracer configuration read from JVM system properties.
+- `-jar` selects the application's executable JAR.
+- `--server.port=8080` is a Spring Boot argument, so it goes after the application JAR.
 
-Nếu đường dẫn có dấu cách, quote toàn bộ argument để shell truyền nó thành một phần tử:
+If a path contains spaces, quote the entire argument so the shell passes it as a single element:
 
 ```bash
 java \
@@ -194,11 +194,11 @@ java \
   -jar '/opt/business apps/orders-api.jar'
 ```
 
-Không quote cả chuỗi gồm nhiều JVM options thành một argument duy nhất. Mỗi option phải được launcher nhận riêng, trừ khi đang đi qua một cơ chế cấu hình có quy tắc tách chuỗi được xác định rõ.
+Do not quote an entire string containing multiple JVM options as a single argument. Each option must be received separately by the launcher, unless going through a configuration mechanism with clearly defined string-splitting rules.
 
-## 7. Chạy trực tiếp bằng PowerShell
+## 7. Run Directly with PowerShell
 
-Giả sử cùng mô hình Agent trên host Windows:
+Assuming the same Agent model on a Windows host:
 
 ```powershell
 & java `
@@ -211,7 +211,7 @@ Giả sử cùng mô hình Agent trên host Windows:
   '--server.port=8080'
 ```
 
-Dấu backtick nối dòng của PowerShell phải là ký tự cuối cùng trên dòng. Nếu việc sao chép gây khó kiểm soát khoảng trắng, dùng một dòng lệnh hoặc mảng arguments:
+PowerShell's line-continuation backtick must be the last character on the line. If copying makes whitespace hard to control, use a single command line or an argument array:
 
 ```powershell
 $jvmArguments = @(
@@ -228,11 +228,11 @@ $jvmArguments = @(
 & java @jvmArguments
 ```
 
-Mảng giúp nhìn rõ ranh giới từng argument, nhất là khi application JAR nằm trong thư mục có dấu cách. Nếu service dùng đường dẫn Java tuyệt đối khác terminal, thay `java` bằng đúng executable đó để lần thử phản ánh runtime thật.
+An array makes the boundary of each argument clear, especially when the application JAR resides in a directory with spaces. If the service uses an absolute Java path different from the terminal, replace `java` with that exact executable so the test reflects the real runtime.
 
-## 8. Dùng biến môi trường mà vẫn truyền -javaagent đúng cách
+## 8. Use Environment Variables While Still Passing -javaagent Properly
 
-Có thể chuyển danh tính và endpoint sang biến môi trường để lệnh JVM gọn hơn. Ví dụ Bash, chỉ áp dụng các biến này cho tiến trình được chạy:
+Identity and endpoint settings can be moved to environment variables to keep the JVM command cleaner. Bash example, applying these variables only to the executed process:
 
 ```bash
 DD_SERVICE=orders-api \
@@ -243,7 +243,7 @@ java -javaagent:/opt/datadog/dd-java-agent.jar \
   -jar /opt/orders/orders-api.jar
 ```
 
-Trong PowerShell:
+In PowerShell:
 
 ```powershell
 $env:DD_SERVICE = 'orders-api'
@@ -255,19 +255,19 @@ $env:DD_TRACE_AGENT_URL = 'http://127.0.0.1:8126'
   -jar 'C:\Apps\orders-api\orders-api.jar'
 ```
 
-Các gán `$env:` ở ví dụ PowerShell áp dụng cho session hiện tại và tiến trình con được mở sau đó. Khi thử nhiều ứng dụng trong cùng terminal, quản lý lại các giá trị để không mang danh tính của ứng dụng trước sang ứng dụng sau. Đối với service, khai báo chúng trong cấu hình riêng của service thay vì dựa vào terminal tương tác.
+The `$env:` assignments in the PowerShell example apply to the current session and child processes spawned afterward. When testing multiple applications in the same terminal, reset those values so you do not carry the previous application's identity into the next one. For services, declare them in the service's own configuration rather than relying on an interactive terminal.
 
-Nếu cùng một key được đặt bằng system property và biến môi trường, Java tracer ưu tiên system property. `DD_TRACE_AGENT_URL` cũng ghi đè cách chỉ định host/port riêng tương ứng. Khi giá trị thực tế không như mong muốn, kiểm tra mọi nguồn cấu hình đang có. [Tài liệu Configuring the Java SDK](https://docs.datadoghq.com/tracing/trace_collection/library_config/java/).
+If the same key is set via both a system property and an environment variable, the Java tracer prioritizes the system property. `DD_TRACE_AGENT_URL` also overrides the corresponding separate host/port settings. When effective values do not match expectations, inspect all configuration sources present. [Configuring the Java SDK documentation](https://docs.datadoghq.com/tracing/trace_collection/library_config/java/).
 
-Chọn một cách cấu hình chính cho cùng key giúp giảm mâu thuẫn. Ví dụ, không giữ `-Ddd.env=prod` trong script rồi kỳ vọng chỉ cần đổi `DD_ENV=dev` từ bên ngoài là đủ.
+Choosing one primary configuration method for the same key reduces conflicts. For example, do not keep `-Ddd.env=prod` in a script and expect setting `DD_ENV=dev` externally to be enough.
 
-## 9. JAVA_TOOL_OPTIONS, JAVA_OPTS và IDE
+## 9. JAVA_TOOL_OPTIONS, JAVA_OPTS, and IDEs
 
 ### JAVA_TOOL_OPTIONS
 
-`JAVA_TOOL_OPTIONS` là cơ chế JVM có thể đọc để bổ sung một số options khởi tạo, bao gồm `-javaagent`. Nó hữu ích khi không tiện sửa trực tiếp lệnh `java`. [Tài liệu công cụ chẩn đoán Java của Oracle](https://docs.oracle.com/en/java/javase/13/troubleshoot/diagnostic-tools.html).
+`JAVA_TOOL_OPTIONS` is a mechanism the JVM can read to append startup options, including `-javaagent`. It is useful when editing the `java` command directly is inconvenient. [Oracle Java diagnostic tools documentation](https://docs.oracle.com/en/java/javase/13/troubleshoot/diagnostic-tools.html).
 
-Ví dụ cho một lần chạy Bash:
+Example for a single Bash invocation:
 
 ```bash
 JAVA_TOOL_OPTIONS='-javaagent:/opt/datadog/dd-java-agent.jar' \
@@ -278,27 +278,27 @@ DD_TRACE_AGENT_URL=http://127.0.0.1:8126 \
 java -jar /opt/orders/orders-api.jar
 ```
 
-Chỉ chọn một nơi nạp Java agent. Nếu đã dùng `JAVA_TOOL_OPTIONS` cho mục đích này, không đồng thời thêm cùng `-javaagent` vào lệnh trực tiếp. Kiểm tra biến có sẵn trước khi sửa để không ghi đè options mà nền tảng đang quản lý.
+Pick only one place to load the Java agent. If you already use `JAVA_TOOL_OPTIONS` for this purpose, do not also add the same `-javaagent` to the direct command. Check existing variable contents before modifying so you do not overwrite options managed by the platform.
 
-Biến này có thể ảnh hưởng các JVM con cùng nhận môi trường. Nếu đặt ở phạm vi quá rộng, cả công cụ build hoặc ứng dụng Java khác cũng có thể nạp agent ngoài ý định. Phạm vi process hoặc service thường dễ kiểm soát hơn biến dùng chung toàn máy.
+This variable can affect child JVMs that inherit the environment. If scoped too broadly, build tools or other Java applications might unintentionally load the agent too. Process or service scope is usually easier to control than machine-wide variables.
 
 ### JAVA_OPTS
 
-`JAVA_OPTS` thường là quy ước của script hoặc framework launcher. Chỉ đặt biến này không bảo đảm lệnh `java -jar` thuần sẽ sử dụng nó. Phải xem launcher có đọc và chuyển nó vào JVM options hay không.
+`JAVA_OPTS` is typically a convention of scripts or framework launchers. Setting this variable alone does not guarantee a plain `java -jar` command will use it. You must verify whether the launcher reads and passes it into JVM options.
 
-Vì vậy, “đã thấy `JAVA_OPTS` trong môi trường” chưa đủ chứng minh agent được nạp. Bằng chứng là options của JVM ứng dụng và log khởi tạo tracer thực tế.
+Therefore, "seeing `JAVA_OPTS` in the environment" is not enough to prove the agent is loaded. The evidence is the application JVM's options and the actual tracer initialization logs.
 
-### IDE và công cụ build
+### IDEs and Build Tools
 
-Trong IDE, đặt `-javaagent` vào mục VM options của cấu hình chạy ứng dụng. Các biến `DD_SERVICE`, `DD_ENV`, `DD_VERSION` và endpoint đặt vào môi trường của cùng cấu hình. Không đặt `-javaagent` vào Program arguments.
+In an IDE, place `-javaagent` in the VM options field of the application's run configuration. Place `DD_SERVICE`, `DD_ENV`, `DD_VERSION`, and the endpoint in the environment section of the same configuration. Do not put `-javaagent` in Program arguments.
 
-Nếu chạy qua Maven hoặc Gradle, xác định JVM nào chạy ứng dụng. Truyền option cho JVM của công cụ build không tự chứng minh một JVM ứng dụng được fork đã nhận option. Dùng cơ chế truyền JVM arguments được plugin và phiên bản đang dùng hỗ trợ, rồi kiểm tra process ứng dụng. Bài học không yêu cầu instrument tiến trình build để có APM của service.
+If running via Maven or Gradle, determine which JVM runs the application. Passing an option to the build tool's JVM does not prove a forked application JVM received the option. Use the JVM argument forwarding mechanism supported by the plugin and version in use, then inspect the application process. This lesson does not require instrumenting the build process to get service APM.
 
-## 10. Đóng gói trong container
+## 10. Packaging in Containers
 
-Trong container, file agent phải tồn tại ở đường dẫn bên trong filesystem của container ứng dụng. File chỉ có trên host hoặc trong container Datadog Agent không tự trở thành file mà JVM đọc được.
+In a container, the agent file must exist at the path inside the application container's filesystem. A file that only exists on the host or inside the Datadog Agent container does not automatically become readable by the JVM.
 
-Một Dockerfile minh họa, với base image Java được nhóm duyệt và truyền qua build argument:
+An illustrative Dockerfile, using a team-approved Java base image passed via a build argument:
 
 ```dockerfile
 ARG JAVA_RUNTIME_IMAGE
@@ -311,134 +311,134 @@ COPY observability/dd-java-agent.jar /opt/datadog/dd-java-agent.jar
 ENTRYPOINT ["java", "-javaagent:/opt/datadog/dd-java-agent.jar", "-jar", "/app/orders-api.jar"]
 ```
 
-Artifact tracer trong build context phải là bản đã chọn; không coi tên `dd-java-agent.jar` là bằng chứng phiên bản. Cấu hình build, user và quyền đọc cần phù hợp với runtime image thực tế. Truyền `DD_SERVICE`, `DD_ENV`, `DD_VERSION` và endpoint khi triển khai để cùng image có thể dùng ở các môi trường phù hợp.
+The tracer artifact in the build context must be the selected version; do not treat the filename `dd-java-agent.jar` as proof of version. Build configuration, user, and read permissions must fit the actual runtime image. Pass `DD_SERVICE`, `DD_ENV`, `DD_VERSION`, and the endpoint at deployment time so the same image can be used across appropriate environments.
 
-Với exec-form `ENTRYPOINT`, chuỗi trong mảng không được shell tự nội suy như script. Cách trên dùng đường dẫn cố định và để tracer đọc các biến `DD_*` từ môi trường, tránh kỳ vọng `$JAVA_OPTS` tự mở rộng trong một phần tử JSON.
+With exec-form `ENTRYPOINT`, strings in the array are not automatically shell-interpolated like a script. The pattern above uses a fixed path and lets the tracer read `DD_*` variables from the environment, avoiding the expectation that `$JAVA_OPTS` will expand inside a JSON array element.
 
-Không đưa agent JAR vào application classpath hoặc nhét nó vào `BOOT-INF/lib` như một dependency runtime thông thường để thay cho `-javaagent`. Cơ chế launcher cần đọc artifact agent tại vị trí đã khai báo.
+Do not place the agent JAR onto the application classpath or pack it inside `BOOT-INF/lib` as a normal runtime dependency in place of `-javaagent`. The launcher mechanism needs to read the agent artifact at its declared location.
 
-## 11. Chọn endpoint từ góc nhìn của JVM
+## 11. Choose the Endpoint from the JVM's Perspective
 
-`127.0.0.1` luôn chỉ loopback trong môi trường mạng của tiến trình đang chạy. Nó không mặc định trỏ tới host hoặc container khác.
+`127.0.0.1` always refers to loopback within the running process's network environment. It does not default to pointing at the host or another container.
 
-| Nơi JVM chạy | Nơi Agent nhận trace | Hướng cấu hình cần kiểm tra |
+| Where the JVM runs | Where the Agent receives traces | Configuration direction to check |
 | --- | --- | --- |
-| Cùng host, cùng network namespace phù hợp | Agent trên host | Loopback có thể phù hợp nếu receiver lắng nghe ở đó |
-| Container ứng dụng riêng | Container Agent cùng mạng riêng | Dùng tên DNS/service có thể resolve từ container ứng dụng |
-| Container ứng dụng | Agent trên host | Dùng cơ chế kết nối host được nền tảng triển khai hỗ trợ |
-| Pod ứng dụng | Agent theo cấu trúc Kubernetes | Dùng endpoint hoặc socket do cấu hình APM của cụm cung cấp |
+| Same host, appropriate shared network namespace | Agent on host | Loopback may fit if the receiver listens there |
+| Separate application container | Agent container on a shared private network | Use a DNS/service name resolvable from the app container |
+| Application container | Agent on host | Use the host-connectivity mechanism supported by the deployment platform |
+| Application pod | Agent per Kubernetes topology | Use the endpoint or socket provided by the cluster's APM setup |
 
-Ví dụ trong mạng container mà tên `datadog-agent` đã được cấu hình và có thể truy cập:
+Example in a container network where the name `datadog-agent` is configured and reachable:
 
 ```text
 DD_TRACE_AGENT_URL=http://datadog-agent:8126
 ```
 
-Nếu Agent phải nhận từ container khác, cấu hình receiver của Agent cũng phải cho phép kết nối phù hợp. Với Docker Agent, Datadog cung cấp `DD_APM_NON_LOCAL_TRAFFIC` cho trường hợp này. Giữ receiver trong mạng triển khai được kiểm soát; không cần publish cổng APM ra Internet để ứng dụng gửi trace. [Tài liệu Tracing Docker Applications](https://docs.datadoghq.com/containers/docker/apm/).
+If the Agent must receive from other containers, the Agent's receiver configuration must also permit those connections appropriately. For the Docker Agent, Datadog provides `DD_APM_NON_LOCAL_TRAFFIC` for this scenario. Keep the receiver within a controlled deployment network; there is no need to publish the APM port to the Internet for the application to send traces. [Tracing Docker Applications documentation](https://docs.datadoghq.com/containers/docker/apm/).
 
-Mở kết nối TCP thành công chỉ xác nhận được một phần đường đi. Tiếp tục kiểm tra log tracer, trạng thái nhận trace của Agent và dữ liệu trên Datadog; không dùng phép thử TCP thay cho kiểm chứng end to end.
+Opening a TCP connection successfully only confirms part of the path. Continue checking tracer logs, Agent trace receiver status, and data in Datadog; do not substitute a TCP check for end-to-end verification.
 
-## 12. Xác minh sau khởi chạy theo bốn tầng
+## 12. Four-Layer Post-Launch Verification
 
-### Tầng 1: JVM nạp được file agent
+### Layer 1: The JVM Loads the Agent File
 
-Kiểm tra tiến trình khởi động không báo lỗi đọc agent JAR và có thông tin khởi tạo tracer phù hợp. Ghi phiên bản tracer thực tế, service, môi trường và endpoint nhận trace được báo cáo, nếu phiên bản tracer có các thông tin đó.
+Verify the process starts without errors reading the agent JAR and shows appropriate tracer initialization info. Record the reported actual tracer version, service, environment, and trace receiver endpoint, if the tracer version logs those details.
 
-Nếu lỗi xảy ra trước khi Spring Boot startup, ưu tiên kiểm tra file JAR, quyền đọc, đường dẫn, JVM option và runtime compatibility. Sửa `application.yml` của Spring thường không giải quyết được lỗi JVM không mở nổi agent JAR.
+If errors occur before Spring Boot startup, prioritize checking the JAR file, read permissions, path, JVM options, and runtime compatibility. Editing Spring's `application.yml` usually will not fix a JVM unable to open the agent JAR.
 
-### Tầng 2: Ứng dụng vẫn hoạt động
+### Layer 2: The Application Still Works
 
-Chờ ứng dụng sẵn sàng rồi gọi một endpoint nghiệp vụ thử đã có. Giả sử ứng dụng có endpoint đọc dữ liệu demo không gây thay đổi trạng thái:
+Wait for the application to become ready, then call an existing test business endpoint. Suppose the application has a read-only demo endpoint that does not mutate state:
 
 ```bash
 curl --fail http://127.0.0.1:8080/api/catalog/demo
 ```
 
-Đây là endpoint minh họa; thay bằng route thật trong môi trường học tập. Không dùng một URL chưa tồn tại rồi chỉ quan sát 404 để kết luận instrumentation của luồng nghiệp vụ đã hoạt động.
+This is an illustrative endpoint; substitute a real route in your learning environment. Do not call a nonexistent URL and just observe a 404 to conclude business-flow instrumentation is working.
 
-### Tầng 3: Tracer gửi được tới Agent
+### Layer 3: The Tracer Sends to the Agent
 
-Quan sát log cảnh báo kết nối, thông tin endpoint và trạng thái APM receiver của Agent. Với lỗi kết nối, kiểm tra từ chính host/container của JVM. Một lệnh chạy trên laptop có thể truy cập được Agent trong khi container ứng dụng không có cùng đường mạng.
+Inspect connection warning logs, endpoint info, and the Agent's APM receiver status. For connection errors, test from the JVM's own host/container. A command run on a laptop may reach the Agent while the application container lacks the same network path.
 
-Datadog có hướng dẫn riêng để kiểm tra lỗi tracer kết nối Agent. [Tài liệu APM Connection Errors](https://docs.datadoghq.com/tracing/troubleshooting/connection_errors/).
+Datadog provides separate guidance for troubleshooting tracer-to-Agent connection errors. [APM Connection Errors documentation](https://docs.datadoghq.com/tracing/troubleshooting/connection_errors/).
 
-### Tầng 4: Tìm được request trong Datadog APM
+### Layer 4: Locate the Request in Datadog APM
 
-Chọn đúng site, khoảng thời gian gần lúc thử, môi trường và service. Query minh họa:
+Select the right site, time window near the test, environment, and service. Example query:
 
 ```text
 service:orders-api env:dev
 ```
 
-Mở một request vừa tạo và đối chiếu endpoint, phiên bản ứng dụng, span con dự kiến và lỗi nếu có ca lỗi thử. Nếu request không xuất hiện, xem ingestion và retention cùng chế độ tìm kiếm trước khi kết luận JVM không nạp agent.
+Open a newly generated request and verify the endpoint, application version, expected child spans, and errors if a test failure case was run. If the request does not appear, check ingestion, retention, and search mode before concluding the JVM failed to load the agent.
 
-Một ca thành công cần đủ chuỗi bằng chứng: agent được nạp, endpoint hoạt động, tracer gửi được và request được nhận diện đúng trong APM.
+A successful test needs the full chain of evidence: the agent loaded, the endpoint worked, the tracer sent data, and the request was identified properly in APM.
 
-## 13. Không nhầm khởi động tracing với mọi tín hiệu observability
+## 13. Do Not Confuse Starting Tracing with All Observability Signals
 
-Nạp Java agent là nền tảng để có instrumentation tự động cho các thư viện được hỗ trợ. Nó không có nghĩa mọi phương thức nghiệp vụ sẽ tự có một span riêng hoặc mọi tác vụ bất đồng bộ đều đã nối context đúng trong mọi thư viện.
+Loading the Java agent is the foundation for automatic instrumentation of supported libraries. It does not mean every business method automatically gets its own span or every asynchronous task already propagates context properly across all libraries.
 
-Sau lần khởi chạy đầu, kiểm tra từng nhu cầu:
+After the initial launch, check each need separately:
 
-| Nhu cầu | Bước tiếp theo cần xác nhận |
+| Need | Next step to verify |
 | --- | --- |
-| Tracing HTTP và dependency | Integration tương thích và span thực tế |
-| Custom span nghiệp vụ | Instrumentation bổ sung có phạm vi rõ |
-| Liên kết logs và traces | Logging integration, cấu hình trường correlation và pipeline thu log |
-| Metrics JVM | Đường thu runtime/JMX metrics phù hợp |
-| Profiling | Compatibility, cấu hình và mức sử dụng sản phẩm tương ứng |
-| Điều tra trace lịch sử | Ingestion, retention và khả năng tìm span cần thiết |
+| HTTP and dependency tracing | Compatible integrations and actual spans |
+| Business custom spans | Scoped supplemental instrumentation |
+| Correlating logs and traces | Logging integration, correlation field config, and log collection pipeline |
+| JVM metrics | Appropriate runtime/JMX metrics collection path |
+| Profiling | Compatibility, configuration, and corresponding product usage |
+| Historical trace investigation | Ingestion, retention, and ability to search needed spans |
 
-Không bật thêm mọi tính năng trong lần thử đầu chỉ để “chắc chắn có dữ liệu”. Bắt đầu từ một request có thể giải thích, sau đó mở rộng từng tín hiệu theo câu hỏi vận hành. Cách này giúp xác định nguồn volume, chi phí và vấn đề khi có thay đổi.
+Do not turn on every feature on the first run just to "be sure there is data." Start with a single explainable request, then expand signal by signal based on operational questions. This helps pinpoint sources of volume, cost, and issues when changes occur.
 
-## 14. Các lỗi khởi chạy thường gặp
+## 14. Common Startup Errors
 
-| Dấu hiệu | Nguyên nhân nên kiểm tra | Cách xử lý |
+| Symptom | Causes to check | How to handle |
 | --- | --- | --- |
-| JVM báo không mở được JAR hoặc lỗi khởi tạo agent | Sai đường dẫn, thiếu quyền, file không nguyên vẹn | Kiểm tra artifact từ góc nhìn user chạy JVM |
-| Spring Boot chạy nhưng không có dấu hiệu nạp tracer | `-javaagent` nằm sau `-jar` hoặc không tới JVM ứng dụng | Xem lệnh/VM options thực tế |
-| Đã đặt `JAVA_OPTS` nhưng tracer không chạy | Launcher không sử dụng biến này | Dùng cơ chế launcher hỗ trợ hoặc truyền trực tiếp |
-| Agent nạp nhưng báo lỗi kết nối | Sai endpoint, DNS, receiver hoặc chính sách mạng | Kiểm tra từ môi trường của JVM |
-| Container trỏ `localhost:8126` nhưng Agent ở container khác | Sai giả định network namespace | Dùng endpoint có thể truy cập trong topology thực tế |
-| Service xuất hiện sai môi trường | System property cũ ghi đè env hoặc session giữ giá trị cũ | Đối chiếu tất cả nguồn cấu hình |
-| Có hai bộ instrumentation chồng nhau | Agent tự inject cùng agent thủ công hoặc nhiều tracer | Xác định một cơ chế sở hữu startup và bỏ phần trùng |
-| Chỉ thấy trace ở một số instance | Cấu hình/phiên bản/endpoint không đồng nhất | Kiểm tra từng nhóm instance và thời điểm rollout |
-| Tracer nạp nhưng một thư viện không có span mong đợi | Integration/version hoặc đường chạy chưa được hỗ trợ | Đối chiếu compatibility và dữ liệu request mẫu |
-| Chạy trong IDE được, chạy service không được | Khác Java executable, user, working directory hoặc env | So sánh môi trường chạy thực tế |
+| JVM reports unable to open JAR or agent init error | Wrong path, missing permissions, corrupted file | Check the artifact from the JVM user's perspective |
+| Spring Boot runs with no sign of tracer loading | `-javaagent` placed after `-jar` or never reached app JVM | Inspect actual launch command/VM options |
+| `JAVA_OPTS` set but tracer does not run | Launcher does not use this variable | Use a launcher-supported mechanism or pass directly |
+| Agent loads but logs connection errors | Wrong endpoint, DNS, receiver, or network policy | Test from inside the JVM's environment |
+| Container points to `localhost:8126` while Agent is in another container | Wrong network namespace assumption | Use an endpoint reachable in the actual topology |
+| Service appears in the wrong environment | Old system property overrides env or session keeps stale value | Audit all configuration sources |
+| Two overlapping instrumentation sets exist | Auto-injection alongside manual agent or multiple tracers | Designate one startup owner and remove the duplicate |
+| Traces appear only on some instances | Inconsistent config/version/endpoint | Check each instance group and rollout timing |
+| Tracer loads but a library lacks expected spans | Integration/version or execution path unsupported | Cross-check compatibility and sample request data |
+| Works in IDE, fails as a service | Different Java executable, user, working directory, or env | Compare actual runtime environments |
 
-Có thể bật debug tracer có giới hạn khi cần chẩn đoán bằng tùy chọn được phiên bản Java tracer hỗ trợ, chẳng hạn `DD_TRACE_DEBUG=true`. Thu thập đúng cửa sổ lỗi rồi trả về mức log bình thường. Không bật debug dài hạn trên mọi instance chỉ để bù cho việc chưa xác định giả thuyết.
+You can enable limited tracer debug logging when diagnosing via options supported by your Java tracer version, such as `DD_TRACE_DEBUG=true`. Capture the exact failure window, then revert to normal log levels. Do not leave debug enabled long-term across all instances just to compensate for an unformulated hypothesis.
 
-## 15. Quản lý nâng cấp và khôi phục
+## 15. Managing Upgrades and Rollbacks
 
-Agent JAR là một thành phần runtime cần được quản lý phiên bản cùng quy trình triển khai. Một bản ứng dụng có thể giữ nguyên mã nguồn nhưng thay tracer, và instrumentation hoặc mức sử dụng vẫn có thể thay đổi.
+The agent JAR is a runtime component that needs version management alongside the deployment pipeline. An application build can keep the exact same source code while changing the tracer, and instrumentation or resource usage can still change.
 
-Khi nâng cấp:
+When upgrading:
 
-1. Ghi runtime, framework, tracer và Agent đang dùng.
-2. Chọn một nhóm instance thử có traffic đại diện.
-3. So sánh startup time, lỗi khởi động, CPU, bộ nhớ và độ trễ ứng dụng sau giai đoạn warmup phù hợp.
-4. Kiểm tra các luồng HTTP, dependency, lỗi và bất đồng bộ quan trọng.
-5. Xác nhận service/env/version và lượng ingest không tăng ngoài dự kiến.
-6. Giữ artifact và cấu hình trước để có thể khôi phục.
+1. Record the current runtime, framework, tracer, and Agent.
+2. Select a test group of instances with representative traffic.
+3. Compare startup time, startup errors, CPU, memory, and application latency after an appropriate warmup period.
+4. Check critical HTTP, dependency, error, and async flows.
+5. Confirm service/env/version and ingest volume do not spike unexpectedly.
+6. Retain the previous artifact and configuration for rollback.
 
-Nếu agent làm JVM không khởi động được, phương án khôi phục có thể là trả lại tracer đã biết hoạt động hoặc bỏ option gắn agent theo quy trình vận hành rồi khởi động lại. Việc chỉ thay file agent khi JVM vẫn đang chạy không tương đương nạp lại instrumentation.
+If the agent prevents the JVM from starting, rollback options include restoring the previously known-good tracer or removing the agent-attachment option per operational procedure and restarting. Simply replacing the agent file on disk while the JVM is still running does not reload instrumentation.
 
-Không kết luận hiệu năng chỉ từ vài request ngay sau startup. JIT, cache và khởi tạo thư viện đều có thể làm kết quả đầu tiên khác với trạng thái ổn định.
+Do not draw performance conclusions from just a few requests right after startup. JIT compilation, caches, and library initialization can all make initial results differ from steady state.
 
-## 16. Bài thực hành
+## 16. Lab Exercise
 
-Chuẩn bị một Spring Boot executable JAR đã chạy được, một Datadog Agent nhận APM và một bản `dd-java-agent.jar` đã chọn. Dùng môi trường thử nghiệm không chứa dữ liệu nhạy cảm.
+Prepare a working Spring Boot executable JAR, an APM-receiving Datadog Agent, and a selected `dd-java-agent.jar`. Use a test environment containing no sensitive data.
 
-Thực hiện:
+Perform the following:
 
-1. Ghi Java runtime, phiên bản ứng dụng và phiên bản tracer.
-2. Đặt agent JAR ở đường dẫn ổn định mà user ứng dụng đọc được.
-3. Chọn một cách truyền options: trực tiếp, cấu hình IDE/service hoặc `JAVA_TOOL_OPTIONS` có phạm vi rõ.
-4. Khởi chạy với `service`, `env`, `version` và endpoint Agent đã xác định.
-5. Kiểm tra thông tin khởi tạo tracer và trạng thái ứng dụng.
-6. Gọi endpoint nghiệp vụ thử, tìm request trong APM và mở trace.
-7. Chạy một ca lỗi thử được ứng dụng hỗ trợ, rồi đối chiếu trạng thái và span nguyên nhân.
-8. Giải thích cách endpoint Agent thay đổi khi đưa ứng dụng vào container riêng.
-9. Ghi cách loại bỏ cơ chế gắn trùng và cách khôi phục khi lần nâng cấp tracer gặp lỗi.
+1. Record the Java runtime, application version, and tracer version.
+2. Place the agent JAR at a stable path readable by the application user.
+3. Choose one way to pass options: directly, IDE/service config, or scoped `JAVA_TOOL_OPTIONS`.
+4. Launch with identified `service`, `env`, `version`, and Agent endpoint.
+5. Check tracer initialization output and application status.
+6. Call a test business endpoint, find the request in APM, and open the trace.
+7. Trigger an application-supported test error case, then inspect the status and root-cause span.
+8. Explain how the Agent endpoint changes when moving the application into its own container.
+9. Document how to remove duplicate attachment mechanisms and how to roll back if a tracer upgrade fails.
 
-Hoàn thành bài khi có thể chỉ ra được JVM nào nạp agent, artifact nào đã được nạp, cấu hình service đến từ đâu và request thử đã đi qua đường nào để tới Datadog APM.
+The exercise is complete when you can point to which JVM loaded the agent, which artifact was loaded, where service configuration came from, and what path the test request took to reach Datadog APM.

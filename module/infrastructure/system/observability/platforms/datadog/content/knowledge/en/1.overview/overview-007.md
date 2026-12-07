@@ -1,150 +1,150 @@
-# Quan sát từ hạ tầng đến dịch vụ và trải nghiệm người dùng
+# Observing from Infrastructure to Services and User Experience
 
-Một máy chủ còn nhiều CPU trống không đảm bảo khách hàng đăng nhập được. Một API trả về HTTP 200 cũng không đảm bảo giao diện đã hiển thị kết quả đúng. Ngược lại, CPU tăng cao có thể chỉ là hệ quả bình thường của một chiến dịch bán hàng thành công.
+A server with plenty of free CPU does not guarantee customers can log in. An API returning HTTP 200 also does not guarantee the interface rendered the right result. Conversely, high CPU can simply be the normal consequence of a successful sales campaign.
 
-Để vận hành hệ thống dựa trên dữ liệu, cần nối các lớp quan sát: tài nguyên đang chạy, dịch vụ đang xử lý, các phụ thuộc liên quan và kết quả người dùng thực sự nhận được. Datadog cung cấp các khả năng thu thập và phân tích dữ liệu ở nhiều lớp. Trong module này, trọng tâm là kết hợp metrics, logs, APM traces, dashboard và cảnh báo; đồng thời giữ ngữ cảnh tag nhất quán và kiểm soát chi phí thu thập.
+To operate a system based on data, observability layers must be connected: running resources, processing services, related dependencies, and the outcome users actually receive. Datadog provides capabilities to collect and analyze data across multiple layers. In this module, the focus is on combining metrics, logs, APM traces, dashboards, and alerts, while keeping tag context consistent and controlling collection costs.
 
-Bài học sử dụng hành trình tạo đơn hàng làm ví dụ để trả lời một câu hỏi xuyên suốt: **Từ một biểu hiện bất thường ở một lớp, làm thế nào tìm đúng dữ liệu ở lớp tiếp theo?**
+This lesson uses the order creation journey as an example to answer an overarching question: **From an abnormal symptom in one layer, how do you find the right data in the next layer?**
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt trạng thái tài nguyên, sức khỏe dịch vụ và trải nghiệm người dùng.
-- Lập bản đồ một hành trình người dùng qua các thành phần liên quan.
-- Chọn tín hiệu phù hợp cho từng lớp quan sát.
-- Giải thích vì sao một lớp khỏe chưa đủ để kết luận toàn hành trình khỏe.
-- Kết nối dữ liệu theo dịch vụ, môi trường, phiên bản và thời gian.
-- Xác định khoảng trống instrumentation và ưu tiên thu thập theo giá trị điều tra.
+- Distinguish resource status, service health, and user experience.
+- Map a user journey across the relevant components.
+- Select appropriate signals for each observability layer.
+- Explain why one healthy layer is insufficient to conclude the whole journey is healthy.
+- Correlate data by service, environment, version, and time.
+- Identify instrumentation gaps and prioritize collection by investigative value.
 
-Bạn chưa cần triển khai một hệ thống thu thập hoàn chỉnh. Kiến thức cơ bản về HTTP, backend và cơ sở dữ liệu đủ để thực hiện các bài tập tư duy trong bài.
+You do not need to deploy a complete collection system yet. Basic knowledge of HTTP, backends, and databases is enough for the thought exercises in this lesson.
 
-## 2. Ba góc nhìn có liên hệ nhưng không thay thế nhau
+## 2. Three connected perspectives that do not replace each other
 
-### Hạ tầng: hệ thống có tài nguyên và nền tảng để chạy không?
+### Infrastructure: does the system have the resources and platform to run?
 
-Góc nhìn hạ tầng bao gồm máy chủ, container, mạng, đĩa và các tài nguyên nền tảng liên quan. Nó giúp nhận biết giới hạn hoặc trạng thái bất thường như thiếu bộ nhớ, đĩa gần đầy, container khởi động lại hoặc tài nguyên bị tranh chấp.
+The infrastructure perspective covers servers, containers, networks, disks, and related platform resources. It helps detect limits or abnormal states such as memory exhaustion, near-full disks, container restarts, or resource contention.
 
-Tín hiệu hạ tầng thường trả lời “thành phần đang chạy trong điều kiện nào?”. Nó chưa mô tả đầy đủ chức năng mà người dùng đang sử dụng.
+Infrastructure signals generally answer "under what conditions is the component running?". They do not fully describe the functionality users are consuming.
 
-### Dịch vụ: công việc được xử lý như thế nào?
+### Services: how is work being processed?
 
-Góc nhìn dịch vụ tập trung vào request, thao tác, hàng đợi, lỗi, thời gian xử lý và các lời gọi phụ thuộc. Một dịch vụ có thể chạy trên nhiều instance; một instance cũng có thể hỗ trợ nhiều loại công việc.
+The service perspective focuses on requests, operations, queues, errors, processing durations, and dependency calls. One service may run across many instances; one instance may also handle multiple types of work.
 
-Ví dụ, cùng một nhóm backend có thể xử lý API đọc sản phẩm rất nhanh nhưng API tạo đơn hàng rất chậm. Số trung bình của toàn nhóm dễ che khác biệt này.
+For example, the same backend fleet might serve product-read APIs very quickly while serving order-creation APIs very slowly. A fleet-wide average easily hides this difference.
 
-### Trải nghiệm người dùng: kết quả thực nhận là gì?
+### User experience: what is the actual outcome received?
 
-Góc nhìn trải nghiệm quan tâm đến khả năng hoàn thành tác vụ, thời gian chờ và lỗi mà người dùng gặp. Dữ liệu có thể đến từ ứng dụng phía người dùng, kiểm tra chủ động hoặc các sự kiện kết quả được thiết kế phù hợp.
+The user experience perspective cares about task completion, wait times, and errors encountered by users. Data may come from client-side applications, active checks, or properly designed outcome events.
 
-Một trang tải HTML thành công nhưng JavaScript lỗi khiến nút thanh toán không hoạt động vẫn là trải nghiệm thất bại. Request backend thành công chỉ xác nhận một phần của hành trình.
+A page that loads HTML successfully yet fails in JavaScript so the checkout button does not work is still a failed experience. A successful backend request confirms only one part of the journey.
 
-| Góc nhìn | Câu hỏi tiêu biểu | Ví dụ tín hiệu | Điều chưa thể kết luận chỉ từ lớp đó |
+| Perspective | Typical questions | Example signals | What cannot be concluded from that layer alone |
 | --- | --- | --- | --- |
-| Hạ tầng | Tài nguyên có đang chịu áp lực không? | CPU, bộ nhớ, I/O, trạng thái container | Người dùng có hoàn thành tác vụ không |
-| Dịch vụ | Request hoặc công việc đang được xử lý ra sao? | Lưu lượng, lỗi, độ trễ, span, độ sâu hàng đợi | Toàn bộ thời gian chờ và lỗi phía giao diện |
-| Trải nghiệm | Người dùng có đạt kết quả mong muốn không? | Lỗi frontend, thời gian tương tác, kết quả tác vụ | Thành phần hạ tầng cụ thể gây vấn đề |
+| Infrastructure | Are resources under pressure? | CPU, memory, I/O, container status | Whether users can complete their tasks |
+| Services | How are requests or jobs being processed? | Throughput, errors, latency, spans, queue depth | Total wait time and frontend errors |
+| Experience | Are users achieving the desired outcome? | Frontend errors, interaction time, task outcome | Specific infrastructure component causing the issue |
 
-## 3. Bắt đầu bằng một hành trình cụ thể
+## 3. Start with a concrete journey
 
-“Quan sát toàn hệ thống” là mục tiêu quá rộng để thiết kế bước đầu. Hãy chọn một hành trình có ý nghĩa, chẳng hạn người dùng đặt hàng.
+"Observe the entire system" is too broad a goal for initial design. Pick a meaningful journey, such as a user placing an order.
 
 ```mermaid
 flowchart LR
-    U[Người dùng] --> F[Trình duyệt hoặc ứng dụng]
+    U[User] --> F[Browser or app]
     F --> E[CDN / gateway]
     E --> O[order-api]
-    O --> D[(Cơ sở dữ liệu)]
-    O --> P[Dịch vụ thanh toán]
-    O --> Q[Hàng đợi]
-    Q --> W[Worker xử lý tiếp]
+    O --> D[(Database)]
+    O --> P[Payment service]
+    O --> Q[Queue]
+    Q --> W[Downstream worker]
 ```
 
-Sau đó làm rõ kết quả mong muốn:
+Then clarify the desired outcomes:
 
-- Người dùng nhìn thấy kết quả tạo đơn hàng trong thời gian phù hợp.
-- Đơn hàng được ghi nhận đúng một lần theo thiết kế nghiệp vụ.
-- Nếu có xử lý nền, trạng thái hoàn tất cuối cùng được cập nhật đúng.
-- Khi thất bại, hệ thống trả thông tin phù hợp và không để trạng thái dữ liệu mơ hồ.
+- Users see the order creation result within an acceptable time.
+- Orders are recorded exactly once per business design.
+- If background processing exists, final completion status is updated accurately.
+- When failures occur, the system returns appropriate feedback without leaving data in an ambiguous state.
 
-Bản đồ nên thể hiện cả phần xử lý đồng bộ lẫn bất đồng bộ. Nếu API chỉ tiếp nhận công việc vào hàng đợi, thời gian phản hồi API không đại diện cho thời gian hoàn tất công việc.
+The map should cover both synchronous and asynchronous processing. If the API only enqueues work onto a queue, API response time does not represent job completion time.
 
-### Ba mốc thành công có thể khác nhau
+### Three success milestones can differ
 
 ```text
-Mốc A: API chấp nhận yêu cầu.
-Mốc B: Công việc nghiệp vụ hoàn tất.
-Mốc C: Người dùng nhận biết kết quả đúng trên giao diện.
+Milestone A: The API accepts the request.
+Milestone B: The business job completes.
+Milestone C: The user sees the right result on the interface.
 ```
 
-Ví dụ, HTTP 202 có thể chỉ biểu thị yêu cầu đã được tiếp nhận để xử lý sau. Nếu dashboard chỉ theo dõi mốc A, hệ thống vẫn có thể trông khỏe khi hàng đợi tồn đọng và mốc B kéo dài. Nếu giao diện không cập nhật kết quả, mốc C có thể thất bại dù mốc B đã thành công.
+For example, HTTP 202 may indicate only that the request was accepted for later processing. If dashboards track only Milestone A, the system can still appear healthy while the queue backs up and Milestone B drags on. If the interface fails to update the result, Milestone C can fail even though Milestone B succeeded.
 
-Định nghĩa rõ các mốc này trước khi chọn metric hoặc đặt cảnh báo.
+Define these milestones clearly before selecting metrics or setting alerts.
 
-## 4. Quan sát lớp hạ tầng
+## 4. Observing the infrastructure layer
 
-Datadog có thể nhận dữ liệu hạ tầng qua Agent và các integration phù hợp với môi trường. Cách thu thập cụ thể tùy nền tảng triển khai; không phải mọi chỉ số đều có sẵn ngay khi kết nối một nguồn.
+Datadog can receive infrastructure data through the Agent and integrations suited to the environment. Specific collection methods depend on the deployment platform; not every metric is available immediately upon connecting a source.
 
-### Chọn tín hiệu theo loại giới hạn
+### Select signals by limit type
 
-| Tài nguyên hoặc thành phần | Tín hiệu nên xem xét | Câu hỏi điều tra |
+| Resource or component | Signals to inspect | Investigative questions |
 | --- | --- | --- |
-| CPU | Mức sử dụng, dấu hiệu giới hạn CPU khi môi trường có hỗ trợ đo | Công việc có thiếu thời gian xử lý không? |
-| Bộ nhớ | Mức sử dụng, giới hạn, lỗi hết bộ nhớ, khởi động lại | Ứng dụng có bị áp lực hoặc bị kết thúc do bộ nhớ không? |
-| Đĩa và I/O | Dung lượng, độ trễ I/O, hoạt động đọc ghi | Công việc có phải chờ lưu trữ không? |
-| Mạng | Lưu lượng, lỗi hoặc dấu hiệu mất kết nối có thể thu thập | Có vấn đề trên đường giao tiếp không? |
-| Container hoặc tiến trình | Trạng thái chạy, số lần restart, số instance sẵn sàng | Năng lực phục vụ có bị thay đổi không? |
+| CPU | Usage level, CPU throttling signs where measurable by the environment | Is work starved of processing time? |
+| Memory | Usage level, limits, out-of-memory errors, restarts | Is the app under pressure or being killed due to memory? |
+| Disk and I/O | Free capacity, I/O latency, read/write activity | Is work waiting on storage? |
+| Network | Traffic, errors, or collectible connection-drop indicators | Is there an issue along the communication path? |
+| Container or process | Running state, restart count, ready instance count | Has serving capacity changed? |
 
-Đây là các nhóm câu hỏi, không phải danh sách bắt buộc cho mọi hệ thống. Một dịch vụ dùng nền tảng được quản lý có thể không truy cập được toàn bộ chỉ số của máy chủ bên dưới. Khi đó, cần sử dụng dữ liệu mà nền tảng cung cấp và hiểu giới hạn quan sát.
+These are question groups, not a mandatory checklist for every system. A service on a managed platform may lack access to all underlying host metrics. In that case, use the data the platform exposes and understand the visibility boundaries.
 
-### Đừng chỉ xem trung bình toàn nhóm
+### Do not look only at fleet-wide averages
 
-Giả sử chín instance hoạt động bình thường và một instance có bộ nhớ gần giới hạn. Biểu đồ trung bình có thể không nổi bật, trong khi người dùng được điều phối tới instance đó gặp lỗi.
+Suppose nine instances operate normally and one instance has memory near its limit. An average chart may look unremarkable, while users routed to that instance experience errors.
 
-Khi dịch vụ có biểu hiện bất thường, có thể cần phân tách theo instance, node, vùng chạy hoặc một chiều triển khai phù hợp. Tuy nhiên, tên instance và pod thường thay đổi. Sức khỏe của dịch vụ phải được theo dõi ở mức ổn định hơn, sau đó mới dùng thực thể hạ tầng để điều tra chi tiết.
+When a service exhibits abnormal behavior, slicing by instance, node, region, or an appropriate deployment dimension may be necessary. However, instance and pod names frequently change. Service health must be tracked at a more stable level, then infrastructure entities are used for detailed investigation.
 
-### Tài nguyên cao cần được đọc cùng kết quả dịch vụ
+### High resources must be read alongside service outcomes
 
-CPU cao trong lúc thông lượng tăng, độ trễ ổn định và không có lỗi có ý nghĩa khác với CPU cao đi kèm độ trễ tăng và xử lý không kịp. Ngược lại, CPU thấp không loại trừ chờ mạng, chờ khóa hoặc chờ kết nối.
+High CPU during rising throughput, steady latency, and zero errors means something different from high CPU accompanied by rising latency and processing falling behind. Conversely, low CPU does not rule out waiting on networks, locks, or connections.
 
-Tín hiệu hạ tầng nên được đối chiếu với lưu lượng, độ trễ và lỗi thay vì dùng riêng để phán đoán tác động.
+Infrastructure signals should be cross-checked against throughput, latency, and errors rather than used in isolation to judge impact.
 
-## 5. Quan sát lớp dịch vụ và phụ thuộc
+## 5. Observing the service and dependency layer
 
-Ở lớp dịch vụ, các câu hỏi đầu tiên thường là:
+At the service layer, the first questions are usually:
 
-- Có bao nhiêu công việc đi vào và bao nhiêu công việc hoàn tất?
-- Mất bao lâu để xử lý?
-- Bao nhiêu công việc thất bại theo định nghĩa đã thống nhất?
-- Thời gian hoặc lỗi tập trung ở thao tác nào?
+- How much work is entering and how much work is completing?
+- How long does processing take?
+- How much work fails according to the agreed definition?
+- Which operation concentrates the time or errors?
 
-### Phân tách theo thao tác có ý nghĩa
+### Slice by meaningful operations
 
-Hai route trong cùng một dịch vụ có thể có đặc điểm khác nhau. API tìm kiếm có thể gọi một hệ thống tìm kiếm; API tạo đơn hàng có thể ghi cơ sở dữ liệu và gọi thanh toán. Chỉ xem độ trễ tổng của dịch vụ có thể làm lẫn hai nhóm.
+Two routes in the same service can have distinct characteristics. A search API may call a search engine; an order-creation API may write to a database and call payments. Viewing only overall service latency can blur the two groups together.
 
-Tên route nên biểu diễn một mẫu thao tác ổn định, chẳng hạn `/orders/{id}`, thay vì tạo một chiều metric riêng cho từng URL chứa mã đơn hàng. Cách chuẩn hóa cụ thể phụ thuộc instrumentation và dữ liệu được thu thập.
+Route names should represent a stable operation pattern, such as `/orders/{id}`, rather than creating a separate metric dimension for every URL containing an order ID. Specific normalization depends on instrumentation and collected data.
 
-### Dùng APM traces để xem thao tác đã được instrument
+### Use APM traces to inspect instrumented operations
 
-Một trace có thể cho thấy request đi từ gateway tới `order-api`, rồi gọi cơ sở dữ liệu và dịch vụ thanh toán. Các span biểu diễn thao tác đã được instrument cùng thời gian và thuộc tính liên quan.
+A trace can show a request moving from gateway to `order-api`, then calling the database and payment service. Spans represent instrumented operations with durations and relevant attributes.
 
 ```text
 POST /orders
 └─ order-api
-   ├─ đọc trạng thái giỏ hàng
-   ├─ gọi dịch vụ thanh toán
-   └─ ghi đơn hàng
+   ├─ read cart state
+   ├─ call payment service
+   └─ write order
 ```
 
-Nếu phần gọi thanh toán kéo dài, đó là nơi cần kiểm tra tiếp. Cần đối chiếu với dữ liệu của dịch vụ thanh toán và các điều kiện giao tiếp; không kết luận ngay phần mềm phía thanh toán là nguyên nhân.
+If the payment call segment is prolonged, that is where to inspect next. Cross-check against payment service data and communication conditions; do not immediately conclude the payment software itself is the cause.
 
-Trace còn có thể thiếu đoạn nếu chưa có instrumentation hoặc ngữ cảnh không được truyền qua. Một lời gọi không xuất hiện trong trace không chứng minh rằng nó không xảy ra.
+Traces can also have gaps if instrumentation is missing or context was not propagated. A call absent from a trace does not prove it did not happen.
 
-### Dùng logs để bổ sung nội dung sự kiện
+### Use logs to add event details
 
-Traces cho biết cấu trúc thao tác; logs có thể bổ sung loại lỗi, trạng thái nghiệp vụ hoặc lý do một nhánh xử lý được chọn.
+Traces show operation structure; logs can add error types, business state, or why a particular processing branch was chosen.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```json
 {
@@ -159,68 +159,68 @@ Ví dụ minh họa:
 }
 ```
 
-Bản ghi này cho biết ứng dụng đã ghi nhận một điều kiện chờ trong thao tác tạo đơn hàng. Nó không tự cho biết khách hàng có nhìn thấy lỗi hay hệ thống đã retry thành công sau đó. Cần đọc cùng kết quả request và trạng thái nghiệp vụ.
+This record shows the application logged a wait condition during the order-creation operation. It does not by itself tell whether the customer saw an error or whether the system retried successfully afterward. Read alongside request outcomes and business state.
 
-### Không bỏ qua hàng đợi và xử lý nền
+### Do not overlook queues and background processing
 
-Nếu API đẩy công việc vào hàng đợi, cần quan sát cả tốc độ tiếp nhận, tốc độ xử lý, số việc đang chờ, tuổi công việc và kết quả cuối cùng theo khả năng đo của hệ thống.
+If the API pushes work onto a queue, observe ingress rate, processing rate, pending job count, job age, and final outcomes to the extent measurable by the system.
 
-Hàng đợi còn ít công việc chưa chắc tốt nếu worker đã ngừng nhận toàn bộ đầu vào. Tương tự, số công việc tăng có thể là đợt tải ngắn bình thường hoặc dấu hiệu worker xử lý không kịp. Cần đọc cùng lưu lượng và thời gian chờ thực tế.
+A queue with few pending jobs is not necessarily healthy if workers have stopped receiving upstream input altogether. Similarly, a growing job count can be a normal short burst of load or a sign that workers cannot keep up. Read alongside real throughput and wait times.
 
-## 6. Quan sát trải nghiệm người dùng
+## 6. Observing user experience
 
-Từ góc nhìn người dùng, thời gian chờ có thể bao gồm nhiều phần ngoài thời gian xử lý backend:
+From the user's perspective, wait time can include many parts outside backend processing time:
 
 ```text
-Thao tác người dùng
-→ xử lý ở ứng dụng phía người dùng
-→ phân giải tên và thiết lập kết nối khi cần
-→ truyền request
-→ xử lý ở các thành phần phía máy chủ
-→ truyền dữ liệu về
-→ xử lý và hiển thị kết quả
+User action
+→ client-side app processing
+→ name resolution and connection setup when needed
+→ request transmission
+→ server-side component processing
+→ response transmission
+→ result processing and rendering
 ```
 
-Các phần có thể chồng lấn hoặc diễn ra nhiều lần tùy ứng dụng. Không cộng tùy ý các số liệu từ nhiều công cụ để suy ra một tổng thời gian nếu chúng đo các khoảng khác nhau.
+Segments can overlap or occur multiple times depending on the application. Do not arbitrarily sum numbers from different tools to infer a total duration if they measure different intervals.
 
-### Dữ liệu từ người dùng thực
+### Data from real users
 
-Real User Monitoring, thường gọi là RUM, là cách thu thập dữ liệu từ hoạt động thực trên ứng dụng phía người dùng khi đã được tích hợp phù hợp. Trong Datadog, nhóm khả năng này có thể hỗ trợ quan sát hiệu năng và lỗi phía client.
+Real User Monitoring, commonly called RUM, collects data from actual activity on client-side applications when properly integrated. In Datadog, this capability group can support observing client-side performance and errors.
 
-Ví dụ câu hỏi:
+Example questions:
 
-- Người dùng ở một vùng có thời gian tải hoặc tương tác chậm hơn không?
-- Phiên bản frontend mới có thêm lỗi JavaScript không?
-- Tác vụ nào thường bị gián đoạn trước khi hoàn tất?
+- Do users in a region experience slower load or interaction times?
+- Does a new frontend version introduce more JavaScript errors?
+- Which tasks are frequently abandoned before completion?
 
-Dữ liệu thu được phụ thuộc SDK, cấu hình, nền tảng, sampling, sự cho phép cần thiết và điều kiện thực tế của client. Không nên coi tập dữ liệu quan sát được là mặc nhiên đại diện đầy đủ cho mọi người dùng.
+Collected data depends on the SDK, configuration, platform, sampling, necessary consent, and real client conditions. The observed dataset should not automatically be treated as fully representative of every user.
 
-### Kiểm tra chủ động
+### Active checks
 
-Synthetic monitoring là cách chạy các kiểm tra được định nghĩa trước, chẳng hạn gọi một endpoint hoặc mô phỏng một hành trình trong điều kiện xác định.
+Synthetic monitoring runs predefined checks, such as calling an endpoint or simulating a journey under defined conditions.
 
-Nó hữu ích để kiểm tra định kỳ từ các điểm quan sát đã chọn, kể cả khi lưu lượng người dùng thật thấp. Tuy nhiên, một kịch bản chạy thành công không chứng minh mọi trình duyệt, mạng và trạng thái tài khoản đều có trải nghiệm tốt.
+It is useful for periodic checks from selected observation points, even when real user traffic is low. However, a passing script does not prove every browser, network, and account state has a good experience.
 
-| Nguồn dữ liệu trải nghiệm | Giá trị chính | Giới hạn cần nhớ |
+| Experience data source | Core value | Limits to keep in mind |
 | --- | --- | --- |
-| Người dùng thực | Phản ánh hoạt động của các phiên được thu thập | Phụ thuộc mức bao phủ và chất lượng dữ liệu |
-| Kiểm tra chủ động | Lặp lại được kịch bản trong điều kiện xác định | Chỉ kiểm tra những kịch bản và điều kiện đã thiết kế |
-| Metrics backend | Cho thấy việc xử lý phía dịch vụ | Không bao phủ đầy đủ lỗi và thời gian phía client |
-| Sự kiện kết quả nghiệp vụ | Xác nhận các mốc như đơn hàng hoàn tất | Phải định nghĩa đúng mốc và thiết kế ghi nhận đáng tin cậy |
+| Real users | Reflects activity from collected sessions | Depends on coverage and data quality |
+| Active checks | Reproducible scenarios under defined conditions | Tests only the designed scenarios and conditions |
+| Backend metrics | Shows service-side processing | Does not fully cover client-side errors and timing |
+| Business outcome events | Confirms milestones such as completed orders | Must define milestones properly and design reliable recording |
 
-### Thành công kỹ thuật và thành công nghiệp vụ
+### Technical success vs. business success
 
-Một request trả HTTP 200 có thể chứa kết quả “không thể tạo đơn hàng”. Ngược lại, người dùng có thể đóng trang ngay sau khi backend đã tạo đơn thành công. Do đó, cần tách kết quả giao tiếp, kết quả xử lý và kết quả người dùng quan sát.
+A request returning HTTP 200 may contain the result "unable to create order." Conversely, a user might close the page right after the backend already created the order. Therefore, separate transport outcome, processing outcome, and user-observed outcome.
 
-Khi xây dựng tỷ lệ thành công, hãy ghi rõ mẫu số và tử số. Ví dụ, “số lượt tạo đơn hoàn tất chia cho số lượt bắt đầu hợp lệ” khác với “số HTTP 2xx chia cho tổng request”. Hai tỷ lệ phục vụ hai câu hỏi khác nhau.
+When constructing a success rate, explicitly document numerator and denominator. For example, "completed order creations divided by valid starts" differs from "HTTP 2xx count divided by total requests." The two ratios serve two different questions.
 
-## 7. Kết nối các lớp bằng ngữ cảnh chung
+## 7. Connecting layers with shared context
 
-Một hành trình đi qua nhiều công nghệ cần các thuộc tính đủ nhất quán để chuyển điểm nhìn.
+A journey traversing multiple technologies needs attributes consistent enough to pivot across views.
 
-### Ngữ cảnh ổn định
+### Stable context
 
-Các thuộc tính thường hữu ích gồm:
+Commonly useful attributes include:
 
 ```text
 env:production
@@ -230,142 +230,142 @@ team:commerce
 region:ap-southeast-1
 ```
 
-Bộ tag `env`, `service`, `version` giúp xác định môi trường, dịch vụ và phiên bản khi được gắn đúng ở các nguồn liên quan. Các dịch vụ khác nhau có thể có phiên bản khác nhau. Phiên bản frontend `web-8.2` không cần trùng giá trị với phiên bản backend `2.4.0`; điều cần thiết là biết giá trị đó thuộc thành phần nào và lần triển khai nào.
+The `env`, `service`, and `version` tag set helps identify environment, service, and version when attached consistently at relevant sources. Different services can have different versions. A frontend version `web-8.2` does not need to match a backend version `2.4.0`; what matters is knowing which component and release each value belongs to.
 
-### Ngữ cảnh của một lần xử lý
+### Per-execution context
 
-Request ID hoặc trace context có thể hỗ trợ nối những sự kiện thuộc cùng một lần xử lý. Việc nối tự động phụ thuộc instrumentation, định dạng tương thích và chính sách thu thập.
+Request IDs or trace context can assist in linking events from the same execution. Automatic correlation depends on instrumentation, compatible formats, and collection policies.
 
-Đối với tác vụ bất đồng bộ, cần thiết kế việc truyền ngữ cảnh hoặc sử dụng mã tham chiếu phù hợp. Không mặc nhiên giả định một trace HTTP sẽ tự bao phủ toàn bộ công việc xử lý nhiều phút sau qua hàng đợi.
+For asynchronous tasks, design context propagation or use appropriate reference IDs. Do not assume an HTTP trace will automatically span work processed minutes later via a queue.
 
-### Ngữ cảnh thời gian
+### Time context
 
-Khi chuyển giữa các nguồn, giữ đúng khoảng thời gian và múi giờ. Đồng thời biết rằng dữ liệu có thể đến muộn hoặc timestamp ở nguồn có sai lệch.
+When switching between sources, keep time ranges and time zones aligned. Also keep in mind that data may arrive late or source timestamps may be skewed.
 
-Một sự kiện frontend lúc 08:15 UTC không nên được so với log backend ở một khoảng cục bộ khác mà không chuyển đổi rõ ràng. Khi chia sẻ điều tra, ghi khoảng thời gian tuyệt đối giúp người khác tái hiện tốt hơn.
+A frontend event at 08:15 UTC should not be compared against backend logs in another local offset without explicit conversion. When sharing investigations, recording absolute time ranges helps others reproduce the view better.
 
-### Ngữ cảnh topology
+### Topology context
 
-Dịch vụ chạy ở đâu và phụ thuộc vào gì có thể thay đổi theo triển khai hoặc tự động co giãn. Bản đồ phụ thuộc phải được đọc theo dữ liệu quan sát và khoảng thời gian liên quan. Một đường nối bị thiếu có thể do thiếu dữ liệu, không nhất thiết là không có phụ thuộc.
+Where a service runs and what it depends on can change with deployments or autoscaling. Dependency maps must be read in light of observed data and the relevant time range. A missing edge can result from missing data, not necessarily the absence of a dependency.
 
-## 8. Hai tình huống cho thấy cần nhiều lớp
+## 8. Two scenarios showing why multiple layers are needed
 
-### Tình huống A: hạ tầng bình thường, người dùng vẫn không tạo đơn được
+### Scenario A: infrastructure looks normal, yet users cannot create orders
 
-Sau một lần triển khai frontend, CPU, bộ nhớ và độ trễ backend không thay đổi đáng kể. Số request tạo đơn lại giảm. Người dùng phản ánh bấm nút nhưng không thấy phản hồi.
+After a frontend deployment, backend CPU, memory, and latency show no significant change. Yet order-creation request counts drop. Users report clicking the button and seeing no response.
 
-Một hướng điều tra hợp lý:
+A reasonable investigation flow:
 
-1. Xác định phiên bản frontend, môi trường và khoảng thời gian bắt đầu phản ánh.
-2. Kiểm tra dữ liệu lỗi phía client và các thao tác liên quan nếu đã được thu thập.
-3. Đối chiếu số lần bắt đầu tác vụ với số request thực sự tới backend.
-4. Kiểm tra sự khác biệt theo phiên bản hoặc nhóm môi trường client có dữ liệu đáng tin cậy.
-5. Xác nhận sau hành động rằng người dùng tiếp tục gửi được yêu cầu và hoàn tất tác vụ.
+1. Identify the frontend version, environment, and when reports began.
+2. Check client-side error data and related actions if collected.
+3. Compare task start counts against requests actually reaching the backend.
+4. Check differences across client versions or environment cohorts with reliable data.
+5. Verify after action that users can submit requests and complete tasks again.
 
-Giả sử phát hiện JavaScript lỗi trước bước gửi request. Khi đó, backend bình thường là điều có thể hiểu được: request chưa tới backend. Cảnh báo chỉ dựa trên tỷ lệ lỗi backend sẽ khó phát hiện trường hợp này.
+Suppose a JavaScript error is found occurring before the request is sent. Then normal backend metrics make sense: requests never reached the backend. Alerts relying solely on backend error rates would struggle to detect this case.
 
-Cần kiểm tra cả khả năng đường thu thập phía client gặp vấn đề. Không có sự kiện thao tác chưa đủ để kết luận không có người dùng thao tác.
+Also check whether client-side collection itself failed. Absence of action events is insufficient to conclude no users are taking action.
 
-### Tình huống B: một phần hạ tầng gặp vấn đề, trải nghiệm suy giảm theo một nhóm request
+### Scenario B: partial infrastructure issue degrades experience for a subset of requests
 
-Một node có dấu hiệu I/O chậm. Một số instance dịch vụ chạy trên node đó có độ trễ cao hơn, trong khi trung bình toàn cụm chỉ tăng nhẹ.
+One node shows signs of slow I/O. Several service instances running on that node experience higher latency, while the cluster-wide average rises only slightly.
 
-Hướng điều tra:
+Investigation flow:
 
-1. Xác định mức tăng độ trễ theo dịch vụ, route và nhóm instance.
-2. Liên hệ các instance chậm với node hoặc tài nguyên chung trong khoảng thời gian sự cố.
-3. Đối chiếu traces, logs và chỉ số I/O liên quan.
-4. Kiểm tra tác động người dùng để xác định ưu tiên xử lý.
-5. Sau hành động phù hợp với quy trình, theo dõi cả tài nguyên lẫn kết quả dịch vụ.
+1. Determine the latency increase by service, route, and instance group.
+2. Correlate slow instances with the shared node or resource during the incident window.
+3. Cross-check traces, logs, and relevant I/O indicators.
+4. Check user impact to determine handling priority.
+5. After taking action per procedure, monitor both resources and service outcomes.
 
-Sự trùng thời điểm giữa I/O chậm và độ trễ tăng là manh mối. Cần thêm bằng chứng để loại trừ lời giải thích khác như request nặng hơn chỉ đi vào nhóm đó.
+Time coincidence between slow I/O and higher latency is a clue. More evidence is needed to rule out alternative explanations such as heavier requests landing only on that group.
 
-Hai tình huống cho thấy hướng điều tra có thể bắt đầu ở bất kỳ lớp nào. Giá trị nằm ở khả năng đi qua các lớp mà vẫn giữ đúng phạm vi và phân biệt quan sát với giả thuyết.
+Both scenarios show that an investigation can start at any layer. The value lies in moving across layers while preserving scope and separating observations from hypotheses.
 
-## 9. Thiết kế dashboard từ hành trình đến thành phần
+## 9. Designing dashboards from journeys to components
 
-Một dashboard phục vụ vận hành nên giúp người xem trả lời lần lượt:
+An operational dashboard should help viewers answer in order:
 
-1. Người dùng có đang gặp tác động không?
-2. Dịch vụ hoặc thao tác nào có dấu hiệu bất thường?
-3. Phụ thuộc và tài nguyên liên quan đang ở trạng thái nào?
-4. Có thay đổi triển khai hoặc cấu hình nào cần kiểm tra?
+1. Are users experiencing impact?
+2. Which service or operation shows abnormal signs?
+3. What state are related dependencies and resources in?
+4. Are there deployment or configuration changes to inspect?
 
-Có thể tổ chức nội dung theo bảng sau:
+Content can be organized as follows:
 
-| Nhóm thông tin | Ví dụ | Cách dùng |
+| Information group | Examples | Purpose |
 | --- | --- | --- |
-| Kết quả hành trình | Tỷ lệ hoàn tất tác vụ, thời gian chờ kết quả | Xác định tác động |
-| Dịch vụ | Lưu lượng, lỗi, độ trễ theo thao tác | Thu hẹp phạm vi |
-| Phụ thuộc | Thời gian gọi, lỗi, hàng đợi, pool | Kiểm tra cơ chế gây chậm hoặc lỗi |
-| Hạ tầng | Tài nguyên, restart, năng lực phục vụ | Tìm giới hạn hoặc trạng thái bất thường |
-| Thay đổi | Mốc triển khai, phiên bản | Đặt giả thuyết liên quan thay đổi |
+| Journey outcomes | Task completion rate, wait time for outcome | Determine impact |
+| Services | Throughput, errors, latency by operation | Narrow scope |
+| Dependencies | Call duration, errors, queues, pools | Check slowness or failure mechanisms |
+| Infrastructure | Resources, restarts, serving capacity | Spot limits or abnormal states |
+| Changes | Deployment markers, versions | Formulate change-related hypotheses |
 
-Các biểu đồ đặt cạnh nhau cần dùng phạm vi thời gian và bộ lọc phù hợp. Một biểu đồ production cạnh một biểu đồ tổng mọi môi trường có thể tạo cảm giác liên quan dù chúng không đo cùng tập hoạt động.
+Charts placed side by side need matching time scopes and filters. A production chart next to an all-environments chart can create an illusion of correlation even though they measure different activity sets.
 
-Không bắt buộc nhét mọi chi tiết lên một màn hình. Dashboard tổng nên giúp định hướng; dữ liệu chi tiết phục vụ kiểm tra giả thuyết cụ thể.
+You do not have to cram every detail onto one screen. Overview dashboards should orient responders; detailed data serves testing concrete hypotheses.
 
-## 10. Cảnh báo cần phản ánh tác động và khả năng hành động
+## 10. Alerts should reflect impact and actionability
 
-Có thể thiết kế các nhóm cảnh báo bổ sung nhau:
+Complementary alert groups can be designed:
 
-- Cảnh báo về kết quả hoặc trải nghiệm: tác vụ thất bại, độ trễ cao kéo dài.
-- Cảnh báo về nguy cơ thành phần: tài nguyên gần giới hạn hoặc hàng đợi tích lũy.
-- Cảnh báo về chất lượng quan sát: nguồn quan trọng ngừng gửi dữ liệu theo điều kiện đã xác định.
+- Outcome or experience alerts: failed tasks, sustained high latency.
+- Component risk alerts: resources near limits or building queue backlogs.
+- Observability quality alerts: critical sources stop sending data under defined conditions.
 
-Ngưỡng, cửa sổ đánh giá và mức ưu tiên phải gắn với mục tiêu dịch vụ. Một hệ thống batch chạy theo lịch không nên được diễn giải giống API có lưu lượng liên tục.
+Thresholds, evaluation windows, and priorities must tie to service objectives. A scheduled batch system should not be interpreted like an API with continuous traffic.
 
-Thông báo cần chỉ rõ môi trường, dịch vụ, tác động dự kiến, nhóm phụ trách và bước kiểm tra ban đầu. Nếu cảnh báo tài nguyên chưa thể hiện tác động người dùng, hãy mô tả nó là nguy cơ cần kiểm tra thay vì khẳng định một sự cố người dùng đã xảy ra.
+Notifications must clearly state environment, service, expected impact, owning team, and initial check steps. If a resource alert has not yet demonstrated user impact, describe it as a risk to inspect rather than asserting a user-facing incident has occurred.
 
-## 11. Chọn độ sâu quan sát theo giá trị và chi phí
+## 11. Choosing observability depth by value and cost
 
-Quan sát nhiều lớp không có nghĩa thu mọi dữ liệu ở độ chi tiết cao nhất. Một cách ưu tiên hợp lý là:
+Multi-layer observability does not mean collecting all data at maximum granularity. A sensible prioritization order is:
 
-1. Chọn hành trình quan trọng và định nghĩa kết quả cần bảo vệ.
-2. Có tín hiệu nhận biết suy giảm ở cấp hành trình hoặc dịch vụ.
-3. Instrument các ranh giới và thao tác quan trọng để điều tra.
-4. Bổ sung logs có cấu trúc cho trạng thái khó giải thích bằng số liệu.
-5. Đánh giá khoảng trống qua một tình huống điều tra thử.
+1. Pick critical journeys and define outcomes to protect.
+2. Have signals detecting degradation at the journey or service level.
+3. Instrument key boundaries and operations for investigation.
+4. Add structured logs for states difficult to explain with numbers alone.
+5. Assess gaps through a simulated investigation drill.
 
-Các quyết định như sampling, mức log, retention và số chiều metric ảnh hưởng đến dữ liệu còn sẵn khi sự cố xảy ra. Cần hiểu đánh đổi trước khi thay đổi.
+Choices like sampling, log level, retention, and metric dimensionality determine what data remains available when incidents occur. Understand trade-offs before making changes.
 
-Không dùng định danh từng người dùng hoặc từng giao dịch làm tag cho mọi metric. Những chiều có rất nhiều giá trị có thể làm số tổ hợp tăng mạnh. Với các định danh phục vụ điều tra chi tiết, cần chọn nơi lưu phù hợp, giới hạn truy cập và tránh dữ liệu nhạy cảm không cần thiết.
+Do not use per-user or per-transaction identifiers as tags on every metric. Dimensions with massive value counts can sharply expand combinations. For identifiers supporting detailed investigations, pick appropriate storage, restrict access, and avoid unnecessary sensitive data.
 
-Dữ liệu phía người dùng còn cần được thiết kế theo yêu cầu về quyền riêng tư và chính sách của tổ chức. Không gửi mật khẩu, token, nội dung biểu mẫu nhạy cảm hoặc dữ liệu cá nhân chỉ vì chúng có thể hữu ích khi gỡ lỗi.
+User-side data also must be designed in accordance with privacy requirements and organizational policies. Do not ship passwords, tokens, sensitive form contents, or personal data simply because they might be handy for debugging.
 
-## 12. Bài tập: lập bản đồ quan sát cho một hành trình
+## 12. Exercise: map observability for a user journey
 
-Chọn một trong các hành trình: đăng nhập, tìm kiếm sản phẩm, tạo đơn hàng hoặc nhận email xác nhận.
+Choose one of these journeys: login, product search, order creation, or receiving a confirmation email.
 
-Điền bảng sau:
+Fill out the table below:
 
-| Nội dung | Câu trả lời của bạn |
+| Item | Your answer |
 | --- | --- |
-| Tác vụ người dùng | Người dùng muốn hoàn thành việc gì? |
-| Mốc thành công | Tiếp nhận, xử lý hoàn tất và hiển thị kết quả được phân biệt ra sao? |
-| Thành phần đi qua | Frontend, gateway, dịch vụ, dữ liệu, hàng đợi và phụ thuộc nào liên quan? |
-| Tín hiệu trải nghiệm | Dữ liệu nào cho biết tác vụ thành công hoặc bị chậm? |
-| Tín hiệu dịch vụ | Metrics, logs và spans nào giúp điều tra? |
-| Tín hiệu hạ tầng | Tài nguyên hoặc nền tảng nào cần đối chiếu? |
-| Ngữ cảnh chung | Những tag và mốc thời gian nào cần thống nhất? |
-| Khoảng trống | Có phần nào chưa instrument hoặc không có dữ liệu? |
-| Chi phí và dữ liệu | Chọn lọc gì, giữ bao lâu và phải loại bỏ thông tin nhạy cảm nào? |
+| User task | What is the user trying to accomplish? |
+| Success milestones | How are acceptance, completed processing, and displayed result distinguished? |
+| Traversed components | Which frontend, gateway, services, datastores, queues, and dependencies are involved? |
+| Experience signals | Which data shows whether the task succeeded or was slow? |
+| Service signals | Which metrics, logs, and spans assist investigation? |
+| Infrastructure signals | Which resources or platforms need cross-checking? |
+| Shared context | Which tags and timestamps must align? |
+| Gaps | Are any parts uninstrumented or missing data? |
+| Cost and data safety | What gets sampled/filtered, how long is it kept, and what sensitive info must be excluded? |
 
-Sau đó mô tả hai tình huống:
+Then describe two scenarios:
 
-- Một trường hợp tài nguyên bình thường nhưng hành trình thất bại.
-- Một trường hợp tài nguyên có dấu hiệu bất thường và cần kiểm tra tác động người dùng.
+- One case where resources look normal yet the journey fails.
+- One case where resources show abnormal signs and user impact must be checked.
 
-Bài làm đạt yêu cầu khi mỗi tình huống có điểm bắt đầu, dữ liệu tiếp theo cần xem và điều kiện xác nhận phục hồi. Tránh chỉ liệt kê tên công cụ mà không nêu câu hỏi chúng cần giúp trả lời.
+A satisfactory response gives each scenario a starting point, the next data to inspect, and recovery confirmation criteria. Avoid merely listing tool names without stating the questions they help answer.
 
-## 13. Tự kiểm tra
+## 13. Self-check
 
-1. Vì sao HTTP 200 chưa đủ để xác nhận hành trình người dùng thành công?
-2. Khi request chưa tới backend, cần thêm góc nhìn nào ngoài APM backend?
-3. Vì sao cần theo dõi cả thời gian tiếp nhận lẫn thời gian hoàn tất một công việc qua hàng đợi?
-4. Khi một instance chậm nhưng trung bình toàn dịch vụ gần bình thường, cần thay đổi cách phân nhóm ra sao?
-5. Những điều kiện nào cần có để kết nối dữ liệu giữa frontend, backend và xử lý nền?
-6. Vì sao một bản đồ phụ thuộc thiếu đường nối chưa chứng minh thành phần không giao tiếp?
-7. Làm thế nào chọn telemetry có ích mà vẫn kiểm soát chi phí và dữ liệu nhạy cảm?
+1. Why is HTTP 200 insufficient to confirm a user journey succeeded?
+2. When requests never reach the backend, what perspectives are needed beyond backend APM?
+3. Why must both acceptance time and completion time be tracked for work passing through a queue?
+4. When one instance is slow while the service-wide average looks nearly normal, how should grouping be adjusted?
+5. What prerequisites are needed to connect data across frontend, backend, and background processing?
+6. Why does a dependency map missing an edge not prove components do not communicate?
+7. How do you choose useful telemetry while keeping cost and sensitive data under control?
 
-Hãy trả lời bằng một hành trình cụ thể. Nêu rõ mỗi tín hiệu chứng minh được điều gì, chưa chứng minh được điều gì và cần xem dữ liệu ở lớp nào tiếp theo.
+Answer using a concrete journey. State clearly what each signal proves, what it does not prove, and which layer's data should be checked next.

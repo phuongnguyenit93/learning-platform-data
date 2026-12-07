@@ -1,278 +1,278 @@
-# Tên, mô tả, đơn vị cơ sở và loại meter
+# Name, Description, Base Unit, and Meter Type
 
-Micrometer cung cấp API thống nhất để ứng dụng Java ghi nhận metrics vận hành, từ số lượt xử lý, trạng thái hàng đợi đến thời gian phản hồi và kích thước dữ liệu. Trong chương Định danh meter, trọng tâm là cách mô tả mỗi phép đo bằng một định danh rõ ràng để người vận hành hiểu nó đo điều gì, hệ thống giám sát phân biệt nó với phép đo khác và backend diễn giải giá trị theo đúng đơn vị.
+Micrometer provides a unified API for Java applications to record operational metrics, from processing counts and queue states to response times and data sizes. In the Meter Identification chapter, the focus is on describing each measurement with a clear identifier so operators understand what it measures, the monitoring system distinguishes it from other measurements, and the backend interprets values in the right unit.
 
-Một Meter trong Micrometer có một Meter.Id. Định danh này chứa tên, tag, loại meter, description và base unit. Bốn thông tin tên, description, base unit và type trả lời những câu hỏi khác nhau: phép đo được gọi là gì, nó có ý nghĩa gì, giá trị được biểu diễn theo đơn vị nào và nó tuân theo ngữ nghĩa đo lường nào. Tag bổ sung chiều phân loại cho phép đo. Thiết kế nhất quán các trường này giúp metrics dễ tìm, dễ đọc, dễ tổng hợp và an toàn khi vận hành.
+A Meter in Micrometer has a Meter.Id. This identifier contains the name, tags, meter type, description, and base unit. The four pieces of information—name, description, base unit, and type—answer different questions: what the measurement is called, what it means, what unit the value is expressed in, and what measurement semantics it follows. Tags add classification dimensions to the measurement. Designing these fields consistently makes metrics easy to find, read, aggregate, and operate safely.
 
-Bài học thuộc module OBSERVABILITY_INSTRUMENTATION_MICROMETER. Module này hướng dẫn sử dụng Micrometer để đo lường ứng dụng Java bằng counter, gauge, timer, distribution summary và nhãn có kiểm soát; tích hợp Spring Boot, xuất metrics đến hệ giám sát, kiểm soát cardinality, kiểm thử instrumentation và diễn giải số đo vận hành.
+This lesson belongs to the OBSERVABILITY_INSTRUMENTATION_MICROMETER module. This module teaches how to use Micrometer to instrument Java applications with counters, gauges, timers, distribution summaries, and controlled labels; integrate Spring Boot, export metrics to monitoring systems, control cardinality, test instrumentation, and interpret operational measurements.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của Meter.Id trong định danh một meter.
-- Đặt tên meter theo quy ước ổn định và dễ tra cứu.
-- Viết description mô tả đúng ý nghĩa của phép đo.
-- Phân biệt base unit với đơn vị mà API dùng khi ghi nhận dữ liệu.
-- Nhận biết các loại meter và hiểu ảnh hưởng của type đến cách diễn giải số đo.
-- Dùng tag để phân loại phép đo mà không tạo cardinality không kiểm soát.
-- Kiểm tra metadata của meter trong registry và hiểu sự khác nhau giữa tên logic với tên được exporter chuyển đổi.
+- Explain the role of Meter.Id in identifying a meter.
+- Name meters according to stable, easy-to-look-up conventions.
+- Write descriptions that accurately describe the meaning of a measurement.
+- Distinguish base unit from the unit used by the API when recording data.
+- Recognize meter types and understand how type affects how measurements are interpreted.
+- Use tags to categorize measurements without creating uncontrolled cardinality.
+- Inspect a meter's metadata in the registry and understand the difference between the logical name and the name transformed by the exporter.
 
-## 1. Meter và Meter.Id
+## 1. Meter and Meter.Id
 
-Meter là abstraction đại diện cho một phép đo trong Micrometer. Một meter thường cung cấp một hoặc nhiều measurement, chẳng hạn giá trị đếm, tổng thời lượng, giá trị hiện tại hoặc phân phối quan sát được.
+Meter is the abstraction representing a measurement in Micrometer. A meter typically provides one or more measurements, such as a count value, total duration, current value, or observed distribution.
 
-Mỗi meter có một Meter.Id. Có thể xem Meter.Id là bộ metadata mô tả meter trong registry:
+Every meter has a Meter.Id. You can think of Meter.Id as the metadata set describing a meter in the registry:
 
-| Trường | Câu hỏi được trả lời | Ý nghĩa |
+| Field | Question Answered | Meaning |
 | --- | --- | --- |
-| Name | Phép đo có tên gì? | Tên logic ổn định của metric |
-| Tags | Phép đo thuộc chiều phân loại nào? | Các cặp key-value dùng để phân biệt các nhóm dữ liệu |
-| Type | Phép đo có ngữ nghĩa gì? | Counter, Gauge, Timer, DistributionSummary và các loại khác |
-| Description | Phép đo có ý nghĩa gì? | Mô tả ngắn gọn mục đích và nội dung của số đo |
-| Base unit | Giá trị được biểu diễn theo đơn vị cơ sở nào? | Metadata đơn vị, ví dụ bytes hoặc orders |
+| Name | What is the measurement called? | Stable logical name of the metric |
+| Tags | Which classification dimensions does the measurement belong to? | Key-value pairs used to distinguish data groups |
+| Type | What semantics does the measurement have? | Counter, Gauge, Timer, DistributionSummary, and other types |
+| Description | What does the measurement mean? | Concise description of the measurement's purpose and content |
+| Base unit | What base unit is the value expressed in? | Unit metadata, such as bytes or orders |
 
-Tên và tag là phần định danh mà ứng dụng cần thiết kế ổn định. Description và base unit giúp con người cùng backend hiểu dữ liệu. Type cho biết cách diễn giải phép đo. Không nên dùng một trường để thay thế trách nhiệm của trường khác: thêm đơn vị vào description không thay cho base unit; đưa tên môi trường vào name không thay cho tag; và đặt chữ `timer` trong name không biến một Gauge thành Timer.
+The name and tags form the identification part that the application must design stably. Description and base unit help humans and backends understand the data. Type indicates how the measurement should be interpreted. You should not use one field to replace the responsibility of another: putting the unit in the description does not replace base unit; putting the environment name in the name does not replace a tag; and putting the word `timer` in the name does not turn a Gauge into a Timer.
 
-Ví dụ, meter `checkout.completed` có tag `channel=web` biểu diễn số lượt checkout hoàn tất trên kênh web. Cùng tên đó với tag `channel=mobile` biểu diễn một chuỗi dữ liệu khác. Description có thể là “Số lượt checkout hoàn tất”, base unit có thể là “orders”, còn type là COUNTER.
+For example, the meter `checkout.completed` with tag `channel=web` represents the number of completed checkouts on the web channel. The same name with tag `channel=mobile` represents a different data series. The description might be "Number of completed checkouts", the base unit might be "orders", and the type is COUNTER.
 
-## 2. Đặt tên meter
+## 2. Naming Meters
 
-Tên meter là nhãn chính để tìm kiếm và truy vấn metrics. Tên nên mô tả đối tượng hoặc hoạt động được đo, có cấu trúc nhất quán giữa các thành phần và giữ ổn định qua các phiên bản ứng dụng.
+The meter name is the primary label for searching and querying metrics. A name should describe the object or activity being measured, follow a consistent structure across components, and remain stable across application versions.
 
-Một quy ước phổ biến của Micrometer là dùng tên chữ thường, phân tách các thành phần bằng dấu chấm. Ví dụ:
+A common Micrometer convention is to use lowercase names with segments separated by dots. For example:
 
-- `checkout.completed`: số lượt checkout hoàn tất.
-- `checkout.payment`: thời gian xử lý thanh toán nếu meter được tạo bằng Timer.
-- `http.server.requests`: hoạt động request phía máy chủ.
-- `queue.depth`: độ sâu hiện tại của hàng đợi.
-- `http.request.payload`: kích thước payload của request.
+- `checkout.completed`: number of completed checkouts.
+- `checkout.payment`: payment processing time if the meter is created as a Timer.
+- `http.server.requests`: server-side HTTP request activity.
+- `queue.depth`: current depth of a queue.
+- `http.request.payload`: size of the request payload.
 
-Tên nên trả lời “đang đo hoạt động hoặc đại lượng nào?”. Những chiều như HTTP method, status, route, channel hoặc region thường nên được biểu diễn bằng tag khi chúng có tập giá trị hữu hạn và có ích cho truy vấn.
+The name should answer "what activity or quantity is being measured?". Dimensions such as HTTP method, status, route, channel, or region should generally be represented as tags when they have a finite value set and are useful for querying.
 
-### Quy tắc đặt tên thực tế
+### Practical Naming Rules
 
-**Dùng một quy ước xuyên suốt.** Nếu một module dùng `checkout.completed`, module khác không nên tự tạo các biến thể như `completed_checkout_count` cho cùng một ý nghĩa nếu không có lý do tương thích rõ ràng.
+**Use one convention throughout.** If one module uses `checkout.completed`, another module should not invent variants like `completed_checkout_count` for the same meaning without a clear compatibility reason.
 
-**Dùng tên mô tả nghiệp vụ hoặc tài nguyên.** Tên `queue.depth` nói rõ đại lượng được đo. Tên `value1` hoặc `metric.temp` không cung cấp ngữ cảnh đủ tốt cho người vận hành.
+**Use names that describe business concepts or resources.** A name like `queue.depth` clearly states the measured quantity. Names like `value1` or `metric.temp` do not provide sufficient context for operators.
 
-**Giữ tên ổn định.** Không đưa ID đơn hàng, user ID, request ID, timestamp, URL động hoặc dữ liệu đầu vào vào tên. Các giá trị thay đổi theo từng sự kiện sẽ làm phát sinh nhiều meter khác nhau và gây khó khăn khi truy vấn.
+**Keep names stable.** Do not include order IDs, user IDs, request IDs, timestamps, dynamic URLs, or input data in the name. Values that change per event create many different meters and make querying difficult.
 
-**Không mã hóa chiều phân loại vào tên nếu đó là tag.** Ví dụ, thay vì tạo `http.requests.get`, `http.requests.post`, `http.requests.delete`, hãy cân nhắc dùng một meter `http.requests` với tag `method=GET|POST|DELETE`. Cách này giúp so sánh các nhóm trên cùng một metric.
+**Do not encode classification dimensions into the name if they belong in tags.** For example, instead of creating `http.requests.get`, `http.requests.post`, and `http.requests.delete`, consider using a single meter `http.requests` with tag `method=GET|POST|DELETE`. This makes it easier to compare groups under the same metric.
 
-**Chọn mức chi tiết phù hợp.** Một tên quá chung khiến nhiều phép đo không liên quan bị gom vào cùng một khái niệm; một tên quá cụ thể lại khó tái sử dụng và dễ làm phân mảnh hệ thống metrics.
+**Choose an appropriate level of granularity.** A name that is too broad merges unrelated measurements under one concept; a name that is too specific is hard to reuse and fragments the metrics system.
 
-Ví dụ, một bộ tên có cấu trúc nhất quán:
+For example, a consistently structured set of names:
 
-| Đại lượng | Tên meter | Tag minh họa |
+| Quantity | Meter Name | Example Tag |
 | --- | --- | --- |
-| Số checkout hoàn tất | `checkout.completed` | `channel=web` |
-| Thời gian thanh toán | `checkout.payment` | `provider=card` |
-| Độ sâu hàng đợi | `queue.depth` | `queue=invoice` |
-| Kích thước payload | `http.request.payload` | `route=/orders/{id}` |
-| Số request lỗi | `http.server.errors` | `status=5xx` |
+| Completed checkouts | `checkout.completed` | `channel=web` |
+| Payment processing time | `checkout.payment` | `provider=card` |
+| Queue depth | `queue.depth` | `queue=invoice` |
+| Payload size | `http.request.payload` | `route=/orders/{id}` |
+| Failed requests | `http.server.errors` | `status=5xx` |
 
-Tên trong Micrometer là tên logic. Registry hoặc exporter có thể áp dụng NamingConvention để chuyển đổi dấu phân tách, ký tự và hậu tố theo yêu cầu của backend. Ví dụ, backend có thể hiển thị tên dùng dấu gạch dưới hoặc thêm hậu tố đơn vị và loại thống kê. Vì vậy, khi đối chiếu dashboard với mã Java, cần hiểu cả tên logic trong ứng dụng và quy tắc chuyển đổi của registry đang dùng.
+The name in Micrometer is a logical name. The registry or exporter can apply a NamingConvention to transform separators, characters, and suffixes according to the backend's requirements. For example, the backend may display names using underscores or append unit and statistic type suffixes. Therefore, when matching a dashboard against Java code, you need to understand both the logical name in the application and the conversion rules of the registry in use.
 
-## 3. Description: mô tả ý nghĩa phép đo
+## 3. Description: Describing Measurement Meaning
 
-Description là văn bản ngắn giải thích metric đo điều gì. Nó giúp người đọc dashboard, người xây cảnh báo và người bảo trì mã hiểu được mục đích của meter mà không cần lần ngược toàn bộ code.
+The description is a short text explaining what the metric measures. It helps dashboard readers, alert authors, and code maintainers understand a meter's purpose without tracing through all the code.
 
-Một description tốt nên:
+A good description should:
 
-- Mô tả đại lượng được đo và phạm vi của nó.
-- Nêu rõ đây là số lượt, giá trị hiện tại, thời lượng hay kích thước.
-- Dùng thuật ngữ thống nhất với nghiệp vụ.
-- Ngắn gọn, không chứa dữ liệu thay đổi theo từng request.
-- Giữ ổn định giữa các instance của cùng một dịch vụ.
+- Describe the quantity being measured and its scope.
+- Clarify whether it is a count, current value, duration, or size.
+- Use terminology consistent with the business domain.
+- Be concise and free of per-request varying data.
+- Remain consistent across instances of the same service.
 
-Ví dụ:
+Examples:
 
-| Description tốt | Description chưa tốt | Vấn đề |
+| Good Description | Poor Description | Issue |
 | --- | --- | --- |
-| Số lượt checkout hoàn tất | Checkout | Không rõ là đếm, thời gian hay trạng thái |
-| Thời gian xử lý thanh toán | Thời gian | Thiếu đối tượng được đo |
-| Số phần tử hiện có trong hàng đợi hóa đơn | Queue metric | Không rõ đại lượng và phạm vi |
-| Kích thước payload request tính bằng byte | Payload | Thiếu ý nghĩa và đơn vị |
+| Number of completed checkouts | Checkout | Unclear whether it is a count, time, or state |
+| Payment processing time | Time | Missing the object being measured |
+| Current number of items in the invoice queue | Queue metric | Unclear quantity and scope |
+| Request payload size in bytes | Payload | Missing meaning and unit |
 
-Description không phải tag. Không đưa `userId`, `orderId`, đường dẫn đầy đủ hoặc giá trị request vào description. Một meter thường được đăng ký một lần và metadata của nó được dùng chung cho các phép đo sau đó; nội dung description phải mô tả metric, không mô tả một sự kiện đơn lẻ.
+Description is not a tag. Do not include `userId`, `orderId`, full paths, or request values in the description. A meter is normally registered once and its metadata is shared across subsequent measurements; the description must describe the metric, not a single event.
 
-### Khai báo description bằng builder
+### Declaring Description with a Builder
 
-Hầu hết builder của meter hỗ trợ khai báo description:
+Most meter builders support declaring a description:
 
 ```java
 Counter completed = Counter.builder("checkout.completed")
-        .description("Số lượt checkout hoàn tất")
+        .description("Number of completed checkouts")
         .tag("channel", "web")
         .register(registry);
 ```
 
-Khai báo description ngay tại nơi định nghĩa meter giúp metadata nằm cạnh tên và tag, giảm nguy cơ các thành phần khác nhau mô tả cùng một metric theo cách không thống nhất.
+Declaring the description right where the meter is defined keeps metadata next to the name and tags, reducing the risk of different components describing the same metric inconsistently.
 
-## 4. Base unit: đơn vị cơ sở của số đo
+## 4. Base Unit: The Measurement's Base Unit
 
-Base unit mô tả đơn vị mà giá trị đo đại diện. Đơn vị rõ ràng giúp dashboard, truy vấn, cảnh báo và backend hiểu con số đang nói về đại lượng nào.
+Base unit describes the unit that the measured value represents. A clear unit helps dashboards, queries, alerts, and backends understand what quantity the numbers refer to.
 
-Một số đơn vị thường gặp:
+Some common units:
 
-| Đại lượng | Base unit thường dùng | Ví dụ |
+| Quantity | Common Base Unit | Example |
 | --- | --- | --- |
-| Dung lượng hoặc kích thước dữ liệu | `bytes` | Kích thước payload |
-| Thời lượng | `seconds` | Thời gian xử lý |
-| Số lượt nghiệp vụ | `orders`, `requests` hoặc đơn vị đếm phù hợp | Số đơn hàng hoàn tất |
-| Tỷ lệ | `ratio` hoặc quy ước tỷ lệ của hệ thống | Tỷ lệ cache hit |
-| Số phần tử | Đơn vị đếm phù hợp như `tasks` | Độ sâu hàng đợi |
+| Data size or capacity | `bytes` | Payload size |
+| Duration | `seconds` | Processing time |
+| Business event count | `orders`, `requests`, or appropriate counting unit | Completed orders |
+| Ratio | `ratio` or system ratio convention | Cache hit ratio |
+| Item count | Appropriate counting unit such as `tasks` | Queue depth |
 
-Base unit là metadata mô tả giá trị. Nó không tự động sửa sai dữ liệu do ứng dụng ghi nhận. Nếu ứng dụng ghi số byte nhưng khai báo đơn vị kilobyte, số đo sẽ bị diễn giải sai. Giá trị được ghi và metadata đơn vị phải nhất quán.
+Base unit is metadata describing the value. It does not automatically fix incorrect data recorded by the application. If the application records bytes while declaring the unit as kilobytes, the measurement will be misinterpreted. The recorded value and unit metadata must agree.
 
-### Khai báo base unit
+### Declaring Base Unit
 
-Với các builder hỗ trợ base unit, khai báo đơn vị cùng tên và description:
+For builders that support base unit, declare the unit alongside the name and description:
 
 ```java
 Counter completed = Counter.builder("checkout.completed")
-        .description("Số lượt checkout hoàn tất")
+        .description("Number of completed checkouts")
         .baseUnit("orders")
         .register(registry);
 
 DistributionSummary payloadSize =
         DistributionSummary.builder("http.request.payload")
-                .description("Kích thước payload của request")
+                .description("Request payload size")
                 .baseUnit("bytes")
                 .register(registry);
 ```
 
-Trong ví dụ, Counter đếm số order hoàn tất và DistributionSummary ghi nhận các giá trị kích thước theo byte. Khi ghi dữ liệu, phải truyền giá trị theo đúng đơn vị đã thống nhất:
+In this example, Counter counts completed orders and DistributionSummary records size values in bytes. When recording data, you must pass values in the agreed-upon unit:
 
 ```java
 completed.increment();
 payloadSize.record(payload.length);
 ```
 
-Không chuyển `payload.length` sang kilobyte trong lúc ghi nhưng vẫn khai báo base unit là bytes. Nếu cần biểu diễn một đơn vị khác, hãy chuyển đổi dữ liệu một cách tường minh và cập nhật metadata tương ứng.
+Do not convert `payload.length` to kilobytes when recording while still declaring the base unit as bytes. If you need to represent another unit, convert the data explicitly and update the metadata accordingly.
 
-### Đơn vị thời gian của Timer
+### Time Units for Timer
 
-Timer có ngữ nghĩa riêng cho thời lượng. Ứng dụng có thể ghi Duration hoặc giá trị đi kèm TimeUnit; Micrometer chuyển đổi thời gian theo đơn vị phù hợp với registry khi xuất metrics. Ví dụ:
+Timer has its own semantics for duration. The application can record a Duration or a value paired with a TimeUnit; Micrometer converts the time to the unit appropriate for the registry when exporting metrics. For example:
 
 ```java
 Timer paymentTimer = Timer.builder("checkout.payment")
-        .description("Thời gian xử lý thanh toán")
+        .description("Payment processing time")
         .register(registry);
 
 paymentTimer.record(Duration.ofMillis(120));
 ```
 
-Khi đọc tổng thời gian từ Timer, cần chỉ rõ TimeUnit mong muốn:
+When reading total time from a Timer, specify the desired TimeUnit explicitly:
 
 ```java
 double totalSeconds = paymentTimer.totalTime(TimeUnit.SECONDS);
 ```
 
-Không nên tự thêm một tag `unit=ms` cho Timer chỉ để diễn tả đơn vị. Timer đã có ngữ nghĩa thời gian và API chuyển đổi đơn vị. Backend có thể chuẩn hóa hoặc thêm hậu tố đơn vị theo naming convention của nó.
+Do not add a manual tag `unit=ms` to a Timer just to express the unit. Timer already carries time semantics and unit-conversion APIs. The backend can normalize or append unit suffixes according to its naming convention.
 
-## 5. Type: loại meter và ngữ nghĩa đo lường
+## 5. Type: Meter Type and Measurement Semantics
 
-Type cho biết meter hoạt động theo ngữ nghĩa nào. Đây là thông tin quan trọng vì cùng một con số có thể mang ý nghĩa khác nhau tùy cách thu thập.
+Type specifies the semantics under which a meter operates. This is important because the same number can mean different things depending on how it is collected.
 
-Các loại phổ biến trong Micrometer:
+Common types in Micrometer:
 
-| Type | Ý nghĩa | Measurement thường gặp | Ví dụ |
+| Type | Meaning | Typical Measurements | Example |
 | --- | --- | --- | --- |
-| COUNTER | Bộ đếm tích lũy, chỉ tăng | Giá trị đếm | Số checkout hoàn tất |
-| GAUGE | Giá trị tại thời điểm quan sát, có thể tăng hoặc giảm | Giá trị hiện tại | Số tác vụ đang chờ |
-| TIMER | Đo thời lượng các lần thực hiện | Count, total time và thống kê phân phối nếu cấu hình | Latency xử lý thanh toán |
-| DISTRIBUTION_SUMMARY | Đo phân phối của các giá trị số không phải thời gian | Count, total amount và thống kê phân phối nếu cấu hình | Kích thước payload |
-| LONG_TASK_TIMER | Theo dõi tác vụ đang chạy và thời lượng của chúng | Số tác vụ đang hoạt động và thời lượng đang chạy | Tác vụ import dài |
-| OTHER | Loại meter tùy biến hoặc không thuộc các nhóm chuẩn trên | Phụ thuộc implementation | Meter tùy biến |
+| COUNTER | Cumulative counter, monotonically increasing | Count value | Completed checkouts |
+| GAUGE | Value at observation time, can go up or down | Current value | Pending tasks |
+| TIMER | Measures duration of executions | Count, total time, and distribution statistics if configured | Payment processing latency |
+| DISTRIBUTION_SUMMARY | Measures distribution of non-time numeric values | Count, total amount, and distribution statistics if configured | Payload size |
+| LONG_TASK_TIMER | Tracks currently running tasks and their durations | Active task count and active running duration | Long import job |
+| OTHER | Custom meter type or not in standard groups above | Implementation-dependent | Custom meter |
 
-Type được quyết định bởi loại meter được tạo ra. Không thể đổi một Counter thành Gauge chỉ bằng cách đổi tên hoặc description. Ví dụ, `queue.depth` phải là Gauge nếu nó biểu diễn số phần tử hiện tại và có thể giảm khi consumer lấy phần tử ra khỏi hàng đợi.
+Type is determined by the kind of meter created. You cannot turn a Counter into a Gauge simply by changing its name or description. For example, `queue.depth` must be a Gauge if it represents the current number of items and can decrease when consumers remove items from the queue.
 
 ### Counter
 
-Counter dùng để đếm sự kiện tích lũy. Giá trị tăng khi sự kiện xảy ra:
+Counter is used to count cumulative events. Its value increases when an event occurs:
 
 ```java
 Counter.builder("checkout.completed")
-        .description("Số lượt checkout hoàn tất")
+        .description("Number of completed checkouts")
         .baseUnit("orders")
         .register(registry)
         .increment();
 ```
 
-Counter phù hợp với số lượt hoàn tất, số lần retry hoặc số lỗi đã xảy ra. Không dùng Counter để biểu diễn số kết nối đang mở vì số kết nối có thể tăng và giảm.
+Counter is suitable for completion counts, retry counts, or error counts that have occurred. Do not use a Counter to represent open connections because connection counts can go both up and down.
 
 ### Gauge
 
-Gauge quan sát một giá trị hiện tại:
+Gauge observes a current value:
 
 ```java
 Gauge.builder("queue.depth", queue, Queue::size)
-        .description("Số phần tử hiện có trong hàng đợi")
+        .description("Current number of items in the queue")
         .register(registry);
 ```
 
-Gauge đọc trạng thái tại thời điểm thu thập. Đối tượng được quan sát phải có vòng đời phù hợp và còn được giữ tham chiếu. Nếu đối tượng bị garbage collector thu hồi, Gauge có thể không còn giá trị hữu ích. Không dùng Gauge để cộng dồn các sự kiện đã xảy ra.
+Gauge reads state at collection time. The observed object must have an appropriate lifecycle and remain referenced. If the object is reclaimed by the garbage collector, the Gauge may no longer yield a useful value. Do not use a Gauge to accumulate events that have occurred.
 
 ### Timer
 
-Timer đo thời lượng và số lần thao tác được ghi nhận. Ngoài count và total time, Timer có thể cung cấp max hoặc thống kê phân phối tùy cấu hình và backend:
+Timer measures the duration and count of recorded operations. In addition to count and total time, Timer can provide max or distribution statistics depending on configuration and backend:
 
 ```java
 Timer paymentTimer = Timer.builder("checkout.payment")
-        .description("Thời gian xử lý thanh toán")
+        .description("Payment processing time")
         .tag("provider", "card")
         .register(registry);
 
 paymentTimer.record(() -> paymentGateway.charge(order));
 ```
 
-Timer phù hợp với latency của request, thao tác database, gọi dịch vụ bên ngoài hoặc xử lý nghiệp vụ. Không cần tự ghép Counter và Gauge để mô phỏng một phép đo thời lượng thông thường.
+Timer is suitable for request latency, database operations, external service calls, or business processing. You do not need to manually combine a Counter and a Gauge to simulate a standard duration measurement.
 
 ### DistributionSummary
 
-DistributionSummary đo phân phối của các giá trị số không phải thời gian:
+DistributionSummary measures the distribution of non-time numeric values:
 
 ```java
 DistributionSummary payloadSize =
         DistributionSummary.builder("http.request.payload")
-                .description("Kích thước payload của request")
+                .description("Request payload size")
                 .baseUnit("bytes")
                 .register(registry);
 
 payloadSize.record(payload.length);
 ```
 
-Nó phù hợp với kích thước payload, số bản ghi trong batch hoặc lượng dữ liệu được xử lý mỗi lần. Nếu giá trị là thời gian, nên dùng Timer để giữ đúng ngữ nghĩa thời lượng.
+It is suitable for payload size, number of records in a batch, or amount of data processed per invocation. If the value is time, use a Timer to preserve duration semantics.
 
 ### LongTaskTimer
 
-LongTaskTimer theo dõi các tác vụ có thể chạy lâu và vẫn đang hoạt động. Nó hữu ích khi cần quan sát thời lượng của các tác vụ chưa hoàn tất, chẳng hạn import dữ liệu hoặc tạo báo cáo. Timer thông thường tập trung ghi nhận một lần thực hiện sau khi thao tác kết thúc; LongTaskTimer còn cung cấp góc nhìn về các tác vụ đang chạy.
+LongTaskTimer tracks tasks that may run for a long time and are still active. It is useful when you need to observe the duration of unfinished tasks, such as data imports or report generation. Regular Timer focuses on recording a single execution after the operation finishes; LongTaskTimer also provides visibility into tasks currently in progress.
 
-## 6. Tag bổ sung chiều định danh
+## 6. Tags Add Identifying Dimensions
 
-Tag là cặp key-value gắn vào Meter.Id. Một meter có thể có nhiều tag để phân loại số đo theo những chiều ổn định.
+A tag is a key-value pair attached to Meter.Id. A meter can have multiple tags to classify measurements along stable dimensions.
 
-Ví dụ:
+For example:
 
 ```java
 Counter.builder("checkout.completed")
-        .description("Số lượt checkout hoàn tất")
+        .description("Number of completed checkouts")
         .tag("channel", "web")
         .tag("region", "north")
         .register(registry);
 ```
 
-Trong ví dụ, name cho biết đang đếm checkout hoàn tất; tag channel và region cho phép phân tích theo kênh và khu vực. Nếu đổi giá trị tag, registry xem đó là một meter khác trong cùng họ metric.
+In this example, the name indicates that completed checkouts are being counted; the channel and region tags enable analysis by channel and region. If a tag value changes, the registry treats it as a different meter within the same metric family.
 
-Tag nên có tập giá trị hữu hạn, dễ hiểu và có ích cho truy vấn. Các giá trị như `method=GET`, `status=2xx`, `channel=web` thường có cardinality có thể kiểm soát. Các giá trị như email, user ID, order ID, session ID, request ID hoặc URL chứa mã tài nguyên thường không phù hợp vì mỗi giá trị mới có thể tạo thêm chuỗi thời gian.
+Tags should have a finite value set, be easy to understand, and be useful for queries. Values such as `method=GET`, `status=2xx`, and `channel=web` typically have manageable cardinality. Values such as emails, user IDs, order IDs, session IDs, request IDs, or URLs containing resource IDs are usually unsuitable because each new value can create an additional time series.
 
-Không đưa các chiều phân loại vào name khi chúng có thể được biểu diễn bằng tag có giới hạn. Đồng thời, không tạo tag chỉ vì dữ liệu có sẵn; mỗi tag làm tăng số tổ hợp meter và chi phí lưu trữ, truy vấn.
+Do not put classification dimensions into the name when they can be represented by bounded tags. At the same time, do not create tags merely because data is available; each tag increases the number of meter combinations and the cost of storage and querying.
 
-## 7. Ví dụ hoàn chỉnh và kiểm tra Meter.Id
+## 7. Complete Example and Inspecting Meter.Id
 
-Đoạn mã sau đăng ký Counter với name, description, base unit và tag, sau đó đọc metadata từ Meter.Id:
+The following snippet registers a Counter with name, description, base unit, and tag, then reads metadata from Meter.Id:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -287,7 +287,7 @@ public class CheckoutMetrics {
 
     public CheckoutMetrics(MeterRegistry registry) {
         this.completed = Counter.builder("checkout.completed")
-                .description("Số lượt checkout hoàn tất")
+                .description("Number of completed checkouts")
                 .baseUnit("orders")
                 .tag("channel", "web")
                 .register(registry);
@@ -303,7 +303,7 @@ public class CheckoutMetrics {
 }
 ```
 
-Có thể đọc từng trường của Meter.Id để ghi log phục vụ chẩn đoán:
+You can read individual fields of Meter.Id to log for diagnostics:
 
 ```java
 import io.micrometer.core.instrument.Meter;
@@ -318,11 +318,11 @@ Meter.Type type = id.getType();
 Iterable<Tag> tags = id.getTags();
 ```
 
-Các trường này giúp xác nhận meter được tạo với metadata mong muốn. Trong ứng dụng thực tế, không cần đọc Meter.Id ở mỗi lần xử lý request. Hãy kiểm tra metadata trong test, lúc khởi tạo hoặc trong công cụ chẩn đoán phù hợp.
+These fields help confirm that the meter was created with the expected metadata. In a real application, there is no need to read Meter.Id on every request. Check metadata in tests, at startup, or in appropriate diagnostic tooling.
 
-### Kiểm thử metadata bằng SimpleMeterRegistry
+### Testing Metadata with SimpleMeterRegistry
 
-SimpleMeterRegistry phù hợp để kiểm thử định danh và giá trị của meter mà không cần kết nối backend bên ngoài:
+SimpleMeterRegistry is suitable for testing meter identity and values without connecting to an external backend:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -339,7 +339,7 @@ class MeterIdentityTest {
         var registry = new SimpleMeterRegistry();
 
         Counter completed = Counter.builder("checkout.completed")
-                .description("Số lượt checkout hoàn tất")
+                .description("Number of completed checkouts")
                 .baseUnit("orders")
                 .tag("channel", "web")
                 .register(registry);
@@ -348,7 +348,7 @@ class MeterIdentityTest {
 
         assertThat(id.getName()).isEqualTo("checkout.completed");
         assertThat(id.getDescription())
-                .isEqualTo("Số lượt checkout hoàn tất");
+                .isEqualTo("Number of completed checkouts");
         assertThat(id.getBaseUnit()).isEqualTo("orders");
         assertThat(id.getType()).isEqualTo(Meter.Type.COUNTER);
         assertThat(id.getTags())
@@ -360,53 +360,53 @@ class MeterIdentityTest {
 }
 ```
 
-Bài kiểm thử xác nhận tên, description, base unit, type, tag và hành vi đếm. Có thể viết các kiểm thử tương tự cho Gauge, Timer và DistributionSummary để đảm bảo loại meter phù hợp với đại lượng cần quan sát.
+The test verifies the name, description, base unit, type, tag, and counting behavior. Similar tests can be written for Gauge, Timer, and DistributionSummary to ensure the meter type matches the quantity being observed.
 
-## 8. Metadata và backend xuất metrics
+## 8. Metadata and Metrics Export Backends
 
-Meter.Id mô tả meter ở lớp API Micrometer. Khi metrics được xuất, registry hoặc exporter có thể chuyển đổi tên, đơn vị, tag và cách biểu diễn measurement để phù hợp với backend.
+Meter.Id describes the meter at the Micrometer API layer. When metrics are exported, the registry or exporter can transform the name, unit, tags, and measurement representation to fit the backend.
 
-Ví dụ, một Timer có thể được backend biểu diễn thành các trường count và sum, hoặc histogram buckets nếu cấu hình histogram. Tên logic của Timer trong mã Java có thể được chuyển thành tên theo quy tắc Prometheus. Một số backend chuẩn hóa dấu chấm, đổi ký tự hoặc thêm hậu tố đơn vị.
+For example, a Timer may be represented by the backend as count and sum fields, or histogram buckets if histograms are configured. The Timer's logical name in Java code may be converted to a name following Prometheus conventions. Some backends normalize dots, replace characters, or append unit suffixes.
 
-Vì vậy:
+Therefore:
 
-- Giữ tên và metadata trong mã Java theo quy ước chung của ứng dụng.
-- Dùng đơn vị đúng với dữ liệu thực tế được ghi.
-- Kiểm tra quy tắc NamingConvention của registry cụ thể.
-- Xem dữ liệu thực tế ở endpoint hoặc backend khi xác minh quá trình export.
-- Không suy luận rằng mỗi Meter luôn được backend lưu thành đúng một trường dữ liệu; một số type sinh ra nhiều measurement.
+- Keep names and metadata in Java code aligned with the application's shared convention.
+- Use units that match the actual recorded data.
+- Check the NamingConvention rules of the specific registry.
+- Inspect the actual data at the endpoint or backend when verifying export behavior.
+- Do not assume every Meter is always stored by the backend as a single data field; some types produce multiple measurements.
 
-Kiểm thử SimpleMeterRegistry xác nhận instrumentation và Meter.Id ở phía ứng dụng. Nó không chứng minh exporter đã gửi dữ liệu đúng, endpoint đã mở hoặc backend đã nhận và lưu metrics. Các phần đó cần kiểm thử tích hợp phù hợp với registry và hệ giám sát triển khai.
+Testing with SimpleMeterRegistry verifies instrumentation and Meter.Id on the application side. It does not prove that the exporter sent data properly, that the endpoint is exposed, or that the backend received and stored the metrics. Those aspects require integration tests appropriate for the deployed registry and monitoring system.
 
-## 9. Những lỗi định danh thường gặp
+## 9. Common Identification Mistakes
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng tên chung như `value` hoặc `metric1` | Khó tìm và hiểu số liệu | Đặt tên theo đối tượng hoặc hoạt động được đo |
-| Đưa ID động vào name hoặc tag | Cardinality tăng nhanh | Dùng route template và tập tag hữu hạn |
-| Description chỉ ghi tên chung chung | Người vận hành không biết đại lượng | Mô tả rõ số lượt, trạng thái, thời lượng hoặc kích thước |
-| Khai báo base unit khác đơn vị dữ liệu | Dashboard và cảnh báo diễn giải sai | Thống nhất đơn vị ghi nhận với metadata |
-| Dùng tag `unit=ms` cho Timer | Tạo chiều phân loại không cần thiết và dễ gây hiểu nhầm | Dùng API thời gian của Timer và đơn vị xuất phù hợp |
-| Đặt chữ `timer` trong tên rồi tạo Counter | Tên gợi sai ngữ nghĩa | Chọn đúng loại meter từ API |
-| Dùng Counter cho trạng thái có thể giảm | Không thể biểu diễn giá trị hiện tại | Dùng Gauge |
-| Đưa method hoặc status vào name dù tập giá trị hữu hạn | Tên bị phân mảnh, truy vấn khó tổng hợp | Dùng tag |
-| Chỉ kiểm tra tên logic trong code | Có thể không khớp tên hiển thị ở backend | Kiểm tra NamingConvention và dữ liệu export thực tế |
+| Using generic names like `value` or `metric1` | Hard to find and understand metrics | Name according to the object or activity being measured |
+| Putting dynamic IDs in name or tags | Cardinality grows rapidly | Use route templates and finite tag sets |
+| Writing only a vague name in description | Operators do not know what quantity it represents | Clearly describe whether it is a count, state, duration, or size |
+| Declaring base unit different from data unit | Dashboards and alerts misinterpret values | Align recorded unit with metadata |
+| Using tag `unit=ms` on a Timer | Creates an unnecessary dimension and causes confusion | Use Timer's time APIs and appropriate export unit |
+| Putting `timer` in the name and creating a Counter | Name implies wrong semantics | Choose the right meter type from the API |
+| Using Counter for state that can decrease | Cannot represent current value | Use Gauge |
+| Putting method or status in name despite finite values | Names become fragmented, queries hard to aggregate | Use tags |
+| Checking only logical names in code | May not match displayed names in backend | Check NamingConvention and actual exported data |
 
-## 10. Checklist thiết kế một meter
+## 10. Checklist for Designing a Meter
 
-Trước khi đăng ký meter, hãy tự trả lời các câu hỏi sau:
+Before registering a meter, ask yourself the following questions:
 
-1. Đại lượng cần đo là sự kiện tích lũy, trạng thái hiện tại, thời lượng hay phân phối giá trị?
-2. Type được chọn có đúng ngữ nghĩa của đại lượng không?
-3. Name có ổn định, dễ đọc và theo quy ước của module không?
-4. Description có nói rõ meter đo gì và phạm vi nào không?
-5. Giá trị được ghi có dùng cùng đơn vị với base unit không?
-6. Các tag có tập giá trị hữu hạn và cần thiết cho truy vấn không?
-7. Tổ hợp name và tag có thể xung đột với một meter khác hoặc bị đăng ký bằng type không phù hợp không?
-8. Đã kiểm tra metadata trong registry và tên thực tế ở backend chưa?
+1. Is the quantity to measure a cumulative event, current state, duration, or value distribution?
+2. Does the chosen Type match the semantics of the quantity?
+3. Is the Name stable, readable, and consistent with the module's convention?
+4. Does the Description clearly state what the meter measures and its scope?
+5. Are recorded values in the same unit as the base unit?
+6. Do the tags have finite value sets and are they necessary for queries?
+7. Could the name-and-tag combination conflict with another meter or be registered with an incompatible type?
+8. Have metadata in the registry and actual backend names been verified?
 
-## Kết luận
+## Conclusion
 
-Một Meter được định danh tốt cần tên ổn định, description dễ hiểu, base unit đúng với dữ liệu và type phản ánh đúng ngữ nghĩa phép đo. Tag bổ sung các chiều phân tích với cardinality có kiểm soát. Meter.Id tập hợp metadata này để registry quản lý meter và exporter chuyển đổi dữ liệu sang định dạng backend.
+A well-identified Meter needs a stable name, an understandable description, a base unit matching the data, and a type reflecting the measurement semantics. Tags add analytical dimensions with controlled cardinality. Meter.Id brings this metadata together so the registry can manage the meter and the exporter can transform the data into the backend's format.
 
-Khi instrumentation Micrometer được thiết kế theo cùng một quy ước, đội phát triển có thể đọc code và hiểu số đo; đội vận hành có thể tìm metric, xây dashboard và cảnh báo mà không phải đoán đơn vị hoặc ngữ nghĩa.
+When Micrometer instrumentation is designed under a single convention, developers can read the code and understand the measurements, and operators can locate metrics, build dashboards, and set up alerts without guessing units or semantics.

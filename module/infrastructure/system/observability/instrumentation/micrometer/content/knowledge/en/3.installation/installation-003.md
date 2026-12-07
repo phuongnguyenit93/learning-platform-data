@@ -1,44 +1,44 @@
-# Phân biệt micrometer-core, micrometer-observation và các mô-đun registry
+# Distinguishing micrometer-core, micrometer-observation, and Registry Modules
 
-Micrometer được chia thành nhiều mô-đun để ứng dụng có thể sử dụng API đo lường, mô tả hoạt động cần quan sát và xuất dữ liệu đến hệ thống giám sát theo những nhu cầu riêng. Khi cài đặt, cần hiểu mỗi mô-đun đảm nhiệm phần nào để chọn dependency vừa đủ, tránh trộn lẫn API instrumentation với adapter của backend.
+Micrometer is divided into multiple modules so applications can use the metrics measurement API, describe operations to be observed, and export data to monitoring systems according to their specific needs. During installation, it is important to understand what each module is responsible for in order to choose just the right dependencies and avoid mixing instrumentation APIs with backend adapters.
 
-Ba nhóm quan trọng nhất là:
+The three most important groups are:
 
-- **micrometer-core** cung cấp mô hình metrics và API để tạo, đăng ký, cập nhật meter.
-- **micrometer-observation** cung cấp API mô tả vòng đời của một hoạt động cần quan sát, chẳng hạn một request hoặc một lần gọi dịch vụ.
-- **Các mô-đun registry** kết nối meter của Micrometer với định dạng và giao thức của một hệ thống giám sát cụ thể, chẳng hạn Prometheus, OTLP, StatsD hoặc Datadog.
+- **micrometer-core** provides the metrics model and APIs to create, register, and update meters.
+- **micrometer-observation** provides the API to describe the lifecycle of an observable operation, such as a request or a service call.
+- **Registry modules** connect Micrometer meters to the format and protocol of a specific monitoring system, such as Prometheus, OTLP, StatsD, or Datadog.
 
-Các mô-đun này phối hợp với nhau. Trong ứng dụng Spring Boot, Spring Boot Actuator và cơ chế tự cấu hình có thể kết nối chúng để ứng dụng vừa ghi nhận số đo vừa công bố dữ liệu cho hệ thống giám sát.
+These modules work together. In a Spring Boot application, Spring Boot Actuator and auto-configuration can wire them together so the application both records measurements and publishes data for monitoring systems.
 
-## 1. Bản đồ các mô-đun Micrometer
+## 1. Micrometer Module Map
 
-| Nhóm | Thành phần tiêu biểu | Trách nhiệm |
+| Group | Representative Artifacts | Responsibility |
 | --- | --- | --- |
-| Metrics API | micrometer-core | Định nghĩa Meter, MeterRegistry, Counter, Gauge, Timer, DistributionSummary, filter và các tiện ích đo lường. |
-| Observation API | micrometer-observation | Mô tả một hoạt động bằng Observation, ObservationRegistry, context, convention, filter và handler. |
-| Metrics registry | micrometer-registry-prometheus, micrometer-registry-otlp, micrometer-registry-statsd, micrometer-registry-datadog | Chuyển meter thành dữ liệu mà backend tương ứng có thể nhận hoặc scrape. |
-| Tracing tích hợp | micrometer-tracing và các bridge tương ứng | Kết nối API tracing với thư viện hoặc hệ thống tracing cụ thể. Đây là nhóm riêng, có thể phối hợp với Observation. |
+| Metrics API | micrometer-core | Defines Meter, MeterRegistry, Counter, Gauge, Timer, DistributionSummary, filters, and measurement utilities. |
+| Observation API | micrometer-observation | Describes an operation using Observation, ObservationRegistry, context, conventions, filters, and handlers. |
+| Metrics registry | micrometer-registry-prometheus, micrometer-registry-otlp, micrometer-registry-statsd, micrometer-registry-datadog | Converts meters into data that the corresponding backend can ingest or scrape. |
+| Tracing integration | micrometer-tracing and corresponding bridges | Connects tracing APIs with a specific tracing library or system. This is a separate group that can integrate with Observation. |
 
-Không phải ứng dụng nào cũng cần khai báo trực tiếp tất cả các artifact. Một ứng dụng Spring Boot thường nhận phần lớn dependency nền tảng thông qua starter và chỉ cần bổ sung registry cho backend đã chọn. Ứng dụng Java độc lập có thể khai báo trực tiếp các mô-đun mà mã nguồn thực sự sử dụng.
+Not every application needs to declare all these artifacts directly. A Spring Boot application typically receives most foundational dependencies via starters and only needs to add the registry for its chosen backend. A standalone Java application can directly declare the modules its source code actually uses.
 
-## 2. micrometer-core: mô hình và API metrics
+## 2. micrometer-core: Metrics Model and API
 
-### Vai trò
+### Role
 
-micrometer-core là nền tảng đo lường của Micrometer. Nó cung cấp API trung lập với backend để mã ứng dụng ghi nhận số liệu. Mã nghiệp vụ làm việc với các khái niệm như meter và registry thay vì gọi API riêng của Prometheus, Datadog hoặc một nhà cung cấp khác.
+micrometer-core is Micrometer's measurement foundation. It provides a backend-neutral API for application code to record metrics. Business code works with concepts like meters and registries instead of calling vendor-specific APIs for Prometheus, Datadog, or another provider.
 
-Các kiểu meter phổ biến:
+Common meter types:
 
-| Kiểu meter | Dùng khi nào | Ví dụ |
+| Meter Type | When to Use | Examples |
 | --- | --- | --- |
-| Counter | Đếm số lần một sự kiện xảy ra; giá trị tăng dần. | Số giao dịch được chấp nhận, số lần xử lý lỗi. |
-| Gauge | Quan sát một giá trị có thể tăng hoặc giảm tại thời điểm lấy mẫu. | Độ dài hàng đợi, số kết nối đang hoạt động. |
-| Timer | Đo thời lượng và số lần một thao tác được thực hiện. | Thời gian xử lý request, thời gian truy vấn cơ sở dữ liệu. |
-| DistributionSummary | Ghi nhận phân bố của một đại lượng số không nhất thiết là thời gian. | Kích thước request, số byte được xử lý. |
+| Counter | Count how many times an event occurs; monotonically increasing value. | Number of accepted transactions, number of failed operations. |
+| Gauge | Observe a value that can go up or down at sampling time. | Queue depth, number of active connections. |
+| Timer | Measure duration and count of an operation's executions. | Request processing time, database query time. |
+| DistributionSummary | Record the distribution of a numeric quantity not necessarily representing time. | Request size, number of bytes processed. |
 
-Meter được đăng ký trong MeterRegistry. Registry quản lý meter, tên, đơn vị, tag và cách cung cấp dữ liệu cho hệ thống đích. Core cũng cung cấp các thành phần như SimpleMeterRegistry để kiểm thử hoặc sử dụng trong trường hợp không cần xuất dữ liệu ra backend, CompositeMeterRegistry để phối hợp nhiều registry, cùng các cơ chế lọc và tùy biến meter.
+Meters are registered in a MeterRegistry. The registry manages meters, names, units, tags, and how data is supplied to the target system. Core also provides components such as SimpleMeterRegistry for testing or cases where exporting to a backend is unnecessary, CompositeMeterRegistry for coordinating multiple registries, and mechanisms for filtering and customizing meters.
 
-### Ví dụ tạo meter
+### Meter Creation Example
 
 ~~~java
 import io.micrometer.core.instrument.Counter;
@@ -63,30 +63,30 @@ public class CheckoutMetrics {
 }
 ~~~
 
-Trong ví dụ, mã ứng dụng chỉ phụ thuộc vào API của core. Nó không cần biết registry đang ghi dữ liệu vào Prometheus hay một backend khác. Registry được Spring Boot hoặc cấu hình ứng dụng cung cấp thông qua MeterRegistry.
+In this example, application code depends only on the core API. It does not need to know whether the registry writes data to Prometheus or another backend. The registry is supplied by Spring Boot or application configuration via MeterRegistry.
 
-Nên đăng ký meter một lần và tái sử dụng, ví dụ trong constructor của bean. Tránh tạo meter với tên hoặc tag-value mới cho mỗi request. Mỗi tổ hợp tên meter và tag-value có thể tạo một chuỗi thời gian riêng ở backend; tạo meter liên tục với tag có giá trị biến thiên sẽ làm cardinality tăng nhanh.
+Register meters once and reuse them, such as in a bean constructor. Avoid creating meters with a new name or tag value on every request. Each combination of meter name and tag values can create a separate time series in the backend; continuously creating meters with high-variance tag values causes cardinality to grow rapidly.
 
-## 3. micrometer-observation: mô tả hoạt động cần quan sát
+## 3. micrometer-observation: Describing Observable Operations
 
-### Vì sao có Observation API?
+### Why Does the Observation API Exist?
 
-Metrics API phù hợp khi lập trình viên đã biết rõ cần ghi nhận meter nào và cách cập nhật nó. Tuy nhiên, một hoạt động như xử lý thanh toán thường có nhiều khía cạnh cần quan sát: thời gian bắt đầu và kết thúc, trạng thái thành công hoặc lỗi, thông tin ngữ cảnh, metric tổng hợp và trace liên quan.
+The Metrics API is suitable when developers already know exactly which meter to record and how to update it. However, an operation like payment processing often has multiple aspects to observe: start and end times, success or failure status, contextual metadata, aggregated metrics, and associated traces.
 
-Observation API cung cấp một mô hình chung để mô tả vòng đời của hoạt động đó. Mã nghiệp vụ tạo một Observation, bổ sung thông tin ngữ cảnh và thực thi thao tác trong phạm vi Observation. Các ObservationHandler đã đăng ký sẽ nhận sự kiện bắt đầu, lỗi và kết thúc để chuyển thông tin sang hệ thống tương ứng.
+The Observation API provides a unified model to describe the lifecycle of such an operation. Business code creates an Observation, attaches context information, and executes the operation within the Observation's scope. Registered ObservationHandlers receive start, error, and stop events to forward information to the corresponding systems.
 
-Các khái niệm chính:
+Key concepts:
 
-- **Observation** đại diện cho một hoạt động cần quan sát, có tên và vòng đời.
-- **ObservationRegistry** quản lý cấu hình và các handler được áp dụng khi tạo Observation.
-- **Observation.Context** giữ dữ liệu ngữ cảnh trong suốt vòng đời hoạt động.
-- **ObservationConvention** chuẩn hóa tên và các key-value của một loại Observation.
-- **ObservationFilter** cho phép điều chỉnh context trước khi handler xử lý.
-- **ObservationHandler** nhận các sự kiện vòng đời và chuyển chúng thành đầu ra, ví dụ metrics hoặc tracing.
+- **Observation** represents an observable operation with a name and lifecycle.
+- **ObservationRegistry** manages configuration and the handlers applied when creating an Observation.
+- **Observation.Context** holds contextual data throughout the operation's lifecycle.
+- **ObservationConvention** standardizes the name and key-values of a particular type of Observation.
+- **ObservationFilter** allows adjusting context before handlers process it.
+- **ObservationHandler** receives lifecycle events and translates them into outputs, such as metrics or tracing.
 
-Observation không phải một registry metrics và bản thân việc tạo Observation không có nghĩa dữ liệu đã được gửi đến Prometheus. Cần có handler phù hợp để chuyển Observation sang metrics, tracing hoặc đầu ra khác.
+An Observation is not a metrics registry, and creating an Observation does not by itself send data to Prometheus. Appropriate handlers are required to translate an Observation into metrics, tracing, or other outputs.
 
-### Ví dụ quan sát một thao tác
+### Observing an Operation Example
 
 ~~~java
 import io.micrometer.observation.Observation;
@@ -114,44 +114,44 @@ public class PaymentService {
 }
 ~~~
 
-Đoạn mã tạo một Observation tên payment.process, gắn thông tin payment.method và thực thi lời gọi cổng thanh toán trong phạm vi quan sát. Phương thức observe quản lý vòng đời bắt đầu và kết thúc, kể cả khi thao tác phát sinh lỗi.
+This snippet creates an Observation named payment.process, attaches payment.method information, and executes the payment gateway call within the observation scope. The observe method manages the start and stop lifecycle, even when the operation throws an error.
 
-Trong ứng dụng Spring Boot có hỗ trợ Observation, ObservationRegistry thường được tự cấu hình và có thể được inject vào bean. Các handler tương ứng có thể được Spring Boot cấu hình dựa trên những dependency đã có. Với ứng dụng độc lập, lập trình viên cần tạo ObservationRegistry và đăng ký các handler mong muốn.
+In a Spring Boot application with Observation support, ObservationRegistry is usually auto-configured and can be injected into beans. Corresponding handlers can be configured by Spring Boot based on present dependencies. In standalone applications, developers must create an ObservationRegistry and register the desired handlers.
 
-### Low-cardinality và high-cardinality key-value
+### Low-Cardinality and High-Cardinality Key-Values
 
-Observation phân biệt hai nhóm key-value:
+Observation distinguishes two groups of key-values:
 
-- **Low-cardinality** dành cho các giá trị có tập hợp hữu hạn và ổn định, phù hợp để chuyển thành label của metrics. Ví dụ: phương thức HTTP, loại thao tác hoặc kết quả thành công/thất bại.
-- **High-cardinality** dành cho giá trị có thể biến thiên rất nhiều, thường hữu ích với trace. Ví dụ: mã request hoặc định danh tài nguyên.
+- **Low-cardinality** is for values from a finite, stable set, suitable for conversion into metric labels. Examples: HTTP method, operation type, or success/failure outcome.
+- **High-cardinality** is for values that can vary widely, typically useful in traces. Examples: request IDs or resource identifiers.
 
-Không nên đưa user ID, order ID, email, token hoặc URL chứa định danh vào low-cardinality key-value. Nếu handler metrics chuyển những giá trị này thành label, số lượng time series có thể tăng rất lớn. High-cardinality cũng cần được cân nhắc về quyền riêng tư và chi phí lưu trữ ở hệ thống tracing.
+Do not put user IDs, order IDs, emails, tokens, or URLs containing identifiers into low-cardinality key-values. If a metrics handler turns these values into labels, the number of time series can explode. High-cardinality values should also be evaluated for privacy and storage costs in the tracing system.
 
-## 4. Các mô-đun registry: kết nối với backend metrics
+## 4. Registry Modules: Connecting to Metrics Backends
 
-### Registry giải quyết vấn đề gì?
+### What Problem Does a Registry Solve?
 
-Core định nghĩa cách ứng dụng tạo và cập nhật meter, nhưng mỗi hệ thống giám sát có định dạng dữ liệu, giao thức và cơ chế thu thập riêng. Registry là adapter thực hiện phần chuyển đổi đó.
+Core defines how an application creates and updates meters, but each monitoring system has its own data format, protocol, and collection mechanism. A registry is the adapter that performs that translation.
 
-Ví dụ:
+Examples:
 
-| Artifact | Hệ thống đích hoặc giao thức | Đặc điểm tích hợp |
+| Artifact | Target System or Protocol | Integration Characteristics |
 | --- | --- | --- |
-| micrometer-registry-prometheus | Prometheus | Cung cấp endpoint exposition để Prometheus scrape theo mô hình pull. |
-| micrometer-registry-otlp | OpenTelemetry Protocol (OTLP) | Xuất metrics theo giao thức OTLP đến collector hoặc backend tương thích. |
-| micrometer-registry-statsd | StatsD | Gửi số đo theo giao thức StatsD đến agent hoặc dịch vụ nhận dữ liệu. |
-| micrometer-registry-datadog | Datadog | Xuất metrics theo cơ chế tích hợp của Datadog. |
-| micrometer-registry-influx | InfluxDB | Xuất dữ liệu theo định dạng mà InfluxDB tiếp nhận. |
-| micrometer-registry-graphite | Graphite | Chuyển meter thành chuỗi metric theo quy ước Graphite. |
-| micrometer-registry-jmx | JMX | Cho phép quan sát meter qua JMX trong môi trường Java. |
+| micrometer-registry-prometheus | Prometheus | Provides an exposition endpoint for Prometheus to scrape under a pull model. |
+| micrometer-registry-otlp | OpenTelemetry Protocol (OTLP) | Exports metrics over OTLP to a collector or compatible backend. |
+| micrometer-registry-statsd | StatsD | Sends measurements over the StatsD protocol to an agent or ingestion service. |
+| micrometer-registry-datadog | Datadog | Exports metrics via Datadog's integration mechanism. |
+| micrometer-registry-influx | InfluxDB | Exports data in the format accepted by InfluxDB. |
+| micrometer-registry-graphite | Graphite | Converts meters into metric lines following Graphite conventions. |
+| micrometer-registry-jmx | JMX | Exposes meters for inspection via JMX in Java environments. |
 
-Đây là các ví dụ phổ biến, không phải danh sách đầy đủ. Tên artifact, giao thức và khả năng cụ thể có thể thay đổi theo phiên bản Micrometer. Cần chọn registry theo backend thực tế và tài liệu của phiên bản đang sử dụng.
+These are common examples, not an exhaustive list. Specific artifact names, protocols, and capabilities can vary by Micrometer version. Choose a registry based on your actual backend and the documentation for the version you are using.
 
-### Ví dụ registry Prometheus
+### Prometheus Registry Example
 
-Trong Spring Boot, khi có Actuator và registry Prometheus tương thích trên classpath, Spring Boot có thể tự cấu hình PrometheusMeterRegistry và endpoint /actuator/prometheus. Prometheus sẽ chủ động truy cập endpoint này theo chu kỳ scrape.
+In Spring Boot, when Actuator and a compatible Prometheus registry are on the classpath, Spring Boot can auto-configure a PrometheusMeterRegistry and the /actuator/prometheus endpoint. Prometheus actively requests this endpoint on its scrape interval.
 
-Một ứng dụng Java không dùng Spring Boot có thể tạo registry trực tiếp:
+A Java application not using Spring Boot can instantiate the registry directly:
 
 ~~~java
 import io.micrometer.prometheusmetrics.PrometheusMeterRegistry;
@@ -164,19 +164,19 @@ String exposition = registry.scrape();
 System.out.println(exposition);
 ~~~
 
-API và package của Prometheus registry phụ thuộc thế hệ artifact và phiên bản Micrometer. Ví dụ trên minh họa cách tạo registry ở các phiên bản dùng Prometheus client mới; nếu dự án đang dùng phiên bản cũ, hãy dùng API được tài liệu của phiên bản đó công bố. Trong ứng dụng Spring Boot, thông thường không cần tự khởi tạo registry vì auto-configuration đảm nhiệm việc này.
+The Prometheus registry API and package depend on the artifact generation and Micrometer version. The example above illustrates creating the registry in versions using the newer Prometheus client; if your project uses an older version, use the API published in that version's documentation. In Spring Boot applications, you normally do not instantiate the registry manually because auto-configuration handles it.
 
-### Một hay nhiều registry?
+### Single or Multiple Registries?
 
-Một ứng dụng có thể cần xuất metrics đến nhiều backend. CompositeMeterRegistry cho phép một meter được ghi nhận qua nhiều registry thành phần. Tuy nhiên, mỗi đích xuất làm tăng số kết nối, cấu hình và chi phí vận hành. Chỉ thêm registry khi có nhu cầu giám sát cụ thể và đã xác định nơi tiếp nhận dữ liệu.
+An application may need to export metrics to multiple backends. CompositeMeterRegistry allows a single meter to be recorded across multiple constituent registries. However, each export target adds connections, configuration, and operational overhead. Only add a registry when there is a concrete monitoring requirement and an identified destination.
 
-Không cần khai báo mọi registry chỉ để giữ mã ứng dụng độc lập với backend. Chọn registry tại lớp triển khai hoặc cấu hình runtime, trong khi mã nghiệp vụ tiếp tục dùng API của core.
+You do not need to declare every registry just to keep application code backend-independent. Choose the registry at the deployment layer or runtime configuration while business code continues using the core API.
 
-## 5. Cách ba nhóm phối hợp
+## 5. How the Three Groups Work Together
 
 ~~~mermaid
 flowchart LR
-    A[Code nghiệp vụ] --> B[Micrometer Observation]
+    A[Business code] --> B[Micrometer Observation]
     A --> C[Micrometer Core API]
     B --> D[ObservationRegistry]
     D --> E[ObservationHandler]
@@ -186,18 +186,18 @@ flowchart LR
     G --> H[Prometheus / OTLP / StatsD / Backend]
 ~~~
 
-Có thể đọc luồng này theo hai cách:
+This flow can be read in two ways:
 
-1. Khi mã cần ghi một số đo cụ thể, nó gọi trực tiếp API của micrometer-core, ví dụ tăng Counter hoặc ghi nhận Timer.
-2. Khi mã cần bao quanh một hoạt động có vòng đời và ngữ cảnh, nó tạo Observation. Các handler nhận sự kiện từ Observation và có thể chuyển hoạt động đó thành metrics thông qua core, thành trace thông qua tracing integration hoặc thành đầu ra khác.
+1. When code needs to record a specific measurement, it calls the micrometer-core API directly, such as incrementing a Counter or recording a Timer.
+2. When code needs to wrap an operation with a lifecycle and context, it creates an Observation. Handlers receive events from the Observation and can translate that operation into metrics via core, into traces via tracing integration, or into other outputs.
 
-Sau đó, MeterRegistry và registry adapter xử lý việc cung cấp metrics cho backend. Observation và core có thể được sử dụng cùng nhau; Observation không thay thế metrics API và registry cũng không thay thế Observation.
+Afterward, MeterRegistry and the registry adapter handle delivering metrics to the backend. Observation and core can be used together; Observation does not replace the metrics API, and registries do not replace Observation.
 
-## 6. Chọn dependency theo loại ứng dụng
+## 6. Choosing Dependencies by Application Type
 
-### Ứng dụng Spring Boot
+### Spring Boot Applications
 
-Với dự án Gradle đã dùng Spring Boot dependency management, ví dụ tích hợp Prometheus:
+For a Gradle project using Spring Boot dependency management, here is an example with Prometheus integration:
 
 ~~~groovy
 dependencies {
@@ -206,15 +206,15 @@ dependencies {
 }
 ~~~
 
-Starter Actuator tích hợp hệ sinh thái metrics và quản trị của Spring Boot. Registry Prometheus cung cấp adapter cần thiết để xuất metrics theo định dạng Prometheus. Spring Boot dependency management nên quản lý phiên bản tương thích của các dependency Micrometer.
+The Actuator starter integrates Spring Boot's metrics and management ecosystem. The Prometheus registry provides the adapter required to export metrics in Prometheus format. Spring Boot dependency management should manage compatible versions of Micrometer dependencies.
 
-Nếu mã nguồn trực tiếp import API của Observation hoặc Metrics, các artifact tương ứng thường đã được đưa vào qua dependency của starter. Hãy kiểm tra dependency tree trước khi khai báo trùng lặp. Nếu dự án không dùng starter hoặc muốn khai báo rõ API mà module của mình phụ thuộc, có thể thêm trực tiếp micrometer-core hoặc micrometer-observation.
+If your source code directly imports Observation or Metrics APIs, the corresponding artifacts are often already brought in transitively via starters. Inspect the dependency tree before adding duplicate declarations. If the project does not use starters or wants to explicitly declare the APIs its module depends on, you can add micrometer-core or micrometer-observation directly.
 
-Ví dụ khi dùng registry khác, thay artifact Prometheus bằng registry tương ứng, chẳng hạn micrometer-registry-otlp hoặc micrometer-registry-statsd. Không thêm nhiều registry nếu ứng dụng chỉ gửi metrics đến một backend.
+For example, when using a different registry, replace the Prometheus artifact with the corresponding registry, such as micrometer-registry-otlp or micrometer-registry-statsd. Do not add multiple registries if the application only sends metrics to one backend.
 
-### Ứng dụng Java độc lập
+### Standalone Java Applications
 
-Một ứng dụng không dùng Spring Boot có thể khai báo rõ các mô-đun cần thiết. Ví dụ Gradle với BOM của Micrometer:
+An application not using Spring Boot can explicitly declare the modules it needs. Gradle example with the Micrometer BOM:
 
 ~~~groovy
 dependencies {
@@ -226,9 +226,9 @@ dependencies {
 }
 ~~~
 
-Trong ví dụ, micrometerVersion là phiên bản BOM được dự án quản lý ở nơi khác. BOM giúp các artifact Micrometer sử dụng phiên bản tương thích với nhau. Nếu mã nguồn trực tiếp khởi tạo lớp của một registry, dependency đó cần nằm trên compile classpath; khi registry chỉ được phát hiện và cấu hình lúc chạy, runtimeOnly có thể phù hợp.
+In this example, micrometerVersion is the BOM version managed elsewhere in the project. The BOM keeps Micrometer artifacts on compatible versions. If source code directly instantiates a registry's classes, that dependency must be on the compile classpath; when a registry is only discovered and configured at runtime, runtimeOnly can be suitable.
 
-Với Maven, có thể import BOM và khai báo các artifact tương tự:
+With Maven, you can import the BOM and declare similar artifacts:
 
 ~~~xml
 <dependencyManagement>
@@ -259,33 +259,33 @@ Với Maven, có thể import BOM và khai báo các artifact tương tự:
 </dependencies>
 ~~~
 
-Nếu dự án đã dùng Spring Boot parent hoặc BOM, hãy để dependency management của Spring Boot kiểm soát phiên bản Micrometer thay vì import thêm một BOM Micrometer khác mà không có lý do. Trộn các phiên bản không tương thích có thể gây lỗi runtime hoặc lỗi liên kết class.
+If the project already uses the Spring Boot parent or BOM, let Spring Boot's dependency management control Micrometer versions instead of importing another Micrometer BOM without reason. Mixing incompatible versions can cause runtime errors or class linkage errors.
 
-### Khi nào cần micrometer-tracing?
+### When Do You Need micrometer-tracing?
 
-Observation API có thể là điểm tích hợp chung cho metrics và tracing, nhưng micrometer-observation không phải toàn bộ hệ thống tracing. Khi cần tạo và xuất distributed trace, ứng dụng còn cần các thành phần tracing phù hợp, chẳng hạn API micrometer-tracing, bridge tương ứng với Brave hoặc OpenTelemetry, và exporter hoặc agent để chuyển trace đến backend.
+The Observation API can serve as a shared integration point for both metrics and tracing, but micrometer-observation is not a complete tracing system. When you need to create and export distributed traces, the application also needs appropriate tracing components, such as the micrometer-tracing API, a bridge for Brave or OpenTelemetry, and an exporter or agent to ship traces to the backend.
 
-Chọn các dependency tracing theo hệ thống đích và phiên bản Spring Boot/Micrometer. Không thêm bridge tracing nếu mục tiêu hiện tại chỉ là xuất metrics.
+Choose tracing dependencies according to your target backend and Spring Boot/Micrometer version. Do not add a tracing bridge if your current goal is only to export metrics.
 
-## 7. Chọn mô-đun nào cho từng nhu cầu?
+## 7. Which Module Fits Each Need?
 
-| Nhu cầu | Thành phần nên dùng | Lý do |
+| Need | Recommended Component | Reason |
 | --- | --- | --- |
-| Đếm số đơn hàng thành công | micrometer-core | Counter thể hiện số lần sự kiện xảy ra. |
-| Đo thời gian xử lý một phương thức | micrometer-core hoặc Observation với metrics handler | Timer ghi nhận thời lượng; Observation phù hợp khi cần quản lý vòng đời thao tác chung. |
-| Theo dõi một request xuyên qua nhiều lớp | micrometer-observation | Observation mang context và vòng đời xuyên suốt thao tác. |
-| Xuất metrics cho Prometheus | micrometer-registry-prometheus | Adapter chuyển meter thành định dạng Prometheus. |
-| Gửi metrics theo OTLP | micrometer-registry-otlp | Adapter xuất theo giao thức OTLP. |
-| Gửi metrics đến StatsD | micrometer-registry-statsd | Adapter giao tiếp theo giao thức StatsD. |
-| Tạo distributed trace | Observation kết hợp micrometer-tracing và bridge phù hợp | Observation cung cấp điểm tích hợp; tracing bridge và exporter đảm nhiệm phần tracing cụ thể. |
+| Count successful orders | micrometer-core | Counter represents how many times an event occurs. |
+| Measure processing time of a method | micrometer-core or Observation with a metrics handler | Timer records duration; Observation fits when managing a general operation lifecycle. |
+| Track a request across multiple layers | micrometer-observation | Observation carries context and lifecycle across the operation. |
+| Export metrics for Prometheus | micrometer-registry-prometheus | Adapter converts meters to Prometheus format. |
+| Send metrics over OTLP | micrometer-registry-otlp | Adapter exports via the OTLP protocol. |
+| Send metrics to StatsD | micrometer-registry-statsd | Adapter communicates via the StatsD protocol. |
+| Create distributed traces | Observation combined with micrometer-tracing and an appropriate bridge | Observation provides the integration point; the tracing bridge and exporter handle tracing specifics. |
 
-Một quy tắc lựa chọn thực tế: xác định trước loại tín hiệu cần thu thập, API phù hợp để ghi nhận tín hiệu đó, rồi mới chọn adapter hoặc backend cần nhận dữ liệu.
+A practical rule of selection: first identify the signal type to collect, then the right API to record that signal, and only then choose the adapter or backend receiving the data.
 
-## 8. Kiểm tra dependency và xác minh cài đặt
+## 8. Inspecting Dependencies and Verifying Installation
 
-Sau khi khai báo dependency, hãy kiểm tra dependency graph để xác định phiên bản thực tế và phát hiện artifact bị kéo vào nhiều phiên bản.
+After declaring dependencies, inspect the dependency graph to confirm actual versions and detect artifacts pulled in at multiple versions.
 
-Với Gradle:
+With Gradle:
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
@@ -293,7 +293,7 @@ Với Gradle:
 ./gradlew dependencyInsight --dependency micrometer-observation --configuration runtimeClasspath
 ~~~
 
-Trên Windows PowerShell có thể dùng:
+In Windows PowerShell, you can use:
 
 ~~~powershell
 .\gradlew dependencies --configuration runtimeClasspath
@@ -301,36 +301,36 @@ Trên Windows PowerShell có thể dùng:
 .\gradlew dependencyInsight --dependency micrometer-observation --configuration runtimeClasspath
 ~~~
 
-Một số kiểm tra cơ bản:
+Some basic checks:
 
-1. Xác nhận ứng dụng biên dịch được khi import các API Micrometer cần dùng.
-2. Kiểm tra runtime classpath có registry adapter đã chọn.
-3. Khởi động ứng dụng và xác nhận Spring Boot tạo được MeterRegistry tương ứng.
-4. Với Prometheus, gọi endpoint /actuator/prometheus và xác nhận có nội dung exposition.
-5. Ghi một meter thử nghiệm hoặc thực hiện thao tác nghiệp vụ để xác nhận số đo thay đổi như dự kiến.
-6. Nếu dùng Observation, xác nhận ObservationRegistry tồn tại và handler cần thiết đã được cấu hình.
+1. Confirm the application compiles when importing the required Micrometer APIs.
+2. Check that the runtime classpath contains the chosen registry adapter.
+3. Start the application and confirm Spring Boot creates the corresponding MeterRegistry.
+4. For Prometheus, call /actuator/prometheus and confirm exposition content is returned.
+5. Record a test meter or execute a business operation to confirm measurements update as expected.
+6. If using Observation, confirm ObservationRegistry exists and required handlers are configured.
 
-Trong kiểm thử đơn vị, SimpleMeterRegistry hữu ích để xác minh Counter, Gauge hoặc Timer mà không cần chạy một backend giám sát thực tế. Với kiểm thử tích hợp, có thể khởi động ứng dụng và kiểm tra endpoint hoặc dữ liệu do registry xuất ra.
+In unit tests, SimpleMeterRegistry is useful for verifying Counters, Gauges, or Timers without running a real monitoring backend. In integration tests, you can start the application and verify the endpoint or output emitted by the registry.
 
-## 9. Lỗi cài đặt thường gặp
+## 9. Common Installation Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Không tìm thấy lớp MeterRegistry hoặc Counter khi biên dịch | Thiếu micrometer-core hoặc dependency quản lý chưa đưa core vào compile classpath. | Kiểm tra dependency tree và khai báo core nếu module trực tiếp sử dụng API này. |
-| Không tìm thấy lớp Observation hoặc ObservationRegistry | Thiếu micrometer-observation trên compile classpath hoặc phiên bản Micrometer không cung cấp API tương ứng. | Kiểm tra phiên bản và khai báo dependency trực tiếp khi cần. |
-| Ứng dụng không tạo được PrometheusMeterRegistry | Thiếu registry Prometheus, phiên bản không tương thích hoặc đang import API khác thế hệ. | Kiểm tra artifact, BOM và dependency insight. |
-| Endpoint /actuator/prometheus trả về 404 | Chưa có registry Prometheus, endpoint chưa được expose hoặc base path đã thay đổi. | Kiểm tra dependency, cấu hình Actuator và đường dẫn. |
-| Có meter trong ứng dụng nhưng backend không nhận dữ liệu | Registry chưa được cấu hình, endpoint không truy cập được hoặc backend chưa scrape/nhận dữ liệu. | Kiểm tra cấu hình registry, network và trạng thái thu thập ở backend. |
-| Lỗi NoSuchMethodError hoặc NoClassDefFoundError | Các artifact Micrometer hoặc thư viện backend dùng phiên bản không tương thích. | Dùng BOM hoặc dependency management thống nhất; kiểm tra dependency tree. |
-| Có nhiều time series ngoài dự kiến | Tag hoặc low-cardinality key-value nhận quá nhiều giá trị khác nhau. | Chuẩn hóa tập giá trị, tránh đưa định danh biến thiên vào label metrics. |
+| MeterRegistry or Counter classes not found at compile time | Missing micrometer-core or dependency management does not place core on compile classpath. | Inspect the dependency tree and declare core directly if the module uses this API. |
+| Observation or ObservationRegistry classes not found | Missing micrometer-observation on compile classpath or Micrometer version does not provide the API. | Check version and declare the dependency directly when needed. |
+| Application fails to create PrometheusMeterRegistry | Missing Prometheus registry, incompatible version, or importing an API from a different generation. | Check artifacts, BOM, and dependency insight. |
+| /actuator/prometheus endpoint returns 404 | Missing Prometheus registry, endpoint not exposed, or base path changed. | Check dependencies, Actuator configuration, and path. |
+| Meters exist in app but backend receives no data | Registry not configured, endpoint unreachable, or backend not scraping/receiving data. | Check registry config, networking, and backend collection status. |
+| NoSuchMethodError or NoClassDefFoundError | Micrometer artifacts or backend libraries are using incompatible versions. | Use a unified BOM or dependency management; inspect the dependency tree. |
+| Unexpectedly high number of time series | Tags or low-cardinality key-values receive too many distinct values. | Normalize value sets and avoid putting variable identifiers into metric labels. |
 
-## 10. Những nhầm lẫn cần tránh
+## 10. Misconceptions to Avoid
 
-- **Core không phải registry backend.** Core định nghĩa API và meter; registry adapter quyết định cách xuất dữ liệu đến hệ thống đích.
-- **Observation không tự động đồng nghĩa với metrics.** Observation mô tả hoạt động và phát sự kiện vòng đời; handler mới chuyển dữ liệu sang metrics, tracing hoặc đầu ra khác.
-- **Registry không thay thế instrumentation.** Registry không tự biết nghiệp vụ cần đo gì; ứng dụng hoặc instrumentation tích hợp phải tạo meter hay Observation.
-- **Actuator không phải một registry.** Actuator là phần tích hợp quản trị của Spring Boot, cung cấp endpoint và kết nối với registry được cấu hình.
-- **Không nên tự ghim phiên bản rời rạc cho từng artifact.** Hãy dùng Spring Boot dependency management hoặc Micrometer BOM để đồng bộ các mô-đun.
-- **Không cần thêm mọi registry vào classpath.** Mỗi registry bổ sung một adapter và cấu hình vận hành; chỉ cài những backend thực sự được sử dụng.
+- **Core is not a backend registry.** Core defines the API and meters; the registry adapter determines how data is exported to the target system.
+- **Observation does not automatically mean metrics.** Observation describes an operation and emits lifecycle events; handlers translate data into metrics, tracing, or other outputs.
+- **A registry does not replace instrumentation.** A registry does not know what business events to measure; the application or integration instrumentation must create meters or Observations.
+- **Actuator is not a registry.** Actuator is Spring Boot's management integration layer, providing endpoints and wiring to configured registries.
+- **Do not pin individual versions separately per artifact.** Use Spring Boot dependency management or the Micrometer BOM to align modules.
+- **Do not add every registry to the classpath.** Each registry adds an adapter and operational configuration; install only the backends actually in use.
 
-Khi phân định đúng vai trò, mã nghiệp vụ có thể tiếp tục sử dụng API ổn định của Micrometer, trong khi lớp triển khai quyết định registry và backend phù hợp. Cách tổ chức này giúp thay đổi hệ thống giám sát mà không phải viết lại toàn bộ instrumentation trong ứng dụng.
+When roles are cleanly separated, business code can continue using Micrometer's stable APIs while the deployment layer decides the appropriate registry and backend. This structure makes it possible to switch monitoring systems without rewriting all instrumentation across the application.

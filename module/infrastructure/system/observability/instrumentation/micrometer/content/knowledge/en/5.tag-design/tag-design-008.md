@@ -1,51 +1,51 @@
-# Lựa chọn tag có thể biết từ đầu và tag chỉ có khi thao tác kết thúc
+# Choosing Tags Known Upfront vs. Tags Only Known When an Operation Completes
 
-Khi đo lường một thao tác trong ứng dụng, có những thông tin đã biết ngay lúc bắt đầu và có những thông tin chỉ xác định được sau khi thao tác hoàn tất. Ví dụ, ứng dụng biết thao tác là tạo đơn hàng và kênh nhận đơn ngay khi nhận request; kết quả thành công, thất bại hay timeout chỉ có thể biết sau khi xử lý.
+When measuring an operation in an application, some information is already known at the start, while other information can only be determined after the operation finishes. For example, the application knows the operation is order creation and knows the intake channel as soon as the request arrives; whether the outcome is success, failure, or timeout can only be known after processing.
 
-Micrometer dùng tags để phân loại meter. Một meter đã đăng ký có danh tính gồm tên và tập tags; các tags đó không thay đổi theo từng lần ghi nhận. Vì vậy, thời điểm chọn meter cần phù hợp với thời điểm có đủ thông tin để xác định tags. Với Timer, mẫu đo Timer.Sample cho phép bắt đầu đo trước, rồi chọn Timer có tags hoàn chỉnh khi thao tác kết thúc.
+Micrometer uses tags to classify meters. A registered meter has an identity consisting of its name and tag set; those tags do not change per recording. Therefore, the moment you select a meter must align with the moment you have enough information to determine its tags. For a `Timer`, the `Timer.Sample` pattern lets you start measuring first, then choose a `Timer` with complete tags when the operation finishes.
 
-## 1. Hai nhóm thông tin theo thời điểm có thể xác định
+## 1. Two groups of information by when they can be determined
 
-### Tag có thể biết từ đầu
+### Tags known upfront
 
-Đây là thông tin đã có trước khi phần việc cần đo bắt đầu hoặc ngay tại ranh giới bắt đầu. Ví dụ:
+These are details already available before the work to be measured begins or right at the start boundary. Examples:
 
-- operation: tên thao tác như create, cancel hoặc refund.
-- channel: kênh nhận yêu cầu như web, mobile hoặc partner.
-- method: phương thức HTTP như GET hoặc POST.
-- route: route template như /orders/{id}.
-- region hoặc environment: ngữ cảnh triển khai đã được cấu hình.
+- operation: operation name such as `create`, `cancel`, or `refund`.
+- channel: request intake channel such as `web`, `mobile`, or `partner`.
+- method: HTTP method such as `GET` or `POST`.
+- route: route template such as `/orders/{id}`.
+- region or environment: pre-configured deployment context.
 
-Những thông tin này thường được dùng để chọn meter ngay từ đầu. Nếu tất cả tags cần thiết đều đã có, có thể lấy Timer hoặc Counter từ registry và ghi nhận trực tiếp.
+This information is typically used to select a meter right at the beginning. If all required tags are already available, you can obtain the `Timer` or `Counter` from the registry and record directly.
 
-### Tag chỉ biết khi thao tác kết thúc
+### Tags only known when the operation completes
 
-Đây là thông tin phụ thuộc vào kết quả thực thi. Ví dụ:
+These are details that depend on execution results. Examples:
 
-- result: success, failure, timeout hoặc conflict.
-- status: nhóm mã phản hồi HTTP như 2xx, 4xx hoặc 5xx.
-- cache_result: hit hoặc miss, nếu kết quả tra cache chỉ được xác định sau khi gọi cache.
-- retry_outcome: thành công sau retry hoặc hết số lần retry.
-- error_category: nhóm lỗi đã được chuẩn hóa như validation, dependency hoặc unexpected.
+- result: `success`, `failure`, `timeout`, or `conflict`.
+- status: HTTP response status class such as `2xx`, `4xx`, or `5xx`.
+- cache_result: `hit` or `miss`, when the cache lookup result is only determined after calling the cache.
+- retry_outcome: succeeded after retry or exhausted retry attempts.
+- error_category: normalized error category such as `validation`, `dependency`, or `unexpected`.
 
-Những tags này chỉ có thể được chọn khi ứng dụng đã có kết quả tương ứng. Với Timer, nên bắt đầu bằng Timer.Sample và đăng ký/chọn Timer cuối cùng khi đã xác định outcome.
+These tags can only be chosen once the application has the corresponding result. With a `Timer`, start with `Timer.Sample` and register/select the final `Timer` once the outcome is determined.
 
-| Nhóm | Ví dụ | Thời điểm có giá trị | Cách chọn meter |
+| Group | Examples | When value is available | How to select meter |
 | --- | --- | --- | --- |
-| Tag biết từ đầu | operation, channel, method, route | Trước hoặc tại lúc bắt đầu | Có thể lấy meter trước khi chạy thao tác |
-| Tag biết khi kết thúc | result, status, error_category | Sau khi thao tác hoàn tất hoặc thất bại | Chọn meter có tags cuối cùng khi ghi nhận kết quả |
+| Tags known upfront | operation, channel, method, route | Before or at start | Can obtain meter before running operation |
+| Tags known at completion | result, status, error_category | After operation succeeds or fails | Select meter with final tags when recording outcome |
 
-Lưu ý: thông tin có sẵn không đồng nghĩa với việc nên đưa vào tag. Request ID, user ID, mã đơn hàng và URL thô có thể biết ngay từ đầu nhưng thường có cardinality quá cao để dùng làm tags của metrics.
+Note: having information available does not mean it should go into a tag. Request IDs, user IDs, order codes, and raw URLs may be known right from the start, yet usually have too high a cardinality to serve as metric tags.
 
-## 2. Tags là một phần của định danh meter
+## 2. Tags are part of meter identity
 
-Tên meter mô tả đại lượng được đo; tags xác định các chiều phân nhóm của đại lượng đó. Ví dụ, orders.create.duration là thời gian xử lý thao tác tạo đơn. Nếu meter có tags operation=create và channel=web, nó đại diện cho thời gian tạo đơn qua kênh web.
+The meter name describes the quantity measured; tags define the grouping dimensions of that quantity. For example, `orders.create.duration` is the processing duration of creating an order. If the meter has tags `operation=create` and `channel=web`, it represents order-creation duration via the web channel.
 
-Khi cùng một registry đăng ký meter với cùng tên và cùng tags, Micrometer có thể dùng lại meter đã tồn tại. Nếu tags khác nhau, đó là một meter identity khác và thường tạo ra một chuỗi thời gian riêng khi xuất dữ liệu.
+When the same registry registers a meter with the same name and tags, Micrometer can reuse the existing meter. If tags differ, that is a different meter identity and typically produces a separate time series when exported.
 
-Tags không phải thuộc tính có thể sửa sau khi meter đã được đăng ký. Không thể lấy Timer đã đăng ký với channel=web rồi thêm result=success vào chính Timer đó sau khi thao tác kết thúc. Muốn phân nhóm theo outcome, cần chọn hoặc đăng ký meter có tags phù hợp với outcome.
+Tags are not mutable properties that can be edited after a meter is registered. You cannot fetch a `Timer` registered with `channel=web` and later append `result=success` to that same `Timer` after the operation finishes. To group by outcome, you must select or register a meter with tags matching that outcome.
 
-Có thể hình dung các chuỗi thời gian sau:
+You can visualize the resulting time series:
 
 ~~~text
 orders.create.duration{operation="create", channel="web", result="success"}
@@ -53,11 +53,11 @@ orders.create.duration{operation="create", channel="web", result="failure"}
 orders.create.duration{operation="create", channel="mobile", result="success"}
 ~~~
 
-Chúng cùng đo thời gian tạo đơn, nhưng phân biệt theo kênh và kết quả. Tập tags cần nhất quán giữa các nhánh để backend có thể truy vấn và so sánh.
+They all measure order-creation duration, while distinguishing by channel and outcome. Tag sets must remain consistent across branches so the backend can query and compare them.
 
-## 3. Khi mọi tags đều biết từ đầu: dùng Timer trực tiếp
+## 3. When all tags are known upfront: use Timer directly
 
-Nếu chỉ cần đo thời gian theo operation và channel, hai tags này đã có trước khi gọi nghiệp vụ. Có thể đăng ký Timer rồi ghi nhận toàn bộ thao tác:
+If you only need to measure duration by `operation` and `channel`, both tags are already available before invoking business logic. You can register the `Timer` and record the entire operation:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -97,34 +97,34 @@ public class OrderMetrics {
 }
 ~~~
 
-Trong ví dụ, Timer được chọn trước khi Runnable chạy vì operation và channel đã được biết. Timer tự ghi nhận thời gian và số lần thực hiện. Cách này gọn và phù hợp khi không cần thêm chiều phân loại phụ thuộc vào kết quả.
+In the example, the `Timer` is selected before the `Runnable` runs because `operation` and `channel` are already known. The `Timer` automatically records elapsed duration and execution count. This is concise and appropriate when no result-dependent dimension is needed.
 
-Nếu muốn phân biệt success và failure, không nên cố sửa tags của Timer đã lấy ở đầu thao tác. Hãy dùng Timer.Sample để chờ đến lúc outcome được xác định.
+If you want to distinguish `success` and `failure`, do not attempt to modify the tags of a `Timer` obtained at the start of the operation. Use `Timer.Sample` to wait until the outcome is determined.
 
-## 4. Khi có tag chỉ biết sau: dùng Timer.Sample
+## 4. When a tag is only known later: use Timer.Sample
 
-Timer.Sample tách thời điểm bắt đầu đo khỏi thời điểm chọn Timer để ghi kết quả. Khi bắt đầu, sample lưu mốc thời gian. Khi kết thúc, gọi sample.stop(timer) với Timer có tên và tags hoàn chỉnh. Thời gian trôi qua được ghi vào Timer được truyền cho stop.
+`Timer.Sample` decouples when measurement starts from when the `Timer` is selected to record the result. At the start, the sample captures a timestamp. At completion, call `sample.stop(timer)` with a `Timer` having the complete name and tags. Elapsed time is recorded into the `Timer` passed to `stop`.
 
-Luồng xử lý:
+Processing flow:
 
 ~~~mermaid
 sequenceDiagram
-    participant App as Ứng dụng
+    participant App as Application
     participant Sample as Timer.Sample
     participant Registry as MeterRegistry
-    participant Timer as Timer cuối cùng
+    participant Timer as Final Timer
 
-    App->>Registry: Xác định tags đã biết từ đầu
+    App->>Registry: Determine tags known upfront
     App->>Sample: Timer.start(registry)
-    Note over App,Sample: Thực hiện thao tác nghiệp vụ
-    App->>App: Xác định result
+    Note over App,Sample: Execute business operation
+    App->>App: Determine result
     App->>Registry: timer(name, tags + result)
-    Registry-->>App: Timer có tags hoàn chỉnh
+    Registry-->>App: Timer with complete tags
     App->>Sample: stop(Timer)
-    Sample->>Timer: Ghi thời gian đã trôi qua
+    Sample->>Timer: Record elapsed time
 ~~~
 
-Ví dụ, operation và channel được biết trước, còn result được xác định sau khi lưu đơn hàng:
+For example, `operation` and `channel` are known beforehand, while `result` is determined after saving the order:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -201,34 +201,34 @@ public class OrderService {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-1. knownTags chứa operation và channel vì hai giá trị đã có khi bắt đầu.
-2. Timer.Sample bắt đầu đo trước khi gọi repository.
-3. Khi thao tác kết thúc, nhánh xử lý xác định result là success, conflict hoặc failure.
-4. recordCompletion kết hợp tags ban đầu với result, chọn Timer tương ứng và dừng sample.
-5. Counter được tăng với cùng tập tags để đếm số thao tác hoàn tất theo kết quả.
+1. `knownTags` holds `operation` and `channel` because both values are available at the start.
+2. `Timer.Sample` starts timing before calling the repository.
+3. When the operation ends, the handling branch determines `result` as `success`, `conflict`, or `failure`.
+4. `recordCompletion` combines initial tags with `result`, selects the matching `Timer`, and stops the sample.
+5. The `Counter` is incremented with the same tag set to count completed operations by outcome.
 
-Các exception cụ thể cần được điều chỉnh theo quy tắc nghiệp vụ của ứng dụng. Chỉ phân loại những nhóm lỗi có ý nghĩa vận hành và có tập giá trị hữu hạn. Ví dụ trên bắt các RuntimeException dự kiến để ghi nhận failure rồi ném lại exception cho luồng xử lý hiện tại; không nuốt lỗi để đổi lấy metrics.
+Specific exceptions should be tailored to the application's business rules. Only classify error groups that are operationally meaningful and have finite value sets. The example catches expected `RuntimeException` types to record `failure` and then rethrows the exception into the active execution flow; never swallow errors just for metrics.
 
-## 5. Vì sao Timer.Sample phù hợp với outcome tag?
+## 5. Why does Timer.Sample fit outcome tags?
 
-Timer.record(...) phù hợp khi meter đã được chọn trước lúc thực thi. Nó nhận một Runnable, Supplier hoặc Callable tùy overload và tự ghi thời gian vào Timer đó.
+`Timer.record(...)` works well when the meter can be selected before execution. It takes a `Runnable`, `Supplier`, or `Callable` depending on the overload and automatically records elapsed time into that `Timer`.
 
-Khi outcome chỉ biết sau khi chạy, Timer.Sample giúp giữ thời gian bắt đầu mà chưa buộc ứng dụng phải chọn một meter cụ thể. Sau khi có kết quả, ứng dụng tạo hoặc lấy Timer với tags cuối cùng rồi gọi stop.
+When the outcome is only known after execution, `Timer.Sample` preserves the start time without forcing the application to pick a specific meter yet. Once the result is known, the application creates or fetches the `Timer` with final tags and calls `stop`.
 
-| Tiêu chí | Timer.record(...) | Timer.Sample |
+| Criterion | Timer.record(...) | Timer.Sample |
 | --- | --- | --- |
-| Chọn Timer | Trước khi thực thi | Có thể chọn sau khi thực thi |
-| Tag phụ thuộc kết quả | Không thuận tiện nếu chưa biết outcome | Phù hợp |
-| Mã nguồn | Ngắn gọn | Cần quản lý các nhánh kết thúc |
-| Trường hợp phù hợp | Đo thời gian với tags đã biết | Đo thời gian và phân loại theo kết quả cuối |
+| Timer selection | Before execution | Can be selected after execution |
+| Result-dependent tags | Awkward when outcome is unknown | Well suited |
+| Code style | Concise | Requires managing completion branches |
+| Best use case | Timing with already-known tags | Timing and classifying by final outcome |
 
-Timer.Sample không tự suy ra result, không lưu tags để tự thêm sau này và cũng không tự ghi metric khi sample bị bỏ quên. Ứng dụng phải gọi stop đúng một lần với Timer mong muốn.
+`Timer.Sample` does not infer `result` automatically, does not store tags for later appending, and does not record a metric if the sample is abandoned. The application must call `stop` exactly once with the desired `Timer`.
 
-## 6. Counter và các meter khác khi tag chỉ biết lúc kết thúc
+## 6. Counters and other meters when tags are only known at completion
 
-Counter không đo khoảng thời gian. Nếu cần đếm số thao tác theo kết quả, chỉ cần đợi đến lúc outcome được xác định rồi chọn Counter có tags phù hợp:
+`Counter` does not measure duration. If you need to count operations by outcome, simply wait until the outcome is determined and then select the `Counter` with matching tags:
 
 ~~~java
 Tags completedTags = knownTags.and("result", result);
@@ -239,30 +239,30 @@ registry.counter(
 ).increment();
 ~~~
 
-Không cần tạo Counter lúc bắt đầu rồi tìm cách thay đổi tags sau đó. Counter được chọn ở thời điểm hoàn tất sẽ thuộc đúng nhóm outcome.
+There is no need to create a `Counter` at the start and try to alter its tags afterward. A `Counter` selected at completion time belongs to the exact right outcome group.
 
-Với DistributionSummary, nếu giá trị cần ghi nhận và tags đều chỉ có sau khi thao tác hoàn tất, có thể chọn DistributionSummary ở thời điểm đó rồi gọi record(value). Với Gauge, cần thiết kế theo trạng thái được quan sát; Gauge thường phản ánh giá trị hiện tại tại thời điểm scrape, nên không nên dùng nó để biểu diễn một outcome đã xảy ra trong quá khứ.
+For `DistributionSummary`, if both the recorded value and the tags are only available after the operation finishes, select the `DistributionSummary` at that point and call `record(value)`. For `Gauge`, design around an observed state; a `Gauge` typically reflects a current value at scrape time, so it should not be used to represent a past outcome.
 
-## 7. Chọn nhóm outcome có giới hạn
+## 7. Choosing bounded outcome groups
 
-Outcome nên là một tập giá trị ngắn, có ý nghĩa và ổn định. Ví dụ:
+`outcome` should be a short, meaningful, stable set of values. Examples:
 
-| Tình huống | Value đề xuất | Ghi chú |
+| Scenario | Suggested value | Notes |
 | --- | --- | --- |
-| Hoàn tất bình thường | success | Thao tác nghiệp vụ hoàn tất |
-| Dữ liệu không hợp lệ | validation | Lỗi đầu vào có thể phân loại |
-| Xung đột nghiệp vụ | conflict | Ví dụ đơn hàng đã tồn tại |
-| Hệ thống phụ trợ lỗi | dependency | Lỗi từ database hoặc dịch vụ phụ trợ |
-| Hết thời gian chờ | timeout | Thao tác vượt quá thời gian cho phép |
-| Lỗi không phân loại được | unexpected | Nhóm dự phòng có kiểm soát |
+| Normal completion | success | Business operation completed |
+| Invalid data | validation | Classifiable input error |
+| Business conflict | conflict | E.g., order already exists |
+| Downstream system failure | dependency | Error from database or downstream service |
+| Timed out | timeout | Operation exceeded allowed time |
+| Unclassified error | unexpected | Controlled fallback group |
 
-Không dùng exception message làm tag value vì message có thể chứa ID, dữ liệu đầu vào hoặc nội dung thay đổi theo từng request. Tên class exception cũng cần được cân nhắc: nếu ứng dụng có nhiều lớp exception động hoặc do plugin cung cấp, hãy ánh xạ chúng về một tập category hữu hạn.
+Do not use exception messages as tag values because messages may contain IDs, input data, or content changing per request. Exception class names also require care: if the application has many dynamic or plugin-provided exception classes, map them to a finite set of categories.
 
-Đối với HTTP, thường nên gom status code thành nhóm 2xx, 4xx và 5xx nếu mục tiêu chỉ là theo dõi xu hướng. Chỉ dùng status code chi tiết khi có câu hỏi vận hành rõ ràng và số lượng giá trị vẫn được kiểm soát.
+For HTTP, usually group status codes into `2xx`, `4xx`, and `5xx` when the goal is simply tracking trends. Use detailed status codes only when there is a clear operational question and value counts remain controlled.
 
-## 8. Xử lý thao tác bất đồng bộ
+## 8. Handling asynchronous operations
 
-Với thao tác bất đồng bộ, thời gian đo thường kéo dài từ lúc gửi công việc đến lúc nhận kết quả. Có thể tạo Timer.Sample trước khi bắt đầu và dừng sample trong callback hoàn tất:
+For asynchronous operations, the measured duration typically spans from work submission until receiving the result. You can start a `Timer.Sample` before starting and stop the sample inside the completion callback:
 
 ~~~java
 Timer.Sample sample = Timer.start(registry);
@@ -285,27 +285,27 @@ return partnerClient.submitAsync(command)
     });
 ~~~
 
-Ví dụ này minh họa cách đo đến thời điểm future hoàn tất. Trong ứng dụng thực tế, cần xác định rõ timeout, cancellation và exception được bọc trong CompletionException sẽ được phân loại ra sao. Callback hoàn tất chỉ nên ghi nhận một lần; không dừng sample đồng thời ở callback timeout và callback hoàn tất thông thường.
+This example illustrates measuring until the future completes. In real applications, clearly define how timeouts, cancellations, and exceptions wrapped in `CompletionException` are classified. Completion callbacks should record only once; do not stop the sample in both a timeout callback and a regular completion callback.
 
-Nếu cần phân biệt timeout với failure, hãy chuẩn hóa error thành các outcome như success, timeout và failure trước khi tạo tags. Không đưa nội dung exception vào metrics.
+If you need to distinguish timeout from failure, normalize errors into outcomes such as `success`, `timeout`, and `failure` before constructing tags. Do not put exception content into metrics.
 
-## 9. Tránh các lỗi thiết kế thường gặp
+## 9. Avoiding common design mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chọn Timer trước khi biết result rồi mong thay đổi tags sau | Meter vẫn giữ tập tags ban đầu | Dùng Timer.Sample và chọn Timer ở thời điểm kết thúc |
-| Đăng ký meter với request ID hoặc order ID | Tạo cardinality rất cao | Đưa ID vào trace/log; dùng tags tổng hợp |
-| Mỗi nhánh dùng key khác nhau như result, status, outcome | Khó truy vấn và so sánh | Thống nhất một key cho cùng khái niệm |
-| Một nhánh quên gọi sample.stop | Thiếu quan sát thời gian của nhánh đó | Gom thao tác ghi nhận vào helper hoặc cấu trúc kết thúc chung |
-| Gọi sample.stop hai lần | Ghi nhận trùng hoặc tạo số liệu sai | Bảo đảm chỉ có một đường kết thúc chịu trách nhiệm dừng sample |
-| Ghi nhận success trước khi thao tác thật sự hoàn tất | Metrics phản ánh sai kết quả | Chỉ ghi outcome sau khi đã xác định trạng thái cuối |
-| Nuốt exception để ghi metrics | Thay đổi hành vi nghiệp vụ và che giấu lỗi | Ghi metrics rồi ném lại lỗi hoặc để cơ chế xử lý lỗi hiện có tiếp tục |
+| Picking a `Timer` before knowing `result` and expecting to change tags later | Meter keeps its initial tag set | Use `Timer.Sample` and select the `Timer` at completion |
+| Registering meters with request ID or order ID | Causes very high cardinality | Put IDs in traces/logs; use aggregated tags |
+| Branches using different keys like `result`, `status`, `outcome` | Difficult to query and compare | Standardize on one key for the same concept |
+| One branch forgets to call `sample.stop` | Missing duration observations for that branch | Centralize recording in a helper or common completion block |
+| Calling `sample.stop` twice | Duplicate recording or skewed statistics | Ensure only a single completion path stops the sample |
+| Recording `success` before the operation actually finishes | Metrics misreport outcome | Record outcome only after final state is determined |
+| Swallowing exceptions to record metrics | Alters business behavior and hides errors | Record metrics then rethrow or let existing error handling proceed |
 
-Một lưu ý quan trọng: tags được chọn ở thời điểm kết thúc không nên làm cho ứng dụng giữ lại toàn bộ request hoặc response lớn chỉ để ghi metrics. Chỉ giữ các giá trị nhỏ, đã chuẩn hóa cần thiết cho việc phân loại.
+An important note: selecting tags at completion time should not cause the application to retain entire large requests or responses solely for recording metrics. Keep only the small, normalized values needed for classification.
 
-## 10. Kiểm thử cách chọn tags
+## 10. Testing tag selection
 
-Có thể dùng SimpleMeterRegistry để xác nhận sample được ghi vào meter có outcome tag mong muốn:
+You can use `SimpleMeterRegistry` to verify that samples are recorded under the meter with the expected outcome tag:
 
 ~~~java
 import io.micrometer.core.instrument.Tags;
@@ -332,29 +332,29 @@ assertThat(successTimer).isNotNull();
 assertThat(successTimer.count()).isEqualTo(1L);
 ~~~
 
-Các kiểm thử nên xác minh:
+Tests should verify:
 
-- Tags biết từ đầu được giữ nguyên qua mọi nhánh kết thúc.
-- Mỗi outcome hợp lệ tạo đúng tập tags và meter tương ứng.
-- Nhánh success, conflict, timeout và failure được phân loại nhất quán.
-- Timer.Sample được dừng đúng một lần trên mỗi lần thực hiện.
-- Counter chỉ tăng sau khi kết quả đã được xác định.
-- Các tag value đều nằm trong danh sách hữu hạn đã thiết kế.
-- Không có request ID, mã đơn hàng hoặc exception message trong tags.
+- Tags known upfront are preserved across every completion branch.
+- Every valid outcome produces the exact expected tag set and meter.
+- Success, conflict, timeout, and failure branches are classified consistently.
+- `Timer.Sample` is stopped exactly once per execution.
+- Counters increment only after the outcome is determined.
+- All tag values belong to the designed finite list.
+- No request IDs, order codes, or exception messages appear in tags.
 
-Kiểm thử SimpleMeterRegistry xác minh logic instrumentation trong ứng dụng. Để kiểm tra cách tên/tag được chuyển đổi và dữ liệu được backend nhận, cần kiểm tra thêm endpoint export hoặc registry thực tế.
+Testing with `SimpleMeterRegistry` verifies instrumentation logic inside the application. To verify how names/tags are transformed and ingested by the backend, also inspect the export endpoint or an actual registry.
 
-## 11. Quy trình quyết định tag nào được chọn lúc nào
+## 11. Workflow for deciding which tag is chosen when
 
-Khi thiết kế một meter cho thao tác nghiệp vụ, hãy đi theo trình tự:
+When designing a meter for a business operation, follow this sequence:
 
-1. Xác định đại lượng cần đo: số lần, thời gian, trạng thái hiện tại hay phân phối giá trị.
-2. Liệt kê các chiều phân loại cần cho truy vấn.
-3. Với mỗi chiều, xác định giá trị đã có ở thời điểm bắt đầu hay chỉ có sau khi xử lý.
-4. Kiểm tra cardinality và chuẩn hóa value trước khi dùng làm tag.
-5. Nếu mọi tags đều biết trước, chọn meter trực tiếp và dùng record/increment phù hợp.
-6. Nếu Timer cần tag outcome chỉ biết sau, bắt đầu Timer.Sample rồi chọn Timer cuối cùng ở nhánh hoàn tất.
-7. Nếu Counter cần tag outcome, chỉ chọn và tăng Counter sau khi đã biết outcome.
-8. Kiểm thử tất cả nhánh kết thúc, bao gồm lỗi, timeout và cancellation nếu có.
+1. Identify the quantity to measure: count, duration, current state, or value distribution.
+2. List the classification dimensions needed for queries.
+3. For each dimension, determine whether the value is available at start time or only after processing.
+4. Check cardinality and normalize values before using them as tags.
+5. If all tags are known upfront, select the meter directly and call the appropriate `record`/`increment`.
+6. If a `Timer` requires an outcome tag only known later, start a `Timer.Sample` and select the final `Timer` in the completion branch.
+7. If a `Counter` requires an outcome tag, select and increment the `Counter` only after the outcome is known.
+8. Test all completion branches, including errors, timeouts, and cancellations if applicable.
 
-Việc phân biệt tags biết từ đầu với tags chỉ biết khi kết thúc giúp instrumentation phản ánh đúng vòng đời thao tác. Dùng meter trực tiếp cho các chiều đã có sẵn; dùng Timer.Sample khi cần đo từ đầu đến cuối nhưng chỉ có thể chọn đầy đủ tags ở cuối. Trong cả hai trường hợp, giữ tập tag value hữu hạn và nhất quán để metrics có thể truy vấn, so sánh và vận hành lâu dài.
+Distinguishing tags known upfront from tags known only at completion ensures instrumentation accurately mirrors the operation lifecycle. Use meters directly for already-available dimensions; use `Timer.Sample` when measuring end-to-end while full tags can only be chosen at the end. In both cases, keep tag value sets finite and consistent so metrics remain queryable, comparable, and maintainable long-term.

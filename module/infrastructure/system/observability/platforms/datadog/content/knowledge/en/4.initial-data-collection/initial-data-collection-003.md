@@ -1,156 +1,156 @@
-# Gửi một custom metric bằng DogStatsD
+# Sending a Custom Metric with DogStatsD
 
-Custom metric giúp bổ sung những đại lượng mà hệ thống cần theo dõi nhưng chưa có sẵn từ integration: số công việc đang chờ, số giao dịch hoàn thành, kích thước một lô xử lý hoặc thời lượng của một thao tác nghiệp vụ. DogStatsD là một cách để ứng dụng gửi các phép đo này đến Datadog Agent, rồi Agent xử lý và chuyển tiếp đến Datadog.
+Custom metrics help supplement quantities a system needs to track that are not available out of the box from integrations: pending jobs, completed transactions, batch processing size, or the duration of a business operation. DogStatsD is one way for an application to send these measurements to the Datadog Agent, which then processes and forwards them to Datadog.
 
-Trong bài, người học gửi một metric tổng hợp tên `learning.lab.queue_depth`, biểu diễn số công việc đang chờ trong một hàng đợi giả lập. Metric dùng kiểu gauge với các tag ổn định. Cách chọn này giúp quan sát trực tiếp một giá trị, đồng thời học cách phân biệt thông điệp đã gửi, dữ liệu Agent nhận và điểm dữ liệu có thể truy vấn.
+In this lesson, learners send a synthetic metric named `learning.lab.queue_depth`, representing the number of pending jobs in a simulated queue. The metric uses the gauge type with stable tags. This choice allows direct observation of a value while teaching how to distinguish sent messages, data received by the Agent, and queryable data points.
 
-## 1. Luồng dữ liệu của bài thực hành
+## 1. Data Flow of the Exercise
 
 ```mermaid
 flowchart LR
-    S[PowerShell hoặc ứng dụng thử] -->|Datagram DogStatsD| A[Đầu nhận DogStatsD của Agent]
-    A --> G[Gom và xử lý metric]
-    G --> F[Đường gửi của Agent]
-    F --> D[Datadog organization và site đã chọn]
-    D --> Q[Truy vấn trong Metrics]
+    S[PowerShell or test app] -->|DogStatsD datagram| A[Agent DogStatsD receiver]
+    A --> G[Aggregate and process metric]
+    G --> F[Agent forwarding path]
+    F --> D[Selected Datadog organization and site]
+    D --> Q[Query in Metrics]
 ```
 
-Trong ví dụ cơ bản, PowerShell và Agent ở cùng một máy. PowerShell gửi một datagram UDP tới `127.0.0.1:8125`. Agent tiếp nhận thông điệp DogStatsD rồi gửi dữ liệu ra Datadog qua đường kết nối đã cấu hình.
+In the basic example, PowerShell and the Agent are on the same machine. PowerShell sends a UDP datagram to `127.0.0.1:8125`. The Agent receives the DogStatsD message and sends the data out to Datadog over the configured connection.
 
-API key và site thuộc cấu hình của Agent trong tuyến này. Thông điệp DogStatsD mẫu không chứa API key. Ứng dụng không cần biết khóa Datadog chỉ để gửi metric tới đầu nhận cục bộ đã được thiết kế.
+The API key and site belong to the Agent configuration in this path. The sample DogStatsD message does not contain an API key. The application does not need to know the Datadog key just to send metrics to the designed local receiver.
 
-Có những cách triển khai khác như Agent trong container, Agent ở node khác hoặc DogStatsD qua Unix domain socket khi được hỗ trợ. Những trường hợp đó thay đổi địa chỉ và phương tiện truyền, cần được xác nhận riêng.
+Other deployment patterns exist, such as the Agent in a container, the Agent on another node, or DogStatsD over a Unix domain socket when supported. Those cases change the address and transport medium and need to be verified separately.
 
-## 2. Chuẩn bị trước khi gửi
+## 2. Preparation Before Sending
 
-Cần có:
+You need:
 
-- Một môi trường học hoặc thử nghiệm được phép sử dụng.
-- Datadog Agent đang hoạt động và đã được cấu hình đúng organization/site.
-- Đường gửi từ Agent tới Datadog hoạt động.
-- Khả năng DogStatsD được bật và đầu nhận đúng địa chỉ, cổng hoặc socket.
-- Quyền xem dữ liệu metrics trong Datadog.
-- Một service và môi trường nhận diện riêng cho bài học.
+- An authorized learning or test environment.
+- A running Datadog Agent configured for the correct organization/site.
+- A working delivery path from the Agent to Datadog.
+- DogStatsD enabled with the receiver listening on the right address, port, or socket.
+- Permission to view metrics data in Datadog.
+- A dedicated service and environment identifier for the lesson.
 
-Các giá trị dùng trong bài:
+Values used in the lesson:
 
-| Thuộc tính | Giá trị |
+| Attribute | Value |
 | --- | --- |
-| Tên metric | `learning.lab.queue_depth` |
-| Kiểu | Gauge |
-| Ý nghĩa | Số công việc đang chờ, dữ liệu tổng hợp |
-| Đơn vị nghiệp vụ | Job/công việc |
-| Môi trường | `lab` |
+| Metric name | `learning.lab.queue_depth` |
+| Type | Gauge |
+| Meaning | Number of pending jobs, synthetic data |
+| Business unit | Job |
+| Environment | `lab` |
 | Service | `learning-checkout-api` |
-| Đích cục bộ của ví dụ | `127.0.0.1`, UDP 8125 |
+| Example local target | `127.0.0.1`, UDP 8125 |
 
-Tên và tag cần nhất quán ở các lần thử. Không thêm định danh request hoặc một giá trị ngẫu nhiên mỗi lần gửi làm tag, vì nó không giúp bài học này và có thể tạo nhiều chuỗi metric.
+Names and tags must stay consistent across attempts. Do not add a request identifier or a random value on each send as a tag, as it does not help this lesson and can create many metric series.
 
-### 2.1. Xác nhận Agent và DogStatsD
+### 2.1. Confirming the Agent and DogStatsD
 
-Với cách cài Agent Linux thông dụng, có thể bắt đầu bằng:
+With common Linux Agent installations, you can start with:
 
 ```bash
 sudo datadog-agent status
 ```
 
-Đọc phần DogStatsD và thông tin gửi dữ liệu tương ứng trong trạng thái. Cách gọi lệnh có thể khác với Windows hoặc Agent trong container.
+Read the DogStatsD section and corresponding delivery information in the status output. Command invocation may differ on Windows or for a containerized Agent.
 
-Nếu cần cấu hình cổng trong `datadog.yaml`, khóa liên quan có dạng:
+If you need to configure the port in `datadog.yaml`, the relevant key looks like:
 
 ```yaml
 dogstatsd_port: 8125
 ```
 
-Đoạn này chỉ minh họa cổng, không phải toàn bộ cấu hình Agent. Cần xác nhận DogStatsD thực sự được bật, địa chỉ lắng nghe phù hợp và thay đổi đã được áp dụng theo phương thức triển khai.
+This snippet only illustrates the port, not the full Agent configuration. Confirm that DogStatsD is actually enabled, the listening address is appropriate, and changes have been applied according to the deployment method.
 
-Đừng khởi chạy một Agent khác chỉ vì chưa thấy metric trước khi kiểm tra đầu nhận hiện có. Hai tiến trình cùng tranh cổng hoặc hai tuyến thu thập chồng nhau sẽ làm chẩn đoán khó hơn.
+Do not launch another Agent just because you do not see the metric yet before checking the existing receiver. Two processes competing for the same port or two overlapping collection paths will make diagnosis harder.
 
-### 2.2. Loopback có phạm vi cụ thể
+### 2.2. Loopback Has a Specific Scope
 
-`127.0.0.1` là loopback của môi trường mạng nơi tiến trình gửi đang chạy. Nếu ứng dụng ở container còn Agent ở container khác, địa chỉ này có thể trỏ về container ứng dụng, không phải Agent.
+`127.0.0.1` is the loopback of the network environment where the sending process runs. If the application is in one container and the Agent is in another, this address may point to the application container rather than the Agent.
 
-Nếu bài học chạy ở nhiều môi trường mạng, hãy xác định đúng địa chỉ Agent và cách đầu nhận được công bố. Nhận lưu lượng ngoài loopback có thể cần tùy chọn như `dogstatsd_non_local_traffic` cùng cấu hình mạng phù hợp trong triển khai được hỗ trợ.
+If the lesson runs across multiple network environments, identify the correct Agent address and how the receiver is exposed. Receiving non-loopback traffic may require options such as `dogstatsd_non_local_traffic` along with appropriate network configuration in supported deployments.
 
-Cổng UDP không có cơ chế xác thực như một API HTTPS. Chỉ mở phạm vi cần thiết để những nguồn được phép tiếp cận đầu nhận, tránh công bố rộng chỉ để thử cho nhanh.
+A UDP port does not have authentication mechanisms like an HTTPS API. Open only the scope needed for authorized sources to reach the receiver, avoiding broad exposure just for quick testing.
 
-## 3. Chọn đúng loại metric
+## 3. Choosing the Right Metric Type
 
-### 3.1. Vì sao queue depth là gauge?
+### 3.1. Why Is Queue Depth a Gauge?
 
-Gauge biểu diễn một giá trị tại thời điểm quan sát. Nếu hàng đợi hiện có 7 công việc đang chờ, gửi giá trị 7. Lần sau còn 2 công việc, gửi 2. Không gửi chênh lệch `-5` để biểu diễn “hiện còn 2” theo cách của bộ đếm.
+A gauge represents a value at the time of observation. If the queue currently has 7 pending jobs, send 7. Next time 2 jobs remain, send 2. Do not send a delta `-5` to represent "2 remaining now" in the manner of a counter.
 
-Một số ví dụ:
+Some examples:
 
-| Đại lượng | Loại phù hợp về mặt ý nghĩa |
+| Quantity | Semantically Appropriate Type |
 | --- | --- |
-| Số công việc đang chờ hiện tại | Gauge |
-| Số kết nối đang mở | Gauge |
-| Số thao tác vừa hoàn tất trong một lần ghi nhận | Counter hoặc loại đếm tương ứng |
-| Phân bố thời lượng request | Loại dữ liệu phân bố/thời gian phù hợp với mục tiêu truy vấn |
+| Current number of pending jobs | Gauge |
+| Number of open connections | Gauge |
+| Number of operations just completed in one recording | Counter or corresponding counting type |
+| Request duration distribution | Distribution/timing type matching query goals |
 
-Việc dùng đúng loại quyết định cách Agent tổng hợp và cách đọc dữ liệu. Counter qua DogStatsD có thể được biểu diễn dưới dạng tốc độ trong Datadog; các phép hiển thị số lượng theo khoảng cần được lựa chọn phù hợp. Bài này dùng gauge để tập trung vào một giá trị trạng thái.
+Using the right type determines how the Agent aggregates and how data is read. Counters sent via DogStatsD may be represented as rates in Datadog; displaying counts over an interval must be chosen appropriately. This lesson uses a gauge to focus on a state value.
 
-### 3.2. Một tên metric nên có một hợp đồng ổn định
+### 3.2. A Metric Name Should Have a Stable Contract
 
-Với `learning.lab.queue_depth`, hợp đồng là:
+For `learning.lab.queue_depth`, the contract is:
 
 ```text
-Ý nghĩa: số công việc đang chờ tại thời điểm đo
-Loại: gauge
-Đơn vị: job
-Phạm vi: hàng đợi tổng hợp của bài học
+Meaning: number of pending jobs at measurement time
+Type: gauge
+Unit: job
+Scope: synthetic queue of the lesson
 ```
 
-Không dùng lại cùng tên để gửi lúc thì gauge, lúc thì counter, hoặc lúc thì số công việc, lúc thì mili giây. Khi đổi ý nghĩa hoặc đơn vị không tương thích, chọn tên mới hoặc có kế hoạch chuyển đổi rõ ràng.
+Do not reuse the same name to send sometimes a gauge and sometimes a counter, or sometimes job counts and sometimes milliseconds. When changing meaning or units incompatibly, choose a new name or have a clear migration plan.
 
-Tên có cấu trúc giúp hiểu mục đích. Có thể dùng các thành phần ổn định với chữ, số, dấu chấm và gạch dưới theo quy tắc đặt tên được hỗ trợ. Các giá trị biến động thuộc ngữ cảnh phù hợp, không nối tất cả vào tên metric.
+Structured names help convey purpose. You can use stable components with letters, numbers, dots, and underscores according to supported naming rules. Dynamic values belong in appropriate context, not concatenated into the metric name.
 
-## 4. Đọc định dạng một thông điệp DogStatsD
+## 4. Reading a DogStatsD Message Format
 
-Thông điệp gauge dùng trong bài:
+The gauge message used in the lesson:
 
 ```text
 learning.lab.queue_depth:7|g|#env:lab,service:learning-checkout-api
 ```
 
-Phân tích từng phần:
+Breaking down each part:
 
-| Phần | Ý nghĩa |
+| Part | Meaning |
 | --- | --- |
-| `learning.lab.queue_depth` | Tên metric |
-| `:7` | Giá trị số được gửi |
-| `|g` | Kiểu gauge |
-| `|#` | Bắt đầu phần tag |
-| `env:lab` | Tag môi trường |
-| `service:learning-checkout-api` | Tag service |
-| Dấu phẩy | Ngăn cách tag trong thông điệp này |
+| `learning.lab.queue_depth` | Metric name |
+| `:7` | Numeric value sent |
+| `|g` | Gauge type |
+| `|#` | Start of tags section |
+| `env:lab` | Environment tag |
+| `service:learning-checkout-api` | Service tag |
+| Comma | Separates tags in this message |
 
-Đây là một thông điệp văn bản theo giao thức DogStatsD, không phải JSON và không phải một HTTP request. Gửi nguyên chuỗi này vào một HTTP endpoint không thay thế việc gửi đến đầu nhận DogStatsD.
+This is a text message following the DogStatsD protocol, not JSON and not an HTTP request. Sending this raw string to an HTTP endpoint does not replace sending it to a DogStatsD receiver.
 
-### 4.1. Một số ký hiệu loại thường gặp
+### 4.1. Some Common Type Symbols
 
-| Ký hiệu | Nhóm ý nghĩa |
+| Symbol | Meaning Group |
 | --- | --- |
 | `g` | Gauge |
 | `c` | Counter |
-| `ms` | Giá trị thời gian theo giao thức tương ứng |
+| `ms` | Timing value according to the corresponding protocol |
 | `h` | Histogram |
 | `d` | Distribution |
 
-Mỗi loại có ngữ nghĩa và cách xử lý riêng. Khi học các phân bố hoặc lấy mẫu, cần đọc cách Agent và Datadog xử lý loại đó. Không đổi ký hiệu chỉ để biểu đồ hiển thị theo ý muốn nếu nó làm sai nghĩa đại lượng.
+Each type has its own semantics and processing. When learning distributions or sampling, read how the Agent and Datadog handle that type. Do not change the symbol just to make a chart look the way you want if it distorts the meaning of the quantity.
 
-### 4.2. Tag và nguồn gốc dữ liệu
+### 4.2. Tags and Data Origin
 
-Các tag trong thông điệp bổ sung ngữ cảnh trực tiếp. Agent có thể bổ sung tag hoặc thông tin nguồn theo cấu hình và khả năng nhận diện workload.
+Tags in the message add direct context. The Agent may append tags or source information based on configuration and workload detection capabilities.
 
-Cần kiểm tra kết quả cuối cùng. Nếu Agent đã được cấu hình `env:prod` nhưng bài thử gửi `env:lab`, có thể xuất hiện ngữ cảnh mâu thuẫn theo cách tuyến thu thập xử lý. Môi trường học nên dùng một cấu hình thống nhất.
+Check the final result. If the Agent is configured with `env:prod` while the test sends `env:lab`, conflicting context may appear depending on how the collection pipeline processes it. Learning environments should use a unified configuration.
 
-Thông điệp mẫu không có timestamp riêng. Thời gian dữ liệu được xử lý gắn với việc Agent tiếp nhận và chu kỳ xử lý của tuyến này. Nó không phải bản ghi lịch sử có timestamp tùy ý của một sự kiện trước đó.
+The sample message has no separate timestamp. The time data is processed is tied to when the Agent receives it and the pipeline's flush interval. It is not a historical record with an arbitrary timestamp of an earlier event.
 
-## 5. Gửi một gauge bằng PowerShell
+## 5. Sending a Gauge with PowerShell
 
-Trong terminal của môi trường có thể tiếp cận Agent, chạy đoạn sau sau khi xác nhận địa chỉ và cổng:
+In a terminal within an environment that can reach the Agent, run the following after confirming the address and port:
 
 ```powershell
 $dogStatsdHost = '127.0.0.1'
@@ -173,32 +173,32 @@ finally {
 }
 ```
 
-Đoạn mã:
+This code snippet:
 
-1. Tạo một thông điệp gauge có giá trị 7.
-2. Mã hóa thông điệp thành byte.
-3. Gửi một datagram UDP đến đầu nhận được chọn.
-4. Đóng tài nguyên mạng sau khi gửi.
+1. Creates a gauge message with value 7.
+2. Encodes the message into bytes.
+3. Sends a UDP datagram to the chosen receiver.
+4. Closes the network resource after sending.
 
-Không có khóa thật hoặc dữ liệu cá nhân trong thông điệp. Các tag chỉ mô tả service và môi trường học.
+There are no real keys or personal data in the message. The tags describe only the service and learning environment.
 
-### 5.1. Giá trị trả về của Send chứng minh điều gì?
+### 5.1. What Does the Return Value of Send Prove?
 
-Một lệnh gửi UDP không có phản hồi xác nhận việc Datadog cuối cùng đã lưu metric. Giá trị byte trả về cho biết thao tác gửi ở lớp tương ứng đã thực hiện được, không chứng minh Agent đã phân tích đúng hoặc dữ liệu đã đi qua mọi chặng.
+A UDP send command has no acknowledgment confirming that Datadog ultimately stored the metric. The returned byte count shows that the send operation at the corresponding layer succeeded; it does not prove the Agent parsed it correctly or that data passed through every stage.
 
-UDP có thể mất gói do nhiều nguyên nhân như đầu nhận không hoạt động, sai địa chỉ, bộ đệm đầy hoặc vấn đề mạng. Một lỗi có thể không hiện ngay ở phía gửi.
+UDP can drop packets for many reasons such as an inactive receiver, wrong address, full buffers, or network issues. An error may not appear immediately on the sending side.
 
-Vì vậy, bài thực hành phải có bước kiểm tra tại Agent và bước tìm metric trong Datadog.
+Therefore, the exercise must include a verification step at the Agent and a step to locate the metric in Datadog.
 
-### 5.2. Có thể gửi từ ứng dụng khác không?
+### 5.2. Can It Be Sent from Another Application?
 
-Có. Các ngôn ngữ có thể dùng thư viện DogStatsD phù hợp để cung cấp API cho gauge, counter, tag, buffer và đóng/flush tài nguyên. Ví dụ gửi datagram thô giúp nhìn rõ giao thức, chưa phải mẫu đầy đủ cho việc quản lý telemetry trong một ứng dụng production.
+Yes. Languages can use appropriate DogStatsD libraries that provide APIs for gauges, counters, tags, buffering, and closing/flushing resources. The raw datagram example helps show the protocol clearly, and is not yet a complete pattern for managing telemetry in a production application.
 
-Khi dùng thư viện, cần hiểu nó gửi ngay hay gom lô, xử lý lỗi thế nào và làm gì khi ứng dụng kết thúc. Một ứng dụng ngắn có thể thoát trước khi dữ liệu trong bộ đệm của thư viện được gửi nếu không tuân theo vòng đời được hỗ trợ.
+When using a library, understand whether it sends immediately or batches, how it handles errors, and what happens when the application exits. A short-lived application may exit before data in the library's buffer is sent if supported lifecycle handling is not followed.
 
-## 6. Tạo một dãy giá trị dễ quan sát
+## 6. Creating an Observable Sequence of Values
 
-Một điểm đơn lẻ có thể khó nhìn trên biểu đồ hoặc rơi vào một mức tổng hợp rộng. Có thể gửi lại cùng metric với vài giá trị, vẫn giữ nguyên tên và tag:
+A single point can be hard to spot on a chart or fall into a wide aggregation bucket. You can send the same metric again with a few values while keeping the same name and tags:
 
 ```powershell
 $dogStatsdHost = '127.0.0.1'
@@ -225,167 +225,167 @@ finally {
 }
 ```
 
-Vòng lặp hữu hạn và chỉ gửi ba datagram. Khoảng chờ 15 giây là lựa chọn minh họa cho bài học, không phải bảo đảm rằng mọi biểu đồ sẽ hiển thị đúng ba điểm riêng biệt.
+The loop is finite and sends only three datagrams. The 15-second sleep is an illustrative choice for the lesson, not a guarantee that every chart will display three distinct points.
 
-Agent có chu kỳ gom và gửi, còn truy vấn có phép tổng hợp theo thời gian. Với gauge, nhiều giá trị của cùng ngữ cảnh trong một khoảng xử lý có thể được rút gọn theo ngữ nghĩa gauge, thay vì giữ mọi lần gửi như ba bản ghi sự kiện.
+The Agent has an aggregation and flush cycle, and queries perform time aggregation. For gauges, multiple values for the same context within a processing interval may be reduced according to gauge semantics rather than keeping every send as three separate event records.
 
-Nếu chỉ thấy một vài điểm hoặc giá trị được làm phẳng, hãy kiểm tra cửa sổ, độ rộng biểu đồ và rollup trước khi gửi thêm dữ liệu liên tục.
+If you see only a few points or values appear flattened, inspect the window, chart width, and rollup before sending more continuous data.
 
-## 7. Xác minh tại Agent
+## 7. Verifying at the Agent
 
-### 7.1. Kiểm tra đầu nhận
+### 7.1. Checking the Receiver
 
-Trạng thái Agent có thể cho biết DogStatsD có hoạt động, có nhận gói và có lỗi xử lý hay không theo thông tin bản triển khai cung cấp.
+Agent status can indicate whether DogStatsD is running, receiving packets, and encountering processing errors, according to what the deployed version provides.
 
-Khi gửi bài thử, quan sát thay đổi tương ứng trong một khoảng thời gian ngắn. Nếu môi trường có nhiều ứng dụng cùng gửi, bộ đếm tổng tăng không tự chứng minh gói của bài học đã được parse đúng. Cần kết hợp với việc tìm đúng tên metric ở phía Datadog.
+When sending the test, observe corresponding changes over a short period. If the environment has multiple applications sending at once, an increase in the total packet counter alone does not prove your lesson's packet was parsed properly. Combine this with locating the exact metric name in Datadog.
 
-Có thể dùng công cụ hệ điều hành để kiểm tra UDP listener. Ví dụ trên Windows:
+You can use OS tools to check the UDP listener. For example on Windows:
 
 ```powershell
 Get-NetUDPEndpoint -LocalPort 8125
 ```
 
-Quyền, công cụ và kết quả phụ thuộc môi trường. Một socket đang lắng nghe chưa chứng minh thông điệp hợp lệ, đường gửi đi Datadog khỏe hoặc Agent đó thuộc đúng organization.
+Permissions, tools, and results depend on the environment. A listening socket does not prove the message is valid, the delivery path to Datadog is healthy, or that the Agent belongs to the right organization.
 
-### 7.2. Phân biệt lỗi đầu vào và lỗi đầu ra
+### 7.2. Distinguishing Input Errors from Output Errors
 
-| Chặng | Lỗi có thể xảy ra |
+| Stage | Possible Errors |
 | --- | --- |
-| Ứng dụng/terminal đến Agent | Sai địa chỉ, sai port, nhầm TCP với UDP, khác network namespace |
-| Parse DogStatsD | Tên/giá trị/kiểu hoặc định dạng tag không hợp lệ |
-| Xử lý tại Agent | Giới hạn hoặc dữ liệu bị bỏ theo tình trạng hệ thống |
-| Agent đến Datadog | Site, API key, proxy, TLS, mạng hoặc lỗi tiếp nhận |
-| Datadog đến truy vấn | Sai khoảng thời gian, tên metric, tag, quyền hoặc độ trễ |
+| App/terminal to Agent | Wrong address, wrong port, confusing TCP with UDP, different network namespace |
+| DogStatsD parsing | Invalid metric name/value/type or tag formatting |
+| Processing at Agent | Limits or data dropped based on system state |
+| Agent to Datadog | Site, API key, proxy, TLS, network, or intake errors |
+| Datadog to query | Wrong timeframe, metric name, tags, permissions, or latency |
 
-Agent nhận được gói không đủ để bỏ qua các chặng phía sau. Ngược lại, Agent gửi metrics hạ tầng tốt không chứng minh đầu nhận DogStatsD đã nhận gói từ ứng dụng.
+The Agent receiving packets is not enough to skip downstream stages. Conversely, the Agent sending infrastructure metrics cleanly does not prove the DogStatsD receiver got packets from the application.
 
-### 7.3. Kiểm tra đúng Agent
+### 7.3. Checking the Right Agent
 
-Nếu có nhiều Agent trong cùng môi trường, cần biết thông điệp đang đến tiến trình nào. Loopback, port mapping hoặc địa chỉ service có thể khiến dữ liệu đi khác dự kiến.
+If there are multiple Agents in the same environment, you need to know which process messages are reaching. Loopback, port mapping, or service addresses can send data elsewhere than intended.
 
-Gắn tag ổn định để nhận diện bài học và đối chiếu với nguồn host/container khi thông tin đó có sẵn. Tránh sửa hostname tùy ý chỉ để ép kết quả trông giống nguồn mong muốn.
+Attach stable tags to identify the lesson and cross-check against host/container sources when that information is available. Avoid arbitrarily changing the hostname just to force results to look like the expected source.
 
-## 8. Tìm custom metric trong Datadog
+## 8. Finding the Custom Metric in Datadog
 
-Sau khi gửi, chờ đường thu thập và xử lý có thời gian hoạt động. Mở chức năng khám phá hoặc truy vấn metrics trong đúng organization, chọn khoảng thời gian chứa bài thử và tìm:
+After sending, wait for the collection and processing path to run. Open metrics exploration or querying in the right organization, select a timeframe containing the test, and search for:
 
 ```text
 learning.lab.queue_depth
 ```
 
-Một truy vấn minh họa:
+An illustrative query:
 
 ```text
 avg:learning.lab.queue_depth{env:lab,service:learning-checkout-api}
 ```
 
-Truy vấn lọc môi trường và service của bài học, rồi lấy trung bình giữa các chuỗi phù hợp tại mức tổng hợp tương ứng. Với một nguồn duy nhất, nó giúp nhìn giá trị gauge đó. Nếu có nhiều nguồn cùng tên và tag, kết quả là trung bình của phạm vi khớp, không tự đại diện một hàng đợi riêng.
+The query filters by the lesson's environment and service, then averages across matching series at the corresponding aggregation level. With a single source, it shows that gauge value. If multiple sources share the same name and tags, the result is the average across the matching scope, not automatically representing a single queue.
 
-### 8.1. Xác nhận những gì?
+### 8.1. What to Confirm?
 
-- Tên metric đúng, không có tên gần giống do lỗi gõ.
-- Metric có dữ liệu sau thời điểm thử.
-- Tag `env` và `service` có giá trị dự kiến.
-- Giá trị có quy mô phù hợp, chẳng hạn quanh 3, 7 hoặc 2 tùy tổng hợp.
-- Nguồn liên quan phù hợp nếu hệ thống cung cấp host hoặc ngữ cảnh workload.
-- Kiểu và đơn vị được hiểu đúng.
+- The metric name is exact, with no near-miss names from typos.
+- The metric has data after the test timestamp.
+- The `env` and `service` tags have the expected values.
+- Values are on the expected scale, such as around 3, 7, or 2 depending on aggregation.
+- Related sources match if the system provides host or workload context.
+- Type and units are interpreted properly.
 
-Có thể đặt đơn vị metadata phù hợp cho metric theo khả năng được cung cấp. Việc thay nhãn đơn vị không tự chuyển đổi giá trị nguồn. Nếu nguồn gửi mili giây nhưng người dùng chỉ đổi nhãn thành giây, số liệu vẫn cần được xử lý đúng về mặt đơn vị.
+You can set appropriate unit metadata on the metric according to available capabilities. Changing the unit label does not automatically convert source values. If the source sends milliseconds and someone only changes the label to seconds, the numbers still need proper unit handling.
 
-### 8.2. Chọn phép tổng hợp theo ý nghĩa hàng đợi
+### 8.2. Choosing Aggregation Based on Queue Semantics
 
-Giả sử nhiều worker cùng gửi giá trị của một hàng đợi dùng chung. Cộng chúng có thể đếm lặp cùng lượng backlog. Nếu mỗi worker có hàng đợi riêng, tổng có thể là đại lượng cần xem.
+Suppose multiple workers all report the value of one shared queue. Summing them could double-count the same backlog. If each worker has its own queue, the sum might be the quantity you want to see.
 
-Phải xác định metric đang đo cái gì trước khi chọn `sum`, `avg` hay phân nhóm. Một biểu đồ hợp lệ về cú pháp vẫn có thể trả lời sai câu hỏi nghiệp vụ.
+You must determine what the metric measures before choosing `sum`, `avg`, or grouping. A syntactically valid chart can still answer the wrong business question.
 
-Khi cần tách nguồn, có thể phân nhóm theo thuộc tính phù hợp đã có, chẳng hạn host hoặc một tên hàng đợi có tập giá trị được quản lý. Tránh dùng định danh mỗi job làm một chiều metric.
+When sources need to be separated, group by an appropriate existing attribute, such as host or a queue name with a managed set of values. Avoid using each job's identifier as a metric dimension.
 
-### 8.3. Khoảng trống và nội suy
+### 8.3. Gaps and Interpolation
 
-Sau ba giá trị thử, chương trình dừng gửi. Khoảng trống sau đó có thể là hành vi dự kiến của lab. Các lựa chọn nội suy hoặc hiển thị có thể làm đường trông liền hơn; cần đọc cấu hình truy vấn trước khi diễn giải là nguồn vẫn đang đo.
+After the three test values, the script stops sending. The subsequent gap can be expected lab behavior. Interpolation or display options can make the line look continuous; read the query configuration before interpreting it as the source still measuring.
 
-Trong ứng dụng thật, metric trạng thái như queue depth thường cần một nhịp đo phù hợp. Không có điểm mới khác với việc nguồn đã chủ động gửi giá trị 0. Nếu hàng đợi trống, gửi 0 khi đó là kết quả đo đúng và chính sách thu thập yêu cầu.
+In a real application, a state metric like queue depth usually needs an appropriate measurement cadence. Having no new points differs from the source actively sending 0. If the queue is empty, send 0 when that is the accurate measurement and required by the collection policy.
 
-## 9. Tag, cardinality và chi phí custom metrics
+## 9. Tags, Cardinality, and Custom Metric Costs
 
-Một metric có thể tạo nhiều chuỗi theo tổ hợp tag và ngữ cảnh nguồn. Chẳng hạn, service, môi trường, region và tên queue tạo các chiều phân loại; số tổ hợp thực sự xuất hiện ảnh hưởng số lượng chuỗi.
+A metric can generate many series depending on combinations of tags and source context. For example, service, environment, region, and queue name create classification dimensions; the number of combinations that actually occur affects series count.
 
-Trong bài, tập tag nhỏ và ổn định:
+In this lesson, the tag set is small and stable:
 
 ```text
 env:lab
 service:learning-checkout-api
 ```
 
-Một thiết kế kém phù hợp cho metric trạng thái là thêm:
+A poorly suited design for a state metric would be adding:
 
 ```text
-request_id:<một giá trị mới cho mỗi request>
-customer_email:<địa chỉ riêng>
-full_url:<URL có tham số thay đổi>
+request_id:<a new value for every request>
+customer_email:<individual address>
+full_url:<URL with changing parameters>
 ```
 
-Những giá trị này có thể tạo cardinality cao và mang dữ liệu không cần thiết. Một định danh có ích trong log hoặc trace không mặc nhiên cần trở thành tag của metric.
+These values can create high cardinality and carry unnecessary data. An identifier useful in logs or traces does not automatically belong as a metric tag.
 
-Khối lượng datagram gửi và số custom metric được ghi nhận sử dụng không phải cùng một đại lượng. Cần theo dõi cách tài khoản tính và báo cáo sử dụng thực tế, đồng thời quản lý số chuỗi, tag và chính sách thu thập. Gửi ít datagram nhưng tạo nhiều ngữ cảnh duy nhất vẫn có thể là một thiết kế khó vận hành.
+Datagram send volume and recorded custom metric usage are not the same quantity. Track how the account counts and reports actual usage while managing series count, tags, and collection policies. Sending few datagrams that create many unique contexts can still be difficult to operate.
 
-## 10. Những lỗi thường gặp trong lần gửi đầu
+## 10. Common Errors on First Send
 
-| Triệu chứng | Khả năng cần kiểm tra | Hướng xử lý |
+| Symptom | Possibilities to Check | Resolution |
 | --- | --- | --- |
-| Lệnh gửi trả byte nhưng không có metric | UDP chưa được nhận hoặc pipeline phía sau lỗi | Kiểm tra listener, Agent và nơi nhận đầu cuối |
-| Agent ở container không nhận từ máy khác | Địa chỉ, port mapping, non-local traffic hoặc chính sách mạng | Vẽ đúng network namespace và chỉ mở tuyến cần thiết |
-| Metric không xuất hiện với tag dự kiến | Định dạng tag hoặc tag bị cấp từ nhiều lớp | Kiểm tra thông điệp và ngữ cảnh cuối cùng |
-| Thấy giá trị trung bình khác số vừa gửi | Có nhiều nguồn hoặc tổng hợp theo thời gian | Tách nguồn, thu hẹp thời gian và đọc phép tổng hợp |
-| Gửi ba giá trị nhanh nhưng chỉ thấy một | Gauge được gom theo khoảng | Giãn bài thử có giới hạn, hiểu chu kỳ gom và rollup |
-| Tìm ở organization hiện tại không thấy | Agent gửi khác site/organization | Kiểm tra cấu hình đích và khóa tương ứng |
-| Counter hiển thị số nhỏ khác kỳ vọng | Đang đọc tốc độ thay vì số lượng theo khoảng | Dùng đúng loại và phép biểu diễn; không đổi metric thành gauge để che sai nghĩa |
-| Không có điểm sau khi script dừng | Bài thử đã ngừng đo | Phân biệt dữ liệu thiếu với giá trị 0 |
-| Số chuỗi tăng mạnh | Tag quá nhiều giá trị hoặc nguồn bị nhân | Xem các chiều tag và cách triển khai |
+| Send command returns bytes but no metric | UDP not received or downstream pipeline error | Check listener, Agent, and final receiver |
+| Containerized Agent does not receive from another machine | Address, port mapping, non-local traffic, or network policy | Map out network namespaces and open only the needed path |
+| Metric does not appear with expected tags | Tag format or tags applied across multiple layers | Check the message and final context |
+| Average differs from the number just sent | Multiple sources or time aggregation | Split sources, narrow timeframe, and read aggregation |
+| Sent three values quickly but see only one | Gauge aggregated by interval | Space out bounded test sends, understand flush interval and rollup |
+| Not found in current organization | Agent sending to a different site/organization | Check destination config and corresponding key |
+| Counter shows unexpected small numbers | Reading rate instead of count over interval | Use proper type and representation; do not switch metric to gauge to hide semantic mismatch |
+| No points after script stops | Test stopped measuring | Distinguish missing data from value 0 |
+| Series count surges | Tags with too many values or multiplied sources | Review tag dimensions and deployment |
 
-Nếu đổi tên hoặc kiểu metric để thử, ghi lại thay đổi để không nhầm dữ liệu cũ với dữ liệu mới. Tránh tạo hàng loạt tên metric ngẫu nhiên khi mục tiêu chỉ là kiểm tra một lỗi định dạng.
+If you change the metric name or type while testing, record the change so old data is not confused with new data. Avoid creating lots of random metric names when the goal is only to check a formatting error.
 
-## 11. Đưa bài học vào ứng dụng thật
+## 11. Bringing the Lesson into Real Applications
 
-Sau khi đã chứng minh đường đi, việc instrument ứng dụng cần thêm một số quyết định:
+Once the path is proven, instrumenting an application requires additional decisions:
 
-### 11.1. Đặt điểm đo đúng nơi
+### 11.1. Placing Measurement Points in the Right Place
 
-Queue depth cần đo trạng thái của đúng hàng đợi. Counter cho số giao dịch thành công cần được tăng ở mốc thành công đã thống nhất, tránh tăng ở mỗi lần retry nếu đại lượng cần là kết quả nghiệp vụ duy nhất.
+Queue depth needs to measure the state of the exact queue. A counter for successful transactions needs to be incremented at the agreed success milestone, avoiding increments on every retry if the quantity needed is unique business outcomes.
 
-Định nghĩa này quan trọng hơn câu lệnh gửi. Một metric truyền được nhưng đếm sai vẫn dẫn đến dashboard và cảnh báo sai.
+This definition matters more than the send statement itself. A metric that transmits cleanly but counts inaccurately still leads to wrong dashboards and alerts.
 
-### 11.2. Quản lý vòng đời thư viện
+### 11.2. Managing Library Lifecycle
 
-Thư viện có thể gom lô hoặc gửi bất đồng bộ. Ứng dụng cần tuân theo cơ chế flush/close được hỗ trợ khi kết thúc, đặc biệt với job ngắn. Theo dõi thông tin lỗi hoặc dữ liệu bị bỏ nếu thư viện cung cấp.
+Libraries may batch or send asynchronously. Applications need to follow supported flush/close mechanisms on exit, especially for short-lived jobs. Monitor error or dropped-data information if the library exposes it.
 
-Telemetry cũng tiêu thụ CPU, bộ nhớ và mạng. Cần chọn nhịp đo cùng cách gom phù hợp, tránh gửi quá dày mà không tạo thêm giá trị quan sát.
+Telemetry also consumes CPU, memory, and network. Choose an appropriate measurement cadence and batching method, avoiding overly frequent sends that add no observability value.
 
-### 11.3. Có nguồn chân lý cho trường hợp cần độ chính xác cao
+### 11.3. Having a Source of Truth When High Precision Is Needed
 
-UDP và pipeline metrics có mục tiêu quan sát với các giới hạn truyền, tổng hợp và lưu giữ. Không mặc định custom metric là sổ cái đầy đủ để khôi phục từng giao dịch.
+UDP and metrics pipelines serve observability purposes with limits on delivery, aggregation, and retention. Do not assume custom metrics are a complete ledger for reconstructing every transaction.
 
-Với chỉ tiêu nghiệp vụ quan trọng, cần hiểu yêu cầu độ chính xác và cơ chế đối chiếu với dữ liệu giao dịch phù hợp. Metrics có thể giúp phát hiện bất thường nhanh; việc xác nhận từng kết quả có thể cần nguồn dữ liệu khác.
+For critical business metrics, understand precision requirements and reconciliation mechanisms against appropriate transactional data. Metrics can help detect anomalies quickly; verifying individual outcomes may require another data source.
 
-### 11.4. Từ metric đến dashboard và monitor
+### 11.4. From Metric to Dashboard and Monitor
 
-Sau bài học, có thể đưa gauge lên một dashboard với tên, đơn vị và phạm vi rõ ràng. Khi thiết kế monitor, cần chọn ngưỡng, cửa sổ, cách xử lý dữ liệu thiếu cùng nơi nhận phù hợp.
+After this lesson, you can place the gauge on a dashboard with clear name, units, and scope. When designing a monitor, choose thresholds, evaluation window, missing-data handling, and appropriate notification targets.
 
-Đừng dùng ngay một ngưỡng production từ các giá trị tổng hợp 3, 7, 2. Dữ liệu lab giúp xác nhận cơ chế, còn ngưỡng vận hành cần dựa trên công suất, baseline và mức ảnh hưởng của hệ thống thật.
+Do not immediately set production thresholds from the synthetic values 3, 7, 2. Lab data helps verify mechanics, while operational thresholds must be based on capacity, baselines, and real system impact.
 
-## 12. Bài thực hành và tiêu chí hoàn thành
+## 12. Hands-On Exercise and Completion Criteria
 
-Thực hiện trong môi trường được phép:
+Perform in an authorized environment:
 
-1. Xác định Agent nhận DogStatsD ở đâu và đường gửi đến organization/site nào.
-2. Viết hợp đồng cho `learning.lab.queue_depth`: ý nghĩa, kiểu, đơn vị và nguồn.
-3. Gửi gauge giá trị 7 bằng đoạn PowerShell.
-4. Kiểm tra đầu nhận Agent và tình trạng gửi liên quan.
-5. Tìm đúng tên metric cùng tag trong Datadog.
-6. Gửi dãy tổng hợp 3, 7, 2 với số lần hữu hạn rồi giải thích biểu đồ.
-7. Xác định phép tổng hợp giữa các nguồn và theo thời gian đang dùng.
-8. Giải thích vì sao byte gửi thành công chưa chứng minh dữ liệu đã được lưu.
-9. Nêu một tag phù hợp và một tag nên tránh cho metric này.
-10. Dừng script, ghi thời gian và giải thích khoảng không có dữ liệu mới sau đó.
+1. Identify where the Agent receives DogStatsD and which organization/site the delivery path points to.
+2. Write the contract for `learning.lab.queue_depth`: meaning, type, unit, and source.
+3. Send a gauge value of 7 using the PowerShell snippet.
+4. Check the Agent receiver and related delivery health.
+5. Locate the exact metric name and tags in Datadog.
+6. Send the synthetic sequence 3, 7, 2 a finite number of times, then explain the chart.
+7. Identify the spatial and temporal aggregations in use.
+8. Explain why successful sent bytes do not prove data has been stored.
+9. Name one suitable tag and one tag to avoid for this metric.
+10. Stop the script, record the time, and explain the subsequent gap with no new data.
 
-Báo cáo kết quả nên có tên metric, tag, môi trường gửi, khoảng thử, bằng chứng tại Agent và một truy vấn Datadog có dữ liệu mới. Nếu chưa thành công, chỉ rõ ranh giới đã xác nhận và bước còn thiếu. Khi làm được điều đó, người học đã hoàn thành một đường custom metric từ nguồn qua DogStatsD đến khả năng truy vấn, đồng thời hiểu các giới hạn cần giữ khi mở rộng sang ứng dụng thật.
+The results report should include the metric name, tags, sending environment, test window, evidence at the Agent, and a Datadog query showing fresh data. If unsuccessful, clearly state the verified boundary and the missing step. Once accomplished, the learner has completed a custom metric path from source through DogStatsD to queryability, while understanding the constraints to maintain when scaling to real applications.

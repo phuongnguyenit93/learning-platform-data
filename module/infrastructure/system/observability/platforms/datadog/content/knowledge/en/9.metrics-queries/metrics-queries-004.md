@@ -1,237 +1,237 @@
-# Phân biệt as_count, as_rate, rate và derivative
+# Distinguishing as_count, as_rate, rate, and derivative
 
-Một đường request có giá trị 2 có thể mang nghĩa 2 request trong một khoảng thu thập, 2 request mỗi giây hoặc mức tăng của tốc độ request. Chọn sai phép chuyển đổi có thể tạo biểu đồ hợp lệ nhưng sai đơn vị và sai kết luận vận hành.
+A request line with a value of 2 can mean 2 requests in a collection interval, 2 requests per second, or an increase in request rate. Choosing the wrong conversion can produce a valid graph with the wrong unit and wrong operational conclusions.
 
-Bài này phân biệt cách hiển thị COUNT/RATE với cách tính độ thay đổi của một chuỗi. Bạn sẽ học cách đọc nguồn dữ liệu, chọn `as_count()`, `as_rate()` hoặc `derivative()`, xử lý ý nghĩa của từ “rate” và kiểm tra tác động lên monitor.
+This lesson distinguishes displaying COUNT/RATE from computing the rate of change of a series. You will learn how to inspect the data source, choose `as_count()`, `as_rate()`, or `derivative()`, handle the meanings of the word "rate", and verify the impact on monitors.
 
-## 1. Đọc từ rate theo đúng ngữ cảnh
+## 1. Reading the Word Rate in Context
 
-| Tên hoặc cách dùng | Nó là gì? | Câu hỏi cần trả lời |
+| Name or usage | What is it? | Question to answer |
 |---|---|---|
-| `RATE` trong loại metric | Dữ liệu biểu diễn biến thiên đã chuẩn hóa theo giây | Giá trị đã có đơn vị mỗi giây chưa? |
-| `.as_rate()` trong truy vấn | Modifier để hiển thị metric COUNT/RATE ở dạng tốc độ | Muốn xem bao nhiêu sự kiện mỗi giây? |
-| `.as_count()` trong truy vấn | Modifier để hiển thị số lượng theo bucket thời gian | Muốn xem bao nhiêu sự kiện trong mỗi bucket? |
-| Nhóm Rate functions | Các hàm phân tích thay đổi như `per_second()`, `diff()`, `derivative()` | Đang biến đổi chuỗi bằng phép toán nào? |
-| `self.rate(...)` trong Agent check | Hàm xử lý giá trị mẫu ở phía thu thập | Đầu vào là số tích lũy hay tốc độ đã tính? |
-| Rate như thuật ngữ nghiệp vụ | Tốc độ hoặc tỷ lệ, tùy đại lượng | Đơn vị là request/s hay phần trăm lỗi? |
+| `RATE` in metric type | Data representing change normalized per second | Are the values already in per-second units? |
+| `.as_rate()` in a query | Modifier to display COUNT/RATE metrics as a rate | Do you want to see how many events per second? |
+| `.as_count()` in a query | Modifier to display counts per time bucket | Do you want to see how many events in each bucket? |
+| Rate functions group | Functions analyzing change like `per_second()`, `diff()`, `derivative()` | By which mathematical operation is the series being transformed? |
+| `self.rate(...)` in an Agent check | Function processing sample values on the collection side | Is the input a cumulative number or an already-computed rate? |
+| Rate as a business term | Speed or ratio, depending on quantity | Is the unit requests/s or error percentage? |
 
-Không suy ra một hàm truy vấn `rate()` phổ quát chỉ từ tên bài hoặc từ một ví dụ của SDK khác. Trong cú pháp Datadog của bài, hãy dùng đúng modifier hoặc tên hàm mà trình soạn thảo hỗ trợ. Nhóm Rate của Datadog có các hàm được đặt tên rõ như `per_second()` và `derivative()`. [Rate functions](https://docs.datadoghq.com/dashboards/functions/rate/).
+Do not infer a universal `rate()` query function merely from the lesson title or from an example in another SDK. In this lesson's Datadog syntax, use the exact modifiers or function names supported by the editor. Datadog's Rate function group has clearly named functions such as `per_second()` and `derivative()`. [Rate functions](https://docs.datadoghq.com/dashboards/functions/rate/).
 
-Một “error rate” bằng 2% là tỷ lệ số lỗi trên tổng request, không cùng đại lượng với throughput bằng 2 request/s. Tên chứa chữ rate chưa đủ để chọn phép toán.
+An "error rate" of 2% is a ratio of errors over total requests, not the same quantity as a throughput of 2 requests/s. A name containing the word rate is not enough to pick the operation.
 
-## 2. Phân biệt ba dạng dữ liệu đầu vào
+## 2. Distinguishing Three Input Data Forms
 
-Trước khi thêm hàm, xác định mỗi giá trị gửi lên có nghĩa gì.
+Before adding a function, determine what each submitted value means.
 
-| Dạng giá trị nguồn | Ví dụ | Ý nghĩa |
+| Source value form | Example | Meaning |
 |---|---|---|
-| Số sự kiện trong khoảng | 20 request trong 10 giây vừa qua | Một delta theo khoảng |
-| Tốc độ đã chuẩn hóa | 2 request/s cho khoảng vừa qua | Đã chia số sự kiện cho thời gian |
-| Bộ đếm tích lũy | 1.000 rồi 1.020 request từ khi tiến trình bắt đầu | Cần lấy chênh lệch để biết số mới phát sinh |
-| Gauge trạng thái | Hàng đợi có 7 rồi 12 phần tử | Mức hiện tại có thể tăng hoặc giảm tự nhiên |
+| Events in interval | 20 requests in the last 10 seconds | A delta over an interval |
+| Normalized rate | 2 requests/s for the past interval | Events already divided by time |
+| Cumulative counter | 1,000 then 1,020 requests since process start | Must take difference to know newly occurred events |
+| State gauge | Queue has 7 then 12 items | Current level can rise or fall naturally |
 
-COUNT của Datadog biểu diễn lượng sự kiện trong một khoảng, còn RATE biểu diễn lượng sự kiện mỗi giây. Loại gửi và loại trong ứng dụng có thể khác nhau; phải xem cả tài liệu nguồn lẫn metadata của metric. [Metrics Types](https://docs.datadoghq.com/metrics/types/).
+Datadog COUNT represents the number of events in an interval, while RATE represents the number of events per second. The submitted type and the in-app type can differ; you must inspect both the source documentation and the metric's metadata. [Metrics Types](https://docs.datadoghq.com/metrics/types/).
 
-Một metric tên `requests_total` có thể được integration xử lý thành delta trước khi tới Datadog. Một metric tên `requests_per_second` có thể được lưu như GAUGE. Đọc tên để tìm hiểu, sau đó xác minh loại và cách gửi; đừng xem hậu tố là hợp đồng toán học.
+A metric named `requests_total` might be turned into a delta by an integration before reaching Datadog. A metric named `requests_per_second` might be stored as GAUGE. Read the name to get a clue, then verify the type and submission method; do not treat a suffix as a mathematical contract.
 
-Các bước xác minh tối thiểu:
+Minimum verification steps:
 
-1. Tìm nơi metric được tạo hoặc tài liệu của integration.
-2. Xem in-app type trong Metrics Catalog.
-3. Xem đơn vị và interval liên quan.
-4. Kiểm tra chuỗi mẫu của một nguồn riêng.
-5. Xác định muốn số lượng, tốc độ hay độ thay đổi của chính tốc độ đó.
+1. Find where the metric is created or the integration documentation.
+2. Check the in-app type in Metrics Catalog.
+3. Check the unit and associated interval.
+4. Inspect a sample series from a single source.
+5. Determine whether you want a count, a rate, or the change of that rate itself.
 
-## 3. as_count(): số lượng theo bucket thời gian
+## 3. as_count(): Counts per Time Bucket
 
-Ví dụ một metric đã được thu thập đúng dưới dạng COUNT hoặc RATE để biểu diễn request mới phát sinh:
+Example of a metric properly collected as COUNT or RATE to represent newly occurred requests:
 
 ```text
 sum:learning.requests.completed{env:lab,service:checkout-api}.as_count()
 ```
 
-Ý định là gộp các nguồn trong scope và xem số request theo mỗi bucket của truy vấn. `sum:` đầu biểu thức gộp theo nguồn; `as_count()` liên quan cách biểu diễn theo thời gian.
+The intent is to aggregate sources in scope and view request counts per query bucket. The leading `sum:` aggregates across sources; `as_count()` relates to representation over time.
 
-Nếu muốn thử bucket 60 giây:
+If you want to test 60-second buckets:
 
 ```text
 sum:learning.requests.completed{env:lab,service:checkout-api}.rollup(sum,60).as_count()
 ```
 
-Datadog vẫn áp dụng giới hạn rollup của truy vấn. Chọn khoảng thời gian phù hợp để bucket thử không bị một rollup bắt buộc lớn hơn thay thế.
+Datadog still applies query rollup limits. Choose a suitable time range so the test bucket is not replaced by a larger forced rollup.
 
-Với COUNT, modifier đặt tổng hợp thời gian theo SUM và không nội suy. Với RATE, nó còn chuyển đổi từ biểu diễn đã chuẩn hóa bằng interval liên quan. Số trên một điểm của biểu đồ phụ thuộc bucket; không coi nó là tổng tích lũy từ lúc dịch vụ khởi động. [Metric Type Modifiers](https://docs.datadoghq.com/metrics/custom_metrics/type_modifiers/).
+For COUNT, the modifier sets time aggregation to SUM and disables interpolation. For RATE, it also converts from the normalized representation using the associated interval. The number at a point on the graph depends on the bucket; do not treat it as a cumulative total since service startup. [Metric Type Modifiers](https://docs.datadoghq.com/metrics/custom_metrics/type_modifiers/).
 
-Một tổng theo cửa sổ cần thêm quyết định tổng hợp các bucket trong cửa sổ đó. Ví dụ, 120 request trong mỗi phút không có nghĩa Query Value lấy trung bình 15 phút sẽ tự hiện tổng 1.800. Phải kiểm tra phép giảm kết quả theo thời gian mà widget hoặc monitor đang dùng.
+A window total requires an additional decision on aggregating buckets within that window. For example, 120 requests per minute does not mean a Query Value taking a 15-minute average will automatically show a total of 1,800. You must check the time reduction operation the widget or monitor uses.
 
-## 4. as_rate(): xem lượng sự kiện mỗi giây
+## 4. as_rate(): Viewing Events per Second
 
-Cùng nguồn dữ liệu, đổi sang dạng tốc độ:
+Same data source, switched to rate form:
 
 ```text
 sum:learning.requests.completed{env:lab,service:checkout-api}.as_rate()
 ```
 
-Hoặc thử bucket 60 giây:
+Or testing 60-second buckets:
 
 ```text
 sum:learning.requests.completed{env:lab,service:checkout-api}.rollup(sum,60).as_rate()
 ```
 
-`as_rate()` không có nghĩa “lấy đạo hàm của bất kỳ chuỗi nào”. Nó dùng loại metric và interval để biểu diễn tốc độ phù hợp. Đặc biệt, một RATE đã mang đơn vị request/s không cần bị lấy chênh lệch giữa hai điểm chỉ để tiếp tục biểu diễn request/s.
+`as_rate()` does not mean "take the derivative of any series". It uses the metric type and interval to represent the appropriate rate. In particular, a RATE already carrying units of requests/s does not need a difference taken between two points just to keep representing requests/s.
 
-Với RATE, hành vi chuẩn hóa còn phụ thuộc metadata interval. Tài liệu hiện hành mô tả việc giới hạn độ nhỏ của rollup theo interval, điều chỉnh các bucket và xử lý bucket cuối chưa đầy; khi thiếu metadata interval, đường tính có thể dùng AVG. Vì vậy, không rút gọn mọi trường hợp thành “cộng các điểm rồi chia thêm cho số giây” mà bỏ qua cách dữ liệu đã được chuẩn hóa.
+For RATE, normalization behavior also depends on interval metadata. Current documentation describes bounding rollup granularity by interval, adjusting buckets, and handling the incomplete final bucket; when interval metadata is missing, the calculation path may use AVG. Therefore, do not reduce every case to "sum the points and divide again by seconds" while ignoring how the data was already normalized.
 
-Nếu đồ thị lệch một hệ số gần 10, 60 hoặc một chu kỳ thu thập, kiểm tra interval và loại dữ liệu trước khi thêm phép nhân chia thủ công. Một công thức tình cờ đúng ở khoảng xem một giờ có thể sai khi đổi sang một ngày.
+If a graph is off by a factor near 10, 60, or a collection period, check the interval and data type before adding manual multiplications or divisions. A formula that happens to look right on a one-hour view can break when switched to one day.
 
-## 5. Ví dụ số: 120 request trong một phút
+## 5. Numerical Example: 120 Requests in One Minute
 
-Giả sử một nguồn xử lý đều 20 request trong mỗi khoảng 10 giây. Có sáu khoảng đầy đủ, không có mẫu thiếu, không có sampling và metadata interval đúng là 10 giây.
+Suppose one source steadily processes 20 requests in each 10-second interval. There are six complete intervals, no missing samples, no sampling, and the interval metadata is accurately 10 seconds.
 
-| Khoảng | Delta request | Tốc độ tương đương |
+| Interval | Request delta | Equivalent rate |
 |---|---:|---:|
-| 0–10 giây | 20 | 2 request/s |
-| 10–20 giây | 20 | 2 request/s |
-| 20–30 giây | 20 | 2 request/s |
-| 30–40 giây | 20 | 2 request/s |
-| 40–50 giây | 20 | 2 request/s |
-| 50–60 giây | 20 | 2 request/s |
+| 0–10 seconds | 20 | 2 requests/s |
+| 10–20 seconds | 20 | 2 requests/s |
+| 20–30 seconds | 20 | 2 requests/s |
+| 30–40 seconds | 20 | 2 requests/s |
+| 40–50 seconds | 20 | 2 requests/s |
+| 50–60 seconds | 20 | 2 requests/s |
 
-Trong bucket một phút đầy đủ:
+In a full one-minute bucket:
 
-- Số request là `20 × 6 = 120`.
-- Tốc độ trung bình là `120 / 60 = 2 request/s`.
+- Request count is `20 × 6 = 120`.
+- Average rate is `120 / 60 = 2 requests/s`.
 
-Hai biểu diễn trả lời hai câu hỏi khác nhau về cùng công việc.
+The two representations answer two different questions about the same work.
 
-Nếu đổi sang bucket năm phút và giữ tốc độ đều, số lượng mỗi bucket sẽ lớn hơn: `2 × 300 = 600`. Tốc độ vẫn gần 2 request/s. Đây là lý do hình dạng và độ cao của biểu đồ count có thể thay đổi khi đổi rollup.
+If you switch to five-minute buckets while keeping the rate steady, the count per bucket will be larger: `2 × 300 = 600`. The rate stays near 2 requests/s. This is why the shape and height of a count graph can change when changing rollup.
 
-Phép cộng `2 + 2 + 2 + 2 + 2 + 2 = 12` chưa phải tổng request của một phút. Các số 2 có đơn vị request/s và đại diện cho những khoảng thời gian; cần xét thời lượng tương ứng. Phép nhân `2 × 10 × 6 = 120` chỉ hợp lệ trong giả định các khoảng đầy đủ và đều như ví dụ.
+Adding `2 + 2 + 2 + 2 + 2 + 2 = 12` is not the total requests in one minute. The numbers 2 have units of requests/s and represent time intervals; the corresponding duration must be accounted for. Multiplying `2 × 10 × 6 = 120` is only valid under the example's assumption of complete and uniform intervals.
 
-Khi làm với dữ liệu thật, hãy tránh dùng bucket đầu hoặc cuối chưa trọn vẹn để kiểm tra một hệ số. Chọn các bucket nội bộ đầy đủ và xem cả dữ liệu có đến chậm hay không.
+When working with real data, avoid using an incomplete first or last bucket to verify a scaling factor. Pick full interior buckets and check whether data arrives late.
 
-## 6. DogStatsD count có thể được lưu như RATE
+## 6. DogStatsD Count Can Be Stored as RATE
 
-Trong DogStatsD, ứng dụng có thể tăng một count sau mỗi thao tác hoặc gửi delta số lượng đã phát sinh. Agent tổng hợp trong flush interval và lưu giá trị được chuẩn hóa theo thời gian dưới dạng RATE. Vì vậy, nhìn thấy số thập phân hoặc in-app type RATE sau khi gọi count không tự chứng minh việc thu thập bị sai. [Gửi metric bằng DogStatsD](https://docs.datadoghq.com/metrics/custom_metrics/dogstatsd_metrics_submission/).
+In DogStatsD, an application can increment a count after each operation or emit the delta of events that occurred. The Agent aggregates within the flush interval and stores the time-normalized value as RATE. Therefore, seeing decimals or an in-app type of RATE after calling count does not automatically prove collection is broken. [Submitting metrics with DogStatsD](https://docs.datadoghq.com/metrics/custom_metrics/dogstatsd_metrics_submission/).
 
-Ví dụ giả định Agent nhận 20 sự kiện trong 10 giây. Tốc độ tương ứng là 2 sự kiện/s. Bạn có thể muốn:
+Suppose the Agent receives 20 events in 10 seconds. The corresponding rate is 2 events/s. You may want:
 
 ```text
 sum:learning.requests.completed{env:lab}.as_rate()
 ```
 
-để xem throughput, hoặc:
+to view throughput, or:
 
 ```text
 sum:learning.requests.completed{env:lab}.as_count()
 ```
 
-để xem lượng theo bucket.
+to view counts per bucket.
 
-Điều kiện quan trọng là ứng dụng đã gửi delta đúng. Nếu ứng dụng liên tục gửi tổng tích lũy 1.000, 1.020, 1.060 bằng một hàm coi đầu vào là lượng sự kiện mới, Agent sẽ cộng những giá trị đó như các delta. Thêm modifier ở truy vấn không khôi phục được ngữ nghĩa đã sai từ nguồn.
+The critical condition is that the application sent proper deltas. If the application repeatedly sends cumulative totals 1,000, 1,020, 1,060 using a function that treats inputs as newly occurred events, the Agent will sum those values as deltas. Adding a modifier at query time cannot restore semantics that were wrong at the source.
 
-Không đổi in-app type trong Catalog chỉ để làm đường biểu đồ trông đẹp hơn. Đổi loại có thể ảnh hưởng dashboard, monitor và diễn giải dữ liệu lịch sử. Khi sửa một hợp đồng metric, cân nhắc tên mới và một giai đoạn chuyển đổi rõ ràng.
+Do not change the in-app type in the Catalog just to make a graph line look nicer. Changing the type can affect dashboards, monitors, and interpretation of historical data. When fixing a metric contract, consider a new name and a clear transition period.
 
-## 7. derivative(): độ thay đổi chia cho thời gian
+## 7. derivative(): Change Divided by Time
 
-Với hai điểm liên tiếp của một chuỗi, mô hình cơ bản là:
+Given two consecutive points of a series, the basic model is:
 
 ```text
-derivative = (giá_trị_mới - giá_trị_cũ) / (thời_điểm_mới - thời_điểm_cũ)
+derivative = (new_value - old_value) / (new_time - old_time)
 ```
 
-Nếu nguồn là một bộ đếm tích lũy chưa được chuyển thành delta, đạo hàm có thể mô tả tốc độ tăng của bộ đếm trong giai đoạn nó tăng đều.
+If the source is a cumulative counter not yet converted into deltas, derivative can describe the growth rate of the counter during periods when it increases steadily.
 
-Ví dụ nguồn GAUGE lưu giá trị tổng tích lũy cho một instance:
+Example of a GAUGE source storing a cumulative total value for one instance:
 
-| Thời điểm | Giá trị cumulative |
+| Timestamp | Cumulative value |
 |---|---:|
-| 00:00:00 | 1.000 |
-| 00:00:10 | 1.020 |
-| 00:00:20 | 1.060 |
+| 00:00:00 | 1,000 |
+| 00:00:10 | 1,020 |
+| 00:00:20 | 1,060 |
 | 00:00:30 | 20 |
 | 00:00:40 | 50 |
 
-Với giả định mỗi điểm đi vào phép tính đúng tại các thời điểm trên:
+Assuming each point enters the calculation at those exact timestamps:
 
-| Đoạn | Chênh lệch | Đạo hàm |
+| Segment | Difference | Derivative |
 |---|---:|---:|
-| 00:00:00 → 00:00:10 | 20 | 2 request/s |
-| 00:00:10 → 00:00:20 | 40 | 4 request/s |
-| 00:00:20 → 00:00:30 | -1.040 | -104 request/s |
-| 00:00:30 → 00:00:40 | 30 | 3 request/s |
+| 00:00:00 → 00:00:10 | 20 | 2 requests/s |
+| 00:00:10 → 00:00:20 | 40 | 4 requests/s |
+| 00:00:20 → 00:00:30 | -1,040 | -104 requests/s |
+| 00:00:30 → 00:00:40 | 30 | 3 requests/s |
 
-Điểm âm lớn có thể do tiến trình restart làm reset counter. Nó không có nghĩa ứng dụng đã xử lý âm 1.040 request.
+The large negative point can be caused by a process restart resetting the counter. It does not mean the application processed minus 1,040 requests.
 
-Truy vấn minh họa cho một instance:
+Illustrative query for one instance:
 
 ```text
 derivative(max:learning.worker.completed_total{env:lab,instance:worker-a})
 ```
 
-Hàm tính `diff/dt` của chuỗi. Các điểm thực tế còn chịu rollup và các bước xử lý truy vấn; bảng trên là phép tính lý tưởng trên các mẫu đã chỉ định, không phải bảo đảm rằng mọi biểu đồ zoom xa giữ nguyên chúng.
+The function computes `diff/dt` of the series. Actual points are also subject to rollup and query processing steps; the table above is an idealized calculation on the specified samples, not a guarantee that any zoomed-out graph preserves them unchanged.
 
-Nếu nguồn là gauge hàng đợi, đạo hàm có thể có nghĩa khác: hàng đợi đang tăng thêm hoặc giảm đi bao nhiêu phần tử mỗi giây. Giá trị âm lúc hàng đợi được giải phóng là thông tin có ý nghĩa, không phải lỗi cần loại bỏ.
+If the source is a queue gauge, derivative can have a different meaning: how many items per second the queue is growing or shrinking. Negative values when the queue drains are meaningful information, not an error to strip out.
 
-## 8. Tại sao derivative của RATE trả lời câu hỏi khác?
+## 8. Why Does derivative of RATE Answer a Different Question?
 
-Giả sử throughput của dịch vụ đã là:
+Suppose the service's throughput is already:
 
-| Thời điểm | Throughput |
+| Timestamp | Throughput |
 |---|---:|
-| 00:00:00 | 2 request/s |
-| 00:00:10 | 4 request/s |
-| 00:00:20 | 4 request/s |
+| 00:00:00 | 2 requests/s |
+| 00:00:10 | 4 requests/s |
+| 00:00:20 | 4 requests/s |
 
-Đạo hàm giữa hai điểm đầu là:
+The derivative between the first two points is:
 
 ```text
-(4 - 2) / 10 = 0,2 request/s²
+(4 - 2) / 10 = 0.2 requests/s²
 ```
 
-Giữa hai điểm sau, kết quả bằng 0. Dịch vụ vẫn xử lý 4 request/s nhưng tốc độ không tăng nữa.
+Between the next two points, the result is 0. The service is still handling 4 requests/s, but the rate is no longer increasing.
 
-Vì thế, một đường derivative bằng 0 không có nghĩa không có request. Nó có thể chỉ có nghĩa đại lượng đầu vào đang ổn định.
+Thus, a derivative line equal to 0 does not mean there are no requests. It may simply mean the input quantity is steady.
 
-Quy tắc kiểm tra bằng đơn vị:
+Rule of thumb for checking by units:
 
-| Đầu vào | Sau derivative |
+| Input | After derivative |
 |---|---|
-| Tổng byte tích lũy | Byte/s |
-| Độ dài hàng đợi, đơn vị phần tử | Phần tử/s |
-| Request/s | Request/s² |
-| Dung lượng bộ nhớ đang dùng, đơn vị byte | Byte/s thay đổi mức sử dụng |
+| Cumulative total bytes | Bytes/s |
+| Queue length, unit items | Items/s |
+| Requests/s | Requests/s² |
+| Memory in use, unit bytes | Bytes/s of usage change |
 
-Khi mục tiêu là throughput của một RATE, bắt đầu bằng biểu diễn rate đúng. Chỉ tính đạo hàm nếu câu hỏi thật sự là throughput đang tăng hoặc giảm nhanh thế nào.
+When the goal is the throughput of a RATE, start with the right rate representation. Only compute a derivative if the question is truly how fast throughput is rising or falling.
 
-## 9. per_second, diff, monotonic_diff và throughput
+## 9. per_second, diff, monotonic_diff, and throughput
 
-Nhóm Rate có nhiều phép khác nhau; hãy đọc tên và đầu vào thay vì dùng thay thế tùy ý.
+The Rate group has several different operations; read the names and inputs instead of substituting them interchangeably.
 
-| Hàm | Phép toán được mô tả | Điều cần chú ý |
+| Function | Described operation | What to watch out for |
 |---|---|---|
-| `diff()` | Chênh lệch giá trị giữa các khoảng | Chưa chia cho số giây |
-| `derivative()` | Chênh lệch chia thời gian | Có thể mang dấu âm; đơn vị bị chia thêm cho giây |
-| `per_second()` | Tốc độ thay đổi theo giây | Chọn theo ngữ nghĩa nguồn và kiểm tra reset |
-| `monotonic_diff()` | Chênh lệch theo hướng dương | Không tự khôi phục mọi sự kiện khi mất mẫu hoặc reset |
-| `throughput()` | Giá trị bucket chia cho số giây trong bucket | Phù hợp với lượng theo bucket, không phải lý do chia RATE thêm lần nữa |
+| `diff()` | Value difference between intervals | Not divided by seconds |
+| `derivative()` | Difference divided by time | Can be negative; unit is divided by seconds once more |
+| `per_second()` | Rate of change per second | Choose based on source semantics and check resets |
+| `monotonic_diff()` | Positive-direction difference | Does not automatically recover all events when samples are lost or reset |
+| `throughput()` | Bucket value divided by seconds in bucket | Fits per-bucket counts, not a reason to divide RATE again |
 
-Ví dụ, 20 sự kiện trong bucket 10 giây có throughput 2 sự kiện/s. Nhưng RATE đã bằng 2 sự kiện/s mà lại chia thêm cho 10 sẽ có giá trị 0,2 với cách diễn giải sai.
+For example, 20 events in a 10-second bucket have a throughput of 2 events/s. Yet a RATE already equal to 2 events/s divided again by 10 will produce 0.2 with a wrong interpretation.
 
-Một delta 40 giữa hai mẫu cách nhau 10 giây và delta 40 giữa hai mẫu cách nhau 20 giây có cùng `diff` nhưng tốc độ khác nhau: lần lượt 4 và 2 đơn vị/s. Không lấy chênh lệch rồi chia bằng một hằng số nếu thời điểm thực tế không đều.
+A delta of 40 between two samples 10 seconds apart and a delta of 40 between two samples 20 seconds apart have the same `diff` yet different speeds: 4 and 2 units/s respectively. Do not take differences and divide by a constant if actual timestamps are irregular.
 
-Không mặc định `per_second()` là tên khác của `as_rate()`. Modifier COUNT/RATE sử dụng thông tin loại và interval; nhóm hàm rate phân tích thay đổi hoặc bucket của chuỗi theo phép toán được chọn.
+Do not assume `per_second()` is an alias for `as_rate()`. COUNT/RATE modifiers use type and interval information; rate functions analyze changes or buckets of a series according to the selected operation.
 
-Cũng không mặc định một thao tác bỏ chênh lệch âm đã giải quyết hoàn chỉnh reset. Nếu counter trở về 0 giữa hai lần lấy mẫu, bạn có thể không biết chính xác bao nhiêu sự kiện đã xảy ra trước và sau reset chỉ từ hai giá trị.
+Also do not assume an operation that drops negative differences completely solves resets. If a counter resets to 0 between two samples, you cannot know exactly how many events occurred before and after the reset from those two values alone.
 
-## 10. rate ở phía Agent check là bước thu thập
+## 10. rate in an Agent Check Is a Collection Step
 
-Trong custom Agent check, các hàm gửi có hợp đồng khác nhau. `self.rate(name, value, ...)` lấy mẫu giá trị nguồn rồi tính chênh lệch theo thời gian; kết quả được lưu như GAUGE đã có tốc độ. `self.monotonic_count(...)` dùng cho bộ đếm tăng dần và gửi delta dưới dạng COUNT. [Custom Agent Check submission](https://docs.datadoghq.com/metrics/custom_metrics/agent_metrics_submission/).
+In a custom Agent check, submission methods have different contracts. `self.rate(name, value, ...)` samples the source value and computes the difference over time; the result is stored as a GAUGE already carrying a rate. `self.monotonic_count(...)` is used for increasing counters and submits deltas as COUNT. [Custom Agent Check submission](https://docs.datadoghq.com/metrics/custom_metrics/agent_metrics_submission/).
 
-Ví dụ về ý nghĩa, không phải một check hoàn chỉnh:
+Illustrative example of intent, not a complete check:
 
 ```python
-# raw_completed_total là giá trị counter tích lũy đọc từ ứng dụng.
+# raw_completed_total is a cumulative counter value read from the application.
 self.monotonic_count(
     "learning.worker.completed",
     raw_completed_total,
@@ -239,122 +239,122 @@ self.monotonic_count(
 )
 ```
 
-Nếu đã có tốc độ do nguồn tính sẵn, chẳng hạn 2 request/s, không truyền nó vào một hàm còn tiếp tục lấy chênh lệch của các mẫu để mong giữ nguyên throughput. Chọn hàm gửi phù hợp với dữ liệu đã tính.
+If you already have a rate computed by the source, such as 2 requests/s, do not pass it into a function that continues taking differences across samples expecting to preserve throughput. Pick the submission method matching the pre-computed data.
 
-Tương tự, không áp dụng thêm derivative chỉ vì metric do hàm `rate` tạo ra có loại GAUGE. Gauge đó có thể đã chứa đơn vị request/s; đạo hàm tiếp sẽ phân tích thay đổi của tốc độ.
+Similarly, do not apply an extra derivative just because a metric created by a `rate` function has type GAUGE. That gauge may already contain units of requests/s; taking another derivative will analyze the change of the rate.
 
-Điều này cho thấy ba lớp cần được nối lại: giá trị nguồn → phép xử lý ở Agent → phép xử lý trong truy vấn. Tên giống nhau ở các lớp không bảo đảm cùng phép toán.
+This shows three layers that must connect: source value → Agent processing → query processing. Matching names across layers do not guarantee the same operation.
 
-## 11. Gauge không được sửa thành count bằng một hậu tố
+## 11. A Gauge Cannot Be Fixed into a Count by a Suffix
 
-Một gauge hàng đợi 7, 12, 3 mô tả trạng thái. Thêm `.as_count()` không biến nó thành số tác vụ đã hoàn thành; thêm `.as_rate()` không tự tạo lưu lượng xử lý.
+A queue gauge of 7, 12, 3 describes state. Adding `.as_count()` does not turn it into completed tasks; adding `.as_rate()` does not fabricate processing traffic.
 
-Trong Metrics Explorer, các modifier COUNT/RATE không đổi gauge thành biểu diễn count/rate như với các loại tương ứng. Tuy nhiên, trong monitor có trường hợp `as_count()` ảnh hưởng đường đánh giá và thứ tự tổng hợp, chẳng hạn với `pct_change()`. Vì vậy, không khái quát rằng “thêm vào gauge luôn hoàn toàn vô tác dụng trong mọi ngữ cảnh”.
+In Metrics Explorer, COUNT/RATE modifiers do not convert gauges into count/rate representations the way they do for the corresponding types. However, in monitors there are cases where `as_count()` affects the evaluation path and aggregation order, such as with `pct_change()`. Therefore, do not generalize that "adding it to a gauge is always completely without effect in every context".
 
-Cách sửa phụ thuộc câu hỏi:
+The fix depends on the question:
 
-- Muốn số tác vụ hoàn tất: phát một metric sự kiện hoặc delta đúng từ ứng dụng.
-- Muốn hàng đợi tăng nhanh thế nào: xem độ thay đổi của gauge, với đơn vị phần tử/s.
-- Muốn tốc độ xử lý: dùng counter đã được thu thập đúng hoặc metric throughput sẵn có.
-- Muốn tỷ lệ lỗi: dùng lỗi và tổng request có cùng phạm vi, rồi chọn phép chia và tổng hợp phù hợp.
+- Want completed task count: emit an event metric or proper delta from the application.
+- Want how fast the queue is growing: view the change of the gauge, in items/s.
+- Want processing speed: use a properly collected counter or an existing throughput metric.
+- Want error rate: use errors and total requests with matching scope, then choose the right division and aggregation.
 
-Một đường biểu đồ “có vẻ hợp lý” không đủ chứng minh đại lượng đã đổi đúng ý nghĩa.
+A graph line that "looks plausible" is not enough to prove the quantity changed to the right meaning.
 
-## 12. as_count trong monitor còn thay đổi thứ tự phép tính
+## 12. as_count in Monitors Also Changes Operation Order
 
-Monitor có phép chia và `as_count()` có thể dùng một đường đánh giá riêng: tổng hợp theo cửa sổ trước rồi thực hiện phép toán. Đây là khác biệt quan trọng khi tính tỷ lệ lỗi. [as_count trong monitor evaluations](https://docs.datadoghq.com/monitors/guide/as-count-in-monitor-evaluations/).
+A monitor with division and `as_count()` can take a separate evaluation path: aggregating over the window first and then performing the arithmetic operation. This is a critical distinction when computing error rates. [as_count in monitor evaluations](https://docs.datadoghq.com/monitors/guide/as-count-in-monitor-evaluations/).
 
-Giả sử có hai bucket đầy đủ, được căn chỉnh, cùng scope:
+Suppose there are two complete, aligned buckets with the same scope:
 
-| Bucket | Lỗi | Tổng request | Tỷ lệ bucket |
+| Bucket | Errors | Total requests | Bucket ratio |
 |---|---:|---:|---:|
 | A | 1 | 10 | 10% |
-| B | 1 | 1.000 | 0,1% |
+| B | 1 | 1,000 | 0.1% |
 
-Tỷ lệ của toàn cửa sổ:
-
-```text
-(1 + 1) / (10 + 1.000) = 2 / 1.010 ≈ 0,198%
-```
-
-Trung bình không trọng số của hai tỷ lệ:
+Ratio of the entire window:
 
 ```text
-(10% + 0,1%) / 2 = 5,05%
+(1 + 1) / (10 + 1,000) = 2 / 1,010 ≈ 0.198%
 ```
 
-Cả hai phép tính đều có thể được thực hiện về mặt toán học nhưng trả lời hai câu hỏi khác nhau. Nếu cần tỷ lệ request lỗi trên tổng request của cả cửa sổ, dùng phép tổng lỗi chia tổng request.
+Unweighted average of the two ratios:
 
-Một biểu thức metric monitor minh họa cho ý định đó:
+```text
+(10% + 0.1%) / 2 = 5.05%
+```
+
+Both calculations are mathematically possible, but they answer two different questions. If you need failed requests over total requests for the whole window, use total errors divided by total requests.
+
+A metric monitor expression illustrating that intent:
 
 ```text
 sum(last_5m):sum:learning.requests.errors{env:lab,service:checkout-api}.as_count() / sum:learning.requests.total{env:lab,service:checkout-api}.as_count() > 0.02
 ```
 
-Đây là tỷ số dạng phần đơn vị, nên ngưỡng 0.02 tương ứng 2%. Nếu nhân công thức với 100 thì ngưỡng phải dùng đơn vị phần trăm tương ứng. Không trộn ngưỡng 2 với tỷ số chưa nhân 100.
+This is a unit-fraction ratio, so the threshold 0.02 corresponds to 2%. If the formula is multiplied by 100, the threshold must use the corresponding percentage units. Do not mix a threshold of 2 with an unscaled ratio.
 
-Ví dụ giả định các metric đếm đúng, tag và bucket tương thích, tổng request khác 0. Một monitor thực tế còn phải xử lý dữ liệu thiếu, lưu lượng thấp, scope theo nhóm và độ trễ nhận dữ liệu.
+The example assumes properly counting metrics, compatible tags and buckets, and non-zero total requests. A real monitor must also handle missing data, low traffic, group scope, and data ingestion delay.
 
-Khi so sánh với một monitor dùng `as_rate()`, đọc cả phép tổng hợp ngoài cửa sổ như `sum(last_5m)` hoặc `avg(last_5m)`. Đổi suffix mà giữ nguyên mọi phần còn lại không bảo đảm còn cùng ý nghĩa.
+When comparing with a monitor using `as_rate()`, read the outer window aggregation as well, such as `sum(last_5m)` or `avg(last_5m)`. Changing the suffix while leaving everything else intact does not guarantee the same meaning remains.
 
-## 13. Reset, mất mẫu và gộp nhiều instance
+## 13. Resets, Sample Loss, and Merging Multiple Instances
 
-Một counter tích lũy thường thuộc một tiến trình hoặc instance. Giữ khả năng phân biệt nguồn khi kiểm chứng reset; không ghép các nguồn có vòng đời khác nhau rồi diễn giải như một bộ đếm duy nhất.
+A cumulative counter usually belongs to a single process or instance. Keep the ability to distinguish sources when verifying resets; do not merge sources with different lifecycles and interpret them as a single counter.
 
-Tình huống ví dụ:
+Example scenario:
 
-- Instance A có counter đang ở 1.000.
-- Instance B có counter đang ở 20.
-- A dừng hoặc restart giữa các mẫu.
+- Instance A has a counter currently at 1,000.
+- Instance B has a counter currently at 20.
+- A stops or restarts between samples.
 
-Một chuỗi gộp thiếu thông tin nguồn có thể sụt mạnh chỉ vì thành phần của tập nguồn thay đổi. Phân tích riêng từng instance giúp phân biệt reset, mất mẫu và thay đổi lưu lượng.
+An aggregated series lacking source breakdown can drop sharply merely because the composition of the source set changed. Analyzing each instance separately helps distinguish resets, sample loss, and traffic changes.
 
-Rollup cũng ảnh hưởng kết quả. Nếu một bucket lấy trung bình nhiều giá trị của counter tích lũy, các điểm đi vào phép derivative đã khác các mẫu gốc. Giữ time range và độ phân giải đủ nhỏ khi điều tra một lần restart, sau đó mới xem xu hướng dài.
+Rollup also affects results. If a bucket averages multiple values of a cumulative counter, the points entering the derivative already differ from the original samples. Keep the time range and resolution small enough when investigating a restart, then look at long trends afterward.
 
-Nội suy không phải sự kiện thực tế được đo. Modifier count/rate có thể tắt nội suy theo loại metric, còn gauge có hành vi riêng. Đừng thêm dữ liệu giả để làm mất khoảng trống rồi dùng nó như bằng chứng hệ thống xử lý đều. [Interpolation and Fill](https://docs.datadoghq.com/metrics/guide/interpolation-the-fill-modifier-explained/).
+Interpolation is not an actual measured event. Count/rate modifiers can disable interpolation depending on metric type, while gauges behave differently. Do not add fabricated data to erase gaps and then use it as proof that the system processed steadily. [Interpolation and Fill](https://docs.datadoghq.com/metrics/guide/interpolation-the-fill-modifier-explained/).
 
-Nếu mục tiêu là đếm sự kiện đáng tin cậy quanh restart, ưu tiên thiết kế instrumentation và collector hiểu đúng counter từ đầu. Hàm ở dashboard không thể tạo lại thông tin mà hệ thống chưa từng thu thập.
+If the goal is reliable event counting across restarts, prioritize designing instrumentation and collectors that understand counters properly from the start. Dashboard functions cannot reconstruct information the system never collected.
 
-## 14. Quy trình chọn phép toán
+## 14. Procedure for Choosing the Operation
 
-| Câu hỏi | Nguồn đang có | Hướng xử lý |
+| Question | Available source | Approach |
 |---|---|---|
-| Bao nhiêu request trong mỗi bucket? | COUNT/RATE đúng ngữ nghĩa | `as_count()`, kiểm tra rollup |
-| Bao nhiêu request mỗi giây? | COUNT/RATE đúng ngữ nghĩa | `as_rate()`, kiểm tra interval |
-| Counter tích lũy tăng nhanh thế nào? | Cumulative chưa chuyển đổi | Kiểm tra cách thu thập; derivative chỉ khi hiểu reset và rollup |
-| Hàng đợi đang phình ra nhanh thế nào? | Gauge trạng thái | Độ thay đổi theo thời gian, giữ ý nghĩa dấu âm |
-| Throughput đang tăng nhanh thế nào? | Chuỗi đã là request/s | Derivative nếu thật sự cần đơn vị request/s² |
-| Tỷ lệ lỗi toàn cửa sổ? | Hai metric đếm cùng phạm vi | Tổng lỗi / tổng request, xét đường đánh giá monitor |
-| Có bao nhiêu request từ gauge gửi sai? | Trạng thái không chứa đủ sự kiện | Sửa nguồn đo; suffix không khôi phục lịch sử |
+| How many requests per bucket? | Semantically valid COUNT/RATE | `as_count()`, check rollup |
+| How many requests per second? | Semantically valid COUNT/RATE | `as_rate()`, check interval |
+| How fast is a cumulative counter growing? | Unconverted cumulative | Check collection method; derivative only when resets and rollup are understood |
+| How fast is a queue growing? | State gauge | Change over time, preserve meaning of negative signs |
+| How fast is throughput rising? | Series already in requests/s | Derivative if requests/s² units are truly needed |
+| Error rate for the whole window? | Two counting metrics with same scope | Total errors / total requests, check monitor evaluation path |
+| How many requests from a mis-emitted gauge? | State lacking sufficient event info | Fix measurement source; suffixes do not recover history |
 
-Trong mọi trường hợp, bắt đầu bằng một nguồn có thể đối chiếu, khoảng thời gian tuyệt đối và một khối lượng sự kiện độc lập đã biết. Chỉ sau khi kiểm chứng mới mở rộng scope theo service hoặc region.
+In every case, start with a verifiable source, an absolute time range, and an independently known event volume. Only after verification should you expand scope by service or region.
 
-## 15. Bài thực hành
+## 15. Practice Exercises
 
-Chuẩn bị metric lab với hợp đồng rõ ràng. Không thay đổi type hoặc monitor sản phẩm chỉ để thực hành.
+Prepare a lab metric with a clear contract. Do not change production types or monitors just to practice.
 
-1. Phát tải đều tương ứng 20 sự kiện mỗi 10 giây trong vài phút.
-2. Ghi loại metric, phương thức gửi và metadata interval.
-3. So sánh `as_count()` với `as_rate()` bằng các bucket một phút đầy đủ.
-4. Đổi sang bucket dài hơn, giải thích phần nào phải đổi và phần nào nên ổn định.
-5. Quan sát riêng một counter tích lũy của một instance; tạo restart trong lab và tìm điểm reset.
-6. So sánh chuỗi tích lũy, chênh lệch và đạo hàm; kiểm tra đơn vị của từng đường.
-7. Dùng bảng hai bucket ở mục monitor để tự tính tỷ lệ toàn cửa sổ và trung bình tỷ lệ.
-8. Ghi rõ dữ liệu thiếu, bucket chưa đầy hoặc thay đổi tag có ảnh hưởng thế nào.
+1. Emit steady load corresponding to 20 events every 10 seconds for several minutes.
+2. Record metric type, submission method, and interval metadata.
+3. Compare `as_count()` with `as_rate()` using full one-minute buckets.
+4. Switch to longer buckets; explain what must change and what should stay steady.
+5. Observe a cumulative counter for a single instance; trigger a restart in the lab and locate the reset point.
+6. Compare the cumulative series, difference, and derivative; check the units of each line.
+7. Use the two-bucket table in the monitor section to manually compute the whole-window ratio and the average of ratios.
+8. Note how missing data, incomplete buckets, or tag changes have an impact.
 
-Báo cáo thử nghiệm nên gồm: tên metric, loại trong ứng dụng, nguồn gửi, interval, scope, time range, rollup, hàm áp dụng, đơn vị đầu vào và đơn vị kết quả. Nếu kết quả chỉ đúng sau một phép nhân cố định chưa giải thích được, tiếp tục tìm nguyên nhân thay vì coi là hoàn tất.
+The test report should include: metric name, in-app type, emitting source, interval, scope, time range, rollup, applied functions, input unit, and output unit. If the result is only right after an unexplained constant factor, keep looking for the cause rather than considering it done.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-- Vì sao `as_rate()` không tương đương lấy derivative của một RATE?
-- Đâu là khác biệt giữa 120 request mỗi bucket một phút và 2 request/s?
-- Tại sao metric gửi bằng DogStatsD count có thể có loại RATE?
-- Một giá trị raw counter 1.000 có nên gửi như 1.000 sự kiện mới sau mỗi lần lấy mẫu không?
-- Khi derivative xuất hiện âm lớn ở lúc restart, cần điều tra gì?
-- Đạo hàm của hàng đợi âm và đạo hàm counter tích lũy âm có thể mang ý nghĩa khác nhau ra sao?
-- Vì sao không được chia RATE cho interval thêm một lần theo thói quen?
-- Vì sao tổng lỗi chia tổng request khác trung bình các tỷ lệ lỗi?
-- Những metadata nào cần xem khi biểu đồ lệch một hệ số gần chu kỳ thu thập?
-- Tại sao thêm `as_count()` lên gauge không tạo ra một bộ đếm sự kiện?
+- Why is `as_rate()` not equivalent to taking the derivative of a RATE?
+- What is the difference between 120 requests per one-minute bucket and 2 requests/s?
+- Why can a metric submitted via DogStatsD count have type RATE?
+- Should a raw counter value of 1,000 be submitted as 1,000 new events on every sample?
+- When derivative shows a large negative spike at restart time, what should be investigated?
+- How can a negative queue derivative and a negative cumulative counter derivative carry different meanings?
+- Why should you not divide RATE by interval one more time out of habit?
+- Why does total errors divided by total requests differ from the average of error rates?
+- What metadata should be inspected when a graph is off by a factor near the collection period?
+- Why does adding `as_count()` to a gauge not create an event counter?
 
-Cách chọn đúng bắt đầu từ ngữ nghĩa giá trị nguồn và đơn vị. Sau đó mới chọn modifier, phép tính theo thời gian và cách đánh giá cửa sổ phù hợp với câu hỏi vận hành.
+The right choice begins with the semantics of source values and units. Only then do you choose modifiers, time calculations, and window evaluation matching the operational question.

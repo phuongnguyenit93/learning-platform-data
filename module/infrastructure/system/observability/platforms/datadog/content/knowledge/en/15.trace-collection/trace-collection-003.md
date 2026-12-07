@@ -1,123 +1,123 @@
-# Cài Datadog SDK theo ngôn ngữ và runtime
+# Installing Datadog SDKs by Language and Runtime
 
-Để thu thập trace, cần đưa Datadog SDK vào đúng tiến trình ứng dụng và kích hoạt instrumentation phù hợp. Chỉ cài Datadog Agent trên máy hoặc thêm một package vào dependency chưa đủ để chứng minh ứng dụng đang tạo span.
+To collect traces, the Datadog SDK must be placed into the right application process and appropriate instrumentation must be enabled. Simply installing the Datadog Agent on a host or adding a package to dependencies is not enough to prove the application is generating spans.
 
-Bài này hướng dẫn chọn cách cài theo ngôn ngữ, runtime, hệ điều hành và mô hình triển khai. Các ví dụ chính dùng luồng **ứng dụng có SDK → Datadog Agent → Datadog APM**. Những lệnh bên dưới là hướng dẫn cho lab, chưa được thực thi trong bài.
+This guide walks through choosing an installation method by language, runtime, operating system, and deployment model. The main examples use the flow **Application with SDK → Datadog Agent → Datadog APM**. The commands below are lab instructions and have not been executed inside this article.
 
-Mục tiêu sau khi hoàn thành là xác nhận được bốn việc: SDK đúng phiên bản, được nạp đúng lúc, gửi được tới Agent và tạo ra trace có ý nghĩa khi ứng dụng xử lý công việc.
+The goal upon completion is to verify four things: the SDK is the right version, it is loaded at the right time, it can send to the Agent, and it produces meaningful traces when the application processes work.
 
-## 1. Phân biệt Agent, SDK và instrumentation
+## 1. Distinguishing Agent, SDK, and Instrumentation
 
-| Thành phần | Vai trò trong luồng học |
+| Component | Role in the Learning Flow |
 |---|---|
-| Datadog Agent | Nhận telemetry từ ứng dụng và chuyển theo cấu hình tới Datadog |
-| Datadog SDK trong ứng dụng | Tạo và quản lý span, ngữ cảnh trace, cấu hình gửi |
-| Instrumentation | Gắn việc tạo span vào framework, thư viện hoặc mã ứng dụng |
-| Datadog APM | Hiển thị và hỗ trợ phân tích dữ liệu đã nhận |
+| Datadog Agent | Receives telemetry from applications and forwards it to Datadog per configuration |
+| Datadog SDK in application | Creates and manages spans, trace context, and sending configuration |
+| Instrumentation | Attaches span creation to frameworks, libraries, or application code |
+| Datadog APM | Displays and supports analyzing received data |
 
-Instrumentation tự động có thể tạo span cho những thư viện được hỗ trợ khi SDK được nạp phù hợp. Phần logic riêng cần thêm khả năng quan sát có thể dùng custom instrumentation. [Tài liệu Application Instrumentation](https://docs.datadoghq.com/tracing/trace_collection/)
+Automatic instrumentation can generate spans for supported libraries when the SDK is properly loaded. Custom logic requiring extra visibility can use custom instrumentation. [Application Instrumentation documentation](https://docs.datadoghq.com/tracing/trace_collection/)
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart LR
-    R["HTTP request thử"] --> A["Ứng dụng và SDK"]
-    A --> G["Agent nhận traces"]
+    R["Test HTTP request"] --> A["Application and SDK"]
+    A --> G["Agent receives traces"]
     G --> D["Datadog APM"]
 ```
 
-Một ứng dụng có thể chạy bình thường dù SDK chưa nạp đúng hoặc không gửi được trace. Vì vậy, kiểm tra chức năng ứng dụng và kiểm tra telemetry là hai bước khác nhau.
+An application can run normally even if the SDK failed to load properly or cannot send traces. Therefore, verifying application functionality and verifying telemetry are two separate steps.
 
-### “SDK đã cài” chưa phải “SDK đang hoạt động”
+### "SDK installed" is not the same as "SDK active"
 
-Có thể có các tình huống:
+Possible situations include:
 
-- Package nằm trong môi trường build nhưng không có trong image chạy.
-- SDK nằm trong virtual environment khác với Python đang dùng.
-- JAR có trên đĩa nhưng JVM chưa nạp bằng javaagent.
-- Node.js đã tải framework trước khi khởi tạo tracer.
-- Extension PHP chỉ được nạp ở CLI, không ở PHP-FPM.
-- .NET chưa bật profiler cho tiến trình phục vụ thật.
-- Binary Go chưa được build với instrumentation đã chọn.
+- The package exists in the build environment but is missing from the runtime image.
+- The SDK is in a different virtual environment than the Python interpreter being executed.
+- The JAR exists on disk, but the JVM did not load it with `-javaagent`.
+- Node.js loaded the framework before initializing the tracer.
+- The PHP extension is loaded only in CLI, not in PHP-FPM.
+- .NET does not have the profiler enabled for the actual serving process.
+- The Go binary was not built with the chosen instrumentation.
 
-Mỗi ngôn ngữ cần một cách chứng minh nạp SDK tương ứng, không có một lệnh chung cho mọi runtime.
+Each language needs a corresponding way to prove SDK loading; there is no single universal command for all runtimes.
 
-## 2. Ghi lại tổ hợp cần hỗ trợ
+## 2. Document the Supported Combination
 
-Trước khi cài, tạo một bản mô tả ngắn:
+Before installing, create a short profile:
 
 ```text
-Ngôn ngữ và phiên bản runtime thực tế
-Framework web hoặc worker
-Thư viện HTTP, database, cache, messaging
-Hệ điều hành và kiến trúc CPU
-Nếu Linux: glibc hay musl, khi có thành phần native liên quan
-Cách đóng gói: VM, container, Kubernetes, serverless
-Lệnh khởi động thật
-Cơ chế instrumentation hiện có
-Phiên bản Agent và đường kết nối APM
+Language and actual runtime version
+Web or worker framework
+HTTP, database, cache, and messaging libraries
+Operating system and CPU architecture
+If Linux: glibc or musl, when native components are involved
+Packaging: VM, container, Kubernetes, serverless
+Actual startup command
+Existing instrumentation mechanisms
+Agent version and APM connection path
 ```
 
-Ví dụ:
+Example:
 
 ```text
-Runtime: Python của image chạy
+Runtime: Python of the runtime image
 Framework: Flask
-Nơi chạy: container Linux
+Run environment: Linux container
 Entrypoint: python app.py
-Instrumentation hiện tại: chưa có
-Trace transport: Agent qua hostname nội bộ
-Mục tiêu lab: quan sát một HTTP request tới /work
+Current instrumentation: none
+Trace transport: Agent via internal hostname
+Lab goal: observe an HTTP request to /work
 ```
 
-Dùng trang compatibility của đúng ngôn ngữ để đối chiếu runtime, framework và nhánh SDK được hỗ trợ. Không chỉ kiểm tra tên ngôn ngữ. [Tài liệu Compatibility Requirements](https://docs.datadoghq.com/tracing/trace_collection/compatibility/)
+Use the compatibility page for the exact language to cross-check supported runtimes, frameworks, and SDK branches. Do not check only the language name. [Compatibility Requirements documentation](https://docs.datadoghq.com/tracing/trace_collection/compatibility/)
 
-### Phân biệt ba loại phiên bản
+### Distinguishing three version types
 
-| Phiên bản | Câu hỏi |
+| Version | Question |
 |---|---|
-| Runtime | SDK có hỗ trợ phiên bản Python, Node, JVM hoặc .NET đang chạy không? |
-| SDK | Nhánh này còn được hỗ trợ và có tích hợp cần thiết không? |
-| Framework hoặc thư viện | Instrumentation có hỗ trợ phiên bản thư viện đang dùng không? |
+| Runtime | Does the SDK support the Python, Node, JVM, or .NET version being run? |
+| SDK | Is this branch still supported and does it include the needed integrations? |
+| Framework or library | Does instrumentation support the library version in use? |
 
-Một thư viện tracing chạy được với runtime chưa có nghĩa mọi driver database trong ứng dụng đều có auto instrumentation.
+A tracing library working on a runtime does not mean every database driver in the application has auto instrumentation.
 
-Khi một framework không được hỗ trợ tự động, không coi SDK hoàn toàn vô dụng. Có thể cần integration khác hoặc custom spans, nhưng đó là một thiết kế phải được xác định rõ.
+When a framework is not automatically supported, do not assume the SDK is completely useless. A different integration or custom spans may be needed, and that design must be explicitly decided.
 
-## 3. Chọn một cách đưa SDK vào ứng dụng
+## 3. Choosing How to Inject the SDK into the Application
 
-Hai hướng phổ biến:
+Two common approaches:
 
-| Hướng | Đặc điểm |
+| Approach | Characteristics |
 |---|---|
-| Single Step Instrumentation | Cài và quản lý SDK qua cơ chế instrumentation được Datadog hỗ trợ cho môi trường |
-| Tự quản lý SDK | Ứng dụng hoặc quá trình build quản lý package, JAR, extension, profiler hoặc công cụ build |
+| Single Step Instrumentation | Installs and manages the SDK through Datadog-supported instrumentation mechanisms for the environment |
+| Self-managed SDK | Application or build process manages the package, JAR, extension, profiler, or build tool |
 
-Datadog cung cấp Single Step Instrumentation và hướng tự quản lý SDK. Chọn theo môi trường được hỗ trợ và nhu cầu kiểm soát phiên bản. [Tài liệu Application Instrumentation](https://docs.datadoghq.com/tracing/trace_collection/)
+Datadog provides Single Step Instrumentation as well as the self-managed SDK approach. Choose based on supported environments and version-control needs. [Application Instrumentation documentation](https://docs.datadoghq.com/tracing/trace_collection/)
 
-Bài dùng hướng tự quản lý để nhìn rõ từng bước, không yêu cầu thay mọi môi trường sang cách đó.
+This lesson uses the self-managed approach to make each step explicit; it does not require migrating every environment to that method.
 
-### Tránh hai cơ chế cùng nạp mà chưa kiểm tra
+### Avoid loading two mechanisms without checking
 
-Trước khi thêm package hoặc javaagent, xác nhận ứng dụng có đang được inject SDK qua deployment, admission controller, SSI hoặc một APM khác không.
+Before adding a package or javaagent, verify whether the application is already having an SDK injected via deployment, admission controller, SSI, or another APM.
 
-Một kế hoạch nên ghi:
+A plan should record:
 
 ```text
-Ai chịu trách nhiệm nạp SDK?
-Phiên bản lấy từ đâu?
-Được nạp ở bước build hay lúc start?
-Cấu hình môi trường đến từ đâu?
-Làm sao biết tiến trình đang dùng đúng bản?
+Who is responsible for loading the SDK?
+Where does the version come from?
+Is it loaded at build time or at start time?
+Where does environment configuration come from?
+How do we know the process is using the right version?
 ```
 
-Không dùng việc cài thêm như bước xử lý mặc định khi đã có instrumentation nhưng thiếu trace. Có thể vấn đề nằm ở thứ tự nạp, integration hoặc kết nối.
+Do not treat reinstalling as the default fix when instrumentation already exists but traces are missing. The issue may lie in load order, integrations, or connectivity.
 
-## 4. Chuẩn bị đường tới Agent và danh tính dịch vụ
+## 4. Preparing the Agent Path and Service Identity
 
-Trong luồng Agent của bài, ứng dụng cần truy cập được endpoint APM của Agent. Tài liệu mô tả listener HTTP thường dùng cổng 8126 và hỗ trợ cấu hình URL hoặc socket phù hợp từng môi trường. [Tài liệu Add the Datadog SDK](https://docs.datadoghq.com/tracing/trace_collection/dd_libraries/)
+In this lesson's Agent flow, the application needs access to the Agent's APM endpoint. The documentation describes an HTTP listener commonly using port 8126 and supports configuring URLs or sockets suited to each environment. [Add the Datadog SDK documentation](https://docs.datadoghq.com/tracing/trace_collection/dd_libraries/)
 
-Cấu hình chung về mặt ý định:
+General configuration in terms of intent:
 
 ```text
 DD_ENV=lab
@@ -126,54 +126,54 @@ DD_VERSION=lab-v1
 DD_TRACE_AGENT_URL=http://datadog-agent:8126
 ```
 
-`datadog-agent` chỉ là hostname mẫu. Nếu ứng dụng và Agent cùng host, khác container hoặc dùng Unix domain socket, thay bằng địa chỉ có thể truy cập được từ chính tiến trình ứng dụng theo hướng dẫn SDK tương ứng.
+`datadog-agent` is only a sample hostname. If the application and Agent share a host, run in different containers, or use a Unix domain socket, replace it with an address reachable from the application process itself per the corresponding SDK guide.
 
-Trong container, `localhost` thường trỏ về container đang chạy, không mặc nhiên là container Agent. Kiểm tra kết nối từ môi trường ứng dụng, không chỉ từ máy cá nhân.
+In containers, `localhost` usually points to the running container, not automatically the Agent container. Test connectivity from the application environment, not just from a personal machine.
 
-### Giữ env, service và version nhất quán
+### Keep env, service, and version consistent
 
-Unified Service Tagging sử dụng `env`, `service` và `version` để liên kết cách nhìn giữa traces, metrics và logs. [Tài liệu Unified Service Tagging](https://docs.datadoghq.com/getting_started/tagging/unified_service_tagging/)
+Unified Service Tagging uses `env`, `service`, and `version` to link views across traces, metrics, and logs. [Unified Service Tagging documentation](https://docs.datadoghq.com/getting_started/tagging/unified_service_tagging/)
 
-Ví dụ:
+Example:
 
-| Trường | Giá trị lab | Ý nghĩa |
+| Field | Lab Value | Meaning |
 |---|---|---|
-| env | lab | Môi trường thử |
-| service | checkout-api | Danh tính dịch vụ ổn định |
-| version | lab-v1 | Bản triển khai đang chạy |
+| env | lab | Test environment |
+| service | checkout-api | Stable service identity |
+| version | lab-v1 | Running deployment release |
 
-Không đưa request ID vào tên service hay version. Những giá trị thay đổi theo từng request làm việc tìm và so sánh dịch vụ khó hơn.
+Do not put request IDs into service names or versions. Values that change per request make searching and comparing services harder.
 
-Trong luồng SDK tới Agent, thông tin xác thực và site để Agent gửi ra Datadog được cấu hình ở Agent theo triển khai. Không thêm API key vào ứng dụng chỉ để thử sửa một URL Agent sai. Những chế độ gửi trực tiếp hoặc serverless có hướng dẫn riêng, ngoài luồng ví dụ này.
+In the SDK-to-Agent flow, authentication credentials and the site for the Agent to send to Datadog are configured on the Agent per deployment. Do not add an API key to the application just to try fixing a wrong Agent URL. Direct-submission or serverless modes have separate instructions outside this example flow.
 
-## 5. Bản đồ cách cài theo hệ sinh thái
+## 5. Installation Map by Ecosystem
 
-| Hệ sinh thái | Artifact hoặc cơ chế tiêu biểu | Điểm cần kiểm tra |
+| Ecosystem | Typical Artifact or Mechanism | Points to Check |
 |---|---|---|
-| Python | Package `ddtrace`, wrapper khởi động | Đúng interpreter, môi trường và entrypoint |
-| Node.js | Package `dd-trace`, preload hoặc init sớm | CommonJS, ESM và bundler |
-| Java/JVM | `dd-java-agent.jar` | JVM nạp javaagent trước ứng dụng |
-| .NET | Bộ tracer với CLR profiler | OS, kiến trúc, cách host tiến trình |
-| Go | Compile-time instrumentation hoặc integration SDK | Binary được build đúng cách |
-| Ruby | Gem `datadog` và tích hợp framework | Cấu hình gem và thời điểm require |
-| PHP | Extension tracing | Đúng PHP binary, SAPI và file ini |
-| Hệ sinh thái khác | Theo trang SDK và compatibility tương ứng | Không áp dụng lệnh của ngôn ngữ khác |
+| Python | `ddtrace` package, startup wrapper | Right interpreter, environment, and entrypoint |
+| Node.js | `dd-trace` package, preload or early init | CommonJS, ESM, and bundler |
+| Java/JVM | `dd-java-agent.jar` | JVM loads javaagent before application |
+| .NET | Tracer bundle with CLR profiler | OS, architecture, process hosting model |
+| Go | Compile-time instrumentation or SDK integrations | Binary built properly |
+| Ruby | `datadog` gem and framework integration | Gem config and `require` timing |
+| PHP | Tracing extension | Right PHP binary, SAPI, and ini files |
+| Other ecosystems | Follow corresponding SDK and compatibility pages | Do not apply commands from another language |
 
-Bảng là định hướng chọn nhánh. Các phần sau cung cấp ví dụ và liên kết chính thức cho từng nhánh, không yêu cầu cài tất cả SDK vào cùng ứng dụng.
+This table guides branch selection. The following sections provide examples and official links for each branch without requiring installing all SDKs into the same application.
 
-## 6. Python: cài đúng môi trường và đổi entrypoint
+## 6. Python: Install in the Right Environment and Update Entrypoint
 
-Datadog hướng dẫn cài package `ddtrace` và dùng `ddtrace-run` trước lệnh khởi động ứng dụng. [Tài liệu Tracing Python Applications](https://docs.datadoghq.com/tracing/trace_collection/dd_libraries/python/)
+Datadog instructs installing the `ddtrace` package and using `ddtrace-run` before the application startup command. [Tracing Python Applications documentation](https://docs.datadoghq.com/tracing/trace_collection/dd_libraries/python/)
 
-Trong một virtual environment lab đã chọn:
+In a selected lab virtual environment:
 
 ```bash
 python -m pip install ddtrace flask
 ```
 
-Dùng cùng `python` để cài và chạy giúp giảm nhầm môi trường. Khi đưa vào dự án thật, chọn phiên bản đã đối chiếu và ghi vào dependency hoặc lockfile theo công cụ của dự án, thay vì để mọi build tự lấy bản mới bất kỳ.
+Using the same `python` executable to install and run reduces environment mismatches. When moving to a real project, pick a verified version and pin it in dependencies or lockfiles using the project's tooling rather than letting every build pull an arbitrary latest release.
 
-Một ứng dụng Flask tối thiểu:
+A minimal Flask application:
 
 ```python
 from time import sleep
@@ -190,61 +190,61 @@ if __name__ == "__main__":
     app.run(host="0.0.0.0", port=8080, debug=False)
 ```
 
-Giả định file là `app.py`, biến môi trường đã được cấp cho tiến trình:
+Assuming the file is `app.py` and environment variables are provided to the process:
 
 ```bash
 ddtrace-run python app.py
 ```
 
-Gửi request lab:
+Send a lab request:
 
 ```bash
 curl http://localhost:8080/work
 ```
 
-Đây là server thử nghiệm để kiểm tra tracing, không phải cấu hình triển khai Flask production.
+This is a test server for verifying tracing, not a production Flask deployment configuration.
 
-### Nếu dùng Gunicorn hoặc process manager
+### When using Gunicorn or a process manager
 
-Đổi đúng lệnh start thực tế. Nếu deployment chạy Gunicorn mà bạn chỉ bọc một lệnh `python app.py` trong terminal khác, tiến trình production vẫn chưa được instrument theo cách thử.
+Update the actual start command. If deployment runs Gunicorn while you only wrap a `python app.py` command in another terminal, the production process is still not instrumented by that test.
 
-Kiểm tra cả:
+Also check:
 
 ```text
-Entrypoint trong image
-Command bị deployment ghi đè
-Script wrapper
-Virtual environment được activate
-Process manager và worker con
+Entrypoint in image
+Command overridden by deployment
+Wrapper scripts
+Activated virtual environment
+Process manager and child workers
 ```
 
-Có thể dùng:
+You can use:
 
 ```bash
 ddtrace-run --info
 ```
 
-Lệnh hỗ trợ đọc thông tin cấu hình, nhưng không phản ánh mọi thay đổi runtime trong code và không thay thế việc chạy request rồi xem trace. [Tài liệu Tracing Python Applications](https://docs.datadoghq.com/tracing/trace_collection/dd_libraries/python/)
+This command helps inspect configuration details, but does not reflect every runtime code change and does not replace running a request and checking the trace. [Tracing Python Applications documentation](https://docs.datadoghq.com/tracing/trace_collection/dd_libraries/python/)
 
-Đối chiếu nhánh Python SDK, runtime và Agent trước khi nâng major; các nhánh có mức hỗ trợ và yêu cầu Agent khác nhau. [Tài liệu Python Compatibility Requirements](https://docs.datadoghq.com/tracing/trace_collection/compatibility/python/)
+Cross-check the Python SDK branch, runtime, and Agent before a major upgrade; branches differ in support levels and Agent requirements. [Python Compatibility Requirements documentation](https://docs.datadoghq.com/tracing/trace_collection/compatibility/python/)
 
-## 7. Node.js: nạp tracer trước module cần instrument
+## 7. Node.js: Load the Tracer Before Instrumented Modules
 
-Cài package trong dự án Node lab:
+Install the package in a lab Node project:
 
 ```bash
 npm install dd-trace
 ```
 
-Với CommonJS, có thể preload:
+For CommonJS, you can preload:
 
 ```bash
 node --require dd-trace/init app.cjs
 ```
 
-SDK cần được khởi tạo trước các module cần auto instrumentation; cài dependency nhưng nạp quá muộn có thể tạo trace thiếu hoặc rời rạc. [Tài liệu Tracing Node.js Applications](https://docs.datadoghq.com/tracing/trace_collection/dd_libraries/nodejs/)
+The SDK must be initialized before modules requiring auto instrumentation; installing the dependency but loading it too late can produce missing or fragmented traces. [Tracing Node.js Applications documentation](https://docs.datadoghq.com/tracing/trace_collection/dd_libraries/nodejs/)
 
-Ứng dụng lab CommonJS:
+CommonJS lab application:
 
 ```javascript
 const http = require("node:http");
@@ -265,73 +265,73 @@ const server = http.createServer((req, res) => {
 server.listen(8080);
 ```
 
-Preload làm tracer được nạp trước đoạn mã ứng dụng này.
+Preloading ensures the tracer loads before this application code.
 
-### ESM cần đúng cơ chế loader
+### ESM requires the appropriate loader mechanism
 
-Không sao chép nguyên cách khởi tạo CommonJS vào mọi ứng dụng ESM. Theo tài liệu, các runtime Node phù hợp có cách nạp kết hợp như:
+Do not copy CommonJS initialization verbatim into every ESM application. Per documentation, compatible Node runtimes use combined loading such as:
 
 ```bash
 node --import dd-trace/initialize.mjs app.mjs
 ```
 
-Ví dụ này yêu cầu runtime đáp ứng cách nạp được tài liệu mô tả, gồm điều kiện phiên bản Node cho `--import`. Với runtime hoặc framework khác, chọn đúng nhánh hướng dẫn. [Tài liệu ESM của Node.js SDK](https://docs.datadoghq.com/tracing/trace_collection/dd_libraries/nodejs/#esm-applications-only-import-the-loader)
+This example requires the runtime to satisfy the loader requirements described in the documentation, including Node version requirements for `--import`. For other runtimes or frameworks, choose the appropriate documentation branch. [Node.js SDK ESM documentation](https://docs.datadoghq.com/tracing/trace_collection/dd_libraries/nodejs/#esm-applications-only-import-the-loader)
 
-### Bundler là một phần của môi trường tracing
+### Bundlers are part of the tracing environment
 
-Một ứng dụng TypeScript hoặc framework có build bundle có thể không giữ cách load module giống khi chạy source.
+A TypeScript application or framework using a build bundler may not preserve the same module loading behavior as running source directly.
 
-Khi kiểm tra:
+When verifying:
 
-- Bundle có giữ SDK ở đúng vị trí không?
-- Framework có yêu cầu cờ hoặc cách khởi tạo riêng không?
-- Native dependency có được đóng gói đúng không?
-- Test trên bản build thực tế hay chỉ trên source trong máy phát triển?
+- Does the bundle keep the SDK in the right place?
+- Does the framework require specific flags or initialization hooks?
+- Are native dependencies packaged properly?
+- Are you testing the actual built artifact rather than just source on a dev machine?
 
-Không kết luận “SDK hoạt động” từ một request chạy bằng lệnh khác với entrypoint của artifact sẽ triển khai.
+Do not conclude "the SDK works" from a request run via a command different from the deployed artifact's entrypoint.
 
-## 8. Java: đưa javaagent vào JVM, không chỉ dependency ứng dụng
+## 8. Java: Pass javaagent to the JVM, Not Just Application Dependencies
 
-Tải artifact `dd-java-agent.jar` từ nguồn chính thức và quản lý phiên bản phù hợp. Tài liệu có đường tải nhanh và repository cho phiên bản cụ thể. [Tài liệu Tracing Java Applications](https://docs.datadoghq.com/tracing/trace_collection/dd_libraries/java/)
+Download the `dd-java-agent.jar` artifact from official sources and manage its version appropriately. The documentation provides direct download links and repositories for specific versions. [Tracing Java Applications documentation](https://docs.datadoghq.com/tracing/trace_collection/dd_libraries/java/)
 
-Giả sử artifact đã được đặt tại `/opt/datadog/dd-java-agent.jar` và ứng dụng đã build thành `checkout.jar`:
+Assuming the artifact is placed at `/opt/datadog/dd-java-agent.jar` and the application is built as `checkout.jar`:
 
 ```bash
 java -javaagent:/opt/datadog/dd-java-agent.jar -jar checkout.jar
 ```
 
-`-javaagent` là tùy chọn của JVM, cần đứng trước `-jar`. Không thêm JAR tracer vào classpath như một thư viện ứng dụng thông thường. [Tài liệu Tracing Java Applications](https://docs.datadoghq.com/tracing/trace_collection/dd_libraries/java/)
+`-javaagent` is a JVM option and must appear before `-jar`. Do not add the tracer JAR to the classpath like a regular application library. [Tracing Java Applications documentation](https://docs.datadoghq.com/tracing/trace_collection/dd_libraries/java/)
 
-Sai ví dụ về vị trí:
+Incorrect argument position example:
 
 ```text
 java -jar checkout.jar -javaagent:/opt/datadog/dd-java-agent.jar
 ```
 
-Ở dạng này, phần sau JAR có thể được coi là argument của ứng dụng thay vì cấu hình JVM như dự định.
+In this form, anything after the JAR may be treated as an application argument rather than JVM configuration as intended.
 
-### Kiểm tra đúng JVM phục vụ ứng dụng
+### Verify the right JVM serving the application
 
-Với Tomcat, JBoss hoặc một launcher riêng, tùy chọn JVM cần được đặt vào cơ chế start tương ứng. Việc có một biến trong terminal không bảo đảm service đã nhận nó.
+With Tomcat, JBoss, or a custom launcher, JVM options must be placed in the corresponding start mechanism. Having a variable set in a terminal does not ensure the service receives it.
 
-Một hồ sơ lab nên ghi:
+A lab record should note:
 
 ```text
-JVM thực tế
-Đường dẫn artifact tracer
-Phiên bản artifact
-Tùy chọn javaagent của tiến trình
+Actual JVM
+Tracer artifact path
+Artifact version
+Process javaagent option
 DD_ENV, DD_SERVICE, DD_VERSION
-URL hoặc socket Agent
+Agent URL or socket
 ```
 
-Phân biệt `dd-java-agent.jar` với dịch vụ Datadog Agent chạy trên host. Hai thành phần đều có chữ “agent” nhưng nằm ở hai vị trí khác nhau trong đường trace.
+Distinguish `dd-java-agent.jar` from the Datadog Agent service running on the host. Both components include the word "agent," yet sit at different places in the trace path.
 
-## 9. .NET: kiểm tra profiler, hệ điều hành và cách host
+## 9. .NET: Verify Profiler, OS, and Hosting Model
 
-Auto instrumentation của .NET dựa vào CLR Profiling API. Có các cách cài theo máy hoặc theo ứng dụng; cần chọn đúng hướng cho Windows, Linux, IIS, service hoặc container. Chỉ thêm một package API để viết span chưa đủ chứng minh auto instrumentation đã được kích hoạt. [Tài liệu Tracing .NET Core Applications](https://docs.datadoghq.com/tracing/trace_collection/dd_libraries/dotnet-core/)
+.NET auto instrumentation relies on the CLR Profiling API. Machine-wide and application-local installation methods exist; choose the right guide for Windows, Linux, IIS, service, or container. Simply adding an API package to write spans does not prove auto instrumentation is enabled. [Tracing .NET Core Applications documentation](https://docs.datadoghq.com/tracing/trace_collection/dd_libraries/dotnet-core/)
 
-Ví dụ biến thường gặp trong nhánh Linux của hướng dẫn:
+Common variables seen in the Linux branch of the guide:
 
 ```text
 CORECLR_ENABLE_PROFILING=1
@@ -340,27 +340,27 @@ CORECLR_PROFILER_PATH=/opt/datadog/Datadog.Trace.ClrProfiler.Native.so
 DD_DOTNET_TRACER_HOME=/opt/datadog
 ```
 
-Đây là trích đoạn minh họa sau khi đã cài đúng bộ tracer. Đường dẫn, kiến trúc và libc phải khớp artifact thực tế; không áp dụng đường Linux này sang Windows.
+This is an illustrative excerpt after installing the appropriate tracer bundle. Paths, architecture, and libc must match the actual artifact; do not apply these Linux paths to Windows.
 
-Các trường hợp cần tách:
+Cases to separate:
 
-| Cách chạy | Điểm cần xác nhận |
+| Hosting Model | Points to Confirm |
 |---|---|
-| IIS | Cơ chế nạp và restart đúng theo hướng dẫn IIS |
-| Windows service | Tiến trình service nhận đúng môi trường |
-| Linux service | Unit hoặc môi trường start có profiler settings |
-| Container | Native library có trong image cuối và đường dẫn đúng |
-| Ứng dụng đặc biệt như trimmed build | Hỗ trợ và yêu cầu riêng của nhánh SDK |
+| IIS | Loading mechanism and proper restart per IIS instructions |
+| Windows service | Service process receives the proper environment |
+| Linux service | Unit or start environment includes profiler settings |
+| Container | Native library exists in final image with correct path |
+| Special builds like trimmed builds | Specific support and requirements of the SDK branch |
 
-Không bật hai APM profiler cạnh tranh trong cùng tiến trình mà chưa đánh giá tương thích.
+Do not enable two competing APM profilers in the same process without evaluating compatibility.
 
-Đối chiếu runtime, OS và kiến trúc trên trang compatibility. Một kết quả chạy được trên máy phát triển không tự chứng minh image Linux hoặc kiến trúc khác được hỗ trợ. [Tài liệu .NET Compatibility Requirements](https://docs.datadoghq.com/tracing/trace_collection/compatibility/dotnet-core/)
+Cross-check runtime, OS, and architecture on the compatibility page. A successful run on a dev machine does not automatically prove a Linux image or different architecture is supported. [.NET Compatibility Requirements documentation](https://docs.datadoghq.com/tracing/trace_collection/compatibility/dotnet-core/)
 
-## 10. Go: quyết định instrumentation ở bước build
+## 10. Go: Decide Instrumentation at Build Time
 
-Go có hướng compile-time instrumentation bằng Orchestrion hoặc hướng SDK với integration trong code. Không dùng mô hình gắn JAR của JVM cho một binary Go. [Tài liệu Tracing Go Applications](https://docs.datadoghq.com/tracing/trace_collection/dd_libraries/go/)
+Go offers compile-time instrumentation via Orchestrion or an SDK approach with in-code integrations. Do not apply the JVM JAR-attachment model to a Go binary. [Tracing Go Applications documentation](https://docs.datadoghq.com/tracing/trace_collection/dd_libraries/go/)
 
-Một luồng compile-time theo tài liệu:
+A compile-time flow per the documentation:
 
 ```bash
 go install github.com/DataDog/orchestrion@latest
@@ -368,249 +368,249 @@ orchestrion pin
 orchestrion go build .
 ```
 
-Lệnh đầu là cách bắt đầu được tài liệu trình bày. Trong dự án có quản lý build, chọn và cố định phiên bản tool được kiểm chứng, lưu các thay đổi dependency cần thiết theo quy trình dự án.
+The first command is the getting-started approach presented in the documentation. In projects with managed builds, select and pin a verified tool version and commit required dependency changes per project workflow.
 
-Ba điểm cần kiểm tra:
+Three points to check:
 
-1. Runtime/toolchain đang dùng đáp ứng yêu cầu của công cụ.
-2. Lệnh CI thực sự build bằng cách có instrumentation.
-3. Image cuối dùng đúng binary vừa build.
+1. The runtime/toolchain in use meets the tool's requirements.
+2. CI commands actually build with instrumentation.
+3. The final image uses the exact binary just built.
 
-Nếu image vẫn copy một binary cũ đã build bằng lệnh thường, các biến môi trường lúc chạy không tự biến binary đó thành artifact đã instrument.
+If the image still copies an old binary built with a regular command, runtime environment variables will not turn that binary into an instrumented artifact.
 
-### Nếu chọn SDK và integration thủ công
+### When choosing the SDK and manual integrations
 
-Cần start tracer, dùng integration phù hợp cho server/client cần quan sát và đóng tracer theo vòng đời ứng dụng như tài liệu của nhánh đang dùng.
+You must start the tracer, use appropriate integrations for servers/clients needing visibility, and shut down the tracer according to the application lifecycle per documentation for your branch.
 
-Ghi rõ các integration đã thêm. Không coi một lệnh start tracer riêng lẻ là auto instrumentation cho mọi framework và database driver.
+Document added integrations explicitly. Do not treat a standalone tracer start call as automatic instrumentation for every framework and database driver.
 
-Khi trộn compile-time và integration trong code, kiểm tra span trùng hoặc coverage thay đổi sau nâng cấp. Chọn một thiết kế có thể giải thích thay vì thêm nhiều lớp để “chắc chắn có trace”.
+When mixing compile-time and in-code integrations, check for duplicate spans or coverage changes after upgrades. Choose an explainable design rather than stacking multiple layers "just to be sure traces appear."
 
-## 11. Ruby và PHP: nạp vào đúng runtime phục vụ
+## 11. Ruby and PHP: Load into the Right Serving Runtime
 
 ### Ruby
 
-Tài liệu hiện tại dùng gem `datadog`. Với Rails hoặc Hanami, một cách khai báo là:
+Current documentation uses the `datadog` gem. For Rails or Hanami, one way to declare it is:
 
 ```ruby
 gem 'datadog', require: 'datadog/auto_instrument'
 ```
 
-Sau đó cài bundle và cấu hình theo framework. Với các ứng dụng Ruby khác, thứ tự require cần theo hướng dẫn riêng; không áp dụng quy tắc nạp sớm của Node.js một cách máy móc sang mọi hệ sinh thái. [Tài liệu Tracing Ruby Applications](https://docs.datadoghq.com/tracing/trace_collection/dd_libraries/ruby/)
+Then install the bundle and configure per framework. For other Ruby applications, `require` order must follow specific guidelines; do not mechanically apply Node.js early-loading rules across every ecosystem. [Tracing Ruby Applications documentation](https://docs.datadoghq.com/tracing/trace_collection/dd_libraries/ruby/)
 
-Kiểm tra:
+Check:
 
 ```text
-Gem có trong bundle dùng lúc chạy không?
-Service manager chạy đúng bundle không?
-Framework và thư viện có integration được bật không?
-Worker background có nhận cấu hình giống web process không?
+Is the gem in the bundle used at runtime?
+Does the service manager run the right bundle?
+Do the framework and libraries have integrations enabled?
+Do background workers receive the same configuration as web processes?
 ```
 
 ### PHP
 
-PHP dùng extension tracing với installer và lựa chọn binary tương ứng. Hướng dẫn phân biệt PHP CLI, PHP-FPM và Apache SAPI; sau cài cần áp dụng vòng đời tiến trình phù hợp. [Tài liệu Tracing PHP Applications](https://docs.datadoghq.com/tracing/trace_collection/dd_libraries/php/)
+PHP uses a tracing extension with an installer and matching binary selection. The guide distinguishes PHP CLI, PHP-FPM, and Apache SAPI; after installation, apply the appropriate process lifecycle. [Tracing PHP Applications documentation](https://docs.datadoghq.com/tracing/trace_collection/dd_libraries/php/)
 
-Một tình huống dễ nhầm:
+An easily misleading check:
 
 ```text
 php --ri ddtrace
 ```
 
-Kết quả ở CLI giúp kiểm tra runtime CLI đó. Nó chưa tự chứng minh tiến trình PHP-FPM phục vụ website đã nạp cùng extension và cấu hình.
+The CLI output checks that CLI runtime. It does not automatically prove the PHP-FPM process serving the website loaded the same extension and configuration.
 
-Cần đối chiếu binary, phiên bản PHP, ini được nạp và process serving thật. Chọn khả năng APM cần dùng; các lựa chọn profiling hoặc bảo vệ ứng dụng là phạm vi tính năng riêng, không cần bật tất cả chỉ để có trace đầu tiên.
+Cross-check the binary, PHP version, loaded ini files, and actual serving process. Select only the APM capabilities needed; profiling or application security options are separate feature scopes and do not all need to be enabled just to get the first trace.
 
-## 12. Container và serverless làm thay đổi nơi cài
+## 12. Containers and Serverless Change Where Installation Lives
 
-Trong container, phân biệt build stage với runtime stage:
+In containers, separate the build stage from the runtime stage:
 
 ```text
-Stage build:
-Resolve dependency, build binary hoặc bundle
+Build stage:
+Resolve dependencies, build binary or bundle
 
-Stage runtime:
-Artifact ứng dụng, SDK/native library cần thiết,
-biến môi trường và entrypoint thật
+Runtime stage:
+Application artifact, required SDK/native libraries,
+environment variables, and actual entrypoint
 ```
 
-Các lỗi đóng gói phổ biến:
+Common packaging mistakes:
 
-| Lỗi | Hậu quả |
+| Mistake | Consequence |
 |---|---|
-| SDK chỉ có ở build stage | Tiến trình cuối không load được |
-| Native artifact sai kiến trúc | Không nạp được profiler hoặc extension |
-| Base image đổi glibc/musl | Artifact cũ có thể không còn phù hợp |
-| Dependency bị đưa vào nhóm dev rồi prune | Mất package cần lúc chạy |
-| Kubernetes ghi đè command | Wrapper tracing trong Dockerfile không được dùng |
-| App và Agent khác namespace mạng | URL localhost sai |
-| Secret hoặc environment chỉ đặt cho Agent | Ứng dụng không nhận cấu hình SDK cần thiết |
+| SDK present only in build stage | Final process cannot load it |
+| Native artifact has wrong architecture | Cannot load profiler or extension |
+| Base image changes glibc/musl | Old artifact may no longer be compatible |
+| Dependency placed in dev group then pruned | Package missing at runtime |
+| Kubernetes overrides command | Tracing wrapper in Dockerfile is skipped |
+| App and Agent in different network namespaces | `localhost` URL is wrong |
+| Secrets or environment variables set only on Agent | Application lacks required SDK configuration |
 
-Mọi biến cấu hình phải tới đúng tiến trình. Không cần đặt mọi biến giống nhau trên tất cả container; cần đặt theo vai trò và hướng dẫn của SDK.
+All configuration variables must reach the right process. Do not set identical variables on every container blindly; place them according to role and SDK instructions.
 
-Với Lambda, Azure Functions và các môi trường serverless khác, dùng hướng dẫn tương ứng của Datadog thay vì áp dụng nguyên sơ đồ host có Agent truyền thống. Trang thêm SDK dẫn tới các nhánh môi trường được hỗ trợ. [Tài liệu Add the Datadog SDK](https://docs.datadoghq.com/tracing/trace_collection/dd_libraries/)
+For Lambda, Azure Functions, and other serverless environments, follow Datadog's corresponding guides instead of copying a traditional host-with-Agent diagram verbatim. The Add the Datadog SDK page links to supported environment branches. [Add the Datadog SDK documentation](https://docs.datadoghq.com/tracing/trace_collection/dd_libraries/)
 
-## 13. Kiểm chứng cài đặt theo bốn lớp
+## 13. Verifying Installation Across Four Layers
 
-### Lớp 1 — artifact có trong môi trường chạy
+### Layer 1 — Artifact exists in the runtime environment
 
-Xác nhận tên package, version đã resolve và artifact trong runtime.
+Confirm package name, resolved version, and artifact in the runtime.
 
-Ví dụ các câu hỏi:
+Example questions:
 
 ```text
-Python nào đang chạy?
-npm package có trong node_modules cuối không?
-JVM đọc được đúng JAR không?
-.NET load native profiler từ đâu?
-PHP-FPM dùng extension nào?
-Binary Go có được build đúng pipeline không?
+Which Python binary is running?
+Is the npm package inside the final node_modules?
+Can the JVM read the right JAR?
+Where does .NET load the native profiler from?
+Which extension does PHP-FPM use?
+Was the Go binary built by the right pipeline?
 ```
 
-### Lớp 2 — SDK thực sự được nạp
+### Layer 2 — SDK is actually loaded
 
-Xem startup logs hoặc công cụ chẩn đoán của SDK. Startup logs có thể cho biết cấu hình áp dụng, version và lỗi kết nối tùy ngôn ngữ. Không giả định mọi SDK xuất cùng một tên trường hay vị trí log. [Tài liệu Tracer Startup Logs](https://docs.datadoghq.com/tracing/troubleshooting/tracer_startup_logs/)
+Inspect startup logs or SDK diagnostic tools. Startup logs can report effective configuration, versions, and connection errors depending on the language. Do not assume every SDK outputs the same field names or log locations. [Tracer Startup Logs documentation](https://docs.datadoghq.com/tracing/troubleshooting/tracer_startup_logs/)
 
-Ghi lại:
+Record:
 
 ```text
 SDK version
 Runtime version
-Service/env/version hiệu lực
-Endpoint Agent hiệu lực
-Integration cần kiểm tra
-Lỗi hoặc cảnh báo khởi động
+Effective service/env/version
+Effective Agent endpoint
+Integrations to verify
+Startup errors or warnings
 ```
 
-### Lớp 3 — đường truyền tới Agent
+### Layer 3 — Path to the Agent
 
-Nếu có lỗi kết nối, kiểm tra từ môi trường ứng dụng: hostname, port, socket, quyền truy cập và listener của Agent.
+If connection errors appear, check from the application's environment: hostname, port, socket, access permissions, and Agent listener.
 
-Một kết nối TCP mở chỉ chứng minh được một phần mạng, chưa chứng minh tracer tạo đúng payload hoặc Agent chuyển được dữ liệu ra Datadog.
+An open TCP connection proves only one network layer; it does not prove the tracer produces valid payloads or that the Agent forwards data to Datadog.
 
-Tài liệu connection errors cung cấp chẩn đoán theo ngôn ngữ, chẳng hạn công cụ tạo sample trace của Java. Một sample chẩn đoán kết nối không thay thế request qua framework thật của ứng dụng. [Tài liệu APM Connection Errors](https://docs.datadoghq.com/tracing/troubleshooting/connection_errors/)
+The connection errors documentation provides language-specific diagnostics, such as Java's sample trace generator tool. A connection-diagnostic sample does not replace a request through the application's real framework. [APM Connection Errors documentation](https://docs.datadoghq.com/tracing/troubleshooting/connection_errors/)
 
-### Lớp 4 — trace cho công việc thực tế
+### Layer 4 — Traces for real work
 
-Chạy một số request lab qua endpoint được instrument. Sau đó xem đúng môi trường, service và cửa sổ thời gian trong APM.
+Run a few lab requests through an instrumented endpoint. Then inspect the right environment, service, and time window in APM.
 
-Tiêu chí mẫu:
+Sample criteria:
 
-| Tiêu chí | Bằng chứng cần xem |
+| Criterion | Evidence to Inspect |
 |---|---|
-| Có span cho request | Span gốc hoặc entry span phù hợp |
-| Đúng service/env/version | Metadata hiệu lực trên dữ liệu |
-| Đúng endpoint | Resource/route phù hợp instrumentation |
-| Độ trễ có nghĩa | So với tác vụ thử và các bước quan sát được |
-| Không trùng rõ ràng | Không có nhiều span cùng nghĩa do nạp chồng |
-| Không có lỗi gửi | Startup/runtime diagnostics phù hợp |
+| Request span exists | Appropriate root or entry span |
+| Correct service/env/version | Effective metadata on the data |
+| Correct endpoint | Resource/route matching instrumentation |
+| Meaningful latency | Matches test task and observed steps |
+| No obvious duplicates | Not multiple spans with identical meaning from stacked loaders |
+| No sending errors | Clean startup/runtime diagnostics |
 
-Không dùng health endpoint không chạy qua framework mong muốn làm bằng chứng duy nhất cho coverage của API nghiệp vụ.
+Do not use a health endpoint that bypasses the desired framework as sole proof of business API coverage.
 
-## 14. Khi có trace nhưng chưa đủ dữ liệu
+## 14. When Traces Exist but Data Is Incomplete
 
-Trace đầu tiên chỉ xác nhận một đường hoạt động. Nó chưa xác nhận mọi database call, background job hay downstream request đã được quan sát.
+The first trace only confirms one path works. It does not confirm every database call, background job, or downstream request is observed.
 
-Một ma trận kiểm tra hữu ích:
+A useful verification matrix:
 
-| Luồng | Cách kích hoạt thử | Cần quan sát |
+| Flow | How to Trigger Test | What to Observe |
 |---|---|---|
-| HTTP vào | Gọi /work | Server span của framework |
-| HTTP ra | Request tới dịch vụ thử | Client span nếu integration hỗ trợ |
-| Database | Thao tác với database lab | Span driver tương ứng |
-| Background task | Tạo một job thử | Entry span và ngữ cảnh phù hợp |
-| Logic riêng | Chạy đường mã cần đo | Custom span khi đã thiết kế |
+| Inbound HTTP | Call `/work` | Framework server span |
+| Outbound HTTP | Request a test service | Client span if integration supports it |
+| Database | Perform lab database operation | Corresponding driver span |
+| Background task | Enqueue a test job | Entry span and appropriate context |
+| Custom logic | Run code path to measure | Custom span when designed |
 
-Nếu một cột thiếu, quay về compatibility, integration và cách nạp trước khi thay đổi sampling.
+If a column is missing, revisit compatibility, integrations, and loading method before modifying sampling.
 
-Không kết luận “SDK không cài được” chỉ vì một integration chưa xuất span. Cũng không kết luận “đã bao phủ mọi thứ” từ một HTTP server span duy nhất.
+Do not conclude "the SDK isn't installed" just because one integration didn't emit spans. Likewise, do not conclude "everything is covered" from a single HTTP server span.
 
-### Giới hạn về số lượng trace
+### Limits on trace counts
 
-Dữ liệu có thể chịu sampling và retention theo cấu hình. Một request không xuất hiện trong cửa sổ tìm chưa đủ chứng minh SDK không chạy.
+Data may be subject to configured sampling and retention. A missing request in a search window is not enough to prove the SDK isn't running.
 
-Dùng đồng thời startup diagnostics, trạng thái Agent và request lab có thể nhận diện để xác định lỗi ở lớp nào. Không yêu cầu số trace hiển thị luôn bằng số request đã gửi nếu chưa xác nhận các chính sách liên quan.
+Combine startup diagnostics, Agent status, and identifiable lab requests to isolate which layer failed. Do not expect displayed trace counts to always equal sent requests without verifying the relevant policies.
 
-## 15. Quản lý phiên bản và nâng cấp có thể đối chiếu
+## 15. Reproducible Version Management and Upgrades
 
-Một cài đặt có thể lặp lại cần ghi:
+A repeatable installation should record:
 
 ```text
 Runtime
-OS/CPU và image nền
+OS/CPU and base image
 SDK version
-Framework và integration chính
-Cách nạp SDK
+Framework and primary integrations
+SDK loading method
 Entrypoint
 Agent version
-Đường truyền
+Transport path
 Service/env/version
-Kết quả kiểm chứng của các luồng đại diện
+Verification results for representative flows
 ```
 
-Với dependency package, lưu phiên bản theo cơ chế quản lý dependency của dự án. Với JAR, extension hoặc native tracer, giữ artifact và version đủ rõ để build lại.
+For package dependencies, store versions via the project's dependency management mechanism. For JARs, extensions, or native tracers, keep artifacts and versions explicit enough to rebuild deterministically.
 
-Khi nâng cấp:
+When upgrading:
 
-1. Đọc compatibility và migration guide của nhánh mới.
-2. Tách nâng major SDK khỏi những thay đổi runtime lớn nếu có thể.
-3. Build artifact cuối cùng.
-4. Chạy lại các luồng đại diện.
-5. Đối chiếu service naming, span, lỗi và hiệu năng ứng dụng.
-6. Ghi các khác biệt có chủ đích.
-7. Triển khai theo quy trình vận hành của tổ chức.
+1. Read the compatibility and migration guides for the new branch.
+2. Separate major SDK upgrades from major runtime changes when possible.
+3. Build the final artifact.
+4. Re-run representative flows.
+5. Cross-check service naming, spans, errors, and application performance.
+6. Document intentional differences.
+7. Roll out per the organization's operational process.
 
-Không dùng “lệnh cài latest chạy thành công” làm kiểm chứng tương thích. Dependency manager cài được một package chưa chứng minh mọi đường mã ứng dụng hoạt động đúng với instrumentation.
+Do not use "install latest command succeeded" as compatibility verification. A package manager installing a package does not prove every application code path works properly with instrumentation.
 
-Cũng không bật hàng loạt khả năng ngoài tracing để xử lý việc chưa thấy trace. Giữ mục tiêu đầu tiên đủ hẹp: SDK được nạp và luồng đại diện tạo dữ liệu có nghĩa.
+Also do not enable dozens of non-tracing capabilities to troubleshoot missing traces. Keep the initial goal narrow: the SDK loads and representative flows produce meaningful data.
 
-## 16. Bài tập và tự kiểm tra
+## 16. Exercises and Self-Check
 
-### Bài tập A — Python sai môi trường
+### Exercise A — Wrong Python environment
 
-Đã cài ddtrace ở Python trên host nhưng ứng dụng chạy trong container. Trước khi cài lại lần nữa, cần kiểm tra gì?
+`ddtrace` was installed in Python on the host, but the application runs inside a container. Before reinstalling, what should you check?
 
-Kiểm tra image runtime, interpreter, dependency và entrypoint của container. Cài trên host không chứng minh môi trường bên trong có SDK.
+Check the container's runtime image, interpreter, dependencies, and entrypoint. Installing on the host does not put the SDK inside the container environment.
 
-### Bài tập B — Node nạp muộn
+### Exercise B — Late Node loading
 
-Ứng dụng import framework trước rồi mới gọi tracer init. Server vẫn trả HTTP 200 nhưng trace thiếu route hoặc span thư viện.
+The application imports the framework first and then calls tracer init. The server still returns HTTP 200, yet traces lack routes or library spans.
 
-Hướng điều tra là kiểm tra thứ tự nạp, module system và entrypoint build. Không bắt đầu bằng việc gán một API key vào ứng dụng.
+Investigate load order, module system, and build entrypoint. Do not start by adding an API key to the application.
 
-### Bài tập C — Java đặt sai argument
+### Exercise C — Wrong Java argument placement
 
-Lệnh sau có vấn đề gì?
+What is wrong with this command?
 
 ```text
 java -jar checkout.jar -javaagent:/opt/datadog/dd-java-agent.jar
 ```
 
-Tùy chọn javaagent cần ở vị trí JVM option trước `-jar`, như mẫu trong bài.
+The `javaagent` option must be placed as a JVM option before `-jar`, as shown in the lesson example.
 
-### Bài tập D — Go build không instrument
+### Exercise D — Uninstrumented Go build
 
-CI có cài Orchestrion nhưng lệnh build cuối vẫn tạo binary bằng đường khác. Runtime có DD_SERVICE đúng. Có đủ để nói binary được instrument không?
+CI installs Orchestrion, yet the final build command still compiles the binary via another path. Runtime has `DD_SERVICE` set properly. Is that enough to say the binary is instrumented?
 
-Không. Cần xác nhận lệnh build và artifact thực tế; biến runtime không thay thế bước instrumentation ở compile time.
+No. You must verify the build command and actual artifact; runtime variables do not replace compile-time instrumentation steps.
 
-### Bài tập E — .NET hoặc PHP khác runtime phục vụ
+### Exercise E — .NET or PHP differs from serving runtime
 
-Công cụ chẩn đoán trong shell cho thấy tracer có mặt nhưng website không có trace. Cần đối chiếu tiến trình nào?
+A diagnostic tool in the shell shows the tracer is present, yet the website produces no traces. Which process must be checked?
 
-Tiến trình phục vụ thật, môi trường được nó nhận, artifact native hoặc extension và cơ chế restart/host tương ứng. Shell và service có thể dùng cấu hình khác nhau.
+The actual serving process, the environment it receives, the native artifact or extension, and the corresponding restart/hosting mechanism. Shell and service can use different configurations.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Agent và SDK nằm ở đâu trong đường thu thập trace?
-2. Compatibility cần xét ngoài tên ngôn ngữ những gì?
-3. SSI khác tự quản lý SDK ở trách nhiệm nào?
-4. Vì sao một package có trên đĩa chưa đủ chứng minh đang nạp?
-5. Python wrapper, Node preload và Java javaagent khác nhau thế nào?
-6. CommonJS và ESM có thể cần cách nạp khác nhau ra sao?
-7. Vì sao .NET và PHP phải đối chiếu runtime phục vụ thật?
-8. Instrumentation của Go có thể phụ thuộc bước build như thế nào?
-9. Startup logs và trace thực tế bổ sung cho nhau ra sao?
-10. Những thông tin nào cần giữ để lần nâng cấp sau có thể đối chiếu?
+1. Where do the Agent and SDK sit in the trace collection path?
+2. What must compatibility check besides language name?
+3. How do SSI and self-managed SDK differ in responsibility?
+4. Why is a package on disk insufficient proof that it is loaded?
+5. How do Python wrappers, Node preloading, and Java javaagent differ?
+6. How can CommonJS and ESM require different loading methods?
+7. Why must .NET and PHP verify against the actual serving runtime?
+8. How can Go instrumentation depend on the build step?
+9. How do startup logs and live traces complement each other?
+10. What information should be kept so future upgrades can be compared?
 
-Bạn đã nắm được chủ đề khi có thể chọn đúng nhánh cài đặt cho một ứng dụng cụ thể, nạp SDK bằng cơ chế phù hợp và kiểm chứng trace từ tiến trình thực sự phục vụ công việc.
+You have mastered this topic when you can select the right installation branch for a specific application, load the SDK via the appropriate mechanism, and verify traces from the process actually serving the work.

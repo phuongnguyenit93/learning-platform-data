@@ -1,33 +1,33 @@
-# Dùng AtomicInteger hoặc AtomicLong cho trạng thái có thể thay đổi
+# Using AtomicInteger or AtomicLong for Mutable State
 
-Gauge trong Micrometer biểu diễn giá trị của một trạng thái tại thời điểm được đọc. Khi trạng thái đó được cập nhật bởi nhiều thread, một biến số nguyên thông thường có thể không đủ an toàn. `AtomicInteger` và `AtomicLong` cung cấp các thao tác đọc, ghi và cập nhật nguyên tử, phù hợp để làm nguồn dữ liệu cho Gauge.
+A Gauge in Micrometer represents the value of a state at the time it is read. When that state is updated by multiple threads, a plain integer variable may not be safe enough. `AtomicInteger` and `AtomicLong` provide atomic read, write, and update operations suitable as data sources for a Gauge.
 
-Ví dụ thường gặp là số tác vụ đang chạy, số request đang hoạt động, số kết nối đang được sử dụng hoặc tổng số byte hiện có trong một bộ đệm. Ứng dụng cập nhật atomic value khi trạng thái thay đổi; Gauge đọc giá trị hiện tại từ đối tượng đó khi registry lấy mẫu.
+Common examples are the number of running tasks, the number of active requests, the number of connections in use, or the total number of bytes currently in a buffer. The application updates the atomic value when state changes; the Gauge reads the current value from that object when the registry samples.
 
-## 1. Gauge đo trạng thái hiện tại
+## 1. A Gauge Measures Current State
 
-Gauge khác Counter ở ngữ nghĩa:
+A Gauge differs from a Counter in semantics:
 
-- Counter đếm sự kiện tích lũy và chỉ tăng.
-- Gauge phản ánh trạng thái có thể tăng hoặc giảm.
-- Timer ghi nhận thời lượng và số lần thực hiện.
-- Distribution summary ghi nhận phân phối của một đại lượng.
+- A Counter counts cumulative events and only increases.
+- A Gauge reflects state that can increase or decrease.
+- A Timer records duration and execution count.
+- A Distribution summary records the distribution of a quantity.
 
-Giả sử ứng dụng cần biết số tác vụ đang chạy đồng thời. Khi một tác vụ bắt đầu, giá trị tăng một; khi tác vụ kết thúc, giá trị giảm một. Giá trị tại một thời điểm là trạng thái hiện tại, vì vậy Gauge phù hợp.
+Suppose the application needs to know how many tasks are running concurrently. When a task starts, the value increases by one; when a task finishes, the value decreases by one. The value at any moment is the current state, so a Gauge is appropriate.
 
 ~~~text
-Tác vụ bắt đầu      activeJobs = activeJobs + 1
-Tác vụ kết thúc     activeJobs = activeJobs - 1
-Gauge đọc           activeJobs hiện tại
+Task starts         activeJobs = activeJobs + 1
+Task finishes       activeJobs = activeJobs - 1
+Gauge reads         current activeJobs
 ~~~
 
-Nếu mục tiêu là đếm tổng số tác vụ đã bắt đầu trong suốt thời gian chạy, hãy dùng Counter. Không dùng Gauge thay thế Counter chỉ vì cả hai đều chứa một số nguyên.
+If the goal is to count the total number of tasks started over the entire runtime, use a Counter. Do not use a Gauge in place of a Counter simply because both hold an integer.
 
-## 2. Vì sao cần AtomicInteger hoặc AtomicLong?
+## 2. Why Use AtomicInteger or AtomicLong?
 
-Trong ứng dụng đa luồng, nhiều thread có thể cập nhật cùng một biến. Phép cộng hoặc trừ thông thường gồm thao tác đọc, tính toán và ghi lại. Khi các bước này xen kẽ, một cập nhật có thể bị mất.
+In a multithreaded application, multiple threads can update the same variable. A normal addition or subtraction consists of read, compute, and write-back steps. When these steps interleave, an update can be lost.
 
-Ví dụ với biến int dùng chung:
+Example with a shared `int` variable:
 
 ~~~java
 private int activeJobs;
@@ -37,9 +37,9 @@ public void jobStarted() {
 }
 ~~~
 
-Nếu hai thread cùng đọc giá trị 5 trước khi ghi, cả hai có thể cùng ghi 6. Giá trị đúng phải là 7 nhưng kết quả chỉ còn 6. Đây là race condition do phép tăng không nguyên tử.
+If two threads both read the value 5 before writing, both may write 6. The correct value should be 7, but the result is only 6. This is a race condition caused by a non-atomic increment.
 
-Có thể đồng bộ bằng synchronized, nhưng AtomicInteger cung cấp các thao tác cập nhật nguyên tử thuận tiện cho những trạng thái số đơn giản:
+You can synchronize using `synchronized`, but `AtomicInteger` provides convenient atomic update operations for simple numeric states:
 
 ~~~java
 private final AtomicInteger activeJobs = new AtomicInteger();
@@ -53,57 +53,57 @@ public void jobFinished() {
 }
 ~~~
 
-Các thao tác trên được thực hiện nguyên tử. Nhiều thread cùng gọi incrementAndGet() sẽ không làm mất lần tăng.
+The operations above are performed atomically. Multiple threads calling `incrementAndGet()` concurrently will not lose increments.
 
-### AtomicInteger và AtomicLong khác nhau thế nào?
+### How Do AtomicInteger and AtomicLong Differ?
 
-| Kiểu | Phạm vi số nguyên | Trường hợp phù hợp |
+| Type | Integer range | Suitable use cases |
 |---|---:|---|
-| AtomicInteger | -2.147.483.648 đến 2.147.483.647 | Số request hoặc tác vụ đồng thời, số phần tử có giới hạn |
-| AtomicLong | -9.223.372.036.854.775.808 đến 9.223.372.036.854.775.807 | Byte, dung lượng, số lượng có thể lớn hoặc bộ đếm trạng thái dài hạn |
+| AtomicInteger | -2,147,483,648 to 2,147,483,647 | Concurrent requests or tasks, bounded element counts |
+| AtomicLong | -9,223,372,036,854,775,808 to 9,223,372,036,854,775,807 | Bytes, capacities, potentially large counts, or long-lived state counters |
 
-Chọn kiểu theo giới hạn thực tế của đại lượng. Dùng AtomicInteger cho số tác vụ đồng thời thường là đủ. Dùng AtomicLong cho tổng byte hoặc số lượng có thể vượt giới hạn của int.
+Choose the type according to the practical bounds of the quantity. Using `AtomicInteger` for concurrent task counts is usually sufficient. Use `AtomicLong` for total bytes or quantities that may exceed the `int` limit.
 
-Micrometer đọc giá trị Gauge dưới dạng số thực double. Vì vậy, dù nguồn là AtomicLong, các số nguyên rất lớn vượt quá khoảng biểu diễn chính xác của double (xấp xỉ 2^53) có thể mất độ chính xác khi xuất metrics. Với trạng thái vận hành thông thường, giới hạn này hiếm khi là vấn đề; không dùng Gauge làm kênh lưu trữ số nguyên chính xác tuyệt đối.
+Micrometer reads Gauge values as floating-point `double`. Therefore, even if the source is `AtomicLong`, very large integers exceeding the exact precision range of `double` (approximately 2^53) may lose precision when exported as metrics. For typical operational states, this limit is rarely an issue; do not use a Gauge as a channel for storing exact arbitrary-precision integers.
 
-## 3. Đăng ký AtomicInteger làm nguồn Gauge
+## 3. Registering AtomicInteger as a Gauge Source
 
-Micrometer có thể đăng ký một Gauge đọc trực tiếp giá trị từ AtomicInteger:
+Micrometer can register a Gauge that reads values directly from an `AtomicInteger`:
 
 ~~~java
 AtomicInteger activeJobs = new AtomicInteger();
 
 Gauge.builder("jobs.active", activeJobs, AtomicInteger::get)
-    .description("Số tác vụ đang chạy")
+    .description("Number of running tasks")
     .register(registry);
 ~~~
 
-Ba thành phần quan trọng:
+Three key components:
 
-1. "jobs.active" là tên metric.
-2. activeJobs là đối tượng giữ trạng thái có thể thay đổi.
-3. AtomicInteger::get là hàm đọc giá trị hiện tại khi Gauge được lấy mẫu.
+1. `"jobs.active"` is the metric name.
+2. `activeJobs` is the object holding mutable state.
+3. `AtomicInteger::get` is the function that reads the current value when the Gauge is sampled.
 
-Sau khi đăng ký, cập nhật atomic value sẽ làm thay đổi giá trị Gauge ở lần đọc tiếp theo:
+After registration, updating the atomic value changes the Gauge value on the next read:
 
 ~~~java
 activeJobs.incrementAndGet();
-// Gauge đọc được 1
+// Gauge reads 1
 
 activeJobs.incrementAndGet();
-// Gauge đọc được 2
+// Gauge reads 2
 
 activeJobs.decrementAndGet();
-// Gauge đọc được 1
+// Gauge reads 1
 ~~~
 
-Không cần đăng ký lại Gauge sau mỗi lần tăng hoặc giảm. Meter được đăng ký một lần; đối tượng atomic tiếp tục cung cấp trạng thái mới.
+You do not need to re-register the Gauge after each increment or decrement. The meter is registered once; the atomic object continues providing the new state.
 
-### Giữ tham chiếu mạnh đến đối tượng được đo
+### Keeping a Strong Reference to the Measured Object
 
-Gauge của Micrometer thường giữ tham chiếu yếu đến đối tượng nguồn để tránh việc meter giữ toàn bộ object graph sống mãi. Vì vậy, ứng dụng phải giữ tham chiếu mạnh đến đối tượng được đo trong suốt thời gian cần quan sát.
+Micrometer's Gauge typically holds a weak reference to the source object to prevent the meter from keeping the entire object graph alive indefinitely. Therefore, the application must hold a strong reference to the measured object for as long as observation is needed.
 
-Cách an toàn là giữ atomic value trong một field của bean hoặc thành phần có vòng đời dài:
+A safe approach is to store the atomic value in a field of a bean or long-lived component:
 
 ~~~java
 @Component
@@ -112,13 +112,13 @@ public class JobState {
 
     public JobState(MeterRegistry registry) {
         Gauge.builder("jobs.active", activeJobs, AtomicInteger::get)
-            .description("Số tác vụ đang chạy")
+            .description("Number of running tasks")
             .register(registry);
     }
 }
 ~~~
 
-Tránh tạo atomic object chỉ dùng trong lời gọi đăng ký:
+Avoid creating an atomic object solely inside the registration call:
 
 ~~~java
 Gauge.builder(
@@ -128,11 +128,11 @@ Gauge.builder(
 ).register(registry);
 ~~~
 
-Sau khi constructor hoặc phương thức kết thúc, không còn tham chiếu mạnh nào giữ đối tượng đó. Nó có thể bị garbage collector thu hồi, khiến Gauge không còn đọc được giá trị mong muốn. Một giá trị Gauge không còn nguồn hợp lệ có thể được biểu diễn là NaN tùy registry và backend.
+After the constructor or method finishes, no strong reference keeps that object alive. It can be reclaimed by the garbage collector, leaving the Gauge unable to read the expected value. A Gauge value without a valid source may be represented as `NaN` depending on the registry and backend.
 
-## 4. Dùng AtomicLong cho dung lượng hoặc tổng byte hiện tại
+## 4. Using AtomicLong for Capacity or Current Total Bytes
 
-Khi trạng thái có thể lớn hơn phạm vi của int, dùng AtomicLong. Ví dụ, ứng dụng cần quan sát tổng số byte đang nằm trong bộ đệm:
+When state can exceed the `int` range, use `AtomicLong`. For example, the application needs to observe the total number of bytes currently in a buffer:
 
 ~~~java
 private final AtomicLong bufferedBytes = new AtomicLong();
@@ -158,22 +158,22 @@ public void bytesReleased(long count) {
 }
 ~~~
 
-Đăng ký Gauge đọc giá trị:
+Register the Gauge to read the value:
 
 ~~~java
 Gauge.builder("buffer.bytes.current", bufferedBytes, AtomicLong::get)
-    .description("Tổng số byte hiện có trong bộ đệm")
+    .description("Total bytes currently in the buffer")
     .baseUnit("bytes")
     .register(registry);
 ~~~
 
-addAndGet cập nhật nguyên tử số byte tăng thêm. updateAndGet thực hiện cập nhật dựa trên giá trị hiện tại và kiểm tra không cho kết quả âm. Hàm cập nhật có thể được gọi lại khi có tranh chấp, vì vậy lambda chỉ nên tính toán từ đầu vào và giá trị hiện tại; không đặt side effect bên trong lambda.
+`addAndGet` atomically adds the byte increase. `updateAndGet` performs an update based on the current value and validates that the result does not go negative. The update function may be retried under contention, so the lambda should only compute from its input and the current value; do not put side effects inside the lambda.
 
-Nếu một thành phần khác đã là nguồn dữ liệu có thẩm quyền về dung lượng, có thể dùng set(currentValue) để đồng bộ snapshot. Tuy nhiên, nếu nhiều thread cùng cập nhật theo delta, hãy dùng thao tác nguyên tử như addAndGet hoặc updateAndGet thay vì đọc rồi ghi tách rời.
+If another component is already the authoritative source of capacity, you can use `set(currentValue)` to synchronize the snapshot. However, if multiple threads update by deltas concurrently, use atomic operations like `addAndGet` or `updateAndGet` instead of separate reads and writes.
 
-## 5. Tích hợp Gauge với Spring Boot
+## 5. Integrating Gauge with Spring Boot
 
-Trong Spring Boot, có thể tạo một bean chuyên quản lý trạng thái và đăng ký Gauge trong constructor. Ví dụ sau theo dõi số tác vụ đang chạy:
+In Spring Boot, you can create a bean dedicated to managing state and register the Gauge in the constructor. The following example tracks the number of running tasks:
 
 ~~~java
 import io.micrometer.core.instrument.Gauge;
@@ -189,7 +189,7 @@ public class JobMetrics {
 
     public JobMetrics(MeterRegistry registry) {
         Gauge.builder("jobs.active", activeJobs, AtomicInteger::get)
-            .description("Số tác vụ đang chạy")
+            .description("Number of running tasks")
             .register(registry);
     }
 
@@ -208,7 +208,7 @@ public class JobMetrics {
 }
 ~~~
 
-Service sử dụng wrapper để theo dõi vòng đời tác vụ:
+The service uses the wrapper to track the task lifecycle:
 
 ~~~java
 public Result process(Job job) {
@@ -216,32 +216,32 @@ public Result process(Job job) {
 }
 ~~~
 
-Việc tăng giá trị diễn ra trước khi xử lý và giảm trong finally. Vì vậy, nếu xử lý kết thúc bình thường hoặc ném exception, số tác vụ đang chạy vẫn được giảm đúng một lần.
+The increment occurs before processing and the decrement occurs in `finally`. Thus, whether processing completes normally or throws an exception, the running task count is still decremented exactly once.
 
-Chỉ tăng sau khi tác vụ thực sự được nhận và bắt đầu thực thi. Nếu tăng ngay khi submit vào executor nhưng tác vụ bị từ chối hoặc bị hủy trước khi chạy, cần có đường xử lý tương ứng để giảm lại; nếu không Gauge có thể bị lệch.
+Only increment after the task is actually accepted and starts executing. If you increment immediately upon submitting to an executor and the task is rejected or canceled before running, you must have a corresponding path to decrement; otherwise the Gauge can drift.
 
-Trong ứng dụng có nhiều loại tác vụ, hãy chọn tên và tag có cardinality thấp, chẳng hạn worker_pool=mail hoặc worker_pool=report. Không gắn task ID, request ID hoặc tên file tùy ý vào tag.
+In an application with multiple task types, choose names and tags with low cardinality, such as `worker_pool=mail` or `worker_pool=report`. Do not attach task IDs, request IDs, or arbitrary filenames to tags.
 
-## 6. Cập nhật atomic state an toàn trong nhiều thread
+## 6. Updating Atomic State Safely Across Multiple Threads
 
-Các API thường dùng của AtomicInteger và AtomicLong gồm:
+Common APIs of `AtomicInteger` and `AtomicLong` include:
 
-| API | Ý nghĩa |
+| API | Meaning |
 |---|---|
-| get() | Đọc giá trị hiện tại |
-| set(value) | Ghi giá trị mới |
-| incrementAndGet() | Tăng một và trả về giá trị sau khi tăng |
-| getAndIncrement() | Tăng một và trả về giá trị trước khi tăng |
-| decrementAndGet() | Giảm một và trả về giá trị sau khi giảm |
-| addAndGet(delta) | Cộng delta và trả về kết quả |
-| compareAndSet(expect, update) | Chỉ cập nhật nếu giá trị hiện tại bằng expect |
-| updateAndGet(function) | Tính và cập nhật nguyên tử theo hàm |
+| `get()` | Reads the current value |
+| `set(value)` | Writes a new value |
+| `incrementAndGet()` | Increments by one and returns the updated value |
+| `getAndIncrement()` | Increments by one and returns the previous value |
+| `decrementAndGet()` | Decrements by one and returns the updated value |
+| `addAndGet(delta)` | Adds delta and returns the result |
+| `compareAndSet(expect, update)` | Updates only if the current value equals `expect` |
+| `updateAndGet(function)` | Atomically computes and updates according to the function |
 
-Với Gauge, thường chỉ cần get() để đọc và các thao tác cập nhật để thay đổi trạng thái. Chọn API theo ý nghĩa nghiệp vụ; đừng dùng set nếu nhiều thread đang cộng/trừ delta vì một lần set có thể ghi đè cập nhật vừa xảy ra từ thread khác.
+With a Gauge, you typically only need `get()` for reading and update operations to change state. Choose the API according to business semantics; do not use `set` if multiple threads are adding/subtracting deltas because a `set` can overwrite an update that just occurred on another thread.
 
-### Bảo đảm cặp tăng/giảm
+### Guaranteeing Paired Increment/Decrement
 
-Với số tác vụ đang hoạt động, mỗi lần tăng phải có một lần giảm tương ứng. Cấu trúc try/finally giúp bảo đảm điều này:
+For active task counts, every increment must have a corresponding decrement. A `try`/`finally` structure helps ensure this:
 
 ~~~java
 activeJobs.incrementAndGet();
@@ -252,7 +252,7 @@ try {
 }
 ~~~
 
-Không viết:
+Do not write:
 
 ~~~java
 activeJobs.incrementAndGet();
@@ -260,36 +260,36 @@ executeJob();
 activeJobs.decrementAndGet();
 ~~~
 
-Nếu executeJob() ném exception, dòng giảm sẽ không chạy và Gauge bị tăng sai vĩnh viễn.
+If `executeJob()` throws an exception, the decrement line will not execute and the Gauge remains permanently inflated.
 
-Cũng cần đảm bảo không gọi giảm hai lần cho cùng tác vụ, chẳng hạn vừa giảm trong callback hoàn tất vừa giảm trong nhánh xử lý hủy. Atomic operation bảo đảm thao tác cập nhật không bị mất; nó không tự hiểu quy tắc vòng đời của tác vụ.
+Also ensure you do not decrement twice for the same task, such as decrementing in both a completion callback and a cancellation handler. Atomic operations guarantee updates are not lost; they do not automatically understand task lifecycle rules.
 
-### Tránh trạng thái âm
+### Avoiding Negative State
 
-Nếu Gauge biểu diễn số lượng đang hoạt động hoặc dung lượng hiện tại, giá trị âm thường cho thấy lỗi quản lý vòng đời. Hãy thiết kế điểm tăng/giảm rõ ràng và kiểm thử các đường success, failure, timeout, cancellation và rejection.
+If a Gauge represents an active count or current capacity, a negative value usually indicates a lifecycle management bug. Design clear increment/decrement points and test success, failure, timeout, cancellation, and rejection paths.
 
-Không che giấu lỗi bằng cách luôn ép giá trị âm về 0 sau mỗi lần giảm. Việc clamp có thể làm dashboard trông hợp lệ nhưng che mất lỗi đếm. Nên phát hiện invariant bị vi phạm tại nơi cập nhật và sửa nguyên nhân.
+Do not hide bugs by always clamping negative values to 0 after every decrement. Clamping can make dashboards look valid while masking counting errors. Detect invariant violations at the update site and fix the root cause.
 
-## 7. Gauge là snapshot, không phải lịch sử sự kiện
+## 7. A Gauge Is a Snapshot, Not an Event History
 
-Gauge được lấy mẫu khi registry hoặc backend đọc metrics. Nếu một giá trị tăng từ 0 lên 10 rồi trở về 0 giữa hai lần scrape, backend có thể chỉ nhìn thấy 0 ở cả hai lần đọc. Gauge không lưu lại đỉnh hoặc mọi thay đổi trung gian.
+A Gauge is sampled when the registry or backend reads metrics. If a value rises from 0 to 10 and returns to 0 between two scrapes, the backend may only see 0 on both reads. A Gauge does not retain peaks or every intermediate change.
 
-Ví dụ:
+Example:
 
 ~~~text
 t0: scrape -> activeJobs = 0
-t1: 10 tác vụ chạy đồng thời
-t2: tất cả tác vụ kết thúc
+t1: 10 tasks run concurrently
+t2: all tasks finish
 t3: scrape -> activeJobs = 0
 ~~~
 
-Dashboard không thể kết luận rằng số tác vụ đã từng đạt 10 chỉ từ hai mẫu Gauge trên.
+The dashboard cannot conclude that the task count ever reached 10 from those two Gauge samples alone.
 
-Nếu cần quan sát số lượng hiện tại, dùng Gauge. Nếu cần đếm tổng số tác vụ đã chạy, dùng Counter. Nếu cần biết thời gian thực thi, dùng Timer. Nếu cần theo dõi giá trị lớn nhất hoặc phân phối theo thời gian, cân nhắc một meter hoặc cơ chế thống kê phù hợp với câu hỏi đó.
+If you need to observe the current count, use a Gauge. If you need to count the total number of tasks run, use a Counter. If you need execution time, use a Timer. If you need to track maximum values or distributions over time, consider a meter or statistical mechanism suited to that question.
 
-### Theo dõi giá trị đỉnh
+### Tracking Peak Values
 
-Có thể dùng một AtomicInteger hoặc AtomicLong riêng để lưu mức cao nhất đã quan sát:
+You can use a separate `AtomicInteger` or `AtomicLong` to store the highest observed level:
 
 ~~~java
 private final AtomicInteger peakActiveJobs = new AtomicInteger();
@@ -299,11 +299,11 @@ private void updatePeak(int current) {
 }
 ~~~
 
-Đăng ký peakActiveJobs như một Gauge riêng. Giá trị này biểu diễn đỉnh kể từ lần reset gần nhất, không phải số tác vụ đang hoạt động. Nếu cần đỉnh theo từng cửa sổ thời gian, phải thiết kế chu kỳ reset và đồng bộ rõ ràng; không dùng chung tên metric cho hai ngữ nghĩa khác nhau.
+Register `peakActiveJobs` as a separate Gauge. This value represents the peak since the last reset, not the number of currently active tasks. If you need peaks per time window, you must design a clear reset interval and synchronization; do not share the same metric name for two different semantics.
 
-## 8. Kiểm thử Gauge dựa trên AtomicInteger
+## 8. Testing a Gauge Backed by AtomicInteger
 
-Có thể dùng SimpleMeterRegistry để kiểm tra giá trị Gauge mà không cần Prometheus:
+You can use `SimpleMeterRegistry` to check Gauge values without Prometheus:
 
 ~~~java
 import io.micrometer.core.instrument.Gauge;
@@ -347,44 +347,43 @@ class AtomicGaugeTest {
 }
 ~~~
 
-Kiểm thử xác minh Gauge đọc giá trị hiện tại của cùng đối tượng atomic sau các lần cập nhật. Không cần đăng ký lại meter sau khi thay đổi giá trị.
+The test verifies that the Gauge reads the current value of the same atomic object after updates. There is no need to re-register the meter after changing the value.
 
-Với lớp quản lý tác vụ, nên kiểm thử cả trường hợp thành công và exception:
+For a task-management class, test both success and exception cases:
 
-- Giá trị tăng trong khi tác vụ đang thực thi.
-- Giá trị trở về mức ban đầu khi tác vụ hoàn tất.
-- Giá trị vẫn được giảm khi tác vụ ném exception.
-- Nhiều tác vụ đồng thời không làm mất lần tăng/giảm.
-- Giá trị không âm sau khi tất cả tác vụ kết thúc.
+- The value increases while the task is executing.
+- The value returns to the initial level when the task completes.
+- The value is still decremented when the task throws an exception.
+- Multiple concurrent tasks do not lose increments/decrements.
+- The value is non-negative after all tasks finish.
 
-Nếu cần kiểm thử concurrency, dùng latch hoặc barrier để điều khiển thời điểm các thread bắt đầu và kết thúc, thay vì dựa vào Thread.sleep hoặc timing ngẫu nhiên.
+When testing concurrency, use latches or barriers to control when threads start and finish, rather than relying on `Thread.sleep` or random timing.
 
-## 9. Các lỗi thường gặp
+## 9. Common Mistakes
 
-- **Dùng int++ hoặc long++ trên biến dùng chung:** phép tăng không nguyên tử, có thể mất cập nhật khi nhiều thread chạy đồng thời.
-- **Tạo atomic object tạm thời khi đăng ký Gauge:** object có thể bị garbage collector thu hồi vì Gauge thường giữ tham chiếu yếu.
-- **Đăng ký Gauge nhiều lần trong mỗi lần cập nhật:** làm phức tạp registry và không cần thiết; đăng ký một lần, cập nhật atomic value.
-- **Quên giảm trong nhánh exception:** Gauge của tác vụ đang chạy bị cao hơn thực tế.
-- **Giảm hai lần khi hoàn tất và hủy:** số lượng có thể trở thành âm.
-- **Dùng Gauge để đếm tổng sự kiện:** Gauge chỉ biểu diễn snapshot; Counter phù hợp hơn.
-- **Gọi set từ nhiều thread trong khi các thread khác cộng delta:** cập nhật có thể ghi đè nhau nếu nguồn giá trị không được đồng bộ.
-- **Dùng AtomicInteger cho giá trị có thể vượt giới hạn int:** có nguy cơ tràn số; cân nhắc AtomicLong.
-- **Đọc một cấu trúc dữ liệu đắt tiền trong hàm Gauge:** thao tác lấy mẫu có thể gây tải hoặc cạnh tranh lock; ưu tiên hàm đọc nhanh và không có side effect.
-- **Dùng Gauge để lưu lịch sử hoặc giá trị đỉnh:** cần meter và logic thống kê riêng cho những mục tiêu đó.
+- **Using `int++` or `long++` on a shared variable:** Non-atomic increments can lose updates when multiple threads run concurrently.
+- **Creating a temporary atomic object when registering a Gauge:** The object can be reclaimed by the garbage collector because Gauges typically hold weak references.
+- **Registering the Gauge multiple times on every update:** Unnecessarily complicates the registry; register once and update the atomic value.
+- **Forgetting to decrement on exception paths:** The running-task Gauge becomes higher than reality.
+- **Decrementing twice on completion and cancellation:** The count can become negative.
+- **Using a Gauge to count total events:** A Gauge only represents a snapshot; a Counter is more appropriate.
+- **Calling `set` from multiple threads while others add deltas:** Updates can overwrite one another if the value source is not synchronized.
+- **Using `AtomicInteger` for values that can exceed the `int` limit:** Risks overflow; consider `AtomicLong`.
+- **Reading an expensive data structure in the Gauge function:** Sampling can cause load or lock contention; prefer fast, side-effect-free reader functions.
+- **Using a Gauge to store history or peak values:** Separate meters and statistical logic are needed for those goals.
 
-## 10. Checklist triển khai
+## 10. Implementation Checklist
 
-- [ ] Đại lượng thực sự là trạng thái có thể tăng và giảm.
-- [ ] Đã chọn AtomicInteger hoặc AtomicLong theo phạm vi giá trị.
-- [ ] Atomic object được giữ trong field có vòng đời đủ dài.
-- [ ] Gauge được đăng ký một lần với tên và tag ổn định.
-- [ ] Hàm đọc Gauge nhanh, an toàn và không có side effect.
-- [ ] Các cập nhật dùng thao tác nguyên tử phù hợp.
-- [ ] Tác vụ tăng/giảm theo cặp, kể cả khi có exception hoặc cancellation.
-- [ ] Có kiểm soát invariant để trạng thái không âm.
-- [ ] Không đưa ID hoặc giá trị cardinality cao vào tag.
-- [ ] Đã kiểm thử cập nhật liên tục và nhiều thread.
-- [ ] Đã xác định rõ Gauge là snapshot và không dùng nó thay cho lịch sử sự kiện.
+- [ ] The quantity is genuinely a state that can increase and decrease.
+- [ ] `AtomicInteger` or `AtomicLong` was chosen according to value range.
+- [ ] The atomic object is stored in a field with a sufficiently long lifecycle.
+- [ ] The Gauge is registered once with a stable name and tags.
+- [ ] The Gauge reader function is fast, safe, and free of side effects.
+- [ ] Updates use appropriate atomic operations.
+- [ ] Tasks increment/decrement in pairs, including on exceptions or cancellations.
+- [ ] Invariant checks ensure state does not go negative.
+- [ ] IDs or high-cardinality values are not placed in tags.
+- [ ] Continuous and multithreaded updates are tested.
+- [ ] It is clearly established that a Gauge is a snapshot and is not used in place of event history.
 
-Khi một trạng thái số được cập nhật đồng thời bởi nhiều thread, hãy giữ nó trong một atomic object có vòng đời rõ ràng, đăng ký Gauge đọc đối tượng đó đúng một lần và cập nhật bằng các thao tác nguyên tử. Cách làm này giúp số đo phản ánh trạng thái hiện tại mà không làm mất cập nhật do race condition.
-
+When a numeric state is updated concurrently by multiple threads, hold it in an atomic object with a clear lifecycle, register a Gauge reading that object exactly once, and update it using atomic operations. This approach ensures measurements reflect the current state without losing updates due to race conditions.

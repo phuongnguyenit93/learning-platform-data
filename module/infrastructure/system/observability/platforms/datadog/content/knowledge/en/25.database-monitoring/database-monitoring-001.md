@@ -1,185 +1,185 @@
-# Phân biệt integration metrics và Database Monitoring
+# Distinguishing integration metrics from Database Monitoring
 
-Một dashboard cho thấy database có 120 kết nối, cache hit ratio ổn định và CPU đang tăng. Những dữ liệu đó giúp xác định hệ thống đang có áp lực, nhưng chưa trả lời được truy vấn nào tạo ra áp lực, truy vấn chậm vì đâu hoặc ứng dụng nào đang đóng góp nhiều tải nhất.
+A dashboard shows a database has 120 connections, a stable cache hit ratio, and rising CPU. That data helps determine the system is under pressure, yet does not answer which query is creating the pressure, why a query is slow, or which application is contributing the most load.
 
-Datadog cung cấp cả **integration metrics** và **Database Monitoring**, thường viết tắt là **DBM**. Hai khái niệm có liên quan: DBM sử dụng khả năng của integration và bổ sung dữ liệu cùng quy trình phân tích chuyên sâu ở mức truy vấn. Chúng không phải hai hệ thống hoàn toàn tách rời, cũng không phải hai tên gọi của cùng một bộ biểu đồ.
+Datadog provides both **integration metrics** and **Database Monitoring**, often abbreviated as **DBM**. The two concepts are related: DBM uses the integration's capabilities and adds data along with deep analysis workflows at the query level. They are neither two completely separate systems nor two names for the same set of charts.
 
-Bài học thuộc phần **Cơ sở dữ liệu** của chương trình học Datadog. Bạn sẽ phân biệt phạm vi của từng lớp dữ liệu, chọn công cụ theo câu hỏi vận hành và phối hợp chúng với APM traces, logs cùng metrics hạ tầng để điều tra lỗi hoặc độ trễ.
+This lesson belongs to the **Databases** section of the Datadog curriculum. You will distinguish the scope of each data layer, choose tools based on the operational question, and combine them with APM traces, logs, and infrastructure metrics to investigate errors or latency.
 
-## 1. Kết quả cần đạt
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích integration metrics cho biết gì về sức khỏe database.
-- Phân biệt metrics tổng thể với query metrics, query samples và explain plans.
-- Nhận biết việc cài database integration chưa chứng minh DBM đã được cấu hình đầy đủ.
-- Chọn giữa integration metrics, DBM, APM và logs theo câu hỏi cần trả lời.
-- Đọc dữ liệu truy vấn có xét normalization, sampling và phạm vi được thu.
-- Lập một bài thử để nghiệm thu từng lớp dữ liệu mà không thay đổi đồng thời quá nhiều cấu hình.
+- Explain what integration metrics tell you about database health.
+- Distinguish overall metrics from query metrics, query samples, and explain plans.
+- Recognize that installing a database integration does not prove DBM is fully configured.
+- Choose among integration metrics, DBM, APM, and logs based on the question to be answered.
+- Read query data while accounting for normalization, sampling, and collection scope.
+- Design a test to validate each data layer without changing too many configurations simultaneously.
 
-Ví dụ chủ yếu dùng PostgreSQL để giữ ngữ cảnh nhất quán. Cách thiết lập, metric và khả năng DBM phải được đối chiếu riêng với engine, phiên bản, kiểu hosting và Agent thực tế.
+Examples primarily use PostgreSQL to maintain a consistent context. Setup, metrics, and DBM capabilities must be verified separately against your actual engine, version, hosting type, and Agent.
 
-## 2. Integration metrics là gì?
+## 2. What are integration metrics?
 
-Database integration là thành phần kết nối với database hoặc nguồn dữ liệu tương ứng để thu các phép đo được hỗ trợ.
+A database integration is the component that connects to a database or corresponding data source to collect supported measurements.
 
-Những nhóm dữ liệu thường cần quan tâm gồm:
+Groups of data you typically care about include:
 
-| Nhóm | Câu hỏi vận hành |
+| Group | Operational question |
 |---|---|
-| Connections và sessions | Số kết nối đang tăng hay gần giới hạn? |
-| Transactions hoặc hoạt động chung | Lưu lượng hoặc nhịp hoạt động thay đổi như thế nào? |
-| Cache, buffer hoặc bộ nhớ nội bộ | Hành vi sử dụng dữ liệu và cache có thay đổi không? |
-| Locks, waits hoặc deadlocks được hỗ trợ | Có dấu hiệu tranh chấp tài nguyên không? |
-| Replication | Replica có theo kịp hay đang trễ? |
-| Storage và trạng thái database | Dung lượng hoặc tình trạng nội bộ có bất thường không? |
+| Connections and sessions | Are connection counts rising or approaching limits? |
+| Transactions or overall activity | How are throughput or activity rates changing? |
+| Cache, buffers, or internal memory | Has data and cache usage behavior changed? |
+| Supported locks, waits, or deadlocks | Are there signs of resource contention? |
+| Replication | Is the replica keeping up or lagging? |
+| Storage and database status | Is capacity or internal status abnormal? |
 
-Không phải mọi integration đều có toàn bộ các nhóm trên với cùng mức chi tiết. Một số metrics cần quyền, cấu hình hoặc tùy chọn thu thập bổ sung.
+Not every integration provides all of the above groups at the same level of detail. Some metrics require additional permissions, configuration, or collection options.
 
-Với PostgreSQL, tài liệu phân biệt rõ standard Agent integration và Database Monitoring. Standard integration cung cấp metrics sức khỏe, hiệu năng để dùng với dashboard và monitor; DBM bổ sung các khả năng phân tích truy vấn. [Postgres integration](https://docs.datadoghq.com/integrations/postgres/).
+For PostgreSQL, the documentation clearly distinguishes the standard Agent integration and Database Monitoring. The standard integration provides health and performance metrics for use with dashboards and monitors; DBM adds query-analysis capabilities. [Postgres integration](https://docs.datadoghq.com/integrations/postgres/).
 
-### 2.1. Integration metrics hữu ích cho phát hiện vấn đề
+### 2.1. Integration metrics are useful for detecting issues
 
-Ví dụ, bạn có thể tạo dashboard để theo dõi:
+For example, you can build a dashboard to track:
 
-- Số kết nối theo môi trường và database instance.
-- Tốc độ giao dịch hoặc hoạt động của hệ thống.
-- Dấu hiệu replication lag theo khả năng của engine.
-- Sức khỏe database cùng CPU, memory hoặc disk từ nguồn hạ tầng.
-- Trạng thái check và lỗi thu thập.
+- Connection counts by environment and database instance.
+- Transaction rate or system activity.
+- Signs of replication lag according to engine capabilities.
+- Database health alongside CPU, memory, or disk from infrastructure sources.
+- Check status and collection errors.
 
-Nếu số kết nối tăng đột biến sau rollout, integration metrics giúp phát hiện thời điểm thay đổi và tài nguyên liên quan.
+If connection counts spike after a rollout, integration metrics help detect when the change occurred and which resources are involved.
 
-Tuy nhiên, một con số kết nối không tự cho biết mỗi kết nối đang chạy câu SQL nào. Một metric về lock tổng thể cũng không nhất thiết cho biết đầy đủ quan hệ truy vấn đang chặn truy vấn nào.
+However, a connection count alone does not tell you which SQL statement each connection is running. An overall lock metric does not necessarily tell you the full relationship of which query is blocking which query either.
 
-### 2.2. Database metrics khác host metrics và cloud metrics
+### 2.2. Database metrics differ from host metrics and cloud metrics
 
-Ba nguồn có thể cùng xuất hiện trong dashboard:
+Three sources can appear together on a dashboard:
 
 ```text
 Host Agent:
-  CPU, memory, disk, network của host có Agent
+  CPU, memory, disk, network of the host running the Agent
 
 Cloud integration:
-  các phép đo do nhà cung cấp cloud công bố
+  measurements published by the cloud provider
 
 Database integration:
-  các phép đo nội bộ mà database cung cấp cho check
+  internal measurements that the database provides to the check
 ```
 
-Đối với database được quản lý trên cloud, Agent chạy ở máy khác không đo trực tiếp CPU của máy chủ database như thể nó được cài trên máy chủ đó. Metrics hệ thống của managed database cần nguồn phù hợp, chẳng hạn cloud integration.
+For a cloud-managed database, an Agent running on another machine does not directly measure the database server's CPU as if it were installed on that server. System metrics for a managed database require an appropriate source, such as a cloud integration.
 
-Ghi rõ nguồn của mỗi biểu đồ. Một widget mang tiêu đề “Database CPU” nhưng lấy CPU của máy chạy Agent từ xa sẽ dẫn đến kết luận sai.
+Clearly label the source of each chart. A widget titled "Database CPU" that pulls the CPU of the machine running a remote Agent leads to wrong conclusions.
 
-## 3. Database Monitoring bổ sung điều gì?
+## 3. What does Database Monitoring add?
 
-DBM tập trung vào khả năng quan sát database ở mức truy vấn và hoạt động thực thi. Trang tổng quan mô tả những dữ liệu như hiệu năng truy vấn theo lịch sử, query samples, explain plans và ngữ cảnh database; hỗ trợ phụ thuộc engine và hình thức triển khai. [Database Monitoring](https://docs.datadoghq.com/database_monitoring/).
+DBM focuses on database observability at the query and execution-activity level. The overview describes data such as historical query performance, query samples, explain plans, and database context; support depends on the engine and deployment model. [Database Monitoring](https://docs.datadoghq.com/database_monitoring/).
 
-Các câu hỏi điển hình là:
+Typical questions include:
 
-- Nhóm truy vấn nào chiếm nhiều thời gian database nhất?
-- Một truy vấn chậm lên từ lúc nào?
-- Mức gọi tăng hay thời gian mỗi lần chạy tăng?
-- Trong thời điểm sự cố, database đang chạy hoặc chờ điều gì?
-- Có plan nào cần được so sánh để giải thích thay đổi hiệu năng?
-- Với cấu hình liên kết phù hợp, ứng dụng nào đang tạo workload liên quan?
+- Which query group accounts for the most database time?
+- When did a query become slow?
+- Did call volume increase or did time per execution increase?
+- During an incident, what is the database running or waiting on?
+- Is there a plan that needs comparison to explain a performance change?
+- With appropriate correlation configured, which application is generating the related workload?
 
-### 3.1. DBM không chỉ là thêm vài widgets
+### 3.1. DBM is not just adding a few widgets
 
-Một dashboard metrics tổng thể có thể cho thấy “database bận hơn”. DBM cung cấp cách đi sâu vào nhóm truy vấn, mẫu thực thi và thông tin liên quan.
+An overall metrics dashboard can show that "the database is busier." DBM provides a way to drill into query groups, execution samples, and related information.
 
-Ví dụ, với cùng một thời điểm CPU tăng:
+For example, at the same point where CPU increases:
 
-| Chỉ có dữ liệu tổng thể | Có thêm dữ liệu theo truy vấn |
+| Overall data only | With per-query data |
 |---|---|
-| Biết CPU tăng và hoạt động database tăng | Xác định nhóm truy vấn nào tăng số lần gọi |
-| Biết độ trễ chung tăng | Kiểm tra nhóm truy vấn nào thay đổi latency |
-| Biết có dấu hiệu chờ hoặc khóa | Tìm ngữ cảnh hoạt động và blocking theo hỗ trợ |
-| Biết sự cố bắt đầu gần rollout | Đối chiếu workload, dịch vụ gọi và query pattern liên quan |
+| Know CPU and database activity increased | Identify which query group increased in call count |
+| Know overall latency increased | Check which query group changed in latency |
+| Know there are signs of waits or locks | Find activity context and blocking where supported |
+| Know the incident started near a rollout | Correlate workload, calling services, and related query patterns |
 
-DBM vẫn cần kết hợp các dữ liệu khác để kết luận nguyên nhân. Một truy vấn có total time cao có thể là hệ quả của lưu lượng tăng hợp lệ, chưa chắc là một truy vấn cần sửa.
+DBM still needs to be combined with other data to conclude a root cause. A query with high total time may be the result of a valid traffic increase, not necessarily a query that needs fixing.
 
-### 3.2. DBM sử dụng cả lớp integration metrics
+### 3.2. DBM also uses the integration metrics layer
 
-Khi cấu hình DBM, Agent thu các metrics của integration tương ứng cùng dữ liệu hiệu năng truy vấn. Những metrics này có thể được sử dụng trong dashboard hoặc monitor như các metrics Datadog khác. [Database Monitoring Data Collected](https://docs.datadoghq.com/database_monitoring/data_collected/).
+When DBM is configured, the Agent collects the corresponding integration's metrics along with query performance data. These metrics can be used in dashboards or monitors like other Datadog metrics. [Database Monitoring Data Collected](https://docs.datadoghq.com/database_monitoring/data_collected/).
 
-Vì vậy, cách hiểu phù hợp là:
+Therefore, the appropriate mental model is:
 
 ```text
 Integration metrics:
-  lớp dữ liệu sức khỏe và hoạt động database
+  database health and activity data layer
 
 DBM:
-  sử dụng lớp integration
-  + dữ liệu và góc nhìn chuyên sâu theo truy vấn
-  + trải nghiệm điều tra database
+  uses the integration layer
+  + deep per-query data and perspectives
+  + database investigation experience
 ```
 
-Không cần dựng một bộ thu integration trùng lặp chỉ vì bật DBM. Cần xem cấu hình thực tế để tránh hai Agent cùng thu một instance ngoài dự định.
+You do not need to set up a duplicate integration collector just because DBM is enabled. Review the actual configuration to avoid having two Agents inadvertently collect from the same instance.
 
-## 4. So sánh theo câu hỏi cần trả lời
+## 4. Comparing by the question you need to answer
 
-| Nội dung | Integration metrics | Database Monitoring |
+| Aspect | Integration metrics | Database Monitoring |
 |---|---|---|
-| Trọng tâm | Sức khỏe và hoạt động database theo các phép đo được hỗ trợ | Hiệu năng và hoạt động theo truy vấn cùng ngữ cảnh database |
-| Đối tượng thường xem | Instance, database, tài nguyên hoặc nhóm được gắn tag | Instance, normalized query, hoạt động và mẫu truy vấn |
-| Ví dụ câu hỏi | “Connections có tăng không?” | “Nhóm query nào tạo nhiều thời gian thực thi?” |
-| Phân tích xu hướng chung | Phù hợp | Có thể kết hợp cùng dữ liệu truy vấn |
-| Mẫu thực thi cụ thể | Không phải mục tiêu chính của metrics tổng thể | Query samples theo khả năng và cơ chế thu |
-| Explain plans | Không suy ra chỉ từ việc có metrics | Có khả năng thu theo engine, quyền và cấu hình |
-| Điều kiện cấu hình | Kết nối, quyền và tùy chọn của standard integration | Thêm các yêu cầu DBM theo engine/hosting |
-| Liên hệ request ứng dụng | Cần APM hoặc bằng chứng bổ sung | Có thể liên kết với APM khi cấu hình phù hợp |
-| Mức đầy đủ | Phụ thuộc nguồn và tùy chọn thu metrics | Phụ thuộc thống kê nguồn, phạm vi chọn và sampling |
+| Focus | Database health and activity via supported measurements | Query-level performance and activity with database context |
+| Typical entities viewed | Instance, database, resource, or tagged group | Instance, normalized query, activity, and query samples |
+| Example question | "Are connections increasing?" | "Which query group generates the most execution time?" |
+| General trend analysis | Suitable | Can be combined with query data |
+| Specific execution samples | Not the primary goal of aggregate metrics | Query samples according to capabilities and collection mechanisms |
+| Explain plans | Cannot be inferred merely from having metrics | Capable of collection depending on engine, permissions, and config |
+| Configuration requirements | Connectivity, permissions, and standard integration options | Additional DBM requirements by engine/hosting |
+| Application request correlation | Requires APM or additional evidence | Can correlate with APM when appropriately configured |
+| Completeness | Depends on source and metric collection options | Depends on source statistics, selected scope, and sampling |
 
-Bảng không có nghĩa standard integration tuyệt đối không thể tạo một metric liên quan đến query. Một số integration hoặc custom queries có thể lấy những thống kê do bạn chỉ định. Khác biệt nằm ở tập khả năng và quy trình phân tích DBM, không chỉ ở việc tên metric có chữ “query”.
+This table does not mean a standard integration can never produce a query-related metric. Some integrations or custom queries can pull statistics you specify. The difference lies in the set of DBM capabilities and analysis workflows, not merely whether a metric name contains the word "query."
 
-## 5. Ba loại dữ liệu quan trọng trong DBM
+## 5. Three key data types in DBM
 
-### 5.1. Query metrics: xu hướng của nhóm truy vấn
+### 5.1. Query metrics: trends of query groups
 
-Query Metrics thể hiện hiệu năng theo thời gian của các truy vấn được chuẩn hóa. Các cột như số lần thực thi, average latency, total time hoặc percent time giúp xác định hướng điều tra. Bạn có thể lọc theo phạm vi rồi đi sâu vào query details. [Exploring Query Metrics](https://docs.datadoghq.com/database_monitoring/query_metrics/).
+Query Metrics show performance over time for normalized queries. Columns such as executions, average latency, total time, or percent time help determine the direction of investigation. You can filter by scope and then drill into query details. [Exploring Query Metrics](https://docs.datadoghq.com/database_monitoring/query_metrics/).
 
-Đây là nơi thích hợp để hỏi:
+This is the right place to ask:
 
-> Trong khoảng sự cố, nhóm truy vấn nào đóng góp nhiều thời gian nhất và mức đóng góp thay đổi vì số lần gọi hay vì mỗi lần chạy chậm hơn?
+> During the incident window, which query group contributed the most time, and did that contribution change because of call volume or because each run got slower?
 
-Cần xác nhận đã chọn đúng instance, môi trường và khoảng thời gian trước khi so các truy vấn.
+Confirm that you have selected the right instance, environment, and time window before comparing queries.
 
-### 5.2. Query samples: ảnh chụp hoạt động ở những thời điểm được thu
+### 5.2. Query samples: snapshots of activity at collection times
 
-Query Samples cung cấp những mẫu truy vấn đang chạy hoặc vừa hoàn tất theo cơ chế được hỗ trợ. Chúng không phải bản ghi đầy đủ của mọi lần thực thi. Các mẫu giúp xem ngữ cảnh của hoạt động cụ thể và so với hành vi thông thường. [Exploring Query Samples](https://docs.datadoghq.com/database_monitoring/query_samples/).
+Query Samples provide samples of running or recently completed queries according to supported mechanisms. They are not a complete record of every execution. Samples help you inspect the context of a specific activity and compare it against normal behavior. [Exploring Query Samples](https://docs.datadoghq.com/database_monitoring/query_samples/).
 
-Một query sample có thể giúp bạn tìm:
+A query sample can help you find:
 
-- Truy vấn liên quan.
-- Thời điểm và phạm vi database.
-- Thông tin user hoặc client được hỗ trợ.
-- Ngữ cảnh plan hoặc hoạt động đi kèm nếu có.
+- The related query.
+- The timestamp and database scope.
+- Supported user or client information.
+- Accompanying plan or activity context if available.
 
-Không đếm số samples rồi mặc định đó là số lần query thực sự chạy. Một truy vấn chạy nhanh có thể ít xuất hiện trong samples dù được gọi nhiều.
+Do not count samples and assume that equals the actual number of times the query ran. A fast query may rarely appear in samples even if called frequently.
 
-### 5.3. Explain plans: cách database dự định hoặc đã thực hiện truy vấn theo dữ liệu thu được
+### 5.3. Explain plans: how the database intended or executed a query per collected data
 
-Explain plan cho biết cấu trúc thao tác mà engine sử dụng để giải quyết truy vấn, chẳng hạn cách truy cập dữ liệu hoặc kết hợp các nguồn.
+An explain plan shows the operation structure the engine uses to resolve a query, such as how it accesses data or combines sources.
 
-Không phải mọi query đều có plan. Kiểu query, quyền, cấu hình và cơ chế của engine đều có thể ảnh hưởng khả năng thu. [Explain plans trong Query Metrics](https://docs.datadoghq.com/database_monitoring/query_metrics/#explain-plans).
+Not every query has a plan. Query type, permissions, configuration, and engine mechanics can all affect collectability. [Explain plans in Query Metrics](https://docs.datadoghq.com/database_monitoring/query_metrics/#explain-plans).
 
-Khi đọc plan:
+When reading a plan:
 
-| Điều cần xem | Câu hỏi |
+| What to look at | Question |
 |---|---|
-| Kiểu thao tác | Database đang scan, lọc hoặc join như thế nào? |
-| Số hàng và ước lượng | Có chênh lệch hoặc lượng dữ liệu đáng chú ý không? |
-| Plan giữa các thời điểm | Cấu trúc thực thi có thay đổi không? |
-| Ngữ cảnh workload | Tập dữ liệu và tham số có tương đương không? |
+| Operation type | How is the database scanning, filtering, or joining? |
+| Row counts and estimates | Are there notable discrepancies or data volumes? |
+| Plan across time | Did the execution structure change? |
+| Workload context | Are the dataset and parameters comparable? |
 
-Plan cost là giá trị ước lượng phục vụ so sánh trong ngữ cảnh engine, không phải số mili giây. Không xếp hạng hiệu năng giữa các engine bằng cách so trực tiếp các giá trị cost. [Explain plan cost](https://docs.datadoghq.com/database_monitoring/query_samples/#explain-plan-cost).
+Plan cost is an estimated value for comparison within an engine context, not a number of milliseconds. Do not rank performance across different engines by directly comparing cost values. [Explain plan cost](https://docs.datadoghq.com/database_monitoring/query_samples/#explain-plan-cost).
 
-Một thao tác scan cũng chưa tự chứng minh “thiếu index”. Phải xem kích thước dữ liệu, độ chọn lọc, mục đích truy vấn và bằng chứng thực tế trước khi đề xuất thay đổi.
+A scan operation alone does not prove a "missing index." You must check data size, selectivity, query purpose, and actual evidence before proposing changes.
 
-## 6. Normalized query giúp nhìn xu hướng như thế nào?
+## 6. How normalized queries help reveal trends
 
-Giả sử ứng dụng thực hiện:
+Suppose an application executes:
 
 ```sql
 SELECT total_amount FROM orders WHERE order_id = 4101;
@@ -187,112 +187,112 @@ SELECT total_amount FROM orders WHERE order_id = 4102;
 SELECT total_amount FROM orders WHERE order_id = 4103;
 ```
 
-Về cấu trúc, ba câu lệnh cùng tìm một đơn hàng theo ID. Khi chuẩn hóa, chúng có thể được biểu diễn như một nhóm:
+Structurally, the three statements all look up an order by ID. When normalized, they can be represented as one group:
 
 ```sql
 SELECT total_amount FROM orders WHERE order_id = ?;
 ```
 
-Dấu `?` ở đây minh họa tham số đã được thay thế, không phải cú pháp chạy trực tiếp bắt buộc của mọi driver.
+The `?` here illustrates a replaced parameter, not mandatory direct-execution syntax for every driver.
 
-Theo mặc định được tài liệu DBM mô tả, query text và plans được làm mờ tham số, chuẩn hóa trong Agent trước khi gửi. Việc thu giá trị tham số thật là một khả năng cấu hình riêng được hỗ trợ ở những phạm vi cụ thể, không phải giả định cho mọi môi trường. [Capturing SQL Query Parameter Values](https://docs.datadoghq.com/database_monitoring/guide/parameterized_queries/).
+By default as described in the DBM documentation, query text and plans have parameters obfuscated and normalized in the Agent before sending. Capturing actual parameter values is a separate configurable capability supported in specific scopes, not an assumption for every environment. [Capturing SQL Query Parameter Values](https://docs.datadoghq.com/database_monitoring/guide/parameterized_queries/).
 
-### 6.1. Lợi ích của việc nhóm
+### 6.1. Benefits of grouping
 
-Nhóm truy vấn giúp so sánh:
+Grouping queries helps compare:
 
-- Số lần gọi cùng một cấu trúc query.
-- Thay đổi latency theo thời gian.
-- Mức đóng góp tổng thể.
-- Khác biệt giữa các instance chạy cùng workload.
+- Call counts for the same query structure.
+- Latency changes over time.
+- Overall contribution.
+- Differences across instances running the same workload.
 
-Nếu mỗi giá trị order ID bị xem như một query hoàn toàn khác, việc nhận ra một pattern được gọi hàng nghìn lần sẽ khó hơn.
+If every order ID value were treated as a completely different query, recognizing a pattern called thousands of times would be much harder.
 
-### 6.2. Giới hạn cần giữ khi diễn giải
+### 6.2. Limits to keep in mind when interpreting
 
-Một normalized query có thể chứa nhiều hành vi khác nhau theo tham số hoặc phân bố dữ liệu. Cùng cấu trúc SQL không bảo đảm mọi lần chạy có cùng chi phí.
+A single normalized query can encompass many different behaviors depending on parameters or data distribution. The same SQL structure does not guarantee every run has the same cost.
 
-Do đó, average latency ổn định chưa loại trừ một nhóm nhỏ các lần chạy rất chậm. Khi điều tra outlier, cần xem samples và ngữ cảnh phù hợp, đồng thời thừa nhận giới hạn của dữ liệu đã thu.
+Therefore, a stable average latency does not rule out a small group of very slow runs. When investigating outliers, check samples and appropriate context while acknowledging the limits of collected data.
 
-Không suy ra việc normalize sẽ tự ẩn mọi nội dung. Tên schema, bảng hoặc comments có thể cần được xem xét riêng; đường database logs cũng có thể chứa SQL nguyên văn và tham số. [Thông tin dữ liệu DBM thu thập](https://docs.datadoghq.com/database_monitoring/data_collected/#sensitive-information).
+Do not assume normalization automatically hides everything. Schema names, table names, or comments may need separate review; database logs can also contain verbatim SQL and parameters. [DBM Data Collected](https://docs.datadoghq.com/database_monitoring/data_collected/#sensitive-information).
 
-Trong bài thực hành, dùng tên và dữ liệu giả lập. Không cần đưa thông tin giao dịch thật vào ví dụ để chứng minh hiểu normalization.
+In labs, use synthetic names and data. There is no need to put real transaction data into examples to demonstrate understanding of normalization.
 
-## 7. Query chậm nhất chưa chắc tạo tải lớn nhất
+## 7. The slowest query does not necessarily generate the largest load
 
-Giả sử trong cùng một cửa sổ quan sát, bạn đã có dữ liệu đầy đủ cho ba nhóm query giả định:
+Suppose within the same observation window, you have complete data for three hypothetical query groups:
 
-| Nhóm | Số lần chạy | Thời gian trung bình mỗi lần | Thời gian thực thi tích lũy minh họa |
+| Group | Executions | Average time per run | Illustrative cumulative execution time |
 |---|---:|---:|---:|
-| A | 100 | 200 ms | 20 giây |
-| B | 8.000 | 5 ms | 40 giây |
-| C | 10 | 1.000 ms | 10 giây |
+| A | 100 | 200 ms | 20 seconds |
+| B | 8,000 | 5 ms | 40 seconds |
+| C | 10 | 1,000 ms | 10 seconds |
 
-Nhóm C chậm nhất theo mỗi lần chạy, nhưng nhóm B tạo thời gian thực thi tích lũy lớn nhất.
+Group C is slowest per execution, but group B generates the largest cumulative execution time.
 
-Phép tính minh họa là:
+The illustrative calculation is:
 
 ```text
-Thời gian tích lũy
-  = số lần thực thi × thời gian trung bình mỗi lần
+Cumulative time
+  = execution count × average time per run
 ```
 
-Đây là phép tính từ dữ liệu giả định đã biết đầy đủ, không phải hướng dẫn nhân tùy ý hai metrics có cách tổng hợp khác nhau trong Datadog.
+This is a calculation from hypothetical complete data, not an instruction to arbitrarily multiply two metrics that have different aggregation methods in Datadog.
 
-### 7.1. Hai mục tiêu tối ưu khác nhau
+### 7.1. Two different optimization goals
 
-Nếu mục tiêu là giảm tác động đến người dùng bị chậm, nhóm C có thể cần ưu tiên.
+If the goal is to reduce impact on slow users, group C may need priority.
 
-Nếu mục tiêu là giảm workload chung, nhóm B có thể đáng quan tâm vì được gọi quá nhiều lần. Ví dụ, ứng dụng có thể lặp query thay vì dùng một cách truy cập phù hợp hơn.
+If the goal is to reduce overall workload, group B may be worth investigating because it is called so many times. For example, the application might be looping queries instead of using a more suitable access pattern.
 
-Với nhóm A, cả số lần gọi và thời gian từng lần đều có thể có ý nghĩa.
+For group A, both call count and per-run duration can be meaningful.
 
-Không dùng một bảng xếp hạng duy nhất cho mọi quyết định. Hãy viết rõ mục tiêu:
+Do not use a single ranking table for every decision. Write down the goal clearly:
 
-- Giảm độ trễ của một endpoint.
-- Giảm tổng thời gian database.
-- Giảm chờ khóa.
-- Giảm tải do một tác vụ nền.
-- Xác định thay đổi sau rollout.
+- Reduce latency of an endpoint.
+- Reduce total database time.
+- Reduce lock waits.
+- Reduce load from a background job.
+- Identify changes after a rollout.
 
-### 7.2. Total time khác thời gian đồng hồ và CPU time
+### 7.2. Total time differs from wall-clock time and CPU time
 
-Nhiều query có thể chạy đồng thời. Vì vậy, tổng thời gian thực thi tích lũy có thể lớn hơn số giây của cửa sổ quan sát mà không phải lỗi dữ liệu.
+Multiple queries can run concurrently. Therefore, cumulative execution time can exceed the number of seconds in the observation window without being a data error.
 
-Đồng thời, thời gian query không phải luôn là CPU time. Query có thể chịu ảnh hưởng của chờ I/O, khóa hoặc các yếu tố khác theo engine và metric.
+At the same time, query time is not always CPU time. A query can be affected by I/O waits, locks, or other factors depending on the engine and metric.
 
-Đừng dùng total time như một phép đo trực tiếp số lõi CPU đã sử dụng.
+Do not use total time as a direct measurement of CPU cores used.
 
-## 8. Giới hạn thu thập: DBM không phải audit log đầy đủ
+## 8. Collection limits: DBM is not a full audit log
 
-Cơ chế được mô tả trong trang Data Collected chọn per-query metrics cho **top 200 normalized queries theo tổng thời gian thực thi trên host ở mỗi khoảng thu**, mặc định được mô tả là 10 giây. Vì tập top có thể thay đổi, số query khác nhau nhìn thấy trong khoảng dài có thể vượt 200. Query ngoài nhóm top có thể được tổng hợp vào Other Queries. [Which queries are tracked](https://docs.datadoghq.com/database_monitoring/data_collected/#which-queries-are-tracked).
+The mechanism described on the Data Collected page selects per-query metrics for the **top 200 normalized queries by total execution time per host per collection interval**, with the default described as 10 seconds. Because the top set can change, the number of distinct queries seen over a longer interval can exceed 200. Queries outside the top set may be aggregated into Other Queries. [Which queries are tracked](https://docs.datadoghq.com/database_monitoring/data_collected/#which-queries-are-tracked).
 
-Điều cần nhớ:
+Key things to remember:
 
-- Một query không có hàng riêng trong Query Metrics chưa chứng minh nó không chạy.
-- Một sample xuất hiện chưa bảo đảm query đó có metrics riêng cho toàn bộ khoảng.
-- Khoảng thời gian, bộ lọc và instance làm thay đổi tập kết quả.
-- Engine và tính năng cụ thể phải được kiểm tra theo tài liệu riêng.
+- A query lacking its own row in Query Metrics does not prove it did not run.
+- An appearing sample does not guarantee that query has separate metrics for the entire interval.
+- Time range, filters, and instance selection change the result set.
+- Specific engines and features must be checked against their own documentation.
 
-### 8.1. Không suy luận quá mức từ sự vắng mặt
+### 8.1. Do not over-infer from absence
 
-Ví dụ, một tác vụ chạy một lần rất nhanh có thể không nổi bật trong dữ liệu được chọn. Không thể dùng “không thấy trong DBM” làm bằng chứng chắc chắn “tác vụ chưa từng thực hiện”.
+For example, a very fast job that runs once might not stand out in the selected data. You cannot use "not seen in DBM" as definitive proof that "the job never executed."
 
-Nếu câu hỏi là “tài khoản nào đã đọc bản ghi này vào một thời điểm”, cần một cơ chế audit phù hợp. Query samples phục vụ điều tra hiệu năng không tự trở thành hệ thống audit đầy đủ.
+If the question is "which account read this record at a specific time," you need a proper audit mechanism. Query samples meant for performance investigation do not automatically become a complete audit system.
 
-### 8.2. Lưu giữ khác với sampling
+### 8.2. Retention differs from sampling
 
-Dữ liệu không được thu và dữ liệu đã hết thời gian lưu là hai nguyên nhân khác nhau.
+Data not being collected and data having expired past retention are two different causes.
 
-Khi điều tra một sự cố cũ, xác nhận loại dữ liệu còn được giữ trong tổ chức: metrics lịch sử không bảo đảm samples hoặc plans của cùng thời điểm vẫn còn đầy đủ.
+When investigating an older incident, confirm which data types are still retained in your organization: historical metrics do not guarantee samples or plans from the same time are still complete.
 
-Ghi mốc thời gian ngay khi bắt đầu sự cố và lưu bằng chứng cần thiết trong quy trình điều tra của đội.
+Record timestamps as soon as an incident starts and save necessary evidence in your team's investigation workflow.
 
-## 9. Cấu hình integration và DBM khác nhau ở đâu?
+## 9. Where do integration and DBM configurations differ?
 
-### 9.1. Một cấu hình standard integration minh họa
+### 9.1. An illustrative standard integration configuration
 
-Ví dụ PostgreSQL dưới đây cho thấy thông tin kết nối của một instance:
+The PostgreSQL example below shows connection details for an instance:
 
 ```yaml
 init_config:
@@ -307,13 +307,13 @@ instances:
       - team:payments
 ```
 
-Đây là khung minh họa, chưa phải cấu hình production hoàn chỉnh. Credential reference `ENC[...]` cần secret backend đã được cấu hình đúng; nó không tự đọc một biến môi trường chỉ vì có tên giống nhau.
+This is an illustrative skeleton, not a complete production configuration. The credential reference `ENC[...]` requires a properly configured secret backend; it does not automatically read an environment variable just because they share a name.
 
-Các yêu cầu về quyền database, kết nối mạng, TLS và tùy chọn thu thập phải được hoàn thiện theo môi trường.
+Database permissions, network connectivity, TLS, and collection options must be completed for your environment.
 
-### 9.2. Bật DBM là thêm một lựa chọn cùng các điều kiện phía database
+### 9.2. Enabling DBM adds an option plus database-side prerequisites
 
-Trong cấu hình PostgreSQL DBM, lựa chọn `dbm: true` xuất hiện ở cấp instance:
+In the PostgreSQL DBM configuration, the `dbm: true` option appears at the instance level:
 
 ```yaml
 init_config:
@@ -329,294 +329,294 @@ instances:
       - team:payments
 ```
 
-Tuy nhiên, chỉ thêm một dòng này chưa đáp ứng mọi điều kiện. Hướng dẫn PostgreSQL DBM yêu cầu chuẩn bị database parameters, quyền và các thành phần như `pg_stat_statements` theo phiên bản, sau đó cấu hình Agent. Một số thay đổi tham số cần restart theo quy trình vận hành của database. [Setting Up DBM for Self-Hosted Postgres](https://docs.datadoghq.com/database_monitoring/setup_postgres/selfhosted/).
+However, adding just this one line does not satisfy all prerequisites. The PostgreSQL DBM guide requires preparing database parameters, permissions, and components such as `pg_stat_statements` per version, then configuring the Agent. Some parameter changes require a restart according to database operational procedures. [Setting Up DBM for Self-Hosted Postgres](https://docs.datadoghq.com/database_monitoring/setup_postgres/selfhosted/).
 
-Đối với managed database, dùng hướng dẫn đúng nhà cung cấp và engine. Không sao chép nguyên quy trình self-hosted vào mọi dịch vụ cloud.
+For managed databases, follow the guide for the exact provider and engine. Do not copy self-hosted steps verbatim to every cloud service.
 
-### 9.3. Kiểm tra điều kiện theo lớp
+### 9.3. Check prerequisites by layer
 
-| Lớp | Standard integration | DBM cần xác nhận thêm theo engine |
+| Layer | Standard integration | Additional DBM verification by engine |
 |---|---|---|
-| Mạng | Agent kết nối được endpoint | Endpoint đúng instance cần quan sát |
-| Identity | User đọc được thống kê cần thiết | Đủ quyền cho dữ liệu truy vấn và tính năng đã chọn |
-| Database | Các view/counters cần thiết | Các thiết lập hoặc extension theo hướng dẫn DBM |
-| Agent | Check đúng cấu hình | Phiên bản và tùy chọn DBM phù hợp |
-| Datadog | Nhận metrics đúng tag | Có dữ liệu và khả năng sử dụng DBM trong tổ chức |
-| Nghiệm thu | Metric và trạng thái check | Instance, query metrics, samples và phần khác đã chọn |
+| Network | Agent can connect to the endpoint | Endpoint for the exact instance to observe |
+| Identity | User can read required statistics | Sufficient permissions for query data and selected features |
+| Database | Required views/counters | Settings or extensions per DBM guide |
+| Agent | Check properly configured | Appropriate version and DBM options |
+| Datadog | Receives metrics with right tags | DBM data and product capability enabled in the org |
+| Acceptance | Metrics and check status | Instance, query metrics, samples, and other selected items |
 
-Không dùng tài khoản quản trị database chỉ để tránh tìm hiểu quyền còn thiếu. Xác định chính xác điều kiện của check hoặc tính năng đang kiểm tra.
+Do not use a database administrator account just to avoid finding out which permissions are missing. Identify the exact requirements of the check or feature you are testing.
 
-### 9.4. Một lưu ý về endpoint
+### 9.4. A note on endpoints
 
-DBM cần gắn thống kê với đúng instance. Hướng dẫn PostgreSQL nhấn mạnh kết nối trực tiếp đến host cần quan sát thay vì qua proxy, load balancer hoặc pooler làm luân chuyển giữa các host; nếu không, việc so chênh lệch thống kê có thể sai. [Yêu cầu kết nối của PostgreSQL DBM](https://docs.datadoghq.com/database_monitoring/setup_postgres/selfhosted/#before-you-begin).
+DBM needs to associate statistics with the right instance. The PostgreSQL guide emphasizes connecting directly to the host to be observed rather than through a proxy, load balancer, or pooler that rotates across hosts; otherwise, statistical delta calculations can be wrong. [PostgreSQL DBM connection requirements](https://docs.datadoghq.com/database_monitoring/setup_postgres/selfhosted/#before-you-begin).
 
-Trong bản thiết kế, ghi endpoint đang đại diện cho writer, replica hay một lớp phân phối kết nối. Tên endpoint thân thiện cho ứng dụng chưa chắc là endpoint đúng cho collection theo instance.
+In your design notes, document whether the endpoint represents a writer, a replica, or a connection-distribution layer. An application-friendly endpoint name is not necessarily the right endpoint for per-instance collection.
 
-## 10. Managed database: cloud integration và DBM là hai đường liên quan
+## 10. Managed databases: cloud integration and DBM are two related paths
 
-Đối với database được quản lý như RDS hoặc dịch vụ tương tự, Agent thường chạy trên một host riêng và kết nối từ xa vào database. Cloud integration bổ sung dữ liệu từ nền tảng quản lý. [DBM Setup Architectures](https://docs.datadoghq.com/database_monitoring/architecture/).
+For managed databases such as RDS or similar services, the Agent typically runs on a separate host and connects remotely to the database. Cloud integration adds data from the management platform. [DBM Setup Architectures](https://docs.datadoghq.com/database_monitoring/architecture/).
 
 ```mermaid
 flowchart LR
-    D[Managed database] -->|SQL và thống kê được cấp quyền| A[Agent ở môi trường có kết nối phù hợp]
-    A --> B[Integration metrics và dữ liệu DBM]
+    D[Managed database] -->|Authorized SQL and statistics| A[Agent in environment with proper connectivity]
+    A --> B[Integration metrics and DBM data]
 
     C[Cloud provider APIs] --> I[Cloud integration]
-    I --> M[Cloud metrics và ngữ cảnh tài nguyên]
+    I --> M[Cloud metrics and resource context]
 
-    B --> V[Điều tra database]
+    B --> V[Database investigation]
     M --> V
 ```
 
-Điều này giải thích hai tình huống thường gặp:
+This explains two common situations:
 
-- Có CPU và storage cloud metrics nhưng chưa có query samples.
-- Có query metrics qua Agent nhưng cloud metadata hoặc metric hạ tầng chưa được liên kết như dự định.
+- Cloud CPU and storage metrics exist, yet query samples do not.
+- Query metrics via the Agent exist, yet cloud metadata or infrastructure metrics are not correlated as intended.
 
-Một đường hoạt động không chứng minh đường kia đã hoạt động.
+One working path does not prove the other path is working.
 
-Trong bài thử, kiểm tra định danh database instance để tránh gộp nhầm hai instance hoặc tạo nhiều định danh cho cùng một instance.
+In testing, verify the database instance identifier to avoid accidentally merging two instances or creating multiple identifiers for the same instance.
 
-## 11. DBM, APM và database logs bổ sung nhau
+## 11. DBM, APM, and database logs complement each other
 
-### 11.1. APM nhìn từ hoạt động của ứng dụng
+### 11.1. APM looks from the application's activity
 
-APM giúp trả lời:
+APM helps answer:
 
-- Endpoint hoặc tác vụ nào gọi database?
-- Request bị chậm ở đoạn nào được instrument?
-- Có lỗi driver hoặc dependency nào không?
-- Một request thực hiện nhiều lần gọi database hay không?
+- Which endpoint or job calls the database?
+- Which instrumented segment of a request is slow?
+- Are there driver or dependency errors?
+- Does a single request make many database calls?
 
-DBM giúp nhìn workload và hành vi bên database trong phạm vi được thu. Nó có thể cho thấy tải từ client không có APM nếu database cung cấp thống kê và Agent thu được phần đó.
+DBM helps show workload and behavior on the database side within the collected scope. It can show load from clients without APM if the database provides statistics and the Agent collects that portion.
 
-Một database span trong APM không thay thế mọi thống kê của database. Ngược lại, query metrics không mô tả toàn bộ hành trình request qua các service.
+A database span in APM does not replace all database statistics. Conversely, query metrics do not describe the entire request journey across services.
 
-### 11.2. Liên kết cần điều kiện riêng
+### 11.2. Correlation requires specific conditions
 
-Datadog có khả năng liên kết DBM với APM qua cơ chế propagation và các SDK/driver được hỗ trợ. Chế độ `service` phục vụ nhận diện dịch vụ đóng góp tải; `full` truyền thông tin để liên hệ với trace cụ thể theo hỗ trợ. Khả năng mở trace còn phụ thuộc dữ liệu trace thực sự được thu và giữ. [Correlate Database Monitoring and Traces](https://docs.datadoghq.com/database_monitoring/connect_dbm_and_apm/).
+Datadog can correlate DBM with APM via propagation mechanisms and supported SDKs/drivers. `service` mode identifies contributing services; `full` propagates information to link to specific traces where supported. Whether a trace can be opened also depends on whether trace data is actually collected and retained. [Correlate Database Monitoring and Traces](https://docs.datadoghq.com/database_monitoring/connect_dbm_and_apm/).
 
-Không cần APM để bắt đầu dùng DBM. APM trở thành điều kiện khi mục tiêu là liên kết với request hoặc dịch vụ ứng dụng ở mức đó.
+You do not need APM to start using DBM. APM becomes a prerequisite when the goal is linking to application requests or services at that level.
 
-Cùng đặt `env:production` cho hai nguồn chưa tự tạo một liên kết tới từng request.
+Setting `env:production` on both sources does not by itself create a link to individual requests.
 
-### 11.3. Đừng trừ hai loại latency một cách máy móc
+### 11.3. Do not mechanically subtract two latencies
 
-Giả sử APM cho thấy một database call mất 250 ms còn dữ liệu DBM hiển thị average latency 80 ms cho normalized query.
+Suppose APM shows a database call took 250 ms while DBM displays an average latency of 80 ms for the normalized query.
 
-Chưa thể kết luận 170 ms còn lại chắc chắn là network latency. Có thể:
+You cannot conclude that the remaining 170 ms is definitely network latency. It could be that:
 
-- Hai dữ liệu không cùng một lần thực thi.
-- Một bên là sample, bên kia là trung bình.
-- Cửa sổ thời gian hoặc phạm vi instance khác nhau.
-- Driver và instrumentation đo những đoạn khác nhau.
-- Có chờ ở lớp ứng dụng cần span hoặc metric riêng để chứng minh.
+- The two measurements are not from the same execution.
+- One side is a sample, the other is an average.
+- Time windows or instance scopes differ.
+- Driver and instrumentation measure different segments.
+- There is application-layer waiting that requires separate spans or metrics to prove.
 
-Đối chiếu context và cách đo trước khi thực hiện phép tính nguyên nhân.
+Verify context and measurement boundaries before doing causal arithmetic.
 
-### 11.4. Database logs có nhiệm vụ khác
+### 11.4. Database logs serve a different role
 
-Logs có thể chứa lỗi, cảnh báo, nội dung chẩn đoán hoặc thông tin hoạt động theo cấu hình engine.
+Logs can contain errors, warnings, diagnostic details, or operational info depending on engine configuration.
 
-Slow query logs cũng không đồng nghĩa DBM. Chúng phụ thuộc ngưỡng, cấu hình nguồn, đường vận chuyển và cách xử lý log.
+Slow query logs are also not synonymous with DBM. They depend on thresholds, source configuration, shipping pipelines, and log processing.
 
-Một mô hình sử dụng phù hợp:
+A sound usage model:
 
-| Tín hiệu | Vai trò |
+| Signal | Role |
 |---|---|
-| Integration metrics | Phát hiện và theo dõi trạng thái tổng thể |
-| DBM | Khoanh vùng workload và phân tích truy vấn |
-| APM | Đặt hoạt động database trong hành trình ứng dụng |
-| Logs | Bổ sung thông báo, lỗi và chi tiết theo nguồn |
-| Host/cloud metrics | Giải thích tài nguyên và nền tảng thực thi |
+| Integration metrics | Detect and track overall state |
+| DBM | Isolate workload and analyze queries |
+| APM | Place database activity in the application journey |
+| Logs | Add messages, errors, and source-level details |
+| Host/cloud metrics | Explain underlying resources and execution platform |
 
-## 12. Custom query metrics không phải DBM tự động
+## 12. Custom query metrics are not automatic DBM
 
-PostgreSQL integration có tùy chọn `custom_queries` để chạy truy vấn do bạn định nghĩa và chuyển kết quả thành metrics. Quyền truy cập dữ liệu bổ sung cần được cấp tương ứng. [Postgres Custom Metric Collection](https://docs.datadoghq.com/integrations/faq/postgres-custom-metric-collection-explained/).
+The PostgreSQL integration has a `custom_queries` option to run queries you define and convert results into metrics. Additional data access permissions must be granted accordingly. [Postgres Custom Metric Collection](https://docs.datadoghq.com/integrations/faq/postgres-custom-metric-collection-explained/).
 
-Ví dụ về nhu cầu:
+Example need:
 
-> Theo dõi số tác vụ đang chờ trong một bảng của ứng dụng.
+> Track the number of pending jobs in an application table.
 
-Bạn có thể thiết kế một custom metric cho nhu cầu đó, nhưng kết quả không tự mang lại query samples, explain plans hoặc toàn bộ trải nghiệm DBM.
+You can design a custom metric for that need, but the result does not automatically bring query samples, explain plans, or the full DBM experience.
 
-Phân biệt:
+Distinguish:
 
 ```text
 Custom query:
-  SQL do bạn chọn → các cột kết quả → metric/tag theo cấu hình
+  SQL you choose -> result columns -> metric/tags per config
 
 DBM:
-  cơ chế thu hiệu năng và hoạt động database
-  → dữ liệu query và trải nghiệm điều tra được hỗ trợ
+  mechanism collecting database performance and activity
+  -> supported query data and investigation experience
 ```
 
-Không biến mọi query nghiệp vụ thành custom query metrics. Đánh giá chi phí chạy, quyền, cardinality và mục đích sử dụng trước khi thêm.
+Do not turn every business query into custom query metrics. Evaluate execution cost, permissions, cardinality, and intended use before adding them.
 
-Một metric tùy chỉnh có tên chứa “query_latency” cũng chưa chứng minh đó là metric DBM. Nguồn dữ liệu và cách thu mới quyết định ý nghĩa.
+A custom metric whose name contains "query_latency" does not prove it is a DBM metric either. The data source and collection mechanism determine its meaning.
 
-## 13. Chi phí và overhead cần đánh giá riêng
+## 13. Cost and overhead must be evaluated separately
 
-### 13.1. Overhead tồn tại ở nhiều nơi
+### 13.1. Overhead exists in multiple places
 
-Việc thu dữ liệu có thể sử dụng:
+Data collection can consume:
 
-- CPU, memory và network của Agent.
-- Công việc đọc thống kê ở database.
-- Tài nguyên cho tính năng hoặc collection bổ sung.
-- Dữ liệu được nhập và lưu trong Datadog.
+- Agent CPU, memory, and network.
+- Work to read statistics on the database.
+- Resources for additional features or collections.
+- Data ingested and stored in Datadog.
 
-Datadog công bố benchmark overhead với cấu hình thử cụ thể. Các kết quả đó là tham chiếu, không phải cam kết một tỷ lệ cố định cho mọi workload. Tần suất thu và sampling là những yếu tố cần đánh giá theo môi trường. [DBM Agent Integration Overhead](https://docs.datadoghq.com/database_monitoring/agent_integration_overhead/).
+Datadog publishes overhead benchmarks for specific test configurations. Those results are references, not a guarantee of a fixed percentage for every workload. Collection frequency and sampling are factors to evaluate per environment. [DBM Agent Integration Overhead](https://docs.datadoghq.com/database_monitoring/agent_integration_overhead/).
 
-Trong bài thử, đo trước và sau với tải tương đương. Đừng kết luận collection tối ưu chỉ vì CPU Agent thấp khi database gần như không hoạt động.
+In testing, measure before and after under comparable load. Do not conclude collection is optimal just because Agent CPU is low when the database is nearly idle.
 
-### 13.2. Định danh instance ảnh hưởng quản lý sử dụng
+### 13.2. Instance identity affects usage management
 
-DBM có định danh riêng cho instance. Tài liệu nêu mỗi định danh instance khác nhau được tính như một host cho DBM. Vì vậy, cần xác nhận cách nhận diện khi có nhiều instance trên một máy hoặc nhiều endpoint cùng đại diện một hệ thống. [Identifying Databases for Database Monitoring](https://docs.datadoghq.com/database_monitoring/guide/database_identifier/).
+DBM has its own instance identifier. Documentation states each distinct instance identifier counts as a host for DBM. Therefore, verify how identities are recognized when multiple instances exist on one machine or multiple endpoints represent one system. [Identifying Databases for Database Monitoring](https://docs.datadoghq.com/database_monitoring/guide/database_identifier/).
 
-Không suy ra số database logic trong một server luôn bằng số đơn vị tính phí DBM. Hãy đối chiếu identity được báo cáo, nguồn usage và điều kiện sản phẩm của tổ chức.
+Do not assume the number of logical databases on a server always equals the number of DBM billing units. Check reported identities, usage sources, and your organization's product terms.
 
-Bài học này không cần một con số giá cố định. Quyết định triển khai nên dựa trên phạm vi instance, nhu cầu điều tra, mức dữ liệu và chi phí thực tế được xác nhận.
+This lesson does not rely on fixed pricing numbers. Deployment decisions should be based on instance scope, investigation needs, data volume, and confirmed actual costs.
 
-## 14. Tình huống: endpoint chậm sau rollout
+## 14. Scenario: slow endpoint after a rollout
 
-Giả sử endpoint tra cứu đơn hàng tăng latency sau một lần phát hành.
+Suppose an order-lookup endpoint increases in latency after a release.
 
-### 14.1. Bước đầu với integration và hạ tầng
+### 14.1. First steps with integration and infrastructure
 
-Đội vận hành kiểm tra:
+The operations team checks:
 
-- Đúng database instance hay replica.
-- Connections và hoạt động chung có thay đổi không.
-- Tài nguyên host/cloud có áp lực không.
-- Có lỗi check hoặc khoảng mất dữ liệu không.
+- The right database instance or replica.
+- Whether connections and overall activity changed.
+- Whether host/cloud resources are under pressure.
+- Whether there are check errors or data gaps.
 
-Họ thấy số kết nối ổn định nhưng lưu lượng database tăng.
+They see connection counts are stable, while database activity increased.
 
-Kết luận lúc này chỉ là database nhận nhiều hoạt động hơn. Chưa đủ để nói “thiếu index” hoặc “cần tăng máy”.
+The conclusion at this point is only that the database is receiving more activity. It is not enough to say "missing index" or "need a bigger machine."
 
-### 14.2. Đi sâu với DBM
+### 14.2. Drilling down with DBM
 
-Trong đúng khoảng rollout, nhóm so query metrics và thấy một normalized query được gọi nhiều lần hơn trước, trong khi latency trung bình của mỗi lần không tăng đáng kể.
+In the exact rollout window, the team compares query metrics and finds one normalized query is being called many more times than before, while its average latency per run has not increased significantly.
 
-Hướng điều tra trở thành:
+The investigation question becomes:
 
-> Vì sao ứng dụng gọi cùng cấu trúc query nhiều hơn cho cùng một request?
+> Why is the application calling the same query structure more times for the same request?
 
-Nhóm xem samples và ngữ cảnh database để xác nhận query và instance liên quan.
+The team checks samples and database context to confirm the query and instance involved.
 
-### 14.3. Dùng APM tìm điểm phát sinh
+### 14.3. Using APM to find the origin
 
-APM cho thấy endpoint thực hiện nhiều database calls trong một vòng lặp sau thay đổi ứng dụng.
+APM shows the endpoint makes multiple database calls in a loop after an application change.
 
-Bằng chứng bổ sung:
+Additional evidence:
 
-| Nguồn | Điều quan sát được |
+| Source | Observation |
 |---|---|
-| Integration metrics | Hoạt động database tăng, connections không tăng tương ứng |
-| DBM query metrics | Một query pattern tăng mạnh số lần gọi |
-| APM | Một request có nhiều calls liên quan |
-| Logs hoặc thông tin rollout | Xác nhận phiên bản và thời điểm thay đổi |
+| Integration metrics | Database activity increased; connections did not increase proportionally |
+| DBM query metrics | One query pattern sharply increased in call count |
+| APM | One request has many related calls |
+| Logs or rollout info | Confirms version and timing of the change |
 
-Giả thuyết có cơ sở là thay đổi cách truy cập dữ liệu làm tăng số lần gọi. Việc sửa cần được kiểm tra bằng workload và kết quả ứng dụng, không chỉ bằng việc bảng DBM bớt một dòng.
+A well-founded hypothesis is that a data-access change increased call counts. Fixes must be verified by workload and application outcomes, not just by a row shrinking in the DBM table.
 
-### 14.4. Một tình huống khác: latency tăng nhưng query volume ổn định
+### 14.4. Another scenario: latency rises while query volume is stable
 
-Nếu số lần gọi gần như không đổi nhưng latency tăng, hướng điều tra sẽ khác:
+If call counts remain nearly constant while latency rises, the investigation direction differs:
 
-- Chờ khóa hoặc blocking.
-- I/O hay tài nguyên nền tảng.
-- Thay đổi plan.
-- Thay đổi dữ liệu.
-- Dependency hoặc mạng ở phía ứng dụng.
+- Lock waits or blocking.
+- I/O or underlying platform resources.
+- Plan changes.
+- Data changes.
+- Application-side dependencies or network.
 
-DBM giúp thu hẹp, nhưng không tự chọn một nguyên nhân duy nhất từ một biểu đồ.
+DBM helps narrow it down, yet does not automatically pick a single root cause from one chart.
 
-## 15. Chọn lớp quan sát theo nhu cầu
+## 15. Choosing observability layers by need
 
-| Nhu cầu | Điểm bắt đầu phù hợp | Bổ sung khi cần |
+| Need | Suitable starting point | Add when needed |
 |---|---|---|
-| Cảnh báo database mất kết nối hoặc số kết nối bất thường | Integration và check phù hợp | Host/cloud metrics |
-| Theo dõi dung lượng hoặc replication | Metrics được hỗ trợ theo nguồn | Logs và thông tin nền tảng |
-| Tìm query pattern tạo nhiều tải | DBM Query Metrics | Samples, APM |
-| Điều tra một lần thực thi bất thường | Samples và ngữ cảnh DBM nếu có | APM, logs |
-| Biết endpoint nào tạo database calls | APM | Liên kết DBM nếu được cấu hình |
-| Biết thông báo lỗi của engine | Database logs | Metrics và DBM để đặt ngữ cảnh |
-| Theo dõi một chỉ số nghiệp vụ từ bảng | Custom metric được thiết kế riêng | Dashboard/monitor theo nhu cầu |
-| Lưu vết đầy đủ phục vụ audit | Cơ chế audit được thiết kế cho mục đích đó | Không mặc định query sampling đáp ứng |
+| Alert on lost database connectivity or abnormal connection counts | Appropriate integration and check | Host/cloud metrics |
+| Track storage or replication | Metrics supported by the source | Logs and platform info |
+| Find query patterns generating heavy load | DBM Query Metrics | Samples, APM |
+| Investigate an abnormal single execution | DBM samples and context if available | APM, logs |
+| Know which endpoint makes database calls | APM | DBM correlation if configured |
+| Know engine error messages | Database logs | Metrics and DBM for context |
+| Track a business metric from a table | Purpose-built custom metric | Dashboards/monitors as needed |
+| Keep complete trails for auditing | An audit mechanism designed for that purpose | Do not assume query sampling suffices |
 
-Một hệ thống nhỏ vẫn có thể cần DBM nếu việc tìm query bottleneck thường xuyên quan trọng. Một hệ thống lớn vẫn cần integration metrics để phát hiện trạng thái tổng thể.
+A small system may still need DBM if finding query bottlenecks regularly matters. A large system still needs integration metrics to detect overall state.
 
-Hãy chọn theo câu hỏi và bằng chứng cần có, thay vì chỉ theo kích thước database.
+Choose based on the questions and evidence needed, rather than database size alone.
 
-## 16. Bài thực hành: chứng minh hai mức dữ liệu
+## 16. Lab: demonstrating the two data levels
 
-### Nhiệm vụ A: kiểm tra standard integration
+### Task A: inspect the standard integration
 
-Trong môi trường thực hành đã được chuẩn bị:
+In a prepared lab environment:
 
-1. Ghi engine, phiên bản và kiểu hosting.
-2. Xác định instance và endpoint.
-3. Xác nhận user, network và cấu hình check.
-4. Tìm ít nhất hai metrics có ý nghĩa tại nguồn.
-5. Ghi tag, đơn vị và cửa sổ thời gian.
-6. Viết một kết luận mà metrics hỗ trợ được.
-7. Viết một câu hỏi về truy vấn mà chúng chưa trả lời được.
+1. Record engine, version, and hosting type.
+2. Identify the instance and endpoint.
+3. Confirm user, network, and check configuration.
+4. Find at least two meaningful metrics at the source.
+5. Record tags, units, and time window.
+6. Write one conclusion supported by the metrics.
+7. Write one query-level question they cannot yet answer.
 
-Ví dụ kết luận hợp lệ:
+Example valid conclusion:
 
-> Trong khoảng thử nghiệm, số kết nối tăng ở instance staging A.
+> During the test window, connection counts increased on staging instance A.
 
-Ví dụ kết luận chưa được chứng minh:
+Example unsupported conclusion:
 
-> Query tìm đơn hàng thiếu index nên số kết nối tăng.
+> The order-lookup query is missing an index, causing connections to rise.
 
-### Nhiệm vụ B: đánh giá hoặc kiểm chứng DBM
+### Task B: evaluate or verify DBM
 
-1. Đối chiếu hỗ trợ của engine, hosting và Agent.
-2. Liệt kê điều kiện DBM bổ sung phía database.
-3. Xác nhận cấu hình DBM ở đúng instance.
-4. Dùng workload thử nghiệm có dữ liệu giả lập.
-5. Tìm normalized query liên quan nếu nằm trong dữ liệu được thu.
-6. Đối chiếu số lần gọi, latency và total time.
-7. Tìm sample hoặc plan nếu có.
-8. Ghi rõ phần không có dữ liệu và giả thuyết cần kiểm tra.
-9. Nếu có APM correlation, chứng minh bằng một liên kết thực tế.
-10. Đo overhead và xác nhận định danh instance.
+1. Verify support for the engine, hosting, and Agent.
+2. List additional DBM prerequisites on the database side.
+3. Confirm DBM configuration on the right instance.
+4. Use a test workload with synthetic data.
+5. Find the related normalized query if present in collected data.
+6. Compare call counts, latency, and total time.
+7. Locate a sample or plan if available.
+8. Clearly note missing data and hypotheses to verify.
+9. If APM correlation exists, prove it with an actual link.
+10. Measure overhead and verify instance identity.
 
-Không tạo tải nặng hoặc thay đổi database production chỉ để hoàn thành bài. Nếu chưa có môi trường phù hợp, lập kế hoạch và giữ trạng thái “chưa kiểm chứng”.
+Do not generate heavy load or modify a production database just to complete the lab. If no suitable environment is available, create a plan and keep the status as "unverified."
 
-### Mẫu biên bản
+### Report template
 
 ```text
 Engine/version/hosting:
 Database instance:
-Endpoint collection:
-Agent và phiên bản integration:
-Metrics standard đã xác nhận:
-Câu hỏi standard metrics chưa trả lời:
-Điều kiện DBM đã xác nhận:
-Query pattern kiểm chứng:
-Khoảng thời gian:
-Query metrics có:
-Query samples có:
-Explain plan có:
-APM correlation có:
-Giới hạn và dữ liệu chưa có:
-Overhead đã quan sát:
-Chủ sở hữu:
+Collection endpoint:
+Agent and integration version:
+Confirmed standard metrics:
+Question standard metrics do not answer:
+Confirmed DBM prerequisites:
+Verified query pattern:
+Time range:
+Available query metrics:
+Available query samples:
+Available explain plan:
+Available APM correlation:
+Limits and unavailable data:
+Observed overhead:
+Owner:
 ```
 
-### Tiêu chí hoàn thành
+### Completion criteria
 
-Bài thực hành đạt yêu cầu khi bạn có thể:
+The lab passes when you can:
 
-- Giải thích khác biệt bằng một ví dụ cụ thể của môi trường.
-- Chỉ rõ nguồn của integration, host và cloud metrics.
-- Phân biệt query metrics, samples và plans.
-- Không coi số samples là số lần thực thi đầy đủ.
-- Không suy luận DBM đã hoạt động chỉ từ một dashboard metrics.
-- Chỉ ra những điều kiện cấu hình bổ sung của DBM.
-- Ghi nhận giới hạn, mức sử dụng và cách liên kết với APM/logs.
+- Explain the difference using a concrete example from your environment.
+- Identify the exact source of integration, host, and cloud metrics.
+- Distinguish query metrics, samples, and plans.
+- Avoid treating sample counts as complete execution counts.
+- Avoid inferring DBM is working solely from a metrics dashboard.
+- Point out the additional configuration prerequisites of DBM.
+- Document limits, usage impact, and correlation with APM/logs.
 
-Khi đó, bạn có thể dùng metrics để phát hiện vấn đề, DBM để khoanh vùng workload và các tín hiệu ứng dụng để đi đến kết luận có bằng chứng.
+With that foundation, you can use metrics to detect issues, DBM to isolate workloads, and application signals to reach evidence-backed conclusions.

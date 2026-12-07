@@ -1,56 +1,56 @@
-# Tìm kiếm văn bản, thuộc tính, tags và cú pháp boolean
+# Searching Text, Attributes, Tags, and Boolean Syntax
 
-Khi điều tra sự cố, một truy vấn rộng giúp tìm manh mối, còn một truy vấn có thuộc tính và tag rõ ràng giúp kiểm chứng giả thuyết. Tìm chữ “timeout” trong message khác với tìm mã lỗi chính xác trong error.code; lọc env:prod khác với tìm chữ prod xuất hiện đâu đó trong nội dung.
+During incident investigation, a broad query helps find clues, whereas a query with explicit attributes and tags helps verify hypotheses. Searching for the word "timeout" in a message differs from searching for an exact error code in `error.code`; filtering `env:prod` differs from finding the string `prod` appearing somewhere in the content.
 
-Bài này hướng dẫn chọn phạm vi tìm văn bản, truy vấn thuộc tính và tags, kết hợp AND/OR/loại trừ, rồi kiểm tra kết quả bằng một tập log nhỏ. Các tên và dữ liệu là ví dụ lab, không phải metric hay log có sẵn trong mọi tài khoản.
+This lesson explains how to choose text search scope, query attributes and tags, combine AND/OR/exclusions, and verify results against a small log set. Names and data are lab examples, not built-in metrics or logs in every account.
 
-## 1. Một lần tìm kiếm gồm cả thời gian và biểu thức
+## 1. A search combines both time and expression
 
-Kết quả Log Explorer phụ thuộc nhiều yếu tố:
+Log Explorer results depend on multiple factors:
 
 ```text
-Organization và quyền truy cập
-  + tập log/index đang xem
-  + khoảng thời gian
-  + biểu thức tìm kiếm
-  = phạm vi kết quả
+Organization and access permissions
+  + log set/index being viewed
+  + time range
+  + search expression
+  = result scope
 ```
 
-Một biểu thức đúng vẫn có thể trả về rỗng nếu timestamp chính thức nằm ngoài khoảng xem hoặc log không có trong tập dữ liệu đang được truy vấn.
+A valid expression can still return empty results if the official timestamp falls outside the viewing range or the log is not in the dataset being queried.
 
-Trước khi viết một bộ lọc dài:
+Before writing a long filter:
 
-1. Chọn đúng organization và nguồn dữ liệu.
-2. Chọn khoảng thời gian bao phủ sự cố.
-3. Bắt đầu bằng service hoặc một ID đã biết.
-4. Mở một log mẫu để xem field và tag thực tế.
-5. Thêm điều kiện từng bước.
+1. Select the right organization and data source.
+2. Select a time range covering the incident.
+3. Start with a service or a known ID.
+4. Open a sample log to inspect actual fields and tags.
+5. Add conditions step by step.
 
-Log Explorer kết hợp time range với search query; thời gian được chọn ở giao diện không tự nằm trong mọi đoạn query bạn sao chép. [Search Logs](https://docs.datadoghq.com/logs/explorer/search/).
+Log Explorer combines the time range with the search query; the time selected in the UI is not automatically included in every query snippet you copy. [Search Logs](https://docs.datadoghq.com/logs/explorer/search/).
 
-Khi chia sẻ kết quả điều tra, giữ cả biểu thức và khoảng thời gian tuyệt đối kèm múi giờ.
+When sharing investigation results, keep both the expression and the absolute time range with timezone.
 
-## 2. Bốn cách tìm thường dùng
+## 2. Four common search methods
 
-| Cách tìm | Ví dụ | Phạm vi |
+| Search method | Example | Scope |
 |---|---|---|
-| Free text | `timeout` | Các trường văn bản mặc định như message |
-| Full-text | `*:timeout` | Tìm trong các thuộc tính log, gồm message |
-| Attribute search | `@error.code:PAYMENT_TIMEOUT` | Một thuộc tính cụ thể |
-| Tags hoặc reserved attributes | `env:prod service:checkout-api status:error` | Ngữ cảnh đã được gán tương ứng |
+| Free text | `timeout` | Default text fields such as `message` |
+| Full-text | `*:timeout` | Searches across log attributes, including `message` |
+| Attribute search | `@error.code:PAYMENT_TIMEOUT` | A specific attribute |
+| Tags or reserved attributes | `env:prod service:checkout-api status:error` | Corresponding assigned context |
 
-Free text không phải quét mọi thuộc tính. Tài liệu Datadog nêu nó tìm trong message và một số trường văn bản như title, error.message, error.stack; full-text dùng tiền tố `*:` để mở phạm vi qua các thuộc tính. [Log Search Syntax](https://docs.datadoghq.com/logs/explorer/search_syntax/).
+Free text does not scan every attribute. Datadog documentation notes it searches `message` and certain text fields like `title`, `error.message`, `error.stack`; full-text uses the `*:` prefix to expand scope across attributes. [Log Search Syntax](https://docs.datadoghq.com/logs/explorer/search_syntax/).
 
-Một số điểm cần nhớ:
+Points to remember:
 
-- Có chữ ERROR trong message chưa chắc official status là error.
-- Có chuỗi prod trong message chưa chắc log có tag env:prod.
-- Có một JSON key tùy chỉnh tên service_name chưa chắc official service đã được remap.
-- Full-text giúp khám phá field chưa biết; attribute search giúp chọn đúng ý nghĩa sau khi biết schema.
+- Having the word `ERROR` in `message` does not guarantee official `status` is `error`.
+- Having the string `prod` in `message` does not guarantee the log has the tag `env:prod`.
+- Having a custom JSON key named `service_name` does not guarantee official `service` was remapped.
+- Full-text helps discover unknown fields; attribute search targets exact meaning once the schema is known.
 
-## 3. Tập log mẫu để tự kiểm tra
+## 3. Sample log set for self-testing
 
-Giả sử sáu log sau đều nằm trong time range đang chọn. Env là tag, service/status là các trường chính thức, error.code và http.status_code là thuộc tính đã parse.
+Assume the following six logs are all within the selected time range. `env` is a tag, `service`/`status` are official fields, and `error.code` and `http.status_code` are parsed attributes.
 
 | ID | env | service | status | message | error.code | http.status_code |
 |---|---|---|---|---|---|---:|
@@ -58,94 +58,94 @@ Giả sử sáu log sau đều nằm trong time range đang chọn. Env là tag,
 | L2 | prod | checkout-api | warning | Retry scheduled | UPSTREAM_RETRY | 503 |
 | L3 | prod | payment-api | error | Provider timeout | PROVIDER_TIMEOUT | 504 |
 | L4 | staging | checkout-api | error | Payment timeout | PAYMENT_TIMEOUT | 504 |
-| L5 | prod | checkout-api | info | Checkout accepted | không có | 202 |
-| L6 | prod | checkout-api | error | Provider rejected | PAYMENT_DECLINED | không có |
+| L5 | prod | checkout-api | info | Checkout accepted | none | 202 |
+| L6 | prod | checkout-api | error | Provider rejected | PAYMENT_DECLINED | none |
 
-Không có field văn bản bổ sung chứa các mã lỗi trong mô hình này. Nhờ vậy, có thể phân biệt rõ tìm message với tìm error.code.
+There is no extra text field containing error codes in this model. This clearly separates searching `message` from searching `error.code`.
 
-Các ID L1–L6 chỉ để giải thích kết quả, không phải một cú pháp đặc biệt của Datadog. Khi làm lab, dùng record_id hoặc một thuộc tính tương ứng để đối chiếu.
+IDs L1–L6 are only for explaining results, not a special Datadog syntax. In lab exercises, use `record_id` or an equivalent attribute to cross-check.
 
-## 4. Free text để tìm manh mối trong nội dung
+## 4. Free text for finding clues in content
 
-Truy vấn:
+Query:
 
 ```text
 timeout
 ```
 
-Với bảng mẫu, kết quả là L1, L3 và L4.
+With the sample table, the results are L1, L3, and L4.
 
-Thêm ngữ cảnh:
+Adding context:
 
 ```text
 service:checkout-api env:prod timeout
 ```
 
-Kết quả còn L1. Service chọn ứng dụng, env chọn môi trường và timeout chọn nội dung.
+The result narrows to L1. `service` selects the application, `env` selects the environment, and `timeout` selects the content.
 
-Hai từ đặt cạnh nhau mặc định kết hợp theo AND:
+Two words placed side by side combine with AND by default:
 
 ```text
 Payment timeout
 ```
 
-Ý định là chọn log chứa cả các từ đó trong phạm vi tìm văn bản, không phải một phép OR.
+The intent is to select logs containing both words within the text search scope, not an OR operation.
 
-Free text hoạt động theo token và quy tắc tách từ; nó không phải tìm chuỗi byte bất kỳ trong toàn payload. Dấu câu và cách chia từ có thể ảnh hưởng kết quả. Nếu cần xác định chính xác một mã có dấu phân cách hoặc một ID, parse nó thành thuộc tính rồi tìm theo thuộc tính thường rõ ràng hơn.
+Free text works by tokens and word-splitting rules; it is not an arbitrary byte-string search across the entire payload. Punctuation and tokenization can affect results. If you need to match a code with delimiters or an ID precisely, parsing it into an attribute and searching by attribute is usually clearer.
 
-Đừng kết luận một lỗi không tồn tại chỉ vì từ khóa bạn đoán không có. Message có thể dùng “deadline exceeded” thay cho “timeout”, hoặc lỗi nằm trong error.code chứ không có cùng chữ trong message.
+Do not conclude an error does not exist just because your guessed keyword is missing. The message might use "deadline exceeded" instead of "timeout", or the error might sit in `error.code` without the same word in `message`.
 
-## 5. Full-text khi chưa biết dữ liệu nằm ở field nào
+## 5. Full-text when you do not know which field holds the data
 
-Ví dụ:
+Example:
 
 ```text
 *:PAYMENT_TIMEOUT
 ```
 
-Trong tập mẫu, full-text tìm được L1 và L4 vì mã nằm ở error.code. Free text PAYMENT_TIMEOUT không nhất thiết tìm được hai log này khi mã chỉ có ở thuộc tính đó.
+In the sample set, full-text finds L1 and L4 because the code sits in `error.code`. Free text `PAYMENT_TIMEOUT` does not necessarily find these two logs when the code only exists in that attribute.
 
-Thu hẹp:
+Narrowing down:
 
 ```text
 env:prod service:checkout-api *:PAYMENT_TIMEOUT
 ```
 
-Kết quả là L1.
+The result is L1.
 
-Full-text hữu ích khi bắt đầu từ một mã hoặc đoạn nội dung nhưng chưa biết schema. Sau khi mở log và xác định error.code, chuyển sang:
+Full-text is useful when starting from a code or snippet without knowing the schema. After opening a log and identifying `error.code`, switch to:
 
 ```text
 env:prod service:checkout-api @error.code:PAYMENT_TIMEOUT
 ```
 
-Biểu thức này thể hiện rõ mã lỗi phải nằm ở field error.code, không chỉ xuất hiện trong một thuộc tính không liên quan.
+This expression explicitly states the error code must be in the `error.code` field, not merely appearing in an unrelated attribute.
 
-Một full-text sequence có thể viết với dấu ngoặc kép thẳng, ví dụ:
+A full-text sequence can be written with straight double quotes, for example:
 
 ```text
 *:"Payment timeout"
 ```
 
-Quy tắc tìm văn bản vẫn liên quan tokenization. Không xem dấu ngoặc kép là bằng chứng đang so sánh raw bytes bao gồm mọi dấu câu.
+Text matching rules still involve tokenization. Do not treat quotes as proof of raw-byte matching including every punctuation mark.
 
-Full-text `*:` không được hỗ trợ ở mọi nơi dùng filter log. Tài liệu hiện hành giới hạn nó trong các ngữ cảnh Log Management phù hợp và không cho dùng nguyên cú pháp đó ở một số filter cấu hình hoặc Live Tail. Khi chuyển query sang pipeline/index, kiểm tra lại khả năng hỗ trợ thay vì dán nguyên.
+Full-text `*:` is not supported everywhere log filters are used. Current documentation limits it to applicable Log Management contexts and does not allow that exact syntax in some configuration filters or Live Tail. When moving a query to a pipeline/index, verify support rather than pasting blindly.
 
-## 6. Attribute search: chọn field cụ thể
+## 6. Attribute search: selecting a specific field
 
-Thuộc tính tùy chỉnh dùng tiền tố @:
+Custom attributes use the `@` prefix:
 
 ```text
 @error.code:PAYMENT_TIMEOUT
 ```
 
-Field lồng nhau dùng đường dẫn:
+Nested fields use dot paths:
 
 ```text
 @http.status_code:504
 ```
 
-Ví dụ log JSON:
+Example JSON log:
 
 ```json
 {
@@ -161,25 +161,25 @@ Ví dụ log JSON:
 }
 ```
 
-Những field này cần được parse trước khi trở thành thuộc tính có thể tìm theo schema. Một message chứa nguyên chuỗi giống JSON nhưng chưa được parse không tương đương với việc đã có @error.code.
+These fields must be parsed before becoming schema-searchable attributes. A `message` containing a raw JSON-like string that has not been parsed is not equivalent to having `@error.code`.
 
-Attribute searches có phân biệt chữ hoa/chữ thường theo tài liệu. Nếu nguồn có cả PAYMENT_TIMEOUT và payment_timeout, kiểm tra giá trị thực tế hoặc chuẩn hóa tại pipeline; không giả định hai giá trị tự giống nhau.
+Attribute searches are case-sensitive according to the documentation. If a source emits both `PAYMENT_TIMEOUT` and `payment_timeout`, check actual values or normalize in the pipeline; do not assume the two values match automatically.
 
-Tên field cũng cần chính xác. `@error.code`, `@error_code` và `@exception.code` là các đường dẫn khác nhau, trừ khi đã có cơ chế chuẩn hóa/alias phù hợp.
+Field names must also be exact. `@error.code`, `@error_code`, and `@exception.code` are different paths unless proper normalization/aliasing is configured.
 
-## 7. Reserved attributes và tags không cần @ theo cùng cách
+## 7. Reserved attributes and tags do not use @ the same way
 
-Các trường reserved thường gặp:
+Common reserved fields:
 
 ```text
 service:checkout-api
 source:checkout
 status:error
 host:worker-01
-trace_id:<ID_thực_tế>
+trace_id:<actual_ID>
 ```
 
-Tags dạng key:value cũng dùng trực tiếp:
+Key:value tags are also used directly:
 
 ```text
 env:prod
@@ -188,15 +188,15 @@ region:ap-southeast-1
 version:1.4.0
 ```
 
-Không thêm @ vào mọi khóa theo thói quen. `env:prod` là bộ lọc tag env; `@deployment_env:prod` là thuộc tính tùy chỉnh deployment_env. Cần nhìn cấu trúc event để biết thông tin đang ở dạng nào.
+Do not add `@` to every key out of habit. `env:prod` filters the `env` tag; `@deployment_env:prod` targets a custom attribute `deployment_env`. Inspect the event structure to see how the information is stored.
 
-Nếu một nhãn không theo dạng key:value, có cú pháp tìm tag tương ứng như `tags:<giá_trị_tag>`. Tuy nhiên, khi thiết kế mới, dùng quy ước tag có khóa và giá trị giúp bộ lọc dễ hiểu hơn. [Using Tags](https://docs.datadoghq.com/getting_started/tagging/using_tags/).
+If a label is not in `key:value` format, a corresponding tag search syntax such as `tags:<tag_value>` exists. However, for new designs, using `key:value` tag conventions makes filters clearer. [Using Tags](https://docs.datadoghq.com/getting_started/tagging/using_tags/).
 
-Một log có thể nhận tag từ workload, Agent, host hoặc integration. Việc tìm đúng một tag không chứng minh mọi log của service đều có tag đó. Khi kết quả thiếu, đối chiếu vài event cụ thể.
+A log can inherit tags from the workload, Agent, host, or integration. Matching one tag does not prove every log from the service carries that tag. When results are missing, compare a few specific events.
 
-## 8. AND: điều kiện phải cùng đúng trên một event
+## 8. AND: conditions must all be true on a single event
 
-Hai biểu thức sau có cùng ý định:
+These two expressions have the same intent:
 
 ```text
 env:prod service:checkout-api status:error
@@ -206,45 +206,45 @@ env:prod service:checkout-api status:error
 env:prod AND service:checkout-api AND status:error
 ```
 
-Theo bảng mẫu, kết quả là L1 và L6.
+Based on the sample table, the results are L1 and L6.
 
-Điều kiện được áp dụng trên từng log. Việc có một log của checkout ở prod và một log khác ở staging không làm một event thỏa cả hai môi trường.
+Conditions are evaluated per log. Having one checkout log in `prod` and another in `staging` does not make a single event satisfy both environments.
 
-Ví dụ:
+For example:
 
 ```text
 env:prod AND env:staging
 ```
 
-không diễn đạt “prod hoặc staging”. Với các event chỉ có một env như bộ mẫu, truy vấn không có kết quả.
+does not express "prod or staging". For events that only have one `env` like our sample set, the query returns no results.
 
-Nếu một event thật có hai env do tag xung đột, nó có thể gây kết quả bất ngờ. Điều đó không làm AND biến thành OR; cần sửa hoặc hiểu tập tag của event.
+If a real event happens to carry two `env` values due to conflicting tags, it can yield unexpected results. That does not turn AND into OR; fix or understand the event's tag set.
 
-## 9. OR và dấu ngoặc để giữ đúng phạm vi
+## 9. OR and parentheses to preserve exact scope
 
-Chọn lỗi ở một trong hai service:
+Selecting errors in either of two services:
 
 ```text
 env:prod AND (service:checkout-api OR service:payment-api) AND status:error
 ```
 
-Kết quả theo bảng là L1, L3 và L6.
+Results from the table are L1, L3, and L6.
 
-Chọn hai môi trường cho cùng checkout:
+Selecting two environments for checkout:
 
 ```text
 service:checkout-api AND env:(prod OR staging)
 ```
 
-Kết quả gồm L1, L2, L4, L5 và L6.
+Results include L1, L2, L4, L5, and L6.
 
-Có thể viết tường minh:
+Can be written explicitly:
 
 ```text
 service:checkout-api AND (env:prod OR env:staging)
 ```
 
-Khi OR nằm trong một điều kiện dài, dùng dấu ngoặc để phạm vi rõ ràng. So sánh hai ý định:
+When OR sits inside a longer condition, use parentheses to make the scope unambiguous. Compare two intents:
 
 ```text
 env:prod AND (service:checkout-api OR service:payment-api)
@@ -254,239 +254,239 @@ env:prod AND (service:checkout-api OR service:payment-api)
 (env:prod AND service:checkout-api) OR (env:staging AND service:payment-api)
 ```
 
-Truy vấn đầu lấy cả hai service trong production. Truy vấn sau chọn hai tổ hợp service/môi trường khác nhau.
+The first query retrieves both services in production. The second selects two different service/environment combinations.
 
-Dùng toán tử viết hoa như AND và OR. Chữ thường xuất hiện trong ô tìm có thể bị diễn giải như từ khóa nội dung thay vì toán tử theo ngữ pháp đang dùng.
+Use uppercase operators like `AND` and `OR`. Lowercase words in the search bar may be interpreted as content keywords instead of operators depending on the grammar.
 
-## 10. Loại trừ bằng dấu trừ
+## 10. Exclusion with the minus sign
 
-Ví dụ giữ checkout production nhưng loại info:
+Example keeping production checkout but excluding info:
 
 ```text
 service:checkout-api env:prod -status:info
 ```
 
-Kết quả là L1, L2 và L6.
+The results are L1, L2, and L6.
 
-Chọn lỗi nhưng bỏ một mã đã biết:
+Selecting errors while dropping a known code:
 
 ```text
 service:checkout-api env:prod status:error -@error.code:PAYMENT_DECLINED
 ```
 
-Kết quả còn L1.
+The result narrows to L1.
 
-Loại trừ không thay thế điều kiện dương để xác định phạm vi. Một truy vấn chỉ có:
+Exclusion does not replace positive conditions for defining scope. A query with only:
 
 ```text
 -status:info
 ```
 
-có thể chọn rất nhiều loại log không liên quan tới sự cố. Bắt đầu bằng service/env hoặc nguồn có ý nghĩa rồi thêm loại trừ.
+can match many log types unrelated to the incident. Start with meaningful `service`/`env` or source filters, then add exclusions.
 
-Cũng cần phân biệt “không có giá trị này” với “có field và mang giá trị khác”. Khi câu hỏi cần field tồn tại, hãy thêm điều kiện tồn tại một cách rõ ràng.
+Also distinguish "does not have this value" from "has the field with a different value". When the question requires the field to exist, add an existence condition explicitly.
 
-## 11. Tìm field tồn tại hoặc bị thiếu
+## 11. Searching for existing or missing fields
 
-Có thuộc tính error.code:
+Has attribute `error.code`:
 
 ```text
 @error.code:*
 ```
 
-Không có thuộc tính error.code:
+Missing attribute `error.code`:
 
 ```text
 -@error.code:*
 ```
 
-Theo bộ mẫu, truy vấn thứ hai chọn L5.
+In the sample set, the second query selects L5.
 
-Có HTTP code và không phải 504:
+Has HTTP code and is not 504:
 
 ```text
 @http.status_code:* -@http.status_code:504
 ```
 
-Kết quả là L2 và L5.
+The results are L2 and L5.
 
-Nếu chỉ loại 504 mà không yêu cầu field tồn tại, L6 có thể thuộc phần dữ liệu không mang giá trị bị loại. Việc thêm điều kiện tồn tại làm ý định rõ hơn và tránh coi log không có HTTP ngữ cảnh là một HTTP request thành công.
+If you only exclude 504 without requiring the field to exist, L6 could be included despite lacking the field. Adding the existence condition clarifies intent and avoids treating logs without HTTP context as successful HTTP requests.
 
-Field không tồn tại, field bị parse lỗi và field không áp dụng cho loại event đó là ba tình huống khác nhau. Mở log mẫu để phân biệt trước khi tạo monitor về chất lượng dữ liệu.
+A missing field, a field that failed to parse, and a field not applicable to that event type are three different situations. Open a sample log to distinguish them before creating data-quality monitors.
 
-## 12. Giá trị có dấu cách hoặc ký tự đặc biệt
+## 12. Values with spaces or special characters
 
-Với một thuộc tính có giá trị checkout:submit:
+For an attribute with value `checkout:submit`:
 
 ```text
 @operation_key:"checkout:submit"
 ```
 
-Hoặc escape dấu hai chấm:
+Or escape the colon:
 
 ```text
 @operation_key:checkout\:submit
 ```
 
-Với request ID có dấu phân cách, dùng ngoặc kép cho rõ:
+For a request ID with delimiters, use quotes for clarity:
 
 ```text
 @request_id:"req-001"
 ```
 
-Với route template:
+For a route template:
 
 ```text
 @http.route:"/orders/{id}"
 ```
 
-Dùng dấu ngoặc kép thẳng `"`, không dùng dấu ngoặc kép kiểu trình soạn thảo văn bản. Dấu hai chấm phân cách key/value của query khác dấu hai chấm nằm trong chính giá trị.
+Use straight double quotes `"`, not curly word-processor quotes. The colon separating key/value in the query differs from a colon inside the value itself.
 
-Một số ký tự có ý nghĩa điều khiển cú pháp, chẳng hạn ngoặc, dấu so sánh hoặc ký tự wildcard. Escape chúng khi cần tìm giá trị thuộc tính có ký tự đó.
+Some characters have syntax control meanings, such as parentheses, comparison signs, or wildcard characters. Escape them when searching for attribute values containing those characters.
 
-Đối với raw message, nhiều dấu câu đóng vai trò tách token và không được tìm như raw punctuation. Nếu một chuỗi ký hiệu quan trọng cho điều tra, trích nó thành field rồi tìm theo field thay vì thử nhiều biến thể escape không có cơ sở.
+For raw messages, many punctuation marks act as token separators and are not searched as raw punctuation. If a symbol sequence matters for investigation, extract it into a field and search by field rather than guessing escape variants.
 
-## 13. Wildcard dùng có phạm vi
+## 13. Scoped wildcards
 
-Ví dụ chọn các service cùng họ:
+Example selecting services in the same family:
 
 ```text
 service:checkout*
 ```
 
-Ví dụ mã lỗi theo tiền tố:
+Example error codes by prefix:
 
 ```text
 env:prod service:checkout-api @error.code:PAYMENT_*
 ```
 
-Theo bảng mẫu, truy vấn sau chọn L1 và L6.
+In the sample table, the latter query selects L1 and L6.
 
-Wildcard có thể mở rộng phạm vi khi xuất hiện service hoặc mã lỗi mới. Nếu muốn đúng hai giá trị xác định, dùng OR tường minh sẽ dễ kiểm soát hơn.
+Wildcards can broaden scope when new services or error codes appear. If you want two exact values, explicit OR is easier to control.
 
-Ngoặc kép và wildcard có ý nghĩa khác nhau; đừng bọc một biểu thức wildcard bằng ngoặc kép rồi mặc định pattern vẫn hoạt động như trước. Khi cần kết hợp wildcard với ký tự đặc biệt, kiểm tra cách escape trên giá trị thật.
+Quotes and wildcards have different meanings; do not wrap a wildcard expression in quotes and assume the pattern still behaves the same. When combining wildcards with special characters, verify escaping against real values.
 
-Free-text wildcard cũng tuân theo quy tắc tokenization, không phải regex trên toàn dòng. Chọn bộ lọc service/env trước khi tìm wildcard rộng giúp kết quả vừa dễ giải thích vừa giảm phạm vi khảo sát.
+Free-text wildcards also follow tokenization rules, not full-line regex. Choosing `service`/`env` filters before broad wildcard searches keeps results explainable and limits the search space.
 
-## 14. So sánh số và khoảng giá trị
+## 14. Numeric comparisons and value ranges
 
-Với http.status_code đã có kiểu số và cấu hình facet số phù hợp, có thể tìm nhóm 5xx:
+When `http.status_code` is numeric with an appropriate numeric facet configuration, you can search for 5xx:
 
 ```text
 service:checkout-api env:prod @http.status_code:[500 TO 599]
 ```
 
-Kết quả theo bộ mẫu là L1 và L2. L6 không có HTTP code nên không thuộc tập này dù status chính thức là error.
+Results from the sample set are L1 and L2. L6 has no HTTP code so it is excluded even though its official status is `error`.
 
-Với duration_ms có kiểu số và khả năng range filtering phù hợp:
+With `duration_ms` having numeric type and appropriate range filtering capability:
 
 ```text
 service:checkout-api env:prod @duration_ms:>100
 ```
 
-Ngưỡng 100 ở đây dùng đơn vị của field theo hợp đồng, ví dụ mili giây. Không suy ra 100 là giây chỉ từ cách widget trình bày.
+The threshold `100` here uses the field's contracted unit, such as milliseconds. Do not infer `100` means seconds purely from how a widget renders it.
 
-Tìm theo giá trị thuộc tính cơ bản không yêu cầu tạo facet cho mọi field. Tuy nhiên, range filtering và phân tích định lượng cần kiểm tra kiểu facet/measure phù hợp; một field chuỗi chứa “100” chưa tương đương field số. [Log Facets](https://docs.datadoghq.com/logs/explorer/facets/).
+Basic attribute value searches do not require creating facets for every field. However, range filtering and quantitative analytics require checking the appropriate facet/measure type; a string field containing `"100"` is not equivalent to a numeric field. [Log Facets](https://docs.datadoghq.com/logs/explorer/facets/).
 
-Không dùng `status:[500 TO 599]` để tìm HTTP 5xx: status là severity chính thức, còn HTTP code ở field nghiệp vụ tương ứng.
+Do not use `status:[500 TO 599]` to search HTTP 5xx: `status` is official severity, whereas the HTTP code lives in its respective business field.
 
-## 15. Boolean lọc từng event, không ghép nhiều event thành một
+## 15. Boolean filters individual events, not across multiple events
 
-Giả sử request req-001 có hai log:
+Suppose request `req-001` has two logs:
 
 ```text
 Log A: operation=submit, result=failed
 Log B: operation=retry, result=success
 ```
 
-Một query yêu cầu cùng lúc result:failed và result:success trên từng event không có nghĩa “request từng thất bại rồi thành công”. Boolean search thông thường đang chọn log, không tự join chuỗi sự kiện theo request_id.
+A query requiring both `result:failed` and `result:success` on a single event does not mean "the request failed then succeeded". Standard boolean search filters individual logs; it does not automatically join event sequences by `request_id`.
 
-Bước đầu là tìm request_id:
+The first step is to search by `request_id`:
 
 ```text
 @request_id:"req-001"
 ```
 
-Sau đó đọc thứ tự, timestamp và các field kết quả. Nếu cần tìm những request có hoặc không có một loại event khác, cần phương pháp phân tích/correlation riêng thay vì chỉ AND hai giá trị trên cùng một log.
+Then read the order, timestamps, and result fields. If you need to find requests that do or do not have another event type, you need dedicated analysis/correlation methods rather than ANDing two values on one log.
 
-Đây là ranh giới quan trọng khi chuyển từ tìm kiếm cơ bản sang điều tra luồng nghiệp vụ. Một truy vấn ra 0 event không chứng minh chưa từng có request thỏa một điều kiện ở nhiều bước khác nhau.
+This is an important boundary when moving from basic search to business-flow investigation. A query returning 0 events does not prove no request ever satisfied those conditions across separate steps.
 
-## 16. Quy trình điều tra từ rộng tới hẹp
+## 16. Investigation workflow from broad to narrow
 
-Ví dụ đang điều tra timeout checkout trong production:
+Example investigating a checkout timeout in production:
 
 ```text
 service:checkout-api env:prod
 ```
 
-Tìm manh mối nội dung:
+Search for content clues:
 
 ```text
 service:checkout-api env:prod timeout
 ```
 
-Sau khi nhận ra schema, chuyển sang mã cụ thể:
+Once the schema is identified, switch to the specific code:
 
 ```text
 service:checkout-api env:prod @error.code:PAYMENT_TIMEOUT
 ```
 
-Mở một event để lấy request ID, trace ID hoặc thuộc tính liên quan, rồi khảo sát ngữ cảnh:
+Open an event to grab `request_id`, `trace_id`, or related attributes, then inspect context:
 
 ```text
 env:prod @request_id:"req-001"
 ```
 
-Ở bước này, có thể cố ý bỏ filter status:error để thấy cả các log trước/sau lỗi. Nếu giữ bộ lọc lỗi quá lâu, bạn có thể bỏ qua log retry hoặc phục hồi cần thiết.
+At this step, you might intentionally drop the `status:error` filter to see logs before and after the failure. Keeping the error filter on too long can make you miss necessary retry or recovery logs.
 
-Với mỗi điều kiện mới, ghi ngắn nó đang chọn gì. Khi query bất ngờ rỗng, bỏ từng điều kiện vừa thêm để tìm chỗ phạm vi thay đổi, thay vì viết lại toàn bộ biểu thức.
+With each new condition, note briefly what it selects. When a query unexpectedly turns empty, remove the recently added condition one by one to find where the scope shifted, instead of rewriting the whole expression.
 
-## 17. Khi không tìm thấy log
+## 17. When no logs are found
 
-| Triệu chứng | Kiểm tra |
+| Symptom | Check |
 |---|---|
-| Tìm ID ở free text không ra | ID có thể chỉ nằm trong thuộc tính; thử đúng field hoặc full-text phù hợp |
-| @field không có kết quả | Field có được parse, đúng đường dẫn và đúng case không |
-| service đúng nhưng env làm mất hết | Tag env có tồn tại trên cùng event không |
-| OR lấy quá nhiều log | Dấu ngoặc có áp dụng scope cho cả hai nhánh không |
-| Loại trừ vẫn có log không liên quan | Thiếu điều kiện dương hoặc field không tồn tại |
-| Wildcard trong ngoặc kép không như mong đợi | Pattern bị diễn giải khác, kiểm tra escape |
-| Có log trong Live Tail nhưng lịch sử không thấy | Indexing, exclusion, retention, timestamp và tập index |
-| Query dùng ở Log Explorer nhưng pipeline không nhận | Cú pháp có thể không được hỗ trợ trong ngữ cảnh cấu hình |
-| Có error status nhưng không có mã HTTP | Event không phải HTTP hoặc parser thiếu field |
-| Kết quả khác giữa hai người | Organization, quyền, time range, index và query hiệu lực |
+| Free-text search for ID finds nothing | The ID may only sit in an attribute; try the exact field or appropriate full-text |
+| `@field` returns no results | Is the field parsed, with the exact path and casing? |
+| `service` matches but `env` wipes out everything | Does the `env` tag exist on those same events? |
+| OR pulls in too many logs | Do parentheses apply scope to both branches? |
+| Exclusions still leave unrelated logs | Missing positive conditions or missing field |
+| Wildcard inside quotes behaves unexpectedly | Pattern is interpreted differently; check escaping |
+| Logs in Live Tail but missing in history | Indexing, exclusion, retention, timestamp, and index scope |
+| Query works in Log Explorer but pipeline rejects it | Syntax may not be supported in configuration contexts |
+| Error status present without HTTP code | Event is not HTTP or parser missed the field |
+| Results differ between two people | Organization, permissions, time range, index, and effective query |
 
-Live Tail hiển thị log đang chảy qua, gồm cả indexed và non-indexed; ở lưu lượng lớn, giao diện có thể sample để dễ đọc. Không đếm các dòng Live Tail đang thấy như tổng chính xác của mọi log đã vào. [Live Tail](https://docs.datadoghq.com/logs/live_tail/).
+Live Tail shows flowing logs, including both indexed and non-indexed; at high volumes, the UI may sample for readability. Do not count visible Live Tail rows as the exact total of all incoming logs. [Live Tail](https://docs.datadoghq.com/logs/live_tail/).
 
-Cú pháp metrics và logs cũng không thay thế nhau. Một biểu thức metric có `avg:...{...}` không phải query Log Explorer. [Getting Started with Search](https://docs.datadoghq.com/getting_started/search/).
+Metrics syntax and logs syntax are not interchangeable. A metric expression with `avg:...{...}` is not a Log Explorer query. [Getting Started with Search](https://docs.datadoghq.com/getting_started/search/).
 
-## 18. Bài thực hành
+## 18. Practice exercises
 
-Dùng sáu log mẫu hoặc tạo lô lab có record_id riêng và schema tương tự.
+Use the six sample logs or create a lab batch with distinct `record_id` values and a similar schema.
 
-| Yêu cầu | Query gợi ý | Kết quả theo bảng |
+| Requirement | Suggested query | Expected results from table |
 |---|---|---|
-| Lỗi checkout production | `env:prod service:checkout-api status:error` | L1, L6 |
-| Checkout production không phải info | `env:prod service:checkout-api -status:info` | L1, L2, L6 |
-| Timeout theo text trong production | `env:prod timeout` | L1, L3 |
-| Mã lỗi payment theo tiền tố trong checkout prod | `env:prod service:checkout-api @error.code:PAYMENT_*` | L1, L6 |
-| Log không có error.code | `-@error.code:*` | L5 |
-| Có HTTP code nhưng không phải 504 | `@http.status_code:* -@http.status_code:504` | L2, L5 |
-| Checkout ở prod hoặc staging | `service:checkout-api env:(prod OR staging)` | L1, L2, L4, L5, L6 |
+| Production checkout errors | `env:prod service:checkout-api status:error` | L1, L6 |
+| Production checkout excluding info | `env:prod service:checkout-api -status:info` | L1, L2, L6 |
+| Text timeout in production | `env:prod timeout` | L1, L3 |
+| Payment error codes by prefix in checkout prod | `env:prod service:checkout-api @error.code:PAYMENT_*` | L1, L6 |
+| Logs without `error.code` | `-@error.code:*` | L5 |
+| Has HTTP code but not 504 | `@http.status_code:* -@http.status_code:504` | L2, L5 |
+| Checkout in prod or staging | `service:checkout-api env:(prod OR staging)` | L1, L2, L4, L5, L6 |
 
-Sau mỗi query, diễn giải thành một câu và mở các log kết quả để xác nhận. Thử một query sai ý định như env:prod env:staging rồi giải thích vì sao nó khác OR.
+After each query, translate it into one sentence and open the resulting logs to confirm. Try an unintended query like `env:prod env:staging` and explain why it differs from OR.
 
-Câu hỏi tự kiểm tra:
+Self-check questions:
 
-- Free text và full-text khác nhau về phạm vi nào?
-- Vì sao một mã có trong error.code chưa chắc tìm được bằng free text?
-- Field nào dùng @, field reserved nào không cần?
-- Dấu cách giữa các điều kiện mặc định mang nghĩa gì?
-- Vì sao dấu ngoặc quan trọng khi kết hợp AND và OR?
-- Loại một giá trị có đồng nghĩa yêu cầu field đó tồn tại không?
-- Khi nào dùng ngoặc kép, khi nào cần wildcard?
-- Range theo mã HTTP cần xem loại dữ liệu và cấu hình nào?
-- Vì sao AND hai loại kết quả không tự tìm request đã trải qua hai event?
-- Ngoài query, cần giữ thông tin nào để người khác tái hiện kết quả?
+- How do free text and full-text differ in scope?
+- Why might a code in `error.code` not be found by free text?
+- Which fields use `@`, and which reserved fields do not?
+- What does a space between conditions mean by default?
+- Why are parentheses important when combining AND and OR?
+- Does excluding a value require that the field exists?
+- When should you use quotes, and when do you need wildcards?
+- What data type and configuration should you check for HTTP code ranges?
+- Why does ANDing two result types not automatically find requests that experienced both events?
+- Besides the query, what information must be kept so others can reproduce the results?
 
-Một truy vấn đáng tin chọn đúng tập event và thể hiện rõ ý nghĩa từng điều kiện. Dùng text để tìm manh mối, dùng field/tag để kiểm chứng và luôn giữ thời gian cùng phạm vi dữ liệu trong kết luận.
+A reliable query selects the exact event set and makes each condition's meaning explicit. Use text to find clues, use fields/tags to verify, and always include time and data scope in your conclusions.

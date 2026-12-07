@@ -1,50 +1,50 @@
-# Sử dụng facet và measure đúng mục đích
+# Using Facets and Measures for Their Intended Purpose
 
-Logs có nhiều thuộc tính: service, route, status code, thời lượng, kích thước phản hồi hoặc định danh thao tác. Không phải mọi trường có số đều nên được tính trung bình, và không phải mọi trường xuất hiện trong log đều cần được đưa thành một nhóm lọc nổi bật.
+Logs carry many attributes: service, route, status code, duration, response size, or operation identifiers. Not every numeric field should be averaged, and not every field appearing in a log needs to be turned into a prominent filter group.
 
-Trong Datadog, facet giúp làm việc với các chiều phân loại; measure giúp phân tích đại lượng số có ý nghĩa cùng kiểu và đơn vị phù hợp. Chọn đúng làm cho việc lọc, group by và tổng hợp dễ hiểu hơn. Chọn sai có thể tạo một biểu đồ hợp lệ về số học nhưng không giúp quyết định vận hành.
+In Datadog, facets help work with categorical dimensions; measures help analyze meaningful numeric quantities with appropriate types and units. Choosing correctly makes filtering, grouping, and aggregation easy to understand. Choosing poorly can produce a mathematically valid chart that fails to support operational decisions.
 
-Bài học dùng logs HTTP tổng hợp để giải thích sự khác nhau và cách kiểm chứng dữ liệu trước khi tạo đối tượng phân tích.
+This lesson uses synthetic HTTP logs to explain the difference and how to verify data before creating analytical objects.
 
-## 1. Facet và measure trả lời câu hỏi nào?
+## 1. Which questions do facets and measures answer?
 
-| Khái niệm | Câu hỏi chính | Ví dụ |
+| Concept | Main question | Examples |
 | --- | --- | --- |
-| Facet | Bản ghi thuộc nhóm hoặc giá trị nào? | Service, môi trường, route, outcome, status code |
-| Measure | Đại lượng số lớn/nhỏ ra sao và tổng hợp thế nào? | Duration, payload size, số item được xử lý |
+| Facet | Which group or value does the record belong to? | Service, environment, route, outcome, status code |
+| Measure | How large/small is the numeric quantity and how is it aggregated? | Duration, payload size, count of items processed |
 
-Một facet có thể dựa trên giá trị dạng số nhưng được dùng theo nghĩa phân loại. HTTP status 200 và 503 là ví dụ: việc nhóm theo mã có ý nghĩa, trong khi trung bình mã 351,5 không mô tả sức khỏe request một cách hữu ích.
+A facet can be based on numeric values while being used categorically. HTTP statuses `200` and `503` are an example: grouping by code is meaningful, whereas averaging codes to `351.5` does not usefully describe request health.
 
-Measure cần đại lượng có phép toán phù hợp. `duration_ms=1200` có thể dùng để xem thời lượng trung bình, max hoặc phân vị theo khả năng phân tích được hỗ trợ.
+A measure requires quantities with meaningful arithmetic. `duration_ms=1200` can be used to view average duration, max, or percentiles depending on supported analytics capabilities.
 
-### 1.1. Ba lớp cần tách riêng
+### 1.1. Three layers to keep separate
 
 ```text
-Thuộc tính được parse trong log
-  → metadata phân tích như facet/measure
-  → query, group by và phép tổng hợp
+Parsed attribute in the log
+  → analytical metadata such as facet/measure
+  → query, group by, and aggregation
 ```
 
-Tạo facet không tự trích xuất một trường còn nằm trong message. Tạo measure cũng không tự làm mọi giá trị string trở thành một đại lượng số đúng đơn vị.
+Creating a facet does not automatically extract a field still sitting inside `message`. Creating a measure does not automatically turn string values into a numeric quantity with the right unit.
 
-### 1.2. Không phải mọi tìm kiếm đều cần tạo facet mới
+### 1.2. Not every search requires creating a new facet
 
-Nhiều thuộc tính đã được parse có thể được tìm bằng cú pháp thuộc tính phù hợp mà không cần tạo facet chỉ để chúng tồn tại. Các bộ lọc, panel hoặc phép phân tích cụ thể có thể sử dụng metadata facet/measure theo khả năng sản phẩm.
+Many parsed attributes can be searched using appropriate attribute syntax without creating a facet just so they exist. Specific filters, panels, or analytical operations may leverage facet/measure metadata depending on product capabilities.
 
-Chọn đối tượng phân tích theo nhu cầu sử dụng, không tạo một facet cho mọi field vì log có nhiều trường.
+Create analytical objects based on actual usage needs—do not create a facet for every field just because logs have many fields.
 
-## 2. Bộ dữ liệu minh họa
+## 2. Illustrative dataset
 
-Giả sử có bốn log request kết thúc, mỗi request đúng một bản ghi theo hợp đồng:
+Suppose there are four request-completion logs, strictly one record per request by contract:
 
-| Bản ghi | Service | Route | HTTP status | Duration | Payload size |
+| Record | Service | Route | HTTP status | Duration | Payload size |
 | --- | --- | --- | --- | --- | --- |
-| L1 | `checkout-api` | `/checkout` | 200 | 100 ms | 500 byte |
-| L2 | `checkout-api` | `/checkout` | 503 | 1.200 ms | 300 byte |
-| L3 | `inventory-api` | `/inventory` | 200 | 80 ms | 400 byte |
-| L4 | `checkout-api` | `/checkout` | 200 | 200 ms | 800 byte |
+| L1 | `checkout-api` | `/checkout` | 200 | 100 ms | 500 bytes |
+| L2 | `checkout-api` | `/checkout` | 503 | 1,200 ms | 300 bytes |
+| L3 | `inventory-api` | `/inventory` | 200 | 80 ms | 400 bytes |
+| L4 | `checkout-api` | `/checkout` | 200 | 200 ms | 800 bytes |
 
-Một log JSON có thể như:
+A JSON log might look like:
 
 ```json
 {
@@ -62,79 +62,79 @@ Một log JSON có thể như:
 }
 ```
 
-Đây là dữ liệu tổng hợp. Pipeline cần parse nội dung, nhận diện service/env cùng kiểu numeric trước khi kết quả phân tích có nghĩa như bảng.
+This is synthetic data. The pipeline must parse the content and recognize `service`/`env` along with numeric types before analysis results match the table meaningfully.
 
-### Chọn vai trò cho các trường
+### Assigning roles to fields
 
-| Trường | Vai trò phù hợp trong ví dụ | Lý do |
+| Field | Suitable role in example | Reason |
 | --- | --- | --- |
-| Service | Chiều phân loại | Nhóm theo ứng dụng |
-| Env | Chiều phân loại | Tách lab/test/prod |
-| `http.route` | Facet nếu cần dùng thường xuyên | So các loại endpoint |
-| `http.status_code` | Facet/phân loại | Nhóm kết quả HTTP |
-| `duration_ms` | Measure | Có đơn vị thời gian và phép thống kê có nghĩa |
-| `payload_size_bytes` | Measure | Có đơn vị kích thước và có thể tổng hợp theo câu hỏi |
-| `request_id` | Thuộc tính chi tiết để tìm thao tác | Không mặc định cần một facet tổng quan cho mọi ID |
+| `service` | Categorical dimension | Group by application |
+| `env` | Categorical dimension | Separate lab/test/prod |
+| `http.route` | Facet if used frequently | Compare endpoint types |
+| `http.status_code` | Facet/categorical | Group HTTP outcomes |
+| `duration_ms` | Measure | Has time unit and meaningful statistics |
+| `payload_size_bytes` | Measure | Has size unit and can be summed per question |
+| `request_id` | Detailed attribute for searching operations | Does not default to needing an overview facet for every ID |
 
-## 3. Dùng facet để chọn và chia nhóm
+## 3. Using facets to filter and group
 
-### 3.1. Lọc một giá trị
+### 3.1. Filtering a single value
 
-Với các trường đã nhận diện, truy vấn ví dụ:
+With recognized fields, an example query:
 
 ```text
 service:checkout-api env:lab
 ```
 
-Một thuộc tính tùy chỉnh/nested có thể được lọc bằng cú pháp tương ứng:
+A custom/nested attribute can be filtered with the corresponding syntax:
 
 ```text
 service:checkout-api env:lab @http.status_code:503
 ```
 
-Service và env trong ví dụ là ngữ cảnh được nhận diện phù hợp; `http.status_code` là thuộc tính đang dùng. Kiểm tra kiểu field thật thay vì suy từ hình thức JSON tại nguồn.
+`service` and `env` in the example are appropriately recognized context; `http.status_code` is the active attribute. Check the actual field type rather than inferring from JSON formatting at the source.
 
-### 3.2. Group by theo một chiều
+### 3.2. Grouping by a single dimension
 
-Nếu nhóm count logs theo service trong bộ dữ liệu:
-
-```text
-checkout-api: 3 bản ghi
-inventory-api: 1 bản ghi
-```
-
-Nhóm theo HTTP status:
+Grouping log counts by `service` in the dataset:
 
 ```text
-200: 3 bản ghi
-503: 1 bản ghi
+checkout-api: 3 records
+inventory-api: 1 record
 ```
 
-Facet giúp người dùng chọn những nhóm này trong các khả năng phân tích được hỗ trợ.
+Grouping by HTTP status:
 
-### 3.3. Nhiều chiều tạo những tổ hợp thực sự có
+```text
+200: 3 records
+503: 1 record
+```
 
-Nhóm theo service và HTTP status cho:
+Facets help users select these groups in supported analytical views.
 
-| Service | Status | Count logs |
+### 3.3. Multiple dimensions yield combinations that actually exist
+
+Grouping by `service` and HTTP status gives:
+
+| Service | Status | Log count |
 | --- | --- | --- |
 | `checkout-api` | 200 | 2 |
 | `checkout-api` | 503 | 1 |
 | `inventory-api` | 200 | 1 |
 
-Không có log inventory status 503 trong tập minh họa. Cần phân biệt không có bản ghi khớp với một nguồn đã gửi giá trị trạng thái bằng 0; logs là bản ghi sự kiện, không tự là gauge.
+There is no inventory log with status 503 in the sample set. Distinguish having no matching records from a source emitting a status value of 0; logs are event records, not gauges.
 
-### 3.4. Facet không thay định nghĩa đơn vị quan sát
+### 3.4. Facets do not change the observation unit definition
 
-Count ở đây bằng count request chỉ vì hợp đồng nói mỗi request kết thúc tạo một log được chọn. Nếu một request phát ba dòng lỗi, count các dòng đó là count logs.
+Counts here equal request counts only because the contract states each completed request emits one selected log. If one request emits three error lines, counting those lines counts logs.
 
-Khi muốn tỷ lệ lỗi request, cần chọn đúng loại sự kiện hoặc phương pháp tương ứng. Facet theo status không tự khử trùng request.
+When you want request error rate, choose the appropriate event type or method. Faceting by status does not deduplicate requests.
 
-## 4. Dùng measure để phân tích giá trị số
+## 4. Using measures to analyze numeric values
 
-### 4.1. Thời lượng
+### 4.1. Duration
 
-Với các log checkout trong bảng:
+For the checkout logs in the table:
 
 ```text
 Duration: 100, 1200, 200 ms
@@ -143,254 +143,254 @@ Max = 1200 ms
 Min = 100 ms
 ```
 
-Các phép thống kê hỗ trợ, gồm percentile khi có, phải được tính trên tập dữ liệu đang truy vấn. Không mặc định đây là phân bố của mọi request nếu nguồn logs bị lọc/lấy mẫu hoặc chỉ giữ một phần.
+Supported statistics, including percentiles when available, must be computed over the queried dataset. Do not assume this represents the distribution of all requests if the log source is filtered, sampled, or partially retained.
 
-### 4.2. Kích thước
+### 4.2. Size
 
-Tổng payload của ba log checkout là:
+Total payload across the three checkout logs is:
 
 ```text
-500 + 300 + 800 = 1600 byte
+500 + 300 + 800 = 1600 bytes
 ```
 
-Phép sum có ý nghĩa nếu mỗi bản ghi đại diện một payload riêng theo hợp đồng. Nếu cùng payload được ghi ở nhiều bước hoặc có bản ghi lặp, sum sẽ đếm nhiều lần.
+Summing is meaningful if each record represents a distinct payload per the contract. If the same payload is logged across multiple steps or records are duplicated, summing will double-count.
 
-### 4.3. Không phải mọi phép toán đều có ích
+### 4.3. Not every operation is useful
 
-- Average duration giúp hiểu mức trung bình của những quan sát được chọn.
-- Sum duration là tổng thời lượng của các thao tác được ghi, không tự là thời gian thực trôi qua của hệ thống vì chúng có thể chạy song song.
-- Max payload là kích thước lớn nhất trong tập, không phải tổng dữ liệu.
-- Average HTTP status không phải một tỷ lệ lỗi có mẫu số rõ.
+- Average duration helps understand the mean of the observed selection.
+- Sum duration is the total duration of recorded operations, not necessarily elapsed wall-clock system time because operations can run concurrently.
+- Max payload is the largest size in the set, not total data volume.
+- Average HTTP status is not an error rate with a clear denominator.
 
-Chọn measure không có nghĩa mọi phép tổng hợp của nó đều phù hợp mọi câu hỏi.
+Choosing a measure does not mean all of its aggregations fit every question.
 
-## 5. Kiểu dữ liệu là điều kiện đầu vào
+## 5. Data type is a prerequisite
 
-### 5.1. Numeric khác string chứa số
+### 5.1. Numeric differs from a string containing numbers
 
-Các biểu diễn:
+The representations:
 
 ```json
 {"duration_ms": 1200}
 ```
 
-và:
+and:
 
 ```json
 {"duration_ms": "1200 ms"}
 ```
 
-không có cùng kiểu. Trường thứ hai cần parse số và xác định đơn vị bằng cơ chế phù hợp trước khi phân tích numeric.
+do not have the same type. The second field requires numeric parsing and unit assignment through an appropriate mechanism before numeric analysis.
 
-Một field vừa nhận số, vừa nhận string như `unknown` làm hợp đồng không ổn định. Không dùng 0 thay mọi giá trị lỗi để có thể tạo measure.
+A field accepting both numbers and strings like `unknown` makes the contract unstable. Do not replace missing/error values with `0` just to create a measure.
 
-### 5.2. Boolean và mã định danh
+### 5.2. Booleans and identifiers
 
-`true`/`false` mô tả trạng thái, không tự là một số lượng. Một ID gồm chữ số cũng không trở thành đại lượng cần average.
+`true`/`false` describes state, not a quantity. An ID consisting of digits does not become a quantity to average either.
 
-Ví dụ `customer_ref="00123"` nên giữ danh tính đúng theo schema. Chuyển thành số 123 có thể làm mất thông tin và không giúp phép phân tích của bài.
+For example, `customer_ref="00123"` should preserve its identity per schema. Converting it to number `123` loses information and does not aid the analysis here.
 
-### 5.3. Giữ cùng schema giữa nguồn
+### 5.3. Keep schemas consistent across sources
 
-Nếu hai phiên bản ứng dụng dùng cùng field nhưng khác kiểu hoặc đơn vị, một measure chung có thể trộn dữ liệu không tương thích. Kiểm tra trước khi thay schema hoặc đưa nguồn mới vào cùng pipeline.
+If two application versions use the same field with different types or units, a shared measure can mix incompatible data. Verify before changing schemas or onboarding a new source into the same pipeline.
 
-## 6. Đơn vị của measure
+## 6. Measure units
 
-Measure có thể được khai báo đơn vị theo khả năng sản phẩm, ví dụ thời gian hoặc kích thước. Đơn vị giúp hiển thị và các thao tác theo đơn vị được hỗ trợ có nghĩa rõ.
+Measures can be declared with units according to product capabilities, such as time or size. Units make display and supported unit-aware operations unambiguous.
 
-### 6.1. Khai báo đúng đơn vị nguồn
+### 6.1. Declare the exact source unit
 
-Nếu nguồn gửi `duration_ms=1200` và measure được định nghĩa là milliseconds, một giao diện có thể hiển thị giá trị tương đương 1,2 giây theo cách định dạng hỗ trợ.
+If the source sends `duration_ms=1200` and the measure is defined in milliseconds, a UI can display the equivalent `1.2 s` via supported formatting.
 
-Điều đó khác với việc nguồn gửi 1,2 giây nhưng field vẫn được khai báo milliseconds. Một nhãn đơn vị không tự sửa một tập số đã trộn nhiều đơn vị.
+That differs from a source sending `1.2` seconds while the field remains declared as milliseconds. A unit label cannot fix a dataset that already mixes units.
 
-### 6.2. Đổi đơn vị cần kiểm tra dữ liệu và query
+### 6.2. Changing units requires checking data and queries
 
-Khi đổi từ milliseconds sang seconds tại nguồn, cần kế hoạch cho field, pipeline, measure và đối tượng phụ thuộc. Dữ liệu cũ có thể còn cùng tên nhưng giá trị theo quy ước trước.
+When switching from milliseconds to seconds at the source, plan for the field, pipeline, measure, and dependent objects. Older data may keep the same name while holding values under the prior convention.
 
-Cân nhắc field mới khi ý nghĩa biểu diễn thay đổi không tương thích. Ghi thời điểm chuyển đổi để người đọc lịch sử không nhầm một mức giảm hệ số 1000 là cải thiện hiệu năng.
+Consider a new field when the representation meaning changes incompatibly. Record the cutover timestamp so historical readers do not mistake a 1000x drop for a performance improvement.
 
-### 6.3. Tìm theo ngưỡng numeric
+### 6.3. Searching by numeric thresholds
 
-Sau khi field numeric và khả năng measure/filter đã được xác nhận, một điều kiện minh họa có thể là:
+Once numeric typing and measure/filter capability are confirmed, an illustrative condition can be:
 
 ```text
 service:checkout-api env:lab @duration_ms:>1000
 ```
 
-Nó chọn các bản ghi có duration lớn hơn ngưỡng theo đơn vị nguồn của field trong ví dụ. Với cú pháp ngưỡng kèm đơn vị nếu sản phẩm hỗ trợ, cần dùng đúng metadata và kiểm chứng giá trị.
+It selects records whose duration exceeds the threshold in the example field's source unit. If the product supports unit-qualified threshold syntax, use matching metadata and verify values.
 
-Đừng suy mọi field tên duration đều có cùng đơn vị hoặc cùng khả năng numeric filter.
+Do not assume every field named `duration` has the same unit or the same numeric filtering capability.
 
-## 7. Lọc trước khi thống kê thay đổi câu hỏi
+## 7. Filtering before aggregating changes the question
 
-Nếu query chọn:
+If a query selects:
 
 ```text
 @duration_ms:>1000
 ```
 
-rồi lấy average duration, kết quả là trung bình **trong nhóm đã chậm hơn ngưỡng**, không phải trung bình mọi request.
+and then takes average duration, the result is the average **among requests already slower than the threshold**, not the average across all requests.
 
-Tương tự, chọn status 503 rồi tính payload size chỉ mô tả các bản ghi 503.
+Similarly, selecting status `503` and computing payload size only describes `503` records.
 
 ```mermaid
 flowchart LR
-    A[Tập logs có thể truy vấn] --> F[Filter service, thời gian và điều kiện]
+    A[Queryable log set] --> F[Filter service, time, and conditions]
     F --> G[Group by facet]
-    G --> M[Áp dụng thống kê measure]
-    M --> R[Kết quả cho tập đã chọn]
+    G --> M[Apply measure statistics]
+    M --> R[Results for selected set]
 ```
 
-Khi kết quả khác dashboard khác, so các filter trước khi kết luận measure sai. Một bộ lọc được thêm để chẩn đoán có thể vẫn còn khi người dùng quay lại xem tổng quan.
+When results differ from another dashboard, compare filters before concluding the measure is wrong. A diagnostic filter added earlier may still be active when returning to an overview.
 
-## 8. Count logs và số mẫu measure có thể khác
+## 8. Log count and measure sample count can differ
 
-Giả sử thêm một log checkout hoàn tất nhưng thiếu `duration_ms`. Khi đó:
+Suppose one more checkout completion log arrives but lacks `duration_ms`. Then:
 
 ```text
-Count logs checkout = 4
-Số quan sát duration hợp lệ = 3 theo cơ chế phân tích tương ứng
+Checkout log count = 4
+Valid duration observations = 3 under the corresponding analysis mechanism
 ```
 
-Average duration từ ba giá trị hợp lệ không tự mô tả đầy đủ bốn request. Cần ghi độ bao phủ và xử lý thiếu dữ liệu tại nguồn/pipeline.
+Average duration from three valid values does not fully describe all four requests. Document coverage and handle missing data at the source/pipeline.
 
-Một số trường hợp cần kiểm tra:
+Cases to check:
 
-| Tình huống | Hướng xử lý |
+| Situation | How to handle |
 | --- | --- |
-| Không có duration vì không đo | Giữ thiếu rõ ràng, không tự điền 0 |
-| Giá trị là string sai schema | Parse/chuẩn hóa hoặc sửa nguồn |
-| Giá trị âm bất hợp lệ theo hợp đồng | Phát hiện lỗi dữ liệu |
-| Có logs bị lấy mẫu | Nêu tập đầu vào và giới hạn tính đại diện |
-| Có bản ghi lặp | Kiểm tra nguồn/forwarding và ý nghĩa phép sum/count |
+| Missing duration because unmeasured | Keep missingness explicit; do not fill with 0 |
+| Value is a string violating schema | Parse/normalize or fix the source |
+| Invalid negative value per contract | Flag data error |
+| Logs are sampled | State the input set and representativeness limits |
+| Duplicate records exist | Check source/forwarding and impact on sum/count |
 
-Đừng chỉ xem một measure đã có giá trị rồi bỏ qua những log không đóng góp được vào nó.
+Do not look only at a populated measure while ignoring logs that could not contribute to it.
 
-## 9. Tập dữ liệu nào đang được phân tích?
+## 9. Which dataset is being analyzed?
 
-Measure trong Explorer phân tích dữ liệu thuộc phạm vi query và khả năng truy cập/lưu giữ đang dùng. Nó không tự là mọi logs từng được ứng dụng tạo.
+Measures in Explorer analyze data within the active query scope and access/retention limits. This is not automatically every log ever generated by the application.
 
-Các điểm cần biết:
+Points to check:
 
-- Dữ liệu có bị lọc trước intake không?
-- Tập được giữ/tìm kiếm có khác tập tiếp nhận không?
-- Có chính sách lựa chọn/sampling ảnh hưởng những bản ghi còn thấy không?
-- Query có đang chọn đúng thời gian chính thức không?
-- Dataset/index hoặc quyền có giới hạn phạm vi không?
-- Có giới hạn hiển thị/truy vấn cần đọc không?
+- Was data filtered before intake?
+- Does the retained/searchable set differ from the ingested set?
+- Do selection/sampling policies affect which records remain visible?
+- Is the query selecting the proper official timestamp?
+- Do dataset/index or permissions restrict scope?
+- Are there display/query limits to review?
 
-Một p95 từ logs được ưu tiên giữ lỗi hoặc request chậm không nên được gọi là p95 toàn traffic nếu chưa có cơ sở về mẫu.
+A p95 calculated from logs that preferentially retain errors or slow requests should not be called all-traffic p95 without basis regarding the sample.
 
-## 10. So sánh nhóm cần trọng số đúng
+## 10. Comparing groups requires proper weighting
 
-Với bảng đầu bài:
+Using the table from earlier:
 
 ```text
-Average checkout = 500 ms từ 3 bản ghi
-Average inventory = 80 ms từ 1 bản ghi
+Checkout average = 500 ms across 3 records
+Inventory average = 80 ms across 1 record
 ```
 
-Trung bình hai nhóm là 290 ms. Trung bình trên mọi bản ghi là:
+The unweighted mean of the two group averages is 290 ms. The average across all records is:
 
 ```text
 (100 + 1200 + 80 + 200) / 4 = 395 ms
 ```
 
-Các phép tính trả lời hai câu khác nhau: trung bình nhóm với trọng số bằng nhau và trung bình quan sát.
+These calculations answer two different questions: equal-weighted group mean versus observation-weighted mean.
 
-Facet giúp chia nhóm; measure giúp thống kê. Chúng không tự làm trung bình của các nhóm trở thành trung bình toàn bộ.
+Facets split groups; measures compute statistics. They do not turn an average of group averages into the overall average.
 
-Percentile cũng không cộng gộp bằng trung bình các percentile. Nếu cần thống kê của tập gộp, dùng khả năng tính trực tiếp trên tập phù hợp và hiểu cấu trúc/tính đại diện của nguồn.
+Percentiles also do not aggregate by averaging percentiles. To get statistics of the combined set, compute directly over the appropriate set and understand source structure and representativeness.
 
-## 11. Cardinality và lựa chọn facet
+## 11. Cardinality and facet selection
 
-Một facet có nhiều giá trị không phải lúc nào cũng vô dụng, nhưng nó có thể làm nhóm kết quả lớn, panel khó đọc và phép phân tích kém tập trung.
+A facet with many values is not always useless, but it can bloat result groups, make panels hard to read, and dilute analysis.
 
-| Trường | Nhu cầu thường gặp |
+| Field | Common need |
 | --- | --- |
-| Service/env/outcome | Phân loại ổn định, dùng rộng |
-| Route chuẩn hóa | So hành vi endpoint |
-| Nhóm lỗi hữu hạn | Tổng hợp nguyên nhân/điều kiện |
-| Request ID | Tìm một thao tác cụ thể |
-| Message tự do | Đọc ngữ cảnh, không phải một danh mục ổn định |
-| Full URL có mã riêng | Cần chuẩn hóa nếu mục tiêu là nhóm route |
+| `service`/`env`/outcome | Stable categorization, broad use |
+| Normalized route | Compare endpoint behavior |
+| Bounded error categories | Summarize causes/conditions |
+| Request ID | Find a specific operation |
+| Free-form message | Read context, not a stable category |
+| Full URL with unique IDs | Needs normalization if the goal is grouping routes |
 
-Không cần đưa mọi ID vào panel facet tổng quan chỉ vì có thể tìm theo nó. Cân nhắc người dùng, tần suất và phép phân tích cần có.
+Do not put every ID into an overview facet panel just because you can search by it. Consider users, frequency, and required analysis.
 
-Cardinality của logs/facets không nên được quy đổi máy móc thành số custom metrics. Nếu sau đó tạo metrics từ logs với những trường đó làm tags, số tổ hợp metric là một quyết định downstream riêng cần đánh giá.
+Log/facet cardinality should not be mechanically equated to custom metric counts. If you later generate metrics from logs using those fields as tags, metric tag combination count is a separate downstream decision to evaluate.
 
-## 12. Tạo facet hoặc measure có kiểm chứng
+## 12. Creating a facet or measure with verification
 
-### Bước 1: xem bản ghi đại diện
+### Step 1: inspect representative records
 
-Mở một log mới thuộc đúng service/env. Kiểm tra field đã được parse, tên đầy đủ, kiểu và các giá trị thực tế.
+Open a recent log belonging to the right `service`/`env`. Check that the field is parsed, along with its exact full name, type, and actual values.
 
-### Bước 2: viết câu hỏi
+### Step 2: write down the question
 
-Ví dụ:
+Example:
 
 ```text
-Facet route: muốn chia count/errors theo loại endpoint.
-Measure duration_ms: muốn so thời lượng numeric trong tập request đã chọn.
+Route facet: want to break down counts/errors by endpoint type.
+Measure duration_ms: want to compare numeric duration across selected requests.
 ```
 
-### Bước 3: chọn loại theo nghĩa
+### Step 3: choose type by meaning
 
-Mã HTTP là nhóm kết quả dù có dạng số. Duration là đại lượng. Request ID là định danh chi tiết, không phải thước đo.
+HTTP codes are outcome categories despite looking numeric. Duration is a quantity. Request ID is a detailed identifier, not a measurement.
 
-### Bước 4: cấu hình theo khả năng giao diện
+### Step 4: configure per UI capabilities
 
-Chọn field path, tên hiển thị, kiểu và đơn vị phù hợp khi được hỗ trợ. Không đổi tên field nguồn chỉ để làm tên hiển thị đẹp nếu không có nhu cầu schema.
+Choose the field path, display name, type, and appropriate unit when supported. Do not rename a source field just for a prettier display name if there is no schema need.
 
-### Bước 5: kiểm tra bằng số biết trước
+### Step 5: verify with known numbers
 
-Dùng bốn log tổng hợp, group count theo service/status và tính average/sum phù hợp. Đối chiếu một nhóm bằng tay.
+Using four synthetic logs, group counts by `service`/`status` and compute appropriate averages/sums. Cross-check one group by hand.
 
-### Bước 6: kiểm tra dữ liệu thiếu và biến thể
+### Step 6: test missing data and variants
 
-Thêm trường thiếu hoặc sai kiểu trong lab, xem nó ảnh hưởng count và số mẫu measure ra sao. Ghi giới hạn thay vì cố làm mọi dòng thành một số.
+Add a missing or wrong-type field in lab and observe how it impacts counts and measure sample sizes. Document limits instead of forcing every row into a number.
 
-### Bước 7: ghi hợp đồng và đối tượng phụ thuộc
+### Step 7: document contract and dependent objects
 
-Nếu field dùng trong dashboard hoặc monitor, có chủ sở hữu cho schema, measure unit cùng các query đó.
+If a field is used in dashboards or monitors, assign an owner for the schema, measure unit, and those queries.
 
-## 13. Facet/measure không thay quyền hoặc chính sách dữ liệu
+## 13. Facets/measures do not replace permissions or data policies
 
-Ẩn một facet khỏi panel hoặc chọn một giá trị không tự hạn chế người dùng truy vấn dữ liệu ngoài phạm vi đó. Phân quyền phải được thực thi bằng cơ chế phù hợp.
+Hiding a facet from a panel or picking a value does not restrict users from querying data outside that scope. Access control must be enforced through appropriate mechanisms.
 
-Tạo facet/measure cũng không tự khôi phục một field chưa từng được phát hoặc một log không còn trong tập dữ liệu truy vấn. Cần phân biệt cấu hình phân tích với thu thập, parsing và lưu giữ.
+Creating a facet/measure also does not recover a field never emitted or a log no longer in the queryable dataset. Distinguish analytics configuration from collection, parsing, and retention.
 
-Khi chia sẻ kết quả, giữ query, thời gian, dataset/phạm vi và đơn vị. Không xuất toàn bộ logs ngoài câu hỏi chỉ để cung cấp một bảng thống kê nhỏ.
+When sharing results, retain the query, time range, dataset/scope, and units. Do not export unrelated logs just to provide a small summary table.
 
-## 14. Những lỗi thường gặp
+## 14. Common mistakes
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | How to improve |
 | --- | --- | --- |
-| Tạo facet để hy vọng parse message | Field vẫn chưa được trích xuất | Sửa nguồn/pipeline trước |
-| Xem mọi trường số là measure | Có phép avg/sum không có nghĩa | Chọn theo vai trò dữ liệu |
-| Dùng average status code | Không tạo tỷ lệ lỗi đúng mẫu số | Group/count kết quả theo hợp đồng |
-| Duration string lẫn numeric | Measure thiếu mẫu hoặc lỗi dữ liệu | Schema và parse ổn định |
-| Nhầm đơn vị | Kết quả lệch hệ số | Khai báo đơn vị nguồn và kiểm chứng |
-| Lọc chỉ request chậm rồi gọi average toàn bộ | Đổi tập đầu vào mà không nhận biết | Đặt tên và ghi filter rõ |
-| Count logs được gọi là count request | Retry/nhiều dòng làm đếm sai | Chọn đơn vị sự kiện phù hợp |
-| Thiếu duration bị điền 0 | Average thấp giả | Phân biệt thiếu và giá trị đo 0 |
-| Trung bình các nhóm không có trọng số | So sánh tổng thể sai | Tính trên tập hoặc dùng trọng số đúng |
-| Mọi ID đều thành facet tổng quan | Nhiều nhóm khó sử dụng | Chọn theo câu hỏi, giữ chi tiết để tìm riêng |
+| Creating a facet hoping to parse `message` | Field remains unextracted | Fix source/pipeline first |
+| Treating every numeric field as a measure | Meaningless avg/sum operations | Choose by data role |
+| Averaging status codes | Fails to produce an error rate with a valid denominator | Group/count outcomes per contract |
+| Mixing string and numeric durations | Missing measure samples or data errors | Keep schema and parsing consistent |
+| Confusing units | Results off by a factor | Declare source unit and verify |
+| Filtering slow requests then calling it overall average | Silent input set change | Name clearly and document filters |
+| Calling log count request count | Retries/multi-line logs distort counts | Pick appropriate event unit |
+| Filling missing duration with 0 | Artificially low average | Separate missingness from measured 0 |
+| Unweighted average of group averages | Wrong overall comparison | Compute on the full set or weight properly |
+| Making every ID an overview facet | Too many groups, hard to use | Choose per question; keep details for targeted search |
 
-## 15. Bài thực hành chọn facet và measure
+## 15. Hands-on exercise: choosing facets and measures
 
-Trong môi trường lab hoặc một tập dữ liệu được phép:
+In a lab environment or authorized dataset:
 
-1. Chọn sáu field gồm danh tính, kết quả và đại lượng số.
-2. Phân loại field nào cần facet, measure hoặc chỉ dùng tìm chi tiết.
-3. Xác nhận các field đã parse và có kiểu đúng.
-4. Tạo đối tượng phân tích theo khả năng sản phẩm.
-5. Group count logs theo một facet.
-6. Tính average/max hoặc sum của một measure có ý nghĩa.
-7. Đối chiếu kết quả với một tập nhỏ biết trước.
-8. Thêm hoặc tìm trường hợp thiếu/sai kiểu, ghi ảnh hưởng số mẫu.
-9. Giải thích đơn vị và phạm vi filter của kết quả.
-10. Nêu một phép tổng hợp không nên dùng dù số học thực hiện được.
+1. Select six fields covering identity, outcome, and numeric quantities.
+2. Classify which fields need a facet, a measure, or detailed search only.
+3. Confirm the fields are parsed with the right types.
+4. Create the analytical objects per product capabilities.
+5. Group log counts by a facet.
+6. Compute average/max or sum of a meaningful measure.
+7. Cross-check results against a small known set.
+8. Add or find a missing/wrong-type case and note its effect on sample count.
+9. Explain the units and filter scope of the results.
+10. Name one aggregation you should avoid even though arithmetic allows it.
 
-Bài học hoàn tất khi người học chọn facet để phân loại và measure để định lượng theo hợp đồng nguồn, rồi giải thích được tập dữ liệu đang được tính. Cách dùng này giúp Datadog chuyển logs có cấu trúc thành những phân tích rõ nghĩa để điều tra và vận hành hệ thống.
+This lesson is complete when you choose facets for categorization and measures for quantification per the source contract, and can explain the dataset being computed. This practice helps Datadog turn structured logs into clear analytics for system investigation and operations.

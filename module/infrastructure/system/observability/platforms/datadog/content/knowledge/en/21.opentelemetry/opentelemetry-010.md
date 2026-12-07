@@ -1,157 +1,157 @@
-# Tạo trace metrics trước sampling và kiểm chứng dữ liệu
+# Generating Trace Metrics Before Sampling and Verifying Data
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Đội vận hành muốn giữ một phần traces để điều tra nhưng vẫn cần biết tổng request, tỷ lệ lỗi và phân bố latency. Nếu tính các chỉ số đó sau một chính sách chỉ giữ lỗi hoặc request chậm, kết quả có thể phản ánh tập được chọn thay vì toàn bộ traffic.
+Operations teams want to retain a subset of traces for investigation while still knowing total requests, error rate, and latency distribution. If those metrics are computed after a policy that keeps only errors or slow requests, results can reflect the selected subset rather than total traffic.
 
-Giải pháp về kiến trúc là xác định rõ điểm tạo metrics và điểm giảm traces. Trong Collector, nhánh tính metrics cần nhìn thấy tập spans phù hợp trước bước sampling mà bạn muốn loại khỏi ảnh hưởng lên metrics. Sau đó traces dùng cho điều tra có thể được chọn theo chính sách riêng.
+The architectural solution is explicitly separating the metric-generation point from the trace-reduction point. In the Collector, the metric-generation branch must see the intended span set before the sampling step whose bias you want excluded from metrics. Afterward, traces kept for investigation can be selected under their own policy.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt APM trace metrics, metrics tùy chỉnh từ spans và số trace truy vấn được.
-- Giải thích vì sao vị trí tính metrics so với sampling quyết định tập dữ liệu đại diện.
-- Thiết kế nhánh stats/metrics trước nhánh sampling trong Collector.
-- Nhận ra giới hạn khi SDK đã sampling hoặc dữ liệu đã mất trước khi tới điểm tính.
-- Chọn nguồn tính metrics để tránh tính trùng.
-- Kiểm chứng request count, errors và latency bằng workload có số liệu biết trước.
+- Distinguish APM trace metrics, custom span-derived metrics, and queryable trace counts.
+- Explain why placing metric generation relative to sampling determines the representative dataset.
+- Design a stats/metrics branch ahead of the sampling branch in a Collector.
+- Recognize limits when the SDK already sampled or data was lost before the calculation point.
+- Select metric generation sources to avoid double counting.
+- Verify request count, errors, and latency using a workload with known figures.
 
-Khả năng component và cách mapping phụ thuộc SDK, Collector distribution, connector, exporter hoặc Agent đang dùng. Cần ghi phiên bản và dùng cấu hình tương thích; một pipeline nhận được traces chưa chứng minh APM trace metrics đã đúng.
+Component capabilities and mapping depend on the SDK, Collector distribution, connector, exporter, or Agent in use. Record versions and use compatible configurations; a pipeline receiving traces does not prove APM trace metrics are accurate.
 
-## 2. Những đại lượng có chữ “trace” nhưng khác nhau
+## 2. Quantities with the word "trace" that mean different things
 
-| Đại lượng | Đơn vị hoặc tập dữ liệu | Câu hỏi trả lời |
+| Quantity | Unit or dataset | Question answered |
 |---|---|---|
-| APM trace metrics | Thống kê của các hoạt động được định nghĩa theo cơ chế APM | Request rate, errors, duration của service/resource ra sao? |
-| Metrics tùy chỉnh từ spans | Phép tổng hợp theo bộ lọc và dimensions đã chọn | Một nhóm hoạt động riêng có count/duration như thế nào? |
-| Số spans | Các hoạt động được tạo, nhận hoặc lưu trong một phạm vi | Pipeline đã thấy bao nhiêu span? |
-| Số traces tìm thấy | Các trace còn truy cập được theo query và chính sách | Có bằng chứng thực thi nào để điều tra? |
-| Metrics nghiệp vụ | Đơn hàng, thanh toán hoặc công việc theo định nghĩa ứng dụng | Kết quả nghiệp vụ thực sự là gì? |
+| APM trace metrics | Statistics of operations defined per APM mechanism | What are the service/resource request rate, errors, and duration? |
+| Custom metrics from spans | Aggregations using chosen filters and dimensions | What are count/duration for a specific subset of operations? |
+| Span count | Operations created, received, or stored in a scope | How many spans did the pipeline observe? |
+| Traces found | Traces still accessible per query and retention policy | What execution evidence exists for investigation? |
+| Business metrics | Orders, payments, or jobs as defined by the application | What are the actual business outcomes? |
 
-Một request có thể tạo nhiều spans. Một trace có thể đi qua nhiều service. Số trace được giữ lại cũng có thể thấp hơn số request do sampling hoặc chính sách lưu.
+One request can produce multiple spans. One trace can cross multiple services. Retained trace counts can also be lower than request counts due to sampling or retention policies.
 
-Datadog dùng APM trace metrics để biểu diễn nhóm rate, errors, duration và phục vụ các trang APM cùng namespace `trace.*`. Nguồn tính cần được cấu hình phù hợp với đường OTLP. [Trace Metrics với OpenTelemetry](https://docs.datadoghq.com/opentelemetry/integrations/trace_metrics/).
+Datadog uses APM trace metrics to represent rate, errors, and duration groups and power APM views alongside the `trace.*` namespace. The calculation source must be configured to match the OTLP path. [Trace Metrics with OpenTelemetry](https://docs.datadoghq.com/opentelemetry/integrations/trace_metrics/).
 
-Không cộng tất cả span count rồi gọi đó là request count của endpoint. Trước hết xác định thao tác entry/server hoặc tập hoạt động nào tương ứng với đơn vị request đang đo.
+Do not sum all span counts and call that the endpoint's request count. First determine which entry/server operation or set of operations corresponds to the request unit being measured.
 
-## 3. Tập dữ liệu ở điểm tính là điều cốt lõi
+## 3. The dataset at the calculation point is what matters
 
-Đặt tên các tập khái niệm:
+Name the conceptual sets:
 
 ```text
-R: các request/hoạt động thật sự cần đo.
-S: các spans liên quan đã được tạo và gửi khỏi ứng dụng.
-C: dữ liệu tới điểm tính metrics trong Collector.
-K: traces được giữ sau chính sách sampling.
+R: actual requests/operations that need to be measured.
+S: related spans created and emitted by the application.
+C: data reaching the metric-calculation point in the Collector.
+K: traces retained after the sampling policy.
 ```
 
-Không mặc định các tập này bằng nhau. Instrumentation có thể thiếu, SDK có thể sampling, network có thể lỗi, processors có thể lọc hoặc pipeline quá tải.
+Do not assume these sets are equal. Instrumentation may have gaps, the SDK may sample, networks may fail, processors may filter, or pipelines may overload.
 
-Tạo metrics trước Collector sampling giúp tránh việc bước sampling đó làm giảm tập C trước khi tổng hợp. Nó không tự bảo đảm C đã bao gồm toàn bộ R.
+Generating metrics before Collector sampling prevents that sampling step from shrinking set C before aggregation. It does not guarantee C already includes all of R.
 
-Do đó, câu “metrics được tính trên 100% traffic” cần điều kiện đi kèm: coverage nguồn, sampling trước đó, vận chuyển, phạm vi hoạt động và định nghĩa metrics đã được xác nhận.
+Therefore, the statement "metrics are computed on 100% of traffic" needs accompanying conditions: source coverage, prior sampling, transport, operation scope, and metric definitions must all be confirmed.
 
-Một cách diễn đạt chính xác hơn khi chưa đủ bằng chứng là “metrics được tính trước Collector sampling từ tập spans Collector nhận được”. Sau khi đối chiếu với nguồn đếm độc lập, bạn mới đánh giá được mức đại diện cho traffic thật.
+A more accurate phrasing before full proof is "metrics are computed before Collector sampling from the spans the Collector received." Only after cross-checking against an independent counting source can you judge how well it represents real traffic.
 
-## 4. Kiến trúc trước và sau sampling
+## 4. Architecture before and after sampling
 
 ```mermaid
 flowchart LR
-    A[Ứng dụng gửi spans] --> B[Điểm nhận và chuẩn hóa cần thiết]
-    B --> C[Tạo APM stats hoặc metrics phù hợp]
-    C --> M[Đường xuất metrics]
-    C --> D[Đường traces tiếp tục]
-    D --> S[Sampling traces]
-    S --> T[Đường xuất traces được giữ]
+    A[Application sends spans] --> B[Ingestion and needed normalization]
+    B --> C[Generate APM stats or appropriate metrics]
+    C --> M[Metrics export path]
+    C --> D[Traces path continues]
+    D --> S[Sample traces]
+    S --> T[Retained traces export path]
     M --> DD[Datadog]
     T --> DD
 ```
 
-Sơ đồ thể hiện thứ tự logic: metrics nhìn thấy tập trước sampling; traces dùng cho điều tra đi qua sampler sau đó. Component có thể chuyển tiếp traces sang pipeline khác hoặc có cách chia nhánh được hỗ trợ.
+The diagram shows logical order: metrics see the pre-sampling set; traces for investigation pass through the sampler afterward. Components may forward traces to another pipeline or use supported branching.
 
-Một thiết kế khác có hai pipeline cùng nhận từ một nguồn trước sampler: một nhánh metrics, một nhánh traces có sampling. Dù dùng cách nào, cần kiểm tra không có sampler ẩn ở trước điểm chia và không tạo hai đường export stats trùng nhau.
+Another design has two pipelines receiving from one pre-sampler source: a metrics branch and a sampled traces branch. Either way, verify there is no hidden sampler before the split point and no duplicate stats export path.
 
-Đặt connector phía dưới tail sampler rồi tăng sampling rate không sửa được lỗi kiến trúc. Metrics vẫn bị phụ thuộc tập đã chọn, chỉ là mức sai lệch có thể thay đổi.
+Putting a connector downstream of a tail sampler and raising the sampling rate does not fix the architectural flaw. Metrics remain dependent on the selected subset; only the magnitude of bias changes.
 
-## 5. Sai lệch khi giữ lỗi và request chậm
+## 5. Bias when retaining errors and slow requests
 
-Giả sử workload thật có:
-
-```text
-1.000 request
-900 thành công
-100 lỗi
-Tỷ lệ lỗi thật: 100 / 1.000 = 10%
-```
-
-Một chính sách giữ mọi request lỗi và một phần request thành công. Nếu kết quả cụ thể giữ 100 lỗi cùng 90 thành công:
+Suppose real workload traffic has:
 
 ```text
-Tập được giữ: 190 request
-Tỷ lệ lỗi trong tập đó: 100 / 190 ≈ 52,6%
+1,000 requests
+900 successes
+100 errors
+True error rate: 100 / 1,000 = 10%
 ```
 
-52,6% có thể hoàn toàn đúng với tập được giữ nhưng sai nếu trình bày như tỷ lệ lỗi toàn bộ traffic. Đây là sai mẫu số, không phải lỗi phép chia.
-
-Nếu sampler ưu tiên request chậm, phân bố latency của traces được giữ cũng bị thiên về chậm. P95 tính từ tập đó không tự là P95 của tất cả request.
-
-Tập sampling có ích cho tìm lỗi và đường xử lý bất thường. Metrics trên tập trước sampling có mục tiêu khác: mô tả sức khỏe và lượng công việc theo định nghĩa đã chọn. Hai mục tiêu có thể cùng tồn tại khi tách đúng đường dữ liệu.
-
-## 6. Sampling xác suất cũng cần đọc đúng
-
-Với sampling xác suất đồng đều, số trace được giữ biến thiên quanh một kỳ vọng. Giữ 20% không có nghĩa mỗi nhóm 100 request đều có đúng 20 trace được nhận hoặc lưu.
-
-Nhân count mẫu với nghịch đảo xác suất có thể tạo ước lượng trong các điều kiện thống kê phù hợp. Nó không tái tạo từng request đã thiếu, và không tự sửa được sampling thiên lệch, xác suất không rõ hoặc dữ liệu mất do quá tải.
-
-Đặc biệt, không nhân mọi bucket latency hay error count bằng một hệ số tự chọn rồi coi đó là cơ chế APM được hỗ trợ. Hệ thống cần biết metadata sampling, mô hình và khả năng tương thích cụ thể.
-
-Trong lab đầu tiên, nên giữ nguồn tới điểm tính đầy đủ và đặt sampling sau đó. Cách này giúp phân biệt lỗi ordering với các câu hỏi ngoại suy phức tạp hơn.
-
-## 7. Head sampling ở SDK là ranh giới sớm hơn
-
-Nếu SDK đã loại spans trước export, Collector không thể trực tiếp quan sát các spans đó. Đặt connector trước tail sampler trong Collector không đưa phần bị loại quay lại.
-
-Ví dụ:
+A policy keeps all error requests and a fraction of successful requests. If the concrete result keeps 100 errors and 90 successes:
 
 ```text
-Ứng dụng xử lý 1.000 request.
-SDK chỉ gửi một tập nhỏ.
-Collector tính metrics trước mọi sampler của nó.
+Retained set: 190 requests
+Error rate in that set: 100 / 190 ≈ 52.6%
 ```
 
-Metrics vẫn bắt đầu từ dữ liệu SDK gửi, trừ khi bạn có nguồn đo độc lập hoặc cơ chế ngoại suy được hỗ trợ. “Trước sampling” phải nói rõ trước bước nào.
+52.6% can be completely accurate for the retained set yet wrong if presented as the error rate of all traffic. This is a denominator error, not a division mistake.
 
-Một số tổ hợp DDOT SDK và thành phần nhận tương thích có thể dùng metadata xác suất trong `tracestate` để ngoại suy trace metrics. Cơ chế đó có yêu cầu phiên bản và tính nhất quán của xác suất; không được suy rộng sang mọi OpenTelemetry sampler. [Ingestion Sampling with OpenTelemetry](https://docs.datadoghq.com/opentelemetry/ingestion_sampling/).
+If a sampler favors slow requests, the latency distribution of retained traces is likewise skewed slow. P95 computed from that set is not automatically the P95 of all requests.
 
-Ngoại suy là ước lượng theo thông tin hợp lệ, khác với đo trực tiếp mọi hoạt động. Khi báo cáo, ghi nguồn dữ liệu và cơ chế thay vì gọi cả hai là cùng một kiểu “100%”.
+The sampled set is useful for finding failures and anomalous execution paths. Pre-sampling metrics serve a different goal: describing health and workload volume per chosen definitions. Both goals can coexist when data paths are separated cleanly.
 
-## 8. Chọn cơ chế tạo metrics
+## 6. Probabilistic sampling must also be read carefully
 
-Có nhiều đường tùy kiến trúc:
+With uniform probabilistic sampling, retained trace counts fluctuate around an expectation. Keeping 20% does not mean every batch of 100 requests yields exactly 20 received or stored traces.
 
-| Cơ chế | Điểm cần xác nhận |
+Multiplying sample counts by the inverse probability can yield an estimate under valid statistical conditions. It does not reconstruct missing individual requests, and cannot automatically fix biased sampling, unknown probabilities, or data lost under overload.
+
+Specifically, never multiply arbitrary latency buckets or error counts by a self-selected factor and treat that as a supported APM mechanism. The system needs known sampling metadata, models, and specific compatibility.
+
+In an initial lab, keep the source feeding the calculation point unreduced and place sampling after it. That separates ordering bugs from more complex extrapolation questions.
+
+## 7. Head sampling in the SDK is an earlier boundary
+
+If the SDK already drops spans before export, the Collector cannot observe those spans directly. Putting a connector before a tail sampler in the Collector does not bring dropped spans back.
+
+Example:
+
+```text
+Application processes 1,000 requests.
+SDK exports only a small subset.
+Collector computes metrics before any of its own samplers.
+```
+
+Metrics still start from what the SDK sent, unless you have an independent measurement source or a supported extrapolation mechanism. "Before sampling" must specify before which sampler.
+
+Some combinations of DDOT SDK and compatible receiving components can use probability metadata in `tracestate` to extrapolate trace metrics. That mechanism has version requirements and probability consistency rules; do not generalize it to every OpenTelemetry sampler. [Ingestion Sampling with OpenTelemetry](https://docs.datadoghq.com/opentelemetry/ingestion_sampling/).
+
+Extrapolation is estimation from valid metadata, distinct from directly measuring every operation. When reporting, document data sources and mechanisms instead of calling both the same "100%."
+
+## 8. Choosing the metric generation mechanism
+
+Multiple paths exist depending on architecture:
+
+| Mechanism | Points to confirm |
 |---|---|
-| Collector tạo metrics trước sampling | Connector và cấu hình có đúng semantics APM cùng dimensions không? |
-| Agent tính theo đường OTLP hỗ trợ | Dữ liệu nào tới Agent, sampler trước/sau điểm tính ra sao? |
-| Metrics HTTP do SDK tạo | SDK có tạo phép đo phù hợp, có đủ coverage use case không? |
-| Backend tính từ spans nhận được | Tập nhận đã bị sampling/lọc chưa và có bật đúng cơ chế không? |
+| Collector generates metrics before sampling | Do connector and config match APM semantics and dimensions? |
+| Agent computes via supported OTLP path | Which data reaches Agent, and where are samplers before/after calculation? |
+| HTTP metrics generated by SDK | Does the SDK emit suitable measurements with adequate use-case coverage? |
+| Backend computes from received spans | Was the received set already sampled/filtered, and is the right mechanism enabled? |
 
-Không trộn nhiều nguồn cùng đại diện một đơn vị request nếu backend sẽ tính trùng. Chỉ thêm nguồn thứ hai khi có thiết kế rõ nó dùng cho mục đích nào và có giữ tách biệt không.
+Do not mix multiple sources representing the same request unit if the backend will double count. Add a second source only with an explicit design specifying its purpose and keeping them separate.
 
-Một counter ứng dụng có thể là nguồn đối chiếu độc lập rất tốt mà không cần đồng thời đưa nó vào đường tạo APM stats. Phép đối chiếu và nguồn sản xuất metric cuối là hai vai trò khác nhau.
+An application counter can serve as an excellent independent reconciliation source without simultaneously feeding APM stats generation. Reconciliation check and final metric production source are two distinct roles.
 
-## 9. Connector metrics chung không tự bằng APM trace metrics
+## 9. Generic metrics connectors do not automatically equal APM trace metrics
 
-Một span-to-metrics connector tổng quát có thể tạo count và histogram theo dimensions. Điều đó chưa bảo đảm kết quả tự đáp ứng mọi semantics của Datadog APM: operation/resource, service entry, peer service và định danh cần được xử lý đúng theo đường được hướng dẫn.
+A generic span-to-metrics connector can produce counts and histograms by dimensions. That does not guarantee the output automatically satisfies all Datadog APM semantics: operation/resource, service entry, peer service, and identity must be processed per guided paths.
 
-Tài liệu Datadog cho cấu hình Collector mới hướng tới OTLP HTTP exporter cùng cấu hình `span_metrics` được cung cấp trong bộ mẫu. Đường Datadog Exporter và Datadog Connector vẫn có tài liệu hỗ trợ riêng. [Configure the Datadog Exporter and Connector](https://docs.datadoghq.com/opentelemetry/setup/collector_exporter/datadog_exporter/).
+Datadog documentation for newer Collector configs moves toward the OTLP HTTP exporter alongside the `span_metrics` configuration provided in sample templates. The Datadog Exporter and Datadog Connector path also retains dedicated support documentation. [Configure the Datadog Exporter and Connector](https://docs.datadoghq.com/opentelemetry/setup/collector_exporter/datadog_exporter/).
 
-Với bộ mẫu được chọn, giữ các dimensions và phép biến đổi cần cho tính năng, không rút gọn chỉ còn service rồi mặc định mọi trang APM vẫn có đủ thông tin.
+With whichever template is chosen, retain the dimensions and transforms required for features rather than stripping down to just service and assuming all APM pages still have sufficient detail.
 
-Với một hệ thống đang dùng Datadog Connector, có thể kiểm chứng ordering theo cơ chế đó thay vì thay toàn bộ kiến trúc trong cùng một lần sửa. Ghi rõ distribution, component version và đường gửi.
+For a system already using the Datadog Connector, verify ordering within that mechanism rather than replacing the entire architecture in a single edit. Record distribution, component versions, and delivery path.
 
-## 10. Ví dụ lab dùng Datadog Connector
+## 10. Lab example using the Datadog Connector
 
-Ví dụ sau minh họa một đường có các component tương ứng: connector nhận traces trước, tạo stats cho metrics pipeline và chuyển tiếp traces tới pipeline có sampler. Đây là cấu hình lab cần kiểm tra trên binary/version cụ thể.
+The following example illustrates a path with matching components: the connector receives traces first, generates stats for the metrics pipeline, and forwards traces to a sampled pipeline. This is a lab config to test against a specific binary/version.
 
 ```yaml
 receivers:
@@ -189,258 +189,258 @@ service:
       exporters: [datadog]
 ```
 
-Mẫu cấu trúc traces→connector→traces/metrics được mô tả trong [Datadog Connector của upstream Collector](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/connector/datadogconnector/README.md). Tên instance `datadog/connector` khác exporter `datadog`, dù cùng có tiền tố Datadog.
+The traces→connector→traces/metrics structure is documented in [Upstream Collector Datadog Connector](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/connector/datadogconnector/README.md). The instance name `datadog/connector` differs from the `datadog` exporter, despite both carrying the Datadog prefix.
 
-Ví dụ dùng loopback cho ứng dụng cùng máy/network phù hợp. Nó chưa có thiết kế bảo mật receiver, sizing, memory limiter hoặc buffer cho production. Không đặt API key thật vào file; cấp qua cơ chế secret của môi trường Collector.
+This example uses loopback for same-host/compatible-network apps. It lacks production receiver security, sizing, memory limiters, or buffering. Never put real API keys in files; supply them via the Collector environment's secret mechanism.
 
-## 11. Đọc ví dụ theo luồng dữ liệu
+## 11. Reading the example by data flow
 
-Có ba pipeline với vai trò riêng:
+There are three pipelines with distinct roles:
 
-1. `traces/input` nhận dữ liệu nguồn và đưa tới connector trước sampler.
-2. `traces/sampled` nhận phần traces do connector chuyển tiếp, chọn tập export.
-3. `metrics/apm` nhận stats/metrics do connector tạo và gửi theo đường tương ứng.
+1. `traces/input` ingests source data and sends it to the connector before the sampler.
+2. `traces/sampled` receives traces forwarded by the connector and selects the export subset.
+3. `metrics/apm` receives stats/metrics produced by the connector and sends them down the corresponding path.
 
-Chỉ khai báo connector không làm nó tự hoạt động. Nó phải được tham chiếu đúng vai trò ở các pipelines. Tương tự, metrics được tạo nhưng không có đường export thì chưa xuất hiện ở backend.
+Merely declaring the connector does not activate it. It must be referenced in the proper roles in pipelines. Likewise, generated metrics without an export path will not appear in the backend.
 
-Đừng thêm cùng một connector vào một nhánh thứ hai cũng tạo stats từ cùng dữ liệu mà chưa hiểu kết quả. Đừng đưa output traces quay lại receiver/pipeline đầu theo cách tạo vòng lặp.
+Do not attach the same connector to a second branch that also produces stats from the same data without understanding the result. Never route output traces back into the initial receiver/pipeline in a loop.
 
-Nếu thêm chuẩn hóa resource hoặc processors khác, xác định chúng chạy trước hay sau điểm tính. Metadata cần cho grouping phải tới điểm tính với giá trị đúng. Một sampler hay filter đặt trước đó sẽ đổi tập mà metrics nhìn thấy.
+If adding resource normalization or other processors, decide whether they run before or after the calculation point. Metadata needed for grouping must reach the calculation point with accurate values. Any sampler or filter placed upstream changes the set metrics see.
 
-## 12. Khi chuyển sang tail sampling
+## 12. When moving to tail sampling
 
-Tail sampling chọn sau khi có thêm thông tin về trace theo cửa sổ và policy. Nó vẫn cần nằm sau điểm tính metrics nếu mục tiêu là không làm các policy đó thiên lệch metrics.
+Tail sampling selects after gathering more information about a trace over a window and policy. It must still sit after the metric-calculation point if the goal is preventing those policies from biasing metrics.
 
-Ngoài ordering, cần kiểm tra:
+Beyond ordering, verify:
 
-- Spans của cùng trace được đưa tới thành phần có thể quyết định sampling phù hợp.
-- Thời gian chờ quyết định đủ cho workload cần quan sát.
-- Bộ nhớ và giới hạn số trace đang chờ.
-- Spans đến muộn, trace dài hoặc trace không đầy đủ được xử lý thế nào.
-- Rollout, scaling và routing có làm một trace bị chia giữa nhiều nơi không.
+- Spans of the same trace reach the component capable of making the sampling decision.
+- Decision wait time is sufficient for observed workloads.
+- Memory and limits on in-flight traces.
+- How late-arriving spans, long traces, or incomplete traces are handled.
+- Whether rollouts, scaling, and routing split a trace across multiple instances.
 
-Đặt metrics connector trước sampler không sửa các vấn đề routing của tail sampling. Nó cũng không làm việc chờ trace trở nên miễn phí về tài nguyên.
+Putting a metrics connector ahead of the sampler does not fix tail-sampling routing issues. Nor does it make holding traces in memory free of resource cost.
 
-Đối với gateway, hãy vẽ toàn đường và đánh dấu sampler ở mọi tầng. Một gateway tính metrics từ dữ liệu đã bị upstream node sampling vẫn chỉ nhận tập sau sampling đó, dù thứ tự nội bộ gateway trông đúng.
+With a gateway, diagram the entire path and mark samplers at every tier. A gateway computing metrics from data already sampled by an upstream node still receives only that post-sampling subset, even if internal gateway ordering looks right.
 
-## 13. Những bộ lọc còn có thể đổi mẫu số
+## 13. Filters that can also alter the denominator
 
-Sampling không phải bước duy nhất làm giảm dữ liệu. Ví dụ:
-
-```text
-SDK bỏ instrumentation của một thư viện.
-Filter loại một route hoặc service.
-Processor bỏ spans theo thuộc tính.
-Memory pressure làm dữ liệu bị từ chối/drop.
-Export lỗi quá thời gian giữ.
-```
-
-Nếu chúng ở trước điểm tính, metrics không tự biết hoạt động bị thiếu. Nếu chúng ở sau điểm tính trên traces branch, metrics và traces được lưu có thể khác nhau theo thiết kế.
-
-Một số bộ lọc là chủ đích, chẳng hạn loại health check khỏi một chỉ số nghiệp vụ. Khi đó phải ghi mẫu số mới: “request của nhóm route được chọn”, không gọi là mọi request.
-
-Kiểm chứng count bằng một nguồn độc lập có cùng phạm vi và semantics. Không dùng số traces được giữ làm nguồn sự thật để kiểm tra chính metrics đang cố độc lập với sampling.
-
-## 14. Request, spans, errors và retry
-
-Giả sử 1.000 request entry tạo ba dependency spans mỗi request. Tổng có thể khoảng 4.000 spans trong mô hình đó, nhưng request count entry vẫn là 1.000.
-
-Nếu 100 request retry một dependency thêm hai lần, span count tăng mà số request entry không tăng tương ứng. Metrics theo dependency operation có ý nghĩa riêng, khác metrics của endpoint.
-
-Với errors, cần xác định:
+Sampling is not the only step that reduces data. For example:
 
 ```text
-Đang đếm request cuối thất bại hay từng dependency call lỗi?
-Fallback có được coi là kết quả thành công về nghiệp vụ không?
-Span status/error attributes do instrumentation đặt thế nào?
-HTTP status nào thuộc định nghĩa lỗi đang dùng?
-Một lần xử lý có nhiều exception/log events không?
+SDK drops instrumentation for a library.
+Filter excludes a route or service.
+Processor drops spans by attribute.
+Memory pressure causes data to be refused/dropped.
+Export errors outlast retention windows.
 ```
 
-Không thay error rate bằng số exception events chia cho request một cách máy móc. Một request có thể có nhiều exception, hoặc có response lỗi mà không có stack exception.
+If these occur before the calculation point, metrics have no automatic awareness of missing operations. If they occur after the calculation point on the traces branch, metrics and stored traces can diverge by design.
 
-Bộ lab cần tạo các trường hợp mà bạn biết kết quả cuối và dữ liệu span thực tế, rồi so sánh với semantics của metrics được chọn.
+Some filters are intentional, such as excluding health checks from a business indicator. In that case, document the new denominator: "requests for the selected route group," rather than calling it all requests.
 
-## 15. Bộ workload kiểm chứng có số liệu biết trước
+Verify counts against an independent source with matching scope and semantics. Never use retained trace counts as ground truth to validate metrics designed to be independent of sampling.
 
-Chuẩn bị một service lab với route chuẩn hóa và dữ liệu giả. Giữ SDK gửi đầy đủ tới điểm tính trong phép thử đầu, đồng thời giới hạn tải.
+## 14. Requests, spans, errors, and retries
 
-Một bộ dữ liệu minh họa:
+Suppose 1,000 entry requests each create three dependency spans. The total may be around 4,000 spans in that model, yet the entry request count remains 1,000.
 
-| Nhóm | Số request | Kết quả | Duration danh nghĩa của handler |
+If 100 requests retry a dependency twice more, span count rises while entry request count does not grow proportionally. Metrics by dependency operation carry their own meaning, distinct from endpoint metrics.
+
+For errors, clarify:
+
+```text
+Are we counting final failed requests or each failed dependency call?
+Does a fallback count as business success?
+How does instrumentation set span status/error attributes?
+Which HTTP statuses belong to the active error definition?
+Can one execution emit multiple exceptions/log events?
+```
+
+Do not mechanically substitute exception event count divided by requests for error rate. One request can raise multiple exceptions, or return an error response with no exception stack.
+
+The lab suite should induce cases where you know both final outcomes and actual span data, then compare against chosen metric semantics.
+
+## 15. Verification workload with known figures
+
+Prepare a lab service with normalized routes and synthetic data. Have the SDK send everything to the calculation point in the first test while bounding load.
+
+An illustrative dataset:
+
+| Group | Requests | Outcome | Nominal handler duration |
 |---|---:|---|---|
-| Nhanh | 800 | Thành công | Khoảng 100 ms |
-| Chậm | 100 | Thành công | Khoảng 500 ms |
-| Lỗi | 100 | Lỗi theo định nghĩa lab | Khoảng 200 ms |
+| Fast | 800 | Success | Roughly 100 ms |
+| Slow | 100 | Success | Roughly 500 ms |
+| Error | 100 | Error per lab definition | Roughly 200 ms |
 
-Kỳ vọng số học từ duration danh nghĩa:
+Arithmetic expectations from nominal durations:
 
 ```text
-Tổng request: 1.000
-Tổng lỗi: 100
+Total requests: 1,000
+Total errors: 100
 Error rate: 10%
-Tổng duration danh nghĩa: 150.000 ms
-Duration trung bình danh nghĩa: 150 ms
+Total nominal duration: 150,000 ms
+Nominal mean duration: 150 ms
 ```
 
-Đây không phải bảo đảm phép đo span đúng các con số tuyệt đối. Chi phí framework, scheduling và I/O có thể làm duration thực tế khác. Dùng mốc được đo thật để đánh giá latency, và dùng số request/lỗi biết trước để kiểm tra count.
+This is not a guarantee that span timings match those exact numbers. Framework overhead, scheduling, and I/O alter actual durations. Use truly measured baselines to evaluate latency, and use known request/error counts to verify counting.
 
-Đừng kiểm tra percentile bằng một số kỳ vọng quá chính xác nếu hệ thống dùng histogram/distribution cùng quy tắc ước lượng. Hãy xác nhận phân bố, đơn vị, bucket/aggregation và dung sai có lý do.
+Do not test percentiles against overly tight expected numbers when the system uses histograms/distributions with estimation rules. Confirm distributions, units, buckets/aggregations, and reasonable tolerances.
 
-## 16. Chạy các pha có mục tiêu riêng
+## 16. Run targeted phases
 
-### Pha A: baseline không sampling trong Collector
+### Phase A: baseline without Collector sampling
 
-Xác nhận nguồn đã tạo đúng entry spans và metrics phù hợp với workload. Nếu baseline đã lệch, sửa coverage, grouping, thời gian hoặc pipeline trước khi thêm sampler.
+Confirm the source emits accurate entry spans and metrics matching the workload. If the baseline is already off, fix coverage, grouping, timing, or pipelines before adding a sampler.
 
-### Pha B: sampling sau điểm tính
+### Phase B: sampling after the calculation point
 
-Bật sampler chỉ trên traces branch. Kỳ vọng metrics của workload tương đương vẫn gần baseline theo đơn vị và dung sai đã chọn, còn lượng traces export giảm theo chính sách.
+Enable the sampler on the traces branch only. Expect metrics for an equivalent workload to stay close to baseline within chosen units and tolerances, while exported trace volume drops per policy.
 
-### Pha C: sampling thiên về lỗi hoặc chậm
+### Phase C: sampling biased toward errors or slow requests
 
-Trong lab, dùng policy phù hợp nếu được hỗ trợ. Xác nhận metrics trước sampling tiếp tục phản ánh workload, còn tập traces giữ thể hiện thiên lệch mong muốn cho điều tra.
+In the lab, apply a matching policy if supported. Confirm pre-sampling metrics continue reflecting the workload while retained traces show the intended bias for investigation.
 
-### Pha D: phép đối chứng ordering sai trong môi trường cô lập
+### Phase D: wrong-ordering control test in an isolated environment
 
-Nếu cần chứng minh nguyên lý, đặt điểm tính sau sampler trong một bản cấu hình lab riêng. Quan sát count hoặc phân bố đổi theo tập được chọn. Trả cấu hình về thiết kế đúng sau phép thử, không để bản đối chứng trở thành cấu hình đang vận hành.
+If needed to demonstrate the principle, place the calculation point after the sampler in a separate lab config. Observe counts or distributions shift toward the selected subset. Restore the proper design afterward; never leave the control test as an active config.
 
-Đừng thay SDK sampling, Collector policy và query cùng lúc. Mỗi pha cần một khác biệt chính để kết quả có thể giải thích.
+Do not change SDK sampling, Collector policy, and queries simultaneously. Each phase needs one primary change so results remain explainable.
 
-## 17. Đối chiếu cửa sổ thời gian
+## 17. Align time windows
 
-Metrics thường được tổng hợp và flush theo cửa sổ. Trace cũng có mốc kết thúc và độ trễ gửi. Một test kết thúc sát mép query có thể làm count nhìn thiếu dù dữ liệu chưa tới hoặc nằm ở bucket kế tiếp.
+Metrics are typically aggregated and flushed in windows. Traces also have end timestamps and send latency. A test ending near a query boundary can make counts appear low because data has not arrived yet or landed in the next bucket.
 
-Ghi các mốc:
+Record milestones:
 
 ```text
-Bắt đầu tạo workload.
-Kết thúc gửi request.
-Kết thúc xử lý các request còn lại.
-Khoảng đủ để pipeline flush/gửi theo cấu hình.
-Cửa sổ truy vấn bao phủ dữ liệu thực tế.
+Workload generation start.
+Request sending end.
+Remaining request processing end.
+Sufficient time for configured pipeline flush/export.
+Query window covering actual data.
 ```
 
-Đọc loại metric và hàm query. Rate theo giây khác count tích lũy trong cửa sổ; một biểu đồ average rate không tự bằng tổng request. Không cộng các điểm rate mà quên độ dài bucket hoặc dùng rollup không phù hợp.
+Read metric types and query functions carefully. Per-second rates differ from cumulative window counts; an average rate chart does not automatically equal total requests. Do not sum rate points while ignoring bucket duration or using mismatched rollups.
 
-Chọn cùng service/env/version, operation/resource và endpoint. Nếu baseline là một route nhưng query sau sampling gom cả health check, phép so sánh không còn cùng mẫu số.
+Select identical service/env/version, operation/resource, and endpoints. If baseline covers one route while a post-sampling query includes health checks, the comparison no longer shares the same denominator.
 
-## 18. Kiểm tra đường metrics độc lập
+## 18. Check the metrics path independently
 
-Metrics branch có thể lỗi ngay cả khi traces export thành công. Cần kiểm tra:
+The metrics branch can fail even when trace export succeeds. Check:
 
-- Connector có thực sự tạo output không?
-- Metrics pipeline có nhận output đó không?
-- Exporter có xử lý đúng kiểu dữ liệu/thông tin stats không?
-- Có lỗi gửi hoặc giới hạn tài nguyên riêng không?
-- Metadata grouping có bị đổi giữa nhánh traces và metrics không?
-- Query đang chọn APM stats hay một metric tùy chỉnh có tên tương tự?
+- Did the connector actually produce output?
+- Did the metrics pipeline receive that output?
+- Did the exporter handle the data types/stats payload properly?
+- Are there separate send errors or resource limits?
+- Did grouping metadata change between the traces and metrics branches?
+- Is the query selecting APM stats or a similarly named custom metric?
 
-Không dùng một điểm debug log làm bảo đảm tổng thể. Theo dõi telemetry nội bộ được component/version hỗ trợ và dữ liệu backend nhận được.
+Do not treat a single debug log line as overall assurance. Monitor internal telemetry supported by the component/version and the data received in the backend.
 
-Nếu cùng một dữ liệu được nhân qua hai nguồn stats, count có thể tăng. Ví dụ đã tính từ connector lại đồng thời bật một cơ chế khác cho cùng request mà không có thiết kế tránh trùng. Kiểm tra nguồn tính trước khi cho rằng workload tự nhân đôi.
+If the same data passes through two stats sources, counts can inflate. For instance, computing via connector while also enabling another mechanism for the same requests without deduplication design. Inspect calculation sources before assuming the workload doubled itself.
 
-## 19. Cardinality và dimensions
+## 19. Cardinality and dimensions
 
-Metrics trước sampling có thể nhìn thấy nhiều hoạt động hơn traces được lưu, nên dimensions phải được quản lý rõ. Chọn service, env, version, route/resource chuẩn hóa và các chiều thực sự cần cho chức năng.
+Pre-sampling metrics can see far more operations than retained traces, so dimensions must be managed explicitly. Select service, env, version, normalized route/resource, and dimensions genuinely needed for functionality.
 
-Không dùng request ID, user ID, URL chứa ID hoặc thông báo lỗi đầy giá trị biến thiên làm dimension rộng cho mọi phép đo. Chúng có thể tạo nhiều chuỗi mà không giúp theo dõi sức khỏe tổng thể.
+Do not use request IDs, user IDs, URLs containing IDs, or variable-rich error messages as broad dimensions on every measurement. They can explode series counts without aiding overall health monitoring.
 
-Tuy vậy, đừng tự xóa các dimensions bắt buộc của một cấu hình APM được hướng dẫn chỉ để giảm cardinality. Cần biết dimension nào dùng cho host, peer service, operation hoặc resource semantics và cách giảm dữ liệu phù hợp với component.
+However, do not strip dimensions required by a guided APM configuration just to cut cardinality. Understand which dimensions serve host, peer service, operation, or resource semantics and how to reduce data safely for the component.
 
-Báo cáo riêng:
+Report separately:
 
 ```text
-Lượng traces được giữ.
-Lượng dữ liệu metrics/stats.
-Số nhóm dimensions.
-CPU/bộ nhớ/network của Collector.
-Giá trị điều tra và độ chính xác đã kiểm chứng.
+Retained trace volume.
+Metrics/stats data volume.
+Dimension set count.
+Collector CPU/memory/network.
+Investigative value and verified accuracy.
 ```
 
-Giảm traces không tự làm mọi chi phí giảm cùng tỷ lệ. Metrics branch và xử lý trước sampling vẫn có công việc; cách tính sử dụng sản phẩm cũng cần được đối chiếu riêng.
+Cutting traces does not automatically cut all costs proportionally. The metrics branch and pre-sampling processing still perform work; product billing calculations must also be reviewed separately.
 
-## 20. Bảng chẩn đoán lệch số liệu
+## 20. Metric-skew diagnostic table
 
-| Hiện tượng | Hướng kiểm tra |
+| Symptom | Direction to check |
 |---|---|
-| Hits giảm khi giảm Collector sample rate | Điểm tính có ở sau sampler hoặc nguồn stats khác đang được xem không |
-| Error rate rất cao sau giữ lỗi | Query có đang dùng tập traces được giữ thay vì metrics trước sampling không |
-| Count thấp dù connector trước sampler | SDK sampling, filter/loss upstream, coverage và cửa sổ flush |
-| Count gần gấp đôi | Nhiều nguồn stats hoặc pipeline trùng, instrumentation lặp |
-| Dependency count cao hơn entry count | Retry, fan-out và khác đơn vị hoạt động |
-| Latency khác nhiều | Sampling thiên lệch, route mix, units, query và aggregation |
-| Traces có nhưng metrics không | Output connector, metrics pipeline, exporter và query nguồn |
-| Metrics có nhưng trace ví dụ ít | Có thể là thiết kế sampling; kiểm tra định danh và chính sách lưu |
-| Một version thiếu stats | Metadata, traffic, cấu hình nguồn và rollout không đồng nhất |
-| Tail sampling thiếu phần trace | Routing, decision window, dữ liệu đến muộn và giới hạn tài nguyên |
+| Hits drop when lowering Collector sample rate | Is calculation downstream of sampler, or are you viewing a different stats source? |
+| Error rate very high after keeping errors | Is the query using retained traces instead of pre-sampling metrics? |
+| Counts low despite connector before sampler | SDK sampling, upstream filtering/loss, coverage, and flush window |
+| Counts nearly doubled | Multiple stats sources or duplicate pipelines, duplicate instrumentation |
+| Dependency count higher than entry count | Retries, fan-out, and different operation units |
+| Latency differs widely | Biased sampling, route mix, units, query, and aggregation |
+| Traces exist but metrics missing | Connector output, metrics pipeline, exporter, and query source |
+| Metrics exist but few sample traces | Could be sampling design; check identity and retention policy |
+| One version missing stats | Metadata, traffic, source config, and uneven rollout |
+| Tail sampling missing trace parts | Routing, decision window, late data, and resource limits |
 
-Bảng giúp chọn bước kiểm tra, không khẳng định một nguyên nhân chắc chắn. Tìm bước đầu tiên mà dữ liệu thực tế lệch với mô hình rồi điều tra tại đó.
+This table guides which check to run next; it does not assert a guaranteed single cause. Locate the earliest step where actual data diverges from the model and investigate there.
 
-## 21. Tiêu chí hoàn tất phép kiểm chứng
+## 21. Verification completion criteria
 
-Một đường tạo trace metrics trước sampling có thể được coi là đã kiểm chứng trong phạm vi lab khi:
+A pre-sampling trace-metrics path can be considered verified within lab scope when:
 
-- Nguồn request/lỗi độc lập có định nghĩa rõ và số liệu đã ghi.
-- Coverage cùng metadata của entry spans phù hợp với đơn vị đo.
-- Tập trước điểm tính không bị sampling/lọc ngoài kế hoạch, hoặc ngoại suy được xác định rõ.
-- Metrics branch xuất đúng dữ liệu và query đúng semantics.
-- Giảm traces ở bước sau không làm metrics thay đổi ngoài dung sai đã giải thích.
-- Chính sách giữ lỗi/chậm làm tập traces thay đổi như mong muốn mà không được dùng nhầm làm mẫu số toàn traffic.
-- Tài nguyên Collector và hành vi khi thiếu dữ liệu được hiểu trong giới hạn phép thử.
+- An independent request/error source has clear definitions and recorded figures.
+- Entry span coverage and metadata match the measurement unit.
+- The pre-calculation set has no unplanned sampling/filtering, or extrapolation is explicitly defined.
+- The metrics branch exports accurate data and queries match semantics.
+- Reducing traces downstream does not shift metrics beyond explained tolerances.
+- Error/slow retention policies shape retained traces as intended without being misused as the all-traffic denominator.
+- Collector resources and behavior under missing data are understood within test bounds.
 
-Nếu một phần chưa đạt, ghi trạng thái cụ thể. “Traces đã vào Datadog” là bằng chứng vận chuyển, không phải tiêu chí đủ cho toàn bộ mục tiêu này.
+If any part falls short, record its concrete status. "Traces entered Datadog" is transport evidence, not sufficient criteria for this entire objective.
 
-## 22. Mẫu ghi nhận kiến trúc và kết quả
+## 22. Architecture and results record template
 
 ```text
 Service / env / version:
-Runtime/SDK và instrumentation:
-SDK sampling hoặc metadata ngoại suy:
+Runtime/SDK and instrumentation:
+SDK sampling or extrapolation metadata:
 Collector distribution / version:
-Connector và exporter/version:
+Connector and exporter/version:
 
-Đường dữ liệu:
-Điểm nhận tập spans:
-Chuẩn hóa/filter trước metrics:
-Điểm tạo stats/metrics:
-Điểm sampling Collector:
-Đường metrics:
-Đường traces:
-Nguồn stats khác có hoạt động không:
+Data path:
+Span ingestion point:
+Pre-metrics normalization/filtering:
+Stats/metrics calculation point:
+Collector sampling point:
+Metrics path:
+Traces path:
+Are other stats sources active:
 
-Định nghĩa kiểm chứng:
-Đơn vị request/operation:
-Định nghĩa lỗi:
-Duration/units và aggregation:
+Verification definitions:
+Request/operation unit:
+Error definition:
+Duration/units and aggregation:
 Dimensions/grouping:
-Nguồn đếm độc lập:
+Independent counting source:
 
-Kết quả từng pha:
-Workload và cửa sổ:
+Per-phase results:
+Workload and window:
 Expected count/error:
-Observed metrics và query:
-Trace volume được giữ:
-Sai lệch, dung sai và giải thích:
-CPU / memory / queue / lỗi export:
-Giới hạn và việc còn cần kiểm tra:
+Observed metrics and query:
+Retained trace volume:
+Discrepancy, tolerance, and explanation:
+CPU / memory / queue / export errors:
+Limitations and remaining items to verify:
 ```
 
-Mẫu giúp người khác thấy rõ “trước sampling” là trước sampler nào và tại sao số liệu được coi là đáng tin trong phạm vi đã kiểm tra.
+This template lets others see clearly which sampler "before sampling" refers to and why numbers are considered trustworthy within the tested scope.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-check questions
 
-1. APM trace metrics khác số traces tìm được và metrics tùy chỉnh từ spans ở đâu?
-2. Vì sao tính error rate sau policy giữ mọi lỗi có thể làm mẫu số sai?
-3. Connector đặt trước Collector tail sampling có phục hồi spans SDK đã loại không?
-4. Ngoại suy từ metadata xác suất khác đo trực tiếp toàn bộ traffic như thế nào?
-5. Một span-metrics connector tổng quát có tự đáp ứng mọi semantics APM không?
-6. Connector và exporter cùng có tên Datadog giữ những vai trò khác nhau nào?
-7. Vì sao metrics branch cần được kiểm tra độc lập với traces branch?
-8. Một request retry hai lần làm span count và entry request count khác nhau ra sao?
-9. Count gần gấp đôi gợi ý cần kiểm tra những nguồn tính trùng nào?
-10. Tại sao rate query và tổng count trong cửa sổ không thể dùng thay nhau tùy ý?
-11. Nếu giảm sampling sau điểm tính mà hits cũng giảm, bạn sẽ kiểm tra lớp nào trước?
-12. Những bằng chứng nào còn thiếu trước khi gọi metrics là đại diện cho toàn bộ traffic thật?
+1. How do APM trace metrics differ from queryable trace counts and custom metrics from spans?
+2. Why can computing error rate after an all-errors retention policy corrupt the denominator?
+3. Does a connector placed before Collector tail sampling recover spans already dropped by the SDK?
+4. How does extrapolation from probability metadata differ from directly measuring all traffic?
+5. Does a generic span-metrics connector automatically satisfy all APM semantics?
+6. What distinct roles do the connector and exporter both bearing the Datadog name play?
+7. Why must the metrics branch be verified independently of the traces branch?
+8. How does a request retried twice make span count and entry request count diverge?
+9. Nearly doubled counts suggest checking which duplicate calculation sources?
+10. Why cannot rate queries and cumulative window counts be swapped arbitrarily?
+11. If lowering post-calculation sampling also lowers hits, which layer will you inspect first?
+12. What evidence is still missing before calling metrics representative of all real traffic?
 
-Hãy đặt điểm tính trên tập dữ liệu phù hợp, tách đường metrics khỏi bước chọn traces và kiểm chứng bằng workload có đơn vị rõ. Khi biết dữ liệu nào được quan sát, dữ liệu nào được ước lượng và dữ liệu nào đã bị loại trước đó, bạn có thể kiểm soát lượng traces mà vẫn đánh giá sức khỏe dịch vụ có cơ sở.
+Place the calculation point on the right dataset, separate the metrics path from trace selection, and verify against a workload with clear units. When you know what data is observed, what is estimated, and what was dropped earlier, you can control trace volume while still evaluating service health on solid ground.

@@ -1,55 +1,55 @@
-# Có meter trong bộ nhớ nhưng dữ liệu chưa được công bố
+# Meter exists in memory, but data is not yet published
 
-Một meter có thể đã được đăng ký và ghi nhận giá trị trong JVM nhưng dữ liệu vẫn chưa xuất hiện ở hệ thống giám sát. Nguyên nhân thường nằm ở một ranh giới giữa instrumentation, registry và exporter: component ghi vào một MeterRegistry khác với registry được export; meter bị MeterFilter loại; registry chỉ lưu dữ liệu trong bộ nhớ; exporter chưa được kích hoạt; step chưa hoàn tất; endpoint chưa được expose hoặc scrape; hay Collector/backend từ chối payload.
+A meter can be registered and recording values inside the JVM while data still has not appeared in the monitoring system. The cause usually lies at a boundary between instrumentation, registry, and exporter: a component writes to a different MeterRegistry than the one being exported; the meter is filtered out by a MeterFilter; the registry only stores data in memory; the exporter is not enabled; the step has not completed; the endpoint is not exposed or scraped; or the Collector/backend rejects the payload.
 
-Cách xử lý hiệu quả là lần theo dữ liệu theo từng chặng. Trước tiên xác nhận meter và giá trị trong đúng registry, sau đó xác nhận registry có exporter phù hợp, tiếp theo kiểm tra cơ chế công bố (pull hoặc push), cuối cùng kiểm tra transport và backend. Bài này xây dựng quy trình chẩn đoán theo chuỗi đó, kèm lệnh kiểm tra, ví dụ cấu hình và test tách biệt từng lớp.
+An effective approach is to trace the data stage by stage. First confirm the meter and values in the right registry, next confirm the registry has an appropriate exporter, then check the publication mechanism (pull or push), and finally check transport and backend. This lesson builds a diagnostic workflow following that chain, complete with verification commands, configuration examples, and layer-isolated tests.
 
-Bài học thuộc module OBSERVABILITY_INSTRUMENTATION_MICROMETER. Module này hướng dẫn sử dụng Micrometer để đo lường ứng dụng Java bằng counter, gauge, timer, distribution summary và nhãn có kiểm soát; tích hợp Spring Boot, xuất metrics đến hệ giám sát, kiểm soát cardinality, kiểm thử instrumentation và diễn giải số đo vận hành.
+This lesson belongs to the `OBSERVABILITY_INSTRUMENTATION_MICROMETER` module. This module guides Java application instrumentation with Micrometer using counters, gauges, timers, distribution summaries, and controlled tags; Spring Boot integration; exporting metrics to monitoring systems; cardinality control; instrumentation testing; and interpreting operational measurements.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt meter được tạo, meter đã có measurement và dữ liệu đã được exporter công bố.
-- Xác nhận component đang ghi vào đúng MeterRegistry.
-- Nhận biết SimpleMeterRegistry, CompositeMeterRegistry và registry implementation cụ thể.
-- Chẩn đoán meter bị MeterFilter từ chối hoặc bị đổi tên/tag.
-- Phân biệt registry pull như Prometheus với registry push theo step như OTLP.
-- Kiểm tra endpoint Actuator, cấu hình exposure và trạng thái scrape.
-- Chẩn đoán lỗi DNS, network, TLS, authentication, protocol và Collector.
-- Kiểm thử instrumentation, exposition và exporter theo từng lớp.
-- Xây dựng checklist xử lý sự cố từ ứng dụng đến backend.
+- Distinguish a created meter, a meter with measurements, and data published by an exporter.
+- Confirm that a component is writing to the right MeterRegistry.
+- Recognize SimpleMeterRegistry, CompositeMeterRegistry, and specific registry implementations.
+- Diagnose meters denied or renamed/retagged by MeterFilter.
+- Distinguish pull registries like Prometheus from step-based push registries like OTLP.
+- Inspect Actuator endpoints, exposure configuration, and scrape status.
+- Diagnose DNS, network, TLS, authentication, protocol, and Collector errors.
+- Test instrumentation, exposition, and exporters layer by layer.
+- Build an end-to-end troubleshooting checklist from application to backend.
 
-## 1. Phân biệt ba trạng thái của dữ liệu
+## 1. Distinguishing three states of data
 
-Cụm từ “có meter trong bộ nhớ” có thể chỉ ba trạng thái khác nhau:
+The phrase "a meter exists in memory" can refer to three different states:
 
-1. **Meter đã đăng ký:** MeterRegistry biết Meter.Id gồm name, type và tags. Việc đăng ký chưa chứng minh meter đã nhận mẫu.
-2. **Meter đã có measurement:** Counter đã tăng, Timer đã record, DistributionSummary đã ghi giá trị hoặc Gauge đang đọc được nguồn dữ liệu.
-3. **Dữ liệu đã được công bố:** Registry/exporter đã đưa measurement ra endpoint hoặc gửi payload đến backend.
+1. **Meter registered:** MeterRegistry knows the Meter.Id consisting of name, type, and tags. Registration alone does not prove the meter has received samples.
+2. **Meter has measurements:** Counter has incremented, Timer has recorded, DistributionSummary has recorded values, or Gauge can read from its data source.
+3. **Data published:** The registry/exporter has exposed measurements on an endpoint or sent a payload to the backend.
 
 ```mermaid
 flowchart TD
-    A["Code instrument"] --> B["Meter được đăng ký"]
-    B --> C{"Có measurement?"}
-    C -->|"Chưa"| D["Meter có thể chưa có giá trị hữu ích"]
-    C -->|"Có"| E["Meter chứa measurement"]
-    E --> F{"Registry có exporter?"}
-    F -->|"Không"| G["Chỉ nằm trong bộ nhớ"]
-    F -->|"Có"| H{"Pull hay Push?"}
-    H -->|"Pull"| I["Endpoint được scrape"]
-    H -->|"Push"| J["Exporter gửi theo chu kỳ"]
-    I --> K["Backend nhận dữ liệu"]
+    A["Instrumented code"] --> B["Meter registered"]
+    B --> C{"Has measurements?"}
+    C -->|"No yet"| D["Meter may not have useful values yet"]
+    C -->|"Yes"| E["Meter contains measurements"]
+    E --> F{"Registry has exporter?"}
+    F -->|"No"| G["Stays in memory only"]
+    F -->|"Yes"| H{"Pull or Push?"}
+    H -->|"Pull"| I["Endpoint is scraped"]
+    H -->|"Push"| J["Exporter sends periodically"]
+    I --> K["Backend receives data"]
     J --> K
 ```
 
-Khi dashboard không có metric, đừng bắt đầu bằng việc sửa query ngay. Trước hết cần xác định dữ liệu chưa được ghi, chưa được export, chưa được scrape hay đã đến backend nhưng được lưu/truy vấn dưới tên khác.
+When a dashboard lacks a metric, do not start by tweaking the query right away. First determine whether the data was not recorded, not exported, not scraped, or reached the backend but is stored/queried under a different name.
 
-## 2. Bước đầu: xác nhận meter trong đúng registry
+## 2. First step: confirm the meter in the right registry
 
-Đầu tiên, kiểm tra component ghi nhận có inject MeterRegistry do Spring quản lý hay tự tạo một registry riêng.
+First, check whether the recording component injects the Spring-managed MeterRegistry or creates its own standalone registry.
 
-Ví dụ không nên dùng trong một component production:
+Example not recommended in a production component:
 
 ```java
 public class CheckoutService {
@@ -66,9 +66,9 @@ public class CheckoutService {
 }
 ```
 
-Counter trên tăng trong SimpleMeterRegistry riêng của CheckoutService. Spring Boot có thể đang export một CompositeMeterRegistry khác. Vì hai registry không cùng instance, exporter không nhìn thấy meter này.
+The Counter above increments inside CheckoutService's private SimpleMeterRegistry. Spring Boot may be exporting a different CompositeMeterRegistry. Because the two registries are not the same instance, the exporter cannot see this meter.
 
-Dùng constructor injection:
+Use constructor injection:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -90,11 +90,11 @@ public class CheckoutService {
 }
 ```
 
-Nếu component cần dùng registry trực tiếp, hãy inject registry do ứng dụng quản lý thay vì tạo mới bằng constructor. Không tạo MeterRegistry trong mỗi request hoặc mỗi method.
+If a component needs to use the registry directly, inject the application-managed registry rather than constructing a new one. Do not create a MeterRegistry per request or per method call.
 
-### Kiểm tra loại registry được inject
+### Checking the injected registry type
 
-Có thể log loại registry khi ứng dụng khởi động:
+You can log the registry type at application startup:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -121,23 +121,23 @@ public class RegistryDiagnostics {
 }
 ```
 
-CompositeMeterRegistry phân phối các phép ghi nhận đến registry thành viên. Nếu composite không có exporter thành viên, meter vẫn có thể tồn tại nhưng không có nơi nhận dữ liệu để công bố.
+CompositeMeterRegistry distributes recordings to its member registries. If the composite has no exporter member, meters can still exist without anywhere to publish data.
 
-Khi chẩn đoán, xác nhận:
+When diagnosing, confirm:
 
-- Component nghiệp vụ và exporter dùng cùng registry do Spring quản lý.
-- Registry inject thực tế là loại nào.
-- Composite có những registry con nào.
-- Registry con có đúng backend cần dùng không.
-- Không có cấu hình tạo thêm một SimpleMeterRegistry riêng ngoài ý muốn.
+- Business components and the exporter use the same Spring-managed registry.
+- What actual type the injected registry is.
+- Which child registries the composite contains.
+- Whether the child registry matches the intended backend.
+- That no configuration unexpectedly creates an extra standalone SimpleMeterRegistry.
 
-Không log toàn bộ tag values nếu chúng có thể chứa dữ liệu cá nhân, token hoặc thông tin nhạy cảm.
+Do not log all tag values if they may contain personal data, tokens, or sensitive information.
 
-## 3. Xác nhận meter đã nhận measurement
+## 3. Confirming the meter has received measurements
 
-Sau khi xác nhận đúng registry, kiểm tra meter có giá trị thực hay mới chỉ được đăng ký.
+After confirming the right registry, check whether the meter has real values or was only registered.
 
-Ví dụ với Counter:
+Example with Counter:
 
 ```java
 Counter counter = registry.counter(
@@ -153,7 +153,7 @@ double value = registry.get("checkout.completed")
         .count();
 ```
 
-Với Timer:
+With Timer:
 
 ```java
 Timer timer = registry.timer("checkout.payment.duration");
@@ -164,7 +164,7 @@ long count = timer.count();
 double totalMillis = timer.totalTime(TimeUnit.MILLISECONDS);
 ```
 
-Với DistributionSummary:
+With DistributionSummary:
 
 ```java
 DistributionSummary summary =
@@ -176,7 +176,7 @@ long count = summary.count();
 double total = summary.totalAmount();
 ```
 
-Gauge có semantics khác: registry đọc giá trị từ một object được tham chiếu, không nhận lệnh increment. Nếu object nguồn đã bị garbage collection, Gauge có thể trả NaN hoặc không cung cấp giá trị hữu ích.
+Gauge has different semantics: the registry reads a value from a referenced object rather than receiving increment commands. If the source object has been garbage collected, the Gauge may return NaN or fail to provide useful values.
 
 ```java
 AtomicInteger queueDepth = new AtomicInteger();
@@ -184,45 +184,45 @@ AtomicInteger queueDepth = new AtomicInteger();
 Gauge.builder("worker.queue.depth", queueDepth, AtomicInteger::get)
         .register(registry);
 
-// Nguồn Gauge phải còn được giữ tham chiếu và được cập nhật.
+// The Gauge source must remain referenced and be updated.
 queueDepth.set(7);
 ```
 
-Không dùng một object tạm thời chỉ được tạo trong constructor rồi bỏ tham chiếu. Hãy giữ object nguồn trong field của bean có vòng đời phù hợp.
+Do not use a temporary object created only inside a constructor and then dereferenced. Keep the source object in a field of a bean with an appropriate lifecycle.
 
-### Kiểm tra tên và tags chính xác
+### Checking exact names and tags
 
-Một meter được định danh bởi name và tag set. Cùng tên nhưng khác tags là những Meter.Id khác nhau:
+A meter is identified by its name and tag set. Same name with different tags produces different Meter.Ids:
 
 ```java
 registry.counter("checkout.completed", "channel", "web");
 registry.counter("checkout.completed", "channel", "mobile");
 ```
 
-Nếu dashboard tìm tag `channel=browser` trong khi ứng dụng ghi `channel=web`, query không trả series mong muốn.
+If a dashboard queries `channel=browser` while the application records `channel=web`, the query will not return the expected series.
 
-Kiểm tra:
+Check:
 
-- Tên meter có đúng chính tả và đúng convention không?
-- Tag key có đúng tên không?
-- Tag value có đúng giá trị đã chuẩn hóa không?
-- Có common tags được thêm từ MeterRegistryCustomizer không?
-- Có tag được đổi hoặc bỏ bởi MeterFilter không?
-- Meter có được đăng ký trên một registry khác không?
+- Is the meter name spelled correctly and following conventions?
+- Is the tag key named accurately?
+- Does the tag value match the normalized value?
+- Are common tags added via MeterRegistryCustomizer?
+- Were any tags renamed or dropped by a MeterFilter?
+- Was the meter registered on a different registry?
 
-Tên xuất ra backend có thể được chuẩn hóa. Ví dụ, dấu chấm trong tên Micrometer có thể thành dấu gạch dưới ở Prometheus; Timer có thể có suffix đơn vị như seconds. Luôn kiểm tra tên thực tế tại endpoint exposition thay vì suy luận từ tên trong Java.
+Names exported to a backend may be normalized. For example, dots in Micrometer names can become underscores in Prometheus; Timers can get unit suffixes such as seconds. Always inspect the actual name at the exposition endpoint rather than inferring it from Java names.
 
-## 4. Kiểm tra MeterFilter và chính sách đăng ký
+## 4. Checking MeterFilter and registration policies
 
-MeterFilter có thể:
+MeterFilter can:
 
-- Chấp nhận hoặc từ chối meter.
-- Đổi tên meter.
-- Thay đổi tags.
-- Giới hạn số tag value được phép cho một meter.
-- Cấu hình histogram hoặc các thuộc tính của meter.
+- Accept or deny a meter.
+- Rename a meter.
+- Modify tags.
+- Limit the number of allowed tag values for a meter.
+- Configure histograms or meter properties.
 
-Ví dụ filter từ chối meter nội bộ:
+Example filter denying internal meters:
 
 ```java
 @Bean
@@ -231,7 +231,7 @@ MeterFilter denyInternalMetrics() {
 }
 ```
 
-Ví dụ giới hạn số giá trị uri:
+Example limiting the number of uri values:
 
 ```java
 @Bean
@@ -245,30 +245,30 @@ MeterFilter limitUriTags() {
 }
 ```
 
-Nếu meter không xuất hiện, tìm filter được áp dụng trước khi meter đăng ký. Meter bị deny có thể được thay bằng no-op meter, vì vậy code vẫn gọi increment() mà không tạo dữ liệu có thể export.
+If a meter does not appear, look for filters applied before the meter is registered. A denied meter may be replaced with a no-op meter, so code still calls increment() without producing exportable data.
 
-MeterFilter thường áp dụng lúc đăng ký. Thay đổi filter sau khi meter đã tồn tại không tự động sửa lại tất cả meter cũ. Khi điều tra, kiểm tra thứ tự cấu hình và thời điểm meter được tạo.
+MeterFilter typically applies at registration time. Changing a filter after a meter already exists does not automatically update all existing meters. When investigating, check configuration order and when meters are created.
 
-Không xóa filter cardinality chỉ để làm metric xuất hiện. Nếu filter từ chối vì quá nhiều tag value, hãy sửa thiết kế tag hoặc chuẩn hóa giá trị về tập hữu hạn.
+Do not delete cardinality filters just to make a metric appear. If a filter denies due to too many tag values, fix the tag design or normalize values into a finite set.
 
-## 5. Kiểm tra exporter có thực sự được cấu hình
+## 5. Checking whether an exporter is actually configured
 
-Micrometer core cung cấp API meter; nó không tự gửi dữ liệu đến mọi backend. Cần registry implementation tương ứng.
+Micrometer core provides the meter API; it does not send data to every backend on its own. A corresponding registry implementation is required.
 
-Ví dụ dependency Gradle:
+Example Gradle dependencies:
 
 ```kotlin
 dependencies {
     implementation("org.springframework.boot:spring-boot-starter-actuator")
 
-    // Chọn registry theo backend.
+    // Choose a registry for your backend.
     runtimeOnly("io.micrometer:micrometer-registry-prometheus")
 }
 ```
 
-Nếu không có registry backend khác, Spring Boot có thể dùng SimpleMeterRegistry trong bộ nhớ. SimpleMeterRegistry hữu ích cho test hoặc phát triển nhưng không tự xuất dữ liệu ra hệ thống giám sát.
+Without another backend registry, Spring Boot may fall back to an in-memory SimpleMeterRegistry. SimpleMeterRegistry is useful for tests or development, but it does not export data to a monitoring system by itself.
 
-Với OTLP:
+For OTLP:
 
 ```kotlin
 dependencies {
@@ -277,13 +277,13 @@ dependencies {
 }
 ```
 
-Hãy để Spring Boot dependency management quản lý phiên bản tương thích của Micrometer và registry. Nếu source code trực tiếp tham chiếu lớp cụ thể của registry, dependency cần có trên compile classpath; nếu chỉ dùng MeterRegistry abstraction, runtimeOnly thường phù hợp.
+Let Spring Boot dependency management manage compatible versions of Micrometer and registries. If source code directly references concrete registry classes, the dependency must be on the compile classpath; if only the MeterRegistry abstraction is used, runtimeOnly is usually appropriate.
 
-### Kiểm tra property enablement
+### Checking enablement properties
 
-Một registry có thể nằm trên classpath nhưng exporter bị tắt bởi property.
+A registry may be on the classpath while its exporter is disabled by a property.
 
-Ví dụ cấu hình OTLP:
+Example OTLP configuration:
 
 ```properties
 management.otlp.metrics.export.enabled=true
@@ -291,126 +291,126 @@ management.otlp.metrics.export.url=http://otel-collector:4318/v1/metrics
 management.otlp.metrics.export.step=30s
 ```
 
-Có thể tắt mặc định tất cả registry rồi bật riêng registry cần dùng:
+You can disable all registries by default and enable only the needed one:
 
 ```properties
 management.defaults.metrics.export.enabled=false
 management.otlp.metrics.export.enabled=true
 ```
 
-Tên property và khả năng hỗ trợ phụ thuộc registry implementation và phiên bản Spring Boot. Hãy kiểm tra configuration metadata của phiên bản ứng dụng đang chạy.
+Property names and support depend on the registry implementation and Spring Boot version. Check the configuration metadata of the running application version.
 
-Các điểm cần xác nhận:
+Points to confirm:
 
-- Registry dependency có trên runtime classpath.
-- Property enablement không bị đặt false ở profile đang chạy.
-- Environment variable hoặc command-line argument không ghi đè application.yml.
-- Không có exclude auto-configuration.
-- Custom registry bean không làm auto-configuration tương ứng back off ngoài ý muốn.
-- URL, credential, protocol và export step đã được cấu hình.
+- The registry dependency is on the runtime classpath.
+- The enablement property is not set to false in the active profile.
+- Environment variables or command-line arguments do not override application.yml.
+- No auto-configuration is excluded.
+- Custom registry beans do not cause the corresponding auto-configuration to back off unexpectedly.
+- URL, credentials, protocol, and export step are configured.
 
-Có thể chạy ứng dụng với tùy chọn --debug để xem condition evaluation report. Report cho biết auto-configuration được áp dụng hoặc bị bỏ qua do điều kiện nào. Không expose endpoint chẩn đoán này công khai nếu chưa có chính sách bảo vệ phù hợp.
+You can run the application with `--debug` to view the condition evaluation report. The report shows which auto-configurations were applied or skipped due to which conditions. Do not expose diagnostic endpoints publicly without proper security policies.
 
-## 6. Phân biệt pull và push: điểm công bố khác nhau
+## 6. Distinguishing pull vs. push: different publication points
 
-Hai nhóm registry thường gặp có cách công bố khác nhau.
+The two common groups of registries have different publication models.
 
-| Đặc điểm | Pull registry (Prometheus) | Push registry (OTLP và một số backend khác) |
+| Characteristic | Pull registry (Prometheus) | Push registry (OTLP and some other backends) |
 | --- | --- | --- |
-| Ai khởi tạo việc lấy dữ liệu? | Backend scrape ứng dụng | Ứng dụng gửi dữ liệu |
-| Điểm kiểm tra đầu tiên | HTTP exposition endpoint | Exporter và lịch export |
-| Chu kỳ | Theo scrape interval của backend | Theo step hoặc batch/flush interval |
-| Lỗi thường gặp | Endpoint không expose, target DOWN, sai path | Exporter disable, step chưa tới, network hoặc Collector lỗi |
-| Dữ liệu ở backend | Được scrape và lưu theo thời điểm | Được ingest từ payload gửi lên |
+| Who initiates data collection? | Backend scrapes the application | Application sends data |
+| First point to check | HTTP exposition endpoint | Exporter and export schedule |
+| Cadence | Per backend scrape interval | Per step or batch/flush interval |
+| Common errors | Endpoint not exposed, target DOWN, wrong path | Exporter disabled, step not reached, network or Collector error |
+| Data at backend | Scraped and stored at scrape timestamps | Ingested from sent payloads |
 
-Không dùng cách kiểm tra của pull registry để chẩn đoán push registry. Prometheus không cần ứng dụng chủ động POST metric đến Prometheus server; Prometheus server scrape endpoint của ứng dụng. Ngược lại, OTLP registry cần exporter gửi payload đến receiver.
+Do not use pull-registry checks to diagnose a push registry. Prometheus does not require the application to actively POST metrics to the Prometheus server; the Prometheus server scrapes the application endpoint. Conversely, the OTLP registry requires the exporter to send payloads to a receiver.
 
-## 7. Trường hợp Prometheus không thấy metric
+## 7. When Prometheus does not see metrics
 
-Prometheus registry thường cung cấp dữ liệu qua Actuator endpoint:
+The Prometheus registry typically exposes data via an Actuator endpoint:
 
 ```properties
 management.endpoints.web.exposure.include=health,metrics,prometheus
 ```
 
-Nếu dùng Spring Boot Actuator với Prometheus registry, endpoint thường là:
+When using Spring Boot Actuator with the Prometheus registry, the endpoint is typically:
 
 ```text
 http://localhost:8080/actuator/prometheus
 ```
 
-Kiểm tra trực tiếp endpoint:
+Check the endpoint directly:
 
 ```bash
 curl -i http://localhost:8080/actuator/prometheus
 ```
 
-Tìm tên metric đã được Prometheus naming convention chuẩn hóa. Ví dụ một Counter Micrometer tên `checkout.completed` có thể được hiển thị thành `checkout_completed_total`. Timer có thể xuất các series count, sum, max hoặc histogram buckets tùy cấu hình và phiên bản registry/client.
+Look for the metric name normalized by the Prometheus naming convention. For example, a Micrometer Counter named `checkout.completed` may be exposed as `checkout_completed_total`. A Timer may output count, sum, max, or histogram bucket series depending on configuration and registry/client version.
 
-### Kiểm tra Actuator metrics endpoint
+### Checking the Actuator metrics endpoint
 
-Endpoint metrics có thể dùng để chẩn đoán meter trong ứng dụng:
+The metrics endpoint can be used to diagnose meters inside the application:
 
 ```bash
 curl -s http://localhost:8080/actuator/metrics/checkout.completed
 ```
 
-Nếu cần lọc tag, dùng tham số tag theo cú pháp của Actuator metrics endpoint:
+To filter by tag, pass the tag parameter according to Actuator metrics endpoint syntax:
 
 ```bash
 curl -s "http://localhost:8080/actuator/metrics/checkout.completed?tag=channel:web"
 ```
 
-Endpoint này là giao diện chẩn đoán meter trong process. Nó không thay thế Prometheus exposition endpoint và cũng không chứng minh Prometheus đã scrape dữ liệu.
+This endpoint is an in-process meter diagnostic interface. It does not replace the Prometheus exposition endpoint and does not prove Prometheus has scraped the data.
 
-Nếu /actuator/metrics có meter nhưng /actuator/prometheus không có series, kiểm tra:
+If `/actuator/metrics` has the meter but `/actuator/prometheus` does not have the series, check:
 
-1. PrometheusMeterRegistry có thực sự được cấu hình trong context không?
-2. Meter có bị filter hoặc bị đổi tên không?
-3. Meter có thuộc registry con khác, không phải Prometheus registry không?
-4. Meter type có được Prometheus registry hỗ trợ và export không?
-5. Metric đã có measurement chưa?
-6. Tên series có suffix hoặc naming convention khác không?
+1. Is PrometheusMeterRegistry actually configured in the context?
+2. Was the meter filtered or renamed?
+3. Does the meter belong to another child registry, not the Prometheus registry?
+4. Is the meter type supported and exported by the Prometheus registry?
+5. Does the metric have measurements yet?
+6. Does the series name have a different suffix or naming convention?
 
-### Kiểm tra endpoint và exposure
+### Checking endpoint and exposure
 
-Nếu trả 404:
+If it returns 404:
 
-- Kiểm tra Actuator dependency.
-- Kiểm tra management.endpoints.web.exposure.include.
-- Kiểm tra management.endpoints.web.base-path.
-- Kiểm tra ứng dụng có dùng management.server.port riêng không.
-- Kiểm tra reverse proxy có rewrite path không.
+- Check the Actuator dependency.
+- Check management.endpoints.web.exposure.include.
+- Check management.endpoints.web.base-path.
+- Check whether the application uses a separate management.server.port.
+- Check whether a reverse proxy rewrites the path.
 
-Nếu trả 401 hoặc 403:
+If it returns 401 or 403:
 
-- Kiểm tra Spring Security và quyền truy cập Actuator.
-- Xác nhận Prometheus có credentials hoặc network policy cần thiết.
-- Chỉ expose endpoint metrics trong mạng quản trị phù hợp.
+- Check Spring Security and Actuator access permissions.
+- Confirm Prometheus has the required credentials or network policy.
+- Only expose metrics endpoints on an appropriate management network.
 
-Nếu endpoint trả 200 nhưng không có metric:
+If the endpoint returns 200 without the metric:
 
-- Kiểm tra tên và tags.
-- Kiểm tra meter đã nhận sample.
-- Kiểm tra MeterFilter.
-- Kiểm tra registry identity và registry con.
+- Check the name and tags.
+- Check whether the meter has received samples.
+- Check MeterFilter.
+- Check registry identity and child registries.
 
-### Kiểm tra phía Prometheus server
+### Checking the Prometheus server side
 
-Mở trang Targets của Prometheus và kiểm tra:
+Open the Prometheus Targets page and check:
 
-- Target có UP không?
-- Scrape URL có đúng host, port và path không?
-- Scrape interval có phù hợp không?
-- Last scrape có thành công không?
-- Scrape error có chỉ ra timeout, 404, 401, TLS hoặc DNS không?
-- Metric có xuất hiện dưới tên đã chuẩn hóa không?
+- Is the target UP?
+- Does the scrape URL have the right host, port, and path?
+- Is the scrape interval appropriate?
+- Did the last scrape succeed?
+- Do scrape errors indicate timeout, 404, 401, TLS, or DNS?
+- Does the metric appear under the normalized name?
 
-Target UP chỉ chứng minh Prometheus lấy endpoint thành công. Nó không bảo đảm metric cụ thể có trong payload hoặc query đang dùng đúng tên/tag.
+A target being UP only proves Prometheus fetches the endpoint successfully. It does not guarantee a specific metric is in the payload or that a query uses the right name/tags.
 
-## 8. Trường hợp OTLP hoặc push exporter không gửi dữ liệu
+## 8. When OTLP or a push exporter does not send data
 
-Với registry push, cần kiểm tra lịch export. Ví dụ:
+With a push registry, check the export schedule. Example:
 
 ```properties
 management.otlp.metrics.export.enabled=true
@@ -418,125 +418,125 @@ management.otlp.metrics.export.url=http://otel-collector:4318/v1/metrics
 management.otlp.metrics.export.step=30s
 ```
 
-Nếu step là 30 giây, dữ liệu có thể chưa được gửi ngay sau khi Counter tăng. Đợi đến step kế tiếp trong môi trường quan sát thực tế; trong unit test, dùng clock giả hoặc cơ chế test phù hợp thay vì chờ 30 giây.
+If the step is 30 seconds, data may not be sent immediately after a Counter increments. Wait until the next step in a live environment; in unit tests, use a mock clock or appropriate test mechanism instead of waiting 30 seconds.
 
-### Kiểm tra exporter log
+### Checking exporter logs
 
-Tìm log quanh thời điểm export:
+Look for logs around the export timestamp:
 
-| Dấu hiệu | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| Connection refused | Collector không listen hoặc sai port | Kiểm tra receiver và port |
-| Unknown host / DNS failure | Hostname không resolve trong container/network | Kiểm tra DNS, service name và network |
-| Connection timeout | Firewall, route hoặc endpoint không phản hồi | Kiểm tra network policy và timeout |
-| 401 / 403 | Credential thiếu hoặc không hợp lệ | Kiểm tra token/API key và quyền |
-| 404 | Sai URL path hoặc receiver chưa bật | Kiểm tra OTLP path và cấu hình receiver |
-| TLS handshake failure | Certificate, truststore hoặc protocol không khớp | Kiểm tra CA, hostname và TLS config |
-| 400 / rejected payload | Payload hoặc resource attributes không được chấp nhận | Kiểm tra receiver log và schema |
-| 429 / throttling | Backend giới hạn ingest | Kiểm tra quota, batch và retry policy |
-| Export success nhưng backend không có series | Collector pipeline hoặc backend routing sai | Kiểm tra receiver, processor, exporter và tenant |
+| Connection refused | Collector not listening or wrong port | Check receiver and port |
+| Unknown host / DNS failure | Hostname does not resolve in container/network | Check DNS, service name, and network |
+| Connection timeout | Firewall, routing, or unresponsive endpoint | Check network policy and timeout |
+| 401 / 403 | Missing or invalid credentials | Check token/API key and permissions |
+| 404 | Wrong URL path or receiver not enabled | Check OTLP path and receiver configuration |
+| TLS handshake failure | Mismatched certificate, truststore, or protocol | Check CA, hostname, and TLS config |
+| 400 / rejected payload | Payload or resource attributes not accepted | Check receiver logs and schema |
+| 429 / throttling | Backend limits ingest | Check quota, batching, and retry policy |
+| Export success but backend lacks series | Wrong Collector pipeline or backend routing | Check receiver, processor, exporter, and tenant |
 
-Với OTLP HTTP/protobuf, endpoint metrics thường có path /v1/metrics. Nếu cấu hình endpoint base thay vì endpoint signal-specific, kiểm tra cách exporter ghép path theo phiên bản. Không tự thêm path hai lần.
+With OTLP HTTP/protobuf, the metrics endpoint typically uses path `/v1/metrics`. If configuring a base endpoint rather than a signal-specific endpoint, check how the exporter appends the path for that version. Do not append the path twice.
 
-### Kiểm tra OpenTelemetry Collector
+### Checking OpenTelemetry Collector
 
-Một Collector có thể nhận payload thành công nhưng không xuất đến backend vì pipeline cấu hình sai. Kiểm tra:
+A Collector can receive payloads successfully yet fail to output to the backend due to a misconfigured pipeline. Check:
 
-- OTLP receiver có bật đúng protocol HTTP hoặc gRPC không?
-- Receiver bind trên interface/port có thể truy cập từ ứng dụng không?
-- Service pipeline có khai báo metrics receiver không?
-- Processor có drop hoặc transform metric không?
-- Exporter có kết nối được backend không?
-- Pipeline có tham chiếu đúng exporter không?
-- Tenant, namespace hoặc resource attributes có làm metric đi vào dataset khác không?
+- Is the OTLP receiver enabled for the right protocol, HTTP or gRPC?
+- Does the receiver bind on an interface/port reachable from the application?
+- Does the service pipeline declare the metrics receiver?
+- Does any processor drop or transform the metric?
+- Can the exporter connect to the backend?
+- Does the pipeline reference the right exporter?
+- Do tenant, namespace, or resource attributes route the metric into a different dataset?
 
-Cần phân biệt log “receiver accepted” với log “exporter delivered”. Hai sự kiện nằm ở hai chặng khác nhau.
+Distinguish "receiver accepted" logs from "exporter delivered" logs. These two events occur at different stages.
 
-## 9. Kiểm tra step, flush và shutdown
+## 9. Checking step, flush, and shutdown
 
-Một số registry push công bố dữ liệu theo step. Nếu quan sát quá sớm, meter có thể đã tăng trong bộ nhớ nhưng chưa tới thời điểm publish.
+Some push registries publish data on a step boundary. If you observe too early, the meter may have incremented in memory while the publish boundary has not yet been reached.
 
-Ví dụ step 30 giây:
+Example with a 30-second step:
 
-- Tại giây 5, Counter tăng.
-- Ứng dụng vẫn đang ghi vào step hiện tại.
-- Đến ranh giới step, registry hoàn tất và publish dữ liệu.
-- Sau đó step tiếp theo bắt đầu.
+- At second 5, the Counter increments.
+- The application continues recording into the current step.
+- At the step boundary, the registry finalizes and publishes the data.
+- Then the next step begins.
 
-Không nên giả định mọi exporter đều gửi ngay sau mỗi lần increment. Cần đọc semantics của registry implementation và property step.
+Do not assume every exporter sends immediately after each increment. Read the semantics of the registry implementation and the step property.
 
-Khi ứng dụng shutdown, registry có thể có cơ chế close hoặc flush tùy implementation. Không dựa vào shutdown như cách duy nhất để công bố dữ liệu: process có thể bị kill cưỡng bức hoặc container hết thời gian termination grace period trước khi flush hoàn tất.
+During application shutdown, a registry may provide close or flush mechanisms depending on the implementation. Do not rely on shutdown as the sole way to publish data: the process may be forcefully killed or the container's termination grace period may expire before flushing completes.
 
-Nếu cần bảo đảm dữ liệu cuối cùng được gửi, hãy dùng lifecycle management của registry, cấu hình timeout shutdown phù hợp và kiểm thử hành vi exporter. Với Prometheus pull, ứng dụng không push step; dữ liệu được đọc khi scrape endpoint còn hoạt động.
+If you need to ensure final data is sent, use the registry's lifecycle management, configure appropriate shutdown timeouts, and test exporter behavior. With Prometheus pull, the application does not push on a step; data is read while the scrape endpoint remains active.
 
-## 10. Kiểm tra meter bị tạo nhưng không có giá trị hữu ích
+## 10. Checking meters created without useful values
 
-Một meter có thể tồn tại nhưng không tạo series như kỳ vọng.
+A meter can exist yet not produce series as expected.
 
-| Meter | Trường hợp cần kiểm tra |
+| Meter | Cases to check |
 | --- | --- |
-| Counter | Chưa gọi increment(), bị deny hoặc đang nhìn nhầm registry |
-| Timer | Chưa record mẫu; chỉ tạo Timer không có nghĩa đã có request duration |
-| DistributionSummary | Chưa record giá trị hoặc giá trị không hợp lệ theo logic ứng dụng |
-| Gauge | Nguồn bị GC, object không được giữ tham chiếu hoặc callback trả NaN |
-| LongTaskTimer | Chưa có task đang active |
-| FunctionCounter / FunctionTimer | Nguồn được quan sát chưa thay đổi hoặc function trả giá trị không hợp lệ |
+| Counter | `increment()` not called yet, denied, or looking at the wrong registry |
+| Timer | No samples recorded yet; merely creating a Timer does not mean request durations exist |
+| DistributionSummary | No values recorded yet or invalid values per application logic |
+| Gauge | Source garbage collected, object not referenced, or callback returns NaN |
+| LongTaskTimer | No active tasks currently running |
+| FunctionCounter / FunctionTimer | Observed source has not changed or function returns invalid values |
 
-Gauge thường giữ weak reference tới object nguồn. Nếu object không còn strong reference, giá trị Gauge có thể thành NaN. Giữ nguồn trong field hoặc bean có vòng đời đủ dài.
+Gauge usually holds a weak reference to its source object. If the object has no remaining strong references, the Gauge value may become NaN. Hold the source in a field or bean with a sufficiently long lifecycle.
 
-Với Timer và DistributionSummary, việc tạo meter không tự sinh sample. Phải có record thực tế. Với một số backend, zero hoặc meter chưa có sample có thể không xuất hiện theo cách bạn mong đợi; hãy kiểm tra exposition và semantics của registry cụ thể.
+For Timer and DistributionSummary, creating the meter does not generate samples automatically. Actual recordings are required. With some backends, zero or unsampled meters may not appear as expected; verify the exposition and semantics of the specific registry.
 
-## 11. Kiểm tra naming convention, unit và tags
+## 11. Checking naming conventions, units, and tags
 
-Tên meter Micrometer có thể được chuyển đổi khi export. Backend có quy tắc riêng về ký tự, suffix và đơn vị.
+Micrometer meter names can be transformed upon export. Backends have their own rules for characters, suffixes, and units.
 
-Ví dụ:
+Example:
 
-| Trong Micrometer | Có thể xuất ra Prometheus |
+| In Micrometer | May export to Prometheus as |
 | --- | --- |
 | checkout.completed | checkout_completed_total |
 | checkout.payment.duration | checkout_payment_duration_seconds |
 | worker.queue.depth | worker_queue_depth |
 | Tag channel=web | Label channel="web" |
 
-Bảng chỉ minh họa naming convention phổ biến; tên chính xác phụ thuộc meter type, registry và phiên bản client.
+This table only illustrates common naming conventions; exact names depend on meter type, registry, and client version.
 
-Nếu metric có trên endpoint nhưng query không thấy:
+If a metric is on the endpoint but a query does not find it:
 
-- Dùng tên series thực tế từ exposition.
-- Kiểm tra label names và values.
-- Kiểm tra tag common được thêm vào.
-- Kiểm tra query đang lọc đúng job, instance, namespace và service.
-- Kiểm tra unit suffix của Timer.
-- Kiểm tra metric đã bị đổi tên bởi filter hoặc naming convention chưa.
+- Use the actual series name from exposition.
+- Check label names and values.
+- Check added common tags.
+- Check that the query filters the right job, instance, namespace, and service.
+- Check the Timer's unit suffix.
+- Check whether the metric was renamed by a filter or naming convention.
 
-Không dùng request ID, user ID, order ID hoặc raw URL làm tag để “dễ tìm metric”. Các giá trị này tạo cardinality cao và có thể khiến registry hoặc backend từ chối/giới hạn dữ liệu.
+Do not use request ID, user ID, order ID, or raw URL as tags just to "find metrics easily." Those values create high cardinality and can cause the registry or backend to reject or limit data.
 
-## 12. Phân biệt lỗi instrumentation với lỗi export
+## 12. Separating instrumentation errors from export errors
 
-Một quy trình chẩn đoán nên chia thành các checkpoint độc lập:
+A diagnostic workflow should be divided into independent checkpoints:
 
-| Checkpoint | Câu hỏi | Công cụ kiểm tra |
+| Checkpoint | Question | Verification tool |
 | --- | --- | --- |
-| Instrumentation | Code có gọi increment/record không? | Unit test, breakpoint, log có kiểm soát |
-| Registry identity | Code ghi vào registry nào? | Constructor injection, registry class, composite children |
-| Meter state | Meter có measurement không? | registry.find(), Actuator metrics |
-| Filter | Meter có bị deny/map không? | MeterFilter config, condition report |
-| Exporter | Registry backend đã được tạo và enable chưa? | Dependency tree, Spring condition report |
-| Publication | Pull endpoint hay push step? | curl endpoint, exporter logs |
-| Transport | Payload có đến receiver không? | Network, TLS, HTTP status, Collector logs |
-| Backend | Receiver đã route và lưu dữ liệu chưa? | Collector pipeline, backend ingest status |
-| Query | Query có đúng name/tag/time range không? | Exposition, query explorer |
+| Instrumentation | Does code call increment/record? | Unit test, breakpoint, controlled logging |
+| Registry identity | Which registry does code write to? | Constructor injection, registry class, composite children |
+| Meter state | Does the meter have measurements? | registry.find(), Actuator metrics |
+| Filter | Is the meter denied/mapped? | MeterFilter config, condition report |
+| Exporter | Is the backend registry created and enabled? | Dependency tree, Spring condition report |
+| Publication | Pull endpoint or push step? | curl endpoint, exporter logs |
+| Transport | Does the payload reach the receiver? | Network, TLS, HTTP status, Collector logs |
+| Backend | Did the receiver route and store data? | Collector pipeline, backend ingest status |
+| Query | Does the query have the right name/tag/time range? | Exposition, query explorer |
 
-Nếu instrumentation test đã chứng minh Counter tăng trong SimpleMeterRegistry, điều đó chỉ xác nhận code instrument. Nó không kiểm tra exporter production.
+If an instrumentation test proves a Counter increments in SimpleMeterRegistry, that only verifies the instrumentation code. It does not test the production exporter.
 
-Nếu Prometheus endpoint đã hiển thị metric, instrumentation và Prometheus registry đã nối được. Khi đó hãy tập trung vào scrape target và query.
+If the Prometheus endpoint already shows the metric, instrumentation and the Prometheus registry are connected. Focus next on the scrape target and query.
 
-Nếu Collector đã nhận OTLP nhưng backend không có metric, hãy kiểm tra pipeline Collector và backend routing, không cần sửa Counter trong service.
+If the Collector already received OTLP but the backend lacks the metric, check the Collector pipeline and backend routing rather than editing the Counter in the service.
 
-## 13. Kiểm thử theo từng lớp
+## 13. Testing layer by layer
 
-### Unit test instrumentation với SimpleMeterRegistry
+### Unit testing instrumentation with SimpleMeterRegistry
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -567,11 +567,11 @@ class CheckoutMetricsTest {
 }
 ```
 
-Test này không dùng network và không xác nhận exporter. Nó chỉ xác nhận instrumentation và registry trong bộ nhớ.
+This test uses no network and does not validate an exporter. It only verifies instrumentation and the in-memory registry.
 
-### Integration test Prometheus exposition
+### Integration testing Prometheus exposition
 
-Khi test cần tham chiếu trực tiếp PrometheusMeterRegistry, đặt registry dependency trên test compile classpath:
+When a test needs to reference PrometheusMeterRegistry directly, place the registry dependency on the test compile classpath:
 
 ~~~kotlin
 dependencies {
@@ -607,65 +607,65 @@ class PrometheusExportTest {
 }
 ```
 
-Ví dụ dùng package của Prometheus client mới được Micrometer hỗ trợ. Với phiên bản Micrometer cũ hơn, package lớp registry có thể khác; hãy dùng package được quản lý bởi BOM của Spring Boot trong dự án.
+This example uses the package of the newer Prometheus client supported by Micrometer. For older Micrometer versions, the registry class package may differ; use the package managed by the project's Spring Boot BOM.
 
-### Kiểm thử exporter push
+### Testing push exporters
 
-Dùng mock HTTP server hoặc fake sender nếu registry hỗ trợ. Xác nhận payload, endpoint, header, status code và hành vi retry. Với OTLP, có thể chạy Collector trong integration test để xác nhận receiver nhận được resource, scope và metric data point.
+Use a mock HTTP server or fake sender if supported by the registry. Verify the payload, endpoint, headers, status code, and retry behavior. With OTLP, you can run a Collector in an integration test to confirm the receiver gets the resource, scope, and metric data points.
 
-Không coi log “export scheduled” là bằng chứng payload đã đến backend. Cần xác nhận tại receiver hoặc fake server.
+Do not treat an "export scheduled" log as proof that the payload reached the backend. Verify at the receiver or fake server.
 
-## 14. Checklist xử lý sự cố theo thứ tự
+## 14. Ordered troubleshooting checklist
 
-Khi meter trong bộ nhớ nhưng không thấy dữ liệu ở backend, hãy thực hiện theo thứ tự:
+When a meter exists in memory but data is missing in the backend, follow this order:
 
-1. Xác nhận component inject đúng MeterRegistry dùng chung.
-2. Kiểm tra registry thực tế và các registry con của CompositeMeterRegistry.
-3. Xác nhận meter đã có sample, không chỉ mới được đăng ký.
-4. Kiểm tra Gauge source có còn sống và trả giá trị hợp lệ.
-5. Kiểm tra tên, tags, common tags và naming convention.
-6. Kiểm tra MeterFilter có deny, map hoặc giới hạn tag không.
-7. Xác nhận registry implementation có trên runtime classpath.
-8. Kiểm tra property enablement và profile đang chạy.
-9. Xác định backend dùng pull hay push.
-10. Với Prometheus, kiểm tra Actuator endpoint và Prometheus Targets.
-11. Với push exporter, kiểm tra step, exporter log và shutdown lifecycle.
-12. Kiểm tra DNS, network, TLS, credential, protocol và endpoint.
-13. Nếu dùng Collector, kiểm tra receiver, processor, exporter và pipeline.
-14. Kiểm tra backend ingest, tenant, resource attributes và query.
-15. Viết test riêng cho instrumentation, exposition và transport.
+1. Confirm the component injects the shared MeterRegistry.
+2. Inspect the actual registry and child registries of CompositeMeterRegistry.
+3. Confirm the meter has samples, not just registration.
+4. Check that Gauge sources are alive and returning valid values.
+5. Check names, tags, common tags, and naming conventions.
+6. Check whether MeterFilter denies, maps, or limits tags.
+7. Confirm the registry implementation is on the runtime classpath.
+8. Check enablement properties and the active profile.
+9. Determine whether the backend uses pull or push.
+10. For Prometheus, check the Actuator endpoint and Prometheus Targets.
+11. For push exporters, check step, exporter logs, and shutdown lifecycle.
+12. Check DNS, network, TLS, credentials, protocol, and endpoint.
+13. If using a Collector, check receiver, processor, exporter, and pipeline.
+14. Check backend ingest, tenant, resource attributes, and query.
+15. Write separate tests for instrumentation, exposition, and transport.
 
-## 15. Các lỗi thường gặp
+## 15. Common errors
 
-| Lỗi | Triệu chứng | Cách xử lý |
+| Error | Symptom | Resolution |
 | --- | --- | --- |
-| Tạo SimpleMeterRegistry riêng trong service | Meter tăng nhưng exporter không thấy | Inject MeterRegistry của Spring |
-| Chỉ có micrometer-core | Có API nhưng không có backend exporter | Thêm registry implementation |
-| Dùng SimpleMeterRegistry trong production | Dữ liệu chỉ ở bộ nhớ | Cấu hình registry xuất thật |
-| Registry bị disable bằng property | Không có exporter hoạt động | Kiểm tra profile và enablement |
-| MeterFilter deny meter | Code vẫn chạy nhưng không có series | Kiểm tra filter và tag policy |
-| Chưa record sample | Meter tồn tại nhưng không có dữ liệu hữu ích | Xác nhận code path ghi nhận |
-| Gauge source bị GC | Gauge thành NaN hoặc mất giá trị | Giữ strong reference |
-| Nhầm tên/tag | Endpoint có dữ liệu nhưng query không thấy | Đọc exposition và sửa query |
-| Chờ push exporter quá sớm | Chưa đến step publish | Kiểm tra step và thời điểm export |
-| Prometheus không scrape endpoint | Endpoint local có metric nhưng backend trống | Kiểm tra target, path và security |
-| OTLP sai URL/protocol | Collector không nhận payload | Kiểm tra signal endpoint và receiver |
-| Collector nhận nhưng không export | App export thành công nhưng backend trống | Kiểm tra Collector pipeline |
-| Cardinality vượt giới hạn | Một số meter bị deny hoặc backend drop | Chuẩn hóa tag values |
-| Chỉ kiểm tra unit test | Instrumentation đúng nhưng export vẫn lỗi | Thêm integration test cho exporter |
+| Creating a private SimpleMeterRegistry in a service | Meter increments, but exporter does not see it | Inject Spring's MeterRegistry |
+| Having only micrometer-core | Has API, but no backend exporter | Add a registry implementation |
+| Using SimpleMeterRegistry in production | Data stays in memory only | Configure a real exporting registry |
+| Registry disabled by property | No active exporter | Check profile and enablement |
+| MeterFilter denies meter | Code runs, but no series appear | Check filters and tag policy |
+| No samples recorded yet | Meter exists without useful data | Confirm recording code paths |
+| Gauge source garbage collected | Gauge becomes NaN or loses value | Hold a strong reference |
+| Wrong name/tag | Endpoint has data, but query misses it | Read exposition and fix query |
+| Checking push exporter too early | Publish step not reached yet | Check step and export timing |
+| Prometheus does not scrape endpoint | Local endpoint has metric, backend empty | Check target, path, and security |
+| Wrong OTLP URL/protocol | Collector receives no payload | Check signal endpoint and receiver |
+| Collector receives but does not export | App exports cleanly, backend empty | Check Collector pipeline |
+| Cardinality exceeds limit | Some meters denied or backend drops | Normalize tag values |
+| Running only unit tests | Instrumentation works, export still fails | Add exporter integration tests |
 
-## Kết luận
+## Conclusion
 
-Meter tồn tại trong bộ nhớ chỉ chứng minh registry đã đăng ký hoặc giữ một phép đo. Để dữ liệu đến backend, component phải ghi vào đúng registry, meter phải có measurement hợp lệ, registry phải có exporter được bật và cơ chế công bố phải hoàn tất. Sau đó endpoint cần được scrape hoặc exporter phải gửi payload thành công, Collector/backend phải nhận và lưu dữ liệu.
+A meter existing in memory only proves that the registry has registered or holds a measurement. For data to reach the backend, components must write to the right registry, meters must have valid measurements, the registry must have an enabled exporter, and publication must complete. Afterward, the endpoint must be scraped or the exporter must send the payload successfully, and the Collector/backend must receive and store the data.
 
-Hãy chẩn đoán từ trong ra ngoài: registry identity, meter state, filter, exporter, publication mode, endpoint hoặc step, transport, Collector và query. Dùng SimpleMeterRegistry để kiểm tra instrumentation, exposition để kiểm tra registry pull và mock receiver/Collector để kiểm tra push exporter. Khi mỗi checkpoint có bằng chứng riêng, bạn sẽ xác định được dữ liệu dừng ở đâu mà không phải sửa ngẫu nhiên instrumentation hoặc dashboard.
+Diagnose from the inside out: registry identity, meter state, filters, exporter, publication mode, endpoint or step, transport, Collector, and query. Use SimpleMeterRegistry to verify instrumentation, exposition to verify pull registries, and a mock receiver/Collector to verify push exporters. When every checkpoint has its own evidence, you can pinpoint where data stops without randomly changing instrumentation or dashboards.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html) — registry auto-configuration, Actuator metrics endpoint và exporter properties.
-- [Spring Boot Prometheus](https://docs.spring.io/spring-boot/reference/actuator/metrics.html#actuator.metrics.export.prometheus) — Prometheus registry và endpoint scrape.
-- [Micrometer Registry Concepts](https://docs.micrometer.io/micrometer/reference/concepts/registry.html) — MeterRegistry, CompositeMeterRegistry và registry lifecycle.
-- [Micrometer Meter Filters](https://docs.micrometer.io/micrometer/reference/concepts/meter-filters.html) — deny, map, configure và giới hạn tags.
-- [Micrometer OTLP Registry](https://docs.micrometer.io/micrometer/reference/implementations/otlp.html) — cấu hình push metrics qua OTLP.
-- [Prometheus Exposition Formats](https://prometheus.io/docs/instrumenting/exposition_formats/) — định dạng dữ liệu scrape.
-- [OpenTelemetry Collector Configuration](https://opentelemetry.io/docs/collector/configuration/) — receiver, processor, exporter và service pipeline.
+- [Spring Boot Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html) — registry auto-configuration, Actuator metrics endpoint, and exporter properties.
+- [Spring Boot Prometheus](https://docs.spring.io/spring-boot/reference/actuator/metrics.html#actuator.metrics.export.prometheus) — Prometheus registry and scrape endpoint.
+- [Micrometer Registry Concepts](https://docs.micrometer.io/micrometer/reference/concepts/registry.html) — MeterRegistry, CompositeMeterRegistry, and registry lifecycle.
+- [Micrometer Meter Filters](https://docs.micrometer.io/micrometer/reference/concepts/meter-filters.html) — deny, map, configure, and tag limits.
+- [Micrometer OTLP Registry](https://docs.micrometer.io/micrometer/reference/implementations/otlp.html) — configuring push metrics over OTLP.
+- [Prometheus Exposition Formats](https://prometheus.io/docs/instrumenting/exposition_formats/) — scrape data format.
+- [OpenTelemetry Collector Configuration](https://opentelemetry.io/docs/collector/configuration/) — receiver, processor, exporter, and service pipelines.

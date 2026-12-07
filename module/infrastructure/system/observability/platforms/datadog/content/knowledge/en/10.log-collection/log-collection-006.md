@@ -1,70 +1,70 @@
-# Theo dõi vị trí đọc, log rotation và tệp bị truncate
+# Tracking Read Position, Log Rotation, and Truncated Files
 
-Thu thập log không kết thúc ở việc Agent đọc được file lần đầu. Khi ứng dụng xoay vòng file, thu nhỏ file hoặc Agent khởi động lại, cần xác định nó sẽ tiếp tục ở đâu và những byte nào còn tồn tại để đọc. Nếu chỉ kiểm tra “có log mới trên Datadog”, bạn có thể bỏ sót một khoảng dữ liệu mất hoặc một lô bị đọc lại.
+Log collection does not end once the Agent reads a file for the first time. When an application rotates a file, shrinks a file, or the Agent restarts, you must determine where it will resume and which bytes remain available to read. Simply checking whether "new logs appear in Datadog" can miss a window of lost data or a re-read batch.
 
-Bài này tập trung vào file log do Datadog Agent theo dõi. Ví dụ về inode và file descriptor dùng mô hình Linux; trên Windows hoặc filesystem mạng, cơ chế nhận diện và vòng đời file có khác biệt cần kiểm chứng theo nền tảng.
+This lesson focuses on log files tailed by the Datadog Agent. Examples of inodes and file descriptors use the Linux model; on Windows or network filesystems, file identification and lifecycle mechanisms have platform-specific differences to verify.
 
-## 1. Đường dẫn không phải toàn bộ danh tính file
+## 1. A path is not the entire file identity
 
-Một đường dẫn như `/var/log/checkout/app.log` là tên dùng để tìm file. Sau rotation, cùng đường dẫn đó có thể trỏ đến một file mới.
+A path such as `/var/log/checkout/app.log` is a name used to locate a file. After rotation, that same path may point to a brand-new file.
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| Path | Tên đường dẫn được cấu hình để tìm file |
-| File identity | Cách hệ điều hành hoặc collector phân biệt file thực tế |
-| Inode trên Linux | Một thành phần nhận diện đối tượng file trong filesystem |
-| File descriptor | Handle mà tiến trình đã mở để đọc hoặc ghi |
-| Offset | Vị trí byte trong nội dung file |
-| Checkpoint hoặc registry | Trạng thái được lưu để biết nên tiếp tục từ đâu |
+| Path | Configured path name used to locate the file |
+| File identity | How the OS or collector distinguishes the underlying file |
+| Inode on Linux | An identifier of the file object within a filesystem |
+| File descriptor | Handle opened by a process to read or write |
+| Offset | Byte position inside the file's contents |
+| Checkpoint or registry | Saved state tracking where reading should resume |
 
-Không dùng mỗi số inode làm danh tính toàn cục: còn có filesystem, khả năng tái sử dụng và các chi tiết của collector. Tùy phiên bản, Agent có thể dùng thêm thông tin nhận diện nội dung. Khi điều tra, ghi cả path, filesystem, identity quan sát được và phiên bản Agent.
+Do not treat the inode number alone as a global identity: filesystem boundaries, inode reuse, and collector internals also matter. Depending on version, the Agent may also use content-based fingerprinting. When investigating, record the path, filesystem, observed identity, and Agent version.
 
-Một trường hợp phổ biến:
+A common scenario:
 
 ```text
-Trước rotation:
+Before rotation:
 app.log       → file A
 
-Sau rename và create:
+After rename and create:
 app.log.1     → file A
 app.log       → file B
 ```
 
-Tiến trình đã mở file A có thể tiếp tục làm việc với file A trên Linux sau khi tên của nó đổi. Vì vậy, ứng dụng hoặc Agent “đang dùng app.log” theo cấu hình chưa chắc đang cầm handle tới file hiện nằm dưới tên app.log.
+On Linux, a process that already opened file A continues accessing file A even after its name changes. Thus, an application or Agent configured for `app.log` may not yet hold a handle to the new file currently sitting under the name `app.log`.
 
-## 2. Vị trí đang đọc khác checkpoint đã lưu
+## 2. Current read position differs from the saved checkpoint
 
-Một log đi qua nhiều bước:
+A log traverses several steps:
 
 ```mermaid
 flowchart LR
-    A["Ứng dụng ghi và flush"] --> B["Byte trong file"]
-    B --> C["Tailer đọc từ offset"]
-    C --> D["Ghép dòng, decode, xử lý"]
-    D --> E["Gửi payload"]
-    E --> F["Cập nhật trạng thái tiếp tục"]
-    F --> G["Lưu registry"]
+    A["Application writes and flushes"] --> B["Bytes in file"]
+    B --> C["Tailer reads from offset"]
+    C --> D["Line framing, decode, processing"]
+    D --> E["Ship payload"]
+    E --> F["Update resume state"]
+    F --> G["Persist registry"]
 ```
 
-Đây là mô hình khái niệm để điều tra, không phải danh sách mọi thread nội bộ. Có thể tồn tại dữ liệu đã được đọc vào bộ nhớ nhưng chưa đi hết các bước gửi và lưu trạng thái.
+This is a conceptual model for troubleshooting, not a list of every internal thread. Data may already be read into memory without yet completing transmission and state persistence.
 
-Ví dụ:
+For example:
 
 ```text
-Kích thước file:             200.000 byte
-Đã đọc vào tiến trình:       180.000 byte
-Checkpoint được lưu:        160.000 byte
+File size:                  200,000 bytes
+Read into process:          180,000 bytes
+Saved checkpoint:           160,000 bytes
 ```
 
-Ba con số này không cùng nghĩa. Không chỉnh checkpoint thành 180.000 chỉ vì thấy tailer đã đọc đến đó; phần giữa 160.000 và 180.000 có thể chưa hoàn tất luồng xử lý.
+These three numbers do not mean the same thing. Never manually edit a checkpoint to 180,000 just because the tailer read that far; the slice between 160,000 and 180,000 may not have finished processing and shipping.
 
-Agent lưu thông tin offset trong registry để khôi phục vị trí. Mã nguồn auditor thể hiện registry chứa offset và trạng thái liên quan tại runtime path của logs. Đây là dữ liệu vận hành của Agent, không phải một file cấu hình để sửa thủ công thường xuyên. [Logs auditor của Datadog Agent](https://github.com/DataDog/datadog-agent/blob/main/comp/logs/auditor/impl/auditor.go).
+The Agent stores offset information in a registry to resume positions. The auditor source code shows the registry stores offsets and related state in the logs runtime path. This is operational Agent data, not a config file intended for routine manual editing. [Datadog Agent Logs Auditor](https://github.com/DataDog/datadog-agent/blob/main/comp/logs/auditor/impl/auditor.go).
 
-Không coi checkpoint là bằng chứng mỗi log đã được index và tìm kiếm được theo bộ lọc hiện tại. Truyền, xử lý, routing và indexing là các bước cần đối chiếu riêng nếu log không xuất hiện.
+Do not treat a checkpoint as proof that every log is indexed and searchable under your current filters. Transport, processing, routing, and indexing must be cross-checked separately if logs do not appear.
 
-## 3. start_position không luôn ghi đè offset cũ
+## 3. `start_position` does not always override an existing offset
 
-Với nguồn `type: file`, một cấu hình lab đơn giản:
+For a `type: file` source, a simple lab configuration:
 
 ```yaml
 logs:
@@ -77,125 +77,125 @@ logs:
       - env:lab
 ```
 
-Giả định log collection đã bật trong cấu hình Agent, đường dẫn tồn tại và tài khoản dịch vụ đọc được file.
+This assumes log collection is enabled in Agent config, the path exists, and the service account has read access.
 
-Các chế độ được tài liệu mô tả:
+Documented modes:
 
-| start_position | Ý định | Khi đã có offset được lưu |
+| `start_position` | Intent | When a saved offset exists |
 |---|---|---|
-| `beginning` | Đọc từ đầu khi chưa có trạng thái tiếp tục phù hợp | Offset lưu được ưu tiên |
-| `end` | Bắt đầu ở cuối khi chưa có trạng thái tiếp tục phù hợp | Offset lưu được ưu tiên |
-| `forceBeginning` | Buộc dùng đầu file | Ghi đè lựa chọn tiếp tục từ offset |
-| `forceEnd` | Buộc dùng cuối file | Ghi đè lựa chọn tiếp tục từ offset |
+| `beginning` | Read from start when no suitable resume state exists | Saved offset takes precedence |
+| `end` | Start at the end when no suitable resume state exists | Saved offset takes precedence |
+| `forceBeginning` | Force starting from the beginning of the file | Overrides resuming from saved offset |
+| `forceEnd` | Force jumping to the end of the file | Overrides resuming from saved offset |
 
-Mặc định file tailing dùng end; beginning không hỗ trợ path có wildcard theo tài liệu hiện hành. Không áp dụng nguyên quy tắc file này cho mọi loại input: container và journald có hành vi, điều kiện hỗ trợ riêng. [Host Agent Log Collection: Start Position](https://docs.datadoghq.com/agent/logs/#start-position).
+File tailing defaults to `end`; `beginning` does not support wildcard paths per current documentation. Do not apply these exact file rules blindly to every input type: container and journald inputs have separate behaviors and support conditions. [Host Agent Log Collection: Start Position](https://docs.datadoghq.com/agent/logs/#start-position).
 
-Vì offset được ưu tiên với beginning/end, đổi từ end sang beginning rồi restart không phải cách chắc chắn để đọc lại toàn bộ file đã theo dõi.
+Because saved offsets take precedence for `beginning`/`end`, switching from `end` to `beginning` and restarting will not reliably re-read an already-tracked file.
 
-Ngược lại, giữ forceBeginning trong cấu hình lâu dài có thể làm dữ liệu được đọc lại khi tailer được khởi tạo lại. ForceEnd có thể bỏ qua phần dữ liệu chưa gửi. Chỉ dùng khi mục tiêu replay hoặc bỏ qua đã được xác định và kiểm chứng bằng lô thử.
+Conversely, leaving `forceBeginning` in long-term configuration can cause data to be re-read whenever the tailer reinitializes. `forceEnd` can skip unshipped data. Use them only when a replay or skip goal is explicitly defined and tested with a pilot batch.
 
-## 4. Rotation đổi tên rồi tạo file mới
+## 4. Rename-and-create rotation
 
-Một chu trình thường gặp:
+A common cycle:
 
-1. Đổi tên app.log thành app.log.1.
-2. Tạo app.log mới.
-3. Yêu cầu ứng dụng đóng handle cũ và mở file mới.
-4. Giữ file cũ đủ lâu để các bên còn đọc hoàn tất.
-5. Nén hoặc xóa file cũ theo chính sách lưu giữ.
+1. Rename `app.log` to `app.log.1`.
+2. Create a new `app.log`.
+3. Signal the application to close its old handle and open the new file.
+4. Keep the old file long enough for readers to finish draining it.
+5. Compress or delete the old file per retention policy.
 
-Agent có cơ chế tiếp tục đọc file cũ đồng thời theo dõi file mới trong mô hình rotation thông thường. Tuy nhiên, thời gian giữ file cũ để đọc còn bị giới hạn; nó không chờ vô thời hạn. [Mechanisms to Ensure Logs Are Not Lost](https://docs.datadoghq.com/logs/guide/mechanisms-ensure-logs-not-lost/).
+The Agent includes mechanisms to keep draining the rotated file while starting to tail the new file under normal rotation. However, the window for finishing the old file is bounded; it does not wait indefinitely. [Mechanisms to Ensure Logs Are Not Lost](https://docs.datadoghq.com/logs/guide/mechanisms-ensure-logs-not-lost/).
 
-Một lỗi ứng dụng quan trọng là không reopen sau rename:
+A critical application bug is failing to reopen after rename:
 
 ```text
-app.log.1  ← ứng dụng vẫn ghi vào handle cũ
-app.log    ← file mới tồn tại nhưng không tăng
+app.log.1  ← application is still writing to the old handle
+app.log    ← new file exists but does not grow
 ```
 
-Lúc này, chỉ nhìn kích thước app.log hoặc thử restart Agent chưa đủ. Cần xem ứng dụng đang ghi vào file nào và cơ chế reopen của logger hoặc service.
+At that point, checking `app.log` size or restarting the Agent is not enough. You must inspect which file the application actually writes to and verify the logger or service reopen mechanism.
 
-Trong lab, kiểm tra cả hai đầu: file mới có thêm log không và file cũ đã ngừng nhận dữ liệu chưa. Nếu file cũ vẫn tăng sau rotation, xác định đó là hành vi dự kiến trong một khoảng chuyển tiếp hay lỗi reopen.
+In the lab, check both ends: verify the new file receives logs and the old file stopped receiving new writes. If the old file keeps growing after rotation, determine whether that is brief transition behavior or a reopen failure.
 
-## 5. copy-truncate có rủi ro khác
+## 5. `copy-truncate` carries different risks
 
-Một cơ chế khác giữ nguyên file gốc:
+Another mechanism keeps the original file in place:
 
 ```text
-Bước 1: sao chép app.log sang app.log.1
-Bước 2: thu nhỏ app.log về 0 byte
-Bước 3: ứng dụng tiếp tục ghi cùng file gốc
+Step 1: copy app.log to app.log.1
+Step 2: truncate app.log to 0 bytes
+Step 3: application keeps writing to the same original file
 ```
 
-Vì file gốc được giữ, ứng dụng không nhất thiết phải reopen. Nhưng copy và truncate không tạo thành một giao dịch nguyên tử với việc ứng dụng đang ghi.
+Because the original file stays in place, the application does not necessarily have to reopen handles. However, copying and truncating do not form an atomic transaction with active application writes.
 
-Giả sử:
+Suppose:
 
-- Collector đã đọc tới byte 80.000.
-- File có 100.000 byte.
-- File bị truncate về 0 trước khi collector đọc phần còn lại.
+- The collector has read up to byte 80,000.
+- The file currently holds 100,000 bytes.
+- The file is truncated to 0 before the collector reads the remaining bytes.
 
-Các byte chưa đọc có thể không còn ở file gốc. Nếu bản sao tồn tại nhưng không nằm trong phạm vi thu thập hoặc đã bị xóa, checkpoint không thể tạo lại nội dung đó.
+Unread bytes may no longer exist in the original file. Even if a copy exists outside the collection scope or gets deleted, a checkpoint cannot reconstruct missing content.
 
-Một tình huống khác là file bị thu nhỏ rồi tăng rất nhanh. Nếu chỉ quan sát kích thước sau cùng, bạn có thể bỏ qua thời điểm file từng nhỏ hơn offset. Cơ chế phát hiện và nhận diện của collector cần được kiểm tra trên đúng Agent và filesystem đang dùng.
+Another case occurs when a file is truncated and then rapidly grows larger again. Looking only at the final file size can hide the brief window when the file was smaller than the offset. Collector truncation detection and fingerprinting must be verified on the exact Agent and filesystem in use.
 
-Khi phát hiện truncate, collector cần xử lý việc offset cũ không còn tương ứng nội dung hiện tại. Không hứa rằng mọi chiến lược copy-truncate đều đảm bảo không mất và không trùng log. Thiết kế rotation phải được thử với tần suất và tải đại diện.
+When truncation is detected, the collector must reconcile that the old offset no longer matches current contents. Do not promise that every `copy-truncate` strategy guarantees zero loss and zero duplicates. Rotation designs must be tested under representative frequency and load.
 
-Trong bài thực hành, tách riêng rename-create và copy-truncate. Hai cách có thể cùng tạo ra file app.log.1 nhưng thay đổi danh tính và nội dung file theo những cách khác nhau.
+In practice exercises, test rename-create and `copy-truncate` separately. Both may produce `app.log.1`, yet they alter file identity and content differently.
 
-## 6. File bị truncate khác log message bị cắt
+## 6. File truncation vs. log message truncation
 
-Thuật ngữ truncated xuất hiện ở nhiều ngữ cảnh:
+The word "truncated" appears in multiple contexts:
 
-| Trường hợp | Điều bị cắt | Cách điều tra |
+| Case | What was cut | How to investigate |
 |---|---|---|
-| File truncate | Nội dung file trên filesystem bị thu nhỏ | Size, offset, rotation và lịch sử ghi |
-| Message truncate | Một bản ghi quá dài bị giới hạn khi xử lý | Kích thước dòng, multiline và giới hạn message |
-| Hiển thị rút gọn | Giao diện chỉ trình bày một phần text | Mở chi tiết log và đối chiếu payload |
-| Xóa file cũ | Đối tượng chứa log không còn truy cập được | Retention, thời điểm xóa và tiến độ đọc |
+| File truncation | File contents on the filesystem shrank | File size, offset, rotation, and write history |
+| Message truncation | An oversized record was capped during processing | Line size, multiline rules, and message limits |
+| Display truncation | The UI only renders part of the text | Open full log details and inspect the payload |
+| Old file deletion | File object holding logs is no longer accessible | Retention, deletion timing, and read progress |
 
-Tag liên quan truncated của log message không tự chứng minh file bị truncate. Ngược lại, file từng bị thu nhỏ không có nghĩa mỗi log mới sẽ có tag truncated.
+A `truncated` tag on a log message does not prove the underlying file was truncated. Conversely, a truncated file does not mean new logs will carry a `truncated` tag.
 
-Datadog có tùy chọn gắn ngữ cảnh cho các message bị cắt do single-line hoặc multiline quá dài. Nó thuộc xử lý bản ghi, khác vấn đề offset của file. [Automatic Multi-line Detection](https://docs.datadoghq.com/agent/logs/auto_multiline_detection/).
+Datadog provides options to tag messages truncated because single-line or multiline records exceeded size limits. That belongs to record processing, separate from file offsets. [Automatic Multi-line Detection](https://docs.datadoghq.com/agent/logs/auto_multiline_detection/).
 
-Phân biệt đúng ngay từ đầu giúp tránh tăng giới hạn message để xử lý một lỗi thực chất do logrotate hoặc thay đổi file.
+Distinguishing these early prevents raising message size limits when the actual fault comes from logrotate or file replacement.
 
-## 7. Đọc phần còn lại sau rotation có thời hạn
+## 7. Draining rotated files has a time limit
 
-Trong mô hình file rotation thông thường, `logs_config.close_timeout` kiểm soát thời gian Agent tiếp tục đọc file đã rotate; tài liệu nêu mặc định 60 giây. Nếu còn byte chưa đọc khi hết thời gian, dữ liệu còn lại có thể bị mất khỏi luồng thu thập.
+In standard file rotation models, `logs_config.close_timeout` controls how long the Agent keeps reading a rotated file; documentation notes a default of 60 seconds. If unread bytes remain when that timeout expires, remaining data may be dropped from collection.
 
-Một ví dụ cấu hình để thử sau khi đã xác định nguyên nhân:
+An example configuration to test after confirming the root cause:
 
 ```yaml
 logs_config:
   close_timeout: 180
 ```
 
-Đây là cấu hình chính của Agent, không phải một mục đặt bên trong từng phần tử `logs:`. Không coi 180 giây là giá trị khuyến nghị cho mọi hệ thống. Nền tảng hoặc profile filesystem đặc biệt có thể có quy tắc riêng; kiểm tra phiên bản và cấu hình hiệu lực.
+This is a main Agent setting, not a field inside individual `logs:` items. Do not treat 180 seconds as a universal recommendation. Special platforms or filesystem profiles may follow specific rules; verify your version and effective configuration.
 
-Agent có thể ghi cảnh báo chứa cụm `After rotation close timeout` cùng số byte còn lại. Đó là bằng chứng cụ thể hơn việc chỉ thấy thiếu một đoạn trong Log Explorer. [Troubleshoot Missing Log Bytes](https://docs.datadoghq.com/agent/troubleshooting/missing_log_bytes/).
+The Agent may log warnings containing `After rotation close timeout` along with remaining byte counts. That provides stronger evidence than merely noticing a gap in Log Explorer. [Troubleshoot Missing Log Bytes](https://docs.datadoghq.com/agent/troubleshooting/missing_log_bytes/).
 
-Tăng timeout có thể giúp khi Agent cần thêm thời gian hoàn tất file cũ, nhưng cũng giữ file descriptor và tài nguyên lâu hơn. Nếu tốc độ phát log liên tục lớn hơn năng lực đọc hoặc gửi, một timeout dài hơn không tự giải quyết được backlog ngày càng tăng.
+Increasing the timeout helps when the Agent just needs slightly more time to finish draining an old file, though it also holds file descriptors and resources longer. If log generation continuously outpaces reading or shipping capacity, a longer timeout will not cure an ever-growing backlog.
 
-Tìm nguyên nhân chậm ở từng chặng: đọc file, multiline, xử lý, CPU, encoding, nén, mạng, proxy hoặc gửi tới intake. Giữ lại timestamp cảnh báo và file liên quan để đối chiếu với rotation.
+Locate bottlenecks across every stage: file reads, multiline processing, CPU, encoding, compression, network, proxy, or intake delivery. Save warning timestamps and affected filenames to correlate with rotation cycles.
 
-## 8. Permission phải đúng cả sau khi tạo file mới
+## 8. Permissions must stay valid after creating new files
 
-Một file hiện tại đọc được không bảo đảm file sau rotation có cùng owner, group hoặc ACL.
+Having read access to the current file does not guarantee the file created after rotation inherits the same owner, group, or ACLs.
 
-Ví dụ:
+For example:
 
 ```text
-Trước rotation:
+Before rotation:
 app.log    owner=checkout group=logs-readers mode=0640
 
-Sau rotation:
+After rotation:
 app.log    owner=checkout group=checkout mode=0600
 ```
 
-Nếu tài khoản Agent chỉ có quyền qua logs-readers, file mới sẽ không đọc được. Triệu chứng có thể trông giống “Agent không phát hiện rotation”, trong khi nguyên nhân là access denied.
+If the Agent account only had access via `logs-readers`, the new file becomes unreadable. Symptoms can look like "the Agent failed to detect rotation", when the actual cause is access denied.
 
-Trên Linux có công cụ phù hợp, kiểm tra đọc trước và sau rotation:
+On Linux systems with appropriate tools, inspect access before and after rotation:
 
 ```bash
 stat -c '%d:%i %s %a %U:%G %n' /var/log/checkout/app.log
@@ -204,15 +204,15 @@ getfacl /var/log/checkout
 getfacl /var/log/checkout/app.log
 ```
 
-Đây là lệnh đọc thông tin. Quyền cần được kiểm tra bằng tài khoản dịch vụ thực tế, không chỉ bằng tài khoản quản trị.
+These are read-only inspection commands. Permissions must be verified using the actual service account, not just an administrator account.
 
-Giải pháp có thể nằm ở cấu hình create của logrotate, group được quản lý hoặc default ACL của thư mục. Default ACL tác động tới file mới theo điều kiện filesystem; không tự sửa quyền của mọi file cũ. [Setting File Permissions for Rotating Logs](https://docs.datadoghq.com/logs/guide/setting-file-permissions-for-rotating-logs/).
+Fixes may involve logrotate's `create` directive, managed groups, or default directory ACLs. Default ACLs apply to newly created files per filesystem rules; they do not retroactively change permissions on existing files. [Setting File Permissions for Rotating Logs](https://docs.datadoghq.com/logs/guide/setting-file-permissions-for-rotating-logs/).
 
-Không tạo thêm một quy tắc logrotate trùng đường dẫn chỉ để thêm ACL. Sửa tại nơi đang sở hữu rotation hoặc phối hợp cùng cấu hình ứng dụng để tránh hai cơ chế cùng quản lý một file.
+Never add a duplicate logrotate rule for the same path just to set ACLs. Fix permissions at whichever mechanism owns rotation or coordinate with application config so two tools do not fight over one file.
 
-## 9. Wildcard, file archive và số lượng file đang tail
+## 9. Wildcards, archive files, and active tailed file limits
 
-Một wildcard rộng có thể kéo cả file active, file backup và các bản copy vào cùng phạm vi:
+A broad wildcard can pull active files, backup files, and copies into the same collection scope:
 
 ```yaml
 logs:
@@ -222,9 +222,9 @@ logs:
     source: checkout
 ```
 
-Cấu hình này cần được xem xét kỹ hơn một đường dẫn active tường minh. Nó có thể khớp file không phải log hoặc các bản lưu được tạo trong rotation.
+This configuration requires far closer scrutiny than an explicit active path. It can match non-log files or backups created during rotation.
 
-Một mẫu phạm vi hẹp hơn:
+A narrower pattern:
 
 ```yaml
 logs:
@@ -238,45 +238,45 @@ logs:
       - env:prod
 ```
 
-Chọn pattern theo tên file thực tế. `*.log` có thể không khớp `app.log.1`; việc Agent còn đọc file cũ qua tailer đã mở khác với việc phát hiện lại file archive sau restart.
+Choose patterns based on real filenames. `*.log` will not match `app.log.1`; the Agent continuing to drain an old file through an already-open tailer differs from rediscovering archive files after a restart.
 
-Agent có giới hạn số file tail đồng thời. Khi wildcard khớp nhiều hơn giới hạn, cơ chế lựa chọn file và thứ tự ưu tiên có thể khiến một số file chưa được đọc. Xem `open_files_limit` và cấu hình lựa chọn file nếu có bằng chứng thuộc trường hợp này. [Advanced Log Collection](https://docs.datadoghq.com/agent/logs/advanced_log_collection/#tail-directories-using-wildcards).
+The Agent enforces limits on concurrently tailed files. When a wildcard matches more files than that limit, file selection and priority behavior can leave some files unread. Review `open_files_limit` and file selection settings if telemetry points to this issue. [Advanced Log Collection](https://docs.datadoghq.com/agent/logs/advanced_log_collection/#tail-directories-using-wildcards).
 
-Không mặc định Agent giải nén archive .gz để bù dữ liệu chưa đọc. Nếu cần replay archive, thiết kế một luồng riêng có phạm vi, bộ lọc thời gian và cách nhận diện dữ liệu replay rõ ràng.
+Do not assume the Agent decompresses `.gz` archives to backfill unread data. If archive replay is required, design a separate scoped workflow with time bounds and clear replay identifiers.
 
-## 10. Container cần lưu cả log và trạng thái đọc
+## 10. Containers must persist both logs and read state
 
-Có hai phần cần sống đủ lâu:
+Two pieces need to survive long enough:
 
-1. Nội dung log còn truy cập được.
-2. Trạng thái tiếp tục của collector còn được lưu và nhận diện đúng.
+1. The log content remains accessible.
+2. The collector's resume state is persisted and recognized properly.
 
-Nếu container Agent bị thay thế và runtime directory của nó chỉ nằm trong lớp lưu trữ tạm, trạng thái đọc có thể không đi theo container mới. Nếu file log nguồn biến mất cùng container ứng dụng, một checkpoint còn nguyên cũng không giúp đọc lại dữ liệu đã mất.
+If the Agent container is replaced and its runtime directory resides only in ephemeral container storage, read positions will not carry over to the new container. Conversely, if source log files vanish with an application container, an intact checkpoint still cannot recover deleted data.
 
-Tài liệu Docker của Datadog dùng volume cho runtime directory, ví dụ `/opt/datadog-agent/run`, để giữ vị trí thu thập qua vòng đời Agent container. Cần đối chiếu đường dẫn với bản triển khai của bạn. [Docker Log Collection](https://docs.datadoghq.com/containers/docker/log/).
+Datadog's Docker documentation mounts a volume for the runtime directory, such as `/opt/datadog-agent/run`, to preserve collection offsets across Agent container lifecycles. Verify the exact path against your deployment. [Docker Log Collection](https://docs.datadoghq.com/containers/docker/log/).
 
-Với file log được mount vào Agent, mount thư mục giúp nhìn thấy file mới sau rename-create. Một bind mount riêng file có thể tiếp tục trỏ tới đối tượng cũ trong khi ứng dụng đã tạo file mới dưới cùng tên ở host. Kiểm chứng bằng cách xem danh tính và nội dung từ bên trong container Agent.
+When mounting log files into the Agent, mounting the parent directory lets the Agent see new files created by rename-create. Bind-mounting a single file can keep pointing to the old file object even after the host application replaces that name with a new file. Verify identity and content from inside the Agent container.
 
-Với stdout/stderr qua runtime, đừng chỉnh trực tiếp file nội bộ của runtime để thử rotation. Dùng cơ chế được runtime hỗ trợ và kiểm tra cả retention của runtime lẫn độ trễ thu thập.
+For runtime stdout/stderr, never edit internal runtime log files directly to simulate rotation. Use runtime-supported rotation mechanisms and check both runtime retention and collection lag.
 
-## 11. Restart Agent không đồng nghĩa đọc lại từ đầu
+## 11. Restarting the Agent does not mean re-reading from the start
 
-Khi có trạng thái tiếp tục hợp lệ và nguồn còn tồn tại, Agent có thể dùng offset đã lưu để tiếp tục. Cần thử ít nhất hai tình huống:
+When valid resume state exists and the source remains available, the Agent uses the saved offset to continue. Test at least two scenarios:
 
-| Thử nghiệm | Điều muốn xác minh |
+| Test | What to verify |
 |---|---|
-| Restart sạch, không rotate | Tiếp tục đọc, không mất đoạn sau restart hoặc replay ngoài dự kiến |
-| Rotate gần thời điểm restart | Agent nhận diện đúng file cũ/mới và phần dữ liệu còn giữ được |
+| Clean restart, no rotation | Resumes reading with no post-restart gap or unexpected replay |
+| Rotation close to restart time | Agent accurately distinguishes old/new files and retains readable data |
 
-Xóa registry để “làm mới Agent” sẽ thay đổi nền tảng đối chiếu. Nó có thể làm file được coi như chưa có trạng thái, dẫn tới đọc lại hoặc bỏ qua tùy start_position.
+Deleting the registry to "refresh the Agent" alters the baseline. It makes tracked files appear stateless, causing re-reads or skipped data depending on `start_position`.
 
-Nếu cần replay, dùng một quy trình chủ đích: xác định file nào, đoạn nào, phạm vi timestamp nào, service/source/tag nào và lượng dữ liệu dự kiến. Tránh làm replay hòa vào một phép đo sự kiện sản phẩm mà không biết có trùng.
+If replay is required, run a deliberate procedure: identify exact files, byte ranges, timestamp ranges, service/source/tags, and expected volume. Avoid mixing replay events silently into production metrics without accounting for duplicates.
 
-Không bảo đảm exactly-once chỉ vì registry tồn tại. Crash, trạng thái chưa được lưu, retry, thay đổi danh tính file và cấu hình replay đều cần được kiểm chứng bằng ID sự kiện.
+Never promise exactly-once delivery simply because a registry exists. Crashes, unsaved state, retries, file identity changes, and replay configs must all be verified with event IDs.
 
-## 12. Dùng sequence ID để phát hiện mất và trùng
+## 12. Use sequence IDs to detect loss and duplicates
 
-Chuẩn bị log lab mỗi dòng là một JSON event có newline, ví dụ:
+Prepare lab logs with one JSON event per line ending in a newline, for example:
 
 ```json
 {"message":"rotation test","lab_run":"rotation-01","seq":1,"phase":"before"}
@@ -284,109 +284,109 @@ Chuẩn bị log lab mỗi dòng là một JSON event có newline, ví dụ:
 {"message":"rotation test","lab_run":"rotation-01","seq":3,"phase":"after"}
 ```
 
-`lab_run` nhận diện lần thử, `seq` tăng liên tục trong toàn lần thử. Không reset seq khi file đổi; dùng phase để đánh dấu trước/sau thao tác.
+`lab_run` identifies the test run, and `seq` increments monotonically across the entire run. Do not reset `seq` when files rotate; use `phase` to mark before/after operations.
 
-Nếu phát từ seq 1 tới 1.000:
+If you emit `seq` 1 through 1,000:
 
-- Seq xuất hiện thiếu gợi ý có gap cần điều tra.
-- Cùng seq xuất hiện nhiều lần gợi ý trùng hoặc ứng dụng đã phát lặp.
-- Đủ tổng 1.000 bản ghi chưa chứng minh đủ 1.000 seq khác nhau.
-- Min bằng 1 và max bằng 1.000 cũng chưa chứng minh không thiếu seq ở giữa.
+- Missing `seq` values indicate gaps to investigate.
+- Repeated `seq` values indicate duplicates or duplicate emission by the app.
+- Receiving 1,000 total records does not prove all 1,000 distinct `seq` values arrived.
+- Having min 1 and max 1,000 does not prove nothing is missing in between.
 
-Truy vấn tìm lô thử:
+Query the test batch:
 
 ```text
 service:log-position-lab env:lab @lab_run:rotation-01
 ```
 
-Đối chiếu số lượng, nhóm theo seq hoặc xuất kết quả có phạm vi phù hợp để kiểm tra. Tính đến giới hạn hiển thị/export và thời gian indexing; đừng chỉ đếm các dòng đang thấy trên màn hình. [Log Search Syntax](https://docs.datadoghq.com/logs/explorer/search_syntax/).
+Compare counts, group by `seq`, or export an appropriately scoped result set to check. Account for UI display/export limits and indexing delay; do not just count rows visible on one screen. [Log Search Syntax](https://docs.datadoghq.com/logs/explorer/search_syntax/).
 
-Đặt ID lần thử trong nội dung giúp phân biệt dữ liệu phát mới với dữ liệu replay. Đây là bằng chứng tốt hơn việc so một message giống nhau trước và sau restart.
+Embedding a run ID in the content separates newly generated records from replayed records. That gives far stronger proof than comparing identical generic messages before and after a restart.
 
-## 13. Bài thực hành với file lab riêng
+## 13. Practice exercises with a dedicated lab file
 
-Chỉ dùng một thư mục và nguồn log chuyên cho lab. Việc truncate sẽ làm mất nội dung file nên không thực hiện trên log sản phẩm.
+Use only a directory and log source dedicated to the lab. Truncation destroys file contents, so never run these tests on production logs.
 
-### Thử A: đọc lần đầu và resume
+### Test A: initial read and resume
 
-1. Chuẩn bị file có một số dòng sequence trước lúc Agent bắt đầu theo dõi.
-2. Cấu hình path tường minh với beginning.
-3. Chờ Agent gửi, xác nhận lô thử.
-4. Ghi thêm sequence mới.
-5. Restart sạch Agent, ghi tiếp và đối chiếu các ID.
-6. Giải thích vì sao beginning không tự buộc đọc lại file đã có offset.
+1. Prepare a file containing several sequence lines before the Agent starts tracking it.
+2. Configure the explicit path with `beginning`.
+3. Wait for the Agent to ship and verify the test batch.
+4. Append new sequences.
+5. Cleanly restart the Agent, append more lines, and cross-check IDs.
+6. Explain why `beginning` does not force re-reading a file that already has a saved offset.
 
-### Thử B: rename-create
+### Test B: rename-create
 
-1. Phát một dải sequence trước rotation.
-2. Thực hiện rotation bằng công cụ lab hoặc logger đã chọn.
-3. Xác nhận file cũ và mới khác nhau theo identity quan sát được.
-4. Cho ứng dụng mở file mới và phát tiếp sequence.
-5. Kiểm tra cả file cũ, file mới, Agent log và Datadog.
-6. Lặp lại với tải đại diện để xem phần cuối file cũ có được đọc kịp không.
+1. Emit a range of sequences before rotation.
+2. Trigger rotation using the chosen lab tool or logger.
+3. Confirm old and new files differ by observed identity.
+4. Have the application open the new file and continue emitting sequences.
+5. Check the old file, new file, Agent logs, and Datadog.
+6. Repeat under representative load to test whether the tail of the old file drains in time.
 
-### Thử C: copy-truncate
+### Test C: `copy-truncate`
 
-1. Dùng một lab_run mới.
-2. Phát sequence, thực hiện copy-truncate trên file lab.
-3. Ghi lại size và identity trước/sau.
-4. Phát tiếp sequence, không đổi phạm vi tìm kiếm giữa chừng.
-5. Kiểm tra ID thiếu hoặc trùng, đặc biệt quanh ranh giới truncate.
-6. So kết quả với rename-create và giải thích các giới hạn của phép thử.
+1. Use a fresh `lab_run`.
+2. Emit sequences and perform `copy-truncate` on the lab file.
+3. Record sizes and identities before and after.
+4. Continue emitting sequences without changing the search scope mid-test.
+5. Check for missing or duplicate IDs, especially around the truncation boundary.
+6. Compare outcomes with rename-create and explain the test's limitations.
 
-### Thử D: quyền file mới và runtime state
+### Test D: new file permissions and runtime state
 
-Kiểm tra một lần tạo file mới với quyền không giống file cũ trong lab để nhận ra triệu chứng. Sau đó khôi phục quyền qua cấu hình sở hữu đúng. Nếu Agent chạy container, xác minh state volume còn nguyên qua lần recreate đã được cho phép.
+Test creating a new file with different permissions in the lab to recognize the symptom. Then restore permissions through proper owning config. If the Agent runs in a container, verify the state volume persists across an authorized recreate.
 
-Không xóa registry để làm cho bài thử “chạy được”. Nếu gặp vấn đề, giữ trạng thái và bằng chứng để tìm nguyên nhân.
+Do not delete the registry just to make a test "work". When problems occur, preserve state and evidence to diagnose root cause.
 
-## 14. Khoanh vùng theo triệu chứng
+## 14. Symptom-based troubleshooting
 
-| Triệu chứng | Kiểm tra đầu tiên |
+| Symptom | First thing to check |
 |---|---|
-| Có file nhưng không thấy log cũ | start_position, offset đã lưu và thời điểm bắt đầu tail |
-| Đổi beginning nhưng vẫn không replay | Offset cũ đang được ưu tiên |
-| Sau rotation app.log không tăng | Ứng dụng chưa reopen, đang ghi vào file cũ |
-| App.log có dữ liệu mới nhưng Agent không đọc | Quyền file mới, path, mount và discovery |
-| Mất đoạn cuối file cũ | Rotation timeout, tốc độ đọc/gửi, file bị nén hoặc xóa sớm |
-| Copy-truncate có khoảng mất | Byte bị xóa trước khi đọc và cách collector nhận diện thay đổi |
-| Nhiều log trùng sau restart | State không được giữ, forceBeginning, cấu hình thu thập chồng lấn |
-| Agent không theo dõi mọi file wildcard | Số file so với open_files_limit và thứ tự lựa chọn |
-| Dòng cuối chưa xuất hiện | Chưa có newline hoặc đang chờ xử lý multiline |
-| Log có tag truncated | Phân biệt message quá dài với file bị thu nhỏ |
+| File exists, older logs missing | `start_position`, saved offset, and when tailing began |
+| Changed to `beginning`, still no replay | Existing saved offset takes precedence |
+| After rotation `app.log` stops growing | App did not reopen; still writing to old file |
+| `app.log` has new data, Agent does not read | New file permissions, path, mounts, and discovery |
+| Tail end of old file lost | Rotation timeout, read/send speed, early compression or deletion |
+| `copy-truncate` shows gaps | Bytes erased before reading and how collector detects changes |
+| Many duplicate logs after restart | State not persisted, `forceBeginning`, overlapping collection configs |
+| Agent misses some wildcard files | File count vs. `open_files_limit` and selection ordering |
+| Final line missing | Missing trailing newline or waiting on multiline processing |
+| Log carries `truncated` tag | Distinguish oversized message from truncated file |
 
-Khi nguyên nhân nằm ở backpressure, tăng retention của file giúp tạo thêm thời gian nhưng không thay thế việc khôi phục năng lực gửi. Khi nguyên nhân nằm ở quyền, tăng timeout cũng không giúp đọc được file bị từ chối truy cập.
+When the root cause is backpressure, longer file retention buys time but does not replace restoring delivery throughput. When the root cause is permissions, raising timeouts will not allow reading an access-denied file.
 
-## 15. Ghi lại hợp đồng vận hành
+## 15. Document the operational contract
 
-Một nguồn log quan trọng nên có mô tả ngắn:
+Every critical log source should have a concise specification:
 
 ```text
-Path và pattern:
-Ứng dụng sở hữu file:
-Cơ chế rotation:
-Cách ứng dụng reopen:
-Retention trước khi nén hoặc xóa:
-Quyền và ACL của file mới:
-Tần suất và lưu lượng cao điểm:
+Path and pattern:
+Application owning the file:
+Rotation mechanism:
+How the application reopens:
+Retention before compression or deletion:
+Permissions and ACLs on new files:
+Peak frequency and throughput:
 Start position:
-Vị trí lưu state của Agent:
-Cách kiểm chứng restart và rotation:
-Bằng chứng sequence không thiếu/trùng trong lab:
-Giới hạn đã biết:
+Agent state storage location:
+How restarts and rotations are verified:
+Lab evidence of zero gaps/duplicates across sequences:
+Known limitations:
 ```
 
-Câu hỏi tự kiểm tra:
+Self-check questions:
 
-- Vì sao cùng path có thể là một file mới sau rotation?
-- Offset đang đọc và checkpoint được lưu khác nhau thế nào?
-- Khi đã có offset, beginning có buộc đọc lại từ đầu không?
-- Tại sao copy-truncate có thể làm mất dữ liệu mà checkpoint không khôi phục được?
-- Vì sao cần kiểm tra ứng dụng đã reopen sau rename?
-- Tăng close_timeout giải quyết được trường hợp nào và không giải quyết được trường hợp nào?
-- Vì sao Agent container cần giữ runtime state qua recreate?
-- Tổng số log bằng kỳ vọng đã đủ chứng minh không mất và không trùng chưa?
-- Tag truncated của message khác file truncate ra sao?
-- Tại sao thay đổi registry cần được xem là thay đổi hành vi thu thập?
+- Why can the same path point to a different file after rotation?
+- How does the live read offset differ from the persisted checkpoint?
+- When a saved offset exists, does `beginning` force reading from the start?
+- Why can `copy-truncate` lose data that checkpoints cannot recover?
+- Why verify that an application reopened after rename?
+- What cases does raising `close_timeout` solve, and which does it not solve?
+- Why must containerized Agents persist runtime state across recreates?
+- Is matching the expected total log count enough to prove zero loss and zero duplicates?
+- How does a message `truncated` tag differ from file truncation?
+- Why should modifying the registry be treated as altering collection behavior?
 
-Một luồng file log có thể vận hành tin cậy cần giữ nội dung đủ lâu, nhận diện đúng file sau thay đổi và lưu trạng thái tiếp tục phù hợp. Bằng chứng phải bao phủ cả lúc bình thường, rotation, truncate và restart.
+A reliably operated file-log pipeline keeps contents long enough, tracks file identity across changes, and persists resume state appropriately. Verification evidence must cover steady state, rotation, truncation, and restarts.

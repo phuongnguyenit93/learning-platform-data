@@ -1,148 +1,148 @@
-# Continuous Profiler bổ sung gì cho APM và metrics
+# What Continuous Profiler Adds to APM and Metrics
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Khi một dịch vụ chậm, biểu đồ CPU có thể cho biết tài nguyên đang bị sử dụng nhiều, còn APM có thể chỉ ra request và dependency nào kéo dài. Tuy nhiên, vẫn còn một câu hỏi quan trọng: bên trong tiến trình, đoạn code nào đang tiêu thụ tài nguyên và theo đường gọi nào?
+When a service is slow, CPU charts can show that resources are heavily utilized, while APM can pinpoint which requests and dependencies take a long time. However, an important question remains: inside the process, which code is consuming resources and along which call path?
 
-Continuous Profiler bổ sung góc nhìn đó bằng cách thu thập dữ liệu profiling trong quá trình ứng dụng vận hành. Tùy runtime, profiler và cấu hình được hỗ trợ, dữ liệu có thể phản ánh hoạt động CPU, cấp phát bộ nhớ, chờ hoặc tranh chấp tài nguyên. Nó giúp đi từ hiện tượng ở cấp dịch vụ đến giả thuyết có thể kiểm chứng ở cấp code.
+Continuous Profiler adds that perspective by collecting profiling data while the application is running. Depending on the supported runtime, profiler, and configuration, the data can reflect CPU activity, memory allocations, waiting, or resource contention. It helps move from service-level symptoms to testable hypotheses at the code level.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt câu hỏi mà metrics, APM traces, logs và profiles trả lời.
-- Giải thích profiling liên tục và vì sao lấy mẫu không phải ghi lại mọi lần thực thi.
-- Đọc flame graph theo loại tài nguyên, phạm vi dữ liệu và trọng số được chọn.
-- Phân biệt CPU time với thời gian trôi qua, cấp phát với bộ nhớ còn được giữ lại.
-- Kết hợp các tín hiệu trong Datadog để điều tra latency, mức sử dụng tài nguyên và thay đổi sau triển khai.
-- Đánh giá một tối ưu bằng workload, kết quả nghiệp vụ và tài nguyên, đồng thời kiểm soát overhead cùng dữ liệu thu thập.
+- Distinguish the questions answered by metrics, APM traces, logs, and profiles.
+- Explain continuous profiling and why sampling does not record every execution.
+- Read a flame graph according to the selected resource type, data scope, and weight.
+- Distinguish CPU time from elapsed time, and allocations from retained memory.
+- Combine signals in Datadog to investigate latency, resource usage, and post-deployment changes.
+- Evaluate an optimization by workload, business outcome, and resources while controlling overhead and collected data.
 
-Bài này tập trung vào vai trò của Continuous Profiler trong quan sát hệ thống. Các loại profile, khả năng liên kết với traces và yêu cầu tương thích cần được kiểm tra theo ngôn ngữ, runtime, phiên bản tracer/profiler và môi trường thực tế.
+This lesson focuses on the role of Continuous Profiler in system observability. Supported profile types, trace correlation capabilities, and compatibility requirements must be verified against your actual language, runtime, tracer/profiler version, and environment.
 
-## 2. Một triệu chứng, nhiều lớp câu hỏi
+## 2. One Symptom, Multiple Layers of Questions
 
-Giả sử P95 latency của dịch vụ thanh toán tăng từ 250 ms lên 900 ms. Một vài thông tin có thể xuất hiện cùng lúc:
+Suppose the P95 latency of a payment service rises from 250 ms to 900 ms. Several pieces of information may appear at the same time:
 
 ```text
-Metrics: CPU tăng, throughput gần như giữ nguyên.
-APM: thời gian xử lý trong ứng dụng tăng, database span không tăng tương ứng.
-Logs: không có lỗi rõ ràng, nhiều request vẫn thành công.
-Profile: một đường gọi xử lý JSON chiếm tỷ trọng CPU cao trong khoảng thời gian đó.
+Metrics: CPU increases, throughput stays nearly constant.
+APM: in-application processing time increases, database spans do not increase correspondingly.
+Logs: no obvious errors, many requests still succeed.
+Profile: a JSON-processing call path accounts for a high share of CPU during that window.
 ```
 
-Mỗi tín hiệu đóng góp một phần. Profile làm cho giả thuyết về xử lý JSON đáng điều tra hơn, nhưng chưa chứng minh mọi request chậm đều do JSON. Bạn vẫn phải kiểm tra phiên bản, workload, phạm vi profile, loại tài nguyên và đường xử lý thực tế.
+Each signal contributes a piece. The profile makes the JSON-processing hypothesis worth investigating, but it does not prove that every slow request is caused by JSON. You still need to check the version, workload, profile scope, resource type, and actual execution path.
 
-Nếu CPU không tăng mà pool kết nối đã đầy, một CPU profile ít mẫu cũng không phủ nhận vấn đề. Khi phần lớn thời gian là chờ, cần các tín hiệu phù hợp với thời gian chờ và trạng thái tài nguyên.
+If CPU has not increased while the connection pool is exhausted, a CPU profile with few samples does not disprove the problem. When most of the time is spent waiting, you need signals suited to wait time and resource state.
 
-Giá trị của profiler nằm ở việc bổ sung bằng chứng, giúp lựa chọn bước kiểm tra tiếp theo có cơ sở.
+The value of a profiler lies in adding evidence, helping you choose the next check with a solid basis.
 
-## 3. Metrics, traces, logs và profiles nhìn hệ thống khác nhau
+## 3. Metrics, Traces, Logs, and Profiles View the System Differently
 
-| Tín hiệu | Đơn vị nhìn chính | Câu hỏi thường trả lời | Giới hạn cần nhớ |
+| Signal | Primary unit of observation | Questions commonly answered | Limits to keep in mind |
 |---|---|---|---|
-| Metrics | Giá trị hoặc phân bố theo thời gian và tag | Mức tải, lỗi, latency, tài nguyên thay đổi thế nào? | Thường không chỉ ra đầy đủ đường gọi trong code |
-| APM traces | Các hoạt động liên quan trong một lần xử lý | Request đi qua đâu, dependency nào chậm, các bước liên hệ thế nào? | Không tự mô tả toàn bộ stack và tài nguyên của mọi dòng code |
-| Logs | Sự kiện do ứng dụng hoặc hệ thống ghi | Điều gì xảy ra, với trạng thái hoặc thông báo nào? | Phụ thuộc nội dung và điểm ghi log |
-| Profiles | Hoạt động tài nguyên gắn với stack hoặc sự kiện profiling | Code nào tiêu thụ CPU, cấp phát hoặc chờ theo loại profile? | Phạm vi và độ chi tiết phụ thuộc cách thu thập và lấy mẫu |
+| Metrics | Values or distributions over time and tags | How do load, errors, latency, and resources change? | Usually do not show full call paths in code |
+| APM traces | Related operations within a single execution | Where does a request go, which dependency is slow, how do steps relate? | Do not automatically describe the full stack and resource usage of every line of code |
+| Logs | Events recorded by the application or system | What happened, with what status or message? | Depend on log content and where logs are emitted |
+| Profiles | Resource activity tied to stacks or profiling events | Which code consumes CPU, allocations, or waiting according to the profile type? | Scope and granularity depend on collection and sampling mechanisms |
 
-Một metric CPU cao không cho biết nguyên nhân là serialize, mã hóa, nén, GC hay tác vụ nền. Một trace dài không khẳng định toàn bộ thời gian là CPU. Một log ghi “processing started” không đo đầy đủ khoảng thời gian và tài nguyên của công việc.
+A high CPU metric does not tell you whether the cause is serialization, encryption, compression, GC, or background tasks. A long trace does not confirm that all of that time was spent on CPU. A log stating “processing started” does not fully measure the duration and resource cost of the work.
 
-Profile có thể cho thấy stack gọi dẫn đến phần code đang tiêu thụ tài nguyên. Sau đó traces giúp kiểm tra hoạt động đó có nằm trong đường quan trọng của request hay không, còn metrics giúp xác nhận quy mô và tác động ở cấp dịch vụ.
+A profile can show the call stack leading to the code consuming resources. Then traces help verify whether that activity lies on the critical path of a request, while metrics confirm the scale and service-level impact.
 
-## 4. Continuous profiling có nghĩa gì?
+## 4. What Does Continuous Profiling Mean?
 
-Profiling là thu thập thông tin về hành vi thực thi của chương trình. Continuous profiling áp dụng việc thu thập trong một khoảng vận hành kéo dài hoặc lặp lại thường xuyên, giúp xem lại những gì xảy ra khi triệu chứng xuất hiện.
+Profiling is the collection of information about a program's execution behavior. Continuous profiling applies that collection over an extended or regularly recurring period of operation, making it possible to inspect what happened when symptoms appeared.
 
-“Liên tục” không có nghĩa ghi lại mọi lệnh CPU, mọi lần gọi hàm hoặc toàn bộ bộ nhớ tại từng thời điểm. Một profiler thường dùng lấy mẫu, sự kiện runtime hoặc kết hợp nhiều cơ chế. Dữ liệu được thu gom theo khoảng thời gian và gửi tới hệ thống phân tích theo thiết kế sản phẩm.
+“Continuous” does not mean recording every CPU instruction, every function call, or all of memory at every instant. A profiler typically uses sampling, runtime events, or a combination of mechanisms. Data is aggregated over time intervals and sent to the analysis backend according to the product design.
 
-Điều này khác với việc chỉ khởi động công cụ profiling sau khi sự cố đã biến mất. Có dữ liệu từ trước giúp đặt câu hỏi: phiên bản nào bắt đầu tiêu thụ thêm CPU, stack nào xuất hiện trong đợt tải cao, tác vụ nền nào trùng với thời gian latency tăng?
+This differs from starting a profiling tool only after an incident has already disappeared. Having prior data lets you ask: which version started consuming more CPU, which stacks appeared during a load spike, and which background tasks coincided with increased latency?
 
 ```mermaid
 flowchart LR
-    A[Ứng dụng đang chạy] --> B[Profiler thu thập dữ liệu]
-    B --> C[Profile theo khoảng thời gian]
-    C --> D[Lọc service env version và tài nguyên]
-    D --> E[Phân tích stack hoặc flame graph]
-    E --> F[Đối chiếu metrics traces logs]
-    F --> G[Giả thuyết và phép kiểm chứng]
+    A[Running application] --> B[Profiler collects data]
+    B --> C[Profiles by time window]
+    C --> D[Filter by service, env, version, and resource]
+    D --> E[Analyze stacks or flame graph]
+    E --> F[Correlate with metrics, traces, and logs]
+    F --> G[Hypothesis and verification test]
 ```
 
-Sơ đồ mô tả quy trình khái niệm. Đường vận chuyển dữ liệu, thời gian thu gom, độ trễ hiển thị và các thành phần cần cài đặt phụ thuộc cấu hình Datadog được sử dụng. Không suy ra profile phải xuất hiện tức thì sau mỗi request.
+The diagram illustrates the conceptual workflow. The data transport pipeline, collection intervals, display latency, and required components depend on the Datadog configuration in use. Do not assume a profile must appear instantaneously after every request.
 
-## 5. Lấy mẫu tạo bằng chứng thống kê
+## 5. Sampling Produces Statistical Evidence
 
-Một CPU profiler lấy mẫu có thể quan sát stack ở các thời điểm trong quá trình thực thi và gom trọng số theo đường gọi. Một hàm chạy lâu hoặc tiêu thụ nhiều CPU có cơ hội xuất hiện trong mẫu nhiều hơn, tùy cơ chế thu thập.
+A sampling CPU profiler can observe stacks at points during execution and accumulate weight by call path. A function that runs longer or consumes more CPU has a higher chance of appearing in samples, depending on the collection mechanism.
 
-Những giới hạn cần hiểu:
+Limits to understand:
 
-- Một hàm có thể chạy nhưng không xuất hiện trong mẫu của khoảng thời gian ngắn.
-- Số mẫu không phải số lần hàm được gọi.
-- Hàm rất ngắn nhưng được gọi nhiều lần có thể góp tài nguyên đáng kể dù từng lần rất nhỏ.
-- Các runtime, trạng thái thread và cơ chế sampling có thể ảnh hưởng mức độ đại diện của dữ liệu.
-- Dữ liệu được hiển thị còn phụ thuộc phạm vi đã lọc, loại profile và trọng số đang chọn.
+- A function may execute without appearing in samples of a short time window.
+- Sample count is not the number of times a function was called.
+- A very short function called many times can contribute significant resources even though each call is tiny.
+- Runtimes, thread states, and sampling mechanisms can affect how representative the data is.
+- Displayed data also depends on the filtered scope, profile type, and selected weight.
 
-Nếu profile có 10.000 đơn vị trọng số CPU được chọn và một nhánh chiếm 4.000 đơn vị, nhánh đó chiếm 40% trọng số trong tập dữ liệu ấy. Chưa thể đổi con số đó thành 40% latency của mọi request hoặc 40 ms cho mỗi lần gọi.
+If a profile has 10,000 units of selected CPU weight and one branch accounts for 4,000 units, that branch represents 40% of the weight in that dataset. You cannot immediately convert that number into 40% of every request's latency or 40 ms per invocation.
 
-Muốn so sánh, cần đủ dữ liệu và workload đại diện. Một profile ngắn chụp lúc ứng dụng đang khởi động không tương đương profile sau warm-up dưới tải ổn định. JIT, cache, khởi tạo kết nối và tác vụ nền đều có thể làm hình dạng profile thay đổi.
+To compare meaningfully, you need enough data and a representative workload. A short profile captured during application startup is not equivalent to a profile after warm-up under steady load. JIT, caches, connection initialization, and background tasks can all change the shape of a profile.
 
-## 6. CPU time khác thời gian trôi qua
+## 6. CPU Time Differs from Elapsed Time
 
-Thời gian trôi qua là khoảng từ lúc hoạt động bắt đầu đến lúc kết thúc. CPU time phản ánh thời gian xử lý trên CPU theo phạm vi đo. Khi nhiều thread chạy trên nhiều core, tổng CPU time của tiến trình có thể lớn hơn thời gian trôi qua của khoảng quan sát.
+Elapsed time is the duration from when an operation starts until it finishes. CPU time reflects processing time on the CPU within the measured scope. When multiple threads run across multiple cores, a process's total CPU time can exceed the elapsed time of the observation window.
 
-Ví dụ một request kéo dài 1 giây:
+For example, a request lasting 1 second:
 
 ```text
-80 ms    tính toán và chuẩn bị dữ liệu
-700 ms   chờ tài nguyên hoặc I/O
-120 ms   xử lý phản hồi
-100 ms   các phần khác và điều phối
+80 ms    computation and data preparation
+700 ms   waiting for resources or I/O
+120 ms   response processing
+100 ms   other parts and coordination
 ```
 
-Đây là một cách phân rã minh họa. Trong hệ thống thật, các hoạt động có thể chồng lấn và cần dữ liệu để xác định ranh giới. Không nên dùng một CPU profile để gán toàn bộ 1 giây cho code tính toán.
+This is an illustrative breakdown. In real systems, activities can overlap, and data is needed to determine boundaries. You should not use a CPU profile to attribute the entire 1 second to compute code.
 
-Một trường hợp khác: hai worker chạy song song, mỗi worker dùng khoảng 400 ms CPU. Tổng CPU cho hai worker có thể gần 800 ms, trong khi phần thời gian trôi qua bao chúng chỉ khoảng hơn 400 ms. Cộng các duration từ nhiều nhánh mà bỏ qua concurrency sẽ dẫn đến kết luận sai.
+Another case: two workers run in parallel, each using about 400 ms of CPU. Total CPU for both workers may be close to 800 ms, while the elapsed time spanning them is only a bit over 400 ms. Adding durations across branches while ignoring concurrency leads to wrong conclusions.
 
-| Hiện tượng | Góc nhìn cần ưu tiên |
+| Symptom | Perspective to prioritize |
 |---|---|
-| CPU tăng cùng throughput ổn định | CPU metrics và CPU profile, sau đó đối chiếu traces |
-| Latency tăng nhưng CPU thấp | Queue, connection pool, I/O, locks và profile về chờ nếu được hỗ trợ |
-| CPU tăng sau deploy | So sánh version, workload, background work và các stack tiêu thụ CPU |
-| Thời gian request giảm nhưng CPU tăng | Kiểm tra concurrency, throughput và tài nguyên trên mỗi đơn vị công việc |
+| CPU rises with steady throughput | CPU metrics and CPU profile, then correlate with traces |
+| Latency rises while CPU stays low | Queues, connection pools, I/O, locks, and wait profiles if supported |
+| CPU rises after deploy | Compare versions, workloads, background work, and CPU-consuming stacks |
+| Request duration drops while CPU rises | Check concurrency, throughput, and resources per unit of work |
 
-Một loại wall-time hoặc elapsed-time profile, nếu môi trường hỗ trợ, có thể giúp xem stack trong phạm vi thời gian trôi qua rộng hơn CPU đang chạy. Nhưng phải đọc đúng định nghĩa của loại profile đó: không mặc định nó là phép phân rã hoàn hảo toàn bộ request latency hay mọi trạng thái chờ.
+A wall-time or elapsed-time profile, if supported by the environment, can help inspect stacks across a broader elapsed-time scope than active CPU execution alone. However, read the exact definition of that profile type: do not assume it is a complete breakdown of all request latency or every wait state.
 
-## 7. Các nhóm tài nguyên mà profiling có thể làm rõ
+## 7. Resource Categories That Profiling Can Clarify
 
-| Nhóm profile hoặc dữ liệu | Câu hỏi điều tra | Điều không nên suy ra ngay |
+| Profile or data category | Investigation question | What not to conclude immediately |
 |---|---|---|
-| CPU | Đường gọi nào đang tiêu thụ khả năng xử lý? | Nhánh rộng nhất là nguyên nhân duy nhất của P95 latency |
-| Allocation | Code nào tạo nhiều đối tượng hoặc bytes? | Các đối tượng đó còn sống lâu hoặc là memory leak |
-| Live/retained memory, nếu có | Bộ nhớ đang còn được giữ có liên quan đến đâu? | Một ảnh quan sát đơn lẻ đủ chứng minh leak |
-| Lock/contention, nếu có | Tài nguyên đồng bộ nào gây chờ? | Thay mọi khóa bằng cơ chế khác sẽ cải thiện hệ thống |
-| Wall time hoặc thời gian chờ, nếu có | Stack và hoạt động nào gắn với elapsed time? | Mọi phần thời gian đều được phân loại đầy đủ |
+| CPU | Which call paths are consuming processing capacity? | The widest branch is the sole cause of P95 latency |
+| Allocation | Which code creates many objects or bytes? | Those objects are long-lived or represent a memory leak |
+| Live/retained memory, if available | Where is memory currently being held? | A single snapshot is enough to prove a leak |
+| Lock/contention, if available | Which synchronization resource is causing waits? | Replacing every lock with another mechanism will improve the system |
+| Wall time or wait time, if available | Which stacks and operations are associated with elapsed time? | Every portion of time is fully categorized |
 
-Không phải mọi runtime đều có các loại dữ liệu giống nhau. Một tính năng xuất hiện ở một ngôn ngữ hoặc phiên bản không bảo đảm tồn tại với ứng dụng khác. Bước đầu là xác nhận ứng dụng của mình đang gửi loại profile nào, đơn vị nào và phạm vi nào.
+Not every runtime provides the same data types. A feature available in one language or version is not guaranteed to exist for another application. The first step is confirming which profile types, units, and scopes your application is actually sending.
 
-Profiler cũng không thay thế mọi công cụ chuyên dụng. Thread dump, heap analysis, database monitoring hoặc dữ liệu hệ điều hành vẫn có thể cần thiết, tùy câu hỏi. Chọn công cụ theo loại bằng chứng còn thiếu.
+A profiler also does not replace every specialized tool. Thread dumps, heap analysis, database monitoring, or OS-level data may still be needed depending on the question. Choose the tool based on the missing type of evidence.
 
-## 8. Allocation không đồng nghĩa memory leak
+## 8. Allocation Does Not Mean Memory Leak
 
-Một ứng dụng có thể tạo nhiều đối tượng ngắn hạn và giải phóng chúng nhanh. Allocation profile giúp tìm đường gọi tạo đối tượng, từ đó điều tra áp lực GC hoặc chi phí cấp phát. Nó không tự cho biết toàn bộ lượng bộ nhớ đó vẫn đang được giữ.
+An application can create many short-lived objects and release them quickly. An allocation profile helps find the call paths creating objects, enabling you to investigate GC pressure or allocation cost. By itself, it does not tell you that all of that memory remains retained.
 
-Ví dụ cùng một endpoint liên tục tạo chuỗi tạm để định dạng dữ liệu. Allocation rate cao có thể đi kèm GC nhiều và CPU tăng, trong khi heap sau các chu kỳ thu gom vẫn ổn định. Đây là vấn đề hiệu quả xử lý có thể đáng tối ưu, nhưng chưa đủ gọi là rò rỉ bộ nhớ.
+For instance, the same endpoint repeatedly creates temporary strings to format data. A high allocation rate can accompany frequent GC and higher CPU, while the heap after collection cycles remains stable. This is an efficiency issue that may be worth optimizing, but it is not enough to call it a memory leak.
 
-Ngược lại, một cache giữ đối tượng qua thời gian có thể làm live heap tăng dù tốc độ cấp phát không phải nhánh lớn nhất. Cần xem vòng đời đối tượng, giới hạn cache, tải, chu kỳ GC và dữ liệu giữ tham chiếu phù hợp.
+Conversely, a cache retaining objects over time can cause live heap to grow even if its allocation rate is not the largest branch. You must inspect object lifetimes, cache limits, load, GC cycles, and appropriate reference-retention data.
 
-Quy trình hợp lý là:
+A sound workflow is:
 
-1. Metrics xác định xu hướng bộ nhớ và GC trong khoảng đủ dài.
-2. Profile phù hợp chỉ ra đường cấp phát hoặc dữ liệu bộ nhớ có thể liên quan.
-3. Đối chiếu workload, thay đổi cấu hình và vòng đời dữ liệu.
-4. Dùng phép kiểm chứng hoặc công cụ bộ nhớ cần thiết để phân biệt churn với retention bất thường.
+1. Metrics identify memory and GC trends over a sufficiently long window.
+2. An appropriate profile points to allocation paths or memory data that may be involved.
+3. Cross-check workload, configuration changes, and data lifecycle.
+4. Use verification tests or required memory tools to distinguish churn from abnormal retention.
 
-Không giảm allocation bằng mọi giá nếu thay đổi làm code khó kiểm soát hoặc giữ dữ liệu lâu hơn. Mục tiêu cuối là hiệu quả và độ ổn định của ứng dụng, không phải chỉ làm một con số trong profile nhỏ đi.
+Do not reduce allocations at all costs if the change makes code harder to maintain or retains data longer. The end goal is application efficiency and stability, not simply shrinking a number in a profile.
 
-## 9. Đọc flame graph đúng trục
+## 9. Reading a Flame Graph Along the Right Axes
 
-Flame graph thường gom các stack có quan hệ gọi hàm và thể hiện phần trọng số tương ứng bằng chiều rộng. Với flame graph tổng hợp điển hình, trục ngang biểu diễn phần tài nguyên hoặc trọng số được chọn; nó không phải timeline của một request. Trục dọc thể hiện các tầng trong stack, không phải mức độ nghiêm trọng.
+A flame graph typically merges stacks that share call relationships and represents their share of weight by width. In a typical aggregated flame graph, the horizontal axis represents the share of the selected resource or weight; it is not a single-request timeline. The vertical axis represents stack depth, not severity.
 
 ```text
                       [ parseRules ] [ validate ]
@@ -151,248 +151,248 @@ Flame graph thường gom các stack có quan hệ gọi hàm và thể hiện p
 [ framework / runtime / entry                                 ]
 ```
 
-Đây là minh họa quan hệ, không phải số đo thực tế. Cách sắp xếp, chiều stack và thao tác giao diện có thể khác theo chế độ xem. Luôn kiểm tra nhãn, loại profile và đơn vị trên màn hình đang dùng.
+This illustrates relationships, not actual measurements. Ordering, stack direction, and UI interactions can vary by view mode. Always check the labels, profile type, and units on the screen you are using.
 
-Các khái niệm hữu ích:
+Useful concepts:
 
-- **Inclusive weight**: trọng số gắn với một frame cùng các phần con theo cách tổng hợp của công cụ.
-- **Self weight**: phần trọng số được quy cho chính frame, không gồm phần con theo cách tính đó.
-- **Call path**: cùng tên phương thức có thể xuất hiện dưới các caller khác nhau và mang ý nghĩa khác nhau.
-- **Selected total**: mẫu số sau khi chọn khoảng thời gian, tiến trình, tag, thread hoặc bộ lọc khác.
+- **Inclusive weight**: the weight associated with a frame together with its children according to the tool's aggregation method.
+- **Self weight**: the portion of weight attributed to the frame itself, excluding children under that calculation.
+- **Call path**: the same method name can appear under different callers and carry different meanings.
+- **Selected total**: the denominator after selecting a time range, process, tag, thread, or other filter.
 
-Một frame framework rộng có thể vì nó là tổ tiên của nhiều công việc. Hãy đi xuống các nhánh con và xem self weight trước khi quyết định phải sửa framework. Một phương thức nhỏ nằm ở nhiều call path cũng có thể đáng điều tra khi tổng hợp theo tên, nhưng cần quay lại đường gọi để hiểu ngữ cảnh.
+A wide framework frame may simply be the ancestor of a lot of work. Drill down into child branches and examine self weight before deciding to modify the framework. A small method appearing across many call paths may also warrant investigation when aggregated by name, but return to the call paths to understand the context.
 
-Flame graph không nói các nhánh bên trái chạy trước các nhánh bên phải. Cũng không được cộng phần trăm của một frame cha với phần trăm của con như hai khoản chi phí độc lập: chúng có thể chứa cùng trọng số.
+A flame graph does not mean branches on the left ran before branches on the right. Nor should you add a parent frame's percentage to a child frame's percentage as two independent costs: they can include the same weight.
 
-## 10. Chọn đúng phạm vi trước khi chọn đoạn code
+## 10. Choose the Right Scope Before Choosing Code
 
-Một profile của nhiều tiến trình và nhiều endpoint có thể làm mờ vấn đề của một nhóm request nhỏ. Trước khi phân tích, ghi rõ:
+A profile covering multiple processes and endpoints can obscure an issue affecting a small subset of requests. Before analyzing, note clearly:
 
 ```text
-service: dịch vụ nào?
-env: môi trường nào?
-version: bản triển khai nào?
-time range: khoảng nào và múi giờ nào?
-profile type: CPU, allocation hoặc loại nào?
-unit: mẫu, thời gian, bytes hay đơn vị nào?
-workload: request, batch, warm-up hoặc nền?
-filters: đã lọc và loại dữ liệu nào?
+service: which service?
+env: which environment?
+version: which deployed version?
+time range: which window and time zone?
+profile type: CPU, allocation, or which type?
+unit: samples, time, bytes, or which unit?
+workload: request, batch, warm-up, or background?
+filters: what data was filtered and excluded?
 ```
 
-Nếu mục tiêu là so sánh hai version, tránh vô tình gom cả hai vào một profile rồi quy toàn bộ nhánh nóng cho version mới. Nếu chỉ một instance có bất thường, hãy kiểm tra cấp instance trước khi kết luận toàn bộ service giống nhau.
+If your goal is to compare two versions, avoid accidentally mixing both into one profile and attributing an entire hot branch to the new version. If only one instance shows anomalies, inspect at the instance level before concluding the entire service behaves the same.
 
-Một profile theo tiến trình có thể chứa HTTP handlers, scheduler, GC, cache refresh, consumer và công việc nền. Chúng cùng cạnh tranh tài nguyên nhưng không nhất thiết thuộc một request. APM integration hoặc nhãn hỗ trợ có thể giúp thu hẹp phạm vi; khả năng cụ thể phải được xác nhận ở runtime đang dùng.
+A process-level profile can contain HTTP handlers, schedulers, GC, cache refreshes, consumers, and background jobs. They compete for the same resources without necessarily belonging to a single request. APM integration or supported labels can help narrow the scope; specific capabilities must be verified on the runtime in use.
 
-Lọc làm tăng độ liên quan nhưng có thể giảm lượng dữ liệu. Một nhánh biến mất sau bộ lọc quá hẹp có thể do không còn đủ mẫu, không phải do code đó chưa bao giờ chạy.
+Filtering increases relevance but can reduce data volume. A branch disappearing after an overly narrow filter may be due to insufficient samples left, not because that code never ran.
 
-## 11. Liên kết profile với APM có ích gì?
+## 11. How Does Linking Profiles with APM Help?
 
-APM giúp xác định một request, endpoint hoặc service đang chậm. Profile giúp hỏi sâu hơn về code và tài nguyên trong phạm vi có liên quan. Khi tổ hợp runtime và cấu hình hỗ trợ liên kết, việc đi từ trace sang dữ liệu profiling có thể rút ngắn bước tìm khoảng thời gian và workload cần xem.
+APM helps identify which request, endpoint, or service is slow. A profile lets you ask deeper questions about code and resources within the relevant scope. When the runtime and configuration support correlation, navigating from a trace to profiling data can shorten the step of finding the right time window and workload to inspect.
 
-Tuy nhiên, đừng hiểu một nút liên kết trong giao diện là bản ghi đầy đủ mọi stack của đúng request đó. Cần biết profile được thu theo cửa sổ nào, mức liên kết nào và dữ liệu đã được lấy mẫu ra sao. Hai dữ liệu cùng thời gian chỉ tạo quan hệ thời gian; mức độ quy thuộc cho request cần theo khả năng tích hợp thực tế.
+However, do not treat a link button in the UI as a complete recording of every stack for that exact request. You need to know the collection window of the profile, the correlation level, and how the data was sampled. Two datasets from the same time only establish a temporal relationship; request-level attribution depends on actual integration capabilities.
 
-Một trình tự điều tra:
+An investigation sequence:
 
-1. Dùng APM chọn endpoint và khoảng thời gian latency bất thường.
-2. Xem dependency spans để xác định phần chờ ngoài ứng dụng và phần xử lý bên trong.
-3. Chuyển sang profile phù hợp, giữ service, env, version và khoảng thời gian liên quan.
-4. Tìm stack có trọng số đáng kể, đối chiếu với code trên đường xử lý được quan tâm.
-5. Kiểm tra metrics và logs để xác nhận quy mô, trạng thái hệ thống và các thay đổi đồng thời.
+1. Use APM to select the endpoint and time window with abnormal latency.
+2. Inspect dependency spans to separate external waiting from internal processing.
+3. Switch to the appropriate profile, keeping the relevant service, env, version, and time range.
+4. Locate stacks with significant weight and match them against code on the path of interest.
+5. Check metrics and logs to confirm scale, system state, and concurrent changes.
 
-Nếu không có liên kết trực tiếp, vẫn có thể đối chiếu bằng định danh dịch vụ và thời gian, nhưng cần thận trọng hơn về quy thuộc. Không tự gán toàn bộ CPU của tiến trình cho một trace chỉ vì trace đó diễn ra trong cùng phút.
+If direct linking is unavailable, you can still correlate using service identifiers and timestamps, though with greater caution regarding attribution. Do not automatically attribute all process CPU to a trace just because the trace occurred during the same minute.
 
-## 12. Quy trình từ triệu chứng đến giả thuyết
+## 12. Workflow from Symptom to Hypothesis
 
 ```mermaid
 flowchart TD
-    A[Phát hiện latency lỗi hoặc tài nguyên bất thường] --> B[Metrics xác định phạm vi và thời điểm]
-    B --> C[APM xác định request và dependency]
-    C --> D{Cần hiểu phần xử lý trong tiến trình?}
-    D -->|Có| E[Chọn loại profile phù hợp]
-    E --> F[Đọc stack và trọng số đúng phạm vi]
-    F --> G[Giả thuyết về code hoặc tài nguyên]
-    G --> H[Kiểm chứng dưới workload đại diện]
-    H --> I[Đánh giá latency lỗi throughput và tài nguyên]
-    D -->|Chưa đủ dữ liệu| J[Bổ sung logs metrics hoặc công cụ phù hợp]
+    A[Detect abnormal latency, errors, or resource usage] --> B[Metrics determine scope and timing]
+    B --> C[APM identifies requests and dependencies]
+    C --> D{Need to understand in-process execution?}
+    D -->|Yes| E[Select appropriate profile type]
+    E --> F[Read stacks and weights in the right scope]
+    F --> G[Form hypothesis about code or resources]
+    G --> H[Verify under representative workload]
+    H --> I[Evaluate latency, errors, throughput, and resources]
+    D -->|Insufficient data| J[Add appropriate logs, metrics, or tools]
     J --> C
 ```
 
-Đừng bắt đầu bằng một nhánh flame graph nổi bật rồi tìm lý do tối ưu bằng mọi cách. Bắt đầu từ mục tiêu cụ thể: giảm CPU cho cùng throughput, giảm allocation gây áp lực GC, hay giảm latency của một endpoint quan trọng.
+Do not start from a prominent flame graph branch and look for any excuse to optimize it. Start from a concrete objective: reducing CPU for the same throughput, reducing allocations causing GC pressure, or lowering latency for a critical endpoint.
 
-Mỗi giả thuyết nên có dạng có thể bác bỏ. Ví dụ: “Sau deploy, đường tính thuế gọi lại bộ phân tích quy tắc nhiều lần trên mỗi request, làm CPU trên mỗi đơn vị công việc tăng.” Bạn có thể kiểm tra bằng code path, dữ liệu workload, profile trước/sau và kết quả khi loại bỏ việc xử lý lặp.
+Each hypothesis should be falsifiable. For example: “After deploy, the tax calculation path re-invokes the rule parser multiple times per request, increasing CPU per unit of work.” You can test this via code paths, workload data, before/after profiles, and results after removing the repeated work.
 
-## 13. Tình huống 1: CPU cao và phần xử lý ứng dụng dài
+## 13. Scenario 1: High CPU and Long In-Application Processing
 
-Dịch vụ tính báo giá có throughput gần như ổn định. Sau một bản triển khai, CPU tăng, P95 latency tăng và APM cho thấy phần thời gian trong ứng dụng dài hơn. Database và HTTP dependency spans chưa có thay đổi tương ứng.
+A quote-calculation service has nearly steady throughput. After a deployment, CPU increases, P95 latency rises, and APM shows longer in-application processing time. Database and HTTP dependency spans show no corresponding change.
 
-CPU profile của đúng version và thời gian đó cho thấy một đường gọi phân tích biểu thức chiếm tỷ trọng lớn. Phân tích code phát hiện quy tắc được parse lại cho mỗi dòng sản phẩm thay vì tái sử dụng kết quả phù hợp với vòng đời dữ liệu.
+The CPU profile for that exact version and time window shows an expression-parsing call path accounting for a large share. Code inspection reveals that rules are re-parsed for every line item instead of reusing results consistent with the data lifecycle.
 
-Các bước kiểm chứng:
+Verification steps:
 
-- Xác nhận workload trước và sau có số dòng sản phẩm cùng phân bố tương đương.
-- Phân biệt code parse với code đánh giá quy tắc; chúng có thể cùng nằm dưới một caller.
-- Thử thay đổi trong môi trường kiểm soát, giữ kết quả nghiệp vụ đúng.
-- So sánh CPU trên mỗi đơn vị công việc, latency, lỗi và bộ nhớ.
-- Kiểm tra việc tái sử dụng không làm dữ liệu cũ hoặc cache tăng không giới hạn.
+- Confirm before and after workloads have comparable line-item counts and distributions.
+- Distinguish rule-parsing code from rule-evaluation code; both may sit under the same caller.
+- Test the change in a controlled environment while preserving correct business results.
+- Compare CPU per unit of work, latency, errors, and memory.
+- Verify that reuse does not introduce stale data or unbounded cache growth.
 
-Nếu profile sau thay đổi có phần trăm parse giảm nhưng tổng CPU tăng mạnh do workload khác, chưa thể kết luận hiệu quả tổng thể. Cần xem giá trị tuyệt đối và mẫu số của phép so sánh.
+If the post-change profile shows a smaller percentage for parsing while total CPU jumped due to a different workload, you cannot conclude overall improvement yet. Check absolute values and the comparison denominator.
 
-## 14. Tình huống 2: latency cao nhưng CPU thấp
+## 14. Scenario 2: High Latency with Low CPU
 
-Một API có P95 tăng trong khi CPU tiến trình không cao. CPU profile không thấy nhánh ứng dụng nào chiếm nhiều tài nguyên. APM cho thấy request có khoảng kéo dài trước khi query bắt đầu; metrics connection pool có nhiều request chờ.
+An API experiences rising P95 latency while process CPU remains low. The CPU profile shows no application branch consuming substantial resources. APM reveals requests spend a long time before a query starts; connection pool metrics show many waiting requests.
 
-Giả thuyết là thời gian chờ tài nguyên, không phải một hàm đang tính toán quá lâu. Bằng chứng tiếp theo có thể gồm:
+The hypothesis is resource waiting rather than an expensive compute function. Next evidence to gather may include:
 
-- Thời gian lấy connection và số waiter.
-- Số connection active, idle và giới hạn.
-- Khoảng giữ connection trong transaction.
-- Dependency chậm khiến tài nguyên không được trả về kịp.
-- Stack hoặc profile về chờ/locks nếu môi trường hỗ trợ.
+- Connection acquisition time and waiter count.
+- Active, idle, and maximum connection counts.
+- Connection hold duration inside transactions.
+- Slow dependencies preventing resources from being returned promptly.
+- Wait/lock stacks or profiles if supported by the environment.
 
-CPU profile vẫn có ích: nó giúp tránh giả định mọi latency tăng đều do code tốn CPU. Nhưng dữ liệu CPU ít không chứng minh dịch vụ khỏe. Người dùng có thể đang chờ rất lâu trong khi phần lớn thread không chạy trên CPU.
+The CPU profile is still useful: it prevents assuming every latency spike comes from CPU-heavy code. However, sparse CPU data does not prove the service is healthy. Users can wait a very long time while most threads are not executing on CPU.
 
-Không tăng pool chỉ vì waiter cao. Cần xem giới hạn downstream và nguyên nhân giữ tài nguyên. Profiler là một nguồn bằng chứng trong quá trình này, không phải công cụ tự đưa ra cấu hình tối ưu.
+Do not simply increase pool size because waiters are high. Inspect downstream limits and why resources are being held. The profiler is one source of evidence in this process, not a tool that automatically prescribes optimal configuration.
 
-## 15. Tình huống 3: allocation tăng và GC dày hơn
+## 15. Scenario 3: Increased Allocation and More Frequent GC
 
-Sau khi bổ sung log chi tiết, dịch vụ có allocation rate tăng và GC diễn ra thường xuyên hơn. APM ghi nhận latency dao động, còn CPU profile có thêm công việc xử lý chuỗi và GC. Allocation profile chỉ ra đường tạo chuỗi lớn trong code xây dựng thông điệp log.
+After adding detailed logging, a service shows a higher allocation rate and more frequent GC. APM records fluctuating latency, and the CPU profile shows extra string-processing and GC work. The allocation profile points to large string creation paths in log message construction code.
 
-Câu hỏi tiếp theo không chỉ là “phương thức nào tạo nhiều bytes” mà còn là:
+The next questions are not only “which method creates many bytes,” but also:
 
-- Có tạo thông điệp dù mức log đó không được ghi không?
-- Có đưa dữ liệu lớn hoặc nhạy cảm vào log không?
-- Có serialize cùng dữ liệu nhiều lần không?
-- Thay đổi cách ghi có giữ đủ thông tin điều tra không?
-- Heap sau GC có trở về mức ổn định không?
+- Are messages constructed even when that log level is disabled?
+- Is large or sensitive data being placed into logs?
+- Is the same data being serialized repeatedly?
+- Does changing how logs are emitted retain enough information for investigation?
+- Does the heap return to a stable baseline after GC?
 
-Một tối ưu hợp lý cần giảm công việc dư thừa và giữ khả năng quan sát cần thiết. Sau thay đổi, kiểm tra cả lượng logs, độ đầy đủ thông tin, CPU, allocation, GC và kết quả người dùng. Đừng gọi tình huống này là memory leak nếu chưa có bằng chứng dữ liệu bị giữ bất thường.
+A sound optimization reduces redundant work while keeping necessary observability. After the change, check log volume, informational completeness, CPU, allocations, GC, and user-facing outcomes. Do not label this a memory leak without evidence of abnormal object retention.
 
-## 16. So sánh trước và sau cần cùng đơn vị công việc
+## 16. Before-and-After Comparisons Require the Same Unit of Work
 
-Giả sử có hai khoảng vận hành ổn định:
+Suppose there are two steady operating intervals:
 
-| Khoảng | CPU trung bình của phạm vi đo | Throughput hoàn tất | Tỷ lệ đơn giản CPU/throughput |
+| Interval | Average CPU in measured scope | Completed throughput | Simple CPU/throughput ratio |
 |---|---:|---:|---:|
-| A | 2 CPU-seconds mỗi giây | 100 request/giây | 20 ms CPU/request |
-| B | 2,4 CPU-seconds mỗi giây | 160 request/giây | 15 ms CPU/request |
+| A | 2 CPU-seconds per second | 100 requests/second | 20 ms CPU/request |
+| B | 2.4 CPU-seconds per second | 160 requests/second | 15 ms CPU/request |
 
-CPU tổng tăng nhưng tỷ lệ tài nguyên trên request giảm. Đây là một chỉ báo hiệu quả tổng hợp, không phải phép đo chính xác CPU cho từng request: CPU có thể gồm công việc nền, loại request khác nhau, retry và công việc chưa hoàn tất trong cửa sổ.
+Total CPU rose, yet the resource-per-request ratio dropped. This is an aggregate efficiency indicator, not an exact per-request CPU measurement: CPU may include background work, different request types, retries, and work still in flight during the window.
 
-Muốn so sánh đáng tin hơn, cần:
+To make comparisons more reliable, keep:
 
-- Cùng phạm vi service/instance và cách đo CPU.
-- Workload có phân bố endpoint, kích thước dữ liệu và tỷ lệ cache tương đương.
-- Khoảng thời gian đủ dài, không chỉ gồm warm-up hoặc một batch bất thường.
-- Cùng cách xem loại profile, trọng số và bộ lọc.
-- Có latency, lỗi, throughput cùng chỉ số nghiệp vụ để phát hiện đánh đổi.
+- The same service/instance scope and CPU measurement method.
+- Workloads with comparable endpoint distribution, payload sizes, and cache hit rates.
+- Sufficiently long intervals, not just warm-up or an atypical batch.
+- The same profile type, weight, and filter settings.
+- Latency, errors, throughput, and business metrics to spot trade-offs.
 
-Một thay đổi giảm CPU vì bỏ qua kiểm tra bắt buộc hoặc làm tăng lỗi không đạt mục tiêu. Một thay đổi giảm CPU nhưng tăng bộ nhớ đến mức mất ổn định cũng cần được đánh giá lại.
+A change that lowers CPU by skipping required validation or increasing errors fails the goal. A change that lowers CPU while pushing memory into instability also needs re-evaluation.
 
-## 17. Từ profile đến thay đổi code có kiểm soát
+## 17. From Profile to Controlled Code Change
 
-Một frame nóng là điểm xuất phát. Trước khi sửa, xác định vì sao nó nóng:
+A hot frame is a starting point. Before changing code, determine why it is hot:
 
 ```text
-Nó chạy nhiều lần hơn dự kiến?
-Mỗi lần xử lý nhiều dữ liệu hơn?
-Thuật toán có chi phí tăng nhanh theo kích thước đầu vào?
-Có lặp serialize, parse, copy hoặc chuyển đổi dữ liệu?
-Có công việc nền cạnh tranh cùng tài nguyên?
-Có thay đổi JIT, cache, thư viện hoặc cấu hình?
+Is it running more times than expected?
+Is each invocation processing more data?
+Does the algorithm's cost grow rapidly with input size?
+Is there repeated serialization, parsing, copying, or data conversion?
+Is background work competing for the same resources?
+Did JIT, caching, libraries, or configuration change?
 ```
 
-Cùng một phương thức có thể cần thiết và hợp lý trong workload hiện tại. Nếu một bước chiếm 70% CPU nhưng không thể giảm đáng kể mà không thay đổi nghiệp vụ, có thể việc quan trọng hơn là kiểm soát tải hoặc phân bổ tài nguyên. Profile giúp lượng hóa khu vực cần hiểu, không khẳng định mọi hotspot đều là lỗi.
+The same method may be necessary and reasonable under the current workload. If a step takes 70% of CPU yet cannot be reduced significantly without changing business logic, controlling load or provisioning resources may matter more. Profiles quantify areas to understand; they do not declare every hotspot a bug.
 
-Sau khi có giả thuyết, chọn thay đổi nhỏ có tác động dự đoán được. Kiểm tra tính đúng đắn trước, sau đó đo dưới workload phù hợp. Dùng cùng các bộ lọc để xem profile thay đổi ở đâu; nếu xuất hiện bottleneck mới, đánh giá toàn bộ mục tiêu thay vì chỉ điểm cũ.
+Once you have a hypothesis, pick a small change with predictable impact. Verify correctness first, then measure under an appropriate workload. Use the same filters to see where the profile shifts; if a new bottleneck appears, evaluate against the overall goal rather than only the old point.
 
-Không cần chạy một tối ưu vi mô chỉ vì tên phương thức trông quen. Sự khác biệt trong benchmark nhỏ có thể không ảnh hưởng đáng kể đến đường xử lý thực tế khi phần lớn latency là I/O hoặc chờ hàng đợi.
+There is no need to pursue a micro-optimization just because a method name looks familiar. Differences in a microbenchmark may have negligible impact on the real path when most latency comes from I/O or queuing.
 
-## 18. Overhead phải được đo trong môi trường thực tế
+## 18. Overhead Must Be Measured in a Real Environment
 
-Thu thập profile cần tài nguyên. Mức ảnh hưởng phụ thuộc runtime, loại dữ liệu, cấu hình, tần suất, stack, workload và môi trường. Không dùng một tỷ lệ overhead cố định để đại diện mọi ứng dụng.
+Collecting profiles consumes resources. Impact depends on the runtime, data types, configuration, frequency, stack depth, workload, and environment. Do not use a single fixed overhead percentage to represent every application.
 
-Khi triển khai hoặc thay đổi cấu hình profiling, theo dõi:
+When enabling or changing profiling configuration, monitor:
 
-| Nhóm | Dữ liệu cần đối chiếu |
+| Area | Data to compare |
 |---|---|
-| Người dùng | Latency, lỗi, timeout và kết quả nghiệp vụ |
-| Hiệu suất | Throughput, CPU, bộ nhớ và GC |
-| Vận hành | Khởi động JVM, ổn định tiến trình, giới hạn container |
-| Telemetry | Profile nhận được, độ trễ hiển thị, lỗi gửi và lượng dữ liệu |
-| Tài nguyên phụ | Network, buffering hoặc storage nếu cơ chế triển khai sử dụng |
+| User impact | Latency, errors, timeouts, and business outcomes |
+| Performance | Throughput, CPU, memory, and GC |
+| Operations | JVM startup, process stability, container limits |
+| Telemetry | Received profiles, display delay, send errors, and data volume |
+| Auxiliary resources | Network, buffering, or storage if used by the deployment mechanism |
 
-Chọn workload đại diện, có baseline và so sánh khoảng đủ dài. Nếu hai lần chạy khác nhau về tải hoặc dữ liệu, phần chênh lệch không thể tự động quy cho profiler.
+Choose a representative workload, establish a baseline, and compare sufficiently long windows. If two runs differ in load or data, the difference cannot automatically be attributed to the profiler.
 
-Có phương án điều chỉnh hoặc tắt theo cơ chế được hỗ trợ khi cần. Một số thay đổi có thể cần restart; phải xác định theo cấu hình thực tế. Việc tắt profiling cũng làm giảm bằng chứng cho khoảng thời gian tiếp theo, nên ghi nhận thay đổi để người điều tra hiểu dữ liệu thiếu ở đâu.
+Keep a plan to tune or disable profiling via supported mechanisms when needed. Some changes may require a restart; verify according to your actual setup. Disabling profiling also reduces evidence for subsequent windows, so record the change so investigators understand why data is missing.
 
-## 19. Định danh, dữ liệu và chi phí
+## 19. Identity, Data, and Cost
 
-`service`, `env`, `version` nhất quán giúp đối chiếu profiles với metrics và traces. Chúng cần phản ánh đúng ứng dụng triển khai; nếu version sai, phép so sánh trước/sau có thể gán nhầm dữ liệu.
+Consistent `service`, `env`, and `version` tags help correlate profiles with metrics and traces. They must reflect the deployed application accurately; if `version` is wrong, before/after comparisons can misattribute data.
 
-Stack có thể chứa tên lớp, phương thức, thư viện và thông tin cấu trúc code. Các metadata hoặc nhãn bổ sung cũng có thể mang dữ liệu ứng dụng. Xác định dữ liệu thực sự được thu trong môi trường của mình, cùng quyền truy cập và thời gian lưu phù hợp với nhu cầu vận hành.
+Stacks can contain class names, methods, libraries, and code structure details. Additional metadata or labels may also carry application data. Identify what data is actually collected in your environment, along with access controls and retention aligned with operational needs.
 
-Không tự thêm token, body, user ID hoặc dữ liệu nghiệp vụ nhạy cảm vào nhãn chỉ để tìm profile dễ hơn. Nên chọn định danh ổn định, tập giá trị hữu hạn và đủ để lọc workload. Một mã request biến thiên liên tục không phải tag thích hợp cho mọi metric đi kèm.
+Do not add tokens, request bodies, user IDs, or sensitive business data to labels just to make profiles easier to search. Prefer stable identifiers with bounded cardinality that are sufficient to filter workloads. A continuously varying request ID is not an appropriate tag for every accompanying metric.
 
-Chi phí sản phẩm không thể suy ra chỉ từ số mẫu hoặc độ rộng một nhánh. Cần đối chiếu cách tính của sản phẩm và lượng sử dụng đang áp dụng cho tổ chức. Về kỹ thuật, theo dõi cả lượng thu thập, số workload được bật và giá trị điều tra nhận lại.
+Product cost cannot be inferred from sample count or a branch's width alone. Check product billing rules and the usage applied to your organization. Technically, track collection volume, enabled workloads, and the investigative value gained in return.
 
-Không cần bật mọi loại dữ liệu trên mọi ứng dụng ngay từ đầu. Chọn phạm vi phù hợp, xác nhận dữ liệu có ích và ảnh hưởng được chấp nhận, sau đó mở rộng theo nhu cầu. Khi giảm thu thập, ghi rõ câu hỏi nào sẽ khó trả lời hơn.
+You do not need to turn on every data type across every application from the start. Choose an appropriate scope, confirm the data is useful and impact is acceptable, then expand as needed. When reducing collection, document which questions will become harder to answer.
 
-## 20. Bài thực hành: kết nối ba góc nhìn
+## 20. Lab Exercise: Connecting the Three Views
 
-Dùng một ứng dụng thử nghiệm và dữ liệu giả. Chọn một endpoint có các bước xử lý trong tiến trình cùng một dependency. Đặt giới hạn tải và thời lượng để tránh ảnh hưởng môi trường dùng chung.
+Use a test application and synthetic data. Choose an endpoint that combines in-process work with a dependency. Set load and duration limits to avoid affecting shared environments.
 
-Thực hiện ba kịch bản nhỏ:
+Run three small scenarios:
 
-1. **Tăng tính toán:** thêm một khối xử lý CPU có giới hạn trong lab. Kiểm tra CPU metrics, thời gian xử lý trên trace và stack của CPU profile.
-2. **Tăng thời gian chờ:** tạo một khoảng chờ hoặc dependency chậm có kiểm soát. Kiểm tra latency tăng nhưng phần CPU có thể không tăng tương ứng; tìm bằng chứng ở dependency hoặc trạng thái tài nguyên.
-3. **Tăng cấp phát:** tạo đối tượng tạm có giới hạn. Nếu có loại profile phù hợp, đối chiếu allocation với metrics bộ nhớ/GC; không kết luận leak chỉ từ lượng cấp phát.
+1. **Increase computation:** add a bounded CPU-processing block in the lab. Inspect CPU metrics, processing time on traces, and stacks in the CPU profile.
+2. **Increase wait time:** introduce a controlled wait or slow dependency. Verify that latency rises while CPU may not rise proportionally; look for evidence in dependencies or resource state.
+3. **Increase allocations:** allocate bounded temporary objects. If an appropriate profile type is available, compare allocations with memory/GC metrics; do not conclude a leak from allocation volume alone.
 
-Với mỗi kịch bản, ghi:
+For each scenario, record:
 
 ```text
 Service / env / version:
-Thời gian và workload:
-Loại profile / đơn vị / bộ lọc:
-Metrics đã thay đổi:
-Trace cho thấy ranh giới nào thay đổi:
-Stack hoặc nhánh đáng chú ý:
-Giả thuyết:
-Bằng chứng còn thiếu:
-Kết quả khi trả ứng dụng về baseline:
+Time window and workload:
+Profile type / unit / filters:
+Changed metrics:
+Which trace boundary changed:
+Notable stacks or branches:
+Hypothesis:
+Missing evidence:
+Outcome when returning the app to baseline:
 ```
 
-Bài thực hành đạt mục tiêu khi bạn giải thích được vì sao các tín hiệu cùng phù hợp với một giả thuyết, và chỉ ra điều nào chúng chưa chứng minh. Không cần ép mọi kịch bản tạo cùng hình dạng flame graph.
+The lab succeeds when you can explain why the signals align with a hypothesis and identify what they have not yet proven. Do not force every scenario to produce the same flame graph shape.
 
-## 21. Các cách đọc sai thường gặp
+## 21. Common Misreadings
 
-| Cách kết luận vội | Cách kiểm tra tốt hơn |
+| Hasty conclusion | Better check |
 |---|---|
-| Nhánh rộng nhất gây toàn bộ latency | Kiểm tra loại profile, critical path, workload và thời gian chờ |
-| Có 1.000 mẫu nghĩa là gọi hàm 1.000 lần | Xem trọng số và cơ chế sampling; dùng phép đếm phù hợp nếu cần số lần gọi |
-| Không thấy hàm nghĩa là nó không chạy | Kiểm tra bộ lọc, độ dài cửa sổ và khả năng được lấy mẫu |
-| Allocation lớn nghĩa là memory leak | Đối chiếu retention, heap, GC và vòng đời đối tượng |
-| Phần trăm giảm nghĩa là chi phí tuyệt đối giảm | Xem tổng trọng số và cùng đơn vị công việc |
-| Flame graph là timeline | Đọc nó như tổng hợp call stack theo trọng số của chế độ xem |
-| Profile của tiến trình thuộc một request | Kiểm tra phạm vi và khả năng liên kết APM thực tế |
-| CPU thấp nghĩa là ứng dụng khỏe | Kiểm tra latency, queue, I/O, locks và kết quả nghiệp vụ |
-| Profiler thấy method thì biết chính xác dòng cần sửa | Đối chiếu code, tối ưu runtime, call path và phép kiểm chứng |
-| Một lần chụp đủ đại diện mọi tải | So sánh nhiều khoảng đại diện với workload được hiểu rõ |
+| Widest branch causes all latency | Check profile type, critical path, workload, and wait time |
+| 1,000 samples means 1,000 function calls | Check weight and sampling mechanism; use proper counters if call counts are needed |
+| Function not visible means it never ran | Check filters, window length, and sampling likelihood |
+| High allocation means memory leak | Check retention, heap, GC, and object lifecycle |
+| Percentage dropped means absolute cost dropped | Check total weight and the same unit of work |
+| Flame graph is a timeline | Read it as call stack aggregation by the view's weight |
+| Process profile belongs to one request | Check scope and actual APM linking capabilities |
+| Low CPU means the app is healthy | Check latency, queues, I/O, locks, and business outcomes |
+| Profiler shows a method so you know the exact line to fix | Inspect code, runtime optimizations, call paths, and verification tests |
+| One snapshot represents all traffic | Compare multiple representative intervals with understood workloads |
 
-Các giới hạn này không làm profiling kém hữu ích. Chúng giúp dùng đúng loại bằng chứng và tránh tối ưu nhầm chỗ.
+These limitations do not make profiling less useful. They help you use the right kind of evidence and avoid optimizing the wrong place.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-1. Metrics CPU cao còn thiếu thông tin gì mà một CPU profile có thể bổ sung?
-2. Vì sao một trace 2 giây không đồng nghĩa ứng dụng dùng 2 giây CPU?
-3. Continuous profiling có bảo đảm ghi mọi lần gọi phương thức không?
-4. Chiều rộng và chiều cao của flame graph tổng hợp thường có ý nghĩa gì?
-5. Vì sao không cộng trọng số của frame cha với frame con như hai chi phí độc lập?
-6. Allocation profile và bằng chứng memory leak khác nhau ở đâu?
-7. Khi latency tăng nhưng CPU thấp, bạn sẽ tìm dữ liệu nào tiếp theo?
-8. Cần giữ những điều kiện nào để so sánh profile trước và sau deploy?
-9. Nếu throughput tăng nhanh hơn CPU, chỉ nhìn CPU tổng có thể dẫn tới nhận xét sai nào?
-10. Khi profile có liên kết với trace, bạn vẫn cần hiểu những giới hạn quy thuộc nào?
-11. Bạn sẽ đo overhead và giá trị sử dụng của profiling ra sao?
-12. Một hotspot giảm sau tối ưu có đủ để kết luận hệ thống tốt hơn không?
+1. What information is missing from high CPU metrics that a CPU profile can supply?
+2. Why does a 2-second trace not mean the application used 2 seconds of CPU?
+3. Does continuous profiling guarantee recording every method invocation?
+4. What do width and height typically mean in an aggregated flame graph?
+5. Why shouldn't you add a parent frame's weight to a child frame's weight as two independent costs?
+6. How does an allocation profile differ from memory leak evidence?
+7. When latency rises while CPU stays low, what data will you check next?
+8. What conditions must be kept consistent to compare profiles before and after a deploy?
+9. If throughput grows faster than CPU, what wrong conclusion could looking only at total CPU lead to?
+10. When a profile is linked to a trace, what attribution limits do you still need to understand?
+11. How will you measure profiling overhead and operational value?
+12. Is a reduced hotspot after optimization enough to conclude the system is better?
 
-Hãy trả lời bằng một sự cố cụ thể: metrics xác định quy mô, traces chỉ ra đường xử lý, profiles đưa việc điều tra tới stack và code, còn phép kiểm chứng xác nhận thay đổi có cải thiện mục tiêu thực tế hay không.
+Answer using a concrete incident: metrics establish scale, traces show the execution path, profiles take the investigation to stacks and code, and verification confirms whether the change improved the actual goal.

@@ -1,104 +1,104 @@
-# Đánh giá tính khả dụng, gói sử dụng và tài liệu hiện hành trước triển khai
+# Evaluating Availability, Plan Entitlements, and Current Documentation Before Deployment
 
-Một bản demo cho thấy có thể nối RUM với traces, giữ sessions lỗi và mở một dashboard điều tra rất thuận tiện. Khi đưa cùng thiết kế vào môi trường thật, đội triển khai có thể gặp những điều kiện khác: site đích chưa hỗ trợ một phần chức năng, organization chưa được bật tính năng, tài khoản đang dùng trial, SDK cũ thiếu tham số hoặc tài khoản tự động hóa không có quyền cần thiết.
+A demo shows how conveniently RUM links to traces, error sessions stay retained, and an investigation dashboard opens right up. Moving that same design into a real environment, deployment teams can hit different realities: the target site lacks a partial feature, the organization has not enabled the capability, the account is on a trial, an older SDK lacks parameters, or automation identities lack required permissions.
 
-Đánh giá trước triển khai giúp biến “Datadog có tính năng này” thành một kết luận cụ thể hơn: **tính năng dùng được trong đúng organization, trên đúng nền tảng và phiên bản, với gói sử dụng cùng chi phí đã hiểu, và đã được chứng minh bằng một phép thử phù hợp**. Kết luận đó cần có bằng chứng để người vận hành kiểm tra lại sau này.
+Pre-deployment evaluation turns "Datadog has this feature" into a concrete statement: **the capability works in the target organization, on the target platform and version, under understood plan entitlements and costs, and was proven by an appropriate test**. That conclusion needs evidence so operators can re-verify later.
 
-Bài học trình bày quy trình đánh giá cho các khả năng quan sát hạ tầng và ứng dụng bằng metrics, logs, APM, dashboard và cảnh báo. Các tên dịch vụ và bảng kết quả tình huống là giả định; chúng không xác nhận entitlement, mức giá hoặc cấu hình của một tài khoản Datadog cụ thể.
+This lesson outlines an evaluation workflow for infrastructure and application observability using metrics, logs, APM, dashboards, and alerts. Service names and scenario result tables are hypothetical; they do not confirm entitlements, pricing, or configurations of any specific Datadog account.
 
-## 1. Tính khả dụng gồm nhiều điều kiện độc lập
+## 1. Availability comprises multiple independent conditions
 
-Một nút xuất hiện trong giao diện chưa chứng minh tính năng đã sẵn sàng cho production. Ngược lại, một người không nhìn thấy nút cũng chưa chứng minh sản phẩm không hỗ trợ tính năng đó.
+Seeing a button in the UI does not prove a feature is production-ready. Conversely, one person not seeing a button does not prove the product lacks that feature.
 
-| Chiều cần đánh giá | Câu hỏi cần trả lời | Bằng chứng phù hợp |
+| Dimension to evaluate | Question to answer | Appropriate evidence |
 | --- | --- | --- |
-| Sản phẩm | Khả năng nào giải quyết yêu cầu quan sát? | Tài liệu sản phẩm và kịch bản nghiệp vụ |
-| Site | Khả năng có trên site sẽ nhận dữ liệu không? | Tài liệu chọn đúng site và xác nhận áp dụng |
-| Organization | Tính năng đã được bật trong org đích chưa? | Cấu hình org, trạng thái kích hoạt, phép thử |
-| Gói sử dụng | Plan, add-on, trial hoặc thỏa thuận nào cho phép sử dụng? | Plan & Usage, thông tin hợp đồng, xác nhận tài khoản |
-| Quyền | Người và danh tính tự động hóa có thực hiện được thao tác cần thiết? | Role, scope, quyền trên tài nguyên và phép thử |
-| Kỹ thuật | Agent, SDK, runtime, hệ điều hành và đường mạng có phù hợp? | Compatibility matrix, release notes, kết quả chạy thử |
-| Dữ liệu | Dữ liệu cần có đã được gửi, định danh và giữ để truy vấn chưa? | Mẫu telemetry, query, cấu hình sampling và retention |
-| Vận hành | Có owner, theo dõi usage và cách khôi phục khi cần? | Hồ sơ thay đổi, baseline và kết quả thử |
+| Product | Which capability solves the observability requirement? | Product docs and business scenario |
+| Site | Is the capability available on the site receiving data? | Site-selected docs and applicability confirmation |
+| Organization | Is the feature enabled in the target org? | Org settings, activation status, test run |
+| Plan entitlements | Which plan, add-on, trial, or agreement permits usage? | Plan & Usage, contract details, account confirmation |
+| Permissions | Can humans and automation identities run needed actions? | Roles, scopes, resource permissions, and test runs |
+| Technical | Are Agent, SDK, runtime, OS, and networking compatible? | Compatibility matrix, release notes, test output |
+| Data | Is required data sent, tagged, and retained for queries? | Telemetry samples, queries, sampling and retention config |
+| Operations | Are there owners, usage tracking, and rollback paths? | Change record, baseline, and test results |
 
-Đây là khung đánh giá nội bộ được đề xuất trong bài. Mỗi chiều cần có kết luận riêng; không gom tất cả thành một ô “Datadog hỗ trợ: Có”.
+This is an internal evaluation framework proposed by the lesson. Each dimension needs its own conclusion; never collapse everything into one checkbox reading "Datadog supported: Yes."
 
-Ví dụ, APM nhận được traces không tự chứng minh một tính năng profiling hoặc debugging liên quan cũng dùng được. Cùng một tracer có thể đáp ứng việc gửi traces nhưng chưa đáp ứng điều kiện của khả năng bổ sung mà đội muốn sử dụng.
+For example, APM receiving traces does not automatically prove an associated profiling or debugging feature works too. The same tracer may support sending traces while failing prerequisites for an add-on capability the team wants to use.
 
-### 1.1. Tách “có thể dùng” và “đã dùng được”
+### 1.1. Separate "supported in principle" from "proven working"
 
-Có thể mô tả mức bằng chứng theo ba bước:
+Evidence levels can be broken into three steps:
 
-1. **Có mô tả hỗ trợ**: tài liệu nêu tính năng trong bối cảnh phù hợp.
-2. **Đã xác nhận điều kiện tài khoản và kỹ thuật**: site, org, plan, quyền và phiên bản được kiểm chứng.
-3. **Đã thử đúng kịch bản**: dữ liệu đi qua đường dự kiến và người vận hành thực hiện được thao tác cần thiết.
+1. **Documented support:** documentation describes the feature in a fitting context.
+2. **Confirmed account and technical prerequisites:** site, org, plan, permissions, and versions verified.
+3. **Tested the actual scenario:** data traverses the intended path and operators complete required actions.
 
-Một phương án mới đạt bước 1 vẫn còn việc phải làm. Một thử nghiệm thành công bằng tài khoản administrator cũng chưa hoàn tất bước 3 nếu production sẽ chạy bằng danh tính CI với quyền khác.
+An option reaching only step 1 still has work ahead. A test succeeding under an administrator account has not finished step 3 if production will run under a CI identity with different permissions.
 
-## 2. Bắt đầu từ kết quả quan sát cần đạt
+## 2. Start from the observability outcome required
 
-Trước khi chọn gói hay bật thêm sản phẩm, viết yêu cầu dưới dạng hành vi có thể kiểm tra:
+Before picking plans or enabling extra products, state requirements as testable behavior:
 
-> Khi `checkout-api` tăng độ trễ, người trực phải tìm được nhóm request chậm, mở trace đại diện, xem logs liên quan và biết phiên bản triển khai đang chạy.
+> When `checkout-api` latency spikes, on-call must isolate slow request groups, open a representative trace, inspect related logs, and identify the running deployment version.
 
-Yêu cầu này cụ thể hơn “bật toàn bộ APM”. Nó cho phép đánh giá từng mắt xích cần có:
+This requirement is more specific than "enable full APM." It lets you evaluate each required link:
 
 ```mermaid
 flowchart LR
-    A[Nhận biết độ trễ tăng] --> B[Xác định service và môi trường]
-    B --> C[Tìm trace đại diện]
-    C --> D[Đọc logs liên quan]
-    D --> E[Đối chiếu phiên bản triển khai]
-    E --> F[Đưa ra giả thuyết có bằng chứng]
+    A[Detect rising latency] --> B[Identify service and environment]
+    B --> C[Find representative trace]
+    C --> D[Read related logs]
+    D --> E[Check deployed version]
+    E --> F[Form evidence-backed hypothesis]
 ```
 
-Từ đó, đội triển khai có thể lập bảng:
+From there, the deployment team can build a table:
 
-| Yêu cầu | Bắt buộc hay bổ sung | Điều cần chứng minh |
+| Requirement | Mandatory or optional | What must be proven |
 | --- | --- | --- |
-| Metrics độ trễ theo service và env | Bắt buộc | Có series đúng phạm vi và đơn vị |
-| Traces của request chậm | Bắt buộc | Tìm được mẫu phù hợp trong cửa sổ điều tra |
-| Logs liên kết với trace | Bắt buộc | Có trường liên kết và truy vấn được dữ liệu |
-| Phiên bản triển khai | Bắt buộc | Tag/version hiển thị nhất quán |
-| Replay người dùng | Bổ sung trong tình huống này | Chỉ cần nếu giúp giải thích lỗi frontend |
-| Một widget mới đang Preview | Bổ sung trong tình huống này | Có phương án đọc dữ liệu khác nếu chưa được bật |
+| Latency metrics by service and env | Mandatory | Series exist with exact scope and unit |
+| Traces of slow requests | Mandatory | Suitable samples found in investigation window |
+| Logs linked to traces | Mandatory | Correlation fields exist and data is queryable |
+| Deployed version | Mandatory | Version tag displays consistently |
+| User replay | Optional in this scenario | Needed only if explaining frontend errors |
+| A new widget in Preview | Optional in this scenario | Alternate query view exists if not enabled |
 
-Các mức bắt buộc trong bảng thuộc tình huống giả định. Với một hệ thống tập trung trải nghiệm frontend, replay có thể là yêu cầu quan trọng hơn. Quyết định cần theo mục tiêu điều tra của hệ thống, không theo độ mới của tính năng.
+Mandatory tiers in the table belong to the hypothetical scenario. For a frontend-focused system, replay might be more critical. Decisions must follow the system's investigative goals, not feature novelty.
 
-### 2.1. Xác định phương án thay thế theo chức năng
+### 2.1. Identify functional alternatives
 
-Nếu một widget chưa khả dụng, có thể dùng một truy vấn hoặc dashboard khác miễn vẫn trả lời cùng câu hỏi. Nếu traces chưa được thu thập thì chỉ thay widget không giải quyết được thiếu dữ liệu.
+If a widget is unavailable, an alternate query or dashboard works as long as it answers the same question. If traces are never collected, swapping widgets will not fix missing data.
 
-Phương án thay thế cần nêu rõ phần giữ được và phần còn thiếu. Ví dụ “dùng logs để tra request ID” có thể hỗ trợ điều tra, nhưng chưa tương đương flame graph hoặc quan hệ giữa spans. Không gọi hai phương án tương đương khi chưa thử cùng kịch bản.
+Alternatives must state what is preserved and what is lost. For example, "using logs to look up request ID" aids investigation, yet does not match flame graphs or span relationships. Never call two options equivalent without testing the same scenario.
 
-## 3. Xác nhận site và organization đích
+## 3. Confirm target site and organization
 
-Datadog có nhiều site độc lập; dữ liệu không tự chia sẻ giữa các site. Tài liệu cũng có site selector vì chức năng có thể khác theo site. [Tài liệu Getting Started with Datadog Sites](https://docs.datadoghq.com/getting_started/site/).
+Datadog operates multiple independent sites; data is not automatically shared across sites. Documentation also provides a site selector because features can vary by site. [Getting Started with Datadog Sites](https://docs.datadoghq.com/getting_started/site/).
 
-Vì vậy, trước khi sao chép cấu hình, cần ghi rõ:
+Therefore, before copying configs, record explicitly:
 
-- Site của organization sẽ nhận dữ liệu.
-- Organization đang thao tác và môi trường thuộc organization nào.
-- Endpoint cho từng đường gửi hoặc truy vấn dữ liệu.
-- Site đã chọn trên trang tài liệu đang đọc.
+- Site of the organization receiving data.
+- Active organization and which org owns which environment.
+- Endpoints for each ingestion or query path.
+- Site selected on the documentation page being read.
 
-Một người có quyền ở nhiều organizations dễ mở dashboard trong org này rồi tạo API credential hoặc triển khai Agent cho org khác. Tên service giống nhau không đủ để chứng minh đang làm việc trên cùng tập dữ liệu.
+Someone with access to multiple organizations can easily open a dashboard in one org and then create API credentials or deploy Agents for another org. Identical service names do not prove you are viewing the same dataset.
 
-### 3.1. Phân biệt site parameter, ứng dụng web và API URL
+### 3.1. Distinguish site parameter, web app URL, and API URL
 
-Ví dụ minh họa cho EU1:
+Illustrative example for EU1:
 
-| Loại giá trị | Ví dụ |
+| Value type | Example |
 | --- | --- |
-| URL ứng dụng web | `https://app.datadoghq.eu` |
+| Web app URL | `https://app.datadoghq.eu` |
 | Site parameter | `datadoghq.eu` |
-| API URL trong cấu hình phù hợp | `https://api.datadoghq.eu/` |
+| API URL in matching config | `https://api.datadoghq.eu/` |
 
-Hai giá trị đầu nằm trong [bảng Datadog Sites](https://docs.datadoghq.com/getting_started/site/). API URL là cấu hình riêng của công cụ; ví dụ Datadog Terraform provider mô tả `api_url` cho EU và không dùng đường dẫn `/api/` làm giá trị base URL. [Tài liệu Datadog Terraform Provider](https://raw.githubusercontent.com/DataDog/terraform-provider-datadog/master/docs/index.md).
+The first two appear in the [Datadog Sites table](https://docs.datadoghq.com/getting_started/site/). API URL is tool-specific configuration; for instance, the Datadog Terraform provider documents `api_url` for EU without appending `/api/` as the base URL. [Datadog Terraform Provider Docs](https://raw.githubusercontent.com/DataDog/terraform-provider-datadog/master/docs/index.md).
 
-Không lấy URL trình duyệt chèn vào mọi trường endpoint. Từng Agent, SDK, API client hoặc provider cần giá trị theo tài liệu của thành phần đó.
+Never paste browser URLs into every endpoint field. Each Agent, SDK, API client, or provider requires values specified in its own documentation.
 
-Một đoạn cấu hình Agent chỉ minh họa site và định danh:
+An Agent snippet illustrating only site and identifiers:
 
 ```yaml
 site: datadoghq.eu
@@ -108,427 +108,427 @@ tags:
   - version:release-candidate
 ```
 
-Đây là đoạn cấu hình, chưa phải bộ cấu hình cài đặt đầy đủ. Khi áp dụng, giữ endpoint và credentials nhất quán với organization đích; lấy các trường còn lại từ hướng dẫn đúng phương thức triển khai.
+This is a configuration snippet, not a complete installation config. When applying, keep endpoints and credentials aligned to the target organization; take remaining fields from guides matching your deployment method.
 
-### 3.2. Không suy quyền giữa các organizations
+### 3.2. Never infer permissions across organizations
 
-Quyền của người dùng ở parent organization không được mặc định giống quyền trong child organization. Datadog nêu roles không được chia sẻ giữa parent và child organizations. [Tài liệu Access Control](https://docs.datadoghq.com/account_management/rbac/).
+User permissions in a parent organization must not be assumed identical in child organizations. Datadog notes roles are not shared between parent and child organizations. [Access Control Documentation](https://docs.datadoghq.com/account_management/rbac/).
 
-Hãy kiểm tra bằng đúng danh tính và org sẽ dùng khi vận hành. Nếu một dashboard hoặc API chỉ hoạt động khi đổi về org của người quản trị, hồ sơ đánh giá chưa đủ để kết luận production dùng được.
+Test with the exact identity and org used in operations. If a dashboard or API only works after switching to an admin's org, the evaluation record does not prove production readiness.
 
-## 4. Kiểm tra gói sử dụng và cách phát sinh usage
+## 4. Check plan entitlements and how usage accrues
 
-Tên gói tổng quát chưa trả lời hết việc một khả năng có được dùng hay không. Cần xác nhận sản phẩm, add-on nếu có, chiều tính usage và điều kiện riêng của tài khoản.
+A general plan name does not fully answer whether a capability is usable. Confirm the product, add-ons if any, billing dimensions, and account-specific terms.
 
-Trang [Pricing của Datadog](https://www.datadoghq.com/pricing/) là nguồn tham khảo công khai theo sản phẩm. Với quyết định triển khai, đối chiếu thêm thông tin tài khoản và thỏa thuận áp dụng thay vì gán nguyên giá hoặc quyền lợi từ một ví dụ công khai cho mọi organization.
+Datadog's [Pricing page](https://www.datadoghq.com/pricing/) is a public reference by product. For deployment decisions, verify against account details and applicable agreements instead of applying public examples or entitlements across every organization.
 
-### 4.1. Đặt câu hỏi theo từng khả năng cụ thể
+### 4.1. Ask questions per specific capability
 
-| Khả năng dự kiến dùng | Câu hỏi về gói và usage |
+| Capability planned | Plan and usage questions |
 | --- | --- |
-| Thu thập hạ tầng | Những tài nguyên nào sẽ được đo theo sản phẩm đã chọn? |
-| Logs | Ingestion, indexing, retention hoặc các chức năng bổ sung nào sẽ phát sinh? |
-| APM | Thu thập traces, indexed spans và các khả năng đi kèm được tính thế nào? |
-| Custom metrics | Tài khoản dùng mô hình usage nào; phần nào cần theo dõi? |
-| RUM và Replay | Session ingestion, retention và replay thuộc mô hình nào? |
-| Synthetic tests | Loại test, lịch chạy, ma trận thực thi và chiều tính usage nào áp dụng? |
+| Infrastructure collection | Which resources are metered under the chosen product? |
+| Logs | Which ingestion, indexing, retention, or extra capabilities accrue? |
+| APM | How are trace ingestion, indexed spans, and add-ons metered? |
+| Custom metrics | Which usage model does the account use; what must be tracked? |
+| RUM and Replay | Which models govern session ingestion, retention, and replay? |
+| Synthetic tests | Which test types, schedules, matrices, and usage dimensions apply? |
 
-Bảng này là danh sách câu hỏi để xác minh, không phải mô tả entitlement của một plan cụ thể. Cần điền câu trả lời từ sản phẩm và tài khoản đích.
+This table is a verification checklist, not a description of a specific plan's entitlements. Fill answers from the target product and account.
 
-Ví dụ, tài liệu hiện có mô hình Metric Name pricing cho custom metrics ở các tổ chức chọn sử dụng; mô hình này dựa trên tên metric và datapoints, loại trừ các SKU Timeseries theo cardinality. [Tài liệu Metric Name Pricing](https://docs.datadoghq.com/account_management/billing/metric_name_pricing/).
+For example, documentation includes Metric Name pricing for custom metrics in opted-in organizations; this model relies on metric names and datapoints, excluding cardinality-based Timeseries SKUs. [Metric Name Pricing Documentation](https://docs.datadoghq.com/account_management/billing/metric_name_pricing/).
 
-Hệ quả là một bảng dự toán chỉ dùng số timeseries có thể chưa phản ánh đúng mô hình của tài khoản. Trước triển khai, xác nhận đơn vị rồi mới xây phép đo và dự toán tương ứng.
+Consequently, a forecast using only timeseries counts may misrepresent an account's model. Before deployment, confirm units first and build measurements and forecasts accordingly.
 
-### 4.2. Phân biệt trial với quyền sử dụng lâu dài
+### 4.2. Distinguish trials from long-term entitlements
 
-Plan & Usage có thông tin plan và quản lý self-service trials khi tài khoản có cung cấp. Trial có ngày kết thúc; tài liệu nêu usage sau trial có thể được tính phí. [Tài liệu Plan & Usage](https://docs.datadoghq.com/account_management/plan_and_usage/).
+Plan & Usage displays plan info and self-service trial management where supported by the account. Trials have end dates; documentation notes post-trial usage may incur charges. [Plan & Usage Documentation](https://docs.datadoghq.com/account_management/plan_and_usage/).
 
-Một thử nghiệm thành công trong trial chứng minh khả năng kỹ thuật trong điều kiện thử nghiệm đó. Nó chưa chứng minh đội đã có phương án sử dụng sau ngày kết thúc.
+A successful trial test proves technical capability under trial conditions. It does not prove the team has an approved path after expiration.
 
-Trong hồ sơ đánh giá, ghi riêng:
+In evaluation records, track separately:
 
 ```text
-Tính năng đã chạy thử: Có / Chưa
-Trạng thái quyền sử dụng: Trial / Đã xác nhận / Còn cần xác minh
-Ngày kết thúc trial nếu có:
-Điều kiện tiếp tục sử dụng:
-Owner kiểm tra usage và quyết định trước thời hạn:
+Feature tested: Yes / No
+Entitlement status: Trial / Confirmed / Needs verification
+Trial end date if any:
+Conditions to continue using:
+Owner reviewing usage and deciding before deadline:
 ```
 
-Nếu chưa rõ điều kiện tiếp tục, có thể giới hạn thử nghiệm và đo usage trong phạm vi đã chọn; chưa chốt việc dựa hoàn toàn vào tính năng đó cho vận hành dài hạn.
+If continuation terms remain unclear, limit testing and track usage within a bounded scope; avoid committing long-term operations to full reliance on that feature yet.
 
-### 4.3. Lập dự toán lượng dùng trước dự toán tiền
+### 4.3. Forecast usage volume before monetary estimates
 
-Ước lượng số hosts, log bytes, spans, sessions hoặc test executions theo câu hỏi triển khai. Chọn một baseline và các tình huống tăng tải. Nêu giả định về sampling, retention, giờ chạy và số nguồn dữ liệu.
+Estimate hosts, log bytes, spans, sessions, or test executions per deployment scope. Prepare a baseline alongside scale-up scenarios. State assumptions for sampling, retention, runtime hours, and emitter counts.
 
-Sau đó đối chiếu usage với mô hình tính của tài khoản. Nếu đơn giá hoặc allotment chưa được xác nhận, giữ cột tài chính ở trạng thái đang xác minh và vẫn hoàn tất phần kỹ thuật có thể đo được. Không dùng một con số ước lượng chưa đủ điều kiện như chi phí đã cam kết.
+Then reconcile usage against the account's calculation model. If unit prices or allotments remain unconfirmed, keep financial columns marked pending verification while completing technical measurements. Never present an ungrounded estimate as committed cost.
 
-## 5. Đọc trạng thái phát hành theo đúng tính năng
+## 5. Read release status per exact feature
 
-Datadog dùng nhãn Preview cho khả năng truy cập sớm trước phát hành chính thức; tính năng còn trong quá trình phát triển và có thể chưa đầy đủ. [Định nghĩa Preview của Datadog](https://docs.datadoghq.com/glossary/#preview).
+Datadog uses the Preview label for early access prior to general availability; features remain under development and may be incomplete. [Datadog Preview Definition](https://docs.datadoghq.com/glossary/#preview).
 
-Không suy trạng thái của toàn bộ sản phẩm từ một thành phần. Một sản phẩm đã dùng rộng rãi vẫn có thể có một loại widget, API hoặc chế độ xử lý mới ở giai đoạn truy cập giới hạn.
+Never infer whole-product status from one component. A widely adopted product can still contain a new widget, API, or processing mode in limited access.
 
-| Thông tin gặp trong tài liệu | Việc cần xác minh trước triển khai |
+| Status encountered in docs | What to verify before deployment |
 | --- | --- |
-| General Availability hoặc mô tả hỗ trợ chung | Site, plan, phiên bản và giới hạn cụ thể vẫn phải phù hợp |
-| Preview hoặc Beta | Điều kiện đăng ký, org được bật, phạm vi chức năng, thay đổi dự kiến và cách thay thế |
-| Limited Availability hoặc rollout theo giai đoạn | Organization đích đã được bật hay còn chờ; phạm vi nào đã có |
-| Deprecated hoặc hướng dẫn migration | Cấu hình thay thế, thời hạn nếu có và việc chuyển dữ liệu hoặc tài nguyên |
-| Chỉ có ví dụ trên một tab nền tảng | Ví dụ có áp dụng cho runtime và phương thức cài đặt của mình không |
+| General Availability or general support | Site, plan, versions, and specific limits must still fit |
+| Preview or Beta | Opt-in terms, org enablement, scope, expected changes, and fallbacks |
+| Limited Availability or phased rollout | Whether target org is enabled or waiting; which scopes are active |
+| Deprecated or migration guide | Replacement config, deadlines if any, and migrating data or assets |
+| Examples shown on only one platform tab | Whether examples apply to your runtime and install method |
 
-Bảng này hướng dẫn cách đặt câu hỏi; điều kiện thực tế phải lấy từ trang của tính năng đó. Không tự gán một cam kết hỗ trợ hoặc ngày mở rộng khả dụng chỉ từ tên nhãn.
+This table guides questioning; actual terms come from each feature's documentation page. Never assume support SLAs or rollout dates purely from a label name.
 
-### 5.1. Kiểm tra đăng ký Preview khác với bật được trong org
+### 5.1. Check Preview signup vs. org enablement
 
-Việc có đường dẫn đăng ký không chứng minh org đã được cấp quyền truy cập. Hồ sơ cần ghi trạng thái hiện tại, org nào được bật và người có thể xác nhận.
+Having a signup link does not prove the org was granted access. Records must state current status, which orgs are enabled, and who can confirm.
 
-Nếu tính năng chỉ bổ sung sự thuận tiện, đội có thể tiếp tục phương án đã hoạt động trong lúc chờ. Nếu nó là mắt xích bắt buộc của cơ chế phát hiện sự cố, cần hoàn tất bằng chứng về khả dụng trước khi dựa vào nó.
+If a feature adds convenience, teams can keep working via existing methods while waiting. If it is a mandatory link in incident detection, finish availability proof before relying on it.
 
-Cũng cần phân biệt Preview của một tính năng với Preview của quyền RBAC. Một số permissions được hiển thị trước khi bắt đầu được enforce; tài liệu quyền có thông tin về quá trình này. [Tài liệu Datadog Role Permissions](https://docs.datadoghq.com/account_management/rbac/permissions/).
+Also distinguish feature Preview from RBAC permission Preview. Certain permissions appear in the UI before enforcement begins; permissions docs cover this transition. [Datadog Role Permissions Documentation](https://docs.datadoghq.com/account_management/rbac/permissions/).
 
-Một phép thử chạy được hôm nay có thể chưa chứng minh danh tính đã được cấp đủ quyền cho thời điểm enforce. Khi tài liệu nêu mốc chuyển trạng thái, đưa mốc đó vào việc xem lại cấu hình.
+A test succeeding today may not prove an identity has sufficient permissions once enforcement starts. When documentation notes transition dates, schedule config reviews around them.
 
-## 6. Kiểm chứng quyền và danh tính vận hành
+## 6. Verify permissions and operational identities
 
-Lập danh sách thao tác cần thực hiện thay vì chỉ hỏi “có tài khoản Datadog chưa?”:
+List required actions instead of asking "do we have a Datadog account?":
 
-| Vai trò trong triển khai | Thao tác điển hình cần kiểm tra |
+| Deployment role | Typical actions to verify |
 | --- | --- |
-| Thành phần thu thập | Gửi đúng loại telemetry về đúng organization |
-| Công cụ CI hoặc Terraform | Đọc, tạo hoặc cập nhật đúng loại tài nguyên |
-| Người trực | Đọc metrics/logs/traces, mở tài nguyên điều tra |
-| Người quản trị cấu hình | Điều chỉnh sampling, retention hoặc settings nằm trong phạm vi được giao |
-| Người theo dõi usage | Đọc số sử dụng và nguồn dữ liệu quản trị phù hợp |
+| Collector component | Send right telemetry types to target organization |
+| CI or Terraform tooling | Read, create, or update right resource types |
+| On-call responder | Read metrics/logs/traces, open investigation assets |
+| Config administrator | Tune sampling, retention, or settings within assigned scope |
+| Usage tracker | Read usage figures and governance data sources |
 
-Không dùng quyền administrator trong demo để kết luận mọi nhóm trên đều hoạt động. Kiểm tra bằng danh tính sẽ sử dụng thực tế, trên đúng tài nguyên và thao tác.
+Never use administrator rights in a demo to claim all groups above work. Verify using the actual identities, exact resources, and operations to be used.
 
-Datadog phân biệt quyền theo role và kiểm soát trên các tài nguyên cụ thể như dashboards hoặc notebooks. [Tài liệu Access Control](https://docs.datadoghq.com/account_management/rbac/). Vì thế, có permission ở cấp tài khoản chưa đủ giải thích mọi trường hợp không truy cập được một tài nguyên bị giới hạn riêng.
+Datadog separates role permissions from granular controls on specific resources like dashboards or notebooks. [Access Control Documentation](https://docs.datadoghq.com/account_management/rbac/). Thus, account-level permissions alone cannot explain every failure to access a restricted resource.
 
-### 6.1. Chọn cơ chế xác thực theo thành phần hiện hành
+### 6.1. Pick authentication mechanisms per current component
 
-API keys, application keys, client tokens và access tokens phục vụ các ngữ cảnh khác nhau. Tài liệu Datadog hiện khuyến nghị Personal Access Token hoặc Service Access Token cho các tích hợp mới; ứng dụng browser/mobile dùng client token để gửi dữ liệu thay vì nhúng API key phía client. [Tài liệu API and Application Keys](https://docs.datadoghq.com/account_management/api-app-keys/).
+API keys, application keys, client tokens, and access tokens serve different contexts. Datadog documentation currently recommends Personal Access Tokens or Service Access Tokens for new integrations; browser/mobile apps use client tokens to submit data rather than embedding API keys client-side. [API and Application Keys Documentation](https://docs.datadoghq.com/account_management/api-app-keys/).
 
-Khi triển khai một công cụ cụ thể, đối chiếu thêm cơ chế mà phiên bản công cụ đó hỗ trợ. Không thay tên biến credential dựa vào một ví dụ của công cụ khác rồi coi đó là migration hoàn tất.
+When deploying a specific tool, check which mechanisms that tool's version supports. Never swap credential variable names based on another tool's example and treat migration as done.
 
-Ghi trong hồ sơ:
+Record in evaluation files:
 
 ```text
-Danh tính vận hành:
+Operational identity:
 Organization:
-Loại thành phần: Agent / SDK / API client / Terraform / người dùng
-Cơ chế xác thực được công cụ hỗ trợ:
-Quyền hoặc scopes cần thiết:
-Thao tác đọc đã thử:
-Thao tác ghi cần dùng và kết quả thử trong phạm vi được phép:
-Nguồn quản lý credential và người chịu trách nhiệm:
+Component type: Agent / SDK / API client / Terraform / human user
+Auth mechanism supported by tool:
+Required permissions or scopes:
+Read operations tested:
+Write operations needed and test results within permitted scope:
+Credential store and responsible owner:
 ```
 
-Hồ sơ không cần chứa giá trị bí mật. Tên nguồn quản lý cùng phạm vi quyền đủ để vận hành và đối chiếu mà không sao chép credential vào biên bản.
+Records must never contain secret values. Secret store names and permission scopes suffice for operations and audits without copying credentials into notes.
 
-### 6.2. Đừng chẩn đoán mọi lỗi là thiếu gói
+### 6.2. Do not diagnose every error as a missing plan entitlement
 
-Khi gặp lỗi truy cập hoặc không thấy dữ liệu, xem xét nhiều khả năng:
+When hitting access errors or missing data, check multiple causes:
 
-- Sai site hoặc organization.
-- Sai loại credential, credential không phù hợp hoặc scope chưa đủ.
-- Quyền trên tài nguyên cụ thể khác với quyền tài khoản.
-- Tính năng chưa được bật hoặc tài khoản chưa có điều kiện sử dụng.
-- Truy vấn đúng cú pháp nhưng sai service, env hoặc cửa sổ thời gian.
-- Dữ liệu chưa được gửi, chưa đủ độ trễ hoặc đã bị sampling/retention loại khỏi tập cần tìm.
+- Wrong site or organization.
+- Wrong credential type, mismatched key, or insufficient scope.
+- Resource-specific permissions differing from account permissions.
+- Feature not enabled or account lacking eligibility.
+- Valid query syntax targeting wrong service, env, or time window.
+- Data unsent, within processing delay, or dropped by sampling/retention.
 
-Mã HTTP hoặc thông báo lỗi là đầu mối cần đọc theo endpoint, không phải bằng chứng duy nhất về entitlement. Lưu request ID nếu có, endpoint, thời điểm và kết quả đã loại bỏ nguyên nhân; các thông tin này giúp việc xác minh với đội quản trị hoặc hỗ trợ có câu hỏi cụ thể.
+HTTP codes or error messages are leads tied to the endpoint, not sole proof of entitlements. Save request IDs if returned, endpoint, timestamp, and eliminated causes; those details give admins or support concrete questions to resolve.
 
-## 7. Đối chiếu phiên bản và phụ thuộc kỹ thuật
+## 7. Check versions and technical dependencies
 
-Đánh giá theo cả chuỗi triển khai:
+Evaluate along the entire deployment chain:
 
 ```text
-Hệ điều hành / kiến trúc / runtime
+Operating system / architecture / runtime
           ↓
-Agent / Cluster Agent / Collector nếu sử dụng
+Agent / Cluster Agent / Collector if used
           ↓
-Tracer / Browser hoặc Mobile SDK / integration
+Tracer / Browser or Mobile SDK / integration
           ↓
-Đường gửi dữ liệu và endpoint
+Data transmission path and endpoint
           ↓
-Sản phẩm và tính năng cần dùng
+Products and features to use
           ↓
-API client / Terraform provider / công cụ vận hành
+API client / Terraform provider / operational tools
 ```
 
-Đây là mô hình phụ thuộc để rà soát; một triển khai không nhất thiết có đủ mọi thành phần trong chuỗi. Điền những thành phần thật sự tồn tại.
+This is a dependency checklist; a given deployment may not contain every component in the chain. Fill in only components that actually exist.
 
-### 7.1. Tạo ma trận tương thích cho môi trường đích
+### 7.1. Build a compatibility matrix for the target environment
 
-| Thành phần | Giá trị thực tế cần ghi | Cần đối chiếu ở đâu |
+| Component | Actual value to record | Where to check |
 | --- | --- | --- |
-| OS và kiến trúc CPU | Phiên bản, x86_64/ARM64 hoặc loại khác | Supported Platforms và hướng dẫn cài đúng nền tảng |
-| Runtime/framework | JDK, .NET, Node.js, Python hoặc framework cụ thể | Compatibility của tracer/integration và tính năng |
-| Agent | Phiên bản đang cài, cách cài, cấu hình có hiệu lực | Trang yêu cầu tính năng và release notes |
-| SDK hoặc tracer | Phiên bản đã đóng gói và đang chạy | Compatibility, upgrade guide, release notes |
-| Kubernetes/container nếu có | Phiên bản nền tảng, chart/operator, runtime | Tài liệu của phương thức triển khai |
-| API client/provider | Phiên bản đã khóa | Schema và tài liệu đúng release |
-| Tính năng bổ sung | Điều kiện riêng của khả năng cần dùng | Trang setup/requirements của tính năng đó |
+| OS and CPU architecture | Version, x86_64/ARM64 or other | Supported Platforms and platform install guides |
+| Runtime/framework | Specific JDK, .NET, Node.js, Python, or framework | Tracer/integration compatibility and feature docs |
+| Agent | Installed version, install method, effective config | Feature requirements page and release notes |
+| SDK or tracer | Packaged and running version | Compatibility, upgrade guide, release notes |
+| Kubernetes/containers if used | Platform version, chart/operator, runtime | Deployment method docs |
+| API client/provider | Pinned version | Schema and release-matched docs |
+| Add-on features | Specific prerequisites of needed capability | Feature setup/requirements page |
 
-Datadog công bố Supported Platforms theo hệ điều hành, kiến trúc và phiên bản Agent. Việc một gói cài được không thay thế kiểm tra nền tảng có được hỗ trợ theo bảng đó hay không. [Tài liệu Agent Supported Platforms](https://docs.datadoghq.com/agent/supported_platforms/).
+Datadog publishes Supported Platforms by OS, architecture, and Agent version. That a package installs does not replace checking platform support in that table. [Agent Supported Platforms Documentation](https://docs.datadoghq.com/agent/supported_platforms/).
 
-Một phiên bản Agent đủ cho metrics cơ bản chưa tự chứng minh đủ cho mọi khả năng chuyên sâu. Tìm yêu cầu riêng của tính năng, bao gồm thư viện, quyền runtime hoặc chế độ triển khai khi tài liệu có nêu.
+An Agent version sufficient for basic metrics does not automatically cover every specialized capability. Check feature-specific requirements including libraries, runtime privileges, or deployment modes where documented.
 
-### 7.2. Đọc release notes và upgrade guide trước khi chọn phiên bản
+### 7.2. Read release notes and upgrade guides before choosing versions
 
-Các nguồn release chính thức có thể dùng để bắt đầu tra cứu gồm [Datadog Agent Releases](https://github.com/DataDog/datadog-agent/releases), [Java Tracer Releases](https://github.com/DataDog/dd-trace-java/releases) và [Browser SDK Releases](https://github.com/DataDog/browser-sdk/releases).
+Official release sources to start from include [Datadog Agent Releases](https://github.com/DataDog/datadog-agent/releases), [Java Tracer Releases](https://github.com/DataDog/dd-trace-java/releases), and [Browser SDK Releases](https://github.com/DataDog/browser-sdk/releases).
 
-Sau khi xác định release định dùng, lưu liên kết đúng tag hoặc release đó trong hồ sơ thay vì chỉ lưu trang “latest”. Kiểm tra thay đổi cấu hình, giá trị mặc định, lỗi đã biết và yêu cầu migration có liên quan đến đường triển khai của mình.
+After choosing a release, save the exact tag or release link in records rather than just linking to "latest." Review config changes, defaults, known bugs, and migration steps affecting your deployment path.
 
-Không chọn một số phiên bản cố định chỉ vì nó xuất hiện trong bài hướng dẫn cũ. Cũng không thay toàn bộ thành “latest” mà bỏ qua khả năng tái hiện. Chọn phiên bản sau khi đọc yêu cầu và thử nghiệm, rồi khóa nó trong gói triển khai để các môi trường dùng cùng đầu vào đã kiểm chứng.
+Do not pick a fixed version simply because it appeared in an old tutorial. Nor set everything to "latest" at the cost of reproducibility. Choose versions after reading requirements and testing, then pin them in deployment packages so environments share verified inputs.
 
-### 7.3. Tách phiên bản API khỏi phiên bản client
+### 7.3. Separate API version from client version
 
-Datadog có các API v1 và v2; tài liệu client yêu cầu chọn phần API phù hợp với endpoint đang dùng. [Tài liệu API Reference](https://docs.datadoghq.com/api/latest/).
+Datadog provides v1 and v2 APIs; client documentation specifies matching the API section to the endpoint in use. [API Reference Documentation](https://docs.datadoghq.com/api/latest/).
 
-“Dùng client mới” không đồng nghĩa mọi endpoint đều chuyển sang v2. Đọc đúng đường dẫn, schema, trường bắt buộc, phương thức xác thực và quyền của từng thao tác. Nếu tài liệu hiện hành có trường mới nhưng client/provider đã khóa chưa hỗ trợ, cần xác nhận lộ trình cập nhật hoặc phương án tương thích trước khi viết toàn bộ automation dựa trên trường đó.
+"Using the latest client" does not mean every endpoint moved to v2. Read exact paths, schemas, required fields, auth methods, and permissions per operation. If current docs show a new field not yet supported by your pinned client/provider, confirm upgrade paths or compatibility workarounds before building automation around it.
 
-### 7.4. Với Terraform, kiểm tra đúng phiên bản provider và phạm vi validate
+### 7.4. For Terraform, check exact provider version and validation scope
 
-Tài liệu của nhánh phát triển hoặc đường dẫn `latest` giúp tìm chức năng nhưng chưa chứng minh release đang cài đã có resource hay field tương ứng. Đối chiếu phiên bản được chọn và tài liệu cùng release.
+Docs on development branches or `latest` paths help discover features without proving your installed release includes that resource or field. Check the pinned version against matching release docs.
 
-Terraform dùng dependency lock file để ghi lựa chọn provider; lock file hiện không khóa phiên bản remote modules theo cùng cơ chế. Vì vậy, cần quản lý cả constraints/provider lock lẫn phiên bản module phù hợp. [Tài liệu Terraform Dependency Lock File](https://developer.hashicorp.com/terraform/language/files/dependency-lock).
+Terraform uses a dependency lock file to record provider selections; the lock file does not currently lock remote module versions the same way. Therefore, manage both provider constraints/locks and module versions properly. [Terraform Dependency Lock File Documentation](https://developer.hashicorp.com/terraform/language/files/dependency-lock).
 
-Trong một workspace thử nghiệm đã chuẩn bị đúng cấu hình, có thể kiểm tra cấu trúc bằng:
+In a properly configured test workspace, syntax and structure can be checked via:
 
 ```shell
 terraform init -backend=false
 terraform validate
 ```
 
-`terraform validate` kiểm tra cú pháp và tính nhất quán nội bộ; nó không xác minh dịch vụ từ xa hay provider APIs. [Tài liệu terraform validate](https://developer.hashicorp.com/terraform/cli/commands/validate).
+`terraform validate` checks syntax and internal consistency; it does not verify remote services or provider APIs. [terraform validate Documentation](https://developer.hashicorp.com/terraform/cli/commands/validate).
 
-Do đó, validate thành công chưa chứng minh organization có entitlement, credential đủ quyền hoặc backend chấp nhận tài nguyên. Cần một phép thử có phạm vi phù hợp ở bước đánh giá thực tế. Các lệnh trên là ví dụ trong quy trình triển khai, không thay thế việc kiểm tra trạng thái tài khoản.
+Thus, passing validation does not prove the organization holds entitlements, credentials hold permissions, or backends accept the resource. Appropriately scoped tests are still needed during real evaluation. These commands illustrate deployment workflows and do not replace checking account status.
 
-## 8. Kiểm tra đường dữ liệu và điều kiện vận hành
+## 8. Verify data paths and operational conditions
 
-Một tính năng được hỗ trợ và đã có gói sử dụng vẫn có thể không hoạt động nếu dữ liệu không đến đúng nơi.
+A supported, entitled feature still fails if data never reaches the right destination.
 
-Datadog nêu traffic Agent được khởi tạo từ Agent tới Datadog; đích gửi phụ thuộc dịch vụ và site. Trang Network Traffic cho phép chọn site để đọc destinations tương ứng. [Tài liệu Agent Network Traffic](https://docs.datadoghq.com/agent/configuration/network/).
+Datadog notes Agent traffic initiates outbound from the Agent to Datadog; destinations depend on service and site. The Network Traffic page provides a site selector for reading exact destinations. [Agent Network Traffic Documentation](https://docs.datadoghq.com/agent/configuration/network/).
 
-Rà soát theo luồng thật:
+Inspect the real path:
 
-1. Thành phần thu thập chạy ở đâu: host, pod, sidecar, gateway hay thiết bị người dùng?
-2. Nó dùng endpoint nào cho loại dữ liệu cần gửi?
-3. DNS, proxy và kết nối từ chính môi trường đó có hoạt động không?
-4. Dữ liệu được chấp nhận hay còn lỗi gửi, retry hoặc drop?
-5. Dữ liệu có tag service/env/version như thiết kế không?
-6. Nó có được giữ trong tập dữ liệu mà người trực cần truy vấn không?
+1. Where does collection run: host, pod, sidecar, gateway, or user device?
+2. Which endpoints does it use for each data type sent?
+3. Do DNS, proxies, and connectivity work from that exact environment?
+4. Is data accepted, or are there send errors, retries, or drops?
+5. Does data carry `service`/`env`/`version` tags as designed?
+6. Is it retained in the dataset on-call queries?
 
-Một phép thử từ máy laptop không chứng minh pod production đi qua proxy thành công. Một kết nối tới endpoint metrics cũng không tự chứng minh đường ingest logs hoặc traces đã hoạt động.
+A test from a laptop does not prove production pods traverse proxies cleanly. Reaching metrics endpoints does not prove log or trace ingestion works.
 
-### 8.1. Chứng minh đường điều tra, không chỉ chứng minh ingest
+### 8.1. Prove the investigation path, not just ingestion
 
-Tạo một tình huống thử có kiểm soát: một request chậm hoặc một lỗi thử trong môi trường được chọn. Kiểm tra người vận hành mở được metric liên quan, trace đại diện và log cần thiết trong cùng cửa sổ thời gian.
+Run a controlled test scenario: a slow request or test error in the target environment. Verify operators can open the metric, representative trace, and needed logs in the same window.
 
-Với các khả năng cần correlation, xác nhận dữ liệu liên kết thực sự có và được truy vấn trên đúng phạm vi. Nếu có telemetry ở từng sản phẩm nhưng không nối được hành trình điều tra đã yêu cầu, ghi kết quả là còn thiếu mắt xích.
+Where correlation is required, confirm linking data exists and is queryable within the right scope. If each product holds isolated telemetry yet cannot connect into the required investigation journey, document the missing link.
 
-### 8.2. Đưa retention và usage vào thử nghiệm
+### 8.2. Include retention and usage in pilots
 
-Một pilot ít traffic có thể chạy tốt nhưng chưa phản ánh lượng dữ liệu ở giờ cao điểm. Đo baseline cho các chiều sử dụng sẽ phát sinh và chỉ ra cách theo dõi khi mở rộng.
+A low-traffic pilot can look smooth yet hide peak-hour volume. Measure baselines for accruing usage dimensions and establish tracking before scaling up.
 
-Finalized usage là lượng sử dụng đã xử lý theo giờ, có thể khác lượng tính phí theo hợp đồng. Nguồn Usage cần quyền `usage_read` và dữ liệu có độ trễ theo sản phẩm. [Tài liệu Finalized Usage Metrics](https://docs.datadoghq.com/account_management/billing/usage_metrics/finalized_usage_metrics/).
+Finalized usage represents hourly processed usage and may differ from contract-billed amounts. Usage sources require `usage_read` permission and carry product-specific delays. [Finalized Usage Metrics Documentation](https://docs.datadoghq.com/account_management/billing/usage_metrics/finalized_usage_metrics/).
 
-Bằng chứng “đã gửi được dữ liệu” và “đã hiểu usage để vận hành” cần được ghi riêng. Nếu số finalized chưa đủ độ trễ, lên lịch đối chiếu lại; không điền giá trị thiếu thành 0 để kết thúc đánh giá.
+Record "data sending confirmed" and "usage understood for operations" separately. If finalized figures are still within delay, schedule a reconciliation check; never enter 0 for missing values to close an evaluation.
 
-## 9. Đọc tài liệu hiện hành theo một quy trình có thể lặp lại
+## 9. Read current documentation via a repeatable process
 
-Tài liệu, gói sản phẩm, phiên bản client và trạng thái tài khoản có thể thay đổi độc lập. Một đường dẫn đúng vẫn cần được đọc trong đúng ngữ cảnh vào thời điểm đánh giá.
+Docs, plans, client versions, and account statuses can shift independently. Even a valid link must be read in context at evaluation time.
 
-### 9.1. Tách nguồn theo câu hỏi mà nó trả lời
+### 9.1. Match sources to the questions they answer
 
-| Câu hỏi | Nguồn ưu tiên để kiểm tra | Giới hạn của bằng chứng |
+| Question | Priority source to check | Limitation of evidence |
 | --- | --- | --- |
-| Tính năng yêu cầu gì? | Setup, requirements, compatibility của sản phẩm | Chưa chứng minh org đã được bật |
-| Có trên site đích không? | Tài liệu chọn đúng site và thông tin khả dụng | Chưa chứng minh plan hoặc quyền người dùng |
-| Org đang có điều kiện sử dụng nào? | Plan & Usage, thông tin tài khoản và thỏa thuận áp dụng | Chưa chứng minh runtime đã tương thích |
-| Phiên bản định dùng hỗ trợ gì? | Release notes, upgrade guide, tài liệu đúng tag | Chưa chứng minh cấu hình triển khai đúng |
-| API/resource có trường nào? | API Reference và schema của client/provider đã chọn | Chưa chứng minh thao tác được phép trong org |
-| Đường dữ liệu đã hoạt động chưa? | Kết quả pilot, query và telemetry thực nhận | Chỉ chứng minh phạm vi và thời điểm đã thử |
-| Người trực dùng được chưa? | Thực hiện kịch bản với đúng danh tính | Chưa thay thế kiểm tra usage khi mở rộng |
+| What does the feature require? | Setup, requirements, product compatibility | Does not prove target org has it enabled |
+| Is it on the target site? | Site-selected docs and availability info | Does not prove plan or user permissions |
+| What terms does the org have? | Plan & Usage, account details, applicable agreements | Does not prove runtime compatibility |
+| What does the target version support? | Release notes, upgrade guides, tag-matched docs | Does not prove deployment config is valid |
+| Which fields does the API/resource take? | API Reference and pinned client/provider schema | Does not prove org permits the operation |
+| Does the data pipeline work? | Pilot results, queries, received telemetry | Proves only tested scope and timestamp |
+| Can on-call use it? | Run scenarios under exact operational identities | Does not replace usage checks at scale |
 
-Blog, video và bài hướng dẫn có thể giúp hiểu ý tưởng hoặc tìm tên tính năng. Với yêu cầu phiên bản, điều kiện tài khoản và cấu hình triển khai, lần theo tài liệu nguồn hiện hành rồi kiểm chứng trong môi trường đích.
+Blogs, videos, and tutorials help grasp concepts or discover feature names. For version requirements, account terms, and deployment configs, trace current official documentation and verify in target environments.
 
-Không chỉ đọc đoạn kết quả tìm kiếm. Mở trang để xem requirements, notes, tab nền tảng, site selector và phần limitations. Một đoạn giới thiệu có thể không hiển thị điều kiện nằm cuối trang.
+Do not read only search snippets. Open the page to inspect requirements, notes, platform tabs, site selector, and limitations. Introductory paragraphs often omit constraints placed near the bottom.
 
-### 9.2. Ghi ngữ cảnh tài liệu cùng liên kết
+### 9.2. Record doc context alongside links
 
-Một ghi chú “theo docs” khó kiểm tra lại. Mỗi bằng chứng quan trọng nên có các trường sau:
+A note reading "per docs" is hard to re-verify. Important evidence should include:
 
 ```yaml
-capability: "Khả năng quan sát cần đánh giá"
-question: "Điều kiện cụ thể đang kiểm chứng"
-site: "Site đích"
-organization: "Tên hoặc ID org phù hợp với hồ sơ nội bộ"
-platform: "OS, runtime, phương thức cài đặt"
-component_version: "Phiên bản dự kiến triển khai"
-document_url: "URL trang chính thức hoặc release/tag"
+capability: "Observability capability under evaluation"
+question: "Specific condition being verified"
+site: "Target site"
+organization: "Org name or ID matching internal records"
+platform: "OS, runtime, installation method"
+component_version: "Planned deployment version"
+document_url: "Official page or release/tag URL"
 document_section: "Requirements / Setup / Limitations / Migration"
 checked_at: "YYYY-MM-DD"
-conclusion: "Đã xác minh / Có điều kiện / Chưa xác minh / Không phù hợp"
-evidence: "Kết quả đọc tài liệu và phép thử liên quan"
-owner: "Đội hoặc người chịu trách nhiệm"
-review_trigger: "Thay đổi nào khiến kết luận cần xem lại"
+conclusion: "Verified / Conditional / Unverified / Unsuitable"
+evidence: "Doc findings and related test outputs"
+owner: "Responsible team or person"
+review_trigger: "Changes requiring re-evaluation"
 ```
 
-Đây là mẫu hồ sơ đánh giá nội bộ, không phải schema cấu hình của Datadog. Nó không chứa giá trị credentials hoặc thay thế cấu hình sản phẩm.
+This is an internal evaluation record template, not a Datadog config schema. It holds no credentials and does not replace product configuration.
 
-Ngày đọc tài liệu giúp biết kết luận mới hay cũ, nhưng không biến kết luận thành đúng mãi mãi. Quan trọng hơn là ghi điều kiện áp dụng và tác nhân cần xem lại.
+Reading dates show whether conclusions are recent, yet never make conclusions permanently true. More importantly, record applicability conditions and review triggers.
 
-### 9.3. Khi tài liệu và môi trường chưa khớp
+### 9.3. When docs and environment mismatch
 
-Nếu tài liệu có tính năng nhưng org chưa thấy, kiểm tra lần lượt site, org, plan, activation, quyền và phiên bản trước khi sửa dữ liệu hay nâng quyền rộng hơn.
+If docs describe a feature absent in the org, check site, org, plan, activation, permissions, and version in sequence before editing data or widening permissions.
 
-Nếu giao diện có tùy chọn mà tài liệu phiên bản cũ không đề cập, tìm release notes hoặc trang setup mới. Nếu API và client có schema khác nhau, ghi endpoint cùng phiên bản client đang dùng và tìm tài liệu khớp release.
+If the UI shows an option missing from older docs, check release notes or current setup pages. If APIs and clients differ in schemas, note the endpoint alongside your client version and locate release-matched docs.
 
-Khi vẫn chưa rõ, đặt câu hỏi có phạm vi:
+When uncertainties remain, ask a scoped question:
 
-> Với organization này, trên site này, dùng thành phần và phiên bản này, tính năng cần thao tác như mô tả có được hỗ trợ và cần điều kiện kích hoạt nào?
+> For this organization, on this site, using this component and version, is the capability behaving as described supported, and what activation steps are needed?
 
-Câu hỏi cụ thể giúp người quản trị tài khoản hoặc đội hỗ trợ xác nhận phần còn thiếu. Không biến sự im lặng hoặc chưa có thông tin thành kết luận đã hỗ trợ.
+Concrete questions help account admins or support verify missing pieces. Never treat silence or missing info as confirmation of support.
 
-## 10. Tình huống: đánh giá RUM without Limits trước rollout
+## 10. Scenario: evaluating RUM without Limits before rollout
 
-Giả sử một đội vận hành `shop-web` đang dùng Browser RUM và muốn ưu tiên giữ sessions lỗi hoặc chậm. Đội đọc tài liệu về RUM without Limits rồi dự kiến tăng session sampling, thêm retention filters và giữ replay để điều tra checkout.
+Suppose the `shop-web` operations team uses Browser RUM and wants to prioritize keeping error or slow sessions. They read RUM without Limits docs and plan to raise session sampling, add retention filters, and retain replays to investigate checkout.
 
-Tài liệu mô tả RUM without Limits tách ingestion khỏi indexing, đồng thời có hướng dẫn xác nhận khả năng sử dụng và migration. Việc tăng session sampling có thể ảnh hưởng replay và APM ingestion nên cần xem lại các tỷ lệ liên quan. [Tài liệu RUM without Limits](https://docs.datadoghq.com/real_user_monitoring/rum_without_limits/).
+Documentation notes RUM without Limits decouples ingestion from indexing and outlines verifying eligibility and migration steps. Raising session sampling can impact replay and APM ingestion, so related rates need reviewing. [RUM without Limits Documentation](https://docs.datadoghq.com/real_user_monitoring/rum_without_limits/).
 
-### 10.1. Từ đề xuất thành các điều kiện kiểm chứng
+### 10.1. Turn the proposal into verification conditions
 
-| Chiều đánh giá | Bằng chứng cần có trong tình huống |
+| Evaluation dimension | Evidence needed in scenario |
 | --- | --- |
-| Mục tiêu | Có đủ sessions lỗi/chậm cho người trực điều tra checkout |
-| Site và org | Xác định org đích, chọn đúng site trong tài liệu, kiểm tra khả dụng |
-| Gói và kích hoạt | Mô hình RUM hiện tại, trial nếu có và trạng thái tính năng của org |
-| SDK | Phiên bản đang chạy, yêu cầu migration và cấu hình có hiệu lực |
-| Replay | Tỷ lệ trước/sau và điều kiện bắt đầu ghi |
-| Tracing | Cấu hình correlation, sampling liên quan và baseline APM |
-| Retention | Các nhóm cần giữ, thứ tự điều kiện và kết quả thử |
-| Vận hành | Dashboard usage, owner và cách quay lại cấu hình trước |
+| Goal | Enough error/slow sessions for on-call to investigate checkout |
+| Site and org | Identify target org, select matching site in docs, check availability |
+| Plan and activation | Current RUM model, trial if any, and org feature status |
+| SDK | Running version, migration prerequisites, and effective config |
+| Replay | Before/after rates and recording start conditions |
+| Tracing | Correlation config, related sampling, and APM baseline |
+| Retention | Groups to keep, rule order, and test results |
+| Operations | Usage dashboard, owner, and rollback plan |
 
-Tất cả kết quả tiếp theo là giả định minh họa quy trình, không phản ánh một organization thật.
+All outcomes below are hypothetical illustrations of the workflow and do not reflect a real organization.
 
-### 10.2. Ví dụ kết quả đánh giá
+### 10.2. Example evaluation outcome
 
-Đội đã xác nhận site/org, đã đối chiếu SDK và chạy được dữ liệu RUM cơ bản. Tuy nhiên, trạng thái sử dụng tính năng sau trial chưa được xác nhận; danh tính dùng để quản lý retention trong production cũng chưa được thử.
+The team confirmed site/org, verified the SDK, and got basic RUM data flowing. However, post-trial entitlement status remains unconfirmed; the identity managing production retention has also not been tested.
 
-Kết luận phù hợp là:
+An appropriate conclusion is:
 
-- Đường RUM cơ bản đã có bằng chứng hoạt động trong phạm vi pilot.
-- Migration sang mô hình retention mới còn hai điều kiện mở.
-- Chưa áp dụng thay đổi sampling cho toàn bộ production.
-- Tiếp tục hoàn thiện bằng chứng về quyền sử dụng và danh tính quản lý; giữ cấu hình đang vận hành trong thời gian đó.
+- Basic RUM path has working pilot evidence.
+- Migration to the new retention model retains two open conditions.
+- Sampling changes are not yet rolled out across all of production.
+- Continue gathering evidence on entitlements and management identities; keep current operating configuration meanwhile.
 
-Không gọi toàn bộ phương án là “không thể triển khai” khi phần cơ bản vẫn dùng được. Cũng không đánh dấu migration đã sẵn sàng chỉ vì một administrator nhìn thấy trang Retention Filters.
+Do not label the entire plan "undeployable" while basics still work. Nor mark migration ready solely because an administrator can view the Retention Filters page.
 
-### 10.3. Hoàn tất phép thử khi các điều kiện đã rõ
+### 10.3. Finish testing once conditions clear
 
-Trong phạm vi được chọn, tạo sessions thử bình thường, lỗi và chậm; kiểm tra những sessions cần giữ xuất hiện như thiết kế. Mở replay đại diện nếu có, nối tới trace khi đó là yêu cầu bắt buộc, và đọc usage ở các chiều liên quan.
+Within the selected scope, generate normal, error, and slow test sessions; verify intended sessions appear as designed. Open representative replays if applicable, trace links where mandatory, and inspect usage across connected dimensions.
 
-So với baseline trước thay đổi để tìm tác động ngoài dự kiến. Nếu RUM đạt mục tiêu nhưng APM ingest tăng vượt giả định, ghi điều kiện cần điều chỉnh; không chỉ nhìn kết quả retention rồi bỏ qua đường tracing được kết nối.
+Compare against pre-change baselines to catch unintended impacts. If RUM meets targets while APM ingestion climbs beyond assumptions, record adjustments needed; never view retention results while ignoring linked tracing paths.
 
-Kết quả cuối cùng phải giải thích được “sẵn sàng cho phạm vi nào”. Pilot trên một ứng dụng chưa chứng minh mọi ứng dụng mobile cũ hoặc mọi organization khác đã đủ điều kiện tương tự.
+Final outcomes must clarify "ready for which scope." Piloting one web app does not prove legacy mobile apps or separate organizations meet the same prerequisites.
 
-## 11. Ra quyết định và bàn giao triển khai
+## 11. Decision-making and deployment handoff
 
-Dùng trạng thái nội bộ có ý nghĩa rõ ràng cho từng khả năng:
+Use internal statuses with clear meanings per capability:
 
-| Trạng thái | Ý nghĩa trong hồ sơ đánh giá |
+| Status | Meaning in evaluation record |
 | --- | --- |
-| Đã xác minh | Có bằng chứng cho những điều kiện bắt buộc trong phạm vi đã ghi |
-| Có điều kiện | Biết còn điều kiện cụ thể; có owner và cách hoàn tất trước khi phụ thuộc vào nó |
-| Chưa xác minh | Chưa đủ thông tin hoặc chưa thử phần bắt buộc |
-| Không phù hợp | Bằng chứng hiện tại cho thấy phương án không đáp ứng yêu cầu hoặc giới hạn của phạm vi đích |
+| Verified | Evidence confirms mandatory prerequisites within recorded scope |
+| Conditional | Specific open items known; owner and completion plan exist before relying on it |
+| Unverified | Insufficient info or mandatory checks not yet tested |
+| Unsuitable | Current evidence shows option fails requirements or target scope constraints |
 
-Các nhãn trên do đội triển khai định nghĩa; không phải trạng thái mặc định của Datadog. Trạng thái chung nên dựa trên các yêu cầu bắt buộc, không dựa vào tỷ lệ số ô đã kiểm tra.
+Labels above are team-defined, not default Datadog statuses. Overall status must reflect mandatory requirements, not a percentage of filled cells.
 
-Nếu 9 điều kiện bổ sung đạt nhưng một điều kiện bắt buộc chưa đạt, không lấy “90% hoàn tất” làm lý do dựa vào khả năng đó cho production. Ngược lại, một phần bổ sung chưa khả dụng có thể được để ngoài rollout nếu phương án cơ bản vẫn đáp ứng mục tiêu đã thống nhất.
+If 9 optional items pass while one mandatory item fails, never use "90% complete" to rely on it in production. Conversely, an unavailable optional item can stay out of rollout if core options meet agreed goals.
 
-### 11.1. Hồ sơ quyết định ngắn, nhưng đủ để kiểm tra lại
+### 11.1. Concise decision record, sufficient for re-verification
 
-Một bản bàn giao có thể theo mẫu:
+A handoff template:
 
 ```text
-Mục tiêu quan sát và phạm vi triển khai:
-Site / organization / môi trường:
-Các khả năng bắt buộc:
-Các khả năng bổ sung được đưa vào hoặc để lại:
-Plan, trial hoặc điều kiện sử dụng đã xác nhận:
-Thành phần và phiên bản đã chọn:
-Danh tính và quyền đã thử:
-Liên kết requirements, release notes và tài liệu đúng ngữ cảnh:
-Kết quả pilot theo từng câu hỏi bắt buộc:
-Baseline usage và tác động dự kiến khi mở rộng:
-Điều kiện còn mở, owner và thời điểm cần hoàn tất:
-Cách giám sát sau triển khai:
-Cách khôi phục cấu hình nếu kết quả không đạt:
-Kết luận: phạm vi nào sẵn sàng, phạm vi nào chưa:
-Ngày đánh giá và điều kiện cần xem lại:
+Observability goal and deployment scope:
+Site / organization / environment:
+Mandatory capabilities:
+Optional capabilities included or deferred:
+Confirmed plan, trial, or usage conditions:
+Selected components and versions:
+Tested identities and permissions:
+Links to requirements, release notes, and context-matched docs:
+Pilot results per mandatory question:
+Usage baseline and expected scale impact:
+Open conditions, owner, and target completion date:
+Post-deployment monitoring plan:
+Rollback plan if outcomes miss targets:
+Conclusion: which scopes are ready, which are not:
+Evaluation date and review triggers:
 ```
 
-Không cần chép toàn bộ tài liệu vào hồ sơ. Giữ liên kết cùng kết luận ngắn, cấu hình có thể tái hiện và bằng chứng của phép thử quan trọng. Phân biệt rõ thông tin do tài liệu nêu, thông tin tài khoản xác nhận và suy luận từ kết quả pilot.
+No need to copy entire doc pages into records. Keep links alongside concise conclusions, reproducible configs, and key test evidence. Clearly separate documented facts, account-confirmed items, and pilot inferences.
 
-### 11.2. Xác định tiêu chí kiểm tra sau rollout
+### 11.2. Define post-rollout checks
 
-Một rollout đạt yêu cầu cần đồng thời xác nhận:
+A successful rollout simultaneously confirms:
 
-1. Telemetry đến đúng site/org với định danh cần thiết.
-2. Những kịch bản lỗi hoặc chậm quan trọng có thể được điều tra.
-3. Người trực và automation thực hiện được thao tác bằng danh tính đã chọn.
-4. Sampling, retention và các liên kết giữa sản phẩm có hiệu lực như dự kiến.
-5. Usage được theo dõi bằng đúng nguồn, đơn vị và phạm vi.
-6. Các phần đã có điều kiện từ pilot được xử lý hoặc vẫn nằm ngoài phạm vi phụ thuộc.
+1. Telemetry arrives at the right site/org with required identifiers.
+2. Critical error or latency scenarios can be investigated.
+3. On-call and automation run operations under chosen identities.
+4. Sampling, retention, and cross-product links behave as designed.
+5. Usage is monitored via exact sources, units, and scopes.
+6. Conditional pilot items were resolved or remain outside dependency boundaries.
 
-Bằng chứng nên được lấy từ hệ thống sau rollout thay vì chỉ tái sử dụng ảnh demo. Nếu không đạt, dùng thông tin đã ghi để xác định thay đổi cần điều chỉnh hoặc khôi phục.
+Gather evidence from the post-rollout system rather than reusing demo screenshots. If checks fail, use recorded details to guide fixes or rollbacks.
 
-### 11.3. Khi nào cần đánh giá lại?
+### 11.3. When should re-evaluation occur?
 
-Không cần rà soát mọi thứ từ đầu sau mỗi thay đổi nhỏ. Xác định các tác nhân có thể làm kết luận cũ mất hiệu lực:
+No need to redo everything from scratch after every minor tweak. Define triggers that invalidate prior conclusions:
 
-- Chuyển site, organization hoặc cách phân chia môi trường.
-- Đổi plan, kết thúc trial hoặc thay điều kiện sử dụng.
-- Nâng Agent, SDK, tracer, runtime, provider hoặc module.
-- Tính năng chuyển giai đoạn phát hành, API/field bị deprecate hoặc quyền bắt đầu được enforce.
-- Thay danh tính vận hành, scopes hoặc hạn chế truy cập tài nguyên.
-- Đổi sampling, retention, routing hoặc kết nối sang một sản phẩm khác.
-- Mở rộng tải hay số nguồn dữ liệu khiến giả định volume cũ không còn phù hợp.
+- Switching sites, organizations, or environment splits.
+- Changing plans, ending trials, or altering usage terms.
+- Upgrading Agents, SDKs, tracers, runtimes, providers, or modules.
+- Features transitioning release stages, API/field deprecations, or permission enforcement starting.
+- Changing operational identities, scopes, or resource access controls.
+- Changing sampling, retention, routing, or links into another product.
+- Traffic or emitter scaling that breaks old volume assumptions.
 
-Gắn owner với các tác nhân này. Ví dụ đội nền tảng theo dõi nâng Agent, đội ứng dụng theo dõi SDK/runtime, người quản trị tài khoản theo dõi plan/trial. Kết luận có thể được cập nhật theo phần thay đổi thay vì để toàn bộ hồ sơ nhanh chóng trở nên cũ.
+Assign owners to triggers: e.g., platform teams watch Agent upgrades, app teams watch SDK/runtime updates, account admins watch plans/trials. Conclusions update incrementally where changes occur instead of letting the entire record grow stale.
 
-## 12. Bài thực hành
+## 12. Practice exercise
 
-Chọn một khả năng dự định dùng trong Datadog: một đường điều tra APM–Logs, một loại retention, một integration hoặc một tài nguyên quản lý qua Terraform. Nếu chưa có tài khoản, thực hành phần tài liệu và đánh dấu các điều kiện tài khoản là chưa xác minh.
+Select one capability planned for Datadog: an APM–Logs investigation path, a retention mode, an integration, or a Terraform-managed resource. Without an account, complete the documentation portions and mark account checks as unverified.
 
-### 12.1. Lập bảng đánh giá một trang
+### 12.1. Create a one-page evaluation sheet
 
-1. Viết một tình huống lỗi hoặc độ trễ mà khả năng đó phải giúp điều tra.
-2. Xác định tính năng bắt buộc và phần bổ sung.
-3. Ghi site, org và nền tảng đích; không giả định từ ví dụ công khai.
-4. Mở tài liệu chính thức, chọn site/tab phù hợp và lấy requirements.
-5. Đối chiếu plan hoặc trạng thái trial nếu có thông tin; phần chưa có giữ nguyên là chưa xác minh.
-6. Ghi phiên bản thành phần thực tế và release dự kiến dùng.
-7. Liệt kê thao tác của người trực và automation để kiểm tra quyền.
-8. Thiết kế phép thử nhỏ chứng minh được đường dữ liệu và đường điều tra.
-9. Chọn chiều usage cần theo dõi khi mở rộng.
-10. Kết luận phạm vi sẵn sàng, điều kiện còn mở và owner xử lý.
+1. Write an error or latency scenario the capability must help investigate.
+2. Separate mandatory features from optional items.
+3. Record target site, org, and platform; never assume from public examples.
+4. Open official docs, pick matching site/tabs, and extract requirements.
+5. Check plan or trial status where available; leave unknowns marked unverified.
+6. Record actual component versions and planned release tags.
+7. List on-call and automation actions to check permissions.
+8. Design a small test proving both data path and investigation path.
+9. Pick usage dimensions to monitor as adoption scales.
+10. Conclude ready scope, open conditions, and action owners.
 
-Không cần bật trial, đổi gói hoặc triển khai production để hoàn thành phần đánh giá tài liệu. Nếu có môi trường thử được phép, bổ sung kết quả thực nghiệm vào đúng các ô tương ứng.
+No trials, plan changes, or production deploys are required to complete documentation evaluation. If a permitted test environment exists, fill experimental results into the corresponding cells.
 
-### 12.2. Câu hỏi tự kiểm tra kết quả
+### 12.2. Self-check questions on outputs
 
-Một người khác đọc hồ sơ cần trả lời được:
+Another reader reviewing the record should be able to answer:
 
-- Tài liệu đang nói về đúng site, nền tảng và phiên bản chưa?
-- Quyền sử dụng đã được xác nhận hay chỉ đang dựa vào trial/demo?
-- Phiên bản được chọn có thể tái hiện từ gói triển khai không?
-- Cấu hình và phép thử dùng đúng danh tính sẽ vận hành chưa?
-- Điều gì đã được chứng minh bằng dữ liệu thật, điều gì vẫn là giả định?
-- Khi điều kiện thay đổi, ai biết cần kiểm tra lại phần nào?
+- Do the docs refer to the exact site, platform, and version?
+- Are usage rights confirmed or merely relying on trial/demo access?
+- Can chosen versions be reproduced from deployment packages?
+- Did configs and tests use the actual operational identity?
+- What was proven with real data vs. what remains an assumption?
+- When conditions change, does everyone know which section needs re-checking?
 
-Kết quả tốt là một quyết định có phạm vi và bằng chứng rõ ràng. Nó giúp đội triển khai biết có thể sử dụng khả năng nào ngay, cần hoàn tất điều kiện nào trước, và sẽ theo dõi hiệu quả cùng usage ra sao khi hệ thống đi vào vận hành.
+A good outcome is a decision with clear scope and evidence. It tells deployment teams which capabilities are ready now, which prerequisites must finish first, and how effectiveness and usage will be monitored once live.

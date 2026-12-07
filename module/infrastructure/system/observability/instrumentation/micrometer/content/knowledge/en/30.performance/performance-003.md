@@ -1,14 +1,14 @@
-# Bùng nổ số meter do tag động và ảnh hưởng đến bộ nhớ
+# Meter Explosion from Dynamic Tags and Memory Impact
 
-Micrometer quản lý meter trong MeterRegistry theo định danh gồm tên meter và tập tag. Khi ứng dụng ghi nhiều lần vào cùng một định danh, registry có thể trả lại meter đã đăng ký. Nhưng nếu mỗi request tạo ra một tag value mới như user ID, request ID, session ID, timestamp hoặc URL chứa mã tài nguyên, mỗi tổ hợp mới có thể tạo thêm một meter.
+Micrometer manages meters in a `MeterRegistry` using an identity consisting of the meter name and tag set. When an application records repeatedly to the same identity, the registry can return the already-registered meter. However, if each request produces a new tag value—such as a user ID, request ID, session ID, timestamp, or a URL containing resource identifiers—each new combination can create another meter.
 
-Hiện tượng này gọi là **high cardinality**. Nó làm số meter trong JVM tăng theo lưu lượng và độ đa dạng dữ liệu, kéo theo bộ nhớ heap, garbage collection, thời gian đăng ký/tra cứu, kích thước payload export và chi phí lưu trữ của monitoring backend. Với Timer hoặc DistributionSummary có histogram, một meter logic còn có thể được xuất thành nhiều time series.
+This phenomenon is called **high cardinality**. It causes the number of meters in the JVM to grow with traffic and data diversity, driving up heap memory, garbage collection, registration/lookup time, export payload size, and monitoring backend storage costs. For a `Timer` or `DistributionSummary` with histograms, a single logical meter can also be exported as multiple time series.
 
-Trong module **OBSERVABILITY_INSTRUMENTATION_MICROMETER**, bài này giải thích cách tag động làm tăng số meter, cách ước lượng cardinality, tác động lên bộ nhớ và hiệu năng, cách phát hiện bằng HighCardinalityTagsDetector, cùng các biện pháp chuẩn hóa tag và giới hạn đăng ký meter.
+Within the **OBSERVABILITY_INSTRUMENTATION_MICROMETER** module, this lesson explains how dynamic tags increase meter counts, how to estimate cardinality, impacts on memory and performance, detection via `HighCardinalityTagsDetector`, and techniques for normalizing tags and capping meter registration.
 
-## 1. Meter được nhận diện bằng tên và tag
+## 1. Meters Are Identified by Name and Tags
 
-Ví dụ hai lần ghi sau sử dụng cùng tên và cùng tag:
+For example, these two recording calls use the same name and tags:
 
 ~~~java
 registry.counter(
@@ -22,9 +22,9 @@ registry.counter(
 ).increment();
 ~~~
 
-Cả hai lần gọi đều tìm đến cùng một meter. Việc tăng Counter lần thứ hai không tạo thêm một meter mới.
+Both calls resolve to the same meter. Incrementing the `Counter` a second time does not create a new meter.
 
-Nếu thay tag value:
+If you change a tag value:
 
 ~~~java
 registry.counter(
@@ -40,62 +40,62 @@ registry.counter(
 ).increment();
 ~~~
 
-Hai tổ hợp tag khác nhau nên tạo hai meter riêng. Nếu mỗi customer có ID riêng và hệ thống có hàng triệu customer, số meter có thể tăng gần theo số customer đã xuất hiện.
+Two different tag combinations create two distinct meters. If every customer has a unique ID and the system serves millions of customers, the meter count can grow nearly proportionally to the number of customers seen.
 
-Có thể nhớ quy tắc:
+Remember these rules:
 
-- Cùng tên và cùng tập tag: dùng lại meter đã đăng ký.
-- Cùng tên nhưng khác tag value: một meter khác.
-- Tên meter khác: một meter khác.
-- Một meter được ghi hàng triệu lần vẫn chỉ là một meter nếu name và tags không thay đổi.
+- Same name and same tag set: reuses the registered meter.
+- Same name but different tag values: a different meter.
+- Different meter name: a different meter.
+- A meter recorded millions of times remains a single meter if name and tags do not change.
 
-MeterRegistry giữ các meter đã đăng ký để tra cứu và ghi nhận. Trong một registry sống lâu, đừng kỳ vọng meter theo request sẽ tự biến mất khi request kết thúc. Thông thường meter tồn tại cùng registry cho đến khi bị loại bỏ tường minh hoặc registry được đóng.
+`MeterRegistry` retains registered meters for lookup and recording. In a long-lived registry, do not expect per-request meters to disappear automatically when a request finishes. Typically, meters live as long as the registry unless explicitly removed or the registry is closed.
 
-## 2. Cardinality là số tổ hợp giá trị tag có thể xuất hiện
+## 2. Cardinality Is the Number of Possible Tag Value Combinations
 
-Cardinality mô tả số giá trị hoặc tổ hợp giá trị khác nhau của một dimension hay tập dimension. Với meter có nhiều tag, số tổ hợp tiềm năng tăng theo tích số lượng giá trị của từng tag.
+Cardinality describes the number of distinct values or value combinations of a dimension or set of dimensions. For a meter with multiple tags, potential combinations grow as the product of the number of values for each tag.
 
-Giả sử một meter có các tag:
+Suppose a meter has these tags:
 
-| Tag | Số giá trị có thể xuất hiện |
+| Tag | Possible Values |
 |---|---:|
-| tenant | 5.000 |
+| tenant | 5,000 |
 | route | 30 |
 | method | 5 |
 | outcome | 5 |
 
-Số tổ hợp tối đa về mặt lý thuyết:
+Theoretical maximum combinations:
 
 \[
-5.000 \times 30 \times 5 \times 5 = 3.750.000
+5,000 \times 30 \times 5 \times 5 = 3,750,000
 \]
 
-Đây là giới hạn tổ hợp, không có nghĩa tất cả tổ hợp chắc chắn xuất hiện. Nhưng chỉ cần ứng dụng thực sự ghi nhận một phần đáng kể trong số đó, registry đã có thể tạo ra hàng trăm nghìn hoặc hàng triệu meter.
+This is a combinatorial upper bound, meaning not every combination necessarily occurs. Even if the application records a notable fraction of them, the registry can still end up creating hundreds of thousands or millions of meters.
 
-Một tag duy nhất như requestId có thể có hàng triệu giá trị riêng. Nếu mỗi request tạo một meter mới, số meter tăng theo số request đã quan sát. Khi kết hợp thêm status, tenant hoặc route, số tổ hợp có thể còn cao hơn.
+A single tag such as `requestId` can have millions of unique values. If every request creates a new meter, meter count scales with observed requests. Combined with `status`, `tenant`, or `route`, the combination count can climb even higher.
 
-Cardinality cần được xem xét ở cấp meter name và tập tag thực tế, không chỉ nhìn riêng từng tag. Một tag có 20 giá trị có vẻ an toàn, nhưng kết hợp với nhiều tag khác có thể tạo ra hàng triệu tổ hợp.
+Cardinality must be evaluated at the level of meter name and actual tag set together, rather than looking at each tag in isolation. A tag with 20 values may appear safe, yet combined with several other tags it can produce millions of combinations.
 
-## 3. Những tag động thường gây bùng nổ meter
+## 3. Dynamic Tags That Commonly Cause Meter Explosion
 
-Các giá trị sau thường không phù hợp làm metric tag:
+The following values are generally unsuitable as metric tags:
 
-| Tag value | Vì sao nguy hiểm | Giá trị thay thế |
+| Tag Value | Why It Is Dangerous | Alternative Value |
 |---|---|---|
-| userId, customerId | Mỗi người dùng có thể tạo một giá trị riêng | customer.tier hoặc user.type với tập hữu hạn |
-| requestId, correlationId | Gần như mỗi request có một ID riêng | Giữ trong trace/log |
-| sessionId | Mỗi phiên có thể tạo thêm meter | Loại phiên như authenticated/anonymous |
-| orderId, transactionId | Số lượng giao dịch tăng theo thời gian | order.type hoặc payment.method |
-| timestamp | Giá trị thay đổi liên tục | Khoảng thời gian hoặc time window được chuẩn hóa |
-| URL đầy đủ | URL thường chứa ID hoặc tham số động | Route template như /orders/{id} |
-| exception message | Nội dung tự do, có thể chứa dữ liệu request | Exception class hoặc error category hữu hạn |
-| SQL có literal | Mỗi giá trị truy vấn có thể khác nhau | Tên operation hoặc normalized query |
+| `userId`, `customerId` | Every user can produce a unique value | `customer.tier` or `user.type` with a finite set |
+| `requestId`, `correlationId` | Nearly every request has a unique ID | Keep in traces/logs |
+| `sessionId` | Every session can create an extra meter | Session category such as `authenticated`/`anonymous` |
+| `orderId`, `transactionId` | Transaction counts grow over time | `order.type` or `payment.method` |
+| `timestamp` | Continuously changing values | Normalized duration or time window |
+| Full URL | URLs often contain IDs or dynamic parameters | Route template such as `/orders/{id}` |
+| Exception message | Free-form text that may include request data | Exception class or bounded error category |
+| SQL with literals | Each query value can differ | Operation name or normalized query |
 
-Không phải mọi tag động đều nguy hiểm. Một tag có số lượng giá trị hữu hạn và được kiểm soát, chẳng hạn HTTP method hoặc status class, thường phù hợp. Điều cần tránh là tag value tăng theo từng thực thể hoặc từng request.
+Not all dynamic tags are dangerous. A tag with a bounded and controlled value set—such as HTTP method or status class—is generally fine. What must be avoided are tag values that grow per entity or per request.
 
-## 4. Ví dụ anti-pattern: mỗi request tạo meter riêng
+## 4. Anti-Pattern Example: Creating a Separate Meter per Request
 
-Đoạn code sau đưa URL thực tế và user ID vào tag:
+The following code puts the actual URL and user ID into tags:
 
 ~~~java
 public void recordRequest(
@@ -111,7 +111,7 @@ public void recordRequest(
 }
 ~~~
 
-Giả sử request đi tới:
+Suppose requests arrive as:
 
 ~~~text
 GET /orders/10001  userId=U-100
@@ -119,21 +119,21 @@ GET /orders/10002  userId=U-101
 GET /orders/10003  userId=U-102
 ~~~
 
-Mỗi request có thể tạo một tổ hợp uri/userId mới. Khi lưu lượng tăng, số meter và số time series cũng tăng theo.
+Each request can create a new `uri`/`userId` combination. As traffic rises, meter count and time series count rise with it.
 
-Một anti-pattern khác là đưa ID vào tên meter:
+Another anti-pattern is embedding an ID inside the meter name:
 
 ~~~java
 registry.counter("orders.created." + orderId).increment();
 ~~~
 
-Trường hợp này còn khó phát hiện hơn bằng HighCardinalityTagsDetector, vì detector nhóm các meter theo cùng tên. Nếu tên meter thay đổi liên tục, mỗi meter có thể chỉ xuất hiện một lần dưới một tên khác nhau.
+This case is even harder to detect with `HighCardinalityTagsDetector`, because the detector groups meters by identical name. If the meter name changes continuously, each meter may appear only once under a distinct name.
 
-Tên meter phải mô tả đại lượng cần đo; tag mô tả các chiều phân loại có tập giá trị hữu hạn. ID riêng của một request hoặc entity nên nằm trong trace/log hoặc hệ thống dữ liệu nghiệp vụ.
+Meter names should describe the quantity being measured; tags should describe classification dimensions with bounded value sets. Individual request or entity IDs belong in traces, logs, or business data stores.
 
-## 5. Cách viết instrumentation với tag có cardinality thấp
+## 5. Writing Instrumentation with Low-Cardinality Tags
 
-Với HTTP server, dùng route template thay vì URI thực tế. Ví dụ dưới đây dành cho Spring MVC:
+For HTTP servers, use route templates instead of raw URIs. The example below targets Spring MVC:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -181,58 +181,58 @@ public class HttpRequestMetrics {
 }
 ~~~
 
-Trong ví dụ, route được lấy từ pattern do Spring MVC cung cấp, chẳng hạn /orders/{id}. Các chiều method và outcome có tập giá trị hữu hạn. Mỗi request vẫn được đếm, nhưng các request cùng route/method/outcome sẽ dùng lại meter.
+In this example, `route` is extracted from the pattern provided by Spring MVC, such as `/orders/{id}`. The `method` and `outcome` dimensions have finite value sets. Every request is still counted, while requests sharing the same route/method/outcome reuse the meter.
 
-Trong ứng dụng dùng Spring Boot Actuator, instrumentation HTTP server tự động đã có thể cung cấp request metrics và route template. Hãy kiểm tra metrics hiện có trước khi tạo một bộ đo thủ công trùng chức năng.
+In applications using Spring Boot Actuator, automatic HTTP server instrumentation may already provide request metrics and route templates. Check existing metrics before creating manual instrumentation that duplicates functionality.
 
-Nếu cần phân tích request cụ thể, giữ request ID hoặc user ID trong trace/log. Với Observation, dùng high-cardinality key-value cho dữ liệu chi tiết và low-cardinality key-value cho dữ liệu được phép chuyển thành metric tags.
+If you need to analyze specific requests, keep `requestId` or `userId` in traces/logs. With `Observation`, use high-cardinality key-values for detailed data and low-cardinality key-values for data permitted to become metric tags.
 
-## 6. Ước lượng số meter trước khi triển khai
+## 6. Estimating Meter Count Before Deployment
 
-Trước khi thêm một tag, hãy liệt kê tập giá trị có thể xuất hiện và ước lượng số tổ hợp.
+Before adding a tag, list its possible values and estimate the number of combinations.
 
-Ví dụ:
+Example:
 
-| Tag | Giá trị dự kiến | Cardinality |
+| Tag | Expected Values | Cardinality |
 |---|---|---:|
 | method | GET, POST, PUT, DELETE, OTHER | 5 |
-| route | Các route template của ứng dụng | 40 |
+| route | Application route templates | 40 |
 | outcome | 2xx, 3xx, 4xx, 5xx | 4 |
-| region | Các region triển khai | 3 |
+| region | Deployment regions | 3 |
 
-Số tổ hợp tối đa:
+Maximum combinations:
 
 \[
-5 \times 40 \times 4 \times 3 = 2.400
+5 \times 40 \times 4 \times 3 = 2,400
 \]
 
-Đây là con số dễ kiểm soát hơn nhiều so với việc thêm userId có hàng trăm nghìn giá trị.
+This number is far easier to manage than adding `userId` with hundreds of thousands of values.
 
-Công thức ước lượng:
+Estimation formula:
 
 \[
 N_{\text{meters}} \leq
 \prod_{i=1}^{k} C_i
 \]
 
-Trong đó C_i là số giá trị có thể xuất hiện của tag thứ i. Số meter thực tế bằng số tổ hợp name/tag khác nhau đã được đăng ký, nên có thể thấp hơn giới hạn lý thuyết.
+Where \(C_i\) is the number of possible values of tag \(i\). Actual meter count equals the number of distinct registered name/tag combinations, so it can be lower than the theoretical upper bound.
 
-Cần cộng thêm các meter name khác nhau và những meter được sinh bởi binder hoặc instrumentation tự động. Nếu dùng nhiều MeterRegistry trong CompositeMeterRegistry, mỗi registry đích còn duy trì cấu trúc meter riêng của nó.
+You must also add different meter names and meters generated by binders or auto-instrumentation. If multiple `MeterRegistry` instances are used in a `CompositeMeterRegistry`, each target registry maintains its own meter structures.
 
-## 7. Ảnh hưởng đến bộ nhớ heap
+## 7. Impact on Heap Memory
 
-Mỗi meter được đăng ký có thể cần các cấu trúc dữ liệu như:
+Each registered meter may require data structures such as:
 
-- Đối tượng meter cụ thể: Counter, Gauge, Timer hoặc DistributionSummary.
-- Meter.Id lưu tên và tag.
-- Các đối tượng tag và cấu trúc collection chứa tag.
-- Entry trong map của MeterRegistry để tra cứu meter.
-- Trạng thái đo lường như bộ đếm, bộ tích lũy hoặc bộ đệm thống kê.
-- Trạng thái riêng của registry/exporter.
+- The concrete meter object: `Counter`, `Gauge`, `Timer`, or `DistributionSummary`.
+- `Meter.Id` storing the name and tags.
+- Tag objects and collections holding tags.
+- Map entries in `MeterRegistry` for meter lookups.
+- Measurement state such as counters, accumulators, or statistical buffers.
+- Registry/exporter-specific state.
 
-Vì vậy, tăng số meter đồng nghĩa với tăng số đối tượng sống trong heap. Không có một con số byte cố định cho mỗi meter áp dụng được cho mọi ứng dụng: kích thước phụ thuộc loại meter, số tag, registry, thống kê phân phối, JVM và phiên bản thư viện.
+Thus, increasing meter count means increasing live objects on the heap. There is no single fixed byte count per meter applicable to every application: size depends on meter type, tag count, registry, distribution statistics, JVM, and library version.
 
-Có thể mô hình hóa định tính:
+This can be modeled qualitatively:
 
 \[
 M_{\text{heap}} \approx
@@ -242,51 +242,51 @@ M_{\text{average meter}}
 M_{\text{registry/exporter}}
 \]
 
-Đây chỉ là mô hình ước lượng xu hướng, không phải công thức tính dung lượng chính xác. Timer có histogram hoặc percentile thường cần trạng thái lớn hơn một Counter đơn giản.
+This is only a trend estimation model, not an exact capacity formula. A `Timer` with histograms or percentiles usually requires more state than a simple `Counter`.
 
-Khi meter được tạo theo từng request, heap có thể tăng dần theo thời gian dù lượng request đang xử lý đồng thời không tăng. Đây là lý do high cardinality đôi khi trông giống memory leak.
+When meters are created per request, heap usage can steadily rise over time even when concurrent request volume does not increase. This is why high cardinality sometimes looks like a memory leak.
 
-## 8. Histogram làm tăng số time series được xuất
+## 8. Histograms Multiply Exported Time Series
 
-Cần phân biệt số meter trong JVM với số time series ở backend.
+Distinguish the number of meters in the JVM from the number of time series at the backend.
 
-Một Timer có histogram có thể được xuất thành nhiều series: bucket, count, sum và các thống kê bổ sung tùy registry/backend. DistributionSummary cũng có thể có nhiều series khi bật histogram.
+A `Timer` with a histogram can be exported as many series: buckets, `count`, `sum`, and additional statistics depending on the registry/backend. `DistributionSummary` can also emit multiple series when histograms are enabled.
 
-Ví dụ, nếu một Timer có hàng nghìn tổ hợp tag và histogram được cấu hình nhiều bucket, số series backend nhận được có thể lớn hơn số meter logic nhiều lần.
+For example, if a `Timer` has thousands of tag combinations and its histogram is configured with many buckets, the number of series received by the backend can be many times larger than the number of logical meters.
 
-Tác động xuất hiện ở cả hai phía:
+Impact appears on both sides:
 
-- JVM giữ trạng thái meter và thống kê phân phối.
-- Exporter phải tạo và serialize nhiều sample hơn.
-- Payload scrape hoặc push lớn hơn.
-- Backend phải lập chỉ mục nhiều label set và lưu nhiều series.
-- Truy vấn, dashboard và rule cảnh báo cần xử lý nhiều chuỗi hơn.
+- The JVM retains meter state and distribution statistics.
+- The exporter must generate and serialize more samples.
+- Scrape or push payloads become larger.
+- The backend must index more label sets and store more series.
+- Queries, dashboards, and alert rules must process more series.
 
-Không thể lấy số meter rồi mặc định đó là số time series cuối cùng. Hãy kiểm tra loại meter, cấu hình histogram và cách backend biểu diễn metric.
+You cannot take the meter count and assume it equals the final time series count. Inspect the meter type, histogram configuration, and how the backend represents metrics.
 
-## 9. Ảnh hưởng đến CPU, garbage collection và export
+## 9. Impact on CPU, Garbage Collection, and Export
 
-High cardinality tác động lên hiệu năng qua nhiều đường:
+High cardinality impacts performance across multiple paths:
 
-| Khu vực | Tác động |
+| Area | Impact |
 |---|---|
-| Đăng ký meter | Tạo object, chuẩn hóa tag, chạy MeterFilter và cập nhật map |
-| Tra cứu meter | Mỗi lần ghi phải tra cứu theo ID nếu instrumentation dùng tag động |
-| Heap | Nhiều Meter, Id, tag và trạng thái thống kê tồn tại lâu |
-| Garbage collection | Tạo nhiều meter/tag mới làm tăng allocation và áp lực GC |
-| Scrape/export | Nhiều series làm tăng thời gian tạo response và serialize |
-| Mạng | Payload metrics lớn hơn |
-| Monitoring backend | Tăng index, metadata, ingestion, storage và query cost |
+| Meter registration | Object creation, tag normalization, running `MeterFilter`, and map updates |
+| Meter lookup | Every write must look up by ID if instrumentation uses dynamic tags |
+| Heap | Many long-lived `Meter`, `Id`, tag, and statistical state objects |
+| Garbage collection | Creating many new meters/tags increases allocations and GC pressure |
+| Scrape/export | More series increase response generation and serialization time |
+| Network | Larger metrics payloads |
+| Monitoring backend | Higher index, metadata, ingestion, storage, and query costs |
 
-Micrometer khuyến nghị giữ số meter được tạo ở mức có giới hạn. Khi name và tag không đổi, có thể lưu tham chiếu meter trong field để tránh tra cứu lặp lại trên đường ghi rất nóng. Khi tag value thay đổi nhưng nằm trong một tập hữu hạn, registry có thể tra cứu và dùng lại meter tương ứng.
+Micrometer recommends keeping created meters bounded. When names and tags do not change, you can store meter references in fields to avoid repeated lookups on very hot write paths. When tag values vary within a finite set, the registry can look up and reuse the corresponding meter.
 
-Không nên cố tối ưu chi phí lookup bằng cách giữ một map không giới hạn theo user ID hoặc request ID. Điều đó chỉ chuyển nơi lưu cardinality từ MeterRegistry sang map của ứng dụng và vẫn tiêu thụ bộ nhớ.
+Do not try to optimize lookup cost by keeping an unbounded map keyed by `userId` or `requestId`. That simply shifts cardinality storage from `MeterRegistry` into an application map and still consumes memory.
 
-## 10. HighCardinalityTagsDetector phát hiện meter tăng bất thường
+## 10. HighCardinalityTagsDetector Detects Abnormal Meter Growth
 
-Micrometer cung cấp HighCardinalityTagsDetector để tìm tên meter có số lượng meter vượt ngưỡng. Detector đếm số meter cùng tên trong registry và cảnh báo khi số lượng vượt threshold.
+Micrometer provides `HighCardinalityTagsDetector` to identify meter names whose meter counts exceed a threshold. The detector counts meters sharing the same name in the registry and warns when the count exceeds `threshold`.
 
-Cấu hình giám sát định kỳ theo API Micrometer 1.18:
+Configuring periodic monitoring with the Micrometer 1.18 API:
 
 ~~~java
 import java.time.Duration;
@@ -307,41 +307,41 @@ public class CardinalityMonitoring {
 }
 ~~~
 
-Trong ví dụ, detector kiểm tra định kỳ và cảnh báo khi một tên meter có hơn 1.000 meter tương ứng. Ngưỡng này chỉ là ví dụ; cần chọn theo quy mô ứng dụng và ngân sách bộ nhớ.
+In this example, the detector checks periodically and alerts when a meter name has more than 1,000 meters. This threshold is only an example; pick it according to application scale and memory budget.
 
-Có thể bật mặc định bằng:
+You can enable defaults with:
 
 ~~~java
 registry.config().withHighCardinalityTagsDetector();
 ~~~
 
-Khi cấu hình qua MeterRegistry, registry quản lý vòng đời detector. Nếu tự tạo detector độc lập để kiểm tra một lần, phải đóng detector sau khi dùng.
+When configured via `MeterRegistry`, the registry manages the detector lifecycle. If you construct a standalone detector for a one-off check, you must close the detector after use.
 
-Detector giúp tìm tên meter có nhiều tổ hợp tag. Nó không tự sửa tag và cũng không tự ngăn meter mới được đăng ký. Dùng nó như công cụ phát hiện, kết hợp với filter và sửa instrumentation để phòng ngừa.
+The detector helps locate meter names with many tag combinations. It does not automatically fix tags or block new meter registrations. Use it as a detection tool, combined with filters and instrumentation fixes for prevention.
 
-## 11. Giới hạn của HighCardinalityTagsDetector
+## 11. Limitations of HighCardinalityTagsDetector
 
-Detector có các giới hạn cần hiểu:
+Understand the detector's limitations:
 
-- Nó đếm meter cùng tên, nên không phát hiện tốt trường hợp metric name thay đổi theo từng request.
-- Nó không phát hiện mọi nguồn memory leak khác.
-- Nếu số meter chưa vượt threshold, detector chưa cảnh báo.
-- Nó có thể trả về meter đầu tiên vượt ngưỡng; nếu nhiều meter có vấn đề, cần điều tra và xử lý lần lượt.
-- Threshold là heuristic, không phải giới hạn bộ nhớ được bảo đảm.
+- It counts meters sharing a name, so it does not detect cases where the metric name changes on every request.
+- It does not detect other sources of memory leaks.
+- Until the meter count exceeds `threshold`, the detector does not warn.
+- It may return the first meter exceeding the threshold; if multiple meters have issues, investigate and fix them iteratively.
+- The threshold is a heuristic, not a guaranteed memory limit.
 
-Ví dụ metric name động:
+Example of a dynamic metric name:
 
 ~~~java
 registry.counter("request." + requestId).increment();
 ~~~
 
-Mỗi tên chỉ có một meter nên detector đếm theo tên sẽ không thấy một tên nào vượt ngưỡng. Vì vậy, giữ metric name ổn định là điều kiện quan trọng để detector có ích.
+Each name has only one meter, so counting by name will not see any name exceed the threshold. Therefore, keeping metric names stable is essential for the detector to be effective.
 
-Không tăng threshold chỉ để làm mất cảnh báo. Hãy kiểm tra meter name, tag values và nguồn tạo meter trước khi thay đổi ngưỡng.
+Do not raise the threshold just to silence warnings. Inspect meter names, tag values, and meter creation sites before adjusting thresholds.
 
-## 12. Dùng detector trong kiểm thử instrumentation
+## 12. Using the Detector in Instrumentation Tests
 
-Có thể tạo nhiều meter với userId khác nhau rồi xác nhận detector tìm thấy tên meter có cardinality cao:
+You can create multiple meters with different `userId` values and assert that the detector identifies the high-cardinality meter name:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -383,13 +383,13 @@ class MeterCardinalityTest {
 }
 ~~~
 
-Bài test xác nhận 15 giá trị userId đã tạo 15 meter có cùng tên và detector nhận diện được tên đó. Trong dự án thực tế, thêm test cho instrumentation đã chuẩn hóa để xác nhận số meter không tăng theo số user hoặc request.
+This test confirms that 15 `userId` values created 15 meters with the same name and that the detector identifies that name. In real projects, add tests for normalized instrumentation to verify that meter counts do not grow with the number of users or requests.
 
-Detector không thay thế assertion cardinality trong test. Với meter name động, hãy kiểm tra cả tổng số meter hoặc danh sách meter đã đăng ký.
+The detector does not replace cardinality assertions in tests. For dynamic meter names, also assert total meter count or inspect the list of registered meters.
 
-## 13. Loại bỏ tag không cần thiết bằng MeterFilter
+## 13. Dropping Unnecessary Tags with MeterFilter
 
-Nếu không kiểm soát được instrumentation tạo tag có cardinality cao, có thể bỏ tag đó ở registry:
+If you cannot modify the instrumentation producing high-cardinality tags, you can strip that tag at the registry level:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -404,15 +404,15 @@ public class MeterFilterConfiguration {
 }
 ~~~
 
-Filter này loại tag key userId khỏi meter ID. Các meter trước đây khác nhau chỉ vì userId có thể được gom về cùng định danh sau khi filter áp dụng cho các lần đăng ký mới.
+This filter removes the `userId` tag key from meter IDs. Meters that previously differed only by `userId` can collapse into the same identity once the filter applies to new registrations.
 
-Đây là biện pháp khẩn cấp khi không thể sửa instrumentation ngay. Trước khi loại tag, xác nhận dashboard và truy vấn có thực sự cần chiều phân tích đó không. Việc bỏ tag làm mất khả năng phân tách theo userId trong metrics, nhưng dữ liệu định danh có thể được giữ trong trace/log.
+This is an emergency measure when instrumentation cannot be fixed immediately. Before dropping a tag, verify whether dashboards and queries actually rely on that breakdown dimension. Dropping the tag removes per-`userId` slicing in metrics, while identifying data can still be retained in traces/logs.
 
-Đăng ký filter trước khi meter được tạo. Meter đã tồn tại không tự động biến mất hoặc được xây dựng lại chỉ vì thêm filter sau đó.
+Register filters before meters are created. Existing meters do not automatically disappear or get rebuilt just because a filter is added afterward.
 
-## 14. Giới hạn số tag value bằng maximumAllowableTags
+## 14. Limiting Tag Values with maximumAllowableTags
 
-MeterFilter.maximumAllowableTags đặt giới hạn cho số giá trị của một tag key trên những meter có tên khớp prefix:
+`MeterFilter.maximumAllowableTags` caps the number of distinct values for a tag key on meters whose names match a prefix:
 
 ~~~java
 registry.config().meterFilter(
@@ -425,15 +425,15 @@ registry.config().meterFilter(
 );
 ~~~
 
-Trong ví dụ, tối đa 100 giá trị route được chấp nhận cho các meter khớp prefix http.server.requests. Khi vượt giới hạn, meter mới có route value ngoài ngưỡng sẽ bị deny.
+In this example, at most 100 `route` values are accepted for meters matching the `http.server.requests` prefix. Once the limit is exceeded, new meters with additional `route` values will be denied.
 
-Có thể dùng một MeterFilter tùy chỉnh làm onMaxReached để log hoặc xử lý riêng. Hãy giới hạn tần suất log; nếu mỗi request bị từ chối đều tạo một log warning, chính cơ chế bảo vệ có thể tạo thêm áp lực.
+You can supply a custom `MeterFilter` as `onMaxReached` to log or handle overflow separately. Rate-limit logging; if every rejected request emits a warning log, the safeguard itself can create extra pressure.
 
-Giới hạn này chỉ kiểm soát một tag key. Nếu meter có nhiều tag khác cũng có cardinality cao, tổng số tổ hợp vẫn có thể lớn. Vì vậy, phải kiểm soát từng chiều và kiểm tra tổng số meter.
+This limit only controls a single tag key. If a meter has other high-cardinality tags, total combinations can still grow large. Therefore, control every dimension and monitor total meter count.
 
-## 15. Đặt giới hạn tổng số meter bằng maximumAllowableMetrics
+## 15. Capping Total Meters with maximumAllowableMetrics
 
-Có thể thêm giới hạn tổng số meter cho registry:
+You can add a total meter limit to the registry:
 
 ~~~java
 registry.config().meterFilter(
@@ -441,22 +441,22 @@ registry.config().meterFilter(
 );
 ~~~
 
-Khi registry đạt giới hạn, các meter mới sẽ bị từ chối. Đây là hàng rào cuối để tránh số meter tăng không kiểm soát.
+When the registry reaches the limit, new meters are denied. This is a last line of defense against unbounded meter growth.
 
-Cần thận trọng với giới hạn toàn cục:
+Be cautious with global limits:
 
-- Meter đăng ký trước khi đạt ngưỡng vẫn tồn tại.
-- Meter đăng ký sau khi chạm ngưỡng có thể bị từ chối, kể cả meter quan trọng.
-- Kết quả phụ thuộc thứ tự meter được đăng ký.
-- Ứng dụng vẫn có thể gọi Counter/Timer NOOP; số liệu bị từ chối sẽ không được ghi.
+- Meters registered before reaching the threshold remain present.
+- Meters registered after hitting the threshold may be rejected, including critical meters.
+- The outcome depends on meter registration order.
+- The application may still interact with NOOP `Counter`/`Timer` instances; rejected metrics will not be recorded.
 
-Không dùng maximumAllowableMetrics để thay thế việc thiết kế tag đúng. Đặt giới hạn quá thấp có thể làm mất các metrics quan trọng khi ứng dụng khởi động hoặc khi có nhiều binder được kích hoạt.
+Do not use `maximumAllowableMetrics` as a substitute for proper tag design. Setting the limit too low can drop vital metrics during startup or when many binders are active.
 
-## 16. Chuẩn hóa tag value trước khi đăng ký meter
+## 16. Normalizing Tag Values Before Registering Meters
 
-Một cách tốt hơn là ánh xạ dữ liệu đầu vào về tập giá trị hữu hạn trước khi ghi meter.
+A better approach is mapping input data into a finite set of values before recording metrics.
 
-Ví dụ chuẩn hóa status:
+Example of status normalization:
 
 ~~~java
 private String normalizeStatus(int status) {
@@ -476,7 +476,7 @@ private String normalizeStatus(int status) {
 }
 ~~~
 
-Ví dụ chuẩn hóa loại khách hàng:
+Example of normalizing customer tier:
 
 ~~~java
 private String normalizeCustomerTier(String tier) {
@@ -487,13 +487,13 @@ private String normalizeCustomerTier(String tier) {
 }
 ~~~
 
-Các giá trị lạ hoặc không hợp lệ được gom vào OTHER. Điều này giúp bảo vệ registry trước input bất thường và tránh việc một tag có thể nhận hàng triệu giá trị ngoài dự kiến.
+Unexpected or invalid values are grouped into `OTHER`. This protects the registry from anomalous inputs and prevents a tag from receiving millions of unintended values.
 
-Không chuẩn hóa bằng cách cắt chuỗi tùy tiện nếu điều đó làm các nhóm nghiệp vụ bị trộn lẫn không có ý nghĩa. Hãy định nghĩa category theo câu hỏi vận hành mà dashboard cần trả lời.
+Do not normalize by arbitrarily truncating strings if doing so merges business groups meaninglessly. Define categories based on the operational questions dashboards must answer.
 
-## 17. Dùng Observation để giữ dữ liệu chi tiết mà không tăng metric cardinality
+## 17. Using Observation to Preserve Detailed Data Without Increasing Metric Cardinality
 
-Nếu cần liên kết một metric với một request hoặc entity cụ thể, Observation API phân biệt low-cardinality và high-cardinality key-value:
+When you need to correlate a metric with a specific request or entity, the `Observation` API distinguishes low-cardinality and high-cardinality key-values:
 
 ~~~java
 Observation observation = Observation.createNotStarted(
@@ -506,65 +506,65 @@ Observation observation = Observation.createNotStarted(
 .highCardinalityKeyValue("customer.id", customerId);
 ~~~
 
-Low-cardinality key-value có thể được dùng làm metric tags. High-cardinality key-value dành cho handler hoặc backend có thể xử lý dữ liệu chi tiết như tracing và logging; DefaultMeterObservationHandler không đưa chúng vào metric tags.
+Low-cardinality key-values can be used as metric tags. High-cardinality key-values are intended for handlers or backends capable of handling granular data such as tracing and logging; `DefaultMeterObservationHandler` does not emit them as metric tags.
 
-Trace ID nên được liên kết với metrics qua exemplar khi registry/backend hỗ trợ, thay vì thêm trace ID thành tag của Timer hoặc Counter. Cách này cho phép chọn một mẫu metric để mở trace cụ thể mà không tạo time series theo từng trace.
+Trace IDs should be linked to metrics via exemplars when supported by the registry/backend, rather than adding trace IDs as `Timer` or `Counter` tags. This lets you pick a metric sample to open a specific trace without creating per-trace time series.
 
-## 18. Phân biệt meter growth với memory leak khác
+## 18. Distinguishing Meter Growth from Other Memory Leaks
 
-Khi heap tăng theo thời gian, không nên mặc định nguyên nhân là high cardinality. Hãy đối chiếu nhiều tín hiệu:
+When heap usage grows over time, do not assume high cardinality is the cause by default. Cross-check multiple signals:
 
-| Dấu hiệu | Khả năng cần kiểm tra |
+| Symptom | Possibility to Investigate |
 |---|---|
-| Số meter trong registry tăng liên tục | Tag value hoặc metric name động |
-| Meter cùng tên tăng theo user/request | High-cardinality tag |
-| Meter name khác nhau tăng nhanh | Metric name được tạo động |
-| Meter count ổn định nhưng heap vẫn tăng | Memory leak ở component khác, queue, cache hoặc object nghiệp vụ |
-| Meter count ổn định nhưng export chậm | Histogram, số bucket, registry/backend hoặc network |
-| Heap tăng theo số histogram meter | Distribution state và cấu hình percentile/histogram |
-| Mỗi instance có số meter hợp lý nhưng tổng backend rất lớn | Nhân số series theo số instance, deployment hoặc registry đích |
+| Meter count in registry grows continuously | Dynamic tag values or metric names |
+| Meters with the same name grow with users/requests | High-cardinality tag |
+| Distinct meter names grow rapidly | Dynamically constructed metric names |
+| Meter count is stable yet heap keeps rising | Memory leak in another component, queue, cache, or business objects |
+| Meter count is stable yet export is slow | Histograms, bucket count, registry/backend, or network |
+| Heap grows with number of histogram meters | Distribution state and percentile/histogram settings |
+| Each instance has reasonable meters yet backend total is huge | Series multiplied across instances, deployments, or target registries |
 
-Có thể quan sát số meter bằng registry.getMeters().size() trong chẩn đoán hoặc test. Kết hợp với heap dump/JFR để kiểm tra các lớp meter, Meter.Id, Tag, map entry và đối tượng phân phối. Đừng dựa vào một chỉ số heap tổng để kết luận.
+You can observe meter count via `registry.getMeters().size()` in diagnostics or tests. Combine with heap dumps or JFR to inspect meter classes, `Meter.Id`, `Tag`, map entries, and distribution objects. Do not rely on a single overall heap metric to draw conclusions.
 
-Nếu dùng CompositeMeterRegistry, mỗi registry đích có thể giữ bản đăng ký riêng. Số registry và cấu hình thống kê cũng ảnh hưởng tổng bộ nhớ.
+If using `CompositeMeterRegistry`, each target registry can maintain its own registrations. Registry count and statistics settings also contribute to total memory usage.
 
-## 19. Quy trình xử lý khi số meter tăng bất thường
+## 19. Workflow When Meter Count Grows Abnormally
 
-Khi phát hiện heap tăng hoặc số meter tăng nhanh:
+When you detect rising heap or rapid meter growth:
 
-1. Đọc cảnh báo HighCardinalityTagsDetector và xác định meter name bị ảnh hưởng.
-2. Liệt kê tag keys và số lượng tag values khác nhau.
-3. Tìm vị trí instrumentation tạo tag hoặc tên meter đó.
-4. Xác định tag value nào là ID, timestamp, URL đầy đủ hoặc dữ liệu tự do.
-5. Thay bằng route template, category hoặc outcome hữu hạn.
-6. Chuyển định danh chi tiết sang trace/log hoặc high-cardinality Observation key-value.
-7. Thêm MeterFilter giới hạn tag/metrics nếu cần hàng rào bảo vệ.
-8. Viết test để xác nhận số meter bị chặn ở mức dự kiến.
-9. Quan sát heap, GC, meter count, payload export và backend series sau khi triển khai.
+1. Read `HighCardinalityTagsDetector` warnings and identify affected meter names.
+2. List tag keys and distinct tag value counts.
+3. Locate the instrumentation site producing those tags or meter names.
+4. Identify which tag values are IDs, timestamps, full URLs, or free-form data.
+5. Replace them with route templates, categories, or bounded outcomes.
+6. Move granular identifiers to traces/logs or high-cardinality `Observation` key-values.
+7. Add `MeterFilter` tag/meter caps if guardrails are needed.
+8. Write tests confirming meter count stays capped at expected levels.
+9. Monitor heap, GC, meter count, export payloads, and backend series after deployment.
 
-Nếu meter cũ đã được tạo trong một registry đang chạy, thêm filter không nhất thiết loại bỏ các meter đó. Có thể cần loại bỏ meter phù hợp bằng API registry hoặc khởi động lại instance sau khi sửa instrumentation. Việc xóa meter trong runtime phải được cân nhắc vì có thể làm gián đoạn chuỗi dữ liệu và dashboard.
+If old meters were already created in a running registry, adding a filter does not necessarily remove them. You may need to remove matching meters via the registry API or restart instances after fixing instrumentation. Removing meters at runtime must be weighed carefully because it can disrupt time series continuity and dashboards.
 
-## 20. Checklist thiết kế tag và quản lý bộ nhớ
+## 20. Tag Design and Memory Management Checklist
 
-Trước khi đưa instrumentation vào production, xác nhận:
+Before shipping instrumentation to production, verify:
 
-- Metric name ổn định, không chứa request ID hoặc entity ID.
-- Tag value có tập giá trị hữu hạn và đã được chuẩn hóa.
-- Không đưa userId, requestId, sessionId, traceId hoặc timestamp vào metric tag.
-- URL được thay bằng route template.
-- Exception được phân loại bằng exception class hoặc error category hữu hạn, không dùng message.
-- Đã ước lượng tích số cardinality của các tag kết hợp.
-- Đã đánh giá số series tăng thêm khi bật histogram hoặc percentile.
-- MeterRegistry và số registry đích được tính đến trong ngân sách heap.
-- MeterFilter được đăng ký trước khi meter tạo ra.
-- maximumAllowableTags và maximumAllowableMetrics chỉ dùng như guardrail.
-- HighCardinalityTagsDetector được bật phù hợp và có threshold hợp lý.
-- Test xác nhận số meter không tăng theo số request hoặc user.
-- Heap/JFR và backend được quan sát khi chạy tải đại diện.
+- Metric names are stable and contain no request IDs or entity IDs.
+- Tag values come from a finite set and are normalized.
+- `userId`, `requestId`, `sessionId`, `traceId`, and timestamps are not placed into metric tags.
+- URLs are replaced with route templates.
+- Exceptions are classified by exception class or a bounded error category, never messages.
+- The Cartesian product of combined tag cardinalities has been estimated.
+- Extra series introduced by histograms or percentiles have been accounted for.
+- `MeterRegistry` and the number of target registries are factored into the heap budget.
+- `MeterFilter`s are registered before meters are created.
+- `maximumAllowableTags` and `maximumAllowableMetrics` are used solely as guardrails.
+- `HighCardinalityTagsDetector` is enabled appropriately with reasonable thresholds.
+- Tests confirm meter count does not increase with request or user volume.
+- Heap/JFR and backend metrics are observed under representative load.
 
-Bùng nổ meter xảy ra khi instrumentation biến dữ liệu riêng của từng request hoặc entity thành một phần của định danh meter. Mỗi tổ hợp name/tag mới có thể tạo thêm đối tượng trong registry; histogram còn làm tăng số series được xuất. Giữ metric name ổn định, chuẩn hóa tag, đưa dữ liệu chi tiết sang trace/log, bật detector và đặt guardrail phù hợp sẽ giúp kiểm soát heap, garbage collection và chi phí monitoring backend.
+Meter explosion happens when instrumentation turns per-request or per-entity data into part of the meter identity. Every new name/tag combination can allocate more objects in the registry; histograms multiply exported series further. Keeping metric names stable, normalizing tags, shifting granular data to traces/logs, enabling detectors, and setting proper guardrails keep heap, garbage collection, and monitoring backend costs under control.
 
-## Tài liệu tham khảo
+## References
 
 - [Micrometer - High Cardinality Tags Detector](https://docs.micrometer.io/micrometer/reference/concepts/high-cardinality-tags-detector.html)
 - [Micrometer - Meter Filters](https://docs.micrometer.io/micrometer/reference/concepts/meter-filters.html)

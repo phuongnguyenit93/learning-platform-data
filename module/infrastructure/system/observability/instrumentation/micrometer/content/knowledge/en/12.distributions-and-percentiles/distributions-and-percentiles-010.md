@@ -1,82 +1,82 @@
-# Ảnh hưởng của khoảng dừng JVM và cấu hình bù sai lệch khi lấy mẫu độ trễ
+# Impact of JVM Pauses and Skew Compensation Configuration When Sampling Latency
 
-Khi JVM tạm ngừng thực thi ứng dụng, chẳng hạn trong một đợt garbage collection kiểu stop-the-world, luồng xử lý request có thể bị dừng trong một khoảng thời gian. Nếu hệ thống chỉ ghi nhận những request thực sự được xử lý và hoàn tất, phân phối độ trễ quan sát được đôi khi không phản ánh đầy đủ thời gian chờ mà người dùng trải qua. Hiện tượng thiếu các mẫu độ trễ do hệ thống bị pause được gọi là **coordinated omission**.
+When the JVM pauses application execution—such as during a stop-the-world garbage collection event—request-processing threads can be halted for an interval. If the system records only requests that were actually processed and completed, the observed latency distribution sometimes fails to fully reflect the wait time users experienced. The phenomenon of missing latency samples because the system was paused is called **coordinated omission**.
 
-Micrometer hỗ trợ bù sai lệch này cho thống kê phân phối của `Timer` thông qua cơ chế pause detection. `ClockDriftPauseDetector` theo dõi độ lệch đồng hồ để phát hiện các khoảng dừng và bổ sung các mẫu độ trễ ước lượng vào thống kê phân phối. `NoPauseDetector` không thực hiện bước bù này và là lựa chọn mặc định trong các phiên bản Micrometer hiện đại. Muốn bật phát hiện khoảng dừng, ứng dụng cần cấu hình detector và đưa thư viện `LatencyUtils` vào runtime classpath.
+Micrometer supports compensating for this skew in `Timer` distribution statistics through pause detection. `ClockDriftPauseDetector` monitors clock drift to detect pauses and injects estimated latency samples into distribution statistics. `NoPauseDetector` performs no compensation and is the default in modern Micrometer versions. To enable pause detection, the application must configure the detector and include the `LatencyUtils` library on the runtime classpath.
 
-Trong module `OBSERVABILITY_INSTRUMENTATION_MICROMETER`, hiểu đúng cơ chế này giúp diễn giải percentile, histogram và SLO chính xác hơn khi ứng dụng chịu GC pause, CPU starvation hoặc các khoảng ngừng thực thi khác. Đây là một phép hiệu chỉnh thống kê, không phải cơ chế loại bỏ pause hay thay thế việc điều tra nguyên nhân JVM.
+In the `OBSERVABILITY_INSTRUMENTATION_MICROMETER` module, understanding this mechanism helps interpret percentiles, histograms, and SLOs more accurately when applications experience GC pauses, CPU starvation, or other execution halts. This is a statistical correction, not a mechanism that eliminates pauses or replaces investigating JVM root causes.
 
-## 1. JVM pause làm sai lệch số đo độ trễ như thế nào?
+## 1. How do JVM pauses skew latency measurements?
 
-Một ứng dụng Java có thể gặp những khoảng thời gian mà các luồng ứng dụng không được chạy bình thường. Các nguyên nhân thường gặp gồm:
+A Java application can encounter intervals where application threads do not execute normally. Common causes include:
 
-- Stop-the-world garbage collection: JVM tạm dừng các luồng ứng dụng để thực hiện một số pha của GC.
-- Safepoint hoặc hoạt động runtime: JVM cần đưa các luồng đến trạng thái an toàn để thực hiện một số thao tác nội bộ.
-- CPU starvation hoặc scheduler delay: tiến trình không được hệ điều hành cấp CPU đủ nhanh.
-- Tạm dừng tiến trình hoặc máy ảo: container bị throttling, máy chủ quá tải hoặc môi trường chạy bị suspend.
+- Stop-the-world garbage collection: the JVM halts application threads to execute certain GC phases.
+- Safepoints or runtime operations: the JVM must bring threads to a safe state to perform internal operations.
+- CPU starvation or scheduler delay: the OS does not schedule CPU time to the process quickly enough.
+- Process or VM suspension: container throttling, host overload, or suspended runtime environments.
 
-Một request bắt đầu trước khi pause và hoàn tất sau khi pause thường có thời gian đo bao gồm cả khoảng dừng đó. Tuy nhiên, các request dự kiến được xử lý trong thời gian pause có thể chưa bắt đầu hoặc chưa được tạo ra, tùy cách tải được gửi đến ứng dụng. Nếu chỉ nhìn các request đã được ghi nhận, phân phối có thể thiếu những độ trễ đáng lẽ phải xuất hiện.
+A request that starts before a pause and finishes after the pause typically includes that pause duration in its measured time. However, requests that would have been processed during the pause may not have started or even been generated, depending on how load is sent to the application. Looking solely at recorded requests can leave the distribution missing latencies that should have appeared.
 
-### Ví dụ về coordinated omission
+### Coordinated omission example
 
-Giả sử một client tạo request theo mô hình đóng: gửi request tiếp theo sau khi request trước hoàn tất. Bình thường, một request mất 10 ms. Sau đó JVM pause trong 1 giây.
+Suppose a client generates requests in a closed-loop model: sending the next request only after the previous request finishes. Normally, a request takes 10 ms. Then the JVM pauses for 1 second.
 
-Trong khoảng pause, client không gửi thêm request vì nó đang chờ request trước hoàn tất. Khi JVM hoạt động trở lại, request đang chờ có thể hoàn tất sau khoảng 1 giây; client mới tiếp tục gửi request tiếp theo. Các request đáng lẽ được gửi trong khoảng 1 giây đó không tồn tại dưới dạng các mẫu độc lập trong phép đo.
+During the pause, the client sends no additional requests because it is waiting for the prior request to complete. When the JVM resumes, the waiting request finishes after roughly 1 second; only then does the client send the next request. The requests that would have been sent during that 1-second pause never exist as independent samples in the measurement.
 
 ```mermaid
 sequenceDiagram
-    participant C as Client tải đóng
-    participant J as JVM ứng dụng
+    participant C as Closed-load client
+    participant J as Application JVM
     C->>J: Request A
-    J-->>C: Hoàn tất sau 10 ms
+    J-->>C: Completes in 10 ms
     C->>J: Request B
-    Note over J: JVM pause 1 giây
-    J-->>C: Request B hoàn tất sau pause
+    Note over J: JVM pauses 1 second
+    J-->>C: Request B completes after pause
     C->>J: Request C
-    J-->>C: Hoàn tất sau 10 ms
+    J-->>C: Completes in 10 ms
 ```
 
-Phân phối thô có thể chứa một mẫu khoảng 1 giây và nhiều mẫu khoảng 10 ms, nhưng không có các mẫu đại diện cho những request lẽ ra có thể được gửi trong thời gian pause. Percentile cao vì thế có thể thấp hơn mức độ chậm mà một tải đến liên tục sẽ trải nghiệm.
+The raw distribution may contain one sample around 1 second and many samples around 10 ms, without samples representing the requests that could have arrived during the pause. High percentiles can therefore appear lower than the slowdown experienced by a continuous incoming workload.
 
-Hiện tượng này thường xuất hiện trong benchmark hoặc hệ thống tải đóng, nơi tốc độ gửi request phụ thuộc vào tốc độ phản hồi. Tải mở với lịch gửi độc lập có thể bộc lộ hiện tượng khác, vì request vẫn được lên lịch trong lúc server pause và có thể tích tụ thành hàng đợi.
+This phenomenon commonly appears in benchmarks or closed-load systems where request submission rate depends on response speed. Open-load traffic with an independent arrival schedule can exhibit different behavior, as requests continue being scheduled during server pauses and can accumulate in queues.
 
-## 2. Phân biệt thời gian request thực tế và thống kê đã hiệu chỉnh
+## 2. Distinguishing actual request time from compensated statistics
 
-Có hai khái niệm cần tách biệt:
+Two concepts must be kept distinct:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| Thời gian request được đo trực tiếp | Thời gian từ lúc instrumentation bắt đầu đến lúc thao tác hoàn tất; nếu request đi qua một JVM pause, thời gian đó thường bao gồm khoảng pause |
-| Phân phối đã bù coordinated omission | Phân phối được bổ sung các mẫu ước lượng để phản ánh những độ trễ bị bỏ sót do khoảng dừng |
+| Directly measured request duration | Time from when instrumentation starts until the operation finishes; if a request spans a JVM pause, that duration typically includes the pause |
+| Coordinated-omission compensated distribution | A distribution augmented with estimated samples to reflect latencies omitted due to pauses |
 
-Pause detection của Micrometer không làm cho JVM chạy nhanh hơn và cũng không khôi phục chính xác từng request chưa từng được gửi. Nó dùng thông tin về khoảng dừng để thêm các mẫu tổng hợp vào thống kê phân phối, nhằm giảm xu hướng đánh giá thấp tail latency.
+Micrometer's pause detection does not make the JVM run faster, nor does it reconstruct individual requests that were never sent. It uses pause information to add synthetic samples to distribution statistics in order to reduce the tendency to underestimate tail latency.
 
-Điều này quan trọng khi đọc `Timer`: số lần gọi và tổng thời gian được ghi bởi instrumentation vẫn mô tả các thao tác thực sự được ghi nhận. Các thống kê phân phối như percentile và số lượng quan sát nằm trong các ngưỡng SLO có thể chịu ảnh hưởng của mẫu bù. Vì vậy, không nên coi các mẫu bù là số request nghiệp vụ thực tế hoặc dùng chúng thay cho counter đếm sự kiện.
+This matters when reading a `Timer`: the invocation count and total time recorded by instrumentation still describe operations actually recorded. Distribution statistics such as percentiles and observation counts within SLO thresholds may reflect compensated samples. Therefore, do not treat compensated samples as actual business requests or use them in place of event counters.
 
-## 3. Micrometer hỗ trợ những pause detector nào?
+## 3. Which pause detectors does Micrometer support?
 
-Micrometer cung cấp hai triển khai chính:
+Micrometer provides two main implementations:
 
-| Detector | Cách hoạt động | Khi sử dụng |
+| Detector | How it works | When to use |
 | --- | --- | --- |
-| `NoPauseDetector` | Không theo dõi clock drift và không thêm mẫu bù | Mặc định hiện đại; dùng khi không muốn có bước hiệu chỉnh hoặc cần so sánh với dữ liệu thô |
-| `ClockDriftPauseDetector` | Theo dõi độ lệch giữa thời gian thực tế trôi qua và thời gian dự kiến giữa các lần kiểm tra | Dùng khi muốn bù ảnh hưởng của các khoảng dừng hệ thống/JVM trong thống kê phân phối |
+| `NoPauseDetector` | Does not monitor clock drift and adds no compensatory samples | Modern default; use when no correction step is desired or when comparing against raw data |
+| `ClockDriftPauseDetector` | Tracks drift between actual elapsed time and expected time across checks | Use when compensating for system/JVM pause impact in distribution statistics |
 
-`ClockDriftPauseDetector` sử dụng một chu kỳ ngủ (`sleepInterval`) và một ngưỡng pause (`pauseThreshold`). Nếu thời gian thực tế giữa hai lần kiểm tra lớn hơn dự kiến đủ nhiều, detector xem đó là một khoảng dừng cần bù.
+`ClockDriftPauseDetector` uses a sleep interval (`sleepInterval`) and a pause threshold (`pauseThreshold`). If actual elapsed time between two checks exceeds expected time by enough, the detector treats it as a pause requiring compensation.
 
-Micrometer ghi nhận rằng mức tiêu thụ CPU tăng khi giảm `sleepInterval`, trong khi độ chính xác phát hiện pause cũng tăng. Giá trị 100 ms cho cả chu kỳ kiểm tra và ngưỡng pause là một điểm khởi đầu hợp lý theo tài liệu Micrometer. Đây là cấu hình tham khảo, không phải ngưỡng phù hợp cho mọi ứng dụng.
+Micrometer notes that CPU consumption rises as `sleepInterval` shrinks, while pause detection accuracy improves. A value of 100 ms for both sleep interval and pause threshold is a reasonable starting point according to Micrometer documentation. This is a reference configuration, not a threshold suited for every application.
 
-### Lưu ý về giá trị mặc định
+### Note on default values
 
-Các phiên bản Micrometer cũ từng sử dụng clock-drift detector mặc định. Từ các dòng phát hành 1.0.10, 1.1.4 và 1.2.0, mặc định chuyển sang `NoPauseDetector`. Vì vậy, không nên giả định rằng chỉ cần tạo `Timer` là ứng dụng đã tự động bù coordinated omission.
+Older Micrometer versions used a clock-drift detector by default. Starting in the 1.0.10, 1.1.4, and 1.2.0 releases, the default switched to `NoPauseDetector`. Therefore, do not assume merely creating a `Timer` automatically compensates for coordinated omission.
 
-Hãy kiểm tra phiên bản Micrometer thực tế được Spring Boot BOM quản lý và cấu hình detector một cách tường minh nếu ứng dụng cần chức năng này. Khi nâng cấp phiên bản, cần xem lại cấu hình và hành vi mặc định thay vì dựa vào giả định từ một dự án cũ.
+Check the actual Micrometer version managed by your Spring Boot BOM and configure the detector explicitly if the application needs this capability. When upgrading versions, review configuration and default behavior rather than relying on assumptions from older projects.
 
-## 4. Bổ sung LatencyUtils vào runtime classpath
+## 4. Adding LatencyUtils to the runtime classpath
 
-`ClockDriftPauseDetector` dựa trên thư viện `LatencyUtils`. Thư viện này cần có trong runtime classpath để detector hoạt động. Nếu thiếu, Micrometer có thể ghi cảnh báo và không thực hiện pause detection.
+`ClockDriftPauseDetector` relies on the `LatencyUtils` library. This library must be present on the runtime classpath for the detector to function. If missing, Micrometer may log a warning and skip pause detection.
 
-Với Gradle Groovy DSL:
+With Gradle Groovy DSL:
 
 ```groovy
 dependencies {
@@ -84,7 +84,7 @@ dependencies {
 }
 ```
 
-Với Gradle Kotlin DSL:
+With Gradle Kotlin DSL:
 
 ```kotlin
 dependencies {
@@ -92,7 +92,7 @@ dependencies {
 }
 ```
 
-Với Maven:
+With Maven:
 
 ```xml
 <dependency>
@@ -102,13 +102,13 @@ Với Maven:
 </dependency>
 ```
 
-Nếu dự án không có dependency management quản lý phiên bản LatencyUtils, hãy khai báo phiên bản tương thích theo quy ước dependency của dự án. Không tự chọn phiên bản Micrometer hoặc LatencyUtils tách rời khỏi bộ phiên bản mà Spring Boot quản lý.
+If the project lacks dependency management governing the `LatencyUtils` version, declare a compatible version following project dependency conventions. Do not pick Micrometer or `LatencyUtils` versions decoupled from the BOM managed by Spring Boot.
 
-Chỉ thêm dependency là chưa đủ để bật bù sai lệch: ứng dụng còn phải cấu hình `ClockDriftPauseDetector` vào registry hoặc timer. Ngược lại, nếu chỉ cấu hình detector mà thiếu LatencyUtils ở runtime, detector không thể thực hiện đầy đủ chức năng.
+Adding the dependency alone is not enough to enable compensation: the application must also configure `ClockDriftPauseDetector` on the registry or timer. Conversely, configuring the detector without `LatencyUtils` at runtime prevents the detector from functioning fully.
 
-## 5. Cấu hình ClockDriftPauseDetector cho MeterRegistry
+## 5. Configuring ClockDriftPauseDetector for MeterRegistry
 
-Cách đơn giản nhất là cấu hình detector ở cấp registry. Ví dụ dưới đây sử dụng API `Duration` của Micrometer hiện đại:
+The simplest approach is configuring the detector at the registry level. The example below uses modern Micrometer's `Duration` API:
 
 ```java
 import java.time.Duration;
@@ -131,7 +131,7 @@ public class MetricsPauseConfiguration {
 }
 ```
 
-`MeterRegistryCustomizer` được Spring Boot áp dụng cho registry do auto-configuration quản lý. Cấu hình này đặt detector mặc định cho các timer được đăng ký trên registry đó. Nếu ứng dụng không dùng Spring Boot, có thể gọi trực tiếp:
+`MeterRegistryCustomizer` is applied by Spring Boot to the auto-configured registry. This sets the default detector for timers registered on that registry. If the application does not use Spring Boot, call directly:
 
 ```java
 MeterRegistry registry = createRegistry();
@@ -142,9 +142,9 @@ registry.config().pauseDetector(
                 Duration.ofMillis(100)));
 ```
 
-Hai tham số lần lượt là chu kỳ ngủ và ngưỡng pause. Tên và kiểu constructor có thể khác ở các phiên bản Micrometer cũ; hãy dùng API của phiên bản đang được dự án quản lý. Ví dụ `Duration` ở trên phù hợp với các phiên bản Micrometer hiện đại.
+The two arguments are sleep interval and pause threshold respectively. Constructor names and parameter types may differ in older Micrometer versions; use the API of the version managed by your project. The `Duration` example above suits modern Micrometer versions.
 
-Nếu cần cấu hình riêng một timer thay vì toàn registry, có thể đặt detector trên builder:
+If configuring a single timer rather than the entire registry, set the detector on the builder:
 
 ```java
 Timer requestTimer = Timer.builder("http.server.requests")
@@ -154,11 +154,11 @@ Timer requestTimer = Timer.builder("http.server.requests")
         .register(registry);
 ```
 
-Cấu hình riêng phù hợp khi chỉ một nhóm timer cần pause detection. Với ứng dụng có nhiều timer cùng yêu cầu, cấu hình registry giúp tránh lặp lại chính sách ở nhiều nơi.
+Per-timer configuration fits cases where only a subset of timers needs pause detection. In applications with many timers sharing the requirement, registry-level configuration avoids repeating policy in multiple places.
 
-## 6. Tắt pause detection một cách tường minh
+## 6. Explicitly disabling pause detection
 
-Nếu muốn xác nhận số liệu thô không có mẫu bù, có thể cấu hình `NoPauseDetector`:
+To confirm raw metrics without compensated samples, configure `NoPauseDetector`:
 
 ```java
 import io.micrometer.core.instrument.distribution.pause.NoPauseDetector;
@@ -166,26 +166,26 @@ import io.micrometer.core.instrument.distribution.pause.NoPauseDetector;
 registry.config().pauseDetector(new NoPauseDetector());
 ```
 
-Việc tắt detector hữu ích khi:
+Disabling the detector is useful when:
 
-- Muốn so sánh số đo thô và số đo có bù trong cùng một bài kiểm tra.
-- Ứng dụng đã thực hiện một cơ chế hiệu chỉnh coordinated omission ở lớp khác và muốn tránh hiệu chỉnh hai lần.
-- Môi trường chạy không chấp nhận overhead của clock-drift detector.
-- Mục tiêu đo lường yêu cầu chỉ lưu các thời lượng thực tế của thao tác đã được instrumentation ghi nhận.
+- Comparing raw measurements and compensated measurements within the same test.
+- The application already performs coordinated omission correction at another layer and wants to avoid double-correcting.
+- The runtime environment cannot accept the overhead of a clock-drift detector.
+- Measurement goals require storing only actual durations of instrumentation-recorded operations.
 
-Không nên bật hoặc tắt detector tùy tiện giữa các phiên bản triển khai nhưng giữ nguyên tên metric và dashboard mà không ghi nhận thay đổi. Phân phối percentile và SLO có thể thay đổi dù tải nghiệp vụ không thay đổi, bởi cách hiệu chỉnh thống kê đã khác.
+Do not toggle the detector arbitrarily between deployments while keeping the same metric names and dashboards without documenting the change. Percentile distributions and SLOs can shift even with unchanged business load because the statistical correction method changed.
 
-## 7. Pause detection ảnh hưởng đến percentile, histogram và SLO
+## 7. Pause detection affects percentiles, histograms, and SLOs
 
-Pause detector tác động đến thống kê phân phối của `Timer`. Khi phát hiện khoảng dừng, cơ chế bù có thể bổ sung các giá trị độ trễ ước lượng. Các giá trị đó có thể làm thay đổi:
+The pause detector affects `Timer` distribution statistics. When a pause is detected, compensation can add estimated latency values. Those values can alter:
 
-- Percentile như p90, p95 và p99.
-- Số lượng mẫu nằm dưới hoặc vượt các ngưỡng SLO.
-- Histogram bucket được dùng để tổng hợp phân phối ở backend.
+- Percentiles such as p90, p95, and p99.
+- Sample counts below or exceeding SLO thresholds.
+- Histogram buckets used to aggregate distributions on the backend.
 
-Mục tiêu là làm cho tail latency phản ánh tốt hơn những khoảng chờ có thể bị bỏ qua bởi cách tạo tải hoặc lịch thực thi. Tuy nhiên, `Timer.count()` vẫn nên được hiểu là số thao tác thực tế được instrumentation ghi nhận, không phải tổng số mẫu tổng hợp do detector thêm vào phân phối.
+The goal is making tail latency better reflect wait intervals that may be skipped due to load generation or scheduling. However, `Timer.count()` should still be understood as the actual operations recorded by instrumentation, not the total synthetic samples added to the distribution by the detector.
 
-Để quan sát percentile ở Prometheus, ứng dụng cần bật histogram cho timer tương ứng. Ví dụ cấu hình Spring Boot:
+To observe percentiles in Prometheus, enable histograms on the corresponding timer. Example Spring Boot configuration:
 
 ```yaml
 management:
@@ -197,7 +197,7 @@ management:
         http.server.requests: 100ms,250ms,500ms
 ```
 
-Sau khi xác nhận tên metric thực tế tại `/actuator/prometheus`, có thể truy vấn p99:
+After confirming the actual metric name at `/actuator/prometheus`, query p99:
 
 ```promql
 histogram_quantile(
@@ -208,7 +208,7 @@ histogram_quantile(
 )
 ```
 
-Để tính tỷ lệ quan sát nằm trong ngưỡng 300 ms, nếu bucket `le="0.3"` đã được xuất:
+To compute the ratio of observations within a 300 ms threshold, assuming bucket `le="0.3"` is exported:
 
 ```promql
 sum(rate(http_server_requests_seconds_bucket{le="0.3"}[5m]))
@@ -216,18 +216,18 @@ sum(rate(http_server_requests_seconds_bucket{le="0.3"}[5m]))
 sum(rate(http_server_requests_seconds_count[5m]))
 ```
 
-Khi pause detection được bật, thống kê histogram và SLO có thể chịu ảnh hưởng của các mẫu bù. Vì thế, dashboard cần ghi rõ chính sách pause detection đang áp dụng để người đọc hiểu tại sao percentile hoặc tỷ lệ SLO thay đổi sau khi cấu hình.
+When pause detection is enabled, histogram and SLO statistics may reflect compensated samples. Therefore, dashboards should clearly state the active pause detection policy so readers understand why percentiles or SLO ratios shift after configuration changes.
 
-## 8. Chọn sleepInterval và pauseThreshold
+## 8. Choosing sleepInterval and pauseThreshold
 
-Hai tham số của `ClockDriftPauseDetector` điều khiển độ nhạy và chi phí:
+Two `ClockDriftPauseDetector` parameters govern sensitivity and cost:
 
-| Tham số | Ý nghĩa | Tác động khi giảm |
+| Parameter | Meaning | Effect when decreased |
 | --- | --- | --- |
-| `sleepInterval` | Khoảng thời gian giữa hai lần detector kiểm tra clock drift | Kiểm tra thường xuyên hơn, tăng khả năng phát hiện pause ngắn nhưng tiêu thụ CPU nhiều hơn |
-| `pauseThreshold` | Mức chênh lệch tối thiểu để xem là một pause cần bù | Dễ phát hiện khoảng dừng ngắn hơn nhưng cũng nhạy hơn với dao động lịch chạy |
+| `sleepInterval` | Interval between detector clock-drift checks | Checks more frequently, improving short-pause detection but consuming more CPU |
+| `pauseThreshold` | Minimum drift considered a pause needing compensation | Detects shorter pauses more easily but is more sensitive to scheduling jitter |
 
-Ví dụ cấu hình tham khảo:
+Reference configuration example:
 
 ```java
 new ClockDriftPauseDetector(
@@ -235,38 +235,38 @@ new ClockDriftPauseDetector(
         Duration.ofMillis(100));
 ```
 
-Không nên chọn các giá trị rất nhỏ chỉ vì muốn phát hiện mọi khoảng dừng. Detector cần được chạy định kỳ và bản thân nó cũng sử dụng tài nguyên. Khi giảm chu kỳ kiểm tra, hãy đo CPU của ứng dụng trong điều kiện tải đại diện.
+Do not pick tiny values simply to catch every pause. The detector runs periodically and consumes resources itself. When reducing the check interval, measure application CPU under representative load.
 
-Một quy trình chọn tham số thực tế:
+A practical parameter-selection workflow:
 
-1. Bắt đầu với 100 ms cho cả hai giá trị theo khuyến nghị tham khảo của Micrometer.
-2. Thu thập p95/p99, GC pause, CPU usage và thời gian scheduler delay trong tải đại diện.
-3. Nếu các khoảng dừng quan trọng ngắn hơn ngưỡng, thử giảm `pauseThreshold` và đánh giá độ nhiễu.
-4. Nếu cần phát hiện nhanh hơn, giảm `sleepInterval` từng bước và đo overhead CPU.
-5. So sánh kết quả trước và sau hiệu chỉnh, đồng thời ghi lại cấu hình được sử dụng.
+1. Start with 100 ms for both values per Micrometer's reference recommendation.
+2. Collect p95/p99, GC pauses, CPU usage, and scheduler delay under representative load.
+3. If significant pauses are shorter than the threshold, try lowering `pauseThreshold` and evaluate noise.
+4. If faster detection is needed, lower `sleepInterval` incrementally and measure CPU overhead.
+5. Compare results before and after tuning, and document the chosen configuration.
 
-## 9. Những giới hạn cần hiểu
+## 9. Limitations to understand
 
-Pause detection không phải phép đo GC chuyên dụng. Clock drift detector nhận biết một khoảng thời gian mà luồng theo dõi không chạy theo lịch dự kiến; nó không tự xác định nguyên nhân là GC, safepoint, CPU starvation hay hệ điều hành suspend tiến trình.
+Pause detection is not a dedicated GC measurement tool. A clock-drift detector detects an interval where its monitoring thread did not run on schedule; it does not determine whether the cause was GC, safepoints, CPU starvation, or OS process suspension.
 
-Một số giới hạn khác:
+Other limitations:
 
-- **Phát hiện mang tính ước lượng:** detector không biết chính xác những request nào lẽ ra phải được gửi trong pause; nó thêm mẫu tổng hợp để hiệu chỉnh phân phối.
-- **Không thay thế GC logging:** dùng GC log, JFR hoặc công cụ runtime để xác định nguyên nhân và thời lượng pause của JVM.
-- **Không khôi phục request bị mất:** nếu ứng dụng dừng trước khi xử lý request, pause detector không tạo lại request hay sự kiện nghiệp vụ.
-- **Không thay thế thiết kế load test:** benchmark cần mô hình tải phù hợp và công cụ có khả năng xử lý coordinated omission ở phía client khi cần.
-- **Có thể hiệu chỉnh hai lần:** nếu load generator hoặc một lớp instrumentation khác đã bù cùng hiện tượng, bật thêm correction có thể làm phân phối bị bù quá mức.
-- **Có chi phí runtime:** clock-drift detector cần luồng kiểm tra định kỳ và LatencyUtils; hãy đánh giá chi phí cùng lợi ích trong môi trường thật.
+- **Detection is approximate:** the detector does not know exactly which requests would have arrived during the pause; it injects synthetic samples to adjust the distribution.
+- **Does not replace GC logging:** use GC logs, JFR, or runtime tools to determine causes and durations of JVM pauses.
+- **Does not recover lost requests:** if the application stalled before processing a request, the pause detector does not recreate requests or business events.
+- **Does not replace load test design:** benchmarks require proper load models and tools capable of client-side coordinated omission handling when needed.
+- **Can double-compensate:** if a load generator or another instrumentation layer already compensates for the same phenomenon, enabling extra correction can over-compensate the distribution.
+- **Has runtime cost:** a clock-drift detector requires a periodic check thread and `LatencyUtils`; evaluate cost against benefit in real environments.
 
-Pause detection phù hợp để cải thiện cách đọc thống kê độ trễ khi có pause, nhưng không nên được xem là bằng chứng duy nhất cho nguyên nhân p99 tăng. Cần đối chiếu với GC log, JFR, CPU throttling, thread dump và tín hiệu hạ tầng.
+Pause detection is suitable for improving how latency statistics are read under pauses, yet should not be treated as sole proof of why p99 rose. Cross-reference with GC logs, JFR, CPU throttling, thread dumps, and infrastructure signals.
 
-## 10. Kiểm thử và xác minh cấu hình
+## 10. Testing and verifying configuration
 
-Không nên viết unit test phụ thuộc vào một đợt GC pause ngẫu nhiên hoặc dùng `Thread.sleep()` để khẳng định detector luôn tạo ra một percentile cụ thể. Những test như vậy dễ dao động theo máy chạy, scheduler và tải hệ thống.
+Do not write unit tests relying on a random GC pause or `Thread.sleep()` to assert that the detector always produces a specific percentile. Such tests are flaky across machines, schedulers, and system load.
 
-Thay vào đó, hãy kiểm tra theo nhiều lớp:
+Instead, test in layers:
 
-**Kiểm tra cấu hình detector:** xác nhận registry nhận đúng implementation được chọn. Ví dụ với một registry trong bộ nhớ:
+**Verify detector configuration:** confirm the registry receives the chosen implementation. Example with an in-memory registry:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -293,43 +293,43 @@ class PauseDetectorConfigurationTest {
 }
 ```
 
-Test này chỉ xác nhận cấu hình registry, không chứng minh detector đã phát hiện một pause thực tế. Cần thêm kiểm tra runtime để xác minh LatencyUtils có mặt và không có cảnh báo thiếu dependency.
+This test verifies only registry configuration, not that the detector observed a real pause. Add runtime verification ensuring `LatencyUtils` is present and no missing-dependency warnings appear.
 
-**Kiểm tra export:** bật histogram/SLO cho timer, gọi một số thao tác và xác nhận các chuỗi `_bucket`, `_count`, `_sum` xuất hiện tại endpoint Prometheus. Việc này xác nhận đường export đang hoạt động; nó không kiểm tra thuật toán phát hiện pause.
+**Verify export:** enable histograms/SLOs for a timer, invoke some operations, and confirm `_bucket`, `_count`, and `_sum` series appear on the Prometheus endpoint. This verifies the export path works; it does not test the pause detection algorithm.
 
-**Đánh giá trong môi trường kiểm thử có kiểm soát:** tạo tải đại diện, quan sát GC log/JFR và so sánh phân phối trước và sau khi bật detector. Ghi rõ phiên bản Micrometer, LatencyUtils, `sleepInterval`, `pauseThreshold`, cấu hình histogram và cách tạo tải. Chỉ kết luận có cải thiện khi số liệu lặp lại được và tương quan với các khoảng dừng quan sát được.
+**Evaluate in a controlled test environment:** generate representative load, observe GC logs/JFR, and compare distributions before and after enabling the detector. Record versions of Micrometer and `LatencyUtils`, `sleepInterval`, `pauseThreshold`, histogram settings, and load generation method. Conclude an improvement only when metrics are repeatable and correlate with observed pauses.
 
-## 11. Những lỗi thường gặp
+## 11. Common pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Pitfall | Consequence | Fix |
 | --- | --- | --- |
-| Nghĩ Micrometer tự bật pause detection | Percentile vẫn có thể bị coordinated omission | Cấu hình `ClockDriftPauseDetector` rõ ràng |
-| Thiếu LatencyUtils ở runtime | Detector không thực hiện bù và có thể ghi cảnh báo | Thêm `org.latencyutils:LatencyUtils` vào runtime classpath |
-| Chỉ thêm LatencyUtils nhưng không cấu hình detector | Registry vẫn dùng `NoPauseDetector` mặc định | Cấu hình `registry.config().pauseDetector(...)` |
-| Chọn `sleepInterval` quá nhỏ | Tăng overhead CPU và độ nhiễu | Bắt đầu từ giá trị tham khảo, đo rồi điều chỉnh |
-| Coi mẫu bù là request thật | Đếm sai lưu lượng nghiệp vụ | Dùng counter hoặc log để đếm sự kiện thực; hiểu percentile/SLO là thống kê phân phối |
-| Nhầm pause detector với GC monitor | Không xác định được nguyên nhân JVM pause | Đối chiếu GC log, JFR và tín hiệu hạ tầng |
-| Bật correction ở cả client và server mà không kiểm soát | Phân phối có thể bị bù hai lần | Xác định rõ lớp nào chịu trách nhiệm hiệu chỉnh |
-| Thay detector nhưng không ghi nhận thay đổi | Dashboard có thể thay đổi mà không rõ lý do | Quản lý detector như một phần cấu hình observability |
+| Assuming Micrometer enables pause detection automatically | Percentiles may still suffer from coordinated omission | Configure `ClockDriftPauseDetector` explicitly |
+| Missing `LatencyUtils` at runtime | Detector performs no compensation and may log warnings | Add `org.latencyutils:LatencyUtils` to runtime classpath |
+| Adding `LatencyUtils` without configuring detector | Registry keeps using default `NoPauseDetector` | Configure `registry.config().pauseDetector(...)` |
+| Setting `sleepInterval` too small | Increases CPU overhead and noise | Start from reference values, measure, then tune |
+| Treating compensated samples as real requests | Miscounts business traffic | Use counters or logs to count real events; treat percentiles/SLOs as distribution statistics |
+| Confusing pause detector with GC monitor | Fails to identify JVM pause root cause | Cross-check GC logs, JFR, and infrastructure signals |
+| Enabling correction on both client and server unchecked | Distribution can be double-compensated | Define clearly which layer handles correction |
+| Changing detector without documenting change | Dashboards may shift with no clear reason | Manage detector as part of observability configuration |
 
-## 12. Quy trình áp dụng
+## 12. Adoption workflow
 
-Khi quyết định bật pause detection cho timer, hãy thực hiện theo trình tự:
+When deciding to enable pause detection for timers, follow this sequence:
 
-1. Xác định ứng dụng có gặp GC pause, scheduler delay hoặc coordinated omission trong cách đo hiện tại hay không.
-2. Kiểm tra phiên bản Micrometer và xác nhận detector mặc định đang được sử dụng.
-3. Thêm LatencyUtils vào runtime classpath nếu chọn `ClockDriftPauseDetector`.
-4. Cấu hình detector ở cấp registry hoặc trên timer cần hiệu chỉnh.
-5. Bắt đầu với `sleepInterval` và `pauseThreshold` khoảng 100 ms, sau đó đo overhead và hiệu quả.
-6. Bật histogram/SLO nếu cần quan sát phân phối ở backend.
-7. Kiểm tra cấu hình, dependency runtime và endpoint export.
-8. Đánh giá trong tải đại diện, đối chiếu percentile với GC log/JFR và chính sách correction phía load generator.
-9. Ghi lại thay đổi cấu hình để dashboard và alert được diễn giải đúng.
+1. Determine whether the application experiences GC pauses, scheduler delays, or coordinated omission in current measurements.
+2. Check Micrometer version and confirm the default detector in use.
+3. Add `LatencyUtils` to the runtime classpath if choosing `ClockDriftPauseDetector`.
+4. Configure the detector at the registry level or on specific timers needing compensation.
+5. Start with `sleepInterval` and `pauseThreshold` around 100 ms, then measure overhead and effectiveness.
+6. Enable histograms/SLOs if distribution observation on the backend is needed.
+7. Verify configuration, runtime dependencies, and export endpoints.
+8. Evaluate under representative load, cross-checking percentiles against GC logs/JFR and load-generator correction policies.
+9. Document configuration changes so dashboards and alerts are interpreted accurately.
 
-JVM pause có thể khiến phân phối độ trễ thiếu những mẫu đáng lẽ phải xuất hiện trong thời gian hệ thống không xử lý được request. Micrometer cho phép bù một phần sai lệch đó bằng pause detector, nhưng chức năng này cần được cấu hình tường minh và đánh giá theo môi trường thực tế. Khi hiểu rõ sự khác nhau giữa thời gian request được đo, mẫu bù thống kê và số sự kiện nghiệp vụ, đội vận hành có thể đọc percentile và SLO chính xác hơn mà không nhầm dữ liệu hiệu chỉnh với lưu lượng thật.
+JVM pauses can leave latency distributions missing samples that would have occurred while the system could not process requests. Micrometer allows partial compensation for this skew via pause detectors, though the feature must be explicitly configured and evaluated in real environments. Understanding the difference between measured request duration, statistical compensation samples, and business event counts enables teams to read percentiles and SLOs more accurately without mistaking compensated data for real traffic.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer: Timers và Pause Detection](https://docs.micrometer.io/micrometer/reference/concepts/timers.html)
+- [Micrometer: Timers and Pause Detection](https://docs.micrometer.io/micrometer/reference/concepts/timers.html)
 - [Micrometer: MeterRegistry.Config Javadoc](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/MeterRegistry.Config.html)
 - [LatencyUtils](https://github.com/LatencyUtils/LatencyUtils)

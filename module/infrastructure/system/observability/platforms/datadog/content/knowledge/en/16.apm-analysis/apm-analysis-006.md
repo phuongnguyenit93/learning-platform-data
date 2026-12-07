@@ -1,459 +1,459 @@
-# So sánh Live Search với dữ liệu đã được index
+# Comparing Live Search with Indexed Data
 
-Bạn vừa tạo một request lỗi trong môi trường lab và tìm thấy span bằng Live Search. Một thời gian sau, cùng query không còn trả lại span đó trong tìm kiếm lịch sử. Điều này chưa đủ để kết luận Agent làm mất trace: dữ liệu dùng cho quan sát gần hiện tại và dữ liệu được giữ để tìm lâu hơn có thể thuộc hai phạm vi khác nhau.
+You just generated a failing request in a lab environment and found the span using Live Search. Some time later, the same query no longer returns that span in historical search. This is not enough to conclude the Agent dropped the trace: data used for near-real-time observation and data retained for longer-term search can belong to two different scopes.
 
-Trong Datadog APM, cần phân biệt **những spans đã được ingest để quan sát trong cửa sổ live** với **những spans được chọn để index và giữ theo chính sách tìm kiếm lịch sử**. Trước ingestion còn có instrumentation cùng các quyết định sampling hoặc thu thập khác.
+In Datadog APM, you must distinguish **spans ingested for observation in the live window** from **spans selected to be indexed and retained under historical search policies**. Before ingestion, there are also instrumentation and other sampling or collection decisions.
 
-Bài học giải thích cách chọn chế độ tìm, đối chiếu kết quả và kiểm chứng chính sách. Độ dài cửa sổ live, thời gian lưu cùng khả năng theo sản phẩm phải được xác nhận trong organization hiện tại; không dùng một con số nhớ từ gói khác để lập kế hoạch giữ bằng chứng.
+This lesson explains how to choose a search mode, cross-check results, and verify policies. Live window length, retention duration, and product capabilities must be confirmed in the current organization; do not use a remembered number from another plan to plan evidence retention.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt request thật, span được tạo, span được ingest và span được index.
-- Chọn Live Search cho điều tra gần hiện tại và tìm kiếm dữ liệu index cho nhu cầu lịch sử.
-- Giải thích vì sao một span có trong live nhưng không có trong tập index.
-- Nhận diện retention filters khác sampling trước ingestion.
-- Kiểm tra cùng một span bằng thời gian, query và định danh phù hợp.
-- Tránh suy tổng request hoặc error rate từ tập spans được giữ có chọn lọc.
-- Đặt chính sách lưu theo câu hỏi điều tra cùng mức sử dụng cần quản lý.
+- Distinguish real requests, generated spans, ingested spans, and indexed spans.
+- Choose Live Search for near-real-time investigation and indexed data search for historical needs.
+- Explain why a span appears in live but not in the indexed set.
+- Identify how retention filters differ from pre-ingestion sampling.
+- Verify the same span using time, queries, and appropriate identifiers.
+- Avoid inferring total requests or error rates from a selectively retained set of spans.
+- Set retention policies around investigation questions and usage that needs management.
 
-Bạn nên hiểu trace gồm nhiều span, còn mỗi span có service, resource, thời gian và thuộc tính theo instrumentation.
+You should understand that a trace contains multiple spans, and each span has service, resource, timing, and attributes per instrumentation.
 
-## 2. Vẽ đường dữ liệu trước khi so hai chế độ
+## 2. Map the data path before comparing the two modes
 
 ```mermaid
 flowchart LR
-    A[Request hoặc công việc thực tế] --> B[Instrumentation tạo spans]
-    B --> C[Thu thập / sampling / chuyển tiếp theo cấu hình]
+    A[Actual request or work] --> B[Instrumentation generates spans]
+    B --> C[Collection / sampling / forwarding per config]
     C --> D[APM ingestion]
-    D --> E[Live Search trong cửa sổ gần hiện tại]
-    D --> F[Chính sách chọn spans để index]
-    F --> G[Tìm kiếm dữ liệu index trong thời gian lưu tương ứng]
+    D --> E[Live Search in near-real-time window]
+    D --> F[Policies selecting spans to index]
+    F --> G[Indexed data search within corresponding retention]
 ```
 
-Sơ đồ là mô hình để phân biệt trách nhiệm, không biểu diễn mọi chi tiết nội bộ hoặc mọi loại dữ liệu APM.
+This diagram is a model to separate responsibilities, not a representation of every internal detail or every APM data type.
 
-### Hai câu hỏi riêng
+### Two separate questions
 
 ```text
-Dữ liệu có tới APM ingestion không?
+Did the data reach APM ingestion?
 
-Trong dữ liệu đã tới, phần nào được giữ để tìm lịch sử?
+Of the data that arrived, what portion is kept for historical search?
 ```
 
-Một retention filter ở bước sau không tạo lại span chưa được instrument hoặc đã không đi tới ingestion. Một Agent gửi dữ liệu thành công cũng chưa chứng minh mọi span sẽ được index.
+A downstream retention filter does not recreate spans that were never instrumented or never reached ingestion. An Agent sending data successfully also does not prove every span will be indexed.
 
-## 3. Live Search phục vụ dữ liệu gần hiện tại
+## 3. Live Search serves near-real-time data
 
-Live Search hỗ trợ khám phá spans đã được ingest trong một cửa sổ ngắn gần hiện tại, theo khả năng cùng giới hạn tìm kiếm của sản phẩm. Nó có ích khi bạn muốn nhìn dữ liệu mới mà chưa cần index toàn bộ tập đó để giữ lâu.
+Live Search supports exploring spans ingested within a short near-real-time window, subject to product capabilities and search limits. It is useful when you want to view new data without needing to index that entire set for long-term retention.
 
-Các nhu cầu điển hình:
+Typical needs:
 
-- Kiểm tra một dịch vụ mới có gửi spans không.
-- Xem resource, version và thuộc tính đang thực sự được phát.
-- Tìm request lab vừa tạo.
-- Kiểm tra lỗi hoặc độ trễ đang diễn ra.
-- Đánh giá filter dự kiến dựa trên dữ liệu mới.
+- Check whether a new service is sending spans.
+- View the resources, versions, and attributes actually being emitted.
+- Find a lab request just generated.
+- Inspect ongoing errors or latency.
+- Evaluate a planned filter against fresh data.
 
-### “Live” không có nghĩa mọi request thật
+### "Live" does not mean every real request
 
-Live Search chỉ có thể dùng dữ liệu đã tới phạm vi ingestion liên quan. Những phần chưa được instrument, bị chọn lọc trước đó hoặc lỗi đường gửi không tự xuất hiện ở đây.
+Live Search can only use data that reached the relevant ingestion scope. Uninstrumented parts, previously filtered-out data, or transmission failures do not automatically appear here.
 
-Một số danh sách hoặc biểu đồ có giới hạn hiển thị và cách tổng hợp. Số dòng đang thấy không nên được mặc định là toàn bộ spans khớp query.
+Some lists or charts have display limits and aggregation rules. The number of visible rows should not be assumed to be all spans matching the query.
 
-### Cửa sổ di chuyển theo thời gian
+### The window moves with time
 
-Khi thời gian trôi, span cũ ra khỏi phạm vi live. Việc mở lại một link với khoảng tương đối không đóng băng tập dữ liệu tại lúc bạn chia sẻ.
+As time passes, older spans move out of the live range. Reopening a link with a relative range does not freeze the dataset at the moment you shared it.
 
-Ghi thời gian tuyệt đối cùng định danh nếu record đó cần được dùng làm bằng chứng tiếp theo. Chỉ đánh dấu bookmark không tự thay chính sách lưu.
+Record absolute timestamps and identifiers if that record needs to serve as further evidence. Simply bookmarking does not alter retention policies.
 
-## 4. Dữ liệu index phục vụ tìm kiếm lịch sử
+## 4. Indexed data serves historical search
 
-Spans được index là phần được giữ theo những chính sách retention và khả năng sản phẩm tương ứng. Tập này hỗ trợ điều tra sau khi cửa sổ live đã qua.
+Indexed spans are the portion retained according to corresponding retention policies and product capabilities. This set supports investigation after the live window has passed.
 
-Có thể dùng để:
+It can be used to:
 
-- Xem lại một lỗi được phát hiện muộn.
-- So các mẫu request giữa những lần triển khai.
-- Tìm span theo một thuộc tính của sự kiện cũ.
-- Bàn giao một cuộc điều tra trong phạm vi thời gian dữ liệu còn được giữ.
+- Revisit an error discovered late.
+- Compare request patterns across deployments.
+- Find spans by an attribute from a past event.
+- Hand off an investigation within the timeframe data remains retained.
 
-Việc index có thể chịu các chính sách do hệ thống và organization áp dụng. Cần biết những filter hoặc cơ chế giữ nào đang có hiệu lực; không mặc định mỗi organization chỉ có một quy tắc giữ mọi lỗi.
+Indexing can be governed by policies applied by the system and the organization. Know which filters or retention mechanisms are active; do not assume every organization has a single rule keeping every error.
 
-### Index không đồng nghĩa giữ vô hạn
+### Indexed does not mean kept forever
 
-Dữ liệu chỉ tìm được trong phạm vi lưu cùng quyền tương ứng. Một link trace cũ có thể không còn mở đủ dữ liệu sau khi điều kiện lưu thay đổi hoặc thời gian đã qua.
+Data is only searchable within its retention period and corresponding permissions. An old trace link may no longer open full data after retention settings change or time expires.
 
-Không suy từ tên “indexed” rằng mọi raw payload của request được giữ ở mọi đích hoặc có một bản archive APM riêng đã được cấu hình.
+Do not infer from the word "indexed" that all raw request payloads are preserved at every destination or that a separate APM archive has been configured.
 
-## 5. Bảng so sánh hai góc tìm
+## 5. Comparison table of the two search perspectives
 
-| Khía cạnh | Live Search | Tìm dữ liệu đã index |
+| Aspect | Live Search | Indexed Data Search |
 | --- | --- | --- |
-| Thời gian sử dụng | Khoảng gần hiện tại trong cửa sổ live | Khoảng còn trong thời gian lưu của tập index |
-| Điểm mạnh | Khám phá dữ liệu mới ingest và kiểm tra nguồn | Điều tra lịch sử trên phần đã được giữ |
-| Phụ thuộc ingestion | Có | Có |
-| Phụ thuộc chính sách index | Không yêu cầu mọi span trong cửa sổ live phải được index để quan sát theo cơ chế live | Có, đối với tập spans được tìm trong chế độ này |
-| Có toàn bộ request thực tế không? | Không tự bảo đảm | Không tự bảo đảm |
-| Có cùng tập kết quả không? | Có thể rộng hơn phần được giữ ở thời điểm tương ứng | Có thể là tập con được chọn theo chính sách |
-| Có dùng như snapshot không? | Không tự đóng băng dữ liệu | Dữ liệu còn chịu retention và quyền |
+| Time of use | Near-real-time within the live window | Periods still within the indexed set's retention |
+| Strength | Exploring newly ingested data and verifying sources | Historical investigation on the retained portion |
+| Depends on ingestion | Yes | Yes |
+| Depends on indexing policies | Does not require every span in the live window to be indexed for live observation | Yes, for the span set searched in this mode |
+| Contains all actual requests? | Not guaranteed | Not guaranteed |
+| Same result set? | May be broader than the portion retained at that time | May be a subset selected by policy |
+| Usable as a snapshot? | Does not freeze data | Data remains subject to retention and permissions |
 
-Hai chế độ không phải hai tên của cùng một query trên cùng tập dữ liệu. Khi so, phải ghi rõ chế độ, thời gian và những filter đang dùng.
+The two modes are not two names for the same query over the same dataset. When comparing, state the mode, time range, and filters clearly.
 
-## 6. Retention filter khác sampling trước ingestion
+## 6. Retention filters differ from pre-ingestion sampling
 
-Cần tách các quyết định:
+Separate these decisions:
 
 ```text
 Instrumentation:
-Có tạo span cho thao tác không?
+Is a span created for the operation?
 
-Thu thập và chuyển tiếp:
-Span nào được đưa tới APM ingestion theo cấu hình?
+Collection and forwarding:
+Which spans reach APM ingestion per config?
 
 Index retention:
-Trong phần đã ingest, span nào được chọn để tìm lâu hơn?
+Among ingested spans, which ones are selected for longer search?
 ```
 
-Tùy pipeline, các quyết định sampling hoặc giới hạn có thể nằm ở tracer, Agent hay chặng tương ứng. Không áp một cơ chế chung cho mọi nguồn.
+Depending on the pipeline, sampling or limit decisions can occur at the tracer, Agent, or corresponding hop. Do not apply one universal mechanism to all sources.
 
-### Giữ mọi lỗi đã ingest chưa phải giữ mọi lỗi thật
+### Keeping all ingested errors is not keeping all real errors
 
-Giả sử một chính sách chọn giữ đầy đủ những span lỗi khớp điều kiện trong tập đã ingest. Một request lỗi không có instrumentation hoặc không tới ingestion vẫn không được quy tắc đó tạo lại.
+Suppose a policy keeps 100% of error spans matching a condition within the ingested set. A failing request without instrumentation or that never reached ingestion will still not be recreated by that rule.
 
-Ngoài ra, “error” còn phải theo đúng span và field mà filter đánh giá. Một lỗi ở span con có thể không đồng nghĩa request cha được đánh dấu lỗi.
+Furthermore, "error" must match the exact span and field evaluated by the filter. An error on a child span may not mean the parent request is marked as an error.
 
-### Đổi filter không tạo backfill tự động
+### Changing filters does not automatically backfill
 
-Mở rộng retention filter cho dữ liệu mới không tự làm những spans trước đây không được giữ xuất hiện trở lại như đã index từ đầu.
+Broadening a retention filter for new data does not make previously unretained spans reappear as if indexed from the start.
 
-Nếu sản phẩm có cơ chế đặc thù cho một tình huống lịch sử, phải xác nhận nguồn cùng khả năng đó. Không mặc định có phương án phục hồi từ một kho chưa được cấu hình.
+If the product offers a specialized mechanism for a historical situation, verify that source and capability. Do not assume recovery exists from an unconfigured store.
 
-## 7. Span được index và toàn bộ trace là hai mức cần phân biệt
+## 7. Indexed spans vs. full traces are two levels to distinguish
 
-Một retention rule có thể nói về span khớp thuộc tính. Một trace có nhiều service và nhiều span, không phải mọi span đều có cùng field hoặc kết quả.
+A retention rule may refer to spans matching an attribute. A trace has many services and spans, and not every span shares the same fields or outcome.
 
-Ví dụ:
+Example:
 
 ```text
-Trace checkout
-└─ HTTP server checkout: thành công nhờ fallback
-   ├─ HTTP client payment: một lần thử lỗi
-   └─ thao tác fallback: thành công
+Checkout trace
+└─ HTTP server checkout: succeeded via fallback
+   ├─ HTTP client payment: one failed attempt
+   └─ fallback operation: succeeded
 ```
 
-Một filter theo error có thể quan tâm span client lỗi. Query chỉ tìm error trên server span có thể không chọn cùng tập.
+An error filter may target the failing client span. A query searching only for errors on server spans may not select the same set.
 
-Khi mở một span, giao diện có thể hiển thị thêm context của trace theo khả năng dữ liệu. Không suy từ việc thấy một cây trace rằng mọi span trong cây đều có cùng trạng thái index và có thể được tìm độc lập bằng mọi thuộc tính sau này.
+When opening a span, the UI may show additional trace context per data availability. Do not infer from seeing a trace tree that every span in that tree shares the same index status and can later be searched independently by any attribute.
 
-### Xác định đối tượng điều tra
+### Identify the investigation target
 
-Bạn muốn:
+Do you want to:
 
-- Tìm một span lỗi cụ thể?
-- Xem request đầu vào có lỗi không?
-- Xem mọi thao tác trong một trace mẫu?
-- Đếm số lần một phụ thuộc lỗi?
+- Find a specific failing span?
+- See whether the incoming request failed?
+- Inspect every operation in a sample trace?
+- Count how many times a dependency failed?
 
-Những câu hỏi này có tập span khác nhau. Chọn đúng trước khi so Live Search với indexed search.
+These questions target different span sets. Choose accurately before comparing Live Search with indexed search.
 
-## 8. Một ví dụ định lượng để thấy tập dữ liệu thu hẹp
+## 8. A quantitative example showing dataset narrowing
 
-Giả định để tính tay:
+Assumptions for hand calculation:
 
-- Có 1.000 HTTP request đầu vào.
-- Mỗi request tạo đúng một server span thuộc phạm vi bài toán.
-- Chỉ xét server spans đó, không cộng child spans.
-- 600 server spans tới ingestion theo đường thu thập giả định.
-- Trong 600 spans, 120 được chọn index theo chính sách ví dụ.
+- There are 1,000 incoming HTTP requests.
+- Each request creates exactly one server span in the problem scope.
+- Consider only those server spans, without adding child spans.
+- 600 server spans reach ingestion along the assumed collection path.
+- Out of 600 spans, 120 are selected for indexing per the example policy.
 
 ```text
-1.000 request thật
-→ 1.000 server spans được tạo
-→ 600 server spans ingest
-→ 120 server spans index.
+1,000 real requests
+→ 1,000 server spans created
+→ 600 server spans ingested
+→ 120 server spans indexed.
 ```
 
-Live Search trong cửa sổ phù hợp có thể giúp khám phá tập ingest theo cơ chế của nó. Sau cửa sổ live, tìm lịch sử sẽ phụ thuộc phần được giữ, không tự bao gồm 480 server spans còn lại của ví dụ.
+Live Search within the right window can help explore the ingested set per its mechanism. After the live window, historical search depends on the retained portion and does not automatically include the remaining 480 server spans from the example.
 
-Các số này chỉ minh họa. Chúng không phải tỷ lệ mặc định hoặc cơ chế giá của Datadog.
+These numbers are purely illustrative. They are not default Datadog ratios or pricing mechanisms.
 
-### Không suy tỷ lệ lỗi toàn hệ thống từ 120 spans
+### Do not infer system-wide error rates from 120 spans
 
-Nếu retention ưu tiên lỗi hoặc chậm, tập index không phải mẫu ngẫu nhiên đều của 1.000 request. Tỷ lệ error trên tập đó có thể cao hơn tỷ lệ thật.
+If retention prioritizes errors or slow spans, the indexed set is not a uniform random sample of the 1,000 requests. The error rate in that set can be higher than the true rate.
 
-Cũng không tự lấy kết quả nhân với một hệ số để khôi phục mọi thống kê nếu chưa có mô hình chọn mẫu cùng cơ chế trọng số phù hợp.
+Nor can you multiply results by a constant factor to recover all statistics without an appropriate sampling model and weighting mechanism.
 
-## 9. Thống kê service và kết quả search có thể có nguồn khác
+## 9. Service statistics and search results can have different sources
 
-Trang service có thể hiển thị metrics hoặc thống kê APM trong khi Trace Explorer đang liệt kê những spans được tìm. Phạm vi cùng cách tạo dữ liệu có thể khác.
+The service page may display APM metrics or statistics while Trace Explorer lists found spans. Scope and data generation methods can differ.
 
-Không dùng:
+Do not use:
 
 ```text
-Số dòng trace thấy trên màn hình
-= tổng request của service.
+Number of trace rows visible on screen
+= total requests of the service.
 ```
 
-Cần kiểm tra:
+Check:
 
-- Operation nào được thống kê?
-- Một dòng là span hay một trace theo chế độ hiển thị?
-- Có giới hạn kết quả hoặc cách nhóm không?
-- Dữ liệu dựa trên tập ingest hay tập index?
-- Bộ lọc, khoảng thời gian và chính sách chọn dữ liệu là gì?
+- Which operation is being aggregated?
+- Does one row represent a span or a trace per display mode?
+- Are there result limits or groupings?
+- Is the data based on the ingested set or indexed set?
+- What are the filters, time range, and data selection policies?
 
-Không khẳng định mọi số liệu service đều không bị ảnh hưởng bởi mọi dạng sampling. Xác nhận nguồn chỉ số cụ thể trước khi đối chiếu.
+Do not claim all service metrics are unaffected by every form of sampling. Confirm the exact metric source before cross-checking.
 
-### Tập search hữu ích cho mẫu điều tra
+### Search sets are useful for sample investigation
 
-Một span chậm được tìm giúp xem thời gian và thuộc tính của thao tác đó. Nó hỗ trợ kiểm tra cơ chế, không tự đại diện tỷ lệ mọi request chậm.
+A found slow span helps inspect timing and attributes of that operation. It supports checking mechanisms, not representing the percentage of all slow requests.
 
-Kết hợp dữ liệu tổng hợp phù hợp để đánh giá phạm vi tác động.
+Combine with appropriate aggregated data to assess impact scope.
 
-## 10. Chọn Live Search trong một vòng điều tra mới
+## 10. Choosing Live Search in a new investigation loop
 
-Ví dụ dịch vụ lab vừa được instrument:
+Example of a newly instrumented lab service:
 
-1. Chọn đúng site, organization và môi trường.
-2. Tạo một ít request có thời điểm rõ.
-3. Mở cửa sổ live phù hợp.
-4. Lọc theo service cùng env thực tế.
-5. Đọc resource, duration, lỗi và những field dự kiến.
-6. Mở span hoặc trace mẫu để xác nhận nội dung.
-7. Ghi lại những câu hỏi cần giữ dữ liệu để xem sau.
+1. Select the right site, organization, and environment.
+2. Generate a few requests with clear timestamps.
+3. Open the appropriate live window.
+4. Filter by actual service and env.
+5. Read resource, duration, errors, and expected fields.
+6. Open a sample span or trace to verify contents.
+7. Record which questions require retaining data for later review.
 
-Một query nền minh họa:
+An illustrative baseline query:
 
 ```text
 service:checkout-api env:lab
 ```
 
-Có thể thêm status hoặc những thuộc tính đã được xác nhận theo cú pháp tìm kiếm được hỗ trợ. Đừng dùng một query quá hẹp khi chính field đó đang được kiểm tra.
+You can add status or confirmed attributes per supported search syntax. Do not use an overly narrow query when that very field is what you are testing.
 
-### Khi không thấy dữ liệu live
+### When no live data appears
 
-Kiểm tra instrumentation, đích Agent, chuyển tiếp, ingestion, site, organization và thời gian. Cũng xem bộ lọc có khớp dữ liệu sau xử lý không.
+Check instrumentation, Agent destination, forwarding, ingestion, site, organization, and timing. Also verify whether filters match post-processed data.
 
-Chưa thấy trong live không tự là do retention filter: đó có thể là vấn đề trước bước index.
+Not seeing data in live is not automatically caused by a retention filter: it may be an issue prior to indexing.
 
-## 11. Chọn indexed search cho điều tra lịch sử
+## 11. Choosing indexed search for historical investigation
 
-Khi sự kiện đã nằm ngoài cửa sổ live:
+When an event is already outside the live window:
 
-1. Chọn khoảng tuyệt đối bao phủ thời điểm sự kiện.
-2. Xác nhận dữ liệu còn trong thời gian lưu của tập liên quan.
-3. Lọc cùng service, env và operation theo ý định.
-4. Dùng trace/span ID hoặc một thuộc tính lab nếu có và còn được giữ.
-5. Xem chính sách retention nào có thể đã chọn record.
-6. Đọc giới hạn của tập kết quả trước khi suy rộng.
+1. Select an absolute range covering the event timestamp.
+2. Confirm data is still within the relevant set's retention period.
+3. Filter by service, env, and operation as intended.
+4. Use trace/span ID or a lab attribute if present and still retained.
+5. Check which retention policy might have selected the record.
+6. Read result-set limits before generalizing.
 
-Một query không có kết quả có thể nghĩa span đó không được index, đã ra ngoài retention, không thuộc quyền hoặc filter đang sai. Cần bằng chứng để phân biệt.
+A query returning no results can mean the span was not indexed, expired past retention, lacks permissions, or has an incorrect filter. Evidence is needed to tell them apart.
 
-### Thời gian tương đối dễ gây nhầm
+### Relative times easily mislead
 
-Một saved query vẫn dùng “gần đây” sẽ trả một khoảng khác khi mở lại. Link không tự giữ dữ liệu hay bảo đảm mở đúng record cũ.
+A saved query still using "recent" returns a different window when reopened. A link does not preserve data or guarantee opening the same old record.
 
-Ghi timestamp, timezone, service cùng những ID được phép thay vì chỉ giữ một ảnh chụp không có phạm vi.
+Record timestamps, timezone, service, and authorized IDs instead of keeping only a scopeless screenshot.
 
-## 12. Kiểm chứng cùng một span qua hai góc nhìn
+## 12. Verify the same span across both views
 
-Dùng một workload lab nhỏ và điều kiện thu thập đã được hiểu. Giả sử `W` là cửa sổ live mà giao diện hiện tại cung cấp.
+Use a small lab workload and understood collection conditions. Suppose `W` is the live window provided by the current UI.
 
-| Mốc | Việc cần làm | Bằng chứng |
+| Milestone | Action | Evidence |
 | --- | --- | --- |
-| T0 | Tạo request lab | Nguồn cùng thời điểm đã xác nhận |
-| Trong W | Tìm ở Live Search | Span ID, trace ID, service và thuộc tính |
-| Khi đủ thời gian xử lý | Tìm phần index theo chế độ phù hợp | Cùng span có được giữ không? |
-| Sau W nhưng còn trong retention cần kiểm tra | Tìm lịch sử bằng khoảng tuyệt đối | Record còn tìm được theo chính sách? |
+| T0 | Generate lab request | Confirmed source and timestamp |
+| Within W | Search in Live Search | Span ID, trace ID, service, and attributes |
+| After sufficient processing time | Search indexed portion via right mode | Was the same span retained? |
+| After W but within retention to check | Search historically with absolute range | Is the record still searchable per policy? |
 
-Đừng so hai query có khác env, resource hoặc loại span rồi coi khác kết quả là do chế độ.
+Do not compare two queries with different env, resource, or span type and blame the mode for differing results.
 
-### Không cần chờ hết mọi thời hạn để biết cấu hình
+### You do not need to wait out every expiry to know the config
 
-Thông tin chính sách cùng khả năng kiểm tra trạng thái có thể giúp xác định một phần kết quả sớm hơn. Phép thử thời gian là bằng chứng bổ sung, không thay việc đọc cấu hình có hiệu lực.
+Policy info and status-checking features can help determine part of the outcome sooner. Timing tests are supplementary evidence, not a replacement for reading active configurations.
 
-Trong bài học, bạn chỉ thiết kế phép thử. Không cần giữ một tiến trình hoặc tạo tải liên tục suốt cửa sổ live.
+In this lesson, you only design the test. There is no need to keep a process running or generate continuous load throughout the live window.
 
-## 13. Khi live có nhưng index không có
+## 13. When live has it but indexed does not
 
-Đi theo chuỗi:
+Follow this chain:
 
 ```text
-Đã xác nhận cùng một span trong live?
+Confirmed the same span in live?
         ↓
-Thời gian search lịch sử và timezone đúng?
+Historical search time and timezone correct?
         ↓
-Query dùng đúng field và giá trị sau xử lý?
+Query using exact post-processed field and value?
         ↓
-Chính sách index có chọn span đó trong phạm vi ingest không?
+Did the indexing policy select that span within ingest scope?
         ↓
-Dữ liệu đã đủ thời gian xử lý và còn trong retention không?
+Has data had time to process and is it still within retention?
         ↓
-Người xem có đúng quyền cùng ngữ cảnh không?
+Does the viewer have the right permissions and context?
 ```
 
-Cần biết chính sách đã có hiệu lực vào thời điểm span được xử lý. Cấu hình hiện tại có thể đã thay sau đó.
+You need to know the policy that was active when the span was processed. Current configuration may have changed afterward.
 
-### Lỗi phạm vi thường gặp
+### Common scoping mistakes
 
-- Filter giữ request server lỗi nhưng span cần tìm là client thành công hoặc ngược lại.
-- Resource có URL động không khớp tên template dự kiến.
-- Version mới chưa có trong điều kiện giữ.
-- Error field không có ngữ nghĩa như người viết filter nghĩ.
-- Query lịch sử tìm giờ địa phương trong phạm vi đang hiểu UTC.
+- Filter retains failing server requests while the target span is a succeeding client span, or vice versa.
+- Resource has dynamic URLs that do not match the expected template name.
+- A new version is not yet included in the retention condition.
+- Error field does not have the semantics the filter author assumed.
+- Historical query searches local time in a range interpreted as UTC.
 
-Không đổi API key chỉ vì record đã từng có ở live nhưng không được giữ lịch sử theo chính sách.
+Do not rotate API keys simply because a record once existed in live and was not retained historically per policy.
 
-## 14. Khi cả live và index đều không có
+## 14. When neither live nor indexed has it
 
-Bắt đầu ở những chặng trước khi quyết định index:
+Start at stages before indexing decisions:
 
-- Request hoặc công việc đã xảy ra chưa?
-- Instrumentation có bao phủ thao tác không?
-- Tracer đã nạp vào đúng tiến trình chưa?
-- Active context và việc kết thúc span có đúng không?
-- Exporter có gửi tới đúng Agent hoặc bộ thu nhận không?
-- Có sampling, giới hạn hoặc lỗi trước ingestion không?
-- Site, organization và những tag tìm kiếm có đúng không?
+- Did the request or work actually occur?
+- Does instrumentation cover the operation?
+- Was the tracer loaded into the right process?
+- Are active context and span closing handled properly?
+- Is the exporter sending to the right Agent or receiver?
+- Is there sampling, throttling, or error prior to ingestion?
+- Are site, organization, and search tags correct?
 
-Agent nhận traces từ một dịch vụ khác chưa chứng minh nguồn đang kiểm tra đã đi qua. CPU metrics hoạt động cũng không xác nhận pipeline APM.
+An Agent receiving traces from another service does not prove the source under check passed through. Working CPU metrics also do not verify the APM pipeline.
 
-Nếu chỉ thấy một phần trace, kiểm tra propagation và phạm vi dữ liệu từng service. Không mặc định mọi span con thiếu đều do index retention.
+If only part of a trace appears, check propagation and each service's data scope. Do not assume all missing child spans are caused by index retention.
 
-## 15. Đọc thuộc tính và khả năng tìm kiếm
+## 15. Reading attributes and searchability
 
-Live Search có giá trị để xem thuộc tính mới trước khi quyết định giữ hoặc phân tích lâu hơn. Cần xác nhận field thực tế trên span, không suy từ biến trong mã.
+Live Search is valuable for inspecting new attributes before deciding to retain or analyze them longer. Confirm actual fields on spans rather than inferring from variable names in code.
 
-Những điều cần kiểm tra:
+Check:
 
 ```text
-Tên field và vị trí.
-Kiểu số, chuỗi hoặc cấu trúc.
-Đơn vị duration nếu là custom attribute.
-Dạng trace/span ID.
-Tập giá trị và dữ liệu nhạy cảm.
-Khả năng query hoặc tổng hợp được hỗ trợ.
+Field name and location.
+Numeric, string, or structured type.
+Duration unit if it is a custom attribute.
+Trace/span ID format.
+Value set and sensitive data.
+Supported query or aggregation capabilities.
 ```
 
-Một số thuộc tính không hiển thị trong cột mặc định vẫn có thể có trong span đầy đủ. Ngược lại, thêm một cột hoặc cấu hình facet không tự tạo giá trị cho những spans chưa có field.
+Some attributes not shown in default columns may still exist in the full span. Conversely, adding a column or configuring a facet does not backfill values onto spans that never had the field.
 
-Không biến request ID hoặc user ID thành tag custom metrics chỉ để có cách tìm từng span. Tìm kiếm sự kiện cùng metrics tổng hợp là hai nhu cầu khác nhau.
+Do not turn request IDs or user IDs into custom metric tags just to search individual spans. Event search and aggregated metrics are two different needs.
 
-## 16. Thiết kế retention theo câu hỏi điều tra
+## 16. Design retention around investigation questions
 
-Trước khi mở rộng indexing, viết nhu cầu:
+Before expanding indexing, write down the needs:
 
-- Loại sự cố nào thường được phát hiện sau cửa sổ live?
-- Service và môi trường nào thuộc phạm vi?
-- Cần giữ những resource, lỗi hoặc nhóm quan sát nào?
-- Cần bao lâu để bàn giao và hoàn tất điều tra?
-- Có đủ context trace để hiểu record được giữ không?
-- Mức sử dụng được theo dõi bởi ai?
+- What kinds of incidents are often discovered after the live window?
+- Which services and environments are in scope?
+- Which resources, errors, or observation groups must be kept?
+- How long is needed to hand off and finish investigations?
+- Is there enough trace context to understand retained records?
+- Who monitors usage?
 
-Không chọn giữ mọi thứ chỉ vì một lần tìm lịch sử trống. Cũng không chỉ giữ một nhóm lỗi nhỏ nếu cuộc điều tra cần so mẫu thành công cùng thất bại.
+Do not choose to keep everything just because one historical search came up empty. Nor should you keep only a tiny error group if investigations need to compare successful and failing samples.
 
-### Không đánh đồng filter giữ với ngưỡng phát hiện
+### Do not equate retention filters with detection thresholds
 
-Một retention filter quyết định dữ liệu được giữ theo cơ chế đó. Nó không tự là monitor thông báo khi có tác động và không thay định nghĩa mục tiêu dịch vụ.
+A retention filter decides what data is kept under that mechanism. It is not a monitor alerting on impact and does not replace service-level target definitions.
 
-Một filter ưu tiên chậm có thể giúp lấy mẫu điều tra. Nó không biến tập index đó thành phân bố đại diện của toàn lưu lượng để tính tỷ lệ mọi request vượt ngưỡng.
+A filter prioritizing slow spans can help collect samples for investigation. It does not turn that indexed set into a representative distribution of all traffic for computing the share of requests above a threshold.
 
-## 17. Thay đổi chính sách cần được kiểm chứng đầu cuối
+## 17. Policy changes must be verified end to end
 
-Một quy trình:
+A workflow:
 
-1. Ghi chính sách hiện tại cùng câu hỏi còn thiếu.
-2. Chọn phạm vi sửa và dự kiến mức dữ liệu được chọn.
-3. Dùng fixture hoặc span lab đại diện để kiểm tra filter.
-4. Áp dụng theo quyền cùng quy trình quản trị organization.
-5. Tạo một ít dữ liệu mới.
-6. Xác nhận trong live và phần index theo cơ chế hỗ trợ.
-7. Đọc lại record cùng field quan trọng.
-8. Theo dõi mức sử dụng, độ bao phủ và query cần giữ.
-9. Ghi mốc để giải thích lịch sử trước và sau.
+1. Record the current policy and missing questions.
+2. Choose the edit scope and estimate the volume of selected data.
+3. Use fixtures or representative lab spans to test the filter.
+4. Apply according to permissions and organization governance processes.
+5. Generate some new data.
+6. Confirm in live and indexed portions per supported mechanisms.
+7. Re-read the record and key fields.
+8. Monitor usage, coverage, and essential queries.
+9. Record milestones to explain before-and-after history.
 
-Một preview khớp điều kiện chưa chứng minh span thực tế đã ingest hoặc được giữ. Một probe mới thành công cũng chưa chứng minh mọi nguồn cùng rollout đã nhận cấu hình mới.
+A preview matching conditions does not prove real spans were ingested or retained. One successful new probe also does not prove every source across a rollout received the new config.
 
-Nếu cần trả lại chính sách trước, hiểu dữ liệu đã được chọn hoặc không được chọn có vòng đời riêng. Thay filter không phải thao tác hoàn tác mọi quyết định lịch sử.
+If you need to revert a prior policy, understand that already selected or unselected data has its own lifecycle. Changing a filter is not an undo operation for past decisions.
 
-## 18. Chi phí và dữ liệu nhạy cảm cần đánh giá theo từng chặng
+## 18. Cost and sensitive data must be evaluated per stage
 
-Ingestion cùng indexing có thể có mức sử dụng riêng theo sản phẩm và điều khoản. Giảm phần index không tự làm dữ liệu chưa từng đi qua ingestion.
+Ingestion and indexing can have separate usage accounting per product and terms. Reducing indexing does not undo data having passed through ingestion.
 
-Ngược lại, giảm dữ liệu trước ingestion ảnh hưởng cả khả năng dùng Live Search cho phần đó. Đây là đánh đổi về bằng chứng cần được ghi rõ.
+Conversely, reducing data before ingestion also affects Live Search visibility for that portion. This is an evidence trade-off that must be documented clearly.
 
-Không suy chi phí bằng một công thức chung từ số trace đang thấy. Cần biết:
+Do not estimate cost with a generic formula from the number of visible traces. You need to know:
 
 ```text
-Loại dữ liệu và nguồn đo mức sử dụng.
-Lượng ingest.
-Lượng hoặc chính sách index.
-Thời gian lưu cùng cấu hình sản phẩm.
-Tag và những metrics được tạo nếu có.
+Data type and usage measurement source.
+Ingested volume.
+Indexed volume or policy.
+Retention duration and product configuration.
+Tags and generated metrics, if any.
 ```
 
-Dữ liệu không được giữ lịch sử vẫn có thể đã được xử lý trong cửa sổ live theo cơ chế. Nếu một trường không được phép gửi, cần xử lý trước đúng ranh giới, không chỉ loại khỏi index.
+Data not retained historically may still have been processed in the live window depending on the mechanism. If a field must not be sent, handle it before the proper boundary rather than merely excluding it from indexing.
 
-Không dùng secret thật để thử khả năng tìm field. Dùng dữ liệu giả cùng chính sách rõ về bản sao được quan sát.
+Do not use real secrets to test field searchability. Use synthetic data with clear policies on observed copies.
 
-## 19. Mẫu ghi nhận so sánh live và index
+## 19. Template for recording live vs. indexed comparison
 
 ```text
-Câu hỏi điều tra:
+Investigation question:
 Organization / site:
 Service / env / operation / resource:
-Tracer, Agent hoặc đường thu thập:
+Tracer, Agent, or collection path:
 
-Request lab và thời điểm UTC:
-Trace ID / span ID được phép:
-Field cùng kết quả mong muốn:
-Chế độ tìm và cửa sổ live đã xác nhận:
-Query / filter / phạm vi thời gian:
+Lab request and UTC timestamp:
+Authorized Trace ID / span ID:
+Expected fields and outcomes:
+Search mode and confirmed live window:
+Query / filter / time range:
 
-Bằng chứng ingestion:
-Kết quả Live Search:
-Chính sách index có hiệu lực tại thời điểm đó:
-Kết quả tìm dữ liệu index:
-Retention và quyền đã kiểm tra:
+Ingestion evidence:
+Live Search result:
+Indexing policy active at that time:
+Indexed data search result:
+Checked retention and permissions:
 
-Điều đã xác nhận:
-Chặng cuối còn bằng chứng:
-Lý do khác tập kết quả nếu đã biết:
-Giới hạn suy rộng số liệu:
-Thay đổi đề xuất và mức sử dụng cần đánh giá:
+Confirmed facts:
+Last stage with evidence:
+Known reason for differing result sets, if any:
+Limits on generalizing numbers:
+Proposed change and usage to evaluate:
 ```
 
-Không ghi API key, token hoặc payload người dùng không cần thiết. ID tracing dùng để tham chiếu dữ liệu theo quyền, không thay thông tin xác thực.
+Do not put API keys, tokens, or unnecessary user payloads into notes. Tracing IDs reference data under permissions; they do not replace authentication info.
 
-## 20. Bài tập thực hành tư duy
+## 20. Thinking exercise
 
-Một request lỗi lab xuất hiện trong Live Search. Người vận hành lưu link có khoảng tương đối. Hôm sau họ không tìm thấy và thêm rule giữ mọi lỗi, rồi kết luận record cũ sẽ quay lại. Họ cũng tính error rate bằng số spans lỗi chia cho mọi spans trong tập index ưu tiên lỗi.
+A lab error request appeared in Live Search. The operator saved a link with a relative range. The next day they could not find it and added a rule keeping all errors, concluding the old record would come back. They also computed error rate by dividing error spans by all spans in the error-prioritized indexed set.
 
-Hãy trả lời:
+Answer:
 
-1. Những phạm vi dữ liệu nào đang bị trộn?
-2. Link tương đối có giữ đúng thời điểm request cũ không?
-3. Rule mới có tự index lại dữ liệu cũ đã không được giữ không?
-4. Cần kiểm tra field lỗi trên span nào của trace?
-5. Tập index ưu tiên lỗi có đại diện error rate request toàn service không?
-6. Nếu live không còn record, bằng chứng nào vẫn có thể kiểm tra về cấu hình cùng phạm vi?
-7. Một probe mới cần được đối chiếu qua hai chế độ ra sao?
-8. Những phần mức sử dụng và độ bao phủ nào cần đánh giá trước khi mở rộng chính sách?
+1. Which data scopes are being conflated?
+2. Does a relative link preserve the exact timestamp of the old request?
+3. Will the new rule automatically re-index old data that was not kept?
+4. Which span in the trace should have its error field checked?
+5. Does an error-prioritized indexed set represent the service-wide request error rate?
+6. If live no longer has the record, what evidence can still be checked regarding config and scope?
+7. How should a new probe be cross-checked across both modes?
+8. Which usage and coverage aspects need evaluation before expanding the policy?
 
-Bài làm đạt yêu cầu khi tách nguồn thật, ingest, index và query, đồng thời không coi một cấu hình tương lai là phục hồi lịch sử tự động.
+A satisfactory answer separates real sources, ingest, index, and query, and does not treat a future config as automatic historical recovery.
 
-## 21. Tự kiểm tra
+## 21. Self-check
 
-1. Live Search và indexed search phục vụ hai thời điểm điều tra nào?
-2. Vì sao dữ liệu live không tự là toàn bộ request thực tế?
-3. Sampling trước ingestion khác retention filter sau ingestion như thế nào?
-4. Span được index khác toàn trace ở mức dữ liệu cần xác nhận ra sao?
-5. Vì sao số dòng search không thể tự dùng thay tổng request?
-6. Khi live có nhưng index không có, cần kiểm tra những điều kiện nào?
-7. Khi cả hai đều không có, vì sao nên quay lại instrumentation cùng đường gửi?
-8. Thay filter cần ghi mốc và giới hạn lịch sử như thế nào?
-9. Giảm index có đánh đổi khác giảm ingestion ra sao?
+1. Which two investigation timeframes do Live Search and indexed search serve?
+2. Why is live data not automatically all real requests?
+3. How does pre-ingestion sampling differ from post-ingestion retention filters?
+4. How do indexed spans differ from full traces in terms of data levels to confirm?
+5. Why can search row counts not replace total requests?
+6. When data is in live but not indexed, which conditions must be checked?
+7. When neither has it, why should you return to instrumentation and the sending pipeline?
+8. How should filter changes record milestones and historical limits?
+9. How do the trade-offs of reducing indexing differ from reducing ingestion?
 
-Hãy trả lời bằng cùng một span, thời điểm quan sát và chính sách có hiệu lực. Hai góc tìm có giá trị khi bạn biết dữ liệu đã tới đâu, được giữ tới mức nào và câu hỏi nào có thể được trả lời từ tập đang xem.
+Answer using the same span, observation timestamp, and active policy. The two search perspectives are valuable when you know how far data traveled, to what extent it was retained, and which questions can be answered from the set you are viewing.

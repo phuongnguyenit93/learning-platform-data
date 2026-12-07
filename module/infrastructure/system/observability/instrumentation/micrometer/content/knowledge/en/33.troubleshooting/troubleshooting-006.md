@@ -1,12 +1,12 @@
-# Timer không ghi nhận do thiếu stop hoặc kết thúc sai nhánh
+# Timer not recording due to missing stop or ending in the wrong branch
 
-Trong module `OBSERVABILITY_INSTRUMENTATION_MICROMETER`, `Timer` ghi nhận số lần hoàn tất và tổng thời lượng của một thao tác. Khi dùng `Timer.record(...)`, Micrometer quản lý việc đo và ghi nhận quanh khối code. Khi dùng `Timer.Sample`, ứng dụng tự quản lý hai mốc: bắt đầu sample và dừng sample bằng cách gắn nó với một `Timer` cụ thể.
+In the `OBSERVABILITY_INSTRUMENTATION_MICROMETER` module, `Timer` records the completion count and total duration of an operation. When using `Timer.record(...)`, Micrometer manages measuring and recording around the code block. When using `Timer.Sample`, the application manages two points itself: starting the sample and stopping the sample by binding it to a specific `Timer`.
 
-Một lỗi phổ biến là tạo `Timer.Sample` nhưng chỉ gọi `sample.stop(timer)` ở nhánh thành công. Nếu method return sớm, ném exception, bị hủy hoặc đi qua một nhánh khác, sample không được dừng và Timer không nhận được mẫu. Một lỗi khác là dừng sample trước khi công việc thực sự hoàn tất, khiến duration ngắn hơn thực tế. Cần đặt điểm stop tại một ranh giới kết thúc duy nhất và bảo đảm mọi nhánh đều đi qua ranh giới đó.
+A common mistake is creating a `Timer.Sample` but only calling `sample.stop(timer)` in the success branch. If the method returns early, throws an exception, is cancelled, or takes another branch, the sample is not stopped and the Timer receives no measurement. Another mistake is stopping the sample before the work actually finishes, making the recorded duration shorter than reality. Place the stop point at a single exit boundary and ensure every branch passes through that boundary.
 
-## 1. Timer chỉ ghi nhận mẫu khi thao tác được record hoặc sample được stop
+## 1. Timer only records a sample when the operation is recorded or the sample is stopped
 
-`Timer` lưu count và tổng thời lượng của các lần ghi nhận đã hoàn tất. Với cách dùng trực tiếp:
+`Timer` stores the count and total duration of completed recordings. With direct usage:
 
 ```java
 Timer timer = registry.timer("orders.process");
@@ -14,7 +14,7 @@ Timer timer = registry.timer("orders.process");
 timer.record(() -> orderService.process(command));
 ```
 
-Micrometer đo thời gian chạy của lambda và ghi một mẫu khi lambda kết thúc, kể cả khi nó ném exception. Khi dùng `Timer.Sample`:
+Micrometer measures the lambda's execution time and records a sample when the lambda finishes, even if it throws an exception. When using `Timer.Sample`:
 
 ```java
 Timer.Sample sample = Timer.start(registry);
@@ -24,11 +24,11 @@ orderService.process(command);
 sample.stop(registry.timer("orders.process"));
 ```
 
-`Timer.start(registry)` chỉ tạo mốc thời gian bắt đầu. Mẫu chỉ được ghi vào Timer khi gọi `sample.stop(timer)`. Nếu sample bị bỏ quên, Timer không tăng count và không cộng duration cho lần thực thi đó.
+`Timer.start(registry)` only captures the start timestamp. A sample is recorded into the Timer only when `sample.stop(timer)` is called. If the sample is forgotten, the Timer does not increment count and does not add duration for that execution.
 
-## 2. Nhận diện lỗi thiếu stop
+## 2. Recognizing the missing stop bug
 
-Ví dụ dưới đây có lỗi: sample chỉ được dừng khi xử lý thành công.
+The example below is buggy: the sample is stopped only when processing succeeds.
 
 ```java
 public Order create(CreateOrderCommand command) {
@@ -41,19 +41,19 @@ public Order create(CreateOrderCommand command) {
 }
 ```
 
-Nếu `repository.save(...)` ném exception, dòng `sample.stop(...)` không được thực thi. Lời gọi đã chạy nhưng Timer không ghi nhận lần đó. Khi lỗi xảy ra thường xuyên, count của Timer thấp hơn số lần gọi method thực tế và dashboard có thể cho thấy traffic thấp bất thường.
+If `repository.save(...)` throws an exception, the `sample.stop(...)` line is never executed. The call ran, yet the Timer did not record that invocation. When errors happen frequently, the Timer's count is lower than the actual number of method calls, and dashboards can show unusually low traffic.
 
-Các biến thể lỗi thường gặp:
+Common error variants:
 
-- Có nhiều `return` sớm trước dòng `stop()`.
-- `catch` ghi log rồi ném lại exception trước khi dừng sample.
-- Một nhánh validation trả về kết quả từ chối mà quên stop.
-- `finally` chỉ được thêm ở một nhánh hoặc bị return trước khi vào vùng `try`.
-- Sample được tạo ở caller nhưng tác vụ async không bao giờ gọi callback kết thúc.
+- Having multiple early `return` statements before `stop()`.
+- A `catch` block logging and rethrowing an exception before stopping the sample.
+- A validation branch returning a rejection result while forgetting to stop.
+- Adding `finally` only to one branch, or returning before entering the `try` block.
+- Creating the sample in the caller while an async task never invokes the completion callback.
 
-## 3. Đặt stop trong finally để bao phủ mọi nhánh
+## 3. Placing stop in finally to cover every branch
 
-Nếu dùng `Timer.Sample`, hãy dừng sample trong `finally`:
+If you use `Timer.Sample`, stop the sample in `finally`:
 
 ```java
 public Order create(CreateOrderCommand command) {
@@ -67,13 +67,13 @@ public Order create(CreateOrderCommand command) {
 }
 ```
 
-`finally` được thực thi khi khối `try` kết thúc bình thường, return hoặc ném exception. Vì vậy, Timer nhận được một mẫu cho cả thành công và thất bại. Exception vẫn tiếp tục truyền ra caller; việc đo thời lượng không thay đổi hành vi nghiệp vụ.
+`finally` executes whether the `try` block finishes normally, returns, or throws an exception. Thus, the Timer receives a sample for both success and failure. Exceptions still propagate to the caller; timing measurement does not alter business behavior.
 
-Không gọi `sample.stop()` trong `try` rồi gọi lại trong `finally`. Mỗi sample cần được dừng đúng một lần. Nếu cần chọn tag theo kết quả, lưu trạng thái vào biến cục bộ rồi chỉ gọi `stop()` tại một điểm trong `finally`.
+Do not call `sample.stop()` inside `try` and then call it again in `finally`. Each sample must be stopped exactly once. If you need to choose tags based on the outcome, store the status in a local variable and call `stop()` at a single point in `finally`.
 
-## 4. Ghi nhận kết quả thành công và thất bại bằng tag có kiểm soát
+## 4. Recording success and failure outcomes with controlled tags
 
-Khi cần tách duration theo kết quả, xác định tag trong quá trình xử lý nhưng vẫn dừng sample ở một vị trí:
+When you need to split duration by outcome, determine the tag during processing while still stopping the sample in one place:
 
 ```java
 public Order create(CreateOrderCommand command) {
@@ -93,13 +93,13 @@ public Order create(CreateOrderCommand command) {
 }
 ```
 
-Giá trị mặc định `failure` bảo đảm exception trước khi cập nhật kết quả vẫn được phân loại. Nếu nghiệp vụ có nhiều kết quả như `rejected`, `not_found` hoặc `retryable_error`, hãy chuẩn hóa về một tập hữu hạn. Không đưa exception message, request ID hoặc entity ID vào tag vì chúng làm tăng cardinality.
+The default `failure` value ensures exceptions thrown before updating the outcome are still classified. If business logic has multiple outcomes such as `rejected`, `not_found`, or `retryable_error`, normalize them to a finite set. Do not put exception messages, request IDs, or entity IDs into tags because they inflate cardinality.
 
-Nếu có nhiều loại exception cần phân biệt, có thể đặt `result` trong `catch` dựa trên loại lỗi đã chuẩn hóa rồi ném lại exception; vẫn để `finally` là nơi duy nhất dừng sample.
+If multiple exception types need to be distinguished, you can set `result` in `catch` based on a normalized error category and rethrow the exception, keeping `finally` as the sole place stopping the sample.
 
-## 5. Dùng Timer.record khi không cần chọn Timer lúc kết thúc
+## 5. Using Timer.record when the Timer does not need to be chosen at the end
 
-Nếu tên và tag đã biết trước khi chạy, `Timer.record(...)` thường an toàn và ngắn gọn hơn `Timer.Sample`:
+If the name and tags are known before execution, `Timer.record(...)` is usually safer and more concise than `Timer.Sample`:
 
 ```java
 Timer createTimer = registry.timer("orders.create");
@@ -110,13 +110,13 @@ public Order create(CreateOrderCommand command) {
 }
 ```
 
-`record(Supplier<T>)` đo thời gian của supplier và ghi nhận duration khi supplier kết thúc, kể cả khi nó ném exception. Các overload `record(Runnable)` và `recordCallable(Callable<T>)` cũng phù hợp với kiểu tác vụ tương ứng; `recordCallable` cho phép xử lý callable có checked exception.
+`record(Supplier<T>)` measures the supplier's time and records duration when the supplier finishes, even if it throws an exception. The `record(Runnable)` and `recordCallable(Callable<T>)` overloads fit the corresponding task types as well; `recordCallable` handles callables that throw checked exceptions.
 
-Đăng ký Timer một lần và giữ tham chiếu trong field của bean. Không tạo builder mới trong mỗi request. Dùng `Timer.Sample` khi cần bắt đầu ở một nơi và chọn Timer/tag ở nơi khác, hoặc khi ranh giới bắt đầu/kết thúc không thể gói trong một lambda đơn giản.
+Register the Timer once and keep the reference in a bean field. Do not create a new builder on every request. Use `Timer.Sample` when you need to start in one place and pick the Timer/tags elsewhere, or when start/end boundaries cannot be wrapped in a single lambda.
 
-## 6. Đừng dừng Timer quá sớm
+## 6. Do not stop the Timer too early
 
-Timer phải bao quanh đúng phần công việc muốn đo. Ví dụ sai khi đo tác vụ async:
+A Timer must surround the exact work you intend to measure. Wrong example when measuring an async task:
 
 ```java
 public CompletableFuture<Order> createAsync(CreateOrderCommand command) {
@@ -131,7 +131,7 @@ public CompletableFuture<Order> createAsync(CreateOrderCommand command) {
 }
 ```
 
-`finally` chạy ngay khi `supplyAsync(...)` trả về Future, không đợi công việc hoàn tất. Timer trong ví dụ chỉ đo thời gian submit, không đo thời gian xử lý. Để đo processing duration, đặt sample bên trong worker:
+`finally` runs immediately when `supplyAsync(...)` returns the Future, without waiting for the work to finish. The Timer in this example only measures submission time, not processing time. To measure processing duration, place the sample inside the worker:
 
 ```java
 public CompletableFuture<Order> createAsync(CreateOrderCommand command) {
@@ -147,11 +147,11 @@ public CompletableFuture<Order> createAsync(CreateOrderCommand command) {
 }
 ```
 
-Nếu mục tiêu là đo end-to-end từ lúc caller gửi tác vụ đến khi Future hoàn tất, gắn callback hoàn tất và dừng sample ở callback. Cần xác định rõ đang đo submit, queue wait, processing hay end-to-end; không dùng một tên metric chung cho các ranh giới khác nhau.
+If the goal is measuring end-to-end from when the caller submits the task until the Future completes, attach a completion callback and stop the sample in the callback. Clearly define whether you are measuring submit, queue wait, processing, or end-to-end; do not use a single generic metric name for different boundaries.
 
-## 7. Xử lý CompletableFuture và cancellation
+## 7. Handling CompletableFuture and cancellation
 
-Đo end-to-end cho Future có thể dùng `whenComplete`:
+Measuring end-to-end for a Future can use `whenComplete`:
 
 ```java
 public CompletableFuture<Order> createAsync(CreateOrderCommand command) {
@@ -175,29 +175,29 @@ public CompletableFuture<Order> createAsync(CreateOrderCommand command) {
 }
 ```
 
-Callback chạy khi Future hoàn tất bình thường, exceptional hoặc bị cancel, vì vậy sample end-to-end được dừng ở callback. Trong thực tế, nên chuẩn hóa riêng kết quả `cancelled` nếu cần phân biệt. Nếu executor từ chối tác vụ đồng bộ ngay lúc submit, nhánh `catch` dừng sample với `result=rejected`.
+The callback runs when the Future completes normally, exceptionally, or is cancelled, so the end-to-end sample is stopped in the callback. In practice, normalize a separate `cancelled` result if you need to distinguish it. If the executor rejects the task synchronously upon submission, the `catch` branch stops the sample with `result=rejected`.
 
-Lưu ý: cancel Future không đảm bảo code worker đã dừng ngay lập tức. Callback có thể chạy khi Future được đánh dấu cancelled trong khi task bên dưới vẫn đang thực thi hoặc bỏ qua interrupt. Timer end-to-end của Future đo vòng đời Future; muốn đo thời gian worker thực sự chạy, đặt một Timer riêng trong worker và dừng trong `finally` ở worker.
+Note: cancelling a Future does not guarantee the worker code has stopped immediately. The callback may run once the Future is marked cancelled while the underlying task is still executing or ignoring interrupts. An end-to-end Timer on the Future measures the Future's lifecycle; to measure actual worker execution time, place a separate Timer inside the worker and stop it in the worker's `finally`.
 
-## 8. Kiểm tra mọi nhánh return và exception
+## 8. Checking every return and exception branch
 
-Khi review một method dùng `Timer.Sample`, lập bảng các đường kết thúc:
+When reviewing a method using `Timer.Sample`, map out all exit paths:
 
-| Đường thực thi | Có đi qua `finally`? | Timer có ghi nhận? |
+| Execution path | Goes through `finally`? | Does Timer record? |
 | --- | --- | --- |
-| Trả về thành công từ `try` | Có | Có |
-| Return sớm bên trong `try` | Có | Có |
-| Ném unchecked exception trong `try` | Có | Có |
-| Ném checked exception trong `try` | Có | Có |
-| Exception bị catch rồi trả fallback | Có | Có; tag phản ánh kết quả fallback nếu code đặt đúng |
-| Exception xảy ra trước khi sample được tạo | Không có sample | Không có mẫu; đây là khoảng ngoài ranh giới đo |
-| Async task được submit nhưng chưa hoàn tất | Chưa chạy callback completion | Sample end-to-end vẫn active, chưa ghi mẫu |
+| Normal return from `try` | Yes | Yes |
+| Early return inside `try` | Yes | Yes |
+| Throwing unchecked exception in `try` | Yes | Yes |
+| Throwing checked exception in `try` | Yes | Yes |
+| Exception caught and fallback returned | Yes | Yes; tag reflects fallback outcome if coded properly |
+| Exception occurs before sample is created | No sample | No measurement; this falls outside the measurement boundary |
+| Async task submitted but not yet completed | Completion callback has not run yet | End-to-end sample remains active, not yet recorded |
 
-Đặc biệt chú ý các `return` nằm trong `catch` và các callback bất đồng bộ. `finally` chỉ bao phủ luồng điều khiển của method hiện tại; nó không tự bao phủ công việc tiếp tục sau khi method trả Future.
+Pay special attention to `return` statements inside `catch` blocks and asynchronous callbacks. `finally` only covers the control flow of the current method; it does not automatically cover work continuing after the method returns a Future.
 
-## 9. Không để nhiều nhánh cùng dừng một sample
+## 9. Do not let multiple branches stop the same sample
 
-Một lỗi đối nghịch là gọi `stop()` ở nhiều nơi:
+An opposite mistake is calling `stop()` in multiple places:
 
 ```java
 Timer.Sample sample = Timer.start(registry);
@@ -209,11 +209,11 @@ catch (RuntimeException exception) {
     throw exception;
 }
 finally {
-    sample.stop(successTimer); // Sai: sample đã bị dừng ở catch.
+    sample.stop(successTimer); // Wrong: sample was already stopped in catch.
 }
 ```
 
-Đoạn code trên có thể ghi nhận hai lần hoặc gây kết quả không mong đợi tùy implementation; không dựa vào việc `stop()` có được bảo vệ lặp hay không. Hãy chọn Timer đích trước khi dừng và chỉ có một điểm gọi `sample.stop(...)`.
+That code can record twice or produce unexpected results depending on the implementation; do not rely on whether `stop()` is guarded against duplicates. Choose the target Timer before stopping and have only one place calling `sample.stop(...)`.
 
 ```java
 Timer.Sample sample = Timer.start(registry);
@@ -230,12 +230,12 @@ finally {
 }
 ```
 
-## 10. Đảm bảo sample được sở hữu bởi đúng tác vụ
+## 10. Ensuring the sample is owned by the right task
 
-Không lưu một `Timer.Sample` vào field của singleton service rồi dùng lại cho nhiều request. Mỗi request cần sample riêng vì thời điểm bắt đầu và kết thúc khác nhau. Giữ sample trong biến cục bộ hoặc gắn nó với callback/tác vụ cụ thể.
+Do not store a `Timer.Sample` in a singleton service field and reuse it across multiple requests. Each request needs its own sample because start and end times differ. Keep the sample in a local variable or bind it to the specific callback/task.
 
 ```java
-// Đúng: mỗi invocation tạo một sample riêng.
+// Correct: each invocation creates its own sample.
 public void execute(Job job) {
     Timer.Sample sample = Timer.start(registry);
     try {
@@ -247,19 +247,19 @@ public void execute(Job job) {
 }
 ```
 
-Không dùng `ThreadLocal<Timer.Sample>` như giải pháp mặc định. Thread pool tái sử dụng thread; nếu không xóa trạng thái ở mọi nhánh, sample của request trước có thể bị nhầm với request sau. Truyền sample qua closure hoặc tham số của task giúp quan hệ sở hữu rõ ràng hơn.
+Do not use `ThreadLocal<Timer.Sample>` as a default solution. Thread pools reuse threads; if state is not cleared in every branch, a previous request's sample can get mixed up with a later request. Passing the sample via closure or task parameter keeps ownership much clearer.
 
-## 11. Timer không tăng vì meter bị lọc hoặc sai định danh
+## 11. Timer not incrementing due to filtered meter or wrong identity
 
-Nếu `sample.stop(timer)` đã chạy nhưng dashboard vẫn không thấy số liệu, cần kiểm tra registry và meter identity:
+If `sample.stop(timer)` ran yet the dashboard still shows no metrics, inspect the registry and meter identity:
 
-- `MeterFilter` có thể deny meter theo tên hoặc tag.
-- Tên metric thực tế có thể đã được đổi bởi filter hoặc quy tắc chuẩn hóa của exporter.
-- Tag ở lúc stop có thể khác tag mà dashboard đang lọc.
-- Code có thể đang ghi vào một `MeterRegistry` khác với registry được exporter scrape.
-- Backend có thể chưa scrape mẫu mới hoặc dashboard đang dùng selector sai.
+- A `MeterFilter` may deny the meter by name or tag.
+- The actual metric name may have been changed by a filter or exporter normalization rules.
+- Tags at stop time may differ from the tags the dashboard filters on.
+- Code may be writing to a different `MeterRegistry` than the one scraped by the exporter.
+- The backend may not have scraped the new sample yet, or the dashboard may use the wrong selector.
 
-Kiểm tra trực tiếp trong ứng dụng:
+Inspect directly inside the application:
 
 ```java
 Timer timer = registry.find("orders.create")
@@ -272,11 +272,11 @@ if (timer != null) {
 }
 ```
 
-`find(...)` giúp xác định meter có tồn tại với tập tag đó trong registry hay không. Nếu `timer` là `null`, xem lại tên, tag và filter. Nếu meter tồn tại nhưng count bằng 0, kiểm tra sample stop hoặc record path.
+`find(...)` helps determine whether the meter exists with that tag set in the registry. If `timer` is `null`, re-check name, tags, and filters. If the meter exists with a count of 0, check the sample stop or record path.
 
-## 12. Kiểm thử Timer ghi nhận cả success và exception
+## 12. Testing that Timer records both success and exceptions
 
-Dùng `SimpleMeterRegistry` để kiểm tra hành vi mà không cần exporter:
+Use `SimpleMeterRegistry` to test behavior without needing an exporter:
 
 ```java
 import io.micrometer.core.instrument.Timer;
@@ -303,13 +303,13 @@ class TimerRecordingTest {
 }
 ```
 
-Test xác minh `Timer.record(...)` vẫn ghi một mẫu khi supplier ném exception. Với code dùng `Timer.Sample`, viết test riêng cho success, early return và exception rồi kiểm tra count của meter đích sau mỗi lần gọi.
+The test verifies `Timer.record(...)` still records one sample when the supplier throws an exception. For code using `Timer.Sample`, write separate tests for success, early return, and exception, then assert the target meter's count after each call.
 
-Không nên assert một duration mili giây cố định trong test thông thường vì scheduler và máy chạy test làm thời gian dao động. Nếu cần kiểm tra chính xác duration, dùng `MockClock` và tiến clock chủ động.
+Do not assert a fixed millisecond duration in ordinary tests because the scheduler and test runner cause timing variance. If exact duration must be tested, use `MockClock` and advance the clock explicitly.
 
-## 13. Kiểm thử Timer.Sample với MockClock
+## 13. Testing Timer.Sample with MockClock
 
-`MockClock` cho phép kiểm tra rõ việc mẫu chỉ được ghi khi `stop()` được gọi:
+`MockClock` clearly verifies that samples are only recorded when `stop()` is called:
 
 ```java
 import io.micrometer.core.instrument.MockClock;
@@ -346,50 +346,50 @@ class TimerSampleLifecycleTest {
 }
 ```
 
-Test cho thấy count vẫn bằng 0 trước khi sample dừng, dù clock đã tiến 2 giây. Chỉ sau `sample.stop(timer)`, Timer mới tăng count và total time. Đây là cách xác minh trực tiếp nguyên nhân “đã start nhưng chưa record”.
+The test shows count remains 0 before the sample stops, even though the clock advanced 2 seconds. Only after `sample.stop(timer)` does the Timer increment count and total time. This directly verifies the "started but never recorded" root cause.
 
-## 14. Kiểm tra dữ liệu sau export
+## 14. Inspecting data after export
 
-Với Spring Boot Actuator, endpoint `/actuator/metrics/orders.create` có thể giúp kiểm tra meter trong registry. Nếu dùng Prometheus, kiểm tra `/actuator/prometheus` và tìm series tương ứng, thường có dạng `_count` và `_sum` sau chuẩn hóa tên và đơn vị.
+With Spring Boot Actuator, the `/actuator/metrics/orders.create` endpoint helps inspect the meter in the registry. If using Prometheus, check `/actuator/prometheus` and find the corresponding series, usually shaped like `_count` and `_sum` after name and unit normalization.
 
-Khi không thấy dữ liệu:
+When data is missing:
 
-1. Xác nhận code có gọi `record(...)` hoặc `sample.stop(...)` trên mọi nhánh cần đo.
-2. Xác nhận count trong registry tăng ngay sau thao tác.
-3. Kiểm tra tên meter và toàn bộ tag, kể cả common tags.
-4. Kiểm tra `MeterFilter`, registry được inject và exporter đang scrape đúng instance.
-5. Kiểm tra Prometheus target health, scrape interval và dashboard selector.
+1. Confirm code calls `record(...)` or `sample.stop(...)` on every branch to be measured.
+2. Confirm the count in the registry increments right after the operation.
+3. Check the meter name and all tags, including common tags.
+4. Check `MeterFilter`, the injected registry, and whether the exporter scrapes the right instance.
+5. Check Prometheus target health, scrape interval, and dashboard selectors.
 
-Nếu count trong registry tăng nhưng Prometheus không có series, lỗi nằm ở cấu hình/export/scrape hoặc truy vấn. Nếu count trong registry không tăng, lỗi nằm ở instrumentation, sample lifecycle, meter identity hoặc filter.
+If the count in the registry increments while Prometheus has no series, the bug is in configuration/export/scrape or querying. If the count in the registry does not increment, the bug is in instrumentation, sample lifecycle, meter identity, or filters.
 
-## 15. Các nguyên nhân và cách xử lý nhanh
+## 15. Common causes and quick fixes
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| Count thấp hơn số lần gọi | Thiếu `sample.stop()` ở nhánh exception/return | Đưa stop vào `finally` |
-| Count luôn bằng 0 | Sample được start nhưng không stop | Tìm mọi nơi tạo sample và kiểm tra callback kết thúc |
-| Duration quá ngắn | Stop ngay sau khi submit Future | Đo trong worker hoặc callback completion theo mục tiêu |
-| Duration không tính exception | Timer chỉ được record ở nhánh success | Dùng `Timer.record` hoặc stop trong `finally` |
-| Count tăng hai lần | Stop ở cả catch và finally | Chỉ giữ một điểm stop |
-| Meter không tìm thấy | Sai tên/tag, registry khác hoặc filter deny | Kiểm tra `registry.find(...)` và cấu hình filter |
-| Future bị cancel nhưng sample còn active | Callback không chạy ở ranh giới dự kiến hoặc worker vẫn chạy | Xác định đo Future lifecycle hay worker lifecycle; dừng ở đúng nơi sở hữu sample |
-| Dashboard không có series | Exporter chưa scrape hoặc selector sai | Kiểm tra endpoint exposition và target health |
+| Count lower than call count | Missing `sample.stop()` on exception/return branch | Move stop into `finally` |
+| Count always 0 | Sample started but never stopped | Find every place creating a sample and check completion callbacks |
+| Duration too short | Stopped immediately after submitting Future | Measure inside the worker or completion callback per your goal |
+| Duration excludes exceptions | Timer only recorded in success branch | Use `Timer.record` or stop in `finally` |
+| Count increments twice | Stopped in both catch and finally | Keep only one stop point |
+| Meter not found | Wrong name/tags, different registry, or filter denial | Check `registry.find(...)` and filter configuration |
+| Future cancelled while sample stays active | Callback does not run at expected boundary or worker keeps running | Decide whether measuring Future lifecycle or worker lifecycle; stop where sample is owned |
+| Dashboard lacks series | Exporter has not scraped yet or wrong selector | Check exposition endpoint and target health |
 
-## 16. Quy trình chẩn đoán
+## 16. Diagnostic workflow
 
-Khi Timer không ghi nhận, đi theo thứ tự sau:
+When a Timer fails to record, proceed in this order:
 
-1. **Xác định loại API:** code dùng `Timer.record(...)` hay `Timer.Sample`? Nếu dùng Sample, tìm cặp `Timer.start(...)` và `sample.stop(...)`.
-2. **Liệt kê đường kết thúc:** success, return sớm, exception, fallback, rejection, cancellation và callback async.
-3. **Xác minh điểm stop:** mọi đường kết thúc cần đi qua đúng một lần stop; dùng `finally` cho tác vụ đồng bộ.
-4. **Kiểm tra ranh giới đo:** với Future, phân biệt submit duration, worker processing và end-to-end.
-5. **Kiểm tra registry:** xác nhận meter đúng tên/tag tồn tại và count tăng trong process.
-6. **Kiểm tra export:** xác nhận endpoint Actuator, Prometheus scrape và dashboard selector.
+1. **Identify API type:** does code use `Timer.record(...)` or `Timer.Sample`? If using Sample, locate the `Timer.start(...)` and `sample.stop(...)` pair.
+2. **List exit paths:** success, early return, exception, fallback, rejection, cancellation, and async callbacks.
+3. **Verify stop points:** every exit path must go through stop exactly once; use `finally` for synchronous work.
+4. **Check measurement boundaries:** for Futures, distinguish submit duration, worker processing, and end-to-end.
+5. **Check the registry:** confirm the meter with the right name/tags exists and increments count in-process.
+6. **Check export:** confirm the Actuator endpoint, Prometheus scrape, and dashboard selector.
 
-Đừng bắt đầu bằng việc tăng scrape interval hoặc sửa dashboard nếu count trong registry chưa tăng. Những thay đổi đó không thể sửa một sample chưa từng được ghi nhận.
+Do not start by tweaking scrape intervals or editing dashboards if the count in the registry has not incremented. Those changes cannot fix a sample that was never recorded.
 
-## 17. Nguyên tắc áp dụng
+## 17. Guiding principles
 
-Ưu tiên `Timer.record(...)` khi có thể bao quanh trọn thao tác bằng một khối code. Khi cần `Timer.Sample`, tạo sample riêng cho mỗi invocation và dừng nó tại một điểm kết thúc duy nhất. Với xử lý đồng bộ, `finally` là nơi phù hợp để bảo đảm mọi nhánh success/exception/early return đều được ghi nhận. Với xử lý bất đồng bộ, đặt điểm stop tại worker hoặc completion callback đúng với mục tiêu đo.
+Prefer `Timer.record(...)` whenever you can wrap the entire operation in a single block of code. When `Timer.Sample` is needed, create a separate sample per invocation and stop it at a single exit point. For synchronous processing, `finally` is the appropriate place to guarantee every success/exception/early-return branch is recorded. For asynchronous processing, place the stop point in the worker or completion callback matching the measurement goal.
 
-Nếu cần phân loại kết quả, chuẩn hóa tag về tập hữu hạn và chọn Timer đích trước khi stop. Không lưu sample dùng chung trong singleton hoặc dừng cùng sample nhiều lần. Kiểm thử cả success lẫn exception bằng `SimpleMeterRegistry`, dùng `MockClock` khi cần duration xác định và kiểm tra count trong registry trước khi điều tra exporter. Như vậy có thể phân biệt lỗi vòng đời instrumentation với lỗi scrape hoặc dashboard.
+If outcomes need to be categorized, normalize tags to a finite set and pick the target Timer before stopping. Do not store shared samples in singletons or stop the same sample multiple times. Test both success and exceptions with `SimpleMeterRegistry`, use `MockClock` when deterministic durations are needed, and verify the registry count before investigating the exporter. This separates instrumentation lifecycle bugs from scrape or dashboard issues.

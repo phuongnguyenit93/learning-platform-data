@@ -1,95 +1,95 @@
-# Quan sát ứng dụng mobile theo SDK và nền tảng hỗ trợ
+# Observing Mobile Applications by SDK and Supported Platforms
 
-Một màn hình mobile có thể tải nhanh trên Wi-Fi nhưng chậm trên mạng yếu, chạy ổn ở một OS version nhưng crash ở phiên bản khác. Để hiểu ảnh hưởng với người dùng, cần ghép hành trình màn hình, tương tác, network, errors và những tín hiệu về độ ổn định của ứng dụng.
+A mobile screen can load smoothly on Wi-Fi yet crawl on weak cellular networks, or run cleanly on one OS version while crashing on another. Understanding user impact requires combining screen journeys, interactions, network calls, errors, and application stability signals.
 
-Datadog Mobile RUM cung cấp góc nhìn từ thiết bị người dùng. Phạm vi thực sự quan sát được phụ thuộc SDK, OS, UI framework, network client và cách build ứng dụng. Bài này hướng dẫn chọn tổ hợp hỗ trợ, triển khai một baseline và kiểm chứng dữ liệu trước khi mở rộng thu thập hoặc bật Session Replay.
+Datadog Mobile RUM provides visibility from user devices. What is actually observable depends on the SDK, OS, UI framework, network client, and build pipeline. This lesson shows how to choose a supported combination, deploy a baseline, and verify telemetry before expanding collection or enabling Session Replay.
 
-## 1. Bắt đầu từ stack thực tế của ứng dụng
+## 1. Start from the Application's Actual Stack
 
-Không chỉ ghi “Android và iOS”. Một bản inventory hữu ích gồm:
+Do not write down merely "Android and iOS." A useful inventory captures:
 
 ```text
-Loại app: native / React Native / Flutter / KMP / .NET MAUI / hybrid
-Target OS và phiên bản thấp nhất của sản phẩm:
-UI framework và navigation library:
-Network clients và các adapters:
-Datadog SDK cùng modules/plugins:
-Build toolchain, variant và release version:
-Crash symbols/mapping files:
-WebViews và hosts được nhúng:
-RUM, Error Tracking, Replay và tính năng cần dùng:
+App type: native / React Native / Flutter / KMP / .NET MAUI / hybrid
+Target OS and minimum supported version:
+UI framework and navigation library:
+Network clients and adapters:
+Datadog SDK and modules/plugins:
+Build toolchain, variant, and release version:
+Crash symbols / mapping files:
+Embedded WebViews and allowed hosts:
+RUM, Error Tracking, Replay, and required features:
 ```
 
-Bốn điều kiện cần phân biệt:
+Distinguish four separate conditions:
 
-| Điều kiện | Ví dụ |
+| Condition | Example |
 |---|---|
-| Build được SDK | Toolchain resolve dependency và tạo binary |
-| OS được hỗ trợ | Thiết bị nằm trong bảng phiên bản của release SDK |
-| UI/network được instrument | Router hoặc HTTP client thật có adapter thích hợp |
-| Tính năng cần dùng có sẵn | Có RUM không tự suy ra có Replay hay đầy đủ auto tracking |
+| SDK builds cleanly | Toolchain resolves dependencies and outputs binary |
+| OS is supported | Device falls within that SDK release's support matrix |
+| UI/network is instrumented | Actual router or HTTP client has a compatible adapter |
+| Required feature exists | Having RUM does not guarantee Replay or full auto-tracking |
 
-Chọn SDK theo kiến trúc ứng dụng. React Native và Flutter cần integration của chính framework đó để hiểu navigation, errors hoặc lớp thực thi liên quan; chỉ thêm một native dependency ở dưới chưa bảo đảm quan sát được đầy đủ phần ứng dụng phía trên.
+Pick the SDK matching your architecture. React Native and Flutter require framework-specific integrations to understand navigation, JS/Dart errors, and runtime layers; adding only a native SDK underneath does not automatically observe the upper application framework.
 
-## 2. Đối chiếu bảng hỗ trợ theo từng họ SDK
+## 2. Check Support Matrices by SDK Family
 
-Các mốc dưới đây là thông tin để định hướng từ tài liệu được đối chiếu, không phải yêu cầu giữ một release cũ hoặc thay thế compatibility check của build cụ thể.
+Milestones below orient you to referenced documentation—not mandates to stay on old releases or substitutes for build-specific compatibility checks.
 
-| Stack | Điểm cần đối chiếu | Nguồn setup chính |
+| Stack | Check carefully | Primary setup reference |
 |---|---|---|
-| Android native | Tài liệu setup hiện nêu Android 6.0+, API 23, cùng Android TV | [Android setup](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/android/setup/) |
-| Apple native | iOS/iPadOS và các Apple targets có bảng OS/module riêng | [Apple supported versions](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/ios/supported_versions/) |
-| React Native | SDK wrapper, React Native version, native build constraints và navigation | [React Native setup](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/react_native/setup/) |
-| Flutter | Plugin, Flutter version, Android/iOS targets và router | [Flutter setup](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/flutter/setup/) |
-| Kotlin Multiplatform | Common module, native targets và integrations của release đã chọn | [KMP monitoring](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/kotlin_multiplatform/) |
-| .NET MAUI | .NET/runtime targets và features của SDK MAUI | [MAUI setup](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/maui/setup/) |
+| Native Android | Setup docs currently list Android 6.0+ (API 23) plus Android TV | [Android Setup](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/android/setup/) |
+| Native Apple | iOS/iPadOS and other Apple targets have per-OS/module tables | [Apple Supported Versions](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/ios/supported_versions/) |
+| React Native | SDK wrapper, RN version, native build constraints, and navigation | [React Native Setup](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/react_native/setup/) |
+| Flutter | Plugin, Flutter version, Android/iOS targets, and router | [Flutter Setup](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/flutter/setup/) |
+| Kotlin Multiplatform | Common module, native targets, and release integrations | [KMP Monitoring](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/kotlin_multiplatform/) |
+| .NET MAUI | .NET/runtime targets and MAUI SDK capabilities | [MAUI Setup](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/maui/setup/) |
 
-Ví dụ tài liệu MAUI hiện nêu .NET 9/10, iOS 15+ và Android API 23+. Đừng lấy minimum của native iOS SDK rồi áp cho MAUI; wrapper có constraints riêng.
+For example, MAUI setup docs currently specify .NET 9/10, iOS 15+, and Android API 23+. Never take the native iOS SDK minimum and assume it applies to MAUI; wrappers impose their own constraints.
 
-Với Flutter, setup hiện nêu Flutter 3.27+ cho iOS, Android và Web. Các target desktop không tự được hỗ trợ chỉ vì Flutter framework có thể build cho chúng. Từng target có giới hạn riêng; Flutter Web dùng đường Browser SDK và không đồng nhất với mobile.
+For Flutter, setup docs currently list Flutter 3.27+ for iOS, Android, and Web. Desktop targets are not automatically supported just because Flutter can compile for them. Each target carries distinct limits; Flutter Web runs through the Browser SDK path rather than mobile native.
 
-### RUM và Replay có thể khác phạm vi hỗ trợ
+### RUM and Replay Can Have Different Support Scopes
 
-Họ iOS SDK có thể phục vụ nhiều Apple platforms, nhưng bảng module ghi Session Replay không có trên tvOS, watchOS và visionOS; watchOS còn thiếu automatic view/action tracking, frame-rate monitoring và memory warning detection. Kiểm tra đúng module/capability trước khi lập tiêu chí hoàn tất. [Apple module support](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/ios/supported_versions/#module-support-by-platform).
+The Apple SDK family serves multiple Apple platforms, yet its module matrix notes Session Replay is unavailable on tvOS, watchOS, and visionOS; watchOS also lacks automatic view/action tracking, frame-rate monitoring, and memory warning detection. Check exact module capabilities before setting completion criteria. [Apple Module Support](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/ios/supported_versions/#module-support-by-platform).
 
-Một package được tải vào dự án không chứng minh tính năng chạy được trên mọi target. Với cross-platform app, ghi cả phiên bản wrapper và native SDK mà nó kéo theo; đừng override native dependency ngoài ma trận mà chưa kiểm chứng.
+A package compiling into the project does not guarantee every feature works across all targets. For cross-platform apps, record both the wrapper version and transitive native SDK versions; never override native dependencies outside the compatibility matrix without verification.
 
-## 3. Tổ chức tín hiệu theo hành trình trên thiết bị
+## 3. Organize Signals Along the Device Journey
 
 ```mermaid
 flowchart LR
-    S[Session mobile] --> V[View: Product details]
+    S[Mobile session] --> V[View: Product details]
     V --> A[Action: Add to cart]
-    V --> R[Resource: gọi API]
-    V --> E[Error: xử lý kết quả]
-    V --> P[Performance và Mobile Vitals]
-    R -.-> T[Backend trace khi đã cấu hình]
+    V --> R[Resource: API call]
+    V --> E[Error: Result handling]
+    V --> P[Performance and Mobile Vitals]
+    R -.-> T[Backend trace when configured]
 ```
 
-Các lớp có vai trò khác nhau:
+Each signal layer plays a different role:
 
-| Tín hiệu | Câu hỏi |
+| Signal | Question |
 |---|---|
-| Views | Người dùng ở màn hình hoặc đoạn màn hình nào? |
-| Actions | Tương tác nào dẫn tới trạng thái đang điều tra? |
-| Resources | Request nào chậm, lỗi hoặc bị hủy? |
-| Errors/crashes | Lỗi code hay kết thúc bất thường nào được ghi nhận? |
-| Mobile vitals | Ứng dụng có kém phản hồi hoặc dùng tài nguyên bất thường không? |
-| Replay nếu hỗ trợ | Bố cục và thao tác trong recording có giúp tái hiện không? |
+| Views | Which screen or screen segment was the user on? |
+| Actions | Which interaction led to the state under investigation? |
+| Resources | Which request was slow, failed, or was canceled? |
+| Errors/crashes | Which code exception or abnormal termination occurred? |
+| Mobile vitals | Was the app sluggish or consuming abnormal resources? |
+| Replay if supported | Do recorded layout and interactions help reproduce? |
 
-Theo dõi các IDs và timestamps thực tế khi nối tín hiệu. Cùng một view name không có nghĩa cùng một lần truy cập, và một user có thể có nhiều sessions trên nhiều lần mở app.
+Follow actual IDs and timestamps when stitching signals. Sharing a view name does not mean the same visit, and one user can generate multiple sessions across app launches.
 
-Mobile có foreground/background, process death, offline buffering và lifecycle của hệ điều hành. Đừng áp trực tiếp giả định của browser tab vào native runtime. Một tác vụ nền cũng không đương nhiên có view foreground đang hoạt động để gắn mọi event.
+Mobile apps experience foreground/background transitions, process death, offline buffering, and OS lifecycle rules. Never apply browser-tab assumptions blindly to native runtimes. Background tasks also do not automatically have an active foreground view to attach events to.
 
-## 4. Tạo baseline khởi tạo cho đúng SDK
+## 4. Build an Initialization Baseline for the Right SDK
 
-Dùng RUM application/client token của loại ứng dụng tương ứng và site đúng. Client token phục vụ upload từ app; không đưa Datadog API key hoặc application key vào binary mobile để cấu hình SDK.
+Use the RUM application and client token for the matching app type and site. Client tokens permit uploads from client apps; never embed a Datadog API key or application key inside a mobile binary.
 
-Đặt `env`, service và version/build theo quy tắc nhất quán. Android variant, bundle/package identity và release metadata cần khớp với những artifacts/symbols dùng để giải mã lỗi. Tên service không chứa device ID, user ID hoặc một giá trị thay đổi mỗi lần chạy.
+Set `env`, `service`, and version/build consistently. Android variants, bundle/package IDs, and release metadata must align with the symbol/mapping artifacts used to unminify or symbolicate crashes. Never put device IDs, user IDs, or per-run random strings inside `service`.
 
-### Ví dụ Android: core và RUM là hai bước
+### Android Example: Core and RUM Are Two Steps
 
-Sau khi resolve modules theo phiên bản đã pin, gọi ở lifecycle application thích hợp. Fragment cấu hình Kotlin dưới đây dùng APIs của đường setup Android, cần imports/dependencies tương ứng trong dự án:
+After resolving pinned modules, initialize at the proper Application lifecycle point. This Kotlin snippet uses Android setup APIs and requires matching imports/dependencies in your project:
 
 ```kotlin
 val coreConfig = Configuration.Builder(
@@ -113,11 +113,11 @@ val rumConfig = RumConfiguration.Builder("<RUM_APPLICATION_ID>")
 Rum.enable(rumConfig)
 ```
 
-US1 chỉ là site minh họa. Cấu hình trên chưa cài một view strategy hoặc network interceptor; cần hoàn tất instrumentation ở các phần sau để tạo dữ liệu hành trình có nghĩa. Mức sampling 100 dành cho lab có kiểm soát. [Android SDK initialization](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/android/setup/#manual-setup).
+US1 is illustrative only. This snippet does not configure a view strategy or network interceptor yet; complete those in the sections below to produce meaningful journey telemetry. `100.0f` sampling is for controlled lab verification. [Android SDK Initialization](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/android/setup/#manual-setup).
 
-### Ví dụ Apple: khởi tạo sớm và enable RUM
+### Apple Example: Initialize Early and Enable RUM
 
-Đường iOS SDK hiện dùng các modules như `DatadogCore` và `DatadogRUM`. Đặt khởi tạo ở entry lifecycle phù hợp, thường tại launch delegate; với SwiftUI, nối đúng cơ chế app delegate thay vì chờ một màn hình muộn mới init. [Apple setup](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/ios/setup/).
+The current iOS SDK uses modules such as `DatadogCore` and `DatadogRUM`. Initialize at an early lifecycle entry point, typically the launch delegate; in SwiftUI, wire an app delegate adapter rather than waiting for a late screen to initialize. [Apple Setup](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/ios/setup/).
 
 ```swift
 import DatadogCore
@@ -140,40 +140,40 @@ RUM.enable(
 )
 ```
 
-Đây là fragment khởi tạo, chưa phải một app đầy đủ có screen/network tracking. Nếu init quá muộn, app-start measurements hoặc những sự kiện đầu hành trình có thể không được thu đúng như mong đợi. Kiểm chứng trên launch thật của build cần đánh giá.
+This is an initialization snippet, not a full app with screen and network tracking. Initializing too late can miss app-start measurements and early journey events. Verify on an actual app launch for the target build.
 
-## 5. Instrument màn hình và tương tác theo UI framework
+## 5. Instrument Screens and Interactions by UI Framework
 
 ### Native Android
 
-Chọn view strategy phù hợp với Activities, Fragments hoặc navigation đang dùng. Với Compose, dùng integration/hướng dẫn Compose của phiên bản SDK; đừng mặc định một Activity chứa toàn bộ app sẽ tự chia được mọi destination logic.
+Pick a view strategy matching your Activities, Fragments, or navigation stack. For Jetpack Compose, follow the Compose integration guide for your SDK version; never assume a single-Activity setup automatically splits logical destinations.
 
-Nếu chọn manual tracking, giữ key của lần view và lifecycle rõ ràng. Ví dụ dưới đây là fragment để gọi khi màn hình lab xuất hiện/biến mất, dùng cùng `viewKey` cho start/stop:
+When using manual tracking, keep view keys and lifecycles aligned. The snippet below shows starting and stopping a lab screen using a shared `viewKey`:
 
 ```kotlin
 val viewKey = Any()
 val viewAttributes = mapOf<String, Any?>("flow" to "catalog-lab")
 
-// Gọi khi màn hình trở nên hiển thị và tương tác được.
+// Call when the screen becomes visible and interactive.
 GlobalRumMonitor.get().startView(
     viewKey,
     "catalog",
     viewAttributes
 )
 
-// Gọi khi chính màn hình đó không còn hiển thị theo contract.
+// Call when that exact screen leaves visibility per contract.
 GlobalRumMonitor.get().stopView(viewKey, emptyMap())
 ```
 
-Hai lệnh không được đặt nối tiếp trong cùng callback rồi coi đó là một screen lifecycle. Trong app thực, gắn chúng vào lifecycle hoặc router thích hợp và chọn nơi sở hữu tracking. [Android custom views](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/android/advanced_configuration/#custom-views).
+Never invoke both back-to-back in the same callback as if that formed a screen lifecycle. In real apps, tie them to lifecycle or router callbacks with clear tracking ownership. [Android Custom Views](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/android/advanced_configuration/#custom-views).
 
-Không dùng đồng thời auto strategy và manual start cho cùng một screen nếu điều đó tạo hai events logic trùng nhau. Với views có nhiều fragments hoặc navigation lồng nhau, xác định màn hình/segment nào cần coi là đơn vị quan sát.
+Do not combine automatic tracking and manual `startView` on the same screen if it produces duplicate logical views. For multi-fragment or nested navigation screens, decide which layer defines the observable unit.
 
-### Apple UIKit và SwiftUI
+### Apple UIKit and SwiftUI
 
-UIKit có các predicates/strategies để chọn controllers cần theo dõi. SwiftUI có cơ chế tự động và manual modifiers phù hợp; behavior có thể khác giữa OS versions. Kiểm tra màn hình thực tế và callbacks xuất hiện/biến mất, không chỉ việc SDK đã enable.
+UIKit offers predicates and strategies to select tracked view controllers. SwiftUI provides automatic and manual modifiers whose behavior can vary across OS versions. Test actual screens and appear/disappear callbacks rather than merely checking that the SDK compiled.
 
-Ví dụ một modifier manual được tài liệu iOS mô tả:
+Example manual modifier documented for iOS:
 
 ```swift
 import SwiftUI
@@ -187,248 +187,248 @@ struct CatalogScreen: View {
 }
 ```
 
-Nếu đã chọn automatic view tracking cho vùng này, kiểm tra trước khi thêm modifier để tránh trùng. Actions ở SwiftUI còn phụ thuộc OS và control; một nhãn không rõ ở OS cũ không thể được đọc như tên component chính xác. [Apple UI instrumentation](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/ios/setup/#instrument-views).
+If automatic view tracking already covers this screen, check before adding modifiers to prevent duplicates. SwiftUI action labeling also depends on OS and control type; unclear labels on older OS versions should not be misread as broken component names. [Apple UI Instrumentation](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/ios/setup/#instrument-views).
 
-### React Native, Flutter và các wrappers
+### React Native, Flutter, and Wrappers
 
-Với React Native, SDK provider chỉ là bước khởi tạo. Cần nối view tracking với navigation library và những routes thật của app. Giữ phiên bản các packages native/navigation integrations tương thích với wrapper. [React Native view setup](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/react_native/setup/).
+In React Native, wrapping with the SDK provider is only initialization. Wire view tracking to your navigation library and real app routes, keeping native and navigation package versions aligned with the wrapper. [React Native View Setup](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/react_native/setup/).
 
-Với Flutter, navigation observer và action detector cần đặt ở cây widgets/router thích hợp. Navigator v1, Router/Navigator v2 hoặc `go_router` không có một cấu hình giống hệt cho mọi dự án. Tên route phải có nghĩa ổn định; một widget rebuild không phải một lần người dùng chuyển màn hình mới. [Flutter views and actions](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/flutter/setup/#automatically-track-views).
+In Flutter, place navigation observers and action detectors at the right widget/router layer. Navigator v1, Router/Navigator v2, and `go_router` require distinct setups. Keep route names stable; a widget rebuild is not a screen transition. [Flutter Views and Actions](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/flutter/setup/#automatically-track-views).
 
-Với KMP hoặc MAUI, kiểm tra phần shared code và native bridge có thực sự sở hữu UI lifecycle nào. Tái sử dụng business logic giữa targets không tự bảo đảm UI/navigation instrumentation cũng giống nhau.
+In KMP or MAUI, clarify which layer—shared code or native bridge—actually owns UI lifecycle. Reusing business logic across targets does not guarantee identical UI or navigation instrumentation.
 
-### Tương tác và kết quả cần mốc riêng
+### Interactions and Outcomes Need Distinct Milestones
 
-Một tap “Gửi” chưa chứng minh giao dịch đã hoàn tất. Dùng custom milestone có chọn lọc khi cần đo kết quả, giữ tên ổn định như `checkout_started`/`checkout_finished` và context hữu hạn. Không đưa số điện thoại, nội dung form hoặc toàn bộ response vào action attributes.
+A tap on "Submit" does not prove a transaction succeeded. Emit selective custom milestones when measuring outcomes, keeping names stable (`checkout_started`/`checkout_finished`) and context bounded. Never attach phone numbers, form contents, or full response payloads as action attributes.
 
-## 6. Quan sát network client đang được app sử dụng
+## 6. Observe the Network Clients the App Actually Uses
 
-Một app có thể có nhiều đường network: REST API qua một client chung, tải ảnh qua library riêng, WebView và plugin native của framework. Cài adapter cho một đường không bao phủ mọi đường còn lại.
+An app may have multiple network stacks: a shared REST client, an image loader, embedded WebViews, and native framework plugins. Instrumenting one stack leaves the others uncovered.
 
-Bản đồ kiểm tra:
+Verification map:
 
-| Stack/đường gọi | Cần xác nhận |
+| Stack/call path | What to confirm |
 |---|---|
-| Android HTTP client | Interceptor/listener hoặc adapter được hỗ trợ có ở instance thật không |
-| iOS `URLSession` | RUM network config và instrumentation cho session/delegate phù hợp |
-| React Native JS/native calls | SDK đang thu lớp nào, plugin gọi trực tiếp native có được bao phủ không |
-| Flutter HTTP/Dio hoặc thư viện khác | Integration được cài lên client mà repository/API dùng |
-| MAUI `HttpClient` | Đường auto tracking và cấu hình hiện hành của SDK |
-| Client tùy biến | Có cần manual resource start/stop/error không |
+| Android HTTP client | Supported interceptor/listener or adapter is registered on the live instance |
+| iOS `URLSession` | RUM network config and session/delegate instrumentation match |
+| React Native JS/native calls | Which layer the SDK captures, and whether direct native plugins are covered |
+| Flutter HTTP/Dio or other client | Integration wraps the actual client used by repositories/APIs |
+| MAUI `HttpClient` | Current SDK auto-tracking path and configuration |
+| Custom clients | Whether manual resource start/stop/error tracking is needed |
 
-Tài liệu iOS hướng dẫn cấu hình `URLSession` tracking và delegate instrumentation cho timing chi tiết. Với thư viện không cho truy cập delegate phù hợp, có thể cần custom resource instrumentation theo API SDK. [Apple network setup](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/ios/setup/#enable-urlsessioninstrumentation).
+iOS docs cover configuring `URLSession` tracking and delegate instrumentation for detailed timings. Third-party wrappers that hide delegates may require manual resource APIs. [Apple Network Setup](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/ios/setup/#enable-urlsessioninstrumentation).
 
-### Resource timing là góc nhìn từ thiết bị
+### Resource Timing Reflects the Device Perspective
 
-Request chậm có thể gồm DNS, kết nối, TLS, chờ byte đầu và tải dữ liệu, tùy những timing được SDK/client thu. Không gọi tổng resource duration là thời gian server xử lý.
+Slow requests can involve DNS, connect, TLS, time to first byte, and download, depending on timings captured by the SDK/client. Never call total resource duration "server processing time."
 
-So sánh trong cùng OS, app version, loại kết nối và request endpoint logic. Network yếu, cache hoặc connection reuse có thể làm các mẫu khác nhau; field không có dữ liệu không tự bằng 0.
+Compare within matching OS, app version, connection type, and logical endpoint. Weak cellular links, caches, and connection reuse shift timings; missing fields do not equal zero.
 
-Nếu muốn nối tới backend trace, cấu hình first-party hosts/propagation trên app và instrumentation ở backend tương thích. Chỉ đưa hosts thuộc phạm vi dự kiến vào cấu hình; không gửi tracing headers tới mọi third-party để tìm một trace link.
+To link with backend traces, configure first-party hosts and propagation on the mobile SDK alongside compatible backend instrumentation. List only intended first-party hosts—never attach tracing headers to arbitrary third parties just to hunt for links.
 
-Giữ request URL không chứa secrets. Tắt việc thu headers/body không cần thiết và kiểm tra khả năng scrub/event mapper của chính SDK. Một tính năng có trên native Android chưa chắc có cùng API hoặc coverage trong Flutter Web hay một wrapper khác.
+Keep secrets out of request URLs. Disable unnecessary header/body capture and verify the SDK's event mapper or scrubber. Features available in native Android do not automatically carry identical APIs or coverage on Flutter Web or other wrappers.
 
-### Manual resource phải có vòng đời khép kín
+### Manual Resources Must Have Closed Lifecycles
 
-Với client chưa có adapter, thiết kế như sau bằng API đúng SDK:
+For clients without adapters, follow this lifecycle using the SDK's API:
 
 ```text
-Trước khi gửi:
-  tạo resource key riêng cho request đang chạy
-  ghi start với method và URL đã được kiểm soát
+Before sending:
+  create a unique resource key for the in-flight request
+  start resource with controlled method and URL
 
-Khi nhận kết quả:
-  ghi stop với status/type/size có thể biết chính xác
+On response:
+  stop resource with known status, type, and size
 
-Khi thất bại trước khi có kết quả:
-  ghi stop/error theo API và phân loại phù hợp
+On failure before response:
+  stop/error via SDK API with appropriate classification
 ```
 
-Không chỉ start mà không xử lý timeout/cancel/error, và không dùng một key chung cho mọi requests đồng thời. Nếu auto integration đã thu request đó, thêm manual instrumentation có thể làm đếm trùng.
+Never call start without handling timeouts, cancellations, and errors, and never reuse one key across concurrent requests. If auto integration already tracks a client, adding manual tracking double-counts requests.
 
-## 7. Lỗi, crash và Mobile Vitals cần được kiểm chứng riêng
+## 7. Verify Errors, Crashes, and Mobile Vitals Separately
 
-| Loại bằng chứng | Ý nghĩa |
+| Evidence type | Meaning |
 |---|---|
-| Handled error | Ứng dụng đã xử lý một lỗi và chủ động báo theo contract |
-| Unhandled exception | Lỗi không được xử lý ở lớp code được SDK theo dõi |
-| Native crash | Process kết thúc bất thường theo khả năng crash reporter |
-| Android ANR | Tình huống app không phản hồi theo cơ chế Android được hỗ trợ |
-| Apple hang/watchdog signals | Tín hiệu theo platform/API và cấu hình tương ứng |
-| Slow/frozen frames, CPU, memory | Dấu hiệu về phản hồi và tài nguyên, tùy SDK/OS |
+| Handled error | App caught an error and reported it intentionally per contract |
+| Unhandled exception | Uncaught error in code layer monitored by the SDK |
+| Native crash | Abnormal process termination captured by crash reporter |
+| Android ANR | Application Not Responding event per supported Android mechanism |
+| Apple hang/watchdog signals | Platform/API signals per active configuration |
+| Slow/frozen frames, CPU, memory | Responsiveness and resource signals per SDK/OS |
 
-Mobile Vitals cung cấp các góc nhìn về responsiveness, stability và tài nguyên. Chọn đúng nền tảng trong tài liệu/giao diện; không áp cùng ngưỡng hoặc cách tính frame/hang cho mọi runtime. [Mobile Vitals](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/mobile_vitals/).
+Mobile Vitals expose responsiveness, stability, and resource telemetry. Match platform definitions in docs and UI; never apply identical frame or hang thresholds across every runtime. [Mobile Vitals](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/mobile_vitals/).
 
-ANR không phải tên chung cho mọi app bị đứng. Một lỗi JavaScript của React Native, native crash và một tác vụ Dart xử lý chậm có thể cần những lớp quan sát khác nhau.
+ANR is not a generic label for every frozen app. A React Native JS thread error, a native crash, and a slow Dart isolate call require inspecting different layers.
 
-### Mapping và symbols phải khớp đúng build
+### Mappings and Symbols Must Match the Exact Build
 
-| Build | Artifacts thường cần đối chiếu |
+| Build | Artifacts commonly required |
 |---|---|
-| Android đã minify/obfuscate | R8/ProGuard mapping đúng version và variant |
-| Apple native | dSYM đúng binary/build UUID |
-| React Native | JavaScript source maps/bundle metadata cùng symbols native khi cần |
-| Flutter | Symbols/debug information phù hợp với build và obfuscation đang dùng |
+| Minified/obfuscated Android | R8/ProGuard mapping matching exact version and variant |
+| Native Apple | dSYM matching exact binary/build UUID |
+| React Native | JS source maps/bundle metadata plus native symbols when needed |
+| Flutter | Symbols/debug info matching exact build and obfuscation settings |
 
-Một stack trace có địa chỉ/hàm bị rút gọn chưa có nghĩa lỗi không thể chẩn đoán; kiểm tra artifacts đã upload có đúng release bị lỗi không. Không upload một file mapping gần giống rồi coi là đã hoàn tất symbolication.
+Obfuscated addresses or names do not mean an error is undiagnosable; verify uploaded artifacts match the exact failing release. Never upload a "close enough" mapping file and treat symbolication as done.
 
-Tài liệu Apple yêu cầu kiểm chứng crash reporting bằng test crash và mở lại app để gửi dữ liệu, cùng dSYM phù hợp. Chỉ thử trong build/environment lab và theo điều kiện debugger của hướng dẫn nền tảng. [Apple crash reporting verification](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/ios/error_tracking/).
+Apple docs require verifying crash reporting using a test crash (relaunching the app to upload the crash) paired with matching dSYMs. Test strictly in lab builds/environments under platform debugger guidelines. [Apple Crash Reporting Verification](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/ios/error_tracking/).
 
-Handled error không làm process chết nên không phải phép thử thay thế cho native crash reporter. Cũng không thử gây crash/ANR trong app đang phục vụ người dùng thật để xem dashboard có dữ liệu không.
+A handled error does not terminate the process and therefore cannot test the native crash reporter. Likewise, never trigger intentional crashes or ANRs in production builds serving real users.
 
-## 8. Consent và offline buffering khác Browser RUM
+## 8. Consent and Offline Buffering Differ from Browser RUM
 
-Các native mobile SDK có thể có ba trạng thái consent: pending, granted và not-granted theo cách đặt tên của ngôn ngữ. Pending có thể vẫn thu và giữ batch cục bộ nhưng chưa gửi; nếu yêu cầu là chưa được thu dữ liệu, không coi pending tương đương not-granted. [Android consent behavior](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/android/setup/#set-tracking-consent-gdpr-compliance).
+Native mobile SDKs often expose three consent states—`pending`, `granted`, and `not-granted` (exact naming varies by language). `pending` may still capture and batch events locally before sending; if policy forbids collection prior to approval, do not treat `pending` as `not-granted`. [Android Consent Behavior](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/android/setup/#set-tracking-consent-gdpr-compliance).
 
-Lấy trạng thái từ cơ chế lựa chọn của ứng dụng và kiểm tra transitions bằng SDK đang dùng. Khởi tạo không thu trong fragments baseline ở trên chỉ là lựa chọn lab; consent cần được cấp để positive control có thể gửi.
+Pull consent from the app's decision flow and verify transitions in your SDK. Initializing as ungranted in the baseline snippets above is a lab safeguard; grant consent to send your positive control.
 
-Ghi rõ cách xử lý:
+Document how your app handles:
 
 ```text
-App launch và quyết định được lưu:
-Đăng nhập/đăng xuất hoặc đổi account:
-Thu hồi consent:
-Dữ liệu đang chờ upload:
-Events xảy ra khi foreground/background:
-Khôi phục mạng và battery constraints:
+App launch and persisted consent decision:
+Login/logout or account switch:
+Consent revocation:
+Queued batches awaiting upload:
+Events during foreground/background transitions:
+Network recovery and battery constraints:
 ```
 
-SDK mobile có thể lưu events thành batches trên thiết bị khi chưa gửi được, rồi upload khi điều kiện phù hợp. Có giới hạn tuổi/dung lượng/hành vi cụ thể theo SDK; đừng hứa giữ vô hạn hoặc không mất dữ liệu trong mọi tình huống OS/process/disk. [MAUI offline delivery example](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/maui/setup/#sending-data-when-device-is-offline).
+Mobile SDKs batch events on disk when offline and upload once conditions allow, subject to SDK age, size, and OS limits. Never promise infinite retention or zero loss across OS kills or disk pressure. [MAUI Offline Delivery Example](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/maui/setup/#sending-data-when-device-is-offline).
 
-Khi kiểm tra dữ liệu đến muộn, phân biệt event time với thời điểm ingest. Một batch upload sau khi mạng hồi phục không chứng minh người dùng vừa thực hiện thao tác ở thời điểm chart được refresh.
+When reviewing delayed events, separate event timestamp from ingestion timestamp. A batch uploaded after network recovery does not mean the user clicked the button when the chart refreshed.
 
-## 9. Session Replay và WebView cần được đánh giá riêng
+## 9. Evaluate Session Replay and WebViews Separately
 
-Bật RUM không đồng nghĩa đã bật Session Replay. Một app có views, resources và errors tốt vẫn có thể chưa có replay vì thiếu module, sampling, cấu hình hoặc thành phần UI chưa được hỗ trợ. Chọn feature từ ma trận của đúng SDK, OS và UI framework, rồi thử bằng màn hình đại diện.
+Enabling RUM does not enable Session Replay. An app with clean views, resources, and errors can still lack replays due to missing modules, sampling, settings, or unsupported UI components. Check the exact SDK/OS/UI matrix and test representative screens.
 
-Với Android, cấu hình Replay dựa trên RUM đã có view tracking; các thành phần Material hoặc Compose có phần tích hợp tương ứng khi cần. Với wrapper như React Native và Flutter, đọc hướng dẫn của wrapper và phiên bản native SDK đi kèm, tránh tự ghép các dependencies native tùy ý. [Session Replay setup theo nền tảng](https://docs.datadoghq.com/session_replay/setup_and_configuration/).
+On Android, Replay builds on RUM view tracking, with Material and Compose integrations where required. For wrappers like React Native and Flutter, follow the wrapper's Replay guide and bundled native SDK versions rather than mixing native dependencies manually. [Session Replay Platform Setup](https://docs.datadoghq.com/session_replay/setup_and_configuration/).
 
-Replay mobile dựng lại biểu diễn UI được SDK hỗ trợ. Không coi nó là video quay mọi pixel của thiết bị, cũng không lấy cơ chế DOM/CSS của Browser Replay áp dụng nguyên xi lên native views. Ví dụ, một custom canvas, video player hoặc control của thư viện bên thứ ba cần được kiểm tra riêng về mức độ hiển thị và masking. [Session Replay overview](https://docs.datadoghq.com/session_replay/).
+Mobile Replay reconstructs UI representations supported by the SDK. It is not a pixel-by-pixel screen video, nor do Browser Replay DOM/CSS rules apply directly to native views. Custom canvases, video players, and third-party controls must be verified individually for visibility and masking. [Session Replay Overview](https://docs.datadoghq.com/session_replay/).
 
-Khi thử Replay, ghi đủ:
+When testing Replay, record:
 
-| Kiểm tra | Bằng chứng cần thu |
+| Check | Evidence to collect |
 |---|---|
-| App có thuộc tập được lấy mẫu không? | Cấu hình và phiên session lab được chọn |
-| RUM views có lifecycle đúng không? | Tên view, thời điểm mở/đóng, điều hướng trở lại |
-| UI có hiển thị như mong đợi không? | Native controls, Compose/SwiftUI hoặc wrapper widgets thực tế |
-| Dữ liệu nhạy cảm được che thế nào? | Input, text, hình ảnh và custom components bằng dữ liệu giả |
-| Chọn đúng app version chưa? | Release và SDK version gắn với lần ghi |
+| Is the session sampled? | Config and sampled lab session |
+| Are RUM view lifecycles accurate? | View names, start/stop timing, back navigation |
+| Does UI render as expected? | Native controls, Compose/SwiftUI, or actual wrapper widgets |
+| How is sensitive data masked? | Inputs, text, images, and custom components using fake data |
+| Is the right app version selected? | Release and SDK versions tied to the recording |
 
-Không dùng thuộc tính HTML như `data-dd-privacy` để giải thích masking cho một native text field. Cấu hình privacy cần theo API của nền tảng cụ thể; một component mới cũng phải được kiểm chứng sau khi nâng dependency.
+Never cite HTML attributes like `data-dd-privacy` to explain masking on a native text field. Use platform-specific privacy APIs and re-verify custom components after dependency upgrades.
 
-### WebView là một ranh giới thu thập khác
+### WebViews Are a Distinct Collection Boundary
 
-Nếu app mở trang checkout trong WebView, native RUM chỉ biết container không có nghĩa đã quan sát đầy đủ nội dung trang web. Tracking WebView có thể cần Browser SDK trên trang, bridge phía mobile và danh sách host cho phép. Chỉ cho phép các host thuộc phạm vi đã xác định; kiểm tra cả trường hợp redirect và mở trang ngoài phạm vi. [Tracking WebView trong ứng dụng mobile](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/web_view_tracking/).
+If an app opens checkout inside a WebView, native RUM knowing the container exists does not mean it observes web content inside. Tracking WebViews typically requires the Browser SDK on the web page, a mobile bridge, and an explicit allowed-hosts list. Allow only scoped hosts and test redirects or external links. [Tracking WebViews in Mobile Apps](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/web_view_tracking/).
 
-Phân biệt hai câu hỏi:
+Separate two questions:
 
-1. Có nối events RUM của trang WebView với ngữ cảnh mobile không?
-2. Có tái hiện được nội dung WebView trong Session Replay không?
+1. Are WebView RUM events stitched into the mobile session context?
+2. Is WebView visual content captured inside Session Replay?
 
-Hai khả năng có thể khác nhau. Tài liệu hiện hành nêu MAUI SDK chưa hỗ trợ WebView tracking; hướng dẫn Replay của Flutter cũng nêu chưa hỗ trợ ghi nội dung WebView. Vì vậy, không dùng kết quả RUM WebView trên một stack để suy ra Replay WebView hoặc hỗ trợ trên stack khác. [WebView support](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/web_view_tracking/), [Replay platform setup](https://docs.datadoghq.com/session_replay/setup_and_configuration/).
+Support can differ between the two. Current documentation notes MAUI lacks WebView tracking support and Flutter Replay does not capture WebView content. Never extrapolate WebView RUM support on one stack to WebView Replay or other SDK stacks. [WebView Support](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/web_view_tracking/), [Replay Platform Setup](https://docs.datadoghq.com/session_replay/setup_and_configuration/).
 
-## 10. Thực hành có kiểm soát trên một nền tảng trước
+## 10. Run a Controlled Lab on One Platform First
 
-Bài thực hành dùng ứng dụng demo với dữ liệu giả và endpoint thử nghiệm có thể điều khiển độ trễ/lỗi. Các thao tác dưới đây là kế hoạch để người học thực hiện trong môi trường lab; không cần gửi dữ liệu khách hàng thật hoặc tạo lỗi trên production.
+Use a demo app with fake data and a test endpoint capable of controlled latency and HTTP errors. The steps below are a lab exercise plan for learners—never send real customer data or inject faults in production.
 
-### Chuẩn bị một đường đi ngắn nhưng đủ tín hiệu
+### Build a Short Flow Rich in Signals
 
-Chọn native Android hoặc iOS làm nền tảng đầu tiên, hoặc chọn đúng wrapper đang dùng trong dự án. Chuẩn bị luồng:
+Start with native Android or iOS, or the exact wrapper used by your project. Build this journey:
 
 ```text
-Mở app
-  → Màn hình catalog
-  → Bấm một item giả
-  → Màn hình details
-  → Gọi API lab
-  → Hiển thị kết quả hoặc handled error
-  → Quay lại catalog
+Launch app
+  → Catalog screen
+  → Tap a synthetic item
+  → Details screen
+  → Call lab API
+  → Render result or handled error
+  → Navigate back to Catalog
 ```
 
-API lab nên có các chế độ: trả kết quả bình thường, trả HTTP lỗi có kiểm soát và phản hồi chậm. Không dùng URL công cộng ngẫu nhiên để tạo tải hoặc giả định mọi lần gọi sẽ có cùng thời gian.
+The lab API should support normal success, controlled HTTP errors, and artificial delay. Never hit random public URLs for traffic or assume uniform latency across calls.
 
-Trước mỗi lượt, ghi app version/build, SDK version, OS, thiết bị hoặc emulator/simulator, variant, môi trường, trạng thái consent và loại mạng. Đặt `env`, `service`, `version` theo quy ước dự án; tránh thêm user ID, order ID hoặc URL động vào tên view để tạo vô số nhóm không cần thiết.
+Before each run, record app version/build, SDK version, OS, physical device or emulator/simulator, variant, env, consent state, and network type. Set `env`, `service`, and `version` consistently; avoid embedding user IDs, order IDs, or dynamic URLs in view names.
 
-Khởi tạo SDK và enable RUM theo hướng dẫn nền tảng. Bật đúng cơ chế view tracking cho UI framework và resource tracking cho HTTP client thực dùng. Để tỷ lệ lấy mẫu phù hợp cho positive control trong lab; cấu hình 100% trong ví dụ chỉ giúp dễ tìm session thử nghiệm, không phải khuyến nghị mặc định cho production.
+Initialize the SDK and enable RUM per platform guide. Enable matching view tracking for the UI framework and resource tracking for the actual HTTP client. Use sampling high enough for positive controls in the lab; 100% is strictly for lab visibility, not a production default.
 
-### Chạy từng tình huống và đối chiếu kỳ vọng
+### Execute Each Scenario and Check Expectations
 
-| Tình huống | Quan sát mong đợi | Điều cần tránh kết luận vội |
+| Scenario | Expected observation | Conclusion to avoid |
 |---|---|---|
-| Điều hướng bình thường | Catalog và details là các view hợp lý, không nhân đôi | Activity duy nhất đã đại diện mọi screen |
-| Gọi API thành công | Resource xuất hiện cùng view, status và timing phù hợp | Timing phía thiết bị bằng thời gian xử lý server |
-| API lab trả lỗi | Resource phản ánh response; app có thể báo handled error theo logic | Mọi HTTP 4xx đều tự trở thành cùng một loại app error |
-| API phản hồi chậm | Resource duration tăng trong lượt thử | Backend là nguyên nhân duy nhất |
-| Background rồi foreground | Timeline phản ánh lifecycle thực tế | Background luôn có cùng khả năng thu/upload như foreground |
-| Mất mạng rồi nối lại | Kiểm tra những events được giữ/gửi và timestamp của chúng | SDK lưu vô hạn hoặc upload ngay tức thì |
-| Từ chối rồi cấp consent trong lab | Behavior đúng trạng thái SDK và chính sách app | Pending nghĩa hoàn toàn chưa thu |
-| Build có mapping/symbols phù hợp | Stack của lỗi thử nghiệm đọc được khi tính năng hỗ trợ | Artifact của build khác vẫn dùng thay được |
+| Normal navigation | Catalog and details appear as clean non-duplicate views | Single Activity covers all screens automatically |
+| Successful API call | Resource links to view with matching status and timing | Device timing equals server processing time |
+| Lab API error | Resource shows status; app reports handled error if wired | Every HTTP 4xx becomes an identical app error |
+| Slow API response | Resource duration increases during the run | Backend is the sole cause |
+| Background then foreground | Timeline reflects actual lifecycle transitions | Background has identical capture/upload guarantees as foreground |
+| Offline then reconnect | Inspect queued/sent events and timestamps | SDK buffers forever or uploads instantaneously |
+| Revoke then grant consent in lab | Behavior matches SDK state and app policy | `pending` means zero collection |
+| Build with matching mapping/symbols | Test error stack unminifies/symbolicates when supported | Artifacts from another build work interchangeably |
 
-Tìm session bằng app, môi trường, phiên bản và khoảng thời gian thử. Mở view chi tiết để đối chiếu thứ tự thao tác với resources/errors. Nếu events đến chậm sau khi nối mạng, mở rộng khoảng tìm kiếm theo event time; không tạo lại hàng loạt thao tác chỉ vì chart chưa refresh.
+Locate the session by app, env, version, and test window. Inspect view details to compare interaction sequence against resources and errors. If batches arrive late after reconnecting, expand search windows by event time rather than repeating clicks frantically when charts look empty.
 
-Nếu lab có backend được instrument, cấu hình first-party hosts và propagation theo SDK, sau đó kiểm tra resource có liên kết tới trace tương ứng. Thiếu liên kết chưa chứng minh backend không nhận request: còn có thể do host không khớp, propagation không qua đủ hop, sampling hoặc thiếu instrumentation backend. Bằng chứng backend trace là phần bổ sung để xác định phía gây chậm.
+If your lab includes an instrumented backend, configure first-party hosts and trace propagation in the SDK, then check whether resources link to traces. A missing link does not prove the backend missed the request: check host matching, multi-hop propagation, sampling, and backend instrumentation. Backend traces supplement mobile evidence to isolate server-side slowness.
 
-Khi baseline đã rõ, lặp lại trên nền tảng thứ hai với cùng kịch bản nghiệp vụ. Giữ cách đặt tên luồng tương đương nhưng ghi riêng OS/framework/SDK. Một lượt trên simulator không đại diện đầy đủ cho hiệu năng, mạng, vòng đời và crash của tất cả thiết bị thật; bổ sung thiết bị thật và build gần cấu hình phát hành khi cần đánh giá các hành vi đó.
+Once the baseline is clear on platform one, repeat the same business flow on platform two. Keep logical flow names aligned while documenting OS, framework, and SDK differences separately. Simulators never fully replicate real-device performance, radios, lifecycles, and crashes; include physical devices and release-like builds when evaluating those behaviors.
 
-## 11. Đọc dữ liệu theo nhóm người dùng và loại tín hiệu
+## 11. Segment Telemetry by Audience and Signal Type
 
-Ví dụ: sau phát hành `3.4.0`, người dùng phản ánh màn hình details bị chậm. Trước khi so sánh, giới hạn cùng `service`, `env`, view và app version; sau đó phân nhóm theo OS version, model thiết bị hoặc loại mạng nếu attributes đó thực sự có trong dữ liệu và được phép dùng.
+Example: after release `3.4.0`, users report the details screen feels slow. Lock `service`, `env`, `view`, and `app version` before comparing; then group by OS version, device model, or connection type if those attributes exist and are permitted.
 
-Có thể lập giả thuyết:
+Form targeted hypotheses:
 
-| Dấu hiệu | Giả thuyết để kiểm tra tiếp |
+| Clue | Next hypothesis to test |
 |---|---|
-| Resource chậm trên nhiều nhóm thiết bị | Mạng, DNS/TLS, endpoint, proxy hoặc backend |
-| Resource bình thường nhưng thao tác bị khựng | Main thread/UI, render hoặc công việc cục bộ |
-| Lỗi tập trung ở một app version | Thay đổi code, dependency, cấu hình hoặc artifact của release |
-| Chỉ một OS/model bị ảnh hưởng | Tương thích, khả năng thiết bị, lifecycle hoặc API nền tảng |
-| Màn hình chưa có resource/error nào | Thiếu instrumentation hoặc điều hướng chưa được theo dõi đúng cũng là khả năng |
+| Resources slow across many device groups | Network, DNS/TLS, endpoint, proxy, or backend |
+| Resources normal while UI stutters | Main thread/UI work, rendering, or local computation |
+| Errors cluster in one app version | Code, dependency, config, or artifact change in release |
+| Only one OS/model impacted | OS compatibility, device limits, lifecycle, or platform API |
+| Screen shows zero resources or errors | Missing instrumentation or untracked navigation is also possible |
 
-Dấu hiệu chỉ định hướng điều tra. Dùng timeline của view, event/error, mobile vitals phù hợp và trace backend nếu có để kiểm chứng. Nếu cần biết hàm nào chiếm CPU thì profiler/debugger là công cụ bổ sung; RUM không tự cung cấp mọi chi tiết thực thi bên trong ứng dụng.
+Clues guide investigation. Verify using view timelines, error stacks, platform-appropriate Mobile Vitals, and backend traces where available. If CPU hotspots inside functions are needed, pair with a profiler/debugger—RUM does not replace full execution profiling.
 
-Khi báo tỷ lệ lỗi hoặc crash-free, nêu rõ mẫu số: số session, số user hay số view; đồng thời nêu khoảng thời gian, bộ lọc và cách dữ liệu được lấy mẫu. Đừng lấy số lỗi chia cho số resources rồi đặt tên là tỷ lệ session lỗi. Nếu một session có nhiều errors, event count và affected-session count là hai phép đo khác nhau.
+When reporting error rates or crash-free rates, name the denominator: sessions, users, or views, plus time window, filters, and sampling method. Never divide error count by resource count and call it a session error rate. One session hitting multiple errors makes event counts distinct from affected-session counts.
 
-Cũng không so một giá trị trung bình với p95 như thể chúng biểu diễn cùng phân phối. Khi nhóm nhỏ hoặc sampling khác nhau, ghi giới hạn bằng chứng trước khi khẳng định release mới tốt hơn trên toàn bộ người dùng.
+Never compare an average against a p95 as though both describe the same distribution point. When cohorts are small or sampling differs, state evidence limits before claiming a release improved experience for everyone.
 
-## 12. Khoanh vùng khi tín hiệu chưa như mong đợi
+## 12. Isolate Issues When Signals Diverge from Expectations
 
-| Triệu chứng | Hướng kiểm tra đầu tiên |
+| Symptom | First checkpoint |
 |---|---|
-| Không thấy dữ liệu RUM | SDK core/RUM đã bật, app ID/client token/site, consent, mạng và khoảng thời gian |
-| Có session nhưng không có màn hình mong muốn | UI framework, navigation adapter, strategy/predicate và lifecycle view |
-| Một màn hình bị đếm hai lần | Auto tracking và manual tracking có cùng ghi một lifecycle không |
-| Không có resource của request cụ thể | HTTP client thật, integration đã gắn vào client đó, native hay wrapper layer |
-| Resource có nhưng không nối trace | First-party host, propagation và instrumentation backend |
-| Stack trace bị rút gọn | Đúng mapping/dSYM/source map/symbols, build metadata và release chưa |
-| Không có Replay | SDK/module, nền tảng hỗ trợ, sampling, view tracking và component support |
-| Native UI có Replay nhưng WebView trống | Khả năng WebView capture của đúng SDK; RUM bridge không đủ để suy ra replay |
-| Events xuất hiện muộn | Offline batches, điều kiện upload, event time so với ingest time |
-| Một chỉ số chỉ xuất hiện ở Android hoặc iOS | Định nghĩa và phạm vi metric theo nền tảng, OS, SDK/module |
+| No RUM data visible | Core/RUM initialized, app ID/client token/site, consent, network, and time picker |
+| Session exists without target screens | UI framework, navigation adapter, predicate/strategy, and view lifecycle |
+| Screen counted twice | Auto tracking and manual tracking both firing on one lifecycle |
+| Missing resource for specific call | Actual HTTP client, registered integration, native vs wrapper layer |
+| Resource exists without trace link | First-party hosts, propagation format, and backend instrumentation |
+| Stack frames stay obfuscated/hex | Exact mapping/dSYM/source map/symbols, build metadata, and release match |
+| No Replay | SDK/module, platform support matrix, sampling, view tracking, and widget support |
+| Native UI replays while WebView is blank | SDK's WebView capture support; RUM bridge alone does not imply replay |
+| Events arrive late | Offline batching, upload rules, event time vs ingest time |
+| Metric appears on Android only or iOS only | Per-platform metric definitions, OS support, and SDK/module scope |
 
-Debug logs của SDK có ích trong build lab để xem initialization, sampling hoặc upload, nhưng không bật log chi tiết đại trà rồi lưu client payload nhạy cảm. Khi vấn đề chỉ xảy ra sau nâng phiên bản, lưu dependency graph/lockfile thực tế và đối chiếu changelog hoặc hướng dẫn chính thức của SDK tương ứng.
+SDK debug logs help during lab builds to verify init, sampling, and uploads, but never ship verbose logging capturing sensitive client payloads widely. When bugs appear right after an upgrade, preserve exact dependency graphs/lockfiles and consult official SDK changelogs.
 
-Một kết quả rỗng cần được phân loại là “chưa có bằng chứng” cho đến khi biết tín hiệu đó được hỗ trợ, đã enable và đủ điều kiện thu. Giá trị không tồn tại không tương đương giá trị bằng không.
+Treat empty results as "no evidence yet" until you verify the signal is supported, enabled, and eligible. Missing values never equal zero.
 
-## 13. Chốt phạm vi quan sát trước khi mở rộng
+## 13. Lock Scope Before Scaling Up
 
-Một cấu hình mobile có thể ghi được nhiều dữ liệu nhưng vẫn chưa trả lời câu hỏi vận hành. Bắt đầu từ câu hỏi cụ thể như “release nào làm tăng lỗi ở màn hình details trên Android”, rồi chọn views, errors, resources và attributes phục vụ việc trả lời.
+A mobile config can generate huge volumes without answering operational questions. Start from concrete questions such as "which release raised errors on Android details screens," then pick the views, errors, resources, and attributes needed to answer them.
 
-Đối với chi phí và privacy, lập quyết định riêng cho session sampling, Replay sampling, custom events/attributes và dữ liệu được thu. Tỷ lệ lấy mẫu, tính năng và cách tính phí cần đối chiếu gói sản phẩm đang dùng; không lấy 100% của lab làm ngân sách vận hành. Tăng instrumentation từng nhóm app version/nền tảng khi đã có bằng chứng dữ liệu đúng và hữu ích.
+Plan budgets and privacy separately for session sampling, Replay sampling, custom events/attributes, and captured metadata. Review product tier rules for sampling, features, and billing—never promote lab's 100% sampling to production. Expand instrumentation incrementally across versions and platforms once data proves accurate and useful.
 
-Lưu một biên bản ngắn sau lab:
+Save a brief lab record:
 
 ```text
-Ứng dụng / environment / service / version:
-Native hay wrapper, UI và HTTP client:
-SDK và các module / OS / thiết bị:
-Tính năng hỗ trợ đã kiểm tra:
+Application / env / service / version:
+Native vs wrapper, UI stack, and HTTP client:
+SDK and modules / OS / device:
+Verified supported capabilities:
 Consent / session sampling / Replay sampling:
-Luồng và khoảng thời gian thử:
-Views / resources / errors / vitals tìm thấy:
-Trace hoặc Replay liên quan nếu có:
-Mapping/symbols của build nếu cần:
-Khoảng trống quan sát và bước xử lý tiếp:
+Test flow and time window:
+Observed views / resources / errors / vitals:
+Linked traces or Replays if available:
+Build mapping/symbol artifacts if required:
+Remaining observability gaps and next steps:
 ```
 
-Bài thực hành đạt mục tiêu khi người học giải thích được vì sao chọn SDK đó, chỉ ra tín hiệu của một luồng mobile trong Datadog, phân biệt tính năng chưa hỗ trợ với lỗi cấu hình, và biết giới hạn của bằng chứng. Từ nền tảng đó mới mở rộng sang thêm OS, thiết bị, wrapper hoặc Session Replay mà vẫn giữ được tên dữ liệu, lifecycle và chi phí có thể quản lý.
+You meet the lab goal when you can justify your SDK choice, trace one mobile flow's signals in Datadog, separate unsupported capabilities from misconfiguration, and articulate evidence limits. From that foundation, you can safely expand across additional OS versions, devices, wrappers, or Session Replay while keeping naming, lifecycles, and costs under control.
